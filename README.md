@@ -1,0 +1,13 @@
+# xutils
+
+xutils 提供可独立使用的命令行工具。各命令支持文本和 JSON 输出，退出码可用于脚本判断。
+
+## 命令
+
+| 命令 | 说明 |
+|---|---|
+| pathx | [命令参考](docs/tools/pathx.md) |
+
+## 开发
+
+各命令遵循[命令行规范](docs/conventions.md)。

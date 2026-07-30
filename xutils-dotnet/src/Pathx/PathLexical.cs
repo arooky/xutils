@@ -1,0 +1,446 @@
+namespace Pathx;
+
+/// <summary>
+/// 平台风格选择（全局选项 --as，设计文档 §2.1）：
+/// 同时决定输入解释规则与输出分隔符风格。
+/// </summary>
+public enum PathStyle
+{
+    /// <summary>联合解析：/ 与 \ 均为分隔符，识别盘符、UNC、\\?\ 前缀；输出跟随输入首个分隔符。</summary>
+    Auto,
+
+    /// <summary>输入解释与 Auto 相同（Windows 本身同时接受 / 与 \）；输出强制 \。</summary>
+    Windows,
+
+    /// <summary>POSIX 规则：仅 / 是分隔符，\ 是普通文件名字符，不识别盘符 / UNC / \\?\ 前缀；输出强制 /。</summary>
+    Unix,
+}
+
+/// <summary>
+/// 词法路径核心（设计文档 §2.2 / §5）。
+/// 纯函数、零 I/O、不依赖 Path.GetFullPath 的平台相关行为：
+/// 任意平台都能处理任意风格（Windows 盘符 / UNC / \\?\ 前缀 / Unix / 相对）的路径。
+/// </summary>
+public static class PathLexical
+{
+    /// <summary>当前平台本机分隔符（--as auto 全部显式输入均无分隔符时的回退风格，设计文档 §2.1）。</summary>
+    public static char NativeSeparator => OperatingSystem.IsWindows() ? '\\' : '/';
+
+    /// <summary>当前平台本机解释风格（默认 base/cwd 始终按本机规则解析，设计文档 §2.1）。</summary>
+    public static PathStyle NativeStyle => OperatingSystem.IsWindows() ? PathStyle.Auto : PathStyle.Unix;
+
+    /// <summary>
+    /// 决定输出分隔符：windows 强制 \，unix 强制 /；
+    /// auto 按参数顺序扫描各显式输入取首个出现的分隔符，全部无分隔符时回退 <paramref name="fallback"/>。
+    /// </summary>
+    public static char DetectSeparator(PathStyle style, char fallback, params ReadOnlySpan<string?> inputs)
+    {
+        if (style == PathStyle.Windows)
+        {
+            return '\\';
+        }
+        if (style == PathStyle.Unix)
+        {
+            return '/';
+        }
+        foreach (string? input in inputs)
+        {
+            if (input is null)
+            {
+                continue;
+            }
+            foreach (char c in input)
+            {
+                if (c is '/' or '\\')
+                {
+                    return c;
+                }
+            }
+        }
+        return fallback;
+    }
+
+    /// <summary>词法规范化（auto 风格便捷重载）：输出分隔符跟随输入首个分隔符。</summary>
+    public static string Normalize(string input)
+        => Normalize(input, PathStyle.Auto, DetectSeparator(PathStyle.Auto, '/', input));
+
+    /// <summary>
+    /// 词法规范化：折叠 . 与 ..、合并重复分隔符、去除尾部分隔符（根除外）。
+    /// 无分隔符（按 <paramref name="style"/> 解释）的输入原样输出（设计文档 §2.1/§2.2）。
+    /// </summary>
+    public static string Normalize(string input, PathStyle style, char sep)
+    {
+        if (string.IsNullOrEmpty(input))
+        {
+            throw PathxException.InvalidPath("path is empty");
+        }
+        bool posix = style == PathStyle.Unix;
+        if (!HasSeparator(input, posix))
+        {
+            return input; // 无分隔符输入原样输出的既有规则（§2.1）
+        }
+        var (root, rest) = SplitRoot(input, posix);
+        List<string> parts = CollapseSegments(rest, root is not null, posix);
+        return Render(root, parts, sep);
+    }
+
+    /// <summary>
+    /// 词法绝对化（设计文档 §2.2 absolute）：path 已带根则仅规范化；
+    /// 否则以 base 为基准词法拼接并规范化。base 与 path 可用不同解释风格
+    /// （默认 cwd 始终按本机规则解析，不受 --as 约束，§2.1）。
+    /// </summary>
+    public static string Absolute(string path, PathStyle style, string basePath, PathStyle baseStyle, char sep)
+    {
+        var (root, parts) = AbsoluteParts(path, style, basePath, baseStyle);
+        return Render(root, parts, sep);
+    }
+
+    /// <summary>
+    /// 词法相对化（设计文档 §2.2 relative）：from 与 to 先各自绝对化再词法比较。
+    /// 跨盘符 / 不同 UNC 根之间不存在相对路径 → 抛 no_relative_path（退出码 1）。
+    /// Windows 风格根（盘符 / UNC）按忽略大小写比较，Unix 根按大小写敏感比较。
+    /// </summary>
+    public static string Relative(string from, string to, PathStyle style, string basePath, PathStyle baseStyle, char sep)
+    {
+        var (rootFrom, partsFrom) = AbsoluteParts(from, style, basePath, baseStyle);
+        var (rootTo, partsTo) = AbsoluteParts(to, style, basePath, baseStyle);
+        if (!RootsEqual(rootFrom, rootTo))
+        {
+            throw PathxException.NoRelativePath(rootFrom ?? "(relative)", rootTo ?? "(relative)");
+        }
+
+        // Windows 风格根下组件按忽略大小写比较（与平台文件系统语义一致），其余按 ordinal
+        StringComparison comparison = IsWindowsStyleRoot(rootFrom)
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        int common = 0;
+        while (common < partsFrom.Count && common < partsTo.Count
+            && string.Equals(partsFrom[common], partsTo[common], comparison))
+        {
+            common++;
+        }
+
+        List<string> result = [];
+        for (int i = common; i < partsFrom.Count; i++)
+        {
+            result.Add("..");
+        }
+        result.AddRange(partsTo.GetRange(common, partsTo.Count - common));
+        return result.Count == 0 ? "." : string.Join(sep, result);
+    }
+
+    /// <summary>
+    /// 结构拆分（设计文档 §2.2 split）：先做与 normalize 相同的词法折叠，再拆出结构成分。
+    /// kind 描述解释后的输入结构，不受输出分隔符影响（§2.1）。
+    /// </summary>
+    public static SplitResult Split(string input, PathStyle style, char sep)
+    {
+        if (string.IsNullOrEmpty(input))
+        {
+            throw PathxException.InvalidPath("path is empty");
+        }
+        bool posix = style == PathStyle.Unix;
+        var (root, rest) = SplitRoot(input, posix);
+        List<string> parts = CollapseSegments(rest, root is not null, posix);
+
+        string kind = ClassifyKind(root, posix);
+        string? rootOut = root is null ? null : NormalizeRootSeparators(root, sep);
+        string? fileName = parts.Count > 0 ? parts[^1] : null;
+        // dir = file_name 的父目录；无父目录（纯根 / 单一相对组件）时为 null
+        string? dir = parts.Count switch
+        {
+            0 => null,
+            1 => rootOut,
+            _ => Render(root, parts.GetRange(0, parts.Count - 1), sep),
+        };
+        var (stem, extension, extensions) = SplitExtensions(fileName);
+        return new SplitResult(input, kind, rootOut, dir, [.. parts], fileName, stem, extension, extensions);
+    }
+
+    /// <summary>
+    /// 扩展名切分（设计文档 §2.2 扩展名规则，对标 Python pathlib 的 .suffixes，均不带点）：
+    /// file_name 以 . 结尾 → 整体无扩展名；否则剥离全部前导 .（隐藏文件语义）后按 . 分段，
+    /// 首段计入 stem，其余各段按原顺序构成 extensions；extension 恒为 extensions 末项。
+    /// </summary>
+    internal static (string? Stem, string? Extension, string[]? Extensions) SplitExtensions(string? fileName)
+    {
+        if (fileName is null)
+        {
+            return (null, null, null); // 不适用字段为 null（如根路径）
+        }
+        if (fileName.EndsWith('.'))
+        {
+            return (fileName, null, []); // 以 . 结尾：整体无扩展名
+        }
+        string core = fileName.TrimStart('.');
+        string[] segments = core.Split('.');
+        if (segments.Length <= 1)
+        {
+            return (fileName, null, []); // 无扩展名（含 Makefile、.gitignore）
+        }
+        string[] extensions = segments[1..];
+        string extension = extensions[^1];
+        // stem = file_name 去掉最后一个扩展名及其点
+        string stem = fileName[..^(extension.Length + 1)];
+        return (stem, extension, extensions);
+    }
+
+    /// <summary>按解释风格判断输入是否含分隔符（posix 下 \ 是普通字符）。</summary>
+    private static bool HasSeparator(string input, bool posix)
+        => posix ? input.Contains('/') : input.AsSpan().IndexOfAny('/', '\\') >= 0;
+
+    /// <summary>绝对化为结构化 (root, parts)，供 absolute 与 relative 共用。</summary>
+    internal static (string? Root, List<string> Parts) AbsoluteParts(
+        string path, PathStyle style, string basePath, PathStyle baseStyle)
+    {
+        if (string.IsNullOrEmpty(path))
+        {
+            throw PathxException.InvalidPath("path is empty");
+        }
+        if (string.IsNullOrEmpty(basePath))
+        {
+            throw PathxException.InvalidPath("base path is empty");
+        }
+        bool posix = style == PathStyle.Unix;
+        var (root, rest) = SplitRoot(path, posix);
+        if (root is not null)
+        {
+            return (root, CollapseSegments(rest, rooted: true, posix));
+        }
+        bool basePosix = baseStyle == PathStyle.Unix;
+        var (baseRoot, baseRest) = SplitRoot(basePath, basePosix);
+        List<string> parts = CollapseSegments(baseRest, baseRoot is not null, basePosix);
+        FoldInto(parts, rest, baseRoot is not null, posix);
+        return (baseRoot, parts);
+    }
+
+    /// <summary>拆出根前缀（联合解析便捷重载，供既有测试使用）。</summary>
+    internal static (string? Root, string Remainder) SplitRoot(string input) => SplitRoot(input, posix: false);
+
+    /// <summary>
+    /// 拆出根前缀（若为绝对/带根路径）。返回 (root, 其余部分)；相对路径 root 为 null。
+    /// 联合解析支持：盘符 C:\ 与 C:、UNC \\server\share、长路径前缀 \\?\、Unix /；
+    /// posix 解析仅识别 /（恰好两个前导 / 为 POSIX 实现定义根，保留）。
+    /// </summary>
+    internal static (string? Root, string Remainder) SplitRoot(string input, bool posix)
+    {
+        if (posix)
+        {
+            if (input.Length == 0 || input[0] != '/')
+            {
+                return (null, input);
+            }
+            int slashes = 0;
+            while (slashes < input.Length && input[slashes] == '/')
+            {
+                slashes++;
+            }
+            // POSIX：恰好两个前导 / 为实现定义根；一个或三个以上折叠为单根
+            return slashes == 2 ? ("//", input[2..]) : ("/", input[slashes..]);
+        }
+
+        // 长路径前缀 \\?\（原样保留，含 \\?\C:\ 与 \\?\UNC\server\share）
+        if (input.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            string after = input[4..];
+            if (after.StartsWith("UNC", StringComparison.OrdinalIgnoreCase)
+                && (after.Length == 3 || after[3] is '\\' or '/'))
+            {
+                var (uncRoot, uncRest) = SplitUncRoot(after.Length > 3 ? after[4..] : "");
+                return (@"\\?\" + after[..3] + @"\" + uncRoot, uncRest);
+            }
+            var (innerRoot, innerRest) = SplitRoot(after);
+            return (@"\\?\" + (innerRoot ?? ""), innerRoot is null ? after : innerRest);
+        }
+
+        // UNC \\server\share（恰好两个前导分隔符 + 非分隔符；POSIX 惯例：三个及以上折叠为单根）
+        if (input.Length >= 3 && IsSep(input[0]) && IsSep(input[1]) && !IsSep(input[2]))
+        {
+            var (uncRoot, uncRest) = SplitUncRoot(input[2..]);
+            return (input[..2] + uncRoot, uncRest);
+        }
+
+        // 盘符 C:\ 或 C:
+        if (input.Length >= 2 && char.IsAsciiLetter(input[0]) && input[1] == ':')
+        {
+            bool hasSep = input.Length >= 3 && IsSep(input[2]);
+            return hasSep ? (input[..3], input[3..]) : (input[..2] + '\\', input[2..]);
+        }
+
+        // Unix 根 /
+        if (IsSep(input[0]))
+        {
+            return (input[..1], input[1..]);
+        }
+
+        return (null, input);
+    }
+
+    /// <summary>从 "server\share\x" 形式拆出 "server\share" 根。</summary>
+    private static (string Root, string Remainder) SplitUncRoot(string s)
+    {
+        int firstSep = IndexOfSep(s, 0);
+        if (firstSep < 0)
+        {
+            return (s, ""); // 只有 server，share 缺失——按原样作根
+        }
+        int secondSep = IndexOfSep(s, firstSep + 1);
+        return secondSep < 0
+            ? (s, "")
+            : (s[..secondSep], s[(secondSep + 1)..]);
+    }
+
+    /// <summary>折叠段序列（联合解析便捷重载，供既有测试使用）。</summary>
+    internal static List<string> CollapseSegments(string rest, bool rooted)
+        => CollapseSegments(rest, rooted, posix: false);
+
+    /// <summary>折叠段序列：去掉 . 与空段；.. 弹出前段；带根时根之上的 .. 吸收，相对路径保留前导 ..。</summary>
+    internal static List<string> CollapseSegments(string rest, bool rooted, bool posix)
+    {
+        List<string> parts = [];
+        FoldInto(parts, rest, rooted, posix);
+        return parts;
+    }
+
+    /// <summary>把 rest 的各段折叠进已有段列表（absolute 的词法拼接复用同一折叠规则）。</summary>
+    private static void FoldInto(List<string> parts, string rest, bool rooted, bool posix)
+    {
+        string[] segments = posix ? rest.Split('/') : rest.Split('/', '\\');
+        foreach (string seg in segments)
+        {
+            switch (seg)
+            {
+                case "" or ".":
+                    continue;
+                case "..":
+                    if (parts.Count > 0 && parts[^1] != "..")
+                    {
+                        parts.RemoveAt(parts.Count - 1);
+                    }
+                    else if (!rooted)
+                    {
+                        parts.Add(".."); // 前导 .. 无法折叠时保留
+                    }
+                    // rooted 时根之上的 .. 直接吸收
+                    continue;
+                default:
+                    parts.Add(seg);
+                    continue;
+            }
+        }
+    }
+
+    /// <summary>把 (root, parts) 渲染为路径字符串；无根且无段时为 "."。</summary>
+    private static string Render(string? root, List<string> parts, char sep)
+    {
+        if (root is null)
+        {
+            return parts.Count == 0 ? "." : string.Join(sep, parts);
+        }
+        string rootOut = NormalizeRootSeparators(root, sep);
+        if (parts.Count == 0)
+        {
+            return rootOut;
+        }
+        // 根已带结尾分隔符（如 C:\、/、\\server\share\）则直接拼接
+        return EndsWithSeparator(rootOut)
+            ? rootOut + string.Join(sep, parts)
+            : rootOut + sep + string.Join(sep, parts);
+    }
+
+    /// <summary>根前缀内部分隔符统一为输出风格（\\?\ 前缀除外，必须保持反斜杠）。</summary>
+    private static string NormalizeRootSeparators(string root, char sep)
+    {
+        if (root.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return root; // 长路径前缀语法固定使用反斜杠，原样保留
+        }
+        if (root.Length >= 2 && IsSep(root[0]) && IsSep(root[1]))
+        {
+            // UNC：统一为输出分隔符风格
+            return string.Create(root.Length, (root, sep), static (span, state) =>
+            {
+                for (int i = 0; i < state.root.Length; i++)
+                {
+                    span[i] = IsSep(state.root[i]) ? state.sep : state.root[i];
+                }
+            });
+        }
+        if (root.Length == 3 && root[1] == ':')
+        {
+            return $"{root[0]}:{sep}"; // 盘符根跟随输出风格
+        }
+        if (root.Length == 1 && IsSep(root[0]))
+        {
+            return sep.ToString();
+        }
+        return root;
+    }
+
+    /// <summary>split.kind 判定：windows（盘符）、unc、unix（/ 开头）、relative（§2.2）。</summary>
+    private static string ClassifyKind(string? root, bool posix)
+    {
+        if (root is null)
+        {
+            return "relative";
+        }
+        if (posix)
+        {
+            return "unix"; // posix 解释下带根只可能是 / 开头
+        }
+        if (root.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return root[4..].StartsWith("UNC", StringComparison.OrdinalIgnoreCase) ? "unc" : "windows";
+        }
+        if (root.Length >= 2 && root[1] == ':')
+        {
+            return "windows";
+        }
+        if (root.Length >= 2 && IsSep(root[0]) && IsSep(root[1]))
+        {
+            return "unc";
+        }
+        return "unix";
+    }
+
+    /// <summary>根等价判断：分隔符风格无关；Windows 风格根（盘符 / UNC）忽略大小写。</summary>
+    private static bool RootsEqual(string? a, string? b)
+    {
+        if (a is null || b is null)
+        {
+            return a is null && b is null;
+        }
+        string ka = CanonicalRootKey(a);
+        string kb = CanonicalRootKey(b);
+        return string.Equals(ka, kb, StringComparison.Ordinal);
+    }
+
+    /// <summary>根的规范比较键：分隔符统一为 /；Windows 风格根转小写（忽略大小写语义）。</summary>
+    private static string CanonicalRootKey(string root)
+    {
+        string key = root.Replace('\\', '/');
+        return IsWindowsStyleRoot(root) ? key.ToLowerInvariant() : key;
+    }
+
+    /// <summary>是否 Windows 风格根（盘符 / UNC / \\?\ 前缀）——决定比较是否忽略大小写。</summary>
+    private static bool IsWindowsStyleRoot(string? root)
+        => root is not null
+            && ((root.Length >= 2 && root[1] == ':')
+                || (root.Length >= 2 && IsSep(root[0]) && IsSep(root[1])));
+
+    private static bool EndsWithSeparator(string s) => s.Length > 0 && IsSep(s[^1]);
+
+    private static bool IsSep(char c) => c is '/' or '\\';
+
+    private static int IndexOfSep(string s, int start)
+    {
+        for (int i = start; i < s.Length; i++)
+        {
+            if (IsSep(s[i]))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+}
