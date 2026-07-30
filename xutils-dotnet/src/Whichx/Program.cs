@@ -7,8 +7,9 @@ namespace Whichx;
 
 /// <summary>
 /// whichx 入口：System.CommandLine 装配（设计文档 §2）。
-/// v0.1 全量：resolve（含 stdin 批处理）与 path（--missing / --duplicates）两个子命令，
-/// 全局 --json / -q / -v / --no-color，双轨输出。只读查询，无 --dry-run（设计文档 §2.1）。
+/// v0.2 全量：resolve（含 stdin 批处理、--trace / --probe-version）与 path（--missing / --duplicates），
+/// 两子命令均支持 --env 环境快照替换；全局 --json / -q / -v / --no-color，双轨输出。
+/// 只读查询，无 --dry-run（设计文档 §2.1）。
 /// </summary>
 public static class Program
 {
@@ -113,6 +114,27 @@ public static class Program
             Verbose: parseResult.GetValue(globals.Verbose),
             Color: ConsoleMode.StderrColorEnabled(parseResult.GetValue(globals.NoColor)));
 
+    /// <summary>--env 选项（resolve 与 path 均接受，设计文档 §2.3）：每子命令各建一个实例。</summary>
+    private static Option<string> BuildEnvOption() => new("--env")
+    {
+        Description = "从 JSON 快照文件读取 path / pathext 替代当前环境（只读查询）",
+        HelpName = "file",
+    };
+
+    /// <summary>统一错误出口：JSON 轨输出 result=null 的 envelope，人类轨写 stderr（conventions §3.2）。</summary>
+    private static int FailEnvelope(RunContext ctx, string command, WhichxException e)
+    {
+        if (ctx.Json)
+        {
+            Console.WriteLine(JsonOut.Envelope(command, null, e));
+        }
+        else
+        {
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.Color)} {e.Message}");
+        }
+        return e.ExitCode;
+    }
+
     // ---- resolve ----
 
     private static Command BuildResolveCommand(GlobalOptions globals, ToolEnvironment env)
@@ -121,35 +143,82 @@ public static class Program
         {
             Description = "要解析的命令名；使用 - 从 stdin 逐行读入",
         };
+        var envOption = BuildEnvOption();
+        var traceOption = new Option<bool>("--trace")
+        {
+            Description = "对每个候选做只读类型判定（binary / symlink / shim / script / unknown）并展示转发链，绝不执行候选",
+        };
+        var probeVersionOption = new Option<bool>("--probe-version")
+        {
+            Description = "只读探测每个候选的文件版本（Windows 读 PE VERSIONINFO 资源；无法获取 → null），绝不执行目标命令",
+        };
         var command = new Command("resolve", "命令解析：执行与操作系统一致的 PATH 搜索，输出 Selected / Candidates / PATH precedence（只探测、不执行）");
         command.Arguments.Add(commandArgument);
+        command.Options.Add(envOption);
+        command.Options.Add(traceOption);
+        command.Options.Add(probeVersionOption);
 
         command.SetAction(parseResult =>
         {
             string name = parseResult.GetRequiredValue(commandArgument);
             RunContext ctx = Context(parseResult, globals);
-            VerboseNote(ctx, env, resolveMode: true);
+            bool trace = parseResult.GetValue(traceOption);
+            bool probeVersion = parseResult.GetValue(probeVersionOption);
+            // --env：先加载快照替换环境，失败（不存在 4 / 非法 3）直接结束，不读 stdin
+            ToolEnvironment effective;
+            try
+            {
+                string? envFile = parseResult.GetValue(envOption);
+                effective = envFile is null ? env : env.WithSnapshot(EnvSnapshot.Load(envFile));
+            }
+            catch (WhichxException e)
+            {
+                return FailEnvelope(ctx, "resolve", e);
+            }
+            VerboseNote(ctx, effective, resolveMode: true);
             return name == "-"
-                ? RunResolveBatch(ctx, env)
-                : RunResolveSingle(ctx, env, name);
+                ? RunResolveBatch(ctx, effective, trace, probeVersion)
+                : RunResolveSingle(ctx, effective, name, trace, probeVersion);
         });
         return command;
     }
 
+    /// <summary>
+    /// v0.2 扩展字段的丰富化（设计文档 §2.3）：--trace 时对每个候选做只读类型判定，
+    /// --probe-version 时只读探测文件版本；未请求任何扩展时返回原 result，输出与 v0.1 字节级一致。
+    /// </summary>
+    private static object Enrich(ResolveResult result, ToolEnvironment env, bool trace, bool probeVersion)
+        => !trace && !probeVersion
+            ? result
+            : new ExtendedResolveResult(result.Command, result.Selected,
+                [.. result.Candidates.Select(c => new ExtendedCandidate(
+                    c.Path, c.Directory, c.PathIndex,
+                    trace ? TraceClassifier.Classify(c.Path, env.IsWindows, env.Inspector) : null,
+                    probeVersion,
+                    probeVersion ? env.Inspector.FileVersion(c.Path) : null))]);
+
+    /// <summary>人类轨三段报告的统一入口（原始 / 扩展两种 result）。</summary>
+    private static string HumanBlock(object payload) => payload switch
+    {
+        ExtendedResolveResult extended => extended.ToHumanBlock(),
+        _ => ((ResolveResult)payload).ToHumanBlock(),
+    };
+
     /// <summary>单命令解析：人类轨三段报告 / -q 仅 Selected / JSON envelope（设计文档 §2.2）。</summary>
-    private static int RunResolveSingle(RunContext ctx, ToolEnvironment env, string name)
+    private static int RunResolveSingle(RunContext ctx, ToolEnvironment env, string name, bool trace, bool probeVersion)
     {
         try
         {
             ResolveResult result = CommandResolver.Resolve(
                 name, env.ResolvedPathEntries, env.PathExtensions, env.IsWindows, env.Probe);
+            object payload = Enrich(result, env, trace, probeVersion);
             if (result.Selected is null)
             {
                 // 未命中：结果为否 → 退出码 1；JSON 形态保留 result（设计文档 §4.1 定稿决策）
                 WhichxException error = WhichxException.NotFound(name);
                 if (ctx.Json)
                 {
-                    Console.WriteLine(JsonOut.Envelope("resolve", result, error));
+                    Console.WriteLine(JsonOut.Envelope("resolve", payload, error));
                 }
                 else
                 {
@@ -158,21 +227,13 @@ public static class Program
                 return error.ExitCode;
             }
             Console.WriteLine(ctx.Json
-                ? JsonOut.Envelope("resolve", result)
-                : ctx.Quiet ? result.Selected : result.ToHumanBlock());
+                ? JsonOut.Envelope("resolve", payload)
+                : ctx.Quiet ? result.Selected : HumanBlock(payload));
             return ExitCodes.Ok;
         }
         catch (WhichxException e)
         {
-            if (ctx.Json)
-            {
-                Console.WriteLine(JsonOut.Envelope("resolve", null, e));
-            }
-            else
-            {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.Color)} {e.Message}");
-            }
-            return e.ExitCode;
+            return FailEnvelope(ctx, "resolve", e);
         }
     }
 
@@ -180,8 +241,9 @@ public static class Program
     /// stdin 批处理（设计文档 §2.4）：人类轨紧凑单行 / 机器轨 JSONL（未命中行 selected=null、candidates=[]，
     /// 名称非法行附 error 对象，保证一行输入一行输出）；空行与全空白行直接跳过；
     /// 人类轨某行失败时错误写 stderr 并继续；最终退出码 = 所有行中出现过的最大退出码。
+    /// --trace / --probe-version 时仅 JSONL 行携带扩展字段，人类轨保持紧凑单行形态（扩展信息归机器轨）。
     /// </summary>
-    private static int RunResolveBatch(RunContext ctx, ToolEnvironment env)
+    private static int RunResolveBatch(RunContext ctx, ToolEnvironment env, bool trace, bool probeVersion)
     {
         int worst = ExitCodes.Ok;
         string? line;
@@ -201,7 +263,7 @@ public static class Program
                     // 机器轨：未命中行仍输出 result 对象（与单命令 envelope 决策同构）；人类轨：错误写 stderr
                     if (ctx.Json)
                     {
-                        Console.WriteLine(JsonOut.Line(result));
+                        Console.WriteLine(JsonOut.Line(Enrich(result, env, trace, probeVersion)));
                     }
                     else
                     {
@@ -213,7 +275,7 @@ public static class Program
                 else
                 {
                     Console.WriteLine(ctx.Json
-                        ? JsonOut.Line(result)
+                        ? JsonOut.Line(Enrich(result, env, trace, probeVersion))
                         : ctx.Quiet ? result.Selected : result.ToBatchLine());
                 }
             }
@@ -247,16 +309,29 @@ public static class Program
         {
             Description = "仅列重复目录（纯词法规范化判定）",
         };
+        var envOption = BuildEnvOption();
         var command = new Command("path", "PATH 诊断：健康检查（缺失目录、重复目录）；无 flag 时输出全量报告");
         command.Options.Add(missingOption);
         command.Options.Add(duplicatesOption);
+        command.Options.Add(envOption);
 
         command.SetAction(parseResult =>
         {
             RunContext ctx = Context(parseResult, globals);
             bool filterMissing = parseResult.GetValue(missingOption);
             bool filterDuplicates = parseResult.GetValue(duplicatesOption);
-            return RunPath(ctx, env, filterMissing, filterDuplicates);
+            // --env：在快照环境下诊断 PATH（设计文档 §2.3：resolve 与 path 均接受）
+            ToolEnvironment effective;
+            try
+            {
+                string? envFile = parseResult.GetValue(envOption);
+                effective = envFile is null ? env : env.WithSnapshot(EnvSnapshot.Load(envFile));
+            }
+            catch (WhichxException e)
+            {
+                return FailEnvelope(ctx, "path", e);
+            }
+            return RunPath(ctx, effective, filterMissing, filterDuplicates);
         });
         return command;
     }
@@ -378,7 +453,8 @@ internal sealed record ToolEnvironment(
     IReadOnlyList<string> PathEntries,
     IReadOnlyList<string> ResolvedPathEntries,
     IReadOnlyList<string> PathExtensions,
-    IExecutableProbe Probe)
+    IExecutableProbe Probe,
+    IFileInspector Inspector)
 {
     /// <summary>
     /// 读取当前进程环境：PATH 拆分、PATHEXT 按实际声明序（Unix 忽略，设计文档 §5）。
@@ -401,7 +477,29 @@ internal sealed record ToolEnvironment(
             isWindows
                 ? CommandResolver.ParsePathExt(Environment.GetEnvironmentVariable("PATHEXT"))
                 : [],
-            new SystemExecutableProbe());
+            new SystemExecutableProbe(),
+            new SystemFileInspector());
+    }
+
+    /// <summary>
+    /// --env：以快照的 path / pathext 构造替换环境（设计文档 §2.3）。
+    /// pathext 省略时沿用当前进程值；占位符展开仍按当前进程环境（快照仅含 path/pathext 两字段，
+    /// 其余变量无从替换，取当前环境为最佳近似）；探针与平台规则不变。
+    /// </summary>
+    internal ToolEnvironment WithSnapshot(EnvSnapshotDto snapshot)
+    {
+        IReadOnlyList<string> entries = CommandResolver.SplitPathEntries(snapshot.Path, IsWindows);
+        return this with
+        {
+            PathIsSet = !string.IsNullOrEmpty(snapshot.Path),
+            PathEntries = entries,
+            ResolvedPathEntries = IsWindows
+                ? [.. entries.Select(Environment.ExpandEnvironmentVariables)]
+                : entries,
+            PathExtensions = snapshot.Pathext is null || !IsWindows
+                ? PathExtensions
+                : CommandResolver.ParsePathExt(snapshot.Pathext),
+        };
     }
 }
 

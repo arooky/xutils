@@ -1,9 +1,71 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Whichx;
 
 /// <summary>resolve 的候选项（JSON schema：path, directory, path_index，设计文档 §4.2）。</summary>
 public sealed record ResolveCandidate(string Path, string Directory, int PathIndex);
+
+/// <summary>
+/// --trace 的判定结果（JSON schema：type, target, chain，设计文档 §4.2）。
+/// type ∈ binary|symlink|shim|script|unknown；target 为直接转发/链接目标（无法解析 → null）；
+/// chain 为完整解析链（首元素为候选自身，无转发 → []）。
+/// </summary>
+public sealed record TraceDto(string Type, string? Target, IReadOnlyList<string> Chain);
+
+/// <summary>
+/// v0.2 扩展候选项：--trace / --probe-version 时替代 ResolveCandidate（设计文档 §4.2）。
+/// 序列化由手写转换器完成：未请求的扩展字段整体省略，与 v0.1 输出保持字节级兼容；
+/// VersionProbed 区分"未请求探测（省略字段）"与"探测无结果（file_version 输出显式 null）"。
+/// </summary>
+[JsonConverter(typeof(ExtendedCandidateConverter))]
+public sealed record ExtendedCandidate(
+    string Path, string Directory, int PathIndex, TraceDto? Trace, bool VersionProbed, string? FileVersion);
+
+/// <summary>
+/// v0.2 扩展 result：结构与 ResolveResult 同构，候选项为 ExtendedCandidate（设计文档 §4.2）。
+/// </summary>
+public sealed record ExtendedResolveResult(string Command, string? Selected, ExtendedCandidate[] Candidates)
+{
+    /// <summary>
+    /// 人类轨三段报告（与 ResolveResult.ToHumanBlock 同一格式），候选行下追加缩进的注解行：
+    /// "trace: {type}" + 链的后续跳（chain 首元素为候选自身，已在上一行展示，不重复）；
+    /// "version: {版本|(none)}"（仅 --probe-version 时）。
+    /// </summary>
+    public string ToHumanBlock()
+    {
+        var sb = new StringBuilder();
+        sb.Append($"Command: {Command}\n\n");
+        sb.Append("Selected:\n");
+        sb.Append($"  {Selected}\n\n");
+        sb.Append("Candidates:\n");
+        for (int i = 0; i < Candidates.Length; i++)
+        {
+            sb.Append($"  {i + 1}. {Candidates[i].Path}\n");
+            if (Candidates[i].Trace is TraceDto trace)
+            {
+                string arrows = trace.Chain.Count > 1
+                    ? " -> " + string.Join(" -> ", trace.Chain.Skip(1))
+                    : "";
+                sb.Append($"     trace: {trace.Type}{arrows}\n");
+            }
+            if (Candidates[i].VersionProbed)
+            {
+                sb.Append($"     version: {Candidates[i].FileVersion ?? "(none)"}\n");
+            }
+        }
+        sb.Append("\nPATH precedence:\n");
+        var seen = new HashSet<int>();
+        foreach (ExtendedCandidate candidate in Candidates)
+        {
+            if (seen.Add(candidate.PathIndex))
+            {
+                sb.Append($"  [{candidate.PathIndex:00}] {candidate.Directory}\n");
+            }
+        }
+        return sb.ToString().TrimEnd('\n');
+    }
+}
 
 /// <summary>
 /// resolve 的 result（JSON schema：command, selected, candidates[]，设计文档 §4.2）。

@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.1.0 · 修订：2026-07-30
+> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.2.0 · 修订：2026-07-31
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
 
@@ -107,7 +107,7 @@ whichx path --duplicates --json
 
 ### 2.3 子命令与选项（v0.2+ 扩展）
 
-> 当前实现仅覆盖 v0.1，本节为后续版本设计。
+> v0.2 已实现本节全部三项能力（`--trace` / `--env` / `--probe-version`）。
 
 #### `resolve <command> --trace` — shim / 符号链接 / 脚本转发判定
 
@@ -119,6 +119,9 @@ whichx resolve dotnet --trace --json   # → candidates 元素追加 trace 对�
 ```
 
 - 无法识别的类型输出 `"unknown"`，不视为错误
+- trace 对象语义（v0.2 实现时定稿）：`target` 为直接转发/链接目标（无法只读解析时为 `null`，如 App Execution Alias）；`chain` 为完整解析链，首元素为候选自身，无可解析的转发目标时为 `[]`
+- 判定序（v0.2 实现时定稿）：Windows：符号链接（`FileSystemInfo.LinkTarget` 逐跳追踪，防环 + 8 跳上限）→ App Execution Alias（0 字节重解析点）→ Scoop shim（旁置 `.shim` 文件的 `path =` 行）→ `.cmd`/`.bat` 转发（含 `%*` 行启发式提取，`%~dp0` 按脚本目录展开）→ MZ 魔数；Unix：符号链接 → shebang 脚本（`exec` 行提取）→ ELF/Mach-O 魔数；余为 `unknown`
+- 人类轨在候选行下缩进展示 `trace: {type} -> 链后续跳`；stdin 批处理时扩展字段仅 JSONL 行携带，人类轨保持紧凑单行形态
 - v0.1 不提供本 flag；Scoop shim 与 App Execution Alias 在 v0.1 仅作为普通文件命中（§5）
 
 #### `--env <file>` — 环境快照替换（`resolve` 与 `path` 均接受）
@@ -131,7 +134,8 @@ whichx resolve dotnet --env terminal-b.json    # 两次调用 + diff 即完成�
 ```
 
 - 快照文件不存在 → `error.code="env_file_not_found"`，退出码 **4**
-- 快照格式非法（非 JSON 或缺 `path` 字段）→ `error.code="invalid_env_file"`，退出码 **3**
+- 快照格式非法（非 JSON 或缺 `path` 字段）→ `error.code="invalid_env_file"`，退出码 **3**；文件存在但不可读同按格式非法处理（v0.2 实现时定稿）
+- 语义细节（v0.2 实现时定稿）：快照键名大小写不敏感（宽容 PowerShell 导出）；`pathext` 省略时沿用当前进程值；快照 PATH 目录项的环境变量占位符仍按当前进程环境展开（快照仅含两字段，取当前环境为最佳近似）；stdin 批处理下快照加载失败直接结束，不读 stdin
 - 仅做单快照替换语义；持续性环境漂移对比是 driftx 的领域（§6）
 
 #### `resolve <command> --probe-version` — 版本探测（只读）
@@ -142,6 +146,9 @@ whichx resolve dotnet --env terminal-b.json    # 两次调用 + diff 即完成�
 whichx resolve dotnet --probe-version          # → 每个候选附文件版本（可为 null）
 whichx resolve java --probe-version --json
 ```
+
+- 实现（v0.2 定稿）：`FileVersionInfo.GetVersionInfo` 只读解析 PE 版本资源（非反射，AOT 兼容，由 IsAotCompatible + TreatWarningsAsErrors 构建验证无 IL 警告）；非 PE / 无版本信息 / 不可访问 → `null`（空串归一 `null`），不视为错误
+- 人类轨在候选行下缩进展示 `version: {版本}`，探测无结果展示 `version: (none)`；可与 `--trace` 组合
 
 ### 2.4 stdin 批处理（v0.1 起支持）
 
@@ -170,7 +177,7 @@ cat tools.txt | whichx resolve - --json        # 每行一个 JSON 对象（JSON
 | 10-63 | 暂无占用 | — |
 | 124 | 超时 | （预留，无长耗时操作） |
 
-v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3。
+v0.2 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照文件不存在）。
 
 ## 4. JSON 输出
 
@@ -179,7 +186,7 @@ v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3。
 ```json
 {
   "tool": "whichx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -199,7 +206,7 @@ v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3。
 ```json
 {
   "tool": "whichx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -214,7 +221,7 @@ v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3。
 ```json
 {
   "tool": "whichx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "resolve",
   "ok": false,
   "result": null,

@@ -29,15 +29,68 @@ public sealed record EnvelopeDto(
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(ResolveResult))]
+[JsonSerializable(typeof(ExtendedResolveResult))]
 [JsonSerializable(typeof(BatchErrorLine))]
 [JsonSerializable(typeof(PathReportResult))]
 public sealed partial class WhichxJsonContext : JsonSerializerContext;
+
+/// <summary>
+/// ExtendedCandidate 的手写序列化（AOT 安全，无反射）：path / directory / path_index 恒输出；
+/// trace 仅在 --trace 请求时输出，file_version 仅在 --probe-version 请求时输出
+/// （字段名与嵌套对象手写，保证未请求时整体省略、探测无结果时输出显式 null，
+/// 设计文档 §4.2）。只写不读（whichx 不反序列化自身输出）。
+/// </summary>
+public sealed class ExtendedCandidateConverter : JsonConverter<ExtendedCandidate>
+{
+    public override ExtendedCandidate Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => throw new NotSupportedException("ExtendedCandidate 仅用于输出序列化");
+
+    public override void Write(Utf8JsonWriter writer, ExtendedCandidate value, JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("path", value.Path);
+        writer.WriteString("directory", value.Directory);
+        writer.WriteNumber("path_index", value.PathIndex);
+        if (value.Trace is TraceDto trace)
+        {
+            writer.WriteStartObject("trace");
+            writer.WriteString("type", trace.Type);
+            if (trace.Target is null)
+            {
+                writer.WriteNull("target");
+            }
+            else
+            {
+                writer.WriteString("target", trace.Target);
+            }
+            writer.WriteStartArray("chain");
+            foreach (string hop in trace.Chain)
+            {
+                writer.WriteStringValue(hop);
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+        if (value.VersionProbed)
+        {
+            if (value.FileVersion is null)
+            {
+                writer.WriteNull("file_version");
+            }
+            else
+            {
+                writer.WriteString("file_version", value.FileVersion);
+            }
+        }
+        writer.WriteEndObject();
+    }
+}
 
 /// <summary>JSON 轨输出（docs/conventions.md §3.2；envelope 与 JSONL 两种形态）。</summary>
 public static class JsonOut
 {
     public const string ToolName = "whichx";
-    public const string ToolVersion = "0.1.0";
+    public const string ToolVersion = "0.2.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(WhichxJsonContext.Default.Options)
