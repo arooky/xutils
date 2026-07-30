@@ -1,0 +1,25 @@
+# Rust
+target/
+# 注：二进制项目的 Cargo.lock 应提交，不要忽略
+
+# Go
+*.exe
+*.test
+*.out
+
+# C# / .NET
+bin/
+obj/
+*.user
+
+# Editors / OS
+.vs/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+
+# 评审转储残留（会话中临时生成的 diff 转储文件，不提交）
+.tmp-*.diff
+_review_diff.txt

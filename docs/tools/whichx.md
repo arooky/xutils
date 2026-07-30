@@ -1,0 +1,304 @@
+# whichx — 命令解析与 PATH 诊断工具
+
+> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.1.0 · 修订：2026-07-30
+> 遵循 [docs/conventions.md](../conventions.md) 全局契约
+> 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
+
+## 1. 一句话定位
+
+回答"输入一个命令名，系统究竟会执行哪个文件"，并诊断 PATH 本身的健康度（缺失目录、重复目录）；**只读查询**——绝不修改 PATH，绝不执行目标命令。
+
+## 2. 命令面
+
+```
+whichx <subcommand> [args] [flags]
+```
+
+入口形态论证（conventions §1.1）：whichx 包含两类相互独立的操作——**命令解析**（对命令名执行 PATH 搜索）与 **PATH 诊断**（对 PATH 本身做健康检查），属"多个独立操作/工作流"→ 子命令式。命令解析入口定稿为显式子命令 `whichx resolve <command>`，**不采用**早期方案的平坦默认入口 `whichx <command>`，理由：
+
+1. 平坦默认入口与 `path` 子命令共享同一词位：`whichx path` 将无法区分"解析名为 path 的命令"与"PATH 诊断"，歧义不可消解（`path` 恰是 Windows 上真实存在的 cmd 内建词，正是本工具的典型查询对象）；
+2. 按 §1.1 判断标准：`resolve` / `path` 是动词/名词单数的操作，命令名是名词参数（对什么执行），选项是修饰（怎样执行），形态自然；
+3. 与 pathx 的子命令面保持跨工具一致，学会一个等于学会全部。
+
+### 2.0 版本分期
+
+| 阶段 | 子命令 / 能力 | 说明 |
+|------|--------------|------|
+| **v0.1（第一版）** | `resolve`（含 stdin 批处理）· `path`（全量诊断 + `--missing` + `--duplicates`） | 最小可用集，即"第一版功能"+ 后续扩展中的两项 PATH 诊断 |
+| v0.2+（扩展） | `resolve --trace` · `--env <file>` · `resolve --probe-version` | "后续扩展"；本文档一并设计，实现按期交付 |
+
+### 2.1 全局 flag（继承全局契约）
+
+| Flag | 说明 |
+|------|------|
+| `--json` | 机器轨输出（见 §4）——早期方案的 `--format json` 定稿为全局保留字 `--json`（conventions §1.2） |
+| `-q, --quiet` | 只输出结果本身：`resolve` 仅打印 Selected 单行（传统 which 形态）；`path` 仅打印目录路径本身（无序号与标注） |
+| `-v, --verbose` | 详细模式（如显示 PATH 拆分结果与逐目录探测过程），可叠加 `-vv` |
+| `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--help` 含真实示例与退出码表，conventions §1.3/§2） |
+
+whichx 是纯只读查询工具，无修改系统状态的操作，故不提供 `--dry-run`。
+
+### 2.2 子命令（v0.1 第一版）
+
+#### `resolve <command>` — 命令解析
+
+对命令名执行与操作系统一致的 PATH 搜索，输出 Selected（首个命中，即实际会被执行的文件）、Candidates（全部命中及次序）与 PATH precedence（命中目录在 PATH 中的序号）。只探测文件存在性与可执行性，不执行任何候选。
+
+```bash
+whichx resolve dotnet          # → Selected / Candidates / PATH precedence 三段报告
+whichx resolve dotnet -q       # → 仅输出 C:\Program Files\dotnet\dotnet.exe（传统 which 形态）
+whichx resolve git --json      # → 标准 envelope（见 §4.1）
+```
+
+人类轨输出：
+
+```
+Command: dotnet
+
+Selected:
+  C:\Program Files\dotnet\dotnet.exe
+
+Candidates:
+  1. C:\Program Files\dotnet\dotnet.exe
+  2. D:\Scoop\shims\dotnet.exe
+
+PATH precedence:
+  [04] C:\Program Files\dotnet
+  [11] D:\Scoop\shims
+```
+
+规则：
+- Selected 恒等于 Candidates 首项；候选次序 = PATH 目录序优先，同目录内 Windows 按 PATHEXT 声明序（§5），与 CreateProcess / shell 的实际选择一致
+- PATH precedence 段由 candidates 的 `directory` / `path_index` 去重派生（人类轨与机器轨同一数据模型，conventions §3.1）；序号为 1-based
+- 输出为"目录 + 文件名"词法拼接的绝对路径；不解析符号链接、不还原真实大小写（那是 v0.2 `--trace` 与 pathx `resolve` 的领域）
+- 重复 PATH 目录导致的重复命中原样保留（反映真实搜索次序），治理归 `path --duplicates`
+- 未命中 → `error.code="not_found"`，退出码 **1**（结果为否，与传统 which 语义一致；JSON 形态见 §4.1）
+- 命令名含路径分隔符（`/` 或 `\`）、盘符或平台非法文件名字符，或为空串 → `error.code="invalid_command_name"`，退出码 **3**（whichx 只做 PATH 搜索，不解析路径式调用如 `bin/dotnet`）
+- PATH 未设置或为空 → 按未命中处理（退出码 **1**），`-v` 时 stderr 说明
+
+#### `path [--missing] [--duplicates]` — PATH 诊断
+
+对 PATH 本身做健康检查。无 flag 时输出全量报告（每项的序号、存在性、重复标注）；`--missing` 仅列不存在的目录；`--duplicates` 仅列重复目录；两 flag 可同时给出（过滤条件取并集）。发现任何问题 → 退出码 **1**（检查型命令用退出码表达结果，conventions §2；`ok` 仍为 `true`，对齐 pathx `same` 先例）。
+
+```bash
+whichx path                    # 全量报告；无问题 → 退出码 0
+whichx path --missing          # 仅缺失目录；发现任意缺失 → 退出码 1
+whichx path --duplicates --json
+```
+
+人类轨全量报告示例：
+
+```
+[01] C:\Windows\system32
+[02] C:\Windows
+[07] D:\OldTools              missing
+[11] C:\Windows               duplicate of [02]
+```
+
+统计行（如 `2 problems: 1 missing, 1 duplicate`）写 stderr（提示性信息，stdout 只放结果数据，conventions §3.1），`-q` 时抑制。
+
+规则：
+- 重复判定为**纯词法**规范化比较：剥离目录项两端双引号（Windows PATH 语义）、去尾部分隔符；Windows 额外忽略大小写与 `/`/`\` 差异；不解析符号链接、不展开环境变量；`duplicate_of` 指向首次出现项的序号
+- 空项（连续分隔符产生）跳过、不占序号；相对目录项（如 `.`）按当前工作目录解释后探测存在性，`-v` 时提示
+- 存在性探测失败（如无权限）按不存在处理并在 `-v` 时 stderr 说明，不报退出码 5（v0.1 决策，见 §3）
+- PATH 未设置 → 空清单、计数为 0、退出码 **0**，stderr 警告
+
+### 2.3 子命令与选项（v0.2+ 扩展）
+
+#### `resolve <command> --trace` — shim / 符号链接 / 脚本转发判定
+
+对每个候选做**只读**类型判定并输出转发链：`binary`（普通可执行文件）、`symlink`（符号链接，含链式目标）、`shim`（Scoop shim、App Execution Alias 等启动垫片）、`script`（`.cmd`/`.bat`/shell 脚本转发）。判定手段限于读文件头、重解析点元数据与文本内容，**绝不执行候选**。
+
+```bash
+whichx resolve python --trace          # → 每个候选附类型与转发目标
+whichx resolve dotnet --trace --json   # → candidates 元素追加 trace 对象（§4.2）
+```
+
+- 无法识别的类型输出 `"unknown"`，不视为错误
+- v0.1 不提供本 flag；Scoop shim 与 App Execution Alias 在 v0.1 仅作为普通文件命中（§5）
+
+#### `--env <file>` — 环境快照替换（`resolve` 与 `path` 均接受）
+
+从 JSON 快照文件读取 `path` / `pathext` 替代当前进程环境，做**只读**的"在那个环境下会解析到什么"查询。快照格式：`{ "path": "<PATH 原文>", "pathext": "<PATHEXT 原文，可省略>" }`，由用户自行导出（如 PowerShell：`@{ path = $env:PATH; pathext = $env:PATHEXT } | ConvertTo-Json > terminal-a.json`）。
+
+```bash
+whichx resolve dotnet --env terminal-a.json
+whichx resolve dotnet --env terminal-b.json    # 两次调用 + diff 即完成环境对比（组合式）
+```
+
+- 快照文件不存在 → `error.code="env_file_not_found"`，退出码 **4**
+- 快照格式非法（非 JSON 或缺 `path` 字段）→ `error.code="invalid_env_file"`，退出码 **3**
+- 仅做单快照替换语义；持续性环境漂移对比是 driftx 的领域（§6）
+
+#### `resolve <command> --probe-version` — 版本探测（只读）
+
+早期方案的 `whichx dotnet --version` 与全局保留字 `-V/--version` 冲突，定稿改名 `--probe-version`。探测手段为**只读**：Windows 读取 PE VERSIONINFO 资源；无法只读获取时输出 `null`。**绝不通过执行目标命令获取版本**——核心边界（§1）不因该功能松动。
+
+```bash
+whichx resolve dotnet --probe-version          # → 每个候选附文件版本（可为 null）
+whichx resolve java --probe-version --json
+```
+
+### 2.4 stdin 批处理（v0.1 起支持）
+
+仅 `resolve` 支持 `-` 从 stdin 逐行读入命令名（`path` 无输入参数，不适用）。典型场景：批量核对开发环境依赖清单。
+
+```bash
+Get-Content tools.txt | whichx resolve -
+cat tools.txt | whichx resolve - --json        # 每行一个 JSON 对象（JSONL）
+```
+
+- 人类轨：每行输出紧凑单行形态 `<command> -> <selected>`；某行失败（未命中/名称非法）时错误写 stderr，继续处理后续行
+- 机器轨：JSONL，每行一个完整 result 对象（`command` 字段即对应输入行），不带外层 envelope；未命中行 `selected` 为 `null`、`candidates` 为 `[]`
+- 最终退出码 = 所有行中出现过的**最大**退出码（全部命中为 0）
+
+## 3. 退出码表
+
+| 退出码 | 含义 | 触发场景 |
+|--------|------|----------|
+| 0 | 成功 | `resolve` 命中；`path` 检查未发现问题 |
+| 1 | 一般性失败 / 结果为否 | `resolve` 命令未命中（与传统 which 语义一致）；`path` 发现缺失或重复目录 |
+| 2 | 用法错误 | 未知子命令、缺少必需参数、非法 flag |
+| 3 | 输入无效 | 命令名含路径分隔符/盘符/非法字符或为空串；v0.2+ `--env` 快照格式非法 |
+| 4 | 资源不存在 | v0.2+ `--env` 快照文件不存在（**注意**：命令未命中不用 4——`resolve` 是检查型命令，"结果为否"归退出码 1） |
+| 5 | 权限不足 | （预留；v0.1 对无法读取的 PATH 目录按不存在处理并 `-v` 提示，不报 5） |
+| 10-63 | 暂无占用 | — |
+| 124 | 超时 | （预留，无长耗时操作） |
+
+v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3。
+
+## 4. JSON 输出
+
+### 4.1 Envelope
+
+```json
+{
+  "tool": "whichx",
+  "version": "0.1.0",
+  "command": "resolve",
+  "ok": true,
+  "result": {
+    "command": "dotnet",
+    "selected": "C:\\Program Files\\dotnet\\dotnet.exe",
+    "candidates": [
+      { "path": "C:\\Program Files\\dotnet\\dotnet.exe", "directory": "C:\\Program Files\\dotnet", "path_index": 4 },
+      { "path": "D:\\Scoop\\shims\\dotnet.exe", "directory": "D:\\Scoop\\shims", "path_index": 11 }
+    ]
+  },
+  "error": null
+}
+```
+
+未命中时（`ok=false` 出错示例一）：
+
+```json
+{
+  "tool": "whichx",
+  "version": "0.1.0",
+  "command": "resolve",
+  "ok": false,
+  "result": { "command": "foo", "selected": null, "candidates": [] },
+  "error": { "code": "not_found", "message": "command 'foo' not found in PATH" }
+}
+```
+
+> 定稿决策：`not_found` 时 `result` 不置 `null` 而是保留 `selected=null`、`candidates=[]`——未命中仍是有信息量的查询结果（确认搜索已执行且候选为空），脚本可统一从 `result` 读取，且与 stdin 批处理 JSONL 未命中行同构（§2.4）；`error` 字段同时表达"结果为否"供统一错误处理。conventions §3.2 只约定出错时 `ok=false` 与 `error` 的形状，未强制 `result` 为 `null`。
+
+命令名非法时（`ok=false` 出错示例二，`result` 为 `null`——本例操作未执行）：
+
+```json
+{
+  "tool": "whichx",
+  "version": "0.1.0",
+  "command": "resolve",
+  "ok": false,
+  "result": null,
+  "error": { "code": "invalid_command_name", "message": "command name must not contain path separators: 'bin/dotnet'" }
+}
+```
+
+### 4.2 各子命令 result schema
+
+| 子命令 | result 字段 |
+|--------|-------------|
+| `resolve` | `command`, `selected`（string，**未命中为 `null`**）, `candidates[]`（未命中为 `[]`；元素：`path`, `directory`, `path_index`(int, 1-based)；v0.2+ `--trace` 时元素追加 `trace`：`{ "type": "binary"\|"symlink"\|"shim"\|"script"\|"unknown", "target": string\|null, "chain": [] }`；v0.2+ `--probe-version` 时元素追加 `file_version`(string\|null)） |
+| `path` | `separator`(";"\|":"), `entries[]`（元素：`index`(int, 1-based), `directory`, `exists`(bool), `duplicate_of`(int\|null，**非重复为 `null`**)）, `missing_count`(int), `duplicate_count`(int)（`--missing`/`--duplicates` 只过滤 `entries`，两个计数恒为全量统计） |
+
+人类轨的 PATH precedence 段、`path` 的 missing / duplicate 标注均由上述同一数据模型渲染，禁止两套逻辑（conventions §3.1）。
+
+### 4.3 错误码（error.code）
+
+`not_found` · `invalid_command_name` · `env_file_not_found`（v0.2+）· `invalid_env_file`（v0.2+）
+
+与 §2/§3 失败场景一一对应：`not_found` → 退出码 1；`invalid_command_name` → 3；`env_file_not_found` → 4；`invalid_env_file` → 3。`path` 检查发现问题不产生 error code（`ok=true` + 退出码 1，检查型结果由退出码与 result 计数表达）。
+
+## 5. 平台与编码规则
+
+本工具的核心复杂度即平台差异，规则全部在此定稿：
+
+**Windows（win-x64）**
+- PATH 分隔符为 `;`；目录项可被双引号包裹（按 Windows PATH 语义剥离）
+- **PATHEXT**：同目录内的匹配顺序严格按 PATHEXT 环境变量的声明序（典型如 `.COM;.EXE;.BAT;.CMD;…`）；PATHEXT 未设置时回退该 Windows 默认序。初版示例的固定序（`.exe`/`.cmd`/`.bat`/`.com`）定稿为按 PATHEXT 实际值，以对齐真实的 shell 解析行为
+- 命令名匹配规则：① 不含 `.` → 逐 PATHEXT 扩展尝试 `<name><ext>`，**不**命中无扩展名同名文件（shell 不会执行它，初版示例的空扩展项不予采纳）；② 已含 PATHEXT 内扩展名 → 仅精确匹配；③ 含 `.` 但尾段不在 PATHEXT → 先精确匹配、再按 PATHEXT 序追加
+- 文件名与 PATHEXT 匹配均**大小写不敏感**（OrdinalIgnoreCase）
+- Scoop shim 与 App Execution Alias（`%LOCALAPPDATA%\Microsoft\WindowsApps` 下的 0 字节重解析点）客观存在于典型 PATH 中：v0.1 仅作为普通文件命中，不判定类型——判定是 v0.2 `--trace` 的职责
+- 不模拟 cmd.exe 的隐式当前目录搜索（历史行为；PowerShell 与现代 `NoDefaultCurrentDirectoryInExePath` 语义均不搜索 cwd）
+
+**Unix（linux-x64 / osx-arm64）**
+- PATH 分隔符为 `:`；无 PATHEXT 概念（忽略该环境变量），仅精确名匹配
+- 文件名**大小写敏感**；macOS 默认文件系统虽大小写不敏感，whichx 仍按字面名探测、交由文件系统裁决，不做大小写枚举
+- 候选必须是常规文件且对当前用户具**执行权限位**（x 位）；无 x 位的同名文件不列入候选
+
+**编码**
+- 所有文本输入输出按 UTF-8 处理（conventions §4）；命令名与 PATH 中的 Unicode（中文、空格）原样处理
+- 输出路径保留系统原生分隔符风格，不做风格转换（转换是 pathx 的领域）
+
+## 6. 非目标
+
+- ❌ 不执行目标命令——包括版本探测：v0.2 `--probe-version` 只读 PE 版本资源，绝不启动进程
+- ❌ 不修改 PATH（只读查询；`path` 诊断只报告问题，不提供也不执行修复写操作）
+- ❌ 不做 shell 级 alias / function / 内建命令解析——alias 与 function 存在于各 shell 进程内存中，whichx 作为独立进程无法可靠获取；该职责归各 shell 自带的 `Get-Command` / `type` / `command -v`
+- ❌ v0.1 不查询注册表 App Paths（`HKLM\...\App Paths` 属 ShellExecute 解析域而非 PATH 搜索；如未来纳入须先在本文档升格为正式设计）
+- ❌ 不做环境漂移持续对比（那是 driftx 的领域；v0.2 `--env` 仅做只读快照替换查询，对比由两次调用 + diff 组合完成）
+- ❌ v0.1 不判定 shim / 符号链接 / 脚本转发类型（那是 v0.2 `--trace` 的职责）
+- ❌ 不做路径风格转换与词法处理（那是 pathx 的领域）
+
+## 7. 依赖评估
+
+按 [conventions.md §10](../conventions.md) 依赖选型评估框架：
+
+| 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
+|----|------|------|------|----------|-----------|
+| System.CommandLine | CLI 解析 | 2.0.10（与 Pathx 同版本） | ConsoleAppFramework（暂无必要） | 官方库、自动帮助；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
+| System.Text.Json | JSON 轨 | 内置（源生成模式） | — | 内置零外部依赖；AOT 下强制 `JsonSerializerContext` 源生成 | ✅ |
+
+无其他外部依赖：PATH 搜索核心仅用 BCL 文件探测 API；测试沿用 xUnit + 手写 golden 字符串断言（对齐 pathx 现行实践，仅测试依赖、不入发布物）。
+
+## 8. AOT 发布配置
+
+csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishAot` + `InvariantGlobalization` + `StripSymbols`；参考 `Pathx.csproj` 的 publish 阶段条件化实践）。因 AOT 不支持交叉编译，三个 RID 各在对应平台编译（CI 矩阵见 conventions §11）：
+
+```bash
+# Windows
+dotnet publish src/Whichx -c Release -r win-x64
+# Linux
+dotnet publish src/Whichx -c Release -r linux-x64
+# macOS (Apple Silicon)
+dotnet publish src/Whichx -c Release -r osx-arm64
+```
+
+| RID | 产物命名 |
+|-----|----------|
+| `win-x64` | `whichx.exe` |
+| `linux-x64` / `osx-arm64` | `whichx` |
+
+体积与冷启动预算见 conventions §9.3（初估，待实测校准）。
+
+## 9. 实现与测试要点
+
+- 项目位置：`xutils-dotnet/src/Whichx/`，测试在 `xutils-dotnet/tests/Whichx.Tests/`（conventions §5；公共库 `shared/XUtils.Cli/` 待第三个工具完成后才提取）
+- 核心逻辑纯函数化：PATH 原文、PATHEXT 原文、平台规则（分隔符/大小写/扩展名匹配）与文件探测接口**全部由调用方注入**，核心内不读环境变量、不直接触碰静态文件系统 API——从而可在任意平台单测全部平台规则（含 Unix 执行权限位在 Windows 上的模拟）
+- 命令级测试：xUnit，人类轨与 `--json` 轨双覆盖（手写 golden 字符串断言，对齐 pathx 实践）；`--help` 中每条示例均有对应测试（示例即契约）；`--help` 含退出码表（conventions §2）；Console 相关测试串行执行（conventions §6）
+- 必测跨平台用例：自定义 PATHEXT 声明序、Windows 大小写不敏感命中、`;` 与 `:` 拆分、Unix 执行权限位（有/无 x 位）、引号包裹的 PATH 目录项、重复/缺失目录判定、相对与空 PATH 项、Unicode 目录名、PATH 未设置
+- 发布：Native AOT 单文件（§8）；与未来项目的关系——whichx 几乎就是 driftx resolve 的独立前身
