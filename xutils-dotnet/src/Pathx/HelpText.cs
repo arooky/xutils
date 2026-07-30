@@ -6,13 +6,15 @@ namespace Pathx;
 /// </summary>
 public static class HelpText
 {
-    /// <summary>退出码表（设计文档 §3；v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3）。</summary>
+    /// <summary>退出码表（设计文档 §3；4 / 5 仅由 resolve 与 same --physical 产生）。</summary>
     public const string ExitCodeTable = """
         退出码:
-          0   成功
-          1   结果为否（relative 跨盘符 / 不同 UNC 根无相对路径）
-          2   用法错误（未知子命令、缺少必需参数、非法 flag）
-          3   输入无效（如空路径）
+          0   成功（含 same 判定为“相同”、isabs 判定为“绝对”）
+          1   结果为否（same 不同；isabs 相对；relative 跨根无相对路径）
+          2   用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合、向不适用命令传 --as）
+          3   输入无效（空路径、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）
+          4   资源不存在（resolve / same --physical 的路径含中间组件不存在）
+          5   权限不足（resolve / same --physical 遇到无权访问的中间目录）
         """;
 
     /// <summary>root 命令的示例段。</summary>
@@ -51,6 +53,62 @@ public static class HelpText
           pathx split "archive.tar.gz" --json                  # extensions 为 ["tar","gz"]
         """;
 
+    /// <summary>isabs 的示例段。</summary>
+    public const string IsAbsExamples = """
+        示例:
+          pathx isabs "C:\proj\a"                              # → true（退出码 0）
+          pathx isabs "../x"                                   # → false（退出码 1）
+          pathx isabs "C:\a" --as unix                         # → false（POSIX 规则下是单一相对组件）
+        """;
+
+    /// <summary>same 的示例段。</summary>
+    public const string SameExamples = """
+        示例:
+          pathx same "C:\X\a" "c:\x\a"                         # 词法模式 → same（退出码 0）
+          pathx same "/A" "/a" --ci                            # 强制忽略大小写 → same
+          pathx same "/A" "/a"                                 # Unix 根默认大小写敏感 → different（退出码 1）
+        """;
+
+    /// <summary>resolve 的示例段。</summary>
+    public const string ResolveExamples = """
+        示例:
+          pathx resolve "."                                    # → 当前目录的物理绝对路径
+          pathx resolve "./current" --json                     # is_symlink 标识输入本身是否为链接
+        """;
+
+    /// <summary>convert 的示例段。</summary>
+    public const string ConvertExamples = """
+        示例:
+          pathx convert "C:\Users\User\Project" --to wsl        # → /mnt/c/Users/User/Project
+          pathx convert "/mnt/d/data" --to windows             # → D:\data
+          pathx convert "D:\x" --to wsl --preserve-case        # → /mnt/D/x
+        """;
+
+    /// <summary>uri 的示例段。</summary>
+    public const string UriExamples = """
+        示例:
+          pathx uri "D:\a b.txt"                               # → file:///D:/a%20b.txt
+          pathx uri --decode "file:///D:/a%20b.txt"            # → D:\a b.txt
+          pathx uri "\\server\share\x"                         # → file://server/share/x
+        """;
+
+    /// <summary>quote 的示例段。</summary>
+    public const string QuoteExamples = """
+        示例:
+          pathx quote "D:\Program Files\App" --shell powershell # → 'D:\Program Files\App'
+          pathx quote "/tmp/a b's file" --shell bash           # → '/tmp/a b'\''s file'
+          pathx quote "a b" --shell bash --raw                 # → a\ b
+        """;
+
+    /// <summary>
+    /// 不接受 --as 的命令在帮助中显式声明：全局 --as 对所有子命令可见（以支持
+    /// `pathx --as unix normalize ...` 的前置写法），但向不适用命令传入仍以退出码 2 报错（§2.3 适用矩阵）。
+    /// </summary>
+    public const string AsUnsupportedNote = """
+        注意:
+          本命令不接受 --as（全局选项对所有子命令可见）：显式传入将以退出码 2 报用法错误。
+        """;
+
     /// <summary>按命令名取"示例 + 退出码表"附加段。</summary>
     public static string ExtraFor(string commandName)
     {
@@ -60,8 +118,20 @@ public static class HelpText
             "absolute" => AbsoluteExamples,
             "relative" => RelativeExamples,
             "split" => SplitExamples,
+            "isabs" => IsAbsExamples,
+            "same" => SameExamples,
+            "resolve" => ResolveExamples,
+            "convert" => ConvertExamples,
+            "uri" => UriExamples,
+            "quote" => QuoteExamples,
             _ => RootExamples,
         };
-        return $"{examples}\n\n{ExitCodeTable}";
+        // resolve / convert / uri / quote 不接受 --as（same 仅 --physical 模式不接受，已写入选项描述）
+        string note = commandName switch
+        {
+            "resolve" or "convert" or "uri" or "quote" => $"\n\n{AsUnsupportedNote}",
+            _ => "",
+        };
+        return $"{examples}{note}\n\n{ExitCodeTable}";
     }
 }

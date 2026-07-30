@@ -3,6 +3,8 @@
   <!-- TargetFramework 等全局属性由 Directory.Build.props 提供 -->
   <PropertyGroup>
     <IsPackable>false</IsPackable>
+    <!-- 物理集成测试需要创建硬链接（BCL 无托管 API），LibraryImport 源生成要求不安全代码 -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <ItemGroup>

@@ -7,6 +7,12 @@ public interface IHumanOutput
 {
     /// <summary>人类轨文本（单值或多行块）。</summary>
     string HumanValue { get; }
+
+    /// <summary>
+    /// 该结果对应的退出码：判定类命令（isabs / same）用退出码表达结果（conventions §2），
+    /// 且此时 ok=true、error=null（设计文档 §2.3）。其余命令成功即 0。
+    /// </summary>
+    int ExitCode => ExitCodes.Ok;
 }
 
 /// <summary>normalize 的 result（JSON schema：input, normalized，设计文档 §4.2）。</summary>
@@ -68,4 +74,61 @@ public sealed record SplitResult(
             sb.Append('\n');
         }
     }
+}
+
+/// <summary>isabs 的 result（JSON schema：input, absolute, kind，设计文档 §2.3/§4.2）。</summary>
+public sealed record IsAbsResult(string Input, bool Absolute, string Kind) : IHumanOutput
+{
+    /// <summary>人类轨：true / false 单词一行。</summary>
+    string IHumanOutput.HumanValue => Absolute ? "true" : "false";
+
+    /// <summary>0 = 绝对，1 = 相对（“相对”是合法判定结果而非错误）。</summary>
+    int IHumanOutput.ExitCode => Absolute ? ExitCodes.Ok : ExitCodes.ResultNo;
+}
+
+/// <summary>
+/// same 的 result（JSON schema：a, b, mode, ignore_case, same, resolved_a, resolved_b，设计文档 §2.3/§4.2）。
+/// ignore_case 为本次比较实际生效的大小写策略；物理模式按文件身份比较，固定为 null。
+/// </summary>
+public sealed record SameResult(
+    string A,
+    string B,
+    string Mode,
+    bool? IgnoreCase,
+    bool Same,
+    string ResolvedA,
+    string ResolvedB) : IHumanOutput
+{
+    /// <summary>人类轨：same / different 单词一行。</summary>
+    string IHumanOutput.HumanValue => Same ? "same" : "different";
+
+    /// <summary>0 = 相同，1 = 不同（脚本可直接 pathx same a b &amp;&amp; ...）。</summary>
+    int IHumanOutput.ExitCode => Same ? ExitCodes.Ok : ExitCodes.ResultNo;
+}
+
+/// <summary>resolve 的 result（JSON schema：input, resolved, mode, is_symlink，设计文档 §2.3/§4.2）。</summary>
+public sealed record ResolveResult(string Input, string Resolved, string Mode, bool IsSymlink) : IHumanOutput
+{
+    string IHumanOutput.HumanValue => Resolved;
+}
+
+/// <summary>convert 的 result（JSON schema：input, to, converted，设计文档 §2.3/§4.2）。</summary>
+public sealed record ConvertResult(string Input, string To, string Converted) : IHumanOutput
+{
+    string IHumanOutput.HumanValue => Converted;
+}
+
+/// <summary>
+/// uri 的 result（JSON schema：input, direction, uri, path，设计文档 §2.3/§4.2）。
+/// 两方向共用同一 schema，不适用字段为 null。
+/// </summary>
+public sealed record UriResult(string Input, string Direction, string? Uri, string? Path) : IHumanOutput
+{
+    string IHumanOutput.HumanValue => Uri ?? Path ?? "";
+}
+
+/// <summary>quote 的 result（JSON schema：input, shell, raw, quoted，设计文档 §2.3/§4.2）。</summary>
+public sealed record QuoteResult(string Input, string Shell, bool Raw, string Quoted) : IHumanOutput
+{
+    string IHumanOutput.HumanValue => Quoted;
 }

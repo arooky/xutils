@@ -7,7 +7,8 @@ namespace Pathx;
 
 /// <summary>
 /// pathx 入口：System.CommandLine 装配（设计文档 §2）。
-/// v0.1 全量：normalize / absolute / relative / split 四个词法子命令，
+/// v0.1：normalize / absolute / relative / split 四个词法子命令；
+/// v0.2：isabs / same / resolve / convert / uri / quote（§2.3）。
 /// 全局 --as / --json / -q / -v / --no-color，stdin 批处理与双轨输出。
 /// </summary>
 public static class Program
@@ -56,8 +57,14 @@ public static class Program
         root.Subcommands.Add(BuildAbsoluteCommand(globals));
         root.Subcommands.Add(BuildRelativeCommand(globals));
         root.Subcommands.Add(BuildSplitCommand(globals));
+        root.Subcommands.Add(BuildIsAbsCommand(globals));
+        root.Subcommands.Add(BuildSameCommand(globals));
+        root.Subcommands.Add(BuildResolveCommand(globals));
+        root.Subcommands.Add(BuildConvertCommand(globals));
+        root.Subcommands.Add(BuildUriCommand(globals));
+        root.Subcommands.Add(BuildQuoteCommand(globals));
 
-        // -V/--version：输出 "pathx 0.1.0"（conventions §1.2：<tool> <semver>）
+        // -V/--version：输出 "pathx 0.2.0"（conventions §1.2：<tool> <semver>）
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {
             if (root.Options[i] is VersionOption)
@@ -74,7 +81,8 @@ public static class Program
         // 裸调用（无子命令）视为用法错误 → 2
         root.SetAction(parseResult =>
         {
-            Console.Error.WriteLine("pathx: 缺少子命令（normalize / absolute / relative / split），用 --help 查看用法");
+            Console.Error.WriteLine(
+                "pathx: 缺少子命令（normalize / absolute / relative / split / isabs / same / resolve / convert / uri / quote），用 --help 查看用法");
             return ExitCodes.Usage;
         });
 
@@ -253,7 +261,285 @@ public static class Program
         return command;
     }
 
+    // ---- isabs ----
+
+    private static Command BuildIsAbsCommand(GlobalOptions globals)
+    {
+        var pathArgument = new Argument<string>("path")
+        {
+            Description = "要判定的路径；使用 - 从 stdin 逐行读入",
+        };
+        var command = new Command("isabs", "绝对性判定：路径是否带根（纯词法；退出码 0=绝对，1=相对）");
+        command.Arguments.Add(pathArgument);
+
+        command.SetAction(parseResult =>
+        {
+            string path = parseResult.GetRequiredValue(pathArgument);
+            RunContext ctx = Context(parseResult, globals);
+            return path == "-"
+                ? RunStdinBatch(ctx, line => PathLexical.IsAbs(line, ctx.Style))
+                : RunSingle("isabs", ctx, () => PathLexical.IsAbs(path, ctx.Style));
+        });
+        return command;
+    }
+
+    // ---- same ----
+
+    private static Command BuildSameCommand(GlobalOptions globals)
+    {
+        var aArgument = new Argument<string>("a") { Description = "路径 A" };
+        var bArgument = new Argument<string>("b") { Description = "路径 B" };
+        var physicalOption = new Option<bool>("--physical")
+        {
+            Description = "物理模式：触碰文件系统，比较文件真实身份（硬链接判相同）",
+        };
+        var ciOption = new Option<bool>("--ci")
+        {
+            Description = "强制忽略大小写比较（仅词法模式有效；与 --physical 互斥）",
+        };
+        var command = new Command("same", "同一性判断：词法（默认）或 --physical 物理身份（退出码 0=相同，1=不同）");
+        command.Arguments.Add(aArgument);
+        command.Arguments.Add(bArgument);
+        command.Options.Add(physicalOption);
+        command.Options.Add(ciOption);
+
+        command.SetAction(parseResult =>
+        {
+            string a = parseResult.GetRequiredValue(aArgument);
+            string b = parseResult.GetRequiredValue(bArgument);
+            bool physical = parseResult.GetValue(physicalOption);
+            bool ci = parseResult.GetValue(ciOption);
+            RunContext ctx = Context(parseResult, globals);
+            if (physical && ci)
+            {
+                return UsageError(ctx, "same: --physical 与 --ci 互斥（物理模式比较文件身份，大小写选项无意义）");
+            }
+            if (physical && AsSpecified(parseResult))
+            {
+                return UsageError(ctx, "same: --physical 模式不接受 --as（物理路径属于当前平台）");
+            }
+
+            return RunSingle("same", ctx, () =>
+            {
+                if (physical)
+                {
+                    return PathPhysical.SamePhysical(a, b);
+                }
+                char sep = PathLexical.DetectSeparator(ctx.Style, PathLexical.NativeSeparator, a, b);
+                VerboseNote(ctx, sep);
+                return PathLexical.SameLexical(
+                    a, b, ctx.Style, Environment.CurrentDirectory, PathLexical.NativeStyle, sep, ci);
+            });
+        });
+        return command;
+    }
+
+    // ---- resolve ----
+
+    private static Command BuildResolveCommand(GlobalOptions globals)
+    {
+        var pathArgument = new Argument<string>("path")
+        {
+            Description = "要解析的路径（必须存在）；使用 - 从 stdin 逐行读入",
+        };
+        var physicalOption = new Option<bool>("--physical", "-P")
+        {
+            Description = "物理顺序（默认）：先逐组件解析符号链接，后折叠 ..",
+        };
+        var logicalOption = new Option<bool>("--logical", "-L")
+        {
+            Description = "逻辑顺序：先词法折叠 ..，后对结果整体解析符号链接",
+        };
+        var command = new Command("resolve", "物理解析：跟随符号链接与 junction，还原真实大小写并展开 8.3 短名（要求路径存在）");
+        command.Arguments.Add(pathArgument);
+        command.Options.Add(physicalOption);
+        command.Options.Add(logicalOption);
+
+        command.SetAction(parseResult =>
+        {
+            string path = parseResult.GetRequiredValue(pathArgument);
+            bool physical = parseResult.GetValue(physicalOption);
+            bool logical = parseResult.GetValue(logicalOption);
+            RunContext ctx = Context(parseResult, globals);
+            if (physical && logical)
+            {
+                // 不采纳 GNU realpath“后者覆盖前者”，显式报错（§2.3 resolve）
+                return UsageError(ctx, "resolve: -P 与 -L 互斥，请只指定一种解析顺序");
+            }
+            if (AsSpecified(parseResult))
+            {
+                return UsageError(ctx, "resolve: 不接受 --as（物理路径属于当前平台，风格转换请用 convert）");
+            }
+
+            return path == "-"
+                ? RunStdinBatch(ctx, line => PathPhysical.Resolve(line, logical))
+                : RunSingle("resolve", ctx, () => PathPhysical.Resolve(path, logical));
+        });
+        return command;
+    }
+
+    // ---- convert ----
+
+    private static Command BuildConvertCommand(GlobalOptions globals)
+    {
+        var pathArgument = new Argument<string>("path")
+        {
+            Description = "要转换的路径；使用 - 从 stdin 逐行读入",
+        };
+        var toOption = new Option<string>("--to")
+        {
+            Description = "目标风格（必需）",
+            HelpName = "windows|unix|wsl",
+            Required = true,
+        };
+        toOption.AcceptOnlyFromAmong(
+            PathConvert.ToWindowsStyle, PathConvert.ToUnixStyle, PathConvert.ToWslStyle);
+        var preserveCaseOption = new Option<bool>("--preserve-case")
+        {
+            Description = "保留盘符原大小写（--to wsl 不转小写 / --to windows 不转大写；对 --to unix 无效果）",
+        };
+        var command = new Command("convert", "格式转换：windows / unix / wsl 三种风格互转（纯词法，先规范化再转换）");
+        command.Arguments.Add(pathArgument);
+        command.Options.Add(toOption);
+        command.Options.Add(preserveCaseOption);
+
+        command.SetAction(parseResult =>
+        {
+            string path = parseResult.GetRequiredValue(pathArgument);
+            string to = parseResult.GetRequiredValue(toOption);
+            bool preserveCase = parseResult.GetValue(preserveCaseOption);
+            RunContext ctx = Context(parseResult, globals);
+            if (AsSpecified(parseResult))
+            {
+                return UsageError(ctx, "convert: 不接受 --as（目标风格由 --to 完全决定）");
+            }
+
+            return path == "-"
+                ? RunStdinBatch(ctx, line => PathConvert.Convert(line, to, preserveCase))
+                : RunSingle("convert", ctx, () => PathConvert.Convert(path, to, preserveCase));
+        });
+        return command;
+    }
+
+    // ---- uri ----
+
+    private static Command BuildUriCommand(GlobalOptions globals)
+    {
+        var inputArgument = new Argument<string>("path-or-uri")
+        {
+            Description = "待转换的路径（默认方向）或 file URI（--decode）；使用 - 从 stdin 逐行读入",
+        };
+        var decodeOption = new Option<bool>("--decode")
+        {
+            Description = "反向：file URI → 路径（缺省为路径 → URI）",
+        };
+        var command = new Command("uri", "file URI 互转（RFC 8089 + RFC 3986；方向由 --decode 显式指定）");
+        command.Arguments.Add(inputArgument);
+        command.Options.Add(decodeOption);
+
+        command.SetAction(parseResult =>
+        {
+            string input = parseResult.GetRequiredValue(inputArgument);
+            bool decode = parseResult.GetValue(decodeOption);
+            RunContext ctx = Context(parseResult, globals);
+            if (AsSpecified(parseResult))
+            {
+                return UsageError(ctx, "uri: 不接受 --as（URI 形式由 RFC 固定）");
+            }
+
+            UriResult Compute(string value) => decode
+                ? PathUri.Decode(value)
+                : PathUri.Encode(value, Environment.CurrentDirectory, PathLexical.NativeStyle);
+
+            return input == "-"
+                ? RunStdinBatch(ctx, Compute)
+                : RunSingle("uri", ctx, () => Compute(input));
+        });
+        return command;
+    }
+
+    // ---- quote ----
+
+    private static Command BuildQuoteCommand(GlobalOptions globals)
+    {
+        var pathArgument = new Argument<string>("path")
+        {
+            Description = "要引用的字符串；使用 - 从 stdin 逐行读入",
+        };
+        var shellOption = new Option<string>("--shell")
+        {
+            Description = "目标 shell（默认 auto：按 PSModulePath / SHELL 环境线索探测，再按平台回退）",
+            DefaultValueFactory = _ => PathQuote.Auto,
+            HelpName = "auto|bash|powershell|cmd",
+        };
+        shellOption.AcceptOnlyFromAmong(
+            PathQuote.Auto, PathQuote.Bash, PathQuote.PowerShell, PathQuote.Cmd);
+        var rawOption = new Option<bool>("--raw")
+        {
+            Description = "仅转义特殊字符、不加外层引号（bash / powershell 有效；cmd 下不支持）",
+        };
+        var command = new Command("quote", "shell 引用：输出可安全粘贴到目标 shell 的引用/转义形式（不修改路径内容）");
+        command.Arguments.Add(pathArgument);
+        command.Options.Add(shellOption);
+        command.Options.Add(rawOption);
+
+        command.SetAction(parseResult =>
+        {
+            string path = parseResult.GetRequiredValue(pathArgument);
+            string requested = parseResult.GetRequiredValue(shellOption);
+            bool raw = parseResult.GetValue(rawOption);
+            RunContext ctx = Context(parseResult, globals);
+            if (AsSpecified(parseResult))
+            {
+                return UsageError(ctx, "quote: 不接受 --as（不解释路径结构，仅按字符转义）");
+            }
+
+            string shell = requested;
+            if (requested == PathQuote.Auto)
+            {
+                shell = PathQuote.DetectShellFromEnvironment();
+                if (ctx.Verbose && !ctx.Quiet)
+                {
+                    Console.Error.WriteLine($"pathx: --shell auto 探测结果 {shell}（依据：PSModulePath / SHELL / 平台回退）");
+                }
+            }
+            if (shell == PathQuote.Cmd && raw)
+            {
+                // cmd 无通用逐字符转义机制，伪 raw 形式有安全隐患 → 显式拒绝（§2.3 quote）
+                return UsageError(ctx, "quote: --shell cmd 不支持 --raw（cmd 无安全的逐字符转义机制）");
+            }
+
+            return path == "-"
+                ? RunStdinBatch(ctx, line => PathQuote.Quote(line, shell, raw))
+                : RunSingle("quote", ctx, () => PathQuote.Quote(path, shell, raw));
+        });
+        return command;
+    }
+
     // ---- 运行骨架 ----
+
+    /// <summary>
+    /// 是否显式传入了全局 --as。--as 有默认值 auto，只能从命令行 token 判断显式性；
+    /// 适用矩阵（§2.3）中不适用的命令一律按用法错误（退出码 2）处理。
+    /// </summary>
+    private static bool AsSpecified(ParseResult parseResult)
+    {
+        foreach (Token token in parseResult.Tokens)
+        {
+            if (token.Value == "--as" || token.Value.StartsWith("--as=", StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>用法错误：消息写 stderr（双轨一致，JSON 轨不产出 envelope），退出码 2（conventions §2）。</summary>
+    private static int UsageError(RunContext ctx, string message)
+    {
+        Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.Color)} {message}");
+        return ExitCodes.Usage;
+    }
 
     /// <summary>详细模式说明写 stderr（-q 时抑制，conventions §3.1）。</summary>
     private static void VerboseNote(RunContext ctx, char sep)
@@ -272,7 +558,8 @@ public static class Program
         {
             T result = compute();
             Console.WriteLine(ctx.Json ? JsonOut.Envelope(commandName, result) : result.HumanValue);
-            return ExitCodes.Ok;
+            // 判定类命令用退出码表达结果（isabs / same），其余命令成功即 0
+            return result.ExitCode;
         }
         catch (PathxException e)
         {
@@ -303,6 +590,7 @@ public static class Program
             {
                 T result = compute(line);
                 Console.WriteLine(ctx.Json ? JsonOut.Line(result) : result.HumanValue);
+                worst = Math.Max(worst, result.ExitCode); // 判定类命令的“结果为否”行同样计入（§2.4）
             }
             catch (PathxException e)
             {
@@ -329,7 +617,7 @@ public static class ConsoleMode
     public static string ErrorPrefix(bool color) => color ? "\e[31mpathx:\e[0m" : "pathx:";
 }
 
-/// <summary>-V/--version 动作：输出 "pathx 0.1.0"（conventions §1.2）。</summary>
+/// <summary>-V/--version 动作：输出 "pathx 0.2.0"（conventions §1.2）。</summary>
 file sealed class VersionAction : SynchronousCommandLineAction
 {
     public override int Invoke(ParseResult parseResult)

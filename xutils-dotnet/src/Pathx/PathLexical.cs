@@ -185,6 +185,45 @@ public static class PathLexical
         return (stem, extension, extensions);
     }
 
+    /// <summary>
+    /// 绝对性判定（设计文档 §2.3 isabs）：与 split 的 root != null 等价，kind 同 split。
+    /// 盘符相对形式 C:foo 判为绝对（词法核心把 C: 解释为根 C:\，有意区别于 Node.js）。
+    /// </summary>
+    public static IsAbsResult IsAbs(string input, PathStyle style)
+    {
+        if (string.IsNullOrEmpty(input))
+        {
+            throw PathxException.InvalidPath("path is empty");
+        }
+        bool posix = style == PathStyle.Unix;
+        var (root, _) = SplitRoot(input, posix);
+        return new IsAbsResult(input, root is not null, ClassifyKind(root, posix));
+    }
+
+    /// <summary>
+    /// 词法同一性比较（设计文档 §2.3 same 词法模式）：两路径各自绝对化 + 规范化后逐组件比较。
+    /// 大小写策略与 relative 完全一致（同一比较原语）：Windows 风格根 → OrdinalIgnoreCase，
+    /// Unix 根 → Ordinal；<paramref name="forceIgnoreCase"/>（--ci）强制全部 OrdinalIgnoreCase。
+    /// </summary>
+    public static SameResult SameLexical(
+        string a, string b, PathStyle style, string basePath, PathStyle baseStyle, char sep, bool forceIgnoreCase)
+    {
+        var (rootA, partsA) = AbsoluteParts(a, style, basePath, baseStyle);
+        var (rootB, partsB) = AbsoluteParts(b, style, basePath, baseStyle);
+
+        // 两侧均为 Windows 风格根时默认忽略大小写；风格不同的根本身已不等价（合法判定为“不同”）
+        bool ignoreCase = forceIgnoreCase || (IsWindowsStyleRoot(rootA) && IsWindowsStyleRoot(rootB));
+        StringComparison comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        bool same = RootsEqual(rootA, rootB) && partsA.Count == partsB.Count;
+        for (int i = 0; same && i < partsA.Count; i++)
+        {
+            same = string.Equals(partsA[i], partsB[i], comparison);
+        }
+        return new SameResult(a, b, "lexical", ignoreCase, same,
+            Render(rootA, partsA, sep), Render(rootB, partsB, sep));
+    }
+
     /// <summary>按解释风格判断输入是否含分隔符（posix 下 \ 是普通字符）。</summary>
     private static bool HasSeparator(string input, bool posix)
         => posix ? input.Contains('/') : input.AsSpan().IndexOfAny('/', '\\') >= 0;
@@ -331,7 +370,7 @@ public static class PathLexical
     }
 
     /// <summary>把 (root, parts) 渲染为路径字符串；无根且无段时为 "."。</summary>
-    private static string Render(string? root, List<string> parts, char sep)
+    internal static string Render(string? root, List<string> parts, char sep)
     {
         if (root is null)
         {
@@ -349,7 +388,7 @@ public static class PathLexical
     }
 
     /// <summary>根前缀内部分隔符统一为输出风格（\\?\ 前缀除外，必须保持反斜杠）。</summary>
-    private static string NormalizeRootSeparators(string root, char sep)
+    internal static string NormalizeRootSeparators(string root, char sep)
     {
         if (root.StartsWith(@"\\?\", StringComparison.Ordinal))
         {
@@ -378,7 +417,7 @@ public static class PathLexical
     }
 
     /// <summary>split.kind 判定：windows（盘符）、unc、unix（/ 开头）、relative（§2.2）。</summary>
-    private static string ClassifyKind(string? root, bool posix)
+    internal static string ClassifyKind(string? root, bool posix)
     {
         if (root is null)
         {
@@ -404,7 +443,7 @@ public static class PathLexical
     }
 
     /// <summary>根等价判断：分隔符风格无关；Windows 风格根（盘符 / UNC）忽略大小写。</summary>
-    private static bool RootsEqual(string? a, string? b)
+    internal static bool RootsEqual(string? a, string? b)
     {
         if (a is null || b is null)
         {
@@ -423,14 +462,14 @@ public static class PathLexical
     }
 
     /// <summary>是否 Windows 风格根（盘符 / UNC / \\?\ 前缀）——决定比较是否忽略大小写。</summary>
-    private static bool IsWindowsStyleRoot(string? root)
+    internal static bool IsWindowsStyleRoot(string? root)
         => root is not null
             && ((root.Length >= 2 && root[1] == ':')
                 || (root.Length >= 2 && IsSep(root[0]) && IsSep(root[1])));
 
     private static bool EndsWithSeparator(string s) => s.Length > 0 && IsSep(s[^1]);
 
-    private static bool IsSep(char c) => c is '/' or '\\';
+    internal static bool IsSep(char c) => c is '/' or '\\';
 
     private static int IndexOfSep(string s, int start)
     {
