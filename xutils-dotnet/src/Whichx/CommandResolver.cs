@@ -1,0 +1,245 @@
+using System.Text;
+
+namespace Whichx;
+
+/// <summary>
+/// 文件探测接口：由调用方注入，核心不直接触碰静态文件系统 API（设计文档 §9），
+/// 从而可在任意平台单测全部平台规则（含 Unix 执行权限位在 Windows 上的模拟）。
+/// </summary>
+internal interface IExecutableProbe
+{
+    /// <summary>目录是否存在（不存在 / 无权限 / 非法路径一律 false，静默跳过，设计文档 §2.2）。</summary>
+    bool DirectoryExists(string directory);
+
+    /// <summary>完整路径是否为可执行候选（Windows：常规文件存在；Unix：常规文件且具执行权限位）。</summary>
+    bool IsExecutableFile(string fullPath);
+}
+
+/// <summary>
+/// 命令解析纯函数核心（设计文档 §2.2 / §5）：
+/// 命令名 + PATH 条目列表 + PATHEXT 列表全部由调用方注入，核心内不读环境变量。
+/// </summary>
+internal static class CommandResolver
+{
+    /// <summary>PATHEXT 未设置时的 Windows 默认序（设计文档 §5）。</summary>
+    internal const string DefaultPathExt = ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC";
+
+    /// <summary>
+    /// 拆分 PATH 原文为目录项列表：空项跳过（不占序号）；
+    /// Windows 按 PATH 语义处理双引号（引号内的 ; 不作分隔符，引号本身剥离），设计文档 §5。
+    /// </summary>
+    internal static IReadOnlyList<string> SplitPathEntries(string? rawPath, bool isWindows)
+    {
+        if (string.IsNullOrEmpty(rawPath))
+        {
+            return [];
+        }
+        List<string> entries = [];
+        if (isWindows)
+        {
+            var current = new StringBuilder();
+            bool inQuotes = false;
+            foreach (char c in rawPath)
+            {
+                if (c == '"')
+                {
+                    inQuotes = !inQuotes;
+                }
+                else if (c == ';' && !inQuotes)
+                {
+                    AddIfNotEmpty(entries, current);
+                }
+                else
+                {
+                    current.Append(c);
+                }
+            }
+            AddIfNotEmpty(entries, current);
+        }
+        else
+        {
+            foreach (string part in rawPath.Split(':'))
+            {
+                if (part.Length > 0)
+                {
+                    entries.Add(part);
+                }
+            }
+        }
+        return entries;
+    }
+
+    /// <summary>拆分 PATHEXT 原文（保持声明序与声明大小写）；未设置时回退 Windows 默认序（设计文档 §5）。</summary>
+    internal static IReadOnlyList<string> ParsePathExt(string? rawPathExt)
+    {
+        string raw = string.IsNullOrEmpty(rawPathExt) ? DefaultPathExt : rawPathExt;
+        List<string> extensions = [];
+        foreach (string part in raw.Split(';'))
+        {
+            string ext = part.Trim();
+            if (ext.Length > 0)
+            {
+                extensions.Add(ext.StartsWith('.') ? ext : "." + ext);
+            }
+        }
+        return extensions;
+    }
+
+    /// <summary>
+    /// 校验命令名（设计文档 §2.2）：含路径分隔符（/ 或 \）、盘符或平台非法文件名字符，
+    /// 或为空串 → invalid_command_name（退出码 3）。whichx 只做 PATH 搜索，不解析路径式调用。
+    /// </summary>
+    internal static void ValidateCommandName(string name, bool isWindows)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            throw WhichxException.InvalidCommandName("command name is empty");
+        }
+        if (name.Contains('/') || name.Contains('\\'))
+        {
+            throw WhichxException.InvalidCommandName(
+                $"command name must not contain path separators: '{name}'");
+        }
+        if (isWindows)
+        {
+            if (name.Length >= 2 && name[1] == ':')
+            {
+                throw WhichxException.InvalidCommandName(
+                    $"command name must not contain a drive specifier: '{name}'");
+            }
+            if (name.IndexOfAny([':', '<', '>', '"', '|', '?', '*']) >= 0 || name.Any(char.IsControl))
+            {
+                throw WhichxException.InvalidCommandName(
+                    $"command name contains invalid characters: '{name}'");
+            }
+        }
+        else if (name.Contains('\0'))
+        {
+            throw WhichxException.InvalidCommandName(
+                $"command name contains invalid characters: '{name}'");
+        }
+    }
+
+    /// <summary>
+    /// 对命令名执行与操作系统一致的 PATH 搜索（设计文档 §2.2 / §5）：
+    /// 候选次序 = PATH 目录序优先，同目录内 Windows 按 PATHEXT 声明序；
+    /// 无效/不存在目录静默跳过（但保留 PATH 序号）；重复目录导致的重复命中原样保留。
+    /// 输出为“目录 + 文件名”词法拼接，不解析符号链接、不还原真实大小写。
+    /// </summary>
+    internal static ResolveResult Resolve(
+        string name,
+        IReadOnlyList<string> pathEntries,
+        IReadOnlyList<string> pathExtensions,
+        bool isWindows,
+        IExecutableProbe probe)
+    {
+        ValidateCommandName(name, isWindows);
+        List<ResolveCandidate> candidates = [];
+        for (int i = 0; i < pathEntries.Count; i++)
+        {
+            string directory = pathEntries[i];
+            if (!probe.DirectoryExists(directory))
+            {
+                continue;
+            }
+            foreach (string fileName in CandidateFileNames(name, pathExtensions, isWindows))
+            {
+                string fullPath = JoinLexical(directory, fileName, isWindows);
+                if (probe.IsExecutableFile(fullPath))
+                {
+                    candidates.Add(new ResolveCandidate(fullPath, directory, i + 1));
+                }
+            }
+        }
+        return new ResolveResult(name, candidates.Count > 0 ? candidates[0].Path : null, [.. candidates]);
+    }
+
+    /// <summary>
+    /// 同目录内的候选文件名序列（设计文档 §5 命令名匹配规则）：
+    /// Windows ① 不含 . → 逐 PATHEXT 扩展尝试（不命中无扩展名同名文件）；
+    /// ② 已含 PATHEXT 内扩展名（大小写不敏感）→ 仅精确匹配；
+    /// ③ 含 . 但尾段不在 PATHEXT → 先精确匹配、再按 PATHEXT 序追加。
+    /// Unix：仅精确名匹配（无 PATHEXT 概念）。
+    /// </summary>
+    internal static IEnumerable<string> CandidateFileNames(
+        string name, IReadOnlyList<string> pathExtensions, bool isWindows)
+    {
+        if (!isWindows)
+        {
+            yield return name;
+            yield break;
+        }
+        int dot = name.LastIndexOf('.');
+        if (dot < 0)
+        {
+            foreach (string ext in pathExtensions)
+            {
+                yield return name + ext;
+            }
+            yield break;
+        }
+        string tail = name[dot..];
+        if (pathExtensions.Any(e => string.Equals(e, tail, StringComparison.OrdinalIgnoreCase)))
+        {
+            yield return name;
+            yield break;
+        }
+        yield return name;
+        foreach (string ext in pathExtensions)
+        {
+            yield return name + ext;
+        }
+    }
+
+    /// <summary>词法拼接目录与文件名：目录已带尾分隔符时不重复追加；不做风格转换（设计文档 §5）。</summary>
+    internal static string JoinLexical(string directory, string fileName, bool isWindows)
+    {
+        char separator = isWindows ? '\\' : '/';
+        return directory.Length > 0 && (directory[^1] == '\\' || directory[^1] == '/')
+            ? directory + fileName
+            : directory + separator + fileName;
+    }
+
+    private static void AddIfNotEmpty(List<string> entries, StringBuilder current)
+    {
+        if (current.Length > 0)
+        {
+            entries.Add(current.ToString());
+        }
+        current.Clear();
+    }
+}
+
+/// <summary>
+/// 真实文件系统探测：探测失败（如无权限）按不存在处理（设计文档 §2.2，v0.1 不报退出码 5）。
+/// </summary>
+internal sealed class SystemExecutableProbe : IExecutableProbe
+{
+    public bool DirectoryExists(string directory)
+    {
+        // Directory.Exists 对非法路径/无权限一律返回 false，天然满足“静默跳过”
+        return Directory.Exists(directory);
+    }
+
+    public bool IsExecutableFile(string fullPath)
+    {
+        if (!File.Exists(fullPath))
+        {
+            return false;
+        }
+        if (OperatingSystem.IsWindows())
+        {
+            return true;
+        }
+        try
+        {
+            // Unix：候选必须对当前用户具执行权限位（设计文档 §5）
+            UnixFileMode mode = File.GetUnixFileMode(fullPath);
+            return (mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+}

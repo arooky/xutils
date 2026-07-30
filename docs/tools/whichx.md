@@ -33,7 +33,7 @@ whichx <subcommand> [args] [flags]
 |------|------|
 | `--json` | 机器轨输出（见 §4）——早期方案的 `--format json` 定稿为全局保留字 `--json`（conventions §1.2） |
 | `-q, --quiet` | 只输出结果本身：`resolve` 仅打印 Selected 单行（传统 which 形态）；`path` 仅打印目录路径本身（无序号与标注） |
-| `-v, --verbose` | 详细模式（如显示 PATH 拆分结果与逐目录探测过程），可叠加 `-vv` |
+| `-v, --verbose` | 详细模式，可叠加 `-vv`（计数型，级别 = 出现次数）：级别 1 输出 PATH/PATHEXT 统计、环境变量占位符展开与相对目录项提示；级别 ≥2（仅 `resolve`）追加逐目录探测说明；均写 stderr，`-q` 时抑制 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本（`--help` 含真实示例与退出码表，conventions §1.3/§2） |
 
@@ -75,6 +75,7 @@ PATH precedence:
 - 重复 PATH 目录导致的重复命中原样保留（反映真实搜索次序），治理归 `path --duplicates`
 - 未命中 → `error.code="not_found"`，退出码 **1**（结果为否，与传统 which 语义一致；JSON 形态见 §4.1）
 - 命令名含路径分隔符（`/` 或 `\`）、盘符或平台非法文件名字符，或为空串 → `error.code="invalid_command_name"`，退出码 **3**（whichx 只做 PATH 搜索，不解析路径式调用如 `bin/dotnet`）
+- Windows PATH 目录项含环境变量占位符（如 `%SystemRoot%\System32`）时，**先展开再探测**（对齐系统构建环境块后的实际搜索行为），`-v` 时 stderr 提示展开项数；未定义的变量保持字面原样。展开发生在进程启动的环境捕获阶段，输出路径为展开后目录的词法拼接
 - PATH 未设置或为空 → 按未命中处理（退出码 **1**），`-v` 时 stderr 说明
 
 #### `path [--missing] [--duplicates]` — PATH 诊断
@@ -100,11 +101,13 @@ whichx path --duplicates --json
 
 规则：
 - 重复判定为**纯词法**规范化比较：剥离目录项两端双引号（Windows PATH 语义）、去尾部分隔符；Windows 额外忽略大小写与 `/`/`\` 差异；不解析符号链接、不展开环境变量；`duplicate_of` 指向首次出现项的序号
-- 空项（连续分隔符产生）跳过、不占序号；相对目录项（如 `.`）按当前工作目录解释后探测存在性，`-v` 时提示
+- 空项（连续分隔符产生）跳过、不占序号；相对目录项（如 `.`）按当前工作目录解释后探测存在性，`-v` 时提示；含环境变量占位符的目录项按展开后的实际目录探测存在性（与 `resolve` 同款展开），显示与重复判定仍用原样原文
 - 存在性探测失败（如无权限）按不存在处理并在 `-v` 时 stderr 说明，不报退出码 5（v0.1 决策，见 §3）
 - PATH 未设置 → 空清单、计数为 0、退出码 **0**，stderr 警告
 
 ### 2.3 子命令与选项（v0.2+ 扩展）
+
+> 当前实现仅覆盖 v0.1，本节为后续版本设计。
 
 #### `resolve <command> --trace` — shim / 符号链接 / 脚本转发判定
 
@@ -150,7 +153,8 @@ cat tools.txt | whichx resolve - --json        # 每行一个 JSON 对象（JSON
 ```
 
 - 人类轨：每行输出紧凑单行形态 `<command> -> <selected>`；某行失败（未命中/名称非法）时错误写 stderr，继续处理后续行
-- 机器轨：JSONL，每行一个完整 result 对象（`command` 字段即对应输入行），不带外层 envelope；未命中行 `selected` 为 `null`、`candidates` 为 `[]`
+- 机器轨：JSONL，每行一个完整 result 对象（`command` 字段即对应输入行），不带外层 envelope；未命中行 `selected` 为 `null`、`candidates` 为 `[]`；名称非法等异常行**同样输出一行**（保证一行输入一行输出），形如 `{"command":"bin/dotnet","selected":null,"candidates":[],"error":{"code":"invalid_command_name","message":"…"}}`，错误不另写 stderr
+- 空行与全空白行直接跳过：不产生输出、不计入退出码（便于直接投喂带尾随空行的清单文件）
 - 最终退出码 = 所有行中出现过的**最大**退出码（全部命中为 0）
 
 ## 3. 退出码表

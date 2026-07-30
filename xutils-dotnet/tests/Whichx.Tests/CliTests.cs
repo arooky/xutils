@@ -1,0 +1,744 @@
+using Whichx;
+
+namespace Whichx.Tests;
+
+/// <summary>平台特异用例的条件跳过：仅 Windows 生效（如 PATHEXT 语义）。</summary>
+internal sealed class WindowsOnlyFactAttribute : FactAttribute
+{
+    public WindowsOnlyFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = "仅 Windows：PATHEXT / 大小写不敏感语义";
+        }
+    }
+}
+
+/// <summary>平台特异用例的条件跳过：仅 Unix 生效（如执行权限位）。</summary>
+internal sealed class UnixOnlyFactAttribute : FactAttribute
+{
+    public UnixOnlyFactAttribute()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Skip = "仅 Unix：执行权限位语义";
+        }
+    }
+}
+
+/// <summary>
+/// 命令级测试（conventions §6：golden 断言覆盖人类轨与 --json 轨；--help 每条示例即契约）。
+/// 通过 Console 重定向 + 进程环境变量替换在进程内调用 Program.Main；所有用例经全局锁串行执行。
+/// 全部用例以临时目录构造假 PATH 环境，不依赖真实系统 PATH 内容。
+/// </summary>
+public class CliTests
+{
+    /// <summary>Console 重定向与环境变量均为进程级共享状态，必须串行。</summary>
+    private static readonly Lock Gate = new();
+
+    private sealed record CliResult(int Exit, string StdOut, string StdErr);
+
+    /// <summary>
+    /// 进程内运行 whichx：先替换 PATH / PATHEXT（null 表示删除该变量），运行后恢复；
+    /// stdout/stderr 的换行统一为 \n 便于 golden 比较。
+    /// </summary>
+    private static CliResult Run(string? stdin, string? path, string? pathExt, params string[] args)
+    {
+        lock (Gate)
+        {
+            string? oldPath = Environment.GetEnvironmentVariable("PATH");
+            string? oldPathExt = Environment.GetEnvironmentVariable("PATHEXT");
+            TextWriter oldOut = Console.Out;
+            TextWriter oldErr = Console.Error;
+            TextReader oldIn = Console.In;
+            using var outWriter = new StringWriter();
+            using var errWriter = new StringWriter();
+            try
+            {
+                Environment.SetEnvironmentVariable("PATH", path);
+                Environment.SetEnvironmentVariable("PATHEXT", pathExt);
+                Console.SetOut(outWriter);
+                Console.SetError(errWriter);
+                if (stdin is not null)
+                {
+                    Console.SetIn(new StringReader(stdin));
+                }
+                int exit = Program.Main(args);
+                return new CliResult(
+                    exit,
+                    outWriter.ToString().ReplaceLineEndings("\n"),
+                    errWriter.ToString().ReplaceLineEndings("\n"));
+            }
+            finally
+            {
+                Console.SetOut(oldOut);
+                Console.SetError(oldErr);
+                Console.SetIn(oldIn);
+                Environment.SetEnvironmentVariable("PATH", oldPath);
+                Environment.SetEnvironmentVariable("PATHEXT", oldPathExt);
+            }
+        }
+    }
+
+    /// <summary>临时目录构造的假 PATH 环境（含假可执行文件），用后即删。</summary>
+    private sealed class TempPath : IDisposable
+    {
+        public string Root { get; } = Directory.CreateTempSubdirectory("whichx-test-").FullName;
+
+        /// <summary>创建子目录并返回全路径。</summary>
+        public string Dir(string name)
+        {
+            string dir = Path.Combine(Root, name);
+            Directory.CreateDirectory(dir);
+            return dir;
+        }
+
+        /// <summary>创建假可执行文件（Unix 上附加执行权限位），返回全路径。</summary>
+        public static string Exe(string dir, string fileName)
+        {
+            string fullPath = Path.Combine(dir, fileName);
+            File.WriteAllText(fullPath, "");
+            if (!OperatingSystem.IsWindows())
+            {
+                File.SetUnixFileMode(fullPath,
+                    UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                    UnixFileMode.GroupRead | UnixFileMode.GroupExecute |
+                    UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+            }
+            return fullPath;
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(Root, recursive: true);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>平台可执行文件名（Windows 追加 .exe；测试统一声明小写 PATHEXT 以对齐词法拼接输出）。</summary>
+    private static string ExeName(string name) => OperatingSystem.IsWindows() ? name + ".exe" : name;
+
+    /// <summary>测试用 PATHEXT 声明（小写，使词法拼接输出与创建的文件名逐字一致）。</summary>
+    private const string TestPathExt = ".com;.exe";
+
+    /// <summary>以平台分隔符拼接 PATH。</summary>
+    private static string JoinPath(params string[] dirs) => string.Join(Path.PathSeparator, dirs);
+
+    /// <summary>JSON 字符串值中的反斜杠转义。</summary>
+    private static string J(string s) => s.Replace("\\", "\\\\");
+
+    // ---- -V/--version（conventions §1.2：<tool> <semver>） ----
+
+    [Theory]
+    [InlineData("-V")]
+    [InlineData("--version")]
+    public void Version_PrintsToolAndSemver(string flag)
+    {
+        CliResult r = Run(null, null, null, flag);
+        Assert.Equal(0, r.Exit);
+        Assert.Equal("whichx 0.1.0\n", r.StdOut);
+    }
+
+    // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
+
+    [Theory]
+    [InlineData(new[] { "--help" }, "whichx resolve dotnet          # → Selected / Candidates / PATH precedence 三段报告")]
+    [InlineData(new[] { "resolve", "--help" }, "whichx resolve dotnet -q       # → 仅输出 C:\\Program Files\\dotnet\\dotnet.exe（传统 which 形态）")]
+    [InlineData(new[] { "resolve", "--help" }, "cat tools.txt | whichx resolve - --json         # 每行一个 JSON 对象（JSONL）")]
+    [InlineData(new[] { "path", "--help" }, "whichx path --duplicates --json")]
+    public void Help_ContainsExamplesAndExitCodeTable(string[] args, string expectedExample)
+    {
+        CliResult r = Run(null, null, null, args);
+        Assert.Equal(0, r.Exit);
+        Assert.Contains("示例:", r.StdOut);
+        Assert.Contains(expectedExample, r.StdOut);
+        Assert.Contains("退出码:", r.StdOut);
+        Assert.Contains("2   用法错误", r.StdOut);
+    }
+
+    // ---- resolve：--help 示例即契约（示例 1-3，设计文档 §2.2） ----
+
+    [Fact]
+    public void ResolveExample1_ThreeSectionReportGolden()
+    {
+        // "whichx resolve dotnet"：Selected / Candidates / PATH precedence 三段报告
+        using var temp = new TempPath();
+        string d1 = temp.Dir("dotnet-home");
+        string d2 = temp.Dir("shims");
+        string p1 = TempPath.Exe(d1, ExeName("dotnet"));
+        string p2 = TempPath.Exe(d2, ExeName("dotnet"));
+        CliResult r = Run(null, JoinPath(d1, d2), TestPathExt, "resolve", "dotnet");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal(
+            $"Command: dotnet\n\nSelected:\n  {p1}\n\nCandidates:\n  1. {p1}\n  2. {p2}\n\n" +
+            $"PATH precedence:\n  [01] {d1}\n  [02] {d2}\n",
+            r.StdOut);
+    }
+
+    [Fact]
+    public void ResolveExample2_QuietPrintsSelectedOnly()
+    {
+        // "whichx resolve dotnet -q"：传统 which 形态
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string p1 = TempPath.Exe(d1, ExeName("dotnet"));
+        CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "dotnet", "-q");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"{p1}\n", r.StdOut);
+    }
+
+    [Fact]
+    public void ResolveExample3_JsonEnvelopeGolden()
+    {
+        // "whichx resolve git --json"：标准 envelope（设计文档 §4.1）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("git-bin");
+        string p1 = TempPath.Exe(d1, ExeName("git"));
+        CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "git", "--json");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal(
+            $$"""{"tool":"whichx","version":"0.1.0","command":"resolve","ok":true,"result":{"command":"git","selected":"{{J(p1)}}","candidates":[{"path":"{{J(p1)}}","directory":"{{J(d1)}}","path_index":1}]},"error":null}""" + "\n",
+            r.StdOut);
+    }
+
+    // ---- resolve：未命中与非法命令名（退出码 1 / 3，设计文档 §2.2 / §4.1） ----
+
+    [Fact]
+    public void Resolve_NotFound_HumanTrack_Exit1()
+    {
+        using var temp = new TempPath();
+        CliResult r = Run(null, JoinPath(temp.Dir("empty")), TestPathExt,
+            "resolve", "nosuchtool", "--no-color");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal("", r.StdOut);
+        Assert.Equal("whichx: command 'nosuchtool' not found in PATH\n", r.StdErr);
+    }
+
+    [Fact]
+    public void Resolve_NotFound_JsonTrack_ResultKeptGolden()
+    {
+        // 定稿决策：not_found 时 result 不置 null（selected=null、candidates=[]）
+        using var temp = new TempPath();
+        CliResult r = Run(null, JoinPath(temp.Dir("empty")), TestPathExt,
+            "resolve", "nosuchtool", "--json");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal(
+            """{"tool":"whichx","version":"0.1.0","command":"resolve","ok":false,"result":{"command":"nosuchtool","selected":null,"candidates":[]},"error":{"code":"not_found","message":"command 'nosuchtool' not found in PATH"}}""" + "\n",
+            r.StdOut);
+    }
+
+    [Fact]
+    public void Resolve_InvalidName_JsonTrack_Exit3_MessagePerDesignDoc()
+    {
+        // 设计文档 §4.1 出错示例二逐字对齐（result 为 null——本例操作未执行）
+        using var temp = new TempPath();
+        CliResult r = Run(null, JoinPath(temp.Dir("bin")), TestPathExt,
+            "resolve", "bin/dotnet", "--json");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal(
+            """{"tool":"whichx","version":"0.1.0","command":"resolve","ok":false,"result":null,"error":{"code":"invalid_command_name","message":"command name must not contain path separators: 'bin/dotnet'"}}""" + "\n",
+            r.StdOut);
+    }
+
+    [Fact]
+    public void Resolve_InvalidName_HumanTrack_Exit3()
+    {
+        using var temp = new TempPath();
+        CliResult r = Run(null, JoinPath(temp.Dir("bin")), TestPathExt,
+            "resolve", @"bin\dotnet", "--no-color");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal("", r.StdOut);
+        Assert.Equal("whichx: command name must not contain path separators: 'bin\\dotnet'\n", r.StdErr);
+    }
+
+    // ---- resolve：stdin 批处理（--help 示例 4/5，设计文档 §2.4） ----
+
+    [Fact]
+    public void ResolveExample4_StdinBatch_HumanCompactLines()
+    {
+        // "... | whichx resolve -"：每行紧凑单行形态 <command> -> <selected>
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string pa = TempPath.Exe(d1, ExeName("alfa"));
+        string pb = TempPath.Exe(d1, ExeName("bravo"));
+        CliResult r = Run("alfa\nbravo\n", JoinPath(d1), TestPathExt, "resolve", "-");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"alfa -> {pa}\nbravo -> {pb}\n", r.StdOut);
+    }
+
+    [Fact]
+    public void ResolveExample5_StdinBatch_JsonlGolden()
+    {
+        // "... | whichx resolve - --json"：JSONL，每行一个完整 result 对象，不带外层 envelope
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string pa = TempPath.Exe(d1, ExeName("alfa"));
+        CliResult r = Run("alfa\n", JoinPath(d1), TestPathExt, "resolve", "-", "--json");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal(
+            $$"""{"command":"alfa","selected":"{{J(pa)}}","candidates":[{"path":"{{J(pa)}}","directory":"{{J(d1)}}","path_index":1}]}""" + "\n",
+            r.StdOut);
+        Assert.DoesNotContain("\"tool\"", r.StdOut);
+    }
+
+    [Fact]
+    public void StdinBatch_Jsonl_NotFoundLineHasNullSelectedEmptyCandidates()
+    {
+        // 未命中行 selected=null、candidates=[]，仍输出 JSONL 行；退出码取最大值 → 1
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string pa = TempPath.Exe(d1, ExeName("alfa"));
+        CliResult r = Run("alfa\nnosuch\n", JoinPath(d1), TestPathExt, "resolve", "-", "--json");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal(
+            $$"""{"command":"alfa","selected":"{{J(pa)}}","candidates":[{"path":"{{J(pa)}}","directory":"{{J(d1)}}","path_index":1}]}""" + "\n" +
+            """{"command":"nosuch","selected":null,"candidates":[]}""" + "\n",
+            r.StdOut);
+    }
+
+    [Fact]
+    public void StdinBatch_Mixed_HumanTrack_WorstExitCodeAndContinues()
+    {
+        // 未命中（1）与名称非法（3）行错误写 stderr 并继续；最终退出码 = max = 3
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string pa = TempPath.Exe(d1, ExeName("alfa"));
+        CliResult r = Run("nosuch\nbad/name\nalfa\n", JoinPath(d1), TestPathExt,
+            "resolve", "-", "--no-color");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal($"alfa -> {pa}\n", r.StdOut);
+        Assert.Equal(
+            "whichx: nosuch: command 'nosuch' not found in PATH\n" +
+            "whichx: bad/name: command name must not contain path separators: 'bad/name'\n",
+            r.StdErr);
+    }
+
+    [Fact]
+    public void StdinBatch_Quiet_PrintsSelectedOnly()
+    {
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string pa = TempPath.Exe(d1, ExeName("alfa"));
+        CliResult r = Run("alfa\n", JoinPath(d1), TestPathExt, "resolve", "-", "-q");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"{pa}\n", r.StdOut);
+    }
+
+    [Fact]
+    public void StdinBatch_Json_InvalidNameLine_KeepsOneLinePerInputGolden()
+    {
+        // JSONL 契约：名称非法行同样输出一行（附 error 对象），错误不另写 stderr；退出码取最大 → 3
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string pa = TempPath.Exe(d1, ExeName("alfa"));
+        CliResult r = Run("alfa\nbad/name\n", JoinPath(d1), TestPathExt, "resolve", "-", "--json");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal(
+            $$"""{"command":"alfa","selected":"{{J(pa)}}","candidates":[{"path":"{{J(pa)}}","directory":"{{J(d1)}}","path_index":1}]}""" + "\n" +
+            """{"command":"bad/name","selected":null,"candidates":[],"error":{"code":"invalid_command_name","message":"command name must not contain path separators: 'bad/name'"}}""" + "\n",
+            r.StdOut);
+        Assert.Equal("", r.StdErr);
+    }
+
+    [Fact]
+    public void StdinBatch_BlankAndWhitespaceLines_SkippedInBothTracks()
+    {
+        // 空行与全空白行跳过：不产生输出、不计入退出码（设计文档 §2.4）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string pa = TempPath.Exe(d1, ExeName("alfa"));
+        CliResult human = Run("alfa\n\n   \n", JoinPath(d1), TestPathExt, "resolve", "-");
+        Assert.Equal(0, human.Exit);
+        Assert.Equal($"alfa -> {pa}\n", human.StdOut);
+        Assert.Equal("", human.StdErr);
+
+        CliResult json = Run("\nalfa\n", JoinPath(d1), TestPathExt, "resolve", "-", "--json");
+        Assert.Equal(0, json.Exit);
+        Assert.Equal(
+            $$"""{"command":"alfa","selected":"{{J(pa)}}","candidates":[{"path":"{{J(pa)}}","directory":"{{J(d1)}}","path_index":1}]}""" + "\n",
+            json.StdOut);
+    }
+
+    // ---- path：--help 示例即契约（示例 1-3，设计文档 §2.2） ----
+
+    [Fact]
+    public void PathExample1_FullReportGolden_ProblemsExit1()
+    {
+        // "whichx path"：全量报告（序号、存在性、重复标注），发现问题 → 退出码 1
+        using var temp = new TempPath();
+        string d1 = temp.Dir("sys");
+        string gone = Path.Combine(temp.Root, "old-tools");
+        string dup = d1 + Path.DirectorySeparatorChar;   // 尾分隔符变体 → duplicate of [01]
+        CliResult r = Run(null, JoinPath(d1, gone, dup), TestPathExt, "path", "--no-color");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        int width = Math.Max(d1.Length, Math.Max(gone.Length, dup.Length));
+        Assert.Equal(
+            $"[01] {d1}\n[02] {gone.PadRight(width + 2)}missing\n[03] {dup.PadRight(width + 2)}duplicate of [01]\n",
+            r.StdOut);
+        Assert.Equal("2 problems: 1 missing, 1 duplicate\n", r.StdErr);
+    }
+
+    [Fact]
+    public void Path_NoProblems_Exit0()
+    {
+        using var temp = new TempPath();
+        string d1 = temp.Dir("a");
+        string d2 = temp.Dir("b");
+        CliResult r = Run(null, JoinPath(d1, d2), TestPathExt, "path", "--no-color");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"[01] {d1}\n[02] {d2}\n", r.StdOut);
+        Assert.Equal("no problems\n", r.StdErr);
+    }
+
+    [Fact]
+    public void PathExample2_MissingOnly_FiltersEntries()
+    {
+        // "whichx path --missing"：仅列不存在的目录；发现任意缺失 → 退出码 1
+        using var temp = new TempPath();
+        string d1 = temp.Dir("ok");
+        string gone = Path.Combine(temp.Root, "gone");
+        CliResult r = Run(null, JoinPath(d1, gone), TestPathExt, "path", "--missing", "--no-color");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal($"[02] {gone.PadRight(gone.Length + 2)}missing\n", r.StdOut);
+    }
+
+    [Fact]
+    public void PathExample3_DuplicatesJson_FilteredEntriesFullCountsGolden()
+    {
+        // "whichx path --duplicates --json"：entries 过滤、计数恒为全量（设计文档 §4.2）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("a");
+        string gone = Path.Combine(temp.Root, "gone");
+        string dup = d1 + Path.DirectorySeparatorChar;
+        CliResult r = Run(null, JoinPath(d1, gone, dup), TestPathExt, "path", "--duplicates", "--json");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        string sep = OperatingSystem.IsWindows() ? ";" : ":";
+        Assert.Equal(
+            $$"""{"tool":"whichx","version":"0.1.0","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
+            r.StdOut);
+    }
+
+    [Fact]
+    public void Path_BothFlags_UnionFilter()
+    {
+        // 两 flag 同时给出：过滤条件取并集（设计文档 §2.2）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("a");
+        string gone = Path.Combine(temp.Root, "gone");
+        string dup = d1 + Path.DirectorySeparatorChar;
+        CliResult r = Run(null, JoinPath(d1, gone, dup), TestPathExt,
+            "path", "--missing", "--duplicates", "-q");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal($"{gone}\n{dup}\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Path_Quiet_OnlyDirectoriesNoStats()
+    {
+        // -q：仅目录路径本身（无序号与标注），统计行抑制
+        using var temp = new TempPath();
+        string d1 = temp.Dir("a");
+        string gone = Path.Combine(temp.Root, "gone");
+        CliResult r = Run(null, JoinPath(d1, gone), TestPathExt, "path", "-q");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal($"{d1}\n{gone}\n", r.StdOut);
+        Assert.Equal("", r.StdErr);
+    }
+
+    // ---- PATH 未设置（设计文档 §2.2） ----
+
+    [Fact]
+    public void PathUnset_Resolve_TreatedAsNotFound_Exit1()
+    {
+        CliResult r = Run(null, null, TestPathExt, "resolve", "anything", "--no-color");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Contains("not found in PATH", r.StdErr);
+    }
+
+    [Fact]
+    public void PathUnset_PathCommand_EmptyReportExit0WithWarning()
+    {
+        // PATH 未设置 → 空清单、计数为 0、退出码 0，stderr 警告
+        CliResult r = Run(null, null, TestPathExt, "path", "--json", "--no-color");
+        Assert.Equal(0, r.Exit);
+        string sep = OperatingSystem.IsWindows() ? ";" : ":";
+        Assert.Equal(
+            $$"""{"tool":"whichx","version":"0.1.0","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[],"missing_count":0,"duplicate_count":0},"error":null}""" + "\n",
+            r.StdOut);
+        Assert.Contains("PATH 未设置或为空", r.StdErr);
+    }
+
+    // ---- 退出码 2：用法错误 ----
+
+    [Theory]
+    [InlineData("unknown-cmd")]                  // 未知子命令
+    [InlineData("resolve")]                      // 缺少必需参数
+    public void UsageErrors_Exit2(params string[] args)
+    {
+        CliResult r = Run(null, null, null, args);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Equal("", r.StdOut);
+        Assert.Contains("whichx:", r.StdErr);
+    }
+
+    [Fact]
+    public void BareInvocation_Exit2()
+    {
+        CliResult r = Run(null, null, null);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("缺少子命令", r.StdErr);
+    }
+
+    [Fact]
+    public void NoColor_UsageError_StderrHasNoAnsi()
+    {
+        // 解析错误路径同样尊重 --no-color：stderr 无 ANSI 转义序列（前缀为素色 "whichx:"）
+        CliResult r = Run(null, null, null, "resolve", "--no-color");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.DoesNotContain("\e[", r.StdErr);
+        Assert.StartsWith("whichx: ", r.StdErr);
+    }
+
+    // ---- 平台特异用例（设计文档 §5；条件跳过保证 Windows 全绿） ----
+
+    [WindowsOnlyFact]
+    public void Windows_PathExtDeclaredOrder_DecidesSameDirPrecedence()
+    {
+        // 同目录内 tool.cmd 与 tool.exe 并存：候选次序严格按 PATHEXT 声明序（词法拼接保留声明大小写）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        TempPath.Exe(d1, "tool.cmd");
+        TempPath.Exe(d1, "tool.exe");
+        CliResult first = Run(null, JoinPath(d1), ".CMD;.EXE", "resolve", "tool", "-q");
+        Assert.Equal(Path.Combine(d1, "tool.CMD"), first.StdOut.TrimEnd('\n'));
+        CliResult reversed = Run(null, JoinPath(d1), ".exe;.cmd", "resolve", "tool", "-q");
+        Assert.Equal(Path.Combine(d1, "tool.exe"), reversed.StdOut.TrimEnd('\n'));
+    }
+
+    [WindowsOnlyFact]
+    public void Windows_CaseInsensitiveHit()
+    {
+        // 文件名大小写不敏感命中；输出为词法拼接（不还原真实大小写 MyTool.EXE）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        TempPath.Exe(d1, "MyTool.EXE");
+        CliResult r = Run(null, JoinPath(d1), ".exe", "resolve", "mytool", "-q");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal(Path.Combine(d1, "mytool.exe") + "\n", r.StdOut);
+    }
+
+    [WindowsOnlyFact]
+    public void Windows_QuotedPathEntry_Resolved()
+    {
+        // 引号包裹的 PATH 目录项按 Windows PATH 语义剥离后正常参与搜索
+        using var temp = new TempPath();
+        string d1 = temp.Dir("quoted bin");
+        string p1 = TempPath.Exe(d1, "tool.exe");
+        CliResult r = Run(null, $"\"{d1}\"", TestPathExt, "resolve", "tool", "-q");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"{p1}\n", r.StdOut);
+    }
+
+    // ---- 环境变量占位符展开（设计文档 §2.2：resolve 先展开再探测，path 显示保留原样） ----
+
+    /// <summary>在临时环境变量作用域内运行（用后恢复），供 %VAR% 展开用例构造占位符。</summary>
+    private static CliResult RunWithVar(string varName, string varValue, string? stdin, string? path, string? pathExt, params string[] args)
+    {
+        Environment.SetEnvironmentVariable(varName, varValue);
+        try
+        {
+            return Run(stdin, path, pathExt, args);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(varName, null);
+        }
+    }
+
+    [WindowsOnlyFact]
+    public void Windows_PathEntryWithPlaceholder_ResolveExpandsBeforeProbing()
+    {
+        // PATH 条目为 %VAR% 占位符：先展开再探测，输出为展开后目录的词法拼接
+        using var temp = new TempPath();
+        string d1 = temp.Dir("expanded bin");
+        string p1 = TempPath.Exe(d1, "tool.exe");
+        CliResult r = RunWithVar("WHICHX_TEST_ROOT", d1,
+            null, "%WHICHX_TEST_ROOT%", TestPathExt, "resolve", "tool", "-q");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"{p1}\n", r.StdOut);
+    }
+
+    [WindowsOnlyFact]
+    public void Windows_PathEntryWithPlaceholder_VerboseHintsExpansion()
+    {
+        // -v 时 stderr 提示展开项数（设计文档 §2.2）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        TempPath.Exe(d1, "tool.exe");
+        CliResult r = RunWithVar("WHICHX_TEST_ROOT", d1,
+            null, "%WHICHX_TEST_ROOT%", TestPathExt, "resolve", "tool", "-v", "--no-color");
+        Assert.Equal(0, r.Exit);
+        Assert.Contains("1 个 PATH 目录项含环境变量占位符，已按展开后的目录探测", r.StdErr);
+    }
+
+    [WindowsOnlyFact]
+    public void Windows_PathEntryWithPlaceholder_PathReportKeepsRawProbesExpanded()
+    {
+        // path 诊断：显示保留原样占位符，存在性按展开后目录探测 → 不误报 missing
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        CliResult r = RunWithVar("WHICHX_TEST_ROOT", d1,
+            null, "%WHICHX_TEST_ROOT%", TestPathExt, "path", "--no-color");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal("[01] %WHICHX_TEST_ROOT%\n", r.StdOut);
+        Assert.Equal("no problems\n", r.StdErr);
+    }
+
+    [WindowsOnlyFact]
+    public void Windows_UndefinedPlaceholder_KeptLiteralAndSkipped()
+    {
+        // 未定义的变量保持字面原样 → 目录不存在，静默跳过 → 未命中
+        using var temp = new TempPath();
+        CliResult r = Run(null, "%WHICHX_UNDEFINED_VAR%", TestPathExt, "resolve", "tool", "--no-color");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Contains("not found in PATH", r.StdErr);
+    }
+
+    [UnixOnlyFact]
+    public void Unix_FileWithoutExecuteBit_NotFound()
+    {
+        // 无 x 位的同名文件不列入候选（设计文档 §5 Unix）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string plain = Path.Combine(d1, "tool");
+        File.WriteAllText(plain, "");
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(plain, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+        CliResult r = Run(null, JoinPath(d1), null, "resolve", "tool", "--no-color");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+    }
+
+    [UnixOnlyFact]
+    public void Unix_FileWithExecuteBit_Found()
+    {
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string p1 = TempPath.Exe(d1, "tool");
+        CliResult r = Run(null, JoinPath(d1), null, "resolve", "tool", "-q");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"{p1}\n", r.StdOut);
+    }
+
+    // ---- Unicode 路径（设计文档 §5 编码） ----
+
+    [Fact]
+    public void Resolve_UnicodeDirectory_JsonNotEscaped()
+    {
+        using var temp = new TempPath();
+        string d1 = temp.Dir("工具 目录");
+        TempPath.Exe(d1, ExeName("检查器"));
+        CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "检查器", "--json");
+        Assert.Equal(0, r.Exit);
+        Assert.Contains("工具 目录", r.StdOut);   // UnsafeRelaxedJsonEscaping：中文不转义为 \uXXXX
+        Assert.Contains("检查器", r.StdOut);
+    }
+
+    // ---- -v/--verbose 与 -q/--quiet ----
+
+    [Fact]
+    public void Verbose_WritesNoteToStderr_ResultStaysOnStdout()
+    {
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string p1 = TempPath.Exe(d1, ExeName("alfa"));
+        CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "alfa", "-v", "-q");
+        // -q 抑制 verbose 说明（conventions §3.1）
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"{p1}\n", r.StdOut);
+        Assert.Equal("", r.StdErr);
+
+        CliResult verbose = Run(null, JoinPath(d1), TestPathExt, "resolve", "alfa", "-v");
+        Assert.Equal(0, verbose.Exit);
+        Assert.Contains("PATH 含 1 个目录项", verbose.StdErr);
+        // 级别 1 不输出逐目录探测说明（那是级别 ≥2 的内容）
+        Assert.DoesNotContain("探测 [", verbose.StdErr);
+    }
+
+    [Fact]
+    public void VerboseLevel2_ResolveAddsPerDirectoryProbeTrace()
+    {
+        // -vv（叠加写法）：级别 ≥2 追加逐目录探测说明，不存在目录标注跳过（设计文档 §2.1）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string gone = Path.Combine(temp.Root, "gone");
+        TempPath.Exe(d1, ExeName("alfa"));
+        CliResult r = Run(null, JoinPath(d1, gone), TestPathExt, "resolve", "alfa", "-vv", "--no-color");
+        Assert.Equal(0, r.Exit);
+        Assert.Contains("PATH 含 2 个目录项", r.StdErr);
+        Assert.Contains($"探测 [01] {d1}", r.StdErr);
+        Assert.Contains($"探测 [02] {gone}（不存在，跳过）", r.StdErr);
+    }
+
+    [Fact]
+    public void VerboseLevel2_SeparateTokens_SameAsBundled()
+    {
+        // "-v -v" 与 "-vv" 等价（计数型，级别 = 出现次数）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        TempPath.Exe(d1, ExeName("alfa"));
+        CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "alfa", "-v", "-v", "--no-color");
+        Assert.Equal(0, r.Exit);
+        Assert.Contains($"探测 [01] {d1}", r.StdErr);
+    }
+
+    [Fact]
+    public void PathVerbose_RelativeEntryHintOnStderr()
+    {
+        // PATH 含相对目录项 "."：path -v 时 stderr 提示按当前工作目录解释（设计文档 §2.2）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        CliResult r = Run(null, JoinPath(d1, "."), TestPathExt, "path", "-v", "--no-color");
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"[01] {d1}\n[02] .\n", r.StdOut);
+        Assert.Contains("PATH 第 [02] 项 '.' 为相对目录项，按当前工作目录解释", r.StdErr);
+        Assert.Contains("no problems", r.StdErr);
+    }
+
+    [Fact]
+    public void ResolveVerbose_RelativeEntryHintOnStderr()
+    {
+        // resolve 同样提示相对目录项（与 path 共用同一提示逻辑）
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        TempPath.Exe(d1, ExeName("alfa"));
+        CliResult r = Run(null, JoinPath(".", d1), TestPathExt, "resolve", "alfa", "-v", "--no-color");
+        Assert.Equal(0, r.Exit);
+        Assert.Contains("PATH 第 [01] 项 '.' 为相对目录项，按当前工作目录解释", r.StdErr);
+    }
+}
+
+/// <summary>颜色判定纯函数测试（conventions §3.3：--no-color > NO_COLOR > 非 TTY）。</summary>
+public class ConsoleModeTests
+{
+    [Theory]
+    [InlineData(true, null, true, false)]      // flag 优先：禁用
+    [InlineData(false, "1", true, false)]      // NO_COLOR 非空：禁用
+    [InlineData(false, "", true, true)]        // NO_COLOR 空串视为未设置
+    [InlineData(false, null, false, false)]    // 非 TTY：禁用
+    [InlineData(false, null, true, true)]      // 全通过：启用
+    public void ShouldUseColor_DetectionOrder(bool noColorFlag, string? env, bool isTty, bool expected)
+        => Assert.Equal(expected, ConsoleMode.ShouldUseColor(noColorFlag, env, isTty));
+
+    [Fact]
+    public void ErrorPrefix_ColorWrapsAnsi_NoColorPlain()
+    {
+        Assert.Equal("whichx:", ConsoleMode.ErrorPrefix(color: false));
+        Assert.Equal("\e[31mwhichx:\e[0m", ConsoleMode.ErrorPrefix(color: true));
+    }
+}
