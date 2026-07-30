@@ -9,10 +9,10 @@ public static class HelpText
     /// <summary>退出码表（设计文档 §3；4 / 5 仅由 resolve 与 same --physical 产生）。</summary>
     public const string ExitCodeTable = """
         退出码:
-          0   成功（含 same 判定为“相同”、isabs 判定为“绝对”）
-          1   结果为否（same 不同；isabs 相对；relative 跨根无相对路径）
-          2   用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合、向不适用命令传 --as）
-          3   输入无效（空路径、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）
+          0   成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative --base 回退输出绝对路径）
+          1   结果为否（same 不同；isabs 相对；relative 跨根无相对路径，含 --base 下 from/to 跨根）
+          2   用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合含 -0 与 --json 并用、向不适用命令传 --as/-0/--json、--strip 空值或重复）
+          3   输入无效（空路径或空 base、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）
           4   资源不存在（resolve / same --physical 的路径含中间组件不存在）
           5   权限不足（resolve / same --physical 遇到无权访问的中间目录）
         """;
@@ -39,11 +39,13 @@ public static class HelpText
           pathx absolute "D:\data\..\logs" --base "C:\ignored" # 已带根仅规范化 → D:\logs
         """;
 
-    /// <summary>relative 的示例段。</summary>
+    /// <summary>relative 的示例段（v0.3 追加 --base 两条，设计文档 §2.4）。</summary>
     public const string RelativeExamples = """
         示例:
           pathx relative "D:\Project\src" "D:\Project\tests"   # → ..\tests
           pathx relative "/a/b" "/a/c/d"                       # → ../c/d
+          pathx relative "D:\proj\src" "D:\proj\docs" --base "D:\proj"   # → ..\docs（to 在 base 下）
+          pathx relative "D:\proj\src" "D:\other\lib" --base "D:\proj"   # → D:\other\lib（回退绝对，退出码 0）
         """;
 
     /// <summary>split 的示例段。</summary>
@@ -100,6 +102,21 @@ public static class HelpText
           pathx quote "a b" --shell bash --raw                 # → a\ b
         """;
 
+    /// <summary>basename 的示例段（设计文档 §2.4 basename 代码块）。</summary>
+    public const string BasenameExamples = """
+        示例:
+          pathx basename "src/archive.tar.gz" --strip .gz      # → archive.tar
+          pathx basename "C:\proj\Main.TXT" --strip .txt       # → Main.TXT（Ordinal，不移除）
+          find . -name '*.cpp' | pathx basename - --strip .cpp -0 | xargs -0 -n1 echo
+        """;
+
+    /// <summary>completion 的示例段（设计文档 §2.4 completion 代码块）。</summary>
+    public const string CompletionExamples = """
+        示例:
+          pathx completion bash >> ~/.bashrc        # 写入 profile
+          pathx completion pwsh >> $PROFILE         # PowerShell 7+ profile
+        """;
+
     /// <summary>
     /// 不接受 --as 的命令在帮助中显式声明：全局 --as 对所有子命令可见（以支持
     /// `pathx --as unix normalize ...` 的前置写法），但向不适用命令传入仍以退出码 2 报错（§2.3 适用矩阵）。
@@ -107,6 +124,12 @@ public static class HelpText
     public const string AsUnsupportedNote = """
         注意:
           本命令不接受 --as（全局选项对所有子命令可见）：显式传入将以退出码 2 报用法错误。
+        """;
+
+    /// <summary>completion 不接受任何输出形态选项：输出是脚本工件而非路径数据（§2.4 适用矩阵）。</summary>
+    public const string CompletionUnsupportedNote = """
+        注意:
+          本命令不接受 --json / --as / -0（输出是脚本工件）：显式传入将以退出码 2 报用法错误。
         """;
 
     /// <summary>按命令名取"示例 + 退出码表"附加段。</summary>
@@ -124,12 +147,16 @@ public static class HelpText
             "convert" => ConvertExamples,
             "uri" => UriExamples,
             "quote" => QuoteExamples,
+            "basename" => BasenameExamples,
+            "completion" => CompletionExamples,
             _ => RootExamples,
         };
-        // resolve / convert / uri / quote 不接受 --as（same 仅 --physical 模式不接受，已写入选项描述）
+        // resolve / convert / uri / quote 不接受 --as（same 仅 --physical 模式不接受，已写入选项描述）；
+        // completion 连 --json / -0 也不接受（§2.4 适用矩阵）
         string note = commandName switch
         {
             "resolve" or "convert" or "uri" or "quote" => $"\n\n{AsUnsupportedNote}",
+            "completion" => $"\n\n{CompletionUnsupportedNote}",
             _ => "",
         };
         return $"{examples}{note}\n\n{ExitCodeTable}";

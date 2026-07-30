@@ -8,12 +8,47 @@ namespace Pathx;
 /// <summary>
 /// pathx 入口：System.CommandLine 装配（设计文档 §2）。
 /// v0.1：normalize / absolute / relative / split 四个词法子命令；
-/// v0.2：isabs / same / resolve / convert / uri / quote（§2.3）。
-/// 全局 --as / --json / -q / -v / --no-color，stdin 批处理与双轨输出。
+/// v0.2：isabs / same / resolve / convert / uri / quote（§2.3）；
+/// v0.3：basename / completion、relative --base、全局 -0/--zero（§2.4）。
+/// 全局 --as / --json / -q / -v / --no-color / -0，stdin 批处理与双轨输出。
 /// </summary>
 public static class Program
 {
     public static int Main(string[] args)
+    {
+        RootCommand root = BuildRootCommand(out GlobalOptions globals);
+
+        ParseResult parseResult = root.Parse(args);
+        // --help / -V 即使伴随解析错误（如缺少必需参数）也应生效，
+        // 与内置 HelpAction 的 ClearsParseErrors 语义一致（该属性对自定义动作不可设置，故在此手动短路）
+        if (parseResult.Action is PathxHelpAction or VersionAction)
+        {
+            return ((SynchronousCommandLineAction)parseResult.Action).Invoke(parseResult);
+        }
+        if (parseResult.Errors.Count > 0)
+        {
+            // 解析错误路径同样尊重 --no-color（颜色顺序：--no-color > NO_COLOR > 非 TTY，与运行期异常路径一致）
+            bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
+            foreach (ParseError error in parseResult.Errors)
+            {
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
+            }
+            return ExitCodes.Usage;
+        }
+        // -0/--zero 与 --json 互斥：NUL 终止只作用于人类轨，在解析层统一校验（§2.1）
+        if (parseResult.GetValue(globals.Zero) && parseResult.GetValue(globals.Json))
+        {
+            bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} -0/--zero 与 --json 互斥（NUL 结尾仅作用于人类轨输出）");
+            return ExitCodes.Usage;
+        }
+        return parseResult.Invoke();
+    }
+
+    /// <summary>装配完整命令树（供 Main 与命令面守护测试 CompletionGuardTests 共用）。</summary>
+    internal static RootCommand BuildRootCommand() => BuildRootCommand(out _);
+
+    private static RootCommand BuildRootCommand(out GlobalOptions globals)
     {
         // ---- 全局选项（conventions §1.2 保留 flag；Recursive 使其对所有子命令生效） ----
         var jsonOption = new Option<bool>("--json")
@@ -44,6 +79,11 @@ public static class Program
             Recursive = true,
         };
         asOption.AcceptOnlyFromAmong("auto", "windows", "unix"); // 非法取值 → 解析错误 → 退出码 2（§2.1）
+        var zeroOption = new Option<bool>("--zero", "-0")
+        {
+            Description = "人类轨输出以 NUL（\\0）结尾代替换行（与 --json 互斥；含空格/换行的路径可安全喂给 xargs -0）",
+            Recursive = true,
+        };
 
         var root = new RootCommand("pathx — 对路径字符串做纯词法的解释、比较与转换（默认不触碰文件系统）");
         root.Options.Add(jsonOption);
@@ -51,8 +91,9 @@ public static class Program
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
         root.Options.Add(asOption);
+        root.Options.Add(zeroOption);
 
-        var globals = new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, asOption);
+        globals = new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, asOption, zeroOption);
         root.Subcommands.Add(BuildNormalizeCommand(globals));
         root.Subcommands.Add(BuildAbsoluteCommand(globals));
         root.Subcommands.Add(BuildRelativeCommand(globals));
@@ -63,8 +104,10 @@ public static class Program
         root.Subcommands.Add(BuildConvertCommand(globals));
         root.Subcommands.Add(BuildUriCommand(globals));
         root.Subcommands.Add(BuildQuoteCommand(globals));
+        root.Subcommands.Add(BuildBasenameCommand(globals));
+        root.Subcommands.Add(BuildCompletionCommand(globals));
 
-        // -V/--version：输出 "pathx 0.2.0"（conventions §1.2：<tool> <semver>）
+        // -V/--version：输出 "pathx 0.3.0"（conventions §1.2：<tool> <semver>）
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {
             if (root.Options[i] is VersionOption)
@@ -82,28 +125,11 @@ public static class Program
         root.SetAction(parseResult =>
         {
             Console.Error.WriteLine(
-                "pathx: 缺少子命令（normalize / absolute / relative / split / isabs / same / resolve / convert / uri / quote），用 --help 查看用法");
+                "pathx: 缺少子命令（normalize / absolute / relative / split / isabs / same / resolve / convert / uri / quote / basename / completion），用 --help 查看用法");
             return ExitCodes.Usage;
         });
 
-        ParseResult parseResult = root.Parse(args);
-        // --help / -V 即使伴随解析错误（如缺少必需参数）也应生效，
-        // 与内置 HelpAction 的 ClearsParseErrors 语义一致（该属性对自定义动作不可设置，故在此手动短路）
-        if (parseResult.Action is PathxHelpAction or VersionAction)
-        {
-            return ((SynchronousCommandLineAction)parseResult.Action).Invoke(parseResult);
-        }
-        if (parseResult.Errors.Count > 0)
-        {
-            // 解析错误路径同样尊重 --no-color（颜色顺序：--no-color > NO_COLOR > 非 TTY，与运行期异常路径一致）
-            bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(noColorOption));
-            foreach (ParseError error in parseResult.Errors)
-            {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
-            }
-            return ExitCodes.Usage;
-        }
-        return parseResult.Invoke();
+        return root;
     }
 
     /// <summary>全局选项集合，便于各子命令统一读取。</summary>
@@ -112,10 +138,11 @@ public static class Program
         Option<bool> Quiet,
         Option<bool> Verbose,
         Option<bool> NoColor,
-        Option<string> As);
+        Option<string> As,
+        Option<bool> Zero);
 
     /// <summary>单次调用的运行上下文（由全局选项解析而来）。</summary>
-    private sealed record RunContext(bool Json, bool Quiet, bool Verbose, bool Color, PathStyle Style);
+    private sealed record RunContext(bool Json, bool Quiet, bool Verbose, bool Color, PathStyle Style, bool Zero);
 
     /// <summary>从 ParseResult 提取运行上下文（颜色顺序：--no-color > NO_COLOR > 非 TTY，conventions §3.3）。</summary>
     private static RunContext Context(ParseResult parseResult, GlobalOptions globals)
@@ -131,7 +158,8 @@ public static class Program
                 "windows" => PathStyle.Windows,
                 "unix" => PathStyle.Unix,
                 _ => PathStyle.Auto,
-            });
+            },
+            Zero: parseResult.GetValue(globals.Zero));
     }
 
     // ---- normalize ----
@@ -211,22 +239,29 @@ public static class Program
     {
         var fromArgument = new Argument<string>("from") { Description = "起点路径" };
         var toArgument = new Argument<string>("to") { Description = "终点路径" };
+        var baseOption = new Option<string?>("--base")
+        {
+            Description = "相对化回退阈：仅当 to 位于该目录之下才输出相对路径，否则回退为 to 的绝对路径（§2.4）",
+            HelpName = "dir",
+        };
         var command = new Command("relative", "词法相对化：计算从 from 到 to 的相对路径（两参数先各自绝对化再比较）");
         command.Arguments.Add(fromArgument);
         command.Arguments.Add(toArgument);
+        command.Options.Add(baseOption);
 
         command.SetAction(parseResult =>
         {
             string from = parseResult.GetRequiredValue(fromArgument);
             string to = parseResult.GetRequiredValue(toArgument);
+            string? thresholdBase = parseResult.GetValue(baseOption);
             RunContext ctx = Context(parseResult, globals);
             return RunSingle("relative", ctx, () =>
             {
-                char sep = PathLexical.DetectSeparator(ctx.Style, PathLexical.NativeSeparator, from, to);
+                // auto 分隔符判定扫描顺序：from → to → 显式 --base（§2.1/§2.4）
+                char sep = PathLexical.DetectSeparator(ctx.Style, PathLexical.NativeSeparator, from, to, thresholdBase);
                 VerboseNote(ctx, sep);
-                string relative = PathLexical.Relative(
-                    from, to, ctx.Style, Environment.CurrentDirectory, PathLexical.NativeStyle, sep);
-                return new RelativeResult(from, to, relative);
+                return PathLexical.RelativeWithBase(
+                    from, to, thresholdBase, ctx.Style, Environment.CurrentDirectory, PathLexical.NativeStyle, sep);
             });
         });
         return command;
@@ -516,6 +551,84 @@ public static class Program
         return command;
     }
 
+    // ---- basename ----
+
+    private static Command BuildBasenameCommand(GlobalOptions globals)
+    {
+        var pathArgument = new Argument<string>("path")
+        {
+            Description = "要提取末组件的路径；使用 - 从 stdin 逐行读入",
+        };
+        var stripOption = new Option<string?>("--strip")
+        {
+            Description = "移除的尾部后缀（Ordinal 大小写敏感；整名相等或不匹配时原样返回，GNU basename -s 行为）",
+            HelpName = "suffix",
+        };
+        var command = new Command("basename", "末组件提取：剥除尾部分隔符后取最后一个组件，可选移除后缀（纯词法，不做 .. 折叠）");
+        command.Arguments.Add(pathArgument);
+        command.Options.Add(stripOption);
+
+        command.SetAction(parseResult =>
+        {
+            string path = parseResult.GetRequiredValue(pathArgument);
+            string? strip = parseResult.GetValue(stripOption);
+            RunContext ctx = Context(parseResult, globals);
+            if (strip is { Length: 0 })
+            {
+                // 空后缀既无意义也易由 shell 变量展开事故产生 → 显式用法错误（§2.4 basename）
+                return UsageError(ctx, "basename: --strip 后缀不能为空");
+            }
+
+            BasenameResult Compute(string input)
+            {
+                char sep = PathLexical.DetectSeparator(ctx.Style, PathLexical.NativeSeparator, input);
+                return PathLexical.Basename(input, ctx.Style, sep, strip);
+            }
+
+            return path == "-"
+                ? RunStdinBatch(ctx, Compute)
+                : RunSingle("basename", ctx, () => Compute(path));
+        });
+        return command;
+    }
+
+    // ---- completion ----
+
+    private static Command BuildCompletionCommand(GlobalOptions globals)
+    {
+        var shellArgument = new Argument<string>("shell")
+        {
+            Description = "目标 shell：bash / zsh / pwsh",
+        };
+        // 非法 shell（cmd / fish / powershell 等）→ 解析错误 → 退出码 2（§2.4 completion）
+        shellArgument.AcceptOnlyFromAmong(
+            CompletionScripts.ShellBash, CompletionScripts.ShellZsh, CompletionScripts.ShellPwsh);
+        var command = new Command("completion", "补全脚本生成：输出静态补全模板到 stdout（source 或写入 shell profile 后生效）");
+        command.Arguments.Add(shellArgument);
+
+        command.SetAction(parseResult =>
+        {
+            string shell = parseResult.GetRequiredValue(shellArgument);
+            RunContext ctx = Context(parseResult, globals);
+            // 输出是脚本文本而非路径结果：--json / -0 / --as 显式传入一律用法错误（§2.4 适用矩阵）
+            if (ctx.Json)
+            {
+                return UsageError(ctx, "completion: 不接受 --json（输出是脚本文本，无 JSON 形态）");
+            }
+            if (ctx.Zero)
+            {
+                return UsageError(ctx, "completion: 不接受 -0/--zero（输出是多行脚本，不是路径列表）");
+            }
+            if (AsSpecified(parseResult))
+            {
+                return UsageError(ctx, "completion: 不接受 --as（脚本内容与路径风格无关）");
+            }
+            Console.Write(CompletionScripts.For(shell));
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
     // ---- 运行骨架 ----
 
     /// <summary>
@@ -550,6 +663,23 @@ public static class Program
         }
     }
 
+    /// <summary>
+    /// 人类轨结果输出：默认换行结尾；-0/--zero 时以 NUL 结尾（单路径与批处理统一，§2.1）。
+    /// stderr 的提示与错误不受 -0 影响，始终按行输出。
+    /// </summary>
+    private static void WriteHuman(RunContext ctx, string value)
+    {
+        if (ctx.Zero)
+        {
+            Console.Write(value);
+            Console.Write('\0');
+        }
+        else
+        {
+            Console.WriteLine(value);
+        }
+    }
+
     /// <summary>单路径调用：人类轨输出结果，JSON 轨输出 envelope（conventions §3）。</summary>
     private static int RunSingle<T>(string commandName, RunContext ctx, Func<T> compute)
         where T : IHumanOutput
@@ -557,7 +687,14 @@ public static class Program
         try
         {
             T result = compute();
-            Console.WriteLine(ctx.Json ? JsonOut.Envelope(commandName, result) : result.HumanValue);
+            if (ctx.Json)
+            {
+                Console.WriteLine(JsonOut.Envelope(commandName, result));
+            }
+            else
+            {
+                WriteHuman(ctx, result.HumanValue);
+            }
             // 判定类命令用退出码表达结果（isabs / same），其余命令成功即 0
             return result.ExitCode;
         }
@@ -589,7 +726,14 @@ public static class Program
             try
             {
                 T result = compute(line);
-                Console.WriteLine(ctx.Json ? JsonOut.Line(result) : result.HumanValue);
+                if (ctx.Json)
+                {
+                    Console.WriteLine(JsonOut.Line(result));
+                }
+                else
+                {
+                    WriteHuman(ctx, result.HumanValue); // 批处理逐条 NUL 结尾（-0 时，§2.1）
+                }
                 worst = Math.Max(worst, result.ExitCode); // 判定类命令的“结果为否”行同样计入（§2.4）
             }
             catch (PathxException e)
@@ -617,7 +761,7 @@ public static class ConsoleMode
     public static string ErrorPrefix(bool color) => color ? "\e[31mpathx:\e[0m" : "pathx:";
 }
 
-/// <summary>-V/--version 动作：输出 "pathx 0.2.0"（conventions §1.2）。</summary>
+/// <summary>-V/--version 动作：输出 "pathx 0.3.0"（conventions §1.2）。</summary>
 file sealed class VersionAction : SynchronousCommandLineAction
 {
     public override int Invoke(ParseResult parseResult)

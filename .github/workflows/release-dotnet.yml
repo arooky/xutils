@@ -1,0 +1,97 @@
+# C# 线三平台 AOT 发布流水线（conventions §11 / pathx.md §9.1）。
+# 仓库级共享文件：多工具共用一份，按标签前缀分工具触发（先合并者赢，后合并者 rebase，conventions §13.3）。
+# 触发方式：推送附注标签 <tool>-v<semver>（如 pathx-v0.3.0）；Native AOT 不支持交叉编译，
+# 三个 RID 各在对应平台 runner 上编译并冒烟（--version / --help），产物上传到同名 GitHub Release。
+name: release-dotnet
+
+on:
+  push:
+    tags:
+      - 'pathx-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    strategy:
+      # 单平台失败不取消其余平台：产物各自独立，能出几个是几个
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            rid: win-x64
+            bin: pathx.exe
+          - os: ubuntu-latest
+            rid: linux-x64
+            bin: pathx
+          - os: macos-latest
+            rid: osx-arm64
+            bin: pathx
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: 解析标签（<tool>-v<semver> → TOOL / VERSION / PROJECT）
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          tool="${tag%-v*}"
+          version="${tag##*-v}"
+          # 工具名 → 项目目录映射（新工具接入时在此追加分支）
+          case "${tool}" in
+            pathx) project="xutils-dotnet/src/Pathx" ;;
+            *) echo "未知工具标签前缀: ${tool}" >&2; exit 1 ;;
+          esac
+          {
+            echo "TOOL=${tool}"
+            echo "VERSION=${version}"
+            echo "PROJECT=${project}"
+          } >> "${GITHUB_ENV}"
+
+      - name: AOT 发布（dotnet publish -r ${{ matrix.rid }}）
+        shell: bash
+        run: |
+          dotnet publish "${PROJECT}" -c Release -r "${{ matrix.rid }}" -o "publish/${{ matrix.rid }}"
+
+      - name: 冒烟验证（--version / --help，conventions §11.2）
+        shell: bash
+        run: |
+          bin="publish/${{ matrix.rid }}/${{ matrix.bin }}"
+          actual="$("${bin}" --version)"
+          expected="${TOOL} ${VERSION}"
+          if [ "${actual}" != "${expected}" ]; then
+            echo "版本冒烟失败: 期望 '${expected}'，实际 '${actual}'（标签与 csproj/JsonOut.ToolVersion 不一致）" >&2
+            exit 1
+          fi
+          "${bin}" --help > /dev/null
+
+      - name: 产物重命名（<tool>-<semver>-<rid>[.exe]）
+        shell: bash
+        run: |
+          mkdir -p dist
+          ext=""
+          case "${{ matrix.bin }}" in *.exe) ext=".exe" ;; esac
+          cp "publish/${{ matrix.rid }}/${{ matrix.bin }}" "dist/${TOOL}-${VERSION}-${{ matrix.rid }}${ext}"
+
+      - name: 上传构建产物（Actions artifact，便于不发 Release 时取用）
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.TOOL }}-${{ env.VERSION }}-${{ matrix.rid }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: 上传 Release 产物（gh CLI；三平台并发，create 竞态时以既存 Release 为准）
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "${GITHUB_REF_NAME}" > /dev/null 2>&1 \
+            || gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" \
+                 --notes "自动发布：${GITHUB_REF_NAME}（win-x64 / linux-x64 / osx-arm64 Native AOT 单文件）" \
+            || true
+          gh release upload "${GITHUB_REF_NAME}" dist/* --clobber

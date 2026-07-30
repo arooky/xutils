@@ -130,6 +130,108 @@ public static class PathLexical
     }
 
     /// <summary>
+    /// 相对化回退阈（设计文档 §2.4 relative --base，v0.3）：
+    /// thresholdBase 为 null 时行为与 v0.1 契约逐字一致；否则仅当 to 位于 base 之下（逐组件前缀比较，
+    /// 含 to 等于 base 自身）时输出常规相对路径，否则回退输出 to 的绝对化+规范化形态（退出码 0）。
+    /// 大小写策略与 relative 既有比较原语完全一致；from 与 to 跨根且 to 在 base 下时仍抛 no_relative_path。
+    /// </summary>
+    public static RelativeResult RelativeWithBase(
+        string from, string to, string? thresholdBase, PathStyle style, string basePath, PathStyle baseStyle, char sep)
+    {
+        if (thresholdBase is null)
+        {
+            // --base 缺省：v0.1 行为与 schema 新字段均为 null（§2.4）
+            return new RelativeResult(from, to, Relative(from, to, style, basePath, baseStyle, sep));
+        }
+        if (thresholdBase.Length == 0)
+        {
+            throw PathxException.InvalidPath("base path is empty"); // 空 base 与空路径语义一致（退出码 3）
+        }
+        var (rootBase, partsBase) = AbsoluteParts(thresholdBase, style, basePath, baseStyle);
+        var (rootTo, partsTo) = AbsoluteParts(to, style, basePath, baseStyle);
+        string baseOut = Render(rootBase, partsBase, sep);
+
+        // “to 位于 base 之下”：同根且 base 各组件是 to 的前缀（逐组件比较，非字符串前缀）
+        bool under = RootsEqual(rootBase, rootTo) && partsBase.Count <= partsTo.Count;
+        if (under)
+        {
+            StringComparison comparison = IsWindowsStyleRoot(rootBase)
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            for (int i = 0; under && i < partsBase.Count; i++)
+            {
+                under = string.Equals(partsBase[i], partsTo[i], comparison);
+            }
+        }
+        if (under)
+        {
+            // 既有算法不变；from/to 跨根时由 Relative 抛 no_relative_path（--base 不改变该错误契约）
+            return new RelativeResult(from, to, Relative(from, to, style, basePath, baseStyle, sep), baseOut, false);
+        }
+        // 不在 base 下 → 回退输出 to 的绝对形态（合法结果非错误，退出码 0）；from 仅做合法性校验
+        _ = AbsoluteParts(from, style, basePath, baseStyle);
+        return new RelativeResult(from, to, Render(rootTo, partsTo, sep), baseOut, true);
+    }
+
+    /// <summary>
+    /// 末组件提取与后缀移除（设计文档 §2.4 basename，对标 GNU basename -s）：
+    /// 剥离尾部分隔符后取最后一个组件，不做规范化（a/b/.. → ..）；
+    /// 根路径输出根本身且 --strip 不生效；后缀匹配固定 Ordinal，整名相等不移除（GNU 行为）。
+    /// </summary>
+        public static BasenameResult Basename(string input, PathStyle style, char sep, string? strip)
+    {
+        if (string.IsNullOrEmpty(input))
+        {
+            throw PathxException.InvalidPath("path is empty");
+        }
+        if (strip is { Length: 0 })
+        {
+            // CLI 层已将空 --strip 拦为用法错误（退出码 2，§2.4）；纯函数再防御一次：
+            // 空后缀会命中 EndsWith("") 产生 Stripped=true 但名字不变的混淆状态，内部误用直接拒绝
+            throw PathxException.InvalidPath("strip suffix is empty");
+        }
+        bool posix = style == PathStyle.Unix;
+        var (root, rest) = SplitRoot(input, posix);
+
+        // 剥离尾部分隔符（按解释风格：posix 下 \ 是普通字符）
+        int end = rest.Length;
+        while (end > 0 && (posix ? rest[end - 1] == '/' : IsSep(rest[end - 1])))
+        {
+            end--;
+        }
+        string trimmed = rest[..end];
+
+        if (trimmed.Length == 0)
+        {
+            // 根路径（无组件）：输出根本身（/ → /；C:\ → C:\），仅此处输出跟随风格；
+            // 联合解析下非空输入剥尾后为空必带根（分隔符开头即拆出根），防御性回退原样
+            string rootOut = root is null ? input : NormalizeRootSeparators(root, sep);
+            return new BasenameResult(input, rootOut, strip, strip is null ? null : false);
+        }
+
+        // 取最后一个组件（纯字面，不折叠 . / ..）
+        int lastSep = -1;
+        for (int i = trimmed.Length - 1; i >= 0; i--)
+        {
+            if (posix ? trimmed[i] == '/' : IsSep(trimmed[i]))
+            {
+                lastSep = i;
+                break;
+            }
+        }
+        string name = trimmed[(lastSep + 1)..];
+
+        if (strip is null)
+        {
+            return new BasenameResult(input, name, null, null);
+        }
+        // 仅当以 suffix 结尾且不等于整个末组件时移除（Ordinal 字节精确，不随平台变化）；
+        // suffix 含分隔符时末组件必不以其结尾，EndsWith 自然不匹配 → 原样返回（非错误）
+        bool stripped = name.Length > strip.Length && name.EndsWith(strip, StringComparison.Ordinal);
+        return new BasenameResult(input, stripped ? name[..^strip.Length] : name, strip, stripped);
+    }
+
+    /// <summary>
     /// 结构拆分（设计文档 §2.2 split）：先做与 normalize 相同的词法折叠，再拆出结构成分。
     /// kind 描述解释后的输入结构，不受输出分隔符影响（§2.1）。
     /// </summary>

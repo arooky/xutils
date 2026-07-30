@@ -1,11 +1,13 @@
 # pathx — 路径解释与转换工具
 
-> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.2.0 · 修订：2026-07-30
+> 状态：v0.3 规格与实现已交付（master 已发布 v0.2.0；v0.3.0 待合并与打标签）· 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.3.0 · 修订：2026-07-31
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅 normalize / absolute / relative / split，其余为后续扩展
 > 变更记录：2026-07-30 依同类工具对标调研（realpath / cygpath / wslpath / PowerShell / Python pathlib / Node.js path / Go filepath）新增 split `extensions[]`（§2.2）、全局选项 `--as`（§2.1）、v0.2+ 候选清单（§2.3）
 > 变更记录：2026-07-30 **v0.2 定稿**——§2.3 六子命令（same / resolve / convert / uri / quote / isabs）由概述升格为定稿规格；候选清单五项全部裁决（均纳入，仅 `quote --raw` 的 cmd 组合部分否决）；§2.4 / §3 / §4 相应扩展；v0.1 已定稿契约无任何变更
 > 变更记录：2026-07-30 **v0.2 评审修复**——quote 元字符集扩大（powershell 补 `|` `<` `>` `*` `?`，cmd 补 `!`）；`--raw`（bash/powershell）含换行/回车改判 `unquotable`；auto 探测措辞由“尾部匹配”改为“整体匹配已知清单”（§2.3/§4.3）
+> 变更记录：2026-07-31 **v0.3 定稿**——新增全局 `-0/--zero`（§2.1）、`basename`（§2.4）、`relative --base`（§2.4）、`completion`（§2.4）与多平台 AOT 交付策略（§9.1）；原 §2.4 stdin 批处理章节顺延为 §2.5；stdin/`--as`/`-0` 全量适用矩阵定于 §2.4；AI 增强层经用户决断明确不做（§6）；实现待交付
+> 变更记录：2026-07-31 **v0.3 实现交付与评审修复**——v0.3 全部命令面已按本文档实现于 feat/pathx-v0.3 分支；补全模板子命令探测支持前置全局选项（§2.4 completion）；修正 relative 回退示例分隔符笔误与新字段“语义上 null 且 JSON 中省略”措辞（§2.4/§4.2）；basename 纯函数对空 strip 防御性抛 invalid_path（CLI 层契约不变，仍为退出码 2）
 
 ## 1. 一句话定位
 
@@ -23,8 +25,9 @@ pathx <subcommand> [args] [flags]
 |------|--------|------|
 | **v0.1（已发布）** | `normalize` `absolute` `relative` `split` | 纯词法四命令 + stdin 批处理 + `--json`；已实现、测试并以 `pathx-v0.1.0` 发布（§10） |
 | **v0.2（已实现）** | `same` `resolve` `convert` `uri` `quote` `isabs` | "后续扩展"五命令 + 候选清单升格的 `isabs`；§2.3 为定稿规格，v0.2 已按本文档实现，落地于 `xutils-dotnet/src/Pathx/` |
+| **v0.3（已实现，待合并发布）** | `basename` `completion` + 全局 `-0/--zero` + `relative --base` + 多平台 AOT 交付策略 | §2.4 为定稿规格（含裁决记录），已按本文档实现于 feat/pathx-v0.3 分支；发布策略见 §9.1；AI 增强层经用户决断**明确不做**（§6） |
 
-v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选清单定稿去向》；v0.3+ 新候选另行开列。
+v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选清单定稿去向》；v0.3 范围已定稿（§2.4），v0.4+ 候选在 §6 中随非目标显式标注（输入侧 `--read0`、fish/nushell 补全等）。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -34,7 +37,8 @@ v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选�
 | `-q, --quiet` | 只输出结果本身 |
 | `-v, --verbose` | 详细模式（如显示词法处理步骤） |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `--as <auto\|windows\|unix>` | 平台风格选择：输入解释规则 + 输出分隔符风格，默认 `auto`（见下；各子命令适用性见 §2.3 全局决策矩阵） |
+| `--as <auto\|windows\|unix>` | 平台风格选择：输入解释规则 + 输出分隔符风格，默认 `auto`（见下；各子命令适用性见 §2.4 全量适用矩阵） |
+| `-0, --zero` | 人类轨输出以 NUL（`\0`）代替换行分隔（v0.3，见下；与 `--json` 互斥 → 退出码 **2**；适用性见 §2.4 矩阵） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本 |
 
 pathx 无修改系统状态的操作，故不提供 `--dry-run`。
@@ -51,17 +55,37 @@ pathx 无修改系统状态的操作，故不提供 `--dry-run`。
 
 精确语义（实现者无需再做决策）：
 
-- `auto` 的风格判定：按参数出现顺序扫描**显式输入**（`normalize`/`split` 的 `<path>`；`absolute` 的 `<path>`、再显式 `--base`；`relative` 的 `<from>`、再 `<to>`），取首个出现的分隔符；全部显式输入均无分隔符时回退当前平台本机风格。`normalize` 对无分隔符输入原样输出的既有规则不变
+- `auto` 的风格判定：按参数出现顺序扫描**显式输入**（`normalize`/`split` 的 `<path>`；`absolute` 的 `<path>`、再显式 `--base`；`relative` 的 `<from>`、再 `<to>`，v0.3 起再显式 `--base`（§2.4）；v0.3 `basename` 的 `<path>`），取首个出现的分隔符；全部显式输入均无分隔符时回退当前平台本机风格。`normalize` 对无分隔符输入原样输出的既有规则不变
 - 默认 base（cwd）以及相对路径绝对化时引入的 cwd 始终按当前平台本机规则解析，**不参与** `auto` 判定、不受 `--as` 解释约束；仅其输出分隔符按最终风格呈现，盘符保留（如 `C:/proj/foo`，与 v0.2 `convert --to unix` 的盘符保留规则一致）
 - 显式 `--base` 与 `<from>`/`<to>` 按同一 `--as` 模式解释；强制模式不对"不匹配该风格"的输入做任何智能纠正（纯词法，按规则处理即可）
 - `--as` 不改变 `split` 的 `kind` 判定语义（`kind` 描述解释后的输入结构，如 `--as windows` 下 `/foo` 仍为 `kind=unix`，仅输出分隔符变为 `\`），也不做盘符 ↔ `/mnt/<x>` 映射——**`wsl` 不是本选项的合法取值**，Windows↔WSL 转换是 v0.2 `convert --to wsl` 的职责；`--as wsl` 及其他非法取值 → 退出码 **2**
-- stdin 批处理（§2.4）下 `--as` 对每行独立生效；`auto` 逐行独立判定风格
-- v0.1 的 `normalize` / `absolute` / `relative` / `split` 四个词法子命令接受 `--as`；v0.2 各子命令的适用性已定稿于 §2.3《stdin 批处理与 `--as` 适用矩阵》：`isabs` 与 `same`（词法模式）支持，`resolve` / `convert` / `uri` / `quote` 及 `same --physical` 不支持（显式传入 → 退出码 **2**）
+- stdin 批处理（§2.5）下 `--as` 对每行独立生效；`auto` 逐行独立判定风格
+- v0.1 的 `normalize` / `absolute` / `relative` / `split` 四个词法子命令接受 `--as`；v0.2 各子命令的适用性已定稿于 §2.3《stdin 批处理与 `--as` 适用矩阵》：`isabs` 与 `same`（词法模式）支持，`resolve` / `convert` / `uri` / `quote` 及 `same --physical` 不支持（显式传入 → 退出码 **2**）；v0.3 起含 `basename` / `completion` 与 `-0` 列的全量矩阵见 §2.4
 
 ```bash
 pathx normalize "C:/proj/./a/../b" --as windows   # → C:\proj\b
 pathx normalize "src\..\lib" --as unix            # `\` 是普通字符，单一组件 → 原样输出 src\..\lib
 pathx absolute "foo" --as unix                    # Windows 下 cwd=C:\proj → C:/proj/foo
+```
+
+#### 全局选项 `-0, --zero`（v0.3）
+
+人类轨输出的记录分隔符由换行改为 NUL（`\0`），对接 `find -print0` / `xargs -0` 等 NUL 分隔管道；路径含换行等极端字符时不破坏记录边界。
+
+精确语义（定稿，含裁决理由）：
+
+- **全局 flag（裁决）**：`-0` 与 `--json`/`-q` 同属"输出形态"维度，对所有产生 stdout 数据结果的命令统一生效，按命令逐个声明既冗余又易漂移；唯一例外是 `completion`（输出为脚本工件而非数据记录，显式传入 → 退出码 **2**，见 §2.4 矩阵）
+- **与 `--json` 互斥（裁决：同时传入 → 退出码 2，不采纳"NUL 分隔 JSONL"）**：JSONL 的"每行一个对象"本身就是机器轨的记录分隔协议，jq 等消费方按换行解析；NUL 分隔 JSONL 是非标准形态，会制造第三种输出契约。且机器轨无此需求——JSON 字符串转义（`\n`）已保证含换行路径在 JSONL 中无歧义，`--json` 自身即是换行安全的解
+- **非批处理（单路径参数）下同样生效（裁决）**：输出结果后以 NUL 结尾代替行尾换行——同一 flag 在单条与批处理两种模式下语义统一（对齐 GNU `sort -z` / `grep -Z` 不区分单多记录的惯例），脚本无需按模式区分行为
+- 仅作用于**人类轨 stdout**；stderr 不受影响：错误与提示仍按行输出、面向人类（conventions §3.1，stderr 不参与管道数据）
+- 判定类命令（`isabs` / `same`）的人类轨单词输出同样以 NUL 结尾；退出码语义不变
+- stdin 批处理（§2.5）下每行结果以 NUL 结尾；某行失败时 stderr 错误行不受 `-0` 影响
+- **输入侧 NUL 分隔读取（`--read0`）本版不做（裁决）**，列入 v0.4+ 候选（§6）：输出侧已闭环"pathx → `xargs -0`"下游管道；上游"`find -print0` → pathx"依赖含换行路径的真实需求，在 Windows 主场景（PowerShell 按对象管道，无 NUL 约定）中弱，且输入侧改造涉及全部批处理命令的 stdin 读取器与交叉用例，先交付输出侧观察需求
+
+```bash
+find . -name '*.cpp' | pathx normalize - -0 | xargs -0 -n1 echo   # NUL 分隔对接 xargs -0
+pathx normalize "./a/../b" -0        # 输出 b\0（NUL 结尾，无换行）
+pathx normalize - -0 --json          # 退出码 2（与 --json 互斥）
 ```
 
 ### 2.2 子命令（v0.1 第一版）
@@ -101,6 +125,8 @@ pathx relative "D:\Project\src" "D:\Project\tests"   # → ..\tests
 ```
 
 - 跨盘符 / 不同 UNC 根之间不存在相对路径：`ok=false`，`error.code="no_relative_path"`，退出码 **1**
+
+> v0.3 起新增 `--base <dir>` 选项（仅当 `to` 位于 base 下时输出相对路径，否则回退输出绝对路径），定稿规格见 §2.4；`--base` 缺省时行为与本节 v0.1 契约完全一致。
 
 #### `split <path>` — 结构拆分
 
@@ -197,14 +223,14 @@ result schema：
 | `absolute` | bool | 是否绝对 |
 | `kind` | string | 同 `split` 的 `kind`：`windows` / `unc` / `unix` / `relative`（相对路径时为 `relative`，不为 null） |
 
-stdin 批处理：支持 `-`（单 `<path>` 参数）；批处理下退出码仍取所有行最大值（false 行贡献 1，§2.4）。
+stdin 批处理：支持 `-`（单 `<path>` 参数）；批处理下退出码仍取所有行最大值（false 行贡献 1，§2.5）。
 
 ```bash
 pathx isabs "C:\proj\a"          # → true（退出码 0）
 pathx isabs "../x" && echo yes   # → false（退出码 1，yes 不打印）
 ```
 
-边界用例：`C:foo` → true/windows；`\foo` → true/unix；`C:\a` `--as unix` → false/relative；`//server/share` → true/unc；`\\?\C:\x` → true/windows；空字符串 → 退出码 3；`-` 在 `<path>` 位置 → 触发 stdin 批处理（与其他单路径命令一致，§2.4）。
+边界用例：`C:foo` → true/windows；`\foo` → true/unix；`C:\a` `--as unix` → false/relative；`//server/share` → true/unc；`\\?\C:\x` → true/windows；空字符串 → 退出码 3；`-` 在 `<path>` 位置 → 触发 stdin 批处理（与其他单路径命令一致，§2.5）。
 
 #### `same <a> <b> [--physical] [--ci]` — 同一性判断
 
@@ -296,7 +322,7 @@ result schema：
 | `mode` | string | `"physical"` \| `"logical"` |
 | `is_symlink` | bool | **输入路径本身**（末端组件，绝对化后、解析前）是否为符号链接/junction；中间组件含链接不影响此字段 |
 
-stdin 批处理：支持 `-`（单 `<path>` 参数）；某行不存在/无权限时错误写 stderr 继续处理，最终退出码取最大值（§2.4）。
+stdin 批处理：支持 `-`（单 `<path>` 参数）；某行不存在/无权限时错误写 stderr 继续处理，最终退出码取最大值（§2.5）。
 
 ```bash
 pathx resolve ./current          # → D:\Project\releases\v2（跟随符号链接）
@@ -345,7 +371,7 @@ result schema：
 | `to` | string | 目标风格：`windows` / `unix` / `wsl` |
 | `converted` | string | 转换结果 |
 
-stdin 批处理：支持 `-`（单 `<path>` 参数）；不可转换行错误写 stderr 继续处理（§2.4）。
+stdin 批处理：支持 `-`（单 `<path>` 参数）；不可转换行错误写 stderr 继续处理（§2.5）。
 
 ```bash
 pathx convert "C:\Users\User\Project" --to wsl     # → /mnt/c/Users/User/Project
@@ -467,6 +493,8 @@ pathx quote "a b" --shell bash --raw                    # → a\ b
 
 #### stdin 批处理与 `--as` 适用矩阵（v0.2 全局决策）
 
+> 本表保留为 v0.2 裁决记录；v0.3 起含 `basename` / `completion` 与 `-0` 列的**全量适用矩阵**见 §2.4，两表对 v0.1/v0.2 命令的结论完全一致。
+
 | 命令 | stdin `-` 批处理 | `--as` | 分组 |
 |------|------------------|--------|------|
 | `isabs` | ✅（单路径） | ✅ | 纯词法 |
@@ -488,32 +516,182 @@ pathx quote "a b" --shell bash --raw                    # → a\ b
 | `quote --raw` | ✅ 纳入（cmd 组合除外） | bash/powershell 支持；`--shell cmd --raw` → 退出码 2（cmd 无安全的逐字符转义机制，理由见 `quote` 规则表） |
 | `convert --preserve-case` | ✅ 纳入 | 双向生效（wsl 不转小写 / windows 不转大写，见 `convert`）；对 `--to unix` 静默无效果 |
 
-### 2.4 stdin 批处理（v0.1 起支持）
+### 2.4 子命令与选项（v0.3 定稿，已实现）
 
-所有接受单个 `<path>` 参数的子命令（normalize / absolute / split / isabs / resolve / convert / uri / quote）支持 `-` 从 stdin 逐行读入：
+v0.3 不改变 v0.1/v0.2 任何已定稿契约：新增两个子命令（`basename` / `completion`）、一个全局选项（`-0/--zero`，规格在 §2.1）与 `relative` 的 `--base` 选项。分组：`basename` 与 `relative --base` 均为**纯词法**（不触碰文件系统）；`completion` 不处理路径，输出脚本工件。
+
+#### `basename <path> [--strip <suffix>]` — 末组件提取与后缀移除
+
+对标 GNU `basename [-s SUFFIX]`。提取路径末组件，可选移除指定后缀。纯词法，不检查存在性。
+
+**命令形态裁决：新子命令，而非扩展 `split --strip`**。理由：`split` 的职责是"一次拆出全部结构成分"（多字段结果），`basename` 的职责是"取一个字符串供管道拼接"（单值结果），二者输出契约不同；给 `split` 加 `--strip` 会让一个选项联动改写多个字段（`file_name`/`stem`/`extension` 全部受影响），契约复杂化；新子命令职责单一，GNU 用户脚本迁移直观（`basename x.txt .txt` ≈ `pathx basename x.txt --strip .txt`）。
+
+签名：`pathx basename <path> [--strip <suffix>] [--as <auto|windows|unix>] [全局 flag]`
+
+| 选项 | 说明 |
+|------|------|
+| `--strip <suffix>` | 可选，单值；从末组件尾部移除该后缀（匹配规则见下）；空字符串或重复传入 → 退出码 **2** |
+
+规则（定稿，含裁决理由）：
+
+- 剥离尾部分隔符后取最后一个组件（对齐 GNU：`a/b/` → `b`）；**不做规范化**（`a/b/..` → `..`，对齐 GNU basename 的纯字面行为；需要折叠先接 `normalize`）
+- 根路径（无组件）→ 输出根本身（`/` → `/`；`C:\` → `C:\`，对齐 GNU `basename /` → `/`）；`--strip` 对根输出不生效（`stripped=false`）
+- `--strip` 匹配：仅当末组件以 suffix 结尾**且不等于整个末组件**时移除（GNU 行为：`basename .txt .txt` → `.txt`，不移除）；不匹配 → 原样返回（`stripped=false`，非错误）；suffix 含分隔符 → 永不匹配末组件 → 原样返回（非错误）
+- **大小写敏感性裁决：固定 Ordinal（字节精确）**，不随 `--as`/平台变化。理由：后缀移除是对末组件的字面字符串操作，不是路径同一性判定（后者是 `same` 的职责）；GNU `basename -s` 即字节精确；若引入平台大小写语义，同一输入在不同平台产出不同字符串，破坏纯词法命令跨平台结果一致的原则。Windows 用户直觉（`.TXT` 匹配 `.txt`）与本裁决的差异已在本条显式记录
+- **多值 `--strip` 裁决：不支持**，重复传入 → 退出码 **2**。理由：多后缀引入匹配优先级与"移除一个还是链式移除"的歧义（`a.tar.gz` 传 `--strip .gz --strip .tar` 期望什么？）；GNU `-s` 也仅单值；多后缀场景用 `split` 的 `extensions[]` 数据或管道二次调用表达
+- 空路径 → `invalid_path`，退出码 **3**（与其他命令一致）
+- `--as` 决定输入解释规则（`--as unix` 下 `C:\a\b.txt` 是单一组件 → 整体即末组件）；输出通常不含分隔符，仅根路径输出跟随风格
+
+人类轨：输出结果单行。JSON 轨 result：
+
+```json
+{ "input": "src/archive.tar.gz", "basename": "archive.tar", "suffix": ".gz", "stripped": true }
+```
+
+result schema：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `input` | string | 原始输入 |
+| `basename` | string | 提取（含后缀移除）后的结果 |
+| `suffix` | string \| null | `--strip` 传入的后缀；未传入为 `null` |
+| `stripped` | bool \| null | 是否实际发生了移除；未传 `--strip` 为 `null` |
+
+stdin 批处理：支持 `-`（单 `<path>` 参数，§2.5）。
+
+```bash
+pathx basename "src/archive.tar.gz" --strip .gz     # → archive.tar
+pathx basename "C:\proj\Main.TXT" --strip .txt      # → Main.TXT（Ordinal，不移除）
+find . -name '*.cpp' | pathx basename - --strip .cpp -0 | xargs -0 -n1 echo
+```
+
+边界用例：`a/b/` → `b`（尾分隔符剥离）；`a/b/..` → `..`（不规范化）；`.txt` `--strip .txt` → `.txt`（整名相等不移除，`stripped=false`）；`x.txt` `--strip .md` → `x.txt`（不匹配，`stripped=false`）；`a.tar.gz` `--strip .tar.gz` → `a`；`/` → `/`；`C:\` → `C:\`；空路径 → 退出码 3；`--strip ""` → 退出码 2；重复 `--strip` → 退出码 2；`--as unix` 下 `C:\a\b.txt` `--strip .txt` → `C:\a\b`（整体是单一组件）；`-` 在 `<path>` 位置 → stdin 批处理。
+
+#### `relative <from> <to> [--base <dir>]` — 相对化回退阈（v0.3 扩展）
+
+对标 GNU `realpath --relative-base` 的"仅在有意义时输出相对路径"：仅当 `to` 位于 `base` 目录之下时输出 `from`→`to` 相对路径，否则回退输出 `to` 的绝对形态。纯词法判定，不触碰文件系统。
+
+兼容性：`--base` 为可选选项，位置参数 `<from>` `<to>` 不变；**`--base` 缺省时行为与 v0.1 契约（§2.2）逐字一致**，v0.1 已定稿契约无任何变更。
+
+精确语义（定稿，含裁决理由）：
+
+- `from`/`to`/`base` 各自绝对化（基于 cwd，规则同 `absolute`）+ 规范化后判定；"`to` 位于 `base` 之下"= 逐组件前缀比较（含 `to` 等于 `base` 自身），大小写策略与 `relative` 既有比较原语完全一致（Windows 风格根 OrdinalIgnoreCase / Unix 根 Ordinal，§2.3 same 同源）
+- 在 `base` 下 → 输出常规 `from`→`to` 相对路径（既有算法不变）；不在 → 输出 `to` 的绝对化+规范化形态，退出码 **0**（回退是合法结果，非错误）
+- **裁决：仅判定 `to`，不要求 `from` 也在 `base` 下**。GNU realpath 要求 `--relative-to` 目录同样位于 base 下、否则一并回退绝对；本工具的回退判据只回答"`to` 用相对形式表达是否有意义"，`from` 是调用方显式给定的锚点、其位置由调用方自控；需要 GNU 双重判定时可另行组合判定 `from`。与 GNU 的差异已在本条显式记录
+- 跨根行为（既有规则沿用）：`to` 与 `base` 不同根 → 必不在 `base` 下 → 回退绝对路径，退出码 0；`from` 与 `to` 跨根且 `to` 位于 `base` 下 → 仍为既有 `no_relative_path`，退出码 **1**（`--base` 不改变该错误契约）
+- `base` 空字符串 → `invalid_path`，退出码 **3**（与空路径语义一致）
+- `--as`：`base` 按同一模式解释；`auto` 风格判定扫描顺序为 `<from>`、`<to>`、显式 `--base`（§2.1 已同步）
+- **JSON 字段裁决：扩展既有 schema 而非新 schema；`relative` 字段名不改**。新增 `base` 与 `fell_back_to_absolute` 两字段（未传 `--base` 时语义上为 `null` 且在 JSON 输出中省略字段；缺失字段与 `null` 等价，旧消费方字节不变，向后兼容）；回退时 `relative` 字段承载绝对路径——不为回退引入第二输出字段或改名（如 `output`），避免破坏 v0.1 契约；回退语义由 `fell_back_to_absolute: true` 显式标注，消费方无需猜测
+
+JSON 轨 result（回退场景示例）：
+
+```json
+{
+  "from": "D:\\proj\\src",
+  "to": "D:\\other\\lib",
+  "relative": "D:\\other\\lib",
+  "base": "D:\\proj",
+  "fell_back_to_absolute": true
+}
+```
+
+result schema（v0.3 扩展后全量）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `from` / `to` | string | 原始输入 |
+| `relative` | string | 最终输出：相对路径，或回退时 `to` 的绝对形态 |
+| `base` | string \| null | 绝对化+规范化后的 base；未传 `--base` 时语义上为 `null` 且在 JSON 输出中省略字段（缺失与 `null` 等价） |
+| `fell_back_to_absolute` | bool \| null | 是否发生回退；未传 `--base` 时语义上为 `null` 且在 JSON 输出中省略字段（缺失与 `null` 等价） |
+
+```bash
+pathx relative D:\proj\src D:\proj\docs --base D:\proj    # → ..\docs（to 在 base 下）
+pathx relative D:\proj\src D:\other\lib --base D:\proj    # → D:\other\lib（回退绝对，退出码 0）
+```
+
+边界用例：`to` 等于 `base` → 在 base 下（输出相对路径）；`to` 为 `base` 的同名前缀非子目录（`D:\proj2` vs base `D:\proj`）→ 不在 base 下（逐组件比较，非字符串前缀）→ 回退；Windows 风格根下 `D:\PROJ\x` vs base `d:\proj` → 在 base 下（OrdinalIgnoreCase）；`to` 与 `base` 跨盘符 → 回退（退出码 0）；`from` 与 `to` 跨盘符且 `to` 在 base 下 → `no_relative_path`（退出码 1，既有规则）；`base` 为相对路径 → 先基于 cwd 绝对化；`base` 空字符串 → 退出码 3；未传 `--base` → v0.1 行为与 schema 新字段为 `null`。
+
+#### `completion <bash|zsh|pwsh>` — Shell 补全脚本生成
+
+向 stdout 输出对应 shell 的静态补全脚本，用户 source/写入 profile 后获得子命令、选项名与枚举值的 Tab 补全。
+
+**调研结论（System.CommandLine 2.0.10，定稿依据）**：内建补全路线为 RootCommand 默认启用的 suggest 指令 + `dotnet-suggest` 全局工具 + 各 shell shim 脚本（官方文档：用户须 `dotnet tool install -g dotnet-suggest` 并逐可执行文件注册）；另有 `ParseResult.GetCompletions()` 可编程获取补全项；cmd 无可插拔补全机制（官方确认）。
+
+**生成方式裁决：手写静态模板脚本，不依赖 dotnet-suggest，也不做"每次 Tab 回调 pathx"的动态方案**。理由：
+
+1. dotnet-suggest 路线要求用户安装 .NET 全局工具，违背"非重装化"单文件 AOT 定位（conventions §7/§9），直接否决
+2. 动态回调（脚本内调 suggest 指令 / `GetCompletions`）零外部依赖，但每次 Tab 击键冷启动一次进程，且 suggest 指令的输出格式是库内部约定而非公开稳定契约；其唯一收益"命令面自动同步"可由更便宜的守护测试获得，否决
+3. 静态模板：脚本零运行时依赖、内容可审计（用户 source 前可读）、离线可用；漂移风险用**命令面守护测试**封堵——测试枚举实际命令树的全部子命令名/选项名/枚举值，断言三份模板逐一包含（"示例即契约"的同款机制）
+
+**维护约定**：任何命令面变更（新增/改名子命令、选项、枚举值）必须同步更新三份模板，守护测试使漂移成为构建失败而非静默过期。
+
+签名：`pathx completion <shell>`；`<shell>` ∈ `bash` | `zsh` | `pwsh`；缺失或不支持的取值（含 `cmd`、`fish`）→ 退出码 **2**。fish/nushell 列入 v0.4+ 候选（§6）。
+
+取值命名说明（裁决）：`completion` 的取值对齐 shell 可执行文件名（`bash`/`zsh`/`pwsh`），而 `quote --shell` 的 `powershell` 是转义方言名（Windows PowerShell 5 与 pwsh 同方言）——两者维度不同（宿主程序 vs 引用方言），取值不互认（`completion powershell` → 2；`quote --shell pwsh` → 2），差异已在本条显式记录。补全脚本面向 PowerShell 7+（`Register-ArgumentCompleter` 在 5.1 也可用，但不作承诺不作测试）。
+
+脚本内容契约（实现按此写模板）：
+
+- `bash`：`complete -F _pathx_complete -o default pathx`；补全子命令名、对应命令的选项名与枚举值（`--to`、`--shell`、`--as`、`completion` 的 shell 参数）；路径位置回退默认文件名补全
+- `zsh`：原生 `compdef` 函数（不经 bashcompinit），补全范围同上
+- `pwsh`：`Register-ArgumentCompleter -Native -CommandName pathx`，补全范围同上
+- 三份脚本均不含机器特定路径（可提交进 dotfiles）；脚本假定 `pathx` 在 `PATH` 中
+
+适用性（裁决，见本节末全量矩阵）：`completion` 输出的是脚本工件而非路径数据结果，双轨原则针对数据结果，故 `--json` / `--as` / `-0` 均不适用（显式传入 → 退出码 **2**）；`-q`/`-v`/`--no-color` 静默无效果（无提示性输出/着色可抑制，不报错）；stdin 不适用。
+
+退出码：**0** 成功输出脚本；**2** 缺失/不支持的 shell 名、或传入不适用选项。无 3/4/5 场景。
+
+```bash
+pathx completion bash >> ~/.bashrc        # 写入 profile
+pathx completion pwsh >> $PROFILE         # PowerShell 7+ profile
+```
+
+边界用例：`completion bash` → 脚本含全部 12 个子命令名（守护测试断言）；`completion cmd` → 退出码 2；`completion fish` → 退出码 2；`completion`（缺参数）→ 退出码 2；`completion powershell` → 退出码 2（取值不互认，见上）；`completion bash --json` → 退出码 2；`completion pwsh -0` → 退出码 2；`completion zsh --as unix` → 退出码 2。
+
+#### stdin / `--as` / `-0` 全量适用矩阵（v0.3 定稿）
+
+本表为 v0.1–v0.3 全部命令的适用矩阵，对 v0.1/v0.2 命令的结论与 §2.3 既有矩阵完全一致；`-0` 列为 v0.3 新增（✅ 含非批处理单条输出，§2.1；与 `--json` 并用一律 → 2）：
+
+| 命令 | stdin `-` 批处理 | `--as` | `-0` | 分组 |
+|------|------------------|--------|------|------|
+| `normalize` | ✅ | ✅ | ✅ | 纯词法（v0.1） |
+| `absolute` | ✅ | ✅ | ✅ | 纯词法（v0.1） |
+| `relative` | ❌（双路径） | ✅ | ✅ | 纯词法（v0.1，v0.3 加 `--base`） |
+| `split` | ✅ | ✅ | ✅ | 纯词法（v0.1） |
+| `isabs` | ✅ | ✅ | ✅ | 纯词法（v0.2） |
+| `same` | ❌（双路径） | ✅ 仅词法模式 | ✅ | 词法 / `--physical` 触碰文件系统（v0.2） |
+| `resolve` | ✅ | ❌（2） | ✅ | 触碰文件系统（v0.2） |
+| `convert` | ✅ | ❌（2） | ✅ | 纯词法（v0.2） |
+| `uri` | ✅ | ❌（2） | ✅ | 纯词法（v0.2） |
+| `quote` | ✅ | ❌（2） | ✅ | 纯词法（v0.2） |
+| `basename` | ✅ | ✅ | ✅ | 纯词法（v0.3） |
+| `completion` | ❌ | ❌（2） | ❌（2） | 脚本工件输出（v0.3；`--json` 亦 → 2） |
+
+### 2.5 stdin 批处理（v0.1 起支持）
+
+所有接受单个 `<path>` 参数的子命令（normalize / absolute / split / isabs / resolve / convert / uri / quote，v0.3 起含 basename）支持 `-` 从 stdin 逐行读入：
 
 ```bash
 Get-ChildItem -Name | pathx normalize -
 cat paths.txt | pathx convert - --to wsl --json    # 每行一个 JSON 对象（JSONL）
 ```
 
-- 人类轨：逐行输出结果；某行失败时错误写 stderr，继续处理后续行
-- 机器轨：JSONL，每行一个完整 result 对象（含 `input` 字段用于对应输入行），不带外层 envelope
+- 人类轨：逐行输出结果；某行失败时错误写 stderr，继续处理后续行；`-0` 下每行结果改以 NUL 结尾（§2.1，stderr 不受影响）
+- 机器轨：JSONL，每行一个完整 result 对象（含 `input` 字段用于对应输入行），不带外层 envelope；与 `-0` 互斥（§2.1）
 - 最终退出码 = 所有行中出现过的**最大**退出码（全部成功为 0）；判定类命令（isabs）的"结果为否"行同样计入（false 行贡献 1）
 
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | 含 `same` 判定为"相同"、`isabs` 判定为"绝对" |
-| 1 | 结果为否 | `same` 不同；`isabs` 相对；`relative` 跨根无相对路径 |
-| 2 | 用法错误 | 未知子命令、缺少必需参数、非法 flag；互斥选项组合（`same --physical --ci`、`resolve -P -L`、`quote --shell cmd --raw`）；向不适用命令传 `--as`（§2.3 矩阵） |
-| 3 | 输入无效 | 路径含非法内容/为空、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用（含换行） |
+| 0 | 成功 | 含 `same` 判定为"相同"、`isabs` 判定为"绝对"；`relative --base` 回退输出绝对路径（v0.3，回退非错误） |
+| 1 | 结果为否 | `same` 不同；`isabs` 相对；`relative` 跨根无相对路径（含 `--base` 下 from/to 跨根） |
+| 2 | 用法错误 | 未知子命令、缺少必需参数、非法 flag；互斥选项组合（`same --physical --ci`、`resolve -P -L`、`quote --shell cmd --raw`、v0.3 `-0 --json` 并用）；向不适用命令传 `--as`/`-0`/`--json`（§2.4 矩阵）；v0.3 `completion` 缺失/不支持的 shell 名、`basename --strip` 空值或重复传入 |
+| 3 | 输入无效 | 路径含非法内容/为空（含 v0.3 `relative --base` 的空 base）、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用（含换行） |
 | 4 | 资源不存在 | `resolve` / `same --physical` 的路径（含中间组件、悬空链接目标）不存在 |
 | 5 | 权限不足 | `resolve` / `same --physical` 遇到无权访问的中间目录 |
 | 124 | 超时 | （预留，无长耗时操作） |
 
-10-63 自定义段：**暂无占用**。v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3；v0.2 起 `resolve` 与 `same --physical` 可能出现 4 / 5。
+10-63 自定义段：**暂无占用**。v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3；v0.2 起 `resolve` 与 `same --physical` 可能出现 4 / 5；v0.3 新增命令/选项不引入新退出码（`basename`/`completion` 仅 0/2/3，`relative --base` 沿用 0/1/2/3）。
 
 ## 4. JSON 输出
 
@@ -549,7 +727,7 @@ cat paths.txt | pathx convert - --to wsl --json    # 每行一个 JSON 对象（
 |--------|-------------|
 | `normalize` | `input`, `normalized` |
 | `absolute` | `input`, `base`, `absolute` |
-| `relative` | `from`, `to`, `relative` |
+| `relative` | `from`, `to`, `relative`, `base`(string\|null), `fell_back_to_absolute`(bool\|null)（后两字段 v0.3 新增，未传 `--base` 时语义上为 `null` 且在 JSON 输出中省略字段；缺失字段与 `null` 等价，旧消费方字节不变，向后兼容，§2.4） |
 | `split` | `input`, `kind`, `root`, `dir`, `components[]`, `file_name`, `stem`, `extension`, `extensions[]`（不适用的字段为 `null`；`file_name` 存在但无扩展名时 `extensions` 为 `[]`，切分规则见 §2.2 split） |
 | `isabs` | `input`, `absolute`(bool), `kind`（§2.3 isabs） |
 | `same` | `a`, `b`, `mode`("lexical"\|"physical"), `ignore_case`(bool\|null), `same`(bool), `resolved_a`, `resolved_b`（§2.3 same） |
@@ -557,6 +735,8 @@ cat paths.txt | pathx convert - --to wsl --json    # 每行一个 JSON 对象（
 | `convert` | `input`, `to`, `converted`（§2.3 convert） |
 | `uri` | `input`, `direction`("encode"\|"decode"), `uri`, `path`（两方向统一 schema，不适用字段为 `null`，§2.3 uri） |
 | `quote` | `input`, `shell`, `raw`(bool), `quoted`（§2.3 quote） |
+| `basename` | `input`, `basename`, `suffix`(string\|null), `stripped`(bool\|null)（v0.3，§2.4 basename） |
+| `completion` | 不适用（脚本工件输出，`--json` 显式传入 → 退出码 2，§2.4） |
 
 ### 4.3 错误码（error.code）
 
@@ -574,11 +754,13 @@ cat paths.txt | pathx convert - --to wsl --json    # 每行一个 JSON 对象（
 
 触碰文件系统的两命令（`resolve`、`same --physical`）的 error.code 枚举固定为：`invalid_path` / `symlink_loop` / `not_found` / `permission_denied`，不引入其他值。
 
+v0.3 **不新增 error.code**：`basename` 与 `relative --base` 仅复用 `invalid_path`（空路径/空 base）与既有 `no_relative_path`；`completion` 的失败全部是用法错误（退出码 2，不进 JSON envelope）。
+
 ## 5. 平台与编码规则
 
 - Windows 路径解析支持：盘符（`C:\`）、UNC（`\\server\share`）、长路径前缀（`\\?\`，输出时保留）、正反斜杠混用输入
 - 所有输入按 UTF-8 处理；输出 URI 时按 RFC 8089 + RFC 3986 百分号编码
-- 词法子命令在任何平台上都能处理任何风格的路径（在 Linux 上也能 normalize / convert / uri Windows 路径），解释规则可用全局 `--as` 强制（适用矩阵见 §2.3）；仅 `resolve`、`same --physical`、`absolute`/`uri`/`same` 的 cwd 依赖受当前平台约束
+- 词法子命令在任何平台上都能处理任何风格的路径（在 Linux 上也能 normalize / convert / uri Windows 路径），解释规则可用全局 `--as` 强制（适用矩阵见 §2.4）；仅 `resolve`、`same --physical`、`absolute`/`uri`/`same`/`relative --base` 的 cwd 依赖受当前平台约束
 
 ## 6. 非目标
 
@@ -588,7 +770,10 @@ cat paths.txt | pathx convert - --to wsl --json    # 每行一个 JSON 对象（
 - ❌ 不做批量重命名或任何写文件系统的操作
 - ❌ 除 `resolve` 与 `same --physical` 外，不验证路径存在性
 - ❌ 不处理 `file:` 之外的 URI scheme
-- ❌ 不做 shell 补全脚本以外的 shell 深度集成
+- ❌ 不做 shell 补全脚本以外的 shell 深度集成（v0.3 `completion` 正是该条豁免的补全脚本本身，非深度集成）
+- ❌ **不做 AI 增强层（v0.3 用户决断，永久性非目标）**：pathx 是确定性、可组合的纯路径工具，conventions §12 的 AI 增强层对本工具不启用（非"未配置模型时可用"的弱约束，而是明确不做）
+- ❌ 输入侧 NUL 分隔读取（`--read0`）本版不做，列入 v0.4+ 候选（裁决理由见 §2.1）
+- ❌ fish / nushell 补全脚本本版不做，列入 v0.4+ 候选（§2.4 completion）
 
 ## 7. 实现与测试要点
 
@@ -600,6 +785,12 @@ cat paths.txt | pathx convert - --to wsl --json    # 每行一个 JSON 对象（
   - `isabs` / `same`（词法）/ `convert` / `uri` / `quote` 的核心仍为纯函数（复用 `PathLexical` 的根拆分与比较原语，新增逻辑同样 `string -> Result` 零 I/O）
   - `resolve` 与 `same --physical` 的文件系统访问隔离到独立类（如 `PathPhysical`）：.NET API 优先（`FileSystemInfo.ResolveLinkTarget` / `Path.GetFullPath`）；Windows 真实大小写 / 8.3 展开 / FileID 需 P/Invoke（`GetFinalPathNameByHandle` / `GetFileInformationByHandle`，AOT 兼容，`DllImport`/`LibraryImport` 均无反射）；测试用临时目录 + 真实符号链接（Windows 下无管理员权限时 junction 替代，无法创建则 skip 并标注原因）
   - 新增 result 类型逐个登记 `PathxJsonContext`（源生成，conventions §9.1）
+- v0.3 实现要点（已实现）：
+  - `basename` 与 `relative --base` 复用 `PathLexical` 纯函数原语（根拆分、逐组件前缀比较）；`--strip` 为末组件的字面 Ordinal 操作，零 I/O
+  - `-0` 在输出层统一实现：人类轨 writer 的记录终止符参数化（`\n` | `\0`），各命令逻辑不感知；与 `--json` 的互斥校验在解析层统一处理
+  - `completion` 三份模板为嵌入常量字符串（bash/zsh/pwsh）；**命令面守护测试**枚举命令树全部子命令名/选项名/枚举值，断言三份模板逐一包含（§2.4 completion 维护约定）
+  - 新增 `BasenameResult` 登记 `PathxJsonContext`；`RelativeResult` 扩展 `base`/`fell_back_to_absolute` 字段
+  - 必测：§2.4 各命令边界用例逐条、`-0 --json` 互斥退出码 2、全量适用矩阵逐命令验证、`--help` 新增示例逐条对应测试（示例即契约）
 - 必测跨平台用例：正反斜杠混用、UNC、`\\?\` 前缀、Unicode（中文/空格/引号）路径、前导 `..`、根之上的 `..`、盘符大小写；v0.2 追加：§2.3 各命令边界用例清单逐条覆盖、互斥选项组合退出码 2、`--as` 适用矩阵逐命令验证
 - 发布：Native AOT 单文件（`PublishAot`，win-x64 优先，见 §9），符合"非重装化"单文件目标
 
@@ -636,6 +827,19 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 
 体积与冷启动预算见 conventions §9.3（初估，首次 AOT 发布后用实测校准）。
 
+### 9.1 多平台交付策略（v0.3 定稿）
+
+目标 RID 矩阵：`win-x64`（首要）/ `linux-x64` / `osx-arm64`（与 conventions §7/§9.2 一致）。
+
+现实约束：Native AOT 不支持交叉编译（conventions §9.2），本机为 Windows，无法在本地产出或验证 linux-x64 / osx-arm64 产物。
+
+**交付方式裁决：仓库提供 GitHub Actions workflow 文件 + 本地仅验证 win-x64**：
+
+- 仓库提供 `.github/workflows/release-dotnet.yml`，按 conventions §11.1 三平台矩阵骨架实例化，由 `<tool>-v*` 标签推送触发（如 `pathx-v0.3.0`），各 runner 上执行 `dotnet publish -r <rid>` + `--version`/`--help` 冒烟（conventions §11.2）后上传 Release 产物
+- **本版仅"提供配置，不在本地验证多平台产物"**：workflow 待仓库推送远端后生效；本地交付验证范围限 win-x64 AOT 发布 + 冒烟 + 体积预算对照（conventions §9.3）
+- 替选方案否决记录：本地 Docker/WSL 编译 linux-x64 可行但 osx-arm64 无解，且引入本机环境依赖，CI 矩阵一次覆盖三平台更简单；等待 .NET 官方交叉 AOT 无时间表，不作依赖
+- linux-x64 / osx-arm64 产物的冒烟验证（`--version`/`--help`）在 CI 对应 runner 上执行，不计入本地交付门禁
+
 ## 10. 原型重审结论（已完成）
 
 原型重审已完成，v0.1 已按本文档实现并落地于 `xutils-dotnet/src/Pathx/`：
@@ -654,4 +858,10 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 - v0.2 已按本文档实现，落地于 `xutils-dotnet/src/Pathx/`：`isabs` / `same` / `resolve` / `convert` / `uri` / `quote` 六个扩展子命令（§2.3 定稿规格，含 stdin 批处理与双轨输出）
 - 候选清单五项已全部裁决并并入各命令规格（§2.3《候选清单定稿去向》），无遗留未决项
 
-> 仓库实现已对齐本文档 v0.1 与 v0.2；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。
+### v0.3 交付状态（规格与实现已交付）
+
+- 本文档 §2.1（`-0/--zero`）/ §2.4（`basename`、`relative --base`、`completion`、全量适用矩阵）/ §9.1（多平台 AOT 交付策略）为 v0.3 定稿规格，所有裁决点均已留裁决理由记录；实现与测试已在 feat/pathx-v0.3 分支交付（master 已发布 v0.2.0；v0.3.0 待合并与打标签）
+- v0.1/v0.2 已定稿契约无任何变更；`relative` 的 result schema 为向后兼容扩展（新字段未传 `--base` 时语义上为 `null` 且在 JSON 输出中省略，缺失与 `null` 等价，§2.4）
+- 实现阶段注意事项（均已落实）：命令面守护测试与三份补全模板同步交付（§2.4 completion 维护约定）；`.github/workflows/release-dotnet.yml` 为仓库级共享文件，本地不验证多平台产物（§9.1）；`--help` 新增示例逐条配测试（示例即契约）
+
+> 仓库实现已对齐本文档 v0.1/v0.2/v0.3（v0.3 于 feat/pathx-v0.3 分支交付，待合并与打标签）；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。

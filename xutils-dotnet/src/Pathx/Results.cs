@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Pathx;
 
@@ -27,8 +28,18 @@ public sealed record AbsoluteResult(string Input, string Base, string Absolute) 
     string IHumanOutput.HumanValue => Absolute;
 }
 
-/// <summary>relative 的 result（JSON schema：from, to, relative，设计文档 §4.2）。</summary>
-public sealed record RelativeResult(string From, string To, string Relative) : IHumanOutput
+/// <summary>
+/// relative 的 result（JSON schema：from, to, relative, base, fell_back_to_absolute，设计文档 §2.4/§4.2）。
+/// v0.3 向后兼容扩展：未传 --base 时 Base / FellBackToAbsolute 为 null 并从 JSON 输出中省略，
+/// 保证 v0.1 机器轨字节不变（消费方按字段名取值，缺失与 null 语义等价）。
+/// 回退时 Relative 字段承载 to 的绝对形态，由 FellBackToAbsolute=true 显式标注。
+/// </summary>
+public sealed record RelativeResult(
+    string From,
+    string To,
+    string Relative,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Base = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] bool? FellBackToAbsolute = null) : IHumanOutput
 {
     string IHumanOutput.HumanValue => Relative;
 }
@@ -131,4 +142,13 @@ public sealed record UriResult(string Input, string Direction, string? Uri, stri
 public sealed record QuoteResult(string Input, string Shell, bool Raw, string Quoted) : IHumanOutput
 {
     string IHumanOutput.HumanValue => Quoted;
+}
+
+/// <summary>
+/// basename 的 result（JSON schema：input, basename, suffix, stripped，设计文档 §2.4/§4.2）。
+/// suffix / stripped 在未传 --strip 时为 null（不适用字段为 null 的既有语义）。
+/// </summary>
+public sealed record BasenameResult(string Input, string Basename, string? Suffix, bool? Stripped) : IHumanOutput
+{
+    string IHumanOutput.HumanValue => Basename;
 }
