@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.CommandLine.Help;
 using System.CommandLine.Invocation;
 using System.CommandLine.Parsing;
+using System.Text;
 
 namespace Pathx;
 
@@ -9,8 +10,9 @@ namespace Pathx;
 /// pathx 入口：System.CommandLine 装配（设计文档 §2）。
 /// v0.1：normalize / absolute / relative / split 四个词法子命令；
 /// v0.2：isabs / same / resolve / convert / uri / quote（§2.3）；
-/// v0.3：basename / completion、relative --base、全局 -0/--zero（§2.4）。
-/// 全局 --as / --json / -q / -v / --no-color / -0，stdin 批处理与双轨输出。
+/// v0.3：basename / completion、relative --base、全局 -0/--zero（§2.4）；
+/// v0.4：man、全局 --read0（§2.6）。
+/// 全局 --as / --json / -q / -v / --no-color / -0 / --read0，stdin 批处理与双轨输出。
 /// </summary>
 public static class Program
 {
@@ -40,6 +42,13 @@ public static class Program
         {
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
             Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} -0/--zero 与 --json 互斥（NUL 结尾仅作用于人类轨输出）");
+            return ExitCodes.Usage;
+        }
+        // --read0 仅批处理合法：非批处理或不适用命令传入 → 2，不静默忽略（§2.6，同上在解析层统一校验）
+        if (parseResult.GetValue(globals.Read0) && !Read0Applicable(parseResult))
+        {
+            bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} --read0 仅在 stdin 批处理（路径参数为 -）时可用");
             return ExitCodes.Usage;
         }
         return parseResult.Invoke();
@@ -84,6 +93,12 @@ public static class Program
             Description = "人类轨输出以 NUL（\\0）结尾代替换行（与 --json 互斥；含空格/换行的路径可安全喂给 xargs -0）",
             Recursive = true,
         };
+        var read0Option = new Option<bool>("--read0")
+        {
+            // 仅长名：低频脚本向 flag，不占用短字母空间；与输出侧 -0 构成对称命名对（§2.6）
+            Description = "stdin 批处理时以 NUL（\\0）为记录终止符读取（对接 find -print0；仅路径参数为 - 时可用）",
+            Recursive = true,
+        };
 
         var root = new RootCommand("pathx — 对路径字符串做纯词法的解释、比较与转换（默认不触碰文件系统）");
         root.Options.Add(jsonOption);
@@ -92,8 +107,9 @@ public static class Program
         root.Options.Add(noColorOption);
         root.Options.Add(asOption);
         root.Options.Add(zeroOption);
+        root.Options.Add(read0Option);
 
-        globals = new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, asOption, zeroOption);
+        globals = new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, asOption, zeroOption, read0Option);
         root.Subcommands.Add(BuildNormalizeCommand(globals));
         root.Subcommands.Add(BuildAbsoluteCommand(globals));
         root.Subcommands.Add(BuildRelativeCommand(globals));
@@ -106,8 +122,9 @@ public static class Program
         root.Subcommands.Add(BuildQuoteCommand(globals));
         root.Subcommands.Add(BuildBasenameCommand(globals));
         root.Subcommands.Add(BuildCompletionCommand(globals));
+        root.Subcommands.Add(BuildManCommand(globals));
 
-        // -V/--version：输出 "pathx 0.3.0"（conventions §1.2：<tool> <semver>）
+        // -V/--version：输出 "pathx 0.4.0"（conventions §1.2：<tool> <semver>）
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {
             if (root.Options[i] is VersionOption)
@@ -125,7 +142,7 @@ public static class Program
         root.SetAction(parseResult =>
         {
             Console.Error.WriteLine(
-                "pathx: 缺少子命令（normalize / absolute / relative / split / isabs / same / resolve / convert / uri / quote / basename / completion），用 --help 查看用法");
+                "pathx: 缺少子命令（normalize / absolute / relative / split / isabs / same / resolve / convert / uri / quote / basename / completion / man），用 --help 查看用法");
             return ExitCodes.Usage;
         });
 
@@ -139,10 +156,11 @@ public static class Program
         Option<bool> Verbose,
         Option<bool> NoColor,
         Option<string> As,
-        Option<bool> Zero);
+        Option<bool> Zero,
+        Option<bool> Read0);
 
     /// <summary>单次调用的运行上下文（由全局选项解析而来）。</summary>
-    private sealed record RunContext(bool Json, bool Quiet, bool Verbose, bool Color, PathStyle Style, bool Zero);
+    private sealed record RunContext(bool Json, bool Quiet, bool Verbose, bool Color, PathStyle Style, bool Zero, bool Read0);
 
     /// <summary>从 ParseResult 提取运行上下文（颜色顺序：--no-color > NO_COLOR > 非 TTY，conventions §3.3）。</summary>
     private static RunContext Context(ParseResult parseResult, GlobalOptions globals)
@@ -159,7 +177,8 @@ public static class Program
                 "unix" => PathStyle.Unix,
                 _ => PathStyle.Auto,
             },
-            Zero: parseResult.GetValue(globals.Zero));
+            Zero: parseResult.GetValue(globals.Zero),
+            Read0: parseResult.GetValue(globals.Read0));
     }
 
     // ---- normalize ----
@@ -629,7 +648,58 @@ public static class Program
         return command;
     }
 
+    // ---- man ----
+
+    private static Command BuildManCommand(GlobalOptions globals)
+    {
+        // 无参数：13 命令单页形态；多余参数 → 解析错误 → 退出码 2（§2.6 man 签名）
+        var command = new Command("man", "Man 手册页输出：输出内嵌 roff 模板（man 1 格式）到 stdout（重定向到 man 目录或管道预览）");
+
+        command.SetAction(parseResult =>
+        {
+            RunContext ctx = Context(parseResult, globals);
+            // 输出是文档工件而非路径数据：--json / -0 / --as 显式传入一律用法错误，
+            // 不采纳静默降级（与 completion 既有裁决一致，§2.6）；--read0 由解析层统一拦截
+            if (ctx.Json)
+            {
+                return UsageError(ctx, "man: 不接受 --json（输出是文档工件，无 JSON 形态）");
+            }
+            if (ctx.Zero)
+            {
+                return UsageError(ctx, "man: 不接受 -0/--zero（输出是多行文档，不是路径列表）");
+            }
+            if (AsSpecified(parseResult))
+            {
+                return UsageError(ctx, "man: 不接受 --as（文档内容与路径风格无关）");
+            }
+            Console.Write(ManPage.Text);
+            return ExitCodes.Ok;
+        });
+        return command;
+    }
+
     // ---- 运行骨架 ----
+
+    /// <summary>
+    /// --read0 是否可生效：命令支持 stdin 批处理且本次调用确以 - 触发（§2.6 适用矩阵）。
+    /// relative / same（双路径）与 completion / man（工件输出）无批处理能力，传入即 2。
+    /// </summary>
+    private static bool Read0Applicable(ParseResult parseResult)
+    {
+        Command command = parseResult.CommandResult.Command;
+        if (command.Name is not ("normalize" or "absolute" or "split" or "isabs"
+            or "resolve" or "convert" or "uri" or "quote" or "basename"))
+        {
+            return false;
+        }
+        // 防御：白名单命令理论上都有 path 首参数，防御后续命令签名调整时越界/类型异常
+        if (command.Arguments.Count == 0 || command.Arguments[0] is not Argument<string> pathArgument)
+        {
+            return false;
+        }
+        // 批处理触发条件与各命令 action 一致：首个位置参数字面为 -
+        return parseResult.GetValue(pathArgument) == "-";
+    }
 
     /// <summary>
     /// 是否显式传入了全局 --as。--as 有默认值 auto，只能从命令行 token 判断显式性；
@@ -713,19 +783,19 @@ public static class Program
     }
 
     /// <summary>
-    /// stdin 批处理：逐行处理；错误写 stderr（"行内容: 消息"前缀）并继续；最终退出码取最大值（设计文档 §2.4）。
-    /// 空行与单路径调用同语义：触发 invalid_path（退出码 3），不做静默跳过。
+    /// stdin 批处理：逐记录处理（行协议默认 | NUL 协议 --read0，§2.5/§2.6）；
+    /// 错误写 stderr（“记录内容: 消息”前缀）并继续；最终退出码取最大值。
+    /// 空记录与单路径调用同语义：触发 invalid_path（退出码 3），不做静默跳过。
     /// </summary>
     private static int RunStdinBatch<T>(RunContext ctx, Func<string, T> compute)
         where T : IHumanOutput
     {
         int worst = ExitCodes.Ok;
-        string? line;
-        while ((line = Console.In.ReadLine()) is not null)
+        foreach (string record in ReadStdinRecords(ctx.Read0))
         {
             try
             {
-                T result = compute(line);
+                T result = compute(record);
                 if (ctx.Json)
                 {
                     Console.WriteLine(JsonOut.Line(result));
@@ -738,11 +808,49 @@ public static class Program
             }
             catch (PathxException e)
             {
-                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.Color)} {line}: {e.Message}");
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.Color)} {record}: {e.Message}");
                 worst = Math.Max(worst, e.ExitCode);
             }
         }
         return worst;
+    }
+
+    /// <summary>
+    /// stdin 记录读取器：记录终止符参数化（行协议 | NUL 协议，与 v0.3 输出侧 -0 同构，§2.6）。
+    /// NUL 协议逐字符读取、不经 ReadLine（无换行预切分、不剥尾随 CR，记录内容原样）；
+    /// NUL 不出现在 UTF-8 多字节序列中，字符层按 '\0' 切分与字节层切分等价；
+    /// NUL 是终止符而非分隔符：尾随 NUL 无幻影空记录，流末尾无 NUL 的残片容错为一条记录
+    /// （对齐行协议末行无换行符）；空流 → 0 条记录。
+    /// </summary>
+    private static IEnumerable<string> ReadStdinRecords(bool read0)
+    {
+        if (!read0)
+        {
+            string? line;
+            while ((line = Console.In.ReadLine()) is not null)
+            {
+                yield return line;
+            }
+            yield break;
+        }
+        var record = new StringBuilder();
+        int c;
+        while ((c = Console.In.Read()) != -1)
+        {
+            if (c == '\0')
+            {
+                yield return record.ToString(); // 空记录（连续 NUL）照常产出，由各命令既有空输入语义处理
+                record.Clear();
+            }
+            else
+            {
+                record.Append((char)c);
+            }
+        }
+        if (record.Length > 0)
+        {
+            yield return record.ToString();
+        }
     }
 }
 
@@ -761,7 +869,7 @@ public static class ConsoleMode
     public static string ErrorPrefix(bool color) => color ? "\e[31mpathx:\e[0m" : "pathx:";
 }
 
-/// <summary>-V/--version 动作：输出 "pathx 0.3.0"（conventions §1.2）。</summary>
+/// <summary>-V/--version 动作：输出 $"{JsonOut.ToolName} {JsonOut.ToolVersion}"（conventions §1.2）。</summary>
 file sealed class VersionAction : SynchronousCommandLineAction
 {
     public override int Invoke(ParseResult parseResult)

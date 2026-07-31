@@ -658,7 +658,7 @@ public sealed class PhysicalCliTests(ITestOutputHelper output) : IDisposable
     {
         CliResult r = Run(null, "resolve", ".", "--json");
         Assert.Equal(0, r.Exit);
-        Assert.StartsWith("""{"tool":"pathx","version":"0.3.0","command":"resolve","ok":true,"result":{""", r.StdOut);
+        Assert.StartsWith("""{"tool":"pathx","version":"0.4.0","command":"resolve","ok":true,"result":{""", r.StdOut);
         Assert.Contains("\",\"mode\":\"physical\",\"is_symlink\":false},\"error\":null}", r.StdOut);
     }
 
@@ -706,7 +706,7 @@ public sealed class PhysicalCliTests(ITestOutputHelper output) : IDisposable
     {
         CliResult r = Run(null, "resolve", _tree.At("gone.txt"), "--json");
         Assert.Equal(ExitCodes.NotFound, r.Exit);
-        Assert.Contains("""{"tool":"pathx","version":"0.3.0","command":"resolve","ok":false,"result":null,"error":{"code":"not_found",""", r.StdOut);
+        Assert.Contains("""{"tool":"pathx","version":"0.4.0","command":"resolve","ok":false,"result":null,"error":{"code":"not_found",""", r.StdOut);
     }
 
     [Fact]

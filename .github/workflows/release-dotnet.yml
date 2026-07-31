@@ -78,6 +78,15 @@ jobs:
           case "${{ matrix.bin }}" in *.exe) ext=".exe" ;; esac
           cp "publish/${{ matrix.rid }}/${{ matrix.bin }}" "dist/${TOOL}-${VERSION}-${{ matrix.rid }}${ext}"
 
+      # man 页内容平台无关（守护测试保证与命令面同源），三平台各传一份是冗余；
+      # 选 linux runner 因 man 页主消费场景在 Linux，且可顺带 man -l 可解析性冒烟（groff 预装）。
+      - name: 导出 man 页产物（pathx.1，仅 linux-x64，pathx.md §9.2）
+        if: matrix.rid == 'linux-x64'
+        shell: bash
+        run: |
+          "publish/${{ matrix.rid }}/${{ matrix.bin }}" man > dist/pathx.1
+          man -l dist/pathx.1 > /dev/null
+
       - name: 上传构建产物（Actions artifact，便于不发 Release 时取用）
         uses: actions/upload-artifact@v4
         with:

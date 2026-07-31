@@ -9,10 +9,10 @@ public static class HelpText
     /// <summary>退出码表（设计文档 §3；4 / 5 仅由 resolve 与 same --physical 产生）。</summary>
     public const string ExitCodeTable = """
         退出码:
-          0   成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative --base 回退输出绝对路径）
+          0   成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative --base 回退输出绝对路径、man 成功输出、--read0 空流 0 条记录）
           1   结果为否（same 不同；isabs 相对；relative 跨根无相对路径，含 --base 下 from/to 跨根）
-          2   用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合含 -0 与 --json 并用、向不适用命令传 --as/-0/--json、--strip 空值或重复）
-          3   输入无效（空路径或空 base、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）
+          2   用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合含 -0 与 --json 并用、向不适用命令传 --as/-0/--json、--strip 空值或重复、非批处理或不适用命令传 --read0、man 多余参数）
+          3   输入无效（空路径或空 base、--read0 空记录、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）
           4   资源不存在（resolve / same --physical 的路径含中间组件不存在）
           5   权限不足（resolve / same --physical 遇到无权访问的中间目录）
         """;
@@ -24,12 +24,13 @@ public static class HelpText
           pathx split "D:\Project\src\main.cpp" --json         # 结构拆分的机器轨输出
         """;
 
-    /// <summary>normalize 的示例段。</summary>
+    /// <summary>normalize 的示例段（v0.4 追加全 NUL 管道一条，设计文档 §2.6 --read0 代码块）。</summary>
     public const string NormalizeExamples = """
         示例:
           pathx normalize "./src/../src/main.cpp"              # → src/main.cpp
           pathx normalize "C:\proj\.\a\..\b\"                  # → C:\proj\b
           pathx normalize "C:/proj/./a/../b" --as windows      # → C:\proj\b
+          find . -name '*.cpp' -print0 | pathx normalize - --read0 -0 | xargs -0 -n1 echo
         """;
 
     /// <summary>absolute 的示例段。</summary>
@@ -102,12 +103,13 @@ public static class HelpText
           pathx quote "a b" --shell bash --raw                 # → a\ b
         """;
 
-    /// <summary>basename 的示例段（设计文档 §2.4 basename 代码块）。</summary>
+    /// <summary>basename 的示例段（设计文档 §2.4 basename 代码块；v0.4 追加 NUL 读入 + JSONL 一条，§2.6）。</summary>
     public const string BasenameExamples = """
         示例:
           pathx basename "src/archive.tar.gz" --strip .gz      # → archive.tar
           pathx basename "C:\proj\Main.TXT" --strip .txt       # → Main.TXT（Ordinal，不移除）
           find . -name '*.cpp' | pathx basename - --strip .cpp -0 | xargs -0 -n1 echo
+          find . -print0 | pathx basename - --read0 --json     # NUL 读入 + JSONL
         """;
 
     /// <summary>completion 的示例段（设计文档 §2.4 completion 代码块）。</summary>
@@ -115,6 +117,13 @@ public static class HelpText
         示例:
           pathx completion bash >> ~/.bashrc        # 写入 profile
           pathx completion pwsh >> $PROFILE         # PowerShell 7+ profile
+        """;
+
+    /// <summary>man 的示例段（设计文档 §2.6 man 代码块）。</summary>
+    public const string ManExamples = """
+        示例:
+          pathx man > pathx.1                       # 生成 man 页源文件
+          pathx man | man -l -                      # Linux 下直接预览（man-db 的 -l 读 stdin）
         """;
 
     /// <summary>
@@ -126,10 +135,16 @@ public static class HelpText
           本命令不接受 --as（全局选项对所有子命令可见）：显式传入将以退出码 2 报用法错误。
         """;
 
-    /// <summary>completion 不接受任何输出形态选项：输出是脚本工件而非路径数据（§2.4 适用矩阵）。</summary>
+    /// <summary>completion 不接受任何输入/输出形态选项：输出是脚本工件而非路径数据（§2.4/§2.6 适用矩阵）。</summary>
     public const string CompletionUnsupportedNote = """
         注意:
-          本命令不接受 --json / --as / -0（输出是脚本工件）：显式传入将以退出码 2 报用法错误。
+          本命令不接受 --json / --as / -0 / --read0（输出是脚本工件）：显式传入将以退出码 2 报用法错误。
+        """;
+
+    /// <summary>man 同 completion 同组同规则：输出是文档工件而非路径数据（§2.6 适用矩阵）。</summary>
+    public const string ManUnsupportedNote = """
+        注意:
+          本命令不接受 --json / --as / -0 / --read0（输出是文档工件）：显式传入将以退出码 2 报用法错误。
         """;
 
     /// <summary>按命令名取"示例 + 退出码表"附加段。</summary>
@@ -149,14 +164,16 @@ public static class HelpText
             "quote" => QuoteExamples,
             "basename" => BasenameExamples,
             "completion" => CompletionExamples,
+            "man" => ManExamples,
             _ => RootExamples,
         };
         // resolve / convert / uri / quote 不接受 --as（same 仅 --physical 模式不接受，已写入选项描述）；
-        // completion 连 --json / -0 也不接受（§2.4 适用矩阵）
+        // completion / man 连 --json / -0 / --read0 也不接受（§2.4/§2.6 适用矩阵）
         string note = commandName switch
         {
             "resolve" or "convert" or "uri" or "quote" => $"\n\n{AsUnsupportedNote}",
             "completion" => $"\n\n{CompletionUnsupportedNote}",
+            "man" => $"\n\n{ManUnsupportedNote}",
             _ => "",
         };
         return $"{examples}{note}\n\n{ExitCodeTable}";

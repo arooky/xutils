@@ -26,11 +26,14 @@ public class CompletionGuardTests
     /// </summary>
     private static readonly Regex GuardedAlias = new("^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$", RegexOptions.Compiled);
 
+    /// <summary>
+    /// 子命令总数守护：v0.4 新增 man 后为 13（§2.6 命令面联动：12 → 13）。
+    /// </summary>
     [Fact]
-    public void CommandSurface_HasTwelveSubcommands()
+    public void CommandSurface_HasThirteenSubcommands()
     {
         RootCommand root = Program.BuildRootCommand();
-        Assert.Equal(12, root.Subcommands.Count);
+        Assert.Equal(13, root.Subcommands.Count);
     }
 
     [Fact]
