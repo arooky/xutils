@@ -7,8 +7,8 @@ namespace Whichx;
 
 /// <summary>
 /// whichx 入口：System.CommandLine 装配（设计文档 §2）。
-/// v0.2 全量：resolve（含 stdin 批处理、--trace / --probe-version）与 path（--missing / --duplicates），
-/// 两子命令均支持 --env 环境快照替换；全局 --json / -q / -v / --no-color，双轨输出。
+/// v0.3 全量：resolve（含 stdin 批处理、--trace / --probe-version / --all）与 path（--missing / --duplicates，
+/// 人类轨按严重性分组），两子命令均支持 --env 环境快照替换；全局 --json / -q / -v / --no-color，双轨输出。
 /// 只读查询，无 --dry-run（设计文档 §2.1）。
 /// </summary>
 public static class Program
@@ -152,11 +152,17 @@ public static class Program
         {
             Description = "只读探测每个候选的文件版本（Windows 读 PE VERSIONINFO 资源；无法获取 → null），绝不执行目标命令",
         };
+        // --all（v0.3，设计文档 §2.5）：仅改变人类轨呈现，JSON/JSONL 输出不变
+        var allOption = new Option<bool>("--all", "-a")
+        {
+            Description = "人类轨展示全部命中：候选行标注 selected / shadowed by 1；-q 时全部命中每行一个（GNU which -a 形态）",
+        };
         var command = new Command("resolve", "命令解析：执行与操作系统一致的 PATH 搜索，输出 Selected / Candidates / PATH precedence（只探测、不执行）");
         command.Arguments.Add(commandArgument);
         command.Options.Add(envOption);
         command.Options.Add(traceOption);
         command.Options.Add(probeVersionOption);
+        command.Options.Add(allOption);
 
         command.SetAction(parseResult =>
         {
@@ -164,6 +170,7 @@ public static class Program
             RunContext ctx = Context(parseResult, globals);
             bool trace = parseResult.GetValue(traceOption);
             bool probeVersion = parseResult.GetValue(probeVersionOption);
+            bool all = parseResult.GetValue(allOption);
             // --env：先加载快照替换环境，失败（不存在 4 / 非法 3）直接结束，不读 stdin
             ToolEnvironment effective;
             try
@@ -177,8 +184,8 @@ public static class Program
             }
             VerboseNote(ctx, effective, resolveMode: true);
             return name == "-"
-                ? RunResolveBatch(ctx, effective, trace, probeVersion)
-                : RunResolveSingle(ctx, effective, name, trace, probeVersion);
+                ? RunResolveBatch(ctx, effective, trace, probeVersion, all)
+                : RunResolveSingle(ctx, effective, name, trace, probeVersion, all);
         });
         return command;
     }
@@ -197,15 +204,18 @@ public static class Program
                     probeVersion,
                     probeVersion ? env.Inspector.FileVersion(c.Path) : null))]);
 
-    /// <summary>人类轨三段报告的统一入口（原始 / 扩展两种 result）。</summary>
-    private static string HumanBlock(object payload) => payload switch
+    /// <summary>人类轨三段报告的统一入口（原始 / 扩展两种 result；--all 时候选行尾标注，设计文档 §2.5）。</summary>
+    private static string HumanBlock(object payload, bool all) => payload switch
     {
-        ExtendedResolveResult extended => extended.ToHumanBlock(),
-        _ => ((ResolveResult)payload).ToHumanBlock(),
+        ExtendedResolveResult extended => extended.ToHumanBlock(all),
+        _ => ((ResolveResult)payload).ToHumanBlock(all),
     };
 
-    /// <summary>单命令解析：人类轨三段报告 / -q 仅 Selected / JSON envelope（设计文档 §2.2）。</summary>
-    private static int RunResolveSingle(RunContext ctx, ToolEnvironment env, string name, bool trace, bool probeVersion)
+    /// <summary>
+    /// 单命令解析：人类轨三段报告 / -q 仅 Selected / JSON envelope（设计文档 §2.2）。
+    /// --all（v0.3）：三段报告候选行标注 / -q 全部命中每行一个；JSON 输出不受影响（设计文档 §2.5）。
+    /// </summary>
+    private static int RunResolveSingle(RunContext ctx, ToolEnvironment env, string name, bool trace, bool probeVersion, bool all)
     {
         try
         {
@@ -228,7 +238,7 @@ public static class Program
             }
             Console.WriteLine(ctx.Json
                 ? JsonOut.Envelope("resolve", payload)
-                : ctx.Quiet ? result.Selected : HumanBlock(payload));
+                : ctx.Quiet ? (all ? result.ToQuietAllLines() : result.Selected) : HumanBlock(payload, all));
             return ExitCodes.Ok;
         }
         catch (WhichxException e)
@@ -242,8 +252,9 @@ public static class Program
     /// 名称非法行附 error 对象，保证一行输入一行输出）；空行与全空白行直接跳过；
     /// 人类轨某行失败时错误写 stderr 并继续；最终退出码 = 所有行中出现过的最大退出码。
     /// --trace / --probe-version 时仅 JSONL 行携带扩展字段，人类轨保持紧凑单行形态（扩展信息归机器轨）。
+    /// --all（v0.3）：人类轨每个命中一行 / -q 全部命中每行一个；JSONL 不受影响（设计文档 §2.5）。
     /// </summary>
-    private static int RunResolveBatch(RunContext ctx, ToolEnvironment env, bool trace, bool probeVersion)
+    private static int RunResolveBatch(RunContext ctx, ToolEnvironment env, bool trace, bool probeVersion, bool all)
     {
         int worst = ExitCodes.Ok;
         string? line;
@@ -276,7 +287,9 @@ public static class Program
                 {
                     Console.WriteLine(ctx.Json
                         ? JsonOut.Line(Enrich(result, env, trace, probeVersion))
-                        : ctx.Quiet ? result.Selected : result.ToBatchLine());
+                        : ctx.Quiet
+                            ? all ? result.ToQuietAllLines() : result.Selected
+                            : all ? result.ToBatchAllLines() : result.ToBatchLine());
                 }
             }
             catch (WhichxException e)
@@ -339,6 +352,7 @@ public static class Program
     /// <summary>
     /// PATH 诊断（设计文档 §2.2）：--missing / --duplicates 只过滤 entries（两 flag 并集），计数恒为全量；
     /// 统计行写 stderr（-q 抑制）；退出码按（过滤范围内的）问题有无取 1 / 0。
+    /// 全量报告人类轨启用按严重性分组（仅存在问题时生效，设计文档 §2.5，v0.3）。
     /// </summary>
     private static int RunPath(RunContext ctx, ToolEnvironment env, bool filterMissing, bool filterDuplicates)
     {
@@ -366,7 +380,7 @@ public static class Program
         }
         else
         {
-            string text = ctx.Quiet ? display.ToQuietLines() : display.ToHumanReport();
+            string text = ctx.Quiet ? display.ToQuietLines() : display.ToHumanReport(grouped: !filtered);
             if (text.Length > 0)
             {
                 Console.WriteLine(text);

@@ -90,7 +90,7 @@ public sealed class ExtendedCandidateConverter : JsonConverter<ExtendedCandidate
 public static class JsonOut
 {
     public const string ToolName = "whichx";
-    public const string ToolVersion = "0.2.0";
+    public const string ToolVersion = "0.3.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(WhichxJsonContext.Default.Options)

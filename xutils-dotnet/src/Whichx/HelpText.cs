@@ -29,6 +29,8 @@ public static class HelpText
           whichx resolve dotnet          # → Selected / Candidates / PATH precedence 三段报告
           whichx resolve dotnet -q       # → 仅输出 C:\Program Files\dotnet\dotnet.exe（传统 which 形态）
           whichx resolve git --json      # → 标准 envelope（见设计文档 §4.1）
+          whichx resolve python --all           # → Candidates 每行标注 selected / shadowed by 1
+          whichx resolve python --all -q        # → 全部命中每行一个（GNU which -a 形态）
           whichx resolve python --trace          # → 每个候选附类型与转发目标（shim / symlink / script）
           whichx resolve dotnet --probe-version          # → 每个候选附文件版本（只读探测，可为 null）
           whichx resolve dotnet --env terminal-a.json     # 在快照环境下解析（对比 = 两次调用 + diff）

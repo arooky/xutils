@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.2.0 · 修订：2026-07-31
+> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.3.0 · 修订：2026-07-31
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
 
@@ -26,13 +26,14 @@ whichx <subcommand> [args] [flags]
 |------|--------------|------|
 | **v0.1（第一版）** | `resolve`（含 stdin 批处理）· `path`（全量诊断 + `--missing` + `--duplicates`） | 最小可用集，即"第一版功能"+ 后续扩展中的两项 PATH 诊断 |
 | v0.2+（扩展） | `resolve --trace` · `--env <file>` · `resolve --probe-version` | "后续扩展"；本文档一并设计，实现按期交付 |
+| v0.3 | `resolve --all`（`-a`）· `path` 人类轨按严重性分组 | 呈现层优化：对齐 GNU `which -a` 用户预期与问题聚焦的诊断报告；其余候选（--compare / --hash / --register-apps / -r 递归等）经研究推迟或否决，不在本版范围 |
 
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4）——早期方案的 `--format json` 定稿为全局保留字 `--json`（conventions §1.2） |
-| `-q, --quiet` | 只输出结果本身：`resolve` 仅打印 Selected 单行（传统 which 形态）；`path` 仅打印目录路径本身（无序号与标注） |
+| `-q, --quiet` | 只输出结果本身：`resolve` 仅打印 Selected 单行（传统 which 形态；v0.3 起 `--all -q` 改为全部命中每行一个，见 §2.5）；`path` 仅打印目录路径本身（无序号与标注） |
 | `-v, --verbose` | 详细模式，可叠加 `-vv`（计数型，级别 = 出现次数）：级别 1 输出 PATH/PATHEXT 统计、环境变量占位符展开与相对目录项提示；级别 ≥2（仅 `resolve`）追加逐目录探测说明；均写 stderr，`-q` 时抑制 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本（`--help` 含真实示例与退出码表，conventions §1.3/§2） |
@@ -164,6 +165,51 @@ cat tools.txt | whichx resolve - --json        # 每行一个 JSON 对象（JSON
 - 空行与全空白行直接跳过：不产生输出、不计入退出码（便于直接投喂带尾随空行的清单文件）
 - 最终退出码 = 所有行中出现过的**最大**退出码（全部命中为 0）
 
+### 2.5 v0.3 扩展：`resolve --all` 与 `path` 分组报告
+
+> v0.3 范围仅本节两项，均为**呈现层**变化：JSON / JSONL 轨输出与 schema 完全不变（数据中立），退出码表无新增。
+
+#### `resolve <command> --all`（短形式 `-a`）— 人类轨展示全部命中
+
+对齐 GNU `which -a` 的用户预期。核对既有契约：人类轨三段报告的 Candidates 段自 v0.1 起已完整列举全部命中（JSON 轨 `candidates` 亦然），故 `--all` 不引入新数据，只改变**人类轨呈现**：
+
+```bash
+whichx resolve python --all           # → Candidates 每行标注 selected / shadowed by 1
+whichx resolve python --all -q        # → 全部命中每行一个（GNU which -a 形态）
+```
+
+- 三段报告（非 `-q`）：`--all` 时 Candidates 段每个候选行尾部追加对齐标注——首项 `selected`，其余 `shadowed by 1`（引用 Candidates 段首项序号，即实际会被执行的候选）；标注列按最长候选路径 +2 空格对齐（与 `path` 报告同款对齐规则）。**不带 `--all` 时输出与 v0.2 逐字节一致**
+- `-q --all`：输出全部命中，每行一个绝对路径，PATH 序（`which -a` 传统形态）；不带 `--all` 的 `-q` 仍仅输出 Selected 单行
+- stdin 批处理：非 `-q` 人类轨每个命中输出一行 `<command> -> <path>`（PATH 序，首行即 selected；§2.4 的紧凑单行形态为不带 `--all` 时的默认）；`-q` 时全部命中每行一个路径；未命中/非法行行为不变
+- `--json` / JSONL：schema 与输出**完全不变**（`candidates` 本就完整）——`--all` 与 `--json` 组合合法但对机器轨无影响（字节级一致）
+- 与 `--trace` / `--probe-version` 组合：正交——`trace:` / `version:` 注解行仍按候选逐一展示，`--all` 仅追加候选行尾标注；批处理下扩展字段仍仅 JSONL 行携带（v0.2 决策不变）
+- 未命中、退出码、`-V`/`--help` 全局语义均不变
+
+#### `path` 人类轨按严重性分组（呈现优化，无新 flag）
+
+v0.2 → v0.3 人类轨变化：全量报告（无 `--missing`/`--duplicates` 过滤）在**存在任何 missing 或 duplicate 时**改为按严重性分组输出；组序 `Missing:` > `Duplicates:` > `Notes:`（相对目录项等警告）> `OK:`，组内保持 PATH 原序，空组省略，组间以空行分隔；条目行格式与行内标注与 v0.2 逐字相同（仅新增组标题行与空行），标注列对齐宽度仍按全部显示条目统一计算：
+
+```
+Missing:
+[07] D:\OldTools              missing
+
+Duplicates:
+[11] C:\Windows               duplicate of [02]
+
+Notes:
+[05] .                        relative entry
+
+OK:
+[01] C:\Windows\system32
+[02] C:\Windows
+```
+
+- 同时命中多类的条目归**最高严重性**组（如既 missing 又 duplicate → `Missing:` 组），行内保留完整标注不丢信息
+- `Notes:` 组仅在分组模式下出现，收纳相对目录项（标注 `relative entry`）；相对项**不计入** problems 统计与退出码（与 v0.1 语义一致，`-v` 的 stderr 提示不变）
+- 无任何 missing / duplicate 时：保持 v0.1/v0.2 平铺形态（即使存在相对目录项也不分组）——健康 PATH 的输出零变化
+- `--missing` / `--duplicates` 过滤模式：保持平铺（过滤结果本就单一类别），输出与 v0.2 一致
+- `-q`：仍仅目录路径平铺（不分组不标注）；`--json`：字段与顺序**完全不变**（分组只是渲染层重排，JSON 轨 `entries` 恒为 PATH 原序）；统计行（stderr）与退出码语义不变
+
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
@@ -177,7 +223,7 @@ cat tools.txt | whichx resolve - --json        # 每行一个 JSON 对象（JSON
 | 10-63 | 暂无占用 | — |
 | 124 | 超时 | （预留，无长耗时操作） |
 
-v0.2 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照文件不存在）。
+v0.3 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照文件不存在；v0.3 两项能力均为呈现层变化，不引入新退出码）。
 
 ## 4. JSON 输出
 
@@ -186,7 +232,7 @@ v0.2 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照�
 ```json
 {
   "tool": "whichx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -206,7 +252,7 @@ v0.2 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照�
 ```json
 {
   "tool": "whichx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -221,7 +267,7 @@ v0.2 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照�
 ```json
 {
   "tool": "whichx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "resolve",
   "ok": false,
   "result": null,
@@ -233,8 +279,8 @@ v0.2 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照�
 
 | 子命令 | result 字段 |
 |--------|-------------|
-| `resolve` | `command`, `selected`（string，**未命中为 `null`**）, `candidates[]`（未命中为 `[]`；元素：`path`, `directory`, `path_index`(int, 1-based)；v0.2+ `--trace` 时元素追加 `trace`：`{ "type": "binary"\|"symlink"\|"shim"\|"script"\|"unknown", "target": string\|null, "chain": [] }`；v0.2+ `--probe-version` 时元素追加 `file_version`(string\|null)） |
-| `path` | `separator`(";"\|":"), `entries[]`（元素：`index`(int, 1-based), `directory`, `exists`(bool), `duplicate_of`(int\|null，**非重复为 `null`**)）, `missing_count`(int), `duplicate_count`(int)（`--missing`/`--duplicates` 只过滤 `entries`，两个计数恒为全量统计） |
+| `resolve` | `command`, `selected`（string，**未命中为 `null`**）, `candidates[]`（未命中为 `[]`；元素：`path`, `directory`, `path_index`(int, 1-based)；v0.2+ `--trace` 时元素追加 `trace`：`{ "type": "binary"\|"symlink"\|"shim"\|"script"\|"unknown", "target": string\|null, "chain": [] }`；v0.2+ `--probe-version` 时元素追加 `file_version`(string\|null)；v0.3 `--all` 不改变本 schema——仅人类轨呈现变化） |
+| `path` | `separator`(";"\|":"), `entries[]`（元素：`index`(int, 1-based), `directory`, `exists`(bool), `duplicate_of`(int\|null，**非重复为 `null`**)）, `missing_count`(int), `duplicate_count`(int)（`--missing`/`--duplicates` 只过滤 `entries`，两个计数恒为全量统计；v0.3 人类轨分组不影响本 schema——`entries` 恒为 PATH 原序） |
 
 人类轨的 PATH precedence 段、`path` 的 missing / duplicate 标注均由上述同一数据模型渲染，禁止两套逻辑（conventions §3.1）。
 

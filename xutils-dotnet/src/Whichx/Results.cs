@@ -31,17 +31,21 @@ public sealed record ExtendedResolveResult(string Command, string? Selected, Ext
     /// 人类轨三段报告（与 ResolveResult.ToHumanBlock 同一格式），候选行下追加缩进的注解行：
     /// "trace: {type}" + 链的后续跳（chain 首元素为候选自身，已在上一行展示，不重复）；
     /// "version: {版本|(none)}"（仅 --probe-version 时）。
+    /// --all 时候选行尾追加对齐标注 selected / shadowed by 1（设计文档 §2.5，v0.3）。
     /// </summary>
-    public string ToHumanBlock()
+    public string ToHumanBlock(bool all = false)
     {
         var sb = new StringBuilder();
         sb.Append($"Command: {Command}\n\n");
         sb.Append("Selected:\n");
         sb.Append($"  {Selected}\n\n");
         sb.Append("Candidates:\n");
+        int width = all && Candidates.Length > 0 ? Candidates.Max(c => c.Path.Length) : 0;
         for (int i = 0; i < Candidates.Length; i++)
         {
-            sb.Append($"  {i + 1}. {Candidates[i].Path}\n");
+            sb.Append(all
+                ? $"  {i + 1}. {Candidates[i].Path.PadRight(width + 2)}{ResolveResult.AllAnnotation(i)}\n"
+                : $"  {i + 1}. {Candidates[i].Path}\n");
             if (Candidates[i].Trace is TraceDto trace)
             {
                 string arrows = trace.Chain.Count > 1
@@ -76,17 +80,21 @@ public sealed record ResolveResult(string Command, string? Selected, ResolveCand
     /// <summary>
     /// 人类轨三段报告：Selected / Candidates / PATH precedence（设计文档 §2.2）。
     /// PATH precedence 段由 candidates 的 directory / path_index 去重派生（人类轨与机器轨同一数据模型）。
+    /// --all 时候选行尾追加对齐标注 selected / shadowed by 1（设计文档 §2.5，v0.3）。
     /// </summary>
-    public string ToHumanBlock()
+    public string ToHumanBlock(bool all = false)
     {
         var sb = new StringBuilder();
         sb.Append($"Command: {Command}\n\n");
         sb.Append("Selected:\n");
         sb.Append($"  {Selected}\n\n");
         sb.Append("Candidates:\n");
+        int width = all && Candidates.Length > 0 ? Candidates.Max(c => c.Path.Length) : 0;
         for (int i = 0; i < Candidates.Length; i++)
         {
-            sb.Append($"  {i + 1}. {Candidates[i].Path}\n");
+            sb.Append(all
+                ? $"  {i + 1}. {Candidates[i].Path.PadRight(width + 2)}{AllAnnotation(i)}\n"
+                : $"  {i + 1}. {Candidates[i].Path}\n");
         }
         sb.Append("\nPATH precedence:\n");
         var seen = new HashSet<int>();
@@ -102,6 +110,15 @@ public sealed record ResolveResult(string Command, string? Selected, ResolveCand
 
     /// <summary>stdin 批处理的人类轨紧凑单行形态（设计文档 §2.4）。</summary>
     public string ToBatchLine() => $"{Command} -> {Selected}";
+
+    /// <summary>--all 批处理人类轨：每个命中一行，PATH 序，首行即 selected（设计文档 §2.5，v0.3）。</summary>
+    public string ToBatchAllLines() => string.Join('\n', Candidates.Select(c => $"{Command} -> {c.Path}"));
+
+    /// <summary>--all -q 形态：全部命中每行一个绝对路径，PATH 序（GNU which -a 形态，设计文档 §2.5）。</summary>
+    public string ToQuietAllLines() => string.Join('\n', Candidates.Select(c => c.Path));
+
+    /// <summary>--all 的候选行尾标注：首项即实际会被执行的候选，其余被它遮蔽（设计文档 §2.5）。</summary>
+    internal static string AllAnnotation(int index) => index == 0 ? "selected" : "shadowed by 1";
 }
 
 /// <summary>
@@ -124,28 +141,57 @@ public sealed record PathReportResult(
     int MissingCount,
     int DuplicateCount)
 {
-    /// <summary>人类轨报告：每项序号、目录与 missing / duplicate 标注（设计文档 §2.2）。</summary>
-    public string ToHumanReport()
+    /// <summary>
+    /// 人类轨报告：每项序号、目录与 missing / duplicate 标注（设计文档 §2.2）。
+    /// grouped=true（仅全量报告）且存在任何 missing / duplicate 时按严重性分组：
+    /// 组序 Missing: > Duplicates: > Notes:（相对目录项）> OK:，组内 PATH 原序，空组省略，
+    /// 组间空行分隔；条目行格式与平铺形态逐字相同（设计文档 §2.5，v0.3）。
+    /// </summary>
+    public string ToHumanReport(bool grouped = false)
     {
         if (Entries.Length == 0)
         {
             return "";
         }
-        // 标注列按当前显示条目的最长目录对齐（+2 空格间距）
+        // 标注列按当前显示条目的最长目录对齐（+2 空格间距；分组模式下仍按全部显示条目统一计算）
         int width = Entries.Max(e => e.Directory.Length);
-        var sb = new StringBuilder();
+        if (!grouped || (MissingCount == 0 && DuplicateCount == 0))
+        {
+            // 平铺形态：健康 PATH（即使含相对项）与过滤模式保持 v0.1/v0.2 输出零变化
+            var sb = new StringBuilder();
+            foreach (PathEntry entry in Entries)
+            {
+                sb.Append(EntryLine(entry, Annotation(entry), width));
+                sb.Append('\n');
+            }
+            return sb.ToString().TrimEnd('\n');
+        }
+        // 分组形态：多类条目归最高严重性组，行内保留完整标注；Notes: 收纳相对目录项（不计入 problems）
+        bool isWindows = Separator == ";";
+        (string Header, List<string> Lines)[] groups =
+            [("Missing:", []), ("Duplicates:", []), ("Notes:", []), ("OK:", [])];
         foreach (PathEntry entry in Entries)
         {
-            string annotation = Annotation(entry);
-            sb.Append(annotation.Length == 0
-                ? $"[{entry.Index:00}] {entry.Directory}\n"
-                : $"[{entry.Index:00}] {entry.Directory.PadRight(width + 2)}{annotation}\n");
+            int severity = !entry.Exists ? 0
+                : entry.DuplicateOf is not null ? 1
+                : PathDiagnostics.IsRelativeEntry(entry.Directory, isWindows) ? 2
+                : 3;
+            string annotation = severity == 2 ? "relative entry" : Annotation(entry);
+            groups[severity].Lines.Add(EntryLine(entry, annotation, width));
         }
-        return sb.ToString().TrimEnd('\n');
+        return string.Join("\n\n", groups
+            .Where(g => g.Lines.Count > 0)
+            .Select(g => $"{g.Header}\n{string.Join('\n', g.Lines)}"));
     }
 
     /// <summary>-q 形态：仅目录路径本身，无序号与标注（设计文档 §2.1）。</summary>
     public string ToQuietLines() => string.Join('\n', Entries.Select(e => e.Directory));
+
+    /// <summary>单条目行：序号 + 目录，有标注时目录列 PadRight 对齐（平铺与分组两形态共用，行格式逐字一致）。</summary>
+    private static string EntryLine(PathEntry entry, string annotation, int width)
+        => annotation.Length == 0
+            ? $"[{entry.Index:00}] {entry.Directory}"
+            : $"[{entry.Index:00}] {entry.Directory.PadRight(width + 2)}{annotation}";
 
     /// <summary>目录项标注：missing / duplicate of [NN]（同时命中时逗号并列）。</summary>
     private static string Annotation(PathEntry entry)
