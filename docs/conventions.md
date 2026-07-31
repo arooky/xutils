@@ -224,3 +224,56 @@ AI 只是增强层，不是工具存在的理由；工具本身必须具有确�
 - 未配置模型时，工具核心功能必须完整可用；AI 仅用于摘要、解释、排序、候选修复等增强场景
 - 任何会修改系统状态的操作必须支持 `--dry-run`（§1.2 保留 flag）并生成 diff 供人工审核
 - AI 输出不得进入 `--json` 机器轨的结构化结果字段，避免破坏 schema 稳定性与双轨同源原则（§3）
+
+## 13. 开发与合入
+
+按独立功能或缺陷组织变更。实现、测试和相应的帮助文档一起提交。并行开发时使用独立工作树，合入前检查共享文件的差异。
+
+## 14. C# 工具线分层布局标准
+
+适用范围：`xutils-dotnet/` 下所有 C# CLI 工具。pathx 已按本标准落地（v0.4.0 后的内部重构，行为零变化），whichx 及后续新工具在新增或重构时一律对齐。
+
+### 14.1 四层目录职责
+
+单个工具的源码目录按下列四层组织，`Program.cs` 只作纯入口：
+
+```
+src/<Tool>/
+├─ Program.cs          # 纯入口：命令树装配、解析错误输出、全局校验调度（百行量级，不含业务逻辑）
+├─ Cli/                # 运行支撑层
+│  └─ Commands/        # 命令装配层：每个子命令一个文件
+├─ Core/               # 纯函数核心 + 异常与退出码
+├─ Output/             # 结果类型与 JSON 序列化
+└─ Docs/               # 文档工件：帮助、补全、man 静态模板
+```
+
+| 层 | 职责 | 约束 |
+|----|------|------|
+| `Cli/` | 全局选项定义（`GlobalOptions`）、单次运行上下文（`RunContext`）、单条/批处理运行骨架（`CommandRuntime`）、解析级组合校验（`CliValidation`）、颜色与终端检测（`ConsoleMode`）、帮助动作包装（`HelpAction`） | 只做流程编排与 I/O 装配，不含领域算法 |
+| `Cli/Commands/` | 每命令一文件：`internal static class XxxCommand`，暴露 `public static Command Build(GlobalOptions globals)`，动作在 `Build` 内注册（内联委托；逻辑较长时提为同类内私有静态方法），并持有 `public const string Examples` | 只做参数装配与结果拼装，算法一律下沉 `Core/` |
+| `Core/` | 纯函数核心（`static` 方法，`输入 -> Result`，零 I/O、不读 cwd 与环境），以及工具异常类型与退出码常量 | **禁止依赖 System.CommandLine**，保证核心可脱离 CLI 独立单测 |
+| `Output/` | 双轨输出的同源数据模型（Result 类型）与 JSON 序列化上下文（`JsonSerializerContext` 源生成，§9.1） | 人类轨与机器轨共用同一 Result，禁止两套模型（§3.1） |
+| `Docs/` | `HelpText`（`--help` 附加段落门面）、`CompletionScripts`（bash/zsh/pwsh 模板）、`ManPage`（roff 模板） | 一律为编译期常量字符串，不做运行时生成 |
+
+### 14.2 就近原则
+
+- 命令的示例文本以**命令类内的 `Examples` 常量为唯一源**，与该命令的参数定义就近维护
+- `Docs/HelpText` 仅作 `const` 转发门面（`public const string XxxExamples = XxxCommand.Examples;`），由编译器在编译期折叠，无运行时开销，也不产生第二份示例文本
+- man / completion 模板中的命令面信息由守护测试与真实命令树对齐（见 §14.4），不靠人工比对
+
+### 14.3 禁止项（架构裁决）
+
+- **不建 `ICommand` 接口、`BaseCommand` 抽象基类或运行时命令注册表**：静态类 + `Build` 静态方法在 AOT 下零反射、调用链可静态追踪，且阅读单个命令无需跨继承层跳转；这与 §5“不提取 BaseCommand、CommandApplication 等伪框架”属同一裁决
+- **目录不映射命名空间**：全部文件统一保持工具根命名空间（如 `namespace Pathx;`），分层只体现在物理目录上；由此引入分层不产生 `using` 变更，测试代码零改动（重构前后测试全绿即行为不变的证据）
+- **man / completion 不做运行时生成**：维持静态模板 + 命令面守护测试的组合，避免为生成器引入反射式命令树遍历（§9.1）
+
+### 14.4 新增命令的联动修改面
+
+新增一个子命令必须同步下列各项，缺一项即出现行为、文档与测试不一致（同一清单以注释形式固定在 `Program` 装配命令树处）：
+
+1. `Program` 的命令树装配处注册 `XxxCommand.Build(globals)`
+2. 命令类内的 `Examples` 常量（`--help` 示例）
+3. `Output/` 新增结果类型，并在 JSON 序列化上下文补 `JsonSerializable` 注册（AOT 序列化必需，§9.1）
+4. `Docs/` 三处文档工件同步：`HelpText`、`CompletionScripts`、`ManPage`
+5. 命令面守护测试（completion / man）与命令级 golden 测试同步（§6）
+6. 若该命令支持 stdin 批处理，扩展批处理选项（如 `--read0`）的适用命令白名单

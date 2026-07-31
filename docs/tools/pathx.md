@@ -942,6 +942,30 @@ v0.4 **同样不新增 error.code**：`--read0` 的空记录复用 `invalid_path
 
 清单定位：上表是**断言强化**而非行为变更——全部预期均由 §2.1–§2.5/§5 既有规则推导；测试落地位置为 `Pathx.Tests` 新增 V4 边界用例类（命名对齐既有 `PathV2Tests`/`PathV3Tests` 惯例）。
 
+### 7.2 架构分层（v0.4.0 后的内部重构）
+
+**定位：纯内部结构调整，行为零变化**——命令面、输出文本、退出码、JSON schema 与测试断言全部不变，仅调整源文件的物理组织。分层标准的通用定义见 [conventions.md §14](../conventions.md)（C# 工具线分层布局标准），本节只记录 pathx 的落地形态。
+
+`xutils-dotnet/src/Pathx/` 为“`Program.cs` 入口 + 四层目录”布局：
+
+| 层 | 文件 | 职责 |
+|----|------|------|
+| 入口 | `Program.cs`（百行量级） | 命令树装配、解析错误输出、`--help`/`-V` 短路、全局校验调度；不含业务逻辑 |
+| `Cli/` | `GlobalOptions`、`RunContext`、`CommandRuntime`、`CliValidation`、`ConsoleMode`、`HelpAction` | 运行支撑：全局选项、运行上下文、单条/批处理骨架、解析级组合校验（`-0`×`--json` 互斥、`--read0` 仅批处理）、颜色检测、帮助包装 |
+| `Cli/Commands/` | 13 个命令类（normalize … man 各一文件） | 每命令 `internal static class XxxCommand` + `public static Command Build(GlobalOptions)` + `public const string Examples` |
+| `Core/` | `PathLexical`、`PathPhysical`、`PathConvert`、`PathQuote`、`PathUri`、`PathxException`、`ExitCodes` | 纯函数核心与异常/退出码，不依赖 System.CommandLine（§7“词法核心纯函数化”的物理体现） |
+| `Output/` | `Results`、`JsonOut` | 双轨同源的 Result 类型与 `PathxJsonContext` 源生成序列化 |
+| `Docs/` | `HelpText`、`CompletionScripts`、`ManPage` | `--help` 附加段落门面、三份补全模板、roff 模板（均为编译期常量） |
+
+关键裁决（完整论据见 conventions §14.2–§14.3）：
+
+- 示例文本就近维护在命令类的 `Examples` 常量，`Docs/HelpText` 退化为 `const` 转发门面（编译期折叠，不产生第二份示例文本）
+- 不引入 `ICommand` 接口 / `BaseCommand` 抽象基类 / 运行时注册表——静态类 + `Build` 方法在 AOT 下零反射、调用链可静态追踪
+- 目录不映射命名空间，全部文件保持 `namespace Pathx;`，因此 `Pathx.Tests` 零改动，重构前后测试全绿即行为不变的证据
+- `man`/`completion` 维持静态模板 + 守护测试（`ManGuardTests` / `CompletionGuardTests`），不做运行时生成
+
+新增子命令的联动修改面（注册、`Examples`、Results + `JsonSerializable`、三份文档工件、守护与 golden 测试、`--read0` 白名单）按 conventions §14.4 执行，同一清单以注释形式固定在 `Program.BuildRootCommand` 处。
+
 ## 8. 依赖评估
 
 按 [conventions.md §10](../conventions.md) 依赖选型评估框架：
