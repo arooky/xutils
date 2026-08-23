@@ -8,6 +8,7 @@ on:
   push:
     tags:
       - 'pathx-v*'
+      - 'timex-v*'
 
 permissions:
   contents: write
@@ -18,16 +19,17 @@ jobs:
       # 单平台失败不取消其余平台：产物各自独立，能出几个是几个
       fail-fast: false
       matrix:
+        # bin 名随标签解析出的 TOOL 变化，矩阵里只固定平台相关的可执行后缀
         include:
           - os: windows-latest
             rid: win-x64
-            bin: pathx.exe
+            ext: '.exe'
           - os: ubuntu-latest
             rid: linux-x64
-            bin: pathx
+            ext: ''
           - os: macos-latest
             rid: osx-arm64
-            bin: pathx
+            ext: ''
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -45,6 +47,7 @@ jobs:
           # 工具名 → 项目目录映射（新工具接入时在此追加分支）
           case "${tool}" in
             pathx) project="xutils-dotnet/src/Pathx" ;;
+            timex) project="xutils-dotnet/src/Timex" ;;
             *) echo "未知工具标签前缀: ${tool}" >&2; exit 1 ;;
           esac
           {
@@ -61,7 +64,7 @@ jobs:
       - name: 冒烟验证（--version / --help，conventions §11.2）
         shell: bash
         run: |
-          bin="publish/${{ matrix.rid }}/${{ matrix.bin }}"
+          bin="publish/${{ matrix.rid }}/${TOOL}${{ matrix.ext }}"
           actual="$("${bin}" --version)"
           expected="${TOOL} ${VERSION}"
           if [ "${actual}" != "${expected}" ]; then
@@ -74,18 +77,17 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          ext=""
-          case "${{ matrix.bin }}" in *.exe) ext=".exe" ;; esac
-          cp "publish/${{ matrix.rid }}/${{ matrix.bin }}" "dist/${TOOL}-${VERSION}-${{ matrix.rid }}${ext}"
+          cp "publish/${{ matrix.rid }}/${TOOL}${{ matrix.ext }}" "dist/${TOOL}-${VERSION}-${{ matrix.rid }}${{ matrix.ext }}"
 
       # man 页内容平台无关（守护测试保证与命令面同源），三平台各传一份是冗余；
       # 选 linux runner 因 man 页主消费场景在 Linux，且可顺带 man -l 可解析性冒烟（groff 预装）。
-      - name: 导出 man 页产物（pathx.1，仅 linux-x64，pathx.md §9.2）
-        if: matrix.rid == 'linux-x64'
+      # 仅对提供 man 子命令的工具执行（timex v0.1 无 man 命令）；新工具支持 man 后在 if 条件里追加。
+      - name: 导出 man 页产物（<tool>.1，仅 linux-x64，pathx.md §9.2）
+        if: matrix.rid == 'linux-x64' && env.TOOL == 'pathx'
         shell: bash
         run: |
-          "publish/${{ matrix.rid }}/${{ matrix.bin }}" man > dist/pathx.1
-          man -l dist/pathx.1 > /dev/null
+          "publish/${{ matrix.rid }}/${TOOL}${{ matrix.ext }}" man > "dist/${TOOL}.1"
+          man -l "dist/${TOOL}.1" > /dev/null
 
       - name: 上传构建产物（Actions artifact，便于不发 Release 时取用）
         uses: actions/upload-artifact@v4

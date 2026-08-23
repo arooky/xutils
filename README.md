@@ -7,6 +7,7 @@ xutils 提供可独立使用的命令行工具。各命令支持文本和 JSON �
 | 命令 | 说明 |
 |---|---|
 | pathx | [命令参考](docs/tools/pathx.md) |
+| timex | [命令参考](docs/tools/timex.md) |
 | whichx | [命令参考](docs/tools/whichx.md) |
 
 ## 开发
