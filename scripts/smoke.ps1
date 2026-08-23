@@ -1,0 +1,566 @@
+#Requires -Version 7
+<#
+.SYNOPSIS
+    xutils CLI 工具的端到端 smoke 测试（第三层测试：黑盒进程级抽查）。
+
+.DESCRIPTION
+    自动定位 pathx / whichx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
+    在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
+    必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
+    结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
+
+.PARAMETER Tool
+    只跑指定工具的用例：pathx / whichx / all（默认 all）。
+
+.PARAMETER Build
+    先执行 dotnet build（Debug）再定位可执行文件。
+
+.PARAMETER Generate
+    夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
+
+.PARAMETER Json
+    把完整结果表另存为 scripts/smoke-report.json（该文件不提交）。
+
+.EXAMPLE
+    pwsh scripts/smoke.ps1
+
+.EXAMPLE
+    pwsh scripts/smoke.ps1 -Build -Generate -Tool pathx -Json
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('pathx', 'whichx', 'all')]
+    [string] $Tool = 'all',
+    [switch] $Build,
+    [switch] $Generate,
+    [switch] $Json
+)
+
+Set-StrictMode -Version 3.0
+$ErrorActionPreference = 'Stop'
+
+# ---- 路径基准（脚本位置推导，不依赖当前工作目录） ----
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$DotnetRoot = Join-Path $RepoRoot 'xutils-dotnet'
+$Solution = Join-Path $DotnetRoot 'XUtils.slnx'
+$SamplesRoot = Join-Path $RepoRoot 'samples'
+$Fixtures = Join-Path $SamplesRoot 'fixtures'
+$GeneratorScript = Join-Path $SamplesRoot 'generate.ps1'
+$ReportPath = Join-Path $PSScriptRoot 'smoke-report.json'
+
+# 颜色：尊重 NO_COLOR 与非 TTY（与 conventions §3.3 的工具侧顺序保持一致）
+$script:UseColor = [string]::IsNullOrEmpty($env:NO_COLOR) -and -not [Console]::IsOutputRedirected
+$script:Results = [System.Collections.Generic.List[pscustomobject]]::new()
+$script:StdErrFile = [System.IO.Path]::GetTempFileName()
+
+function Write-Section {
+    param([Parameter(Mandatory)][string] $Text)
+    if ($script:UseColor) { Write-Host "`n== $Text ==" -ForegroundColor Cyan } else { Write-Host "`n== $Text ==" }
+}
+
+function Write-Note {
+    param([Parameter(Mandatory)][string] $Text)
+    if ($script:UseColor) { Write-Host $Text -ForegroundColor DarkGray } else { Write-Host $Text }
+}
+
+<# 折叠空白并截断到指定宽度，保证表格对齐 #>
+function Format-Cell {
+    param([string] $Text, [int] $Width)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return '' }
+    $flat = ($Text -replace '\s+', ' ').Trim()
+    if ($flat.Length -le $Width) { return $flat }
+    return $flat.Substring(0, [Math]::Max(1, $Width - 3)) + '...'
+}
+
+<#
+    终端显示宽度：CJK / 全角 / emoji 按 2 列计（.NET 的 String.Length 按 char 计，
+    直接 PadRight 会让含中文的列错位）。代理对按一个码点处理。
+#>
+function Get-DisplayWidth {
+    param([string] $Text)
+    if (-not $Text) { return 0 }
+    $width = 0
+    for ($i = 0; $i -lt $Text.Length; $i++) {
+        $code = if ([char]::IsHighSurrogate($Text[$i]) -and $i + 1 -lt $Text.Length) {
+            $cp = [char]::ConvertToUtf32($Text[$i], $Text[$i + 1]); $i++; $cp
+        }
+        else { [int]$Text[$i] }
+        $wide = ($code -ge 0x1100 -and $code -le 0x115F) -or            # 韩文字母
+                ($code -ge 0x2E80 -and $code -le 0xA4CF) -or            # CJK 部首 / 假名 / 汉字
+                ($code -ge 0xAC00 -and $code -le 0xD7A3) -or            # 韩文音节
+                ($code -ge 0xF900 -and $code -le 0xFAFF) -or            # CJK 兼容汉字
+                ($code -ge 0xFE30 -and $code -le 0xFE6F) -or            # CJK 兼容形式
+                ($code -ge 0xFF00 -and $code -le 0xFF60) -or            # 全角字符
+                ($code -ge 0xFFE0 -and $code -le 0xFFE6) -or
+                ($code -ge 0x1F300 -and $code -le 0x1FAFF)              # emoji
+        $width += $wide ? 2 : 1
+    }
+    return $width
+}
+
+<# 按终端显示宽度右侧补空格 #>
+function Set-CellPadding {
+    param([string] $Text, [int] $Width)
+    $pad = $Width - (Get-DisplayWidth $Text)
+    return $Text + (' ' * [Math]::Max(0, $pad))
+}
+
+<# 用于展示的命令行：可执行文件缩为工具名，仓库根缩为 .，含空格的参数补引号 #>
+function Format-CommandLine {
+    param([Parameter(Mandatory)][string] $Exe, [string[]] $CliArgs)
+    $parts = @([System.IO.Path]::GetFileNameWithoutExtension($Exe))
+    foreach ($a in @($CliArgs)) {
+        $shown = $a.Replace($RepoRoot, '.')
+        if ($shown.Length -eq 0) { $shown = '""' }
+        elseif ($shown -match '\s') { $shown = "`"$shown`"" }
+        $parts += $shown
+    }
+    return ($parts -join ' ')
+}
+
+# ---------------------------------------------------------------- 工具定位
+
+<# 依次尝试 Debug / Release 输出目录，返回首个存在的可执行文件 #>
+function Resolve-ToolPath {
+    param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Executable)
+    foreach ($configuration in 'Debug', 'Release') {
+        $candidate = Join-Path $DotnetRoot "src\$Project\bin\$configuration\net10.0\$Executable.exe"
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    return $null
+}
+
+function Invoke-DotnetBuild {
+    Write-Note "构建：dotnet build `"$Solution`" -c Debug"
+    & dotnet build $Solution -c Debug --nologo | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "dotnet build 失败（退出码 $LASTEXITCODE）"
+        exit 1
+    }
+}
+
+# ---------------------------------------------------------------- 用例执行
+
+<#
+    执行单条用例。
+    Expect 为可接受退出码集合（多值表示"实际值仅记录、不判失败"，用 Note 说明原因）。
+    Validate 为可选校验脚本块，入参是含 Exit / StdOut / StdErr 的对象，返回 $true 通过。
+#>
+function Invoke-Case {
+    param(
+        [Parameter(Mandatory)][string] $Name,
+        [Parameter(Mandatory)][string] $Exe,
+        # AllowEmptyString：空路径用例需要把 "" 原样传给工具（期望退出码 3）
+        [Parameter(Mandatory)][AllowEmptyString()][string[]] $CliArgs,
+        [Parameter(Mandatory)][int[]] $Expect,
+        [string[]] $StdIn = @(),
+        [scriptblock] $Validate,
+        [string] $Note = '',
+        [string] $RequiresPath = ''
+    )
+
+    $commandLine = Format-CommandLine -Exe $Exe -CliArgs $CliArgs
+
+    # 前置条件不满足（如 symlink 因权限未创建）→ 跳过而非失败
+    if ($RequiresPath -and -not (Test-Path -LiteralPath $RequiresPath)) {
+        $script:Results.Add([pscustomobject]@{
+            Name = $Name; Command = $commandLine; Expected = ($Expect -join '|')
+            Actual = '-'; Status = 'SKIP'; Summary = ''
+            Note = "前置夹具缺失：$($RequiresPath.Replace($RepoRoot, '.'))"
+            StdOut = ''; StdErr = ''
+        })
+        return
+    }
+
+    if ($StdIn.Count -gt 0) {
+        $stdoutLines = $StdIn | & $Exe @CliArgs 2>$script:StdErrFile
+    }
+    else {
+        $stdoutLines = & $Exe @CliArgs 2>$script:StdErrFile
+    }
+    $actual = $LASTEXITCODE
+    $stdout = (@($stdoutLines) -join "`n")
+    $stderr = if ((Get-Item -LiteralPath $script:StdErrFile).Length -gt 0) {
+        [System.IO.File]::ReadAllText($script:StdErrFile, [System.Text.UTF8Encoding]::new($false))
+    }
+    else { '' }
+
+    $status = if ($Expect -contains $actual) { 'PASS' } else { 'FAIL' }
+    $note = $Note
+    if ($status -eq 'PASS' -and $Validate) {
+        $context = [pscustomobject]@{ Exit = $actual; StdOut = $stdout; StdErr = $stderr }
+        $ok = $false
+        try { $ok = [bool](& $Validate $context) }
+        catch { $ok = $false; $note = "输出校验异常：$($_.Exception.Message)" }
+        if (-not $ok) {
+            $status = 'FAIL'
+            if (-not $note) { $note = '退出码正确但 stdout 内容校验失败' }
+        }
+    }
+
+    # 摘要优先取 stdout 首行；无 stdout 时退回 stderr 首行（错误类用例的信息在 stderr）
+    $firstOut = (@($stdoutLines) | Where-Object { $_ -and $_.ToString().Trim() } | Select-Object -First 1)
+    $summary = if ($firstOut) { [string]$firstOut }
+    elseif ($stderr) { 'stderr: ' + (($stderr -split "`r?`n" | Where-Object { $_ }) | Select-Object -First 1) }
+    else { '(无输出)' }
+
+    $script:Results.Add([pscustomobject]@{
+        Name = $Name; Command = $commandLine; Expected = ($Expect -join '|')
+        Actual = [string]$actual; Status = $status; Summary = $summary
+        Note = $note; StdOut = $stdout; StdErr = $stderr
+    })
+}
+
+# ---------------------------------------------------------------- 结果呈现
+
+function Write-ResultTable {
+    $columns = @(
+        @{ Key = 'Status';   Header = '结果';   Width = 6 },
+        @{ Key = 'Name';     Header = '用例';   Width = 30 },
+        @{ Key = 'Expected'; Header = '期望';   Width = 5 },
+        @{ Key = 'Actual';   Header = '实际';   Width = 5 },
+        @{ Key = 'Command';  Header = '命令行'; Width = 62 },
+        @{ Key = 'Summary';  Header = '摘要';   Width = 44 }
+    )
+    # 单元格先截断，再按实际最大宽度对齐
+    $rows = foreach ($r in $script:Results) {
+        $row = @{}
+        foreach ($c in $columns) { $row[$c.Key] = Format-Cell -Text ([string]$r.($c.Key)) -Width $c.Width }
+        $row
+    }
+    $rows = @($rows)
+    $widths = @{}
+    foreach ($c in $columns) {
+        $max = Get-DisplayWidth $c.Header
+        foreach ($row in $rows) {
+            $w = Get-DisplayWidth $row[$c.Key]
+            if ($w -gt $max) { $max = $w }
+        }
+        $widths[$c.Key] = $max
+    }
+
+    $header = (($columns | ForEach-Object { Set-CellPadding -Text $_.Header -Width $widths[$_.Key] }) -join '  ')
+    Write-Host ''
+    Write-Host $header
+    Write-Host (($columns | ForEach-Object { '-' * $widths[$_.Key] }) -join '  ')
+
+    for ($i = 0; $i -lt $rows.Count; $i++) {
+        $row = $rows[$i]
+        $statusCell = Set-CellPadding -Text $row['Status'] -Width $widths['Status']
+        $rest = (($columns | Where-Object { $_.Key -ne 'Status' } |
+            ForEach-Object { Set-CellPadding -Text $row[$_.Key] -Width $widths[$_.Key] }) -join '  ')
+        if ($script:UseColor) {
+            $color = switch ($row['Status']) { 'PASS' { 'Green' } 'FAIL' { 'Red' } default { 'Yellow' } }
+            Write-Host $statusCell -ForegroundColor $color -NoNewline
+            Write-Host ('  ' + $rest)
+        }
+        else {
+            Write-Host ($statusCell + '  ' + $rest)
+        }
+    }
+
+    # 备注单独列出（表格内易被截断）
+    $noted = @($script:Results | Where-Object { $_.Note })
+    if ($noted.Count -gt 0) {
+        Write-Host ''
+        Write-Host '备注：'
+        foreach ($r in $noted) { Write-Host "  - $($r.Name)：$($r.Note)" }
+    }
+}
+
+# ---------------------------------------------------------------- 前置准备
+
+try {
+    # 子进程的 stdout/stderr 按 UTF-8 读取，避免中文提示乱码（无控制台时忽略失败）
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+}
+catch {
+    Write-Note "设置 UTF-8 控制台编码失败，中文输出可能显示为乱码：$($_.Exception.Message)"
+}
+
+if ($Build) { Invoke-DotnetBuild }
+
+if ($Generate -or -not (Test-Path -LiteralPath (Join-Path $Fixtures 'env-snapshot.json'))) {
+    if ($Generate) {
+        Write-Note "生成夹具：pwsh `"$GeneratorScript`""
+        & $GeneratorScript | Out-Null
+    }
+    else {
+        Write-Host 'samples/fixtures 不存在或不完整。' -ForegroundColor Yellow
+        Write-Host "请先运行：pwsh `"$GeneratorScript`"" -ForegroundColor Yellow
+        Write-Host '或以 -Generate 开关重跑本脚本自动生成。' -ForegroundColor Yellow
+        exit 2
+    }
+}
+
+$Pathx = Resolve-ToolPath -Project 'Pathx' -Executable 'pathx'
+$Whichx = Resolve-ToolPath -Project 'Whichx' -Executable 'whichx'
+$needPathx = $Tool -in 'pathx', 'all'
+$needWhichx = $Tool -in 'whichx', 'all'
+if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx)) {
+    Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
+    Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
+    Write-Host '或以 -Build 开关重跑本脚本自动构建。' -ForegroundColor Yellow
+    exit 2
+}
+
+# ---- 夹具路径 ----
+$Tree = Join-Path $Fixtures 'tree'
+$Names = Join-Path $Fixtures 'names'
+$Links = Join-Path $Fixtures 'links'
+$Snapshot = Join-Path $Fixtures 'env-snapshot.json'
+
+Write-Note "仓库根：$RepoRoot"
+if ($needPathx) { Write-Note "pathx ：$Pathx" }
+if ($needWhichx) { Write-Note "whichx：$Whichx" }
+Write-Note "夹具  ：$Fixtures"
+
+# ---------------------------------------------------------------- pathx 用例
+
+if ($needPathx) {
+    Write-Section 'pathx'
+
+    Invoke-Case -Name 'normalize 折叠 . 与 ..' -Exe $Pathx -Expect 0 `
+        -CliArgs @('normalize', (Join-Path $Tree 'src\..\docs\.\README.md')) `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq (Join-Path $Tree 'docs\README.md') }
+
+    Invoke-Case -Name 'normalize --json envelope' -Exe $Pathx -Expect 0 `
+        -CliArgs @('normalize', (Join-Path $Tree 'src\main.cpp'), '--json') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'pathx' -and $o.command -eq 'normalize' -and $o.result.normalized
+        }
+
+    Invoke-Case -Name 'absolute --base 拼接' -Exe $Pathx -Expect 0 `
+        -CliArgs @('absolute', 'src\main.cpp', '--base', $Tree) `
+        -Validate { param($r)
+            $out = $r.StdOut.TrimEnd()
+            $out.StartsWith($Tree) -and $out.EndsWith('src\main.cpp')
+        }
+
+    Invoke-Case -Name 'absolute --json envelope' -Exe $Pathx -Expect 0 `
+        -CliArgs @('absolute', 'src\main.cpp', '--base', $Tree, '--json') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.command -eq 'absolute' -and
+                $o.result.absolute -eq (Join-Path $Tree 'src\main.cpp')
+        }
+
+    Invoke-Case -Name 'split --json 多扩展名' -Exe $Pathx -Expect 0 `
+        -CliArgs @('split', (Join-Path $Tree 'build\Debug\obj\x64\artifacts\app.tar.gz'), '--json') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.file_name -eq 'app.tar.gz' -and
+                $o.result.extensions -contains 'tar' -and $o.result.extensions -contains 'gz'
+        }
+
+    Invoke-Case -Name 'split --json Unicode 文件名' -Exe $Pathx -Expect 0 `
+        -CliArgs @('split', (Join-Path $Names "emoji-$([char]::ConvertFromUtf32(0x1F680))-file.txt"), '--json') `
+        -Validate { param($r) ($r.StdOut | ConvertFrom-Json).result.extension -eq 'txt' }
+
+    Invoke-Case -Name 'relative 同根跨子树' -Exe $Pathx -Expect 0 `
+        -CliArgs @('relative', (Join-Path $Tree 'src\core'), (Join-Path $Tree 'docs\api\v1')) `
+        -Validate { param($r) $r.StdOut -match '\.\.' -and $r.StdOut -match 'docs' }
+
+    Invoke-Case -Name 'relative 跨根（结果为否）' -Exe $Pathx -Expect 1 `
+        -CliArgs @('relative', 'C:\windows', 'D:\data')
+
+    Invoke-Case -Name 'isabs 绝对路径' -Exe $Pathx -Expect 0 `
+        -CliArgs @('isabs', $Tree) `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'true' }
+
+    Invoke-Case -Name 'isabs 相对路径' -Exe $Pathx -Expect 1 `
+        -CliArgs @('isabs', 'src\main.cpp') `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'false' }
+
+    Invoke-Case -Name 'same 词法相同' -Exe $Pathx -Expect 0 `
+        -CliArgs @('same', (Join-Path $Tree 'src\main.cpp'), (Join-Path $Tree 'docs\..\src\.\main.cpp')) `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'same' }
+
+    Invoke-Case -Name 'same 词法不同' -Exe $Pathx -Expect 1 `
+        -CliArgs @('same', (Join-Path $Tree 'src\main.cpp'), (Join-Path $Tree 'docs\README.md')) `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'different' }
+
+    Invoke-Case -Name 'same --physical 穿透 junction' -Exe $Pathx -Expect 0 `
+        -CliArgs @('same', '--physical',
+            (Join-Path $Links 'junction-to-target\payload.txt'),
+            (Join-Path $Links 'real-target\payload.txt')) `
+        -RequiresPath (Join-Path $Links 'junction-to-target') `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'same' }
+
+    Invoke-Case -Name 'resolve 穿透 junction' -Exe $Pathx -Expect 0 `
+        -CliArgs @('resolve', (Join-Path $Links 'junction-to-target\payload.txt')) `
+        -RequiresPath (Join-Path $Links 'junction-to-target') `
+        -Validate { param($r) $r.StdOut.Trim() -eq (Join-Path $Links 'real-target\payload.txt') }
+
+    Invoke-Case -Name 'resolve 穿透文件 symlink' -Exe $Pathx -Expect 0 `
+        -CliArgs @('resolve', (Join-Path $Links 'symlink-to-file.txt')) `
+        -RequiresPath (Join-Path $Links 'symlink-to-file.txt') `
+        -Validate { param($r) $r.StdOut.Trim().EndsWith('payload.txt') }
+
+    Invoke-Case -Name 'resolve 还原真实大小写' -Exe $Pathx -Expect 0 `
+        -CliArgs @('resolve', (Join-Path $Names 'main.txt')) `
+        -Validate { param($r) $r.StdOut.Trim().EndsWith('Main.TXT') }
+
+    Invoke-Case -Name 'resolve 路径不存在' -Exe $Pathx -Expect 4 `
+        -CliArgs @('resolve', (Join-Path $Fixtures 'no-such-dir\no-such-file.txt'))
+
+    Invoke-Case -Name 'basename --strip 去后缀' -Exe $Pathx -Expect 0 `
+        -CliArgs @('basename', (Join-Path $Tree 'src\main.cpp'), '--strip', '.cpp') `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'main' }
+
+    Invoke-Case -Name 'basename --strip 多扩展名' -Exe $Pathx -Expect 0 `
+        -CliArgs @('basename', (Join-Path $Names 'archive.tar.gz'), '--strip', '.gz') `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'archive.tar' }
+
+    Invoke-Case -Name 'convert --to wsl' -Exe $Pathx -Expect 0 `
+        -CliArgs @('convert', 'C:\Users\dev\project', '--to', 'wsl') `
+        -Validate { param($r) $r.StdOut.Trim() -eq '/mnt/c/Users/dev/project' }
+
+    Invoke-Case -Name 'quote --shell powershell' -Exe $Pathx -Expect 0 `
+        -CliArgs @('quote', (Join-Path $Names 'with space.txt'), '--shell', 'powershell') `
+        -Validate { param($r) $r.StdOut.Trim().StartsWith("'") -and $r.StdOut -match 'with space' }
+
+    Invoke-Case -Name 'uri 路径 → file URI' -Exe $Pathx -Expect 0 `
+        -CliArgs @('uri', (Join-Path $Names 'with space.txt')) `
+        -Validate { param($r) $r.StdOut.Trim().StartsWith('file:///') -and $r.StdOut -match '%20' }
+
+    Invoke-Case -Name 'uri --decode 反向' -Exe $Pathx -Expect 0 `
+        -CliArgs @('uri', 'file:///C:/a%20b/c.txt', '--decode') `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'C:\a b\c.txt' }
+
+    Invoke-Case -Name 'stdin 批处理 normalize -' -Exe $Pathx -Expect 0 `
+        -CliArgs @('normalize', '-') -StdIn @('C:\a\.\b', 'x\..\y') `
+        -Validate { param($r) ($r.StdOut -split "`n").Count -eq 2 -and $r.StdOut -match 'C:\\a\\b' }
+
+    Invoke-Case -Name 'man 输出 roff 手册页' -Exe $Pathx -Expect 0 `
+        -CliArgs @('man') `
+        -Validate { param($r) $r.StdOut -match '^\.TH PATHX 1' }
+
+    Invoke-Case -Name 'completion pwsh 脚本' -Exe $Pathx -Expect 0 `
+        -CliArgs @('completion', 'pwsh') `
+        -Validate { param($r) $r.StdOut.Length -gt 0 }
+
+    Invoke-Case -Name 'completion 非法 shell（用法错误）' -Exe $Pathx -Expect 2 `
+        -CliArgs @('completion', 'fish') `
+        -Note 'pathx completion 只支持 bash|zsh|pwsh；fish 为解析错误 → 2'
+
+    Invoke-Case -Name '--no-color 错误无 ANSI 转义' -Exe $Pathx -Expect 3 `
+        -CliArgs @('normalize', '', '--no-color') `
+        -Validate { param($r) -not $r.StdErr.Contains([char]27) -and $r.StdErr -match 'pathx:' }
+
+    Invoke-Case -Name '-0 与 --json 互斥（用法错误）' -Exe $Pathx -Expect 2 `
+        -CliArgs @('normalize', $Tree, '-0', '--json')
+
+    Invoke-Case -Name '空路径（输入无效）' -Exe $Pathx -Expect 3 `
+        -CliArgs @('normalize', '')
+}
+
+# ---------------------------------------------------------------- whichx 用例
+
+if ($needWhichx) {
+    Write-Section 'whichx'
+
+    Invoke-Case -Name 'resolve pwsh 命中' -Exe $Whichx -Expect 0 `
+        -CliArgs @('resolve', 'pwsh') `
+        -Validate { param($r) $r.StdOut -match 'Selected:' -and $r.StdOut -match 'pwsh' }
+
+    Invoke-Case -Name 'resolve 命令不存在（结果为否）' -Exe $Whichx -Expect 1 `
+        -CliArgs @('resolve', 'zz-no-such-command-zz')
+
+    Invoke-Case -Name 'resolve --json envelope' -Exe $Whichx -Expect 0 `
+        -CliArgs @('resolve', 'pwsh', '--json') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'whichx' -and $o.result.selected
+        }
+
+    Invoke-Case -Name 'resolve --env 夹具快照' -Exe $Whichx -Expect 0 `
+        -CliArgs @('resolve', 'hellox', '--env', $Snapshot) `
+        -Validate { param($r) $r.StdOut -match 'bin1\\hellox\.EXE' }
+
+    Invoke-Case -Name 'resolve --all 影子重名' -Exe $Whichx -Expect 0 `
+        -CliArgs @('resolve', 'hellox', '--all', '--env', $Snapshot) `
+        -Validate { param($r)
+            $r.StdOut -match 'selected' -and $r.StdOut -match 'shadowed by 1' -and $r.StdOut -match 'bin2\\hellox'
+        }
+
+    Invoke-Case -Name 'resolve --trace 类型判定' -Exe $Whichx -Expect 0 `
+        -CliArgs @('resolve', 'hellox', '--trace', '--json', '--env', $Snapshot) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.candidates[0].trace.type
+        }
+
+    Invoke-Case -Name 'resolve stdin 批处理' -Exe $Whichx -Expect 1 `
+        -CliArgs @('resolve', '-') -StdIn @('pwsh', 'zz-no-such-command-zz') `
+        -Validate { param($r) $r.StdOut -match 'pwsh ->' } `
+        -Note '批处理退出码取各行最大值：命中行 0 + 未命中行 1 → 1'
+
+    Invoke-Case -Name 'resolve 非法命令名（输入无效）' -Exe $Whichx -Expect 3 `
+        -CliArgs @('resolve', 'a\b')
+
+    Invoke-Case -Name 'resolve --env 文件不存在' -Exe $Whichx -Expect 4 `
+        -CliArgs @('resolve', 'hellox', '--env', (Join-Path $Fixtures 'no-such-env.json'))
+
+    Invoke-Case -Name 'resolve 未知 flag（用法错误）' -Exe $Whichx -Expect 2 `
+        -CliArgs @('resolve', 'pwsh', '--bogus')
+
+    Invoke-Case -Name 'path 宿主机 PATH 诊断' -Exe $Whichx -Expect @(0, 1) `
+        -CliArgs @('path') `
+        -Note '0/1 均可：退出码取决于宿主机 PATH 健康度（有缺失或重复目录即 1），仅记录实际值'
+
+    Invoke-Case -Name 'path --env 夹具快照（健康）' -Exe $Whichx -Expect 0 `
+        -CliArgs @('path', '--env', $Snapshot) `
+        -Validate { param($r) $r.StdOut -match 'bin1' -and $r.StdOut -match 'bin2' }
+
+    Invoke-Case -Name 'path --duplicates --env 无重复' -Exe $Whichx -Expect 0 `
+        -CliArgs @('path', '--duplicates', '--env', $Snapshot)
+}
+
+# ---------------------------------------------------------------- 汇总
+
+Write-ResultTable
+
+$passed = @($script:Results | Where-Object { $_.Status -eq 'PASS' }).Count
+$failed = @($script:Results | Where-Object { $_.Status -eq 'FAIL' }).Count
+$skipped = @($script:Results | Where-Object { $_.Status -eq 'SKIP' }).Count
+
+Write-Host ''
+if ($script:UseColor) {
+    Write-Host '汇总：' -NoNewline
+    Write-Host " 通过 $passed" -ForegroundColor Green -NoNewline
+    Write-Host ' /' -NoNewline
+    Write-Host " 失败 $failed" -ForegroundColor ($failed -gt 0 ? 'Red' : 'DarkGray') -NoNewline
+    Write-Host ' /' -NoNewline
+    Write-Host " 跳过 $skipped" -ForegroundColor ($skipped -gt 0 ? 'Yellow' : 'DarkGray') -NoNewline
+    Write-Host " （共 $($script:Results.Count) 条）"
+}
+else {
+    Write-Host "汇总： 通过 $passed / 失败 $failed / 跳过 $skipped （共 $($script:Results.Count) 条）"
+}
+
+if ($Json) {
+    $report = [ordered]@{
+        generated_at = (Get-Date).ToString('o')
+        tool         = $Tool
+        pathx        = $Pathx
+        whichx       = $Whichx
+        fixtures     = $Fixtures
+        summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }
+        cases        = @($script:Results | ForEach-Object {
+            [ordered]@{
+                name = $_.Name; command = $_.Command; expected = $_.Expected; actual = $_.Actual
+                status = $_.Status; summary = $_.Summary; note = $_.Note
+                stdout = $_.StdOut; stderr = $_.StdErr
+            }
+        })
+    }
+    # 变量名避开 $Json（与 -Json 开关同名，PowerShell 变量名大小写不敏感，赋值会因类型不匹配报错）
+    $reportJson = $report | ConvertTo-Json -Depth 6
+    [System.IO.File]::WriteAllText($ReportPath, $reportJson + "`n", [System.Text.UTF8Encoding]::new($false))
+    Write-Note "结果已写入：$ReportPath"
+}
+
+Remove-Item -LiteralPath $script:StdErrFile -Force -ErrorAction SilentlyContinue
+exit ($failed -gt 0 ? 1 : 0)

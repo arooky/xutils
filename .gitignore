@@ -23,3 +23,8 @@ Thumbs.db
 # 评审转储残留（会话中临时生成的 diff 转储文件，不提交）
 .tmp-*.diff
 _review_diff.txt
+
+# samples 夹具生成物（由 samples/generate.ps1 生成，不提交）
+samples/fixtures/
+# smoke 测试报告
+scripts/smoke-report.json
