@@ -34,6 +34,13 @@ public sealed record EnvelopeDto(
 [JsonSerializable(typeof(PathReportResult))]
 public sealed partial class WhichxJsonContext : JsonSerializerContext;
 
+/// <summary>快照解析专用源生成上下文（AOT 下禁用反射式序列化，conventions §9.1）。</summary>
+[JsonSourceGenerationOptions(
+    PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
+    PropertyNameCaseInsensitive = true)]
+[JsonSerializable(typeof(EnvSnapshotDto))]
+internal sealed partial class EnvSnapshotJsonContext : JsonSerializerContext;
+
 /// <summary>
 /// ExtendedCandidate 的手写序列化（AOT 安全，无反射）：path / directory / path_index 恒输出；
 /// trace 仅在 --trace 请求时输出，file_version 仅在 --probe-version 请求时输出

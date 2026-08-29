@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Serialization;
 
 namespace Whichx;
 
@@ -9,12 +8,7 @@ namespace Whichx;
 /// </summary>
 public sealed record EnvSnapshotDto(string? Path, string? Pathext);
 
-/// <summary>快照解析专用源生成上下文（AOT 下禁用反射式序列化，conventions §9.1）。</summary>
-[JsonSourceGenerationOptions(
-    PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
-    PropertyNameCaseInsensitive = true)]
-[JsonSerializable(typeof(EnvSnapshotDto))]
-internal sealed partial class EnvSnapshotJsonContext : JsonSerializerContext;
+// 快照解析专用源生成上下文 EnvSnapshotJsonContext 位于 Output/JsonOut.cs（序列化工件归 Output 层）。
 
 /// <summary>
 /// --env 环境快照读取（设计文档 §2.3）：只读的"在那个环境下会解析到什么"查询。
