@@ -1,0 +1,30 @@
+{
+  "tool": "sizex",
+  "version": "0.1.0",
+  "command": "sizex",
+  "ok": false,
+  "result": {
+    "paths": [
+      {
+        "path": "tree",
+        "bytes": 4600,
+        "human": "4.5 KiB",
+        "type": "dir",
+        "files": 5,
+        "dirs": 5,
+        "children": [],
+        "errors": [
+          {
+            "path": "tree/sub/loop",
+            "code": "symlink_loop",
+            "message": "跟随符号链接时检测到环（目标为当前路径祖先）"
+          }
+        ]
+      }
+    ]
+  },
+  "error": {
+    "code": "partial_failure",
+    "message": "存在被跳过的子项，结果为部分统计"
+  }
+}

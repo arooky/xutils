@@ -1,0 +1,11 @@
+{
+  "tool": "sizex",
+  "version": "0.1.0",
+  "command": "sizex",
+  "ok": false,
+  "result": null,
+  "error": {
+    "code": "not_found",
+    "message": "路径不存在：does-not-exist"
+  }
+}

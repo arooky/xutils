@@ -5,15 +5,17 @@
 
 .DESCRIPTION
     自动定位 pathx / whichx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
+    sizex（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
+    go 不可用且无产物时 sizex 用例整体 SKIP（pathx / whichx 照常执行，产品独立）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
     必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / sizex / all（默认 all）。
 
 .PARAMETER Build
-    先执行 dotnet build（Debug）再定位可执行文件。
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex）。
 
 .PARAMETER Generate
     夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
@@ -29,7 +31,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'all')]
+    [ValidateSet('pathx', 'whichx', 'sizex', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -42,6 +44,7 @@ $ErrorActionPreference = 'Stop'
 # ---- 路径基准（脚本位置推导，不依赖当前工作目录） ----
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $DotnetRoot = Join-Path $RepoRoot 'xutils-dotnet'
+$GoRoot = Join-Path $RepoRoot 'xutils-go'
 $Solution = Join-Path $DotnetRoot 'XUtils.slnx'
 $SamplesRoot = Join-Path $RepoRoot 'samples'
 $Fixtures = Join-Path $SamplesRoot 'fixtures'
@@ -139,6 +142,38 @@ function Invoke-DotnetBuild {
     }
 }
 
+<#
+    定位 sizex（Go 线）产物：先找 xutils-go/dist 下已存在的二进制，
+    缺失或 -Build 时用 go build 现场编译到该目录（dist/ 已被 xutils-go/.gitignore 覆盖）。
+    go 不可用且无产物时**不硬中止**：黄字提示后返回不存在的 dist 路径，
+    sizex 用例经 -RequiresPath 整体记 SKIP，pathx / whichx 照常执行（产品独立，
+    无 Go 环境不得破坏 C# 线发版前自检）；go build 真实失败仍以退出码 1 中止。
+#>
+function Resolve-SizexPath {
+    param([switch] $ForceBuild)
+    $exeName = $IsWindows ? 'sizex.exe' : 'sizex'
+    $dist = Join-Path $GoRoot "dist/$exeName"
+    if (-not $ForceBuild -and (Test-Path -LiteralPath $dist)) { return $dist }
+
+    if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
+        # 降级而非中止：返回不存在的产物路径，由 sizex 用例的 -RequiresPath 统一记 SKIP
+        Write-Host "未找到 $exeName 且 go 命令不可用，sizex 用例将跳过；pathx / whichx 照常执行。" -ForegroundColor Yellow
+        Write-Host '如需跑 sizex 用例：安装 Go，或手动构建 go -C xutils-go build -o dist/sizex ./cmd/sizex' -ForegroundColor Yellow
+        return $dist
+    }
+    Write-Note "构建：go -C `"$GoRoot`" build -o dist/$exeName ./cmd/sizex"
+    # 2>&1 | Out-Host：构建输出（如 toolchain 下载提示）直写宿主，
+    # 不混入函数返回值（否则 $Sizex 会变数组，绑定 [string]$Exe 时被空格拼接成非法路径）
+    go -C $GoRoot build -o "dist/$exeName" ./cmd/sizex 2>&1 | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        # Write-Host 而非 Write-Error：$ErrorActionPreference='Stop' 下 Write-Error 会抛异常，
+        # 使 exit 1 不可达且退出码语义模糊；此处确保脚本以退出码 1 干净中止
+        Write-Host "go build sizex 失败（退出码 $LASTEXITCODE）" -ForegroundColor Red
+        exit 1
+    }
+    return $dist
+}
+
 # ---------------------------------------------------------------- 用例执行
 
 <#
@@ -156,17 +191,20 @@ function Invoke-Case {
         [string[]] $StdIn = @(),
         [scriptblock] $Validate,
         [string] $Note = '',
-        [string] $RequiresPath = ''
+        [string] $RequiresPath = '',
+        # SkipReason：覆盖 -RequiresPath 缺失时的默认 SKIP 文案（如“Go 工具链不可用”比“前置夹具缺失”更贴切）
+        [string] $SkipReason = ''
     )
 
     $commandLine = Format-CommandLine -Exe $Exe -CliArgs $CliArgs
 
-    # 前置条件不满足（如 symlink 因权限未创建）→ 跳过而非失败
+    # 前置条件不满足（如 symlink 因权限未创建、sizex 产物缺失）→ 跳过而非失败
     if ($RequiresPath -and -not (Test-Path -LiteralPath $RequiresPath)) {
+        $skipNote = $SkipReason ? $SkipReason : "前置夹具缺失：$($RequiresPath.Replace($RepoRoot, '.'))"
         $script:Results.Add([pscustomobject]@{
             Name = $Name; Command = $commandLine; Expected = ($Expect -join '|')
             Actual = '-'; Status = 'SKIP'; Summary = ''
-            Note = "前置夹具缺失：$($RequiresPath.Replace($RepoRoot, '.'))"
+            Note = $skipNote
             StdOut = ''; StdErr = ''
         })
         return
@@ -297,12 +335,17 @@ $Pathx = Resolve-ToolPath -Project 'Pathx' -Executable 'pathx'
 $Whichx = Resolve-ToolPath -Project 'Whichx' -Executable 'whichx'
 $needPathx = $Tool -in 'pathx', 'all'
 $needWhichx = $Tool -in 'whichx', 'all'
+$needSizex = $Tool -in 'sizex', 'all'
 if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
     Write-Host '或以 -Build 开关重跑本脚本自动构建。' -ForegroundColor Yellow
     exit 2
 }
+# sizex：先找已有产物，缺失时 go build 现场编译（-Build 强制重编）；
+# go 不可用时 $Sizex 指向不存在的产物，下方用例经 -RequiresPath 整体 SKIP（不硬中止）
+$Sizex = if ($needSizex) { Resolve-SizexPath -ForceBuild:$Build } else { $null }
+$SizexSkipReason = 'sizex 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 
 # ---- 夹具路径 ----
 $Tree = Join-Path $Fixtures 'tree'
@@ -313,6 +356,7 @@ $Snapshot = Join-Path $Fixtures 'env-snapshot.json'
 Write-Note "仓库根：$RepoRoot"
 if ($needPathx) { Write-Note "pathx ：$Pathx" }
 if ($needWhichx) { Write-Note "whichx：$Whichx" }
+if ($needSizex) { Write-Note "sizex ：$Sizex" }
 Write-Note "夹具  ：$Fixtures"
 
 # ---------------------------------------------------------------- pathx 用例
@@ -518,6 +562,63 @@ if ($needWhichx) {
         -CliArgs @('path', '--duplicates', '--env', $Snapshot)
 }
 
+# ---------------------------------------------------------------- sizex 用例
+
+if ($needSizex) {
+    Write-Section 'sizex'
+
+    # --version/--help 冒烟（conventions §11.2 发布检查清单）
+    Invoke-Case -Name '--version 输出' -Exe $Sizex -Expect 0 `
+        -CliArgs @('--version') `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.1.0' }
+
+    Invoke-Case -Name '--help 含示例' -Exe $Sizex -Expect 0 `
+        -CliArgs @('--help') `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r) $r.StdOut -match '示例' }
+
+    Invoke-Case -Name '默认人类轨汇总' -Exe $Sizex -Expect 0 `
+        -CliArgs @($Tree) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            # 人类轨每行 <size><TAB><path>（文档 §2.4）：至少一行含 TAB 且以 TAB 后接顶层路径结尾
+            # @() 包裹：StrictMode 3 下单行结果无 .Count 属性
+            @($r.StdOut -split "`n" | Where-Object { $_ -match "`t" }).Count -ge 1 -and
+                $r.StdOut.TrimEnd().EndsWith("`t$Tree")
+        }
+
+    Invoke-Case -Name '--max-depth 1 子目录小计' -Exe $Sizex -Expect 0 `
+        -CliArgs @($Tree, '--max-depth', '1') `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r) @($r.StdOut -split "`n" | Where-Object { $_ }).Count -gt 1 }
+
+    Invoke-Case -Name '--sort 降序' -Exe $Sizex -Expect 0 `
+        -CliArgs @($Tree, '--sort') `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason
+
+    Invoke-Case -Name '--json envelope' -Exe $Sizex -Expect 0 `
+        -CliArgs @($Tree, '--json') `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'sizex' -and $o.command -eq 'sizex' -and
+                $null -ne $o.result.paths -and $o.result.paths.Count -ge 1
+        }
+
+    Invoke-Case -Name '顶层路径不存在' -Exe $Sizex -Expect 4 `
+        -CliArgs @(Join-Path $Fixtures 'no-such-dir') `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason
+
+    Invoke-Case -Name '--max-depth 负值（用法错误）' -Exe $Sizex -Expect 2 `
+        -CliArgs @('--max-depth', '-1', $Tree) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason
+
+    Invoke-Case -Name '空路径（输入无效）' -Exe $Sizex -Expect 3 `
+        -CliArgs @('') `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason
+}
+
 # ---------------------------------------------------------------- 汇总
 
 Write-ResultTable
@@ -546,6 +647,7 @@ if ($Json) {
         tool         = $Tool
         pathx        = $Pathx
         whichx       = $Whichx
+        sizex        = $Sizex
         fixtures     = $Fixtures
         summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }
         cases        = @($script:Results | ForEach-Object {

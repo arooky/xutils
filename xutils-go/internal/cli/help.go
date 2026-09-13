@@ -1,0 +1,47 @@
+package cli
+
+// 帮助文本常量：就近维护（对齐 conventions §14.2「示例即契约」的就近原则）。
+// §2.4 的 4 条示例即 --help 内嵌示例，每条都有对应测试（文档 §8.5）。
+
+// helpHeader 是 --help 顶部：一句话描述 + USAGE。
+const helpHeader = `sizex — 目录/文件体积统计器（du -sh 的现代、干净、可管道版）
+
+统计一个或多个路径占用的逻辑字节数（apparent size），输出人类可读汇总或 JSON。
+只读，不修改任何系统状态；stdout 只放结果数据，警告/进度写 stderr。
+
+用法：
+  sizex [选项] [路径...]
+
+  省略路径时统计当前目录 "."；可给定多个路径，逐个统计。
+
+`
+
+// helpExamples 是 --help 示例段（示例即契约，文档 §2.4，每条都有对应结构断言测试）。
+// 命令行保留真实可跑的形式（指向 samples/fixtures/tree）；内嵌的预期输出以 <...> 占位示意，
+// 不再写死具体字节数（D6）：实际大小随夹具内容与平台行尾（CRLF/LF）而变，写死会造成误导。
+// 示例输出行中 size 与路径之间是真实 TAB（与实际人类轨输出一致，golden 已冻结 TAB）。
+const helpExamples = `示例：
+  # 人类可读默认（du -sh 姿势；size 与路径以 TAB 分隔，顶层行在首）
+  sizex samples/fixtures/tree
+  #   <总大小>	samples/fixtures/tree                       退出码 0
+
+  # 精确整数字节（--bytes 输出整数而非人类可读单位）
+  sizex --bytes samples/fixtures/tree
+  #   <总字节数>	samples/fixtures/tree                       退出码 0
+
+  # 展开一层子目录并按体积降序（-d 1 出 children，-s 按 bytes 降序）
+  sizex --max-depth 1 --sort samples/fixtures/tree
+  #   <总大小>	samples/fixtures/tree
+  #   <子目录大小>	samples/fixtures/tree/<子目录>     …（按降序）  退出码 0
+
+  # JSON 机器轨（envelope 顶层单数 result 对象包裹 paths 数组）
+  sizex --json samples/fixtures/tree
+  #   {"tool":"sizex",...,"ok":true,"result":{"paths":[{...}]},"error":null}   退出码 0
+
+  （以上 <...> 为示意：实际大小随夹具内容与平台行尾而变，精确值以真实运行为准。）
+
+退出码：
+  0 成功 · 1 部分失败（深层子项被跳过）· 2 用法错误 · 3 输入无效
+  4 顶层路径不存在 · 5 顶层路径无权限
+
+`

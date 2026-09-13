@@ -1,0 +1,21 @@
+{
+  "tool": "sizex",
+  "version": "0.1.0",
+  "command": "sizex",
+  "ok": true,
+  "result": {
+    "paths": [
+      {
+        "path": "tree",
+        "bytes": 4600,
+        "human": "4.5 KiB",
+        "type": "dir",
+        "files": 5,
+        "dirs": 5,
+        "children": [],
+        "errors": []
+      }
+    ]
+  },
+  "error": null
+}

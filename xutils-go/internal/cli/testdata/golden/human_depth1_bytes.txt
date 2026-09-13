@@ -1,0 +1,4 @@
+4600	tree
+0	tree/empty
+2000	tree/other
+1500	tree/sub

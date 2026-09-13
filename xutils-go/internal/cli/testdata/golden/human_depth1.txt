@@ -1,0 +1,4 @@
+4.5 KiB	tree
+0 B	tree/empty
+2.0 KiB	tree/other
+1.5 KiB	tree/sub

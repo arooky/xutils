@@ -1,0 +1,128 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+)
+
+// 本文件是命令级（os/exec）门禁测试（conventions §6 / go-stack 硬要求）：go build 出真实二进制后运行，
+// 使 cmd/sizex/main.go 的入口契约（--version、人类轨 TAB、--json 可解析、退出码 0/2/4）进入测试门禁。
+
+// buildBinary 用 go build 把 cmd/sizex 编译到临时目录，返回可执行文件路径。
+func buildBinary(t *testing.T) string {
+	t.Helper()
+	goBin, err := exec.LookPath("go")
+	if err != nil {
+		t.Skipf("PATH 中无 go，无法编译真实二进制，跳过：%v", err)
+	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	// internal/cli → module 根（xutils-go）。
+	modRoot := filepath.Join(cwd, "..", "..")
+	name := "sizex"
+	if runtime.GOOS == "windows" {
+		name = "sizex.exe"
+	}
+	binPath := filepath.Join(t.TempDir(), name)
+	cmd := exec.Command(goBin, "build", "-o", binPath, "./cmd/sizex")
+	cmd.Dir = modRoot
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go build 失败：%v\n%s", err, out)
+	}
+	return binPath
+}
+
+// TestExec_Version 验证真实二进制 --version 输出 "sizex 0.1.0" 且退出码 0（无 ExitError）。
+func TestExec_Version(t *testing.T) {
+	bin := buildBinary(t)
+	cmd := exec.Command(bin, "--version")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("--version 应以退出码 0 结束（无 ExitError），实际 err=%v", err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "sizex 0.1.0" {
+		t.Errorf("--version 输出 = %q, 期望 'sizex 0.1.0'", got)
+	}
+}
+
+// TestExec_HumanAndJSON 验证真实二进制的人类轨（TAB 分隔）与 JSON 轨（可解析、字段齐备）均退出码 0。
+func TestExec_HumanAndJSON(t *testing.T) {
+	bin := buildBinary(t)
+	tree := buildTreeFixture(t)
+
+	// 人类轨：TAB 分隔，退出码 0。
+	var hout bytes.Buffer
+	human := exec.Command(bin, tree)
+	human.Stdout = &hout
+	if err := human.Run(); err != nil {
+		t.Fatalf("人类轨应退出码 0：%v", err)
+	}
+	if !strings.Contains(hout.String(), "\t") {
+		t.Errorf("人类轨应以 TAB 分隔：%q", hout.String())
+	}
+
+	// JSON 轨：可解析，tool=sizex、result.paths[0].bytes=4600，退出码 0。
+	var jout bytes.Buffer
+	js := exec.Command(bin, "--json", tree)
+	js.Stdout = &jout
+	if err := js.Run(); err != nil {
+		t.Fatalf("JSON 轨应退出码 0：%v", err)
+	}
+	var env struct {
+		Tool    string `json:"tool"`
+		Command string `json:"command"`
+		Result  struct {
+			Paths []struct {
+				Bytes int64 `json:"bytes"`
+			} `json:"paths"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
+		t.Fatalf("JSON 解析失败：%v\n%s", err, jout.String())
+	}
+	if env.Tool != "sizex" || env.Command != "sizex" {
+		t.Errorf("envelope 头部异常：tool=%q command=%q", env.Tool, env.Command)
+	}
+	if len(env.Result.Paths) != 1 || env.Result.Paths[0].Bytes != 4600 {
+		t.Errorf("JSON 内容异常：paths=%+v", env.Result.Paths)
+	}
+}
+
+// TestExec_ExitCodes 验证真实二进制的 cmd.ExitError.ExitCode() 覆盖退出码 2（用法错误）与 4（不存在）。
+// 退出码 0 已在 TestExec_Version/HumanAndJSON 覆盖（无 ExitError）。
+func TestExec_ExitCodes(t *testing.T) {
+	bin := buildBinary(t)
+	tree := buildTreeFixture(t)
+
+	t.Run("usage_error_2", func(t *testing.T) {
+		err := exec.Command(bin, "--bogus-flag", tree).Run()
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("未知 flag 应返回 *exec.ExitError，实际 err=%v", err)
+		}
+		if ee.ExitCode() != 2 {
+			t.Errorf("未知 flag 退出码 = %d, 期望 2", ee.ExitCode())
+		}
+	})
+
+	t.Run("not_found_4", func(t *testing.T) {
+		err := exec.Command(bin, filepath.Join(tree, "does-not-exist")).Run()
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("不存在路径应返回 *exec.ExitError，实际 err=%v", err)
+		}
+		if ee.ExitCode() != 4 {
+			t.Errorf("不存在路径退出码 = %d, 期望 4", ee.ExitCode())
+		}
+	})
+}

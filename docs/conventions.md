@@ -289,3 +289,18 @@ src/<Tool>/
 4. `Docs/` 三处文档工件同步：`HelpText`、`CompletionScripts`、`ManPage`
 5. 命令面守护测试（completion / man）与命令级 golden 测试同步（§6）
 6. 若该命令支持 stdin 批处理，扩展批处理选项（如 `--read0`）的适用命令白名单
+
+## 14. 规范镜像链路
+
+本文件是**唯一规范事实源（SSOT）**，其余规范类文件都是它的镜像，各自承担不同粒度：
+
+```
+docs/conventions.md                     ← 唯一事实源（完整契约，13+ 章）
+       ├→ xutils-conventions.md         ← always_on：全仓库通用规范浓缩镜像
+       ├→ dotnet-stack.md               ← glob `xutils-dotnet/**`：C# 线技术栈提炼
+       ├→ go-stack.md                   ← glob `xutils-go/**`：Go 线技术栈提炼
+       └→ cpp-stack.md                  ← glob `xutils-cpp/**`：C++ 线技术栈提炼
+```
+
+- **单向依赖**：镜像文件引用本文件章节号，本文件不反向依赖任何镜像
+- **冲突裁决**：任何镜像与本文件不一致时，一律以本文件为准，并立即修正镜像

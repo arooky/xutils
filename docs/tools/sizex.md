@@ -1,0 +1,504 @@
+# sizex — 目录/文件体积统计器
+
+> 状态：v0.1 设计定稿 · 技术栈：Go · 版本目标：0.1.0 · 关联规范：[docs/conventions.md](../conventions.md)
+> 负责人：xutils-go 线 · 日期：2026-09-13
+> sizex 是 Go 项目（`xutils-go/`）的首个工具，也是 Go 线的锚点样例：纯计算、纯函数核心、测试稳定，用于首次落地并记录 Go 线与 C# 线的分层差异（§7.2）。
+
+## 1. 一句话定位
+
+sizex 统计一个或多个路径占用的字节数并输出人类可读汇总，是 `du -sh` 的现代、干净、可管道版：默认非交互、stdout 只放结果数据、双轨同源；**只读，不修改任何系统状态**。
+
+核心边界（防止功能膨胀）：
+
+- 只做"体积统计与汇总"，不做交互式浏览（那是 ncdu/gdu 的领域，§6）。
+- v0.1 只统计**逻辑字节数**（apparent size，文件真实内容字节），不做磁盘簇占用/稀疏文件精算（延后为 `--disk-usage`，§5.2、§10）。
+- 遍历出错时以退出码 + stderr 表达，绝不吞错、绝不用颜色传达唯一信息。
+
+## 2. 命令面
+
+```
+sizex [选项] [路径...]
+```
+
+入口形态论证（conventions §1.1）：sizex 只有一个核心动作——"统计路径体积"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令），命令名即动词。`command` 字段恒等于工具名 `sizex`（对齐 timex 平坦式惯例，§4.1）。
+
+路径参数语义：
+
+- 省略路径（0 个）时，默认统计当前目录 `.`。
+- 可给定多个路径，逐个统计并各出一行结果（人类轨）/一个数组元素（JSON 轨）。
+- 路径可为文件或目录：文件直接取其字节数，目录递归汇总其子树。
+
+### 2.0 版本分期
+
+| 阶段 | 能力 | 说明 |
+|------|------|------|
+| **v0.1（第一版）** | 多路径统计、人类可读/精确字节双格式、`--max-depth` 分层小计、`--sort` 降序、符号链接不跟随、JSON 机器轨 | 最小可用集，本文档定稿范围 |
+| v0.1+（演进，仅记录不实现） | `--disk-usage`、`--exclude`、硬链接 inode 去重、并行遍历、跨设备边界 | 见 §10 未来演进 |
+
+### 2.1 全局 flag（继承全局契约）
+
+保留 flag 语义严格遵循 conventions §1.2，长 flag 一律 kebab-case，不改义。
+
+| Flag | 说明 |
+|------|------|
+| `--json` | 机器轨输出（见 §4），与人类轨来自同一 `SizeReport` struct（§7 双轨同源） |
+| `-q, --quiet` | 只输出结果本身：人类轨仅保留顶层路径汇总行，抑制 `--max-depth` 子目录小计明细与 stderr 上的非错误提示（结果数据模型不变，JSON 轨不受影响）；**-q 与 -v 同现时 -q 优先**，抑制 -v 的非错误诊断摘要（遍历统计、跳过项 trace），stderr 只保留错误/致命信息 |
+| `-v, --verbose` | 详细模式，向 **stderr** 输出遍历统计摘要（访问路径数/文件数/目录数/字节数/**耗时**）；支持叠加 `-vv`，追加每个跳过项与符号链接处理决策；**stdout 结果轨不受 verbose 影响**；与 `-q` 同现时本摘要被 -q 抑制（见上行） |
+| `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
+| `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4，示例即契约） |
+| `-V, --version` | 版本，输出 `sizex 0.1.0`（格式 `<tool> <semver>`，conventions §1.2） |
+
+**不提供 `--dry-run`**：sizex 是只读工具，无任何修改系统状态的操作（对齐 timex.md §2.1 末行裁决），故 `--dry-run` 无意义、不实现。
+
+### 2.2 工具选项
+
+| 选项 | 短 | 默认 | 说明 |
+|------|----|------|------|
+| `--max-depth <N>` | `-d` | `0` | `0` = 仅输出顶层总数（`du -sh` 姿势）；`>0` = 额外展开到第 N 层子目录并打小计。负值 → 用法错误（退出码 2） |
+| `--sort` | `-s` | `false` | 开启时结果按 `bytes` **降序**排列（顶层多路径之间、以及同一父目录下的子目录小计各自降序）；关闭时按遍历/文件系统返回序 |
+| `--bytes` | `-b` | `false` | 人类轨输出精确整数字节（如 `496`）而非人类可读单位（如 `496 B` / `1.2 KiB`）。**JSON 轨的 `bytes` 字段恒为精确整数，与本选项无关**（双轨同源，§4） |
+| `--follow` | `-L` | `false` | 跟随符号链接（配 `--no-follow`；默认 `--no-follow`=不跟随）。需处理 Windows junction/reparse point 与 Unix symlink，并防死循环（§5.3） |
+
+> **`--no-follow` 成对豁免说明**：conventions §1.2 不鼓励 `--xxx`/`--no-xxx` 成对设计（`--no-color` 除外），但 `-L/--follow` 配 `--no-follow` 是 sizex 的**显式豁免**（类比 `--no-color`）：du 生态用户依赖显式声明“不跟随”来覆盖配置文件或未来默认值变更；两者同现时 `--no-follow` 胜。契约体检勿将此成对 flag 判为违反。
+
+人类可读单位规则（`--bytes` 未开启时，`-q`/`--json` 之外的默认人类轨）：
+
+- 采用 1024 进制的二进制单位：`B`、`KiB`、`MiB`、`GiB`、`TiB`、`PiB`。
+- `< 1024` 字节：整数 + 空格 + `B`，无小数，如 `0 B`、`512 B`、`1023 B`。
+- `>= 1024` 字节：换算到合适单位，保留 **1 位小数**（四舍五入，round half away from zero），如 `1024` → `1.0 KiB`、`1536` → `1.5 KiB`。
+- 进位边界：当某单位下的值四舍五入后达到 `1024.0` 时升入下一单位（如 `1023.96 KiB` → `1.0 MiB`）。
+- 格式化边界必测：`0` / `1023` / `1024` / GiB 进位（§8.1）。
+
+输出顺序裁决：
+
+- 每个顶层路径的**汇总行始终为该路径的第一行**；`--max-depth>0` 时其后跟随展开的子目录小计行。
+- `--sort` 开启时：顶层多路径之间按各自 `bytes` 降序；同一父目录下的子目录小计也按 `bytes` 降序。
+
+### 2.3 stdin 批处理
+
+v0.1 **不支持** stdin 批处理（不接受 `-` 从 stdin 逐行读入路径）。见 §6 非目标；未来演进见 §10。
+
+### 2.4 示例即契约（`--help` 内嵌示例，每条都有对应测试）
+
+以下四条示例真实可运行（路径使用仓库夹具 `samples/fixtures/tree`，由 `samples/generate.ps1` 幂等生成）。**契约是命令行、输出结构与退出码，而非具体字节数**——下列 `496`/`300`/`120`/`76 B`/`dirs:7` 等数值均为**示意值**，实际大小随夹具占位文本内容与平台行尾（CRLF/LF）而变。**示例即契约的落实方式**：测试运行真实命令行于 `samples/fixtures/tree`，断言输出结构（列数、TAB 分隔、JSON 字段形状）与退出码，不写死精确字节（§8.5）。人类轨每行为 `<size><TAB><path>`，**分隔符是 TAB**（对齐 `du` 习惯、便于 `awk`/`cut` 消费，golden 测试已冻结 TAB）；下文示例中的列间隙均代表一个 TAB。JSON 轨实际输出为 2 空格缩进的多行文本（§4.1）。
+
+示例 1 — 人类可读默认（`du -sh` 姿势）：
+
+```bash
+sizex samples/fixtures/tree
+# → stdout（size 与路径之间为 TAB）:
+# 496 B	samples/fixtures/tree
+# → stderr: (空)
+# → 退出码 0
+```
+
+示例 2 — 精确整数字节：
+
+```bash
+sizex --bytes samples/fixtures/tree
+# → stdout:
+# 496	samples/fixtures/tree
+# → stderr: (空)
+# → 退出码 0
+```
+
+示例 3 — 展开一层子目录并按体积降序：
+
+```bash
+sizex --max-depth 1 --sort samples/fixtures/tree
+# → stdout（父汇总行在首，子目录小计按 bytes 降序；分隔符为 TAB）:
+# 496 B	samples/fixtures/tree
+# 300 B	samples/fixtures/tree/src
+# 120 B	samples/fixtures/tree/docs
+# 76 B	samples/fixtures/tree/build
+# → stderr: (空)
+# → 退出码 0
+```
+
+示例 4 — JSON 机器轨（完整 envelope 见 §4.1）：
+
+```bash
+sizex --json samples/fixtures/tree
+# → stdout（单个 JSON 对象，非 ASCII 不转义）:
+# {"tool":"sizex","version":"0.1.0","command":"sizex","ok":true,
+#  "result":{"paths":[{"path":"samples/fixtures/tree","bytes":496,"human":"496 B",
+#            "type":"dir","files":9,"dirs":7,"children":[],"errors":[]}]},"error":null}
+# → stderr: (空)
+# → 退出码 0
+```
+
+深层子项无权限时的部分失败示意（非 `--help` 示例，仅说明退出码 1 的行为）：
+
+```bash
+sizex --max-depth 2 /some/root
+# → stdout: 仍输出可统计部分的汇总与小计
+# → stderr: sizex: 警告：跳过 '/some/root/locked'（权限不足）
+# → 退出码 1（一般性失败/部分失败；JSON 轨把跳过项收进 result.paths[].errors）
+```
+
+## 3. 退出码表
+
+退出码语义严格继承 conventions §2，本表只填 sizex 的触发场景，不改写 0-5/124 的含义。
+
+| 退出码 | 含义 | sizex 触发场景 |
+|--------|------|----------------|
+| 0 | 成功 | 所有顶层路径统计完成，遍历过程无任何跳过项 |
+| 1 | 一般性失败 / 部分失败 | **深层**：子项无权限读取或遍历中出错 → 警告写 stderr、跳过该项、继续统计其余，JSON 轨把跳过项收进 `result.paths[].errors`（§4）。**顶层致命**：顶层 `-L` 自身成环（`symlink_loop`）、其它 I/O 错误如 EIO/ESTALE（`io_error`）→ `result=null`、`error` 指明原因，退出码同为 1（§4.3） |
+| 2 | 用法错误 | 未知 flag、非法 flag 组合、`--max-depth` 负值、`--max-depth` 缺参数值（pflag 解析报错）等（未执行任何遍历）。**注**：`--sort` 后误接值不属此类，见下方裁决 |
+| 3 | 输入无效 | 路径参数为空字符串 `""`、路径含非法字符等"格式正确但内容无法处理"的输入 |
+| 4 | 资源不存在 | **顶层**指定路径不存在（`not_found`） |
+| 5 | 权限不足 | **顶层**路径本身无权限访问（`permission_denied`） |
+| 10-63 | 工具自定义 | 暂无自定义（占位保留，sizex v0.1 未占用任何自定义退出码） |
+| 124 | 超时 | 预留（sizex 无长耗时/可超时操作，不实现超时控制，此码 v0.1 不会出现） |
+
+v0.1 实际可能出现的退出码：**0、1、2、3、4、5**（退出码 1 含两类来源：深层部分失败 `partial_failure`，以及顶层致命 `symlink_loop`/`io_error`；10-63 自定义段与 124 超时 v0.1 不出现）。
+
+> **`--sort` 后误接值不是用法错误（裁决）**：`--sort`/`-s` 是 POSIX 布尔 flag（pflag `BoolVarP`），其后紧邻的 token 不被当作选项值，而是位置参数（路径）。故 `sizex --sort foo` 等价于 `sizex --sort -- foo`：开启降序并统计路径 `foo`；若 `foo` 不存在则按顶层资源不存在 → 退出码 4，而非 2。这与 `--max-depth`（需选项值，缺值时 pflag 报错 → 2）不同。
+
+报错策略裁决（顶层 vs 深层，务必区分）：
+
+- **顶层路径**采用 **fail-fast**：遍历开始前先校验所有顶层路径的存在性与可访问性；任一校验失败立即终止，`result=null`，`error` 指明失败路径，退出码取对应码（不存在→4，无权限→5，顶层 `-L` 自身成环 `symlink_loop`→1，其它 I/O 错误 `io_error`→1；多个失败取最先遇到者）。全部顶层路径校验通过后才进入遍历阶段。
+- **深层子项**采用 **graceful-skip**：遍历阶段遇到无权限/出错的子项时，警告写 stderr、跳过该项、继续统计其余可访问部分，最终以退出码 1 结束；`result` 保留（非 null），跳过项收进对应顶层路径的 `errors` 数组。
+- **深层错误统一上浮**：遍历中收集的跳过项一律汇入**顶层**路径报告的 `paths[].errors`（扁平列表），子节点（`children[]`）自身的 `errors` 去重后清空为 `[]`，避免同一跳过项在父子重复出现；由此即便 `--max-depth=0`（子节点不进 `children`）深层错误也不丢失。
+- flag 解析/输入校验错误（退出码 2/3）发生在最前，`result=null`。
+
+## 4. JSON 输出
+
+### 4.1 Envelope
+
+envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex 是平坦式工具，`command` 恒等于工具名 `sizex`（对齐 timex 惯例）。
+
+成功示例（对应 §2.4 示例 4）：
+
+```json
+{
+  "tool": "sizex",
+  "version": "0.1.0",
+  "command": "sizex",
+  "ok": true,
+  "result": {
+    "paths": [
+      {
+        "path": "samples/fixtures/tree",
+        "bytes": 496,
+        "human": "496 B",
+        "type": "dir",
+        "files": 9,
+        "dirs": 7,
+        "children": [],
+        "errors": []
+      }
+    ]
+  },
+  "error": null
+}
+```
+
+> 上例 `bytes`/`human`/`files`/`dirs`（`496`/`9`/`7`）均为**示意值**：实际大小随夹具内容与平台行尾（CRLF/LF）而变，测试断言结构与退出码而非精确字节（§2.4、§8.5）。
+
+`--max-depth>0` 时，`children` 数组递归填充子目录小计对象（与顶层 path 元素同 schema，见 §4.2）；`--sort` 开启时 `paths` 与各层 `children` 均按 `bytes` 降序。
+
+出错示例一 —— 顶层路径不存在（退出码 4，`result=null`，操作未执行）：
+
+```json
+{
+  "tool": "sizex",
+  "version": "0.1.0",
+  "command": "sizex",
+  "ok": false,
+  "result": null,
+  "error": { "code": "not_found", "message": "路径不存在：does-not-exist" }
+}
+```
+
+出错示例二 —— 深层子项部分失败（退出码 1，`result` 保留，跳过项入 `errors`）：
+
+```json
+{
+  "tool": "sizex",
+  "version": "0.1.0",
+  "command": "sizex",
+  "ok": false,
+  "result": {
+    "paths": [
+      {
+        "path": "/some/root",
+        "bytes": 4096,
+        "human": "4.0 KiB",
+        "type": "dir",
+        "files": 12,
+        "dirs": 3,
+        "children": [],
+        "errors": [
+          { "path": "/some/root/locked", "code": "permission_denied", "message": "权限不足" }
+        ]
+      }
+    ]
+  },
+  "error": { "code": "partial_failure", "message": "存在被跳过的子项，结果为部分统计" }
+}
+```
+
+出错示例三 —— 顶层路径无权限（退出码 5）/ 用法错误（退出码 2）/ 输入无效（退出码 3），形状同示例一，仅 `error.code` 分别为 `permission_denied` / `usage_error` / `invalid_input`，`result` 均为 `null`。
+
+> **定稿决策（envelope 顶层字段名与形状）**：草案曾把顶层结果写作复数数组 `"results": [...]`。定稿调整为 **单数 `result`，且 `result` 是一个对象**，形如 `{ "paths": [ <每个路径的结果对象>... ] }`。理由：
+> 1. **对齐 conventions §3.2 与现网实现**——conventions §3.2 的 envelope 模板、以及 pathx / whichx / timex 三个已落地工具，顶层字段名一律是单数 `result`；sizex 不能自造复数 `results` 破坏跨工具一致性（AGENTS 铁律"双轨输出同源"与"规范唯一事实源"）。
+> 2. **保留 `result` 为对象而非裸数组**，是为了给多路径统计留出可扩展的顶层元信息位（未来可加 `total_bytes`、`elapsed_ms` 等而不破坏 schema），同时与 pathx/whichx"`result` 是对象"的形状一致。
+> 3. 每个路径的结果对象放进 `result.paths` 数组，多路径天然表达为多元素，单路径也是长度 1 的数组，脚本消费口径统一。
+>
+> 参照 whichx.md §4.1 的"定稿决策"注释写法：conventions §3.2 只约定 `ok`/`error` 的形状，未强制 `result` 为 `null` 或数组；因此部分失败（退出码 1）时 `result` 保留填充、`error` 同时表达"结果为否"，供脚本统一从 `result` 读取数据、从 `ok`/`error` 判定成败。
+
+### 4.2 result schema
+
+`result` 对象：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `paths` | array | 每个顶层路径一个元素，元素 schema 见下表；`--sort` 时按 `bytes` 降序 |
+
+`paths[]` 元素（同时递归用于 `children[]`）：
+
+| 字段 | 类型 | 可空/默认 | 说明 |
+|------|------|-----------|------|
+| `path` | string | 非空 | 该结果对象对应的路径（原样回显输入或展开出的子目录路径） |
+| `bytes` | integer(int64) | 非空 | **精确逻辑字节数**（apparent size，§5.2）；JSON 轨恒为整数，不受 `--bytes` 影响 |
+| `human` | string | 非空 | 人类可读形式（§2.2 单位规则），与人类轨同源，便于脚本直接取用 |
+| `type` | string | 非空 | `"file"` / `"dir"` / `"symlink"`（`--follow` 未开启且顶层路径本身是链接时） |
+| `files` | integer | 非空 | 子树内文件数（`type=file` 时为 1） |
+| `dirs` | integer | 非空 | 子树内目录数（`type=dir` 时含自身；`type=file` 时为 0） |
+| `children` | array | 默认 `[]` | `--max-depth>0` 时递归填充子目录小计对象（同本表 schema）；`--max-depth=0` 时为 `[]` |
+| `errors` | array | 默认 `[]` | 遍历中跳过的子项 `{ path, code, message }`；无跳过时为 `[]`。深层错误统一上浮到所属顶层路径元素的 `errors`，`children[]` 子节点恒为 `[]`（§3 报错策略） |
+
+`errors[]` 元素：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `path` | string | 被跳过的子项路径 |
+| `code` | string | machine code，如 `permission_denied`（§4.3） |
+| `message` | string | 人类可读原因（与写入 stderr 的警告同源） |
+
+序列化约定：
+
+- **非 ASCII 不转义**——中文/emoji 文件名在 JSON 中原样输出（对齐 pathx 的 `UnsafeRelaxedJsonEscaping` 精神）。Go 侧用标准库 `encoding/json`，且必须 `Encoder.SetEscapeHTML(false)`，避免 `<`/`>`/`&` 被转义为 `\u003c` 等（§5.5）。
+- 人类轨与 JSON 轨来自**同一个 Go struct `SizeReport`**（§7），禁止两套结构（conventions §3.1、AGENTS 铁律"双轨输出同源"）。
+- stdout 只放 JSON 结果数据；警告/进度/跳过提示一律写 stderr（conventions §3.1）。
+
+### 4.3 错误码（error.code）
+
+顶层 `error.code`：`not_found` · `permission_denied` · `invalid_input` · `usage_error` · `partial_failure` · `symlink_loop` · `io_error`
+
+一一对应：`not_found`→退出码 4（顶层不存在）；`permission_denied`→退出码 5（顶层无权限）或 `errors[].code`（深层跳过）；`invalid_input`→退出码 3；`usage_error`→退出码 2；`partial_failure`→退出码 1（顶层 `error.code`，汇总“有子项被跳过”）；`symlink_loop`→退出码 1（顶层 `-L` 自身成环，致命）；`io_error`→退出码 1（其它 I/O 错误如 EIO/ESTALE，致命）。
+
+`errors[].code`（深层跳过项的原因码，与顶层 `error.code` 共用同一 machine code 命名空间但不互相替代）：
+
+- `symlink_loop` —— **双重身份**：作 `errors[].code` 时用于 `-L` 跟随时检测到目录环而跳过的深层子项（§5.3），顶层以 `partial_failure` 汇总（退出码 1）；作顶层 `error.code` 时表示**顶层路径自身**在 `-L` 下即成环（无法解析目标），属致命错误（退出码 1，`result=null`）。
+- `io_error` —— 其它 I/O 错误（如 EIO/ESTALE）：作顶层 `error.code` 时为致命错误（退出码 1，`result=null`）；作 `errors[].code` 时为深层跳过项原因（顶层以 `partial_failure` 汇总，退出码 1）。
+- `permission_denied` / `not_found` —— 深层无权限/不存在跳过项（顶层自身致命时分别 → 5/4）。
+
+区别：顶层 `error.code` 描述整次运行的成败性质，`errors[].code` 描述单个被跳过子项的原因。
+
+## 5. 平台与编码规则
+
+sizex 的核心复杂度即平台差异（文件系统语义），规则在此定稿。
+
+### 5.1 路径与分隔符
+
+- 所有文本输入按 UTF-8 处理（conventions §4）。
+- 路径参数在 Windows 上同时接受 `/` 与 `\`（conventions §4），内部统一交给 `path/filepath` 处理，输出回显使用输入原样字符串；`--max-depth>0` 展开出的子目录路径由 `filepath.Join` 生成，Windows 下显示为 `\` 分隔符（顶层行与子行分隔符可能不同，属预期行为）。
+- Windows 长路径 `>260` 字符：Go 的 `os`/`io/fs` 在多数场景自动处理长路径，必要时依赖 `\\?\` 前缀；测试须有 `>260` 显式用例（§8.3）。
+
+### 5.2 大小语义（v0.1 裁决）
+
+- v0.1 统计**逻辑字节数（apparent size）**——文件真实内容字节数（`FileInfo.Size()`）。
+- **不做**磁盘簇占用（block/allocation size）与稀疏文件精算：Windows 无 block/inode 概念（`FileInfo` 无 inode），Unix 的簇占用与稀疏文件 apparent vs allocated 差异大，这些延后为未来 `--disk-usage`/`--allocated`（§10）。
+- 目录自身占用的元数据字节不计入（只累加其子树内文件的 `Size()`，与 `du --apparent-size` 语义一致）。
+
+### 5.3 符号链接处理
+
+- 默认**不跟随**符号链接（`--no-follow`，等价 `du` 默认行为）：遇到链接只统计链接本身（`type="symlink"`，`bytes` 取链接目标路径字符串长度或 0，v0.1 定为链接自身 `FileInfo.Size()`），不进入其目标。
+- `--follow`/`-L` 开启时跟随链接进入目标统计，必须：
+  - **Windows reparse-tag 感知（裁决）**：Windows 重解析点（reparse point）不全是名字代理链接。仅 **symlink 与 junction（名字代理）** 视为链接、`-L` 下跟随；**DEDUP（重复数据删除）、WOF（CompactOS 压缩）、CLOUD（OneDrive 占位）、AF_UNIX（套接字）等非名字代理重解析点按普通文件处理**，计入 `files` 与其 `Size()`，不跟随、不判环。须按 reparse tag 细分而非一律当链接（Go ≥1.23 的 `os.Lstat` 对 DEDUP 保持 regular 语义，§7.2 跨语言差异素材）。Unix symlink 跨平台、语义单一。
+  - **防死循环（祖先链判环）**：`--follow` 遍历时维护**当前 DFS 祖先链**的目标标识集合（Unix 用 `dev+inode`，Windows 用卷序列号+文件索引；随递归 push/pop），仅当跟随到的目标是“根到当前节点路径上的祖先”时判为环——继续下钻会无限递归，跳过并警告写 stderr（计入 `errors`，退出码按部分失败 1）。**兄弟链接/DAG 汇聚到同一目标不是环**，照常下钻并重复计数（v0.1 明确不去重，§5.4）。
+  - **已知限制（v0.1 有意接受，不加代码护栏）**：`-L` 跟随在 **DAG 密集布局**（多链接汇聚、钻石链）下会对同一目标子树**重复下钻**，遍历代价随汇聚度可达**指数级**；v0.1 **无超时/下钻次数护栏**，极端布局可能长时间不返回。这是 v0.1 的范围裁决（正确性优先、护栏延后），登记于 §10 未来演进（`--max-visited`）。
+
+### 5.4 硬链接
+
+- v0.1 **明确重复计数**：不建 inode 去重表，同一 inode 的多个硬链接各自按 `Size()` 累加（与 `du` 默认去重行为不同，此处刻意简化）。
+- **与 `-L` DAG 重复下钻同源**：符号链接跟随在 DAG 布局下对同一目标子树重复计数（§5.3 已知限制），与硬链接重复计数是同一“v0.1 不去重”立场的两面；去重/下钻护栏统一延后（§10）。
+- 该裁决记入 §6 非目标与 §10 未来演进（去重延后）。测试须有"硬链接重复计数"显式用例（§8.3）。
+
+### 5.5 编码与 JSON 转义
+
+- 输出统一 UTF-8。
+- JSON 用 `encoding/json`，`Encoder.SetEscapeHTML(false)`，非 ASCII（中文/emoji 文件名）原样输出不转义为 `\uXXXX`（对齐 §4.2 序列化约定）。
+
+### 5.6 大数与溢出
+
+- 总字节数、`files`/`dirs` 计数用 `int64`（Go 64 位平台）避免溢出；单个超大目录树（PB 级）累加不越界。
+- `bytes` 字段 JSON 序列化为整数（`int64`），不使用浮点，避免大数精度丢失。
+
+## 6. 非目标
+
+- ❌ 不做交互式 TUI 浏览（那是 ncdu / gdu 的领域）。
+- ❌ 不做磁盘簇占用 / 稀疏文件精算（延后为 `--disk-usage`/`--allocated`，§5.2、§10）。
+- ❌ 不做 `--exclude` 排除模式（glob/正则过滤，§10）。
+- ❌ 不做硬链接 inode 去重（v0.1 重复计数，§5.4、§10）。
+- ❌ 不做跨设备边界统计 `du -x`（§10）。
+- ❌ 不做并行遍历极致优化（先正确再快，§10）。
+- ❌ v0.1 不做 stdin 批处理（§2.3）。
+- ❌ 不做 man 页 / shell 补全脚本（v0.1 仅 `--help`，未来按需）。
+
+## 7. 架构
+
+sizex 是 Go 线首个工具，本节把 conventions §14（C# 工具线分层布局标准）翻译为 **Go 兄弟版**，并首次落地即显式记录两语言做法的差异（§7.2），作为将来固化跨语言分层标准的素材。
+
+### 7.1 目录结构
+
+`xutils-go/` 为单 module（`go.mod`，module 名 `github.com/xutils/xutils-go`，本地 module 不发布到 proxy），采用"`cmd/<tool>` 薄入口 + `internal/` 分层"布局：
+
+```
+xutils-go/
+├─ go.mod                     # 单 module（module github.com/xutils/xutils-go）
+├─ cmd/
+│  └─ sizex/
+│     └─ main.go              # 薄入口：调用 internal/cli 装配→解析→执行→os.Exit(退出码)
+└─ internal/
+   ├─ cli/                    # pflag 装配、全局选项结构、组合校验、颜色/TTY 检测、--help 示例常量
+   ├─ core/                   # 纯函数遍历与求和、SizeReport 数据模型、ExitCodes 常量（禁止依赖 flag/输出包）
+   └─ output/                 # human 与 json 双轨渲染，共用 core 的同一 SizeReport struct
+```
+
+> **共享库延迟提取裁决（conventions §5 / AGENTS 铁律）**：v0.1 是 Go 线唯一工具，`internal/cli`、`internal/core`、`internal/output` 是 **sizex 工具内部**的分层（位于 module 内），**不提取**跨工具的 `internal/cliout` 共享库。命名上暂不加 `sizex` 前缀（当前无歧义）。提取时机遵循 conventions §5"实现延迟复用"——当第二、第三个 Go 工具（如 retryx/waitx）出现与 sizex **相同、且会因同一原因一起变化**的代码时，才提取为 `internal/cliout` 等跨工具共享库，届时 sizex 内部包按需重构对齐。这与 C# 线"第三个工具完成后才提取 `XUtils.Cli`"是同一纪律。
+
+### 7.2 分层职责与 C# 四层映射
+
+sizex 的 Go 分层对齐 conventions §14 的 C# 四层职责，映射如下：
+
+| C# 层（conventions §14） | C# 职责 | Go（sizex）对应 | Go 落地形态 |
+|--------------------------|---------|-----------------|-------------|
+| `Program.cs` | 纯入口：命令树装配、解析错误输出、全局校验调度 | `cmd/sizex/main.go` | 薄入口：调用 `internal/cli` 装配 pflag、解析、执行、`os.Exit(退出码)`；不含业务逻辑 |
+| `Cli/` | 全局选项、运行上下文、运行骨架、组合校验、颜色检测、帮助 | `internal/cli/` | pflag flag 定义与解析、`GlobalOptions` 结构、组合校验（如 `--max-depth` 负值）、颜色/`NO_COLOR`/TTY 检测、`--help` 示例常量 |
+| `Cli/Commands/` | 每子命令一文件（子命令式工具） | —（不适用） | sizex 是平坦式、无子命令，命令装配即 `main` + `internal/cli`，**无 Commands 层** |
+| `Core/` | 纯函数核心 + 异常 + 退出码常量，禁依赖 System.CommandLine | `internal/core/` | 纯函数遍历/求和/深度展开/排序、`SizeReport` 数据模型来源、`ExitCodes` 常量；**禁止依赖 flag 与输出包**，用 `error` 返回值而非 panic，保证核心可脱离 CLI 独立单测 |
+| `Output/` | 双轨同源 Result + JSON 源生成序列化 | `internal/output/` | human 与 json 双轨渲染，共用 `core` 的同一 `SizeReport` struct；json 用 `encoding/json` + `SetEscapeHTML(false)` |
+| `Docs/` | HelpText / CompletionScripts / ManPage 静态模板 | `internal/cli/`（就近合并） | sizex v0.1 无 man/completion（§6 非目标），`--help` 示例常量就近维护在 `internal/cli`，**不单设 Docs 层**（对齐 conventions §14.2 就近原则） |
+
+**Go 与 C# 做法不同之处（本工具额外记录的跨语言差异，供将来固化跨语言分层标准）**：
+
+1. **CLI 解析库**：Go 用 `pflag`（POSIX 风格短/长 flag 与 `-vv` 计数），而非 C# 的 System.CommandLine（§7.3）。
+2. **错误处理模型**：Go 用 `error` 返回值向上传递 + 在 `main` 末尾 `os.Exit(退出码)`，而非 C# 的抛异常（`PathxException`/`TimexException`）+ catch 转退出码。`internal/core` 纯函数返回 `(result, error)`，不 panic。
+3. **平台差异分派**：Go 用**构建标签**（`_windows.go` / `_unix.go` 文件名后缀，编译期选择）处理平台差异，而非 C# 的 `RuntimeInformation.IsOSPlatform(...)` 运行时分支。
+4. **Windows 文件系统语义**：Windows 无 block/inode 概念（Go `FileInfo` 无 inode），长路径 `>260` 需 `\\?\` 前缀或依赖 Go 自动处理。**reparse point 须按 tag 细分（C# 侧少见的坑）**：仅 symlink/junction（名字代理）视为链接，DEDUP/WOF(CompactOS)/CLOUD(OneDrive)/AF_UNIX 等非名字代理重解析点按普通文件计入 `files`（§5.3）；Go ≥1.23 的 `os.Lstat` 对 DEDUP 保持 regular 语义，不能仅凭 reparse 属性位一律判链接，须读 reparse tag。C# 用 `FileSystemInfo.LinkTarget`/`Attributes.HasFlag(ReparsePoint)` 判定，语义与此不同，跨语言移植须显式对齐。
+5. **Unix 文件系统语义**：Unix 有硬链接（inode 去重，v0.1 明确不做，§5.4）、稀疏文件（apparent vs allocated 差异大，v0.1 只取 apparent，§5.2）、跨设备边界（`du -x`，v0.1 非目标）。
+6. **JSON 序列化约束**：Go 用 `encoding/json`（**无** C# 的 `JsonSerializerContext` 源生成 / 禁反射约束——那是 .NET Native AOT 特有），但同样需注意 escape 行为，必须 `SetEscapeHTML(false)` 保证非 ASCII 原样输出（§5.5）。
+
+### 7.3 依赖评估
+
+按 [conventions.md §10](../conventions.md) 依赖选型评估框架（六列硬格式）。Go 线"AOT 兼容性"列填 **N/A**（该约束是 C# Native AOT 特有，Go 交叉编译天然单文件静态二进制，无 AOT/trimming 概念）。
+
+| 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
+|----|------|------|------|----------|-----------|
+| `github.com/spf13/pflag` | CLI 参数解析（短/长 flag、`-vv` 计数） | v1.0.x（最新稳定） | 标准库 `flag`；Cobra | sizex 命令面需成对短/长 flag（`-d/--max-depth`、`-s/--sort`、`-b/--bytes`、`-L/--follow`、`-q/--quiet`、`-v/--verbose`）与 `-vv` 叠加计数：标准库 `flag` 对短长别名与计数支持很别扭（需重复定义、无 shorthand），pflag 提供 POSIX 风格 shorthand 且轻量；**Cobra 对单一动作的平坦工具过重**，违反 conventions §5"Go 小工具用 flag/pflag 即可，不必 Cobra"的小而精原则 | N/A |
+| `io/fs` | 类型与哨兵错误（`fs.DirEntry`/`fs.FileInfo`/`fs.ModeSymlink`/`fs.ErrNotExist`/`fs.ErrPermission`） | 标准库 | — | **遍历实际用 `os.ReadDir` 手工递归**（非 `fs.WalkDir`），以便按祖先链判环（§5.3）与深层错误上浮（§3）；`io/fs` 仅提供上述类型与哨兵错误 | N/A |
+| `path/filepath` | 路径拼接/分隔符归一 | 标准库 | — | Go 标准库，跨平台路径处理 | N/A |
+| `encoding/json` | JSON 机器轨序列化 | 标准库 | — | Go 标准库，配 `SetEscapeHTML(false)` 满足非 ASCII 不转义（§5.5） | N/A |
+| `os` | 目录读取（`ReadDir` 手工递归遍历）、文件信息（`Stat`/`Lstat`/`Open`）、退出码、TTY 检测 | 标准库 | — | Go 标准库，跨平台文件与进程接口 | N/A |
+| `sort` | 结果按 bytes 排序（`--sort`） | 标准库 | — | Go 标准库，稳定排序 | N/A |
+
+**pflag vs 标准库 flag 裁决说明**：标准库 `flag` 只支持单名 flag（`-depth` 或 `--depth`，二者等价但无法同时提供 `-d` 短名与 `--max-depth` 长名的 POSIX 别名），且不支持 `-vv` 计数型叠加——要实现须手工预处理 `os.Args` 或重复注册，代码别扭且易错。pflag 是 Cobra 底层使用的成熟 POSIX flag 库，`StringVarP`/`BoolVarP`/`CountVarP` 原生支持短长别名与计数，且不引入 Cobra 的命令树重量。故选 pflag。
+
+除 pflag 外全部为 Go 标准库，无其他第三方依赖。测试阶段依赖（如断言库，若引入）不入发布物。
+
+## 8. 测试计划
+
+对齐 conventions §6 三层测试体系（单元 / golden / smoke）。Go 线用 `go test` + `testdata/` golden files。
+
+### 8.1 核心纯函数单元测试（`internal/core`，与 I/O 分离）
+
+- 遍历求和：给定目录树，`bytes`/`files`/`dirs` 累加正确。
+- 深度展开：`--max-depth` = 0/1/2/N 时 `children` 递归层级与小计正确。
+- 排序：`--sort` 开启时按 `bytes` 降序（含相等值的稳定序）。
+- 人类可读格式化边界：`0`→`0 B`、`1023`→`1023 B`、`1024`→`1.0 KiB`、GiB 进位（`1023.96 KiB`→`1.0 MiB` 类）、四舍五入 half away from zero。
+
+### 8.2 命令级 golden 测试（`testdata/`，双轨覆盖）
+
+- 覆盖人类轨与 `--json` 轨两套 golden。
+- `--max-depth` × `--sort` × `--bytes` 各组合逐一冻结输出。
+- golden 比对需注意跨平台换行（§8.3）。
+
+### 8.3 跨平台显式用例（conventions §6 末条硬要求）
+
+- 路径分隔符：Windows `/` 与 `\` 均接受、输出回显一致。
+- 长路径 `>260` 字符（Windows）能正确统计（§5.1）。
+- 符号链接不跟随（默认）：链接只计自身、不进入目标（§5.3）。
+- `--follow` 防死循环：环状链接被检测并跳过、计入 `errors`、退出码 1。
+- 无权限目录跳过：深层无权限子项 → stderr 警告 + 跳过 + 退出码 1 + `errors` 记录。
+- 空目录：`bytes=0`、`files=0`、`dirs=1`（含自身）。
+- 多路径汇总：多个顶层路径各出一元素/一行。
+- 硬链接重复计数：同一 inode 两个硬链接被计两次（§5.4）。
+- 非 ASCII 文件名：中文/emoji 在 JSON 轨原样不转义（§5.5）。
+
+### 8.4 退出码用例（0/1/2/3/4/5 各至少一条）
+
+- 0：正常统计成功。
+- 1：深层子项无权限跳过（部分失败）。
+- 2：`--max-depth -1` / 未知 flag / flag 组合错误。
+- 3：空字符串路径参数。
+- 4：顶层路径不存在。
+- 5：顶层路径无权限。
+
+### 8.5 示例即契约（conventions §6 / AGENTS 铁律）
+
+§2.4 的**每一条 `--help` 示例都有对应测试**：逐条以真实夹具运行，断言 stdout 结构与退出码（字节数值以夹具实际内容为准做结构断言，不硬编码示意数字）。
+
+### 8.6 smoke 探索（第三层，不阻塞构建）
+
+`scripts/smoke.ps1` 需纳入 sizex（联动修改面见 §9）。
+
+## 9. 发布
+
+### 9.1 单文件二进制与交叉编译
+
+- 发布形态：交叉编译单二进制，目标平台 `win-x64` / `linux-x64` / `osx-arm64`（conventions §7）。
+- **`.NET Native AOT` 规则（conventions §9）不适用 Go 线**——Go 无 `JsonSerializerContext` 源生成、无 IL2xxx/IL3xxx trim 警告、无反射禁令；但"单文件分发"目标一致。
+- 与 C# 线的关键差异：**Go 支持交叉编译**（`GOOS`/`GOARCH` 环境变量），可在单一平台构建三平台产物；而 .NET AOT 不支持交叉编译，须各 RID 在对应平台编译（conventions §9.2）。
+- 静态编译：`CGO_ENABLED=0`，产出无 C 运行时依赖的静态单文件。
+
+构建示例：
+
+```bash
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/sizex.exe ./cmd/sizex
+CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/sizex     ./cmd/sizex
+CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/sizex     ./cmd/sizex
+```
+
+| 目标 | 产物命名 |
+|------|----------|
+| `win-x64` | `sizex.exe` |
+| `linux-x64` / `osx-arm64` | `sizex` |
+
+### 9.2 版本与标签
+
+- 版本 `v0.1.0`，独立附注标签 `sizex-v0.1.0`（conventions §7、§11.2、AGENTS 铁律"独立版本标签"）。
+- `-V/--version` 输出 `sizex 0.1.0`。
+
+### 9.3 CI 与联动修改面
+
+- **CI（已落地）**：[`.github/workflows/release-go.yml`](../../.github/workflows/release-go.yml) 与现有 `release-dotnet.yml` 并列——push/PR 触发三平台 `go test` 门禁；`sizex-v*` 标签触发单 ubuntu runner 经 `GOOS`/`GOARCH` + `CGO_ENABLED=0` 交叉编译 win-x64/linux-x64/osx-arm64 三平台单二进制并发布 Release（Go 可交叉编译，发布 job 不必三平台矩阵，比 .NET AOT 简单）。标签白名单 `sizex-v*` 与 `pathx-v*`/`timex-v*` 不重叠，互不误触发。
+- **联动修改面（仓库级共享文件，注意合并顺序）**：
+  - `scripts/smoke.ps1` 的 `-Tool` `ValidateSet('pathx','whichx','all')` 需加入 `'sizex'`；并新增 **Go 产物定位逻辑**（现有 `Resolve-ToolPath` 定位 `bin\Debug\net10.0` 等 .NET 路径，Go 产物在 `dist/` 或 `go build` 输出，须扩展定位分支）。
+  - `.github/workflows/release-go.yml` 为本次新增的仓库级文件，注意与其他工具分支的 workflow 改动错峰合并。
+
+## 10. 未来演进（先记录，不实现）
+
+| 演进项 | 说明 | 归属版本 |
+|--------|------|----------|
+| `--disk-usage` / `--allocated` | 磁盘簇占用/稀疏文件精算（allocated size），与 apparent size 切换（§5.2） | v0.2+ |
+| `--apparent` / `--allocated` 显式切换 | 明确大小语义开关 | v0.2+ |
+| `--exclude <glob>` | 排除模式（glob/正则过滤子路径） | v0.2+ |
+| 硬链接 inode 去重 | 建 inode 去重表，避免重复计数（对齐 `du` 默认，§5.4） | v0.2+ |
+| `--max-visited` / 下钻次数护栏 | `-L` 跟随在 DAG 密集布局下重复下钻、代价可达指数级（§5.3 已知限制）；加访问/下钻次数上限或超时护栏，超限即跳过并警告 | v0.2+ |
+| 跨设备边界 `-x` | `du -x` 语义，不跨文件系统边界统计 | v0.2+ |
+| 并行遍历 | 多 goroutine 并发遍历极致优化（先正确再快） | 按需 |
+| 与 pathx/whichx 管道协作 | sizex 输出可被 pathx 规范化、与其他工具组合成管道（stdout 只放结果数据已为此铺路） | 按需 |
+| stdin 批处理 | `-` 从 stdin 逐行读入路径，JSONL 输出（conventions §3.2 末条） | 按需 |

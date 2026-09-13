@@ -1,0 +1,9 @@
+# 作用域仅限 Go module（xutils-go/），不影响 C# / C++ 线。
+# 仓库 core.autocrlf=true 会让 Windows 检出把文本变 CRLF：
+# .go 变 CRLF 触发 gofmt -l 伪阳性，golden/testdata 变 CRLF 触发比对假失败
+# （测试侧已有 normalizeEOL 兜底，此处从源头固定 LF，双保险）。
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+*.txt text eol=lf
+testdata/** text eol=lf

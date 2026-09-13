@@ -1,0 +1,8 @@
+# Go 线构建产物（发布单文件二进制，见设计文档 §9）
+/dist/
+/sizex
+/sizex.exe
+
+# go work 本地文件（若开发者本地使用）
+go.work
+go.work.sum
