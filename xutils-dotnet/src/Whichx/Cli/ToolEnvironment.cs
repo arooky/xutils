@@ -15,6 +15,20 @@ internal sealed record ToolEnvironment(
     IFileInspector Inspector)
 {
     /// <summary>
+    /// 命令树装配专用桩环境：不读进程 PATH/PATHEXT，供 Program.BuildRootCommand() 无参重载（命令面守护测试）使用。
+    /// 守护测试只遍历命令树结构、不 invoke action，故各字段取最小有效值即可；
+    /// 两个探针沿用真实实现的无状态实例（构造无副作用），平台判定按当前操作系统以免语义自相矛盾。
+    /// </summary>
+    internal static ToolEnvironment Stub { get; } = new(
+        OperatingSystem.IsWindows(),
+        PathIsSet: false,
+        PathEntries: [],
+        ResolvedPathEntries: [],
+        PathExtensions: [],
+        new SystemExecutableProbe(),
+        new SystemFileInspector());
+
+    /// <summary>
     /// 读取当前进程环境：PATH 拆分、PATHEXT 按实际声明序（Unix 忽略，设计文档 §5）。
     /// Windows 目录项含环境变量占位符（如 %SystemRoot%\System32）时在此展开一次（设计文档 §2.2）：
     /// PathEntries 保留原样（path 诊断的显示与重复判定），ResolvedPathEntries 为展开后条目（探测用）；

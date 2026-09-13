@@ -163,7 +163,7 @@ public class PathDiagnosticsTests
     public void IsRelativeEntry_PlatformRules(string entry, bool isWindows, bool expected)
         => Assert.Equal(expected, PathDiagnostics.IsRelativeEntry(entry, isWindows));
 
-    // ---- 统计行（提示性信息 → stderr，格式见 Program.StatsLine） ----
+    // ---- 统计行（提示性信息 → stderr，格式见 CommandRuntime.StatsLine） ----
 
     [Theory]
     [InlineData(0, 0, "no problems")]
@@ -171,5 +171,5 @@ public class PathDiagnosticsTests
     [InlineData(1, 1, "2 problems: 1 missing, 1 duplicate")]
     [InlineData(0, 3, "3 problems: 0 missing, 3 duplicate")]
     public void StatsLine_Format(int missing, int duplicate, string expected)
-        => Assert.Equal(expected, Program.StatsLine(new PathReportResult(";", [], missing, duplicate)));
+        => Assert.Equal(expected, CommandRuntime.StatsLine(new PathReportResult(";", [], missing, duplicate)));
 }

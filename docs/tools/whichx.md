@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.3.0 · 修订：2026-07-31
+> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.4.0 · 修订：2026-09-13
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
 
@@ -27,6 +27,7 @@ whichx <subcommand> [args] [flags]
 | **v0.1（第一版）** | `resolve`（含 stdin 批处理）· `path`（全量诊断 + `--missing` + `--duplicates`） | 最小可用集，即"第一版功能"+ 后续扩展中的两项 PATH 诊断 |
 | v0.2+（扩展） | `resolve --trace` · `--env <file>` · `resolve --probe-version` | "后续扩展"；本文档一并设计，实现按期交付 |
 | v0.3 | `resolve --all`（`-a`）· `path` 人类轨按严重性分组 | 呈现层优化：对齐 GNU `which -a` 用户预期与问题聚焦的诊断报告；其余候选（--compare / --hash / --register-apps / -r 递归等）经研究推迟或否决，不在本版范围 |
+| v0.4 | `completion` · `man` · Docs 三件套补全 · 命令面守护测试 · 测试结构重整 | 补齐 conventions §14.1 合规缺口（Docs/ 三件套）；为后续版本建立新增命令的完整轨道（六项联动修改面全走通） |
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -210,6 +211,111 @@ OK:
 - `--missing` / `--duplicates` 过滤模式：保持平铺（过滤结果本就单一类别），输出与 v0.2 一致
 - `-q`：仍仅目录路径平铺（不分组不标注）；`--json`：字段与顺序**完全不变**（分组只是渲染层重排，JSON 轨 `entries` 恒为 PATH 原序）；统计行（stderr）与退出码语义不变
 
+### 2.6 v0.4 扩展：`completion` 与 `man`
+
+> 本节两个子命令属**工件输出命令**（输出文档制品而非查询数据），与 `resolve` / `path` 的数据查询命令分属两组：不适用双轨输出原则（无机器轨）、不参与 stdin 批处理、不受 `--env` 等数据选项影响。交付本节即补齐 conventions §14.1 `Docs/` 三件套（`HelpText` · `CompletionScripts` · `ManPage`）的合规缺口——whichx 现有实现只有 `Docs/HelpText.cs`。v0.4 不改变 v0.1–v0.3 任何已定稿契约（机器轨兼容性红线，见本节末与 §10）。
+
+#### `completion <shell>` — Shell 补全脚本生成
+
+向 stdout 输出对应 shell 的静态补全脚本，用户 source / 写入 profile 后获得子命令名、选项名与枚举值的 Tab 补全。
+
+签名：`whichx completion <shell>`；`<shell>` ∈ `bash` | `zsh` | `pwsh`，由 System.CommandLine 的 `AcceptOnlyFromAmong` 在**解析层**裁决（取值非法即解析错误，不进业务代码）。无参数或取值不在枚举内（含 `cmd`、`fish`、`powershell`）→ 退出码 **2**。
+
+生成方式（裁决，沿用 pathx v0.3 已验证结论）：**手写静态模板、编译期常量字符串**（`Docs/CompletionScripts.cs`），不做运行时生成、不依赖 `dotnet-suggest`、不做"每次 Tab 回调 whichx"的动态方案——conventions §14.3 明令禁止 man / completion 运行时生成；漂移风险由命令面守护测试封堵（见本节末《守护测试》）。
+
+脚本内容契约（实现按此写模板）：
+
+- `bash`：`complete -F _whichx_complete -o default whichx`；补全子命令名、各子命令选项名与枚举取值（`completion` 的 shell 参数）；命令名位置回退默认文件名补全
+- `zsh`：原生 `compdef` 函数（不经 bashcompinit），补全范围同上
+- `pwsh`：`Register-ArgumentCompleter -Native -CommandName whichx`，面向 PowerShell 7+（5.1 不作承诺不作测试），补全范围同上
+- 三份脚本均不含机器特定路径（可提交进 dotfiles），假定 `whichx` 在 `PATH` 中
+- 全局选项 `--json` / `-q` / `-v` / `--no-color` 一并列入补全候选，并在模板内按命令标注适用性（工件命令不适用 `--json`）
+
+退出码：**0** 成功输出脚本；**2** 缺失/非法 shell 名或传入不适用选项。无 1/3/4/5 场景。
+
+选项适用性（裁决）：
+
+| 选项 | 行为 | 机制 |
+|------|------|------|
+| `--json` | 退出码 **2** + stderr 错误信息 | 工件命令不适用机器轨；**显式拒绝而非静默降级**——静默输出纯文本会让脚本误以为拿到了 JSON 轨（沿用 pathx 裁决） |
+| `--env` / `--all` / `--trace` / `--probe-version` / `--missing` / `--duplicates` | 退出码 **2** | 数据查询命令的专属选项，未在本命令注册 → System.CommandLine 解析错误 |
+| `-q` / `-v` / `--no-color` | 静默无效果（不报错） | 递归全局选项，工件输出无提示性内容与着色可抑制 |
+| stdin `-` | 不适用 | 无输入参数，`-` 按非法 shell 名处理 → 退出码 2 |
+
+示例（`--help`、man 页与测试三者同源，逐条配测试——铁律 6）：
+
+```bash
+whichx completion bash          # 输出 Bash 补全脚本
+whichx completion pwsh > whichx-complete.ps1   # 保存到文件
+```
+
+边界用例：`completion bash` → 脚本含全部 4 个子命令名（resolve / path / completion / man，守护测试断言）；`completion`（缺参数）→ 2；`completion cmd` → 2；`completion fish` → 2；`completion powershell` → 2（取值对齐 shell 可执行文件名，与方言名不互认）；`completion bash --json` → 2；`completion zsh --env x.json` → 2；`completion pwsh -q` → 正常输出（静默无效果）。
+
+#### `man` — Man 手册页输出
+
+向 stdout 输出 whichx 的内嵌 roff 手册页（man 1 格式），用户重定向到 man 目录或直接管道预览。
+
+交付方式（裁决，沿用 pathx v0.4）：**新子命令输出内嵌静态 roff 模板**（`Docs/ManPage.cs` 编译期常量）。不采用"仓库内静态 roff 文件随产物分发"（man 页与二进制脱钩，单文件分发场景拿不到 man）与"构建期从本文档生成"（需引入外部解析依赖，产物质量不可控）；发布产物中的 `whichx.1` 由 CI 执行 `whichx man` 重定向生成，单一事实来源在二进制内。
+
+签名：`whichx man`（无参数；单页形态，不做 per-subcommand 分页）。多余位置参数 → 退出码 **2**。
+
+模板硬约束（守护测试逐条断言）：
+
+- `.TH WHICHX 1` 行的版本串由 `JsonOut.ToolVersion` 拼接（**禁硬编码**字面量），保证与 `-V/--version` 及 JSON envelope `version` 字段三者同源
+- 全文 **LF** 行尾（跨平台字节一致；Windows 上构建与运行均不得引入 CRLF）
+- 选项连字符一律写 roff 转义 `\-`（如 `\-\-json`、`\-\-env`），避免被 roff 当作减号/连字重排
+- 正文中文、段落标题保留 man 英文大写惯例形态（NAME/SYNOPSIS/…）——`lexgrog`/`apropos` 建 whatis 库依赖 `NAME` 标题与 `名字 \- 描述` 行形态；模板为 UTF-8，面向 man-db/groff 现代版本（对齐 pathx v0.4 语言裁决）
+
+内容结构（段序固定）：
+
+| 段 | 内容 |
+|----|------|
+| `.TH WHICHX 1` | 日期、`whichx <version>`（与 `--version` 同源，守护测试断言）、`xutils` |
+| NAME | `whichx \- 命令解析与 PATH 诊断工具`（lexgrog 可解析形态） |
+| SYNOPSIS | `whichx <subcommand> [args] [flags]` 总形态 + 4 子命令逐条签名 |
+| DESCRIPTION | §1 一句话定位 + 只读边界（绝不修改 PATH、绝不执行目标命令） |
+| COMMANDS | 4 子命令逐条：签名、一行职责、专属选项 |
+| OPTIONS | 全局 flag 表（§2.1 全量，含工件命令的适用性例外提示） |
+| EXIT STATUS | §3 退出码表全量（0/1/2/3/4/5/10-63/124） |
+| EXAMPLES | 从各命令 `Examples` 常量中选取（示例即契约，与 `--help` / 测试同源） |
+| SEE ALSO | `which(1)`, `whereis(1)`, `type(1)`, `Get-Command` 与项目仓库地址 |
+
+退出码：**0** 成功输出 roff 手册页；**2** 多余参数或传入不适用选项。无 1/3/4/5 场景。
+
+选项适用性（裁决，与 `completion` 同组同规则）：`--json` → 退出码 **2** + stderr 错误信息；`--env` / `--all` / `--trace` / `--probe-version` / `--missing` / `--duplicates` 未注册 → 退出码 **2**；`-q` / `-v` / `--no-color` 静默无效果；stdin 不适用。
+
+示例：
+
+```bash
+whichx man                      # 输出 roff 手册页到 stdout
+whichx man | man -l -           # 直接用 man 阅读器预览
+```
+
+边界用例：`man` 输出含全部 4 个子命令名与全部退出码（守护测试断言）；`.TH` 版本串与 `whichx --version` 一致；输出不含 CR 字节；`man extra` → 2；`man --json` → 2；`man --env x.json` → 2；`man -q` → 正常输出（静默无效果）。
+
+#### 守护测试（漂移封堵）
+
+- `CompletionGuardTests`：从 `Program.BuildRootCommand()` 取**真实命令树**（非硬编码清单），遍历全部子命令名、选项名（含长/短形式与别名）与枚举取值，逐一断言三份模板（bash/zsh/pwsh）均包含——模板漏项即构建失败，而非静默过期
+- `ManGuardTests`：同样遍历真实命令树断言 man 模板覆盖率；另断言四条硬约束——`.TH` 版本串与 `JsonOut.ToolVersion` 同源、全文 LF-only（不含 `\r`）、选项连字符均为 `\-` 转义（不出现裸 `--`）、EXIT STATUS 段全量覆盖 §3 退出码表
+- 维护约定（conventions §14.4）：任何命令面变更（新增/改名子命令、选项、枚举值）必须同步三份补全模板与 man 模板，守护测试使漂移成为构建失败
+
+前置结构改造：守护测试需遍历命令树，故 `Program` 须提取 `BuildRootCommand()`（`Main` 只保留解析与调用）；退出码常量独立为 `Core/ExitCodes.cs`（conventions §14.1 Core/ 职责），供命令类与测试共用。
+
+#### 命令面联动（conventions §14.4 六项，本版全走通）
+
+| # | 联动项 | 本版落点 |
+|---|--------|----------|
+| 1 | 命令树装配处注册 | `BuildRootCommand()` 内 `CompletionCommand.Build(globals)` / `ManCommand.Build(globals)`；同一清单以注释形式固定在该处 |
+| 2 | 命令类内 `Examples` 常量 | `CompletionCommand.Examples` / `ManCommand.Examples`（各 ≥2 条真实可运行示例） |
+| 3 | `Output/` 结果类型 + `JsonSerializable` 注册 | **不适用**（工件命令不产生 JSON result，`--json` 直接拒绝） |
+| 4 | `Docs/` 三处工件同步 | `HelpText`（const 转发 Examples）· `CompletionScripts`（新增）· `ManPage`（新增）→ 三件套补齐 |
+| 5 | 守护测试 + 命令级 golden 测试 | `CompletionGuardTests` / `ManGuardTests` / `CliV4Tests` |
+| 6 | stdin 批处理选项白名单 | **不适用**（whichx 无 `--read0` 类全局输入选项；两命令不支持 stdin） |
+
+#### 机器轨兼容性
+
+v0.4 **不改变**任何既有 JSON schema、字段、退出码或 error.code 枚举：`resolve` / `path` 的 envelope、JSONL、result 字段与顺序、error.code 四项集合全部字节级不变；`completion` / `man` 不产生 JSON result（传入 `--json` 直接拒绝，退出码 2），因此 §4.2 result schema 表与 §4.3 错误码表**不新增行**。唯一允许的字节变化是 envelope `version` 字段随 `ToolVersion` 升位由 `"0.3.0"` 变为 `"0.4.0"`（§4.1 三处示例已同步）。
+
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
@@ -225,6 +331,8 @@ OK:
 
 v0.3 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照文件不存在；v0.3 两项能力均为呈现层变化，不引入新退出码）。
 
+v0.4 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（completion/man 仅使用 0 与 2；不引入新退出码）。
+
 ## 4. JSON 输出
 
 ### 4.1 Envelope
@@ -232,7 +340,7 @@ v0.3 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照�
 ```json
 {
   "tool": "whichx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -252,7 +360,7 @@ v0.3 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照�
 ```json
 {
   "tool": "whichx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -267,7 +375,7 @@ v0.3 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照�
 ```json
 {
   "tool": "whichx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "resolve",
   "ok": false,
   "result": null,
@@ -320,6 +428,10 @@ v0.3 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照�
 - ❌ 不做环境漂移持续对比（那是 driftx 的领域；v0.2 `--env` 仅做只读快照替换查询，对比由两次调用 + diff 组合完成）
 - ❌ v0.1 不判定 shim / 符号链接 / 脚本转发类型（那是 v0.2 `--trace` 的职责）
 - ❌ 不做路径风格转换与词法处理（那是 pathx 的领域）
+- ❌ v0.4 不引入 `resolve --hash`（文件指纹）——留在 v0.3 延期候选池，待 v0.5 与 relative 入 schema 同版交付（一版一个契约级变更）
+- ❌ v0.4 不引入 `resolve --stat`（文件元数据 size/modified）——新 enrichment axis 须独立设计文档节，延期 v0.5+
+- ❌ v0.4 不引入 `-0/--zero`（NUL 分隔输出）——需同时引入 CliValidation.cs，延期与 relative 入 schema 同版
+- ❌ v0.4 不做 `resolve` 未命中建议（did-you-mean）——须扩张 IExecutableProbe 接口引入目录枚举 I/O，改变 §2.2"只探测存在性"核心特征，属架构边界变更，延期 v0.5+
 
 ## 7. 依赖评估
 
@@ -330,7 +442,7 @@ v0.3 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照�
 | System.CommandLine | CLI 解析 | 2.0.10（与 Pathx 同版本） | ConsoleAppFramework（暂无必要） | 官方库、自动帮助；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
 | System.Text.Json | JSON 轨 | 内置（源生成模式） | — | 内置零外部依赖；AOT 下强制 `JsonSerializerContext` 源生成 | ✅ |
 
-无其他外部依赖：PATH 搜索核心仅用 BCL 文件探测 API；测试沿用 xUnit + 手写 golden 字符串断言（对齐 pathx 现行实践，仅测试依赖、不入发布物）。
+无其他外部依赖：PATH 搜索核心仅用 BCL 文件探测 API；测试沿用 xUnit + 手写 golden 字符串断言（对齐 pathx 现行实践，仅测试依赖、不入发布物）。v0.4 零新增依赖：completion 与 man 均为编译期常量字符串（conventions §14.3），不引入任何外部包。
 
 ## 8. AOT 发布配置
 
@@ -359,3 +471,26 @@ dotnet publish src/Whichx -c Release -r osx-arm64
 - 命令级测试：xUnit，人类轨与 `--json` 轨双覆盖（手写 golden 字符串断言，对齐 pathx 实践）；`--help` 中每条示例均有对应测试（示例即契约）；`--help` 含退出码表（conventions §2）；Console 相关测试串行执行（conventions §6）
 - 必测跨平台用例：自定义 PATHEXT 声明序、Windows 大小写不敏感命中、`;` 与 `:` 拆分、Unix 执行权限位（有/无 x 位）、引号包裹的 PATH 目录项、重复/缺失目录判定、相对与空 PATH 项、Unicode 目录名、PATH 未设置
 - 发布：Native AOT 单文件（§8）；与未来项目的关系——whichx 几乎就是 driftx resolve 的独立前身
+
+## 10. v0.4 交付状态
+
+> 本节规格已定稿（§2.6 全部裁决点均留裁决理由），实现者无需再做任何决策；下表随实现进度更新状态。
+
+### 机器轨兼容性红线
+
+v0.4 不改变任何既有 JSON schema、字段、退出码或 error.code 枚举。新增的 `completion` 与 `man` 子命令输出工件文本（非 JSON），传入 `--json` 直接拒绝（退出码 2）。既有 v0.1–v0.3 全部人类轨输出、JSON 字节序列、退出码与 golden 断言不变（唯一例外：版本号字段随 ToolVersion 升位从 `"0.3.0"` 变为 `"0.4.0"`）。
+
+### 交付清单
+
+| 项 | 状态 |
+|---|---|
+| `Docs/CompletionScripts.cs`（bash/zsh/pwsh 模板） | ✅ 已交付 |
+| `Docs/ManPage.cs`（roff 手册页） | ✅ 已交付 |
+| `Cli/Commands/CompletionCommand.cs` | ✅ 已交付 |
+| `Cli/Commands/ManCommand.cs` | ✅ 已交付 |
+| `Program.BuildRootCommand()` 提取 | ✅ 已交付 |
+| `Core/ExitCodes.cs` 独立 | ✅ 已交付 |
+| `CompletionGuardTests.cs` | ✅ 已交付 |
+| `ManGuardTests.cs` | ✅ 已交付 |
+| `CliRunner.cs` + CliTests 按版本拆分 | ✅ 已交付 |
+| `CliV4Tests.cs`（golden 用例） | ✅ 已交付 |

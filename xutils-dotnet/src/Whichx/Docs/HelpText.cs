@@ -30,6 +30,12 @@ public static class HelpText
     /// <summary>path 的示例段（转发 PathCommand.Examples）。</summary>
     public const string PathExamples = PathCommand.Examples;
 
+    /// <summary>completion 的示例段（转发 CompletionCommand.Examples）。</summary>
+    public const string CompletionExamples = CompletionCommand.Examples;
+
+    /// <summary>man 的示例段（转发 ManCommand.Examples）。</summary>
+    public const string ManExamples = ManCommand.Examples;
+
     /// <summary>按命令名取"示例 + 退出码表"附加段。</summary>
     public static string ExtraFor(string commandName)
     {
@@ -37,6 +43,8 @@ public static class HelpText
         {
             "resolve" => ResolveExamples,
             "path" => PathExamples,
+            "completion" => CompletionExamples,
+            "man" => ManExamples,
             _ => RootExamples,
         };
         return $"{examples}\n\n{ExitCodeTable}";
