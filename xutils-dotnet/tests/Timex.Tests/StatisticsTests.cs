@@ -93,6 +93,55 @@ public class StatisticsTests
         Assert.Equal(35, s.TotalMs);
     }
 
+    // ---- stddev_ms：样本标准差（N-1 无偏估计），全部用合成数据确定性断言 ----
+
+    [Fact]
+    public void Stddev_EmptyInput_IsZero()
+    {
+        TimingStatistics s = CommandTimer.ComputeStatistics([]);
+        Assert.Equal(0, s.StddevMs);
+    }
+
+    [Fact]
+    public void Stddev_SingleSample_IsZero()
+    {
+        // N-1 分母在单点时无定义，按约定归 0
+        TimingStatistics s = CommandTimer.ComputeStatistics(Timings(42));
+        Assert.Equal(0, s.StddevMs);
+    }
+
+    [Fact]
+    public void Stddev_Sample_1_2_3_IsOne()
+    {
+        // 样本标准差：mean=2，Σ(x-mean)²=2，var=2/(3-1)=1，σ=1.0
+        TimingStatistics s = CommandTimer.ComputeStatistics(Timings(1, 2, 3));
+        Assert.Equal(1.0, s.StddevMs);
+    }
+
+    [Fact]
+    public void Stddev_IdenticalSamples_IsZero()
+    {
+        TimingStatistics s = CommandTimer.ComputeStatistics(Timings(7, 7, 7, 7));
+        Assert.Equal(0, s.StddevMs);
+    }
+
+    [Fact]
+    public void Stddev_RoundedToThreeDecimals()
+    {
+        // 样本σ([10,12,14,16])=sqrt(20/3)=2.58198... → 三位小数 2.582
+        TimingStatistics s = CommandTimer.ComputeStatistics(Timings(10, 12, 14, 16));
+        Assert.Equal(2.582, s.StddevMs);
+    }
+
+    [Fact]
+    public void Stddev_IsOrderIndependent()
+    {
+        // Welford 在线算法与输入顺序无关：乱序输入得同样本标准差
+        TimingStatistics ordered = CommandTimer.ComputeStatistics(Timings(1, 2, 3));
+        TimingStatistics shuffled = CommandTimer.ComputeStatistics(Timings(3, 1, 2));
+        Assert.Equal(ordered.StddevMs, shuffled.StddevMs);
+    }
+
     [Fact]
     public void FormatCommand_QuotesTokensWithWhitespace()
     {

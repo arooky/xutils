@@ -23,6 +23,14 @@ internal static class Fixtures
         ? ("cmd", ["/c", "ping -n 30 127.0.0.1 >nul"])
         : ("/bin/sh", ["-c", "sleep 30"]);
 
+    /// <summary>
+    /// 短暂运行（约数百毫秒）的命令：供资源采集测试用。需足够长的存活期，
+    /// 以便轮询采样在跨类并行、CPU 争用下仍能确定性地捕获到峰值内存（echo 类瞬间命令不可靠）。
+    /// </summary>
+    internal static (string File, string[] Args) Brief { get; } = OperatingSystem.IsWindows()
+        ? ("cmd", ["/c", "ping -n 2 127.0.0.1 >nul"])
+        : ("/bin/sh", ["-c", "sleep 0.3"]);
+
     /// <summary>确定不存在的命令名。</summary>
     internal const string Missing = "nonexistent_cmd_xyz_12345";
 
