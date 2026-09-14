@@ -457,6 +457,16 @@ if ($needPathx) {
         -CliArgs @('basename', (Join-Path $Names 'archive.tar.gz'), '--strip', '.gz') `
         -Validate { param($r) $r.StdOut.Trim() -eq 'archive.tar' }
 
+    Invoke-Case -Name 'join --as unix 三段拼接' -Exe $Pathx -Expect 0 `
+        -CliArgs @('join', '--as', 'unix', 'usr', 'local', 'bin') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'usr/local/bin' }
+
+    Invoke-Case -Name 'join 段数不足（用法错误）' -Exe $Pathx -Expect 2 `
+        -CliArgs @('join', 'a')
+
+    Invoke-Case -Name 'join 空段（输入无效）' -Exe $Pathx -Expect 3 `
+        -CliArgs @('join', '--as', 'unix', 'a', '', 'b')
+
     Invoke-Case -Name 'convert --to wsl' -Exe $Pathx -Expect 0 `
         -CliArgs @('convert', 'C:\Users\dev\project', '--to', 'wsl') `
         -Validate { param($r) $r.StdOut.Trim() -eq '/mnt/c/Users/dev/project' }

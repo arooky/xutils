@@ -1,6 +1,6 @@
 # pathx — 路径解释与转换工具
 
-> 状态：v0.4 规格已定稿（实现待交付）；v0.3.0 已合入 master 并打标签发布 · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.4.0 · 修订：2026-07-31
+> 状态：v0.5 规格已定稿（实现待交付）；v0.3.0 已合入 master 并打标签发布 · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.5.0 · 修订：2026-09-13
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅 normalize / absolute / relative / split，其余为后续扩展
 > 变更记录：2026-07-30 依同类工具对标调研（realpath / cygpath / wslpath / PowerShell / Python pathlib / Node.js path / Go filepath）新增 split `extensions[]`（§2.2）、全局选项 `--as`（§2.1）、v0.2+ 候选清单（§2.3）
@@ -9,10 +9,11 @@
 > 变更记录：2026-07-31 **v0.3 定稿**——新增全局 `-0/--zero`（§2.1）、`basename`（§2.4）、`relative --base`（§2.4）、`completion`（§2.4）与多平台 AOT 交付策略（§9.1）；原 §2.4 stdin 批处理章节顺延为 §2.5；stdin/`--as`/`-0` 全量适用矩阵定于 §2.4；AI 增强层经用户决断明确不做（§6）；实现待交付
 > 变更记录：2026-07-31 **v0.3 实现交付与评审修复**——v0.3 全部命令面已按本文档实现于 feat/pathx-v0.3 分支；补全模板子命令探测支持前置全局选项（§2.4 completion）；修正 relative 回退示例分隔符笔误与新字段“语义上 null 且 JSON 中省略”措辞（§2.4/§4.2）；basename 纯函数对空 strip 防御性抛 invalid_path（CLI 层契约不变，仍为退出码 2）
 > 变更记录：2026-07-31 **v0.4 定稿**——输入侧 `--read0`（§2.6，v0.3 暂缓项兑现）、`man` 子命令（§2.6，此前推迟的 Man 文档项兑现）、13 命令全量适用矩阵（§2.6）、边界测试强化必测清单（§7）、对标遗留项最终去向裁决完毕（§2.6 去向表）、man 页加入发布产物（§9.2）；v0.1–v0.3 已定契约字节级不变（机器轨兼容性红线，§10）
+> 变更记录：2026-09-13 **v0.5 定稿**——新增 `join` 子命令（§2.7，对标 Node path.join / Go filepath.Join）；修正 CanonicalRootKey 边界使 `same`/`relative` 把 **裸** server-only UNC 根 `\\server` 与 `\\server\` 视为同一根（§2.3 裁决记录；`\\?\` 长路径前缀形态显式排除，保持 v0.4 行为）；14 命令全量适用矩阵（§2.6）；v0.1–v0.4 已定契约不变（机器轨兼容性红线，§10）
 
 ## 1. 一句话定位
 
-对路径字符串做**纯词法**的解释、比较与转换（规范化、绝对化、相对化、拆分、绝对性判定、同一性比较、格式转换、URI、shell 引用），默认不触碰文件系统；仅 `resolve` 与 `same --physical` 例外。
+对路径字符串做**纯词法**的解释、比较与转换（规范化、绝对化、相对化、拼接、拆分、绝对性判定、同一性比较、格式转换、URI、shell 引用），默认不触碰文件系统；仅 `resolve` 与 `same --physical` 例外。
 
 ## 2. 命令面
 
@@ -28,8 +29,9 @@ pathx <subcommand> [args] [flags]
 | **v0.2（已实现）** | `same` `resolve` `convert` `uri` `quote` `isabs` | "后续扩展"五命令 + 候选清单升格的 `isabs`；§2.3 为定稿规格，v0.2 已按本文档实现，落地于 `xutils-dotnet/src/Pathx/` |
 | **v0.3（已发布）** | `basename` `completion` + 全局 `-0/--zero` + `relative --base` + 多平台 AOT 交付策略 | §2.4 为定稿规格（含裁决记录）；已实现、合入 master 并以 `pathx-v0.3.0` 打标签发布；发布策略见 §9.1；AI 增强层经用户决断**明确不做**（§6） |
 | **v0.4（规格已定稿，实现待交付）** | `man` + 全局 `--read0` + 边界测试强化 + man 页发布产物 | §2.6 为定稿规格（含裁决记录）；`--read0` 兑现 v0.3 暂缓项，`man` 兑现此前推迟的 Man 文档项；边界测试必测清单见 §7；发布产物扩展见 §9.2 |
+| **v0.5（规格已定稿，实现待交付）** | `join` + CanonicalRootKey UNC 边界修正 | §2.7 为定稿规格（含裁决记录）；`join` 对标 Node/Go/Python 的词法拼接；修正 server-only UNC 根尾分隔符的 `same`/`relative` 同一性判定（§2.3 裁决记录） |
 
-v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选清单定稿去向》；v0.4 范围已定稿（§2.6），对标遗留项已全部终局裁决（§2.6《对标遗留项最终去向》），无遗留待决候选。
+v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选清单定稿去向》；v0.4 范围已定稿（§2.6），对标遗留项已全部终局裁决（§2.6《对标遗留项最终去向》）；v0.5 从遗留项中采纳 `join`（§2.7），`dirname`/`with-suffix`/`is-under` 评估后延后（长期候选，不排期），无遗留待决候选。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -292,6 +294,8 @@ pathx same /tmp/A /tmp/a --ci                        # 强制忽略大小写 →
 ```
 
 边界用例：`C:\X` vs `c:\x`（词法，默认）→ same；`/A` vs `/a`（词法，默认）→ different，加 `--ci` → same；相对 vs 绝对（同位置）→ same；跨盘符 → different（非错误）；硬链接两名（`--physical`）→ same；符号链接与目标（词法）→ different、（`--physical`）→ same；`--physical --ci` → 退出码 2；一侧不存在（`--physical`）→ 退出码 4。
+
+**CanonicalRootKey UNC 边界裁决（v0.5）**：**裸** server-only UNC 根（`\\server`，无 share、无 `\\?\` 前缀）的尾分隔符**不参与** `same`/`relative` 的同一性判定：`\\server` 与 `\\server\` 视为同一根。该归一**仅作用于比较键 CanonicalRootKey**，不改变 `normalize`/`split` 的输出（根路径尾分隔符仍按 §2.2 根例外保留）。因此自 v0.5 起可能出现 `same=true` 但 `resolved_a≠resolved_b` 的状态（如 `\\server` 与 `\\server\` 经各自绝对化+规范化后保留各自尾分隔符形态，但 CanonicalRootKey 相等→根相同→判定 same），这是**既定裁决而非缺陷**。理由：UNC 根的尾分隔符是书写习惯而非结构差异（Windows API 对 `\\server` 与 `\\server\` 等价处理），`same` 的职责是判定“是否指向同一位置”而非字节比较；该修正同样影响 `relative` 的跨根判定（同根则不报 `no_relative_path`）。仅修正这一窄边界（**裸** server-only UNC 根的尾分隔符），完整 UNC `\\server\share` 不受影响。**显式排除项（裁决边界，v0.5 定稿）**：任何带 `\\?\` 长路径前缀的形态**不在**归一范围内，一律保持 v0.4 行为——既不含退化的 `\\?\` 本身（`same '\\?' '\\?\'` → different，退出码 **1**；同对 `relative` → `no_relative_path`，退出码 **1**），也不含 `\\?\UNC\<server>` / `\\?\UNC\<server>\`（同样 different / `no_relative_path`）。理由：① `\\?\` 前缀是 Win32 的「关闭路径解析」开关，其后字符按字面直通内核，尾分隔符在该语义下**不是**书写习惯而是字面字节，上述「Windows API 等价处理」的前提不成立；② `\\?`（server 名为 `?` 的 UNC 根）与退化前缀 `\\?\` 是两个不相干的形态，若把前缀的比较键 `//?/` 一并剥尾会使其与 `//?` 撞键，把 v0.4 的 different 静默翻成 same——属未承诺的裁决扩张；③ 收窄到「裸」形态可把变更半径锁到最小且可穷举验证（实现+文档+护栏 golden 三者一致）。注：`\\?\` 前缀下**既有**的键归一（分隔符统一、Windows 风格忽略大小写、盘符相对形式 `\\?\C:` → `\\?\C:\`）不受本排除项影响，仍照常生效。
 
 #### `resolve <path> [-P | -L]` — 物理解析
 
@@ -652,7 +656,7 @@ pathx completion pwsh >> $PROFILE         # PowerShell 7+ profile
 
 #### stdin / `--as` / `-0` 全量适用矩阵（v0.3 定稿）
 
-> 本表保留为 v0.3 裁决记录；v0.4 起含 `man` 行与 `--read0` 列的 **13 命令全量矩阵**见 §2.6，两表对 v0.1–v0.3 命令的结论完全一致。
+> 本表保留为 v0.3 裁决记录；v0.4 起含 `man` 行与 `--read0` 列的 **14 命令全量矩阵**见 §2.6，两表对 v0.1–v0.3 命令的结论完全一致。
 
 本表为 v0.1–v0.3 全部命令的适用矩阵，对 v0.1/v0.2 命令的结论与 §2.3 既有矩阵完全一致；`-0` 列为 v0.3 新增（✅ 含非批处理单条输出，§2.1；与 `--json` 并用一律 → 2）：
 
@@ -733,7 +737,7 @@ pathx normalize "./a/../b" --read0            # 退出码 2（非批处理，--r
 
 **语言裁决：正文中文，段落标题保留 man 英文惯例形态（NAME/SYNOPSIS/…）**。理由：① 项目规范为中文文档，且 `--help` 已是中文——man 与 --help 是同一用户界面的两种呈现，语言割裂（help 中文、man 英文）违背双轨同源精神；② man 惯例英文的收益（发行版收录、国际受众）不在本项目目标内；③ 段落标题保留英文大写是 man 工具链的生态锚点——`lexgrog`/`apropos` 解析 NAME 段建 whatis 库依赖 `NAME` 标题与 `名字 \- 描述` 行形态，这是"man 惯例"中真正有机器消费价值的部分，予以兑现；模板为 UTF-8，面向 man-db/groff 现代版本（UTF-8 经 preconv 支持，不作古老 troff 兼容性承诺）
 
-签名：`pathx man`（无参数；13 命令单页形态，不做 per-subcommand 分页——单工具命令面规模下分页徒增安装复杂度）；多余参数 → 退出码 **2**。
+签名：`pathx man`（无参数；14 命令单页形态，不做 per-subcommand 分页——单工具命令面规模下分页徒增安装复杂度）；多余参数 → 退出码 **2**。
 
 内容结构（roff 模板按此写，段序固定）：
 
@@ -741,9 +745,9 @@ pathx normalize "./a/../b" --read0            # 退出码 2（非批处理，--r
 |----|------|
 | `.TH PATHX 1` | 日期、`pathx <version>`（与 `--version` 同源，守护测试断言）、`xutils` |
 | NAME | `pathx \- 路径解释与转换工具`（lexgrog 可解析形态） |
-| SYNOPSIS | `pathx <subcommand> [args] [flags]` 总形态 + 13 子命令逐条签名 |
+| SYNOPSIS | `pathx <subcommand> [args] [flags]` 总形态 + 14 子命令逐条签名 |
 | DESCRIPTION | §1 一句话定位 + 纯词法/触碰文件系统分组说明 |
-| COMMANDS | 13 子命令逐条：签名、一行职责、专属选项 |
+| COMMANDS | 14 子命令逐条：签名、一行职责、专属选项 |
 | OPTIONS | 全局 flag 表（§2.1 全量，含适用性例外提示） |
 | EXIT STATUS | §3 退出码表全量（0/1/2/3/4/5/124） |
 | EXAMPLES | 从各命令 `--help` 示例中选取（示例即契约，与测试同源） |
@@ -761,11 +765,11 @@ pathx man | man -l -                         # Linux 下直接预览（man-db �
 sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 man 目录
 ```
 
-边界用例：`man` 输出含全部 13 个子命令名与全部退出码（守护测试断言）；`.TH` 版本串与 `pathx --version` 一致（守护测试断言）；`man extra` → 退出码 2；`man --json` → 退出码 2；`man -0` → 退出码 2；`man --as unix` → 退出码 2；`man --read0` → 退出码 2；`man -q` → 正常输出（静默无效果）。
+边界用例：`man` 输出含全部 14 个子命令名与全部退出码（守护测试断言）；`.TH` 版本串与 `pathx --version` 一致（守护测试断言）；`man extra` → 退出码 2；`man --json` → 退出码 2；`man -0` → 退出码 2；`man --as unix` → 退出码 2；`man --read0` → 退出码 2；`man -q` → 正常输出（静默无效果）。
 
-#### stdin / `--as` / `-0` / `--read0` 全量适用矩阵（v0.4 定稿）
+#### stdin / `--as` / `-0` / `--read0` 全量适用矩阵（v0.4 定稿，v0.5 扩展）
 
-本表为 v0.1–v0.4 全部 13 命令的适用矩阵，对 v0.1–v0.3 命令的 stdin/`--as`/`-0` 结论与 §2.4 既有矩阵完全一致；`--read0` 列为 v0.4 新增（✅ 仅当本次调用实际以 `-` 触发批处理时合法，普通位置参数调用下传入一律 → 2，见本节 `--read0` 裁决）：
+本表为 v0.1–v0.5 全部 14 命令的适用矩阵，对 v0.1–v0.3 命令的 stdin/`--as`/`-0` 结论与 §2.4 既有矩阵完全一致；`--read0` 列为 v0.4 新增（✅ 仅当本次调用实际以 `-` 触发批处理时合法，普通位置参数调用下传入一律 → 2，见本节 `--read0` 裁决）；`join` 行为 v0.5 新增：
 
 | 命令 | stdin `-` 批处理 | `--as` | `-0` | `--read0` | 分组 |
 |------|------------------|--------|------|-----------|------|
@@ -782,6 +786,7 @@ sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 m
 | `basename` | ✅ | ✅ | ✅ | ✅ | 纯词法（v0.3） |
 | `completion` | ❌ | ❌（2） | ❌（2） | ❌（2） | 脚本工件输出（v0.3；`--json` 亦 → 2） |
 | `man` | ❌ | ❌（2） | ❌（2） | ❌（2） | 文档工件输出（v0.4；`--json` 亦 → 2） |
+| `join` | ❌（多段参数） | ✅ | ✅ | ❌（2） | 纯词法（v0.5；多路径命令，同 `relative`/`same`） |
 
 #### 对标遗留项最终去向（v0.4 终局裁决）
 
@@ -798,22 +803,83 @@ sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 m
 | Man 文档 | ✅ 纳入 v0.4（本节 `man`） | 此前"推迟"至本版兑现 |
 | 输入侧 `--read0` | ✅ 纳入 v0.4（本节 `--read0`） | v0.3 暂缓项至本版兑现 |
 | AI 增强层 | ❌ 永久性非目标（§6，v0.3 用户决断） | 已终局，不再列入任何候选池 |
+| `join`（词法拼接，Node path.join / Go filepath.Join / Python os.path.join） | ✅ 纳入 v0.5（§2.7） | 业界三大语言运行时均提供，纯词法、零文件系统访问，与 §1 定位完全契合；实现复用 `normalize` 核心，增量成本低 |
+| `dirname`（GNU coreutils） | 长期候选（不排期） | 功能已被 `split` 的 `dir` 字段完全覆盖（`pathx split x --json | jq .result.dir`）；独立子命令的唯一收益是管道便利性，待真实需求出现再立项 |
+| `with-suffix`（替换/添加扩展名） | 长期候选（不排期） | 可用 `split` + `join` 组合表达；独立子命令需决策多扩展名场景的语义（替换最后一个还是全部），复杂度与收益不匹配 |
+| `is-under`（判定路径是否位于某目录下） | 长期候选（不排期） | 可用 `relative --base` 的回退行为间接表达（回退即“不在 base 下”）；独立子命令价值在于脚本可读性，待真实需求 |
+| CanonicalRootKey UNC 边界修正 | ✅ 纳入 v0.5（§2.3 裁决记录） | server-only UNC 根尾分隔符导致 `same`/`relative` 误判为跨根，属实现缺陷修正 |
 
-至此对标候选池清空：除两项"长期候选（不排期）"外无任何待决项；长期候选仅在出现真实需求时重新立项，不进入版本规划默认议程。
+至此对标候选池清空：除四项“长期候选（不排期）”外无任何待决项；长期候选仅在出现真实需求时重新立项，不进入版本规划默认议程。
+
+### 2.7 子命令（v0.5 定稿，实现待交付）
+
+v0.5 不改变 v0.1–v0.4 任何已定稿契约（机器轨兼容性红线，见 §10）：新增一个子命令（`join`）与一项比较键边界修正（CanonicalRootKey UNC，裁决记录已在 §2.3）。`join` 为**纯词法**（不触碰文件系统），归入 `--as` 适用的词法命令组。
+
+#### `join <segment> <segment>...` — 词法拼接
+
+对标 Node.js `path.join` / Go `filepath.Join` / Python `os.path.join`（语义差异见下）。将多个路径段按**组件语义**组合为一条路径，折叠规则与 `normalize` **完全相同**（折叠重复分隔符、词法折叠 `.`/`..`、`..` 在根处截断）；根只从**第一个段**拆取一次且不再参与后续词法解析（见下「拼接规则」）。纯词法，不检查存在性，不解析符号链接。
+
+签名：`pathx join <segment> <segment>... [--as <auto|windows|unix>] [全局 flag]`
+
+| 选项 | 说明 |
+|------|------|
+| `--as <auto\|windows\|unix>` | 平台风格选择，规则与 `normalize`/`absolute` **完全一致**（决定输入解释规则 + 输出分隔符风格，§2.1）；`auto` 风格判定扫描顺序为全部 `<segment>` 按位置从左到右，取首个出现的分隔符 |
+
+精确语义（定稿，含裁决理由）：
+
+- **可变参数**：至少 2 段；少于 2 段 → 退出码 **2**（用法错误，缺少必需参数）
+- **拼接规则（结构化组合，v0.5 定稿）**：对**第一个段**拆根一次得 `(root, rest)`，`root` 一经确定即**不再参与后续词法解析**；第一段的 `rest` 与其后各段一律按组件语义折叠进同一组件列表（套用与 `normalize` 完全相同的折叠算法：空组件与 `.` 吸收、`..` 弹出前段且在根处截断，§2.2），最后以符合 `--as` 风格的单个分隔符渲染 `root` + 组件列表。**不采纳**「在相邻段之间插入分隔符后对拼接串整体 `normalize`」的字面实现：当首段是以分隔符结尾的纯根（`/`、`//`、`\\?\`）时，插入的分隔符会与根尾分隔符相邻形成双前导分隔符而被**重新拆根**——`join --as unix / a` 得 `//a`、`join --as windows / a` 甚至被误拆成 UNC（server=a）而得 `\\a`、`join --as unix // a` 被降级为 `/a`——既违反下一条「根的归属」，也背离本节对齐的 Node（`path.posix.join('/','a') === '/a'`）与 Go（`filepath.Join("/","a") == "/a"`）。两者差异**仅在「根只拆一次」**，折叠语义与规范化输出与 `normalize` 逐项一致
+- **根的归属**：结果的根来自**第一个段**；后续段的前导分隔符只当作普通分隔符，**不会重置**整条路径
+- **与 Python `os.path.join` 的显式差异（裁决）**：Python 的 `os.path.join` 在后段为绝对路径时会重置整条结果（丢弃前段）；pathx `join` **不采纳此语义**——“重置”是“基于新根重建”的语义，属于 `absolute --base` 的职责（将相对路径基于给定 base 绝对化）；`join` 的职责是纯拼接+规范化，对齐 Node.js `path.join` 与 Go `filepath.Join`（两者均不重置）。差异已在本条显式记录
+- **空段** → `error.code="invalid_path"`，退出码 **3**（与 pathx 其它命令对空路径的处理一致）
+- **`--as` 风格对分隔符插入的影响**：`windows` 插入 `\`；`unix` 插入 `/`；`auto` 跟随输入中首个出现的分隔符（与 `normalize` 的 `auto` 规则同源）。该不变式在 `join` 入口固化（`windows` ⇒ 输出分隔符恒为 `\`、`unix` ⇒ 恒为 `/`，仅 `auto` 跟随探测结果），不一致组合不得静默传播到渲染层
+- **退化输入不得裸崩**：`join` 是唯一会**合成**中间路径串的命令，因此对退化形态负额外责任：组合过程不得产生会使拆根递归到空串而抛 `IndexOutOfRangeException` 的中间串（它不是 `PathxException`，会逃出错误通道变成裸 .NET 栈写 stderr + 退出码 1 + `--json` 无 envelope，违反 §3 与本节退出码表）；拆根原语对空/退化输入一律返回确定结果或抛 `PathxException`
+- **stdin 批处理**：不支持（多段参数，同 `relative`/`same` 的双路径限制，§2.3）；`--read0` 传入 → 退出码 **2**
+
+退出码：**0** 成功；**2** 用法错误（<2 段、`--as` 非法值、传入 `--read0`）；**3** `invalid_path`（空段）。不用 4/5，不新增退出码，不占用 10-63。
+
+人类轨：输出单个拼接+规范化后的路径（换行结尾，或配 `-0` 时 NUL 结尾）。JSON 轨 result：
+
+```json
+{
+  "segments": ["usr", "local", "bin"],
+  "result": "usr/local/bin"
+}
+```
+
+result schema：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `segments` | string[] | 原始输入段数组（按位置顺序） |
+| `result` | string | 拼接+规范化后的结果路径 |
+
+```bash
+pathx join --as unix usr local bin            # → usr/local/bin
+pathx join --as windows "C:\" Users alice     # → C:\Users\alice
+pathx join --as unix a b ../c                 # → a/c
+pathx join --as unix /a /b                    # → /a/b（演示后段绝对不重置）
+```
+
+边界用例：`join a`（仅 1 段）→ 退出码 2；`join "" b`（空段）→ 退出码 3；`join --as unix a/ /b`（后段前导分隔符）→ `a/b`（前导分隔符不重置，规范化折叠重复分隔符）；`join --as unix .. a`→ `../a`（前导 `..` 无法折叠时保留）；`join --as windows C:\ ..\x`→ `C:\x`（根之上 `..` 吸收）；`join --as unix a b --read0` → 退出码 2；`join --as unix a b --json -0` → 退出码 2（`-0 --json` 既有互斥）。
+
+首段纯根边界用例（v0.5 定稿，验证「根恒取自第一段」）：`join --as unix / usr local bin` → `/usr/local/bin`；`join --as unix / a` → `/a`（同 Node/Go）；`join / a`（auto）→ `/a`；`join --as windows / a` → `\a`（**绝不得**误拆成 UNC 而输出 `\\a`）；`join --as unix // a` → `//a`（POSIX 实现定义根不被降级，§2.1）；`join --as unix / .` → `/`、`join --as unix / .. ..` → `/`（根之上 `.`/`..` 吸收后仍渲染原根，不得升格为 `//`）；`join --as unix / /a` → `/a`；`join --as windows \\?\ a` → `\\?\a`（长路径前缀原样保留）；`join --as windows '\' '?\'` → `\?`（退出码 **0**，退化输入不得合成 `\\?\` 中间串而裸崩）。
+
+**命令面联动（维护约定触发）**：新增 `join` 子命令属命令面变更，`completion` 三份模板（bash/zsh/pwsh）须同步加入 `join`；`man` roff 模板须同步加入 `join`；命令面守护测试的子命令断言数由 13 增为 14。
 
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | 含 `same` 判定为"相同"、`isabs` 判定为"绝对"；`relative --base` 回退输出绝对路径（v0.3，回退非错误）；v0.4 `man` 成功输出、`--read0` 空流 0 条记录 |
+| 0 | 成功 | 含 `same` 判定为“相同”、`isabs` 判定为“绝对”；`relative --base` 回退输出绝对路径（v0.3，回退非错误）；v0.4 `man` 成功输出、`--read0` 空流 0 条记录；v0.5 `join` 拼接成功 |
 | 1 | 结果为否 | `same` 不同；`isabs` 相对；`relative` 跨根无相对路径（含 `--base` 下 from/to 跨根） |
-| 2 | 用法错误 | 未知子命令、缺少必需参数、非法 flag；互斥选项组合（`same --physical --ci`、`resolve -P -L`、`quote --shell cmd --raw`、v0.3 `-0 --json` 并用）；向不适用命令传 `--as`/`-0`/`--json`（§2.4 矩阵）；v0.3 `completion` 缺失/不支持的 shell 名、`basename --strip` 空值或重复传入；v0.4 非批处理或不适用命令传 `--read0`、`man` 多余参数或不适用选项（§2.6 矩阵） |
-| 3 | 输入无效 | 路径含非法内容/为空（含 v0.3 `relative --base` 的空 base、v0.4 `--read0` 的空记录）、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用（含换行） |
+| 2 | 用法错误 | 未知子命令、缺少必需参数、非法 flag；互斥选项组合（`same --physical --ci`、`resolve -P -L`、`quote --shell cmd --raw`、v0.3 `-0 --json` 并用）；向不适用命令传 `--as`/`-0`/`--json`（§2.4 矩阵）；v0.3 `completion` 缺失/不支持的 shell 名、`basename --strip` 空值或重复传入；v0.4 非批处理或不适用命令传 `--read0`、`man` 多余参数或不适用选项（§2.6 矩阵）；v0.5 `join` <2 段、`--as` 非法值、传入 `--read0`（§2.7） |
+| 3 | 输入无效 | 路径含非法内容/为空（含 v0.3 `relative --base` 的空 base、v0.4 `--read0` 的空记录、v0.5 `join` 的空段）、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用（含换行） |
 | 4 | 资源不存在 | `resolve` / `same --physical` 的路径（含中间组件、悬空链接目标）不存在 |
 | 5 | 权限不足 | `resolve` / `same --physical` 遇到无权访问的中间目录 |
 | 124 | 超时 | （预留，无长耗时操作） |
 
-10-63 自定义段：**暂无占用**。v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3；v0.2 起 `resolve` 与 `same --physical` 可能出现 4 / 5；v0.3 新增命令/选项不引入新退出码（`basename`/`completion` 仅 0/2/3，`relative --base` 沿用 0/1/2/3）；v0.4 同样不引入新退出码（`man` 仅 0/2；`--read0` 不改变各命令既有退出码集合，空记录复用 3）。
+10-63 自定义段：**暂无占用**。v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3；v0.2 起 `resolve` 与 `same --physical` 可能出现 4 / 5；v0.3 新增命令/选项不引入新退出码（`basename`/`completion` 仅 0/2/3，`relative --base` 沿用 0/1/2/3）；v0.4 同样不引入新退出码（`man` 仅 0/2；`--read0` 不改变各命令既有退出码集合，空记录复用 3）；v0.5 同样不引入新退出码（`join` 仅 0/2/3；CanonicalRootKey 修正不改变退出码语义，仅改变 `same`/`relative` 在特定 UNC 边界下的判定结果）。
 
 ## 4. JSON 输出
 
@@ -822,7 +888,7 @@ sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 m
 ```json
 {
   "tool": "pathx",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "command": "normalize",
   "ok": true,
   "result": { "input": "./src/../src/main.cpp", "normalized": "src/main.cpp" },
@@ -835,7 +901,7 @@ sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 m
 ```json
 {
   "tool": "pathx",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "command": "relative",
   "ok": false,
   "result": null,
@@ -860,6 +926,7 @@ sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 m
 | `basename` | `input`, `basename`, `suffix`(string\|null), `stripped`(bool\|null)（v0.3，§2.4 basename） |
 | `completion` | 不适用（脚本工件输出，`--json` 显式传入 → 退出码 2，§2.4） |
 | `man` | 不适用（文档工件输出，`--json` 显式传入 → 退出码 2，v0.4，§2.6） |
+| `join` | `segments`(string[]), `result`（v0.5，§2.7） |
 
 ### 4.3 错误码（error.code）
 
@@ -880,6 +947,8 @@ sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 m
 v0.3 **不新增 error.code**：`basename` 与 `relative --base` 仅复用 `invalid_path`（空路径/空 base）与既有 `no_relative_path`；`completion` 的失败全部是用法错误（退出码 2，不进 JSON envelope）。
 
 v0.4 **同样不新增 error.code**：`--read0` 的空记录复用 `invalid_path`（各命令既有空输入语义，§2.6）；`man` 的失败全部是用法错误（退出码 2，不进 JSON envelope）。JSON envelope / JSONL 形态与全部既有 result schema 字节级不变（§10 兼容性红线）。
+
+v0.5 **同样不新增 error.code**：`join` 仅复用 `invalid_path`（空段）；用法错误（<2 段、`--as` 非法值、`--read0`）为退出码 2，不进 JSON envelope；CanonicalRootKey 修正不引入新 error.code，仅改变 `same`/`relative` 在特定边界下的判定结果。JSON envelope 结构与全部既有 result schema 字节级不变（§10 兼容性红线）。
 
 ## 5. 平台与编码规则
 
@@ -922,6 +991,14 @@ v0.4 **同样不新增 error.code**：`--read0` 的空记录复用 `invalid_path
   - `completion` 三份模板同步加入 `man` 子命令（命令面变更维护约定，既有守护测试自动报警）
   - 无新增 result 类型，`PathxJsonContext` 不变；无新增外部依赖
   - 必测：§2.6 各裁决边界用例逐条（`--read0` 记录切分/空记录/不剥 CR/组合矩阵、`man` 守护与不适用选项）、13 命令全量适用矩阵逐命令验证、`--help` 新增示例逐条对应测试（示例即契约）；另见 §7.1《v0.4 边界测试强化必测清单》
+- v0.5 实现要点（实现待交付）：
+  - `join` 复用 `PathLexical` 的规范化核心（与 `normalize` 同一套纯函数原语，零 I/O）；组合逻辑为**结构化**而非裸字符串拼接（§2.7「拼接规则」）：只对第一段 `SplitRoot` 一次，`root` 不再参与后续词法解析，其余各段经 `CollapseSegments`/`FoldInto` 折叠进同一组件列表后由 `Render` 输出，实现增量仍极低（不另造第二份折叠规则）
+  - `SplitRoot` 入口对空串加守卫：退化输入（如裸 `\\?\` 前缀）会递归到空串，无守卫则 `input[0]` 越界抛 `IndexOutOfRangeException`——它不是 `PathxException`，会逃出 `CommandRuntime` 的错误通道而违反 §3 退出码宪法；守卫后一律返回确定的 `(null, "")`
+  - CanonicalRootKey 修正：**裸** server-only UNC 根的尾分隔符在输入 CanonicalRootKey 时剥离（修正位置是比较键函数本身，拆根逻辑 `SplitUncRoot` 不变）；任何 `\\?\` 前缀形态（root 以 `\\?\` 开头者，结构性前缀，与拆根同源）**显式排除**、原样返回键（§2.3 裁决边界）；仅影响 `same`/`relative` 的比较键，不改变 `normalize`/`split` 的输出逻辑
+  - 新增 `JoinResult` 登记 `PathxJsonContext`（源生成，conventions §9.1）；字段为 `segments`(string[]) + `result`(string)
+  - `completion` 三份模板同步加入 `join` 子命令；`man` roff 模板同步加入 `join`（命令面变更维护约定，既有守护测试自动报警）
+  - 无新增外部依赖
+  - 必测：§2.7 各边界用例逐条（含首段纯根组）、`join` 退化输入不裸崩（`'\' '?\'` 双风格 + JSON 轨）、14 命令全量适用矩阵逐命令验证、`--help` 新增示例逐条对应测试（示例即契约）、`same`/`relative` 的 `\\server` vs `\\server\` UNC 边界用例与 `\\?\` 前缀排除项护栏（§7.1）
 - 必测跨平台用例：正反斜杠混用、UNC、`\\?\` 前缀、Unicode（中文/空格/引号）路径、前导 `..`、根之上的 `..`、盘符大小写；v0.2 追加：§2.3 各命令边界用例清单逐条覆盖、互斥选项组合退出码 2、`--as` 适用矩阵逐命令验证
 - 发布：Native AOT 单文件（`PublishAot`，win-x64 优先，见 §9），符合"非重装化"单文件目标
 
@@ -937,6 +1014,8 @@ v0.4 **同样不新增 error.code**：`--read0` 的空记录复用 `invalid_path
 | 超长路径（>32767） | 40000+ 字符路径的 `normalize` 与 stdin 批处理单记录 | 同上：无 NT 路径长度上限概念，线性处理正常返回（性能非断言目标，仅正确性）；`\\?\` 前缀路径同规则（§5 前缀保留） |
 | 仅空白字符组件 | `normalize "a/ /b"`（空格组件）、`basename "a/　"`（全角空格）、`split " "`、`isabs " "` | 空白不是分隔符也不是空：" " 是合法组件（不同于空字符串 → invalid_path 的既有裁决），原样保留不修剪；Windows API 的尾随空格/点剪裁是物理层行为，词法层不模拟 |
 | UNC 边界补充 | `\\server`（无 share）的 `split`/`isabs`/`normalize`；`\\server\share` 恰为根；`//server/share/x` 正斜杠 UNC 的 `same` 与 `convert --to windows`；`\\?\UNC\server\share` 的 `isabs`/`split` | 既有拆根规则（实现 `SplitUncRoot`：share 缺失时 server 单独成根）：`\\server` → `kind=unc`、`root=\\server`、组件空；根之上 `..` 吸收（§2.2）；分隔符风格不影响 `same` 同一性（§2.3） |
+| UNC server-only 根同一性（v0.5） | `same "\\\\server" "\\\\server\\"`（词法模式）；`relative "\\\\server\\a" "\\\\server\\b"`（跨尾分隔符形式） | v0.5 CanonicalRootKey 裁决（§2.3）：**裸** `\\server` 与 `\\server\` 视为同一根 → `same` 判定 same（退出码 0）；`relative` 不报 `no_relative_path`，正常计算相对路径；`resolved_a`/`resolved_b` 可能不同（既定裁决而非缺陷） |
+| `\\?\` 前缀排除项（v0.5 裁决边界） | `same '\\?' '\\?\'`；`same '\\?\UNC\server' '\\?\UNC\server\'`；上述两对的 `relative`；核心级 `CanonicalRootKey` 键相异断言 | §2.3 裁决**只**覆盖裸 server-only UNC 根：任何 `\\?\` 前缀形态显式排除、保持 v0.4 行为 → 两对均 different（退出码 1）、`relative` 均 `no_relative_path`（退出码 1）；同时必验目标修复不被误伤（`\\server` vs `\\server\` 仍 same，退出码 0）与 `\\?\` 前缀下既有键归一（大小写、`\\?\C:` → `\\?\C:\`）不变 |
 | 盘符相对形式交叉 | `C:foo` 的 `split`/`normalize`/`absolute`（已有 isabs 用例，补齐其余命令） | v0.1 既定行为：`C:` 解释为根 `C:\`（§2.3 isabs 裁决记录），各命令一致 |
 | 控制字符路径 | 含 `\t`、`\x1b`（ESC）的路径的 `normalize`/`quote`/`uri` | 词法层透明传递；`uri` 按 RFC 3986 百分号编码（`\t` → `%09`）；`quote` 按各 shell 引用规则（非换行/回车控制符不触发 unquotable） |
 
@@ -952,7 +1031,7 @@ v0.4 **同样不新增 error.code**：`--read0` 的空记录复用 `invalid_path
 |----|------|------|
 | 入口 | `Program.cs`（百行量级） | 命令树装配、解析错误输出、`--help`/`-V` 短路、全局校验调度；不含业务逻辑 |
 | `Cli/` | `GlobalOptions`、`RunContext`、`CommandRuntime`、`CliValidation`、`ConsoleMode`、`HelpAction` | 运行支撑：全局选项、运行上下文、单条/批处理骨架、解析级组合校验（`-0`×`--json` 互斥、`--read0` 仅批处理）、颜色检测、帮助包装 |
-| `Cli/Commands/` | 13 个命令类（normalize … man 各一文件） | 每命令 `internal static class XxxCommand` + `public static Command Build(GlobalOptions)` + `public const string Examples` |
+| `Cli/Commands/` | 14 个命令类（normalize … join 各一文件） | 每命令 `internal static class XxxCommand` + `public static Command Build(GlobalOptions)` + `public const string Examples` |
 | `Core/` | `PathLexical`、`PathPhysical`、`PathConvert`、`PathQuote`、`PathUri`、`PathxException`、`ExitCodes` | 纯函数核心与异常/退出码，不依赖 System.CommandLine（§7“词法核心纯函数化”的物理体现） |
 | `Output/` | `Results`、`JsonOut` | 双轨同源的 Result 类型与 `PathxJsonContext` 源生成序列化 |
 | `Docs/` | `HelpText`、`CompletionScripts`、`ManPage` | `--help` 附加段落门面、三份补全模板、roff 模板（均为编译期常量） |
@@ -1051,4 +1130,10 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 - **机器轨兼容性红线**：v0.1–v0.3 已定契约字节级不变——不传 `--read0`、不调 `man` 时，全部既有命令的人类轨输出、JSON envelope/JSONL 字节序列、退出码、error.code 枚举与既有测试 golden 断言全部不变；v0.4 不新增也不修改任何 result schema 字段、不新增 error.code、不新增退出码（§3/§4）；既有 548 测试在 v0.4 实现后必须全部原样通过（允许的唯一例外：命令面守护测试因新增 `man` 子命令而更新断言集，§2.6 命令面联动）
 - 实现阶段注意事项：`ManGuardTests` 与 roff 模板同步交付（§2.6 漂移守护）；`completion` 三份模板同步加入 `man`；release-dotnet.yml 新增 man 页上传步骤（§9.2，仓库级共享文件约定不变）；`--help` 新增示例逐条配测试（示例即契约）
 
-> 仓库实现已对齐本文档 v0.1/v0.2/v0.3（均已发布）；v0.4 为待实现规格（§2.6/§7.1/§9.2）；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。
+### v0.5 交付状态（规格已定稿，实现待交付）
+
+- 本文档 §2.7（`join`）/ §2.3（CanonicalRootKey UNC 边界裁决）/ §2.6（14 命令全量适用矩阵扩展、对标遗留项去向更新）/ §7.1（UNC server-only 根同一性必测项）为 v0.5 定稿规格，所有裁决点均已留裁决理由记录，实现者无需再做任何决策；实现与测试待交付
+- **机器轨兼容性红线**：v0.1–v0.4 已定契约不变——不调 `join` 时，全部既有命令的人类轨输出、JSON envelope/JSONL 字节序列、退出码、error.code 枚举与既有测试 golden 断言全部不变；v0.5 不新增也不修改任何既有 result schema 字段、不新增 error.code、不新增退出码（§3/§4）；CanonicalRootKey 修正仅影响 `same`/`relative` 在 server-only UNC 根尾分隔符场景下的判定结果（此前该场景为误判，修正后为正确判定），`normalize`/`split` 的字节输出全部不变；既有测试在 v0.5 实现后必须全部原样通过（允许的唯一例外：命令面守护测试因新增 `join` 子命令而更新断言集，§2.7 命令面联动）
+- 实现阶段注意事项：`completion` 三份模板同步加入 `join`；`man` roff 模板同步加入 `join`；新增 `JoinResult` 登记 `PathxJsonContext`；`--help` 新增示例逐条配测试（示例即契约）
+
+> 仓库实现已对齐本文档 v0.1/v0.2/v0.3（均已发布）；v0.4 为待实现规格（§2.6/§7.1/§9.2）；v0.5 为待实现规格（§2.7/§2.3 UNC 裁决/§7.1）；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。

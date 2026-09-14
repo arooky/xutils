@@ -152,3 +152,13 @@ public sealed record BasenameResult(string Input, string Basename, string? Suffi
 {
     string IHumanOutput.HumanValue => Basename;
 }
+
+/// <summary>
+/// join 的 result（JSON schema：segments, result，设计文档 §2.7/§4.2，v0.5）。
+/// segments 为原始输入段数组（按位置顺序，未经规范化）；result 为拼接+规范化后的路径。
+/// 人类轨与 JSON 轨同源于本模型：人类轨只输出 result 值（stdout 只放结果数据）。
+/// </summary>
+public sealed record JoinResult(string[] Segments, string Result) : IHumanOutput
+{
+    string IHumanOutput.HumanValue => Result;
+}

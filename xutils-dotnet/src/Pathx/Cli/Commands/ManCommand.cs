@@ -14,7 +14,7 @@ internal static class ManCommand
 
     public static Command Build(GlobalOptions globals)
     {
-        // 无参数：13 命令单页形态；多余参数 → 解析错误 → 退出码 2（§2.6 man 签名）
+        // 无参数：14 命令单页形态；多余参数 → 解析错误 → 退出码 2（§2.6 man 签名）
         var command = new Command("man", "Man 手册页输出：输出内嵌 roff 模板（man 1 格式）到 stdout（重定向到 man 目录或管道预览）");
 
         command.SetAction(parseResult =>

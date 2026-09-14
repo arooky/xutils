@@ -26,7 +26,7 @@ public class ManGuardTests
     public void AllSubcommandNames_PresentInManPage()
     {
         RootCommand root = Program.BuildRootCommand();
-        Assert.Equal(13, root.Subcommands.Count); // 命令面规模守护（§2.6：12 → 13）
+        Assert.Equal(14, root.Subcommands.Count); // 命令面规模守护（§2.7：13 → 14）
         foreach (Command command in root.Subcommands)
         {
             Assert.True(Plain.Contains(command.Name, StringComparison.Ordinal),

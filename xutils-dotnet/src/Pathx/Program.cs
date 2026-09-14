@@ -9,8 +9,9 @@ namespace Pathx;
 /// pathx 入口：仅负责命令树装配、解析错误输出与全局校验调度（设计文档 §2）。
 /// 分层：Core/ 纯函数核心、Output/ 输出模型与序列化、Docs/ 文档工件、
 /// Cli/ 运行支撑（全局选项、运行上下文、命令骨架、校验）、Cli/Commands/ 单命令装配。
-/// 13 个子命令：normalize / absolute / relative / split（v0.1）、
-/// isabs / same / resolve / convert / uri / quote（v0.2）、basename / completion（v0.3）、man（v0.4）。
+/// 14 个子命令：normalize / absolute / relative / split（v0.1）、
+/// isabs / same / resolve / convert / uri / quote（v0.2）、basename / completion（v0.3）、
+/// man（v0.4）、join（v0.5）。
 /// 全局 --as / --json / -q / -v / --no-color / -0 / --read0 的定义见 GlobalOptions。
 /// </summary>
 public static class Program
@@ -70,10 +71,13 @@ public static class Program
         root.Subcommands.Add(UriCommand.Build(globals));
         root.Subcommands.Add(QuoteCommand.Build(globals));
         root.Subcommands.Add(BasenameCommand.Build(globals));
+        root.Subcommands.Add(JoinCommand.Build(globals));
         root.Subcommands.Add(CompletionCommand.Build(globals));
         root.Subcommands.Add(ManCommand.Build(globals));
 
-        // -V/--version：输出 "pathx 0.4.0"（conventions §1.2：<tool> <semver>）
+        // -V/--version：输出 `pathx <JsonOut.ToolVersion>`（conventions §1.2：<tool> <semver>）
+        // 版本串不在此处硬编码：System.CommandLine 的 VersionOption 自带文案会与 ToolVersion 漂移，
+        // 故移除内置选项、改由下方自建的版本选项接管（与 --json envelope 的 version 字段同源）。
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {
             if (root.Options[i] is VersionOption)
@@ -91,7 +95,7 @@ public static class Program
         root.SetAction(parseResult =>
         {
             Console.Error.WriteLine(
-                "pathx: 缺少子命令（normalize / absolute / relative / split / isabs / same / resolve / convert / uri / quote / basename / completion / man），用 --help 查看用法");
+                "pathx: 缺少子命令（normalize / absolute / relative / split / isabs / same / resolve / convert / uri / quote / basename / join / completion / man），用 --help 查看用法");
             return ExitCodes.Usage;
         });
 

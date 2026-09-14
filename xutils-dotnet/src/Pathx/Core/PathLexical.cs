@@ -85,6 +85,56 @@ public static class PathLexical
     }
 
     /// <summary>
+    /// 词法拼接（设计文档 §2.7 join，v0.5；对标 Node path.join / Go filepath.Join）。
+    /// **结构化组合**而非裸字符串拼接：只对第一段 <see cref="SplitRoot(string, bool)"/> 一次取出根，
+    /// 根一经确定就**不再参与后续词法解析**（§2.7「结果的根来自第一个段」）；第一段的余部与其后
+    /// 各段一律按组件语义折叠进同一组件列表——后段的前导分隔符自然成为空组件被吸收，因此
+    /// **不会重置**整条路径（显式区别于 Python os.path.join，§2.7 裁决）；`.`/`..` 折叠与
+    /// 根之上 `..` 的吸收复用 normalize / absolute 同一套原语（CollapseSegments / FoldInto / Render），
+    /// 不另造第二份规则，规范化语义与 normalize 完全相同（§2.2）。
+    /// 为什么不能「插入分隔符后整体 Normalize」：当首段是以分隔符结尾的纯根（`/`、`//`、`\\?\`）时，
+    /// 插入的分隔符会与根尾分隔符相邻形成双前导分隔符而被**重新拆根**——`/` + `a` 得 `//a`，
+    /// windows 风格下甚至被误拆成 UNC（server=a）——既违反根归属，也背离 Node
+    /// （`path.posix.join('/','a') === '/a'`）与 Go（`filepath.Join("/","a") == "/a"`）。
+    /// 空段 → 抛 invalid_path（可区分信号，由命令层映射退出码 3）；
+    /// “至少 2 段”属用法约束，由 CLI 层拦截为退出码 2，本纯函数不校验段数。
+    /// </summary>
+    public static string Join(IReadOnlyList<string> segments, PathStyle style, char sep)
+    {
+        foreach (string segment in segments)
+        {
+            if (string.IsNullOrEmpty(segment))
+            {
+                throw PathxException.InvalidPath("path segment is empty");
+            }
+        }
+        if (segments.Count == 0)
+        {
+            // 防御：CLI 层已把「少于 2 段」拦为用法错误（退出码 2），纯函数对空段列表仍给出
+            // 可区分信号而非裸越界（与 Normalize 的空输入语义一致，§3 退出码宪法）
+            throw PathxException.InvalidPath("path is empty");
+        }
+        // style/sep 不变式：windows ⇒ '\'、unix ⇒ '/'，仅 auto 跟随调用方给定的 sep
+        // （与 DetectSeparator 的裁决同源）——把不一致组合挡在入口，不让它静默传播到渲染层
+        char outSep = style switch
+        {
+            PathStyle.Windows => '\\',
+            PathStyle.Unix => '/',
+            _ => sep,
+        };
+        bool posix = style == PathStyle.Unix;
+
+        // 根只从第一段拆一次，此后固定不变（后续段永不触发拆根）
+        var (root, rest) = SplitRoot(segments[0], posix);
+        List<string> parts = CollapseSegments(rest, root is not null, posix);
+        for (int i = 1; i < segments.Count; i++)
+        {
+            FoldInto(parts, segments[i], root is not null, posix);
+        }
+        return Render(root, parts, outSep);
+    }
+
+    /// <summary>
     /// 词法绝对化（设计文档 §2.2 absolute）：path 已带根则仅规范化；
     /// 否则以 base 为基准词法拼接并规范化。base 与 path 可用不同解释风格
     /// （默认 cwd 始终按本机规则解析，不受 --as 约束，§2.1）。
@@ -362,12 +412,19 @@ public static class PathLexical
     /// 拆出根前缀（若为绝对/带根路径）。返回 (root, 其余部分)；相对路径 root 为 null。
     /// 联合解析支持：盘符 C:\ 与 C:、UNC \\server\share、长路径前缀 \\?\、Unix /；
     /// posix 解析仅识别 /（恰好两个前导 / 为 POSIX 实现定义根，保留）。
+    /// 空串守卫：退化输入（如裸 `\\?\` 前缀）会递归到空串，无守卫则下方 input[0] 越界抛
+    /// IndexOutOfRangeException——它不是 PathxException，会逃出 CommandRuntime 的错误通道，
+    /// 变成裸 .NET 栈写 stderr + 退出码 1（违反 §3 退出码宪法），故此处一律返回确定的 (null, "")。
     /// </summary>
     internal static (string? Root, string Remainder) SplitRoot(string input, bool posix)
     {
+        if (input.Length == 0)
+        {
+            return (null, input); // 空输入无根：调用方各自负责空值语义（normalize/split/isabs/basename 已先抛 invalid_path）
+        }
         if (posix)
         {
-            if (input.Length == 0 || input[0] != '/')
+            if (input[0] != '/')
             {
                 return (null, input);
             }
@@ -556,11 +613,42 @@ public static class PathLexical
         return string.Equals(ka, kb, StringComparison.Ordinal);
     }
 
-    /// <summary>根的规范比较键：分隔符统一为 /；Windows 风格根转小写（忽略大小写语义）。</summary>
+    /// <summary>
+    /// 根的规范比较键：分隔符统一为 /；Windows 风格根转小写（忽略大小写语义）；
+    /// **裸** server-only UNC 根（双前导分隔符 + 恰一个非分隔符组件 + 可选尾分隔符）剥尾分隔符，
+    /// 使 \\server 与 \\server\ 同键（设计文档 §2.3 v0.5 裁决）。
+    /// 排除项（§2.3 裁决边界）：任何 `\\?\` 长路径前缀形态（结构性前缀，与拆根同源）——既含退化的 `\\?\` 本身，
+    /// 也含 `\\?\UNC\<server>` / `\\?\UNC\<server>\`——一律**不参与**尾分隔符归一，原样返回键；
+    /// 否则 `\\?\`（键 `//?/`）会被剥成 `//?` 而与 UNC 根 `\\?`（server="?"）撞键，
+    /// 把 same/relative 的判定从 v0.4 的 different 静默翻成 same——超出「server-only UNC」承诺的未文档化扩张。
+    /// 正斜杠拼写的裸 server-only UNC 根（如 `//?`、`//?\`）不以 `\\?\` 开头，不受排除波及。
+    /// </summary>
     private static string CanonicalRootKey(string root)
     {
         string key = root.Replace('\\', '/');
-        return IsWindowsStyleRoot(root) ? key.ToLowerInvariant() : key;
+        if (IsWindowsStyleRoot(root))
+        {
+            key = key.ToLowerInvariant();
+        }
+        // `\\?\` 长路径前缀根排除在尾分隔符归一之外（§2.3 v0.5 裁决边界）。
+        // 判据基于未规范化 root 的结构性前缀，与 SplitRoot(L441)/NormalizeRootSeparators/ClassifyKind 同源：
+        // 正斜杠拼写的裸 server-only UNC 根（如 `//?`、`//?\`）不以 `\\?\` 开头，不会被误排除。
+        if (root.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            return key;
+        }
+        // 仅命中裸 server-only UNC 根形态 "//server/"：剥尾分隔符后与 "//server" 同键。
+        // POSIX 实现定义根 "//"（无组件）、Unix 根 "/"、盘符根 "c:/" 均不满足前两字符皆分隔符；
+        // 带 share 的 UNC "//server/share" 的首个内部分隔符不是尾字符——三者都不会被误剥。
+        if (key.Length > 3 && IsSep(key[0]) && IsSep(key[1]) && key[^1] == '/')
+        {
+            int lastSep = key.Length - 1;
+            if (key.IndexOf('/', 2, lastSep - 2) < 0)
+            {
+                key = key[..^1];
+            }
+        }
+        return key;
     }
 
     /// <summary>是否 Windows 风格根（盘符 / UNC / \\?\ 前缀）——决定比较是否忽略大小写。</summary>

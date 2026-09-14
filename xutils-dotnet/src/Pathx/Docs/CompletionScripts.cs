@@ -20,7 +20,7 @@ public static class CompletionScripts
             cur="${COMP_WORDS[COMP_CWORD]}"
             prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-            local subcmds="normalize absolute relative split isabs same resolve convert uri quote basename completion man"
+            local subcmds="normalize absolute relative split isabs same resolve convert uri quote basename join completion man"
             local global_opts="--json --quiet -q --verbose -v --no-color --as --zero -0 --read0 --help -h --version -V"
 
             # 枚举值选项：上一个词决定候选集
@@ -76,7 +76,7 @@ public static class CompletionScripts
                     COMPREPLY=( $(compgen -W "bash zsh pwsh" -- "$cur") )
                     return
                     ;;
-                # man 无位置参数与专属选项：候选仅全局选项（沿用 opts 默认值）
+                # join（可变段参数）与 man（无参数）均无专属选项：候选仅全局选项（沿用 opts 默认值）
             esac
 
             case "$cur" in
@@ -110,6 +110,7 @@ public static class CompletionScripts
                 'uri:file URI 互转'
                 'quote:shell 引用'
                 'basename:末组件提取与后缀移除'
+                'join:词法拼接（至少 2 段）'
                 'completion:补全脚本生成'
                 'man:Man 手册页输出'
             )
@@ -159,6 +160,7 @@ public static class CompletionScripts
                 uri)        opts+=('--decode[file URI 转路径]') ;;
                 quote)      opts+=('--shell[目标 shell]:shell:(auto bash powershell cmd)' '--raw[仅转义不加引号]') ;;
                 basename)   opts+=('--strip[移除的后缀]:suffix:') ;;
+                # join 无专属选项：可变段位置参数由末行 '*:path:_files' 补全
                 completion) _values 'shell' bash zsh pwsh; return ;;
                 man)        _arguments $global_opts; return ;;
             esac
@@ -175,7 +177,7 @@ public static class CompletionScripts
         Register-ArgumentCompleter -Native -CommandName pathx -ScriptBlock {
             param($wordToComplete, $commandAst, $cursorPosition)
 
-            $subcommands = @('normalize', 'absolute', 'relative', 'split', 'isabs', 'same', 'resolve', 'convert', 'uri', 'quote', 'basename', 'completion', 'man')
+            $subcommands = @('normalize', 'absolute', 'relative', 'split', 'isabs', 'same', 'resolve', 'convert', 'uri', 'quote', 'basename', 'join', 'completion', 'man')
             $globalOptions = @('--json', '--quiet', '-q', '--verbose', '-v', '--no-color', '--as', '--zero', '-0', '--read0', '--help', '-h', '--version', '-V')
             $commandOptions = @{
                 'absolute' = @('--base')
@@ -186,6 +188,7 @@ public static class CompletionScripts
                 'uri'      = @('--decode')
                 'quote'    = @('--shell', '--raw')
                 'basename' = @('--strip')
+                # join 无专属选项（可变段参数 + 全局选项），故不在 $commandOptions 中登记
             }
             $optionValues = @{
                 '--as'    = @('auto', 'windows', 'unix')
