@@ -6,6 +6,15 @@ namespace Whichx;
 /// <summary>resolve 的候选项（JSON schema：path, directory, path_index，设计文档 §4.2）。</summary>
 public sealed record ResolveCandidate(string Path, string Directory, int PathIndex);
 
+/// <summary>--why 非首项遮蔽原因（JSON schema：kind, by，设计文档 §2.8.3）。</summary>
+public sealed record ShadowDto(string Kind, int By);
+
+/// <summary>--why 选中原因（JSON schema：path_index, extension，设计文档 §2.8.4）。</summary>
+public sealed record SelectionDto(int PathIndex, string? Extension);
+
+/// <summary>--why 查找范围（JSON schema：scope, skipped，设计文档 §2.8.4）。</summary>
+public sealed record LookupDto(string Scope, IReadOnlyList<string> Skipped);
+
 /// <summary>
 /// --trace 的判定结果（JSON schema：type, target, chain，设计文档 §4.2）。
 /// type ∈ binary|symlink|shim|script|unknown；target 为直接转发/链接目标（无法解析 → null）；
@@ -24,12 +33,17 @@ public sealed record ExtendedCandidate(
     TraceDto? Trace, bool VersionProbed, string? FileVersion,
     bool StatProbed, long? SizeBytes, string? ModifiedUtc,
     bool HashProbed, string? ContentHash,
-    bool RelativeRequested, string? Relative);
+    bool RelativeRequested, string? Relative,
+    bool WhyRequested, ShadowDto? Shadow);
 
 /// <summary>
 /// v0.2 扩展 result：结构与 ResolveResult 同构，候选项为 ExtendedCandidate（设计文档 §4.2）。
+/// v0.6 --why 时追加 Selection / Lookup（未请求时为 null，序列化整体省略）。
 /// </summary>
-public sealed record ExtendedResolveResult(string Command, string? Selected, ExtendedCandidate[] Candidates)
+[JsonConverter(typeof(ExtendedResolveResultConverter))]
+public sealed record ExtendedResolveResult(
+    string Command, string? Selected, ExtendedCandidate[] Candidates,
+    SelectionDto? Selection, LookupDto? Lookup)
 {
     /// <summary>
     /// 人类轨三段报告（与 ResolveResult.ToHumanBlock 同一格式），候选行下追加缩进的注解行：
@@ -42,14 +56,23 @@ public sealed record ExtendedResolveResult(string Command, string? Selected, Ext
         var sb = new StringBuilder();
         sb.Append($"Command: {Command}\n\n");
         sb.Append("Selected:\n");
-        sb.Append($"  {Selected}\n\n");
+        sb.Append($"  {Selected}\n");
+        if (Selection is SelectionDto selection)
+        {
+            sb.Append($"     why: {ShadowClassifier.HumanSelection(selection)}\n");
+        }
+        sb.Append('\n');
         sb.Append("Candidates:\n");
         int width = all && Candidates.Length > 0 ? Candidates.Max(c => c.Path.Length) : 0;
         for (int i = 0; i < Candidates.Length; i++)
         {
             sb.Append(all
-                ? $"  {i + 1}. {Candidates[i].Path.PadRight(width + 2)}{ResolveResult.AllAnnotation(i)}\n"
+                ? $"  {i + 1}. {Candidates[i].Path.PadRight(width + 2)}{ResolveResult.AllAnnotation(i, Candidates[i].Shadow)}\n"
                 : $"  {i + 1}. {Candidates[i].Path}\n");
+            if (!all && Candidates[i].Shadow is ShadowDto shadow)
+            {
+                sb.Append($"     why: shadowed by {shadow.By} ({ShadowClassifier.HumanKind(shadow.Kind)})\n");
+            }
             if (Candidates[i].Trace is TraceDto trace)
             {
                 string arrows = trace.Chain.Count > 1
@@ -86,6 +109,13 @@ public sealed record ExtendedResolveResult(string Command, string? Selected, Ext
             {
                 sb.Append($"  [{candidate.PathIndex:00}] {candidate.Directory}\n");
             }
+        }
+        if (Lookup is LookupDto lookup)
+        {
+            sb.Append("\n\nLookup:\n");
+            sb.Append($"  scope: {ShadowClassifier.HumanScope(lookup.Scope)}\n");
+            sb.Append($"  not searched: {ShadowClassifier.HumanSkipped(lookup.Skipped)}\n");
+            sb.Append("  note: this-process PATH query; not caller-shell resolution");
         }
         return sb.ToString().TrimEnd('\n');
     }
@@ -137,8 +167,14 @@ public sealed record ResolveResult(string Command, string? Selected, ResolveCand
     /// <summary>--all -q 形态：全部命中每行一个绝对路径，PATH 序（GNU which -a 形态，设计文档 §2.5）。</summary>
     public string ToQuietAllLines() => string.Join('\n', Candidates.Select(c => c.Path));
 
-    /// <summary>--all 的候选行尾标注：首项即实际会被执行的候选，其余被它遮蔽（设计文档 §2.5）。</summary>
-    internal static string AllAnnotation(int index) => index == 0 ? "selected" : "shadowed by 1";
+    /// <summary>--all 的候选行尾标注：首项即实际会被执行的候选，其余被它遮蔽（设计文档 §2.5）。
+    /// --why 时附加遮蔽分类短语（§2.8.4）；shadow 为 null 时与 v0.3 逐字一致。</summary>
+    internal static string AllAnnotation(int index, ShadowDto? shadow = null)
+        => index == 0
+            ? "selected"
+            : shadow is null
+                ? "shadowed by 1"
+                : $"shadowed by 1 ({ShadowClassifier.HumanKind(shadow.Kind)})";
 }
 
 /// <summary>

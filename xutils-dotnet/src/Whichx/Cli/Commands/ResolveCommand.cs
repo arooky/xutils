@@ -21,6 +21,9 @@ internal static class ResolveCommand
           whichx resolve dotnet --stat                   # → 每个候选附文件大小与修改时间（只读探测）
           whichx resolve dotnet --hash                   # → 每个候选附内容指纹 SHA-256/64（只读计算）
           whichx resolve dotnet --relative               # → 每个候选附相对于当前工作目录的路径
+          whichx resolve python --why                    # → 选中原因、遮蔽分类与查找范围（本进程 PATH，非父 shell）
+          whichx resolve python --all --why              # → --all 标注附带遮蔽原因
+          whichx resolve python --why --json             # → candidates[].shadow + selection + lookup
           whichx resolve dotnet --env terminal-a.json     # 在快照环境下解析（对比 = 两次调用 + diff）
           Get-Content tools.txt | whichx resolve -         # stdin 逐行批处理
           cat tools.txt | whichx resolve - --json         # 每行一个 JSON 对象（JSONL）
@@ -58,6 +61,10 @@ internal static class ResolveCommand
         {
             Description = "追加候选相对于当前工作目录的路径",
         };
+        var whyOption = new Option<bool>("--why")
+        {
+            Description = "解释选中原因、候选遮蔽分类与查找范围（本进程 PATH，非父 shell 的 alias/function/builtin）",
+        };
         var command = new Command("resolve", "命令解析：执行与操作系统一致的 PATH 搜索，输出 Selected / Candidates / PATH precedence（只探测、不执行）");
         command.Arguments.Add(commandArgument);
         command.Options.Add(envOption);
@@ -67,6 +74,7 @@ internal static class ResolveCommand
         command.Options.Add(statOption);
         command.Options.Add(hashOption);
         command.Options.Add(relativeOption);
+        command.Options.Add(whyOption);
 
         command.SetAction(parseResult =>
         {
@@ -78,7 +86,8 @@ internal static class ResolveCommand
             bool stat = parseResult.GetValue(statOption);
             bool hash = parseResult.GetValue(hashOption);
             bool relative = parseResult.GetValue(relativeOption);
-            var flags = new EnrichmentFlags(trace, probeVersion, stat, hash, relative);
+            bool why = parseResult.GetValue(whyOption);
+            var flags = new EnrichmentFlags(trace, probeVersion, stat, hash, relative, why);
             // --env：先加载快照替换环境，失败（不存在 4 / 非法 3）直接结束，不读 stdin
             ToolEnvironment effective;
             try

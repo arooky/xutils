@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.5.0 · 修订：2026-09-15
+> 状态：v0.6 已发布 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.6.0 · 修订：2026-09-15
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
 
@@ -28,7 +28,8 @@ whichx <subcommand> [args] [flags]
 | v0.2+（扩展） | `resolve --trace` · `--env <file>` · `resolve --probe-version` | "后续扩展"；本文档一并设计，实现按期交付 |
 | v0.3 | `resolve --all`（`-a`）· `path` 人类轨按严重性分组 | 呈现层优化：对齐 GNU `which -a` 用户预期与问题聚焦的诊断报告；其余候选（--compare / --hash / --register-apps / -r 递归等）经研究推迟或否决，不在本版范围 |
 | v0.4 | `completion` · `man` · Docs 三件套补全 · 命令面守护测试 · 测试结构重整 | 补齐 conventions §14.1 合规缺口（Docs/ 三件套）；为后续版本建立新增命令的完整轨道（六项联动修改面全走通） |
-| **v0.5** | `resolve --stat`（候选文件元数据）· `resolve --hash`（SHA-256/64 内容指纹）· `resolve --relative`（相对 cwd 路径）· 全局 `-0/--zero`（NUL 结尾输出）· CliValidation 互斥校验 · Docs 三件套同步 · ToolVersion 0.5.0 | enrichment 三件套 + NUL 输出；零新增 NuGet 依赖 |
+| **v0.5（已发布）** | `resolve --stat`（候选文件元数据）· `resolve --hash`（SHA-256/64 内容指纹）· `resolve --relative`（相对 cwd 路径）· 全局 `-0/--zero`（NUL 结尾输出）· CliValidation 互斥校验 · Docs 三件套同步 · ToolVersion 0.5.0 | enrichment 三件套 + NUL 输出；零新增 NuGet 依赖；已实现、合入 master 并以 `whichx-v0.5.0` 打标签发布 |
+| **v0.6（已发布）** | `resolve --why`（选中原因 + 结构化遮蔽分类 + 查找范围声明）· Docs 三件套同步 · ToolVersion 0.6.0 | 解释轴 opt-in；零 I/O、零新增 NuGet、零新退出码；默认输出与无 `--why` 的 JSON 字节级兼容 v0.5（版本号除外）；已实现、合入 master 并以 `whichx-v0.6.0` 打标签发布 |
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -403,6 +404,115 @@ internal readonly record struct EnrichmentFlags(bool Trace, bool ProbeVersion, b
 - 既有 error.code 集合不变（四项）；新增的互斥拒绝走 exit 2 + stderr，不产生 JSON error
 - v0.1–v0.4 全部 golden 断言不变（版本号除外）
 
+### 2.8 v0.6 扩展：`resolve --why`（选中原因 / 遮蔽分类 / 查找范围）
+
+> v0.6 新增 resolve 专属 opt-in 开关 `--why`。它是**解释轴**，不是文件 I/O enrichment：只从已有候选列表（`path` / `directory` / `path_index`）与平台规则派生结论，**不读候选文件、不执行候选、不枚举目录**。与 `--trace` / `--probe-version` / `--stat` / `--hash` / `--relative` / `--all` 正交，可任意组合。默认三段报告、无 `--why` 的 JSON、候选顺序、`-0` 与 enrichment 成本边界均与 v0.5 字节级一致（envelope `version` 升位除外）。零新增 NuGet 依赖、零新增退出码、零新增 error.code。
+
+#### 2.8.1 定位与边界
+
+`--why` 解释的是 **whichx 本进程环境中的 PATH 查询**（`--env` 时为快照 PATH），**不是**调用者 shell 的完整解析。独立进程无法读取父 shell 的 alias、function、builtin 与命令 hash；不得模拟后冒充真实结果。对照：
+
+- `where.exe` 默认搜 cwd + PATH；whichx **不搜 cwd**（§5）
+- PowerShell `Get-Command` 先解析 Alias / Function / Cmdlet；whichx 只覆盖 Application（PATH）层
+- POSIX `command -v` / `type` 必须看当前 shell 执行环境；whichx 作为独立进程做不到
+- CreateProcess 另搜应用目录 / System32 / Windows；whichx 不对齐该序列
+- POSIX 空 PATH 前缀表示 cwd；whichx 跳过空项且不占序号（§2.2，保持）
+
+#### 2.8.2 命令面
+
+```bash
+whichx resolve python --why
+whichx resolve python --all --why
+whichx resolve python --why --json
+```
+
+- **短形式**：无（避免与 `-V`/`-v`/`-q`/`-a`/`-0` 混淆）
+- **适用**：仅 `resolve`；`path` / `completion` / `man` 传入由解析层拒绝 → 退出码 **2**
+- **`-q`**：人类轨仍只输出路径（与 enrichment 相同：quiet 丢弃解释）；`-q --json --why` 机器轨携带字段
+- **stdin 批处理**：人类轨保持紧凑单行（解释字段仅 JSONL 携带，与 `--trace` 同款）
+- **未命中**：人类轨仍只写 stderr（不输出 Lookup 块）；`--json` 时 `candidates=[]`、`selection` 省略、`lookup` 仍出现（查询已执行）
+
+#### 2.8.3 遮蔽分类（纯函数，零 I/O）
+
+每个非首项候选相对 Selected（Candidates[1]，`by` 恒为 1）判定，优先级：
+
+| `shadow.kind` | 条件 | 人类轨用语 |
+|---------------|------|-----------|
+| `duplicate_path_entry` | 与 Selected 词法路径相同（Windows OrdinalIgnoreCase） | `duplicate PATH entry` |
+| `later_pathext` | 同目录（`PathDiagnostics.NormalizeForComparison`）但路径不同 | `same directory, later PATHEXT` |
+| `later_path_directory` | 其余（更后的 PATH 目录） | `later PATH directory` |
+
+Unix 无 PATHEXT：同目录同名即路径相同，只会落到 `duplicate_path_entry` 或 `later_path_directory`，不会出现 `later_pathext`。
+
+JSON（仅 `--why` 且非首项时出现于该候选对象；首项省略 `shadow`）：
+
+```json
+"shadow": { "kind": "later_path_directory", "by": 1 }
+```
+
+#### 2.8.4 选中原因与查找范围
+
+result 级条件字段（仅 `--why` 请求时出现）：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `selection.path_index` | int | 命中目录在 PATH 中的 1-based 序号；未命中时整段 `selection` 省略 |
+| `selection.extension` | string \| null | Windows：Selected 文件扩展名（词法，含点）；无扩展名或 Unix → `null` |
+| `lookup.scope` | `"process_path"` \| `"env_snapshot"` | 本进程 PATH 或 `--env` 快照 |
+| `lookup.skipped` | string[] | 故意未搜索的域；Windows 含 `app_paths`，Unix 不含 |
+
+`lookup.skipped` 固定序：
+
+- 全平台：`cwd` · `shell_aliases` · `shell_functions` · `shell_builtins` · `shell_hash` · `empty_path_entries`
+- Windows 在 `cwd` 之后插入 `app_paths`
+
+人类轨（非 `-q`）在 Selected 下追加 `why:` 行，报告末尾追加 `Lookup:` 段：
+
+```
+Selected:
+  C:\Python\python.exe
+     why: PATH[04], PATHEXT .exe
+
+Candidates:
+  1. C:\Python\python.exe
+  2. D:\Scoop\shims\python.exe
+     why: shadowed by 1 (later PATH directory)
+
+PATH precedence:
+  [04] C:\Python
+  [11] D:\Scoop\shims
+
+Lookup:
+  scope: this-process PATH
+  not searched: cwd, App Paths, aliases, functions, builtins, shell hash, empty PATH entries
+  note: this-process PATH query; not caller-shell resolution
+```
+
+`--env` 时 `scope:` 为 `env snapshot PATH`。Unix 的 `why:` 行仅 `PATH[nn]`（无 PATHEXT 段）。
+
+`--all --why`：候选行尾标注由 `shadowed by 1` 变为 `shadowed by 1 (later PATH directory)` 等；**单独 `--all` 与 v0.3/v0.5 逐字节一致**。`--why` 不带 `--all` 时 Candidates 行本身不加尾注，遮蔽原因走缩进 `why:` 行（与 `trace:` 同款）。
+
+#### 2.8.5 字段序与正交性
+
+ExtendedCandidate 字段序：path / directory / path_index / **shadow** / trace / file_version / size_bytes / modified_utc / content_hash / relative。
+
+ExtendedResolveResult 顶层：command / selected / candidates / **selection** / **lookup**。
+
+`--why` 并入 `EnrichmentFlags.Why`：任一 flag 为 true 走 Extended 路径；全 false 仍返回原 `ResolveResult`。`--why` 不触发 `IFileInspector` 任何方法。
+
+#### 2.8.6 适用矩阵（相对 v0.5 增量）
+
+| flag | resolve | path | completion | man |
+|------|---------|------|-----------|-----|
+| `--why` | ✅ | ❌（exit 2） | ❌ | ❌ |
+
+#### 2.8.7 v0.6 机器轨兼容性
+
+- 未传 `--why`：JSON 不出现 `shadow` / `selection` / `lookup`；与 v0.5 字节级一致（仅 envelope `version` `"0.5.0"` → `"0.6.0"`）
+- `--all` 不改变 JSON；`--why` 才改变
+- 既有 error.code 集合不变；`--why` 传入非 resolve → 解析层 exit 2
+- 候选顺序、`-0`、quiet 延迟 enrichment 均不变
+
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
@@ -422,6 +532,8 @@ v0.4 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（completion/man 仅使用 0 
 
 v0.5 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--stat`/`--hash`/`--relative` 为 resolve 专属选项，传入其他子命令由解析层拒绝 → 2；`-0 × --json` 互斥拒绝 → 2；不引入新退出码）。
 
+v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属选项，传入其他子命令由解析层拒绝 → 2；不引入新退出码）。
+
 ## 4. JSON 输出
 
 ### 4.1 Envelope
@@ -429,7 +541,7 @@ v0.5 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--stat`/`--hash`/`--relati
 ```json
 {
   "tool": "whichx",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -449,7 +561,7 @@ v0.5 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--stat`/`--hash`/`--relati
 ```json
 {
   "tool": "whichx",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -464,7 +576,7 @@ v0.5 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--stat`/`--hash`/`--relati
 ```json
 {
   "tool": "whichx",
-  "version": "0.4.0",
+  "version": "0.6.0",
   "command": "resolve",
   "ok": false,
   "result": null,
@@ -492,7 +604,15 @@ v0.5 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--stat`/`--hash`/`--relati
 | `content_hash` | string \| null | `--hash` 请求时出现 | SHA-256 前 8 字节小写 hex（16 chars）；不可访问 → null |
 | `relative` | string \| null | `--relative` 请求时出现 | 相对 cwd 路径；跨根 → null |
 
-字段序固定（§2.7.6 正交性声明）：path / directory / path_index / trace / file_version / size_bytes / modified_utc / content_hash / relative。
+字段序固定（§2.7.6 / §2.8.5）：path / directory / path_index / shadow / trace / file_version / size_bytes / modified_utc / content_hash / relative。`shadow` 仅 `--why` 且非首项时出现。
+
+#### v0.6 result 级条件字段（仅 `--why`）
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `selection` | object \| 省略 | 未命中时省略；含 `path_index`(int)、`extension`(string\|null) |
+| `lookup` | object | `scope`（`process_path`\|`env_snapshot`）、`skipped`(string[]) |
+| `candidates[].shadow` | object \| 省略 | 非首项：`kind`（`later_path_directory`\|`later_pathext`\|`duplicate_path_entry`）、`by`(int，恒为 1) |
 
 ### 4.3 错误码（error.code）
 
@@ -534,7 +654,8 @@ v0.5 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--stat`/`--hash`/`--relati
 - ~~v0.4 不引入 `resolve --stat`~~ → **v0.5 已兑现**（§2.7.1：size_bytes + modified_utc）
 - ~~v0.4 不引入 `-0/--zero`~~ → **v0.5 已兑现**（§2.7.4：全局 NUL 结尾输出）
 - ~~v0.4 不引入 `resolve --relative`~~ → **v0.5 已兑现**（§2.7.3：相对 cwd 路径）
-- ❌ v0.5 不做 `resolve` 未命中建议（did-you-mean）——须扩张 IExecutableProbe 接口引入目录枚举 I/O，改变 §2.2"只探测存在性"核心特征，属架构边界变更，延期 v0.6+
+- ❌ 不做 `resolve` 未命中建议（did-you-mean）——须扩张 IExecutableProbe 接口引入目录枚举 I/O，改变 §2.2"只探测存在性"核心特征；v0.6 仍不做
+- ❌ v0.6 不把 `--why` 写成调用者 shell 的完整解析（alias / function / builtin / hash 不可知）；不执行 mise/asdf shim 猜真实工具路径；不默认改搜索范围（cwd / App Paths / 空 PATH 项）
 
 ## 7. 依赖评估
 
@@ -548,6 +669,8 @@ v0.5 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--stat`/`--hash`/`--relati
 无其他外部依赖：PATH 搜索核心仅用 BCL 文件探测 API；测试沿用 xUnit + 手写 golden 字符串断言（对齐 pathx 现行实践，仅测试依赖、不入发布物）。v0.4 零新增依赖：completion 与 man 均为编译期常量字符串（conventions §14.3），不引入任何外部包。
 
 v0.5 零新增 NuGet 依赖：`--hash` 使用 BCL 内置 `System.Security.Cryptography.SHA256`（已在框架引用中，无需额外包）；`--stat` 使用 `System.IO.FileInfo`；`--relative` 使用 `System.IO.Path.GetRelativePath`；`-0/--zero` 纯输出层逻辑。
+
+v0.6 零新增 NuGet 依赖：`--why` 为候选列表上的纯函数分类 + 呈现，不引入文件系统 API。
 
 ## 8. AOT 发布配置
 
@@ -577,15 +700,19 @@ dotnet publish src/Whichx -c Release -r osx-arm64
 - 必测跨平台用例：自定义 PATHEXT 声明序、Windows 大小写不敏感命中、`;` 与 `:` 拆分、Unix 执行权限位（有/无 x 位）、引号包裹的 PATH 目录项、重复/缺失目录判定、相对与空 PATH 项、Unicode 目录名、PATH 未设置
 - 发布：Native AOT 单文件（§8）；与未来项目的关系——whichx 几乎就是 driftx resolve 的独立前身
 
-## 10. v0.4 交付状态
+## 10. 交付状态
 
-> 本节规格已定稿（§2.6 全部裁决点均留裁决理由），实现者无需再做任何决策；下表随实现进度更新状态。
+> 仓库实现已对齐本文档 v0.1–v0.6；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。本任务不实现 App Paths、did-you-mean 或新 enrichment。
 
-### 机器轨兼容性红线
+### v0.4 交付状态（已发布）
+
+> 本节规格已定稿（§2.6 全部裁决点均留裁决理由）。实现与测试已交付，合入 master 并以 `whichx-v0.4.0` 打标签发布。
+
+#### 机器轨兼容性红线
 
 v0.4 不改变任何既有 JSON schema、字段、退出码或 error.code 枚举。新增的 `completion` 与 `man` 子命令输出工件文本（非 JSON），传入 `--json` 直接拒绝（退出码 2）。既有 v0.1–v0.3 全部人类轨输出、JSON 字节序列、退出码与 golden 断言不变（唯一例外：版本号字段随 ToolVersion 升位从 `"0.3.0"` 变为 `"0.4.0"`）。
 
-### 交付清单
+#### 交付清单
 
 | 项 | 状态 |
 |---|---|
@@ -599,3 +726,15 @@ v0.4 不改变任何既有 JSON schema、字段、退出码或 error.code 枚举
 | `ManGuardTests.cs` | ✅ 已交付 |
 | `CliRunner.cs` + CliTests 按版本拆分 | ✅ 已交付 |
 | `CliV4Tests.cs`（golden 用例） | ✅ 已交付 |
+
+### v0.5 交付状态（已发布）
+
+- 本文档 §2.7（`--stat` / `--hash` / `--relative` / 全局 `-0/--zero`）为 v0.5 定稿规格；实现与测试已交付，合入 master 并以 `whichx-v0.5.0` 打标签发布。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.5.0`。
+- **机器轨兼容性红线**：未传 `--stat` / `--hash` / `--relative` 时 JSON 与 v0.4 字节级一致（条件字段不出现）；`-0` 与 `--json` 互斥，不影响机器轨；唯一允许的字节变化是 envelope `version` `"0.4.0"` → `"0.5.0"`。零新增退出码、零新增 error.code、零新增 NuGet 依赖。
+- 本版不做 App Paths、did-you-mean 或目录枚举。
+
+### v0.6 交付状态（已发布）
+
+- 本文档 §2.8（`resolve --why`：选中原因、结构化遮蔽分类、查找范围声明）为 v0.6 定稿规格；实现与测试已交付，合入 master 并以 `whichx-v0.6.0` 打标签发布。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.0`。
+- **机器轨兼容性红线**：未传 `--why` 时 JSON 不出现 `shadow` / `selection` / `lookup`，与 v0.5 字节级一致（仅 envelope `version` `"0.5.0"` → `"0.6.0"`）；单独 `--all` 人类轨与 v0.3/v0.5 逐字节一致。零 I/O、零新增退出码、零新增 error.code、零新增 NuGet 依赖。
+- **明确不做**：不查询注册表 App Paths；不做未命中 did-you-mean；不把 `--why` 写成调用者 shell 的完整解析；不新增 enrichment 轴。

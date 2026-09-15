@@ -20,7 +20,7 @@ public static class ManPage
     /// CR 会产生 ^M 伪影；输出不随源文件行尾漂移。
     /// </summary>
     public static readonly string Text =
-        ($".TH WHICHX 1 \"2026-09-13\" \"whichx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+        ($".TH WHICHX 1 \"2026-09-15\" \"whichx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
             .ReplaceLineEndings("\n");
 
     /// <summary>.TH 之后的正文（静态常量；roff 中 `\-` 为字面连字符转义）。</summary>
@@ -34,7 +34,7 @@ public static class ManPage
         .br
         .B whichx resolve
         .I command
-        [\fB\-\-env\fR \fIfile\fR] [\fB\-\-trace\fR] [\fB\-\-probe\-version\fR] [\fB\-\-all\fR|\fB\-a\fR] [\fB\-\-stat\fR] [\fB\-\-hash\fR] [\fB\-\-relative\fR]
+        [\fB\-\-env\fR \fIfile\fR] [\fB\-\-trace\fR] [\fB\-\-probe\-version\fR] [\fB\-\-all\fR|\fB\-a\fR] [\fB\-\-stat\fR] [\fB\-\-hash\fR] [\fB\-\-relative\fR] [\fB\-\-why\fR]
         .br
         .B whichx path
         [\fB\-\-missing\fR] [\fB\-\-duplicates\fR] [\fB\-\-env\fR \fIfile\fR]
@@ -57,7 +57,7 @@ public static class ManPage
         不适用双轨输出原则（无机器轨）、不参与 stdin 批处理。
         .SH COMMANDS
         .TP
-        \fBresolve\fR \fIcommand\fR [\fB\-\-env\fR \fIfile\fR] [\fB\-\-trace\fR] [\fB\-\-probe\-version\fR] [\fB\-\-all\fR|\fB\-a\fR] [\fB\-\-stat\fR] [\fB\-\-hash\fR] [\fB\-\-relative\fR]
+        \fBresolve\fR \fIcommand\fR [\fB\-\-env\fR \fIfile\fR] [\fB\-\-trace\fR] [\fB\-\-probe\-version\fR] [\fB\-\-all\fR|\fB\-a\fR] [\fB\-\-stat\fR] [\fB\-\-hash\fR] [\fB\-\-relative\fR] [\fB\-\-why\fR]
         命令解析：执行与操作系统一致的 PATH 搜索，输出 Selected / Candidates / PATH precedence
         （只探测、不执行）。\fIcommand\fR 为 \fB\-\fR 时从 stdin 逐行批处理。
         .TP
@@ -118,6 +118,9 @@ public static class ManPage
         .TP
         .B \-\-relative
         追加候选相对于当前工作目录的路径；跨根无有效相对路径时输出 null。
+        .TP
+        .B \-\-why
+        Explain selection, shadowing, and lookup scope (this-process PATH, not caller shell).
         .SS path 专属选项
         .TP
         .B \-\-missing
@@ -161,6 +164,7 @@ public static class ManPage
         whichx resolve dotnet \-\-stat                   # 每个候选附文件大小与修改时间（只读探测）
         whichx resolve dotnet \-\-hash                   # 每个候选附内容指纹 SHA-256/64（只读计算）
         whichx resolve dotnet \-\-relative               # 每个候选附相对于 cwd 的路径
+        whichx resolve python \-\-why                    # selection / shadow / lookup
         whichx path \-\-missing                        # 仅缺失目录；发现任意缺失 → 退出码 1
         whichx completion bash >> ~/.bashrc           # 写入 Bash profile
         whichx man | man \-l \-                        # Linux 下直接预览（man\-db 的 \-l 读 stdin）

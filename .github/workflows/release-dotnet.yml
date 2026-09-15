@@ -9,6 +9,7 @@ on:
     tags:
       - 'pathx-v*'
       - 'timex-v*'
+      - 'whichx-v*'
 
 permissions:
   contents: write
@@ -48,6 +49,7 @@ jobs:
           case "${tool}" in
             pathx) project="xutils-dotnet/src/Pathx" ;;
             timex) project="xutils-dotnet/src/Timex" ;;
+            whichx) project="xutils-dotnet/src/Whichx" ;;
             *) echo "未知工具标签前缀: ${tool}" >&2; exit 1 ;;
           esac
           {
@@ -83,7 +85,7 @@ jobs:
       # 选 linux runner 因 man 页主消费场景在 Linux，且可顺带 man -l 可解析性冒烟（groff 预装）。
       # 仅对提供 man 子命令的工具执行（timex v0.1 无 man 命令）；新工具支持 man 后在 if 条件里追加。
       - name: 导出 man 页产物（<tool>.1，仅 linux-x64，pathx.md §9.2）
-        if: matrix.rid == 'linux-x64' && env.TOOL == 'pathx'
+        if: matrix.rid == 'linux-x64' && (env.TOOL == 'pathx' || env.TOOL == 'whichx')
         shell: bash
         run: |
           "publish/${{ matrix.rid }}/${TOOL}${{ matrix.ext }}" man > "dist/${TOOL}.1"

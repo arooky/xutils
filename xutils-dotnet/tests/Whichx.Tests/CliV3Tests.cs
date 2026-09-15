@@ -73,7 +73,7 @@ public class CliV3Tests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         string sep = OperatingSystem.IsWindows() ? ";" : ":";
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.5.0","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":1,"directory":"{{J(d1)}}","exists":true,"duplicate_of":null},{"index":2,"directory":"{{J(gone)}}","exists":false,"duplicate_of":null},{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.6.0","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":1,"directory":"{{J(d1)}}","exists":true,"duplicate_of":null},{"index":2,"directory":"{{J(gone)}}","exists":false,"duplicate_of":null},{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
             r.StdOut);
     }
 

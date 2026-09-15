@@ -58,6 +58,13 @@ public sealed class ExtendedCandidateConverter : JsonConverter<ExtendedCandidate
         writer.WriteString("path", value.Path);
         writer.WriteString("directory", value.Directory);
         writer.WriteNumber("path_index", value.PathIndex);
+        if (value.WhyRequested && value.Shadow is ShadowDto shadow)
+        {
+            writer.WriteStartObject("shadow");
+            writer.WriteString("kind", shadow.Kind);
+            writer.WriteNumber("by", shadow.By);
+            writer.WriteEndObject();
+        }
         if (value.Trace is TraceDto trace)
         {
             writer.WriteStartObject("trace");
@@ -118,11 +125,70 @@ public sealed class ExtendedCandidateConverter : JsonConverter<ExtendedCandidate
     }
 }
 
+/// <summary>
+/// ExtendedResolveResult 手写序列化（AOT 安全）：command / selected / candidates 恒输出；
+/// selection / lookup 仅 --why 请求时出现（设计文档 §2.8.5）。
+/// </summary>
+public sealed class ExtendedResolveResultConverter : JsonConverter<ExtendedResolveResult>
+{
+    public override ExtendedResolveResult Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => throw new NotSupportedException("ExtendedResolveResult 仅用于输出序列化");
+
+    public override void Write(Utf8JsonWriter writer, ExtendedResolveResult value, JsonSerializerOptions options)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("command", value.Command);
+        if (value.Selected is null)
+        {
+            writer.WriteNull("selected");
+        }
+        else
+        {
+            writer.WriteString("selected", value.Selected);
+        }
+        writer.WritePropertyName("candidates");
+        writer.WriteStartArray();
+        var candidateConverter = new ExtendedCandidateConverter();
+        foreach (ExtendedCandidate candidate in value.Candidates)
+        {
+            candidateConverter.Write(writer, candidate, options);
+        }
+        writer.WriteEndArray();
+        if (value.Selection is SelectionDto selection)
+        {
+            writer.WriteStartObject("selection");
+            writer.WriteNumber("path_index", selection.PathIndex);
+            if (selection.Extension is null)
+            {
+                writer.WriteNull("extension");
+            }
+            else
+            {
+                writer.WriteString("extension", selection.Extension);
+            }
+            writer.WriteEndObject();
+        }
+        if (value.Lookup is LookupDto lookup)
+        {
+            writer.WriteStartObject("lookup");
+            writer.WriteString("scope", lookup.Scope);
+            writer.WriteStartArray("skipped");
+            foreach (string token in lookup.Skipped)
+            {
+                writer.WriteStringValue(token);
+            }
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+        writer.WriteEndObject();
+    }
+}
+
 /// <summary>JSON 轨输出（docs/conventions.md §3.2；envelope 与 JSONL 两种形态）。</summary>
 public static class JsonOut
 {
     public const string ToolName = "whichx";
-    public const string ToolVersion = "0.5.0";
+    public const string ToolVersion = "0.6.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(WhichxJsonContext.Default.Options)

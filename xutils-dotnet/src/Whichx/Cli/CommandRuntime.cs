@@ -4,7 +4,7 @@ using System.Globalization;
 namespace Whichx;
 
 /// <summary>enrichment 开关集合（设计文档 §2.7.7）：全 false 时返回原 ResolveResult 保证 v0.1 字节级兼容。</summary>
-internal readonly record struct EnrichmentFlags(bool Trace, bool ProbeVersion, bool Stat, bool Hash, bool Relative);
+internal readonly record struct EnrichmentFlags(bool Trace, bool ProbeVersion, bool Stat, bool Hash, bool Relative, bool Why);
 
 /// <summary>
 /// 命令运行骨架：resolve 单次/批处理与 path 的共享执行、双轨输出与异常映射逻辑（conventions §3）。
@@ -65,12 +65,15 @@ internal static class CommandRuntime
     {
         // in 参数不能在 lambda 中直接捕获，复制到本地变量（readonly struct 复制代价可忽略）
         EnrichmentFlags f = flags;
-        return !f.Trace && !f.ProbeVersion && !f.Stat && !f.Hash && !f.Relative
+        return !f.Trace && !f.ProbeVersion && !f.Stat && !f.Hash && !f.Relative && !f.Why
             ? result
             : new ExtendedResolveResult(result.Command, result.Selected,
-                [.. result.Candidates.Select(c =>
+                [.. result.Candidates.Select((c, i) =>
                 {
                     var stat = f.Stat ? env.Inspector.Stat(c.Path) : null;
+                    ShadowDto? shadow = f.Why && i > 0
+                        ? ShadowClassifier.Classify(result.Candidates[0], c, env.IsWindows)
+                        : null;
                     return new ExtendedCandidate(
                         c.Path, c.Directory, c.PathIndex,
                         f.Trace ? TraceClassifier.Classify(c.Path, env.IsWindows, env.Inspector) : null,
@@ -80,8 +83,11 @@ internal static class CommandRuntime
                         stat?.Size,
                         stat?.ModifiedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                         f.Hash, f.Hash ? env.Inspector.ContentHash(c.Path) : null,
-                        f.Relative, f.Relative ? ComputeRelative(env.Cwd, c.Path) : null);
-                })]);
+                        f.Relative, f.Relative ? ComputeRelative(env.Cwd, c.Path) : null,
+                        f.Why, shadow);
+                })],
+                f.Why ? ShadowClassifier.SelectionOf(result.Candidates, env.IsWindows) : null,
+                f.Why ? ShadowClassifier.Lookup(env.FromSnapshot, env.IsWindows) : null);
     }
 
     /// <summary>人类轨三段报告的统一入口（原始 / 扩展两种 result；--all 时候选行尾标注，设计文档 §2.5）。</summary>

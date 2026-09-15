@@ -52,7 +52,7 @@ public static class CompletionScripts
 
             local opts="$global_opts"
             case "$subcmd" in
-                resolve)    opts="$opts --env --trace --probe-version --all -a --stat --hash --relative" ;;
+                resolve)    opts="$opts --env --trace --probe-version --all -a --stat --hash --relative --why" ;;
                 path)       opts="$opts --missing --duplicates --env" ;;
                 completion)
                     COMPREPLY=( $(compgen -W "bash zsh pwsh" -- "$cur") )
@@ -118,7 +118,7 @@ public static class CompletionScripts
 
             opts=($global_opts)
             case "$subcmd" in
-                resolve)    opts+=('--env[环境快照文件]:file:_files' '--trace[只读类型判定与转发链]' '--probe-version[只读探测文件版本]' '(-a --all)'{-a,--all}'[展示全部命中]' '--stat[文件元数据]' '--hash[内容指纹]' '--relative[相对路径]') ;;
+                resolve)    opts+=('--env[环境快照文件]:file:_files' '--trace[只读类型判定与转发链]' '--probe-version[只读探测文件版本]' '(-a --all)'{-a,--all}'[展示全部命中]' '--stat[文件元数据]' '--hash[内容指纹]' '--relative[相对路径]' '--why[explain selection]') ;;
                 path)       opts+=('--missing[仅列不存在的目录]' '--duplicates[仅列重复目录]' '--env[环境快照文件]:file:_files') ;;
                 completion) _values 'shell' bash zsh pwsh; return ;;
                 # man 为工件命令，不适用 --json 与 -0/--zero：候选为全局选项去除这三个
@@ -150,7 +150,7 @@ public static class CompletionScripts
             $subcommands = @('resolve', 'path', 'completion', 'man')
             $globalOptions = @('--json', '--quiet', '-q', '--verbose', '-v', '--no-color', '--zero', '-0', '--help', '-h', '--version', '-V')
             $commandOptions = @{
-                'resolve' = @('--env', '--trace', '--probe-version', '--all', '-a', '--stat', '--hash', '--relative')
+                'resolve' = @('--env', '--trace', '--probe-version', '--all', '-a', '--stat', '--hash', '--relative', '--why')
                 'path'    = @('--missing', '--duplicates', '--env')
             }
 
