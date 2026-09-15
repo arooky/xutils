@@ -67,7 +67,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Success, r.Exit);
-        Assert.Equal("timex 0.3.0\n", r.StdOut);
+        Assert.Equal("timex 0.4.0\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
@@ -79,6 +79,7 @@ public class CliTests
     [InlineData("timex --json --runs 3 -- echo hello")]
     [InlineData("timex --runs 10 --resources -- dotnet build")]
     [InlineData("timex --runs 30 --json -- dotnet test")]
+    [InlineData("timex --runs 5 --exclude-failures -- flaky-cmd")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -106,6 +107,7 @@ public class CliTests
         Assert.Contains("--warmup", r.StdOut);
         Assert.Contains("--timeout", r.StdOut);
         Assert.Contains("--json", r.StdOut);
+        Assert.Contains("--exclude-failures", r.StdOut);
     }
 
     // ---- 单轮计时：人类轨紧凑三行 ----
@@ -142,7 +144,7 @@ public class CliTests
 
         JsonElement root = Envelope(r.StdOut);
         Assert.Equal("timex", root.GetProperty("tool").GetString());
-        Assert.Equal("0.3.0", root.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", root.GetProperty("version").GetString());
         Assert.Equal("timex", root.GetProperty("command").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("error").ValueKind);
@@ -276,13 +278,22 @@ public class CliTests
             // Linux/macOS getrusage 差值法：max_rss_bytes 为正，Windows 专属峰值字段恒为 0
             Assert.Equal(JsonValueKind.Object, top.ValueKind);
             Assert.Equal(JsonValueKind.Object, perRun.ValueKind);
-            Assert.True(top.GetProperty("max_rss_bytes").GetInt64() > 0, $"Unix max_rss_bytes 应为正，实际 result：{top}");
             Assert.Equal(0L, top.GetProperty("peak_working_set_bytes").GetInt64());
             Assert.Equal(0L, top.GetProperty("peak_paged_memory_bytes").GetInt64());
             Assert.True(top.GetProperty("user_cpu_ms").GetDouble() >= 0);
             Assert.True(top.GetProperty("total_cpu_ms").GetDouble() >= 0);
             Assert.Equal(JsonValueKind.Number, top.GetProperty("minor_page_faults").ValueKind);
             Assert.Equal(JsonValueKind.Number, top.GetProperty("voluntary_context_switches").ValueKind);
+            JsonElement rss = top.GetProperty("max_rss_bytes");
+            if (OperatingSystem.IsLinux())
+            {
+                Assert.Equal(JsonValueKind.Number, rss.ValueKind);
+                Assert.True(rss.GetInt64() > 0, $"Linux VmHWM 应为正，实际 {rss}");
+            }
+            else if (rss.ValueKind == JsonValueKind.Number)
+            {
+                Assert.True(rss.GetInt64() > 0);
+            }
         }
         else
         {
@@ -374,17 +385,30 @@ public class CliTests
         }
         else
         {
-            // Linux/macOS：ru_maxrss 为高水位原值，顶层聚合取各轮最大（单调不减，即末轮值）
-            long[] perRunMaxRss = new long[runs];
+            // Linux/macOS：Linux 用 VmHWM 下界（应逐轮为正）；macOS 仅创新高时有值，否则 null
+            long?[] perRunMaxRss = new long?[runs];
             for (int i = 0; i < runs; i++)
             {
                 JsonElement perRun = timings[i].GetProperty("resources");
                 Assert.Equal(JsonValueKind.Object, perRun.ValueKind);
-                perRunMaxRss[i] = perRun.GetProperty("max_rss_bytes").GetInt64();
+                JsonElement rss = perRun.GetProperty("max_rss_bytes");
                 perRunUserCpu[i] = perRun.GetProperty("user_cpu_ms").GetDouble();
-                Assert.True(perRunMaxRss[i] > 0, $"第 {i + 1} 轮 max_rss_bytes 应为正，实际 {perRunMaxRss[i]}");
+                perRunMaxRss[i] = rss.ValueKind == JsonValueKind.Null ? null : rss.GetInt64();
+                Assert.Equal(JsonValueKind.Number, perRun.GetProperty("minor_page_faults").ValueKind);
+                if (OperatingSystem.IsLinux())
+                {
+                    Assert.True(perRunMaxRss[i] > 0, $"Linux 第 {i + 1} 轮 VmHWM 应为正，实际 {perRunMaxRss[i]}");
+                }
             }
-            Assert.Equal(perRunMaxRss.Max(), aggregate.GetProperty("max_rss_bytes").GetInt64());
+            long[] known = [.. perRunMaxRss.Where(v => v is not null).Select(v => v!.Value)];
+            if (known.Length == 0)
+            {
+                Assert.Equal(JsonValueKind.Null, aggregate.GetProperty("max_rss_bytes").ValueKind);
+            }
+            else
+            {
+                Assert.Equal(known.Max(), aggregate.GetProperty("max_rss_bytes").GetInt64());
+            }
         }
         // CPU 用户态：顶层聚合为各轮平均值（各分量独立三位取整，容差 1 个末位）
         double aggregateUserCpu = aggregate.GetProperty("user_cpu_ms").GetDouble();
@@ -430,18 +454,25 @@ public class CliTests
         }
         else
         {
-            // Linux/macOS 八行：max rss（MiB）+ CPU 三行（ms）+ 缺页/上下文切换四行（整数计数，无单位）
-            Assert.Equal(8, metrics.Length);
-            Assert.StartsWith("max rss", metrics[0]);
-            Assert.EndsWith("MiB", metrics[0]);
-            Assert.StartsWith("cpu user", metrics[1]);
-            Assert.EndsWith("ms", metrics[1]);
-            Assert.StartsWith("cpu sys", metrics[2]);
-            Assert.StartsWith("cpu total", metrics[3]);
-            Assert.StartsWith("minflt", metrics[4]);
-            Assert.StartsWith("majflt", metrics[5]);
-            Assert.StartsWith("nvcsw", metrics[6]);
-            Assert.StartsWith("nivcsw", metrics[7]);
+            // Linux 有 VmHWM 必有 max rss 行；macOS 未创新高时跳过该行
+            if (metrics[0].StartsWith("max rss", StringComparison.Ordinal))
+            {
+                Assert.Equal(8, metrics.Length);
+                Assert.EndsWith("MiB", metrics[0]);
+                Assert.StartsWith("cpu user", metrics[1]);
+                Assert.StartsWith("cpu sys", metrics[2]);
+                Assert.StartsWith("cpu total", metrics[3]);
+                Assert.StartsWith("minflt", metrics[4]);
+                Assert.StartsWith("majflt", metrics[5]);
+                Assert.StartsWith("nvcsw", metrics[6]);
+                Assert.StartsWith("nivcsw", metrics[7]);
+            }
+            else
+            {
+                Assert.Equal(7, metrics.Length);
+                Assert.StartsWith("cpu user", metrics[0]);
+                Assert.StartsWith("nivcsw", metrics[6]);
+            }
             Assert.DoesNotContain("peak mem", r.StdOut);
         }
     }
@@ -807,6 +838,41 @@ public class CliTests
         JsonElement root = Envelope(r.StdOut);
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.Equal(3, root.GetProperty("result").GetProperty("timings")[0].GetProperty("exit_code").GetInt32());
+        Assert.Equal(1, root.GetProperty("result").GetProperty("statistics").GetProperty("nonzero_runs").GetInt32());
+        Assert.Equal("", r.StdErr);
+    }
+
+    [Fact]
+    public void HumanTrack_NonZeroExit_WarnsOnStderrWithoutVerbose()
+    {
+        CliResult r = Run(["--no-color", "--", .. Fixtures.ExitThree.Tokens()]);
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        Assert.Contains("1 轮以非 0 退出", r.StdErr);
+        Assert.Contains("Exit code: 3", r.StdOut);
+        Assert.DoesNotContain("第 1 轮以退出码", r.StdErr);
+    }
+
+    [Fact]
+    public void ExcludeFailures_DropsNonZeroFromStatistics_KeepsTimings()
+    {
+        CliResult r = Run(["--json", "--runs", "2", "--exclude-failures", "--", .. Fixtures.ExitThree.Tokens()]);
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(2, result.GetProperty("timings").GetArrayLength());
+        JsonElement statistics = result.GetProperty("statistics");
+        Assert.Equal(0, statistics.GetProperty("count").GetInt32());
+        Assert.Equal(2, statistics.GetProperty("nonzero_runs").GetInt32());
+        Assert.Equal(0.0, statistics.GetProperty("avg_ms").GetDouble());
+    }
+
+    [Fact]
+    public void ExcludeFailures_HelpExample_RunsAgainstExitThree()
+    {
+        // §2.3 示例即契约：形态与 flaky-cmd 相同，夹具用确定非 0 的 ExitThree
+        CliResult r = Run(["--no-color", "--runs", "5", "--exclude-failures", "--", .. Fixtures.ExitThree.Tokens()]);
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        Assert.Contains("nonzero", r.StdOut);
+        Assert.Contains("5 轮以非 0 退出", r.StdErr);
     }
 }
 

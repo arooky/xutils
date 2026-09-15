@@ -7,8 +7,8 @@ namespace Timex;
 /// Unix（Linux/macOS）资源采集：<c>getrusage(RUSAGE_CHILDREN)</c> 差值法。
 /// 不替换 .NET 的 wait 路径——POSIX 保证 wait 系调用返回前，被收割子进程的 rusage 已折入父进程的
 /// RUSAGE_CHILDREN 累计量，故在 <c>WaitForExitAsync</c> 前后各取一次快照，差值即为该子进程的资源用量。
-/// ru_maxrss 是高水位标记（不可差值），逐轮取 after 原值——语义为“截至该轮的跨轮最大值”，
-/// 故 <see cref="ResourceSnapshot.Aggregate"/> 取 max 仍正确。
+/// ru_maxrss 是高水位标记（禁止做差）：仅当 after &gt; before 时写入 max_rss_bytes，否则 null。
+/// Linux 存活期再以 VmHWM 覆盖为该轮直接子进程下界。
 /// 任何采集失败（符号缺失、调用返回非 0、差值不合理）一律降级为 null，等同 v0.2 的非 Windows 行为：
 /// 计时主流程、结果数据与退出码永不受资源采集影响。
 /// 类级不加 <see cref="SupportedOSPlatformAttribute"/>：<see cref="RUsage"/> 与 <see cref="TryBuildDelta"/>
@@ -76,10 +76,9 @@ internal static partial class UnixRUsage
     }
 
     /// <summary>
-    /// 由前后快照求子进程资源用量（纯函数，便于单测）：CPU 时间与缺页/上下文切换取差值，
-    /// ru_maxrss 取 after 原值（高水位不可差值），并按平台归一化为字节（Linux KB → ×1024，macOS 原值）。
-    /// 任一快照缺失、差值为负或 maxrss 非正（采集异常/串轮）时返回 null——降级等同 v0.2 行为。
-    /// Windows 专属的峰值工作集/分页字段在 Unix 无对应量，恒为 0（消费方按 <see cref="ResourceSnapshot.MaxRssBytes"/> 是否为 null 判平台）。
+    /// 由前后快照求子进程资源用量（纯函数，便于单测）：CPU 时间与缺页/上下文切换取差值；
+    /// ru_maxrss 禁止做差，仅创新高时给出 after 归一化字节。任一快照缺失或差值为负时返回 null。
+    /// Windows 专属的峰值工作集/分页字段在 Unix 无对应量，恒为 0（消费方按 <see cref="ResourceSnapshot.IsUnix"/> 判平台）。
     /// </summary>
     internal static ResourceSnapshot? TryBuildDelta(RUsage? before, RUsage? after)
     {
@@ -97,11 +96,18 @@ internal static partial class UnixRUsage
         long nvcsw = a.NvCsw - b.NvCsw;
         long nivcsw = a.NvIvCsw - b.NvIvCsw;
         // ru_maxrss 单位归一化：macOS 已为字节，Linux 为 KB
-        long maxRssBytes = OperatingSystem.IsMacOS() ? a.MaxRss : a.MaxRss * 1024;
+        // ru_maxrss 是高水位，禁止做差：仅当本轮抬高水位时 after 才等于该轮峰值；
+        // 相等则未知（≤ 既有水位，含预热），保持 null。负值说明结构体失序。
+        if (a.MaxRss < b.MaxRss)
+        {
+            return null;
+        }
+        long? maxRssBytes = a.MaxRss > b.MaxRss
+            ? OperatingSystem.IsMacOS() ? a.MaxRss : a.MaxRss * 1024
+            : null;
 
-        // 合理性校验：RUSAGE_CHILDREN 单调不减，任何负差值说明快照失序或有其它子进程串入；
-        // maxrss 非正说明读到的结构体无效（布局不符或采集失败）
-        if (utimeMs < 0 || stimeMs < 0 || minflt < 0 || majflt < 0 || nvcsw < 0 || nivcsw < 0 || maxRssBytes <= 0)
+        // 合理性校验：RUSAGE_CHILDREN 可减字段单调不减；maxrss 负值才是布局/采集异常
+        if (utimeMs < 0 || stimeMs < 0 || minflt < 0 || majflt < 0 || nvcsw < 0 || nivcsw < 0 || a.MaxRss < 0)
         {
             return null;
         }
@@ -121,6 +127,52 @@ internal static partial class UnixRUsage
 
     /// <summary>timeval → 毫秒：usec 按 int32 截断，规避 macOS 填充位污染（见 <see cref="RUsage"/>）。</summary>
     private static double TimevalToMs(long sec, long usec) => sec * 1000.0 + (int)usec / 1000.0;
+
+    /// <summary>
+    /// 解析 <c>/proc/&lt;pid&gt;/status</c> 中的 <c>VmHWM</c>（高水位常驻集，单位 kB → 字节）。
+    /// 纯函数，便于单测；缺字段或无法解析时返回 null。
+    /// </summary>
+    internal static long? ParseVmHwm(string statusText)
+    {
+        ReadOnlySpan<char> text = statusText.AsSpan();
+        while (!text.IsEmpty)
+        {
+            int lineEnd = text.IndexOf('\n');
+            ReadOnlySpan<char> line = lineEnd < 0 ? text : text[..lineEnd];
+            text = lineEnd < 0 ? [] : text[(lineEnd + 1)..];
+            if (!line.StartsWith("VmHWM:", StringComparison.Ordinal))
+            {
+                continue;
+            }
+            ReadOnlySpan<char> rest = line["VmHWM:".Length..].Trim();
+            int kB = rest.IndexOf("kB", StringComparison.Ordinal);
+            if (kB >= 0)
+            {
+                rest = rest[..kB].Trim();
+            }
+            return long.TryParse(rest, out long kilo) && kilo >= 0 ? kilo * 1024 : null;
+        }
+        return null;
+    }
+
+    /// <summary>读取指定 pid 的 VmHWM；失败返回 null（进程已退出、无权限、非 Linux）。</summary>
+    [SupportedOSPlatform("linux")]
+    internal static long? TryReadVmHwm(int pid)
+    {
+        try
+        {
+            string status = File.ReadAllText($"/proc/{pid}/status");
+            return ParseVmHwm(status);
+        }
+        catch (IOException)
+        {
+            return null;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
 
     [LibraryImport("libc", EntryPoint = "getrusage")]
     private static partial int GetRUsage(int who, out RUsage usage);

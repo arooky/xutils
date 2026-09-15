@@ -4,15 +4,15 @@
     xutils CLI 工具的端到端 smoke 测试（第三层测试：黑盒进程级抽查）。
 
 .DESCRIPTION
-    自动定位 pathx / whichx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
+    自动定位 pathx / whichx / timex 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
-    go 不可用且无产物时 sizex 用例整体 SKIP（pathx / whichx 照常执行，产品独立）；
+    go 不可用且无产物时 sizex 用例整体 SKIP（pathx / whichx / timex 照常执行，产品独立）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
     必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / sizex / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / sizex / all（默认 all）。
 
 .PARAMETER Build
     先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex）。
@@ -31,7 +31,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'sizex', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -146,7 +146,7 @@ function Invoke-DotnetBuild {
     定位 sizex（Go 线）产物：先找 xutils-go/dist 下已存在的二进制，
     缺失或 -Build 时用 go build 现场编译到该目录（dist/ 已被 xutils-go/.gitignore 覆盖）。
     go 不可用且无产物时**不硬中止**：黄字提示后返回不存在的 dist 路径，
-    sizex 用例经 -RequiresPath 整体记 SKIP，pathx / whichx 照常执行（产品独立，
+    sizex 用例经 -RequiresPath 整体记 SKIP，pathx / whichx / timex 照常执行（产品独立，
     无 Go 环境不得破坏 C# 线发版前自检）；go build 真实失败仍以退出码 1 中止。
 #>
 function Resolve-SizexPath {
@@ -157,7 +157,7 @@ function Resolve-SizexPath {
 
     if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
         # 降级而非中止：返回不存在的产物路径，由 sizex 用例的 -RequiresPath 统一记 SKIP
-        Write-Host "未找到 $exeName 且 go 命令不可用，sizex 用例将跳过；pathx / whichx 照常执行。" -ForegroundColor Yellow
+        Write-Host "未找到 $exeName 且 go 命令不可用，sizex 用例将跳过；pathx / whichx / timex 照常执行。" -ForegroundColor Yellow
         Write-Host '如需跑 sizex 用例：安装 Go，或手动构建 go -C xutils-go build -o dist/sizex ./cmd/sizex' -ForegroundColor Yellow
         return $dist
     }
@@ -333,10 +333,12 @@ if ($Generate -or -not (Test-Path -LiteralPath (Join-Path $Fixtures 'env-snapsho
 
 $Pathx = Resolve-ToolPath -Project 'Pathx' -Executable 'pathx'
 $Whichx = Resolve-ToolPath -Project 'Whichx' -Executable 'whichx'
+$Timex = Resolve-ToolPath -Project 'Timex' -Executable 'timex'
 $needPathx = $Tool -in 'pathx', 'all'
 $needWhichx = $Tool -in 'whichx', 'all'
+$needTimex = $Tool -in 'timex', 'all'
 $needSizex = $Tool -in 'sizex', 'all'
-if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx)) {
+if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
     Write-Host '或以 -Build 开关重跑本脚本自动构建。' -ForegroundColor Yellow
@@ -356,6 +358,7 @@ $Snapshot = Join-Path $Fixtures 'env-snapshot.json'
 Write-Note "仓库根：$RepoRoot"
 if ($needPathx) { Write-Note "pathx ：$Pathx" }
 if ($needWhichx) { Write-Note "whichx：$Whichx" }
+if ($needTimex) { Write-Note "timex ：$Timex" }
 if ($needSizex) { Write-Note "sizex ：$Sizex" }
 Write-Note "夹具  ：$Fixtures"
 
@@ -648,6 +651,37 @@ if ($needSizex) {
         -RequiresPath $Sizex -SkipReason $SizexSkipReason
 }
 
+# ---------------------------------------------------------------- timex 用例
+#
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 timex 最小三例，不改 pathx/whichx/sizex 用例。
+# Windows 上 echo 是 cmd 内建，UseShellExecute=false 找不到 echo.exe；与 Timex.Tests Fixtures.Echo 同构。
+# 被计时命令 stdout 继承 timex 句柄，故 --json 从首个 '{' 起解析 envelope。
+
+if ($needTimex) {
+    Write-Section 'timex'
+
+    $timexEcho = if ($IsWindows) { @('--', 'cmd', '/c', 'echo', 'hello') } else { @('--', 'echo', 'hello') }
+
+    Invoke-Case -Name '--version 输出' -Exe $Timex -Expect 0 `
+        -CliArgs @('--version') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.4.0' }
+
+    Invoke-Case -Name '单次 -- echo' -Exe $Timex -Expect 0 `
+        -CliArgs $timexEcho `
+        -Validate { param($r) $r.StdOut -match 'Duration:' -and $r.StdOut -match 'Exit code:' }
+
+    Invoke-Case -Name '--json envelope' -Exe $Timex -Expect 0 `
+        -CliArgs (@('--json') + $timexEcho) `
+        -Validate { param($r)
+            $start = $r.StdOut.IndexOf('{')
+            if ($start -lt 0) { return $false }
+            $o = $r.StdOut.Substring($start) | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.4.0' -and
+                $o.command -eq 'timex' -and $null -eq $o.error -and
+                $o.result.runs -eq 1 -and @($o.result.timings).Count -eq 1
+        }
+}
+
 # ---------------------------------------------------------------- 汇总
 
 Write-ResultTable
@@ -676,6 +710,7 @@ if ($Json) {
         tool         = $Tool
         pathx        = $Pathx
         whichx       = $Whichx
+        timex        = $Timex
         sizex        = $Sizex
         fixtures     = $Fixtures
         summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }

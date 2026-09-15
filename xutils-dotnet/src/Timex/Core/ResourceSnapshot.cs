@@ -42,8 +42,11 @@ internal sealed record ResourceSnapshot(
     long? VoluntaryContextSwitches = null,
     long? InvoluntaryContextSwitches = null)
 {
-    /// <summary>平台判据：true 表示本快照来自 Unix getrusage 差值法（而非 Windows 存活期轮询）。</summary>
-    internal bool IsUnix => MaxRssBytes is not null;
+    /// <summary>
+    /// 平台判据：Unix 成功采集时缺页计数恒为数字（可为 0）。v0.4 起 max_rss_bytes 可在未创新高时为 null，
+    /// 故不再用它区分 Windows/Unix。
+    /// </summary>
+    internal bool IsUnix => MinorPageFaults is not null;
 
     /// <summary>
     /// 资源采集的平台支持面（v0.3）：Windows 存活期轮询 + Linux/macOS getrusage 差值法，其余平台降级为 null。
@@ -87,6 +90,23 @@ internal sealed record ResourceSnapshot(
         }
         catch (NotSupportedException)
         {
+        }
+    }
+
+    /// <summary>
+    /// Linux 存活期 VmHWM 采样：读 /proc/pid/status，与已累计值取较大者。失败静默忽略。
+    /// 非 Linux 为空操作。
+    /// </summary>
+    internal static void SampleVmHwm(int pid, ref long peakRssBytes)
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            return;
+        }
+        long? vmhwm = UnixRUsage.TryReadVmHwm(pid);
+        if (vmhwm is long value && value > peakRssBytes)
+        {
+            peakRssBytes = value;
         }
     }
 
@@ -140,14 +160,15 @@ internal sealed record ResourceSnapshot(
         }
         if (present.Any(s => s.IsUnix))
         {
-            // Unix 路径：max rss 取最大，CPU/缺页/上下文切换取平均（Windows 两个峰值字段无对应量，保持 0）
+            // Unix 路径：max rss 只对已知（非 null）逐轮值取最大；CPU/缺页/上下文切换取平均
+            long[] knownRss = [.. present.Where(s => s.MaxRssBytes is not null).Select(s => s.MaxRssBytes!.Value)];
             return new ResourceSnapshot(
                 PeakWorkingSetBytes: 0,
                 PeakPagedMemoryBytes: 0,
                 UserCpuMs: Math.Round(present.Average(s => s.UserCpuMs), 3),
                 PrivilegedCpuMs: Math.Round(present.Average(s => s.PrivilegedCpuMs), 3),
                 TotalCpuMs: Math.Round(present.Average(s => s.TotalCpuMs), 3),
-                MaxRssBytes: present.Max(s => s.MaxRssBytes ?? 0),
+                MaxRssBytes: knownRss.Length == 0 ? null : knownRss.Max(),
                 MinorPageFaults: (long)Math.Round(present.Average(s => s.MinorPageFaults ?? 0)),
                 MajorPageFaults: (long)Math.Round(present.Average(s => s.MajorPageFaults ?? 0)),
                 VoluntaryContextSwitches: (long)Math.Round(present.Average(s => s.VoluntaryContextSwitches ?? 0)),

@@ -22,6 +22,7 @@ internal static class RootCommand
           timex --json --runs 3 -- echo hello          JSON 机器轨输出
           timex --runs 10 --resources -- dotnet build  10 轮统计 + 资源用量（Windows/Linux/macOS）
           timex --runs 30 --json -- dotnet test        30 轮统计含 p95/p99 百分位与环境快照
+          timex --runs 5 --exclude-failures -- flaky-cmd  非 0 轮不进入统计
         """;
 
     /// <summary>
@@ -64,6 +65,11 @@ internal static class RootCommand
             Description = "采集被计时命令的资源用量（支持 Windows/Linux/macOS，字段集因平台而异；其余平台字段为 null）",
             DefaultValueFactory = _ => false,
         };
+        var excludeFailuresOption = new Option<bool>("--exclude-failures")
+        {
+            Description = "非 0 退出轮次仍记录在 timings 中，但不进入统计（timex 仍返回 0）",
+            DefaultValueFactory = _ => false,
+        };
         // 被计时命令及其参数：未用 -- 分隔时由该参数收集（timex 不解释其内容）
         var commandArgument = new Argument<string[]>("command")
         {
@@ -74,8 +80,9 @@ internal static class RootCommand
         root.Options.Add(warmupOption);
         root.Options.Add(timeoutOption);
         root.Options.Add(resourcesOption);
+        root.Options.Add(excludeFailuresOption);
         root.Arguments.Add(commandArgument);
-        var tools = new ToolOptions(runsOption, warmupOption, timeoutOption, resourcesOption, commandArgument);
+        var tools = new ToolOptions(runsOption, warmupOption, timeoutOption, resourcesOption, excludeFailuresOption, commandArgument);
 
         // -V/--version：输出 "timex <semver>"（conventions §1.2）
         for (int i = root.Options.Count - 1; i >= 0; i--)

@@ -181,6 +181,40 @@ public class ResourceSnapshotTests
     }
 
     [Fact]
+    public void TryBuildDelta_EqualMaxRss_LeavesMaxRssNull_ButKeepsUnixCounters()
+    {
+        // 高水位未抬高：不得把累计值宣传为该轮峰值；缺页计数仍在，IsUnix 仍为 true
+        var before = new UnixRUsage.RUsage { UtimeSec = 1, MaxRss = 4_096, MinFlt = 10, MajFlt = 1, NvCsw = 2, NvIvCsw = 3 };
+        var after = new UnixRUsage.RUsage { UtimeSec = 2, MaxRss = 4_096, MinFlt = 15, MajFlt = 1, NvCsw = 4, NvIvCsw = 5 };
+        ResourceSnapshot? delta = UnixRUsage.TryBuildDelta(before, after);
+        Assert.NotNull(delta);
+        Assert.True(delta!.IsUnix);
+        Assert.Null(delta.MaxRssBytes);
+        Assert.Equal(5L, delta.MinorPageFaults);
+        Assert.Equal(1000.0, delta.UserCpuMs);
+    }
+
+    [Fact]
+    public void ParseVmHwm_ReadsKilobytesFromProcStatus()
+    {
+        const string status = "Name:\tsleep\nVmPeak:\t   8000 kB\nVmHWM:\t   2048 kB\nVmRSS:\t   1024 kB\n";
+        Assert.Equal(2048L * 1024, UnixRUsage.ParseVmHwm(status));
+        Assert.Null(UnixRUsage.ParseVmHwm("Name:\tfoo\n"));
+        Assert.Null(UnixRUsage.ParseVmHwm(""));
+    }
+
+    [Fact]
+    public void Aggregate_Unix_IgnoresNullMaxRssWhenTakingMax()
+    {
+        var known = new ResourceSnapshot(0, 0, 10, 4, 14, MaxRssBytes: 2_000_000, MinorPageFaults: 1, MajorPageFaults: 0, VoluntaryContextSwitches: 1, InvoluntaryContextSwitches: 0);
+        var unknown = new ResourceSnapshot(0, 0, 20, 8, 28, MaxRssBytes: null, MinorPageFaults: 3, MajorPageFaults: 0, VoluntaryContextSwitches: 1, InvoluntaryContextSwitches: 0);
+        ResourceSnapshot? agg = ResourceSnapshot.Aggregate([known, unknown]);
+        Assert.NotNull(agg);
+        Assert.Equal(2_000_000L, agg!.MaxRssBytes);
+        Assert.Equal(2L, agg.MinorPageFaults);
+    }
+
+    [Fact]
     public void TryBuildDelta_UsecHighBitsFromMacOsPadding_AreTruncated()
     {
         // macOS 的 timeval.tv_usec 为 int32 + 4 字节填充，以 long 读取时填充位落在高 32 位；
@@ -207,9 +241,12 @@ public class ResourceSnapshotTests
         var earlier = new UnixRUsage.RUsage { UtimeSec = 1, StimeSec = 0, MaxRss = 4_096, MinFlt = 2 };
         // 快照失序（after < before）：RUSAGE_CHILDREN 单调不减，负差值即采集异常
         Assert.Null(UnixRUsage.TryBuildDelta(later, earlier));
-        // maxrss 非正：结构体无效（布局不符或采集失败）
+        // maxrss 为 0：结构体仍可用，峰值未知（null），不再整块丢弃
         var zeroRss = new UnixRUsage.RUsage { MaxRss = 0 };
-        Assert.Null(UnixRUsage.TryBuildDelta(zeroRss, zeroRss));
+        ResourceSnapshot? zero = UnixRUsage.TryBuildDelta(zeroRss, zeroRss);
+        Assert.NotNull(zero);
+        Assert.True(zero!.IsUnix);
+        Assert.Null(zero.MaxRssBytes);
         // 任一快照缺失（采集降级）：一律 null，等同 v0.2 的非 Windows 行为
         Assert.Null(UnixRUsage.TryBuildDelta(null, null));
         Assert.Null(UnixRUsage.TryBuildDelta(earlier, null));
@@ -278,7 +315,22 @@ public class ResourceSnapshotTests
         Assert.NotNull(result.Resources);
         Assert.True(result.Resources!.IsUnix);
         long[] perRun = [.. result.Timings.Select(t => t.Resources?.MaxRssBytes ?? 0)];
-        Assert.All(perRun, rss => Assert.True(rss > 0, $"逐轮 max_rss_bytes 应为正，实际 {rss}"));
-        Assert.Equal(perRun.Max(), result.Resources.MaxRssBytes);
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.All(perRun, rss => Assert.True(rss > 0, $"Linux 逐轮 VmHWM 应为正，实际 {rss}"));
+            Assert.Equal(perRun.Max(), result.Resources.MaxRssBytes);
+        }
+        else
+        {
+            long[] known = [.. result.Timings.Select(t => t.Resources?.MaxRssBytes).Where(v => v is not null).Select(v => v!.Value)];
+            if (known.Length == 0)
+            {
+                Assert.Null(result.Resources.MaxRssBytes);
+            }
+            else
+            {
+                Assert.Equal(known.Max(), result.Resources.MaxRssBytes);
+            }
+        }
     }
 }

@@ -46,9 +46,11 @@ internal static class CommandTimer
         // Linux/macOS 走 getrusage(RUSAGE_CHILDREN) 差值法（POSIX 保证 wait 返回前 rusage 已折入，无需轮询，仍走普通 WaitForExitAsync）；
         // 其余平台降级为 null（等同 v0.2 行为）。
         bool windowsPolling = collectResources && OperatingSystem.IsWindows();
+        bool linuxPolling = collectResources && OperatingSystem.IsLinux();
         bool unixCapture = collectResources && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS());
         long peakWorkingSet = 0;
         long peakPaged = 0;
+        long linuxPeakRss = 0;
         // Unix 前快照在停表之前取：资源采集的 syscall 耗时不得混入挂钟时间（与停表后的 TryCapture/unixAfter 同理，设计文档 §9）。
         // RUSAGE_CHILDREN 只在收割子进程时变化，故在 Start 之前取基线与 Start 之后等价，且预热轮的贡献已落在基线内（不会串入本轮差值）。
         // 平台判定就地重写而非复用 unixCapture 布尔量：CA1416 不追踪布尔变量的平台语义。
@@ -79,23 +81,32 @@ internal static class CommandTimer
             throw TimexException.CommandFailed(fileName, e.Message);
         }
 
-        // 等待退出：Windows 资源采集走轮询分支，其余情形（含 Unix 资源采集）走原始 WaitForExitAsync，计时路径与 v0.1 一致
+        // 等待退出：Windows/Linux 资源采集走轮询分支（峰值只能在存活期读出），其余情形走 WaitForExitAsync
         try
         {
-            if (windowsPolling)
+            if (windowsPolling || linuxPolling)
             {
-                // 轮询等待：进程存活期间采样峰值内存，间隔从 1ms 指数退避至上限（早期密集捕获短命命令，
-                // 后期退避降低长命命令开销）；OS 内部维护真实峰值，WaitForExit(interval) 在退出时立即返回，不损计时精度。
                 int pollInterval = 1;
-                // 进入轮询前先查一次取消：令牌若在进程启动前就已被取消（Ctrl+C 竞态），立即走终止路径，
-                // 不必白等首个 pollInterval（与非资源路径对齐）；循环内的检查紧随 WaitForExit，
-                // 而 WaitForExit(interval) 本身不可中断，故稳态检测延迟仍由 pollInterval（≤上限）界定。
                 effective.ThrowIfCancellationRequested();
-                ResourceSnapshot.SamplePeak(process, ref peakWorkingSet, ref peakPaged);
+                if (windowsPolling)
+                {
+                    ResourceSnapshot.SamplePeak(process, ref peakWorkingSet, ref peakPaged);
+                }
+                else
+                {
+                    ResourceSnapshot.SampleVmHwm(process.Id, ref linuxPeakRss);
+                }
                 while (!process.WaitForExit(pollInterval))
                 {
                     effective.ThrowIfCancellationRequested();
-                    ResourceSnapshot.SamplePeak(process, ref peakWorkingSet, ref peakPaged);
+                    if (windowsPolling)
+                    {
+                        ResourceSnapshot.SamplePeak(process, ref peakWorkingSet, ref peakPaged);
+                    }
+                    else
+                    {
+                        ResourceSnapshot.SampleVmHwm(process.Id, ref linuxPeakRss);
+                    }
                     pollInterval = Math.Min(pollInterval * 2, ResourcePollMaxIntervalMs);
                 }
             }
@@ -125,6 +136,11 @@ internal static class CommandTimer
             : unixCapture
                 ? UnixRUsage.TryBuildDelta(unixBefore, unixAfter)
                 : null;
+        // Linux VmHWM 是该轮直接子进程高水位下界，覆盖 getrusage 累计水位（禁止把累计值宣传为该轮峰值）
+        if (linuxPolling && resources is not null && linuxPeakRss > 0)
+        {
+            resources = resources with { MaxRssBytes = linuxPeakRss };
+        }
         // 毫秒保留三位小数：避免机器轨输出十余位无意义精度
         return new RunTiming(runIndex, Math.Round(stopwatch.Elapsed.TotalMilliseconds, 3), process.ExitCode, resources);
     }
@@ -138,7 +154,8 @@ internal static class CommandTimer
         string fileName, string[] args, int runs, int warmup,
         TimeSpan? timeout, CancellationToken ct, bool collectResources = false,
         Action<RunTiming>? onRunCompleted = null,
-        EnvironmentDto? environment = null)
+        EnvironmentDto? environment = null,
+        bool excludeFailures = false)
     {
         for (int i = 0; i < warmup; i++)
         {
@@ -154,7 +171,7 @@ internal static class CommandTimer
         }
         // 顶层资源聚合（peak 取 max、CPU 取 avg）；未采集或全为 null 时聚合为 null（schema 形状稳定）
         ResourceSnapshot? aggregate = ResourceSnapshot.Aggregate(timings.Select(t => t.Resources));
-        return new TimexResult(FormatCommand(fileName, args), runs, warmup, timings, ComputeStatistics(timings), aggregate, environment);
+        return new TimexResult(FormatCommand(fileName, args), runs, warmup, timings, ComputeStatistics(timings, excludeFailures), aggregate, environment);
     }
 
     /// <summary>
@@ -164,22 +181,26 @@ internal static class CommandTimer
     /// （样本不足 20 时为 null）。汇总值同样保留三位小数，
     /// 与逐轮耗时的精度一致，避免除法引入浮点尾差污染机器轨。空输入返回全 0 摘要。
     /// </summary>
-    internal static TimingStatistics ComputeStatistics(IReadOnlyList<RunTiming> timings)
+    internal static TimingStatistics ComputeStatistics(IReadOnlyList<RunTiming> timings, bool excludeFailures = false)
     {
-        if (timings.Count == 0)
+        int nonzero = timings.Count(t => t.ExitCode != 0);
+        IReadOnlyList<RunTiming> forStats = excludeFailures
+            ? [.. timings.Where(t => t.ExitCode == 0)]
+            : timings;
+        if (forStats.Count == 0)
         {
-            return new TimingStatistics(0, 0, 0, 0, 0, 0, 0);
+            return new TimingStatistics(0, 0, 0, 0, 0, 0, 0, NonzeroRuns: nonzero);
         }
         double min = double.MaxValue;
         double max = double.MinValue;
         double total = 0;
-        double[] sorted = new double[timings.Count];
+        double[] sorted = new double[forStats.Count];
         // Welford 在线算法：mean 为运行均值，m2 为运行平方差（Σ(xᵢ−mean)²）
         double mean = 0;
         double m2 = 0;
-        for (int i = 0; i < timings.Count; i++)
+        for (int i = 0; i < forStats.Count; i++)
         {
-            double value = timings[i].DurationMs;
+            double value = forStats[i].DurationMs;
             min = Math.Min(min, value);
             max = Math.Max(max, value);
             total += value;
@@ -196,18 +217,19 @@ internal static class CommandTimer
             ? sorted[middle]
             : (sorted[middle - 1] + sorted[middle]) / 2;
         // 样本标准差（N-1 无偏估计）；不足 2 个样本时方差无定义，按 0 呈现
-        double stddev = timings.Count < 2 ? 0 : Math.Sqrt(m2 / (timings.Count - 1));
+        double stddev = forStats.Count < 2 ? 0 : Math.Sqrt(m2 / (forStats.Count - 1));
         // 百分位数（线性插值）：样本不足 20 时为 null（统计意义不足）
         double? p95 = Percentile(sorted, 0.95);
         double? p99 = Percentile(sorted, 0.99);
         return new TimingStatistics(
-            timings.Count, min, max,
-            AvgMs: Math.Round(total / timings.Count, 3),
+            forStats.Count, min, max,
+            AvgMs: Math.Round(total / forStats.Count, 3),
             MedianMs: Math.Round(median, 3),
             StddevMs: Math.Round(stddev, 3),
             TotalMs: Math.Round(total, 3),
             P95Ms: p95,
-            P99Ms: p99);
+            P99Ms: p99,
+            NonzeroRuns: nonzero);
     }
 
     /// <summary>result.command 的呈现：含空白的 token 加引号，便于复制回 shell 复现。</summary>

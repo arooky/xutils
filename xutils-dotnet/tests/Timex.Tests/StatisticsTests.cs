@@ -189,4 +189,42 @@ public class StatisticsTests
         Assert.Equal("cmd /c \"echo hello\"", CommandTimer.FormatCommand("cmd", ["/c", "echo hello"]));
         Assert.Equal("tool \"\"", CommandTimer.FormatCommand("tool", [""]));
     }
+
+    [Fact]
+    public void NonzeroRuns_CountsFailedTimings_WithoutChangingOtherMetrics()
+    {
+        RunTiming[] timings =
+        [
+            new RunTiming(1, 10, 0),
+            new RunTiming(2, 30, 3),
+            new RunTiming(3, 20, 0),
+        ];
+        TimingStatistics included = CommandTimer.ComputeStatistics(timings);
+        Assert.Equal(3, included.Count);
+        Assert.Equal(20, included.AvgMs);
+        Assert.Equal(1, included.NonzeroRuns);
+
+        TimingStatistics excluded = CommandTimer.ComputeStatistics(timings, excludeFailures: true);
+        Assert.Equal(2, excluded.Count);
+        Assert.Equal(15, excluded.AvgMs);
+        Assert.Equal(10, excluded.MinMs);
+        Assert.Equal(20, excluded.MaxMs);
+        Assert.Equal(1, excluded.NonzeroRuns);
+    }
+
+    [Fact]
+    public void ExcludeFailures_AllFailed_YieldsEmptyStatisticsWithNonzeroCount()
+    {
+        TimingStatistics s = CommandTimer.ComputeStatistics(Timings(1, 2), excludeFailures: true);
+        // Timings() 全部 exit 0，排除后仍为 2
+        Assert.Equal(2, s.Count);
+        Assert.Equal(0, s.NonzeroRuns);
+
+        RunTiming[] failed = [new RunTiming(1, 5, 1), new RunTiming(2, 7, 2)];
+        TimingStatistics empty = CommandTimer.ComputeStatistics(failed, excludeFailures: true);
+        Assert.Equal(0, empty.Count);
+        Assert.Equal(2, empty.NonzeroRuns);
+        Assert.Equal(0, empty.AvgMs);
+        Assert.Null(empty.P95Ms);
+    }
 }

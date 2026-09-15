@@ -13,7 +13,7 @@ internal sealed record RunTiming(int Run, double DurationMs, int ExitCode, Resou
 internal sealed record TimingStatistics(
     int Count, double MinMs, double MaxMs,
     double AvgMs, double MedianMs, double StddevMs, double TotalMs,
-    double? P95Ms = null, double? P99Ms = null);
+    double? P95Ms = null, double? P99Ms = null, int NonzeroRuns = 0);
 
 /// <summary>
 /// timex 的 result（JSON schema：command, runs, warmup_runs, timings[], statistics, resources, environment）。
@@ -61,20 +61,23 @@ internal sealed record TimexResult(
 
             sb.Append($"\n{Label("Summary:", color)}\n");
             // p95/p99 在样本不足 20 时为 null（百分位统计意义不足），人类轨直接跳过该行，不留空行
-            foreach ((string Name, double? Value) row in new[]
+            foreach ((string Name, double? Value, string? Unit) row in new (string, double?, string?)[]
             {
-                ("min", (double?)Statistics.MinMs),
-                ("max", Statistics.MaxMs),
-                ("avg", Statistics.AvgMs),
-                ("median", Statistics.MedianMs),
-                ("stddev", Statistics.StddevMs),
-                ("p95", Statistics.P95Ms),
-                ("p99", Statistics.P99Ms),
-                ("total", Statistics.TotalMs),
+                ("min", Statistics.MinMs, "ms"),
+                ("max", Statistics.MaxMs, "ms"),
+                ("avg", Statistics.AvgMs, "ms"),
+                ("median", Statistics.MedianMs, "ms"),
+                ("stddev", Statistics.StddevMs, "ms"),
+                ("p95", Statistics.P95Ms, "ms"),
+                ("p99", Statistics.P99Ms, "ms"),
+                ("total", Statistics.TotalMs, "ms"),
+                ("nonzero", Statistics.NonzeroRuns > 0 ? Statistics.NonzeroRuns : null, "runs"),
             })
             {
                 if (row.Value is null) continue;
-                sb.Append($"  {row.Name.PadRight(8)}{FormatMs(row.Value.Value).PadLeft(width)} ms\n");
+                string unit = row.Unit ?? "ms";
+                string rendered = unit == "ms" ? FormatMs(row.Value.Value) : row.Value.Value.ToString("0");
+                sb.Append($"  {row.Name.PadRight(8)}{rendered.PadLeft(width)} {unit}\n");
             }
         }
         AppendResources(sb, color, resourcesRequested);
@@ -107,11 +110,12 @@ internal sealed record TimexResult(
         }
         sb.Append($"\n{Label("Resources:", color)}\n");
         ResourceSnapshot r = Resources;
-        // 平台分派按数据而非按 OS：MaxRssBytes 非 null 即 Unix getrusage 差值法所得（见 ResourceSnapshot.IsUnix）
-        if (r.MaxRssBytes is not null)
+        if (r.IsUnix)
         {
-            // Unix 五个扩展字段由 UnixRUsage.TryBuildDelta 成组写入，?? 0 仅保证渲染永不抛异常
-            sb.Append($"  {"max rss".PadRight(12)}{FormatMib(r.MaxRssBytes.Value)} MiB\n");
+            if (r.MaxRssBytes is long rss)
+            {
+                sb.Append($"  {"max rss".PadRight(12)}{FormatMib(rss)} MiB\n");
+            }
             sb.Append($"  {"cpu user".PadRight(12)}{r.UserCpuMs:F1} ms\n");
             sb.Append($"  {"cpu sys".PadRight(12)}{r.PrivilegedCpuMs:F1} ms\n");
             sb.Append($"  {"cpu total".PadRight(12)}{r.TotalCpuMs:F1} ms\n");

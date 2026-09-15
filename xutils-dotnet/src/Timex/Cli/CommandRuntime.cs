@@ -9,6 +9,7 @@ internal sealed record ToolOptions(
     Option<int> Warmup,
     Option<string> Timeout,
     Option<bool> Resources,
+    Option<bool> ExcludeFailures,
     Argument<string[]> Command);
 
 /// <summary>
@@ -60,15 +61,17 @@ internal static class CommandRuntime
             string? timeoutText = parseResult.GetValue(tools.Timeout);
             TimeSpan? timeout = timeoutText is null ? null : DurationParser.Parse(timeoutText);
             bool collectResources = parseResult.GetValue(tools.Resources);
+            bool excludeFailures = parseResult.GetValue(tools.ExcludeFailures);
 
-            ConfigNote(ctx, runs, warmup, timeoutText, collectResources);
+            ConfigNote(ctx, runs, warmup, timeoutText, collectResources, excludeFailures);
             // -vv（Verbose≥2）且非 -q 时，每轮结束实时打印资源诊断（Core 仅回调，I/O 在此）
             Action<RunTiming>? onRunCompleted = ctx.Verbose >= 2 && !ctx.Quiet
                 ? timing => ResourceRunNote(ctx, timing)
                 : null;
             // 环境快照采集（Cli 层副作用）：每次调用尽力捕获一次（异常降级为 null），注入 Core 供 JSON 轨 result.environment 输出
             EnvironmentDto? env = EnvironmentProbe.TryCapture();
-            TimexResult result = await CommandTimer.ExecuteAsync(tokens[0], tokens[1..], runs, warmup, timeout, ct, collectResources, onRunCompleted, env);
+            TimexResult result = await CommandTimer.ExecuteAsync(
+                tokens[0], tokens[1..], runs, warmup, timeout, ct, collectResources, onRunCompleted, env, excludeFailures);
 
             Console.WriteLine(ctx.Json
                 ? JsonOut.Envelope(result)
@@ -118,14 +121,15 @@ internal static class CommandRuntime
     }
 
     /// <summary>详细模式：执行前把计时配置写 stderr（-q 时抑制，conventions §3.1）。</summary>
-    internal static void ConfigNote(RunContext ctx, int runs, int warmup, string? timeoutText, bool collectResources)
+    internal static void ConfigNote(RunContext ctx, int runs, int warmup, string? timeoutText, bool collectResources, bool excludeFailures = false)
     {
         if (ctx.Verbose == 0 || ctx.Quiet)
         {
             return;
         }
         string timeoutNote = timeoutText is null ? "无超时" : $"单轮超时 {timeoutText}";
-        Console.Error.WriteLine($"{JsonOut.ToolName}: 计时 {runs} 轮，预热 {warmup} 轮，{timeoutNote}，资源采集 {(collectResources ? "开" : "关")}");
+        Console.Error.WriteLine(
+            $"{JsonOut.ToolName}: 计时 {runs} 轮，预热 {warmup} 轮，{timeoutNote}，资源采集 {(collectResources ? "开" : "关")}，排除失败轮 {(excludeFailures ? "开" : "关")}");
         // 平台不支持资源采集：已请求时显式提示，避免用户误以为字段丢失（Windows/Linux/macOS 均支持，名单见 ResourceSnapshot.PlatformSupported）
         if (collectResources && !ResourceSnapshot.PlatformSupported)
         {
@@ -145,13 +149,14 @@ internal static class CommandRuntime
             return;
         }
         ResourceSnapshot resources = timing.Resources;
-        if (resources.MaxRssBytes is not null)
+        if (resources.IsUnix)
         {
-            // Unix（getrusage 差值法）：无工作集概念，以 ru_maxrss 高水位代替峰值内存
-            double maxRssMib = resources.MaxRssBytes.Value / (1024.0 * 1024.0);
+            string rssNote = resources.MaxRssBytes is long rss
+                ? $" / 最大常驻 {rss / (1024.0 * 1024.0):F1} MiB"
+                : " / 最大常驻 未知（未创新高）";
             Console.Error.WriteLine(
                 $"{JsonOut.ToolName}: 第 {timing.Run} 轮：CPU 用户态 {resources.UserCpuMs:F1} ms / " +
-                $"内核态 {resources.PrivilegedCpuMs:F1} ms / 最大常驻 {maxRssMib:F1} MiB");
+                $"内核态 {resources.PrivilegedCpuMs:F1} ms{rssNote}");
             return;
         }
         // Windows（存活期轮询）：文案与 v0.2 逐字节一致
@@ -162,12 +167,23 @@ internal static class CommandRuntime
     }
 
     /// <summary>
-    /// 详细模式：被计时命令非 0 退出的轮次标注写 stderr（-q 时抑制）。
-    /// timex 自身仍以 0 退出——计时这件事成功了（结果数据中的 exit_code 才反映命令本身）。
+    /// 被计时命令非 0 退出：人类轨默认写 stderr 摘要（不必 -v；-q 与 --json 抑制）。
+    /// -v 时再逐轮标注。timex 自身仍以 0 退出。
     /// </summary>
     internal static void FailedRunNote(RunContext ctx, TimexResult result)
     {
-        if (ctx.Verbose == 0 || ctx.Quiet)
+        if (ctx.Quiet || ctx.Json)
+        {
+            return;
+        }
+        int nonzero = result.Statistics.NonzeroRuns;
+        if (nonzero == 0)
+        {
+            return;
+        }
+        Console.Error.WriteLine(
+            $"{JsonOut.ToolName}: {nonzero} 轮以非 0 退出（计时本身仍成功；默认计入统计，可用 --exclude-failures 排除）");
+        if (ctx.Verbose == 0)
         {
             return;
         }
