@@ -5,17 +5,17 @@
 
 .DESCRIPTION
     自动定位 pathx / whichx / timex 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
-    sizex（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
-    go 不可用且无产物时 sizex 用例整体 SKIP（pathx / whichx / timex 照常执行，产品独立）；
+    sizex / retryx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
+    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex 照常执行，产品独立）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
     必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / sizex / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex）。
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx）。
 
 .PARAMETER Generate
     夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
@@ -31,7 +31,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -143,32 +143,30 @@ function Invoke-DotnetBuild {
 }
 
 <#
-    定位 sizex（Go 线）产物：先找 xutils-go/dist 下已存在的二进制，
+    定位 Go 线产物：先找 xutils-go/dist 下已存在的二进制，
     缺失或 -Build 时用 go build 现场编译到该目录（dist/ 已被 xutils-go/.gitignore 覆盖）。
     go 不可用且无产物时**不硬中止**：黄字提示后返回不存在的 dist 路径，
-    sizex 用例经 -RequiresPath 整体记 SKIP，pathx / whichx / timex 照常执行（产品独立，
+    该工具用例经 -RequiresPath 整体记 SKIP，其它工具照常执行（产品独立，
     无 Go 环境不得破坏 C# 线发版前自检）；go build 真实失败仍以退出码 1 中止。
 #>
-function Resolve-SizexPath {
-    param([switch] $ForceBuild)
-    $exeName = $IsWindows ? 'sizex.exe' : 'sizex'
+function Resolve-GoToolPath {
+    param(
+        [Parameter(Mandatory)][string] $Name,
+        [switch] $ForceBuild
+    )
+    $exeName = $IsWindows ? "$Name.exe" : $Name
     $dist = Join-Path $GoRoot "dist/$exeName"
     if (-not $ForceBuild -and (Test-Path -LiteralPath $dist)) { return $dist }
 
     if (-not (Get-Command go -ErrorAction SilentlyContinue)) {
-        # 降级而非中止：返回不存在的产物路径，由 sizex 用例的 -RequiresPath 统一记 SKIP
-        Write-Host "未找到 $exeName 且 go 命令不可用，sizex 用例将跳过；pathx / whichx / timex 照常执行。" -ForegroundColor Yellow
-        Write-Host '如需跑 sizex 用例：安装 Go，或手动构建 go -C xutils-go build -o dist/sizex ./cmd/sizex' -ForegroundColor Yellow
+        Write-Host "未找到 $exeName 且 go 命令不可用，${Name} 用例将跳过；其它工具照常执行。" -ForegroundColor Yellow
+        Write-Host "如需跑 ${Name} 用例：安装 Go，或手动构建 go -C xutils-go build -o dist/$Name ./cmd/$Name" -ForegroundColor Yellow
         return $dist
     }
-    Write-Note "构建：go -C `"$GoRoot`" build -o dist/$exeName ./cmd/sizex"
-    # 2>&1 | Out-Host：构建输出（如 toolchain 下载提示）直写宿主，
-    # 不混入函数返回值（否则 $Sizex 会变数组，绑定 [string]$Exe 时被空格拼接成非法路径）
-    go -C $GoRoot build -o "dist/$exeName" ./cmd/sizex 2>&1 | Out-Host
+    Write-Note "构建：go -C `"$GoRoot`" build -o dist/$exeName ./cmd/$Name"
+    go -C $GoRoot build -o "dist/$exeName" ./cmd/$Name 2>&1 | Out-Host
     if ($LASTEXITCODE -ne 0) {
-        # Write-Host 而非 Write-Error：$ErrorActionPreference='Stop' 下 Write-Error 会抛异常，
-        # 使 exit 1 不可达且退出码语义模糊；此处确保脚本以退出码 1 干净中止
-        Write-Host "go build sizex 失败（退出码 $LASTEXITCODE）" -ForegroundColor Red
+        Write-Host "go build $Name 失败（退出码 $LASTEXITCODE）" -ForegroundColor Red
         exit 1
     }
     return $dist
@@ -338,16 +336,19 @@ $needPathx = $Tool -in 'pathx', 'all'
 $needWhichx = $Tool -in 'whichx', 'all'
 $needTimex = $Tool -in 'timex', 'all'
 $needSizex = $Tool -in 'sizex', 'all'
+$needRetryx = $Tool -in 'retryx', 'all'
 if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
     Write-Host '或以 -Build 开关重跑本脚本自动构建。' -ForegroundColor Yellow
     exit 2
 }
-# sizex：先找已有产物，缺失时 go build 现场编译（-Build 强制重编）；
-# go 不可用时 $Sizex 指向不存在的产物，下方用例经 -RequiresPath 整体 SKIP（不硬中止）
-$Sizex = if ($needSizex) { Resolve-SizexPath -ForceBuild:$Build } else { $null }
+# Go 线：先找已有产物，缺失时 go build 现场编译（-Build 强制重编）；
+# go 不可用时路径指向不存在的产物，下方用例经 -RequiresPath 整体 SKIP（不硬中止）
+$Sizex = if ($needSizex) { Resolve-GoToolPath -Name sizex -ForceBuild:$Build } else { $null }
 $SizexSkipReason = 'sizex 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
+$Retryx = if ($needRetryx) { Resolve-GoToolPath -Name retryx -ForceBuild:$Build } else { $null }
+$RetryxSkipReason = 'retryx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 
 # ---- 夹具路径 ----
 $Tree = Join-Path $Fixtures 'tree'
@@ -360,6 +361,7 @@ if ($needPathx) { Write-Note "pathx ：$Pathx" }
 if ($needWhichx) { Write-Note "whichx：$Whichx" }
 if ($needTimex) { Write-Note "timex ：$Timex" }
 if ($needSizex) { Write-Note "sizex ：$Sizex" }
+if ($needRetryx) { Write-Note "retryx：$Retryx" }
 Write-Note "夹具  ：$Fixtures"
 
 # ---------------------------------------------------------------- pathx 用例
@@ -692,6 +694,50 @@ if ($needTimex) {
         }
 }
 
+# ---------------------------------------------------------------- retryx 用例
+
+if ($needRetryx) {
+    Write-Section 'retryx'
+
+    $okCmd = if ($IsWindows) { @('cmd', '/C', 'exit', '0') } else { @('true') }
+    $failCmd = if ($IsWindows) { @('cmd', '/C', 'exit', '1') } else { @('false') }
+
+    Invoke-Case -Name '--version 输出' -Exe $Retryx -Expect 0 `
+        -CliArgs @('--version') `
+        -RequiresPath $Retryx -SkipReason $RetryxSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.1.0' }
+
+    Invoke-Case -Name '--help 含示例' -Exe $Retryx -Expect 0 `
+        -CliArgs @('--help') `
+        -RequiresPath $Retryx -SkipReason $RetryxSkipReason `
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'retryx -- curl' }
+
+    Invoke-Case -Name '首次成功' -Exe $Retryx -Expect 0 `
+        -CliArgs (@('--max-attempts', '2', '--') + $okCmd) `
+        -RequiresPath $Retryx -SkipReason $RetryxSkipReason
+
+    Invoke-Case -Name '--json 耗尽透传退出码' -Exe $Retryx -Expect 1 `
+        -CliArgs (@('--json', '--max-attempts', '2', '--delay', '10ms', '--') + $failCmd) `
+        -RequiresPath $Retryx -SkipReason $RetryxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.tool -eq 'retryx' -and $o.command -eq 'retryx' -and
+                $o.error.code -eq 'retries_exhausted' -and $o.result.attempts_used -eq 2
+        }
+
+    Invoke-Case -Name '缺少 --（用法错误）' -Exe $Retryx -Expect 2 `
+        -CliArgs @('--max-attempts', '1', 'true') `
+        -RequiresPath $Retryx -SkipReason $RetryxSkipReason
+
+    Invoke-Case -Name '命令未找到' -Exe $Retryx -Expect 127 `
+        -CliArgs @('--', 'nonexist-retryx-cmd-xyz') `
+        -RequiresPath $Retryx -SkipReason $RetryxSkipReason
+
+    Invoke-Case -Name '非法 duration（输入无效）' -Exe $Retryx -Expect 3 `
+        -CliArgs @('--delay', 'notaduration', '--', 'true') `
+        -RequiresPath $Retryx -SkipReason $RetryxSkipReason
+}
+
 # ---------------------------------------------------------------- 汇总
 
 Write-ResultTable
@@ -722,6 +768,7 @@ if ($Json) {
         whichx       = $Whichx
         timex        = $Timex
         sizex        = $Sizex
+        retryx       = $Retryx
         fixtures     = $Fixtures
         summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }
         cases        = @($script:Results | ForEach-Object {

@@ -1,0 +1,568 @@
+# retryx — 命令重试执行器
+
+> 状态：v0.1 已发布 · 技术栈：Go · 版本目标：0.1.0 · 关联规范：[docs/conventions.md](../conventions.md)
+> 负责人：xutils-go 线 · 日期：2026-09-15
+> retryx 是 Go 项目（`xutils-go/`）的第二个工具，复用 sizex 已建立的 `cmd/<tool>` + `internal/{cli,core,output}` 分层布局与 `release-go.yml` CI。
+
+## 1. 一句话定位
+
+retryx 以可配置的退避策略重复执行外部命令直至成功或耗尽尝试次数，是 `until cmd; do sleep N; done` shell 循环的现代、干净、可观测替代：**只负责调度与重试逻辑，命令本身的 stdout/stderr 透传，不修改任何系统状态**。
+
+核心边界（防止功能膨胀）：
+
+- 只做"重试调度"，不做条件表达式引擎（那是 Starlark/recur 的领域，§6）。
+- 不缓冲命令输出（默认透传，`--json` 时 stdout 重定向至 stderr，§5）。
+- 不做并行命令执行——一次只运行一个命令实例。
+- v0.1 不做 stdin 重放（延后，§6、§10）。
+
+## 2. 对标工具
+
+| 工具 | 语言 | 核心能力 | retryx 取舍 |
+|------|------|----------|-------------|
+| kadwanev/retry | Bash | `-t tries`, `-s sleep`, `-m min`, `-x max`，指数退避，透传退出码 | 采纳透传退出码与指数退避；不采纳 Bash-only 限制 |
+| tirsen/retry-cli | Node.js | `-n retries`, `-f factor`, `-t min-timeout`, `--randomize` | 采纳因子概念（`--backoff-factor`）；不采纳 Node.js 依赖 |
+| demoray/retry-cli | Rust | `--attempts`, `--min-duration`, `--max-duration`, `--jitter(0~1)`, `--factor` | 采纳 jitter 理念；简化为 bool 开关（±25%）而非连续参数 |
+| dbohdan/recur | Go | `-a attempts`, `-b backoff`, `-d delay`, `-j jitter`, `-m max-delay`, `-t timeout`, `-c condition`，JSON report，环境变量注入 | **最接近对标**：采纳三退避策略、环境变量注入、JSON report；不采纳 `--condition`（Starlark 引擎过重，§6） |
+| curl `--retry` | C | `--retry N`, `--retry-delay`, `--retry-max-time`, `--max-time` | 采纳双超时模型（单次 + 全局） |
+| Ansible `retries/delay/until` | Python | 常数延迟 + 条件表达式 | 仅参考概念，不采纳 YAML DSL |
+| K8s PodFailurePolicy | — | `onExitCodes` In/NotIn 白名单/黑名单 | 采纳退出码白名单/黑名单设计（`--retry-on-exit` / `--fail-on-exit`） |
+| Polly (.NET) | C# | Constant/Linear/Exponential 三策略，`UseJitter(±25%)`，`ShouldHandle` 谓词，`MaxDelay` | 采纳三策略命名与 ±25% jitter 幅度 |
+
+## 3. 命令面
+
+```
+retryx [选项] -- 命令 [命令参数...]
+```
+
+入口形态论证（conventions §1.1）：retryx 只有一个核心动作——"重试执行命令"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令），命令名即动词。`command` 字段恒等于工具名 `retryx`（对齐 sizex/timex 平坦式惯例，§4.1）。
+
+`--` 分隔符**强制要求**：retryx 的选项与被执行命令的参数必须用 `--` 分隔（conventions §1.1"传递外部命令一律使用 `--` 分隔"），否则命令参数会被 pflag 误解析为 retryx 选项。缺少 `--` 且无可执行命令 → 用法错误（退出码 2）。
+
+### 3.0 版本分期
+
+| 阶段 | 能力 | 说明 |
+|------|------|------|
+| **v0.1（第一版）** | 三退避策略、jitter、双超时、退出码白/黑名单、stderr 模式匹配、JSON 报告、环境变量注入 | 最小可用集，本文档定稿范围 |
+| v0.2+（演进，仅记录不实现） | `--condition` 表达式、stdin 重放、输出缓冲、Fibonacci 退避、可复现种子 | 见 §10 未来演进 |
+
+### 3.1 全局 flag（继承全局契约）
+
+保留 flag 语义严格遵循 conventions §1.2，长 flag 一律 kebab-case，不改义。
+
+| Flag | 说明 |
+|------|------|
+| `--json` | 机器轨输出（见 §4），与人类轨来自同一 `RetryReport` struct（§7 双轨同源） |
+| `-q, --quiet` | 只输出结果本身：抑制 stderr 上的 `retryx:` 前缀进度信息（尝试号、延迟倒计时），仅保留最终结果；命令自身 stdout/stderr 仍透传；**-q 与 -v 同现时 -q 优先** |
+| `-v, --verbose` | 详细模式，向 **stderr** 输出每次尝试的计时、退避计算细节（基础延迟 × 因子 = 实际延迟，jitter 扰动值）；支持叠加 `-vv`，追加子进程 PID、环境变量注入详情 |
+| `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
+| `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§3.4，示例即契约） |
+| `-V, --version` | 版本，输出 `retryx 0.1.0`（格式 `<tool> <semver>`，conventions §1.2） |
+
+**不提供 `--dry-run`**：retryx 本身不修改系统状态（只调度命令执行），命令的副作用由命令自身负责；`--dry-run` 对调度器无意义、不实现。
+
+### 3.2 工具选项
+
+| 选项 | 短 | 类型 | 默认 | 说明 |
+|------|-----|------|------|------|
+| `--max-attempts <N>` | `-n` | int | `3` | 最大尝试次数（含首次执行）；`N < 1` → 用法错误（退出码 2） |
+| `--delay <duration>` | `-d` | duration | `1s` | 基础延迟，Go duration 格式（`500ms`、`2s`、`1m30s`）；非法格式 → 输入无效（退出码 3） |
+| `--backoff <strategy>` | `-b` | string | `constant` | 退避策略：`constant` / `linear` / `exponential`；非法值 → 用法错误（退出码 2） |
+| `--backoff-factor <F>` | | float | `2.0` | 指数退避因子（仅 `--backoff exponential` 时有效）；`F < 1.0` → 用法错误（退出码 2） |
+| `--max-delay <duration>` | `-m` | duration | `0`（无上限） | 单次延迟封顶；`0` 表示不封顶 |
+| `--jitter` | `-j` | bool | `false` | 开启随机抖动：在实际延迟基础上施加 ±25% 均匀扰动 |
+| `--timeout <duration>` | `-t` | duration | `0`（无超时） | 单次尝试超时；超时后终止子进程，该次退出码视为 `124`；`0` 表示不超时 |
+| `--timeout-total <duration>` | | duration | `0`（无超时） | 全局超时（所有尝试 + 所有延迟总和）；超时后立即终止当前子进程并结束重试循环，退出码 `124` |
+| `--retry-on-exit <codes>` | | []int | （空=非0全重试） | 仅这些退出码触发重试（白名单）；逗号分隔整数列表，如 `1,2,3`；命令退出码不在列表中 → 视为最终结果（成功或失败均不再重试） |
+| `--fail-on-exit <codes>` | | []int | （空） | 遇到这些退出码立即终止、不再重试（黑名单，对齐 K8s PodFailurePolicy `NotIn`）；逗号分隔整数列表 |
+| `--retry-on-stderr <regex>` | | string | （空） | stderr 输出匹配该正则表达式时触发重试（即使退出码为 0）；正则为 Go RE2 语法；空字符串表示不启用 |
+
+**选项优先级与冲突裁决**：
+
+- `--retry-on-exit` 与 `--fail-on-exit` 同现时：先检查 `--fail-on-exit`（黑名单优先），命中则立即终止；未命中再检查 `--retry-on-exit`（白名单）。
+- `--retry-on-stderr` 与退出码判定**独立**：退出码判定为"可重试"时直接重试，无需检查 stderr；退出码判定为"不可重试"（成功或不在白名单中）但 stderr 匹配时，仍触发重试。即：`should_retry = exit_code_retryable OR stderr_matched`（但 `fail_on_exit` 一票否决）。
+- `--timeout-total` 耗尽时无论当前尝试状态，一律终止（优先级高于 `--max-attempts`）。
+
+### 3.3 退避公式
+
+```
+attempt_delay(n) = min(max_delay, base_delay × factor(n)) + jitter_offset
+
+factor(n):
+  constant:    1                          （每次延迟相同）
+  linear:      n                          （第 n 次重试，1-based）
+  exponential: backoff_factor^(n-1)       （首次重试 factor=1，第二次=factor，第三次=factor²…）
+
+jitter_offset（--jitter 开启时）: computed_delay × uniform_random(-0.25, +0.25)
+jitter_offset（--jitter 关闭时）: 0
+
+约束：
+- max_delay = 0 时不封顶（computed_delay 原样使用）
+- 最终 attempt_delay ≥ 0（jitter 可能使延迟略低于计算值，但不会为负）
+- n 从 1 开始计数（首次重试的 n=1）
+```
+
+示例（`--delay 1s --backoff exponential --backoff-factor 2 --max-delay 30s`）：
+
+| 重试次序 n | factor(n) | 计算延迟 | 封顶后 | +jitter 范围 |
+|------------|-----------|----------|--------|--------------|
+| 1 | 2⁰=1 | 1s | 1s | 0.75s ~ 1.25s |
+| 2 | 2¹=2 | 2s | 2s | 1.5s ~ 2.5s |
+| 3 | 2²=4 | 4s | 4s | 3s ~ 5s |
+| 4 | 2³=8 | 8s | 8s | 6s ~ 10s |
+| 5 | 2⁴=16 | 16s | 16s | 12s ~ 20s |
+| 6 | 2⁵=32 | 32s | **30s** | 22.5s ~ 37.5s→**30s** |
+
+### 3.4 示例即契约（`--help` 内嵌示例，每条都有对应测试）
+
+以下四条示例真实可运行。**契约是命令行、输出结构与退出码**——计时数值为示意值，测试断言结构与退出码而非精确毫秒。
+
+示例 1 — 基础重试（默认 3 次、常数延迟 1s）：
+
+```bash
+retryx -- curl -sf https://example.com/health
+# → 命令 stdout/stderr: 透传
+# → stderr（retryx 进度）: retryx: attempt 1/3 failed (exit 7), retrying in 1s...
+#                            retryx: attempt 2/3 failed (exit 7), retrying in 1s...
+#                            retryx: attempt 3/3 succeeded
+# → 退出码: 0（任一次成功即 0）
+```
+
+示例 2 — 指数退避 + jitter + 单次超时：
+
+```bash
+retryx --max-attempts 5 --delay 2s --backoff exponential --jitter --timeout 30s -- npm run build
+# → 退避序列: ~2s, ~4s, ~8s, ~16s（±25% jitter）
+# → 单次超时 30s，超时退出码视为 124 并继续重试
+# → 退出码: 成功=0 / 全部失败=透传最后一次退出码
+```
+
+示例 3 — 退出码白名单 + 全局超时：
+
+```bash
+retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh
+# → 仅退出码 1 或 126 触发重试；其它退出码（含 0）为最终结果
+# → 全局 60s 超时后无论状态立即终止，退出码 124
+```
+
+示例 4 — JSON 机器轨：
+
+```bash
+retryx --json --max-attempts 2 --delay 500ms -- false
+# → stdout（单个 JSON envelope）:
+# {"tool":"retryx","version":"0.1.0","command":"retryx","ok":false,
+#  "result":{"attempts_used":2,"attempts_max":2,"final_exit_code":1,
+#            "total_duration_ms":550.2,"backoff":"constant",
+#            "history":[{"attempt":1,"exit_code":1,"duration_ms":5.1,"delay_before_ms":0,"timed_out":false},
+#                       {"attempt":2,"exit_code":1,"duration_ms":4.8,"delay_before_ms":500.0,"timed_out":false}]},
+#  "error":{"code":"retries_exhausted","message":"2 attempts exhausted, last exit code: 1"}}
+# → stderr: (命令自身输出重定向至 stderr)
+# → 退出码: 1（透传最后一次命令退出码）
+```
+
+## 4. JSON 输出
+
+### 4.1 Envelope
+
+envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 是平坦式工具，`command` 恒等于工具名 `retryx`（对齐 sizex/timex 惯例）。
+
+成功示例（命令在第二次尝试成功）：
+
+```json
+{
+  "tool": "retryx",
+  "version": "0.1.0",
+  "command": "retryx",
+  "ok": true,
+  "result": {
+    "attempts_used": 2,
+    "attempts_max": 3,
+    "final_exit_code": 0,
+    "total_duration_ms": 3250.5,
+    "backoff": "exponential",
+    "history": [
+      {
+        "attempt": 1,
+        "exit_code": 1,
+        "duration_ms": 1200.3,
+        "delay_before_ms": 0,
+        "timed_out": false
+      },
+      {
+        "attempt": 2,
+        "exit_code": 0,
+        "duration_ms": 1050.2,
+        "delay_before_ms": 1000.0,
+        "timed_out": false
+      }
+    ]
+  },
+  "error": null
+}
+```
+
+出错示例一 —— 重试耗尽（`ok=false`，`result` 保留完整历史）：
+
+```json
+{
+  "tool": "retryx",
+  "version": "0.1.0",
+  "command": "retryx",
+  "ok": false,
+  "result": {
+    "attempts_used": 3,
+    "attempts_max": 3,
+    "final_exit_code": 1,
+    "total_duration_ms": 7500.8,
+    "backoff": "constant",
+    "history": [
+      {"attempt": 1, "exit_code": 1, "duration_ms": 500.1, "delay_before_ms": 0, "timed_out": false},
+      {"attempt": 2, "exit_code": 1, "duration_ms": 498.7, "delay_before_ms": 1000.0, "timed_out": false},
+      {"attempt": 3, "exit_code": 1, "duration_ms": 501.3, "delay_before_ms": 1000.0, "timed_out": false}
+    ]
+  },
+  "error": {"code": "retries_exhausted", "message": "3 attempts exhausted, last exit code: 1"}
+}
+```
+
+出错示例二 —— 全局超时（退出码 124）：
+
+```json
+{
+  "tool": "retryx",
+  "version": "0.1.0",
+  "command": "retryx",
+  "ok": false,
+  "result": {
+    "attempts_used": 2,
+    "attempts_max": 5,
+    "final_exit_code": 124,
+    "total_duration_ms": 60001.2,
+    "backoff": "exponential",
+    "history": [
+      {"attempt": 1, "exit_code": 1, "duration_ms": 30000.5, "delay_before_ms": 0, "timed_out": true},
+      {"attempt": 2, "exit_code": 124, "duration_ms": 29000.7, "delay_before_ms": 1000.0, "timed_out": true}
+    ]
+  },
+  "error": {"code": "timeout", "message": "total timeout 60s exceeded after 2 attempts"}
+}
+```
+
+出错示例三 —— 命令未找到（退出码 127）：
+
+```json
+{
+  "tool": "retryx",
+  "version": "0.1.0",
+  "command": "retryx",
+  "ok": false,
+  "result": null,
+  "error": {"code": "command_not_found", "message": "executable not found: nonexist-cmd"}
+}
+```
+
+出错示例四 —— 用法错误（退出码 2）/ 输入无效（退出码 3），`result` 均为 `null`，`error.code` 分别为 `usage_error` / `invalid_input`。
+
+### 4.2 result schema
+
+`result` 对象：
+
+| 字段 | 类型 | 可空/默认 | 说明 |
+|------|------|-----------|------|
+| `attempts_used` | integer | 非空 | 实际执行的尝试次数 |
+| `attempts_max` | integer | 非空 | `--max-attempts` 配置值 |
+| `final_exit_code` | integer | 非空 | 最后一次尝试的命令退出码（超时为 124） |
+| `total_duration_ms` | float | 非空 | 从首次尝试开始到最后一次尝试结束的总耗时（含所有延迟），单位毫秒 |
+| `backoff` | string | 非空 | 使用的退避策略名：`"constant"` / `"linear"` / `"exponential"` |
+| `history` | array | 非空 | 每次尝试的记录，元素 schema 见下表 |
+
+`history[]` 元素：
+
+| 字段 | 类型 | 可空/默认 | 说明 |
+|------|------|-----------|------|
+| `attempt` | integer | 非空 | 尝试序号（1-based） |
+| `exit_code` | integer | 非空 | 该次命令退出码（超时终止为 124） |
+| `duration_ms` | float | 非空 | 该次命令执行耗时（不含延迟），单位毫秒 |
+| `delay_before_ms` | float | 非空 | 该次尝试前的等待延迟（首次恒为 0），单位毫秒 |
+| `timed_out` | bool | 非空 | 该次是否因 `--timeout` 超时被终止 |
+
+### 4.3 错误码（error.code）
+
+`retries_exhausted` · `timeout` · `command_not_found` · `usage_error` · `invalid_input` · `fail_on_triggered`
+
+一一对应：
+
+| error.code | 退出码 | 触发场景 |
+|------------|--------|----------|
+| `retries_exhausted` | 透传最后一次命令退出码 | 所有尝试均失败，重试次数耗尽 |
+| `timeout` | 124 | `--timeout-total` 全局超时触发 |
+| `command_not_found` | 127 | 目标命令可执行文件未找到 |
+| `usage_error` | 2 | flag 解析失败、非法选项组合、`--max-attempts < 1` |
+| `invalid_input` | 3 | duration 格式非法、正则表达式编译失败 |
+| `fail_on_triggered` | 透传该次命令退出码 | `--fail-on-exit` 黑名单命中，立即终止 |
+
+## 5. 双轨输出规则
+
+### 5.1 stdout/stderr 职责分离
+
+retryx 的 stdout/stderr 处理比纯计算工具复杂——存在**三方输出**：retryx 自身信息、命令的 stdout、命令的 stderr。裁决如下：
+
+**人类轨（默认，无 `--json`）**：
+
+| 输出源 | 目标 | 说明 |
+|--------|------|------|
+| 命令 stdout | retryx 的 stdout（直接透传） | 管道友好，`retryx -- cmd \| grep pattern` 正常工作 |
+| 命令 stderr | retryx 的 stderr（直接透传） | 命令错误信息与 retryx 进度信息共享 stderr |
+| retryx 进度 | stderr，带 `retryx:` 前缀 | 如 `retryx: attempt 1/3 failed (exit 1), retrying in 1s...` |
+
+**机器轨（`--json`）**：
+
+| 输出源 | 目标 | 说明 |
+|--------|------|------|
+| JSON envelope | retryx 的 **stdout** | stdout 只放结果数据（conventions §3.1） |
+| 命令 stdout | retryx 的 **stderr**（重定向） | 避免命令输出与 JSON envelope 混合污染 stdout |
+| 命令 stderr | retryx 的 stderr（透传） | 不变 |
+| retryx 进度 | **抑制**（`--json` 隐含 quiet） | JSON envelope 已包含完整历史，无需重复进度 |
+
+**`-q/--quiet` 模式**：抑制 stderr 上的 `retryx:` 前缀进度信息，命令自身 stdout/stderr 透传不受影响。
+
+### 5.2 退出码透传规则
+
+| 场景 | retryx 退出码 |
+|------|---------------|
+| 任一次尝试命令退出码 0 且不触发 stderr 重试 | **0**（成功，立即停止） |
+| 重试耗尽（全部失败） | **透传最后一次命令退出码** |
+| `--fail-on-exit` 命中 | **透传该次命令退出码** |
+| `--timeout-total` 全局超时 | **124** |
+| 最后一次单次 `--timeout` 超时且重试耗尽 | **124** |
+| 命令未找到 | **127** |
+| retryx 自身用法/输入错误 | **2** 或 **3** |
+
+## 6. 颜色处理
+
+- 颜色仅用于人类轨的 `retryx:` 进度信息：尝试失败用**黄色**，成功用**绿色**，超时/致命错误用**红色**。
+- 检测顺序：`--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。
+- 不依赖颜色传达唯一信息——无色时进度信息内容完整，仅缺少 ANSI 着色。
+- `--json` 模式不输出进度信息，颜色无关。
+
+## 7. 环境变量
+
+### 7.1 retryx 注入给子进程的环境变量
+
+| 变量名 | 值 | 说明 |
+|--------|-----|------|
+| `RETRYX_ATTEMPT` | 当前尝试号（1-based 整数字符串） | 子进程可据此调整行为（如首次 warm-up、后续 aggressive） |
+| `RETRYX_MAX_ATTEMPTS` | `--max-attempts` 值（整数字符串） | 子进程可知晓总预算 |
+
+注入方式：在子进程的环境中**追加/覆盖**这两个变量，其余环境继承 retryx 自身环境（透传 `os.Environ()`）。
+
+### 7.2 retryx 尊重的环境变量
+
+| 变量名 | 说明 |
+|--------|------|
+| `NO_COLOR` | 非空时禁用颜色（conventions §3.3） |
+
+## 8. 错误处理策略
+
+### 8.1 命令未找到
+
+- 启动子进程前使用 `exec.LookPath` 检查可执行文件是否存在。
+- 未找到 → 立即报错，**不进入重试循环**（重试也不会有不同结果），退出码 127。
+
+### 8.2 子进程启动失败
+
+- `exec.Command.Start()` 返回错误（如权限不足、文件非可执行格式）→ 视为命令退出码 126（shell 惯例：found but not executable），进入重试判定。
+
+### 8.3 超时终止
+
+- 单次 `--timeout`：使用 `context.WithTimeout` 控制子进程生命周期；超时后发送 kill 信号（§9 平台差异），标记 `timed_out=true`，该次退出码视为 124，继续重试判定。
+- 全局 `--timeout-total`：维护全局 deadline context，超时后终止当前子进程并**跳出重试循环**，最终退出码 124。
+
+### 8.4 信号处理
+
+- retryx 收到 SIGINT/SIGTERM 时：转发信号给当前子进程，等待子进程退出，然后 retryx 自身以退出码 130（SIGINT）/ 143（SIGTERM）退出（shell 惯例）。
+- **不重试**信号终止（非命令逻辑失败）。
+
+### 8.5 `--retry-on-stderr` 实现
+
+- 使用 `io.TeeReader` 在透传命令 stderr 的同时，将内容喂给 `regexp.Regexp` 匹配器。
+- 为避免无限缓冲：按行扫描（`bufio.Scanner`），任一行匹配即标记本次为"stderr 命中"。
+- 命令退出后综合判定：`should_retry = exit_code_retryable OR stderr_matched`（`fail_on_exit` 一票否决）。
+- 正则编译失败（非法 RE2 语法）→ 输入无效（退出码 3），**在启动子进程前即校验**。
+
+## 9. 平台差异（进程树终止）
+
+子进程超时或被信号终止时，须确保子进程**及其派生的子进程树**全部被终止，避免孤儿进程。
+
+| 平台 | 终止策略 | Go 实现 |
+|------|----------|---------|
+| Linux | 创建新进程组（`Setpgid`），kill 整个进程组 | `syscall.SysProcAttr{Setpgid: true}` + `syscall.Kill(-pgid, SIGKILL)` |
+| macOS | 同 Linux（POSIX 进程组） | 同上 |
+| Windows | 创建 Job Object，终止 Job 内所有进程 | `windows.CreateJobObject` + `windows.AssignProcessToJobObject` + `windows.TerminateJobObject`；或使用 `cmd.Process.Kill()`（仅杀直接子进程，已知限制） |
+
+**v0.1 Windows 裁决**：使用 `os.Process.Kill()` 终止直接子进程；进程树终止（Job Object）延后到 v0.2（需 `golang.org/x/sys/windows` 依赖评估）。文档记录此已知限制。
+
+平台差异通过构建标签文件拆分（`process_unix.go` / `process_windows.go`），由 `core` 暴露统一接口。
+
+## 10. 非目标
+
+- ❌ 不做 `--condition`（Starlark/CEL 表达式条件引擎）——引入脚本运行时过重，v0.1 用 `--retry-on-exit` + `--retry-on-stderr` 覆盖主要场景（§3.2），完整条件表达式延后。
+- ❌ 不做 `--hold-stdout` / `--hold-stderr`（输出缓冲后重放）——破坏管道实时性，v0.1 透传即可。
+- ❌ 不做 `--replay-stdin`（stdin 重放给每次尝试）——stdin 是流式一次性的，缓冲并重放需大量内存且语义复杂。
+- ❌ 不做 `--reset`（退避重置：连续成功 N 次后重置退避计数器）——v0.1 只有单次命令执行，无"连续成功"概念。
+- ❌ 不做 `--fib`（Fibonacci 退避）——三种策略已覆盖主流需求。
+- ❌ 不做 `--seed`（可复现随机种子）——jitter 目的是打散并发，可复现性与其矛盾。
+- ❌ 不做 `--fail-script`（失败后执行回调脚本）——属编排系统职责，不是重试器的。
+- ❌ 不做并行命令执行——retryx 的语义是"重试同一个命令"，非"并行跑多个命令"。
+- ❌ 不做配置文件支持——所有参数通过 CLI flag 传入，保持单一调用姿势。
+- ❌ 不做 stdin 批处理（`-` 读入多条命令）——v0.1 一次只执行一条命令。
+- ❌ 不做 man 页 / shell 补全脚本（v0.1 仅 `--help`，未来按需）。
+
+## 11. 依赖评估
+
+按 [conventions.md §10](../conventions.md) 依赖选型评估框架（六列硬格式）。Go 线"AOT 兼容性"列填 **N/A**。
+
+| 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
+|----|------|------|------|----------|-----------|
+| `github.com/spf13/pflag` | CLI 参数解析（短/长 flag、`-vv` 计数） | v1.0.x（最新稳定） | 标准库 `flag`；Cobra | 复用 sizex 已引入的 pflag：retryx 需成对短/长 flag（`-n/--max-attempts`、`-d/--delay`、`-b/--backoff`、`-j/--jitter`、`-t/--timeout`）与 `-vv` 计数叠加，标准库 `flag` 不支持；Cobra 对平坦工具过重 | N/A |
+| `os/exec` | 子进程执行与生命周期管理 | 标准库 | — | Go 标准库，`Command`/`LookPath`/`Process.Kill` 覆盖需求 | N/A |
+| `time` | 计时、延迟、duration 解析 | 标准库 | — | `time.ParseDuration` 原生支持 Go duration 格式；`time.Timer`/`time.After` 用于延迟 | N/A |
+| `math/rand/v2` | jitter 随机数生成 | 标准库 | — | Go 1.22+ `math/rand/v2` 提供 `Float64()` 均匀分布，无需手动 seed | N/A |
+| `regexp` | `--retry-on-stderr` 正则匹配 | 标准库 | — | Go RE2 语法，编译期校验、无回溯爆炸风险 | N/A |
+| `context` | 超时控制（单次 + 全局） | 标准库 | — | `context.WithTimeout`/`WithDeadline` 与 `exec.CommandContext` 原生集成 | N/A |
+| `encoding/json` | JSON 机器轨序列化 | 标准库 | — | 配 `SetEscapeHTML(false)`，对齐 sizex 做法 | N/A |
+| `bufio` | stderr 逐行扫描（`--retry-on-stderr`） | 标准库 | — | `bufio.Scanner` 按行读取，配合 `io.TeeReader` 透传+匹配 | N/A |
+| `syscall` / `os` | 进程组管理（Unix）与信号处理 | 标准库 | — | `Setpgid`/`Kill(-pgid)` 终止进程树 | N/A |
+
+除 pflag 外全部为 Go 标准库，**无第三方重试库依赖**（核心退避/重试逻辑自行实现，代码量小且可控，避免引入不必要的抽象层）。pflag 已在 `go.mod` 中（sizex 共享），无新增 module 依赖。
+
+## 12. 架构
+
+### 12.1 目录结构
+
+复用 sizex 已建立的 `xutils-go/` 单 module 布局：
+
+```
+xutils-go/
+├─ go.mod                     # 单 module（已有，pflag 已声明）
+├─ cmd/
+│  └─ retryx/
+│     └─ main.go              # 薄入口：调用 internal/retryx/cli.Run()，os.Exit(退出码)
+└─ internal/
+   ├─ cli/ core/ output/      # sizex 包，本工具不改动
+   └─ retryx/                 # 独立包：分层对齐 cli/core/output，但不与 sizex 混包（§12.3）
+      ├─ cli/
+      │  ├─ cli.go            # pflag 装配、全局选项结构、组合校验、颜色/TTY 检测
+      │  ├─ help.go           # --help 示例常量
+      │  └─ testdata/golden/  # 稳定输出的 golden（如 --help）
+      ├─ core/
+      │  ├─ retry.go          # 重试调度主循环（纯逻辑，I/O 通过接口注入）
+      │  ├─ backoff.go        # 退避公式计算（纯函数）
+      │  ├─ report.go         # RetryReport 数据模型
+      │  ├─ process.go        # 子进程执行接口（跨平台统一）
+      │  ├─ process_unix.go   # Unix 进程组管理
+      │  └─ process_windows.go# Windows 进程终止（v0.1 仅 Kill 直接子进程）
+      └─ output/
+         ├─ human.go          # 人类轨渲染（进度信息）
+         └─ json.go           # JSON 轨渲染（envelope）
+```
+
+### 12.2 分层职责
+
+| 层 | 职责 | 禁止 |
+|----|------|------|
+| `cmd/retryx/main.go` | 薄入口：调用 `cli.Run()` → `os.Exit(code)` | 不含业务逻辑 |
+| `internal/cli` | pflag 定义/解析、选项组合校验、颜色/TTY 检测、阶段化调度 | 不含退避计算逻辑 |
+| `internal/core` | 退避公式（纯函数）、重试循环调度、RetryReport 数据模型、子进程接口 | **禁止依赖 cli/output 包**，用接口注入 I/O |
+| `internal/output` | 人类轨/JSON 轨双轨渲染，共用 core 的同一 RetryReport struct | 不含重试逻辑 |
+
+### 12.3 共享库延迟提取裁决
+
+与 sizex §7.1 裁决一致：v0.1 阶段 `internal/{cli,core,output}` 中 retryx 与 sizex 的代码**结构相似但内容不同**（sizex 是文件遍历，retryx 是进程调度），不存在"因同一原因一起变化的相同代码"。**不提取**跨工具共享库。当第三个 Go 工具（waitx）落地后，若出现真正重复的 ExitCodes 常量 / 颜色检测 / envelope 渲染，届时再提取为 `internal/cliout`。
+
+## 13. 测试策略
+
+对齐 conventions §6 三层测试体系。Go 线用 `go test` + `testdata/` golden files。
+
+### 13.1 核心纯函数单元测试（`internal/core`）
+
+- **退避计算**：给定 `base_delay`、`backoff` 策略、`factor`、`n`、`max_delay`，验证 `attempt_delay(n)` 精确值（jitter 关闭时）。
+- **jitter 范围**：开启 jitter 时，多次采样验证结果落在 `[delay×0.75, delay×1.25]` 区间。
+- **退出码判定**：`--retry-on-exit` 白名单 / `--fail-on-exit` 黑名单 / 默认（非0全重试）的 should_retry 逻辑。
+- **全局超时计算**：deadline 耗尽后不再发起新尝试。
+
+### 13.2 命令级 golden 测试（`testdata/`，双轨覆盖）
+
+- 使用**确定性脚本**作为被测命令（如 `sh -c "exit 1"` / `cmd /C exit 1`），避免真实 I/O 不确定性。
+- 覆盖人类轨与 `--json` 轨两套 golden。
+- **计时容差**：golden 比对时 `duration_ms`/`total_duration_ms`/`delay_before_ms` 字段采用**结构断言**（字段存在、类型正确、非负），不写死精确毫秒值。
+- `--backoff constant/linear/exponential` × `--max-attempts 1/3/5` 组合逐一覆盖。
+
+### 13.3 跨平台显式用例（conventions §6 末条硬要求）
+
+- 进程终止：Unix 进程组 kill / Windows `Process.Kill()`，子进程超时后确实被终止（无孤儿）。
+- 信号转发：SIGINT 时子进程收到信号并退出（Unix 专属测试，Windows skip）。
+- 路径分隔符：命令参数含路径时 Windows `/` 与 `\` 均正确传递。
+- 换行：stderr 逐行扫描在 CRLF（Windows）与 LF（Unix）下均正确匹配。
+
+### 13.4 退出码用例
+
+| 退出码 | 测试场景 |
+|--------|----------|
+| 0 | 命令首次成功 / 重试后成功 |
+| 透传 | 重试耗尽，透传最后一次退出码（如 1、2、自定义码） |
+| 2 | `--max-attempts 0` / 未知 flag / 缺少 `--` |
+| 3 | `--delay notaduration` / `--retry-on-stderr "[invalid"` |
+| 124 | `--timeout-total 1s` + 命令 `sleep 10` |
+| 127 | `retryx -- nonexist-command-xyz` |
+
+### 13.5 示例即契约（conventions §6 / AGENTS 铁律）
+
+§3.4 的**每一条 `--help` 示例都有对应测试**：逐条以确定性命令运行，断言 stdout/stderr 结构与退出码（计时数值以容差断言，不硬编码）。
+
+### 13.6 smoke 探索（第三层，不阻塞构建）
+
+`scripts/smoke.ps1` 需纳入 retryx（联动修改面：`-Tool` ValidateSet 加入 `'retryx'`，Go 产物定位逻辑复用 sizex 已建立的 `dist/` 分支）。
+
+## 14. 发布
+
+### 14.1 单文件二进制与交叉编译
+
+- 发布形态：交叉编译单二进制，目标平台 `win-x64` / `linux-x64` / `osx-arm64`（conventions §7）。
+- 静态编译：`CGO_ENABLED=0`，产出无 C 运行时依赖的静态单文件。
+- 复用 `.github/workflows/release-go.yml`，标签白名单增加 `retryx-v*`。
+
+构建示例：
+
+```bash
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/retryx.exe ./cmd/retryx
+CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -o dist/retryx     ./cmd/retryx
+CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
+```
+
+| 目标 | 产物命名 |
+|------|----------|
+| `win-x64` | `retryx.exe` |
+| `linux-x64` / `osx-arm64` | `retryx` |
+
+### 14.2 版本与标签
+
+- 版本 `v0.1.0`，独立附注标签 `retryx-v0.1.0`（conventions §7、AGENTS 铁律"独立版本标签"）。
+- `-V/--version` 输出 `retryx 0.1.0`。
+
+## 15. 退出码表
+
+退出码语义严格继承 conventions §2，本表只填 retryx 的触发场景，不改写 0-5/124 的含义。
+
+| 退出码 | 含义 | retryx 触发场景 |
+|--------|------|----------------|
+| 0 | 成功 | 任一次尝试命令退出码 0（且不触发 `--retry-on-stderr`） |
+| 透传 | 最后一次命令退出码 | 重试耗尽（全部失败），透传最后一次命令退出码（可能是 1、2、或任意非0值） |
+| 2 | 用法错误 | 未知 flag、缺少 `--`、`--max-attempts < 1`、`--backoff` 非法值、`--backoff-factor < 1`、`--fail-on-exit` 与 `--retry-on-exit` 格式非法 |
+| 3 | 输入无效 | `--delay`/`--timeout`/`--timeout-total`/`--max-delay` duration 格式非法、`--retry-on-stderr` 正则编译失败 |
+| 10-63 | 工具自定义 | 暂无自定义（占位保留，retryx v0.1 未占用任何自定义退出码） |
+| 124 | 超时 | `--timeout-total` 全局超时触发；或最后一次尝试因 `--timeout` 超时且重试耗尽 |
+| 127 | 命令未找到 | `exec.LookPath` 未找到目标可执行文件 |
+
+v0.1 实际可能出现的退出码：**0、2、3、124、127，以及命令退出码透传值**（透传值范围 1-255，取决于被重试命令）。
+
+> **"透传"与固定退出码的关系**：retryx 的退出码空间分为两层——retryx 自身错误用固定码（2/3/124/127），命令执行结果用透传码。若命令最后一次退出码恰好为 2/3/124/127，调用方无法从退出码单独区分是 retryx 错误还是命令透传——这是**有意设计**（对齐 shell `timeout` 命令行为），`--json` 轨的 `error.code` 字段可消歧。

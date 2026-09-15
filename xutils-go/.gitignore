@@ -2,6 +2,8 @@
 /dist/
 /sizex
 /sizex.exe
+/retryx
+/retryx.exe
 
 # go work 本地文件（若开发者本地使用）
 go.work

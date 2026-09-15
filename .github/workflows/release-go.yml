@@ -1,14 +1,14 @@
-# Go 线交叉编译发布流水线（conventions §11 / sizex.md §9.1、§9.3）。
+# Go 线交叉编译发布流水线（conventions §11 / sizex.md §9.1、retryx.md §14）。
 # 仓库级共享文件：多工具共用一份，按标签前缀分工具触发（先合并者赢，后合并者 rebase，conventions §13.3）。
 #
 # 触发方式：
 #   - push（任意分支）/ pull_request：跑 go test 门禁（三平台矩阵——reparse tag、symlink/junction、
 #     CRLF/LF 行尾等平台专属用例需各平台实跑，交叉编译无法覆盖，conventions §6 末条）。
-#   - push 附注标签 sizex-v*（如 sizex-v0.1.0）：CGO_ENABLED=0 交叉编译三平台单二进制并发布 Release。
+#   - push 附注标签 sizex-v* / retryx-v*：CGO_ENABLED=0 交叉编译三平台单二进制并发布 Release。
 #
 # 与 release-dotnet.yml 的关键差异：Go 支持交叉编译（GOOS/GOARCH），发布 job 用单一 ubuntu runner
 # 即可产全部三平台，不必三平台矩阵；.NET Native AOT 不支持交叉编译才需各 RID 在对应平台编译。
-# 标签白名单 sizex-v* 与 release-dotnet.yml 的 pathx-v*/timex-v* 不重叠，两条 workflow 互不误触发。
+# 标签白名单 sizex-v*/retryx-v* 与 release-dotnet.yml 的 pathx-v*/timex-v* 不重叠，两条 workflow 互不误触发。
 name: release-go
 
 on:
@@ -17,6 +17,7 @@ on:
       - '**'
     tags:
       - 'sizex-v*'
+      - 'retryx-v*'
   pull_request:
 
 permissions:
@@ -54,10 +55,10 @@ jobs:
       - name: go test（三平台门禁，conventions §6）
         run: go test ./...
 
-  # 发布：仅 sizex-v* 标签触发，且门禁全绿后执行（needs: test）。
+  # 发布：仅 sizex-v* / retryx-v* 标签触发，且门禁全绿后执行（needs: test）。
   # 单一 ubuntu runner 经 GOOS/GOARCH 交叉编译三平台静态单二进制（CGO_ENABLED=0）。
   release:
-    if: startsWith(github.ref, 'refs/tags/sizex-v')
+    if: startsWith(github.ref, 'refs/tags/sizex-v') || startsWith(github.ref, 'refs/tags/retryx-v')
     needs: test
     runs-on: ubuntu-latest
     defaults:
@@ -70,7 +71,7 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
-      - name: 解析标签（sizex-v<semver> → TOOL / VERSION）
+      - name: 解析标签（<tool>-v<semver> → TOOL / VERSION）
         run: |
           tag="${GITHUB_REF_NAME}"
           tool="${tag%-v*}"
@@ -86,9 +87,9 @@ jobs:
       - name: 交叉编译三平台单二进制（CGO_ENABLED=0，-trimpath 去本地路径、-s -w strip 符号）
         run: |
           mkdir -p dist
-          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "dist/${TOOL}-${VERSION}-win-x64.exe"   ./cmd/sizex
-          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "dist/${TOOL}-${VERSION}-linux-x64"       ./cmd/sizex
-          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "dist/${TOOL}-${VERSION}-osx-arm64"       ./cmd/sizex
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "dist/${TOOL}-${VERSION}-win-x64.exe"   ./cmd/${TOOL}
+          CGO_ENABLED=0 GOOS=linux   GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "dist/${TOOL}-${VERSION}-linux-x64"       ./cmd/${TOOL}
+          CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o "dist/${TOOL}-${VERSION}-osx-arm64"       ./cmd/${TOOL}
 
       # 冒烟只能跑与 runner 同平台的 linux 产物（windows/darwin 产物在 ubuntu 上不可执行）；
       # 校验 --version 与标签同源（core.Version），再确认 --help 可用（conventions §11.2）。
