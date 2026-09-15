@@ -69,6 +69,9 @@ public class StatisticsTests
         Assert.Equal(0, s.AvgMs);
         Assert.Equal(0, s.MedianMs);
         Assert.Equal(0, s.TotalMs);
+        // 空输入不足 20 样本：百分位无定义，为 null
+        Assert.Null(s.P95Ms);
+        Assert.Null(s.P99Ms);
     }
 
     [Fact]
@@ -140,6 +143,42 @@ public class StatisticsTests
         TimingStatistics ordered = CommandTimer.ComputeStatistics(Timings(1, 2, 3));
         TimingStatistics shuffled = CommandTimer.ComputeStatistics(Timings(3, 1, 2));
         Assert.Equal(ordered.StddevMs, shuffled.StddevMs);
+    }
+
+    // ---- p95_ms/p99_ms：线性插值百分位数（样本不足 20 时为 null），全部用合成数据确定性断言 ----
+
+    [Fact]
+    public void Percentile_CountBelow20_ReturnsNull()
+    {
+        // 19 个样本不足 20：百分位统计意义不足，p95/p99 均为 null
+        double[] durations = [.. Enumerable.Range(1, 19).Select(i => (double)i)];
+        TimingStatistics s = CommandTimer.ComputeStatistics(Timings(durations));
+        Assert.Equal(19, s.Count);
+        Assert.Null(s.P95Ms);
+        Assert.Null(s.P99Ms);
+    }
+
+    [Fact]
+    public void Percentile_Count20_LinearInterpolation()
+    {
+        // 20 个样本 1.0..20.0（升序）：
+        // p95：rank=0.95*19=18.05 → sorted[18] + 0.05*(sorted[19]-sorted[18]) = 19 + 0.05*1 = 19.05
+        // p99：rank=0.99*19=18.81 → sorted[18] + 0.81*(sorted[19]-sorted[18]) = 19 + 0.81*1 = 19.81
+        double[] durations = [.. Enumerable.Range(1, 20).Select(i => (double)i)];
+        TimingStatistics s = CommandTimer.ComputeStatistics(Timings(durations));
+        Assert.Equal(20, s.Count);
+        Assert.Equal(19.05, s.P95Ms);
+        Assert.Equal(19.81, s.P99Ms);
+    }
+
+    [Fact]
+    public void Percentile_AllSameValues()
+    {
+        // 20 个相同值：插值两端相等，p95=p99=该值
+        double[] durations = [.. Enumerable.Repeat(7.0, 20)];
+        TimingStatistics s = CommandTimer.ComputeStatistics(Timings(durations));
+        Assert.Equal(7.0, s.P95Ms);
+        Assert.Equal(7.0, s.P99Ms);
     }
 
     [Fact]

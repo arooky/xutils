@@ -23,7 +23,7 @@ internal static class CommandTimer
     /// 超时（--timeout）触发时终止整个进程树并抛 <see cref="TimexException.Timeout"/>（退出码 124）。
     /// </summary>
     /// <param name="runIndex">轮次序号（1 起）；预热轮次传 0，其结果不纳入统计。</param>
-    /// <param name="collectResources">是否采集资源快照（仅 Windows 生效，其它平台为 null）。</param>
+    /// <param name="collectResources">是否采集资源快照（Windows/Linux/macOS 生效，其余平台为 null）。</param>
     internal static async Task<RunTiming> ExecuteOnceAsync(
         string fileName, string[] args, TimeSpan? timeout, int runIndex, CancellationToken ct,
         bool collectResources = false)
@@ -41,6 +41,22 @@ internal static class CommandTimer
             : CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutSource?.CancelAfter(timeout!.Value);
         CancellationToken effective = timeoutSource?.Token ?? ct;
+
+        // 资源采集平台闸门（三路分派）：Windows 需在进程存活期轮询采样峰值内存（退出后 .NET 关闭查询句柄不可读，见 ResourceSnapshot）；
+        // Linux/macOS 走 getrusage(RUSAGE_CHILDREN) 差值法（POSIX 保证 wait 返回前 rusage 已折入，无需轮询，仍走普通 WaitForExitAsync）；
+        // 其余平台降级为 null（等同 v0.2 行为）。
+        bool windowsPolling = collectResources && OperatingSystem.IsWindows();
+        bool unixCapture = collectResources && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS());
+        long peakWorkingSet = 0;
+        long peakPaged = 0;
+        // Unix 前快照在停表之前取：资源采集的 syscall 耗时不得混入挂钟时间（与停表后的 TryCapture/unixAfter 同理，设计文档 §9）。
+        // RUSAGE_CHILDREN 只在收割子进程时变化，故在 Start 之前取基线与 Start 之后等价，且预热轮的贡献已落在基线内（不会串入本轮差值）。
+        // 平台判定就地重写而非复用 unixCapture 布尔量：CA1416 不追踪布尔变量的平台语义。
+        UnixRUsage.RUsage? unixBefore = null;
+        if (collectResources && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()))
+        {
+            unixBefore = UnixRUsage.Capture();
+        }
 
         var stopwatch = Stopwatch.StartNew();
         try
@@ -63,13 +79,10 @@ internal static class CommandTimer
             throw TimexException.CommandFailed(fileName, e.Message);
         }
 
-        // 资源采集仅 Windows 生效：需在进程存活期轮询采样峰值内存（退出后 .NET 关闭查询句柄不可读，见 ResourceSnapshot）
-        bool captureResources = collectResources && OperatingSystem.IsWindows();
-        long peakWorkingSet = 0;
-        long peakPaged = 0;
+        // 等待退出：Windows 资源采集走轮询分支，其余情形（含 Unix 资源采集）走原始 WaitForExitAsync，计时路径与 v0.1 一致
         try
         {
-            if (captureResources)
+            if (windowsPolling)
             {
                 // 轮询等待：进程存活期间采样峰值内存，间隔从 1ms 指数退避至上限（早期密集捕获短命命令，
                 // 后期退避降低长命命令开销）；OS 内部维护真实峰值，WaitForExit(interval) 在退出时立即返回，不损计时精度。
@@ -99,10 +112,19 @@ internal static class CommandTimer
             throw TimexException.Timeout(fileName, timeout!.Value);
         }
         stopwatch.Stop();
-        // 资源采集在停表之后、进程 Dispose 之前：CPU 读取耗时不混入挂钟时间（conventions §3.1）
-        ResourceSnapshot? resources = captureResources
+        // Unix 后快照：WaitForExitAsync 返回即子进程已被收割，其 rusage 已折入 RUSAGE_CHILDREN。
+        // 位于停表之后，与 Windows 的 TryCapture 同理：采集耗时不混入挂钟时间（conventions §3.1）。
+        UnixRUsage.RUsage? unixAfter = null;
+        if (collectResources && (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS()))
+        {
+            unixAfter = UnixRUsage.Capture();
+        }
+        // 资源快照构建（三路分派）：任一平台采集失败均为 null，不影响计时结果与退出码
+        ResourceSnapshot? resources = windowsPolling
             ? ResourceSnapshot.TryCapture(process, peakWorkingSet, peakPaged)
-            : null;
+            : unixCapture
+                ? UnixRUsage.TryBuildDelta(unixBefore, unixAfter)
+                : null;
         // 毫秒保留三位小数：避免机器轨输出十余位无意义精度
         return new RunTiming(runIndex, Math.Round(stopwatch.Elapsed.TotalMilliseconds, 3), process.ExitCode, resources);
     }
@@ -115,7 +137,8 @@ internal static class CommandTimer
     internal static async Task<TimexResult> ExecuteAsync(
         string fileName, string[] args, int runs, int warmup,
         TimeSpan? timeout, CancellationToken ct, bool collectResources = false,
-        Action<RunTiming>? onRunCompleted = null)
+        Action<RunTiming>? onRunCompleted = null,
+        EnvironmentDto? environment = null)
     {
         for (int i = 0; i < warmup; i++)
         {
@@ -131,13 +154,14 @@ internal static class CommandTimer
         }
         // 顶层资源聚合（peak 取 max、CPU 取 avg）；未采集或全为 null 时聚合为 null（schema 形状稳定）
         ResourceSnapshot? aggregate = ResourceSnapshot.Aggregate(timings.Select(t => t.Resources));
-        return new TimexResult(FormatCommand(fileName, args), runs, warmup, timings, ComputeStatistics(timings), aggregate);
+        return new TimexResult(FormatCommand(fileName, args), runs, warmup, timings, ComputeStatistics(timings), aggregate, environment);
     }
 
     /// <summary>
     /// 统计计算（纯函数）：min/max/total 流式求得，median 对副本排序后取中位
     /// （偶数轮次取中间两值平均），stddev 以 Welford 在线算法在同一遍循环中累积
-    /// （数值稳定，避免“平方和 − 均值平方”的灾难性抵消）。汇总值同样保留三位小数，
+    /// （数值稳定，避免“平方和 − 均值平方”的灾难性抵消）。p95/p99 在排序副本上以线性插值求得
+    /// （样本不足 20 时为 null）。汇总值同样保留三位小数，
     /// 与逐轮耗时的精度一致，避免除法引入浮点尾差污染机器轨。空输入返回全 0 摘要。
     /// </summary>
     internal static TimingStatistics ComputeStatistics(IReadOnlyList<RunTiming> timings)
@@ -173,12 +197,17 @@ internal static class CommandTimer
             : (sorted[middle - 1] + sorted[middle]) / 2;
         // 样本标准差（N-1 无偏估计）；不足 2 个样本时方差无定义，按 0 呈现
         double stddev = timings.Count < 2 ? 0 : Math.Sqrt(m2 / (timings.Count - 1));
+        // 百分位数（线性插值）：样本不足 20 时为 null（统计意义不足）
+        double? p95 = Percentile(sorted, 0.95);
+        double? p99 = Percentile(sorted, 0.99);
         return new TimingStatistics(
             timings.Count, min, max,
             AvgMs: Math.Round(total / timings.Count, 3),
             MedianMs: Math.Round(median, 3),
             StddevMs: Math.Round(stddev, 3),
-            TotalMs: Math.Round(total, 3));
+            TotalMs: Math.Round(total, 3),
+            P95Ms: p95,
+            P99Ms: p99);
     }
 
     /// <summary>result.command 的呈现：含空白的 token 加引号，便于复制回 shell 复现。</summary>
@@ -212,5 +241,16 @@ internal static class CommandTimer
         {
             // 远程进程不支持进程树终止
         }
+    }
+
+    /// <summary>线性插值百分位数（与 numpy/hyperfine 默认一致）；样本不足 20 时返回 null（统计意义不足）。</summary>
+    private static double? Percentile(double[] sorted, double p)
+    {
+        if (sorted.Length < 20) return null;
+        double rank = p * (sorted.Length - 1);
+        int lower = (int)Math.Floor(rank);
+        double frac = rank - lower;
+        // lower+1 不越界：rank ≤ 0.99*(n-1) < n-1，故 lower ≤ n-2
+        return Math.Round(sorted[lower] + frac * (sorted[lower + 1] - sorted[lower]), 3);
     }
 }

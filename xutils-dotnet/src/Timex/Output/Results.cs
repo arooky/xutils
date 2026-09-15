@@ -2,32 +2,37 @@ using System.Text;
 
 namespace Timex;
 
-/// <summary>单轮计时结果（JSON schema：run, duration_ms, exit_code, resources）。run 为 1 起的轮次序号；resources 为可空资源快照（未开 --resources 或非 Windows 时为 null）。</summary>
+/// <summary>单轮计时结果（JSON schema：run, duration_ms, exit_code, resources）。run 为 1 起的轮次序号；resources 为可空资源快照（未开 --resources 或平台不支持采集时为 null）。</summary>
 internal sealed record RunTiming(int Run, double DurationMs, int ExitCode, ResourceSnapshot? Resources = null);
 
 /// <summary>
-/// 计时轮次的统计摘要（JSON schema：count, min_ms, max_ms, avg_ms, median_ms, stddev_ms, total_ms）。
+/// 计时轮次的统计摘要（JSON schema：count, min_ms, max_ms, avg_ms, median_ms, stddev_ms, total_ms, p95_ms, p99_ms）。
 /// 仅统计计时轮次，预热轮次不参与。stddev_ms 为样本标准差（N-1 无偏估计，count<2 时为 0）。
+/// p95_ms/p99_ms 为线性插值百分位数，样本不足 20 时为 null（统计意义不足）。
 /// </summary>
 internal sealed record TimingStatistics(
     int Count, double MinMs, double MaxMs,
-    double AvgMs, double MedianMs, double StddevMs, double TotalMs);
+    double AvgMs, double MedianMs, double StddevMs, double TotalMs,
+    double? P95Ms = null, double? P99Ms = null);
 
 /// <summary>
-/// timex 的 result（JSON schema：command, runs, warmup_runs, timings[], statistics, resources）。
+/// timex 的 result（JSON schema：command, runs, warmup_runs, timings[], statistics, resources, environment）。
 /// 人类轨与机器轨共用该数据模型（conventions §3.1：禁止两套逻辑）。
-/// resources 为顶层可空聚合（peak 取各轮最大、CPU 取各轮平均；未开 --resources 或非 Windows 时为 null）。
+/// resources 为顶层可空聚合（CPU 取各轮平均、峰值类取各轮最大；未开 --resources 或平台不支持采集时为 null）。
+/// environment 为环境快照（JSON 轨恒定输出；由 Cli 层采集注入，Core 不读环境）。
 /// </summary>
 internal sealed record TimexResult(
     string Command, int Runs, int WarmupRuns,
     IReadOnlyList<RunTiming> Timings, TimingStatistics Statistics,
-    ResourceSnapshot? Resources = null)
+    ResourceSnapshot? Resources = null,
+    EnvironmentDto? Environment = null)
 {
     /// <summary>
     /// 人类轨报告：单轮时为紧凑三行（命令 / 耗时 / 退出码），多轮时为逐轮表格 + 统计摘要。
     /// 颜色仅用于段标题与非 0 退出码的强调，无色时信息不丢失（conventions §3.3）。
+    /// 环境段仅在 -v 及以上（showEnvironment）时追加，默认人类轨不显示。
     /// </summary>
-    internal string ToHumanBlock(bool color, bool resourcesRequested = false)
+    internal string ToHumanBlock(bool color, bool resourcesRequested = false, bool showEnvironment = false)
     {
         var sb = new StringBuilder();
         sb.Append($"{Label("Command:", color)} {Command}\n");
@@ -55,26 +60,36 @@ internal sealed record TimexResult(
             }
 
             sb.Append($"\n{Label("Summary:", color)}\n");
-            foreach ((string Name, double Value) row in new[]
+            // p95/p99 在样本不足 20 时为 null（百分位统计意义不足），人类轨直接跳过该行，不留空行
+            foreach ((string Name, double? Value) row in new[]
             {
-                ("min", Statistics.MinMs),
+                ("min", (double?)Statistics.MinMs),
                 ("max", Statistics.MaxMs),
                 ("avg", Statistics.AvgMs),
                 ("median", Statistics.MedianMs),
                 ("stddev", Statistics.StddevMs),
+                ("p95", Statistics.P95Ms),
+                ("p99", Statistics.P99Ms),
                 ("total", Statistics.TotalMs),
             })
             {
-                sb.Append($"  {row.Name.PadRight(8)}{FormatMs(row.Value).PadLeft(width)} ms\n");
+                if (row.Value is null) continue;
+                sb.Append($"  {row.Name.PadRight(8)}{FormatMs(row.Value.Value).PadLeft(width)} ms\n");
             }
         }
         AppendResources(sb, color, resourcesRequested);
+        if (showEnvironment && Environment is not null)
+        {
+            AppendEnvironment(sb, color);
+        }
         return sb.ToString().TrimEnd('\n');
     }
 
     /// <summary>
-    /// 资源段（仅 --resources 开启时追加）：采集成功则列峰值内存（MiB，1 位小数）与
-    /// CPU user/sys/total（ms，1 位小数）；已请求但非 Windows 平台则追加一行不支持说明（采集失败静默）。
+    /// 资源段（仅 --resources 开启时追加）：采集成功则按平台列出字段集——
+    /// Windows 为峰值内存（MiB）+ CPU user/sys/total（ms）四行；Linux/macOS 为 max rss（MiB）+ CPU 三行
+    /// + 缺页/上下文切换四行（整数计数）；两者均以 1 位小数呈现时间与内存。已请求但平台不支持时追加一行说明，
+    /// 支持平台上采集失败（降级为 null）则静默——与 Windows 既有行为一致，不因采集异常污染结果轨。
     /// </summary>
     private void AppendResources(StringBuilder sb, bool color, bool resourcesRequested)
     {
@@ -84,17 +99,43 @@ internal sealed record TimexResult(
         }
         if (Resources is null)
         {
-            if (!OperatingSystem.IsWindows())
+            if (!ResourceSnapshot.PlatformSupported)
             {
                 sb.Append($"\n{Label("Resources:", color)} 当前平台不支持资源采集\n");
             }
             return;
         }
         sb.Append($"\n{Label("Resources:", color)}\n");
-        sb.Append($"  {"peak mem".PadRight(12)}{FormatMib(Resources.PeakWorkingSetBytes)} MiB\n");
-        sb.Append($"  {"cpu user".PadRight(12)}{Resources.UserCpuMs:F1} ms\n");
-        sb.Append($"  {"cpu sys".PadRight(12)}{Resources.PrivilegedCpuMs:F1} ms\n");
-        sb.Append($"  {"cpu total".PadRight(12)}{Resources.TotalCpuMs:F1} ms\n");
+        ResourceSnapshot r = Resources;
+        // 平台分派按数据而非按 OS：MaxRssBytes 非 null 即 Unix getrusage 差值法所得（见 ResourceSnapshot.IsUnix）
+        if (r.MaxRssBytes is not null)
+        {
+            // Unix 五个扩展字段由 UnixRUsage.TryBuildDelta 成组写入，?? 0 仅保证渲染永不抛异常
+            sb.Append($"  {"max rss".PadRight(12)}{FormatMib(r.MaxRssBytes.Value)} MiB\n");
+            sb.Append($"  {"cpu user".PadRight(12)}{r.UserCpuMs:F1} ms\n");
+            sb.Append($"  {"cpu sys".PadRight(12)}{r.PrivilegedCpuMs:F1} ms\n");
+            sb.Append($"  {"cpu total".PadRight(12)}{r.TotalCpuMs:F1} ms\n");
+            sb.Append($"  {"minflt".PadRight(12)}{r.MinorPageFaults ?? 0}\n");
+            sb.Append($"  {"majflt".PadRight(12)}{r.MajorPageFaults ?? 0}\n");
+            sb.Append($"  {"nvcsw".PadRight(12)}{r.VoluntaryContextSwitches ?? 0}\n");
+            sb.Append($"  {"nivcsw".PadRight(12)}{r.InvoluntaryContextSwitches ?? 0}\n");
+            return;
+        }
+        // Windows 路径（v0.2 起逐字节不变）
+        sb.Append($"  {"peak mem".PadRight(12)}{FormatMib(r.PeakWorkingSetBytes)} MiB\n");
+        sb.Append($"  {"cpu user".PadRight(12)}{r.UserCpuMs:F1} ms\n");
+        sb.Append($"  {"cpu sys".PadRight(12)}{r.PrivilegedCpuMs:F1} ms\n");
+        sb.Append($"  {"cpu total".PadRight(12)}{r.TotalCpuMs:F1} ms\n");
+    }
+
+    /// <summary>环境段（仅 -v 及以上时追加）：os/arch/cpus/memory/cwd，供复现性参考。</summary>
+    private void AppendEnvironment(StringBuilder sb, bool color)
+    {
+        sb.Append($"\n{Label("Environment:", color)}\n");
+        sb.Append($"  {"os".PadRight(12)}{Environment!.OsName} ({Environment.OsArch})\n");
+        sb.Append($"  {"cpus".PadRight(12)}{Environment.ProcessorCount}\n");
+        sb.Append($"  {"memory".PadRight(12)}{FormatMib(Environment.TotalMemoryBytes)} MiB\n");
+        sb.Append($"  {"cwd".PadRight(12)}{Environment.Cwd}\n");
     }
 
     /// <summary>-q 形态：只输出平均耗时的毫秒数（便于 <c>$(timex -q -- cmd)</c> 直接参与计算）。</summary>

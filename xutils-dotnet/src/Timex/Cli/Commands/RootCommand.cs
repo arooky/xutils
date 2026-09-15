@@ -20,7 +20,8 @@ internal static class RootCommand
           timex --runs 5 --warmup 1 -- dotnet build    1 轮预热 + 5 轮统计
           timex --timeout 10s -- long-running-app      超时 10s 后终止
           timex --json --runs 3 -- echo hello          JSON 机器轨输出
-          timex --runs 10 --resources -- dotnet build  10 轮统计 + 资源用量（Windows）
+          timex --runs 10 --resources -- dotnet build  10 轮统计 + 资源用量（Windows/Linux/macOS）
+          timex --runs 30 --json -- dotnet test        30 轮统计含 p95/p99 百分位与环境快照
         """;
 
     /// <summary>
@@ -60,7 +61,7 @@ internal static class RootCommand
         };
         var resourcesOption = new Option<bool>("--resources")
         {
-            Description = "采集被计时命令的资源用量（v0.2 仅 Windows 完整；其它平台字段为 null）",
+            Description = "采集被计时命令的资源用量（支持 Windows/Linux/macOS，字段集因平台而异；其余平台字段为 null）",
             DefaultValueFactory = _ => false,
         };
         // 被计时命令及其参数：未用 -- 分隔时由该参数收集（timex 不解释其内容）

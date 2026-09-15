@@ -67,7 +67,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Success, r.Exit);
-        Assert.Equal("timex 0.2.0\n", r.StdOut);
+        Assert.Equal("timex 0.3.0\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
@@ -78,6 +78,7 @@ public class CliTests
     [InlineData("timex --timeout 10s -- long-running-app")]
     [InlineData("timex --json --runs 3 -- echo hello")]
     [InlineData("timex --runs 10 --resources -- dotnet build")]
+    [InlineData("timex --runs 30 --json -- dotnet test")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -141,7 +142,7 @@ public class CliTests
 
         JsonElement root = Envelope(r.StdOut);
         Assert.Equal("timex", root.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", root.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", root.GetProperty("version").GetString());
         Assert.Equal("timex", root.GetProperty("command").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("error").ValueKind);
@@ -195,12 +196,65 @@ public class CliTests
         Assert.True(stddev.GetDouble() >= 0, $"stddev_ms 应非负，实际 {stddev.GetDouble()}");
     }
 
-    // ---- --resources：schema 稳定性（字段恒存在；Windows 采集到正峰值，其它平台为 null） ----
+    // ---- p95_ms/p99_ms：样本不足 20 时为 null，达 20 时为数值（两轨同源） ----
+
+    [Fact]
+    public void MultiRun_JsonStatistics_ContainsP95P99_Null()
+    {
+        // 样本不足 20（3 轮）：p95_ms/p99_ms 字段恒存在但为 null（schema 稳定，消费方无需判空）
+        CliResult r = Run(WithEcho("--json", "--runs", "3"));
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        JsonElement statistics = Envelope(r.StdOut).GetProperty("result").GetProperty("statistics");
+        Assert.True(statistics.TryGetProperty("p95_ms", out JsonElement p95), "statistics 应含 p95_ms");
+        Assert.True(statistics.TryGetProperty("p99_ms", out JsonElement p99), "statistics 应含 p99_ms");
+        Assert.Equal(JsonValueKind.Null, p95.ValueKind);
+        Assert.Equal(JsonValueKind.Null, p99.ValueKind);
+    }
+
+    [Fact]
+    public void MultiRun_JsonStatistics_ContainsP95P99_Values()
+    {
+        // 样本达 20 轮：p95_ms/p99_ms 为数值，且满足 p95 ≤ p99 ≤ max（百分位单调且不超过最大值，容差断言不断具体毫秒值）
+        CliResult r = Run(WithEcho("--json", "--runs", "20"));
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        JsonElement statistics = Envelope(r.StdOut).GetProperty("result").GetProperty("statistics");
+        Assert.True(statistics.TryGetProperty("p95_ms", out JsonElement p95), "statistics 应含 p95_ms");
+        Assert.True(statistics.TryGetProperty("p99_ms", out JsonElement p99), "statistics 应含 p99_ms");
+        Assert.Equal(JsonValueKind.Number, p95.ValueKind);
+        Assert.Equal(JsonValueKind.Number, p99.ValueKind);
+        double max = statistics.GetProperty("max_ms").GetDouble();
+        Assert.True(p95.GetDouble() <= p99.GetDouble(), $"p95 应 ≤ p99，实际 p95={p95.GetDouble()} p99={p99.GetDouble()}");
+        Assert.True(p99.GetDouble() <= max, $"p99 应 ≤ max，实际 p99={p99.GetDouble()} max={max}");
+    }
+
+    [Fact]
+    public void MultiRun_HumanTrack_ShowsP95P99_When20Runs()
+    {
+        // 样本达 20 轮：人类轨 Summary 段出现 p95/p99 行
+        CliResult r = Run(WithEcho("--no-color", "--runs", "20"));
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        Assert.Contains("Summary:", r.StdOut);
+        Assert.Contains("p95", r.StdOut);
+        Assert.Contains("p99", r.StdOut);
+    }
+
+    [Fact]
+    public void MultiRun_HumanTrack_NoP95P99_When3Runs()
+    {
+        // 样本不足 20（3 轮）：人类轨不呈现 p95/p99 行（与 --json 轨的 null 同源）
+        CliResult r = Run(WithEcho("--no-color", "--runs", "3"));
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        Assert.Contains("Summary:", r.StdOut);
+        Assert.DoesNotContain("p95", r.StdOut);
+        Assert.DoesNotContain("p99", r.StdOut);
+    }
+
+    // ---- --resources：schema 稳定性（字段恒存在；支持平台采集到正值，其余平台降级为 null） ----
 
     [Fact]
     public void Resources_JsonTrack_FieldsAlwaysPresent()
     {
-        // 用 Fixtures.Brief（非瞬间命令）确保 Windows 下轮询采样能确定性捕获到正峰值内存
+        // 用 Fixtures.Brief（非瞬间命令）确保 Windows 下轮询采样、Unix 下 getrusage 差值都能确定性采到非零值
         CliResult r = Run(WithCommand(Fixtures.Brief, "--json", "--resources"));
         Assert.Equal(ExitCodes.Success, r.Exit);
         JsonElement result = Envelope(r.StdOut).GetProperty("result");
@@ -210,16 +264,58 @@ public class CliTests
         Assert.True(timing0.TryGetProperty("resources", out JsonElement perRun), "timings[] 应含 resources");
         if (OperatingSystem.IsWindows())
         {
-            // Windows 完整采集：峰值工作集为正
+            // Windows 存活期轮询：峰值工作集为正，Unix 扩展字段恒存在但为 null
             Assert.Equal(JsonValueKind.Object, top.ValueKind);
             Assert.Equal(JsonValueKind.Object, perRun.ValueKind);
             Assert.True(top.GetProperty("peak_working_set_bytes").GetInt64() > 0);
+            Assert.Equal(JsonValueKind.Null, top.GetProperty("max_rss_bytes").ValueKind);
+            Assert.Equal(JsonValueKind.Null, top.GetProperty("minor_page_faults").ValueKind);
+        }
+        else if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        {
+            // Linux/macOS getrusage 差值法：max_rss_bytes 为正，Windows 专属峰值字段恒为 0
+            Assert.Equal(JsonValueKind.Object, top.ValueKind);
+            Assert.Equal(JsonValueKind.Object, perRun.ValueKind);
+            Assert.True(top.GetProperty("max_rss_bytes").GetInt64() > 0, $"Unix max_rss_bytes 应为正，实际 result：{top}");
+            Assert.Equal(0L, top.GetProperty("peak_working_set_bytes").GetInt64());
+            Assert.Equal(0L, top.GetProperty("peak_paged_memory_bytes").GetInt64());
+            Assert.True(top.GetProperty("user_cpu_ms").GetDouble() >= 0);
+            Assert.True(top.GetProperty("total_cpu_ms").GetDouble() >= 0);
+            Assert.Equal(JsonValueKind.Number, top.GetProperty("minor_page_faults").ValueKind);
+            Assert.Equal(JsonValueKind.Number, top.GetProperty("voluntary_context_switches").ValueKind);
         }
         else
         {
-            // 其它平台降级为 null（待 v0.3 getrusage spike）
+            // 其余平台降级为 null（schema 形状稳定，不抛异常）
             Assert.Equal(JsonValueKind.Null, top.ValueKind);
             Assert.Equal(JsonValueKind.Null, perRun.ValueKind);
+        }
+    }
+
+    [Fact]
+    public void Resources_JsonTrack_UnixFieldsPresentAsNullOnWindows()
+    {
+        // v0.3 schema 回归护栏：逐轮 resources 亦恒含五个 Unix 字段（Windows 上为 null），字段名与 snake_case 契约一致
+        CliResult r = Run(WithEcho("--json", "--resources"));
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        JsonElement perRun = Envelope(r.StdOut).GetProperty("result").GetProperty("timings")[0].GetProperty("resources");
+        if (perRun.ValueKind != JsonValueKind.Object)
+        {
+            // 不支持采集的平台：整个 resources 为 null，无字段可校
+            Assert.False(ResourceSnapshot.PlatformSupported);
+            return;
+        }
+        foreach (string field in new[]
+        {
+            "max_rss_bytes", "minor_page_faults", "major_page_faults",
+            "voluntary_context_switches", "involuntary_context_switches",
+        })
+        {
+            Assert.True(perRun.TryGetProperty(field, out JsonElement value), $"逐轮 resources 应恒含 {field}");
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.Equal(JsonValueKind.Null, value.ValueKind);
+            }
         }
     }
 
@@ -237,7 +333,7 @@ public class CliTests
     [Fact]
     public void Resources_MultiRun_JsonAggregatePeakIsMaxOfPerRunPeaks()
     {
-        // §2.3 示例 "timex --runs 10 --resources" 的核心语义——多轮聚合（peak 取各轮 max、CPU 取各轮 avg）
+        // §2.3 示例 "timex --runs 10 --resources" 的核心语义——多轮聚合（峰值类取各轮 max、CPU 取各轮 avg）
         // 在 CLI 层端到端走通。轮数取 3 只为控制测试耗时，聚合规则与轮数无关。
         const int runs = 3;
         // 用 Fixtures.Brief（非瞬间命令）：每轮都有足够存活期供轮询采样命中，避免亚毫秒进程漏采导致 flaky
@@ -249,9 +345,9 @@ public class CliTests
         Assert.Equal(runs, timings.GetArrayLength());
 
         JsonElement aggregate = result.GetProperty("resources");
-        if (!OperatingSystem.IsWindows())
+        if (!ResourceSnapshot.PlatformSupported)
         {
-            // 非 Windows：逐轮与顶层聚合一律降级为 null（schema 形状稳定，不抛异常）
+            // 不支持采集的平台：逐轮与顶层聚合一律降级为 null（schema 形状稳定，不抛异常）
             Assert.Equal(JsonValueKind.Null, aggregate.ValueKind);
             for (int i = 0; i < runs; i++)
             {
@@ -261,18 +357,35 @@ public class CliTests
         }
 
         Assert.Equal(JsonValueKind.Object, aggregate.ValueKind);
-        long[] perRunPeaks = new long[runs];
         double[] perRunUserCpu = new double[runs];
-        for (int i = 0; i < runs; i++)
+        if (OperatingSystem.IsWindows())
         {
-            JsonElement perRun = timings[i].GetProperty("resources");
-            Assert.Equal(JsonValueKind.Object, perRun.ValueKind);
-            perRunPeaks[i] = perRun.GetProperty("peak_working_set_bytes").GetInt64();
-            perRunUserCpu[i] = perRun.GetProperty("user_cpu_ms").GetDouble();
-            Assert.True(perRunPeaks[i] > 0, $"第 {i + 1} 轮峰值工作集应为正，实际 {perRunPeaks[i]}");
+            long[] perRunPeaks = new long[runs];
+            for (int i = 0; i < runs; i++)
+            {
+                JsonElement perRun = timings[i].GetProperty("resources");
+                Assert.Equal(JsonValueKind.Object, perRun.ValueKind);
+                perRunPeaks[i] = perRun.GetProperty("peak_working_set_bytes").GetInt64();
+                perRunUserCpu[i] = perRun.GetProperty("user_cpu_ms").GetDouble();
+                Assert.True(perRunPeaks[i] > 0, $"第 {i + 1} 轮峰值工作集应为正，实际 {perRunPeaks[i]}");
+            }
+            // 峰值内存：顶层聚合恒等于各轮最大值
+            Assert.Equal(perRunPeaks.Max(), aggregate.GetProperty("peak_working_set_bytes").GetInt64());
         }
-        // 峰值内存：顶层聚合恒等于各轮最大值
-        Assert.Equal(perRunPeaks.Max(), aggregate.GetProperty("peak_working_set_bytes").GetInt64());
+        else
+        {
+            // Linux/macOS：ru_maxrss 为高水位原值，顶层聚合取各轮最大（单调不减，即末轮值）
+            long[] perRunMaxRss = new long[runs];
+            for (int i = 0; i < runs; i++)
+            {
+                JsonElement perRun = timings[i].GetProperty("resources");
+                Assert.Equal(JsonValueKind.Object, perRun.ValueKind);
+                perRunMaxRss[i] = perRun.GetProperty("max_rss_bytes").GetInt64();
+                perRunUserCpu[i] = perRun.GetProperty("user_cpu_ms").GetDouble();
+                Assert.True(perRunMaxRss[i] > 0, $"第 {i + 1} 轮 max_rss_bytes 应为正，实际 {perRunMaxRss[i]}");
+            }
+            Assert.Equal(perRunMaxRss.Max(), aggregate.GetProperty("max_rss_bytes").GetInt64());
+        }
         // CPU 用户态：顶层聚合为各轮平均值（各分量独立三位取整，容差 1 个末位）
         double aggregateUserCpu = aggregate.GetProperty("user_cpu_ms").GetDouble();
         Assert.True(
@@ -283,33 +396,54 @@ public class CliTests
     // ---- --resources：人类轨 Resources 段（conventions §3.1 双轨同源，两轨都必须有断言） ----
 
     [Fact]
-    public void Resources_HumanTrack_WindowsShowsMetricRows_NonWindowsShowsPlatformNote()
+    public void Resources_HumanTrack_SupportedPlatformsShowMetricRows_OthersShowPlatformNote()
     {
         // 用 Fixtures.Brief（非瞬间命令）：确保 Windows 下轮询采样确定性命中，避免亚毫秒进程漏采导致 flaky
         CliResult r = Run(WithCommand(Fixtures.Brief, "--no-color", "--resources"));
         Assert.Equal(ExitCodes.Success, r.Exit);
-        if (!OperatingSystem.IsWindows())
+        if (!ResourceSnapshot.PlatformSupported)
         {
-            // 非 Windows：不产出指标块，只以一行说明代替（避免用户误以为字段丢失）
+            // 不支持的平台：不产出指标块，只以一行说明代替（避免用户误以为字段丢失）
             Assert.Contains("Resources:", r.StdOut);
             Assert.Contains("当前平台不支持资源采集", r.StdOut);
             Assert.DoesNotContain("peak mem", r.StdOut);
+            Assert.DoesNotContain("max rss", r.StdOut);
             return;
         }
-        // Windows：Resources: 段标题 + 四行指标（峰值内存 MiB，CPU user/sys/total ms），顺序即 Results.AppendResources
+        // 支持平台：Resources: 段标题 + 指标行，顺序即 Results.AppendResources
         string[] lines = r.StdOut.Split('\n');
         int title = Array.FindIndex(lines, line => line == "Resources:");
         Assert.True(title >= 0, $"人类轨应含 Resources: 段标题，实际 stdout：\n{r.StdOut}");
         string[] metrics = [.. lines[(title + 1)..].Select(line => line.Trim()).Where(line => line.Length > 0)];
-        Assert.Equal(4, metrics.Length);
-        Assert.StartsWith("peak mem", metrics[0]);
-        Assert.EndsWith("MiB", metrics[0]);
-        Assert.StartsWith("cpu user", metrics[1]);
-        Assert.EndsWith("ms", metrics[1]);
-        Assert.StartsWith("cpu sys", metrics[2]);
-        Assert.EndsWith("ms", metrics[2]);
-        Assert.StartsWith("cpu total", metrics[3]);
-        Assert.EndsWith("ms", metrics[3]);
+        if (OperatingSystem.IsWindows())
+        {
+            // Windows 四行（峰值内存 MiB，CPU user/sys/total ms），v0.2 起逐字节不变
+            Assert.Equal(4, metrics.Length);
+            Assert.StartsWith("peak mem", metrics[0]);
+            Assert.EndsWith("MiB", metrics[0]);
+            Assert.StartsWith("cpu user", metrics[1]);
+            Assert.EndsWith("ms", metrics[1]);
+            Assert.StartsWith("cpu sys", metrics[2]);
+            Assert.EndsWith("ms", metrics[2]);
+            Assert.StartsWith("cpu total", metrics[3]);
+            Assert.EndsWith("ms", metrics[3]);
+        }
+        else
+        {
+            // Linux/macOS 八行：max rss（MiB）+ CPU 三行（ms）+ 缺页/上下文切换四行（整数计数，无单位）
+            Assert.Equal(8, metrics.Length);
+            Assert.StartsWith("max rss", metrics[0]);
+            Assert.EndsWith("MiB", metrics[0]);
+            Assert.StartsWith("cpu user", metrics[1]);
+            Assert.EndsWith("ms", metrics[1]);
+            Assert.StartsWith("cpu sys", metrics[2]);
+            Assert.StartsWith("cpu total", metrics[3]);
+            Assert.StartsWith("minflt", metrics[4]);
+            Assert.StartsWith("majflt", metrics[5]);
+            Assert.StartsWith("nvcsw", metrics[6]);
+            Assert.StartsWith("nivcsw", metrics[7]);
+            Assert.DoesNotContain("peak mem", r.StdOut);
+        }
     }
 
     [Fact]
@@ -350,6 +484,47 @@ public class CliTests
         CliResult multi = Run(WithEcho("--no-color", "--runs", "2", "--warmup", "1"));
         Assert.Equal(ExitCodes.Success, multi.Exit);
         Assert.Contains("Runs: 2 (warmup 1)", multi.StdOut);
+    }
+
+    // ---- environment 环境快照（JSON 轨恒定输出；人类轨仅 -v 及以上显示） ----
+
+    [Fact]
+    public void JsonOutput_ContainsEnvironmentObject()
+    {
+        // --json 轨：result.environment 恒为对象，含 6 个子字段且类型正确（snake_case 命名策略）
+        CliResult r = Run(WithEcho("--json"));
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.True(result.TryGetProperty("environment", out JsonElement env), "result 应含 environment");
+        Assert.Equal(JsonValueKind.Object, env.ValueKind);
+        Assert.Equal(JsonValueKind.String, env.GetProperty("os_name").ValueKind);
+        Assert.Equal(JsonValueKind.String, env.GetProperty("os_version").ValueKind);
+        Assert.Equal(JsonValueKind.String, env.GetProperty("os_arch").ValueKind);
+        Assert.Equal(JsonValueKind.Number, env.GetProperty("processor_count").ValueKind);
+        Assert.Equal(JsonValueKind.Number, env.GetProperty("total_memory_bytes").ValueKind);
+        Assert.Equal(JsonValueKind.String, env.GetProperty("cwd").ValueKind);
+        Assert.True(env.GetProperty("processor_count").GetInt32() > 0);
+    }
+
+    [Fact]
+    public void HumanTrack_Default_NoEnvironment()
+    {
+        // 默认人类轨：不显示 Environment: 段（仅 -v 及以上才追加）
+        CliResult r = Run(WithEcho("--no-color"));
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        Assert.DoesNotContain("Environment:", r.StdOut);
+    }
+
+    [Fact]
+    public void HumanTrack_Verbose_ShowsEnvironment()
+    {
+        // -v 人类轨：stdout 追加 Environment: 段（os/cpus/memory/cwd），与 --json 轨同源
+        CliResult r = Run(WithEcho("-v", "--no-color"));
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        Assert.Contains("Environment:", r.StdOut);
+        Assert.Contains("os", r.StdOut);
+        Assert.Contains("cpus", r.StdOut);
+        Assert.Contains("cwd", r.StdOut);
     }
 
     // ---- -q/--quiet：仅平均耗时的毫秒数 ----
@@ -394,14 +569,14 @@ public class CliTests
         Assert.Equal(ExitCodes.Success, r.Exit);
         // 开启态：ConfigNote 尾段为“资源采集 开”
         Assert.Contains("资源采集 开", r.StdErr);
-        if (OperatingSystem.IsWindows())
+        if (ResourceSnapshot.PlatformSupported)
         {
-            // Windows 可采集：不得出现平台不支持提示
+            // Windows/Linux/macOS 均可采集：不得出现平台不支持提示
             Assert.DoesNotContain("当前平台不支持资源采集", r.StdErr);
         }
         else
         {
-            // 非 Windows：追加一行显式提示，说明字段为 null 而非丢失
+            // 其余平台：追加一行显式提示，说明字段为 null 而非丢失
             Assert.Contains("timex: 当前平台不支持资源采集，字段为 null", r.StdErr);
         }
     }
@@ -416,22 +591,24 @@ public class CliTests
         Assert.Contains("Exit code: 3", r.StdOut);
     }
 
-    // ---- -vv（Verbose≥2）：每轮资源诊断写 stderr（仅 --resources 且 Windows；纯字符串断言） ----
+    // ---- -vv（Verbose≥2）：每轮资源诊断写 stderr（仅 --resources 且平台支持采集；纯字符串断言） ----
 
     [Fact]
     public void VeryVerbose_Resources_PrintsPerRunDiagnostic()
     {
         CliResult r = Run(WithEcho("-vv", "--no-color", "--resources"));
         Assert.Equal(ExitCodes.Success, r.Exit);
-        if (!OperatingSystem.IsWindows())
+        if (!ResourceSnapshot.PlatformSupported)
         {
-            // 非 Windows 不采集资源，-vv 也不打印资源诊断
+            // 不支持采集的平台 Resources 为 null，-vv 也不打印资源诊断
             Assert.DoesNotContain("峰值内存", r.StdErr);
+            Assert.DoesNotContain("最大常驻", r.StdErr);
             return;
         }
         Assert.Contains("第 1 轮：CPU 用户态", r.StdErr);
         Assert.Contains("内核态", r.StdErr);
-        Assert.Contains("峰值内存", r.StdErr);
+        // 内存行文案按平台分派：Windows 报峰值工作集，Linux/macOS 报 ru_maxrss 高水位
+        Assert.Contains(OperatingSystem.IsWindows() ? "峰值内存" : "最大常驻", r.StdErr);
         Assert.Contains("MiB", r.StdErr);
     }
 
@@ -442,6 +619,7 @@ public class CliTests
         CliResult r = Run(WithEcho("-vv", "--no-color"));
         Assert.Equal(ExitCodes.Success, r.Exit);
         Assert.DoesNotContain("峰值内存", r.StdErr);
+        Assert.DoesNotContain("最大常驻", r.StdErr);
     }
 
     [Fact]

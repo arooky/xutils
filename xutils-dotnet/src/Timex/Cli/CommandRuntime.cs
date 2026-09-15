@@ -66,11 +66,13 @@ internal static class CommandRuntime
             Action<RunTiming>? onRunCompleted = ctx.Verbose >= 2 && !ctx.Quiet
                 ? timing => ResourceRunNote(ctx, timing)
                 : null;
-            TimexResult result = await CommandTimer.ExecuteAsync(tokens[0], tokens[1..], runs, warmup, timeout, ct, collectResources, onRunCompleted);
+            // 环境快照采集（Cli 层副作用）：每次调用尽力捕获一次（异常降级为 null），注入 Core 供 JSON 轨 result.environment 输出
+            EnvironmentDto? env = EnvironmentProbe.TryCapture();
+            TimexResult result = await CommandTimer.ExecuteAsync(tokens[0], tokens[1..], runs, warmup, timeout, ct, collectResources, onRunCompleted, env);
 
             Console.WriteLine(ctx.Json
                 ? JsonOut.Envelope(result)
-                : ctx.Quiet ? result.ToQuietLine() : result.ToHumanBlock(ctx.Color, collectResources));
+                : ctx.Quiet ? result.ToQuietLine() : result.ToHumanBlock(ctx.Color, collectResources, showEnvironment: ctx.Verbose >= 1));
             FailedRunNote(ctx, result);
             // 计时成功即 0：被计时命令自身的非 0 退出码只体现在结果数据中
             return ExitCodes.Success;
@@ -124,16 +126,17 @@ internal static class CommandRuntime
         }
         string timeoutNote = timeoutText is null ? "无超时" : $"单轮超时 {timeoutText}";
         Console.Error.WriteLine($"{JsonOut.ToolName}: 计时 {runs} 轮，预热 {warmup} 轮，{timeoutNote}，资源采集 {(collectResources ? "开" : "关")}");
-        // 非 Windows 平台不支持资源采集：已请求时显式提示，避免用户误以为字段丢失
-        if (collectResources && !OperatingSystem.IsWindows())
+        // 平台不支持资源采集：已请求时显式提示，避免用户误以为字段丢失（Windows/Linux/macOS 均支持，名单见 ResourceSnapshot.PlatformSupported）
+        if (collectResources && !ResourceSnapshot.PlatformSupported)
         {
             Console.Error.WriteLine($"{JsonOut.ToolName}: 当前平台不支持资源采集，字段为 null");
         }
     }
 
     /// <summary>
-    /// -vv 每轮资源诊断：仅 Verbose≥2、非 -q、且该轮成功采到资源（即已开 --resources 且 Windows，Resources 非 null）
-    /// 时打印；未开 --resources 或非 Windows 时 Resources 为 null，自然不打印。峰值内存以 MiB、1 位小数呈现。
+    /// -vv 每轮资源诊断：仅 Verbose≥2、非 -q、且该轮成功采到资源（即已开 --resources 且平台支持，Resources 非 null）
+    /// 时打印；未开 --resources 或平台不支持/采集降级时 Resources 为 null，自然不打印。
+    /// 字段集按平台分派（与人类轨 Resources 段同源）：Windows 报峰值内存，Linux/macOS 报最大常驻集，均以 MiB、1 位小数呈现。
     /// </summary>
     internal static void ResourceRunNote(RunContext ctx, RunTiming timing)
     {
@@ -142,6 +145,16 @@ internal static class CommandRuntime
             return;
         }
         ResourceSnapshot resources = timing.Resources;
+        if (resources.MaxRssBytes is not null)
+        {
+            // Unix（getrusage 差值法）：无工作集概念，以 ru_maxrss 高水位代替峰值内存
+            double maxRssMib = resources.MaxRssBytes.Value / (1024.0 * 1024.0);
+            Console.Error.WriteLine(
+                $"{JsonOut.ToolName}: 第 {timing.Run} 轮：CPU 用户态 {resources.UserCpuMs:F1} ms / " +
+                $"内核态 {resources.PrivilegedCpuMs:F1} ms / 最大常驻 {maxRssMib:F1} MiB");
+            return;
+        }
+        // Windows（存活期轮询）：文案与 v0.2 逐字节一致
         double peakMib = resources.PeakWorkingSetBytes / (1024.0 * 1024.0);
         Console.Error.WriteLine(
             $"{JsonOut.ToolName}: 第 {timing.Run} 轮：CPU 用户态 {resources.UserCpuMs:F1} ms / " +
