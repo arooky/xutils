@@ -1,0 +1,80 @@
+// Package core 是 waitx 的核心层：等待循环、三种只读探测与 WaitReport 数据模型。
+//
+// 独立于 sizex 的 internal/core 与 retryx 的 internal/retryx/core。
+// 禁止依赖 cli/output；时钟、睡眠与探测通过接口注入。
+package core
+
+import "time"
+
+const (
+	ToolName    = "waitx"
+	Version     = "0.1.0"
+	CommandName = "waitx"
+)
+
+const (
+	ExitOK           = 0
+	ExitNotReady     = 1
+	ExitUsage        = 2
+	ExitInvalidInput = 3
+	ExitPermission   = 5
+	ExitTimeout      = 124
+	ExitInterrupted  = 130
+	ExitSigTerm      = 143
+)
+
+const (
+	CodeNotReady         = "not_ready"
+	CodeTimeout          = "timeout"
+	CodeUsageError       = "usage_error"
+	CodeInvalidInput     = "invalid_input"
+	CodePermissionDenied = "permission_denied"
+)
+
+// Kind 是目标类型名词（平坦式位置参数，不是子命令）。
+type Kind string
+
+const (
+	KindFile Kind = "file"
+	KindTCP  Kind = "tcp"
+	KindHTTP Kind = "http"
+)
+
+const contentWindow = 1 << 20 // 1 MiB，--contains 读写窗口（设计文档 §2.3）
+
+const onceZeroProbeTimeout = 5 * time.Second
+
+// WaitReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
+type WaitReport struct {
+	Kind        string   `json:"kind"`
+	Target      string   `json:"target"`
+	Satisfied   bool     `json:"satisfied"`
+	Once        bool     `json:"once"`
+	Attempts    int      `json:"attempts"`
+	ElapsedMs   float64  `json:"elapsed_ms"`
+	TimeoutMs   *float64 `json:"timeout_ms"`
+	IntervalMs  float64  `json:"interval_ms"`
+	LastMessage string   `json:"last_message"`
+}
+
+// Error 是 waitx 自身的结构化错误。
+type Error struct {
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// DurationMs 把 duration 转为毫秒浮点。
+func DurationMs(d time.Duration) float64 {
+	return float64(d) / float64(time.Millisecond)
+}
+
+// TimeoutMsPtr 在 timeout=0（不限时）时返回 nil，否则返回毫秒指针。
+func TimeoutMsPtr(d time.Duration) *float64 {
+	if d <= 0 {
+		return nil
+	}
+	ms := DurationMs(d)
+	return &ms
+}

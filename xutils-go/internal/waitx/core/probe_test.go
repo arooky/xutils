@@ -1,0 +1,171 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestProbeFileExistsAndContains(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "ready.txt")
+	if err := os.WriteFile(p, []byte("hello Application started\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := probeFile(context.Background(), p, "")
+	if !r.OK || r.Message != "exists" {
+		t.Fatalf("exists: %+v", r)
+	}
+	r = probeFile(context.Background(), p, "Application started")
+	if !r.OK || r.Message != "contains" {
+		t.Fatalf("contains: %+v", r)
+	}
+	r = probeFile(context.Background(), p, "nope")
+	if r.OK || r.Message != "missing substring" {
+		t.Fatalf("missing: %+v", r)
+	}
+	r = probeFile(context.Background(), filepath.Join(dir, "nope"), "")
+	if r.OK || r.Message != "not found" {
+		t.Fatalf("missing file: %+v", r)
+	}
+}
+
+func TestProbeFileContainsWindowTail(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "big.log")
+	f, err := os.Create(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 前部填充超过 1MiB，针在尾部。
+	chunk := bytes.Repeat([]byte("x"), 64*1024)
+	written := 0
+	for written < contentWindow+1024 {
+		n, werr := f.Write(chunk)
+		if werr != nil {
+			t.Fatal(werr)
+		}
+		written += n
+	}
+	if _, err := f.WriteString("NEEDLE-AT-TAIL"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	r := probeFile(context.Background(), p, "NEEDLE-AT-TAIL")
+	if !r.OK {
+		t.Fatalf("尾部窗口应命中：%+v", r)
+	}
+	r = probeFile(context.Background(), p, "NEEDLE-AT-HEAD")
+	if r.OK {
+		t.Fatalf("头部超出窗口不应命中：%+v", r)
+	}
+}
+
+func TestProbeFileContainsCRLFAndLF(t *testing.T) {
+	dir := t.TempDir()
+	lf := filepath.Join(dir, "lf.txt")
+	crlf := filepath.Join(dir, "crlf.txt")
+	if err := os.WriteFile(lf, []byte("a\nb\nready"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(crlf, []byte("a\r\nb\r\nready"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if r := probeFile(context.Background(), lf, "a\nb"); !r.OK {
+		t.Fatalf("LF 子串：%+v", r)
+	}
+	if r := probeFile(context.Background(), crlf, "a\r\nb"); !r.OK {
+		t.Fatalf("CRLF 子串：%+v", r)
+	}
+	if r := probeFile(context.Background(), crlf, "a\nb"); r.OK {
+		t.Fatalf("CRLF 文件不应被 LF 子串命中（不做换行规范化）")
+	}
+}
+
+func TestProbeFileWindowsSeparators(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("仅 Windows 路径分隔符")
+	}
+	dir := t.TempDir()
+	p := filepath.Join(dir, "x.txt")
+	if err := os.WriteFile(p, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	slash := strings.ReplaceAll(p, `\`, `/`)
+	if r := probeFile(context.Background(), slash, ""); !r.OK {
+		t.Fatalf("/ 分隔符应成功：%+v path=%s", r, slash)
+	}
+	if r := probeFile(context.Background(), p, ""); !r.OK {
+		t.Fatalf(`\ 分隔符应成功：%+v`, r)
+	}
+}
+
+func TestProbeTCPLocal(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	r := probeTCP(ctx, ln.Addr().String())
+	if !r.OK {
+		t.Fatalf("应连上本地监听：%+v", r)
+	}
+	r = probeTCP(ctx, "127.0.0.1:1")
+	if r.OK {
+		t.Fatalf("关闭端口不应成功：%+v", r)
+	}
+}
+
+func TestProbeHTTPHttptest(t *testing.T) {
+	ready := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			t.Errorf("方法应为 GET，得到 %s", r.Method)
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer ready.Close()
+	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, ready.URL, http.StatusFound)
+	}))
+	defer redir.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	r := probeHTTP(ctx, ready.URL, "", nil, false)
+	if !r.OK || !strings.Contains(r.Message, "status 200") {
+		t.Fatalf("2xx：%+v", r)
+	}
+	r = probeHTTP(ctx, ready.URL, `"ok":true`, nil, false)
+	if !r.OK {
+		t.Fatalf("contains：%+v", r)
+	}
+	r = probeHTTP(ctx, ready.URL, "nope", nil, false)
+	if r.OK {
+		t.Fatalf("缺子串应失败：%+v", r)
+	}
+	r = probeHTTP(ctx, ready.URL, "", []int{204}, false)
+	if r.OK {
+		t.Fatalf("期望 204 对 200 应失败：%+v", r)
+	}
+	r = probeHTTP(ctx, redir.URL, "", nil, false)
+	if r.OK {
+		t.Fatalf("不跟随重定向，3xx 默认不算满足：%+v", r)
+	}
+	r = probeHTTP(ctx, redir.URL, "", []int{302}, false)
+	if !r.OK {
+		t.Fatalf("expect-status 302 应满足：%+v", r)
+	}
+}

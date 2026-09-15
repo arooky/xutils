@@ -1,0 +1,236 @@
+package core
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+)
+
+// ProbeResult 是一次探测的结果。
+type ProbeResult struct {
+	OK        bool
+	Message   string
+	PermError bool
+	Verbose   string
+	Detail    string
+}
+
+// ProbeFunc 可注入的探测；nil 时按 Kind 使用真实探测。
+type ProbeFunc func(ctx context.Context) ProbeResult
+
+func probeFile(ctx context.Context, path, contains string) ProbeResult {
+	_ = ctx
+	fi, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return ProbeResult{OK: false, Message: "not found"}
+		}
+		if os.IsPermission(err) {
+			return ProbeResult{OK: false, Message: "permission denied", PermError: true}
+		}
+		return ProbeResult{OK: false, Message: err.Error()}
+	}
+	if contains == "" {
+		return ProbeResult{
+			OK:      true,
+			Message: "exists",
+			Detail:  fmt.Sprintf("size %d mode %s", fi.Size(), fi.Mode()),
+		}
+	}
+	if !fi.Mode().IsRegular() {
+		return ProbeResult{OK: false, Message: "not a regular file", Detail: fi.Mode().String()}
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		if os.IsPermission(err) {
+			return ProbeResult{OK: false, Message: "permission denied", PermError: true}
+		}
+		return ProbeResult{OK: false, Message: err.Error()}
+	}
+	defer f.Close()
+	window, err := readFileWindow(f, fi.Size())
+	if err != nil {
+		if os.IsPermission(err) {
+			return ProbeResult{OK: false, Message: "permission denied", PermError: true}
+		}
+		return ProbeResult{OK: false, Message: err.Error()}
+	}
+	if !bytes.Contains(window, []byte(contains)) {
+		return ProbeResult{
+			OK:      false,
+			Message: "missing substring",
+			Detail:  fmt.Sprintf("window %d bytes", len(window)),
+		}
+	}
+	return ProbeResult{
+		OK:      true,
+		Message: "contains",
+		Detail:  fmt.Sprintf("window %d bytes", len(window)),
+	}
+}
+
+func readFileWindow(f *os.File, size int64) ([]byte, error) {
+	if size <= contentWindow {
+		return io.ReadAll(io.LimitReader(f, size))
+	}
+	if _, err := f.Seek(size-contentWindow, io.SeekStart); err != nil {
+		return nil, err
+	}
+	return io.ReadAll(io.LimitReader(f, contentWindow))
+}
+
+func probeTCP(ctx context.Context, target string) ProbeResult {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "tcp", target)
+	if err != nil {
+		msg := shortenNetErr(err)
+		return ProbeResult{OK: false, Message: msg, Verbose: msg, Detail: err.Error()}
+	}
+	addr := conn.RemoteAddr().String()
+	_ = conn.Close()
+	return ProbeResult{OK: true, Message: "connected", Detail: "remote " + addr}
+}
+
+func probeHTTP(ctx context.Context, rawURL, contains string, expect []int, insecure bool) ProbeResult {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return ProbeResult{OK: false, Message: err.Error()}
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	if insecure {
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 契约：--insecure 显式跳过校验
+	}
+	client := &http.Client{
+		Transport: transport,
+		CheckRedirect: func(_ *http.Request, _ []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		msg := shortenNetErr(err)
+		return ProbeResult{OK: false, Message: msg, Verbose: msg, Detail: err.Error()}
+	}
+	defer resp.Body.Close()
+	window, readErr := readContentWindow(resp.Body)
+	if readErr != nil && !errors.Is(readErr, io.EOF) {
+		return ProbeResult{OK: false, Message: readErr.Error(), Detail: fmt.Sprintf("status %d", resp.StatusCode)}
+	}
+	if !statusMatches(resp.StatusCode, expect) {
+		return ProbeResult{
+			OK:      false,
+			Message: fmt.Sprintf("status %d", resp.StatusCode),
+			Detail:  fmt.Sprintf("status %d body %d bytes", resp.StatusCode, len(window)),
+		}
+	}
+	if contains != "" && !bytes.Contains(window, []byte(contains)) {
+		return ProbeResult{
+			OK:      false,
+			Message: "missing substring",
+			Detail:  fmt.Sprintf("status %d window %d bytes", resp.StatusCode, len(window)),
+		}
+	}
+	msg := fmt.Sprintf("status %d", resp.StatusCode)
+	return ProbeResult{OK: true, Message: msg, Detail: fmt.Sprintf("%s window %d bytes", msg, len(window))}
+}
+
+func statusMatches(code int, expect []int) bool {
+	if len(expect) == 0 {
+		return code >= 200 && code <= 299
+	}
+	for _, e := range expect {
+		if e == code {
+			return true
+		}
+	}
+	return false
+}
+
+func readContentWindow(r io.Reader) ([]byte, error) {
+	buf := make([]byte, 0, 32*1024)
+	tmp := make([]byte, 32*1024)
+	for {
+		n, err := r.Read(tmp)
+		if n > 0 {
+			buf = append(buf, tmp[:n]...)
+			if len(buf) > contentWindow {
+				buf = append([]byte(nil), buf[len(buf)-contentWindow:]...)
+			}
+		}
+		if err == io.EOF {
+			return buf, nil
+		}
+		if err != nil {
+			return buf, err
+		}
+	}
+}
+
+func shortenNetErr(err error) string {
+	s := err.Error()
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return "timeout"
+	}
+	if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		return "timeout"
+	}
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return "timeout"
+	}
+	const prefixes = "dial tcp "
+	// 保留常见短句：connection refused 等
+	if i := lastColonMessage(s); i != "" {
+		return i
+	}
+	_ = prefixes
+	return s
+}
+
+func lastColonMessage(s string) string {
+	// net 错误常为 "dial tcp 127.0.0.1:1: connectex: No connection could be made..." 或 "connection refused"
+	lower := s
+	for _, needle := range []string{"connection refused", "no such host", "network is unreachable", "i/o timeout", "timeout"} {
+		if containsFold(lower, needle) {
+			return needle
+		}
+	}
+	if i := lastSep(s, ": "); i >= 0 && i+2 < len(s) {
+		return s[i+2:]
+	}
+	return s
+}
+
+func containsFold(s, sub string) bool {
+	return bytes.Contains(bytes.ToLower([]byte(s)), []byte(sub))
+}
+
+func lastSep(s, sep string) int {
+	return bytes.LastIndex([]byte(s), []byte(sep))
+}
+
+func realProbe(opts Options) ProbeFunc {
+	switch opts.Kind {
+	case KindFile:
+		return func(ctx context.Context) ProbeResult {
+			return probeFile(ctx, opts.Target, opts.Contains)
+		}
+	case KindTCP:
+		return func(ctx context.Context) ProbeResult {
+			return probeTCP(ctx, opts.Target)
+		}
+	case KindHTTP:
+		return func(ctx context.Context) ProbeResult {
+			return probeHTTP(ctx, opts.Target, opts.Contains, opts.ExpectStatus, opts.Insecure)
+		}
+	default:
+		return func(ctx context.Context) ProbeResult {
+			return ProbeResult{OK: false, Message: "unknown kind"}
+		}
+	}
+}

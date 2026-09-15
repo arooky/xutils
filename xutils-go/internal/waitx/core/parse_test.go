@@ -1,0 +1,97 @@
+package core
+
+import (
+	"testing"
+	"time"
+)
+
+func TestParseKind(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		in     string
+		want   Kind
+		wantOK bool
+	}{
+		{"file", KindFile, true},
+		{"FILE", KindFile, true},
+		{" Tcp ", KindTCP, true},
+		{"HTTP", KindHTTP, true},
+		{"port", "", false},
+		{"", "", false},
+	}
+	for _, c := range cases {
+		got, ok := ParseKind(c.in)
+		if ok != c.wantOK || got != c.want {
+			t.Errorf("ParseKind(%q)=(%q,%v) 期望 (%q,%v)", c.in, got, ok, c.want, c.wantOK)
+		}
+	}
+}
+
+func TestParseDuration(t *testing.T) {
+	t.Parallel()
+	d, err := ParseDuration("--timeout", "30s")
+	if err != nil || d != 30*time.Second {
+		t.Fatalf("30s → %v %v", d, err)
+	}
+	d, err = ParseDuration("--interval", "500ms")
+	if err != nil || d != 500*time.Millisecond {
+		t.Fatalf("500ms → %v %v", d, err)
+	}
+	if _, err = ParseDuration("--timeout", "notaduration"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatalf("非法 duration 应 invalid_input，得到 %v", err)
+	}
+	d, err = ParseDuration("--timeout", "-1s")
+	if err != nil || d != -time.Second {
+		t.Fatalf("负值应能解析，由 CLI 判用法错误：%v %v", d, err)
+	}
+}
+
+func TestParseTCPTarget(t *testing.T) {
+	t.Parallel()
+	h, p, err := ParseTCPTarget("127.0.0.1:1")
+	if err != nil || h != "127.0.0.1" || p != 1 {
+		t.Fatalf("got %s %d %v", h, p, err)
+	}
+	h, p, err = ParseTCPTarget("[::1]:8080")
+	if err != nil || h != "::1" || p != 8080 {
+		t.Fatalf("ipv6 got %s %d %v", h, p, err)
+	}
+	if _, _, err = ParseTCPTarget("localhost"); err == nil {
+		t.Fatal("缺端口应失败")
+	}
+	if _, _, err = ParseTCPTarget("localhost:99999"); err == nil {
+		t.Fatal("端口越界应失败")
+	}
+	if _, _, err = ParseTCPTarget(":80"); err == nil {
+		t.Fatal("空主机应失败")
+	}
+}
+
+func TestParseHTTPTarget(t *testing.T) {
+	t.Parallel()
+	u, err := ParseHTTPTarget("https://example.com/health")
+	if err != nil || u.Scheme != "https" {
+		t.Fatalf("got %v %v", u, err)
+	}
+	if _, err = ParseHTTPTarget("example.com"); err == nil {
+		t.Fatal("缺 scheme 应失败")
+	}
+	if _, err = ParseHTTPTarget("ftp://x"); err == nil {
+		t.Fatal("ftp 应失败")
+	}
+}
+
+func TestParseStatusList(t *testing.T) {
+	t.Parallel()
+	got, err := ParseStatusList("")
+	if err != nil || got != nil {
+		t.Fatalf("空串应 nil：%v %v", got, err)
+	}
+	got, err = ParseStatusList("200,204")
+	if err != nil || len(got) != 2 || got[0] != 200 || got[1] != 204 {
+		t.Fatalf("got %v %v", got, err)
+	}
+	if _, err = ParseStatusList("200,abc"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatalf("非整数应 invalid_input：%v", err)
+	}
+}

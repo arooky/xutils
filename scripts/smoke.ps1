@@ -5,17 +5,17 @@
 
 .DESCRIPTION
     自动定位 pathx / whichx / timex 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
-    sizex / retryx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
+    sizex / retryx / waitx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex 照常执行，产品独立）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
     必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / waitx / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx）。
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx）。
 
 .PARAMETER Generate
     夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
@@ -31,7 +31,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'waitx', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -337,6 +337,7 @@ $needWhichx = $Tool -in 'whichx', 'all'
 $needTimex = $Tool -in 'timex', 'all'
 $needSizex = $Tool -in 'sizex', 'all'
 $needRetryx = $Tool -in 'retryx', 'all'
+$needWaitx = $Tool -in 'waitx', 'all'
 if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
@@ -349,6 +350,8 @@ $Sizex = if ($needSizex) { Resolve-GoToolPath -Name sizex -ForceBuild:$Build } e
 $SizexSkipReason = 'sizex 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Retryx = if ($needRetryx) { Resolve-GoToolPath -Name retryx -ForceBuild:$Build } else { $null }
 $RetryxSkipReason = 'retryx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
+$Waitx = if ($needWaitx) { Resolve-GoToolPath -Name waitx -ForceBuild:$Build } else { $null }
+$WaitxSkipReason = 'waitx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 
 # ---- 夹具路径 ----
 $Tree = Join-Path $Fixtures 'tree'
@@ -362,6 +365,7 @@ if ($needWhichx) { Write-Note "whichx：$Whichx" }
 if ($needTimex) { Write-Note "timex ：$Timex" }
 if ($needSizex) { Write-Note "sizex ：$Sizex" }
 if ($needRetryx) { Write-Note "retryx：$Retryx" }
+if ($needWaitx) { Write-Note "waitx ：$Waitx" }
 Write-Note "夹具  ：$Fixtures"
 
 # ---------------------------------------------------------------- pathx 用例
@@ -738,6 +742,46 @@ if ($needRetryx) {
         -RequiresPath $Retryx -SkipReason $RetryxSkipReason
 }
 
+# ---------------------------------------------------------------- waitx 用例
+
+if ($needWaitx) {
+    Write-Section 'waitx'
+
+    $missing = Join-Path $Fixtures 'no-such-waitx-file'
+
+    Invoke-Case -Name '--version 输出' -Exe $Waitx -Expect 0 `
+        -CliArgs @('--version') `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.1.0' }
+
+    Invoke-Case -Name '--help 含示例' -Exe $Waitx -Expect 0 `
+        -CliArgs @('--help') `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'waitx --once file \.' }
+
+    Invoke-Case -Name '--once file . 就绪' -Exe $Waitx -Expect 0 `
+        -CliArgs @('--once', 'file', '.') `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'file' -and $r.StdOut -match 'ready' }
+
+    Invoke-Case -Name '--json --once file .' -Exe $Waitx -Expect 0 `
+        -CliArgs @('--json', '--once', 'file', '.') `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'waitx' -and $o.command -eq 'waitx' -and
+                $o.result.kind -eq 'file' -and $o.result.satisfied -eq $true
+        }
+
+    Invoke-Case -Name '--once tcp 关闭端口' -Exe $Waitx -Expect 1 `
+        -CliArgs @('--once', 'tcp', '127.0.0.1:1') `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason
+
+    Invoke-Case -Name '短超时缺文件' -Exe $Waitx -Expect 124 `
+        -CliArgs @('--timeout', '50ms', '--interval', '10ms', 'file', $missing) `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason
+}
+
 # ---------------------------------------------------------------- 汇总
 
 Write-ResultTable
@@ -769,6 +813,7 @@ if ($Json) {
         timex        = $Timex
         sizex        = $Sizex
         retryx       = $Retryx
+        waitx        = $Waitx
         fixtures     = $Fixtures
         summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }
         cases        = @($script:Results | ForEach-Object {

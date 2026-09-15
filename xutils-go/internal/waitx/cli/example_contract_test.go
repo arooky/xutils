@@ -1,0 +1,78 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/xutils/xutils-go/internal/waitx/core"
+	"github.com/xutils/xutils-go/internal/waitx/output"
+)
+
+// TestExampleContract 覆盖 --help 四条示例（设计文档 §2.4 / conventions §6）。
+// 计时不锁死毫秒。
+func TestExampleContract(t *testing.T) {
+	t.Run("example1_once_file_dot", func(t *testing.T) {
+		out, _, exit := runCLI("--once", "file", ".")
+		if exit != 0 {
+			t.Fatalf("退出码 = %d，期望 0", exit)
+		}
+		line := strings.TrimRight(out, "\n")
+		if !strings.HasPrefix(line, "file  .  ready  ") {
+			t.Errorf("人类轨：%q", out)
+		}
+	})
+
+	t.Run("example2_wait_file_ready", func(t *testing.T) {
+		dir := t.TempDir()
+		p := filepath.Join(dir, "ready.txt")
+		if err := os.WriteFile(p, []byte("ok"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, _, exit := runCLI("--timeout", "30s", "file", p)
+		if exit != 0 {
+			t.Fatalf("文件已存在应立即 0，得到 %d", exit)
+		}
+		if !strings.Contains(out, "ready") {
+			t.Errorf("stdout=%q", out)
+		}
+	})
+
+	t.Run("example3_once_tcp_closed", func(t *testing.T) {
+		out, errb, exit := runCLI("--once", "tcp", "127.0.0.1:1")
+		if exit != core.ExitNotReady {
+			t.Fatalf("关闭端口 --once 应 1，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if out != "" {
+			t.Errorf("失败时 stdout 应空：%q", out)
+		}
+		if !strings.Contains(errb, "not ready") {
+			t.Errorf("stderr=%q", errb)
+		}
+	})
+
+	t.Run("example4_json_once_file", func(t *testing.T) {
+		out, _, exit := runCLI("--json", "--once", "file", ".")
+		if exit != 0 {
+			t.Fatalf("退出码 = %d", exit)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.1.0" || !env.OK {
+			t.Errorf("envelope 头部：%+v", env)
+		}
+		if env.Error != nil || env.Result == nil {
+			t.Fatalf("result/error：%+v %+v", env.Result, env.Error)
+		}
+		if env.Result.Kind != "file" || env.Result.Target != "." || !env.Result.Satisfied || !env.Result.Once {
+			t.Errorf("result=%+v", env.Result)
+		}
+		if env.Result.Attempts != 1 || env.Result.ElapsedMs < 0 {
+			t.Errorf("attempts/elapsed：%+v", env.Result)
+		}
+	})
+}
