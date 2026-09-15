@@ -42,7 +42,16 @@ internal static class CliValidation
         Command command = parseResult.CommandResult.Command;
         // 维护约定：新增支持 stdin 批处理 + --read0 的命令时，必须同步把命令名扩展进下面的白名单；
         // 否则该命令即使实现了批处理，传入 --read0 也会被 ValidateGlobals 在解析层直接以退出码 2 拒绝。
-        // 白名单固定为 11 命令（§2.6 矩阵的 ✅ 列）；join 是多路径非批处理命令，有意不列入（§2.7）。
+        // commonpath 的 stdin 是聚合一次计算（唯一参数为 -），不是逐行 JSONL（§2.9）。
+        if (command.Name == "commonpath")
+        {
+            if (command.Arguments.Count == 0 || command.Arguments[0] is not Argument<string[]> pathsArgument)
+            {
+                return false;
+            }
+            string[]? paths = parseResult.GetValue(pathsArgument);
+            return paths is { Length: 1 } && paths[0] == "-";
+        }
         if (command.Name is not ("normalize" or "absolute" or "split" or "isabs"
             or "resolve" or "convert" or "uri" or "quote" or "basename"
             or "dirname" or "is-under"))

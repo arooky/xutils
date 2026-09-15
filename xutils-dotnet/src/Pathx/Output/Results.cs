@@ -190,3 +190,12 @@ public sealed record IsUnderResult(
     /// <summary>0 = 是 under，1 = 不是 under（合法判定结果而非错误）。</summary>
     int IHumanOutput.ExitCode => IsUnder ? ExitCodes.Ok : ExitCodes.ResultNo;
 }
+
+/// <summary>
+/// commonpath 的 result（JSON schema：paths, common，设计文档 §2.9/§4.2，v0.7）。
+/// 人类轨只输出公共路径本身；无公共目录时由 Core 抛 no_common_path，不产出本模型。
+/// </summary>
+public sealed record CommonPathResult(string[] Paths, string Common) : IHumanOutput
+{
+    string IHumanOutput.HumanValue => Common;
+}

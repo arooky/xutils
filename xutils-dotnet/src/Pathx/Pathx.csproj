@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>pathx</AssemblyName>
     <RootNamespace>Pathx</RootNamespace>
-    <Version>0.6.0</Version>
+    <Version>0.7.0</Version>
     <!-- AOT 兼容性分析在普通 build 即生效，IL2xxx/IL3xxx 警告随 TreatWarningsAsErrors 视为错误（conventions §9.1） -->
     <IsAotCompatible>true</IsAotCompatible>
     <!-- resolve / same 的物理模式在 Windows 下用 P/Invoke（GetFinalPathNameByHandle 等）需要 char* 缓冲区（设计文档 §7） -->

@@ -27,13 +27,13 @@ public class CompletionGuardTests
     private static readonly Regex GuardedAlias = new("^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$", RegexOptions.Compiled);
 
     /// <summary>
-    /// 子命令总数守护：v0.6 新增 dirname + is-under 后为 16（§2.8 命令面联动：14 → 16）。
+    /// 子命令总数守护：v0.7 新增 commonpath 后为 17（§2.9 命令面联动：16 → 17）。
     /// </summary>
     [Fact]
-    public void CommandSurface_HasSixteenSubcommands()
+    public void CommandSurface_HasSeventeenSubcommands()
     {
         RootCommand root = Program.BuildRootCommand();
-        Assert.Equal(16, root.Subcommands.Count);
+        Assert.Equal(17, root.Subcommands.Count);
     }
 
     [Fact]

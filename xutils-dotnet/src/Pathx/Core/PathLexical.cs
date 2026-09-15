@@ -717,6 +717,109 @@ public static class PathLexical
             Render(rootBase, partsBase, sep));
     }
 
+    /// <summary>
+    /// 最长公共目录（设计文档 §2.9 commonpath，v0.7）：对每条路径拆根 + 折叠组件后取公共前缀。
+    /// 不读 cwd、不碰文件系统。混用绝对/相对 → invalid_path；跨根或相对路径无公共组件 → no_common_path。
+    /// 比较策略与 is-under / same 一致（Windows 风格根 OrdinalIgnoreCase，其余 Ordinal）；
+    /// 输出拼写取第一条路径的根与公共组件（大小写以首条为准）。
+    /// “至少 2 条”属用法约束，由 CLI 层拦截为退出码 2；本纯函数允许 ≥1 条以便单测边界。
+    /// </summary>
+    public static CommonPathResult CommonPath(IReadOnlyList<string> paths, PathStyle style, char sep)
+    {
+        if (paths.Count == 0)
+        {
+            throw PathxException.InvalidPath("path is empty");
+        }
+        foreach (string path in paths)
+        {
+            if (string.IsNullOrEmpty(path))
+            {
+                throw PathxException.InvalidPath("path is empty");
+            }
+        }
+
+        char outSep = style switch
+        {
+            PathStyle.Windows => '\\',
+            PathStyle.Unix => '/',
+            _ => sep,
+        };
+        bool posix = style == PathStyle.Unix;
+
+        var parsed = new (string? Root, List<string> Parts)[paths.Count];
+        bool anyRooted = false;
+        bool anyUnrooted = false;
+        for (int i = 0; i < paths.Count; i++)
+        {
+            var (root, rest) = SplitRoot(paths[i], posix);
+            parsed[i] = (root, CollapseSegments(rest, root is not null, posix));
+            if (root is null)
+            {
+                anyUnrooted = true;
+            }
+            else
+            {
+                anyRooted = true;
+            }
+        }
+        if (anyRooted && anyUnrooted)
+        {
+            throw PathxException.InvalidPath("cannot mix absolute and relative paths");
+        }
+
+        string? firstRoot = parsed[0].Root;
+        for (int i = 1; i < parsed.Length; i++)
+        {
+            if (!RootsEqual(firstRoot, parsed[i].Root))
+            {
+                throw PathxException.NoCommonPath();
+            }
+        }
+
+        StringComparison comparison = IsWindowsStyleRoot(firstRoot)
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+        List<string> common = [.. parsed[0].Parts];
+        for (int i = 1; i < parsed.Length; i++)
+        {
+            List<string> parts = parsed[i].Parts;
+            int n = 0;
+            while (n < common.Count && n < parts.Count
+                && string.Equals(common[n], parts[n], comparison))
+            {
+                n++;
+            }
+            if (n < common.Count)
+            {
+                common.RemoveRange(n, common.Count - n);
+            }
+        }
+
+        if (firstRoot is null && common.Count == 0)
+        {
+            bool allEmpty = true;
+            foreach ((string? _, List<string> parts) in parsed)
+            {
+                if (parts.Count != 0)
+                {
+                    allEmpty = false;
+                    break;
+                }
+            }
+            if (!allEmpty)
+            {
+                throw PathxException.NoCommonPath();
+            }
+        }
+
+        string[] originals = new string[paths.Count];
+        for (int i = 0; i < paths.Count; i++)
+        {
+            originals[i] = paths[i];
+        }
+        return new CommonPathResult(originals, Render(firstRoot, common, outSep));
+    }
+
     private static bool EndsWithSeparator(string s) => s.Length > 0 && IsSep(s[^1]);
 
     internal static bool IsSep(char c) => c is '/' or '\\';

@@ -107,6 +107,12 @@ internal static class CommandRuntime
     }
 
     /// <summary>
+    /// 读取 stdin 全部记录（供 commonpath 聚合计算，§2.9：一次调用产出一条结果，不是逐行 JSONL）。
+    /// </summary>
+    internal static string[] ReadAllStdinRecords(bool read0)
+        => [.. ReadStdinRecords(read0)];
+
+    /// <summary>
     /// stdin 记录读取器：记录终止符参数化（行协议 | NUL 协议，与 v0.3 输出侧 -0 同构，§2.6）。
     /// NUL 协议逐字符读取、不经 ReadLine（无换行预切分、不剥尾随 CR，记录内容原样）；
     /// NUL 不出现在 UTF-8 多字节序列中，字符层按 '\0' 切分与字节层切分等价；

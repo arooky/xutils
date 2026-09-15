@@ -482,6 +482,16 @@ if ($needPathx) {
         -CliArgs @('is-under', '--base', '/usr', '/usr') `
         -Validate { param($r) $r.StdOut.Trim() -eq 'false' }
 
+    Invoke-Case -Name 'commonpath 组件前缀' -Exe $Pathx -Expect 0 `
+        -CliArgs @('commonpath', '/usr/lib', '/usr/local/lib') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq '/usr' }
+
+    Invoke-Case -Name 'commonpath 无公共目录（结果为否）' -Exe $Pathx -Expect 1 `
+        -CliArgs @('commonpath', 'foo', 'bar')
+
+    Invoke-Case -Name 'commonpath 段数不足（用法错误）' -Exe $Pathx -Expect 2 `
+        -CliArgs @('commonpath', 'a')
+
     Invoke-Case -Name 'convert --to wsl' -Exe $Pathx -Expect 0 `
         -CliArgs @('convert', 'C:\Users\dev\project', '--to', 'wsl') `
         -Validate { param($r) $r.StdOut.Trim() -eq '/mnt/c/Users/dev/project' }

@@ -319,6 +319,7 @@ public class IsUnderCliTests
         CliResult r = Run(null, "is-under", "--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("pathx is-under --base /usr /usr/local/bin", r.StdOut);
+        Assert.Contains("不是文件系统安全边界", r.StdOut);
         Assert.Contains("退出码:", r.StdOut);
     }
 }

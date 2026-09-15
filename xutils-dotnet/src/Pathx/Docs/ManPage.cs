@@ -15,7 +15,7 @@ public static class ManPage
     /// <summary>
     /// 完整 roff 源文本。.TH 行版本串与 JsonOut.ToolVersion 同源
     /// （拼接而非硬编码，ManGuardTests 断言与 --version 一致，§2.6）；
-    /// .TH 日期为设计文档的修订日（docs/tools/pathx.md 顶部「修订」字段，v0.6 为 2026-09-15），
+    /// .TH 日期为设计文档的修订日（docs/tools/pathx.md 顶部「修订」字段，v0.7 为 2026-09-15），
     /// 发版时需随之更新（man 惯例：.TH 第三参为最后一次实质修订日期）。
     /// 行尾固定为 LF：原始字符串字面量会携带源文件的行尾（本仓库为 CRLF），
     /// 而 roff 源的消费端是 Linux 的 man-db/groff（CI 导出的 pathx.1 亦在 linux runner 上冒烟），
@@ -85,6 +85,9 @@ public static class ManPage
         .I target
         \fB\-\-base\fR \fIpath\fR [\fB\-\-or\-self\fR]
         .br
+        .B pathx commonpath
+        .I path path...
+        .br
         .B pathx completion
         .I bash|zsh|pwsh
         .br
@@ -96,6 +99,8 @@ public static class ManPage
         解释规则可用全局 \fB\-\-as\fR 强制。
         仅 \fBresolve\fR 与 \fBsame \-\-physical\fR 属物理命令（触碰文件系统、
         要求路径存在）；\fBcompletion\fR 与 \fBman\fR 输出脚本/文档工件而非路径数据。
+        \fBis\-under\fR 与 \fBcommonpath\fR 是词法结果，不是文件系统安全边界
+        （符号链接 / junction / 8.3 短名 / 卷大小写 / TOCTOU 均可绕过）。
         .SH COMMANDS
         .TP
         \fBnormalize\fR \fIpath\fR
@@ -150,7 +155,14 @@ public static class ManPage
         \fBis\-under\fR \fItarget\fR \fB\-\-base\fR \fIpath\fR [\fB\-\-or\-self\fR]
         路径包含判定：目标路径是否位于基准路径之下（纯词法，不访问文件系统；
         退出码 0=是 under，1=不是 under；默认严格子目录语义，
-        \fB\-\-or\-self\fR 含自身；支持 stdin 批处理与 \fB\-\-read0\fR）。
+        \fB\-\-or\-self\fR 含自身；支持 stdin 批处理与 \fB\-\-read0\fR；
+        不是文件系统安全边界）。
+        .TP
+        \fBcommonpath\fR \fIpath\fR \fIpath\fR...
+        最长公共目录：拆根 + 折叠组件后取公共前缀（纯词法，对标 Python os.path.commonpath
+        的组件前缀而非字符前缀；至少 2 条；唯一参数为 \- 时从 stdin 读入全部记录再计算一次，
+        产出一条结果而不是 JSONL；跨根或相对无公共组件退出码 1；混用绝对/相对退出码 3；
+        不是文件系统安全边界）。
         .TP
         \fBcompletion\fR \fIbash|zsh|pwsh\fR
         补全脚本生成：输出静态补全模板到 stdout（不接受 \fB\-\-json\fR / \fB\-\-as\fR /
@@ -193,16 +205,16 @@ public static class ManPage
         .SH EXIT STATUS
         .TP
         .B 0
-        成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative \-\-base 回退输出绝对路径、man 成功输出、\-\-read0 空流 0 条记录、join 拼接成功、dirname 提取成功、is\-under 判定为“是 under”）。
+        成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative \-\-base 回退输出绝对路径、man 成功输出、\-\-read0 空流 0 条记录、join 拼接成功、dirname 提取成功、is\-under 判定为“是 under”、commonpath 计算出公共目录）。
         .TP
         .B 1
-        结果为否（same 不同；isabs 相对；relative 跨根无相对路径；is\-under 不是 under）。
+        结果为否（same 不同；isabs 相对；relative 跨根无相对路径；is\-under 不是 under；commonpath 无公共目录）。
         .TP
         .B 2
-        用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合、向不适用命令传选项、非批处理传 \-\-read0、man 多余参数、join 少于 2 段或 \-\-as 非法值、dirname/is\-under \-\-as 非法值、is\-under 缺少 \-\-base）。
+        用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合、向不适用命令传选项、非批处理传 \-\-read0、man 多余参数、join 少于 2 段或 \-\-as 非法值、dirname/is\-under \-\-as 非法值、is\-under 缺少 \-\-base、commonpath 少于 2 条）。
         .TP
         .B 3
-        输入无效（空路径或空记录、join 空段、dirname/is\-under 空路径、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）。
+        输入无效（空路径或空记录、join 空段、dirname/is\-under 空路径、commonpath 空路径或混用绝对/相对、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）。
         .TP
         .B 4
         资源不存在（resolve / same \-\-physical 的路径含中间组件不存在）。
@@ -220,6 +232,7 @@ public static class ManPage
         pathx join \-\-as unix usr local bin          # → usr/local/bin
         pathx dirname a/b/c.txt                        # → a/b
         pathx is\-under \-\-base /usr /usr/local/bin   # → true（退出码 0）
+        pathx commonpath /usr/lib /usr/local/lib       # → /usr
         find . \-name '*.cpp' \-print0 | pathx normalize \- \-\-read0 \-0 | xargs \-0 \-n1 echo
         pathx man > pathx.1                            # 生成 man 页源文件
         .fi

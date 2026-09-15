@@ -16,6 +16,10 @@ public sealed class PathxException(string code, string message, int exitCode) : 
     public static PathxException NoRelativePath(string rootFrom, string rootTo)
         => new("no_relative_path", $"no relative path exists between roots '{rootFrom}' and '{rootTo}'", ExitCodes.ResultNo);
 
+    /// <summary>多条路径无公共目录（跨根或相对路径无公共组件）→ 退出码 1（设计文档 §2.9 commonpath）。</summary>
+    public static PathxException NoCommonPath()
+        => new("no_common_path", "paths have no common directory", ExitCodes.ResultNo);
+
     /// <summary>不可转换的风格组合 → 退出码 3（设计文档 §2.3 convert 转换规则表）。</summary>
     public static PathxException UnsupportedConversion(string message)
         => new("unsupported_conversion", message, ExitCodes.InvalidInput);

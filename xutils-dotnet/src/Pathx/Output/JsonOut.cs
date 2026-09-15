@@ -42,13 +42,14 @@ public sealed record EnvelopeDto(
 [JsonSerializable(typeof(JoinResult))]
 [JsonSerializable(typeof(DirnameResult))]
 [JsonSerializable(typeof(IsUnderResult))]
+[JsonSerializable(typeof(CommonPathResult))]
 public sealed partial class PathxJsonContext : JsonSerializerContext;
 
 /// <summary>JSON 轨输出（docs/conventions.md §3.2；envelope 与 JSONL 两种形态）。</summary>
 public static class JsonOut
 {
     public const string ToolName = "pathx";
-    public const string ToolVersion = "0.6.0";
+    public const string ToolVersion = "0.7.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(PathxJsonContext.Default.Options)

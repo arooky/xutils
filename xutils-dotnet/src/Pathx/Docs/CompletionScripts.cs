@@ -20,7 +20,7 @@ public static class CompletionScripts
             cur="${COMP_WORDS[COMP_CWORD]}"
             prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-            local subcmds="normalize absolute relative split isabs same resolve convert uri quote basename join dirname is-under completion man"
+            local subcmds="normalize absolute relative split isabs same resolve convert uri quote basename join dirname is-under commonpath completion man"
             local global_opts="--json --quiet -q --verbose -v --no-color --as --zero -0 --read0 --help -h --version -V"
 
             # 枚举值选项：上一个词决定候选集
@@ -74,6 +74,7 @@ public static class CompletionScripts
                 basename)   opts="$opts --strip" ;;
                 dirname)    ;; # dirname 无专属选项
                 is-under)   opts="$opts --base --or-self" ;;
+                commonpath) ;; # commonpath 无专属选项（可变路径参数）
                 completion)
                     COMPREPLY=( $(compgen -W "bash zsh pwsh" -- "$cur") )
                     return
@@ -115,6 +116,7 @@ public static class CompletionScripts
                 'join:词法拼接（至少 2 段）'
                 'dirname:父目录提取'
                 'is-under:路径包含判定'
+                'commonpath:最长公共目录'
                 'completion:补全脚本生成'
                 'man:Man 手册页输出'
             )
@@ -166,6 +168,7 @@ public static class CompletionScripts
                 basename)   opts+=('--strip[移除的后缀]:suffix:') ;;
                 dirname)    ;; # dirname 无专属选项
                 is-under)   opts+=('--base[基准路径]:dir:_files -/' '--or-self[含自身]') ;;
+                commonpath) ;; # commonpath 无专属选项
                 # join 无专属选项：可变段位置参数由末行 '*:path:_files' 补全
                 completion) _values 'shell' bash zsh pwsh; return ;;
                 man)        _arguments $global_opts; return ;;
@@ -183,7 +186,7 @@ public static class CompletionScripts
         Register-ArgumentCompleter -Native -CommandName pathx -ScriptBlock {
             param($wordToComplete, $commandAst, $cursorPosition)
 
-            $subcommands = @('normalize', 'absolute', 'relative', 'split', 'isabs', 'same', 'resolve', 'convert', 'uri', 'quote', 'basename', 'join', 'dirname', 'is-under', 'completion', 'man')
+            $subcommands = @('normalize', 'absolute', 'relative', 'split', 'isabs', 'same', 'resolve', 'convert', 'uri', 'quote', 'basename', 'join', 'dirname', 'is-under', 'commonpath', 'completion', 'man')
             $globalOptions = @('--json', '--quiet', '-q', '--verbose', '-v', '--no-color', '--as', '--zero', '-0', '--read0', '--help', '-h', '--version', '-V')
             $commandOptions = @{
                 'absolute' = @('--base')
@@ -196,7 +199,7 @@ public static class CompletionScripts
                 'basename' = @('--strip')
                 # dirname 无专属选项（单路径参数 + 全局选项），故不在 $commandOptions 中登记
                 'is-under' = @('--base', '--or-self')
-                # join 无专属选项（可变段参数 + 全局选项），故不在 $commandOptions 中登记
+                # commonpath / join 无专属选项（可变段参数 + 全局选项），故不在 $commandOptions 中登记
             }
             $optionValues = @{
                 '--as'    = @('auto', 'windows', 'unix')
