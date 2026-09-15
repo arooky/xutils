@@ -12,7 +12,8 @@ internal sealed record ToolEnvironment(
     IReadOnlyList<string> ResolvedPathEntries,
     IReadOnlyList<string> PathExtensions,
     IExecutableProbe Probe,
-    IFileInspector Inspector)
+    IFileInspector Inspector,
+    string Cwd)
 {
     /// <summary>
     /// 命令树装配专用桩环境：不读进程 PATH/PATHEXT，供 Program.BuildRootCommand() 无参重载（命令面守护测试）使用。
@@ -26,7 +27,8 @@ internal sealed record ToolEnvironment(
         ResolvedPathEntries: [],
         PathExtensions: [],
         new SystemExecutableProbe(),
-        new SystemFileInspector());
+        new SystemFileInspector(),
+        Cwd: "");
 
     /// <summary>
     /// 读取当前进程环境：PATH 拆分、PATHEXT 按实际声明序（Unix 忽略，设计文档 §5）。
@@ -50,7 +52,8 @@ internal sealed record ToolEnvironment(
                 ? CommandResolver.ParsePathExt(Environment.GetEnvironmentVariable("PATHEXT"))
                 : [],
             new SystemExecutableProbe(),
-            new SystemFileInspector());
+            new SystemFileInspector(),
+            Cwd: Environment.CurrentDirectory);
     }
 
     /// <summary>

@@ -21,7 +21,7 @@ public static class CompletionScripts
             prev="${COMP_WORDS[COMP_CWORD-1]}"
 
             local subcmds="resolve path completion man"
-            local global_opts="--json --quiet -q --verbose -v --no-color --help -h --version -V"
+            local global_opts="--json --quiet -q --verbose -v --no-color --zero -0 --help -h --version -V"
 
             # 带值选项：上一个词为 --env 时回退文件名补全；
             # 用 mapfile 逐行读入，避免未加引号的命令替换按 IFS 二次拆分含空格文件名
@@ -52,13 +52,13 @@ public static class CompletionScripts
 
             local opts="$global_opts"
             case "$subcmd" in
-                resolve)    opts="$opts --env --trace --probe-version --all -a" ;;
+                resolve)    opts="$opts --env --trace --probe-version --all -a --stat --hash --relative" ;;
                 path)       opts="$opts --missing --duplicates --env" ;;
                 completion)
                     COMPREPLY=( $(compgen -W "bash zsh pwsh" -- "$cur") )
                     return
                     ;;
-                # man 为工件命令，不适用 --json：候选为全局选项去除 --json
+                # man 为工件命令，不适用 --json 与 -0/--zero：候选为全局选项去除这三个
                 man)        opts="--quiet -q --verbose -v --no-color --help -h --version -V" ;;
             esac
 
@@ -92,6 +92,7 @@ public static class CompletionScripts
                 '(-q --quiet)'{-q,--quiet}'[只输出结果本身]'
                 '(-v --verbose)'{-v,--verbose}'[详细模式]'
                 '--no-color[禁用颜色]'
+                '(-0 --zero)'{-0,--zero}'[NUL 结尾]'
                 '(-h --help)'{-h,--help}'[帮助]'
                 '(-V --version)'{-V,--version}'[版本]'
             )
@@ -117,10 +118,10 @@ public static class CompletionScripts
 
             opts=($global_opts)
             case "$subcmd" in
-                resolve)    opts+=('--env[环境快照文件]:file:_files' '--trace[只读类型判定与转发链]' '--probe-version[只读探测文件版本]' '(-a --all)'{-a,--all}'[展示全部命中]') ;;
+                resolve)    opts+=('--env[环境快照文件]:file:_files' '--trace[只读类型判定与转发链]' '--probe-version[只读探测文件版本]' '(-a --all)'{-a,--all}'[展示全部命中]' '--stat[文件元数据]' '--hash[内容指纹]' '--relative[相对路径]') ;;
                 path)       opts+=('--missing[仅列不存在的目录]' '--duplicates[仅列重复目录]' '--env[环境快照文件]:file:_files') ;;
                 completion) _values 'shell' bash zsh pwsh; return ;;
-                # man 为工件命令，不适用 --json：候选为全局选项去除 --json
+                # man 为工件命令，不适用 --json 与 -0/--zero：候选为全局选项去除这三个
                 man)
                     local -a man_opts
                     man_opts=(
@@ -147,9 +148,9 @@ public static class CompletionScripts
             param($wordToComplete, $commandAst, $cursorPosition)
 
             $subcommands = @('resolve', 'path', 'completion', 'man')
-            $globalOptions = @('--json', '--quiet', '-q', '--verbose', '-v', '--no-color', '--help', '-h', '--version', '-V')
+            $globalOptions = @('--json', '--quiet', '-q', '--verbose', '-v', '--no-color', '--zero', '-0', '--help', '-h', '--version', '-V')
             $commandOptions = @{
-                'resolve' = @('--env', '--trace', '--probe-version', '--all', '-a')
+                'resolve' = @('--env', '--trace', '--probe-version', '--all', '-a', '--stat', '--hash', '--relative')
                 'path'    = @('--missing', '--duplicates', '--env')
             }
 
@@ -172,10 +173,10 @@ public static class CompletionScripts
                 break
             }
 
-            # man / completion 为工件命令，不适用 --json：候选排除 --json
+            # man / completion 为工件命令，不适用 --json 与 -0/--zero：候选排除这三个
             $candidates =
                 if ($subcommand -eq 'completion') { @('bash', 'zsh', 'pwsh') }
-                elseif ($subcommand -eq 'man') { $globalOptions | Where-Object { $_ -ne '--json' } }
+                elseif ($subcommand -eq 'man') { $globalOptions | Where-Object { $_ -notin @('--json', '--zero', '-0') } }
                 elseif (-not $subcommand) { $subcommands + $globalOptions }
                 elseif ($commandOptions.ContainsKey($subcommand)) { $globalOptions + $commandOptions[$subcommand] }
                 else { $globalOptions }

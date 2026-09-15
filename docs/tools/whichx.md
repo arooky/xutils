@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.4.0 · 修订：2026-09-13
+> 状态：设计定稿 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.5.0 · 修订：2026-09-15
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
 
@@ -28,6 +28,7 @@ whichx <subcommand> [args] [flags]
 | v0.2+（扩展） | `resolve --trace` · `--env <file>` · `resolve --probe-version` | "后续扩展"；本文档一并设计，实现按期交付 |
 | v0.3 | `resolve --all`（`-a`）· `path` 人类轨按严重性分组 | 呈现层优化：对齐 GNU `which -a` 用户预期与问题聚焦的诊断报告；其余候选（--compare / --hash / --register-apps / -r 递归等）经研究推迟或否决，不在本版范围 |
 | v0.4 | `completion` · `man` · Docs 三件套补全 · 命令面守护测试 · 测试结构重整 | 补齐 conventions §14.1 合规缺口（Docs/ 三件套）；为后续版本建立新增命令的完整轨道（六项联动修改面全走通） |
+| **v0.5** | `resolve --stat`（候选文件元数据）· `resolve --hash`（SHA-256/64 内容指纹）· `resolve --relative`（相对 cwd 路径）· 全局 `-0/--zero`（NUL 结尾输出）· CliValidation 互斥校验 · Docs 三件套同步 · ToolVersion 0.5.0 | enrichment 三件套 + NUL 输出；零新增 NuGet 依赖 |
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -38,6 +39,7 @@ whichx <subcommand> [args] [flags]
 | `-v, --verbose` | 详细模式，可叠加 `-vv`（计数型，级别 = 出现次数）：级别 1 输出 PATH/PATHEXT 统计、环境变量占位符展开与相对目录项提示；级别 ≥2（仅 `resolve`）追加逐目录探测说明；均写 stderr，`-q` 时抑制 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本（`--help` 含真实示例与退出码表，conventions §1.3/§2） |
+| `-0, --zero` | 人类轨输出以 NUL 结尾替代换行（v0.5 新增；与 `--json` 互斥，工件命令拒绝；详见 §2.7.4） |
 
 whichx 是纯只读查询工具，无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -316,6 +318,91 @@ whichx man | man -l -           # 直接用 man 阅读器预览
 
 v0.4 **不改变**任何既有 JSON schema、字段、退出码或 error.code 枚举：`resolve` / `path` 的 envelope、JSONL、result 字段与顺序、error.code 四项集合全部字节级不变；`completion` / `man` 不产生 JSON result（传入 `--json` 直接拒绝，退出码 2），因此 §4.2 result schema 表与 §4.3 错误码表**不新增行**。唯一允许的字节变化是 envelope `version` 字段随 `ToolVersion` 升位由 `"0.3.0"` 变为 `"0.4.0"`（§4.1 三处示例已同步）。
 
+### 2.7 v0.5 扩展：enrichment 三件套 + NUL 输出
+
+> v0.5 新增三项 resolve 专属 enrichment 选项（`--stat` / `--hash` / `--relative`）与一个全局输出 flag（`-0/--zero`）。enrichment 选项与现有 `--trace` / `--probe-version` 正交，可任意组合；`-0` 与 `--json` 互斥。本版零新增 NuGet 依赖、零新增退出码、零新增 error.code。
+
+#### 2.7.1 resolve --stat
+
+只读探测每个候选的文件大小与最后修改时间。
+
+- **人类轨**：候选行下追加缩进注解 `stat: {N} bytes, modified {ISO 8601 UTC}`（与 `trace:` / `version:` 同款格式）；不可访问时 `stat: (inaccessible)`
+- **JSON 轨**：ExtendedCandidate 追加两个条件字段（仅 `--stat` 请求时出现，未请求时整体省略）：
+  - `size_bytes`（int64 | null）：文件字节长度；不可访问 → null
+  - `modified_utc`（string | null）：ISO 8601 UTC 格式 `yyyy-MM-ddTHH:mm:ssZ`；不可访问 → null
+- **I/O 实现**：`IFileInspector.Stat(path)` → 单次 `FileInfo` 调用取 Length + LastWriteTimeUtc；try/catch IOException / UnauthorizedAccessException → null
+
+#### 2.7.2 resolve --hash
+
+只读计算每个候选的内容指纹。
+
+- **算法**：SHA-256 截断前 8 字节（16 字符小写 hex）。原始规划为 BLAKE2b，但 .NET 10 BCL 不含 BLAKE2b；SHA-256 有 SHA-NI 硬件加速、`SHA256.HashData(Stream)` 原生流式支持，对文件指纹场景性能更优，故替换。
+- **人类轨**：候选行下追加缩进注解 `hash: {16-char hex}`；不可访问时 `hash: (inaccessible)`
+- **JSON 轨**：ExtendedCandidate 追加条件字段（仅 `--hash` 请求时出现）：
+  - `content_hash`（string | null）：16 字符小写 hex；不可访问 → null
+- **I/O 实现**：`IFileInspector.ContentHash(path)` → `FileStream(Read, ReadWrite, bufferSize: 81920)` + `SHA256.HashData(stream)` 取前 8 字节 `Convert.ToHexStringLower`。**禁止 File.ReadAllBytes**（大文件 OOM 红线）。FileShare.ReadWrite 保证不锁定正在被写入的候选。
+- **性能预期**：典型 CLI 可执行文件 < 200KB，单次 hash < 1ms（SHA-NI）；批处理 1000 行 × 平均 2 候选 × 100KB → 预期 < 5s。
+- **算法替换记录**：原始规划 BLAKE2b → 实际采用 SHA-256/64。理由：.NET 10 BCL 不含 BLAKE2b（`System.Security.Cryptography` 无此实现，引入第三方包违反零依赖约束）；SHA-256 具备 SHA-NI 硬件加速且 `SHA256.HashData(Stream)` 原生支持流式计算，无需额外内存分配。
+
+#### 2.7.3 resolve --relative
+
+追加候选相对于当前工作目录的路径。
+
+- **人类轨**：候选行下追加缩进注解 `relative: {path}`；跨根无有效相对路径时不输出此行
+- **JSON 轨**：ExtendedCandidate 追加条件字段（仅 `--relative` 请求时出现）：
+  - `relative`（string | null）：`Path.GetRelativePath(cwd, candidate.Path)` 的结果；跨根（Windows 不同盘符、UNC vs 本地）时 GetRelativePath 返回原绝对路径 → 检测后输出 null
+- **cwd 来源**：`ToolEnvironment.Cwd`（进程启动时 `Environment.CurrentDirectory` 捕获一次，不受 `--env` 影响）
+- **计算层**：Cli 层（需读环境 = 有副作用），Core 层不引入 cwd 概念
+- **跨平台**：Windows 路径比较用 OrdinalIgnoreCase；Unix 用 Ordinal
+- **跨根检测**：`Path.GetRelativePath` 返回值若仍以 rooted path 开头（`Path.IsPathRooted` == true），说明跨根，输出 null
+
+#### 2.7.4 全局 -0/--zero
+
+人类轨输出以 NUL（`\0`）结尾替代换行，适配 `xargs -0` / `find -print0` 管道惯例。
+
+- **作用域**：全局 flag（`Recursive = true`），对所有子命令生效
+- **行为**：`WriteHuman(ctx, value)` → `ctx.Zero ? Console.Write(value + '\0') : Console.WriteLine(value)`
+- **互斥**：`-0 × --json` → 解析层拒绝（CliValidation.ValidateGlobals），exit 2 + stderr 错误消息
+- **工件命令拒绝**：`man -0` / `completion <shell> -0` → exit 2（文档工件非记录列表）
+- **批处理**：`resolve - -0` 每行结果以 NUL 结尾（一行输入一个 NUL 终止记录）
+- **-q -0**（主要用例）：`resolve -q -0` → `{selected}\0`；`resolve --all -q -0` → `{p1}\0{p2}\0...`
+- **path -q -0**：每目录 NUL 结尾
+- **path（非 -q）+ -0**：合法，整块分组报告以 NUL 结尾（非常规用法，不拒绝）
+- **stderr 不受影响**：错误、警告、verbose 提示仍按行输出
+
+#### 2.7.5 适用矩阵
+
+| flag | resolve | path | completion | man |
+|------|---------|------|-----------|-----|
+| `--stat` | ✅ | ❌（exit 2） | ❌ | ❌ |
+| `--hash` | ✅ | ❌（exit 2） | ❌ | ❌ |
+| `--relative` | ✅ | ❌（exit 2） | ❌ | ❌ |
+| `-0/--zero` | ✅ | ✅ | ❌（exit 2） | ❌（exit 2） |
+
+注：`--stat`/`--hash`/`--relative` 为 resolve 专属选项（非全局），注册在 ResolveCommand 内，path/completion/man 传入时由 System.CommandLine 解析层自动以 exit 2 拒绝（unrecognized option）。
+
+#### 2.7.6 正交性声明
+
+`--stat`、`--hash`、`--relative`、`--trace`、`--probe-version` 为独立 enrichment axis，可任意组合。组合时 ExtendedCandidate 按固定字段序输出：path / directory / path_index / trace / file_version / size_bytes / modified_utc / content_hash / relative。人类轨注解行按同一顺序缩进展示。
+
+#### 2.7.7 EnrichmentFlags 重构
+
+`CommandRuntime.Enrich` 签名从多参数改为 `Enrich(ResolveResult, ToolEnvironment, in EnrichmentFlags)`，其中：
+
+```csharp
+internal readonly record struct EnrichmentFlags(bool Trace, bool ProbeVersion, bool Stat, bool Hash, bool Relative);
+```
+
+任何 flag 为 true 时走 ExtendedResolveResult 路径；全部 false 时返回原 ResolveResult（v0.1 字节级兼容）。
+
+#### 2.7.8 v0.5 机器轨兼容性
+
+- `--stat` / `--hash` / `--relative` 为条件字段：未请求时 JSON 输出与 v0.4 字节级一致（字段不出现）
+- `-0/--zero` 与 `--json` 互斥，不影响机器轨
+- envelope `version` 字段随 ToolVersion 升位由 `"0.4.0"` 变为 `"0.5.0"`
+- 既有 error.code 集合不变（四项）；新增的互斥拒绝走 exit 2 + stderr，不产生 JSON error
+- v0.1–v0.4 全部 golden 断言不变（版本号除外）
+
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
@@ -332,6 +419,8 @@ v0.4 **不改变**任何既有 JSON schema、字段、退出码或 error.code �
 v0.3 实际可能出现的退出码为 0 / 1 / 2 / 3 / 4（4 仅 `--env` 快照文件不存在；v0.3 两项能力均为呈现层变化，不引入新退出码）。
 
 v0.4 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（completion/man 仅使用 0 与 2；不引入新退出码）。
+
+v0.5 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--stat`/`--hash`/`--relative` 为 resolve 专属选项，传入其他子命令由解析层拒绝 → 2；`-0 × --json` 互斥拒绝 → 2；不引入新退出码）。
 
 ## 4. JSON 输出
 
@@ -392,6 +481,19 @@ v0.4 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（completion/man 仅使用 0 
 
 人类轨的 PATH precedence 段、`path` 的 missing / duplicate 标注均由上述同一数据模型渲染，禁止两套逻辑（conventions §3.1）。
 
+#### v0.5 ExtendedCandidate 新增条件字段
+
+以下字段仅在对应 flag 请求时出现于 `candidates[]` 元素中，未请求时整体省略（字节级兼容 v0.4）：
+
+| 字段 | 类型 | 条件 | 说明 |
+|------|------|------|------|
+| `size_bytes` | int64 \| null | `--stat` 请求时出现 | 文件字节长度；不可访问 → null |
+| `modified_utc` | string \| null | `--stat` 请求时出现 | ISO 8601 UTC `yyyy-MM-ddTHH:mm:ssZ`；不可访问 → null |
+| `content_hash` | string \| null | `--hash` 请求时出现 | SHA-256 前 8 字节小写 hex（16 chars）；不可访问 → null |
+| `relative` | string \| null | `--relative` 请求时出现 | 相对 cwd 路径；跨根 → null |
+
+字段序固定（§2.7.6 正交性声明）：path / directory / path_index / trace / file_version / size_bytes / modified_utc / content_hash / relative。
+
 ### 4.3 错误码（error.code）
 
 `not_found` · `invalid_command_name` · `env_file_not_found`（v0.2+）· `invalid_env_file`（v0.2+）
@@ -428,10 +530,11 @@ v0.4 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（completion/man 仅使用 0 
 - ❌ 不做环境漂移持续对比（那是 driftx 的领域；v0.2 `--env` 仅做只读快照替换查询，对比由两次调用 + diff 组合完成）
 - ❌ v0.1 不判定 shim / 符号链接 / 脚本转发类型（那是 v0.2 `--trace` 的职责）
 - ❌ 不做路径风格转换与词法处理（那是 pathx 的领域）
-- ❌ v0.4 不引入 `resolve --hash`（文件指纹）——留在 v0.3 延期候选池，待 v0.5 与 relative 入 schema 同版交付（一版一个契约级变更）
-- ❌ v0.4 不引入 `resolve --stat`（文件元数据 size/modified）——新 enrichment axis 须独立设计文档节，延期 v0.5+
-- ❌ v0.4 不引入 `-0/--zero`（NUL 分隔输出）——需同时引入 CliValidation.cs，延期与 relative 入 schema 同版
-- ❌ v0.4 不做 `resolve` 未命中建议（did-you-mean）——须扩张 IExecutableProbe 接口引入目录枚举 I/O，改变 §2.2"只探测存在性"核心特征，属架构边界变更，延期 v0.5+
+- ~~v0.4 不引入 `resolve --hash`~~ → **v0.5 已兑现**（§2.7.2：SHA-256 截断前 8 字节）
+- ~~v0.4 不引入 `resolve --stat`~~ → **v0.5 已兑现**（§2.7.1：size_bytes + modified_utc）
+- ~~v0.4 不引入 `-0/--zero`~~ → **v0.5 已兑现**（§2.7.4：全局 NUL 结尾输出）
+- ~~v0.4 不引入 `resolve --relative`~~ → **v0.5 已兑现**（§2.7.3：相对 cwd 路径）
+- ❌ v0.5 不做 `resolve` 未命中建议（did-you-mean）——须扩张 IExecutableProbe 接口引入目录枚举 I/O，改变 §2.2"只探测存在性"核心特征，属架构边界变更，延期 v0.6+
 
 ## 7. 依赖评估
 
@@ -443,6 +546,8 @@ v0.4 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（completion/man 仅使用 0 
 | System.Text.Json | JSON 轨 | 内置（源生成模式） | — | 内置零外部依赖；AOT 下强制 `JsonSerializerContext` 源生成 | ✅ |
 
 无其他外部依赖：PATH 搜索核心仅用 BCL 文件探测 API；测试沿用 xUnit + 手写 golden 字符串断言（对齐 pathx 现行实践，仅测试依赖、不入发布物）。v0.4 零新增依赖：completion 与 man 均为编译期常量字符串（conventions §14.3），不引入任何外部包。
+
+v0.5 零新增 NuGet 依赖：`--hash` 使用 BCL 内置 `System.Security.Cryptography.SHA256`（已在框架引用中，无需额外包）；`--stat` 使用 `System.IO.FileInfo`；`--relative` 使用 `System.IO.Path.GetRelativePath`；`-0/--zero` 纯输出层逻辑。
 
 ## 8. AOT 发布配置
 

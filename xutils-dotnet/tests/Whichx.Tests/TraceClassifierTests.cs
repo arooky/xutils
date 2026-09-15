@@ -33,6 +33,10 @@ public class TraceClassifierTests
             => Heads.TryGetValue(path, out byte[]? bytes) ? bytes[..Math.Min(bytes.Length, maxBytes)] : [];
 
         public string? FileVersion(string path) => null; // 版本探测不在 TraceClassifier 判定路径上
+
+        public (long Size, DateTimeOffset ModifiedUtc)? Stat(string path) => null; // Stat 不在 TraceClassifier 判定路径上
+
+        public string? ContentHash(string path) => null; // ContentHash 不在 TraceClassifier 判定路径上
     }
 
     /// <summary>当前平台风格的绝对路径（symlink 追踪走 Path.GetFullPath，需平台合法的基路径）。</summary>

@@ -38,6 +38,8 @@ public static class Program
             }
             return ExitCodes.Usage;
         }
+        int? validation = CliValidation.ValidateGlobals(parseResult, globals);
+        if (validation is int code) return code;
         return parseResult.Invoke();
     }
 

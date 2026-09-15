@@ -20,7 +20,11 @@ public sealed record TraceDto(string Type, string? Target, IReadOnlyList<string>
 /// </summary>
 [JsonConverter(typeof(ExtendedCandidateConverter))]
 public sealed record ExtendedCandidate(
-    string Path, string Directory, int PathIndex, TraceDto? Trace, bool VersionProbed, string? FileVersion);
+    string Path, string Directory, int PathIndex,
+    TraceDto? Trace, bool VersionProbed, string? FileVersion,
+    bool StatProbed, long? SizeBytes, string? ModifiedUtc,
+    bool HashProbed, string? ContentHash,
+    bool RelativeRequested, string? Relative);
 
 /// <summary>
 /// v0.2 扩展 result：结构与 ResolveResult 同构，候选项为 ExtendedCandidate（设计文档 §4.2）。
@@ -56,6 +60,22 @@ public sealed record ExtendedResolveResult(string Command, string? Selected, Ext
             if (Candidates[i].VersionProbed)
             {
                 sb.Append($"     version: {Candidates[i].FileVersion ?? "(none)"}\n");
+            }
+            if (Candidates[i].StatProbed)
+            {
+                sb.Append(Candidates[i].SizeBytes is long size
+                    ? $"     stat: {size} bytes, modified {Candidates[i].ModifiedUtc}\n"
+                    : "     stat: (inaccessible)\n");
+            }
+            if (Candidates[i].HashProbed)
+            {
+                sb.Append(Candidates[i].ContentHash is string hash
+                    ? $"     hash: {hash}\n"
+                    : "     hash: (inaccessible)\n");
+            }
+            if (Candidates[i].RelativeRequested && Candidates[i].Relative is string rel)
+            {
+                sb.Append($"     relative: {rel}\n");
             }
         }
         sb.Append("\nPATH precedence:\n");

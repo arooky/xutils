@@ -86,11 +86,24 @@ internal static class CliRunner
     /// stdout/stderr 的换行统一为 \n 便于 golden 比较。
     /// </summary>
     public static CliResult Run(string? stdin, string? path, string? pathExt, params string[] args)
+        => RunCore(null, stdin, path, pathExt, args);
+
+    /// <summary>
+    /// 进程内运行 whichx 并临时切换工作目录：cwd 非 null 时在锁内保存旧 cwd、设为新 cwd，finally 恢复；
+    /// 用于 --relative 等依赖 cwd 的用例，避免进程级状态泄漏到其他串行用例（设计文档 §2.7.3）。
+    /// </summary>
+    public static CliResult RunInCwd(string? cwd, string? stdin, string? path, string? pathExt, params string[] args)
+        => RunCore(cwd, stdin, path, pathExt, args);
+
+    /// <summary>Run / RunInCwd 的共享实现：全部进程级共享状态（PATH/PATHEXT/cwd/Console）的保存与恢复均在全局锁内完成。</summary>
+    private static CliResult RunCore(string? cwd, string? stdin, string? path, string? pathExt, string[] args)
     {
         lock (Gate)
         {
             string? oldPath = Environment.GetEnvironmentVariable("PATH");
             string? oldPathExt = Environment.GetEnvironmentVariable("PATHEXT");
+            // cwd 非 null 时才保存旧值，避免无谓的进程级状态读写
+            string? oldCwd = cwd is null ? null : Environment.CurrentDirectory;
             TextWriter oldOut = Console.Out;
             TextWriter oldErr = Console.Error;
             TextReader oldIn = Console.In;
@@ -100,6 +113,10 @@ internal static class CliRunner
             {
                 Environment.SetEnvironmentVariable("PATH", path);
                 Environment.SetEnvironmentVariable("PATHEXT", pathExt);
+                if (cwd is not null)
+                {
+                    Environment.CurrentDirectory = cwd;
+                }
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
                 if (stdin is not null)
@@ -119,6 +136,10 @@ internal static class CliRunner
                 Console.SetIn(oldIn);
                 Environment.SetEnvironmentVariable("PATH", oldPath);
                 Environment.SetEnvironmentVariable("PATHEXT", oldPathExt);
+                if (oldCwd is not null)
+                {
+                    Environment.CurrentDirectory = oldCwd;
+                }
             }
         }
     }

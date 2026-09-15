@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace Whichx;
@@ -29,6 +30,12 @@ public interface IFileInspector
     /// 非 PE / 无版本信息 / 不可访问时返回 null，绝不执行目标命令。
     /// </summary>
     string? FileVersion(string path);
+
+    /// <summary>只读探测文件元数据（--stat，设计文档 §2.7.1）；不可访问时返回 null。</summary>
+    (long Size, DateTimeOffset ModifiedUtc)? Stat(string path);
+
+    /// <summary>只读计算文件内容指纹 SHA-256/64（--hash，设计文档 §2.7.2）；不可访问时返回 null。</summary>
+    string? ContentHash(string path);
 }
 
 /// <summary>真实文件系统探针（I/O 边界，无单测；逻辑全部在 TraceClassifier）。</summary>
@@ -94,6 +101,30 @@ internal sealed class SystemFileInspector : IFileInspector
             return string.IsNullOrEmpty(version) ? null : version;
         }
         catch (FileNotFoundException) { return null; }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    public (long Size, DateTimeOffset ModifiedUtc)? Stat(string path)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            return (info.Length, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+        }
+        catch (IOException) { return null; }
+        catch (UnauthorizedAccessException) { return null; }
+    }
+
+    public string? ContentHash(string path)
+    {
+        try
+        {
+            // 流式读取，恒定 80KB 缓冲；FileShare.ReadWrite 不锁定正在被写入的候选（设计文档 §2.7.2）
+            using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite, bufferSize: 81920);
+            byte[] hash = SHA256.HashData(fs);
+            return Convert.ToHexStringLower(hash[..8]);
+        }
         catch (IOException) { return null; }
         catch (UnauthorizedAccessException) { return null; }
     }

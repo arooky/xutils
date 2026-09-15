@@ -34,7 +34,7 @@ public static class ManPage
         .br
         .B whichx resolve
         .I command
-        [\fB\-\-env\fR \fIfile\fR] [\fB\-\-trace\fR] [\fB\-\-probe\-version\fR] [\fB\-\-all\fR|\fB\-a\fR]
+        [\fB\-\-env\fR \fIfile\fR] [\fB\-\-trace\fR] [\fB\-\-probe\-version\fR] [\fB\-\-all\fR|\fB\-a\fR] [\fB\-\-stat\fR] [\fB\-\-hash\fR] [\fB\-\-relative\fR]
         .br
         .B whichx path
         [\fB\-\-missing\fR] [\fB\-\-duplicates\fR] [\fB\-\-env\fR \fIfile\fR]
@@ -57,7 +57,7 @@ public static class ManPage
         不适用双轨输出原则（无机器轨）、不参与 stdin 批处理。
         .SH COMMANDS
         .TP
-        \fBresolve\fR \fIcommand\fR [\fB\-\-env\fR \fIfile\fR] [\fB\-\-trace\fR] [\fB\-\-probe\-version\fR] [\fB\-\-all\fR|\fB\-a\fR]
+        \fBresolve\fR \fIcommand\fR [\fB\-\-env\fR \fIfile\fR] [\fB\-\-trace\fR] [\fB\-\-probe\-version\fR] [\fB\-\-all\fR|\fB\-a\fR] [\fB\-\-stat\fR] [\fB\-\-hash\fR] [\fB\-\-relative\fR]
         命令解析：执行与操作系统一致的 PATH 搜索，输出 Selected / Candidates / PATH precedence
         （只探测、不执行）。\fIcommand\fR 为 \fB\-\fR 时从 stdin 逐行批处理。
         .TP
@@ -72,7 +72,7 @@ public static class ManPage
         Man 手册页输出：输出本 roff 源到 stdout（不接受 \fB\-\-json\fR）。
         .SH OPTIONS
         全局 flag 对所有子命令可见；工件命令（completion / man）传入 \fB\-\-json\fR
-        以退出码 2 报用法错误。
+        或 \fB\-0\fR/\fB\-\-zero\fR 以退出码 2 报用法错误。
         .TP
         .B \-\-json
         机器可读输出（envelope；stdin 批处理时为 JSONL）。
@@ -86,6 +86,9 @@ public static class ManPage
         .TP
         .B \-\-no\-color
         禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）。
+        .TP
+        \fB\-0\fR, \fB\-\-zero\fR
+        人类轨输出以 NUL 结尾（对接 xargs \-0）；与 \fB\-\-json\fR 互斥。
         .TP
         \fB\-h\fR, \fB\-\-help\fR
         显示帮助（含示例与退出码表）。
@@ -106,6 +109,15 @@ public static class ManPage
         \fB\-a\fR, \fB\-\-all\fR
         人类轨展示全部命中：候选行标注 selected / shadowed by 1；
         \fB\-q\fR 时全部命中每行一个（GNU which \-a 形态）。
+        .TP
+        .B \-\-stat
+        只读探测每个候选的文件大小与最后修改时间。
+        .TP
+        .B \-\-hash
+        只读计算每个候选的内容指纹（SHA-256 前 8 字节 hex）；大文件可能耗时。
+        .TP
+        .B \-\-relative
+        追加候选相对于当前工作目录的路径；跨根无有效相对路径时输出 null。
         .SS path 专属选项
         .TP
         .B \-\-missing
@@ -146,6 +158,9 @@ public static class ManPage
         whichx resolve dotnet                        # Selected / Candidates / PATH precedence 三段报告
         whichx resolve dotnet \-q                     # 仅输出命中路径（传统 which 形态）
         whichx resolve python \-\-all                  # 全部命中，候选行标注 selected / shadowed
+        whichx resolve dotnet \-\-stat                   # 每个候选附文件大小与修改时间（只读探测）
+        whichx resolve dotnet \-\-hash                   # 每个候选附内容指纹 SHA-256/64（只读计算）
+        whichx resolve dotnet \-\-relative               # 每个候选附相对于 cwd 的路径
         whichx path \-\-missing                        # 仅缺失目录；发现任意缺失 → 退出码 1
         whichx completion bash >> ~/.bashrc           # 写入 Bash profile
         whichx man | man \-l \-                        # Linux 下直接预览（man\-db 的 \-l 读 stdin）

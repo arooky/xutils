@@ -582,6 +582,9 @@ if ($needWhichx) {
 
     Invoke-Case -Name 'path --duplicates --env 无重复' -Exe $Whichx -Expect 0 `
         -CliArgs @('path', '--duplicates', '--env', $Snapshot)
+
+    Invoke-Case -Name '-0 与 --json 互斥（用法错误）' -Exe $Whichx -Expect 2 `
+        -CliArgs @('resolve', 'pwsh', '-0', '--json')
 }
 
 # ---------------------------------------------------------------- sizex 用例

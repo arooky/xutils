@@ -27,6 +27,12 @@ internal static class ManCommand
                     $"{ConsoleMode.ErrorPrefix(ctx.Color)} man: 不接受 --json（输出是文档工件，无 JSON 形态）");
                 return ExitCodes.Usage;
             }
+            if (ctx.Zero)
+            {
+                Console.Error.WriteLine(
+                    $"{ConsoleMode.ErrorPrefix(ctx.Color)} man: 不接受 -0/--zero（输出是多行文档工件，不是记录列表）");
+                return ExitCodes.Usage;
+            }
             Console.Write(ManPage.Text);
             return ExitCodes.Ok;
         });

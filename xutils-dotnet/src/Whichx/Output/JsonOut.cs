@@ -89,6 +89,31 @@ public sealed class ExtendedCandidateConverter : JsonConverter<ExtendedCandidate
                 writer.WriteString("file_version", value.FileVersion);
             }
         }
+        if (value.StatProbed)
+        {
+            if (value.SizeBytes is long size)
+                writer.WriteNumber("size_bytes", size);
+            else
+                writer.WriteNull("size_bytes");
+            if (value.ModifiedUtc is string modified)
+                writer.WriteString("modified_utc", modified);
+            else
+                writer.WriteNull("modified_utc");
+        }
+        if (value.HashProbed)
+        {
+            if (value.ContentHash is string hash)
+                writer.WriteString("content_hash", hash);
+            else
+                writer.WriteNull("content_hash");
+        }
+        if (value.RelativeRequested)
+        {
+            if (value.Relative is string rel)
+                writer.WriteString("relative", rel);
+            else
+                writer.WriteNull("relative");
+        }
         writer.WriteEndObject();
     }
 }
@@ -97,7 +122,7 @@ public sealed class ExtendedCandidateConverter : JsonConverter<ExtendedCandidate
 public static class JsonOut
 {
     public const string ToolName = "whichx";
-    public const string ToolVersion = "0.4.0";
+    public const string ToolVersion = "0.5.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(WhichxJsonContext.Default.Options)

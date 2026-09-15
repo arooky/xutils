@@ -35,6 +35,12 @@ internal static class CompletionCommand
                     $"{ConsoleMode.ErrorPrefix(ctx.Color)} completion: 不接受 --json（输出是脚本文本，无 JSON 形态）");
                 return ExitCodes.Usage;
             }
+            if (ctx.Zero)
+            {
+                Console.Error.WriteLine(
+                    $"{ConsoleMode.ErrorPrefix(ctx.Color)} completion: 不接受 -0/--zero（输出是多行脚本工件，不是记录列表）");
+                return ExitCodes.Usage;
+            }
             Console.Write(CompletionScripts.For(shell));
             return ExitCodes.Ok;
         });

@@ -11,7 +11,8 @@ internal sealed record GlobalOptions(
     Option<bool> Json,
     Option<bool> Quiet,
     Option<int> Verbose,
-    Option<bool> NoColor)
+    Option<bool> NoColor,
+    Option<bool> Zero)
 {
     /// <summary>构建全局选项并挂载到根命令（conventions §1.2 保留 flag；Recursive 使其对所有子命令生效）。</summary>
     internal static GlobalOptions AttachTo(RootCommand root)
@@ -41,12 +42,18 @@ internal sealed record GlobalOptions(
             Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
             Recursive = true,
         };
+        var zeroOption = new Option<bool>("--zero", "-0")
+        {
+            Description = "人类轨输出以 NUL 结尾（对接 xargs -0）；与 --json 互斥",
+            Recursive = true,
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
+        root.Options.Add(zeroOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, zeroOption);
     }
 }

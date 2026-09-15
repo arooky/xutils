@@ -1,6 +1,10 @@
 using System.CommandLine;
+using System.Globalization;
 
 namespace Whichx;
+
+/// <summary>enrichment 开关集合（设计文档 §2.7.7）：全 false 时返回原 ResolveResult 保证 v0.1 字节级兼容。</summary>
+internal readonly record struct EnrichmentFlags(bool Trace, bool ProbeVersion, bool Stat, bool Hash, bool Relative);
 
 /// <summary>
 /// 命令运行骨架：resolve 单次/批处理与 path 的共享执行、双轨输出与异常映射逻辑（conventions §3）。
@@ -8,6 +12,30 @@ namespace Whichx;
 /// </summary>
 internal static class CommandRuntime
 {
+    /// <summary>人类轨 stdout 单值出口：-0 时以 NUL 结尾，否则换行（设计文档 §2.7.4）。</summary>
+    internal static void WriteHuman(RunContext ctx, string value)
+    {
+        if (ctx.Zero) { Console.Write($"{value}\0"); }
+        else { Console.WriteLine(value); }
+    }
+
+    /// <summary>人类轨多记录输出：-0 时逐记录 NUL 终止，否则换行拼接后整体输出（设计文档 §2.7.4）。</summary>
+    internal static void WriteHumanRecords(RunContext ctx, IEnumerable<string> records)
+    {
+        if (ctx.Zero)
+        {
+            foreach (string record in records)
+            {
+                Console.Write($"{record}\0");
+            }
+        }
+        else
+        {
+            string joined = string.Join('\n', records);
+            if (joined.Length > 0) Console.WriteLine(joined);
+        }
+    }
+
     /// <summary>--env 选项（resolve 与 path 均接受，设计文档 §2.3）：每子命令各建一个实例。</summary>
     internal static Option<string> BuildEnvOption() => new("--env")
     {
@@ -33,15 +61,28 @@ internal static class CommandRuntime
     /// v0.2 扩展字段的丰富化（设计文档 §2.3）：--trace 时对每个候选做只读类型判定，
     /// --probe-version 时只读探测文件版本；未请求任何扩展时返回原 result，输出与 v0.1 字节级一致。
     /// </summary>
-    internal static object Enrich(ResolveResult result, ToolEnvironment env, bool trace, bool probeVersion)
-        => !trace && !probeVersion
+    internal static object Enrich(ResolveResult result, ToolEnvironment env, in EnrichmentFlags flags)
+    {
+        // in 参数不能在 lambda 中直接捕获，复制到本地变量（readonly struct 复制代价可忽略）
+        EnrichmentFlags f = flags;
+        return !f.Trace && !f.ProbeVersion && !f.Stat && !f.Hash && !f.Relative
             ? result
             : new ExtendedResolveResult(result.Command, result.Selected,
-                [.. result.Candidates.Select(c => new ExtendedCandidate(
-                    c.Path, c.Directory, c.PathIndex,
-                    trace ? TraceClassifier.Classify(c.Path, env.IsWindows, env.Inspector) : null,
-                    probeVersion,
-                    probeVersion ? env.Inspector.FileVersion(c.Path) : null))]);
+                [.. result.Candidates.Select(c =>
+                {
+                    var stat = f.Stat ? env.Inspector.Stat(c.Path) : null;
+                    return new ExtendedCandidate(
+                        c.Path, c.Directory, c.PathIndex,
+                        f.Trace ? TraceClassifier.Classify(c.Path, env.IsWindows, env.Inspector) : null,
+                        f.ProbeVersion,
+                        f.ProbeVersion ? env.Inspector.FileVersion(c.Path) : null,
+                        f.Stat,
+                        stat?.Size,
+                        stat?.ModifiedUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+                        f.Hash, f.Hash ? env.Inspector.ContentHash(c.Path) : null,
+                        f.Relative, f.Relative ? ComputeRelative(env.Cwd, c.Path) : null);
+                })]);
+    }
 
     /// <summary>人类轨三段报告的统一入口（原始 / 扩展两种 result；--all 时候选行尾标注，设计文档 §2.5）。</summary>
     internal static string HumanBlock(object payload, bool all) => payload switch
@@ -50,17 +91,28 @@ internal static class CommandRuntime
         _ => ((ResolveResult)payload).ToHumanBlock(all),
     };
 
+    /// <summary>计算候选相对于 cwd 的路径；跨根无有效相对路径时返回 null（设计文档 §2.7.3）。</summary>
+    private static string? ComputeRelative(string cwd, string path)
+    {
+        if (string.IsNullOrEmpty(cwd) || string.IsNullOrEmpty(path)) return null;
+        string relative = Path.GetRelativePath(cwd, path);
+        // 设计文档 §2.7.3：无公共根时 GetRelativePath 返回 rooted path
+        return Path.IsPathRooted(relative) ? null : relative;
+    }
+
     /// <summary>
     /// 单命令解析：人类轨三段报告 / -q 仅 Selected / JSON envelope（设计文档 §2.2）。
     /// --all（v0.3）：三段报告候选行标注 / -q 全部命中每行一个；JSON 输出不受影响（设计文档 §2.5）。
     /// </summary>
-    internal static int RunResolveSingle(RunContext ctx, ToolEnvironment env, string name, bool trace, bool probeVersion, bool all)
+    internal static int RunResolveSingle(RunContext ctx, ToolEnvironment env, string name, in EnrichmentFlags flags, bool all)
     {
         try
         {
             ResolveResult result = CommandResolver.Resolve(
                 name, env.ResolvedPathEntries, env.PathExtensions, env.IsWindows, env.Probe);
-            object payload = Enrich(result, env, trace, probeVersion);
+            // 仅在 JSON 轨或非 quiet 人类轨时执行 enrichment；-q 非 JSON 只输出路径，
+            // enrichment 结果被丢弃（避免 --hash 等场景的无谓全文件读取）
+            object payload = (ctx.Json || !ctx.Quiet) ? Enrich(result, env, flags) : result;
             if (result.Selected is null)
             {
                 // 未命中：结果为否 → 退出码 1；JSON 形态保留 result（设计文档 §4.1 定稿决策）
@@ -75,9 +127,20 @@ internal static class CommandRuntime
                 }
                 return error.ExitCode;
             }
-            Console.WriteLine(ctx.Json
-                ? JsonOut.Envelope("resolve", payload)
-                : ctx.Quiet ? (all ? result.ToQuietAllLines() : result.Selected) : HumanBlock(payload, all));
+            if (ctx.Json)
+            {
+                Console.WriteLine(JsonOut.Envelope("resolve", payload));
+            }
+            else if (ctx.Quiet)
+            {
+                // -q 人类轨：--all 逐记录输出（-0 时逐条 NUL 终止），否则仅 Selected 单值
+                if (all) WriteHumanRecords(ctx, result.Candidates.Select(c => c.Path));
+                else WriteHuman(ctx, result.Selected);
+            }
+            else
+            {
+                WriteHuman(ctx, HumanBlock(payload, all));
+            }
             return ExitCodes.Ok;
         }
         catch (WhichxException e)
@@ -93,7 +156,7 @@ internal static class CommandRuntime
     /// --trace / --probe-version 时仅 JSONL 行携带扩展字段，人类轨保持紧凑单行形态（扩展信息归机器轨）。
     /// --all（v0.3）：人类轨每个命中一行 / -q 全部命中每行一个；JSONL 不受影响（设计文档 §2.5）。
     /// </summary>
-    internal static int RunResolveBatch(RunContext ctx, ToolEnvironment env, bool trace, bool probeVersion, bool all)
+    internal static int RunResolveBatch(RunContext ctx, ToolEnvironment env, in EnrichmentFlags flags, bool all)
     {
         int worst = ExitCodes.Ok;
         string? line;
@@ -113,7 +176,7 @@ internal static class CommandRuntime
                     // 机器轨：未命中行仍输出 result 对象（与单命令 envelope 决策同构）；人类轨：错误写 stderr
                     if (ctx.Json)
                     {
-                        Console.WriteLine(JsonOut.Line(Enrich(result, env, trace, probeVersion)));
+                        Console.WriteLine(JsonOut.Line(Enrich(result, env, flags)));
                     }
                     else
                     {
@@ -124,11 +187,22 @@ internal static class CommandRuntime
                 }
                 else
                 {
-                    Console.WriteLine(ctx.Json
-                        ? JsonOut.Line(Enrich(result, env, trace, probeVersion))
-                        : ctx.Quiet
-                            ? all ? result.ToQuietAllLines() : result.Selected
-                            : all ? result.ToBatchAllLines() : result.ToBatchLine());
+                    if (ctx.Json)
+                    {
+                        Console.WriteLine(JsonOut.Line(Enrich(result, env, flags)));
+                    }
+                    else if (ctx.Quiet)
+                    {
+                        // -q 人类轨：--all 逐记录输出（-0 时逐条 NUL 终止），否则仅 Selected 单值
+                        if (all) WriteHumanRecords(ctx, result.Candidates.Select(c => c.Path));
+                        else WriteHuman(ctx, result.Selected);
+                    }
+                    else
+                    {
+                        // 非 quiet 人类轨：--all 每命中一行（-0 时逐条 NUL 终止），否则紧凑单行
+                        if (all) WriteHumanRecords(ctx, result.Candidates.Select(c => $"{result.Command} -> {c.Path}"));
+                        else WriteHuman(ctx, result.ToBatchLine());
+                    }
                 }
             }
             catch (WhichxException e)
@@ -178,17 +252,19 @@ internal static class CommandRuntime
         {
             Console.WriteLine(JsonOut.Envelope("path", display));
         }
+        else if (ctx.Quiet)
+        {
+            // -q 人类轨：仅目录路径，逐记录输出（-0 时逐条 NUL 终止，设计文档 §2.7.4）
+            WriteHumanRecords(ctx, display.Entries.Select(e => e.Directory));
+        }
         else
         {
-            string text = ctx.Quiet ? display.ToQuietLines() : display.ToHumanReport(grouped: !filtered);
+            string text = display.ToHumanReport(grouped: !filtered);
             if (text.Length > 0)
             {
-                Console.WriteLine(text);
+                WriteHuman(ctx, text);
             }
-            if (!ctx.Quiet)
-            {
-                Console.Error.WriteLine(StatsLine(report));
-            }
+            Console.Error.WriteLine(StatsLine(report));
         }
 
         // 退出码只看被检查的问题类别：无 flag 时任意问题、--missing 仅缺失、--duplicates 仅重复
