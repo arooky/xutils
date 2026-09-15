@@ -15,14 +15,14 @@ public static class ManPage
     /// <summary>
     /// 完整 roff 源文本。.TH 行版本串与 JsonOut.ToolVersion 同源
     /// （拼接而非硬编码，ManGuardTests 断言与 --version 一致，§2.6）；
-    /// .TH 日期为设计文档的修订日（docs/tools/pathx.md 顶部「修订」字段，v0.5 为 2026-09-13），
+    /// .TH 日期为设计文档的修订日（docs/tools/pathx.md 顶部「修订」字段，v0.6 为 2026-09-15），
     /// 发版时需随之更新（man 惯例：.TH 第三参为最后一次实质修订日期）。
     /// 行尾固定为 LF：原始字符串字面量会携带源文件的行尾（本仓库为 CRLF），
     /// 而 roff 源的消费端是 Linux 的 man-db/groff（CI 导出的 pathx.1 亦在 linux runner 上冒烟），
     /// CR 会产生 ^M 伪影；输出不随源文件行尾漂移。
     /// </summary>
     public static readonly string Text =
-        ($".TH PATHX 1 \"2026-09-13\" \"pathx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+        ($".TH PATHX 1 \"2026-09-15\" \"pathx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
             .ReplaceLineEndings("\n");
 
     /// <summary>.TH 之后的正文（静态常量；roff 中 `\-` 为字面连字符转义）。</summary>
@@ -77,6 +77,13 @@ public static class ManPage
         .br
         .B pathx join
         .I segment segment...
+        .br
+        .B pathx dirname
+        .I path
+        .br
+        .B pathx is\-under
+        .I target
+        \fB\-\-base\fR \fIpath\fR [\fB\-\-or\-self\fR]
         .br
         .B pathx completion
         .I bash|zsh|pwsh
@@ -135,6 +142,16 @@ public static class ManPage
         折叠 . 与 ..，根之上的 .. 吸收；空段退出码 3；
         多段参数命令，不支持 stdin 批处理，\- 视为普通字面段，传入 \fB\-\-read0\fR 退出码 2）。
         .TP
+        \fBdirname\fR \fIpath\fR
+        父目录提取：拆根 + 折叠组件 + 去掉最后一个组件后渲染输出（纯词法，不访问文件系统；
+        无目录部分输出 \fB.\fR，纯根路径输出根本身；
+        支持 stdin 批处理与 \fB\-\-read0\fR）。
+        .TP
+        \fBis\-under\fR \fItarget\fR \fB\-\-base\fR \fIpath\fR [\fB\-\-or\-self\fR]
+        路径包含判定：目标路径是否位于基准路径之下（纯词法，不访问文件系统；
+        退出码 0=是 under，1=不是 under；默认严格子目录语义，
+        \fB\-\-or\-self\fR 含自身；支持 stdin 批处理与 \fB\-\-read0\fR）。
+        .TP
         \fBcompletion\fR \fIbash|zsh|pwsh\fR
         补全脚本生成：输出静态补全模板到 stdout（不接受 \fB\-\-json\fR / \fB\-\-as\fR /
         \fB\-0\fR / \fB\-\-read0\fR）。
@@ -176,16 +193,16 @@ public static class ManPage
         .SH EXIT STATUS
         .TP
         .B 0
-        成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative \-\-base 回退输出绝对路径、man 成功输出、\-\-read0 空流 0 条记录、join 拼接成功）。
+        成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative \-\-base 回退输出绝对路径、man 成功输出、\-\-read0 空流 0 条记录、join 拼接成功、dirname 提取成功、is\-under 判定为“是 under”）。
         .TP
         .B 1
-        结果为否（same 不同；isabs 相对；relative 跨根无相对路径）。
+        结果为否（same 不同；isabs 相对；relative 跨根无相对路径；is\-under 不是 under）。
         .TP
         .B 2
-        用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合、向不适用命令传选项、非批处理传 \-\-read0、man 多余参数、join 少于 2 段或 \-\-as 非法值）。
+        用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合、向不适用命令传选项、非批处理传 \-\-read0、man 多余参数、join 少于 2 段或 \-\-as 非法值、dirname/is\-under \-\-as 非法值、is\-under 缺少 \-\-base）。
         .TP
         .B 3
-        输入无效（空路径或空记录、join 空段、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）。
+        输入无效（空路径或空记录、join 空段、dirname/is\-under 空路径、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）。
         .TP
         .B 4
         资源不存在（resolve / same \-\-physical 的路径含中间组件不存在）。
@@ -201,6 +218,8 @@ public static class ManPage
         pathx split "D:\eProject\esrc\emain.cpp" \-\-json
         pathx convert "C:\eUsers\eUser\eProject" \-\-to wsl   # → /mnt/c/Users/User/Project
         pathx join \-\-as unix usr local bin          # → usr/local/bin
+        pathx dirname a/b/c.txt                        # → a/b
+        pathx is\-under \-\-base /usr /usr/local/bin   # → true（退出码 0）
         find . \-name '*.cpp' \-print0 | pathx normalize \- \-\-read0 \-0 | xargs \-0 \-n1 echo
         pathx man > pathx.1                            # 生成 man 页源文件
         .fi

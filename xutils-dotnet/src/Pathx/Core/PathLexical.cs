@@ -657,6 +657,66 @@ public static class PathLexical
             && ((root.Length >= 2 && root[1] == ':')
                 || (root.Length >= 2 && IsSep(root[0]) && IsSep(root[1])));
 
+    /// <summary>
+    /// 父目录提取（设计文档 §2.8 dirname）：拆根 + 折叠组件 + 去掉最后一个组件 + 渲染输出。
+    /// 与 split 的 dir 计算同源；无组件时输出根或 "."（GNU dirname 行为）。
+    /// </summary>
+    public static DirnameResult Dirname(string input, PathStyle style, char sep)
+    {
+        if (string.IsNullOrEmpty(input))
+        {
+            throw PathxException.InvalidPath("path is empty");
+        }
+        bool posix = style == PathStyle.Unix;
+        var (root, rest) = SplitRoot(input, posix);
+        List<string> parts = CollapseSegments(rest, root is not null, posix);
+        // 去掉最后一个组件即为父目录；无组件时 parent 为空列表
+        List<string> parent = parts.Count == 0 ? [] : parts.GetRange(0, parts.Count - 1);
+        return new DirnameResult(input, Render(root, parent, sep));
+    }
+
+    /// <summary>
+    /// 路径包含判定（设计文档 §2.8 is-under）：对 base 和 target 各自绝对化 + 规范化后逐组件前缀比较。
+    /// 默认严格子目录语义（自身不算 under），orSelf=true 时含自身。
+    /// 大小写策略与 same 一致：Windows 风格根 OrdinalIgnoreCase，Unix 根 Ordinal。
+    /// </summary>
+    public static IsUnderResult IsUnder(
+        string target, string basePath, bool orSelf, PathStyle style, string cwd, PathStyle nativeStyle, char sep)
+    {
+        if (string.IsNullOrEmpty(basePath))
+        {
+            throw PathxException.InvalidPath("base path is empty");
+        }
+        if (string.IsNullOrEmpty(target))
+        {
+            throw PathxException.InvalidPath("path is empty");
+        }
+        var (rootBase, partsBase) = AbsoluteParts(basePath, style, cwd, nativeStyle);
+        var (rootTarget, partsTarget) = AbsoluteParts(target, style, cwd, nativeStyle);
+
+        // 同根且 base 组件数 ≤ target 组件数，再逐组件前缀比较
+        bool under = RootsEqual(rootBase, rootTarget) && partsBase.Count <= partsTarget.Count;
+        if (under)
+        {
+            StringComparison comparison = IsWindowsStyleRoot(rootBase)
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            for (int i = 0; under && i < partsBase.Count; i++)
+            {
+                under = string.Equals(partsBase[i], partsTarget[i], comparison);
+            }
+        }
+        // 严格子目录语义：自身不算 under，除非显式 --or-self
+        if (under && !orSelf)
+        {
+            under = partsTarget.Count > partsBase.Count;
+        }
+        return new IsUnderResult(
+            target, basePath, orSelf, under,
+            Render(rootTarget, partsTarget, sep),
+            Render(rootBase, partsBase, sep));
+    }
+
     private static bool EndsWithSeparator(string s) => s.Length > 0 && IsSep(s[^1]);
 
     internal static bool IsSep(char c) => c is '/' or '\\';

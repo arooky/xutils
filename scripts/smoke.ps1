@@ -467,6 +467,18 @@ if ($needPathx) {
     Invoke-Case -Name 'join 空段（输入无效）' -Exe $Pathx -Expect 3 `
         -CliArgs @('join', '--as', 'unix', 'a', '', 'b')
 
+    Invoke-Case -Name 'dirname 提取父目录' -Exe $Pathx -Expect 0 `
+        -CliArgs @('dirname', 'a/b/c.txt') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'a/b' }
+
+    Invoke-Case -Name 'is-under 位于 base 下' -Exe $Pathx -Expect 0 `
+        -CliArgs @('is-under', '--base', '/usr', '/usr/local') `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'true' }
+
+    Invoke-Case -Name 'is-under 自身不算 under' -Exe $Pathx -Expect 1 `
+        -CliArgs @('is-under', '--base', '/usr', '/usr') `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'false' }
+
     Invoke-Case -Name 'convert --to wsl' -Exe $Pathx -Expect 0 `
         -CliArgs @('convert', 'C:\Users\dev\project', '--to', 'wsl') `
         -Validate { param($r) $r.StdOut.Trim() -eq '/mnt/c/Users/dev/project' }

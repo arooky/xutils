@@ -9,10 +9,10 @@ public static class HelpText
     /// <summary>退出码表（设计文档 §3；4 / 5 仅由 resolve 与 same --physical 产生）。</summary>
     public const string ExitCodeTable = """
         退出码:
-          0   成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative --base 回退输出绝对路径、man 成功输出、--read0 空流 0 条记录、join 拼接成功）
-          1   结果为否（same 不同；isabs 相对；relative 跨根无相对路径，含 --base 下 from/to 跨根）
-          2   用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合含 -0 与 --json 并用、向不适用命令传 --as/-0/--json、--strip 空值或重复、非批处理或不适用命令传 --read0、man 多余参数、join 少于 2 段或 --as 非法值）
-          3   输入无效（空路径或空 base、--read0 空记录、join 空段、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）
+          0   成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative --base 回退输出绝对路径、man 成功输出、--read0 空流 0 条记录、join 拼接成功、dirname 提取成功、is-under 判定为“是 under”）
+          1   结果为否（same 不同；isabs 相对；relative 跨根无相对路径，含 --base 下 from/to 跨根；is-under 不是 under）
+          2   用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合含 -0 与 --json 并用、向不适用命令传 --as/-0/--json、--strip 空值或重复、非批处理或不适用命令传 --read0、man 多余参数、join 少于 2 段或 --as 非法值、dirname/is-under --as 非法值、is-under 缺少 --base）
+          3   输入无效（空路径或空 base、--read0 空记录、join 空段、dirname/is-under 空路径、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）
           4   资源不存在（resolve / same --physical 的路径含中间组件不存在）
           5   权限不足（resolve / same --physical 遇到无权访问的中间目录）
         """;
@@ -60,6 +60,12 @@ public static class HelpText
     /// <summary>join 的示例段（转发 JoinCommand.Examples，唯一事实源在命令类）。</summary>
     public const string JoinExamples = JoinCommand.Examples;
 
+    /// <summary>dirname 的示例段（转发 DirnameCommand.Examples）。</summary>
+    public const string DirnameExamples = DirnameCommand.Examples;
+
+    /// <summary>is-under 的示例段（转发 IsUnderCommand.Examples）。</summary>
+    public const string IsUnderExamples = IsUnderCommand.Examples;
+
     /// <summary>completion 的示例段（转发 CompletionCommand.Examples）。</summary>
     public const string CompletionExamples = CompletionCommand.Examples;
 
@@ -104,6 +110,8 @@ public static class HelpText
             "quote" => QuoteExamples,
             "basename" => BasenameExamples,
             "join" => JoinExamples,
+            "dirname" => DirnameExamples,
+            "is-under" => IsUnderExamples,
             "completion" => CompletionExamples,
             "man" => ManExamples,
             _ => RootExamples,

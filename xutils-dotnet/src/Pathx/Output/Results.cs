@@ -162,3 +162,31 @@ public sealed record JoinResult(string[] Segments, string Result) : IHumanOutput
 {
     string IHumanOutput.HumanValue => Result;
 }
+
+/// <summary>
+/// dirname 的 result（JSON schema：input, dirname，设计文档 §2.8/§4.2，v0.6）。
+/// 人类轨输出父目录路径（单一值，与 basename 对称）。
+/// </summary>
+public sealed record DirnameResult(string Input, string Dirname) : IHumanOutput
+{
+    string IHumanOutput.HumanValue => Dirname;
+}
+
+/// <summary>
+/// is-under 的 result（JSON schema：input, base, or_self, is_under, resolved_input, resolved_base，设计文档 §2.8/§4.2，v0.6）。
+/// 判定类命令：人类轨输出 true/false，退出码 0=是 under，1=不是 under（同 isabs/same 模式）。
+/// </summary>
+public sealed record IsUnderResult(
+    string Input,
+    string Base,
+    bool OrSelf,
+    bool IsUnder,
+    string ResolvedInput,
+    string ResolvedBase) : IHumanOutput
+{
+    /// <summary>人类轨：true / false 单词一行。</summary>
+    string IHumanOutput.HumanValue => IsUnder ? "true" : "false";
+
+    /// <summary>0 = 是 under，1 = 不是 under（合法判定结果而非错误）。</summary>
+    int IHumanOutput.ExitCode => IsUnder ? ExitCodes.Ok : ExitCodes.ResultNo;
+}

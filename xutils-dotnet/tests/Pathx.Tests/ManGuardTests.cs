@@ -26,14 +26,15 @@ public class ManGuardTests
     public void AllSubcommandNames_PresentInManPage()
     {
         RootCommand root = Program.BuildRootCommand();
-        Assert.Equal(14, root.Subcommands.Count); // 命令面规模守护（§2.7：13 → 14）
+        Assert.Equal(16, root.Subcommands.Count); // 命令面规模守护（§2.8：14 → 16，dirname + is-under）
         foreach (Command command in root.Subcommands)
         {
             Assert.True(Plain.Contains(command.Name, StringComparison.Ordinal),
                 $"man 模板缺少子命令 '{command.Name}'");
             // 每个子命令在 COMMANDS 段有独立条目（.TP 后的 \fB<name>\fR）
-            Assert.True(ManPage.Text.Contains($@"\fB{command.Name}\fR", StringComparison.Ordinal)
-                    || ManPage.Text.Contains($@".B pathx {command.Name}", StringComparison.Ordinal),
+            // 使用 Plain（反转义 \- → -）以正确匹配含连字符的命令名（如 is-under）
+            Assert.True(Plain.Contains($@"\fB{command.Name}\fR", StringComparison.Ordinal)
+                    || Plain.Contains($@".B pathx {command.Name}", StringComparison.Ordinal),
                 $"man 模板 COMMANDS/SYNOPSIS 段缺少 '{command.Name}' 条目");
         }
     }

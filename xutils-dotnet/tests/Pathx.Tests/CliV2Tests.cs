@@ -57,7 +57,7 @@ public class IsAbsCliTests
         CliResult r = Run(null, "isabs", "../x", "--json");
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"isabs","ok":true,"result":{"input":"../x","absolute":false,"kind":"relative"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"isabs","ok":true,"result":{"input":"../x","absolute":false,"kind":"relative"},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -67,7 +67,7 @@ public class IsAbsCliTests
         CliResult r = Run(null, "isabs", "C:foo", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"isabs","ok":true,"result":{"input":"C:foo","absolute":true,"kind":"windows"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"isabs","ok":true,"result":{"input":"C:foo","absolute":true,"kind":"windows"},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -77,7 +77,7 @@ public class IsAbsCliTests
         CliResult r = Run(null, "isabs", "", "--json");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"isabs","ok":false,"result":null,"error":{"code":"invalid_path","message":"path is empty"}}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"isabs","ok":false,"result":null,"error":{"code":"invalid_path","message":"path is empty"}}""" + "\n",
             r.StdOut);
     }
 
@@ -151,7 +151,7 @@ public class SameCliTests
         CliResult r = Run(null, "same", @"C:\proj\a\..\config.json", @"C:\proj\config.json", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"same","ok":true,"result":{"a":"C:\\proj\\a\\..\\config.json","b":"C:\\proj\\config.json","mode":"lexical","ignore_case":true,"same":true,"resolved_a":"C:\\proj\\config.json","resolved_b":"C:\\proj\\config.json"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"same","ok":true,"result":{"a":"C:\\proj\\a\\..\\config.json","b":"C:\\proj\\config.json","mode":"lexical","ignore_case":true,"same":true,"resolved_a":"C:\\proj\\config.json","resolved_b":"C:\\proj\\config.json"},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -162,7 +162,7 @@ public class SameCliTests
         CliResult r = Run(null, "same", @"C:\x", @"D:\x", "--json");
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"same","ok":true,"result":{"a":"C:\\x","b":"D:\\x","mode":"lexical","ignore_case":true,"same":false,"resolved_a":"C:\\x","resolved_b":"D:\\x"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"same","ok":true,"result":{"a":"C:\\x","b":"D:\\x","mode":"lexical","ignore_case":true,"same":false,"resolved_a":"C:\\x","resolved_b":"D:\\x"},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -244,7 +244,7 @@ public class ConvertCliTests
         CliResult r = Run(null, "convert", @"C:\Users\User\Project", "--to", "wsl", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"convert","ok":true,"result":{"input":"C:\\Users\\User\\Project","to":"wsl","converted":"/mnt/c/Users/User/Project"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"convert","ok":true,"result":{"input":"C:\\Users\\User\\Project","to":"wsl","converted":"/mnt/c/Users/User/Project"},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -254,7 +254,7 @@ public class ConvertCliTests
         CliResult r = Run(null, "convert", @"\\server\share\x", "--to", "wsl", "--json");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"convert","ok":false,"result":null,"error":{"code":"unsupported_conversion","message":"cannot convert UNC path to wsl style: WSL has no stable /mnt mapping for UNC shares"}}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"convert","ok":false,"result":null,"error":{"code":"unsupported_conversion","message":"cannot convert UNC path to wsl style: WSL has no stable /mnt mapping for UNC shares"}}""" + "\n",
             r.StdOut);
     }
 
@@ -350,7 +350,7 @@ public class UriCliTests
         CliResult r = Run(null, "uri", "D:\\测试\\a b.txt", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"uri","ok":true,"result":{"input":"D:\\测试\\a b.txt","direction":"encode","uri":"file:///D:/%E6%B5%8B%E8%AF%95/a%20b.txt","path":null},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"uri","ok":true,"result":{"input":"D:\\测试\\a b.txt","direction":"encode","uri":"file:///D:/%E6%B5%8B%E8%AF%95/a%20b.txt","path":null},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -361,7 +361,7 @@ public class UriCliTests
         CliResult r = Run(null, "uri", "--decode", "file://localhost/D:/x", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"uri","ok":true,"result":{"input":"file://localhost/D:/x","direction":"decode","uri":null,"path":"D:\\x"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"uri","ok":true,"result":{"input":"file://localhost/D:/x","direction":"decode","uri":null,"path":"D:\\x"},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -383,7 +383,7 @@ public class UriCliTests
         CliResult r = Run(null, "uri", "--decode", "http://x", "--json");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"uri","ok":false,"result":null,"error":{"code":"not_file_uri","message":"not a file URI: 'http://x'"}}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"uri","ok":false,"result":null,"error":{"code":"not_file_uri","message":"not a file URI: 'http://x'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -466,7 +466,7 @@ public class QuoteCliTests
         CliResult r = Run(null, "quote", @"D:\Program Files\App", "--shell", "powershell", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.5.0","command":"quote","ok":true,"result":{"input":"D:\\Program Files\\App","shell":"powershell","raw":false,"quoted":"'D:\\Program Files\\App'"},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.6.0","command":"quote","ok":true,"result":{"input":"D:\\Program Files\\App","shell":"powershell","raw":false,"quoted":"'D:\\Program Files\\App'"},"error":null}""" + "\n",
             r.StdOut);
     }
 

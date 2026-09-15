@@ -186,7 +186,7 @@ public class Read0CliTests
     }
 
     /// <summary>
-    /// 适用矩阵正向验证：9 个支持 stdin 批处理的命令在 - 形态下均接受 --read0（§2.6 全量矩阵）。
+    /// 适用矩阵正向验证：11 个支持 stdin 批处理的命令在 - 形态下均接受 --read0（§2.6 全量矩阵）。
     /// resolve 用 "." 保证物理存在。
     /// </summary>
     [Theory]
@@ -199,6 +199,8 @@ public class Read0CliTests
     [InlineData("D:\\a\0", new[] { "uri", "-", "--read0" })]
     [InlineData("a b\0", new[] { "quote", "-", "--shell", "bash", "--read0" })]
     [InlineData("a/b.txt\0", new[] { "basename", "-", "--read0" })]
+    [InlineData("a/b\0", new[] { "dirname", "-", "--read0" })]
+    [InlineData("/usr/lib\0", new[] { "is-under", "-", "--base", "/usr", "--read0" })]
     public void BatchCapableCommands_AcceptRead0(string stdin, string[] args)
     {
         CliResult r = Run(stdin, args);
