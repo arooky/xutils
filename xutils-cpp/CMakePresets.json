@@ -8,7 +8,7 @@
   "configurePresets": [
     {
       "name": "default",
-      "displayName": "Ninja + vcpkg 清单模式",
+      "displayName": "Ninja + vcpkg 清单模式（VCPKG_ROOT，本机用 scoop vcpkg）",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build",
       "cacheVariables": {

@@ -176,6 +176,38 @@ function Resolve-GoToolPath {
 }
 
 <#
+    解析 VCPKG_ROOT：本机优先 scoop prefix vcpkg（shim 的父目录不是安装根）；
+    否则已设置且含 toolchain 的环境变量；再否则 PATH 上 vcpkg.exe 所在目录。
+#>
+function Resolve-VcpkgRoot {
+    function Test-VcpkgRoot {
+        param([string] $Path)
+        if ([string]::IsNullOrWhiteSpace($Path)) { return $false }
+        return Test-Path -LiteralPath (Join-Path $Path 'scripts/buildsystems/vcpkg.cmake')
+    }
+
+    $scoop = Get-Command scoop -ErrorAction SilentlyContinue
+    if ($scoop) {
+        $prefix = & scoop prefix vcpkg 2>$null
+        if (Test-VcpkgRoot $prefix) { return $prefix }
+    }
+
+    if (Test-VcpkgRoot $env:VCPKG_ROOT) { return $env:VCPKG_ROOT }
+
+    $vcpkgCmd = Get-Command vcpkg -ErrorAction SilentlyContinue
+    if ($vcpkgCmd) {
+        $dir = Split-Path -Parent $vcpkgCmd.Source
+        if (Test-VcpkgRoot $dir) { return $dir }
+        $item = Get-Item -LiteralPath $vcpkgCmd.Source -ErrorAction SilentlyContinue
+        if ($item -and $item.Target) {
+            $targetDir = Split-Path -Parent ([string] $item.Target[0])
+            if (Test-VcpkgRoot $targetDir) { return $targetDir }
+        }
+    }
+    return $null
+}
+
+<#
     定位 C++ 线产物：Ninja 单配置下为 xutils-cpp/build/apps/<name>/<name>.exe。
     已有产物且未 -Build 时直接用；缺失或 -Build 时在 xutils-cpp 跑 cmake preset。
     cmake / ninja / vcpkg 不可用则黄字提示并返回可能不存在的路径，用例经 -RequiresPath SKIP，
@@ -197,12 +229,8 @@ function Resolve-CppToolPath {
         return $candidate
     }
 
-    if ([string]::IsNullOrWhiteSpace($env:VCPKG_ROOT)) {
-        $vcpkgCmd = Get-Command vcpkg -ErrorAction SilentlyContinue
-        if ($vcpkgCmd) {
-            $env:VCPKG_ROOT = Split-Path -Parent $vcpkgCmd.Source
-        }
-    }
+    $vcpkgRoot = Resolve-VcpkgRoot
+    if ($vcpkgRoot) { $env:VCPKG_ROOT = $vcpkgRoot }
     $cmake = Get-Command cmake -ErrorAction SilentlyContinue
     $ninja = Get-Command ninja -ErrorAction SilentlyContinue
     $toolchain = if ($env:VCPKG_ROOT) { Join-Path $env:VCPKG_ROOT 'scripts/buildsystems/vcpkg.cmake' } else { '' }

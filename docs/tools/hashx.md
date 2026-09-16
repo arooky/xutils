@@ -456,7 +456,7 @@ xutils-cpp/
 | doctest | 单测与命令级测试驱动 | vcpkg `doctest` 2.x | Catch2 | cpp-stack 允许二者；doctest 编译更快、header-only，适合小工具。**仅测试，不入发布物** | N/A |
 | C++20 标准库 | `filesystem` / `format` / iostream | 实现自带 | `{fmt}` | 2026 年 MSVC/GCC/Clang 对 `std::format` 已够用，不额外加 fmt | N/A |
 
-除测试用 doctest 外，发布物依赖为 CLI11 + OpenSSL + nlohmann-json。`xutils-cpp/vcpkg.json` 已锁定 `builtin-baseline`（与本机 VS 自带 vcpkg 的 embedded SHA 对齐）及四依赖；本机安装解析为 CLI11 2.6.1、OpenSSL 3.6.1、nlohmann-json 3.12.0、doctest 2.4.12。
+除测试用 doctest 外，发布物依赖为 CLI11 + OpenSSL + nlohmann-json。`xutils-cpp/vcpkg.json` 已锁定 `builtin-baseline` `e5a1490e14`（scoop vcpkg 仓库含此提交）。本机 `VCPKG_ROOT` 指向 `scoop prefix vcpkg`，不用 VS 自带 vcpkg。本机安装解析为 CLI11 2.6.1、OpenSSL 3.6.1、nlohmann-json 3.12.0、doctest 2.4.12。
 
 ## 8. 测试计划
 

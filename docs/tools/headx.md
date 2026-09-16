@@ -339,7 +339,7 @@ xutils-cpp/
 | doctest | 单测与命令级测试驱动 | vcpkg `doctest` 已有 2.x | Catch2 | 与 hashx 一致。**仅测试，不入发布物** | N/A |
 | C++20 标准库 | `filesystem` / `span` / 二进制读 | 实现自带 | `{fmt}`；第三方图像库 | 魔数与固定偏移不需要 libpng/libjpeg；避免新 vcpkg 依赖 | N/A |
 
-不链接 OpenSSL（那是 hashx 的）。根 `CMakeLists.txt` 的 `find_package(OpenSSL)` 保留给 hashx，headx 目标不使用。
+不链接 OpenSSL（那是 hashx 的）。根 `CMakeLists.txt` 的 `find_package(OpenSSL)` 保留给 hashx，headx 目标不使用。本机 `VCPKG_ROOT` 用 scoop vcpkg；`vcpkg.json` 不追加依赖。
 
 ## 8. 测试计划
 
@@ -409,7 +409,7 @@ xutils-cpp/
 | 路径 | 本版改动 |
 |------|----------|
 | `xutils-cpp/CMakeLists.txt` | `add_subdirectory(apps/headx)` + `tests/headx`；保留 OpenSSL find |
-| `xutils-cpp/vcpkg.json` | **不改依赖** |
+| `xutils-cpp/vcpkg.json` | **不追加依赖**；本机 toolchain 用 scoop vcpkg |
 | `.github/workflows/release-cpp.yml` | tags 增加 `headx-v*`；产物路径改为 `apps/$TOOL/$TOOL.exe` |
 | `scripts/smoke.ps1` | `ValidateSet` 加 `headx` 与 2–3 条用例 |
 | `samples/generate.ps1` | 不改 |
