@@ -1,7 +1,7 @@
-# C++ 线发布流水线（hashx.md / headx.md §9）。本版最小可用：仅 win-x64 编译 + --version/--help 冒烟。
-# 仓库级共享文件：后续 encx 按标签前缀追加（先合并者赢，后合并者 rebase，conventions §13.3）。
+# C++ 线发布流水线（hashx.md / headx.md / encx.md §9）。本版最小可用：仅 win-x64 编译 + --version/--help 冒烟。
+# 仓库级共享文件：先合并者赢，后合并者 rebase（conventions §13.3）。
 #
-# 触发方式：推送附注标签 hashx-v* 或 headx-v*。不交叉编译；Linux/macOS 矩阵不在 v0.1。
+# 触发方式：推送附注标签 hashx-v* / headx-v* / encx-v*。不交叉编译；Linux/macOS 矩阵不在 v0.1。
 name: release-cpp
 
 on:
@@ -9,6 +9,7 @@ on:
     tags:
       - 'hashx-v*'
       - 'headx-v*'
+      - 'encx-v*'
 
 permissions:
   contents: read

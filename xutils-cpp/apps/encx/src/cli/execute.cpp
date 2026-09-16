@@ -1,0 +1,403 @@
+#include "execute.hpp"
+
+#include "core/encoding.hpp"
+#include "core/exit_codes.hpp"
+#include "core/fsx.hpp"
+
+#include <algorithm>
+#include <iostream>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+namespace encx::cli {
+namespace {
+
+using encx::core::Encoding;
+using encx::core::Newline;
+
+void bump(output::Report& report, int code) {
+    report.exit_code = std::max(report.exit_code, code);
+}
+
+void set_top_error_if_needed(output::Report& report) {
+    if (report.exit_code == 0) {
+        return;
+    }
+    int ok_n = 0;
+    int fail_n = 0;
+    const output::FileReport* last_fail = nullptr;
+    for (const auto& f : report.files) {
+        if (f.ok) {
+            ++ok_n;
+        } else {
+            ++fail_n;
+            last_fail = &f;
+        }
+    }
+    if (ok_n > 0 && fail_n > 0) {
+        report.error = output::ErrorInfo{"partial_failure", "部分路径未能处理"};
+    } else if (last_fail && last_fail->error) {
+        report.error = last_fail->error;
+    }
+}
+
+output::FileReport fail_file(std::string path, std::string code, std::string message, int exit_code) {
+    output::FileReport f;
+    f.path = std::move(path);
+    f.ok = false;
+    f.error = output::ErrorInfo{std::move(code), std::move(message)};
+    f.exit_code = exit_code;
+    return f;
+}
+
+output::FileReport inspect_bytes(std::string path, const std::vector<std::byte>& bytes,
+                                const std::optional<std::string>& expect_encoding,
+                                const std::optional<std::string>& expect_newline) {
+    output::FileReport f;
+    f.path = std::move(path);
+    f.size = bytes.size();
+    const auto d = core::detect(bytes);
+    f.binary = d.binary;
+    f.valid_utf8 = d.valid_utf8;
+    f.newline = core::newline_name(d.newline);
+    if (!d.bom_hex.empty()) {
+        f.bom = d.bom_hex;
+    }
+    if (core::is_text_encoding(d.encoding)) {
+        f.encoding = core::encoding_name(d.encoding);
+    } else if (d.encoding == Encoding::Binary) {
+        f.encoding = std::nullopt;
+        f.binary = true;
+    } else {
+        f.encoding = std::nullopt;
+    }
+
+    if (expect_encoding) {
+        auto want = core::parse_encoding(*expect_encoding);
+        if (!want) {
+            f.ok = false;
+            f.error = output::ErrorInfo{"usage_error", "非法编码名：" + *expect_encoding};
+            f.exit_code = core::kExitUsage;
+            return f;
+        }
+        const std::string actual = f.encoding.value_or("");
+        if (actual != core::encoding_name(*want)) {
+            f.ok = false;
+            f.error = output::ErrorInfo{"expect_mismatch", "编码不匹配：" + f.path};
+            f.exit_code = core::kExitNo;
+            return f;
+        }
+    }
+    if (expect_newline) {
+        auto want = core::parse_newline(*expect_newline);
+        if (!want) {
+            f.ok = false;
+            f.error = output::ErrorInfo{"usage_error", "非法换行名：" + *expect_newline};
+            f.exit_code = core::kExitUsage;
+            return f;
+        }
+        if (f.newline != core::newline_name(*want)) {
+            f.ok = false;
+            f.error = output::ErrorInfo{"expect_mismatch", "换行不匹配：" + f.path};
+            f.exit_code = core::kExitNo;
+            return f;
+        }
+    }
+    return f;
+}
+
+bool resolve_from(const core::DetectResult& d, const std::optional<Encoding>& from_explicit, Encoding& out,
+                  output::FileReport& f, bool from_directory) {
+    if (from_explicit) {
+        out = *from_explicit;
+        return true;
+    }
+    if (!core::is_text_encoding(d.encoding)) {
+        const bool binary = d.encoding == Encoding::Binary || d.binary;
+        f.ok = false;
+        if (from_directory) {
+            f.error = output::ErrorInfo{"partial_failure",
+                                        std::string(binary ? "跳过二进制文件：" : "跳过无法识别编码：") + f.path};
+            f.exit_code = core::kExitNo;
+        } else {
+            f.error = output::ErrorInfo{binary ? "binary_file" : "unsupported_encoding",
+                                        std::string(binary ? "是二进制文件：" : "无法识别编码：") + f.path};
+            f.exit_code = core::kExitInvalid;
+        }
+        return false;
+    }
+    out = d.encoding;
+    return true;
+}
+
+}  // namespace
+
+output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths,
+                            const std::optional<std::string>& expect_encoding,
+                            const std::optional<std::string>& expect_newline) {
+    output::Report report;
+    report.command = "inspect";
+    if (paths.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少路径参数（stdin 请显式使用 -）"};
+        return report;
+    }
+    if (expect_encoding && !core::parse_encoding(*expect_encoding)) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "非法编码名：" + *expect_encoding};
+        return report;
+    }
+    if (expect_newline && !core::parse_newline(*expect_newline)) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "非法换行名：" + *expect_newline};
+        return report;
+    }
+
+    for (const auto& p : paths) {
+        if (p == "-") {
+            auto read = core::read_stdin_bytes();
+            auto f = inspect_bytes("-", read.bytes, expect_encoding, expect_newline);
+            bump(report, f.exit_code);
+            report.files.push_back(std::move(f));
+            continue;
+        }
+        auto listed = core::list_targets(p);
+        if (listed.failed_top) {
+            auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
+            bump(report, f.exit_code);
+            report.files.push_back(std::move(f));
+            continue;
+        }
+        for (const auto& msg : listed.skip_messages) {
+            std::cerr << "encx: " << msg << '\n';
+            bump(report, listed.walk_exit);
+        }
+        if (listed.files.empty() && listed.walk_exit != core::kExitOk) {
+            bump(report, listed.walk_exit);
+        }
+        for (const auto& item : listed.files) {
+            auto read = core::read_all_bytes(item.open_utf8);
+            if (!read.ok) {
+                auto f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            auto f = inspect_bytes(item.display, read.bytes, expect_encoding, expect_newline);
+            bump(report, f.exit_code);
+            report.files.push_back(std::move(f));
+        }
+    }
+    set_top_error_if_needed(report);
+    return report;
+}
+
+output::Report exec_convert(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths, std::string from,
+                            std::string to, bool dry_run) {
+    output::Report report;
+    report.command = "convert";
+    report.dry_run = dry_run;
+    if (paths.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少路径参数"};
+        return report;
+    }
+    std::optional<Encoding> from_enc;
+    if (from != "auto") {
+        from_enc = core::parse_encoding(from);
+        if (!from_enc) {
+            report.exit_code = core::kExitUsage;
+            report.error = output::ErrorInfo{"usage_error", "非法编码名：" + from};
+            return report;
+        }
+    }
+    const auto to_enc = core::parse_encoding(to);
+    if (!to_enc) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "非法编码名：" + to};
+        return report;
+    }
+
+    for (const auto& p : paths) {
+        if (p == "-") {
+            auto f = fail_file("-", "usage_error", "convert 不支持 stdin（v0.1）", core::kExitUsage);
+            bump(report, f.exit_code);
+            report.files.push_back(std::move(f));
+            continue;
+        }
+        auto listed = core::list_targets(p);
+        if (listed.failed_top) {
+            auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
+            bump(report, f.exit_code);
+            report.files.push_back(std::move(f));
+            continue;
+        }
+        for (const auto& msg : listed.skip_messages) {
+            std::cerr << "encx: " << msg << '\n';
+            bump(report, listed.walk_exit);
+        }
+        for (const auto& item : listed.files) {
+            output::FileReport f;
+            f.path = item.display;
+            f.encoding_to = core::encoding_name(*to_enc);
+            auto read = core::read_all_bytes(item.open_utf8);
+            if (!read.ok) {
+                f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            const auto d = core::detect(read.bytes);
+            Encoding src{};
+            if (!resolve_from(d, from_enc, src, f, item.from_directory)) {
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            f.encoding_from = core::encoding_name(src);
+            auto decoded = core::decode_to_utf8(read.bytes, src);
+            if (!decoded.ok) {
+                f.ok = false;
+                f.error = output::ErrorInfo{"decode_error", decoded.error + "：" + item.display};
+                f.exit_code = core::kExitInvalid;
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            auto encoded = core::encode_from_utf8(decoded.utf8, *to_enc);
+            if (!encoded) {
+                f.ok = false;
+                f.error = output::ErrorInfo{"decode_error", "无法编码为目标编码：" + item.display};
+                f.exit_code = core::kExitInvalid;
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            f.changed = *encoded != read.bytes;
+            if (f.changed && !dry_run) {
+                std::string err;
+                if (!core::atomic_write(item.open_utf8, *encoded, err)) {
+                    f.ok = false;
+                    f.changed = false;
+                    f.error = output::ErrorInfo{"io_error", err};
+                    f.exit_code = core::kExitNo;
+                    bump(report, f.exit_code);
+                    report.files.push_back(std::move(f));
+                    continue;
+                }
+            }
+            report.files.push_back(std::move(f));
+        }
+    }
+    set_top_error_if_needed(report);
+    return report;
+}
+
+output::Report exec_newline(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths, std::string from,
+                            std::string to, bool dry_run) {
+    output::Report report;
+    report.command = "newline";
+    report.dry_run = dry_run;
+    if (paths.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少路径参数"};
+        return report;
+    }
+    std::optional<Encoding> from_enc;
+    if (from != "auto") {
+        from_enc = core::parse_encoding(from);
+        if (!from_enc) {
+            report.exit_code = core::kExitUsage;
+            report.error = output::ErrorInfo{"usage_error", "非法编码名：" + from};
+            return report;
+        }
+    }
+    const auto to_nl = core::parse_newline(to);
+    if (!to_nl || *to_nl == Newline::Mixed || *to_nl == Newline::None) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "非法换行名：" + to};
+        return report;
+    }
+
+    for (const auto& p : paths) {
+        if (p == "-") {
+            auto f = fail_file("-", "usage_error", "newline 不支持 stdin（v0.1）", core::kExitUsage);
+            bump(report, f.exit_code);
+            report.files.push_back(std::move(f));
+            continue;
+        }
+        auto listed = core::list_targets(p);
+        if (listed.failed_top) {
+            auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
+            bump(report, f.exit_code);
+            report.files.push_back(std::move(f));
+            continue;
+        }
+        for (const auto& msg : listed.skip_messages) {
+            std::cerr << "encx: " << msg << '\n';
+            bump(report, listed.walk_exit);
+        }
+        for (const auto& item : listed.files) {
+            output::FileReport f;
+            f.path = item.display;
+            f.newline_to = core::newline_name(*to_nl);
+            auto read = core::read_all_bytes(item.open_utf8);
+            if (!read.ok) {
+                f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            const auto d = core::detect(read.bytes);
+            Encoding src{};
+            if (!resolve_from(d, from_enc, src, f, item.from_directory)) {
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            f.encoding = core::encoding_name(src);
+            auto decoded = core::decode_to_utf8(read.bytes, src);
+            if (!decoded.ok) {
+                f.ok = false;
+                f.error = output::ErrorInfo{"decode_error", decoded.error + "：" + item.display};
+                f.exit_code = core::kExitInvalid;
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            const auto from_nl = core::detect_newline(decoded.utf8);
+            f.newline_from = core::newline_name(from_nl);
+            const auto rewritten = core::rewrite_newlines(decoded.utf8, *to_nl);
+            auto encoded = core::encode_from_utf8(rewritten, src);
+            if (!encoded) {
+                f.ok = false;
+                f.error = output::ErrorInfo{"decode_error", "无法按原编码写回：" + item.display};
+                f.exit_code = core::kExitInvalid;
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            f.changed = *encoded != read.bytes;
+            if (f.changed && !dry_run) {
+                std::string err;
+                if (!core::atomic_write(item.open_utf8, *encoded, err)) {
+                    f.ok = false;
+                    f.changed = false;
+                    f.error = output::ErrorInfo{"io_error", err};
+                    f.exit_code = core::kExitNo;
+                    bump(report, f.exit_code);
+                    report.files.push_back(std::move(f));
+                    continue;
+                }
+            }
+            report.files.push_back(std::move(f));
+        }
+    }
+    set_top_error_if_needed(report);
+    return report;
+}
+
+}  // namespace encx::cli

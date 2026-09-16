@@ -1,0 +1,174 @@
+#include "run.hpp"
+
+#include "execute.hpp"
+#include "help.hpp"
+#include "options.hpp"
+
+#include "core/exit_codes.hpp"
+#include "output/envelope.hpp"
+#include "version.hpp"
+
+#include <CLI/CLI.hpp>
+
+#include <iostream>
+#include <optional>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+namespace encx::cli {
+namespace {
+
+void configure_stdio_utf8() {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+#endif
+}
+
+output::RenderOptions render_opts(const GlobalOptions& opts) {
+    output::RenderOptions r;
+    r.json = opts.json;
+    r.quiet = opts.quiet;
+    r.no_color = opts.no_color;
+    r.verbose = opts.quiet ? 0 : opts.verbose;
+    return r;
+}
+
+}  // namespace
+
+int run(int argc, char** argv) {
+    configure_stdio_utf8();
+
+    GlobalOptions opts;
+    int exit_code = core::kExitOk;
+    std::string command;
+
+#ifdef _WIN32
+    (void)argc;
+    (void)argv;
+    std::vector<std::string> argv_u8 = utf8_command_line();
+    if (argv_u8.empty()) {
+        std::cerr << "encx: 无法读取命令行\n";
+        return core::kExitUsage;
+    }
+#else
+    std::vector<std::string> argv_u8;
+    argv_u8.reserve(static_cast<std::size_t>(argc));
+    for (int i = 0; i < argc; ++i) {
+        argv_u8.emplace_back(argv[i] != nullptr ? argv[i] : "");
+    }
+#endif
+    for (std::size_t i = 1; i < argv_u8.size(); ++i) {
+        if (argv_u8[i] == "--") {
+            break;
+        }
+        if (argv_u8[i] == "--json") {
+            opts.json = true;
+        }
+    }
+
+    CLI::App app{std::string(kHelpDescription)};
+    app.name("encx");
+    app.require_subcommand(1);
+    app.fallthrough();
+    app.allow_windows_style_options(false);
+    app.set_help_flag("-h,--help", "帮助");
+    app.set_version_flag("-V,--version", std::string("encx ") + encx::kToolVersion);
+    app.add_flag("--json", opts.json, "机器轨 JSON 输出");
+    app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
+    app.add_flag("--no-color", opts.no_color, "禁用颜色");
+    app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
+
+    std::vector<std::string> inspect_paths;
+    std::string expect_encoding;
+    std::string expect_newline;
+    auto* inspect = app.add_subcommand("inspect", "报告编码、BOM 与换行");
+    inspect->add_option("paths", inspect_paths, "文件或目录路径");
+    auto* expect_enc_opt = inspect->add_option("--expect-encoding", expect_encoding, "期望编码（检查）");
+    auto* expect_nl_opt = inspect->add_option("--expect-newline", expect_newline, "期望换行（检查）");
+    inspect->callback([&]() {
+        command = "inspect";
+        std::optional<std::string> enc;
+        std::optional<std::string> nl;
+        if (expect_enc_opt->count() > 0) {
+            enc = expect_encoding;
+        }
+        if (expect_nl_opt->count() > 0) {
+            nl = expect_newline;
+        }
+        auto report = exec_inspect(opts, inspect_paths, enc, nl);
+        output::write_report(std::cout, std::cerr, report, render_opts(opts));
+        exit_code = report.exit_code;
+    });
+
+    std::vector<std::string> convert_paths;
+    std::string convert_from = "auto";
+    std::string convert_to;
+    bool convert_dry = false;
+    auto* convert = app.add_subcommand("convert", "白名单编码转换（会改文件）");
+    convert->add_option("paths", convert_paths, "文件或目录路径");
+    convert->add_option("--from", convert_from, "源编码（默认 auto）");
+    convert->add_option("--to", convert_to, "目标编码")->required();
+    convert->add_flag("--dry-run", convert_dry, "只报告，不写盘");
+    convert->callback([&]() {
+        command = "convert";
+        auto report = exec_convert(opts, convert_paths, convert_from, convert_to, convert_dry);
+        output::write_report(std::cout, std::cerr, report, render_opts(opts));
+        exit_code = report.exit_code;
+    });
+
+    std::vector<std::string> newline_paths;
+    std::string newline_from = "auto";
+    std::string newline_to;
+    bool newline_dry = false;
+    auto* newline = app.add_subcommand("newline", "统一换行（会改文件，编码感知）");
+    newline->add_option("paths", newline_paths, "文件或目录路径");
+    newline->add_option("--from", newline_from, "源编码（默认 auto）");
+    newline->add_option("--to", newline_to, "目标换行 lf|crlf|cr")->required();
+    newline->add_flag("--dry-run", newline_dry, "只报告，不写盘");
+    newline->callback([&]() {
+        command = "newline";
+        auto report = exec_newline(opts, newline_paths, newline_from, newline_to, newline_dry);
+        output::write_report(std::cout, std::cerr, report, render_opts(opts));
+        exit_code = report.exit_code;
+    });
+
+    try {
+        std::vector<char*> argv_ptr;
+        argv_ptr.reserve(argv_u8.size());
+        for (auto& s : argv_u8) {
+            argv_ptr.push_back(s.data());
+        }
+        app.parse(static_cast<int>(argv_ptr.size()), argv_ptr.data());
+    } catch (const CLI::CallForHelp&) {
+        std::cout << app.help() << kHelpFooter;
+        return core::kExitOk;
+    } catch (const CLI::CallForAllHelp&) {
+        std::cout << app.help() << kHelpFooter;
+        return core::kExitOk;
+    } catch (const CLI::CallForVersion&) {
+        std::cout << "encx " << encx::kToolVersion << '\n';
+        return core::kExitOk;
+    } catch (const CLI::ParseError& e) {
+        if (opts.json) {
+            output::write_error_envelope(std::cout, command.empty() ? "encx" : command, "usage_error", e.what());
+        } else {
+            std::cerr << "encx: " << e.what() << '\n';
+        }
+        return core::kExitUsage;
+    }
+
+    return exit_code;
+}
+
+}  // namespace encx::cli

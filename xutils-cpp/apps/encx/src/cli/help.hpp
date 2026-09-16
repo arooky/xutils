@@ -1,0 +1,34 @@
+#pragma once
+
+#include <string_view>
+
+namespace encx::cli {
+
+inline constexpr std::string_view kHelpDescription =
+    "encx — 文本编码与换行检查/转换。inspect 只读；convert / newline 会改文件，必须支持 --dry-run。";
+
+inline constexpr std::string_view kExampleInspect = "encx inspect samples/fixtures/tree/src/main.cpp";
+
+inline constexpr std::string_view kExampleNewline =
+    "encx newline samples/fixtures/tree/src/main.cpp --to crlf --dry-run";
+
+inline constexpr std::string_view kExampleConvert =
+    "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --dry-run --json";
+
+inline constexpr std::string_view kHelpFooter = R"(
+示例：
+  encx inspect samples/fixtures/tree/src/main.cpp
+  encx newline samples/fixtures/tree/src/main.cpp --to crlf --dry-run
+  encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --dry-run --json
+
+退出码：
+  0 成功
+  1 一般性失败 / 结果为否（expect 不匹配、部分失败）
+  2 用法错误
+  3 输入无效
+  4 资源不存在
+  5 权限不足
+  124 超时（预留）
+)";
+
+}  // namespace encx::cli

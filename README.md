@@ -6,6 +6,7 @@ xutils 提供可独立使用的命令行工具。各命令支持文本和 JSON �
 
 | 命令 | 说明 |
 |---|---|
+| encx | [命令参考](docs/tools/encx.md) |
 | hashx | [命令参考](docs/tools/hashx.md) |
 | headx | [命令参考](docs/tools/headx.md) |
 | pathx | [命令参考](docs/tools/pathx.md) |

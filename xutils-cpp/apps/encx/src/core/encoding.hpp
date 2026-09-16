@@ -1,0 +1,68 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace encx::core {
+
+enum class Encoding {
+    Utf8,
+    Utf8Bom,
+    Utf16Le,
+    Utf16Be,
+    Gbk,
+    Binary,
+    Unknown,
+};
+
+enum class Newline {
+    Lf,
+    Crlf,
+    Cr,
+    Mixed,
+    None,
+};
+
+std::string encoding_name(Encoding enc);
+std::string encoding_human(Encoding enc);
+std::string newline_name(Newline nl);
+std::string newline_human(Newline nl);
+
+// 非法名返回 nullopt。auto 不是 Encoding。
+std::optional<Encoding> parse_encoding(std::string_view name);
+std::optional<Newline> parse_newline(std::string_view name);
+
+bool is_text_encoding(Encoding enc);
+
+struct DetectResult {
+    Encoding encoding = Encoding::Unknown;
+    Newline newline = Newline::None;
+    std::string bom_hex;  // 小写无空格；空表示无 BOM
+    bool valid_utf8 = false;
+    bool binary = false;
+};
+
+DetectResult detect(std::span<const std::byte> bytes);
+
+struct CodecResult {
+    bool ok = false;
+    std::string utf8;
+    std::string error;
+};
+
+// 解码为无 BOM 的 UTF-8 文本。binary/unknown 失败。
+CodecResult decode_to_utf8(std::span<const std::byte> bytes, Encoding enc);
+std::optional<std::vector<std::byte>> encode_from_utf8(std::string_view utf8, Encoding enc);
+
+Newline detect_newline(std::string_view utf8);
+std::string rewrite_newlines(std::string_view utf8, Newline target);
+
+bool is_valid_utf8(std::span<const std::byte> bytes);
+bool is_valid_gbk_bytes(std::span<const std::byte> bytes);
+
+}  // namespace encx::core

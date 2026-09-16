@@ -1,0 +1,415 @@
+#include "cli/help.hpp"
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+
+struct CmdResult {
+    int exit_code = -1;
+    std::string out;
+    std::string err;
+};
+
+#ifdef _WIN32
+
+std::wstring utf8_to_wide(std::string_view s) {
+    if (s.empty()) {
+        return {};
+    }
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring out(static_cast<std::size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+    return out;
+}
+
+std::string quote_win(std::string_view arg) {
+    if (arg.empty()) {
+        return "\"\"";
+    }
+    if (arg.find_first_of(" \t\"") == std::string_view::npos) {
+        return std::string(arg);
+    }
+    std::string q = "\"";
+    q.append(arg);
+    q.push_back('"');
+    return q;
+}
+
+std::string read_pipe(HANDLE pipe) {
+    std::string acc;
+    std::array<char, 4096> buf{};
+    for (;;) {
+        DWORD n = 0;
+        if (!ReadFile(pipe, buf.data(), static_cast<DWORD>(buf.size()), &n, nullptr) || n == 0) {
+            break;
+        }
+        acc.append(buf.data(), buf.data() + n);
+    }
+    return acc;
+}
+
+CmdResult run_encx(const std::vector<std::string>& args, std::string_view stdin_data = {}) {
+    CmdResult r;
+    const std::filesystem::path exe{ENCX_EXECUTABLE};
+    std::string cmdline = quote_win(exe.string());
+    for (const auto& a : args) {
+        cmdline.push_back(' ');
+        cmdline += quote_win(a);
+    }
+    const std::wstring wcmd = utf8_to_wide(cmdline);
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE out_r = nullptr;
+    HANDLE out_w = nullptr;
+    HANDLE err_r = nullptr;
+    HANDLE err_w = nullptr;
+    HANDLE in_r = nullptr;
+    HANDLE in_w = nullptr;
+    if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0) ||
+        !CreatePipe(&in_r, &in_w, &sa, 0)) {
+        r.err = "CreatePipe failed";
+        return r;
+    }
+    SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = out_w;
+    si.hStdError = err_w;
+    si.hStdInput = in_r;
+
+    PROCESS_INFORMATION pi{};
+    std::wstring mutable_cmd = wcmd;
+    const std::wstring workdir = utf8_to_wide(ENCX_REPO_ROOT);
+    const BOOL ok = CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE, 0, nullptr,
+                                   workdir.empty() ? nullptr : workdir.c_str(), &si, &pi);
+    CloseHandle(out_w);
+    CloseHandle(err_w);
+    CloseHandle(in_r);
+    if (!ok) {
+        CloseHandle(out_r);
+        CloseHandle(err_r);
+        CloseHandle(in_w);
+        r.err = "CreateProcessW failed";
+        return r;
+    }
+    if (!stdin_data.empty()) {
+        DWORD written = 0;
+        WriteFile(in_w, stdin_data.data(), static_cast<DWORD>(stdin_data.size()), &written, nullptr);
+    }
+    CloseHandle(in_w);
+    r.out = read_pipe(out_r);
+    r.err = read_pipe(err_r);
+    CloseHandle(out_r);
+    CloseHandle(err_r);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    r.exit_code = static_cast<int>(code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return r;
+}
+
+#else
+
+#include <cstdio>
+#include <sys/wait.h>
+#include <unistd.h>
+
+CmdResult run_encx(const std::vector<std::string>& args, std::string_view stdin_data = {}) {
+    CmdResult r;
+    const std::string exe = ENCX_EXECUTABLE;
+    int out_pipe[2];
+    int err_pipe[2];
+    int in_pipe[2];
+    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(in_pipe) != 0) {
+        r.err = "pipe failed";
+        return r;
+    }
+    const pid_t pid = fork();
+    if (pid < 0) {
+        r.err = "fork failed";
+        return r;
+    }
+    if (pid == 0) {
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        dup2(in_pipe[0], STDIN_FILENO);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        close(in_pipe[0]);
+        close(in_pipe[1]);
+        if (chdir(ENCX_REPO_ROOT) != 0) {
+            _exit(127);
+        }
+        std::vector<char*> argv;
+        argv.push_back(const_cast<char*>(exe.c_str()));
+        std::vector<std::string> copy = args;
+        for (auto& a : copy) {
+            argv.push_back(a.data());
+        }
+        argv.push_back(nullptr);
+        execv(exe.c_str(), argv.data());
+        _exit(127);
+    }
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+    close(in_pipe[0]);
+    if (!stdin_data.empty()) {
+        write(in_pipe[1], stdin_data.data(), stdin_data.size());
+    }
+    close(in_pipe[1]);
+    std::array<char, 4096> buf{};
+    ssize_t n = 0;
+    while ((n = read(out_pipe[0], buf.data(), buf.size())) > 0) {
+        r.out.append(buf.data(), static_cast<std::size_t>(n));
+    }
+    while ((n = read(err_pipe[0], buf.data(), buf.size())) > 0) {
+        r.err.append(buf.data(), static_cast<std::size_t>(n));
+    }
+    close(out_pipe[0]);
+    close(err_pipe[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    return r;
+}
+
+#endif
+
+std::string strip_cr(std::string s) {
+    s.erase(std::remove(s.begin(), s.end(), '\r'), s.end());
+    return s;
+}
+
+std::filesystem::path path_from_utf8(std::string_view s) {
+    return std::filesystem::path(std::u8string(reinterpret_cast<const char8_t*>(s.data()), s.size()));
+}
+
+std::filesystem::path repo_path(std::string_view rel) {
+    return path_from_utf8(ENCX_REPO_ROOT) / path_from_utf8(rel);
+}
+
+bool fixture_exists(std::string_view rel) {
+    std::error_code ec;
+    return std::filesystem::exists(repo_path(rel), ec);
+}
+
+std::vector<std::byte> read_file_bytes(const std::filesystem::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    in.seekg(0, std::ios::end);
+    const auto n = in.tellg();
+    in.seekg(0, std::ios::beg);
+    std::vector<std::byte> b(static_cast<std::size_t>(n));
+    if (n > 0) {
+        in.read(reinterpret_cast<char*>(b.data()), n);
+    }
+    return b;
+}
+
+constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
+
+}  // namespace
+
+TEST_CASE("encx -V 输出 encx 0.1.0") {
+    const auto r = run_encx({"-V"});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).find("encx 0.1.0") != std::string::npos);
+}
+
+TEST_CASE("--help 含 §2.7 示例与退出码") {
+    const auto r = run_encx({"--help"});
+    CHECK(r.exit_code == 0);
+    CHECK(r.out.find(std::string(encx::cli::kExampleInspect)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleNewline)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleConvert)) != std::string::npos);
+    CHECK(r.out.find("2 用法错误") != std::string::npos);
+}
+
+TEST_CASE("零路径 inspect → 退出码 2") {
+    const auto r = run_encx({"inspect"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("未知 flag → 退出码 2") {
+    const auto r = run_encx({"inspect", "--not-a-real-flag"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("convert 缺 --to → 退出码 2") {
+    const auto r = run_encx({"convert", kMainRel});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("§2.7 示例 1：inspect main.cpp") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"inspect", kMainRel});
+    CHECK(r.exit_code == 0);
+    const auto out = strip_cr(r.out);
+    CHECK(out.find("Encoding:") != std::string::npos);
+    CHECK(out.find("UTF-8") != std::string::npos);
+    CHECK(out.find("LF") != std::string::npos);
+}
+
+TEST_CASE("§2.7 示例 2：newline --dry-run 不改夹具") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto before = read_file_bytes(repo_path(kMainRel));
+    const auto r = run_encx({"newline", kMainRel, "--to", "crlf", "--dry-run"});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).find("would rewrite newlines") != std::string::npos);
+    CHECK(read_file_bytes(repo_path(kMainRel)) == before);
+}
+
+TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto before = read_file_bytes(repo_path(kMainRel));
+    const auto r = run_encx({"convert", kMainRel, "--from", "utf-8", "--to", "utf-8-bom", "--dry-run", "--json"});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["tool"] == "encx");
+    CHECK(j["version"] == "0.1.0");
+    CHECK(j["command"] == "convert");
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["dry_run"] == true);
+    CHECK(j["result"]["files"][0]["changed"] == true);
+    CHECK(j["result"]["files"][0]["encoding_from"] == "utf-8");
+    CHECK(j["result"]["files"][0]["encoding_to"] == "utf-8-bom");
+    CHECK(read_file_bytes(repo_path(kMainRel)) == before);
+}
+
+TEST_CASE("-q inspect 一行三列") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"inspect", "-q", kMainRel});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).find("utf-8 lf") != std::string::npos);
+}
+
+TEST_CASE("--expect-encoding utf-8 成功") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"inspect", kMainRel, "--expect-encoding", "utf-8"});
+    CHECK(r.exit_code == 0);
+}
+
+TEST_CASE("utf-8-bom 文件 expect utf-8 → 1") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v01-bom.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const unsigned char bom[] = {0xef, 0xbb, 0xbf, 'a', '\n'};
+        out.write(reinterpret_cast<const char*>(bom), sizeof(bom));
+    }
+    const auto r = run_encx({"inspect", tmp.string(), "--expect-encoding", "utf-8"});
+    CHECK(r.exit_code == 1);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("不存在 → 退出码 4") {
+    const auto r = run_encx({"inspect", "samples/fixtures/no-such-encx-file"});
+    CHECK(r.exit_code == 4);
+}
+
+TEST_CASE("convert 实写 utf-8 → utf-8-bom 再 inspect") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v01-convert.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write("hi\n", 3);
+    }
+    const auto r = run_encx({"convert", tmp.string(), "--from", "utf-8", "--to", "utf-8-bom"});
+    CHECK(r.exit_code == 0);
+    const auto insp = run_encx({"inspect", "--json", tmp.string()});
+    CHECK(insp.exit_code == 0);
+    const auto j = nlohmann::json::parse(insp.out);
+    CHECK(j["result"]["files"][0]["encoding"] == "utf-8-bom");
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("newline 实写 LF→CRLF") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v01-nl.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write("a\nb\n", 4);
+    }
+    const auto r = run_encx({"newline", tmp.string(), "--to", "crlf"});
+    CHECK(r.exit_code == 0);
+    const auto bytes = read_file_bytes(tmp);
+    REQUIRE(bytes.size() == 6);
+    CHECK(bytes[1] == std::byte{'\r'});
+    CHECK(bytes[2] == std::byte{'\n'});
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("binary 单文件 convert → 3") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v01.bin";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const unsigned char blob[] = {0x00, 0x01, 0xff, 0x00};
+        out.write(reinterpret_cast<const char*>(blob), sizeof(blob));
+    }
+    const auto r = run_encx({"convert", tmp.string(), "--to", "utf-8"});
+    CHECK(r.exit_code == 3);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("Windows 正斜杠与反斜杠 encoding 相同") {
+#ifdef _WIN32
+    REQUIRE(fixture_exists(kMainRel));
+    const auto fwd = run_encx({"inspect", "--json", "samples/fixtures/tree/src/main.cpp"});
+    const auto bwd = run_encx({"inspect", "--json", "samples\\fixtures\\tree\\src\\main.cpp"});
+    CHECK(fwd.exit_code == 0);
+    CHECK(bwd.exit_code == 0);
+    CHECK(nlohmann::json::parse(fwd.out)["result"]["files"][0]["encoding"] ==
+          nlohmann::json::parse(bwd.out)["result"]["files"][0]["encoding"]);
+#else
+    CHECK(true);
+#endif
+}
+
+TEST_CASE("inspect --json envelope") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"inspect", "--json", kMainRel});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["tool"] == "encx");
+    CHECK(j["command"] == "inspect");
+    CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
+    CHECK(j["result"]["files"][0]["newline"] == "lf");
+    CHECK(j["result"]["files"][0]["size"] == 25);
+    CHECK(j["result"]["files"][0]["valid_utf8"] == true);
+}
+
+TEST_CASE("无子命令 → 退出码 2") {
+    const auto r = run_encx({});
+    CHECK(r.exit_code == 2);
+}
