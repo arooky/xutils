@@ -9,6 +9,7 @@
       names/  特殊文件名（空格、中文、Unicode、多扩展名、大小写对照）
       links/  symlink 与 junction，供 pathx resolve / same --physical 使用
       bin/    whichx 用的假命令 stub（bin1/ bin2/ 同名影子）
+      json/   jsoncheck 用的合法/非法 JSON 样例（含 Unicode 与 CRLF）
     并生成 env-snapshot.json 供 whichx --env 使用（路径为生成时的绝对路径）。
 
     幂等：每次运行先清空 samples/fixtures/ 再重建；生成物已被根 .gitignore 忽略。
@@ -240,6 +241,17 @@ function New-EnvSnapshot {
     Add-Summary 'env-snapshot.json' "path = $($snapshot.path)" '已生成'
 }
 
+# ---------------------------------------------------------------- json/
+function New-JsonFixture {
+    $dir = New-FixtureDirectory (Join-Path $Fixtures 'json')
+    [void](New-FixtureFile (Join-Path $dir 'valid-object.json') "{`"name`":`"xutils`",`"ok`":true,`"tags`":[`"a`",`"b`"]}`n")
+    [void](New-FixtureFile (Join-Path $dir 'valid-array.json') "[1,2,3]`n")
+    [void](New-FixtureFile (Join-Path $dir 'invalid-syntax.json') "{`"port`":8080,}`n")
+    [void](New-FixtureFile (Join-Path $dir 'unicode.json') "{`"中文`":`"值`"}`n")
+    [void](New-FixtureFile (Join-Path $dir 'crlf.json') "{`r`n  `"a`": 1`r`n}`r`n")
+    Add-Summary 'json' 'valid-object / valid-array / invalid-syntax / unicode / crlf' '已生成'
+}
+
 # ---------------------------------------------------------------- 主流程
 
 Write-Host "清空并重建夹具目录：$Fixtures" -ForegroundColor Cyan
@@ -251,6 +263,7 @@ New-NamesFixture
 New-LinksFixture
 $binDirs = New-BinFixture
 New-EnvSnapshot -BinDirs $binDirs
+New-JsonFixture
 
 Write-Host ''
 Write-Host '生成摘要：' -ForegroundColor Cyan

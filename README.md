@@ -9,6 +9,7 @@ xutils 提供可独立使用的命令行工具。各命令支持文本和 JSON �
 | encx | [命令参考](docs/tools/encx.md) |
 | hashx | [命令参考](docs/tools/hashx.md) |
 | headx | [命令参考](docs/tools/headx.md) |
+| jsoncheck | [命令参考](docs/tools/jsoncheck.md) |
 | pathx | [命令参考](docs/tools/pathx.md) |
 | proctree | [命令参考](docs/tools/proctree.md) |
 | retryx | [命令参考](docs/tools/retryx.md) |

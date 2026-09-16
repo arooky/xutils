@@ -4,9 +4,9 @@
     xutils CLI 工具的端到端 smoke 测试（第三层测试：黑盒进程级抽查）。
 
 .DESCRIPTION
-    自动定位 pathx / whichx / timex 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
+    自动定位 pathx / whichx / timex / jsoncheck 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
-    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex 照常执行，产品独立）；
+    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
@@ -14,7 +14,7 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / waitx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / sizex / retryx / waitx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
 
 .PARAMETER Build
     先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx），
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'waitx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'sizex', 'retryx', 'waitx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -403,7 +403,7 @@ catch {
     Write-Note "设置 UTF-8 控制台编码失败，中文输出可能显示为乱码：$($_.Exception.Message)"
 }
 
-if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'all') { Invoke-DotnetBuild }
+if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'jsoncheck', 'all') { Invoke-DotnetBuild }
 
 if ($Generate -or -not (Test-Path -LiteralPath (Join-Path $Fixtures 'env-snapshot.json'))) {
     if ($Generate) {
@@ -421,9 +421,11 @@ if ($Generate -or -not (Test-Path -LiteralPath (Join-Path $Fixtures 'env-snapsho
 $Pathx = Resolve-ToolPath -Project 'Pathx' -Executable 'pathx'
 $Whichx = Resolve-ToolPath -Project 'Whichx' -Executable 'whichx'
 $Timex = Resolve-ToolPath -Project 'Timex' -Executable 'timex'
+$Jsoncheck = Resolve-ToolPath -Project 'Jsoncheck' -Executable 'jsoncheck'
 $needPathx = $Tool -in 'pathx', 'all'
 $needWhichx = $Tool -in 'whichx', 'all'
 $needTimex = $Tool -in 'timex', 'all'
+$needJsoncheck = $Tool -in 'jsoncheck', 'all'
 $needSizex = $Tool -in 'sizex', 'all'
 $needRetryx = $Tool -in 'retryx', 'all'
 $needWaitx = $Tool -in 'waitx', 'all'
@@ -432,7 +434,7 @@ $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
 $needProctree = $Tool -in 'proctree', 'all'
 $needWatchfile = $Tool -in 'watchfile', 'all'
-if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex)) {
+if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex) -or ($needJsoncheck -and -not $Jsoncheck)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
     Write-Host '或以 -Build 开关重跑本脚本自动构建。' -ForegroundColor Yellow
@@ -462,11 +464,13 @@ $Tree = Join-Path $Fixtures 'tree'
 $Names = Join-Path $Fixtures 'names'
 $Links = Join-Path $Fixtures 'links'
 $Snapshot = Join-Path $Fixtures 'env-snapshot.json'
+$JsonDir = Join-Path $Fixtures 'json'
 
 Write-Note "仓库根：$RepoRoot"
 if ($needPathx) { Write-Note "pathx ：$Pathx" }
 if ($needWhichx) { Write-Note "whichx：$Whichx" }
 if ($needTimex) { Write-Note "timex ：$Timex" }
+if ($needJsoncheck) { Write-Note "jsoncheck：$Jsoncheck" }
 if ($needSizex) { Write-Note "sizex ：$Sizex" }
 if ($needRetryx) { Write-Note "retryx：$Retryx" }
 if ($needWaitx) { Write-Note "waitx ：$Waitx" }
@@ -816,6 +820,61 @@ if ($needTimex) {
         }
 }
 
+# ---------------------------------------------------------------- jsoncheck 用例
+#
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 jsoncheck 最小用例，不改已发布工具行为。
+
+if ($needJsoncheck) {
+    Write-Section 'jsoncheck'
+
+    $jsonObject = Join-Path $JsonDir 'valid-object.json'
+    $jsonInvalid = Join-Path $JsonDir 'invalid-syntax.json'
+    $jsonUnicode = Join-Path $JsonDir 'unicode.json'
+
+    Invoke-Case -Name '--version 输出' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--version') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.1.0' }
+
+    Invoke-Case -Name '合法对象文件' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @($jsonObject) `
+        -RequiresPath $jsonObject `
+        -Validate { param($r) $r.StdOut -match 'valid' -and $r.StdOut -match 'root_kind  object' }
+
+    Invoke-Case -Name '--json envelope' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--json', $jsonObject) `
+        -RequiresPath $jsonObject `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.1.0' -and
+                $o.command -eq 'jsoncheck' -and $null -eq $o.error -and
+                $o.result.valid -eq $true -and $o.result.root_kind -eq 'object'
+        }
+
+    Invoke-Case -Name 'stdin --json -' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--json', '-') `
+        -StdIn @('{"ok":true}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.source -eq '-' -and $o.result.valid -eq $true
+        }
+
+    Invoke-Case -Name '非法 JSON（结果为否）' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @($jsonInvalid) `
+        -RequiresPath $jsonInvalid `
+        -Validate { param($r) $r.StdOut -match 'invalid' }
+
+    Invoke-Case -Name 'Unicode 键值' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @($jsonUnicode) `
+        -RequiresPath $jsonUnicode `
+        -Validate { param($r) $r.StdOut -match 'valid' }
+
+    Invoke-Case -Name '文件不存在' -Exe $Jsoncheck -Expect 4 `
+        -CliArgs @('no-such-jsoncheck-file.json')
+
+    Invoke-Case -Name '未知 flag（用法错误）' -Exe $Jsoncheck -Expect 2 `
+        -CliArgs @('--no-such-flag')
+}
+
 # ---------------------------------------------------------------- retryx 用例
 
 if ($needRetryx) {
@@ -1059,6 +1118,7 @@ if ($Json) {
         pathx        = $Pathx
         whichx       = $Whichx
         timex        = $Timex
+        jsoncheck    = $Jsoncheck
         sizex        = $Sizex
         retryx       = $Retryx
         waitx        = $Waitx
