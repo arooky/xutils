@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     自动定位 pathx / whichx / timex / jsoncheck / gitrecent 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
-    sizex / retryx / waitx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
+    sizex / retryx / waitx / portcheck（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
@@ -14,10 +14,10 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / sizex / retryx / waitx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / sizex / retryx / waitx / portcheck / hashx / headx / encx / proctree / watchfile / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx），
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx / portcheck），
     C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile）。
 
 .PARAMETER Generate
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'sizex', 'retryx', 'waitx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'sizex', 'retryx', 'waitx', 'portcheck', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -431,6 +431,7 @@ $needGitrecent = $Tool -in 'gitrecent', 'all'
 $needSizex = $Tool -in 'sizex', 'all'
 $needRetryx = $Tool -in 'retryx', 'all'
 $needWaitx = $Tool -in 'waitx', 'all'
+$needPortcheck = $Tool -in 'portcheck', 'all'
 $needHashx = $Tool -in 'hashx', 'all'
 $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
@@ -450,6 +451,8 @@ $Retryx = if ($needRetryx) { Resolve-GoToolPath -Name retryx -ForceBuild:$Build 
 $RetryxSkipReason = 'retryx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Waitx = if ($needWaitx) { Resolve-GoToolPath -Name waitx -ForceBuild:$Build } else { $null }
 $WaitxSkipReason = 'waitx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
+$Portcheck = if ($needPortcheck) { Resolve-GoToolPath -Name portcheck -ForceBuild:$Build } else { $null }
+$PortcheckSkipReason = 'portcheck 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Hashx = if ($needHashx) { Resolve-CppToolPath -Name hashx -ForceBuild:$Build } else { $null }
 $HashxSkipReason = 'hashx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 $Headx = if ($needHeadx) { Resolve-CppToolPath -Name headx -ForceBuild:$Build } else { $null }
@@ -477,6 +480,7 @@ if ($needGitrecent) { Write-Note "gitrecent：$Gitrecent" }
 if ($needSizex) { Write-Note "sizex ：$Sizex" }
 if ($needRetryx) { Write-Note "retryx：$Retryx" }
 if ($needWaitx) { Write-Note "waitx ：$Waitx" }
+if ($needPortcheck) { Write-Note "portcheck：$Portcheck" }
 if ($needHashx) { Write-Note "hashx ：$Hashx" }
 if ($needHeadx) { Write-Note "headx ：$Headx" }
 if ($needEncx) { Write-Note "encx  ：$Encx" }
@@ -994,6 +998,41 @@ if ($needWaitx) {
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason
 }
 
+# ---------------------------------------------------------------- portcheck 用例
+
+if ($needPortcheck) {
+    Write-Section 'portcheck'
+
+    Invoke-Case -Name '--version 输出' -Exe $Portcheck -Expect 0 `
+        -CliArgs @('--version') `
+        -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.1.0' }
+
+    Invoke-Case -Name '--help 含示例' -Exe $Portcheck -Expect 0 `
+        -CliArgs @('--help') `
+        -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'portcheck 127\.0\.0\.1:1' }
+
+    Invoke-Case -Name '关闭端口 host:port' -Exe $Portcheck -Expect 1 `
+        -CliArgs @('127.0.0.1:1') `
+        -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+        -Validate { param($r) $r.StdOut -match 'closed' }
+
+    Invoke-Case -Name '关闭端口 host port' -Exe $Portcheck -Expect 1 `
+        -CliArgs @('127.0.0.1', '1') `
+        -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+        -Validate { param($r) $r.StdOut -match 'closed' }
+
+    Invoke-Case -Name '--json 关闭端口' -Exe $Portcheck -Expect 1 `
+        -CliArgs @('--json', '127.0.0.1:1') `
+        -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.tool -eq 'portcheck' -and $o.command -eq 'portcheck' -and
+                $o.result.reachable -eq $false -and $o.error.code -eq 'unreachable'
+        }
+}
+
 # ---------------------------------------------------------------- hashx 用例
 
 if ($needHashx) {
@@ -1158,6 +1197,7 @@ if ($Json) {
         sizex        = $Sizex
         retryx       = $Retryx
         waitx        = $Waitx
+        portcheck    = $Portcheck
         hashx        = $Hashx
         headx        = $Headx
         encx         = $Encx

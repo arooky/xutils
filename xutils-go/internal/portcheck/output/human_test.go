@@ -1,0 +1,38 @@
+package output
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/xutils/xutils-go/internal/portcheck/core"
+)
+
+func TestFormatResult(t *testing.T) {
+	t.Parallel()
+	open := &core.CheckReport{Target: "127.0.0.1:80", Reachable: true, ElapsedMs: 1.2, LastMessage: "connected"}
+	if got := FormatResult(open, false); !strings.HasPrefix(got, "127.0.0.1:80  open  ") {
+		t.Fatalf("open=%q", got)
+	}
+	if got := FormatResult(open, true); got != "open" {
+		t.Fatalf("quiet open=%q", got)
+	}
+	closed := &core.CheckReport{Target: "127.0.0.1:1", Reachable: false, ElapsedMs: 5, LastMessage: "connection refused"}
+	got := FormatResult(closed, false)
+	if !strings.Contains(got, "closed") || !strings.Contains(got, "connection refused") {
+		t.Fatalf("closed=%q", got)
+	}
+	if got := FormatResult(closed, true); got != "closed" {
+		t.Fatalf("quiet closed=%q", got)
+	}
+}
+
+func TestColorizeNoColorPreservesText(t *testing.T) {
+	t.Parallel()
+	s := FormatError("x")
+	if Colorize(s, KindFatal, false) != s {
+		t.Fatal("无色时不得改写文本")
+	}
+	if Colorize(s, KindFatal, true) == s {
+		t.Fatal("有色时应包裹 ANSI")
+	}
+}

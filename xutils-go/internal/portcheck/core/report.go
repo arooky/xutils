@@ -1,0 +1,53 @@
+// Package core 是 portcheck 的核心层：目标解析、一次性 TCP 探测与 CheckReport 数据模型。
+//
+// 独立于 waitx/retryx/sizex 的 internal 包。禁止依赖 cli/output；拨号通过 DialFunc 注入。
+package core
+
+import "time"
+
+const (
+	ToolName    = "portcheck"
+	Version     = "0.1.0"
+	CommandName = "portcheck"
+)
+
+const (
+	ExitOK           = 0
+	ExitUnreachable  = 1
+	ExitUsage        = 2
+	ExitInvalidInput = 3
+	ExitInterrupted  = 130
+	ExitSigTerm      = 143
+)
+
+const (
+	CodeUnreachable  = "unreachable"
+	CodeUsageError   = "usage_error"
+	CodeInvalidInput = "invalid_input"
+)
+
+const DefaultTimeout = 3 * time.Second
+
+// CheckReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
+type CheckReport struct {
+	Host        string  `json:"host"`
+	Port        int     `json:"port"`
+	Target      string  `json:"target"`
+	Reachable   bool    `json:"reachable"`
+	ElapsedMs   float64 `json:"elapsed_ms"`
+	TimeoutMs   float64 `json:"timeout_ms"`
+	LastMessage string  `json:"last_message"`
+}
+
+// Error 是 portcheck 自身的结构化错误。
+type Error struct {
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// DurationMs 把 duration 转为毫秒浮点。
+func DurationMs(d time.Duration) float64 {
+	return float64(d) / float64(time.Millisecond)
+}
