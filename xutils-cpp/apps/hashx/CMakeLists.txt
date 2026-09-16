@@ -1,0 +1,30 @@
+# hashx 可执行文件 + 可单测的 core/output 静态库。
+set(HASHX_VERSION_VALUE "0.1.0")
+
+add_library(hashx_core STATIC
+  src/core/algorithm.cpp
+  src/core/digest.cpp
+  src/core/fsx.cpp
+  src/core/hash_file.cpp
+  src/core/walk.cpp
+)
+target_include_directories(hashx_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(hashx_core PUBLIC OpenSSL::Crypto)
+target_compile_definitions(hashx_core PUBLIC HASHX_VERSION="${HASHX_VERSION_VALUE}")
+
+add_library(hashx_output STATIC
+  src/output/envelope.cpp
+)
+target_include_directories(hashx_output PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(hashx_output PUBLIC nlohmann_json::nlohmann_json hashx_core)
+
+add_executable(hashx
+  src/main.cpp
+  src/cli/run.cpp
+  src/cli/utf8.cpp
+  src/cli/execute.cpp
+)
+target_link_libraries(hashx PRIVATE hashx_core hashx_output CLI11::CLI11)
+if(WIN32)
+  target_link_libraries(hashx PRIVATE shell32)
+endif()

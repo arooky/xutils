@@ -1,0 +1,38 @@
+#pragma once
+
+#include <string_view>
+
+namespace hashx::cli {
+
+// --help 一句话定位、USAGE、§2.7 示例 1/3、退出码表。测试只做子串断言。
+inline constexpr std::string_view kHelpDescription =
+    "hashx — 文件哈希与目录清单工具。只读，不创建、不覆盖、不删除任何文件。";
+
+inline constexpr std::string_view kExampleHash =
+    "hashx hash samples/fixtures/tree/src/main.cpp";
+
+inline constexpr std::string_view kExampleHashJson =
+    "hashx hash --json samples/fixtures/tree/src/main.cpp";
+
+inline constexpr std::string_view kExampleCompare =
+    "hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp";
+
+inline constexpr std::string_view kHelpFooter = R"(
+示例：
+  hashx hash samples/fixtures/tree/src/main.cpp
+  hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
+  hashx hash --json samples/fixtures/tree/src/main.cpp
+  hashx manifest samples/fixtures/tree --json
+  hashx verify tree.hashes.json
+
+退出码：
+  0 成功
+  1 一般性失败 / 结果为否（比较不等、核对未通过、部分失败）
+  2 用法错误
+  3 输入无效
+  4 资源不存在
+  5 权限不足
+  124 超时（预留）
+)";
+
+}  // namespace hashx::cli

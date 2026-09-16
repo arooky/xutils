@@ -7,15 +7,18 @@
     自动定位 pathx / whichx / timex 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex 照常执行，产品独立）；
+    hashx（C++ 线）优先用 xutils-cpp/build/apps/hashx 已有产物，缺失且 -Build 时 cmake --preset default；
+    cmake/ninja/vcpkg 不可用且无产物时 hashx 用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
     必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / waitx / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / waitx / hashx / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx）。
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx），
+    C++ 线 cmake --preset default（hashx）。
 
 .PARAMETER Generate
     夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
@@ -31,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'waitx', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'waitx', 'hashx', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -170,6 +173,63 @@ function Resolve-GoToolPath {
         exit 1
     }
     return $dist
+}
+
+<#
+    定位 C++ 线产物：Ninja 单配置下为 xutils-cpp/build/apps/<name>/<name>.exe。
+    已有产物且未 -Build 时直接用；缺失或 -Build 时在 xutils-cpp 跑 cmake preset。
+    cmake / ninja / vcpkg 不可用则黄字提示并返回可能不存在的路径，用例经 -RequiresPath SKIP，
+    不拖垮 C# / Go 线。
+#>
+function Resolve-CppToolPath {
+    param(
+        [Parameter(Mandatory)][string] $Name,
+        [switch] $ForceBuild
+    )
+    $exeName = $IsWindows ? "$Name.exe" : $Name
+    $cppRoot = Join-Path $RepoRoot 'xutils-cpp'
+    $candidate = Join-Path $cppRoot "build/apps/$Name/$exeName"
+    if (-not $ForceBuild -and (Test-Path -LiteralPath $candidate)) { return $candidate }
+
+    if (-not $ForceBuild) {
+        Write-Host "未找到 $exeName 且未指定 -Build，${Name} 用例将跳过；其它工具照常执行。" -ForegroundColor Yellow
+        Write-Host "如需跑 ${Name} 用例：安装 cmake/ninja/vcpkg 后 pwsh scripts/smoke.ps1 -Build -Tool $Name" -ForegroundColor Yellow
+        return $candidate
+    }
+
+    if ([string]::IsNullOrWhiteSpace($env:VCPKG_ROOT)) {
+        $vcpkgCmd = Get-Command vcpkg -ErrorAction SilentlyContinue
+        if ($vcpkgCmd) {
+            $env:VCPKG_ROOT = Split-Path -Parent $vcpkgCmd.Source
+        }
+    }
+    $cmake = Get-Command cmake -ErrorAction SilentlyContinue
+    $ninja = Get-Command ninja -ErrorAction SilentlyContinue
+    $toolchain = if ($env:VCPKG_ROOT) { Join-Path $env:VCPKG_ROOT 'scripts/buildsystems/vcpkg.cmake' } else { '' }
+    $vcpkgOk = $toolchain -and (Test-Path -LiteralPath $toolchain)
+    if (-not $cmake -or -not $ninja -or -not $vcpkgOk) {
+        Write-Host "未找到 $exeName 且 cmake/ninja/vcpkg 不可用，${Name} 用例将跳过；其它工具照常执行。" -ForegroundColor Yellow
+        return $candidate
+    }
+
+    Write-Note "构建：cmake --preset default && cmake --build --preset default（$cppRoot）"
+    Push-Location $cppRoot
+    try {
+        cmake --preset default 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "cmake configure $Name 失败，用例跳过；其它工具照常执行。" -ForegroundColor Yellow
+            return $candidate
+        }
+        cmake --build --preset default 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "cmake build $Name 失败，用例跳过；其它工具照常执行。" -ForegroundColor Yellow
+            return $candidate
+        }
+    }
+    finally {
+        Pop-Location
+    }
+    return $candidate
 }
 
 # ---------------------------------------------------------------- 用例执行
@@ -338,6 +398,7 @@ $needTimex = $Tool -in 'timex', 'all'
 $needSizex = $Tool -in 'sizex', 'all'
 $needRetryx = $Tool -in 'retryx', 'all'
 $needWaitx = $Tool -in 'waitx', 'all'
+$needHashx = $Tool -in 'hashx', 'all'
 if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
@@ -352,6 +413,8 @@ $Retryx = if ($needRetryx) { Resolve-GoToolPath -Name retryx -ForceBuild:$Build 
 $RetryxSkipReason = 'retryx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Waitx = if ($needWaitx) { Resolve-GoToolPath -Name waitx -ForceBuild:$Build } else { $null }
 $WaitxSkipReason = 'waitx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
+$Hashx = if ($needHashx) { Resolve-CppToolPath -Name hashx -ForceBuild:$Build } else { $null }
+$HashxSkipReason = 'hashx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 
 # ---- 夹具路径 ----
 $Tree = Join-Path $Fixtures 'tree'
@@ -366,6 +429,7 @@ if ($needTimex) { Write-Note "timex ：$Timex" }
 if ($needSizex) { Write-Note "sizex ：$Sizex" }
 if ($needRetryx) { Write-Note "retryx：$Retryx" }
 if ($needWaitx) { Write-Note "waitx ：$Waitx" }
+if ($needHashx) { Write-Note "hashx ：$Hashx" }
 Write-Note "夹具  ：$Fixtures"
 
 # ---------------------------------------------------------------- pathx 用例
@@ -791,6 +855,39 @@ if ($needWaitx) {
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason
 }
 
+# ---------------------------------------------------------------- hashx 用例
+
+if ($needHashx) {
+    Write-Section 'hashx'
+
+    $hashxMain = Join-Path $Tree 'src\main.cpp'
+    $hashxHex = 'deac66ccb79f6d31c0fa7d358de48e083c15c02ff50ec1ebd4b64314b9e6e196'
+
+    Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
+        -CliArgs @('-V') `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.1\.0' }
+
+    Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
+        -CliArgs @('hash', $hashxMain) `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) $r.StdOut -match $hashxHex }
+
+    Invoke-Case -Name 'compare 同文件 equal' -Exe $Hashx -Expect 0 `
+        -CliArgs @('compare', $hashxMain, $hashxMain) `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'equal' }
+
+    Invoke-Case -Name 'hash --json ok=true' -Exe $Hashx -Expect 0 `
+        -CliArgs @('hash', '--json', $hashxMain) `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'hashx' -and $o.command -eq 'hash' -and
+                $o.result.files[0].hash -eq $hashxHex -and $o.result.files[0].size -eq 25
+        }
+}
+
 # ---------------------------------------------------------------- 汇总
 
 Write-ResultTable
@@ -823,6 +920,7 @@ if ($Json) {
         sizex        = $Sizex
         retryx       = $Retryx
         waitx        = $Waitx
+        hashx        = $Hashx
         fixtures     = $Fixtures
         summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }
         cases        = @($script:Results | ForEach-Object {

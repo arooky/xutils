@@ -1,0 +1,285 @@
+#include "execute.hpp"
+
+#include "core/algorithm.hpp"
+#include "core/exit_codes.hpp"
+#include "core/fsx.hpp"
+#include "core/hash_file.hpp"
+#include "core/walk.hpp"
+#include "output/envelope.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+
+namespace hashx::cli {
+namespace {
+
+core::Algorithm require_algo(const std::string& name) {
+    auto a = core::parse_algorithm(name);
+    return a.value_or(core::Algorithm::Sha256);
+}
+
+std::string canon_algo(const std::string& name) {
+    return core::algorithm_name(require_algo(name));
+}
+
+bool ascii_ieq(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) {
+        return false;
+    }
+    for (size_t i = 0; i < a.size(); ++i) {
+        const auto ca = static_cast<unsigned char>(a[i]);
+        const auto cb = static_cast<unsigned char>(b[i]);
+        if (std::tolower(ca) != std::tolower(cb)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+output::FileEntry to_entry(const core::FileHash& h) {
+    output::FileEntry e;
+    e.path = h.path;
+    e.size = h.size;
+    e.hash = h.hash;
+    e.ok = h.ok;
+    if (!h.ok) {
+        e.error = output::ErrorInfo{h.error_code, h.error_message};
+    }
+    return e;
+}
+
+void maybe_verbose_file(const GlobalOptions& opts, const core::FileHash& h,
+                        std::chrono::steady_clock::duration elapsed) {
+    if (opts.quiet || opts.verbose <= 0 || opts.json) {
+        return;
+    }
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
+    std::cerr << "hashx: " << h.path;
+    if (h.size) {
+        std::cerr << " size=" << *h.size;
+    }
+    std::cerr << " " << ms << "ms";
+    if (opts.verbose >= 2 && h.size) {
+        std::cerr << " hashed=" << *h.size << "B";
+    }
+    std::cerr << '\n';
+}
+
+}  // namespace
+
+output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::string>& paths) {
+    output::HashReport report;
+    report.algorithm = canon_algo(opts.algorithm);
+    const auto algo = require_algo(opts.algorithm);
+    int max_exit = core::kExitOk;
+    for (const auto& p : paths) {
+        const auto t0 = std::chrono::steady_clock::now();
+        core::FileHash hashed = (p == "-") ? core::hash_stdin(algo) : core::hash_file_path(p, algo);
+        maybe_verbose_file(opts, hashed, std::chrono::steady_clock::now() - t0);
+        max_exit = std::max(max_exit, hashed.exit_code);
+        report.files.push_back(to_entry(hashed));
+    }
+    const output::FileEntry* first_fail = nullptr;
+    int ok_count = 0;
+    for (const auto& f : report.files) {
+        if (f.ok) {
+            ++ok_count;
+        } else if (first_fail == nullptr) {
+            first_fail = &f;
+        }
+    }
+    report.exit_code = max_exit;
+    if (max_exit == 0) {
+        return report;
+    }
+    if (report.files.size() == 1 && first_fail && first_fail->error) {
+        report.error = first_fail->error;
+        return report;
+    }
+    if (ok_count > 0) {
+        report.error = output::ErrorInfo{"partial_failure", "部分路径哈希失败"};
+    } else if (first_fail && first_fail->error) {
+        report.error = first_fail->error;
+    } else {
+        report.error = output::ErrorInfo{"partial_failure", "哈希失败"};
+    }
+    return report;
+}
+
+output::CompareReport exec_compare(const GlobalOptions& opts, const std::string& left, const std::string& right) {
+    output::CompareReport report;
+    report.algorithm = canon_algo(opts.algorithm);
+    if (left == "-" && right == "-") {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "compare 至多一侧为 -"};
+        return report;
+    }
+    if (left.empty() || right.empty()) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{"invalid_input", "路径为空"};
+        return report;
+    }
+    const auto algo = require_algo(opts.algorithm);
+
+    auto hash_side = [&](const std::string& p) {
+        return (p == "-") ? core::hash_stdin(algo) : core::hash_file_path(p, algo);
+    };
+
+    // fail-fast：任一侧无法得出哈希则不比较
+    const auto lh = hash_side(left);
+    if (!lh.ok) {
+        report.exit_code = lh.exit_code;
+        report.error = output::ErrorInfo{lh.error_code, lh.error_message};
+        return report;
+    }
+    const auto rh = hash_side(right);
+    if (!rh.ok) {
+        report.exit_code = rh.exit_code;
+        report.error = output::ErrorInfo{rh.error_code, rh.error_message};
+        return report;
+    }
+    report.left = output::CompareSide{lh.path, lh.size.value_or(0), lh.hash.value_or("")};
+    report.right = output::CompareSide{rh.path, rh.size.value_or(0), rh.hash.value_or("")};
+    const bool eq = *lh.hash == *rh.hash;
+    report.equal = eq;
+    if (eq) {
+        report.exit_code = core::kExitOk;
+    } else {
+        report.exit_code = core::kExitNo;
+        report.error = output::ErrorInfo{"not_equal", "文件内容不一致"};
+    }
+    return report;
+}
+
+output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::string& root) {
+    output::ManifestReport report;
+    report.algorithm = canon_algo(opts.algorithm);
+    report.root = root;
+    const auto walked = core::walk_manifest(root, require_algo(opts.algorithm));
+    report.exit_code = walked.exit_code;
+    report.root = walked.root;
+    for (const auto& f : walked.files) {
+        report.files.push_back(output::ManifestFileJson{f.path, f.size, f.hash});
+    }
+    for (const auto& e : walked.errors) {
+        report.errors.push_back(output::ManifestSkipJson{e.path, e.code, e.message});
+    }
+    if (walked.exit_code != 0) {
+        if (!walked.top_code.empty()) {
+            report.error = output::ErrorInfo{walked.top_code, walked.top_message};
+        } else {
+            report.error = output::ErrorInfo{"partial_failure", "存在被跳过的子项"};
+        }
+    }
+    return report;
+}
+
+output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& manifest_file,
+                                 const std::string& root_override, bool has_root_override) {
+    output::VerifyReport report;
+    report.manifest = manifest_file;
+    if (manifest_file.empty()) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{"invalid_input", "路径为空"};
+        return report;
+    }
+    const auto info = core::inspect_path(manifest_file);
+    if (info.kind == core::PathKind::Missing) {
+        report.exit_code = core::kExitNotFound;
+        report.error = output::ErrorInfo{"not_found", "路径不存在：" + manifest_file};
+        return report;
+    }
+    if (info.kind == core::PathKind::Permission) {
+        report.exit_code = core::kExitPermission;
+        report.error = output::ErrorInfo{"permission_denied", info.message};
+        return report;
+    }
+    if (info.kind == core::PathKind::Directory) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{"invalid_manifest", "清单路径是目录"};
+        return report;
+    }
+
+    std::ifstream in;
+#ifdef _WIN32
+    in.open(info.native.wstring(), std::ios::binary);
+#else
+    in.open(info.native, std::ios::binary);
+#endif
+    if (!in) {
+        report.exit_code = core::kExitPermission;
+        report.error = output::ErrorInfo{"permission_denied", "无法读取清单：" + manifest_file};
+        return report;
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    auto parsed = output::parse_manifest_envelope(ss.str());
+    if (!parsed.ok) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
+        return report;
+    }
+
+    if (opts.algorithm_explicit && !ascii_ieq(opts.algorithm, parsed.report.algorithm)) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "--algorithm 与清单内算法不一致"};
+        return report;
+    }
+
+    report.algorithm = parsed.report.algorithm;
+    const auto algo = require_algo(parsed.report.algorithm);
+    report.root = has_root_override ? root_override : parsed.report.root;
+
+    namespace fs = std::filesystem;
+    const auto root_path = core::utf8_to_path(report.root);
+
+    for (const auto& item : parsed.report.files) {
+        output::VerifyFileJson row;
+        row.path = item.path;
+        row.expected = item.hash;
+        ++report.checked;
+        fs::path rel = core::utf8_to_path(item.path);
+        const auto actual_path = root_path / rel;
+#ifdef _WIN32
+        auto u8 = actual_path.u8string();
+        const std::string open_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+#else
+        const std::string open_utf8 = actual_path.string();
+#endif
+        const auto hashed = core::hash_file_path(open_utf8, algo);
+        if (!hashed.ok) {
+            if (hashed.exit_code == core::kExitNotFound) {
+                row.status = "missing";
+                ++report.missing;
+            } else {
+                row.status = "error";
+                row.error = output::ErrorInfo{hashed.error_code, hashed.error_message};
+                ++report.errored;
+            }
+        } else if (hashed.hash && *hashed.hash == item.hash) {
+            row.status = "match";
+            row.actual = hashed.hash;
+            ++report.matched;
+        } else {
+            row.status = "mismatch";
+            row.actual = hashed.hash;
+            ++report.mismatched;
+        }
+        report.files.push_back(std::move(row));
+    }
+
+    if (report.mismatched + report.missing + report.errored > 0) {
+        report.exit_code = core::kExitNo;
+        report.error = output::ErrorInfo{"verify_failed", "清单核对未全部通过"};
+    } else {
+        report.exit_code = core::kExitOk;
+    }
+    return report;
+}
+
+}  // namespace hashx::cli

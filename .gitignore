@@ -28,3 +28,9 @@ _review_diff.txt
 samples/fixtures/
 # smoke 测试报告
 scripts/smoke-report.json
+
+# C++ / CMake / vcpkg
+xutils-cpp/build/
+xutils-cpp/out/
+xutils-cpp/CMakeUserPresets.json
+vcpkg_installed/

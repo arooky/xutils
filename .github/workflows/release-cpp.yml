@@ -1,0 +1,63 @@
+# C++ 线发布流水线（hashx.md §9.1 / §9.3）。本版最小可用：仅 win-x64 编译 + --version/--help 冒烟。
+# 仓库级共享文件：后续 headx/encx 按标签前缀追加（先合并者赢，后合并者 rebase，conventions §13.3）。
+#
+# 触发方式：推送附注标签 hashx-v*。不交叉编译；Linux/macOS 矩阵不在 v0.1。
+name: release-cpp
+
+on:
+  push:
+    tags:
+      - 'hashx-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  win-x64:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 准备 Ninja 与 VCPKG_ROOT
+        run: |
+          choco install ninja -y --no-progress
+          $root = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { 'C:\vcpkg' }
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'scripts/buildsystems/vcpkg.cmake'))) {
+            throw "找不到 vcpkg toolchain：$root"
+          }
+          "VCPKG_ROOT=$root" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: 解析标签（<tool>-v<semver> → TOOL / VERSION）
+        run: |
+          $tag = $env:GITHUB_REF_NAME
+          $idx = $tag.LastIndexOf('-v')
+          if ($idx -lt 1) { throw "无法解析标签：$tag" }
+          "TOOL=$($tag.Substring(0, $idx))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "VERSION=$($tag.Substring($idx + 2))" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: cmake 配置与编译（win-x64）
+        working-directory: xutils-cpp
+        run: |
+          cmake --preset default
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build --preset default
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 冒烟验证（--version / --help，conventions §11.2）
+        run: |
+          $bin = Join-Path $env:GITHUB_WORKSPACE 'xutils-cpp/build/apps/hashx/hashx.exe'
+          if (-not (Test-Path -LiteralPath $bin)) { throw "找不到产物：$bin" }
+          $vcpkgBin = Join-Path $env:GITHUB_WORKSPACE 'xutils-cpp/build/vcpkg_installed/x64-windows/debug/bin'
+          if (Test-Path -LiteralPath $vcpkgBin) {
+            $env:Path = "$vcpkgBin;" + $env:Path
+          }
+          $actual = (& $bin --version | Out-String).Trim()
+          $expected = "$env:TOOL $env:VERSION"
+          if ($actual -ne $expected) {
+            throw "版本冒烟失败: 期望 '$expected'，实际 '$actual'（标签与 HASHX_VERSION 不一致）"
+          }
+          & $bin --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "--help 冒烟失败，退出码 $LASTEXITCODE" }

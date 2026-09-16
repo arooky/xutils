@@ -1,0 +1,18 @@
+#pragma once
+
+#include "options.hpp"
+
+#include "output/model.hpp"
+
+#include <string>
+#include <vector>
+
+namespace hashx::cli {
+
+output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::string>& paths);
+output::CompareReport exec_compare(const GlobalOptions& opts, const std::string& left, const std::string& right);
+output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::string& root);
+output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& manifest_file,
+                                 const std::string& root_override, bool has_root_override);
+
+}  // namespace hashx::cli

@@ -1,0 +1,288 @@
+#include "envelope.hpp"
+
+#include "version.hpp"
+
+#include <nlohmann/json.hpp>
+
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+#include <cstdlib>
+#include <sstream>
+
+namespace hashx::output {
+namespace {
+
+nlohmann::json error_json(const ErrorInfo& e) {
+    return nlohmann::json{{"code", e.code}, {"message", e.message}};
+}
+
+nlohmann::json envelope(std::string_view command, bool ok, const nlohmann::json& result,
+                        const std::optional<ErrorInfo>& err) {
+    nlohmann::json body;
+    body["tool"] = hashx::kToolName;
+    body["version"] = hashx::kToolVersion;
+    body["command"] = command;
+    body["ok"] = ok;
+    body["result"] = result;
+    if (err) {
+        body["error"] = error_json(*err);
+    } else {
+        body["error"] = nullptr;
+    }
+    return body;
+}
+
+void dump(std::ostream& out, const nlohmann::json& body) {
+    out << body.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
+}
+
+bool stdout_tty() {
+#ifdef _WIN32
+    return _isatty(_fileno(stdout)) != 0;
+#else
+    return isatty(STDOUT_FILENO) != 0;
+#endif
+}
+
+bool color_on(const RenderOptions& opts) {
+    if (opts.no_color) {
+        return false;
+    }
+    const char* nc = std::getenv("NO_COLOR");
+    if (nc != nullptr && nc[0] != '\0') {
+        return false;
+    }
+    return stdout_tty();
+}
+
+nlohmann::json file_entry_json(const FileEntry& f) {
+    nlohmann::json j;
+    j["path"] = f.path;
+    if (f.size) {
+        j["size"] = *f.size;
+    } else {
+        j["size"] = nullptr;
+    }
+    if (f.hash) {
+        j["hash"] = *f.hash;
+    } else {
+        j["hash"] = nullptr;
+    }
+    j["ok"] = f.ok;
+    if (f.error) {
+        j["error"] = error_json(*f.error);
+    } else {
+        j["error"] = nullptr;
+    }
+    return j;
+}
+
+}  // namespace
+
+void write_error_envelope(std::ostream& out, std::string_view command, std::string_view code,
+                          std::string_view message) {
+    dump(out, envelope(command, false, nullptr, ErrorInfo{std::string(code), std::string(message)}));
+}
+
+void write_hash(std::ostream& out, std::ostream& err, const HashReport& report, const RenderOptions& opts) {
+    if (opts.json) {
+        nlohmann::json result;
+        result["algorithm"] = report.algorithm;
+        result["files"] = nlohmann::json::array();
+        for (const auto& f : report.files) {
+            result["files"].push_back(file_entry_json(f));
+        }
+        dump(out, envelope("hash", report.exit_code == 0, result, report.error));
+        return;
+    }
+    for (const auto& f : report.files) {
+        if (!f.ok) {
+            err << "hashx: " << (f.error ? f.error->message : "失败") << '\n';
+            continue;
+        }
+        if (opts.quiet) {
+            out << *f.hash << '\n';
+        } else {
+            out << *f.hash << "  " << f.path << '\n';
+        }
+    }
+    (void)err;
+}
+
+void write_compare(std::ostream& out, std::ostream& err, const CompareReport& report, const RenderOptions& opts) {
+    if (opts.json) {
+        nlohmann::json result = nullptr;
+        if (report.left && report.right && report.equal) {
+            result = nlohmann::json{
+                {"algorithm", report.algorithm},
+                {"left", {{"path", report.left->path}, {"size", report.left->size}, {"hash", report.left->hash}}},
+                {"right", {{"path", report.right->path}, {"size", report.right->size}, {"hash", report.right->hash}}},
+                {"equal", *report.equal},
+            };
+        }
+        dump(out, envelope("compare", report.exit_code == 0, result, report.error));
+        return;
+    }
+    if (report.exit_code == 0 || (report.equal && !*report.equal && report.exit_code == 1)) {
+        if (!opts.quiet) {
+            out << (*report.equal ? "equal" : "not equal") << '\n';
+        }
+        if (opts.verbose > 0 && !opts.quiet && report.left && report.right) {
+            err << "left  size=" << report.left->size << " hash=" << report.left->hash << '\n';
+            err << "right size=" << report.right->size << " hash=" << report.right->hash << '\n';
+        }
+        return;
+    }
+    if (report.error) {
+        err << "hashx: " << report.error->message << '\n';
+    }
+}
+
+void write_manifest(std::ostream& out, std::ostream& err, const ManifestReport& report, const RenderOptions& opts) {
+    if (opts.json) {
+        nlohmann::json result = nullptr;
+        if (report.exit_code != 2 && report.exit_code != 3 && report.exit_code != 4 && report.exit_code != 5) {
+            result = nlohmann::json{
+                {"schema", report.schema},
+                {"algorithm", report.algorithm},
+                {"root", report.root},
+                {"file_count", static_cast<int>(report.files.size())},
+                {"files", nlohmann::json::array()},
+                {"errors", nlohmann::json::array()},
+            };
+            for (const auto& f : report.files) {
+                result["files"].push_back({{"path", f.path}, {"size", f.size}, {"hash", f.hash}});
+            }
+            for (const auto& e : report.errors) {
+                result["errors"].push_back({{"path", e.path}, {"code", e.code}, {"message", e.message}});
+            }
+        }
+        dump(out, envelope("manifest", report.exit_code == 0, result, report.error));
+        return;
+    }
+    if (report.exit_code == 4 || report.exit_code == 5 || report.exit_code == 3 || report.exit_code == 2) {
+        if (report.error) {
+            err << "hashx: " << report.error->message << '\n';
+        }
+        return;
+    }
+    for (const auto& f : report.files) {
+        out << f.hash << "  " << f.path << '\n';
+    }
+    for (const auto& e : report.errors) {
+        err << "hashx: " << e.message << '\n';
+    }
+    if (!opts.quiet && opts.verbose > 0) {
+        err << "files=" << report.files.size() << " algorithm=" << report.algorithm << " root=" << report.root << '\n';
+    }
+}
+
+void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& report, const RenderOptions& opts) {
+    if (opts.json) {
+        nlohmann::json result = nullptr;
+        if (!(report.exit_code == 2 || report.exit_code == 3 || report.exit_code == 4 || report.exit_code == 5)) {
+            result = {
+                {"algorithm", report.algorithm},
+                {"manifest", report.manifest},
+                {"root", report.root},
+                {"checked", report.checked},
+                {"matched", report.matched},
+                {"mismatched", report.mismatched},
+                {"missing", report.missing},
+                {"errored", report.errored},
+                {"files", nlohmann::json::array()},
+            };
+            for (const auto& f : report.files) {
+                nlohmann::json row{{"path", f.path}, {"status", f.status}};
+                row["expected"] = f.expected ? nlohmann::json(*f.expected) : nlohmann::json(nullptr);
+                row["actual"] = f.actual ? nlohmann::json(*f.actual) : nlohmann::json(nullptr);
+                row["error"] = f.error ? error_json(*f.error) : nlohmann::json(nullptr);
+                result["files"].push_back(std::move(row));
+            }
+        }
+        dump(out, envelope("verify", report.exit_code == 0, result, report.error));
+        return;
+    }
+    if (report.exit_code == 2 || report.exit_code == 3 || report.exit_code == 4 || report.exit_code == 5) {
+        if (report.error) {
+            err << "hashx: " << report.error->message << '\n';
+        }
+        return;
+    }
+    const bool color = color_on(opts);
+    for (const auto& f : report.files) {
+        const bool match = f.status == "match";
+        if (opts.quiet && match) {
+            continue;
+        }
+        if (opts.quiet && !match) {
+            out << f.path << '\n';
+            continue;
+        }
+        const char* label = match ? "OK" : "FAILED";
+        if (color) {
+            out << f.path << ": " << (match ? "\x1b[32mOK\x1b[0m" : "\x1b[31mFAILED\x1b[0m") << '\n';
+        } else {
+            out << f.path << ": " << label << '\n';
+        }
+        if (!match && opts.verbose > 0 && !opts.quiet) {
+            if (f.expected) {
+                err << "  expected=" << *f.expected << '\n';
+            }
+            if (f.actual) {
+                err << "  actual=" << *f.actual << '\n';
+            }
+            if (f.error) {
+                err << "  " << f.error->message << '\n';
+            }
+        }
+    }
+}
+
+ParsedManifest parse_manifest_envelope(std::string_view json_text) {
+    ParsedManifest parsed;
+    nlohmann::json j;
+    try {
+        j = nlohmann::json::parse(json_text.begin(), json_text.end());
+    } catch (const nlohmann::json::exception& e) {
+        parsed.error_code = "invalid_manifest";
+        parsed.error_message = std::string("清单不是合法 JSON：") + e.what();
+        return parsed;
+    }
+    if (!j.is_object() || j.value("tool", "") != "hashx" || j.value("command", "") != "manifest") {
+        parsed.error_code = "invalid_manifest";
+        parsed.error_message = "清单不是 hashx manifest envelope";
+        return parsed;
+    }
+    if (!j.contains("result") || !j["result"].is_object()) {
+        parsed.error_code = "invalid_manifest";
+        parsed.error_message = "清单缺少 result";
+        return parsed;
+    }
+    const auto& r = j["result"];
+    if (r.value("schema", "") != "hashx/manifest/v1") {
+        parsed.error_code = "invalid_manifest";
+        parsed.error_message = "清单 schema 不是 hashx/manifest/v1";
+        return parsed;
+    }
+    parsed.report.schema = "hashx/manifest/v1";
+    parsed.report.algorithm = r.value("algorithm", "sha256");
+    parsed.report.root = r.value("root", "");
+    if (r.contains("files") && r["files"].is_array()) {
+        for (const auto& f : r["files"]) {
+            ManifestFileJson row;
+            row.path = f.value("path", "");
+            row.size = f.value("size", static_cast<std::uint64_t>(0));
+            row.hash = f.value("hash", "");
+            parsed.report.files.push_back(std::move(row));
+        }
+    }
+    parsed.ok = true;
+    return parsed;
+}
+
+}  // namespace hashx::output

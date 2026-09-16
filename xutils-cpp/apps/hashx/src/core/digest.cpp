@@ -1,0 +1,85 @@
+#include "digest.hpp"
+
+#include <array>
+#include <cstddef>
+#include <iomanip>
+#include <sstream>
+
+#include <openssl/evp.h>
+
+namespace hashx::core {
+namespace {
+
+const EVP_MD* evp_for(Algorithm algorithm) {
+    switch (algorithm) {
+        case Algorithm::Md5:
+            return EVP_md5();
+        case Algorithm::Sha1:
+            return EVP_sha1();
+        case Algorithm::Sha256:
+            return EVP_sha256();
+        case Algorithm::Sha512:
+            return EVP_sha512();
+    }
+    return EVP_sha256();
+}
+
+std::string to_hex_lower(const unsigned char* data, unsigned int len) {
+    std::ostringstream oss;
+    oss << std::hex << std::setfill('0');
+    for (unsigned int i = 0; i < len; ++i) {
+        oss << std::setw(2) << static_cast<int>(data[i]);
+    }
+    return oss.str();
+}
+
+}  // namespace
+
+Digest digest_stream(std::istream& in, Algorithm algorithm) {
+    Digest result;
+    const EVP_MD* md = evp_for(algorithm);
+    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    if (ctx == nullptr) {
+        result.error_message = "无法创建哈希上下文";
+        return result;
+    }
+    if (EVP_DigestInit_ex(ctx, md, nullptr) != 1) {
+        EVP_MD_CTX_free(ctx);
+        result.error_message = "无法初始化哈希算法";
+        return result;
+    }
+
+    std::array<char, 64 * 1024> buf{};
+    while (in) {
+        in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+        const auto n = in.gcount();
+        if (n > 0) {
+            result.bytes += static_cast<std::uint64_t>(n);
+            if (EVP_DigestUpdate(ctx, buf.data(), static_cast<size_t>(n)) != 1) {
+                EVP_MD_CTX_free(ctx);
+                result.error_message = "哈希更新失败";
+                return result;
+            }
+        }
+    }
+    if (in.bad()) {
+        EVP_MD_CTX_free(ctx);
+        result.error_message = "读取输入失败";
+        return result;
+    }
+
+    std::array<unsigned char, EVP_MAX_MD_SIZE> out{};
+    unsigned int out_len = 0;
+    if (EVP_DigestFinal_ex(ctx, out.data(), &out_len) != 1) {
+        EVP_MD_CTX_free(ctx);
+        result.error_message = "哈希结束失败";
+        return result;
+    }
+    EVP_MD_CTX_free(ctx);
+
+    result.ok = true;
+    result.hex = to_hex_lower(out.data(), out_len);
+    return result;
+}
+
+}  // namespace hashx::core

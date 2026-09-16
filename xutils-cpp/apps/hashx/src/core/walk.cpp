@@ -1,0 +1,146 @@
+#include "walk.hpp"
+
+#include "fsx.hpp"
+#include "hash_file.hpp"
+
+#include <algorithm>
+#include <filesystem>
+#include <system_error>
+#include <utility>
+#include <vector>
+
+namespace hashx::core {
+
+void sort_manifest_files(std::vector<ManifestFile>& files) {
+    std::sort(files.begin(), files.end(), [](const ManifestFile& a, const ManifestFile& b) {
+        return std::lexicographical_compare(a.path.begin(), a.path.end(), b.path.begin(), b.path.end(),
+                                            [](unsigned char x, unsigned char y) { return x < y; });
+    });
+}
+
+namespace {
+
+void add_file(ManifestWalk& out, std::string_view display_rel, std::string_view open_path, Algorithm algorithm) {
+    auto hashed = hash_file_path(open_path, algorithm);
+    if (!hashed.ok) {
+        if (hashed.exit_code == kExitPermission || hashed.exit_code == kExitNo) {
+            out.errors.push_back(ManifestSkip{std::string(display_rel), hashed.error_code, hashed.error_message});
+            out.exit_code = std::max(out.exit_code, kExitNo);
+            return;
+        }
+        out.errors.push_back(ManifestSkip{std::string(display_rel), hashed.error_code, hashed.error_message});
+        out.exit_code = std::max(out.exit_code, kExitNo);
+        return;
+    }
+    ManifestFile f;
+    f.path = std::string(display_rel);
+    f.size = hashed.size.value_or(0);
+    f.hash = hashed.hash.value_or("");
+    out.files.push_back(std::move(f));
+}
+
+}  // namespace
+
+ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm) {
+    ManifestWalk out;
+    out.root = std::string(root_utf8);
+    if (root_utf8.empty()) {
+        out.exit_code = kExitInvalid;
+        out.top_code = "invalid_input";
+        out.top_message = "路径为空";
+        return out;
+    }
+
+    const auto root_path = utf8_to_path(root_utf8);
+    std::error_code ec;
+    const auto lst = std::filesystem::symlink_status(root_path, ec);
+    if (ec || !std::filesystem::exists(lst)) {
+        const bool perm = ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted;
+        out.exit_code = perm ? kExitPermission : kExitNotFound;
+        out.top_code = perm ? "permission_denied" : "not_found";
+        out.top_message = perm ? ("权限不足：" + out.root) : ("路径不存在：" + out.root);
+        return out;
+    }
+
+    if (!std::filesystem::is_directory(lst) && !is_directory_link(root_path)) {
+        // 单文件：清单仅含文件名
+        const auto name = [&] {
+            auto u8 = root_path.filename().generic_u8string();
+            return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+        }();
+        add_file(out, name, root_utf8, algorithm);
+        sort_manifest_files(out.files);
+        return out;
+    }
+
+    // 自管栈遍历，避免 recursive_directory_iterator 在 Windows 跟随 junction。
+    std::vector<std::filesystem::path> dirs;
+    dirs.push_back(root_path);
+    const auto skip_denied = std::filesystem::directory_options::skip_permission_denied;
+    while (!dirs.empty()) {
+        const auto dir = std::move(dirs.back());
+        dirs.pop_back();
+        std::error_code it_ec;
+        auto it = std::filesystem::directory_iterator(dir, skip_denied, it_ec);
+        if (it_ec) {
+            const auto rel = dir == root_path ? std::string{} : generic_relative_utf8(dir, root_path);
+            const bool perm =
+                it_ec == std::errc::permission_denied || it_ec == std::errc::operation_not_permitted;
+            if (dir == root_path) {
+                out.exit_code = perm ? kExitPermission : kExitNo;
+                out.top_code = perm ? "permission_denied" : "partial_failure";
+                out.top_message = perm ? ("无法遍历：" + out.root) : ("遍历失败：" + out.root);
+                return out;
+            }
+            out.errors.push_back(ManifestSkip{rel, perm ? "permission_denied" : "partial_failure",
+                                              (perm ? "权限不足：" : "无法遍历：") + rel});
+            out.exit_code = std::max(out.exit_code, kExitNo);
+            continue;
+        }
+        const auto end = std::filesystem::directory_iterator();
+        for (; it != end; it.increment(it_ec)) {
+            if (it_ec) {
+                it_ec.clear();
+                continue;
+            }
+            const auto& p = it->path();
+            if (is_directory_link(p)) {
+                const auto rel = generic_relative_utf8(p, root_path);
+                out.errors.push_back(ManifestSkip{rel, "partial_failure", "跳过目录链接（不跟随）：" + rel});
+                out.exit_code = std::max(out.exit_code, kExitNo);
+                continue;
+            }
+            std::error_code st_ec;
+            const auto entry_st = it->symlink_status(st_ec);
+            if (st_ec == std::errc::permission_denied || st_ec == std::errc::operation_not_permitted) {
+                const auto rel = generic_relative_utf8(p, root_path);
+                out.errors.push_back(ManifestSkip{rel, "permission_denied", "权限不足：" + rel});
+                out.exit_code = std::max(out.exit_code, kExitNo);
+                continue;
+            }
+            if (std::filesystem::is_directory(entry_st)) {
+                dirs.push_back(p);
+                continue;
+            }
+            if (!(std::filesystem::is_regular_file(entry_st) || std::filesystem::is_symlink(entry_st))) {
+                continue;
+            }
+            const auto rel = generic_relative_utf8(p, root_path);
+#ifdef _WIN32
+            auto u8 = p.u8string();
+            const std::string open_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+#else
+            const std::string open_utf8 = p.string();
+#endif
+            add_file(out, rel, open_utf8, algorithm);
+        }
+    }
+
+    sort_manifest_files(out.files);
+    if (!out.errors.empty() && out.exit_code == kExitOk) {
+        out.exit_code = kExitNo;
+    }
+    return out;
+}
+
+}  // namespace hashx::core
