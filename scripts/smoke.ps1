@@ -619,7 +619,7 @@ if ($needSizex) {
     Invoke-Case -Name '--version 输出' -Exe $Sizex -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Sizex -SkipReason $SizexSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.2.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Sizex -Expect 0 `
         -CliArgs @('--help') `
@@ -640,6 +640,15 @@ if ($needSizex) {
         -CliArgs @($Tree, '--max-depth', '1') `
         -RequiresPath $Sizex -SkipReason $SizexSkipReason `
         -Validate { param($r) @($r.StdOut -split "`n" | Where-Object { $_ }).Count -gt 1 }
+
+    Invoke-Case -Name '--exclude build 子目录不可见' -Exe $Sizex -Expect 0 `
+        -CliArgs @('--exclude', 'build', '--max-depth', '1', $Tree) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            # v0.2：命中排除的子目录不下钻、不出现在 --max-depth 展开行中
+            $r.StdOut -notmatch [regex]::Escape((Join-Path $Tree 'build')) -and
+                $r.StdOut -match [regex]::Escape((Join-Path $Tree 'src'))
+        }
 
     Invoke-Case -Name '--sort 降序' -Exe $Sizex -Expect 0 `
         -CliArgs @($Tree, '--sort') `

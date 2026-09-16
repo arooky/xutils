@@ -10,12 +10,13 @@ import (
 	"github.com/xutils/xutils-go/internal/core"
 )
 
-// runCLI 以注入的 buffer 运行 cli.Run（stdoutIsTTY=false → 恒无色，golden 稳定），
+// runCLI 以注入的 buffer 调用内部 run（stdoutIsTTY=false → 恒无色，golden 稳定；stderrIsTTY=false →
+// 进度指示器不激活，C3：避免交互式终端下跑测试时进度写脏 buffer），
 // 返回规范化后的 stdout/stderr（路径分隔符统一为 '/'）与退出码。
 func runCLI(t *testing.T, args ...string) (stdout, stderr string, exit int) {
 	t.Helper()
 	var outBuf, errBuf bytes.Buffer
-	exit = Run(args, &outBuf, &errBuf, false)
+	exit = run(args, &outBuf, &errBuf, false, false)
 	return normalizeSep(outBuf.String()), normalizeSep(errBuf.String()), exit
 }
 
@@ -120,12 +121,12 @@ func TestRun_ExitNotFound_JSON(t *testing.T) {
 
 func TestRun_Version(t *testing.T) {
 	stdout, _, exit := runCLI(t, "--version")
-	if exit != core.ExitOK || stdout != "sizex 0.1.0\n" {
-		t.Errorf("--version stdout = %q exit = %d, 期望 'sizex 0.1.0' / 0", stdout, exit)
+	if exit != core.ExitOK || stdout != "sizex 0.2.0\n" {
+		t.Errorf("--version stdout = %q exit = %d, 期望 'sizex 0.2.0' / 0", stdout, exit)
 	}
 	// -V 短标志等价
 	stdout2, _, exit2 := runCLI(t, "-V")
-	if exit2 != core.ExitOK || stdout2 != "sizex 0.1.0\n" {
+	if exit2 != core.ExitOK || stdout2 != "sizex 0.2.0\n" {
 		t.Errorf("-V stdout = %q exit = %d", stdout2, exit2)
 	}
 }
@@ -192,7 +193,7 @@ func TestRun_Example4_JSON(t *testing.T) {
 	}
 	// 单数 result、paths 数组、tool/version/command、error=null、bytes/human 同源
 	for _, want := range []string{
-		`"tool": "sizex"`, `"version": "0.1.0"`, `"command": "sizex"`,
+		`"tool": "sizex"`, `"version": "0.2.0"`, `"command": "sizex"`,
 		`"ok": true`, `"result":`, `"paths":`, `"bytes": 4600`, `"human": "4.5 KiB"`, `"error": null`,
 	} {
 		if !strings.Contains(stdout, want) {

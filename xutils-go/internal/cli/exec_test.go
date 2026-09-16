@@ -41,7 +41,7 @@ func buildBinary(t *testing.T) string {
 	return binPath
 }
 
-// TestExec_Version 验证真实二进制 --version 输出 "sizex 0.1.0" 且退出码 0（无 ExitError）。
+// TestExec_Version 验证真实二进制 --version 输出 "sizex 0.2.0" 且退出码 0（无 ExitError）。
 func TestExec_Version(t *testing.T) {
 	bin := buildBinary(t)
 	cmd := exec.Command(bin, "--version")
@@ -50,8 +50,8 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束（无 ExitError），实际 err=%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "sizex 0.1.0" {
-		t.Errorf("--version 输出 = %q, 期望 'sizex 0.1.0'", got)
+	if got := strings.TrimSpace(out.String()); got != "sizex 0.2.0" {
+		t.Errorf("--version 输出 = %q, 期望 'sizex 0.2.0'", got)
 	}
 }
 

@@ -1,0 +1,42 @@
+{
+  "tool": "sizex",
+  "version": "0.2.0",
+  "command": "sizex",
+  "ok": true,
+  "result": {
+    "paths": [
+      {
+        "path": "tree",
+        "bytes": 3100,
+        "human": "3.0 KiB",
+        "type": "dir",
+        "files": 3,
+        "dirs": 3,
+        "children": [
+          {
+            "path": "tree/empty",
+            "bytes": 0,
+            "human": "0 B",
+            "type": "dir",
+            "files": 0,
+            "dirs": 1,
+            "children": [],
+            "errors": []
+          },
+          {
+            "path": "tree/other",
+            "bytes": 2000,
+            "human": "2.0 KiB",
+            "type": "dir",
+            "files": 1,
+            "dirs": 1,
+            "children": [],
+            "errors": []
+          }
+        ],
+        "errors": []
+      }
+    ]
+  },
+  "error": null
+}

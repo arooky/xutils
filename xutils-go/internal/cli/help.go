@@ -1,7 +1,7 @@
 package cli
 
 // 帮助文本常量：就近维护（对齐 conventions §14.2「示例即契约」的就近原则）。
-// §2.4 的 4 条示例即 --help 内嵌示例，每条都有对应测试（文档 §8.5）。
+// §2.4 的示例即 --help 内嵌示例（含 v0.2 的 --exclude / -x），每条都有对应测试（文档 §8.5）。
 
 // helpHeader 是 --help 顶部：一句话描述 + USAGE。
 const helpHeader = `sizex — 目录/文件体积统计器（du -sh 的现代、干净、可管道版）
@@ -37,6 +37,12 @@ const helpExamples = `示例：
   # JSON 机器轨（envelope 顶层单数 result 对象包裹 paths 数组）
   sizex --json samples/fixtures/tree
   #   {"tool":"sizex",...,"ok":true,"result":{"paths":[{...}]},"error":null}   退出码 0
+
+  # 排除 node_modules 和 .git 目录
+  sizex --exclude node_modules --exclude .git -d 1 .
+
+  # 只统计当前文件系统，不跨挂载点
+  sizex -x -d 2 /home
 
   （以上 <...> 为示意：实际大小随夹具内容与平台行尾而变，精确值以真实运行为准。）
 

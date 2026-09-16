@@ -14,7 +14,7 @@ const (
 	// ToolName 是工具名，envelope 的 tool 字段与 --version 前缀。
 	ToolName = "sizex"
 	// Version 是当前版本，envelope 的 version 字段与 -V/--version 输出。
-	Version = "0.1.0"
+	Version = "0.2.0"
 	// CommandName 是 envelope 的 command 字段。sizex 为平坦式工具，command 恒等于工具名
 	// （对齐 timex 惯例，文档 §4.1）。
 	CommandName = "sizex"
@@ -46,6 +46,9 @@ const (
 	// 顶层兜底 not_found、深层兜底 permission_denied 的不一致，使顶层与深层同码。
 	// 顶层致命时映射退出码 1，深层子项时跳过并计入 errors[]（退出码 1，部分失败）。
 	CodeIOError = "io_error"
+	// CodeMaxVisitedExceeded 表示 --max-visited 限制已触发：-L 模式下 visited 目录总数
+	// 超出上限，跳过该子树并计入 errors[]（退出码 1，部分失败）。
+	CodeMaxVisitedExceeded = "max_visited_exceeded"
 )
 
 // Error 是 core 对外返回的结构化错误，携带 machine code 与人类可读消息。

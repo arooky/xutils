@@ -24,7 +24,7 @@ func TestRun_MultiPath_JSON(t *testing.T) {
 
 	var out, errb bytes.Buffer
 	// small 参数在前，但 --sort 应按 bytes 降序把 tree 排到 paths[0]。
-	if exit := Run([]string{"--json", "--sort", "small", "tree"}, &out, &errb, false); exit != 0 {
+	if exit := run([]string{"--json", "--sort", "small", "tree"}, &out, &errb, false, false); exit != 0 {
 		t.Fatalf("多路径 JSON 退出码 = %d, 期望 0；stderr=%q", exit, errb.String())
 	}
 

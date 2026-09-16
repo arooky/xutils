@@ -79,7 +79,7 @@ func TestRun_VV_WritesLinkTraceStderr(t *testing.T) {
 	}
 
 	var outVV, errVV bytes.Buffer
-	if exit := Run([]string{"-vv", root}, &outVV, &errVV, false); exit != 0 {
+	if exit := run([]string{"-vv", root}, &outVV, &errVV, false, false); exit != 0 {
 		t.Fatalf("-vv 退出码 = %d, 期望 0", exit)
 	}
 	if !strings.Contains(errVV.String(), "符号链接") {
@@ -88,7 +88,7 @@ func TestRun_VV_WritesLinkTraceStderr(t *testing.T) {
 
 	// stdout 结果轨不受 -vv 影响：与不带 -vv 时逐字一致。
 	var outPlain, errPlain bytes.Buffer
-	if exit := Run([]string{root}, &outPlain, &errPlain, false); exit != 0 {
+	if exit := run([]string{root}, &outPlain, &errPlain, false, false); exit != 0 {
 		t.Fatalf("退出码 = %d, 期望 0", exit)
 	}
 	if outVV.String() != outPlain.String() {

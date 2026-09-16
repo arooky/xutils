@@ -1,0 +1,35 @@
+{
+  "tool": "sizex",
+  "version": "0.2.0",
+  "command": "sizex",
+  "ok": false,
+  "result": {
+    "paths": [
+      {
+        "path": "tree",
+        "bytes": 1100,
+        "human": "1.1 KiB",
+        "type": "dir",
+        "files": 2,
+        "dirs": 1,
+        "children": [],
+        "errors": [
+          {
+            "path": "tree/empty",
+            "code": "max_visited_exceeded",
+            "message": "--max-visited 1 已达上限，累计访问 2 个目录"
+          },
+          {
+            "path": "tree",
+            "code": "max_visited_exceeded",
+            "message": "另有 2 个目录因 --max-visited 1 超限被跳过"
+          }
+        ]
+      }
+    ]
+  },
+  "error": {
+    "code": "partial_failure",
+    "message": "存在被跳过的子项，结果为部分统计"
+  }
+}

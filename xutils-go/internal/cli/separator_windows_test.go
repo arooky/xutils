@@ -22,7 +22,7 @@ func TestRun_PathSeparatorEcho(t *testing.T) {
 
 	runRaw := func(path string) (string, int) {
 		var out, errb bytes.Buffer
-		exit := Run([]string{"--bytes", path}, &out, &errb, false)
+		exit := run([]string{"--bytes", path}, &out, &errb, false, false)
 		return out.String(), exit
 	}
 

@@ -27,6 +27,10 @@ type Options struct {
 	Bytes    bool // -b, --bytes（人类轨输出精确整数字节）
 	Follow   bool // -L, --follow（跟随符号链接）
 	NoFollow bool // --no-follow（显式不跟随，默认；与 --follow 同现时 --no-follow 胜）
+	Exclude  []string // --exclude <glob>（可多次指定，排除匹配的路径）
+	OneFS    bool // -x, --one-file-system（不跨越文件系统边界）
+	MaxVisited int // --max-visited <N>（限制 -L 模式下累计进入的目录总数，0=无限）
+	NoProgress bool // --no-progress（显式关闭进度指示器，即便 stderr 为 TTY）
 	JSON     bool // --json（机器轨）
 	Quiet    bool // -q, --quiet（只输出顶层汇总）
 	Verbose  int  // -v, --verbose（可叠加 -vv）
@@ -45,9 +49,23 @@ func StdoutIsTTY() bool {
 	return fi.Mode()&os.ModeCharDevice != 0
 }
 
+// StderrIsTTY 判定标准错误是否为终端（进度指示器仅在 stderr 为 TTY 时启用）。
+func StderrIsTTY() bool {
+	fi, err := os.Stderr.Stat()
+	if err != nil {
+		return false
+	}
+	return fi.Mode()&os.ModeCharDevice != 0
+}
+
 // Run 是 cli 的入口：装配并解析 flag、校验、调度 core 统计、经 output 双轨渲染，返回退出码。
 // stdout/stderr 由调用方注入以便测试；stdoutIsTTY 由 main 传入真实判定（测试传 false）。
 func Run(args []string, stdout, stderr io.Writer, stdoutIsTTY bool) int {
+	return run(args, stdout, stderr, stdoutIsTTY, StderrIsTTY())
+}
+
+// run 是 Run 的内部实现，额外接受 stderrIsTTY 以便测试注入。
+func run(args []string, stdout, stderr io.Writer, stdoutIsTTY, stderrIsTTY bool) int {
 	opts, paths, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -74,11 +92,58 @@ func Run(args []string, stdout, stderr io.Writer, stdoutIsTTY bool) int {
 		})
 	}
 
-	walkOpts := core.WalkOptions{MaxDepth: opts.MaxDepth, Sort: opts.Sort, Follow: follow}
+	// --max-visited 负值 → 用法错误（退出码 2）。
+	if opts.MaxVisited < 0 {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: fmt.Sprintf("--max-visited 不能为负值：%d", opts.MaxVisited),
+		})
+	}
+
+	// --exclude 模式预校验（W3）：空模式或 glob 语法非法 → 输入无效（退出码 3，文档 §3/§5.7）。
+	// 提前拦截，避免无效模式在遍历中被 path.Match 的 ErrBadPattern 静默吞掉。
+	for _, p := range opts.Exclude {
+		if verr := core.ValidateExcludePattern(p); verr != nil {
+			return emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeInvalidInput,
+				Message: verr.Error(),
+			})
+		}
+	}
+
+	walkOpts := core.WalkOptions{
+		MaxDepth:        opts.MaxDepth,
+		Sort:            opts.Sort,
+		Follow:          follow,
+		ExcludePatterns: opts.Exclude,
+		OneFileSystem:   opts.OneFS,
+		MaxVisited:      opts.MaxVisited,
+	}
 	// D4：-q 抑制 -v/-vv 写往 stderr 的非错误诊断（-q 优先级高于 -v 的诊断输出）；结果轨（stdout）照常。
 	if opts.Verbose >= 2 && !opts.Quiet {
 		walkOpts.Trace = func(format string, a ...any) {
 			fmt.Fprintf(stderr, "sizex: "+format+"\n", a...)
+		}
+	}
+
+	// 进度指示器（文档 §5.10）：仅当 stderr 为 TTY、非 JSON 轨、非 quiet、且未 --no-progress 时启用（W4）。
+	// C4/C5：改为主 goroutine 内按时间节流（首次渲染也遵循 100ms 节流），彻底消除与 -vv trace
+	// 并发写 stderr 的数据竞争——不再起独立 goroutine，也就无需 WaitGroup/channel 同步。
+	progressOn := progressEnabled(stderrIsTTY, opts)
+	// W5：多路径时 core 的 Progress 每个顶层路径从 0 重新累计，cli 层维护跨路径基线使显示值单调递增。
+	var baseFiles, baseDirs, baseBytes int64
+	var progressRendered bool // W4：只有真正渲染过至少一次，结束时才写清除行（快遍历不残留清除行）
+	if progressOn {
+		// 以启动时刻为基准，使首次渲染也遵循 100ms 节流：快遍历（<100ms）不渲染、也不写清除行（W4）。
+		lastProgressRender := time.Now()
+		walkOpts.Progress = func(files, dirs, bytes int64) {
+			if time.Since(lastProgressRender) < 100*time.Millisecond {
+				return
+			}
+			lastProgressRender = time.Now()
+			progressRendered = true
+			fmt.Fprintf(stderr, "\r  扫描中... %d 文件, %d 目录, %s",
+				baseFiles+files, baseDirs+dirs, core.FormatBytes(baseBytes+bytes))
 		}
 	}
 
@@ -102,6 +167,15 @@ func Run(args []string, stdout, stderr io.Writer, stdoutIsTTY bool) int {
 			return emitFatal(stdout, stderr, opts, e)
 		}
 		reports = append(reports, rep)
+		// W5：把本路径的最终累计值并入基线，供下一个路径的进度显示叠加。
+		baseFiles += rep.Files
+		baseDirs += rep.Dirs
+		baseBytes += rep.Bytes
+	}
+
+	// 遍历结束：仅在进度确实渲染过时才清除进度行（W4，避免快遍历仍写无谓的清除行）。
+	if progressRendered {
+		fmt.Fprintf(stderr, "\r%-60s\r", "")
 	}
 
 	// --sort：多个顶层路径之间按 bytes 降序（children 已在 core 内排序，文档 §2.2）。
@@ -174,6 +248,10 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 	fs.BoolVarP(&opts.Bytes, "bytes", "b", false, "人类轨输出精确整数字节而非人类可读单位")
 	fs.BoolVarP(&opts.Follow, "follow", "L", false, "跟随符号链接（默认不跟随；DAG 密集布局下跟随链接可能较慢）")
 	fs.BoolVar(&opts.NoFollow, "no-follow", false, "不跟随符号链接（默认；与 --follow 同现时本项胜）")
+	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定）")
+	fs.BoolVarP(&opts.OneFS, "one-file-system", "x", false, "不跨越文件系统边界")
+	fs.IntVar(&opts.MaxVisited, "max-visited", 0, "限制 -L 模式下累计进入的目录总数（0=无限）")
+	fs.BoolVar(&opts.NoProgress, "no-progress", false, "关闭进度指示器（即便 stderr 为 TTY 也不显示扫描进度）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出顶层汇总行，抑制子目录明细")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
@@ -247,4 +325,11 @@ func colorFrom(noColorFlag, stdoutIsTTY bool) bool {
 		return false
 	}
 	return stdoutIsTTY
+}
+
+// progressEnabled 判定是否启用进度指示器（文档 §5.10、W4）：
+// 需同时满足 stderr 为 TTY、非 JSON 轨、非 quiet、且未显式 --no-progress。
+// 抽出为纯函数便于表驱动单测各开关组合（尤其 --no-progress opt-out）。
+func progressEnabled(stderrIsTTY bool, opts Options) bool {
+	return stderrIsTTY && !opts.JSON && !opts.Quiet && !opts.NoProgress
 }

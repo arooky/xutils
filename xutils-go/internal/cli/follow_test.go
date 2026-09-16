@@ -38,7 +38,7 @@ func TestRun_ExitFail_SymlinkLoop(t *testing.T) {
 
 	// 人类轨：exit 1 + stderr 警告 + stdout 仍输出可统计部分。
 	var out, errb bytes.Buffer
-	if exit := Run([]string{"-L", root}, &out, &errb, false); exit != core.ExitFail {
+	if exit := run([]string{"-L", root}, &out, &errb, false, false); exit != core.ExitFail {
 		t.Errorf("环导致部分失败退出码 = %d, 期望 1", exit)
 	}
 	if !strings.Contains(errb.String(), "警告") {
@@ -47,7 +47,7 @@ func TestRun_ExitFail_SymlinkLoop(t *testing.T) {
 
 	// JSON 轨：ok=false + error.code=partial_failure + errors[].code=symlink_loop。
 	var jout, jerrb bytes.Buffer
-	if exit := Run([]string{"--json", "-L", root}, &jout, &jerrb, false); exit != core.ExitFail {
+	if exit := run([]string{"--json", "-L", root}, &jout, &jerrb, false, false); exit != core.ExitFail {
 		t.Errorf("JSON 环退出码 = %d, 期望 1", exit)
 	}
 	var env output.Envelope
@@ -96,7 +96,7 @@ func TestRun_NoFollowPriority(t *testing.T) {
 		t.Helper()
 		var out, errb bytes.Buffer
 		args := append(append([]string{}, flags...), "--json", root)
-		if exit := Run(args, &out, &errb, false); exit != 0 {
+		if exit := run(args, &out, &errb, false, false); exit != 0 {
 			t.Fatalf("flags=%v 退出码 = %d, 期望 0；stderr=%q", flags, exit, errb.String())
 		}
 		var env output.Envelope

@@ -37,15 +37,16 @@ func findSamplesTree(t *testing.T) string {
 func TestExampleContract(t *testing.T) {
 	tree := findSamplesTree(t)
 
-	run := func(args ...string) (string, int) {
+	runArgs := func(args ...string) (string, int) {
 		var out, errb bytes.Buffer
-		exit := Run(args, &out, &errb, false)
+		// C3：调内部 run 并显式传 stderrIsTTY=false，避免交互式终端下进度写脏 buffer。
+		exit := run(args, &out, &errb, false, false)
 		return out.String(), exit
 	}
 
 	// 示例 1：人类可读默认 → 退出码 0；单行「size\ttree」，TAB 分隔，顶层行回显输入路径。
 	t.Run("human_default", func(t *testing.T) {
-		out, exit := run(tree)
+		out, exit := runArgs(tree)
 		if exit != 0 {
 			t.Fatalf("退出码 = %d, 期望 0", exit)
 		}
@@ -63,7 +64,7 @@ func TestExampleContract(t *testing.T) {
 
 	// 示例 2：--bytes → 退出码 0；size 段为整数。
 	t.Run("bytes", func(t *testing.T) {
-		out, exit := run("--bytes", tree)
+		out, exit := runArgs("--bytes", tree)
 		if exit != 0 {
 			t.Fatalf("退出码 = %d, 期望 0", exit)
 		}
@@ -79,7 +80,7 @@ func TestExampleContract(t *testing.T) {
 	// 示例 3：--max-depth 1 --sort → 退出码 0；首行为顶层，随后 children 按 bytes 降序。
 	// 加 --bytes 便于数值断言（真实示例为人类可读，此处仅附加 --bytes 验证排序契约，不改结构）。
 	t.Run("depth1_sort", func(t *testing.T) {
-		out, exit := run("--max-depth", "1", "--sort", "--bytes", tree)
+		out, exit := runArgs("--max-depth", "1", "--sort", "--bytes", tree)
 		if exit != 0 {
 			t.Fatalf("退出码 = %d, 期望 0", exit)
 		}
@@ -109,7 +110,7 @@ func TestExampleContract(t *testing.T) {
 
 	// 示例 4：--json → 退出码 0；可解析，tool/version/command/ok/result.paths 齐备，bytes 为整数。
 	t.Run("json", func(t *testing.T) {
-		out, exit := run("--json", tree)
+		out, exit := runArgs("--json", tree)
 		if exit != 0 {
 			t.Fatalf("退出码 = %d, 期望 0", exit)
 		}
@@ -131,6 +132,41 @@ func TestExampleContract(t *testing.T) {
 		}
 		if env.Result.Paths[0].Human == "" {
 			t.Errorf("human 字段应非空（与人类轨同源）")
+		}
+	})
+
+	// 示例 5（--help 示例即契约，W11）：--exclude 多模式排除。
+	// help.go 示例为 `sizex --exclude node_modules --exclude .git -d 1 .`；此处在 samples/fixtures/tree
+	// 上跑等效命令（排除已存在的 build/docs 子目录），断言退出码 0 + 被排除项不出现在输出中。
+	// （等效命令行亦在 exclude_test.go 覆盖；本处侧重示例契约的结构断言。）
+	t.Run("exclude_multi", func(t *testing.T) {
+		out, exit := runArgs("--exclude", "build", "--exclude", "docs", "-d", "1", tree)
+		if exit != 0 {
+			t.Fatalf("退出码 = %d, 期望 0", exit)
+		}
+		if strings.Contains(out, "build") || strings.Contains(out, "docs") {
+			t.Errorf("--exclude build/docs 后输出不应含被排除项：%q", out)
+		}
+		if !strings.HasSuffix(strings.TrimRight(out, "\n"), tree) && !strings.Contains(out, "\t") {
+			t.Errorf("人类轨应保留顶层行（TAB 分隔）：%q", out)
+		}
+	})
+
+	// 示例 6（--help 示例即契约，W11）：-x/--one-file-system 不跨挂载点。
+	// help.go 示例为 `sizex -x -d 2 /home`；此处在单设备的 samples/fixtures/tree 上跑等效命令，
+	// 断言退出码 0、结构与不带 -x 一致（单设备上 -x 不影响结果）。
+	// （等效命令行亦在 onefs_test.go 覆盖；本处侧重示例契约的结构断言。）
+	t.Run("one_file_system", func(t *testing.T) {
+		outX, exitX := runArgs("-x", "-d", "2", tree)
+		if exitX != 0 {
+			t.Fatalf("-x 退出码 = %d, 期望 0", exitX)
+		}
+		outPlain, exitPlain := runArgs("-d", "2", tree)
+		if exitPlain != 0 {
+			t.Fatalf("不带 -x 退出码 = %d, 期望 0", exitPlain)
+		}
+		if outX != outPlain {
+			t.Errorf("单设备上 -x 应不影响结果：\n带 -x=%q\n不带=%q", outX, outPlain)
 		}
 	})
 }

@@ -50,6 +50,15 @@ func TestGolden(t *testing.T) {
 		{name: "json_error_not_found", args: []string{"--json", "does-not-exist"}, json: true, wantExit: 4},
 		// 祖先环 → 深层跳过 symlink_loop → 部分失败 envelope（ok=false、error.code=partial_failure、errors[] 非空）。
 		{name: "json_partial_failure", args: []string{"--json", "-L", "tree"}, json: true, wantExit: 1, setup: setupAncestorLoop},
+		// v0.2: --exclude 排除过滤
+		{name: "human_exclude", args: []string{"--exclude", "sub", "-d", "1", "tree"}},
+		{name: "json_exclude", args: []string{"--json", "--exclude", "sub", "-d", "1", "tree"}, json: true},
+		// v0.2: -x/--one-file-system（单设备上等价于无 -x）
+		{name: "human_one_fs", args: []string{"-x", "-d", "1", "tree"}},
+		{name: "json_one_fs", args: []string{"--json", "-x", "-d", "1", "tree"}, json: true},
+		// v0.2: --max-visited 护栏（-L 模式下限制 visited 目录总数）
+		{name: "human_max_visited", args: []string{"-L", "--max-visited", "1", "-d", "1", "tree"}, wantExit: 1},
+		{name: "json_max_visited", args: []string{"--json", "-L", "--max-visited", "1", "-d", "1", "tree"}, json: true, wantExit: 1},
 	}
 
 	for _, c := range cases {
@@ -59,7 +68,7 @@ func TestGolden(t *testing.T) {
 				c.setup(t)
 			}
 			var out, errb bytes.Buffer
-			exit := Run(c.args, &out, &errb, false)
+			exit := run(c.args, &out, &errb, false, false)
 			if exit != c.wantExit {
 				t.Fatalf("golden 用例 %s 退出码 = %d, 期望 %d；stderr=%q", c.name, exit, c.wantExit, errb.String())
 			}
