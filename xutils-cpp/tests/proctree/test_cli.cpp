@@ -1,0 +1,384 @@
+#include "cli/help.hpp"
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+
+struct CmdResult {
+    int exit_code = -1;
+    std::string out;
+    std::string err;
+};
+
+#ifdef _WIN32
+
+std::wstring utf8_to_wide(std::string_view s) {
+    if (s.empty()) {
+        return {};
+    }
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring out(static_cast<std::size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+    return out;
+}
+
+std::string quote_win(std::string_view arg) {
+    if (arg.empty()) {
+        return "\"\"";
+    }
+    if (arg.find_first_of(" \t\"") == std::string_view::npos) {
+        return std::string(arg);
+    }
+    std::string q = "\"";
+    q.append(arg);
+    q.push_back('"');
+    return q;
+}
+
+std::string read_pipe(HANDLE pipe) {
+    std::string acc;
+    std::array<char, 4096> buf{};
+    for (;;) {
+        DWORD n = 0;
+        if (!ReadFile(pipe, buf.data(), static_cast<DWORD>(buf.size()), &n, nullptr) || n == 0) {
+            break;
+        }
+        acc.append(buf.data(), buf.data() + n);
+    }
+    return acc;
+}
+
+CmdResult run_proctree(const std::vector<std::string>& args) {
+    CmdResult r;
+    const std::filesystem::path exe{PROCTREE_EXECUTABLE};
+    std::string cmdline = quote_win(exe.string());
+    for (const auto& a : args) {
+        cmdline.push_back(' ');
+        cmdline += quote_win(a);
+    }
+    const std::wstring wcmd = utf8_to_wide(cmdline);
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE out_r = nullptr;
+    HANDLE out_w = nullptr;
+    HANDLE err_r = nullptr;
+    HANDLE err_w = nullptr;
+    HANDLE in_r = nullptr;
+    HANDLE in_w = nullptr;
+    if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0) ||
+        !CreatePipe(&in_r, &in_w, &sa, 0)) {
+        r.err = "CreatePipe failed";
+        return r;
+    }
+    SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = out_w;
+    si.hStdError = err_w;
+    si.hStdInput = in_r;
+
+    PROCESS_INFORMATION pi{};
+    std::wstring mutable_cmd = wcmd;
+    const std::wstring workdir = utf8_to_wide(PROCTREE_REPO_ROOT);
+    const BOOL ok = CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE, 0, nullptr,
+                                   workdir.empty() ? nullptr : workdir.c_str(), &si, &pi);
+    CloseHandle(out_w);
+    CloseHandle(err_w);
+    CloseHandle(in_r);
+    if (!ok) {
+        CloseHandle(out_r);
+        CloseHandle(err_r);
+        CloseHandle(in_w);
+        r.err = "CreateProcessW failed";
+        return r;
+    }
+    CloseHandle(in_w);
+    r.out = read_pipe(out_r);
+    r.err = read_pipe(err_r);
+    CloseHandle(out_r);
+    CloseHandle(err_r);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    r.exit_code = static_cast<int>(code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return r;
+}
+
+struct ScopedChild {
+    HANDLE process = nullptr;
+    HANDLE thread = nullptr;
+    DWORD pid = 0;
+
+    ~ScopedChild() {
+        if (process != nullptr) {
+            TerminateProcess(process, 1);
+            WaitForSingleObject(process, 5000);
+            CloseHandle(process);
+        }
+        if (thread != nullptr) {
+            CloseHandle(thread);
+        }
+    }
+};
+
+bool spawn_sleeper(ScopedChild& child) {
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    wchar_t cmd[] = L"ping.exe -n 30 127.0.0.1";
+    if (!CreateProcessW(nullptr, cmd, nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi)) {
+        return false;
+    }
+    child.process = pi.hProcess;
+    child.thread = pi.hThread;
+    child.pid = pi.dwProcessId;
+    return true;
+}
+
+#else
+
+#include <csignal>
+#include <cstdio>
+#include <sys/wait.h>
+#include <unistd.h>
+
+CmdResult run_proctree(const std::vector<std::string>& args) {
+    CmdResult r;
+    const std::string exe = PROCTREE_EXECUTABLE;
+    int out_pipe[2];
+    int err_pipe[2];
+    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) {
+        r.err = "pipe failed";
+        return r;
+    }
+    const pid_t pid = fork();
+    if (pid < 0) {
+        r.err = "fork failed";
+        return r;
+    }
+    if (pid == 0) {
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        if (chdir(PROCTREE_REPO_ROOT) != 0) {
+            _exit(127);
+        }
+        std::vector<char*> argv;
+        argv.push_back(const_cast<char*>(exe.c_str()));
+        std::vector<std::string> copy = args;
+        for (auto& a : copy) {
+            argv.push_back(a.data());
+        }
+        argv.push_back(nullptr);
+        execv(exe.c_str(), argv.data());
+        _exit(127);
+    }
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+    std::array<char, 4096> buf{};
+    ssize_t n = 0;
+    while ((n = read(out_pipe[0], buf.data(), buf.size())) > 0) {
+        r.out.append(buf.data(), static_cast<std::size_t>(n));
+    }
+    while ((n = read(err_pipe[0], buf.data(), buf.size())) > 0) {
+        r.err.append(buf.data(), static_cast<std::size_t>(n));
+    }
+    close(out_pipe[0]);
+    close(err_pipe[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    return r;
+}
+
+struct ScopedChild {
+    pid_t pid = -1;
+    ~ScopedChild() {
+        if (pid > 0) {
+            kill(pid, SIGTERM);
+            waitpid(pid, nullptr, 0);
+        }
+    }
+};
+
+bool spawn_sleeper(ScopedChild& child) {
+    const pid_t pid = fork();
+    if (pid < 0) {
+        return false;
+    }
+    if (pid == 0) {
+        execlp("sleep", "sleep", "30", static_cast<char*>(nullptr));
+        _exit(127);
+    }
+    child.pid = pid;
+    return true;
+}
+
+#endif
+
+std::string strip_cr(std::string s) {
+    s.erase(std::remove(s.begin(), s.end(), '\r'), s.end());
+    return s;
+}
+
+bool json_contains_pid(const nlohmann::json& node, std::uint32_t pid) {
+    if (node.contains("pid") && node["pid"] == pid) {
+        return true;
+    }
+    if (!node.contains("children") || !node["children"].is_array()) {
+        return false;
+    }
+    for (const auto& c : node["children"]) {
+        if (json_contains_pid(c, pid)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("--help 含三条示例与退出码表") {
+    const auto r = run_proctree({"--help"});
+    REQUIRE(r.exit_code == 0);
+    const std::string out = strip_cr(r.out);
+    CHECK(out.find(std::string(proctree::cli::kExampleAll)) != std::string::npos);
+    CHECK(out.find(std::string(proctree::cli::kExampleJson)) != std::string::npos);
+    CHECK(out.find(std::string(proctree::cli::kExampleName)) != std::string::npos);
+    CHECK(out.find("退出码：") != std::string::npos);
+}
+
+TEST_CASE("示例 1：proctree 退出 0") {
+    const auto r = run_proctree({});
+    CHECK(r.exit_code == 0);
+    CHECK_FALSE(strip_cr(r.out).empty());
+}
+
+TEST_CASE("示例 2：proctree --json envelope") {
+    const auto r = run_proctree({"--json"});
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "proctree");
+    CHECK(j["version"] == "0.1.0");
+    CHECK(j["command"] == "proctree");
+    CHECK(j["ok"] == true);
+    CHECK(j["error"].is_null());
+    CHECK(j["result"]["platform"].is_string());
+    CHECK(j["result"]["query"]["kind"] == "all");
+    CHECK(j["result"]["roots"].is_array());
+    CHECK(j["result"]["process_count"].get<int>() >= 1);
+#ifdef _WIN32
+    CHECK(j["result"]["platform"] == "windows");
+#elif defined(__linux__)
+    CHECK(j["result"]["platform"] == "linux");
+#endif
+}
+
+TEST_CASE("示例 3：proctree --name proctree 自发现") {
+    const auto r = run_proctree({"--name", "proctree"});
+    CHECK(r.exit_code == 0);
+    CHECK_FALSE(strip_cr(r.out).empty());
+}
+
+TEST_CASE("-V 输出版本") {
+    const auto r = run_proctree({"-V"});
+    REQUIRE(r.exit_code == 0);
+    CHECK(strip_cr(r.out).find("proctree 0.1.0") != std::string::npos);
+}
+
+TEST_CASE("未知 flag 退出 2") {
+    const auto r = run_proctree({"--not-a-real-flag"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("--pid 与 --name 互斥退出 2") {
+    const auto r = run_proctree({"--pid", "1", "--name", "x"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("非法 --depth 退出 2") {
+    const auto r = run_proctree({"--depth", "-1"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("空 --name 退出 3") {
+    const auto r = run_proctree({"--name", ""});
+    CHECK(r.exit_code == 3);
+    const auto js = run_proctree({"--json", "--name", ""});
+    REQUIRE(js.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_input");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("--pid 不存在退出 4") {
+    const auto r = run_proctree({"--json", "--pid", "4294967294"});
+    REQUIRE(r.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "not_found");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("--name 零匹配退出 1") {
+    const auto r = run_proctree({"--json", "--name", "no-such-proctree-name-xyz"});
+    REQUIRE(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "no_match");
+}
+
+TEST_CASE("真实 Spawn 子进程后 --pid 能看到它") {
+    ScopedChild child;
+    REQUIRE(spawn_sleeper(child));
+#ifdef _WIN32
+    const std::uint32_t pid = child.pid;
+#else
+    const std::uint32_t pid = static_cast<std::uint32_t>(child.pid);
+#endif
+    const auto r = run_proctree({"--json", "--pid", std::to_string(pid)});
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    REQUIRE_FALSE(j["result"]["roots"].empty());
+    CHECK(j["result"]["roots"][0]["pid"] == pid);
+    bool found = false;
+    for (const auto& root : j["result"]["roots"]) {
+        if (json_contains_pid(root, pid)) {
+            found = true;
+        }
+    }
+    CHECK(found);
+}

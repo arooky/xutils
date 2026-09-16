@@ -7,18 +7,18 @@
     自动定位 pathx / whichx / timex 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex 照常执行，产品独立）；
-    hashx / headx / encx（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
+    hashx / headx / encx / proctree（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
     必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / waitx / hashx / headx / encx / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / waitx / hashx / headx / encx / proctree / all（默认 all）。
 
 .PARAMETER Build
     先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx），
-    C++ 线 cmake --preset default（hashx / headx / encx）。
+    C++ 线 cmake --preset default（hashx / headx / encx / proctree）。
 
 .PARAMETER Generate
     夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'waitx', 'hashx', 'headx', 'encx', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'waitx', 'hashx', 'headx', 'encx', 'proctree', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -272,7 +272,8 @@ function Invoke-Case {
         [Parameter(Mandatory)][string] $Name,
         [Parameter(Mandatory)][string] $Exe,
         # AllowEmptyString：空路径用例需要把 "" 原样传给工具（期望退出码 3）
-        [Parameter(Mandatory)][AllowEmptyString()][string[]] $CliArgs,
+        # AllowEmptyCollection：无参数工具（如 proctree）的冒烟
+        [Parameter(Mandatory)][AllowEmptyString()][AllowEmptyCollection()][string[]] $CliArgs,
         [Parameter(Mandatory)][int[]] $Expect,
         [string[]] $StdIn = @(),
         [scriptblock] $Validate,
@@ -429,6 +430,7 @@ $needWaitx = $Tool -in 'waitx', 'all'
 $needHashx = $Tool -in 'hashx', 'all'
 $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
+$needProctree = $Tool -in 'proctree', 'all'
 if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
@@ -449,6 +451,8 @@ $Headx = if ($needHeadx) { Resolve-CppToolPath -Name headx -ForceBuild:$Build } 
 $HeadxSkipReason = 'headx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 $Encx = if ($needEncx) { Resolve-CppToolPath -Name encx -ForceBuild:$Build } else { $null }
 $EncxSkipReason = 'encx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
+$Proctree = if ($needProctree) { Resolve-CppToolPath -Name proctree -ForceBuild:$Build } else { $null }
+$ProctreeSkipReason = 'proctree 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 
 # ---- 夹具路径 ----
 $Tree = Join-Path $Fixtures 'tree'
@@ -466,6 +470,7 @@ if ($needWaitx) { Write-Note "waitx ：$Waitx" }
 if ($needHashx) { Write-Note "hashx ：$Hashx" }
 if ($needHeadx) { Write-Note "headx ：$Headx" }
 if ($needEncx) { Write-Note "encx  ：$Encx" }
+if ($needProctree) { Write-Note "proctree：$Proctree" }
 Write-Note "夹具  ：$Fixtures"
 
 # ---------------------------------------------------------------- pathx 用例
@@ -975,6 +980,31 @@ if ($needEncx) {
         -Validate { param($r) $r.StdOut -match 'would rewrite newlines' }
 }
 
+# ---------------------------------------------------------------- proctree 用例
+
+if ($needProctree) {
+    Write-Section 'proctree'
+
+    Invoke-Case -Name '-V 输出版本' -Exe $Proctree -Expect 0 `
+        -CliArgs @('-V') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r) $r.StdOut -match 'proctree 0\.1\.0' }
+
+    Invoke-Case -Name '无参数退出 0' -Exe $Proctree -Expect 0 `
+        -CliArgs @() `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r) $r.StdOut.Trim().Length -gt 0 }
+
+    Invoke-Case -Name '--json envelope' -Exe $Proctree -Expect 0 `
+        -CliArgs @('--json') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'proctree' -and $o.command -eq 'proctree' -and
+                $o.result.platform -eq 'windows' -and $o.result.process_count -ge 1
+        }
+}
+
 # ---------------------------------------------------------------- 汇总
 
 Write-ResultTable
@@ -1010,6 +1040,7 @@ if ($Json) {
         hashx        = $Hashx
         headx        = $Headx
         encx         = $Encx
+        proctree     = $Proctree
         fixtures     = $Fixtures
         summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }
         cases        = @($script:Results | ForEach-Object {

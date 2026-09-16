@@ -1,0 +1,40 @@
+#pragma once
+
+#include "core/tree.hpp"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace proctree::output {
+
+struct ErrorInfo {
+    std::string code;
+    std::string message;
+};
+
+struct QuerySpec {
+    std::string kind = "all";
+    std::optional<std::uint32_t> pid;
+    std::optional<std::string> name;
+};
+
+struct QueryResult {
+    std::string platform;
+    QuerySpec query;
+    int process_count = 0;
+    bool truncated = false;
+    std::vector<core::TreeNode> roots;
+    std::optional<ErrorInfo> error;
+    int exit_code = 0;
+    std::vector<std::string> warnings;
+};
+
+struct RenderOptions {
+    bool json = false;
+    bool quiet = false;
+    bool no_color = false;
+    int verbose = 0;
+};
+
+}  // namespace proctree::output

@@ -1,0 +1,32 @@
+#pragma once
+
+#include <string_view>
+
+namespace proctree::cli {
+
+inline constexpr std::string_view kHelpDescription =
+    "proctree — 只读进程树查询（pstree 现代版）。不杀进程、不改优先级。";
+
+inline constexpr std::string_view kExampleAll = "proctree";
+
+inline constexpr std::string_view kExampleJson = "proctree --json";
+
+inline constexpr std::string_view kExampleName = "proctree --name proctree";
+
+inline constexpr std::string_view kHelpFooter = R"(
+示例：
+  proctree
+  proctree --json
+  proctree --name proctree
+
+退出码：
+  0 成功
+  1 一般性失败 / 结果为否（--name 零匹配）
+  2 用法错误
+  3 输入无效（空名字、非目标平台）
+  4 资源不存在（--pid 不在快照）
+  5 权限不足（无法取得进程快照）
+  124 超时（预留）
+)";
+
+}  // namespace proctree::cli

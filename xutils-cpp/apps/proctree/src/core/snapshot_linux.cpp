@@ -1,0 +1,164 @@
+#include "snapshot.hpp"
+
+#include "exit_codes.hpp"
+
+#include <cstdlib>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#ifndef _WIN32
+#include <dirent.h>
+#include <unistd.h>
+#endif
+
+namespace proctree::core {
+namespace {
+
+#if defined(__linux__)
+
+bool is_digits(const char* s) {
+    if (s == nullptr || s[0] == '\0') {
+        return false;
+    }
+    for (const char* p = s; *p != '\0'; ++p) {
+        if (*p < '0' || *p > '9') {
+            return false;
+        }
+    }
+    return true;
+}
+
+std::string read_all(const std::string& path, bool binary) {
+    std::ifstream in(path, binary ? std::ios::binary : std::ios::in);
+    if (!in) {
+        return {};
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+
+std::string read_comm(std::uint32_t pid) {
+    std::string s = read_all("/proc/" + std::to_string(pid) + "/comm", false);
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) {
+        s.pop_back();
+    }
+    return s;
+}
+
+bool parse_stat(const std::string& line, char& state, std::uint32_t& ppid) {
+    const auto lparen = line.find('(');
+    const auto rparen = line.rfind(')');
+    if (lparen == std::string::npos || rparen == std::string::npos || rparen + 2 >= line.size()) {
+        return false;
+    }
+    state = line[rparen + 2];
+    std::istringstream iss(line.substr(rparen + 4));
+    unsigned long long pp = 0;
+    if (!(iss >> pp)) {
+        return false;
+    }
+    ppid = static_cast<std::uint32_t>(pp);
+    return true;
+}
+
+std::optional<int> read_uid(std::uint32_t pid) {
+    std::ifstream in("/proc/" + std::to_string(pid) + "/status");
+    if (!in) {
+        return std::nullopt;
+    }
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.rfind("Uid:", 0) != 0) {
+            continue;
+        }
+        std::istringstream iss(line.substr(4));
+        int uid = 0;
+        if (iss >> uid) {
+            return uid;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string read_cmdline(std::uint32_t pid) {
+    std::string raw = read_all("/proc/" + std::to_string(pid) + "/cmdline", true);
+    for (char& c : raw) {
+        if (c == '\0') {
+            c = ' ';
+        }
+    }
+    while (!raw.empty() && raw.back() == ' ') {
+        raw.pop_back();
+    }
+    return raw;
+}
+
+std::optional<std::string> read_exe(std::uint32_t pid) {
+    const std::string path = "/proc/" + std::to_string(pid) + "/exe";
+    std::vector<char> buf(4096);
+    const ssize_t n = readlink(path.c_str(), buf.data(), buf.size() - 1);
+    if (n <= 0) {
+        return std::nullopt;
+    }
+    return std::string(buf.data(), static_cast<std::size_t>(n));
+}
+
+#endif
+
+}  // namespace
+
+Snapshot take_snapshot() {
+    Snapshot s;
+#if defined(__linux__)
+    s.platform = "linux";
+    DIR* dir = opendir("/proc");
+    if (dir == nullptr) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取 /proc";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+    while (dirent* ent = readdir(dir)) {
+        if (!is_digits(ent->d_name)) {
+            continue;
+        }
+        const auto pid = static_cast<std::uint32_t>(std::strtoul(ent->d_name, nullptr, 10));
+        const std::string stat_path = std::string("/proc/") + ent->d_name + "/stat";
+        const std::string stat_line = read_all(stat_path, false);
+        if (stat_line.empty()) {
+            continue;
+        }
+        char state = '?';
+        std::uint32_t ppid = 0;
+        if (!parse_stat(stat_line, state, ppid)) {
+            continue;
+        }
+        ProcessRecord r;
+        r.pid = pid;
+        r.ppid = ppid;
+        r.name = read_comm(pid);
+        if (r.name.empty()) {
+            continue;
+        }
+        r.state = std::string(1, state);
+        r.uid = read_uid(pid);
+        r.cmdline = read_cmdline(pid);
+        r.exe = read_exe(pid);
+        s.processes.push_back(std::move(r));
+    }
+    closedir(dir);
+    s.ok = true;
+    return s;
+#else
+    s.platform = "unknown";
+    s.error_code = "unsupported_platform";
+    s.error_message = "proctree v0.1 仅支持 Windows 与 Linux";
+    s.exit_code = kExitInvalid;
+    return s;
+#endif
+}
+
+}  // namespace proctree::core

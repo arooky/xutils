@@ -1,4 +1,4 @@
-# xutils-cpp 孵化仓库根。hashx / headx 已落地；encx 追加 add_subdirectory。
+# xutils-cpp 孵化仓库根。hashx / headx / encx 已落地；proctree 追加 add_subdirectory。
 # 交叉点：后合并者 rebase（docs/conventions.md §13.3）。
 cmake_minimum_required(VERSION 3.25)
 project(xutils-cpp LANGUAGES CXX)
@@ -20,6 +20,7 @@ option(XUTILS_BUILD_TESTS "构建测试" ON)
 add_subdirectory(apps/hashx)
 add_subdirectory(apps/headx)
 add_subdirectory(apps/encx)
+add_subdirectory(apps/proctree)
 
 if(XUTILS_BUILD_TESTS)
   enable_testing()
@@ -27,4 +28,5 @@ if(XUTILS_BUILD_TESTS)
   add_subdirectory(tests/hashx)
   add_subdirectory(tests/headx)
   add_subdirectory(tests/encx)
+  add_subdirectory(tests/proctree)
 endif()
