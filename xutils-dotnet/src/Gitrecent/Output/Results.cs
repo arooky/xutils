@@ -1,0 +1,162 @@
+using System.Text;
+
+namespace Gitrecent;
+
+/// <summary>单条提交（设计文档 §4.2）。</summary>
+internal sealed record CommitItem(
+    string Sha,
+    string ShortSha,
+    string AuthorName,
+    string AuthorEmail,
+    string CommittedAt,
+    string Subject,
+    string[] Files);
+
+/// <summary>作者聚合（name+email）。</summary>
+internal sealed record AuthorItem(string Name, string Email, int Commits);
+
+/// <summary>文件触及计数（按选定提交）。</summary>
+internal sealed record FileItem(string Path, int Commits);
+
+/// <summary>
+/// 一次查询的摘要（设计文档 §4.2）。人类轨与机器轨共用此模型（conventions §3.1）。
+/// </summary>
+internal sealed record RecentSummary(
+    string Repo,
+    string Branch,
+    string? Head,
+    int Limit,
+    int? Days,
+    string? Author,
+    int CommitCount,
+    int AuthorCount,
+    int FileCount,
+    CommitItem[] Commits,
+    AuthorItem[] Authors,
+    FileItem[] Files)
+{
+    /// <summary>-q 人类轨：仅文件排行 count + TAB + path。</summary>
+    internal string ToQuietText()
+    {
+        if (Files.Length == 0)
+        {
+            return "";
+        }
+        var sb = new StringBuilder();
+        foreach (FileItem file in Files)
+        {
+            sb.Append(file.Commits);
+            sb.Append('\t');
+            sb.Append(file.Path);
+            sb.Append('\n');
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>默认 / -v 人类轨摘要块（设计文档 §2.2）。</summary>
+    internal string ToHumanBlock(bool color, bool verbose)
+    {
+        var sb = new StringBuilder();
+        sb.Append($"{Label("repo", color)} {Repo}\n");
+        sb.Append($"{Label("branch", color)} {Branch}\n");
+        sb.Append($"{Label("head", color)} {HeadDisplay()}\n");
+        sb.Append($"{Label("commits", color)} {CommitCount}\n");
+        sb.Append($"{Label("authors", color)} {AuthorCount}\n");
+        sb.Append($"{Label("files", color)} {FileCount}\n");
+        sb.Append('\n');
+
+        sb.Append($"{Section("commits", color)}\n");
+        foreach (CommitItem commit in Commits)
+        {
+            if (verbose)
+            {
+                sb.Append(commit.Sha);
+                sb.Append("  ");
+                sb.Append(commit.CommittedAt);
+                sb.Append("  ");
+                sb.Append(commit.AuthorName);
+                sb.Append(" <");
+                sb.Append(commit.AuthorEmail);
+                sb.Append(">  ");
+                sb.Append(commit.Subject);
+                sb.Append('\n');
+                foreach (string path in commit.Files)
+                {
+                    sb.Append("  ");
+                    sb.Append(path);
+                    sb.Append('\n');
+                }
+            }
+            else
+            {
+                sb.Append(commit.ShortSha);
+                sb.Append("  ");
+                sb.Append(GitLogParser.CalendarDate(commit.CommittedAt));
+                sb.Append("  ");
+                sb.Append(commit.AuthorName);
+                sb.Append("  ");
+                sb.Append(commit.Subject);
+                sb.Append('\n');
+            }
+        }
+
+        sb.Append('\n');
+        sb.Append($"{Section("authors", color)}\n");
+        int authorWidth = CountWidth(Authors.Select(a => a.Commits));
+        foreach (AuthorItem author in Authors)
+        {
+            sb.Append(author.Commits.ToString().PadLeft(authorWidth));
+            sb.Append("  ");
+            sb.Append(author.Name);
+            sb.Append(" <");
+            sb.Append(author.Email);
+            sb.Append('>');
+            sb.Append('\n');
+        }
+
+        sb.Append('\n');
+        sb.Append($"{Section("files", color)}\n");
+        int fileWidth = CountWidth(Files.Select(f => f.Commits));
+        foreach (FileItem file in Files)
+        {
+            sb.Append(file.Commits.ToString().PadLeft(fileWidth));
+            sb.Append("  ");
+            sb.Append(file.Path);
+            sb.Append('\n');
+        }
+
+        return sb.ToString();
+    }
+
+    private string HeadDisplay()
+    {
+        if (Head is null)
+        {
+            return "-";
+        }
+        return Head.Length >= GitLogParser.ShortShaLength ? Head[..GitLogParser.ShortShaLength] : Head;
+    }
+
+    private static int CountWidth(IEnumerable<int> counts)
+    {
+        int max = 1;
+        foreach (int n in counts)
+        {
+            int w = n.ToString().Length;
+            if (w > max)
+            {
+                max = w;
+            }
+        }
+        return max;
+    }
+
+    private static string Label(string name, bool color)
+    {
+        string padded = name.PadRight(10);
+        return color ? $"\e[36m{padded}\e[0m" : padded;
+    }
+
+    private static string Section(string name, bool color)
+        => color ? $"\e[1m{name}\e[0m" : name;
+}

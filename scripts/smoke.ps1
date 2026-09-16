@@ -4,9 +4,9 @@
     xutils CLI 工具的端到端 smoke 测试（第三层测试：黑盒进程级抽查）。
 
 .DESCRIPTION
-    自动定位 pathx / whichx / timex / jsoncheck 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
+    自动定位 pathx / whichx / timex / jsoncheck / gitrecent 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
-    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck 照常执行，产品独立）；
+    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
@@ -14,7 +14,7 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / sizex / retryx / waitx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / sizex / retryx / waitx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
 
 .PARAMETER Build
     先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx），
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'sizex', 'retryx', 'waitx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'sizex', 'retryx', 'waitx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -403,7 +403,7 @@ catch {
     Write-Note "设置 UTF-8 控制台编码失败，中文输出可能显示为乱码：$($_.Exception.Message)"
 }
 
-if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'jsoncheck', 'all') { Invoke-DotnetBuild }
+if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'all') { Invoke-DotnetBuild }
 
 if ($Generate -or -not (Test-Path -LiteralPath (Join-Path $Fixtures 'env-snapshot.json'))) {
     if ($Generate) {
@@ -422,10 +422,12 @@ $Pathx = Resolve-ToolPath -Project 'Pathx' -Executable 'pathx'
 $Whichx = Resolve-ToolPath -Project 'Whichx' -Executable 'whichx'
 $Timex = Resolve-ToolPath -Project 'Timex' -Executable 'timex'
 $Jsoncheck = Resolve-ToolPath -Project 'Jsoncheck' -Executable 'jsoncheck'
+$Gitrecent = Resolve-ToolPath -Project 'Gitrecent' -Executable 'gitrecent'
 $needPathx = $Tool -in 'pathx', 'all'
 $needWhichx = $Tool -in 'whichx', 'all'
 $needTimex = $Tool -in 'timex', 'all'
 $needJsoncheck = $Tool -in 'jsoncheck', 'all'
+$needGitrecent = $Tool -in 'gitrecent', 'all'
 $needSizex = $Tool -in 'sizex', 'all'
 $needRetryx = $Tool -in 'retryx', 'all'
 $needWaitx = $Tool -in 'waitx', 'all'
@@ -434,7 +436,7 @@ $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
 $needProctree = $Tool -in 'proctree', 'all'
 $needWatchfile = $Tool -in 'watchfile', 'all'
-if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex) -or ($needJsoncheck -and -not $Jsoncheck)) {
+if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex) -or ($needJsoncheck -and -not $Jsoncheck) -or ($needGitrecent -and -not $Gitrecent)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
     Write-Host '或以 -Build 开关重跑本脚本自动构建。' -ForegroundColor Yellow
@@ -471,6 +473,7 @@ if ($needPathx) { Write-Note "pathx ：$Pathx" }
 if ($needWhichx) { Write-Note "whichx：$Whichx" }
 if ($needTimex) { Write-Note "timex ：$Timex" }
 if ($needJsoncheck) { Write-Note "jsoncheck：$Jsoncheck" }
+if ($needGitrecent) { Write-Note "gitrecent：$Gitrecent" }
 if ($needSizex) { Write-Note "sizex ：$Sizex" }
 if ($needRetryx) { Write-Note "retryx：$Retryx" }
 if ($needWaitx) { Write-Note "waitx ：$Waitx" }
@@ -875,6 +878,38 @@ if ($needJsoncheck) {
         -CliArgs @('--no-such-flag')
 }
 
+# ---------------------------------------------------------------- gitrecent 用例
+#
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 gitrecent 最小用例，不改已发布工具行为。
+# 不造 samples git 仓：对真实 $RepoRoot 做只读摘要。
+
+if ($needGitrecent) {
+    Write-Section 'gitrecent'
+
+    Invoke-Case -Name '--version 输出' -Exe $Gitrecent -Expect 0 `
+        -CliArgs @('--version') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.1.0' }
+
+    Invoke-Case -Name '仓库根摘要' -Exe $Gitrecent -Expect 0 `
+        -CliArgs @($RepoRoot) `
+        -Validate { param($r) $r.StdOut -match 'commits' -and $r.StdOut -match 'authors' -and $r.StdOut -match 'files' }
+
+    Invoke-Case -Name '--json envelope' -Exe $Gitrecent -Expect 0 `
+        -CliArgs @('--json', $RepoRoot) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.1.0' -and
+                $o.command -eq 'gitrecent' -and $null -eq $o.error -and
+                $o.result.commit_count -ge 1
+        }
+
+    Invoke-Case -Name '路径不存在' -Exe $Gitrecent -Expect 4 `
+        -CliArgs @('no-such-gitrecent-repo-dir')
+
+    Invoke-Case -Name '未知 flag（用法错误）' -Exe $Gitrecent -Expect 2 `
+        -CliArgs @('--no-such-flag')
+}
+
 # ---------------------------------------------------------------- retryx 用例
 
 if ($needRetryx) {
@@ -1119,6 +1154,7 @@ if ($Json) {
         whichx       = $Whichx
         timex        = $Timex
         jsoncheck    = $Jsoncheck
+        gitrecent    = $Gitrecent
         sizex        = $Sizex
         retryx       = $Retryx
         waitx        = $Waitx

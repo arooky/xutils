@@ -1,0 +1,41 @@
+namespace Gitrecent;
+
+/// <summary>gitrecent 语义错误：携带机器错误码与退出码。</summary>
+internal sealed class GitrecentException(string code, string message, int exitCode) : Exception(message)
+{
+    /// <summary>机器可读错误码（设计文档 §4.3）。</summary>
+    public string Code { get; } = code;
+
+    /// <summary>对应的进程退出码（conventions §2）。</summary>
+    public int ExitCode { get; } = exitCode;
+
+    public static GitrecentException Usage(string message)
+        => new("usage", message, ExitCodes.Usage);
+
+    public static GitrecentException InvalidLimit(int limit)
+        => new("invalid_limit", $"invalid --limit '{limit}' (expected 1-1000)", ExitCodes.InvalidInput);
+
+    public static GitrecentException InvalidDays(int days)
+        => new("invalid_days", $"invalid --days '{days}' (expected 1-36500)", ExitCodes.InvalidInput);
+
+    public static GitrecentException NotADirectory(string path)
+        => new("not_a_directory", $"not a directory: '{path}'", ExitCodes.InvalidInput);
+
+    public static GitrecentException NotFound(string path)
+        => new("not_found", $"path does not exist: '{path}'", ExitCodes.NotFound);
+
+    public static GitrecentException NotARepo(string path)
+        => new("not_a_repo", $"not a git work tree: '{path}'", ExitCodes.NotFound);
+
+    public static GitrecentException GitNotFound()
+        => new("git_not_found", "git executable not found on PATH", ExitCodes.NotFound);
+
+    public static GitrecentException GitFailed(string detail)
+        => new("git_failed", string.IsNullOrWhiteSpace(detail) ? "git command failed" : $"git command failed: {detail.Trim()}", ExitCodes.ResultNo);
+
+    public static GitrecentException PermissionDenied(string path)
+        => new("permission_denied", $"permission denied: '{path}'", ExitCodes.PermissionDenied);
+
+    public static GitrecentException Timeout()
+        => new("timeout", "git command timed out after 30s", ExitCodes.Timeout);
+}

@@ -4,11 +4,13 @@
     <Project Path="src/Whichx/Whichx.csproj" />
     <Project Path="src/Timex/Timex.csproj" />
     <Project Path="src/Jsoncheck/Jsoncheck.csproj" />
+    <Project Path="src/Gitrecent/Gitrecent.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Pathx.Tests/Pathx.Tests.csproj" />
     <Project Path="tests/Whichx.Tests/Whichx.Tests.csproj" />
     <Project Path="tests/Timex.Tests/Timex.Tests.csproj" />
     <Project Path="tests/Jsoncheck.Tests/Jsoncheck.Tests.csproj" />
+    <Project Path="tests/Gitrecent.Tests/Gitrecent.Tests.csproj" />
   </Folder>
 </Solution>

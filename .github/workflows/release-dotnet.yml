@@ -11,6 +11,7 @@ on:
       - 'timex-v*'
       - 'whichx-v*'
       - 'jsoncheck-v*'
+      - 'gitrecent-v*'
 
 permissions:
   contents: write
@@ -52,6 +53,7 @@ jobs:
             timex) project="xutils-dotnet/src/Timex" ;;
             whichx) project="xutils-dotnet/src/Whichx" ;;
             jsoncheck) project="xutils-dotnet/src/Jsoncheck" ;;
+            gitrecent) project="xutils-dotnet/src/Gitrecent" ;;
             *) echo "未知工具标签前缀: ${tool}" >&2; exit 1 ;;
           esac
           {
