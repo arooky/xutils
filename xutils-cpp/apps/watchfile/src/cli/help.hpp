@@ -1,0 +1,32 @@
+#pragma once
+
+#include <string_view>
+
+namespace watchfile::cli {
+
+inline constexpr std::string_view kHelpDescription =
+    "watchfile — 监视本地文件或目录变化；可选防抖后执行命令。不做跨机器、不做递归、不做 nodemon 生态。";
+
+inline constexpr std::string_view kExampleIdle = "watchfile . --once --timeout 200ms";
+
+inline constexpr std::string_view kExampleJson = "watchfile . --json --once --timeout 200ms";
+
+inline constexpr std::string_view kExampleMissing = "watchfile no-such-watchfile-path";
+
+inline constexpr std::string_view kHelpFooter = R"(
+示例：
+  watchfile . --once --timeout 200ms
+  watchfile . --json --once --timeout 200ms
+  watchfile no-such-watchfile-path
+
+退出码：
+  0 成功（Ctrl+C 优雅停止，或 --once 收到事件且 --then 未失败）
+  1 一般性失败 / 结果为否（--once 下 --then 命令非 0）
+  2 用法错误
+  3 输入无效（非法 duration、空路径、非目标平台）
+  4 资源不存在（路径或 --then 命令找不到；监视根被删）
+  5 权限不足（无法建立内核监视）
+  124 超时（--once --timeout 到期无事件）
+)";
+
+}  // namespace watchfile::cli

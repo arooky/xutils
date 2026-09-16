@@ -1,0 +1,200 @@
+#ifdef _MSC_VER
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+#include "envelope.hpp"
+
+#include "version.hpp"
+
+#include <nlohmann/json.hpp>
+
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+#include <chrono>
+#include <cstdlib>
+#include <ctime>
+#include <iomanip>
+#include <sstream>
+
+namespace watchfile::output {
+namespace {
+
+nlohmann::ordered_json error_json(const ErrorInfo& e) {
+    return nlohmann::ordered_json{{"code", e.code}, {"message", e.message}};
+}
+
+nlohmann::ordered_json envelope(bool ok, const nlohmann::ordered_json& result, const std::optional<ErrorInfo>& err) {
+    nlohmann::ordered_json body;
+    body["tool"] = watchfile::kToolName;
+    body["version"] = watchfile::kToolVersion;
+    body["command"] = "watchfile";
+    body["ok"] = ok;
+    body["result"] = result;
+    if (err) {
+        body["error"] = error_json(*err);
+    } else {
+        body["error"] = nullptr;
+    }
+    return body;
+}
+
+void dump(std::ostream& out, const nlohmann::ordered_json& body) {
+    out << body.dump() << '\n';
+}
+
+bool stdout_tty() {
+#ifdef _WIN32
+    return _isatty(_fileno(stdout)) != 0;
+#else
+    return isatty(STDOUT_FILENO) != 0;
+#endif
+}
+
+bool color_on(const RenderOptions& opts) {
+    if (opts.no_color) {
+        return false;
+    }
+    const char* nc = std::getenv("NO_COLOR");
+    if (nc != nullptr && nc[0] != '\0') {
+        return false;
+    }
+    return stdout_tty();
+}
+
+const char* kind_color(core::EventKind k) {
+    switch (k) {
+        case core::EventKind::Created:
+            return "\x1b[32m";
+        case core::EventKind::Deleted:
+            return "\x1b[31m";
+        case core::EventKind::Modified:
+            return "\x1b[33m";
+        case core::EventKind::Renamed:
+            return "\x1b[36m";
+        case core::EventKind::Overflow:
+            return "\x1b[35m";
+        case core::EventKind::Mixed:
+            return "\x1b[34m";
+    }
+    return "";
+}
+
+nlohmann::ordered_json result_json(const EventResult& ev) {
+    nlohmann::ordered_json j;
+    j["time"] = ev.time;
+    j["kind"] = core::kind_name(ev.kind);
+    j["path"] = ev.path;
+    j["old_path"] = ev.old_path ? nlohmann::json(*ev.old_path) : nlohmann::json(nullptr);
+    j["count"] = ev.count;
+    j["backend"] = ev.backend;
+    j["then_exit_code"] = ev.then_exit_code ? nlohmann::json(*ev.then_exit_code) : nlohmann::json(nullptr);
+    return j;
+}
+
+std::tm local_tm(std::time_t t) {
+    std::tm out{};
+#ifdef _WIN32
+    localtime_s(&out, &t);
+#else
+    localtime_r(&t, &out);
+#endif
+    return out;
+}
+
+std::tm utc_tm(std::time_t t) {
+    std::tm out{};
+#ifdef _WIN32
+    gmtime_s(&out, &t);
+#else
+    gmtime_r(&t, &out);
+#endif
+    return out;
+}
+
+int tz_offset_minutes(std::time_t t) {
+    const auto loc = local_tm(t);
+    const auto gmt = utc_tm(t);
+    const auto to_minutes = [](const std::tm& m) {
+        return m.tm_yday * 24 * 60 + m.tm_hour * 60 + m.tm_min;
+    };
+    int diff = to_minutes(loc) - to_minutes(gmt);
+    if (loc.tm_year != gmt.tm_year) {
+        diff += (loc.tm_year - gmt.tm_year) * 365 * 24 * 60;
+    }
+    return diff;
+}
+
+}  // namespace
+
+std::string format_rfc3339() {
+    using namespace std::chrono;
+    const auto now = system_clock::now();
+    const auto t = system_clock::to_time_t(now);
+    const auto ms = duration_cast<milliseconds>(now.time_since_epoch()) % 1000;
+    const auto loc = local_tm(t);
+    const int off = tz_offset_minutes(t);
+    const char sign = off < 0 ? '-' : '+';
+    const int abs_off = off < 0 ? -off : off;
+    std::ostringstream oss;
+    oss << std::put_time(&loc, "%Y-%m-%dT%H:%M:%S");
+    oss << '.' << std::setw(3) << std::setfill('0') << ms.count();
+    oss << sign << std::setw(2) << std::setfill('0') << (abs_off / 60) << ':' << std::setw(2) << (abs_off % 60);
+    return oss.str();
+}
+
+std::string format_human_time() {
+    using namespace std::chrono;
+    const auto now = system_clock::now();
+    const auto t = system_clock::to_time_t(now);
+    const auto ms = duration_cast<milliseconds>(now.time_since_epoch()) % 1000;
+    const auto loc = local_tm(t);
+    std::ostringstream oss;
+    oss << std::put_time(&loc, "%H:%M:%S");
+    oss << '.' << std::setw(3) << std::setfill('0') << ms.count();
+    return oss.str();
+}
+
+void write_error_envelope(std::ostream& out, std::string_view code, std::string_view message) {
+    dump(out, envelope(false, nlohmann::ordered_json(nullptr), ErrorInfo{std::string(code), std::string(message)}));
+}
+
+void write_human_error(std::ostream& err, std::string_view message) {
+    err << "watchfile: " << message << '\n';
+}
+
+void write_event(std::ostream& out, std::ostream& err, const EventResult& ev, const RenderOptions& opts) {
+    (void)err;
+    if (opts.json) {
+        dump(out, envelope(true, result_json(ev), std::nullopt));
+        out.flush();
+        return;
+    }
+    if (opts.quiet) {
+        out << ev.path << '\n';
+        out.flush();
+        return;
+    }
+    out << format_human_time() << "  ";
+    const bool color = color_on(opts);
+    if (color) {
+        out << kind_color(ev.kind) << core::kind_name(ev.kind) << "\x1b[0m";
+    } else {
+        out << core::kind_name(ev.kind);
+    }
+    out << "  ";
+    if (ev.kind == core::EventKind::Renamed && ev.old_path) {
+        out << *ev.old_path << " -> " << ev.path;
+    } else {
+        out << ev.path;
+    }
+    if (opts.verbose > 0) {
+        out << "  backend=" << ev.backend << " count=" << ev.count;
+    }
+    out << '\n';
+    out.flush();
+}
+
+}  // namespace watchfile::output

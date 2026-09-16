@@ -7,18 +7,18 @@
     自动定位 pathx / whichx / timex 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex 照常执行，产品独立）；
-    hashx / headx / encx / proctree（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
+    hashx / headx / encx / proctree / watchfile（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
     必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / waitx / hashx / headx / encx / proctree / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / waitx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
 
 .PARAMETER Build
     先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx），
-    C++ 线 cmake --preset default（hashx / headx / encx / proctree）。
+    C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile）。
 
 .PARAMETER Generate
     夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'waitx', 'hashx', 'headx', 'encx', 'proctree', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'waitx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -431,6 +431,7 @@ $needHashx = $Tool -in 'hashx', 'all'
 $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
 $needProctree = $Tool -in 'proctree', 'all'
+$needWatchfile = $Tool -in 'watchfile', 'all'
 if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
@@ -453,6 +454,8 @@ $Encx = if ($needEncx) { Resolve-CppToolPath -Name encx -ForceBuild:$Build } els
 $EncxSkipReason = 'encx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 $Proctree = if ($needProctree) { Resolve-CppToolPath -Name proctree -ForceBuild:$Build } else { $null }
 $ProctreeSkipReason = 'proctree 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
+$Watchfile = if ($needWatchfile) { Resolve-CppToolPath -Name watchfile -ForceBuild:$Build } else { $null }
+$WatchfileSkipReason = 'watchfile 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 
 # ---- 夹具路径 ----
 $Tree = Join-Path $Fixtures 'tree'
@@ -471,6 +474,7 @@ if ($needHashx) { Write-Note "hashx ：$Hashx" }
 if ($needHeadx) { Write-Note "headx ：$Headx" }
 if ($needEncx) { Write-Note "encx  ：$Encx" }
 if ($needProctree) { Write-Note "proctree：$Proctree" }
+if ($needWatchfile) { Write-Note "watchfile：$Watchfile" }
 Write-Note "夹具  ：$Fixtures"
 
 # ---------------------------------------------------------------- pathx 用例
@@ -1005,6 +1009,27 @@ if ($needProctree) {
         }
 }
 
+# ---------------------------------------------------------------- watchfile 用例
+
+if ($needWatchfile) {
+    Write-Section 'watchfile'
+
+    $watchfileReadme = Join-Path $Tree 'docs\README.md'
+
+    Invoke-Case -Name '-V 输出版本' -Exe $Watchfile -Expect 0 `
+        -CliArgs @('-V') `
+        -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason `
+        -Validate { param($r) $r.StdOut -match 'watchfile 0\.1\.0' }
+
+    Invoke-Case -Name '缺失路径退出 4' -Exe $Watchfile -Expect 4 `
+        -CliArgs @('no-such-watchfile-path') `
+        -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
+
+    Invoke-Case -Name '--once --timeout 空闲退出 124' -Exe $Watchfile -Expect 124 `
+        -CliArgs @($watchfileReadme, '--once', '--timeout', '200ms') `
+        -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
+}
+
 # ---------------------------------------------------------------- 汇总
 
 Write-ResultTable
@@ -1041,6 +1066,7 @@ if ($Json) {
         headx        = $Headx
         encx         = $Encx
         proctree     = $Proctree
+        watchfile    = $Watchfile
         fixtures     = $Fixtures
         summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }
         cases        = @($script:Results | ForEach-Object {

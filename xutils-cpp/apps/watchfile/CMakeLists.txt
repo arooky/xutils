@@ -1,0 +1,36 @@
+# watchfile 可执行文件 + 可单测的 core/output 静态库。
+set(WATCHFILE_VERSION_VALUE "0.1.0")
+
+set(WATCHFILE_CORE_SRCS
+  src/core/duration.cpp
+  src/core/debounce.cpp
+  src/core/fsx.cpp
+)
+if(WIN32)
+  list(APPEND WATCHFILE_CORE_SRCS src/core/watch_win.cpp src/core/spawn_win.cpp)
+elseif(UNIX AND NOT APPLE)
+  list(APPEND WATCHFILE_CORE_SRCS src/core/watch_linux.cpp src/core/spawn_posix.cpp)
+else()
+  list(APPEND WATCHFILE_CORE_SRCS src/core/watch_stub.cpp src/core/spawn_stub.cpp)
+endif()
+
+add_library(watchfile_core STATIC ${WATCHFILE_CORE_SRCS})
+target_include_directories(watchfile_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_definitions(watchfile_core PUBLIC WATCHFILE_VERSION="${WATCHFILE_VERSION_VALUE}")
+
+add_library(watchfile_output STATIC
+  src/output/envelope.cpp
+)
+target_include_directories(watchfile_output PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_link_libraries(watchfile_output PUBLIC nlohmann_json::nlohmann_json watchfile_core)
+
+add_executable(watchfile
+  src/main.cpp
+  src/cli/run.cpp
+  src/cli/utf8.cpp
+  src/cli/execute.cpp
+)
+target_link_libraries(watchfile PRIVATE watchfile_core watchfile_output CLI11::CLI11)
+if(WIN32)
+  target_link_libraries(watchfile PRIVATE shell32)
+endif()

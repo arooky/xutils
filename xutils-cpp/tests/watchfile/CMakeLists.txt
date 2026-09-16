@@ -1,0 +1,16 @@
+add_executable(watchfile_tests
+  test_main.cpp
+  test_duration.cpp
+  test_debounce.cpp
+  test_cli.cpp
+)
+target_link_libraries(watchfile_tests PRIVATE watchfile_core watchfile_output doctest::doctest)
+file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." WATCHFILE_REPO_ROOT)
+target_compile_definitions(watchfile_tests PRIVATE
+  WATCHFILE_EXECUTABLE="$<TARGET_FILE:watchfile>"
+  WATCHFILE_VERSION="0.1.0"
+  WATCHFILE_REPO_ROOT="${WATCHFILE_REPO_ROOT}"
+)
+add_dependencies(watchfile_tests watchfile)
+add_test(NAME watchfile_tests COMMAND watchfile_tests)
+set_tests_properties(watchfile_tests PROPERTIES WORKING_DIRECTORY "$<TARGET_FILE_DIR:watchfile>")

@@ -1,0 +1,188 @@
+#include "run.hpp"
+
+#include "execute.hpp"
+#include "help.hpp"
+#include "options.hpp"
+
+#include "core/duration.hpp"
+#include "core/exit_codes.hpp"
+#include "output/envelope.hpp"
+#include "version.hpp"
+
+#include <CLI/CLI.hpp>
+
+#include <iostream>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+namespace watchfile::cli {
+namespace {
+
+void configure_stdio_utf8() {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+#endif
+}
+
+output::RenderOptions render_opts(const GlobalOptions& opts) {
+    output::RenderOptions r;
+    r.json = opts.json;
+    r.quiet = opts.quiet;
+    r.no_color = opts.no_color;
+    r.verbose = opts.quiet ? 0 : opts.verbose;
+    return r;
+}
+
+void fail_usage(bool json, std::string_view message) {
+    if (json) {
+        output::write_error_envelope(std::cout, "usage_error", message);
+    } else {
+        std::cerr << "watchfile: " << message << '\n';
+    }
+}
+
+void fail_invalid(bool json, std::string_view message) {
+    if (json) {
+        output::write_error_envelope(std::cout, "invalid_input", message);
+    } else {
+        std::cerr << "watchfile: " << message << '\n';
+    }
+}
+
+}  // namespace
+
+int run(int argc, char** argv) {
+    configure_stdio_utf8();
+
+    GlobalOptions opts;
+
+#ifdef _WIN32
+    (void)argc;
+    (void)argv;
+    std::vector<std::string> argv_u8 = utf8_command_line();
+    if (argv_u8.empty()) {
+        std::cerr << "watchfile: 无法读取命令行\n";
+        return core::kExitUsage;
+    }
+#else
+    std::vector<std::string> argv_u8;
+    argv_u8.reserve(static_cast<std::size_t>(argc));
+    for (int i = 0; i < argc; ++i) {
+        argv_u8.emplace_back(argv[i] != nullptr ? argv[i] : "");
+    }
+#endif
+
+    std::vector<std::string> left;
+    std::vector<std::string> then_args;
+    bool have_ddash = false;
+    for (std::size_t i = 0; i < argv_u8.size(); ++i) {
+        if (i > 0 && argv_u8[i] == "--") {
+            have_ddash = true;
+            left.assign(argv_u8.begin(), argv_u8.begin() + static_cast<std::ptrdiff_t>(i));
+            then_args.assign(argv_u8.begin() + static_cast<std::ptrdiff_t>(i) + 1, argv_u8.end());
+            break;
+        }
+    }
+    if (!have_ddash) {
+        left = argv_u8;
+    }
+
+    bool json_early = false;
+    for (std::size_t i = 1; i < left.size(); ++i) {
+        if (left[i] == "--json") {
+            json_early = true;
+            opts.json = true;
+        }
+    }
+
+    CLI::App app{std::string(kHelpDescription)};
+    app.name("watchfile");
+    app.allow_windows_style_options(false);
+    app.set_help_flag("-h,--help", "帮助");
+    app.set_version_flag("-V,--version", std::string("watchfile ") + watchfile::kToolVersion);
+    app.add_flag("--json", opts.json, "机器轨 JSON 输出");
+    app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
+    app.add_flag("--no-color", opts.no_color, "禁用颜色");
+    app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
+    app.add_flag("--dry-run", opts.dry_run, "不执行 --then 命令");
+    app.add_flag("--once", opts.once, "第一批事件后退出");
+    app.add_flag("--then", opts.then_flag, "变化后执行 -- 后的命令");
+
+    std::string debounce_s = "300ms";
+    std::string timeout_s;
+    auto* debounce_opt = app.add_option("--debounce", debounce_s, "尾部防抖（默认 300ms）");
+    auto* timeout_opt = app.add_option("--timeout", timeout_s, "仅与 --once 联用的等待上限");
+    app.add_option("path", opts.path, "要监视的文件或目录")->required();
+    (void)debounce_opt;
+
+    try {
+        std::vector<char*> argv_ptr;
+        argv_ptr.reserve(left.size());
+        for (auto& s : left) {
+            argv_ptr.push_back(s.data());
+        }
+        app.parse(static_cast<int>(argv_ptr.size()), argv_ptr.data());
+    } catch (const CLI::CallForHelp&) {
+        std::cout << app.help() << kHelpFooter;
+        return core::kExitOk;
+    } catch (const CLI::CallForAllHelp&) {
+        std::cout << app.help() << kHelpFooter;
+        return core::kExitOk;
+    } catch (const CLI::CallForVersion&) {
+        std::cout << "watchfile " << watchfile::kToolVersion << '\n';
+        return core::kExitOk;
+    } catch (const CLI::ParseError& e) {
+        fail_usage(json_early || opts.json, e.what());
+        return core::kExitUsage;
+    }
+
+    if (timeout_opt->count() > 0 && !opts.once) {
+        fail_usage(opts.json, "--timeout 只能与 --once 联用");
+        return core::kExitUsage;
+    }
+    if (opts.then_flag && then_args.empty()) {
+        fail_usage(opts.json, "--then 需要 -- 后的命令");
+        return core::kExitUsage;
+    }
+    if (!opts.then_flag && !then_args.empty()) {
+        fail_usage(opts.json, "多余的命令参数；需要 --then -- <command>");
+        return core::kExitUsage;
+    }
+    opts.then_cmd = std::move(then_args);
+
+    const auto deb = core::parse_duration(debounce_s);
+    if (!deb.value) {
+        fail_invalid(opts.json, deb.error);
+        return core::kExitInvalid;
+    }
+    opts.debounce = *deb.value;
+
+    if (timeout_opt->count() > 0) {
+        const auto to = core::parse_duration(timeout_s);
+        if (!to.value) {
+            fail_invalid(opts.json, to.error);
+            return core::kExitInvalid;
+        }
+        opts.timeout = *to.value;
+    }
+
+    if (opts.path.empty()) {
+        fail_invalid(opts.json, "路径为空");
+        return core::kExitInvalid;
+    }
+
+    return exec_watch(opts, render_opts(opts));
+}
+
+}  // namespace watchfile::cli

@@ -1,0 +1,276 @@
+#include "execute.hpp"
+
+#include "core/debounce.hpp"
+#include "core/exit_codes.hpp"
+#include "core/fsx.hpp"
+#include "core/spawn.hpp"
+#include "core/watch.hpp"
+#include "output/envelope.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <csignal>
+#include <filesystem>
+#include <iostream>
+#include <optional>
+#include <system_error>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+namespace watchfile::cli {
+namespace {
+
+std::atomic<core::Watcher*> g_watcher{nullptr};
+std::atomic<bool> g_stop{false};
+
+#ifdef _WIN32
+BOOL WINAPI console_handler(DWORD type) {
+    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT) {
+        g_stop.store(true);
+        if (auto* w = g_watcher.load()) {
+            w->request_stop();
+        }
+        return TRUE;
+    }
+    return FALSE;
+}
+#else
+void on_signal(int) {
+    g_stop.store(true);
+    if (auto* w = g_watcher.load()) {
+        w->request_stop();
+    }
+}
+#endif
+
+void install_stop_handler() {
+#ifdef _WIN32
+    SetConsoleCtrlHandler(console_handler, TRUE);
+#else
+    struct sigaction sa {};
+    sa.sa_handler = on_signal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+#endif
+}
+
+void emit_fail(const output::RenderOptions& render, std::string_view code, std::string_view message) {
+    if (render.json) {
+        output::write_error_envelope(std::cout, code, message);
+    } else {
+        output::write_human_error(std::cerr, message);
+    }
+}
+
+int flush_group(std::vector<core::TimedEvent>& pending, const GlobalOptions& opts, const output::RenderOptions& render,
+                const std::string& backend) {
+    if (pending.empty()) {
+        return -1;
+    }
+    const auto batch = core::make_batch(pending);
+    pending.clear();
+
+    output::EventResult ev;
+    ev.time = output::format_rfc3339();
+    ev.kind = batch.kind;
+    ev.path = batch.path;
+    ev.old_path = batch.old_path;
+    ev.count = batch.count;
+    ev.backend = backend;
+
+    if (opts.then_flag) {
+        if (opts.dry_run) {
+            if (!opts.quiet) {
+                std::cerr << "watchfile: would run: " << core::format_command(opts.then_cmd) << '\n';
+            }
+        } else {
+            const auto sr = core::run_command(opts.then_cmd);
+            if (sr.not_found) {
+                emit_fail(render, "command_not_found", sr.error.empty() ? "找不到命令" : sr.error);
+                return core::kExitNotFound;
+            }
+            if (!sr.started) {
+                emit_fail(render, "command_not_found", sr.error.empty() ? "无法启动命令" : sr.error);
+                return core::kExitNotFound;
+            }
+            ev.then_exit_code = sr.exit_code;
+            output::write_event(std::cout, std::cerr, ev, render);
+            if (opts.once && sr.exit_code != 0) {
+                return core::kExitNo;
+            }
+            if (opts.once) {
+                return core::kExitOk;
+            }
+            return -1;
+        }
+    }
+
+    output::write_event(std::cout, std::cerr, ev, render);
+    if (opts.once) {
+        return core::kExitOk;
+    }
+    return -1;
+}
+
+}  // namespace
+
+int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
+#if !defined(_WIN32) && !defined(__linux__)
+    emit_fail(render, "unsupported_platform", "当前平台不受支持（需要 Windows 或 Linux）");
+    return core::kExitInvalid;
+#else
+
+    if (opts.path.empty()) {
+        emit_fail(render, "invalid_input", "路径为空");
+        return core::kExitInvalid;
+    }
+
+    const auto native = core::utf8_to_path(opts.path);
+    std::error_code ec;
+    const auto st = std::filesystem::status(native, ec);
+    if (ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted) {
+        emit_fail(render, "permission_denied", "权限不足：" + opts.path);
+        return core::kExitPermission;
+    }
+    if (ec || !std::filesystem::exists(st)) {
+        emit_fail(render, "not_found", "路径不存在：" + opts.path);
+        return core::kExitNotFound;
+    }
+
+    core::WatchConfig cfg;
+    cfg.user_path = opts.path;
+    const auto abs = std::filesystem::absolute(native, ec);
+    const auto root = ec ? native : abs;
+    if (std::filesystem::is_directory(st)) {
+        cfg.watch_dir = root;
+    } else {
+        cfg.watch_dir = root.parent_path();
+        if (cfg.watch_dir.empty()) {
+            cfg.watch_dir = std::filesystem::current_path();
+        }
+        cfg.filter_utf8 = core::path_to_utf8(root.filename());
+    }
+
+    auto opened = core::open_watch(cfg);
+    if (!opened.watcher) {
+        emit_fail(render, opened.error_code, opened.error_message);
+        return opened.exit_code;
+    }
+
+    install_stop_handler();
+    g_stop.store(false);
+    g_watcher.store(opened.watcher.get());
+
+    if (opts.verbose > 1 && !opts.quiet) {
+        std::cerr << "watchfile: root=" << core::path_to_utf8(cfg.watch_dir)
+                  << " debounce=" << opts.debounce.count() << "ms\n";
+    }
+
+    using clock = std::chrono::steady_clock;
+    const auto start = clock::now();
+    std::optional<clock::time_point> deadline;
+    if (opts.timeout) {
+        deadline = start + *opts.timeout;
+    }
+
+    std::vector<core::TimedEvent> pending;
+    clock::time_point pending_last = start;
+    const std::string backend = opened.watcher->backend();
+    const bool no_debounce = opts.debounce.count() <= 0;
+
+    while (true) {
+        if (g_stop.load()) {
+            (void)flush_group(pending, opts, render, backend);
+            g_watcher.store(nullptr);
+            return core::kExitOk;
+        }
+
+        const auto now = clock::now();
+        auto wait = std::chrono::milliseconds{24 * 60 * 60 * 1000};
+        bool timed_out = false;
+        if (deadline) {
+            if (now >= *deadline) {
+                timed_out = true;
+                wait = std::chrono::milliseconds{0};
+            } else {
+                wait = std::chrono::duration_cast<std::chrono::milliseconds>(*deadline - now);
+                if (wait.count() < 0) {
+                    wait = std::chrono::milliseconds{0};
+                }
+            }
+        }
+
+        if (!pending.empty() && !no_debounce && !timed_out) {
+            const auto quiet = std::chrono::duration_cast<std::chrono::milliseconds>(now - pending_last);
+            if (quiet >= opts.debounce) {
+                const int rc = flush_group(pending, opts, render, backend);
+                if (rc >= 0) {
+                    g_watcher.store(nullptr);
+                    return rc;
+                }
+                continue;
+            }
+            const auto remain = opts.debounce - quiet;
+            if (remain < wait) {
+                wait = remain;
+            }
+        }
+
+        if (timed_out) {
+            if (!pending.empty()) {
+                const int rc = flush_group(pending, opts, render, backend);
+                g_watcher.store(nullptr);
+                return rc >= 0 ? rc : core::kExitOk;
+            }
+            emit_fail(render, "timeout", "等待文件变化超时");
+            g_watcher.store(nullptr);
+            return core::kExitTimeout;
+        }
+
+        auto wr = opened.watcher->wait(wait);
+        if (wr.stopped || g_stop.load()) {
+            (void)flush_group(pending, opts, render, backend);
+            g_watcher.store(nullptr);
+            return core::kExitOk;
+        }
+        if (wr.watch_gone) {
+            pending.push_back(core::TimedEvent{0, core::EventKind::Deleted, opts.path, std::nullopt});
+            (void)flush_group(pending, opts, render, backend);
+            emit_fail(render, "watch_gone", wr.gone_message.empty() ? "监视目录已失效" : wr.gone_message);
+            g_watcher.store(nullptr);
+            return core::kExitNotFound;
+        }
+
+        const auto recv = clock::now();
+        for (const auto& e : wr.events) {
+            core::TimedEvent te;
+            te.t_ms = std::chrono::duration_cast<std::chrono::milliseconds>(recv - start).count();
+            te.kind = e.kind;
+            te.path = e.path;
+            te.old_path = e.old_path;
+            if (no_debounce) {
+                pending = {te};
+                const int rc = flush_group(pending, opts, render, backend);
+                if (rc >= 0) {
+                    g_watcher.store(nullptr);
+                    return rc;
+                }
+            } else {
+                pending.push_back(std::move(te));
+                pending_last = recv;
+            }
+        }
+    }
+#endif
+}
+
+}  // namespace watchfile::cli

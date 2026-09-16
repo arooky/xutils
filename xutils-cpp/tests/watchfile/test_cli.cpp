@@ -1,0 +1,438 @@
+#include "cli/help.hpp"
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+
+struct CmdResult {
+    int exit_code = -1;
+    std::string out;
+    std::string err;
+};
+
+std::string quote_win(std::string_view arg) {
+    if (arg.empty()) {
+        return "\"\"";
+    }
+    if (arg.find_first_of(" \t\"") == std::string_view::npos) {
+        return std::string(arg);
+    }
+    std::string q = "\"";
+    q.append(arg);
+    q.push_back('"');
+    return q;
+}
+
+#ifdef _WIN32
+
+std::wstring utf8_to_wide(std::string_view s) {
+    if (s.empty()) {
+        return {};
+    }
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring out(static_cast<std::size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+    return out;
+}
+
+std::string read_pipe(HANDLE pipe) {
+    std::string acc;
+    std::array<char, 4096> buf{};
+    for (;;) {
+        DWORD n = 0;
+        if (!ReadFile(pipe, buf.data(), static_cast<DWORD>(buf.size()), &n, nullptr) || n == 0) {
+            break;
+        }
+        acc.append(buf.data(), buf.data() + n);
+    }
+    return acc;
+}
+
+CmdResult run_watchfile(const std::vector<std::string>& args, const std::filesystem::path& cwd = {}) {
+    CmdResult r;
+    const std::filesystem::path exe{WATCHFILE_EXECUTABLE};
+    std::string cmdline = quote_win(exe.string());
+    for (const auto& a : args) {
+        cmdline.push_back(' ');
+        cmdline += quote_win(a);
+    }
+    const std::wstring wcmd = utf8_to_wide(cmdline);
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE out_r = nullptr;
+    HANDLE out_w = nullptr;
+    HANDLE err_r = nullptr;
+    HANDLE err_w = nullptr;
+    HANDLE in_r = nullptr;
+    HANDLE in_w = nullptr;
+    if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0) ||
+        !CreatePipe(&in_r, &in_w, &sa, 0)) {
+        r.err = "CreatePipe failed";
+        return r;
+    }
+    SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = out_w;
+    si.hStdError = err_w;
+    si.hStdInput = in_r;
+
+    PROCESS_INFORMATION pi{};
+    std::wstring mutable_cmd = wcmd;
+    std::wstring workdir;
+    if (!cwd.empty()) {
+        workdir = cwd.wstring();
+    }
+    const BOOL ok = CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE, 0, nullptr,
+                                   workdir.empty() ? nullptr : workdir.c_str(), &si, &pi);
+    CloseHandle(out_w);
+    CloseHandle(err_w);
+    CloseHandle(in_r);
+    if (!ok) {
+        CloseHandle(out_r);
+        CloseHandle(err_r);
+        CloseHandle(in_w);
+        r.err = "CreateProcessW failed";
+        return r;
+    }
+    CloseHandle(in_w);
+    r.out = read_pipe(out_r);
+    r.err = read_pipe(err_r);
+    CloseHandle(out_r);
+    CloseHandle(err_r);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    r.exit_code = static_cast<int>(code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return r;
+}
+
+struct Running {
+    HANDLE process = nullptr;
+    HANDLE thread = nullptr;
+    HANDLE out_r = nullptr;
+    HANDLE err_r = nullptr;
+};
+
+void close_running(Running& p, CmdResult& r, DWORD wait_ms) {
+    if (p.process != nullptr) {
+        WaitForSingleObject(p.process, wait_ms);
+        DWORD code = 1;
+        GetExitCodeProcess(p.process, &code);
+        r.exit_code = static_cast<int>(code);
+        if (code == STILL_ACTIVE) {
+            TerminateProcess(p.process, 1);
+            WaitForSingleObject(p.process, 2000);
+            r.exit_code = 1;
+        }
+        CloseHandle(p.process);
+        p.process = nullptr;
+    }
+    if (p.thread != nullptr) {
+        CloseHandle(p.thread);
+        p.thread = nullptr;
+    }
+    if (p.out_r != nullptr) {
+        r.out = read_pipe(p.out_r);
+        CloseHandle(p.out_r);
+        p.out_r = nullptr;
+    }
+    if (p.err_r != nullptr) {
+        r.err = read_pipe(p.err_r);
+        CloseHandle(p.err_r);
+        p.err_r = nullptr;
+    }
+}
+
+bool start_watchfile(const std::vector<std::string>& args, Running& p) {
+    const std::filesystem::path exe{WATCHFILE_EXECUTABLE};
+    std::string cmdline = quote_win(exe.string());
+    for (const auto& a : args) {
+        cmdline.push_back(' ');
+        cmdline += quote_win(a);
+    }
+    const std::wstring wcmd = utf8_to_wide(cmdline);
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE out_r = nullptr;
+    HANDLE out_w = nullptr;
+    HANDLE err_r = nullptr;
+    HANDLE err_w = nullptr;
+    if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0)) {
+        return false;
+    }
+    SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = out_w;
+    si.hStdError = err_w;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+
+    PROCESS_INFORMATION pi{};
+    std::wstring mutable_cmd = wcmd;
+    const BOOL ok = CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi);
+    CloseHandle(out_w);
+    CloseHandle(err_w);
+    if (!ok) {
+        CloseHandle(out_r);
+        CloseHandle(err_r);
+        return false;
+    }
+    p.process = pi.hProcess;
+    p.thread = pi.hThread;
+    p.out_r = out_r;
+    p.err_r = err_r;
+    return true;
+}
+
+#else
+
+#include <sys/wait.h>
+#include <unistd.h>
+
+CmdResult run_watchfile(const std::vector<std::string>& args, const std::filesystem::path& cwd = {}) {
+    CmdResult r;
+    const std::string exe = WATCHFILE_EXECUTABLE;
+    int out_pipe[2];
+    int err_pipe[2];
+    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) {
+        r.err = "pipe failed";
+        return r;
+    }
+    const pid_t pid = fork();
+    if (pid < 0) {
+        r.err = "fork failed";
+        return r;
+    }
+    if (pid == 0) {
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        if (!cwd.empty() && chdir(cwd.string().c_str()) != 0) {
+            _exit(127);
+        }
+        std::vector<char*> argv;
+        argv.push_back(const_cast<char*>(exe.c_str()));
+        std::vector<std::string> copy = args;
+        for (auto& a : copy) {
+            argv.push_back(a.data());
+        }
+        argv.push_back(nullptr);
+        execv(exe.c_str(), argv.data());
+        _exit(127);
+    }
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+    std::array<char, 4096> buf{};
+    ssize_t n = 0;
+    while ((n = read(out_pipe[0], buf.data(), buf.size())) > 0) {
+        r.out.append(buf.data(), static_cast<std::size_t>(n));
+    }
+    while ((n = read(err_pipe[0], buf.data(), buf.size())) > 0) {
+        r.err.append(buf.data(), static_cast<std::size_t>(n));
+    }
+    close(out_pipe[0]);
+    close(err_pipe[0]);
+    int status = 0;
+    waitpid(pid, &status, 0);
+    r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    return r;
+}
+
+#endif
+
+std::string strip_cr(std::string s) {
+    s.erase(std::remove(s.begin(), s.end(), '\r'), s.end());
+    return s;
+}
+
+std::filesystem::path make_temp_dir() {
+    const auto base = std::filesystem::temp_directory_path() / "watchfile-v0.1-tests";
+    std::error_code ec;
+    std::filesystem::create_directories(base, ec);
+    auto dir = base / ("t-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    std::filesystem::create_directories(dir, ec);
+    return dir;
+}
+
+}  // namespace
+
+TEST_CASE("--help 含三条示例与退出码表") {
+    const auto r = run_watchfile({"--help"});
+    REQUIRE(r.exit_code == 0);
+    const std::string out = strip_cr(r.out);
+    CHECK(out.find(std::string(watchfile::cli::kExampleIdle)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExampleJson)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExampleMissing)) != std::string::npos);
+    CHECK(out.find("退出码：") != std::string::npos);
+}
+
+TEST_CASE("示例 1：空闲超时退出 124") {
+    const auto dir = make_temp_dir();
+    const auto r = run_watchfile({".", "--once", "--timeout", "200ms"}, dir);
+    CHECK(r.exit_code == 124);
+    CHECK(strip_cr(r.out).empty());
+}
+
+TEST_CASE("示例 2：JSON 超时 envelope") {
+    const auto dir = make_temp_dir();
+    const auto r = run_watchfile({".", "--json", "--once", "--timeout", "200ms"}, dir);
+    REQUIRE(r.exit_code == 124);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "watchfile");
+    CHECK(j["version"] == "0.1.0");
+    CHECK(j["command"] == "watchfile");
+    CHECK(j["ok"] == false);
+    CHECK(j["result"].is_null());
+    CHECK(j["error"]["code"] == "timeout");
+}
+
+TEST_CASE("示例 3：路径不存在退出 4") {
+    const auto r = run_watchfile({"no-such-watchfile-path"});
+    CHECK(r.exit_code == 4);
+    const auto js = run_watchfile({"--json", "no-such-watchfile-path"});
+    REQUIRE(js.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "not_found");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("-V 输出版本") {
+    const auto r = run_watchfile({"-V"});
+    REQUIRE(r.exit_code == 0);
+    CHECK(strip_cr(r.out).find("watchfile 0.1.0") != std::string::npos);
+}
+
+TEST_CASE("未知 flag 退出 2") {
+    const auto r = run_watchfile({"--not-a-real-flag"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("--timeout 未配 --once 退出 2") {
+    const auto r = run_watchfile({".", "--timeout", "200ms"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("--then 无命令退出 2") {
+    const auto r = run_watchfile({".", "--then"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("非法 --debounce 退出 3") {
+    const auto r = run_watchfile({".", "--debounce", "abc"});
+    CHECK(r.exit_code == 3);
+    const auto js = run_watchfile({"--json", ".", "--debounce", "-1ms"});
+    REQUIRE(js.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_input");
+}
+
+TEST_CASE("空 path 退出 3") {
+    const auto r = run_watchfile({""});
+    CHECK(r.exit_code == 3);
+}
+
+#ifdef _WIN32
+TEST_CASE("写入文件后 --once --json 看到事件") {
+    const auto dir = make_temp_dir();
+    const auto diru8 = dir.u8string();
+    const std::string dir_s(diru8.begin(), diru8.end());
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "probe.txt");
+        f << "hi\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["tool"] == "watchfile");
+    CHECK(j["result"]["backend"] == "read_directory_changes");
+    const auto kind = j["result"]["kind"].get<std::string>();
+    CHECK((kind == "created" || kind == "modified"));
+    CHECK(j["result"]["path"].get<std::string>().find("probe.txt") != std::string::npos);
+}
+
+TEST_CASE("--once --then 找不到命令退出 4") {
+    const auto dir = make_temp_dir();
+    const auto diru8 = dir.u8string();
+    const std::string dir_s(diru8.begin(), diru8.end());
+    Running proc;
+    REQUIRE(start_watchfile(
+        {dir_s, "--once", "--timeout", "8s", "--debounce", "0", "--json", "--then", "--", "no-such-watchfile-cmd-xyz"},
+        proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "probe.txt");
+        f << "hi\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "command_not_found");
+}
+
+TEST_CASE("--once --then 非 0 退出 1") {
+    const auto dir = make_temp_dir();
+    const auto diru8 = dir.u8string();
+    const std::string dir_s(diru8.begin(), diru8.end());
+    Running proc;
+    REQUIRE(start_watchfile(
+        {dir_s, "--once", "--timeout", "8s", "--debounce", "0", "--then", "--", "cmd.exe", "/c", "exit", "1"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "probe.txt");
+        f << "hi\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    CHECK(r.exit_code == 1);
+}
+#endif

@@ -1,0 +1,32 @@
+#pragma once
+
+#include "core/event.hpp"
+
+#include <optional>
+#include <string>
+
+namespace watchfile::output {
+
+struct ErrorInfo {
+    std::string code;
+    std::string message;
+};
+
+struct EventResult {
+    std::string time;
+    core::EventKind kind = core::EventKind::Modified;
+    std::string path;
+    std::optional<std::string> old_path;
+    int count = 1;
+    std::string backend;
+    std::optional<int> then_exit_code;
+};
+
+struct RenderOptions {
+    bool json = false;
+    bool quiet = false;
+    bool no_color = false;
+    int verbose = 0;
+};
+
+}  // namespace watchfile::output

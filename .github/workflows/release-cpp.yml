@@ -1,7 +1,7 @@
-# C++ 线发布流水线（hashx.md / headx.md / encx.md / proctree.md §9）。本版最小可用：仅 win-x64 编译 + --version/--help 冒烟。
+# C++ 线发布流水线（hashx.md / headx.md / encx.md / proctree.md / watchfile.md §9）。本版最小可用：仅 win-x64 编译 + --version/--help 冒烟。
 # 仓库级共享文件：先合并者赢，后合并者 rebase（conventions §13.3）。
 #
-# 触发方式：推送附注标签 hashx-v* / headx-v* / encx-v* / proctree-v*。不交叉编译；Linux/macOS 矩阵不在 v0.1。
+# 触发方式：推送附注标签 hashx-v* / headx-v* / encx-v* / proctree-v* / watchfile-v*。不交叉编译；Linux/macOS 矩阵不在 v0.1。
 name: release-cpp
 
 on:
@@ -11,6 +11,7 @@ on:
       - 'headx-v*'
       - 'encx-v*'
       - 'proctree-v*'
+      - 'watchfile-v*'
 
 permissions:
   contents: read
