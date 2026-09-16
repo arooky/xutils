@@ -1,0 +1,578 @@
+#include "sniff.hpp"
+
+#include "fsx.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cstring>
+#include <filesystem>
+#include <format>
+#include <fstream>
+#include <istream>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace headx::core {
+namespace {
+
+std::uint16_t le16(std::span<const unsigned char> b, std::size_t off) {
+    return static_cast<std::uint16_t>(b[off] | (static_cast<unsigned>(b[off + 1]) << 8));
+}
+
+std::uint16_t be16(std::span<const unsigned char> b, std::size_t off) {
+    return static_cast<std::uint16_t>((static_cast<unsigned>(b[off]) << 8) | b[off + 1]);
+}
+
+std::uint32_t le32(std::span<const unsigned char> b, std::size_t off) {
+    return static_cast<std::uint32_t>(b[off] | (static_cast<unsigned>(b[off + 1]) << 8) |
+                                      (static_cast<unsigned>(b[off + 2]) << 16) |
+                                      (static_cast<unsigned>(b[off + 3]) << 24));
+}
+
+std::uint32_t be32(std::span<const unsigned char> b, std::size_t off) {
+    return (static_cast<std::uint32_t>(b[off]) << 24) | (static_cast<std::uint32_t>(b[off + 1]) << 16) |
+           (static_cast<std::uint32_t>(b[off + 2]) << 8) | static_cast<std::uint32_t>(b[off + 3]);
+}
+
+bool starts_with(std::span<const unsigned char> b, std::string_view s) {
+    if (b.size() < s.size()) {
+        return false;
+    }
+    return std::memcmp(b.data(), s.data(), s.size()) == 0;
+}
+
+bool starts_with_bytes(std::span<const unsigned char> b, std::initializer_list<unsigned char> sig) {
+    if (b.size() < sig.size()) {
+        return false;
+    }
+    return std::equal(sig.begin(), sig.end(), b.begin());
+}
+
+std::string to_hex(std::span<const unsigned char> b, std::size_t max_n) {
+    static constexpr char kDigits[] = "0123456789abcdef";
+    const std::size_t n = std::min(max_n, b.size());
+    std::string out;
+    out.resize(n * 2);
+    for (std::size_t i = 0; i < n; ++i) {
+        out[i * 2] = kDigits[b[i] >> 4];
+        out[i * 2 + 1] = kDigits[b[i] & 0x0f];
+    }
+    return out;
+}
+
+std::string hex_u16(std::uint16_t v) {
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string s = "0x";
+    s.push_back(kDigits[(v >> 12) & 0xf]);
+    s.push_back(kDigits[(v >> 8) & 0xf]);
+    s.push_back(kDigits[(v >> 4) & 0xf]);
+    s.push_back(kDigits[v & 0xf]);
+    return s;
+}
+
+std::string pe_machine_name(std::uint16_t m) {
+    switch (m) {
+        case 0x014c:
+            return "i386";
+        case 0x8664:
+            return "x64";
+        case 0xaa64:
+            return "arm64";
+        case 0x01c0:
+        case 0x01c4:
+            return "arm";
+        default:
+            return hex_u16(m);
+    }
+}
+
+std::string elf_machine_name(std::uint16_t m) {
+    switch (m) {
+        case 3:
+            return "i386";
+        case 62:
+            return "x64";
+        case 40:
+            return "arm";
+        case 183:
+            return "arm64";
+        default:
+            return hex_u16(m);
+    }
+}
+
+std::string elf_type_name(std::uint16_t t) {
+    switch (t) {
+        case 1:
+            return "rel";
+        case 2:
+            return "exec";
+        case 3:
+            return "dyn";
+        case 4:
+            return "core";
+        default:
+            return hex_u16(t);
+    }
+}
+
+bool is_utf8_continuation(unsigned char c) {
+    return (c & 0xc0) == 0x80;
+}
+
+bool looks_like_utf8_text(std::span<const unsigned char> b) {
+    if (b.empty()) {
+        return false;
+    }
+    std::size_t i = 0;
+    while (i < b.size()) {
+        const unsigned char c = b[i];
+        if (c == 0) {
+            return false;
+        }
+        if (c == '\t' || c == '\n' || c == '\r' || (c >= 0x20 && c < 0x7f)) {
+            ++i;
+            continue;
+        }
+        if (c < 0x20) {
+            return false;
+        }
+        int need = 0;
+        if ((c & 0xe0) == 0xc0) {
+            need = 1;
+        } else if ((c & 0xf0) == 0xe0) {
+            need = 2;
+        } else if ((c & 0xf8) == 0xf0) {
+            need = 3;
+        } else {
+            return false;
+        }
+        if (i + 1 + static_cast<std::size_t>(need) > b.size()) {
+            // 截断的多字节序列：前缀仍可当文本
+            break;
+        }
+        for (int n = 1; n <= need; ++n) {
+            if (!is_utf8_continuation(b[i + static_cast<std::size_t>(n)])) {
+                return false;
+            }
+        }
+        i += 1 + static_cast<std::size_t>(need);
+    }
+    return true;
+}
+
+std::string utf8_preview(std::span<const unsigned char> b) {
+    std::size_t start = 0;
+    if (b.size() >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf) {
+        start = 3;
+    }
+    std::string out;
+    std::size_t chars = 0;
+    for (std::size_t i = start; i < b.size() && chars < 80;) {
+        const unsigned char c = b[i];
+        if (c == '\n') {
+            break;
+        }
+        if (c == '\r') {
+            break;
+        }
+        int need = 1;
+        if ((c & 0x80) == 0) {
+            need = 1;
+        } else if ((c & 0xe0) == 0xc0) {
+            need = 2;
+        } else if ((c & 0xf0) == 0xe0) {
+            need = 3;
+        } else if ((c & 0xf8) == 0xf0) {
+            need = 4;
+        } else {
+            break;
+        }
+        if (i + static_cast<std::size_t>(need) > b.size()) {
+            break;
+        }
+        out.append(reinterpret_cast<const char*>(b.data() + i), static_cast<std::size_t>(need));
+        i += static_cast<std::size_t>(need);
+        ++chars;
+    }
+    return out;
+}
+
+std::string utf16_preview(std::span<const unsigned char> b, bool little) {
+    std::size_t i = 2;  // skip BOM
+    std::string out;
+    std::size_t chars = 0;
+    while (i + 1 < b.size() && chars < 80) {
+        const std::uint16_t cu =
+            little ? static_cast<std::uint16_t>(b[i] | (static_cast<unsigned>(b[i + 1]) << 8))
+                   : static_cast<std::uint16_t>((static_cast<unsigned>(b[i]) << 8) | b[i + 1]);
+        i += 2;
+        if (cu == 0) {
+            break;
+        }
+        if (cu == '\n' || cu == '\r') {
+            break;
+        }
+        if (cu < 0x80) {
+            out.push_back(static_cast<char>(cu));
+        } else if (cu < 0x800) {
+            out.push_back(static_cast<char>(0xc0 | (cu >> 6)));
+            out.push_back(static_cast<char>(0x80 | (cu & 0x3f)));
+        } else if (cu >= 0xd800 && cu <= 0xdfff) {
+            // 代理对：v0.1 预览跳过
+            continue;
+        } else {
+            out.push_back(static_cast<char>(0xe0 | (cu >> 12)));
+            out.push_back(static_cast<char>(0x80 | ((cu >> 6) & 0x3f)));
+            out.push_back(static_cast<char>(0x80 | (cu & 0x3f)));
+        }
+        ++chars;
+    }
+    return out;
+}
+
+std::size_t skip_ws_after_optional_utf8_bom(std::span<const unsigned char> b) {
+    std::size_t i = 0;
+    if (b.size() >= 3 && b[0] == 0xef && b[1] == 0xbb && b[2] == 0xbf) {
+        i = 3;
+    }
+    while (i < b.size()) {
+        const unsigned char c = b[i];
+        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+            ++i;
+            continue;
+        }
+        break;
+    }
+    return i;
+}
+
+bool try_pe_from_prefix(std::span<const unsigned char> b, output::PeDetail& pe) {
+    if (b.size() < 0x40 || b[0] != 'M' || b[1] != 'Z') {
+        return false;
+    }
+    const std::uint32_t lfanew = le32(b, 0x3c);
+    if (lfanew < 0x40) {
+        return false;
+    }
+    if (static_cast<std::uint64_t>(lfanew) + 24 + 2 > b.size()) {
+        return false;
+    }
+    if (!(b[lfanew] == 'P' && b[lfanew + 1] == 'E' && b[lfanew + 2] == 0 && b[lfanew + 3] == 0)) {
+        return false;
+    }
+    const auto coff = b.subspan(lfanew + 4);
+    const std::uint16_t machine = le16(coff, 0);
+    const std::uint16_t opt_size = le16(coff, 16);
+    pe.machine = pe_machine_name(machine);
+    if (opt_size < 2 || coff.size() < 20u + 2u) {
+        pe.pe_format = "pe32";
+        return true;
+    }
+    const std::uint16_t magic = le16(coff, 20);
+    if (magic == 0x20b) {
+        pe.pe_format = "pe32+";
+    } else {
+        pe.pe_format = "pe32";
+    }
+    if (opt_size >= 0x46 && coff.size() >= 20u + 0x46u) {
+        pe.subsystem = static_cast<int>(le16(coff, 20 + 0x44));
+    }
+    return true;
+}
+
+std::optional<output::JpegDetail> sniff_jpeg(std::span<const unsigned char> b) {
+    if (b.size() < 3 || b[0] != 0xff || b[1] != 0xd8 || b[2] != 0xff) {
+        return std::nullopt;
+    }
+    output::JpegDetail j;
+    std::size_t i = 2;
+    while (i + 3 < b.size()) {
+        if (b[i] != 0xff) {
+            ++i;
+            continue;
+        }
+        while (i < b.size() && b[i] == 0xff) {
+            ++i;
+        }
+        if (i >= b.size()) {
+            break;
+        }
+        const unsigned char marker = b[i++];
+        if (marker == 0xd8 || marker == 0xd9 || (marker >= 0xd0 && marker <= 0xd7) || marker == 0x01) {
+            continue;
+        }
+        if (i + 1 >= b.size()) {
+            break;
+        }
+        const std::uint16_t seglen = be16(b, i);
+        if (seglen < 2) {
+            break;
+        }
+        const bool sof = marker == 0xc0 || marker == 0xc1 || marker == 0xc2 || marker == 0xc3 || marker == 0xc5 ||
+                         marker == 0xc6 || marker == 0xc7 || marker == 0xc9 || marker == 0xca || marker == 0xcb ||
+                         marker == 0xcd || marker == 0xce || marker == 0xcf;
+        if (sof && i + 7 <= b.size()) {
+            j.height = be16(b, i + 3);
+            j.width = be16(b, i + 5);
+            break;
+        }
+        if (seglen < 2 || i + seglen > b.size()) {
+            break;
+        }
+        i += seglen;
+    }
+    return j;
+}
+
+std::string format_mtime(const std::filesystem::path& path) {
+    std::error_code ec;
+    const auto ft = std::filesystem::last_write_time(path, ec);
+    if (ec) {
+        return {};
+    }
+    const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(ft);
+    const auto secs = std::chrono::time_point_cast<std::chrono::seconds>(sys);
+    return std::format("{:%Y-%m-%dT%H:%M:%S}Z", secs);
+}
+
+output::FileReport fail_report(std::string_view path, int exit_code, std::string_view code, std::string_view message) {
+    output::FileReport r;
+    r.path = std::string(path);
+    r.ok = false;
+    r.exit_code = exit_code;
+    r.error = output::ErrorInfo{std::string(code), std::string(message)};
+    return r;
+}
+
+}  // namespace
+
+output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned char> prefix,
+                                std::optional<std::uint64_t> total_size, std::optional<std::string> modified) {
+    output::FileReport r;
+    r.path = std::string(path);
+    r.ok = true;
+    r.exit_code = kExitOk;
+    r.size = total_size;
+    r.modified = std::move(modified);
+    r.bytes_read = prefix.size();
+    r.magic = to_hex(prefix, 8);
+
+    if (prefix.empty() && (!total_size || *total_size == 0)) {
+        r.kind = "empty";
+        r.magic = "";
+        return r;
+    }
+
+    output::PeDetail pe{};
+    if (try_pe_from_prefix(prefix, pe)) {
+        r.kind = "pe";
+        r.pe = std::move(pe);
+        return r;
+    }
+
+    if (prefix.size() >= 4 && prefix[0] == 0x7f && prefix[1] == 'E' && prefix[2] == 'L' && prefix[3] == 'F') {
+        output::ElfDetail elf;
+        const unsigned char cls = prefix.size() > 4 ? prefix[4] : 0;
+        const unsigned char data = prefix.size() > 5 ? prefix[5] : 0;
+        elf.elf_class = cls == 2 ? "64" : "32";
+        elf.endian = data == 2 ? "be" : "le";
+        std::uint16_t type = 0;
+        std::uint16_t mach = 0;
+        if (prefix.size() >= 20) {
+            if (elf.endian == "le") {
+                type = le16(prefix, 16);
+                mach = le16(prefix, 18);
+            } else {
+                type = be16(prefix, 16);
+                mach = be16(prefix, 18);
+            }
+        }
+        elf.type = elf_type_name(type);
+        elf.machine = elf_machine_name(mach);
+        r.kind = "elf";
+        r.elf = std::move(elf);
+        return r;
+    }
+
+    static constexpr unsigned char kPng[] = {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
+    if (prefix.size() >= 8 && std::equal(std::begin(kPng), std::end(kPng), prefix.begin())) {
+        output::PngDetail png;
+        if (prefix.size() >= 24 && std::memcmp(prefix.data() + 12, "IHDR", 4) == 0) {
+            png.width = be32(prefix, 16);
+            png.height = be32(prefix, 20);
+            if (prefix.size() >= 26) {
+                png.bit_depth = prefix[24];
+                png.color_type = prefix[25];
+            }
+        }
+        r.kind = "png";
+        r.png = std::move(png);
+        return r;
+    }
+
+    if (auto jpeg = sniff_jpeg(prefix)) {
+        r.kind = "jpeg";
+        r.jpeg = std::move(*jpeg);
+        return r;
+    }
+
+    if (starts_with(prefix, "GIF87a") || starts_with(prefix, "GIF89a")) {
+        output::GifDetail gif;
+        gif.version = starts_with(prefix, "GIF89a") ? "89a" : "87a";
+        if (prefix.size() >= 10) {
+            gif.width = le16(prefix, 6);
+            gif.height = le16(prefix, 8);
+        }
+        r.kind = "gif";
+        r.gif = std::move(gif);
+        return r;
+    }
+
+    if (starts_with_bytes(prefix, {0x50, 0x4b, 0x03, 0x04}) || starts_with_bytes(prefix, {0x50, 0x4b, 0x05, 0x06}) ||
+        starts_with_bytes(prefix, {0x50, 0x4b, 0x07, 0x08})) {
+        output::ZipDetail zip;
+        zip.local = starts_with_bytes(prefix, {0x50, 0x4b, 0x03, 0x04});
+        r.kind = "zip";
+        r.zip = zip;
+        return r;
+    }
+
+    if (starts_with(prefix, "%PDF-")) {
+        output::PdfDetail pdf;
+        std::size_t i = 5;
+        while (i < prefix.size() && i < 13) {
+            const unsigned char c = prefix[i];
+            if (c == 0 || c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '%') {
+                break;
+            }
+            pdf.pdf_version.push_back(static_cast<char>(c));
+            ++i;
+        }
+        r.kind = "pdf";
+        r.pdf = std::move(pdf);
+        return r;
+    }
+
+    const std::size_t json_i = skip_ws_after_optional_utf8_bom(prefix);
+    if (json_i < prefix.size() && (prefix[json_i] == '{' || prefix[json_i] == '[')) {
+        output::JsonDetail js;
+        js.top_level = prefix[json_i] == '{' ? "object" : "array";
+        r.kind = "json";
+        r.json = std::move(js);
+        return r;
+    }
+
+    if (prefix.size() >= 2 && prefix[0] == 0xff && prefix[1] == 0xfe) {
+        output::TextDetail t;
+        t.encoding = "utf-16le";
+        t.preview = utf16_preview(prefix, true);
+        r.kind = "text";
+        r.text = std::move(t);
+        return r;
+    }
+    if (prefix.size() >= 2 && prefix[0] == 0xfe && prefix[1] == 0xff) {
+        output::TextDetail t;
+        t.encoding = "utf-16be";
+        t.preview = utf16_preview(prefix, false);
+        r.kind = "text";
+        r.text = std::move(t);
+        return r;
+    }
+    if (looks_like_utf8_text(prefix) ||
+        (prefix.size() >= 3 && prefix[0] == 0xef && prefix[1] == 0xbb && prefix[2] == 0xbf)) {
+        output::TextDetail t;
+        const bool bom = prefix.size() >= 3 && prefix[0] == 0xef && prefix[1] == 0xbb && prefix[2] == 0xbf;
+        t.encoding = bom ? "utf-8-bom" : "utf-8";
+        t.preview = utf8_preview(prefix);
+        r.kind = "text";
+        r.text = std::move(t);
+        return r;
+    }
+
+    r.kind = "unknown";
+    return r;
+}
+
+output::FileReport inspect_stream(std::istream& in, std::string_view path, std::optional<std::uint64_t> file_size,
+                                  std::optional<std::string> modified, bool can_seek) {
+    if (file_size && *file_size == 0) {
+        return sniff_prefix(path, {}, file_size, std::move(modified));
+    }
+
+    std::vector<unsigned char> buf(kPrefixLimit);
+    in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
+    if (in.bad()) {
+        return fail_report(path, kExitNo, "io_error", "读取失败：" + std::string(path));
+    }
+    buf.resize(static_cast<std::size_t>(in.gcount()));
+
+    if (buf.empty()) {
+        return sniff_prefix(path, {}, file_size.value_or(0), std::move(modified));
+    }
+
+    // 可 seek 且 MZ：若 e_lfanew 超出已读窗口，再读 PE 头。
+    if (can_seek && buf.size() >= 0x40 && buf[0] == 'M' && buf[1] == 'Z') {
+        const std::uint32_t lfanew = le32(std::span<const unsigned char>(buf.data(), buf.size()), 0x3c);
+        const std::uint64_t need = static_cast<std::uint64_t>(lfanew) + 4 + 20 + 0x46;
+        if (lfanew >= 0x40 && need > buf.size()) {
+            std::vector<unsigned char> pe(static_cast<std::size_t>(need));
+            std::memcpy(pe.data(), buf.data(), buf.size());
+            in.clear();
+            in.seekg(static_cast<std::streamoff>(buf.size()), std::ios::beg);
+            if (in) {
+                const auto rest = pe.size() - buf.size();
+                in.read(reinterpret_cast<char*>(pe.data() + buf.size()), static_cast<std::streamsize>(rest));
+                pe.resize(buf.size() + static_cast<std::size_t>(in.gcount()));
+                auto report = sniff_prefix(path, pe, file_size, std::move(modified));
+                report.bytes_read = pe.size();
+                return report;
+            }
+        }
+    }
+
+    return sniff_prefix(path, buf, file_size, std::move(modified));
+}
+
+output::FileReport inspect_path_file(std::string_view utf8_path) {
+    const auto info = inspect_path(utf8_path);
+    if (info.kind == PathKind::Empty) {
+        return fail_report(utf8_path, kExitInvalid, "invalid_input", info.message);
+    }
+    if (info.kind == PathKind::Directory) {
+        return fail_report(utf8_path, kExitInvalid, "is_directory", info.message);
+    }
+    if (info.kind == PathKind::Missing) {
+        return fail_report(utf8_path, kExitNotFound, "not_found", info.message);
+    }
+    if (info.kind == PathKind::Permission) {
+        return fail_report(utf8_path, kExitPermission, "permission_denied", info.message);
+    }
+
+    std::error_code ec;
+    const auto sz = std::filesystem::file_size(info.native, ec);
+    std::optional<std::uint64_t> file_size;
+    if (!ec) {
+        file_size = sz;
+    }
+    std::optional<std::string> modified;
+    auto mt = format_mtime(info.native);
+    if (!mt.empty()) {
+        modified = std::move(mt);
+    }
+
+    std::ifstream in;
+#ifdef _WIN32
+    in.open(info.native.wstring(), std::ios::binary);
+#else
+    in.open(info.native, std::ios::binary);
+#endif
+    if (!in) {
+        return fail_report(utf8_path, kExitPermission, "permission_denied", "无法打开：" + std::string(utf8_path));
+    }
+    return inspect_stream(in, utf8_path, file_size, std::move(modified), true);
+}
+
+}  // namespace headx::core

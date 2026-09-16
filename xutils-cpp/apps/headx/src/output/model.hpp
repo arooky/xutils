@@ -1,0 +1,97 @@
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace headx::output {
+
+struct ErrorInfo {
+    std::string code;
+    std::string message;
+};
+
+struct PeDetail {
+    std::string machine;
+    std::string pe_format;
+    std::optional<int> subsystem;
+};
+
+struct ElfDetail {
+    std::string elf_class;
+    std::string endian;
+    std::string type;
+    std::string machine;
+};
+
+struct PngDetail {
+    std::optional<std::uint32_t> width;
+    std::optional<std::uint32_t> height;
+    std::optional<int> bit_depth;
+    std::optional<int> color_type;
+};
+
+struct JpegDetail {
+    std::optional<std::uint32_t> width;
+    std::optional<std::uint32_t> height;
+};
+
+struct GifDetail {
+    std::string version;
+    std::uint32_t width = 0;
+    std::uint32_t height = 0;
+};
+
+struct ZipDetail {
+    bool local = false;
+};
+
+struct PdfDetail {
+    std::string pdf_version;
+};
+
+struct JsonDetail {
+    std::string top_level;
+};
+
+struct TextDetail {
+    std::string encoding;
+    std::string preview;
+};
+
+struct FileReport {
+    std::string path;
+    bool ok = true;
+    std::optional<std::string> kind;
+    std::optional<std::uint64_t> size;
+    std::optional<std::string> modified;
+    std::optional<std::string> magic;
+    std::optional<std::uint64_t> bytes_read;
+    std::optional<ErrorInfo> error;
+    std::optional<PeDetail> pe;
+    std::optional<ElfDetail> elf;
+    std::optional<PngDetail> png;
+    std::optional<JpegDetail> jpeg;
+    std::optional<GifDetail> gif;
+    std::optional<ZipDetail> zip;
+    std::optional<PdfDetail> pdf;
+    std::optional<JsonDetail> json;
+    std::optional<TextDetail> text;
+    int exit_code = 0;
+};
+
+struct InspectReport {
+    std::vector<FileReport> files;
+    std::optional<ErrorInfo> error;
+    int exit_code = 0;
+};
+
+struct RenderOptions {
+    bool json = false;
+    bool quiet = false;
+    bool no_color = false;
+    int verbose = 0;
+};
+
+}  // namespace headx::output

@@ -1,0 +1,291 @@
+#include "envelope.hpp"
+
+#include "version.hpp"
+
+#include <nlohmann/json.hpp>
+
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+#include <cstdio>
+#include <cstdlib>
+#include <iomanip>
+#include <sstream>
+
+namespace headx::output {
+namespace {
+
+nlohmann::json error_json(const ErrorInfo& e) {
+    return nlohmann::json{{"code", e.code}, {"message", e.message}};
+}
+
+nlohmann::json envelope(bool ok, const nlohmann::json& result, const std::optional<ErrorInfo>& err) {
+    nlohmann::json body;
+    body["tool"] = headx::kToolName;
+    body["version"] = headx::kToolVersion;
+    body["command"] = "headx";
+    body["ok"] = ok;
+    body["result"] = result;
+    if (err) {
+        body["error"] = error_json(*err);
+    } else {
+        body["error"] = nullptr;
+    }
+    return body;
+}
+
+void dump(std::ostream& out, const nlohmann::json& body) {
+    out << body.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
+}
+
+bool stdout_tty() {
+#ifdef _WIN32
+    return _isatty(_fileno(stdout)) != 0;
+#else
+    return isatty(STDOUT_FILENO) != 0;
+#endif
+}
+
+bool color_on(const RenderOptions& opts) {
+    if (opts.no_color) {
+        return false;
+    }
+    const char* nc = std::getenv("NO_COLOR");
+    if (nc != nullptr && nc[0] != '\0') {
+        return false;
+    }
+    return stdout_tty();
+}
+
+nlohmann::json opt_u64(const std::optional<std::uint64_t>& v) {
+    return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
+}
+
+nlohmann::json opt_str(const std::optional<std::string>& v) {
+    return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
+}
+
+nlohmann::json opt_u32(const std::optional<std::uint32_t>& v) {
+    return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
+}
+
+nlohmann::json opt_int(const std::optional<int>& v) {
+    return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
+}
+
+nlohmann::json file_json(const FileReport& f) {
+    nlohmann::json j;
+    j["path"] = f.path;
+    j["ok"] = f.ok;
+    j["kind"] = opt_str(f.kind);
+    j["size"] = opt_u64(f.size);
+    j["modified"] = opt_str(f.modified);
+    j["magic"] = opt_str(f.magic);
+    j["bytes_read"] = opt_u64(f.bytes_read);
+    j["error"] = f.error ? error_json(*f.error) : nlohmann::json(nullptr);
+    if (f.pe) {
+        j["pe"] = {{"machine", f.pe->machine},
+                   {"pe_format", f.pe->pe_format},
+                   {"subsystem", opt_int(f.pe->subsystem)}};
+    } else {
+        j["pe"] = nullptr;
+    }
+    if (f.elf) {
+        j["elf"] = {{"elf_class", f.elf->elf_class},
+                    {"endian", f.elf->endian},
+                    {"type", f.elf->type},
+                    {"machine", f.elf->machine}};
+    } else {
+        j["elf"] = nullptr;
+    }
+    if (f.png) {
+        j["png"] = {{"width", opt_u32(f.png->width)},
+                    {"height", opt_u32(f.png->height)},
+                    {"bit_depth", opt_int(f.png->bit_depth)},
+                    {"color_type", opt_int(f.png->color_type)}};
+    } else {
+        j["png"] = nullptr;
+    }
+    if (f.jpeg) {
+        j["jpeg"] = {{"width", opt_u32(f.jpeg->width)}, {"height", opt_u32(f.jpeg->height)}};
+    } else {
+        j["jpeg"] = nullptr;
+    }
+    if (f.gif) {
+        j["gif"] = {{"version", f.gif->version}, {"width", f.gif->width}, {"height", f.gif->height}};
+    } else {
+        j["gif"] = nullptr;
+    }
+    if (f.zip) {
+        j["zip"] = {{"local", f.zip->local}};
+    } else {
+        j["zip"] = nullptr;
+    }
+    if (f.pdf) {
+        j["pdf"] = {{"pdf_version", f.pdf->pdf_version}};
+    } else {
+        j["pdf"] = nullptr;
+    }
+    if (f.json) {
+        j["json"] = {{"top_level", f.json->top_level}};
+    } else {
+        j["json"] = nullptr;
+    }
+    if (f.text) {
+        j["text"] = {{"encoding", f.text->encoding}, {"preview", f.text->preview}};
+    } else {
+        j["text"] = nullptr;
+    }
+    return j;
+}
+
+std::string human_size(std::uint64_t n) {
+    if (n < 1024) {
+        return std::to_string(n) + " B";
+    }
+    static constexpr const char* kUnits[] = {"KiB", "MiB", "GiB", "TiB"};
+    double v = static_cast<double>(n);
+    int u = -1;
+    while (v >= 1024.0 && u < 3) {
+        v /= 1024.0;
+        ++u;
+    }
+    std::ostringstream oss;
+    oss << std::fixed << std::setprecision(1) << v << ' ' << kUnits[u];
+    return oss.str();
+}
+
+std::string magic_spaced(std::string_view hex) {
+    std::string out;
+    for (std::size_t i = 0; i + 1 < hex.size(); i += 2) {
+        if (!out.empty()) {
+            out.push_back(' ');
+        }
+        out.append(hex.data() + i, 2);
+    }
+    return out;
+}
+
+void kv(std::ostream& out, std::string_view key, std::string_view value) {
+    out << std::left << std::setw(12) << (std::string(key) + ":") << value << '\n';
+}
+
+void write_human_file(std::ostream& out, const FileReport& f, bool color) {
+    kv(out, "Path", f.path);
+    std::string kind = f.kind ? *f.kind : "-";
+    if (color) {
+        const char* c = (f.kind && *f.kind == "unknown") ? "\x1b[33m" : "\x1b[32m";
+        kv(out, "Kind", std::string(c) + kind + "\x1b[0m");
+    } else {
+        kv(out, "Kind", kind);
+    }
+    if (f.size) {
+        kv(out, "Size", human_size(*f.size));
+    } else {
+        kv(out, "Size", "-");
+    }
+    kv(out, "Modified", f.modified ? *f.modified : "-");
+    kv(out, "Magic", f.magic ? magic_spaced(*f.magic) : "-");
+    if (f.pe) {
+        kv(out, "Machine", f.pe->machine);
+        kv(out, "Format", f.pe->pe_format);
+        if (f.pe->subsystem) {
+            kv(out, "Subsystem", std::to_string(*f.pe->subsystem));
+        }
+    }
+    if (f.elf) {
+        kv(out, "Class", f.elf->elf_class);
+        kv(out, "Endian", f.elf->endian);
+        kv(out, "Type", f.elf->type);
+        kv(out, "Machine", f.elf->machine);
+    }
+    if (f.png) {
+        if (f.png->width && f.png->height) {
+            kv(out, "Width", std::to_string(*f.png->width));
+            kv(out, "Height", std::to_string(*f.png->height));
+        }
+    }
+    if (f.jpeg) {
+        if (f.jpeg->width && f.jpeg->height) {
+            kv(out, "Width", std::to_string(*f.jpeg->width));
+            kv(out, "Height", std::to_string(*f.jpeg->height));
+        }
+    }
+    if (f.gif) {
+        kv(out, "Version", f.gif->version);
+        kv(out, "Width", std::to_string(f.gif->width));
+        kv(out, "Height", std::to_string(f.gif->height));
+    }
+    if (f.zip) {
+        kv(out, "Local", f.zip->local ? "true" : "false");
+    }
+    if (f.pdf) {
+        kv(out, "PDF", f.pdf->pdf_version);
+    }
+    if (f.json) {
+        kv(out, "JSON", f.json->top_level);
+    }
+    if (f.text) {
+        kv(out, "Encoding", f.text->encoding);
+        kv(out, "Preview", f.text->preview);
+    }
+}
+
+}  // namespace
+
+void write_error_envelope(std::ostream& out, std::string_view code, std::string_view message) {
+    dump(out, envelope(false, nullptr, ErrorInfo{std::string(code), std::string(message)}));
+}
+
+void write_inspect(std::ostream& out, std::ostream& err, const InspectReport& report, const RenderOptions& opts) {
+    if (opts.json) {
+        nlohmann::json result = nullptr;
+        if (report.exit_code != 2) {
+            nlohmann::json files = nlohmann::json::array();
+            for (const auto& f : report.files) {
+                files.push_back(file_json(f));
+            }
+            result = nlohmann::json{{"files", std::move(files)}};
+        }
+        dump(out, envelope(report.exit_code == 0, result, report.error));
+        return;
+    }
+
+    if (report.exit_code == 2 && report.files.empty()) {
+        if (report.error) {
+            err << "headx: " << report.error->message << '\n';
+        }
+        return;
+    }
+
+    const bool color = color_on(opts);
+    bool first = true;
+    for (const auto& f : report.files) {
+        if (!f.ok) {
+            if (f.error) {
+                err << "headx: " << f.error->message << '\n';
+            }
+            continue;
+        }
+        if (opts.quiet) {
+            out << (f.kind ? *f.kind : "unknown") << '\n';
+        } else {
+            if (!first) {
+                out << '\n';
+            }
+            first = false;
+            write_human_file(out, f, color);
+        }
+        if (opts.verbose > 0 && f.bytes_read) {
+            err << "bytes_read=" << *f.bytes_read << " path=" << f.path << '\n';
+            if (opts.verbose > 1 && f.kind) {
+                err << "kind=" << *f.kind << '\n';
+            }
+        }
+    }
+}
+
+}  // namespace headx::output

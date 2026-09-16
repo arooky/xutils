@@ -7,18 +7,18 @@
     自动定位 pathx / whichx / timex 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex 照常执行，产品独立）；
-    hashx（C++ 线）优先用 xutils-cpp/build/apps/hashx 已有产物，缺失且 -Build 时 cmake --preset default；
-    cmake/ninja/vcpkg 不可用且无产物时 hashx 用例 SKIP（不拖垮 C#/Go）；
+    hashx / headx（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
+    cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
     必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / waitx / hashx / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / sizex / retryx / waitx / hashx / headx / all（默认 all）。
 
 .PARAMETER Build
     先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx），
-    C++ 线 cmake --preset default（hashx）。
+    C++ 线 cmake --preset default（hashx / headx）。
 
 .PARAMETER Generate
     夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'waitx', 'hashx', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'sizex', 'retryx', 'waitx', 'hashx', 'headx', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -399,6 +399,7 @@ $needSizex = $Tool -in 'sizex', 'all'
 $needRetryx = $Tool -in 'retryx', 'all'
 $needWaitx = $Tool -in 'waitx', 'all'
 $needHashx = $Tool -in 'hashx', 'all'
+$needHeadx = $Tool -in 'headx', 'all'
 if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
@@ -415,6 +416,8 @@ $Waitx = if ($needWaitx) { Resolve-GoToolPath -Name waitx -ForceBuild:$Build } e
 $WaitxSkipReason = 'waitx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Hashx = if ($needHashx) { Resolve-CppToolPath -Name hashx -ForceBuild:$Build } else { $null }
 $HashxSkipReason = 'hashx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
+$Headx = if ($needHeadx) { Resolve-CppToolPath -Name headx -ForceBuild:$Build } else { $null }
+$HeadxSkipReason = 'headx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 
 # ---- 夹具路径 ----
 $Tree = Join-Path $Fixtures 'tree'
@@ -430,6 +433,7 @@ if ($needSizex) { Write-Note "sizex ：$Sizex" }
 if ($needRetryx) { Write-Note "retryx：$Retryx" }
 if ($needWaitx) { Write-Note "waitx ：$Waitx" }
 if ($needHashx) { Write-Note "hashx ：$Hashx" }
+if ($needHeadx) { Write-Note "headx ：$Headx" }
 Write-Note "夹具  ：$Fixtures"
 
 # ---------------------------------------------------------------- pathx 用例
@@ -888,6 +892,34 @@ if ($needHashx) {
         }
 }
 
+# ---------------------------------------------------------------- headx 用例
+
+if ($needHeadx) {
+    Write-Section 'headx'
+
+    $headxReadme = Join-Path $Tree 'docs\README.md'
+    $headxMain = Join-Path $Tree 'src\main.cpp'
+
+    Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
+        -CliArgs @('-V') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'headx 0\.1\.0' }
+
+    Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
+        -CliArgs @($headxReadme) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'Kind:' -and $r.StdOut -match 'text' }
+
+    Invoke-Case -Name '--json ok=true kind=text' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxMain) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'headx' -and $o.command -eq 'headx' -and
+                $o.result.files[0].kind -eq 'text' -and $o.result.files[0].size -eq 25
+        }
+}
+
 # ---------------------------------------------------------------- 汇总
 
 Write-ResultTable
@@ -921,6 +953,7 @@ if ($Json) {
         retryx       = $Retryx
         waitx        = $Waitx
         hashx        = $Hashx
+        headx        = $Headx
         fixtures     = $Fixtures
         summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }
         cases        = @($script:Results | ForEach-Object {

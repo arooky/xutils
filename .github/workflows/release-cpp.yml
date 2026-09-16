@@ -1,13 +1,14 @@
-# C++ 线发布流水线（hashx.md §9.1 / §9.3）。本版最小可用：仅 win-x64 编译 + --version/--help 冒烟。
-# 仓库级共享文件：后续 headx/encx 按标签前缀追加（先合并者赢，后合并者 rebase，conventions §13.3）。
+# C++ 线发布流水线（hashx.md / headx.md §9）。本版最小可用：仅 win-x64 编译 + --version/--help 冒烟。
+# 仓库级共享文件：后续 encx 按标签前缀追加（先合并者赢，后合并者 rebase，conventions §13.3）。
 #
-# 触发方式：推送附注标签 hashx-v*。不交叉编译；Linux/macOS 矩阵不在 v0.1。
+# 触发方式：推送附注标签 hashx-v* 或 headx-v*。不交叉编译；Linux/macOS 矩阵不在 v0.1。
 name: release-cpp
 
 on:
   push:
     tags:
       - 'hashx-v*'
+      - 'headx-v*'
 
 permissions:
   contents: read
@@ -48,7 +49,7 @@ jobs:
 
       - name: 冒烟验证（--version / --help，conventions §11.2）
         run: |
-          $bin = Join-Path $env:GITHUB_WORKSPACE 'xutils-cpp/build/apps/hashx/hashx.exe'
+          $bin = Join-Path $env:GITHUB_WORKSPACE "xutils-cpp/build/apps/$env:TOOL/$env:TOOL.exe"
           if (-not (Test-Path -LiteralPath $bin)) { throw "找不到产物：$bin" }
           $vcpkgBin = Join-Path $env:GITHUB_WORKSPACE 'xutils-cpp/build/vcpkg_installed/x64-windows/debug/bin'
           if (Test-Path -LiteralPath $vcpkgBin) {
@@ -57,7 +58,7 @@ jobs:
           $actual = (& $bin --version | Out-String).Trim()
           $expected = "$env:TOOL $env:VERSION"
           if ($actual -ne $expected) {
-            throw "版本冒烟失败: 期望 '$expected'，实际 '$actual'（标签与 HASHX_VERSION 不一致）"
+            throw "版本冒烟失败: 期望 '$expected'，实际 '$actual'（标签与工具 VERSION 不一致）"
           }
           & $bin --help | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "--help 冒烟失败，退出码 $LASTEXITCODE" }

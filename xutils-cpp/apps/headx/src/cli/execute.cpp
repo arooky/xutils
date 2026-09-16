@@ -1,0 +1,86 @@
+#include "execute.hpp"
+
+#include "core/exit_codes.hpp"
+#include "core/sniff.hpp"
+
+#include <iostream>
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
+
+namespace headx::cli {
+namespace {
+
+const char* kind_error_code(int exit_code) noexcept {
+    switch (exit_code) {
+        case core::kExitInvalid:
+            return "invalid_input";
+        case core::kExitNotFound:
+            return "not_found";
+        case core::kExitPermission:
+            return "permission_denied";
+        case core::kExitNo:
+            return "io_error";
+        default:
+            return "io_error";
+    }
+}
+
+output::FileReport inspect_stdin() {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+#endif
+    return core::inspect_stream(std::cin, "-", std::nullopt, std::nullopt, false);
+}
+
+}  // namespace
+
+output::InspectReport exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths) {
+    output::InspectReport report;
+    if (paths.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少路径参数（stdin 请显式使用 -）"};
+        return report;
+    }
+
+    for (const auto& p : paths) {
+        output::FileReport one;
+        if (p == "-") {
+            one = inspect_stdin();
+        } else {
+            one = core::inspect_path_file(p);
+        }
+        if (one.exit_code > report.exit_code) {
+            report.exit_code = one.exit_code;
+        }
+        report.files.push_back(std::move(one));
+    }
+
+    if (report.exit_code == 0) {
+        return report;
+    }
+
+    int ok_n = 0;
+    int fail_n = 0;
+    const output::FileReport* last_fail = nullptr;
+    for (const auto& f : report.files) {
+        if (f.ok) {
+            ++ok_n;
+        } else {
+            ++fail_n;
+            last_fail = &f;
+        }
+    }
+    if (ok_n > 0 && fail_n > 0) {
+        report.error = output::ErrorInfo{"partial_failure", "部分路径未能识别"};
+    } else if (last_fail && last_fail->error) {
+        report.error = last_fail->error;
+    } else {
+        report.error = output::ErrorInfo{kind_error_code(report.exit_code), "识别失败"};
+    }
+    return report;
+}
+
+}  // namespace headx::cli
