@@ -12,6 +12,7 @@ on:
       - 'whichx-v*'
       - 'jsoncheck-v*'
       - 'gitrecent-v*'
+      - 'linex-v*'
 
 permissions:
   contents: write
@@ -54,6 +55,7 @@ jobs:
             whichx) project="xutils-dotnet/src/Whichx" ;;
             jsoncheck) project="xutils-dotnet/src/Jsoncheck" ;;
             gitrecent) project="xutils-dotnet/src/Gitrecent" ;;
+            linex) project="xutils-dotnet/src/Linex" ;;
             *) echo "未知工具标签前缀: ${tool}" >&2; exit 1 ;;
           esac
           {

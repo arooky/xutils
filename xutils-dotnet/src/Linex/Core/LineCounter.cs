@@ -1,0 +1,116 @@
+using System.Text;
+
+namespace Linex;
+
+/// <summary>单份文本的行统计（设计文档 §2.2）。纯函数，零 I/O。</summary>
+internal readonly record struct LineStats(int Lines, int Empty, int Nonempty, int Longest);
+
+/// <summary>
+/// 按换行切分行并统计空行 / 非空 / 最长行。输入为已解码文本（BOM 已剥离）。
+/// </summary>
+internal static class LineCounter
+{
+    private static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>统计一份字符序列。空输入为 0 行；末尾换行不额外产生空行。</summary>
+    internal static LineStats Count(ReadOnlySpan<char> text)
+    {
+        if (text.Length == 0)
+        {
+            return new LineStats(0, 0, 0, 0);
+        }
+
+        int lines = 0, empty = 0, nonempty = 0, longest = 0;
+        int start = 0;
+        int i = 0;
+        while (i < text.Length)
+        {
+            char c = text[i];
+            if (c is '\n' or '\r')
+            {
+                Accumulate(text[start..i], ref lines, ref empty, ref nonempty, ref longest);
+                if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+                {
+                    i++;
+                }
+
+                i++;
+                start = i;
+                continue;
+            }
+
+            i++;
+        }
+
+        if (start < text.Length)
+        {
+            Accumulate(text[start..], ref lines, ref empty, ref nonempty, ref longest);
+        }
+
+        return new LineStats(lines, empty, nonempty, longest);
+    }
+
+    /// <summary>剥离 UTF-8 BOM 后严格解码并统计。非法 UTF-8 抛 <see cref="LinexException"/>。</summary>
+    internal static LineStats CountUtf8(ReadOnlySpan<byte> utf8, string source)
+    {
+        ReadOnlySpan<byte> payload = StripBom(utf8);
+        string text;
+        try
+        {
+            text = Utf8Strict.GetString(payload);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw LinexException.InvalidEncoding(source);
+        }
+
+        return Count(text);
+    }
+
+    /// <summary>前 8 KiB 是否含 NUL（目录展开时视为二进制）。</summary>
+    internal static bool HasNulPrefix(ReadOnlySpan<byte> bytes, int prefixLength = 8192)
+    {
+        int n = Math.Min(bytes.Length, prefixLength);
+        return bytes[..n].IndexOf((byte)0) >= 0;
+    }
+
+    internal static ReadOnlySpan<byte> StripBom(ReadOnlySpan<byte> utf8)
+    {
+        if (utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF)
+        {
+            return utf8[3..];
+        }
+
+        return utf8;
+    }
+
+    private static void Accumulate(
+        ReadOnlySpan<char> line, ref int lines, ref int empty, ref int nonempty, ref int longest)
+    {
+        lines++;
+        int runes = 0;
+        bool isEmpty = true;
+        foreach (Rune rune in line.EnumerateRunes())
+        {
+            runes++;
+            if (!Rune.IsWhiteSpace(rune))
+            {
+                isEmpty = false;
+            }
+        }
+
+        if (isEmpty)
+        {
+            empty++;
+        }
+        else
+        {
+            nonempty++;
+        }
+
+        if (runes > longest)
+        {
+            longest = runes;
+        }
+    }
+}
