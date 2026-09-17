@@ -7,6 +7,7 @@
     <Project Path="src/Gitrecent/Gitrecent.csproj" />
     <Project Path="src/Linex/Linex.csproj" />
     <Project Path="src/Diffline/Diffline.csproj" />
+    <Project Path="src/Newerx/Newerx.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Pathx.Tests/Pathx.Tests.csproj" />
@@ -16,5 +17,6 @@
     <Project Path="tests/Gitrecent.Tests/Gitrecent.Tests.csproj" />
     <Project Path="tests/Linex.Tests/Linex.Tests.csproj" />
     <Project Path="tests/Diffline.Tests/Diffline.Tests.csproj" />
+    <Project Path="tests/Newerx.Tests/Newerx.Tests.csproj" />
   </Folder>
 </Solution>
