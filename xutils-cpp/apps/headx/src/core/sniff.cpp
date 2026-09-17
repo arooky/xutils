@@ -518,16 +518,18 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
         const std::uint32_t lfanew = le32(std::span<const unsigned char>(buf.data(), buf.size()), 0x3c);
         const std::uint64_t need = static_cast<std::uint64_t>(lfanew) + 4 + 20 + 0x46;
         if (lfanew >= 0x40 && need > buf.size()) {
-            std::vector<unsigned char> pe(static_cast<std::size_t>(need));
+            // 直接 seek 到 lfanew，只读 94 字节 PE 头，不读中间空洞
+            constexpr std::size_t kPeHeaderSize = 4 + 20 + 0x46;  // PE sig + COFF + optional
+            std::vector<unsigned char> pe(lfanew + kPeHeaderSize);
             std::memcpy(pe.data(), buf.data(), buf.size());
             in.clear();
-            in.seekg(static_cast<std::streamoff>(buf.size()), std::ios::beg);
+            in.seekg(static_cast<std::streamoff>(lfanew), std::ios::beg);
             if (in) {
-                const auto rest = pe.size() - buf.size();
-                in.read(reinterpret_cast<char*>(pe.data() + buf.size()), static_cast<std::streamsize>(rest));
-                pe.resize(buf.size() + static_cast<std::size_t>(in.gcount()));
+                in.read(reinterpret_cast<char*>(pe.data() + lfanew), static_cast<std::streamsize>(kPeHeaderSize));
+                const auto got = static_cast<std::size_t>(in.gcount());
+                pe.resize(lfanew + got);
                 auto report = sniff_prefix(path, pe, file_size, std::move(modified));
-                report.bytes_read = pe.size();
+                report.bytes_read = buf.size() + got;
                 return report;
             }
         }

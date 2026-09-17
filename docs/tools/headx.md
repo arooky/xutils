@@ -1,6 +1,6 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.1 已发布 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.1.0 · 日期：2026-09-16
+> 状态：v0.1.1 已发布 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.1.1 · 日期：2026-09-17
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 不要复制 `head`，只显示文件的前部结构信息。本 v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**——作为 C++ 线第二个工具。
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已追加 headx（§9.3）。不新增 vcpkg 依赖。平坦式 `headx [options] <path>...` 已按本文契约实现。
@@ -33,6 +33,7 @@ JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | **v0.1（第一版）** | 平坦式多路径；识别 empty / pe / elf / png / jpeg / gif / zip / pdf / json / text / unknown；只读；双轨输出 | 最小可用集，本文档定稿范围 |
+| **v0.1.1（补丁）** | 可 seek 的 PE：`e_lfanew` 超出 64 KiB 前缀窗时 seek 到该偏移，只再读 94 字节 PE 头，不读中间空洞 | 不扩命令面；对齐已有标签 `headx-v0.1.1` |
 | v0.2+（扩展，仅记录不实现） | `--hex` 前缀转储、`--pe` 更深 PE 字段、PNG chunks、ZIP entries、Mach-O / WASM / WebP / BMP、`--guess` 置信度 | 见 §10 |
 
 ### 2.1 全局 flag（继承全局契约）
@@ -43,7 +44,7 @@ JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex
 | `-q, --quiet` | 只输出结果本身：人类轨每文件一行 `kind`（多文件仍一行一个）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 `bytes_read` 与识别备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅用于人类轨 `Kind` 标签点缀，无色时仍打印 `Kind:` 行，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.1.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.1.1` |
 
 **不提供 `--dry-run`**：headx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -168,7 +169,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "headx",
   "ok": true,
   "result": {
@@ -203,7 +204,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "headx",
   "ok": false,
   "result": {
@@ -365,6 +366,7 @@ xutils-cpp/
 - 不存在 → 退出码 4。
 - 零路径 → 退出码 2。
 - `--help` 示例字符串与测试一一对应。
+- 大 `e_lfanew`（超出 64 KiB 前缀窗）可 seek 文件：`kind=pe`，`bytes_read=65536+94`。
 - Windows `/` 与 `\` 打开同一文件，`kind` 相同。
 
 ### 8.3 跨平台显式用例
@@ -392,7 +394,7 @@ xutils-cpp/
 
 - 发布形态：`headx.exe` / `headx`。
 - 目标：`win-x64` 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `headx 0.1.0`。独立附注标签 `headx-v0.1.0`。
+- `-V/--version` 输出 `headx 0.1.1`。独立附注标签 `headx-v0.1.1`。
 - 语言标准：C++20。MSVC 19.4x（VS 2022）/ GCC 13+ / Clang 17+。
 
 | 目标 | 产物命名 |

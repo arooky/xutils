@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -230,10 +231,10 @@ constexpr const char* kTreeRel = "samples/fixtures/tree";
 
 }  // namespace
 
-TEST_CASE("headx -V 输出 headx 0.1.0") {
+TEST_CASE("headx -V 输出 headx 0.1.1") {
     const auto r = run_headx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("headx 0.1.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("headx 0.1.1") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.6 示例与退出码") {
@@ -262,7 +263,7 @@ TEST_CASE("--json 无路径 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.1.0");
+    CHECK(j["version"] == "0.1.1");
     CHECK(j["command"] == "headx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -376,6 +377,51 @@ TEST_CASE("临时 PNG 文件 kind=png") {
     CHECK(j["result"]["files"][0]["kind"] == "png");
     CHECK(j["result"]["files"][0]["png"]["width"] == 1);
     CHECK(j["result"]["files"][0]["png"]["height"] == 1);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("大 lfanew 只读 94 字节 PE 头") {
+    constexpr std::uint32_t kLfanew = 0x20000;
+    constexpr std::size_t kPeHeaderSize = 4 + 20 + 0x46;
+    const auto tmp = std::filesystem::temp_directory_path() / "headx-v011-large-lfanew.bin";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        std::vector<unsigned char> mz(0x40, 0);
+        mz[0] = 'M';
+        mz[1] = 'Z';
+        mz[0x3c] = static_cast<unsigned char>(kLfanew & 0xff);
+        mz[0x3d] = static_cast<unsigned char>((kLfanew >> 8) & 0xff);
+        mz[0x3e] = static_cast<unsigned char>((kLfanew >> 16) & 0xff);
+        mz[0x3f] = static_cast<unsigned char>((kLfanew >> 24) & 0xff);
+        out.write(reinterpret_cast<const char*>(mz.data()), static_cast<std::streamsize>(mz.size()));
+        out.seekp(static_cast<std::streamoff>(kLfanew), std::ios::beg);
+        std::vector<unsigned char> pe(kPeHeaderSize, 0);
+        pe[0] = 'P';
+        pe[1] = 'E';
+        pe[2] = 0;
+        pe[3] = 0;
+        pe[4] = 0x64;
+        pe[5] = 0x86;
+        pe[4 + 16] = 0x46;
+        pe[4 + 17] = 0;
+        pe[4 + 20] = 0x0b;
+        pe[4 + 21] = 0x02;
+        pe[4 + 20 + 0x44] = 3;
+        pe[4 + 20 + 0x45] = 0;
+        out.write(reinterpret_cast<const char*>(pe.data()), static_cast<std::streamsize>(pe.size()));
+        REQUIRE(out.good());
+    }
+    const auto r = run_headx({"--json", tmp.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["files"][0]["kind"] == "pe");
+    CHECK(j["result"]["files"][0]["pe"]["machine"] == "x64");
+    CHECK(j["result"]["files"][0]["pe"]["pe_format"] == "pe32+");
+    CHECK(j["result"]["files"][0]["bytes_read"] == 65536 + 94);
+    CHECK(j["result"]["files"][0]["bytes_read"] != kLfanew + 94);
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
 }
