@@ -26,6 +26,7 @@ xutils 提供可独立使用的命令行工具。各命令支持文本和 JSON �
 | retryx | [命令参考](docs/tools/retryx.md) |
 | sizex | [命令参考](docs/tools/sizex.md) |
 | timex | [命令参考](docs/tools/timex.md) |
+| urlx | [命令参考](docs/tools/urlx.md) |
 | waitx | [命令参考](docs/tools/waitx.md) |
 | watchfile | [命令参考](docs/tools/watchfile.md) |
 | whichx | [命令参考](docs/tools/whichx.md) |

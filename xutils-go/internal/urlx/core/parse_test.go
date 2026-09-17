@@ -1,0 +1,200 @@
+package core
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestParseHTTPSComponents(t *testing.T) {
+	out := Parse("https://user@example.com:8443/api?a=1#result")
+	if out.ExitCode != ExitOK || out.Report == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	r := out.Report
+	if r.Scheme != "https" || r.User != "user" || r.Password != "" {
+		t.Errorf("scheme/user/password: %+v", r)
+	}
+	if r.Host != "example.com" || r.Port != "8443" || r.HostPort != "example.com:8443" {
+		t.Errorf("host/port: %+v", r)
+	}
+	if r.Path != "/api" || r.Fragment != "result" || r.RawQuery != "a=1" {
+		t.Errorf("path/query/fragment: %+v", r)
+	}
+	if len(r.Query) != 1 || r.Query[0].Key != "a" || r.Query[0].Value != "1" {
+		t.Errorf("query=%+v", r.Query)
+	}
+	if r.Normalized != "https://user@example.com:8443/api?a=1#result" {
+		t.Errorf("normalized=%q", r.Normalized)
+	}
+	if r.Input != "https://user@example.com:8443/api?a=1#result" {
+		t.Errorf("input=%q", r.Input)
+	}
+}
+
+func TestParseQueryOrderAndDuplicates(t *testing.T) {
+	out := Parse("https://example.com/search?a=1&b=2&a=3")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d", out.ExitCode)
+	}
+	got := out.Report.Query
+	want := []QueryPair{{"a", "1"}, {"b", "2"}, {"a", "3"}}
+	if len(got) != len(want) {
+		t.Fatalf("query=%+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("query[%d]=%+v want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestParsePlusIsNotSpace(t *testing.T) {
+	out := Parse("https://example.com/?q=a+b")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d", out.ExitCode)
+	}
+	if len(out.Report.Query) != 1 || out.Report.Query[0].Value != "a+b" {
+		t.Fatalf("query=%+v", out.Report.Query)
+	}
+}
+
+func TestParseUTF8Query(t *testing.T) {
+	out := Parse("https://example.com/search?q=%E4%B8%AD%E6%96%87")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
+	}
+	if len(out.Report.Query) != 1 || out.Report.Query[0].Key != "q" || out.Report.Query[0].Value != "中文" {
+		t.Fatalf("query=%+v", out.Report.Query)
+	}
+}
+
+func TestParseRelativeURI(t *testing.T) {
+	out := Parse("/api?x=1")
+	if out.ExitCode != ExitOK || out.Report == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if out.Report.Scheme != "" || out.Report.Host != "" || out.Report.Path != "/api" {
+		t.Errorf("relative: %+v", out.Report)
+	}
+	if len(out.Report.Query) != 1 || out.Report.Query[0].Key != "x" || out.Report.Query[0].Value != "1" {
+		t.Errorf("query=%+v", out.Report.Query)
+	}
+}
+
+func TestParseIPv6(t *testing.T) {
+	out := Parse("http://[::1]:8080/health")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
+	}
+	r := out.Report
+	if r.Host != "::1" || r.Port != "8080" || r.HostPort != "[::1]:8080" || r.Path != "/health" {
+		t.Errorf("ipv6: %+v", r)
+	}
+}
+
+func TestParseFileURINotOSPath(t *testing.T) {
+	out := Parse("file:///C:/Windows")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d", out.ExitCode)
+	}
+	if out.Report.Scheme != "file" {
+		t.Errorf("scheme=%q", out.Report.Scheme)
+	}
+	if strings.ContainsAny(out.Report.Path, `\`) {
+		t.Errorf("file URI 不应转成反斜杠路径：%q", out.Report.Path)
+	}
+}
+
+func TestParseOpaqueMailto(t *testing.T) {
+	out := Parse("mailto:a@b.example")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
+	}
+	if out.Report.Scheme != "mailto" || out.Report.Opaque != "a@b.example" || out.Report.Host != "" {
+		t.Errorf("mailto: %+v", out.Report)
+	}
+}
+
+func TestParsePassword(t *testing.T) {
+	out := Parse("https://user:secret@example.com/")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d", out.ExitCode)
+	}
+	if out.Report.User != "user" || out.Report.Password != "secret" {
+		t.Errorf("userinfo: %+v", out.Report)
+	}
+}
+
+func TestParseEmptyAndBlank(t *testing.T) {
+	for _, in := range []string{"", "   ", "\t"} {
+		out := Parse(in)
+		if out.ExitCode != ExitInvalidInput || out.Err == nil || out.Err.Code != CodeInvalidInput {
+			t.Errorf("%q → %+v", in, out)
+		}
+	}
+}
+
+func TestParseUnencodedWhitespace(t *testing.T) {
+	out := Parse("http://ex ample.com")
+	if out.ExitCode != ExitInvalidInput || out.Err == nil || out.Err.Code != CodeInvalidInput {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if !strings.Contains(out.Err.Message, "未编码空白") {
+		t.Errorf("message=%q", out.Err.Message)
+	}
+}
+
+func TestParseMalformedIPv6(t *testing.T) {
+	out := Parse("http://[")
+	if out.ExitCode != ExitInvalidInput || out.Err == nil || out.Err.Code != CodeInvalidInput {
+		t.Fatalf("outcome=%+v", out)
+	}
+}
+
+func TestParseFlagOnlyQuery(t *testing.T) {
+	out := Parse("https://example.com/?a&b=")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d", out.ExitCode)
+	}
+	want := []QueryPair{{"a", ""}, {"b", ""}}
+	if len(out.Report.Query) != 2 || out.Report.Query[0] != want[0] || out.Report.Query[1] != want[1] {
+		t.Fatalf("query=%+v", out.Report.Query)
+	}
+}
+
+func TestParseQueryNeverNil(t *testing.T) {
+	out := Parse("https://example.com/")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d", out.ExitCode)
+	}
+	if out.Report.Query == nil {
+		t.Fatal("query 应为 [] 而非 nil")
+	}
+	if len(out.Report.Query) != 0 {
+		t.Fatalf("query=%+v", out.Report.Query)
+	}
+}
+
+func TestParseTrimSpace(t *testing.T) {
+	out := Parse("  https://example.com/x  ")
+	if out.ExitCode != ExitOK || out.Report.Input != "https://example.com/x" {
+		t.Fatalf("%+v", out)
+	}
+}
+
+func TestParseDashIsRelativePath(t *testing.T) {
+	out := Parse("-")
+	if out.ExitCode != ExitOK || out.Report == nil || out.Report.Path != "-" {
+		t.Fatalf("单独 - 不当 stdin，应解析为相对路径：%+v", out)
+	}
+}
+
+func TestParseBadPercentKeepsRaw(t *testing.T) {
+	out := Parse("https://example.com/?q=%zz")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d", out.ExitCode)
+	}
+	if len(out.Report.Query) != 1 || out.Report.Query[0].Value != "%zz" {
+		t.Fatalf("query=%+v", out.Report.Query)
+	}
+}

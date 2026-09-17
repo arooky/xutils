@@ -1,0 +1,62 @@
+package output
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/xutils/xutils-go/internal/urlx/core"
+)
+
+func TestFormatResultComponents(t *testing.T) {
+	s := FormatResult(&core.ParseReport{
+		Scheme:   "https",
+		User:     "user",
+		Host:     "example.com",
+		Port:     "8443",
+		Path:     "/api",
+		Query:    []core.QueryPair{{Key: "a", Value: "1"}},
+		Fragment: "result",
+	}, false)
+	for _, want := range []string{
+		"scheme: https",
+		"user: user",
+		"host: example.com",
+		"port: 8443",
+		"path: /api",
+		"query:",
+		"  a = 1",
+		"fragment: result",
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("缺少 %q，得到 %q", want, s)
+		}
+	}
+	if strings.Contains(s, "password:") || strings.Contains(s, "opaque:") {
+		t.Errorf("空可选字段不应出现：%q", s)
+	}
+}
+
+func TestFormatResultQuietNormalized(t *testing.T) {
+	s := FormatResult(&core.ParseReport{Normalized: "https://example.com/"}, true)
+	if s != "https://example.com/" {
+		t.Errorf("quiet=%q", s)
+	}
+}
+
+func TestFormatResultAlwaysListsCoreFields(t *testing.T) {
+	s := FormatResult(&core.ParseReport{Path: "/api"}, false)
+	for _, want := range []string{"scheme: ", "host: ", "port: ", "path: /api"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("缺少 %q，得到 %q", want, s)
+		}
+	}
+}
+
+func TestColorizeNoColorPreservesText(t *testing.T) {
+	if Colorize("x", KindFatal, false) != "x" {
+		t.Fatal("无色不得丢信息")
+	}
+	if !strings.Contains(Colorize("x", KindFatal, true), "x") {
+		t.Fatal("着色不得丢信息")
+	}
+}
