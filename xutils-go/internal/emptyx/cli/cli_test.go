@@ -1,0 +1,148 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/xutils/xutils-go/internal/emptyx/core"
+	"github.com/xutils/xutils-go/internal/emptyx/output"
+)
+
+func runCLI(args ...string) (stdout, stderr string, exit int) {
+	var out, errb bytes.Buffer
+	exit = Run(args, &out, &errb, false)
+	return out.String(), errb.String(), exit
+}
+
+func TestHelpAndVersion(t *testing.T) {
+	out, _, exit := runCLI("--help")
+	if exit != 0 {
+		t.Fatalf("help exit=%d", exit)
+	}
+	for _, s := range []string{
+		"emptyx samples/fixtures/tree",
+		"emptyx --json samples/fixtures/tree",
+		"扫描成功（含 0 条空项）",
+	} {
+		if !strings.Contains(out, s) {
+			t.Errorf("help 缺少 %q", s)
+		}
+	}
+	out, errb, exit := runCLI("-V")
+	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.1.0" {
+		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
+	}
+}
+
+func TestUsageAndInvalid(t *testing.T) {
+	out, _, exit := runCLI("--json", "--nope")
+	if exit != core.ExitUsage {
+		t.Fatalf("未知 flag exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Error == nil || env.Error.Code != core.CodeUsageError {
+		t.Fatalf("envelope=%+v", env)
+	}
+
+	out, _, exit = runCLI("--json", "")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("空路径 exit=%d out=%s", exit, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Error == nil || env.Error.Code != core.CodeInvalidInput {
+		t.Fatalf("envelope=%+v", env)
+	}
+}
+
+func TestJSONNotFound(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "no-such-emptyx-path")
+	out, _, exit := runCLI("--json", missing)
+	if exit != core.ExitNotFound {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeNotFound {
+		t.Fatalf("%+v", env)
+	}
+}
+
+func TestJSONAndHumanFromTemp(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "z.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "n.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, errb, exit := runCLI("--json", root)
+	if exit != core.ExitOK {
+		t.Fatalf("json exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Error != nil || env.Result == nil {
+		t.Fatalf("%+v", env)
+	}
+	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.1.0" {
+		t.Fatalf("header=%+v", env)
+	}
+	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 1 || len(env.Result.Items) != 2 {
+		t.Fatalf("result=%+v", env.Result)
+	}
+
+	out, errb, exit = runCLI(root)
+	if exit != core.ExitOK {
+		t.Fatalf("human exit=%d err=%q", exit, errb)
+	}
+	if !strings.Contains(out, "file\t") || !strings.Contains(out, "dir\t") {
+		t.Fatalf("人类轨应含 kind<TAB>：%q", out)
+	}
+	if strings.Contains(errb, "emptyx:") {
+		t.Fatalf("默认 stderr 应空：%q", errb)
+	}
+
+	out, errb, exit = runCLI("-q", root)
+	if exit != 0 {
+		t.Fatalf("quiet exit=%d", exit)
+	}
+	if strings.Contains(out, "file\t") {
+		t.Fatalf("-q 不应含 kind：%q", out)
+	}
+	if !strings.Contains(out, "z.txt") {
+		t.Fatalf("-q 应含路径：%q", out)
+	}
+
+	_, errb, exit = runCLI("-v", "--no-color", root)
+	if exit != 0 {
+		t.Fatalf("verbose exit=%d", exit)
+	}
+	if !strings.Contains(errb, "visited") {
+		t.Fatalf("-v 应写摘要：%q", errb)
+	}
+}
+
+func TestNoColorFlagAccepted(t *testing.T) {
+	root := t.TempDir()
+	_, _, exit := runCLI("--no-color", root)
+	if exit != 0 {
+		t.Fatalf("--no-color exit=%d", exit)
+	}
+}

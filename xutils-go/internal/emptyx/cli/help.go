@@ -1,0 +1,32 @@
+package cli
+
+// 帮助文本：一句话定位 + USAGE + 示例即契约 + 退出码表（conventions §1.3 / 设计文档 §2.4、§3）。
+
+const helpHeader = `emptyx — 空文件与空目录检查器
+
+检查用户指定路径下的零字节文件与空目录并列出。默认只读、不删除。
+不统计体积（sizex），不读文本做行统计（linex）。
+
+用法：
+  emptyx [选项] [路径...]
+
+`
+
+const helpExamples = `示例：
+  # 扫描仓库夹具树（该夹具无空项，stdout 空仍为成功）
+  emptyx samples/fixtures/tree
+  #   stdout 空                                                        退出码 0
+
+  # JSON 机器轨
+  emptyx --json samples/fixtures/tree
+  #   {"tool":"emptyx","version":"0.1.0","command":"emptyx","ok":true,...}
+
+退出码：
+  0 扫描成功（含 0 条空项）
+  1 深层遍历部分失败（仍输出已发现项）
+  2 用法错误（未知 flag）
+  3 输入无效（空路径字符串）
+  4 顶层路径不存在
+  5 顶层路径权限不足
+
+`

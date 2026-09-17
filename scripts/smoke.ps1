@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
-    sizex / retryx / waitx / portcheck / dnsx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
+    sizex / retryx / waitx / portcheck / dnsx / emptyx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
@@ -14,10 +14,10 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / sizex / retryx / waitx / portcheck / dnsx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / sizex / retryx / waitx / portcheck / dnsx / emptyx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx），
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx），
     C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile）。
 
 .PARAMETER Generate
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -435,6 +435,7 @@ $needRetryx = $Tool -in 'retryx', 'all'
 $needWaitx = $Tool -in 'waitx', 'all'
 $needPortcheck = $Tool -in 'portcheck', 'all'
 $needDnsx = $Tool -in 'dnsx', 'all'
+$needEmptyx = $Tool -in 'emptyx', 'all'
 $needHashx = $Tool -in 'hashx', 'all'
 $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
@@ -458,6 +459,8 @@ $Portcheck = if ($needPortcheck) { Resolve-GoToolPath -Name portcheck -ForceBuil
 $PortcheckSkipReason = 'portcheck 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Dnsx = if ($needDnsx) { Resolve-GoToolPath -Name dnsx -ForceBuild:$Build } else { $null }
 $DnsxSkipReason = 'dnsx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
+$Emptyx = if ($needEmptyx) { Resolve-GoToolPath -Name emptyx -ForceBuild:$Build } else { $null }
+$EmptyxSkipReason = 'emptyx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Hashx = if ($needHashx) { Resolve-CppToolPath -Name hashx -ForceBuild:$Build } else { $null }
 $HashxSkipReason = 'hashx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 $Headx = if ($needHeadx) { Resolve-CppToolPath -Name headx -ForceBuild:$Build } else { $null }
@@ -488,6 +491,7 @@ if ($needRetryx) { Write-Note "retryx：$Retryx" }
 if ($needWaitx) { Write-Note "waitx ：$Waitx" }
 if ($needPortcheck) { Write-Note "portcheck：$Portcheck" }
 if ($needDnsx) { Write-Note "dnsx ：$Dnsx" }
+if ($needEmptyx) { Write-Note "emptyx：$Emptyx" }
 if ($needHashx) { Write-Note "hashx ：$Hashx" }
 if ($needHeadx) { Write-Note "headx ：$Headx" }
 if ($needEncx) { Write-Note "encx  ：$Encx" }
@@ -1122,6 +1126,58 @@ if ($needDnsx) {
         }
 }
 
+# ---------------------------------------------------------------- emptyx 用例
+#
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 emptyx 最小用例，不改已发布工具行为。
+
+if ($needEmptyx) {
+    Write-Section 'emptyx'
+
+    Invoke-Case -Name '--version 输出' -Exe $Emptyx -Expect 0 `
+        -CliArgs @('--version') `
+        -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.1.0' }
+
+    Invoke-Case -Name '--help 含示例' -Exe $Emptyx -Expect 0 `
+        -CliArgs @('--help') `
+        -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'emptyx samples/fixtures/tree' }
+
+    Invoke-Case -Name 'tree 夹具无空项' -Exe $Emptyx -Expect 0 `
+        -CliArgs @($Tree) `
+        -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+        -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
+
+    Invoke-Case -Name '--json tree ok=true items 空' -Exe $Emptyx -Expect 0 `
+        -CliArgs @('--json', $Tree) `
+        -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'emptyx' -and $o.command -eq 'emptyx' -and
+                $o.version -eq '0.1.0' -and $null -eq $o.error -and
+                $o.result.empty_files -eq 0 -and $o.result.empty_dirs -eq 0 -and
+                @($o.result.items).Count -eq 0
+        }
+
+    $emptyxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("emptyx-smoke-" + [guid]::NewGuid().ToString('N'))
+    try {
+        [void](New-Item -ItemType Directory -Path (Join-Path $emptyxTmp 'empty') -Force)
+        [System.IO.File]::WriteAllBytes((Join-Path $emptyxTmp 'z.txt'), @())
+        Invoke-Case -Name '临时空文件与空目录' -Exe $Emptyx -Expect 0 `
+            -CliArgs @('--json', $emptyxTmp) `
+            -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.empty_files -eq 1 -and $o.result.empty_dirs -eq 1
+            }
+    }
+    finally {
+        if (Test-Path -LiteralPath $emptyxTmp) {
+            Remove-Item -LiteralPath $emptyxTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 # ---------------------------------------------------------------- hashx 用例
 
 if ($needHashx) {
@@ -1289,6 +1345,7 @@ if ($Json) {
         waitx        = $Waitx
         portcheck    = $Portcheck
         dnsx         = $Dnsx
+        emptyx       = $Emptyx
         hashx        = $Hashx
         headx        = $Headx
         encx         = $Encx
