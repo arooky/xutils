@@ -1,6 +1,6 @@
 # hashx — 文件哈希与目录清单工具
 
-> 状态：v0.1 已发布 · 技术栈：C++（CMake + vcpkg，C++ 线首个工具）· 版本目标：0.1.0 · 日期：2026-09-16
+> 状态：v0.1.1 已发布 · 技术栈：C++（CMake + vcpkg，C++ 线首个工具）· 版本目标：0.1.1 · 日期：2026-09-17
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版 file/compare，第二阶段 manifest/verify。本 v0.1 将两阶段合成最小可用集——**哈希与清单，只读**——作为 C++ 项目（`xutils-cpp/`）的锚点样例：流式读文件、哈希算法、清单格式、双轨输出。
 > CMake 根与 vcpkg.json 已落地（§7.1 / §9.3）；`scripts/smoke.ps1` 已纳入 hashx。`.github/workflows/release-cpp.yml` 以 `hashx-v*` 触发 win-x64 编译与 `--version`/`--help` 冒烟。四子命令 `hash` / `compare` / `manifest` / `verify` 已按本文契约实现。
@@ -31,6 +31,7 @@ hashx <subcommand> [options] [args]
 | 阶段 | 子命令 / 能力 | 说明 |
 |------|--------------|------|
 | **v0.1（第一版）** | `hash` `compare` `manifest` `verify`；算法 `md5`/`sha1`/`sha256`/`sha512`（默认 `sha256`）；只读；双轨输出 | 最小可用集，本文档定稿范围 |
+| **v0.1.1（补丁）** | 单文件 `manifest`：`root` 为父目录或 `"."`，`path` 为文件名，与 `verify` 的 join 规则一致 | 不扩命令面；对齐已有标签 `hashx-v0.1.1` |
 | v0.2+（扩展，仅记录不实现） | `diff`（两目录清单对比）、`duplicates`、`--fast`/`--quick`、BLAKE3、GNU `-c` 严格多余文件、`--follow` 目录链接、进度条、写盘 `-o` | 见 §10 |
 
 ### 2.1 全局 flag（继承全局契约）
@@ -41,7 +42,7 @@ hashx <subcommand> [options] [args]
 | `-q, --quiet` | 只输出结果本身：`hash` 仅打印摘要 hex；`compare` 无 stdout（只靠退出码）；`manifest` 仅文件行、无合计；`verify` 仅打印未通过的路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件大小与耗时；可叠加 `-vv` 追加已读字节（进度感，非 TTY 动画）。stdout 结果轨不受 verbose 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅用于 `verify` 人类轨的 OK/FAILED 标签，无色时改为纯文本 `OK`/`FAILED`，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `hashx 0.1.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `hashx 0.1.1` |
 | `-a, --algorithm <name>` | 哈希算法：`md5` · `sha1` · `sha256`（默认）· `sha512`。大小写不敏感，JSON 与人类轨一律输出小写规范名。非法取值 → 退出码 **2**。`verify` 读 JSON 清单时以清单内算法为准；若同时传入本 flag 且与清单不一致 → 退出码 **2** |
 
 **不提供 `--dry-run`**：hashx 是只读工具，无任何修改系统状态的操作（清单不写盘），故 `--dry-run` 无意义、不实现。
@@ -95,7 +96,7 @@ hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/READ
 
 ### 2.4 `manifest <root>` — 为目录（或单文件）生成清单
 
-递归收集 `root` 下普通文件，按同一算法哈希，产出确定性清单。`root` 为普通文件时，清单仅含该文件一条（`path` 为其文件名）。
+递归收集 `root` 下普通文件，按同一算法哈希，产出确定性清单。`root` 为普通文件时，清单仅含该文件一条：JSON `result.root` 为该文件的**父目录**（输入无父路径时为 `"."`），`files[].path` 为文件名（不含目录），以便 `verify` 按 `join(root, path)` 拼回原文件。
 
 ```bash
 hashx manifest samples/fixtures/tree
@@ -218,7 +219,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "hashx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "hash",
   "ok": true,
   "result": {
@@ -242,7 +243,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "hashx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "hash",
   "ok": false,
   "result": {
@@ -266,7 +267,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "hashx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "compare",
   "ok": false,
   "result": {
@@ -308,7 +309,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 |------|------|------|
 | `schema` | string | 恒为 `hashx/manifest/v1` |
 | `algorithm` | string | 小写规范名 |
-| `root` | string | 输入的 root 原样回显 |
+| `root` | string | 用于 `verify` 拼接的根：目录输入时为该目录路径；单文件时为父目录（无父路径则为 `"."`），**不是**把输入路径原样回显 |
 | `file_count` | integer | `files` 长度 |
 | `files` | array | `{ path, size, hash }`，path 为 `/` 相对路径，已排序 |
 | `errors` | array | 跳过项 `{ path, code, message }`，无则 `[]` |
@@ -475,6 +476,7 @@ xutils-cpp/
 - `hash` 多文件、`-q` 只输出 hex、`-` stdin。
 - `compare` 相等 0 / 不等 1。
 - `manifest` 相对路径 `/`、排序稳定、`--json` 含 `schema`。
+- 单文件 `manifest`：JSON `root` 为父目录（或 `"."`），`path` 为文件名；落盘后 `verify` 退出 0。
 - `verify` 全匹配 0；故意改一字节后 mismatch 1。
 - `--help` 示例与测试一一对应（conventions §6）。
 
@@ -510,7 +512,7 @@ xutils-cpp/
 - 目标：`win-x64` 优先，其次 `linux-x64`，`osx-arm64` 按需（conventions §7）。
 - **C++ 不交叉编译作为发布手段**：须在对应平台编译。交叉编译成功 ≠ 该平台运行验证通过（AGENTS 铁律）。
 - .NET Native AOT 规则（§9）不适用；无 IL 警告、无源生成 JSON。
-- `-V/--version` 输出 `hashx 0.1.0`。独立附注标签 `hashx-v0.1.0`。
+- `-V/--version` 输出 `hashx 0.1.1`。独立附注标签 `hashx-v0.1.1`。
 
 | 目标 | 产物命名 |
 |------|----------|

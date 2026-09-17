@@ -63,7 +63,18 @@ ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm) {
     }
 
     if (!std::filesystem::is_directory(lst) && !is_directory_link(root_path)) {
-        // 单文件：清单仅含文件名
+        // 单文件：root 设为父目录，verify 拼接 root/filename 才正确
+        auto parent = root_path.parent_path();
+        if (parent.empty()) {
+            out.root = ".";
+        } else {
+#ifdef _WIN32
+            auto u8 = parent.u8string();
+            out.root = std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+#else
+            out.root = parent.string();
+#endif
+        }
         const auto name = [&] {
             auto u8 = root_path.filename().generic_u8string();
             return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());

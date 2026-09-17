@@ -239,12 +239,12 @@ constexpr const char* kAbcSha256 =
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.1.0") {
+TEST_CASE("hashx -V 输出 hashx 0.1.1") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.1.0") != std::string::npos);
+    CHECK(out.find("hashx 0.1.1") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -279,7 +279,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.1.0");
+    CHECK(j["version"] == "0.1.1");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -407,6 +407,43 @@ TEST_CASE("§2.7 示例 4：manifest + verify 闭环") {
     CHECK(v.exit_code == 0);
     CHECK(strip_cr(v.out).find("OK") != std::string::npos);
     CHECK(strip_cr(v.out).find("FAILED") == std::string::npos);
+}
+
+TEST_CASE("单文件 manifest root 为父目录且 verify 闭环") {
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "hashx-v011-onefile";
+    std::error_code ec;
+    std::filesystem::create_directories(tmp_dir, ec);
+    const auto one = tmp_dir / "only.txt";
+    {
+        std::ofstream out(one, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << "abc";
+    }
+    const auto man = run_hashx({"manifest", "--json", one.string()});
+    REQUIRE(man.exit_code == 0);
+    const auto j = nlohmann::json::parse(man.out);
+    CHECK(j["result"]["schema"] == "hashx/manifest/v1");
+    CHECK(j["result"]["file_count"] == 1);
+    REQUIRE(j["result"]["files"].is_array());
+    REQUIRE(j["result"]["files"].size() == 1);
+    const auto name_u8 = one.filename().generic_u8string();
+    const std::string expect_name(reinterpret_cast<const char*>(name_u8.data()), name_u8.size());
+    CHECK(j["result"]["files"][0]["path"] == expect_name);
+    const auto actual_root = path_from_utf8(j["result"]["root"].get<std::string>());
+    CHECK((actual_root == one.parent_path() || actual_root == std::filesystem::path(".")));
+    CHECK(actual_root != one);
+
+    const auto man_path = tmp_dir / "one.hashes.json";
+    {
+        std::ofstream out(man_path, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << man.out;
+    }
+    const auto v = run_hashx({"verify", man_path.string()});
+    CHECK(v.exit_code == 0);
+    CHECK(strip_cr(v.out).find("OK") != std::string::npos);
+    CHECK(strip_cr(v.out).find("FAILED") == std::string::npos);
+    std::filesystem::remove_all(tmp_dir, ec);
 }
 
 TEST_CASE("verify 改一字节 mismatch → 退出码 1") {
