@@ -1,6 +1,6 @@
 # encx — 文本编码与换行检查/转换
 
-> 状态：v0.1 已发布 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.1.0 · 日期：2026-09-16
+> 状态：v0.1.1 已发布 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.1.1 · 日期：2026-09-17
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已追加 encx（§9.2）。vcpkg 追加 libiconv（仅 GBK）。
 
@@ -32,6 +32,7 @@ JSON envelope 的 `command` 为子命令名（`inspect` / `convert` / `newline`�
 | 阶段 | 子命令 / 能力 | 说明 |
 |------|--------------|------|
 | **v0.1（第一版）** | `inspect` `convert` `newline`；白名单五编码；`--dry-run`；目录递归；双轨输出 | 最小可用集，本文档定稿范围 |
+| **v0.1.1（补丁）** | `utf-16le`/`utf-16be` 写回无 BOM（BOM 仅作 detect 信号）；`convert`/`newline` 遇 `-` 在写盘前退出 2 | 不扩命令面；对齐已有标签 `encx-v0.1.1` |
 | v0.2+（扩展，仅记录不实现） | `find`、`--control-characters`、stdin 过滤器、gb18030、备份、`--exclude` | 见 §10 |
 
 ### 2.1 全局 flag（继承全局契约）
@@ -42,7 +43,7 @@ JSON envelope 的 `command` 为子命令名（`inspect` / `convert` / `newline`�
 | `-q, --quiet` | 只输出结果本身：`inspect` 每文件一行 `path encoding newline`；`convert`/`newline` 只打印发生（或 dry-run 将发生）变更的路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 size / 检测备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀人类轨 Encoding/Newline 标签，无色时键名与取值仍在 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.1.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.1.1` |
 | `--dry-run` | **仅 `convert` / `newline`**：报告将改哪些文件，不写盘。`inspect` 只读，不提供本 flag |
 
 ### 2.2 编码名
@@ -57,7 +58,7 @@ Canonical（JSON 与 `--from`/`--to` 输出一律小写）：
 
 - `utf-8`：无 BOM；若源有 UTF-8 BOM 则剥离
 - `utf-8-bom`：写入 `EF BB BF`
-- `utf-16le` / `utf-16be`：分别写入 `FF FE` / `FE FF`
+- `utf-16le` / `utf-16be`：**不写 BOM**（不以 `FF FE` / `FE FF` 开头）。BOM 只作为 `inspect`/`detect` 的识别信号（有则报 `utf-16le`/`utf-16be`；无则走 NUL 启发式）
 - `gbk`：无 BOM
 
 `utf-8` 与 `utf-8-bom` **严格区分**（`--expect-encoding` 亦然）。
@@ -195,7 +196,7 @@ v0.1 实际可能出现的退出码：**0、1、2、3、4、5**。
 ```json
 {
   "tool": "encx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "inspect",
   "ok": true,
   "result": { "files": [] },
@@ -298,7 +299,7 @@ xutils-cpp/
 ### 8.1 核心单元测试
 
 - 空缓冲 → utf-8 / none / valid_utf8
-- UTF-8 BOM、UTF-16LE BOM 往返
+- UTF-8 BOM；UTF-16LE/BE encode 不以 BOM 开头，无 BOM 仍能 detect + decode 往返
 - 严格 UTF-8 拒绝过长编码
 - LF / CRLF / mixed 检测与 `rewrite_newlines` 不在末尾添换行
 - GBK「中文」往返（libiconv）
@@ -311,6 +312,7 @@ xutils-cpp/
 - `--expect-encoding utf-8` 成功；对 utf-8-bom 文件 expect utf-8 → 1
 - `--json` envelope 字段
 - 零路径 / 未知 flag / 缺 `--to` → 2
+- `convert` / `newline` 路径含 `-` → 2（`usage_error`）；不带 `--dry-run` 时夹真实文件，断言写盘前退出、字节不变
 - 不存在 → 4
 - 临时文件：utf-8 → utf-8-bom 实写再 inspect；newline LF→CRLF 实写；binary 单文件 convert → 3
 - `--help` 示例字符串与测试一一对应
@@ -325,7 +327,7 @@ xutils-cpp/
 ### 9.1 单文件二进制
 
 - 产物：`encx.exe` / `encx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `encx 0.1.0`。独立附注标签 `encx-v0.1.0`。
+- `-V/--version` 输出 `encx 0.1.1`。独立附注标签 `encx-v0.1.1`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

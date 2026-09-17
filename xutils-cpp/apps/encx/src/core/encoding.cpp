@@ -147,14 +147,16 @@ bool decode_utf16(std::span<const std::byte> bytes, bool le, bool skip_bom, std:
     return true;
 }
 
-void encode_utf16(std::string_view utf8, bool le, std::vector<std::byte>& out) {
+void encode_utf16(std::string_view utf8, bool le, bool emit_bom, std::vector<std::byte>& out) {
     out.clear();
-    if (le) {
-        out.push_back(std::byte{0xff});
-        out.push_back(std::byte{0xfe});
-    } else {
-        out.push_back(std::byte{0xfe});
-        out.push_back(std::byte{0xff});
+    if (emit_bom) {
+        if (le) {
+            out.push_back(std::byte{0xff});
+            out.push_back(std::byte{0xfe});
+        } else {
+            out.push_back(std::byte{0xfe});
+            out.push_back(std::byte{0xff});
+        }
     }
     const auto bytes = std::span<const std::byte>(reinterpret_cast<const std::byte*>(utf8.data()), utf8.size());
     std::size_t i = 0;
@@ -510,10 +512,10 @@ std::optional<std::vector<std::byte>> encode_from_utf8(std::string_view utf8, En
             return out;
         }
         case Encoding::Utf16Le:
-            encode_utf16(utf8, true, out);
+            encode_utf16(utf8, true, false, out);
             return out;
         case Encoding::Utf16Be:
-            encode_utf16(utf8, false, out);
+            encode_utf16(utf8, false, false, out);
             return out;
         case Encoding::Gbk: {
             std::string gbk;

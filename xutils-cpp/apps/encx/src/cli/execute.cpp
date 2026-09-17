@@ -221,13 +221,16 @@ output::Report exec_convert(const GlobalOptions& /*opts*/, const std::vector<std
         return report;
     }
 
+    // 预校验：convert 不支持 stdin，在进入 I/O 前统一拒绝
     for (const auto& p : paths) {
         if (p == "-") {
-            auto f = fail_file("-", "usage_error", "convert 不支持 stdin（v0.1）", core::kExitUsage);
-            bump(report, f.exit_code);
-            report.files.push_back(std::move(f));
-            continue;
+            report.exit_code = core::kExitUsage;
+            report.error = output::ErrorInfo{"usage_error", "convert 不支持 stdin（v0.1）"};
+            return report;
         }
+    }
+
+    for (const auto& p : paths) {
         auto listed = core::list_targets(p);
         if (listed.failed_top) {
             auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
@@ -322,13 +325,16 @@ output::Report exec_newline(const GlobalOptions& /*opts*/, const std::vector<std
         return report;
     }
 
+    // 预校验：newline 不支持 stdin，在进入 I/O 前统一拒绝
     for (const auto& p : paths) {
         if (p == "-") {
-            auto f = fail_file("-", "usage_error", "newline 不支持 stdin（v0.1）", core::kExitUsage);
-            bump(report, f.exit_code);
-            report.files.push_back(std::move(f));
-            continue;
+            report.exit_code = core::kExitUsage;
+            report.error = output::ErrorInfo{"usage_error", "newline 不支持 stdin（v0.1）"};
+            return report;
         }
+    }
+
+    for (const auto& p : paths) {
         auto listed = core::list_targets(p);
         if (listed.failed_top) {
             auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);

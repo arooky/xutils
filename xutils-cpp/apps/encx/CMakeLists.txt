@@ -1,5 +1,5 @@
 # encx 可执行文件 + 可单测的 core/output 静态库。
-set(ENCX_VERSION_VALUE "0.1.0")
+set(ENCX_VERSION_VALUE "0.1.1")
 
 find_package(Iconv REQUIRED)
 

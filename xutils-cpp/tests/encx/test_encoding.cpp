@@ -46,15 +46,31 @@ TEST_CASE("UTF-8 BOM") {
     CHECK(d.newline == Newline::Lf);
 }
 
-TEST_CASE("UTF-16LE BOM 往返") {
-    const auto encoded = encode_from_utf8("hi\n", Encoding::Utf16Le);
-    REQUIRE(encoded);
-    const auto d = detect(*encoded);
-    CHECK(d.encoding == Encoding::Utf16Le);
-    CHECK(d.newline == Newline::Lf);
-    const auto back = decode_to_utf8(*encoded, Encoding::Utf16Le);
-    REQUIRE(back.ok);
-    CHECK(back.utf8 == "hi\n");
+TEST_CASE("utf-16le/be encode 不以 BOM 开头且可 detect 往返") {
+    const auto le = encode_from_utf8("hi\n", Encoding::Utf16Le);
+    REQUIRE(le);
+    REQUIRE(le->size() >= 2);
+    const bool le_bom = (*le)[0] == std::byte{0xff} && (*le)[1] == std::byte{0xfe};
+    CHECK_FALSE(le_bom);
+    const auto dle = detect(*le);
+    CHECK(dle.encoding == Encoding::Utf16Le);
+    CHECK(dle.bom_hex.empty());
+    CHECK(dle.newline == Newline::Lf);
+    const auto back_le = decode_to_utf8(*le, Encoding::Utf16Le);
+    REQUIRE(back_le.ok);
+    CHECK(back_le.utf8 == "hi\n");
+
+    const auto be = encode_from_utf8("hi\n", Encoding::Utf16Be);
+    REQUIRE(be);
+    REQUIRE(be->size() >= 2);
+    const bool be_bom = (*be)[0] == std::byte{0xfe} && (*be)[1] == std::byte{0xff};
+    CHECK_FALSE(be_bom);
+    const auto dbe = detect(*be);
+    CHECK(dbe.encoding == Encoding::Utf16Be);
+    CHECK(dbe.bom_hex.empty());
+    const auto back_be = decode_to_utf8(*be, Encoding::Utf16Be);
+    REQUIRE(back_be.ok);
+    CHECK(back_be.utf8 == "hi\n");
 }
 
 TEST_CASE("严格 UTF-8 拒绝过长编码") {

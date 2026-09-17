@@ -240,10 +240,10 @@ constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.1.0") {
+TEST_CASE("encx -V 输出 encx 0.1.1") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.1.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.1.1") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -263,6 +263,31 @@ TEST_CASE("零路径 inspect → 退出码 2") {
 TEST_CASE("未知 flag → 退出码 2") {
     const auto r = run_encx({"inspect", "--not-a-real-flag"});
     CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("convert 遇 - 在写盘前退出 2") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v011-dash.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write("hello\n", 6);
+    }
+    const auto before = read_file_bytes(tmp);
+    const auto r = run_encx({"convert", tmp.string(), "-", "--to", "utf-8-bom", "--json"});
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(read_file_bytes(tmp) == before);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("newline 遇 - 退出 2") {
+    const auto r = run_encx({"newline", "-", "--to", "lf", "--json"});
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "usage_error");
 }
 
 TEST_CASE("convert 缺 --to → 退出码 2") {
@@ -296,7 +321,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.1.0");
+    CHECK(j["version"] == "0.1.1");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
