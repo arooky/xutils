@@ -1,0 +1,112 @@
+package core
+
+import "testing"
+
+func strp(s string) *string { return &s }
+
+func baseDoc() *Document {
+	return &Document{
+		Schema:     SnapshotSchema,
+		CapturedAt: "2026-09-17T15:00:00Z",
+		OS:         "windows",
+		Arch:       "amd64",
+		Hostname:   "a",
+		PathSep:    ";",
+		Path:       []string{`C:\Windows`, `D:\Tools`},
+		Tools: []ToolEntry{
+			{Name: "git", Found: true, Path: strp(`C:\Git\git.exe`)},
+			{Name: "gcc", Found: false, Path: nil},
+		},
+		Env: []EnvEntry{
+			{Name: "JAVA_HOME", Set: true, Value: strp(`C:\Java\11`)},
+			{Name: "HOME", Set: false, Value: nil},
+		},
+	}
+}
+
+func TestDiffIgnoresHostnameAndTime(t *testing.T) {
+	l := baseDoc()
+	r := baseDoc()
+	r.CapturedAt = "2099-01-01T00:00:00Z"
+	r.Hostname = "other"
+	rep := DiffDocuments("a.json", "b.json", l, r)
+	if !rep.Identical {
+		t.Fatalf("元数据不应计入差异：%+v", rep)
+	}
+}
+
+func TestDiffWindowsPathSlashEqual(t *testing.T) {
+	l := baseDoc()
+	r := baseDoc()
+	r.Path = []string{`C:/Windows`, `D:\Tools`}
+	rep := DiffDocuments("a.json", "b.json", l, r)
+	if !rep.Identical || !rep.Path.Equal {
+		t.Fatalf("Windows / 与 \\ 应相同：%+v", rep.Path)
+	}
+}
+
+func TestDiffPathReorderAndAdd(t *testing.T) {
+	l := baseDoc()
+	r := baseDoc()
+	r.Path = []string{`D:\Tools`, `C:\Windows`}
+	rep := DiffDocuments("a.json", "b.json", l, r)
+	if rep.Identical || !rep.Path.Reordered || len(rep.Path.Added) != 0 {
+		t.Fatalf("应检测重排：%+v", rep.Path)
+	}
+
+	r.Path = []string{`C:\Windows`, `E:\New`}
+	rep = DiffDocuments("a.json", "b.json", l, r)
+	if rep.Path.Reordered || len(rep.Path.Removed) != 1 || len(rep.Path.Added) != 1 {
+		t.Fatalf("增删：%+v", rep.Path)
+	}
+}
+
+func TestDiffToolsAndEnv(t *testing.T) {
+	l := baseDoc()
+	r := baseDoc()
+	r.Tools = []ToolEntry{
+		{Name: "git", Found: true, Path: strp(`C:/Git/git.exe`)}, // 同路径
+		{Name: "gcc", Found: true, Path: strp(`C:\mingw\gcc.exe`)},
+	}
+	r.Env = []EnvEntry{
+		{Name: "JAVA_HOME", Set: true, Value: strp(`C:\Java\17`)},
+		{Name: "HOME", Set: true, Value: strp(`/home/dev`)},
+	}
+	rep := DiffDocuments("a.json", "b.json", l, r)
+	if rep.Identical {
+		t.Fatal("应有工具/环境差异")
+	}
+	if len(rep.Tools) != 1 || rep.Tools[0].Name != "gcc" || rep.Tools[0].Change != ChangeOnlyRight {
+		t.Fatalf("gcc only_right：%+v", rep.Tools)
+	}
+	got := map[string]string{}
+	for _, e := range rep.Env {
+		got[e.Name] = e.Change
+	}
+	if got["JAVA_HOME"] != ChangeChanged || got["HOME"] != ChangeOnlyRight {
+		t.Fatalf("env：%+v", rep.Env)
+	}
+}
+
+func TestDiffOSChanged(t *testing.T) {
+	l := baseDoc()
+	r := baseDoc()
+	r.OS = "linux"
+	rep := DiffDocuments("a.json", "b.json", l, r)
+	if !rep.OSChanged || rep.Identical {
+		t.Fatalf("%+v", rep)
+	}
+}
+
+func TestUnixPathNotFolded(t *testing.T) {
+	l := baseDoc()
+	l.OS = "linux"
+	l.Path = []string{"/Usr/bin"}
+	r := baseDoc()
+	r.OS = "linux"
+	r.Path = []string{"/usr/bin"}
+	rep := DiffDocuments("a.json", "b.json", l, r)
+	if rep.Path.Equal {
+		t.Fatal("Unix 大小写不同应算差异")
+	}
+}

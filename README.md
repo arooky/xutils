@@ -8,6 +8,7 @@ xutils 提供可独立使用的命令行工具。各命令支持文本和 JSON �
 |---|---|
 | diffline | [命令参考](docs/tools/diffline.md) |
 | dnsx | [命令参考](docs/tools/dnsx.md) |
+| driftx | [命令参考](docs/tools/driftx.md) |
 | emptyx | [命令参考](docs/tools/emptyx.md) |
 | encx | [命令参考](docs/tools/encx.md) |
 | envx | [命令参考](docs/tools/envx.md) |

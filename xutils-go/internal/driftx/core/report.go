@@ -1,0 +1,157 @@
+// Package core 是 driftx 的核心层：快照采集、结构化 diff 与数据模型。
+//
+// 独立于 sizex 的 internal/core 与 urlx 的 internal/urlx/core。禁止依赖 cli/output。
+package core
+
+const (
+	ToolName = "driftx"
+	Version  = "0.1.0"
+)
+
+const SnapshotSchema = "driftx.snapshot.v1"
+
+const (
+	ExitOK           = 0
+	ExitDiffer       = 1
+	ExitUsage        = 2
+	ExitInvalidInput = 3
+	ExitNotFound     = 4
+	ExitPermission   = 5
+)
+
+const (
+	CodeUsageError       = "usage_error"
+	CodeInvalidPath      = "invalid_path"
+	CodeNotAFile         = "not_a_file"
+	CodeInvalidSnapshot  = "invalid_snapshot"
+	CodeNotFound         = "not_found"
+	CodePermissionDenied = "permission_denied"
+	CodeNotIdentical     = "not_identical"
+)
+
+const (
+	ChangeOnlyLeft  = "only_left"
+	ChangeOnlyRight = "only_right"
+	ChangeChanged   = "changed"
+)
+
+// Error 是 driftx 自身的结构化错误。
+type Error struct {
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// ToolEntry 是快照中的一条工具 which。
+type ToolEntry struct {
+	Name  string  `json:"name"`
+	Found bool    `json:"found"`
+	Path  *string `json:"path"`
+}
+
+// EnvEntry 是快照中的一条环境变量。
+type EnvEntry struct {
+	Name  string  `json:"name"`
+	Set   bool    `json:"set"`
+	Value *string `json:"value"`
+}
+
+// Document 是磁盘上的快照文档（设计文档 §4.5），不含 CLI envelope。
+type Document struct {
+	Schema     string      `json:"schema"`
+	CapturedAt string      `json:"captured_at"`
+	OS         string      `json:"os"`
+	Arch       string      `json:"arch"`
+	Hostname   string      `json:"hostname"`
+	PathSep    string      `json:"path_separator"`
+	Path       []string    `json:"path"`
+	Tools      []ToolEntry `json:"tools"`
+	Env        []EnvEntry  `json:"env"`
+}
+
+// SnapshotReport 是 snapshot 子命令的 envelope.result。
+type SnapshotReport struct {
+	File       string    `json:"file"`
+	Written    bool      `json:"written"`
+	DryRun     bool      `json:"dry_run"`
+	PathCount  int       `json:"path_count"`
+	ToolsFound int       `json:"tools_found"`
+	ToolsTotal int       `json:"tools_total"`
+	EnvSet     int       `json:"env_set"`
+	EnvTotal   int       `json:"env_total"`
+	Snapshot   *Document `json:"snapshot"`
+}
+
+// PathDiff 是 PATH 条目的结构化差异。
+type PathDiff struct {
+	Equal     bool     `json:"equal"`
+	Reordered bool     `json:"reordered"`
+	Removed   []string `json:"removed"`
+	Added     []string `json:"added"`
+}
+
+// FieldChange 是工具或环境变量的一项差异。
+type FieldChange struct {
+	Name   string  `json:"name"`
+	Change string  `json:"change"`
+	Left   *string `json:"left"`
+	Right  *string `json:"right"`
+}
+
+// DiffReport 是 diff 子命令的 envelope.result。
+type DiffReport struct {
+	Left        string        `json:"left"`
+	Right       string        `json:"right"`
+	Identical   bool          `json:"identical"`
+	OSChanged   bool          `json:"os_changed"`
+	ArchChanged bool          `json:"arch_changed"`
+	Path        PathDiff      `json:"path"`
+	Tools       []FieldChange `json:"tools"`
+	Env         []FieldChange `json:"env"`
+}
+
+// Outcome 是一次命令的退出码、报告与顶层错误。
+type Outcome struct {
+	ExitCode int
+	Command  string
+	Snapshot *SnapshotReport
+	Diff     *DiffReport
+	Err      *Error
+}
+
+// Result 返回写入 envelope.result 的对象。
+func (o Outcome) Result() any {
+	if o.Snapshot != nil {
+		return o.Snapshot
+	}
+	if o.Diff != nil {
+		return o.Diff
+	}
+	return nil
+}
+
+func NewSnapshotReport(file string, dryRun bool, doc *Document) *SnapshotReport {
+	r := &SnapshotReport{
+		File:     file,
+		Written:  false,
+		DryRun:   dryRun,
+		Snapshot: doc,
+	}
+	if doc != nil {
+		r.PathCount = len(doc.Path)
+		r.ToolsTotal = len(doc.Tools)
+		r.EnvTotal = len(doc.Env)
+		for _, t := range doc.Tools {
+			if t.Found {
+				r.ToolsFound++
+			}
+		}
+		for _, e := range doc.Env {
+			if e.Set {
+				r.EnvSet++
+			}
+		}
+	}
+	return r
+}

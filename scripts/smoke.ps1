@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
-    sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
+    sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / driftx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile / pidofx（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
@@ -14,10 +14,10 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / hashx / headx / encx / proctree / watchfile / pidofx / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / driftx / hashx / headx / encx / proctree / watchfile / pidofx / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx / kvx / gitwhy / runx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx），
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx / kvx / gitwhy / runx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / driftx），
     C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile / pidofx）。
 
 .PARAMETER Generate
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'gitwhy', 'runx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'urlx', 'logx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'gitwhy', 'runx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'urlx', 'logx', 'driftx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -452,6 +452,7 @@ $needExitx = $Tool -in 'exitx', 'all'
 $needRecentx = $Tool -in 'recentx', 'all'
 $needUrlx = $Tool -in 'urlx', 'all'
 $needLogx = $Tool -in 'logx', 'all'
+$needDriftx = $Tool -in 'driftx', 'all'
 $needHashx = $Tool -in 'hashx', 'all'
 $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
@@ -486,6 +487,8 @@ $Urlx = if ($needUrlx) { Resolve-GoToolPath -Name urlx -ForceBuild:$Build } else
 $UrlxSkipReason = 'urlx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Logx = if ($needLogx) { Resolve-GoToolPath -Name logx -ForceBuild:$Build } else { $null }
 $LogxSkipReason = 'logx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
+$Driftx = if ($needDriftx) { Resolve-GoToolPath -Name driftx -ForceBuild:$Build } else { $null }
+$DriftxSkipReason = 'driftx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Hashx = if ($needHashx) { Resolve-CppToolPath -Name hashx -ForceBuild:$Build } else { $null }
 $HashxSkipReason = 'hashx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 $Headx = if ($needHeadx) { Resolve-CppToolPath -Name headx -ForceBuild:$Build } else { $null }
@@ -531,6 +534,7 @@ if ($needExitx) { Write-Note "exitx ：$Exitx" }
 if ($needRecentx) { Write-Note "recentx：$Recentx" }
 if ($needUrlx) { Write-Note "urlx  ：$Urlx" }
 if ($needLogx) { Write-Note "logx  ：$Logx" }
+if ($needDriftx) { Write-Note "driftx：$Driftx" }
 if ($needHashx) { Write-Note "hashx ：$Hashx" }
 if ($needHeadx) { Write-Note "headx ：$Headx" }
 if ($needEncx) { Write-Note "encx  ：$Encx" }
@@ -1586,6 +1590,58 @@ if ($needLogx) {
         -RequiresPath $Logx -SkipReason $LogxSkipReason
 }
 
+# ---------------------------------------------------------------- driftx 用例
+#
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 driftx 最小用例，不改已发布工具行为。
+
+if ($needDriftx) {
+    Write-Section 'driftx'
+
+    Invoke-Case -Name '--version 输出' -Exe $Driftx -Expect 0 `
+        -CliArgs @('--version') `
+        -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.1.0' }
+
+    Invoke-Case -Name '--help 含示例' -Exe $Driftx -Expect 0 `
+        -CliArgs @('--help') `
+        -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx diff before.json after.json' }
+
+    $driftxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("driftx-smoke-" + [guid]::NewGuid().ToString('N'))
+    try {
+        [void](New-Item -ItemType Directory -Path $driftxTmp -Force)
+        $snap = Join-Path $driftxTmp 'env.json'
+        Invoke-Case -Name 'snapshot 写出 JSON' -Exe $Driftx -Expect 0 `
+            -CliArgs @('--json', 'snapshot', $snap) `
+            -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.tool -eq 'driftx' -and $o.command -eq 'snapshot' -and
+                    $o.version -eq '0.1.0' -and $null -eq $o.error -and
+                    $o.result.written -eq $true -and $o.result.snapshot.schema -eq 'driftx.snapshot.v1' -and
+                    (Test-Path -LiteralPath $snap)
+            }
+
+        $left = Join-Path $driftxTmp 'before.json'
+        $right = Join-Path $driftxTmp 'after.json'
+        Invoke-Case -Name 'snapshot before.json' -Exe $Driftx -Expect 0 `
+            -CliArgs @('snapshot', $left) `
+            -RequiresPath $Driftx -SkipReason $DriftxSkipReason
+        Invoke-Case -Name 'snapshot after.json' -Exe $Driftx -Expect 0 `
+            -CliArgs @('snapshot', $right) `
+            -RequiresPath $Driftx -SkipReason $DriftxSkipReason
+        Invoke-Case -Name 'diff 无差异退出 0' -Exe $Driftx -Expect 0 `
+            -CliArgs @('diff', $left, $right) `
+            -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
+            -Validate { param($r) $r.StdOut -match 'identical  true' }
+    }
+    finally {
+        if (Test-Path -LiteralPath $driftxTmp) {
+            Remove-Item -LiteralPath $driftxTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+}
+
 # ---------------------------------------------------------------- hashx 用例
 
 if ($needHashx) {
@@ -1793,6 +1849,7 @@ if ($Json) {
         recentx      = $Recentx
         urlx         = $Urlx
         logx         = $Logx
+        driftx       = $Driftx
         hashx        = $Hashx
         headx        = $Headx
         encx         = $Encx
