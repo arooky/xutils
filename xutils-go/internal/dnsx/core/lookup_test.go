@@ -1,0 +1,154 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"net"
+	"testing"
+	"time"
+)
+
+func TestLookupInjectedSuccess(t *testing.T) {
+	t.Parallel()
+	fixed := time.Date(2026, 9, 16, 12, 0, 0, 0, time.UTC)
+	n := 0
+	now := func() time.Time {
+		n++
+		return fixed.Add(time.Duration(n) * time.Millisecond)
+	}
+	out := Lookup(context.Background(), Options{
+		Name:    "localhost",
+		Types:   []string{"A", "AAAA"},
+		Timeout: time.Second,
+		Now:     now,
+		Lookup: func(ctx context.Context, network, host string) ([]net.IP, error) {
+			if network != "ip" || host != "localhost" {
+				t.Fatalf("lookup %s %s", network, host)
+			}
+			return []net.IP{
+				net.ParseIP("::1"),
+				net.ParseIP("127.0.0.1"),
+				net.ParseIP("127.0.0.1"),
+			}, nil
+		},
+	})
+	if out.ExitCode != ExitOK || out.Err != nil || out.Report == nil {
+		t.Fatalf("应成功：%+v", out)
+	}
+	if len(out.Report.Records) != 2 {
+		t.Fatalf("去重后两条：%+v", out.Report.Records)
+	}
+	if out.Report.Records[0].Type != "A" || out.Report.Records[0].Value != "127.0.0.1" {
+		t.Fatalf("A 应在前：%+v", out.Report.Records)
+	}
+	if out.Report.Records[1].Type != "AAAA" || out.Report.Records[1].Value != "::1" {
+		t.Fatalf("AAAA：%+v", out.Report.Records)
+	}
+	if out.Report.ElapsedMs <= 0 {
+		t.Fatalf("elapsed=%v", out.Report.ElapsedMs)
+	}
+}
+
+func TestLookupInjectedTypeAOnly(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "localhost",
+		Types:   []string{"A"},
+		Timeout: time.Second,
+		Lookup: func(ctx context.Context, network, host string) ([]net.IP, error) {
+			if network != "ip4" {
+				t.Fatalf("network=%s", network)
+			}
+			return []net.IP{net.ParseIP("127.0.0.1"), net.ParseIP("::1")}, nil
+		},
+	})
+	if out.ExitCode != ExitOK || len(out.Report.Records) != 1 || out.Report.Records[0].Type != "A" {
+		t.Fatalf("仅 A：%+v", out)
+	}
+}
+
+func TestLookupInjectedNXDOMAIN(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "no-such-host.invalid",
+		Types:   []string{"A", "AAAA"},
+		Timeout: time.Second,
+		Lookup: func(context.Context, string, string) ([]net.IP, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "no-such-host.invalid", IsNotFound: true}
+		},
+	})
+	if out.ExitCode != ExitNotFound || out.Err == nil || out.Err.Code != CodeNotFound {
+		t.Fatalf("应 NXDOMAIN：%+v", out)
+	}
+	if out.Report == nil || len(out.Report.Records) != 0 {
+		t.Fatalf("result 仍在、records 空：%+v", out.Report)
+	}
+}
+
+func TestLookupInjectedNoRecords(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "localhost",
+		Types:   []string{"AAAA"},
+		Timeout: time.Second,
+		Lookup: func(context.Context, string, string) ([]net.IP, error) {
+			return []net.IP{}, nil
+		},
+	})
+	if out.ExitCode != ExitNo || out.Err == nil || out.Err.Code != CodeNoRecords {
+		t.Fatalf("应 no_records：%+v", out)
+	}
+}
+
+func TestLookupInjectedTimeout(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "slow.example",
+		Types:   []string{"A"},
+		Timeout: 50 * time.Millisecond,
+		Lookup: func(ctx context.Context, network, host string) ([]net.IP, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		},
+	})
+	if out.ExitCode != ExitTimeout || out.Err == nil || out.Err.Code != CodeTimeout {
+		t.Fatalf("应 124：%+v", out)
+	}
+}
+
+func TestLookupInjectedServfail(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "broken.example",
+		Timeout: time.Second,
+		Lookup: func(context.Context, string, string) ([]net.IP, error) {
+			return nil, errors.New("dns: server misbehaving")
+		},
+	})
+	if out.ExitCode != ExitNo || out.Err == nil || out.Err.Code != CodeLookupFailed {
+		t.Fatalf("应 lookup_failed：%+v", out)
+	}
+}
+
+func TestLookupLocalhost(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out := Lookup(ctx, Options{Name: "localhost", Types: []string{"A", "AAAA"}, Timeout: 5 * time.Second})
+	if out.ExitCode != ExitOK || out.Report == nil || len(out.Report.Records) == 0 {
+		t.Fatalf("localhost 应有记录：%+v", out)
+	}
+	for _, rec := range out.Report.Records {
+		ip := net.ParseIP(rec.Value)
+		if ip == nil || !ip.IsLoopback() {
+			t.Fatalf("应是环回：%+v", rec)
+		}
+	}
+}
+
+func TestClassifyLookupErrCanceled(t *testing.T) {
+	t.Parallel()
+	code, exit, _ := classifyLookupErr(context.Canceled)
+	if exit != ExitInterrupted || code != "" {
+		t.Fatalf("cancel → %s %d", code, exit)
+	}
+}

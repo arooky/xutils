@@ -1,0 +1,62 @@
+// Package core 是 dnsx 的核心层：名字与类型解析、一次系统 DNS 查找与 LookupReport 数据模型。
+//
+// 独立于 portcheck/waitx/retryx/sizex 的 internal 包。禁止依赖 cli/output；查找通过 LookupFunc 注入。
+package core
+
+import "time"
+
+const (
+	ToolName    = "dnsx"
+	Version     = "0.1.0"
+	CommandName = "dnsx"
+)
+
+const (
+	ExitOK           = 0
+	ExitNo           = 1
+	ExitUsage        = 2
+	ExitInvalidInput = 3
+	ExitNotFound     = 4
+	ExitTimeout      = 124
+	ExitInterrupted  = 130
+	ExitSigTerm      = 143
+)
+
+const (
+	CodeNotFound     = "not_found"
+	CodeNoRecords    = "no_records"
+	CodeLookupFailed = "lookup_failed"
+	CodeTimeout      = "timeout"
+	CodeUsageError   = "usage_error"
+	CodeInvalidInput = "invalid_input"
+)
+
+const DefaultTimeout = 5 * time.Second
+
+// Record 是一条 A 或 AAAA 地址（无 TTL：系统解析器不提供）。
+type Record struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
+// LookupReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
+type LookupReport struct {
+	Name      string   `json:"name"`
+	Types     []string `json:"types"`
+	Records   []Record `json:"records"`
+	ElapsedMs float64  `json:"elapsed_ms"`
+	TimeoutMs float64  `json:"timeout_ms"`
+}
+
+// Error 是 dnsx 自身的结构化错误。
+type Error struct {
+	Code    string
+	Message string
+}
+
+func (e *Error) Error() string { return e.Message }
+
+// DurationMs 把 duration 转为毫秒浮点。
+func DurationMs(d time.Duration) float64 {
+	return float64(d) / float64(time.Millisecond)
+}

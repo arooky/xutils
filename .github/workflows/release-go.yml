@@ -4,11 +4,11 @@
 # 触发方式：
 #   - push（任意分支）/ pull_request：跑 go test 门禁（三平台矩阵——reparse tag、symlink/junction、
 #     CRLF/LF 行尾等平台专属用例需各平台实跑，交叉编译无法覆盖，conventions §6 末条）。
-#   - push 附注标签 sizex-v* / retryx-v* / waitx-v* / portcheck-v*：CGO_ENABLED=0 交叉编译三平台单二进制并发布 Release。
+#   - push 附注标签 sizex-v* / retryx-v* / waitx-v* / portcheck-v* / dnsx-v*：CGO_ENABLED=0 交叉编译三平台单二进制并发布 Release。
 #
 # 与 release-dotnet.yml 的关键差异：Go 支持交叉编译（GOOS/GOARCH），发布 job 用单一 ubuntu runner
 # 即可产全部三平台，不必三平台矩阵；.NET Native AOT 不支持交叉编译才需各 RID 在对应平台编译。
-# 标签白名单 sizex-v*/retryx-v*/waitx-v*/portcheck-v* 与 release-dotnet.yml 的 pathx-v*/timex-v* 不重叠，两条 workflow 互不误触发。
+# 标签白名单 sizex-v*/retryx-v*/waitx-v*/portcheck-v*/dnsx-v* 与 release-dotnet.yml 的 pathx-v*/timex-v* 不重叠，两条 workflow 互不误触发。
 name: release-go
 
 on:
@@ -20,6 +20,7 @@ on:
       - 'retryx-v*'
       - 'waitx-v*'
       - 'portcheck-v*'
+      - 'dnsx-v*'
   pull_request:
 
 permissions:
@@ -57,10 +58,10 @@ jobs:
       - name: go test（三平台门禁，conventions §6）
         run: go test ./...
 
-  # 发布：仅 sizex-v* / retryx-v* / waitx-v* / portcheck-v* 标签触发，且门禁全绿后执行（needs: test）。
+  # 发布：仅 sizex-v* / retryx-v* / waitx-v* / portcheck-v* / dnsx-v* 标签触发，且门禁全绿后执行（needs: test）。
   # 单一 ubuntu runner 经 GOOS/GOARCH 交叉编译三平台静态单二进制（CGO_ENABLED=0）。
   release:
-    if: startsWith(github.ref, 'refs/tags/sizex-v') || startsWith(github.ref, 'refs/tags/retryx-v') || startsWith(github.ref, 'refs/tags/waitx-v') || startsWith(github.ref, 'refs/tags/portcheck-v')
+    if: startsWith(github.ref, 'refs/tags/sizex-v') || startsWith(github.ref, 'refs/tags/retryx-v') || startsWith(github.ref, 'refs/tags/waitx-v') || startsWith(github.ref, 'refs/tags/portcheck-v') || startsWith(github.ref, 'refs/tags/dnsx-v')
     needs: test
     runs-on: ubuntu-latest
     defaults:

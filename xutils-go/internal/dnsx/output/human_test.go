@@ -1,0 +1,55 @@
+package output
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/xutils/xutils-go/internal/dnsx/core"
+)
+
+func TestFormatResult(t *testing.T) {
+	t.Parallel()
+	rep := &core.LookupReport{
+		Name:      "localhost",
+		Types:     []string{"A", "AAAA"},
+		Records:   []core.Record{{Type: "A", Value: "127.0.0.1"}, {Type: "AAAA", Value: "::1"}},
+		ElapsedMs: 1.2,
+	}
+	got := FormatResult(rep, false)
+	if !strings.Contains(got, "A:\n  127.0.0.1") {
+		t.Fatalf("A 分组：%q", got)
+	}
+	if !strings.Contains(got, "AAAA:\n  ::1") {
+		t.Fatalf("AAAA 分组：%q", got)
+	}
+	if !strings.Contains(got, "elapsed: ") {
+		t.Fatalf("elapsed：%q", got)
+	}
+	quiet := FormatResult(rep, true)
+	if quiet != "127.0.0.1\n::1" {
+		t.Fatalf("quiet=%q", quiet)
+	}
+}
+
+func TestFormatResultEmptyQuiet(t *testing.T) {
+	t.Parallel()
+	rep := &core.LookupReport{Name: "x", Records: []core.Record{}, ElapsedMs: 3}
+	if got := FormatResult(rep, true); got != "" {
+		t.Fatalf("quiet 无记录应空：%q", got)
+	}
+	got := FormatResult(rep, false)
+	if strings.Contains(got, "A:") || !strings.Contains(got, "elapsed: ") {
+		t.Fatalf("无分组仍有 elapsed：%q", got)
+	}
+}
+
+func TestColorizeNoColorPreservesText(t *testing.T) {
+	t.Parallel()
+	s := FormatError("x")
+	if Colorize(s, KindFatal, false) != s {
+		t.Fatal("无色时不得改写文本")
+	}
+	if Colorize(s, KindFatal, true) == s {
+		t.Fatal("有色时应包裹 ANSI")
+	}
+}

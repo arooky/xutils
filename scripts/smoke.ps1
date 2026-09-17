@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     自动定位 pathx / whichx / timex / jsoncheck / gitrecent 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
-    sizex / retryx / waitx / portcheck（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
+    sizex / retryx / waitx / portcheck / dnsx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
@@ -14,10 +14,10 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / sizex / retryx / waitx / portcheck / hashx / headx / encx / proctree / watchfile / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / sizex / retryx / waitx / portcheck / dnsx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx / portcheck），
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx），
     C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile）。
 
 .PARAMETER Generate
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'sizex', 'retryx', 'waitx', 'portcheck', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -432,6 +432,7 @@ $needSizex = $Tool -in 'sizex', 'all'
 $needRetryx = $Tool -in 'retryx', 'all'
 $needWaitx = $Tool -in 'waitx', 'all'
 $needPortcheck = $Tool -in 'portcheck', 'all'
+$needDnsx = $Tool -in 'dnsx', 'all'
 $needHashx = $Tool -in 'hashx', 'all'
 $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
@@ -453,6 +454,8 @@ $Waitx = if ($needWaitx) { Resolve-GoToolPath -Name waitx -ForceBuild:$Build } e
 $WaitxSkipReason = 'waitx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Portcheck = if ($needPortcheck) { Resolve-GoToolPath -Name portcheck -ForceBuild:$Build } else { $null }
 $PortcheckSkipReason = 'portcheck 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
+$Dnsx = if ($needDnsx) { Resolve-GoToolPath -Name dnsx -ForceBuild:$Build } else { $null }
+$DnsxSkipReason = 'dnsx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Hashx = if ($needHashx) { Resolve-CppToolPath -Name hashx -ForceBuild:$Build } else { $null }
 $HashxSkipReason = 'hashx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 $Headx = if ($needHeadx) { Resolve-CppToolPath -Name headx -ForceBuild:$Build } else { $null }
@@ -481,6 +484,7 @@ if ($needSizex) { Write-Note "sizex ：$Sizex" }
 if ($needRetryx) { Write-Note "retryx：$Retryx" }
 if ($needWaitx) { Write-Note "waitx ：$Waitx" }
 if ($needPortcheck) { Write-Note "portcheck：$Portcheck" }
+if ($needDnsx) { Write-Note "dnsx ：$Dnsx" }
 if ($needHashx) { Write-Note "hashx ：$Hashx" }
 if ($needHeadx) { Write-Note "headx ：$Headx" }
 if ($needEncx) { Write-Note "encx  ：$Encx" }
@@ -1033,6 +1037,36 @@ if ($needPortcheck) {
         }
 }
 
+# ---------------------------------------------------------------- dnsx 用例
+
+if ($needDnsx) {
+    Write-Section 'dnsx'
+
+    Invoke-Case -Name '--version 输出' -Exe $Dnsx -Expect 0 `
+        -CliArgs @('--version') `
+        -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'dnsx 0.1.0' }
+
+    Invoke-Case -Name '--help 含示例' -Exe $Dnsx -Expect 0 `
+        -CliArgs @('--help') `
+        -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'dnsx localhost' }
+
+    Invoke-Case -Name 'localhost 解析' -Exe $Dnsx -Expect 0 `
+        -CliArgs @('localhost') `
+        -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'elapsed:' }
+
+    Invoke-Case -Name '--json localhost' -Exe $Dnsx -Expect 0 `
+        -CliArgs @('--json', 'localhost') `
+        -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'dnsx' -and $o.command -eq 'dnsx' -and
+                $null -ne $o.result.records -and $o.result.records.Count -gt 0
+        }
+}
+
 # ---------------------------------------------------------------- hashx 用例
 
 if ($needHashx) {
@@ -1198,6 +1232,7 @@ if ($Json) {
         retryx       = $Retryx
         waitx        = $Waitx
         portcheck    = $Portcheck
+        dnsx         = $Dnsx
         hashx        = $Hashx
         headx        = $Headx
         encx         = $Encx
