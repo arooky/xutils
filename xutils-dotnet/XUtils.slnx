@@ -9,6 +9,7 @@
     <Project Path="src/Diffline/Diffline.csproj" />
     <Project Path="src/Newerx/Newerx.csproj" />
     <Project Path="src/Kvx/Kvx.csproj" />
+    <Project Path="src/Gitwhy/Gitwhy.csproj" />
     <Project Path="src/Envx/Envx.csproj" />
   </Folder>
   <Folder Name="/tests/">
@@ -21,6 +22,7 @@
     <Project Path="tests/Diffline.Tests/Diffline.Tests.csproj" />
     <Project Path="tests/Newerx.Tests/Newerx.Tests.csproj" />
     <Project Path="tests/Kvx.Tests/Kvx.Tests.csproj" />
+    <Project Path="tests/Gitwhy.Tests/Gitwhy.Tests.csproj" />
     <Project Path="tests/Envx.Tests/Envx.Tests.csproj" />
   </Folder>
 </Solution>

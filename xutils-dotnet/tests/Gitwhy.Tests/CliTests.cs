@@ -1,0 +1,472 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using Gitwhy;
+
+namespace Gitwhy.Tests;
+
+/// <summary>
+/// 命令级测试（conventions §6：覆盖人类轨与 --json 轨；--help 每条示例即契约）。
+/// Console 重定向为进程级共享状态，全部用例经全局锁串行执行。
+/// Git 是 I/O：涉及仓库的用例在临时真实 git 仓库上跑，不把 git log 当纯函数。
+/// </summary>
+public class CliTests
+{
+    private static readonly Lock Gate = new();
+
+    private sealed record CliResult(int Exit, string StdOut, string StdErr);
+
+    private static CliResult Run(params string[] args) => RunCore(null, args);
+
+    private static CliResult RunInCwd(string cwd, params string[] args) => RunCore(cwd, args);
+
+    private static CliResult RunCore(string? cwd, string[] args)
+    {
+        lock (Gate)
+        {
+            string? oldCwd = cwd is null ? null : Environment.CurrentDirectory;
+            TextWriter oldOut = Console.Out;
+            TextWriter oldErr = Console.Error;
+            using var outWriter = new StringWriter();
+            using var errWriter = new StringWriter();
+            try
+            {
+                if (cwd is not null) Environment.CurrentDirectory = cwd;
+                Console.SetOut(outWriter);
+                Console.SetError(errWriter);
+                int exit = Program.Main(args);
+                return new CliResult(
+                    exit,
+                    outWriter.ToString().ReplaceLineEndings("\n"),
+                    errWriter.ToString().ReplaceLineEndings("\n"));
+            }
+            finally
+            {
+                Console.SetOut(oldOut);
+                Console.SetError(oldErr);
+                if (oldCwd is not null) Environment.CurrentDirectory = oldCwd;
+            }
+        }
+    }
+
+    private static JsonElement Envelope(string stdout)
+    {
+        using JsonDocument doc = JsonDocument.Parse(stdout);
+        return doc.RootElement.Clone();
+    }
+
+    private sealed class TempRepo : IDisposable
+    {
+        public string Root { get; } = Directory.CreateTempSubdirectory("gitwhy-test-").FullName;
+
+        public TempRepo()
+        {
+            Git("init", "-b", "master");
+            Git("config", "user.name", "Tester");
+            Git("config", "user.email", "tester@example.com");
+            Git("config", "commit.gpgsign", "false");
+        }
+
+        public void Write(string relative, string content)
+        {
+            string path = Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+
+        public void WriteBytes(string relative, byte[] content)
+        {
+            string path = Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+            File.WriteAllBytes(path, content);
+        }
+
+        public void Commit(string relative, string content, string message, string? name = null, string? email = null)
+        {
+            Write(relative, content);
+            Git("add", "--", relative.Replace('/', Path.DirectorySeparatorChar));
+            CommitStaged(message, name, email);
+        }
+
+        public void CommitBytes(string relative, byte[] content, string message)
+        {
+            WriteBytes(relative, content);
+            Git("add", "--", relative.Replace('/', Path.DirectorySeparatorChar));
+            CommitStaged(message, name: null, email: null);
+        }
+
+        public void CommitStaged(string message, string? name, string? email)
+        {
+            var args = new List<string>();
+            if (name is not null)
+            {
+                args.Add("-c");
+                args.Add("user.name=" + name);
+            }
+            if (email is not null)
+            {
+                args.Add("-c");
+                args.Add("user.email=" + email);
+            }
+            args.Add("commit");
+            args.Add("-m");
+            args.Add(message);
+            Git([.. args]);
+        }
+
+        public void Git(params string[] args)
+        {
+            var psi = new ProcessStartInfo("git")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                RedirectStandardInput = true,
+                CreateNoWindow = true,
+                StandardOutputEncoding = new UTF8Encoding(false),
+                StandardErrorEncoding = new UTF8Encoding(false),
+            };
+            psi.ArgumentList.Add("-C");
+            psi.ArgumentList.Add(Root);
+            foreach (string arg in args)
+            {
+                psi.ArgumentList.Add(arg);
+            }
+            using var process = new Process { StartInfo = psi };
+            try
+            {
+                process.Start();
+            }
+            catch (Exception e)
+            {
+                throw new InvalidOperationException("git executable not found; gitwhy tests require git on PATH", e);
+            }
+            process.StandardInput.Close();
+            string stderr = process.StandardError.ReadToEnd();
+            process.WaitForExit();
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"git {string.Join(' ', args)} failed ({process.ExitCode}): {stderr}");
+            }
+        }
+
+        public void Dispose()
+        {
+            try { Directory.Delete(Root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Theory]
+    [InlineData("-V")]
+    [InlineData("--version")]
+    public void Version_PrintsToolAndSemver(string flag)
+    {
+        CliResult r = Run(flag);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("gitwhy 0.1.0\n", r.StdOut);
+    }
+
+    [Theory]
+    [InlineData("gitwhy README.md")]
+    [InlineData("gitwhy --json README.md")]
+    public void Help_ContainsExamples(string expectedExample)
+    {
+        CliResult r = Run("--help");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("gitwhy", r.StdOut);
+        Assert.Contains("示例:", r.StdOut);
+        Assert.Contains(expectedExample, r.StdOut);
+    }
+
+    [Fact]
+    public void Help_ContainsExitCodeTable()
+    {
+        CliResult r = Run("--help");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("退出码:", r.StdOut);
+        Assert.Contains("1    git 子进程失败", r.StdOut);
+        Assert.Contains("2    用法错误", r.StdOut);
+        Assert.Contains("4    资源不存在", r.StdOut);
+        Assert.Contains("124  超时", r.StdOut);
+    }
+
+    /// <summary>示例即契约：gitwhy README.md</summary>
+    [Fact]
+    public void Example_GitwhyReadme_PrintsLastChange()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("README.md", "hello\n", "init readme");
+        CliResult r = RunInCwd(repo.Root, "README.md");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("README.md", r.StdOut);
+        Assert.Contains("Tester", r.StdOut);
+        Assert.Contains("init readme", r.StdOut);
+        Assert.Contains("commit", r.StdOut);
+        Assert.DoesNotContain("insertions", r.StdOut);
+        Assert.Empty(r.StdErr);
+    }
+
+    /// <summary>示例即契约：gitwhy --json README.md</summary>
+    [Fact]
+    public void Example_GitwhyJsonReadme_WritesEnvelope()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("README.md", "hello\n", "init readme");
+        CliResult r = RunInCwd(repo.Root, "--json", "README.md");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("gitwhy", env.GetProperty("tool").GetString());
+        Assert.Equal("0.1.0", env.GetProperty("version").GetString());
+        Assert.Equal("gitwhy", env.GetProperty("command").GetString());
+        Assert.True(env.GetProperty("ok").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
+        JsonElement result = env.GetProperty("result");
+        Assert.Equal("README.md", result.GetProperty("path").GetString());
+        Assert.Equal("init readme", result.GetProperty("subject").GetString());
+        Assert.Equal("Tester", result.GetProperty("author_name").GetString());
+        Assert.False(string.IsNullOrEmpty(result.GetProperty("sha").GetString()));
+        Assert.Equal(7, result.GetProperty("short_sha").GetString()!.Length);
+        Assert.Equal(JsonValueKind.Number, result.GetProperty("insertions").ValueKind);
+    }
+
+    [Fact]
+    public void LastChange_NotFirstCommit()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("README.md", "one\n", "first");
+        repo.Commit("README.md", "two\n", "second");
+        CliResult r = RunInCwd(repo.Root, "--json", "README.md");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("second", Envelope(r.StdOut).GetProperty("result").GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void Stat_PrintsInsertionsAndDeletions()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "line1\nline2\n", "add");
+        CliResult r = RunInCwd(repo.Root, "--stat", "--no-color", "a.txt");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("insertions", r.StdOut);
+        Assert.Contains("deletions", r.StdOut);
+        Assert.Contains("2", r.StdOut);
+    }
+
+    [Fact]
+    public void Verbose_PrintsEmailAndFullIso()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "x\n", "one");
+        CliResult r = RunInCwd(repo.Root, "-v", "--no-color", "a.txt");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("tester@example.com", r.StdOut);
+        Assert.Contains("T", r.StdOut);
+        Assert.Contains("insertions", r.StdOut);
+    }
+
+    [Fact]
+    public void Quiet_PrintsShortShaOnly()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "x\n", "one");
+        CliResult r = RunInCwd(repo.Root, "-q", "a.txt");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        string sha = r.StdOut.TrimEnd('\n');
+        Assert.Equal(7, sha.Length);
+        Assert.DoesNotContain("path", r.StdOut);
+        Assert.DoesNotContain('\n', sha);
+    }
+
+    [Fact]
+    public void QuietOverridesVerbose()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "x\n", "one");
+        CliResult r = RunInCwd(repo.Root, "-q", "-v", "a.txt");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.DoesNotContain("tester@example.com", r.StdOut);
+        Assert.Equal(7, r.StdOut.TrimEnd('\n').Length);
+    }
+
+    [Fact]
+    public void UnicodeFilename_RoundTrips()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("中文.txt", "你好\n", "unicode");
+        CliResult r = RunInCwd(repo.Root, "--json", "中文.txt");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("中文.txt", Envelope(r.StdOut).GetProperty("result").GetProperty("path").GetString());
+        Assert.Equal("unicode", Envelope(r.StdOut).GetProperty("result").GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void WindowsSlashAndBackslash_SameFile()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("sub/cfg.txt", "x\n", "cfg");
+        CliResult slash = RunInCwd(repo.Root, "sub/cfg.txt");
+        Assert.Equal(ExitCodes.Ok, slash.Exit);
+        Assert.Contains("cfg", slash.StdOut);
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        CliResult backslash = RunInCwd(repo.Root, @"sub\cfg.txt");
+        Assert.Equal(ExitCodes.Ok, backslash.Exit);
+        Assert.Contains("cfg", backslash.StdOut);
+    }
+
+    [Fact]
+    public void BinaryFile_NullStatInJson()
+    {
+        using var repo = new TempRepo();
+        repo.CommitBytes("blob.bin", [0x00, 0x01, 0x02, 0xff], "binary");
+        CliResult r = RunInCwd(repo.Root, "--json", "blob.bin");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("insertions").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("deletions").ValueKind);
+    }
+
+    [Fact]
+    public void UntrackedFile_NoHistoryExit4()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("tracked.txt", "x\n", "init");
+        repo.Write("untracked.txt", "nope\n");
+        CliResult r = RunInCwd(repo.Root, "--json", "untracked.txt");
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("no_history", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void EmptyRepo_NoHistoryExit4()
+    {
+        using var repo = new TempRepo();
+        CliResult r = RunInCwd(repo.Root, "README.md");
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        Assert.Contains("no commit history", r.StdErr);
+    }
+
+    [Fact]
+    public void DeletedPath_StillFindsLastCommit()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("gone.txt", "bye\n", "add gone");
+        repo.Git("rm", "--", "gone.txt");
+        repo.CommitStaged("remove gone", name: null, email: null);
+        CliResult r = RunInCwd(repo.Root, "--json", "gone.txt");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("remove gone", Envelope(r.StdOut).GetProperty("result").GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void DirectoryPathspec_LastTouch()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("dir/a.txt", "a\n", "add dir");
+        CliResult r = RunInCwd(repo.Root, "--json", "dir");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("add dir", Envelope(r.StdOut).GetProperty("result").GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void PlainDirectory_NotARepo()
+    {
+        string dir = Directory.CreateTempSubdirectory("gitwhy-plain-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "x.txt"), "x");
+            CliResult r = RunInCwd(dir, "--json", "x.txt");
+            Assert.Equal(ExitCodes.NotFound, r.Exit);
+            JsonElement env = Envelope(r.StdOut);
+            Assert.Equal("not_a_repo", env.GetProperty("error").GetProperty("code").GetString());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void WhitespacePath_Exit3()
+    {
+        CliResult r = Run(" ");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Contains("invalid path", r.StdErr);
+    }
+
+    [Fact]
+    public void MissingArg_Exit2()
+    {
+        CliResult r = Run();
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("gitwhy:", r.StdErr);
+    }
+
+    [Fact]
+    public void ExtraArgs_Exit2()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "1\n", "one");
+        CliResult r = RunInCwd(repo.Root, "a.txt", "extra");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+    }
+
+    [Fact]
+    public void UnknownFlag_Exit2()
+    {
+        CliResult r = Run("--no-such-flag");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("gitwhy:", r.StdErr);
+    }
+
+    [Fact]
+    public void NoColor_ErrorHasNoAnsi()
+    {
+        string dir = Directory.CreateTempSubdirectory("gitwhy-plain-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(dir, "x.txt"), "x");
+            CliResult r = RunInCwd(dir, "--no-color", "x.txt");
+            Assert.Equal(ExitCodes.NotFound, r.Exit);
+            Assert.DoesNotContain("\e[", r.StdErr);
+            Assert.StartsWith("gitwhy:", r.StdErr);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DualTrack_ShareSubject()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("shared.txt", "s\n", "same-subject");
+        CliResult human = RunInCwd(repo.Root, "--no-color", "shared.txt");
+        CliResult json = RunInCwd(repo.Root, "--json", "shared.txt");
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        Assert.Contains("same-subject", human.StdOut);
+        Assert.Equal(
+            "same-subject",
+            Envelope(json.StdOut).GetProperty("result").GetProperty("subject").GetString());
+        string shortSha = Envelope(json.StdOut).GetProperty("result").GetProperty("short_sha").GetString()!;
+        Assert.Contains(shortSha, human.StdOut);
+    }
+}

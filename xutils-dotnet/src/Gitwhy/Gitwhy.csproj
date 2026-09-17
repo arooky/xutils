@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>gitwhy</AssemblyName>
+    <RootNamespace>Gitwhy</RootNamespace>
+    <Version>0.1.0</Version>
+    <!-- AOT 兼容性分析在普通 build 即生效，IL2xxx/IL3xxx 警告随 TreatWarningsAsErrors 视为错误（conventions §9.1） -->
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <!-- Native AOT 发布配置（conventions §9.2 标准模板；InvariantGlobalization 已在 Directory.Build.props 全局启用）。
+       仅在 dotnet publish 时生效，不影响普通 build/test 与测试项目对本项目的引用。 -->
+  <PropertyGroup Condition="'$(_IsPublishing)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <StripSymbols>true</StripSymbols>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.CommandLine" Version="2.0.10" />
+  </ItemGroup>
+
+  <!-- 单测需要访问 internal 构件（GitLogParser / Program 等） -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="Gitwhy.Tests" />
+  </ItemGroup>
+
+</Project>
