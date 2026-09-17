@@ -1,6 +1,6 @@
 # watchfile — 监视本地文件/目录变化
 
-> 状态：v0.1 已发布 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.1.0 · 日期：2026-09-16
+> 状态：v0.1.1 已发布 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.1.1 · 日期：2026-09-17
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.1 落地 **本地监视 + debounce + `--then`**。Windows 用 `ReadDirectoryChangesW`，Linux 用 `inotify`；禁止假装同一套内核 API。不做跨机器、不做完整 nodemon 生态。
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已追加 watchfile（§9.2）。不新增 vcpkg 依赖。平坦式 `watchfile [options] <path>` 已按本文契约实现。
@@ -34,6 +34,7 @@ JSON envelope 的 `command` 字段恒为工具名 `watchfile`（对齐 sizex / t
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | **v0.1（第一版）** | 平坦式；单路径；非递归；debounce；`--once` + `--timeout`；`--then -- argv`；`--dry-run`；双轨；Win32 `ReadDirectoryChangesW` + Linux `inotify` | 最小可用集，本文档定稿范围 |
+| **v0.1.1（补丁）** | `--then` 非零：`--once` 退出 1，JSONL 该行 `ok=false`、`error.code=then_failed`，保留 `result.then_exit_code`；长跑不因此退出 | 不扩命令面；对齐已有标签 `watchfile-v0.1.1` |
 | v0.2+（扩展，仅记录不实现） | `--recursive`、glob/ext ignore、轮询降级、`--hash`/`--diff`、启动即跑、macOS FSEvents | 见 §10 |
 
 ### 2.1 全局 flag（继承全局契约）
@@ -45,7 +46,7 @@ JSON envelope 的 `command` 字段恒为工具名 `watchfile`（对齐 sizex / t
 | `-v, --verbose` | 人类轨在行尾追加 `backend=<name> count=<n>`。可叠加 `-vv`：stderr 再写监视根与 debounce。stdout 结果轨结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `kind` 词，无色时仍打印 kind 文本 |
 | `--dry-run` | 有 `--then` 时：仍监视并打印事件，stderr 写 `watchfile: would run: <argv>`，**不 spawn**。无 `--then` 时为 no-op（监视本身只读） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.1.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.1.1` |
 
 提供 `--dry-run` 的理由：`--then` 会启动用户命令、修改系统状态（conventions §1.2 / §12）。
 
@@ -157,7 +158,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "watchfile",
   "ok": true,
   "result": {
@@ -178,7 +179,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "watchfile",
   "ok": false,
   "result": null,
@@ -208,7 +209,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 
 ### 4.3 错误码（error.code）
 
-`usage_error` · `invalid_input` · `unsupported_platform` · `not_found` · `command_not_found` · `watch_gone` · `permission_denied` · `timeout`
+`usage_error` · `invalid_input` · `unsupported_platform` · `not_found` · `command_not_found` · `then_failed` · `watch_gone` · `permission_denied` · `timeout`
 
 | code | 退出码 | 场景 |
 |------|--------|------|
@@ -217,6 +218,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | `unsupported_platform` | 3 | 非 Windows/Linux（v0.1 含 macOS） |
 | `not_found` | 4 | 启动时 path 不存在 |
 | `command_not_found` | 4 | `--then` 命令找不到 |
+| `then_failed` | 1 | `--once` 下 `--then` 子进程以非 0 退出；该行 JSONL `ok=false`，**保留** `result.then_exit_code`。长跑模式只记该批、不结束 watchfile |
 | `watch_gone` | 4 | 监视根目录被删、句柄失效 |
 | `permission_denied` | 5 | 无法建立内核监视 |
 | `timeout` | 124 | `--once --timeout` 到期无事件 |
@@ -330,13 +332,13 @@ xutils-cpp/
 - §2.5 示例 1：隔离临时目录为 cwd，退出 **124**，stdout 空。
 - §2.5 示例 2：同上，`--json`，`ok=false`，`error.code=timeout`。
 - §2.5 示例 3：`no-such-watchfile-path` → **4**；`--json` 时 `not_found`。
-- `-V` → `watchfile 0.1.0`。
+- `-V` → `watchfile 0.1.1`。
 - 未知 flag → 2；`--timeout` 无 `--once` → 2；`--then` 无命令 → 2。
 - `--debounce -1ms` 或 `abc` → 3。
 - 空 path → 3。
 - Windows：临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`、`backend=read_directory_changes`。
 - `--once --then --` 不存在的命令：写入触发后退出 **4**，`command_not_found`。
-- `--once --then --` 以非 0 退出的命令 → **1**。
+- `--once --then --` 以非 0 退出的命令 → **1**；`--json` 时该行 `ok=false`、`error.code=then_failed`，`result.then_exit_code` 为子进程码。
 - 5（监视失败）无法构造则 skip 并注明。
 
 ### 8.3 smoke
@@ -348,7 +350,7 @@ xutils-cpp/
 ### 9.1 单文件二进制
 
 - 产物：`watchfile.exe` / `watchfile`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `watchfile 0.1.0`。独立附注标签 `watchfile-v0.1.0`。
+- `-V/--version` 输出 `watchfile 0.1.1`。独立附注标签 `watchfile-v0.1.1`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

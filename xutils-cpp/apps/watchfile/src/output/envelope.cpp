@@ -168,7 +168,13 @@ void write_human_error(std::ostream& err, std::string_view message) {
 void write_event(std::ostream& out, std::ostream& err, const EventResult& ev, const RenderOptions& opts) {
     (void)err;
     if (opts.json) {
-        dump(out, envelope(true, result_json(ev), std::nullopt));
+        const bool then_failed = ev.then_exit_code.has_value() && *ev.then_exit_code != 0;
+        std::optional<ErrorInfo> err_info;
+        if (then_failed) {
+            err_info = ErrorInfo{"then_failed",
+                                 "--then 命令退出码 " + std::to_string(*ev.then_exit_code)};
+        }
+        dump(out, envelope(!then_failed, result_json(ev), err_info));
         out.flush();
         return;
     }

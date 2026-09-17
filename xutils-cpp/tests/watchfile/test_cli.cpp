@@ -320,7 +320,7 @@ TEST_CASE("示例 2：JSON 超时 envelope") {
     REQUIRE(r.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.1.0");
+    CHECK(j["version"] == "0.1.1");
     CHECK(j["command"] == "watchfile");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -341,7 +341,7 @@ TEST_CASE("示例 3：路径不存在退出 4") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_watchfile({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("watchfile 0.1.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("watchfile 0.1.1") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -425,7 +425,8 @@ TEST_CASE("--once --then 非 0 退出 1") {
     const std::string dir_s(diru8.begin(), diru8.end());
     Running proc;
     REQUIRE(start_watchfile(
-        {dir_s, "--once", "--timeout", "8s", "--debounce", "0", "--then", "--", "cmd.exe", "/c", "exit", "1"}, proc));
+        {dir_s, "--once", "--timeout", "8s", "--debounce", "0", "--json", "--then", "--", "cmd.exe", "/c", "exit", "1"},
+        proc));
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     {
         std::ofstream f(dir / "probe.txt");
@@ -434,5 +435,10 @@ TEST_CASE("--once --then 非 0 退出 1") {
     CmdResult r;
     close_running(proc, r, 8000);
     CHECK(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "then_failed");
+    REQUIRE(j["result"].is_object());
+    CHECK(j["result"]["then_exit_code"] == 1);
 }
 #endif
