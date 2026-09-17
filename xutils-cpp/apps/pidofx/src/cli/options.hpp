@@ -1,0 +1,20 @@
+#pragma once
+
+#include <string>
+#include <vector>
+
+namespace pidofx::cli {
+
+struct GlobalOptions {
+    bool json = false;
+    bool quiet = false;
+    bool no_color = false;
+    int verbose = 0;
+    std::vector<std::string> names;
+};
+
+#ifdef _WIN32
+std::vector<std::string> utf8_command_line();
+#endif
+
+}  // namespace pidofx::cli

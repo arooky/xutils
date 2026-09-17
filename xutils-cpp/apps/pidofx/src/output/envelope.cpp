@@ -1,0 +1,116 @@
+#include "envelope.hpp"
+
+#include "version.hpp"
+
+#include <nlohmann/json.hpp>
+
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
+#include <cstdlib>
+
+namespace pidofx::output {
+namespace {
+
+nlohmann::json error_json(const ErrorInfo& e) {
+    return nlohmann::json{{"code", e.code}, {"message", e.message}};
+}
+
+nlohmann::json envelope(bool ok, const nlohmann::json& result, const std::optional<ErrorInfo>& err) {
+    nlohmann::json body;
+    body["tool"] = pidofx::kToolName;
+    body["version"] = pidofx::kToolVersion;
+    body["command"] = "pidofx";
+    body["ok"] = ok;
+    body["result"] = result;
+    if (err) {
+        body["error"] = error_json(*err);
+    } else {
+        body["error"] = nullptr;
+    }
+    return body;
+}
+
+void dump(std::ostream& out, const nlohmann::json& body) {
+    out << body.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
+}
+
+bool stdout_tty() {
+#ifdef _WIN32
+    return _isatty(_fileno(stdout)) != 0;
+#else
+    return isatty(STDOUT_FILENO) != 0;
+#endif
+}
+
+bool color_on(const RenderOptions& opts) {
+    if (opts.no_color) {
+        return false;
+    }
+    const char* nc = std::getenv("NO_COLOR");
+    if (nc != nullptr && nc[0] != '\0') {
+        return false;
+    }
+    return stdout_tty();
+}
+
+nlohmann::json result_json(const QueryResult& report) {
+    nlohmann::json processes = nlohmann::json::array();
+    for (const auto& p : report.processes) {
+        processes.push_back(nlohmann::json{{"pid", p.pid}, {"name", p.name}});
+    }
+    return nlohmann::json{
+        {"platform", report.platform},
+        {"queries", report.queries},
+        {"match_count", report.match_count},
+        {"processes", std::move(processes)},
+    };
+}
+
+}  // namespace
+
+void write_error_envelope(std::ostream& out, std::string_view code, std::string_view message) {
+    dump(out, envelope(false, nullptr, ErrorInfo{std::string(code), std::string(message)}));
+}
+
+void write_query(std::ostream& out, std::ostream& err, const QueryResult& report, const RenderOptions& opts) {
+    if (opts.json) {
+        if (report.exit_code != 0) {
+            dump(out, envelope(false, nullptr, report.error));
+            return;
+        }
+        dump(out, envelope(true, result_json(report), std::nullopt));
+        return;
+    }
+
+    if (report.exit_code != 0) {
+        if (report.error) {
+            err << "pidofx: " << report.error->message << '\n';
+        }
+        return;
+    }
+
+    if (!opts.quiet && opts.verbose > 1) {
+        err << "match_count=" << report.match_count << " platform=" << report.platform << '\n';
+    }
+
+    const bool with_name = !opts.quiet && opts.verbose > 0;
+    const bool color = with_name && color_on(opts);
+    for (const auto& p : report.processes) {
+        out << p.pid;
+        if (with_name) {
+            out << '\t';
+            if (color) {
+                out << "\x1b[32m" << p.name << "\x1b[0m";
+            } else {
+                out << p.name;
+            }
+        }
+        out << '\n';
+    }
+}
+
+}  // namespace pidofx::output

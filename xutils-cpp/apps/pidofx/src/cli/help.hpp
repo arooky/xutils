@@ -1,0 +1,33 @@
+#pragma once
+
+#include <string_view>
+
+namespace pidofx::cli {
+
+inline constexpr std::string_view kHelpDescription =
+    "pidofx — 按进程名列出匹配 PID。只读，不杀进程、不组树。";
+
+inline constexpr std::string_view kExampleSelf = "pidofx pidofx";
+
+inline constexpr std::string_view kExampleJson = "pidofx --json pidofx";
+
+inline constexpr std::string_view kHelpFooter = R"(
+示例：
+  pidofx pidofx
+  pidofx --json pidofx
+
+注意：
+  Linux 内核将进程名（comm）限制为 15 字节（TASK_COMM_LEN=16 含 '\0'），
+  超过 15 字符的名字会被截断，按名匹配时须注意。
+  人类轨默认一行一个 PID（管道友好），与经典 pidof 的空格分隔不同；-v 附名称。
+
+退出码：
+  0 成功（至少一命中）
+  1 一般性失败 / 结果为否（零匹配）
+  2 用法错误
+  3 输入无效（空名字、非目标平台）
+  5 权限不足（无法取得进程快照）
+  124 超时（预留）
+)";
+
+}  // namespace pidofx::cli

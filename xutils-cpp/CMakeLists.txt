@@ -1,4 +1,4 @@
-# xutils-cpp 孵化仓库根。hashx / headx / encx / proctree 已落地；watchfile 追加 add_subdirectory。
+# xutils-cpp 孵化仓库根。hashx / headx / encx / proctree / watchfile / pidofx 已落地。
 # 交叉点：后合并者 rebase（docs/conventions.md §13.3）。
 cmake_minimum_required(VERSION 3.25)
 project(xutils-cpp LANGUAGES CXX)
@@ -22,6 +22,7 @@ add_subdirectory(apps/headx)
 add_subdirectory(apps/encx)
 add_subdirectory(apps/proctree)
 add_subdirectory(apps/watchfile)
+add_subdirectory(apps/pidofx)
 
 if(XUTILS_BUILD_TESTS)
   enable_testing()
@@ -31,4 +32,5 @@ if(XUTILS_BUILD_TESTS)
   add_subdirectory(tests/encx)
   add_subdirectory(tests/proctree)
   add_subdirectory(tests/watchfile)
+  add_subdirectory(tests/pidofx)
 endif()

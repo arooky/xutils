@@ -1,0 +1,32 @@
+#pragma once
+
+#include "core/match.hpp"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace pidofx::output {
+
+struct ErrorInfo {
+    std::string code;
+    std::string message;
+};
+
+struct QueryResult {
+    std::string platform;
+    std::vector<std::string> queries;
+    int match_count = 0;
+    std::vector<core::ProcessRecord> processes;
+    std::optional<ErrorInfo> error;
+    int exit_code = 0;
+};
+
+struct RenderOptions {
+    bool json = false;
+    bool quiet = false;
+    bool no_color = false;
+    int verbose = 0;
+};
+
+}  // namespace pidofx::output

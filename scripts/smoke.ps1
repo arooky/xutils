@@ -7,18 +7,18 @@
     自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx 照常执行，产品独立）；
-    hashx / headx / encx / proctree / watchfile（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
+    hashx / headx / encx / proctree / watchfile / pidofx（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
     必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / hashx / headx / encx / proctree / watchfile / pidofx / all（默认 all）。
 
 .PARAMETER Build
     先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx），
-    C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile）。
+    C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile / pidofx）。
 
 .PARAMETER Generate
     夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -449,6 +449,7 @@ $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
 $needProctree = $Tool -in 'proctree', 'all'
 $needWatchfile = $Tool -in 'watchfile', 'all'
+$needPidofx = $Tool -in 'pidofx', 'all'
 if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex) -or ($needJsoncheck -and -not $Jsoncheck) -or ($needGitrecent -and -not $Gitrecent) -or ($needLinex -and -not $Linex) -or ($needDiffline -and -not $Diffline) -or ($needNewerx -and -not $Newerx)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
@@ -483,6 +484,8 @@ $Proctree = if ($needProctree) { Resolve-CppToolPath -Name proctree -ForceBuild:
 $ProctreeSkipReason = 'proctree 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 $Watchfile = if ($needWatchfile) { Resolve-CppToolPath -Name watchfile -ForceBuild:$Build } else { $null }
 $WatchfileSkipReason = 'watchfile 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
+$Pidofx = if ($needPidofx) { Resolve-CppToolPath -Name pidofx -ForceBuild:$Build } else { $null }
+$PidofxSkipReason = 'pidofx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 
 # ---- 夹具路径 ----
 $Tree = Join-Path $Fixtures 'tree'
@@ -514,6 +517,7 @@ if ($needHeadx) { Write-Note "headx ：$Headx" }
 if ($needEncx) { Write-Note "encx  ：$Encx" }
 if ($needProctree) { Write-Note "proctree：$Proctree" }
 if ($needWatchfile) { Write-Note "watchfile：$Watchfile" }
+if ($needPidofx) { Write-Note "pidofx：$Pidofx" }
 Write-Note "夹具  ：$Fixtures"
 
 # ---------------------------------------------------------------- pathx 用例
@@ -1508,6 +1512,35 @@ if ($needWatchfile) {
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
 }
 
+# ---------------------------------------------------------------- pidofx 用例
+
+if ($needPidofx) {
+    Write-Section 'pidofx'
+
+    Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('-V') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.1\.0' }
+
+    Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim().Length -gt 0 }
+
+    Invoke-Case -Name '--json envelope' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'pidofx' -and $o.command -eq 'pidofx' -and
+                $o.result.platform -eq 'windows' -and $o.result.match_count -ge 1
+        }
+
+    Invoke-Case -Name '零匹配退出 1' -Exe $Pidofx -Expect 1 `
+        -CliArgs @('no-such-pidofx-name-xyz') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason
+}
+
 # ---------------------------------------------------------------- 汇总
 
 Write-ResultTable
@@ -1556,6 +1589,7 @@ if ($Json) {
         encx         = $Encx
         proctree     = $Proctree
         watchfile    = $Watchfile
+        pidofx       = $Pidofx
         fixtures     = $Fixtures
         summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }
         cases        = @($script:Results | ForEach-Object {
