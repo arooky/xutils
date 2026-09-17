@@ -4,9 +4,9 @@
     xutils CLI 工具的端到端 smoke 测试（第三层测试：黑盒进程级抽查）。
 
 .DESCRIPTION
-    自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
+    自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
-    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy 照常执行，产品独立）；
+    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile / pidofx（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
@@ -14,10 +14,10 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / hashx / headx / encx / proctree / watchfile / pidofx / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / hashx / headx / encx / proctree / watchfile / pidofx / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx / kvx / gitwhy），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx），
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx / kvx / gitwhy / runx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx），
     C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile / pidofx）。
 
 .PARAMETER Generate
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'gitwhy', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'urlx', 'logx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'gitwhy', 'runx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'urlx', 'logx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -403,7 +403,7 @@ catch {
     Write-Note "设置 UTF-8 控制台编码失败，中文输出可能显示为乱码：$($_.Exception.Message)"
 }
 
-if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'gitwhy', 'all') { Invoke-DotnetBuild }
+if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'gitwhy', 'runx', 'all') { Invoke-DotnetBuild }
 
 if ($Generate -or -not (Test-Path -LiteralPath (Join-Path $Fixtures 'env-snapshot.json'))) {
     if ($Generate) {
@@ -429,6 +429,7 @@ $Newerx = Resolve-ToolPath -Project 'Newerx' -Executable 'newerx'
 $Envx = Resolve-ToolPath -Project 'Envx' -Executable 'envx'
 $Kvx = Resolve-ToolPath -Project 'Kvx' -Executable 'kvx'
 $Gitwhy = Resolve-ToolPath -Project 'Gitwhy' -Executable 'gitwhy'
+$Runx = Resolve-ToolPath -Project 'Runx' -Executable 'runx'
 $needPathx = $Tool -in 'pathx', 'all'
 $needWhichx = $Tool -in 'whichx', 'all'
 $needTimex = $Tool -in 'timex', 'all'
@@ -440,6 +441,7 @@ $needNewerx = $Tool -in 'newerx', 'all'
 $needEnvx = $Tool -in 'envx', 'all'
 $needKvx = $Tool -in 'kvx', 'all'
 $needGitwhy = $Tool -in 'gitwhy', 'all'
+$needRunx = $Tool -in 'runx', 'all'
 $needSizex = $Tool -in 'sizex', 'all'
 $needRetryx = $Tool -in 'retryx', 'all'
 $needWaitx = $Tool -in 'waitx', 'all'
@@ -518,6 +520,7 @@ if ($needNewerx) { Write-Note "newerx：$Newerx" }
 if ($needEnvx) { Write-Note "envx：$Envx" }
 if ($needKvx) { Write-Note "kvx：$Kvx" }
 if ($needGitwhy) { Write-Note "gitwhy：$Gitwhy" }
+if ($needRunx) { Write-Note "runx：$Runx" }
 if ($needSizex) { Write-Note "sizex ：$Sizex" }
 if ($needRetryx) { Write-Note "retryx：$Retryx" }
 if ($needWaitx) { Write-Note "waitx ：$Waitx" }
@@ -1198,6 +1201,38 @@ if ($needGitwhy) {
         -CliArgs @('--no-such-flag')
 }
 
+# ---------------------------------------------------------------- runx 用例
+#
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 runx 最小用例，不改已发布工具行为。
+# 子进程是 I/O：用本机 dotnet --version（真实可执行文件，不是 shell 内建）。
+
+if ($needRunx) {
+    Write-Section 'runx'
+
+    Invoke-Case -Name '--version 输出' -Exe $Runx -Expect 0 `
+        -CliArgs @('--version') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.1.0' }
+
+    Invoke-Case -Name 'dotnet --version 报告' -Exe $Runx -Expect 0 `
+        -CliArgs @('--', 'dotnet', '--version') `
+        -Validate { param($r) $r.StdOut -match 'exit' -and $r.StdOut -match 'duration' -and $r.StdOut -match 'stdout' }
+
+    Invoke-Case -Name '--json envelope' -Exe $Runx -Expect 0 `
+        -CliArgs @('--json', '--', 'dotnet', '--version') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.1.0' -and
+                $o.command -eq 'runx' -and $null -eq $o.error -and
+                $o.result.exit_code -eq 0 -and $o.result.stdout_bytes -gt 0
+        }
+
+    Invoke-Case -Name '缺少 --（用法错误）' -Exe $Runx -Expect 2 `
+        -CliArgs @()
+
+    Invoke-Case -Name '未知 flag（用法错误）' -Exe $Runx -Expect 2 `
+        -CliArgs @('--no-such-flag')
+}
+
 # ---------------------------------------------------------------- retryx 用例
 
 if ($needRetryx) {
@@ -1747,6 +1782,7 @@ if ($Json) {
         envx         = $Envx
         kvx          = $Kvx
         gitwhy       = $Gitwhy
+        runx         = $Runx
         sizex        = $Sizex
         retryx       = $Retryx
         waitx        = $Waitx

@@ -11,6 +11,7 @@
     <Project Path="src/Kvx/Kvx.csproj" />
     <Project Path="src/Gitwhy/Gitwhy.csproj" />
     <Project Path="src/Envx/Envx.csproj" />
+    <Project Path="src/Runx/Runx.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Pathx.Tests/Pathx.Tests.csproj" />
@@ -24,5 +25,6 @@
     <Project Path="tests/Kvx.Tests/Kvx.Tests.csproj" />
     <Project Path="tests/Gitwhy.Tests/Gitwhy.Tests.csproj" />
     <Project Path="tests/Envx.Tests/Envx.Tests.csproj" />
+    <Project Path="tests/Runx.Tests/Runx.Tests.csproj" />
   </Folder>
 </Solution>

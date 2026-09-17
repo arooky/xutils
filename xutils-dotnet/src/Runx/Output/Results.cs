@@ -1,0 +1,54 @@
+using System.Text;
+
+namespace Runx;
+
+/// <summary>
+/// 一次运行的报告（设计文档 §4.2）。人类轨与机器轨共用此模型（conventions §3.1）。
+/// </summary>
+internal sealed record RunReport(
+    string Command,
+    string[] Argv,
+    int? ExitCode,
+    double? DurationMs,
+    long StdoutBytes,
+    long StderrBytes,
+    string? OutDir,
+    double? TimeoutMs,
+    bool TimedOut,
+    bool Cancelled,
+    bool DryRun)
+{
+    /// <summary>-q 人类轨：仅一行子进程退出码；无正常退出码时为空。</summary>
+    internal string ToQuietText() => ExitCode is int c ? c.ToString() + "\n" : "";
+
+    /// <summary>默认 / -v 人类轨摘要块（设计文档 §2.2）。</summary>
+    internal string ToHumanBlock(bool color, bool verbose)
+    {
+        var sb = new StringBuilder();
+        if (verbose)
+        {
+            sb.Append($"{Label("command", color)} {Command}\n");
+            if (OutDir is not null)
+            {
+                sb.Append($"{Label("out", color)} {OutDir}\n");
+            }
+        }
+
+        sb.Append($"{Label("exit", color)} {FormatExit()}\n");
+        sb.Append($"{Label("duration", color)} {FormatDuration()}\n");
+        sb.Append($"{Label("stdout", color)} {StdoutBytes}\n");
+        sb.Append($"{Label("stderr", color)} {StderrBytes}\n");
+        return sb.ToString();
+    }
+
+    private string FormatExit() => ExitCode is int c ? c.ToString() : "-";
+
+    private string FormatDuration()
+        => DurationMs is double ms ? $"{ms.ToString("0.000")} ms" : "-";
+
+    private static string Label(string name, bool color)
+    {
+        string padded = name.PadRight(10);
+        return color ? $"\e[36m{padded}\e[0m" : padded;
+    }
+}

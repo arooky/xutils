@@ -18,6 +18,7 @@ on:
       - 'envx-v*'
       - 'kvx-v*'
       - 'gitwhy-v*'
+      - 'runx-v*'
 
 permissions:
   contents: write
@@ -66,6 +67,7 @@ jobs:
             envx) project="xutils-dotnet/src/Envx" ;;
             kvx) project="xutils-dotnet/src/Kvx" ;;
             gitwhy) project="xutils-dotnet/src/Gitwhy" ;;
+            runx) project="xutils-dotnet/src/Runx" ;;
             *) echo "未知工具标签前缀: ${tool}" >&2; exit 1 ;;
           esac
           {

@@ -1,0 +1,270 @@
+using System.Text.Json;
+using Runx;
+
+namespace Runx.Tests;
+
+/// <summary>
+/// 命令级测试（conventions §6：覆盖人类轨与 --json 轨；--help 每条示例即契约）。
+/// Console 重定向为进程级共享状态，全部用例经全局锁串行执行。
+/// 子进程是 I/O：涉及执行的用例真 spawn。
+/// </summary>
+public class CliTests
+{
+    private static readonly Lock Gate = new();
+
+    private sealed record CliResult(int Exit, string StdOut, string StdErr);
+
+    private static CliResult Run(params string[] args)
+    {
+        lock (Gate)
+        {
+            TextWriter oldOut = Console.Out;
+            TextWriter oldErr = Console.Error;
+            using var outWriter = new StringWriter();
+            using var errWriter = new StringWriter();
+            try
+            {
+                Console.SetOut(outWriter);
+                Console.SetError(errWriter);
+                int exit = Program.Main(args);
+                return new CliResult(
+                    exit,
+                    outWriter.ToString().ReplaceLineEndings("\n"),
+                    errWriter.ToString().ReplaceLineEndings("\n"));
+            }
+            finally
+            {
+                Console.SetOut(oldOut);
+                Console.SetError(oldErr);
+            }
+        }
+    }
+
+    private static CliResult RunWithCommand((string File, string[] Args) cmd, params string[] runxOptions)
+        => Run([.. runxOptions, "--", .. cmd.Tokens()]);
+
+    private static JsonElement Envelope(string stdout)
+    {
+        using JsonDocument doc = JsonDocument.Parse(stdout);
+        return doc.RootElement.Clone();
+    }
+
+    [Theory]
+    [InlineData("-V")]
+    [InlineData("--version")]
+    public void Version_PrintsToolAndSemver(string flag)
+    {
+        CliResult r = Run(flag);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("runx 0.1.0\n", r.StdOut);
+    }
+
+    [Theory]
+    [InlineData("runx -- dotnet --version")]
+    [InlineData("runx --json -- dotnet --version")]
+    public void Help_ContainsExamples(string expectedExample)
+    {
+        CliResult r = Run("--help");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("runx", r.StdOut);
+        Assert.Contains("示例:", r.StdOut);
+        Assert.Contains(expectedExample, r.StdOut);
+    }
+
+    [Fact]
+    public void Help_ContainsExitCodeTable()
+    {
+        CliResult r = Run("--help");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("退出码:", r.StdOut);
+        Assert.Contains("1    子进程非 0", r.StdOut);
+        Assert.Contains("2    用法错误", r.StdOut);
+        Assert.Contains("124  超时", r.StdOut);
+        Assert.Contains("不透传", r.StdOut);
+    }
+
+    /// <summary>示例即契约：runx -- dotnet --version</summary>
+    [Fact]
+    public void Example_RunxDotnetVersion_PrintsReport()
+    {
+        CliResult r = Run("--no-color", "--", "dotnet", "--version");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("exit", r.StdOut);
+        Assert.Contains("duration", r.StdOut);
+        Assert.Contains("stdout", r.StdOut);
+        Assert.Contains("stderr", r.StdOut);
+        Assert.DoesNotContain("dotnet --version", r.StdOut);
+        Assert.Empty(r.StdErr);
+    }
+
+    /// <summary>示例即契约：runx --json -- dotnet --version</summary>
+    [Fact]
+    public void Example_RunxJsonDotnetVersion_Envelope()
+    {
+        CliResult r = Run("--json", "--", "dotnet", "--version");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement o = Envelope(r.StdOut);
+        Assert.True(o.GetProperty("ok").GetBoolean());
+        Assert.Equal("runx", o.GetProperty("tool").GetString());
+        Assert.Equal("0.1.0", o.GetProperty("version").GetString());
+        Assert.Equal("runx", o.GetProperty("command").GetString());
+        Assert.Equal(JsonValueKind.Null, o.GetProperty("error").ValueKind);
+        JsonElement result = o.GetProperty("result");
+        Assert.Equal(0, result.GetProperty("exit_code").GetInt32());
+        Assert.True(result.GetProperty("stdout_bytes").GetInt64() > 0);
+        Assert.False(result.GetProperty("dry_run").GetBoolean());
+        Assert.Empty(r.StdErr);
+    }
+
+    [Fact]
+    public void MissingSeparator_IsUsage()
+    {
+        CliResult r = Run("--no-color");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("缺少 -- 分隔符", r.StdErr);
+    }
+
+    [Fact]
+    public void MissingCommand_IsUsage()
+    {
+        CliResult r = Run("--no-color", "--");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("缺少要执行的命令", r.StdErr);
+    }
+
+    [Fact]
+    public void UnknownFlag_IsUsage()
+    {
+        CliResult r = Run("--no-such-flag");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Empty(r.StdOut);
+        Assert.False(string.IsNullOrWhiteSpace(r.StdErr));
+    }
+
+    [Fact]
+    public void InvalidTimeout_IsInvalidInput()
+    {
+        CliResult r = RunWithCommand(Fixtures.Echo, "--json", "--timeout", "abc");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement o = Envelope(r.StdOut);
+        Assert.False(o.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_duration", o.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, o.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void OutPathIsFile_IsInvalidInput()
+    {
+        string file = Path.GetTempFileName();
+        try
+        {
+            CliResult r = RunWithCommand(Fixtures.Echo, "--json", "--out", file);
+            Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+            JsonElement o = Envelope(r.StdOut);
+            Assert.Equal("invalid_out", o.GetProperty("error").GetProperty("code").GetString());
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void Echo_HumanAndOutDir_BytesMatchFiles()
+    {
+        string dir = Directory.CreateTempSubdirectory("runx-cli-out-").FullName;
+        try
+        {
+            // Windows 上 --out 同时接受 /
+            string outArg = dir.Replace('\\', '/');
+            CliResult r = RunWithCommand(Fixtures.Echo, "--no-color", "--out", outArg);
+            Assert.Equal(ExitCodes.Ok, r.Exit);
+            string stdoutFile = Path.Combine(dir, "stdout");
+            string stderrFile = Path.Combine(dir, "stderr");
+            Assert.True(File.Exists(stdoutFile));
+            Assert.True(File.Exists(stderrFile));
+            long stdoutBytes = new FileInfo(stdoutFile).Length;
+            Assert.Matches($@"stdout\s+{stdoutBytes}", r.StdOut);
+            Assert.True(stdoutBytes > 0);
+            Assert.DoesNotContain("hello", r.StdOut);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Nonzero_DoesNotPassthrough_KeepsChildCodeInResult()
+    {
+        CliResult r = RunWithCommand(Fixtures.ExitSeven, "--json");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        JsonElement o = Envelope(r.StdOut);
+        Assert.False(o.GetProperty("ok").GetBoolean());
+        Assert.Equal("nonzero_exit", o.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(7, o.GetProperty("result").GetProperty("exit_code").GetInt32());
+    }
+
+    [Fact]
+    public void Quiet_PrintsChildExitCodeOnly()
+    {
+        CliResult r = RunWithCommand(Fixtures.Echo, "-q", "--no-color");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("0\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Verbose_AddsCommandLine()
+    {
+        CliResult r = RunWithCommand(Fixtures.Echo, "-v", "--no-color");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("command", r.StdOut);
+        Assert.Contains(CommandRunner.FormatCommand(Fixtures.Echo.Tokens()), r.StdOut);
+    }
+
+    [Fact]
+    public void DryRun_DoesNotSpawnOrWriteOut()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "runx-dry-run-" + Guid.NewGuid().ToString("N"));
+        CliResult r = RunWithCommand(Fixtures.Echo, "--json", "--dry-run", "--out", dir);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.False(Directory.Exists(dir));
+        JsonElement o = Envelope(r.StdOut);
+        Assert.True(o.GetProperty("ok").GetBoolean());
+        Assert.True(o.GetProperty("result").GetProperty("dry_run").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, o.GetProperty("result").GetProperty("exit_code").ValueKind);
+        Assert.Equal(JsonValueKind.Null, o.GetProperty("result").GetProperty("duration_ms").ValueKind);
+    }
+
+    [Fact]
+    public void MissingExecutable_IsNotFound()
+    {
+        CliResult r = Run("--json", "--", Fixtures.Missing);
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        JsonElement o = Envelope(r.StdOut);
+        Assert.Equal("command_not_found", o.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, o.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void Timeout_Returns124()
+    {
+        CliResult r = RunWithCommand(Fixtures.Sleep, "--json", "--timeout", "300ms");
+        Assert.Equal(ExitCodes.Timeout, r.Exit);
+        JsonElement o = Envelope(r.StdOut);
+        Assert.False(o.GetProperty("ok").GetBoolean());
+        Assert.Equal("timeout", o.GetProperty("error").GetProperty("code").GetString());
+        Assert.True(o.GetProperty("result").GetProperty("timed_out").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, o.GetProperty("result").GetProperty("exit_code").ValueKind);
+    }
+
+    [Fact]
+    public void JsonStdout_IsSingleEnvelope()
+    {
+        CliResult r = RunWithCommand(Fixtures.Echo, "--json");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        using JsonDocument doc = JsonDocument.Parse(r.StdOut);
+        Assert.Equal("runx", doc.RootElement.GetProperty("tool").GetString());
+        Assert.DoesNotContain("\nhello", r.StdOut);
+    }
+}

@@ -1,0 +1,195 @@
+using System.ComponentModel;
+using System.Diagnostics;
+
+namespace Runx;
+
+/// <summary>
+/// 子进程执行骨架（I/O）：spawn、墙钟计时、捕获 stdout/stderr 原始字节、超时/取消时树杀。
+/// 报告组装为数据，格式化见 <see cref="RunReport"/>。
+/// </summary>
+internal static class CommandRunner
+{
+    /// <summary>空格拼接命令行；含空白的 token 加双引号（纯函数）。</summary>
+    internal static string FormatCommand(string fileName, ReadOnlySpan<string> args)
+    {
+        if (args.Length == 0)
+        {
+            return Quote(fileName);
+        }
+
+        var parts = new string[args.Length + 1];
+        parts[0] = Quote(fileName);
+        for (int i = 0; i < args.Length; i++)
+        {
+            parts[i + 1] = Quote(args[i]);
+        }
+        return string.Join(' ', parts);
+    }
+
+    internal static string FormatCommand(string[] argv)
+        => argv.Length == 0 ? "" : FormatCommand(argv[0], argv.AsSpan(1));
+
+    private static string Quote(string token)
+        => token.Length == 0 || token.AsSpan().ContainsAny(' ', '\t') ? $"\"{token}\"" : token;
+
+    /// <summary>
+    /// 运行 argv[0] 及其参数。stdout/stderr 以原始字节写入 <paramref name="stdoutFile"/> / <paramref name="stderrFile"/>。
+    /// 超时或取消时终止整个进程树；<c>exit_code</c> 为 null。
+    /// 拷贝任务不跟超时 token：进程被杀后管道 EOF，拷贝自然结束，避免截断字节计数。
+    /// </summary>
+    internal static async Task<RunReport> ExecuteAsync(
+        string[] argv,
+        string? outDir,
+        string stdoutFile,
+        string stderrFile,
+        TimeSpan? timeout,
+        CancellationToken ct)
+    {
+        string fileName = argv[0];
+        string[] args = argv.Length > 1 ? argv[1..] : [];
+        string command = FormatCommand(fileName, args);
+
+        var startInfo = new ProcessStartInfo(fileName)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (string arg in args)
+        {
+            startInfo.ArgumentList.Add(arg);
+        }
+
+        using var process = new Process { StartInfo = startInfo };
+        using CancellationTokenSource? timeoutSource = timeout is null
+            ? null
+            : CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeoutSource?.CancelAfter(timeout!.Value);
+        CancellationToken effective = timeoutSource?.Token ?? ct;
+
+        double? timeoutMs = timeout is TimeSpan t ? Math.Round(t.TotalMilliseconds, 3) : null;
+
+        await using FileStream stdout = File.Create(stdoutFile);
+        await using FileStream stderr = File.Create(stderrFile);
+
+        var stopwatch = Stopwatch.StartNew();
+        try
+        {
+            process.Start();
+        }
+        catch (Win32Exception e)
+        {
+            throw e.NativeErrorCode switch
+            {
+                2 or 3 => RunxException.CommandNotFound(fileName),
+                5 => RunxException.PermissionDenied(fileName),
+                _ => RunxException.CommandFailed(fileName, e.Message),
+            };
+        }
+        catch (FileNotFoundException)
+        {
+            throw RunxException.CommandNotFound(fileName);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw RunxException.PermissionDenied(fileName);
+        }
+        catch (PlatformNotSupportedException e)
+        {
+            throw RunxException.CommandFailed(fileName, e.Message);
+        }
+
+        Task copyOut = process.StandardOutput.BaseStream.CopyToAsync(stdout, CancellationToken.None);
+        Task copyErr = process.StandardError.BaseStream.CopyToAsync(stderr, CancellationToken.None);
+
+        try
+        {
+            await process.WaitForExitAsync(effective);
+        }
+        catch (OperationCanceledException)
+        {
+            KillProcessTree(process);
+            await DrainCopiesAsync(copyOut, copyErr);
+            stopwatch.Stop();
+            await stdout.FlushAsync(CancellationToken.None);
+            await stderr.FlushAsync(CancellationToken.None);
+            bool cancelled = ct.IsCancellationRequested;
+            return new RunReport(
+                command,
+                argv,
+                ExitCode: null,
+                DurationMs: Math.Round(stopwatch.Elapsed.TotalMilliseconds, 3),
+                StdoutBytes: stdout.Length,
+                StderrBytes: stderr.Length,
+                outDir,
+                timeoutMs,
+                TimedOut: !cancelled,
+                Cancelled: cancelled,
+                DryRun: false);
+        }
+
+        await DrainCopiesAsync(copyOut, copyErr);
+        stopwatch.Stop();
+        await stdout.FlushAsync(CancellationToken.None);
+        await stderr.FlushAsync(CancellationToken.None);
+        return new RunReport(
+            command,
+            argv,
+            process.ExitCode,
+            Math.Round(stopwatch.Elapsed.TotalMilliseconds, 3),
+            stdout.Length,
+            stderr.Length,
+            outDir,
+            timeoutMs,
+            TimedOut: false,
+            Cancelled: false,
+            DryRun: false);
+    }
+
+    internal static RunReport DryRun(string[] argv, string? outDir, TimeSpan? timeout)
+    {
+        double? timeoutMs = timeout is TimeSpan t ? Math.Round(t.TotalMilliseconds, 3) : null;
+        return new RunReport(
+            FormatCommand(argv),
+            argv,
+            ExitCode: null,
+            DurationMs: null,
+            StdoutBytes: 0,
+            StderrBytes: 0,
+            outDir,
+            timeoutMs,
+            TimedOut: false,
+            Cancelled: false,
+            DryRun: true);
+    }
+
+    private static async Task DrainCopiesAsync(Task copyOut, Task copyErr)
+    {
+        try
+        {
+            await Task.WhenAll(copyOut, copyErr);
+        }
+        catch (IOException)
+        {
+            // 子进程被杀后管道关闭属于竞态常态
+        }
+    }
+
+    /// <summary>超时/取消终止：连带子进程一并杀死。已退出或句柄失效属于竞态常态。</summary>
+    private static void KillProcessTree(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit();
+        }
+        catch (InvalidOperationException)
+        {
+            // 进程已退出
+        }
+        catch (Win32Exception)
+        {
+            // 终止失败（权限或已消失）
+        }
+    }
+}
