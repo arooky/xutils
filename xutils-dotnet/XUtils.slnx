@@ -6,6 +6,7 @@
     <Project Path="src/Jsoncheck/Jsoncheck.csproj" />
     <Project Path="src/Gitrecent/Gitrecent.csproj" />
     <Project Path="src/Linex/Linex.csproj" />
+    <Project Path="src/Diffline/Diffline.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Pathx.Tests/Pathx.Tests.csproj" />
@@ -14,5 +15,6 @@
     <Project Path="tests/Jsoncheck.Tests/Jsoncheck.Tests.csproj" />
     <Project Path="tests/Gitrecent.Tests/Gitrecent.Tests.csproj" />
     <Project Path="tests/Linex.Tests/Linex.Tests.csproj" />
+    <Project Path="tests/Diffline.Tests/Diffline.Tests.csproj" />
   </Folder>
 </Solution>

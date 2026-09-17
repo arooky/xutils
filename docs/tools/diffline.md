@@ -1,0 +1,280 @@
+# diffline — 两个文本文件的行级差异摘要
+
+> 状态：v0.1 已发布 · 技术栈：C#/.NET · 版本目标：0.1.0
+> 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## 1. 一句话定位
+
+diffline 对**两个文本文件**做行级差异摘要（增/删/改块数、首处变更行号）；**只读，不是完整 diff / git diff，也不是合并工具**。
+
+## 2. 命令面
+
+```
+diffline [options] <left> <right>
+```
+
+入口形态论证（conventions §1.1）：diffline 只有一个核心动作——"比较两个文本文件并给出行级摘要"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。`left` / `right` 是名词参数，选项只修饰输出形态。
+
+### 2.0 版本分期
+
+| 阶段 | 能力 | 说明 |
+|------|------|------|
+| **v0.1（第一版）** | 两个普通文本文件的行级 Myers 摘要：增块 / 删块 / 改块计数、首处变更行号；双轨输出；相同=0、有差异=1 | 最小可用集 |
+| v0.2+（扩展） | `--mode json` / `--mode properties` 结构化比较、`--ignore-space` | 本文档一并设计边界；本版不实现 |
+| 更后 | 目录递归 diff、统一 diff 正文、三路合并、补丁应用 | 明确非目标，见 §6 |
+
+v0.2+ 扩展**不得**把 diffline 做成 git diff / 合并工具。
+
+### 2.1 全局 flag（继承全局契约）
+
+| Flag | 说明 |
+|------|------|
+| `--json` | 机器轨输出（见 §4） |
+| `-q, --quiet` | 只输出结果本身：人类轨一行四个整数 `added deleted changed first` |
+| `-v, --verbose` | 详细模式：人类轨在摘要前输出每个 hunk 一行（种类与左右起始行） |
+| `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本 |
+
+本工具无修改系统状态的操作，故不提供 `--dry-run`。
+
+### 2.2 参数与行为
+
+#### `<left> <right>` — 待比较的两个文本文件
+
+必须恰好两个路径参数。比较的是**解码后的行序列**（不含换行符），不是字节级 memcmp。
+
+```bash
+diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
+diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
+```
+
+输入来源：
+
+- 两个参数都必须是普通文件；Windows 上路径同时接受 `/` 与 `\`
+- 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实文件名以 `-` 开头时请写 `./-file`
+- v0.1 **不**把 `-` 当作 stdin；缺少参数、多余参数 → 退出码 **2**
+- 空路径字符串 → 退出码 **3**
+
+行规则（v0.1 定稿）：
+
+- 编码：输入按 **UTF-8** 处理；UTF-8 BOM 可接受并剥离后再比较
+- 换行：识别 `LF` / `CRLF` / 单独 `CR`；行内容**不含**换行符。因此仅换行风格不同、行文本相同 → **视为相同**
+- 空文件 → 0 行；末尾换行**不**额外产生空行（`a\n` 为 1 行）
+- 无结尾换行的最后一行仍计入
+- 行相等使用 **Ordinal**（不忽略大小写、不折叠空白）
+- 读文件是 I/O，不得把文件系统当成纯函数
+
+差异块（hunk）规则：
+
+- 用 Myers 最短编辑脚本把两份行序列对齐，再把连续的非相等编辑收成块
+- **增块**：块内只有插入
+- **删块**：块内只有删除
+- **改块**：块内同时有删除与插入（相邻的删+增算一块改，不拆成一删一增）
+- `added` / `deleted` / `changed` 计的是**块数**，不是行数
+- **首处变更行号** `first_line`：第一块差异在左文件中的 1-based 行号；纯插入发生在文件开头时为 **1**；两文件相同时为 `null`
+
+成功时人类轨（默认）输出摘要，字段来自同一 `DiffReport`：
+
+```
+identical  false
+left       a.txt
+right      b.txt
+added      1
+deleted    0
+changed    2
+first      4
+```
+
+两文件相同时 `identical` 为 `true`，省略 `first` 行（JSON 中 `first_line` 为 `null`）。
+
+`-q` 时 stdout 仅：
+
+```
+1 0 2 4
+```
+
+四个整数为 `added deleted changed first`；相同时 `first` 输出 `0`。
+
+`-v` 且非 `-q` 时，摘要前先输出每个 hunk 一行：`kind left=<n> right=<m>`（`kind` 为 `add` / `delete` / `change`）。`-q` 与 `-v` 同现时 `-q` 优先。
+
+失败场景：
+
+- 缺参数 / 多余位置参数 / 未知 flag → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
+- 空路径 → `error.code="invalid_path"`，退出码 **3**
+- 路径存在但不是普通文件（目录、重解析点等）→ `error.code="not_a_file"`，退出码 **3**
+- 非法 UTF-8 → `error.code="invalid_encoding"`，退出码 **3**
+- 路径不存在 → `error.code="not_found"`，退出码 **4**
+- 无权读取 → `error.code="permission_denied"`，退出码 **5**
+
+比较完成且两文件相同 → 退出码 **0**；比较完成且有差异 → 退出码 **1**（`error.code="different"`，`result` 仍给出摘要）。
+
+### 2.3 stdin 批处理
+
+v0.1 **不做** stdin / `-`。从 stdin 读文件对或路径列表见 §6。
+
+### 2.4 示例即契约
+
+以下两条写入 `--help`，每条都有对应测试：
+
+```bash
+diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
+diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
+```
+
+夹具由 `samples/generate.ps1` 幂等生成。第一条：同一文件，退出码 0，`identical=true`。第二条：`main.cpp` 与 `README.md` 各一行且文本不同，退出码 1，`changed=1`，`first_line=1`。
+
+## 3. 退出码表
+
+| 退出码 | 含义 | 触发场景 |
+|--------|------|----------|
+| 0 | 成功 | 两文件行序列相同 |
+| 1 | 一般性失败 / 结果为否 | 两文件有行级差异 |
+| 2 | 用法错误 | 未知 flag、缺少或多余路径参数 |
+| 3 | 输入无效 | 空路径、非普通文件、非法 UTF-8 |
+| 4 | 资源不存在 | 左或右路径不存在 |
+| 5 | 权限不足 | 无权读取左或右文件 |
+| 10-63 | 暂无占用 | 预留 |
+| 124 | 超时 | 预留（v0.1 无超时控制，不会出现） |
+
+v0.1 实际可能出现的退出码：0、1、2、3、4、5。
+
+## 4. JSON 输出
+
+### 4.1 Envelope
+
+相同：
+
+```json
+{
+  "tool": "diffline",
+  "version": "0.1.0",
+  "command": "diffline",
+  "ok": true,
+  "result": {
+    "left": "a.txt",
+    "right": "b.txt",
+    "identical": true,
+    "added": 0,
+    "deleted": 0,
+    "changed": 0,
+    "first_line": null,
+    "hunks": []
+  },
+  "error": null
+}
+```
+
+有差异（`ok=false` 且 `result` 仍给出摘要；`error.code="different"`）：
+
+```json
+{
+  "tool": "diffline",
+  "version": "0.1.0",
+  "command": "diffline",
+  "ok": false,
+  "result": {
+    "left": "a.txt",
+    "right": "b.txt",
+    "identical": false,
+    "added": 1,
+    "deleted": 0,
+    "changed": 2,
+    "first_line": 4,
+    "hunks": [
+      {
+        "kind": "change",
+        "left_start": 4,
+        "left_count": 1,
+        "right_start": 4,
+        "right_count": 1
+      }
+    ]
+  },
+  "error": {
+    "code": "different",
+    "message": "files differ"
+  }
+}
+```
+
+I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`error` 非空。平坦设计下 `command` 恒为 `"diffline"`。
+
+### 4.2 result schema
+
+| 字段 | 可空性 | 说明 |
+|------|--------|------|
+| `left` | 否 | 左路径（调用方原样） |
+| `right` | 否 | 右路径（调用方原样） |
+| `identical` | 否 | 行序列是否相同 |
+| `added` | 否 | 增块数 |
+| `deleted` | 否 | 删块数 |
+| `changed` | 否 | 改块数 |
+| `first_line` | 相同时 `null` | 第一块差异的左文件 1-based 行号 |
+| `hunks` | 否（可空数组） | 有序差异块；相同时为 `[]` |
+
+`hunks[]`：`kind`（`add` / `delete` / `change`）、`left_start`、`left_count`、`right_start`、`right_count`（均不可空；纯插入时 `left_count=0`，纯删除时 `right_count=0`）。
+
+人类轨与 `--json` 轨共用 `DiffReport`（conventions §3.1）。
+
+### 4.3 错误码（error.code）
+
+`different` · `invalid_encoding` · `invalid_path` · `not_a_file` · `not_found` · `permission_denied` · `usage`
+
+`different` 只在比较成功且有差异时与 `result` 一同出现。
+
+## 5. 平台与编码规则
+
+- 路径参数在 Windows 上同时接受 `/` 与 `\`；Linux/macOS 按 POSIX 路径
+- 所有文本输入按 UTF-8 处理（conventions §4）；UTF-8 BOM 可接受
+- 换行风格只影响切分：LF 与 CRLF 且行文本相同 → 视为相同（完整 unified diff / 换行报告是其他工具的领域）
+- 行比较使用 **Ordinal**；路径打开交给操作系统
+- 读文件是 I/O，不得把文件系统当成纯函数
+
+## 6. 非目标
+
+- ❌ 不做完整 unified / context / side-by-side diff 正文（那是 git diff / diffutils 的领域）
+- ❌ 不做三路合并、冲突标记、补丁生成或 `patch` 应用
+- ❌ 不做 `--mode json` / `--mode properties`（v0.1；结构化比较若做也只进后续小版本）
+- ❌ 不做目录递归 diff、对目录树 walk
+- ❌ 不做 `--ignore-space` / `--ignore-case` / 空白折叠（v0.1）
+- ❌ 不做二进制 / 哈希比较（那是 hashx 的领域）
+- ❌ 不做编码探测或转码（那是 encx）
+- ❌ 不做行统计（那是 linex）
+- ❌ 不做从 stdin 读路径对或 `-` 表示 stdin
+- ❌ 不做 git 仓库感知、rename 检测、word-diff
+- ❌ 不做 man / completion（v0.1 不交付）
+
+## 7. 依赖评估
+
+按 [conventions.md §10](../conventions.md) 依赖选型评估框架：
+
+| 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
+|----|------|------|------|----------|-----------|
+| System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/linex 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
+| System.Text.Json | envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成 | ✅ |
+
+无第三方 diff 库（Myers 自实现）。测试依赖（xunit 等）不入发布物。
+
+## 8. AOT 发布配置（C# 线）
+
+csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishAot` + `InvariantGlobalization` + `StripSymbols`）。`InvariantGlobalization` 已在 `Directory.Build.props` 全局启用。AOT 不支持交叉编译，各 RID 在对应平台编译（CI 矩阵见 conventions §11）。
+
+| RID | 产物命名 |
+|-----|----------|
+| `win-x64` | `diffline.exe` |
+| `linux-x64` / `osx-arm64` | `diffline` |
+
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.1.0`。
+
+## 9. 实现与测试要点
+
+- 项目位置：`xutils-dotnet/src/Diffline/` + `xutils-dotnet/tests/Diffline.Tests/`，挂入 `XUtils.slnx`
+- 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
+- `LineSplitter.Split` 与 `LineDiffer.Compare` 纯函数，零 I/O；文件读取在 `CommandRuntime`
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 两条示例均有对应测试（§2.4）
+- 必测跨平台用例：CRLF 与 LF 且行文本相同 → 退出码 0；UTF-8 中文行 Ordinal 比较；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；插入一行只计 1 个增块而不是整文件改块
+- 交叉点（最小）：`XUtils.slnx`、`scripts/smoke.ps1` ValidateSet `diffline`、`.github/workflows/release-dotnet.yml` 标签 `diffline-v*`；冒烟使用已有 `samples/fixtures/tree`，不改其他工具行为，不改 `samples/generate.ps1`
+
+## 10. v0.1 范围冻结
+
+本版只交付 §2.0 第一行。完整 diff 正文、目录递归、`--mode json/properties`、stdin、空白忽略不得以“顺便”名义进入本版。

@@ -1,0 +1,217 @@
+namespace Diffline;
+
+/// <summary>差异块种类（设计文档 §2.2）：增 / 删 / 改。</summary>
+internal enum HunkKind
+{
+    Add,
+    Delete,
+    Change,
+}
+
+/// <summary>一块连续差异。起始行为 1-based；纯插入时 <see cref="LeftCount"/> 为 0。</summary>
+internal readonly record struct DiffHunk(
+    HunkKind Kind,
+    int LeftStart,
+    int LeftCount,
+    int RightStart,
+    int RightCount);
+
+/// <summary>两份行序列的 Myers 摘要。纯函数结果，零 I/O。</summary>
+internal sealed record LineDiff(
+    bool Identical,
+    int Added,
+    int Deleted,
+    int Changed,
+    int? FirstLine,
+    DiffHunk[] Hunks);
+
+/// <summary>
+/// Myers 最短编辑脚本 + 连续非相等编辑收块（设计文档 §2.2）。
+/// 行相等使用 Ordinal。纯函数，零 I/O。
+/// </summary>
+internal static class LineDiffer
+{
+    private enum Op
+    {
+        Equal,
+        Delete,
+        Insert,
+    }
+
+    /// <summary>比较两份行序列，返回增/删/改块摘要。</summary>
+    internal static LineDiff Compare(IReadOnlyList<string> left, IReadOnlyList<string> right)
+    {
+        List<Op> script = Myers(left, right);
+        return Coalesce(script);
+    }
+
+    private static List<Op> Myers(IReadOnlyList<string> a, IReadOnlyList<string> b)
+    {
+        int n = a.Count;
+        int m = b.Count;
+        if (n == 0 && m == 0)
+        {
+            return [];
+        }
+
+        int max = n + m;
+        var v = new int[2 * max + 1];
+        v[max + 1] = 0;
+        var trace = new List<int[]>(max + 1);
+
+        for (int d = 0; d <= max; d++)
+        {
+            var snapshot = new int[v.Length];
+            Array.Copy(v, snapshot, v.Length);
+            trace.Add(snapshot);
+
+            for (int k = -d; k <= d; k += 2)
+            {
+                int x;
+                if (k == -d || (k != d && v[k - 1 + max] < v[k + 1 + max]))
+                {
+                    x = v[k + 1 + max];
+                }
+                else
+                {
+                    x = v[k - 1 + max] + 1;
+                }
+
+                int y = x - k;
+                while (x < n && y < m && string.Equals(a[x], b[y], StringComparison.Ordinal))
+                {
+                    x++;
+                    y++;
+                }
+
+                v[k + max] = x;
+                if (x >= n && y >= m)
+                {
+                    return Backtrack(trace, n, m, max);
+                }
+            }
+        }
+
+        throw new InvalidOperationException("Myers 未找到编辑脚本");
+    }
+
+    private static List<Op> Backtrack(List<int[]> trace, int n, int m, int max)
+    {
+        var ops = new List<Op>();
+        int x = n;
+        int y = m;
+
+        for (int d = trace.Count - 1; d >= 0; d--)
+        {
+            int[] snapshot = trace[d];
+            int k = x - y;
+            int prevK;
+            if (k == -d || (k != d && snapshot[k - 1 + max] < snapshot[k + 1 + max]))
+            {
+                prevK = k + 1;
+            }
+            else
+            {
+                prevK = k - 1;
+            }
+
+            int prevX = snapshot[prevK + max];
+            int prevY = prevX - prevK;
+
+            while (x > prevX && y > prevY)
+            {
+                ops.Add(Op.Equal);
+                x--;
+                y--;
+            }
+
+            if (d == 0)
+            {
+                break;
+            }
+
+            ops.Add(x == prevX ? Op.Insert : Op.Delete);
+            x = prevX;
+            y = prevY;
+        }
+
+        while (x > 0 && y > 0)
+        {
+            ops.Add(Op.Equal);
+            x--;
+            y--;
+        }
+
+        while (x > 0)
+        {
+            ops.Add(Op.Delete);
+            x--;
+        }
+
+        while (y > 0)
+        {
+            ops.Add(Op.Insert);
+            y--;
+        }
+
+        ops.Reverse();
+        return ops;
+    }
+
+    private static LineDiff Coalesce(List<Op> ops)
+    {
+        var hunks = new List<DiffHunk>();
+        int leftLine = 1;
+        int rightLine = 1;
+        int i = 0;
+        while (i < ops.Count)
+        {
+            if (ops[i] == Op.Equal)
+            {
+                leftLine++;
+                rightLine++;
+                i++;
+                continue;
+            }
+
+            int leftStart = leftLine;
+            int rightStart = rightLine;
+            int leftCount = 0;
+            int rightCount = 0;
+            while (i < ops.Count && ops[i] != Op.Equal)
+            {
+                if (ops[i] == Op.Delete)
+                {
+                    leftCount++;
+                    leftLine++;
+                }
+                else
+                {
+                    rightCount++;
+                    rightLine++;
+                }
+
+                i++;
+            }
+
+            HunkKind kind = leftCount > 0 && rightCount > 0
+                ? HunkKind.Change
+                : leftCount > 0 ? HunkKind.Delete : HunkKind.Add;
+            hunks.Add(new DiffHunk(kind, leftStart, leftCount, rightStart, rightCount));
+        }
+
+        int added = 0, deleted = 0, changed = 0;
+        foreach (DiffHunk hunk in hunks)
+        {
+            switch (hunk.Kind)
+            {
+                case HunkKind.Add: added++; break;
+                case HunkKind.Delete: deleted++; break;
+                default: changed++; break;
+            }
+        }
+
+        int? first = hunks.Count == 0 ? null : hunks[0].LeftStart;
+        return new LineDiff(hunks.Count == 0, added, deleted, changed, first, [.. hunks]);
+    }
+}
