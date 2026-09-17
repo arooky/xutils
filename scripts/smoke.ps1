@@ -4,9 +4,9 @@
     xutils CLI 工具的端到端 smoke 测试（第三层测试：黑盒进程级抽查）。
 
 .DESCRIPTION
-    自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
+    自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
-    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx 照常执行，产品独立）；
+    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile / pidofx（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
@@ -14,10 +14,10 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / hashx / headx / encx / proctree / watchfile / pidofx / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / hashx / headx / encx / proctree / watchfile / pidofx / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx），
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx / kvx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx），
     C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile / pidofx）。
 
 .PARAMETER Generate
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'urlx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'urlx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -403,7 +403,7 @@ catch {
     Write-Note "设置 UTF-8 控制台编码失败，中文输出可能显示为乱码：$($_.Exception.Message)"
 }
 
-if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'all') { Invoke-DotnetBuild }
+if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'all') { Invoke-DotnetBuild }
 
 if ($Generate -or -not (Test-Path -LiteralPath (Join-Path $Fixtures 'env-snapshot.json'))) {
     if ($Generate) {
@@ -427,6 +427,7 @@ $Linex = Resolve-ToolPath -Project 'Linex' -Executable 'linex'
 $Diffline = Resolve-ToolPath -Project 'Diffline' -Executable 'diffline'
 $Newerx = Resolve-ToolPath -Project 'Newerx' -Executable 'newerx'
 $Envx = Resolve-ToolPath -Project 'Envx' -Executable 'envx'
+$Kvx = Resolve-ToolPath -Project 'Kvx' -Executable 'kvx'
 $needPathx = $Tool -in 'pathx', 'all'
 $needWhichx = $Tool -in 'whichx', 'all'
 $needTimex = $Tool -in 'timex', 'all'
@@ -436,6 +437,7 @@ $needLinex = $Tool -in 'linex', 'all'
 $needDiffline = $Tool -in 'diffline', 'all'
 $needNewerx = $Tool -in 'newerx', 'all'
 $needEnvx = $Tool -in 'envx', 'all'
+$needKvx = $Tool -in 'kvx', 'all'
 $needSizex = $Tool -in 'sizex', 'all'
 $needRetryx = $Tool -in 'retryx', 'all'
 $needWaitx = $Tool -in 'waitx', 'all'
@@ -496,6 +498,7 @@ $Names = Join-Path $Fixtures 'names'
 $Links = Join-Path $Fixtures 'links'
 $Snapshot = Join-Path $Fixtures 'env-snapshot.json'
 $JsonDir = Join-Path $Fixtures 'json'
+$KvDir = Join-Path $Fixtures 'kv'
 
 Write-Note "仓库根：$RepoRoot"
 if ($needPathx) { Write-Note "pathx ：$Pathx" }
@@ -507,6 +510,7 @@ if ($needLinex) { Write-Note "linex：$Linex" }
 if ($needDiffline) { Write-Note "diffline：$Diffline" }
 if ($needNewerx) { Write-Note "newerx：$Newerx" }
 if ($needEnvx) { Write-Note "envx：$Envx" }
+if ($needKvx) { Write-Note "kvx：$Kvx" }
 if ($needSizex) { Write-Note "sizex ：$Sizex" }
 if ($needRetryx) { Write-Note "retryx：$Retryx" }
 if ($needWaitx) { Write-Note "waitx ：$Waitx" }
@@ -1109,6 +1113,49 @@ if ($needEnvx) {
         -CliArgs @('--no-such-flag')
 }
 
+# ---------------------------------------------------------------- kvx 用例
+#
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 kvx 最小用例，不改已发布工具行为。
+# 读文件是 I/O：夹具由 samples/generate.ps1 生成。
+
+if ($needKvx) {
+    Write-Section 'kvx'
+
+    $appEnv = Join-Path $KvDir 'app.env'
+    $devEnv = Join-Path $KvDir 'dev.env'
+    $prodEnv = Join-Path $KvDir 'prod.env'
+
+    Invoke-Case -Name '--version 输出' -Exe $Kvx -Expect 0 `
+        -CliArgs @('--version') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.1.0' }
+
+    Invoke-Case -Name 'inspect 列键且不打印值' -Exe $Kvx -Expect 0 `
+        -CliArgs @('--no-color', 'inspect', $appEnv) `
+        -Validate { param($r)
+            $r.StdOut -match 'DB_HOST' -and $r.StdOut -match 'PASSWORD' -and
+                $r.StdOut -notmatch 's3cret' -and $r.StdOut -notmatch 'localhost'
+        }
+
+    Invoke-Case -Name 'get DB_HOST' -Exe $Kvx -Expect 0 `
+        -CliArgs @('--no-color', 'get', $appEnv, 'DB_HOST') `
+        -Validate { param($r) $r.StdOut -match 'localhost' }
+
+    Invoke-Case -Name '--json inspect 形状' -Exe $Kvx -Expect 0 `
+        -CliArgs @('--json', 'inspect', $appEnv) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.tool -eq 'kvx' -and $o.version -eq '0.1.0' -and
+                $o.command -eq 'inspect' -and $o.ok -eq $true -and
+                $null -eq $o.error -and $o.result.count -ge 1
+        }
+
+    Invoke-Case -Name '缺文件（资源不存在）' -Exe $Kvx -Expect 4 `
+        -CliArgs @('inspect', 'no-such-kvx-file.env')
+
+    Invoke-Case -Name 'diff 有差异' -Exe $Kvx -Expect 1 `
+        -CliArgs @('--no-color', 'diff', $devEnv, $prodEnv)
+}
+
 # ---------------------------------------------------------------- retryx 用例
 
 if ($needRetryx) {
@@ -1617,6 +1664,7 @@ if ($Json) {
         diffline     = $Diffline
         newerx       = $Newerx
         envx         = $Envx
+        kvx          = $Kvx
         sizex        = $Sizex
         retryx       = $Retryx
         waitx        = $Waitx

@@ -1,0 +1,42 @@
+namespace Kvx;
+
+/// <summary>
+/// --help 附加段落：示例与退出码表（conventions §1.3 / §2）。
+/// 命令示例以命令类内 Examples 为唯一源（conventions §14.2）。
+/// </summary>
+internal static class HelpText
+{
+    /// <summary>根命令示例（示例即契约，每条有对应测试）。</summary>
+    internal const string RootExamples = """
+        示例:
+          kvx inspect app.env
+          kvx get app.env DB_HOST
+        """;
+
+    internal const string InspectExamples = InspectCommand.Examples;
+    internal const string GetExamples = GetCommand.Examples;
+    internal const string DiffExamples = DiffCommand.Examples;
+
+    /// <summary>退出码表（conventions §2；kvx 无自定义码段）。</summary>
+    internal const string ExitCodeTable = """
+        退出码:
+          0    成功（inspect 解析成功；get 键存在；diff 映射相同）
+          1    结果为否（get 键不存在；diff 映射不同）
+          2    用法错误
+          3    输入无效（非法行 / 非法 UTF-8 / 非普通文件）
+          4    资源不存在
+          5    权限不足
+        """;
+
+    internal static string ExtraFor(string commandName)
+    {
+        string examples = commandName switch
+        {
+            "inspect" => InspectExamples,
+            "get" => GetExamples,
+            "diff" => DiffExamples,
+            _ => RootExamples,
+        };
+        return $"{examples}\n\n{ExitCodeTable}";
+    }
+}

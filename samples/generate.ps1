@@ -10,6 +10,7 @@
       links/  symlink 与 junction，供 pathx resolve / same --physical 使用
       bin/    whichx 用的假命令 stub（bin1/ bin2/ 同名影子）
       json/   jsoncheck 用的合法/非法 JSON 样例（含 Unicode 与 CRLF）
+      kv/     kvx 用的简单 key=value 样例（.env / 重复键 / 中文值 / CRLF）
     并生成 env-snapshot.json 供 whichx --env 使用（路径为生成时的绝对路径）。
 
     幂等：每次运行先清空 samples/fixtures/ 再重建；生成物已被根 .gitignore 忽略。
@@ -252,6 +253,37 @@ function New-JsonFixture {
     Add-Summary 'json' 'valid-object / valid-array / invalid-syntax / unicode / crlf' '已生成'
 }
 
+# ---------------------------------------------------------------- kv/
+function New-KvFixture {
+    $dir = New-FixtureDirectory (Join-Path $Fixtures 'kv')
+    $app = @"
+# kvx sample
+DB_HOST=localhost
+DB_PORT=1433
+PASSWORD=s3cret
+RETRY=1
+RETRY=2
+GREETING=你好
+"@
+    $dev = @"
+DEBUG=true
+DB_HOST=localhost
+LOG_LEVEL=debug
+MOCK_SERVER=http://127.0.0.1
+"@
+    $prod = @"
+DB_HOST=db.prod.example
+LOG_LEVEL=info
+TLS_CERT_PATH=/etc/certs/tls.pem
+PASSWORD=prod-secret
+"@
+    [void](New-FixtureFile (Join-Path $dir 'app.env') $app)
+    [void](New-FixtureFile (Join-Path $dir 'dev.env') $dev)
+    [void](New-FixtureFile (Join-Path $dir 'prod.env') $prod)
+    [void](New-FixtureFile (Join-Path $dir 'crlf.env') "A=1`r`nB=2`r`n")
+    Add-Summary 'kv' 'app.env / dev.env / prod.env / crlf.env' '已生成'
+}
+
 # ---------------------------------------------------------------- 主流程
 
 Write-Host "清空并重建夹具目录：$Fixtures" -ForegroundColor Cyan
@@ -264,6 +296,7 @@ New-LinksFixture
 $binDirs = New-BinFixture
 New-EnvSnapshot -BinDirs $binDirs
 New-JsonFixture
+New-KvFixture
 
 Write-Host ''
 Write-Host '生成摘要：' -ForegroundColor Cyan

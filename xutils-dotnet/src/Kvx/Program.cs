@@ -1,0 +1,81 @@
+using System.CommandLine;
+using System.CommandLine.Help;
+using System.CommandLine.Invocation;
+using System.CommandLine.Parsing;
+
+namespace Kvx;
+
+/// <summary>
+/// kvx 入口（conventions §14）：纯装配调度层——只做根命令构建、
+/// help/version 短路与解析错误输出。命令装配见 Cli/Commands，执行编排见 Cli/CommandRuntime。
+/// </summary>
+public static class Program
+{
+    public static int Main(string[] args)
+    {
+        System.CommandLine.RootCommand root = BuildRootCommand(out GlobalOptions globals);
+
+        ParseResult parseResult = root.Parse(args);
+        if (parseResult.Action is KvxHelpAction or VersionAction)
+        {
+            return ((SynchronousCommandLineAction)parseResult.Action).Invoke(parseResult);
+        }
+
+        if (parseResult.Errors.Count > 0)
+        {
+            bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
+            foreach (ParseError error in parseResult.Errors)
+            {
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
+            }
+
+            return ExitCodes.Usage;
+        }
+
+        return parseResult.Invoke();
+    }
+
+    /// <summary>装配完整命令树（供 Main 与测试共用）。</summary>
+    internal static System.CommandLine.RootCommand BuildRootCommand() => BuildRootCommand(out _);
+
+    private static System.CommandLine.RootCommand BuildRootCommand(out GlobalOptions globals)
+    {
+        var root = new System.CommandLine.RootCommand(
+            "kvx — 只读检查简单 key=value 配置（.env / .properties 一类）；不是 jq，禁止 set")
+        {
+            TreatUnmatchedTokensAsErrors = true,
+        };
+        globals = GlobalOptions.AttachTo(root);
+
+        // 新增子命令的维护约定（联动修改面，缺一项即出现行为、文档与测试不一致）：
+        // 1) 此处注册 XxxCommand.Build(globals)；
+        // 2) 命令类内的 Examples 常量（--help 示例）；
+        // 3) Output/Results.cs 新增结果类型，并在 Output/JsonOut.cs 的 KvxJsonContext 上补 JsonSerializable 注册；
+        // 4) Docs/HelpText.ExtraFor 同步；
+        // 5) 命令级 golden 测试同步。
+        root.Subcommands.Add(InspectCommand.Build(globals));
+        root.Subcommands.Add(GetCommand.Build(globals));
+        root.Subcommands.Add(DiffCommand.Build(globals));
+
+        for (int i = root.Options.Count - 1; i >= 0; i--)
+        {
+            if (root.Options[i] is VersionOption)
+            {
+                root.Options.RemoveAt(i);
+            }
+        }
+
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+
+        HelpOption helpOption = root.Options.OfType<HelpOption>().First();
+        helpOption.Action = new KvxHelpAction((HelpAction)helpOption.Action!);
+
+        root.SetAction(_ =>
+        {
+            Console.Error.WriteLine("kvx: 缺少子命令（inspect / get / diff），用 --help 查看用法");
+            return ExitCodes.Usage;
+        });
+
+        return root;
+    }
+}

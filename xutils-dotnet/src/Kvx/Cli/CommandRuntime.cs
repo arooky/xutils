@@ -1,0 +1,239 @@
+using System.CommandLine;
+using System.CommandLine.Parsing;
+using System.Text;
+
+namespace Kvx;
+
+/// <summary>
+/// 命令运行骨架：读文件或 stdin、调用纯函数核心、双轨输出与异常映射（conventions §3）。
+/// 读文件是 I/O，不得下沉 Core。
+/// </summary>
+internal static class CommandRuntime
+{
+    private static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    internal static int Inspect(ParseResult parseResult, GlobalOptions globals, Argument<string> fileArgument)
+    {
+        RunContext ctx = RunContext.From(parseResult, globals);
+        try
+        {
+            string file = RequirePath(parseResult, fileArgument, allowStdin: true);
+            KvDocument doc = Load(file);
+            var result = InspectResult.From(file, doc);
+            WriteInspect(ctx, result);
+            return ExitCodes.Ok;
+        }
+        catch (KvxException e)
+        {
+            return Fail(ctx, "inspect", e);
+        }
+    }
+
+    internal static int Get(
+        ParseResult parseResult,
+        GlobalOptions globals,
+        Argument<string> fileArgument,
+        Argument<string> keyArgument)
+    {
+        RunContext ctx = RunContext.From(parseResult, globals);
+        try
+        {
+            string file = RequirePath(parseResult, fileArgument, allowStdin: true);
+            string? key = parseResult.GetValue(keyArgument);
+            if (string.IsNullOrWhiteSpace(key))
+            {
+                throw KvxException.InvalidKey("key is empty");
+            }
+
+            KvDocument doc = Load(file);
+            KvAssignment? found = doc.Find(key);
+            var result = found is null
+                ? new GetResult(file, key, Exists: false, Value: null, Line: null)
+                : new GetResult(file, key, Exists: true, found.Value, found.Line);
+            KvxException? error = result.Exists ? null : KvxException.MissingKey(key);
+            WriteGet(ctx, result, error);
+            return result.Exists ? ExitCodes.Ok : ExitCodes.ResultNo;
+        }
+        catch (KvxException e)
+        {
+            return Fail(ctx, "get", e);
+        }
+    }
+
+    internal static int Diff(
+        ParseResult parseResult,
+        GlobalOptions globals,
+        Argument<string> leftArgument,
+        Argument<string> rightArgument)
+    {
+        RunContext ctx = RunContext.From(parseResult, globals);
+        try
+        {
+            string left = RequirePath(parseResult, leftArgument, allowStdin: false);
+            string right = RequirePath(parseResult, rightArgument, allowStdin: false);
+            KvDocument leftDoc = Load(left);
+            KvDocument rightDoc = Load(right);
+            DiffResult result = DiffResult.Compare(left, leftDoc, right, rightDoc);
+            KvxException? error = result.Identical ? null : KvxException.NotIdentical();
+            WriteDiff(ctx, result, error);
+            return result.Identical ? ExitCodes.Ok : ExitCodes.ResultNo;
+        }
+        catch (KvxException e)
+        {
+            return Fail(ctx, "diff", e);
+        }
+    }
+
+    private static string RequirePath(ParseResult parseResult, Argument<string> argument, bool allowStdin)
+    {
+        string? file = parseResult.GetValue(argument);
+        if (string.IsNullOrWhiteSpace(file))
+        {
+            throw KvxException.InvalidPath("path is empty");
+        }
+
+        if (file == "-")
+        {
+            if (!allowStdin)
+            {
+                throw KvxException.InvalidPath("stdin is not supported by diff");
+            }
+
+            return file;
+        }
+
+        if (file.StartsWith('-'))
+        {
+            throw KvxException.Usage($"unknown option '{file}'");
+        }
+
+        return file;
+    }
+
+    private static KvDocument Load(string source)
+    {
+        byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
+        ReadOnlySpan<byte> payload = StripBom(utf8);
+        string text;
+        try
+        {
+            text = Utf8Strict.GetString(payload);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw KvxException.InvalidEncoding(source);
+        }
+
+        return KvParser.Parse(text);
+    }
+
+    private static void WriteInspect(RunContext ctx, InspectResult result)
+    {
+        if (ctx.Json)
+        {
+            Console.WriteLine(JsonOut.Envelope("inspect", result));
+            return;
+        }
+
+        Console.Write(ctx.Quiet
+            ? result.ToQuietText()
+            : result.ToHumanBlock(ctx.Color, verbose: ctx.Verbose, reveal: ctx.Reveal));
+    }
+
+    private static void WriteGet(RunContext ctx, GetResult result, KvxException? error)
+    {
+        if (ctx.Json)
+        {
+            Console.WriteLine(JsonOut.Envelope("get", result, error));
+            return;
+        }
+
+        Console.Write(ctx.Quiet ? result.ToQuietText() : result.ToHumanBlock(ctx.Color));
+    }
+
+    private static void WriteDiff(RunContext ctx, DiffResult result, KvxException? error)
+    {
+        if (ctx.Json)
+        {
+            Console.WriteLine(JsonOut.Envelope("diff", result, error));
+            return;
+        }
+
+        Console.Write(ctx.Quiet
+            ? result.ToQuietText()
+            : result.ToHumanBlock(ctx.Color, verbose: ctx.Verbose, reveal: ctx.Reveal));
+    }
+
+    private static int Fail(RunContext ctx, string command, KvxException e)
+    {
+        if (ctx.Json)
+        {
+            Console.WriteLine(JsonOut.Envelope(command, result: null, e));
+        }
+        else
+        {
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+        }
+
+        return e.ExitCode;
+    }
+
+    private static byte[] ReadStdin()
+    {
+        string text = Console.In.ReadToEnd();
+        return Encoding.UTF8.GetBytes(text);
+    }
+
+    private static byte[] ReadFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            throw KvxException.InvalidPath("path is empty");
+        }
+
+        try
+        {
+            var attr = File.GetAttributes(path);
+            if ((attr & FileAttributes.Directory) != 0)
+            {
+                throw KvxException.NotAFile(path);
+            }
+
+            return File.ReadAllBytes(path);
+        }
+        catch (KvxException)
+        {
+            throw;
+        }
+        catch (ArgumentException)
+        {
+            throw KvxException.InvalidPath($"invalid path: '{path}'");
+        }
+        catch (FileNotFoundException)
+        {
+            throw KvxException.NotFound(path);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            throw KvxException.NotFound(path);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw KvxException.PermissionDenied(path);
+        }
+        catch (IOException)
+        {
+            throw KvxException.PermissionDenied(path);
+        }
+    }
+
+    private static ReadOnlySpan<byte> StripBom(byte[] utf8)
+    {
+        if (utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF)
+        {
+            return utf8.AsSpan(3);
+        }
+
+        return utf8;
+    }
+}
