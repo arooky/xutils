@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
-    sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
+    sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
@@ -14,10 +14,10 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx），
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx），
     C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile）。
 
 .PARAMETER Generate
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -441,6 +441,7 @@ $needPortcheck = $Tool -in 'portcheck', 'all'
 $needDnsx = $Tool -in 'dnsx', 'all'
 $needEmptyx = $Tool -in 'emptyx', 'all'
 $needExitx = $Tool -in 'exitx', 'all'
+$needRecentx = $Tool -in 'recentx', 'all'
 $needHashx = $Tool -in 'hashx', 'all'
 $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
@@ -468,6 +469,8 @@ $Emptyx = if ($needEmptyx) { Resolve-GoToolPath -Name emptyx -ForceBuild:$Build 
 $EmptyxSkipReason = 'emptyx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Exitx = if ($needExitx) { Resolve-GoToolPath -Name exitx -ForceBuild:$Build } else { $null }
 $ExitxSkipReason = 'exitx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
+$Recentx = if ($needRecentx) { Resolve-GoToolPath -Name recentx -ForceBuild:$Build } else { $null }
+$RecentxSkipReason = 'recentx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Hashx = if ($needHashx) { Resolve-CppToolPath -Name hashx -ForceBuild:$Build } else { $null }
 $HashxSkipReason = 'hashx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 $Headx = if ($needHeadx) { Resolve-CppToolPath -Name headx -ForceBuild:$Build } else { $null }
@@ -502,6 +505,7 @@ if ($needPortcheck) { Write-Note "portcheck：$Portcheck" }
 if ($needDnsx) { Write-Note "dnsx ：$Dnsx" }
 if ($needEmptyx) { Write-Note "emptyx：$Emptyx" }
 if ($needExitx) { Write-Note "exitx ：$Exitx" }
+if ($needRecentx) { Write-Note "recentx：$Recentx" }
 if ($needHashx) { Write-Note "hashx ：$Hashx" }
 if ($needHeadx) { Write-Note "headx ：$Headx" }
 if ($needEncx) { Write-Note "encx  ：$Encx" }
@@ -1301,6 +1305,44 @@ if ($needExitx) {
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason
 }
 
+# ---------------------------------------------------------------- recentx 用例
+#
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 recentx 最小用例，不改已发布工具行为。
+
+if ($needRecentx) {
+    Write-Section 'recentx'
+
+    Invoke-Case -Name '--version 输出' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--version') `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.1.0' }
+
+    Invoke-Case -Name '--help 含示例' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--help') `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' }
+
+    Invoke-Case -Name 'tree 夹具列出文件' -Exe $Recentx -Expect 0 `
+        -CliArgs @($Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) $r.StdOut -match "`t" -and $r.StdOut.Trim().Length -gt 0 }
+
+    Invoke-Case -Name '--json --top 3 tree ok=true' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--json', '--top', '3', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'recentx' -and $o.command -eq 'recentx' -and
+                $o.version -eq '0.1.0' -and $null -eq $o.error -and
+                $o.result.top -eq 3 -and @($o.result.files).Count -le 3 -and
+                $o.result.count -eq @($o.result.files).Count
+        }
+
+    Invoke-Case -Name '缺失路径退出 4' -Exe $Recentx -Expect 4 `
+        -CliArgs @('no-such-recentx-path') `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason
+}
+
 # ---------------------------------------------------------------- hashx 用例
 
 if ($needHashx) {
@@ -1472,6 +1514,7 @@ if ($Json) {
         dnsx         = $Dnsx
         emptyx       = $Emptyx
         exitx        = $Exitx
+        recentx      = $Recentx
         hashx        = $Hashx
         headx        = $Headx
         encx         = $Encx

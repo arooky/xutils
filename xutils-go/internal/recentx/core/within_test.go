@@ -1,0 +1,102 @@
+package core
+
+import (
+	"testing"
+	"time"
+)
+
+func TestParseRoot(t *testing.T) {
+	got, err := ParseRoot(nil)
+	if err != nil || got != "." {
+		t.Fatalf("默认 .：%q %v", got, err)
+	}
+	got, err = ParseRoot([]string{"a"})
+	if err != nil || got != "a" {
+		t.Fatalf("单路径：%q %v", got, err)
+	}
+	_, err = ParseRoot([]string{""})
+	if err == nil || err.Code != CodeInvalidInput {
+		t.Fatalf("空路径应 invalid_input：%v", err)
+	}
+	_, err = ParseRoot([]string{"  "})
+	if err == nil || err.Code != CodeInvalidInput {
+		t.Fatalf("空白路径应 invalid_input：%v", err)
+	}
+}
+
+func TestParseWithin(t *testing.T) {
+	cases := []struct {
+		in   string
+		want time.Duration
+	}{
+		{"30s", 30 * time.Second},
+		{"5m", 5 * time.Minute},
+		{"2h", 2 * time.Hour},
+		{"7d", 7 * 24 * time.Hour},
+		{"1H", time.Hour},
+		{" 24h ", 24 * time.Hour},
+	}
+	for _, c := range cases {
+		got, err := ParseWithin(c.in)
+		if err != nil || got != c.want {
+			t.Errorf("ParseWithin(%q)=%v %v want %v", c.in, got, err, c.want)
+		}
+	}
+
+	bads := []string{"", "  ", "1", "0h", "-1h", "1h30m", "1x", "ms", "1.5h"}
+	for _, in := range bads {
+		_, err := ParseWithin(in)
+		if err == nil || err.Code != CodeInvalidWithin {
+			t.Errorf("ParseWithin(%q) 应 invalid_within，得到 %v", in, err)
+		}
+	}
+}
+
+func TestParseTop(t *testing.T) {
+	if err := ParseTop(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := ParseTop(MaxTop); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []int{0, -1, MaxTop + 1} {
+		if err := ParseTop(n); err == nil || err.Code != CodeInvalidTop {
+			t.Errorf("ParseTop(%d) 应 invalid_top，得到 %v", n, err)
+		}
+	}
+}
+
+func TestSelectRecent(t *testing.T) {
+	now := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+	a := FileEntry{Path: "a.txt", Mtime: now.Add(-time.Second)}
+	b := FileEntry{Path: "b.txt", Mtime: now.Add(-3 * time.Second)}
+	c := FileEntry{Path: "c.txt", Mtime: now.Add(-10 * time.Second)}
+	tie1 := FileEntry{Path: "z.txt", Mtime: now.Add(-2 * time.Second)}
+	tie2 := FileEntry{Path: "m.txt", Mtime: now.Add(-2 * time.Second)}
+
+	got := SelectRecent([]FileEntry{c, a, b}, now, 0, 0)
+	if len(got) != 3 || got[0].Path != "a.txt" || got[1].Path != "b.txt" || got[2].Path != "c.txt" {
+		t.Fatalf("全量降序：%+v", got)
+	}
+
+	got = SelectRecent([]FileEntry{c, a, b}, now, 4*time.Second, 0)
+	if len(got) != 2 || got[0].Path != "a.txt" || got[1].Path != "b.txt" {
+		t.Fatalf("within 丢掉过旧：%+v", got)
+	}
+
+	got = SelectRecent([]FileEntry{c, a, b}, now, 0, 1)
+	if len(got) != 1 || got[0].Path != "a.txt" {
+		t.Fatalf("top 截最新：%+v", got)
+	}
+
+	got = SelectRecent([]FileEntry{tie1, tie2}, now, 0, 0)
+	if len(got) != 2 || got[0].Path != "m.txt" || got[1].Path != "z.txt" {
+		t.Fatalf("mtime 相同按路径：%+v", got)
+	}
+
+	future := FileEntry{Path: "future.txt", Mtime: now.Add(time.Second)}
+	got = SelectRecent([]FileEntry{future, c}, now, time.Second, 0)
+	if len(got) != 1 || got[0].Path != "future.txt" {
+		t.Fatalf("未来 mtime 应保留：%+v", got)
+	}
+}

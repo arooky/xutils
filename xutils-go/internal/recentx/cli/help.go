@@ -1,0 +1,32 @@
+package cli
+
+// 帮助文本：一句话定位 + USAGE + 示例即契约 + 退出码表（conventions §1.3 / 设计文档 §2.5、§3）。
+
+const helpHeader = `recentx — 按 mtime 列出目录树里最近变化的文件
+
+列出用户指定目录下按最后写入时间最近变化的普通文件。只读，不跟随链接。
+不是 find 全家桶，不做 git（gitrecent），不比较两个文件谁新（newerx）。
+
+用法：
+  recentx [选项] [路径]
+
+`
+
+const helpExamples = `示例：
+  # 列出夹具树中按 mtime 最近的文件
+  recentx samples/fixtures/tree
+  #   每行 mtime<TAB>path，新→旧                                        退出码 0
+
+  # JSON 机器轨，最多 3 条
+  recentx --json --top 3 samples/fixtures/tree
+  #   {"tool":"recentx","version":"0.1.0","command":"recentx","ok":true,...}
+
+退出码：
+  0 扫描成功（含 0 条命中）
+  1 深层遍历部分失败（仍输出已发现项）
+  2 用法错误（未知 flag、多余路径）
+  3 输入无效（空路径、非目录、--within/--top 非法）
+  4 顶层路径不存在
+  5 顶层路径权限不足
+
+`

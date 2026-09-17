@@ -1,0 +1,169 @@
+package core
+
+import (
+	"context"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Scan 对顶层目录做只读遍历，按 mtime 选出最近普通文件。文件系统时间是 I/O。
+func Scan(ctx context.Context, req ScanRequest) Outcome {
+	if err := ctx.Err(); err != nil {
+		return interruptOutcome()
+	}
+
+	now := req.Now
+	if now.IsZero() {
+		now = time.Now()
+	}
+
+	info, err := os.Lstat(req.Root)
+	if err != nil {
+		return topLevelStatError(req.Root, err)
+	}
+	if isSkippedLink(info, req.Root) || !info.IsDir() {
+		return Outcome{
+			ExitCode: ExitInvalidInput,
+			Err:      &Error{Code: CodeNotADirectory, Message: FormatNotADirectory(req.Root)},
+		}
+	}
+
+	report := NewReport(req.Root, req.Within, req.Top)
+	var collected []FileEntry
+	if err := walkRoot(ctx, req.Root, report, &collected); err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return interruptOutcome()
+		}
+		return Outcome{
+			ExitCode: ExitPartial,
+			Report:   report,
+			Err:      &Error{Code: CodeIOError, Message: err.Error()},
+		}
+	}
+
+	top := 0
+	if req.Top != nil {
+		top = *req.Top
+	}
+	selected := SelectRecent(collected, now, req.WithinDur, top)
+	for i := range selected {
+		selected[i].Stamp = FormatMtime(selected[i].Mtime)
+	}
+	report.Files = selected
+	report.Count = len(selected)
+
+	if len(report.Errors) > 0 {
+		return Outcome{
+			ExitCode: ExitPartial,
+			Report:   report,
+			Err: &Error{
+				Code:    CodePartialFailure,
+				Message: "部分路径无法读取",
+			},
+		}
+	}
+	return Outcome{ExitCode: ExitOK, Report: report}
+}
+
+func interruptOutcome() Outcome {
+	return Outcome{
+		ExitCode: ExitInterrupted,
+		Err:      &Error{Code: CodeIOError, Message: "interrupted"},
+	}
+}
+
+func topLevelStatError(root string, err error) Outcome {
+	if os.IsNotExist(err) {
+		return Outcome{
+			ExitCode: ExitNotFound,
+			Err:      &Error{Code: CodeNotFound, Message: FormatNotFound(root)},
+		}
+	}
+	if os.IsPermission(err) {
+		return Outcome{
+			ExitCode: ExitPermission,
+			Err:      &Error{Code: CodePermissionDenied, Message: FormatPermission(root)},
+		}
+	}
+	return Outcome{
+		ExitCode: ExitPartial,
+		Err:      &Error{Code: CodeIOError, Message: err.Error()},
+	}
+}
+
+func walkRoot(ctx context.Context, root string, report *RecentReport, collected *[]FileEntry) error {
+	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		display := displayPath(root, path)
+		if err != nil {
+			appendDeepError(report, display, err)
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			appendDeepError(report, display, infoErr)
+			if d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+
+		if isSkippedLink(info, path) {
+			report.SkippedLinks++
+			report.SkippedPaths = append(report.SkippedPaths, display)
+			if d.IsDir() || info.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+
+		if d.IsDir() {
+			report.VisitedDirs++
+			return nil
+		}
+
+		if info.Mode().IsRegular() {
+			report.VisitedFiles++
+			*collected = append(*collected, FileEntry{
+				Path:  display,
+				Mtime: info.ModTime(),
+			})
+		}
+		return nil
+	})
+}
+
+func appendDeepError(report *RecentReport, path string, err error) {
+	code := CodeIOError
+	if os.IsPermission(err) {
+		code = CodePermissionDenied
+	} else if os.IsNotExist(err) {
+		code = CodeNotFound
+	}
+	report.Errors = append(report.Errors, ScanError{
+		Path:    path,
+		Code:    code,
+		Message: err.Error(),
+	})
+}
+
+func displayPath(root, path string) string {
+	rel, err := filepath.Rel(root, path)
+	if err != nil || rel == "." {
+		return root
+	}
+	if strings.HasPrefix(rel, "..") {
+		return path
+	}
+	return filepath.Join(root, rel)
+}

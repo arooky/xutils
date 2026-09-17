@@ -1,0 +1,84 @@
+package core
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// ParseRoot 规范化位置参数：0 个路径默认 "."；多于 1 个由 CLI 当用法错误；空/仅空白 → invalid_input。
+func ParseRoot(args []string) (string, *Error) {
+	if len(args) == 0 {
+		return ".", nil
+	}
+	if strings.TrimSpace(args[0]) == "" {
+		return "", &Error{Code: CodeInvalidInput, Message: FormatInvalidPath(args[0])}
+	}
+	return args[0], nil
+}
+
+// ParseWithin 解析 `--within` 字面量：整数 + s/m/h/d，大小写不敏感。纯函数，零 I/O。
+func ParseWithin(s string) (time.Duration, *Error) {
+	raw := strings.TrimSpace(s)
+	if raw == "" {
+		return 0, &Error{Code: CodeInvalidWithin, Message: "--within 不能为空"}
+	}
+	unitIdx := -1
+	for i, r := range raw {
+		if unicode.IsLetter(r) {
+			unitIdx = i
+			break
+		}
+	}
+	if unitIdx <= 0 {
+		return 0, &Error{Code: CodeInvalidWithin, Message: fmt.Sprintf("%q: --within 须为整数加 s/m/h/d", s)}
+	}
+	n, err := strconv.ParseInt(raw[:unitIdx], 10, 64)
+	if err != nil || n < 1 {
+		return 0, &Error{Code: CodeInvalidWithin, Message: fmt.Sprintf("%q: --within 整数须 ≥ 1", s)}
+	}
+	if unitIdx != len(raw)-1 {
+		return 0, &Error{Code: CodeInvalidWithin, Message: fmt.Sprintf("%q: --within 不接受复合时长", s)}
+	}
+	switch strings.ToLower(raw[unitIdx:]) {
+	case "s":
+		return time.Duration(n) * time.Second, nil
+	case "m":
+		return time.Duration(n) * time.Minute, nil
+	case "h":
+		return time.Duration(n) * time.Hour, nil
+	case "d":
+		return time.Duration(n) * 24 * time.Hour, nil
+	default:
+		return 0, &Error{Code: CodeInvalidWithin, Message: fmt.Sprintf("%q: --within 单位须为 s/m/h/d", s)}
+	}
+}
+
+// ParseTop 校验 `--top` 范围 1–10000。纯函数，零 I/O。
+func ParseTop(n int) *Error {
+	if n < 1 || n > MaxTop {
+		return &Error{Code: CodeInvalidTop, Message: fmt.Sprintf("--top 须在 1–%d 之间", MaxTop)}
+	}
+	return nil
+}
+
+// SelectRecent 按 now / within / top 过滤并排序。纯函数，零 I/O。
+func SelectRecent(files []FileEntry, now time.Time, within time.Duration, top int) []FileEntry {
+	out := make([]FileEntry, 0, len(files))
+	for _, f := range files {
+		if within > 0 {
+			age := now.Sub(f.Mtime)
+			if age > within {
+				continue
+			}
+		}
+		out = append(out, f)
+	}
+	sortEntries(out)
+	if top > 0 && len(out) > top {
+		out = out[:top]
+	}
+	return out
+}
