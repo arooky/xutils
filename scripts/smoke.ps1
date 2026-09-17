@@ -5,7 +5,7 @@
 
 .DESCRIPTION
     自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
-    sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
+    sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile / pidofx（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
@@ -14,10 +14,10 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / hashx / headx / encx / proctree / watchfile / pidofx / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / hashx / headx / encx / proctree / watchfile / pidofx / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx / kvx / gitwhy），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx），
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx / kvx / gitwhy），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx），
     C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile / pidofx）。
 
 .PARAMETER Generate
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'gitwhy', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'urlx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'gitwhy', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'urlx', 'logx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -449,6 +449,7 @@ $needEmptyx = $Tool -in 'emptyx', 'all'
 $needExitx = $Tool -in 'exitx', 'all'
 $needRecentx = $Tool -in 'recentx', 'all'
 $needUrlx = $Tool -in 'urlx', 'all'
+$needLogx = $Tool -in 'logx', 'all'
 $needHashx = $Tool -in 'hashx', 'all'
 $needHeadx = $Tool -in 'headx', 'all'
 $needEncx = $Tool -in 'encx', 'all'
@@ -481,6 +482,8 @@ $Recentx = if ($needRecentx) { Resolve-GoToolPath -Name recentx -ForceBuild:$Bui
 $RecentxSkipReason = 'recentx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Urlx = if ($needUrlx) { Resolve-GoToolPath -Name urlx -ForceBuild:$Build } else { $null }
 $UrlxSkipReason = 'urlx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
+$Logx = if ($needLogx) { Resolve-GoToolPath -Name logx -ForceBuild:$Build } else { $null }
+$LogxSkipReason = 'logx 产物缺失（Go 工具链不可用且 dist 无已有产物），用例跳过'
 $Hashx = if ($needHashx) { Resolve-CppToolPath -Name hashx -ForceBuild:$Build } else { $null }
 $HashxSkipReason = 'hashx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 $Headx = if ($needHeadx) { Resolve-CppToolPath -Name headx -ForceBuild:$Build } else { $null }
@@ -501,6 +504,7 @@ $Links = Join-Path $Fixtures 'links'
 $Snapshot = Join-Path $Fixtures 'env-snapshot.json'
 $JsonDir = Join-Path $Fixtures 'json'
 $KvDir = Join-Path $Fixtures 'kv'
+$LogxDir = Join-Path $Fixtures 'logx'
 
 Write-Note "仓库根：$RepoRoot"
 if ($needPathx) { Write-Note "pathx ：$Pathx" }
@@ -523,6 +527,7 @@ if ($needEmptyx) { Write-Note "emptyx：$Emptyx" }
 if ($needExitx) { Write-Note "exitx ：$Exitx" }
 if ($needRecentx) { Write-Note "recentx：$Recentx" }
 if ($needUrlx) { Write-Note "urlx  ：$Urlx" }
+if ($needLogx) { Write-Note "logx  ：$Logx" }
 if ($needHashx) { Write-Note "hashx ：$Hashx" }
 if ($needHeadx) { Write-Note "headx ：$Headx" }
 if ($needEncx) { Write-Note "encx  ：$Encx" }
@@ -1507,6 +1512,45 @@ if ($needUrlx) {
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason
 }
 
+# ---------------------------------------------------------------- logx 用例
+#
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 logx 最小用例，不改已发布工具行为。
+
+if ($needLogx) {
+    Write-Section 'logx'
+
+    $logxApp = Join-Path $LogxDir 'app.log'
+
+    Invoke-Case -Name '--version 输出' -Exe $Logx -Expect 0 `
+        -CliArgs @('--version') `
+        -RequiresPath $Logx -SkipReason $LogxSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.1.0' }
+
+    Invoke-Case -Name '--help 含示例' -Exe $Logx -Expect 0 `
+        -CliArgs @('--help') `
+        -RequiresPath $Logx -SkipReason $LogxSkipReason `
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'logx samples/fixtures/logx/app.log' -and $r.StdOut -match 'logx --level error --json samples/fixtures/logx/app.log' }
+
+    Invoke-Case -Name '人类轨时间线' -Exe $Logx -Expect 0 `
+        -CliArgs @($logxApp) `
+        -RequiresPath $Logx -SkipReason $LogxSkipReason `
+        -Validate { param($r) $r.StdOut -match "`tinfo`tstarted" -and $r.StdOut -match "`terror`tconnection refused" }
+
+    Invoke-Case -Name '--level error --json ok=true' -Exe $Logx -Expect 0 `
+        -CliArgs @('--level', 'error', '--json', $logxApp) `
+        -RequiresPath $Logx -SkipReason $LogxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'logx' -and $o.command -eq 'logx' -and
+                $o.version -eq '0.1.0' -and $null -eq $o.error -and
+                $o.result.matched -eq 2 -and @($o.result.events).Count -eq 2
+        }
+
+    Invoke-Case -Name '缺失路径退出 4' -Exe $Logx -Expect 4 `
+        -CliArgs @('no-such-logx-file.log') `
+        -RequiresPath $Logx -SkipReason $LogxSkipReason
+}
+
 # ---------------------------------------------------------------- hashx 用例
 
 if ($needHashx) {
@@ -1712,6 +1756,7 @@ if ($Json) {
         exitx        = $Exitx
         recentx      = $Recentx
         urlx         = $Urlx
+        logx         = $Logx
         hashx        = $Hashx
         headx        = $Headx
         encx         = $Encx

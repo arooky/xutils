@@ -11,6 +11,7 @@
       bin/    whichx 用的假命令 stub（bin1/ bin2/ 同名影子）
       json/   jsoncheck 用的合法/非法 JSON 样例（含 Unicode 与 CRLF）
       kv/     kvx 用的简单 key=value 样例（.env / 重复键 / 中文值 / CRLF）
+      logx/   logx 用的文本日志样例（RFC3339 级别、续行、中文）
     并生成 env-snapshot.json 供 whichx --env 使用（路径为生成时的绝对路径）。
 
     幂等：每次运行先清空 samples/fixtures/ 再重建；生成物已被根 .gitignore 忽略。
@@ -284,6 +285,22 @@ PASSWORD=prod-secret
     Add-Summary 'kv' 'app.env / dev.env / prod.env / crlf.env' '已生成'
 }
 
+# ---------------------------------------------------------------- logx/
+function New-LogxFixture {
+    $dir = New-FixtureDirectory (Join-Path $Fixtures 'logx')
+    $app = @"
+2026-07-27T17:10:00+08:00 INFO started
+2026-07-27T17:25:00+08:00 DEBUG connecting to db
+2026-07-27T17:30:15.291+08:00 [ERROR] connection refused
+    at Worker.Run line 42
+2026-07-27T17:35:00+08:00 WARN retrying
+2026-07-27T17:45:00+08:00 INFO 完成
+"@
+    [void](New-FixtureFile (Join-Path $dir 'app.log') $app)
+    [void](New-FixtureFile (Join-Path $dir 'crlf.log') ($app -replace "`n", "`r`n"))
+    Add-Summary 'logx' 'app.log / crlf.log' '已生成'
+}
+
 # ---------------------------------------------------------------- 主流程
 
 Write-Host "清空并重建夹具目录：$Fixtures" -ForegroundColor Cyan
@@ -297,6 +314,7 @@ $binDirs = New-BinFixture
 New-EnvSnapshot -BinDirs $binDirs
 New-JsonFixture
 New-KvFixture
+New-LogxFixture
 
 Write-Host ''
 Write-Host '生成摘要：' -ForegroundColor Cyan

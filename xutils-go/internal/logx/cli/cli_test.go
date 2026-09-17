@@ -1,0 +1,253 @@
+package cli
+
+import (
+	"bytes"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/xutils/xutils-go/internal/logx/core"
+	"github.com/xutils/xutils-go/internal/logx/output"
+)
+
+func runCLI(args ...string) (stdout, stderr string, exit int) {
+	return runCLIStdin(bytes.NewReader(nil), args...)
+}
+
+func runCLIStdin(stdin *bytes.Reader, args ...string) (stdout, stderr string, exit int) {
+	var out, errb bytes.Buffer
+	exit = Run(args, &out, &errb, stdin, false)
+	return out.String(), errb.String(), exit
+}
+
+func TestHelpAndVersion(t *testing.T) {
+	out, _, exit := runCLI("--help")
+	if exit != 0 {
+		t.Fatalf("help exit=%d", exit)
+	}
+	for _, s := range []string{
+		"logx samples/fixtures/logx/app.log",
+		"logx --level error --json samples/fixtures/logx/app.log",
+		"退出码",
+	} {
+		if !strings.Contains(out, s) {
+			t.Errorf("help 缺少 %q", s)
+		}
+	}
+	out, errb, exit := runCLI("-V")
+	if exit != 0 || strings.TrimSpace(out) != "logx 0.1.0" {
+		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
+	}
+}
+
+func TestUsageErrors(t *testing.T) {
+	cases := []struct {
+		name string
+		args []string
+		code int
+		errc string
+	}{
+		{"missing args", []string{}, core.ExitUsage, core.CodeUsageError},
+		{"extra args", []string{"a.log", "b.log"}, core.ExitUsage, core.CodeUsageError},
+		{"unknown flag", []string{"--nope", "a.log"}, core.ExitUsage, core.CodeUsageError},
+		{"empty path", []string{"   "}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"bad level", []string{"--level", "nope", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"bad since", []string{"--since", "zzz", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			args := append([]string{"--json"}, c.args...)
+			out, _, exit := runCLI(args...)
+			if exit != c.code {
+				t.Fatalf("exit=%d 期望 %d out=%s", exit, c.code, out)
+			}
+			var env output.Envelope
+			if err := json.Unmarshal([]byte(out), &env); err != nil {
+				t.Fatalf("json: %v %s", err, out)
+			}
+			if env.OK || env.Result != nil || env.Error == nil || env.Error.Code != c.errc {
+				t.Fatalf("envelope=%+v", env)
+			}
+		})
+	}
+}
+
+func TestJSONAndHumanFromFile(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	body := "2026-07-27T17:10:00+08:00 INFO started\n2026-07-27T17:30:15.291+08:00 [ERROR] connection refused\n"
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, exit := runCLI(p)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q", exit, errb)
+	}
+	if strings.TrimSpace(errb) != "" {
+		t.Errorf("默认 stderr 应空：%q", errb)
+	}
+	if !strings.Contains(out, "info") || !strings.Contains(out, "started") {
+		t.Fatalf("stdout=%q", out)
+	}
+
+	out, errb, exit = runCLI("--json", "--level", "error", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.1.0" {
+		t.Fatalf("%+v", env)
+	}
+	if env.Result == nil || env.Result.Matched != 1 || env.Result.Level == nil || *env.Result.Level != "error" {
+		t.Fatalf("%+v", env.Result)
+	}
+	if env.Result.Events[0].Message != "connection refused" {
+		t.Fatalf("%+v", env.Result.Events)
+	}
+}
+
+func TestQuietMessageOnly(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(p, []byte("2026-07-27T17:10:00Z INFO started\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, exit := runCLI("-q", "-v", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d", exit)
+	}
+	if strings.TrimSpace(out) != "started" {
+		t.Fatalf("quiet stdout=%q", out)
+	}
+	if strings.Contains(errb, "scanned=") {
+		t.Errorf("-q 优先，不应有摘要：%q", errb)
+	}
+}
+
+func TestVerboseGoesToStderr(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(p, []byte("2026-07-27T17:10:00Z INFO started\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, exit := runCLI("-v", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d", exit)
+	}
+	if !strings.Contains(out, "started") {
+		t.Errorf("stdout=%q", out)
+	}
+	if !strings.Contains(errb, "scanned=1") {
+		t.Errorf("stderr=%q", errb)
+	}
+}
+
+func TestJSONImpliesQuiet(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(p, []byte("2026-07-27T17:10:00Z INFO started\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, exit := runCLI("--json", "-v", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d", exit)
+	}
+	if strings.TrimSpace(errb) != "" {
+		t.Errorf("--json 隐含 quiet：%q", errb)
+	}
+	if !strings.Contains(out, `"ok": true`) {
+		t.Errorf("stdout=%q", out)
+	}
+}
+
+func TestStdinDash(t *testing.T) {
+	in := bytes.NewReader([]byte("2026-07-27T17:10:00Z ERROR boom\n"))
+	out, errb, exit := runCLIStdin(in, "--json", "-")
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || env.Result.Path != "-" || env.Result.Matched != 1 {
+		t.Fatalf("%+v", env.Result)
+	}
+}
+
+func TestMissingFileExit4(t *testing.T) {
+	out, _, exit := runCLI("--json", filepath.Join(t.TempDir(), "nope.log"))
+	if exit != core.ExitNotFound {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Error == nil || env.Error.Code != core.CodeNotFound {
+		t.Fatalf("%+v", env)
+	}
+}
+
+func TestSinceUntilWindow(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	body := strings.Join([]string{
+		"2026-07-27T17:10:00+08:00 INFO started",
+		"2026-07-27T17:30:00+08:00 ERROR boom",
+		"2026-07-27T17:50:00+08:00 INFO done",
+	}, "\n") + "\n"
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, exit := runCLI("--json", "--since", "2026-07-27T17:20:00+08:00", "--until", "2026-07-27T17:40:00+08:00", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.Matched != 1 || env.Result.Events[0].Message != "boom" {
+		t.Fatalf("%+v", env.Result)
+	}
+}
+
+func TestSinceAfterUntil(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, exit := runCLI("--json", "--since", "2026-07-27T18:00:00Z", "--until", "2026-07-27T17:00:00Z", p)
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+}
+
+func TestNoColorEnvDisablesColor(t *testing.T) {
+	t.Setenv("NO_COLOR", "1")
+	if colorFrom(false, true) {
+		t.Fatal("NO_COLOR 应禁用颜色")
+	}
+	if colorFrom(true, true) {
+		t.Fatal("--no-color 应禁用颜色")
+	}
+}
+
+func TestEmptyFileOK(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "empty.log")
+	if err := os.WriteFile(p, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, exit := runCLI("--json", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.Scanned != 0 || env.Result.Matched != 0 || env.Result.Events == nil {
+		t.Fatalf("%+v", env.Result)
+	}
+}
