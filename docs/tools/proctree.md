@@ -1,6 +1,6 @@
 # proctree — 只读进程树查询
 
-> 状态：v0.1 已发布 · 技术栈：C++（CMake + vcpkg，C++ 线第四个工具）· 版本目标：0.1.0 · 日期：2026-09-16
+> 状态：v0.1.1 已发布 · 技术栈：C++（CMake + vcpkg，C++ 线第四个工具）· 版本目标：0.1.1 · 日期：2026-09-17
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.1 落地 **只读进程树**（pstree 现代版）。Windows 用 Toolhelp/Win32，Linux 用 `/proc`；字段因平台而异必须写死。不杀进程。
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已追加 proctree（§9.2）。不新增 vcpkg 依赖。平坦式 `proctree [options]` 已按本文契约实现。
@@ -35,6 +35,7 @@ JSON envelope 的 `command` 字段恒为工具名 `proctree`（对齐 sizex / ti
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | **v0.1（第一版）** | 平坦式；全树 / `--pid` 子树 / `--name` 匹配；`--depth`；只读；双轨输出；Win32 Toolhelp + Linux `/proc` | 最小可用集，本文档定稿范围 |
+| **v0.1.1（补丁）** | `--help` 注明 Linux `comm` 最长 15 字节（`TASK_COMM_LEN`） | 不扩命令面；对齐已有标签 `proctree-v0.1.1` |
 | v0.2+（扩展，仅记录不实现） | `--ancestors`、`--show path,memory,user`、`--watch`、`--format dot`、macOS `sysctl`/`libproc` | 见 §10 |
 
 ### 2.1 全局 flag（继承全局契约）
@@ -45,7 +46,7 @@ JSON envelope 的 `command` 字段恒为工具名 `proctree`（对齐 sizex / ti
 | `-q, --quiet` | 只输出结果本身：人类轨打印展示树内每个 PID，一行一个（深度优先）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨在树行右侧追加本平台路径字段（Windows `exe_path` / Linux `exe`；无路径则省略该后缀）。可叠加 `-vv`：stderr 追加 `process_count=<n> platform=<...>`。stdout 结果轨的树结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀过滤根的 `name`，无色时仍打印 `name [pid]`，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `proctree 0.1.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `proctree 0.1.1` |
 
 **不提供 `--dry-run`**：proctree 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -163,7 +164,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "proctree",
   "ok": true,
   "result": {
@@ -197,7 +198,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "proctree",
   "ok": false,
   "result": null,
@@ -210,7 +211,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "command": "proctree",
   "ok": false,
   "result": null,
@@ -359,7 +360,8 @@ xutils-cpp/
 
 - §2.5 三条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`）。
 - `--help` 文本含这三条示例字符串。
-- `-V` → `proctree 0.1.0`。
+- `--help` 含 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
+- `-V` → `proctree 0.1.1`。
 - 未知 flag → 2；`--pid`+`--name` → 2；非法 `--depth` → 2。
 - `--name` 空 → 3。
 - `--pid` 极大且不存在（如 `4294967294`）→ 4。
@@ -376,7 +378,7 @@ xutils-cpp/
 ### 9.1 单文件二进制
 
 - 产物：`proctree.exe` / `proctree`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `proctree 0.1.0`。独立附注标签 `proctree-v0.1.0`。
+- `-V/--version` 输出 `proctree 0.1.1`。独立附注标签 `proctree-v0.1.1`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

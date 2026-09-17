@@ -1393,7 +1393,7 @@ if ($needProctree) {
     Invoke-Case -Name '-V 输出版本' -Exe $Proctree -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
-        -Validate { param($r) $r.StdOut -match 'proctree 0\.1\.0' }
+        -Validate { param($r) $r.StdOut -match 'proctree 0\.1\.1' }
 
     Invoke-Case -Name '无参数退出 0' -Exe $Proctree -Expect 0 `
         -CliArgs @() `

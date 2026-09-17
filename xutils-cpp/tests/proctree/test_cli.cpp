@@ -276,6 +276,8 @@ TEST_CASE("--help 含三条示例与退出码表") {
     CHECK(out.find(std::string(proctree::cli::kExampleAll)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleJson)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleName)) != std::string::npos);
+    CHECK(out.find("15 字节") != std::string::npos);
+    CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
 }
 
@@ -290,7 +292,7 @@ TEST_CASE("示例 2：proctree --json envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.1.0");
+    CHECK(j["version"] == "0.1.1");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -314,7 +316,7 @@ TEST_CASE("示例 3：proctree --name proctree 自发现") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.1.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.1.1") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
