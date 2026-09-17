@@ -15,6 +15,7 @@ on:
       - 'linex-v*'
       - 'diffline-v*'
       - 'newerx-v*'
+      - 'envx-v*'
 
 permissions:
   contents: write
@@ -60,6 +61,7 @@ jobs:
             linex) project="xutils-dotnet/src/Linex" ;;
             diffline) project="xutils-dotnet/src/Diffline" ;;
             newerx) project="xutils-dotnet/src/Newerx" ;;
+            envx) project="xutils-dotnet/src/Envx" ;;
             *) echo "未知工具标签前缀: ${tool}" >&2; exit 1 ;;
           esac
           {

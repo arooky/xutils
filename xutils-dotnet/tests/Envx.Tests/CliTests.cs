@@ -1,0 +1,385 @@
+using System.Runtime.InteropServices;
+using System.Text.Json;
+
+namespace Envx.Tests;
+
+/// <summary>
+/// 命令级测试（conventions §6：覆盖人类轨与 --json 轨；--help 每条示例即契约）。
+/// Console 重定向与进程环境块均为 I/O，全部用例经全局锁串行执行；
+/// 测试变量用 SetEnvironmentVariable 实写，禁止把查找当成纯计算。
+/// </summary>
+public class CliTests
+{
+    private static readonly Lock Gate = new();
+
+    private sealed record CliResult(int Exit, string StdOut, string StdErr);
+
+    private static CliResult Run(params string[] args)
+    {
+        lock (Gate)
+        {
+            TextWriter oldOut = Console.Out;
+            TextWriter oldErr = Console.Error;
+            using var outWriter = new StringWriter();
+            using var errWriter = new StringWriter();
+            try
+            {
+                Console.SetOut(outWriter);
+                Console.SetError(errWriter);
+                int exit = Program.Main(args);
+                return new CliResult(
+                    exit,
+                    outWriter.ToString().ReplaceLineEndings("\n"),
+                    errWriter.ToString().ReplaceLineEndings("\n"));
+            }
+            finally
+            {
+                Console.SetOut(oldOut);
+                Console.SetError(oldErr);
+            }
+        }
+    }
+
+    private static JsonElement Envelope(string stdout)
+    {
+        using JsonDocument doc = JsonDocument.Parse(stdout);
+        return doc.RootElement.Clone();
+    }
+
+    private static string UniqueName() => "ENVX_TEST_" + Guid.NewGuid().ToString("N");
+
+    private sealed class EnvVar : IDisposable
+    {
+        public string Name { get; }
+
+        public EnvVar(string name, string? value, bool empty = false)
+        {
+            Name = name;
+            if (empty)
+            {
+                SetEmpty(name);
+            }
+            else
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+        }
+
+        public void Dispose() => Environment.SetEnvironmentVariable(Name, null);
+
+        private static void SetEmpty(string name)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                if (!NativeSetEnvironmentVariable(name, ""))
+                {
+                    throw new InvalidOperationException("failed to set empty environment variable");
+                }
+            }
+            else
+            {
+                Environment.SetEnvironmentVariable(name, "");
+            }
+        }
+
+        [DllImport("kernel32.dll", EntryPoint = "SetEnvironmentVariableW", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool NativeSetEnvironmentVariable(string lpName, string lpValue);
+    }
+
+    private sealed class TempDir : IDisposable
+    {
+        public string Root { get; } = Directory.CreateTempSubdirectory("envx-test-").FullName;
+
+        public string Dir(string relative)
+        {
+            string path = Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(path);
+            return path;
+        }
+
+        public void Dispose()
+        {
+            try { Directory.Delete(Root, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    [Theory]
+    [InlineData("-V")]
+    [InlineData("--version")]
+    public void Version_PrintsToolAndSemver(string flag)
+    {
+        CliResult r = Run(flag);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("envx 0.1.0\n", r.StdOut);
+    }
+
+    [Theory]
+    [InlineData("envx PATH")]
+    [InlineData("envx --json PATH")]
+    public void Help_ContainsExamples(string expectedExample)
+    {
+        CliResult r = Run("--help");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("envx", r.StdOut);
+        Assert.Contains("示例:", r.StdOut);
+        Assert.Contains(expectedExample, r.StdOut);
+    }
+
+    [Fact]
+    public void Help_ContainsExitCodeTable()
+    {
+        CliResult r = Run("--help");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("退出码:", r.StdOut);
+        Assert.Contains("0    变量已设置（含空值）", r.StdOut);
+        Assert.Contains("1    变量未设置", r.StdOut);
+        Assert.Contains("2    用法错误", r.StdOut);
+        Assert.Contains("3    输入无效（空名称 / 含 '='）", r.StdOut);
+    }
+
+    /// <summary>示例即契约：envx PATH（环境块是 I/O）。</summary>
+    [Fact]
+    public void Example_Path_ExistsExit0()
+    {
+        Assert.False(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATH")));
+        CliResult r = Run("--no-color", "PATH");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Matches(@"name\s+PATH", r.StdOut);
+        Assert.Matches(@"exists\s+true", r.StdOut);
+        Assert.Contains("value", r.StdOut);
+    }
+
+    /// <summary>示例即契约：envx --json PATH。</summary>
+    [Fact]
+    public void Example_Path_JsonShape()
+    {
+        Assert.False(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATH")));
+        CliResult r = Run("--json", "PATH");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("envx", env.GetProperty("tool").GetString());
+        Assert.Equal("0.1.0", env.GetProperty("version").GetString());
+        Assert.Equal("envx", env.GetProperty("command").GetString());
+        Assert.True(env.GetProperty("ok").GetBoolean());
+        JsonElement result = env.GetProperty("result");
+        Assert.Equal("PATH", result.GetProperty("name").GetString());
+        Assert.True(result.GetProperty("exists").GetBoolean());
+        Assert.False(string.IsNullOrEmpty(result.GetProperty("value").GetString()));
+        Assert.False(result.GetProperty("split").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("entries").ValueKind);
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
+    }
+
+    [Fact]
+    public void SetVar_ExistsExit0_JsonOk()
+    {
+        using var env = new EnvVar(UniqueName(), "hello");
+        CliResult r = Run("--json", env.Name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement envJson = Envelope(r.StdOut);
+        Assert.True(envJson.GetProperty("ok").GetBoolean());
+        Assert.Equal("hello", envJson.GetProperty("result").GetProperty("value").GetString());
+        Assert.True(envJson.GetProperty("result").GetProperty("exists").GetBoolean());
+    }
+
+    [Fact]
+    public void UnsetVar_Exit1_NotSet()
+    {
+        string name = UniqueName();
+        Environment.SetEnvironmentVariable(name, null);
+        CliResult human = Run("--no-color", name);
+        Assert.Equal(ExitCodes.ResultNo, human.Exit);
+        Assert.Matches(@"exists\s+false", human.StdOut);
+        Assert.DoesNotContain("value", human.StdOut);
+
+        CliResult json = Run("--json", name);
+        Assert.Equal(ExitCodes.ResultNo, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("not_set", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.False(env.GetProperty("result").GetProperty("exists").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").GetProperty("value").ValueKind);
+    }
+
+    [Fact]
+    public void EmptyValue_ExistsExit0()
+    {
+        using var env = new EnvVar(UniqueName(), value: null, empty: true);
+        CliResult r = Run("--json", env.Name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement envJson = Envelope(r.StdOut);
+        Assert.True(envJson.GetProperty("ok").GetBoolean());
+        Assert.Equal("", envJson.GetProperty("result").GetProperty("value").GetString());
+        Assert.True(envJson.GetProperty("result").GetProperty("exists").GetBoolean());
+    }
+
+    [Fact]
+    public void Quiet_PrintsValue()
+    {
+        using var env = new EnvVar(UniqueName(), "only-value");
+        CliResult r = Run("-q", env.Name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("only-value\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Quiet_Unset_EmptyStdout()
+    {
+        string name = UniqueName();
+        Environment.SetEnvironmentVariable(name, null);
+        CliResult r = Run("-q", name);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal("", r.StdOut);
+    }
+
+    [Fact]
+    public void JsonAndHuman_ShareExists()
+    {
+        using var env = new EnvVar(UniqueName(), "shared");
+        CliResult human = Run("--no-color", env.Name);
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Matches(@"exists\s+true", human.StdOut);
+        Assert.Contains("shared", human.StdOut);
+
+        CliResult json = Run("--json", env.Name);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        Assert.Equal("shared", Envelope(json.StdOut).GetProperty("result").GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void Verbose_ListsSourceAndLength()
+    {
+        using var env = new EnvVar(UniqueName(), "abcd");
+        CliResult r = Run("-v", "--no-color", env.Name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Matches(@"source\s+process", r.StdOut);
+        Assert.Matches(@"length\s+4", r.StdOut);
+    }
+
+    [Fact]
+    public void QuietWinsOverVerbose()
+    {
+        using var env = new EnvVar(UniqueName(), "abcd");
+        CliResult r = Run("-q", "-v", env.Name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("abcd\n", r.StdOut);
+        Assert.DoesNotContain("source", r.StdOut);
+    }
+
+    [Fact]
+    public void Split_MarksMissingAndDuplicate()
+    {
+        using var tmp = new TempDir();
+        string present = tmp.Dir("present");
+        string missing = Path.Combine(tmp.Root, "no-such-envx-dir");
+        char sep = Path.PathSeparator;
+        string slashTwin = OperatingSystem.IsWindows() ? present.Replace('\\', '/') : present;
+        string value = string.Join(sep, present, slashTwin, missing);
+        using var env = new EnvVar(UniqueName(), value);
+
+        CliResult json = Run("--json", "--split", env.Name);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        JsonElement result = Envelope(json.StdOut).GetProperty("result");
+        Assert.True(result.GetProperty("split").GetBoolean());
+        Assert.Equal(3, result.GetProperty("count").GetInt32());
+        Assert.Equal(1, result.GetProperty("missing").GetInt32());
+        Assert.Equal(1, result.GetProperty("duplicates").GetInt32());
+        JsonElement entries = result.GetProperty("entries");
+        Assert.False(entries[0].GetProperty("missing").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, entries[0].GetProperty("duplicate_of").ValueKind);
+        Assert.False(entries[1].GetProperty("missing").GetBoolean());
+        Assert.Equal(1, entries[1].GetProperty("duplicate_of").GetInt32());
+        Assert.True(entries[2].GetProperty("missing").GetBoolean());
+
+        CliResult human = Run("--no-color", "--split", env.Name);
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Contains("missing", human.StdOut);
+        Assert.Contains("duplicate of [01]", human.StdOut);
+        Assert.DoesNotContain("value", human.StdOut);
+    }
+
+    [Fact]
+    public void Split_Quiet_OneEntryPerLine()
+    {
+        using var tmp = new TempDir();
+        string a = tmp.Dir("a");
+        string b = tmp.Dir("b");
+        using var env = new EnvVar(UniqueName(), a + Path.PathSeparator + b);
+        CliResult r = Run("-q", "--split", env.Name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal(a + "\n" + b + "\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Split_Unset_StillExit1()
+    {
+        string name = UniqueName();
+        Environment.SetEnvironmentVariable(name, null);
+        CliResult r = Run("--json", "--split", name);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.True(result.GetProperty("split").GetBoolean());
+        Assert.False(result.GetProperty("exists").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("entries").ValueKind);
+    }
+
+    [Fact]
+    public void EqualsInName_Exit3()
+    {
+        CliResult r = Run("FOO=bar");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Contains("contains '='", r.StdErr);
+    }
+
+    [Fact]
+    public void EmptyName_Exit3()
+    {
+        CliResult r = Run("   ");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Contains("name is empty", r.StdErr);
+    }
+
+    [Fact]
+    public void DashName_Exit3()
+    {
+        CliResult r = Run("-");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Contains("name is empty", r.StdErr);
+    }
+
+    [Fact]
+    public void InvalidName_JsonEnvelope()
+    {
+        CliResult r = Run("--json", "FOO=bar");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_name", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void UnknownFlag_Exit2()
+    {
+        CliResult r = Run("--no-such-flag");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("envx:", r.StdErr);
+    }
+
+    [Fact]
+    public void MissingName_Exit2()
+    {
+        CliResult r = Run();
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+    }
+
+    [Fact]
+    public void ExtraName_Exit2()
+    {
+        using var env = new EnvVar(UniqueName(), "x");
+        CliResult r = Run(env.Name, "ANOTHER");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+    }
+}

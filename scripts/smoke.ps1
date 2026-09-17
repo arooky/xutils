@@ -4,9 +4,9 @@
     xutils CLI 工具的端到端 smoke 测试（第三层测试：黑盒进程级抽查）。
 
 .DESCRIPTION
-    自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
+    自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
-    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx 照常执行，产品独立）；
+    go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx 照常执行，产品独立）；
     hashx / headx / encx / proctree / watchfile（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
@@ -14,10 +14,10 @@
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / hashx / headx / encx / proctree / watchfile / all（默认 all）。
 
 .PARAMETER Build
-    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx），
+    先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx），
     C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile）。
 
 .PARAMETER Generate
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -403,7 +403,7 @@ catch {
     Write-Note "设置 UTF-8 控制台编码失败，中文输出可能显示为乱码：$($_.Exception.Message)"
 }
 
-if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'all') { Invoke-DotnetBuild }
+if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'all') { Invoke-DotnetBuild }
 
 if ($Generate -or -not (Test-Path -LiteralPath (Join-Path $Fixtures 'env-snapshot.json'))) {
     if ($Generate) {
@@ -426,6 +426,7 @@ $Gitrecent = Resolve-ToolPath -Project 'Gitrecent' -Executable 'gitrecent'
 $Linex = Resolve-ToolPath -Project 'Linex' -Executable 'linex'
 $Diffline = Resolve-ToolPath -Project 'Diffline' -Executable 'diffline'
 $Newerx = Resolve-ToolPath -Project 'Newerx' -Executable 'newerx'
+$Envx = Resolve-ToolPath -Project 'Envx' -Executable 'envx'
 $needPathx = $Tool -in 'pathx', 'all'
 $needWhichx = $Tool -in 'whichx', 'all'
 $needTimex = $Tool -in 'timex', 'all'
@@ -434,6 +435,7 @@ $needGitrecent = $Tool -in 'gitrecent', 'all'
 $needLinex = $Tool -in 'linex', 'all'
 $needDiffline = $Tool -in 'diffline', 'all'
 $needNewerx = $Tool -in 'newerx', 'all'
+$needEnvx = $Tool -in 'envx', 'all'
 $needSizex = $Tool -in 'sizex', 'all'
 $needRetryx = $Tool -in 'retryx', 'all'
 $needWaitx = $Tool -in 'waitx', 'all'
@@ -498,6 +500,7 @@ if ($needGitrecent) { Write-Note "gitrecent：$Gitrecent" }
 if ($needLinex) { Write-Note "linex：$Linex" }
 if ($needDiffline) { Write-Note "diffline：$Diffline" }
 if ($needNewerx) { Write-Note "newerx：$Newerx" }
+if ($needEnvx) { Write-Note "envx：$Envx" }
 if ($needSizex) { Write-Note "sizex ：$Sizex" }
 if ($needRetryx) { Write-Note "retryx：$Retryx" }
 if ($needWaitx) { Write-Note "waitx ：$Waitx" }
@@ -1066,6 +1069,38 @@ if ($needNewerx) {
         -CliArgs @('--no-such-flag')
 }
 
+# ---------------------------------------------------------------- envx 用例
+#
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 envx 最小用例，不改已发布工具行为。
+# 环境块是 I/O：PATH 查询读当前进程；未设置用例用确定不存在的名称。
+
+if ($needEnvx) {
+    Write-Section 'envx'
+
+    Invoke-Case -Name '--version 输出' -Exe $Envx -Expect 0 `
+        -CliArgs @('--version') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.1.0' }
+
+    Invoke-Case -Name 'PATH 已设置' -Exe $Envx -Expect 0 `
+        -CliArgs @('PATH') `
+        -Validate { param($r) $r.StdOut -match 'exists\s+true' }
+
+    Invoke-Case -Name '--json PATH 形状' -Exe $Envx -Expect 0 `
+        -CliArgs @('--json', 'PATH') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.tool -eq 'envx' -and $o.version -eq '0.1.0' -and
+                $o.command -eq 'envx' -and $o.ok -eq $true -and
+                $o.result.exists -eq $true -and $null -ne $o.result.value
+        }
+
+    Invoke-Case -Name '变量未设置' -Exe $Envx -Expect 1 `
+        -CliArgs @('ENVX_SMOKE_NO_SUCH_VAR')
+
+    Invoke-Case -Name '未知 flag（用法错误）' -Exe $Envx -Expect 2 `
+        -CliArgs @('--no-such-flag')
+}
+
 # ---------------------------------------------------------------- retryx 用例
 
 if ($needRetryx) {
@@ -1507,6 +1542,7 @@ if ($Json) {
         linex        = $Linex
         diffline     = $Diffline
         newerx       = $Newerx
+        envx         = $Envx
         sizex        = $Sizex
         retryx       = $Retryx
         waitx        = $Waitx

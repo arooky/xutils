@@ -1,0 +1,385 @@
+# envx — 环境变量只读查询
+
+> 状态：v0.1 已发布 · 技术栈：C#/.NET · 版本目标：0.1.0
+> 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## 1. 一句话定位
+
+envx 查看**当前进程环境块**里一个变量是否存在及其值；可选把 PATH 类值按平台分隔符拆开并标注 missing / duplicate。**只读查询，不是 set/unset，不是 whichx。**
+
+核心边界（防止功能膨胀）：
+
+- 只读当前进程环境块（`Environment.GetEnvironmentVariable`）；不写 User/Machine 注册表，不改环境。
+- v0.1 恰好一个变量名；不做枚举全部变量、不做 `.env` 文件、不做 set/unset。
+- 环境块是 I/O，不是纯函数；测试必须 `SetEnvironmentVariable` 实写进程环境再读，禁止把查找当成纯计算。
+
+### 1.1 与 whichx 的分界
+
+| | envx | whichx |
+|--|------|--------|
+| 动作 | 查一个环境变量是否存在及其值 | 解析命令会执行哪个文件 |
+| PATH | `--split` 时按分隔符拆开并标 missing/duplicate | `path` 子命令专做 PATH 健康检查，服务于命令解析 |
+| 退出码 | 存在=0，不存在=1 | `resolve` 未命中=1；`path` 发现缺失/重复=1 |
+| 写环境 | 不做 | 不做 |
+
+脚本里「这个变量有没有、值是什么」用 envx；「系统会执行哪个 git」用 whichx。`envx --split PATH` 与 `whichx path` 可能看起来像，但前者是通用 PATH 类变量拆分，后者绑定命令解析语义（PATHEXT、占位符展开、候选次序）。v0.1 不复制 whichx 的 resolve / PATHEXT / `--env` 快照。
+
+### 1.2 对标与取舍
+
+| 工具 | 核心能力 | envx 采纳 | envx 不采纳 |
+|------|----------|-----------|-------------|
+| POSIX `printenv NAME` | 打印值；未设置非零 | 存在才给出值 | 无参数列出全部 |
+| POSIX `test -n "${NAME+x}"` | 区分未设置与空值 | 空值仍算存在（退出码 0） | shell 表达式 |
+| Windows `set NAME` | 列出前缀匹配 | 精确一名 | 前缀、赋值 |
+
+入口形态（conventions §1.1）：只有一个核心动作——「查看一个环境变量」，故 **平坦式**（无子命令）。`<name>` 是名词参数；`--split` 是修饰。
+
+## 2. 命令面
+
+```
+envx [options] <name>
+```
+
+平坦设计下 JSON `command` 字段恒等于工具名 `envx`。
+
+| 位置参数 | 约束 |
+|----------|------|
+| `<name>` | 必需；恰好一个环境变量名 |
+| 空字符串 / 仅空白 / 单独 `-` | 输入无效（退出码 **3**），不发起查询 |
+| 名称含 `=` 或 NUL | 输入无效（退出码 **3**） |
+
+### 2.0 版本分期
+
+| 阶段 | 能力 | 说明 |
+|------|------|------|
+| **v0.1（第一版）** | 查一个进程环境变量的存在与值；`--split` 按平台分隔符拆开并标 missing/duplicate；双轨输出；存在=0、不存在=1 | 最小可用集 |
+| v0.2+（仅记录不实现） | 列出全部变量、`--target user\|machine`、从 `.env` 文件读 | 见 §6 |
+| 更后 | set / unset / 持久化写入 | 明确非目标，见 §6 |
+
+v0.2+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 管理器。
+
+### 2.1 全局 flag（继承全局契约）
+
+| Flag | 说明 |
+|------|------|
+| `--json` | 机器轨输出（见 §4），与人类轨来自同一 `EnvReport` |
+| `-q, --quiet` | 只输出结果本身：未拆分时 stdout 一行即值；`--split` 时每行一个条目原文；未设置时 stdout 为空。**-q 与 -v 同现时 -q 优先** |
+| `-v, --verbose` | 详细模式：人类轨追加 `source process` 与 `length`（原始值字符数；未设置时 length 为 0） |
+| `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本 |
+
+本工具无修改系统状态的操作，故不提供 `--dry-run`。
+
+工具专有选项：
+
+| Flag | 说明 |
+|------|------|
+| `--split` | 若变量存在，按平台 PATH 分隔符拆开条目并标注 missing / duplicate。未设置时仍按「不存在」处理，不拆 |
+
+### 2.2 参数与行为
+
+#### `<name>` — 待查询的环境变量名
+
+必须恰好一个名称参数。查询的是**当前进程环境块**，不是用户/系统持久化存储。
+
+```bash
+envx PATH
+envx --json PATH
+```
+
+输入来源：
+
+- 名称按调用方原样用于查询与输出；Windows 上查找大小写不敏感（操作系统语义），Unix 大小写敏感
+- 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实名称以 `-` 开头时请写 `-- -Name`（v0.1 不额外提供 `--name`）
+- 单独 `-`、空串、仅空白 → 退出码 **3**
+- 缺少参数、多余参数 → 退出码 **2**
+
+存在性规则（v0.1 定稿）：
+
+- `Environment.GetEnvironmentVariable(name)` 返回 `null` → **未设置**，退出码 **1**
+- 返回空字符串 → **已设置且值为空**，退出码 **0**
+- 返回非空字符串 → **已设置**，退出码 **0**
+- 读环境块是 I/O，不得把环境当成纯函数
+- 不枚举、不写、不展开条目内的 `%VAR%` / `$VAR`（进程环境给出的已是该进程所见的值）
+
+成功（已设置）时人类轨（默认）输出摘要，字段来自同一 `EnvReport`：
+
+```
+name     PATH
+exists   true
+value    C:\Windows\system32;C:\Windows
+```
+
+未设置时人类轨仍输出摘要（`exists false`，无 `value` 行），退出码 **1**；JSON `ok=false` 且 `error.code="not_set"`，`result` 仍给出报告。
+
+`-q` 时：已设置则 stdout 为值本身（可为空行）；未设置则 stdout 为空。
+
+`-v` 且非 `-q` 时，摘要后追加：
+
+```
+source   process
+length   <int>
+```
+
+`-q` 与 `-v` 同现时 `-q` 优先。
+
+#### `--split` — PATH 类拆分
+
+仅当变量**已设置**时拆分。分隔符：Windows `;`，Unix `:`（`Path.PathSeparator`）。
+
+规则：
+
+- Windows：引号内的 `;` 不拆；剥离条目两端双引号。Unix：按 `:` 硬拆，无引号规则
+- 空项（连续分隔符产生）跳过、不占序号
+- 每条标注 `missing`：按**目录**探测 `Directory.Exists`（相对项相对 cwd）；探测失败（含无权限）按 missing，**不**因此改退出码 5
+- 重复判定为**纯词法**规范化：去尾部分隔符；Windows 额外忽略大小写与 `/` `\` 差异，并保留 `C:` vs `C:\` 区别（对齐 whichx path 的词法规则，但不抽共享库）；`duplicate_of` 指向首次出现项的 1-based 序号；不解析符号链接、不展开嵌套变量
+- missing / duplicate **只作标注**，不改变退出码：变量存在仍为 **0**。这与 whichx `path`「发现问题=1」不同——envx 的检查问题是「变量在不在」
+- 未设置时 `--split` 不产生 `entries`（`null`），退出码仍 **1**
+
+`--split` 人类轨（默认；`value` 行省略，改列出条目）：
+
+```
+name        PATH
+exists      true
+separator   ;
+count       3
+missing     1
+duplicates  1
+[01] C:\Windows\system32
+[02] D:\OldTools              missing
+[03] C:\Windows\system32      duplicate of [01]
+```
+
+`-q --split`：每行一个条目原文（无 missing/duplicate 标注）。统计写入 JSON / 默认人类轨。
+
+失败场景：
+
+- 缺参数 / 多余位置参数 / 未知 flag → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
+- 空名称 / `-` / 含 `=` 或 NUL → `error.code="invalid_name"`，退出码 **3**
+- 变量未设置 → `error.code="not_set"`，退出码 **1**（`result` 仍给出报告）
+
+查询完成且变量已设置 → 退出码 **0**（`ok=true`），无论值是否为空、拆分后是否有 missing/duplicate。
+
+### 2.3 stdin 批处理
+
+v0.1 **不做** stdin / 多名称。从 stdin 读名称列表见 §6。
+
+### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
+
+以下示例真实可运行。它们读取**当前进程**的 `PATH`（环境块是 I/O）；默认开发机上 `PATH` 已设置。
+
+示例 1 — 查询 PATH 是否存在：
+
+```bash
+envx PATH
+# → stdout: name / exists true / value <本机 PATH>
+# → 退出码: 0（PATH 已设置时）
+```
+
+示例 2 — JSON 机器轨：
+
+```bash
+envx --json PATH
+# → stdout: 单个 JSON envelope；result.exists=true；result.value 为字符串
+# → 退出码: 0（PATH 已设置时）
+```
+
+「未设置=1 / 空值=0 / `--split` missing+duplicate」用测试进程内 `SetEnvironmentVariable` 覆盖，不写入 `--help`。
+
+## 3. 退出码表
+
+退出码语义严格继承 conventions §2，本表只填触发场景，不改写 0–5 / 124 的含义。
+
+**检查语义（写死）**：envx 回答「这个环境变量是否已设置」。
+
+- **已设置（含空值）→ 0**。
+- **未设置 → 1**。JSON 用 `exists=false` 与 `error.code="not_set"` 表达。
+
+| 退出码 | 含义 | 触发场景 |
+|--------|------|----------|
+| 0 | 成功 / 结果为是 | 变量已设置（值可为空） |
+| 1 | 一般性失败 / 结果为否 | 变量未设置 |
+| 2 | 用法错误 | 未知 flag、缺少或多余名称参数 |
+| 3 | 输入无效 | 空名称、单独 `-`、名称含 `=` 或 NUL |
+| 4 | 资源不存在 | 预留（环境变量未设置走退出码 1，不占用 4） |
+| 5 | 权限不足 | 预留（v0.1 读进程环境块不报 5；拆分条目无权限按 missing） |
+| 10-63 | 暂无占用 | 预留 |
+| 124 | 超时 | 预留（v0.1 无超时控制，不会出现） |
+
+v0.1 实际可能出现的退出码：**0、1、2、3**。退出码 4、5、124 预留不出现。
+
+## 4. JSON 输出
+
+### 4.1 Envelope
+
+已设置：
+
+```json
+{
+  "tool": "envx",
+  "version": "0.1.0",
+  "command": "envx",
+  "ok": true,
+  "result": {
+    "name": "PATH",
+    "exists": true,
+    "value": "C:\\Windows\\system32;C:\\Windows",
+    "split": false,
+    "separator": null,
+    "count": null,
+    "missing": null,
+    "duplicates": null,
+    "entries": null
+  },
+  "error": null
+}
+```
+
+未设置（`ok=false` 且 `result` 仍给出报告；`error.code="not_set"`）：
+
+```json
+{
+  "tool": "envx",
+  "version": "0.1.0",
+  "command": "envx",
+  "ok": false,
+  "result": {
+    "name": "ENVX_NO_SUCH_VAR",
+    "exists": false,
+    "value": null,
+    "split": false,
+    "separator": null,
+    "count": null,
+    "missing": null,
+    "duplicates": null,
+    "entries": null
+  },
+  "error": {
+    "code": "not_set",
+    "message": "environment variable is not set"
+  }
+}
+```
+
+`--split` 且已设置（示意）：
+
+```json
+{
+  "tool": "envx",
+  "version": "0.1.0",
+  "command": "envx",
+  "ok": true,
+  "result": {
+    "name": "PATH",
+    "exists": true,
+    "value": "C:\\Windows;C:\\Windows;D:\\Old",
+    "split": true,
+    "separator": ";",
+    "count": 3,
+    "missing": 1,
+    "duplicates": 1,
+    "entries": [
+      {"index": 1, "raw": "C:\\Windows", "missing": false, "duplicate_of": null},
+      {"index": 2, "raw": "C:\\Windows", "missing": false, "duplicate_of": 1},
+      {"index": 3, "raw": "D:\\Old", "missing": true, "duplicate_of": null}
+    ]
+  },
+  "error": null
+}
+```
+
+用法 / 输入无效、尚未形成报告时：`ok=false`，`result` 为 `null`，`error` 非空。平坦设计下 `command` 恒为 `"envx"`。
+
+### 4.2 result schema
+
+| 字段 | 可空性 | 说明 |
+|------|--------|------|
+| `name` | 否 | 调用方给出的变量名原样 |
+| `exists` | 否 | 是否已设置 |
+| `value` | 未设置时 `null` | 原始值；已设置时可为空字符串 |
+| `split` | 否 | 是否请求了 `--split` |
+| `separator` | 未拆分时 `null` | `";"` 或 `":"` |
+| `count` | 未拆分时 `null` | 非空条目数 |
+| `missing` | 未拆分时 `null` | missing 条数 |
+| `duplicates` | 未拆分时 `null` | duplicate 条数 |
+| `entries` | 未拆分或未设置时 `null` | 条目数组；拆分后无条目时为 `[]` |
+| `entries[].index` | 否 | 1-based |
+| `entries[].raw` | 否 | 拆出的原文（Windows 已剥引号） |
+| `entries[].missing` | 否 | 目录不存在 |
+| `entries[].duplicate_of` | 非重复时 `null` | 首次出现项的 index |
+
+人类轨与 `--json` 轨共用 `EnvReport`（conventions §3.1）。
+
+### 4.3 错误码（error.code）
+
+`not_set` · `invalid_name` · `usage`
+
+`not_set` 只在查询完成且变量未设置时与 `result` 一同出现。
+
+## 5. 平台与编码规则
+
+- 变量名与值按 UTF-8 处理（conventions §4）
+- Windows 查找大小写不敏感；Linux/macOS 大小写敏感。跨平台显式用例：同一进程内设置 `EnvxCase` 后查 `envxcase`——Windows 命中、Unix 未设置
+- `--split` 分隔符：Windows `;`，Unix `:`
+- 路径类条目在 Windows 上 `/` 与 `\` 在重复判定中视为相同；存在性探测交给操作系统
+- 读环境块与 `Directory.Exists` 都是 I/O，不得当成纯函数
+- 命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）
+- 跨平台显式用例：Windows `/` 与 `\` 重复；Unix 冒号拆分；空值 vs 未设置
+
+## 6. 非目标
+
+- ❌ 不做 set / unset / `setx` / 写入 User 或 Machine 目标
+- ❌ 不做列出全部变量（`printenv` 无参数 / `set`）
+- ❌ 不做 `.env` 文件读写、dotenv 加载
+- ❌ 不做命令解析、PATHEXT、PATH 占位符展开（那是 whichx）
+- ❌ 不做从 stdin 读名称列表或批处理
+- ❌ 不做环境快照 diff（可组合：两次 `envx --json` + diffline）
+- ❌ 不做 man / completion（v0.1 不交付）
+- ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`
+
+## 7. 依赖评估
+
+按 [conventions.md §10](../conventions.md) 依赖选型评估框架：
+
+| 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
+|----|------|------|------|----------|-----------|
+| System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/newerx 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
+| System.Text.Json | envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成 | ✅ |
+
+无第三方环境/文件系统库。测试依赖（xunit 等）不入发布物。不抽取 whichx 的 `PathDiagnostics`（尚未出现「相同且会因同一原因一起变化」的代码，conventions §5）。
+
+### 7.2 交叉点文件（实现阶段最小范围）
+
+| 文件 | v0.1 | 说明 |
+|------|------|------|
+| `xutils-dotnet/XUtils.slnx` | 改 | 挂入 Envx 与 Envx.Tests |
+| `scripts/smoke.ps1` | 改 | `-Tool` ValidateSet 增加 `envx`；最小用例 |
+| `.github/workflows/release-dotnet.yml` | 改 | 标签白名单 `envx-v*`；项目映射 `xutils-dotnet/src/Envx` |
+| `docs/conventions.md` | 不改 | 不扩写全局规范 |
+| `samples/generate.ps1` | 不改 | `--help` 示例使用进程环境 `PATH`，无需新夹具 |
+
+不改 whichx / newerx 或其他工具行为与 golden。
+
+## 8. AOT 发布配置（C# 线）
+
+csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishAot` + `InvariantGlobalization` + `StripSymbols`）。`InvariantGlobalization` 已在 `Directory.Build.props` 全局启用。AOT 不支持交叉编译，各 RID 在对应平台编译（CI 矩阵见 conventions §11）。
+
+| RID | 产物命名 |
+|-----|----------|
+| `win-x64` | `envx.exe` |
+| `linux-x64` / `osx-arm64` | `envx` |
+
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.1.0`。
+
+## 9. 实现与测试要点
+
+- 项目位置：`xutils-dotnet/src/Envx/` + `xutils-dotnet/tests/Envx.Tests/`，挂入 `XUtils.slnx`
+- 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
+- `EnvName.InvalidReason` 与 `PathLikeSplit.Tokenize` / 词法重复为纯函数，零 I/O；`GetEnvironmentVariable` 与 `Directory.Exists` 在 `CommandRuntime`
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 两条示例均有对应测试（§2.4），对真实 `PATH` 发起 I/O
+- 必测跨平台用例：空值 vs 未设置；Windows `/` 与 `\` 重复；`--split` 标注 missing；名称含 `=` → 退出码 3
+- 交叉点（最小）：见 §7.2
+
+## 10. v0.1 范围冻结
+
+本版只交付 §2.0 第一行。set/unset、列出全部、`.env`、User/Machine 目标、whichx 式命令解析不得以“顺便”名义进入本版。
