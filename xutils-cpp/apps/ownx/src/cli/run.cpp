@@ -1,0 +1,123 @@
+#include "run.hpp"
+
+#include "execute.hpp"
+#include "help.hpp"
+#include "options.hpp"
+
+#include "core/exit_codes.hpp"
+#include "output/envelope.hpp"
+#include "version.hpp"
+
+#include <CLI/CLI.hpp>
+
+#include <iostream>
+#include <string>
+#include <vector>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
+
+namespace ownx::cli {
+namespace {
+
+void configure_stdio_utf8() {
+#ifdef _WIN32
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+#endif
+}
+
+output::RenderOptions render_opts(const GlobalOptions& opts) {
+    output::RenderOptions r;
+    r.json = opts.json;
+    r.quiet = opts.quiet;
+    r.no_color = opts.no_color;
+    r.verbose = opts.quiet ? 0 : opts.verbose;
+    return r;
+}
+
+}  // namespace
+
+int run(int argc, char** argv) {
+    configure_stdio_utf8();
+
+    GlobalOptions opts;
+
+#ifdef _WIN32
+    (void)argc;
+    (void)argv;
+    std::vector<std::string> argv_u8 = utf8_command_line();
+    if (argv_u8.empty()) {
+        std::cerr << "ownx: 无法读取命令行\n";
+        return core::kExitUsage;
+    }
+#else
+    std::vector<std::string> argv_u8;
+    argv_u8.reserve(static_cast<std::size_t>(argc));
+    for (int i = 0; i < argc; ++i) {
+        argv_u8.emplace_back(argv[i] != nullptr ? argv[i] : "");
+    }
+#endif
+    for (std::size_t i = 1; i < argv_u8.size(); ++i) {
+        if (argv_u8[i] == "--") {
+            break;
+        }
+        if (argv_u8[i] == "--json") {
+            opts.json = true;
+        }
+    }
+
+    CLI::App app{std::string(kHelpDescription)};
+    app.name("ownx");
+    app.allow_windows_style_options(false);
+    app.set_help_flag("-h,--help", "帮助");
+    app.set_version_flag("-V,--version", std::string("ownx ") + ownx::kToolVersion);
+    app.add_flag("--json", opts.json, "机器轨 JSON 输出");
+    app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
+    app.add_flag("--no-color", opts.no_color, "禁用颜色");
+    app.add_flag("-v,--verbose", opts.verbose, "详细模式：附 bind 地址（可叠加 -vv）");
+    app.add_option("port", opts.port_text, "TCP 端口（1–65535）")->required();
+
+    try {
+        std::vector<char*> argv_ptr;
+        argv_ptr.reserve(argv_u8.size());
+        for (auto& s : argv_u8) {
+            argv_ptr.push_back(s.data());
+        }
+        app.parse(static_cast<int>(argv_ptr.size()), argv_ptr.data());
+    } catch (const CLI::CallForHelp&) {
+        std::cout << app.help() << kHelpFooter;
+        return core::kExitOk;
+    } catch (const CLI::CallForAllHelp&) {
+        std::cout << app.help() << kHelpFooter;
+        return core::kExitOk;
+    } catch (const CLI::CallForVersion&) {
+        std::cout << "ownx " << ownx::kToolVersion << '\n';
+        return core::kExitOk;
+    } catch (const CLI::ParseError& e) {
+        if (opts.json) {
+            output::write_error_envelope(std::cout, "usage_error", e.what());
+        } else {
+            std::cerr << "ownx: " << e.what() << '\n';
+        }
+        return core::kExitUsage;
+    }
+
+    auto report = exec_query(opts);
+    if (report.exit_code == core::kExitUsage && opts.json) {
+        output::write_error_envelope(std::cout, "usage_error",
+                                     report.error ? report.error->message : "用法错误");
+        return report.exit_code;
+    }
+    output::write_query(std::cout, std::cerr, report, render_opts(opts));
+    return report.exit_code;
+}
+
+}  // namespace ownx::cli

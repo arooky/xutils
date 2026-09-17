@@ -7,18 +7,18 @@
     自动定位 pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx 可执行文件（优先 bin\Debug\net10.0，其次 bin\Release\net10.0），
     sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / driftx（Go 线）优先用 xutils-go/dist 已有产物，缺失时用 go build 现场编译到该 gitignored 目录；
     go 不可用且无产物时 Go 线用例整体 SKIP（pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx 照常执行，产品独立）；
-    hashx / headx / encx / proctree / watchfile / pidofx（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
+    hashx / headx / encx / proctree / watchfile / pidofx / ownx（C++ 线）优先用 xutils-cpp/build/apps/<name> 已有产物，缺失且 -Build 时 cmake --preset default；
     cmake/ninja/vcpkg 不可用且无产物时 C++ 线用例 SKIP（不拖垮 C#/Go）；
     在 samples/fixtures 夹具上跑一组典型用例，逐条对比实际退出码与期望退出码，
     必要时附加 stdout 内容校验（如 --json 可被 ConvertFrom-Json 解析且 ok=true）。
     结果以对齐表格输出，末尾汇总 通过 / 失败 / 跳过 计数；有失败时脚本退出码为 1。
 
 .PARAMETER Tool
-    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / driftx / hashx / headx / encx / proctree / watchfile / pidofx / all（默认 all）。
+    只跑指定工具的用例：pathx / whichx / timex / jsoncheck / gitrecent / linex / diffline / newerx / envx / kvx / gitwhy / runx / sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / driftx / hashx / headx / encx / proctree / watchfile / pidofx / ownx / all（默认 all）。
 
 .PARAMETER Build
     先执行构建再定位可执行文件：.NET 线 dotnet build（Debug，含 linex / diffline / newerx / envx / kvx / gitwhy / runx），Go 线 go build（sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx / urlx / logx / driftx），
-    C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile / pidofx）。
+    C++ 线 cmake --preset default（hashx / headx / encx / proctree / watchfile / pidofx / ownx）。
 
 .PARAMETER Generate
     夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
@@ -34,7 +34,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'gitwhy', 'runx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'urlx', 'logx', 'driftx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'all')]
+    [ValidateSet('pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 'linex', 'diffline', 'newerx', 'envx', 'kvx', 'gitwhy', 'runx', 'sizex', 'retryx', 'waitx', 'portcheck', 'dnsx', 'emptyx', 'exitx', 'recentx', 'urlx', 'logx', 'driftx', 'hashx', 'headx', 'encx', 'proctree', 'watchfile', 'pidofx', 'ownx', 'all')]
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
@@ -459,6 +459,7 @@ $needEncx = $Tool -in 'encx', 'all'
 $needProctree = $Tool -in 'proctree', 'all'
 $needWatchfile = $Tool -in 'watchfile', 'all'
 $needPidofx = $Tool -in 'pidofx', 'all'
+$needOwnx = $Tool -in 'ownx', 'all'
 if (($needPathx -and -not $Pathx) -or ($needWhichx -and -not $Whichx) -or ($needTimex -and -not $Timex) -or ($needJsoncheck -and -not $Jsoncheck) -or ($needGitrecent -and -not $Gitrecent) -or ($needLinex -and -not $Linex) -or ($needDiffline -and -not $Diffline) -or ($needNewerx -and -not $Newerx)) {
     Write-Host '未找到可执行文件（已查找 bin\Debug\net10.0 与 bin\Release\net10.0）。' -ForegroundColor Yellow
     Write-Host "请先运行：dotnet build `"$Solution`"" -ForegroundColor Yellow
@@ -501,6 +502,8 @@ $Watchfile = if ($needWatchfile) { Resolve-CppToolPath -Name watchfile -ForceBui
 $WatchfileSkipReason = 'watchfile 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 $Pidofx = if ($needPidofx) { Resolve-CppToolPath -Name pidofx -ForceBuild:$Build } else { $null }
 $PidofxSkipReason = 'pidofx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
+$Ownx = if ($needOwnx) { Resolve-CppToolPath -Name ownx -ForceBuild:$Build } else { $null }
+$OwnxSkipReason = 'ownx 产物缺失（cmake/ninja/vcpkg 不可用且 build 无已有产物），用例跳过'
 
 # ---- 夹具路径 ----
 $Tree = Join-Path $Fixtures 'tree'
@@ -541,6 +544,7 @@ if ($needEncx) { Write-Note "encx  ：$Encx" }
 if ($needProctree) { Write-Note "proctree：$Proctree" }
 if ($needWatchfile) { Write-Note "watchfile：$Watchfile" }
 if ($needPidofx) { Write-Note "pidofx：$Pidofx" }
+if ($needOwnx) { Write-Note "ownx：$Ownx" }
 Write-Note "夹具  ：$Fixtures"
 
 # ---------------------------------------------------------------- pathx 用例
@@ -1801,6 +1805,65 @@ if ($needPidofx) {
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason
 }
 
+# ---------------------------------------------------------------- ownx 用例
+
+if ($needOwnx) {
+    Write-Section 'ownx'
+
+    Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
+        -CliArgs @('-V') `
+        -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.1\.0' }
+
+    if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
+        $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $idleListener.Start()
+        $idlePort = $idleListener.LocalEndpoint.Port
+        $idleListener.Stop()
+
+        Invoke-Case -Name '无人听退出 1' -Exe $Ownx -Expect 1 `
+            -CliArgs @("$idlePort") `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+
+        Invoke-Case -Name '--json envelope 无人听' -Exe $Ownx -Expect 1 `
+            -CliArgs @('--json', "$idlePort") `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.tool -eq 'ownx' -and $o.command -eq 'ownx' -and
+                    $o.error.code -eq 'no_listener'
+            }
+    }
+    else {
+        Invoke-Case -Name '无人听退出 1' -Exe $Ownx -Expect 1 `
+            -CliArgs @('1') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+
+        Invoke-Case -Name '--json envelope 无人听' -Exe $Ownx -Expect 1 `
+            -CliArgs @('--json', '1') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+    }
+
+    if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
+        $ownxListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $ownxListener.Start()
+        try {
+            $ownxPort = $ownxListener.LocalEndpoint.Port
+            Invoke-Case -Name '本机监听退出 0' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--json', "$ownxPort") `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $true -and $o.tool -eq 'ownx' -and
+                        $o.result.port -eq $ownxPort -and $o.result.listener_count -ge 1
+                }
+        }
+        finally {
+            $ownxListener.Stop()
+        }
+    }
+}
+
 # ---------------------------------------------------------------- 汇总
 
 Write-ResultTable
@@ -1856,6 +1919,7 @@ if ($Json) {
         proctree     = $Proctree
         watchfile    = $Watchfile
         pidofx       = $Pidofx
+        ownx         = $Ownx
         fixtures     = $Fixtures
         summary      = [ordered]@{ total = $script:Results.Count; passed = $passed; failed = $failed; skipped = $skipped }
         cases        = @($script:Results | ForEach-Object {

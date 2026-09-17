@@ -22,6 +22,7 @@ xutils 提供可独立使用的命令行工具。各命令支持文本和 JSON �
 | linex | [命令参考](docs/tools/linex.md) |
 | logx | [命令参考](docs/tools/logx.md) |
 | newerx | [命令参考](docs/tools/newerx.md) |
+| ownx | [命令参考](docs/tools/ownx.md) |
 | pathx | [命令参考](docs/tools/pathx.md) |
 | pidofx | [命令参考](docs/tools/pidofx.md) |
 | portcheck | [命令参考](docs/tools/portcheck.md) |

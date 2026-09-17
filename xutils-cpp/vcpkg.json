@@ -1,7 +1,7 @@
 {
   "name": "xutils-cpp",
   "version-string": "0.1.0",
-  "description": "xutils C++ 孵化仓库（CMake + vcpkg）；hashx / headx / encx / proctree / watchfile / pidofx",
+  "description": "xutils C++ 孵化仓库（CMake + vcpkg）；hashx / headx / encx / proctree / watchfile / pidofx / ownx",
   "builtin-baseline": "e5a1490e1409d175932ef6014519e9ae149ddb7c",
   "dependencies": [
     "cli11",

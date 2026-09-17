@@ -1,0 +1,171 @@
+#include "snapshot.hpp"
+
+#include "exit_codes.hpp"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <iphlpapi.h>
+#include <tlhelp32.h>
+#include <windows.h>
+
+#include <cstring>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace ownx::core {
+namespace {
+
+std::string wide_to_utf8(std::wstring_view w) {
+    if (w.empty()) {
+        return {};
+    }
+    const int needed =
+        WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) {
+        return {};
+    }
+    std::string out(static_cast<std::size_t>(needed), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), needed, nullptr, nullptr);
+    return out;
+}
+
+std::unordered_map<std::uint32_t, std::string> process_names() {
+    std::unordered_map<std::uint32_t, std::string> names;
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        return names;
+    }
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (!Process32FirstW(snap, &pe)) {
+        CloseHandle(snap);
+        return names;
+    }
+    do {
+        names[pe.th32ProcessID] = wide_to_utf8(pe.szExeFile);
+    } while (Process32NextW(snap, &pe));
+    CloseHandle(snap);
+    return names;
+}
+
+std::string ipv4_text(DWORD addr) {
+    char buf[INET_ADDRSTRLEN]{};
+    in_addr in{};
+    in.s_addr = addr;
+    if (InetNtopA(AF_INET, &in, buf, INET_ADDRSTRLEN) == nullptr) {
+        return "0.0.0.0";
+    }
+    return buf;
+}
+
+std::string ipv6_text(const UCHAR* addr) {
+    char buf[INET6_ADDRSTRLEN]{};
+    in6_addr in{};
+    std::memcpy(&in, addr, 16);
+    if (InetNtopA(AF_INET6, &in, buf, INET6_ADDRSTRLEN) == nullptr) {
+        return "::";
+    }
+    return buf;
+}
+
+bool fill_table(ULONG family, std::uint16_t port, const std::unordered_map<std::uint32_t, std::string>& names,
+                std::vector<ListenerRecord>& out, std::string& err) {
+    DWORD size = 0;
+    DWORD ret = GetExtendedTcpTable(nullptr, &size, FALSE, family, TCP_TABLE_OWNER_PID_LISTENER, 0);
+    if (ret != ERROR_INSUFFICIENT_BUFFER && ret != NO_ERROR) {
+        err = "无法读取 TCP 监听表";
+        return false;
+    }
+    std::vector<unsigned char> buf(size);
+    for (;;) {
+        ret = GetExtendedTcpTable(buf.data(), &size, FALSE, family, TCP_TABLE_OWNER_PID_LISTENER, 0);
+        if (ret == NO_ERROR) {
+            break;
+        }
+        if (ret == ERROR_INSUFFICIENT_BUFFER) {
+            buf.resize(size);
+            continue;
+        }
+        err = "无法读取 TCP 监听表";
+        return false;
+    }
+
+    if (family == AF_INET) {
+        const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buf.data());
+        for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+            const auto& row = table->table[i];
+            const auto local_port = ntohs(static_cast<u_short>(row.dwLocalPort));
+            if (local_port != port) {
+                continue;
+            }
+            ListenerRecord rec;
+            rec.pid = row.dwOwningPid;
+            rec.family = "ipv4";
+            rec.address = ipv4_text(row.dwLocalAddr);
+            const auto it = names.find(rec.pid);
+            if (it != names.end()) {
+                rec.name = it->second;
+            }
+            out.push_back(std::move(rec));
+        }
+    } else {
+        const auto* table = reinterpret_cast<const MIB_TCP6TABLE_OWNER_PID*>(buf.data());
+        for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+            const auto& row = table->table[i];
+            const auto local_port = ntohs(static_cast<u_short>(row.dwLocalPort));
+            if (local_port != port) {
+                continue;
+            }
+            ListenerRecord rec;
+            rec.pid = row.dwOwningPid;
+            rec.family = "ipv6";
+            rec.address = ipv6_text(row.ucLocalAddr);
+            const auto it = names.find(rec.pid);
+            if (it != names.end()) {
+                rec.name = it->second;
+            }
+            out.push_back(std::move(rec));
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+Snapshot take_snapshot(std::uint16_t port) {
+    Snapshot s;
+    s.platform = "windows";
+
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法初始化 Winsock";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    const auto names = process_names();
+    std::string err;
+    if (!fill_table(AF_INET, port, names, s.listeners, err) ||
+        !fill_table(AF_INET6, port, names, s.listeners, err)) {
+        WSACleanup();
+        s.error_code = "permission_denied";
+        s.error_message = err.empty() ? "无法读取 TCP 监听表" : err;
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    WSACleanup();
+    sort_and_unique(s.listeners);
+    s.ok = true;
+    return s;
+}
+
+}  // namespace ownx::core

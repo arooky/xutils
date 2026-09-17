@@ -1,0 +1,33 @@
+#pragma once
+
+#include "core/parse.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace ownx::output {
+
+struct ErrorInfo {
+    std::string code;
+    std::string message;
+};
+
+struct QueryResult {
+    std::string platform;
+    std::uint16_t port = 0;
+    int listener_count = 0;
+    std::vector<core::ListenerRecord> listeners;
+    std::optional<ErrorInfo> error;
+    int exit_code = 0;
+};
+
+struct RenderOptions {
+    bool json = false;
+    bool quiet = false;
+    bool no_color = false;
+    int verbose = 0;
+};
+
+}  // namespace ownx::output
