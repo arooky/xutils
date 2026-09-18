@@ -34,7 +34,30 @@ internal static class CommandRuntime
                 throw GitwhyException.InvalidPath(raw);
             }
 
+            string? lineRaw = parseResult.GetValue(globals.Line);
+            int? line = null;
+            if (lineRaw is not null)
+            {
+                if (!GitBlameParser.TryParseLineNumber(lineRaw, out int parsedLine))
+                {
+                    throw GitwhyException.InvalidLine(lineRaw);
+                }
+
+                line = parsedLine;
+            }
+
+            bool follow = parseResult.GetValue(globals.Follow);
+            if (line is not null && follow)
+            {
+                throw GitwhyException.Usage("--line cannot be combined with --follow");
+            }
+
             string full = ResolveFullPath(raw);
+            if (line is not null && Directory.Exists(full))
+            {
+                throw GitwhyException.InvalidPath(raw);
+            }
+
             string startDir = DiscoverStartDir(full);
             GitIdentity identity = GitProcess.Identify(startDir);
             if (!identity.HasHead)
@@ -43,15 +66,30 @@ internal static class CommandRuntime
             }
 
             string pathspec = ToPathspec(identity.TopLevel, full);
-            bool follow = parseResult.GetValue(globals.Follow);
-            string logText = GitProcess.Log(identity.TopLevel, pathspec, follow);
-            ParsedChange? parsed = GitLogParser.Parse(logText);
-            if (parsed is null)
+            WhyReport report;
+            if (line is int lineNumber)
             {
-                throw GitwhyException.NoHistory(raw);
+                string blameText = GitProcess.Blame(identity.TopLevel, pathspec, lineNumber);
+                ParsedChange? blamed = GitBlameParser.Parse(blameText);
+                if (blamed is null || GitBlameParser.IsUncommitted(blamed.Sha))
+                {
+                    throw GitwhyException.NoHistory(raw);
+                }
+
+                report = GitLogParser.ToReport(raw, identity.TopLevel, blamed, follow: false, line: lineNumber);
+            }
+            else
+            {
+                string logText = GitProcess.Log(identity.TopLevel, pathspec, follow);
+                ParsedChange? parsed = GitLogParser.Parse(logText);
+                if (parsed is null)
+                {
+                    throw GitwhyException.NoHistory(raw);
+                }
+
+                report = GitLogParser.ToReport(raw, identity.TopLevel, parsed, follow);
             }
 
-            WhyReport report = GitLogParser.ToReport(raw, identity.TopLevel, parsed, follow);
             WriteResult(ctx, report);
             return ExitCodes.Ok;
         }

@@ -1319,7 +1319,7 @@ if ($needGitwhy) {
 
     Invoke-Case -Name '--version 输出' -Exe $Gitwhy -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitwhy 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitwhy 0.3.0' }
 
     Invoke-Case -Name 'README.md 最后变更' -Exe $Gitwhy -Expect 0 `
         -CliArgs @($gitwhyReadme) `
@@ -1329,9 +1329,9 @@ if ($needGitwhy) {
         -CliArgs @('--json', $gitwhyReadme) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'gitwhy' -and $o.version -eq '0.2.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'gitwhy' -and $o.version -eq '0.3.0' -and
                 $o.command -eq 'gitwhy' -and $null -eq $o.error -and
-                $o.result.follow -eq $false -and
+                $o.result.follow -eq $false -and $null -eq $o.result.line -and
                 -not [string]::IsNullOrEmpty($o.result.sha)
         }
 
@@ -1339,7 +1339,17 @@ if ($needGitwhy) {
         -CliArgs @('--follow', '--json', $gitwhyReadme) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.2.0' -and $o.result.follow -eq $true -and
+            $o.ok -eq $true -and $o.version -eq '0.3.0' -and $o.result.follow -eq $true -and
+                $null -eq $o.result.line -and
+                -not [string]::IsNullOrEmpty($o.result.sha)
+        }
+
+    Invoke-Case -Name '--line 1 仓库内路径' -Exe $Gitwhy -Expect 0 `
+        -CliArgs @('--line', '1', '--json', $gitwhyReadme) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.version -eq '0.3.0' -and $o.result.line -eq 1 -and
+                $o.result.follow -eq $false -and
                 -not [string]::IsNullOrEmpty($o.result.sha)
         }
 

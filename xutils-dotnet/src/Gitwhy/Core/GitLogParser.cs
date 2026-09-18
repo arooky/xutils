@@ -106,8 +106,8 @@ internal static class GitLogParser
         return new ParsedChange(sha, name, email, date, subject, ins, dels);
     }
 
-    /// <summary>把解析结果变成双轨共用的 <see cref="WhyReport"/>。</summary>
-    internal static WhyReport ToReport(string path, string repo, ParsedChange parsed, bool follow)
+    /// <summary>把解析结果变成双轨共用的 <see cref="WhyReport"/>。缺省 <paramref name="line"/> 为 null。</summary>
+    internal static WhyReport ToReport(string path, string repo, ParsedChange parsed, bool follow, int? line = null)
     {
         string shortSha = parsed.Sha.Length >= ShortShaLength
             ? parsed.Sha[..ShortShaLength]
@@ -123,7 +123,8 @@ internal static class GitLogParser
             parsed.Subject,
             parsed.Insertions,
             parsed.Deletions,
-            follow);
+            follow,
+            line);
     }
 
     /// <summary>人类轨默认日期：取 ISO-8601 中 T 之前的部分。</summary>

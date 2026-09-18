@@ -87,6 +87,7 @@ public class GitLogParserTests
         Assert.Equal("/repo", report.Repo);
         Assert.Equal(1, report.Insertions);
         Assert.False(report.Follow);
+        Assert.Null(report.Line);
     }
 
     [Fact]
@@ -102,6 +103,7 @@ public class GitLogParserTests
             0);
         WhyReport report = GitLogParser.ToReport("README.md", "/repo", parsed, follow: true);
         Assert.True(report.Follow);
+        Assert.Null(report.Line);
     }
 
     [Fact]

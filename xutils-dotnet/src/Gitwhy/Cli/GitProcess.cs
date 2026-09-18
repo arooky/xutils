@@ -47,6 +47,39 @@ internal static class GitProcess
         return RunRequired(repoPath, args);
     }
 
+    /// <summary>
+    /// 查询文件第 <paramref name="line"/> 行的只读 blame（I/O）。
+    /// spawn <c>git blame -L N,N --porcelain -- pathspec</c>。
+    /// </summary>
+    internal static string Blame(string repoPath, string pathspec, int line)
+    {
+        string range = line.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        GitRun result = RunRaw(repoPath, ["blame", "-L", range + "," + range, "--porcelain", "--", pathspec]);
+        if (result.Exit == 0)
+        {
+            return result.Stdout;
+        }
+
+        string detail = string.IsNullOrWhiteSpace(result.Stderr) ? result.Stdout : result.Stderr;
+        if (IsInvalidLineRange(detail))
+        {
+            throw GitwhyException.InvalidLine(range);
+        }
+
+        if (IsNoSuchPath(detail) || IsNoCommits(detail))
+        {
+            throw GitwhyException.NoHistory(pathspec);
+        }
+
+        if (IsBlameDirectory(detail))
+        {
+            throw GitwhyException.InvalidPath(pathspec);
+        }
+
+        ThrowGitError(repoPath, result);
+        return "";
+    }
+
     private static string RunRequired(string repoPath, IReadOnlyList<string> gitArgs)
     {
         GitRun result = RunRaw(repoPath, gitArgs);
@@ -84,6 +117,17 @@ internal static class GitProcess
     private static bool IsPermission(string detail)
         => detail.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
             || detail.Contains("Access is denied", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsInvalidLineRange(string detail)
+        => detail.Contains("has only", StringComparison.OrdinalIgnoreCase)
+            && detail.Contains("line", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsNoSuchPath(string detail)
+        => detail.Contains("no such path", StringComparison.OrdinalIgnoreCase)
+            || detail.Contains("cannot stat", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsBlameDirectory(string detail)
+        => detail.Contains("is a directory", StringComparison.OrdinalIgnoreCase);
 
     private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs)
     {

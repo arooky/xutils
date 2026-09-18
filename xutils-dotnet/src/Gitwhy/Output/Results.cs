@@ -16,7 +16,8 @@ internal sealed record WhyReport(
     string Subject,
     int? Insertions,
     int? Deletions,
-    bool Follow)
+    bool Follow,
+    int? Line)
 {
     /// <summary>-q 人类轨：仅一行短 sha。</summary>
     internal string ToQuietText() => ShortSha + "\n";
@@ -26,6 +27,11 @@ internal sealed record WhyReport(
     {
         var sb = new StringBuilder();
         sb.Append($"{Label("path", color)} {Path}\n");
+        if (Line is int line)
+        {
+            sb.Append($"{Label("line", color)} {line}\n");
+        }
+
         if (verbose)
         {
             sb.Append($"{Label("commit", color)} {Sha}\n");

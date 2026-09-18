@@ -13,7 +13,8 @@ internal sealed record GlobalOptions(
     Option<int> Verbose,
     Option<bool> NoColor,
     Option<bool> Stat,
-    Option<bool> Follow)
+    Option<bool> Follow,
+    Option<string?> Line)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -46,6 +47,11 @@ internal sealed record GlobalOptions(
         {
             Description = "跨重命名追踪该路径最后一次变更（git log --follow -1）",
         };
+        var lineOption = new Option<string?>("--line")
+        {
+            Description = "对该文件第 N 行做只读 blame（1-based）",
+            Arity = ArgumentArity.ExactlyOne,
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
@@ -53,7 +59,9 @@ internal sealed record GlobalOptions(
         root.Options.Add(noColorOption);
         root.Options.Add(statOption);
         root.Options.Add(followOption);
+        root.Options.Add(lineOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, statOption, followOption);
+        return new GlobalOptions(
+            jsonOption, quietOption, verboseOption, noColorOption, statOption, followOption, lineOption);
     }
 }

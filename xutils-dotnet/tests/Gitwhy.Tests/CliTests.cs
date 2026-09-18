@@ -176,6 +176,12 @@ public class CliTests
             return Git([.. args]).ReplaceLineEndings("\n").TrimEnd('\n');
         }
 
+        public string BlamePorcelain(int line, string pathspec)
+        {
+            return Git("blame", "-L", $"{line},{line}", "--porcelain", "--", pathspec)
+                .ReplaceLineEndings("\n");
+        }
+
         public void Dispose()
         {
             try { Directory.Delete(Root, recursive: true); }
@@ -191,13 +197,14 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitwhy 0.2.0\n", r.StdOut);
+        Assert.Equal("gitwhy 0.3.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("gitwhy README.md")]
     [InlineData("gitwhy --json README.md")]
     [InlineData("gitwhy --follow README.md")]
+    [InlineData("gitwhy --line 1 README.md")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -245,7 +252,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitwhy", env.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         Assert.Equal("gitwhy", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -257,6 +264,7 @@ public class CliTests
         Assert.Equal(7, result.GetProperty("short_sha").GetString()!.Length);
         Assert.Equal(JsonValueKind.Number, result.GetProperty("insertions").ValueKind);
         Assert.False(result.GetProperty("follow").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("line").ValueKind);
     }
 
     /// <summary>示例即契约：gitwhy --follow README.md</summary>
@@ -542,5 +550,135 @@ public class CliTests
             Envelope(json.StdOut).GetProperty("result").GetProperty("subject").GetString());
         string shortSha = Envelope(json.StdOut).GetProperty("result").GetProperty("short_sha").GetString()!;
         Assert.Contains(shortSha, human.StdOut);
+    }
+
+    /// <summary>示例即契约：gitwhy --line 1 README.md</summary>
+    [Fact]
+    public void Example_GitwhyLineReadme_PrintsLineAndLastChange()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("README.md", "hello\n", "init readme");
+        CliResult r = RunInCwd(repo.Root, "--line", "1", "README.md");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("README.md", r.StdOut);
+        Assert.Contains("line", r.StdOut);
+        Assert.Contains("1", r.StdOut);
+        Assert.Contains("Tester", r.StdOut);
+        Assert.Contains("init readme", r.StdOut);
+        Assert.DoesNotContain("hello", r.StdOut);
+        Assert.Empty(r.StdErr);
+    }
+
+    [Fact]
+    public void Line_MatchesGitBlamePorcelain()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "first\n", "add first");
+        repo.Commit("a.txt", "first\nsecond\n", "add second");
+
+        string porcelain = repo.BlamePorcelain(1, "a.txt");
+        ParsedChange? expected = GitBlameParser.Parse(porcelain);
+        Assert.NotNull(expected);
+
+        CliResult r = RunInCwd(repo.Root, "--json", "--line", "1", "a.txt");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(1, result.GetProperty("line").GetInt32());
+        Assert.False(result.GetProperty("follow").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("insertions").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("deletions").ValueKind);
+        Assert.Equal(expected.Sha, result.GetProperty("sha").GetString());
+        Assert.Equal(expected.AuthorName, result.GetProperty("author_name").GetString());
+        Assert.Equal(expected.Subject, result.GetProperty("subject").GetString());
+        Assert.Equal("add first", result.GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void Line_DifferentLines_DifferentCommits()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "first\n", "add first");
+        repo.Commit("a.txt", "first\nsecond\n", "add second");
+
+        CliResult line1 = RunInCwd(repo.Root, "--json", "--line", "1", "a.txt");
+        CliResult line2 = RunInCwd(repo.Root, "--json", "--line", "2", "a.txt");
+        Assert.Equal(ExitCodes.Ok, line1.Exit);
+        Assert.Equal(ExitCodes.Ok, line2.Exit);
+        Assert.Equal("add first", Envelope(line1.StdOut).GetProperty("result").GetProperty("subject").GetString());
+        Assert.Equal("add second", Envelope(line2.StdOut).GetProperty("result").GetProperty("subject").GetString());
+        Assert.NotEqual(
+            Envelope(line1.StdOut).GetProperty("result").GetProperty("sha").GetString(),
+            Envelope(line2.StdOut).GetProperty("result").GetProperty("sha").GetString());
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("foo")]
+    [InlineData("1.5")]
+    [InlineData(" ")]
+    public void Line_IllegalN_Exit3(string n)
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "x\n", "one");
+        CliResult r = RunInCwd(repo.Root, "--json", "--line", n, "a.txt");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_line", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void Line_MissingValue_Exit2()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "x\n", "one");
+        CliResult r = RunInCwd(repo.Root, "--line");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+    }
+
+    [Fact]
+    public void Line_WithFollow_Exit2()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "x\n", "one");
+        CliResult r = RunInCwd(repo.Root, "--json", "--line", "1", "--follow", "a.txt");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("usage", env.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void Line_OutOfRange_Exit3()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "only\n", "one");
+        CliResult r = RunInCwd(repo.Root, "--json", "--line", "99", "a.txt");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal("invalid_line", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void Line_Directory_Exit3()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("dir/a.txt", "a\n", "add dir");
+        CliResult r = RunInCwd(repo.Root, "--json", "--line", "1", "dir");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal("invalid_path", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void Line_DefaultOmitsLineRow_JsonLineNull()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "x\n", "one");
+        CliResult human = RunInCwd(repo.Root, "--no-color", "a.txt");
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.DoesNotContain("line", human.StdOut);
+        CliResult json = RunInCwd(repo.Root, "--json", "a.txt");
+        Assert.Equal(JsonValueKind.Null, Envelope(json.StdOut).GetProperty("result").GetProperty("line").ValueKind);
     }
 }
