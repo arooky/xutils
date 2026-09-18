@@ -19,6 +19,17 @@ internal sealed record AuthorItem(string Name, string Email, int Commits);
 internal sealed record FileItem(string Path, int Commits);
 
 /// <summary>
+/// 一次 git log 查询条件（设计文档 §2.2）。spawn 与摘要共用，避免两套参数列表。
+/// </summary>
+internal sealed record LogQuery(
+    int Limit,
+    int? Days,
+    string? Since,
+    string? Author,
+    bool FirstParent,
+    string[] Paths);
+
+/// <summary>
 /// 一次查询的摘要（设计文档 §4.2）。人类轨与机器轨共用此模型（conventions §3.1）。
 /// </summary>
 internal sealed record RecentSummary(
@@ -27,7 +38,10 @@ internal sealed record RecentSummary(
     string? Head,
     int Limit,
     int? Days,
+    string? Since,
     string? Author,
+    bool FirstParent,
+    string[] Paths,
     int CommitCount,
     int AuthorCount,
     int FileCount,

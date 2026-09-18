@@ -970,7 +970,7 @@ if ($needGitrecent) {
 
     Invoke-Case -Name '--version 输出' -Exe $Gitrecent -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.2.0' }
 
     Invoke-Case -Name '仓库根摘要' -Exe $Gitrecent -Expect 0 `
         -CliArgs @($RepoRoot) `
@@ -980,7 +980,7 @@ if ($needGitrecent) {
         -CliArgs @('--json', $RepoRoot) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.1.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.2.0' -and
                 $o.command -eq 'gitrecent' -and $null -eq $o.error -and
                 $o.result.commit_count -ge 1
         }
@@ -990,6 +990,20 @@ if ($needGitrecent) {
 
     Invoke-Case -Name '未知 flag（用法错误）' -Exe $Gitrecent -Expect 2 `
         -CliArgs @('--no-such-flag')
+
+    Invoke-Case -Name '--since 时间串' -Exe $Gitrecent -Expect 0 `
+        -CliArgs @('--since', '2 weeks ago', '--json', $RepoRoot) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.since -eq '2 weeks ago' -and $o.result.commit_count -ge 1
+        }
+
+    Invoke-Case -Name '--first-parent' -Exe $Gitrecent -Expect 0 `
+        -CliArgs @('--first-parent', '--json', $RepoRoot) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.first_parent -eq $true -and $o.result.commit_count -ge 1
+        }
 }
 
 # ---------------------------------------------------------------- linex 用例

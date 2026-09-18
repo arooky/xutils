@@ -28,16 +28,24 @@ internal static class GitLogParser
     /// <summary>交给 git log 的 --pretty=format: 字符串（%x1f = UnitSep）。</summary>
     internal const string PrettyFormat = "%H%x1f%an%x1f%ae%x1f%aI%x1f%s";
 
-    /// <summary>校验 --limit / --days；越界抛 <see cref="GitrecentException"/>。</summary>
-    internal static void ValidateQuery(int limit, int? days)
+    /// <summary>校验 --limit / --days / --since；越界或空白 since 抛 <see cref="GitrecentException"/>。</summary>
+    internal static void ValidateQuery(LogQuery query)
     {
-        if (limit < MinLimit || limit > MaxLimit)
+        if (query.Limit < MinLimit || query.Limit > MaxLimit)
         {
-            throw GitrecentException.InvalidLimit(limit);
+            throw GitrecentException.InvalidLimit(query.Limit);
         }
-        if (days is int d && (d < MinDays || d > MaxDays))
+        if (query.Days is int d && (d < MinDays || d > MaxDays))
         {
             throw GitrecentException.InvalidDays(d);
+        }
+        if (query.Since is not null && string.IsNullOrWhiteSpace(query.Since))
+        {
+            throw GitrecentException.InvalidSince();
+        }
+        if (query.Days is not null && query.Since is not null)
+        {
+            throw GitrecentException.DaysAndSince();
         }
     }
 
@@ -106,9 +114,7 @@ internal static class GitLogParser
         string repo,
         string branch,
         string? head,
-        int limit,
-        int? days,
-        string? author,
+        LogQuery query,
         ParsedCommit[] parsed)
     {
         var authorCounts = new Dictionary<(string Name, string Email), int>();
@@ -142,7 +148,7 @@ internal static class GitLogParser
             .ThenBy(f => f.Path, StringComparer.Ordinal)];
 
         return new RecentSummary(
-            repo, branch, head, limit, days, author,
+            repo, branch, head, query.Limit, query.Days, query.Since, query.Author, query.FirstParent, query.Paths,
             commits.Length, authors.Length, files.Length,
             commits, authors, files);
     }

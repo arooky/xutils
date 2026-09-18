@@ -42,7 +42,7 @@ internal static class GitProcess
         return new GitIdentity(topLevel, string.IsNullOrEmpty(branch) ? "HEAD" : branch, sha);
     }
 
-    internal static string Log(string repoPath, int limit, int? days, string? author)
+    internal static string Log(string repoPath, LogQuery query)
     {
         var args = new List<string>
         {
@@ -50,15 +50,31 @@ internal static class GitProcess
             "--pretty=format:" + GitLogParser.PrettyFormat,
             "--name-only",
             "-n",
-            GitLogParser.FormatLimit(limit),
+            GitLogParser.FormatLimit(query.Limit),
         };
-        if (days is int d)
+        if (query.Days is int d)
         {
             args.Add($"--since={GitLogParser.FormatDays(d)} days ago");
         }
-        if (!string.IsNullOrEmpty(author))
+        else if (!string.IsNullOrEmpty(query.Since))
         {
-            args.Add($"--author={author}");
+            args.Add($"--since={query.Since}");
+        }
+        if (!string.IsNullOrEmpty(query.Author))
+        {
+            args.Add($"--author={query.Author}");
+        }
+        if (query.FirstParent)
+        {
+            args.Add("--first-parent");
+        }
+        if (query.Paths.Length > 0)
+        {
+            args.Add("--");
+            foreach (string path in query.Paths)
+            {
+                args.Add(path);
+            }
         }
         return RunRequired(repoPath, args);
     }

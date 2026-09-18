@@ -1,6 +1,6 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 状态：v0.1 已发布 · 技术栈：C#/.NET · 版本目标：0.1.0
+> 状态：v0.2 本版定稿 · 技术栈：C#/.NET · 版本目标：0.2.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -10,20 +10,22 @@ gitrecent 列出仓库近期提交、作者与文件变更的只读摘要，方�
 ## 2. 命令面
 
 ```
-gitrecent [options] [repo]
+gitrecent [options] [repo] [--] [pathspec...]
 ```
 
-入口形态论证（conventions §1.1）：gitrecent 只有一个核心动作——"给出近期变更摘要"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。`repo` 是名词参数，选项只修饰范围与输出形态。
+入口形态论证（conventions §1.1）：gitrecent 只有一个核心动作——"给出近期变更摘要"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。`repo` 是名词参数；`pathspec` 是过滤范围；选项只修饰范围与输出形态。外部 pathspec 建议以 `--` 分隔，避免与 flag / `repo` 混淆（conventions §1.1）。
 
 ### 2.0 版本分期
 
 | 阶段 | 能力 | 说明 |
 |------|------|------|
-| **v0.1（第一版）** | 当前分支 `git log` 摘要：提交列表、作者计数、文件触及计数；`--limit` / `--days` / `--author`；工作树路径；双轨输出 | 最小可用集 |
-| v0.2+（扩展） | `--since` 原始 git 时间、路径过滤、`--first-parent` | 本文档一并设计边界；本版不实现 |
-| 更后 | `--group directory`、`--extensions`、`--heatmap`、裸仓 | 明确非目标，见 §6 |
+| v0.1（已发布） | 当前分支 `git log` 摘要：提交列表、作者计数、文件触及计数；`--limit` / `--days` / `--author`；工作树路径；双轨输出 | 最小可用集 |
+| **v0.2（本版）** | `--since` 原始 git 时间串；可选路径过滤（`repo` 之后的位置参数或 `--` 后的 pathspec）；`--first-parent` | 本文档定稿范围 |
+| 更后（仅记录不实现） | `--group directory`、`--extensions`、`--heatmap`、裸仓 | 明确非目标，见 §6 |
 
-v0.2+ 扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。
+v0.2 兼容：不传 `--since` / `--first-parent` / 路径过滤时，`--limit` / `--days` / `--author` / `[repo]` 的语义、退出码与人类轨布局与 v0.1 一致。`--json` 的 `version` 升为 `0.2.0`，并**追加**默认字段 `since=null`、`first_parent=false`、`paths=[]`；既有字段含义不变。
+
+后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -39,11 +41,16 @@ v0.2+ 扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；�
 
 ### 2.2 参数与行为
 
-对一个 Git 工作树做只读摘要。省略则使用进程当前目录。可以是工作树根，也可以是工作树内任意子目录（解析为 `git rev-parse --show-toplevel`）。
+#### `[repo] [--] [pathspec...]` — 工作树与可选路径过滤
+
+对一个 Git 工作树做只读摘要。省略 `repo` 则使用进程当前目录。可以是工作树根，也可以是工作树内任意子目录（解析为 `git rev-parse --show-toplevel`）。
 
 ```bash
-gitrecent                     # 当前目录所在仓库的近期摘要
-gitrecent --days 7 --json     # 近 7 天变更的机器轨摘要
+gitrecent                                # 当前目录所在仓库的近期摘要
+gitrecent --days 7 --json                # 近 7 天变更的机器轨摘要
+gitrecent --since "2 weeks ago" --json   # 用 git 能懂的时间串截断
+gitrecent --first-parent                 # 只沿第一父提交走合并历史
+gitrecent -- README.md                   # 只看触及该路径的提交
 ```
 
 范围选项：
@@ -52,15 +59,28 @@ gitrecent --days 7 --json     # 近 7 天变更的机器轨摘要
 |------|------|------|
 | `--limit N` | 10 | 最多取 N 条提交，范围 **1–1000**；越界 → `error.code="invalid_limit"`，退出码 **3** |
 | `--days N` | 省略（不按日期截） | 映射为 `git log --since=N days ago`，与 `--limit` 同时生效；范围 **1–36500**；越界 → `error.code="invalid_days"`，退出码 **3** |
+| `--since S` | 省略 | 原样交给 `git log --since=`（git approxidate：如 `2 weeks ago`、`2024-01-01`、`yesterday`）。本工具**不**二次解析。空白串 → `error.code="invalid_since"`，退出码 **3**。git 因该时间串非零退出 → `error.code="git_failed"`，退出码 **1**（部分 git 版本会吞掉无法识别的串并成功）。含空格的时间串须作为**一个**参数（加引号） |
 | `--author S` | 省略 | 原样交给 `git log --author=`（Git 子串/正则语义，**无 `me` 别名**） |
+| `--first-parent` | 关 | 传给 `git log --first-parent`：合并提交只沿第一父提交。默认关闭（与 v0.1 / 默认 `git log` 一致） |
+
+`--days` 与 `--since` **互斥**：同时给出 → `error.code="usage"`，退出码 **2**（尚未 spawn git）。`--days` 是「最近 N 天」的糖；需要 git 原始时间串时用 `--since`。
+
+路径过滤：
+
+- `repo` 之后的额外位置参数，以及 `--` 之后的 token，都是 pathspec，**按给出顺序拼接**后原样交给 `git log -- <pathspec...>`
+- 省略全部 pathspec：不过滤路径（与 v0.1 相同）
+- **单个位置参数且未写在 `--` 之后时仍是 `repo`**（v0.1 兼容）：`gitrecent src/` 表示「把 `src/` 当工作树位置」，不是「过滤到 `src/`」
+- 当前仓库按路径过滤须写 `gitrecent -- src/` 或 `gitrecent . -- src/`
+- 以 `-` 开头的 pathspec 必须放在 `--` 之后（否则视为未知 flag）
+- 不解释 git pathspec 语法（含 glob、`:(glob)` 等），也不把 pathspec 改成绝对路径
+- 空的 `--`（后面没有任何 token）与未过滤相同
 
 输入来源：
 
-- 给出路径：必须存在且为目录；Windows 上同时接受 `/` 与 `\`
+- 给出 `repo`：必须存在且为目录；Windows 上同时接受 `/` 与 `\`
 - 省略 `repo`：使用 `Environment.CurrentDirectory`
-- 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实目录名以 `-` 开头时请写 `./-dir`
-- 多余位置参数 → 退出码 **2**
-- v0.1 **不**把 `-` 当作 stdin
+- 以 `-` 开头且不是单独 `-`、也不是 `--` 之后的参数视为未知 flag；真实目录名以 `-` 开头时请写 `./-dir`
+- v0.1 **不**把 `-` 当作 stdin；v0.2 仍不做 stdin
 
 Git 调用（I/O，不是纯函数）：
 
@@ -69,8 +89,10 @@ Git 调用（I/O，不是纯函数）：
 - 环境变量 `GIT_TERMINAL_PROMPT=0`
 - stdout/stderr 按 **UTF-8**
 - 子进程超时 **30s** → 退出码 **124**
-- 日志格式：`git log --pretty=format:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --name-only -n <limit>`
-- 跟随默认 `git log`（当前分支，**不**加 `--first-parent` / `-m`）。合并提交常无文件列表，对应 `files` 为空数组
+- 日志格式：`git log --pretty=format:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --name-only -n <limit> [--since=...] [--author=...] [--first-parent] [-- <pathspec>...]`
+- `--days N` → 单个参数 `--since=N days ago`；`--since S` → 单个参数 `--since=S`
+- 有 pathspec 时在选项之后插入 `--`，再逐个追加 pathspec（避免被 git 当成修订）
+- 默认跟随 `git log`（当前分支）。**不传** `--first-parent` 时行为与 v0.1 相同（**不**加 `-m`）。合并提交常无文件列表，对应 `files` 为空数组
 - 尚未产生任何提交的仓库：成功，空列表，`head` 为 `null`（不把 `git log` 的 128 当成失败）
 
 成功时人类轨（默认）来自同一 `RecentSummary`：
@@ -103,38 +125,41 @@ files
 - 作者按 name+email 聚合，计数降序，同计数再按 name、email 的 Ordinal
 - 文件按「被多少条选定提交触及」计数（单提交内重复路径只计一次），计数降序，同计数再按 path 的 Ordinal
 - 颜色只装饰标签/状态，无色时信息不丢失
+- 人类轨**不**回显 `--since` / `--first-parent` / pathspec（查询条件只在 `--json` 的 `since` / `first_parent` / `paths`）
 
 失败场景：
 
 - `--limit` 越界 → `error.code="invalid_limit"`，退出码 **3**
 - `--days` 越界 → `error.code="invalid_days"`，退出码 **3**
-- 路径存在但不是目录 → `error.code="not_a_directory"`，退出码 **3**
-- 路径不存在 / 空路径 → `error.code="not_found"`，退出码 **4**
+- `--since` 为空白串 → `error.code="invalid_since"`，退出码 **3**
+- `--days` 与 `--since` 同时给出 → `error.code="usage"`，退出码 **2**
+- 路径存在但不是目录（作为 `repo`）→ `error.code="not_a_directory"`，退出码 **3**
+- `repo` 路径不存在 / 空路径 → `error.code="not_found"`，退出码 **4**
 - 目录存在但不是 git 工作树（含裸仓）→ `error.code="not_a_repo"`，退出码 **4**
 - PATH 上找不到 `git` → `error.code="git_not_found"`，退出码 **4**
 - `git` 子进程非零且不是「不是仓库 / 尚无提交」→ `error.code="git_failed"`，退出码 **1**
 - 无权读仓库或执行 git → `error.code="permission_denied"`，退出码 **5**
 - git 子进程超过 30s → `error.code="timeout"`，退出码 **124**
-- 未知 flag、多余位置参数 → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
+- 未知 flag、flag 缺值 → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
 
 ### 2.3 stdin 批处理
 
-v0.1 **不做** stdin / JSONL 批处理。`repo` 省略表示当前目录，不是从 stdin 读路径列表。
+v0.2 **不做** stdin / JSONL 批处理。`repo` 省略表示当前目录，不是从 stdin 读路径列表。
 
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | 已生成摘要（含过滤后 0 条提交、空仓库） |
-| 1 | 一般性失败 / 结果为否 | git 子进程失败（非「不是仓库」、非「尚无提交」） |
-| 2 | 用法错误 | 未知 flag、多余位置参数、flag 缺值 |
-| 3 | 输入无效 | `--limit` / `--days` 越界、路径不是目录 |
-| 4 | 资源不存在 | 路径不存在、不是 git 工作树、git 不在 PATH |
+| 1 | 一般性失败 / 结果为否 | git 子进程失败（非「不是仓库」、非「尚无提交」），含 git 因 `--since` 非零退出 |
+| 2 | 用法错误 | 未知 flag、flag 缺值、`--days` 与 `--since` 同用 |
+| 3 | 输入无效 | `--limit` / `--days` 越界、`--since` 空白、`repo` 不是目录 |
+| 4 | 资源不存在 | `repo` 路径不存在、不是 git 工作树、git 不在 PATH |
 | 5 | 权限不足 | 无权读该目录或执行 git |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | git 子进程超过 30s |
 
-v0.1 实际可能出现的退出码：0、1、2、3、4、5、124。
+v0.2 实际可能出现的退出码：0、1、2、3、4、5、124。
 
 ## 4. JSON 输出
 
@@ -145,7 +170,7 @@ v0.1 实际可能出现的退出码：0、1、2、3、4、5、124。
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -154,7 +179,10 @@ v0.1 实际可能出现的退出码：0、1、2、3、4、5、124。
     "head": "c62db2df6e4f076469fa9e9284813ba75d99694e",
     "limit": 10,
     "days": null,
+    "since": "2 weeks ago",
     "author": null,
+    "first_parent": false,
+    "paths": ["README.md"],
     "commit_count": 1,
     "author_count": 1,
     "file_count": 1,
@@ -185,7 +213,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -206,8 +234,11 @@ I/O / 用法失败（未形成摘要）：
 | `branch` | 否 | `--abbrev-ref HEAD` |
 | `head` | 无提交时 `null` | `HEAD` 完整 sha |
 | `limit` | 否 | 实际使用的 `--limit` |
-| `days` | 未指定时 `null` | `--days` |
+| `days` | 未指定时 `null` | `--days`；与 `--since` 互斥 |
+| `since` | 未指定时 `null` | `--since` 原样；与 `--days` 互斥 |
 | `author` | 未指定时 `null` | `--author` 原样 |
+| `first_parent` | 否 | 是否传了 `--first-parent` |
+| `paths` | 否 | 交给 git 的 pathspec 数组；未过滤时 `[]` |
 | `commit_count` | 否 | `commits.length` |
 | `author_count` | 否 | `authors.length` |
 | `file_count` | 否 | `files.length` |
@@ -225,7 +256,7 @@ I/O / 用法失败（未形成摘要）：
 
 ### 4.3 错误码（error.code）
 
-`usage` · `invalid_limit` · `invalid_days` · `not_a_directory` · `not_found` · `not_a_repo` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
+`usage` · `invalid_limit` · `invalid_days` · `invalid_since` · `not_a_directory` · `not_found` · `not_a_repo` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
 
 ## 5. 平台与编码规则
 
@@ -233,18 +264,18 @@ I/O / 用法失败（未形成摘要）：
 - 所有文本按 UTF-8 处理（conventions §4）；git log 解析器将 CRLF / CR 规范为 LF
 - `core.quotepath=false`，中文等 Unicode 文件名按 UTF-8 原样进入 `files`
 - Git 可执行文件名：`git`（Windows 上即 PATH 中的 `git.exe`）
-- v0.1 只支持**工作树**；裸仓视为 `not_a_repo`
+- v0.2 只支持**工作树**；裸仓视为 `not_a_repo`
 - 本机必须安装 Git；工具不捆绑 git
 
 ## 6. 非目标
 
-- ❌ 不做 gitk / TUI / 分页浏览
+- ❌ 不做 gitk / TUI / 分页浏览 / 交互式历史
 - ❌ 不做交互式 rebase、commit、push、reset、checkout、stash 或任何写操作
 - ❌ 不做 LibGit2Sharp / libgit2（AOT 与原生库负担；本工具是进程调用 + 文本解析）
 - ❌ 不做 `--heatmap`、`--group directory`、`--extensions`
 - ❌ 不做裸仓、`--all` 全引用、blame、`gitwhy`
 - ❌ 不做 stdin 路径列表 / JSONL 批处理
-- ❌ 不做 man / completion（v0.1 不交付；对齐 jsoncheck 首发范围）
+- ❌ 不做 man / completion（v0.2 不交付）
 
 ## 7. 依赖评估
 
@@ -256,7 +287,7 @@ I/O / 用法失败（未形成摘要）：
 | System.Text.Json | envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成 | ✅ |
 | 本机 `git` | 仓库查询（I/O） | 用户环境 | LibGit2Sharp | 使用进程调用与文本解析；无额外原生库 | N/A（外部进程） |
 
-无第三方 Git 库。测试依赖（xunit 等）不入发布物。
+无第三方 Git 库。测试依赖（xunit 等）不入发布物。不抽取 gitwhy 的 Git 调用层（产品独立；conventions §5）。
 
 ## 8. AOT 发布配置（C# 线）
 
@@ -267,17 +298,18 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.1.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.2.0`。
 
 ## 9. 实现与测试要点
 
-- 项目位置：`xutils-dotnet/src/Gitrecent/` + `xutils-dotnet/tests/Gitrecent.Tests/`，挂入 `XUtils.slnx`
+- 项目位置：`xutils-dotnet/src/Gitrecent/` + `xutils-dotnet/tests/Gitrecent.Tests/`，挂入 `XUtils.slnx`（v0.1 已挂入，本版不改 slnx）
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Cli/GitProcess.cs`（I/O）+ `Core/GitLogParser.cs`（纯函数）+ `Output/` + `Docs/`；目录不映射命名空间
 - Git 是 I/O：spawn 与编码在 `GitProcess`；解析与聚合在 `GitLogParser`；禁止把 `git log` 当成纯函数去 mock 掉真实进程路径
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 两条示例均有对应测试（§2.2）；命令级用例在**临时真实 git 仓库**上跑
+- `--` 分隔在入口拆开（对齐 runx/timex）：`--` 之后全部是 pathspec，不交给 System.CommandLine 当 flag
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.2 五条）；命令级用例在**临时真实 git 仓库**上跑，含 `--since` 日期截断、路径过滤、`--first-parent` 合并线
 - 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF
-- 交叉点（最小）：`XUtils.slnx`、`scripts/smoke.ps1` ValidateSet `gitrecent`、`.github/workflows/release-dotnet.yml` 标签 `gitrecent-v*`；**不**在 `samples/generate.ps1` 造 git 仓（幂等 wipe 不适合 `.git`）；smoke 打仓库根 `$RepoRoot`
+- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--since` / `--first-parent` 并升版本号；`README.md` gitrecent 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `gitrecent-v*` **本版不改**。**不**改 gitwhy。**不**在 `samples/generate.ps1` 造 git 仓（幂等 wipe 不适合 `.git`）；smoke 打仓库根 `$RepoRoot`
 
-## 10. v0.1 范围冻结
+## 10. v0.2 范围冻结
 
-v0.1 只交付 §2.0 第一行。`--since` 原始字符串、路径过滤、heatmap、裸仓、man/completion 均不进入本标签。
+v0.2 只交付 §2.0 本版行：`--since`、路径过滤、`--first-parent`。heatmap、`--group directory`、裸仓、man/completion、写操作均不进入本标签。

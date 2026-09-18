@@ -18,6 +18,12 @@ internal sealed class GitrecentException(string code, string message, int exitCo
     public static GitrecentException InvalidDays(int days)
         => new("invalid_days", $"invalid --days '{days}' (expected 1-36500)", ExitCodes.InvalidInput);
 
+    public static GitrecentException InvalidSince()
+        => new("invalid_since", "invalid --since (expected a non-empty git date string)", ExitCodes.InvalidInput);
+
+    public static GitrecentException DaysAndSince()
+        => new("usage", "--days and --since cannot be used together", ExitCodes.Usage);
+
     public static GitrecentException NotADirectory(string path)
         => new("not_a_directory", $"not a directory: '{path}'", ExitCodes.InvalidInput);
 

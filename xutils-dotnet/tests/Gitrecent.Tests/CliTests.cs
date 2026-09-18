@@ -78,7 +78,13 @@ public class CliTests
             File.WriteAllText(path, content, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
 
-        public void Commit(string relative, string content, string message, string? name = null, string? email = null)
+        public void Commit(
+            string relative,
+            string content,
+            string message,
+            string? name = null,
+            string? email = null,
+            string? date = null)
         {
             Write(relative, content);
             Git("add", "--", relative.Replace('/', Path.DirectorySeparatorChar));
@@ -96,10 +102,21 @@ public class CliTests
             args.Add("commit");
             args.Add("-m");
             args.Add(message);
-            Git([.. args]);
+            Dictionary<string, string>? env = null;
+            if (date is not null)
+            {
+                env = new Dictionary<string, string>(StringComparer.Ordinal)
+                {
+                    ["GIT_AUTHOR_DATE"] = date,
+                    ["GIT_COMMITTER_DATE"] = date,
+                };
+            }
+            Git(args.ToArray(), env);
         }
 
-        public void Git(params string[] args)
+        public void Git(params string[] args) => Git(args, env: null);
+
+        public void Git(string[] args, IReadOnlyDictionary<string, string>? env)
         {
             var psi = new ProcessStartInfo("git")
             {
@@ -116,6 +133,13 @@ public class CliTests
             foreach (string arg in args)
             {
                 psi.ArgumentList.Add(arg);
+            }
+            if (env is not null)
+            {
+                foreach (KeyValuePair<string, string> kv in env)
+                {
+                    psi.Environment[kv.Key] = kv.Value;
+                }
             }
             using var process = new Process { StartInfo = psi };
             try
@@ -150,12 +174,15 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.1.0\n", r.StdOut);
+        Assert.Equal("gitrecent 0.2.0\n", r.StdOut);
     }
 
     [Theory]
-    [InlineData("gitrecent                     当前目录所在仓库的近期摘要")]
-    [InlineData("gitrecent --days 7 --json     近 7 天变更的机器轨摘要")]
+    [InlineData("gitrecent                                当前目录所在仓库的近期摘要")]
+    [InlineData("gitrecent --days 7 --json                近 7 天变更的机器轨摘要")]
+    [InlineData("gitrecent --since \"2 weeks ago\" --json   用 git 能懂的时间串截断")]
+    [InlineData("gitrecent --first-parent                 只沿第一父提交走合并历史")]
+    [InlineData("gitrecent -- README.md                   只看触及该路径的提交")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -203,7 +230,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.1.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
         Assert.Equal("gitrecent", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -213,6 +240,52 @@ public class CliTests
         Assert.True(result.GetProperty("commit_count").GetInt32() >= 1);
         Assert.Equal("add a", result.GetProperty("commits")[0].GetProperty("subject").GetString());
         Assert.Equal("a.txt", result.GetProperty("commits")[0].GetProperty("files")[0].GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("since").ValueKind);
+        Assert.False(result.GetProperty("first_parent").GetBoolean());
+        Assert.Equal(0, result.GetProperty("paths").GetArrayLength());
+    }
+
+    /// <summary>示例即契约：gitrecent --since "2 weeks ago" --json</summary>
+    [Fact]
+    public void Example_SinceJson_WritesEnvelope()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.txt", "x\n", "add a");
+        CliResult r = RunInCwd(repo.Root, "--since", "2 weeks ago", "--json");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal("2 weeks ago", result.GetProperty("since").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("days").ValueKind);
+        Assert.True(result.GetProperty("commit_count").GetInt32() >= 1);
+        Assert.Equal("add a", result.GetProperty("commits")[0].GetProperty("subject").GetString());
+    }
+
+    /// <summary>示例即契约：gitrecent --first-parent</summary>
+    [Fact]
+    public void Example_FirstParent_SummarizesMainline()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("README.md", "hello\n", "init");
+        CliResult r = RunInCwd(repo.Root, "--first-parent");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("commits    1", r.StdOut);
+        Assert.Contains("README.md", r.StdOut);
+        Assert.Empty(r.StdErr);
+    }
+
+    /// <summary>示例即契约：gitrecent -- README.md</summary>
+    [Fact]
+    public void Example_PathspecAfterDash_FiltersPath()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("README.md", "hello\n", "docs");
+        repo.Commit("other.txt", "x\n", "other");
+        CliResult r = RunInCwd(repo.Root, "--", "README.md");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("README.md", r.StdOut);
+        Assert.DoesNotContain("other.txt", r.StdOut);
+        Assert.Contains("docs", r.StdOut);
+        Assert.DoesNotContain("other", r.StdOut);
     }
 
     [Fact]
@@ -225,6 +298,9 @@ public class CliTests
         Assert.Equal(JsonValueKind.Null, result.GetProperty("head").ValueKind);
         Assert.Equal(0, result.GetProperty("commit_count").GetInt32());
         Assert.Equal("master", result.GetProperty("branch").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("since").ValueKind);
+        Assert.False(result.GetProperty("first_parent").GetBoolean());
+        Assert.Equal(0, result.GetProperty("paths").GetArrayLength());
     }
 
     [Fact]
@@ -370,12 +446,17 @@ public class CliTests
     }
 
     [Fact]
-    public void ExtraArgs_Exit2()
+    public void ExtraPositional_IsPathspecNotUsage()
     {
         using var repo = new TempRepo();
-        repo.Commit("a.txt", "1\n", "one");
-        CliResult r = Run(repo.Root, "extra");
-        Assert.Equal(ExitCodes.Usage, r.Exit);
+        repo.Commit("keep.txt", "1\n", "keep");
+        repo.Commit("drop.txt", "2\n", "drop");
+        CliResult r = Run("--json", repo.Root, "keep.txt");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(1, result.GetProperty("commit_count").GetInt32());
+        Assert.Equal("keep.txt", result.GetProperty("paths")[0].GetString());
+        Assert.Equal("keep.txt", result.GetProperty("files")[0].GetProperty("path").GetString());
     }
 
     [Fact]
@@ -401,5 +482,96 @@ public class CliTests
         Assert.Equal(
             "same-subject",
             Envelope(json.StdOut).GetProperty("result").GetProperty("commits")[0].GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void Since_DropsOlderCommits()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("old.txt", "o\n", "old", date: "2020-06-01T00:00:00+00:00");
+        repo.Commit("new.txt", "n\n", "new", date: "2026-06-01T00:00:00+00:00");
+        CliResult r = Run("--json", "--since", "2023-01-01", repo.Root);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(1, result.GetProperty("commit_count").GetInt32());
+        Assert.Equal("new", result.GetProperty("commits")[0].GetProperty("subject").GetString());
+        Assert.Equal("2023-01-01", result.GetProperty("since").GetString());
+    }
+
+    [Fact]
+    public void Since_Blank_Exit3()
+    {
+        CliResult r = Run("--json", "--since", "");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_since", env.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void DaysAndSince_Exit2()
+    {
+        CliResult r = Run("--days", "7", "--since", "yesterday");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("--days and --since", r.StdErr);
+    }
+
+    [Fact]
+    public void DashPathspec_FromCwd()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("keep.txt", "1\n", "keep");
+        repo.Commit("drop.txt", "2\n", "drop");
+        CliResult r = RunInCwd(repo.Root, "--json", "--", "keep.txt");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(1, result.GetProperty("commit_count").GetInt32());
+        Assert.Equal("keep.txt", result.GetProperty("paths")[0].GetString());
+        Assert.Equal("keep", result.GetProperty("commits")[0].GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void SingleFilePositional_StillRepoNotPathspec()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("keep.txt", "1\n", "keep");
+        CliResult r = RunInCwd(repo.Root, "keep.txt");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Contains("not a directory", r.StdErr);
+    }
+
+    [Fact]
+    public void FirstParent_OmitsSideBranchCommits()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("main.txt", "m\n", "mainline");
+        repo.Git("checkout", "-b", "side");
+        repo.Commit("side.txt", "s\n", "side work");
+        repo.Git("checkout", "master");
+        repo.Commit("more.txt", "k\n", "more main");
+        repo.Git("merge", "--no-ff", "--no-edit", "-m", "merge side", "side");
+
+        CliResult all = Run("--json", repo.Root);
+        CliResult first = Run("--json", "--first-parent", repo.Root);
+        Assert.Equal(ExitCodes.Ok, all.Exit);
+        Assert.Equal(ExitCodes.Ok, first.Exit);
+
+        JsonElement allResult = Envelope(all.StdOut).GetProperty("result");
+        JsonElement firstResult = Envelope(first.StdOut).GetProperty("result");
+        Assert.False(allResult.GetProperty("first_parent").GetBoolean());
+        Assert.True(firstResult.GetProperty("first_parent").GetBoolean());
+        Assert.Contains("side work", Subjects(allResult));
+        Assert.DoesNotContain("side work", Subjects(firstResult));
+        Assert.Contains("merge side", Subjects(firstResult));
+    }
+
+    private static List<string> Subjects(JsonElement result)
+    {
+        var list = new List<string>();
+        foreach (JsonElement commit in result.GetProperty("commits").EnumerateArray())
+        {
+            list.Add(commit.GetProperty("subject").GetString() ?? "");
+        }
+        return list;
     }
 }

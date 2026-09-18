@@ -13,27 +13,23 @@ internal static class CommandRuntime
     internal static int Execute(
         ParseResult parseResult,
         GlobalOptions globals,
-        Option<int> limitOption,
-        Option<int?> daysOption,
-        Option<string?> authorOption,
-        Argument<string?> repoArgument)
+        QueryOptions query,
+        string[] dashPaths)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
-            int limit = parseResult.GetValue(limitOption);
-            int? days = parseResult.GetValue(daysOption);
-            string? author = parseResult.GetValue(authorOption);
-            GitLogParser.ValidateQuery(limit, days);
+            LogQuery logQuery = ReadQuery(parseResult, query, dashPaths);
+            GitLogParser.ValidateQuery(logQuery);
 
-            string repo = ResolveRepo(parseResult.GetValue(repoArgument));
+            string repo = ResolveRepo(parseResult.GetValue(query.Repo));
             GitIdentity identity = GitProcess.Identify(repo);
             string logText = identity.Head is null
                 ? ""
-                : GitProcess.Log(identity.TopLevel, limit, days, author);
+                : GitProcess.Log(identity.TopLevel, logQuery);
             ParsedCommit[] parsed = GitLogParser.Parse(logText);
             RecentSummary summary = GitLogParser.ToSummary(
-                identity.TopLevel, identity.Branch, identity.Head, limit, days, author, parsed);
+                identity.TopLevel, identity.Branch, identity.Head, logQuery, parsed);
             WriteResult(ctx, summary);
             return ExitCodes.Ok;
         }
@@ -41,6 +37,34 @@ internal static class CommandRuntime
         {
             return Fail(ctx, e);
         }
+    }
+
+    private static LogQuery ReadQuery(ParseResult parseResult, QueryOptions query, string[] dashPaths)
+    {
+        int limit = parseResult.GetValue(query.Limit);
+        int? days = parseResult.GetValue(query.Days);
+        string? since = parseResult.GetValue(query.Since);
+        string? author = parseResult.GetValue(query.Author);
+        bool firstParent = parseResult.GetValue(query.FirstParent);
+        string[] positional = parseResult.GetValue(query.Paths) ?? [];
+        string[] paths = ConcatPaths(positional, dashPaths);
+        return new LogQuery(limit, days, since, author, firstParent, paths);
+    }
+
+    private static string[] ConcatPaths(string[] positional, string[] dashPaths)
+    {
+        if (positional.Length == 0)
+        {
+            return dashPaths.Length == 0 ? [] : dashPaths;
+        }
+        if (dashPaths.Length == 0)
+        {
+            return positional;
+        }
+        var merged = new string[positional.Length + dashPaths.Length];
+        positional.CopyTo(merged, 0);
+        dashPaths.CopyTo(merged, positional.Length);
+        return merged;
     }
 
     private static string ResolveRepo(string? repo)
