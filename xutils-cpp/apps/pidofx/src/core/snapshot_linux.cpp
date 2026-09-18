@@ -6,9 +6,11 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <vector>
 
 #ifndef _WIN32
 #include <dirent.h>
+#include <unistd.h>
 #endif
 
 namespace pidofx::core {
@@ -83,11 +85,21 @@ std::uint32_t read_ppid(std::uint32_t pid) {
     return ppid;
 }
 
+std::string read_exe(std::uint32_t pid) {
+    const std::string path = "/proc/" + std::to_string(pid) + "/exe";
+    std::vector<char> buf(4096);
+    const ssize_t n = readlink(path.c_str(), buf.data(), buf.size() - 1);
+    if (n <= 0) {
+        return {};
+    }
+    return std::string(buf.data(), static_cast<std::size_t>(n));
+}
+
 #endif
 
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths) {
     Snapshot s;
 #if defined(__linux__)
     s.platform = "linux";
@@ -115,6 +127,9 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent) {
         if (with_parent) {
             r.ppid = read_ppid(pid);
         }
+        if (with_paths) {
+            r.exe_path = read_exe(pid);
+        }
         s.processes.push_back(std::move(r));
     }
     closedir(dir);
@@ -123,9 +138,10 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent) {
 #else
     (void)with_command_line;
     (void)with_parent;
+    (void)with_paths;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "pidofx v0.3 仅支持 Windows 与 Linux";
+    s.error_message = "pidofx v0.4 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif

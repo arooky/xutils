@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef PIDOFX_VERSION
-#define PIDOFX_VERSION "0.3.0"
+#define PIDOFX_VERSION "0.4.0"
 #endif
 
 namespace pidofx {

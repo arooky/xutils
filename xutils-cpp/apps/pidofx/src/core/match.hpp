@@ -12,6 +12,7 @@ struct ProcessRecord {
     std::uint32_t ppid = 0;
     std::string name;
     std::string command_line;
+    std::string exe_path;
 };
 
 bool name_matches(std::string_view process_name, std::string_view query, bool windows_names);

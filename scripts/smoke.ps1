@@ -2659,7 +2659,7 @@ if ($needPidofx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'pidofx 0\.3\.0' }
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.4\.0' }
 
     Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
         -CliArgs @('pidofx') `
@@ -2674,7 +2674,8 @@ if ($needPidofx) {
             $o.ok -eq $true -and $o.tool -eq 'pidofx' -and $o.command -eq 'pidofx' -and
                 $o.result.platform -eq 'windows' -and $o.result.match_count -ge 1 -and
                 -not ($o.result.processes[0].PSObject.Properties.Name -contains 'command_line') -and
-                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'ppid')
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'ppid') -and
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'exe_path')
         }
 
     Invoke-Case -Name '零匹配退出 1' -Exe $Pidofx -Expect 1 `
@@ -2697,6 +2698,18 @@ if ($needPidofx) {
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.result.match_count -ge 1 -and
                 $null -ne $o.result.processes[0].ppid
+        }
+
+    Invoke-Case -Name '--json --paths envelope' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--paths', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.match_count -ge 1 -and
+                ($o.result.processes[0].PSObject.Properties.Name -contains 'exe_path') -and
+                @($o.result.processes | Where-Object {
+                    $_.exe_path -is [string] -and $_.exe_path -match '(?i)pidofx'
+                }).Count -ge 1
         }
 }
 

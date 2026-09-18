@@ -17,6 +17,7 @@
 #include <tlhelp32.h>
 #include <wbemidl.h>
 
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -160,9 +161,36 @@ std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
     return out;
 }
 
+// 单 PID 读不到路径时返回空串，不把整次快照打成失败。
+std::string query_exe_path(std::uint32_t pid) {
+    const HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (proc != nullptr) {
+        wchar_t path[32768];
+        DWORD n = static_cast<DWORD>(std::size(path));
+        if (QueryFullProcessImageNameW(proc, 0, path, &n) != 0) {
+            CloseHandle(proc);
+            return wide_to_utf8(std::wstring_view(path, n));
+        }
+        CloseHandle(proc);
+    }
+
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid);
+    if (snap == INVALID_HANDLE_VALUE) {
+        return {};
+    }
+    MODULEENTRY32W me{};
+    me.dwSize = sizeof(me);
+    std::string out;
+    if (Module32FirstW(snap, &me)) {
+        out = wide_to_utf8(me.szExePath);
+    }
+    CloseHandle(snap);
+    return out;
+}
+
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths) {
     Snapshot s;
     s.platform = "windows";
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -190,6 +218,9 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent) {
             r.ppid = pe.th32ParentProcessID;
         }
         r.name = wide_to_utf8(pe.szExeFile);
+        if (with_paths) {
+            r.exe_path = query_exe_path(r.pid);
+        }
         s.processes.push_back(std::move(r));
     } while (Process32NextW(snap, &pe));
 
