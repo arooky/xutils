@@ -23,7 +23,7 @@ internal sealed record GlobalOptions(
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：一行值，或 --split 时每行一个条目",
+            Description = "只输出结果本身：查单名时一行值；无参数时每行一个变量名",
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {

@@ -4,16 +4,16 @@ using System.CommandLine.Parsing;
 namespace Envx;
 
 /// <summary>
-/// 命令运行骨架：读进程环境块、可选拆分 PATH 类值、双轨输出与异常映射（conventions §3）。
+/// 命令运行骨架：读进程环境块、可选列出全部或拆分 PATH 类值、双轨输出与异常映射（conventions §3）。
 /// 装配由 Cli/Commands/RootCommand 负责，执行编排收敛到本类。环境块与 Directory.Exists 是 I/O。
 /// </summary>
 internal static class CommandRuntime
 {
-    /// <summary>执行一次查询并写出人类轨或 envelope；返回进程退出码。</summary>
+    /// <summary>执行一次查询或列出并写出人类轨或 envelope；返回进程退出码。</summary>
     internal static int Execute(
         ParseResult parseResult,
         GlobalOptions globals,
-        Argument<string> nameArgument)
+        Argument<string?> nameArgument)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
@@ -21,7 +21,14 @@ internal static class CommandRuntime
             string? name = parseResult.GetValue(nameArgument);
             if (name is null)
             {
-                throw EnvxException.Usage("expected exactly one variable name");
+                if (ctx.Split)
+                {
+                    throw EnvxException.Usage("--split requires a variable name");
+                }
+
+                EnvListReport listed = ReadAll();
+                WriteList(ctx, listed);
+                return ExitCodes.Ok;
             }
 
             if (name != "-" && name.StartsWith('-'))
@@ -64,6 +71,22 @@ internal static class CommandRuntime
         {
             throw EnvxException.InvalidName("name is invalid");
         }
+    }
+
+    /// <summary>枚举当前进程环境块全部变量，按名字 Ordinal 排序。环境块是 I/O。</summary>
+    private static EnvListReport ReadAll()
+    {
+        System.Collections.IDictionary vars = Environment.GetEnvironmentVariables();
+        var list = new List<EnvVariable>(vars.Count);
+        foreach (System.Collections.DictionaryEntry entry in vars)
+        {
+            string key = (string)entry.Key!;
+            string value = entry.Value as string ?? "";
+            list.Add(new EnvVariable(key, value));
+        }
+
+        list.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
+        return new EnvListReport(list);
     }
 
     /// <summary>
@@ -114,6 +137,17 @@ internal static class CommandRuntime
         Console.Write(ctx.Quiet
             ? report.ToQuietText()
             : report.ToHumanBlock(ctx.Color, verbose: ctx.Verbose >= 1));
+    }
+
+    private static void WriteList(RunContext ctx, EnvListReport report)
+    {
+        if (ctx.Json)
+        {
+            Console.WriteLine(JsonOut.ListEnvelope(report));
+            return;
+        }
+
+        Console.Write(ctx.Quiet ? report.ToQuietText() : report.ToHumanText());
     }
 
     private static int Fail(RunContext ctx, EnvxException e)

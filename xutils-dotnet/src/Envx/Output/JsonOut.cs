@@ -37,6 +37,26 @@ internal sealed record EnvelopeDto(
     EnvResultDto? Result,
     ErrorDto? Error);
 
+/// <summary>列出模式下的单条变量（设计文档 §4.3）。</summary>
+internal sealed record EnvVariableDto(string Name, string Value);
+
+/// <summary>列出模式 result（设计文档 §4.3）；与查单名 DTO 分离以保持 v0.1 字段形状。</summary>
+internal sealed record EnvListResultDto(
+    bool Listed,
+    int Count,
+    EnvVariableDto[] Variables);
+
+/// <summary>
+/// 列出模式 JSON envelope。result 形状与 <see cref="EnvelopeDto"/> 不同，故单独类型供源生成。
+/// </summary>
+internal sealed record ListEnvelopeDto(
+    string Tool,
+    string Version,
+    string Command,
+    bool Ok,
+    EnvListResultDto? Result,
+    ErrorDto? Error);
+
 /// <summary>
 /// System.Text.Json 源生成上下文（conventions §9.1：AOT 下禁用反射式序列化）。
 /// snake_case 命名策略在编译期固化。
@@ -47,6 +67,9 @@ internal sealed record EnvelopeDto(
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(EnvResultDto))]
 [JsonSerializable(typeof(EnvEntryDto))]
+[JsonSerializable(typeof(EnvVariableDto))]
+[JsonSerializable(typeof(EnvListResultDto))]
+[JsonSerializable(typeof(ListEnvelopeDto))]
 [JsonSerializable(typeof(ErrorDto))]
 internal sealed partial class EnvxJsonContext : JsonSerializerContext;
 
@@ -54,7 +77,7 @@ internal sealed partial class EnvxJsonContext : JsonSerializerContext;
 internal static class JsonOut
 {
     internal const string ToolName = "envx";
-    internal const string ToolVersion = "0.1.0";
+    internal const string ToolVersion = "0.2.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(EnvxJsonContext.Default.Options)
@@ -96,6 +119,15 @@ internal static class JsonOut
         return Serialize(new EnvelopeDto(ToolName, ToolVersion, ToolName, Ok: ok, dto, error));
     }
 
+    /// <summary>列出完成：ok=true，result 为 listed 形状。</summary>
+    internal static string ListEnvelope(EnvListReport result)
+    {
+        EnvVariableDto[] variables =
+            [.. result.Variables.Select(v => new EnvVariableDto(v.Name, v.Value))];
+        var dto = new EnvListResultDto(Listed: true, result.Count, variables);
+        return SerializeList(new ListEnvelopeDto(ToolName, ToolVersion, ToolName, Ok: true, dto, Error: null));
+    }
+
     /// <summary>用法 / 输入失败：ok=false、result=null。</summary>
     internal static string FailEnvelope(EnvxException error)
         => Serialize(new EnvelopeDto(
@@ -103,4 +135,7 @@ internal static class JsonOut
 
     private static string Serialize(EnvelopeDto envelope)
         => JsonSerializer.Serialize(envelope, (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto)));
+
+    private static string SerializeList(ListEnvelopeDto envelope)
+        => JsonSerializer.Serialize(envelope, (JsonTypeInfo<ListEnvelopeDto>)Options.GetTypeInfo(typeof(ListEnvelopeDto)));
 }

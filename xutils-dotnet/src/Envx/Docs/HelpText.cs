@@ -12,7 +12,7 @@ internal static class HelpText
     /// <summary>退出码表（conventions §2；envx 无自定义码段）。</summary>
     internal const string ExitCodeTable = """
         退出码:
-          0    变量已设置（含空值）
+          0    变量已设置（含空值）；无参数时列出完成
           1    变量未设置
           2    用法错误
           3    输入无效（空名称 / 含 '='）

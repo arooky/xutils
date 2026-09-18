@@ -11,11 +11,11 @@ namespace Envx;
 /// </summary>
 internal static class RootCommand
 {
-    /// <summary>示例段（平坦设计：envx [options] &lt;name&gt;）。示例即契约，就近维护于命令装配处。</summary>
+    /// <summary>示例段（平坦设计：envx [options] [name]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
+          envx
           envx PATH
-          envx --json PATH
         """;
 
     /// <summary>
@@ -25,16 +25,17 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "envx — 查看一个环境变量是否存在及其值；可选拆分 PATH 类变量")
+            "envx — 查看进程环境变量是否存在及其值，或列出全部变量；可选拆分 PATH 类变量")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
         GlobalOptions attached = GlobalOptions.AttachTo(root);
         globals = attached;
 
-        var nameArgument = new Argument<string>("name")
+        var nameArgument = new Argument<string?>("name")
         {
-            Description = "环境变量名",
+            Description = "环境变量名；省略则列出当前进程环境块全部变量",
+            Arity = ArgumentArity.ZeroOrOne,
         };
         root.Arguments.Add(nameArgument);
 
