@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <iostream>
+#include <string>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -403,6 +404,72 @@ output::Report exec_newline(const GlobalOptions& /*opts*/, const std::vector<std
         }
     }
     set_top_error_if_needed(report);
+    return report;
+}
+
+output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths,
+                         std::string not_encoding) {
+    output::Report report;
+    report.command = "find";
+    const auto parsed = core::parse_encoding(not_encoding);
+    if (!parsed || *parsed != Encoding::Utf8) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "find --not 仅支持 utf-8（v0.2）"};
+        return report;
+    }
+    report.not_encoding = core::encoding_name(*parsed);
+
+    if (paths.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少路径参数"};
+        return report;
+    }
+    for (const auto& p : paths) {
+        if (p == "-") {
+            report.exit_code = core::kExitUsage;
+            report.error = output::ErrorInfo{"usage_error", "find 不支持 stdin"};
+            return report;
+        }
+    }
+
+    for (const auto& p : paths) {
+        auto listed = core::list_targets(p);
+        if (listed.failed_top) {
+            auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
+            bump(report, f.exit_code);
+            report.files.push_back(std::move(f));
+            continue;
+        }
+        for (const auto& msg : listed.skip_messages) {
+            std::cerr << "encx: " << msg << '\n';
+            bump(report, listed.walk_exit);
+        }
+        if (listed.files.empty() && listed.walk_exit != core::kExitOk) {
+            bump(report, listed.walk_exit);
+        }
+        for (const auto& item : listed.files) {
+            auto read = core::read_all_bytes(item.open_utf8);
+            if (!read.ok) {
+                auto f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
+                bump(report, f.exit_code);
+                report.files.push_back(std::move(f));
+                continue;
+            }
+            auto f = inspect_bytes(item.display, read.bytes, std::nullopt, std::nullopt);
+            // 命中：canonical 不是无 BOM 的 utf-8（含 utf-8-bom / binary / unknown）
+            const bool hit = !f.encoding || *f.encoding != "utf-8";
+            if (!hit) {
+                continue;
+            }
+            ++report.match_count;
+            bump(report, core::kExitNo);
+            report.files.push_back(std::move(f));
+        }
+    }
+    set_top_error_if_needed(report);
+    if (!report.error && report.match_count > 0) {
+        report.error = output::ErrorInfo{"not_utf8", "发现 " + std::to_string(report.match_count) + " 个非 utf-8 文件"};
+    }
     return report;
 }
 

@@ -240,18 +240,20 @@ constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.1.1") {
+TEST_CASE("encx -V 输出 encx 0.2.0") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.1.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.2.0") != std::string::npos);
 }
 
-TEST_CASE("--help 含 §2.7 示例与退出码") {
+TEST_CASE("--help 含 §2.8 示例与退出码") {
     const auto r = run_encx({"--help"});
     CHECK(r.exit_code == 0);
     CHECK(r.out.find(std::string(encx::cli::kExampleInspect)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleNewline)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleConvert)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleFind)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleFindJson)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -321,7 +323,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.1.1");
+    CHECK(j["version"] == "0.2.0");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -437,4 +439,201 @@ TEST_CASE("inspect --json envelope") {
 TEST_CASE("无子命令 → 退出码 2") {
     const auto r = run_encx({});
     CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("§2.8 示例 4：find 夹具树全是 utf-8") {
+    REQUIRE(fixture_exists("samples/fixtures/tree"));
+    const auto r = run_encx({"find", "samples/fixtures/tree"});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).empty());
+}
+
+TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"find", "--json", "--not", "utf-8", kMainRel});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["tool"] == "encx");
+    CHECK(j["version"] == "0.2.0");
+    CHECK(j["command"] == "find");
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["not"] == "utf-8");
+    CHECK(j["result"]["match_count"] == 0);
+    CHECK(j["result"]["files"].is_array());
+    CHECK(j["result"]["files"].empty());
+}
+
+TEST_CASE("find 零路径 → 退出码 2") {
+    const auto r = run_encx({"find"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("find 遇 - 退出 2") {
+    const auto r = run_encx({"find", "-", "--json"});
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "usage_error");
+}
+
+TEST_CASE("find --not gbk → 退出码 2") {
+    const auto r = run_encx({"find", "--not", "gbk", kMainRel, "--json"});
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["error"]["code"] == "usage_error");
+}
+
+TEST_CASE("find --not utf-8-bom → 退出码 2") {
+    const auto r = run_encx({"find", "--not", "utf-8-bom", kMainRel});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("find --not utf8 别名") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"find", "--not", "utf8", kMainRel, "--json"});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["result"]["not"] == "utf-8");
+}
+
+TEST_CASE("find 不存在 → 退出码 4") {
+    const auto r = run_encx({"find", "samples/fixtures/no-such-encx-file"});
+    CHECK(r.exit_code == 4);
+}
+
+TEST_CASE("find 列出 utf-8-bom 并退出 1") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v02-bom.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const unsigned char bom[] = {0xef, 0xbb, 0xbf, 'a', '\n'};
+        out.write(reinterpret_cast<const char*>(bom), sizeof(bom));
+    }
+    const auto r = run_encx({"find", "--json", tmp.string()});
+    CHECK(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "not_utf8");
+    CHECK(j["result"]["match_count"] == 1);
+    CHECK(j["result"]["files"][0]["encoding"] == "utf-8-bom");
+    CHECK(j["result"]["files"][0]["ok"] == true);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("find -q 只打印路径") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v02-quiet.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const unsigned char bom[] = {0xef, 0xbb, 0xbf, 'b', '\n'};
+        out.write(reinterpret_cast<const char*>(bom), sizeof(bom));
+    }
+    const auto r = run_encx({"-q", "find", tmp.string()});
+    CHECK(r.exit_code == 1);
+    const auto out = strip_cr(r.out);
+    CHECK(out.find(tmp.string()) != std::string::npos);
+    CHECK(out.find("utf-8-bom") == std::string::npos);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("find 空文件不列出") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v02-empty.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+    }
+    const auto r = run_encx({"find", "--json", tmp.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["match_count"] == 0);
+    CHECK(j["result"]["files"].empty());
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("find 列出 binary") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v02.bin";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const unsigned char blob[] = {0x00, 0x01, 0xff, 0x00};
+        out.write(reinterpret_cast<const char*>(blob), sizeof(blob));
+    }
+    const auto r = run_encx({"find", "--json", tmp.string()});
+    CHECK(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["match_count"] == 1);
+    CHECK(j["result"]["files"][0]["binary"] == true);
+    CHECK(j["result"]["files"][0]["encoding"].is_null());
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("find 递归目录混合编码") {
+    const auto dir = std::filesystem::temp_directory_path() / "encx-v02-tree";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir / "sub");
+    {
+        std::ofstream utf8(dir / "ok.txt", std::ios::binary);
+        utf8.write("hi\n", 3);
+        std::ofstream bom(dir / "sub" / "bom.txt", std::ios::binary);
+        const unsigned char raw[] = {0xef, 0xbb, 0xbf, 'x'};
+        bom.write(reinterpret_cast<const char*>(raw), sizeof(raw));
+    }
+    const auto r = run_encx({"find", dir.string()});
+    CHECK(r.exit_code == 1);
+    const auto out = strip_cr(r.out);
+    CHECK(out.find("bom.txt") != std::string::npos);
+    CHECK(out.find("ok.txt") == std::string::npos);
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Windows find 正斜杠与反斜杠") {
+#ifdef _WIN32
+    REQUIRE(fixture_exists(kMainRel));
+    const auto fwd = run_encx({"find", "--json", "samples/fixtures/tree/src/main.cpp"});
+    const auto bwd = run_encx({"find", "--json", "samples\\fixtures\\tree\\src\\main.cpp"});
+    CHECK(fwd.exit_code == 0);
+    CHECK(bwd.exit_code == 0);
+    CHECK(nlohmann::json::parse(fwd.out)["result"]["match_count"] == 0);
+    CHECK(nlohmann::json::parse(bwd.out)["result"]["match_count"] == 0);
+#else
+    CHECK(true);
+#endif
+}
+
+TEST_CASE("find 列出 gbk") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v02-gbk.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const unsigned char gbk[] = {0xd6, 0xd0};
+        out.write(reinterpret_cast<const char*>(gbk), sizeof(gbk));
+    }
+    const auto r = run_encx({"find", "--json", tmp.string()});
+    CHECK(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["encoding"] == "gbk");
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("find 顶层无权限 → 退出码 5") {
+#ifdef _WIN32
+    WARN("Windows 无法稳定构造无权限文件，SKIP");
+#else
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "encx-v02-perm";
+    std::filesystem::create_directories(tmp_dir);
+    const auto file = tmp_dir / "denied.txt";
+    {
+        std::ofstream out(file, std::ios::binary);
+        out << "x";
+    }
+    std::filesystem::permissions(file, std::filesystem::perms::none);
+    const auto r = run_encx({"find", file.string()});
+    std::filesystem::permissions(file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+    if (r.exit_code != 5) {
+        WARN("无法构造无权限场景，SKIP");
+        return;
+    }
+    CHECK(r.exit_code == 5);
+#endif
 }

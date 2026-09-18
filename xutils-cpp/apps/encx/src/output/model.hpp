@@ -39,6 +39,8 @@ struct Report {
     std::optional<ErrorInfo> error;
     int exit_code = 0;
     bool dry_run = false;
+    std::optional<std::string> not_encoding;
+    int match_count = 0;
 };
 
 struct RenderOptions {

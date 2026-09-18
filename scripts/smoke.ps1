@@ -1891,7 +1891,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.1\.1' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.2\.0' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -1902,6 +1902,11 @@ if ($needEncx) {
         -CliArgs @('newline', $encxMain, '--to', 'crlf', '--dry-run') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
         -Validate { param($r) $r.StdOut -match 'would rewrite newlines' }
+
+    Invoke-Case -Name 'find 夹具树无非 utf-8' -Exe $Encx -Expect 0 `
+        -CliArgs @('find', $Tree) `
+        -RequiresPath $Encx -SkipReason $EncxSkipReason `
+        -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
 }
 
 # ---------------------------------------------------------------- proctree 用例

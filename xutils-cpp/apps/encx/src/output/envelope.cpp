@@ -193,6 +193,10 @@ void write_report(std::ostream& out, std::ostream& err, const Report& report, co
             }
             if (report.command == "convert" || report.command == "newline") {
                 result = nlohmann::json{{"dry_run", report.dry_run}, {"files", std::move(files)}};
+            } else if (report.command == "find") {
+                result = nlohmann::json{{"not", report.not_encoding.value_or("utf-8")},
+                                        {"match_count", report.match_count},
+                                        {"files", std::move(files)}};
             } else {
                 result = nlohmann::json{{"files", std::move(files)}};
             }
@@ -229,6 +233,18 @@ void write_report(std::ostream& out, std::ostream& err, const Report& report, co
                 }
                 first = false;
                 write_human_inspect(out, f, color);
+            }
+            if (opts.verbose > 0 && f.size) {
+                err << "size=" << *f.size << " path=" << f.path << '\n';
+            }
+            continue;
+        }
+
+        if (report.command == "find") {
+            if (opts.quiet) {
+                out << f.path << '\n';
+            } else {
+                out << f.path << ' ' << (f.encoding ? *f.encoding : "-") << '\n';
             }
             if (opts.verbose > 0 && f.size) {
                 err << "size=" << *f.size << " path=" << f.path << '\n';

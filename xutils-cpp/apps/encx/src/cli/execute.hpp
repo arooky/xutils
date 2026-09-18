@@ -20,4 +20,6 @@ output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::st
 output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::string>& paths, std::string from,
                             std::string to, bool dry_run);
 
+output::Report exec_find(const GlobalOptions& opts, const std::vector<std::string>& paths, std::string not_encoding);
+
 }  // namespace encx::cli

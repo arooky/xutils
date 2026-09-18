@@ -111,6 +111,18 @@ int run(int argc, char** argv) {
         exit_code = report.exit_code;
     });
 
+    std::vector<std::string> find_paths;
+    std::string find_not = "utf-8";
+    auto* find = app.add_subcommand("find", "列出编码不是 utf-8（无 BOM）的文件");
+    find->add_option("paths", find_paths, "文件或目录路径");
+    find->add_option("--not", find_not, "反选编码（v0.2 仅 utf-8）");
+    find->callback([&]() {
+        command = "find";
+        auto report = exec_find(opts, find_paths, find_not);
+        output::write_report(std::cout, std::cerr, report, render_opts(opts));
+        exit_code = report.exit_code;
+    });
+
     std::vector<std::string> convert_paths;
     std::string convert_from = "auto";
     std::string convert_to;
