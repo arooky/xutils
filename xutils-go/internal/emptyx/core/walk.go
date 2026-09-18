@@ -27,12 +27,12 @@ func ParseRoots(args []string) ([]string, *Error) {
 }
 
 // Scan 对顶层路径做只读遍历，列出零字节文件与空目录。kinds 在写入 items 时过滤。文件系统是 I/O。
-func Scan(ctx context.Context, roots []string, kinds KindSet) Outcome {
+func Scan(ctx context.Context, req ScanRequest) Outcome {
 	if err := ctx.Err(); err != nil {
 		return interruptOutcome()
 	}
 
-	for _, root := range roots {
+	for _, root := range req.Roots {
 		info, err := os.Lstat(root)
 		if err != nil {
 			return topLevelStatError(root, err)
@@ -40,14 +40,14 @@ func Scan(ctx context.Context, roots []string, kinds KindSet) Outcome {
 		_ = info
 	}
 
-	report := NewReport(roots)
+	report := NewReport(req.Roots, req.MaxDepth, req.Exclude)
 	seen := map[string]struct{}{}
 
-	for _, root := range roots {
+	for _, root := range req.Roots {
 		if err := ctx.Err(); err != nil {
 			return interruptOutcome()
 		}
-		if err := walkRoot(ctx, root, report, seen, kinds); err != nil {
+		if err := walkRoot(ctx, root, report, seen, req); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return interruptOutcome()
 			}
@@ -111,7 +111,7 @@ func topLevelStatError(root string, err error) Outcome {
 	}
 }
 
-func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[string]struct{}, kinds KindSet) error {
+func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[string]struct{}, req ScanRequest) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -143,6 +143,20 @@ func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[st
 			return nil
 		}
 
+		// 排除先于深度截断（设计文档 §2.2）；根自身不参与 glob。
+		if path != root && len(req.Exclude) > 0 {
+			rel, rerr := filepath.Rel(root, path)
+			if rerr != nil {
+				rel = path
+			}
+			if MatchExclude(rel, d.Name(), req.Exclude) {
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+		}
+
 		if d.IsDir() {
 			report.VisitedDirs++
 			entries, readErr := os.ReadDir(path)
@@ -150,20 +164,33 @@ func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[st
 				appendDeepError(report, display, readErr)
 				return fs.SkipDir
 			}
-			if len(entries) == 0 {
-				addItem(report, seen, display, KindDir, kinds)
+			if len(entries) == 0 && withinDepth(req.MaxDepth, nodeDepth(root, path)) {
+				addItem(report, seen, display, KindDir, req.Kinds)
+			}
+			if req.MaxDepth != nil && childDepth(root, path) > *req.MaxDepth {
+				return fs.SkipDir
 			}
 			return nil
 		}
 
 		if info.Mode().IsRegular() {
+			if !withinDepth(req.MaxDepth, nodeDepth(root, path)) {
+				return nil
+			}
 			report.VisitedFiles++
 			if info.Size() == 0 {
-				addItem(report, seen, display, KindFile, kinds)
+				addItem(report, seen, display, KindFile, req.Kinds)
 			}
 		}
 		return nil
 	})
+}
+
+func withinDepth(max *int, depth int) bool {
+	if max == nil {
+		return true
+	}
+	return depth <= *max
 }
 
 func appendDeepError(report *EmptyReport, path string, err error) {

@@ -1596,12 +1596,12 @@ if ($needEmptyx) {
     Invoke-Case -Name '--version 输出' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.3.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'emptyx samples/fixtures/tree' -and $r.StdOut -match 'emptyx --kind file samples/fixtures/tree' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'emptyx samples/fixtures/tree' -and $r.StdOut -match 'emptyx --kind file samples/fixtures/tree' -and $r.StdOut -match 'emptyx --max-depth 0 samples/fixtures/tree' -and $r.StdOut -match 'emptyx --exclude build samples/fixtures/tree' }
 
     Invoke-Case -Name 'tree 夹具无空项' -Exe $Emptyx -Expect 0 `
         -CliArgs @($Tree) `
@@ -1614,7 +1614,7 @@ if ($needEmptyx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'emptyx' -and $o.command -eq 'emptyx' -and
-                $o.version -eq '0.2.0' -and $null -eq $o.error -and
+                $o.version -eq '0.3.0' -and $null -eq $o.error -and
                 $o.result.empty_files -eq 0 -and $o.result.empty_dirs -eq 0 -and
                 @($o.result.items).Count -eq 0
         }
@@ -1622,21 +1622,34 @@ if ($needEmptyx) {
     $emptyxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("emptyx-smoke-" + [guid]::NewGuid().ToString('N'))
     try {
         [void](New-Item -ItemType Directory -Path (Join-Path $emptyxTmp 'empty') -Force)
+        [void](New-Item -ItemType Directory -Path (Join-Path $emptyxTmp 'sub') -Force)
         [System.IO.File]::WriteAllBytes((Join-Path $emptyxTmp 'z.txt'), @())
+        [System.IO.File]::WriteAllBytes((Join-Path (Join-Path $emptyxTmp 'sub') 'inner.txt'), @())
         Invoke-Case -Name '临时空文件与空目录' -Exe $Emptyx -Expect 0 `
             -CliArgs @('--json', $emptyxTmp) `
             -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.result.empty_files -eq 1 -and $o.result.empty_dirs -eq 1
+                $o.ok -eq $true -and $o.result.empty_files -eq 2 -and $o.result.empty_dirs -eq 1
+            }
+        Invoke-Case -Name '--json --max-depth 0 仅顶层' -Exe $Emptyx -Expect 0 `
+            -CliArgs @('--json', '--max-depth', '0', $emptyxTmp) `
+            -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $bases = @($o.result.items | ForEach-Object { [IO.Path]::GetFileName($_.path) })
+                $o.ok -eq $true -and $o.result.max_depth -eq 0 -and
+                    $o.result.empty_files -eq 1 -and $o.result.empty_dirs -eq 1 -and
+                    $bases -contains 'z.txt' -and $bases -contains 'empty' -and
+                    $bases -notcontains 'inner.txt'
             }
         Invoke-Case -Name '--kind file 只列空文件' -Exe $Emptyx -Expect 0 `
             -CliArgs @('--json', '--kind', 'file', $emptyxTmp) `
             -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.result.empty_files -eq 1 -and $o.result.empty_dirs -eq 0 -and
-                    @($o.result.items).Count -eq 1 -and @($o.result.items)[0].kind -eq 'file'
+                $o.ok -eq $true -and $o.result.empty_files -eq 2 -and $o.result.empty_dirs -eq 0 -and
+                    @($o.result.items).Count -eq 2
             }
         Invoke-Case -Name '--kind dir 只列空目录' -Exe $Emptyx -Expect 0 `
             -CliArgs @('--json', '--kind', 'dir', $emptyxTmp) `

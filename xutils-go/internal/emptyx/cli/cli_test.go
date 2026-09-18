@@ -27,6 +27,8 @@ func TestHelpAndVersion(t *testing.T) {
 		"emptyx samples/fixtures/tree",
 		"emptyx --json samples/fixtures/tree",
 		"emptyx --kind file samples/fixtures/tree",
+		"emptyx --max-depth 0 samples/fixtures/tree",
+		"emptyx --exclude build samples/fixtures/tree",
 		"扫描成功（含 0 条空项）",
 	} {
 		if !strings.Contains(out, s) {
@@ -34,7 +36,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.2.0" {
+	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.3.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -102,7 +104,7 @@ func TestJSONAndHumanFromTemp(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.2.0" {
+	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.3.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 1 || len(env.Result.Items) != 2 {
@@ -219,5 +221,101 @@ func TestKindFilterCLI(t *testing.T) {
 	}
 	if env.OK || env.Error == nil || env.Error.Code != core.CodeUsageError {
 		t.Fatalf("非法 --kind envelope=%+v", env)
+	}
+}
+
+func TestJSONMaxDepthAndExclude(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "z.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "sub", "inner.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, errb, exit := runCLI("--json", "--max-depth", "0", root)
+	if exit != core.ExitOK {
+		t.Fatalf("max-depth 0 exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Version != "0.3.0" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
+		t.Fatalf("max_depth 回显：%+v", env)
+	}
+	if env.Result.Exclude != nil {
+		t.Fatalf("未指定 exclude 应为 null：%v", env.Result.Exclude)
+	}
+	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 1 {
+		t.Fatalf("max-depth 0 结果：%+v", env.Result)
+	}
+	for _, it := range env.Result.Items {
+		if filepath.Base(it.Path) == "inner.txt" {
+			t.Fatalf("max-depth 0 不应含 inner：%+v", env.Result.Items)
+		}
+	}
+
+	out, errb, exit = runCLI("--json", "--exclude", "sub", root)
+	if exit != core.ExitOK {
+		t.Fatalf("exclude exit=%d err=%q out=%s", exit, errb, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || len(env.Result.Exclude) != 1 || env.Result.Exclude[0] != "sub" {
+		t.Fatalf("exclude 回显：%+v", env.Result)
+	}
+	for _, it := range env.Result.Items {
+		if filepath.Base(it.Path) == "inner.txt" {
+			t.Fatalf("exclude sub 不应含 inner：%+v", env.Result.Items)
+		}
+	}
+}
+
+func TestInvalidMaxDepthAndExclude(t *testing.T) {
+	out, _, exit := runCLI("--json", "--max-depth", "-1", ".")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("非法 max-depth exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Error == nil || env.Error.Code != core.CodeInvalidMaxDepth {
+		t.Fatalf("max-depth envelope=%+v", env)
+	}
+
+	out, _, exit = runCLI("--json", "--exclude", "", ".")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("空 exclude exit=%d out=%s", exit, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Error == nil || env.Error.Code != core.CodeInvalidExclude {
+		t.Fatalf("empty exclude envelope=%+v", env)
+	}
+
+	out, _, exit = runCLI("--json", "--exclude", "[", ".")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("非法 exclude exit=%d out=%s", exit, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Error == nil || env.Error.Code != core.CodeInvalidExclude {
+		t.Fatalf("非法 exclude envelope=%+v", env)
+	}
+
+	_, _, exit = runCLI("--max-depth")
+	if exit != core.ExitUsage {
+		t.Fatalf("--max-depth 缺值 exit=%d", exit)
 	}
 }

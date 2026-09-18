@@ -19,14 +19,17 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	JSON    bool
-	Quiet   bool
-	Verbose int
-	NoColor bool
-	Help    bool
-	Version bool
-	KindRaw []string
-	Kinds   core.KindSet
+	JSON        bool
+	Quiet       bool
+	Verbose     int
+	NoColor     bool
+	Help        bool
+	Version     bool
+	KindRaw     []string
+	Kinds       core.KindSet
+	MaxDepth    int
+	HasMaxDepth bool
+	Exclude     []string
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -70,7 +73,12 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		}
 	}()
 
-	outcome := core.Scan(ctx, roots, opts.Kinds)
+	outcome := core.Scan(ctx, core.ScanRequest{
+		Roots:    roots,
+		Kinds:    opts.Kinds,
+		MaxDepth: maxDepthPtr(opts),
+		Exclude:  excludeOrNil(opts.Exclude),
+	})
 	if outcome.ExitCode == core.ExitInterrupted {
 		return core.ExitCodeForSignal(os.Interrupt)
 	}
@@ -97,6 +105,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.StringArrayVar(&opts.KindRaw, "kind", nil, "只列出指定种类：file / dir（可重复或逗号分隔；缺省两者都列出）")
+	fs.IntVar(&opts.MaxDepth, "max-depth", 0, "最大相对深度（0=仅顶层；省略则不限制）")
+	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 
@@ -131,6 +141,17 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		return opts, nil, emitFatal(stdout, stderr, opts, ke, core.ExitUsage), true
 	}
 	opts.Kinds = kinds
+	opts.HasMaxDepth = fs.Changed("max-depth")
+	if opts.HasMaxDepth {
+		if derr := core.ParseMaxDepth(opts.MaxDepth); derr != nil {
+			return opts, nil, emitFatal(stdout, stderr, opts, derr, core.ExitInvalidInput), true
+		}
+	}
+	for _, p := range opts.Exclude {
+		if eerr := core.ValidateExclude(p); eerr != nil {
+			return opts, nil, emitFatal(stdout, stderr, opts, eerr, core.ExitInvalidInput), true
+		}
+	}
 
 	return opts, fs.Args(), 0, false
 }
@@ -194,4 +215,19 @@ func colorFrom(noColorFlag, tty bool) bool {
 		return false
 	}
 	return tty
+}
+
+func maxDepthPtr(opts Options) *int {
+	if !opts.HasMaxDepth {
+		return nil
+	}
+	n := opts.MaxDepth
+	return &n
+}
+
+func excludeOrNil(patterns []string) []string {
+	if len(patterns) == 0 {
+		return nil
+	}
+	return patterns
 }

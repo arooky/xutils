@@ -7,7 +7,7 @@ import "fmt"
 
 const (
 	ToolName    = "emptyx"
-	Version     = "0.2.0"
+	Version     = "0.3.0"
 	CommandName = "emptyx"
 )
 
@@ -34,6 +34,8 @@ const (
 	CodeIOError          = "io_error"
 	CodeUsageError       = "usage_error"
 	CodeInvalidInput     = "invalid_input"
+	CodeInvalidMaxDepth  = "invalid_max_depth"
+	CodeInvalidExclude   = "invalid_exclude"
 )
 
 // Item 是一条空文件或空目录。
@@ -52,6 +54,8 @@ type ScanError struct {
 // EmptyReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type EmptyReport struct {
 	Roots      []string    `json:"roots"`
+	MaxDepth   *int        `json:"max_depth"`
+	Exclude    []string    `json:"exclude"`
 	EmptyFiles int         `json:"empty_files"`
 	EmptyDirs  int         `json:"empty_dirs"`
 	Items      []Item      `json:"items"`
@@ -61,6 +65,14 @@ type EmptyReport struct {
 	VisitedDirs  int      `json:"-"`
 	SkippedLinks int      `json:"-"`
 	SkippedPaths []string `json:"-"`
+}
+
+// ScanRequest 是一次扫描的输入。文件系统是 I/O，本结构只携带参数。
+type ScanRequest struct {
+	Roots    []string
+	Kinds    KindSet
+	MaxDepth *int
+	Exclude  []string
 }
 
 // Error 是 emptyx 自身的结构化错误。
@@ -82,12 +94,14 @@ func (o Outcome) Partial() bool {
 	return o.Report != nil && len(o.Report.Errors) > 0
 }
 
-// NewReport 保证 items/errors 序列化为 [] 而非 null。
-func NewReport(roots []string) *EmptyReport {
+// NewReport 保证 items/errors 序列化为 [] 而非 null；未指定的 max_depth/exclude 保持 JSON null。
+func NewReport(roots []string, maxDepth *int, exclude []string) *EmptyReport {
 	return &EmptyReport{
-		Roots:  append([]string(nil), roots...),
-		Items:  []Item{},
-		Errors: []ScanError{},
+		Roots:    append([]string(nil), roots...),
+		MaxDepth: maxDepth,
+		Exclude:  exclude,
+		Items:    []Item{},
+		Errors:   []ScanError{},
 	}
 }
 

@@ -1,13 +1,13 @@
 # emptyx — 空文件与空目录检查器
 
-> 状态：v0.2 本版定稿 · 技术栈：Go · 版本目标：0.2.0 · 日期：2026-09-18
+> 状态：v0.3 本版定稿 · 技术栈：Go · 版本目标：0.3.0 · 日期：2026-09-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.1 已发布只读列出零字节文件与空目录。v0.2 只做 **`--kind file|dir`**（可重复或逗号）。缺省等于两者都列出，与 v0.1 兼容。不做 `--remove`（即便带 `--dry-run` 也不做）、`--max-depth`、`--exclude`、`-L`。
+> 分期依据：v0.2 已发布 `--kind file|dir`。v0.3 只做 **`--max-depth <N>`** 与 **`--exclude <glob>`**（可重复）。缺省不限制深度、无排除，列出行为与 v0.2 兼容。不做 `--remove`（即便带 `--dry-run` 也不做）、`-L`。
 > emptyx 是 Go 项目（`xutils-go/`）的第六个工具，与 waitx / retryx / sizex / portcheck / dnsx 同线。落地路径：`cmd/emptyx` + `internal/emptyx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `emptyx-v*` 已覆盖。
 
 ## 1. 一句话定位
 
-emptyx 检查用户指定路径下的**零字节文件**与**空目录**并列出；**默认只读、不删除**。v0.2 起可用 `--kind` 只列出其中一类。
+emptyx 检查用户指定路径下的**零字节文件**与**空目录**并列出；**默认只读、不删除**。可用 `--kind` / `--max-depth` / `--exclude` 收窄范围。
 
 核心边界（防止功能膨胀）：
 
@@ -24,7 +24,7 @@ emptyx 检查用户指定路径下的**零字节文件**与**空目录**并列�
 | 「空」 | 零字节文件 / 无目录项的目录 | `0 B` 仍是体积结果 | 空行 = 空白行，不是空文件 |
 | 删除 | 不做 | 只读 | 只读 |
 
-脚本里「这里有哪些空文件/空目录」用 emptyx；「这块占多少字节」用 sizex；「有多少行」用 linex。
+脚本里「这里有哪些空文件/空目录」用 emptyx；「这块占多少字节」用 sizex；「有多少行」用 linex。`--max-depth` / `--exclude` 只收窄 emptyx 的扫描范围，不得把 emptyx 做成 sizex。
 
 ### 1.2 对标与取舍
 
@@ -33,8 +33,9 @@ emptyx 检查用户指定路径下的**零字节文件**与**空目录**并列�
 | `find -empty` | 列出空文件与空目录 | 只读列出、递归、不跟随链接 | `-delete`、谓词组合、`-depth` 全家桶 |
 | `rmdir` | 删除空目录 | 空目录判定（无目录项） | 任何删除 |
 | GNU `find -empty` 对目录 | 目录无条目即为空 | 同左 | 把「只含空文件的目录」也当空（deep-empty） |
+| sizex / recentx `--exclude` | glob 排除 | 分隔符归一 `/` 后 `path.Match`；相对路径 + 裸名；可重复 OR | 不复制 sizex / recentx 源码；不引入 `-x` / `--max-visited` / 进度 |
 
-入口形态（conventions §1.1）：只有一个核心动作——「列出指定路径下的空项」，故 **平坦式**（无子命令）。`path` 是名词参数；`--kind` 是修饰。
+入口形态（conventions §1.1）：只有一个核心动作——「列出指定路径下的空项」，故 **平坦式**（无子命令）。`path` 是名词参数；`--kind` / `--max-depth` / `--exclude` 是修饰。
 
 ## 2. 命令面
 
@@ -54,10 +55,11 @@ emptyx [选项] [路径...]
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | v0.1（已发布） | 递归列出零字节文件与空目录；多路径；JSON 机器轨；不跟随链接 | 最小可用集；已实现、合入 master 并以 `emptyx-v0.1.0` 打标签发布 |
-| **v0.2（本版）** | `--kind file\|dir`：可重复或逗号分隔；缺省等于两者都列出 | 本文档定稿范围；不传 `--kind` 时列出行为与 v0.1 相同（envelope `version` 升为 `0.2.0`，不新增 result 字段） |
-| v0.3+（扩展，仅记录不实现） | `--max-depth`、`--exclude`、`--remove`（必须 `--dry-run` 可测）、`-L/--follow` | 见 §6 |
+| v0.2（已发布） | `--kind file\|dir`：可重复或逗号分隔；缺省等于两者都列出 | 已实现、合入 master 并以 `emptyx-v0.2.0` 打标签发布 |
+| **v0.3（本版）** | `--max-depth <N>`（0=仅顶层，缺省不限制）；`--exclude <glob>` 可重复 | 本文档定稿范围；不传这两项时列出行为与 v0.2 相同（envelope `version` 升为 `0.3.0`） |
+| v0.4+（扩展，仅记录不实现） | `--remove`（必须 `--dry-run` 可测）、`-L/--follow` | 见 §6 |
 
-v0.2 兼容说明：不传 `--kind` 时，扫描规则、人类轨 `kind<TAB>path`、`-q` 仅路径、JSON `result` 字段集合与 v0.1 相同。后续扩展**不得**把 `--remove` 做成无 `--dry-run` 的删除。
+v0.3 兼容说明：不传 `--max-depth` / `--exclude` 时，扫描范围、`--kind` 过滤、人类轨 `kind<TAB>path`、`-q` 仅路径与 v0.2 相同。JSON `result` 增加 `max_depth` / `exclude` 两字段：未指定时为 `null`。不新增 `kinds` 字段。后续扩展**不得**把 `--remove` 做成无 `--dry-run` 的删除。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -70,12 +72,14 @@ v0.2 兼容说明：不传 `--kind` 时，扫描规则、人类轨 `kind<TAB>pat
 | `-v, --verbose` | 向 **stderr** 输出遍历摘要（访问文件/目录数、跳过的链接、空项计数）；`-vv` 追加每个跳过的链接路径；**stdout 结果轨不受 verbose 影响** |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `--kind <token>` | 只列出指定种类（§2.1.1） |
+| `--max-depth <N>` | 限制相对扫描根的深度（§2.2.1） |
+| `--exclude <glob>` | 排除匹配 glob 的路径，可重复（§2.2.2） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `emptyx 0.2.0` |
+| `-V, --version` | 版本，输出 `emptyx 0.3.0` |
 
 **不提供 `--dry-run`**：emptyx 默认不修改系统状态，扫描是只读遍历；`--dry-run` 无意义、不实现。本版也不做 `--remove`，因此没有「先 dry-run 再删」的路径。
 
-### 2.1.1 `--kind`（v0.2）
+### 2.1.1 `--kind`（v0.2，本版保留）
 
 取值只能是小写 `file`、`dir`（与 JSON `items[].kind` 相同）。**不是** `FILE`、`files`、`directory`。
 
@@ -87,9 +91,9 @@ v0.2 兼容说明：不传 `--kind` 时，扫描规则、人类轨 `kind<TAB>pat
 - 未知 token（`foo`、`FILE`、`files`）、解析后为空（`--kind ,`）→ `error.code="usage_error"`，退出码 **2**
 - `--kind` 缺值 → pflag 用法错误，退出码 **2**
 
-过滤发生在写入 `items` 时：仍做完整只读遍历（空目录判定需要看子项），未选中的 kind 不进入 `items`。随后按 `items` 重算 `empty_files` / `empty_dirs`，与人类轨同源。`--kind file` 时 `empty_dirs=0` 且不输出 dir 行；`--kind dir` 时 `empty_files=0` 且不输出 file 行。
+过滤发生在写入 `items` 时：未选中的 kind 不进入 `items`。随后按 `items` 重算 `empty_files` / `empty_dirs`，与人类轨同源。`--kind file` 时 `empty_dirs=0` 且不输出 dir 行；`--kind dir` 时 `empty_files=0` 且不输出 file 行。
 
-`--verbose` 的 `visited files/dirs` 仍是整棵树的访问计数，不受 `--kind` 裁剪；`empty_files` / `empty_dirs` 与结果轨一致。
+`--verbose` 的 `visited files/dirs` 是实际发生的 I/O 访问计数：不受 `--kind` 裁剪，但受 `--exclude` / `--max-depth` 裁剪（被跳过的子树不再访问）。`empty_files` / `empty_dirs` 与结果轨一致。
 
 ### 2.2 扫描规则
 
@@ -97,8 +101,8 @@ v0.2 兼容说明：不传 `--kind` 时，扫描规则、人类轨 `kind<TAB>pat
 
 - **空文件**：`Lstat` 后为普通文件且 `Size()==0`。不打开、不读内容。仅含空白或换行的文件字节数 > 0，**不是**空文件。
 - **空目录**：`ReadDir` 返回的目录项数量为 **0**（Go 的 `ReadDir` 不含 `.` / `..`）。目录里只要有任意条目（含空文件、子目录、链接）就**不是**空目录——「只含空文件的目录」是 deep-empty，本版不做。
-- 顶层路径本身若是空目录或零字节文件，列入结果（仍受 `--kind` 过滤）。
-- 顶层路径是非空目录时，递归其子树，**不**把该顶层目录自身报成空。
+- 顶层路径本身若是空目录或零字节文件，列入结果（仍受 `--kind` / `--max-depth` / `--exclude` 过滤；扫描根自身不参与 `--exclude` glob）。
+- 顶层路径是非空目录时，递归其子树（受 `--max-depth` 限制），**不**把该顶层目录自身报成空。
 
 链接与重解析点：
 
@@ -113,10 +117,37 @@ v0.2 兼容说明：不传 `--kind` 时，扫描规则、人类轨 `kind<TAB>pat
 - 多路径：分别扫描后合并；按展示路径 **Ordinal** 稳定排序；同一规范化绝对路径只保留首次（Windows 比较时忽略大小写）。
 - 先对全部顶层路径做 `Lstat`：任一不存在 → 退出码 **4**（不遍历）；任一顶层无权限 → 退出码 **5**（不遍历）。
 - 深层遍历出错（子项无权限等）：跳过该子树，记入 `result.errors`，继续，退出码 **1**。
+- 遍历中先应用 `--exclude`，再应用 `--max-depth`（排除判断先于深度截断；被排除项不占用深度层级）。`--kind` 在写入 `items` 时过滤。
+
+#### 2.2.1 `--max-depth`（v0.3）
+
+深度按**相对扫描根的路径分隔段**计算：把相对路径分隔符归一为 `/` 后，节点深度 = `/` 的个数。扫描根下的直接文件与直接子目录深度为 **0**；`sub/z.txt` 与 `sub/empty` 为 1；`sub/deep/z.txt` 为 2。扫描根本身（相对路径 `.`）视为深度 0，若它是空目录或零字节文件仍可列入结果。
+
+- **省略**（flag 未出现）：不限制，整棵树递归，与 v0.2 相同。
+- **`0`**：只列出扫描根下的直接空文件与空目录（含根自身若为空），不进入子目录继续列出更深空项。判定某个深度 0 的子目录是否为空仍对该目录 `ReadDir`，但随后 `SkipDir`。
+- **`N ≥ 1`**：只列出深度 ≤ N 的空项；当目录内直接子项的深度会超过 N 时 `SkipDir`，不发起更深 I/O。扫描根始终进入，以便列出深度 0 的子项。
+- **不是** GNU `find -maxdepth`：find 把起始点 `.` 算作深度 0、其下文件为 1。emptyx 的 `0` 明确表示「仅顶层」。
+- JSON：未指定时 `max_depth` 为 `null`；指定时为整数值（含 `0`）。
+- 无短 flag（不用 `-d`，避免与 sizex 的深度/输出语义混淆）。
+- 负值 → `error.code="invalid_max_depth"`，退出码 **3**。缺值 → pflag 用法错误，退出码 **2**。
+- 命中深度截断本身不产生新退出码（过滤，不是错误）。
+
+#### 2.2.2 `--exclude`（v0.3）
+
+口径对齐 sizex / recentx v0.2（文档语义，**不复制源码**）：
+
+- **匹配算法**：相对扫描根的路径与 pattern 都先把 `\` 归一为 `/`，再用标准库 `path.Match`（零新依赖、跨平台 `'/'` 语义）。
+- **层级穿透**：对每个节点取 `filepath.Rel`（失败时退回完整路径），对相对路径与裸文件名各匹配一次，以支持 `--exclude "build"` 命中任意深度下的 `build`。
+- **命中行为**：命中项不列入结果；命中目录则 `SkipDir`（不下钻）。排除是过滤，不是错误。
+- **根自身**：扫描根不参与 glob（避免 `--exclude` 把用户明确给出的顶层路径静默丢掉）。
+- **大小写**：一律 **case-sensitive**（即便 Windows 文件系统不敏感）。
+- **多次指定**：`--exclude` 可重复（StringArray），逻辑 OR。
+- **JSON**：未指定时 `exclude` 为 `null`；指定时为调用方给出的 pattern 数组（原样字面量）。
+- 空模式或 glob 语法非法 → `error.code="invalid_exclude"`，退出码 **3**。缺值 → 退出码 **2**。
 
 ### 2.3 stdin 批处理
 
-v0.2 **不支持** `-` 从 stdin 逐行读入路径。参数 `-` 按字面路径处理（通常不存在 → 退出码 4）。见 §6。
+v0.3 **不支持** `-` 从 stdin 逐行读入路径。参数 `-` 按字面路径处理（通常不存在 → 退出码 4）。见 §6。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -146,7 +177,23 @@ emptyx --kind file samples/fixtures/tree
 # → 退出码: 0
 ```
 
-发现空项与未发现空项**均为退出码 0**。零字节文件 / 空目录 / 「目录含空文件不算空目录」/ `--kind dir` / 逗号与重复 `--kind` / 非法 token 等分类用例用 `t.TempDir()` 覆盖，不写入 `--help`。
+示例 4 — 仅顶层（相对根深度 0）：
+
+```bash
+emptyx --max-depth 0 samples/fixtures/tree
+# → stdout: (空)
+# → 退出码: 0
+```
+
+示例 5 — 排除名为 `build` 的目录及其内容：
+
+```bash
+emptyx --exclude build samples/fixtures/tree
+# → stdout: (空)
+# → 退出码: 0
+```
+
+发现空项与未发现空项**均为退出码 0**。零字节文件 / 空目录 / 「目录含空文件不算空目录」/ `--kind dir` / 逗号与重复 `--kind` / 非法 token / 深度截断 / glob 排除等分类用例用 `t.TempDir()` 覆盖，不写入 `--help`。
 
 ## 3. 退出码表
 
@@ -155,22 +202,22 @@ emptyx --kind file samples/fixtures/tree
 **listing 语义（写死）**：emptyx 是列出扫描结果的工具，不是「找到空项=失败」或「没有空项=否」的检查器。
 
 - **扫描成功（含 0 条空项）→ 0**。`ok=true`，`items` 可为 `[]`。
-- **不**用 1 表示「未发现空项」，也**不**用 1 表示「发现了空项」。`--kind` 把某一类滤掉后若 `items` 为空，仍为 **0**。
+- **不**用 1 表示「未发现空项」，也**不**用 1 表示「发现了空项」。`--kind` / `--max-depth` / `--exclude` 把范围收窄后若 `items` 为空，仍为 **0**。
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | 全部顶层路径扫描完成且无深层跳过项（无论是否发现空项） |
 | 1 | 一般性失败 / 部分失败 | 深层子项无权限或遍历出错：仍输出已发现项，JSON 把跳过项收进 `result.errors` |
-| 2 | 用法错误 | 未知 flag、非法 `--kind`、`--kind` 缺值 |
-| 3 | 输入无效 | 路径参数为空字符串或仅空白 |
+| 2 | 用法错误 | 未知 flag、非法 `--kind`、flag 缺值 |
+| 3 | 输入无效 | 路径参数为空字符串或仅空白；`--max-depth` 负值；`--exclude` 空模式或 glob 语法非法 |
 | 4 | 资源不存在 | **顶层**指定路径不存在 |
 | 5 | 权限不足 | **顶层**路径本身无权限访问 |
 | 10–63 | 工具自定义 | 暂无占用 |
-| 124 | 超时 | 预留（v0.2 无超时控制，不会出现） |
+| 124 | 超时 | 预留（v0.3 无超时控制，不会出现） |
 
 信号处理：收到 SIGINT/SIGTERM 时停止遍历，退出 130 / 143（shell 惯例）。
 
-v0.2 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。退出码 124 预留不出现。
+v0.3 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。退出码 124 预留不出现。命中 `--exclude` 或 `--max-depth` 截断本身不产生新退出码（过滤，不是错误）。
 
 ## 4. JSON 输出
 
@@ -183,11 +230,13 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "emptyx",
   "ok": true,
   "result": {
     "roots": ["."],
+    "max_depth": null,
+    "exclude": null,
     "empty_files": 1,
     "empty_dirs": 1,
     "items": [
@@ -200,14 +249,14 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 }
 ```
 
-`samples/fixtures/tree` 无空项时 `items` 为 `[]`，`empty_files` / `empty_dirs` 为 0，`ok` 仍为 true。`--kind file` 时 `empty_dirs` 为 0 且 `items` 不含 `kind=dir`。本版 **不** 在 result 中新增 `kinds` 字段。
+`samples/fixtures/tree` 无空项时 `items` 为 `[]`，`empty_files` / `empty_dirs` 为 0，`ok` 仍为 true。`--kind file` 时 `empty_dirs` 为 0 且 `items` 不含 `kind=dir`。未指定 `--max-depth` 时 `max_depth` 为 `null`；未指定 `--exclude` 时 `exclude` 为 `null`。本版 **不** 在 result 中新增 `kinds` 字段。
 
 顶层不存在（`emptyx --json no-such-emptyx-path`）：
 
 ```json
 {
   "tool": "emptyx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "emptyx",
   "ok": false,
   "result": null,
@@ -220,7 +269,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 部分失败：`ok=false`，`result` 仍给出已发现项，`error.code="partial_failure"`。
 
-用法 / 输入错误：`result` 为 `null`，`error.code` 为 `usage_error` / `invalid_input`。非法 `--kind` 为 `usage_error`。
+用法 / 输入错误：`result` 为 `null`，`error.code` 为 `usage_error` / `invalid_input` / `invalid_max_depth` / `invalid_exclude`。非法 `--kind` 为 `usage_error`。
 
 ### 4.2 result schema
 
@@ -229,9 +278,11 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | 字段 | 类型 | 可空 | 说明 |
 |------|------|------|------|
 | `roots` | string[] | 非空 | 用户给出的顶层路径（缺省为 `["."]`） |
+| `max_depth` | int \| null | 可空 | 未指定 `--max-depth` 时为 `null`；指定时为整数值（含 `0`） |
+| `exclude` | string[] \| null | 可空 | 未指定 `--exclude` 时为 `null`；指定时为调用方给出的 pattern 数组 |
 | `empty_files` | int | 非空 | `items` 中 `kind=file` 的条数（已按 `--kind` 过滤） |
 | `empty_dirs` | int | 非空 | `items` 中 `kind=dir` 的条数（已按 `--kind` 过滤） |
-| `items` | object[] | 非空数组（可空元素） | 空项列表；无空项或被 `--kind` 滤空时为 `[]` |
+| `items` | object[] | 非空数组（可空元素） | 空项列表；无空项或被过滤空时为 `[]` |
 | `items[].path` | string | 非空 | 展示路径（保留用户给出的根前缀） |
 | `items[].kind` | string | 非空 | `file` 或 `dir` |
 | `errors` | object[] | 非空数组（可空元素） | 深层跳过项；无则 `[]` |
@@ -243,7 +294,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 ### 4.3 错误码（error.code）
 
-`not_found` · `permission_denied` · `partial_failure` · `io_error` · `usage_error` · `invalid_input`
+`not_found` · `permission_denied` · `partial_failure` · `io_error` · `usage_error` · `invalid_input` · `invalid_max_depth` · `invalid_exclude`
 
 | error.code | 退出码 | 触发场景 |
 |------------|--------|----------|
@@ -251,8 +302,10 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `permission_denied` | 5 | 顶层路径无权限（深层同码但计入 `result.errors`，总退出码 1） |
 | `partial_failure` | 1 | 深层至少一项跳过；envelope 顶层 `error` |
 | `io_error` | 1 | 深层其它 I/O 错误（计入 `result.errors`） |
-| `usage_error` | 2 | 未知 flag / 非法 `--kind` / `--kind` 缺值 |
+| `usage_error` | 2 | 未知 flag / 非法 `--kind` / flag 缺值 |
 | `invalid_input` | 3 | 空路径字符串 / 仅空白 |
+| `invalid_max_depth` | 3 | `--max-depth` 为负值 |
+| `invalid_exclude` | 3 | `--exclude` 空模式或 glob 语法非法 |
 
 ### 4.4 双轨输出
 
@@ -277,7 +330,7 @@ file	z.txt
 - 所有文本按 UTF-8 处理（conventions §4）。
 - 路径参数在 Windows 上同时接受 `/` 与 `\`。
 - 本工具不读文件内容，故无 CRLF/LF 文本语义；命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）。
-- 跨平台显式用例：Windows `/` 与 `\`、UTF-8 文件名（中文路径）、零字节 vs 非零字节、空目录 vs 「只含空文件的目录」、`--kind file` / `--kind dir`。
+- 跨平台显式用例：Windows `/` 与 `\`、UTF-8 文件名（中文路径）、零字节 vs 非零字节、空目录 vs 「只含空文件的目录」、`--kind file` / `--kind dir`、`--max-depth`、`--exclude` 分隔符归一。
 - 遍历是 I/O：单测用 `t.TempDir()` 实建树。交叉编译成功 ≠ 该平台运行验证通过。
 
 ## 6. 非目标
@@ -287,8 +340,8 @@ file	z.txt
 - ❌ 不做按内容判断「空白文件」（不读文本；那会碰到 linex 的空行语义）。
 - ❌ 不做体积统计、人类可读单位、`--disk-usage`（那是 sizex）。
 - ❌ 不做行数 / 最长行 / `--extensions`（那是 linex）。
-- ❌ 不做 `--max-depth`、`--exclude`、`-L/--follow`（v0.3+）。
-- ❌ 不做 stdin 路径批处理、配置文件、man 页、shell 补全（v0.2 仅 `--help`）。
+- ❌ 不做 `-L/--follow`（v0.4+）。
+- ❌ 不做 stdin 路径批处理、配置文件、man 页、shell 补全（v0.3 仅 `--help`）。
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`。
 
 ## 7. 依赖评估
@@ -297,26 +350,26 @@ file	z.txt
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数、`--kind` StringArray） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck / dnsx / driftx 同一解析器；Cobra 对平坦工具过重。**本阶段不改 go.mod**（无新 module） | N/A |
-| `os` / `io/fs` / `path/filepath` | 只读遍历、`Lstat` / `ReadDir` | 标准库 | doublestar 等 | v0.2 无 glob 排除，标准库足够 | N/A |
+| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数、`--kind` / `--exclude` StringArray） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck / dnsx / driftx 同一解析器；Cobra 对平坦工具过重。**本阶段不改 go.mod**（无新 module） | N/A |
+| `os` / `io/fs` / `path` / `path/filepath` | 只读遍历、`Lstat` / `ReadDir`、`--exclude` 的 `path.Match` | 标准库 | doublestar 等 | glob 排除用标准库足够，零新依赖 | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 dnsx / portcheck | N/A |
 | `context` | 中断取消 | 标准库 | — | SIGINT/SIGTERM 停遍历 | N/A |
 
-不引入 Cobra。不把 sizex 的 `internal/core` walk 或 driftx 的 `--scope` 解析抽成共享库。
+不引入 Cobra。不把 sizex 的 `internal/core` walk 或 recentx 的 exclude 实现抽成共享库。
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.2 | 说明 |
+| 文件 | v0.3 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | 追加 `--kind` 用例；`--version` 期望改为 `0.2.0` |
+| `scripts/smoke.ps1` | 改 | 追加 `--max-depth` 用例；`--version` 期望改为 `0.3.0` |
 | `.github/workflows/release-go.yml` | 不改 | `emptyx-v*` 已覆盖 |
-| `README.md` | 改 | 工具状态表 emptyx 行升到 v0.2.0 |
+| `README.md` | 改 | 工具状态表 emptyx 行升到 v0.3.0 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | `--help` 示例仍用已有 `tree` 夹具 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/emptyx` |
 
-不改 sizex / linex / dnsx / waitx / retryx / portcheck 行为与 golden。
+不改 sizex / linex / dnsx / waitx / retryx / portcheck / recentx 行为与 golden。
 
 ## 8. 发布配置（Go 线）
 
@@ -333,17 +386,17 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 | `win-x64` | `emptyx.exe` |
 | `linux-x64` / `osx-arm64` | `emptyx` |
 
-- 版本 `0.2.0`，独立附注标签 `emptyx-v0.2.0`。
-- `-V/--version` 输出 `emptyx 0.2.0`。
+- 版本 `0.3.0`，独立附注标签 `emptyx-v0.3.0`。
+- `-V/--version` 输出 `emptyx 0.3.0`。
 - 项目位置：`xutils-go/cmd/emptyx/` + `xutils-go/internal/emptyx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
 ## 9. 实现与测试要点
 
 - 分层对齐 dnsx：`cli` 装配 pflag / 颜色 / 调度；`core` 做 `Lstat`/`ReadDir` 遍历并产出 `EmptyReport`；`output` 只渲染该 report。
-- `--kind` 解析为纯函数（`ParseKindTokens`）并单测；遍历仍是 I/O：用 `t.TempDir()` 覆盖零字节文件、非空文件、空目录、含空文件的目录、`--kind file` / `--kind dir`、缺路径=4、Windows `/` 与 `\`。
+- `--kind` / `--exclude` / `--max-depth` 校验为纯函数并单测；遍历仍是 I/O：用 `t.TempDir()` 覆盖零字节文件、非空文件、空目录、含空文件的目录、`--kind file` / `--kind dir`、深度截断、glob 排除、缺路径=4、Windows `/` 与 `\`。
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
-- `--help` 三条示例均有对应测试（夹具缺失则 Skip 并提示 `pwsh samples/generate.ps1`）。逗号分隔、重复 `--kind`、非法 token 用单测覆盖。
-- 不把遍历写成无 I/O 的假纯函数。
+- `--help` 五条示例均有对应测试（夹具缺失则 Skip 并提示 `pwsh samples/generate.ps1`）。逗号分隔、重复 `--kind`、非法 token、负 `--max-depth`、空/非法 `--exclude` 用单测覆盖。
+- 不把遍历写成无 I/O 的假纯函数。不复制 sizex / recentx 源码。
 
-本版只交付 §2.0「v0.2」行：`--kind file|dir`。`--remove`、`--max-depth`、`--exclude`、`-L` 不得以「顺便」名义进入本版。
+本版只交付 §2.0「v0.3」行：`--max-depth` 与 `--exclude`。`--remove`、`-L` 不得以「顺便」名义进入本版。

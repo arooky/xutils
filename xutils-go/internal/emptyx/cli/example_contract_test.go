@@ -32,7 +32,7 @@ func fixtureTree(t *testing.T) string {
 	return ""
 }
 
-// TestExampleContract 覆盖 --help 三条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.4 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	tree := fixtureTree(t)
 
@@ -55,7 +55,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.2.0" || !env.OK {
+		if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.3.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -68,6 +68,26 @@ func TestExampleContract(t *testing.T) {
 
 	t.Run("example3_kind_file", func(t *testing.T) {
 		out, errb, exit := runCLI("--kind", "file", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if strings.TrimSpace(out) != "" {
+			t.Errorf("tree 夹具无空项，stdout 应空：%q", out)
+		}
+	})
+
+	t.Run("example4_max_depth_0", func(t *testing.T) {
+		out, errb, exit := runCLI("--max-depth", "0", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if strings.TrimSpace(out) != "" {
+			t.Errorf("tree 夹具无空项，stdout 应空：%q", out)
+		}
+	})
+
+	t.Run("example5_exclude_build", func(t *testing.T) {
+		out, errb, exit := runCLI("--exclude", "build", tree)
 		if exit != core.ExitOK {
 			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
 		}
