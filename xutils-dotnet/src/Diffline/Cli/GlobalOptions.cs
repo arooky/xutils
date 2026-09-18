@@ -11,7 +11,8 @@ internal sealed record GlobalOptions(
     Option<bool> Json,
     Option<bool> Quiet,
     Option<int> Verbose,
-    Option<bool> NoColor)
+    Option<bool> NoColor,
+    Option<bool> IgnoreSpace)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -36,12 +37,17 @@ internal sealed record GlobalOptions(
         {
             Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
         };
+        var ignoreSpaceOption = new Option<bool>("--ignore-space")
+        {
+            Description = "比较前去掉每行首尾空白（不折叠行内空白，仍区分大小写）",
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
+        root.Options.Add(ignoreSpaceOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, ignoreSpaceOption);
     }
 }

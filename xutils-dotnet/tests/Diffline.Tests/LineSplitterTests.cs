@@ -34,6 +34,22 @@ public class LineSplitterTests
         => Assert.Equal([""], LineSplitter.Split("\n"));
 
     [Fact]
+    public void TrimEnds_StripsLeadingAndTrailingWhitespace()
+        => Assert.Equal(["foo", "bar"], LineSplitter.TrimEnds(["  foo\t", "bar  "]));
+
+    [Fact]
+    public void TrimEnds_DoesNotFoldInternalWhitespace()
+        => Assert.Equal(["foo  bar"], LineSplitter.TrimEnds(["  foo  bar  "]));
+
+    [Fact]
+    public void TrimEnds_BlankLineBecomesEmpty()
+        => Assert.Equal(["", "x"], LineSplitter.TrimEnds(["   ", " x "]));
+
+    [Fact]
+    public void TrimEnds_EmptyInput_IsEmpty()
+        => Assert.Empty(LineSplitter.TrimEnds([]));
+
+    [Fact]
     public void DecodeUtf8_StripsBom()
     {
         byte[] bom = [0xEF, 0xBB, 0xBF, (byte)'a', (byte)'\n'];

@@ -31,7 +31,15 @@ internal static class CommandRuntime
 
             string leftText = LineSplitter.DecodeUtf8(ReadFile(left), left);
             string rightText = LineSplitter.DecodeUtf8(ReadFile(right), right);
-            LineDiff diff = LineDiffer.Compare(LineSplitter.Split(leftText), LineSplitter.Split(rightText));
+            string[] leftLines = LineSplitter.Split(leftText);
+            string[] rightLines = LineSplitter.Split(rightText);
+            if (ctx.IgnoreSpace)
+            {
+                leftLines = LineSplitter.TrimEnds(leftLines);
+                rightLines = LineSplitter.TrimEnds(rightLines);
+            }
+
+            LineDiff diff = LineDiffer.Compare(leftLines, rightLines);
             var report = new DiffReport(
                 left, right, diff.Identical, diff.Added, diff.Deleted, diff.Changed, diff.FirstLine, diff.Hunks);
             WriteResult(ctx, report);

@@ -82,12 +82,13 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("diffline 0.1.0\n", r.StdOut);
+        Assert.Equal("diffline 0.2.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     [InlineData("diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md")]
+    [InlineData("diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -139,7 +140,7 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.1.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("different", env.GetProperty("error").GetProperty("code").GetString());
@@ -149,6 +150,73 @@ public class CliTests
         Assert.Equal(0, result.GetProperty("deleted").GetInt32());
         Assert.Equal(1, result.GetProperty("changed").GetInt32());
         Assert.Equal(1, result.GetProperty("first_line").GetInt32());
+        Assert.False(result.TryGetProperty("ignore_space", out _));
+    }
+
+    /// <summary>示例即契约：diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp</summary>
+    [Fact]
+    public void Example_IgnoreSpace_SameMainCpp_IsIdentical()
+    {
+        using var tmp = new TempDir();
+        string relative = Path.Combine("samples", "fixtures", "tree", "src", "main.cpp");
+        tmp.Write(relative.Replace('\\', '/'), "int main() { return 0; }\n");
+        string arg = relative.Replace('\\', '/');
+        CliResult r = RunInCwd(tmp.Root, "--ignore-space", arg, arg);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("identical  true", r.StdOut);
+    }
+
+    [Fact]
+    public void IgnoreSpace_TrimEnds_MakesIdentical()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", "  foo\t\nbar  \n");
+        string right = tmp.Write("right.txt", "foo\nbar\n");
+        CliResult without = Run("-q", left, right);
+        Assert.Equal(ExitCodes.ResultNo, without.Exit);
+        Assert.Equal("0 0 1 1\n", without.StdOut);
+
+        CliResult with = Run("--ignore-space", "-q", left, right);
+        Assert.Equal(ExitCodes.Ok, with.Exit);
+        Assert.Equal("0 0 0 0\n", with.StdOut);
+    }
+
+    [Fact]
+    public void IgnoreSpace_Json_Identical_HasNoIgnoreSpaceField()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", "  x\n");
+        string right = tmp.Write("right.txt", "x\n");
+        CliResult r = Run("--json", "--ignore-space", left, right);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.True(env.GetProperty("ok").GetBoolean());
+        JsonElement result = env.GetProperty("result");
+        Assert.True(result.GetProperty("identical").GetBoolean());
+        Assert.False(result.TryGetProperty("ignore_space", out _));
+    }
+
+    [Fact]
+    public void IgnoreSpace_DoesNotFoldInternalWhitespace()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", "foo  bar\n");
+        string right = tmp.Write("right.txt", "foo bar\n");
+        CliResult r = Run("--ignore-space", "-q", left, right);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal("0 0 1 1\n", r.StdOut);
+    }
+
+    [Fact]
+    public void IgnoreSpace_StillCaseSensitive()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", " Foo \n");
+        string right = tmp.Write("right.txt", " foo \n");
+        CliResult r = Run("--ignore-space", "-q", left, right);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal("0 0 1 1\n", r.StdOut);
     }
 
     [Fact]

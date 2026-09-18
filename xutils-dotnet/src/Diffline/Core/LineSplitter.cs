@@ -48,6 +48,20 @@ internal static class LineSplitter
         return [.. lines];
     }
 
+    /// <summary>
+    /// 去掉每行首尾 Unicode 空白（设计文档 §2.2.1）。不折叠行内空白。纯函数，零 I/O。
+    /// </summary>
+    internal static string[] TrimEnds(IReadOnlyList<string> lines)
+    {
+        var trimmed = new string[lines.Count];
+        for (int i = 0; i < lines.Count; i++)
+        {
+            trimmed[i] = lines[i].Trim();
+        }
+
+        return trimmed;
+    }
+
     /// <summary>剥离 UTF-8 BOM 后严格解码。非法 UTF-8 抛 <see cref="DifflineException"/>。</summary>
     internal static string DecodeUtf8(ReadOnlySpan<byte> utf8, string source)
     {

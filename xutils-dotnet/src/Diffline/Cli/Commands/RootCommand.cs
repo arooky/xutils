@@ -16,6 +16,7 @@ internal static class RootCommand
         示例:
           diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
           diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
+          diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
         """;
 
     /// <summary>

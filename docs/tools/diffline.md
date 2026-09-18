@@ -1,11 +1,12 @@
 # diffline — 两个文本文件的行级差异摘要
 
-> 状态：v0.1 已发布 · 技术栈：C#/.NET · 版本目标：0.1.0
+> 状态：v0.2 本版定稿 · 技术栈：C#/.NET · 版本目标：0.2.0 · 日期：2026-09-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+> 分期依据：v0.1 已发布两文件 Myers 行级摘要。v0.2 只做 **`--ignore-space`**（比较前去掉每行首尾空白；Ordinal 仍区分大小写）。缺省与 v0.1 逐字节兼容（仅 `version` 升位）。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。
 
 ## 1. 一句话定位
 
-diffline 对**两个文本文件**做行级差异摘要（增/删/改块数、首处变更行号）；**只读，不是完整 diff / git diff，也不是合并工具**。
+diffline 对**两个文本文件**做行级差异摘要（增/删/改块数、首处变更行号）；**只读，不是完整 diff / git diff，也不是合并工具**。v0.2 起可用 `--ignore-space` 在比较前去掉每行首尾空白。
 
 ## 2. 命令面
 
@@ -19,11 +20,12 @@ diffline [options] <left> <right>
 
 | 阶段 | 能力 | 说明 |
 |------|------|------|
-| **v0.1（第一版）** | 两个普通文本文件的行级 Myers 摘要：增块 / 删块 / 改块计数、首处变更行号；双轨输出；相同=0、有差异=1 | 最小可用集 |
-| v0.2+（扩展） | `--mode json` / `--mode properties` 结构化比较、`--ignore-space` | 本文档一并设计边界；本版不实现 |
+| v0.1（已发布） | 两个普通文本文件的行级 Myers 摘要：增块 / 删块 / 改块计数、首处变更行号；双轨输出；相同=0、有差异=1 | 最小可用集；标签 `diffline-v0.1.0` |
+| **v0.2（本版）** | `--ignore-space`：比较前去掉每行首尾空白；Ordinal 仍区分大小写 | 本文档定稿范围；不传该 flag 时比较规则与 v0.1 相同（envelope `version` 升为 `0.2.0`，不新增 result 字段） |
+| 更后（仅记录不实现） | `--mode json` / `--mode properties` 结构化比较、`--ignore-case`、行内空白折叠 | 见 §6 |
 | 更后 | 目录递归 diff、统一 diff 正文、三路合并、补丁应用 | 明确非目标，见 §6 |
 
-v0.2+ 扩展**不得**把 diffline 做成 git diff / 合并工具。
+v0.2 兼容说明：不传 `--ignore-space` 时，行相等仍为**含首尾空白**的 Ordinal；人类轨布局、退出码与 JSON `result` 字段集合与 v0.1 相同。后续扩展**不得**把 `--mode` 做成与全局 `--json` 冲突的输出形态，也不得把 diffline 做成 git diff / 合并工具。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -33,7 +35,8 @@ v0.2+ 扩展**不得**把 diffline 做成 git diff / 合并工具。
 | `-q, --quiet` | 只输出结果本身：人类轨一行四个整数 `added deleted changed first` |
 | `-v, --verbose` | 详细模式：人类轨在摘要前输出每个 hunk 一行（种类与左右起始行） |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本 |
+| `--ignore-space` | 比较前去掉每行首尾空白（§2.2.1）；缺省关闭 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.2.0`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -46,23 +49,36 @@ v0.2+ 扩展**不得**把 diffline 做成 git diff / 合并工具。
 ```bash
 diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
 diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
+diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
 ```
 
 输入来源：
 
 - 两个参数都必须是普通文件；Windows 上路径同时接受 `/` 与 `\`
 - 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实文件名以 `-` 开头时请写 `./-file`
-- v0.1 **不**把 `-` 当作 stdin；缺少参数、多余参数 → 退出码 **2**
+- v0.2 **不**把 `-` 当作 stdin；缺少参数、多余参数 → 退出码 **2**
 - 空路径字符串 → 退出码 **3**
 
-行规则（v0.1 定稿）：
+行规则（v0.2 定稿；缺省与 v0.1 相同）：
 
 - 编码：输入按 **UTF-8** 处理；UTF-8 BOM 可接受并剥离后再比较
 - 换行：识别 `LF` / `CRLF` / 单独 `CR`；行内容**不含**换行符。因此仅换行风格不同、行文本相同 → **视为相同**
 - 空文件 → 0 行；末尾换行**不**额外产生空行（`a\n` 为 1 行）
 - 无结尾换行的最后一行仍计入
-- 行相等使用 **Ordinal**（不忽略大小写、不折叠空白）
+- 行相等使用 **Ordinal**（不忽略大小写；缺省**不**去掉首尾空白、**不**折叠行内空白）
 - 读文件是 I/O，不得把文件系统当成纯函数
+
+#### 2.2.1 `--ignore-space`（v0.2）
+
+比较前对每一行去掉首尾空白，再做 Ordinal 相等判断。
+
+- 作用点：切分行之后、Myers 比较之前；**不**改变原文件行数，hunk 的 1-based 行号仍对应原文件行序
+- 空白：Unicode 空白字符（.NET `string.Trim()` / `char.IsWhiteSpace`），包括空格、水平制表符、不间断空格等
+- **不**折叠、不删除行内空白：`foo  bar` 与 `foo bar` 仍不同
+- 仅空白的行变成空行，与本来的空行相同
+- Ordinal 仍区分大小写：` Foo ` 与 ` foo ` 在 `--ignore-space` 下仍不同
+- 缺省关闭：不传该 flag 时 `"foo "` 与 `"foo"` 不同（v0.1 行为）
+- 此 flag 是比较开关，**不**写入 JSON `result`（不新增字段）
 
 差异块（hunk）规则：
 
@@ -110,33 +126,34 @@ first      4
 
 ### 2.3 stdin 批处理
 
-v0.1 **不做** stdin / `-`。从 stdin 读文件对或路径列表见 §6。
+v0.2 **仍不做** stdin / `-`。从 stdin 读文件对或路径列表见 §6。
 
 ### 2.4 示例即契约
 
-以下两条写入 `--help`，每条都有对应测试：
+以下三条写入 `--help`，每条都有对应测试：
 
 ```bash
 diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
 diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
+diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
 ```
 
-夹具由 `samples/generate.ps1` 幂等生成。第一条：同一文件，退出码 0，`identical=true`。第二条：`main.cpp` 与 `README.md` 各一行且文本不同，退出码 1，`changed=1`，`first_line=1`。
+夹具由 `samples/generate.ps1` 幂等生成。第一条：同一文件，退出码 0，`identical=true`。第二条：`main.cpp` 与 `README.md` 各一行且文本不同，退出码 1，`changed=1`，`first_line=1`。第三条：同一文件加 `--ignore-space`，退出码 0。首尾空白被忽略的行为由命令级测试用临时文件覆盖：左右仅首尾空白不同时，缺省退出 1，传 `--ignore-space` 退出 0。
 
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | 两文件行序列相同 |
+| 0 | 成功 | 两文件行序列相同（含 `--ignore-space` 去首尾空白后相同） |
 | 1 | 一般性失败 / 结果为否 | 两文件有行级差异 |
 | 2 | 用法错误 | 未知 flag、缺少或多余路径参数 |
 | 3 | 输入无效 | 空路径、非普通文件、非法 UTF-8 |
 | 4 | 资源不存在 | 左或右路径不存在 |
 | 5 | 权限不足 | 无权读取左或右文件 |
 | 10-63 | 暂无占用 | 预留 |
-| 124 | 超时 | 预留（v0.1 无超时控制，不会出现） |
+| 124 | 超时 | 预留（v0.2 无超时控制，不会出现） |
 
-v0.1 实际可能出现的退出码：0、1、2、3、4、5。
+v0.2 实际可能出现的退出码：0、1、2、3、4、5。与 v0.1 相同，无新增自定义码。
 
 ## 4. JSON 输出
 
@@ -147,7 +164,7 @@ v0.1 实际可能出现的退出码：0、1、2、3、4、5。
 ```json
 {
   "tool": "diffline",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "diffline",
   "ok": true,
   "result": {
@@ -169,7 +186,7 @@ v0.1 实际可能出现的退出码：0、1、2、3、4、5。
 ```json
 {
   "tool": "diffline",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "diffline",
   "ok": false,
   "result": {
@@ -197,7 +214,7 @@ v0.1 实际可能出现的退出码：0、1、2、3、4、5。
 }
 ```
 
-I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`error` 非空。平坦设计下 `command` 恒为 `"diffline"`。
+I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`error` 非空。平坦设计下 `command` 恒为 `"diffline"`。`result` 字段集合与 v0.1 相同，**不**增加 `ignore_space`。
 
 ### 4.2 result schema
 
@@ -205,7 +222,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 |------|--------|------|
 | `left` | 否 | 左路径（调用方原样） |
 | `right` | 否 | 右路径（调用方原样） |
-| `identical` | 否 | 行序列是否相同 |
+| `identical` | 否 | 行序列是否相同（若传 `--ignore-space`，则是去首尾空白后的序列） |
 | `added` | 否 | 增块数 |
 | `deleted` | 否 | 删块数 |
 | `changed` | 否 | 改块数 |
@@ -227,22 +244,23 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 - 路径参数在 Windows 上同时接受 `/` 与 `\`；Linux/macOS 按 POSIX 路径
 - 所有文本输入按 UTF-8 处理（conventions §4）；UTF-8 BOM 可接受
 - 换行风格只影响切分：LF 与 CRLF 且行文本相同 → 视为相同（完整 unified diff / 换行报告是其他工具的领域）
-- 行比较使用 **Ordinal**；路径打开交给操作系统
+- 行比较使用 **Ordinal**；`--ignore-space` 只去首尾空白，不改大小写规则
+- 路径打开交给操作系统
 - 读文件是 I/O，不得把文件系统当成纯函数
 
 ## 6. 非目标
 
 - ❌ 不做完整 unified / context / side-by-side diff 正文（那是 git diff / diffutils 的领域）
 - ❌ 不做三路合并、冲突标记、补丁生成或 `patch` 应用
-- ❌ 不做 `--mode json` / `--mode properties`（v0.1；结构化比较若做也只进后续小版本）
+- ❌ 不做 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起；结构化比较若做也只进后续小版本，且须另开命令面）
 - ❌ 不做目录递归 diff、对目录树 walk
-- ❌ 不做 `--ignore-space` / `--ignore-case` / 空白折叠（v0.1）
+- ❌ 不做 `--ignore-case` / 行内空白折叠（`--ignore-space` 只去首尾，不折叠行内、不忽略大小写）
 - ❌ 不做二进制 / 哈希比较（那是 hashx 的领域）
 - ❌ 不做编码探测或转码（那是 encx）
 - ❌ 不做行统计（那是 linex）
 - ❌ 不做从 stdin 读路径对或 `-` 表示 stdin
 - ❌ 不做 git 仓库感知、rename 检测、word-diff
-- ❌ 不做 man / completion（v0.1 不交付）
+- ❌ 不做 man / completion（v0.2 不交付）
 
 ## 7. 依赖评估
 
@@ -253,7 +271,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 | System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/linex 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
 | System.Text.Json | envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成 | ✅ |
 
-无第三方 diff 库（Myers 自实现）。测试依赖（xunit 等）不入发布物。
+无第三方 diff 库（Myers 自实现）。测试依赖（xunit 等）不入发布物。v0.2 不新增依赖。
 
 ## 8. AOT 发布配置（C# 线）
 
@@ -264,17 +282,19 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `diffline.exe` |
 | `linux-x64` / `osx-arm64` | `diffline` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.1.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.2.0`。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Diffline/` + `xutils-dotnet/tests/Diffline.Tests/`，挂入 `XUtils.slnx`
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
-- `LineSplitter.Split` 与 `LineDiffer.Compare` 纯函数，零 I/O；文件读取在 `CommandRuntime`
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 两条示例均有对应测试（§2.4）
+- `LineSplitter.Split` / `LineSplitter.TrimEnds` 与 `LineDiffer.Compare` 纯函数，零 I/O；文件读取在 `CommandRuntime`
+- `--ignore-space` 在切分之后、Myers 之前调用 `TrimEnds`；缺省路径不得 trim
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 三条示例均有对应测试（§2.4）
+- 必测：左右仅首尾空白不同时缺省退出 1、`--ignore-space` 退出 0；行内空白不折叠；`--ignore-space` 仍区分大小写
 - 必测跨平台用例：CRLF 与 LF 且行文本相同 → 退出码 0；UTF-8 中文行 Ordinal 比较；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；插入一行只计 1 个增块而不是整文件改块
-- 交叉点（最小）：`XUtils.slnx`、`scripts/smoke.ps1` ValidateSet `diffline`、`.github/workflows/release-dotnet.yml` 标签 `diffline-v*`；冒烟使用已有 `samples/fixtures/tree`，不改其他工具行为，不改 `samples/generate.ps1`
+- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--ignore-space` 并用临时文件演示首尾空白；`README.md` diffline 行升到 v0.2.0。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。不改其他工具行为，不改 `samples/generate.ps1`
 
-## 10. v0.1 范围冻结
+## 10. v0.2 范围冻结
 
-本版只交付 §2.0 第一行。完整 diff 正文、目录递归、`--mode json/properties`、stdin、空白忽略不得以“顺便”名义进入本版。
+本版只交付 §2.0 本版行。完整 diff 正文、目录递归、`--mode json/properties`、stdin、`--ignore-case`、行内空白折叠不得以“顺便”名义进入本版。

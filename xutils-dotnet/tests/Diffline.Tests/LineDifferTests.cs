@@ -139,4 +139,18 @@ public class LineDifferTests
         Assert.False(d.Identical);
         Assert.Equal(1, d.Changed);
     }
+
+    [Fact]
+    public void TrimEndsThenCompare_IgnoresEndSpaceButNotCase()
+    {
+        LineDiff same = LineDiffer.Compare(
+            LineSplitter.TrimEnds(["  Foo\t"]),
+            LineSplitter.TrimEnds(["Foo"]));
+        Assert.True(same.Identical);
+
+        LineDiff different = LineDiffer.Compare(
+            LineSplitter.TrimEnds([" Foo "]),
+            LineSplitter.TrimEnds([" foo "]));
+        Assert.False(different.Identical);
+    }
 }
