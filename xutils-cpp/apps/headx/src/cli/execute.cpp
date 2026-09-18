@@ -28,11 +28,11 @@ const char* kind_error_code(int exit_code) noexcept {
     }
 }
 
-output::FileReport inspect_stdin(bool list_zip_entries) {
+output::FileReport inspect_stdin(core::InspectFlags flags) {
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
 #endif
-    return core::inspect_stream(std::cin, "-", std::nullopt, std::nullopt, false, list_zip_entries);
+    return core::inspect_stream(std::cin, "-", std::nullopt, std::nullopt, false, flags);
 }
 
 }  // namespace
@@ -45,12 +45,16 @@ output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<
         return report;
     }
 
+    core::InspectFlags flags;
+    flags.list_zip_entries = opts.entries;
+    flags.list_png_chunks = opts.chunks;
+
     for (const auto& p : paths) {
         output::FileReport one;
         if (p == "-") {
-            one = inspect_stdin(opts.entries);
+            one = inspect_stdin(flags);
         } else {
-            one = core::inspect_path_file(p, opts.entries);
+            one = core::inspect_path_file(p, flags);
         }
         if (one.exit_code > report.exit_code) {
             report.exit_code = one.exit_code;

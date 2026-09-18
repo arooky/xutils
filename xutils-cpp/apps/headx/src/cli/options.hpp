@@ -10,6 +10,7 @@ struct GlobalOptions {
     bool quiet = false;
     bool no_color = false;
     bool entries = false;
+    bool chunks = false;
     int verbose = 0;
 };
 

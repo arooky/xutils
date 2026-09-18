@@ -102,10 +102,18 @@ nlohmann::json file_json(const FileReport& f) {
         j["elf"] = nullptr;
     }
     if (f.png) {
-        j["png"] = {{"width", opt_u32(f.png->width)},
-                    {"height", opt_u32(f.png->height)},
-                    {"bit_depth", opt_int(f.png->bit_depth)},
-                    {"color_type", opt_int(f.png->color_type)}};
+        nlohmann::json p = {{"width", opt_u32(f.png->width)},
+                            {"height", opt_u32(f.png->height)},
+                            {"bit_depth", opt_int(f.png->bit_depth)},
+                            {"color_type", opt_int(f.png->color_type)}};
+        if (f.png->chunks) {
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& c : *f.png->chunks) {
+                arr.push_back({{"type", c.type}, {"length", c.length}});
+            }
+            p["chunks"] = std::move(arr);
+        }
+        j["png"] = std::move(p);
     } else {
         j["png"] = nullptr;
     }
@@ -210,6 +218,12 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
         if (f.png->width && f.png->height) {
             kv(out, "Width", std::to_string(*f.png->width));
             kv(out, "Height", std::to_string(*f.png->height));
+        }
+        if (f.png->chunks) {
+            kv(out, "Chunks", std::to_string(f.png->chunks->size()));
+            for (const auto& c : *f.png->chunks) {
+                out << "  " << c.type << ' ' << c.length << '\n';
+            }
         }
     }
     if (f.jpeg) {

@@ -15,6 +15,11 @@ namespace headx::core {
 
 inline constexpr std::size_t kPrefixLimit = 64 * 1024;
 
+struct InspectFlags {
+    bool list_zip_entries = false;
+    bool list_png_chunks = false;
+};
+
 // 仅依据已读前缀判定（PE 若 e_lfanew 超出缓冲则不会报 pe）。
 output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned char> prefix,
                                 std::optional<std::uint64_t> total_size,
@@ -24,8 +29,8 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
 output::FileReport inspect_stream(std::istream& in, std::string_view path,
                                   std::optional<std::uint64_t> file_size,
                                   std::optional<std::string> modified, bool can_seek,
-                                  bool list_zip_entries = false);
+                                  InspectFlags flags = {});
 
-output::FileReport inspect_path_file(std::string_view utf8_path, bool list_zip_entries = false);
+output::FileReport inspect_path_file(std::string_view utf8_path, InspectFlags flags = {});
 
 }  // namespace headx::core

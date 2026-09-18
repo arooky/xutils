@@ -25,11 +25,17 @@ struct ElfDetail {
     std::string machine;
 };
 
+struct PngChunk {
+    std::string type;
+    std::uint32_t length = 0;
+};
+
 struct PngDetail {
     std::optional<std::uint32_t> width;
     std::optional<std::uint32_t> height;
     std::optional<int> bit_depth;
     std::optional<int> color_type;
+    std::optional<std::vector<PngChunk>> chunks;
 };
 
 struct JpegDetail {

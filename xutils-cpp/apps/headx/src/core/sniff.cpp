@@ -1,6 +1,7 @@
 #include "sniff.hpp"
 
 #include "fsx.hpp"
+#include "png_chunks.hpp"
 #include "zip_cd.hpp"
 
 #include <algorithm>
@@ -525,8 +526,46 @@ void attach_zip_entries(output::FileReport& report, std::istream& in, std::span<
     }
 }
 
+void attach_png_chunks(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
+                       std::optional<std::uint64_t> file_size, bool can_seek) {
+    if (!report.kind || *report.kind != "png" || !report.png) {
+        return;
+    }
+    PngChunkList listed;
+    if (file_size && *file_size <= prefix.size()) {
+        listed = list_png_chunks(prefix);
+    } else if (can_seek) {
+        std::uint64_t sz = file_size.value_or(0);
+        if (!file_size) {
+            in.clear();
+            in.seekg(0, std::ios::end);
+            const auto pos = in.tellg();
+            if (pos >= 0) {
+                sz = static_cast<std::uint64_t>(pos);
+            }
+        }
+        listed = list_png_chunks(in, sz, prefix.size());
+    } else {
+        listed = list_png_chunks(prefix);
+    }
+    report.png->chunks = std::move(listed.chunks);
+    if (listed.extra_bytes_read > 0 && report.bytes_read) {
+        *report.bytes_read += listed.extra_bytes_read;
+    }
+}
+
+void attach_optional_lists(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
+                           std::optional<std::uint64_t> file_size, bool can_seek, InspectFlags flags) {
+    if (flags.list_zip_entries) {
+        attach_zip_entries(report, in, prefix, file_size, can_seek);
+    }
+    if (flags.list_png_chunks) {
+        attach_png_chunks(report, in, prefix, file_size, can_seek);
+    }
+}
+
 output::FileReport inspect_stream(std::istream& in, std::string_view path, std::optional<std::uint64_t> file_size,
-                                  std::optional<std::string> modified, bool can_seek, bool list_zip_entries) {
+                                  std::optional<std::string> modified, bool can_seek, InspectFlags flags) {
     if (file_size && *file_size == 0) {
         return sniff_prefix(path, {}, file_size, std::move(modified));
     }
@@ -559,22 +598,18 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
                 pe.resize(lfanew + got);
                 auto report = sniff_prefix(path, pe, file_size, std::move(modified));
                 report.bytes_read = buf.size() + got;
-                if (list_zip_entries) {
-                    attach_zip_entries(report, in, pe, file_size, can_seek);
-                }
+                attach_optional_lists(report, in, pe, file_size, can_seek, flags);
                 return report;
             }
         }
     }
 
     auto report = sniff_prefix(path, buf, file_size, std::move(modified));
-    if (list_zip_entries) {
-        attach_zip_entries(report, in, buf, file_size, can_seek);
-    }
+    attach_optional_lists(report, in, buf, file_size, can_seek, flags);
     return report;
 }
 
-output::FileReport inspect_path_file(std::string_view utf8_path, bool list_zip_entries) {
+output::FileReport inspect_path_file(std::string_view utf8_path, InspectFlags flags) {
     const auto info = inspect_path(utf8_path);
     if (info.kind == PathKind::Empty) {
         return fail_report(utf8_path, kExitInvalid, "invalid_input", info.message);
@@ -610,7 +645,7 @@ output::FileReport inspect_path_file(std::string_view utf8_path, bool list_zip_e
     if (!in) {
         return fail_report(utf8_path, kExitPermission, "permission_denied", "无法打开：" + std::string(utf8_path));
     }
-    return inspect_stream(in, utf8_path, file_size, std::move(modified), true, list_zip_entries);
+    return inspect_stream(in, utf8_path, file_size, std::move(modified), true, flags);
 }
 
 }  // namespace headx::core

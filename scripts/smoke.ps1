@@ -2043,7 +2043,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.2\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.3\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -2072,6 +2072,30 @@ if ($needHeadx) {
             $o = $r.StdOut | ConvertFrom-Json
             $names = @($o.result.files[0].zip.entries)
             $o.ok -eq $true -and $o.result.files[0].kind -eq 'zip' -and $names -contains 'hello.txt'
+        }
+
+    # 最小 PNG：签名 + IHDR + IDAT(4) + IEND，CRC 填 0（--chunks 不校验）
+    $headxPng = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v03-smoke.png'
+    $pngBytes = [byte[]]@(
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
+        0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x04, 0x49, 0x44, 0x41, 0x54,
+        0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+        0x00, 0x00, 0x00, 0x00
+    )
+    [System.IO.File]::WriteAllBytes($headxPng, $pngBytes)
+    Invoke-Case -Name '--chunks 列出 png IHDR 之后的 chunk' -Exe $Headx -Expect 0 `
+        -CliArgs @('--chunks', '--json', $headxPng) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $chunks = @($o.result.files[0].png.chunks)
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'png' -and
+                $chunks.Count -eq 2 -and $chunks[0].type -eq 'IDAT' -and $chunks[0].length -eq 4 -and
+                $chunks[1].type -eq 'IEND' -and $chunks[1].length -eq 0
         }
 }
 
