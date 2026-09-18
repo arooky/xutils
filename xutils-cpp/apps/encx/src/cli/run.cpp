@@ -92,10 +92,12 @@ int run(int argc, char** argv) {
     std::vector<std::string> inspect_paths;
     std::string expect_encoding;
     std::string expect_newline;
+    bool inspect_controls = false;
     auto* inspect = app.add_subcommand("inspect", "报告编码、BOM 与换行");
     inspect->add_option("paths", inspect_paths, "文件或目录路径");
     auto* expect_enc_opt = inspect->add_option("--expect-encoding", expect_encoding, "期望编码（检查）");
     auto* expect_nl_opt = inspect->add_option("--expect-newline", expect_newline, "期望换行（检查）");
+    inspect->add_flag("--control-characters", inspect_controls, "报告 C0/C1/DEL 控制字符（不含 TAB/LF/CR）");
     inspect->callback([&]() {
         command = "inspect";
         std::optional<std::string> enc;
@@ -106,7 +108,7 @@ int run(int argc, char** argv) {
         if (expect_nl_opt->count() > 0) {
             nl = expect_newline;
         }
-        auto report = exec_inspect(opts, inspect_paths, enc, nl);
+        auto report = exec_inspect(opts, inspect_paths, enc, nl, inspect_controls);
         output::write_report(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });

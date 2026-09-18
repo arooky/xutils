@@ -12,7 +12,7 @@ namespace encx::cli {
 
 output::Report exec_inspect(const GlobalOptions& opts, const std::vector<std::string>& paths,
                             const std::optional<std::string>& expect_encoding,
-                            const std::optional<std::string>& expect_newline);
+                            const std::optional<std::string>& expect_newline, bool control_characters);
 
 output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::string>& paths, std::string from,
                             std::string to, bool dry_run);

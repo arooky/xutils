@@ -20,6 +20,9 @@ inline constexpr std::string_view kExampleFind = "encx find samples/fixtures/tre
 inline constexpr std::string_view kExampleFindJson =
     "encx find --json --not utf-8 samples/fixtures/tree/src/main.cpp";
 
+inline constexpr std::string_view kExampleInspectControls =
+    "encx inspect --control-characters samples/fixtures/tree/src/main.cpp";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   encx inspect samples/fixtures/tree/src/main.cpp
@@ -27,6 +30,7 @@ inline constexpr std::string_view kHelpFooter = R"(
   encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --dry-run --json
   encx find samples/fixtures/tree
   encx find --json --not utf-8 samples/fixtures/tree/src/main.cpp
+  encx inspect --control-characters samples/fixtures/tree/src/main.cpp
 
 退出码：
   0 成功

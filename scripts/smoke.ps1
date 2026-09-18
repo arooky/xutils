@@ -2189,7 +2189,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.2\.0' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.3\.0' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -2205,6 +2205,25 @@ if ($needEncx) {
         -CliArgs @('find', $Tree) `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
         -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
+
+    $encxCtrlTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("encx-smoke-ctrl-" + [guid]::NewGuid().ToString('N') + ".bin")
+    try {
+        [System.IO.File]::WriteAllBytes($encxCtrlTmp, [byte[]](0x68, 0x69, 0x00, 0x1B, 0x7A))
+        Invoke-Case -Name 'inspect --control-characters NUL/ESC' -Exe $Encx -Expect 0 `
+            -CliArgs @('inspect', '--json', '--control-characters', $encxCtrlTmp) `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $f = $o.result.files[0]
+                $o.ok -eq $true -and $f.binary -eq $true -and
+                    $f.has_control_characters -eq $true -and $f.control_character_count -ge 2
+            }
+    }
+    finally {
+        if (Test-Path -LiteralPath $encxCtrlTmp) {
+            Remove-Item -LiteralPath $encxCtrlTmp -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # ---------------------------------------------------------------- proctree 用例

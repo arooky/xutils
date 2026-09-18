@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include <sstream>
+#include <string>
 
 namespace encx::output {
 namespace {
@@ -80,6 +81,10 @@ nlohmann::json inspect_file_json(const FileReport& f) {
     j["valid_utf8"] = f.valid_utf8;
     j["size"] = opt_u64(f.size);
     j["error"] = f.error ? error_json(*f.error) : nlohmann::json(nullptr);
+    if (f.report_controls) {
+        j["has_control_characters"] = f.has_control_characters;
+        j["control_character_count"] = f.control_character_count;
+    }
     return j;
 }
 
@@ -168,6 +173,9 @@ void write_human_inspect(std::ostream& out, const FileReport& f, bool color) {
     kv(out, "BOM", f.bom ? bom_spaced(*f.bom) : "-");
     kv(out, "Binary", f.binary ? "true" : "false");
     kv(out, "Valid UTF8", f.valid_utf8 ? "true" : "false");
+    if (f.report_controls) {
+        out << "Control chars: " << f.control_character_count << '\n';
+    }
 }
 
 }  // namespace

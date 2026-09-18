@@ -31,6 +31,9 @@ struct FileReport {
     bool changed = false;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
+    bool report_controls = false;
+    bool has_control_characters = false;
+    std::uint64_t control_character_count = 0;
 };
 
 struct Report {

@@ -65,4 +65,8 @@ std::string rewrite_newlines(std::string_view utf8, Newline target);
 bool is_valid_utf8(std::span<const std::byte> bytes);
 bool is_valid_gbk_bytes(std::span<const std::byte> bytes);
 
+// C0（不含 TAB/LF/CR）、DEL、C1。文本编码按 Unicode 码位计；否则按原始字节。
+bool is_reportable_control(char32_t cp);
+std::uint64_t count_control_characters(std::span<const std::byte> bytes, Encoding enc);
+
 }  // namespace encx::core

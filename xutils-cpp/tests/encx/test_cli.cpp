@@ -240,10 +240,10 @@ constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.2.0") {
+TEST_CASE("encx -V 输出 encx 0.3.0") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.2.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.3.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.8 示例与退出码") {
@@ -254,6 +254,7 @@ TEST_CASE("--help 含 §2.8 示例与退出码") {
     CHECK(r.out.find(std::string(encx::cli::kExampleConvert)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleFind)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleFindJson)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleInspectControls)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -323,7 +324,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.2.0");
+    CHECK(j["version"] == "0.3.0");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -434,6 +435,8 @@ TEST_CASE("inspect --json envelope") {
     CHECK(j["result"]["files"][0]["newline"] == "lf");
     CHECK(j["result"]["files"][0]["size"] == 25);
     CHECK(j["result"]["files"][0]["valid_utf8"] == true);
+    CHECK_FALSE(j["result"]["files"][0].contains("has_control_characters"));
+    CHECK_FALSE(j["result"]["files"][0].contains("control_character_count"));
 }
 
 TEST_CASE("无子命令 → 退出码 2") {
@@ -454,7 +457,7 @@ TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.2.0");
+    CHECK(j["version"] == "0.3.0");
     CHECK(j["command"] == "find");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["not"] == "utf-8");
@@ -636,4 +639,118 @@ TEST_CASE("find 顶层无权限 → 退出码 5") {
     }
     CHECK(r.exit_code == 5);
 #endif
+}
+
+TEST_CASE("§2.8 示例 6：inspect --control-characters 夹具 count=0") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"inspect", "--control-characters", kMainRel});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).find("Control chars:") != std::string::npos);
+    CHECK(strip_cr(r.out).find("Control chars: 0") != std::string::npos);
+}
+
+TEST_CASE("inspect --control-characters --json 夹具无控制字符") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"inspect", "--json", "--control-characters", kMainRel});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["version"] == "0.3.0");
+    CHECK(j["result"]["files"][0]["has_control_characters"] == false);
+    CHECK(j["result"]["files"][0]["control_character_count"] == 0);
+}
+
+TEST_CASE("-q inspect --control-characters 仍三列") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"inspect", "-q", "--control-characters", kMainRel});
+    CHECK(r.exit_code == 0);
+    const auto out = strip_cr(r.out);
+    CHECK(out.find("utf-8 lf") != std::string::npos);
+    CHECK(out.find("Control chars") == std::string::npos);
+}
+
+TEST_CASE("inspect --control-characters ESC 仍为 utf-8 count=1") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v03-esc.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const char raw[] = {'a', '\x1b', 'b', '\n'};
+        out.write(raw, sizeof(raw));
+    }
+    const auto r = run_encx({"inspect", "--json", "--control-characters", tmp.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
+    CHECK(j["result"]["files"][0]["has_control_characters"] == true);
+    CHECK(j["result"]["files"][0]["control_character_count"] == 1);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("inspect --control-characters NUL+ESC 为 binary count>=2") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v03-nul-esc.bin";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const unsigned char raw[] = {'h', 'i', 0x00, 0x1b, 'z'};
+        out.write(reinterpret_cast<const char*>(raw), sizeof(raw));
+    }
+    const auto r = run_encx({"inspect", "--json", "--control-characters", tmp.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["binary"] == true);
+    CHECK(j["result"]["files"][0]["encoding"].is_null());
+    CHECK(j["result"]["files"][0]["has_control_characters"] == true);
+    CHECK(j["result"]["files"][0]["control_character_count"] >= 2);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("inspect --control-characters TAB/LF/CR 不计") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v03-tab.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const char raw[] = {'a', '\t', 'b', '\r', '\n'};
+        out.write(raw, sizeof(raw));
+    }
+    const auto r = run_encx({"inspect", "--json", "--control-characters", tmp.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["control_character_count"] == 0);
+    CHECK(j["result"]["files"][0]["has_control_characters"] == false);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("inspect --control-characters UTF-8 C1 U+0080 计 1") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v03-c1.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const unsigned char raw[] = {0xc2, 0x80, 'a', '\n'};
+        out.write(reinterpret_cast<const char*>(raw), sizeof(raw));
+    }
+    const auto r = run_encx({"inspect", "--json", "--control-characters", tmp.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
+    CHECK(j["result"]["files"][0]["control_character_count"] == 1);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("inspect --control-characters DEL 计 1") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v03-del.txt";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const char raw[] = {'a', '\x7f', '\n'};
+        out.write(raw, sizeof(raw));
+    }
+    const auto r = run_encx({"inspect", "--json", "--control-characters", tmp.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["control_character_count"] == 1);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("find --control-characters → 退出码 2") {
+    const auto r = run_encx({"find", "--control-characters", kMainRel});
+    CHECK(r.exit_code == 2);
 }

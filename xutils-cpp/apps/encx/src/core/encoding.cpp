@@ -612,4 +612,89 @@ DetectResult detect(std::span<const std::byte> bytes) {
     return d;
 }
 
+bool is_reportable_control(char32_t cp) {
+    if (cp == 0x09 || cp == 0x0A || cp == 0x0D) {
+        return false;
+    }
+    if (cp <= 0x1F) {
+        return true;
+    }
+    if (cp == 0x7F) {
+        return true;
+    }
+    return cp >= 0x80 && cp <= 0x9F;
+}
+
+std::uint64_t count_control_characters(std::span<const std::byte> bytes, Encoding enc) {
+    auto count_raw = [](std::span<const std::byte> raw) -> std::uint64_t {
+        std::uint64_t n = 0;
+        for (const auto b : raw) {
+            if (is_reportable_control(static_cast<unsigned char>(b))) {
+                ++n;
+            }
+        }
+        return n;
+    };
+    auto next_cp = [](std::span<const std::byte> u8, std::size_t& i, char32_t& cp) -> bool {
+        if (i >= u8.size()) {
+            return false;
+        }
+        const unsigned char c0 = static_cast<unsigned char>(u8[i]);
+        if (c0 < 0x80) {
+            cp = c0;
+            ++i;
+            return true;
+        }
+        int need = 0;
+        if ((c0 & 0xe0) == 0xc0) {
+            need = 1;
+            cp = c0 & 0x1f;
+        } else if ((c0 & 0xf0) == 0xe0) {
+            need = 2;
+            cp = c0 & 0x0f;
+        } else if ((c0 & 0xf8) == 0xf0) {
+            need = 3;
+            cp = c0 & 0x07;
+        } else {
+            return false;
+        }
+        if (i + static_cast<std::size_t>(need) >= u8.size()) {
+            return false;
+        }
+        ++i;
+        for (int n = 0; n < need; ++n) {
+            const unsigned char cx = static_cast<unsigned char>(u8[i]);
+            if ((cx & 0xc0) != 0x80) {
+                return false;
+            }
+            cp = (cp << 6) | (cx & 0x3f);
+            ++i;
+        }
+        return true;
+    };
+
+    if (is_text_encoding(enc)) {
+        const auto decoded = decode_to_utf8(bytes, enc);
+        if (decoded.ok) {
+            const auto utf8_bytes = std::span<const std::byte>(
+                reinterpret_cast<const std::byte*>(decoded.utf8.data()), decoded.utf8.size());
+            std::size_t i = 0;
+            std::uint64_t n = 0;
+            while (i < utf8_bytes.size()) {
+                const std::size_t before = i;
+                char32_t cp = 0;
+                if (!next_cp(utf8_bytes, i, cp)) {
+                    cp = static_cast<unsigned char>(utf8_bytes[before]);
+                    i = before + 1;
+                }
+                if (is_reportable_control(cp)) {
+                    ++n;
+                }
+            }
+            return n;
+        }
+    }
+    return count_raw(bytes);
+}
+
 }  // namespace encx::core

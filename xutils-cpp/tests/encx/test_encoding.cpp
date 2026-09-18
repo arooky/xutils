@@ -126,3 +126,26 @@ TEST_CASE("utf-8 与 utf-8-bom 编码字节不同") {
     CHECK(*a != *b);
     CHECK(b->size() == a->size() + 3);
 }
+
+TEST_CASE("TAB/LF/CR 不是 reportable control") {
+    CHECK_FALSE(encx::core::is_reportable_control(U'\t'));
+    CHECK_FALSE(encx::core::is_reportable_control(U'\n'));
+    CHECK_FALSE(encx::core::is_reportable_control(U'\r'));
+    CHECK(encx::core::is_reportable_control(U'\0'));
+    CHECK(encx::core::is_reportable_control(U'\x1b'));
+    CHECK(encx::core::is_reportable_control(U'\x7f'));
+    CHECK(encx::core::is_reportable_control(0x80));
+    CHECK_FALSE(encx::core::is_reportable_control(U'A'));
+}
+
+TEST_CASE("count_control_characters UTF-8 续字节不当 C1") {
+    // "中" UTF-8 E4 B8 AD — 续字节 0xB8/0xAD 若按原始字节会误计
+    const auto utf8 = bytes_of("中\n");
+    CHECK(encx::core::count_control_characters(utf8, Encoding::Utf8) == 0);
+    std::vector<std::byte> esc{std::byte{'a'}, std::byte{0x1b}, std::byte{'\n'}};
+    CHECK(encx::core::count_control_characters(esc, Encoding::Utf8) == 1);
+    std::vector<std::byte> c1{std::byte{0xc2}, std::byte{0x80}};
+    CHECK(encx::core::count_control_characters(c1, Encoding::Utf8) == 1);
+    std::vector<std::byte> nul{std::byte{'h'}, std::byte{'i'}, std::byte{0}, std::byte{0x1b}, std::byte{'z'}};
+    CHECK(encx::core::count_control_characters(nul, Encoding::Binary) >= 2);
+}

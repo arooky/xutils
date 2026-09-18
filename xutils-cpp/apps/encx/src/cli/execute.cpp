@@ -56,7 +56,7 @@ output::FileReport fail_file(std::string path, std::string code, std::string mes
 
 output::FileReport inspect_bytes(std::string path, const std::vector<std::byte>& bytes,
                                 const std::optional<std::string>& expect_encoding,
-                                const std::optional<std::string>& expect_newline) {
+                                const std::optional<std::string>& expect_newline, bool control_characters) {
     output::FileReport f;
     f.path = std::move(path);
     f.size = bytes.size();
@@ -74,6 +74,12 @@ output::FileReport inspect_bytes(std::string path, const std::vector<std::byte>&
         f.binary = true;
     } else {
         f.encoding = std::nullopt;
+    }
+
+    if (control_characters) {
+        f.report_controls = true;
+        f.control_character_count = core::count_control_characters(bytes, d.encoding);
+        f.has_control_characters = f.control_character_count > 0;
     }
 
     if (expect_encoding) {
@@ -138,7 +144,7 @@ bool resolve_from(const core::DetectResult& d, const std::optional<Encoding>& fr
 
 output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths,
                             const std::optional<std::string>& expect_encoding,
-                            const std::optional<std::string>& expect_newline) {
+                            const std::optional<std::string>& expect_newline, bool control_characters) {
     output::Report report;
     report.command = "inspect";
     if (paths.empty()) {
@@ -160,7 +166,7 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
     for (const auto& p : paths) {
         if (p == "-") {
             auto read = core::read_stdin_bytes();
-            auto f = inspect_bytes("-", read.bytes, expect_encoding, expect_newline);
+            auto f = inspect_bytes("-", read.bytes, expect_encoding, expect_newline, control_characters);
             bump(report, f.exit_code);
             report.files.push_back(std::move(f));
             continue;
@@ -187,7 +193,7 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
                 report.files.push_back(std::move(f));
                 continue;
             }
-            auto f = inspect_bytes(item.display, read.bytes, expect_encoding, expect_newline);
+            auto f = inspect_bytes(item.display, read.bytes, expect_encoding, expect_newline, control_characters);
             bump(report, f.exit_code);
             report.files.push_back(std::move(f));
         }
@@ -455,7 +461,7 @@ output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::s
                 report.files.push_back(std::move(f));
                 continue;
             }
-            auto f = inspect_bytes(item.display, read.bytes, std::nullopt, std::nullopt);
+            auto f = inspect_bytes(item.display, read.bytes, std::nullopt, std::nullopt, false);
             // 命中：canonical 不是无 BOM 的 utf-8（含 utf-8-bom / binary / unknown）
             const bool hit = !f.encoding || *f.encoding != "utf-8";
             if (!hit) {
