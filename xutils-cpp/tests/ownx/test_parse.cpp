@@ -2,10 +2,12 @@
 
 #include <doctest/doctest.h>
 
+using ownx::core::HolderRecord;
 using ownx::core::ListenerRecord;
 using ownx::core::parse_port;
 using ownx::core::parse_proc_net_tcp_line;
 using ownx::core::sort_and_unique;
+using ownx::core::sort_and_unique_holders;
 
 TEST_CASE("parse_port 合法端口") {
     const auto a = parse_port("80");
@@ -72,5 +74,20 @@ TEST_CASE("sort_and_unique 按 pid family address") {
     CHECK(rows[0].family == "ipv4");
     CHECK(rows[1].pid == 10);
     CHECK(rows[1].family == "ipv6");
+    CHECK(rows[2].pid == 30);
+}
+
+TEST_CASE("sort_and_unique_holders 按 pid 去重") {
+    std::vector<HolderRecord> rows{
+        {30, "c"},
+        {10, "b"},
+        {10, "a"},
+        {20, "d"},
+    };
+    sort_and_unique_holders(rows);
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].pid == 10);
+    CHECK(rows[0].name == "a");
+    CHECK(rows[1].pid == 20);
     CHECK(rows[2].pid == 30);
 }

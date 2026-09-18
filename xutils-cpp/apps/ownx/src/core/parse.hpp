@@ -15,6 +15,11 @@ struct ListenerRecord {
     std::string family;
 };
 
+struct HolderRecord {
+    std::uint32_t pid = 0;
+    std::string name;
+};
+
 struct ParsePortResult {
     bool ok = false;
     std::uint16_t port = 0;
@@ -37,5 +42,8 @@ std::optional<ProcTcpRow> parse_proc_net_tcp_line(std::string_view line, bool ip
 
 // 按 pid 升序、family（ipv4 先于 ipv6）、address 字典序；同 pid+family+address 去重。
 void sort_and_unique(std::vector<ListenerRecord>& listeners);
+
+// 按 pid 升序、name 字典序；同 pid 去重。
+void sort_and_unique_holders(std::vector<HolderRecord>& holders);
 
 }  // namespace ownx::core

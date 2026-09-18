@@ -7,9 +7,12 @@
 #include <string>
 
 namespace ownx::cli {
+namespace {
 
-output::QueryResult exec_query(const GlobalOptions& opts) {
+output::QueryResult exec_port(const GlobalOptions& opts) {
     output::QueryResult report;
+    report.kind = output::QueryKind::Port;
+    report.command = "ownx";
 
     if (opts.port_text.empty()) {
         report.exit_code = core::kExitUsage;
@@ -59,6 +62,62 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
 
     report.exit_code = core::kExitOk;
     return report;
+}
+
+output::QueryResult exec_file(const GlobalOptions& opts) {
+    output::QueryResult report;
+    report.kind = output::QueryKind::File;
+    report.command = "file";
+    report.path = opts.path_text;
+
+    if (opts.path_text.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少路径"};
+        return report;
+    }
+
+    const auto snap = core::take_file_snapshot(opts.path_text);
+    report.platform = snap.platform;
+    if (!snap.ok) {
+        report.exit_code = snap.exit_code;
+        report.error = output::ErrorInfo{snap.error_code, snap.error_message};
+        return report;
+    }
+
+    report.holders = snap.holders;
+    report.holder_count = static_cast<int>(report.holders.size());
+    if (report.holders.empty()) {
+        report.exit_code = core::kExitNo;
+        report.error = output::ErrorInfo{"no_holder", "没有进程占用该文件"};
+        return report;
+    }
+
+    bool any_pid = false;
+    for (const auto& h : report.holders) {
+        if (h.pid != 0) {
+            any_pid = true;
+            break;
+        }
+    }
+    if (!any_pid) {
+        report.exit_code = core::kExitPermission;
+        report.error = output::ErrorInfo{"permission_denied", "无法解析占用该文件的进程"};
+        report.holders.clear();
+        report.holder_count = 0;
+        return report;
+    }
+
+    report.exit_code = core::kExitOk;
+    return report;
+}
+
+}  // namespace
+
+output::QueryResult exec_query(const GlobalOptions& opts) {
+    if (opts.mode == QueryMode::File) {
+        return exec_file(opts);
+    }
+    return exec_port(opts);
 }
 
 }  // namespace ownx::cli

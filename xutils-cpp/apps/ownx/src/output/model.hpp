@@ -14,11 +14,18 @@ struct ErrorInfo {
     std::string message;
 };
 
+enum class QueryKind { Port, File };
+
 struct QueryResult {
+    QueryKind kind = QueryKind::Port;
+    std::string command = "ownx";
     std::string platform;
     std::uint16_t port = 0;
     int listener_count = 0;
     std::vector<core::ListenerRecord> listeners;
+    std::string path;
+    int holder_count = 0;
+    std::vector<core::HolderRecord> holders;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
 };

@@ -1878,7 +1878,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.1\.0' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.2\.0' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -1898,6 +1898,10 @@ if ($needOwnx) {
                 $o.ok -eq $false -and $o.tool -eq 'ownx' -and $o.command -eq 'ownx' -and
                     $o.error.code -eq 'no_listener'
             }
+
+        Invoke-Case -Name 'port 别名无人听退出 1' -Exe $Ownx -Expect 1 `
+            -CliArgs @('port', "$idlePort") `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
     }
     else {
         Invoke-Case -Name '无人听退出 1' -Exe $Ownx -Expect 1 `
@@ -1906,6 +1910,10 @@ if ($needOwnx) {
 
         Invoke-Case -Name '--json envelope 无人听' -Exe $Ownx -Expect 1 `
             -CliArgs @('--json', '1') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+
+        Invoke-Case -Name 'port 别名无人听退出 1' -Exe $Ownx -Expect 1 `
+            -CliArgs @('port', '1') `
             -RequiresPath $Ownx -SkipReason $OwnxSkipReason
     }
 
@@ -1922,10 +1930,75 @@ if ($needOwnx) {
                     $o.ok -eq $true -and $o.tool -eq 'ownx' -and
                         $o.result.port -eq $ownxPort -and $o.result.listener_count -ge 1
                 }
+
+            Invoke-Case -Name 'port 别名 JSON 本机监听退出 0' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--json', 'port', "$ownxPort") `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $true -and $o.tool -eq 'ownx' -and $o.command -eq 'ownx' -and
+                        $o.result.port -eq $ownxPort -and $o.result.listener_count -ge 1 -and
+                        ($null -eq $o.result.PSObject.Properties['holders'])
+                }
         }
         finally {
             $ownxListener.Stop()
         }
+    }
+    else {
+        Invoke-Case -Name '本机监听退出 0' -Exe $Ownx -Expect 0 `
+            -CliArgs @('--json', '1') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+        Invoke-Case -Name 'port 别名 JSON 本机监听退出 0' -Exe $Ownx -Expect 0 `
+            -CliArgs @('--json', 'port', '1') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+    }
+
+    Invoke-Case -Name 'file 不存在退出 4' -Exe $Ownx -Expect 4 `
+        -CliArgs @('file', '__ownx_no_such_file__') `
+        -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+
+    if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
+        $ownxFree = Join-Path ([System.IO.Path]::GetTempPath()) ("ownx-smoke-free-{0}.tmp" -f [guid]::NewGuid().ToString('N'))
+        [System.IO.File]::WriteAllText($ownxFree, 'ownx')
+        try {
+            Invoke-Case -Name 'file 无人占用退出 1' -Exe $Ownx -Expect 1 `
+                -CliArgs @('--json', 'file', $ownxFree) `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $false -and $o.command -eq 'file' -and $o.error.code -eq 'no_holder'
+                }
+        }
+        finally {
+            Remove-Item -LiteralPath $ownxFree -ErrorAction SilentlyContinue
+        }
+
+        $ownxHeld = Join-Path ([System.IO.Path]::GetTempPath()) ("ownx-smoke-hold-{0}.tmp" -f [guid]::NewGuid().ToString('N'))
+        [System.IO.File]::WriteAllText($ownxHeld, 'ownx')
+        $ownxFs = $null
+        try {
+            $ownxFs = [System.IO.File]::Open($ownxHeld, 'Open', 'ReadWrite', 'ReadWrite')
+            Invoke-Case -Name 'file 占用退出 0' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--json', 'file', $ownxHeld) `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $true -and $o.command -eq 'file' -and $o.result.holder_count -ge 1
+                }
+        }
+        finally {
+            if ($ownxFs) { $ownxFs.Dispose() }
+            Remove-Item -LiteralPath $ownxHeld -ErrorAction SilentlyContinue
+        }
+    }
+    else {
+        Invoke-Case -Name 'file 无人占用退出 1' -Exe $Ownx -Expect 1 `
+            -CliArgs @('--json', 'file', '__ownx_no_such_file__') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+        Invoke-Case -Name 'file 占用退出 0' -Exe $Ownx -Expect 0 `
+            -CliArgs @('--json', 'file', '__ownx_no_such_file__') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
     }
 }
 

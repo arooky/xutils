@@ -13,9 +13,11 @@
 #include <iphlpapi.h>
 #include <tlhelp32.h>
 #include <windows.h>
+#include <RestartManager.h>
 
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -34,6 +36,40 @@ std::string wide_to_utf8(std::wstring_view w) {
     std::string out(static_cast<std::size_t>(needed), '\0');
     WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), needed, nullptr, nullptr);
     return out;
+}
+
+std::wstring utf8_to_wide(std::string_view s) {
+    if (s.empty()) {
+        return {};
+    }
+    const int needed = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    if (needed <= 0) {
+        return {};
+    }
+    std::wstring out(static_cast<std::size_t>(needed), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), out.data(), needed);
+    return out;
+}
+
+std::wstring full_path_wide(const std::wstring& path) {
+    const DWORD n = GetFullPathNameW(path.c_str(), 0, nullptr, nullptr);
+    if (n == 0) {
+        return path;
+    }
+    std::wstring out(n, L'\0');
+    const DWORD copied = GetFullPathNameW(path.c_str(), n, out.data(), nullptr);
+    if (copied == 0) {
+        return path;
+    }
+    out.resize(copied);
+    return out;
+}
+
+void file_fail(FileSnapshot& s, const char* code, const std::string& message, int exit_code) {
+    s.ok = false;
+    s.error_code = code;
+    s.error_message = message;
+    s.exit_code = exit_code;
 }
 
 std::unordered_map<std::uint32_t, std::string> process_names() {
@@ -164,6 +200,85 @@ Snapshot take_snapshot(std::uint16_t port) {
 
     WSACleanup();
     sort_and_unique(s.listeners);
+    s.ok = true;
+    return s;
+}
+
+FileSnapshot take_file_snapshot(std::string_view path) {
+    FileSnapshot s;
+    s.platform = "windows";
+    s.path = std::string(path);
+    if (s.path.empty()) {
+        file_fail(s, "usage_error", "缺少路径", kExitUsage);
+        return s;
+    }
+
+    const std::wstring wpath = utf8_to_wide(s.path);
+    const DWORD attr = GetFileAttributesW(wpath.c_str());
+    if (attr == INVALID_FILE_ATTRIBUTES) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_ACCESS_DENIED) {
+            file_fail(s, "permission_denied", "没有权限读取该文件", kExitPermission);
+            return s;
+        }
+        file_fail(s, "not_found", "找不到文件 " + s.path, kExitNotFound);
+        return s;
+    }
+
+    const std::wstring full = full_path_wide(wpath);
+    DWORD session = 0;
+    WCHAR session_key[CCH_RM_SESSION_KEY + 1]{};
+    DWORD rm = RmStartSession(&session, 0, session_key);
+    if (rm != ERROR_SUCCESS) {
+        file_fail(s, "permission_denied", "无法读取文件占用信息", kExitPermission);
+        return s;
+    }
+
+    const wchar_t* files[] = {full.c_str()};
+    rm = RmRegisterResources(session, 1, files, 0, nullptr, 0, nullptr);
+    if (rm != ERROR_SUCCESS) {
+        RmEndSession(session);
+        if (rm == ERROR_ACCESS_DENIED) {
+            file_fail(s, "permission_denied", "无法读取文件占用信息", kExitPermission);
+        } else {
+            file_fail(s, "permission_denied", "无法读取文件占用信息", kExitPermission);
+        }
+        return s;
+    }
+
+    UINT needed = 0;
+    UINT count = 0;
+    DWORD reboot = 0;
+    rm = RmGetList(session, &needed, &count, nullptr, &reboot);
+    std::vector<RM_PROCESS_INFO> infos;
+    if (rm == ERROR_MORE_DATA) {
+        count = needed;
+        infos.resize(count);
+        rm = RmGetList(session, &needed, &count, infos.data(), &reboot);
+        if (rm == ERROR_MORE_DATA) {
+            count = needed;
+            infos.assign(count, RM_PROCESS_INFO{});
+            rm = RmGetList(session, &needed, &count, infos.data(), &reboot);
+        }
+    }
+    RmEndSession(session);
+    if (rm != ERROR_SUCCESS) {
+        file_fail(s, "permission_denied", "无法读取文件占用信息", kExitPermission);
+        return s;
+    }
+
+    const auto names = process_names();
+    s.holders.reserve(count);
+    for (UINT i = 0; i < count; ++i) {
+        HolderRecord h;
+        h.pid = infos[i].Process.dwProcessId;
+        const auto it = names.find(h.pid);
+        if (it != names.end()) {
+            h.name = it->second;
+        }
+        s.holders.push_back(std::move(h));
+    }
+    sort_and_unique_holders(s.holders);
     s.ok = true;
     return s;
 }

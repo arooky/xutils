@@ -187,4 +187,16 @@ void sort_and_unique(std::vector<ListenerRecord>& listeners) {
                     listeners.end());
 }
 
+void sort_and_unique_holders(std::vector<HolderRecord>& holders) {
+    std::sort(holders.begin(), holders.end(), [](const HolderRecord& a, const HolderRecord& b) {
+        if (a.pid != b.pid) {
+            return a.pid < b.pid;
+        }
+        return a.name < b.name;
+    });
+    holders.erase(std::unique(holders.begin(), holders.end(),
+                              [](const HolderRecord& a, const HolderRecord& b) { return a.pid == b.pid; }),
+                  holders.end());
+}
+
 }  // namespace ownx::core

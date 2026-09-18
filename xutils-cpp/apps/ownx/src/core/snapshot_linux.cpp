@@ -14,6 +14,8 @@
 
 #ifndef _WIN32
 #include <dirent.h>
+#include <errno.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -148,7 +150,99 @@ Snapshot take_snapshot(std::uint16_t port) {
     (void)port;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.1 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.2 仅支持 Windows 与 Linux";
+    s.exit_code = kExitInvalid;
+    return s;
+#endif
+}
+
+FileSnapshot take_file_snapshot(std::string_view path) {
+    FileSnapshot s;
+#if defined(__linux__)
+    s.platform = "linux";
+    s.path = std::string(path);
+    if (s.path.empty()) {
+        s.error_code = "usage_error";
+        s.error_message = "缺少路径";
+        s.exit_code = kExitUsage;
+        return s;
+    }
+
+    struct stat target {};
+    if (stat(s.path.c_str(), &target) != 0) {
+        if (errno == ENOENT || errno == ENOTDIR) {
+            s.error_code = "not_found";
+            s.error_message = "找不到文件 " + s.path;
+            s.exit_code = kExitNotFound;
+            return s;
+        }
+        s.error_code = "permission_denied";
+        s.error_message = errno == EACCES ? "没有权限读取该文件" : "无法读取文件占用信息";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    DIR* proc = opendir("/proc");
+    if (proc == nullptr) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取 /proc";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    while (dirent* ent = readdir(proc)) {
+        if (!is_digits(ent->d_name)) {
+            continue;
+        }
+        const auto pid = static_cast<std::uint32_t>(std::strtoul(ent->d_name, nullptr, 10));
+        const std::string fd_dir = "/proc/" + std::string(ent->d_name) + "/fd";
+        DIR* fds = opendir(fd_dir.c_str());
+        if (fds == nullptr) {
+            continue;
+        }
+        bool matched = false;
+        while (dirent* fdent = readdir(fds)) {
+            if (fdent->d_name[0] == '.') {
+                continue;
+            }
+            const std::string linkpath = fd_dir + "/" + fdent->d_name;
+            char target_buf[4096]{};
+            const ssize_t n = readlink(linkpath.c_str(), target_buf, sizeof(target_buf) - 1);
+            if (n <= 0) {
+                continue;
+            }
+            target_buf[n] = '\0';
+            const std::string_view tgt{target_buf};
+            if (tgt.rfind("socket:", 0) == 0 || tgt.rfind("pipe:", 0) == 0 ||
+                tgt.rfind("anon_inode:", 0) == 0) {
+                continue;
+            }
+            struct stat st {};
+            if (stat(linkpath.c_str(), &st) != 0) {
+                continue;
+            }
+            if (st.st_dev == target.st_dev && st.st_ino == target.st_ino) {
+                matched = true;
+                break;
+            }
+        }
+        closedir(fds);
+        if (matched) {
+            HolderRecord h;
+            h.pid = pid;
+            h.name = read_comm(pid);
+            s.holders.push_back(std::move(h));
+        }
+    }
+    closedir(proc);
+    sort_and_unique_holders(s.holders);
+    s.ok = true;
+    return s;
+#else
+    (void)path;
+    s.platform = "unknown";
+    s.error_code = "unsupported_platform";
+    s.error_message = "ownx v0.2 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif

@@ -13,6 +13,7 @@
 #endif
 
 #include <cstdlib>
+#include <string>
 
 namespace ownx::output {
 namespace {
@@ -21,11 +22,14 @@ nlohmann::json error_json(const ErrorInfo& e) {
     return nlohmann::json{{"code", e.code}, {"message", e.message}};
 }
 
-nlohmann::json envelope(bool ok, const nlohmann::json& result, const std::optional<ErrorInfo>& err) {
+nlohmann::json envelope(const char* command, bool ok, const nlohmann::json& result,
+                        const std::optional<ErrorInfo>& err) {
     nlohmann::json body;
     body["tool"] = ownx::kToolName;
     body["version"] = ownx::kToolVersion;
-    body["command"] = "ownx";
+    // 用 const char* 赋 command：MSVC 下 nlohmann 对 string_view/std::string
+    // 赋值会把 "ownx"/"file" 序列化成 "\u0000wnx"/"\u0000ile"。
+    body["command"] = command == nullptr ? "ownx" : command;
     body["ok"] = ok;
     body["result"] = result;
     if (err) {
@@ -60,6 +64,22 @@ bool color_on(const RenderOptions& opts) {
 }
 
 nlohmann::json result_json(const QueryResult& report) {
+    if (report.kind == QueryKind::File) {
+        nlohmann::json holders = nlohmann::json::array();
+        for (const auto& h : report.holders) {
+            holders.push_back(nlohmann::json{
+                {"pid", h.pid},
+                {"name", h.name},
+            });
+        }
+        return nlohmann::json{
+            {"platform", report.platform},
+            {"path", report.path},
+            {"holder_count", report.holder_count},
+            {"holders", std::move(holders)},
+        };
+    }
+
     nlohmann::json listeners = nlohmann::json::array();
     for (const auto& l : report.listeners) {
         listeners.push_back(nlohmann::json{
@@ -79,17 +99,20 @@ nlohmann::json result_json(const QueryResult& report) {
 
 }  // namespace
 
-void write_error_envelope(std::ostream& out, std::string_view code, std::string_view message) {
-    dump(out, envelope(false, nullptr, ErrorInfo{std::string(code), std::string(message)}));
+void write_error_envelope(std::ostream& out, std::string_view command, std::string_view code,
+                          std::string_view message) {
+    const char* cmd = command == "file" ? "file" : "ownx";
+    dump(out, envelope(cmd, false, nullptr, ErrorInfo{std::string(code), std::string(message)}));
 }
 
 void write_query(std::ostream& out, std::ostream& err, const QueryResult& report, const RenderOptions& opts) {
+    const char* cmd = report.command == "file" ? "file" : "ownx";
     if (opts.json) {
         if (report.exit_code != 0) {
-            dump(out, envelope(false, nullptr, report.error));
+            dump(out, envelope(cmd, false, nullptr, report.error));
             return;
         }
-        dump(out, envelope(true, result_json(report), std::nullopt));
+        dump(out, envelope(cmd, true, result_json(report), std::nullopt));
         return;
     }
 
@@ -101,26 +124,41 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     }
 
     if (!opts.quiet && opts.verbose > 1) {
-        err << "listener_count=" << report.listener_count << " platform=" << report.platform << '\n';
+        if (report.kind == QueryKind::File) {
+            err << "holder_count=" << report.holder_count << " platform=" << report.platform << '\n';
+        } else {
+            err << "listener_count=" << report.listener_count << " platform=" << report.platform << '\n';
+        }
     }
 
     const bool with_name = !opts.quiet;
-    const bool with_addr = !opts.quiet && opts.verbose > 0;
+    const bool with_addr = !opts.quiet && opts.verbose > 0 && report.kind == QueryKind::Port;
     const bool color = with_name && color_on(opts);
-    for (const auto& l : report.listeners) {
-        out << l.pid;
+
+    auto write_row = [&](std::uint32_t pid, const std::string& name, const std::string& address) {
+        out << pid;
         if (with_name) {
             out << '\t';
             if (color) {
-                out << "\x1b[32m" << l.name << "\x1b[0m";
+                out << "\x1b[32m" << name << "\x1b[0m";
             } else {
-                out << l.name;
+                out << name;
             }
         }
         if (with_addr) {
-            out << '\t' << l.address;
+            out << '\t' << address;
         }
         out << '\n';
+    };
+
+    if (report.kind == QueryKind::File) {
+        for (const auto& h : report.holders) {
+            write_row(h.pid, h.name, {});
+        }
+        return;
+    }
+    for (const auto& l : report.listeners) {
+        write_row(l.pid, l.name, l.address);
     }
 }
 

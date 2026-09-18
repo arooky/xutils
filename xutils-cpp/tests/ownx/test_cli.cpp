@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -23,6 +24,7 @@
 #include <windows.h>
 #else
 #include <arpa/inet.h>
+#include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -320,12 +322,14 @@ std::string unused_port_text() {
 
 }  // namespace
 
-TEST_CASE("--help 含两条示例与退出码表") {
+TEST_CASE("--help 含四条示例与退出码表") {
     const auto r = run_ownx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
     CHECK(out.find(std::string(ownx::cli::kExampleIdle)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExampleJson)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExamplePort)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleFile)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
     CHECK(out.find("portcheck") != std::string::npos);
 }
@@ -345,7 +349,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
     const auto r = run_ownx({"--json", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.1.0");
+    CHECK(j["version"] == "0.2.0");
     CHECK(j["command"] == "ownx");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -361,7 +365,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_ownx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("ownx 0.1.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("ownx 0.2.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -426,6 +430,128 @@ TEST_CASE("本机 bind 后找到监听者退出 0") {
             CHECK(item["name"].is_string());
             CHECK(item["address"].is_string());
             CHECK(item["family"] == "ipv4");
+        }
+    }
+    CHECK(found);
+}
+
+TEST_CASE("示例 3：ownx port 1") {
+    const auto r = run_ownx({"port", "1"});
+    if (r.exit_code == 1) {
+        CHECK(strip_cr(r.out).empty());
+        CHECK(strip_cr(r.err).find("没有进程监听 TCP 端口 1") != std::string::npos);
+    } else {
+        CHECK(r.exit_code == 0);
+        CHECK_FALSE(strip_cr(r.out).empty());
+    }
+}
+
+TEST_CASE("示例 4：ownx file 不存在") {
+    const auto r = run_ownx({"file", "__ownx_no_such_file__"});
+    REQUIRE(r.exit_code == 4);
+    CHECK(strip_cr(r.out).empty());
+    CHECK(strip_cr(r.err).find("找不到文件 __ownx_no_such_file__") != std::string::npos);
+}
+
+TEST_CASE("ownx --json file 不存在 envelope") {
+    const auto r = run_ownx({"--json", "file", "__ownx_no_such_file__"});
+    REQUIRE(r.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "ownx");
+    CHECK(j["version"] == "0.2.0");
+    CHECK(j["command"] == "file");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "not_found");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx port 别名 JSON 与平坦式同 schema") {
+    const auto port = unused_port_text();
+    const auto r = run_ownx({"--json", "port", port});
+    REQUIRE(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "ownx");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "no_listener");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx port 本机 bind 后找到监听者") {
+    auto l = bind_loopback();
+    REQUIRE(l.ok);
+    const auto r = run_ownx({"--json", "port", std::to_string(l.port)});
+    close_loopback(l);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["command"] == "ownx");
+    CHECK(j["result"].contains("listeners"));
+    CHECK_FALSE(j["result"].contains("holders"));
+    CHECK(j["result"]["port"].get<int>() == static_cast<int>(l.port));
+}
+
+TEST_CASE("ownx port 缺参与多余参数退出 2") {
+    CHECK(run_ownx({"port"}).exit_code == 2);
+    CHECK(run_ownx({"port", "1", "2"}).exit_code == 2);
+    CHECK(run_ownx({"file"}).exit_code == 2);
+    CHECK(run_ownx({"file", "a", "b"}).exit_code == 2);
+}
+
+TEST_CASE("ownx port 非法端口退出 3") {
+    CHECK(run_ownx({"port", "0"}).exit_code == 3);
+}
+
+TEST_CASE("临时文件无人占用退出 1 no_holder") {
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("ownx-free-" + std::to_string(current_pid()) + ".tmp");
+    {
+        std::ofstream out(path, std::ios::binary);
+        REQUIRE(out.good());
+        out << "ownx";
+    }
+    const auto r = run_ownx({"--json", "file", path.string()});
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    REQUIRE(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "file");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "no_holder");
+    CHECK(j["error"]["code"] != "no_listener");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("打开临时文件后找到占用者退出 0") {
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("ownx-hold-" + std::to_string(current_pid()) + ".tmp");
+#ifdef _WIN32
+    HANDLE h = CreateFileW(path.wstring().c_str(), GENERIC_READ | GENERIC_WRITE,
+                           FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS,
+                           FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(h != INVALID_HANDLE_VALUE);
+    const auto r = run_ownx({"--json", "file", path.string()});
+    CloseHandle(h);
+#else
+    const int fd = ::open(path.string().c_str(), O_RDWR | O_CREAT, 0600);
+    REQUIRE(fd >= 0);
+    const auto r = run_ownx({"--json", "file", path.string()});
+    ::close(fd);
+#endif
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["command"] == "file");
+    CHECK(j["result"].contains("holders"));
+    CHECK_FALSE(j["result"].contains("listeners"));
+    CHECK(j["result"]["holder_count"].get<int>() >= 1);
+    bool found = false;
+    const auto self = current_pid();
+    for (const auto& item : j["result"]["holders"]) {
+        if (item["pid"].get<std::uint32_t>() == self) {
+            found = true;
+            CHECK(item["name"].is_string());
         }
     }
     CHECK(found);

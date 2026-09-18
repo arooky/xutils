@@ -76,6 +76,7 @@ int run(int argc, char** argv) {
 
     CLI::App app{std::string(kHelpDescription)};
     app.name("ownx");
+    app.require_subcommand(0, 1);
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "帮助");
     app.set_version_flag("-V,--version", std::string("ownx ") + ownx::kToolVersion);
@@ -83,7 +84,21 @@ int run(int argc, char** argv) {
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式：附 bind 地址（可叠加 -vv）");
-    app.add_option("port", opts.port_text, "TCP 端口（1–65535）")->required();
+    app.add_option("port", opts.port_text, "TCP 端口（1–65535）");
+
+    auto* port_cmd = app.add_subcommand("port", "查询谁在监听指定 TCP 端口（ownx <port> 的别名）");
+    port_cmd->add_option("port", opts.port_text, "TCP 端口（1–65535）")->required();
+    port_cmd->callback([&]() {
+        opts.mode = QueryMode::Port;
+        opts.command = "ownx";
+    });
+
+    auto* file_cmd = app.add_subcommand("file", "查询谁占用指定文件");
+    file_cmd->add_option("path", opts.path_text, "文件路径")->required();
+    file_cmd->callback([&]() {
+        opts.mode = QueryMode::File;
+        opts.command = "file";
+    });
 
     try {
         std::vector<char*> argv_ptr;
@@ -102,8 +117,9 @@ int run(int argc, char** argv) {
         std::cout << "ownx " << ownx::kToolVersion << '\n';
         return core::kExitOk;
     } catch (const CLI::ParseError& e) {
+        const char* cmd = opts.command.c_str();
         if (opts.json) {
-            output::write_error_envelope(std::cout, "usage_error", e.what());
+            output::write_error_envelope(std::cout, cmd, "usage_error", e.what());
         } else {
             std::cerr << "ownx: " << e.what() << '\n';
         }
@@ -112,7 +128,7 @@ int run(int argc, char** argv) {
 
     auto report = exec_query(opts);
     if (report.exit_code == core::kExitUsage && opts.json) {
-        output::write_error_envelope(std::cout, "usage_error",
+        output::write_error_envelope(std::cout, report.command, "usage_error",
                                      report.error ? report.error->message : "用法错误");
         return report.exit_code;
     }
