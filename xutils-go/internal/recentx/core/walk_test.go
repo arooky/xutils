@@ -35,6 +35,14 @@ func TestScanEmptyDir(t *testing.T) {
 	if out.Report == nil || out.Report.Count != 0 || len(out.Report.Files) != 0 {
 		t.Fatalf("空目录应 0 条：%+v", out.Report)
 	}
+	if out.Report.Group || out.Report.Groups != nil {
+		t.Fatalf("缺省 groups 应为 null：%+v", out.Report)
+	}
+
+	out = Scan(context.Background(), ScanRequest{Root: root, Group: true})
+	if out.ExitCode != ExitOK || !out.Report.Group || out.Report.Groups == nil || len(out.Report.Groups) != 0 {
+		t.Fatalf("空目录 --group 时 groups 应为 []：%+v", out.Report)
+	}
 }
 
 func TestScanMtimeOrderAndFilters(t *testing.T) {
@@ -205,5 +213,68 @@ func TestScanExclude(t *testing.T) {
 	out = Scan(context.Background(), ScanRequest{Root: root, MaxDepth: &zero, Exclude: []string{"top.txt"}})
 	if out.ExitCode != ExitOK || out.Report.Count != 0 {
 		t.Fatalf("exclude 先于深度：%+v", out.Report)
+	}
+}
+
+func TestScanGroupAfterFilters(t *testing.T) {
+	root := t.TempDir()
+	srcNew := filepath.Join(root, "src", "new.txt")
+	srcOld := filepath.Join(root, "src", "old.txt")
+	doc := filepath.Join(root, "docs", "note.md")
+	deep := filepath.Join(root, "src", "nested", "deep.txt")
+	writeFile(t, srcNew, "n")
+	writeFile(t, srcOld, "o")
+	writeFile(t, doc, "d")
+	writeFile(t, deep, "x")
+
+	now := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+	chtimes(t, srcNew, now.Add(-1*time.Second))
+	chtimes(t, doc, now.Add(-4*time.Second))
+	chtimes(t, srcOld, now.Add(-7*time.Second))
+	chtimes(t, deep, now.Add(-10*time.Second))
+
+	out := Scan(context.Background(), ScanRequest{Root: root, Now: now})
+	if out.Report.Group || out.Report.Groups != nil {
+		t.Fatalf("缺省不分组：%+v", out.Report)
+	}
+
+	out = Scan(context.Background(), ScanRequest{Root: root, Group: true, Now: now})
+	if out.ExitCode != ExitOK || !out.Report.Group || len(out.Report.Groups) < 2 {
+		t.Fatalf("group 应至少 src/docs：%+v", out.Report)
+	}
+	if out.Report.Count != 4 {
+		t.Fatalf("分组不改变 count：%+v", out.Report)
+	}
+	if filepath.Base(out.Report.Groups[0].Dir) != "src" {
+		t.Fatalf("最新在 src，第一组应为 src：%+v", out.Report.Groups)
+	}
+
+	top := 2
+	out = Scan(context.Background(), ScanRequest{Root: root, Group: true, Top: &top, Now: now})
+	if out.ExitCode != ExitOK || out.Report.Count != 2 {
+		t.Fatalf("全局 top=2：%+v", out.Report)
+	}
+	grouped := 0
+	for _, g := range out.Report.Groups {
+		grouped += g.Count
+	}
+	if grouped != 2 {
+		t.Fatalf("top 后再分组不是每组各 top：%+v", out.Report.Groups)
+	}
+
+	one := 1
+	out = Scan(context.Background(), ScanRequest{Root: root, Group: true, MaxDepth: &one, Now: now})
+	if containsBase(names(out.Report), "deep.txt") {
+		t.Fatalf("max-depth 1 不应含 nested：%+v", out.Report.Files)
+	}
+	if out.Report.Count != 3 {
+		t.Fatalf("max-depth 1 再分组应 3 条：%+v", out.Report)
+	}
+
+	out = Scan(context.Background(), ScanRequest{Root: root, Group: true, Exclude: []string{"docs"}, Now: now})
+	for _, g := range out.Report.Groups {
+		if filepath.Base(g.Dir) == "docs" {
+			t.Fatalf("exclude 先于分组：%+v", out.Report.Groups)
+		}
 	}
 }

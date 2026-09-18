@@ -3,6 +3,7 @@ package output
 import (
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/xutils/xutils-go/internal/recentx/core"
@@ -51,6 +52,9 @@ func FormatResult(report *core.RecentReport, quiet bool) string {
 	if report == nil {
 		return ""
 	}
+	if report.Group {
+		return formatGrouped(report, quiet)
+	}
 	var b strings.Builder
 	for i, it := range report.Files {
 		if i > 0 {
@@ -63,6 +67,32 @@ func FormatResult(report *core.RecentReport, quiet bool) string {
 		b.WriteString(it.Stamp)
 		b.WriteByte('\t')
 		b.WriteString(it.Path)
+	}
+	return b.String()
+}
+
+func formatGrouped(report *core.RecentReport, quiet bool) string {
+	if len(report.Groups) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	for i, g := range report.Groups {
+		if i > 0 {
+			b.WriteByte('\n')
+			b.WriteByte('\n')
+		}
+		b.WriteString(g.Dir)
+		for _, it := range g.Files {
+			b.WriteByte('\n')
+			name := filepath.Base(it.Path)
+			if quiet {
+				b.WriteString(name)
+				continue
+			}
+			b.WriteString(it.Stamp)
+			b.WriteByte('\t')
+			b.WriteString(name)
+		}
 	}
 	return b.String()
 }

@@ -30,6 +30,7 @@ func TestHelpAndVersion(t *testing.T) {
 		"recentx --json --top 3 samples/fixtures/tree",
 		"recentx --max-depth 1 samples/fixtures/tree",
 		"recentx --exclude build samples/fixtures/tree",
+		"recentx --group samples/fixtures/tree",
 		"扫描成功（含 0 条命中）",
 	} {
 		if !strings.Contains(out, s) {
@@ -37,7 +38,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "recentx 0.2.0" {
+	if exit != 0 || strings.TrimSpace(out) != "recentx 0.3.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -207,11 +208,14 @@ func TestJSONMaxDepthAndExclude(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.2.0" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
+	if env.Version != "0.3.0" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
 		t.Fatalf("max_depth：%+v", env)
 	}
 	if env.Result.Exclude != nil {
 		t.Fatalf("未指定 exclude 应为 null：%v", env.Result.Exclude)
+	}
+	if env.Result.Group || env.Result.Groups != nil {
+		t.Fatalf("未指定 group 应为 false/null：group=%v groups=%v", env.Result.Group, env.Result.Groups)
 	}
 	if env.Result.Count != 1 || filepath.Base(env.Result.Files[0].Path) != "top.txt" {
 		t.Fatalf("max-depth 0 结果：%+v", env.Result)
@@ -229,6 +233,97 @@ func TestJSONMaxDepthAndExclude(t *testing.T) {
 	}
 	if env.Result.Count != 1 || filepath.Base(env.Result.Files[0].Path) != "top.txt" {
 		t.Fatalf("exclude sub 结果：%+v", env.Result)
+	}
+}
+
+func TestJSONAndHumanGroup(t *testing.T) {
+	root := t.TempDir()
+	srcA := filepath.Join(root, "src", "a.txt")
+	srcB := filepath.Join(root, "src", "b.txt")
+	doc := filepath.Join(root, "docs", "n.md")
+	if err := os.MkdirAll(filepath.Dir(srcA), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(doc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(srcA, []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(srcB, []byte("b"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(doc, []byte("d"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	if err := os.Chtimes(srcA, now, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(doc, now.Add(-3*time.Second), now.Add(-3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(srcB, now.Add(-6*time.Second), now.Add(-6*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+
+	out, errb, exit := runCLI("--json", "--group", root)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || !env.Result.Group || len(env.Result.Groups) != 2 {
+		t.Fatalf("应 2 组：%+v", env.Result)
+	}
+	if env.Result.Count != 3 || env.Result.Groups[0].Count+env.Result.Groups[1].Count != 3 {
+		t.Fatalf("groups 应划分 files：%+v", env.Result)
+	}
+	if filepath.Base(env.Result.Groups[0].Dir) != "src" {
+		t.Fatalf("最新文件在 src，第一组应为 src：%+v", env.Result.Groups)
+	}
+
+	out, errb, exit = runCLI("--group", "-q", root)
+	if exit != 0 {
+		t.Fatalf("human exit=%d err=%q", exit, errb)
+	}
+	if strings.Contains(out, "\t") {
+		t.Fatalf("-q 不应含 mtime TAB：%q", out)
+	}
+	if !strings.Contains(out, filepath.Base(env.Result.Groups[0].Dir)) || !strings.Contains(out, "a.txt") {
+		t.Fatalf("quiet group 应含目录行与基名：%q", out)
+	}
+
+	out, errb, exit = runCLI("--json", "--group", "--top", "1", root)
+	if exit != 0 {
+		t.Fatalf("top group exit=%d err=%q out=%s", exit, errb, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.Count != 1 || len(env.Result.Groups) != 1 || env.Result.Groups[0].Count != 1 {
+		t.Fatalf("--top 1 后再分组应为全局 1 条：%+v", env.Result)
+	}
+	if filepath.Base(env.Result.Files[0].Path) != "a.txt" {
+		t.Fatalf("全局最新应为 a.txt：%+v", env.Result.Files)
+	}
+
+	out, errb, exit = runCLI("--json", "--group", "--exclude", "docs", root)
+	if exit != 0 {
+		t.Fatalf("exclude group exit=%d err=%q", exit, errb)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range env.Result.Groups {
+		if filepath.Base(g.Dir) == "docs" {
+			t.Fatalf("exclude docs 后不应再有该组：%+v", env.Result.Groups)
+		}
+	}
+	if env.Result.Count != 2 {
+		t.Fatalf("exclude docs 应剩 src 两文件：%+v", env.Result)
 	}
 }
 

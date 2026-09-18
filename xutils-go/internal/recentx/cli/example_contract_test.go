@@ -62,7 +62,7 @@ func linesSortedNewestFirst(t *testing.T, stdout string) {
 	}
 }
 
-// TestExampleContract 覆盖 --help 四条示例（设计文档 §2.5 / conventions §6）。
+// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.5 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	tree := fixtureTree(t)
 
@@ -86,7 +86,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "recentx" || env.Command != "recentx" || env.Version != "0.2.0" || !env.OK {
+		if env.Tool != "recentx" || env.Command != "recentx" || env.Version != "0.3.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -100,6 +100,9 @@ func TestExampleContract(t *testing.T) {
 		}
 		if env.Result.Count != len(env.Result.Files) {
 			t.Fatalf("count=%d files=%d", env.Result.Count, len(env.Result.Files))
+		}
+		if env.Result.Group || env.Result.Groups != nil {
+			t.Fatalf("无 --group 时 groups 应为 null：%+v", env.Result)
 		}
 		for i := 1; i < len(env.Result.Files); i++ {
 			cur := parseStamp(t, env.Result.Files[i].Stamp)
@@ -155,6 +158,59 @@ func TestExampleContract(t *testing.T) {
 		}
 		if strings.Contains(out, "release-notes.md") || strings.Contains(out, "app.tar.gz") {
 			t.Fatalf("build 内文件应被排除：%q", out)
+		}
+	})
+
+	t.Run("example5_group", func(t *testing.T) {
+		out, errb, exit := runCLI("--group", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Fatal("--group 在 tree 夹具上应有命中")
+		}
+		slashOut := filepath.ToSlash(out)
+		if !strings.Contains(slashOut, "/src") || !strings.Contains(slashOut, "/docs") {
+			t.Fatalf("应含 src 与 docs 两块：%q", out)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "\t") {
+				parts := strings.SplitN(line, "\t", 2)
+				if strings.ContainsAny(parts[1], `/\`) {
+					t.Fatalf("分组文件行应为基名：%q", line)
+				}
+			}
+		}
+
+		jout, errb, exit := runCLI("--json", "--group", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("json group 应 0，得到 %d out=%q err=%q", exit, jout, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(jout), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Result == nil || !env.Result.Group || env.Result.Groups == nil {
+			t.Fatalf("group JSON：%+v", env.Result)
+		}
+		if env.Result.Count != len(env.Result.Files) {
+			t.Fatalf("count 应等于 files：%d vs %d", env.Result.Count, len(env.Result.Files))
+		}
+		grouped := 0
+		var dirs []string
+		for _, g := range env.Result.Groups {
+			grouped += g.Count
+			if g.Count != len(g.Files) {
+				t.Fatalf("组 count：%+v", g)
+			}
+			dirs = append(dirs, filepath.ToSlash(g.Dir))
+		}
+		if grouped != env.Result.Count {
+			t.Fatalf("groups 应划分 files：grouped=%d count=%d", grouped, env.Result.Count)
+		}
+		joined := strings.Join(dirs, "\n")
+		if !strings.Contains(joined, "/src") || !strings.Contains(joined, "/docs") {
+			t.Fatalf("JSON 组应含 src 与 docs：%v", dirs)
 		}
 	})
 }

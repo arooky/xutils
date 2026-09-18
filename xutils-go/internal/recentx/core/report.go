@@ -10,7 +10,7 @@ import (
 
 const (
 	ToolName    = "recentx"
-	Version     = "0.2.0"
+	Version     = "0.3.0"
 	CommandName = "recentx"
 	MaxTop      = 10000
 )
@@ -47,6 +47,13 @@ type FileEntry struct {
 	Stamp string    `json:"mtime"`
 }
 
+// FileGroup 是 --group 时按立即父目录聚合的一块（设计文档 §2.2.3）。
+type FileGroup struct {
+	Dir   string      `json:"dir"`
+	Count int         `json:"count"`
+	Files []FileEntry `json:"files"`
+}
+
 // ScanError 是深层遍历中跳过的一项。
 type ScanError struct {
 	Path    string `json:"path"`
@@ -61,8 +68,10 @@ type RecentReport struct {
 	Top      *int        `json:"top"`
 	MaxDepth *int        `json:"max_depth"`
 	Exclude  []string    `json:"exclude"`
+	Group    bool        `json:"group"`
 	Count    int         `json:"count"`
 	Files    []FileEntry `json:"files"`
+	Groups   []FileGroup `json:"groups"`
 	Errors   []ScanError `json:"errors"`
 
 	VisitedFiles int      `json:"-"`
@@ -94,6 +103,7 @@ type ScanRequest struct {
 	Top       *int
 	MaxDepth  *int
 	Exclude   []string
+	Group     bool
 	Now       time.Time
 }
 

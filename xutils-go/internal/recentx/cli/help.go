@@ -19,7 +19,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨，最多 3 条
   recentx --json --top 3 samples/fixtures/tree
-  #   {"tool":"recentx","version":"0.2.0","command":"recentx","ok":true,...}
+  #   {"tool":"recentx","version":"0.3.0","command":"recentx","ok":true,...}
 
   # 只下到相对根深度 1
   recentx --max-depth 1 samples/fixtures/tree
@@ -28,6 +28,10 @@ const helpExamples = `示例：
   # 排除名为 build 的目录及其内容
   recentx --exclude build samples/fixtures/tree
   #   输出不含 build 子树                                                退出码 0
+
+  # 按父目录聚合
+  recentx --group samples/fixtures/tree
+  #   每个目录一块（目录路径一行，其下 mtime<TAB>基名）                    退出码 0
 
 退出码：
   0 扫描成功（含 0 条命中）

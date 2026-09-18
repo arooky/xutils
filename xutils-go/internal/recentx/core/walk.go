@@ -55,6 +55,10 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 	}
 	report.Files = selected
 	report.Count = len(selected)
+	if req.Group {
+		report.Group = true
+		report.Groups = GroupFiles(selected)
+	}
 
 	if len(report.Errors) > 0 {
 		return Outcome{

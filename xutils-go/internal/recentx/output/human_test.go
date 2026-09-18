@@ -1,6 +1,7 @@
 package output
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +29,46 @@ func TestFormatResult(t *testing.T) {
 	}
 	if FormatResult(&core.RecentReport{Files: []core.FileEntry{}}, false) != "" {
 		t.Fatal("无命中应输出空串")
+	}
+}
+
+func TestFormatResultGrouped(t *testing.T) {
+	mt := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+	src := filepath.Join("tree", "src")
+	docs := filepath.Join("tree", "docs")
+	newer := core.FormatMtime(mt)
+	older := core.FormatMtime(mt.Add(-2 * time.Second))
+	r := &core.RecentReport{
+		Group: true,
+		Files: []core.FileEntry{
+			{Path: filepath.Join(src, "main.cpp"), Stamp: newer},
+			{Path: filepath.Join(docs, "README.md"), Stamp: older},
+		},
+		Groups: []core.FileGroup{
+			{
+				Dir:   src,
+				Count: 1,
+				Files: []core.FileEntry{{Path: filepath.Join(src, "main.cpp"), Stamp: newer}},
+			},
+			{
+				Dir:   docs,
+				Count: 1,
+				Files: []core.FileEntry{{Path: filepath.Join(docs, "README.md"), Stamp: older}},
+			},
+		},
+	}
+	got := FormatResult(r, false)
+	want := src + "\n" + newer + "\tmain.cpp\n\n" + docs + "\n" + older + "\tREADME.md"
+	if got != want {
+		t.Fatalf("grouped=%q want %q", got, want)
+	}
+	got = FormatResult(r, true)
+	want = src + "\nmain.cpp\n\n" + docs + "\nREADME.md"
+	if got != want {
+		t.Fatalf("grouped quiet=%q want %q", got, want)
+	}
+	if FormatResult(&core.RecentReport{Group: true, Groups: []core.FileGroup{}}, false) != "" {
+		t.Fatal("分组 0 命中应输出空串")
 	}
 }
 
