@@ -5,7 +5,7 @@
 namespace proctree::cli {
 
 inline constexpr std::string_view kHelpDescription =
-    "proctree — 只读进程树查询（pstree 现代版）。不杀进程、不改优先级。";
+    "proctree — 只读进程树查询（pstree 现代版）。可选 --ancestors 从目标走到森林根。不杀进程、不改优先级。";
 
 inline constexpr std::string_view kExampleAll = "proctree";
 
@@ -13,11 +13,14 @@ inline constexpr std::string_view kExampleJson = "proctree --json";
 
 inline constexpr std::string_view kExampleName = "proctree --name proctree";
 
+inline constexpr std::string_view kExampleAncestors = "proctree --name proctree --ancestors";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   proctree
   proctree --json
   proctree --name proctree
+  proctree --name proctree --ancestors
 
 注意：
   Linux 内核将进程名（comm）限制为 15 字节（TASK_COMM_LEN=16 含 '\0'），

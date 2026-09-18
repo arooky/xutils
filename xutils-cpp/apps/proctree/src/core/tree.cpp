@@ -50,6 +50,42 @@ void apply_depth(TreeNode& n, int remaining, bool& truncated) {
     }
 }
 
+// 从目标沿 ppid 走到森林根；chain 自近到远为 parent、grandparent、…、root（不含目标）。
+TreeNode wrap_ancestors(TreeNode target_tree,
+                        const std::unordered_map<std::uint32_t, const ProcessRecord*>& by_pid,
+                        const std::unordered_set<std::uint32_t>& pids, std::vector<std::string>& warnings) {
+    const std::uint32_t target = target_tree.proc.pid;
+    std::vector<std::uint32_t> upward;
+    std::unordered_set<std::uint32_t> seen;
+    seen.insert(target);
+    std::uint32_t cur = target;
+    for (;;) {
+        const auto it = by_pid.find(cur);
+        if (it == by_pid.end()) {
+            break;
+        }
+        const ProcessRecord& r = *it->second;
+        if (r.ppid == r.pid || pids.count(r.ppid) == 0) {
+            break;
+        }
+        if (seen.count(r.ppid) != 0) {
+            warnings.push_back("检测到进程环，已将 pid=" + std::to_string(r.ppid) + " 升格为根");
+            break;
+        }
+        seen.insert(r.ppid);
+        upward.push_back(r.ppid);
+        cur = r.ppid;
+    }
+    TreeNode acc = std::move(target_tree);
+    for (std::uint32_t pid : upward) {
+        TreeNode parent;
+        parent.proc = *by_pid.at(pid);
+        parent.children.push_back(std::move(acc));
+        acc = std::move(parent);
+    }
+    return acc;
+}
+
 }  // namespace
 
 bool name_matches(std::string_view process_name, std::string_view query, bool windows_names) {
@@ -138,6 +174,9 @@ ForestResult build_forest(const std::vector<ProcessRecord>& records, const Query
             return out;
         }
         collect_from({*query.pid});
+        if (query.ancestors && !out.roots.empty()) {
+            out.roots[0] = wrap_ancestors(std::move(out.roots[0]), by_pid, pids, out.warnings);
+        }
     } else if (query.kind == QueryKind::Name) {
         std::vector<std::uint32_t> matches;
         const std::string_view q = query.name ? std::string_view(*query.name) : std::string_view{};
@@ -164,6 +203,11 @@ ForestResult build_forest(const std::vector<ProcessRecord>& records, const Query
         }
         std::sort(out.roots.begin(), out.roots.end(),
                   [](const TreeNode& a, const TreeNode& b) { return a.proc.pid < b.proc.pid; });
+        if (query.ancestors) {
+            for (auto& root : out.roots) {
+                root = wrap_ancestors(std::move(root), by_pid, pids, out.warnings);
+            }
+        }
     } else {
         collect_from(natural_roots);
         std::vector<std::uint32_t> leftover;

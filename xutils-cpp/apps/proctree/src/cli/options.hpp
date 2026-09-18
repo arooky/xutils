@@ -15,6 +15,7 @@ struct GlobalOptions {
     std::optional<std::uint32_t> pid;
     std::optional<std::string> name;
     std::optional<int> depth;
+    bool ancestors = false;
 };
 
 #ifdef _WIN32

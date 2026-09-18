@@ -103,7 +103,10 @@ nlohmann::json result_json(const QueryResult& report) {
     return nlohmann::json{
         {"platform", report.platform},
         {"query",
-         {{"kind", report.query.kind}, {"pid", opt_u32(report.query.pid)}, {"name", opt_str(report.query.name)}}},
+         {{"kind", report.query.kind},
+          {"pid", opt_u32(report.query.pid)},
+          {"name", opt_str(report.query.name)},
+          {"ancestors", report.query.ancestors}}},
         {"process_count", report.process_count},
         {"truncated", report.truncated},
         {"roots", std::move(roots)},
@@ -118,11 +121,21 @@ void write_pids(std::ostream& out, const core::TreeNode& n) {
 }
 
 void write_tree_line(std::ostream& out, const core::TreeNode& n, const std::string& prefix, bool last, bool is_root,
-                     bool color, bool verbose, bool windows) {
+                     bool color, bool verbose, bool windows, const QuerySpec& query) {
     if (!is_root) {
         out << prefix << (last ? "└── " : "├── ");
     }
-    if (color && is_root) {
+    bool highlight = false;
+    if (color) {
+        if (query.kind == "all") {
+            highlight = is_root;
+        } else if (query.pid) {
+            highlight = n.proc.pid == *query.pid;
+        } else if (query.name) {
+            highlight = core::name_matches(n.proc.name, *query.name, windows);
+        }
+    }
+    if (highlight) {
         out << "\x1b[32m" << n.proc.name << "\x1b[0m";
     } else {
         out << n.proc.name;
@@ -138,7 +151,8 @@ void write_tree_line(std::ostream& out, const core::TreeNode& n, const std::stri
 
     const std::string child_prefix = is_root ? std::string() : prefix + (last ? "    " : "│   ");
     for (std::size_t i = 0; i < n.children.size(); ++i) {
-        write_tree_line(out, n.children[i], child_prefix, i + 1 == n.children.size(), false, color, verbose, windows);
+        write_tree_line(out, n.children[i], child_prefix, i + 1 == n.children.size(), false, color, verbose, windows,
+                        query);
     }
 }
 
@@ -181,7 +195,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         if (opts.quiet) {
             write_pids(out, root);
         } else {
-            write_tree_line(out, root, "", true, true, color, verbose_path, windows);
+            write_tree_line(out, root, "", true, true, color, verbose_path, windows, report.query);
         }
     }
 }

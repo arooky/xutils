@@ -17,6 +17,7 @@ struct QuerySpec {
     std::string kind = "all";
     std::optional<std::uint32_t> pid;
     std::optional<std::string> name;
+    bool ancestors = false;
 };
 
 struct QueryResult {

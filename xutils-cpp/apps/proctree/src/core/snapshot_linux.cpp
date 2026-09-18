@@ -155,7 +155,7 @@ Snapshot take_snapshot() {
 #else
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "proctree v0.1 仅支持 Windows 与 Linux";
+    s.error_message = "proctree 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif

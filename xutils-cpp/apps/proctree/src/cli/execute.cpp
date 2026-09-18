@@ -16,6 +16,12 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
         report.error = output::ErrorInfo{"usage_error", "--pid 与 --name 不能同时使用"};
         return report;
     }
+    if (opts.ancestors && !opts.pid && !opts.name) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "--ancestors 必须与 --pid 或 --name 一起使用"};
+        return report;
+    }
+    report.query.ancestors = opts.ancestors;
     if (opts.pid) {
         q.kind = core::QueryKind::Pid;
         q.pid = opts.pid;
@@ -33,6 +39,7 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
         report.query.name = opts.name;
     }
     q.depth = opts.depth;
+    q.ancestors = opts.ancestors;
 
     const auto snap = core::take_snapshot();
     report.platform = snap.platform;

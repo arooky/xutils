@@ -7,7 +7,7 @@ target_link_libraries(proctree_tests PRIVATE proctree_core proctree_output docte
 file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." PROCTREE_REPO_ROOT)
 target_compile_definitions(proctree_tests PRIVATE
   PROCTREE_EXECUTABLE="$<TARGET_FILE:proctree>"
-  PROCTREE_VERSION="0.1.1"
+  PROCTREE_VERSION="0.2.0"
   PROCTREE_REPO_ROOT="${PROCTREE_REPO_ROOT}"
 )
 add_dependencies(proctree_tests proctree)

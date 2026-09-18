@@ -1931,7 +1931,7 @@ if ($needProctree) {
     Invoke-Case -Name '-V 输出版本' -Exe $Proctree -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
-        -Validate { param($r) $r.StdOut -match 'proctree 0\.1\.1' }
+        -Validate { param($r) $r.StdOut -match 'proctree 0\.2\.0' }
 
     Invoke-Case -Name '无参数退出 0' -Exe $Proctree -Expect 0 `
         -CliArgs @() `
@@ -1945,6 +1945,20 @@ if ($needProctree) {
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'proctree' -and $o.command -eq 'proctree' -and
                 $o.result.platform -eq 'windows' -and $o.result.process_count -ge 1
+        }
+
+    Invoke-Case -Name '--name proctree --ancestors 退出 0' -Exe $Proctree -Expect 0 `
+        -CliArgs @('--name', 'proctree', '--ancestors') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r) $r.StdOut.Trim().Length -gt 0 }
+
+    Invoke-Case -Name '--json --name proctree --ancestors' -Exe $Proctree -Expect 0 `
+        -CliArgs @('--json', '--name', 'proctree', '--ancestors') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.query.ancestors -eq $true -and
+                $o.result.query.kind -eq 'name' -and $o.result.process_count -ge 1
         }
 }
 

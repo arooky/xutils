@@ -34,6 +34,7 @@ struct Query {
     std::optional<std::uint32_t> pid;
     std::optional<std::string> name;
     std::optional<int> depth;
+    bool ancestors = false;
 };
 
 struct ForestResult {

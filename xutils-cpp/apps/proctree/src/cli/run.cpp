@@ -90,6 +90,7 @@ int run(int argc, char** argv) {
     auto* pid_opt = app.add_option("--pid", pid, "以该进程为根展示子树");
     auto* name_opt = app.add_option("--name", name, "按进程名匹配（每个命中各成一棵）");
     auto* depth_opt = app.add_option("--depth", depth, "从展示根起的最大层数（0 只打印根）");
+    app.add_flag("--ancestors", opts.ancestors, "从目标沿父进程走到森林根（须配 --pid 或 --name）");
     pid_opt->excludes(name_opt);
     name_opt->excludes(pid_opt);
     depth_opt->check(CLI::NonNegativeNumber);

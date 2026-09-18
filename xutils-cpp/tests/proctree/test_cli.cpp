@@ -267,15 +267,31 @@ bool json_contains_pid(const nlohmann::json& node, std::uint32_t pid) {
     return false;
 }
 
+nlohmann::json* find_json_pid(nlohmann::json& node, std::uint32_t pid) {
+    if (node.contains("pid") && node["pid"] == pid) {
+        return &node;
+    }
+    if (!node.contains("children") || !node["children"].is_array()) {
+        return nullptr;
+    }
+    for (auto& c : node["children"]) {
+        if (auto* f = find_json_pid(c, pid)) {
+            return f;
+        }
+    }
+    return nullptr;
+}
+
 }  // namespace
 
-TEST_CASE("--help 含三条示例与退出码表") {
+TEST_CASE("--help 含四条示例与退出码表") {
     const auto r = run_proctree({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
     CHECK(out.find(std::string(proctree::cli::kExampleAll)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleJson)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleName)) != std::string::npos);
+    CHECK(out.find(std::string(proctree::cli::kExampleAncestors)) != std::string::npos);
     CHECK(out.find("15 字节") != std::string::npos);
     CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
@@ -292,12 +308,13 @@ TEST_CASE("示例 2：proctree --json envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.1.1");
+    CHECK(j["version"] == "0.2.0");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
     CHECK(j["result"]["platform"].is_string());
     CHECK(j["result"]["query"]["kind"] == "all");
+    CHECK(j["result"]["query"]["ancestors"] == false);
     CHECK(j["result"]["roots"].is_array());
     CHECK(j["result"]["process_count"].get<int>() >= 1);
 #ifdef _WIN32
@@ -313,10 +330,23 @@ TEST_CASE("示例 3：proctree --name proctree 自发现") {
     CHECK_FALSE(strip_cr(r.out).empty());
 }
 
+TEST_CASE("示例 4：proctree --name proctree --ancestors") {
+    const auto r = run_proctree({"--name", "proctree", "--ancestors"});
+    CHECK(r.exit_code == 0);
+    CHECK_FALSE(strip_cr(r.out).empty());
+    const auto js = run_proctree({"--json", "--name", "proctree", "--ancestors"});
+    REQUIRE(js.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["query"]["kind"] == "name");
+    CHECK(j["result"]["query"]["ancestors"] == true);
+    CHECK(j["result"]["process_count"].get<int>() >= 1);
+}
+
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.1.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.2.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -327,6 +357,17 @@ TEST_CASE("未知 flag 退出 2") {
 TEST_CASE("--pid 与 --name 互斥退出 2") {
     const auto r = run_proctree({"--pid", "1", "--name", "x"});
     CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("单独 --ancestors 退出 2") {
+    const auto r = run_proctree({"--ancestors"});
+    CHECK(r.exit_code == 2);
+    const auto js = run_proctree({"--json", "--ancestors"});
+    REQUIRE(js.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["result"].is_null());
 }
 
 TEST_CASE("非法 --depth 退出 2") {
@@ -383,4 +424,51 @@ TEST_CASE("真实 Spawn 子进程后 --pid 能看到它") {
         }
     }
     CHECK(found);
+}
+
+TEST_CASE("真实 Spawn 子进程后 --pid --ancestors 含父进程") {
+    ScopedChild child;
+    REQUIRE(spawn_sleeper(child));
+#ifdef _WIN32
+    const std::uint32_t pid = child.pid;
+#else
+    const std::uint32_t pid = static_cast<std::uint32_t>(child.pid);
+#endif
+    const auto r = run_proctree({"--json", "--pid", std::to_string(pid), "--ancestors"});
+    REQUIRE(r.exit_code == 0);
+    auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["query"]["ancestors"] == true);
+    CHECK(j["result"]["query"]["kind"] == "pid");
+#ifdef _WIN32
+    CHECK(j["result"]["platform"] == "windows");
+#elif defined(__linux__)
+    CHECK(j["result"]["platform"] == "linux");
+#endif
+    REQUIRE_FALSE(j["result"]["roots"].empty());
+    bool found = false;
+    nlohmann::json* target = nullptr;
+    for (auto& root : j["result"]["roots"]) {
+        if (json_contains_pid(root, pid)) {
+            found = true;
+        }
+        if (target == nullptr) {
+            target = find_json_pid(root, pid);
+        }
+    }
+    CHECK(found);
+    REQUIRE(target != nullptr);
+    const auto ppid = (*target)["ppid"].get<std::uint32_t>();
+    if (ppid != pid) {
+        bool parent_in_tree = false;
+        for (const auto& root : j["result"]["roots"]) {
+            if (json_contains_pid(root, ppid)) {
+                parent_in_tree = true;
+            }
+        }
+        if (parent_in_tree) {
+            CHECK(j["result"]["roots"][0]["pid"] != pid);
+            CHECK(j["result"]["process_count"].get<int>() >= 2);
+        }
+    }
 }
