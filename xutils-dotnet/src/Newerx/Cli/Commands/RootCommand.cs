@@ -17,6 +17,7 @@ internal static class RootCommand
           newerx samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
           newerx --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
           newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
+          newerx samples/fixtures/tree/src samples/fixtures/tree/docs
         """;
 
     /// <summary>
@@ -26,7 +27,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "newerx — 比较两个现有文件谁更新（mtime）；不是 make")
+            "newerx — 比较两个现有文件或目录谁更新（mtime）；目录只比节点自身；不是 make")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -35,11 +36,11 @@ internal static class RootCommand
 
         var firstArgument = new Argument<string>("first")
         {
-            Description = "第一文件",
+            Description = "第一路径（普通文件或目录）",
         };
         var secondArgument = new Argument<string>("second")
         {
-            Description = "第二文件",
+            Description = "第二路径（普通文件或目录）",
         };
         root.Arguments.Add(firstArgument);
         root.Arguments.Add(secondArgument);

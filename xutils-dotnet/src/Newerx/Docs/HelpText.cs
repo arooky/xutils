@@ -13,9 +13,9 @@ internal static class HelpText
     internal const string ExitCodeTable = """
         退出码:
           0    第一参数 mtime 超出容差且新于第二
-          1    第一参数更旧，或两文件 mtime 相同 / 落入容差
+          1    第一参数更旧，或两路径 mtime 相同 / 落入容差
           2    用法错误
-          3    输入无效（空路径 / 非普通文件 / 非法 duration）
+          3    输入无效（空路径 / 非普通文件或目录 / 重解析点 / 非法 duration）
           4    资源不存在
           5    权限不足
         """;

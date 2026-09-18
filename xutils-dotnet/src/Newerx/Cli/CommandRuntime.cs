@@ -4,7 +4,7 @@ using System.CommandLine.Parsing;
 namespace Newerx;
 
 /// <summary>
-/// 命令运行骨架：读取两个文件的 mtime、调用纯函数核心、双轨输出与异常映射（conventions §3）。
+/// 命令运行骨架：读取两个文件或目录节点的 mtime、调用纯函数核心、双轨输出与异常映射（conventions §3）。
 /// 装配由 Cli/Commands/RootCommand 负责，执行编排收敛到本类。读 mtime 是 I/O。
 /// </summary>
 internal static class CommandRuntime
@@ -24,7 +24,7 @@ internal static class CommandRuntime
             string? second = parseResult.GetValue(secondArgument);
             if (first is null || second is null)
             {
-                throw NewerxException.Usage("expected exactly two file paths");
+                throw NewerxException.Usage("expected exactly two paths");
             }
 
             string? toleranceText = parseResult.GetValue(toleranceOption);
@@ -94,9 +94,9 @@ internal static class CommandRuntime
             throw NewerxException.PermissionDenied(path);
         }
 
-        bool isDir = (attr & FileAttributes.Directory) != 0;
+        // 普通文件与普通目录都读节点自身 LastWriteTimeUtc；重解析点仍拒绝（设计文档 §2.2）。
         bool isReparse = (attr & FileAttributes.ReparsePoint) != 0;
-        if (isDir || isReparse)
+        if (isReparse)
         {
             throw NewerxException.NotAFile(path);
         }

@@ -19,7 +19,7 @@ internal sealed class NewerxException(string code, string message, int exitCode)
         => new("invalid_duration", $"invalid duration '{input}': expected forms like 500ms, 5s, 1.5s, 1m, 1m30s", ExitCodes.InvalidInput);
 
     public static NewerxException NotAFile(string path)
-        => new("not_a_file", $"not a regular file: '{path}'", ExitCodes.InvalidInput);
+        => new("not_a_file", $"not a regular file or directory: '{path}'", ExitCodes.InvalidInput);
 
     public static NewerxException NotFound(string path)
         => new("not_found", $"path does not exist: '{path}'", ExitCodes.NotFound);

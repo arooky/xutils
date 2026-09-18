@@ -1153,7 +1153,7 @@ if ($needNewerx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Newerx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'newerx 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'newerx 0.3.0' }
 
     Invoke-Case -Name '同一文件 mtime 相同' -Exe $Newerx -Expect 1 `
         -CliArgs @($newerxFirst, $newerxFirst) `
@@ -1165,7 +1165,7 @@ if ($needNewerx) {
         -RequiresPath $newerxFirst `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'newerx' -and $o.version -eq '0.2.0' -and
+            $o.tool -eq 'newerx' -and $o.version -eq '0.3.0' -and
                 $o.command -eq 'newerx' -and $null -ne $o.result -and
                 $o.result.newer -in @('first', 'second', 'equal')
         }
@@ -1189,6 +1189,13 @@ if ($needNewerx) {
         -CliArgs @('--tolerance', '1s', $newerxFirst, $newerxFirst) `
         -RequiresPath $newerxFirst `
         -Validate { param($r) $r.StdOut -match 'newer\s+equal' }
+
+    $newerxDirSrc = Join-Path $Tree 'src'
+    $newerxDirDocs = Join-Path $Tree 'docs'
+    Invoke-Case -Name '两目录比较节点 mtime' -Exe $Newerx -Expect @(0, 1) `
+        -CliArgs @($newerxDirSrc, $newerxDirDocs) `
+        -RequiresPath $newerxDirSrc `
+        -Validate { param($r) $r.StdOut -match 'newer\s+(first|second|equal)' }
 
     $newerxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("newerx-smoke-" + [guid]::NewGuid().ToString('N'))
     try {

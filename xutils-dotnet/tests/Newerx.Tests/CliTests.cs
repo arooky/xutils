@@ -77,7 +77,16 @@ public class CliTests
     }
 
     private static void SetUtc(string path, DateTime utc)
-        => File.SetLastWriteTimeUtc(path, DateTime.SpecifyKind(utc, DateTimeKind.Utc));
+    {
+        DateTime t = DateTime.SpecifyKind(utc, DateTimeKind.Utc);
+        if ((File.GetAttributes(path) & FileAttributes.Directory) != 0)
+        {
+            Directory.SetLastWriteTimeUtc(path, t);
+            return;
+        }
+
+        File.SetLastWriteTimeUtc(path, t);
+    }
 
     [Theory]
     [InlineData("-V")]
@@ -86,13 +95,14 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("newerx 0.2.0\n", r.StdOut);
+        Assert.Equal("newerx 0.3.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("newerx samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     [InlineData("newerx --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md")]
     [InlineData("newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
+    [InlineData("newerx samples/fixtures/tree/src samples/fixtures/tree/docs")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -109,9 +119,9 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("退出码:", r.StdOut);
         Assert.Contains("0    第一参数 mtime 超出容差且新于第二", r.StdOut);
-        Assert.Contains("1    第一参数更旧，或两文件 mtime 相同 / 落入容差", r.StdOut);
+        Assert.Contains("1    第一参数更旧，或两路径 mtime 相同 / 落入容差", r.StdOut);
         Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("3    输入无效（空路径 / 非普通文件 / 非法 duration）", r.StdOut);
+        Assert.Contains("3    输入无效（空路径 / 非普通文件或目录 / 重解析点 / 非法 duration）", r.StdOut);
         Assert.Contains("4    资源不存在", r.StdOut);
     }
 
@@ -141,7 +151,7 @@ public class CliTests
         Assert.True(r.Exit is ExitCodes.Ok or ExitCodes.ResultNo);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("newerx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         Assert.Equal("newerx", env.GetProperty("command").GetString());
         JsonElement result = env.GetProperty("result");
         string? newer = result.GetProperty("newer").GetString();
@@ -307,13 +317,51 @@ public class CliTests
     }
 
     [Fact]
-    public void Directory_Exit3()
+    public void SameDirectoryTwice_IsEqualExit1()
     {
         using var tmp = new TempDir();
-        string first = tmp.Write("first.txt");
-        CliResult r = Run(first, tmp.Root);
-        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
-        Assert.Contains("not a regular file", r.StdErr);
+        CliResult r = Run("-q", tmp.Root, tmp.Root);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal("equal\n", r.StdOut);
+    }
+
+    /// <summary>
+    /// 目录只比节点自身 mtime：子文件刻意更新，仍由目录节点决定赢家。
+    /// 先写子项，最后再 SetLastWriteTimeUtc 目录节点（创建子项会刷新父目录时间）。
+    /// </summary>
+    [Fact]
+    public void Directories_CompareNodeMtime_NotChildren()
+    {
+        using var tmp = new TempDir();
+        string dirA = Path.Combine(tmp.Root, "dir-a");
+        string dirB = Path.Combine(tmp.Root, "dir-b");
+        Directory.CreateDirectory(dirA);
+        Directory.CreateDirectory(dirB);
+        string child = tmp.Write("dir-a/child.txt");
+        DateTime baseUtc = new(2026, 9, 17, 5, 0, 0, DateTimeKind.Utc);
+        SetUtc(child, baseUtc + TimeSpan.FromSeconds(10));
+        SetUtc(dirA, baseUtc);
+        SetUtc(dirB, baseUtc + MtimeGap);
+        CliResult r = Run("--json", dirA, dirB);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("second", env.GetProperty("result").GetProperty("newer").GetString());
+        Assert.Equal("not_newer", env.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void FileVsDirectory_Mixed_FirstNewer()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Write("file.txt");
+        string dir = Path.Combine(tmp.Root, "dir");
+        Directory.CreateDirectory(dir);
+        DateTime baseUtc = new(2026, 9, 17, 5, 0, 0, DateTimeKind.Utc);
+        SetUtc(dir, baseUtc);
+        SetUtc(file, baseUtc + MtimeGap);
+        CliResult r = Run("--json", file, dir);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("first", Envelope(r.StdOut).GetProperty("result").GetProperty("newer").GetString());
     }
 
     [Fact]
@@ -354,6 +402,20 @@ public class CliTests
         Assert.Equal(ExitCodes.Usage, r.Exit);
     }
 
+    /// <summary>示例即契约：newerx samples/fixtures/tree/src samples/fixtures/tree/docs</summary>
+    [Fact]
+    public void Example_SrcDirVsDocsDir_ComparesWithoutExit3()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("samples/fixtures/tree/src/main.cpp", "int main() { return 0; }\n");
+        tmp.Write("samples/fixtures/tree/docs/README.md", "# 文档根（夹具占位）\n");
+        string left = Path.Combine("samples", "fixtures", "tree", "src").Replace('\\', '/');
+        string right = Path.Combine("samples", "fixtures", "tree", "docs").Replace('\\', '/');
+        CliResult r = RunInCwd(tmp.Root, "--no-color", left, right);
+        Assert.True(r.Exit is ExitCodes.Ok or ExitCodes.ResultNo);
+        Assert.Matches(@"newer\s+(first|second|equal)", r.StdOut);
+    }
+
     /// <summary>示例即契约：newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp</summary>
     [Fact]
     public void Example_ToleranceSameMainCpp_IsEqualExit1()
@@ -382,7 +444,7 @@ public class CliTests
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("equal", env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("equal", env.GetProperty("result").GetProperty("newer").GetString());
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
     }
 
     [Fact]
