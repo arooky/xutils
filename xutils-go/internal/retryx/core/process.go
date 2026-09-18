@@ -93,6 +93,8 @@ func (RealRunner) Run(ctx context.Context, req RunRequest) RunResult {
 		}
 		return RunResult{ExitCode: ExitStartFailed, StartErr: err}
 	}
+	attachProcessTree(cmd)
+	defer releaseProcessTree(cmd)
 
 	waitErr := make(chan error, 1)
 	go func() { waitErr <- cmd.Wait() }()

@@ -17,7 +17,7 @@ func TestRun_Version(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit=%d stderr=%s", exit, errb)
 	}
-	if strings.TrimSpace(out) != "retryx 0.1.0" {
+	if strings.TrimSpace(out) != "retryx 0.2.0" {
 		t.Errorf("--version = %q", out)
 	}
 	if errb != "" {

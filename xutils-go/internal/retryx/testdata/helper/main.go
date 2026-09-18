@@ -19,7 +19,7 @@ func main() {
 	echoArgs := flag.Bool("echo-args", false, "把剩余参数逐行写到 stdout")
 	echoEnv := flag.Bool("echo-env", false, "打印 RETRYX_ATTEMPT / RETRYX_MAX_ATTEMPTS")
 	hang := flag.Bool("hang", false, "永不退出")
-	spawnHang := flag.Bool("spawn-hang", false, "再拉起一个 hang 子进程并等待（进程组测试）")
+	spawnHang := flag.Bool("spawn-hang", false, "再拉起一个 hang 子进程并等待（进程树测试）")
 	pidFile := flag.String("pidfile", "", "把 pid 写入文件（spawn-hang / hang）")
 	flag.Parse()
 

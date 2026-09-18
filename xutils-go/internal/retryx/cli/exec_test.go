@@ -46,7 +46,7 @@ func TestExec_VersionAndHelp(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version：%v", err)
 	}
-	if strings.TrimSpace(out.String()) != "retryx 0.1.0" {
+	if strings.TrimSpace(out.String()) != "retryx 0.2.0" {
 		t.Errorf("version=%q", out.String())
 	}
 

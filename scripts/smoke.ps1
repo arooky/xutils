@@ -1258,7 +1258,7 @@ if ($needRetryx) {
     Invoke-Case -Name '--version 输出' -Exe $Retryx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Retryx -SkipReason $RetryxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.2.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Retryx -Expect 0 `
         -CliArgs @('--help') `
@@ -1289,6 +1289,32 @@ if ($needRetryx) {
     Invoke-Case -Name '非法 duration（输入无效）' -Exe $Retryx -Expect 3 `
         -CliArgs @('--delay', 'notaduration', '--', 'true') `
         -RequiresPath $Retryx -SkipReason $RetryxSkipReason
+
+    $helperName = if ($IsWindows) { 'retryx-helper.exe' } else { 'retryx-helper' }
+    $helperOut = Join-Path $GoRoot "dist/$helperName"
+    if ($Retryx -and (Test-Path -LiteralPath $Retryx) -and (Get-Command go -ErrorAction SilentlyContinue)) {
+        Write-Note "构建：go -C `"$GoRoot`" build -o dist/$helperName ./internal/retryx/testdata/helper"
+        go -C $GoRoot build -o "dist/$helperName" ./internal/retryx/testdata/helper 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "go build retryx-helper 失败（退出码 $LASTEXITCODE）" -ForegroundColor Red
+            exit 1
+        }
+    }
+    $treePidFile = Join-Path ([System.IO.Path]::GetTempPath()) ("retryx-tree-" + [guid]::NewGuid().ToString('n') + '.txt')
+    Invoke-Case -Name '超时终止进程树（含孙子进程）' -Exe $Retryx -Expect 124 `
+        -CliArgs @('-n', '1', '--timeout', '400ms', '--', $helperOut, '-spawn-hang', '-pidfile', $treePidFile) `
+        -RequiresPath $helperOut -SkipReason $RetryxSkipReason `
+        -Validate {
+            param($r)
+            Start-Sleep -Milliseconds 250
+            if (-not (Test-Path -LiteralPath $treePidFile)) { return $false }
+            $line = Get-Content -LiteralPath $treePidFile -TotalCount 1
+            $fields = @($line -split '\s+' | Where-Object { $_ -ne '' })
+            if ($fields.Count -lt 2) { return $false }
+            $parentAlive = $null -ne (Get-Process -Id ([int]$fields[0]) -ErrorAction SilentlyContinue)
+            $childAlive = $null -ne (Get-Process -Id ([int]$fields[1]) -ErrorAction SilentlyContinue)
+            -not $parentAlive -and -not $childAlive
+        }
 }
 
 # ---------------------------------------------------------------- waitx 用例

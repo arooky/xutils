@@ -1,23 +1,20 @@
-//go:build unix
-
 package cli
 
 import (
 	"os"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
 
-func TestRun_ProcessGroupKill(t *testing.T) {
+func TestRun_ProcessTreeKill(t *testing.T) {
 	h := buildHelper(t)
 	pidFile := t.TempDir() + "/pids"
 	start := time.Now()
 	_, errb, exit := runCLI([]string{"-n", "1", "--timeout", "300ms", "--", h, "-spawn-hang", "-pidfile", pidFile})
 	if time.Since(start) > 5*time.Second {
-		t.Fatal("进程组终止过慢")
+		t.Fatal("进程树终止过慢")
 	}
 	if exit != 124 {
 		t.Fatalf("期望 124，得到 %d stderr=%s", exit, errb)
@@ -32,19 +29,11 @@ func TestRun_ProcessGroupKill(t *testing.T) {
 	}
 	parent, _ := strconv.Atoi(fields[0])
 	child, _ := strconv.Atoi(fields[1])
-	time.Sleep(50 * time.Millisecond)
+	time.Sleep(200 * time.Millisecond)
 	if procAlive(parent) {
 		t.Errorf("父进程 %d 仍存活", parent)
 	}
 	if procAlive(child) {
-		t.Errorf("子进程 %d 仍存活（进程组未杀净）", child)
+		t.Errorf("孙子进程 %d 仍存活（进程树未杀净）", child)
 	}
-}
-
-func procAlive(pid int) bool {
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	return p.Signal(syscall.Signal(0)) == nil
 }
