@@ -136,4 +136,102 @@ public class JsonCheckerTests
         string line = JsonChecker.ErrorLine(utf8, r.Line!.Value);
         Assert.Contains("\"a\"", line);
     }
+
+    [Fact]
+    public void Pretty_PreservesDuplicateKeys()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":1,"a":2}"""), "in", pretty: true);
+        Assert.True(r.Valid);
+        Assert.Equal(1, r.PropertyCount);
+        Assert.Equal("{\n  \"a\": 1,\n  \"a\": 2\n}\n", r.Pretty);
+    }
+
+    [Fact]
+    public void Pretty_UsesTwoSpaceIndentAndTrailingLf()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"name":"xutils","ok":true}"""), "in", pretty: true);
+        Assert.True(r.Valid);
+        Assert.Equal("{\n  \"name\": \"xutils\",\n  \"ok\": true\n}\n", r.Pretty);
+    }
+
+    [Fact]
+    public void Pretty_KeepsChineseUnescaped()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"中文":"值"}"""), "in", pretty: true);
+        Assert.True(r.Valid);
+        Assert.Contains("中文", r.Pretty);
+        Assert.DoesNotContain("\\u", r.Pretty);
+    }
+
+    [Fact]
+    public void DuplicateKeys_Off_DoesNotReport()
+    {
+        CheckResult r = Check("""{"a":1,"a":2}""");
+        Assert.True(r.Valid);
+        Assert.Null(r.Duplicates);
+        Assert.Equal(1, r.PropertyCount);
+    }
+
+    [Fact]
+    public void DuplicateKeys_On_ReportsSecondKey()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":1,"a":2}"""), "in", duplicateKeys: true);
+        Assert.False(r.Valid);
+        Assert.NotNull(r.Duplicates);
+        Assert.Single(r.Duplicates);
+        DuplicateHit hit = r.Duplicates[0];
+        Assert.Equal("/a", hit.Pointer);
+        Assert.Equal("a", hit.Key);
+        Assert.Equal(2, hit.Occurrence);
+        Assert.Equal(1, hit.Line);
+        Assert.Equal(8, hit.Column);
+        Assert.Equal("object", r.RootKind);
+    }
+
+    [Fact]
+    public void DuplicateKeys_NestedAndArrayPointers()
+    {
+        CheckResult r = JsonChecker.Check(
+            Encoding.UTF8.GetBytes("""{"obj":{"x":1,"x":2},"arr":[{"k":1},{"k":1,"k":2}]}"""),
+            "in",
+            duplicateKeys: true);
+        Assert.False(r.Valid);
+        Assert.NotNull(r.Duplicates);
+        Assert.Equal(2, r.Duplicates.Length);
+        Assert.Equal("/obj/x", r.Duplicates[0].Pointer);
+        Assert.Equal("/arr/1/k", r.Duplicates[1].Pointer);
+    }
+
+    [Fact]
+    public void DuplicateKeys_EscapesSlashAndTildeInPointer()
+    {
+        CheckResult r = JsonChecker.Check(
+            Encoding.UTF8.GetBytes("""{"a/b":1,"a/b":2,"c~d":1,"c~d":2}"""),
+            "in",
+            duplicateKeys: true);
+        Assert.False(r.Valid);
+        Assert.NotNull(r.Duplicates);
+        Assert.Equal("/a~1b", r.Duplicates[0].Pointer);
+        Assert.Equal("/c~0d", r.Duplicates[1].Pointer);
+    }
+
+    [Fact]
+    public void DuplicateKeys_TripleOccurrence_TwoHits()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":1,"a":2,"a":3}"""), "in", duplicateKeys: true);
+        Assert.False(r.Valid);
+        Assert.NotNull(r.Duplicates);
+        Assert.Equal(2, r.Duplicates.Length);
+        Assert.Equal(2, r.Duplicates[0].Occurrence);
+        Assert.Equal(3, r.Duplicates[1].Occurrence);
+    }
+
+    [Fact]
+    public void DuplicateKeys_None_EmptyArray()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":1}"""), "in", duplicateKeys: true);
+        Assert.True(r.Valid);
+        Assert.NotNull(r.Duplicates);
+        Assert.Empty(r.Duplicates);
+    }
 }

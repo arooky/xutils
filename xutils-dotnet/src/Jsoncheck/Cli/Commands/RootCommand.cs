@@ -16,6 +16,8 @@ internal static class RootCommand
         示例:
           jsoncheck config.json          校验文件中的 JSON
           jsoncheck --json -             从 stdin 读取并输出 envelope
+          jsoncheck --pretty config.json 只读美化打印到 stdout
+          jsoncheck --duplicate-keys dup.json  报告重复对象键
         """;
 
     /// <summary>
@@ -25,7 +27,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "jsoncheck — 校验 JSON 语法与基本结构（文件或 stdin），报告错误位置；只读，不是 jq")
+            "jsoncheck — 校验 JSON 语法与基本结构（文件或 stdin），可选美化打印与重复键报告；只读，不是 jq")
         {
             TreatUnmatchedTokensAsErrors = true,
         };

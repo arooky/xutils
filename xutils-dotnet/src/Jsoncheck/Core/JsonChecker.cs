@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 
 namespace Jsoncheck;
@@ -18,11 +19,30 @@ internal static class JsonChecker
         MaxDepth = 64,
     };
 
+    private static readonly JsonReaderOptions ReaderOptions = new()
+    {
+        AllowTrailingCommas = false,
+        CommentHandling = JsonCommentHandling.Disallow,
+        MaxDepth = 64,
+    };
+
+    private static readonly JsonWriterOptions PrettyWriterOptions = new()
+    {
+        Indented = true,
+        IndentSize = 2,
+        NewLine = "\n",
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
     /// <summary>
     /// 校验一份 JSON 文档。非法 UTF-8 抛 <see cref="JsoncheckException"/>（退出码 3）；
     /// 语法失败返回 <c>valid=false</c> 的结果（由调用方映射退出码 1），不抛。
     /// </summary>
-    internal static CheckResult Check(ReadOnlySpan<byte> utf8, string source)
+    internal static CheckResult Check(
+        ReadOnlySpan<byte> utf8,
+        string source,
+        bool pretty = false,
+        bool duplicateKeys = false)
     {
         ReadOnlySpan<byte> payload = StripBom(utf8);
         int bytes = payload.Length;
@@ -39,13 +59,30 @@ internal static class JsonChecker
         {
             using JsonDocument doc = JsonDocument.Parse(payload.ToArray(), ParseOptions);
             JsonElement root = doc.RootElement;
+            string? prettyText = pretty ? FormatPretty(root) : null;
+            DuplicateHit[]? duplicates = duplicateKeys ? FindDuplicateKeys(payload) : null;
+            if (duplicates is { Length: > 0 })
+            {
+                return CheckResult.DuplicateKeys(
+                    source,
+                    RootKind(root.ValueKind),
+                    propertyCount: root.ValueKind == JsonValueKind.Object ? CountProperties(root) : null,
+                    elementCount: root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : null,
+                    depth: MeasureDepth(root),
+                    bytes,
+                    duplicates,
+                    prettyText);
+            }
+
             return CheckResult.Ok(
                 source,
                 RootKind(root.ValueKind),
                 propertyCount: root.ValueKind == JsonValueKind.Object ? CountProperties(root) : null,
                 elementCount: root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : null,
                 depth: MeasureDepth(root),
-                bytes);
+                bytes,
+                prettyText,
+                duplicates);
         }
         catch (JsonException ex)
         {
@@ -79,6 +116,154 @@ internal static class JsonChecker
         return "";
     }
 
+    private static string FormatPretty(JsonElement root)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, PrettyWriterOptions))
+        {
+            root.WriteTo(writer);
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
+    }
+
+    /// <summary>
+    /// 在原始字节上扫描重复对象键（设计文档 §2.2）。用 Utf8JsonReader 才能给出每次多余出现的行列。
+    /// </summary>
+    internal static DuplicateHit[] FindDuplicateKeys(ReadOnlySpan<byte> payload)
+    {
+        var hits = new List<DuplicateHit>();
+        var reader = new Utf8JsonReader(payload, ReaderOptions);
+        var scopes = new List<Scope>();
+        var path = new List<string>();
+
+        while (reader.Read())
+        {
+            switch (reader.TokenType)
+            {
+                case JsonTokenType.StartObject:
+                    BeginValue(scopes, path);
+                    scopes.Add(new Scope(isArray: false));
+                    break;
+                case JsonTokenType.StartArray:
+                    BeginValue(scopes, path);
+                    scopes.Add(new Scope(isArray: true));
+                    break;
+                case JsonTokenType.EndObject:
+                case JsonTokenType.EndArray:
+                    if (scopes.Count > 0)
+                    {
+                        scopes.RemoveAt(scopes.Count - 1);
+                    }
+                    EndValue(path);
+                    break;
+                case JsonTokenType.PropertyName:
+                {
+                    string key = reader.GetString() ?? "";
+                    Scope obj = scopes[^1];
+                    obj.Keys!.TryGetValue(key, out int n);
+                    n++;
+                    obj.Keys[key] = n;
+                    if (n >= 2)
+                    {
+                        (int line, int col) = OffsetToLineColumn(payload, checked((int)reader.TokenStartIndex));
+                        hits.Add(new DuplicateHit(FormatPointer(path, key), key, line, col, n));
+                    }
+                    obj.PendingProperty = key;
+                    break;
+                }
+                case JsonTokenType.String:
+                case JsonTokenType.Number:
+                case JsonTokenType.True:
+                case JsonTokenType.False:
+                case JsonTokenType.Null:
+                    BeginValue(scopes, path);
+                    EndValue(path);
+                    break;
+            }
+        }
+
+        return hits.ToArray();
+    }
+
+    private static void BeginValue(List<Scope> scopes, List<string> path)
+    {
+        if (scopes.Count == 0)
+        {
+            return;
+        }
+
+        Scope parent = scopes[^1];
+        if (parent.IsArray)
+        {
+            path.Add(parent.ArrayIndex.ToString());
+            parent.ArrayIndex++;
+        }
+        else
+        {
+            path.Add(parent.PendingProperty ?? "");
+            parent.PendingProperty = null;
+        }
+    }
+
+    private static void EndValue(List<string> path)
+    {
+        if (path.Count == 0)
+        {
+            return;
+        }
+
+        path.RemoveAt(path.Count - 1);
+    }
+
+    private static string FormatPointer(List<string> path, string key)
+    {
+        var sb = new StringBuilder();
+        foreach (string segment in path)
+        {
+            sb.Append('/');
+            sb.Append(EscapePointerSegment(segment));
+        }
+
+        sb.Append('/');
+        sb.Append(EscapePointerSegment(key));
+        return sb.ToString();
+    }
+
+    private static string EscapePointerSegment(string segment)
+        => segment.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
+
+    private static (int Line, int Column) OffsetToLineColumn(ReadOnlySpan<byte> payload, int offset)
+    {
+        int line = 1;
+        int column = 1;
+        int limit = Math.Min(offset, payload.Length);
+        for (int i = 0; i < limit; i++)
+        {
+            if (payload[i] == (byte)'\n')
+            {
+                line++;
+                column = 1;
+            }
+            else
+            {
+                column++;
+            }
+        }
+
+        return (line, column);
+    }
+
+    private sealed class Scope(bool isArray)
+    {
+        internal bool IsArray { get; } = isArray;
+        internal Dictionary<string, int>? Keys { get; } = isArray
+            ? null
+            : new Dictionary<string, int>(StringComparer.Ordinal);
+        internal int ArrayIndex { get; set; }
+        internal string? PendingProperty { get; set; }
+    }
+
     private static ReadOnlySpan<byte> StripBom(ReadOnlySpan<byte> utf8)
         => utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF
             ? utf8[3..]
@@ -100,9 +285,13 @@ internal static class JsonChecker
 
     private static int CountProperties(JsonElement obj)
     {
-        int n = 0;
-        foreach (JsonProperty _ in obj.EnumerateObject()) n++;
-        return n;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (JsonProperty property in obj.EnumerateObject())
+        {
+            seen.Add(property.Name);
+        }
+
+        return seen.Count;
     }
 
     /// <summary>最大嵌套深度：标量与空容器为 1（设计文档 §2.2）。</summary>

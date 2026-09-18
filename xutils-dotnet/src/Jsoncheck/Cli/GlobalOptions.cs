@@ -11,7 +11,9 @@ internal sealed record GlobalOptions(
     Option<bool> Json,
     Option<bool> Quiet,
     Option<int> Verbose,
-    Option<bool> NoColor)
+    Option<bool> NoColor,
+    Option<bool> Pretty,
+    Option<bool> DuplicateKeys)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -26,7 +28,7 @@ internal sealed record GlobalOptions(
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "详细模式（说明写 stderr）：语法失败时追加出错行摘录",
+            Description = "详细模式（说明写 stderr）：校验失败时追加出错行摘录",
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount
@@ -36,12 +38,23 @@ internal sealed record GlobalOptions(
         {
             Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
         };
+        var prettyOption = new Option<bool>("--pretty")
+        {
+            Description = "只读美化打印到 stdout（不改文件）",
+        };
+        var duplicateKeysOption = new Option<bool>("--duplicate-keys")
+        {
+            Description = "报告重复对象键（未开启时不报告、不当失败）",
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
+        root.Options.Add(prettyOption);
+        root.Options.Add(duplicateKeysOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption);
+        return new GlobalOptions(
+            jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption);
     }
 }

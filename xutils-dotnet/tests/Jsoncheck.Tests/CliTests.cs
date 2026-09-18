@@ -85,12 +85,14 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("jsoncheck 0.1.0\n", r.StdOut);
+        Assert.Equal("jsoncheck 0.2.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("jsoncheck config.json")]
     [InlineData("jsoncheck --json -")]
+    [InlineData("jsoncheck --pretty config.json")]
+    [InlineData("jsoncheck --duplicate-keys dup.json")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -132,7 +134,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("jsoncheck", env.GetProperty("tool").GetString());
-        Assert.Equal("0.1.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
         Assert.Equal("jsoncheck", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -270,5 +272,134 @@ public class CliTests
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.DoesNotContain("\e[", r.StdErr);
         Assert.StartsWith("jsoncheck:", r.StdErr);
+    }
+
+    /// <summary>示例即契约：jsoncheck --pretty config.json</summary>
+    [Fact]
+    public void Example_Pretty_WritesIndentedJson()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("config.json", """{"name":"xutils","ok":true}""");
+        CliResult r = RunInCwd(tmp.Root, "--pretty", "config.json");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("{\n  \"name\": \"xutils\",\n  \"ok\": true\n}\n", r.StdOut);
+        Assert.DoesNotContain("valid", r.StdOut);
+        Assert.DoesNotContain("\r", r.StdOut);
+        Assert.Empty(r.StdErr);
+    }
+
+    /// <summary>示例即契约：jsoncheck --duplicate-keys dup.json</summary>
+    [Fact]
+    public void Example_DuplicateKeys_ReportsSecondOccurrence()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("dup.json", """{"a":1,"a":2}""");
+        CliResult r = RunInCwd(tmp.Root, "--duplicate-keys", "dup.json");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.StartsWith("invalid\n", r.StdOut);
+        Assert.Contains("duplicate object key 'a'", r.StdOut);
+        Assert.Contains("pointer    /a", r.StdOut);
+        Assert.Contains("occurrence 2", r.StdOut);
+    }
+
+    [Fact]
+    public void Pretty_JsonEnvelope_IncludesPrettyField()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("config.json", """{"name":"xutils"}""");
+        CliResult r = Run("--json", "--pretty", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.True(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("{\n  \"name\": \"xutils\"\n}\n", env.GetProperty("result").GetProperty("pretty").GetString());
+        Assert.False(env.GetProperty("result").TryGetProperty("duplicates", out _));
+    }
+
+    [Fact]
+    public void DefaultJson_OmitsPrettyAndDuplicates()
+    {
+        CliResult r = RunWithStdin("{}", "--json", "-");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        JsonElement result = env.GetProperty("result");
+        Assert.False(result.TryGetProperty("pretty", out _));
+        Assert.False(result.TryGetProperty("duplicates", out _));
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+    }
+
+    [Fact]
+    public void DuplicateKeys_WithoutFlag_StillValid()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("dup.json", """{"a":1,"a":2}""");
+        CliResult r = Run(path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("valid", r.StdOut);
+        Assert.Contains("properties 1", r.StdOut);
+    }
+
+    [Fact]
+    public void DuplicateKeys_JsonEnvelope_OnFailure()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("dup.json", """{"a":1,"a":2}""");
+        CliResult r = Run("--json", "--duplicate-keys", path);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("duplicate_keys", env.GetProperty("error").GetProperty("code").GetString());
+        JsonElement result = env.GetProperty("result");
+        Assert.False(result.GetProperty("valid").GetBoolean());
+        Assert.Equal("object", result.GetProperty("root_kind").GetString());
+        JsonElement hits = result.GetProperty("duplicates");
+        Assert.Equal(1, hits.GetArrayLength());
+        Assert.Equal("/a", hits[0].GetProperty("pointer").GetString());
+        Assert.Equal("a", hits[0].GetProperty("key").GetString());
+        Assert.Equal(2, hits[0].GetProperty("occurrence").GetInt32());
+        Assert.Equal(1, hits[0].GetProperty("line").GetInt32());
+        Assert.Equal(8, hits[0].GetProperty("column").GetInt32());
+    }
+
+    [Fact]
+    public void DuplicateKeys_NoneFound_EmptyArray()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("ok.json", """{"a":1}""");
+        CliResult r = Run("--json", "--duplicate-keys", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement hits = Envelope(r.StdOut).GetProperty("result").GetProperty("duplicates");
+        Assert.Equal(0, hits.GetArrayLength());
+    }
+
+    [Fact]
+    public void Quiet_WinsOverPretty()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("ok.json", """{"a":1}""");
+        CliResult r = Run("-q", "--pretty", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("valid\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Pretty_DoesNotWriteFile()
+    {
+        using var tmp = new TempDir();
+        string original = """{"a":1}""";
+        string path = tmp.Write("ok.json", original);
+        CliResult r = Run("--pretty", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal(original, File.ReadAllText(path));
+    }
+
+    [Fact]
+    public void Pretty_InvalidJson_DoesNotPrettyPrint()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("bad.json", """{"a":1,}""");
+        CliResult r = Run("--pretty", path);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.StartsWith("invalid\n", r.StdOut);
+        Assert.DoesNotContain("  \"a\"", r.StdOut);
     }
 }

@@ -1,6 +1,15 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Jsoncheck;
+
+/// <summary>一条重复对象键命中（设计文档 §2.2 / §4.2）。</summary>
+internal sealed record DuplicateHit(
+    string Pointer,
+    string Key,
+    int Line,
+    int Column,
+    int Occurrence);
 
 /// <summary>
 /// 单次校验结果（设计文档 §4.2）。人类轨与机器轨共用此模型（conventions §3.1）。
@@ -15,14 +24,73 @@ internal sealed record CheckResult(
     int Bytes,
     int? Line,
     int? Column,
-    string? Message)
+    string? Message,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Pretty = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    DuplicateHit[]? Duplicates = null)
 {
     internal static CheckResult Ok(
-        string source, string rootKind, int? propertyCount, int? elementCount, int depth, int bytes)
-        => new(source, Valid: true, rootKind, propertyCount, elementCount, depth, bytes, Line: null, Column: null, Message: null);
+        string source,
+        string rootKind,
+        int? propertyCount,
+        int? elementCount,
+        int depth,
+        int bytes,
+        string? pretty = null,
+        DuplicateHit[]? duplicates = null)
+        => new(
+            source,
+            Valid: true,
+            rootKind,
+            propertyCount,
+            elementCount,
+            depth,
+            bytes,
+            Line: null,
+            Column: null,
+            Message: null,
+            pretty,
+            duplicates);
 
     internal static CheckResult Invalid(string source, int bytes, int line, int column, string message)
-        => new(source, Valid: false, RootKind: null, PropertyCount: null, ElementCount: null, Depth: null, bytes, line, column, message);
+        => new(
+            source,
+            Valid: false,
+            RootKind: null,
+            PropertyCount: null,
+            ElementCount: null,
+            Depth: null,
+            bytes,
+            line,
+            column,
+            message);
+
+    internal static CheckResult DuplicateKeys(
+        string source,
+        string rootKind,
+        int? propertyCount,
+        int? elementCount,
+        int depth,
+        int bytes,
+        DuplicateHit[] duplicates,
+        string? pretty)
+    {
+        DuplicateHit first = duplicates[0];
+        return new(
+            source,
+            Valid: false,
+            rootKind,
+            propertyCount,
+            elementCount,
+            depth,
+            bytes,
+            first.Line,
+            first.Column,
+            $"duplicate object key '{first.Key}'",
+            pretty,
+            duplicates);
+    }
 
     /// <summary>-q 人类轨：仅 valid / invalid 一词。</summary>
     internal string ToQuietLine() => Valid ? "valid" : "invalid";
@@ -53,6 +121,18 @@ internal sealed record CheckResult(
             sb.Append($"{Label("line", color)} {Line}\n");
             sb.Append($"{Label("column", color)} {Column}\n");
             sb.Append($"{Label("message", color)} {Message}\n");
+            if (Duplicates is { Length: > 0 } hits)
+            {
+                sb.Append($"{Label("duplicates", color)} {hits.Length}\n");
+                foreach (DuplicateHit hit in hits)
+                {
+                    sb.Append($"{Label("pointer", color)} {hit.Pointer}\n");
+                    sb.Append($"{Label("key", color)} {hit.Key}\n");
+                    sb.Append($"{Label("line", color)} {hit.Line}\n");
+                    sb.Append($"{Label("column", color)} {hit.Column}\n");
+                    sb.Append($"{Label("occurrence", color)} {hit.Occurrence}\n");
+                }
+            }
         }
         return sb.ToString();
     }

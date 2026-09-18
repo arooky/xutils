@@ -23,7 +23,7 @@ internal static class CommandRuntime
             }
             string source = string.IsNullOrEmpty(file) ? "-" : file;
             byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
-            CheckResult result = JsonChecker.Check(utf8, source);
+            CheckResult result = JsonChecker.Check(utf8, source, ctx.Pretty, ctx.DuplicateKeys);
             WriteResult(ctx, result, utf8);
             return result.Valid ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
@@ -41,12 +41,24 @@ internal static class CommandRuntime
             return;
         }
 
-        Console.Write(ctx.Quiet ? result.ToQuietLine() + "\n" : result.ToHumanBlock(ctx.Color));
+        if (ctx.Quiet)
+        {
+            Console.Write(result.ToQuietLine() + "\n");
+        }
+        else if (ctx.Pretty && result.Valid && result.Pretty is not null)
+        {
+            Console.Write(result.Pretty);
+        }
+        else
+        {
+            Console.Write(result.ToHumanBlock(ctx.Color));
+        }
 
         if (!result.Valid && ctx.Verbose >= 1 && !ctx.Quiet && result.Line is int line && result.Column is int column)
         {
             string excerpt = JsonChecker.ErrorLine(utf8, line);
-            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} invalid JSON");
+            string hint = result.Duplicates is { Length: > 0 } ? "duplicate object key" : "invalid JSON";
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {hint}");
             Console.Error.WriteLine($"  {excerpt}");
             int caret = Math.Max(1, column);
             Console.Error.WriteLine($"  {new string(' ', caret - 1)}^");

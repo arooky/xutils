@@ -896,10 +896,12 @@ if ($needJsoncheck) {
     $jsonObject = Join-Path $JsonDir 'valid-object.json'
     $jsonInvalid = Join-Path $JsonDir 'invalid-syntax.json'
     $jsonUnicode = Join-Path $JsonDir 'unicode.json'
+    $jsonCompact = Join-Path $JsonDir 'compact.json'
+    $jsonDup = Join-Path $JsonDir 'duplicate-keys.json'
 
     Invoke-Case -Name '--version 输出' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.2.0' }
 
     Invoke-Case -Name '合法对象文件' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @($jsonObject) `
@@ -911,7 +913,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.1.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.2.0' -and
                 $o.command -eq 'jsoncheck' -and $null -eq $o.error -and
                 $o.result.valid -eq $true -and $o.result.root_kind -eq 'object'
         }
@@ -932,6 +934,23 @@ if ($needJsoncheck) {
     Invoke-Case -Name 'Unicode 键值' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @($jsonUnicode) `
         -RequiresPath $jsonUnicode `
+        -Validate { param($r) $r.StdOut -match 'valid' }
+
+    Invoke-Case -Name '--pretty 只读美化' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--pretty', $jsonCompact) `
+        -RequiresPath $jsonCompact `
+        -Validate { param($r)
+            $r.StdOut -match '"name": "xutils"' -and $r.StdOut -notmatch 'valid' -and $r.StdOut -notmatch "`r"
+        }
+
+    Invoke-Case -Name '--duplicate-keys 发现重复' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('--duplicate-keys', $jsonDup) `
+        -RequiresPath $jsonDup `
+        -Validate { param($r) $r.StdOut -match 'invalid' -and $r.StdOut -match 'duplicate object key' }
+
+    Invoke-Case -Name '--duplicate-keys 无重复' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--duplicate-keys', $jsonObject) `
+        -RequiresPath $jsonObject `
         -Validate { param($r) $r.StdOut -match 'valid' }
 
     Invoke-Case -Name '文件不存在' -Exe $Jsoncheck -Expect 4 `

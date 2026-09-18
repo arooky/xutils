@@ -9,7 +9,7 @@
       names/  特殊文件名（空格、中文、Unicode、多扩展名、大小写对照）
       links/  symlink 与 junction，供 pathx resolve / same --physical 使用
       bin/    whichx 用的假命令 stub（bin1/ bin2/ 同名影子）
-      json/   jsoncheck 用的合法/非法 JSON 样例（含 Unicode 与 CRLF）
+      json/   jsoncheck 用的合法/非法 JSON 样例（含 Unicode、CRLF、compact、重复键）
       kv/     kvx 用的简单 key=value 样例（.env / 重复键 / 中文值 / CRLF）
       logx/   logx 用的文本日志样例（RFC3339 级别、续行、中文、多文件交错）
     并生成 env-snapshot.json 供 whichx --env 使用（路径为生成时的绝对路径）。
@@ -251,7 +251,9 @@ function New-JsonFixture {
     [void](New-FixtureFile (Join-Path $dir 'invalid-syntax.json') "{`"port`":8080,}`n")
     [void](New-FixtureFile (Join-Path $dir 'unicode.json') "{`"中文`":`"值`"}`n")
     [void](New-FixtureFile (Join-Path $dir 'crlf.json') "{`r`n  `"a`": 1`r`n}`r`n")
-    Add-Summary 'json' 'valid-object / valid-array / invalid-syntax / unicode / crlf' '已生成'
+    [void](New-FixtureFile (Join-Path $dir 'compact.json') "{`"name`":`"xutils`",`"ok`":true}`n")
+    [void](New-FixtureFile (Join-Path $dir 'duplicate-keys.json') "{`"a`":1,`"a`":2}`n")
+    Add-Summary 'json' 'valid-object / valid-array / invalid-syntax / unicode / crlf / compact / duplicate-keys' '已生成'
 }
 
 # ---------------------------------------------------------------- kv/

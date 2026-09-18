@@ -29,6 +29,8 @@ internal sealed record EnvelopeDto(
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(CheckResult))]
+[JsonSerializable(typeof(DuplicateHit))]
+[JsonSerializable(typeof(DuplicateHit[]))]
 [JsonSerializable(typeof(ErrorDto))]
 internal sealed partial class JsoncheckJsonContext : JsonSerializerContext;
 
@@ -36,7 +38,7 @@ internal sealed partial class JsoncheckJsonContext : JsonSerializerContext;
 internal static class JsonOut
 {
     internal const string ToolName = "jsoncheck";
-    internal const string ToolVersion = "0.1.0";
+    internal const string ToolVersion = "0.2.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(JsoncheckJsonContext.Default.Options)
@@ -49,7 +51,9 @@ internal static class JsonOut
     {
         ErrorDto? error = result.Valid
             ? null
-            : new ErrorDto("invalid_json", result.Message ?? "invalid JSON");
+            : result.Duplicates is { Length: > 0 }
+                ? new ErrorDto("duplicate_keys", result.Message ?? "duplicate object keys")
+                : new ErrorDto("invalid_json", result.Message ?? "invalid JSON");
         return Serialize(new EnvelopeDto(ToolName, ToolVersion, ToolName, Ok: result.Valid, result, error));
     }
 

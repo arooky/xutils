@@ -13,7 +13,7 @@ internal static class HelpText
     internal const string ExitCodeTable = """
         退出码:
           0    成功（合法 JSON）
-          1    校验不通过（非法 JSON）
+          1    校验不通过（非法 JSON / 重复键）
           2    用法错误
           3    输入无效（非法 UTF-8 / 非普通文件）
           4    资源不存在
