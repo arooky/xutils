@@ -66,6 +66,18 @@ func TestParseTop(t *testing.T) {
 	}
 }
 
+func TestParseMaxDepth(t *testing.T) {
+	if err := ParseMaxDepth(0); err != nil {
+		t.Fatal(err)
+	}
+	if err := ParseMaxDepth(1); err != nil {
+		t.Fatal(err)
+	}
+	if err := ParseMaxDepth(-1); err == nil || err.Code != CodeInvalidMaxDepth {
+		t.Fatalf("负值应 invalid_max_depth，得到 %v", err)
+	}
+}
+
 func TestSelectRecent(t *testing.T) {
 	now := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
 	a := FileEntry{Path: "a.txt", Mtime: now.Add(-time.Second)}

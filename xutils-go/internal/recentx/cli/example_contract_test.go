@@ -62,7 +62,7 @@ func linesSortedNewestFirst(t *testing.T, stdout string) {
 	}
 }
 
-// TestExampleContract 覆盖 --help 两条示例（设计文档 §2.5 / conventions §6）。
+// TestExampleContract 覆盖 --help 四条示例（设计文档 §2.5 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	tree := fixtureTree(t)
 
@@ -86,7 +86,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "recentx" || env.Command != "recentx" || env.Version != "0.1.0" || !env.OK {
+		if env.Tool != "recentx" || env.Command != "recentx" || env.Version != "0.2.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -107,6 +107,54 @@ func TestExampleContract(t *testing.T) {
 			if cur.After(prev) {
 				t.Fatalf("JSON 未按 mtime 新→旧：%+v", env.Result.Files)
 			}
+		}
+	})
+
+	t.Run("example3_max_depth_1", func(t *testing.T) {
+		out, errb, exit := runCLI("--max-depth", "1", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Fatal("max-depth 1 在 tree 夹具上应有命中")
+		}
+		linesSortedNewestFirst(t, out)
+		for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+			parts := strings.SplitN(line, "\t", 2)
+			if len(parts) != 2 {
+				t.Fatalf("行不是 mtime<TAB>path：%q", line)
+			}
+			rel, err := filepath.Rel(tree, parts[1])
+			if err != nil {
+				t.Fatal(err)
+			}
+			if strings.Count(filepath.ToSlash(rel), "/") > 1 {
+				t.Fatalf("深度应 ≤ 1：%q", parts[1])
+			}
+		}
+		if !strings.Contains(out, "main.cpp") || !strings.Contains(out, "README.md") || !strings.Contains(out, "release-notes.md") {
+			t.Fatalf("应含深度 1 的三份文件：%q", out)
+		}
+		if strings.Contains(out, "parser.cpp") || strings.Contains(out, "lexer") {
+			t.Fatalf("不应含更深文件：%q", out)
+		}
+	})
+
+	t.Run("example4_exclude_build", func(t *testing.T) {
+		out, errb, exit := runCLI("--exclude", "build", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Fatal("排除 build 后仍应有其它文件")
+		}
+		linesSortedNewestFirst(t, out)
+		slashOut := filepath.ToSlash(out)
+		if strings.Contains(slashOut, "/build/") || strings.Contains(strings.ToLower(slashOut), "\\build\\") {
+			t.Fatalf("输出不应含 build 子树：%q", out)
+		}
+		if strings.Contains(out, "release-notes.md") || strings.Contains(out, "app.tar.gz") {
+			t.Fatalf("build 内文件应被排除：%q", out)
 		}
 	})
 }

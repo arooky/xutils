@@ -19,16 +19,19 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	JSON      bool
-	Quiet     bool
-	Verbose   int
-	NoColor   bool
-	Help      bool
-	Version   bool
-	Within    string
-	HasWithin bool
-	Top       int
-	HasTop    bool
+	JSON        bool
+	Quiet       bool
+	Verbose     int
+	NoColor     bool
+	Help        bool
+	Version     bool
+	Within      string
+	HasWithin   bool
+	Top         int
+	HasTop      bool
+	MaxDepth    int
+	HasMaxDepth bool
+	Exclude     []string
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -79,6 +82,21 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		n := opts.Top
 		req.Top = &n
 	}
+	if opts.HasMaxDepth {
+		if derr := core.ParseMaxDepth(opts.MaxDepth); derr != nil {
+			return emitFatal(stdout, stderr, opts, derr, core.ExitInvalidInput)
+		}
+		n := opts.MaxDepth
+		req.MaxDepth = &n
+	}
+	if len(opts.Exclude) > 0 {
+		for _, p := range opts.Exclude {
+			if eerr := core.ValidateExclude(p); eerr != nil {
+				return emitFatal(stdout, stderr, opts, eerr, core.ExitInvalidInput)
+			}
+		}
+		req.Exclude = opts.Exclude
+	}
 
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
@@ -128,6 +146,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.StringVar(&opts.Within, "within", "", "只保留 now-mtime 不超过此时长的文件（整数+s/m/h/d）")
 	fs.IntVar(&opts.Top, "top", 0, "排序后最多保留 N 条（1–10000）")
+	fs.IntVar(&opts.MaxDepth, "max-depth", 0, "最大相对深度（0=仅顶层文件；省略则不限制）")
+	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 
@@ -159,6 +179,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	opts.HasWithin = fs.Changed("within")
 	opts.HasTop = fs.Changed("top")
+	opts.HasMaxDepth = fs.Changed("max-depth")
 	return opts, fs.Args(), 0, false
 }
 

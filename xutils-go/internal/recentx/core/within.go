@@ -64,6 +64,14 @@ func ParseTop(n int) *Error {
 	return nil
 }
 
+// ParseMaxDepth 校验 `--max-depth`：0 合法（仅顶层文件），负值非法。纯函数，零 I/O。
+func ParseMaxDepth(n int) *Error {
+	if n < 0 {
+		return &Error{Code: CodeInvalidMaxDepth, Message: fmt.Sprintf("--max-depth 不能为负值：%d", n)}
+	}
+	return nil
+}
+
 // SelectRecent 按 now / within / top 过滤并排序。纯函数，零 I/O。
 func SelectRecent(files []FileEntry, now time.Time, within time.Duration, top int) []FileEntry {
 	out := make([]FileEntry, 0, len(files))

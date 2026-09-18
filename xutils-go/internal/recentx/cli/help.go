@@ -19,13 +19,21 @@ const helpExamples = `示例：
 
   # JSON 机器轨，最多 3 条
   recentx --json --top 3 samples/fixtures/tree
-  #   {"tool":"recentx","version":"0.1.0","command":"recentx","ok":true,...}
+  #   {"tool":"recentx","version":"0.2.0","command":"recentx","ok":true,...}
+
+  # 只下到相对根深度 1
+  recentx --max-depth 1 samples/fixtures/tree
+  #   仅深度 ≤ 1 的普通文件                                              退出码 0
+
+  # 排除名为 build 的目录及其内容
+  recentx --exclude build samples/fixtures/tree
+  #   输出不含 build 子树                                                退出码 0
 
 退出码：
   0 扫描成功（含 0 条命中）
   1 深层遍历部分失败（仍输出已发现项）
   2 用法错误（未知 flag、多余路径）
-  3 输入无效（空路径、非目录、--within/--top 非法）
+  3 输入无效（空路径、非目录、--within/--top/--max-depth/--exclude 非法）
   4 顶层路径不存在
   5 顶层路径权限不足
 

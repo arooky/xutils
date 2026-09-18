@@ -32,9 +32,9 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 		}
 	}
 
-	report := NewReport(req.Root, req.Within, req.Top)
+	report := NewReport(req.Root, req.Within, req.Top, req.MaxDepth, req.Exclude)
 	var collected []FileEntry
-	if err := walkRoot(ctx, req.Root, report, &collected); err != nil {
+	if err := walkRoot(ctx, req, report, &collected); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return interruptOutcome()
 		}
@@ -95,7 +95,8 @@ func topLevelStatError(root string, err error) Outcome {
 	}
 }
 
-func walkRoot(ctx context.Context, root string, report *RecentReport, collected *[]FileEntry) error {
+func walkRoot(ctx context.Context, req ScanRequest, report *RecentReport, collected *[]FileEntry) error {
+	root := req.Root
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -127,12 +128,32 @@ func walkRoot(ctx context.Context, root string, report *RecentReport, collected 
 			return nil
 		}
 
+		// 排除先于深度截断（设计文档 §2.2）；根自身不参与 glob。
+		if path != root && len(req.Exclude) > 0 {
+			rel, rerr := filepath.Rel(root, path)
+			if rerr != nil {
+				rel = path
+			}
+			if MatchExclude(rel, d.Name(), req.Exclude) {
+				if d.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
+		}
+
 		if d.IsDir() {
 			report.VisitedDirs++
+			if req.MaxDepth != nil && filesInDirDepth(root, path) > *req.MaxDepth {
+				return fs.SkipDir
+			}
 			return nil
 		}
 
 		if info.Mode().IsRegular() {
+			if req.MaxDepth != nil && fileDepth(root, path) > *req.MaxDepth {
+				return nil
+			}
 			report.VisitedFiles++
 			*collected = append(*collected, FileEntry{
 				Path:  display,

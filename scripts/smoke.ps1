@@ -1656,12 +1656,12 @@ if ($needRecentx) {
     Invoke-Case -Name '--version 输出' -Exe $Recentx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.2.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Recentx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' -and $r.StdOut -match 'recentx --max-depth 1 samples/fixtures/tree' -and $r.StdOut -match 'recentx --exclude build samples/fixtures/tree' }
 
     Invoke-Case -Name 'tree 夹具列出文件' -Exe $Recentx -Expect 0 `
         -CliArgs @($Tree) `
@@ -1674,9 +1674,16 @@ if ($needRecentx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'recentx' -and $o.command -eq 'recentx' -and
-                $o.version -eq '0.1.0' -and $null -eq $o.error -and
+                $o.version -eq '0.2.0' -and $null -eq $o.error -and
                 $o.result.top -eq 3 -and @($o.result.files).Count -le 3 -and
                 $o.result.count -eq @($o.result.files).Count
+        }
+
+    Invoke-Case -Name '--max-depth 1 不含深层文件' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--max-depth', '1', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $r.StdOut -match 'main\.cpp' -and $r.StdOut -notmatch 'parser\.cpp' -and $r.StdOut -notmatch 'lexer'
         }
 
     Invoke-Case -Name '缺失路径退出 4' -Exe $Recentx -Expect 4 `
