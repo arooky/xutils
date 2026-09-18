@@ -128,3 +128,15 @@ func FormatJoinSummary(report *core.JoinReport) string {
 	}
 	return fmt.Sprintf("urlx: join base=%s ref=%s", report.Base, report.Ref)
 }
+
+// FormatSetSummary set 的 -v 摘要。
+func FormatSetSummary(report *core.SetReport) string {
+	if report == nil {
+		return "urlx: set"
+	}
+	keys := make([]string, 0, len(report.Set))
+	for _, p := range report.Set {
+		keys = append(keys, p.Key)
+	}
+	return fmt.Sprintf("urlx: set input=%s keys=%s", report.Input, strings.Join(keys, ","))
+}

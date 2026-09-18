@@ -74,3 +74,13 @@ func TestFormatJoinSummary(t *testing.T) {
 		t.Fatalf("%q", s)
 	}
 }
+
+func TestFormatSetSummary(t *testing.T) {
+	s := FormatSetSummary(&core.SetReport{
+		Input: "https://example.com/search?q=old",
+		Set:   []core.QueryPair{{Key: "q", Value: "xutils"}},
+	})
+	if s != "urlx: set input=https://example.com/search?q=old keys=q" {
+		t.Fatalf("%q", s)
+	}
+}

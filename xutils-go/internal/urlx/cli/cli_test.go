@@ -64,6 +64,19 @@ func joinResult(t *testing.T, env output.Envelope) core.JoinReport {
 	return r
 }
 
+func setResult(t *testing.T, env output.Envelope) core.SetReport {
+	t.Helper()
+	raw, err := json.Marshal(env.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r core.SetReport
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func TestHelpAndVersion(t *testing.T) {
 	out, _, exit := runCLI("--help")
 	if exit != 0 {
@@ -74,6 +87,7 @@ func TestHelpAndVersion(t *testing.T) {
 		`urlx --json "https://example.com/search?q=xutils"`,
 		`urlx encode "中文 文件.txt"`,
 		`urlx join "https://example.com/api/" "../users"`,
+		`urlx set "https://example.com/search?q=old" "q=xutils"`,
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -81,7 +95,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "urlx 0.3.0" {
+	if exit != 0 || strings.TrimSpace(out) != "urlx 0.4.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -106,6 +120,11 @@ func TestUsageErrors(t *testing.T) {
 		{"join missing ref", []string{"join", "https://example.com/"}, core.ExitUsage, core.CodeUsageError, core.CommandJoin},
 		{"join extra", []string{"join", "https://example.com/", "../users", "extra"}, core.ExitUsage, core.CodeUsageError, core.CommandJoin},
 		{"join invalid", []string{"join", "http://[", "../users"}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandJoin},
+		{"set missing", []string{"set"}, core.ExitUsage, core.CodeUsageError, core.CommandSet},
+		{"set missing pair", []string{"set", "https://example.com/"}, core.ExitUsage, core.CodeUsageError, core.CommandSet},
+		{"set no equals", []string{"set", "https://example.com/", "novalue"}, core.ExitUsage, core.CodeUsageError, core.CommandSet},
+		{"set empty key", []string{"set", "https://example.com/", "=1"}, core.ExitUsage, core.CodeUsageError, core.CommandSet},
+		{"set invalid", []string{"set", "http://[", "q=1"}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandSet},
 		{"encode empty", []string{"encode", ""}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandEncode},
 		{"decode bad percent", []string{"decode", "%ZZ"}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandDecode},
 	}
@@ -152,7 +171,7 @@ func TestJSONSuccess(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.3.0" {
+	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.4.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	r := parseResult(t, env)
@@ -179,7 +198,7 @@ func TestEncodeJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.3.0" {
+	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.4.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	c := codecResult(t, env)
@@ -233,7 +252,7 @@ func TestJoinJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.3.0" {
+	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.4.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	j := joinResult(t, env)
@@ -382,3 +401,100 @@ func TestJSONImpliesQuiet(t *testing.T) {
 		t.Errorf("stdout=%q", out)
 	}
 }
+
+func TestSetJSONAndHuman(t *testing.T) {
+	out, errb, exit := runCLI("set", "https://example.com/search?q=old", "q=xutils")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q", exit, errb)
+	}
+	want := "https://example.com/search?q=xutils"
+	if strings.TrimSpace(out) != want {
+		t.Fatalf("human=%q", out)
+	}
+
+	jout, _, exit := runCLI("--json", "set", "https://example.com/search?q=old", "q=xutils")
+	if exit != core.ExitOK {
+		t.Fatalf("json exit=%d %s", exit, jout)
+	}
+	env := decodeEnvelope(t, jout)
+	if !env.OK || env.Command != core.CommandSet || env.Version != "0.4.0" {
+		t.Fatalf("header=%+v", env)
+	}
+	s := setResult(t, env)
+	if s.Input != "https://example.com/search?q=old" || s.Href != want {
+		t.Fatalf("set=%+v", s)
+	}
+	if len(s.Set) != 1 || s.Set[0].Key != "q" || s.Set[0].Value != "xutils" {
+		t.Fatalf("set pairs=%+v", s.Set)
+	}
+}
+
+func TestSetFlagsAfterVerb(t *testing.T) {
+	out, _, exit := runCLI("set", "--json", "https://example.com/search?q=old", "q=xutils")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d %s", exit, out)
+	}
+	env := decodeEnvelope(t, out)
+	if env.Command != core.CommandSet {
+		t.Fatalf("command=%q", env.Command)
+	}
+	s := setResult(t, env)
+	if s.Href != "https://example.com/search?q=xutils" {
+		t.Fatalf("set=%+v", s)
+	}
+}
+
+func TestLiteralSetIsVerbNotParse(t *testing.T) {
+	out, _, exit := runCLI("--json", "set")
+	if exit != core.ExitUsage {
+		t.Fatalf("单独 set 应走动词用法错误，exit=%d out=%s", exit, out)
+	}
+	env := decodeEnvelope(t, out)
+	if env.Command != core.CommandSet || env.Error == nil || env.Error.Code != core.CodeUsageError {
+		t.Fatalf("envelope=%+v", env)
+	}
+}
+
+func TestDotSlashSetStillParses(t *testing.T) {
+	out, errb, exit := runCLI("./set")
+	if exit != core.ExitOK {
+		t.Fatalf("./set 应走 parse。exit=%d err=%q", exit, errb)
+	}
+	if !strings.Contains(out, "path: ./set") && !strings.Contains(out, "path: set") {
+		t.Fatalf("stdout=%q", out)
+	}
+}
+
+func TestCapitalSetStillParses(t *testing.T) {
+	out, errb, exit := runCLI("Set")
+	if exit != core.ExitOK {
+		t.Fatalf("大小写敏感：Set 应走 parse。exit=%d err=%q", exit, errb)
+	}
+	if !strings.Contains(out, "path: Set") {
+		t.Fatalf("stdout=%q", out)
+	}
+}
+
+func TestSetLastWriteWinsCLI(t *testing.T) {
+	out, errb, exit := runCLI("set", "https://example.com/", "a=1", "a=2")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q", exit, errb)
+	}
+	if strings.TrimSpace(out) != "https://example.com/?a=2" {
+		t.Fatalf("后者覆盖 stdout=%q", out)
+	}
+}
+
+func TestSetVerboseGoesToStderr(t *testing.T) {
+	out, errb, exit := runCLI("-v", "set", "https://example.com/search?q=old", "q=xutils")
+	if exit != 0 {
+		t.Fatalf("exit=%d", exit)
+	}
+	if strings.TrimSpace(out) != "https://example.com/search?q=xutils" {
+		t.Errorf("stdout=%q", out)
+	}
+	if !strings.Contains(errb, "urlx: set input=https://example.com/search?q=old keys=q") {
+		t.Errorf("stderr=%q", errb)
+	}
+}
+

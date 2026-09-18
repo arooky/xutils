@@ -35,7 +35,7 @@ func StderrIsTTY() bool {
 	return fi.Mode()&os.ModeCharDevice != 0
 }
 
-// Run 装配 flag、校验、调度一次 parse、encode/decode 或 join，返回进程退出码。
+// Run 装配 flag、校验、调度一次 parse、encode/decode、join 或 set，返回进程退出码。
 func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
@@ -51,6 +51,8 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		outcome = runCodec(rest)
 	case core.CommandJoin:
 		outcome = runJoin(rest)
+	case core.CommandSet:
+		outcome = runSet(rest)
 	default:
 		outcome = runParse(rest)
 	}
@@ -72,6 +74,9 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		}
 		if outcome.Join != nil {
 			output.WriteProgress(stderr, output.FormatJoinSummary(outcome.Join), output.KindInfo, color)
+		}
+		if outcome.Set != nil {
+			output.WriteProgress(stderr, output.FormatSetSummary(outcome.Set), output.KindInfo, color)
 		}
 	}
 	if !quiet && opts.Verbose >= 2 && outcome.Report != nil {
@@ -147,13 +152,27 @@ func runJoin(rest []string) core.Outcome {
 	return core.Join(rest[1], rest[2])
 }
 
+func runSet(rest []string) core.Outcome {
+	if len(rest) < 3 {
+		return core.Outcome{
+			Command:  core.CommandSet,
+			ExitCode: core.ExitUsage,
+			Err: &core.Error{
+				Code:    core.CodeUsageError,
+				Message: "set 需要 <url> <key>=<value>...（例如：urlx set \"https://example.com/search?q=old\" \"q=xutils\"）",
+			},
+		}
+	}
+	return core.Set(rest[1], rest[2:])
+}
+
 func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string, code int, handled bool) {
 	fs := pflag.NewFlagSet(core.ToolName, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
 
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
-	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（parse 一行 normalized；encode/decode 一行 output；join 一行 resolved）")
+	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（parse 一行 normalized；encode/decode 一行 output；join 一行 resolved；set 一行 href）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
@@ -229,6 +248,10 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 	}
 	if outcome.Join != nil {
 		fmt.Fprintln(stdout, outcome.Join.Resolved)
+		return outcome.ExitCode
+	}
+	if outcome.Set != nil {
+		fmt.Fprintln(stdout, outcome.Set.Href)
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {
