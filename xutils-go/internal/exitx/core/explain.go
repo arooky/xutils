@@ -12,9 +12,24 @@ func Explain(raw string) Outcome {
 func ExplainWithDomains(raw string, domains []string) Outcome {
 	bits, input, errObj := Parse(raw)
 	if errObj != nil {
-		return Outcome{ExitCode: ExitInvalidInput, Err: errObj}
+		return Outcome{Command: CommandName, ExitCode: ExitInvalidInput, Err: errObj}
 	}
 	return Outcome{
+		Command:  CommandName,
+		ExitCode: ExitOK,
+		Report:   Lookup(input, bits, domains),
+	}
+}
+
+// ExplainLast 把 LASTEXITCODE 环境值当十进制整数解释（设计文档 §2.1.2）。
+// present=false 表示变量未设置。查表与 ExplainWithDomains 相同，command 为 last。
+func ExplainLast(raw string, present bool, domains []string) Outcome {
+	bits, input, errObj := ParseLast(raw, present)
+	if errObj != nil {
+		return Outcome{Command: CommandLast, ExitCode: ExitInvalidInput, Err: errObj}
+	}
+	return Outcome{
+		Command:  CommandLast,
 		ExitCode: ExitOK,
 		Report:   Lookup(input, bits, domains),
 	}

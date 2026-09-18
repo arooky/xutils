@@ -48,12 +48,31 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 
 	domains, errObj := core.ParseDomainTokens(opts.Domain)
 	if errObj != nil {
-		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+		cmd := commandOf(rest)
+		return emitFatal(stdout, stderr, opts, cmd, errObj, core.ExitInvalidInput)
 	}
 
-	outcome := core.ExplainWithDomains(rest[0], domains)
+	var outcome core.Outcome
+	if rest[0] == core.CommandLast {
+		if len(rest) > 1 {
+			return emitFatal(stdout, stderr, opts, core.CommandLast, &core.Error{
+				Code:    core.CodeUsageError,
+				Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " ")),
+			}, core.ExitUsage)
+		}
+		raw, present := os.LookupEnv(core.EnvLastExit)
+		outcome = core.ExplainLast(raw, present, domains)
+	} else {
+		if len(rest) > 1 {
+			return emitFatal(stdout, stderr, opts, core.CommandName, &core.Error{
+				Code:    core.CodeUsageError,
+				Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " ")),
+			}, core.ExitUsage)
+		}
+		outcome = core.ExplainWithDomains(rest[0], domains)
+	}
 	if outcome.ExitCode != core.ExitOK {
-		return emitFatal(stdout, stderr, opts, outcome.Err, outcome.ExitCode)
+		return emitFatal(stdout, stderr, opts, outcome.Command, outcome.Err, outcome.ExitCode)
 	}
 
 	if !quiet && opts.Verbose >= 1 && outcome.Report != nil {
@@ -94,7 +113,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		fmt.Fprintf(stderr, "exitx: %s\n", msg)
 		fmt.Fprintf(stderr, "运行 'exitx --help' 查看用法。\n")
 		if wantJSON {
-			_ = output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
+			_ = output.WriteJSON(stdout, core.CommandName, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
 		}
 		return opts, nil, core.ExitUsage, true
 	}
@@ -110,15 +129,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	rest = fs.Args()
 	if len(rest) == 0 {
-		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
+		return opts, nil, emitFatal(stdout, stderr, opts, core.CommandName, &core.Error{
 			Code:    core.CodeUsageError,
-			Message: "需要 <code>（例如：exitx 127）",
-		}, core.ExitUsage), true
-	}
-	if len(rest) > 1 {
-		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
-			Code:    core.CodeUsageError,
-			Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " ")),
+			Message: "需要 <code> 或 last（例如：exitx 127）",
 		}, core.ExitUsage), true
 	}
 	return opts, rest, 0, false
@@ -131,13 +144,16 @@ func printHelp(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprint(w, "\n"+helpExamples)
 }
 
-func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) int {
+func emitFatal(stdout, stderr io.Writer, opts Options, command string, e *core.Error, code int) int {
 	if e == nil {
 		e = &core.Error{Code: core.CodeUsageError, Message: "未知错误"}
 	}
+	if command == "" {
+		command = core.CommandName
+	}
 	fmt.Fprintf(stderr, "exitx: 错误：%s\n", e.Message)
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
+		if werr := output.WriteJSON(stdout, command, nil, false, e); werr != nil {
 			fmt.Fprintf(stderr, "exitx: 输出错误：%v\n", werr)
 		}
 	}
@@ -147,7 +163,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) 
 func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) int {
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, outcome.Report, ok, outcome.Err); werr != nil {
+		if werr := output.WriteJSON(stdout, outcome.Command, outcome.Report, ok, outcome.Err); werr != nil {
 			fmt.Fprintf(stderr, "exitx: 输出错误：%v\n", werr)
 		}
 		return outcome.ExitCode
@@ -175,6 +191,13 @@ func protectNegativeCodes(args []string) []string {
 		}
 	}
 	return args
+}
+
+func commandOf(rest []string) string {
+	if len(rest) > 0 && rest[0] == core.CommandLast {
+		return core.CommandLast
+	}
+	return core.CommandName
 }
 
 func containsArg(args []string, want string) bool {

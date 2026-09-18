@@ -8,11 +8,14 @@ import (
 )
 
 // WriteJSON 把同源 ExplainReport 渲染为单个 JSON envelope。
-func WriteJSON(w io.Writer, report *core.ExplainReport, ok bool, errObj *core.Error) error {
+func WriteJSON(w io.Writer, command string, report *core.ExplainReport, ok bool, errObj *core.Error) error {
+	if command == "" {
+		command = core.CommandName
+	}
 	env := Envelope{
 		Tool:    core.ToolName,
 		Version: core.Version,
-		Command: core.CommandName,
+		Command: command,
 		OK:      ok,
 		Result:  report,
 		Error:   errorFrom(errObj),

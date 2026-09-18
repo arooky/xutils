@@ -79,3 +79,48 @@ func TestFormatHex(t *testing.T) {
 		t.Fatalf("got %s", got)
 	}
 }
+
+func TestParseLastDecimal(t *testing.T) {
+	cases := []struct {
+		in   string
+		bits uint32
+	}{
+		{"1", 1},
+		{"0", 0},
+		{"127", 127},
+		{"0127", 127},
+		{"+5", 5},
+		{"-1", 0xFFFFFFFF},
+		{"  1  ", 1},
+		{"4294967295", math.MaxUint32},
+		{"-1073741819", 0xC0000005},
+	}
+	for _, c := range cases {
+		t.Run(c.in, func(t *testing.T) {
+			bits, input, errObj := ParseLast(c.in, true)
+			if errObj != nil {
+				t.Fatalf("ParseLast(%q) 失败：%v", c.in, errObj)
+			}
+			if bits != c.bits {
+				t.Fatalf("bits=%#x 期望 %#x input=%q", bits, c.bits, input)
+			}
+		})
+	}
+}
+
+func TestParseLastNoLast(t *testing.T) {
+	_, _, errObj := ParseLast("", false)
+	if errObj == nil || errObj.Code != CodeNoLast {
+		t.Fatalf("未设置应 no_last，得到 %#v", errObj)
+	}
+
+	bads := []string{"", "   ", "foo", "0xC0000005", "0X1", "1.5", "4294967296", "-2147483649", "0b101"}
+	for _, in := range bads {
+		t.Run(in, func(t *testing.T) {
+			_, _, errObj := ParseLast(in, true)
+			if errObj == nil || errObj.Code != CodeNoLast {
+				t.Fatalf("ParseLast(%q) 应 no_last，得到 %#v", in, errObj)
+			}
+		})
+	}
+}

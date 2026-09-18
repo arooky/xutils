@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -25,6 +26,8 @@ func TestHelpAndVersion(t *testing.T) {
 		"exitx 127",
 		"exitx --json 0xC0000005",
 		"exitx --domain posix 1",
+		"LASTEXITCODE=1 exitx last",
+		"exitx last",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
@@ -34,7 +37,7 @@ func TestHelpAndVersion(t *testing.T) {
 		t.Error("help 应含退出码表")
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "exitx 0.2.0" {
+	if exit != 0 || strings.TrimSpace(out) != "exitx 0.3.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -98,7 +101,7 @@ func TestJSONSuccess(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "exitx" || env.Command != "exitx" || env.Version != "0.2.0" {
+	if env.Tool != "exitx" || env.Command != "exitx" || env.Version != "0.3.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	if env.Result.Value.Unsigned != 0xC0000005 {
@@ -245,6 +248,90 @@ func TestDomainMissingValueIsUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	if env.OK || env.Error == nil || env.Error.Code != core.CodeUsageError {
+		t.Fatalf("%+v", env)
+	}
+}
+
+func TestLastReadsEnv(t *testing.T) {
+	t.Setenv(core.EnvLastExit, "1")
+	out, _, exit := runCLI("--json", "last")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Command != core.CommandLast || env.Version != "0.3.0" || env.Error != nil || env.Result == nil {
+		t.Fatalf("%+v", env)
+	}
+	if env.Result.Input != "1" || env.Result.Value.Unsigned != 1 {
+		t.Fatalf("result=%+v", env.Result)
+	}
+	if len(env.Result.Matches) < 2 {
+		t.Fatalf("应双域：%+v", env.Result.Matches)
+	}
+}
+
+func TestLastUnsetIsNoLast(t *testing.T) {
+	t.Setenv(core.EnvLastExit, "placeholder")
+	if err := os.Unsetenv(core.EnvLastExit); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, exit := runCLI("--json", "last")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("exit=%d out=%s err=%s", exit, out, errb)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Command != core.CommandLast || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeNoLast {
+		t.Fatalf("%+v", env)
+	}
+}
+
+func TestLastNonIntegerIsNoLast(t *testing.T) {
+	t.Setenv(core.EnvLastExit, "0xC0000005")
+	out, _, exit := runCLI("--json", "last")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Error == nil || env.Error.Code != core.CodeNoLast || env.Command != core.CommandLast {
+		t.Fatalf("%+v", env)
+	}
+}
+
+func TestLastDomainPosix(t *testing.T) {
+	t.Setenv(core.EnvLastExit, "1")
+	out, _, exit := runCLI("--json", "--domain", "posix", "last")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Command != core.CommandLast || env.Result == nil || len(env.Result.Matches) != 1 || env.Result.Matches[0].Domain != core.DomainPOSIX {
+		t.Fatalf("%+v", env.Result)
+	}
+}
+
+func TestLastExtraArgsIsUsage(t *testing.T) {
+	t.Setenv(core.EnvLastExit, "1")
+	out, _, exit := runCLI("--json", "last", "127")
+	if exit != core.ExitUsage {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Command != core.CommandLast || env.Error == nil || env.Error.Code != core.CodeUsageError {
 		t.Fatalf("%+v", env)
 	}
 }

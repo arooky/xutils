@@ -13,6 +13,9 @@ func TestExplain127(t *testing.T) {
 	if !hasMatch(o.Report, DomainPOSIX, "command_not_found") {
 		t.Fatalf("matches=%+v", o.Report.Matches)
 	}
+	if o.Command != CommandName {
+		t.Fatalf("command=%q", o.Command)
+	}
 }
 
 func TestExplainAccessViolationAliases(t *testing.T) {
@@ -168,4 +171,27 @@ func domains(r *ExplainReport) []string {
 		out = append(out, m.Domain)
 	}
 	return out
+}
+
+func TestExplainLastOne(t *testing.T) {
+	o := ExplainLast("1", true, nil)
+	if o.ExitCode != ExitOK || o.Command != CommandLast || o.Report == nil {
+		t.Fatalf("%+v", o)
+	}
+	if o.Report.Input != "1" || o.Report.Value.Unsigned != 1 {
+		t.Fatalf("report=%+v", o.Report)
+	}
+	if !hasMatch(o.Report, DomainPOSIX, "general_error") || !hasMatch(o.Report, DomainWin32, "ERROR_INVALID_FUNCTION") {
+		t.Fatalf("matches=%+v", o.Report.Matches)
+	}
+}
+
+func TestExplainLastUnset(t *testing.T) {
+	o := ExplainLast("", false, nil)
+	if o.ExitCode != ExitInvalidInput || o.Command != CommandLast || o.Err == nil || o.Err.Code != CodeNoLast {
+		t.Fatalf("%+v", o)
+	}
+	if o.Report != nil {
+		t.Fatalf("result 应空：%+v", o.Report)
+	}
 }

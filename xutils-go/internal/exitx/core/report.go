@@ -5,8 +5,10 @@ package core
 
 const (
 	ToolName    = "exitx"
-	Version     = "0.2.0"
+	Version     = "0.3.0"
 	CommandName = "exitx"
+	CommandLast = "last"
+	EnvLastExit = "LASTEXITCODE"
 )
 
 const (
@@ -18,6 +20,7 @@ const (
 const (
 	CodeUsageError   = "usage_error"
 	CodeInvalidInput = "invalid_input"
+	CodeNoLast       = "no_last"
 )
 
 const (
@@ -58,6 +61,7 @@ func (e *Error) Error() string { return e.Message }
 
 // Outcome 是一次解释的退出码、报告与顶层错误。
 type Outcome struct {
+	Command  string
 	ExitCode int
 	Report   *ExplainReport
 	Err      *Error
