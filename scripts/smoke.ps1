@@ -1143,6 +1143,7 @@ if ($needDiffline) {
 # ---------------------------------------------------------------- newerx 用例
 #
 # 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 newerx 最小用例，不改已发布工具行为。
+# 与 diffline / kvx 抢本文件时后合并者 rebase。mtime 是 I/O：容差用例用临时文件设定 LastWriteTimeUtc。
 
 if ($needNewerx) {
     Write-Section 'newerx'
@@ -1152,7 +1153,7 @@ if ($needNewerx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Newerx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'newerx 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'newerx 0.2.0' }
 
     Invoke-Case -Name '同一文件 mtime 相同' -Exe $Newerx -Expect 1 `
         -CliArgs @($newerxFirst, $newerxFirst) `
@@ -1164,7 +1165,7 @@ if ($needNewerx) {
         -RequiresPath $newerxFirst `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'newerx' -and $o.version -eq '0.1.0' -and
+            $o.tool -eq 'newerx' -and $o.version -eq '0.2.0' -and
                 $o.command -eq 'newerx' -and $null -ne $o.result -and
                 $o.result.newer -in @('first', 'second', 'equal')
         }
@@ -1175,6 +1176,42 @@ if ($needNewerx) {
 
     Invoke-Case -Name '未知 flag（用法错误）' -Exe $Newerx -Expect 2 `
         -CliArgs @('--no-such-flag')
+
+    Invoke-Case -Name '非法 duration' -Exe $Newerx -Expect 3 `
+        -CliArgs @('--json', '--tolerance', 'notaduration', $newerxFirst, $newerxFirst) `
+        -RequiresPath $newerxFirst `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
+        }
+
+    Invoke-Case -Name '同一文件加 --tolerance 1s' -Exe $Newerx -Expect 1 `
+        -CliArgs @('--tolerance', '1s', $newerxFirst, $newerxFirst) `
+        -RequiresPath $newerxFirst `
+        -Validate { param($r) $r.StdOut -match 'newer\s+equal' }
+
+    $newerxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("newerx-smoke-" + [guid]::NewGuid().ToString('N'))
+    try {
+        [void](New-Item -ItemType Directory -Path $newerxTmp -Force)
+        $newerxA = Join-Path $newerxTmp 'a.txt'
+        $newerxB = Join-Path $newerxTmp 'b.txt'
+        Set-Content -LiteralPath $newerxA -Value 'a' -Encoding utf8
+        Set-Content -LiteralPath $newerxB -Value 'b' -Encoding utf8
+        $baseUtc = [datetime]::new(2026, 9, 17, 5, 0, 0, [datetimekind]::Utc)
+        [System.IO.File]::SetLastWriteTimeUtc($newerxB, $baseUtc)
+        [System.IO.File]::SetLastWriteTimeUtc($newerxA, $baseUtc.AddMilliseconds(200))
+        Invoke-Case -Name '200ms 间隔落入 --tolerance 1s' -Exe $Newerx -Expect 1 `
+            -CliArgs @('--json', '--tolerance', '1s', $newerxA, $newerxB) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.result.newer -eq 'equal' -and $o.error.code -eq 'equal'
+            }
+    }
+    finally {
+        if (Test-Path -LiteralPath $newerxTmp) {
+            Remove-Item -LiteralPath $newerxTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # ---------------------------------------------------------------- envx 用例

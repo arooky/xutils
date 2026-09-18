@@ -14,7 +14,8 @@ internal static class CommandRuntime
         ParseResult parseResult,
         GlobalOptions globals,
         Argument<string> firstArgument,
-        Argument<string> secondArgument)
+        Argument<string> secondArgument,
+        Option<string?> toleranceOption)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
@@ -26,12 +27,15 @@ internal static class CommandRuntime
                 throw NewerxException.Usage("expected exactly two file paths");
             }
 
+            string? toleranceText = parseResult.GetValue(toleranceOption);
+            TimeSpan tolerance = toleranceText is null ? TimeSpan.Zero : DurationParser.Parse(toleranceText);
+
             ValidatePathToken(first);
             ValidatePathToken(second);
 
             DateTime firstMtime = ReadMtimeUtc(first);
             DateTime secondMtime = ReadMtimeUtc(second);
-            NewerSide newer = NewerCompare.Compare(firstMtime, secondMtime);
+            NewerSide newer = NewerCompare.Compare(firstMtime, secondMtime, tolerance);
             var report = new NewerReport(first, second, firstMtime, secondMtime, newer);
             WriteResult(ctx, report);
             return newer == NewerSide.First ? ExitCodes.Ok : ExitCodes.ResultNo;

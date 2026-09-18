@@ -9,24 +9,22 @@ internal enum NewerSide
 }
 
 /// <summary>
-/// 比较两个 UTC 时刻（设计文档 §2.2）。纯函数，零 I/O。
+/// 比较两个 UTC 时刻（设计文档 §2.1.1 / §2.2）。纯函数，零 I/O。
 /// </summary>
 internal static class NewerCompare
 {
-    /// <summary>第一时刻严格新于第二 → First；更旧 → Second；相等 → Equal。</summary>
-    internal static NewerSide Compare(DateTime firstUtc, DateTime secondUtc)
+    /// <summary>
+    /// <paramref name="tolerance"/> 内（含边界）视为 Equal；超出容差时第一时刻更大 → First，否则 Second。
+    /// 缺省 <paramref name="tolerance"/> 为零，与 v0.1 严格比较一致。
+    /// </summary>
+    internal static NewerSide Compare(DateTime firstUtc, DateTime secondUtc, TimeSpan tolerance = default)
     {
-        int c = DateTime.Compare(firstUtc, secondUtc);
-        if (c > 0)
+        TimeSpan delta = firstUtc - secondUtc;
+        if (delta.Duration() <= tolerance)
         {
-            return NewerSide.First;
+            return NewerSide.Equal;
         }
 
-        if (c < 0)
-        {
-            return NewerSide.Second;
-        }
-
-        return NewerSide.Equal;
+        return delta > TimeSpan.Zero ? NewerSide.First : NewerSide.Second;
     }
 }

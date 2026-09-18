@@ -12,10 +12,10 @@ internal static class HelpText
     /// <summary>退出码表（conventions §2；newerx 无自定义码段）。</summary>
     internal const string ExitCodeTable = """
         退出码:
-          0    第一参数 mtime 严格新于第二
-          1    第一参数更旧，或两文件 mtime 相同
+          0    第一参数 mtime 超出容差且新于第二
+          1    第一参数更旧，或两文件 mtime 相同 / 落入容差
           2    用法错误
-          3    输入无效（空路径 / 非普通文件）
+          3    输入无效（空路径 / 非普通文件 / 非法 duration）
           4    资源不存在
           5    权限不足
         """;

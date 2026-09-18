@@ -86,12 +86,13 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("newerx 0.1.0\n", r.StdOut);
+        Assert.Equal("newerx 0.2.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("newerx samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     [InlineData("newerx --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md")]
+    [InlineData("newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -107,9 +108,10 @@ public class CliTests
         CliResult r = Run("--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("退出码:", r.StdOut);
-        Assert.Contains("0    第一参数 mtime 严格新于第二", r.StdOut);
-        Assert.Contains("1    第一参数更旧，或两文件 mtime 相同", r.StdOut);
+        Assert.Contains("0    第一参数 mtime 超出容差且新于第二", r.StdOut);
+        Assert.Contains("1    第一参数更旧，或两文件 mtime 相同 / 落入容差", r.StdOut);
         Assert.Contains("2    用法错误", r.StdOut);
+        Assert.Contains("3    输入无效（空路径 / 非普通文件 / 非法 duration）", r.StdOut);
         Assert.Contains("4    资源不存在", r.StdOut);
     }
 
@@ -139,7 +141,7 @@ public class CliTests
         Assert.True(r.Exit is ExitCodes.Ok or ExitCodes.ResultNo);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("newerx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.1.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
         Assert.Equal("newerx", env.GetProperty("command").GetString());
         JsonElement result = env.GetProperty("result");
         string? newer = result.GetProperty("newer").GetString();
@@ -350,5 +352,87 @@ public class CliTests
         string c = tmp.Write("c.txt");
         CliResult r = Run(a, b, c);
         Assert.Equal(ExitCodes.Usage, r.Exit);
+    }
+
+    /// <summary>示例即契约：newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp</summary>
+    [Fact]
+    public void Example_ToleranceSameMainCpp_IsEqualExit1()
+    {
+        using var tmp = new TempDir();
+        string relative = Path.Combine("samples", "fixtures", "tree", "src", "main.cpp");
+        tmp.Write(relative.Replace('\\', '/'), "int main() { return 0; }\n");
+        string arg = relative.Replace('\\', '/');
+        CliResult r = RunInCwd(tmp.Root, "--no-color", "--tolerance", "1s", arg, arg);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Matches(@"newer\s+equal", r.StdOut);
+    }
+
+    [Fact]
+    public void ToleranceWithinGap_Exit1_Equal()
+    {
+        using var tmp = new TempDir();
+        string first = tmp.Write("first.txt");
+        string second = tmp.Write("second.txt");
+        DateTime baseUtc = new(2026, 9, 17, 5, 0, 0, DateTimeKind.Utc);
+        SetUtc(second, baseUtc);
+        SetUtc(first, baseUtc + TimeSpan.FromMilliseconds(200));
+        CliResult r = Run("--json", "--tolerance", "1s", first, second);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("equal", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("equal", env.GetProperty("result").GetProperty("newer").GetString());
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+    }
+
+    [Fact]
+    public void ToleranceBeyondGap_FirstNewer_Exit0()
+    {
+        using var tmp = new TempDir();
+        string first = tmp.Write("first.txt");
+        string second = tmp.Write("second.txt");
+        DateTime baseUtc = new(2026, 9, 17, 5, 0, 0, DateTimeKind.Utc);
+        SetUtc(second, baseUtc);
+        SetUtc(first, baseUtc + MtimeGap);
+        CliResult r = Run("--json", "--tolerance", "500ms", first, second);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.True(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("first", env.GetProperty("result").GetProperty("newer").GetString());
+    }
+
+    [Fact]
+    public void InvalidDuration_Exit3_Json()
+    {
+        using var tmp = new TempDir();
+        string first = tmp.Write("first.txt");
+        string second = tmp.Write("second.txt");
+        CliResult r = Run("--json", "--tolerance", "notaduration", first, second);
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_duration", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void ToleranceMissingValue_Exit2()
+    {
+        CliResult r = Run("--tolerance");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+    }
+
+    [Fact]
+    public void ToleranceZeroExplicit_KeepsStrict()
+    {
+        using var tmp = new TempDir();
+        string first = tmp.Write("first.txt");
+        string second = tmp.Write("second.txt");
+        DateTime baseUtc = new(2026, 9, 17, 5, 0, 0, DateTimeKind.Utc);
+        SetUtc(second, baseUtc);
+        SetUtc(first, baseUtc + TimeSpan.FromMilliseconds(200));
+        CliResult r = Run("--json", "--tolerance", "0s", first, second);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("first", Envelope(r.StdOut).GetProperty("result").GetProperty("newer").GetString());
     }
 }

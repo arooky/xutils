@@ -16,6 +16,7 @@ internal static class RootCommand
         示例:
           newerx samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
           newerx --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
+          newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
         """;
 
     /// <summary>
@@ -43,6 +44,13 @@ internal static class RootCommand
         root.Arguments.Add(firstArgument);
         root.Arguments.Add(secondArgument);
 
+        var toleranceOption = new Option<string?>("--tolerance")
+        {
+            Description = "mtime 容差（如 500ms / 1s / 1.5s）；缺省 0，|Δt|≤容差视为相同",
+            HelpName = "duration",
+        };
+        root.Options.Add(toleranceOption);
+
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {
             if (root.Options[i] is VersionOption)
@@ -55,7 +63,8 @@ internal static class RootCommand
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
         helpOption.Action = new NewerxHelpAction((HelpAction)helpOption.Action!);
 
-        root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, firstArgument, secondArgument));
+        root.SetAction(parseResult => CommandRuntime.Execute(
+            parseResult, attached, firstArgument, secondArgument, toleranceOption));
         return root;
     }
 }
