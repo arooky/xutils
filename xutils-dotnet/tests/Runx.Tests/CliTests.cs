@@ -56,12 +56,13 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("runx 0.1.0\n", r.StdOut);
+        Assert.Equal("runx 0.2.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("runx -- dotnet --version")]
     [InlineData("runx --json -- dotnet --version")]
+    [InlineData("runx --tee -- dotnet --version")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -106,7 +107,7 @@ public class CliTests
         JsonElement o = Envelope(r.StdOut);
         Assert.True(o.GetProperty("ok").GetBoolean());
         Assert.Equal("runx", o.GetProperty("tool").GetString());
-        Assert.Equal("0.1.0", o.GetProperty("version").GetString());
+        Assert.Equal("0.2.0", o.GetProperty("version").GetString());
         Assert.Equal("runx", o.GetProperty("command").GetString());
         Assert.Equal(JsonValueKind.Null, o.GetProperty("error").ValueKind);
         JsonElement result = o.GetProperty("result");
@@ -266,5 +267,53 @@ public class CliTests
         using JsonDocument doc = JsonDocument.Parse(r.StdOut);
         Assert.Equal("runx", doc.RootElement.GetProperty("tool").GetString());
         Assert.DoesNotContain("\nhello", r.StdOut);
+    }
+
+    /// <summary>示例即契约：runx --tee -- dotnet --version</summary>
+    [Fact]
+    public void Example_RunxTeeDotnetVersion_ForwardsToStderr()
+    {
+        CliResult r = Run("--tee", "--no-color", "--", "dotnet", "--version");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("exit", r.StdOut);
+        Assert.Contains("duration", r.StdOut);
+        Assert.Contains("stdout", r.StdOut);
+        Assert.Contains("stderr", r.StdOut);
+        Assert.False(string.IsNullOrWhiteSpace(r.StdErr));
+        Assert.DoesNotMatch(@"^[\s\d\.]+$", r.StdOut.Trim());
+    }
+
+    [Fact]
+    public void JsonTee_EnvelopeOnStdout_ChildOnStderr()
+    {
+        CliResult r = Run("--json", "--tee", "--", "dotnet", "--version");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement o = Envelope(r.StdOut);
+        Assert.True(o.GetProperty("ok").GetBoolean());
+        Assert.Equal("0.2.0", o.GetProperty("version").GetString());
+        Assert.True(o.GetProperty("result").GetProperty("stdout_bytes").GetInt64() > 0);
+        Assert.False(o.GetProperty("result").TryGetProperty("tee", out _));
+        Assert.False(string.IsNullOrWhiteSpace(r.StdErr));
+    }
+
+    [Fact]
+    public void TeeAndOut_BytesMatchFiles_AndStderrHasOutput()
+    {
+        string dir = Directory.CreateTempSubdirectory("runx-cli-tee-out-").FullName;
+        try
+        {
+            string outArg = dir.Replace('\\', '/');
+            CliResult r = RunWithCommand(Fixtures.Echo, "--no-color", "--tee", "--out", outArg);
+            Assert.Equal(ExitCodes.Ok, r.Exit);
+            string stdoutFile = Path.Combine(dir, "stdout");
+            long stdoutBytes = new FileInfo(stdoutFile).Length;
+            Assert.Matches($@"stdout\s+{stdoutBytes}", r.StdOut);
+            Assert.Contains("hello", r.StdErr);
+            Assert.DoesNotContain("hello", r.StdOut);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
     }
 }

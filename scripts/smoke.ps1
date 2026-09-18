@@ -1219,7 +1219,7 @@ if ($needRunx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Runx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.2.0' }
 
     Invoke-Case -Name 'dotnet --version 报告' -Exe $Runx -Expect 0 `
         -CliArgs @('--', 'dotnet', '--version') `
@@ -1229,9 +1229,15 @@ if ($needRunx) {
         -CliArgs @('--json', '--', 'dotnet', '--version') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.1.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.2.0' -and
                 $o.command -eq 'runx' -and $null -eq $o.error -and
                 $o.result.exit_code -eq 0 -and $o.result.stdout_bytes -gt 0
+        }
+
+    Invoke-Case -Name '--tee 转发到 stderr' -Exe $Runx -Expect 0 `
+        -CliArgs @('--tee', '--', 'dotnet', '--version') `
+        -Validate { param($r)
+            $r.StdOut -match 'exit' -and -not [string]::IsNullOrWhiteSpace($r.StdErr)
         }
 
     Invoke-Case -Name '缺少 --（用法错误）' -Exe $Runx -Expect 2 `

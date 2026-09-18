@@ -34,6 +34,7 @@ internal static class CommandRunner
 
     /// <summary>
     /// 运行 argv[0] 及其参数。stdout/stderr 以原始字节写入 <paramref name="stdoutFile"/> / <paramref name="stderrFile"/>。
+    /// <paramref name="tee"/> 为真时同时实时转发到 <see cref="Console.Error"/>（不加前缀，两路加锁）。
     /// 超时或取消时终止整个进程树；<c>exit_code</c> 为 null。
     /// 拷贝任务不跟超时 token：进程被杀后管道 EOF，拷贝自然结束，避免截断字节计数。
     /// </summary>
@@ -43,7 +44,8 @@ internal static class CommandRunner
         string stdoutFile,
         string stderrFile,
         TimeSpan? timeout,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool tee = false)
     {
         string fileName = argv[0];
         string[] args = argv.Length > 1 ? argv[1..] : [];
@@ -69,8 +71,9 @@ internal static class CommandRunner
 
         double? timeoutMs = timeout is TimeSpan t ? Math.Round(t.TotalMilliseconds, 3) : null;
 
-        await using FileStream stdout = File.Create(stdoutFile);
-        await using FileStream stderr = File.Create(stderrFile);
+        object? liveLock = tee ? new object() : null;
+        await using Stream stdout = OpenCapture(stdoutFile, tee, liveLock);
+        await using Stream stderr = OpenCapture(stderrFile, tee, liveLock);
 
         var stopwatch = Stopwatch.StartNew();
         try
@@ -99,8 +102,8 @@ internal static class CommandRunner
             throw RunxException.CommandFailed(fileName, e.Message);
         }
 
-        Task copyOut = process.StandardOutput.BaseStream.CopyToAsync(stdout, CancellationToken.None);
-        Task copyErr = process.StandardError.BaseStream.CopyToAsync(stderr, CancellationToken.None);
+        Task copyOut = CopyCaptureAsync(process.StandardOutput.BaseStream, stdout);
+        Task copyErr = CopyCaptureAsync(process.StandardError.BaseStream, stderr);
 
         try
         {
@@ -110,6 +113,7 @@ internal static class CommandRunner
         {
             KillProcessTree(process);
             await DrainCopiesAsync(copyOut, copyErr);
+            CompleteTee(stdout, stderr);
             stopwatch.Stop();
             await stdout.FlushAsync(CancellationToken.None);
             await stderr.FlushAsync(CancellationToken.None);
@@ -129,6 +133,7 @@ internal static class CommandRunner
         }
 
         await DrainCopiesAsync(copyOut, copyErr);
+        CompleteTee(stdout, stderr);
         stopwatch.Stop();
         await stdout.FlushAsync(CancellationToken.None);
         await stderr.FlushAsync(CancellationToken.None);
@@ -144,6 +149,30 @@ internal static class CommandRunner
             TimedOut: false,
             Cancelled: false,
             DryRun: false);
+    }
+
+    private static Stream OpenCapture(string path, bool tee, object? liveLock)
+    {
+        FileStream file = File.Create(path);
+        return tee ? new TeeStream(file, Console.Error, liveLock!) : file;
+    }
+
+    private static Task CopyCaptureAsync(Stream source, Stream dest)
+        => dest is TeeStream
+            ? source.CopyToAsync(dest, TeeStream.CopyBufferSize, CancellationToken.None)
+            : source.CopyToAsync(dest, CancellationToken.None);
+
+    private static void CompleteTee(Stream stdout, Stream stderr)
+    {
+        if (stdout is TeeStream teeOut)
+        {
+            teeOut.CompleteForward();
+        }
+
+        if (stderr is TeeStream teeErr)
+        {
+            teeErr.CompleteForward();
+        }
     }
 
     internal static RunReport DryRun(string[] argv, string? outDir, TimeSpan? timeout)

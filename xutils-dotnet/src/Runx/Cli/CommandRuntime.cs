@@ -34,6 +34,7 @@ internal static class CommandRuntime
             string? timeoutText = parseResult.GetValue(tools.Timeout);
             TimeSpan? timeout = timeoutText is null ? null : DurationParser.Parse(timeoutText);
             string? outDir = parseResult.GetValue(tools.OutDir);
+            bool tee = parseResult.GetValue(tools.Tee);
             string? stdoutFile = null;
             string? stderrFile = null;
             bool persistOut = false;
@@ -79,7 +80,7 @@ internal static class CommandRuntime
             try
             {
                 RunReport report = await CommandRunner.ExecuteAsync(
-                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token);
+                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee);
                 return WriteCompleted(ctx, report);
             }
             finally
