@@ -8,6 +8,7 @@ const helpHeader = `sizex — 目录/文件体积统计器（du -sh 的现代、
 
 统计一个或多个路径占用的逻辑字节数（apparent size），输出人类可读汇总或 JSON。
 加 --allocated（或别名 --disk-usage）则人类轨改为磁盘占用；JSON 始终同时给出 bytes 与 allocated_bytes。
+加 --dedupe-hardlinks 则同一硬链接只计一次体积（缺省仍各自累计）；JSON 始终含 hardlinks_deduped。
 只读，不修改任何系统状态；stdout 只放结果数据，警告/进度写 stderr。
 
 用法：
@@ -47,6 +48,9 @@ const helpExamples = `示例：
 
   # 人类轨按磁盘占用打印精确整数（canonical --allocated；--disk-usage 等价）
   sizex --allocated --bytes samples/fixtures/tree
+
+  # 硬链接去重（缺省仍各自累计；人类轨仍只打印总字节）
+  sizex --dedupe-hardlinks --bytes samples/fixtures/tree
 
   （以上 <...> 为示意：实际大小随夹具内容、平台行尾与文件系统簇大小而变，精确值以真实运行为准。）
 

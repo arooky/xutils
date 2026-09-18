@@ -121,12 +121,12 @@ func TestRun_ExitNotFound_JSON(t *testing.T) {
 
 func TestRun_Version(t *testing.T) {
 	stdout, _, exit := runCLI(t, "--version")
-	if exit != core.ExitOK || stdout != "sizex 0.3.0\n" {
-		t.Errorf("--version stdout = %q exit = %d, 期望 'sizex 0.3.0' / 0", stdout, exit)
+	if exit != core.ExitOK || stdout != "sizex 0.4.0\n" {
+		t.Errorf("--version stdout = %q exit = %d, 期望 'sizex 0.4.0' / 0", stdout, exit)
 	}
 	// -V 短标志等价
 	stdout2, _, exit2 := runCLI(t, "-V")
-	if exit2 != core.ExitOK || stdout2 != "sizex 0.3.0\n" {
+	if exit2 != core.ExitOK || stdout2 != "sizex 0.4.0\n" {
 		t.Errorf("-V stdout = %q exit = %d", stdout2, exit2)
 	}
 }
@@ -138,7 +138,7 @@ func TestRun_Help(t *testing.T) {
 			t.Errorf("%s 退出码 = %d, 期望 0", flag, exit)
 		}
 		// --help 必须含描述、用法、≥2 条示例（conventions §1.3）
-		for _, want := range []string{"用法：", "sizex [选项] [路径...]", "示例：", "sizex --bytes", "--json", "--allocated"} {
+		for _, want := range []string{"用法：", "sizex [选项] [路径...]", "示例：", "sizex --bytes", "--json", "--allocated", "--dedupe-hardlinks"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("%s 输出缺少 %q", flag, want)
 			}
@@ -193,8 +193,8 @@ func TestRun_Example4_JSON(t *testing.T) {
 	}
 	// 单数 result、paths 数组、tool/version/command、error=null、bytes/human 同源
 	for _, want := range []string{
-		`"tool": "sizex"`, `"version": "0.3.0"`, `"command": "sizex"`,
-		`"ok": true`, `"result":`, `"paths":`, `"bytes": 4600`, `"allocated_bytes":`, `"human": "4.5 KiB"`, `"error": null`,
+		`"tool": "sizex"`, `"version": "0.4.0"`, `"command": "sizex"`,
+		`"ok": true`, `"result":`, `"paths":`, `"bytes": 4600`, `"allocated_bytes":`, `"hardlinks_deduped":`, `"human": "4.5 KiB"`, `"error": null`,
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("示例4 JSON 缺少 %q\n实际：%s", want, stdout)

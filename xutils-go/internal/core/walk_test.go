@@ -33,6 +33,9 @@ func TestStatPath_DirSum(t *testing.T) {
 	if len(rep.Children) != 0 {
 		t.Errorf("MaxDepth=0 时 Children 应为空，实际 %d 个", len(rep.Children))
 	}
+	if rep.HardlinksDeduped != 0 {
+		t.Errorf("无硬链接时 HardlinksDeduped = %d, 期望 0", rep.HardlinksDeduped)
+	}
 	if rep.Children == nil || rep.Errors == nil {
 		t.Error("Children / Errors 应非 nil（序列化为 []）")
 	}
@@ -175,6 +178,113 @@ func TestStatPath_HardLinkDuplicate(t *testing.T) {
 	}
 	if rep.Files != 2 {
 		t.Errorf("Files = %d, 期望 2（不去重）", rep.Files)
+	}
+	if rep.HardlinksDeduped != 0 {
+		t.Errorf("缺省 HardlinksDeduped = %d, 期望 0", rep.HardlinksDeduped)
+	}
+}
+
+func mustHardlink(t *testing.T, oldname, newname string) {
+	t.Helper()
+	if err := os.Link(oldname, newname); err != nil {
+		t.Skipf("平台/文件系统不支持硬链接，跳过：%v", err)
+	}
+}
+
+// TestStatPath_HardLinkDedupe 验证 --dedupe-hardlinks：体积只计一次，files 仍为 2，hardlinks_deduped=1。
+func TestStatPath_HardLinkDedupe(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "hl")
+	mustMkdir(t, dir)
+	orig := filepath.Join(dir, "orig.txt")
+	writeFile(t, orig, 300)
+	mustHardlink(t, orig, filepath.Join(dir, "link.txt"))
+
+	rep, e := StatPath(dir, WalkOptions{DedupeHardlinks: true})
+	if e != nil {
+		t.Fatalf("StatPath 返回致命错误：%v", e)
+	}
+	if rep.Bytes != 300 {
+		t.Errorf("去重后 Bytes = %d, 期望 300", rep.Bytes)
+	}
+	if rep.Files != 2 {
+		t.Errorf("Files = %d, 期望 2（不去重文件数）", rep.Files)
+	}
+	if rep.HardlinksDeduped != 1 {
+		t.Errorf("HardlinksDeduped = %d, 期望 1", rep.HardlinksDeduped)
+	}
+	if rep.AllocatedBytes < 0 {
+		t.Errorf("AllocatedBytes 不应为负：%d", rep.AllocatedBytes)
+	}
+}
+
+// TestStatPath_HardLinkDedupeThree 验证三个名字指向同一 inode 时 hardlinks_deduped=2。
+func TestStatPath_HardLinkDedupeThree(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "hl3")
+	mustMkdir(t, dir)
+	orig := filepath.Join(dir, "orig.txt")
+	writeFile(t, orig, 100)
+	mustHardlink(t, orig, filepath.Join(dir, "b.txt"))
+	mustHardlink(t, orig, filepath.Join(dir, "c.txt"))
+
+	rep, e := StatPath(dir, WalkOptions{DedupeHardlinks: true})
+	if e != nil {
+		t.Fatalf("StatPath 返回致命错误：%v", e)
+	}
+	if rep.Bytes != 100 {
+		t.Errorf("去重后 Bytes = %d, 期望 100", rep.Bytes)
+	}
+	if rep.Files != 3 {
+		t.Errorf("Files = %d, 期望 3", rep.Files)
+	}
+	if rep.HardlinksDeduped != 2 {
+		t.Errorf("HardlinksDeduped = %d, 期望 2", rep.HardlinksDeduped)
+	}
+}
+
+// TestStatPath_HardLinkDedupeAllocated 验证去重时 allocated 也只计一次。
+func TestStatPath_HardLinkDedupeAllocated(t *testing.T) {
+	root := t.TempDir()
+	dir := filepath.Join(root, "hla")
+	mustMkdir(t, dir)
+	orig := filepath.Join(dir, "orig.txt")
+	writeFile(t, orig, 300)
+	mustHardlink(t, orig, filepath.Join(dir, "link.txt"))
+
+	once, e := StatPath(orig, WalkOptions{})
+	if e != nil {
+		t.Fatalf("单文件 StatPath：%v", e)
+	}
+	rep, e := StatPath(dir, WalkOptions{DedupeHardlinks: true})
+	if e != nil {
+		t.Fatalf("StatPath 返回致命错误：%v", e)
+	}
+	if rep.AllocatedBytes != once.AllocatedBytes {
+		t.Errorf("去重后 allocated=%d, 期望与单文件 %d 相同", rep.AllocatedBytes, once.AllocatedBytes)
+	}
+}
+
+// TestStatPath_HardLinkDedupeSharedAcrossPaths 验证一次调用内跨顶层路径共享已见表。
+func TestStatPath_HardLinkDedupeSharedAcrossPaths(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "a.txt")
+	b := filepath.Join(root, "b.txt")
+	writeFile(t, a, 250)
+	mustHardlink(t, a, b)
+
+	seen := map[string]struct{}{}
+	opts := WalkOptions{DedupeHardlinks: true, SeenInodes: seen}
+	ra, ea := StatPath(a, opts)
+	rb, eb := StatPath(b, opts)
+	if ea != nil || eb != nil {
+		t.Fatalf("顶层文件 StatPath：%v / %v", ea, eb)
+	}
+	if ra.Bytes != 250 || ra.HardlinksDeduped != 0 {
+		t.Errorf("先出现的名字应计入体积：bytes=%d deduped=%d", ra.Bytes, ra.HardlinksDeduped)
+	}
+	if rb.Bytes != 0 || rb.HardlinksDeduped != 1 {
+		t.Errorf("后出现的同 inode 应去重：bytes=%d deduped=%d", rb.Bytes, rb.HardlinksDeduped)
 	}
 }
 

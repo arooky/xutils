@@ -30,6 +30,12 @@ type WalkOptions struct {
 	// MaxVisited 限制 -L 模式下累计进入的目录总数（含顶层；0 = 无限，文档 §5.9）。
 	// 仅在 Follow=true 时生效；超限时跳过子树并追加 WalkError。
 	MaxVisited int
+	// DedupeHardlinks 是 --dedupe-hardlinks 开关（文档 §5.4）。
+	// 开启后同一 (dev,inode) / Windows (卷序列号, FileIndex) 的普通文件只计一次 apparent 与 allocated。
+	DedupeHardlinks bool
+	// SeenInodes 是去重已见表，一次调用内跨顶层路径共享（对齐 du）。
+	// nil 且 DedupeHardlinks 时由 StatPath 自建；CLI 应预先分配以便多路径共享。
+	SeenInodes map[string]struct{}
 	// Trace 可为 nil；-vv 时由 cli 注入，记录符号链接处理决策到 stderr（文档 §2.1）。
 	// 用回调而非直接依赖 output 包，保持 core 的纯函数边界（文档 §7.1）。
 	Trace func(format string, args ...any)
@@ -83,6 +89,9 @@ func CheckTopPath(path string, follow bool) *Error {
 // StatPath 统计单个顶层路径，返回其 SizeReport（含递归 children 与深层 errors）。
 // 顶层不存在/无权限属致命错误，返回 (nil, *Error)；深层子项失败只收集进 Errors 并继续。
 func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
+	if opts.DedupeHardlinks && opts.SeenInodes == nil {
+		opts.SeenInodes = map[string]struct{}{}
+	}
 	info, err := statTop(path, opts.Follow)
 	if err != nil {
 		return nil, classifyTopError(path, err)
@@ -146,6 +155,12 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 
 	// 普通文件（及其它不规则文件）：逻辑字节 + 磁盘占用（文档 §5.2）。
 	rep := newReport(path, TypeFile, info.Size(), allocatedSize(path, info), 1, 0)
+	if info.Mode().IsRegular() && skippedHardlink(path, info, &opts) {
+		rep.Bytes = 0
+		rep.AllocatedBytes = 0
+		rep.HardlinksDeduped = 1
+		opts.trace("跳过硬链接重复（已计过同一 inode）：%s", path)
+	}
 	finalize(rep)
 	return rep, nil
 }
@@ -286,6 +301,7 @@ func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth
 			rep.AllocatedBytes += childRep.AllocatedBytes
 			rep.Files += childRep.Files
 			rep.Dirs += childRep.Dirs
+			rep.HardlinksDeduped += childRep.HardlinksDeduped
 			// 深层错误统一上浮到顶层路径报告（扁平列表），随后清空子节点自身的 errors，
 			// 避免 JSON 中同一跳过项在父与子重复出现（文档 §4.2：paths[].errors 收集跳过项）。
 			// 这样即便 --max-depth=0（子节点不进 children）深层错误也不会丢失。
@@ -297,7 +313,15 @@ func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth
 			opts.progress(st)
 
 		case targetInfo.Mode().IsRegular():
-			// 普通文件：累加逻辑字节与磁盘占用；硬链接不去重，重复计数（文档 §5.4）。
+			// 普通文件：累加逻辑字节与磁盘占用；缺省硬链接不去重（文档 §5.4）。
+			if skippedHardlink(childPath, targetInfo, &opts) {
+				rep.HardlinksDeduped++
+				rep.Files++
+				st.files++
+				opts.trace("跳过硬链接重复（已计过同一 inode）：%s", childPath)
+				opts.progress(st)
+				break
+			}
 			n := targetInfo.Size()
 			rep.Bytes += n
 			rep.AllocatedBytes += allocatedSize(childPath, targetInfo)
@@ -389,6 +413,30 @@ func isLink(info fs.FileInfo, path string) bool {
 		return true
 	}
 	return isNameSurrogateLink(info, path)
+}
+
+// skippedHardlink 在 --dedupe-hardlinks 开启时，若 path 的 inode 已经计过体积则返回 true。
+// 第一次见到该 inode（且 nlink>1）时登记已见表并返回 false。取不到标识则不去重（文档 §5.4）。
+func skippedHardlink(path string, info fs.FileInfo, opts *WalkOptions) bool {
+	if opts == nil || !opts.DedupeHardlinks {
+		return false
+	}
+	if opts.SeenInodes == nil {
+		opts.SeenInodes = map[string]struct{}{}
+	}
+	key, nlink, ok := fileID(path, info)
+	if !ok {
+		opts.trace("无法取 inode，硬链接不去重：%s", path)
+		return false
+	}
+	id := string(key)
+	if _, seen := opts.SeenInodes[id]; seen {
+		return true
+	}
+	if nlink > 1 {
+		opts.SeenInodes[id] = struct{}{}
+	}
+	return false
 }
 
 // newReport 构造一个 children/errors 均非 nil（空切片）的 SizeReport，

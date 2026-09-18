@@ -32,6 +32,7 @@ type Options struct {
 	MaxVisited int      // --max-visited <N>（限制 -L 模式下累计进入的目录总数，0=无限）
 	NoProgress bool     // --no-progress（显式关闭进度指示器，即便 stderr 为 TTY）
 	Allocated  bool     // --allocated / --disk-usage（人类轨打印磁盘占用；canonical 为 --allocated）
+	DedupeHL   bool     // --dedupe-hardlinks（同一 inode 体积只计一次；缺省仍各自累计）
 	JSON       bool     // --json（机器轨）
 	Quiet      bool     // -q, --quiet（只输出顶层汇总）
 	Verbose    int      // -v, --verbose（可叠加 -vv）
@@ -119,6 +120,10 @@ func run(args []string, stdout, stderr io.Writer, stdoutIsTTY, stderrIsTTY bool)
 		ExcludePatterns: opts.Exclude,
 		OneFileSystem:   opts.OneFS,
 		MaxVisited:      opts.MaxVisited,
+		DedupeHardlinks: opts.DedupeHL,
+	}
+	if opts.DedupeHL {
+		walkOpts.SeenInodes = map[string]struct{}{}
 	}
 	// D4：-q 抑制 -v/-vv 写往 stderr 的非错误诊断（-q 优先级高于 -v 的诊断输出）；结果轨（stdout）照常。
 	if opts.Verbose >= 2 && !opts.Quiet {
@@ -194,14 +199,20 @@ func run(args []string, stdout, stderr io.Writer, stdoutIsTTY, stderrIsTTY bool)
 	}
 
 	if opts.Verbose >= 1 && !opts.Quiet {
-		var totalFiles, totalDirs, totalBytes int64
+		var totalFiles, totalDirs, totalBytes, totalDeduped int64
 		for _, r := range reports {
 			totalFiles += r.Files
 			totalDirs += r.Dirs
 			totalBytes += r.Bytes
+			totalDeduped += r.HardlinksDeduped
 		}
-		fmt.Fprintf(stderr, "sizex: 统计完成：%d 个路径，%d 文件，%d 目录，%d 字节，耗时 %s\n",
-			len(reports), totalFiles, totalDirs, totalBytes, formatElapsed(time.Since(walkStart)))
+		if opts.DedupeHL {
+			fmt.Fprintf(stderr, "sizex: 统计完成：%d 个路径，%d 文件，%d 目录，%d 字节，硬链接去重 %d 次，耗时 %s\n",
+				len(reports), totalFiles, totalDirs, totalBytes, totalDeduped, formatElapsed(time.Since(walkStart)))
+		} else {
+			fmt.Fprintf(stderr, "sizex: 统计完成：%d 个路径，%d 文件，%d 目录，%d 字节，耗时 %s\n",
+				len(reports), totalFiles, totalDirs, totalBytes, formatElapsed(time.Since(walkStart)))
+		}
 	}
 
 	// 渲染：stdout 只放结果数据（conventions §3.1）。
@@ -256,6 +267,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 	fs.BoolVar(&opts.NoProgress, "no-progress", false, "关闭进度指示器（即便 stderr 为 TTY 也不显示扫描进度）")
 	fs.BoolVar(&opts.Allocated, "allocated", false, "人类轨按磁盘占用（allocated size）输出；JSON 始终含 allocated_bytes")
 	fs.BoolVar(&opts.Allocated, "disk-usage", false, "等同 --allocated")
+	fs.BoolVar(&opts.DedupeHL, "dedupe-hardlinks", false, "同一硬链接只计一次体积（缺省各自累计，与 v0.3 兼容）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出顶层汇总行，抑制子目录明细")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")

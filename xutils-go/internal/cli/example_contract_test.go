@@ -136,6 +136,9 @@ func TestExampleContract(t *testing.T) {
 		if env.Result.Paths[0].AllocatedBytes < 0 {
 			t.Errorf("allocated_bytes 应 ≥ 0，实际 %d", env.Result.Paths[0].AllocatedBytes)
 		}
+		if env.Result.Paths[0].HardlinksDeduped != 0 {
+			t.Errorf("无硬链接夹具 hardlinks_deduped 应为 0，实际 %d", env.Result.Paths[0].HardlinksDeduped)
+		}
 	})
 
 	// 示例 5（--help 示例即契约，W11）：--exclude 多模式排除。
@@ -192,6 +195,25 @@ func TestExampleContract(t *testing.T) {
 		}
 		if !strings.HasSuffix(f[1], filepath.Base(tree)) && f[1] != tree {
 			t.Errorf("路径应回显输入：%q", f[1])
+		}
+	})
+
+	// 示例 8（v0.4，--help 示例即契约）：--dedupe-hardlinks --bytes 仍打印整数总字节。
+	t.Run("dedupe_hardlinks_bytes", func(t *testing.T) {
+		out, exit := runArgs("--dedupe-hardlinks", "--bytes", tree)
+		if exit != 0 {
+			t.Fatalf("退出码 = %d, 期望 0", exit)
+		}
+		f := strings.SplitN(strings.TrimRight(out, "\n"), "\t", 2)
+		if len(f) != 2 {
+			t.Fatalf("行格式异常：%q", out)
+		}
+		if _, err := strconv.ParseInt(f[0], 10, 64); err != nil {
+			t.Errorf("--dedupe-hardlinks --bytes 的 size 段应为整数：%q", f[0])
+		}
+		plain, _ := runArgs("--bytes", tree)
+		if out != plain {
+			t.Errorf("无硬链接夹具上 --dedupe-hardlinks 应与缺省体积相同：\n去重=%q\n缺省=%q", out, plain)
 		}
 	})
 }

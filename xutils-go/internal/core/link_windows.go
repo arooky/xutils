@@ -92,15 +92,39 @@ func isSymlinkLoopErr(err error) bool { return false }
 // dirID 返回目录的唯一标识（卷序列号 + 文件索引），用于 --follow 环检测（文档 §5.3）。
 // Windows 无 Unix 的 dev+inode 概念，改用 GetFileInformationByHandle 的文件索引。
 func dirID(path string) (dirKey, bool) {
+	by, ok := byHandleInfo(path)
+	if !ok {
+		return "", false
+	}
+	return fileIndexKey(by), true
+}
+
+// byHandleInfo 打开 path 并取 ByHandleFileInformation（卷序列号 + FileIndex + 硬链接数）。
+func byHandleInfo(path string) (syscall.ByHandleFileInformation, bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", false
+		return syscall.ByHandleFileInformation{}, false
 	}
 	defer func() { _ = f.Close() }()
 
 	var by syscall.ByHandleFileInformation
 	if err := syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &by); err != nil {
-		return "", false
+		return syscall.ByHandleFileInformation{}, false
 	}
-	return dirKey(fmt.Sprintf("%d:%d:%d", by.VolumeSerialNumber, by.FileIndexHigh, by.FileIndexLow)), true
+	return by, true
+}
+
+func fileIndexKey(by syscall.ByHandleFileInformation) dirKey {
+	return dirKey(fmt.Sprintf("%d:%d:%d", by.VolumeSerialNumber, by.FileIndexHigh, by.FileIndexLow))
+}
+
+// fileID 返回普通文件的 (卷序列号, FileIndex) 与硬链接数，供 --dedupe-hardlinks 使用（文档 §5.4）。
+// Windows 的 DirEntry.Info() 不含 FileIndex，必须 GetFileInformationByHandle。
+func fileID(path string, info fs.FileInfo) (dirKey, uint64, bool) {
+	_ = info
+	by, ok := byHandleInfo(path)
+	if !ok {
+		return "", 0, false
+	}
+	return fileIndexKey(by), uint64(by.NumberOfLinks), true
 }

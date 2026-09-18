@@ -798,7 +798,7 @@ if ($needSizex) {
     Invoke-Case -Name '--version 输出' -Exe $Sizex -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Sizex -SkipReason $SizexSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.4.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Sizex -Expect 0 `
         -CliArgs @('--help') `
@@ -863,6 +863,48 @@ if ($needSizex) {
             $line = ($r.StdOut -split "`n" | Where-Object { $_ }) | Select-Object -First 1
             $parts = $line -split "`t", 2
             $parts.Count -eq 2 -and $parts[0] -match '^\d+$' -and [int64]$parts[0] -ge 0
+        }
+
+    # v0.4：能构造硬链接时 --dedupe-hardlinks 只计一次；造不出则 SKIP 并注明
+    $SizexHlRoot = Join-Path ([System.IO.Path]::GetTempPath()) 'xutils-sizex-v04-hl'
+    $SizexHlLink = Join-Path $SizexHlRoot 'b.txt'
+    $SizexHlReady = $false
+    if ($Sizex -and (Test-Path -LiteralPath $Sizex)) {
+        try {
+            if (Test-Path -LiteralPath $SizexHlRoot) {
+                Remove-Item -LiteralPath $SizexHlRoot -Recurse -Force
+            }
+            New-Item -ItemType Directory -Path $SizexHlRoot | Out-Null
+            $hlA = Join-Path $SizexHlRoot 'a.txt'
+            [System.IO.File]::WriteAllBytes($hlA, [Text.Encoding]::ASCII.GetBytes('hello-hardlink'))
+            New-Item -ItemType HardLink -Path $SizexHlLink -Target $hlA -ErrorAction Stop | Out-Null
+            $SizexHlReady = Test-Path -LiteralPath $SizexHlLink
+        } catch {
+            $SizexHlReady = $false
+        }
+    }
+    $SizexHlRequires = if ($SizexHlReady) { $Sizex } else { $SizexHlLink }
+    $SizexHlSkip = if ($Sizex -and (Test-Path -LiteralPath $Sizex) -and -not $SizexHlReady) {
+        '文件系统不支持硬链接，跳过 --dedupe-hardlinks 冒烟'
+    } else {
+        $SizexSkipReason
+    }
+    Invoke-Case -Name '--dedupe-hardlinks 硬链接只计一次' -Exe $Sizex -Expect 0 `
+        -CliArgs @('--dedupe-hardlinks', '--bytes', $SizexHlRoot) `
+        -RequiresPath $SizexHlRequires -SkipReason $SizexHlSkip `
+        -Validate { param($r)
+            $line = ($r.StdOut -split "`n" | Where-Object { $_ }) | Select-Object -First 1
+            $parts = $line -split "`t", 2
+            $parts.Count -eq 2 -and $parts[0] -eq '14'
+        }
+    Invoke-Case -Name '--dedupe-hardlinks --json hardlinks_deduped' -Exe $Sizex -Expect 0 `
+        -CliArgs @('--json', '--dedupe-hardlinks', $SizexHlRoot) `
+        -RequiresPath $SizexHlRequires -SkipReason $SizexHlSkip `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.version -eq '0.4.0' -and
+                $o.result.paths[0].bytes -eq 14 -and $o.result.paths[0].files -eq 2 -and
+                $o.result.paths[0].hardlinks_deduped -eq 1
         }
 }
 

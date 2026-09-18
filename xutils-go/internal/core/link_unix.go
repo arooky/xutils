@@ -30,3 +30,18 @@ func dirID(path string) (dirKey, bool) {
 	}
 	return dirKey(fmt.Sprintf("%d:%d", st.Dev, st.Ino)), true
 }
+
+// fileID 返回普通文件的 (dev,inode) 与硬链接数，供 --dedupe-hardlinks 使用（文档 §5.4）。
+// 优先从已有 FileInfo.Sys() 取 Stat_t，避免额外 stat；取不到再 Lstat。
+func fileID(path string, info fs.FileInfo) (dirKey, uint64, bool) {
+	if info != nil {
+		if st, ok := info.Sys().(*syscall.Stat_t); ok {
+			return dirKey(fmt.Sprintf("%d:%d", st.Dev, st.Ino)), uint64(st.Nlink), true
+		}
+	}
+	var st syscall.Stat_t
+	if err := syscall.Lstat(path, &st); err != nil {
+		return "", 0, false
+	}
+	return dirKey(fmt.Sprintf("%d:%d", st.Dev, st.Ino)), uint64(st.Nlink), true
+}
