@@ -29,6 +29,7 @@ func TestHelpAndVersion(t *testing.T) {
 		"emptyx --kind file samples/fixtures/tree",
 		"emptyx --max-depth 0 samples/fixtures/tree",
 		"emptyx --exclude build samples/fixtures/tree",
+		"emptyx -L samples/fixtures/tree",
 		"扫描成功（含 0 条空项）",
 	} {
 		if !strings.Contains(out, s) {
@@ -36,7 +37,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.3.0" {
+	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.4.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -104,7 +105,7 @@ func TestJSONAndHumanFromTemp(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.3.0" {
+	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.4.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 1 || len(env.Result.Items) != 2 {
@@ -247,11 +248,14 @@ func TestJSONMaxDepthAndExclude(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.3.0" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
+	if env.Version != "0.4.0" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
 		t.Fatalf("max_depth 回显：%+v", env)
 	}
 	if env.Result.Exclude != nil {
 		t.Fatalf("未指定 exclude 应为 null：%v", env.Result.Exclude)
+	}
+	if env.Result.Follow {
+		t.Fatalf("未指定 -L 时 follow 应为 false")
 	}
 	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 1 {
 		t.Fatalf("max-depth 0 结果：%+v", env.Result)
@@ -319,3 +323,30 @@ func TestInvalidMaxDepthAndExclude(t *testing.T) {
 		t.Fatalf("--max-depth 缺值 exit=%d", exit)
 	}
 }
+
+func TestJSONFollowFlag(t *testing.T) {
+	root := t.TempDir()
+	out, errb, exit := runCLI("--json", "-L", root)
+	if exit != core.ExitOK {
+		t.Fatalf("-L exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || !env.Result.Follow || env.Version != "0.4.0" {
+		t.Fatalf("-L follow 回显：%+v", env)
+	}
+
+	out, errb, exit = runCLI("--json", "--follow", root)
+	if exit != core.ExitOK {
+		t.Fatalf("--follow exit=%d err=%q out=%s", exit, errb, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || !env.Result.Follow {
+		t.Fatalf("--follow follow 回显：%+v", env.Result)
+	}
+}
+

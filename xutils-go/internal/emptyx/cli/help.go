@@ -19,7 +19,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   emptyx --json samples/fixtures/tree
-  #   {"tool":"emptyx","version":"0.3.0","command":"emptyx","ok":true,...}
+  #   {"tool":"emptyx","version":"0.4.0","command":"emptyx","ok":true,...}
 
   # 只列零字节文件
   emptyx --kind file samples/fixtures/tree
@@ -33,9 +33,13 @@ const helpExamples = `示例：
   emptyx --exclude build samples/fixtures/tree
   #   stdout 空                                                        退出码 0
 
+  # 跟随目录符号链接 / junction（该夹具无目录链接，stdout 空仍为成功）
+  emptyx -L samples/fixtures/tree
+  #   stdout 空                                                        退出码 0
+
 退出码：
   0 扫描成功（含 0 条空项）
-  1 深层遍历部分失败（仍输出已发现项）
+  1 深层遍历部分失败（含祖先环 symlink_loop；仍输出已发现项）
   2 用法错误（未知 flag、非法 --kind）
   3 输入无效（空路径、--max-depth/--exclude 非法）
   4 顶层路径不存在

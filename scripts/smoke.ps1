@@ -1816,12 +1816,12 @@ if ($needEmptyx) {
     Invoke-Case -Name '--version 输出' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.4.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'emptyx samples/fixtures/tree' -and $r.StdOut -match 'emptyx --kind file samples/fixtures/tree' -and $r.StdOut -match 'emptyx --max-depth 0 samples/fixtures/tree' -and $r.StdOut -match 'emptyx --exclude build samples/fixtures/tree' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'emptyx samples/fixtures/tree' -and $r.StdOut -match 'emptyx --kind file samples/fixtures/tree' -and $r.StdOut -match 'emptyx --max-depth 0 samples/fixtures/tree' -and $r.StdOut -match 'emptyx --exclude build samples/fixtures/tree' -and $r.StdOut -match 'emptyx -L samples/fixtures/tree' }
 
     Invoke-Case -Name 'tree 夹具无空项' -Exe $Emptyx -Expect 0 `
         -CliArgs @($Tree) `
@@ -1834,7 +1834,7 @@ if ($needEmptyx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'emptyx' -and $o.command -eq 'emptyx' -and
-                $o.version -eq '0.3.0' -and $null -eq $o.error -and
+                $o.version -eq '0.4.0' -and $null -eq $o.error -and
                 $o.result.empty_files -eq 0 -and $o.result.empty_dirs -eq 0 -and
                 @($o.result.items).Count -eq 0
         }
@@ -1883,6 +1883,56 @@ if ($needEmptyx) {
     finally {
         if (Test-Path -LiteralPath $emptyxTmp) {
             Remove-Item -LiteralPath $emptyxTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $emptyxFollowTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("emptyx-smoke-follow-" + [guid]::NewGuid().ToString('N'))
+    $emptyxFollowTree = Join-Path $emptyxFollowTmp 'tree'
+    $emptyxFollowReal = Join-Path $emptyxFollowTree 'real'
+    $emptyxFollowLink = Join-Path $emptyxFollowTree 'via-link'
+    New-Item -ItemType Directory -Path $emptyxFollowReal | Out-Null
+    try {
+        [System.IO.File]::WriteAllBytes((Join-Path $emptyxFollowReal 'z.txt'), @())
+        $linkOk = $false
+        try {
+            [void](New-Item -ItemType Junction -Path $emptyxFollowLink -Target $emptyxFollowReal)
+            $linkOk = Test-Path -LiteralPath $emptyxFollowLink
+        } catch {
+            $linkOk = $false
+        }
+        $followReq = $Emptyx
+        $followSkip = $EmptyxSkipReason
+        if ($Emptyx -and -not $linkOk) {
+            $followReq = Join-Path $emptyxFollowTmp '__no_junction__'
+            $followSkip = 'Windows 无法创建 junction/symlink，emptyx -L 用例跳过'
+        }
+
+        Invoke-Case -Name '-L --json 进入 junction' -Exe $Emptyx -Expect 0 `
+            -CliArgs @('--json', '-L', $emptyxFollowTree) `
+            -RequiresPath $followReq -SkipReason $followSkip `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $bases = @($o.result.items | ForEach-Object { $_.path -replace '\\', '/' })
+                $o.ok -eq $true -and $o.result.follow -eq $true -and
+                    @($bases | Where-Object { $_ -match 'via-link/z\.txt$' }).Count -ge 1
+            }
+
+        Invoke-Case -Name '缺省不进入 junction' -Exe $Emptyx -Expect 0 `
+            -CliArgs @('--json', $emptyxFollowTree) `
+            -RequiresPath $followReq -SkipReason $followSkip `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $bases = @($o.result.items | ForEach-Object { $_.path -replace '\\', '/' })
+                $o.ok -eq $true -and $o.result.follow -eq $false -and
+                    @($bases | Where-Object { $_ -match 'via-link/' }).Count -eq 0
+            }
+    }
+    finally {
+        if (Test-Path -LiteralPath $emptyxFollowLink) {
+            cmd.exe /c "rmdir `"$emptyxFollowLink`"" | Out-Null
+        }
+        if (Test-Path -LiteralPath $emptyxFollowTmp) {
+            Remove-Item -LiteralPath $emptyxFollowTmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 }

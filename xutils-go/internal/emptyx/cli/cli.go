@@ -30,6 +30,7 @@ type Options struct {
 	MaxDepth    int
 	HasMaxDepth bool
 	Exclude     []string
+	Follow      bool
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -78,6 +79,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		Kinds:    opts.Kinds,
 		MaxDepth: maxDepthPtr(opts),
 		Exclude:  excludeOrNil(opts.Exclude),
+		Follow:   opts.Follow,
 	})
 	if outcome.ExitCode == core.ExitInterrupted {
 		return core.ExitCodeForSignal(os.Interrupt)
@@ -107,6 +109,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.StringArrayVar(&opts.KindRaw, "kind", nil, "只列出指定种类：file / dir（可重复或逗号分隔；缺省两者都列出）")
 	fs.IntVar(&opts.MaxDepth, "max-depth", 0, "最大相对深度（0=仅顶层；省略则不限制）")
 	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定）")
+	fs.BoolVarP(&opts.Follow, "follow", "L", false, "跟随目录符号链接与 Windows junction 进入目标（默认不跟随）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 

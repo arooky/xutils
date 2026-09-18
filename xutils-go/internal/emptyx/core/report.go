@@ -7,7 +7,7 @@ import "fmt"
 
 const (
 	ToolName    = "emptyx"
-	Version     = "0.3.0"
+	Version     = "0.4.0"
 	CommandName = "emptyx"
 )
 
@@ -36,6 +36,7 @@ const (
 	CodeInvalidInput     = "invalid_input"
 	CodeInvalidMaxDepth  = "invalid_max_depth"
 	CodeInvalidExclude   = "invalid_exclude"
+	CodeSymlinkLoop      = "symlink_loop"
 )
 
 // Item 是一条空文件或空目录。
@@ -56,6 +57,7 @@ type EmptyReport struct {
 	Roots      []string    `json:"roots"`
 	MaxDepth   *int        `json:"max_depth"`
 	Exclude    []string    `json:"exclude"`
+	Follow     bool        `json:"follow"`
 	EmptyFiles int         `json:"empty_files"`
 	EmptyDirs  int         `json:"empty_dirs"`
 	Items      []Item      `json:"items"`
@@ -73,6 +75,7 @@ type ScanRequest struct {
 	Kinds    KindSet
 	MaxDepth *int
 	Exclude  []string
+	Follow   bool
 }
 
 // Error 是 emptyx 自身的结构化错误。
@@ -95,11 +98,12 @@ func (o Outcome) Partial() bool {
 }
 
 // NewReport 保证 items/errors 序列化为 [] 而非 null；未指定的 max_depth/exclude 保持 JSON null。
-func NewReport(roots []string, maxDepth *int, exclude []string) *EmptyReport {
+func NewReport(roots []string, maxDepth *int, exclude []string, follow bool) *EmptyReport {
 	return &EmptyReport{
 		Roots:    append([]string(nil), roots...),
 		MaxDepth: maxDepth,
 		Exclude:  exclude,
+		Follow:   follow,
 		Items:    []Item{},
 		Errors:   []ScanError{},
 	}
