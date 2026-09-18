@@ -25,6 +25,8 @@ type Options struct {
 	NoColor bool
 	Help    bool
 	Version bool
+	KindRaw []string
+	Kinds   core.KindSet
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -68,7 +70,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		}
 	}()
 
-	outcome := core.Scan(ctx, roots)
+	outcome := core.Scan(ctx, roots, opts.Kinds)
 	if outcome.ExitCode == core.ExitInterrupted {
 		return core.ExitCodeForSignal(os.Interrupt)
 	}
@@ -94,6 +96,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个路径）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
+	fs.StringArrayVar(&opts.KindRaw, "kind", nil, "只列出指定种类：file / dir（可重复或逗号分隔；缺省两者都列出）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 
@@ -122,6 +125,12 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		fmt.Fprintf(stdout, "%s %s\n", core.ToolName, core.Version)
 		return opts, nil, core.ExitOK, true
 	}
+
+	kinds, ke := core.ParseKindTokens(opts.KindRaw)
+	if ke != nil {
+		return opts, nil, emitFatal(stdout, stderr, opts, ke, core.ExitUsage), true
+	}
+	opts.Kinds = kinds
 
 	return opts, fs.Args(), 0, false
 }

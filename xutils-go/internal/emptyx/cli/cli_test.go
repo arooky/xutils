@@ -26,6 +26,7 @@ func TestHelpAndVersion(t *testing.T) {
 	for _, s := range []string{
 		"emptyx samples/fixtures/tree",
 		"emptyx --json samples/fixtures/tree",
+		"emptyx --kind file samples/fixtures/tree",
 		"扫描成功（含 0 条空项）",
 	} {
 		if !strings.Contains(out, s) {
@@ -33,7 +34,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.1.0" {
+	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.2.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -101,7 +102,7 @@ func TestJSONAndHumanFromTemp(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.1.0" {
+	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.2.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 1 || len(env.Result.Items) != 2 {
@@ -144,5 +145,79 @@ func TestNoColorFlagAccepted(t *testing.T) {
 	_, _, exit := runCLI("--no-color", root)
 	if exit != 0 {
 		t.Fatalf("--no-color exit=%d", exit)
+	}
+}
+
+func TestKindFilterCLI(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "z.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, exit := runCLI("--json", "--kind", "file", root)
+	if exit != core.ExitOK {
+		t.Fatalf("--kind file exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 0 || len(env.Result.Items) != 1 || env.Result.Items[0].Kind != "file" {
+		t.Fatalf("--kind file result=%+v", env.Result)
+	}
+
+	out, _, exit = runCLI("--json", "--kind", "dir", root)
+	if exit != core.ExitOK {
+		t.Fatalf("--kind dir exit=%d out=%s", exit, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.EmptyFiles != 0 || env.Result.EmptyDirs != 1 || len(env.Result.Items) != 1 || env.Result.Items[0].Kind != "dir" {
+		t.Fatalf("--kind dir result=%+v", env.Result)
+	}
+
+	out, _, exit = runCLI("--json", "--kind", "file,dir", root)
+	if exit != core.ExitOK {
+		t.Fatalf("--kind file,dir exit=%d out=%s", exit, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 1 || len(env.Result.Items) != 2 {
+		t.Fatalf("--kind file,dir result=%+v", env.Result)
+	}
+
+	out, _, exit = runCLI("--json", "--kind", "file", "--kind", "dir", root)
+	if exit != core.ExitOK {
+		t.Fatalf("重复 --kind exit=%d out=%s", exit, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 1 {
+		t.Fatalf("--kind file --kind dir result=%+v", env.Result)
+	}
+
+	out, errb, exit := runCLI("--kind", "file", root)
+	if exit != core.ExitOK {
+		t.Fatalf("人类轨 --kind file exit=%d err=%q", exit, errb)
+	}
+	if !strings.Contains(out, "file\t") || strings.Contains(out, "dir\t") {
+		t.Fatalf("人类轨 --kind file 应只有 file 行：%q", out)
+	}
+
+	out, _, exit = runCLI("--json", "--kind", "FILE")
+	if exit != core.ExitUsage {
+		t.Fatalf("非法 --kind exit=%d out=%s", exit, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Error == nil || env.Error.Code != core.CodeUsageError {
+		t.Fatalf("非法 --kind envelope=%+v", env)
 	}
 }

@@ -26,8 +26,8 @@ func ParseRoots(args []string) ([]string, *Error) {
 	return roots, nil
 }
 
-// Scan 对顶层路径做只读遍历，列出零字节文件与空目录。文件系统是 I/O。
-func Scan(ctx context.Context, roots []string) Outcome {
+// Scan 对顶层路径做只读遍历，列出零字节文件与空目录。kinds 在写入 items 时过滤。文件系统是 I/O。
+func Scan(ctx context.Context, roots []string, kinds KindSet) Outcome {
 	if err := ctx.Err(); err != nil {
 		return interruptOutcome()
 	}
@@ -47,7 +47,7 @@ func Scan(ctx context.Context, roots []string) Outcome {
 		if err := ctx.Err(); err != nil {
 			return interruptOutcome()
 		}
-		if err := walkRoot(ctx, root, report, seen); err != nil {
+		if err := walkRoot(ctx, root, report, seen, kinds); err != nil {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return interruptOutcome()
 			}
@@ -111,7 +111,7 @@ func topLevelStatError(root string, err error) Outcome {
 	}
 }
 
-func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[string]struct{}) error {
+func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[string]struct{}, kinds KindSet) error {
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -151,7 +151,7 @@ func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[st
 				return fs.SkipDir
 			}
 			if len(entries) == 0 {
-				addItem(report, seen, display, KindDir)
+				addItem(report, seen, display, KindDir, kinds)
 			}
 			return nil
 		}
@@ -159,7 +159,7 @@ func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[st
 		if info.Mode().IsRegular() {
 			report.VisitedFiles++
 			if info.Size() == 0 {
-				addItem(report, seen, display, KindFile)
+				addItem(report, seen, display, KindFile, kinds)
 			}
 		}
 		return nil
@@ -180,7 +180,10 @@ func appendDeepError(report *EmptyReport, path string, err error) {
 	})
 }
 
-func addItem(report *EmptyReport, seen map[string]struct{}, display, kind string) {
+func addItem(report *EmptyReport, seen map[string]struct{}, display, kind string, kinds KindSet) {
+	if !kinds.Allows(kind) {
+		return
+	}
 	key := absKey(display)
 	if _, ok := seen[key]; ok {
 		return

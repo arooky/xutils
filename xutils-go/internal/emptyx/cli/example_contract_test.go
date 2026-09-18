@@ -32,7 +32,7 @@ func fixtureTree(t *testing.T) string {
 	return ""
 }
 
-// TestExampleContract 覆盖 --help 两条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 三条示例（设计文档 §2.4 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	tree := fixtureTree(t)
 
@@ -55,7 +55,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.1.0" || !env.OK {
+		if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.2.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -63,6 +63,16 @@ func TestExampleContract(t *testing.T) {
 		}
 		if env.Result.EmptyFiles != 0 || env.Result.EmptyDirs != 0 || len(env.Result.Items) != 0 {
 			t.Fatalf("tree 夹具不应有空项：%+v", env.Result)
+		}
+	})
+
+	t.Run("example3_kind_file", func(t *testing.T) {
+		out, errb, exit := runCLI("--kind", "file", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if strings.TrimSpace(out) != "" {
+			t.Errorf("tree 夹具无空项，stdout 应空：%q", out)
 		}
 	})
 }

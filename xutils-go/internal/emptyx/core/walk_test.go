@@ -50,7 +50,7 @@ func TestScanEmptyFileAndDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	out := Scan(context.Background(), []string{root})
+	out := Scan(context.Background(), []string{root}, AllKinds())
 	if out.ExitCode != ExitOK {
 		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
 	}
@@ -74,7 +74,7 @@ func TestScanEmptyFileAndDir(t *testing.T) {
 
 func TestScanRootIsEmptyDir(t *testing.T) {
 	root := t.TempDir()
-	out := Scan(context.Background(), []string{root})
+	out := Scan(context.Background(), []string{root}, AllKinds())
 	if out.ExitCode != ExitOK {
 		t.Fatalf("exit=%d", out.ExitCode)
 	}
@@ -92,14 +92,14 @@ func TestScanRootIsZeroFile(t *testing.T) {
 	if err := os.WriteFile(f, []byte{}, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := Scan(context.Background(), []string{f})
+	out := Scan(context.Background(), []string{f}, AllKinds())
 	if out.ExitCode != ExitOK || out.Report.EmptyFiles != 1 {
 		t.Fatalf("顶层零字节文件：exit=%d %+v", out.ExitCode, out.Report)
 	}
 }
 
 func TestScanNotFound(t *testing.T) {
-	out := Scan(context.Background(), []string{filepath.Join(t.TempDir(), "no-such-emptyx")})
+	out := Scan(context.Background(), []string{filepath.Join(t.TempDir(), "no-such-emptyx")}, AllKinds())
 	if out.ExitCode != ExitNotFound || out.Err == nil || out.Err.Code != CodeNotFound {
 		t.Fatalf("期望 4 not_found，得到 %+v", out)
 	}
@@ -120,7 +120,7 @@ func TestScanSlashOnWindows(t *testing.T) {
 	if !strings.Contains(slash, "/") {
 		t.Fatalf("ToSlash 未产生 /：%s", slash)
 	}
-	out := Scan(context.Background(), []string{slash})
+	out := Scan(context.Background(), []string{slash}, AllKinds())
 	if out.ExitCode != ExitOK || out.Report.EmptyFiles != 1 {
 		t.Fatalf("正斜杠根：exit=%d %+v", out.ExitCode, out.Report)
 	}
@@ -132,7 +132,7 @@ func TestScanUTF8Name(t *testing.T) {
 	if err := os.Mkdir(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	out := Scan(context.Background(), []string{root})
+	out := Scan(context.Background(), []string{root}, AllKinds())
 	if out.ExitCode != ExitOK || out.Report.EmptyDirs != 1 {
 		t.Fatalf("UTF-8 目录名：%+v", out)
 	}
@@ -146,7 +146,7 @@ func TestScanDedup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "z.txt"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := Scan(context.Background(), []string{root, root})
+	out := Scan(context.Background(), []string{root, root}, AllKinds())
 	if out.ExitCode != ExitOK || out.Report.EmptyFiles != 1 {
 		t.Fatalf("重复根应去重：%+v", out.Report)
 	}
@@ -162,7 +162,7 @@ func TestScanSkipSymlink(t *testing.T) {
 	if err := os.Symlink(target, link); err != nil {
 		t.Skipf("本机无法创建 symlink：%v", err)
 	}
-	out := Scan(context.Background(), []string{root})
+	out := Scan(context.Background(), []string{root}, AllKinds())
 	if out.ExitCode != ExitOK {
 		t.Fatalf("exit=%d", out.ExitCode)
 	}
@@ -189,7 +189,7 @@ func TestScanPartialPermissionUnix(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "z.txt"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out := Scan(context.Background(), []string{root})
+	out := Scan(context.Background(), []string{root}, AllKinds())
 	if out.ExitCode != ExitPartial {
 		t.Fatalf("期望部分失败 1，得到 %d %+v", out.ExitCode, out)
 	}
@@ -200,3 +200,41 @@ func TestScanPartialPermissionUnix(t *testing.T) {
 		t.Fatalf("应记录深层错误")
 	}
 }
+
+func TestScanKindFilter(t *testing.T) {
+	root := t.TempDir()
+	if err := os.Mkdir(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "z.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	files, err := ParseKindTokens([]string{"file"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := Scan(context.Background(), []string{root}, files)
+	if out.ExitCode != ExitOK || out.Report.EmptyFiles != 1 || out.Report.EmptyDirs != 0 || len(out.Report.Items) != 1 {
+		t.Fatalf("--kind file：%+v", out.Report)
+	}
+	if out.Report.Items[0].Kind != KindFile {
+		t.Fatalf("item=%+v", out.Report.Items[0])
+	}
+	if out.Report.VisitedDirs < 1 || out.Report.VisitedFiles < 1 {
+		t.Fatalf("仍应完整遍历：visited files=%d dirs=%d", out.Report.VisitedFiles, out.Report.VisitedDirs)
+	}
+
+	dirs, err := ParseKindTokens([]string{"dir"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = Scan(context.Background(), []string{root}, dirs)
+	if out.ExitCode != ExitOK || out.Report.EmptyFiles != 0 || out.Report.EmptyDirs != 1 || len(out.Report.Items) != 1 {
+		t.Fatalf("--kind dir：%+v", out.Report)
+	}
+	if out.Report.Items[0].Kind != KindDir {
+		t.Fatalf("item=%+v", out.Report.Items[0])
+	}
+}
+

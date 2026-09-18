@@ -1511,12 +1511,12 @@ if ($needEmptyx) {
     Invoke-Case -Name '--version 输出' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.2.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'emptyx samples/fixtures/tree' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'emptyx samples/fixtures/tree' -and $r.StdOut -match 'emptyx --kind file samples/fixtures/tree' }
 
     Invoke-Case -Name 'tree 夹具无空项' -Exe $Emptyx -Expect 0 `
         -CliArgs @($Tree) `
@@ -1529,7 +1529,7 @@ if ($needEmptyx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'emptyx' -and $o.command -eq 'emptyx' -and
-                $o.version -eq '0.1.0' -and $null -eq $o.error -and
+                $o.version -eq '0.2.0' -and $null -eq $o.error -and
                 $o.result.empty_files -eq 0 -and $o.result.empty_dirs -eq 0 -and
                 @($o.result.items).Count -eq 0
         }
@@ -1544,6 +1544,22 @@ if ($needEmptyx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -eq $true -and $o.result.empty_files -eq 1 -and $o.result.empty_dirs -eq 1
+            }
+        Invoke-Case -Name '--kind file 只列空文件' -Exe $Emptyx -Expect 0 `
+            -CliArgs @('--json', '--kind', 'file', $emptyxTmp) `
+            -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.empty_files -eq 1 -and $o.result.empty_dirs -eq 0 -and
+                    @($o.result.items).Count -eq 1 -and @($o.result.items)[0].kind -eq 'file'
+            }
+        Invoke-Case -Name '--kind dir 只列空目录' -Exe $Emptyx -Expect 0 `
+            -CliArgs @('--json', '--kind', 'dir', $emptyxTmp) `
+            -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.empty_files -eq 0 -and $o.result.empty_dirs -eq 1 -and
+                    @($o.result.items).Count -eq 1 -and @($o.result.items)[0].kind -eq 'dir'
             }
     }
     finally {
