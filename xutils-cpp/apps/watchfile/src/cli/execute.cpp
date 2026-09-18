@@ -3,6 +3,7 @@
 #include "core/debounce.hpp"
 #include "core/exit_codes.hpp"
 #include "core/fsx.hpp"
+#include "core/glob.hpp"
 #include "core/spawn.hpp"
 #include "core/watch.hpp"
 #include "output/envelope.hpp"
@@ -175,7 +176,7 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     if (opts.verbose > 1 && !opts.quiet) {
         std::cerr << "watchfile: root=" << core::path_to_utf8(cfg.watch_dir)
                   << " debounce=" << opts.debounce.count() << "ms recursive=" << (cfg.recursive ? "1" : "0")
-                  << '\n';
+                  << " exclude=" << opts.exclude.size() << '\n';
     }
 
     using clock = std::chrono::steady_clock;
@@ -255,6 +256,10 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
 
         const auto recv = clock::now();
         for (const auto& e : wr.events) {
+            if (e.kind != core::EventKind::Overflow &&
+                core::event_excluded(e.path, e.old_path, opts.exclude)) {
+                continue;
+            }
             core::TimedEvent te;
             te.t_ms = std::chrono::duration_cast<std::chrono::milliseconds>(recv - start).count();
             te.kind = e.kind;

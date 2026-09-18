@@ -6,6 +6,7 @@
 
 #include "core/duration.hpp"
 #include "core/exit_codes.hpp"
+#include "core/glob.hpp"
 #include "output/envelope.hpp"
 #include "version.hpp"
 
@@ -118,6 +119,7 @@ int run(int argc, char** argv) {
     app.add_flag("--dry-run", opts.dry_run, "不执行 --then 命令");
     app.add_flag("--once", opts.once, "第一批事件后退出");
     app.add_flag("--recursive", opts.recursive, "目录目标监视子树（新建子目录补 watch）");
+    app.add_option("--exclude", opts.exclude, "排除匹配 glob 的事件（可重复）");
     app.add_flag("--then", opts.then_flag, "变化后执行 -- 后的命令");
 
     std::string debounce_s = "300ms";
@@ -181,6 +183,14 @@ int run(int argc, char** argv) {
     if (opts.path.empty()) {
         fail_invalid(opts.json, "路径为空");
         return core::kExitInvalid;
+    }
+
+    for (const auto& pat : opts.exclude) {
+        const auto err = core::validate_exclude_pattern(pat);
+        if (!err.empty()) {
+            fail_invalid(opts.json, err);
+            return core::kExitInvalid;
+        }
     }
 
     return exec_watch(opts, render_opts(opts));

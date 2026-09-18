@@ -1,17 +1,17 @@
 # watchfile — 监视本地文件/目录变化
 
-> 状态：v0.2 已定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.2.0 · 日期：2026-09-18
+> 状态：v0.3 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.3.0 · 日期：2026-09-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> v0.1.1 已发布非递归监视 + debounce + `--then`。v0.2 只做 **`--recursive`**：目录目标监视子树；Linux 新建子目录补 `inotify` watch。Windows 用 `ReadDirectoryChangesW`，Linux 用 `inotify`；禁止假装同一套内核 API。不做 glob/ignore、`--initial`、轮询降级、`--hash`/`--diff`、macOS FSEvents。
+> v0.2 已发布 `--recursive`。v0.3 只做可重复 **`--exclude <glob>`**：事件相对监视根的路径（分隔符归一为 `/`）按 Go `path.Match` 命中则丢弃，不进入 debounce / `--then`。缺省无排除，与 v0.2 兼容。不做完整 `.gitignore`、`--initial`、轮询降级、`--hash`/`--diff`、macOS FSEvents。
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已接入 watchfile（§9.2）。不新增 vcpkg 依赖。平坦式 `watchfile [options] <path>` 已按本文契约实现。
 
 ## 1. 一句话定位
 
-watchfile 监视一个**已存在**的本地文件或目录的变化，可在防抖后执行命令；**默认非递归**，目录目标加 `--recursive` 则监视子树。不做跨机器、不做 nodemon 生态（忽略规则 / 热重载 / 启动即跑）。
+watchfile 监视一个**已存在**的本地文件或目录的变化，可在防抖后执行命令；**默认非递归**，目录目标加 `--recursive` 则监视子树，可用 `--exclude` 丢掉匹配 glob 的事件。不做跨机器、不做 nodemon 生态（完整忽略规则 / 热重载 / 启动即跑）。
 
 核心边界（防止功能膨胀）：
 
-- 只做「盯一个路径 + 尾部防抖 + 可选跑 argv」；v0.2 增加可选子树监视。不做 glob/ext ignore、不跨主机、不轮询降级（§6）。
+- 只做「盯一个路径 + 尾部防抖 + 可选跑 argv」；v0.2 增加可选子树监视；v0.3 增加可重复 `--exclude` glob。不做完整 `.gitignore` / `--ext`、不跨主机、不轮询降级（§6）。
 - 文件目标：监视**父目录**并按 basename 过滤（覆盖编辑器「写临时文件再 rename」）；目录目标默认只看该目录的**直接子项**；`--recursive` 时看相对监视根的整棵子树。
 - Windows 与 Linux 分文件实现内核等待；输出层才把事件归一成 `created` / `modified` / `deleted` / `renamed` / `overflow` / `mixed`。
 - 启动时**不**先跑一遍 `--then`（拒绝 nodemon 默认）。
@@ -23,7 +23,7 @@ watchfile [options] <path>
 watchfile [options] <path> --then -- <command> [args...]
 ```
 
-入口形态论证（conventions §1.1）：watchfile 只有一个核心动作——「监视路径」。`path` 是名词，选项是修饰（`--debounce`、`--once`、`--recursive`、`--json`）。`--then` 不是另一套动词工作流，而是监视成功后的副作用，故采用**平坦式**。外部命令一律用 `--` 分隔（conventions §1.1），**不走 shell**。
+入口形态论证（conventions §1.1）：watchfile 只有一个核心动作——「监视路径」。`path` 是名词，选项是修饰（`--debounce`、`--once`、`--recursive`、`--exclude`、`--json`）。`--then` 不是另一套动词工作流，而是监视成功后的副作用，故采用**平坦式**。外部命令一律用 `--` 分隔（conventions §1.1），**不走 shell**。
 
 对标：`fswatch`、`entr`、`watchexec`、`inotifywait`、nodemon、chokidar。xutils 侧要可脚本化的单路径监视，不要完整开发服务器生态。
 
@@ -35,8 +35,11 @@ JSON envelope 的 `command` 字段恒为工具名 `watchfile`（对齐 sizex / t
 |------|------|------|
 | v0.1（已发布） | 平坦式；单路径；非递归；debounce；`--once` + `--timeout`；`--then -- argv`；`--dry-run`；双轨；Win32 `ReadDirectoryChangesW` + Linux `inotify` | 最小可用集 |
 | v0.1.1（已发布） | `--then` 非零：`--once` 退出 1，JSONL 该行 `ok=false`、`error.code=then_failed`，保留 `result.then_exit_code`；长跑不因此退出 | 不扩命令面；对齐已有标签 `watchfile-v0.1.1` |
-| **v0.2（本版）** | `--recursive`：目录目标监视子树；Windows `bWatchSubtree`；Linux 对已有/新建子目录补 `inotify_add_watch` | 本文档定稿范围；默认仍非递归；保留 v0.1 测试 |
-| v0.3+（扩展，仅记录不实现） | glob/ext ignore、轮询降级、`--hash`/`--diff`、启动即跑、macOS FSEvents | 见 §10 |
+| v0.2（已发布） | `--recursive`：目录目标监视子树；Windows `bWatchSubtree`；Linux 对已有/新建子目录补 `inotify_add_watch` | 默认仍非递归；标签 `watchfile-v0.2.0` |
+| **v0.3（本版）** | 可重复 `--exclude <glob>`：命中则丢弃，不进入 debounce / `--then` | 本文档定稿范围；缺省无排除，与 v0.2 兼容；保留既有测试 |
+| v0.4+（扩展，仅记录不实现） | 完整 `.gitignore` / `--ext`、轮询降级、`--hash`/`--diff`、启动即跑、macOS FSEvents | 见 §10 |
+
+v0.3 兼容说明：不传 `--exclude` 时，监视范围、防抖、`--then`、人类轨与 JSON `result` 字段与 v0.2 相同（envelope `version` 升为 `0.3.0`）。后续扩展**不得**把 watchfile 做成 nodemon。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -44,10 +47,10 @@ JSON envelope 的 `command` 字段恒为工具名 `watchfile`（对齐 sizex / t
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `EventBatch`。每批一个完整 envelope；多批为 JSONL（不包数组） |
 | `-q, --quiet` | 只输出结果本身：人类轨每批只打印 `path`（无时间、无 kind）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 人类轨在行尾追加 `backend=<name> count=<n>`。可叠加 `-vv`：stderr 再写监视根、debounce 与 `recursive=0\|1`。stdout 结果轨结构不受 `-vv` 影响 |
+| `-v, --verbose` | 人类轨在行尾追加 `backend=<name> count=<n>`。可叠加 `-vv`：stderr 再写监视根、debounce、`recursive=0\|1` 与 `exclude=<n>`。stdout 结果轨结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `kind` 词，无色时仍打印 kind 文本 |
 | `--dry-run` | 有 `--then` 时：仍监视并打印事件，stderr 写 `watchfile: would run: <argv>`，**不 spawn**。无 `--then` 时为 no-op（监视本身只读） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.2.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.3.0` |
 
 提供 `--dry-run` 的理由：`--then` 会启动用户命令、修改系统状态（conventions §1.2 / §12）。
 
@@ -60,21 +63,35 @@ JSON envelope 的 `command` 字段恒为工具名 `watchfile`（对齐 sizex / t
 | `--once` | 第一批防抖事件输出（并完成可选 `--then`）后退出 |
 | `--timeout <duration>` | **仅与 `--once` 联用** 的等待上限。到期仍无一批可输出事件 → **124**。未配 `--once` → **2**。非法格式 → **3** |
 | `--recursive` | 目录目标：监视整棵子树（含启动时已有子目录，以及之后新建的子目录）。文件目标：接受该 flag，**无额外效果**（仍盯父目录 + basename 过滤）。默认关闭。无配对 `--no-recursive` |
+| `--exclude <glob>` | **v0.3**。可重复。见 §2.2.1。缺省不排除。空模式或 glob 语法非法 → **3**。缺值 → **2**。无短 flag |
 | `--then` | 声明其后 `--` 的 argv 为变化后要跑的命令。每批最多跑一次，等子进程结束再收下一轮。无 `--` 或 `--` 后无命令 → **2**。无 `--then` 却有 `--` 后参数 → **2**。启动失败（找不到命令）→ **4**。`--once` 下命令非 0 → **1**。长跑模式命令失败只写入该批 `then_exit_code` 并继续 |
 
 Duration 格式（waitx 子集，非法 → **3**）：非负整数 + 单位 `ms` / `s` / `m`，或单独的 `0`。例：`300ms`、`2s`、`1m`、`0`。不支持 `1m30s` 组合、不支持小数。
 
 规则：
 
-- 文件目标：打开**父目录**的内核监视，只保留 basename 等于目标文件名的事件（Windows 文件名比较不区分大小写；Linux 区分）。`renamed` 只要旧名或新名命中即保留，输出的 `path` 为新名、`old_path` 为旧名。`--recursive` 不改变此过滤。
+- 文件目标：打开**父目录**的内核监视，只保留 basename 等于目标文件名的事件（Windows 文件名比较不区分大小写；Linux 区分）。`renamed` 只要旧名或新名命中即保留，输出的 `path` 为新名、`old_path` 为旧名。`--recursive` 不改变此过滤。`--exclude` 在此过滤之后、debounce 之前再丢弃。
 - 目录目标（默认）：监视该目录本身，事件 `path` 为直接子项的文件名（含子目录名）；**不**递归深入。
-- 目录目标 + `--recursive`：事件 `path` / `old_path` 为相对监视根的相对路径；分隔符随平台（Windows `\`，Linux `/`）。不跟随目录符号链接（避免环）。不引入 glob/ignore。
+- 目录目标 + `--recursive`：事件 `path` / `old_path` 为相对监视根的相对路径；分隔符随平台（Windows `\`，Linux `/`）。不跟随目录符号链接（避免环）。`--exclude` 匹配前再把 `\` 归一为 `/`。
 - 启动时不执行 `--then`。
 - `--then` **不走 shell**：Windows `CreateProcessW` 搜索 PATH；Linux `execvp` 搜索 PATH。不包装 `cmd.exe` / `/bin/sh`。
-- 目录监视**根**被删、句柄失效：先输出一批 `deleted`（`path` 为用户给定路径），然后退出 **4**（`watch_gone`）。子目录被删不是 `watch_gone`。
+- 目录监视**根**被删、句柄失效：先输出一批 `deleted`（`path` 为用户给定路径），然后退出 **4**（`watch_gone`）。子目录被删不是 `watch_gone`。`watch_gone` **不**走 `--exclude`。
 - 文件目标被删：输出 `deleted`，**继续**盯父目录等待同名重建（`created` / `renamed` 回来）。
-- 内核队列溢出：输出 `kind=overflow`，`path` 为监视根，继续监视。
+- 内核队列溢出：输出 `kind=overflow`，`path` 为监视根，继续监视。`overflow` **不**走 `--exclude`。
 - `--recursive` 启动 walk / 初始 `add_watch` 因 `ENOSPC`/`EACCES` 失败 → **5** `permission_denied`。运行中补 watch 失败 → 对该路径输出 `overflow`，继续监视。
+
+#### 2.2.1 `--exclude`（v0.3）
+
+口径对齐 sizex / recentx 的 `path.Match`（文档语义，**不复制** Go 源码、不引入 vcpkg glob 库）：
+
+- **匹配算法**：事件相对监视根的路径与 pattern 都先把 `\` 归一为 `/`，再用 Go `path.Match` 语义（`*` / `?` 不跨 `/`；`\` 为转义；字符类 `[...]`）。零新依赖。
+- **层级穿透**：对相对路径与裸文件名各匹配一次（OR），以支持 `--exclude "*.tmp"` 丢掉任意深度的 `foo.tmp` / `nested/foo.tmp`。不是完整 `.gitignore`：不做 `**`、不把命中目录当 SkipDir、不卸载内核 watch；子项事件除非自身匹配否则仍会进入。
+- **命中行为**：命中则丢弃，**不进入** debounce / `--then`。排除是过滤，不是错误。
+- **`renamed`**：`path` 或 `old_path` 任一命中即丢弃。
+- **大小写**：一律 **case-sensitive**（即便 Windows 文件系统不敏感）。`--exclude "*.TMP"` 不匹配 `foo.tmp`。
+- **多次指定**：可重复，逻辑 OR。缺省（flag 未出现）不排除，与 v0.2 兼容。
+- **校验**：空模式或非法 glob（如未闭合 `[`）→ `error.code="invalid_input"`，退出码 **3**。`--exclude` 缺值 → 退出码 **2**。
+- **不排除**：`overflow`、`watch_gone`。
 
 ### 2.3 人类轨
 
@@ -133,7 +150,15 @@ watchfile . --recursive --once --timeout 200ms
 # → 退出码 124
 ```
 
-另有命令级 I/O 测试（非 help 原文）：在临时目录启动 `--once --timeout 8s`，测进程写入文件后断言人类轨与 `--json` 同源；已有子树写入 `nested/probe.txt`（无 `--recursive` 超时 124，有则看到事件）；启动后再新建子目录并写入，断言 Linux/Windows 均补上监视。
+示例 5 — `--exclude` 空闲超时（证明 flag 可解析；必须能结束）：
+
+```bash
+watchfile . --exclude "*.tmp" --once --timeout 200ms
+# → stderr: 超时说明；stdout 空
+# → 退出码 124
+```
+
+另有命令级 I/O 测试（非 help 原文）：在临时目录启动 `--once --timeout 8s`，测进程写入文件后断言人类轨与 `--json` 同源；已有子树写入 `nested/probe.txt`（无 `--recursive` 超时 124，有则看到事件）；启动后再新建子目录并写入，断言 Linux/Windows 均补上监视；`--exclude "*.tmp"` 先写 `noise.tmp` 不应结束，再写 `keep.txt` 才输出且 path 含 `keep.txt`。
 
 ## 3. 退出码表
 
@@ -143,12 +168,12 @@ watchfile . --recursive --once --timeout 200ms
 |--------|------|-------------------|
 | 0 | 成功 | Ctrl+C 优雅停止；`--once` 收到至少一批事件且 `--then` 未失败（或未使用） |
 | 1 | 一般性失败 / 结果为否 | `--once` + `--then` 子进程以非 0 退出 |
-| 2 | 用法错误 | 缺 path、未知 flag、`--then` 无 `--` 或无命令、有多余 `--` 参数但无 `--then`、`--timeout` 未配 `--once` |
-| 3 | 输入无效 | 非法 duration、空 path、macOS 等非目标平台（`unsupported_platform`） |
+| 2 | 用法错误 | 缺 path、未知 flag、`--then` 无 `--` 或无命令、有多余 `--` 参数但无 `--then`、`--timeout` 未配 `--once`、`--exclude` 缺值 |
+| 3 | 输入无效 | 非法 duration、空 path、空或非法 `--exclude` glob、macOS 等非目标平台（`unsupported_platform`） |
 | 4 | 资源不存在 | path 启动时不存在；`--then` 命令找不到；监视根目录被删（`watch_gone`） |
 | 5 | 权限不足 | 打不开监视（`CreateFile`/`ReadDirectoryChangesW` 失败，或 `inotify_init`/`inotify_add_watch` 失败，含 `--recursive` 初始 walk 的 `ENOSPC`/`EACCES`） |
 | 10-63 | 工具自定义 | 暂无占用（本版不占用自定义段） |
-| 124 | 超时 | `--once --timeout` 到期仍无一批可输出事件 |
+| 124 | 超时 | `--once --timeout` 到期仍无一批可输出事件（被 `--exclude` 丢掉的事件不算） |
 
 本版实际可能出现的退出码：**0、1、2、3、4、5、124**（本机 Windows 实跑覆盖 0/1/2/3/4/124；5 若无法构造则测试 skip 并注明；macOS 的 3 仅在该平台出现）。
 
@@ -170,7 +195,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "watchfile",
   "ok": true,
   "result": {
@@ -191,7 +216,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "watchfile",
   "ok": false,
   "result": null,
@@ -202,6 +227,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 路径不存在（退出码 4）：`result=null`，`error.code="not_found"`。
 
 用法错误（退出码 2）：`result=null`，`error.code="usage_error"`。
+
+空或非法 `--exclude`（退出码 3）：`result=null`，`error.code="invalid_input"`。
 
 ### 4.2 result schema
 
@@ -217,7 +244,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | `backend` | string | 否 | Windows `read_directory_changes`；Linux `inotify` |
 | `then_exit_code` | integer\|null | 是 | 未使用 `--then`、`--dry-run`、或尚未 spawn 则为 `null`；spawn 成功则为子进程退出码 |
 
-`kind` 判定：本批归一后的逻辑事件若全是同一 kind 则用该 kind；`renamed` 配对成功算一种；否则 `mixed`。`mixed` 时 `path` 取本批最后一条逻辑事件的 path，`old_path` 仍为 null。
+`kind` 判定：本批归一后的逻辑事件若全是同一 kind 则用该 kind；`renamed` 配对成功算一种；否则 `mixed`。`mixed` 时 `path` 取本批最后一条逻辑事件的 path，`old_path` 仍为 null。v0.3 **不**把 `--exclude` 模式列表写入每批 `result`（过滤发生在成批之前）。
 
 ### 4.3 错误码（error.code）
 
@@ -225,19 +252,19 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 
 | code | 退出码 | 场景 |
 |------|--------|------|
-| `usage_error` | 2 | 非法 flag、缺 path、`--then`/`--timeout` 组合错误 |
-| `invalid_input` | 3 | 空 path、非法 duration |
+| `usage_error` | 2 | 非法 flag、缺 path、`--then`/`--timeout` 组合错误、`--exclude` 缺值 |
+| `invalid_input` | 3 | 空 path、非法 duration、空或非法 `--exclude` glob |
 | `unsupported_platform` | 3 | 非 Windows/Linux（含 macOS） |
 | `not_found` | 4 | 启动时 path 不存在 |
 | `command_not_found` | 4 | `--then` 命令找不到 |
 | `then_failed` | 1 | `--once` 下 `--then` 子进程以非 0 退出；该行 JSONL `ok=false`，**保留** `result.then_exit_code`。长跑模式只记该批、不结束 watchfile |
 | `watch_gone` | 4 | 监视**根**目录被删、句柄失效 |
 | `permission_denied` | 5 | 无法建立内核监视（含 `--recursive` 初始 walk 失败） |
-| `timeout` | 124 | `--once --timeout` 到期无事件 |
+| `timeout` | 124 | `--once --timeout` 到期无**未排除**事件 |
 
 ## 5. 平台与编码规则
 
-内核 API **分文件实现**，禁止在公共头里 `#ifdef` 出一套假的「同一 syscall」。公共层只有 `RawEvent` / `EventBatch`。
+内核 API **分文件实现**，禁止在公共头里 `#ifdef` 出一套假的「同一 syscall」。公共层只有 `RawEvent` / `EventBatch`。`--exclude` 是公共层纯函数，不改内核 watch 集合。
 
 ### 5.1 Windows（`watch_win.cpp`）
 
@@ -281,15 +308,19 @@ Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报
 
 ### 5.4 编码与路径
 
-所有文本按 UTF-8 处理（conventions §4）。Windows 入口将宽命令行转为 UTF-8（与 hashx/headx/encx/proctree 相同）。路径参数在 Windows 上同时接受 `/` 与 `\`。`--recursive` 输出路径分隔符随平台；测试不绑死分隔符。
+所有文本按 UTF-8 处理（conventions §4）。Windows 入口将宽命令行转为 UTF-8（与 hashx/headx/encx/proctree 相同）。路径参数在 Windows 上同时接受 `/` 与 `\`。`--recursive` 输出路径分隔符随平台；测试不绑死分隔符。`--exclude` 匹配前把路径与 pattern 的 `\` 归一为 `/`。
 
 ### 5.5 防抖（纯函数，`debounce.cpp`）
 
-尾部防抖：按时间戳排序后，相邻事件间隔 ≤ debounce 则并入同一批；间隔更大则新开一批。`debounce == 0` 时每条逻辑事件单独一批。超时到来时若仍有未冲刷的 pending，**先冲刷再判超时**（有批次则 `--once` 成功，否则 124）。
+尾部防抖：按时间戳排序后，相邻事件间隔 ≤ debounce 则并入同一批；间隔更大则新开一批。`debounce == 0` 时每条逻辑事件单独一批。超时到来时若仍有未冲刷的 pending，**先冲刷再判超时**（有批次则 `--once` 成功，否则 124）。被 `--exclude` 丢掉的事件不进入 pending，不重置防抖计时。
+
+### 5.6 排除（纯函数，`glob.cpp`）
+
+Go `path.Match` 语义的 C++ 实现（零新依赖）。`validate_exclude_pattern` 在打开监视之前预检；`event_excluded` 在 I/O 环里、debounce 之前调用。文件系统监视仍是 I/O，不得把内核事件当纯函数 mock 掉命令级用例。
 
 ## 6. 非目标
 
-- ❌ 不做 glob / `--ext` / `.gitignore` / nodemon `ignore` 规则。
+- ❌ 不做完整 `.gitignore` / `--ext` / nodemon ignore 规则（v0.3 只做可重复 `--exclude` glob，见 §2.2.1）。
 - ❌ 不做启动即执行 `--then`（`--initial`）。
 - ❌ 不做轮询降级、跨机器、网络文件系统语义保证。
 - ❌ 不做 `--hash` / `--diff` / 内容对比。
@@ -312,7 +343,7 @@ xutils-cpp/
 │  └─ src/
 │     ├─ main.cpp
 │     ├─ cli/                  # CLI11 平坦选项、--then / -- 拆分、帮助示例
-│     ├─ core/                 # duration/debounce 纯函数；watch_* 与 spawn_* 为 I/O
+│     ├─ core/                 # duration/debounce/glob 纯函数；watch_* 与 spawn_* 为 I/O
 │     └─ output/               # 双轨；nlohmann-json 只出现在本层
 └─ tests/watchfile/
 ```
@@ -328,13 +359,13 @@ xutils-cpp/
 | doctest | 单测与命令级驱动 | vcpkg `doctest` 已有 2.x | Catch2 | 与 hashx 一致。**仅测试，不入发布物** | N/A |
 | `ReadDirectoryChangesW` | Windows 目录变化 | 系统自带 | `FindFirstChangeNotification`；.NET FileSystemWatcher | 选用该 API；`--recursive` 用 `bWatchSubtree` | N/A |
 | `inotify` | Linux 文件事件 | 内核接口 | `fanotify`；libuv | 选用 inotify；递归靠多 wd | N/A |
-| C++20 标准库 | duration / 容器 | 实现自带 | — | 防抖纯函数不引入事件库 | N/A |
+| C++20 标准库 | duration / glob / 容器 | 实现自带 | 新 vcpkg glob 库 | `--exclude` 对齐 `path.Match`，零新依赖 | N/A |
 
 根 `CMakeLists.txt` 不把新 `find_package` 做成全局依赖。OpenSSL 仍只给 hashx，libiconv 仍只给 encx。本机 `VCPKG_ROOT` 用 scoop vcpkg。Windows 可执行文件链 `shell32`（UTF-8 命令行，同 proctree）。
 
 ## 8. 测试计划
 
-对齐 conventions §6 三层。防抖与 duration 是纯函数；监视与 `--then` 必须走真实 I/O，**禁止**把 `ReadDirectoryChangesW` / `inotify` 当纯函数 mock 掉命令级用例。
+对齐 conventions §6 三层。防抖、duration 与 glob 是纯函数；监视与 `--then` 必须走真实 I/O，**禁止**把 `ReadDirectoryChangesW` / `inotify` 当纯函数 mock 掉命令级用例。
 
 ### 8.1 核心单元测试
 
@@ -343,36 +374,40 @@ xutils-cpp/
 - debounce=300ms：t=0/50/100 一批；t=0 与 t=400 两批。
 - 全 `modified` → kind=`modified`；混 kind → `mixed`。
 - `renamed` 带 `old_path`。
+- glob：`*` 不跨 `/`；`*.tmp` 命中裸名与 `nested/foo.tmp`；`nested\foo.tmp` 与 `nested/foo.tmp` 等价；`*.TMP` 不匹配 `foo.tmp`；空/`[` 非法；多 pattern OR；`renamed` 一侧命中即排除。
 
 ### 8.2 命令级（拉起真实 `watchfile`）
 
-- `--help` 文本含四条示例字符串与退出码表。
+- `--help` 文本含五条示例字符串与退出码表。
 - §2.5 示例 1：隔离临时目录为 cwd，退出 **124**，stdout 空。
 - §2.5 示例 2：同上，`--json`，`ok=false`，`error.code=timeout`。
 - §2.5 示例 3：`no-such-watchfile-path` → **4**；`--json` 时 `not_found`。
 - §2.5 示例 4：隔离临时目录，`--recursive --once --timeout 200ms` → **124**。
-- `-V` → `watchfile 0.2.0`。
-- 未知 flag → 2；`--timeout` 无 `--once` → 2；`--then` 无命令 → 2。
+- §2.5 示例 5：隔离临时目录，`--exclude "*.tmp" --once --timeout 200ms` → **124**。
+- `-V` → `watchfile 0.3.0`。
+- 未知 flag → 2；`--timeout` 无 `--once` → 2；`--then` 无命令 → 2；`--exclude` 缺值 → 2。
 - `--debounce -1ms` 或 `abc` → 3。
 - 空 path → 3。
+- `--exclude ""` 与 `--exclude "["` → **3**；`--json` 时 `invalid_input`。
 - 临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`（Windows `backend=read_directory_changes`；Linux `inotify`）。
 - `--once --then --` 不存在的命令：写入触发后退出 **4**，`command_not_found`。
 - `--once --then --` 以非 0 退出的命令 → **1**；`--json` 时该行 `ok=false`、`error.code=then_failed`，`result.then_exit_code` 为子进程码。
 - 非递归回归：预建 `nested/`，不带 `--recursive` 写 `nested/probe.txt` → **124**。
 - 已有子树：同样布局 + `--recursive` → **0**，`path` 同时含 nested 与 probe.txt（不绑死分隔符）。
 - 新建子目录补 watch：启动 `--recursive --debounce 0 --json`（不用 `--once`），`mkdir child` 再写 `child/probe.txt`，stdout JSONL 含 probe 事件。
+- `--exclude "*.tmp"` I/O：先写 `noise.tmp` 进程仍在，再写 `keep.txt` → **0**，path 含 `keep.txt`、不含 `.tmp`。
 - 5（监视失败）无法构造则 skip 并注明。
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.2.0`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）。CI `release-cpp.yml` 的 `watchfile-v*` 已覆盖，本版不改 workflow。
+`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.3.0`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束。CI `release-cpp.yml` 的 `watchfile-v*` 已覆盖，本版不改 workflow。smoke 必须能结束（超时 124 或写完即停），禁止挂死。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`watchfile.exe` / `watchfile`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `watchfile 0.2.0`。独立附注标签 `watchfile-v0.2.0`。
+- `-V/--version` 输出 `watchfile 0.3.0`。独立附注标签 `watchfile-v0.3.0`。不覆盖 `watchfile-v0.2.0`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -384,12 +419,12 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/watchfile/**`、`xutils-cpp/tests/watchfile/**` | `--recursive` 实现与测试 |
+| `xutils-cpp/apps/watchfile/**`、`xutils-cpp/tests/watchfile/**` | `--exclude` 实现与测试 |
 | `xutils-cpp/CMakeLists.txt` | 不改（已接入） |
 | `xutils-cpp/vcpkg.json` | 不改 |
 | `.github/workflows/release-cpp.yml` | 不改（`watchfile-v*` 已覆盖） |
-| `scripts/smoke.ps1` | `-V` 升到 0.2.0；追加 `--recursive` 空闲与递归 I/O 用例 |
-| `README.md` | 目录表 watchfile 行升到 v0.2.0 |
+| `scripts/smoke.ps1` | `-V` 升到 0.3.0；追加 `--exclude *.tmp` 可结束用例 |
+| `README.md` | 目录表 watchfile 行升到 v0.3.0 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、既有 C++ 工具源码 | 不碰 |
@@ -398,7 +433,7 @@ xutils-cpp/
 
 | 演进项 | 说明 | 归属 |
 |--------|------|------|
-| glob / `--ext` / ignore | nodemon 生态 | 按需 |
+| 完整 `.gitignore` / `--ext` | nodemon 生态；`**` / SkipDir | 按需 |
 | `--initial` | 启动即跑 `--then` | 按需 |
 | 轮询降级 | 无 inotify 的网络盘 | 按需 |
 | `--hash` / `--diff` | 后续选项 | 按需 |

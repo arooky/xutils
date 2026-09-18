@@ -375,7 +375,7 @@ std::string strip_cr(std::string s) {
 }
 
 std::filesystem::path make_temp_dir() {
-    const auto base = std::filesystem::temp_directory_path() / "watchfile-v0.2-tests";
+    const auto base = std::filesystem::temp_directory_path() / "watchfile-v0.3-tests";
     std::error_code ec;
     std::filesystem::create_directories(base, ec);
     auto dir = base / ("t-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -407,9 +407,29 @@ bool jsonl_path_has(const std::string& out, std::string_view a, std::string_view
     return false;
 }
 
+bool process_alive(const Running& p) {
+#ifdef _WIN32
+    if (p.process == nullptr) {
+        return false;
+    }
+    DWORD code = 0;
+    if (!GetExitCodeProcess(p.process, &code)) {
+        return false;
+    }
+    return code == STILL_ACTIVE;
+#else
+    if (p.pid <= 0) {
+        return false;
+    }
+    int status = 0;
+    const pid_t w = waitpid(p.pid, &status, WNOHANG);
+    return w == 0;
+#endif
+}
+
 }  // namespace
 
-TEST_CASE("--help 含四条示例与退出码表") {
+TEST_CASE("--help 含五条示例与退出码表") {
     const auto r = run_watchfile({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -417,6 +437,7 @@ TEST_CASE("--help 含四条示例与退出码表") {
     CHECK(out.find(std::string(watchfile::cli::kExampleJson)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleMissing)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleRecursive)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExampleExclude)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
 }
 
@@ -433,7 +454,7 @@ TEST_CASE("示例 2：JSON 超时 envelope") {
     REQUIRE(r.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.2.0");
+    CHECK(j["version"] == "0.3.0");
     CHECK(j["command"] == "watchfile");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -458,10 +479,17 @@ TEST_CASE("示例 4：--recursive 空闲超时退出 124") {
     CHECK(strip_cr(r.out).empty());
 }
 
+TEST_CASE("示例 5：--exclude 空闲超时退出 124") {
+    const auto dir = make_temp_dir();
+    const auto r = run_watchfile({".", "--exclude", "*.tmp", "--once", "--timeout", "200ms"}, dir);
+    CHECK(r.exit_code == 124);
+    CHECK(strip_cr(r.out).empty());
+}
+
 TEST_CASE("-V 输出版本") {
     const auto r = run_watchfile({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("watchfile 0.2.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("watchfile 0.3.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -477,6 +505,21 @@ TEST_CASE("--timeout 未配 --once 退出 2") {
 TEST_CASE("--then 无命令退出 2") {
     const auto r = run_watchfile({".", "--then"});
     CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("--exclude 缺值退出 2") {
+    const auto r = run_watchfile({".", "--exclude"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("空 --exclude 与非法 glob 退出 3") {
+    const auto empty = run_watchfile({".", "--exclude", ""});
+    CHECK(empty.exit_code == 3);
+    const auto js = run_watchfile({"--json", ".", "--exclude", "["});
+    REQUIRE(js.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_input");
 }
 
 TEST_CASE("非法 --debounce 退出 3") {
@@ -511,7 +554,7 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.2.0");
+    CHECK(j["version"] == "0.3.0");
 #ifdef _WIN32
     CHECK(j["result"]["backend"] == "read_directory_changes");
 #else
@@ -578,6 +621,34 @@ TEST_CASE("--recursive 新建子目录补 watch") {
     CmdResult r;
     close_running(proc, r, 2000);
     CHECK(jsonl_path_has(r.out, "child", "probe.txt"));
+}
+
+TEST_CASE("--exclude *.tmp 丢掉噪声后看到 keep.txt") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile(
+        {dir_s, "--once", "--timeout", "8s", "--debounce", "0", "--json", "--exclude", "*.tmp"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "noise.tmp");
+        f << "tmp\n";
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    REQUIRE(process_alive(proc));
+    {
+        std::ofstream f(dir / "keep.txt");
+        f << "keep\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["version"] == "0.3.0");
+    const auto p = j["result"].value("path", std::string{});
+    CHECK(p.find("keep.txt") != std::string::npos);
+    CHECK(p.find(".tmp") == std::string::npos);
 }
 #endif
 

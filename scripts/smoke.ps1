@@ -2392,7 +2392,7 @@ if ($needWatchfile) {
     Invoke-Case -Name '-V 输出版本' -Exe $Watchfile -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason `
-        -Validate { param($r) $r.StdOut -match 'watchfile 0\.2\.0' }
+        -Validate { param($r) $r.StdOut -match 'watchfile 0\.3\.0' }
 
     Invoke-Case -Name '缺失路径退出 4' -Exe $Watchfile -Expect 4 `
         -CliArgs @('no-such-watchfile-path') `
@@ -2456,6 +2456,77 @@ if ($needWatchfile) {
             })
         }
         finally {
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $exName = '--exclude *.tmp 丢掉噪声后看到 keep.txt'
+    $exCmd = 'watchfile <tmp> --exclude *.tmp --once --timeout 8s --debounce 0 --json'
+    if (-not $Watchfile -or -not (Test-Path -LiteralPath $Watchfile)) {
+        $script:Results.Add([pscustomobject]@{
+            Name = $exName; Command = $exCmd; Expected = '0'
+            Actual = '-'; Status = 'SKIP'; Summary = ''
+            Note = $WatchfileSkipReason; StdOut = ''; StdErr = ''
+        })
+    }
+    else {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('watchfile-smoke-ex-' + [guid]::NewGuid().ToString('N'))
+        $outFile = Join-Path $tmp 'stdout.txt'
+        $errFile = Join-Path $tmp 'stderr.txt'
+        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+        try {
+            $p = Start-Process -FilePath $Watchfile -ArgumentList @(
+                $tmp, '--exclude', '*.tmp', '--once', '--timeout', '8s', '--debounce', '0', '--json'
+            ) -WorkingDirectory $tmp -RedirectStandardOutput $outFile -RedirectStandardError $errFile -NoNewWindow -PassThru
+            Start-Sleep -Milliseconds 500
+            Set-Content -LiteralPath (Join-Path $tmp 'noise.tmp') -Value 'tmp' -Encoding utf8NoBOM
+            Start-Sleep -Milliseconds 500
+            if ($p.HasExited) {
+                $actual = $p.ExitCode
+                $stdout = if (Test-Path -LiteralPath $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+                $stderr = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+                $script:Results.Add([pscustomobject]@{
+                    Name = $exName; Command = $exCmd; Expected = '0'
+                    Actual = [string]$actual; Status = 'FAIL'
+                    Summary = if ($stdout) { ($stdout -split "`r?`n" | Select-Object -First 1) } else { '(无输出)' }
+                    Note = '写 noise.tmp 后进程已退出，排除未生效'; StdOut = $stdout; StdErr = $stderr
+                })
+            }
+            else {
+                Set-Content -LiteralPath (Join-Path $tmp 'keep.txt') -Value 'keep' -Encoding utf8NoBOM
+                $exited = $p.WaitForExit(8000)
+                if (-not $exited) {
+                    try { $p.Kill() } catch { }
+                    $p.WaitForExit(2000)
+                }
+                $actual = $p.ExitCode
+                $stdout = if (Test-Path -LiteralPath $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+                $stderr = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+                $status = 'FAIL'
+                $note = ''
+                if ($actual -eq 0) {
+                    try {
+                        $o = $stdout | ConvertFrom-Json
+                        $pathText = [string]$o.result.path
+                        if ($o.ok -eq $true -and $pathText -match 'keep\.txt' -and $pathText -notmatch '\.tmp') {
+                            $status = 'PASS'
+                        }
+                        else { $note = '退出码 0 但 JSON path 不是 keep.txt' }
+                    }
+                    catch { $note = "输出校验异常：$($_.Exception.Message)" }
+                }
+                $script:Results.Add([pscustomobject]@{
+                    Name = $exName; Command = $exCmd; Expected = '0'
+                    Actual = [string]$actual; Status = $status
+                    Summary = if ($stdout) { ($stdout -split "`r?`n" | Select-Object -First 1) } else { '(无输出)' }
+                    Note = $note; StdOut = $stdout; StdErr = $stderr
+                })
+            }
+        }
+        finally {
+            if ($p -and -not $p.HasExited) {
+                try { $p.Kill() } catch { }
+            }
             Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
