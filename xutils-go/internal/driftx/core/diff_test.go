@@ -98,6 +98,29 @@ func TestDiffOSChanged(t *testing.T) {
 	}
 }
 
+func TestDiffScopeIgnoresUnselected(t *testing.T) {
+	l := baseDoc()
+	r := baseDoc()
+	r.Env = []EnvEntry{{Name: "JAVA_HOME", Set: true, Value: strp(`C:\Java\99`)}}
+	r.Tools = []ToolEntry{{Name: "gcc", Found: true, Path: strp(`C:\mingw\gcc.exe`)}}
+	all := DiffDocuments("a.json", "b.json", l, r)
+	if all.Identical {
+		t.Fatal("全开应有差异")
+	}
+	rep := DiffDocumentsWithScope("a.json", "b.json", l, r, Scope{Path: true})
+	if !rep.Identical || len(rep.Tools) != 0 || len(rep.Env) != 0 {
+		t.Fatalf("--scope path 应忽略 tools/env：%+v", rep)
+	}
+	if len(rep.Scope) != 1 || rep.Scope[0] != ScopePath {
+		t.Fatalf("scope=%v", rep.Scope)
+	}
+	r.Path = []string{`Z:\only`}
+	rep = DiffDocumentsWithScope("a.json", "b.json", l, r, Scope{Path: true})
+	if rep.Identical || rep.Path.Equal {
+		t.Fatal("PATH 差异仍应计入")
+	}
+}
+
 func TestUnixPathNotFolded(t *testing.T) {
 	l := baseDoc()
 	l.OS = "linux"

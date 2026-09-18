@@ -22,10 +22,18 @@ const helpExamples = `示例：
   driftx diff before.json after.json
   #   identical true|false
 
+  # 只采集 PATH（--scope 可重复或逗号分隔；缺省 path,tools,env）
+  driftx snapshot --scope path env.json
+  #   tools 0/0 found；env 0/0 set                                    退出码 0
+
+  # 只比较 PATH（忽略工具 which 与环境变量差异）
+  driftx diff --scope path before.json after.json
+  #   仅 PATH 与 os/arch 计入 identical
+
 退出码：
   0 成功 / 快照已采集 / 两份快照无差异
   1 有差异（仅 diff）
-  2 用法错误（未知子命令、未知 flag、缺参数、多余参数）
+  2 用法错误（未知子命令、未知 flag、缺参数、多余参数、非法 --scope）
   3 输入无效（空路径、目录、非法 JSON、错误 schema）
   4 文件或父目录不存在
   5 权限不足

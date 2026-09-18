@@ -26,6 +26,8 @@ func TestHelpAndVersion(t *testing.T) {
 	for _, s := range []string{
 		"driftx snapshot env.json",
 		"driftx diff before.json after.json",
+		"driftx snapshot --scope path env.json",
+		"driftx diff --scope path before.json after.json",
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -33,7 +35,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "driftx 0.1.0" {
+	if exit != 0 || strings.TrimSpace(out) != "driftx 0.2.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -51,6 +53,8 @@ func TestUsageErrors(t *testing.T) {
 		{"snapshot missing file", []string{"--json", "snapshot"}, core.ExitUsage, core.CodeUsageError},
 		{"diff extra", []string{"--json", "diff", "a.json", "b.json", "c.json"}, core.ExitUsage, core.CodeUsageError},
 		{"snapshot dash", []string{"--json", "snapshot", "-"}, core.ExitInvalidInput, core.CodeInvalidPath},
+		{"unknown scope", []string{"--json", "snapshot", "--scope", "dotnet", "x.json"}, core.ExitUsage, core.CodeUsageError},
+		{"empty scope", []string{"--json", "snapshot", "--scope", ",", "x.json"}, core.ExitUsage, core.CodeUsageError},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -83,7 +87,7 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.1.0" {
+	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.2.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -96,6 +100,9 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	}
 	if len(rep.Snapshot.Tools) != len(core.ToolCatalog) {
 		t.Fatalf("tools=%d", len(rep.Snapshot.Tools))
+	}
+	if len(rep.Scope) != 3 || rep.Scope[0] != "path" {
+		t.Fatalf("缺省 scope=%v", rep.Scope)
 	}
 }
 
@@ -203,3 +210,120 @@ func TestStderrNotResult(t *testing.T) {
 	}
 	_ = errb
 }
+
+func TestScopeSnapshotPathOnly(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "env.json")
+	out, errb, exit := runCLI("--json", "snapshot", "--scope", "path", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(env.Result)
+	var rep core.SnapshotReport
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Scope) != 1 || rep.Scope[0] != "path" {
+		t.Fatalf("scope=%v", rep.Scope)
+	}
+	if len(rep.Snapshot.Tools) != 0 || len(rep.Snapshot.Env) != 0 {
+		t.Fatalf("未选中应空数组 tools=%d env=%d", len(rep.Snapshot.Tools), len(rep.Snapshot.Env))
+	}
+	if len(rep.Snapshot.Path) == 0 && rep.PathCount != 0 {
+		t.Fatalf("path_count=%d path=%v", rep.PathCount, rep.Snapshot.Path)
+	}
+	if rep.ToolsTotal != 0 || rep.EnvTotal != 0 {
+		t.Fatalf("totals tools=%d env=%d", rep.ToolsTotal, rep.EnvTotal)
+	}
+
+	out, errb, exit = runCLI("-q", "snapshot", "--scope", "path,tools", filepath.Join(dir, "pt.json"))
+	if exit != 0 {
+		t.Fatalf("comma exit=%d err=%q", exit, errb)
+	}
+	if strings.TrimSpace(out) == "" {
+		t.Fatal("quiet 应打印路径")
+	}
+	doc, e := core.ReadDocument(filepath.Join(dir, "pt.json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(doc.Tools) != len(core.ToolCatalog) || len(doc.Env) != 0 {
+		t.Fatalf("path,tools → tools=%d env=%d", len(doc.Tools), len(doc.Env))
+	}
+
+	out, errb, exit = runCLI("--json", "snapshot", "--scope", "env", "--scope", "path", filepath.Join(dir, "ep.json"))
+	if exit != 0 {
+		t.Fatalf("repeat exit=%d %s", exit, errb)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = json.Marshal(env.Result)
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Scope) != 2 || rep.Scope[0] != "path" || rep.Scope[1] != "env" {
+		t.Fatalf("规范序 scope=%v", rep.Scope)
+	}
+	if len(rep.Snapshot.Tools) != 0 || len(rep.Snapshot.Env) != len(core.EnvCatalog) {
+		t.Fatalf("path+env tools=%d env=%d", len(rep.Snapshot.Tools), len(rep.Snapshot.Env))
+	}
+}
+
+func TestScopeDiffIgnoresUnselected(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.json")
+	b := filepath.Join(dir, "b.json")
+	if _, _, exit := runCLI("snapshot", a); exit != 0 {
+		t.Fatal(exit)
+	}
+	if _, _, exit := runCLI("snapshot", b); exit != 0 {
+		t.Fatal(exit)
+	}
+	doc, e := core.ReadDocument(b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	doc.Env = append(doc.Env, core.EnvEntry{Name: "JAVA_HOME", Set: true, Value: strCLI("changed-by-test")})
+	if len(doc.Tools) > 0 {
+		doc.Tools[0].Found = false
+		doc.Tools[0].Path = nil
+	}
+	if e := core.WriteDocument(b, doc); e != nil {
+		t.Fatal(e)
+	}
+
+	out, errb, exit := runCLI("--json", "diff", "--scope", "path", a, b)
+	if exit != 0 {
+		t.Fatalf("仅 PATH 应忽略 tools/env 差异：exit=%d out=%s err=%q", exit, out, errb)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK {
+		t.Fatalf("应 identical：%+v", env)
+	}
+	raw, _ := json.Marshal(env.Result)
+	var rep core.DiffReport
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Tools) != 0 || len(rep.Env) != 0 || !rep.Identical {
+		t.Fatalf("%+v", rep)
+	}
+	if len(rep.Scope) != 1 || rep.Scope[0] != "path" {
+		t.Fatalf("scope=%v", rep.Scope)
+	}
+
+	out, _, exit = runCLI("--json", "diff", a, b)
+	if exit != core.ExitDiffer {
+		t.Fatalf("缺省全开应检出差异：%d %s", exit, out)
+	}
+}
+
+func strCLI(s string) *string { return &s }

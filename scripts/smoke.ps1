@@ -1610,12 +1610,12 @@ if ($needDriftx) {
     Invoke-Case -Name '--version 输出' -Exe $Driftx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.2.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Driftx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx diff before.json after.json' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx diff before.json after.json' -and $r.StdOut -match 'driftx snapshot --scope path env.json' -and $r.StdOut -match 'driftx diff --scope path before.json after.json' }
 
     $driftxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("driftx-smoke-" + [guid]::NewGuid().ToString('N'))
     try {
@@ -1627,8 +1627,9 @@ if ($needDriftx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -eq $true -and $o.tool -eq 'driftx' -and $o.command -eq 'snapshot' -and
-                    $o.version -eq '0.1.0' -and $null -eq $o.error -and
+                    $o.version -eq '0.2.0' -and $null -eq $o.error -and
                     $o.result.written -eq $true -and $o.result.snapshot.schema -eq 'driftx.snapshot.v1' -and
+                    (@($o.result.scope) -join ',') -eq 'path,tools,env' -and
                     (Test-Path -LiteralPath $snap)
             }
 
@@ -1644,6 +1645,35 @@ if ($needDriftx) {
             -CliArgs @('diff', $left, $right) `
             -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
             -Validate { param($r) $r.StdOut -match 'identical  true' }
+
+        $scoped = Join-Path $driftxTmp 'scoped.json'
+        Invoke-Case -Name 'snapshot --scope path' -Exe $Driftx -Expect 0 `
+            -CliArgs @('--json', 'snapshot', '--scope', 'path', $scoped) `
+            -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.version -eq '0.2.0' -and
+                    (@($o.result.scope) -join ',') -eq 'path' -and
+                    @($o.result.snapshot.tools).Count -eq 0 -and
+                    @($o.result.snapshot.env).Count -eq 0
+            }
+
+        if ($Driftx -and (Test-Path -LiteralPath $right)) {
+            $rightDoc = Get-Content -Raw -LiteralPath $right | ConvertFrom-Json
+            if ($rightDoc.env -and @($rightDoc.env).Count -gt 0) {
+                $rightDoc.env[0].set = $true
+                $rightDoc.env[0].value = 'driftx-smoke-scope'
+                $utf8 = New-Object System.Text.UTF8Encoding $false
+                [System.IO.File]::WriteAllText($right, ($rightDoc | ConvertTo-Json -Depth 8), $utf8)
+            }
+        }
+        Invoke-Case -Name 'diff --scope path 忽略 env 差异' -Exe $Driftx -Expect 0 `
+            -CliArgs @('diff', '--scope', 'path', $left, $right) `
+            -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
+            -Validate { param($r) $r.StdOut -match 'identical  true' }
+        Invoke-Case -Name 'diff 全开检出 env 差异退出 1' -Exe $Driftx -Expect 1 `
+            -CliArgs @('diff', $left, $right) `
+            -RequiresPath $Driftx -SkipReason $DriftxSkipReason
     }
     finally {
         if (Test-Path -LiteralPath $driftxTmp) {

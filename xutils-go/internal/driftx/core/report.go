@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName = "driftx"
-	Version  = "0.1.0"
+	Version  = "0.2.0"
 )
 
 const SnapshotSchema = "driftx.snapshot.v1"
@@ -75,6 +75,7 @@ type SnapshotReport struct {
 	File       string    `json:"file"`
 	Written    bool      `json:"written"`
 	DryRun     bool      `json:"dry_run"`
+	Scope      []string  `json:"scope"`
 	PathCount  int       `json:"path_count"`
 	ToolsFound int       `json:"tools_found"`
 	ToolsTotal int       `json:"tools_total"`
@@ -104,6 +105,7 @@ type DiffReport struct {
 	Left        string        `json:"left"`
 	Right       string        `json:"right"`
 	Identical   bool          `json:"identical"`
+	Scope       []string      `json:"scope"`
 	OSChanged   bool          `json:"os_changed"`
 	ArchChanged bool          `json:"arch_changed"`
 	Path        PathDiff      `json:"path"`
@@ -131,11 +133,12 @@ func (o Outcome) Result() any {
 	return nil
 }
 
-func NewSnapshotReport(file string, dryRun bool, doc *Document) *SnapshotReport {
+func NewSnapshotReport(file string, dryRun bool, doc *Document, scope Scope) *SnapshotReport {
 	r := &SnapshotReport{
 		File:     file,
 		Written:  false,
 		DryRun:   dryRun,
+		Scope:    scope.Names(),
 		Snapshot: doc,
 	}
 	if doc != nil {

@@ -8,6 +8,11 @@ import (
 
 // Capture 读取探针所见的一小撮环境，产出快照文档。LookPath / 环境块 / 时钟都是 I/O。
 func Capture(p Probe) *Document {
+	return CaptureWithScope(p, AllScope())
+}
+
+// CaptureWithScope 按 --scope 采集；未选中类为空数组且跳过对应 I/O。
+func CaptureWithScope(p Probe, scope Scope) *Document {
 	if p.LookupEnv == nil || p.LookPath == nil || p.Now == nil || p.Hostname == nil {
 		panic("driftx: Probe 字段不能为 nil")
 	}
@@ -19,7 +24,6 @@ func Capture(p Probe) *Document {
 			sep = ':'
 		}
 	}
-	raw, _ := p.LookupEnv("PATH")
 	now := p.Now().UTC()
 	doc := &Document{
 		Schema:     SnapshotSchema,
@@ -28,27 +32,37 @@ func Capture(p Probe) *Document {
 		Arch:       p.GOARCH,
 		Hostname:   p.Hostname(),
 		PathSep:    string(sep),
-		Path:       SplitPathList(raw, sep),
-		Tools:      make([]ToolEntry, 0, len(ToolCatalog)),
-		Env:        make([]EnvEntry, 0, len(EnvCatalog)),
+		Path:       []string{},
+		Tools:      []ToolEntry{},
+		Env:        []EnvEntry{},
 	}
-	for _, name := range ToolCatalog {
-		resolved, err := p.LookPath(name)
-		if err != nil || strings.TrimSpace(resolved) == "" {
-			doc.Tools = append(doc.Tools, ToolEntry{Name: name, Found: false, Path: nil})
-			continue
-		}
-		path := resolved
-		doc.Tools = append(doc.Tools, ToolEntry{Name: name, Found: true, Path: &path})
+	if scope.Path {
+		raw, _ := p.LookupEnv("PATH")
+		doc.Path = SplitPathList(raw, sep)
 	}
-	for _, name := range EnvCatalog {
-		val, ok := p.LookupEnv(name)
-		if !ok {
-			doc.Env = append(doc.Env, EnvEntry{Name: name, Set: false, Value: nil})
-			continue
+	if scope.Tools {
+		doc.Tools = make([]ToolEntry, 0, len(ToolCatalog))
+		for _, name := range ToolCatalog {
+			resolved, err := p.LookPath(name)
+			if err != nil || strings.TrimSpace(resolved) == "" {
+				doc.Tools = append(doc.Tools, ToolEntry{Name: name, Found: false, Path: nil})
+				continue
+			}
+			path := resolved
+			doc.Tools = append(doc.Tools, ToolEntry{Name: name, Found: true, Path: &path})
 		}
-		v := val
-		doc.Env = append(doc.Env, EnvEntry{Name: name, Set: true, Value: &v})
+	}
+	if scope.Env {
+		doc.Env = make([]EnvEntry, 0, len(EnvCatalog))
+		for _, name := range EnvCatalog {
+			val, ok := p.LookupEnv(name)
+			if !ok {
+				doc.Env = append(doc.Env, EnvEntry{Name: name, Set: false, Value: nil})
+				continue
+			}
+			v := val
+			doc.Env = append(doc.Env, EnvEntry{Name: name, Set: true, Value: &v})
+		}
 	}
 	return doc
 }
@@ -57,7 +71,7 @@ func Capture(p Probe) *Document {
 func CheckUserPath(raw string) *Error {
 	p := strings.TrimSpace(raw)
 	if p == "" || p == "-" {
-		return &Error{Code: CodeInvalidPath, Message: "路径无效（空路径或 '-' 不是 v0.1 的 stdin）"}
+		return &Error{Code: CodeInvalidPath, Message: "路径无效（空路径或 '-' 不是本版的 stdin）"}
 	}
 	if strings.ContainsRune(p, 0) {
 		return &Error{Code: CodeInvalidPath, Message: "路径含 NUL"}

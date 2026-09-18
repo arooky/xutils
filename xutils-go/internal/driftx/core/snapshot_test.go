@@ -77,6 +77,33 @@ func TestCaptureFrozenCatalogAndIO(t *testing.T) {
 	}
 }
 
+func TestCaptureScopeSkipsLookPath(t *testing.T) {
+	p := testProbe()
+	p.LookPath = func(name string) (string, error) {
+		t.Fatalf("scope 不含 tools 时不得 LookPath：%s", name)
+		return "", nil
+	}
+	lookedEnv := map[string]int{}
+	base := p.LookupEnv
+	p.LookupEnv = func(name string) (string, bool) {
+		lookedEnv[name]++
+		return base(name)
+	}
+	doc := CaptureWithScope(p, Scope{Path: true})
+	if len(doc.Tools) != 0 || len(doc.Env) != 0 {
+		t.Fatalf("应空数组 tools=%d env=%d", len(doc.Tools), len(doc.Env))
+	}
+	if len(doc.Path) != 3 {
+		t.Fatalf("path=%v", doc.Path)
+	}
+	if lookedEnv["PATH"] == 0 {
+		t.Fatal("应读取 PATH")
+	}
+	if lookedEnv["HOME"] != 0 {
+		t.Fatal("scope 不含 env 时不得查冻结变量")
+	}
+}
+
 func TestCheckUserPath(t *testing.T) {
 	if CheckUserPath("") == nil || CheckUserPath("  ") == nil || CheckUserPath("-") == nil {
 		t.Fatal("空路径与 - 应 invalid_path")

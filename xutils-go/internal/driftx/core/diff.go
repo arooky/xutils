@@ -4,6 +4,11 @@ import "slices"
 
 // DiffDocuments 比较两份已加载文档（纯函数：不计 captured_at / hostname）。
 func DiffDocuments(leftPath, rightPath string, left, right *Document) *DiffReport {
+	return DiffDocumentsWithScope(leftPath, rightPath, left, right, AllScope())
+}
+
+// DiffDocumentsWithScope 只比较 --scope 选中类；os/arch 始终计入。
+func DiffDocumentsWithScope(leftPath, rightPath string, left, right *Document, scope Scope) *DiffReport {
 	if left.Path == nil {
 		left.Path = []string{}
 	}
@@ -13,17 +18,27 @@ func DiffDocuments(leftPath, rightPath string, left, right *Document) *DiffRepor
 	rep := &DiffReport{
 		Left:        leftPath,
 		Right:       rightPath,
+		Scope:       scope.Names(),
 		OSChanged:   left.OS != right.OS,
 		ArchChanged: left.Arch != right.Arch,
-		Path:        diffPath(left.Path, right.Path, osIsWindows(left.OS), osIsWindows(right.OS)),
-		Tools:       diffTools(left.Tools, right.Tools, osIsWindows(left.OS), osIsWindows(right.OS)),
-		Env:         diffEnv(left.Env, right.Env),
+		Path:        PathDiff{Equal: true, Removed: []string{}, Added: []string{}},
+		Tools:       []FieldChange{},
+		Env:         []FieldChange{},
 	}
-	if rep.Tools == nil {
-		rep.Tools = []FieldChange{}
+	if scope.Path {
+		rep.Path = diffPath(left.Path, right.Path, osIsWindows(left.OS), osIsWindows(right.OS))
 	}
-	if rep.Env == nil {
-		rep.Env = []FieldChange{}
+	if scope.Tools {
+		rep.Tools = diffTools(left.Tools, right.Tools, osIsWindows(left.OS), osIsWindows(right.OS))
+		if rep.Tools == nil {
+			rep.Tools = []FieldChange{}
+		}
+	}
+	if scope.Env {
+		rep.Env = diffEnv(left.Env, right.Env)
+		if rep.Env == nil {
+			rep.Env = []FieldChange{}
+		}
 	}
 	rep.Identical = !rep.OSChanged && !rep.ArchChanged && rep.Path.Equal && len(rep.Tools) == 0 && len(rep.Env) == 0
 	return rep

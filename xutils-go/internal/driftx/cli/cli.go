@@ -18,13 +18,15 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	JSON    bool
-	Quiet   bool
-	Verbose int
-	NoColor bool
-	DryRun  bool
-	Help    bool
-	Version bool
+	JSON     bool
+	Quiet    bool
+	Verbose  int
+	NoColor  bool
+	DryRun   bool
+	Help     bool
+	Version  bool
+	ScopeRaw []string
+	Scope    core.Scope
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -96,8 +98,8 @@ func runSnapshot(opts Options, rest []string, probe core.Probe) core.Outcome {
 		out.Err = e
 		return out
 	}
-	doc := core.Capture(probe)
-	rep := core.NewSnapshotReport(file, opts.DryRun, doc)
+	doc := core.CaptureWithScope(probe, opts.Scope)
+	rep := core.NewSnapshotReport(file, opts.DryRun, doc, opts.Scope)
 	if !opts.DryRun {
 		if e := core.WriteDocument(file, doc); e != nil {
 			out.ExitCode = core.ExitCodeFor(e)
@@ -137,7 +139,7 @@ func runDiff(opts Options, rest []string) core.Outcome {
 		out.Err = e
 		return out
 	}
-	rep := core.DiffDocuments(leftPath, rightPath, left, right)
+	rep := core.DiffDocumentsWithScope(leftPath, rightPath, left, right, opts.Scope)
 	out.Diff = rep
 	if rep.Identical {
 		out.ExitCode = core.ExitOK
@@ -159,6 +161,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "snapshot 采集但不写文件；diff 上忽略")
+	fs.StringArrayVar(&opts.ScopeRaw, "scope", nil, "采集/比较范围：path / tools / env（可重复或逗号分隔；缺省全开）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 	fs.Usage = func() {}
@@ -190,6 +193,12 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 		fmt.Fprintf(stdout, "%s %s\n", core.ToolName, core.Version)
 		return opts, cmd, nil, core.ExitOK, true
 	}
+
+	scope, se := core.ParseScopeTokens(opts.ScopeRaw)
+	if se != nil {
+		return opts, cmd, nil, emitFatal(stdout, stderr, opts, commandOrTool(cmd), se, core.ExitUsage), true
+	}
+	opts.Scope = scope
 
 	rest = fs.Args()
 	if cmd == "" {
@@ -266,6 +275,13 @@ func emit(stdout, stderr io.Writer, opts Options, outcome core.Outcome) int {
 		fmt.Fprintf(stderr, "driftx: 错误：%s\n", outcome.Err.Message)
 	}
 	return outcome.ExitCode
+}
+
+func commandOrTool(cmd string) string {
+	if cmd == "" {
+		return core.ToolName
+	}
+	return cmd
 }
 
 func containsArg(args []string, want string) bool {
