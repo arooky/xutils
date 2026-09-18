@@ -120,7 +120,11 @@ nlohmann::json file_json(const FileReport& f) {
         j["gif"] = nullptr;
     }
     if (f.zip) {
-        j["zip"] = {{"local", f.zip->local}};
+        nlohmann::json z = {{"local", f.zip->local}};
+        if (f.zip->entries) {
+            z["entries"] = *f.zip->entries;
+        }
+        j["zip"] = std::move(z);
     } else {
         j["zip"] = nullptr;
     }
@@ -221,6 +225,12 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
     }
     if (f.zip) {
         kv(out, "Local", f.zip->local ? "true" : "false");
+        if (f.zip->entries) {
+            kv(out, "Entries", std::to_string(f.zip->entries->size()));
+            for (const auto& name : *f.zip->entries) {
+                out << "  " << name << '\n';
+            }
+        }
     }
     if (f.pdf) {
         kv(out, "PDF", f.pdf->pdf_version);

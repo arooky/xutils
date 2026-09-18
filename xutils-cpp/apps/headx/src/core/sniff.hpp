@@ -23,8 +23,9 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
 // 从已打开的二进制流识别。file_size 为磁盘大小；stdin 传 nullopt。
 output::FileReport inspect_stream(std::istream& in, std::string_view path,
                                   std::optional<std::uint64_t> file_size,
-                                  std::optional<std::string> modified, bool can_seek);
+                                  std::optional<std::string> modified, bool can_seek,
+                                  bool list_zip_entries = false);
 
-output::FileReport inspect_path_file(std::string_view utf8_path);
+output::FileReport inspect_path_file(std::string_view utf8_path, bool list_zip_entries = false);
 
 }  // namespace headx::core

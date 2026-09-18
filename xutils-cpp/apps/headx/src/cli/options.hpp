@@ -9,6 +9,7 @@ struct GlobalOptions {
     bool json = false;
     bool quiet = false;
     bool no_color = false;
+    bool entries = false;
     int verbose = 0;
 };
 

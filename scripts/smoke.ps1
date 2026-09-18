@@ -1897,7 +1897,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.1\.1' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.2\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -1911,6 +1911,21 @@ if ($needHeadx) {
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'headx' -and $o.command -eq 'headx' -and
                 $o.result.files[0].kind -eq 'text' -and $o.result.files[0].size -eq 25
+        }
+
+    $headxZipDir = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v02-smoke'
+    $headxZip = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v02-smoke.zip'
+    New-Item -ItemType Directory -Force -Path $headxZipDir | Out-Null
+    Set-Content -LiteralPath (Join-Path $headxZipDir 'hello.txt') -Value 'hi' -NoNewline
+    if (Test-Path -LiteralPath $headxZip) { Remove-Item -LiteralPath $headxZip -Force }
+    Compress-Archive -LiteralPath (Join-Path $headxZipDir 'hello.txt') -DestinationPath $headxZip
+    Invoke-Case -Name '--entries 列出 zip 中央目录' -Exe $Headx -Expect 0 `
+        -CliArgs @('--entries', '--json', $headxZip) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $names = @($o.result.files[0].zip.entries)
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'zip' -and $names -contains 'hello.txt'
         }
 }
 

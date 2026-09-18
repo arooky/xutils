@@ -45,6 +45,7 @@ struct GifDetail {
 
 struct ZipDetail {
     bool local = false;
+    std::optional<std::vector<std::string>> entries;
 };
 
 struct PdfDetail {

@@ -28,16 +28,16 @@ const char* kind_error_code(int exit_code) noexcept {
     }
 }
 
-output::FileReport inspect_stdin() {
+output::FileReport inspect_stdin(bool list_zip_entries) {
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
 #endif
-    return core::inspect_stream(std::cin, "-", std::nullopt, std::nullopt, false);
+    return core::inspect_stream(std::cin, "-", std::nullopt, std::nullopt, false, list_zip_entries);
 }
 
 }  // namespace
 
-output::InspectReport exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths) {
+output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<std::string>& paths) {
     output::InspectReport report;
     if (paths.empty()) {
         report.exit_code = core::kExitUsage;
@@ -48,9 +48,9 @@ output::InspectReport exec_inspect(const GlobalOptions& /*opts*/, const std::vec
     for (const auto& p : paths) {
         output::FileReport one;
         if (p == "-") {
-            one = inspect_stdin();
+            one = inspect_stdin(opts.entries);
         } else {
-            one = core::inspect_path_file(p);
+            one = core::inspect_path_file(p, opts.entries);
         }
         if (one.exit_code > report.exit_code) {
             report.exit_code = one.exit_code;

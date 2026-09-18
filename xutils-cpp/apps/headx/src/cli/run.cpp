@@ -83,6 +83,7 @@ int run(int argc, char** argv) {
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
+    app.add_flag("--entries", opts.entries, "列出 zip 中央目录文件名（只读，不解压）");
 
     std::vector<std::string> paths;
     app.add_option("paths", paths, "文件路径")->expected(-1);

@@ -1,6 +1,7 @@
 #include "sniff.hpp"
 
 #include "fsx.hpp"
+#include "zip_cd.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -496,8 +497,36 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
     return r;
 }
 
+void attach_zip_entries(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
+                        std::optional<std::uint64_t> file_size, bool can_seek) {
+    if (!report.kind || *report.kind != "zip" || !report.zip) {
+        return;
+    }
+    ZipEntryList listed;
+    if (file_size && *file_size <= prefix.size()) {
+        listed = list_zip_central_directory(prefix);
+    } else if (can_seek) {
+        std::uint64_t sz = file_size.value_or(0);
+        if (!file_size) {
+            in.clear();
+            in.seekg(0, std::ios::end);
+            const auto pos = in.tellg();
+            if (pos >= 0) {
+                sz = static_cast<std::uint64_t>(pos);
+            }
+        }
+        listed = list_zip_central_directory(in, sz);
+    } else {
+        listed = list_zip_central_directory(prefix);
+    }
+    report.zip->entries = std::move(listed.names);
+    if (listed.extra_bytes_read > 0 && report.bytes_read) {
+        *report.bytes_read += listed.extra_bytes_read;
+    }
+}
+
 output::FileReport inspect_stream(std::istream& in, std::string_view path, std::optional<std::uint64_t> file_size,
-                                  std::optional<std::string> modified, bool can_seek) {
+                                  std::optional<std::string> modified, bool can_seek, bool list_zip_entries) {
     if (file_size && *file_size == 0) {
         return sniff_prefix(path, {}, file_size, std::move(modified));
     }
@@ -530,15 +559,22 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
                 pe.resize(lfanew + got);
                 auto report = sniff_prefix(path, pe, file_size, std::move(modified));
                 report.bytes_read = buf.size() + got;
+                if (list_zip_entries) {
+                    attach_zip_entries(report, in, pe, file_size, can_seek);
+                }
                 return report;
             }
         }
     }
 
-    return sniff_prefix(path, buf, file_size, std::move(modified));
+    auto report = sniff_prefix(path, buf, file_size, std::move(modified));
+    if (list_zip_entries) {
+        attach_zip_entries(report, in, buf, file_size, can_seek);
+    }
+    return report;
 }
 
-output::FileReport inspect_path_file(std::string_view utf8_path) {
+output::FileReport inspect_path_file(std::string_view utf8_path, bool list_zip_entries) {
     const auto info = inspect_path(utf8_path);
     if (info.kind == PathKind::Empty) {
         return fail_report(utf8_path, kExitInvalid, "invalid_input", info.message);
@@ -574,7 +610,7 @@ output::FileReport inspect_path_file(std::string_view utf8_path) {
     if (!in) {
         return fail_report(utf8_path, kExitPermission, "permission_denied", "无法打开：" + std::string(utf8_path));
     }
-    return inspect_stream(in, utf8_path, file_size, std::move(modified), true);
+    return inspect_stream(in, utf8_path, file_size, std::move(modified), true, list_zip_entries);
 }
 
 }  // namespace headx::core

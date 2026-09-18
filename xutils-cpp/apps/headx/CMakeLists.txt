@@ -1,9 +1,10 @@
 # headx 可执行文件 + 可单测的 core/output 静态库。
-set(HEADX_VERSION_VALUE "0.1.1")
+set(HEADX_VERSION_VALUE "0.2.0")
 
 add_library(headx_core STATIC
   src/core/fsx.cpp
   src/core/sniff.cpp
+  src/core/zip_cd.cpp
 )
 target_include_directories(headx_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(headx_core PUBLIC HEADX_VERSION="${HEADX_VERSION_VALUE}")

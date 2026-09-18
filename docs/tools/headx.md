@@ -1,17 +1,18 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.1.1 已发布 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.1.1 · 日期：2026-09-17
+> 状态：v0.2 本版定稿 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.2.0 · 日期：2026-09-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 不要复制 `head`，只显示文件的前部结构信息。本 v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**——作为 C++ 线第二个工具。
-> CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已追加 headx（§9.3）。不新增 vcpkg 依赖。平坦式 `headx [options] <path>...` 已按本文契约实现。
+> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 从 §10 升格为本版定稿：对判定为 zip 的文件列出中央目录里的文件名（只读，不解压）。不做 `--hex`、`--pe` 深字段、PNG `--chunks`、Mach-O / WASM / WebP。
+> CMake 根与 `.github/workflows/release-cpp.yml` 的 `headx-v*` 已覆盖。不新增 vcpkg 依赖。平坦式 `headx [options] <path>...` 已按本文契约实现。
 
 ## 1. 一句话定位
 
-headx 根据文件头部魔数与少量固定偏移字段，报告文件的结构类型（文本 / JSON / PE / 常见图片等）；**默认只读，不创建、不覆盖、不删除任何文件**。
+headx 根据文件头部魔数与少量固定偏移字段，报告文件的结构类型（文本 / JSON / PE / 常见图片等）；对 zip 可用 `--entries` 列出中央目录文件名。**默认只读，不创建、不覆盖、不删除、不解压任何文件。**
 
 核心边界（防止功能膨胀）：
 
-- 只做「看文件头猜类型 + 抽出少量头部字段」，不做完整格式解析、不写回、不当 hexdump 替代品（§6）。
+- 只做「看文件头猜类型 + 抽出少量头部字段」；zip 的 `--entries` 只读中央目录文件名，不解码压缩流、不校验 CRC、不列大小/方法。
+- 不当 hexdump 替代品：本版**不**提供 `--hex`（会撞上 hexdump 边界，见 §6 / §10）。
 - 不按扩展名猜测类型；扩展名只是路径的一部分，识别一律看内容。
 - 不递归目录：路径必须是普通文件或显式 `-`（stdin）。
 - 不做编码转换（那是 encx）、不做哈希（那是 hashx）。
@@ -22,9 +23,9 @@ headx 根据文件头部魔数与少量固定偏移字段，报告文件的结�
 headx [options] <path>...
 ```
 
-入口形态论证（conventions §1.1）：headx 只有一个核心动作——「查看文件头部结构」。参数是名词（文件路径），选项是修饰（`--json`、`-q`）。早期方案中的 `--pe` / `--hex` / `--chunks` 是后续对同一动作的修饰，不是另一套动词。若做成 `headx pe` / `headx png` 子命令，会把类型名升格成动词，并引入大量互斥动作选项。故采用**平坦式**。
+入口形态论证（conventions §1.1）：headx 只有一个核心动作——「查看文件头部结构」。参数是名词（文件路径），选项是修饰（`--json`、`-q`、`--entries`）。早期方案中的 `--pe` / `--hex` / `--chunks` 是后续对同一动作的修饰，不是另一套动词。若做成 `headx pe` / `headx png` 子命令，会把类型名升格成动词，并引入大量互斥动作选项。故采用**平坦式**。
 
-对标：Unix `file`(1)、`xxd`/`hexdump`（明确**不对标**后者的转储能力）。xutils 侧把 `file` 的「类型 + 少量结构字段」做成双轨输出。
+对标：Unix `file`(1)、`unzip -Z1`（仅文件名列表；**不对标**完整 unzip / `xxd`）。xutils 侧把 `file` 的「类型 + 少量结构字段」做成双轨输出。
 
 JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex / retryx / waitx 平坦式惯例）。
 
@@ -32,29 +33,33 @@ JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex
 
 | 阶段 | 能力 | 说明 |
 |------|------|------|
-| **v0.1（第一版）** | 平坦式多路径；识别 empty / pe / elf / png / jpeg / gif / zip / pdf / json / text / unknown；只读；双轨输出 | 最小可用集，本文档定稿范围 |
-| **v0.1.1（补丁）** | 可 seek 的 PE：`e_lfanew` 超出 64 KiB 前缀窗时 seek 到该偏移，只再读 94 字节 PE 头，不读中间空洞 | 不扩命令面；对齐已有标签 `headx-v0.1.1` |
-| v0.2+（扩展，仅记录不实现） | `--hex` 前缀转储、`--pe` 更深 PE 字段、PNG chunks、ZIP entries、Mach-O / WASM / WebP / BMP、`--guess` 置信度 | 见 §10 |
+| v0.1（已发布） | 平坦式多路径；识别 empty / pe / elf / png / jpeg / gif / zip / pdf / json / text / unknown；只读；双轨输出 | 最小可用集 |
+| v0.1.1（已发布补丁） | 可 seek 的 PE：`e_lfanew` 超出 64 KiB 前缀窗时 seek 到该偏移，只再读 94 字节 PE 头，不读中间空洞 | 不扩命令面；对齐已有轻量标签 `headx-v0.1.1`（本版不覆盖） |
+| **v0.2（本版）** | `--entries`：对判定为 zip 的文件列出中央目录文件名（只读，不解压） | 本文档定稿范围 |
+| v0.3+（扩展，仅记录不实现） | `--hex` 前缀转储、`--pe` 更深 PE 字段、PNG `--chunks`、Mach-O / WASM / WebP / BMP、`--guess` 置信度 | 见 §10 |
+
+v0.2 兼容：不加 `--entries` 时，人类轨键值块、JSON `zip` 对象（仅 `local`）与退出码语义与 v0.1.1 一致（除 envelope `version` 升为 `0.2.0`）。保留 v0.1 / v0.1.1 测试。
 
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `InspectReport` |
-| `-q, --quiet` | 只输出结果本身：人类轨每文件一行 `kind`（多文件仍一行一个）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
+| `-q, --quiet` | 只输出结果本身：人类轨每文件一行 `kind`（多文件仍一行一个）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先**。`--entries` 不改变 `-q` 形状（脚本用 JSON 取 `zip.entries`） |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 `bytes_read` 与识别备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅用于人类轨 `Kind` 标签点缀，无色时仍打印 `Kind:` 行，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.1.1` |
+| `--entries` | 对判定为 `zip` 的文件，从中央目录列出文件名（§2.7）。非 zip 忽略该 flag，行为与默认嗅探相同 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.2.0` |
 
 **不提供 `--dry-run`**：headx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
-**不提供 `--hex` / `--bytes` 转储**：那是 hexdump 替代品，v0.1 非目标（§6）。内部读取窗口 64 KiB 是实现细节，不是用户 flag。
+**不提供 `--hex` / `--bytes` 转储**：那是 hexdump 替代品，本版非目标（§6）。内部读取窗口 64 KiB 是实现细节，不是用户 flag。
 
 ### 2.2 参数
 
 - `<path>...`：一个或多个文件路径。Windows 同时接受 `/` 与 `\`。
 - 零个路径 → 用法错误，退出码 **2**（**不**隐式读 stdin，避免 Windows 上误卡住；stdin 必须显式 `-`）。
-- `-`：从 stdin 读前缀窗口（至多 64 KiB）。`size` 与 `modified` 为 `null`。stdin 不可 seek：若 `MZ` 的 `e_lfanew` 超出已读窗口，不报 `pe`，回落后续规则（通常 `unknown`）。
+- `-`：从 stdin 读前缀窗口（至多 64 KiB）。`size` 与 `modified` 为 `null`。stdin 不可 seek：若 `MZ` 的 `e_lfanew` 超出已读窗口，不报 `pe`，回落后续规则（通常 `unknown`）。`--entries` 仅当 EOCD 落在已读前缀内才列出（空归档或整包小于 64 KiB）；否则 `entries` 为空数组，kind 仍为 `zip`，退出码 0。
 - 路径是目录（含目录符号链接 / junction）→ 该条目 `error.code="is_directory"`，退出码 **3**。
 - 文件符号链接：跟随目标，识别目标内容；目标不存在 → 该条目 **4**。
 - 多路径：**不 fail-fast**，逐个处理，最终退出码取各条目中的**最大**值。
@@ -71,7 +76,7 @@ JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex
 | 4 | `png` | 8 字节 PNG 签名 | `width` · `height` · `bit_depth` · `color_type`（来自 IHDR；IHDR 不完整则这些为 `null`） |
 | 5 | `jpeg` | `FF D8 FF` | `width` / `height`（前缀窗口内找到 SOF 才有，否则 `null`） |
 | 6 | `gif` | `GIF87a` / `GIF89a` | `version` · `width` · `height` |
-| 7 | `zip` | `PK\x03\x04` / `PK\x05\x06` / `PK\x07\x08` | `local`（是否为本地文件头 `PK\x03\x04`） |
+| 7 | `zip` | `PK\x03\x04` / `PK\x05\x06` / `PK\x07\x08` | `local`（是否为本地文件头 `PK\x03\x04`）。`--entries` 另见 §2.7 |
 | 8 | `pdf` | 以 `%PDF-` 开头 | `pdf_version`（`%PDF-` 后至空白或 8 字符） |
 | 9 | `json` | 可选 UTF-8 BOM + 空白后首字节为 `{` 或 `[` | `top_level`（`object` / `array`）。**不**做完整 JSON 解析或合法性校验 |
 | 10 | `text` | UTF-8/UTF-16 BOM，或无 NUL 且可视为 UTF-8 文本（允许 `\t` `\n` `\r`） | `encoding`（`utf-8` / `utf-8-bom` / `utf-16le` / `utf-16be`）· `preview`（首行截断至 80 字符） |
@@ -102,12 +107,15 @@ Preview:    # title
 - `-q`：只打印 `kind`，一行一个，无键名。
 - `-v`：stderr 追加 `bytes_read=<n> path=<path>`；`-vv` 再追加 `kind=<kind>`。
 - 失败条目：不写 stdout 键值块（`-q` 也不打 kind）；错误写 stderr。JSON 轨仍在 `files[]` 保留该条目。
+- zip 默认（无 `--entries`）：在 Magic 之后打印 `Local:      true|false`。
+- zip 且 `--entries`：再打印 `Entries:    <n>`，随后每个中央目录文件名独占一行、前缀两个空格（空归档则只有计数行）。
 
 ### 2.5 stdin
 
-| 场景 | v0.1 |
+| 场景 | v0.2 |
 |------|------|
 | `headx -` | ✅ 嗅探 stdin 前缀（至多 64 KiB） |
+| `headx --entries -` | ✅ kind 仍按前缀判定；仅当前缀内含完整 EOCD 时列出文件名，否则 `entries=[]` |
 | 从 stdin **逐行读路径** | ❌ 不做（与 `headx -` 的内容语义冲突）。路径列表用实参或 xargs |
 | 目录 | ❌ 拒绝（退出码 3） |
 
@@ -115,7 +123,7 @@ Preview:    # title
 
 ### 2.6 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-`--help` 至少包含下列可运行示例。路径使用仓库夹具 `samples/fixtures/tree`（`samples/generate.ps1` 幂等生成）。二进制格式用测试临时文件覆盖，不改 `samples/generate.ps1`。
+`--help` 至少包含下列可运行示例。路径使用仓库夹具 `samples/fixtures/tree`（`samples/generate.ps1` 幂等生成）。二进制 zip 用测试 / smoke 临时文件覆盖，不改 `samples/generate.ps1`。
 
 示例 1 — 文本文件：
 
@@ -133,22 +141,47 @@ headx --json samples/fixtures/tree/src/main.cpp
 # → 退出码 0
 ```
 
+示例 3 — `--entries` 用于非 zip（忽略该 flag）：
+
+```bash
+headx --entries samples/fixtures/tree/docs/README.md
+# → stdout: 与不加 --entries 相同（Kind: text）；不出现 Entries 行
+# → 退出码 0
+```
+
+### 2.7 `--entries`（本版）
+
+仅当该路径已被 §2.3 判定为 `zip` 时生效。只读中央目录，**不解压、不写临时文件、不跟随数据描述符去拼内容**。
+
+规则：
+
+- 可 seek 文件：从文件末尾向前定位 EOCD（`PK\x05\x06`，含至多 65535 字节注释）。若 EOCD 中的条目数/偏移为 ZIP64 哨兵（`0xFFFF` / `0xFFFFFFFF`），再读 ZIP64 EOCD locator（`PK\x06\x07`）与 ZIP64 EOCD（`PK\x06\x06`）取 64 位偏移与计数。然后 seek 到中央目录，按 `PK\x01\x02` 逐条取文件名。
+- 多卷/分盘（EOCD 盘号非 0）→ `entries=[]`，kind 仍为 `zip`，退出码 0。
+- 中央目录缺失或损坏 → `entries=[]`，kind 仍为 `zip`，退出码 0（嗅探已成功；不把坏归档升格为失败）。
+- 目录条目按中央目录原样保留（通常以 `/` 结尾）。
+- 文件名：通用标志 bit 11 置位则按 UTF-8；否则若字节为合法 UTF-8 则原样，否则按 Latin-1 映射到 UTF-8。不转义、不改分隔符。
+- 上限：中央目录至多读 **16 MiB**、至多列出 **100000** 条（超出则截断已读部分，不失败）。
+- 非 zip：忽略 `--entries`（示例 3）。
+- 不加 `--entries`：JSON `zip` 对象**不**出现 `entries` 键（与 v0.1.1 形状兼容）。
+- 加 `--entries` 且为 zip：`zip.entries` 恒为字符串数组（可空）。
+- 不列出压缩方法、CRC、未压缩大小、注释、extra field。
+
 ## 3. 退出码表
 
 退出码语义严格继承 conventions §2，本表只填 headx 触发场景，不改写 0–5/124 的含义。
 
 | 退出码 | 含义 | headx 触发场景 |
 |--------|------|----------------|
-| 0 | 成功 | 全部路径识别完成（含 `unknown`：已成功读头，只是未匹配已知格式） |
+| 0 | 成功 | 全部路径识别完成（含 `unknown`：已成功读头，只是未匹配已知格式；含 zip `--entries` 列出 0 个名字） |
 | 1 | 一般性失败 / 结果为否 | 多文件中有失败条目（与成功条目并存时取最大值）；读中途 I/O 错误 |
 | 2 | 用法错误 | 未知 flag、零个路径 |
 | 3 | 输入无效 | 路径是目录（`is_directory`）；路径参数为空字符串 |
 | 4 | 资源不存在 | 顶层文件不存在（单文件即为整次命令 4；多文件时该条目 4，最终取最大） |
 | 5 | 权限不足 | 顶层文件无权限读取 |
-| 10-63 | 工具自定义 | 暂无占用（v0.1 不占用自定义段） |
-| 124 | 超时 | 预留（v0.1 无超时控制，此码不会出现） |
+| 10-63 | 工具自定义 | 暂无占用（v0.2 不占用自定义段） |
+| 124 | 超时 | 预留（v0.2 无超时控制，此码不会出现） |
 
-v0.1 实际可能出现的退出码：**0、1、2、3、4、5**（10–63 与 124 不出现）。
+v0.2 实际可能出现的退出码：**0、1、2、3、4、5**（10–63 与 124 不出现）。
 
 `unknown` **不是**失败：操作已执行且给出了头部信息，退出码 **0**。
 
@@ -169,7 +202,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "command": "headx",
   "ok": true,
   "result": {
@@ -199,12 +232,20 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 }
 ```
 
+`--entries` 且 kind=zip 时，`zip` 为：
+
+```json
+{ "local": true, "entries": ["hello.txt", "dir/"] }
+```
+
+不加 `--entries` 时 `zip` 仅为 `{ "local": true }` 或 `{ "local": false }`，无 `entries` 键。
+
 出错示例 — 单文件不存在（退出码 4）：
 
 ```json
 {
   "tool": "headx",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "command": "headx",
   "ok": false,
   "result": {
@@ -250,7 +291,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | `size` | int64 | stdin / 失败时 null | 逻辑字节数 |
 | `modified` | string | stdin / 失败时 null | UTC ISO-8601 |
 | `magic` | string | 失败时 null | 小写 hex，无空格 |
-| `bytes_read` | int64 | 失败时 null | 实际读入用于嗅探的字节 |
+| `bytes_read` | int64 | 失败时 null | 实际读入用于嗅探（及 `--entries` 额外读取）的字节 |
 | `error` | object | 成功时 null | `{code,message}` |
 | `pe` / `elf` / `png` / `jpeg` / `gif` / `zip` / `pdf` / `json` / `text` | object | 非对应 kind 时 null | 见下 |
 
@@ -264,7 +305,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 
 **`gif`**：`version`（`87a` / `89a`）、`width` · `height`。
 
-**`zip`**：`local`（bool）。
+**`zip`**：`local`（bool）。`--entries` 时另有 `entries`（string 数组，中央目录文件名，顺序与目录一致）。
 
 **`pdf`**：`pdf_version`（string）。
 
@@ -295,21 +336,22 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 - 长路径 `>260`：必要时加 `\\?\` 前缀。
 - 始终按**二进制**读前缀，不做换行转换或 BOM 剥离（BOM 只用于判定 `text`/`json`）。
 - `modified` 一律 UTC。测试不断言具体时间戳，只断言字段存在与 `Z` 后缀（文件）或 JSON `null`（stdin）。
-- Linux/macOS：v0.1 在 win-x64 实跑；其它平台交叉编译成功 ≠ 运行验证通过。
+- Linux/macOS：v0.2 在 win-x64 实跑；其它平台交叉编译成功 ≠ 运行验证通过。
+- 退出码 5：Windows 无法稳定构造无权限文件时测试 SKIP 并注明；不因此改退出码表。
 
 ## 6. 非目标
 
-- ❌ 不做完整解析器（PE 导入表/节表、PNG 除 IHDR 外的 chunk、JPEG 熵解码、ZIP 中央目录列表、JSON 合法性/schema）。
-- ❌ 不做写回、不修改文件，因此不做 `--dry-run`。
-- ❌ 不做 hexdump 替代品，不提供 `--hex` / `--dump`。
+- ❌ 不做完整解析器（PE 导入表/节表、PNG chunk 列表、JPEG 熵解码、ZIP 解压/CRC/方法/大小、JSON 合法性/schema）。
+- ❌ 不做写回、不修改文件、不解压，因此不做 `--dry-run`。
+- ❌ 不做 hexdump 替代品，不提供 `--hex` / `--dump`（本版明确不做）。
+- ❌ 不做 `--pe` 深字段、PNG `--chunks`、Mach-O / WASM / WebP / BMP / TIFF / 7z / tar。
 - ❌ 不递归目录、不 glob。
 - ❌ 不按扩展名猜测类型。
-- ❌ 不做 Mach-O / WASM / WebP / BMP / TIFF / 7z / tar（v0.2+）。
 - ❌ 不做编码/换行转换（encx）；不做哈希（hashx）；不做体积统计（sizex）。
 - ❌ 不做从 stdin 读路径列表（与 `headx -` 内容语义冲突）。
-- ❌ 不做 man 页 / shell 补全（v0.1 仅 `--help`）。
+- ❌ 不做 man 页 / shell 补全（v0.2 仅 `--help`）。
 - ❌ 不做 AI 增强层（确定性工具，conventions §12 对本工具不启用）。
-- ❌ 不与 encx/proctree/watchfile 同时改 CMake 根；本版只追加 headx。
+- ❌ 不改 hashx / encx 源码；不与其它 C++ 工具同时改 CMake 根。
 
 ## 7. 架构
 
@@ -317,14 +359,14 @@ headx 是 C++ 线第二个工具。分层对齐 hashx 兄弟版（conventions §
 
 ```
 xutils-cpp/
-├─ CMakeLists.txt              # 交叉点：追加 apps/headx 与 tests/headx
+├─ CMakeLists.txt              # 已含 apps/headx 与 tests/headx；本版不改
 ├─ vcpkg.json                  # 不追加依赖
 ├─ apps/headx/
 │  ├─ CMakeLists.txt
 │  └─ src/
 │     ├─ main.cpp
 │     ├─ cli/
-│     ├─ core/                 # 嗅探与路径探测；禁依赖 CLI11
+│     ├─ core/                 # 嗅探、路径探测、ZIP 中央目录；禁依赖 CLI11
 │     └─ output/               # 双轨；nlohmann-json 只出现在本层
 └─ tests/headx/
 ```
@@ -335,10 +377,10 @@ xutils-cpp/
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| CLI11 | CLI 解析（平坦选项、短长 flag、`-vv`） | vcpkg `cli11` 已有 2.x | Boost.Program_options；手工 `getopt` | conventions §5 指定 C++ 用 CLI11；v0.1 不新增依赖 | N/A |
+| CLI11 | CLI 解析（平坦选项、短长 flag、`-vv`） | vcpkg `cli11` 已有 2.x | Boost.Program_options；手工 `getopt` | conventions §5 指定 C++ 用 CLI11；v0.2 不新增依赖 | N/A |
 | nlohmann-json | `--json` envelope | vcpkg `nlohmann-json` 已有 3.x | jsoncpp；手写拼接 | 与 hashx 同源；仅 output 层引用 | N/A |
 | doctest | 单测与命令级测试驱动 | vcpkg `doctest` 已有 2.x | Catch2 | 与 hashx 一致。**仅测试，不入发布物** | N/A |
-| C++20 标准库 | `filesystem` / `span` / 二进制读 | 实现自带 | `{fmt}`；第三方图像库 | 魔数与固定偏移不需要 libpng/libjpeg；避免新 vcpkg 依赖 | N/A |
+| C++20 标准库 | `filesystem` / `span` / 二进制读 | 实现自带 | libzip；minizip | 只读中央目录不需要解压库；避免新 vcpkg 依赖 | N/A |
 
 不链接 OpenSSL（那是 hashx 的）。根 `CMakeLists.txt` 的 `find_package(OpenSSL)` 保留给 hashx，headx 目标不使用。本机 `VCPKG_ROOT` 用 scoop vcpkg；`vcpkg.json` 不追加依赖。
 
@@ -356,11 +398,14 @@ xutils-cpp/
 - `int main` UTF-8 → `text`。
 - 随机二进制含 NUL → `unknown`。
 - JPEG `FF D8 FF` + SOF → 宽高。
+- 空 ZIP（仅 EOCD）→ 文件名列表为空。
+- 含 `hello.txt` + `dir/` 的 store ZIP → `--entries` 列出这两个名字，顺序与中央目录一致。
+- 通用标志 bit 11 的 UTF-8 文件名原样保留。
 
 ### 8.2 命令级 golden（人类轨 + `--json`）
 
-- §2.6 两条示例逐条对应测试。
-- `-q` 只输出 `text`。
+- §2.6 三条示例逐条对应测试。
+- `-q` 只输出 `text`（加 `--entries` 的非 zip 仍只输出 `text`）。
 - `-` stdin JSON 对象 → `kind=json`，`size`/`modified` 为 JSON null。
 - 目录 → 退出码 3。
 - 不存在 → 退出码 4。
@@ -368,16 +413,19 @@ xutils-cpp/
 - `--help` 示例字符串与测试一一对应。
 - 大 `e_lfanew`（超出 64 KiB 前缀窗）可 seek 文件：`kind=pe`，`bytes_read=65536+94`。
 - Windows `/` 与 `\` 打开同一文件，`kind` 相同。
+- 临时 zip：不加 `--entries` 时 JSON `zip` 无 `entries` 键；加 `--entries` 时列出文件名；人类轨出现 `Entries:`。
+- 默认嗅探 zip 仍报 `kind=zip` 与 `local`，退出码 0。
 
 ### 8.3 跨平台显式用例
 
 - 夹具 `src/main.cpp` 为 LF 文本，三平台 `kind=text`。
 - 路径分隔符（Windows）。
 - stdin 与文件路径。
+- ZIP 中央目录文件名使用 `/`（ZIP 约定），不断言本机路径分隔符。
 
 ### 8.4 退出码用例
 
-- 0：成功识别 text / unknown。
+- 0：成功识别 text / unknown / zip `--entries`。
 - 1：多文件中一个不存在（最大码 4，若两文件一成功一 I/O 则为 1；构造「一成功 + 一 io」较难，以「一成功 + 一 missing」断言最终 4 为准；另测全部成功中的 unknown 仍为 0）。
 - 2：无路径；未知 flag。
 - 3：目录。
@@ -386,7 +434,7 @@ xutils-cpp/
 
 ### 8.5 smoke
 
-纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。
+纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。追加一条临时 zip 的 `--entries` 用例（脚本内生成，不改 `samples/generate.ps1`）。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。
 
 ## 9. 发布
 
@@ -394,7 +442,7 @@ xutils-cpp/
 
 - 发布形态：`headx.exe` / `headx`。
 - 目标：`win-x64` 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `headx 0.1.1`。独立附注标签 `headx-v0.1.1`。
+- `-V/--version` 输出 `headx 0.2.0`。独立**附注**标签 `headx-v0.2.0`。不覆盖已有轻量标签 `headx-v0.1.1`。
 - 语言标准：C++20。MSVC 19.4x（VS 2022）/ GCC 13+ / Clang 17+。
 
 | 目标 | 产物命名 |
@@ -410,22 +458,23 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/CMakeLists.txt` | `add_subdirectory(apps/headx)` + `tests/headx`；保留 OpenSSL find |
+| `xutils-cpp/CMakeLists.txt` | **不改**（已含 headx） |
 | `xutils-cpp/vcpkg.json` | **不追加依赖**；本机 toolchain 用 scoop vcpkg |
-| `.github/workflows/release-cpp.yml` | tags 增加 `headx-v*`；产物路径改为 `apps/$TOOL/$TOOL.exe` |
-| `scripts/smoke.ps1` | `ValidateSet` 加 `headx` 与 2–3 条用例 |
+| `xutils-cpp/apps/headx` · `xutils-cpp/tests/headx` | 本版实现与测试 |
+| `.github/workflows/release-cpp.yml` | **不改**（`headx-v*` 已覆盖） |
+| `scripts/smoke.ps1` | 追加 zip `--entries` 用例；`-V` 期望改为 `0.2.0` |
+| `README.md` | headx 行升到 v0.2.0 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
-| `xutils-dotnet/**`、`xutils-go/**` | 不碰 |
+| `xutils-dotnet/**`、`xutils-go/**`、hashx/encx 源码 | 不碰 |
 
 ## 10. 未来演进（先记录，不实现）
 
 | 演进项 | 说明 | 归属 |
 |--------|------|------|
-| `--hex <n>` | 前缀十六进制转储 | v0.2；须重新评估与「非 hexdump 替代品」边界 |
-| `--pe` 深字段 | 节表、导入表摘要 | v0.2+ |
-| PNG `--chunks` | IHDR 之后的 chunk 列表 | v0.2+ |
-| ZIP `--entries` | 中央目录文件名 | v0.2+ |
-| Mach-O / WASM / WebP / BMP / TIFF | 更多魔数 | v0.2+ |
+| `--hex <n>` | 前缀十六进制转储 | v0.3+；须重新评估与「非 hexdump 替代品」边界。**本版明确不做** |
+| `--pe` 深字段 | 节表、导入表摘要 | v0.3+ |
+| PNG `--chunks` | IHDR 之后的 chunk 列表 | v0.3+ |
+| Mach-O / WASM / WebP / BMP / TIFF | 更多魔数 | v0.3+ |
 | `--guess` | 多候选与置信度 | 按需 |
 | man / completion | 对齐 pathx | 按需 |

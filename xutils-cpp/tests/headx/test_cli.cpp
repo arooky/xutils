@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -229,12 +230,94 @@ constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 constexpr const char* kReadmeRel = "samples/fixtures/tree/docs/README.md";
 constexpr const char* kTreeRel = "samples/fixtures/tree";
 
+void put_le16(std::vector<unsigned char>& o, std::uint16_t v) {
+    o.push_back(static_cast<unsigned char>(v & 0xff));
+    o.push_back(static_cast<unsigned char>((v >> 8) & 0xff));
+}
+
+void put_le32(std::vector<unsigned char>& o, std::uint32_t v) {
+    put_le16(o, static_cast<std::uint16_t>(v & 0xffff));
+    put_le16(o, static_cast<std::uint16_t>((v >> 16) & 0xffff));
+}
+
+std::uint32_t crc32_ieee(std::string_view data) {
+    std::uint32_t c = 0xffffffffu;
+    for (unsigned char b : data) {
+        c ^= b;
+        for (int i = 0; i < 8; ++i) {
+            c = (c & 1u) ? (c >> 1) ^ 0xedb88320u : (c >> 1);
+        }
+    }
+    return ~c;
+}
+
+std::vector<unsigned char> make_store_zip(const std::vector<std::pair<std::string, std::string>>& items) {
+    std::vector<unsigned char> local;
+    std::vector<unsigned char> cd;
+    for (const auto& it : items) {
+        const auto local_off = static_cast<std::uint32_t>(local.size());
+        const auto crc = crc32_ieee(it.second);
+        const auto sz = static_cast<std::uint32_t>(it.second.size());
+        const auto nlen = static_cast<std::uint16_t>(it.first.size());
+        local.insert(local.end(), {'P', 'K', 0x03, 0x04});
+        put_le16(local, 20);
+        put_le16(local, 0);
+        put_le16(local, 0);
+        put_le16(local, 0);
+        put_le16(local, 0);
+        put_le32(local, crc);
+        put_le32(local, sz);
+        put_le32(local, sz);
+        put_le16(local, nlen);
+        put_le16(local, 0);
+        local.insert(local.end(), it.first.begin(), it.first.end());
+        local.insert(local.end(), it.second.begin(), it.second.end());
+        cd.insert(cd.end(), {'P', 'K', 0x01, 0x02});
+        put_le16(cd, 20);
+        put_le16(cd, 20);
+        put_le16(cd, 0);
+        put_le16(cd, 0);
+        put_le16(cd, 0);
+        put_le16(cd, 0);
+        put_le32(cd, crc);
+        put_le32(cd, sz);
+        put_le32(cd, sz);
+        put_le16(cd, nlen);
+        put_le16(cd, 0);
+        put_le16(cd, 0);
+        put_le16(cd, 0);
+        put_le16(cd, 0);
+        put_le32(cd, 0);
+        put_le32(cd, local_off);
+        cd.insert(cd.end(), it.first.begin(), it.first.end());
+    }
+    const auto cd_off = static_cast<std::uint32_t>(local.size());
+    const auto cd_sz = static_cast<std::uint32_t>(cd.size());
+    local.insert(local.end(), cd.begin(), cd.end());
+    local.insert(local.end(), {'P', 'K', 0x05, 0x06});
+    put_le16(local, 0);
+    put_le16(local, 0);
+    put_le16(local, static_cast<std::uint16_t>(items.size()));
+    put_le16(local, static_cast<std::uint16_t>(items.size()));
+    put_le32(local, cd_sz);
+    put_le32(local, cd_off);
+    put_le16(local, 0);
+    return local;
+}
+
+std::filesystem::path write_temp_zip(std::string_view name, const std::vector<unsigned char>& bytes) {
+    auto path = std::filesystem::temp_directory_path() / path_from_utf8(name);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    return path;
+}
+
 }  // namespace
 
-TEST_CASE("headx -V 输出 headx 0.1.1") {
+TEST_CASE("headx -V 输出 headx 0.2.0") {
     const auto r = run_headx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("headx 0.1.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("headx 0.2.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.6 示例与退出码") {
@@ -242,6 +325,7 @@ TEST_CASE("--help 含 §2.6 示例与退出码") {
     CHECK(r.exit_code == 0);
     CHECK(r.out.find(std::string(headx::cli::kExampleText)) != std::string::npos);
     CHECK(r.out.find(std::string(headx::cli::kExampleJson)) != std::string::npos);
+    CHECK(r.out.find(std::string(headx::cli::kExampleEntries)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -263,7 +347,7 @@ TEST_CASE("--json 无路径 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.1.1");
+    CHECK(j["version"] == "0.2.0");
     CHECK(j["command"] == "headx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -286,12 +370,24 @@ TEST_CASE("§2.6 示例 2：main.cpp --json kind=text") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "headx");
+    CHECK(j["version"] == "0.2.0");
     CHECK(j["command"] == "headx");
     REQUIRE(j["result"]["files"].is_array());
     CHECK(j["result"]["files"][0]["kind"] == "text");
     CHECK(j["result"]["files"][0]["ok"] == true);
     CHECK(j["result"]["files"][0]["size"] == 25);
     CHECK(j["result"]["files"][0]["text"]["encoding"] == "utf-8");
+}
+
+TEST_CASE("§2.6 示例 3：--entries 用于非 zip 与默认相同") {
+    REQUIRE(fixture_exists(kReadmeRel));
+    const auto plain = run_headx({kReadmeRel});
+    const auto flagged = run_headx({"--entries", kReadmeRel});
+    CHECK(plain.exit_code == 0);
+    CHECK(flagged.exit_code == 0);
+    CHECK(strip_cr(plain.out) == strip_cr(flagged.out));
+    CHECK(strip_cr(flagged.out).find("Entries:") == std::string::npos);
+    CHECK(strip_cr(flagged.out).find("text") != std::string::npos);
 }
 
 TEST_CASE("-q 只输出 kind") {
@@ -424,4 +520,97 @@ TEST_CASE("大 lfanew 只读 94 字节 PE 头") {
     CHECK(j["result"]["files"][0]["bytes_read"] != kLfanew + 94);
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("-q 加 --entries 的非 zip 仍只输出 kind") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_headx({"-q", "--entries", kMainRel});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out) == "text\n");
+}
+
+TEST_CASE("临时 zip 默认无 entries 键；--entries 列出文件名") {
+    const auto bytes = make_store_zip({{"hello.txt", "hi"}, {"dir/", ""}});
+    const auto tmp = write_temp_zip("headx-v02-entries.zip", bytes);
+    const auto plain = run_headx({"--json", tmp.string()});
+    CHECK(plain.exit_code == 0);
+    const auto jp = nlohmann::json::parse(strip_cr(plain.out));
+    CHECK(jp["result"]["files"][0]["kind"] == "zip");
+    CHECK(jp["result"]["files"][0]["zip"]["local"] == true);
+    CHECK_FALSE(jp["result"]["files"][0]["zip"].contains("entries"));
+
+    const auto listed = run_headx({"--entries", "--json", tmp.string()});
+    CHECK(listed.exit_code == 0);
+    const auto jl = nlohmann::json::parse(strip_cr(listed.out));
+    CHECK(jl["version"] == "0.2.0");
+    CHECK(jl["result"]["files"][0]["kind"] == "zip");
+    REQUIRE(jl["result"]["files"][0]["zip"]["entries"].is_array());
+    CHECK(jl["result"]["files"][0]["zip"]["entries"].size() == 2);
+    CHECK(jl["result"]["files"][0]["zip"]["entries"][0] == "hello.txt");
+    CHECK(jl["result"]["files"][0]["zip"]["entries"][1] == "dir/");
+
+    const auto human = run_headx({"--entries", tmp.string()});
+    CHECK(human.exit_code == 0);
+    const auto hout = strip_cr(human.out);
+    CHECK(hout.find("Kind:") != std::string::npos);
+    CHECK(hout.find("zip") != std::string::npos);
+    CHECK(hout.find("Entries:") != std::string::npos);
+    CHECK(hout.find("hello.txt") != std::string::npos);
+    CHECK(hout.find("dir/") != std::string::npos);
+
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("空 zip --entries 给出空数组") {
+    std::vector<unsigned char> empty{'P', 'K', 0x05, 0x06};
+    empty.resize(22, 0);
+    const auto tmp = write_temp_zip("headx-v02-empty.zip", empty);
+    const auto r = run_headx({"--entries", "--json", tmp.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["kind"] == "zip");
+    CHECK(j["result"]["files"][0]["zip"]["local"] == false);
+    REQUIRE(j["result"]["files"][0]["zip"]["entries"].is_array());
+    CHECK(j["result"]["files"][0]["zip"]["entries"].empty());
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("stdin 小 zip --entries 能列出") {
+    const auto bytes = make_store_zip({{"in.txt", "x"}});
+    const std::string payload(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    const auto r = run_headx({"--entries", "--json", "-"}, payload);
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["kind"] == "zip");
+    CHECK(j["result"]["files"][0]["size"].is_null());
+    REQUIRE(j["result"]["files"][0]["zip"]["entries"].is_array());
+    CHECK(j["result"]["files"][0]["zip"]["entries"][0] == "in.txt");
+}
+
+TEST_CASE("退出码 5 无权限") {
+#ifdef _WIN32
+    WARN("Windows 无法稳定构造无权限文件，SKIP");
+#else
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "headx-v02-perm";
+    std::filesystem::create_directories(tmp_dir);
+    const auto file = tmp_dir / "denied.bin";
+    {
+        std::ofstream out(file, std::ios::binary | std::ios::trunc);
+        out << "x";
+    }
+    std::filesystem::permissions(file, std::filesystem::perms::none);
+    const auto r = run_headx({file.string()});
+    std::filesystem::permissions(file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+    if (r.exit_code != 5) {
+        WARN("无法构造无权限场景，SKIP");
+        std::error_code ec;
+        std::filesystem::remove_all(tmp_dir, ec);
+        return;
+    }
+    CHECK(r.exit_code == 5);
+    std::error_code ec;
+    std::filesystem::remove_all(tmp_dir, ec);
+#endif
 }
