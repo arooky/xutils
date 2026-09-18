@@ -157,3 +157,65 @@ func TestProbeTimeoutOnceZero(t *testing.T) {
 		t.Fatalf("once+timeout 应取 timeout，得到 %s", got)
 	}
 }
+
+func TestApplyInvert(t *testing.T) {
+	t.Parallel()
+	fileOpts := Options{Kind: KindFile, Invert: true}
+	got := applyInvert(fileOpts, ProbeResult{OK: false, Message: "not found"})
+	if !got.OK || got.Message != "not found" {
+		t.Fatalf("缺失文件 invert 应满足：%+v", got)
+	}
+	got = applyInvert(fileOpts, ProbeResult{OK: true, Message: "exists"})
+	if got.OK {
+		t.Fatalf("存在文件 invert 应不满足：%+v", got)
+	}
+	got = applyInvert(fileOpts, ProbeResult{OK: true, Message: "exists", Empty: true})
+	if !got.OK || got.Message != "empty" {
+		t.Fatalf("空文件 invert 应满足：%+v", got)
+	}
+	got = applyInvert(fileOpts, ProbeResult{OK: false, Message: "permission denied", PermError: true})
+	if got.OK || !got.PermError {
+		t.Fatalf("权限失败不因 invert 变成功：%+v", got)
+	}
+	got = applyInvert(Options{Kind: KindTCP, Invert: true}, ProbeResult{OK: false, Message: "connection refused"})
+	if !got.OK {
+		t.Fatalf("tcp 连不上 invert 应满足：%+v", got)
+	}
+	got = applyInvert(Options{Kind: KindHTTP, Invert: true}, ProbeResult{OK: true, Message: "status 200"})
+	if got.OK {
+		t.Fatalf("http 期望状态 invert 应不满足：%+v", got)
+	}
+	got = applyInvert(Options{Kind: KindFile}, ProbeResult{OK: true, Message: "exists", Empty: true})
+	if !got.OK || got.Message != "exists" {
+		t.Fatalf("无 invert 时空文件仍是正向存在：%+v", got)
+	}
+}
+
+func TestWaitInvertOnce(t *testing.T) {
+	t.Parallel()
+	out := Wait(context.Background(), Options{
+		Kind:     KindFile,
+		Target:   "gone",
+		Timeout:  30 * time.Second,
+		Interval: time.Second,
+		Once:     true,
+		Invert:   true,
+		Probe:    func(ctx context.Context) ProbeResult { return ProbeResult{OK: false, Message: "not found"} },
+	})
+	if out.ExitCode != ExitOK || out.Report == nil || !out.Report.Satisfied || !out.Report.Invert {
+		t.Fatalf("outcome=%+v report=%+v", out, out.Report)
+	}
+
+	out = Wait(context.Background(), Options{
+		Kind:     KindFile,
+		Target:   ".",
+		Timeout:  30 * time.Second,
+		Interval: time.Second,
+		Once:     true,
+		Invert:   true,
+		Probe:    func(ctx context.Context) ProbeResult { return ProbeResult{OK: true, Message: "exists"} },
+	})
+	if out.ExitCode != ExitNotReady || out.Report == nil || out.Report.Satisfied {
+		t.Fatalf("存在路径 invert 应 1：exit=%d report=%+v", out.ExitCode, out.Report)
+	}
+}

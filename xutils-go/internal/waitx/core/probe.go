@@ -19,6 +19,7 @@ type ProbeResult struct {
 	PermError bool
 	Verbose   string
 	Detail    string
+	Empty     bool // 普通文件且 Size==0；供 --invert 空约定使用
 }
 
 // ProbeFunc 可注入的探测；nil 时按 Kind 使用真实探测。
@@ -36,10 +37,12 @@ func probeFile(ctx context.Context, path, contains string) ProbeResult {
 		}
 		return ProbeResult{OK: false, Message: err.Error()}
 	}
+	empty := fi.Mode().IsRegular() && fi.Size() == 0
 	if contains == "" {
 		return ProbeResult{
 			OK:      true,
 			Message: "exists",
+			Empty:   empty,
 			Detail:  fmt.Sprintf("size %d mode %s", fi.Size(), fi.Mode()),
 		}
 	}

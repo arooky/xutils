@@ -24,6 +24,7 @@ type Options struct {
 	Timeout      string
 	Interval     string
 	Once         bool
+	Invert       bool
 	Contains     string
 	ExpectStatus string
 	Insecure     bool
@@ -147,6 +148,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		Timeout:      timeout,
 		Interval:     interval,
 		Once:         opts.Once,
+		Invert:       opts.Invert,
 		Contains:     opts.Contains,
 		ExpectStatus: expect,
 		Insecure:     opts.Insecure,
@@ -176,6 +178,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "30s", "总等待墙钟；0 表示不限时")
 	fs.StringVarP(&opts.Interval, "interval", "i", "1s", "失败探测之后的间隔（必须 > 0）")
 	fs.BoolVar(&opts.Once, "once", false, "只探测一次，不等待")
+	fs.BoolVar(&opts.Invert, "invert", false, "等到条件为否（file 不存在或为空；tcp 连不上；http 非期望状态）")
 	fs.StringVar(&opts.Contains, "contains", "", "file/http 内容须含该字面量子串")
 	fs.StringVar(&opts.ExpectStatus, "expect-status", "", "http 精确状态码（逗号分隔）；空=任意 2xx")
 	fs.BoolVarP(&opts.Insecure, "insecure", "k", false, "https 跳过 TLS 证书校验")

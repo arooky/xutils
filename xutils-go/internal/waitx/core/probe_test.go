@@ -38,6 +38,30 @@ func TestProbeFileExistsAndContains(t *testing.T) {
 	}
 }
 
+func TestProbeFileEmptyConvention(t *testing.T) {
+	dir := t.TempDir()
+	empty := filepath.Join(dir, "empty.txt")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := probeFile(context.Background(), empty, "")
+	if !r.OK || !r.Empty || r.Message != "exists" {
+		t.Fatalf("0 字节普通文件正向仍 exists：%+v", r)
+	}
+	full := filepath.Join(dir, "full.txt")
+	if err := os.WriteFile(full, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r = probeFile(context.Background(), full, "")
+	if !r.OK || r.Empty {
+		t.Fatalf("非空文件不应标 Empty：%+v", r)
+	}
+	r = probeFile(context.Background(), dir, "")
+	if !r.OK || r.Empty {
+		t.Fatalf("目录不算空文件：%+v", r)
+	}
+}
+
 func TestProbeFileContainsWindowTail(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "big.log")

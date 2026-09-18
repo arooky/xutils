@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -38,13 +40,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"waitx --once tcp 127.0.0.1:1",
 		"waitx --json --once file .",
 		"waitx --once file . -- hostname",
+		"waitx --invert --once file ./gone.txt",
+		"waitx --invert --once file .",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "waitx 0.2.0" {
+	if exit != 0 || strings.TrimSpace(out) != "waitx 0.3.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -189,7 +193,7 @@ func TestExecAfterReady(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("json: %v %s", err, out)
 		}
-		if !env.OK || env.Version != "0.2.0" || env.Result == nil || env.Result.Exec == nil {
+		if !env.OK || env.Version != "0.3.0" || env.Result == nil || env.Result.Exec == nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 		if env.Result.Exec.ExitCode != 0 || len(env.Result.Exec.Argv) != 1 || env.Result.Exec.Argv[0] != "hostname" {
@@ -197,6 +201,116 @@ func TestExecAfterReady(t *testing.T) {
 		}
 		if strings.TrimSpace(errb) == "" {
 			t.Errorf("hostname 在 --json 下应走 stderr：%q", errb)
+		}
+	})
+}
+
+func TestInvertOnceFile(t *testing.T) {
+	t.Run("missing is success", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "gone.txt")
+		out, _, exit := runCLI("--json", "--invert", "--once", "file", p)
+		if exit != 0 {
+			t.Fatalf("exit=%d out=%s", exit, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || !env.Result.Satisfied || !env.Result.Invert {
+			t.Fatalf("%+v", env)
+		}
+		if env.Result.LastMessage != "not found" {
+			t.Errorf("last_message=%q", env.Result.LastMessage)
+		}
+	})
+
+	t.Run("existing dir is not ready", func(t *testing.T) {
+		_, errb, exit := runCLI("--invert", "--once", "file", ".")
+		if exit != core.ExitNotReady {
+			t.Fatalf("exit=%d err=%q", exit, errb)
+		}
+	})
+
+	t.Run("empty file is success", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "empty.txt")
+		if err := os.WriteFile(p, nil, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, _, exit := runCLI("--json", "--invert", "--once", "file", p)
+		if exit != 0 {
+			t.Fatalf("exit=%d out=%s", exit, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Result.LastMessage != "empty" {
+			t.Fatalf("%+v", env)
+		}
+	})
+
+	t.Run("nonempty file is not ready", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "full.txt")
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		_, _, exit := runCLI("--invert", "--once", "file", p)
+		if exit != core.ExitNotReady {
+			t.Fatalf("exit=%d", exit)
+		}
+	})
+
+	t.Run("tcp closed is success", func(t *testing.T) {
+		_, _, exit := runCLI("--invert", "--once", "tcp", "127.0.0.1:1")
+		if exit != 0 {
+			t.Fatalf("关闭端口 invert 应 0，得到 %d", exit)
+		}
+	})
+
+	t.Run("exec after invert missing", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "gone.txt")
+		out, errb, exit := runCLI("--invert", "--once", "file", p, "--", "hostname")
+		if exit != 0 {
+			t.Fatalf("exit=%d stderr=%q stdout=%q", exit, errb, out)
+		}
+		if strings.Contains(out, "ready") {
+			t.Errorf("有 -- 时 stdout 不应含 ready：%q", out)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Errorf("hostname 应写 stdout：%q", out)
+		}
+	})
+
+	t.Run("existing does not spawn", func(t *testing.T) {
+		out, _, exit := runCLI("--invert", "--once", "file", ".", "--", "hostname")
+		if exit != core.ExitNotReady {
+			t.Fatalf("exit=%d", exit)
+		}
+		if strings.TrimSpace(out) != "" {
+			t.Errorf("不满足不应 spawn：%q", out)
+		}
+	})
+
+	t.Run("http expected status is not ready", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer srv.Close()
+		_, _, exit := runCLI("--invert", "--once", "http", srv.URL)
+		if exit != core.ExitNotReady {
+			t.Fatalf("2xx invert 应 1，得到 %d", exit)
+		}
+	})
+
+	t.Run("http down is success", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		u := srv.URL
+		srv.Close()
+		_, _, exit := runCLI("--invert", "--once", "http", u)
+		if exit != 0 {
+			t.Fatalf("服务已关 invert 应 0，得到 %d", exit)
 		}
 	})
 }

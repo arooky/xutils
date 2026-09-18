@@ -1478,7 +1478,7 @@ if ($needWaitx) {
     Invoke-Case -Name '--version 输出' -Exe $Waitx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.3.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Waitx -Expect 0 `
         -CliArgs @('--help') `
@@ -1513,6 +1513,15 @@ if ($needWaitx) {
         -CliArgs @('--timeout', '5s', 'file', $ready, '--', 'hostname') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
         -Validate { param($r) -not [string]::IsNullOrWhiteSpace($r.StdOut) }
+
+    Invoke-Case -Name '--invert --once 文件不存在' -Exe $Waitx -Expect 0 `
+        -CliArgs @('--invert', '--once', 'file', $missing) `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'ready' }
+
+    Invoke-Case -Name '--invert --once 文件存在' -Exe $Waitx -Expect 1 `
+        -CliArgs @('--invert', '--once', 'file', '.') `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason
 }
 
 # ---------------------------------------------------------------- portcheck 用例

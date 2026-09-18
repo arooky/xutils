@@ -11,7 +11,7 @@ import (
 	"github.com/xutils/xutils-go/internal/waitx/output"
 )
 
-// TestExampleContract 覆盖 --help 四条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 七条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_once_file_dot", func(t *testing.T) {
@@ -62,7 +62,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.2.0" || !env.OK {
+		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.3.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -77,6 +77,9 @@ func TestExampleContract(t *testing.T) {
 		if env.Result.Exec != nil {
 			t.Errorf("无 -- 不应有 exec：%+v", env.Result.Exec)
 		}
+		if env.Result.Invert {
+			t.Errorf("缺省 invert 应为 false：%+v", env.Result)
+		}
 	})
 
 	t.Run("example5_once_file_hostname", func(t *testing.T) {
@@ -89,6 +92,30 @@ func TestExampleContract(t *testing.T) {
 		}
 		if strings.TrimSpace(out) == "" {
 			t.Errorf("hostname 应写 stdout：%q", out)
+		}
+	})
+
+	t.Run("example6_invert_once_missing_file", func(t *testing.T) {
+		p := filepath.Join(t.TempDir(), "gone.txt")
+		out, _, exit := runCLI("--invert", "--once", "file", p)
+		if exit != 0 {
+			t.Fatalf("文件不存在 --invert 应 0，得到 %d", exit)
+		}
+		if !strings.Contains(out, "ready") {
+			t.Errorf("stdout=%q", out)
+		}
+	})
+
+	t.Run("example7_invert_once_file_dot", func(t *testing.T) {
+		out, errb, exit := runCLI("--invert", "--once", "file", ".")
+		if exit != core.ExitNotReady {
+			t.Fatalf("目录存在 --invert 应 1，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if out != "" {
+			t.Errorf("失败时 stdout 应空：%q", out)
+		}
+		if !strings.Contains(errb, "not ready") {
+			t.Errorf("stderr=%q", errb)
 		}
 	})
 }
