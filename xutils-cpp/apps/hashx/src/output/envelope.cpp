@@ -207,6 +207,7 @@ void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& repo
                 {"mismatched", report.mismatched},
                 {"missing", report.missing},
                 {"errored", report.errored},
+                {"extra", report.extra},
                 {"files", nlohmann::json::array()},
             };
             for (const auto& f : report.files) {

@@ -240,12 +240,12 @@ constexpr const char* kAbcSha256 =
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.2.0") {
+TEST_CASE("hashx -V 输出 hashx 0.3.0") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.2.0") != std::string::npos);
+    CHECK(out.find("hashx 0.3.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -256,6 +256,7 @@ TEST_CASE("--help 含 §2.7 示例与退出码") {
     CHECK(r.out.find(std::string(hashx::cli::kExampleHashJson)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleGnuVerify)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleCompareFast)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleVerifyStrict)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -282,7 +283,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.2.0");
+    CHECK(j["version"] == "0.3.0");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -598,6 +599,72 @@ TEST_CASE("verify --algorithm 与清单不一致 → 退出码 2") {
     }
     const auto r = run_hashx({"verify", "--algorithm", "md5", man_path.string()});
     CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("§2.7 示例 7：verify --strict 多余文件") {
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "hashx-v03-strict";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp_dir, ec);
+    std::filesystem::create_directories(tmp_dir, ec);
+    const auto keep = tmp_dir / "keep.txt";
+    {
+        std::ofstream out(keep, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << "keep\n";
+    }
+    const auto man = run_hashx({"manifest", "--json", tmp_dir.string()});
+    REQUIRE(man.exit_code == 0);
+    const auto man_path = std::filesystem::temp_directory_path() / "hashx-v03-strict.hashes.json";
+    {
+        std::ofstream out(man_path, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << man.out;
+    }
+
+    const auto ok_strict = run_hashx({"verify", "--strict", "--root", tmp_dir.string(), man_path.string()});
+    CHECK(ok_strict.exit_code == 0);
+
+    const auto extra = tmp_dir / "extra.bin";
+    {
+        std::ofstream out(extra, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << "extra\n";
+    }
+
+    const auto loose = run_hashx({"verify", "--root", tmp_dir.string(), man_path.string()});
+    CHECK(loose.exit_code == 0);
+    CHECK(strip_cr(loose.out).find("FAILED") == std::string::npos);
+
+    const auto v = run_hashx({"verify", "--strict", "--root", tmp_dir.string(), man_path.string()});
+    CHECK(v.exit_code == 1);
+    CHECK(strip_cr(v.out).find("FAILED") != std::string::npos);
+    CHECK(strip_cr(v.out).find("extra.bin") != std::string::npos);
+
+    const auto json = run_hashx({"verify", "--strict", "--json", "--root", tmp_dir.string(), man_path.string()});
+    CHECK(json.exit_code == 1);
+    const auto vj = nlohmann::json::parse(json.out);
+    CHECK(vj["ok"] == false);
+    CHECK(vj["error"]["code"] == "verify_failed");
+    CHECK(vj["result"]["extra"].get<int>() == 1);
+    CHECK(vj["result"]["checked"].get<int>() == 1);
+    bool found_extra = false;
+    for (const auto& f : vj["result"]["files"]) {
+        if (f["status"] == "extra") {
+            found_extra = true;
+            CHECK(f["path"] == "extra.bin");
+            CHECK(f["expected"].is_null());
+            CHECK(f["actual"].is_null());
+            CHECK(f["error"]["code"] == "extra");
+        }
+    }
+    CHECK(found_extra);
+
+    const auto quiet = run_hashx({"verify", "--strict", "-q", "--root", tmp_dir.string(), man_path.string()});
+    CHECK(quiet.exit_code == 1);
+    CHECK(strip_cr(quiet.out).find("extra.bin") != std::string::npos);
+
+    std::filesystem::remove_all(tmp_dir, ec);
+    std::filesystem::remove(man_path, ec);
 }
 
 TEST_CASE("斜杠与反斜杠指向同一夹具") {

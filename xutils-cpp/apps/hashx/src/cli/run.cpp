@@ -129,12 +129,14 @@ int run(int argc, char** argv) {
 
     std::string verify_file;
     std::string verify_root;
+    bool verify_strict = false;
     auto* verify = app.add_subcommand("verify", "按清单核对当前文件");
     verify->add_option("manifest-file", verify_file, "清单文件")->required();
     auto* root_opt = verify->add_option("--root", verify_root, "覆盖清单内 root");
+    verify->add_flag("--strict", verify_strict, "根下清单未收录的普通文件也失败");
     verify->callback([&]() {
         command = "verify";
-        auto report = exec_verify(opts, verify_file, verify_root, root_opt->count() > 0);
+        auto report = exec_verify(opts, verify_file, verify_root, root_opt->count() > 0, verify_strict);
         output::write_verify(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });

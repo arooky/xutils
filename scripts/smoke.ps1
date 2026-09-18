@@ -2002,7 +2002,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.2\.0' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.3\.0' }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
         -CliArgs @('hash', $hashxMain) `
@@ -2061,6 +2061,48 @@ if ($needHashx) {
     finally {
         if (Test-Path -LiteralPath $hashxGnuTmp) {
             Remove-Item -LiteralPath $hashxGnuTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $hashxStrictTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hashx-smoke-strict-" + [guid]::NewGuid().ToString('N'))
+    $hashxStrictTree = Join-Path $hashxStrictTmp 'tree'
+    New-Item -ItemType Directory -Path $hashxStrictTree | Out-Null
+    try {
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        $keep = Join-Path $hashxStrictTree 'keep.txt'
+        [System.IO.File]::WriteAllText($keep, "keep`n", $utf8)
+        $manFile = Join-Path $hashxStrictTmp 'tree.hashes.json'
+        if ($Hashx) {
+            $manOut = & $Hashx @('manifest', '--json', $hashxStrictTree) 2>$null
+            [System.IO.File]::WriteAllText($manFile, ((@($manOut) -join "`n") + "`n"), $utf8)
+        }
+        $extra = Join-Path $hashxStrictTree 'extra.bin'
+        [System.IO.File]::WriteAllText($extra, "extra`n", $utf8)
+
+        Invoke-Case -Name 'verify 缺省忽略多余文件' -Exe $Hashx -Expect 0 `
+            -CliArgs @('verify', '--root', $hashxStrictTree, $manFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r) $r.StdOut -match 'OK' -and $r.StdOut -notmatch 'FAILED' }
+
+        Invoke-Case -Name 'verify --strict 多余文件退出 1' -Exe $Hashx -Expect 1 `
+            -CliArgs @('verify', '--strict', '--root', $hashxStrictTree, $manFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r) $r.StdOut -match 'FAILED' -and $r.StdOut -match 'extra.bin' }
+
+        Invoke-Case -Name 'verify --strict --json status=extra' -Exe $Hashx -Expect 1 `
+            -CliArgs @('verify', '--strict', '--json', '--root', $hashxStrictTree, $manFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $extraRow = @($o.result.files | Where-Object { $_.status -eq 'extra' })
+                $o.ok -eq $false -and $o.error.code -eq 'verify_failed' -and
+                    $o.result.extra -ge 1 -and $extraRow.Count -ge 1 -and
+                    $extraRow[0].error.code -eq 'extra'
+            }
+    }
+    finally {
+        if (Test-Path -LiteralPath $hashxStrictTmp) {
+            Remove-Item -LiteralPath $hashxStrictTmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 }

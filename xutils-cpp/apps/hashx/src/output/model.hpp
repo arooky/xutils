@@ -81,6 +81,7 @@ struct VerifyReport {
     int mismatched = 0;
     int missing = 0;
     int errored = 0;
+    int extra = 0;
     std::vector<VerifyFileJson> files;
     std::optional<ErrorInfo> error;
     int exit_code = 0;

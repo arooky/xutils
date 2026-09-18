@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <unordered_set>
 
 namespace hashx::cli {
 namespace {
@@ -219,7 +220,7 @@ output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::strin
 }
 
 output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& manifest_file,
-                                 const std::string& root_override, bool has_root_override) {
+                                 const std::string& root_override, bool has_root_override, bool strict) {
     output::VerifyReport report;
     report.manifest = manifest_file;
     if (manifest_file.empty()) {
@@ -330,7 +331,27 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
         report.files.push_back(std::move(row));
     }
 
-    if (report.mismatched + report.missing + report.errored > 0) {
+    if (strict) {
+        const auto listed = core::list_regular_relpaths(report.root);
+        std::unordered_set<std::string> known;
+        known.reserve(parsed.report.files.size());
+        for (const auto& item : parsed.report.files) {
+            known.insert(item.path);
+        }
+        for (const auto& rel : listed.paths) {
+            if (known.contains(rel)) {
+                continue;
+            }
+            output::VerifyFileJson row;
+            row.path = rel;
+            row.status = "extra";
+            row.error = output::ErrorInfo{"extra", "清单未收录的多余文件"};
+            ++report.extra;
+            report.files.push_back(std::move(row));
+        }
+    }
+
+    if (report.mismatched + report.missing + report.errored + report.extra > 0) {
         report.exit_code = core::kExitNo;
         report.error = output::ErrorInfo{"verify_failed", "清单核对未全部通过"};
     } else {

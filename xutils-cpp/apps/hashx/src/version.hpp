@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef HASHX_VERSION
-#define HASHX_VERSION "0.2.0"
+#define HASHX_VERSION "0.3.0"
 #endif
 
 namespace hashx {

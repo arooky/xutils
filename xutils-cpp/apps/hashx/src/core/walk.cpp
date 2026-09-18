@@ -18,6 +18,13 @@ void sort_manifest_files(std::vector<ManifestFile>& files) {
     });
 }
 
+void sort_rel_paths(std::vector<std::string>& paths) {
+    std::sort(paths.begin(), paths.end(), [](const std::string& a, const std::string& b) {
+        return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
+                                            [](unsigned char x, unsigned char y) { return x < y; });
+    });
+}
+
 namespace {
 
 void add_file(ManifestWalk& out, std::string_view display_rel, std::string_view open_path, Algorithm algorithm) {
@@ -40,6 +47,93 @@ void add_file(ManifestWalk& out, std::string_view display_rel, std::string_view 
 }
 
 }  // namespace
+
+ListedFiles list_regular_relpaths(std::string_view root_utf8) {
+    ListedFiles out;
+    if (root_utf8.empty()) {
+        out.exit_code = kExitInvalid;
+        out.top_code = "invalid_input";
+        out.top_message = "路径为空";
+        return out;
+    }
+
+    const auto root_path = utf8_to_path(root_utf8);
+    std::error_code ec;
+    const auto lst = std::filesystem::symlink_status(root_path, ec);
+    if (ec || !std::filesystem::exists(lst)) {
+        const bool perm = ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted;
+        out.exit_code = perm ? kExitPermission : kExitNotFound;
+        out.top_code = perm ? "permission_denied" : "not_found";
+        out.top_message = perm ? ("权限不足：" + std::string(root_utf8)) : ("路径不存在：" + std::string(root_utf8));
+        return out;
+    }
+
+    // 非目录：--strict 无「根下」可扫的普通文件树。
+    if (!std::filesystem::is_directory(lst) && !is_directory_link(root_path)) {
+        return out;
+    }
+
+    std::vector<std::filesystem::path> dirs;
+    dirs.push_back(root_path);
+    const auto skip_denied = std::filesystem::directory_options::skip_permission_denied;
+    while (!dirs.empty()) {
+        const auto dir = std::move(dirs.back());
+        dirs.pop_back();
+        std::error_code it_ec;
+        auto it = std::filesystem::directory_iterator(dir, skip_denied, it_ec);
+        if (it_ec) {
+            const auto rel = dir == root_path ? std::string{} : generic_relative_utf8(dir, root_path);
+            const bool perm =
+                it_ec == std::errc::permission_denied || it_ec == std::errc::operation_not_permitted;
+            if (dir == root_path) {
+                out.exit_code = perm ? kExitPermission : kExitNo;
+                out.top_code = perm ? "permission_denied" : "partial_failure";
+                out.top_message = perm ? ("无法遍历：" + std::string(root_utf8)) : ("遍历失败：" + std::string(root_utf8));
+                return out;
+            }
+            out.errors.push_back(ManifestSkip{rel, perm ? "permission_denied" : "partial_failure",
+                                              (perm ? "权限不足：" : "无法遍历：") + rel});
+            out.exit_code = std::max(out.exit_code, kExitNo);
+            continue;
+        }
+        const auto end = std::filesystem::directory_iterator();
+        for (; it != end; it.increment(it_ec)) {
+            if (it_ec) {
+                it_ec.clear();
+                continue;
+            }
+            const auto& p = it->path();
+            if (is_directory_link(p)) {
+                const auto rel = generic_relative_utf8(p, root_path);
+                out.errors.push_back(ManifestSkip{rel, "partial_failure", "跳过目录链接（不跟随）：" + rel});
+                out.exit_code = std::max(out.exit_code, kExitNo);
+                continue;
+            }
+            std::error_code st_ec;
+            const auto entry_st = it->symlink_status(st_ec);
+            if (st_ec == std::errc::permission_denied || st_ec == std::errc::operation_not_permitted) {
+                const auto rel = generic_relative_utf8(p, root_path);
+                out.errors.push_back(ManifestSkip{rel, "permission_denied", "权限不足：" + rel});
+                out.exit_code = std::max(out.exit_code, kExitNo);
+                continue;
+            }
+            if (std::filesystem::is_directory(entry_st)) {
+                dirs.push_back(p);
+                continue;
+            }
+            if (!(std::filesystem::is_regular_file(entry_st) || std::filesystem::is_symlink(entry_st))) {
+                continue;
+            }
+            out.paths.push_back(generic_relative_utf8(p, root_path));
+        }
+    }
+
+    sort_rel_paths(out.paths);
+    if (!out.errors.empty() && out.exit_code == kExitOk) {
+        out.exit_code = kExitNo;
+    }
+    return out;
+}
 
 ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm) {
     ManifestWalk out;
@@ -84,69 +178,21 @@ ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm) {
         return out;
     }
 
-    // 自管栈遍历，避免 recursive_directory_iterator 在 Windows 跟随 junction。
-    std::vector<std::filesystem::path> dirs;
-    dirs.push_back(root_path);
-    const auto skip_denied = std::filesystem::directory_options::skip_permission_denied;
-    while (!dirs.empty()) {
-        const auto dir = std::move(dirs.back());
-        dirs.pop_back();
-        std::error_code it_ec;
-        auto it = std::filesystem::directory_iterator(dir, skip_denied, it_ec);
-        if (it_ec) {
-            const auto rel = dir == root_path ? std::string{} : generic_relative_utf8(dir, root_path);
-            const bool perm =
-                it_ec == std::errc::permission_denied || it_ec == std::errc::operation_not_permitted;
-            if (dir == root_path) {
-                out.exit_code = perm ? kExitPermission : kExitNo;
-                out.top_code = perm ? "permission_denied" : "partial_failure";
-                out.top_message = perm ? ("无法遍历：" + out.root) : ("遍历失败：" + out.root);
-                return out;
-            }
-            out.errors.push_back(ManifestSkip{rel, perm ? "permission_denied" : "partial_failure",
-                                              (perm ? "权限不足：" : "无法遍历：") + rel});
-            out.exit_code = std::max(out.exit_code, kExitNo);
-            continue;
-        }
-        const auto end = std::filesystem::directory_iterator();
-        for (; it != end; it.increment(it_ec)) {
-            if (it_ec) {
-                it_ec.clear();
-                continue;
-            }
-            const auto& p = it->path();
-            if (is_directory_link(p)) {
-                const auto rel = generic_relative_utf8(p, root_path);
-                out.errors.push_back(ManifestSkip{rel, "partial_failure", "跳过目录链接（不跟随）：" + rel});
-                out.exit_code = std::max(out.exit_code, kExitNo);
-                continue;
-            }
-            std::error_code st_ec;
-            const auto entry_st = it->symlink_status(st_ec);
-            if (st_ec == std::errc::permission_denied || st_ec == std::errc::operation_not_permitted) {
-                const auto rel = generic_relative_utf8(p, root_path);
-                out.errors.push_back(ManifestSkip{rel, "permission_denied", "权限不足：" + rel});
-                out.exit_code = std::max(out.exit_code, kExitNo);
-                continue;
-            }
-            if (std::filesystem::is_directory(entry_st)) {
-                dirs.push_back(p);
-                continue;
-            }
-            if (!(std::filesystem::is_regular_file(entry_st) || std::filesystem::is_symlink(entry_st))) {
-                continue;
-            }
-            const auto rel = generic_relative_utf8(p, root_path);
+    const auto listed = list_regular_relpaths(root_utf8);
+    out.exit_code = listed.exit_code;
+    out.top_code = listed.top_code;
+    out.top_message = listed.top_message;
+    out.errors = listed.errors;
+    for (const auto& rel : listed.paths) {
+        const auto native = root_path / utf8_to_path(rel);
 #ifdef _WIN32
-            auto u8 = p.u8string();
-            const std::string open_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
+        auto u8 = native.u8string();
+        const std::string open_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
 #else
-            const std::string open_utf8 = p.string();
+        const std::string open_utf8 = native.string();
 #endif
-            add_file(out, rel, open_utf8, algorithm);
-        }
+        add_file(out, rel, open_utf8, algorithm);
     }
-
     sort_manifest_files(out.files);
     if (!out.errors.empty() && out.exit_code == kExitOk) {
         out.exit_code = kExitNo;
