@@ -80,6 +80,9 @@ func FormatResult(report *core.LookupReport, quiet bool) string {
 	}
 	writeGroup("A")
 	writeGroup("AAAA")
+	writeGroup("MX")
+	writeGroup("TXT")
+	writeGroup("NS")
 	elapsed := time.Duration(report.ElapsedMs * float64(time.Millisecond)).Round(100 * time.Microsecond)
 	b.WriteString("elapsed: ")
 	b.WriteString(elapsed.String())

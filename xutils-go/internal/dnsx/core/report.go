@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.1.0"
+	Version     = "0.2.0"
 	CommandName = "dnsx"
 )
 
@@ -33,7 +33,8 @@ const (
 
 const DefaultTimeout = 5 * time.Second
 
-// Record 是一条 A 或 AAAA 地址（无 TTL：系统解析器不提供）。
+// Record 是一条 DNS 记录（无 TTL：系统解析器不提供）。
+// A/AAAA 的 Value 是 IP；MX 为 "<preference> <host>"；TXT 为文本；NS 为 host。
 type Record struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`

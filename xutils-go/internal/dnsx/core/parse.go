@@ -48,7 +48,8 @@ func ParseName(raw string) (string, *Error) {
 	return name, nil
 }
 
-// ParseTypes 解析 --type：仅 A / AAAA，逗号分隔、大小写不敏感、去重后稳定序 A 然后 AAAA。
+// ParseTypes 解析 --type：A / AAAA（可组合）或单独的 MX / TXT / NS。
+// 逗号分隔、大小写不敏感、去重后稳定序 A、AAAA、MX、TXT、NS。
 func ParseTypes(raw string) ([]string, *Error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -57,7 +58,7 @@ func ParseTypes(raw string) ([]string, *Error) {
 			Message: "--type 不能为空",
 		}
 	}
-	seenA, seenAAAA := false, false
+	seen := map[string]bool{}
 	for _, part := range strings.Split(s, ",") {
 		tok := strings.ToUpper(strings.TrimSpace(part))
 		if tok == "" {
@@ -67,28 +68,51 @@ func ParseTypes(raw string) ([]string, *Error) {
 			}
 		}
 		switch tok {
-		case "A":
-			seenA = true
-		case "AAAA":
-			seenAAAA = true
+		case "A", "AAAA", "MX", "TXT", "NS":
+			seen[tok] = true
 		default:
 			return nil, &Error{
 				Code:    CodeInvalidInput,
-				Message: fmt.Sprintf("--type 仅支持 A / AAAA，得到 %s", tok),
+				Message: fmt.Sprintf("--type 仅支持 A / AAAA / MX / TXT / NS，得到 %s", tok),
 			}
 		}
 	}
-	out := make([]string, 0, 2)
-	if seenA {
-		out = append(out, "A")
+	if err := validateTypeCombo(seen); err != nil {
+		return nil, err
 	}
-	if seenAAAA {
-		out = append(out, "AAAA")
+	out := make([]string, 0, 2)
+	for _, t := range []string{"A", "AAAA", "MX", "TXT", "NS"} {
+		if seen[t] {
+			out = append(out, t)
+		}
 	}
 	return out, nil
 }
 
-// NetworkFor 把查询类型映射为 net.Resolver.LookupIP 的 network：ip / ip4 / ip6。
+func validateTypeCombo(seen map[string]bool) *Error {
+	ip := seen["A"] || seen["AAAA"]
+	other := 0
+	for _, t := range []string{"MX", "TXT", "NS"} {
+		if seen[t] {
+			other++
+		}
+	}
+	if ip && other > 0 {
+		return &Error{
+			Code:    CodeInvalidInput,
+			Message: "--type 不能把 A/AAAA 与 MX/TXT/NS 组合",
+		}
+	}
+	if other > 1 {
+		return &Error{
+			Code:    CodeInvalidInput,
+			Message: "--type MX / TXT / NS 每次只能选一种",
+		}
+	}
+	return nil
+}
+
+// NetworkFor 把 A/AAAA 查询类型映射为 net.Resolver.LookupIP 的 network：ip / ip4 / ip6。
 func NetworkFor(types []string) string {
 	hasA, hasAAAA := false, false
 	for _, t := range types {
@@ -106,4 +130,19 @@ func NetworkFor(types []string) string {
 		return "ip4"
 	}
 	return "ip6"
+}
+
+// LookupKind 是 -v 查找摘要里的查询族：ip / ip4 / ip6 / mx / txt / ns。
+func LookupKind(types []string) string {
+	if len(types) == 1 {
+		switch types[0] {
+		case "MX":
+			return "mx"
+		case "TXT":
+			return "txt"
+		case "NS":
+			return "ns"
+		}
+	}
+	return NetworkFor(types)
 }

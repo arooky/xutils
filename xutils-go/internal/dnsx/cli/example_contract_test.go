@@ -10,7 +10,7 @@ import (
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
-// TestExampleContract 覆盖 --help 四条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具，不把公网当门禁。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_localhost", func(t *testing.T) {
@@ -38,7 +38,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.1.0" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.2.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -69,6 +69,23 @@ func TestExampleContract(t *testing.T) {
 		_, _, exit := runCLI("no-such-host.invalid")
 		if exit != core.ExitNotFound {
 			t.Skipf("本机 DNS 未对 .invalid 返回 NXDOMAIN（得到 %d），注入用例仍锁死", exit)
+		}
+	})
+
+	t.Run("example5_type_mx", func(t *testing.T) {
+		out, _, exit := runCLI("--type", "MX", "localhost")
+		switch exit {
+		case core.ExitOK:
+			if !strings.Contains(out, "MX:") {
+				t.Errorf("有 MX 时应有分组：%q", out)
+			}
+			if strings.Contains(out, "A:") || strings.Contains(out, "AAAA:") {
+				t.Errorf("--type MX 不应含 A/AAAA：%q", out)
+			}
+		case core.ExitNo, core.ExitNotFound:
+			// 本机 localhost 无 MX 或被当成 NXDOMAIN；不把公网当门禁
+		default:
+			t.Skipf("本机 --type MX localhost 得到 %d，注入用例仍锁死", exit)
 		}
 	})
 }

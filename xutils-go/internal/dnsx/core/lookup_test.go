@@ -152,3 +152,116 @@ func TestClassifyLookupErrCanceled(t *testing.T) {
 		t.Fatalf("cancel → %s %d", code, exit)
 	}
 }
+
+func TestLookupInjectedMX(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "localhost",
+		Types:   []string{"MX"},
+		Timeout: time.Second,
+		LookupMX: func(context.Context, string) ([]*net.MX, error) {
+			return []*net.MX{
+				{Host: "b.mail.localhost", Pref: 20},
+				{Host: "a.mail.localhost", Pref: 10},
+				{Host: "a.mail.localhost", Pref: 10},
+			}, nil
+		},
+	})
+	if out.ExitCode != ExitOK || len(out.Report.Records) != 2 {
+		t.Fatalf("MX 去重排序：%+v", out)
+	}
+	if out.Report.Types[0] != "MX" {
+		t.Fatalf("types=%v", out.Report.Types)
+	}
+	if out.Report.Records[0].Type != "MX" || out.Report.Records[0].Value != "10 a.mail.localhost" {
+		t.Fatalf("低 preference 在前：%+v", out.Report.Records)
+	}
+	if out.Report.Records[1].Value != "20 b.mail.localhost" {
+		t.Fatalf("第二条：%+v", out.Report.Records)
+	}
+}
+
+func TestLookupInjectedMXNoRecords(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "localhost",
+		Types:   []string{"MX"},
+		Timeout: time.Second,
+		LookupMX: func(context.Context, string) ([]*net.MX, error) {
+			return []*net.MX{}, nil
+		},
+	})
+	if out.ExitCode != ExitNo || out.Err == nil || out.Err.Code != CodeNoRecords {
+		t.Fatalf("应 no_records：%+v", out)
+	}
+}
+
+func TestLookupInjectedMXNXDOMAIN(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "no-such-host.invalid",
+		Types:   []string{"MX"},
+		Timeout: time.Second,
+		LookupMX: func(context.Context, string) ([]*net.MX, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "no-such-host.invalid", IsNotFound: true}
+		},
+	})
+	if out.ExitCode != ExitNotFound || out.Err == nil || out.Err.Code != CodeNotFound {
+		t.Fatalf("应 NXDOMAIN：%+v", out)
+	}
+}
+
+func TestLookupInjectedTXT(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "localhost",
+		Types:   []string{"TXT"},
+		Timeout: time.Second,
+		LookupTXT: func(context.Context, string) ([]string, error) {
+			return []string{"v=spf1 -all", "hello"}, nil
+		},
+	})
+	if out.ExitCode != ExitOK || len(out.Report.Records) != 2 {
+		t.Fatalf("TXT：%+v", out)
+	}
+	if out.Report.Records[0].Type != "TXT" || out.Report.Records[0].Value != "hello" {
+		t.Fatalf("TXT 升序：%+v", out.Report.Records)
+	}
+}
+
+func TestLookupInjectedNS(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "localhost",
+		Types:   []string{"NS"},
+		Timeout: time.Second,
+		LookupNS: func(context.Context, string) ([]*net.NS, error) {
+			return []*net.NS{{Host: "ns2.localhost"}, {Host: "ns1.localhost"}}, nil
+		},
+	})
+	if out.ExitCode != ExitOK || len(out.Report.Records) != 2 {
+		t.Fatalf("NS：%+v", out)
+	}
+	if out.Report.Records[0].Type != "NS" || out.Report.Records[0].Value != "ns1.localhost" {
+		t.Fatalf("NS 升序：%+v", out.Report.Records)
+	}
+}
+
+func TestLookupMXMustNotCallIP(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "localhost",
+		Types:   []string{"MX"},
+		Timeout: time.Second,
+		Lookup: func(context.Context, string, string) ([]net.IP, error) {
+			t.Fatal("MX 不得走 LookupIP")
+			return nil, nil
+		},
+		LookupMX: func(context.Context, string) ([]*net.MX, error) {
+			return []*net.MX{{Host: "mail.localhost", Pref: 10}}, nil
+		},
+	})
+	if out.ExitCode != ExitOK {
+		t.Fatalf("MX：%+v", out)
+	}
+}

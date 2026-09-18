@@ -12,16 +12,36 @@ import (
 	"time"
 )
 
-// LookupFunc 可注入的查找；nil 时使用 net.DefaultResolver.LookupIP。DNS 是 I/O，测试必须注入或夹具化。
+// LookupFunc 可注入的 A/AAAA 查找；nil 时使用 net.DefaultResolver.LookupIP。DNS 是 I/O，测试必须注入或夹具化。
 type LookupFunc func(ctx context.Context, network, host string) ([]net.IP, error)
+
+// LookupMXFunc 可注入的 MX 查找。
+type LookupMXFunc func(ctx context.Context, name string) ([]*net.MX, error)
+
+// LookupTXTFunc 可注入的 TXT 查找。
+type LookupTXTFunc func(ctx context.Context, name string) ([]string, error)
+
+// LookupNSFunc 可注入的 NS 查找。
+type LookupNSFunc func(ctx context.Context, name string) ([]*net.NS, error)
+
+// Lookups 把可注入的系统解析器入口收在一处；零值字段走 DefaultResolver。
+type Lookups struct {
+	IP  LookupFunc
+	MX  LookupMXFunc
+	TXT LookupTXTFunc
+	NS  LookupNSFunc
+}
 
 // Options 是一次查找的输入。
 type Options struct {
-	Name    string
-	Types   []string
-	Timeout time.Duration
-	Now     func() time.Time
-	Lookup  LookupFunc
+	Name      string
+	Types     []string
+	Timeout   time.Duration
+	Now       func() time.Time
+	Lookup    LookupFunc
+	LookupMX  LookupMXFunc
+	LookupTXT LookupTXTFunc
+	LookupNS  LookupNSFunc
 }
 
 // Outcome 是一次查找的结果。
@@ -35,15 +55,23 @@ func defaultLookup(ctx context.Context, network, host string) ([]net.IP, error) 
 	return net.DefaultResolver.LookupIP(ctx, network, host)
 }
 
+func defaultLookupMX(ctx context.Context, name string) ([]*net.MX, error) {
+	return net.DefaultResolver.LookupMX(ctx, name)
+}
+
+func defaultLookupTXT(ctx context.Context, name string) ([]string, error) {
+	return net.DefaultResolver.LookupTXT(ctx, name)
+}
+
+func defaultLookupNS(ctx context.Context, name string) ([]*net.NS, error) {
+	return net.DefaultResolver.LookupNS(ctx, name)
+}
+
 // Lookup 执行一次系统 DNS 解析（设计文档 §2.3）。
 func Lookup(ctx context.Context, opts Options) Outcome {
 	now := opts.Now
 	if now == nil {
 		now = time.Now
-	}
-	lookup := opts.Lookup
-	if lookup == nil {
-		lookup = defaultLookup
 	}
 	timeout := opts.Timeout
 	if timeout <= 0 {
@@ -65,7 +93,7 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	ips, err := lookup(lookupCtx, NetworkFor(types), opts.Name)
+	recs, err := lookupRecords(lookupCtx, opts, types)
 	elapsed := now().Sub(start)
 	if elapsed < 0 {
 		elapsed = 0
@@ -95,7 +123,7 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 		}
 	}
 
-	report.Records = classifyRecords(ips, types)
+	report.Records = recs
 	if len(report.Records) == 0 {
 		return Outcome{
 			Report: report,
@@ -107,6 +135,52 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 		}
 	}
 	return Outcome{Report: report, ExitCode: ExitOK}
+}
+
+func lookupRecords(ctx context.Context, opts Options, types []string) ([]Record, error) {
+	if len(types) == 1 {
+		switch types[0] {
+		case "MX":
+			fn := opts.LookupMX
+			if fn == nil {
+				fn = defaultLookupMX
+			}
+			mxs, err := fn(ctx, opts.Name)
+			if err != nil {
+				return nil, err
+			}
+			return classifyMX(mxs), nil
+		case "TXT":
+			fn := opts.LookupTXT
+			if fn == nil {
+				fn = defaultLookupTXT
+			}
+			txts, err := fn(ctx, opts.Name)
+			if err != nil {
+				return nil, err
+			}
+			return classifyTXT(txts), nil
+		case "NS":
+			fn := opts.LookupNS
+			if fn == nil {
+				fn = defaultLookupNS
+			}
+			nss, err := fn(ctx, opts.Name)
+			if err != nil {
+				return nil, err
+			}
+			return classifyNS(nss), nil
+		}
+	}
+	lookup := opts.Lookup
+	if lookup == nil {
+		lookup = defaultLookup
+	}
+	ips, err := lookup(ctx, NetworkFor(types), opts.Name)
+	if err != nil {
+		return nil, err
+	}
+	return classifyRecords(ips, types), nil
 }
 
 func classifyRecords(ips []net.IP, types []string) []Record {
@@ -157,6 +231,81 @@ func classifyRecords(ips []net.IP, types []string) []Record {
 		if recs[i].Type != recs[j].Type {
 			return recs[i].Type == "A"
 		}
+		return recs[i].Value < recs[j].Value
+	})
+	return recs
+}
+
+func classifyMX(mxs []*net.MX) []Record {
+	type item struct {
+		pref uint16
+		host string
+		val  string
+	}
+	var items []item
+	seen := make(map[string]struct{})
+	for _, mx := range mxs {
+		if mx == nil {
+			continue
+		}
+		host := strings.TrimSpace(mx.Host)
+		if host == "" {
+			continue
+		}
+		val := fmt.Sprintf("%d %s", mx.Pref, host)
+		if _, ok := seen[val]; ok {
+			continue
+		}
+		seen[val] = struct{}{}
+		items = append(items, item{pref: mx.Pref, host: host, val: val})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].pref != items[j].pref {
+			return items[i].pref < items[j].pref
+		}
+		return items[i].host < items[j].host
+	})
+	recs := make([]Record, 0, len(items))
+	for _, it := range items {
+		recs = append(recs, Record{Type: "MX", Value: it.val})
+	}
+	return recs
+}
+
+func classifyTXT(txts []string) []Record {
+	var recs []Record
+	seen := make(map[string]struct{})
+	for _, s := range txts {
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		recs = append(recs, Record{Type: "TXT", Value: s})
+	}
+	sort.Slice(recs, func(i, j int) bool {
+		return recs[i].Value < recs[j].Value
+	})
+	return recs
+}
+
+func classifyNS(nss []*net.NS) []Record {
+	var recs []Record
+	seen := make(map[string]struct{})
+	for _, ns := range nss {
+		if ns == nil {
+			continue
+		}
+		host := strings.TrimSpace(ns.Host)
+		if host == "" {
+			continue
+		}
+		if _, ok := seen[host]; ok {
+			continue
+		}
+		seen[host] = struct{}{}
+		recs = append(recs, Record{Type: "NS", Value: host})
+	}
+	sort.Slice(recs, func(i, j int) bool {
 		return recs[i].Value < recs[j].Value
 	})
 	return recs

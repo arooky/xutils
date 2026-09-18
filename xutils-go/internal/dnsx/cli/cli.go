@@ -41,10 +41,10 @@ func StderrIsTTY() bool {
 
 // Run 装配 flag、校验、调度一次查找，返回进程退出码。
 func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
-	return run(args, stdout, stderr, stderrIsTTY, nil)
+	return run(args, stdout, stderr, stderrIsTTY, core.Lookups{})
 }
 
-func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookup core.LookupFunc) int {
+func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core.Lookups) int {
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -92,14 +92,17 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookup core.
 	}()
 
 	if !quiet && opts.Verbose >= 1 {
-		output.WriteProgress(stderr, output.FormatLookup(core.NetworkFor(types), name, timeout), output.KindInfo, color)
+		output.WriteProgress(stderr, output.FormatLookup(core.LookupKind(types), name, timeout), output.KindInfo, color)
 	}
 
 	outcome := core.Lookup(ctx, core.Options{
-		Name:    name,
-		Types:   types,
-		Timeout: timeout,
-		Lookup:  lookup,
+		Name:      name,
+		Types:     types,
+		Timeout:   timeout,
+		Lookup:    lookups.IP,
+		LookupMX:  lookups.MX,
+		LookupTXT: lookups.TXT,
+		LookupNS:  lookups.NS,
 	})
 	if outcome.ExitCode == core.ExitInterrupted {
 		return core.ExitCodeForSignal(os.Interrupt)
@@ -117,9 +120,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SortFlags = false
 
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "5s", "单次查找墙钟（必须 > 0）")
-	fs.StringVar(&opts.Type, "type", "A,AAAA", "查询类型（A、AAAA 或 A,AAAA）")
+	fs.StringVar(&opts.Type, "type", "A,AAAA", "查询类型（A、AAAA、MX、TXT、NS；默认 A,AAAA）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
-	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个 IP）")
+	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个记录值）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")

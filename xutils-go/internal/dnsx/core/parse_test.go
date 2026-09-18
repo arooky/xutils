@@ -70,11 +70,29 @@ func TestParseTypes(t *testing.T) {
 	if err != nil || len(got) != 2 {
 		t.Fatalf("去重：%v %v", got, err)
 	}
+	got, err = ParseTypes("mx")
+	if err != nil || len(got) != 1 || got[0] != "MX" {
+		t.Fatalf("mx → %v %v", got, err)
+	}
+	got, err = ParseTypes("TXT")
+	if err != nil || len(got) != 1 || got[0] != "TXT" {
+		t.Fatalf("TXT → %v %v", got, err)
+	}
+	got, err = ParseTypes("NS,ns")
+	if err != nil || len(got) != 1 || got[0] != "NS" {
+		t.Fatalf("NS 去重：%v %v", got, err)
+	}
 	if _, err = ParseTypes(""); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("空 type 应失败")
 	}
-	if _, err = ParseTypes("MX"); err == nil || err.Code != CodeInvalidInput {
-		t.Fatal("MX 应失败")
+	if _, err = ParseTypes("SOA"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("SOA 应失败")
+	}
+	if _, err = ParseTypes("A,MX"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("A,MX 应失败")
+	}
+	if _, err = ParseTypes("MX,TXT"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("MX,TXT 应失败")
 	}
 	if _, err = ParseTypes("A,"); err == nil {
 		t.Fatal("空段应失败")
@@ -91,5 +109,21 @@ func TestNetworkFor(t *testing.T) {
 	}
 	if NetworkFor([]string{"AAAA"}) != "ip6" {
 		t.Fatal("仅 AAAA 应为 ip6")
+	}
+}
+
+func TestLookupKind(t *testing.T) {
+	t.Parallel()
+	if LookupKind([]string{"A", "AAAA"}) != "ip" {
+		t.Fatal("双栈")
+	}
+	if LookupKind([]string{"MX"}) != "mx" {
+		t.Fatal("mx")
+	}
+	if LookupKind([]string{"TXT"}) != "txt" {
+		t.Fatal("txt")
+	}
+	if LookupKind([]string{"NS"}) != "ns" {
+		t.Fatal("ns")
 	}
 }

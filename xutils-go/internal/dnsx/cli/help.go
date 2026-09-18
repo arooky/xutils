@@ -5,7 +5,7 @@ package cli
 const helpHeader = `dnsx — 一次系统 DNS 解析解释器
 
 对用户明确指定的主机名做一次系统 DNS 解析（默认 A 与 AAAA，并报告耗时）。
-不是 dig/nslookup 全家桶；立刻查一次并给出退出码。
+--type 可改为 MX / TXT / NS。不是 dig/nslookup 全家桶；立刻查一次并给出退出码。
 
 用法：
   dnsx [选项] <name>
@@ -19,7 +19,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.1.0","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.2.0","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
@@ -28,6 +28,10 @@ const helpExamples = `示例：
   # NXDOMAIN（RFC 2606 .invalid）
   dnsx no-such-host.invalid
   #   退出码 4
+
+  # 仅查询 MX（本机 localhost 通常无 MX）
+  dnsx --type MX localhost
+  #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
 
 退出码：
   0 至少一条所求类型记录

@@ -20,7 +20,13 @@ func runCLI(args ...string) (stdout, stderr string, exit int) {
 
 func runInjected(lookup core.LookupFunc, args ...string) (stdout, stderr string, exit int) {
 	var out, errb bytes.Buffer
-	exit = run(args, &out, &errb, false, lookup)
+	exit = run(args, &out, &errb, false, core.Lookups{IP: lookup})
+	return out.String(), errb.String(), exit
+}
+
+func runInjectedLookups(lookups core.Lookups, args ...string) (stdout, stderr string, exit int) {
+	var out, errb bytes.Buffer
+	exit = run(args, &out, &errb, false, lookups)
 	return out.String(), errb.String(), exit
 }
 
@@ -34,13 +40,14 @@ func TestHelpAndVersion(t *testing.T) {
 		"dnsx --json localhost",
 		"dnsx --type A localhost",
 		"dnsx no-such-host.invalid",
+		"dnsx --type MX localhost",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.1.0" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.2.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -58,7 +65,8 @@ func TestUsageErrors(t *testing.T) {
 		{"zero timeout", []string{"--timeout", "0s", "localhost"}, core.ExitUsage, core.CodeUsageError},
 		{"neg timeout", []string{"--timeout", "-1s", "localhost"}, core.ExitUsage, core.CodeUsageError},
 		{"bad duration", []string{"--timeout", "xyz", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
-		{"bad type", []string{"--type", "MX", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"bad type", []string{"--type", "SOA", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"mixed type", []string{"--type", "A,MX", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"url name", []string{"http://example.com"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"space name", []string{"foo bar"}, core.ExitInvalidInput, core.CodeInvalidInput},
 	}
@@ -112,7 +120,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.1.0" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.2.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -147,5 +155,62 @@ func TestJSONTimeoutInjected(t *testing.T) {
 	}
 	if env.OK || env.Error == nil || env.Error.Code != core.CodeTimeout {
 		t.Fatalf("%+v", env)
+	}
+}
+
+func TestJSONMXInjected(t *testing.T) {
+	out, _, exit := runInjectedLookups(core.Lookups{
+		MX: func(context.Context, string) ([]*net.MX, error) {
+			return []*net.MX{{Host: "mail.localhost", Pref: 10}}, nil
+		},
+	}, "--json", "--type", "MX", "localhost")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Result == nil || len(env.Result.Records) != 1 {
+		t.Fatalf("%+v", env)
+	}
+	if env.Result.Types[0] != "MX" || env.Result.Records[0].Value != "10 mail.localhost" {
+		t.Fatalf("mx record=%+v", env.Result)
+	}
+}
+
+func TestJSONTXTInjected(t *testing.T) {
+	out, _, exit := runInjectedLookups(core.Lookups{
+		TXT: func(context.Context, string) ([]string, error) {
+			return []string{"v=spf1 -all"}, nil
+		},
+	}, "--json", "--type", "txt", "localhost")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.Records[0].Type != "TXT" || env.Result.Records[0].Value != "v=spf1 -all" {
+		t.Fatalf("%+v", env.Result)
+	}
+}
+
+func TestJSONNSInjected(t *testing.T) {
+	out, _, exit := runInjectedLookups(core.Lookups{
+		NS: func(context.Context, string) ([]*net.NS, error) {
+			return []*net.NS{{Host: "ns.localhost"}}, nil
+		},
+	}, "--json", "--type", "NS", "localhost")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.Records[0].Type != "NS" || env.Result.Records[0].Value != "ns.localhost" {
+		t.Fatalf("%+v", env.Result)
 	}
 }

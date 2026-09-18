@@ -1465,12 +1465,12 @@ if ($needDnsx) {
     Invoke-Case -Name '--version 输出' -Exe $Dnsx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'dnsx 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'dnsx 0.2.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Dnsx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'dnsx localhost' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'dnsx localhost' -and $r.StdOut -match '--type MX' }
 
     Invoke-Case -Name 'localhost 解析' -Exe $Dnsx -Expect 0 `
         -CliArgs @('localhost') `
@@ -1484,6 +1484,16 @@ if ($needDnsx) {
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'dnsx' -and $o.command -eq 'dnsx' -and
                 $null -ne $o.result.records -and $o.result.records.Count -gt 0
+        }
+
+    Invoke-Case -Name '--json --type mx localhost' -Exe $Dnsx -Expect 0,1,4 `
+        -CliArgs @('--json', '--type', 'mx', 'localhost') `
+        -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
+        -Note '本机 localhost MX 可能无记录或 NXDOMAIN；不把公网当门禁' `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.tool -eq 'dnsx' -and $o.command -eq 'dnsx' -and $o.version -eq '0.2.0' -and
+                $null -ne $o.result -and @($o.result.types) -contains 'MX'
         }
 }
 

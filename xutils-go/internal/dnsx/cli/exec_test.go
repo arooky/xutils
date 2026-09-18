@@ -42,7 +42,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.1.0" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.2.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -58,5 +58,28 @@ func TestExec_Localhost(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "elapsed:") {
 		t.Errorf("stdout=%q", out.String())
+	}
+}
+
+func TestExec_TypeMXLocalhost(t *testing.T) {
+	bin := buildDnsx(t)
+	cmd := exec.Command(bin, "--type", "MX", "localhost")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("启动失败：%v out=%q err=%q", err, out.String(), errb.String())
+		}
+		code = ee.ExitCode()
+	}
+	switch code {
+	case 0, 1, 4:
+		// 本机可重复；不把公网当门禁
+	default:
+		t.Skipf("本机 --type MX localhost 得到 %d out=%q err=%q", code, out.String(), errb.String())
 	}
 }

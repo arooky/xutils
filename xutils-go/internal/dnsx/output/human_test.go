@@ -31,6 +31,26 @@ func TestFormatResult(t *testing.T) {
 	}
 }
 
+func TestFormatResultMX(t *testing.T) {
+	t.Parallel()
+	rep := &core.LookupReport{
+		Name:      "localhost",
+		Types:     []string{"MX"},
+		Records:   []core.Record{{Type: "MX", Value: "10 mail.localhost"}},
+		ElapsedMs: 1.2,
+	}
+	got := FormatResult(rep, false)
+	if !strings.Contains(got, "MX:\n  10 mail.localhost") {
+		t.Fatalf("MX 分组：%q", got)
+	}
+	if strings.Contains(got, "A:") {
+		t.Fatalf("不应有 A：%q", got)
+	}
+	if FormatResult(rep, true) != "10 mail.localhost" {
+		t.Fatalf("quiet MX：%q", FormatResult(rep, true))
+	}
+}
+
 func TestFormatResultEmptyQuiet(t *testing.T) {
 	t.Parallel()
 	rep := &core.LookupReport{Name: "x", Records: []core.Record{}, ElapsedMs: 3}
