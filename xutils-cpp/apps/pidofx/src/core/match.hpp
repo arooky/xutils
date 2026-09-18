@@ -9,6 +9,7 @@ namespace pidofx::core {
 
 struct ProcessRecord {
     std::uint32_t pid = 0;
+    std::uint32_t ppid = 0;
     std::string name;
     std::string command_line;
 };

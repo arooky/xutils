@@ -162,7 +162,7 @@ std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
 
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent) {
     Snapshot s;
     s.platform = "windows";
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -186,6 +186,9 @@ Snapshot take_snapshot(bool with_command_line) {
     do {
         ProcessRecord r;
         r.pid = pe.th32ProcessID;
+        if (with_parent) {
+            r.ppid = pe.th32ParentProcessID;
+        }
         r.name = wide_to_utf8(pe.szExeFile);
         s.processes.push_back(std::move(r));
     } while (Process32NextW(snap, &pe));

@@ -1,20 +1,20 @@
 # pidofx — 按进程名列出匹配 PID
 
-> 状态：v0.2 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.2.0 · 日期：2026-09-18
+> 状态：v0.3 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.3.0 · 日期：2026-09-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> v0.1 已发布 **按名查进程列表**。v0.2 只做 **`--command-line`**：匹配或在 `-v` 下展示 cmdline。Windows 用 Toolhelp 枚举 + WMI 只读命令行；Linux 读 `/proc/<pid>/cmdline`。禁止假装同一 syscall。只读，不杀进程。不做 `--port`（那是 ownx 的领域）。
+> v0.2 已发布 **`--command-line`**。v0.3 把 **`--parent`** 从 §10 升格为本版定稿：每个匹配进程附带 ppid。缺省不加该 flag 时人类轨与 JSON 进程对象形状与 v0.2 相同（仅 envelope `version` 升为 `0.3.0`）。Windows 用 Toolhelp `th32ParentProcessID`；Linux 读 `/proc/<pid>/stat` 的 ppid 字段。禁止假装同一 syscall。只读，不杀进程。不做 `--port`（那是 ownx 的领域）、`--paths`、启动时间/内存表、macOS `libproc`、组树（归 proctree）。
 > 与 proctree 分界：proctree 出树（已有 `--name` 出子树）；pidofx 出扁平 PID 列表，不复制成第二棵树。
 > CMake 根与 `release-cpp.yml` 的 `pidofx-v*` 已接入（§9.2）。本版不新增 vcpkg 依赖。
 
 ## 1. 一句话定位
 
-pidofx 按进程名列出本次快照里匹配的 PID（可选附名称与命令行）；**只读，不杀进程、不改优先级、不组树**。v0.2 起可选 `--command-line`：按 cmdline 子串匹配，并在 `-v` 下展示。
+pidofx 按进程名列出本次快照里匹配的 PID（可选附名称、命令行、父 PID）；**只读，不杀进程、不改优先级、不组树**。v0.3 起可选 `--parent`：每个命中附带 ppid。
 
 核心边界（防止功能膨胀）：
 
-- 只做「枚举进程 + 按名（及可选 cmdline）过滤 + 列出 PID」，不做 kill / 端口映射 / 路径 / 父进程 / 句柄 / 模块（那是 ownx / 后续版本，§6）。
+- 只做「枚举进程 + 按名（及可选 cmdline）过滤 + 列出 PID（及可选 ppid）」，不做 kill / 端口映射 / 路径 / 句柄 / 模块（那是 ownx / 后续版本，§6）。
 - 输出是**一次快照**：Windows Toolhelp 快照近似一致；Linux `/proc` 枚举非原子（消失的 PID 跳过）。
-- 与 proctree 分工：proctree 展示父子树；pidofx 按名查扁平列表。禁止把 `--name` 子树复制进本工具。
+- 与 proctree 分工：proctree 展示父子树；pidofx 按名查扁平列表。禁止把 `--name` 子树复制进本工具。`--parent` 只附带数字 ppid，不展开祖先链、不组树。
 - 与 ownx 分工：ownx 按监听端口或打开的文件反查进程。禁止把 `--port` 塞进 pidofx。
 - 人类默认轨一行一个 PID（管道友好）。经典 Linux `pidof` 用空格分隔同一行；本工具不模仿该格式。
 
@@ -24,9 +24,9 @@ pidofx 按进程名列出本次快照里匹配的 PID（可选附名称与命令
 pidofx <name>... [options]
 ```
 
-入口形态论证（conventions §1.1）：pidofx 只有一个核心动作——「按名列出匹配进程」。参数是名词（进程名），选项是修饰（`--json`、`-v`、`--command-line`）。做成 `pidofx list` 子命令会把尚未批准的 kill 升格进命令面。故采用**平坦式**。
+入口形态论证（conventions §1.1）：pidofx 只有一个核心动作——「按名列出匹配进程」。参数是名词（进程名），选项是修饰（`--json`、`-v`、`--command-line`、`--parent`）。做成 `pidofx list` 子命令会把尚未批准的 kill 升格进命令面。故采用**平坦式**。
 
-对标：Linux `pidof`、`pgrep -f` / `pgrep -l`、PowerShell `Get-Process -Name`、`Get-CimInstance Win32_Process`。xutils 侧做成双轨输出；本版不做端口、路径、父进程。
+对标：Linux `pidof`、`pgrep -f` / `pgrep -l`、PowerShell `Get-Process -Name`、`Get-CimInstance Win32_Process`。xutils 侧做成双轨输出；本版不做端口、路径、组树。
 
 JSON envelope 的 `command` 字段恒为工具名 `pidofx`（对齐 sizex / timex / proctree 平坦式惯例）。
 
@@ -35,20 +35,21 @@ JSON envelope 的 `command` 字段恒为工具名 `pidofx`（对齐 sizex / time
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | v0.1（已发布） | 平坦式；一个或多个进程名；Windows Toolhelp + Linux `/proc/comm`；双轨；`-v` 附名称 | 最小可用集；已实现、合入 master 并以 `pidofx-v0.1.0` 打标签发布 |
-| **v0.2（本版）** | `--command-line`：名字或 cmdline 子串匹配；`-v` 展示 cmdline；Windows WMI `Win32_Process.CommandLine`；Linux `/proc/<pid>/cmdline` | 本文档定稿范围；无该 flag 时行为与 v0.1 相同（envelope `version` 升为 `0.2.0`） |
-| v0.3+（扩展，仅记录不实现） | `--port`（归 ownx）、`--paths`、`--parent`、启动时间 / 内存、macOS `libproc` | 见 §10 |
+| v0.2（已发布） | `--command-line`：名字或 cmdline 子串匹配；`-v` 展示 cmdline；Windows WMI `Win32_Process.CommandLine`；Linux `/proc/<pid>/cmdline` | 已实现、合入 master 并以 `pidofx-v0.2.0` 打标签发布（本版不覆盖） |
+| **v0.3（本版）** | `--parent`：每个匹配进程附带 ppid；Windows Toolhelp `th32ParentProcessID`；Linux `/proc/<pid>/stat` | 本文档定稿范围；无该 flag 时人类轨与 JSON 进程对象形状与 v0.2 相同（envelope `version` 升为 `0.3.0`） |
+| v0.4+（扩展，仅记录不实现） | `--port`（归 ownx）、`--paths`、启动时间 / 内存、macOS `libproc`、杀进程、组树（归 proctree） | 见 §10 |
 
-v0.2 兼容说明：不传 `--command-line` 时，名字匹配、人类默认一行 PID、`-v` 的 `pid<TAB>name`、JSON 进程对象仅 `pid`/`name`（不出现 `command_line` 键）与 v0.1 相同。后续扩展**不得**把 `--port` 做成 pidofx 的领域。
+v0.3 兼容说明：不传 `--parent` 时，名字匹配、人类默认一行 PID、`-v` 的 `pid<TAB>name`、JSON 进程对象仅 `pid`/`name`（无 `--command-line` 时不出现 `command_line` 键，且**不出现 `ppid` 键**）与 v0.2 相同。后续扩展**不得**把 `--port` 做成 pidofx 的领域，也不得把组树复制进本工具。
 
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `QueryResult` |
-| `-q, --quiet` | 只输出结果本身：人类轨一行一个 PID。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 详细模式：无 `--command-line` 时每行 `pid<TAB>name`；有 `--command-line` 时每行 `pid<TAB>name<TAB>command_line`（第三列可空）。可叠加 `-vv`：stderr 追加 `match_count=<n> platform=<...>`。stdout 结果轨不受 `-vv` 影响 |
+| `-q, --quiet` | 只输出结果本身：人类轨一行一个 PID。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先**；有 `--parent` 时也不打印 ppid |
+| `-v, --verbose` | 详细模式：无 `--command-line` 时每行 `pid<TAB>name`；有 `--parent` 时 ppid 紧挨 PID（见 §2.2.2）。可叠加 `-vv`：stderr 追加 `match_count=<n> platform=<...>`。stdout 结果轨不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `-v` 行的 `name`，无色时仍打印 name，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `pidofx 0.2.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `pidofx 0.3.0` |
 
 **不提供 `--dry-run`**：pidofx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -84,13 +85,35 @@ v0.2 兼容说明：不传 `--command-line` 时，名字匹配、人类默认一
 - **Windows** cmdline 子串：**ASCII 大小写不敏感**（与 `name_matches` 的 ASCII 折叠一致，不做完整 Unicode case fold）。
 - **Linux** cmdline 子串：**大小写敏感**。
 - 读不到的 cmdline 视为空字符串 `""`：不走子串命中，名字仍可命中。
-- 人类默认轨仍一行一个 PID（管道友好）。
-- **仅 `-v` 且未 `-q`**：每行 `pid<TAB>name<TAB>command_line`（第三列可空）。
+- 人类默认轨仍一行一个 PID（管道友好）。有 `--parent` 时见 §2.2.2。
+- **仅 `-v` 且未 `-q`**：每行 `pid<TAB>name<TAB>command_line`（第三列可空）；有 `--parent` 时见 §2.2.2。
 - JSON 每个 process **增加** `command_line`（string；读不到为 `""`）。
 
 无该 flag 时不读取 cmdline；JSON 进程对象不出现 `command_line` 键。
 
 `--command-line` 后面的非 option 词仍是位置参数进程名（例如 `pidofx --command-line foo` 表示查询 `foo`，不是给 flag 取值）。
+
+### 2.2.2 `--parent`（v0.3）
+
+| Flag | 说明 |
+|------|------|
+| `--parent` | 布尔 flag，无短 flag、不取值。无配对 `--no-parent`。不参与匹配，只附加展示字段 |
+
+有该 flag 时：
+
+- 每个命中进程附带 **ppid**（父进程 ID）。不按 ppid 过滤，不展开祖先，不组树。
+- **Windows**：Toolhelp `PROCESSENTRY32W.th32ParentProcessID`（与 pid/name 同一次快照，无额外 I/O）。
+- **Linux**：读 `/proc/<pid>/stat`，按内核格式解析括号后的 ppid 字段。读失败或进程已消失则 `ppid=0`，该进程若已有 `comm` 仍可按名命中。
+- **人类默认轨**（未 `-v`、未 `-q`）：每行 `pid<TAB>ppid`。
+- **仅 `-v` 且未 `-q`**：
+  - 无 `--command-line`：`pid<TAB>ppid<TAB>name`
+  - 有 `--command-line`：`pid<TAB>ppid<TAB>name<TAB>command_line`（第四列可空）
+- **`-q` 优先**：即使有 `--parent` 也只印 PID。
+- JSON 每个 process **增加** `ppid`（uint32，始终出现，非 null）。写死为省略/null 二选一中的「有 flag 才出现、值为整数」：无 `--parent` 时**不得**出现 `ppid` 键。
+
+无该 flag 时不把 ppid 写入输出；JSON 进程对象不出现 `ppid` 键。Windows 仍可在快照结构里带上该字段，但两轨都不得打印。Linux 无该 flag 时不读 `/proc/<pid>/stat`。
+
+`--parent` 后面的非 option 词仍是位置参数进程名（例如 `pidofx --parent foo` 表示查询 `foo`）。
 
 ### 2.3 人类轨
 
@@ -101,10 +124,22 @@ v0.2 兼容说明：不传 `--command-line` 时，名字匹配、人类默认一
 9012
 ```
 
-`-v` 示例（无 `--command-line`）：
+`-v` 示例（无 `--command-line`、无 `--parent`）：
 
 ```
 6240	pidofx.exe
+```
+
+`--parent` 示例（无 `-v`）：
+
+```
+6240	4120
+```
+
+`-v --parent` 示例：
+
+```
+6240	4120	pidofx.exe
 ```
 
 `-v --command-line` 示例：
@@ -113,15 +148,21 @@ v0.2 兼容说明：不传 `--command-line` 时，名字匹配、人类默认一
 6240	pidofx.exe	"C:\...\pidofx.exe" --command-line pidofx
 ```
 
+`-v --parent --command-line` 示例：
+
+```
+6240	4120	pidofx.exe	"C:\...\pidofx.exe" --parent --command-line pidofx
+```
+
 规则：
 
-- `-q`：与默认相同，一行一个 PID；并抑制 `-vv` 写到 stderr 的摘要；有 `--command-line` 时也不打印 cmdline。
+- `-q`：与默认相同，一行一个 PID；并抑制 `-vv` 写到 stderr 的摘要；有 `--command-line` / `--parent` 时也不打印额外列。
 - 失败（退出码 2/3/5，以及零匹配的 1）：人类轨不写 stdout；错误写 stderr。`--json` 仍输出 envelope。
 - 不把颜色当作唯一信息。
 
 ### 2.4 stdin
 
-不适用。v0.2 不从 stdin 读名字列表。见 §6。
+不适用。v0.3 不从 stdin 读名字列表。见 §6。
 
 ### 2.5 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -139,7 +180,7 @@ pidofx pidofx
 
 ```bash
 pidofx --json pidofx
-# → stdout: 单个 JSON envelope（§4.1），tool=pidofx，ok=true，result.platform 为 windows 或 linux，processes 至少一项，进程对象无 command_line 键
+# → stdout: 单个 JSON envelope（§4.1），tool=pidofx，ok=true，result.platform 为 windows 或 linux，processes 至少一项，进程对象无 command_line 键、无 ppid 键
 # → 退出码 0
 ```
 
@@ -155,7 +196,23 @@ pidofx --command-line pidofx
 
 ```bash
 pidofx --json --command-line pidofx
-# → stdout: envelope 同示例 2，且每个 process 含 command_line 字符串（读不到则为 ""）
+# → stdout: envelope 同示例 2，且每个 process 含 command_line 字符串（读不到则为 ""），仍无 ppid 键
+# → 退出码 0
+```
+
+示例 5 — 附带 ppid：
+
+```bash
+pidofx --parent pidofx
+# → stdout: 至少一行 `pid<TAB>ppid`（两列均为十进制整数）
+# → 退出码 0
+```
+
+示例 6 — JSON 带 ppid：
+
+```bash
+pidofx --json --parent pidofx
+# → stdout: envelope 同示例 2，且每个 process 含 ppid（uint32，非 null）；无 command_line 键
 # → 退出码 0
 ```
 
@@ -169,12 +226,12 @@ pidofx --json --command-line pidofx
 | 1 | 一般性失败 / 结果为否 | 零匹配（`no_match`） |
 | 2 | 用法错误 | 未知 flag、缺少进程名 |
 | 3 | 输入无效 | 空名字；macOS 等非目标平台（`unsupported_platform`） |
-| 4 | 资源不存在 | v0.2 不按 PID 查询，此码不会出现 |
-| 5 | 权限不足 | 快照本身失败（Toolhelp `CreateToolhelp32Snapshot` 失败，或无法读 `/proc`）。WMI / 单 PID cmdline 读失败**不**触发本码 |
-| 10-63 | 工具自定义 | 暂无占用（v0.2 不占用自定义段） |
-| 124 | 超时 | 预留（v0.2 无超时控制，此码不会出现） |
+| 4 | 资源不存在 | v0.3 不按 PID 查询，此码不会出现 |
+| 5 | 权限不足 | 快照本身失败（Toolhelp `CreateToolhelp32Snapshot` 失败，或无法读 `/proc`）。WMI / 单 PID cmdline 或 `/proc/<pid>/stat` 读失败**不**触发本码 |
+| 10-63 | 工具自定义 | 暂无占用（v0.3 不占用自定义段） |
+| 124 | 超时 | 预留（v0.3 无超时控制，此码不会出现） |
 
-v0.2 实际可能出现的退出码：**0、1、2、3、5**（本机 Windows 实跑覆盖 0/1/2/3；5 若无法构造则测试 skip 并注明；macOS 的 3 仅在该平台出现）。
+v0.3 实际可能出现的退出码：**0、1、2、3、5**（本机 Windows 实跑覆盖 0/1/2/3；5 若无法构造则测试 skip 并注明；macOS 的 3 仅在该平台出现）。
 
 报错策略：
 
@@ -187,12 +244,12 @@ v0.2 实际可能出现的退出码：**0、1、2、3、5**（本机 Windows 实
 
 envelope 结构固定（conventions §3.2），字段一律 snake_case。`command` 恒为 `pidofx`。
 
-成功示例（对应 §2.5 示例 2，processes 已截断；无 `--command-line`，进程对象无 `command_line`）：
+成功示例（对应 §2.5 示例 2，processes 已截断；无 `--command-line`、无 `--parent`，进程对象无 `command_line` / `ppid`）：
 
 ```json
 {
   "tool": "pidofx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -207,12 +264,12 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 }
 ```
 
-成功示例（对应 §2.5 示例 4，有 `--command-line`）：
+成功示例（对应 §2.5 示例 4，有 `--command-line`、无 `--parent`）：
 
 ```json
 {
   "tool": "pidofx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -227,12 +284,32 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 }
 ```
 
+成功示例（对应 §2.5 示例 6，有 `--parent`、无 `--command-line`）：
+
+```json
+{
+  "tool": "pidofx",
+  "version": "0.3.0",
+  "command": "pidofx",
+  "ok": true,
+  "result": {
+    "platform": "windows",
+    "queries": ["pidofx"],
+    "match_count": 1,
+    "processes": [
+      { "pid": 6240, "name": "pidofx.exe", "ppid": 4120 }
+    ]
+  },
+  "error": null
+}
+```
+
 出错示例 — 零匹配（退出码 1）：
 
 ```json
 {
   "tool": "pidofx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "pidofx",
   "ok": false,
   "result": null,
@@ -260,8 +337,9 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | `pid` | uint32 | 始终出现，非 null |
 | `name` | string | 始终出现。Windows `szExeFile` / Linux `comm`（去尾部换行） |
 | `command_line` | string | **仅当传入 `--command-line` 时出现**。Windows 为 WMI `CommandLine`（UTF-8）；Linux 为 `/proc/<pid>/cmdline`（内部 `\0` 改为空格，去尾部空白）。读不到或内核线程空 cmdline 均为 `""`。无该 flag 时**不得**出现此键 |
+| `ppid` | uint32 | **仅当传入 `--parent` 时出现**。Windows 为 Toolhelp `th32ParentProcessID`；Linux 为 `/proc/<pid>/stat` 解析出的父 PID。读不到则为 `0`。非 null。无该 flag 时**不得**出现此键 |
 
-机器轨始终带 `name`；人类默认轨只印 PID，来自同一 `processes`。序列化：非 ASCII 进程名 / cmdline 原样 UTF-8，不 `\uXXXX` 转义。
+机器轨始终带 `name`；人类默认轨只印 PID（有 `--parent` 时印 `pid<TAB>ppid`），来自同一 `processes`。序列化：非 ASCII 进程名 / cmdline 原样 UTF-8，不 `\uXXXX` 转义。
 
 ### 4.3 错误码（error.code）
 
@@ -271,29 +349,31 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 |------|--------|------|
 | `usage_error` | 2 | 非法 flag、缺少进程名 |
 | `invalid_input` | 3 | 空进程名 |
-| `unsupported_platform` | 3 | 非 Windows/Linux（v0.2 含 macOS） |
+| `unsupported_platform` | 3 | 非 Windows/Linux（v0.3 含 macOS） |
 | `no_match` | 1 | 零匹配 |
-| `permission_denied` | 5 | 无法取得进程快照（Toolhelp / 无法读 `/proc`）。不含单条 cmdline 读失败 |
+| `permission_denied` | 5 | 无法取得进程快照（Toolhelp / 无法读 `/proc`）。不含单条 cmdline / stat 读失败 |
 
 ## 5. 平台与编码规则
 
 ### 5.1 Windows
 
 - 枚举：`CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)` + `Process32FirstW` / `Process32NextW`。
-- 记录 `th32ProcessID` 与 `szExeFile`。v0.2 **不** `OpenProcess`，不读 PEB，不查询路径 / 会话 / WOW64。
+- 记录 `th32ProcessID` 与 `szExeFile`。v0.3 **不** `OpenProcess`，不读 PEB，不查询路径 / 会话 / WOW64。
 - 进程名：`szExeFile` 经 UTF-16 → UTF-8。
 - cmdline（仅 `--command-line`）：一次 WMI 查询 `SELECT ProcessId, CommandLine FROM Win32_Process`，按 PID 合并进 Toolhelp 记录。`CommandLine` 为 `VT_NULL` 或查询失败的 PID 填 `""`。WMI 整体失败时快照仍成功、全部 `command_line` 为空（匹配退回仅名字）。
+- ppid（仅 `--parent` 输出）：同一 Toolhelp 快照的 `th32ParentProcessID`。无该 flag 时两轨均不输出此字段。
 
 ### 5.2 Linux
 
 - 枚举：读 `/proc` 下纯数字目录。某 PID 在读 `comm` 前消失则跳过。
 - `comm`：`/proc/<pid>/comm`，去掉末尾换行。匹配键最长 15 字节（内核截断）。
-- cmdline（仅 `--command-line`）：读 `/proc/<pid>/cmdline`，内部 `\0` 改为空格，去掉尾部空白。读失败或空则 `""`。不读 `stat`、`exe`。
+- cmdline（仅 `--command-line`）：读 `/proc/<pid>/cmdline`，内部 `\0` 改为空格，去掉尾部空白。读失败或空则 `""`。不读 `exe`。
+- ppid（仅 `--parent`）：读 `/proc/<pid>/stat`，定位最后一个 `)` 之后解析 state 与 ppid。读失败则为 `0`。无该 flag 时不读 `stat`。
 - 快照**非原子**。
 
 ### 5.3 macOS 与其它
 
-v0.2 **非运行目标**。可编译；运行返回 `unsupported_platform`、退出码 **3**。不做 `libproc` / `sysctl` kinfo。
+v0.3 **非运行目标**。可编译；运行返回 `unsupported_platform`、退出码 **3**。不做 `libproc` / `sysctl` kinfo。
 
 Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报告必须注明。
 
@@ -305,17 +385,17 @@ Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报
 
 - ❌ 不杀进程、不改优先级、不发送信号（不是 `kill` / `taskkill`）。
 - ❌ 不做 `--port`（那是 ownx 的领域）。
-- ❌ 不做 `--paths`、`--parent`、启动时间、内存表（后续扩展，§10）。
-- ❌ 不做进程树、`--depth`、`--pid` 子树（那是 proctree 的领域）。
+- ❌ 不做 `--paths`、启动时间、内存表（后续扩展，§10）。
+- ❌ 不做进程树、`--depth`、`--pid` 子树、祖先链（那是 proctree 的领域）。`--parent` 只附带数字 ppid。
 - ❌ 不做从 stdin 读名字列表。
-- ❌ 不做 macOS 真实现（v0.2）。
+- ❌ 不做 macOS 真实现（v0.3）。
 - ❌ 不抽取 `xutils-cpp/libs/`（不改 hashx/headx/encx/proctree/watchfile/ownx 源码与行为）。
 - ❌ 不改 `samples/generate.ps1`、`docs/conventions.md`、根 `xutils-cpp/CMakeLists.txt`、`vcpkg.json`、`.github/workflows/release-cpp.yml`。
 - ❌ 不做 man / shell 补全；不做 AI 增强层。
 
 ## 7. 架构
 
-分层对齐 hashx/headx/encx/proctree（conventions §14 的 C++ 翻译）。**不**提取 `libs/`，**不**链接 `proctree_core`。名字匹配与 Linux cmdline 规范化允许复制约 20 行。
+分层对齐 hashx/headx/encx/proctree（conventions §14 的 C++ 翻译）。**不**提取 `libs/`，**不**链接 `proctree_core`。名字匹配、Linux cmdline 规范化、Linux `/proc/<pid>/stat` ppid 解析允许复制约 20 行。
 
 ```
 xutils-cpp/
@@ -340,16 +420,16 @@ xutils-cpp/
 | CLI11 | 平坦 flag、位置参数进程名 | vcpkg `cli11` 已有 2.x | 手工 getopt | conventions §5；不新增 CLI 库 | N/A |
 | nlohmann-json | `--json` envelope | vcpkg `nlohmann-json` 已有 3.x | 手写拼接 | 与 hashx/headx/encx/proctree 同源；仅 output 层 | N/A |
 | doctest | 单测与命令级驱动 | vcpkg `doctest` 已有 2.x | Catch2 | 与 hashx 一致。**仅测试，不入发布物** | N/A |
-| Win32 Toolhelp | Windows 枚举 pid/name | 系统自带 | WTSEnumerateProcesses；NtQuerySystemInformation | 选用 Toolhelp；无需额外依赖 | N/A |
+| Win32 Toolhelp | Windows 枚举 pid/name/ppid | 系统自带 | WTSEnumerateProcesses；NtQuerySystemInformation | 选用 Toolhelp；无需额外依赖 | N/A |
 | WMI (`ole32` / `oleaut32` / `wbemuuid`) | Windows 只读 `Win32_Process.CommandLine` | 系统自带 | `NtQueryInformationProcess` + PEB | 选用 Toolhelp/WMI 能读到的命令行；不 OpenProcess | N/A |
-| `/proc` | Linux 枚举与 cmdline | 内核接口 | libprocps | 选用 `/proc`；无第三方 | N/A |
+| `/proc` | Linux 枚举、cmdline、`stat` ppid | 内核接口 | libprocps | 选用 `/proc`；无第三方 | N/A |
 | C++20 标准库 | 容器 / 可选类型 | 实现自带 | — | 匹配纯函数不引入图库 | N/A |
 
 根 `CMakeLists.txt` 不把新 `find_package` 做成全局依赖。OpenSSL 仍只给 hashx，libiconv 仍只给 encx。本机 `VCPKG_ROOT` 用 scoop vcpkg，与已跑通的 hashx/proctree 同一套，不要第二份 vcpkg。Windows 可执行文件链 `shell32`（UTF-8 命令行）；`pidofx_core` 另链 `ole32` / `oleaut32` / `wbemuuid`（仅 Win32）。
 
 ## 8. 测试计划
 
-对齐 conventions §6 三层。匹配是纯函数；快照与命令级测试必须走真实 I/O，**禁止**把 Toolhelp / WMI / `/proc` 当纯函数 mock 掉命令级用例。保留全部 v0.1 兼容测试。
+对齐 conventions §6 三层。匹配是纯函数；快照与命令级测试必须走真实 I/O，**禁止**把 Toolhelp / WMI / `/proc` 当纯函数 mock 掉命令级用例。保留全部 v0.1 / v0.2 兼容测试。
 
 ### 8.1 核心单元测试（`match.cpp`，注入 `vector<ProcessRecord>`）
 
@@ -358,30 +438,34 @@ xutils-cpp/
 - 多查询并集；同 pid 去重；结果按 pid 升序。
 - `--command-line`：名字或 cmdline 子串命中；Windows ASCII 大小写不敏感；Linux 大小写敏感；空 cmdline 不走子串。
 - 无 `match_command_line`：cmdline 有内容也不按子串命中。
+- `select_matches` 透传 `ppid`（匹配不按父进程过滤）。
 
 ### 8.2 命令级（拉起真实 `pidofx`）
 
-- §2.5 四条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`/`processes`）。
-- `--help` 文本含这四条示例字符串，以及 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
-- `-V` → `pidofx 0.2.0`。
-- 示例 2：进程对象**不得**含 `command_line` 键。
-- 示例 4：每个 process 的 `command_line` 为 string。
+- §2.5 六条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`/`processes`）。
+- `--help` 文本含这六条示例字符串，以及 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
+- `-V` → `pidofx 0.3.0`。
+- 示例 2：进程对象**不得**含 `command_line` 键，也**不得**含 `ppid` 键。
+- 示例 4：每个 process 的 `command_line` 为 string，无 `ppid` 键。
+- 示例 5：人类轨每行两列十进制整数（`pid<TAB>ppid`）。
+- 示例 6：每个 process 的 `ppid` 为 uint32，无 `command_line` 键。
+- `-q --parent`：人类轨仍一行一个 PID（无 TAB）。
 - 未知 flag → 2；无进程名 → 2。
 - 空名字 → 3。
 - `no-such-pidofx-name-xyz` → 1。
 - argv 带唯一 token：无 `--command-line` → 1；有 `--command-line` → 0（cmdline 子串命中）。
-- 5（快照失败）无法构造则 skip 并注明。
+- 5（快照失败）无法构造则 skip 并注明。Windows 本机常规权限下 `CreateToolhelp32Snapshot` 不会失败，禁止把退出 5 写成必过用例。
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 已含 `pidofx`；`-V` 断言 `0.2.0`、自名命中退出 0、`--json` envelope（无 `command_line` 键）、零匹配退出 1、追加 `--json --command-line pidofx`（`command_line` 为 string）。CI `release-cpp.yml` 的 `pidofx-v*` 已覆盖，本版不改。
+`scripts/smoke.ps1`：`ValidateSet` 已含 `pidofx`；`-V` 断言 `0.3.0`、自名命中退出 0、`--json` envelope（无 `command_line` / `ppid` 键）、零匹配退出 1、保留 `--json --command-line pidofx`（`command_line` 为 string），追加 `--json --parent pidofx`（`ppid` 为整数）。CI `release-cpp.yml` 的 `pidofx-v*` 已覆盖，本版不改。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`pidofx.exe` / `pidofx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `pidofx 0.2.0`。独立附注标签 `pidofx-v0.2.0`。
+- `-V/--version` 输出 `pidofx 0.3.0`。独立附注标签 `pidofx-v0.3.0`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -394,8 +478,8 @@ xutils-cpp/
 | 路径 | 本版改动 |
 |------|----------|
 | `xutils-cpp/apps/pidofx/**`、`xutils-cpp/tests/pidofx/**` | 实现与测试 |
-| `scripts/smoke.ps1` | 版本串 `0.2.0`；追加 `--command-line` 冒烟 |
-| `README.md` | pidofx 行升到 v0.2.0 |
+| `scripts/smoke.ps1` | 版本串 `0.3.0`；追加 `--parent` 冒烟 |
+| `README.md` | pidofx 行升到 v0.3.0 |
 | `xutils-cpp/CMakeLists.txt` | 不改（v0.1 已接入） |
 | `xutils-cpp/vcpkg.json` | 不改 |
 | `.github/workflows/release-cpp.yml` | 不改（`pidofx-v*` 已覆盖） |
@@ -409,7 +493,8 @@ xutils-cpp/
 |--------|------|------|
 | `--port` | 按监听端口反查 PID | ownx（禁止做进 pidofx） |
 | `--paths` | 可执行路径 | 按需 |
-| `--parent` | 附带 ppid | 按需 |
 | 启动时间 / 内存 | 第一版表头 | 按需 |
+| 组树 / 祖先链 | 父子树展示 | proctree（禁止做进 pidofx） |
+| 杀进程 | 按名/PID 发信号 | 不做（本工具只读） |
 | macOS `libproc` | 真运行支持 | 按需 |
 | man / completion | 对齐 pathx | 按需 |

@@ -1,5 +1,5 @@
 # pidofx 可执行文件 + 可单测的 core/output 静态库。
-set(PIDOFX_VERSION_VALUE "0.2.0")
+set(PIDOFX_VERSION_VALUE "0.3.0")
 
 set(PIDOFX_CORE_SRCS src/core/match.cpp)
 if(WIN32)

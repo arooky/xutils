@@ -64,6 +64,9 @@ nlohmann::json result_json(const QueryResult& report) {
         if (report.include_command_line) {
             row["command_line"] = p.command_line;
         }
+        if (report.include_parent) {
+            row["ppid"] = p.ppid;
+        }
         processes.push_back(std::move(row));
     }
     return nlohmann::json{
@@ -102,10 +105,14 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     }
 
     const bool with_name = !opts.quiet && opts.verbose > 0;
+    const bool with_parent = !opts.quiet && report.include_parent;
     const bool with_cmdline = with_name && report.include_command_line;
     const bool color = with_name && color_on(opts);
     for (const auto& p : report.processes) {
         out << p.pid;
+        if (with_parent) {
+            out << '\t' << p.ppid;
+        }
         if (with_name) {
             out << '\t';
             if (color) {

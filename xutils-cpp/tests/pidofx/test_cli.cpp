@@ -198,7 +198,7 @@ std::string strip_cr(std::string s) {
 
 }  // namespace
 
-TEST_CASE("--help 含四条示例与退出码表") {
+TEST_CASE("--help 含六条示例与退出码表") {
     const auto r = run_pidofx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -206,6 +206,8 @@ TEST_CASE("--help 含四条示例与退出码表") {
     CHECK(out.find(std::string(pidofx::cli::kExampleJson)) != std::string::npos);
     CHECK(out.find(std::string(pidofx::cli::kExampleCommandLine)) != std::string::npos);
     CHECK(out.find(std::string(pidofx::cli::kExampleJsonCommandLine)) != std::string::npos);
+    CHECK(out.find(std::string(pidofx::cli::kExampleParent)) != std::string::npos);
+    CHECK(out.find(std::string(pidofx::cli::kExampleJsonParent)) != std::string::npos);
     CHECK(out.find("15 字节") != std::string::npos);
     CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
@@ -222,7 +224,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.2.0");
+    CHECK(j["version"] == "0.3.0");
     CHECK(j["command"] == "pidofx");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -234,6 +236,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
     CHECK(j["result"]["processes"][0]["pid"].is_number_unsigned());
     CHECK(j["result"]["processes"][0]["name"].is_string());
     CHECK_FALSE(j["result"]["processes"][0].contains("command_line"));
+    CHECK_FALSE(j["result"]["processes"][0].contains("ppid"));
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -244,7 +247,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_pidofx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("pidofx 0.2.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("pidofx 0.3.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -288,7 +291,7 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.2.0");
+    CHECK(j["version"] == "0.3.0");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -296,6 +299,7 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     CHECK(j["result"]["processes"][0]["pid"].is_number_unsigned());
     CHECK(j["result"]["processes"][0]["name"].is_string());
     CHECK(j["result"]["processes"][0]["command_line"].is_string());
+    CHECK_FALSE(j["result"]["processes"][0].contains("ppid"));
 }
 
 TEST_CASE("唯一 token 仅 --command-line 命中") {
@@ -328,4 +332,91 @@ TEST_CASE("-v --command-line 人类轨三列") {
     const auto tab1 = line.find('\t');
     REQUIRE(tab1 != std::string::npos);
     CHECK(line.find('\t', tab1 + 1) != std::string::npos);
+}
+
+bool is_decimal_uint(std::string_view s) {
+    if (s.empty()) {
+        return false;
+    }
+    for (char c : s) {
+        if (c < '0' || c > '9') {
+            return false;
+        }
+    }
+    return true;
+}
+
+TEST_CASE("示例 5：pidofx --parent pidofx 人类轨 pid TAB ppid") {
+    const auto r = run_pidofx({"--parent", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    const std::string out = strip_cr(r.out);
+    REQUIRE_FALSE(out.empty());
+    std::size_t start = 0;
+    int lines = 0;
+    while (start < out.size()) {
+        auto nl = out.find('\n', start);
+        const std::string line = out.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+        if (!line.empty()) {
+            const auto tab = line.find('\t');
+            REQUIRE(tab != std::string::npos);
+            CHECK(is_decimal_uint(line.substr(0, tab)));
+            CHECK(is_decimal_uint(line.substr(tab + 1)));
+            CHECK(line.find('\t', tab + 1) == std::string::npos);
+            ++lines;
+        }
+        if (nl == std::string::npos) {
+            break;
+        }
+        start = nl + 1;
+    }
+    CHECK(lines >= 1);
+}
+
+TEST_CASE("示例 6：pidofx --json --parent pidofx 含 ppid") {
+    const auto r = run_pidofx({"--json", "--parent", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "pidofx");
+    CHECK(j["version"] == "0.3.0");
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["match_count"].get<int>() >= 1);
+    REQUIRE(j["result"]["processes"].is_array());
+    REQUIRE_FALSE(j["result"]["processes"].empty());
+    for (const auto& p : j["result"]["processes"]) {
+        CHECK(p["pid"].is_number_unsigned());
+        CHECK(p["name"].is_string());
+        CHECK(p["ppid"].is_number_unsigned());
+        CHECK_FALSE(p.contains("command_line"));
+    }
+}
+
+TEST_CASE("-q --parent 人类轨仍一行一个 PID") {
+    const auto r = run_pidofx({"-q", "--parent", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    const std::string out = strip_cr(r.out);
+    REQUIRE_FALSE(out.empty());
+    const auto nl = out.find('\n');
+    const std::string line = nl == std::string::npos ? out : out.substr(0, nl);
+    CHECK(line.find('\t') == std::string::npos);
+    CHECK(is_decimal_uint(line));
+}
+
+TEST_CASE("-v --parent 人类轨三列") {
+    const auto r = run_pidofx({"-v", "--parent", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    const std::string out = strip_cr(r.out);
+    REQUIRE_FALSE(out.empty());
+    const auto nl = out.find('\n');
+    const std::string line = nl == std::string::npos ? out : out.substr(0, nl);
+    const auto tab1 = line.find('\t');
+    REQUIRE(tab1 != std::string::npos);
+    const auto tab2 = line.find('\t', tab1 + 1);
+    REQUIRE(tab2 != std::string::npos);
+    CHECK(is_decimal_uint(line.substr(0, tab1)));
+    CHECK(is_decimal_uint(line.substr(tab1 + 1, tab2 - tab1 - 1)));
+}
+
+TEST_CASE("退出码 5 快照失败无法构造则 skip" * doctest::skip(true)) {
+    // Windows CreateToolhelp32Snapshot 在本机常规权限下不会失败；Linux 无法在不破坏 /proc 的情况下构造。
+    // 禁止把退出 5 写成 Windows 必过用例。
 }

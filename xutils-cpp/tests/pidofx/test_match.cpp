@@ -9,9 +9,10 @@ using pidofx::core::select_matches;
 
 namespace {
 
-ProcessRecord rec(std::uint32_t pid, std::string name, std::string command_line = {}) {
+ProcessRecord rec(std::uint32_t pid, std::string name, std::string command_line = {}, std::uint32_t ppid = 0) {
     ProcessRecord r;
     r.pid = pid;
+    r.ppid = ppid;
     r.name = std::move(name);
     r.command_line = std::move(command_line);
     return r;
@@ -73,4 +74,12 @@ TEST_CASE("select_matches 有 match_command_line 名字或子串并集") {
     REQUIRE(hits.size() == 2);
     CHECK(hits[0].pid == 1);
     CHECK(hits[1].pid == 2);
+}
+
+TEST_CASE("select_matches 透传 ppid 且不按父进程过滤") {
+    const std::vector<ProcessRecord> rows{rec(20, "child.exe", {}, 10), rec(10, "parent.exe", {}, 1)};
+    const auto hits = select_matches(rows, {"child"}, true);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].pid == 20);
+    CHECK(hits[0].ppid == 10);
 }

@@ -15,18 +15,25 @@ inline constexpr std::string_view kExampleCommandLine = "pidofx --command-line p
 
 inline constexpr std::string_view kExampleJsonCommandLine = "pidofx --json --command-line pidofx";
 
+inline constexpr std::string_view kExampleParent = "pidofx --parent pidofx";
+
+inline constexpr std::string_view kExampleJsonParent = "pidofx --json --parent pidofx";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   pidofx pidofx
   pidofx --json pidofx
   pidofx --command-line pidofx
   pidofx --json --command-line pidofx
+  pidofx --parent pidofx
+  pidofx --json --parent pidofx
 
 注意：
   Linux 内核将进程名（comm）限制为 15 字节（TASK_COMM_LEN=16 含 '\0'），
   超过 15 字符的名字会被截断，按名匹配时须注意。
   --command-line 按 cmdline 子串匹配（Windows 不区分 ASCII 大小写；Linux 区分），
   并在 -v 下附加一列命令行。Windows 用 WMI 只读 CommandLine，读不到则为空。
+  --parent 在每个命中旁附带 ppid（Windows Toolhelp；Linux /proc/<pid>/stat），不组树。
   人类轨默认一行一个 PID（管道友好），与经典 pidof 的空格分隔不同；-v 附名称。
 
 退出码：

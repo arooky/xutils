@@ -12,6 +12,7 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     output::QueryResult report;
     report.queries = opts.names;
     report.include_command_line = opts.command_line;
+    report.include_parent = opts.parent;
 
     if (opts.names.empty()) {
         report.exit_code = core::kExitUsage;
@@ -26,7 +27,7 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
         }
     }
 
-    const auto snap = core::take_snapshot(opts.command_line);
+    const auto snap = core::take_snapshot(opts.command_line, opts.parent);
     report.platform = snap.platform;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;

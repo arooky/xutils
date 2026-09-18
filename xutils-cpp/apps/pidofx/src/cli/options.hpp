@@ -11,6 +11,7 @@ struct GlobalOptions {
     bool no_color = false;
     int verbose = 0;
     bool command_line = false;
+    bool parent = false;
     std::vector<std::string> names;
 };
 

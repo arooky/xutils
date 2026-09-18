@@ -59,11 +59,35 @@ std::string read_cmdline(std::uint32_t pid) {
     return raw;
 }
 
+// /proc/<pid>/stat：pid (comm) state ppid ...；comm 可含空格与括号，取最后一个 ')'。
+bool parse_ppid_from_stat(const std::string& line, std::uint32_t& ppid) {
+    const auto rparen = line.rfind(')');
+    if (rparen == std::string::npos || rparen + 2 >= line.size()) {
+        return false;
+    }
+    std::istringstream iss(line.substr(rparen + 4));
+    unsigned long long pp = 0;
+    if (!(iss >> pp)) {
+        return false;
+    }
+    ppid = static_cast<std::uint32_t>(pp);
+    return true;
+}
+
+std::uint32_t read_ppid(std::uint32_t pid) {
+    const std::string line = read_all("/proc/" + std::to_string(pid) + "/stat", false);
+    std::uint32_t ppid = 0;
+    if (!parse_ppid_from_stat(line, ppid)) {
+        return 0;
+    }
+    return ppid;
+}
+
 #endif
 
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent) {
     Snapshot s;
 #if defined(__linux__)
     s.platform = "linux";
@@ -88,6 +112,9 @@ Snapshot take_snapshot(bool with_command_line) {
         if (with_command_line) {
             r.command_line = read_cmdline(pid);
         }
+        if (with_parent) {
+            r.ppid = read_ppid(pid);
+        }
         s.processes.push_back(std::move(r));
     }
     closedir(dir);
@@ -95,9 +122,10 @@ Snapshot take_snapshot(bool with_command_line) {
     return s;
 #else
     (void)with_command_line;
+    (void)with_parent;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "pidofx v0.2 仅支持 Windows 与 Linux";
+    s.error_message = "pidofx v0.3 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
