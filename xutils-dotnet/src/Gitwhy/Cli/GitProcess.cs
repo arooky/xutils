@@ -28,17 +28,22 @@ internal static class GitProcess
         return new GitIdentity(topLevel, hasHead);
     }
 
-    internal static string Log(string repoPath, string pathspec)
+    /// <summary>
+    /// 查询路径最后一次变更。缺省 <c>git log -1</c>；<paramref name="follow"/> 为 true 时插入 <c>--follow</c>（I/O）。
+    /// </summary>
+    internal static string Log(string repoPath, string pathspec, bool follow)
     {
-        string[] args =
-        [
-            "log",
-            "-1",
-            "--pretty=format:" + GitLogParser.PrettyFormat,
-            "--numstat",
-            "--",
-            pathspec,
-        ];
+        var args = new List<string> { "log" };
+        if (follow)
+        {
+            args.Add("--follow");
+        }
+
+        args.Add("-1");
+        args.Add("--pretty=format:" + GitLogParser.PrettyFormat);
+        args.Add("--numstat");
+        args.Add("--");
+        args.Add(pathspec);
         return RunRequired(repoPath, args);
     }
 

@@ -16,6 +16,7 @@ internal static class RootCommand
         示例:
           gitwhy README.md
           gitwhy --json README.md
+          gitwhy --follow README.md
         """;
 
     /// <summary>

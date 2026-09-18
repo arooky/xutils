@@ -43,14 +43,15 @@ internal static class CommandRuntime
             }
 
             string pathspec = ToPathspec(identity.TopLevel, full);
-            string logText = GitProcess.Log(identity.TopLevel, pathspec);
+            bool follow = parseResult.GetValue(globals.Follow);
+            string logText = GitProcess.Log(identity.TopLevel, pathspec, follow);
             ParsedChange? parsed = GitLogParser.Parse(logText);
             if (parsed is null)
             {
                 throw GitwhyException.NoHistory(raw);
             }
 
-            WhyReport report = GitLogParser.ToReport(raw, identity.TopLevel, parsed);
+            WhyReport report = GitLogParser.ToReport(raw, identity.TopLevel, parsed, follow);
             WriteResult(ctx, report);
             return ExitCodes.Ok;
         }

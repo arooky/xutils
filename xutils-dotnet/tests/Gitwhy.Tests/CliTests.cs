@@ -122,7 +122,7 @@ public class CliTests
             Git([.. args]);
         }
 
-        public void Git(params string[] args)
+        public string Git(params string[] args)
         {
             var psi = new ProcessStartInfo("git")
             {
@@ -150,12 +150,30 @@ public class CliTests
                 throw new InvalidOperationException("git executable not found; gitwhy tests require git on PATH", e);
             }
             process.StandardInput.Close();
+            string stdout = process.StandardOutput.ReadToEnd();
             string stderr = process.StandardError.ReadToEnd();
             process.WaitForExit();
             if (process.ExitCode != 0)
             {
                 throw new InvalidOperationException($"git {string.Join(' ', args)} failed ({process.ExitCode}): {stderr}");
             }
+
+            return stdout;
+        }
+
+        public string LogPretty(bool follow, string pretty, string pathspec)
+        {
+            var args = new List<string> { "log" };
+            if (follow)
+            {
+                args.Add("--follow");
+            }
+
+            args.Add("-1");
+            args.Add("--pretty=format:" + pretty);
+            args.Add("--");
+            args.Add(pathspec);
+            return Git([.. args]).ReplaceLineEndings("\n").TrimEnd('\n');
         }
 
         public void Dispose()
@@ -173,12 +191,13 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitwhy 0.1.0\n", r.StdOut);
+        Assert.Equal("gitwhy 0.2.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("gitwhy README.md")]
     [InlineData("gitwhy --json README.md")]
+    [InlineData("gitwhy --follow README.md")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -226,7 +245,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitwhy", env.GetProperty("tool").GetString());
-        Assert.Equal("0.1.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
         Assert.Equal("gitwhy", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -237,6 +256,61 @@ public class CliTests
         Assert.False(string.IsNullOrEmpty(result.GetProperty("sha").GetString()));
         Assert.Equal(7, result.GetProperty("short_sha").GetString()!.Length);
         Assert.Equal(JsonValueKind.Number, result.GetProperty("insertions").ValueKind);
+        Assert.False(result.GetProperty("follow").GetBoolean());
+    }
+
+    /// <summary>示例即契约：gitwhy --follow README.md</summary>
+    [Fact]
+    public void Example_GitwhyFollowReadme_PrintsLastChange()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("README.md", "hello\n", "init readme");
+        CliResult r = RunInCwd(repo.Root, "--follow", "README.md");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("README.md", r.StdOut);
+        Assert.Contains("Tester", r.StdOut);
+        Assert.Contains("init readme", r.StdOut);
+        Assert.Contains("commit", r.StdOut);
+        Assert.DoesNotContain("follow", r.StdOut);
+        Assert.Empty(r.StdErr);
+    }
+
+    [Fact]
+    public void Follow_RenamedFile_MatchesGitLogFollow()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("old-name.txt", "v1\n", "add old");
+        repo.Git("mv", "old-name.txt", "new-name.txt");
+        repo.CommitStaged("rename to new", name: null, email: null);
+        repo.Commit("new-name.txt", "v2\n", "edit after rename");
+
+        string expectedSha = repo.LogPretty(follow: true, "%H", "new-name.txt");
+        string expectedSubject = repo.LogPretty(follow: true, "%s", "new-name.txt");
+        CliResult r = RunInCwd(repo.Root, "--json", "--follow", "new-name.txt");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.True(result.GetProperty("follow").GetBoolean());
+        Assert.Equal(expectedSha, result.GetProperty("sha").GetString());
+        Assert.Equal(expectedSubject, result.GetProperty("subject").GetString());
+        Assert.Equal("edit after rename", result.GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void Follow_DefaultOmitsFollow_MatchesGitLogWithoutFollow()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("old-name.txt", "v1\n", "add old");
+        repo.Git("mv", "old-name.txt", "new-name.txt");
+        repo.CommitStaged("rename to new", name: null, email: null);
+        repo.Commit("new-name.txt", "v2\n", "edit after rename");
+
+        string expectedSha = repo.LogPretty(follow: false, "%H", "old-name.txt");
+        CliResult without = RunInCwd(repo.Root, "--json", "old-name.txt");
+        Assert.Equal(ExitCodes.Ok, without.Exit);
+        JsonElement result = Envelope(without.StdOut).GetProperty("result");
+        Assert.False(result.GetProperty("follow").GetBoolean());
+        Assert.Equal(expectedSha, result.GetProperty("sha").GetString());
+        Assert.Equal("rename to new", result.GetProperty("subject").GetString());
     }
 
     [Fact]

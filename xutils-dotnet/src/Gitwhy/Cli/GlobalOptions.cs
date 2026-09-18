@@ -12,7 +12,8 @@ internal sealed record GlobalOptions(
     Option<bool> Quiet,
     Option<int> Verbose,
     Option<bool> NoColor,
-    Option<bool> Stat)
+    Option<bool> Stat,
+    Option<bool> Follow)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -41,13 +42,18 @@ internal sealed record GlobalOptions(
         {
             Description = "人类轨追加 insertions / deletions",
         };
+        var followOption = new Option<bool>("--follow")
+        {
+            Description = "跨重命名追踪该路径最后一次变更（git log --follow -1）",
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
         root.Options.Add(statOption);
+        root.Options.Add(followOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, statOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, statOption, followOption);
     }
 }

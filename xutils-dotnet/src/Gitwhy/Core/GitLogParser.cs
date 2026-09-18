@@ -107,7 +107,7 @@ internal static class GitLogParser
     }
 
     /// <summary>把解析结果变成双轨共用的 <see cref="WhyReport"/>。</summary>
-    internal static WhyReport ToReport(string path, string repo, ParsedChange parsed)
+    internal static WhyReport ToReport(string path, string repo, ParsedChange parsed, bool follow)
     {
         string shortSha = parsed.Sha.Length >= ShortShaLength
             ? parsed.Sha[..ShortShaLength]
@@ -122,7 +122,8 @@ internal static class GitLogParser
             parsed.AuthorDate,
             parsed.Subject,
             parsed.Insertions,
-            parsed.Deletions);
+            parsed.Deletions,
+            follow);
     }
 
     /// <summary>人类轨默认日期：取 ISO-8601 中 T 之前的部分。</summary>

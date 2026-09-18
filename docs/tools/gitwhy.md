@@ -1,6 +1,6 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 状态：v0.1 已发布 · 技术栈：C#/.NET · 版本目标：0.1.0
+> 状态：v0.2 本版定稿 · 技术栈：C#/.NET · 版本目标：0.2.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -10,8 +10,9 @@ gitwhy 解释**一个路径最近一次**是谁在哪个提交里改的（commit
 核心边界（防止功能膨胀）：
 
 - 只回答「这个路径最后一次变更」；不做 blame、不做提交长列表、不做交互浏览。
-- v0.1 恰好一个路径参数；平坦式；Git 是 I/O，测试必须在临时真实仓库上 spawn git。
+- 恰好一个路径参数；平坦式；Git 是 I/O，测试必须在临时真实仓库上 spawn git。
 - 不捆绑 git、不引 LibGit2Sharp。
+- v0.2 只增加可选 `--follow`；缺省不加，与 v0.1 兼容。
 
 ### 1.1 与 gitrecent 的分界
 
@@ -22,17 +23,18 @@ gitwhy 解释**一个路径最近一次**是谁在哪个提交里改的（commit
 | 输出 | 一条提交：sha / 作者 / 日期 / subject，可选 +/- | 多条提交 + 作者计数 + 文件触及 |
 | 无历史 | 退出码 **4**（`no_history`） | 空列表仍成功（退出码 0） |
 
-脚本里「这个文件最后是谁动的」用 gitwhy；「仓库最近动过什么」用 gitrecent。v0.1 不复制 gitrecent 的 `--limit` / `--days` / `--author`。**不改 gitrecent。**
+脚本里「这个文件最后是谁动的」用 gitwhy；「仓库最近动过什么」用 gitrecent。不复制 gitrecent 的 `--limit` / `--days` / `--author` / `--since` / `--first-parent`。**不改 gitrecent。**
 
 ### 1.2 对标与取舍
 
 | 工具 | 核心能力 | gitwhy 采纳 | gitwhy 不采纳 |
 |------|----------|-------------|---------------|
 | `git log -1 -- path` | 路径最后一次提交 | 默认动作；pretty + numstat | 自定义 pretty 模板、pager |
-| `git blame -L` | 按行归责 | 无 | `--line` blame（v0.2+） |
-| gitk / git log --follow | 浏览 / 跨重命名 | 无 | TUI、`--follow`、`--history` |
+| `git log --follow` | 跨重命名追踪 | v0.2 `--follow` → `git log --follow -1` | 长列表、自定义 pretty |
+| `git blame -L` | 按行归责 | 无 | `--line` blame |
+| gitk | 交互浏览 | 无 | TUI、`--history` |
 
-入口形态（conventions §1.1）：只有一个核心动作——「解释路径最后一次变更」，故 **平坦式**（无子命令）。`<path>` 是名词参数；`--stat` 是修饰。
+入口形态（conventions §1.1）：只有一个核心动作——「解释路径最后一次变更」，故 **平坦式**（无子命令）。`<path>` 是名词参数；`--stat` / `--follow` 是修饰。
 
 ## 2. 命令面
 
@@ -51,11 +53,14 @@ gitwhy [options] <path>
 
 | 阶段 | 能力 | 说明 |
 |------|------|------|
-| **v0.1（第一版）** | 单路径 `git log -1`：sha / 作者 / 日期 / subject；`--stat` 显示 +/-；双轨输出 | 最小可用集 |
-| v0.2+（仅记录不实现） | `--follow` 跨重命名、`--line` blame、`--history` 长列表 | 见 §6 |
+| v0.1（已发布） | 单路径 `git log -1`：sha / 作者 / 日期 / subject；`--stat` 显示 +/-；双轨输出 | 最小可用集；标签 `gitwhy-v0.1.0` |
+| **v0.2（本版）** | `--follow`：跨重命名追踪该路径最后一次变更（spawn `git log --follow -1`） | 缺省不加 `--follow`，与 v0.1 兼容 |
+| 更后（仅记录不实现） | `--line` blame、`--history` 长列表 | 见 §6 |
 | 更后 | gitk / TUI、写操作、裸仓 | 明确非目标，见 §6 |
 
-v0.2+ 扩展**不得**把 gitwhy 做成 gitk 或交互式历史编辑器。
+v0.2 兼容：不传 `--follow` 时，spawn 仍为 `git log -1`（无 `--follow`）；人类轨布局、退出码与既有 JSON 字段含义与 v0.1 一致。`--json` 的 `version` 升为 `0.2.0`，并**追加**默认字段 `follow=false`。
+
+v0.2 扩展**不得**把 gitwhy 做成 gitk 或交互式历史编辑器。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -71,26 +76,28 @@ v0.2+ 扩展**不得**把 gitwhy 做成 gitk 或交互式历史编辑器。
 
 工具专有选项：
 
-| Flag | 说明 |
-|------|------|
-| `--stat` | 人类轨追加 `insertions` / `deletions`。JSON **始终**带这两个字段（与是否传 `--stat` 无关） |
+| Flag | 默认 | 说明 |
+|------|------|------|
+| `--stat` | 关 | 人类轨追加 `insertions` / `deletions`。JSON **始终**带这两个字段（与是否传 `--stat` 无关） |
+| `--follow` | 关 | 传给 `git log --follow`：跨重命名追踪该路径最后一次变更。缺省关闭（与 v0.1 / 默认 `git log -1` 一致）。git 限制：仅对**单个文件**有效；目录 pathspec 时 git 忽略 `--follow`，本工具不额外拦截或改退出码 |
 
 ### 2.2 参数与行为
 
 #### `<path>` — 待查询的 git 路径
 
-必须恰好一个路径参数。查询的是该路径在当前工作树历史中**最后一次**被触及的提交。
+必须恰好一个路径参数。查询的是该路径在当前工作树历史中**最后一次**被触及的提交；加上 `--follow` 时，按 git 的重命名检测沿该文件的前身继续找最后一次变更。
 
 ```bash
 gitwhy README.md
 gitwhy --json README.md
+gitwhy --follow README.md
 ```
 
 输入来源：
 
 - Windows 上路径同时接受 `/` 与 `\`
 - 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实路径以 `-` 开头时请写 `./-file` 或 `-- -file`
-- 单独 `-` 按字面路径处理（通常无历史 → 退出码 4）；v0.1 **不**把 `-` 当作 stdin
+- 单独 `-` 按字面路径处理（通常无历史 → 退出码 4）；**不**把 `-` 当作 stdin
 - 缺少参数、多余参数 → 退出码 **2**
 - 空路径字符串 → 退出码 **3**
 - **不要求**工作区里该路径当前仍存在：已删除但仍有历史的路径可以查到最后一次变更（**不提供 `--deleted` 旗标**）
@@ -106,8 +113,9 @@ gitwhy --json README.md
 - 环境变量 `GIT_TERMINAL_PROMPT=0`
 - stdout/stderr 按 **UTF-8**
 - 子进程超时 **30s** → 退出码 **124**
-- 日志：`git log -1 --pretty=format:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
-- 无 `--follow` / `-m` / `--first-parent`
+- 缺省日志：`git log -1 --pretty=format:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
+- `--follow`：`git log --follow -1 --pretty=format:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
+- 无 `-m` / `--first-parent`
 - 尚无任何提交的仓库、未跟踪路径、从未提交过的路径：退出码 **4**，`error.code="no_history"`
 
 成功时人类轨（默认）来自同一 `WhyReport`：
@@ -131,6 +139,7 @@ message  chore: 纳入 Cursor 技能与规则镜像，并忽略评审 diff 残�
 - 二进制 numstat（`-`）时 `insertions` / `deletions` 为 `null`；人类轨打印 `-`
 - 目录 pathspec 多行 numstat：数值行求和；全部为二进制则 `null`
 - 颜色只装饰标签，无色时信息不丢失
+- 人类轨**不**回显 `--follow`（查询条件只在 `--json` 的 `follow`）
 
 失败场景：
 
@@ -147,7 +156,7 @@ message  chore: 纳入 Cursor 技能与规则镜像，并忽略评审 diff 残�
 
 ### 2.3 stdin 批处理
 
-v0.1 **不做** stdin / JSONL 批处理。`path` 省略是用法错误，不是从 stdin 读路径列表。
+**不做** stdin / JSONL 批处理。`path` 省略是用法错误，不是从 stdin 读路径列表。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -165,11 +174,19 @@ gitwhy README.md
 
 ```bash
 gitwhy --json README.md
-# → stdout: 单个 JSON envelope；result.sha 为完整提交；result.subject 非空
+# → stdout: 单个 JSON envelope；result.sha 为完整提交；result.subject 非空；result.follow 为 false
 # → 退出码: 0（该路径有历史时）
 ```
 
-「无历史=4 / 非仓=4 / `--stat` +/-」用临时真实 git 仓库覆盖，不写入 `--help`。
+示例 3 — 跨重命名追踪：
+
+```bash
+gitwhy --follow README.md
+# → stdout: 与示例 1 相同布局的最后一次变更（沿重命名链）
+# → 退出码: 0（该路径有历史时）
+```
+
+「无历史=4 / 非仓=4 / `--stat` +/- / 临时仓 rename 与 `--follow` 差异」用临时真实 git 仓库覆盖，不写入 `--help`。
 
 ## 3. 退出码表
 
@@ -192,7 +209,7 @@ gitwhy --json README.md
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | git 子进程超过 30s |
 
-v0.1 实际可能出现的退出码：**0、1、2、3、4、5、124**。
+v0.2 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.1 相同；`--follow` 不新增退出码）。
 
 ## 4. JSON 输出
 
@@ -203,7 +220,7 @@ v0.1 实际可能出现的退出码：**0、1、2、3、4、5、124**。
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -216,7 +233,8 @@ v0.1 实际可能出现的退出码：**0、1、2、3、4、5、124**。
     "committed_at": "2026-09-17T22:00:00+08:00",
     "subject": "chore: 纳入 Cursor 技能与规则镜像，并忽略评审 diff 残留",
     "insertions": 12,
-    "deletions": 3
+    "deletions": 3,
+    "follow": false
   },
   "error": null
 }
@@ -227,7 +245,7 @@ v0.1 实际可能出现的退出码：**0、1、2、3、4、5、124**。
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -254,8 +272,9 @@ v0.1 实际可能出现的退出码：**0、1、2、3、4、5、124**。
 | `subject` | 否 | `%s` |
 | `insertions` | 二进制或无数值为 `null` | `--numstat` 新增行 |
 | `deletions` | 二进制或无数值为 `null` | `--numstat` 删除行 |
+| `follow` | 否 | 是否传了 `--follow`；缺省 `false` |
 
-人类轨与 `--json` 轨共用 `WhyReport`（conventions §3.1）。JSON 始终包含 `insertions` / `deletions`，不因省略 `--stat` 而缺失。
+人类轨与 `--json` 轨共用 `WhyReport`（conventions §3.1）。JSON 始终包含 `insertions` / `deletions`，不因省略 `--stat` 而缺失。JSON 始终包含 `follow`，不因省略 `--follow` 而缺失。
 
 ### 4.3 错误码（error.code）
 
@@ -267,7 +286,7 @@ v0.1 实际可能出现的退出码：**0、1、2、3、4、5、124**。
 - 所有文本按 UTF-8 处理（conventions §4）；git log 解析器将 CRLF / CR 规范为 LF
 - `core.quotepath=false`，中文等 Unicode 文件名按 UTF-8 原样进入 `path` / numstat
 - Git 可执行文件名：`git`（Windows 上即 PATH 中的 `git.exe`）
-- v0.1 只支持**工作树**；裸仓视为 `not_a_repo`
+- 只支持**工作树**；裸仓视为 `not_a_repo`
 - 本机必须安装 Git；工具不捆绑 git
 - Git 是 I/O，不得把 `git log` 当成纯函数
 
@@ -278,12 +297,13 @@ v0.1 实际可能出现的退出码：**0、1、2、3、4、5、124**。
 - ❌ 不做 LibGit2Sharp / libgit2（AOT 与原生库负担；本工具是进程调用 + 文本解析）
 - ❌ 不做 `--line` blame（按行归责）
 - ❌ 不做 `--history` 提交长列表（那更接近 git log / gitrecent）
-- ❌ 不做 `--follow` 跨重命名追踪（v0.2+）
 - ❌ 不做 `--deleted` 旗标（已删除路径若仍有历史，直接 `git log -- path` 即可）
 - ❌ 不做裸仓、`--all` 全引用
 - ❌ 不做 stdin 路径列表 / JSONL 批处理
 - ❌ 不做仓库近期摘要（那是 gitrecent）
-- ❌ 不做 man / completion（v0.1 不交付；对齐 gitrecent 首发范围）
+- ❌ 不做 man / completion（本版不交付；对齐 gitrecent 首发范围）
+
+`--follow` 已在 v0.2 交付，不再列为非目标。不得借 `--follow` 做成 gitk。
 
 ## 7. 依赖评估
 
@@ -299,14 +319,15 @@ v0.1 实际可能出现的退出码：**0、1、2、3、4、5、124**。
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.1 | 说明 |
+| 文件 | v0.2 | 说明 |
 |------|------|------|
-| `xutils-dotnet/XUtils.slnx` | 改 | 挂入 Gitwhy 与 Gitwhy.Tests（合入前最后一提交） |
-| `scripts/smoke.ps1` | 改 | `-Tool` ValidateSet 增加 `gitwhy`；最小用例 |
-| `.github/workflows/release-dotnet.yml` | 改 | 标签白名单 `gitwhy-v*`；项目映射 `xutils-dotnet/src/Gitwhy` |
+| `xutils-dotnet/src/Gitwhy` 与 `tests/Gitwhy.Tests` | 改 | 本版实现与测试 |
+| `scripts/smoke.ps1` | 改 | 追加一次带 `--follow` 的仓库内路径；version `0.2.0` |
+| `README.md` | 改 | gitwhy 行升到 v0.2.0 |
+| `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
+| `.github/workflows/release-dotnet.yml` | 不改 | `gitwhy-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | **不**造 `.git` 夹具 |
-| `README.md` | 不改 | 本版交叉点仅上述三项 |
 | gitrecent 源码 / 测试 | 不改 | 产品独立 |
 
 ## 8. AOT 发布配置（C# 线）
@@ -318,17 +339,19 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` / `osx-arm64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.1.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.2.0`。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Gitwhy/` + `xutils-dotnet/tests/Gitwhy.Tests/`，挂入 `XUtils.slnx`
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Cli/GitProcess.cs`（I/O）+ `Core/GitLogParser.cs`（纯函数）+ `Output/` + `Docs/`；目录不映射命名空间
 - Git 是 I/O：spawn 与编码在 `GitProcess`；解析在 `GitLogParser`；禁止把 `git log` 当成纯函数去 mock 掉真实进程路径
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 两条示例均有对应测试（§2.4）；命令级用例在**临时真实 git 仓库**上跑
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 三条示例均有对应测试（§2.4）；命令级用例在**临时真实 git 仓库**上跑
+- `--follow` 必须在临时仓里 `git mv` 造重命名，再对照本机 `git log --follow -1` 的 sha / subject
+- 缺省不加 `--follow` 的兼容性用例必须保留
 - 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF；二进制 numstat → `null`
-- 交叉点（最小）：见 §7.2。接入提交放到合入前最后，且 rebase 过含 `kvx-v0.1.0` 的 master 之后
+- 交叉点（最小）：见 §7.2
 
-## 10. v0.1 范围冻结
+## 10. v0.2 范围冻结
 
-v0.1 只交付 §2.0 第一行。`--follow`、`--line`、`--history`、`--deleted` 旗标、裸仓、man/completion 均不进入本标签。
+v0.2 只交付 §2.0 本版行。`--line`、`--history`、`--deleted` 旗标、裸仓、man/completion 均不进入本标签。

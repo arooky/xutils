@@ -81,11 +81,27 @@ public class GitLogParserTests
             "init",
             1,
             0);
-        WhyReport report = GitLogParser.ToReport("README.md", "/repo", parsed);
+        WhyReport report = GitLogParser.ToReport("README.md", "/repo", parsed, follow: false);
         Assert.Equal("aaaaaaa", report.ShortSha);
         Assert.Equal("README.md", report.Path);
         Assert.Equal("/repo", report.Repo);
         Assert.Equal(1, report.Insertions);
+        Assert.False(report.Follow);
+    }
+
+    [Fact]
+    public void ToReport_FollowFlag_RoundTrips()
+    {
+        var parsed = new ParsedChange(
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "Alice",
+            "a@x",
+            "2026-01-02T03:04:05+08:00",
+            "init",
+            1,
+            0);
+        WhyReport report = GitLogParser.ToReport("README.md", "/repo", parsed, follow: true);
+        Assert.True(report.Follow);
     }
 
     [Fact]

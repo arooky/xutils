@@ -15,7 +15,8 @@ internal sealed record WhyReport(
     string CommittedAt,
     string Subject,
     int? Insertions,
-    int? Deletions)
+    int? Deletions,
+    bool Follow)
 {
     /// <summary>-q 人类轨：仅一行短 sha。</summary>
     internal string ToQuietText() => ShortSha + "\n";
