@@ -36,13 +36,26 @@ bool name_matches(std::string_view process_name, std::string_view query, bool wi
     return process_name == query;
 }
 
+bool command_line_matches(std::string_view cmdline, std::string_view query, bool windows_names) {
+    if (cmdline.empty() || query.empty()) {
+        return false;
+    }
+    if (windows_names) {
+        return ascii_lower(cmdline).find(ascii_lower(query)) != std::string::npos;
+    }
+    return cmdline.find(query) != std::string_view::npos;
+}
+
 std::vector<ProcessRecord> select_matches(const std::vector<ProcessRecord>& records,
-                                          const std::vector<std::string>& queries, bool windows_names) {
+                                          const std::vector<std::string>& queries, bool windows_names,
+                                          bool match_command_line) {
     std::vector<ProcessRecord> out;
     std::unordered_set<std::uint32_t> seen;
     for (const auto& rec : records) {
         for (const auto& q : queries) {
-            if (name_matches(rec.name, q, windows_names)) {
+            const bool hit = name_matches(rec.name, q, windows_names) ||
+                             (match_command_line && command_line_matches(rec.command_line, q, windows_names));
+            if (hit) {
                 if (seen.insert(rec.pid).second) {
                     out.push_back(rec);
                 }

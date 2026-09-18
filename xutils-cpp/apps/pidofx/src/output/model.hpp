@@ -18,6 +18,7 @@ struct QueryResult {
     std::vector<std::string> queries;
     int match_count = 0;
     std::vector<core::ProcessRecord> processes;
+    bool include_command_line = false;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
 };

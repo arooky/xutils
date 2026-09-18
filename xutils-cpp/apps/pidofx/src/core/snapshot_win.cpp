@@ -8,11 +8,18 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#ifndef _WIN32_DCOM
+#define _WIN32_DCOM
+#endif
 #include <windows.h>
+#include <objbase.h>
+#include <oleauto.h>
 #include <tlhelp32.h>
+#include <wbemidl.h>
 
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace pidofx::core {
 namespace {
@@ -31,9 +38,131 @@ std::string wide_to_utf8(std::wstring_view w) {
     return out;
 }
 
+std::string bstr_to_utf8(BSTR b) {
+    if (b == nullptr) {
+        return {};
+    }
+    return wide_to_utf8(std::wstring_view(b, SysStringLen(b)));
+}
+
+// WMI 整表一次查询。失败返回空表；调用方按 PID 填 ""，不把快照打成失败。
+std::unordered_map<std::uint32_t, std::string> query_wmi_command_lines() {
+    std::unordered_map<std::uint32_t, std::string> out;
+
+    const HRESULT init = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    bool uninit = false;
+    if (init == S_OK) {
+        uninit = true;
+    } else if (init == S_FALSE) {
+        uninit = true;
+    } else if (init != RPC_E_CHANGED_MODE) {
+        return out;
+    }
+
+    HRESULT hr = CoInitializeSecurity(nullptr, -1, nullptr, nullptr, RPC_C_AUTHN_LEVEL_DEFAULT,
+                                      RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE, nullptr);
+    if (FAILED(hr) && hr != RPC_E_TOO_LATE) {
+        if (uninit) {
+            CoUninitialize();
+        }
+        return out;
+    }
+
+    IWbemLocator* locator = nullptr;
+    hr = CoCreateInstance(CLSID_WbemLocator, nullptr, CLSCTX_INPROC_SERVER, IID_IWbemLocator,
+                          reinterpret_cast<void**>(&locator));
+    if (FAILED(hr) || locator == nullptr) {
+        if (uninit) {
+            CoUninitialize();
+        }
+        return out;
+    }
+
+    IWbemServices* services = nullptr;
+    BSTR resource = SysAllocString(L"ROOT\\CIMV2");
+    hr = locator->ConnectServer(resource, nullptr, nullptr, nullptr, 0, nullptr, nullptr, &services);
+    SysFreeString(resource);
+    if (FAILED(hr) || services == nullptr) {
+        locator->Release();
+        if (uninit) {
+            CoUninitialize();
+        }
+        return out;
+    }
+
+    hr = CoSetProxyBlanket(services, RPC_C_AUTHN_WINNT, RPC_C_AUTHZ_NONE, nullptr, RPC_C_AUTHN_LEVEL_CALL,
+                           RPC_C_IMP_LEVEL_IMPERSONATE, nullptr, EOAC_NONE);
+    if (FAILED(hr)) {
+        services->Release();
+        locator->Release();
+        if (uninit) {
+            CoUninitialize();
+        }
+        return out;
+    }
+
+    IEnumWbemClassObject* enumerator = nullptr;
+    BSTR lang = SysAllocString(L"WQL");
+    BSTR query = SysAllocString(L"SELECT ProcessId, CommandLine FROM Win32_Process");
+    hr = services->ExecQuery(lang, query, WBEM_FLAG_FORWARD_ONLY | WBEM_FLAG_RETURN_IMMEDIATELY, nullptr, &enumerator);
+    SysFreeString(lang);
+    SysFreeString(query);
+    if (FAILED(hr) || enumerator == nullptr) {
+        services->Release();
+        locator->Release();
+        if (uninit) {
+            CoUninitialize();
+        }
+        return out;
+    }
+
+    for (;;) {
+        IWbemClassObject* obj = nullptr;
+        ULONG got = 0;
+        const HRESULT next = enumerator->Next(WBEM_INFINITE, 1, &obj, &got);
+        if (next != S_OK || got == 0 || obj == nullptr) {
+            break;
+        }
+
+        VARIANT pid_v;
+        VariantInit(&pid_v);
+        if (SUCCEEDED(obj->Get(L"ProcessId", 0, &pid_v, nullptr, nullptr))) {
+            std::uint32_t pid = 0;
+            bool have_pid = false;
+            if (pid_v.vt == VT_I4) {
+                pid = static_cast<std::uint32_t>(pid_v.lVal);
+                have_pid = true;
+            } else if (pid_v.vt == VT_UI4) {
+                pid = pid_v.ulVal;
+                have_pid = true;
+            }
+            if (have_pid) {
+                VARIANT cmd_v;
+                VariantInit(&cmd_v);
+                std::string cmd;
+                if (SUCCEEDED(obj->Get(L"CommandLine", 0, &cmd_v, nullptr, nullptr)) && cmd_v.vt == VT_BSTR) {
+                    cmd = bstr_to_utf8(cmd_v.bstrVal);
+                }
+                VariantClear(&cmd_v);
+                out[pid] = std::move(cmd);
+            }
+        }
+        VariantClear(&pid_v);
+        obj->Release();
+    }
+
+    enumerator->Release();
+    services->Release();
+    locator->Release();
+    if (uninit) {
+        CoUninitialize();
+    }
+    return out;
+}
+
 }  // namespace
 
-Snapshot take_snapshot() {
+Snapshot take_snapshot(bool with_command_line) {
     Snapshot s;
     s.platform = "windows";
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -62,6 +191,17 @@ Snapshot take_snapshot() {
     } while (Process32NextW(snap, &pe));
 
     CloseHandle(snap);
+
+    if (with_command_line) {
+        const auto cmds = query_wmi_command_lines();
+        for (auto& rec : s.processes) {
+            const auto it = cmds.find(rec.pid);
+            if (it != cmds.end()) {
+                rec.command_line = it->second;
+            }
+        }
+    }
+
     s.ok = true;
     return s;
 }

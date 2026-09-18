@@ -60,7 +60,11 @@ bool color_on(const RenderOptions& opts) {
 nlohmann::json result_json(const QueryResult& report) {
     nlohmann::json processes = nlohmann::json::array();
     for (const auto& p : report.processes) {
-        processes.push_back(nlohmann::json{{"pid", p.pid}, {"name", p.name}});
+        nlohmann::json row{{"pid", p.pid}, {"name", p.name}};
+        if (report.include_command_line) {
+            row["command_line"] = p.command_line;
+        }
+        processes.push_back(std::move(row));
     }
     return nlohmann::json{
         {"platform", report.platform},
@@ -98,6 +102,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     }
 
     const bool with_name = !opts.quiet && opts.verbose > 0;
+    const bool with_cmdline = with_name && report.include_command_line;
     const bool color = with_name && color_on(opts);
     for (const auto& p : report.processes) {
         out << p.pid;
@@ -107,6 +112,9 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
                 out << "\x1b[32m" << p.name << "\x1b[0m";
             } else {
                 out << p.name;
+            }
+            if (with_cmdline) {
+                out << '\t' << p.command_line;
             }
         }
         out << '\n';

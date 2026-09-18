@@ -3,15 +3,17 @@
 #include <doctest/doctest.h>
 
 using pidofx::core::ProcessRecord;
+using pidofx::core::command_line_matches;
 using pidofx::core::name_matches;
 using pidofx::core::select_matches;
 
 namespace {
 
-ProcessRecord rec(std::uint32_t pid, std::string name) {
+ProcessRecord rec(std::uint32_t pid, std::string name, std::string command_line = {}) {
     ProcessRecord r;
     r.pid = pid;
     r.name = std::move(name);
+    r.command_line = std::move(command_line);
     return r;
 }
 
@@ -43,4 +45,32 @@ TEST_CASE("select_matches 零匹配为空") {
     const std::vector<ProcessRecord> rows{rec(1, "init")};
     const auto hits = select_matches(rows, {"no-such"}, false);
     CHECK(hits.empty());
+}
+
+TEST_CASE("command_line_matches Windows ASCII 大小写不敏感子串") {
+    CHECK(command_line_matches("C:\\App\\python.exe script.py", "SCRIPT.PY", true));
+    CHECK(command_line_matches("notepad.exe foo.txt", "foo", true));
+    CHECK_FALSE(command_line_matches("notepad.exe foo.txt", "bar", true));
+    CHECK_FALSE(command_line_matches("", "foo", true));
+}
+
+TEST_CASE("command_line_matches Linux 大小写敏感子串") {
+    CHECK(command_line_matches("/usr/bin/python3 script.py", "script.py", false));
+    CHECK_FALSE(command_line_matches("/usr/bin/python3 script.py", "SCRIPT.PY", false));
+    CHECK_FALSE(command_line_matches("", "python", false));
+}
+
+TEST_CASE("select_matches 无 match_command_line 不按 cmdline 命中") {
+    const std::vector<ProcessRecord> rows{rec(9, "python.exe", "python.exe unique-token-xyz")};
+    const auto hits = select_matches(rows, {"unique-token-xyz"}, true, false);
+    CHECK(hits.empty());
+}
+
+TEST_CASE("select_matches 有 match_command_line 名字或子串并集") {
+    const std::vector<ProcessRecord> rows{rec(2, "python.exe", "python.exe unique-token-xyz"),
+                                          rec(1, "pidofx.exe", "pidofx.exe --help")};
+    const auto hits = select_matches(rows, {"unique-token-xyz", "pidofx"}, true, true);
+    REQUIRE(hits.size() == 2);
+    CHECK(hits[0].pid == 1);
+    CHECK(hits[1].pid == 2);
 }

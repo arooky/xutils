@@ -1,5 +1,5 @@
 # pidofx 可执行文件 + 可单测的 core/output 静态库。
-set(PIDOFX_VERSION_VALUE "0.1.0")
+set(PIDOFX_VERSION_VALUE "0.2.0")
 
 set(PIDOFX_CORE_SRCS src/core/match.cpp)
 if(WIN32)
@@ -11,6 +11,12 @@ endif()
 add_library(pidofx_core STATIC ${PIDOFX_CORE_SRCS})
 target_include_directories(pidofx_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(pidofx_core PUBLIC PIDOFX_VERSION="${PIDOFX_VERSION_VALUE}")
+if(WIN32)
+  target_link_libraries(pidofx_core PUBLIC ole32 oleaut32 wbemuuid)
+endif()
+if(MSVC)
+  target_compile_options(pidofx_core PUBLIC /EHsc)
+endif()
 
 add_library(pidofx_output STATIC
   src/output/envelope.cpp

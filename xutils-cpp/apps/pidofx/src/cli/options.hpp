@@ -10,6 +10,7 @@ struct GlobalOptions {
     bool quiet = false;
     bool no_color = false;
     int verbose = 0;
+    bool command_line = false;
     std::vector<std::string> names;
 };
 

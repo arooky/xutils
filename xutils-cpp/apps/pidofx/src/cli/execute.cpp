@@ -11,6 +11,7 @@ namespace pidofx::cli {
 output::QueryResult exec_query(const GlobalOptions& opts) {
     output::QueryResult report;
     report.queries = opts.names;
+    report.include_command_line = opts.command_line;
 
     if (opts.names.empty()) {
         report.exit_code = core::kExitUsage;
@@ -25,7 +26,7 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
         }
     }
 
-    const auto snap = core::take_snapshot();
+    const auto snap = core::take_snapshot(opts.command_line);
     report.platform = snap.platform;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
@@ -34,7 +35,8 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     }
 
     const bool windows_names = snap.platform == "windows";
-    report.processes = core::select_matches(snap.processes, opts.names, windows_names);
+    report.processes =
+        core::select_matches(snap.processes, opts.names, windows_names, opts.command_line);
     report.match_count = static_cast<int>(report.processes.size());
     if (report.processes.empty()) {
         std::string joined;

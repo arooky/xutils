@@ -16,6 +16,6 @@ struct Snapshot {
     int exit_code = 0;
 };
 
-Snapshot take_snapshot();
+Snapshot take_snapshot(bool with_command_line = false);
 
 }  // namespace pidofx::core

@@ -198,12 +198,14 @@ std::string strip_cr(std::string s) {
 
 }  // namespace
 
-TEST_CASE("--help 含两条示例与退出码表") {
+TEST_CASE("--help 含四条示例与退出码表") {
     const auto r = run_pidofx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
     CHECK(out.find(std::string(pidofx::cli::kExampleSelf)) != std::string::npos);
     CHECK(out.find(std::string(pidofx::cli::kExampleJson)) != std::string::npos);
+    CHECK(out.find(std::string(pidofx::cli::kExampleCommandLine)) != std::string::npos);
+    CHECK(out.find(std::string(pidofx::cli::kExampleJsonCommandLine)) != std::string::npos);
     CHECK(out.find("15 字节") != std::string::npos);
     CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
@@ -220,7 +222,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.1.0");
+    CHECK(j["version"] == "0.2.0");
     CHECK(j["command"] == "pidofx");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -231,6 +233,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     CHECK(j["result"]["processes"][0]["pid"].is_number_unsigned());
     CHECK(j["result"]["processes"][0]["name"].is_string());
+    CHECK_FALSE(j["result"]["processes"][0].contains("command_line"));
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -241,7 +244,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_pidofx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("pidofx 0.1.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("pidofx 0.2.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -272,4 +275,57 @@ TEST_CASE("零匹配退出 1") {
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "no_match");
     CHECK(j["result"].is_null());
+}
+
+TEST_CASE("示例 3：pidofx --command-line pidofx 退出 0") {
+    const auto r = run_pidofx({"--command-line", "pidofx"});
+    CHECK(r.exit_code == 0);
+    CHECK_FALSE(strip_cr(r.out).empty());
+}
+
+TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
+    const auto r = run_pidofx({"--json", "--command-line", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "pidofx");
+    CHECK(j["version"] == "0.2.0");
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["match_count"].get<int>() >= 1);
+    REQUIRE(j["result"]["processes"].is_array());
+    REQUIRE_FALSE(j["result"]["processes"].empty());
+    CHECK(j["result"]["processes"][0]["pid"].is_number_unsigned());
+    CHECK(j["result"]["processes"][0]["name"].is_string());
+    CHECK(j["result"]["processes"][0]["command_line"].is_string());
+}
+
+TEST_CASE("唯一 token 仅 --command-line 命中") {
+    constexpr const char* token = "pidofx-cmdline-token-v02";
+    const auto without = run_pidofx({token});
+    CHECK(without.exit_code == 1);
+    const auto with = run_pidofx({"--json", "--command-line", token});
+    REQUIRE(with.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(with.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["match_count"].get<int>() >= 1);
+    bool saw_token = false;
+    for (const auto& p : j["result"]["processes"]) {
+        CHECK(p.contains("command_line"));
+        const auto cl = p["command_line"].get<std::string>();
+        if (cl.find(token) != std::string::npos) {
+            saw_token = true;
+        }
+    }
+    CHECK(saw_token);
+}
+
+TEST_CASE("-v --command-line 人类轨三列") {
+    const auto r = run_pidofx({"-v", "--command-line", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    const std::string out = strip_cr(r.out);
+    REQUIRE_FALSE(out.empty());
+    const auto nl = out.find('\n');
+    const std::string line = nl == std::string::npos ? out : out.substr(0, nl);
+    const auto tab1 = line.find('\t');
+    REQUIRE(tab1 != std::string::npos);
+    CHECK(line.find('\t', tab1 + 1) != std::string::npos);
 }

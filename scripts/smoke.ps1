@@ -2021,7 +2021,7 @@ if ($needPidofx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'pidofx 0\.1\.0' }
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.2\.0' }
 
     Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
         -CliArgs @('pidofx') `
@@ -2034,12 +2034,22 @@ if ($needPidofx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'pidofx' -and $o.command -eq 'pidofx' -and
-                $o.result.platform -eq 'windows' -and $o.result.match_count -ge 1
+                $o.result.platform -eq 'windows' -and $o.result.match_count -ge 1 -and
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'command_line')
         }
 
     Invoke-Case -Name '零匹配退出 1' -Exe $Pidofx -Expect 1 `
         -CliArgs @('no-such-pidofx-name-xyz') `
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason
+
+    Invoke-Case -Name '--json --command-line envelope' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--command-line', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.match_count -ge 1 -and
+                $null -ne $o.result.processes[0].command_line
+        }
 }
 
 # ---------------------------------------------------------------- ownx 用例

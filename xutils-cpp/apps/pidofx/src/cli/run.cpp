@@ -83,6 +83,7 @@ int run(int argc, char** argv) {
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式：附进程名（可叠加 -vv）");
+    app.add_flag("--command-line", opts.command_line, "按命令行子串匹配；-v 时展示 cmdline");
     app.add_option("names", opts.names, "进程名（可多个，并集匹配）")->required();
 
     try {
