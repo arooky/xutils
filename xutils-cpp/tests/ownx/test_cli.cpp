@@ -322,7 +322,7 @@ std::string unused_port_text() {
 
 }  // namespace
 
-TEST_CASE("--help 含四条示例与退出码表") {
+TEST_CASE("--help 含六条示例与退出码表") {
     const auto r = run_ownx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -330,6 +330,8 @@ TEST_CASE("--help 含四条示例与退出码表") {
     CHECK(out.find(std::string(ownx::cli::kExampleJson)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExamplePort)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExampleFile)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleDll)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleDllJson)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
     CHECK(out.find("portcheck") != std::string::npos);
 }
@@ -349,7 +351,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
     const auto r = run_ownx({"--json", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.2.0");
+    CHECK(j["version"] == "0.3.0");
     CHECK(j["command"] == "ownx");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -365,7 +367,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_ownx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("ownx 0.2.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("ownx 0.3.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -458,7 +460,7 @@ TEST_CASE("ownx --json file 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.2.0");
+    CHECK(j["version"] == "0.3.0");
     CHECK(j["command"] == "file");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -555,4 +557,79 @@ TEST_CASE("打开临时文件后找到占用者退出 0") {
         }
     }
     CHECK(found);
+}
+
+TEST_CASE("示例 5：ownx dll 无人加载") {
+    const auto r = run_ownx({"dll", "__ownx_no_such_dll__.dll"});
+    REQUIRE(r.exit_code == 1);
+    CHECK(strip_cr(r.out).empty());
+    CHECK(strip_cr(r.err).find("没有进程加载该模块") != std::string::npos);
+}
+
+TEST_CASE("示例 6：ownx --json dll 无人加载 envelope") {
+    const auto r = run_ownx({"--json", "dll", "__ownx_no_such_dll__.dll"});
+    REQUIRE(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "ownx");
+    CHECK(j["version"] == "0.3.0");
+    CHECK(j["command"] == "dll");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "no_holder");
+    CHECK(j["error"]["code"] != "no_listener");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx dll 空模块名退出 3") {
+    const auto r = run_ownx({"--json", "dll", ""});
+    REQUIRE(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "dll");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_input");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx dll 缺参与多余参数退出 2") {
+    CHECK(run_ownx({"dll"}).exit_code == 2);
+    CHECK(run_ownx({"dll", "a", "b"}).exit_code == 2);
+}
+
+TEST_CASE("ownx dll 自身可执行文件名命中退出 0") {
+    const auto exe_name = std::filesystem::path(OWNX_EXECUTABLE).filename().string();
+    const auto r = run_ownx({"--json", "dll", exe_name});
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["command"] == "dll");
+    CHECK(j["result"].contains("holders"));
+    CHECK_FALSE(j["result"].contains("listeners"));
+    CHECK_FALSE(j["result"].contains("path"));
+    CHECK(j["result"]["module"] == exe_name);
+    CHECK(j["result"]["holder_count"].get<int>() >= 1);
+    bool found = false;
+    for (const auto& item : j["result"]["holders"]) {
+        const auto name = item["name"].get<std::string>();
+        if (name.find("ownx") != std::string::npos) {
+            found = true;
+            CHECK(item["pid"].get<std::uint32_t>() != 0);
+        }
+    }
+    CHECK(found);
+}
+
+#ifdef _WIN32
+TEST_CASE("ownx dll ntdll.dll 大小写不敏感命中") {
+    const auto r = run_ownx({"--json", "dll", "NTDLL.DLL"});
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["command"] == "dll");
+    CHECK(j["result"]["holder_count"].get<int>() >= 1);
+    CHECK(j["result"]["module"] == "NTDLL.DLL");
+}
+#endif
+
+TEST_CASE("权限不足退出 5 无法构造则 skip" * doctest::skip(true)) {
+    // Windows 下个别 PID OpenProcess 失败会跳过，无法稳定把整次 dll 查询打成退出码 5。
+    CHECK(false);
 }

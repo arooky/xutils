@@ -63,20 +63,42 @@ bool color_on(const RenderOptions& opts) {
     return stdout_tty();
 }
 
+const char* json_command_cstr(std::string_view command) {
+    if (command == "file") {
+        return "file";
+    }
+    if (command == "dll") {
+        return "dll";
+    }
+    return "ownx";
+}
+
+nlohmann::json holders_json(const std::vector<core::HolderRecord>& holders) {
+    nlohmann::json arr = nlohmann::json::array();
+    for (const auto& h : holders) {
+        arr.push_back(nlohmann::json{
+            {"pid", h.pid},
+            {"name", h.name},
+        });
+    }
+    return arr;
+}
+
 nlohmann::json result_json(const QueryResult& report) {
     if (report.kind == QueryKind::File) {
-        nlohmann::json holders = nlohmann::json::array();
-        for (const auto& h : report.holders) {
-            holders.push_back(nlohmann::json{
-                {"pid", h.pid},
-                {"name", h.name},
-            });
-        }
         return nlohmann::json{
             {"platform", report.platform},
             {"path", report.path},
             {"holder_count", report.holder_count},
-            {"holders", std::move(holders)},
+            {"holders", holders_json(report.holders)},
+        };
+    }
+    if (report.kind == QueryKind::Dll) {
+        return nlohmann::json{
+            {"platform", report.platform},
+            {"module", report.module},
+            {"holder_count", report.holder_count},
+            {"holders", holders_json(report.holders)},
         };
     }
 
@@ -101,12 +123,12 @@ nlohmann::json result_json(const QueryResult& report) {
 
 void write_error_envelope(std::ostream& out, std::string_view command, std::string_view code,
                           std::string_view message) {
-    const char* cmd = command == "file" ? "file" : "ownx";
-    dump(out, envelope(cmd, false, nullptr, ErrorInfo{std::string(code), std::string(message)}));
+    dump(out, envelope(json_command_cstr(command), false, nullptr,
+                       ErrorInfo{std::string(code), std::string(message)}));
 }
 
 void write_query(std::ostream& out, std::ostream& err, const QueryResult& report, const RenderOptions& opts) {
-    const char* cmd = report.command == "file" ? "file" : "ownx";
+    const char* cmd = json_command_cstr(report.command);
     if (opts.json) {
         if (report.exit_code != 0) {
             dump(out, envelope(cmd, false, nullptr, report.error));
@@ -124,7 +146,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     }
 
     if (!opts.quiet && opts.verbose > 1) {
-        if (report.kind == QueryKind::File) {
+        if (report.kind == QueryKind::File || report.kind == QueryKind::Dll) {
             err << "holder_count=" << report.holder_count << " platform=" << report.platform << '\n';
         } else {
             err << "listener_count=" << report.listener_count << " platform=" << report.platform << '\n';
@@ -151,7 +173,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         out << '\n';
     };
 
-    if (report.kind == QueryKind::File) {
+    if (report.kind == QueryKind::File || report.kind == QueryKind::Dll) {
         for (const auto& h : report.holders) {
             write_row(h.pid, h.name, {});
         }

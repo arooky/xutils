@@ -2367,7 +2367,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.2\.0' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.3\.0' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -2487,6 +2487,30 @@ if ($needOwnx) {
             -RequiresPath $Ownx -SkipReason $OwnxSkipReason
         Invoke-Case -Name 'file 占用退出 0' -Exe $Ownx -Expect 0 `
             -CliArgs @('--json', 'file', '__ownx_no_such_file__') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+    }
+
+    Invoke-Case -Name 'dll 无人加载退出 1' -Exe $Ownx -Expect 1 `
+        -CliArgs @('--json', 'dll', '__ownx_no_such_dll__.dll') `
+        -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.command -eq 'dll' -and $o.error.code -eq 'no_holder'
+        }
+
+    if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
+        $ownxDllName = [System.IO.Path]::GetFileName($Ownx)
+        Invoke-Case -Name 'dll 自身模块退出 0' -Exe $Ownx -Expect 0 `
+            -CliArgs @('--json', 'dll', $ownxDllName) `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.command -eq 'dll' -and $o.result.holder_count -ge 1
+            }
+    }
+    else {
+        Invoke-Case -Name 'dll 自身模块退出 0' -Exe $Ownx -Expect 0 `
+            -CliArgs @('--json', 'dll', 'ownx.exe') `
             -RequiresPath $Ownx -SkipReason $OwnxSkipReason
     }
 }

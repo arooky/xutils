@@ -100,6 +100,13 @@ int run(int argc, char** argv) {
         opts.command = "file";
     });
 
+    auto* dll_cmd = app.add_subcommand("dll", "查询哪些进程加载了指定模块");
+    dll_cmd->add_option("name", opts.module_text, "模块文件名")->required();
+    dll_cmd->callback([&]() {
+        opts.mode = QueryMode::Dll;
+        opts.command = "dll";
+    });
+
     try {
         std::vector<char*> argv_ptr;
         argv_ptr.reserve(argv_u8.size());

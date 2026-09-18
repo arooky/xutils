@@ -150,7 +150,7 @@ Snapshot take_snapshot(std::uint16_t port) {
     (void)port;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.2 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.3 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
@@ -242,7 +242,111 @@ FileSnapshot take_file_snapshot(std::string_view path) {
     (void)path;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.2 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.3 仅支持 Windows 与 Linux";
+    s.exit_code = kExitInvalid;
+    return s;
+#endif
+}
+
+DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view basename) {
+    DllSnapshot s;
+#if defined(__linux__)
+    s.platform = "linux";
+    s.module = std::string(module_name);
+
+    DIR* proc = opendir("/proc");
+    if (proc == nullptr) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取 /proc";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    const std::string_view deleted = " (deleted)";
+    auto strip_deleted = [&](std::string_view p) {
+        if (p.size() > deleted.size() && p.substr(p.size() - deleted.size()) == deleted) {
+            return p.substr(0, p.size() - deleted.size());
+        }
+        return p;
+    };
+
+    auto maps_pathname = [](std::string_view line) -> std::string_view {
+        std::size_t i = 0;
+        int fields = 0;
+        while (i < line.size() && fields < 5) {
+            while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) {
+                ++i;
+            }
+            if (i >= line.size()) {
+                return {};
+            }
+            while (i < line.size() && line[i] != ' ' && line[i] != '\t') {
+                ++i;
+            }
+            ++fields;
+        }
+        while (i < line.size() && (line[i] == ' ' || line[i] == '\t')) {
+            ++i;
+        }
+        auto path = line.substr(i);
+        while (!path.empty() && (path.back() == '\n' || path.back() == '\r' || path.back() == ' ')) {
+            path.remove_suffix(1);
+        }
+        return path;
+    };
+
+    auto pid_loads = [&](std::uint32_t pid) {
+        char buf[4096]{};
+        const std::string exe_path = "/proc/" + std::to_string(pid) + "/exe";
+        const ssize_t n = readlink(exe_path.c_str(), buf, sizeof(buf) - 1);
+        if (n > 0) {
+            const auto tgt = strip_deleted(std::string_view(buf, static_cast<std::size_t>(n)));
+            if (module_basename(tgt) == basename) {
+                return true;
+            }
+        }
+        std::ifstream in("/proc/" + std::to_string(pid) + "/maps");
+        if (!in) {
+            return false;
+        }
+        std::string line;
+        while (std::getline(in, line)) {
+            auto path = strip_deleted(maps_pathname(line));
+            if (path.empty() || path.front() == '[') {
+                continue;
+            }
+            if (module_basename(path) == basename) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    while (dirent* ent = readdir(proc)) {
+        if (!is_digits(ent->d_name)) {
+            continue;
+        }
+        const auto pid = static_cast<std::uint32_t>(std::strtoul(ent->d_name, nullptr, 10));
+        if (pid == 0) {
+            continue;
+        }
+        if (pid_loads(pid)) {
+            HolderRecord h;
+            h.pid = pid;
+            h.name = read_comm(pid);
+            s.holders.push_back(std::move(h));
+        }
+    }
+    closedir(proc);
+    sort_and_unique_holders(s.holders);
+    s.ok = true;
+    return s;
+#else
+    (void)module_name;
+    (void)basename;
+    s.platform = "unknown";
+    s.error_code = "unsupported_platform";
+    s.error_message = "ownx v0.3 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif

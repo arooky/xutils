@@ -86,7 +86,46 @@ std::string ipv6_from_hex32(std::string_view hex32) {
     return buf;
 }
 
+bool is_blank(std::string_view s) {
+    if (s.empty()) {
+        return true;
+    }
+    for (char c : s) {
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') {
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
+
+std::string_view module_basename(std::string_view path) {
+    const auto pos = path.find_last_of("/\\");
+    if (pos == std::string_view::npos) {
+        return path;
+    }
+    return path.substr(pos + 1);
+}
+
+ParseModuleResult parse_module_name(std::string_view text) {
+    ParseModuleResult r;
+    r.original = std::string(text);
+    if (is_blank(text)) {
+        r.error_code = "invalid_input";
+        r.error_message = "模块名不能为空";
+        return r;
+    }
+    const auto base = module_basename(text);
+    if (is_blank(base)) {
+        r.error_code = "invalid_input";
+        r.error_message = "模块名不能为空";
+        return r;
+    }
+    r.ok = true;
+    r.basename = std::string(base);
+    return r;
+}
 
 ParsePortResult parse_port(std::string_view text) {
     ParsePortResult r;

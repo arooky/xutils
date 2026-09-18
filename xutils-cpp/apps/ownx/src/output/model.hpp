@@ -14,7 +14,7 @@ struct ErrorInfo {
     std::string message;
 };
 
-enum class QueryKind { Port, File };
+enum class QueryKind { Port, File, Dll };
 
 struct QueryResult {
     QueryKind kind = QueryKind::Port;
@@ -24,6 +24,7 @@ struct QueryResult {
     int listener_count = 0;
     std::vector<core::ListenerRecord> listeners;
     std::string path;
+    std::string module;
     int holder_count = 0;
     std::vector<core::HolderRecord> holders;
     std::optional<ErrorInfo> error;

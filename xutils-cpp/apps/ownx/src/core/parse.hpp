@@ -27,6 +27,14 @@ struct ParsePortResult {
     std::string error_message;
 };
 
+struct ParseModuleResult {
+    bool ok = false;
+    std::string original;
+    std::string basename;
+    std::string error_code;
+    std::string error_message;
+};
+
 struct ProcTcpRow {
     std::uint16_t local_port = 0;
     std::string address;
@@ -36,6 +44,12 @@ struct ProcTcpRow {
 };
 
 ParsePortResult parse_port(std::string_view text);
+
+// 取路径最后一段（同时认 / 与 \）。纯函数，无 I/O。
+std::string_view module_basename(std::string_view path);
+
+// 空串/仅空白/去掉路径后文件名为空 → 非法。匹配用 basename。
+ParseModuleResult parse_module_name(std::string_view text);
 
 // 解析 /proc/net/tcp 或 tcp6 的数据行（跳过表头）。纯函数，无 I/O。
 std::optional<ProcTcpRow> parse_proc_net_tcp_line(std::string_view line, bool ipv6);

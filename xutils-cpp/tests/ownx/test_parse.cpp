@@ -2,8 +2,13 @@
 
 #include <doctest/doctest.h>
 
+#include <string>
+#include <vector>
+
 using ownx::core::HolderRecord;
 using ownx::core::ListenerRecord;
+using ownx::core::module_basename;
+using ownx::core::parse_module_name;
 using ownx::core::parse_port;
 using ownx::core::parse_proc_net_tcp_line;
 using ownx::core::sort_and_unique;
@@ -90,4 +95,26 @@ TEST_CASE("sort_and_unique_holders 按 pid 去重") {
     CHECK(rows[0].name == "a");
     CHECK(rows[1].pid == 20);
     CHECK(rows[2].pid == 30);
+}
+
+TEST_CASE("module_basename 取最后一段") {
+    CHECK(std::string(module_basename("ntdll.dll")) == "ntdll.dll");
+    CHECK(std::string(module_basename("C:\\Windows\\System32\\ntdll.dll")) == "ntdll.dll");
+    CHECK(std::string(module_basename("/lib/x86_64-linux-gnu/libc.so.6")) == "libc.so.6");
+    CHECK(std::string(module_basename("foo\\bar/baz.dll")) == "baz.dll");
+}
+
+TEST_CASE("parse_module_name 合法与空名") {
+    const auto a = parse_module_name("ntdll.dll");
+    CHECK(a.ok);
+    CHECK(a.basename == "ntdll.dll");
+    const auto b = parse_module_name("C:\\Windows\\System32\\ntdll.dll");
+    CHECK(b.ok);
+    CHECK(b.basename == "ntdll.dll");
+    CHECK(b.original == "C:\\Windows\\System32\\ntdll.dll");
+    CHECK_FALSE(parse_module_name("").ok);
+    CHECK_FALSE(parse_module_name("   ").ok);
+    CHECK_FALSE(parse_module_name("/").ok);
+    CHECK_FALSE(parse_module_name("\\").ok);
+    CHECK(parse_module_name("").error_code == "invalid_input");
 }

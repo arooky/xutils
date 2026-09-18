@@ -13,6 +13,7 @@
 #include <iphlpapi.h>
 #include <tlhelp32.h>
 #include <windows.h>
+#include <psapi.h>
 #include <RestartManager.h>
 
 #include <cstring>
@@ -278,6 +279,101 @@ FileSnapshot take_file_snapshot(std::string_view path) {
         }
         s.holders.push_back(std::move(h));
     }
+    sort_and_unique_holders(s.holders);
+    s.ok = true;
+    return s;
+}
+
+bool names_equal_ci(std::string_view a, std::string_view b) {
+    const std::wstring wa = utf8_to_wide(a);
+    const std::wstring wb = utf8_to_wide(b);
+    if (wa.size() != wb.size()) {
+        return false;
+    }
+    return CompareStringOrdinal(wa.c_str(), static_cast<int>(wa.size()), wb.c_str(),
+                                static_cast<int>(wb.size()), TRUE) == CSTR_EQUAL;
+}
+
+bool process_loaded_module(HANDLE proc, std::string_view want_base) {
+    DWORD needed = 0;
+    if (!EnumProcessModulesEx(proc, nullptr, 0, &needed, LIST_MODULES_ALL) && needed == 0) {
+        return false;
+    }
+    if (needed == 0) {
+        needed = static_cast<DWORD>(256 * sizeof(HMODULE));
+    }
+    std::vector<HMODULE> mods(needed / sizeof(HMODULE) + 8);
+    if (!EnumProcessModulesEx(proc, mods.data(), static_cast<DWORD>(mods.size() * sizeof(HMODULE)),
+                              &needed, LIST_MODULES_ALL)) {
+        if (needed == 0) {
+            return false;
+        }
+        mods.assign(needed / sizeof(HMODULE) + 8, nullptr);
+        if (!EnumProcessModulesEx(proc, mods.data(), static_cast<DWORD>(mods.size() * sizeof(HMODULE)),
+                                  &needed, LIST_MODULES_ALL)) {
+            return false;
+        }
+    }
+    const auto count = needed / sizeof(HMODULE);
+    wchar_t name[32768];
+    for (DWORD i = 0; i < count && i < mods.size(); ++i) {
+        const DWORD n = GetModuleBaseNameW(proc, mods[i], name, 32768);
+        if (n == 0) {
+            continue;
+        }
+        if (names_equal_ci(wide_to_utf8(std::wstring_view(name, n)), want_base)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view basename) {
+    DllSnapshot s;
+    s.platform = "windows";
+    s.module = std::string(module_name);
+
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取进程模块信息";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (!Process32FirstW(snap, &pe)) {
+        CloseHandle(snap);
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取进程模块信息";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    do {
+        const auto pid = pe.th32ProcessID;
+        if (pid == 0) {
+            continue;
+        }
+        HANDLE proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+        if (proc == nullptr) {
+            proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+        }
+        if (proc == nullptr) {
+            continue;
+        }
+        const bool hit = process_loaded_module(proc, basename);
+        CloseHandle(proc);
+        if (hit) {
+            HolderRecord h;
+            h.pid = pid;
+            h.name = wide_to_utf8(pe.szExeFile);
+            s.holders.push_back(std::move(h));
+        }
+    } while (Process32NextW(snap, &pe));
+    CloseHandle(snap);
+
     sort_and_unique_holders(s.holders);
     s.ok = true;
     return s;

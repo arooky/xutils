@@ -113,9 +113,61 @@ output::QueryResult exec_file(const GlobalOptions& opts) {
 
 }  // namespace
 
+output::QueryResult exec_dll(const GlobalOptions& opts) {
+    output::QueryResult report;
+    report.kind = output::QueryKind::Dll;
+    report.command = "dll";
+    report.module = opts.module_text;
+
+    const auto parsed = core::parse_module_name(opts.module_text);
+    if (!parsed.ok) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
+        return report;
+    }
+
+    const auto snap = core::take_dll_snapshot(parsed.original, parsed.basename);
+    report.platform = snap.platform;
+    report.module = snap.module.empty() ? parsed.original : snap.module;
+    if (!snap.ok) {
+        report.exit_code = snap.exit_code;
+        report.error = output::ErrorInfo{snap.error_code, snap.error_message};
+        return report;
+    }
+
+    report.holders = snap.holders;
+    report.holder_count = static_cast<int>(report.holders.size());
+    if (report.holders.empty()) {
+        report.exit_code = core::kExitNo;
+        report.error = output::ErrorInfo{"no_holder", "没有进程加载该模块"};
+        return report;
+    }
+
+    bool any_pid = false;
+    for (const auto& h : report.holders) {
+        if (h.pid != 0) {
+            any_pid = true;
+            break;
+        }
+    }
+    if (!any_pid) {
+        report.exit_code = core::kExitPermission;
+        report.error = output::ErrorInfo{"permission_denied", "无法解析加载该模块的进程"};
+        report.holders.clear();
+        report.holder_count = 0;
+        return report;
+    }
+
+    report.exit_code = core::kExitOk;
+    return report;
+}
+
 output::QueryResult exec_query(const GlobalOptions& opts) {
     if (opts.mode == QueryMode::File) {
         return exec_file(opts);
+    }
+    if (opts.mode == QueryMode::Dll) {
+        return exec_dll(opts);
     }
     return exec_port(opts);
 }

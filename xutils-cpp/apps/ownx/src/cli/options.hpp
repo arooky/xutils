@@ -5,7 +5,7 @@
 
 namespace ownx::cli {
 
-enum class QueryMode { Port, File };
+enum class QueryMode { Port, File, Dll };
 
 struct GlobalOptions {
     bool json = false;
@@ -16,6 +16,7 @@ struct GlobalOptions {
     std::string command = "ownx";
     std::string port_text;
     std::string path_text;
+    std::string module_text;
 };
 
 #ifdef _WIN32
