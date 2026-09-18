@@ -29,13 +29,14 @@ func TestHelpAndVersion(t *testing.T) {
 		"portcheck --timeout 500ms 127.0.0.1:1",
 		"portcheck --ipv4 127.0.0.1:1",
 		"portcheck --ipv6 [::1]:1",
+		"portcheck --udp 127.0.0.1:1",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "portcheck 0.2.0" {
+	if exit != 0 || strings.TrimSpace(out) != "portcheck 0.3.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -106,7 +107,7 @@ func TestJSONUnreachableClosedPort(t *testing.T) {
 	if env.Result == nil || env.Result.Reachable || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
 		t.Fatalf("result=%+v", env.Result)
 	}
-	if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.2.0" {
+	if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.3.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -152,13 +153,22 @@ func TestHelpWinsOverFamilyConflict(t *testing.T) {
 }
 
 func TestDialNetwork(t *testing.T) {
-	if got := dialNetwork(false, false); got != "tcp" {
+	if got := dialNetwork(false, false, false); got != "tcp" {
 		t.Fatalf("缺省 %q", got)
 	}
-	if got := dialNetwork(true, false); got != "tcp4" {
+	if got := dialNetwork(true, false, false); got != "tcp4" {
 		t.Fatalf("ipv4 %q", got)
 	}
-	if got := dialNetwork(false, true); got != "tcp6" {
+	if got := dialNetwork(false, true, false); got != "tcp6" {
 		t.Fatalf("ipv6 %q", got)
+	}
+	if got := dialNetwork(false, false, true); got != "udp" {
+		t.Fatalf("udp %q", got)
+	}
+	if got := dialNetwork(true, false, true); got != "udp4" {
+		t.Fatalf("udp4 %q", got)
+	}
+	if got := dialNetwork(false, true, true); got != "udp6" {
+		t.Fatalf("udp6 %q", got)
 	}
 }

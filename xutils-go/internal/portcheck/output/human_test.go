@@ -48,4 +48,10 @@ func TestFormatDial(t *testing.T) {
 	if got := FormatDial("tcp6", "[::1]:1"); got != "portcheck: dial tcp6 [::1]:1" {
 		t.Fatalf("tcp6=%q", got)
 	}
+	if got := FormatDial("udp", "127.0.0.1:1"); got != "portcheck: dial udp 127.0.0.1:1" {
+		t.Fatalf("udp=%q", got)
+	}
+	if got := FormatDial("udp4", "127.0.0.1:1"); got != "portcheck: dial udp4 127.0.0.1:1" {
+		t.Fatalf("udp4=%q", got)
+	}
 }

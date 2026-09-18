@@ -70,7 +70,7 @@ func FormatError(msg string) string {
 	return "portcheck: " + msg
 }
 
-// FormatDial 详细拨号摘要（network 为 tcp / tcp4 / tcp6；空则 tcp）。
+// FormatDial 详细拨号摘要（network 为 tcp / tcp4 / tcp6 / udp / udp4 / udp6；空则 tcp）。
 func FormatDial(network, target string) string {
 	if network == "" {
 		network = "tcp"

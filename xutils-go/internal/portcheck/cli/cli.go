@@ -29,6 +29,7 @@ type Options struct {
 	Version bool
 	IPv4    bool
 	IPv6    bool
+	UDP     bool
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -87,7 +88,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		}
 	}()
 
-	network := dialNetwork(opts.IPv4, opts.IPv6)
+	network := dialNetwork(opts.IPv4, opts.IPv6, opts.UDP)
 	if !quiet && opts.Verbose >= 1 {
 		output.WriteProgress(stderr, output.FormatDial(network, target.Address()), output.KindInfo, color)
 	}
@@ -112,13 +113,14 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
 
-	fs.StringVarP(&opts.Timeout, "timeout", "t", "3s", "单次拨号墙钟（必须 > 0）")
+	fs.StringVarP(&opts.Timeout, "timeout", "t", "3s", "单次探测墙钟（必须 > 0）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（open 或 closed）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
-	fs.BoolVar(&opts.IPv4, "ipv4", false, "仅使用 IPv4（tcp4）拨号")
-	fs.BoolVar(&opts.IPv6, "ipv6", false, "仅使用 IPv6（tcp6）拨号")
+	fs.BoolVar(&opts.IPv4, "ipv4", false, "仅使用 IPv4（tcp4 / udp4）拨号")
+	fs.BoolVar(&opts.IPv6, "ipv6", false, "仅使用 IPv6（tcp6 / udp6）拨号")
+	fs.BoolVar(&opts.UDP, "udp", false, "发一次空 UDP 数据报探测（缺省仍是 TCP）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 
@@ -214,8 +216,14 @@ func containsArg(args []string, want string) bool {
 	return false
 }
 
-func dialNetwork(ipv4, ipv6 bool) string {
+func dialNetwork(ipv4, ipv6, udp bool) string {
 	switch {
+	case udp && ipv4:
+		return "udp4"
+	case udp && ipv6:
+		return "udp6"
+	case udp:
+		return "udp"
 	case ipv4:
 		return "tcp4"
 	case ipv6:

@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/xutils/xutils-go/internal/portcheck/udptest"
 )
 
 func buildPortcheck(t *testing.T) string {
@@ -42,7 +44,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "portcheck 0.2.0" {
+	if got := strings.TrimSpace(out.String()); got != "portcheck 0.3.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -62,6 +64,21 @@ func TestExec_ClosedPort(t *testing.T) {
 		t.Fatalf("期望退出码 1，得到 %v out=%q err=%q", err, out.String(), errb.String())
 	}
 	if !strings.Contains(out.String(), "closed") {
+		t.Errorf("stdout=%q", out.String())
+	}
+}
+
+func TestExec_UDPEcho(t *testing.T) {
+	addr := udptest.Start(t)
+	bin := buildPortcheck(t)
+	cmd := exec.Command(bin, "--udp", addr)
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("本机 UDP 应答桩应 0：%v out=%q err=%q", err, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), "open") {
 		t.Errorf("stdout=%q", out.String())
 	}
 }

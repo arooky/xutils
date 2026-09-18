@@ -1567,12 +1567,12 @@ if ($needPortcheck) {
     Invoke-Case -Name '--version 输出' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.3.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'portcheck 127\.0\.0\.1:1' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'portcheck 127\.0\.0\.1:1' -and $r.StdOut -match 'portcheck --udp 127\.0\.0\.1:1' }
 
     Invoke-Case -Name '关闭端口 host:port' -Exe $Portcheck -Expect 1 `
         -CliArgs @('127.0.0.1:1') `
@@ -1590,7 +1590,7 @@ if ($needPortcheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $false -and $o.tool -eq 'portcheck' -and $o.command -eq 'portcheck' -and
-                $o.version -eq '0.2.0' -and
+                $o.version -eq '0.3.0' -and
                 $o.result.reachable -eq $false -and $o.error.code -eq 'unreachable'
         }
 
@@ -1598,6 +1598,83 @@ if ($needPortcheck) {
         -CliArgs @('--ipv4', '127.0.0.1:1') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
         -Validate { param($r) $r.StdOut -match 'closed' }
+
+    Invoke-Case -Name '--udp 关闭端口' -Exe $Portcheck -Expect 1 `
+        -CliArgs @('--udp', '127.0.0.1:1') `
+        -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+        -Validate { param($r) $r.StdOut -match 'closed' }
+
+    $udpStubName = if ($IsWindows) { 'portcheck-udp-stub.exe' } else { 'portcheck-udp-stub' }
+    $udpStubBin = Join-Path $GoRoot "dist/$udpStubName"
+    $udpStubSkip = $PortcheckSkipReason
+    if ($Portcheck -and (Test-Path -LiteralPath $Portcheck) -and (Get-Command go -ErrorAction SilentlyContinue)) {
+        Write-Note "构建：go -C `"$GoRoot`" build -o dist/$udpStubName ./internal/portcheck/udptest/cmdstub"
+        go -C $GoRoot build -o "dist/$udpStubName" ./internal/portcheck/udptest/cmdstub 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "go build portcheck-udp-stub 失败（退出码 $LASTEXITCODE）" -ForegroundColor Red
+            exit 1
+        }
+    }
+    else {
+        $udpStubBin = $null
+        if (-not $udpStubSkip) { $udpStubSkip = 'portcheck UDP 测试桩未构建' }
+    }
+
+    $udpStubNameCase = '--udp 本机应答桩'
+    $udpStubCmd = 'portcheck --udp <stub>'
+    if (-not $Portcheck -or -not (Test-Path -LiteralPath $Portcheck) -or -not $udpStubBin -or -not (Test-Path -LiteralPath $udpStubBin)) {
+        $script:Results.Add([pscustomobject]@{
+            Name = $udpStubNameCase; Command = $udpStubCmd; Expected = '0'
+            Actual = '-'; Status = 'SKIP'; Summary = ''
+            Note = $udpStubSkip; StdOut = ''; StdErr = ''
+        })
+    }
+    else {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('portcheck-udp-stub-smoke-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+        $outFile = Join-Path $tmp 'addr.txt'
+        $errFile = Join-Path $tmp 'err.txt'
+        $p = $null
+        try {
+            $p = Start-Process -FilePath $udpStubBin -WorkingDirectory $tmp `
+                -RedirectStandardOutput $outFile -RedirectStandardError $errFile `
+                -NoNewWindow -PassThru
+            $addr = $null
+            for ($i = 0; $i -lt 50; $i++) {
+                Start-Sleep -Milliseconds 100
+                if (Test-Path -LiteralPath $outFile) {
+                    $line = ([string](Get-Content -LiteralPath $outFile -Raw -ErrorAction SilentlyContinue)).Trim()
+                    if ($line -match '^\d+\.\d+\.\d+\.\d+:\d+$') {
+                        $addr = $line
+                        break
+                    }
+                }
+                if ($p.HasExited) { break }
+            }
+            if (-not $addr) {
+                $errText = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+                $script:Results.Add([pscustomobject]@{
+                    Name = $udpStubNameCase; Command = $udpStubCmd; Expected = '0'
+                    Actual = '-'; Status = 'FAIL'; Summary = ''
+                    Note = "测试桩未打印地址 stderr=$errText"; StdOut = ''; StdErr = $errText
+                })
+            }
+            else {
+                Invoke-Case -Name $udpStubNameCase -Exe $Portcheck -Expect 0 `
+                    -CliArgs @('--udp', $addr) `
+                    -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+                    -Note "桩 $addr" `
+                    -Validate { param($r) $r.StdOut -match 'open' }
+            }
+        }
+        finally {
+            if ($p -and -not $p.HasExited) {
+                try { $p.Kill() } catch { }
+                $p.WaitForExit(2000) | Out-Null
+            }
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # ---------------------------------------------------------------- dnsx 用例

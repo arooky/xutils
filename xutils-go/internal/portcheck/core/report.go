@@ -1,4 +1,4 @@
-// Package core 是 portcheck 的核心层：目标解析、一次性 TCP 探测与 CheckReport 数据模型。
+// Package core 是 portcheck 的核心层：目标解析、一次性 TCP/UDP 探测与 CheckReport 数据模型。
 //
 // 独立于 waitx/retryx/sizex 的 internal 包。禁止依赖 cli/output；拨号通过 DialFunc 注入。
 package core
@@ -7,9 +7,12 @@ import "time"
 
 const (
 	ToolName    = "portcheck"
-	Version     = "0.2.0"
+	Version     = "0.3.0"
 	CommandName = "portcheck"
 )
+
+// UDPPayload 是 v0.3 锁定的一次性 UDP 探测载荷：长度为 0 的空数据报（无应用数据）。
+var UDPPayload = []byte{}
 
 const (
 	ExitOK           = 0

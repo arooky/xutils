@@ -151,4 +151,149 @@ func TestShortenNetErr(t *testing.T) {
 	if got := shortenNetErr(errors.New("dial tcp [::1]:1: connectex: No connection could be made because the target machine actively refused it.")); got == "" {
 		t.Fatal("windows refused 应保留尾段")
 	}
+	if got := shortenNetErr(errors.New("read udp 127.0.0.1:9->127.0.0.1:1: wsarecvfrom: An existing connection was forcibly closed by the remote host.")); got != "port unreachable" {
+		t.Fatalf("windows udp reset → %q", got)
+	}
+	if got := shortenNetErr(errors.New("read udp 127.0.0.1:9->127.0.0.1:1: connection refused")); got != "connection refused" {
+		t.Fatalf("unix udp refused → %q", got)
+	}
+}
+
+type udpStubConn struct {
+	writeErr error
+	readFn   func([]byte) (int, error)
+}
+
+func (c udpStubConn) Read(b []byte) (int, error) {
+	if c.readFn != nil {
+		return c.readFn(b)
+	}
+	return 0, nil
+}
+func (c udpStubConn) Write(b []byte) (int, error) {
+	if c.writeErr != nil {
+		return 0, c.writeErr
+	}
+	return len(b), nil
+}
+func (udpStubConn) Close() error                     { return nil }
+func (udpStubConn) LocalAddr() net.Addr              { return stubAddr("127.0.0.1:9") }
+func (udpStubConn) RemoteAddr() net.Addr             { return stubAddr("127.0.0.1:1") }
+func (udpStubConn) SetDeadline(time.Time) error      { return nil }
+func (udpStubConn) SetReadDeadline(time.Time) error  { return nil }
+func (udpStubConn) SetWriteDeadline(time.Time) error { return nil }
+
+func TestCheckUDPInjectedReply(t *testing.T) {
+	t.Parallel()
+	out := Check(context.Background(), Options{
+		Target:  Target{Host: "127.0.0.1", Port: 9},
+		Timeout: time.Second,
+		Network: "udp",
+		Dial: func(_ context.Context, network, address string) (net.Conn, error) {
+			if network != "udp" || address != "127.0.0.1:9" {
+				t.Fatalf("dial %s %s", network, address)
+			}
+			return udpStubConn{readFn: func([]byte) (int, error) { return 0, nil }}, nil
+		},
+	})
+	if out.ExitCode != ExitOK || out.Report == nil || !out.Report.Reachable {
+		t.Fatalf("UDP 应答应通：%+v", out)
+	}
+	if out.Report.LastMessage != "replied" {
+		t.Fatalf("last_message=%q", out.Report.LastMessage)
+	}
+}
+
+func TestCheckUDPInjectedICMP(t *testing.T) {
+	t.Parallel()
+	out := Check(context.Background(), Options{
+		Target:  Target{Host: "127.0.0.1", Port: 1},
+		Timeout: time.Second,
+		Network: "udp4",
+		Dial: func(_ context.Context, network, address string) (net.Conn, error) {
+			if network != "udp4" {
+				t.Fatalf("network=%s", network)
+			}
+			_ = address
+			return udpStubConn{
+				readFn: func([]byte) (int, error) {
+					return 0, errors.New("read udp 127.0.0.1:9->127.0.0.1:1: connection refused")
+				},
+			}, nil
+		},
+	})
+	if out.ExitCode != ExitUnreachable || out.Report.Reachable {
+		t.Fatalf("ICMP 拒绝应 1：%+v", out)
+	}
+	if out.Report.LastMessage != "connection refused" {
+		t.Fatalf("last_message=%q", out.Report.LastMessage)
+	}
+}
+
+func TestCheckUDPInjectedTimeout(t *testing.T) {
+	t.Parallel()
+	out := Check(context.Background(), Options{
+		Target:  Target{Host: "192.0.2.1", Port: 80},
+		Timeout: 50 * time.Millisecond,
+		Network: "udp",
+		Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+			_ = network
+			_ = address
+			return udpStubConn{
+				readFn: func([]byte) (int, error) {
+					<-ctx.Done()
+					return 0, ctx.Err()
+				},
+			}, nil
+		},
+	})
+	if out.ExitCode != ExitUnreachable {
+		t.Fatalf("UDP 超时应 1，得到 %d", out.ExitCode)
+	}
+	if out.Report.LastMessage != "timeout" {
+		t.Fatalf("超时应 last_message=timeout，得到 %q", out.Report.LastMessage)
+	}
+	if out.Report.Reachable {
+		t.Fatal("超时不得当作 reachable")
+	}
+}
+
+func TestCheckUDPLocalEcho(t *testing.T) {
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	go func() {
+		buf := make([]byte, 64)
+		n, from, rerr := pc.ReadFrom(buf)
+		if rerr != nil {
+			return
+		}
+		_, _ = pc.WriteTo(buf[:n], from)
+	}()
+
+	host, port, err := net.SplitHostPort(pc.LocalAddr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tg, perr := ParseHostAndPort(host, port)
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out := Check(ctx, Options{Target: tg, Timeout: 2 * time.Second, Network: "udp4"})
+	if out.ExitCode != ExitOK || !out.Report.Reachable || out.Report.LastMessage != "replied" {
+		t.Fatalf("本机 UDP 应答桩应通：%+v", out)
+	}
+
+	closed, perr := ParseHostPort("127.0.0.1:1")
+	if perr != nil {
+		t.Fatal(perr)
+	}
+	out = Check(ctx, Options{Target: closed, Timeout: 300 * time.Millisecond, Network: "udp4"})
+	if out.ExitCode != ExitUnreachable || out.Report.Reachable {
+		t.Fatalf("关闭 UDP 端口不应成功：%+v", out)
+	}
 }

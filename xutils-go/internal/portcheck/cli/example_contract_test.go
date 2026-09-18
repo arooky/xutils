@@ -8,9 +8,10 @@ import (
 
 	"github.com/xutils/xutils-go/internal/portcheck/core"
 	"github.com/xutils/xutils-go/internal/portcheck/output"
+	"github.com/xutils/xutils-go/internal/portcheck/udptest"
 )
 
-// TestExampleContract 覆盖 --help 六条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 七条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_closed_hostport", func(t *testing.T) {
@@ -43,7 +44,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.2.0" || env.OK {
+		if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.3.0" || env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error == nil || env.Result == nil || env.Result.Reachable {
@@ -80,6 +81,16 @@ func TestExampleContract(t *testing.T) {
 			t.Fatalf("退出码 = %d out=%q", exit, out)
 		}
 		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "[::1]:1  closed  ") {
+			t.Errorf("人类轨：%q", out)
+		}
+	})
+
+	t.Run("example7_udp", func(t *testing.T) {
+		out, _, exit := runCLI("--udp", "127.0.0.1:1")
+		if exit != core.ExitUnreachable {
+			t.Fatalf("UDP 关闭/无应答应 1，得到 %d out=%q", exit, out)
+		}
+		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "127.0.0.1:1  closed  ") {
 			t.Errorf("人类轨：%q", out)
 		}
 	})
@@ -162,14 +173,47 @@ func TestJSONResultHasNoFamilyField(t *testing.T) {
 	if exit != core.ExitUnreachable {
 		t.Fatalf("exit=%d out=%s", exit, out)
 	}
-	if strings.Contains(out, `"family"`) || strings.Contains(out, `"network"`) {
-		t.Fatalf("result 不得新增 family/network：%s", out)
+	if strings.Contains(out, `"family"`) || strings.Contains(out, `"network"`) || strings.Contains(out, `"protocol"`) {
+		t.Fatalf("result 不得新增 family/network/protocol：%s", out)
 	}
 	var env output.Envelope
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.2.0" || env.Result == nil || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
+	if env.Version != "0.3.0" || env.Result == nil || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
 		t.Fatalf("result 形状应与 v0.1 兼容：%+v", env)
+	}
+}
+
+func TestUDPLocalEcho(t *testing.T) {
+	addr := udptest.Start(t)
+	out, _, exit := runCLI("--udp", addr)
+	if exit != 0 {
+		t.Fatalf("本机 UDP 应答桩应 0，得到 %d out=%q", exit, out)
+	}
+	if !strings.Contains(out, "open") {
+		t.Errorf("stdout=%q", out)
+	}
+	out, _, exit = runCLI("--json", "--udp", "--ipv4", addr)
+	if exit != 0 {
+		t.Fatalf("json UDP 通应 0，得到 %d out=%q", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Result == nil || !env.Result.Reachable || env.Result.LastMessage != "replied" || env.Error != nil {
+		t.Fatalf("envelope=%+v", env)
+	}
+}
+
+func TestUDPIPv6LoopbackIfAvailable(t *testing.T) {
+	addr := udptest.StartOn(t, "udp6", "[::1]:0")
+	out, _, exit := runCLI("--udp", "--ipv6", addr)
+	if exit != 0 {
+		t.Fatalf("--udp --ipv6 环回应 0，得到 %d out=%q", exit, out)
+	}
+	if !strings.Contains(out, "open") {
+		t.Errorf("stdout=%q", out)
 	}
 }
