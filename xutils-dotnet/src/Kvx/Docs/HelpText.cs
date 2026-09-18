@@ -11,6 +11,7 @@ internal static class HelpText
         示例:
           kvx inspect app.env
           kvx get app.env DB_HOST
+          kvx get app.ini database.host
         """;
 
     internal const string InspectExamples = InspectCommand.Examples;

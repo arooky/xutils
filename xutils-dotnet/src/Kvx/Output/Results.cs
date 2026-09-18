@@ -52,8 +52,8 @@ internal sealed record KvDocument(KvAssignment[] Entries)
     }
 }
 
-/// <summary>一个键的获胜赋值（设计文档 §4.2）。</summary>
-internal sealed record KvAssignment(string Key, string Value, int Line, int Occurrences);
+/// <summary>一个键的获胜赋值（设计文档 §4.2）。<see cref="Key"/> 为限定名。</summary>
+internal sealed record KvAssignment(string Key, string Section, string Value, int Line, int Occurrences);
 
 /// <summary>inspect 结果（人类轨与机器轨同源）。</summary>
 internal sealed record InspectResult(
@@ -116,8 +116,8 @@ internal sealed record InspectResult(
     }
 }
 
-/// <summary>get 结果（人类轨与机器轨同源）。</summary>
-internal sealed record GetResult(string Source, string Key, bool Exists, string? Value, int? Line)
+/// <summary>get 结果（人类轨与机器轨同源）。<see cref="Key"/> 为限定名。</summary>
+internal sealed record GetResult(string Source, string Key, string Section, bool Exists, string? Value, int? Line)
 {
     internal string ToQuietText() => Exists ? (Value ?? "") + "\n" : "";
 
@@ -125,6 +125,11 @@ internal sealed record GetResult(string Source, string Key, bool Exists, string?
     {
         var sb = new StringBuilder();
         sb.Append($"{Label("source", color)} {Source}\n");
+        if (Section.Length > 0)
+        {
+            sb.Append($"{Label("section", color)} {Section}\n");
+        }
+
         sb.Append($"{Label("key", color)} {Key}\n");
         sb.Append($"{Label("exists", color)} {(Exists ? "true" : "false")}\n");
         if (Exists)

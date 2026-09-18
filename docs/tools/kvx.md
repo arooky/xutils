@@ -1,16 +1,17 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 状态：v0.1 已发布 · 技术栈：C#/.NET · 版本目标：0.1.0
+> 状态：v0.2 本版定稿 · 技术栈：C#/.NET · 版本目标：0.2.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+> 分期依据：v0.1 已发布 inspect/get/diff 平坦 `key=value`。v0.2 只做 **INI `[section]`**：机器轨键为 `section.key`（无节时 `section` 为空串，无节文件行为保持兼容）。不做 TOML/YAML、`--format` 探测、set/写回。不得做成 jq。不改 envx。
 
 ## 1. 一句话定位
 
-kvx **只读检查**简单 `key=value` 配置文件（`.env` / `.properties` 一类）：**inspect 列出键、get 取一键、diff 只读比较两份文件**。不是 jq，不是完整 INI/TOML/YAML 全家桶，禁止 set / 写回。
+kvx **只读检查**简单 `key=value` 配置文件（`.env` / `.properties` / 带 `[section]` 的 INI 子集）：**inspect 列出键、get 取一键、diff 只读比较两份文件**。不是 jq，不是完整 INI/TOML/YAML 全家桶，禁止 set / 写回。
 
 核心边界（防止功能膨胀）：
 
 - 只读文件（或 inspect/get 的 stdin）；不改文件、不写环境、不做 dotenv 加载进进程。
-- v0.1 方言是 `.env` 与 Java `.properties` 的**交集子集**，不是配置格式全家桶。
+- v0.1 方言是 `.env` 与 Java `.properties` 的**交集子集**；v0.2 在此之上识别 `[section]`，仍不是配置格式全家桶。
 - 读文件是 I/O，不是纯函数；测试必须实建临时文件或夹具再读，禁止把磁盘内容当成纯计算。
 
 ### 1.1 与 envx / jsoncheck 的分界
@@ -18,11 +19,11 @@ kvx **只读检查**简单 `key=value` 配置文件（`.env` / `.properties` 一
 | | kvx | envx | jsoncheck |
 |--|-----|------|-----------|
 | 读什么 | 磁盘上的 key=value 文件 | 当前进程环境块 | JSON 文档 |
-| 动作 | inspect / get / 只读 diff | 查一个变量是否存在 | 语法与基本结构校验 |
+| 动作 | inspect / get / 只读 diff | 查一个变量是否存在；无参数列出全部 | 语法与基本结构校验 |
 | 写 | 不做 | 不做 | 不做 |
 | 退出码检查语义 | get 缺键=1；diff 有差异=1 | 未设置=1 | 非法 JSON=1 |
 
-脚本里「这份 `.env` 里有没有 `DB_HOST`」用 kvx；「当前进程有没有这个环境变量」用 envx；「这份文件是不是合法 JSON」用 jsoncheck。
+脚本里「这份 `.env` / `.ini` 里有没有 `DB_HOST` / `database.host`」用 kvx；「当前进程有没有这个环境变量」用 envx；「这份文件是不是合法 JSON」用 jsoncheck。
 
 ### 1.2 对标与取舍
 
@@ -30,7 +31,8 @@ kvx **只读检查**简单 `key=value` 配置文件（`.env` / `.properties` 一
 |------|----------|----------|-----------|
 | dotenv / `.env` | `KEY=value`、`#` 注释、`export` 前缀、后写覆盖 | 单行赋值、整行注释、可选 `export `、重复键后写覆盖 | 插值、多行值、转义展开、加载进环境 |
 | Java `.properties` | `=` / `:` 分隔、`#` / `!` 注释 | 两种分隔符、整行 `#`/`!` | `\` 续行、Unicode 转义、空格键名 |
-| GNU `diff` / diffline | 逐行文本差 | 按**键集合**比较（不是逐行） | 统一 diff、行号对齐、空白忽略 |
+| INI | `[section]` 分组 | 节头；键的限定名为 `section.key` | 同行赋值、引号节名、`[]` 回到无节、嵌套树、完整 INI 全家桶 |
+| GNU `diff` / diffline | 逐行文本差 | 按**限定名键集合**比较（不是逐行） | 统一 diff、行号对齐、空白忽略 |
 | 早期方案 `kvx set` | 写回配置 | 无 | **禁止** set / 原地编辑 |
 
 入口形态（conventions §1.1）：inspect / get / diff 是三个独立动词，故 **子命令式**。文件路径与键名是名词参数。
@@ -39,7 +41,7 @@ kvx **只读检查**简单 `key=value` 配置文件（`.env` / `.properties` 一
 
 ```
 kvx inspect [options] <file>
-kvx get [options] <file> <key>
+kvx get [--section <name>] [options] <file> <key>
 kvx diff [options] <left> <right>
 ```
 
@@ -49,9 +51,12 @@ kvx diff [options] <left> <right>
 
 | 阶段 | 子命令 / 能力 | 说明 |
 |------|--------------|------|
-| **v0.1（第一版）** | `inspect` `get` `diff`；简单 kv 方言；人类轨默认不打印值（inspect/diff）；双轨输出 | 最小可用集 |
-| v0.2+（仅记录不实现） | INI section、有选择的 TOML/YAML 子集、`--format` 探测 | 见 §6 |
+| v0.1（已发布） | `inspect` `get` `diff`；简单 kv 方言；人类轨默认不打印值（inspect/diff）；双轨输出 | 最小可用集；`[section]` 视为非法行 |
+| **v0.2（本版）** | 识别 `[section]`；机器轨键为限定名 `section.key`；无节时 `section` 为空串；get 可用 `--section` 或 `section.key`；diff 按限定名比较 | 本文档定稿范围 |
+| v0.3+（仅记录不实现） | 有选择的 TOML/YAML 子集、`--format` 探测 | 见 §6 |
 | 更后 | `set` / 写回 / 原地编辑 | **明确非目标**，见 §6 |
+
+v0.2 兼容：无 `[section]` 的文件，人类轨、查找、退出码与 v0.1 相同；JSON 加法字段 `section`（无节时为 `""`），envelope `version` 升为 `0.2.0`。
 
 v0.2+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 
@@ -63,7 +68,7 @@ v0.2+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v / `--reveal` 同现时 -q 优先** |
 | `-v, --verbose` | inspect/diff 人类轨打印截断或脱敏后的值 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.2.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -72,12 +77,13 @@ v0.2+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | Flag | 说明 |
 |------|------|
 | `--reveal` | 人类轨打印完整值（含敏感键）；默认 false。不成对 `--no-reveal`。不影响 `--json`（机器轨始终给原文） |
+| `--section <name>` | **仅 get**：INI 节名，与 `<key>` 组成限定名 `section.key`。不成对 `--no-section`。inspect / diff 不提供 |
 
 ### 2.2 子命令
 
 #### `inspect <file>` — 列出文件中的键
 
-读取一份简单 kv 文件，按**首次出现**顺序列出唯一键（重复键后写覆盖值，但键只出现一次）。
+读取一份简单 kv 文件，按**首次出现**顺序列出唯一键（重复键后写覆盖值，但键只出现一次）。列出的键是**限定名**（无节时即原键）。
 
 ```bash
 kvx inspect app.env
@@ -102,8 +108,18 @@ DB_PORT
 PASSWORD
 ```
 
-- `duplicates`：被赋值超过一次的键的个数（后写覆盖仍算成功）
-- `-q`：每行一个键，无摘要头
+带节文件列出限定名：
+
+```
+source     app.ini
+count      2
+duplicates 0
+database.host
+database.port
+```
+
+- `duplicates`：被赋值超过一次的**限定名**的个数（后写覆盖仍算成功）
+- `-q`：每行一个限定名，无摘要头
 - `-v`：在键右侧打印值的人类轨投影（截断 / 脱敏，见 §2.5）
 - `--reveal`：人类轨打印完整值（`-q` 仍只列键）
 
@@ -121,21 +137,25 @@ PASSWORD
 
 解析成功 → 退出码 **0**（即使有重复键）。
 
-#### `get <file> <key>` — 取一个键的值
+#### `get [--section <name>] <file> <key>` — 取一个键的值
 
-在解析后的映射里查找恰好一个键（ordinal、大小写敏感，含 Windows）。
+在解析后的映射里查找恰好一个**限定名**（ordinal、大小写敏感，含 Windows）。
 
 ```bash
 kvx get app.env DB_HOST
 kvx --json get app.env DB_HOST
+kvx get app.ini database.host
+kvx get --section database app.ini host
 ```
 
 - `<file>` 规则同 inspect（含 `-` 表示 stdin）
 - `<key>` 必需；空串或仅空白 → `error.code="invalid_key"`，退出码 **3**
+- 无 `--section`：把 `<key>` **整段**当作限定名查找（`DB_HOST` 与 `database.host` 都走这条，不按点拆分）
+- 有 `--section`：查找 `name + "." + key`（不再拆 `<key>`）。`name` 空/仅空白/不匹配节名模式 → `error.code="invalid_section"`，退出码 **3**
 - 键存在（值可为空字符串）→ 退出码 **0**
 - 键不存在 → 退出码 **1**（`error.code="missing_key"`，`result` 仍给出报告）
 
-人类轨（默认；调用方显式取一键，故打印该值，含敏感键）：
+人类轨（默认；调用方显式取一键，故打印该值，含敏感键）。无节时与 v0.1 同形（无 `section` 行）：
 
 ```
 source  app.env
@@ -144,25 +164,35 @@ exists  true
 value   localhost
 ```
 
+有节时多一行 `section`，`key` 为限定名：
+
+```
+source   app.ini
+section  database
+key      database.host
+exists   true
+value    localhost
+```
+
 不存在时无 `value` 行，`exists false`。
 
 `-q`：存在则 stdout 一行即值（可为空行）；不存在则 stdout 为空。
 
 #### `diff <left> <right>` — 只读比较两份 kv 文件
 
-比较两份文件**后写覆盖后的键值映射**（不是逐行文本 diff）。那是 diffline 的领域。
+比较两份文件**后写覆盖后的限定名键值映射**（不是逐行文本 diff）。那是 diffline 的领域。
 
 ```bash
 kvx diff dev.env prod.env
 kvx --json diff dev.env prod.env
 ```
 
-- 恰好两个路径；**不**接受 `-`（stdin 不是 v0.1 目标）→ `-` 视为 `error.code="invalid_path"`，退出码 **3**
-- 映射相同（同一组键、每个键 ordinal 值相等）→ 退出码 **0**
-- 有仅左侧 / 仅右侧 / 同键不同值 → 退出码 **1**（`error.code="not_identical"`，`result` 仍给出报告）
+- 恰好两个路径；**不**接受 `-`（stdin 不是目标）→ `-` 视为 `error.code="invalid_path"`，退出码 **3**
+- 映射相同（同一组限定名、每个键 ordinal 值相等）→ 退出码 **0**
+- 有仅左侧 / 仅右侧 / 同限定名不同值 → 退出码 **1**（`error.code="not_identical"`，`result` 仍给出报告）
 - 任一侧文件不存在 → 退出码 **4**；解析/编码/非文件错误同 inspect
 
-人类轨（默认；**只列键，不打印值**）：
+人类轨（默认；**只列限定名，不打印值**）：
 
 ```
 left       dev.env
@@ -176,26 +206,31 @@ different:
   DB_HOST
 ```
 
+带节时 only/different 列出限定名（如 `database.host`）。
+
 相同则 `identical  true`，无 only/different 段。
 
-- `-q`：相同时 stdout 为空；不同时每行 `-<key>`（仅左）、`+<key>`（仅右）、`~<key>`（值不同）
+- `-q`：相同时 stdout 为空；不同时每行 `-<key>`（仅左）、`+<key>`（仅右）、`~<key>`（值不同）；`<key>` 为限定名
 - `-v` / `--reveal`：在 different 段键右侧投影左右值（脱敏规则同 inspect）；only 段仍只列键
 
 ### 2.3 stdin 批处理
 
-v0.1 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **整份**当作一个 kv 文档。diff 不读 stdin。
+v0.2 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **整份**当作一个 kv 文档。diff 不读 stdin。
 
-### 2.4 方言（v0.1 写死）
+### 2.4 方言（v0.2）
 
 解析在 `KvParser.Parse(ReadOnlySpan<char>)`：**纯函数、零 I/O**。字节解码与读文件在 `CommandRuntime`。
 
 - 编码：输入按 **UTF-8**；UTF-8 BOM 可接受并剥离后再解码；非法 UTF-8 → 退出码 **3**
 - 换行：LF / CR / CRLF 均作为行结束
 - 空行（含仅空白）跳过
-- 整行注释：去掉可选前导空白后，以 `#`、`!` 或 `;` 开头的行跳过。v0.1 **不做**行内注释
-- 可选 `export ` 前缀：去掉前导空白后若以 `export` + 空白开头，则剥掉该前缀再解析（dotenv）
+- 整行注释：去掉可选前导空白后，以 `#`、`!` 或 `;` 开头的行跳过。**不做**行内注释
+- 可选 `export ` 前缀：去掉前导空白后若以 `export` + 空白开头，则剥掉该前缀再解析（dotenv）。节头行不走 `export`
+- **节头（v0.2）**：去前导空白后若以 `[` 开头，则必须是合法节头，否则该行非法。形式：`[` + 节名 + `]` + 仅尾随空白（` ` / `\t`）。括号内 trim 空白后，节名必须匹配键模式 `^[A-Za-z_][A-Za-z0-9_.-]*$`（ordinal）。当前节从空串开始；之后的赋值属于该节。不能用 `[]` 回到无节。`[]`、未闭合、`]` 后非空白、`[[array]]`、非法节名 → `invalid_line`，退出码 **3**。不做同行 `[sec] key=value`、不做嵌套树、不做引号节名
 - 分隔符：键与值之间第一个 `=` 或 `:`
-- 键：分隔符左侧 trim；必须匹配 `^[A-Za-z_][A-Za-z0-9_.-]*$`（ordinal）。空键、空格键名、`[section]` 等 → 该行非法
+- 本地键：分隔符左侧 trim；必须匹配 `^[A-Za-z_][A-Za-z0-9_.-]*$`（ordinal）。空键、空格键名 → 该行非法
+- **限定名**：`section` 为空串时即本地键；否则 `section + "." + 本地键`（例 `[database]` + `host` → `database.host`）。机器轨 `key` 字段始终为限定名；另给 `section` 字段（无节时 `""`）
+- 折叠身份是限定名：同节重复键后写覆盖；不同节同名本地键是两条（`a.x` / `b.x`）。无节键 `foo.bar` 与 `[foo]` 下的 `bar` 共用限定名 `foo.bar`，后写覆盖（不另做消歧）
 - 值：分隔符右侧去掉**前导**空白，**保留**尾随空白；若整段被成对 `"` 或 `'` 包裹则剥一层。不做 `\n` / `\t` / `\uXXXX` 展开，不做 `${}` / `%VAR%` 插值，不做 `\` 续行
 - 重复键：**后写覆盖**（dotenv）；inspect 报告 `duplicate_count` 与每键 `occurrences`，不改退出码
 - 首条非法行即失败（`invalid_line`，退出码 3），不继续半解析
@@ -205,7 +240,7 @@ v0.1 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **
 
 同一数据模型始终保存完整 `value`；**`--json` 输出原文**。人类轨是投影，不是第二套数据。
 
-键名（OrdinalIgnoreCase）含下列子串之一视为敏感：`password`、`secret`、`token`、`apikey`、`api_key`、`private`、`credential`、`passwd`、`auth`。
+**限定名**（OrdinalIgnoreCase）含下列子串之一视为敏感：`password`、`secret`、`token`、`apikey`、`api_key`、`private`、`credential`、`passwd`、`auth`。
 
 | 场景 | 人类轨值 |
 |------|----------|
@@ -218,11 +253,12 @@ v0.1 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **
 
 ### 2.6 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-根命令 `--help` 至少两条真实可运行示例（测试在临时目录写入 `app.env` 后按示例调用，对齐 jsoncheck）：
+根命令 `--help` 至少两条真实可运行示例，并含一条带 `[section]` 的 get（测试在临时目录写入 `app.env` / `app.ini` 后按示例调用）：
 
 ```bash
 kvx inspect app.env
 kvx get app.env DB_HOST
+kvx get app.ini database.host
 ```
 
 子命令 `--help` 另附：
@@ -230,9 +266,12 @@ kvx get app.env DB_HOST
 ```bash
 kvx inspect --json app.env
 kvx get --json app.env DB_HOST
+kvx get --section database app.ini host
 kvx diff dev.env prod.env
 kvx --json diff dev.env prod.env
 ```
+
+`kvx get app.ini database.host` 同时出现在根帮助与 get 帮助中，对应同一条命令级测试即可。
 
 ## 3. 退出码表
 
@@ -249,24 +288,24 @@ kvx --json diff dev.env prod.env
 | 0 | 成功 / 结果为是 | inspect 解析成功；get 键存在；diff 映射相同 |
 | 1 | 一般性失败 / 结果为否 | get 键不存在；diff 映射不同 |
 | 2 | 用法错误 | 缺子命令、未知子命令、未知 flag、缺少或多余参数 |
-| 3 | 输入无效 | 非法 UTF-8、非法行、空路径、非普通文件、空键名、diff 的 `-` |
+| 3 | 输入无效 | 非法 UTF-8、非法行、空路径、非普通文件、空键名、非法节名、diff 的 `-` |
 | 4 | 资源不存在 | 文件不存在 |
 | 5 | 权限不足 | 无权读取该文件 |
 | 10-63 | 暂无占用 | 预留 |
-| 124 | 超时 | 预留（v0.1 无超时控制，不会出现） |
+| 124 | 超时 | 预留（v0.2 无超时控制，不会出现） |
 
-v0.1 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 与 10–63 预留不出现。
+v0.2 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 与 10–63 预留不出现。
 
 ## 4. JSON 输出
 
 ### 4.1 Envelope
 
-inspect 成功：
+inspect 成功（无节文件；加法字段 `section` 为空串）：
 
 ```json
 {
   "tool": "kvx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -275,9 +314,31 @@ inspect 成功：
     "duplicate_count": 1,
     "keys": ["DB_HOST", "RETRY", "PASSWORD"],
     "entries": [
-      {"key": "DB_HOST", "value": "localhost", "line": 2, "occurrences": 1},
-      {"key": "RETRY", "value": "2", "line": 5, "occurrences": 2},
-      {"key": "PASSWORD", "value": "s3cret", "line": 6, "occurrences": 1}
+      {"key": "DB_HOST", "section": "", "value": "localhost", "line": 2, "occurrences": 1},
+      {"key": "RETRY", "section": "", "value": "2", "line": 5, "occurrences": 2},
+      {"key": "PASSWORD", "section": "", "value": "s3cret", "line": 6, "occurrences": 1}
+    ]
+  },
+  "error": null
+}
+```
+
+inspect 带节（`key` 为限定名）：
+
+```json
+{
+  "tool": "kvx",
+  "version": "0.2.0",
+  "command": "inspect",
+  "ok": true,
+  "result": {
+    "source": "app.ini",
+    "count": 2,
+    "duplicate_count": 0,
+    "keys": ["database.host", "database.port"],
+    "entries": [
+      {"key": "database.host", "section": "database", "value": "localhost", "line": 2, "occurrences": 1},
+      {"key": "database.port", "section": "database", "value": "1433", "line": 3, "occurrences": 1}
     ]
   },
   "error": null
@@ -289,12 +350,13 @@ get 键不存在（`ok=false` 且 `result` 仍给出报告）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "get",
   "ok": false,
   "result": {
     "source": "app.env",
     "key": "NO_SUCH",
+    "section": "",
     "exists": false,
     "value": null,
     "line": null
@@ -306,12 +368,12 @@ get 键不存在（`ok=false` 且 `result` 仍给出报告）：
 }
 ```
 
-diff 有差异（`ok=false` 且 `result` 仍给出报告）：
+diff 有差异（`ok=false` 且 `result` 仍给出报告；无节时 `key` 与 v0.1 相同）：
 
 ```json
 {
   "tool": "kvx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "diff",
   "ok": false,
   "result": {
@@ -337,15 +399,15 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 
 | 子命令 | result 字段 |
 |--------|-------------|
-| inspect | `source`；`count`；`duplicate_count`；`keys`（首次出现序）；`entries[]`：`key`、`value`（原文）、`line`（获胜赋值的 1-based 行号）、`occurrences` |
-| get | `source`；`key`；`exists`；`value`（不存在时 `null`）；`line`（不存在时 `null`） |
-| diff | `left`；`right`；`identical`；`only_left`；`only_right`；`different[]`：`key`、`left`、`right`（两侧原文） |
+| inspect | `source`；`count`；`duplicate_count`；`keys`（限定名，首次出现序）；`entries[]`：`key`（限定名）、`section`（无节时 `""`）、`value`（原文）、`line`（获胜赋值的 1-based 行号）、`occurrences` |
+| get | `source`；`key`（查找用的限定名）；`section`（命中条目的节，未命中且未给 `--section` 时为 `""`；给了 `--section` 则为该节名）；`exists`；`value`（不存在时 `null`）；`line`（不存在时 `null`） |
+| diff | `left`；`right`；`identical`；`only_left`；`only_right`；`different[]`：`key`（限定名）、`left`、`right`（两侧原文） |
 
 人类轨与 `--json` 轨共用上述结果类型（conventions §3.1）。敏感脱敏只发生在人类轨投影。
 
 ### 4.3 错误码（error.code）
 
-`invalid_line` · `invalid_encoding` · `invalid_path` · `invalid_key` · `not_a_file` · `not_found` · `permission_denied` · `missing_key` · `not_identical` · `usage`
+`invalid_line` · `invalid_encoding` · `invalid_path` · `invalid_key` · `invalid_section` · `not_a_file` · `not_found` · `permission_denied` · `missing_key` · `not_identical` · `usage`
 
 `missing_key` / `not_identical` 与 `result` 同时出现。
 
@@ -353,7 +415,7 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 
 - 路径参数在 Windows 上同时接受 `/` 与 `\`；Linux/macOS 按 POSIX 路径
 - 所有文本输入按 UTF-8 处理（conventions §4）；UTF-8 BOM 可接受
-- 键查找与值比较一律 **Ordinal**（Windows 也不做大小写折叠——这是文件内容，不是 Win32 环境块）
+- 键查找、节名与值比较一律 **Ordinal**（Windows 也不做大小写折叠——这是文件内容，不是 Win32 环境块）
 - 换行风格本身不是检查目标（CRLF 文件仍按方言解析）；那是 encx 的领域
 - 读文件是 I/O，不得当成纯函数
 - 命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim / ReplaceLineEndings）
@@ -363,13 +425,14 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 
 - ❌ 不做 `set` / 写回 / 原地编辑 / 原子保存（早期方案有 `kvx set`，**本工具禁止**）
 - ❌ 不做把 `.env` 加载进进程环境（那会变成 envx 的写侧）
-- ❌ 不做完整 INI（section）、TOML、YAML、JSON（JSON 是 jsoncheck）
+- ❌ 不做完整 INI 全家桶（嵌套、同行赋值、引号节名、`[]` 回到无节）；v0.2 只识别 `[section]` 与限定名
+- ❌ 不做 TOML、YAML、JSON（JSON 是 jsoncheck）、`--format` 探测
 - ❌ 不做 jq / JSONPath / 嵌套查询
 - ❌ 不做 `${VAR}` / `%VAR%` 插值、多行值、`\` 续行、转义展开
 - ❌ 不做行内注释
 - ❌ 不做逐行文本 diff（那是 diffline）
 - ❌ 不做目录递归、glob、多文件汇总
-- ❌ 不做 man / completion（v0.1 不交付）
+- ❌ 不做 man / completion（v0.2 不交付）
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`
 
 ## 7. 依赖评估
@@ -381,18 +444,19 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 | System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/jsoncheck/envx 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
 | System.Text.Json | envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成 | ✅ |
 
-无第三方配置解析库（方言自行实现，避免把 TOML/YAML 全家桶拉进来）。测试依赖（xunit 等）不入发布物。不抽取 envx / jsoncheck 代码（尚未出现「相同且会因同一原因一起变化」的代码，conventions §5）。
+无第三方配置解析库（方言自行实现，避免把 TOML/YAML 全家桶拉进来）。测试依赖（xunit 等）不入发布物。不抽取 envx / jsoncheck 代码（尚未出现「相同且会因同一原因一起变化」的代码，conventions §5）。不改 envx。
 
-### 7.2 交叉点文件（实现阶段最小范围）
+### 7.2 交叉点文件（本版最小范围）
 
-| 文件 | v0.1 | 说明 |
+| 文件 | v0.2 | 说明 |
 |------|------|------|
-| `xutils-dotnet/XUtils.slnx` | 改 | 挂入 Kvx 与 Kvx.Tests |
-| `scripts/smoke.ps1` | 改 | `-Tool` ValidateSet 增加 `kvx`；最小用例 |
-| `.github/workflows/release-dotnet.yml` | 改 | 标签白名单 `kvx-v*`；项目映射 `xutils-dotnet/src/Kvx` |
-| `samples/generate.ps1` | 改 | 幂等生成 `fixtures/kv/` 供 smoke |
+| `xutils-dotnet/src/Kvx` 与 `tests/Kvx.Tests` | 改 | 本工具实现与测试 |
+| `scripts/smoke.ps1` | 改 | 版本串 `0.2.0`；追加 INI section get |
+| `samples/generate.ps1` | 改 | 幂等生成 `fixtures/kv/app.ini` |
+| `README.md` | 改 | kvx 行升到 v0.2.0 |
+| `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
+| `.github/workflows/release-dotnet.yml` | 不改 | `kvx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
-| `README.md` | 不改 | 本版交叉点仅上述项 |
 
 不改 envx / jsoncheck 或其他工具行为与 golden。
 
@@ -405,17 +469,18 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `kvx.exe` |
 | `linux-x64` / `osx-arm64` | `kvx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.1.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.2.0`。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Kvx/` + `xutils-dotnet/tests/Kvx.Tests/`，挂入 `XUtils.slnx`
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/`（Inspect/Get/Diff）+ `Core/` + `Output/` + `Docs/`；目录不映射命名空间
 - `KvParser.Parse` 与 `KvRedact` 为纯函数，零 I/O；`File.ReadAllBytes` / stdin 在 `CommandRuntime`
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；根 `--help` 两条示例均有对应测试（§2.6），对临时 `app.env` 发起 I/O
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.6），对临时 `app.env` / `app.ini` 发起 I/O；至少一条带 `[section]` 的 get
 - 必测跨平台用例：CRLF 文件；UTF-8 中文值；Windows 路径 `/` 与 `\`；重复键后写覆盖；敏感键人类轨不默认打印全文；get 缺键=1；diff 差异=1
+- 必测节：合法 `[section]`；跨节同名本地键是两条；`--section` 与 `section.key` 同源；无节文件 JSON `section` 为空串且键名不变；非法节头仍 `invalid_line`
 - 交叉点（最小）：见 §7.2
 
-## 10. v0.1 范围冻结
+## 10. v0.2 范围冻结
 
-本版只交付 §2.0 第一行。set/写回、INI/TOML/YAML 全家桶、插值、man/completion 不得以“顺便”名义进入本版。
+本版只交付 §2.0 第二行（INI `[section]` 与限定名）。set/写回、TOML/YAML/`--format`、jq 式查询、完整 INI 全家桶、插值、man/completion 不得以“顺便”名义进入本版。

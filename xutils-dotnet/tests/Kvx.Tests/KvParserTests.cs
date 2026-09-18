@@ -82,11 +82,81 @@ public class KvParserTests
     }
 
     [Fact]
-    public void IniSection_ThrowsInvalidLine()
+    public void IniSection_QualifiesKeys()
     {
-        KvxException ex = Assert.Throws<KvxException>(() => KvParser.Parse("[section]\nA=1\n"));
-        Assert.Equal("invalid_line", ex.Code);
+        KvDocument doc = KvParser.Parse("""
+            GLOBAL=1
+            [database]
+            host=localhost
+            port=1433
+            [auth]
+            token=s3cret
+            """);
+        Assert.Equal(["GLOBAL", "database.host", "database.port", "auth.token"], doc.Keys);
+        Assert.Equal("", doc.Find("GLOBAL")!.Section);
+        Assert.Equal("database", doc.Find("database.host")!.Section);
+        Assert.Equal("localhost", doc.Find("database.host")!.Value);
+        Assert.Equal("s3cret", doc.Find("auth.token")!.Value);
+        Assert.Null(doc.Find("host"));
     }
+
+    [Fact]
+    public void IniSection_SameLocalKeyInDifferentSections_AreDistinct()
+    {
+        KvDocument doc = KvParser.Parse("[a]\nx=1\n[b]\nx=2\n");
+        Assert.Equal(["a.x", "b.x"], doc.Keys);
+        Assert.Equal("1", doc.Find("a.x")!.Value);
+        Assert.Equal("2", doc.Find("b.x")!.Value);
+        Assert.Equal(0, doc.DuplicateCount);
+    }
+
+    [Fact]
+    public void IniSection_RepeatHeader_LastWriteWins()
+    {
+        KvDocument doc = KvParser.Parse("[db]\nhost=1\n[other]\nfoo=x\n[db]\nhost=2\n");
+        Assert.Equal(["db.host", "other.foo"], doc.Keys);
+        Assert.Equal("2", doc.Find("db.host")!.Value);
+        Assert.Equal(2, doc.Find("db.host")!.Occurrences);
+        Assert.Equal(1, doc.DuplicateCount);
+    }
+
+    [Fact]
+    public void IniSection_InnerWhitespaceTrimmed()
+    {
+        KvDocument doc = KvParser.Parse("[ database ]\nhost=localhost\n");
+        Assert.Equal("database", doc.Find("database.host")!.Section);
+    }
+
+    [Fact]
+    public void GlobalDottedKey_AndSectionLocal_ShareQualifiedName()
+    {
+        KvDocument doc = KvParser.Parse("foo.bar=1\n[foo]\nbar=2\n");
+        Assert.Equal(["foo.bar"], doc.Keys);
+        Assert.Equal("2", doc.Find("foo.bar")!.Value);
+        Assert.Equal("foo", doc.Find("foo.bar")!.Section);
+        Assert.Equal(2, doc.Find("foo.bar")!.Occurrences);
+    }
+
+    [Theory]
+    [InlineData("[]\nA=1\n")]
+    [InlineData("[unclosed\nA=1\n")]
+    [InlineData("[bad name]\nA=1\n")]
+    [InlineData("[sec] trailing\nA=1\n")]
+    [InlineData("[[array]]\nA=1\n")]
+    public void InvalidSectionHeader_ThrowsInvalidLine(string text)
+    {
+        KvxException ex = Assert.Throws<KvxException>(() => KvParser.Parse(text));
+        Assert.Equal("invalid_line", ex.Code);
+        Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
+    }
+
+    [Fact]
+    public void Qualify_EmptySection_IsLocalKey()
+        => Assert.Equal("host", KvParser.Qualify("", "host"));
+
+    [Fact]
+    public void Qualify_JoinsWithDot()
+        => Assert.Equal("database.host", KvParser.Qualify("database", "host"));
 
     [Fact]
     public void InvalidKey_Throws()

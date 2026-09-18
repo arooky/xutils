@@ -18,6 +18,9 @@ internal sealed class KvxException(string code, string message, int exitCode) : 
     public static KvxException InvalidKey(string message)
         => new("invalid_key", message, ExitCodes.InvalidInput);
 
+    public static KvxException InvalidSection(string message)
+        => new("invalid_section", message, ExitCodes.InvalidInput);
+
     public static KvxException InvalidLine(int line, string reason)
         => new("invalid_line", $"invalid line {line}: {reason}", ExitCodes.InvalidInput);
 

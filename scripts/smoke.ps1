@@ -1259,12 +1259,13 @@ if ($needKvx) {
     Write-Section 'kvx'
 
     $appEnv = Join-Path $KvDir 'app.env'
+    $appIni = Join-Path $KvDir 'app.ini'
     $devEnv = Join-Path $KvDir 'dev.env'
     $prodEnv = Join-Path $KvDir 'prod.env'
 
     Invoke-Case -Name '--version 输出' -Exe $Kvx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.2.0' }
 
     Invoke-Case -Name 'inspect 列键且不打印值' -Exe $Kvx -Expect 0 `
         -CliArgs @('--no-color', 'inspect', $appEnv) `
@@ -1281,9 +1282,15 @@ if ($needKvx) {
         -CliArgs @('--json', 'inspect', $appEnv) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'kvx' -and $o.version -eq '0.1.0' -and
+            $o.tool -eq 'kvx' -and $o.version -eq '0.2.0' -and
                 $o.command -eq 'inspect' -and $o.ok -eq $true -and
                 $null -eq $o.error -and $o.result.count -ge 1
+        }
+
+    Invoke-Case -Name 'get INI section 限定名' -Exe $Kvx -Expect 0 `
+        -CliArgs @('--no-color', 'get', $appIni, 'database.host') `
+        -Validate { param($r)
+            $r.StdOut -match 'localhost' -and $r.StdOut -match 'database.host'
         }
 
     Invoke-Case -Name '缺文件（资源不存在）' -Exe $Kvx -Expect 4 `

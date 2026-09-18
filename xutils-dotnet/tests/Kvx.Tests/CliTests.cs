@@ -107,6 +107,12 @@ public class CliTests
         GREETING=你好
         """;
 
+    private const string AppIni = """
+        [database]
+        host=localhost
+        port=1433
+        """;
+
     [Theory]
     [InlineData("-V")]
     [InlineData("--version")]
@@ -114,12 +120,13 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("kvx 0.1.0\n", r.StdOut);
+        Assert.Equal("kvx 0.2.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("kvx inspect app.env")]
     [InlineData("kvx get app.env DB_HOST")]
+    [InlineData("kvx get app.ini database.host")]
     public void Help_ContainsRootExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -155,6 +162,8 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("kvx get app.env DB_HOST", r.StdOut);
         Assert.Contains("kvx get --json app.env DB_HOST", r.StdOut);
+        Assert.Contains("kvx get app.ini database.host", r.StdOut);
+        Assert.Contains("kvx get --section database app.ini host", r.StdOut);
     }
 
     [Fact]
@@ -191,6 +200,32 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("exists   true", r.StdOut);
         Assert.Contains("localhost", r.StdOut);
+        Assert.DoesNotContain("section", r.StdOut);
+    }
+
+    /// <summary>示例即契约：kvx get app.ini database.host</summary>
+    [Fact]
+    public void Example_GetSectionQualified()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("app.ini", AppIni);
+        CliResult r = RunInCwd(tmp.Root, "--no-color", "get", "app.ini", "database.host");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("section  database", r.StdOut);
+        Assert.Contains("key      database.host", r.StdOut);
+        Assert.Contains("localhost", r.StdOut);
+    }
+
+    /// <summary>示例即契约：kvx get --section database app.ini host</summary>
+    [Fact]
+    public void Example_GetSectionFlag()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("app.ini", AppIni);
+        CliResult r = RunInCwd(tmp.Root, "--no-color", "get", "--section", "database", "app.ini", "host");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("section  database", r.StdOut);
+        Assert.Contains("localhost", r.StdOut);
     }
 
     [Fact]
@@ -202,7 +237,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("kvx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.1.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
         Assert.Equal("inspect", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -210,6 +245,7 @@ public class CliTests
         Assert.Equal(5, result.GetProperty("count").GetInt32());
         Assert.Equal(1, result.GetProperty("duplicate_count").GetInt32());
         Assert.Equal("s3cret", FindEntry(result, "PASSWORD").GetProperty("value").GetString());
+        Assert.Equal("", FindEntry(result, "PASSWORD").GetProperty("section").GetString());
         Assert.Equal("2", FindEntry(result, "RETRY").GetProperty("value").GetString());
         Assert.Equal(2, FindEntry(result, "RETRY").GetProperty("occurrences").GetInt32());
         Assert.Equal("你好", FindEntry(result, "GREETING").GetProperty("value").GetString());
@@ -369,7 +405,7 @@ public class CliTests
     public void InvalidLine_Exit3()
     {
         using var tmp = new TempDir();
-        string path = tmp.Write("bad.env", "[section]\nA=1\n");
+        string path = tmp.Write("bad.env", "NOSEP\nA=1\n");
         CliResult r = Run("--no-color", "inspect", path);
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Contains("invalid line", r.StdErr);
@@ -456,6 +492,99 @@ public class CliTests
         Assert.Equal("get", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal("localhost", env.GetProperty("result").GetProperty("value").GetString());
+        Assert.Equal("", env.GetProperty("result").GetProperty("section").GetString());
+        Assert.Equal("DB_HOST", env.GetProperty("result").GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public void GetSectionQualified_Json()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("app.ini", AppIni);
+        CliResult r = RunInCwd(tmp.Root, "--json", "get", "app.ini", "database.host");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("database.host", env.GetProperty("result").GetProperty("key").GetString());
+        Assert.Equal("database", env.GetProperty("result").GetProperty("section").GetString());
+        Assert.Equal("localhost", env.GetProperty("result").GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void GetSectionFlag_SameAsQualified()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.ini", AppIni);
+        CliResult byName = Run("--json", "get", path, "database.host");
+        CliResult byFlag = Run("--json", "get", "--section", "database", path, "host");
+        Assert.Equal(ExitCodes.Ok, byName.Exit);
+        Assert.Equal(ExitCodes.Ok, byFlag.Exit);
+        Assert.Equal(
+            Envelope(byName.StdOut).GetProperty("result").GetProperty("value").GetString(),
+            Envelope(byFlag.StdOut).GetProperty("result").GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void InspectSection_ListsQualifiedKeys()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.ini", AppIni);
+        CliResult quiet = Run("-q", "inspect", path);
+        Assert.Equal(ExitCodes.Ok, quiet.Exit);
+        Assert.Equal("database.host\ndatabase.port\n", quiet.StdOut);
+
+        CliResult json = Run("--json", "inspect", path);
+        JsonElement result = Envelope(json.StdOut).GetProperty("result");
+        Assert.Equal("database.host", result.GetProperty("keys")[0].GetString());
+        Assert.Equal("database", FindEntry(result, "database.host").GetProperty("section").GetString());
+    }
+
+    [Fact]
+    public void DiffSection_ComparesQualifiedNames()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.ini", "[database]\nhost=localhost\nport=1433\n");
+        string right = tmp.Write("right.ini", "[database]\nhost=db.prod\nuser=app\n");
+        CliResult r = Run("--json", "diff", left, right);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal("database.port", result.GetProperty("only_left")[0].GetString());
+        Assert.Equal("database.user", result.GetProperty("only_right")[0].GetString());
+        Assert.Equal("database.host", result.GetProperty("different")[0].GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public void GetInvalidSection_Exit3()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.ini", AppIni);
+        CliResult empty = Run("--json", "get", "--section", "  ", path, "host");
+        Assert.Equal(ExitCodes.InvalidInput, empty.Exit);
+        Assert.Equal("invalid_section", Envelope(empty.StdOut).GetProperty("error").GetProperty("code").GetString());
+
+        CliResult bad = Run("--json", "get", "--section", "bad name", path, "host");
+        Assert.Equal(ExitCodes.InvalidInput, bad.Exit);
+        Assert.Equal("invalid_section", Envelope(bad.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void GetBareLocalKey_InSectionedFile_IsMissing()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.ini", AppIni);
+        CliResult r = Run("--json", "get", path, "host");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.False(Envelope(r.StdOut).GetProperty("result").GetProperty("exists").GetBoolean());
+    }
+
+    [Fact]
+    public void InvalidSectionHeader_Exit3()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("bad.ini", "[]\nA=1\n");
+        CliResult r = Run("--json", "inspect", path);
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal("invalid_line", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
     }
 
     private static JsonElement FindEntry(JsonElement inspectResult, string key)

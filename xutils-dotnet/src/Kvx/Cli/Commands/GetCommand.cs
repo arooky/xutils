@@ -9,6 +9,8 @@ internal static class GetCommand
         示例:
           kvx get app.env DB_HOST
           kvx get --json app.env DB_HOST
+          kvx get app.ini database.host
+          kvx get --section database app.ini host
         """;
 
     public static Command Build(GlobalOptions globals)
@@ -19,12 +21,19 @@ internal static class GetCommand
         };
         var keyArgument = new Argument<string>("key")
         {
-            Description = "要读取的键名（大小写敏感）",
+            Description = "要读取的键名或限定名 section.key（大小写敏感）",
+        };
+        var sectionOption = new Option<string?>("--section")
+        {
+            Description = "INI 节名；与 <key> 组成限定名 section.key",
+            HelpName = "name",
         };
         var command = new Command("get", "读取简单 key=value 文件中的一个键");
         command.Arguments.Add(fileArgument);
         command.Arguments.Add(keyArgument);
-        command.SetAction(parseResult => CommandRuntime.Get(parseResult, globals, fileArgument, keyArgument));
+        command.Options.Add(sectionOption);
+        command.SetAction(parseResult =>
+            CommandRuntime.Get(parseResult, globals, fileArgument, keyArgument, sectionOption));
         return command;
     }
 }

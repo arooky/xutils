@@ -33,7 +33,8 @@ internal static class CommandRuntime
         ParseResult parseResult,
         GlobalOptions globals,
         Argument<string> fileArgument,
-        Argument<string> keyArgument)
+        Argument<string> keyArgument,
+        Option<string?> sectionOption)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
@@ -45,12 +46,33 @@ internal static class CommandRuntime
                 throw KvxException.InvalidKey("key is empty");
             }
 
+            string? sectionFlag = parseResult.GetValue(sectionOption);
+            string qualified;
+            string requestedSection;
+            if (sectionFlag is null)
+            {
+                qualified = key;
+                requestedSection = "";
+            }
+            else
+            {
+                string section = sectionFlag.Trim();
+                if (section.Length == 0 || !KvParser.IsValidKey(section))
+                {
+                    throw KvxException.InvalidSection(
+                        section.Length == 0 ? "section is empty" : $"invalid section '{section}'");
+                }
+
+                qualified = KvParser.Qualify(section, key);
+                requestedSection = section;
+            }
+
             KvDocument doc = Load(file);
-            KvAssignment? found = doc.Find(key);
+            KvAssignment? found = doc.Find(qualified);
             var result = found is null
-                ? new GetResult(file, key, Exists: false, Value: null, Line: null)
-                : new GetResult(file, key, Exists: true, found.Value, found.Line);
-            KvxException? error = result.Exists ? null : KvxException.MissingKey(key);
+                ? new GetResult(file, qualified, requestedSection, Exists: false, Value: null, Line: null)
+                : new GetResult(file, found.Key, found.Section, Exists: true, found.Value, found.Line);
+            KvxException? error = result.Exists ? null : KvxException.MissingKey(qualified);
             WriteGet(ctx, result, error);
             return result.Exists ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
