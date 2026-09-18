@@ -4,7 +4,7 @@ package cli
 
 const helpHeader = `logx — 文本日志抽事件与时间线
 
-读一份或多份文本日志，抽出带时间戳与级别的事件，可按最低级别或简单时间窗过滤并打一条时间线。
+读一份或多份文本日志，抽出带时间戳与级别的事件，可按最低级别或时间窗（绝对时刻或相对现在的 duration）过滤并打一条时间线。
 多文件按时间戳合并。不是 ELK；不做 Event Log ingest、SQL/Nginx 专用解析或 AI explain。与 linex 分界：linex 数行，logx 抽事件。
 
 用法：
@@ -19,11 +19,15 @@ const helpExamples = `示例：
 
   # 按最低级别过滤并输出 JSON
   logx --level error --json samples/fixtures/logx/app.log
-  #   {"tool":"logx","version":"0.2.0","command":"logx","ok":true,...}
+  #   {"tool":"logx","version":"0.3.0","command":"logx","ok":true,...}
 
   # 多文件按时间戳合并
   logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log
   #   events 按时间戳交错，每条 events[].path 标明来源                    退出码 0
+
+  # 相对时间窗（最近 10 分钟）
+  logx --since 10m --json samples/fixtures/logx/recent.log
+  #   只保留冻结 now 往回 10 分钟内的事件                               退出码 0
 
 退出码：
   0 成功抽出时间线（含 0 条命中）

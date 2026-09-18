@@ -11,7 +11,7 @@
       bin/    whichx 用的假命令 stub（bin1/ bin2/ 同名影子）
       json/   jsoncheck 用的合法/非法 JSON 样例（含 Unicode、CRLF、compact、重复键）
       kv/     kvx 用的简单 key=value 样例（.env / INI [section] / 重复键 / 中文值 / CRLF）
-      logx/   logx 用的文本日志样例（RFC3339 级别、续行、中文、多文件交错）
+      logx/   logx 用的文本日志样例（RFC3339 级别、续行、中文、多文件交错、相对窗 recent.log）
     并生成 env-snapshot.json 供 whichx --env 使用（路径为生成时的绝对路径）。
 
     幂等：每次运行先清空 samples/fixtures/ 再重建；生成物已被根 .gitignore 忽略。
@@ -309,10 +309,18 @@ function New-LogxFixture {
 2026-07-27T17:32:00+08:00 ERROR worker fail
 2026-07-27T17:50:00+08:00 INFO worker done
 "@
+    $utc = [DateTime]::UtcNow
+    $inWindow = $utc.AddMinutes(-1).ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ')
+    $tooOld = $utc.AddHours(-2).ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ')
+    $recent = @"
+$tooOld WARN too-old
+$inWindow INFO recent-in-window
+"@
     [void](New-FixtureFile (Join-Path $dir 'app.log') $app)
     [void](New-FixtureFile (Join-Path $dir 'crlf.log') ($app -replace "`n", "`r`n"))
     [void](New-FixtureFile (Join-Path $dir 'worker.log') $worker)
-    Add-Summary 'logx' 'app.log / crlf.log / worker.log' '已生成'
+    [void](New-FixtureFile (Join-Path $dir 'recent.log') $recent)
+    Add-Summary 'logx' 'app.log / crlf.log / worker.log / recent.log' '已生成'
 }
 
 # ---------------------------------------------------------------- 主流程

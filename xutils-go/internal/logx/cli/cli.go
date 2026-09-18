@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -38,14 +39,19 @@ func StderrIsTTY() bool {
 	return fi.Mode()&os.ModeCharDevice != 0
 }
 
-// Run 装配 flag、校验、调度一次抽取，返回进程退出码。
+// Run 装配 flag、校验、调度一次抽取，返回进程退出码。墙钟在此冻结一次后注入 core。
 func Run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool) int {
+	return RunAt(args, stdout, stderr, stdin, stderrIsTTY, time.Now())
+}
+
+// RunAt 与 Run 相同，但使用注入的 now（测试相对窗；禁止把 time.Now 当纯函数）。
+func RunAt(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool, now time.Time) int {
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
 	}
 
-	filter, errObj := core.ParseFilter(opts.Level, opts.Since, opts.Until)
+	filter, errObj := core.ParseFilter(opts.Level, opts.Since, opts.Until, now)
 	if errObj != nil {
 		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
@@ -78,8 +84,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.StringVar(&opts.Level, "level", "", "最低严重度（trace/debug/info/warn/error/fatal）")
-	fs.StringVar(&opts.Since, "since", "", "时间窗下界（含），RFC3339 或 YYYY-MM-DD[ HH:MM:SS]")
-	fs.StringVar(&opts.Until, "until", "", "时间窗上界（含），RFC3339 或 YYYY-MM-DD[ HH:MM:SS]")
+	fs.StringVar(&opts.Since, "since", "", "时间窗下界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
+	fs.StringVar(&opts.Until, "until", "", "时间窗上界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 

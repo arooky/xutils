@@ -1,19 +1,19 @@
 # logx — 文本日志事件抽取器
 
-> 状态：v0.2 本版定稿 · 技术栈：Go · 版本目标：0.2.0
+> 状态：v0.3 本版定稿 · 技术栈：Go · 版本目标：0.3.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-09-18
-> logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；**v0.2 升格多文件**：接受 ≥1 个路径，按时间戳合并成一条时间线。
+> logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；v0.2 升格多文件按时间戳合并；**v0.3 升格相对时间窗**：`--since` / `--until` 除绝对时刻外接受 `10m` / `1h30m` / `500ms`。
 
 ## 1. 一句话定位
 
-logx 读 **≥1 份**文本日志，抽出带时间戳与级别的事件，可按最低级别或简单时间窗过滤后打**一条**时间线；多文件按时间戳合并。**不是 ELK**，不做 Windows Event Log ingest、不做 SQL/Nginx 专用解析、不做 AI explain。
+logx 读 **≥1 份**文本日志，抽出带时间戳与级别的事件，可按最低级别或时间窗（绝对时刻或相对「现在」的 duration）过滤后打**一条**时间线；多文件按时间戳合并。**不是 ELK**，不做 Windows Event Log ingest、不做 SQL/Nginx 专用解析、不做 AI explain。
 
 核心边界（防止功能膨胀）：
 
 - 只做「读这些文本 → 抽事件 → 过滤 → 一条时间线」，不建索引、不跨文件关联（除按时间戳合并）、不写回。
 - 通用启发式解析（行首时间戳 + 级别词），不是某种日志格式的完整 parser。
-- 读文件是 I/O，不得把文件系统当成纯函数；解析与过滤本身是纯函数。
+- 读文件是 I/O，不得把文件系统当成纯函数。墙钟也是 I/O：相对窗以一次运行开始时冻结的 now 计算；解析与过滤在给定 now 后是纯函数，测试必须注入时钟，禁止把 `time.Now` 当纯函数。
 - 输入必须由用户显式给出 ≥1 个路径（或单独 `-` 表示整份 stdin）；不做目录递归、不做 `--follow`。
 
 ### 1.1 与 linex / encx 的分界
@@ -56,10 +56,11 @@ logx [选项] <file>...
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | v0.1 | 读一份文本；抽时间戳/级别/消息；`--level` / `--since` / `--until`；双轨时间线 | 已发布 `logx-v0.1.0` |
-| **v0.2（本版）** | 接受多个文件路径（≥1）；按时间戳合并成一条时间线；JSON 标明每条事件的 `path` | 本标签交付 |
-| v0.2+（仅记录不实现） | 相对时间窗（`10m`）、follow/`-f`、JSONL 流、专用 parser、目录递归 | 见 §6 |
+| v0.2 | 接受多个文件路径（≥1）；按时间戳合并成一条时间线；JSON 标明每条事件的 `path` | 已发布 `logx-v0.2.0` |
+| **v0.3（本版）** | `--since` / `--until` 除绝对时刻外，接受相对窗 `10m` / `1h30m` / `500ms`（相对冻结的 now 往回或往前） | 本标签交付 |
+| v0.4+（仅记录不实现） | follow/`-f`、JSONL 流、专用 parser、目录递归 | 见 §6 |
 
-v0.2+ 扩展**不得**把 logx 做成 ELK 或 linex。
+v0.3 兼容：不传相对窗时，绝对时间语法、过滤规则、人类轨布局、JSON 字段与 v0.2 相同（envelope `version` 升为 `0.3.0`）。后续扩展**不得**把 logx 做成 ELK 或 linex。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -71,8 +72,8 @@ v0.2+ 扩展**不得**把 logx 做成 ELK 或 linex。
 | `-q, --quiet` | 只输出结果本身：每行一条事件的 `message`；**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 向 **stderr** 输出 `paths` / `scanned` / `matched` 摘要；`-vv` 追加过滤条件 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
-| `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5；本版 3 条） |
-| `-V, --version` | 版本，输出 `logx 0.2.0` |
+| `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5；本版 4 条） |
+| `-V, --version` | 版本，输出 `logx 0.3.0` |
 
 **不提供 `--dry-run`**：logx 只读，不修改系统状态；`--dry-run` 无意义、不实现。
 
@@ -81,8 +82,8 @@ v0.2+ 扩展**不得**把 logx 做成 ELK 或 linex。
 | Flag | 说明 |
 |------|------|
 | `--level <name>` | 最低级别（含）。合法值（大小写不敏感）：`trace`、`debug`、`info`、`warn`（`warning`）、`error`（`err`）、`fatal`（`critical`、`panic`）。未给出则不过滤级别。 |
-| `--since <time>` | 时间窗下界（含）。见 §2.3。未给出则无下界。 |
-| `--until <time>` | 时间窗上界（含）。见 §2.3。未给出则无上界。 |
+| `--since <time>` | 时间窗下界（含）。绝对时刻或相对 duration。见 §2.3。未给出则无下界。 |
+| `--until <time>` | 时间窗上界（含）。绝对时刻或相对 duration。见 §2.3。未给出则无上界。 |
 
 非法 `--level` / `--since` / `--until`，或 `--since` 晚于 `--until` → `error.code="invalid_input"`，退出码 **3**。
 
@@ -133,7 +134,12 @@ v0.2+ 扩展**不得**把 logx 做成 ELK 或 linex。
 
 时间窗：
 
-- `--since` / `--until` 字面量：RFC3339 / RFC3339Nano；`YYYY-MM-DD HH:MM:SS`；`YYYY-MM-DD`（`--since` 为当日 UTC 00:00:00，`--until` 为当日 UTC 23:59:59.999999999）。无时区按 UTC。
+- **绝对字面量**（与 v0.2 相同）：RFC3339 / RFC3339Nano；`YYYY-MM-DD HH:MM:SS`；`YYYY-MM-DD`（`--since` 为当日 UTC 00:00:00，`--until` 为当日 UTC 23:59:59.999999999）。无时区按 UTC。先按绝对语法解析，失败再试相对窗。
+- **相对窗**（v0.3）：Go `time.ParseDuration`（与 waitx / retryx 相同），如 `10m`、`1h30m`、`500ms`。必须 **> 0**；`0`、负值、无单位纯数字、`10min`、`10 minutes` → `invalid_input`，退出码 **3**。
+  - `--since <duration>` = 冻结的 now **减去**该 duration（从现在往回，含端点）。
+  - `--until <duration>` = 冻结的 now **加上**该 duration（从现在往前，含端点）。
+  - 可与绝对字面量混用。JSON `since` / `until` 仍为解析后的 RFC3339Nano 绝对时刻（不回显 `10m`）。
+- **now**：进入命令动作时冻结一次。墙钟是 I/O；`ParseFilter` 接收注入的 now，自身不调用 `time.Now`。
 - 比较按绝对时刻；下界、上界均**含**端点。
 - 给出任一时窗选项时：无时间戳（且未继承）的事件**丢弃**。
 - 给出 `--level` 时：`unknown` 级别**丢弃**（续行继承后不再是 `unknown` 则按继承级别判断）。
@@ -147,7 +153,7 @@ v0.2+ 扩展**不得**把 logx 做成 ELK 或 linex。
 
 ### 2.4 stdin
 
-`-` 表示把 stdin **整份**当作一份日志。规则：要么全是普通路径，要么单独一个 `-`。v0.2 **不做**逐行路径批处理。从 stdin 读路径列表见 §6。
+`-` 表示把 stdin **整份**当作一份日志。规则：要么全是普通路径，要么单独一个 `-`。本版 **不做**逐行路径批处理。从 stdin 读路径列表见 §6。
 
 ### 2.5 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -177,7 +183,15 @@ logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log
 # → 退出码: 0
 ```
 
-CRLF、无时区时间戳按 UTC、非法 UTF-8、缺失路径、`-` 混用用单测覆盖，不写入 `--help`。
+示例 4 — 相对时间窗（最近 10 分钟）：
+
+```bash
+logx --since 10m --json samples/fixtures/logx/recent.log
+# → stdout: 单个 JSON envelope；只保留冻结 now 往回 10 分钟内（含）的事件
+# → 退出码: 0
+```
+
+`recent.log` 由 `samples/generate.ps1` 按「现在」写入近期时间戳。命令级测试注入时钟，不把墙钟当纯函数。CRLF、无时区时间戳按 UTC、非法 UTF-8、缺失路径、`-` 混用、非法相对窗用单测覆盖，不写入 `--help`。
 
 ## 3. 退出码表
 
@@ -192,9 +206,9 @@ CRLF、无时区时间戳按 UTC、非法 UTF-8、缺失路径、`-` 混用用�
 | 4 | 资源不存在 | 文件不存在（多文件 fail-fast：第一个不存在的路径） |
 | 5 | 权限不足 | 无权读取该文件 |
 | 10-63 | 暂无占用 | 预留 |
-| 124 | 超时 | 预留（v0.2 无超时控制，不会出现） |
+| 124 | 超时 | 预留（v0.3 无超时控制，不会出现） |
 
-v0.2 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 预留不出现。
+v0.3 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 预留不出现。退出码表相对 v0.2 **无变化**。
 
 ## 4. JSON 输出
 
@@ -202,12 +216,12 @@ v0.2 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 
 
 envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦式：`command` 恒为 `"logx"`。
 
-成功（`logx --level error --json samples/fixtures/logx/app.log` 形态；相对 v0.1 只做加法：`paths` 与 `events[].path`）：
+成功（`logx --level error --json samples/fixtures/logx/app.log` 形态；相对 v0.2 只升 `version`，字段形状不变）：
 
 ```json
 {
   "tool": "logx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "logx",
   "ok": true,
   "result": {
@@ -246,7 +260,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -272,8 +286,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `scanned` | int | 否 | 抽取出的事件数（过滤前，不含空行；全输入合计） |
 | `matched` | int | 否 | 过滤后事件数，等于 `events.length` |
 | `level` | string | 未指定时 `null` | 规范化后的最低级别 |
-| `since` | string | 未指定时 `null` | 规范化后的 RFC3339Nano 下界 |
-| `until` | string | 未指定时 `null` | 规范化后的 RFC3339Nano 上界 |
+| `since` | string | 未指定时 `null` | 规范化后的 RFC3339Nano 下界（相对窗已折算成绝对时刻） |
+| `until` | string | 未指定时 `null` | 规范化后的 RFC3339Nano 上界（相对窗已折算成绝对时刻） |
 | `events` | object[] | 非空数组（可空元素） | 过滤后的事件（单文件：文件顺序；多文件：按时间戳合并） |
 | `events[].path` | string | 非空 | 该事件来源（用户给出的路径或 `"-"`） |
 | `events[].line` | int | 否 | 1-based 物理行号（相对该文件） |
@@ -314,7 +328,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 - 无时区时间戳按 UTC；不读取本机时区。
 - 命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）。
 - 跨平台显式用例：CRLF 与 LF 抽出相同事件；UTF-8 中文消息；Windows 路径 `/` 与 `\`。
-- 读文件是 I/O。交叉编译成功 ≠ 该平台运行验证通过。
+- 读文件与墙钟都是 I/O。交叉编译成功 ≠ 该平台运行验证通过。
 
 ## 6. 非目标
 
@@ -324,8 +338,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 - ❌ 不做目录递归、索引、服务端。
 - ❌ 不做行统计（那是 linex）、不做编码探测或转码（那是 encx）。
 - ❌ 不做任意正则过滤、`-A/-B` 上下文、`--follow`/`-f`。
-- ❌ 不做相对时间窗（`10m`）与本机时钟（避免把时钟当纯函数）。
 - ❌ 不做 JSONL 流。
+- ❌ 不在 core 里直接调用 `time.Now`（相对窗的 now 由 CLI 注入）。
 - ❌ 不做从 stdin 逐行读路径列表、配置文件、man 页、shell 补全（本版仅 `--help`）。
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`。
 - ❌ 不改 linex / encx 行为与 golden。
@@ -345,15 +359,16 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.2 | 说明 |
+| 文件 | v0.3 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | 版本断言 `0.2.0`；追加多文件用例 |
+| `scripts/smoke.ps1` | 改 | 版本断言 `0.3.0`；追加 `--since 10m`（夹具时间戳相对「现在」可控） |
 | `.github/workflows/release-go.yml` | 不改 | `logx-v*` 已覆盖 |
-| `samples/generate.ps1` | 改 | 增加 `logx/worker.log` 夹具（示例 3） |
-| `README.md` | 改 | 工具状态表 logx 行改为 v0.2.0 |
+| `samples/generate.ps1` | 改 | 增加 `logx/recent.log`（相对生成时刻的时间戳，供示例 4） |
+| `README.md` | 改 | 工具状态表 logx 行改为 v0.3.0 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/logx` |
+| linex | 不改 | 不改行为与 golden |
 
 ## 8. 发布配置（Go 线）
 
@@ -370,8 +385,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 | `win-x64` | `logx.exe` |
 | `linux-x64` / `osx-arm64` | `logx` |
 
-- 版本 `0.2.0`，独立附注标签 `logx-v0.2.0`。
-- `-V/--version` 输出 `logx 0.2.0`。
+- 版本 `0.3.0`，独立附注标签 `logx-v0.3.0`。
+- `-V/--version` 输出 `logx 0.3.0`。
 - 项目位置：`xutils-go/cmd/logx/` + `xutils-go/internal/logx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -380,11 +395,12 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 - 分层对齐 urlx / recentx：`cli` 装配 pflag / 颜色 / 调度；`core` 的行解析与过滤纯函数化，读文件隔离在 Load；`output` 只渲染 `LogReport`。
 - 核心单测：RFC3339、空格分隔无时区按 UTC、`[ERROR]` / `WARNING` 别名、续行继承、CRLF=LF、UTF-8 中文、`--level`、`--since`/`--until`、无时间戳在时窗下丢弃、空文件 0 事件。
 - v0.2：多文件交错合并序、单文件不重排、`events[].path`、`-` 与路径混用退出 2、fail-fast 缺失路径 4。
-- 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖；缺失路径 4。
-- `--help` 三条示例均有对应测试。
+- v0.3：相对窗 `10m` / `1h30m` / `500ms`；`--since` 往回、`--until` 往前；与绝对混用；`0`/负值/非法 duration 退出 3；**全部注入时钟**，禁止在测试里依赖真实 `time.Now` 的墙钟。
+- 命令级：进程内 `cli.Run`（生产读一次墙钟后注入）；人类轨与 `--json` 双覆盖；缺失路径 4。相对窗命令级测试走 `RunAt`。
+- `--help` 四条示例均有对应测试。
 - 跨平台显式用例：CRLF、UTF-8 中文、Windows `/` 与 `\`。
-- I/O 测试用临时文件 / 注入 reader，不把文件系统当纯函数。
+- I/O 测试用临时文件 / 注入 reader / 注入时钟，不把文件系统或墙钟当纯函数。
 
-## 10. v0.2 范围冻结
+## 10. v0.3 范围冻结
 
-本版只交付 §2.0「v0.2（本版）」行。Event Log、专用解析器、query 语言、AI explain、相对时间窗、`--follow`、目录递归、JSONL 流不得以「顺便」名义进入本版。
+本版只交付 §2.0「v0.3（本版）」行。Event Log、专用解析器、query 语言、AI explain、`--follow`、目录递归、JSONL 流不得以「顺便」名义进入本版。

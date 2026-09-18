@@ -1851,12 +1851,12 @@ if ($needLogx) {
     Invoke-Case -Name '--version 输出' -Exe $Logx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Logx -SkipReason $LogxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.3.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Logx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Logx -SkipReason $LogxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'logx samples/fixtures/logx/app.log' -and $r.StdOut -match 'logx --level error --json samples/fixtures/logx/app.log' -and $r.StdOut -match 'logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'logx samples/fixtures/logx/app.log' -and $r.StdOut -match 'logx --level error --json samples/fixtures/logx/app.log' -and $r.StdOut -match 'logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log' -and $r.StdOut -match 'logx --since 10m --json samples/fixtures/logx/recent.log' }
 
     Invoke-Case -Name '人类轨时间线' -Exe $Logx -Expect 0 `
         -CliArgs @($logxApp) `
@@ -1869,7 +1869,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'logx' -and $o.command -eq 'logx' -and
-                $o.version -eq '0.2.0' -and $null -eq $o.error -and
+                $o.version -eq '0.3.0' -and $null -eq $o.error -and
                 $o.result.matched -eq 2 -and @($o.result.events).Count -eq 2
         }
 
@@ -1881,7 +1881,7 @@ if ($needLogx) {
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
             $paths = @($o.result.events | ForEach-Object { $_.path })
-            $o.ok -eq $true -and $o.version -eq '0.2.0' -and $o.result.matched -eq 9 -and
+            $o.ok -eq $true -and $o.version -eq '0.3.0' -and $o.result.matched -eq 9 -and
                 $msgs[0] -eq 'started' -and $msgs[1] -eq 'worker up' -and
                 $msgs[-1] -eq 'worker done' -and
                 $paths[0] -eq $logxApp -and $paths[1] -eq $logxWorker
@@ -1890,6 +1890,23 @@ if ($needLogx) {
     Invoke-Case -Name '缺失路径退出 4' -Exe $Logx -Expect 4 `
         -CliArgs @('no-such-logx-file.log') `
         -RequiresPath $Logx -SkipReason $LogxSkipReason
+
+    $logxRecentDir = Join-Path ([System.IO.Path]::GetTempPath()) 'xutils-logx-smoke'
+    New-Item -ItemType Directory -Force -Path $logxRecentDir | Out-Null
+    $logxRecent = Join-Path $logxRecentDir 'recent.log'
+    $utcNow = [DateTime]::UtcNow
+    $inWindow = $utcNow.AddMinutes(-1).ToString('yyyy-MM-ddTHH:mm:ss.fffffffZ')
+    $tooOld = '2020-01-01T00:00:00Z'
+    [System.IO.File]::WriteAllText($logxRecent, "${tooOld} WARN too-old`n${inWindow} INFO recent-in-window`n")
+    Invoke-Case -Name '--since 10m 相对窗' -Exe $Logx -Expect 0 `
+        -CliArgs @('--since', '10m', '--json', $logxRecent) `
+        -RequiresPath $Logx -SkipReason $LogxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $msgs = @($o.result.events | ForEach-Object { $_.message })
+            $o.ok -eq $true -and $o.version -eq '0.3.0' -and $o.result.matched -eq 1 -and
+                $msgs[0] -eq 'recent-in-window'
+        }
 }
 
 # ---------------------------------------------------------------- driftx 用例

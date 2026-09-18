@@ -15,8 +15,8 @@ type Filter struct {
 	Until     *time.Time
 }
 
-// ParseFilter 解析 --level / --since / --until。纯函数，零 I/O。
-func ParseFilter(level, since, until string) (Filter, *Error) {
+// ParseFilter 解析 --level / --since / --until。给定 now 后纯函数，不读墙钟。
+func ParseFilter(level, since, until string, now time.Time) (Filter, *Error) {
 	var f Filter
 	if strings.TrimSpace(level) != "" {
 		canon, rank, err := CanonicalLevel(level)
@@ -31,7 +31,7 @@ func ParseFilter(level, since, until string) (Filter, *Error) {
 	}
 
 	if strings.TrimSpace(since) != "" {
-		t, err := ParseTimeLiteral(since, false)
+		t, err := ParseTimeWindow(since, false, now)
 		if err != nil {
 			return Filter{}, err
 		}
@@ -41,7 +41,7 @@ func ParseFilter(level, since, until string) (Filter, *Error) {
 	}
 
 	if strings.TrimSpace(until) != "" {
-		t, err := ParseTimeLiteral(until, true)
+		t, err := ParseTimeWindow(until, true, now)
 		if err != nil {
 			return Filter{}, err
 		}
@@ -56,7 +56,29 @@ func ParseFilter(level, since, until string) (Filter, *Error) {
 	return f, nil
 }
 
-// ParseTimeLiteral 解析时间窗字面量。dateOnlyAsEnd=true 时 YYYY-MM-DD 取当日 UTC 最后一纳秒。
+// ParseTimeWindow 先绝对后相对。asUntil=true 时日期取当日最后一纳秒；相对窗则 now+d。
+func ParseTimeWindow(s string, asUntil bool, now time.Time) (time.Time, *Error) {
+	raw := strings.TrimSpace(s)
+	if raw == "" {
+		return time.Time{}, &Error{Code: CodeInvalidInput, Message: "时间字面量为空"}
+	}
+	if t, err := ParseTimeLiteral(raw, asUntil); err == nil {
+		return t, nil
+	}
+	d, perr := time.ParseDuration(raw)
+	if perr != nil {
+		return time.Time{}, &Error{Code: CodeInvalidInput, Message: fmt.Sprintf("%q: 无法解析为时间或相对窗", s)}
+	}
+	if d <= 0 {
+		return time.Time{}, &Error{Code: CodeInvalidInput, Message: fmt.Sprintf("%q: 相对窗必须为正 duration", s)}
+	}
+	if asUntil {
+		return now.Add(d), nil
+	}
+	return now.Add(-d), nil
+}
+
+// ParseTimeLiteral 解析绝对时间窗字面量。dateOnlyAsEnd=true 时 YYYY-MM-DD 取当日 UTC 最后一纳秒。
 func ParseTimeLiteral(s string, dateOnlyAsEnd bool) (time.Time, *Error) {
 	raw := strings.TrimSpace(s)
 	if raw == "" {

@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xutils/xutils-go/internal/logx/core"
 	"github.com/xutils/xutils-go/internal/logx/output"
@@ -14,6 +15,12 @@ import (
 
 func runCLI(args ...string) (stdout, stderr string, exit int) {
 	return runCLIStdin(bytes.NewReader(nil), args...)
+}
+
+func runCLIAt(now time.Time, args ...string) (stdout, stderr string, exit int) {
+	var out, errb bytes.Buffer
+	exit = RunAt(args, &out, &errb, bytes.NewReader(nil), false, now)
+	return out.String(), errb.String(), exit
 }
 
 func runCLIStdin(stdin *bytes.Reader, args ...string) (stdout, stderr string, exit int) {
@@ -31,6 +38,7 @@ func TestHelpAndVersion(t *testing.T) {
 		"logx samples/fixtures/logx/app.log",
 		"logx --level error --json samples/fixtures/logx/app.log",
 		"logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log",
+		"logx --since 10m --json samples/fixtures/logx/recent.log",
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -38,7 +46,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "logx 0.2.0" {
+	if exit != 0 || strings.TrimSpace(out) != "logx 0.3.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -57,6 +65,7 @@ func TestUsageErrors(t *testing.T) {
 		{"empty path", []string{"   "}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad level", []string{"--level", "nope", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad since", []string{"--since", "zzz", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"bad relative", []string{"--since", "10min", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -101,7 +110,7 @@ func TestJSONAndHumanFromFile(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.2.0" {
+	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.3.0" {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result == nil || env.Result.Matched != 1 || env.Result.Level == nil || *env.Result.Level != "error" {
@@ -295,5 +304,56 @@ func TestEmptyFileOK(t *testing.T) {
 	}
 	if env.Result.Scanned != 0 || env.Result.Matched != 0 || env.Result.Events == nil {
 		t.Fatalf("%+v", env.Result)
+	}
+}
+
+func TestRelativeSince10mInjectedClock(t *testing.T) {
+	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	p := filepath.Join(t.TempDir(), "recent.log")
+	body := now.Add(-2*time.Hour).UTC().Format(time.RFC3339Nano) + " WARN too-old\n" +
+		now.Add(-time.Minute).UTC().Format(time.RFC3339Nano) + " INFO recent-in-window\n"
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, exit := runCLIAt(now, "--json", "--since", "10m", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Version != "0.3.0" || env.Result == nil || env.Result.Matched != 1 {
+		t.Fatalf("%+v", env)
+	}
+	if env.Result.Events[0].Message != "recent-in-window" {
+		t.Fatalf("%+v", env.Result.Events)
+	}
+	wantSince := now.Add(-10 * time.Minute).Format(time.RFC3339Nano)
+	if env.Result.Since == nil || *env.Result.Since != wantSince {
+		t.Fatalf("since=%v want=%s", env.Result.Since, wantSince)
+	}
+}
+
+func TestRelativeUntilForwardInjectedClock(t *testing.T) {
+	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	p := filepath.Join(t.TempDir(), "app.log")
+	future := now.Add(30 * time.Second).UTC().Format(time.RFC3339Nano)
+	far := now.Add(2 * time.Hour).UTC().Format(time.RFC3339Nano)
+	past := now.Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	body := past + " INFO past\n" + future + " INFO near-future\n" + far + " INFO far-future\n"
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, exit := runCLIAt(now, "--json", "--until", "1h30m", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.Matched != 2 {
+		t.Fatalf("until 往前 1h30m 应留下 past+near-future，得到 %+v", env.Result)
 	}
 }

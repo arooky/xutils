@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadFileAndStdin(t *testing.T) {
@@ -104,7 +105,7 @@ func TestScanReportShape(t *testing.T) {
 	if err := os.WriteFile(p, []byte(sampleLog), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	f, err := ParseFilter("error", "", "")
+	f, err := ParseFilter("error", "", "", time.Time{})
 	if err != nil {
 		t.Fatal(err)
 	}
