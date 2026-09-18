@@ -127,3 +127,48 @@ func TestLookupKind(t *testing.T) {
 		t.Fatal("ns")
 	}
 }
+
+func TestParseServer(t *testing.T) {
+	t.Parallel()
+	got, err := ParseServer("127.0.0.1")
+	if err != nil || got != "127.0.0.1:53" {
+		t.Fatalf("默认端口 53：%q %v", got, err)
+	}
+	got, err = ParseServer("127.0.0.1:5353")
+	if err != nil || got != "127.0.0.1:5353" {
+		t.Fatalf("显式端口：%q %v", got, err)
+	}
+	got, err = ParseServer("::1")
+	if err != nil || got != "[::1]:53" {
+		t.Fatalf("IPv6 默认端口：%q %v", got, err)
+	}
+	got, err = ParseServer("[::1]:5353")
+	if err != nil || got != "[::1]:5353" {
+		t.Fatalf("IPv6 显式端口：%q %v", got, err)
+	}
+	got, err = ParseServer("localhost")
+	if err != nil || got != "localhost:53" {
+		t.Fatalf("主机名：%q %v", got, err)
+	}
+	if _, err = ParseServer(""); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("空 server 应失败")
+	}
+	if _, err = ParseServer("  "); err == nil {
+		t.Fatal("空白应失败")
+	}
+	if _, err = ParseServer("bad server"); err == nil {
+		t.Fatal("含空白应失败")
+	}
+	if _, err = ParseServer("udp://127.0.0.1"); err == nil {
+		t.Fatal("URL 应失败")
+	}
+	if _, err = ParseServer("127.0.0.1:0"); err == nil {
+		t.Fatal("端口 0 应失败")
+	}
+	if _, err = ParseServer("127.0.0.1:65536"); err == nil {
+		t.Fatal("端口过大应失败")
+	}
+	if _, err = ParseServer("::1:99999"); err == nil {
+		t.Fatal("非法 IPv6:port 应失败")
+	}
+}

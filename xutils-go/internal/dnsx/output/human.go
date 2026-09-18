@@ -94,7 +94,10 @@ func FormatError(msg string) string {
 	return "dnsx: " + msg
 }
 
-// FormatLookup 详细查找摘要。
-func FormatLookup(network, name string, timeout time.Duration) string {
-	return fmt.Sprintf("dnsx: lookup %s %s timeout=%s", network, name, timeout)
+// FormatLookup 详细查找摘要。server 为空表示系统解析器。
+func FormatLookup(network, name, server string, timeout time.Duration) string {
+	if server == "" {
+		return fmt.Sprintf("dnsx: lookup %s %s timeout=%s", network, name, timeout)
+	}
+	return fmt.Sprintf("dnsx: lookup %s %s @%s timeout=%s", network, name, server, timeout)
 }

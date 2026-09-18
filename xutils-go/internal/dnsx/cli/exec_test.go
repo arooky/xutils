@@ -8,6 +8,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/xutils/xutils-go/internal/dnsx/dnstest"
 )
 
 func buildDnsx(t *testing.T) string {
@@ -42,7 +44,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.2.0" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.3.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -81,5 +83,30 @@ func TestExec_TypeMXLocalhost(t *testing.T) {
 		// 本机可重复；不把公网当门禁
 	default:
 		t.Skipf("本机 --type MX localhost 得到 %d out=%q err=%q", code, out.String(), errb.String())
+	}
+}
+
+func TestExec_BadServer(t *testing.T) {
+	bin := buildDnsx(t)
+	cmd := exec.Command(bin, "--server", "bad server", "localhost")
+	if err := cmd.Run(); err == nil {
+		t.Fatal("非法 --server 应非 0")
+	} else if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 3 {
+		t.Fatalf("期望退出码 3：%v", err)
+	}
+}
+
+func TestExec_ServerStub(t *testing.T) {
+	bin := buildDnsx(t)
+	addr := dnstest.Start(t)
+	cmd := exec.Command(bin, "--json", "--type", "A", "--server", addr, "dnsx-stub.test")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("桩查询应 0：%v out=%q err=%q", err, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), `"192.0.2.1"`) || !strings.Contains(out.String(), addr) {
+		t.Errorf("stdout=%q", out.String())
 	}
 }

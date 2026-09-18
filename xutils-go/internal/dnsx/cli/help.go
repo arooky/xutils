@@ -2,10 +2,11 @@ package cli
 
 // 帮助文本：一句话定位 + USAGE + 示例即契约 + 退出码表（conventions §1.3 / 设计文档 §2.4、§3）。
 
-const helpHeader = `dnsx — 一次系统 DNS 解析解释器
+const helpHeader = `dnsx — 一次 DNS 解析解释器
 
-对用户明确指定的主机名做一次系统 DNS 解析（默认 A 与 AAAA，并报告耗时）。
---type 可改为 MX / TXT / NS。不是 dig/nslookup 全家桶；立刻查一次并给出退出码。
+对用户明确指定的主机名做一次 DNS 解析（默认 A 与 AAAA，并报告耗时）。
+--type 可改为 MX / TXT / NS。缺省走系统解析器；--server 对该服务器查询（默认端口 53）。
+不是 dig/nslookup 全家桶；立刻查一次并给出退出码。
 
 用法：
   dnsx [选项] <name>
@@ -19,7 +20,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.2.0","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.3.0","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
@@ -33,11 +34,19 @@ const helpExamples = `示例：
   dnsx --type MX localhost
   #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
 
+  # 指定服务器（默认端口 53）
+  dnsx --server 127.0.0.1 localhost
+  #   对该服务器:53 查询；测试用自建桩，不把公网当门禁
+
+  # 非法 --server
+  dnsx --server "bad server" localhost
+  #   退出码 3
+
 退出码：
   0 至少一条所求类型记录
   1 无记录或查找失败（SERVFAIL 等）
   2 用法错误（未知 flag、缺参数、--timeout ≤ 0）
-  3 输入无效（duration / --type / 主机名无法解析）
+  3 输入无效（duration / --type / 主机名 / --server 无法解析）
   4 NXDOMAIN（名字不存在）
   124 查找撞上 --timeout 墙钟
 

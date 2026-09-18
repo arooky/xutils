@@ -2,6 +2,8 @@ package core
 
 import (
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -46,6 +48,75 @@ func ParseName(raw string) (string, *Error) {
 		}
 	}
 	return name, nil
+}
+
+func invalidServer(msg string) *Error {
+	return &Error{Code: CodeInvalidInput, Message: msg}
+}
+
+// ParseServer 规范化 --server 为 host:port（缺省端口 53）。空串表示调用方未指定。
+func ParseServer(raw string) (string, *Error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", invalidServer("--server 不能为空")
+	}
+	if strings.ContainsAny(s, " \t\r\n") {
+		return "", invalidServer(fmt.Sprintf("--server 含空白：%s", raw))
+	}
+	if strings.Contains(s, "://") {
+		return "", invalidServer(fmt.Sprintf("--server 不能是 URL：%s", s))
+	}
+	if strings.ContainsAny(s, `/`) {
+		return "", invalidServer(fmt.Sprintf("--server 不能含路径：%s", s))
+	}
+
+	host, port, err := splitServer(s)
+	if err != nil {
+		return "", invalidServer(err.Error())
+	}
+	if host == "" {
+		return "", invalidServer(fmt.Sprintf("--server 主机为空：%s", s))
+	}
+	if port == "" {
+		port = "53"
+	}
+	n, convErr := strconv.Atoi(port)
+	if convErr != nil || n < 1 || n > 65535 {
+		return "", invalidServer(fmt.Sprintf("--server 端口非法：%s", s))
+	}
+	return net.JoinHostPort(host, strconv.Itoa(n)), nil
+}
+
+func splitServer(s string) (host, port string, err error) {
+	if ip := net.ParseIP(s); ip != nil {
+		return ip.String(), "", nil
+	}
+	if strings.HasPrefix(s, "[") {
+		if strings.HasSuffix(s, "]") && !strings.Contains(s, "]:") {
+			inner := s[1 : len(s)-1]
+			if net.ParseIP(inner) == nil {
+				return "", "", fmt.Errorf("--server 非法 IPv6：%s", s)
+			}
+			return inner, "", nil
+		}
+		h, p, e := net.SplitHostPort(s)
+		if e != nil {
+			return "", "", fmt.Errorf("--server 非法：%s", s)
+		}
+		return h, p, nil
+	}
+	switch strings.Count(s, ":") {
+	case 0:
+		return s, "", nil
+	case 1:
+		h, p, e := net.SplitHostPort(s)
+		if e != nil {
+			return "", "", fmt.Errorf("--server 非法：%s", s)
+		}
+		return h, p, nil
+	default:
+		return "", "", fmt.Errorf("--server 非法：%s（IPv6 请用 [::1] 或 [::1]:port）", s)
+	}
 }
 
 // ParseTypes 解析 --type：A / AAAA（可组合）或单独的 MX / TXT / NS。

@@ -7,11 +7,12 @@ import (
 	"testing"
 
 	"github.com/xutils/xutils-go/internal/dnsx/core"
+	"github.com/xutils/xutils-go/internal/dnsx/dnstest"
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
-// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.4 / conventions §6）。
-// 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具，不把公网当门禁。
+// TestExampleContract 覆盖 --help 七条示例（设计文档 §2.4 / conventions §6）。
+// 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具；--server 成功路径用自建桩。不把公网当门禁。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_localhost", func(t *testing.T) {
 		out, _, exit := runCLI("localhost")
@@ -38,7 +39,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.2.0" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.3.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -86,6 +87,38 @@ func TestExampleContract(t *testing.T) {
 			// 本机 localhost 无 MX 或被当成 NXDOMAIN；不把公网当门禁
 		default:
 			t.Skipf("本机 --type MX localhost 得到 %d，注入用例仍锁死", exit)
+		}
+	})
+
+	t.Run("example6_server_stub", func(t *testing.T) {
+		addr := dnstest.Start(t)
+		out, errb, exit := runCLI("--json", "--type", "A", "--server", addr, "dnsx-stub.test")
+		if exit != core.ExitOK {
+			t.Fatalf("--server 桩应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Result.Server != addr {
+			t.Fatalf("server 字段：%+v", env)
+		}
+		if len(env.Result.Records) != 1 || env.Result.Records[0].Value != "192.0.2.1" {
+			t.Fatalf("records=%+v", env.Result.Records)
+		}
+	})
+
+	t.Run("example7_bad_server", func(t *testing.T) {
+		out, _, exit := runCLI("--json", "--server", "bad server", "localhost")
+		if exit != core.ExitInvalidInput {
+			t.Fatalf("非法 --server 应 3，得到 %d out=%q", exit, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.OK || env.Error == nil || env.Error.Code != core.CodeInvalidInput || env.Result != nil {
+			t.Fatalf("envelope=%+v", env)
 		}
 	})
 }

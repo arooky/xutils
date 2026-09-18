@@ -20,14 +20,16 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	Timeout string
-	Type    string
-	JSON    bool
-	Quiet   bool
-	Verbose int
-	NoColor bool
-	Help    bool
-	Version bool
+	Timeout       string
+	Type          string
+	Server        string
+	ServerPresent bool
+	JSON          bool
+	Quiet         bool
+	Verbose       int
+	NoColor       bool
+	Help          bool
+	Version       bool
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -71,6 +73,14 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core
 		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
 
+	server := ""
+	if opts.ServerPresent {
+		server, errObj = core.ParseServer(opts.Server)
+		if errObj != nil {
+			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+		}
+	}
+
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
 
@@ -92,17 +102,19 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core
 	}()
 
 	if !quiet && opts.Verbose >= 1 {
-		output.WriteProgress(stderr, output.FormatLookup(core.LookupKind(types), name, timeout), output.KindInfo, color)
+		output.WriteProgress(stderr, output.FormatLookup(core.LookupKind(types), name, server, timeout), output.KindInfo, color)
 	}
 
 	outcome := core.Lookup(ctx, core.Options{
 		Name:      name,
 		Types:     types,
 		Timeout:   timeout,
+		Server:    server,
 		Lookup:    lookups.IP,
 		LookupMX:  lookups.MX,
 		LookupTXT: lookups.TXT,
 		LookupNS:  lookups.NS,
+		Exchange:  lookups.Exchange,
 	})
 	if outcome.ExitCode == core.ExitInterrupted {
 		return core.ExitCodeForSignal(os.Interrupt)
@@ -121,6 +133,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "5s", "单次查找墙钟（必须 > 0）")
 	fs.StringVar(&opts.Type, "type", "A,AAAA", "查询类型（A、AAAA、MX、TXT、NS；默认 A,AAAA）")
+	fs.StringVar(&opts.Server, "server", "", "指定 DNS 服务器（host 或 IP，默认端口 53）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个记录值）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
@@ -144,6 +157,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		}
 		return opts, nil, core.ExitUsage, true
 	}
+
+	opts.ServerPresent = fs.Changed("server")
 
 	if opts.Help {
 		printHelp(stdout, fs)

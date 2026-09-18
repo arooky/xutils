@@ -1,0 +1,120 @@
+// Package dnstest 提供本机可控 DNS 应答桩。网络是 I/O，测试与 smoke 禁止依赖公网。
+package dnstest
+
+import (
+	"fmt"
+	"net"
+	"testing"
+	"time"
+
+	"github.com/miekg/dns"
+)
+
+const (
+	// StubName 是桩上的成功夹具名（RFC 2606 .test）。
+	StubName = "dnsx-stub.test."
+	// NXName 是桩上的 NXDOMAIN 夹具名。
+	NXName = "nx.dnsx-stub.test."
+	// NodataName 是桩上的 NODATA 夹具名。
+	NodataName = "nodata.dnsx-stub.test."
+	// SlowName 是桩上延迟应答的夹具名（用于超时）。
+	SlowName = "slow.dnsx-stub.test."
+)
+
+// AValue / AAAAValue 是成功夹具的地址（TEST-NET-1 / 文档用 IPv6）。
+var (
+	AValue    = net.ParseIP("192.0.2.1").To4()
+	AAAAValue = net.ParseIP("2001:db8::1")
+)
+
+// Handler 按 RFC 1035 回答 dnsx-stub.test 夹具。
+func Handler(w dns.ResponseWriter, r *dns.Msg) {
+	m := new(dns.Msg)
+	m.SetReply(r)
+	if len(r.Question) == 0 {
+		_ = w.WriteMsg(m)
+		return
+	}
+	q := r.Question[0]
+	name := dns.Fqdn(q.Name)
+	switch name {
+	case StubName:
+		switch q.Qtype {
+		case dns.TypeA:
+			m.Answer = append(m.Answer, &dns.A{
+				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 0},
+				A:   AValue,
+			})
+		case dns.TypeAAAA:
+			m.Answer = append(m.Answer, &dns.AAAA{
+				Hdr:  dns.RR_Header{Name: StubName, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 0},
+				AAAA: AAAAValue,
+			})
+		case dns.TypeMX:
+			m.Answer = append(m.Answer, &dns.MX{
+				Hdr:        dns.RR_Header{Name: StubName, Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 0},
+				Preference: 10,
+				Mx:         "mail.dnsx-stub.test.",
+			})
+		case dns.TypeTXT:
+			m.Answer = append(m.Answer, &dns.TXT{
+				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 0},
+				Txt: []string{"dnsx-stub"},
+			})
+		case dns.TypeNS:
+			m.Answer = append(m.Answer, &dns.NS{
+				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 0},
+				Ns:  "ns.dnsx-stub.test.",
+			})
+		default:
+			// NOERROR / NODATA
+		}
+	case NXName:
+		m.Rcode = dns.RcodeNameError
+	case NodataName:
+		// NOERROR 空 Answer
+	case SlowName:
+		return
+	default:
+		m.Rcode = dns.RcodeNameError
+	}
+	_ = w.WriteMsg(m)
+}
+
+// Listen 在 127.0.0.1 的随机 UDP 端口启动桩。调用方负责 stop。
+func Listen(h dns.HandlerFunc) (addr string, stop func(), err error) {
+	if h == nil {
+		h = Handler
+	}
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, err
+	}
+	udpAddr, ok := pc.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		_ = pc.Close()
+		return "", nil, fmt.Errorf("非 UDP 地址：%v", pc.LocalAddr())
+	}
+	srv := &dns.Server{PacketConn: pc, Handler: h, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = srv.ActivateAndServe()
+	}()
+	stop = func() {
+		_ = srv.Shutdown()
+		<-done
+	}
+	return udpAddr.String(), stop, nil
+}
+
+// Start 给测试用：启动夹具桩并在 Cleanup 时关闭。
+func Start(tb testing.TB) string {
+	tb.Helper()
+	addr, stop, err := Listen(Handler)
+	if err != nil {
+		tb.Fatalf("启动 DNS 桩失败：%v", err)
+	}
+	tb.Cleanup(stop)
+	return addr
+}

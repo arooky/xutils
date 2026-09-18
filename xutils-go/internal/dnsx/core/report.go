@@ -1,13 +1,14 @@
-// Package core 是 dnsx 的核心层：名字与类型解析、一次系统 DNS 查找与 LookupReport 数据模型。
+// Package core 是 dnsx 的核心层：名字与类型解析、一次 DNS 查找与 LookupReport 数据模型。
 //
-// 独立于 portcheck/waitx/retryx/sizex 的 internal 包。禁止依赖 cli/output；查找通过 LookupFunc 注入。
+// 独立于 portcheck/waitx/retryx/sizex 的 internal 包。禁止依赖 cli/output；
+// 系统通道通过 LookupFunc 注入，--server 通道走报文或 ExchangeFunc。
 package core
 
 import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.2.0"
+	Version     = "0.3.0"
 	CommandName = "dnsx"
 )
 
@@ -47,6 +48,7 @@ type LookupReport struct {
 	Records   []Record `json:"records"`
 	ElapsedMs float64  `json:"elapsed_ms"`
 	TimeoutMs float64  `json:"timeout_ms"`
+	Server    string   `json:"server,omitempty"`
 }
 
 // Error 是 dnsx 自身的结构化错误。

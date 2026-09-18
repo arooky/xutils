@@ -26,10 +26,11 @@ type LookupNSFunc func(ctx context.Context, name string) ([]*net.NS, error)
 
 // Lookups 把可注入的系统解析器入口收在一处；零值字段走 DefaultResolver。
 type Lookups struct {
-	IP  LookupFunc
-	MX  LookupMXFunc
-	TXT LookupTXTFunc
-	NS  LookupNSFunc
+	IP       LookupFunc
+	MX       LookupMXFunc
+	TXT      LookupTXTFunc
+	NS       LookupNSFunc
+	Exchange ExchangeFunc
 }
 
 // Options 是一次查找的输入。
@@ -37,11 +38,14 @@ type Options struct {
 	Name      string
 	Types     []string
 	Timeout   time.Duration
+	Server    string // 规范化 host:port；空则走系统解析器
 	Now       func() time.Time
 	Lookup    LookupFunc
 	LookupMX  LookupMXFunc
 	LookupTXT LookupTXTFunc
 	LookupNS  LookupNSFunc
+	// Exchange 可注入 --server 报文通道；nil 时用 miekg/dns。
+	Exchange ExchangeFunc
 }
 
 // Outcome 是一次查找的结果。
@@ -67,7 +71,7 @@ func defaultLookupNS(ctx context.Context, name string) ([]*net.NS, error) {
 	return net.DefaultResolver.LookupNS(ctx, name)
 }
 
-// Lookup 执行一次系统 DNS 解析（设计文档 §2.3）。
+// Lookup 执行一次 DNS 解析（设计文档 §2.3）：无 Server 走系统解析器，有 Server 发查询报文。
 func Lookup(ctx context.Context, opts Options) Outcome {
 	now := opts.Now
 	if now == nil {
@@ -88,12 +92,19 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 		Types:     append([]string(nil), types...),
 		Records:   []Record{},
 		TimeoutMs: DurationMs(timeout),
+		Server:    opts.Server,
 	}
 
 	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	recs, err := lookupRecords(lookupCtx, opts, types)
+	var recs []Record
+	var err error
+	if opts.Server != "" {
+		recs, err = lookupViaServer(lookupCtx, opts, types)
+	} else {
+		recs, err = lookupRecords(lookupCtx, opts, types)
+	}
 	elapsed := now().Sub(start)
 	if elapsed < 0 {
 		elapsed = 0

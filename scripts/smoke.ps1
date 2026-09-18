@@ -1591,12 +1591,12 @@ if ($needDnsx) {
     Invoke-Case -Name '--version 输出' -Exe $Dnsx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'dnsx 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'dnsx 0.3.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Dnsx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'dnsx localhost' -and $r.StdOut -match '--type MX' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'dnsx localhost' -and $r.StdOut -match '--type MX' -and $r.StdOut -match '--server 127.0.0.1' }
 
     Invoke-Case -Name 'localhost 解析' -Exe $Dnsx -Expect 0 `
         -CliArgs @('localhost') `
@@ -1618,9 +1618,90 @@ if ($needDnsx) {
         -Note '本机 localhost MX 可能无记录或 NXDOMAIN；不把公网当门禁' `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'dnsx' -and $o.command -eq 'dnsx' -and $o.version -eq '0.2.0' -and
+            $o.tool -eq 'dnsx' -and $o.command -eq 'dnsx' -and $o.version -eq '0.3.0' -and
                 $null -ne $o.result -and @($o.result.types) -contains 'MX'
         }
+
+    Invoke-Case -Name '非法 --server 退出 3' -Exe $Dnsx -Expect 3 `
+        -CliArgs @('--server', 'bad server', 'localhost') `
+        -RequiresPath $Dnsx -SkipReason $DnsxSkipReason
+
+    $stubName = if ($IsWindows) { 'dnsx-stub.exe' } else { 'dnsx-stub' }
+    $stubBin = Join-Path $GoRoot "dist/$stubName"
+    $stubSkip = $DnsxSkipReason
+    if ($Dnsx -and (Test-Path -LiteralPath $Dnsx) -and (Get-Command go -ErrorAction SilentlyContinue)) {
+        Write-Note "构建：go -C `"$GoRoot`" build -o dist/$stubName ./internal/dnsx/dnstest/cmdstub"
+        go -C $GoRoot build -o "dist/$stubName" ./internal/dnsx/dnstest/cmdstub 2>&1 | Out-Host
+        if ($LASTEXITCODE -ne 0) {
+            Write-Host "go build dnsx-stub 失败（退出码 $LASTEXITCODE）" -ForegroundColor Red
+            exit 1
+        }
+    }
+    else {
+        $stubBin = $null
+        if (-not $stubSkip) { $stubSkip = 'dnsx 测试桩未构建' }
+    }
+
+    $stubNameCase = '--server 指向本机测试桩'
+    $stubCmd = 'dnsx --json --type A --server <stub> dnsx-stub.test'
+    if (-not $Dnsx -or -not (Test-Path -LiteralPath $Dnsx) -or -not $stubBin -or -not (Test-Path -LiteralPath $stubBin)) {
+        $script:Results.Add([pscustomobject]@{
+            Name = $stubNameCase; Command = $stubCmd; Expected = '0'
+            Actual = '-'; Status = 'SKIP'; Summary = ''
+            Note = $stubSkip; StdOut = ''; StdErr = ''
+        })
+    }
+    else {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('dnsx-stub-smoke-' + [guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+        $outFile = Join-Path $tmp 'addr.txt'
+        $errFile = Join-Path $tmp 'err.txt'
+        $p = $null
+        try {
+            $p = Start-Process -FilePath $stubBin -WorkingDirectory $tmp `
+                -RedirectStandardOutput $outFile -RedirectStandardError $errFile `
+                -NoNewWindow -PassThru
+            $addr = $null
+            for ($i = 0; $i -lt 50; $i++) {
+                Start-Sleep -Milliseconds 100
+                if (Test-Path -LiteralPath $outFile) {
+                    $line = ([string](Get-Content -LiteralPath $outFile -Raw -ErrorAction SilentlyContinue)).Trim()
+                    if ($line -match '^\d+\.\d+\.\d+\.\d+:\d+$') {
+                        $addr = $line
+                        break
+                    }
+                }
+                if ($p.HasExited) { break }
+            }
+            if (-not $addr) {
+                $errText = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+                $script:Results.Add([pscustomobject]@{
+                    Name = $stubNameCase; Command = $stubCmd; Expected = '0'
+                    Actual = '-'; Status = 'FAIL'; Summary = ''
+                    Note = "测试桩未打印地址 stderr=$errText"; StdOut = ''; StdErr = $errText
+                })
+            }
+            else {
+                Invoke-Case -Name $stubNameCase -Exe $Dnsx -Expect 0 `
+                    -CliArgs @('--json', '--type', 'A', '--server', $addr, 'dnsx-stub.test') `
+                    -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
+                    -Note "桩 $addr" `
+                    -Validate { param($r)
+                        $o = $r.StdOut | ConvertFrom-Json
+                        $o.ok -eq $true -and $o.version -eq '0.3.0' -and
+                            $o.result.server -eq $addr -and
+                            @($o.result.records | ForEach-Object { $_.value }) -contains '192.0.2.1'
+                    }
+            }
+        }
+        finally {
+            if ($p -and -not $p.HasExited) {
+                try { $p.Kill() } catch { }
+                $p.WaitForExit(2000) | Out-Null
+            }
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # ---------------------------------------------------------------- emptyx 用例

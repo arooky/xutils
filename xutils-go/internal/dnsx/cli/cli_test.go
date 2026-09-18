@@ -41,13 +41,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"dnsx --type A localhost",
 		"dnsx no-such-host.invalid",
 		"dnsx --type MX localhost",
+		"dnsx --server 127.0.0.1 localhost",
+		`dnsx --server "bad server" localhost`,
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.2.0" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.3.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -69,6 +71,10 @@ func TestUsageErrors(t *testing.T) {
 		{"mixed type", []string{"--type", "A,MX", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"url name", []string{"http://example.com"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"space name", []string{"foo bar"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"bad server", []string{"--server", "bad server", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"empty server", []string{"--server=", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"url server", []string{"--server", "udp://127.0.0.1", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"bad port", []string{"--server", "127.0.0.1:0", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -120,7 +126,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.2.0" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.3.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
