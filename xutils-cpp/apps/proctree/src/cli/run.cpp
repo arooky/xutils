@@ -5,6 +5,7 @@
 #include "options.hpp"
 
 #include "core/exit_codes.hpp"
+#include "core/show.hpp"
 #include "output/envelope.hpp"
 #include "version.hpp"
 
@@ -40,6 +41,7 @@ output::RenderOptions render_opts(const GlobalOptions& opts) {
     r.quiet = opts.quiet;
     r.no_color = opts.no_color;
     r.verbose = opts.quiet ? 0 : opts.verbose;
+    r.show = opts.show;
     return r;
 }
 
@@ -91,6 +93,8 @@ int run(int argc, char** argv) {
     auto* name_opt = app.add_option("--name", name, "按进程名匹配（每个命中各成一棵）");
     auto* depth_opt = app.add_option("--depth", depth, "从展示根起的最大层数（0 只打印根）");
     app.add_flag("--ancestors", opts.ancestors, "从目标沿父进程走到森林根（须配 --pid 或 --name）");
+    std::string show_spec;
+    auto* show_opt = app.add_option("--show", show_spec, "人类轨追加列，逗号分隔 path,memory,user");
     pid_opt->excludes(name_opt);
     name_opt->excludes(pid_opt);
     depth_opt->check(CLI::NonNegativeNumber);
@@ -128,6 +132,18 @@ int run(int argc, char** argv) {
     }
     if (depth_opt->count() > 0) {
         opts.depth = depth;
+    }
+    if (show_opt->count() > 0) {
+        const auto parsed = core::parse_show(show_spec);
+        if (!parsed.ok) {
+            if (opts.json) {
+                output::write_error_envelope(std::cout, "usage_error", parsed.error);
+            } else {
+                std::cerr << "proctree: " << parsed.error << '\n';
+            }
+            return core::kExitUsage;
+        }
+        opts.show = parsed.columns;
     }
 
     auto report = exec_query(opts);

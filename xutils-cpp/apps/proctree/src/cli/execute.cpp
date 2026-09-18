@@ -1,6 +1,7 @@
 #include "execute.hpp"
 
 #include "core/exit_codes.hpp"
+#include "core/show.hpp"
 #include "core/snapshot.hpp"
 #include "core/tree.hpp"
 
@@ -22,6 +23,9 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
         return report;
     }
     report.query.ancestors = opts.ancestors;
+    for (auto col : opts.show) {
+        report.query.show.emplace_back(core::show_column_name(col));
+    }
     if (opts.pid) {
         q.kind = core::QueryKind::Pid;
         q.pid = opts.pid;

@@ -2245,7 +2245,7 @@ if ($needProctree) {
     Invoke-Case -Name '-V 输出版本' -Exe $Proctree -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
-        -Validate { param($r) $r.StdOut -match 'proctree 0\.2\.0' }
+        -Validate { param($r) $r.StdOut -match 'proctree 0\.3\.0' }
 
     Invoke-Case -Name '无参数退出 0' -Exe $Proctree -Expect 0 `
         -CliArgs @() `
@@ -2274,6 +2274,11 @@ if ($needProctree) {
             $o.ok -eq $true -and $o.result.query.ancestors -eq $true -and
                 $o.result.query.kind -eq 'name' -and $o.result.process_count -ge 1
         }
+
+    Invoke-Case -Name '--pid 自身 --show path 退出 0' -Exe $Proctree -Expect 0 `
+        -CliArgs @('--pid', "$PID", '--show', 'path') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r) $r.StdOut.Trim().Length -gt 0 }
 }
 
 # ---------------------------------------------------------------- watchfile 用例

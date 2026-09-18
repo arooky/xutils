@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/show.hpp"
 #include "core/tree.hpp"
 
 #include <optional>
@@ -18,6 +19,7 @@ struct QuerySpec {
     std::optional<std::uint32_t> pid;
     std::optional<std::string> name;
     bool ancestors = false;
+    std::vector<std::string> show;
 };
 
 struct QueryResult {
@@ -36,6 +38,7 @@ struct RenderOptions {
     bool quiet = false;
     bool no_color = false;
     int verbose = 0;
+    std::vector<core::ShowColumn> show;
 };
 
 }  // namespace proctree::output

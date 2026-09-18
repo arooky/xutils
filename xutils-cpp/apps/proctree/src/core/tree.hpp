@@ -20,6 +20,8 @@ struct ProcessRecord {
     std::optional<int> uid;
     std::optional<std::string> cmdline;
     std::optional<std::string> exe;
+    std::optional<std::uint64_t> memory;
+    std::optional<std::string> user;
 };
 
 struct TreeNode {

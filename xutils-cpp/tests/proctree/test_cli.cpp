@@ -284,7 +284,7 @@ nlohmann::json* find_json_pid(nlohmann::json& node, std::uint32_t pid) {
 
 }  // namespace
 
-TEST_CASE("--help 含四条示例与退出码表") {
+TEST_CASE("--help 含五条示例与退出码表") {
     const auto r = run_proctree({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -292,6 +292,7 @@ TEST_CASE("--help 含四条示例与退出码表") {
     CHECK(out.find(std::string(proctree::cli::kExampleJson)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleName)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleAncestors)) != std::string::npos);
+    CHECK(out.find(std::string(proctree::cli::kExampleShow)) != std::string::npos);
     CHECK(out.find("15 字节") != std::string::npos);
     CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
@@ -308,15 +309,20 @@ TEST_CASE("示例 2：proctree --json envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.2.0");
+    CHECK(j["version"] == "0.3.0");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
     CHECK(j["result"]["platform"].is_string());
     CHECK(j["result"]["query"]["kind"] == "all");
     CHECK(j["result"]["query"]["ancestors"] == false);
+    CHECK(j["result"]["query"]["show"].is_array());
+    CHECK(j["result"]["query"]["show"].empty());
     CHECK(j["result"]["roots"].is_array());
     CHECK(j["result"]["process_count"].get<int>() >= 1);
+    REQUIRE_FALSE(j["result"]["roots"].empty());
+    CHECK(j["result"]["roots"][0].contains("memory"));
+    CHECK(j["result"]["roots"][0].contains("user"));
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -343,10 +349,23 @@ TEST_CASE("示例 4：proctree --name proctree --ancestors") {
     CHECK(j["result"]["process_count"].get<int>() >= 1);
 }
 
+TEST_CASE("示例 5：proctree --name proctree --show path") {
+    const auto r = run_proctree({"--name", "proctree", "--show", "path"});
+    CHECK(r.exit_code == 0);
+    CHECK_FALSE(strip_cr(r.out).empty());
+    const auto js = run_proctree({"--json", "--name", "proctree", "--show", "path"});
+    REQUIRE(js.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == true);
+    REQUIRE(j["result"]["query"]["show"].is_array());
+    CHECK(j["result"]["query"]["show"].size() == 1);
+    CHECK(j["result"]["query"]["show"][0] == "path");
+}
+
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.2.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.3.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -372,6 +391,22 @@ TEST_CASE("单独 --ancestors 退出 2") {
 
 TEST_CASE("非法 --depth 退出 2") {
     const auto r = run_proctree({"--depth", "-1"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("非法 --show 列名退出 2") {
+    const auto r = run_proctree({"--show", "cpu"});
+    CHECK(r.exit_code == 2);
+    const auto js = run_proctree({"--json", "--show", "cpu"});
+    REQUIRE(js.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("空 --show 退出 2") {
+    const auto r = run_proctree({"--show", ""});
     CHECK(r.exit_code == 2);
 }
 
@@ -471,4 +506,43 @@ TEST_CASE("真实 Spawn 子进程后 --pid --ancestors 含父进程") {
             CHECK(j["result"]["process_count"].get<int>() >= 2);
         }
     }
+}
+
+TEST_CASE("真实 Spawn 子进程后 --json --pid --show path,memory,user") {
+    ScopedChild child;
+    REQUIRE(spawn_sleeper(child));
+#ifdef _WIN32
+    const std::uint32_t pid = child.pid;
+#else
+    const std::uint32_t pid = static_cast<std::uint32_t>(child.pid);
+#endif
+    const auto r = run_proctree({"--json", "--pid", std::to_string(pid), "--show", "path,memory,user"});
+    REQUIRE(r.exit_code == 0);
+    auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["query"]["show"] == nlohmann::json::array({"path", "memory", "user"}));
+    nlohmann::json* target = nullptr;
+    for (auto& root : j["result"]["roots"]) {
+        if (target == nullptr) {
+            target = find_json_pid(root, pid);
+        }
+    }
+    REQUIRE(target != nullptr);
+    CHECK(target->contains("memory"));
+    CHECK(target->contains("user"));
+    CHECK(target->contains("exe_path"));
+    CHECK(target->contains("exe"));
+    if (!(*target)["memory"].is_null()) {
+        CHECK((*target)["memory"].is_number_integer());
+        CHECK((*target)["memory"].get<std::uint64_t>() > 0);
+    }
+    if (!(*target)["user"].is_null()) {
+        CHECK((*target)["user"].is_string());
+        CHECK_FALSE((*target)["user"].get<std::string>().empty());
+    }
+}
+
+TEST_CASE("退出码 5 快照失败无法构造则 skip" * doctest::skip(true)) {
+    // Windows CreateToolhelp32Snapshot 在本机常规权限下不会失败；Linux 无法在不破坏 /proc 的情况下构造。
+    // 禁止把退出 5 写成 Windows 必过用例。
 }

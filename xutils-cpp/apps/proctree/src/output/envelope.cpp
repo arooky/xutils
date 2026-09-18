@@ -12,6 +12,8 @@
 
 #include <cstdlib>
 #include <cstdint>
+#include <string>
+#include <string_view>
 
 namespace proctree::output {
 namespace {
@@ -74,6 +76,10 @@ nlohmann::json opt_u32(const std::optional<std::uint32_t>& v) {
     return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
 }
 
+nlohmann::json opt_u64(const std::optional<std::uint64_t>& v) {
+    return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
+}
+
 nlohmann::json node_json(const core::TreeNode& n) {
     nlohmann::json j;
     j["pid"] = n.proc.pid;
@@ -87,6 +93,8 @@ nlohmann::json node_json(const core::TreeNode& n) {
     j["uid"] = opt_int(n.proc.uid);
     j["cmdline"] = opt_str(n.proc.cmdline);
     j["exe"] = opt_str(n.proc.exe);
+    j["memory"] = opt_u64(n.proc.memory);
+    j["user"] = opt_str(n.proc.user);
     nlohmann::json kids = nlohmann::json::array();
     for (const auto& c : n.children) {
         kids.push_back(node_json(c));
@@ -100,13 +108,18 @@ nlohmann::json result_json(const QueryResult& report) {
     for (const auto& r : report.roots) {
         roots.push_back(node_json(r));
     }
+    nlohmann::json show = nlohmann::json::array();
+    for (const auto& col : report.query.show) {
+        show.push_back(col);
+    }
     return nlohmann::json{
         {"platform", report.platform},
         {"query",
          {{"kind", report.query.kind},
           {"pid", opt_u32(report.query.pid)},
           {"name", opt_str(report.query.name)},
-          {"ancestors", report.query.ancestors}}},
+          {"ancestors", report.query.ancestors},
+          {"show", std::move(show)}}},
         {"process_count", report.process_count},
         {"truncated", report.truncated},
         {"roots", std::move(roots)},
@@ -120,8 +133,49 @@ void write_pids(std::ostream& out, const core::TreeNode& n) {
     }
 }
 
+void append_col(std::ostream& out, std::string_view value) {
+    if (!value.empty()) {
+        out << "  " << value;
+    }
+}
+
+void append_show_columns(std::ostream& out, const core::TreeNode& n, bool windows,
+                         const std::vector<core::ShowColumn>& cols, bool verbose) {
+    bool has_path = false;
+    for (auto c : cols) {
+        if (c == core::ShowColumn::Path) {
+            has_path = true;
+            break;
+        }
+    }
+    const auto& path = windows ? n.proc.exe_path : n.proc.exe;
+    if (verbose && !has_path && path && !path->empty()) {
+        append_col(out, *path);
+    }
+    for (auto c : cols) {
+        switch (c) {
+            case core::ShowColumn::Path:
+                if (path && !path->empty()) {
+                    append_col(out, *path);
+                }
+                break;
+            case core::ShowColumn::Memory:
+                if (n.proc.memory) {
+                    append_col(out, std::to_string(*n.proc.memory));
+                }
+                break;
+            case core::ShowColumn::User:
+                if (n.proc.user && !n.proc.user->empty()) {
+                    append_col(out, *n.proc.user);
+                }
+                break;
+        }
+    }
+}
+
 void write_tree_line(std::ostream& out, const core::TreeNode& n, const std::string& prefix, bool last, bool is_root,
-                     bool color, bool verbose, bool windows, const QuerySpec& query) {
+                     bool color, bool verbose, bool windows, const QuerySpec& query,
+                     const std::vector<core::ShowColumn>& show) {
     if (!is_root) {
         out << prefix << (last ? "└── " : "├── ");
     }
@@ -141,18 +195,13 @@ void write_tree_line(std::ostream& out, const core::TreeNode& n, const std::stri
         out << n.proc.name;
     }
     out << " [" << n.proc.pid << "]";
-    if (verbose) {
-        const auto& path = windows ? n.proc.exe_path : n.proc.exe;
-        if (path && !path->empty()) {
-            out << "  " << *path;
-        }
-    }
+    append_show_columns(out, n, windows, show, verbose);
     out << '\n';
 
     const std::string child_prefix = is_root ? std::string() : prefix + (last ? "    " : "│   ");
     for (std::size_t i = 0; i < n.children.size(); ++i) {
         write_tree_line(out, n.children[i], child_prefix, i + 1 == n.children.size(), false, color, verbose, windows,
-                        query);
+                        query, show);
     }
 }
 
@@ -195,7 +244,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         if (opts.quiet) {
             write_pids(out, root);
         } else {
-            write_tree_line(out, root, "", true, true, color, verbose_path, windows, report.query);
+            write_tree_line(out, root, "", true, true, color, verbose_path, windows, report.query, opts.show);
         }
     }
 }

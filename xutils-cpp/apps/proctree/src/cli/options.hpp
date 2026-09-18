@@ -1,5 +1,7 @@
 #pragma once
 
+#include "core/show.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -16,6 +18,7 @@ struct GlobalOptions {
     std::optional<std::string> name;
     std::optional<int> depth;
     bool ancestors = false;
+    std::vector<core::ShowColumn> show;
 };
 
 #ifdef _WIN32

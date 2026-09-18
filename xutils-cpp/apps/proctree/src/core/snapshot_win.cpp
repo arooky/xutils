@@ -9,11 +9,13 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <psapi.h>
 #include <tlhelp32.h>
 
 #include <iterator>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace proctree::core {
 namespace {
@@ -77,6 +79,34 @@ Snapshot take_snapshot() {
             BOOL wow = FALSE;
             if (IsWow64Process(proc, &wow) != 0) {
                 r.wow64 = wow != FALSE;
+            }
+            PROCESS_MEMORY_COUNTERS pmc{};
+            pmc.cb = sizeof(pmc);
+            if (GetProcessMemoryInfo(proc, &pmc, sizeof(pmc)) != 0) {
+                r.memory = static_cast<std::uint64_t>(pmc.WorkingSetSize);
+            }
+            HANDLE token = nullptr;
+            if (OpenProcessToken(proc, TOKEN_QUERY, &token) != 0) {
+                DWORD needed = 0;
+                GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+                if (needed > 0) {
+                    std::vector<unsigned char> buf(needed);
+                    if (GetTokenInformation(token, TokenUser, buf.data(), needed, &needed) != 0) {
+                        auto* tu = reinterpret_cast<TOKEN_USER*>(buf.data());
+                        wchar_t account[256];
+                        wchar_t domain[256];
+                        DWORD account_n = static_cast<DWORD>(std::size(account));
+                        DWORD domain_n = static_cast<DWORD>(std::size(domain));
+                        SID_NAME_USE use{};
+                        if (LookupAccountSidW(nullptr, tu->User.Sid, account, &account_n, domain, &domain_n, &use) !=
+                            0) {
+                            std::string acct = wide_to_utf8(account);
+                            std::string dom = wide_to_utf8(domain);
+                            r.user = dom.empty() ? std::move(acct) : dom + "\\" + acct;
+                        }
+                    }
+                }
+                CloseHandle(token);
             }
             CloseHandle(proc);
         }

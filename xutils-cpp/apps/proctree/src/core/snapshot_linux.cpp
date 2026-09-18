@@ -4,12 +4,14 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #ifndef _WIN32
 #include <dirent.h>
+#include <pwd.h>
 #include <unistd.h>
 #endif
 
@@ -106,6 +108,34 @@ std::optional<std::string> read_exe(std::uint32_t pid) {
     return std::string(buf.data(), static_cast<std::size_t>(n));
 }
 
+std::optional<std::uint64_t> read_rss_bytes(std::uint32_t pid) {
+    std::ifstream in("/proc/" + std::to_string(pid) + "/statm");
+    if (!in) {
+        return std::nullopt;
+    }
+    unsigned long long size = 0;
+    unsigned long long resident = 0;
+    if (!(in >> size >> resident)) {
+        return std::nullopt;
+    }
+    const long page = sysconf(_SC_PAGESIZE);
+    if (page <= 0) {
+        return std::nullopt;
+    }
+    return resident * static_cast<std::uint64_t>(page);
+}
+
+std::optional<std::string> username_of(int uid) {
+    struct passwd pwd {};
+    struct passwd* result = nullptr;
+    std::vector<char> buf(4096);
+    if (getpwuid_r(static_cast<uid_t>(uid), &pwd, buf.data(), buf.size(), &result) != 0 || result == nullptr ||
+        pwd.pw_name == nullptr) {
+        return std::nullopt;
+    }
+    return std::string(pwd.pw_name);
+}
+
 #endif
 
 }  // namespace
@@ -147,6 +177,10 @@ Snapshot take_snapshot() {
         r.uid = read_uid(pid);
         r.cmdline = read_cmdline(pid);
         r.exe = read_exe(pid);
+        r.memory = read_rss_bytes(pid);
+        if (r.uid) {
+            r.user = username_of(*r.uid);
+        }
         s.processes.push_back(std::move(r));
     }
     closedir(dir);
