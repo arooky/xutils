@@ -30,6 +30,10 @@ const helpExamples = `示例：
   driftx diff --scope path before.json after.json
   #   仅 PATH 与 os/arch 计入 identical
 
+  # 对已找到的冻结工具只读探测版本首行（缺省关，遵守不成对 --no-xxx）
+  driftx snapshot --scope tools --probe-version env.json
+  #   found=true 则 version 为首行；失败或未找到为 null     退出码 0
+
 退出码：
   0 成功 / 快照已采集 / 两份快照无差异
   1 有差异（仅 diff）

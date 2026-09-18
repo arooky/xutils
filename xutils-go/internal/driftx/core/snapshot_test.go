@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -51,7 +52,10 @@ func TestCaptureFrozenCatalogAndIO(t *testing.T) {
 	if !doc.Tools[0].Found || doc.Tools[0].Name != "git" || deref(doc.Tools[0].Path) == "" {
 		t.Fatalf("git 应 found：%+v", doc.Tools[0])
 	}
-	if doc.Tools[1].Found || doc.Tools[1].Path != nil {
+	if doc.Tools[0].Version != nil {
+		t.Fatalf("缺省不探测：version=%v", doc.Tools[0].Version)
+	}
+	if doc.Tools[1].Found || doc.Tools[1].Path != nil || doc.Tools[1].Version != nil {
 		t.Fatalf("go 应 missing：%+v", doc.Tools[1])
 	}
 	var home, java, pathext *EnvEntry
@@ -83,6 +87,10 @@ func TestCaptureScopeSkipsLookPath(t *testing.T) {
 		t.Fatalf("scope 不含 tools 时不得 LookPath：%s", name)
 		return "", nil
 	}
+	p.VersionOf = func(path string, args []string, timeout time.Duration) VersionProbeResult {
+		t.Fatalf("scope 不含 tools 时不得 spawn：%s %v", path, args)
+		return VersionProbeResult{}
+	}
 	lookedEnv := map[string]int{}
 	base := p.LookupEnv
 	p.LookupEnv = func(name string) (string, bool) {
@@ -101,6 +109,99 @@ func TestCaptureScopeSkipsLookPath(t *testing.T) {
 	}
 	if lookedEnv["HOME"] != 0 {
 		t.Fatal("scope 不含 env 时不得查冻结变量")
+	}
+}
+
+func TestCaptureWithoutProbeVersionDoesNotSpawn(t *testing.T) {
+	p := testProbe()
+	p.VersionOf = func(path string, args []string, timeout time.Duration) VersionProbeResult {
+		t.Fatalf("未 --probe-version 不得 spawn：%s %v", path, args)
+		return VersionProbeResult{}
+	}
+	doc, warns := CaptureEx(p, CaptureConfig{Scope: Scope{Tools: true}})
+	if len(warns) != 0 {
+		t.Fatalf("warnings=%v", warns)
+	}
+	if !doc.Tools[0].Found || doc.Tools[0].Version != nil {
+		t.Fatalf("git %+v", doc.Tools[0])
+	}
+}
+
+func TestCaptureProbeVersionOnlyFound(t *testing.T) {
+	p := testProbe()
+	var called []string
+	p.VersionOf = func(path string, args []string, timeout time.Duration) VersionProbeResult {
+		called = append(called, path+" "+strings.Join(args, " "))
+		if path != `C:\Program Files\Git\cmd\git.exe` {
+			t.Fatalf("应使用 LookPath 路径：%s", path)
+		}
+		if len(args) != 1 || args[0] != "--version" {
+			t.Fatalf("git 旗标：%v", args)
+		}
+		return VersionProbeResult{Line: "git version fixture"}
+	}
+	doc, warns := CaptureEx(p, CaptureConfig{Scope: AllScope(), ProbeVersion: true})
+	if len(called) != 1 {
+		t.Fatalf("只应对 found 工具 spawn：%v", called)
+	}
+	if len(warns) != 0 {
+		t.Fatalf("warnings=%v", warns)
+	}
+	if deref(doc.Tools[0].Version) != "git version fixture" {
+		t.Fatalf("git version：%+v", doc.Tools[0])
+	}
+	if doc.Tools[1].Found || doc.Tools[1].Version != nil {
+		t.Fatalf("未找到须 version=null：%+v", doc.Tools[1])
+	}
+}
+
+func TestCaptureProbeVersionGoFlag(t *testing.T) {
+	p := testProbe()
+	p.LookPath = func(name string) (string, error) {
+		if name == "go" {
+			return `/usr/local/go/bin/go`, nil
+		}
+		return "", errors.New("not found")
+	}
+	p.VersionOf = func(path string, args []string, timeout time.Duration) VersionProbeResult {
+		if path != `/usr/local/go/bin/go` || len(args) != 1 || args[0] != "version" {
+			t.Fatalf("go 应 spawn path+version：%s %v", path, args)
+		}
+		return VersionProbeResult{Line: "go version go1.24.0 windows/amd64"}
+	}
+	doc, _ := CaptureEx(p, CaptureConfig{Scope: Scope{Tools: true}, ProbeVersion: true})
+	if deref(doc.Tools[1].Version) != "go version go1.24.0 windows/amd64" {
+		t.Fatalf("go %+v", doc.Tools[1])
+	}
+}
+
+func TestCaptureProbeVersionTimeoutAndNonZero(t *testing.T) {
+	p := testProbe()
+	p.LookPath = func(name string) (string, error) {
+		switch name {
+		case "git":
+			return `C:\hang\git.exe`, nil
+		case "go":
+			return `C:\fail\go.exe`, nil
+		default:
+			return "", errors.New("not found")
+		}
+	}
+	p.VersionOf = func(path string, args []string, timeout time.Duration) VersionProbeResult {
+		if strings.Contains(path, "hang") {
+			return VersionProbeResult{TimedOut: true, Line: "should-ignore"}
+		}
+		return VersionProbeResult{NonZero: true, Line: "should-ignore"}
+	}
+	doc, warns := CaptureEx(p, CaptureConfig{Scope: Scope{Tools: true}, ProbeVersion: true})
+	if doc.Tools[0].Version != nil || doc.Tools[1].Version != nil {
+		t.Fatalf("失败须 null：git=%v go=%v", doc.Tools[0].Version, doc.Tools[1].Version)
+	}
+	if len(warns) != 2 {
+		t.Fatalf("warnings=%v", warns)
+	}
+	if !strings.Contains(warns[0], "超时") || !strings.Contains(warns[1], "退出码非零") {
+		t.Fatalf("warnings=%v", warns)
 	}
 }
 

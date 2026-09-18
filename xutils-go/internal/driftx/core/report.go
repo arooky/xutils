@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName = "driftx"
-	Version  = "0.2.0"
+	Version  = "0.3.0"
 )
 
 const SnapshotSchema = "driftx.snapshot.v1"
@@ -43,11 +43,12 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
-// ToolEntry 是快照中的一条工具 which。
+// ToolEntry 是快照中的一条工具 which（及可选版本首行）。
 type ToolEntry struct {
-	Name  string  `json:"name"`
-	Found bool    `json:"found"`
-	Path  *string `json:"path"`
+	Name    string  `json:"name"`
+	Found   bool    `json:"found"`
+	Path    *string `json:"path"`
+	Version *string `json:"version"`
 }
 
 // EnvEntry 是快照中的一条环境变量。
@@ -82,6 +83,7 @@ type SnapshotReport struct {
 	EnvSet     int       `json:"env_set"`
 	EnvTotal   int       `json:"env_total"`
 	Snapshot   *Document `json:"snapshot"`
+	Warnings   []string  `json:"-"`
 }
 
 // PathDiff 是 PATH 条目的结构化差异。

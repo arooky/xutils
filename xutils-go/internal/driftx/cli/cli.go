@@ -18,15 +18,16 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	JSON     bool
-	Quiet    bool
-	Verbose  int
-	NoColor  bool
-	DryRun   bool
-	Help     bool
-	Version  bool
-	ScopeRaw []string
-	Scope    core.Scope
+	JSON         bool
+	Quiet        bool
+	Verbose      int
+	NoColor      bool
+	DryRun       bool
+	Help         bool
+	Version      bool
+	ScopeRaw     []string
+	Scope        core.Scope
+	ProbeVersion bool
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -68,6 +69,12 @@ func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, probe co
 		}
 	}
 
+	if !quiet && outcome.Snapshot != nil {
+		for _, w := range outcome.Snapshot.Warnings {
+			fmt.Fprintf(stderr, "driftx: %s\n", w)
+		}
+	}
+
 	if !quiet && opts.Verbose >= 1 {
 		switch {
 		case outcome.Snapshot != nil:
@@ -98,8 +105,9 @@ func runSnapshot(opts Options, rest []string, probe core.Probe) core.Outcome {
 		out.Err = e
 		return out
 	}
-	doc := core.CaptureWithScope(probe, opts.Scope)
+	doc, warns := core.CaptureEx(probe, core.CaptureConfig{Scope: opts.Scope, ProbeVersion: opts.ProbeVersion})
 	rep := core.NewSnapshotReport(file, opts.DryRun, doc, opts.Scope)
+	rep.Warnings = warns
 	if !opts.DryRun {
 		if e := core.WriteDocument(file, doc); e != nil {
 			out.ExitCode = core.ExitCodeFor(e)
@@ -162,6 +170,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "snapshot 采集但不写文件；diff 上忽略")
 	fs.StringArrayVar(&opts.ScopeRaw, "scope", nil, "采集/比较范围：path / tools / env（可重复或逗号分隔；缺省全开）")
+	fs.BoolVar(&opts.ProbeVersion, "probe-version", false, "snapshot 对已找到的冻结工具只读探测版本（缺省关；diff 上忽略）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 	fs.Usage = func() {}

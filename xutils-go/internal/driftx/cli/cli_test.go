@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/xutils/xutils-go/internal/driftx/core"
 	"github.com/xutils/xutils-go/internal/driftx/output"
@@ -28,6 +29,7 @@ func TestHelpAndVersion(t *testing.T) {
 		"driftx diff before.json after.json",
 		"driftx snapshot --scope path env.json",
 		"driftx diff --scope path before.json after.json",
+		"driftx snapshot --scope tools --probe-version env.json",
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -35,7 +37,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "driftx 0.2.0" {
+	if exit != 0 || strings.TrimSpace(out) != "driftx 0.3.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -87,7 +89,7 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.2.0" {
+	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.3.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -103,6 +105,11 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	}
 	if len(rep.Scope) != 3 || rep.Scope[0] != "path" {
 		t.Fatalf("缺省 scope=%v", rep.Scope)
+	}
+	for _, tool := range rep.Snapshot.Tools {
+		if tool.Version != nil {
+			t.Fatalf("缺省不得探测：%+v", tool)
+		}
 	}
 }
 
@@ -327,3 +334,98 @@ func TestScopeDiffIgnoresUnselected(t *testing.T) {
 }
 
 func strCLI(s string) *string { return &s }
+
+func TestProbeVersionCLI(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "env.json")
+	probe := core.DefaultProbe()
+	var spawned []string
+	probe.LookPath = func(name string) (string, error) {
+		if name == "git" {
+			return `C:\fake\git.exe`, nil
+		}
+		return "", os.ErrNotExist
+	}
+	probe.VersionOf = func(path string, args []string, timeout time.Duration) core.VersionProbeResult {
+		spawned = append(spawned, path+" "+strings.Join(args, " "))
+		return core.VersionProbeResult{Line: "git version fixture"}
+	}
+
+	var out, errb bytes.Buffer
+	exit := RunWith([]string{"--json", "snapshot", "--scope", "tools", "--probe-version", p}, &out, &errb, false, probe)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb.String(), out.String())
+	}
+	if len(spawned) != 1 || !strings.Contains(spawned[0], "--version") {
+		t.Fatalf("spawn=%v", spawned)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(env.Result)
+	var rep core.SnapshotReport
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Snapshot.Tools) != len(core.ToolCatalog) {
+		t.Fatalf("tools=%d", len(rep.Snapshot.Tools))
+	}
+	if !rep.Snapshot.Tools[0].Found || derefCLI(rep.Snapshot.Tools[0].Version) != "git version fixture" {
+		t.Fatalf("git %+v", rep.Snapshot.Tools[0])
+	}
+	if rep.Snapshot.Tools[1].Found || rep.Snapshot.Tools[1].Version != nil {
+		t.Fatalf("未找到 version 必须 null：%+v", rep.Snapshot.Tools[1])
+	}
+
+	spawned = nil
+	out.Reset()
+	errb.Reset()
+	exit = RunWith([]string{"--json", "snapshot", "--scope", "tools", filepath.Join(dir, "n.json")}, &out, &errb, false, probe)
+	if exit != 0 {
+		t.Fatalf("无 probe exit=%d", exit)
+	}
+	if len(spawned) != 0 {
+		t.Fatalf("缺省不得 spawn：%v", spawned)
+	}
+}
+
+func TestProbeVersionWarningOnStderr(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "env.json")
+	probe := core.DefaultProbe()
+	probe.LookPath = func(name string) (string, error) {
+		if name == "git" {
+			return `C:\hang\git.exe`, nil
+		}
+		return "", os.ErrNotExist
+	}
+	probe.VersionOf = func(path string, args []string, timeout time.Duration) core.VersionProbeResult {
+		return core.VersionProbeResult{TimedOut: true}
+	}
+	var out, errb bytes.Buffer
+	exit := RunWith([]string{"snapshot", "--scope", "tools", "--probe-version", p}, &out, &errb, false, probe)
+	if exit != 0 {
+		t.Fatalf("exit=%d", exit)
+	}
+	if !strings.Contains(errb.String(), "超时") || !strings.Contains(errb.String(), "driftx:") {
+		t.Fatalf("应有 stderr 警告：%q", errb.String())
+	}
+	if strings.Contains(out.String(), "超时") {
+		t.Fatalf("警告不得进 stdout：%q", out.String())
+	}
+	doc, e := core.ReadDocument(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if doc.Tools[0].Version != nil {
+		t.Fatalf("超时 version=null：%+v", doc.Tools[0])
+	}
+}
+
+func derefCLI(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}

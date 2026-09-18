@@ -121,6 +121,25 @@ func TestDiffScopeIgnoresUnselected(t *testing.T) {
 	}
 }
 
+func TestDiffToolVersionOnly(t *testing.T) {
+	l := baseDoc()
+	r := baseDoc()
+	r.Tools[0].Version = strp("git version 2.45")
+	rep := DiffDocuments("a.json", "b.json", l, r)
+	if rep.Identical || len(rep.Tools) != 1 || rep.Tools[0].Change != ChangeChanged {
+		t.Fatalf("仅 version 不同应 changed：%+v", rep.Tools)
+	}
+	if deref(rep.Tools[0].Left) != "" || deref(rep.Tools[0].Right) != "git version 2.45" {
+		t.Fatalf("left/right 应为版本：%+v", rep.Tools[0])
+	}
+
+	r.Tools[0].Version = nil
+	rep = DiffDocuments("a.json", "b.json", l, r)
+	if !rep.Identical {
+		t.Fatalf("双方 version 缺省应相同：%+v", rep.Tools)
+	}
+}
+
 func TestUnixPathNotFolded(t *testing.T) {
 	l := baseDoc()
 	l.OS = "linux"

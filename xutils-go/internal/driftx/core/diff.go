@@ -126,7 +126,13 @@ func diffTools(left, right []ToolEntry, winL, winR bool) []FieldChange {
 		default:
 			lp := deref(l.Path)
 			rp := deref(r.Path)
-			if NormalizePathEntry(lp, winL) == NormalizePathEntry(rp, winR) {
+			pathEq := NormalizePathEntry(lp, winL) == NormalizePathEntry(rp, winR)
+			verEq := deref(l.Version) == deref(r.Version)
+			if pathEq && verEq {
+				continue
+			}
+			if pathEq {
+				out = append(out, FieldChange{Name: name, Change: ChangeChanged, Left: l.Version, Right: r.Version})
 				continue
 			}
 			out = append(out, FieldChange{Name: name, Change: ChangeChanged, Left: l.Path, Right: r.Path})

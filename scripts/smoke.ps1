@@ -2053,12 +2053,12 @@ if ($needDriftx) {
     Invoke-Case -Name '--version 输出' -Exe $Driftx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.3.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Driftx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx diff before.json after.json' -and $r.StdOut -match 'driftx snapshot --scope path env.json' -and $r.StdOut -match 'driftx diff --scope path before.json after.json' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx diff before.json after.json' -and $r.StdOut -match 'driftx snapshot --scope path env.json' -and $r.StdOut -match 'driftx diff --scope path before.json after.json' -and $r.StdOut -match 'driftx snapshot --scope tools --probe-version env.json' }
 
     $driftxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("driftx-smoke-" + [guid]::NewGuid().ToString('N'))
     try {
@@ -2070,7 +2070,7 @@ if ($needDriftx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -eq $true -and $o.tool -eq 'driftx' -and $o.command -eq 'snapshot' -and
-                    $o.version -eq '0.2.0' -and $null -eq $o.error -and
+                    $o.version -eq '0.3.0' -and $null -eq $o.error -and
                     $o.result.written -eq $true -and $o.result.snapshot.schema -eq 'driftx.snapshot.v1' -and
                     (@($o.result.scope) -join ',') -eq 'path,tools,env' -and
                     (Test-Path -LiteralPath $snap)
@@ -2095,7 +2095,7 @@ if ($needDriftx) {
             -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.2.0' -and
+                $o.ok -eq $true -and $o.version -eq '0.3.0' -and
                     (@($o.result.scope) -join ',') -eq 'path' -and
                     @($o.result.snapshot.tools).Count -eq 0 -and
                     @($o.result.snapshot.env).Count -eq 0
@@ -2117,6 +2117,31 @@ if ($needDriftx) {
         Invoke-Case -Name 'diff 全开检出 env 差异退出 1' -Exe $Driftx -Expect 1 `
             -CliArgs @('diff', $left, $right) `
             -RequiresPath $Driftx -SkipReason $DriftxSkipReason
+
+        $probeSnap = Join-Path $driftxTmp 'tools-version.json'
+        $gitCmd = Get-Command git -ErrorAction SilentlyContinue
+        $goCmd = Get-Command go -ErrorAction SilentlyContinue
+        $probeRequires = $Driftx
+        $probeSkip = $DriftxSkipReason
+        if (-not $gitCmd -and -not $goCmd) {
+            $probeRequires = Join-Path $driftxTmp 'no-git-or-go'
+            $probeSkip = '本机 PATH 无 git/go，--probe-version 用例跳过'
+        }
+        Invoke-Case -Name 'snapshot --scope tools --probe-version' -Exe $Driftx -Expect 0 `
+            -CliArgs @('--json', 'snapshot', '--scope', 'tools', '--probe-version', $probeSnap) `
+            -RequiresPath $probeRequires -SkipReason $probeSkip `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                if (-not ($o.ok -eq $true -and $o.version -eq '0.3.0' -and (@($o.result.scope) -join ',') -eq 'tools')) {
+                    return $false
+                }
+                $tools = @($o.result.snapshot.tools)
+                $gitTool = $tools | Where-Object { $_.name -eq 'git' } | Select-Object -First 1
+                $goTool = $tools | Where-Object { $_.name -eq 'go' } | Select-Object -First 1
+                $gitOk = $gitTool -and $gitTool.found -eq $true -and ("$($gitTool.version)" -match 'git version')
+                $goOk = $goTool -and $goTool.found -eq $true -and ("$($goTool.version)" -match 'go version')
+                return [bool]($gitOk -or $goOk)
+            }
     }
     finally {
         if (Test-Path -LiteralPath $driftxTmp) {

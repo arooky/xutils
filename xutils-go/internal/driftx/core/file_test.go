@@ -94,4 +94,7 @@ func TestEmptyValueVsUnsetRoundTrip(t *testing.T) {
 	if !strings.Contains(s, `"name": "JAVA_HOME"`) || !strings.Contains(s, `"value": ""`) {
 		t.Fatalf("空值应序列化为空串：%s", s)
 	}
+	if !strings.Contains(s, `"version": null`) {
+		t.Fatalf("未探测应写出 version null：%s", s)
+	}
 }

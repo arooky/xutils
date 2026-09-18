@@ -6,15 +6,31 @@ import (
 	"time"
 )
 
+// CaptureConfig 控制采集范围与是否 spawn 版本旗标。
+type CaptureConfig struct {
+	Scope        Scope
+	ProbeVersion bool
+}
+
 // Capture 读取探针所见的一小撮环境，产出快照文档。LookPath / 环境块 / 时钟都是 I/O。
 func Capture(p Probe) *Document {
-	return CaptureWithScope(p, AllScope())
+	doc, _ := CaptureEx(p, CaptureConfig{Scope: AllScope()})
+	return doc
 }
 
 // CaptureWithScope 按 --scope 采集；未选中类为空数组且跳过对应 I/O。
 func CaptureWithScope(p Probe, scope Scope) *Document {
+	doc, _ := CaptureEx(p, CaptureConfig{Scope: scope})
+	return doc
+}
+
+// CaptureEx 按配置采集。ProbeVersion 时对 found=true 的条目 spawn 版本旗标（I/O）。
+func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 	if p.LookupEnv == nil || p.LookPath == nil || p.Now == nil || p.Hostname == nil {
 		panic("driftx: Probe 字段不能为 nil")
+	}
+	if cfg.ProbeVersion && p.VersionOf == nil {
+		panic("driftx: 探测版本时 VersionOf 不能为 nil")
 	}
 	sep := p.PathListSep
 	if sep == 0 {
@@ -36,20 +52,37 @@ func CaptureWithScope(p Probe, scope Scope) *Document {
 		Tools:      []ToolEntry{},
 		Env:        []EnvEntry{},
 	}
+	var warnings []string
+	scope := cfg.Scope
 	if scope.Path {
 		raw, _ := p.LookupEnv("PATH")
 		doc.Path = SplitPathList(raw, sep)
 	}
 	if scope.Tools {
+		timeout := p.VersionTimeout
+		if timeout <= 0 {
+			timeout = DefaultVersionTimeout
+		}
 		doc.Tools = make([]ToolEntry, 0, len(ToolCatalog))
 		for _, name := range ToolCatalog {
 			resolved, err := p.LookPath(name)
 			if err != nil || strings.TrimSpace(resolved) == "" {
-				doc.Tools = append(doc.Tools, ToolEntry{Name: name, Found: false, Path: nil})
+				doc.Tools = append(doc.Tools, ToolEntry{Name: name, Found: false, Path: nil, Version: nil})
 				continue
 			}
 			path := resolved
-			doc.Tools = append(doc.Tools, ToolEntry{Name: name, Found: true, Path: &path})
+			entry := ToolEntry{Name: name, Found: true, Path: &path, Version: nil}
+			if cfg.ProbeVersion {
+				res := p.VersionOf(path, VersionArgs(name), timeout)
+				if w := versionWarning(name, VersionArgs(name), timeout, res); w != "" {
+					warnings = append(warnings, w)
+				}
+				if res.Line != "" && !res.TimedOut && !res.NonZero && res.StartErr == "" {
+					v := res.Line
+					entry.Version = &v
+				}
+			}
+			doc.Tools = append(doc.Tools, entry)
 		}
 	}
 	if scope.Env {
@@ -64,7 +97,7 @@ func CaptureWithScope(p Probe, scope Scope) *Document {
 			doc.Env = append(doc.Env, EnvEntry{Name: name, Set: true, Value: &v})
 		}
 	}
-	return doc
+	return doc, warnings
 }
 
 // CheckUserPath 校验位置参数给出的快照路径（尚未碰磁盘）。

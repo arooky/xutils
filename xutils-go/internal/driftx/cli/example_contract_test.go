@@ -10,7 +10,7 @@ import (
 	"github.com/xutils/xutils-go/internal/driftx/output"
 )
 
-// TestExampleContract 覆盖 --help 四条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.4 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -110,6 +110,40 @@ func TestExampleContract(t *testing.T) {
 		}
 		if !strings.Contains(out, "identical  true") {
 			t.Errorf("stdout 应含 identical：%q", out)
+		}
+	})
+
+	t.Run("example5_snapshot_probe_version", func(t *testing.T) {
+		out, errb, exit := runCLI("snapshot", "--scope", "tools", "--probe-version", "env.json")
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		raw, err := os.ReadFile("env.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc core.Document
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Tools) != len(core.ToolCatalog) || len(doc.Env) != 0 {
+			t.Fatalf("scope tools：tools=%d env=%d", len(doc.Tools), len(doc.Env))
+		}
+		for _, tool := range doc.Tools {
+			if !tool.Found && tool.Version != nil {
+				t.Fatalf("未找到必须 version=null：%+v", tool)
+			}
+		}
+		jout, _, jexit := runCLI("--json", "snapshot", "--scope", "tools", "--probe-version", "env2.json")
+		if jexit != 0 {
+			t.Fatal(jexit)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(jout), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Command != "snapshot" || env.Version != "0.3.0" {
+			t.Fatalf("%+v", env)
 		}
 	})
 }
