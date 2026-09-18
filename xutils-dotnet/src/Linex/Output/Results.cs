@@ -1,9 +1,13 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Linex;
 
 /// <summary>单个计入文件的行统计（设计文档 §4.2）。</summary>
 internal sealed record FileStat(string Path, int Lines, int Empty, int Nonempty, int Longest);
+
+/// <summary>一条超长行命中（设计文档 §2.2 / §4.2）。</summary>
+internal sealed record LongLineHit(string Path, int Line, int Length);
 
 /// <summary>目录展开中跳过的项。</summary>
 internal sealed record SkipError(string Path, string Code, string Message);
@@ -19,7 +23,11 @@ internal sealed record LineReport(
     int Longest,
     string? LongestPath,
     FileStat[] Items,
-    SkipError[] Errors)
+    SkipError[] Errors,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    int? LongerThan = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    LongLineHit[]? Hits = null)
 {
     internal bool Ok => Errors.Length == 0;
 
@@ -55,6 +63,48 @@ internal sealed record LineReport(
         if (LongestPath is not null)
         {
             sb.Append($"{Label("longest_in", color)} {LongestPath}\n");
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>--longer-than 人类轨：每行 path:line length。</summary>
+    internal string ToLongerThanHuman()
+    {
+        if (Hits is null || Hits.Length == 0)
+        {
+            return "";
+        }
+
+        var sb = new StringBuilder();
+        foreach (LongLineHit hit in Hits)
+        {
+            sb.Append(hit.Path);
+            sb.Append(':');
+            sb.Append(hit.Line);
+            sb.Append(' ');
+            sb.Append(hit.Length);
+            sb.Append('\n');
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>--longer-than -q：每行 path:line。</summary>
+    internal string ToLongerThanQuiet()
+    {
+        if (Hits is null || Hits.Length == 0)
+        {
+            return "";
+        }
+
+        var sb = new StringBuilder();
+        foreach (LongLineHit hit in Hits)
+        {
+            sb.Append(hit.Path);
+            sb.Append(':');
+            sb.Append(hit.Line);
+            sb.Append('\n');
         }
 
         return sb.ToString();

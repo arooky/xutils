@@ -16,6 +16,7 @@ internal static class RootCommand
         示例:
           linex samples/fixtures/tree/src/main.cpp          统计单个文件
           linex --extensions md --json samples/fixtures/tree  目录展开并按扩展名过滤
+          linex --longer-than 10 samples/fixtures/tree/src/main.cpp  列出超过 10 个 rune 的行
         """;
 
     /// <summary>

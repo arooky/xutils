@@ -1,11 +1,12 @@
 # linex — 文本行统计器
 
-> 状态：v0.1 已发布 · 技术栈：C#/.NET · 版本目标：0.1.0
+> 状态：v0.2 本版定稿 · 技术栈：C#/.NET · 版本目标：0.2.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+> 分期依据：v0.1 已发布总行/空行/非空/最长行。v0.2 只做 **`--longer-than <N>`** 超长行列表。简单直方图本版不做。不做语言识别、注释分类、cloc 报表。不改 encx。
 
 ## 1. 一句话定位
 
-linex 统计一份文本或一棵目录里的行数（总行、空行、非空、最长行），可用扩展名过滤目录展开；**只读，不是 cloc/scc，不做语言识别、直方图或注释分类**。
+linex 统计一份文本或一棵目录里的行数（总行、空行、非空、最长行），可用扩展名过滤目录展开，并可列出超过给定 rune 长度的行；**只读，不是 cloc/scc，不做语言识别、直方图或注释分类**。
 
 ## 2. 命令面
 
@@ -13,29 +14,38 @@ linex 统计一份文本或一棵目录里的行数（总行、空行、非空�
 linex [options] [path...]
 ```
 
-入口形态论证（conventions §1.1）：linex 只有一个核心动作——"统计文本行"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。`path` 是名词参数，选项只修饰扫描范围与输出形态。
+入口形态论证（conventions §1.1）：linex 只有一个核心动作——"统计文本行"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。`path` 是名词参数，选项只修饰扫描范围与输出形态。`--longer-than` 是同一动作上的过滤投影，不是另一套动词。
 
 ### 2.0 版本分期
 
 | 阶段 | 能力 | 说明 |
 |------|------|------|
-| **v0.1（第一版）** | 文件 / 目录 / stdin 行统计；总行、空行、非空、最长行；目录递归 + `--extensions` 过滤；双轨输出 | 最小可用集 |
-| v0.2+（扩展） | `--longer-than` 超长行列表、简单直方图 | 本文档一并设计边界；本版不实现 |
-| 更后 | 语言识别、注释/空白分类、cloc 兼容报表 | 明确非目标，见 §6 |
+| v0.1（已发布） | 文件 / 目录 / stdin 行统计；总行、空行、非空、最长行；目录递归 + `--extensions` 过滤；双轨输出 | 最小可用集 |
+| **v0.2（本版）** | `--longer-than <N>`：列出 rune 长度 **大于** N 的行（路径+行号+长度；`-q` 只印路径:行号） | 本文档定稿范围 |
+| v0.3+（仅记录不实现） | 简单直方图、语言识别、注释/空白分类、cloc 兼容报表 | 明确非目标，见 §6 |
 
-v0.2+ 扩展**不得**把 linex 做成代码统计平台。
+v0.2 兼容：不传 `--longer-than` 时，扫描规则、人类轨摘要、退出码与 `--json` 字段（除 `version` 升为 `0.2.0`）与 v0.1 一致。
+
+后续扩展**不得**把 linex 做成代码统计平台。
 
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4） |
-| `-q, --quiet` | 只输出结果本身：人类轨一行四个整数 `lines empty nonempty longest` |
-| `-v, --verbose` | 详细模式：人类轨在摘要前输出每个计入文件的一行明细 |
+| `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--longer-than` 时每行只印 `path:line`。**-q 与 -v 同现时 -q 优先** |
+| `-v, --verbose` | 详细模式：无 `--longer-than` 时，人类轨在摘要前输出每个计入文件的一行明细。有 `--longer-than` 时不打印行文本、不改变列表列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.2.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
+
+工具专有选项：
+
+| Flag | 默认 | 说明 |
+|------|------|------|
+| `--extensions, -e` | 不过滤 | 目录展开时按扩展名过滤（逗号分隔，如 `cs,md`）；可重复。不作用于显式文件与 stdin |
+| `--longer-than <N>` | 关 | 列出 Unicode 标量个数 **大于** N 的行。N 为非负十进制整数。缺省值 / 非整数 → **2**。负数 → **3**（`invalid_longer_than`；须写成 `--longer-than=-1`，否则 `-1` 会被当成未知 flag）。无配对 `--no-longer-than` |
 
 ### 2.2 参数与行为
 
@@ -46,6 +56,7 @@ v0.2+ 扩展**不得**把 linex 做成代码统计平台。
 ```bash
 linex samples/fixtures/tree/src/main.cpp          # 统计单个文件
 linex --extensions md --json samples/fixtures/tree  # 目录展开并按扩展名过滤，输出 envelope
+linex --longer-than 10 samples/fixtures/tree/src/main.cpp  # 列出超过 10 个 rune 的行
 ```
 
 输入来源：
@@ -57,18 +68,18 @@ linex --extensions md --json samples/fixtures/tree  # 目录展开并按扩展�
 - 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实文件名以 `-` 开头时请写 `./-file`
 - 空路径字符串 → 退出码 **3**
 
-行规则（v0.1 定稿）：
+行规则（v0.1 定稿，v0.2 沿用）：
 
 - 编码：输入按 **UTF-8** 处理；UTF-8 BOM 可接受并剥离后再统计
 - 换行：识别 `LF` / `CRLF` / 单独 `CR`；行长度**不含**换行符
 - 空文件 → 0 行；末尾换行**不**额外产生空行（`a\n` 为 1 行）
 - 无结尾换行的最后一行仍计入
 - **空行**：去掉换行后长度为 0，或每个 Unicode 标量均为空白（`Rune.IsWhiteSpace`）
-- **最长行**：该行 Unicode 标量个数（rune count，不是 UTF-16 代码单元、不是显示列）
+- **最长行 / `--longer-than` 长度**：该行 Unicode 标量个数（rune count，不是 UTF-16 代码单元、不是显示列）
 - 目录展开时，前 8 KiB 含 `NUL` 的文件视为二进制并跳过（计入 `errors`，退出码 1）；显式文件参数即使含 `NUL` 也按 UTF-8 文本统计
 - 重叠路径按规范化绝对路径去重（Windows 上忽略大小写）
 
-成功时人类轨（默认）输出摘要，字段来自同一 `LineReport`：
+成功时人类轨（默认，无 `--longer-than`）输出摘要，字段来自同一 `LineReport`：
 
 ```
 files      3
@@ -84,13 +95,33 @@ longest_in src/foo.cs
 - `longest_in`：拥有最长行的文件路径；0 个文件时省略该行，JSON 中为 `null`
 - 并列最长时取遍历中先出现的那一个（文件按 Ordinal 路径排序后稳定）
 
-`-q` 时 stdout 仅：
+`-q` 且无 `--longer-than` 时 stdout 仅：
 
 ```
 42 8 34 87
 ```
 
-`-v` 且非 `-q` 时，摘要前先输出每个文件一行（空格对齐）：`lines empty nonempty longest path`。`-q` 与 `-v` 同现时 `-q` 优先。
+`-v` 且非 `-q`、无 `--longer-than` 时，摘要前先输出每个文件一行（空格对齐）：`lines empty nonempty longest path`。`-q` 与 `-v` 同现时 `-q` 优先。
+
+#### `--longer-than <N>` — 超长行列表（v0.2）
+
+比较为严格大于：`rune_count > N`。行号 **1-based**，切分规则与摘要统计相同。命中按文件路径 Ordinal、再按行号升序。stdin 的 `path` 为 `-`。
+
+人类轨（默认）stdout **改为列表**，不再打印 `files/lines/...` 摘要块。每行：
+
+```
+src/foo.cs:42 187
+```
+
+即 `{path}:{line} {length}`。列表不着色（信息不依赖颜色）。无命中时 stdout 为空，退出码仍为 **0**（列出完成，不是检查类「结果为否」）。
+
+`-q` 时每行只印：
+
+```
+src/foo.cs:42
+```
+
+`--json` 时 stdout 仍是 envelope：保留 v0.1 汇总字段，并写入 `longer_than` 与 `hits`（见 §4）。JSON 轨不受 `-q` 影响。部分失败时仍列出已统计文件中的命中，`errors` 非空，退出码 **1**。
 
 失败场景：
 
@@ -99,49 +130,52 @@ longest_in src/foo.cs
 - 显式文件不是普通文件（例如把目录误当成需要 `--extensions` 以外的“文件打开失败”之外：目录走展开）——对显式路径：目录=展开；其他非普通文件 → `error.code="not_a_file"`，退出码 **3**
 - 显式文件 / stdin 非法 UTF-8 → `error.code="invalid_encoding"`，退出码 **3**
 - `--extensions` 分词后为空（如 `--extensions ,`）→ `error.code="invalid_extensions"`，退出码 **3**
+- `--longer-than` 为负数 → `error.code="invalid_longer_than"`，退出码 **3**
+- `--longer-than` 缺省值或无法解析为整数 → 退出码 **2**
 - 目录展开中个别文件读失败 / 非法 UTF-8 / 二进制跳过 → 汇总仍输出，`errors` 非空，退出码 **1**，`error.code="partial_failure"`
 - 未知 flag → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
 
 ### 2.3 stdin 批处理
 
-v0.1 **不做**逐行路径批处理。`-` 表示把 stdin **整份**当作一份文本统计。从 stdin 读路径列表见 §6。
+v0.2 **不做**逐行路径批处理。`-` 表示把 stdin **整份**当作一份文本统计。从 stdin 读路径列表见 §6。
 
 ### 2.4 示例即契约
 
-以下两条写入 `--help`，每条都有对应测试：
+以下三条写入 `--help`，每条都有对应测试：
 
 ```bash
 linex samples/fixtures/tree/src/main.cpp
 linex --extensions md --json samples/fixtures/tree
+linex --longer-than 10 samples/fixtures/tree/src/main.cpp
 ```
 
-夹具由 `samples/generate.ps1` 幂等生成。契约是命令行、字段形状与退出码；`main.cpp` 夹具内容为一行 C++ 占位，断言 `lines=1`。
+夹具由 `samples/generate.ps1` 幂等生成。契约是命令行、字段形状与退出码；`main.cpp` 夹具内容为一行 C++ 占位，断言 `lines=1`；第三条断言该行 rune 长度大于 10 且人类轨含 `main.cpp:1`。
 
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | 统计完成且无跳过项 |
+| 0 | 成功 | 统计/列出完成且无跳过项（含 `--longer-than` 零命中） |
 | 1 | 一般性失败 / 结果为否 | 目录展开部分文件跳过或读失败（仍给出可统计部分） |
-| 2 | 用法错误 | 未知 flag、非法选项组合 |
-| 3 | 输入无效 | 非法 UTF-8（显式文件/stdin）、空路径、非普通文件、非法 `--extensions` |
+| 2 | 用法错误 | 未知 flag、非法选项组合、`--longer-than` 缺值或非整数 |
+| 3 | 输入无效 | 非法 UTF-8（显式文件/stdin）、空路径、非普通文件、非法 `--extensions`、负的 `--longer-than` |
 | 4 | 资源不存在 | 顶层路径不存在 |
 | 5 | 权限不足 | 无权读取顶层路径 |
 | 10-63 | 暂无占用 | 预留 |
-| 124 | 超时 | 预留（v0.1 无超时控制，不会出现） |
+| 124 | 超时 | 预留（v0.2 无超时控制，不会出现） |
 
-v0.1 实际可能出现的退出码：0、1、2、3、4、5。
+v0.2 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` 零命中不是退出码 1。
 
 ## 4. JSON 输出
 
 ### 4.1 Envelope
 
-成功：
+成功（无 `--longer-than`；字段与 v0.1 相同，仅 `version` 为 `0.2.0`）：
 
 ```json
 {
   "tool": "linex",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -166,12 +200,52 @@ v0.1 实际可能出现的退出码：0、1、2、3、4、5。
 }
 ```
 
+`--longer-than` 成功时，在上述 `result` 上**追加**（不删原字段）：
+
+```json
+{
+  "tool": "linex",
+  "version": "0.2.0",
+  "command": "linex",
+  "ok": true,
+  "result": {
+    "files": 1,
+    "lines": 1,
+    "empty": 0,
+    "nonempty": 1,
+    "longest": 24,
+    "longest_path": "samples/fixtures/tree/src/main.cpp",
+    "items": [
+      {
+        "path": "samples/fixtures/tree/src/main.cpp",
+        "lines": 1,
+        "empty": 0,
+        "nonempty": 1,
+        "longest": 24
+      }
+    ],
+    "errors": [],
+    "longer_than": 10,
+    "hits": [
+      {
+        "path": "samples/fixtures/tree/src/main.cpp",
+        "line": 1,
+        "length": 24
+      }
+    ]
+  },
+  "error": null
+}
+```
+
+不传 `--longer-than` 时 **不出现** `longer_than` / `hits` 键。传了但零命中：`hits` 为 `[]`，`longer_than` 仍为 N。
+
 部分失败（`ok=false` 且 `result` 仍给出已统计部分；`error.code="partial_failure"`）：
 
 ```json
 {
   "tool": "linex",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "linex",
   "ok": false,
   "result": {
@@ -219,8 +293,12 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 | `longest_path` | 无文件时 `null` | 拥有最长行的路径 |
 | `items` | 否（可空数组） | 每个计入文件一份 `FileStat` |
 | `errors` | 否（可空数组） | 跳过项；无跳过时为 `[]` |
+| `longer_than` | 仅 `--longer-than` 时出现 | 阈值 N |
+| `hits` | 仅 `--longer-than` 时出现 | 超长行命中；零命中为 `[]` |
 
 `items[]`：`path`, `lines`, `empty`, `nonempty`, `longest`（均不可空）。
+
+`hits[]`：`path`, `line`（1-based）, `length`（rune 数）；均不可空。不包含行文本。
 
 `errors[]`：`path`, `code`, `message`。
 
@@ -228,7 +306,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 
 ### 4.3 错误码（error.code）
 
-`partial_failure` · `invalid_encoding` · `invalid_path` · `invalid_extensions` · `not_a_file` · `not_found` · `permission_denied` · `binary_file` · `usage`
+`partial_failure` · `invalid_encoding` · `invalid_path` · `invalid_extensions` · `invalid_longer_than` · `not_a_file` · `not_found` · `permission_denied` · `binary_file` · `usage`
 
 `binary_file` 只出现在 `result.errors[]`（目录展开跳过），不单独作为进程级失败码。
 
@@ -245,14 +323,15 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 
 - ❌ 不做语言识别、按语言汇总（那是 cloc / scc 的领域）
 - ❌ 不做注释 vs 代码 vs 空白的分类全家桶
-- ❌ 不做直方图、`--longer-than`（v0.1；若做也只进后续小版本）
+- ❌ 不做简单直方图（本版不做；不得以 `--longer-than` 顺便带上）
 - ❌ 不做编码探测或转码（那是 encx）
 - ❌ 不做体积统计（那是 sizex）
 - ❌ 不做空文件/空目录检查与删除（那是 emptyx）
 - ❌ 不做从 stdin 逐行读路径列表
 - ❌ 不做 `--exclude` glob、尊重 `.gitignore`、跳过 `node_modules` 默认黑名单
 - ❌ 不做并行扫描、进度条
-- ❌ 不做 man / completion（v0.1 不交付）
+- ❌ 不做 man / completion（v0.2 不交付）
+- ❌ 不改 encx 行为与 golden
 
 ## 7. 依赖评估
 
@@ -274,17 +353,17 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` / `osx-arm64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.1.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.2.0`。
 
 ## 9. 实现与测试要点
 
-- 项目位置：`xutils-dotnet/src/Linex/` + `xutils-dotnet/tests/Linex.Tests/`，挂入 `XUtils.slnx`
+- 项目位置：`xutils-dotnet/src/Linex/` + `xutils-dotnet/tests/Linex.Tests/`，已挂入 `XUtils.slnx`（本版不改 slnx）
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
-- `LineCounter.Count(ReadOnlySpan<char>)` 纯函数，零 I/O；文件/目录/stdin 读取在 `CommandRuntime`
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 两条示例均有对应测试（§2.4）
-- 必测跨平台用例：CRLF 与 LF 行数一致；UTF-8 中文行的 rune 长度；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行
-- 交叉点（最小）：`XUtils.slnx`、`scripts/smoke.ps1` ValidateSet `linex`、`.github/workflows/release-dotnet.yml` 标签 `linex-v*`；冒烟使用已有 `samples/fixtures/tree`，不改其他工具行为
+- `LineCounter.Count` 纯函数，零 I/O；超长行命中与摘要在同一次切分中收集；文件/目录/stdin 读取在 `CommandRuntime`
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 三条示例均有对应测试（§2.4）
+- 必测跨平台用例：CRLF 与 LF 行数/行号一致；UTF-8 中文行的 rune 长度；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；`--longer-than` 零命中退出 0；负阈值退出 3
+- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--longer-than` 与版本 `0.2.0`；`README.md` linex 行；`.github/workflows/release-dotnet.yml` 的 `linex-v*` 已覆盖。不改 encx。
 
-## 10. v0.1 范围冻结
+## 10. v0.2 范围冻结
 
-本版只交付 §2.0 第一行。语言识别、直方图、注释分类、`.gitignore` 排除不得以“顺便”名义进入本版。
+本版只交付 §2.0 的 v0.2 行。直方图、语言识别、注释分类、`.gitignore` 排除不得以“顺便”名义进入本版。

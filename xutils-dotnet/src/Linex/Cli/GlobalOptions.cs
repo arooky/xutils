@@ -12,7 +12,8 @@ internal sealed record GlobalOptions(
     Option<bool> Quiet,
     Option<int> Verbose,
     Option<bool> NoColor,
-    Option<string[]> Extensions)
+    Option<string[]> Extensions,
+    Option<int?> LongerThan)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -23,7 +24,7 @@ internal sealed record GlobalOptions(
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：一行 lines empty nonempty longest",
+            Description = "只输出结果本身：默认一行 lines empty nonempty longest；--longer-than 时每行路径:行号",
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
@@ -58,13 +59,21 @@ internal sealed record GlobalOptions(
                 return values;
             },
         };
+        var longerThanOption = new Option<int?>("--longer-than")
+        {
+            Description = "列出 Unicode 标量个数超过 N 的行（路径:行号 长度；-q 只印路径:行号）",
+            Arity = ArgumentArity.ExactlyOne,
+            DefaultValueFactory = _ => null,
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
         root.Options.Add(extensionsOption);
+        root.Options.Add(longerThanOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, extensionsOption);
+        return new GlobalOptions(
+            jsonOption, quietOption, verboseOption, noColorOption, extensionsOption, longerThanOption);
     }
 }

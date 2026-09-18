@@ -26,7 +26,13 @@ internal static class CommandRuntime
         {
             string[] paths = parseResult.GetValue(pathArgument) ?? [];
             HashSet<string>? extensions = ParseExtensions(parseResult.GetValue(globals.Extensions));
-            LineReport report = Collect(paths, extensions);
+            int? longerThan = parseResult.GetValue(globals.LongerThan);
+            if (longerThan is int n && n < 0)
+            {
+                throw LinexException.InvalidLongerThan(n);
+            }
+
+            LineReport report = Collect(paths, extensions, longerThan);
             WriteResult(ctx, report);
             return report.Ok ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
@@ -71,12 +77,13 @@ internal static class CommandRuntime
         return set;
     }
 
-    private static LineReport Collect(string[] paths, HashSet<string>? extensions)
+    private static LineReport Collect(string[] paths, HashSet<string>? extensions, int? longerThan)
     {
         string[] inputs = paths.Length == 0 ? ["."] : paths;
         var items = new List<FileStat>();
         var errors = new List<SkipError>();
         var seen = new HashSet<string>(PathComparer);
+        List<LongLineHit>? hits = longerThan is null ? null : [];
 
         foreach (string raw in inputs)
         {
@@ -97,14 +104,14 @@ internal static class CommandRuntime
                     continue;
                 }
 
-                items.Add(CountStdin());
+                items.Add(CountStdin(longerThan, hits));
                 continue;
             }
 
-            AddPath(raw, extensions, items, errors, seen, topLevel: true);
+            AddPath(raw, extensions, items, errors, seen, topLevel: true, longerThan, hits);
         }
 
-        return BuildReport(items, errors);
+        return BuildReport(items, errors, longerThan, hits);
     }
 
     private static void AddPath(
@@ -113,7 +120,9 @@ internal static class CommandRuntime
         List<FileStat> items,
         List<SkipError> errors,
         HashSet<string> seen,
-        bool topLevel)
+        bool topLevel,
+        int? longerThan,
+        List<LongLineHit>? hits)
     {
         FileAttributes attr;
         try
@@ -166,7 +175,7 @@ internal static class CommandRuntime
 
         if (isDir)
         {
-            WalkDirectory(raw, extensions, items, errors, seen);
+            WalkDirectory(raw, extensions, items, errors, seen, longerThan, hits);
             return;
         }
 
@@ -175,7 +184,7 @@ internal static class CommandRuntime
             throw LinexException.NotAFile(raw);
         }
 
-        CountFile(raw, extensions, applyFilter: false, items, errors, seen, topLevel);
+        CountFile(raw, extensions, applyFilter: false, items, errors, seen, topLevel, longerThan, hits);
     }
 
     private static void WalkDirectory(
@@ -183,7 +192,9 @@ internal static class CommandRuntime
         HashSet<string>? extensions,
         List<FileStat> items,
         List<SkipError> errors,
-        HashSet<string> seen)
+        HashSet<string> seen,
+        int? longerThan,
+        List<LongLineHit>? hits)
     {
         IEnumerable<string> files;
         try
@@ -218,7 +229,7 @@ internal static class CommandRuntime
         list.Sort(StringComparer.Ordinal);
         foreach (string file in list)
         {
-            CountFile(file, extensions, applyFilter: true, items, errors, seen, topLevel: false);
+            CountFile(file, extensions, applyFilter: true, items, errors, seen, topLevel: false, longerThan, hits);
         }
     }
 
@@ -229,7 +240,9 @@ internal static class CommandRuntime
         List<FileStat> items,
         List<SkipError> errors,
         HashSet<string> seen,
-        bool topLevel)
+        bool topLevel,
+        int? longerThan,
+        List<LongLineHit>? hits)
     {
         if (applyFilter && extensions is not null && !ExtensionMatches(path, extensions))
         {
@@ -289,7 +302,7 @@ internal static class CommandRuntime
 
         try
         {
-            LineStats stats = LineCounter.CountUtf8(bytes, path);
+            LineStats stats = LineCounter.CountUtf8(bytes, path, longerThan, hits);
             items.Add(new FileStat(path, stats.Lines, stats.Empty, stats.Nonempty, stats.Longest));
         }
         catch (LinexException e) when (e.Code == "invalid_encoding")
@@ -299,11 +312,11 @@ internal static class CommandRuntime
         }
     }
 
-    private static FileStat CountStdin()
+    private static FileStat CountStdin(int? longerThan, List<LongLineHit>? hits)
     {
         string text = Console.In.ReadToEnd();
         byte[] utf8 = Encoding.UTF8.GetBytes(text);
-        LineStats stats = LineCounter.CountUtf8(utf8, "-");
+        LineStats stats = LineCounter.CountUtf8(utf8, "-", longerThan, hits);
         return new FileStat("-", stats.Lines, stats.Empty, stats.Nonempty, stats.Longest);
     }
 
@@ -318,9 +331,22 @@ internal static class CommandRuntime
         return ext.Length > 0 && extensions.Contains(ext);
     }
 
-    private static LineReport BuildReport(List<FileStat> items, List<SkipError> errors)
+    private static LineReport BuildReport(
+        List<FileStat> items,
+        List<SkipError> errors,
+        int? longerThan,
+        List<LongLineHit>? hits)
     {
         items.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
+        if (hits is not null)
+        {
+            hits.Sort((a, b) =>
+            {
+                int c = string.CompareOrdinal(a.Path, b.Path);
+                return c != 0 ? c : a.Line.CompareTo(b.Line);
+            });
+        }
+
         int files = items.Count;
         int lines = 0, empty = 0, nonempty = 0, longest = 0;
         string? longestPath = null;
@@ -338,7 +364,7 @@ internal static class CommandRuntime
 
         return new LineReport(
             files, lines, empty, nonempty, longest, longestPath,
-            [.. items], [.. errors]);
+            [.. items], [.. errors], longerThan, hits is null ? null : [.. hits]);
     }
 
     private static StringComparer PathComparer =>
@@ -349,6 +375,12 @@ internal static class CommandRuntime
         if (ctx.Json)
         {
             Console.WriteLine(JsonOut.Envelope(report));
+            return;
+        }
+
+        if (report.LongerThan is not null)
+        {
+            Console.Write(ctx.Quiet ? report.ToLongerThanQuiet() : report.ToLongerThanHuman());
             return;
         }
 

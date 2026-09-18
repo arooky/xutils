@@ -14,6 +14,17 @@ internal static class LineCounter
 
     /// <summary>统计一份字符序列。空输入为 0 行；末尾换行不额外产生空行。</summary>
     internal static LineStats Count(ReadOnlySpan<char> text)
+        => Count(text, path: "-", longerThan: null, hits: null);
+
+    /// <summary>
+    /// 与 <see cref="Count(ReadOnlySpan{char})"/> 同一次切分；若 <paramref name="hits"/> 非空，
+    /// 则收集 rune 数严格大于 <paramref name="longerThan"/> 的行。
+    /// </summary>
+    internal static LineStats Count(
+        ReadOnlySpan<char> text,
+        string path,
+        int? longerThan,
+        List<LongLineHit>? hits)
     {
         if (text.Length == 0)
         {
@@ -28,7 +39,7 @@ internal static class LineCounter
             char c = text[i];
             if (c is '\n' or '\r')
             {
-                Accumulate(text[start..i], ref lines, ref empty, ref nonempty, ref longest);
+                Accumulate(text[start..i], ref lines, ref empty, ref nonempty, ref longest, path, longerThan, hits);
                 if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
                 {
                     i++;
@@ -44,7 +55,7 @@ internal static class LineCounter
 
         if (start < text.Length)
         {
-            Accumulate(text[start..], ref lines, ref empty, ref nonempty, ref longest);
+            Accumulate(text[start..], ref lines, ref empty, ref nonempty, ref longest, path, longerThan, hits);
         }
 
         return new LineStats(lines, empty, nonempty, longest);
@@ -52,6 +63,14 @@ internal static class LineCounter
 
     /// <summary>剥离 UTF-8 BOM 后严格解码并统计。非法 UTF-8 抛 <see cref="LinexException"/>。</summary>
     internal static LineStats CountUtf8(ReadOnlySpan<byte> utf8, string source)
+        => CountUtf8(utf8, source, longerThan: null, hits: null);
+
+    /// <summary>同 <see cref="CountUtf8(ReadOnlySpan{byte}, string)"/>，可选收集超长行。</summary>
+    internal static LineStats CountUtf8(
+        ReadOnlySpan<byte> utf8,
+        string source,
+        int? longerThan,
+        List<LongLineHit>? hits)
     {
         ReadOnlySpan<byte> payload = StripBom(utf8);
         string text;
@@ -64,7 +83,7 @@ internal static class LineCounter
             throw LinexException.InvalidEncoding(source);
         }
 
-        return Count(text);
+        return Count(text, source, longerThan, hits);
     }
 
     /// <summary>前 8 KiB 是否含 NUL（目录展开时视为二进制）。</summary>
@@ -85,7 +104,14 @@ internal static class LineCounter
     }
 
     private static void Accumulate(
-        ReadOnlySpan<char> line, ref int lines, ref int empty, ref int nonempty, ref int longest)
+        ReadOnlySpan<char> line,
+        ref int lines,
+        ref int empty,
+        ref int nonempty,
+        ref int longest,
+        string path,
+        int? longerThan,
+        List<LongLineHit>? hits)
     {
         lines++;
         int runes = 0;
@@ -111,6 +137,11 @@ internal static class LineCounter
         if (runes > longest)
         {
             longest = runes;
+        }
+
+        if (hits is not null && longerThan is int n && runes > n)
+        {
+            hits.Add(new LongLineHit(path, lines, runes));
         }
     }
 }

@@ -18,6 +18,9 @@ internal sealed class LinexException(string code, string message, int exitCode) 
     public static LinexException InvalidExtensions(string message)
         => new("invalid_extensions", message, ExitCodes.InvalidInput);
 
+    public static LinexException InvalidLongerThan(int value)
+        => new("invalid_longer_than", $"invalid --longer-than '{value}'", ExitCodes.InvalidInput);
+
     public static LinexException InvalidEncoding(string source)
         => new("invalid_encoding", $"invalid UTF-8 encoding: '{source}'", ExitCodes.InvalidInput);
 

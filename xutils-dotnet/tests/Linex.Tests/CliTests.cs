@@ -87,12 +87,13 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("linex 0.1.0\n", r.StdOut);
+        Assert.Equal("linex 0.2.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("linex samples/fixtures/tree/src/main.cpp")]
     [InlineData("linex --extensions md --json samples/fixtures/tree")]
+    [InlineData("linex --longer-than 10 samples/fixtures/tree/src/main.cpp")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -142,7 +143,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("linex", env.GetProperty("tool").GetString());
-        Assert.Equal("0.1.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
         Assert.Equal("linex", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -306,5 +307,133 @@ public class CliTests
         CliResult r = Run("-q", "--extensions", "cs", path);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Equal("1 0 1 5\n", r.StdOut);
+    }
+
+    /// <summary>示例即契约：linex --longer-than 10 samples/fixtures/tree/src/main.cpp</summary>
+    [Fact]
+    public void Example_LongerThan_MainCpp()
+    {
+        using var tmp = new TempDir();
+        string relative = Path.Combine("samples", "fixtures", "tree", "src", "main.cpp");
+        tmp.Write(relative.Replace('\\', '/'), "int main() { return 0; }\n");
+        string arg = relative.Replace('\\', '/');
+        CliResult r = RunInCwd(tmp.Root, "--longer-than", "10", arg);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal($"{arg}:1 24\n", r.StdOut);
+    }
+
+    [Fact]
+    public void LongerThan_Quiet_PrintsPathColonLine()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("a.txt", "short\nthis line is quite long\n");
+        CliResult r = Run("-q", "--longer-than", "10", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal($"{path}:2\n", r.StdOut);
+    }
+
+    [Fact]
+    public void LongerThan_Json_IncludesHitsAndOmitsWithoutFlag()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("a.txt", "aa\nbbbbbbbbbbbb\n");
+        CliResult withFlag = Run("--json", "--longer-than", "3", path);
+        Assert.Equal(ExitCodes.Ok, withFlag.Exit);
+        JsonElement env = Envelope(withFlag.StdOut);
+        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        JsonElement result = env.GetProperty("result");
+        Assert.Equal(3, result.GetProperty("longer_than").GetInt32());
+        Assert.Equal(1, result.GetProperty("hits").GetArrayLength());
+        Assert.Equal(path, result.GetProperty("hits")[0].GetProperty("path").GetString());
+        Assert.Equal(2, result.GetProperty("hits")[0].GetProperty("line").GetInt32());
+        Assert.Equal(12, result.GetProperty("hits")[0].GetProperty("length").GetInt32());
+        Assert.Equal(2, result.GetProperty("lines").GetInt32());
+
+        CliResult without = Run("--json", path);
+        Assert.Equal(ExitCodes.Ok, without.Exit);
+        JsonElement plain = Envelope(without.StdOut).GetProperty("result");
+        Assert.False(plain.TryGetProperty("longer_than", out _));
+        Assert.False(plain.TryGetProperty("hits", out _));
+    }
+
+    [Fact]
+    public void LongerThan_NoHits_EmptyStdout_Exit0()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("a.txt", "hi\n");
+        CliResult r = Run("--longer-than", "100", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("", r.StdOut);
+
+        CliResult json = Run("--json", "--longer-than", "100", path);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        JsonElement result = Envelope(json.StdOut).GetProperty("result");
+        Assert.Equal(100, result.GetProperty("longer_than").GetInt32());
+        Assert.Equal(0, result.GetProperty("hits").GetArrayLength());
+    }
+
+    [Fact]
+    public void LongerThan_Negative_Exit3()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("a.txt", "hi\n");
+        CliResult r = Run("--longer-than=-1", path);
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Contains("invalid --longer-than", r.StdErr);
+
+        CliResult json = Run("--json", "--longer-than=-1", path);
+        Assert.Equal(ExitCodes.InvalidInput, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_longer_than", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void LongerThan_MissingValue_Exit2()
+    {
+        CliResult r = Run("--longer-than");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("linex:", r.StdErr);
+    }
+
+    [Fact]
+    public void LongerThan_ChineseRunes_UsesScalarCount()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("zh.txt", "你好世界\n");
+        CliResult r = Run("--longer-than", "3", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal($"{path}:1 4\n", r.StdOut);
+    }
+
+    [Fact]
+    public void LongerThan_Crlf_SameLineNumbers()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("crlf.txt", "a\nthis is a long line\n", crlf: true);
+        CliResult r = Run("-q", "--longer-than", "5", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal($"{path}:2\n", r.StdOut);
+    }
+
+    [Fact]
+    public void LongerThan_EqualLength_IsNotHit()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("eq.txt", "abcd\n");
+        CliResult r = Run("--longer-than", "4", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("", r.StdOut);
+    }
+
+    [Fact]
+    public void LongerThan_Stdin_UsesDashPath()
+    {
+        CliResult r = RunWithStdin("short\nthis line is longer\n", "--json", "--longer-than", "8", "-");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement hit = Envelope(r.StdOut).GetProperty("result").GetProperty("hits")[0];
+        Assert.Equal("-", hit.GetProperty("path").GetString());
+        Assert.Equal(2, hit.GetProperty("line").GetInt32());
     }
 }

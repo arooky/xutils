@@ -113,4 +113,28 @@ public class LineCounterTests
         Assert.Equal(0, s.Nonempty);
         Assert.Equal(0, s.Longest);
     }
+
+    [Fact]
+    public void LongerThan_CollectsStrictlyGreater()
+    {
+        var hits = new List<LongLineHit>();
+        LineStats s = LineCounter.Count("ab\nabcd\nabc\n", "t.txt", 3, hits);
+        Assert.Equal(3, s.Lines);
+        Assert.Equal(4, s.Longest);
+        LongLineHit hit = Assert.Single(hits);
+        Assert.Equal("t.txt", hit.Path);
+        Assert.Equal(2, hit.Line);
+        Assert.Equal(4, hit.Length);
+    }
+
+    [Fact]
+    public void LongerThan_Crlf_LineNumbersMatchLf()
+    {
+        var lfHits = new List<LongLineHit>();
+        var crlfHits = new List<LongLineHit>();
+        LineCounter.Count("x\nlongline\n", "a", 3, lfHits);
+        LineCounter.Count("x\r\nlongline\r\n", "a", 3, crlfHits);
+        Assert.Equal(lfHits, crlfHits);
+        Assert.Equal(2, lfHits[0].Line);
+    }
 }
