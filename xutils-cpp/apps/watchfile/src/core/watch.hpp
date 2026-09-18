@@ -15,6 +15,7 @@ struct WatchConfig {
     std::filesystem::path watch_dir;
     std::optional<std::string> filter_utf8;
     std::string user_path;
+    bool recursive = false;
 };
 
 struct WaitResult {

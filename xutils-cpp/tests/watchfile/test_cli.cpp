@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -279,6 +280,93 @@ CmdResult run_watchfile(const std::vector<std::string>& args, const std::filesys
     return r;
 }
 
+#include <csignal>
+
+struct Running {
+    pid_t pid = -1;
+    int out_r = -1;
+    int err_r = -1;
+};
+
+std::string read_fd(int fd) {
+    std::string acc;
+    std::array<char, 4096> buf{};
+    ssize_t n = 0;
+    while ((n = read(fd, buf.data(), buf.size())) > 0) {
+        acc.append(buf.data(), static_cast<std::size_t>(n));
+    }
+    return acc;
+}
+
+bool start_watchfile(const std::vector<std::string>& args, Running& p) {
+    const std::string exe = WATCHFILE_EXECUTABLE;
+    int out_pipe[2];
+    int err_pipe[2];
+    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0) {
+        return false;
+    }
+    const pid_t pid = fork();
+    if (pid < 0) {
+        return false;
+    }
+    if (pid == 0) {
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        std::vector<char*> argv;
+        argv.push_back(const_cast<char*>(exe.c_str()));
+        std::vector<std::string> copy = args;
+        for (auto& a : copy) {
+            argv.push_back(a.data());
+        }
+        argv.push_back(nullptr);
+        execv(exe.c_str(), argv.data());
+        _exit(127);
+    }
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+    p.pid = pid;
+    p.out_r = out_pipe[0];
+    p.err_r = err_pipe[0];
+    return true;
+}
+
+void close_running(Running& p, CmdResult& r, int wait_ms) {
+    if (p.pid > 0) {
+        int elapsed = 0;
+        int status = 0;
+        while (elapsed < wait_ms) {
+            const pid_t w = waitpid(p.pid, &status, WNOHANG);
+            if (w > 0) {
+                r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+                p.pid = -1;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            elapsed += 50;
+        }
+        if (p.pid > 0) {
+            kill(p.pid, SIGTERM);
+            waitpid(p.pid, &status, 0);
+            r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+            p.pid = -1;
+        }
+    }
+    if (p.out_r >= 0) {
+        r.out = read_fd(p.out_r);
+        close(p.out_r);
+        p.out_r = -1;
+    }
+    if (p.err_r >= 0) {
+        r.err = read_fd(p.err_r);
+        close(p.err_r);
+        p.err_r = -1;
+    }
+}
+
 #endif
 
 std::string strip_cr(std::string s) {
@@ -287,7 +375,7 @@ std::string strip_cr(std::string s) {
 }
 
 std::filesystem::path make_temp_dir() {
-    const auto base = std::filesystem::temp_directory_path() / "watchfile-v0.1-tests";
+    const auto base = std::filesystem::temp_directory_path() / "watchfile-v0.2-tests";
     std::error_code ec;
     std::filesystem::create_directories(base, ec);
     auto dir = base / ("t-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -295,15 +383,40 @@ std::filesystem::path make_temp_dir() {
     return dir;
 }
 
+std::string path_utf8(const std::filesystem::path& p) {
+    const auto u8 = p.u8string();
+    return {u8.begin(), u8.end()};
+}
+
+bool jsonl_path_has(const std::string& out, std::string_view a, std::string_view b) {
+    std::istringstream ss(strip_cr(out));
+    std::string line;
+    while (std::getline(ss, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        const auto j = nlohmann::json::parse(line, nullptr, false);
+        if (j.is_discarded() || !j.contains("result") || !j["result"].is_object()) {
+            continue;
+        }
+        const auto p = j["result"].value("path", std::string{});
+        if (p.find(a) != std::string::npos && p.find(b) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
 }  // namespace
 
-TEST_CASE("--help 含三条示例与退出码表") {
+TEST_CASE("--help 含四条示例与退出码表") {
     const auto r = run_watchfile({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
     CHECK(out.find(std::string(watchfile::cli::kExampleIdle)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleJson)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleMissing)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExampleRecursive)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
 }
 
@@ -320,7 +433,7 @@ TEST_CASE("示例 2：JSON 超时 envelope") {
     REQUIRE(r.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.1.1");
+    CHECK(j["version"] == "0.2.0");
     CHECK(j["command"] == "watchfile");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -338,10 +451,17 @@ TEST_CASE("示例 3：路径不存在退出 4") {
     CHECK(j["result"].is_null());
 }
 
+TEST_CASE("示例 4：--recursive 空闲超时退出 124") {
+    const auto dir = make_temp_dir();
+    const auto r = run_watchfile({".", "--recursive", "--once", "--timeout", "200ms"}, dir);
+    CHECK(r.exit_code == 124);
+    CHECK(strip_cr(r.out).empty());
+}
+
 TEST_CASE("-V 输出版本") {
     const auto r = run_watchfile({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("watchfile 0.1.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("watchfile 0.2.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -374,11 +494,10 @@ TEST_CASE("空 path 退出 3") {
     CHECK(r.exit_code == 3);
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto dir = make_temp_dir();
-    const auto diru8 = dir.u8string();
-    const std::string dir_s(diru8.begin(), diru8.end());
+    const std::string dir_s = path_utf8(dir);
     Running proc;
     REQUIRE(start_watchfile({dir_s, "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
@@ -392,12 +511,77 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "watchfile");
+    CHECK(j["version"] == "0.2.0");
+#ifdef _WIN32
     CHECK(j["result"]["backend"] == "read_directory_changes");
+#else
+    CHECK(j["result"]["backend"] == "inotify");
+#endif
     const auto kind = j["result"]["kind"].get<std::string>();
     CHECK((kind == "created" || kind == "modified"));
     CHECK(j["result"]["path"].get<std::string>().find("probe.txt") != std::string::npos);
 }
 
+TEST_CASE("非递归看不见子目录文件") {
+    const auto dir = make_temp_dir();
+    std::filesystem::create_directories(dir / "nested");
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "nested" / "probe.txt");
+        f << "hi\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 9000);
+    CHECK(r.exit_code == 124);
+}
+
+TEST_CASE("--recursive 已有子树能看到 nested/probe.txt") {
+    const auto dir = make_temp_dir();
+    std::filesystem::create_directories(dir / "nested");
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--recursive", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "nested" / "probe.txt");
+        f << "hi\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(jsonl_path_has(r.out, "nested", "probe.txt"));
+#ifdef _WIN32
+    CHECK(j["result"]["backend"] == "read_directory_changes");
+#else
+    CHECK(j["result"]["backend"] == "inotify");
+#endif
+}
+
+TEST_CASE("--recursive 新建子目录补 watch") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--recursive", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    std::filesystem::create_directories(dir / "child");
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "child" / "probe.txt");
+        f << "hi\n";
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    CmdResult r;
+    close_running(proc, r, 2000);
+    CHECK(jsonl_path_has(r.out, "child", "probe.txt"));
+}
+#endif
+
+#ifdef _WIN32
 TEST_CASE("--once --then 找不到命令退出 4") {
     const auto dir = make_temp_dir();
     const auto diru8 = dir.u8string();

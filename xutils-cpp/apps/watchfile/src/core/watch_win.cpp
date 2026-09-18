@@ -140,9 +140,8 @@ private:
         ZeroMemory(&ov_, sizeof(ov_));
         ov_.hEvent = io_event_;
         ResetEvent(io_event_);
-        const BOOL ok =
-            ReadDirectoryChangesW(dir_, buf_.data(), static_cast<DWORD>(buf_.size()), FALSE, kNotifyFilter, nullptr,
-                                  &ov_, nullptr);
+        const BOOL ok = ReadDirectoryChangesW(dir_, buf_.data(), static_cast<DWORD>(buf_.size()),
+                                              cfg_.recursive ? TRUE : FALSE, kNotifyFilter, nullptr, &ov_, nullptr);
         if (!ok) {
             const DWORD err = GetLastError();
             if (err != ERROR_IO_PENDING) {

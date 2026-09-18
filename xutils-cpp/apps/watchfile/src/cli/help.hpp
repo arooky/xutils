@@ -5,7 +5,7 @@
 namespace watchfile::cli {
 
 inline constexpr std::string_view kHelpDescription =
-    "watchfile — 监视本地文件或目录变化；可选防抖后执行命令。不做跨机器、不做递归、不做 nodemon 生态。";
+    "watchfile — 监视本地文件或目录变化；可选防抖后执行命令。默认非递归；目录可加 --recursive。不做跨机器、不做 nodemon 生态。";
 
 inline constexpr std::string_view kExampleIdle = "watchfile . --once --timeout 200ms";
 
@@ -13,11 +13,14 @@ inline constexpr std::string_view kExampleJson = "watchfile . --json --once --ti
 
 inline constexpr std::string_view kExampleMissing = "watchfile no-such-watchfile-path";
 
+inline constexpr std::string_view kExampleRecursive = "watchfile . --recursive --once --timeout 200ms";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   watchfile . --once --timeout 200ms
   watchfile . --json --once --timeout 200ms
   watchfile no-such-watchfile-path
+  watchfile . --recursive --once --timeout 200ms
 
 退出码：
   0 成功（Ctrl+C 优雅停止，或 --once 收到事件且 --then 未失败）

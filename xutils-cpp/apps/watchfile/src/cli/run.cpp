@@ -117,6 +117,7 @@ int run(int argc, char** argv) {
     app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
     app.add_flag("--dry-run", opts.dry_run, "不执行 --then 命令");
     app.add_flag("--once", opts.once, "第一批事件后退出");
+    app.add_flag("--recursive", opts.recursive, "目录目标监视子树（新建子目录补 watch）");
     app.add_flag("--then", opts.then_flag, "变化后执行 -- 后的命令");
 
     std::string debounce_s = "300ms";

@@ -1923,7 +1923,7 @@ if ($needWatchfile) {
     Invoke-Case -Name '-V 输出版本' -Exe $Watchfile -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason `
-        -Validate { param($r) $r.StdOut -match 'watchfile 0\.1\.1' }
+        -Validate { param($r) $r.StdOut -match 'watchfile 0\.2\.0' }
 
     Invoke-Case -Name '缺失路径退出 4' -Exe $Watchfile -Expect 4 `
         -CliArgs @('no-such-watchfile-path') `
@@ -1932,6 +1932,64 @@ if ($needWatchfile) {
     Invoke-Case -Name '--once --timeout 空闲退出 124' -Exe $Watchfile -Expect 124 `
         -CliArgs @($watchfileReadme, '--once', '--timeout', '200ms') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
+
+    Invoke-Case -Name '--recursive 空闲退出 124' -Exe $Watchfile -Expect 124 `
+        -CliArgs @($watchfileReadme, '--recursive', '--once', '--timeout', '200ms') `
+        -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
+
+    $recName = '--recursive 已有子树 I/O'
+    $recCmd = 'watchfile <tmp> --recursive --once --timeout 8s --debounce 0 --json'
+    if (-not $Watchfile -or -not (Test-Path -LiteralPath $Watchfile)) {
+        $script:Results.Add([pscustomobject]@{
+            Name = $recName; Command = $recCmd; Expected = '0'
+            Actual = '-'; Status = 'SKIP'; Summary = ''
+            Note = $WatchfileSkipReason; StdOut = ''; StdErr = ''
+        })
+    }
+    else {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('watchfile-smoke-' + [guid]::NewGuid().ToString('N'))
+        $nested = Join-Path $tmp 'nested'
+        $outFile = Join-Path $tmp 'stdout.txt'
+        $errFile = Join-Path $tmp 'stderr.txt'
+        New-Item -ItemType Directory -Path $nested -Force | Out-Null
+        try {
+            $p = Start-Process -FilePath $Watchfile -ArgumentList @(
+                $tmp, '--recursive', '--once', '--timeout', '8s', '--debounce', '0', '--json'
+            ) -WorkingDirectory $tmp -RedirectStandardOutput $outFile -RedirectStandardError $errFile -NoNewWindow -PassThru
+            Start-Sleep -Milliseconds 500
+            Set-Content -LiteralPath (Join-Path $nested 'probe.txt') -Value 'hi' -Encoding utf8NoBOM
+            $exited = $p.WaitForExit(8000)
+            if (-not $exited) {
+                try { $p.Kill() } catch { }
+                $p.WaitForExit(2000)
+            }
+            $actual = $p.ExitCode
+            $stdout = if (Test-Path -LiteralPath $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+            $stderr = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+            $status = 'FAIL'
+            $note = ''
+            if ($actual -eq 0) {
+                try {
+                    $o = $stdout | ConvertFrom-Json
+                    $pathText = [string]$o.result.path
+                    if ($o.ok -eq $true -and $pathText -match 'nested' -and $pathText -match 'probe\.txt') {
+                        $status = 'PASS'
+                    }
+                    else { $note = '退出码 0 但 JSON path 未含 nested/probe.txt' }
+                }
+                catch { $note = "输出校验异常：$($_.Exception.Message)" }
+            }
+            $script:Results.Add([pscustomobject]@{
+                Name = $recName; Command = $recCmd; Expected = '0'
+                Actual = [string]$actual; Status = $status
+                Summary = if ($stdout) { ($stdout -split "`r?`n" | Select-Object -First 1) } else { '(无输出)' }
+                Note = $note; StdOut = $stdout; StdErr = $stderr
+            })
+        }
+        finally {
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # ---------------------------------------------------------------- pidofx 用例

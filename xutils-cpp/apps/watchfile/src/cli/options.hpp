@@ -14,6 +14,7 @@ struct GlobalOptions {
     int verbose = 0;
     bool dry_run = false;
     bool once = false;
+    bool recursive = false;
     bool then_flag = false;
     std::string path;
     std::chrono::milliseconds debounce{300};

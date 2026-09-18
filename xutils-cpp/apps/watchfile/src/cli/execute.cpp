@@ -152,12 +152,14 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     const auto root = ec ? native : abs;
     if (std::filesystem::is_directory(st)) {
         cfg.watch_dir = root;
+        cfg.recursive = opts.recursive;
     } else {
         cfg.watch_dir = root.parent_path();
         if (cfg.watch_dir.empty()) {
             cfg.watch_dir = std::filesystem::current_path();
         }
         cfg.filter_utf8 = core::path_to_utf8(root.filename());
+        cfg.recursive = false;
     }
 
     auto opened = core::open_watch(cfg);
@@ -172,7 +174,8 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
 
     if (opts.verbose > 1 && !opts.quiet) {
         std::cerr << "watchfile: root=" << core::path_to_utf8(cfg.watch_dir)
-                  << " debounce=" << opts.debounce.count() << "ms\n";
+                  << " debounce=" << opts.debounce.count() << "ms recursive=" << (cfg.recursive ? "1" : "0")
+                  << '\n';
     }
 
     using clock = std::chrono::steady_clock;
