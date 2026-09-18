@@ -62,7 +62,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.1.0" || !env.OK {
+		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.2.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -73,6 +73,22 @@ func TestExampleContract(t *testing.T) {
 		}
 		if env.Result.Attempts != 1 || env.Result.ElapsedMs < 0 {
 			t.Errorf("attempts/elapsed：%+v", env.Result)
+		}
+		if env.Result.Exec != nil {
+			t.Errorf("无 -- 不应有 exec：%+v", env.Result.Exec)
+		}
+	})
+
+	t.Run("example5_once_file_hostname", func(t *testing.T) {
+		out, errb, exit := runCLI("--once", "file", ".", "--", "hostname")
+		if exit != 0 {
+			t.Fatalf("退出码 = %d stderr=%q stdout=%q", exit, errb, out)
+		}
+		if strings.Contains(out, "ready") {
+			t.Errorf("有 -- 时 stdout 不应含 ready 行：%q", out)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Errorf("hostname 应写 stdout：%q", out)
 		}
 	})
 }

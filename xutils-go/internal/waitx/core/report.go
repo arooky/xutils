@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "waitx"
-	Version     = "0.1.0"
+	Version     = "0.2.0"
 	CommandName = "waitx"
 )
 
@@ -19,6 +19,8 @@ const (
 	ExitInvalidInput = 3
 	ExitPermission   = 5
 	ExitTimeout      = 124
+	ExitStartFailed  = 126 // 找到但无法启动（shell 惯例，对齐 retryx）
+	ExitNotFound     = 127
 	ExitInterrupted  = 130
 	ExitSigTerm      = 143
 )
@@ -29,6 +31,8 @@ const (
 	CodeUsageError       = "usage_error"
 	CodeInvalidInput     = "invalid_input"
 	CodePermissionDenied = "permission_denied"
+	CodeCommandNotFound  = "command_not_found"
+	CodeCommandFailed    = "command_failed"
 )
 
 // Kind 是目标类型名词（平坦式位置参数，不是子命令）。
@@ -44,17 +48,24 @@ const contentWindow = 1 << 20 // 1 MiB，--contains 读写窗口（设计文档 
 
 const onceZeroProbeTimeout = 5 * time.Second
 
+// ExecReport 是探测成功后尝试执行 -- 命令的快照（设计文档 §4.2）。
+type ExecReport struct {
+	Argv     []string `json:"argv"`
+	ExitCode int      `json:"exit_code"`
+}
+
 // WaitReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type WaitReport struct {
-	Kind        string   `json:"kind"`
-	Target      string   `json:"target"`
-	Satisfied   bool     `json:"satisfied"`
-	Once        bool     `json:"once"`
-	Attempts    int      `json:"attempts"`
-	ElapsedMs   float64  `json:"elapsed_ms"`
-	TimeoutMs   *float64 `json:"timeout_ms"`
-	IntervalMs  float64  `json:"interval_ms"`
-	LastMessage string   `json:"last_message"`
+	Kind        string      `json:"kind"`
+	Target      string      `json:"target"`
+	Satisfied   bool        `json:"satisfied"`
+	Once        bool        `json:"once"`
+	Attempts    int         `json:"attempts"`
+	ElapsedMs   float64     `json:"elapsed_ms"`
+	TimeoutMs   *float64    `json:"timeout_ms"`
+	IntervalMs  float64     `json:"interval_ms"`
+	LastMessage string      `json:"last_message"`
+	Exec        *ExecReport `json:"exec,omitempty"`
 }
 
 // Error 是 waitx 自身的结构化错误。

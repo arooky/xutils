@@ -1346,7 +1346,7 @@ if ($needWaitx) {
     Invoke-Case -Name '--version 输出' -Exe $Waitx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.2.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Waitx -Expect 0 `
         -CliArgs @('--help') `
@@ -1374,6 +1374,13 @@ if ($needWaitx) {
     Invoke-Case -Name '短超时缺文件' -Exe $Waitx -Expect 124 `
         -CliArgs @('--timeout', '50ms', '--interval', '10ms', 'file', $missing) `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason
+
+    $ready = Join-Path $env:TEMP 'waitx-v02-ready.txt'
+    Set-Content -LiteralPath $ready -Value 'ok' -Encoding utf8
+    Invoke-Case -Name '文件出现后执行命令' -Exe $Waitx -Expect 0 `
+        -CliArgs @('--timeout', '5s', 'file', $ready, '--', 'hostname') `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
+        -Validate { param($r) -not [string]::IsNullOrWhiteSpace($r.StdOut) }
 }
 
 # ---------------------------------------------------------------- portcheck 用例

@@ -47,7 +47,7 @@ func StderrIsTTY() bool {
 
 // Run 装配 flag、校验、调度等待，返回进程退出码。
 func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
-	opts, kindStr, target, code, handled := parse(args, stdout, stderr)
+	opts, kindStr, target, argv, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
 	}
@@ -155,11 +155,20 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		Signals:      sigCh,
 	})
 
+	if outcome.ExitCode == core.ExitOK && len(argv) > 0 {
+		cmdStdout := stdout
+		if opts.JSON {
+			cmdStdout = stderr
+		}
+		// 子进程不受探测 --timeout 约束（设计文档 §2.6）。
+		outcome = core.ExecAfterWait(context.Background(), outcome, argv, core.RealRunner{}, os.Stdin, cmdStdout, stderr)
+	}
+
 	_ = quiet
 	return emitOutcome(stdout, stderr, opts, color, outcome)
 }
 
-func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target string, code int, handled bool) {
+func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target string, argv []string, code int, handled bool) {
 	fs := pflag.NewFlagSet(core.ToolName, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
@@ -182,7 +191,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			printHelp(stdout, fs)
-			return opts, "", "", core.ExitOK, true
+			return opts, "", "", nil, core.ExitOK, true
 		}
 		wantJSON := opts.JSON || containsArg(args, "--json")
 		msg := err.Error()
@@ -191,34 +200,43 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 		if wantJSON {
 			_ = output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
 		}
-		return opts, "", "", core.ExitUsage, true
+		return opts, "", "", nil, core.ExitUsage, true
 	}
 
 	if opts.Help {
 		printHelp(stdout, fs)
-		return opts, "", "", core.ExitOK, true
+		return opts, "", "", nil, core.ExitOK, true
 	}
 	if opts.Version {
 		fmt.Fprintf(stdout, "%s %s\n", core.ToolName, core.Version)
-		return opts, "", "", core.ExitOK, true
+		return opts, "", "", nil, core.ExitOK, true
 	}
 
 	opts.containsSet = fs.Changed("contains")
 
 	rest := fs.Args()
 	if len(rest) < 2 {
-		return opts, "", "", emitFatal(stdout, stderr, opts, &core.Error{
+		return opts, "", "", nil, emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "需要 <kind> <target>（例如：waitx --once file .）",
 		}, core.ExitUsage), true
 	}
+	if containsDashDash(args) {
+		if len(rest) < 3 {
+			return opts, "", "", nil, emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeUsageError,
+				Message: "缺少要执行的命令",
+			}, core.ExitUsage), true
+		}
+		return opts, rest[0], rest[1], append([]string(nil), rest[2:]...), 0, false
+	}
 	if len(rest) > 2 {
-		return opts, "", "", emitFatal(stdout, stderr, opts, &core.Error{
+		return opts, "", "", nil, emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[2:], " ")),
 		}, core.ExitUsage), true
 	}
-	return opts, rest[0], rest[1], 0, false
+	return opts, rest[0], rest[1], nil, 0, false
 }
 
 func printHelp(w io.Writer, fs *pflag.FlagSet) {
@@ -247,11 +265,17 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, color bool, outcome cor
 		return outcome.ExitCode
 	}
 	if ok && outcome.Report != nil {
-		elapsed := time.Duration(outcome.Report.ElapsedMs * float64(time.Millisecond))
-		fmt.Fprintln(stdout, output.FormatReady(outcome.Report.Kind, outcome.Report.Target, elapsed))
+		if outcome.Report.Exec == nil {
+			elapsed := time.Duration(outcome.Report.ElapsedMs * float64(time.Millisecond))
+			fmt.Fprintln(stdout, output.FormatReady(outcome.Report.Kind, outcome.Report.Target, elapsed))
+		}
 		return outcome.ExitCode
 	}
 	if outcome.Err != nil {
+		// 命令非 0 已透传子进程输出，人类轨不再额外打印（设计文档 §4.4）。
+		if outcome.Err.Code == core.CodeCommandFailed {
+			return outcome.ExitCode
+		}
 		kind := output.KindFatal
 		if outcome.ExitCode == core.ExitNotReady {
 			kind = output.KindWait
@@ -263,6 +287,15 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, color bool, outcome cor
 		fmt.Fprintf(stderr, "waitx: interrupted\n")
 	}
 	return outcome.ExitCode
+}
+
+func containsDashDash(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return true
+		}
+	}
+	return false
 }
 
 func containsArg(args []string, want string) bool {
