@@ -1097,7 +1097,7 @@ if ($needDiffline) {
 
     Invoke-Case -Name '--version 输出' -Exe $Diffline -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'diffline 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'diffline 0.3.0' }
 
     Invoke-Case -Name '同一文件相同' -Exe $Diffline -Expect 0 `
         -CliArgs @($difflineLeft, $difflineLeft) `
@@ -1109,7 +1109,7 @@ if ($needDiffline) {
         -RequiresPath $difflineLeft `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.2.0' -and
+            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.3.0' -and
                 $o.command -eq 'diffline' -and $o.error.code -eq 'different' -and
                 $o.result.identical -eq $false -and $o.result.changed -eq 1 -and
                 $o.result.first_line -eq 1
@@ -1130,18 +1130,35 @@ if ($needDiffline) {
         $utf8NoBom = New-Object System.Text.UTF8Encoding $false
         [System.IO.File]::WriteAllText($difflinePad, "  hello  ", $utf8NoBom)
         [System.IO.File]::WriteAllText($difflineBare, "hello", $utf8NoBom)
+        $difflineUpper = Join-Path $difflineTmp 'upper.txt'
+        $difflineLower = Join-Path $difflineTmp 'lower.txt'
+        [System.IO.File]::WriteAllText($difflineUpper, "Hello", $utf8NoBom)
+        [System.IO.File]::WriteAllText($difflineLower, "hello", $utf8NoBom)
         Invoke-Case -Name '缺省保留首尾空白' -Exe $Diffline -Expect 1 `
             -CliArgs @('--json', $difflinePad, $difflineBare) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.version -eq '0.2.0' -and $o.error.code -eq 'different'
+                $o.ok -eq $false -and $o.version -eq '0.3.0' -and $o.error.code -eq 'different'
             }
         Invoke-Case -Name '--ignore-space 去首尾空白后相同' -Exe $Diffline -Expect 0 `
             -CliArgs @('--ignore-space', '--json', $difflinePad, $difflineBare) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.2.0' -and $o.result.identical -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.3.0' -and $o.result.identical -eq $true -and
                     @($o.result.PSObject.Properties.Name) -notcontains 'ignore_space'
+            }
+        Invoke-Case -Name '缺省区分大小写' -Exe $Diffline -Expect 1 `
+            -CliArgs @('--json', $difflineUpper, $difflineLower) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.version -eq '0.3.0' -and $o.error.code -eq 'different'
+            }
+        Invoke-Case -Name '--ignore-case 忽略大小写后相同' -Exe $Diffline -Expect 0 `
+            -CliArgs @('--ignore-case', '--json', $difflineUpper, $difflineLower) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.version -eq '0.3.0' -and $o.result.identical -eq $true -and
+                    @($o.result.PSObject.Properties.Name) -notcontains 'ignore_case'
             }
     }
     finally {

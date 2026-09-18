@@ -141,6 +141,14 @@ public class LineDifferTests
     }
 
     [Fact]
+    public void IgnoreCase_OrdinalIgnoreCase()
+    {
+        LineDiff d = LineDiffer.Compare(["Hello"], ["hello"], StringComparison.OrdinalIgnoreCase);
+        Assert.True(d.Identical);
+        Assert.Empty(d.Hunks);
+    }
+
+    [Fact]
     public void TrimEndsThenCompare_IgnoresEndSpaceButNotCase()
     {
         LineDiff same = LineDiffer.Compare(
@@ -152,5 +160,15 @@ public class LineDifferTests
             LineSplitter.TrimEnds([" Foo "]),
             LineSplitter.TrimEnds([" foo "]));
         Assert.False(different.Identical);
+    }
+
+    [Fact]
+    public void TrimEndsThenIgnoreCase_MakesIdentical()
+    {
+        LineDiff d = LineDiffer.Compare(
+            LineSplitter.TrimEnds([" Foo "]),
+            LineSplitter.TrimEnds([" foo "]),
+            StringComparison.OrdinalIgnoreCase);
+        Assert.True(d.Identical);
     }
 }

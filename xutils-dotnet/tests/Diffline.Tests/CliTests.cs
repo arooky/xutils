@@ -82,13 +82,14 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("diffline 0.2.0\n", r.StdOut);
+        Assert.Equal("diffline 0.3.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     [InlineData("diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md")]
     [InlineData("diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
+    [InlineData("diffline --ignore-case samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -140,7 +141,7 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("different", env.GetProperty("error").GetProperty("code").GetString());
@@ -190,7 +191,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -217,6 +218,66 @@ public class CliTests
         CliResult r = Run("--ignore-space", "-q", left, right);
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         Assert.Equal("0 0 1 1\n", r.StdOut);
+    }
+
+    /// <summary>示例即契约：diffline --ignore-case samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp</summary>
+    [Fact]
+    public void Example_IgnoreCase_SameMainCpp_IsIdentical()
+    {
+        using var tmp = new TempDir();
+        string relative = Path.Combine("samples", "fixtures", "tree", "src", "main.cpp");
+        tmp.Write(relative.Replace('\\', '/'), "int main() { return 0; }\n");
+        string arg = relative.Replace('\\', '/');
+        CliResult r = RunInCwd(tmp.Root, "--ignore-case", arg, arg);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("identical  true", r.StdOut);
+    }
+
+    [Fact]
+    public void IgnoreCase_MakesIdentical()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", "Hello\n");
+        string right = tmp.Write("right.txt", "hello\n");
+        CliResult without = Run("-q", left, right);
+        Assert.Equal(ExitCodes.ResultNo, without.Exit);
+        Assert.Equal("0 0 1 1\n", without.StdOut);
+
+        CliResult with = Run("--ignore-case", "-q", left, right);
+        Assert.Equal(ExitCodes.Ok, with.Exit);
+        Assert.Equal("0 0 0 0\n", with.StdOut);
+    }
+
+    [Fact]
+    public void IgnoreCase_Json_Identical_HasNoIgnoreCaseField()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", "Hello\n");
+        string right = tmp.Write("right.txt", "hello\n");
+        CliResult r = Run("--json", "--ignore-case", left, right);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.True(env.GetProperty("ok").GetBoolean());
+        JsonElement result = env.GetProperty("result");
+        Assert.True(result.GetProperty("identical").GetBoolean());
+        Assert.False(result.TryGetProperty("ignore_case", out _));
+        Assert.False(result.TryGetProperty("ignore_space", out _));
+    }
+
+    [Fact]
+    public void IgnoreSpaceThenIgnoreCase_MakesIdentical()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", " Foo \n");
+        string right = tmp.Write("right.txt", " foo \n");
+        CliResult spaceOnly = Run("--ignore-space", "-q", left, right);
+        Assert.Equal(ExitCodes.ResultNo, spaceOnly.Exit);
+        Assert.Equal("0 0 1 1\n", spaceOnly.StdOut);
+
+        CliResult both = Run("--ignore-space", "--ignore-case", "-q", left, right);
+        Assert.Equal(ExitCodes.Ok, both.Exit);
+        Assert.Equal("0 0 0 0\n", both.StdOut);
     }
 
     [Fact]

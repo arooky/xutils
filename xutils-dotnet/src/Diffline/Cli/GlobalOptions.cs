@@ -12,7 +12,8 @@ internal sealed record GlobalOptions(
     Option<bool> Quiet,
     Option<int> Verbose,
     Option<bool> NoColor,
-    Option<bool> IgnoreSpace)
+    Option<bool> IgnoreSpace,
+    Option<bool> IgnoreCase)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -41,13 +42,18 @@ internal sealed record GlobalOptions(
         {
             Description = "比较前去掉每行首尾空白（不折叠行内空白，仍区分大小写）",
         };
+        var ignoreCaseOption = new Option<bool>("--ignore-case")
+        {
+            Description = "行比较忽略大小写（OrdinalIgnoreCase；可与 --ignore-space 同用）",
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
         root.Options.Add(ignoreSpaceOption);
+        root.Options.Add(ignoreCaseOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, ignoreSpaceOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, ignoreSpaceOption, ignoreCaseOption);
     }
 }

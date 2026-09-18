@@ -39,7 +39,10 @@ internal static class CommandRuntime
                 rightLines = LineSplitter.TrimEnds(rightLines);
             }
 
-            LineDiff diff = LineDiffer.Compare(leftLines, rightLines);
+            StringComparison comparison = ctx.IgnoreCase
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            LineDiff diff = LineDiffer.Compare(leftLines, rightLines, comparison);
             var report = new DiffReport(
                 left, right, diff.Identical, diff.Added, diff.Deleted, diff.Changed, diff.FirstLine, diff.Hunks);
             WriteResult(ctx, report);

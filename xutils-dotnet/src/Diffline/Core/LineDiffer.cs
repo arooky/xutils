@@ -27,7 +27,7 @@ internal sealed record LineDiff(
 
 /// <summary>
 /// Myers 最短编辑脚本 + 连续非相等编辑收块（设计文档 §2.2）。
-/// 行相等使用 Ordinal。纯函数，零 I/O。
+/// 行相等缺省使用 Ordinal；<c>--ignore-case</c> 时为 OrdinalIgnoreCase。纯函数，零 I/O。
 /// </summary>
 internal static class LineDiffer
 {
@@ -39,13 +39,16 @@ internal static class LineDiffer
     }
 
     /// <summary>比较两份行序列，返回增/删/改块摘要。</summary>
-    internal static LineDiff Compare(IReadOnlyList<string> left, IReadOnlyList<string> right)
+    internal static LineDiff Compare(
+        IReadOnlyList<string> left,
+        IReadOnlyList<string> right,
+        StringComparison comparison = StringComparison.Ordinal)
     {
-        List<Op> script = Myers(left, right);
+        List<Op> script = Myers(left, right, comparison);
         return Coalesce(script);
     }
 
-    private static List<Op> Myers(IReadOnlyList<string> a, IReadOnlyList<string> b)
+    private static List<Op> Myers(IReadOnlyList<string> a, IReadOnlyList<string> b, StringComparison comparison)
     {
         int n = a.Count;
         int m = b.Count;
@@ -78,7 +81,7 @@ internal static class LineDiffer
                 }
 
                 int y = x - k;
-                while (x < n && y < m && string.Equals(a[x], b[y], StringComparison.Ordinal))
+                while (x < n && y < m && string.Equals(a[x], b[y], comparison))
                 {
                     x++;
                     y++;
