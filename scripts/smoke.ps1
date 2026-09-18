@@ -1513,7 +1513,7 @@ if ($needPortcheck) {
     Invoke-Case -Name '--version 输出' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.2.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--help') `
@@ -1536,8 +1536,14 @@ if ($needPortcheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $false -and $o.tool -eq 'portcheck' -and $o.command -eq 'portcheck' -and
+                $o.version -eq '0.2.0' -and
                 $o.result.reachable -eq $false -and $o.error.code -eq 'unreachable'
         }
+
+    Invoke-Case -Name '--ipv4 本机回环关闭端口' -Exe $Portcheck -Expect 1 `
+        -CliArgs @('--ipv4', '127.0.0.1:1') `
+        -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+        -Validate { param($r) $r.StdOut -match 'closed' }
 }
 
 # ---------------------------------------------------------------- dnsx 用例

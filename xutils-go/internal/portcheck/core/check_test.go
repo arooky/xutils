@@ -52,6 +52,30 @@ func TestCheckInjectedDialOpen(t *testing.T) {
 	}
 }
 
+func TestCheckInjectedDialNetwork(t *testing.T) {
+	t.Parallel()
+	for _, network := range []string{"tcp4", "tcp6"} {
+		n := network
+		t.Run(n, func(t *testing.T) {
+			t.Parallel()
+			out := Check(context.Background(), Options{
+				Target:  Target{Host: "127.0.0.1", Port: 80},
+				Timeout: time.Second,
+				Network: n,
+				Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
+					if network != n || address != "127.0.0.1:80" {
+						t.Fatalf("dial %s %s", network, address)
+					}
+					return stubConn{}, nil
+				},
+			})
+			if out.ExitCode != ExitOK || out.Report == nil || !out.Report.Reachable {
+				t.Fatalf("应通：%+v", out)
+			}
+		})
+	}
+}
+
 func TestCheckInjectedDialRefused(t *testing.T) {
 	t.Parallel()
 	out := Check(context.Background(), Options{

@@ -36,3 +36,16 @@ func TestColorizeNoColorPreservesText(t *testing.T) {
 		t.Fatal("有色时应包裹 ANSI")
 	}
 }
+
+func TestFormatDial(t *testing.T) {
+	t.Parallel()
+	if got := FormatDial("", "127.0.0.1:1"); got != "portcheck: dial tcp 127.0.0.1:1" {
+		t.Fatalf("缺省=%q", got)
+	}
+	if got := FormatDial("tcp4", "127.0.0.1:1"); got != "portcheck: dial tcp4 127.0.0.1:1" {
+		t.Fatalf("tcp4=%q", got)
+	}
+	if got := FormatDial("tcp6", "[::1]:1"); got != "portcheck: dial tcp6 [::1]:1" {
+		t.Fatalf("tcp6=%q", got)
+	}
+}

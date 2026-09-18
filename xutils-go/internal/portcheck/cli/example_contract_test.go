@@ -10,7 +10,7 @@ import (
 	"github.com/xutils/xutils-go/internal/portcheck/output"
 )
 
-// TestExampleContract 覆盖 --help 四条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 六条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_closed_hostport", func(t *testing.T) {
@@ -43,7 +43,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.1.0" || env.OK {
+		if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.2.0" || env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error == nil || env.Result == nil || env.Result.Reachable {
@@ -61,6 +61,26 @@ func TestExampleContract(t *testing.T) {
 		}
 		if !strings.Contains(out, "closed") {
 			t.Errorf("stdout=%q", out)
+		}
+	})
+
+	t.Run("example5_ipv4", func(t *testing.T) {
+		out, _, exit := runCLI("--ipv4", "127.0.0.1:1")
+		if exit != core.ExitUnreachable {
+			t.Fatalf("退出码 = %d out=%q", exit, out)
+		}
+		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "127.0.0.1:1  closed  ") {
+			t.Errorf("人类轨：%q", out)
+		}
+	})
+
+	t.Run("example6_ipv6", func(t *testing.T) {
+		out, _, exit := runCLI("--ipv6", "[::1]:1")
+		if exit != core.ExitUnreachable {
+			t.Fatalf("退出码 = %d out=%q", exit, out)
+		}
+		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "[::1]:1  closed  ") {
+			t.Errorf("人类轨：%q", out)
 		}
 	})
 }
@@ -104,5 +124,52 @@ func TestIPv6LoopbackIfAvailable(t *testing.T) {
 	}
 	if !strings.Contains(out, "open") {
 		t.Errorf("stdout=%q", out)
+	}
+	out, _, exit = runCLI("--ipv6", ln.Addr().String())
+	if exit != 0 {
+		t.Fatalf("--ipv6 环回应 0，得到 %d out=%q", exit, out)
+	}
+}
+
+func TestIPv4LocalListen(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	addr := ln.Addr().String()
+	out, _, exit := runCLI("--ipv4", addr)
+	if exit != 0 {
+		t.Fatalf("--ipv4 本机监听应 0，得到 %d out=%q", exit, out)
+	}
+	if !strings.Contains(out, "open") {
+		t.Errorf("stdout=%q", out)
+	}
+}
+
+func TestIPv4AgainstIPv6Literal(t *testing.T) {
+	out, _, exit := runCLI("--ipv4", "[::1]:1")
+	if exit != core.ExitUnreachable {
+		t.Fatalf("族不匹配应 1，得到 %d out=%q", exit, out)
+	}
+	if !strings.Contains(out, "closed") {
+		t.Errorf("stdout=%q", out)
+	}
+}
+
+func TestJSONResultHasNoFamilyField(t *testing.T) {
+	out, _, exit := runCLI("--json", "--ipv4", "127.0.0.1:1")
+	if exit != core.ExitUnreachable {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	if strings.Contains(out, `"family"`) || strings.Contains(out, `"network"`) {
+		t.Fatalf("result 不得新增 family/network：%s", out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Version != "0.2.0" || env.Result == nil || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
+		t.Fatalf("result 形状应与 v0.1 兼容：%+v", env)
 	}
 }

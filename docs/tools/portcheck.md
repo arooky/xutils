@@ -1,13 +1,13 @@
 # portcheck — 一次性 TCP 可连接性检查
 
-> 状态：v0.1 已发布 · 技术栈：Go · 版本目标：0.1.0
+> 状态：v0.2 本版定稿 · 技术栈：Go · 版本目标：0.2.0 · 日期：2026-09-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 负责人：xutils-go 线 · 日期：2026-09-16
-> portcheck 是 Go 项目（`xutils-go/`）的第四个工具，与 waitx / retryx / sizex 同线。落地路径：`cmd/portcheck` + `internal/portcheck/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`docs/conventions.md` §5 示例目录已写 `cmd/portcheck`，与本裁决一致。
+> 分期依据：v0.1 已发布一次性 TCP connect。v0.2 只做 **`--ipv4` / `--ipv6`**（强制地址族再拨号）。两者同现 → 退出码 **2**。缺省仍双栈，与 v0.1 兼容。禁止做占用查询（ownx）、UDP、`--watch`、端口范围、banner。不是扫描器。
+> portcheck 是 Go 项目（`xutils-go/`）的第四个工具，与 waitx / retryx / sizex 同线。落地路径：`cmd/portcheck` + `internal/portcheck/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`docs/conventions.md` §5 示例目录已写 `cmd/portcheck`，与本裁决一致。`release-go.yml` 的 `portcheck-v*` 已覆盖。
 
 ## 1. 一句话定位
 
-portcheck 对用户**明确指定**的主机与端口做**一次性** TCP 可连接性检查（三次握手成功即立刻关闭，不发送应用数据）；**不是端口扫描器**，默认不修改系统状态。
+portcheck 对用户**明确指定**的主机与端口做**一次性** TCP 可连接性检查（三次握手成功即立刻关闭，不发送应用数据）；**不是端口扫描器**，默认不修改系统状态。v0.2 起可用 `--ipv4` / `--ipv6` 强制地址族后再拨号。
 
 核心边界（防止功能膨胀）：
 
@@ -31,12 +31,12 @@ portcheck 对用户**明确指定**的主机与端口做**一次性** TCP 可连
 
 | 工具 | 核心能力 | portcheck 采纳 | portcheck 不采纳 |
 |------|----------|----------------|------------------|
-| `nc -z host port` | 一次 TCP/UDP 探测，退出码表示通断 | TCP 一次探测、退出码表达结果 | 不默认 UDP；不做监听模式 |
+| `nc -z host port` | 一次 TCP/UDP 探测，退出码表示通断 | TCP 一次探测、退出码表达结果；`-4`/`-6` 式强制族（本工具用长 flag `--ipv4`/`--ipv6`） | 不默认 UDP；不做监听模式；不实现短 flag `-4`/`-6` |
 | `wait-for-it` | 等 `host:port` 可连 | `host:port` 语法 | 不轮询等待（waitx） |
 | nmap / masscan | 扫描、服务识别 | 无 | 扫描器；明确非目标 |
-| `ss` / `netstat` | 谁占用了端口 | 无 | v0.1 不做占用查询 |
+| `ss` / `netstat` | 谁占用了端口 | 无 | 占用查询是 ownx 的领域 |
 
-入口形态（conventions §1.1）：只有一个核心动作——「检查该主机该端口现在能否 TCP 连接」，故 **平坦式**（无子命令）。`host` / `port` 是名词参数。
+入口形态（conventions §1.1）：只有一个核心动作——「检查该主机该端口现在能否 TCP 连接」，故 **平坦式**（无子命令）。`host` / `port` 是名词参数；`--ipv4` / `--ipv6` 是修饰。
 
 ## 2. 命令面
 
@@ -59,8 +59,11 @@ portcheck [选项] <host> <port>
 
 | 阶段 | 能力 | 说明 |
 |------|------|------|
-| **v0.1（第一版）** | 一次性 TCP 探测；`host:port` 或 `host port`；`--timeout`；JSON 机器轨 | 最小可用集 |
-| v0.2+（仅记录不实现） | UDP、`--watch`、占用查询、端口范围、`--ipv4`/`--ipv6` 强制族、banner | 见 §6 |
+| v0.1（已发布） | 一次性 TCP 探测；`host:port` 或 `host port`；`--timeout`；JSON 机器轨 | 最小可用集；已实现、合入 master 并以 `portcheck-v0.1.0` 打标签发布 |
+| **v0.2（本版）** | `--ipv4` / `--ipv6`：强制地址族再拨号；两者同现 → 退出码 2 | 本文档定稿范围；不传这两 flag 时仍 DualStack `tcp`，与 v0.1 拨号行为兼容（envelope `version` 升为 `0.2.0`，不新增 result 字段） |
+| v0.3+（扩展，仅记录不实现） | UDP、`--watch`、占用查询、端口范围、banner | 见 §6 |
+
+v0.2 兼容说明：不传 `--ipv4` / `--ipv6` 时，拨号网络仍为 `tcp`（Go `net.Dialer` DualStack），人类轨与 JSON `result` 字段集合与 v0.1 相同。后续扩展**不得**把本工具做成扫描器或占用查询器。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -70,10 +73,12 @@ portcheck [选项] <host> <port>
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `CheckReport` |
 | `-q, --quiet` | 只输出结果本身：stdout 仅 `open` 或 `closed`；抑制 stderr 详细信息；**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 向 **stderr** 输出拨号摘要；`-vv` 追加解析后的远程地址与错误原文 |
+| `-v, --verbose` | 向 **stderr** 输出拨号摘要（含 `tcp` / `tcp4` / `tcp6`）；`-vv` 追加错误原文 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
+| `--ipv4` | 仅 IPv4 拨号（§2.2.1） |
+| `--ipv6` | 仅 IPv6 拨号（§2.2.1） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `portcheck 0.1.0` |
+| `-V, --version` | 版本，输出 `portcheck 0.2.0` |
 
 **不提供 `--dry-run`**：portcheck 默认不修改系统状态，探测是只读 TCP connect；`--dry-run` 无意义、不实现。
 
@@ -82,18 +87,31 @@ portcheck [选项] <host> <port>
 | 选项 | 短 | 类型 | 默认 | 说明 |
 |------|-----|------|------|------|
 | `--timeout <duration>` | `-t` | duration | `3s` | 单次拨号墙钟。必须 `> 0`；`0` 或负值 → 退出码 **2**。非法格式 → 退出码 **3** |
+| `--ipv4` | 无 | bool | false | 强制 `tcp4` 拨号。无短 flag（不实现 `-4`） |
+| `--ipv6` | 无 | bool | false | 强制 `tcp6` 拨号。无短 flag（不实现 `-6`） |
 
 Duration 格式与 waitx / retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1m30s`）。
 
 拨号超时视为**不通**（退出码 **1**），不是 GNU timeout 式的「等待耗尽」（不占用 **124**）。`--timeout 0` 禁止，避免对黑洞地址无限 SYN。
 
+### 2.2.1 `--ipv4` / `--ipv6`（v0.2）
+
+强制地址族后再拨号：把 `net.Dialer` 的 network 从缺省 `tcp` 换成 `tcp4` 或 `tcp6`。
+
+- **缺省**（两 flag 均未出现）：`tcp`，Go DualStack；系统解析器决定 IPv4/IPv6。与 v0.1 兼容。
+- `--ipv4`：只走 IPv4（`tcp4`）。
+- `--ipv6`：只走 IPv6（`tcp6`）。
+- **两者同现**（`--ipv4 --ipv6`，顺序无关）：`error.code="usage_error"`，退出码 **2**，**不发起拨号**。`--help` / `-V` 仍优先于互斥检测。
+- 字面量与族不匹配（如 `--ipv4 [::1]:1`、`--ipv6 127.0.0.1:1`）仍发起拨号；失败视为不通（退出码 **1**），不是输入无效（**3**）。
+- `--ipv4` / `--ipv6` 是布尔 flag；不接受取值。未知组合（例如再加 UDP）本版不存在。
+
 ### 2.3 探测规则
 
 - 满足（通）：TCP 三次握手成功，随后立刻关闭连接；**不发送应用数据**。
-- 不通：连接被拒绝、拨号超时、DNS 失败、无路由、网络不可达等。一律退出码 **1**，不是 4（主机解析失败是「这次探不通」，不是「参数所指资源缺失」）。
+- 不通：连接被拒绝、拨号超时、DNS 失败、无路由、网络不可达、强制族下无合适地址等。一律退出码 **1**，不是 4（主机解析失败是「这次探不通」，不是「参数所指资源缺失」）。
 - 非法 `host:port` 语法、空主机、端口非整数或越界：输入无效（退出码 **3**），**不发起**拨号。
 - 不支持 `udp:`、Unix socket、裸主机名无端口、端口范围（`80-90`）、CIDR。
-- 网络族：Go `net.Dialer` DualStack；系统解析器决定 IPv4/IPv6。v0.1 无 `--ipv4`/`--ipv6`。
+- 网络族：缺省 DualStack `tcp`；`--ipv4` → `tcp4`；`--ipv6` → `tcp6`。见 §2.2.1。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -130,9 +148,27 @@ portcheck --timeout 500ms 127.0.0.1:1
 # → 退出码: 1（不通；超时预算只约束拨号，不改退出码语义）
 ```
 
+示例 5 — 强制 IPv4：
+
+```bash
+portcheck --ipv4 127.0.0.1:1
+# → stdout: 127.0.0.1:1  closed  <elapsed>  <reason>
+# → 退出码: 1
+```
+
+示例 6 — 强制 IPv6：
+
+```bash
+portcheck --ipv6 [::1]:1
+# → stdout: [::1]:1  closed  <elapsed>  <reason>
+# → 退出码: 1（本机无 IPv6 仍为不通=1；不把公网当门禁）
+```
+
+`--ipv4` 与 `--ipv6` 同现、本机 `tcp4`/`tcp6` 监听成功路径、字面量与族不匹配等用例用测试覆盖，不全部写入 `--help`。
+
 ### 2.5 stdin 批处理
 
-v0.1 **不支持** `-` 从 stdin 读入多条目标。见 §6。
+v0.2 **不支持** `-` 从 stdin 读入多条目标。见 §6。
 
 ## 3. 退出码表
 
@@ -141,30 +177,30 @@ v0.1 **不支持** `-` 从 stdin 读入多条目标。见 §6。
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | TCP 可连接 |
-| 1 | 一般性失败 / 结果为否 | 本次探测不通（拒绝、拨号超时、DNS 失败、无路由等） |
-| 2 | 用法错误 | 未知 flag、缺参数、多余参数、`--timeout` ≤ 0 |
+| 1 | 一般性失败 / 结果为否 | 本次探测不通（拒绝、拨号超时、DNS 失败、无路由、强制族下无合适地址等） |
+| 2 | 用法错误 | 未知 flag、缺参数、多余参数、`--timeout` ≤ 0、`--ipv4` 与 `--ipv6` 同现 |
 | 3 | 输入无效 | duration 无法解析、host:port 语法/端口非法、空主机 |
-| 4 | 资源不存在 | v0.1 **不占用**：DNS 失败视为不通（1） |
-| 5 | 权限不足 | v0.1 **不占用**（TCP connect 无独立权限码） |
+| 4 | 资源不存在 | v0.2 **不占用**：DNS 失败视为不通（1） |
+| 5 | 权限不足 | v0.2 **不占用**（TCP connect 无独立权限码） |
 | 10–63 | 工具自定义 | 暂无占用 |
-| 124 | 超时 | v0.1 **预留不占用**：单次拨号超时走 1，与 waitx 等待超时区分 |
+| 124 | 超时 | v0.2 **预留不占用**：单次拨号超时走 1，与 waitx 等待超时区分 |
 
-信号处理：收到 SIGINT/SIGTERM 时停止拨号，退出 130 / 143（shell 惯例）。
+信号处理：收到 SIGINT/SIGTERM 时停止拨号，退出 130 / 143（shell 惯例）。`--help` / `-V` 优先于 `--ipv4`/`--ipv6` 互斥检测。
 
-v0.1 实际可能出现的退出码：**0、1、2、3、130、143**。退出码 4、5、124 预留不出现。
+v0.2 实际可能出现的退出码：**0、1、2、3、130、143**。退出码 4、5、124 预留不出现。
 
 ## 4. JSON 输出
 
 ### 4.1 Envelope
 
-envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦式：`command` 恒为 `"portcheck"`。
+envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦式：`command` 恒为 `"portcheck"`。本版 **不** 在 `result` 中新增地址族字段。
 
 不通（`portcheck --json 127.0.0.1:1`）：
 
 ```json
 {
   "tool": "portcheck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "portcheck",
   "ok": false,
   "result": {
@@ -188,7 +224,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "portcheck",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "portcheck",
   "ok": true,
   "result": {
@@ -220,6 +256,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `timeout_ms` | float | 非空 | 配置的拨号超时 |
 | `last_message` | string | 非空 | 简短说明（`connected` / `connection refused` / `timeout` 等） |
 
+本版不新增 `family` / `network` 字段。强制族只影响拨号，不改变 result 形状。
+
 ### 4.3 错误码（error.code）
 
 `unreachable` · `usage_error` · `invalid_input`
@@ -227,7 +265,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | error.code | 退出码 | 触发场景 |
 |------------|--------|----------|
 | `unreachable` | 1 | 本次探测不通 |
-| `usage_error` | 2 | flag / 参数个数 / `--timeout` ≤ 0 |
+| `usage_error` | 2 | flag / 参数个数 / `--timeout` ≤ 0 / `--ipv4` 与 `--ipv6` 同现 |
 | `invalid_input` | 3 | duration / host:port / 端口无法解析 |
 
 ### 4.4 双轨输出
@@ -244,7 +282,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 - 所有文本按 UTF-8 处理（conventions §4）。
 - 主机名 / IPv4 / IPv6 字面量按操作系统解析器；Windows 与 Unix 均走 Go `net.Dialer`。
 - 换行：本工具不读文件内容；命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）。
-- 跨平台显式用例：IPv4 `127.0.0.1:port`、IPv6 `[::1]:port`（若本机可监听）、`host port` 两参数形式。某平台 Listen 失败则跳过该条并注明，不得用公网替代。
+- 跨平台显式用例：IPv4 `127.0.0.1:port`、IPv6 `[::1]:port`（若本机可监听）、`host port` 两参数形式、`--ipv4` 本机回环。某平台 Listen 失败则跳过该条并注明，不得用公网替代。
 - 时钟与网络均为 I/O：单测可注入拨号函数；命令级测试用本机监听端口与关闭端口。交叉编译成功 ≠ 该平台运行验证通过。
 
 ## 6. 非目标
@@ -252,12 +290,15 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 - ❌ 不做端口扫描、端口范围、网段/CIDR、默认端口表、服务指纹 / banner。
 - ❌ 不做 UDP、Unix socket、SCTP。
 - ❌ 不做 `--watch` / 轮询常驻（那是 waitx 的等待模型 + 将来 watch 类工具）。
-- ❌ 不做「谁占用了端口」（`ss` / `netstat` / PID 反查）。
+- ❌ 不做「谁占用了端口」（`ss` / `netstat` / PID 反查；那是 ownx）。
 - ❌ 不做 HTTP/TLS 探活（那是 waitx `http`）。
 - ❌ 不做等到端口可连（那是 `waitx tcp`）。
-- ❌ 不做 stdin 批处理、配置文件、man 页、shell 补全（v0.1 仅 `--help`）。
+- ❌ 不做 stdin 批处理、配置文件、man 页、shell 补全（v0.2 仅 `--help`）。
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`。
 - ❌ 不把公网主机或真实互联网当测试门禁。
+- ❌ 不实现短 flag `-4` / `-6`。
+
+本版**交付** `--ipv4` / `--ipv6` 强制族；不再把它们列为非目标。
 
 ## 7. 依赖评估
 
@@ -266,7 +307,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
 | `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx 同一解析器；Cobra 对平坦工具过重。**本阶段不改 go.mod**（无新 module） | N/A |
-| `net` | TCP dial | 标准库 | — | `Dialer` + 超时 | N/A |
+| `net` | TCP dial | 标准库 | — | `Dialer` + 超时；`tcp` / `tcp4` / `tcp6` | N/A |
 | `time` | duration 解析、墙钟 | 标准库 | — | 与 waitx 同一 duration 方言 | N/A |
 | `context` | 单次拨号取消 | 标准库 | — | `WithTimeout` | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 waitx | N/A |
@@ -275,16 +316,16 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.1 | 说明 |
+| 文件 | v0.2 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | `-Tool` ValidateSet 增加 `portcheck`；沿用 `Resolve-GoToolPath -Name portcheck` |
-| `.github/workflows/release-go.yml` | 改 | 标签白名单增加 `portcheck-v*`；构建路径沿用 `./cmd/${TOOL}` |
-| `README.md` | 改 | 工具状态表增加一行（目录登记，不改已发布工具行为） |
+| `scripts/smoke.ps1` | 改 | `--version` 升到 `0.2.0`；追加 `--ipv4` 本机回环。|
+| `.github/workflows/release-go.yml` | 不改 | `portcheck-v*` 已覆盖 |
+| `README.md` | 改 | 工具状态表 portcheck 行升到 v0.2.0（目录登记，不改已发布工具行为） |
 | `docs/conventions.md` | 不改 | §5 已列举 `cmd/portcheck` |
-| `xutils-go/internal/*` 共享提取 | 不提取 | 与 waitx TCP 探测相似但产品语义不同；未出现「相同且会因同一原因一起变化」的代码 |
+| `xutils-go/internal/*` 共享提取 | 不提取 | 不改 waitx / ownx |
 
-不改 waitx / retryx / sizex 行为与 golden。
+不改 waitx / retryx / sizex / ownx 行为与 golden。
 
 ## 8. 发布配置（Go 线）
 
@@ -301,15 +342,18 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/portcheck     ./cmd/por
 | `win-x64` | `portcheck.exe` |
 | `linux-x64` / `osx-arm64` | `portcheck` |
 
-- 版本 `0.1.0`，独立附注标签 `portcheck-v0.1.0`。
-- `-V/--version` 输出 `portcheck 0.1.0`。
+- 版本 `0.2.0`，独立附注标签 `portcheck-v0.2.0`。
+- `-V/--version` 输出 `portcheck 0.2.0`。
 - 项目位置：`xutils-go/cmd/portcheck/` + `xutils-go/internal/portcheck/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
 ## 9. 实现与测试要点
 
-- 分层对齐 waitx：`cli` 装配 pflag / 颜色 / 调度；`core` 解析目标与拨号（可注入 `DialFunc`）；`output` 只渲染 `CheckReport`。
+- 分层对齐 waitx：`cli` 装配 pflag / 颜色 / 调度；`core` 解析目标与拨号（可注入 `DialFunc`，`Options.Network` 为 `tcp` / `tcp4` / `tcp6`）；`output` 只渲染 `CheckReport`。
 - 核心解析纯函数化并单测；真实 `net.Dial` 与本机 `Listen` 是 I/O，单独覆盖。
 - 命令级：`os/exec` 构建产物 + 进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
-- `--help` 四条示例均有对应测试。
-- 跨平台显式用例：IPv4 环回、两参数形式、关闭端口 1、本机监听成功路径；IPv6 `::1` 在 Listen 失败时跳过。
+- `--help` 六条示例均有对应测试。
+- `--ipv4` 与 `--ipv6` 同现：退出码 2，不得拨号。
+- 跨平台显式用例：IPv4 环回、两参数形式、关闭端口 1、本机监听成功路径、`--ipv4` 本机回环；IPv6 `::1` 在 Listen 失败时跳过。
+
+本版只交付 §2.0「v0.2」行：`--ipv4` / `--ipv6`。UDP、`--watch`、占用查询、端口范围、banner 不得以「顺便」名义进入本版。

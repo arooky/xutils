@@ -19,6 +19,8 @@ type Options struct {
 	Timeout time.Duration
 	Now     func() time.Time
 	Dial    DialFunc
+	// Network 是 net.Dialer 的 network：tcp / tcp4 / tcp6。空则 tcp（DualStack，与 v0.1 兼容）。
+	Network string
 }
 
 // Outcome 是一次检查的结果。
@@ -59,7 +61,11 @@ func Check(ctx context.Context, opts Options) Outcome {
 	dialCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	conn, err := dial(dialCtx, "tcp", report.Target)
+	network := opts.Network
+	if network == "" {
+		network = "tcp"
+	}
+	conn, err := dial(dialCtx, network, report.Target)
 	elapsed := now().Sub(start)
 	if elapsed < 0 {
 		elapsed = 0

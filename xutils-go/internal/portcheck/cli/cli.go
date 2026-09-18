@@ -27,6 +27,8 @@ type Options struct {
 	NoColor bool
 	Help    bool
 	Version bool
+	IPv4    bool
+	IPv6    bool
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -85,13 +87,15 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		}
 	}()
 
+	network := dialNetwork(opts.IPv4, opts.IPv6)
 	if !quiet && opts.Verbose >= 1 {
-		output.WriteProgress(stderr, output.FormatDial(target.Address()), output.KindInfo, color)
+		output.WriteProgress(stderr, output.FormatDial(network, target.Address()), output.KindInfo, color)
 	}
 
 	outcome := core.Check(ctx, core.Options{
 		Target:  target,
 		Timeout: timeout,
+		Network: network,
 	})
 	if outcome.ExitCode == core.ExitInterrupted {
 		return core.ExitCodeForSignal(os.Interrupt)
@@ -113,6 +117,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（open 或 closed）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
+	fs.BoolVar(&opts.IPv4, "ipv4", false, "仅使用 IPv4（tcp4）拨号")
+	fs.BoolVar(&opts.IPv6, "ipv6", false, "仅使用 IPv6（tcp6）拨号")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 
@@ -140,6 +146,13 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	if opts.Version {
 		fmt.Fprintf(stdout, "%s %s\n", core.ToolName, core.Version)
 		return opts, nil, core.ExitOK, true
+	}
+
+	if opts.IPv4 && opts.IPv6 {
+		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "不能同时指定 --ipv4 与 --ipv6",
+		}, core.ExitUsage), true
 	}
 
 	rest = fs.Args()
@@ -199,6 +212,17 @@ func containsArg(args []string, want string) bool {
 		}
 	}
 	return false
+}
+
+func dialNetwork(ipv4, ipv6 bool) string {
+	switch {
+	case ipv4:
+		return "tcp4"
+	case ipv6:
+		return "tcp6"
+	default:
+		return "tcp"
+	}
 }
 
 func colorFrom(noColorFlag, tty bool) bool {

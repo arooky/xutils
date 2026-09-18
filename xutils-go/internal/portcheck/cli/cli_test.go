@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"net"
 	"strings"
 	"testing"
 
@@ -26,13 +27,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"portcheck 127.0.0.1 1",
 		"portcheck --json 127.0.0.1:1",
 		"portcheck --timeout 500ms 127.0.0.1:1",
+		"portcheck --ipv4 127.0.0.1:1",
+		"portcheck --ipv6 [::1]:1",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "portcheck 0.1.0" {
+	if exit != 0 || strings.TrimSpace(out) != "portcheck 0.2.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -54,6 +57,8 @@ func TestUsageErrors(t *testing.T) {
 		{"empty host", []string{":80"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"port range", []string{"127.0.0.1:80-90"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"port overflow", []string{"127.0.0.1", "99999"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"ipv4 and ipv6", []string{"--ipv4", "--ipv6", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"ipv6 and ipv4 no target", []string{"--ipv6", "--ipv4"}, core.ExitUsage, core.CodeUsageError},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -101,7 +106,7 @@ func TestJSONUnreachableClosedPort(t *testing.T) {
 	if env.Result == nil || env.Result.Reachable || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
 		t.Fatalf("result=%+v", env.Result)
 	}
-	if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.1.0" {
+	if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.2.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -111,5 +116,49 @@ func TestTwoArgFormMatchesHostPort(t *testing.T) {
 	out2, _, e2 := runCLI("-q", "127.0.0.1", "1")
 	if e1 != e2 || strings.TrimSpace(out1) != strings.TrimSpace(out2) {
 		t.Fatalf("两形式应同源：%q/%d vs %q/%d", out1, e1, out2, e2)
+	}
+}
+
+func TestIPv4AndIPv6ConflictDoesNotDial(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	out, errb, exit := runCLI("--json", "--ipv4", "--ipv6", ln.Addr().String())
+	if exit != core.ExitUsage {
+		t.Fatalf("互斥应 2 且不拨号，得到 %d out=%s err=%s", exit, out, errb)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("json: %v %s", err, out)
+	}
+	if env.OK || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeUsageError {
+		t.Fatalf("envelope=%+v", env)
+	}
+	if !strings.Contains(env.Error.Message, "不能同时指定 --ipv4 与 --ipv6") {
+		t.Errorf("message=%q", env.Error.Message)
+	}
+}
+
+func TestHelpWinsOverFamilyConflict(t *testing.T) {
+	out, _, exit := runCLI("--ipv4", "--ipv6", "--help")
+	if exit != 0 {
+		t.Fatalf("help 应优先，exit=%d", exit)
+	}
+	if !strings.Contains(out, "portcheck --ipv4 127.0.0.1:1") {
+		t.Errorf("help=%s", out)
+	}
+}
+
+func TestDialNetwork(t *testing.T) {
+	if got := dialNetwork(false, false); got != "tcp" {
+		t.Fatalf("缺省 %q", got)
+	}
+	if got := dialNetwork(true, false); got != "tcp4" {
+		t.Fatalf("ipv4 %q", got)
+	}
+	if got := dialNetwork(false, true); got != "tcp6" {
+		t.Fatalf("ipv6 %q", got)
 	}
 }

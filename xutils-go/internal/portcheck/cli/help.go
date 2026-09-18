@@ -24,16 +24,24 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   portcheck --json 127.0.0.1:1
-  #   {"tool":"portcheck","version":"0.1.0","command":"portcheck","ok":false,...}
+  #   {"tool":"portcheck","version":"0.2.0","command":"portcheck","ok":false,...}
 
   # 缩短拨号超时
   portcheck --timeout 500ms 127.0.0.1:1
   #   退出码 1（不通；超时预算只约束拨号）
 
+  # 强制 IPv4
+  portcheck --ipv4 127.0.0.1:1
+  #   127.0.0.1:1  closed  <elapsed>  <reason>                    退出码 1
+
+  # 强制 IPv6
+  portcheck --ipv6 [::1]:1
+  #   [::1]:1  closed  <elapsed>  <reason>                        退出码 1
+
 退出码：
   0 TCP 可连接
   1 本次探测不通（拒绝、拨号超时、DNS 失败等）
-  2 用法错误（未知 flag、缺参数、--timeout ≤ 0）
+  2 用法错误（未知 flag、缺参数、--timeout ≤ 0、--ipv4 与 --ipv6 同现）
   3 输入无效（duration / host:port / 端口无法解析）
 
 `
