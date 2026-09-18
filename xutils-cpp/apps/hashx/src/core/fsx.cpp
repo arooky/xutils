@@ -10,7 +10,12 @@
 #include <windows.h>
 #endif
 
+#include <cstdio>
 #include <system_error>
+
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 
 namespace hashx::core {
 namespace {
@@ -72,6 +77,39 @@ bool is_directory_link(const std::filesystem::path& path) {
         return std::filesystem::is_directory(lst);
     }
     return std::filesystem::is_directory(followed);
+}
+
+std::optional<std::string> directory_id(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const HANDLE h = CreateFileW(path.c_str(), 0,
+                                 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                 FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    if (h == INVALID_HANDLE_VALUE) {
+        return std::nullopt;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    const BOOL ok = GetFileInformationByHandle(h, &info);
+    CloseHandle(h);
+    if (!ok) {
+        return std::nullopt;
+    }
+    char buf[80];
+    const int n = std::snprintf(buf, sizeof(buf), "%lu:%lu:%lu",
+                                static_cast<unsigned long>(info.dwVolumeSerialNumber),
+                                static_cast<unsigned long>(info.nFileIndexHigh),
+                                static_cast<unsigned long>(info.nFileIndexLow));
+    if (n <= 0) {
+        return std::nullopt;
+    }
+    return std::string(buf, static_cast<std::size_t>(n));
+#else
+    struct stat st {};
+    if (::stat(path.c_str(), &st) != 0) {
+        return std::nullopt;
+    }
+    return std::to_string(static_cast<unsigned long long>(st.st_dev)) + ":" +
+           std::to_string(static_cast<unsigned long long>(st.st_ino));
+#endif
 }
 
 PathInfo inspect_path(std::string_view utf8) {

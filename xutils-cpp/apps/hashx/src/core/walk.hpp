@@ -43,9 +43,10 @@ struct ListedFiles {
     std::string top_message;
 };
 
-// 列出 root 下普通文件相对路径，不哈希。目录链接不跟随。root 不是目录时 paths 为空。
-ListedFiles list_regular_relpaths(std::string_view root_utf8);
+// 列出 root 下普通文件相对路径，不哈希。缺省不跟随目录链接；follow 时进入并按祖先链判环。
+// root 不是目录时 paths 为空。
+ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow = false);
 
-ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm);
+ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool follow = false);
 
 }  // namespace hashx::core

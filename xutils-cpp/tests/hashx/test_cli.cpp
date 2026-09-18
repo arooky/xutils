@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -21,6 +23,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <stdlib.h>
 #endif
 
 namespace {
@@ -228,6 +231,60 @@ bool fixture_exists(std::string_view rel) {
     return std::filesystem::exists(repo_path(rel), ec);
 }
 
+bool try_make_dir_link(const std::filesystem::path& link, const std::filesystem::path& target) {
+#ifdef _WIN32
+    std::error_code ec;
+    const auto abs_target = std::filesystem::absolute(target, ec);
+    if (ec) {
+        return false;
+    }
+    std::wstring cmd = L"cmd.exe /c mklink /J \"";
+    cmd += link.wstring();
+    cmd += L"\" \"";
+    cmd += abs_target.wstring();
+    cmd += L"\"";
+    return _wsystem(cmd.c_str()) == 0;
+#else
+    std::error_code ec;
+    std::filesystem::create_directory_symlink(std::filesystem::absolute(target), link, ec);
+    return !ec;
+#endif
+}
+
+struct TempTree {
+    std::filesystem::path root;
+    std::vector<std::filesystem::path> links;
+
+    explicit TempTree(const char* prefix) {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = std::filesystem::temp_directory_path() / (std::string(prefix) + "-" + std::to_string(stamp));
+        std::error_code ec;
+        std::filesystem::create_directories(root, ec);
+    }
+
+    ~TempTree() {
+        std::error_code ec;
+        for (const auto& l : links) {
+            std::filesystem::remove(l, ec);
+        }
+        std::filesystem::remove_all(root, ec);
+    }
+
+    bool add_dir_link(const std::filesystem::path& link, const std::filesystem::path& target) {
+        if (!try_make_dir_link(link, target)) {
+            return false;
+        }
+        links.push_back(link);
+        return true;
+    }
+
+    void write_file(const std::filesystem::path& path, std::string_view body) {
+        std::filesystem::create_directories(path.parent_path());
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << body;
+    }
+};
+
 constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 constexpr const char* kReadmeRel = "samples/fixtures/tree/docs/README.md";
 constexpr const char* kTreeRel = "samples/fixtures/tree";
@@ -240,12 +297,12 @@ constexpr const char* kAbcSha256 =
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.3.0") {
+TEST_CASE("hashx -V 输出 hashx 0.4.0") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.3.0") != std::string::npos);
+    CHECK(out.find("hashx 0.4.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -257,6 +314,7 @@ TEST_CASE("--help 含 §2.7 示例与退出码") {
     CHECK(r.out.find(std::string(hashx::cli::kExampleGnuVerify)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleCompareFast)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleVerifyStrict)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleManifestFollow)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -283,7 +341,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -742,6 +800,94 @@ TEST_CASE("manifest 不进入 junction") {
     for (const auto& f : j["result"]["files"]) {
         CHECK(f["path"].get<std::string>().find("junction-to-target/") == std::string::npos);
     }
+}
+
+TEST_CASE("§2.7 示例 8：manifest --follow 进入 junction") {
+    constexpr const char* links = "samples/fixtures/links";
+    constexpr const char* junction = "samples/fixtures/links/junction-to-target";
+    if (!fixture_exists(junction)) {
+        WARN("junction 夹具不存在，SKIP");
+        return;
+    }
+    const auto followed = run_hashx({"manifest", "--follow", "--json", links});
+    const auto via_l = run_hashx({"manifest", "-L", "--json", links});
+    REQUIRE_FALSE(followed.out.empty());
+    const auto j = nlohmann::json::parse(followed.out);
+    bool saw = false;
+    for (const auto& f : j["result"]["files"]) {
+        if (f["path"].get<std::string>().find("junction-to-target/") != std::string::npos) {
+            saw = true;
+        }
+    }
+    CHECK(saw);
+    bool loop = false;
+    for (const auto& e : j["result"]["errors"]) {
+        if (e["code"].get<std::string>() == "symlink_loop") {
+            loop = true;
+        }
+    }
+    CHECK_FALSE(loop);
+    CHECK(via_l.exit_code == followed.exit_code);
+}
+
+TEST_CASE("manifest --follow 兄弟 DAG 汇聚不是环") {
+    TempTree tmp("hashx-v04-dag");
+    const auto real = tmp.root / "real";
+    const auto root = tmp.root / "root";
+    tmp.write_file(real / "f.txt", "dag-payload\n");
+    std::filesystem::create_directories(root / "a");
+    std::filesystem::create_directories(root / "b");
+    if (!tmp.add_dir_link(root / "a" / "link", real) || !tmp.add_dir_link(root / "b" / "link", real)) {
+        WARN("无法构造目录链接，SKIP");
+        return;
+    }
+    const auto r = run_hashx({"manifest", "--follow", "--json", root.string()});
+    CHECK(r.exit_code == 0);
+    REQUIRE_FALSE(r.out.empty());
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["ok"] == true);
+    std::vector<std::string> paths;
+    for (const auto& f : j["result"]["files"]) {
+        paths.push_back(f["path"].get<std::string>());
+    }
+    CHECK(std::find(paths.begin(), paths.end(), "a/link/f.txt") != paths.end());
+    CHECK(std::find(paths.begin(), paths.end(), "b/link/f.txt") != paths.end());
+    for (const auto& e : j["result"]["errors"]) {
+        CHECK(e["code"].get<std::string>() != "symlink_loop");
+    }
+}
+
+TEST_CASE("manifest --follow 祖先环跳过并警告") {
+    TempTree tmp("hashx-v04-loop");
+    const auto root = tmp.root / "root";
+    tmp.write_file(root / "top.txt", "top\n");
+    tmp.write_file(root / "sub" / "inner.txt", "inner\n");
+    if (!tmp.add_dir_link(root / "sub" / "loop", root)) {
+        WARN("无法构造指向祖先的目录链接，SKIP");
+        return;
+    }
+    const auto r = run_hashx({"manifest", "--follow", "--json", root.string()});
+    CHECK(r.exit_code == 1);
+    REQUIRE_FALSE(r.out.empty());
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "partial_failure");
+    int loops = 0;
+    for (const auto& e : j["result"]["errors"]) {
+        if (e["code"].get<std::string>() == "symlink_loop") {
+            ++loops;
+        }
+    }
+    CHECK(loops == 1);
+    const auto human = run_hashx({"manifest", "--follow", root.string()});
+    CHECK(human.exit_code == 1);
+    CHECK(strip_cr(human.err).find("环") != std::string::npos);
+    std::vector<std::string> paths;
+    for (const auto& f : j["result"]["files"]) {
+        paths.push_back(f["path"].get<std::string>());
+    }
+    CHECK(std::find(paths.begin(), paths.end(), "top.txt") != paths.end());
+    CHECK(std::find(paths.begin(), paths.end(), "sub/inner.txt") != paths.end());
 }
 
 TEST_CASE("长路径 >260") {

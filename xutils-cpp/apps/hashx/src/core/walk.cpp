@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -48,7 +49,7 @@ void add_file(ManifestWalk& out, std::string_view display_rel, std::string_view 
 
 }  // namespace
 
-ListedFiles list_regular_relpaths(std::string_view root_utf8) {
+ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow) {
     ListedFiles out;
     if (root_utf8.empty()) {
         out.exit_code = kExitInvalid;
@@ -73,12 +74,43 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8) {
         return out;
     }
 
-    std::vector<std::filesystem::path> dirs;
-    dirs.push_back(root_path);
+    struct PendingDir {
+        std::filesystem::path dir;
+        std::unordered_set<std::string> ancestors;
+    };
+
+    std::vector<PendingDir> dirs;
+    PendingDir root_job;
+    root_job.dir = root_path;
+    if (follow) {
+        if (const auto id = directory_id(root_path)) {
+            root_job.ancestors.insert(*id);
+        }
+    }
+    dirs.push_back(std::move(root_job));
+
     const auto skip_denied = std::filesystem::directory_options::skip_permission_denied;
+    const auto enqueue_dir = [&](const std::filesystem::path& child, const std::unordered_set<std::string>& ancestors,
+                                 const std::string& rel) {
+        auto next_anc = ancestors;
+        if (follow) {
+            if (const auto id = directory_id(child)) {
+                if (ancestors.contains(*id)) {
+                    out.errors.push_back(
+                        ManifestSkip{rel, "symlink_loop", "跟随目录链接时检测到环（目标为当前路径祖先）：" + rel});
+                    out.exit_code = std::max(out.exit_code, kExitNo);
+                    return;
+                }
+                next_anc.insert(*id);
+            }
+        }
+        dirs.push_back(PendingDir{child, std::move(next_anc)});
+    };
+
     while (!dirs.empty()) {
-        const auto dir = std::move(dirs.back());
+        auto job = std::move(dirs.back());
         dirs.pop_back();
+        const auto& dir = job.dir;
         std::error_code it_ec;
         auto it = std::filesystem::directory_iterator(dir, skip_denied, it_ec);
         if (it_ec) {
@@ -105,8 +137,12 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8) {
             const auto& p = it->path();
             if (is_directory_link(p)) {
                 const auto rel = generic_relative_utf8(p, root_path);
-                out.errors.push_back(ManifestSkip{rel, "partial_failure", "跳过目录链接（不跟随）：" + rel});
-                out.exit_code = std::max(out.exit_code, kExitNo);
+                if (!follow) {
+                    out.errors.push_back(ManifestSkip{rel, "partial_failure", "跳过目录链接（不跟随）：" + rel});
+                    out.exit_code = std::max(out.exit_code, kExitNo);
+                    continue;
+                }
+                enqueue_dir(p, job.ancestors, rel);
                 continue;
             }
             std::error_code st_ec;
@@ -118,7 +154,8 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8) {
                 continue;
             }
             if (std::filesystem::is_directory(entry_st)) {
-                dirs.push_back(p);
+                const auto rel = generic_relative_utf8(p, root_path);
+                enqueue_dir(p, job.ancestors, rel);
                 continue;
             }
             if (!(std::filesystem::is_regular_file(entry_st) || std::filesystem::is_symlink(entry_st))) {
@@ -135,7 +172,7 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8) {
     return out;
 }
 
-ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm) {
+ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool follow) {
     ManifestWalk out;
     out.root = std::string(root_utf8);
     if (root_utf8.empty()) {
@@ -178,7 +215,7 @@ ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm) {
         return out;
     }
 
-    const auto listed = list_regular_relpaths(root_utf8);
+    const auto listed = list_regular_relpaths(root_utf8, follow);
     out.exit_code = listed.exit_code;
     out.top_code = listed.top_code;
     out.top_message = listed.top_message;

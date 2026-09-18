@@ -2238,7 +2238,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.3\.0' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.4\.0' }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
         -CliArgs @('hash', $hashxMain) `
@@ -2339,6 +2339,56 @@ if ($needHashx) {
     finally {
         if (Test-Path -LiteralPath $hashxStrictTmp) {
             Remove-Item -LiteralPath $hashxStrictTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $hashxFollowTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hashx-smoke-follow-" + [guid]::NewGuid().ToString('N'))
+    $hashxFollowTree = Join-Path $hashxFollowTmp 'tree'
+    $hashxFollowReal = Join-Path $hashxFollowTree 'real'
+    $hashxFollowLink = Join-Path $hashxFollowTree 'via-link'
+    New-Item -ItemType Directory -Path $hashxFollowReal | Out-Null
+    try {
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText((Join-Path $hashxFollowReal 'payload.txt'), "follow-payload`n", $utf8)
+        $linkOk = $false
+        try {
+            [void](New-Item -ItemType Junction -Path $hashxFollowLink -Target $hashxFollowReal)
+            $linkOk = Test-Path -LiteralPath $hashxFollowLink
+        } catch {
+            $linkOk = $false
+        }
+        $followReq = $Hashx
+        $followSkip = $HashxSkipReason
+        if ($Hashx -and -not $linkOk) {
+            $followReq = Join-Path $hashxFollowTmp '__no_junction__'
+            $followSkip = 'Windows 无法创建 junction/symlink，manifest --follow 用例跳过'
+        }
+
+        Invoke-Case -Name 'manifest --follow 进入 junction' -Exe $Hashx -Expect 0 `
+            -CliArgs @('manifest', '--follow', '--json', $hashxFollowTree) `
+            -RequiresPath $followReq -SkipReason $followSkip `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $paths = @($o.result.files | ForEach-Object { $_.path })
+                $o.ok -eq $true -and ($paths -contains 'via-link/payload.txt') -and
+                    ($paths -contains 'real/payload.txt')
+            }
+
+        Invoke-Case -Name 'manifest 缺省不进入 junction' -Exe $Hashx -Expect 1 `
+            -CliArgs @('manifest', '--json', $hashxFollowTree) `
+            -RequiresPath $followReq -SkipReason $followSkip `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $paths = @($o.result.files | ForEach-Object { $_.path })
+                $o.ok -eq $false -and ($paths -notcontains 'via-link/payload.txt')
+            }
+    }
+    finally {
+        if (Test-Path -LiteralPath $hashxFollowLink) {
+            cmd.exe /c "rmdir `"$hashxFollowLink`"" | Out-Null
+        }
+        if (Test-Path -LiteralPath $hashxFollowTmp) {
+            Remove-Item -LiteralPath $hashxFollowTmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 }

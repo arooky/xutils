@@ -118,11 +118,13 @@ int run(int argc, char** argv) {
     });
 
     std::string manifest_root;
+    bool manifest_follow = false;
     auto* manifest = app.add_subcommand("manifest", "为目录（或单文件）生成清单");
     manifest->add_option("root", manifest_root, "根路径")->required();
+    manifest->add_flag("-L,--follow", manifest_follow, "跟随目录符号链接与 Windows junction");
     manifest->callback([&]() {
         command = "manifest";
-        auto report = exec_manifest(opts, manifest_root);
+        auto report = exec_manifest(opts, manifest_root, manifest_follow);
         output::write_manifest(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });

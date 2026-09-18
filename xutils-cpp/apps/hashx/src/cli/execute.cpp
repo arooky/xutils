@@ -196,11 +196,11 @@ output::CompareReport exec_compare(const GlobalOptions& opts, const std::string&
     return report;
 }
 
-output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::string& root) {
+output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::string& root, bool follow) {
     output::ManifestReport report;
     report.algorithm = canon_algo(opts.algorithm);
     report.root = root;
-    const auto walked = core::walk_manifest(root, require_algo(opts.algorithm));
+    const auto walked = core::walk_manifest(root, require_algo(opts.algorithm), follow);
     report.exit_code = walked.exit_code;
     report.root = walked.root;
     for (const auto& f : walked.files) {
