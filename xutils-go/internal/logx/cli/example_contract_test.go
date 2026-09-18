@@ -11,14 +11,14 @@ import (
 	"github.com/xutils/xutils-go/internal/logx/output"
 )
 
-func fixtureAppLog(t *testing.T) string {
+func fixtureLogx(t *testing.T, name string) string {
 	t.Helper()
 	dir, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 8; i++ {
-		candidate := filepath.Join(dir, "samples", "fixtures", "logx", "app.log")
+		candidate := filepath.Join(dir, "samples", "fixtures", "logx", name)
 		if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
 			return candidate
 		}
@@ -28,13 +28,22 @@ func fixtureAppLog(t *testing.T) string {
 		}
 		dir = parent
 	}
-	t.Skip("缺少 samples/fixtures/logx/app.log，请先运行 pwsh samples/generate.ps1")
+	t.Skip("缺少 samples/fixtures/logx/" + name + "，请先运行 pwsh samples/generate.ps1")
 	return ""
 }
 
-// TestExampleContract 覆盖 --help 两条示例（设计文档 §2.5 / conventions §6）。
+func fixtureAppLog(t *testing.T) string {
+	return fixtureLogx(t, "app.log")
+}
+
+func fixtureWorkerLog(t *testing.T) string {
+	return fixtureLogx(t, "worker.log")
+}
+
+// TestExampleContract 覆盖 --help 三条示例（设计文档 §2.5 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	logPath := fixtureAppLog(t)
+	workerPath := fixtureWorkerLog(t)
 
 	t.Run("example1_timeline", func(t *testing.T) {
 		out, errb, exit := runCLI(logPath)
@@ -58,7 +67,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.1.0" || !env.OK {
+		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.2.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -72,6 +81,47 @@ func TestExampleContract(t *testing.T) {
 		}
 		if env.Result.Events[0].Message != "connection refused" {
 			t.Fatalf("events=%+v", env.Result.Events)
+		}
+		if env.Result.Events[0].Path != logPath {
+			t.Fatalf("event.path=%q", env.Result.Events[0].Path)
+		}
+	})
+
+	t.Run("example3_multi_file_json", func(t *testing.T) {
+		out, errb, exit := runCLI("--json", logPath, workerPath)
+		if exit != core.ExitOK {
+			t.Fatalf("退出码 = %d out=%q err=%q", exit, out, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Version != "0.2.0" {
+			t.Fatalf("%+v", env)
+		}
+		if env.Result.Matched != 9 {
+			t.Fatalf("app(6)+worker(3) 应为 9，得到 %d", env.Result.Matched)
+		}
+		msgs := make([]string, 0, len(env.Result.Events))
+		for _, ev := range env.Result.Events {
+			msgs = append(msgs, ev.Message)
+			if ev.Path != logPath && ev.Path != workerPath {
+				t.Fatalf("未知 path=%q", ev.Path)
+			}
+		}
+		want := []string{
+			"started",
+			"worker up",
+			"connecting to db",
+			"connection refused",
+			"    at Worker.Run line 42",
+			"worker fail",
+			"retrying",
+			"完成",
+			"worker done",
+		}
+		if strings.Join(msgs, "|") != strings.Join(want, "|") {
+			t.Fatalf("合并序 got=%v want=%v", msgs, want)
 		}
 	})
 }

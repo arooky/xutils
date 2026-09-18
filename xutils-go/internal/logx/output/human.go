@@ -60,6 +60,10 @@ func FormatResult(report *core.LogReport, quiet bool) string {
 			b.WriteString(ev.Message)
 			continue
 		}
+		if len(report.Paths) > 1 {
+			b.WriteString(ev.Path)
+			b.WriteByte('\t')
+		}
 		ts := "-"
 		if ev.Timestamp != nil && *ev.Timestamp != "" {
 			ts = *ev.Timestamp
@@ -87,7 +91,13 @@ func FormatSummary(report *core.LogReport) string {
 	if report == nil {
 		return "logx: extract"
 	}
-	return fmt.Sprintf("logx: path=%s scanned=%d matched=%d", report.Path, report.Scanned, report.Matched)
+	paths := "-"
+	if report != nil && len(report.Paths) > 0 {
+		paths = strings.Join(report.Paths, ",")
+	} else if report != nil && report.Path != "" {
+		paths = report.Path
+	}
+	return fmt.Sprintf("logx: paths=%s scanned=%d matched=%d", paths, report.Scanned, report.Matched)
 }
 
 // FormatFilter -vv 回显过滤条件。

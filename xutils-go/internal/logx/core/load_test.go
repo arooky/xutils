@@ -108,7 +108,7 @@ func TestScanReportShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := Scan(p, nil, f)
+	out := Scan([]string{p}, nil, f)
 	if out.ExitCode != ExitOK || out.Report == nil {
 		t.Fatalf("%+v", out)
 	}
@@ -120,5 +120,66 @@ func TestScanReportShape(t *testing.T) {
 	}
 	if out.Report.Events == nil {
 		t.Fatal("events 不应为 nil")
+	}
+	if out.Report.Path != p || len(out.Report.Paths) != 1 || out.Report.Paths[0] != p {
+		t.Fatalf("paths=%+v", out.Report)
+	}
+	if out.Report.Events[0].Path != p {
+		t.Fatalf("event.path=%q", out.Report.Events[0].Path)
+	}
+}
+
+func TestScanSingleFileKeepsOrder(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "out-of-order.log")
+	body := "2026-07-27T18:00:00Z INFO later\n2026-07-27T17:00:00Z INFO earlier\n"
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := Scan([]string{p}, nil, Filter{})
+	if out.ExitCode != ExitOK || out.Report == nil || out.Report.Matched != 2 {
+		t.Fatalf("%+v", out)
+	}
+	if out.Report.Events[0].Message != "later" || out.Report.Events[1].Message != "earlier" {
+		t.Fatalf("单文件不得按时间重排：%+v", out.Report.Events)
+	}
+}
+
+func TestScanMergeByTimestamp(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "app.log")
+	worker := filepath.Join(dir, "worker.log")
+	if err := os.WriteFile(app, []byte("2026-07-27T17:10:00+08:00 INFO started\n2026-07-27T17:30:00+08:00 ERROR boom\nplain line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(worker, []byte("2026-07-27T17:20:00+08:00 INFO worker up\n2026-07-27T17:20:00+08:00 INFO worker same\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := Scan([]string{app, worker}, nil, Filter{})
+	if out.ExitCode != ExitOK || out.Report == nil {
+		t.Fatalf("%+v", out)
+	}
+	if out.Report.Scanned != 5 || out.Report.Matched != 5 {
+		t.Fatalf("%+v", out.Report)
+	}
+	got := make([]string, 0, len(out.Report.Events))
+	for _, ev := range out.Report.Events {
+		got = append(got, ev.Message+"@"+filepath.Base(ev.Path))
+	}
+	want := []string{"started@app.log", "worker up@worker.log", "worker same@worker.log", "boom@app.log", "plain line@app.log"}
+	if strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("合并序 got=%v want=%v", got, want)
+	}
+}
+
+func TestScanFailFastMissing(t *testing.T) {
+	dir := t.TempDir()
+	ok := filepath.Join(dir, "ok.log")
+	if err := os.WriteFile(ok, []byte("INFO hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := Scan([]string{ok, filepath.Join(dir, "missing.log")}, nil, Filter{})
+	if out.ExitCode != ExitNotFound || out.Report != nil || out.Err == nil || out.Err.Code != CodeNotFound {
+		t.Fatalf("%+v", out)
 	}
 }

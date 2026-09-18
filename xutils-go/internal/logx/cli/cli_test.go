@@ -30,6 +30,7 @@ func TestHelpAndVersion(t *testing.T) {
 	for _, s := range []string{
 		"logx samples/fixtures/logx/app.log",
 		"logx --level error --json samples/fixtures/logx/app.log",
+		"logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log",
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -37,7 +38,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "logx 0.1.0" {
+	if exit != 0 || strings.TrimSpace(out) != "logx 0.2.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -50,7 +51,8 @@ func TestUsageErrors(t *testing.T) {
 		errc string
 	}{
 		{"missing args", []string{}, core.ExitUsage, core.CodeUsageError},
-		{"extra args", []string{"a.log", "b.log"}, core.ExitUsage, core.CodeUsageError},
+		{"mix dash", []string{"-", "a.log"}, core.ExitUsage, core.CodeUsageError},
+		{"two dashes", []string{"-", "-"}, core.ExitUsage, core.CodeUsageError},
 		{"unknown flag", []string{"--nope", "a.log"}, core.ExitUsage, core.CodeUsageError},
 		{"empty path", []string{"   "}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad level", []string{"--level", "nope", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
@@ -99,7 +101,7 @@ func TestJSONAndHumanFromFile(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.1.0" {
+	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.2.0" {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result == nil || env.Result.Matched != 1 || env.Result.Level == nil || *env.Result.Level != "error" {
@@ -107,6 +109,9 @@ func TestJSONAndHumanFromFile(t *testing.T) {
 	}
 	if env.Result.Events[0].Message != "connection refused" {
 		t.Fatalf("%+v", env.Result.Events)
+	}
+	if env.Result.Events[0].Path != p || len(env.Result.Paths) != 1 || env.Result.Paths[0] != p {
+		t.Fatalf("path 字段：%+v", env.Result)
 	}
 }
 
@@ -173,6 +178,47 @@ func TestStdinDash(t *testing.T) {
 	}
 	if env.Result == nil || env.Result.Path != "-" || env.Result.Matched != 1 {
 		t.Fatalf("%+v", env.Result)
+	}
+	if env.Result.Events[0].Path != "-" || len(env.Result.Paths) != 1 || env.Result.Paths[0] != "-" {
+		t.Fatalf("stdin path：%+v", env.Result)
+	}
+}
+
+func TestMultiFileMergeJSONAndHuman(t *testing.T) {
+	dir := t.TempDir()
+	app := filepath.Join(dir, "app.log")
+	worker := filepath.Join(dir, "worker.log")
+	if err := os.WriteFile(app, []byte("2026-07-27T17:10:00+08:00 INFO started\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(worker, []byte("2026-07-27T17:20:00+08:00 INFO worker up\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, errb, exit := runCLI("--json", app, worker)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || env.Result.Matched != 2 {
+		t.Fatalf("%+v", env.Result)
+	}
+	if env.Result.Events[0].Message != "started" || env.Result.Events[1].Message != "worker up" {
+		t.Fatalf("合并序 %+v", env.Result.Events)
+	}
+	if env.Result.Events[0].Path != app || env.Result.Events[1].Path != worker {
+		t.Fatalf("events.path %+v", env.Result.Events)
+	}
+
+	out, errb, exit = runCLI(app, worker)
+	if exit != 0 {
+		t.Fatalf("human exit=%d err=%q", exit, errb)
+	}
+	if !strings.Contains(out, app+"\t") || !strings.Contains(out, worker+"\t") {
+		t.Fatalf("多文件人类轨应带 path 列：%q", out)
 	}
 }
 

@@ -53,7 +53,7 @@ func Run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
 
-	outcome := core.Scan(rest[0], stdin, filter)
+	outcome := core.Scan(rest, stdin, filter)
 	if outcome.ExitCode != core.ExitOK {
 		return emitFatal(stdout, stderr, opts, outcome.Err, outcome.ExitCode)
 	}
@@ -116,17 +116,23 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 			Message: "需要 <file>（例如：logx samples/fixtures/logx/app.log）",
 		}, core.ExitUsage), true
 	}
-	if len(rest) > 1 {
+	dashCount := 0
+	for _, p := range rest {
+		if p == "-" {
+			dashCount++
+		}
+		if strings.TrimSpace(p) == "" {
+			return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeInvalidInput,
+				Message: "路径为空",
+			}, core.ExitInvalidInput), true
+		}
+	}
+	if dashCount > 0 && (len(rest) != 1 || dashCount != 1) {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
-			Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " ")),
+			Message: "要么全是路径，要么单独一个 -，禁止混用",
 		}, core.ExitUsage), true
-	}
-	if strings.TrimSpace(rest[0]) == "" {
-		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
-			Code:    core.CodeInvalidInput,
-			Message: "路径为空",
-		}, core.ExitInvalidInput), true
 	}
 	return opts, rest, 0, false
 }

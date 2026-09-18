@@ -26,6 +26,18 @@ func TestFormatResultTimelineAndQuiet(t *testing.T) {
 	if q != "started\nplain" {
 		t.Fatalf("quiet=%q", q)
 	}
+
+	multi := &core.LogReport{
+		Paths: []string{"a.log", "b.log"},
+		Events: []core.Event{
+			{Path: "a.log", Timestamp: &ts, Level: core.LevelInfo, Message: "started"},
+			{Path: "b.log", Timestamp: nil, Level: core.LevelUnknown, Message: "plain"},
+		},
+	}
+	m := FormatResult(multi, false)
+	if !strings.Contains(m, "a.log\t"+ts+"\tinfo\tstarted") {
+		t.Fatalf("多文件人类轨应带 path：%q", m)
+	}
 }
 
 func TestColorizeNoColorPreservesText(t *testing.T) {
@@ -39,8 +51,8 @@ func TestColorizeNoColorPreservesText(t *testing.T) {
 
 func TestFormatSummaryAndFilter(t *testing.T) {
 	lvl := "error"
-	rep := &core.LogReport{Path: "app.log", Scanned: 6, Matched: 2, Level: &lvl}
-	if got := FormatSummary(rep); !strings.Contains(got, "scanned=6") || !strings.Contains(got, "matched=2") {
+	rep := &core.LogReport{Path: "app.log", Paths: []string{"app.log"}, Scanned: 6, Matched: 2, Level: &lvl}
+	if got := FormatSummary(rep); !strings.Contains(got, "scanned=6") || !strings.Contains(got, "matched=2") || !strings.Contains(got, "paths=app.log") {
 		t.Fatalf("%q", got)
 	}
 	if got := FormatFilter(rep); !strings.Contains(got, "level=error") {

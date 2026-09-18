@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -84,22 +85,55 @@ func exitFor(err *Error) int {
 	}
 }
 
-// Scan 读盘、抽事件、过滤，组装 Outcome。
-func Scan(path string, stdin io.Reader, filter Filter) Outcome {
-	content, display, errObj := Load(path, stdin)
-	if errObj != nil {
-		return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+// Scan 读盘、抽事件、过滤，组装 Outcome。paths 长度 ≥1；N=1 保持文件序，N≥2 按时间戳合并。
+func Scan(paths []string, stdin io.Reader, filter Filter) Outcome {
+	if len(paths) == 0 {
+		return Outcome{
+			ExitCode: ExitUsage,
+			Err:      &Error{Code: CodeUsageError, Message: "需要 <file>"},
+		}
 	}
-	events := Extract(content)
-	matched := Apply(events, filter)
+	displays := make([]string, 0, len(paths))
+	scanned := 0
+	matched := []Event{}
+	for i, path := range paths {
+		content, display, errObj := Load(path, stdin)
+		if errObj != nil {
+			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+		}
+		displays = append(displays, display)
+		events := Extract(content)
+		for j := range events {
+			events[j].Path = display
+			events[j].FileIndex = i
+		}
+		scanned += len(events)
+		matched = append(matched, Apply(events, filter)...)
+	}
 	if matched == nil {
 		matched = []Event{}
+	}
+	if len(paths) > 1 {
+		sort.SliceStable(matched, func(i, j int) bool {
+			a, b := matched[i], matched[j]
+			if a.HasTime != b.HasTime {
+				return a.HasTime
+			}
+			if a.HasTime && b.HasTime && !a.Instant.Equal(b.Instant) {
+				return a.Instant.Before(b.Instant)
+			}
+			if a.FileIndex != b.FileIndex {
+				return a.FileIndex < b.FileIndex
+			}
+			return a.Line < b.Line
+		})
 	}
 	return Outcome{
 		ExitCode: ExitOK,
 		Report: &LogReport{
-			Path:    display,
-			Scanned: len(events),
+			Path:    displays[0],
+			Paths:   displays,
+			Scanned: scanned,
 			Matched: len(matched),
 			Level:   filter.levelJSON(),
 			Since:   filter.sinceJSON(),
