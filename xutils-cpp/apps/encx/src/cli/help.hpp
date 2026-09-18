@@ -23,6 +23,9 @@ inline constexpr std::string_view kExampleFindJson =
 inline constexpr std::string_view kExampleInspectControls =
     "encx inspect --control-characters samples/fixtures/tree/src/main.cpp";
 
+inline constexpr std::string_view kExampleFindExclude =
+    "encx find --exclude \"*.bin\" samples/fixtures/tree";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   encx inspect samples/fixtures/tree/src/main.cpp
@@ -31,6 +34,7 @@ inline constexpr std::string_view kHelpFooter = R"(
   encx find samples/fixtures/tree
   encx find --json --not utf-8 samples/fixtures/tree/src/main.cpp
   encx inspect --control-characters samples/fixtures/tree/src/main.cpp
+  encx find --exclude "*.bin" samples/fixtures/tree
 
 退出码：
   0 成功

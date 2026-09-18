@@ -44,6 +44,7 @@ struct Report {
     bool dry_run = false;
     std::optional<std::string> not_encoding;
     int match_count = 0;
+    std::optional<std::vector<std::string>> exclude;
 };
 
 struct RenderOptions {

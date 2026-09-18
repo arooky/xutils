@@ -2522,7 +2522,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.3\.0' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.4\.0' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -2538,6 +2538,22 @@ if ($needEncx) {
         -CliArgs @('find', $Tree) `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
         -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
+
+    $encxExDir = Join-Path ([System.IO.Path]::GetTempPath()) ("encx-smoke-ex-" + [guid]::NewGuid().ToString('N'))
+    try {
+        New-Item -ItemType Directory -Path $encxExDir | Out-Null
+        Set-Content -LiteralPath (Join-Path $encxExDir 'keep.txt') -Value "ok`n" -Encoding utf8NoBOM
+        [System.IO.File]::WriteAllBytes((Join-Path $encxExDir 'noise.bin'), [byte[]](0x68, 0x69, 0x00))
+        Invoke-Case -Name 'find --exclude 跳过 .bin' -Exe $Encx -Expect 0 `
+            -CliArgs @('find', '--exclude', '*.bin', $encxExDir) `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
+    }
+    finally {
+        if (Test-Path -LiteralPath $encxExDir) {
+            Remove-Item -LiteralPath $encxExDir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 
     $encxCtrlTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("encx-smoke-ctrl-" + [guid]::NewGuid().ToString('N') + ".bin")
     try {

@@ -208,15 +208,18 @@ void write_report(std::ostream& out, std::ostream& err, const Report& report, co
             } else {
                 result = nlohmann::json{{"files", std::move(files)}};
             }
+            if (report.exclude) {
+                result["exclude"] = *report.exclude;
+            }
         }
-        if (report.exit_code == 2 && report.files.empty()) {
+        if ((report.exit_code == 2 || report.exit_code == 3) && report.files.empty()) {
             result = nullptr;
         }
         dump(out, envelope(report.command, report.exit_code == 0, result, report.error));
         return;
     }
 
-    if (report.exit_code == 2 && report.files.empty()) {
+    if ((report.exit_code == 2 || report.exit_code == 3) && report.files.empty()) {
         if (report.error) {
             err << "encx: " << report.error->message << '\n';
         }

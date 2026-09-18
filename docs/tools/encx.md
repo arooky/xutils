@@ -1,8 +1,8 @@
 # encx — 文本编码与换行检查/转换
 
-> 状态：v0.3 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.3.0 · 日期：2026-09-18
+> 状态：v0.4 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.4.0 · 日期：2026-09-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> v0.1 落地 **inspect + 有限 convert/newline**。v0.2 把 `find --not utf-8` 升格为定稿。v0.3 把 `inspect --control-characters` 从 §10 升格为本版定稿：报告 C0/C1/DEL 控制字符（不含 TAB/LF/CR）。不做 stdin 过滤器、gb18030、`--backup`、`--exclude`。
+> v0.1 落地 **inspect + 有限 convert/newline**。v0.2 把 `find --not utf-8` 升格为定稿。v0.3 把 `inspect --control-characters` 升格为定稿。v0.4 把 `--exclude <glob>` 从 §10 升格为本版定稿：inspect / find / convert / newline 递归时，相对用户给出的顶层路径（分隔符归一为 `/`）匹配则跳过。不做 stdin 过滤器、gb18030、`--backup`。
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已覆盖 encx（§9.2）。vcpkg 追加 libiconv（仅 GBK）。
 
 ## 1. 一句话定位
@@ -11,7 +11,7 @@ encx 检查文本文件的编码、BOM 与换行，并在白名单内做编码�
 
 核心边界（防止功能膨胀）：
 
-- 只做「编码/BOM/换行的检查 + 有限转码 + 换行统一 + 非 utf-8 扫描 + inspect 控制字符报告」，不做完整 iconv、不按哈希核对、不看文件头猜类型（hashx / headx，§6）。
+- 只做「编码/BOM/换行的检查 + 有限转码 + 换行统一 + 非 utf-8 扫描 + inspect 控制字符报告 + 递归 `--exclude`」，不做完整 iconv、不按哈希核对、不看文件头猜类型（hashx / headx，§6）。
 - 编码白名单：`utf-8` · `utf-8-bom` · `utf-16le` · `utf-16be` · `gbk`。不开放任意编码名、`//TRANSLIT`、latin-1 / gb18030 / shift-jis。
 - 检测确定性：BOM → UTF-16 启发式 → NUL 则 binary → 严格 UTF-8 → 合法 GBK → `unknown`。不引入 uchardet / ICU。
 - `convert` 不统一换行；`newline` 编码感知（解码后改换行再按原编码+BOM 写回），禁止对 UTF-16 做 naive 字节替换。
@@ -20,7 +20,7 @@ encx 检查文本文件的编码、BOM 与换行，并在白名单内做编码�
 ## 2. 命令面
 
 ```
-encx <subcommand> [options] <path>...
+encx <subcommand> [options] [--exclude <glob>]... <path>...
 ```
 
 入口形态论证（conventions §1.1）：encx 包含多个独立操作（检查、扫描非 utf-8、转码、统一换行），子命令是动词、参数是名词。若做成平坦式，必然出现 `--convert` / `--newline` / `--find` 等互斥动作型选项。故采用**子命令式**。
@@ -36,10 +36,11 @@ JSON envelope 的 `command` 为子命令名（`inspect` / `find` / `convert` / `
 | v0.1（已发布） | `inspect` `convert` `newline`；白名单五编码；`--dry-run`；目录递归；双轨输出 | 最小可用集 |
 | v0.1.1（已发布补丁） | `utf-16le`/`utf-16be` 写回无 BOM（BOM 仅作 detect 信号）；`convert`/`newline` 遇 `-` 在写盘前退出 2 | 不扩命令面；对齐已有标签 `encx-v0.1.1`（本版不覆盖） |
 | v0.2（已发布） | `find [--not utf-8]`：只读列出编码不是无 BOM `utf-8` 的文件；默认递归目录 | 已发布 `encx-v0.2.0`（本版不覆盖） |
-| **v0.3（本版）** | `inspect --control-characters`：报告 C0/C1/DEL 控制字符（不含 TAB/LF/CR）；人类轨与 JSON 同源（count + 是否含控制字符） | 本文档定稿范围 |
-| v0.4+（扩展，仅记录不实现） | stdin 过滤器、gb18030、备份、`--exclude` | 见 §10 |
+| v0.3（已发布） | `inspect --control-characters`：报告 C0/C1/DEL 控制字符（不含 TAB/LF/CR） | 已发布 `encx-v0.3.0`（本版不覆盖） |
+| **v0.4（本版）** | 可重复 `--exclude <glob>`：inspect / find / convert / newline 递归时，相对顶层路径匹配则跳过 | 本文档定稿范围 |
+| v0.5+（扩展，仅记录不实现） | stdin 过滤器、gb18030、备份 | 见 §10 |
 
-v0.3 兼容：不加 `--control-characters` 时，inspect/find/convert/newline 的 JSON 形状、退出码与人类轨（除 envelope `version` 升为 `0.3.0`）与 v0.2 一致。保留 v0.1 / v0.1.1 / v0.2 测试。`utf-16le`/`utf-16be` 写回仍不写 BOM。
+v0.4 兼容：不加 `--exclude` 时，inspect/find/convert/newline 的 JSON 形状、退出码与人类轨（除 envelope `version` 升为 `0.4.0`）与 v0.3 一致。保留 v0.1 / v0.1.1 / v0.2 / v0.3 测试。`utf-16le`/`utf-16be` 写回仍不写 BOM。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -49,8 +50,9 @@ v0.3 兼容：不加 `--control-characters` 时，inspect/find/convert/newline �
 | `-q, --quiet` | 只输出结果本身：`inspect` 每文件一行 `path encoding newline`；`find` 每命中一行路径；`convert`/`newline` 只打印发生（或 dry-run 将发生）变更的路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 size / 检测备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀人类轨 Encoding/Newline 标签，无色时键名与取值仍在 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.3.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.4.0` |
 | `--dry-run` | **仅 `convert` / `newline`**：报告将改哪些文件，不写盘。`inspect` / `find` 只读，不提供本 flag |
+| `--exclude <glob>` | **v0.4**。可重复。inspect / find / convert / newline 递归时排除匹配 glob 的子路径（§2.8）。缺省不排除。空模式或非法 glob → **3**。缺值 → **2**。无短 flag |
 
 ### 2.2 编码名
 
@@ -69,9 +71,9 @@ Canonical（JSON 与 `--from`/`--to`/`--not` 输出一律小写）：
 
 `utf-8` 与 `utf-8-bom` **严格区分**（`--expect-encoding` 与 `find --not` 亦然）。
 
-### 2.3 `inspect <path>... [--control-characters]` — 报告编码与换行
+### 2.3 `inspect <path>... [--control-characters] [--exclude <glob>]...` — 报告编码与换行
 
-对每个路径：普通文件直接检查；目录递归普通文件（**不跟随**目录符号链接 / junction，对齐 hashx `manifest`）；文件符号链接跟随目标。
+对每个路径：普通文件直接检查；目录递归普通文件（**不跟随**目录符号链接 / junction，对齐 hashx `manifest`）；文件符号链接跟随目标。递归时 `--exclude` 命中则跳过（§2.8）。扫描根自身（含作为顶层给出的单文件、以及 `inspect -` 的 stdin）不参与 glob。
 
 ```bash
 encx inspect samples/fixtures/tree/src/main.cpp
@@ -134,7 +136,7 @@ encx inspect --control-characters samples/fixtures/tree/src/main.cpp
 # → 退出码 0
 ```
 
-### 2.4 `convert <path>... --to <encoding> [--from auto|<encoding>] [--dry-run]` — 转码并写回
+### 2.4 `convert <path>... --to <encoding> [--from auto|<encoding>] [--dry-run] [--exclude <glob>]...` — 转码并写回
 
 将文本转为 `--to` 指定白名单编码。默认 `--from auto`。缺 `--to` → **2**。
 
@@ -148,13 +150,14 @@ encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --dr
 
 - 无 `--dry-run`：就地改写（同目录临时文件再 replace；失败删除临时文件，不留半截目标）
 - 有 `--dry-run`：只报告，字节与 mtime 不变
+- 递归时 `--exclude` 命中的文件不转码、不出现在 `files[]`（§2.8）
 - 转码按 Unicode 码位，**不**改换行序列
 - 输出字节与输入完全相同 → `changed=false`，不写盘，退出 **0**
 - `--from auto` 且检测为 binary / unknown：该参数是**文件** → 条目 **3** `binary_file` / `unsupported_encoding`；该文件来自**目录遍历** → 跳过、警告、最终 **1**
 - `--from` 显式指定：按该编码解码，失败 → **3** `decode_error`（目录内同为该条目失败，continue）
 - 已是目标编码但 BOM/字节不同（例如 utf-8 → utf-8-bom）→ `changed=true`
 
-### 2.5 `newline <path>... --to <lf|crlf|cr> [--from auto|<encoding>] [--dry-run]` — 统一换行
+### 2.5 `newline <path>... --to <lf|crlf|cr> [--from auto|<encoding>] [--dry-run] [--exclude <glob>]...` — 统一换行
 
 解码后替换已有换行序列，再按**原编码 + 原 BOM 策略**写回。缺 `--to` → **2**。`--to` 只接受 `lf` / `crlf` / `cr`。
 
@@ -168,12 +171,13 @@ encx newline samples/fixtures/tree/src/main.cpp --to crlf --dry-run
 
 - 不在文件末尾凭空增减换行（只改已出现的 `\r\n`/`\n`/`\r`）
 - 已是目标换行 → `changed=false`，不写盘
+- 递归时 `--exclude` 命中的文件不改写、不出现在 `files[]`（§2.8）
 - binary / unknown 策略同 `convert`
 - UTF-16 必须走解码路径，禁止把 `0A` 当 LF 字节替换
 
-### 2.6 `find <path>... [--not utf-8]` — 列出非 utf-8（无 BOM）文件
+### 2.6 `find <path>... [--not utf-8] [--exclude <glob>]...` — 列出非 utf-8（无 BOM）文件
 
-只读扫描。普通文件直接检测；目录**默认递归**普通文件（不跟随目录符号链接 / junction，与 `inspect` 相同）。检测顺序同 §2.3。
+只读扫描。普通文件直接检测；目录**默认递归**普通文件（不跟随目录符号链接 / junction，与 `inspect` 相同）。检测顺序同 §2.3。递归时 `--exclude` 命中则不列入结果、不计入 `match_count`（§2.8）。
 
 `--not` 默认 `utf-8`。v0.2 **仅**接受 canonical `utf-8`（含别名 `utf8` / `UTF-8`）。其它白名单名（含 `utf-8-bom`）或非法名 → 退出码 **2**。
 
@@ -196,7 +200,7 @@ encx find samples/fixtures/tree
 
 - 零个路径 → 用法错误 **2**（不隐式 `.`，不隐式 stdin）
 - `-`：本版不做 stdin；在进入 I/O 前退出 **2**（`usage_error`）
-- 不提供 `--dry-run`、`--exclude`、`--control-characters`
+- 不提供 `--dry-run`、`--control-characters`
 - 多路径 / 目录：**不 fail-fast**，最终退出码取最大值
 - 顶层不存在 **4**、无权限 **5**；空字符串路径 **3**
 - 目录链接跳过并 stderr 警告，计入 **1**（`partial_failure`）
@@ -207,13 +211,28 @@ encx find samples/fixtures/tree
 
 ### 2.7 stdin
 
-| 场景 | v0.3 |
+| 场景 | v0.4 |
 |------|------|
 | `inspect -` | ✅ 检查 stdin 全部字节（`--control-characters` 同样作用于已读字节） |
 | `find` / `convert` / `newline` 的 `-` | ❌ 不做（find 列出文件路径；convert/newline 避免与就地写回语义冲突。stdout 过滤器仍非本版） |
 | 从 stdin **逐行读路径** | ❌ 不做 |
 
-### 2.8 示例即契约（`--help` 内嵌，每条都有对应测试）
+### 2.8 `--exclude <glob>` — 递归排除（v0.4）
+
+四个子命令共用。口径对齐 emptyx / recentx 的 `path.Match` 语义（文档语义，**不复制源码**，不抽 `libs/`）：
+
+- **匹配算法**：相对用户给出的**该次顶层路径**的相对路径与 pattern 都先把 `\` 归一为 `/`，再按 Go `path.Match`（`*` / `?` 不跨 `/`；`\\` 为转义；零新依赖）。
+- **层级穿透**：对相对路径与裸文件名各匹配一次（OR），以支持 `--exclude "build"` 命中任意深度下的 `build`，以及 `--exclude "*.bin"` 命中 `noise.bin` / `nested/noise.bin`。
+- **命中行为**：命中文件不列入结果、不读内容、不转码/不改换行；命中目录则不下钻。排除是过滤，不是错误，不产生新退出码。
+- **根自身**：扫描根不参与 glob（避免把用户明确给出的顶层路径静默丢掉）。顶层单文件即使 basename 命中 pattern 仍处理。`inspect -` 的 stdin 不走 glob。
+- **大小写**：一律 **case-sensitive**（即便 Windows 文件系统不敏感）。`--exclude "*.BIN"` 不匹配 `noise.bin`。有显式测试。
+- **多次指定**：`--exclude` 可重复，逻辑 OR。
+- **JSON**：未指定时 **不输出** `exclude` 键（与 v0.3 同形）；指定时 `result.exclude` 为调用方给出的 pattern 数组（原样字面量）。
+- **校验**：空模式或非法 glob（如未闭合 `[`）→ `error.code="invalid_exclude"`，退出码 **3**（进入 I/O 前，`result=null`）。缺值 → 退出码 **2**。
+
+缺省无排除，与 v0.3 兼容。
+
+### 2.9 示例即契约（`--help` 内嵌，每条都有对应测试）
 
 路径使用仓库夹具 `samples/fixtures/tree`（`samples/generate.ps1` 幂等生成）。`src/main.cpp` 为 UTF-8 无 BOM、LF。**convert / newline 示例必须带 `--dry-run`**，不改夹具。编码往返、「命中非 utf-8」、含 NUL/ESC 的控制字符用例用测试/smoke 临时文件，**不改** `samples/generate.ps1`（NUL 不得进入 `tree/`，否则破坏 find 夹具全 utf-8）。
 
@@ -265,6 +284,14 @@ encx inspect --control-characters samples/fixtures/tree/src/main.cpp
 # → 退出码 0
 ```
 
+示例 7 — find 排除扩展名（夹具无 `.bin`，排除后仍无命中）：
+
+```bash
+encx find --exclude "*.bin" samples/fixtures/tree
+# → stdout 空
+# → 退出码 0
+```
+
 ## 3. 退出码表
 
 退出码语义严格继承 conventions §2，本表只填 encx 触发场景。
@@ -273,16 +300,16 @@ encx inspect --control-characters samples/fixtures/tree/src/main.cpp
 |--------|------|----------------|
 | 0 | 成功 | inspect 全部成功（含 expect 匹配；含 `--control-characters` 报出控制字符）；find 扫描完成且无非 utf-8 命中；convert/newline 全部写完或已是目标或 dry-run 报告成功 |
 | 1 | 一般性失败 / 结果为否 | find 发现至少 1 个非 utf-8；`--expect-*` 不匹配；目录遍历跳过（目录链接、内部 binary）；批次部分失败 |
-| 2 | 用法错误 | 未知子命令/flag、缺路径、缺 `--to`、非法编码名/换行名、`find --not` 不是 utf-8、`find`/`convert`/`newline` 使用 `-` |
-| 3 | 输入无效 | 空路径；单文件 binary/unknown 无法转；显式 `--from` 解码失败 |
+| 2 | 用法错误 | 未知子命令/flag、缺路径、缺 `--to`、非法编码名/换行名、`find --not` 不是 utf-8、`find`/`convert`/`newline` 使用 `-`、`--exclude` 缺值 |
+| 3 | 输入无效 | 空路径；单文件 binary/unknown 无法转；显式 `--from` 解码失败；`--exclude` 空模式或 glob 语法非法 |
 | 4 | 资源不存在 | 顶层路径不存在 |
 | 5 | 权限不足 | 顶层路径无权限 |
 | 10-63 | 工具自定义 | 暂无占用 |
-| 124 | 超时 | 预留（v0.3 不会出现） |
+| 124 | 超时 | 预留（v0.4 不会出现） |
 
-v0.3 实际可能出现的退出码：**0、1、2、3、4、5**。`--control-characters` 不新增退出码。
+v0.4 实际可能出现的退出码：**0、1、2、3、4、5**。命中 `--exclude` 本身不新增退出码。`--control-characters` 不新增退出码。
 
-报错策略：多路径 continue，最终取最大退出码。用法错误（2）在 I/O 前，`result=null`。
+报错策略：多路径 continue，最终取最大退出码。用法错误（2）与 `--exclude` 非法（3）在 I/O 前，`result=null`。
 
 Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKIP 并注明；Unix 用 `chmod` / `filesystem::permissions`。不为该夹具单开范围。
 
@@ -293,7 +320,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 ```json
 {
   "tool": "encx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "inspect",
   "ok": true,
   "result": { "files": [] },
@@ -301,7 +328,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 }
 ```
 
-出错（退出码 2）形状：`result=null`，`error.code="usage_error"`。部分失败或 find 有命中时 `ok=false` 且保留 `result`。
+出错（退出码 2）形状：`result=null`，`error.code="usage_error"`。`--exclude` 空/非法（退出码 3）形状：`result=null`，`error.code="invalid_exclude"`。部分失败或 find 有命中时 `ok=false` 且保留 `result`。
 
 ### 4.2 各子命令 result schema
 
@@ -323,7 +350,9 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 
 不加 `--control-characters` 时 **不输出** 这两键（v0.2 JSON 形状）。失败条目省略这两键。
 
-**`find`**：`result.not`（string，canonical，v0.2 起恒为 `utf-8`）+ `match_count`（integer，仅计编码命中，不含 I/O 失败）+ `files[]`（字段同 inspect **不含**控制字符键）。`files` 只含命中与失败条目。命中条目 `ok=true`。
+未指定 `--exclude` 时 **不输出** `exclude` 键。指定时各子命令的 `result` 增加 `exclude`（string[]，调用方字面量）。
+
+**`find`**：`result.not`（string，canonical，v0.2 起恒为 `utf-8`）+ `match_count`（integer，仅计编码命中，不含 I/O 失败、不含被 `--exclude` 跳过的文件）+ `files[]`（字段同 inspect **不含**控制字符键）。`files` 只含命中与失败条目。命中条目 `ok=true`。
 
 **`convert`**：`result.dry_run`（bool）+ `files[]`：`path`、`ok`、`encoding_from`、`encoding_to`、`changed`、`error`。
 
@@ -331,12 +360,13 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 
 ### 4.3 错误码（error.code）
 
-`usage_error` · `invalid_input` · `not_found` · `permission_denied` · `decode_error` · `unsupported_encoding` · `binary_file` · `expect_mismatch` · `not_utf8` · `partial_failure` · `io_error`
+`usage_error` · `invalid_input` · `invalid_exclude` · `not_found` · `permission_denied` · `decode_error` · `unsupported_encoding` · `binary_file` · `expect_mismatch` · `not_utf8` · `partial_failure` · `io_error`
 
 | code | 退出码 | 场景 |
 |------|--------|------|
-| `usage_error` | 2 | 非法 flag/参数组合、缺 `--to`、`find --not` 非 utf-8、`find`/`convert`/`newline` 接到 `-` |
+| `usage_error` | 2 | 非法 flag/参数组合、缺 `--to`、`find --not` 非 utf-8、`find`/`convert`/`newline` 接到 `-`、`--exclude` 缺值 |
 | `invalid_input` | 3 | 空路径 |
+| `invalid_exclude` | 3 | `--exclude` 空模式或 glob 语法非法 |
 | `not_found` | 4 | 顶层不存在 |
 | `permission_denied` | 5 | 顶层无权限 |
 | `decode_error` | 3 | 按指定/检测编码解码失败 |
@@ -354,13 +384,13 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 - 始终按**二进制**读写；Windows 不得用文本模式 ifstream（避免擅自改换行）。
 - 文件内容**不是**「一律当 UTF-8」：encx 显式声明处理其它编码（conventions §4 例外）。
 - GBK 仅经 libiconv 的 `GBK` 名，不暴露其它 iconv 编码。
-- Linux/macOS：v0.3 在 win-x64 实跑；其它平台交叉编译成功 ≠ 运行验证通过。
+- Linux/macOS：v0.4 在 win-x64 实跑；其它平台交叉编译成功 ≠ 运行验证通过。
 
 ## 6. 非目标
 
 - ❌ 完整 iconv（任意编码名、`//TRANSLIT`、latin-1 / gb18030 / shift-jis 等）
 - ❌ 哈希/清单/核对（hashx）；文件头魔数（headx）；体积统计（sizex）
-- ❌ `--backup`、glob / `--exclude`
+- ❌ `--backup`、完整 `.gitignore` / `**` glob
 - ❌ `find --not` 对其它编码（仅 utf-8）；`find` / `convert` / `newline` 的 `--control-characters`
 - ❌ `convert`/`newline`/`find` 的 stdin 过滤器
 - ❌ 抽取 `xutils-cpp/libs/`（会改 hashx/headx；本版禁止碰已发布工具）
@@ -379,8 +409,8 @@ xutils-cpp/
 │  ├─ CMakeLists.txt           # find_package(Iconv) 仅此处
 │  └─ src/
 │     ├─ main.cpp
-│     ├─ cli/                  # CLI11 子命令、find、--dry-run、帮助示例
-│     ├─ core/                 # 检测、UTF 编解码、换行、GBK、写回、控制字符计数；禁 CLI11
+│     ├─ cli/                  # CLI11 子命令、find、--dry-run、--exclude、帮助示例
+│     ├─ core/                 # 检测、UTF 编解码、换行、GBK、写回、控制字符计数、path.Match 排除；禁 CLI11
 │     └─ output/               # 双轨；nlohmann-json 只出现在本层
 └─ tests/encx/
 ```
@@ -412,12 +442,13 @@ xutils-cpp/
 - GBK「中文」往返（libiconv）
 - 含 NUL → binary
 - 控制字符：TAB/LF/CR 不计；ESC / DEL / C1（U+0080）计入；UTF-8 续字节不当 C1
+- `--exclude`：`path.Match` 大小写敏感；相对路径与裸名；空/非法 pattern；根自身不匹配
 
 ### 8.2 命令级 golden
 
-保留 v0.1 / v0.2 全部命令级用例，并追加：
+保留 v0.1 / v0.2 / v0.3 全部命令级用例，并追加：
 
-- §2.8 六条示例逐条对应；convert/newline dry-run 后夹具字节不变
+- §2.9 七条示例逐条对应；convert/newline dry-run 后夹具字节不变
 - `inspect --control-characters` 夹具 main.cpp → `Control chars: 0`、JSON `has_control_characters=false` 且 `control_character_count=0`；不加 flag 时 JSON 无这两键
 - 临时文件含 ESC（仍为 utf-8）→ count=1、encoding=utf-8、退出 0
 - 临时文件含 NUL+ESC → encoding 为 binary，count≥2、退出 0
@@ -432,17 +463,23 @@ xutils-cpp/
 - Unix：顶层无权限 → 5；Windows 造不出则 SKIP 并注明
 - `--help` 示例字符串与测试一一对应
 - Windows `/` 与 `\` 打开同一文件 encoding 相同（inspect 与 find）
+- 临时树含 utf-8 与 `.bin`：`find` 命中 `.bin` 退出 1；`--exclude "*.bin"` 跳过并退出 0；`--exclude "*.BIN"` 大小写敏感仍命中
+- 空 `--exclude` / 非法 `[` → 退出 3、`invalid_exclude`；缺值 → 2
+- 扫描根自身不因 glob 被跳过；命中目录不下钻
+- convert `--dry-run --exclude` 不列出被跳过文件
+- 未指定 `--exclude` 时 JSON 无 `exclude` 键；指定时为 pattern 数组
+- 文件系统是 I/O：排除用例用临时目录实建树
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；`-V`、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。
+`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；`-V` 期望 0.4.0、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`encx.exe` / `encx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `encx 0.3.0`。独立附注标签 `encx-v0.3.0`（不覆盖 `encx-v0.1.1` / `encx-v0.2.0`）。
+- `-V/--version` 输出 `encx 0.4.0`。独立附注标签 `encx-v0.4.0`（不覆盖 `encx-v0.2.0` / `encx-v0.3.0`）。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -454,12 +491,12 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | `--control-characters` 实现与测试；版本 0.3.0 |
+| `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | `--exclude` 实现与测试；版本 0.4.0 |
 | `xutils-cpp/CMakeLists.txt` | 不改（v0.1 已 add_subdirectory） |
 | `xutils-cpp/vcpkg.json` | 不改 |
 | `.github/workflows/release-cpp.yml` | 不改（`encx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | 追加 NUL/ESC 临时夹具 + `--control-characters`；`-V` 期望改为 0.3.0 |
-| `README.md` | 目录表 encx 行升到 v0.3.0 |
+| `scripts/smoke.ps1` | 追加 `find --exclude` 跳过某扩展名；`-V` 期望改为 0.4.0 |
+| `README.md` | 目录表 encx 行升到 v0.4.0 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、hashx/headx 源码 | 不碰 |
@@ -472,5 +509,4 @@ xutils-cpp/
 | `find --not` 其它编码 | 反选 utf-8-bom / gbk 等 | 按需 |
 | gb18030 / latin-1 | 扩大白名单，仍非完整 iconv | 按需 |
 | `--backup` | 写回前留 `.bak` | 按需 |
-| `--exclude` / glob | 目录过滤 | 按需 |
 | man / completion | 对齐 pathx | 按需 |

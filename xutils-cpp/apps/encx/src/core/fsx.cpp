@@ -1,4 +1,5 @@
 #include "fsx.hpp"
+#include "glob.hpp"
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -171,7 +172,7 @@ std::string join_display(std::string_view root_arg, std::string_view rel) {
     return root + "/" + std::string(rel);
 }
 
-ListResult list_targets(std::string_view path_utf8) {
+ListResult list_targets(std::string_view path_utf8, std::span<const std::string> exclude) {
     ListResult out;
     auto info = inspect_path(path_utf8);
     if (info.kind == PathKind::Empty || info.kind == PathKind::Missing || info.kind == PathKind::Permission) {
@@ -227,8 +228,11 @@ ListResult list_targets(std::string_view path_utf8) {
                 continue;
             }
             const auto& p = it->path();
+            const auto rel = generic_relative_utf8(p, root_path);
+            if (path_excluded(rel, exclude)) {
+                continue;
+            }
             if (is_directory_link(p)) {
-                const auto rel = generic_relative_utf8(p, root_path);
                 out.skip_messages.push_back("跳过目录链接（不跟随）：" + rel);
                 out.walk_exit = std::max(out.walk_exit, kExitNo);
                 continue;
@@ -236,7 +240,6 @@ ListResult list_targets(std::string_view path_utf8) {
             std::error_code st_ec;
             const auto entry_st = it->symlink_status(st_ec);
             if (st_ec == std::errc::permission_denied || st_ec == std::errc::operation_not_permitted) {
-                const auto rel = generic_relative_utf8(p, root_path);
                 out.skip_messages.push_back("权限不足：" + rel);
                 out.walk_exit = std::max(out.walk_exit, kExitNo);
                 continue;
@@ -248,7 +251,6 @@ ListResult list_targets(std::string_view path_utf8) {
             if (!(std::filesystem::is_regular_file(entry_st) || std::filesystem::is_symlink(entry_st))) {
                 continue;
             }
-            const auto rel = generic_relative_utf8(p, root_path);
             ListedFile f;
             f.display = join_display(path_utf8, rel);
             f.open_utf8 = path_to_utf8(p);

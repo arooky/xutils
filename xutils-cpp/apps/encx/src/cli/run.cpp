@@ -88,6 +88,7 @@ int run(int argc, char** argv) {
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
+    std::vector<std::string> exclude;
 
     std::vector<std::string> inspect_paths;
     std::string expect_encoding;
@@ -98,6 +99,9 @@ int run(int argc, char** argv) {
     auto* expect_enc_opt = inspect->add_option("--expect-encoding", expect_encoding, "期望编码（检查）");
     auto* expect_nl_opt = inspect->add_option("--expect-newline", expect_newline, "期望换行（检查）");
     inspect->add_flag("--control-characters", inspect_controls, "报告 C0/C1/DEL 控制字符（不含 TAB/LF/CR）");
+    inspect->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     inspect->callback([&]() {
         command = "inspect";
         std::optional<std::string> enc;
@@ -108,7 +112,7 @@ int run(int argc, char** argv) {
         if (expect_nl_opt->count() > 0) {
             nl = expect_newline;
         }
-        auto report = exec_inspect(opts, inspect_paths, enc, nl, inspect_controls);
+        auto report = exec_inspect(opts, inspect_paths, enc, nl, inspect_controls, exclude);
         output::write_report(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });
@@ -118,9 +122,12 @@ int run(int argc, char** argv) {
     auto* find = app.add_subcommand("find", "列出编码不是 utf-8（无 BOM）的文件");
     find->add_option("paths", find_paths, "文件或目录路径");
     find->add_option("--not", find_not, "反选编码（v0.2 仅 utf-8）");
+    find->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     find->callback([&]() {
         command = "find";
-        auto report = exec_find(opts, find_paths, find_not);
+        auto report = exec_find(opts, find_paths, find_not, exclude);
         output::write_report(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });
@@ -134,9 +141,12 @@ int run(int argc, char** argv) {
     convert->add_option("--from", convert_from, "源编码（默认 auto）");
     convert->add_option("--to", convert_to, "目标编码")->required();
     convert->add_flag("--dry-run", convert_dry, "只报告，不写盘");
+    convert->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     convert->callback([&]() {
         command = "convert";
-        auto report = exec_convert(opts, convert_paths, convert_from, convert_to, convert_dry);
+        auto report = exec_convert(opts, convert_paths, convert_from, convert_to, convert_dry, exclude);
         output::write_report(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });
@@ -150,9 +160,12 @@ int run(int argc, char** argv) {
     newline->add_option("--from", newline_from, "源编码（默认 auto）");
     newline->add_option("--to", newline_to, "目标换行 lf|crlf|cr")->required();
     newline->add_flag("--dry-run", newline_dry, "只报告，不写盘");
+    newline->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     newline->callback([&]() {
         command = "newline";
-        auto report = exec_newline(opts, newline_paths, newline_from, newline_to, newline_dry);
+        auto report = exec_newline(opts, newline_paths, newline_from, newline_to, newline_dry, exclude);
         output::write_report(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });

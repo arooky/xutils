@@ -240,13 +240,13 @@ constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.3.0") {
+TEST_CASE("encx -V 输出 encx 0.4.0") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.3.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.4.0") != std::string::npos);
 }
 
-TEST_CASE("--help 含 §2.8 示例与退出码") {
+TEST_CASE("--help 含 §2.9 示例与退出码") {
     const auto r = run_encx({"--help"});
     CHECK(r.exit_code == 0);
     CHECK(r.out.find(std::string(encx::cli::kExampleInspect)) != std::string::npos);
@@ -255,6 +255,7 @@ TEST_CASE("--help 含 §2.8 示例与退出码") {
     CHECK(r.out.find(std::string(encx::cli::kExampleFind)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleFindJson)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleInspectControls)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleFindExclude)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -324,7 +325,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -457,7 +458,7 @@ TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["command"] == "find");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["not"] == "utf-8");
@@ -654,7 +655,7 @@ TEST_CASE("inspect --control-characters --json 夹具无控制字符") {
     const auto r = run_encx({"inspect", "--json", "--control-characters", kMainRel});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["result"]["files"][0]["has_control_characters"] == false);
     CHECK(j["result"]["files"][0]["control_character_count"] == 0);
 }
@@ -753,4 +754,150 @@ TEST_CASE("inspect --control-characters DEL 计 1") {
 TEST_CASE("find --control-characters → 退出码 2") {
     const auto r = run_encx({"find", "--control-characters", kMainRel});
     CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("§2.9 示例 7：find --exclude *.bin 夹具树") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"find", "--exclude", "*.bin", "samples/fixtures/tree"});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).empty());
+}
+
+TEST_CASE("未指定 --exclude 时 JSON 无 exclude 键") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"inspect", "--json", kMainRel});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK_FALSE(j["result"].contains("exclude"));
+}
+
+TEST_CASE("空 --exclude 退出 3 invalid_exclude") {
+    const auto r = run_encx({"find", "--json", "--exclude", "", kMainRel});
+    CHECK(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["result"].is_null());
+    CHECK(j["error"]["code"] == "invalid_exclude");
+}
+
+TEST_CASE("非法 glob --exclude 退出 3") {
+    const auto r = run_encx({"inspect", "--json", "--exclude", "[", kMainRel});
+    CHECK(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["error"]["code"] == "invalid_exclude");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("--exclude 缺值退出 2") {
+    const auto r = run_encx({"find", "--exclude"});
+    CHECK(r.exit_code == 2);
+}
+
+TEST_CASE("find --exclude *.bin 跳过非 utf-8 扩展名") {
+    const auto root = std::filesystem::temp_directory_path() / "encx-v04-exclude-bin";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root / "nested");
+    {
+        std::ofstream keep(root / "keep.txt", std::ios::binary);
+        keep << "hello\n";
+        std::ofstream noise(root / "noise.bin", std::ios::binary);
+        const char raw[] = {'h', 'i', '\0'};
+        noise.write(raw, 3);
+        std::ofstream nested(root / "nested" / "deep.bin", std::ios::binary);
+        nested.write(raw, 3);
+    }
+    const auto hit = run_encx({"find", "--json", root.string()});
+    CHECK(hit.exit_code == 1);
+    const auto hitj = nlohmann::json::parse(strip_cr(hit.out));
+    CHECK(hitj["result"]["match_count"] == 2);
+
+    const auto skip = run_encx({"find", "--json", "--exclude", "*.bin", root.string()});
+    CHECK(skip.exit_code == 0);
+    const auto skipj = nlohmann::json::parse(strip_cr(skip.out));
+    CHECK(skipj["result"]["match_count"] == 0);
+    CHECK(skipj["result"]["files"].empty());
+    CHECK(skipj["result"]["exclude"] == nlohmann::json::array({"*.bin"}));
+
+    const auto cs = run_encx({"find", "--exclude", "*.BIN", root.string()});
+    CHECK(cs.exit_code == 1);
+
+    std::filesystem::remove_all(root, ec);
+}
+
+TEST_CASE("扫描根自身不参与 glob") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v04-root.bin";
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        const char raw[] = {'h', 'i', '\0'};
+        out.write(raw, 3);
+    }
+    const auto r = run_encx({"find", "--json", "--exclude", "*.bin", tmp.string()});
+    CHECK(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["match_count"] == 1);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("命中目录不下钻") {
+    const auto root = std::filesystem::temp_directory_path() / "encx-v04-skipdir";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root / "build");
+    {
+        std::ofstream keep(root / "keep.txt", std::ios::binary);
+        keep << "ok\n";
+        std::ofstream hidden(root / "build" / "secret.bin", std::ios::binary);
+        const char raw[] = {'h', 'i', '\0'};
+        hidden.write(raw, 3);
+    }
+    const auto r = run_encx({"find", "--json", "--exclude", "build", root.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["match_count"] == 0);
+    std::filesystem::remove_all(root, ec);
+}
+
+TEST_CASE("convert --dry-run --exclude 不列出被跳过文件") {
+    const auto root = std::filesystem::temp_directory_path() / "encx-v04-convert-ex";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root);
+    {
+        std::ofstream keep(root / "keep.txt", std::ios::binary);
+        keep << "hello\n";
+        std::ofstream skip(root / "skip.tmp", std::ios::binary);
+        skip << "world\n";
+    }
+    const auto r = run_encx(
+        {"convert", "--json", "--dry-run", "--from", "utf-8", "--to", "utf-8-bom", "--exclude", "*.tmp", root.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    REQUIRE(j["result"]["files"].size() == 1);
+    CHECK(j["result"]["files"][0]["path"].get<std::string>().find("keep.txt") != std::string::npos);
+    CHECK(j["result"]["exclude"] == nlohmann::json::array({"*.tmp"}));
+    std::filesystem::remove_all(root, ec);
+}
+
+TEST_CASE("inspect --exclude 多模式 OR") {
+    const auto root = std::filesystem::temp_directory_path() / "encx-v04-or";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root);
+    {
+        std::ofstream a(root / "a.txt", std::ios::binary);
+        a << "a\n";
+        std::ofstream b(root / "b.tmp", std::ios::binary);
+        b << "b\n";
+        std::ofstream c(root / "c.bin", std::ios::binary);
+        c << "c\n";
+    }
+    const auto r =
+        run_encx({"inspect", "--json", "--exclude", "*.tmp", "--exclude", "*.bin", root.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    REQUIRE(j["result"]["files"].size() == 1);
+    CHECK(j["result"]["files"][0]["path"].get<std::string>().find("a.txt") != std::string::npos);
+    std::filesystem::remove_all(root, ec);
 }

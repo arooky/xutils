@@ -51,7 +51,7 @@ struct ListResult {
     bool failed_top = false;
 };
 
-ListResult list_targets(std::string_view path_utf8);
+ListResult list_targets(std::string_view path_utf8, std::span<const std::string> exclude = {});
 
 struct ReadResult {
     bool ok = false;

@@ -3,6 +3,7 @@
 #include "core/encoding.hpp"
 #include "core/exit_codes.hpp"
 #include "core/fsx.hpp"
+#include "core/glob.hpp"
 
 #include <algorithm>
 #include <iostream>
@@ -43,6 +44,21 @@ void set_top_error_if_needed(output::Report& report) {
     } else if (last_fail && last_fail->error) {
         report.error = last_fail->error;
     }
+}
+
+bool apply_exclude(output::Report& report, const std::vector<std::string>& exclude) {
+    for (const auto& p : exclude) {
+        const auto msg = core::validate_exclude_pattern(p);
+        if (!msg.empty()) {
+            report.exit_code = core::kExitInvalid;
+            report.error = output::ErrorInfo{"invalid_exclude", msg};
+            return false;
+        }
+    }
+    if (!exclude.empty()) {
+        report.exclude = exclude;
+    }
+    return true;
 }
 
 output::FileReport fail_file(std::string path, std::string code, std::string message, int exit_code) {
@@ -144,7 +160,8 @@ bool resolve_from(const core::DetectResult& d, const std::optional<Encoding>& fr
 
 output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths,
                             const std::optional<std::string>& expect_encoding,
-                            const std::optional<std::string>& expect_newline, bool control_characters) {
+                            const std::optional<std::string>& expect_newline, bool control_characters,
+                            const std::vector<std::string>& exclude) {
     output::Report report;
     report.command = "inspect";
     if (paths.empty()) {
@@ -162,6 +179,9 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
         report.error = output::ErrorInfo{"usage_error", "非法换行名：" + *expect_newline};
         return report;
     }
+    if (!apply_exclude(report, exclude)) {
+        return report;
+    }
 
     for (const auto& p : paths) {
         if (p == "-") {
@@ -171,7 +191,7 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
             report.files.push_back(std::move(f));
             continue;
         }
-        auto listed = core::list_targets(p);
+        auto listed = core::list_targets(p, exclude);
         if (listed.failed_top) {
             auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
             bump(report, f.exit_code);
@@ -203,7 +223,7 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
 }
 
 output::Report exec_convert(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths, std::string from,
-                            std::string to, bool dry_run) {
+                            std::string to, bool dry_run, const std::vector<std::string>& exclude) {
     output::Report report;
     report.command = "convert";
     report.dry_run = dry_run;
@@ -236,9 +256,12 @@ output::Report exec_convert(const GlobalOptions& /*opts*/, const std::vector<std
             return report;
         }
     }
+    if (!apply_exclude(report, exclude)) {
+        return report;
+    }
 
     for (const auto& p : paths) {
-        auto listed = core::list_targets(p);
+        auto listed = core::list_targets(p, exclude);
         if (listed.failed_top) {
             auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
             bump(report, f.exit_code);
@@ -307,7 +330,7 @@ output::Report exec_convert(const GlobalOptions& /*opts*/, const std::vector<std
 }
 
 output::Report exec_newline(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths, std::string from,
-                            std::string to, bool dry_run) {
+                            std::string to, bool dry_run, const std::vector<std::string>& exclude) {
     output::Report report;
     report.command = "newline";
     report.dry_run = dry_run;
@@ -340,9 +363,12 @@ output::Report exec_newline(const GlobalOptions& /*opts*/, const std::vector<std
             return report;
         }
     }
+    if (!apply_exclude(report, exclude)) {
+        return report;
+    }
 
     for (const auto& p : paths) {
-        auto listed = core::list_targets(p);
+        auto listed = core::list_targets(p, exclude);
         if (listed.failed_top) {
             auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
             bump(report, f.exit_code);
@@ -414,7 +440,7 @@ output::Report exec_newline(const GlobalOptions& /*opts*/, const std::vector<std
 }
 
 output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths,
-                         std::string not_encoding) {
+                         std::string not_encoding, const std::vector<std::string>& exclude) {
     output::Report report;
     report.command = "find";
     const auto parsed = core::parse_encoding(not_encoding);
@@ -437,9 +463,12 @@ output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::s
             return report;
         }
     }
+    if (!apply_exclude(report, exclude)) {
+        return report;
+    }
 
     for (const auto& p : paths) {
-        auto listed = core::list_targets(p);
+        auto listed = core::list_targets(p, exclude);
         if (listed.failed_top) {
             auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
             bump(report, f.exit_code);
