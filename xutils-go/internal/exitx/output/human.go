@@ -98,6 +98,7 @@ func FormatResult(report *core.ExplainReport, quiet bool) string {
 	writeDomain("POSIX/shell:", core.DomainPOSIX)
 	writeDomain("Windows Win32:", core.DomainWin32)
 	writeDomain("Windows NTSTATUS:", core.DomainNTStatus)
+	writeDomain("errno:", core.DomainErrno)
 
 	if len(report.Matches) == 0 {
 		b.WriteString("\n\n未收录的常见码。")

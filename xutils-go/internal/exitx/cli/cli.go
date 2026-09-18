@@ -24,6 +24,7 @@ type Options struct {
 	NoColor bool
 	Help    bool
 	Version bool
+	Domain  []string
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -45,7 +46,12 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
 
-	outcome := core.Explain(rest[0])
+	domains, errObj := core.ParseDomainTokens(opts.Domain)
+	if errObj != nil {
+		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+	}
+
+	outcome := core.ExplainWithDomains(rest[0], domains)
 	if outcome.ExitCode != core.ExitOK {
 		return emitFatal(stdout, stderr, opts, outcome.Err, outcome.ExitCode)
 	}
@@ -72,6 +78,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个符号名）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
+	fs.StringArrayVar(&opts.Domain, "domain", nil, "只列出指定域（posix / win32 / ntstatus / errno；可重复）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 

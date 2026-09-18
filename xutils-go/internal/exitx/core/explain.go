@@ -2,20 +2,27 @@ package core
 
 import "fmt"
 
-// Explain 解析字面量并查表。解析失败退出 3；成功（含未收录）退出 0。
+// Explain 解析字面量并查表（全部命中域）。解析失败退出 3；成功（含未收录）退出 0。
 func Explain(raw string) Outcome {
+	return ExplainWithDomains(raw, nil)
+}
+
+// ExplainWithDomains 与 Explain 相同，但只保留 domains 中的命中。
+// domains 为 nil/空表示不过滤（与 v0.1 兼容）。调用方须先 ParseDomainTokens。
+func ExplainWithDomains(raw string, domains []string) Outcome {
 	bits, input, errObj := Parse(raw)
 	if errObj != nil {
 		return Outcome{ExitCode: ExitInvalidInput, Err: errObj}
 	}
 	return Outcome{
 		ExitCode: ExitOK,
-		Report:   Lookup(input, bits),
+		Report:   Lookup(input, bits, domains),
 	}
 }
 
 // Lookup 按位模式匹配常见表（设计文档 §2.2）。稳定序 posix → win32 → ntstatus。
-func Lookup(input string, bits uint32) *ExplainReport {
+// domains 为 nil/空表示不过滤。
+func Lookup(input string, bits uint32, domains []string) *ExplainReport {
 	matches := make([]Match, 0, 4)
 	matches = append(matches, posixMatches(bits)...)
 	matches = append(matches, catalogMatches(bits, DomainWin32)...)
@@ -23,7 +30,7 @@ func Lookup(input string, bits uint32) *ExplainReport {
 	return &ExplainReport{
 		Input:   input,
 		Value:   ValueOf(bits),
-		Matches: matches,
+		Matches: filterMatches(matches, domains),
 	}
 }
 

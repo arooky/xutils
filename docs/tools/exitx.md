@@ -1,31 +1,31 @@
 # exitx — 退出码解释器
 
-> 状态：v0.1 已发布 · 技术栈：Go · 版本目标：0.1.0
+> 状态：v0.2 本版定稿 · 技术栈：Go · 版本目标：0.2.0 · 日期：2026-09-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 负责人：xutils-go 线 · 日期：2026-09-17
-> exitx 是 Go 项目（`xutils-go/`）的第七个工具，与 waitx / retryx / sizex / portcheck / dnsx / emptyx 同线。落地路径：`cmd/exitx` + `internal/exitx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。
+> 分期依据：v0.1 已发布（解释一个码，同时列出所有命中域）。v0.2 只做 **`--domain posix|win32|ntstatus|errno`**（可重复）。缺省仍列出全部命中，与 v0.1 兼容。未知 domain → 退出码 **3**。不做 `exitx last`、`exitx run --`、sqlite 域、HRESULT 百科。
+> exitx 是 Go 项目（`xutils-go/`）的第七个工具，与 waitx / retryx / sizex / portcheck / dnsx / emptyx 同线。落地路径：`cmd/exitx` + `internal/exitx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `exitx-v*` 已覆盖。
 
 ## 1. 一句话定位
 
-exitx 解释用户给出的**一个**退出码/状态码（十进制或 `0x` 十六进制）：常见 POSIX/shell 与一小撮常见 Windows NTSTATUS/Win32；**不是 winerror.h 百科全书**，默认不修改系统状态。
+exitx 解释用户给出的**一个**退出码/状态码（十进制或 `0x` 十六进制）：常见 POSIX/shell 与一小撮常见 Windows NTSTATUS/Win32；**不是 winerror.h 百科全书**，默认不修改系统状态。v0.2 起可用 `--domain` 只列出指定域。
 
 核心边界（防止功能膨胀）：
 
 - 只做「把这一串数字翻译成已知含义」，不执行命令、不读 `$LASTEXITCODE`、不连数据库。
-- v0.1 只收录**常见** POSIX/shell 码与一小撮 Win32 / NTSTATUS；未收录仍算成功解释（给出进制换算，`matches` 可为空）。
+- v0.1 只收录**常见** POSIX/shell 码与一小撮 Win32 / NTSTATUS；未收录仍算成功解释（给出进制换算，`matches` 可为空）。本版不扩表。
 - 输入必须由用户显式给出；不做 `exitx last`、不做 `exitx run --`、不做 sqlite 域。
 - 查表是纯函数；与 I/O 无关。跨平台差异只在输入字面量（`0x`/`0X`、有符号十进制）上有显式用例。
 
-### 1.1 与 retryx / waitx / timex 的分界
+### 1.1 与 retryx / waitx / timex / runx 的分界
 
-| | exitx | retryx | waitx / timex |
-|--|-------|--------|----------------|
-| 动作 | 解释一个已有的码 | 按退出码重试命令 | 等待 / 计时命令 |
-| 输入 | 数字字面量 | `-- command` | `-- command` 或条件 |
-| 退出码 0 | **成功解释**（与被解释的码是否为 0 无关） | 被包命令最终成功 | 条件成立 / 计时完成 |
-| 不做什么 | 不跑程序 | 不解释码的含义 | 不解释码的含义 |
+| | exitx | retryx | waitx / timex | runx |
+|--|-------|--------|----------------|------|
+| 动作 | 解释一个已有的码 | 按退出码重试命令 | 等待 / 计时命令 | 跑命令 |
+| 输入 | 数字字面量 | `-- command` | `-- command` 或条件 | `-- command` |
+| 退出码 0 | **成功解释**（与被解释的码是否为 0 无关） | 被包命令最终成功 | 条件成立 / 计时完成 | 被包命令成功 |
+| 不做什么 | 不跑程序 | 不解释码的含义 | 不解释码的含义 | 不解释码的含义 |
 
-脚本里「这个 127 / `0xC0000005` 是什么意思」用 exitx；「失败了再跑」用 retryx。
+脚本里「这个 127 / `0xC0000005` 是什么意思」用 exitx；「失败了再跑」用 retryx；「去跑命令」用 runx / retryx。不得把 exitx 做成 runner。
 
 ### 1.2 对标与取舍
 
@@ -35,7 +35,7 @@ exitx 解释用户给出的**一个**退出码/状态码（十进制或 `0x` 十
 | Win32 `net helpmsg` / `FormatMessage` | 把码变成一句话 | 一小撮最常见 Win32（含 cmd 9009） | 调用系统 `net helpmsg`、整份 winerror.h |
 | NTSTATUS 头文件 | `0xC0000005` 等 | 一小撮崩溃/拒绝访问常见码 | 全量 ntstatus.h、HRESULT 百科 |
 
-入口形态（conventions §1.1）：只有一个核心动作——「解释这一个码」，故 **平坦式**（无子命令）。`<code>` 是名词参数。
+入口形态（conventions §1.1）：只有一个核心动作——「解释这一个码」，故 **平坦式**（无子命令）。`<code>` 是名词参数；`--domain` 是修饰。
 
 ## 2. 命令面
 
@@ -54,8 +54,11 @@ exitx [选项] <code>
 
 | 阶段 | 能力 | 说明 |
 |------|------|------|
-| **v0.1（第一版）** | 解释一个码；十进制/`0x` 十六进制；有符号/无符号换算；POSIX/shell + 一小撮 Win32/NTSTATUS；JSON 机器轨 | 最小可用集 |
-| v0.2+（仅记录不实现） | `exitx last`、`exitx run --`、`--domain posix\|win32\|ntstatus\|errno`、sqlite 域、HRESULT 百科 | 见 §6 |
+| v0.1（已发布） | 解释一个码；十进制/`0x` 十六进制；有符号/无符号换算；POSIX/shell + 一小撮 Win32/NTSTATUS；JSON 机器轨；同时列出所有命中域 | 最小可用集；已实现、合入 master 并以 `exitx-v0.1.0` 打标签发布 |
+| **v0.2（本版）** | `--domain posix\|win32\|ntstatus\|errno`：可重复；缺省仍列出全部命中 | 本文档定稿范围；不传 `--domain` 时匹配与列出行为与 v0.1 相同（envelope `version` 升为 `0.2.0`，不新增 result 字段）。未知 domain → 退出码 3。本版不扩常见表、不收录 errno 条目 |
+| v0.3+（扩展，仅记录不实现） | `exitx last`、`exitx run --`、sqlite 域、HRESULT 百科、errno 全家桶 | 见 §6 |
+
+v0.2 兼容说明：不传 `--domain` 时，解析规则、稳定域序、人类轨值块+按域列出、`-q` 每行一个 name、JSON `result` 字段集合与 v0.1 相同。`--domain` 只过滤 `matches`，不改查表本身。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -67,12 +70,28 @@ exitx [选项] <code>
 | `-q, --quiet` | 只输出结果本身：stdout 每行一个 `name`（无匹配则为 `unknown`）；抑制 stderr 详细信息；**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 向 **stderr** 输出解析摘要（输入、位模式、匹配数）；`-vv` 追加每条匹配的 domain/name |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
+| `--domain <token>` | 只列出指定域（§2.1.1） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `exitx 0.1.0` |
+| `-V, --version` | 版本，输出 `exitx 0.2.0` |
 
 **不提供 `--dry-run`**：exitx 默认不修改系统状态，解释是纯查表；`--dry-run` 无意义、不实现。
 
-v0.1 **无工具专有选项**（无 `--domain`）。
+### 2.1.1 `--domain`（v0.2）
+
+取值只能是小写 `posix`、`win32`、`ntstatus`、`errno`（与 JSON `matches[].domain` 相同）。**不是** `POSIX`、`Win32`、`NTSTATUS`、`Errno`。
+
+- 可重复：`--domain posix --domain win32`
+- 重复 token 去重（并集）：`--domain posix --domain posix` 等于只开 `posix`
+- **缺省**（未出现 `--domain`）等于列出全部命中域，与 v0.1 兼容
+- **不**把逗号当分隔：`--domain posix,win32` 是未知 token
+- 未知 token（`foo`、`POSIX`、`sqlite`、`hresult`）、空白 token（`--domain ""`）→ `error.code="invalid_input"`，退出码 **3**
+- `--domain` 缺值 → pflag 用法错误，退出码 **2**
+
+`errno` 是合法过滤域，但本版**不收录 errno 表**（errno 全家桶仍是非目标）。`--domain errno` 在现有表下 `matches` 为 `[]`，仍退出 **0**。
+
+过滤发生在查表之后：先按 §2.2 得到全部命中，再只保留选中域。`matches` 稳定序仍是 **posix → win32 → ntstatus**（与 flag 书写顺序无关；本版无 errno 命中）。`--domain posix` 把 Win32/NTSTATUS 滤掉后若 `matches` 为空，仍为 **0**。`--verbose` 的 `matches=` 计数与结果轨一致（已过滤）。
+
+本版 **不** 在 result 中新增 `domains` 字段。
 
 ### 2.2 解析与匹配规则
 
@@ -89,9 +108,10 @@ v0.1 **无工具专有选项**（无 `--domain`）。
 - **posix**：仅当位模式 ≤ 255。命中常见表则给出名字；`129–159`（`128+n`，n=1..31）未在表中时合成为 `SIG*`（信号名未知则 `signal_<n>`）。`128` 本身按 bash「无效的 exit 参数」收录，**不**合成 signal 0。
 - **win32**：仅命中 v0.1 小表（含 cmd.exe 惯例 **9009**，注明不是 winerror.h 官方码）。
 - **ntstatus**：仅命中 v0.1 小表（如 `0xC0000005`）。
-- 三域都未命中：**仍退出 0**，`matches` 为 `[]`，人类轨写明未收录。这不是失败，也**不**占用退出码 1。
+- **errno**：本版无条目。
+- 所选域都未命中：**仍退出 0**，`matches` 为 `[]`，人类轨写明未收录。这不是失败，也**不**占用退出码 1。
 
-v0.1 常见表（实现与测试锁死；扩表属 v0.2+）：
+v0.1 常见表（实现与测试锁死；本版不扩表）：
 
 POSIX/shell：`0` success、`1` general_error、`2` misuse_of_shell_builtin、`126` command_not_executable、`127` command_not_found、`128` invalid_exit_argument、`124` timeout、`130` SIGINT、`137` SIGKILL、`139` SIGSEGV、`143` SIGTERM、`255` out_of_range。
 
@@ -101,7 +121,7 @@ NTSTATUS：`0x00000000` STATUS_SUCCESS、`0xC0000001` STATUS_UNSUCCESSFUL、`0xC
 
 ### 2.3 stdin 批处理
 
-v0.1 **不支持** `-` 从 stdin 逐行读入。参数 `-` 按字面码处理（无法解析 → 退出码 3）。见 §6。
+v0.2 **不支持** `-` 从 stdin 逐行读入。参数 `-` 按字面码处理（无法解析 → 退出码 3）。见 §6。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -123,7 +143,15 @@ exitx --json 0xC0000005
 # → 退出码: 0
 ```
 
-被解释的码是 127 或 `0xC0000005` **不影响** exitx 自身退出码：成功解释一律为 **0**。
+示例 3 — 只看 POSIX/shell 域（码 `1` 缺省会同时命中 Win32）：
+
+```bash
+exitx --domain posix 1
+# → stdout: 值块 + POSIX/shell general_error（不含 Win32）
+# → 退出码: 0
+```
+
+被解释的码是 127 / `0xC0000005` / 1 **不影响** exitx 自身退出码：成功解释一律为 **0**。未知 `--domain`、逗号写法、大小写变体等分类用例用单测覆盖，不写入 `--help`。
 
 ## 3. 退出码表
 
@@ -131,21 +159,21 @@ exitx --json 0xC0000005
 
 **解释语义（写死）**：exitx 是查表翻译工具，不是检查器。
 
-- **成功解析并给出解释（含 matches 为空）→ 0**。`ok=true`。
+- **成功解析并给出解释（含 matches 为空，含 `--domain` 滤空）→ 0**。`ok=true`。
 - **不**用 1 表示「未收录」或「被解释的码非 0」。
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | 输入解析成功并完成解释（无论是否命中常见表） |
-| 1 | 一般性失败 / 结果为否 | v0.1 **不占用**（预留；不用 1 表示未收录） |
-| 2 | 用法错误 | 未知 flag、缺参数、多余参数 |
-| 3 | 输入无效 | 不是十进制 / `0x` 十六进制，或超出 32 位范围 |
-| 4 | 资源不存在 | v0.1 **不占用**（无文件系统查找） |
-| 5 | 权限不足 | v0.1 **不占用** |
+| 1 | 一般性失败 / 结果为否 | v0.2 **不占用**（预留；不用 1 表示未收录） |
+| 2 | 用法错误 | 未知 flag、缺参数、多余参数、`--domain` 缺值 |
+| 3 | 输入无效 | 不是十进制 / `0x` 十六进制，或超出 32 位范围；未知 `--domain` |
+| 4 | 资源不存在 | v0.2 **不占用**（无文件系统查找） |
+| 5 | 权限不足 | v0.2 **不占用** |
 | 10–63 | 工具自定义 | 暂无占用 |
-| 124 | 超时 | 预留（v0.1 无超时控制，不会出现） |
+| 124 | 超时 | 预留（v0.2 无超时控制，不会出现） |
 
-v0.1 实际可能出现的退出码：**0、2、3**。退出码 1 / 4 / 5 / 124 预留不出现。
+v0.2 实际可能出现的退出码：**0、2、3**。退出码 1 / 4 / 5 / 124 预留不出现。
 
 ## 4. JSON 输出
 
@@ -158,7 +186,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "exitx",
   "ok": true,
   "result": {
@@ -185,7 +213,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "command": "exitx",
   "ok": false,
   "result": null,
@@ -195,6 +223,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
   }
 }
 ```
+
+未知 domain（`exitx --json --domain sqlite 1`）：`ok=false`，`result` 为 `null`，`error.code` 为 `invalid_input`。
 
 用法错误：`result` 为 `null`，`error.code` 为 `usage_error`。
 
@@ -208,12 +238,12 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `value.unsigned` | number | 非空 | uint32 位模式 |
 | `value.signed` | number | 非空 | 同一位模式的 int32 |
 | `value.hex` | string | 非空 | `0x` + 大写十六进制（无多余前导零，至少一位） |
-| `matches` | object[] | 非空数组（可空元素） | 命中项；未收录时为 `[]` |
-| `matches[].domain` | string | 非空 | `posix` / `win32` / `ntstatus` |
+| `matches` | object[] | 非空数组（可空元素） | 命中项；未收录或被 `--domain` 滤空时为 `[]` |
+| `matches[].domain` | string | 非空 | `posix` / `win32` / `ntstatus`（`errno` 合法但本版无条目） |
 | `matches[].name` | string | 非空 | 符号名 |
 | `matches[].meaning` | string | 非空 | 一句中文说明 |
 
-无 `errno` / `sqlite` / `hresult` 字段。
+无顶层 `errno` / `sqlite` / `hresult` / `domains` 字段。
 
 ### 4.3 错误码（error.code）
 
@@ -221,8 +251,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 | error.code | 退出码 | 触发场景 |
 |------------|--------|----------|
-| `usage_error` | 2 | 未知 flag / 缺参数 / 多余参数 |
-| `invalid_input` | 3 | 字面量无法解析为 32 位状态码 |
+| `usage_error` | 2 | 未知 flag / 缺参数 / 多余参数 / `--domain` 缺值 |
+| `invalid_input` | 3 | 字面量无法解析为 32 位状态码；未知 `--domain` |
 
 ### 4.4 双轨输出
 
@@ -246,7 +276,7 @@ Windows NTSTATUS:
     进程试图读写无效内存。
 ```
 
-码 `1` 可同时列出 POSIX/shell 与 Windows Win32 两块。有匹配的域才输出对应块。
+码 `1` 缺省可同时列出 POSIX/shell 与 Windows Win32 两块。`--domain posix 1` 只输出 POSIX/shell 块。有匹配的域才输出对应块。
 
 ## 5. 平台与编码规则
 
@@ -259,12 +289,12 @@ Windows NTSTATUS:
 ## 6. 非目标
 
 - ❌ 不做 `exitx last`（不读 shell `$LASTEXITCODE` / `errorlevel`）。
-- ❌ 不做 `exitx run --`（不执行子进程再解释其退出码；那是 retryx / timex 的领域）。
+- ❌ 不做 `exitx run --`（不执行子进程再解释其退出码；那是 runx / retryx / timex 的领域）。
 - ❌ 不做 sqlite 域、errno 全家桶、HRESULT / winerror.h / ntstatus.h 百科全书。
-- ❌ 不做 `--domain` 过滤（v0.2+；v0.1 同时列出所有命中域）。
 - ❌ 不做调用系统 `net helpmsg` / `FormatMessage`（离线小表，结果确定）。
-- ❌ 不做 stdin 批处理、配置文件、man 页、shell 补全（v0.1 仅 `--help`）。
+- ❌ 不做 stdin 批处理、配置文件、man 页、shell 补全（v0.2 仅 `--help`）。
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`。
+- ❌ 本版不扩 POSIX/Win32/NTSTATUS 常见表，不收录 errno 条目。
 
 ## 7. 依赖评估
 
@@ -272,7 +302,7 @@ Windows NTSTATUS:
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck / dnsx / emptyx 同一解析器；Cobra 对平坦工具过重。**本阶段不改 go.mod**（无新 module） | N/A |
+| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数、`--domain` StringArray） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck / dnsx / emptyx 同一解析器；Cobra 对平坦工具过重。**本阶段不改 go.mod**（无新 module） | N/A |
 | `strconv` | 十进制 / 十六进制解析 | 标准库 | — | 32 位范围校验足够 | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 dnsx / emptyx | N/A |
 
@@ -280,21 +310,21 @@ Windows NTSTATUS:
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.1 | 说明 |
+| 文件 | v0.2 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | `-Tool` ValidateSet 增加 `exitx`；沿用 `Resolve-GoToolPath -Name exitx` |
-| `.github/workflows/release-go.yml` | 改 | 标签白名单增加 `exitx-v*`；构建路径沿用 `./cmd/${TOOL}` |
-| `README.md` | 改 | 工具状态表增加 exitx 行，并补上当前缺失的 diffline 行（目录登记，不改已发布工具行为） |
+| `scripts/smoke.ps1` | 改 | 追加 `--domain posix` 用例；`--version` 期望改为 `0.2.0`。|
+| `.github/workflows/release-go.yml` | 不改 | `exitx-v*` 已覆盖 |
+| `README.md` | 改 | 工具状态表 exitx 行升到 v0.2.0 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | 解释器无夹具依赖 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/exitx` |
 
-不改 sizex / emptyx / dnsx / waitx / retryx / portcheck / diffline 行为与 golden。
+不改 sizex / emptyx / dnsx / waitx / retryx / portcheck / recentx / diffline 行为与 golden。本版只改 exitx 段与 README 的 exitx 行。
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（改动范围见 §7.2）。
+C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（`exitx-v*` 已接入，本版不改 workflow）。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/exitx.exe ./cmd/exitx
@@ -307,8 +337,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/exitx     ./cmd/exitx
 | `win-x64` | `exitx.exe` |
 | `linux-x64` / `osx-arm64` | `exitx` |
 
-- 版本 `0.1.0`，独立附注标签 `exitx-v0.1.0`。
-- `-V/--version` 输出 `exitx 0.1.0`。
+- 版本 `0.2.0`，独立附注标签 `exitx-v0.2.0`。
+- `-V/--version` 输出 `exitx 0.2.0`。
 - 项目位置：`xutils-go/cmd/exitx/` + `xutils-go/internal/exitx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -316,6 +346,10 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/exitx     ./cmd/exitx
 
 - 分层对齐 dnsx / emptyx：`cli` 装配 pflag / 颜色 / 调度；`core` 做解析与查表并产出 `ExplainReport`；`output` 只渲染该 report。
 - 解析与查表纯函数化并单测：`127`、`0xC0000005` / `0XC0000005` / `-1073741819` / `3221225477` 同位、`1` 双域、`5` 仅 Win32、`9009`、未收录码退出 0、非法字面量退出 3。
+- `--domain` 解析为纯函数（`ParseDomainTokens`）并单测：缺省=全部命中、可重复去重、未知 token / `POSIX` / `sqlite` / 逗号写法 → 3、`--domain errno` 滤空仍 0、`--domain posix` 滤掉 Win32。
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
-- `--help` 两条示例均有对应测试。
+- `--help` 三条示例均有对应测试。
 - 跨平台显式用例：`0x`/`0X`、有符号十进制、`0127` 不当八进制、UTF-8 非法字面量。
+- 查表仍是纯函数；不把 `--domain` 过滤写成 I/O。
+
+本版只交付 §2.0「v0.2」行：`--domain posix|win32|ntstatus|errno`。`exitx last`、`exitx run --`、sqlite 域、HRESULT 百科、errno 全家桶不得以「顺便」名义进入本版。

@@ -8,7 +8,7 @@ import (
 )
 
 func TestFormatResultQuietAndUnknown(t *testing.T) {
-	r := core.Lookup("42", 42)
+	r := core.Lookup("42", 42, nil)
 	if got := FormatResult(r, true); got != "unknown" {
 		t.Fatalf("quiet unknown=%q", got)
 	}
@@ -19,7 +19,7 @@ func TestFormatResultQuietAndUnknown(t *testing.T) {
 }
 
 func TestFormatResult127(t *testing.T) {
-	r := core.Lookup("127", 127)
+	r := core.Lookup("127", 127, nil)
 	q := FormatResult(r, true)
 	if q != "command_not_found" {
 		t.Fatalf("quiet=%q", q)

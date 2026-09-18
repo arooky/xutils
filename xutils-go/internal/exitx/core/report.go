@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName    = "exitx"
-	Version     = "0.1.0"
+	Version     = "0.2.0"
 	CommandName = "exitx"
 )
 
@@ -24,6 +24,7 @@ const (
 	DomainPOSIX    = "posix"
 	DomainWin32    = "win32"
 	DomainNTStatus = "ntstatus"
+	DomainErrno    = "errno"
 )
 
 // ValueBits 是同一 32 位模式的三种写法（设计文档 §4.2）。

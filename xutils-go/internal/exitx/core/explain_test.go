@@ -109,6 +109,47 @@ func TestZeroHitsThreeDomains(t *testing.T) {
 	}
 }
 
+func TestExplainDomainPosixFiltersWin32(t *testing.T) {
+	o := ExplainWithDomains("1", []string{DomainPOSIX})
+	if o.ExitCode != ExitOK || o.Report == nil {
+		t.Fatalf("%+v", o)
+	}
+	if !hasMatch(o.Report, DomainPOSIX, "general_error") {
+		t.Fatalf("缺 posix：%+v", o.Report.Matches)
+	}
+	if hasMatch(o.Report, DomainWin32, "ERROR_INVALID_FUNCTION") {
+		t.Fatalf("不应含 win32：%+v", o.Report.Matches)
+	}
+	if len(o.Report.Matches) != 1 {
+		t.Fatalf("matches=%+v", o.Report.Matches)
+	}
+}
+
+func TestExplainDomainErrnoEmptyStillOK(t *testing.T) {
+	o := ExplainWithDomains("1", []string{DomainErrno})
+	if o.ExitCode != ExitOK || o.Report == nil || len(o.Report.Matches) != 0 {
+		t.Fatalf("%+v", o)
+	}
+}
+
+func TestExplainDomainRepeatableKeepsStableOrder(t *testing.T) {
+	o := ExplainWithDomains("1", []string{DomainWin32, DomainPOSIX})
+	if o.ExitCode != ExitOK {
+		t.Fatal(o.ExitCode)
+	}
+	if got := domains(o.Report); len(got) != 2 || got[0] != DomainPOSIX || got[1] != DomainWin32 {
+		t.Fatalf("域序应保持 posix→win32，得到 %v", got)
+	}
+}
+
+func TestExplainDefaultUnchangedWhenNoDomain(t *testing.T) {
+	all := Explain("1")
+	filteredNil := ExplainWithDomains("1", nil)
+	if len(all.Report.Matches) != len(filteredNil.Report.Matches) {
+		t.Fatalf("缺省与 nil 过滤应相同：%d vs %d", len(all.Report.Matches), len(filteredNil.Report.Matches))
+	}
+}
+
 func hasMatch(r *ExplainReport, domain, name string) bool {
 	if r == nil {
 		return false

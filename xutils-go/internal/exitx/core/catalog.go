@@ -1,6 +1,6 @@
 package core
 
-// catalogEntry 是 v0.1 离线小表的一行（设计文档 §2.2）。
+// catalogEntry 是离线小表的一行（设计文档 §2.2；v0.2 不扩表）。
 type catalogEntry struct {
 	bits    uint32
 	domain  string
