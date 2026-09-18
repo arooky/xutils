@@ -16,6 +16,41 @@ func runCLI(args ...string) (stdout, stderr string, exit int) {
 	return out.String(), errb.String(), exit
 }
 
+func decodeEnvelope(t *testing.T, out string) output.Envelope {
+	t.Helper()
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatalf("json: %v %s", err, out)
+	}
+	return env
+}
+
+func parseResult(t *testing.T, env output.Envelope) core.ParseReport {
+	t.Helper()
+	raw, err := json.Marshal(env.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r core.ParseReport
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func codecResult(t *testing.T, env output.Envelope) core.CodecReport {
+	t.Helper()
+	raw, err := json.Marshal(env.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r core.CodecReport
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func TestHelpAndVersion(t *testing.T) {
 	out, _, exit := runCLI("--help")
 	if exit != 0 {
@@ -24,6 +59,7 @@ func TestHelpAndVersion(t *testing.T) {
 	for _, s := range []string{
 		`urlx "https://user@example.com:8443/api?a=1#result"`,
 		`urlx --json "https://example.com/search?q=xutils"`,
+		`urlx encode "中文 文件.txt"`,
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -31,7 +67,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "urlx 0.1.0" {
+	if exit != 0 || strings.TrimSpace(out) != "urlx 0.2.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -42,13 +78,18 @@ func TestUsageErrors(t *testing.T) {
 		args []string
 		code int
 		errc string
+		cmd  string
 	}{
-		{"missing args", []string{}, core.ExitUsage, core.CodeUsageError},
-		{"extra args", []string{"https://example.com/", "extra"}, core.ExitUsage, core.CodeUsageError},
-		{"unknown flag", []string{"--nope", "https://example.com/"}, core.ExitUsage, core.CodeUsageError},
-		{"empty after trim", []string{"   "}, core.ExitInvalidInput, core.CodeInvalidInput},
-		{"malformed ipv6", []string{"http://["}, core.ExitInvalidInput, core.CodeInvalidInput},
-		{"whitespace host", []string{"http://ex ample.com"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"missing args", []string{}, core.ExitUsage, core.CodeUsageError, core.CommandName},
+		{"extra args", []string{"https://example.com/", "extra"}, core.ExitUsage, core.CodeUsageError, core.CommandName},
+		{"unknown flag", []string{"--nope", "https://example.com/"}, core.ExitUsage, core.CodeUsageError, core.CommandName},
+		{"empty after trim", []string{"   "}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandName},
+		{"malformed ipv6", []string{"http://["}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandName},
+		{"whitespace host", []string{"http://ex ample.com"}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandName},
+		{"encode missing", []string{"encode"}, core.ExitUsage, core.CodeUsageError, core.CommandEncode},
+		{"decode extra", []string{"decode", "a", "b"}, core.ExitUsage, core.CodeUsageError, core.CommandDecode},
+		{"encode empty", []string{"encode", ""}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandEncode},
+		{"decode bad percent", []string{"decode", "%ZZ"}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandDecode},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -57,12 +98,12 @@ func TestUsageErrors(t *testing.T) {
 			if exit != c.code {
 				t.Fatalf("exit=%d 期望 %d out=%s", exit, c.code, out)
 			}
-			var env output.Envelope
-			if err := json.Unmarshal([]byte(out), &env); err != nil {
-				t.Fatalf("json: %v %s", err, out)
-			}
+			env := decodeEnvelope(t, out)
 			if env.OK || env.Result != nil || env.Error == nil || env.Error.Code != c.errc {
 				t.Fatalf("envelope=%+v", env)
+			}
+			if env.Command != c.cmd {
+				t.Fatalf("command=%q 期望 %q", env.Command, c.cmd)
 			}
 		})
 	}
@@ -89,21 +130,93 @@ func TestJSONSuccess(t *testing.T) {
 	if exit != core.ExitOK {
 		t.Fatalf("exit=%d out=%s", exit, out)
 	}
-	var env output.Envelope
-	if err := json.Unmarshal([]byte(out), &env); err != nil {
-		t.Fatal(err)
-	}
+	env := decodeEnvelope(t, out)
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.1.0" {
+	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.2.0" {
 		t.Fatalf("header=%+v", env)
 	}
-	if env.Result.Host != "example.com" || env.Result.Path != "/search" {
-		t.Fatalf("result=%+v", env.Result)
+	r := parseResult(t, env)
+	if r.Host != "example.com" || r.Path != "/search" {
+		t.Fatalf("result=%+v", r)
 	}
-	if len(env.Result.Query) != 1 || env.Result.Query[0].Key != "q" || env.Result.Query[0].Value != "xutils" {
-		t.Fatalf("query=%+v", env.Result.Query)
+	if len(r.Query) != 1 || r.Query[0].Key != "q" || r.Query[0].Value != "xutils" {
+		t.Fatalf("query=%+v", r.Query)
+	}
+}
+
+func TestEncodeJSONAndHuman(t *testing.T) {
+	out, errb, exit := runCLI("encode", "中文 文件.txt")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q", exit, errb)
+	}
+	want := "%E4%B8%AD%E6%96%87%20%E6%96%87%E4%BB%B6.txt"
+	if strings.TrimSpace(out) != want {
+		t.Fatalf("human=%q", out)
+	}
+
+	jout, _, exit := runCLI("--json", "encode", "中文 文件.txt")
+	if exit != core.ExitOK {
+		t.Fatalf("json exit=%d %s", exit, jout)
+	}
+	env := decodeEnvelope(t, jout)
+	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.2.0" {
+		t.Fatalf("header=%+v", env)
+	}
+	c := codecResult(t, env)
+	if c.Input != "中文 文件.txt" || c.Output != want {
+		t.Fatalf("codec=%+v", c)
+	}
+}
+
+func TestDecodeJSON(t *testing.T) {
+	out, _, exit := runCLI("--json", "decode", "%E4%B8%AD%E6%96%87")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d %s", exit, out)
+	}
+	env := decodeEnvelope(t, out)
+	if env.Command != core.CommandDecode {
+		t.Fatalf("command=%q", env.Command)
+	}
+	c := codecResult(t, env)
+	if c.Output != "中文" {
+		t.Fatalf("codec=%+v", c)
+	}
+}
+
+func TestEncodeFlagsAfterVerb(t *testing.T) {
+	out, _, exit := runCLI("encode", "--json", "a b")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d %s", exit, out)
+	}
+	env := decodeEnvelope(t, out)
+	if env.Command != core.CommandEncode {
+		t.Fatalf("command=%q", env.Command)
+	}
+	c := codecResult(t, env)
+	if c.Output != "a%20b" {
+		t.Fatalf("codec=%+v", c)
+	}
+}
+
+func TestParseStillWorksWhenFirstTokenNotVerb(t *testing.T) {
+	out, _, exit := runCLI("https://example.com/encode")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d %s", exit, out)
+	}
+	if !strings.Contains(out, "scheme: https") || !strings.Contains(out, "path: /encode") {
+		t.Fatalf("stdout=%q", out)
+	}
+}
+
+func TestCapitalEncodeStillParses(t *testing.T) {
+	out, errb, exit := runCLI("Encode")
+	if exit != core.ExitOK {
+		t.Fatalf("大小写敏感：Encode 应走 parse。exit=%d err=%q", exit, errb)
+	}
+	if !strings.Contains(out, "path: Encode") {
+		t.Fatalf("stdout=%q", out)
 	}
 }
 
@@ -139,6 +252,19 @@ func TestVerboseGoesToStderr(t *testing.T) {
 		t.Errorf("stdout=%q", out)
 	}
 	if !strings.Contains(errb, "urlx: input=https://example.com/x") {
+		t.Errorf("stderr=%q", errb)
+	}
+}
+
+func TestEncodeVerboseGoesToStderr(t *testing.T) {
+	out, errb, exit := runCLI("-v", "encode", "ab")
+	if exit != 0 {
+		t.Fatalf("exit=%d", exit)
+	}
+	if strings.TrimSpace(out) != "ab" {
+		t.Errorf("stdout=%q", out)
+	}
+	if !strings.Contains(errb, "urlx: encode input_len=") {
 		t.Errorf("stderr=%q", errb)
 	}
 }

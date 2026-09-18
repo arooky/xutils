@@ -35,7 +35,7 @@ func StderrIsTTY() bool {
 	return fi.Mode()&os.ModeCharDevice != 0
 }
 
-// Run 装配 flag、校验、调度一次分解，返回进程退出码。
+// Run 装配 flag、校验、调度一次 parse 或 encode/decode，返回进程退出码。
 func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
@@ -45,20 +45,77 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
 
-	outcome := core.Parse(rest[0])
-	if outcome.ExitCode != core.ExitOK {
-		return emitFatal(stdout, stderr, opts, outcome.Err, outcome.ExitCode)
+	var outcome core.Outcome
+	switch rest[0] {
+	case core.CommandEncode, core.CommandDecode:
+		outcome = runCodec(rest)
+	default:
+		outcome = runParse(rest)
 	}
 
-	if !quiet && opts.Verbose >= 1 && outcome.Report != nil {
-		output.WriteProgress(stderr, output.FormatSummary(outcome.Report), output.KindInfo, color)
+	if outcome.ExitCode != core.ExitOK {
+		cmd := outcome.Command
+		if cmd == "" {
+			cmd = core.CommandName
+		}
+		return emitFatal(stdout, stderr, opts, cmd, outcome.Err, outcome.ExitCode)
+	}
+
+	if !quiet && opts.Verbose >= 1 {
+		if outcome.Report != nil {
+			output.WriteProgress(stderr, output.FormatSummary(outcome.Report), output.KindInfo, color)
+		}
+		if outcome.Codec != nil {
+			output.WriteProgress(stderr, output.FormatCodecSummary(outcome.Command, outcome.Codec), output.KindInfo, color)
+		}
 	}
 	if !quiet && opts.Verbose >= 2 && outcome.Report != nil {
 		fmt.Fprintln(stderr, output.FormatQueryCount(outcome.Report))
 	}
 
-	_ = color
 	return emitOutcome(stdout, stderr, opts, outcome)
+}
+
+func runParse(rest []string) core.Outcome {
+	if len(rest) > 1 {
+		return core.Outcome{
+			Command:  core.CommandName,
+			ExitCode: core.ExitUsage,
+			Err: &core.Error{
+				Code:    core.CodeUsageError,
+				Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " ")),
+			},
+		}
+	}
+	return core.Parse(rest[0])
+}
+
+func runCodec(rest []string) core.Outcome {
+	cmd := rest[0]
+	if len(rest) == 1 {
+		return core.Outcome{
+			Command:  cmd,
+			ExitCode: core.ExitUsage,
+			Err: &core.Error{
+				Code:    core.CodeUsageError,
+				Message: fmt.Sprintf("%s 需要 <s>（例如：urlx %s \"中文 文件.txt\"）", cmd, cmd),
+			},
+		}
+	}
+	if len(rest) > 2 {
+		return core.Outcome{
+			Command:  cmd,
+			ExitCode: core.ExitUsage,
+			Err: &core.Error{
+				Code:    core.CodeUsageError,
+				Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[2:], " ")),
+			},
+		}
+	}
+	if cmd == core.CommandEncode {
+		return core.Encode(rest[1])
+	}
+	return core.Decode(rest[1])
 }
 
 func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string, code int, handled bool) {
@@ -67,7 +124,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SortFlags = false
 
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
-	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（一行 normalized）")
+	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（parse 一行 normalized；encode/decode 一行 output）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
@@ -85,7 +142,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		fmt.Fprintf(stderr, "urlx: %s\n", msg)
 		fmt.Fprintf(stderr, "运行 'urlx --help' 查看用法。\n")
 		if wantJSON {
-			_ = output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
+			_ = output.WriteJSON(stdout, core.CommandName, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
 		}
 		return opts, nil, core.ExitUsage, true
 	}
@@ -101,34 +158,28 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	rest = fs.Args()
 	if len(rest) == 0 {
-		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
+		return opts, nil, emitFatal(stdout, stderr, opts, core.CommandName, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "需要 <url>（例如：urlx \"https://example.com/\"）",
-		}, core.ExitUsage), true
-	}
-	if len(rest) > 1 {
-		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
-			Code:    core.CodeUsageError,
-			Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " ")),
 		}, core.ExitUsage), true
 	}
 	return opts, rest, 0, false
 }
 
 func printHelp(w io.Writer, fs *pflag.FlagSet) {
-	fmt.Fprint(w, helpHeader)
-	fmt.Fprint(w, "选项：\n")
-	fmt.Fprint(w, fs.FlagUsages())
-	fmt.Fprint(w, "\n"+helpExamples)
+	_, _ = io.WriteString(w, helpHeader)
+	_, _ = io.WriteString(w, "选项：\n")
+	_, _ = io.WriteString(w, fs.FlagUsages())
+	_, _ = io.WriteString(w, "\n"+helpExamples)
 }
 
-func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) int {
+func emitFatal(stdout, stderr io.Writer, opts Options, command string, e *core.Error, code int) int {
 	if e == nil {
 		e = &core.Error{Code: core.CodeUsageError, Message: "未知错误"}
 	}
 	fmt.Fprintf(stderr, "urlx: 错误：%s\n", e.Message)
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
+		if werr := output.WriteJSON(stdout, command, nil, false, e); werr != nil {
 			fmt.Fprintf(stderr, "urlx: 输出错误：%v\n", werr)
 		}
 	}
@@ -138,9 +189,13 @@ func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) 
 func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) int {
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, outcome.Report, ok, outcome.Err); werr != nil {
+		if werr := output.WriteJSON(stdout, outcome.Command, outcome.Result(), ok, outcome.Err); werr != nil {
 			fmt.Fprintf(stderr, "urlx: 输出错误：%v\n", werr)
 		}
+		return outcome.ExitCode
+	}
+	if outcome.Codec != nil {
+		fmt.Fprintln(stdout, outcome.Codec.Output)
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {

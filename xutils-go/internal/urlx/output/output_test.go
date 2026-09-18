@@ -60,3 +60,10 @@ func TestColorizeNoColorPreservesText(t *testing.T) {
 		t.Fatal("着色不得丢信息")
 	}
 }
+
+func TestFormatCodecSummary(t *testing.T) {
+	s := FormatCodecSummary("encode", &core.CodecReport{Input: "ab", Output: "ab"})
+	if !strings.Contains(s, "urlx: encode input_len=2 output_len=2") {
+		t.Fatalf("%q", s)
+	}
+}

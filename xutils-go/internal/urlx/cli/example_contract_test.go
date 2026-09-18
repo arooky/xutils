@@ -9,7 +9,7 @@ import (
 	"github.com/xutils/xutils-go/internal/urlx/output"
 )
 
-// TestExampleContract 覆盖 --help 两条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 三条示例（设计文档 §2.5 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_https_components", func(t *testing.T) {
 		out, errb, exit := runCLI("https://user@example.com:8443/api?a=1#result")
@@ -40,17 +40,29 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.1.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.2.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
 			t.Fatalf("result/error：%+v %+v", env.Result, env.Error)
 		}
-		if env.Result.Host != "example.com" || env.Result.Path != "/search" {
-			t.Fatalf("result=%+v", env.Result)
+		r := parseResult(t, env)
+		if r.Host != "example.com" || r.Path != "/search" {
+			t.Fatalf("result=%+v", r)
 		}
-		if len(env.Result.Query) != 1 || env.Result.Query[0].Value != "xutils" {
-			t.Fatalf("query=%+v", env.Result.Query)
+		if len(r.Query) != 1 || r.Query[0].Value != "xutils" {
+			t.Fatalf("query=%+v", r.Query)
+		}
+	})
+
+	t.Run("example3_encode_chinese", func(t *testing.T) {
+		out, errb, exit := runCLI("encode", "中文 文件.txt")
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		want := "%E4%B8%AD%E6%96%87%20%E6%96%87%E4%BB%B6.txt"
+		if strings.TrimSpace(out) != want {
+			t.Fatalf("stdout=%q 期望 %q", out, want)
 		}
 	})
 }

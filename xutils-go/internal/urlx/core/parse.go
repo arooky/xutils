@@ -12,6 +12,7 @@ func Parse(raw string) Outcome {
 	input := strings.TrimSpace(raw)
 	if input == "" {
 		return Outcome{
+			Command:  CommandName,
 			ExitCode: ExitInvalidInput,
 			Err: &Error{
 				Code:    CodeInvalidInput,
@@ -21,6 +22,7 @@ func Parse(raw string) Outcome {
 	}
 	if strings.ContainsFunc(input, unicode.IsSpace) {
 		return Outcome{
+			Command:  CommandName,
 			ExitCode: ExitInvalidInput,
 			Err: &Error{
 				Code:    CodeInvalidInput,
@@ -32,6 +34,7 @@ func Parse(raw string) Outcome {
 	u, err := url.Parse(input)
 	if err != nil {
 		return Outcome{
+			Command:  CommandName,
 			ExitCode: ExitInvalidInput,
 			Err: &Error{
 				Code:    CodeInvalidInput,
@@ -55,6 +58,7 @@ func Parse(raw string) Outcome {
 	}
 
 	return Outcome{
+		Command:  CommandName,
 		ExitCode: ExitOK,
 		Report: &ParseReport{
 			Input:      input,

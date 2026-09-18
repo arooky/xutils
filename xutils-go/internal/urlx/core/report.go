@@ -1,12 +1,14 @@
-// Package core 是 urlx 的核心层：URI 词法解析与 ParseReport 数据模型。
+// Package core 是 urlx 的核心层：URI 词法解析、百分号编解码与报告数据模型。
 //
 // 独立于 sizex 的 internal/core 与 dnsx/exitx 的 internal/*/core。禁止依赖 cli/output。
 package core
 
 const (
-	ToolName    = "urlx"
-	Version     = "0.1.0"
-	CommandName = "urlx"
+	ToolName      = "urlx"
+	Version       = "0.2.0"
+	CommandName   = "urlx"
+	CommandEncode = "encode"
+	CommandDecode = "decode"
 )
 
 const (
@@ -26,7 +28,7 @@ type QueryPair struct {
 	Value string `json:"value"`
 }
 
-// ParseReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
+// ParseReport 是 parse 的 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type ParseReport struct {
 	Input      string      `json:"input"`
 	Scheme     string      `json:"scheme"`
@@ -43,6 +45,12 @@ type ParseReport struct {
 	Normalized string      `json:"normalized"`
 }
 
+// CodecReport 是 encode/decode 的 envelope.result（设计文档 §4.3）。
+type CodecReport struct {
+	Input  string `json:"input"`
+	Output string `json:"output"`
+}
+
 // Error 是 urlx 自身的结构化错误。
 type Error struct {
 	Code    string
@@ -51,9 +59,22 @@ type Error struct {
 
 func (e *Error) Error() string { return e.Message }
 
-// Outcome 是一次解析的退出码、报告与顶层错误。
+// Outcome 是一次运行的退出码、报告与顶层错误。
 type Outcome struct {
+	Command  string
 	ExitCode int
 	Report   *ParseReport
+	Codec    *CodecReport
 	Err      *Error
+}
+
+// Result 返回写入 JSON envelope.result 的同源对象；失败时为 nil。
+func (o Outcome) Result() any {
+	if o.Codec != nil {
+		return o.Codec
+	}
+	if o.Report != nil {
+		return o.Report
+	}
+	return nil
 }

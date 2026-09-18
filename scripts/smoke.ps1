@@ -1534,12 +1534,12 @@ if ($needUrlx) {
     Invoke-Case -Name '--version 输出' -Exe $Urlx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.1.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.2.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Urlx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'urlx "https://user@example.com:8443/api\?a=1#result"' -and $r.StdOut -match 'urlx --json "https://example.com/search\?q=xutils"' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'urlx "https://user@example.com:8443/api\?a=1#result"' -and $r.StdOut -match 'urlx --json "https://example.com/search\?q=xutils"' -and $r.StdOut -match 'urlx encode "中文 文件.txt"' }
 
     Invoke-Case -Name '分解 HTTPS 分量' -Exe $Urlx -Expect 0 `
         -CliArgs @('https://user@example.com:8443/api?a=1#result') `
@@ -1552,8 +1552,23 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.1.0' -and $null -eq $o.error -and
+                $o.version -eq '0.2.0' -and $null -eq $o.error -and
                 $o.result.host -eq 'example.com' -and $o.result.path -eq '/search'
+        }
+
+    Invoke-Case -Name 'encode 百分号空格' -Exe $Urlx -Expect 0 `
+        -CliArgs @('encode', '中文 文件.txt') `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq '%E4%B8%AD%E6%96%87%20%E6%96%87%E4%BB%B6.txt' }
+
+    Invoke-Case -Name 'decode --json command=decode' -Exe $Urlx -Expect 0 `
+        -CliArgs @('--json', 'decode', '%E4%B8%AD%E6%96%87') `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'decode' -and
+                $o.version -eq '0.2.0' -and $null -eq $o.error -and
+                $o.result.output -eq '中文'
         }
 
     Invoke-Case -Name '无法解析退出 3' -Exe $Urlx -Expect 3 `
