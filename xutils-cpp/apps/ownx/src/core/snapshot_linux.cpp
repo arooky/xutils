@@ -73,6 +73,59 @@ void collect_from_file(const char* path, bool ipv6, std::uint16_t port, std::vec
     }
 }
 
+void collect_all_listen(const char* path, bool ipv6, std::vector<ProcTcpRow>& rows, bool& unreadable) {
+    std::ifstream in(path);
+    if (!in) {
+        if (!ipv6) {
+            unreadable = true;
+        }
+        return;
+    }
+    std::string line;
+    while (std::getline(in, line)) {
+        auto parsed = parse_proc_net_tcp_line(line, ipv6);
+        if (!parsed || !parsed->listen) {
+            continue;
+        }
+        rows.push_back(std::move(*parsed));
+    }
+}
+
+enum class PidFdStatus { Ok, Permission, Gone, Other };
+
+PidFdStatus collect_pid_inodes(std::uint32_t pid, std::unordered_map<unsigned long long, std::uint32_t>& map) {
+    const std::string fd_dir = "/proc/" + std::to_string(pid) + "/fd";
+    DIR* fds = opendir(fd_dir.c_str());
+    if (fds == nullptr) {
+        if (errno == EACCES) {
+            return PidFdStatus::Permission;
+        }
+        if (errno == ENOENT || errno == ESRCH) {
+            return PidFdStatus::Gone;
+        }
+        return PidFdStatus::Other;
+    }
+    while (dirent* fdent = readdir(fds)) {
+        if (fdent->d_name[0] == '.') {
+            continue;
+        }
+        const std::string linkpath = fd_dir + "/" + fdent->d_name;
+        char target[256]{};
+        const ssize_t n = readlink(linkpath.c_str(), target, sizeof(target) - 1);
+        if (n <= 0) {
+            continue;
+        }
+        target[n] = '\0';
+        unsigned long long inode = 0;
+        if (std::sscanf(target, "socket:[%llu]", &inode) != 1) {
+            continue;
+        }
+        map.emplace(inode, pid);
+    }
+    closedir(fds);
+    return PidFdStatus::Ok;
+}
+
 std::unordered_map<unsigned long long, std::uint32_t> inode_to_pid() {
     std::unordered_map<unsigned long long, std::uint32_t> map;
     DIR* proc = opendir("/proc");
@@ -150,7 +203,7 @@ Snapshot take_snapshot(std::uint16_t port) {
     (void)port;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.3 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.4 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
@@ -242,7 +295,7 @@ FileSnapshot take_file_snapshot(std::string_view path) {
     (void)path;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.3 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.4 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
@@ -346,7 +399,77 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
     (void)basename;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.3 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.4 仅支持 Windows 与 Linux";
+    s.exit_code = kExitInvalid;
+    return s;
+#endif
+}
+
+PidSnapshot take_pid_snapshot(std::uint32_t pid) {
+    PidSnapshot s;
+    s.pid = pid;
+#if defined(__linux__)
+    s.platform = "linux";
+    const std::string proc_path = "/proc/" + std::to_string(pid);
+    struct stat st {};
+    if (stat(proc_path.c_str(), &st) != 0) {
+        if (errno == ENOENT || errno == ESRCH) {
+            s.error_code = "not_found";
+            s.error_message = "找不到进程 " + std::to_string(pid);
+            s.exit_code = kExitNotFound;
+            return s;
+        }
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取进程列表";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    bool unreadable = false;
+    std::vector<ProcTcpRow> rows;
+    collect_all_listen("/proc/net/tcp", false, rows, unreadable);
+    collect_all_listen("/proc/net/tcp6", true, rows, unreadable);
+    if (unreadable) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取 /proc/net/tcp";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    std::unordered_map<unsigned long long, std::uint32_t> inodes;
+    const auto fd_status = collect_pid_inodes(pid, inodes);
+    if (fd_status == PidFdStatus::Permission || fd_status == PidFdStatus::Other) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取该进程的套接字信息";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+    if (fd_status == PidFdStatus::Gone) {
+        s.error_code = "not_found";
+        s.error_message = "找不到进程 " + std::to_string(pid);
+        s.exit_code = kExitNotFound;
+        return s;
+    }
+
+    s.name = read_comm(pid);
+    for (const auto& row : rows) {
+        if (inodes.find(row.inode) == inodes.end()) {
+            continue;
+        }
+        PidListenerRecord rec;
+        rec.port = row.local_port;
+        rec.proto = "tcp";
+        rec.address = row.address;
+        rec.family = row.family;
+        s.listeners.push_back(std::move(rec));
+    }
+    sort_and_unique_pid_listeners(s.listeners);
+    s.ok = true;
+    return s;
+#else
+    s.platform = "unknown";
+    s.error_code = "unsupported_platform";
+    s.error_message = "ownx v0.4 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif

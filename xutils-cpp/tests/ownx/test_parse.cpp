@@ -8,11 +8,14 @@
 using ownx::core::HolderRecord;
 using ownx::core::ListenerRecord;
 using ownx::core::module_basename;
+using ownx::core::PidListenerRecord;
 using ownx::core::parse_module_name;
+using ownx::core::parse_pid;
 using ownx::core::parse_port;
 using ownx::core::parse_proc_net_tcp_line;
 using ownx::core::sort_and_unique;
 using ownx::core::sort_and_unique_holders;
+using ownx::core::sort_and_unique_pid_listeners;
 
 TEST_CASE("parse_port 合法端口") {
     const auto a = parse_port("80");
@@ -117,4 +120,46 @@ TEST_CASE("parse_module_name 合法与空名") {
     CHECK_FALSE(parse_module_name("/").ok);
     CHECK_FALSE(parse_module_name("\\").ok);
     CHECK(parse_module_name("").error_code == "invalid_input");
+}
+
+TEST_CASE("parse_pid 合法 PID") {
+    const auto a = parse_pid("1");
+    CHECK(a.ok);
+    CHECK(a.pid == 1);
+    const auto b = parse_pid("6240");
+    CHECK(b.ok);
+    CHECK(b.pid == 6240);
+    const auto c = parse_pid("4294967295");
+    CHECK(c.ok);
+    CHECK(c.pid == 4294967295u);
+}
+
+TEST_CASE("parse_pid 非法 PID") {
+    CHECK_FALSE(parse_pid("").ok);
+    CHECK_FALSE(parse_pid("0").ok);
+    CHECK_FALSE(parse_pid("4294967296").ok);
+    CHECK_FALSE(parse_pid("abc").ok);
+    CHECK_FALSE(parse_pid("+1").ok);
+    CHECK_FALSE(parse_pid("-1").ok);
+    CHECK_FALSE(parse_pid(" 1").ok);
+    CHECK_FALSE(parse_pid("1 ").ok);
+    CHECK(parse_pid("0").error_code == "invalid_input");
+    CHECK(parse_pid("abc").error_code == "invalid_input");
+}
+
+TEST_CASE("sort_and_unique_pid_listeners 按 port family address") {
+    std::vector<PidListenerRecord> rows{
+        {80, "tcp", "127.0.0.1", "ipv4"},
+        {22, "tcp", "::", "ipv6"},
+        {22, "tcp", "0.0.0.0", "ipv4"},
+        {22, "tcp", "0.0.0.0", "ipv4"},
+    };
+    sort_and_unique_pid_listeners(rows);
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].port == 22);
+    CHECK(rows[0].family == "ipv4");
+    CHECK(rows[0].proto == "tcp");
+    CHECK(rows[1].port == 22);
+    CHECK(rows[1].family == "ipv6");
+    CHECK(rows[2].port == 80);
 }

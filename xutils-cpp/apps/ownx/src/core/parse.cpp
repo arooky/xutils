@@ -127,6 +127,30 @@ ParseModuleResult parse_module_name(std::string_view text) {
     return r;
 }
 
+ParsePidResult parse_pid(std::string_view text) {
+    ParsePidResult r;
+    if (!is_all_digits(text)) {
+        r.error_code = "invalid_input";
+        r.error_message = "PID 必须是 1–4294967295 的十进制整数";
+        return r;
+    }
+    std::uint32_t value = 0;
+    const auto conv = std::from_chars(text.data(), text.data() + text.size(), value, 10);
+    if (conv.ec != std::errc{} || conv.ptr != text.data() + text.size()) {
+        r.error_code = "invalid_input";
+        r.error_message = "PID 必须是 1–4294967295 的十进制整数";
+        return r;
+    }
+    if (value < 1) {
+        r.error_code = "invalid_input";
+        r.error_message = "PID 必须是 1–4294967295 的十进制整数";
+        return r;
+    }
+    r.ok = true;
+    r.pid = value;
+    return r;
+}
+
 ParsePortResult parse_port(std::string_view text) {
     ParsePortResult r;
     if (!is_all_digits(text)) {
@@ -236,6 +260,23 @@ void sort_and_unique_holders(std::vector<HolderRecord>& holders) {
     holders.erase(std::unique(holders.begin(), holders.end(),
                               [](const HolderRecord& a, const HolderRecord& b) { return a.pid == b.pid; }),
                   holders.end());
+}
+
+void sort_and_unique_pid_listeners(std::vector<PidListenerRecord>& listeners) {
+    std::sort(listeners.begin(), listeners.end(), [](const PidListenerRecord& a, const PidListenerRecord& b) {
+        if (a.port != b.port) {
+            return a.port < b.port;
+        }
+        if (a.family != b.family) {
+            return a.family < b.family;
+        }
+        return a.address < b.address;
+    });
+    listeners.erase(std::unique(listeners.begin(), listeners.end(),
+                                [](const PidListenerRecord& a, const PidListenerRecord& b) {
+                                    return a.port == b.port && a.family == b.family && a.address == b.address;
+                                }),
+                    listeners.end());
 }
 
 }  // namespace ownx::core

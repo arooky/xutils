@@ -107,6 +107,13 @@ int run(int argc, char** argv) {
         opts.command = "dll";
     });
 
+    auto* pid_cmd = app.add_subcommand("pid", "查询指定进程正在 LISTEN 的 TCP 端口");
+    pid_cmd->add_option("pid", opts.pid_text, "进程 PID")->required();
+    pid_cmd->callback([&]() {
+        opts.mode = QueryMode::Pid;
+        opts.command = "pid";
+    });
+
     try {
         std::vector<char*> argv_ptr;
         argv_ptr.reserve(argv_u8.size());

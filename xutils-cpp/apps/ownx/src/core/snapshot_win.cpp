@@ -16,9 +16,13 @@
 #include <psapi.h>
 #include <RestartManager.h>
 
+#include <atomic>
+#include <chrono>
 #include <cstring>
+#include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -174,6 +178,83 @@ bool fill_table(ULONG family, std::uint16_t port, const std::unordered_map<std::
     return true;
 }
 
+bool fill_table_for_pid(ULONG family, std::uint32_t pid, std::vector<PidListenerRecord>& out, std::string& err) {
+    DWORD size = 0;
+    DWORD ret = GetExtendedTcpTable(nullptr, &size, FALSE, family, TCP_TABLE_OWNER_PID_LISTENER, 0);
+    if (ret != ERROR_INSUFFICIENT_BUFFER && ret != NO_ERROR) {
+        err = "无法读取 TCP 监听表";
+        return false;
+    }
+    std::vector<unsigned char> buf(size);
+    for (;;) {
+        ret = GetExtendedTcpTable(buf.data(), &size, FALSE, family, TCP_TABLE_OWNER_PID_LISTENER, 0);
+        if (ret == NO_ERROR) {
+            break;
+        }
+        if (ret == ERROR_INSUFFICIENT_BUFFER) {
+            buf.resize(size);
+            continue;
+        }
+        err = "无法读取 TCP 监听表";
+        return false;
+    }
+
+    if (family == AF_INET) {
+        const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(buf.data());
+        for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+            const auto& row = table->table[i];
+            if (row.dwOwningPid != pid) {
+                continue;
+            }
+            PidListenerRecord rec;
+            rec.port = ntohs(static_cast<u_short>(row.dwLocalPort));
+            rec.proto = "tcp";
+            rec.family = "ipv4";
+            rec.address = ipv4_text(row.dwLocalAddr);
+            out.push_back(std::move(rec));
+        }
+    } else {
+        const auto* table = reinterpret_cast<const MIB_TCP6TABLE_OWNER_PID*>(buf.data());
+        for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+            const auto& row = table->table[i];
+            if (row.dwOwningPid != pid) {
+                continue;
+            }
+            PidListenerRecord rec;
+            rec.port = ntohs(static_cast<u_short>(row.dwLocalPort));
+            rec.proto = "tcp";
+            rec.family = "ipv6";
+            rec.address = ipv6_text(row.ucLocalAddr);
+            out.push_back(std::move(rec));
+        }
+    }
+    return true;
+}
+
+bool lookup_process(std::uint32_t pid, std::string& name, bool& snap_ok) {
+    snap_ok = false;
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (!Process32FirstW(snap, &pe)) {
+        CloseHandle(snap);
+        return false;
+    }
+    snap_ok = true;
+    do {
+        if (pe.th32ProcessID == pid) {
+            name = wide_to_utf8(pe.szExeFile);
+            CloseHandle(snap);
+            return true;
+        }
+    } while (Process32NextW(snap, &pe));
+    CloseHandle(snap);
+    return false;
+}
+
 }  // namespace
 
 Snapshot take_snapshot(std::uint16_t port) {
@@ -294,6 +375,8 @@ bool names_equal_ci(std::string_view a, std::string_view b) {
                                 static_cast<int>(wb.size()), TRUE) == CSTR_EQUAL;
 }
 
+enum class ModuleScan { Hit, Miss, Timeout };
+
 bool process_loaded_module(HANDLE proc, std::string_view want_base) {
     DWORD needed = 0;
     if (!EnumProcessModulesEx(proc, nullptr, 0, &needed, LIST_MODULES_ALL) && needed == 0) {
@@ -328,6 +411,28 @@ bool process_loaded_module(HANDLE proc, std::string_view want_base) {
     return false;
 }
 
+// EnumProcessModulesEx 在个别挂起/调试中的进程上会无限阻塞。
+// 单 PID 超时则跳过该进程，避免整次 dll 查询卡死（快照本就非原子）。
+ModuleScan process_loaded_module_bounded(HANDLE proc, std::string want_base) {
+    auto done = std::make_shared<std::atomic<bool>>(false);
+    auto hit = std::make_shared<std::atomic<bool>>(false);
+    std::thread worker([proc, want_base, done, hit] {
+        hit->store(process_loaded_module(proc, want_base), std::memory_order_release);
+        done->store(true, std::memory_order_release);
+    });
+    const auto deadline =
+        std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
+    while (!done->load(std::memory_order_acquire)) {
+        if (std::chrono::steady_clock::now() >= deadline) {
+            worker.detach();
+            return ModuleScan::Timeout;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    worker.join();
+    return hit->load(std::memory_order_acquire) ? ModuleScan::Hit : ModuleScan::Miss;
+}
+
 DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view basename) {
     DllSnapshot s;
     s.platform = "windows";
@@ -353,7 +458,7 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
 
     do {
         const auto pid = pe.th32ProcessID;
-        if (pid == 0) {
+        if (pid == 0 || pid == 4) {
             continue;
         }
         HANDLE proc = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ, FALSE, pid);
@@ -363,9 +468,16 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
         if (proc == nullptr) {
             continue;
         }
-        const bool hit = process_loaded_module(proc, basename);
-        CloseHandle(proc);
-        if (hit) {
+        DWORD exit_code = 0;
+        if (GetExitCodeProcess(proc, &exit_code) && exit_code != STILL_ACTIVE) {
+            CloseHandle(proc);
+            continue;
+        }
+        const auto scan = process_loaded_module_bounded(proc, std::string(basename));
+        if (scan != ModuleScan::Timeout) {
+            CloseHandle(proc);
+        }
+        if (scan == ModuleScan::Hit) {
             HolderRecord h;
             h.pid = pid;
             h.name = wide_to_utf8(pe.szExeFile);
@@ -375,6 +487,52 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
     CloseHandle(snap);
 
     sort_and_unique_holders(s.holders);
+    s.ok = true;
+    return s;
+}
+
+PidSnapshot take_pid_snapshot(std::uint32_t pid) {
+    PidSnapshot s;
+    s.platform = "windows";
+    s.pid = pid;
+
+    bool snap_ok = false;
+    std::string name;
+    const bool found = lookup_process(pid, name, snap_ok);
+    if (!snap_ok) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取进程列表";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+    if (!found) {
+        s.error_code = "not_found";
+        s.error_message = "找不到进程 " + std::to_string(pid);
+        s.exit_code = kExitNotFound;
+        return s;
+    }
+    s.name = std::move(name);
+
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法初始化 Winsock";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    std::string err;
+    if (!fill_table_for_pid(AF_INET, pid, s.listeners, err) ||
+        !fill_table_for_pid(AF_INET6, pid, s.listeners, err)) {
+        WSACleanup();
+        s.error_code = "permission_denied";
+        s.error_message = err.empty() ? "无法读取 TCP 监听表" : err;
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    WSACleanup();
+    sort_and_unique_pid_listeners(s.listeners);
     s.ok = true;
     return s;
 }

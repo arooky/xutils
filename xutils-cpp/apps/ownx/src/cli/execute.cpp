@@ -111,6 +111,47 @@ output::QueryResult exec_file(const GlobalOptions& opts) {
     return report;
 }
 
+output::QueryResult exec_pid(const GlobalOptions& opts) {
+    output::QueryResult report;
+    report.kind = output::QueryKind::Pid;
+    report.command = "pid";
+
+    if (opts.pid_text.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少 PID"};
+        return report;
+    }
+
+    const auto parsed = core::parse_pid(opts.pid_text);
+    if (!parsed.ok) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
+        return report;
+    }
+    report.pid = parsed.pid;
+
+    const auto snap = core::take_pid_snapshot(parsed.pid);
+    report.platform = snap.platform;
+    report.process_name = snap.name;
+    if (!snap.ok) {
+        report.exit_code = snap.exit_code;
+        report.error = output::ErrorInfo{snap.error_code, snap.error_message};
+        return report;
+    }
+
+    report.pid_listeners = snap.listeners;
+    report.listener_count = static_cast<int>(report.pid_listeners.size());
+    if (report.pid_listeners.empty()) {
+        report.exit_code = core::kExitNo;
+        report.error = output::ErrorInfo{"no_listener",
+                                         "进程 " + std::to_string(parsed.pid) + " 没有监听 TCP 端口"};
+        return report;
+    }
+
+    report.exit_code = core::kExitOk;
+    return report;
+}
+
 }  // namespace
 
 output::QueryResult exec_dll(const GlobalOptions& opts) {
@@ -168,6 +209,9 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     }
     if (opts.mode == QueryMode::Dll) {
         return exec_dll(opts);
+    }
+    if (opts.mode == QueryMode::Pid) {
+        return exec_pid(opts);
     }
     return exec_port(opts);
 }

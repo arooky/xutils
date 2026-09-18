@@ -22,12 +22,14 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#include <tlhelp32.h>
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <sys/stat.h>
 #endif
 
 namespace {
@@ -198,6 +200,27 @@ std::uint32_t current_pid() {
     return GetCurrentProcessId();
 }
 
+bool pid_in_snapshot(std::uint32_t pid) {
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        return false;
+    }
+    PROCESSENTRY32W pe{};
+    pe.dwSize = sizeof(pe);
+    if (!Process32FirstW(snap, &pe)) {
+        CloseHandle(snap);
+        return false;
+    }
+    do {
+        if (pe.th32ProcessID == pid) {
+            CloseHandle(snap);
+            return true;
+        }
+    } while (Process32NextW(snap, &pe));
+    CloseHandle(snap);
+    return false;
+}
+
 #else
 
 #include <cstdio>
@@ -303,6 +326,11 @@ std::uint32_t current_pid() {
     return static_cast<std::uint32_t>(getpid());
 }
 
+bool pid_in_snapshot(std::uint32_t pid) {
+    struct stat st {};
+    return stat(("/proc/" + std::to_string(pid)).c_str(), &st) == 0;
+}
+
 #endif
 
 std::string strip_cr(std::string s) {
@@ -320,9 +348,18 @@ std::string unused_port_text() {
     return p;
 }
 
+std::uint32_t unused_pid() {
+    for (std::uint32_t p = 1; p < 1000000; ++p) {
+        if (!pid_in_snapshot(p)) {
+            return p;
+        }
+    }
+    return 4294967294u;
+}
+
 }  // namespace
 
-TEST_CASE("--help 含六条示例与退出码表") {
+TEST_CASE("--help 含八条示例与退出码表") {
     const auto r = run_ownx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -332,6 +369,8 @@ TEST_CASE("--help 含六条示例与退出码表") {
     CHECK(out.find(std::string(ownx::cli::kExampleFile)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExampleDll)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExampleDllJson)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExamplePid)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExamplePidJson)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
     CHECK(out.find("portcheck") != std::string::npos);
 }
@@ -351,7 +390,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
     const auto r = run_ownx({"--json", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["command"] == "ownx");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -367,7 +406,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_ownx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("ownx 0.3.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("ownx 0.4.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -460,7 +499,7 @@ TEST_CASE("ownx --json file 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["command"] == "file");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -571,7 +610,7 @@ TEST_CASE("示例 6：ownx --json dll 无人加载 envelope") {
     REQUIRE(r.exit_code == 1);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["command"] == "dll");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "no_holder");
@@ -629,7 +668,110 @@ TEST_CASE("ownx dll ntdll.dll 大小写不敏感命中") {
 }
 #endif
 
+TEST_CASE("示例 7：ownx pid 0 非法") {
+    const auto r = run_ownx({"pid", "0"});
+    REQUIRE(r.exit_code == 3);
+    CHECK(strip_cr(r.out).empty());
+    CHECK(strip_cr(r.err).find("PID 必须是 1–4294967295 的十进制整数") != std::string::npos);
+}
+
+TEST_CASE("示例 8：ownx --json pid 0 envelope") {
+    const auto r = run_ownx({"--json", "pid", "0"});
+    REQUIRE(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "ownx");
+    CHECK(j["version"] == "0.4.0");
+    CHECK(j["command"] == "pid");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_input");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx pid 缺参与多余参数退出 2") {
+    CHECK(run_ownx({"pid"}).exit_code == 2);
+    CHECK(run_ownx({"pid", "1", "2"}).exit_code == 2);
+}
+
+TEST_CASE("ownx pid 非数字退出 3") {
+    const auto r = run_ownx({"--json", "pid", "abc"});
+    REQUIRE(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "pid");
+    CHECK(j["error"]["code"] == "invalid_input");
+}
+
+TEST_CASE("ownx pid 不在快照退出 4") {
+    const auto pid = unused_pid();
+    REQUIRE_FALSE(pid_in_snapshot(pid));
+    const auto r = run_ownx({"--json", "pid", std::to_string(pid)});
+    REQUIRE(r.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "pid");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "not_found");
+    CHECK(j["result"].is_null());
+    CHECK(strip_cr(r.err).empty());
+}
+
+TEST_CASE("本机 bind 后 ownx pid 自身退出 0") {
+    auto l = bind_loopback();
+    REQUIRE(l.ok);
+    const auto self = current_pid();
+    const auto r = run_ownx({"--json", "pid", std::to_string(self)});
+    close_loopback(l);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["tool"] == "ownx");
+    CHECK(j["command"] == "pid");
+    CHECK(j["version"] == "0.4.0");
+#ifdef _WIN32
+    CHECK(j["result"]["platform"] == "windows");
+#elif defined(__linux__)
+    CHECK(j["result"]["platform"] == "linux");
+#endif
+    CHECK(j["result"]["pid"].get<std::uint32_t>() == self);
+    CHECK(j["result"]["name"].is_string());
+    CHECK(j["result"]["listener_count"].get<int>() >= 1);
+    CHECK_FALSE(j["result"].contains("holders"));
+    CHECK_FALSE(j["result"].contains("path"));
+    CHECK_FALSE(j["result"].contains("module"));
+    bool found = false;
+    for (const auto& item : j["result"]["listeners"]) {
+        CHECK(item["proto"] == "tcp");
+        CHECK(item["port"].is_number_integer());
+        CHECK(item["address"].is_string());
+        CHECK(item.contains("family"));
+        if (item["port"].get<int>() == static_cast<int>(l.port)) {
+            found = true;
+            CHECK(item["family"] == "ipv4");
+        }
+    }
+    CHECK(found);
+}
+
+TEST_CASE("ownx pid 当前进程零监听退出 1 或有监听成功") {
+    const auto self = current_pid();
+    const auto r = run_ownx({"--json", "pid", std::to_string(self)});
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "pid");
+    if (r.exit_code == 1) {
+        CHECK(j["ok"] == false);
+        CHECK(j["error"]["code"] == "no_listener");
+        CHECK(j["error"]["code"] != "no_holder");
+        CHECK(j["result"].is_null());
+    } else {
+        REQUIRE(r.exit_code == 0);
+        CHECK(j["ok"] == true);
+        CHECK(j["result"]["listener_count"].get<int>() >= 1);
+        for (const auto& item : j["result"]["listeners"]) {
+            CHECK(item["proto"] == "tcp");
+        }
+    }
+}
+
 TEST_CASE("权限不足退出 5 无法构造则 skip" * doctest::skip(true)) {
-    // Windows 下个别 PID OpenProcess 失败会跳过，无法稳定把整次 dll 查询打成退出码 5。
+    // Windows 下个别 PID OpenProcess 失败会跳过；进程快照与 GetExtendedTcpTable
+    // 对本机管理员会话通常成功，无法稳定把查询打成退出码 5。
     CHECK(false);
 }

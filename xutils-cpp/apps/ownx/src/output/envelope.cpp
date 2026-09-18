@@ -70,6 +70,9 @@ const char* json_command_cstr(std::string_view command) {
     if (command == "dll") {
         return "dll";
     }
+    if (command == "pid") {
+        return "pid";
+    }
     return "ownx";
 }
 
@@ -99,6 +102,24 @@ nlohmann::json result_json(const QueryResult& report) {
             {"module", report.module},
             {"holder_count", report.holder_count},
             {"holders", holders_json(report.holders)},
+        };
+    }
+    if (report.kind == QueryKind::Pid) {
+        nlohmann::json listeners = nlohmann::json::array();
+        for (const auto& l : report.pid_listeners) {
+            listeners.push_back(nlohmann::json{
+                {"port", l.port},
+                {"proto", l.proto},
+                {"address", l.address},
+                {"family", l.family},
+            });
+        }
+        return nlohmann::json{
+            {"platform", report.platform},
+            {"pid", report.pid},
+            {"name", report.process_name},
+            {"listener_count", report.listener_count},
+            {"listeners", std::move(listeners)},
         };
     }
 
@@ -151,6 +172,28 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         } else {
             err << "listener_count=" << report.listener_count << " platform=" << report.platform << '\n';
         }
+    }
+
+    if (report.kind == QueryKind::Pid) {
+        const bool with_proto = !opts.quiet;
+        const bool with_addr = !opts.quiet && opts.verbose > 0;
+        const bool color = with_proto && color_on(opts);
+        for (const auto& l : report.pid_listeners) {
+            out << l.port;
+            if (with_proto) {
+                out << '\t';
+                if (color) {
+                    out << "\x1b[32m" << l.proto << "\x1b[0m";
+                } else {
+                    out << l.proto;
+                }
+            }
+            if (with_addr) {
+                out << '\t' << l.address;
+            }
+            out << '\n';
+        }
+        return;
     }
 
     const bool with_name = !opts.quiet;

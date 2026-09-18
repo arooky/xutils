@@ -2950,7 +2950,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.3\.0' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.4\.0' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -3012,6 +3012,16 @@ if ($needOwnx) {
                         $o.result.port -eq $ownxPort -and $o.result.listener_count -ge 1 -and
                         ($null -eq $o.result.PSObject.Properties['holders'])
                 }
+
+            Invoke-Case -Name 'pid 查自身本机监听退出 0' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--json', 'pid', "$PID") `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $true -and $o.tool -eq 'ownx' -and $o.command -eq 'pid' -and
+                        $o.result.pid -eq $PID -and $o.result.listener_count -ge 1 -and
+                        (@($o.result.listeners) | Where-Object { $_.port -eq $ownxPort -and $_.proto -eq 'tcp' }).Count -ge 1
+                }
         }
         finally {
             $ownxListener.Stop()
@@ -3023,6 +3033,9 @@ if ($needOwnx) {
             -RequiresPath $Ownx -SkipReason $OwnxSkipReason
         Invoke-Case -Name 'port 别名 JSON 本机监听退出 0' -Exe $Ownx -Expect 0 `
             -CliArgs @('--json', 'port', '1') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+        Invoke-Case -Name 'pid 查自身本机监听退出 0' -Exe $Ownx -Expect 0 `
+            -CliArgs @('--json', 'pid', '1') `
             -RequiresPath $Ownx -SkipReason $OwnxSkipReason
     }
 

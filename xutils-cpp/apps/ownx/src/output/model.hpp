@@ -14,7 +14,7 @@ struct ErrorInfo {
     std::string message;
 };
 
-enum class QueryKind { Port, File, Dll };
+enum class QueryKind { Port, File, Dll, Pid };
 
 struct QueryResult {
     QueryKind kind = QueryKind::Port;
@@ -25,8 +25,11 @@ struct QueryResult {
     std::vector<core::ListenerRecord> listeners;
     std::string path;
     std::string module;
+    std::uint32_t pid = 0;
+    std::string process_name;
     int holder_count = 0;
     std::vector<core::HolderRecord> holders;
+    std::vector<core::PidListenerRecord> pid_listeners;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
 };
