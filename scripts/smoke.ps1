@@ -1748,7 +1748,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.1\.1' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.2\.0' }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
         -CliArgs @('hash', $hashxMain) `
@@ -1768,6 +1768,47 @@ if ($needHashx) {
             $o.ok -eq $true -and $o.tool -eq 'hashx' -and $o.command -eq 'hash' -and
                 $o.result.files[0].hash -eq $hashxHex -and $o.result.files[0].size -eq 25
         }
+
+    $hashxReadme = Join-Path $Tree 'docs\README.md'
+    Invoke-Case -Name 'compare --fast 不同 size 退出 1' -Exe $Hashx -Expect 1 `
+        -CliArgs @('compare', '--fast', $hashxMain, $hashxReadme) `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'not equal' }
+
+    Invoke-Case -Name 'compare --fast --json hash 为 null' -Exe $Hashx -Expect 1 `
+        -CliArgs @('compare', '--fast', '--json', $hashxMain, $hashxReadme) `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $null -eq $o.result.left.hash -and $null -eq $o.result.right.hash -and
+                $o.result.equal -eq $false -and $o.ok -eq $false
+        }
+
+    $hashxGnuTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hashx-smoke-gnu-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $hashxGnuTmp | Out-Null
+    try {
+        $gnuFile = Join-Path $hashxGnuTmp 'sums.txt'
+        $gnuLine = '{0}  {1}' -f $hashxHex, $hashxMain
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText($gnuFile, ($gnuLine + "`n"), $utf8)
+        Invoke-Case -Name 'verify GNU 两空格清单' -Exe $Hashx -Expect 0 `
+            -CliArgs @('verify', $gnuFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r) $r.StdOut -match 'OK' -and $r.StdOut -notmatch 'FAILED' }
+
+        $gnuStar = Join-Path $hashxGnuTmp 'sums-star.txt'
+        $gnuStarLine = '{0} *{1}' -f $hashxHex, $hashxMain
+        [System.IO.File]::WriteAllText($gnuStar, ($gnuStarLine + "`n"), $utf8)
+        Invoke-Case -Name 'verify GNU 星号清单' -Exe $Hashx -Expect 0 `
+            -CliArgs @('verify', $gnuStar) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r) $r.StdOut -match 'OK' }
+    }
+    finally {
+        if (Test-Path -LiteralPath $hashxGnuTmp) {
+            Remove-Item -LiteralPath $hashxGnuTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # ---------------------------------------------------------------- headx 用例

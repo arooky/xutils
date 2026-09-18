@@ -17,6 +17,11 @@ inline constexpr std::string_view kExampleHashJson =
 inline constexpr std::string_view kExampleCompare =
     "hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp";
 
+inline constexpr std::string_view kExampleCompareFast =
+    "hashx compare --fast samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md";
+
+inline constexpr std::string_view kExampleGnuVerify = "hashx verify sums.txt";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   hashx hash samples/fixtures/tree/src/main.cpp
@@ -24,6 +29,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   hashx hash --json samples/fixtures/tree/src/main.cpp
   hashx manifest samples/fixtures/tree --json
   hashx verify tree.hashes.json
+  hashx verify sums.txt
+  hashx compare --fast samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
 
 退出码：
   0 成功

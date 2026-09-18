@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -239,12 +240,12 @@ constexpr const char* kAbcSha256 =
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.1.1") {
+TEST_CASE("hashx -V 输出 hashx 0.2.0") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.1.1") != std::string::npos);
+    CHECK(out.find("hashx 0.2.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -253,6 +254,8 @@ TEST_CASE("--help 含 §2.7 示例与退出码") {
     CHECK(r.out.find(std::string(hashx::cli::kExampleHash)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleCompare)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleHashJson)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleGnuVerify)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleCompareFast)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -279,7 +282,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.1.1");
+    CHECK(j["version"] == "0.2.0");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -354,6 +357,46 @@ TEST_CASE("compare 不等 → 退出码 1") {
     const auto r = run_hashx({"compare", kMainRel, kReadmeRel});
     CHECK(r.exit_code == 1);
     CHECK(strip_cr(r.out).find("not equal") != std::string::npos);
+}
+
+TEST_CASE("compare --json 不等时仍有 hash（v0.1 兼容）") {
+    REQUIRE(fixture_exists(kMainRel));
+    REQUIRE(fixture_exists(kReadmeRel));
+    const auto r = run_hashx({"compare", "--json", kMainRel, kReadmeRel});
+    CHECK(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["result"]["equal"] == false);
+    CHECK(j["result"]["left"]["hash"].is_string());
+    CHECK(j["result"]["right"]["hash"].is_string());
+    CHECK_FALSE(j["result"]["left"]["hash"].get<std::string>().empty());
+}
+
+TEST_CASE("§2.7 示例 6：compare --fast size 不同") {
+    REQUIRE(fixture_exists(kMainRel));
+    REQUIRE(fixture_exists(kReadmeRel));
+    const auto r = run_hashx({"compare", "--fast", kMainRel, kReadmeRel});
+    CHECK(r.exit_code == 1);
+    CHECK(strip_cr(r.out).find("not equal") != std::string::npos);
+    const auto jrun = run_hashx({"compare", "--fast", "--json", kMainRel, kReadmeRel});
+    CHECK(jrun.exit_code == 1);
+    const auto j = nlohmann::json::parse(jrun.out);
+    CHECK(j["ok"] == false);
+    CHECK(j["result"]["equal"] == false);
+    CHECK(j["result"]["left"]["hash"].is_null());
+    CHECK(j["result"]["right"]["hash"].is_null());
+    CHECK(j["result"]["left"]["size"].is_number());
+    CHECK(j["result"]["right"]["size"].is_number());
+    CHECK(j["result"]["left"]["size"] != j["result"]["right"]["size"]);
+}
+
+TEST_CASE("compare --fast 同文件仍哈希且 equal") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_hashx({"compare", "--fast", "--json", kMainRel, kMainRel});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["result"]["equal"] == true);
+    CHECK(j["result"]["left"]["hash"] == kMainSha256);
+    CHECK(j["result"]["right"]["hash"] == kMainSha256);
 }
 
 TEST_CASE("compare 两个 - → 退出码 2") {
@@ -485,6 +528,56 @@ TEST_CASE("verify 非 JSON envelope → 退出码 3") {
     }
     const auto r = run_hashx({"verify", man_path.string()});
     CHECK(r.exit_code == 3);
+}
+
+TEST_CASE("§2.7 示例 5：verify GNU 两空格清单") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "hashx-v02-gnu";
+    std::filesystem::create_directories(tmp_dir);
+    const auto man_path = tmp_dir / "sums.txt";
+    {
+        std::ofstream out(man_path, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << kMainSha256 << "  " << kMainRel << '\n';
+    }
+    const auto v = run_hashx({"verify", man_path.string()});
+    CHECK(v.exit_code == 0);
+    CHECK(strip_cr(v.out).find("OK") != std::string::npos);
+    CHECK(strip_cr(v.out).find("FAILED") == std::string::npos);
+}
+
+TEST_CASE("verify GNU 星号标记与大写 hex") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "hashx-v02-gnu";
+    std::filesystem::create_directories(tmp_dir);
+    const auto man_path = tmp_dir / "sums-star.txt";
+    {
+        std::ofstream out(man_path, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        for (const char* p = kMainSha256; *p; ++p) {
+            out << static_cast<char>(std::toupper(static_cast<unsigned char>(*p)));
+        }
+        out << " *" << kMainRel << '\n';
+    }
+    const auto v = run_hashx({"verify", man_path.string()});
+    CHECK(v.exit_code == 0);
+    CHECK(strip_cr(v.out).find("OK") != std::string::npos);
+}
+
+TEST_CASE("verify GNU 哈希不匹配 → 退出码 1") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "hashx-v02-gnu";
+    std::filesystem::create_directories(tmp_dir);
+    const auto man_path = tmp_dir / "sums-mismatch.txt";
+    {
+        std::ofstream out(man_path, std::ios::binary | std::ios::trunc);
+        std::string hex = kMainSha256;
+        hex[0] = (hex[0] == 'a') ? 'b' : 'a';
+        out << hex << "  " << kMainRel << '\n';
+    }
+    const auto v = run_hashx({"verify", man_path.string()});
+    CHECK(v.exit_code == 1);
+    CHECK(strip_cr(v.out).find("FAILED") != std::string::npos);
 }
 
 TEST_CASE("verify 清单不存在 → 退出码 4") {

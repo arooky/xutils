@@ -48,4 +48,19 @@ const char* algorithm_name(Algorithm algorithm) noexcept {
     return "sha256";
 }
 
+std::optional<Algorithm> algorithm_from_hex_length(std::size_t hex_chars) noexcept {
+    switch (hex_chars) {
+        case 32:
+            return Algorithm::Md5;
+        case 40:
+            return Algorithm::Sha1;
+        case 64:
+            return Algorithm::Sha256;
+        case 128:
+            return Algorithm::Sha512;
+        default:
+            return std::nullopt;
+    }
+}
+
 }  // namespace hashx::core

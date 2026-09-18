@@ -30,7 +30,7 @@ struct HashReport {
 struct CompareSide {
     std::string path;
     std::uint64_t size = 0;
-    std::string hash;
+    std::optional<std::string> hash;  // --fast 因 size 不同跳过哈希时为 null
 };
 
 struct CompareReport {

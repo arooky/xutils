@@ -105,12 +105,14 @@ int run(int argc, char** argv) {
 
     std::string compare_left;
     std::string compare_right;
+    bool compare_fast = false;
     auto* compare = app.add_subcommand("compare", "按内容比较两个文件");
     compare->add_option("path-a", compare_left, "左侧文件")->required();
     compare->add_option("path-b", compare_right, "右侧文件")->required();
+    compare->add_flag("--fast", compare_fast, "size 不同则不再哈希");
     compare->callback([&]() {
         command = "compare";
-        auto report = exec_compare(opts, compare_left, compare_right);
+        auto report = exec_compare(opts, compare_left, compare_right, compare_fast);
         output::write_compare(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });

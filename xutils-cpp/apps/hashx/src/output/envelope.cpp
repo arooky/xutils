@@ -114,13 +114,26 @@ void write_hash(std::ostream& out, std::ostream& err, const HashReport& report, 
 }
 
 void write_compare(std::ostream& out, std::ostream& err, const CompareReport& report, const RenderOptions& opts) {
+    auto side_json = [](const CompareSide& s) {
+        nlohmann::json j{{"path", s.path}, {"size", s.size}};
+        if (s.hash) {
+            j["hash"] = *s.hash;
+        } else {
+            j["hash"] = nullptr;
+        }
+        return j;
+    };
+    auto hash_text = [](const std::optional<std::string>& h) -> std::string {
+        return h ? *h : "-";
+    };
+
     if (opts.json) {
         nlohmann::json result = nullptr;
         if (report.left && report.right && report.equal) {
             result = nlohmann::json{
                 {"algorithm", report.algorithm},
-                {"left", {{"path", report.left->path}, {"size", report.left->size}, {"hash", report.left->hash}}},
-                {"right", {{"path", report.right->path}, {"size", report.right->size}, {"hash", report.right->hash}}},
+                {"left", side_json(*report.left)},
+                {"right", side_json(*report.right)},
                 {"equal", *report.equal},
             };
         }
@@ -132,8 +145,8 @@ void write_compare(std::ostream& out, std::ostream& err, const CompareReport& re
             out << (*report.equal ? "equal" : "not equal") << '\n';
         }
         if (opts.verbose > 0 && !opts.quiet && report.left && report.right) {
-            err << "left  size=" << report.left->size << " hash=" << report.left->hash << '\n';
-            err << "right size=" << report.right->size << " hash=" << report.right->hash << '\n';
+            err << "left  size=" << report.left->size << " hash=" << hash_text(report.left->hash) << '\n';
+            err << "right size=" << report.right->size << " hash=" << hash_text(report.right->hash) << '\n';
         }
         return;
     }

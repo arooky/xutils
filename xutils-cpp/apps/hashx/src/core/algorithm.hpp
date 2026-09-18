@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <optional>
 #include <string_view>
 
@@ -16,5 +17,8 @@ enum class Algorithm {
 std::optional<Algorithm> parse_algorithm(std::string_view name);
 
 const char* algorithm_name(Algorithm algorithm) noexcept;
+
+// 由 GNU 校验和 hex 长度推导算法：32/40/64/128。
+std::optional<Algorithm> algorithm_from_hex_length(std::size_t hex_chars) noexcept;
 
 }  // namespace hashx::core

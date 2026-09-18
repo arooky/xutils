@@ -2,7 +2,9 @@
 
 #include "exit_codes.hpp"
 
+#include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -25,6 +27,9 @@ struct PathInfo {
 };
 
 std::filesystem::path utf8_to_path(std::string_view utf8);
+
+// 普通文件 size（跟随文件符号链接）。失败返回 nullopt。
+std::optional<std::uint64_t> regular_file_size(const std::filesystem::path& native);
 
 // 探测路径种类。file 符号链接跟随目标；目录链接 / junction 归为 Directory。
 PathInfo inspect_path(std::string_view utf8);

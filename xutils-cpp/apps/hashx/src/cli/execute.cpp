@@ -3,6 +3,7 @@
 #include "core/algorithm.hpp"
 #include "core/exit_codes.hpp"
 #include "core/fsx.hpp"
+#include "core/gnu_checksum.hpp"
 #include "core/hash_file.hpp"
 #include "core/walk.hpp"
 #include "output/envelope.hpp"
@@ -111,7 +112,8 @@ output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::s
     return report;
 }
 
-output::CompareReport exec_compare(const GlobalOptions& opts, const std::string& left, const std::string& right) {
+output::CompareReport exec_compare(const GlobalOptions& opts, const std::string& left, const std::string& right,
+                                   bool fast) {
     output::CompareReport report;
     report.algorithm = canon_algo(opts.algorithm);
     if (left == "-" && right == "-") {
@@ -126,25 +128,62 @@ output::CompareReport exec_compare(const GlobalOptions& opts, const std::string&
     }
     const auto algo = require_algo(opts.algorithm);
 
+    auto fail_from = [&](const core::FileHash& h) {
+        report.exit_code = h.exit_code;
+        report.error = output::ErrorInfo{h.error_code, h.error_message};
+        return report;
+    };
+
     auto hash_side = [&](const std::string& p) {
         return (p == "-") ? core::hash_stdin(algo) : core::hash_file_path(p, algo);
     };
 
+    auto inspect_fail = [&](const std::string& p, const core::PathInfo& info) {
+        core::FileHash h;
+        h.path = p;
+        h.ok = false;
+        h.exit_code = info.exit_code;
+        h.error_code = core::kind_error_code(info.exit_code);
+        if (info.kind == core::PathKind::Empty) {
+            h.error_code = "invalid_input";
+        }
+        h.error_message = info.message;
+        return fail_from(h);
+    };
+
+    // --fast：两侧均为普通文件且 size 不同则不再哈希
+    if (fast && left != "-" && right != "-") {
+        const auto li = core::inspect_path(left);
+        if (li.kind != core::PathKind::RegularFile) {
+            return inspect_fail(left, li);
+        }
+        const auto ri = core::inspect_path(right);
+        if (ri.kind != core::PathKind::RegularFile) {
+            return inspect_fail(right, ri);
+        }
+        const auto ls = core::regular_file_size(li.native);
+        const auto rs = core::regular_file_size(ri.native);
+        if (ls && rs && *ls != *rs) {
+            report.left = output::CompareSide{left, *ls, std::nullopt};
+            report.right = output::CompareSide{right, *rs, std::nullopt};
+            report.equal = false;
+            report.exit_code = core::kExitNo;
+            report.error = output::ErrorInfo{"not_equal", "文件内容不一致"};
+            return report;
+        }
+    }
+
     // fail-fast：任一侧无法得出哈希则不比较
     const auto lh = hash_side(left);
     if (!lh.ok) {
-        report.exit_code = lh.exit_code;
-        report.error = output::ErrorInfo{lh.error_code, lh.error_message};
-        return report;
+        return fail_from(lh);
     }
     const auto rh = hash_side(right);
     if (!rh.ok) {
-        report.exit_code = rh.exit_code;
-        report.error = output::ErrorInfo{rh.error_code, rh.error_message};
-        return report;
+        return fail_from(rh);
     }
-    report.left = output::CompareSide{lh.path, lh.size.value_or(0), lh.hash.value_or("")};
-    report.right = output::CompareSide{rh.path, rh.size.value_or(0), rh.hash.value_or("")};
+    report.left = output::CompareSide{lh.path, lh.size.value_or(0), lh.hash};
+    report.right = output::CompareSide{rh.path, rh.size.value_or(0), rh.hash};
     const bool eq = *lh.hash == *rh.hash;
     report.equal = eq;
     if (eq) {
@@ -218,11 +257,29 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
     }
     std::ostringstream ss;
     ss << in.rdbuf();
-    auto parsed = output::parse_manifest_envelope(ss.str());
-    if (!parsed.ok) {
-        report.exit_code = core::kExitInvalid;
-        report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
-        return report;
+    const auto body = ss.str();
+
+    output::ParsedManifest parsed;
+    if (core::looks_like_json_object(body)) {
+        parsed = output::parse_manifest_envelope(body);
+        if (!parsed.ok) {
+            report.exit_code = core::kExitInvalid;
+            report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
+            return report;
+        }
+    } else {
+        const auto gnu = core::parse_gnu_checksum(body);
+        if (!gnu.ok) {
+            report.exit_code = core::kExitInvalid;
+            report.error = output::ErrorInfo{gnu.error_code, gnu.error_message};
+            return report;
+        }
+        parsed.ok = true;
+        parsed.report.algorithm = gnu.file.algorithm;
+        parsed.report.root = ".";
+        for (const auto& f : gnu.file.files) {
+            parsed.report.files.push_back(output::ManifestFileJson{f.path, 0, f.hash});
+        }
     }
 
     if (opts.algorithm_explicit && !ascii_ieq(opts.algorithm, parsed.report.algorithm)) {
@@ -261,7 +318,7 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
                 row.error = output::ErrorInfo{hashed.error_code, hashed.error_message};
                 ++report.errored;
             }
-        } else if (hashed.hash && *hashed.hash == item.hash) {
+        } else if (hashed.hash && ascii_ieq(*hashed.hash, item.hash)) {
             row.status = "match";
             row.actual = hashed.hash;
             ++report.matched;

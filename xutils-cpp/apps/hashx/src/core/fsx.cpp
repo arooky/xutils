@@ -33,6 +33,15 @@ std::string from_u8(const std::u8string& s) {
 
 }  // namespace
 
+std::optional<std::uint64_t> regular_file_size(const std::filesystem::path& native) {
+    std::error_code ec;
+    const auto n = std::filesystem::file_size(native, ec);
+    if (ec) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint64_t>(n);
+}
+
 std::filesystem::path utf8_to_path(std::string_view utf8) {
 #ifdef _WIN32
     return std::filesystem::path(utf8_to_wide(utf8));
