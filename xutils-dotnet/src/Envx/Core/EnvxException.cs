@@ -14,4 +14,10 @@ internal sealed class EnvxException(string code, string message, int exitCode) :
 
     public static EnvxException InvalidName(string message)
         => new("invalid_name", message, ExitCodes.InvalidInput);
+
+    public static EnvxException InvalidTarget(string message)
+        => new("invalid_target", message, ExitCodes.InvalidInput);
+
+    public static EnvxException UnsupportedTarget(string message)
+        => new("unsupported_target", message, ExitCodes.InvalidInput);
 }

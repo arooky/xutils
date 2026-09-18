@@ -1231,7 +1231,7 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Envx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.3.0' }
 
     Invoke-Case -Name '无参数列出' -Exe $Envx -Expect 0 `
         -CliArgs @() `
@@ -1245,7 +1245,7 @@ if ($needEnvx) {
         -CliArgs @('--json', 'PATH') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'envx' -and $o.version -eq '0.2.0' -and
+            $o.tool -eq 'envx' -and $o.version -eq '0.3.0' -and
                 $o.command -eq 'envx' -and $o.ok -eq $true -and
                 $o.result.exists -eq $true -and $null -ne $o.result.value
         }
@@ -1255,6 +1255,13 @@ if ($needEnvx) {
 
     Invoke-Case -Name '未知 flag（用法错误）' -Exe $Envx -Expect 2 `
         -CliArgs @('--no-such-flag')
+
+    Invoke-Case -Name '--target process PATH' -Exe $Envx -Expect 0 `
+        -CliArgs @('--target', 'process', 'PATH') `
+        -Validate { param($r) $r.StdOut -match 'exists\s+true' }
+
+    Invoke-Case -Name '未知 target 退出 3' -Exe $Envx -Expect 3 `
+        -CliArgs @('--target', 'no-such')
 }
 
 # ---------------------------------------------------------------- kvx 用例

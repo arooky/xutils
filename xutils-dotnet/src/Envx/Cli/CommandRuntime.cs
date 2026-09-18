@@ -4,7 +4,7 @@ using System.CommandLine.Parsing;
 namespace Envx;
 
 /// <summary>
-/// 命令运行骨架：读进程环境块、可选列出全部或拆分 PATH 类值、双轨输出与异常映射（conventions §3）。
+/// 命令运行骨架：读指定目标环境块、可选列出全部或拆分 PATH 类值、双轨输出与异常映射（conventions §3）。
 /// 装配由 Cli/Commands/RootCommand 负责，执行编排收敛到本类。环境块与 Directory.Exists 是 I/O。
 /// </summary>
 internal static class CommandRuntime
@@ -18,6 +18,15 @@ internal static class CommandRuntime
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
+            string? parsedTarget = EnvTarget.Parse(ctx.Target);
+            if (parsedTarget is null)
+            {
+                throw EnvxException.InvalidTarget($"unknown target '{ctx.Target}'");
+            }
+
+            EnvTarget.EnsureSupported(parsedTarget);
+            EnvironmentVariableTarget bclTarget = EnvTarget.ToBcl(parsedTarget);
+
             string? name = parseResult.GetValue(nameArgument);
             if (name is null)
             {
@@ -26,7 +35,7 @@ internal static class CommandRuntime
                     throw EnvxException.Usage("--split requires a variable name");
                 }
 
-                EnvListReport listed = ReadAll();
+                EnvListReport listed = ReadAll(bclTarget, parsedTarget);
                 WriteList(ctx, listed);
                 return ExitCodes.Ok;
             }
@@ -42,7 +51,7 @@ internal static class CommandRuntime
                 throw EnvxException.InvalidName(invalid);
             }
 
-            string? value = ReadVariable(name);
+            string? value = ReadVariable(name, bclTarget, parsedTarget);
             bool exists = value is not null;
             IReadOnlyList<EnvEntry>? entries = null;
             if (ctx.Split && exists)
@@ -50,7 +59,7 @@ internal static class CommandRuntime
                 entries = SplitEntries(value!);
             }
 
-            var report = new EnvReport(name, exists, value, ctx.Split, entries);
+            var report = new EnvReport(name, exists, value, parsedTarget, ctx.Split, entries);
             WriteResult(ctx, report);
             return exists ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
@@ -60,23 +69,36 @@ internal static class CommandRuntime
         }
     }
 
-    /// <summary>读当前进程环境块。返回 null 表示未设置；空字符串表示已设置且值为空。</summary>
-    private static string? ReadVariable(string name)
+    /// <summary>读指定目标环境块。返回 null 表示未设置；空字符串表示已设置且值为空。</summary>
+    private static string? ReadVariable(string name, EnvironmentVariableTarget target, string token)
     {
         try
         {
-            return Environment.GetEnvironmentVariable(name);
+            return Environment.GetEnvironmentVariable(name, target);
         }
         catch (ArgumentException)
         {
             throw EnvxException.InvalidName("name is invalid");
         }
+        catch (PlatformNotSupportedException)
+        {
+            throw EnvxException.UnsupportedTarget($"target '{token}' is not supported on this OS");
+        }
     }
 
-    /// <summary>枚举当前进程环境块全部变量，按名字 Ordinal 排序。环境块是 I/O。</summary>
-    private static EnvListReport ReadAll()
+    /// <summary>枚举指定目标环境块全部变量，按名字 Ordinal 排序。环境块是 I/O。</summary>
+    private static EnvListReport ReadAll(EnvironmentVariableTarget target, string token)
     {
-        System.Collections.IDictionary vars = Environment.GetEnvironmentVariables();
+        System.Collections.IDictionary vars;
+        try
+        {
+            vars = Environment.GetEnvironmentVariables(target);
+        }
+        catch (PlatformNotSupportedException)
+        {
+            throw EnvxException.UnsupportedTarget($"target '{token}' is not supported on this OS");
+        }
+
         var list = new List<EnvVariable>(vars.Count);
         foreach (System.Collections.DictionaryEntry entry in vars)
         {
@@ -86,7 +108,7 @@ internal static class CommandRuntime
         }
 
         list.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
-        return new EnvListReport(list);
+        return new EnvListReport(token, list);
     }
 
     /// <summary>

@@ -12,7 +12,8 @@ internal sealed record GlobalOptions(
     Option<bool> Quiet,
     Option<int> Verbose,
     Option<bool> NoColor,
-    Option<bool> Split)
+    Option<bool> Split,
+    Option<string> Target)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -41,13 +42,20 @@ internal sealed record GlobalOptions(
         {
             Description = "按平台 PATH 分隔符拆开并标注 missing / duplicate",
         };
+        var targetOption = new Option<string>("--target")
+        {
+            Description = "读取目标：process（缺省）、user、machine；只读",
+            HelpName = "process|user|machine",
+            DefaultValueFactory = static _ => EnvTarget.Process,
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
         root.Options.Add(splitOption);
+        root.Options.Add(targetOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, targetOption);
     }
 }

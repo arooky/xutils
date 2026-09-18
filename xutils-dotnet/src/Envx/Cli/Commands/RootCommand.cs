@@ -16,6 +16,7 @@ internal static class RootCommand
         示例:
           envx
           envx PATH
+          envx --target process PATH
         """;
 
     /// <summary>
@@ -25,7 +26,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "envx — 查看进程环境变量是否存在及其值，或列出全部变量；可选拆分 PATH 类变量")
+            "envx — 查看指定目标环境变量是否存在及其值，或列出全部变量；可选拆分 PATH 类变量")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -34,7 +35,7 @@ internal static class RootCommand
 
         var nameArgument = new Argument<string?>("name")
         {
-            Description = "环境变量名；省略则列出当前进程环境块全部变量",
+            Description = "环境变量名；省略则列出指定目标环境块全部变量",
             Arity = ArgumentArity.ZeroOrOne,
         };
         root.Arguments.Add(nameArgument);

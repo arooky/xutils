@@ -112,7 +112,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("envx 0.2.0\n", r.StdOut);
+        Assert.Equal("envx 0.3.0\n", r.StdOut);
     }
 
     [Fact]
@@ -123,6 +123,7 @@ public class CliTests
         Assert.Contains("示例:", r.StdOut);
         Assert.Matches(@"(?m)^\s+envx\s*$", r.StdOut);
         Assert.Contains("envx PATH", r.StdOut);
+        Assert.Contains("envx --target process PATH", r.StdOut);
     }
 
     [Fact]
@@ -134,7 +135,7 @@ public class CliTests
         Assert.Contains("0    变量已设置（含空值）；无参数时列出完成", r.StdOut);
         Assert.Contains("1    变量未设置", r.StdOut);
         Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("3    输入无效（空名称 / 含 '='）", r.StdOut);
+        Assert.Contains("3    输入无效（空名称 / 含 '=' / 未知或不受支持的 --target）", r.StdOut);
     }
 
     /// <summary>示例即契约：envx（无参数列出；环境块是 I/O）。</summary>
@@ -169,11 +170,12 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("envx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         Assert.Equal("envx", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("PATH", result.GetProperty("name").GetString());
+        Assert.Equal("process", result.GetProperty("target").GetString());
         Assert.True(result.GetProperty("exists").GetBoolean());
         Assert.False(string.IsNullOrEmpty(result.GetProperty("value").GetString()));
         Assert.False(result.GetProperty("split").GetBoolean());
@@ -405,11 +407,12 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement envJson = Envelope(r.StdOut);
         Assert.Equal("envx", envJson.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", envJson.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", envJson.GetProperty("version").GetString());
         Assert.True(envJson.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, envJson.GetProperty("error").ValueKind);
         JsonElement result = envJson.GetProperty("result");
         Assert.True(result.GetProperty("listed").GetBoolean());
+        Assert.Equal("process", result.GetProperty("target").GetString());
         Assert.True(result.GetProperty("count").GetInt32() >= 1);
         JsonElement variables = result.GetProperty("variables");
         JsonElement? hit = null;
@@ -451,5 +454,127 @@ public class CliTests
         using var env = new EnvVar(UniqueName(), "x");
         CliResult r = Run(env.Name, "ANOTHER");
         Assert.Equal(ExitCodes.Usage, r.Exit);
+    }
+
+    /// <summary>示例即契约：envx --target process PATH（与缺省一致；环境块是 I/O）。</summary>
+    [Fact]
+    public void Example_TargetProcess_Path()
+    {
+        Assert.False(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATH")));
+        CliResult def = Run("--no-color", "PATH");
+        CliResult tagged = Run("--no-color", "--target", "process", "PATH");
+        Assert.Equal(ExitCodes.Ok, tagged.Exit);
+        Assert.Equal(def.StdOut, tagged.StdOut);
+        Assert.Matches(@"name\s+PATH", tagged.StdOut);
+        Assert.Matches(@"exists\s+true", tagged.StdOut);
+    }
+
+    [Fact]
+    public void TargetProcess_Json_IncludesTargetField()
+    {
+        using var env = new EnvVar(UniqueName(), "from-process");
+        CliResult r = Run("--json", "--target", "process", env.Name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal("process", result.GetProperty("target").GetString());
+        Assert.Equal("from-process", result.GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void UnknownTarget_Exit3_InvalidTarget()
+    {
+        CliResult human = Run("--target", "no-such", "PATH");
+        Assert.Equal(ExitCodes.InvalidInput, human.Exit);
+        Assert.Contains("unknown target", human.StdErr);
+
+        CliResult json = Run("--json", "--target", "foo");
+        Assert.Equal(ExitCodes.InvalidInput, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_target", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void TargetProcessOnlyVar_NotVisibleOnUserOrMachine()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        using var env = new EnvVar(UniqueName(), "process-only");
+        CliResult process = Run("--json", "--target", "process", env.Name);
+        Assert.Equal(ExitCodes.Ok, process.Exit);
+        Assert.Equal("process-only", Envelope(process.StdOut).GetProperty("result").GetProperty("value").GetString());
+
+        CliResult user = Run("--json", "--target", "user", env.Name);
+        Assert.Equal(ExitCodes.ResultNo, user.Exit);
+        Assert.Equal("not_set", Envelope(user.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("user", Envelope(user.StdOut).GetProperty("result").GetProperty("target").GetString());
+
+        CliResult machine = Run("--json", "--target", "machine", env.Name);
+        Assert.Equal(ExitCodes.ResultNo, machine.Exit);
+        Assert.Equal("not_set", Envelope(machine.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("machine", Envelope(machine.StdOut).GetProperty("result").GetProperty("target").GetString());
+    }
+
+    [Fact]
+    public void TargetMachine_ReadsExistingMachineVariable()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string? windir = Environment.GetEnvironmentVariable("windir", EnvironmentVariableTarget.Machine);
+        Assert.False(string.IsNullOrEmpty(windir));
+
+        CliResult r = Run("--json", "--target", "machine", "windir");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal("machine", result.GetProperty("target").GetString());
+        Assert.True(result.GetProperty("exists").GetBoolean());
+        Assert.Equal(windir, result.GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void TargetUserOrMachine_NonWindows_Exit3_Unsupported()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        foreach (string target in new[] { "user", "machine" })
+        {
+            CliResult r = Run("--json", "--target", target, "PATH");
+            Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+            JsonElement env = Envelope(r.StdOut);
+            Assert.False(env.GetProperty("ok").GetBoolean());
+            Assert.Equal("unsupported_target", env.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        }
+    }
+
+    [Fact]
+    public void Verbose_SourceFollowsTarget()
+    {
+        using var env = new EnvVar(UniqueName(), "abcd");
+        CliResult r = Run("-v", "--no-color", "--target", "process", env.Name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Matches(@"source\s+process", r.StdOut);
+        Assert.Matches(@"length\s+4", r.StdOut);
+    }
+
+    [Fact]
+    public void List_TargetProcess_JsonTarget()
+    {
+        using var env = new EnvVar(UniqueName(), "listed-process");
+        CliResult r = Run("--json", "--target", "process");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal("process", result.GetProperty("target").GetString());
+        Assert.True(result.GetProperty("listed").GetBoolean());
     }
 }

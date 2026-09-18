@@ -12,6 +12,7 @@ internal sealed record EnvReport(
     string Name,
     bool Exists,
     string? Value,
+    string Target,
     bool Split,
     IReadOnlyList<EnvEntry>? Entries)
 {
@@ -98,7 +99,7 @@ internal sealed record EnvReport(
 
         if (verbose)
         {
-            sb.Append($"{Label("source", color)} process\n");
+            sb.Append($"{Label("source", color)} {Target}\n");
             sb.Append($"{Label("length", color)} {Value?.Length ?? 0}\n");
         }
 
@@ -118,7 +119,7 @@ internal sealed record EnvVariable(string Name, string Value);
 /// <summary>
 /// 无参数列出的报告（设计文档 §4.3）。人类轨与机器轨共用此模型（conventions §3.1）。
 /// </summary>
-internal sealed record EnvListReport(IReadOnlyList<EnvVariable> Variables)
+internal sealed record EnvListReport(string Target, IReadOnlyList<EnvVariable> Variables)
 {
     internal int Count => Variables.Count;
 
