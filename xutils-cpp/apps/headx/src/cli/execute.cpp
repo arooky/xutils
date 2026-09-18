@@ -48,6 +48,7 @@ output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<
     core::InspectFlags flags;
     flags.list_zip_entries = opts.entries;
     flags.list_png_chunks = opts.chunks;
+    flags.list_pe_deep = opts.pe;
 
     for (const auto& p : paths) {
         output::FileReport one;
@@ -55,6 +56,15 @@ output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<
             one = inspect_stdin(flags);
         } else {
             one = core::inspect_path_file(p, flags);
+        }
+        if (opts.pe && one.ok && (!one.kind || *one.kind != "pe")) {
+            const std::string path = one.path;
+            output::FileReport fail;
+            fail.path = path;
+            fail.ok = false;
+            fail.exit_code = core::kExitInvalid;
+            fail.error = output::ErrorInfo{"invalid_input", "不是 PE 文件，无法使用 --pe：" + path};
+            one = std::move(fail);
         }
         if (one.exit_code > report.exit_code) {
             report.exit_code = one.exit_code;

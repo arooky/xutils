@@ -87,9 +87,20 @@ nlohmann::json file_json(const FileReport& f) {
     j["bytes_read"] = opt_u64(f.bytes_read);
     j["error"] = f.error ? error_json(*f.error) : nlohmann::json(nullptr);
     if (f.pe) {
-        j["pe"] = {{"machine", f.pe->machine},
-                   {"pe_format", f.pe->pe_format},
-                   {"subsystem", opt_int(f.pe->subsystem)}};
+        nlohmann::json p = {{"machine", f.pe->machine},
+                            {"pe_format", f.pe->pe_format},
+                            {"subsystem", opt_int(f.pe->subsystem)}};
+        if (f.pe->sections) {
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& s : *f.pe->sections) {
+                arr.push_back({{"name", s.name}, {"virtual_size", s.virtual_size}, {"raw_size", s.raw_size}});
+            }
+            p["sections"] = std::move(arr);
+        }
+        if (f.pe->imports) {
+            p["imports"] = *f.pe->imports;
+        }
+        j["pe"] = std::move(p);
     } else {
         j["pe"] = nullptr;
     }
@@ -206,6 +217,18 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
         kv(out, "Format", f.pe->pe_format);
         if (f.pe->subsystem) {
             kv(out, "Subsystem", std::to_string(*f.pe->subsystem));
+        }
+        if (f.pe->sections) {
+            kv(out, "Sections", std::to_string(f.pe->sections->size()));
+            for (const auto& s : *f.pe->sections) {
+                out << "  " << s.name << ' ' << s.virtual_size << ' ' << s.raw_size << '\n';
+            }
+        }
+        if (f.pe->imports) {
+            kv(out, "Imports", std::to_string(f.pe->imports->size()));
+            for (const auto& name : *f.pe->imports) {
+                out << "  " << name << '\n';
+            }
         }
     }
     if (f.elf) {

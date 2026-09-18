@@ -11,6 +11,7 @@ struct GlobalOptions {
     bool no_color = false;
     bool entries = false;
     bool chunks = false;
+    bool pe = false;
     int verbose = 0;
 };
 

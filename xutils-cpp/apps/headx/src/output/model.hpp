@@ -12,10 +12,18 @@ struct ErrorInfo {
     std::string message;
 };
 
+struct PeSection {
+    std::string name;
+    std::uint32_t virtual_size = 0;
+    std::uint32_t raw_size = 0;
+};
+
 struct PeDetail {
     std::string machine;
     std::string pe_format;
     std::optional<int> subsystem;
+    std::optional<std::vector<PeSection>> sections;
+    std::optional<std::vector<std::string>> imports;
 };
 
 struct ElfDetail {

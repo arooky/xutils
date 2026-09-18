@@ -347,10 +347,10 @@ std::filesystem::path write_temp_png(std::string_view name, const std::vector<un
 
 }  // namespace
 
-TEST_CASE("headx -V 输出 headx 0.3.0") {
+TEST_CASE("headx -V 输出 headx 0.4.0") {
     const auto r = run_headx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("headx 0.3.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("headx 0.4.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.6 示例与退出码") {
@@ -360,6 +360,7 @@ TEST_CASE("--help 含 §2.6 示例与退出码") {
     CHECK(r.out.find(std::string(headx::cli::kExampleJson)) != std::string::npos);
     CHECK(r.out.find(std::string(headx::cli::kExampleEntries)) != std::string::npos);
     CHECK(r.out.find(std::string(headx::cli::kExampleChunks)) != std::string::npos);
+    CHECK(r.out.find(std::string(headx::cli::kExamplePe)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -381,7 +382,7 @@ TEST_CASE("--json 无路径 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["command"] == "headx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -404,7 +405,7 @@ TEST_CASE("§2.6 示例 2：main.cpp --json kind=text") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["command"] == "headx");
     REQUIRE(j["result"]["files"].is_array());
     CHECK(j["result"]["files"][0]["kind"] == "text");
@@ -553,6 +554,8 @@ TEST_CASE("大 lfanew 只读 94 字节 PE 头") {
     CHECK(j["result"]["files"][0]["pe"]["pe_format"] == "pe32+");
     CHECK(j["result"]["files"][0]["bytes_read"] == 65536 + 94);
     CHECK(j["result"]["files"][0]["bytes_read"] != kLfanew + 94);
+    CHECK_FALSE(j["result"]["files"][0]["pe"].contains("sections"));
+    CHECK_FALSE(j["result"]["files"][0]["pe"].contains("imports"));
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
 }
@@ -577,7 +580,7 @@ TEST_CASE("临时 zip 默认无 entries 键；--entries 列出文件名") {
     const auto listed = run_headx({"--entries", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.3.0");
+    CHECK(jl["version"] == "0.4.0");
     CHECK(jl["result"]["files"][0]["kind"] == "zip");
     REQUIRE(jl["result"]["files"][0]["zip"]["entries"].is_array());
     CHECK(jl["result"]["files"][0]["zip"]["entries"].size() == 2);
@@ -655,7 +658,7 @@ TEST_CASE("临时 png 默认无 chunks 键；--chunks 列出 IHDR 之后") {
     const auto listed = run_headx({"--chunks", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.3.0");
+    CHECK(jl["version"] == "0.4.0");
     CHECK(jl["result"]["files"][0]["kind"] == "png");
     REQUIRE(jl["result"]["files"][0]["png"]["chunks"].is_array());
     CHECK(jl["result"]["files"][0]["png"]["chunks"].size() == 2);
@@ -691,6 +694,148 @@ TEST_CASE("stdin 小 png --chunks 能列出") {
     CHECK(j["result"]["files"][0]["size"].is_null());
     REQUIRE(j["result"]["files"][0]["png"]["chunks"].is_array());
     CHECK(j["result"]["files"][0]["png"]["chunks"][0]["type"] == "IDAT");
+}
+
+TEST_CASE("§2.6 示例 5：--pe 用于非 PE → 退出码 3") {
+    REQUIRE(fixture_exists(kReadmeRel));
+    const auto r = run_headx({"--pe", kReadmeRel});
+    CHECK(r.exit_code == 3);
+    CHECK(strip_cr(r.out).empty());
+    CHECK(strip_cr(r.err).find("不是 PE") != std::string::npos);
+
+    const auto js = run_headx({"--pe", "--json", kReadmeRel});
+    CHECK(js.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["version"] == "0.4.0");
+    CHECK(j["result"]["files"][0]["ok"] == false);
+    CHECK(j["result"]["files"][0]["kind"].is_null());
+    CHECK(j["result"]["files"][0]["error"]["code"] == "invalid_input");
+}
+
+TEST_CASE("--pe 打不存在路径仍为 4") {
+    const auto r = run_headx({"--pe", "samples/fixtures/no-such-headx-file"});
+    CHECK(r.exit_code == 4);
+}
+
+TEST_CASE("默认嗅探 PE 无 sections/imports；--pe 列出节表") {
+    const std::filesystem::path exe{HEADX_EXECUTABLE};
+    REQUIRE(std::filesystem::exists(exe));
+    const auto plain = run_headx({"--json", exe.string()});
+    CHECK(plain.exit_code == 0);
+    const auto jp = nlohmann::json::parse(strip_cr(plain.out));
+    CHECK(jp["result"]["files"][0]["kind"] == "pe");
+    CHECK_FALSE(jp["result"]["files"][0]["pe"].contains("sections"));
+    CHECK_FALSE(jp["result"]["files"][0]["pe"].contains("imports"));
+
+    const auto listed = run_headx({"--pe", "--json", exe.string()});
+    CHECK(listed.exit_code == 0);
+    const auto jl = nlohmann::json::parse(strip_cr(listed.out));
+    CHECK(jl["version"] == "0.4.0");
+    CHECK(jl["result"]["files"][0]["kind"] == "pe");
+    REQUIRE(jl["result"]["files"][0]["pe"]["sections"].is_array());
+    CHECK_FALSE(jl["result"]["files"][0]["pe"]["sections"].empty());
+    CHECK(jl["result"]["files"][0]["pe"]["sections"][0].contains("name"));
+    CHECK(jl["result"]["files"][0]["pe"]["sections"][0].contains("virtual_size"));
+    CHECK(jl["result"]["files"][0]["pe"]["sections"][0].contains("raw_size"));
+    REQUIRE(jl["result"]["files"][0]["pe"]["imports"].is_array());
+
+    const auto human = run_headx({"--pe", exe.string()});
+    CHECK(human.exit_code == 0);
+    const auto hout = strip_cr(human.out);
+    CHECK(hout.find("Kind:") != std::string::npos);
+    CHECK(hout.find("pe") != std::string::npos);
+    CHECK(hout.find("Sections:") != std::string::npos);
+    CHECK(hout.find("Imports:") != std::string::npos);
+
+    const auto quiet = run_headx({"-q", "--pe", exe.string()});
+    CHECK(quiet.exit_code == 0);
+    CHECK(strip_cr(quiet.out) == "pe\n");
+}
+
+TEST_CASE("-q --pe 非 PE 不输出 kind") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_headx({"-q", "--pe", kMainRel});
+    CHECK(r.exit_code == 3);
+    CHECK(strip_cr(r.out).empty());
+}
+
+TEST_CASE("成功 PE + 非 PE --pe → 退出码 3") {
+    const std::filesystem::path exe{HEADX_EXECUTABLE};
+    REQUIRE(std::filesystem::exists(exe));
+    REQUIRE(fixture_exists(kReadmeRel));
+    const auto r = run_headx({"--pe", "--json", exe.string(), kReadmeRel});
+    CHECK(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "partial_failure");
+    REQUIRE(j["result"]["files"].size() == 2);
+    CHECK(j["result"]["files"][0]["ok"] == true);
+    CHECK(j["result"]["files"][0]["kind"] == "pe");
+    CHECK(j["result"]["files"][1]["ok"] == false);
+    CHECK(j["result"]["files"][1]["kind"].is_null());
+    CHECK(j["result"]["files"][1]["error"]["code"] == "invalid_input");
+}
+
+TEST_CASE("stdin --pe 非 PE → 退出码 3") {
+    const auto r = run_headx({"--pe", "--json", "-"}, "not a pe\n");
+    CHECK(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["result"]["files"][0]["ok"] == false);
+    CHECK(j["result"]["files"][0]["kind"].is_null());
+    CHECK(j["result"]["files"][0]["error"]["code"] == "invalid_input");
+}
+
+TEST_CASE("stdin 小 PE --pe 能列出") {
+    std::vector<unsigned char> b(0x400, 0);
+    b[0] = 'M';
+    b[1] = 'Z';
+    b[0x3c] = 0x40;
+    b[0x40] = 'P';
+    b[0x41] = 'E';
+    b[0x44] = 0x4c;
+    b[0x45] = 0x01;
+    b[0x46] = 1;
+    b[0x54] = 0x70;
+    b[0x58] = 0x0b;
+    b[0x59] = 0x01;
+    b[0x58 + 92] = 2;
+    b[0x58 + 96 + 8] = 0x00;
+    b[0x58 + 96 + 9] = 0x10;
+    b[0x58 + 96 + 12] = 40;
+    constexpr std::size_t kSect = 0xc8;
+    b[kSect] = '.';
+    b[kSect + 1] = 't';
+    b[kSect + 2] = 'e';
+    b[kSect + 3] = 'x';
+    b[kSect + 4] = 't';
+    b[kSect + 8] = 0x00;
+    b[kSect + 9] = 0x01;
+    b[kSect + 12] = 0x00;
+    b[kSect + 13] = 0x10;
+    b[kSect + 16] = 0x00;
+    b[kSect + 17] = 0x02;
+    b[kSect + 20] = 0x00;
+    b[kSect + 21] = 0x02;
+    b[0x200 + 12] = 0x28;
+    b[0x200 + 13] = 0x10;
+    constexpr char kDll[] = "KERNEL32.dll";
+    for (std::size_t i = 0; kDll[i] != 0; ++i) {
+        b[0x228 + i] = static_cast<unsigned char>(kDll[i]);
+    }
+    const std::string payload(reinterpret_cast<const char*>(b.data()), b.size());
+    const auto r = run_headx({"--pe", "--json", "-"}, payload);
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["files"][0]["kind"] == "pe");
+    CHECK(j["result"]["files"][0]["size"].is_null());
+    REQUIRE(j["result"]["files"][0]["pe"]["sections"].is_array());
+    CHECK(j["result"]["files"][0]["pe"]["sections"].size() == 1);
+    CHECK(j["result"]["files"][0]["pe"]["sections"][0]["name"] == ".text");
+    REQUIRE(j["result"]["files"][0]["pe"]["imports"].is_array());
+    CHECK(j["result"]["files"][0]["pe"]["imports"][0] == "KERNEL32.dll");
 }
 
 TEST_CASE("退出码 5 无权限") {

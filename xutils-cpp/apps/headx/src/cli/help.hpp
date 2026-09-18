@@ -15,18 +15,21 @@ inline constexpr std::string_view kExampleEntries = "headx --entries samples/fix
 
 inline constexpr std::string_view kExampleChunks = "headx --chunks samples/fixtures/tree/docs/README.md";
 
+inline constexpr std::string_view kExamplePe = "headx --pe samples/fixtures/tree/docs/README.md";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   headx samples/fixtures/tree/docs/README.md
   headx --json samples/fixtures/tree/src/main.cpp
   headx --entries samples/fixtures/tree/docs/README.md
   headx --chunks samples/fixtures/tree/docs/README.md
+  headx --pe samples/fixtures/tree/docs/README.md
 
 退出码：
   0 成功（含 unknown：已读头但未匹配已知格式）
   1 一般性失败 / 结果为否（部分失败、I/O 错误）
   2 用法错误
-  3 输入无效（目录等）
+  3 输入无效（目录、对非 PE 使用 --pe 等）
   4 资源不存在
   5 权限不足
   124 超时（预留）

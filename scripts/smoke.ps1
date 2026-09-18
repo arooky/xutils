@@ -2553,7 +2553,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.3\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.4\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -2607,6 +2607,20 @@ if ($needHeadx) {
                 $chunks.Count -eq 2 -and $chunks[0].type -eq 'IDAT' -and $chunks[0].length -eq 4 -and
                 $chunks[1].type -eq 'IEND' -and $chunks[1].length -eq 0
         }
+
+    Invoke-Case -Name '--pe 列出节表（产物自身）' -Exe $Headx -Expect 0 `
+        -CliArgs @('--pe', '--json', $Headx) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $secs = @($o.result.files[0].pe.sections)
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'pe' -and $secs.Count -gt 0 -and
+                $null -ne $secs[0].name -and $null -ne $secs[0].virtual_size -and $null -ne $secs[0].raw_size
+        }
+
+    Invoke-Case -Name '--pe 用于非 PE 退出码 3' -Exe $Headx -Expect 3 `
+        -CliArgs @('--pe', $headxReadme) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason
 }
 
 # ---------------------------------------------------------------- encx 用例

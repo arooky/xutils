@@ -1,6 +1,7 @@
 #include "sniff.hpp"
 
 #include "fsx.hpp"
+#include "pe_deep.hpp"
 #include "png_chunks.hpp"
 #include "zip_cd.hpp"
 
@@ -554,6 +555,33 @@ void attach_png_chunks(output::FileReport& report, std::istream& in, std::span<c
     }
 }
 
+void attach_pe_deep(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
+                    std::optional<std::uint64_t> file_size, bool can_seek) {
+    if (!report.kind || *report.kind != "pe" || !report.pe) {
+        return;
+    }
+    PeDeepList listed;
+    if (can_seek) {
+        std::uint64_t sz = file_size.value_or(0);
+        if (!file_size) {
+            in.clear();
+            in.seekg(0, std::ios::end);
+            const auto pos = in.tellg();
+            if (pos >= 0) {
+                sz = static_cast<std::uint64_t>(pos);
+            }
+        }
+        listed = list_pe_deep(in, sz, report.bytes_read.value_or(prefix.size()));
+    } else {
+        listed = list_pe_deep(prefix);
+    }
+    report.pe->sections = std::move(listed.sections);
+    report.pe->imports = std::move(listed.imports);
+    if (listed.extra_bytes_read > 0 && report.bytes_read) {
+        *report.bytes_read += listed.extra_bytes_read;
+    }
+}
+
 void attach_optional_lists(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
                            std::optional<std::uint64_t> file_size, bool can_seek, InspectFlags flags) {
     if (flags.list_zip_entries) {
@@ -561,6 +589,9 @@ void attach_optional_lists(output::FileReport& report, std::istream& in, std::sp
     }
     if (flags.list_png_chunks) {
         attach_png_chunks(report, in, prefix, file_size, can_seek);
+    }
+    if (flags.list_pe_deep) {
+        attach_pe_deep(report, in, prefix, file_size, can_seek);
     }
 }
 
