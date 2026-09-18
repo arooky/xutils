@@ -1,6 +1,6 @@
 {
   "tool": "sizex",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "sizex",
   "ok": false,
   "result": {
@@ -8,6 +8,7 @@
       {
         "path": "tree",
         "bytes": 1100,
+        "allocated_bytes": 0,
         "human": "1.1 KiB",
         "type": "dir",
         "files": 2,

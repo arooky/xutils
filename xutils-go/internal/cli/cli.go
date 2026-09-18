@@ -22,21 +22,22 @@ import (
 
 // Options 是解析后的全局选项（不含任何 pflag 类型，便于传递给 core/output）。
 type Options struct {
-	MaxDepth int  // -d, --max-depth（默认 0 = 仅总数）
-	Sort     bool // -s, --sort（按 bytes 降序）
-	Bytes    bool // -b, --bytes（人类轨输出精确整数字节）
-	Follow   bool // -L, --follow（跟随符号链接）
-	NoFollow bool // --no-follow（显式不跟随，默认；与 --follow 同现时 --no-follow 胜）
-	Exclude  []string // --exclude <glob>（可多次指定，排除匹配的路径）
-	OneFS    bool // -x, --one-file-system（不跨越文件系统边界）
-	MaxVisited int // --max-visited <N>（限制 -L 模式下累计进入的目录总数，0=无限）
-	NoProgress bool // --no-progress（显式关闭进度指示器，即便 stderr 为 TTY）
-	JSON     bool // --json（机器轨）
-	Quiet    bool // -q, --quiet（只输出顶层汇总）
-	Verbose  int  // -v, --verbose（可叠加 -vv）
-	NoColor  bool // --no-color
-	Help     bool // -h, --help
-	Version  bool // -V, --version
+	MaxDepth   int      // -d, --max-depth（默认 0 = 仅总数）
+	Sort       bool     // -s, --sort（按 bytes 降序）
+	Bytes      bool     // -b, --bytes（人类轨输出精确整数字节）
+	Follow     bool     // -L, --follow（跟随符号链接）
+	NoFollow   bool     // --no-follow（显式不跟随，默认；与 --follow 同现时 --no-follow 胜）
+	Exclude    []string // --exclude <glob>（可多次指定，排除匹配的路径）
+	OneFS      bool     // -x, --one-file-system（不跨越文件系统边界）
+	MaxVisited int      // --max-visited <N>（限制 -L 模式下累计进入的目录总数，0=无限）
+	NoProgress bool     // --no-progress（显式关闭进度指示器，即便 stderr 为 TTY）
+	Allocated  bool     // --allocated / --disk-usage（人类轨打印磁盘占用；canonical 为 --allocated）
+	JSON       bool     // --json（机器轨）
+	Quiet      bool     // -q, --quiet（只输出顶层汇总）
+	Verbose    int      // -v, --verbose（可叠加 -vv）
+	NoColor    bool     // --no-color
+	Help       bool     // -h, --help
+	Version    bool     // -V, --version
 }
 
 // StdoutIsTTY 判定标准输出是否为终端（用 ModeCharDevice 位）。
@@ -220,9 +221,10 @@ func run(args []string, stdout, stderr io.Writer, stdoutIsTTY, stderrIsTTY bool)
 		}
 	} else {
 		err := output.WriteHuman(stdout, reports, output.HumanOptions{
-			Bytes: opts.Bytes,
-			Quiet: opts.Quiet,
-			Color: colorEnabled,
+			Bytes:     opts.Bytes,
+			Quiet:     opts.Quiet,
+			Color:     colorEnabled,
+			Allocated: opts.Allocated,
 		})
 		if err != nil {
 			fmt.Fprintf(stderr, "sizex: 输出错误：%v\n", err)
@@ -252,6 +254,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 	fs.BoolVarP(&opts.OneFS, "one-file-system", "x", false, "不跨越文件系统边界")
 	fs.IntVar(&opts.MaxVisited, "max-visited", 0, "限制 -L 模式下累计进入的目录总数（0=无限）")
 	fs.BoolVar(&opts.NoProgress, "no-progress", false, "关闭进度指示器（即便 stderr 为 TTY 也不显示扫描进度）")
+	fs.BoolVar(&opts.Allocated, "allocated", false, "人类轨按磁盘占用（allocated size）输出；JSON 始终含 allocated_bytes")
+	fs.BoolVar(&opts.Allocated, "disk-usage", false, "等同 --allocated")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出顶层汇总行，抑制子目录明细")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")

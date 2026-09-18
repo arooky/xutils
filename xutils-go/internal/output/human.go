@@ -10,9 +10,10 @@ import (
 
 // HumanOptions 是人类轨渲染选项（全部来自 cli 解析后的全局选项，不含 pflag 类型）。
 type HumanOptions struct {
-	Bytes bool // --bytes：输出精确整数字节而非人类可读单位（文档 §2.2）
-	Quiet bool // -q：只输出顶层汇总行，抑制 --max-depth 子目录明细（文档 §2.1）
-	Color bool // 是否着色（--no-color > NO_COLOR > 非 TTY 判定，文档 §2.1/conventions §3.3）
+	Bytes     bool // --bytes：输出精确整数字节而非人类可读单位（文档 §2.2）
+	Quiet     bool // -q：只输出顶层汇总行，抑制 --max-depth 子目录明细（文档 §2.1）
+	Color     bool // 是否着色（--no-color > NO_COLOR > 非 TTY 判定，文档 §2.1/conventions §3.3）
+	Allocated bool // --allocated：打印磁盘占用而非 apparent（文档 §5.2）；JSON 不受影响
 }
 
 // ANSI 颜色码：仅用于人类轨增强可读性；无色时信息不丢失（conventions §3.3）。
@@ -38,12 +39,18 @@ func WriteHuman(w io.Writer, reports []*core.SizeReport, opts HumanOptions) erro
 }
 
 func writeHumanReport(w io.Writer, r *core.SizeReport, opts HumanOptions) error {
-	size := r.Human // 默认人类可读，与 JSON 轨的 human 字段同源（文档 §4.2）
+	value := r.Bytes
+	human := r.Human // 默认 apparent，与 JSON 轨的 human 字段同源（文档 §4.2）
+	if opts.Allocated {
+		value = r.AllocatedBytes
+		human = core.FormatBytes(r.AllocatedBytes)
+	}
+	size := human
 	if opts.Bytes {
-		size = strconv.FormatInt(r.Bytes, 10) // --bytes：精确整数字节
+		size = strconv.FormatInt(value, 10) // --bytes：精确整数
 	}
 	if opts.Color {
-		size = colorize(size, r.Bytes)
+		size = colorize(size, value)
 	}
 	if _, err := fmt.Fprintf(w, "%s\t%s\n", size, r.Path); err != nil {
 		return err

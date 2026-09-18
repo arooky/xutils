@@ -7,6 +7,7 @@ package cli
 const helpHeader = `sizex — 目录/文件体积统计器（du -sh 的现代、干净、可管道版）
 
 统计一个或多个路径占用的逻辑字节数（apparent size），输出人类可读汇总或 JSON。
+加 --allocated（或别名 --disk-usage）则人类轨改为磁盘占用；JSON 始终同时给出 bytes 与 allocated_bytes。
 只读，不修改任何系统状态；stdout 只放结果数据，警告/进度写 stderr。
 
 用法：
@@ -44,7 +45,10 @@ const helpExamples = `示例：
   # 只统计当前文件系统，不跨挂载点
   sizex -x -d 2 /home
 
-  （以上 <...> 为示意：实际大小随夹具内容与平台行尾而变，精确值以真实运行为准。）
+  # 人类轨按磁盘占用打印精确整数（canonical --allocated；--disk-usage 等价）
+  sizex --allocated --bytes samples/fixtures/tree
+
+  （以上 <...> 为示意：实际大小随夹具内容、平台行尾与文件系统簇大小而变，精确值以真实运行为准。）
 
 退出码：
   0 成功 · 1 部分失败（深层子项被跳过）· 2 用法错误 · 3 输入无效

@@ -32,7 +32,7 @@ func findSamplesTree(t *testing.T) string {
 	return ""
 }
 
-// TestExampleContract 验证 --help 的 4 条示例即契约（D6）：对真实 samples/fixtures/tree 跑真实命令行，
+// TestExampleContract 验证 --help 的示例即契约：对真实 samples/fixtures/tree 跑真实命令行，
 // 只断言**结构与退出码**，不写死精确字节总数（规避 Windows CRLF / Unix LF 行尾导致的夹具字节漂移）。
 func TestExampleContract(t *testing.T) {
 	tree := findSamplesTree(t)
@@ -133,6 +133,9 @@ func TestExampleContract(t *testing.T) {
 		if env.Result.Paths[0].Human == "" {
 			t.Errorf("human 字段应非空（与人类轨同源）")
 		}
+		if env.Result.Paths[0].AllocatedBytes < 0 {
+			t.Errorf("allocated_bytes 应 ≥ 0，实际 %d", env.Result.Paths[0].AllocatedBytes)
+		}
 	})
 
 	// 示例 5（--help 示例即契约，W11）：--exclude 多模式排除。
@@ -167,6 +170,28 @@ func TestExampleContract(t *testing.T) {
 		}
 		if outX != outPlain {
 			t.Errorf("单设备上 -x 应不影响结果：\n带 -x=%q\n不带=%q", outX, outPlain)
+		}
+	})
+
+	// 示例 7（v0.3，--help 示例即契约）：--allocated --bytes 打印占用整数。
+	t.Run("allocated_bytes", func(t *testing.T) {
+		out, exit := runArgs("--allocated", "--bytes", tree)
+		if exit != 0 {
+			t.Fatalf("退出码 = %d, 期望 0", exit)
+		}
+		f := strings.SplitN(strings.TrimRight(out, "\n"), "\t", 2)
+		if len(f) != 2 {
+			t.Fatalf("行格式异常：%q", out)
+		}
+		n, err := strconv.ParseInt(f[0], 10, 64)
+		if err != nil {
+			t.Errorf("--allocated --bytes 的 size 段应为整数：%q", f[0])
+		}
+		if n < 0 {
+			t.Errorf("allocated 不应为负：%d", n)
+		}
+		if !strings.HasSuffix(f[1], filepath.Base(tree)) && f[1] != tree {
+			t.Errorf("路径应回显输入：%q", f[1])
 		}
 	})
 }

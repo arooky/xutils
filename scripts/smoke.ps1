@@ -798,7 +798,7 @@ if ($needSizex) {
     Invoke-Case -Name '--version 输出' -Exe $Sizex -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Sizex -SkipReason $SizexSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.3.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Sizex -Expect 0 `
         -CliArgs @('--help') `
@@ -853,6 +853,17 @@ if ($needSizex) {
     Invoke-Case -Name '空路径（输入无效）' -Exe $Sizex -Expect 3 `
         -CliArgs @('') `
         -RequiresPath $Sizex -SkipReason $SizexSkipReason
+
+    # v0.3：--allocated 普通文件（文档 §5.2）；断言 TAB 分隔且 size 为正整数，不写死簇大小
+    $SizexPlainFile = Join-Path $Tree 'src\main.cpp'
+    Invoke-Case -Name '--allocated 普通文件' -Exe $Sizex -Expect 0 `
+        -CliArgs @('--allocated', '--bytes', $SizexPlainFile) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            $line = ($r.StdOut -split "`n" | Where-Object { $_ }) | Select-Object -First 1
+            $parts = $line -split "`t", 2
+            $parts.Count -eq 2 -and $parts[0] -match '^\d+$' -and [int64]$parts[0] -ge 0
+        }
 }
 
 # ---------------------------------------------------------------- timex 用例

@@ -34,7 +34,7 @@ func TestWriteJSON_SuccessEnvelope(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &env); err != nil {
 		t.Fatalf("输出不是合法 JSON：%v", err)
 	}
-	if env.Tool != "sizex" || env.Version != "0.2.0" || env.Command != "sizex" {
+	if env.Tool != "sizex" || env.Version != "0.3.0" || env.Command != "sizex" {
 		t.Errorf("envelope 头部错误：tool=%q version=%q command=%q", env.Tool, env.Version, env.Command)
 	}
 	if !env.OK || env.Error != nil {
@@ -151,6 +151,28 @@ func TestWriteHuman_Bytes(t *testing.T) {
 	}
 	if buf.String() != "4600\ttree\n" {
 		t.Errorf("--bytes 输出 = %q, 期望 %q", buf.String(), "4600\ttree\n")
+	}
+}
+
+// TestWriteHuman_Allocated 验证 --allocated 打印 AllocatedBytes 而非 Bytes。
+func TestWriteHuman_Allocated(t *testing.T) {
+	reports := []*core.SizeReport{
+		{Path: "tree", Bytes: 4600, AllocatedBytes: 8192, Human: "4.5 KiB", Type: "dir",
+			Children: []*core.SizeReport{}, Errors: []core.WalkError{}},
+	}
+	var buf bytes.Buffer
+	if err := WriteHuman(&buf, reports, HumanOptions{Allocated: true, Bytes: true}); err != nil {
+		t.Fatalf("WriteHuman: %v", err)
+	}
+	if buf.String() != "8192\ttree\n" {
+		t.Errorf("--allocated --bytes 输出 = %q, 期望 %q", buf.String(), "8192\ttree\n")
+	}
+	buf.Reset()
+	if err := WriteHuman(&buf, reports, HumanOptions{Allocated: true}); err != nil {
+		t.Fatalf("WriteHuman: %v", err)
+	}
+	if buf.String() != "8.0 KiB\ttree\n" {
+		t.Errorf("--allocated 人类可读 = %q, 期望 %q", buf.String(), "8.0 KiB\ttree\n")
 	}
 }
 

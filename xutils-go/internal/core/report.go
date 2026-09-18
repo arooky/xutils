@@ -14,7 +14,7 @@ const (
 	// ToolName 是工具名，envelope 的 tool 字段与 --version 前缀。
 	ToolName = "sizex"
 	// Version 是当前版本，envelope 的 version 字段与 -V/--version 输出。
-	Version = "0.2.0"
+	Version = "0.3.0"
 	// CommandName 是 envelope 的 command 字段。sizex 为平坦式工具，command 恒等于工具名
 	// （对齐 timex 惯例，文档 §4.1）。
 	CommandName = "sizex"
@@ -95,14 +95,15 @@ type WalkError struct {
 // Children 与 Errors 恒非 nil（无内容时为 []），保证 JSON 输出 [] 而非 null，
 // 与文档 §4.2「默认 []」一致。
 type SizeReport struct {
-	Path     string        `json:"path"`
-	Bytes    int64         `json:"bytes"` // 精确逻辑字节数（apparent size），JSON 轨恒为整数
-	Human    string        `json:"human"` // 人类可读形式，与人类轨同源（§2.2 单位规则）
-	Type     string        `json:"type"`  // "file" | "dir" | "symlink"
-	Files    int64         `json:"files"` // 子树内文件数（type=file 时为 1）
-	Dirs     int64         `json:"dirs"`  // 子树内目录数（type=dir 时含自身）
-	Children []*SizeReport `json:"children"`
-	Errors   []WalkError   `json:"errors"`
+	Path           string        `json:"path"`
+	Bytes          int64         `json:"bytes"`           // 精确逻辑字节数（apparent size），JSON 轨恒为整数
+	AllocatedBytes int64         `json:"allocated_bytes"` // 磁盘占用（allocated size，§5.2）；JSON 轨始终输出
+	Human          string        `json:"human"`           // 人类可读形式，与缺省人类轨同源（按 bytes 格式化）
+	Type           string        `json:"type"`            // "file" | "dir" | "symlink"
+	Files          int64         `json:"files"`           // 子树内文件数（type=file 时为 1）
+	Dirs           int64         `json:"dirs"`            // 子树内目录数（type=dir 时含自身）
+	Children       []*SizeReport `json:"children"`
+	Errors         []WalkError   `json:"errors"`
 }
 
 // resultType 常量，避免散落的字符串字面量。

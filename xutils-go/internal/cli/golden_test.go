@@ -5,6 +5,7 @@ import (
 	"flag"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -76,6 +77,7 @@ func TestGolden(t *testing.T) {
 			got := out.String()
 			if c.json {
 				got = normalizeJSONSep(got)
+				got = normalizeAllocatedBytes(got)
 			} else {
 				got = normalizeSep(got)
 			}
@@ -99,6 +101,9 @@ func TestGolden(t *testing.T) {
 			// 行尾规范化：仓库 core.autocrlf=true 时全新检出的 golden 会是 CRLF，
 			// 而程序输出恒为 LF，比对前统一折叠为 LF，避免跨平台/CI 假失败。
 			want := normalizeEOL(string(wantBytes))
+			if c.json {
+				want = normalizeAllocatedBytes(want)
+			}
 			if got != want {
 				t.Errorf("golden 不匹配 %s\n--- 实际 ---\n%s\n--- 期望 ---\n%s", c.name, got, want)
 			}
@@ -133,4 +138,12 @@ func normalizeJSONSep(s string) string {
 	s = strings.ReplaceAll(s, `\\`, "/")
 	s = strings.ReplaceAll(s, `\`, "/")
 	return s
+}
+
+// allocatedBytesRe 匹配 JSON 中的 allocated_bytes 整数字段。
+// 簇大小/压缩随文件系统而变，golden 比对前一律折成 0（文档 §8.2）。
+var allocatedBytesRe = regexp.MustCompile(`"allocated_bytes": \d+`)
+
+func normalizeAllocatedBytes(s string) string {
+	return allocatedBytesRe.ReplaceAllString(s, `"allocated_bytes": 0`)
 }

@@ -117,9 +117,9 @@ func TestStatPath_Sort(t *testing.T) {
 // TestSortReports 验证多路径结果按 bytes 降序稳定排序（文档 §2.2）。
 func TestSortReports(t *testing.T) {
 	reports := []*SizeReport{
-		newReport("a", TypeDir, 100, 0, 1),
-		newReport("b", TypeDir, 300, 0, 1),
-		newReport("c", TypeDir, 200, 0, 1),
+		newReport("a", TypeDir, 100, 0, 0, 1),
+		newReport("b", TypeDir, 300, 0, 0, 1),
+		newReport("c", TypeDir, 200, 0, 0, 1),
 	}
 	SortReports(reports)
 	if reports[0].Bytes != 300 || reports[1].Bytes != 200 || reports[2].Bytes != 100 {

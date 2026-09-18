@@ -91,13 +91,13 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 	// 符号链接且不跟随：只报告链接自身（type=symlink，bytes 取链接自身大小，文档 §5.3）。
 	if isLink(info, path) && !opts.Follow {
 		opts.trace("不跟随符号链接：%s", path)
-		rep := newReport(path, TypeSymlink, info.Size(), 0, 0)
+		rep := newReport(path, TypeSymlink, info.Size(), allocatedSize(path, info), 0, 0)
 		finalize(rep)
 		return rep, nil
 	}
 
 	if info.IsDir() {
-		rep := newReport(path, TypeDir, 0, 0, 1) // 目录自身计入 dirs=1
+		rep := newReport(path, TypeDir, 0, 0, 0, 1) // 目录自身计入 dirs=1
 		entries, rerr := os.ReadDir(path)
 		if rerr != nil {
 			// 顶层目录不可读 → 顶层失败（退出码 5），而非深层跳过（文档 §3）。
@@ -144,8 +144,8 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 		return rep, nil
 	}
 
-	// 普通文件（及其它不规则文件）：直接取其逻辑字节数（apparent size，文档 §5.2）。
-	rep := newReport(path, TypeFile, info.Size(), 1, 0)
+	// 普通文件（及其它不规则文件）：逻辑字节 + 磁盘占用（文档 §5.2）。
+	rep := newReport(path, TypeFile, info.Size(), allocatedSize(path, info), 1, 0)
 	finalize(rep)
 	return rep, nil
 }
@@ -180,9 +180,11 @@ func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth
 
 		link := isLink(info, childPath)
 		if link && !opts.Follow {
-			// 默认不跟随：只计链接自身字节，不进入目标、不计入 files/dirs（文档 §5.3）。
-			rep.Bytes += info.Size()
-			st.bytes += info.Size()
+			// 默认不跟随：只计链接自身字节/占用，不进入目标、不计入 files/dirs（文档 §5.3）。
+			n := info.Size()
+			rep.Bytes += n
+			rep.AllocatedBytes += allocatedSize(childPath, info)
+			st.bytes += n
 			opts.trace("跳过符号链接（不跟随）：%s", childPath)
 			opts.progress(st)
 			continue
@@ -273,7 +275,7 @@ func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth
 				opts.progress(st)
 				continue
 			}
-			childRep := newReport(childPath, TypeDir, 0, 0, 1)
+			childRep := newReport(childPath, TypeDir, 0, 0, 0, 1)
 			st.dirs++ // 进入可读子目录
 			accumulate(childRep, childPath, childEntries, curDepth+1, opts, visited, st)
 			if pushed {
@@ -281,6 +283,7 @@ func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth
 				delete(visited, pushedKey)
 			}
 			rep.Bytes += childRep.Bytes
+			rep.AllocatedBytes += childRep.AllocatedBytes
 			rep.Files += childRep.Files
 			rep.Dirs += childRep.Dirs
 			// 深层错误统一上浮到顶层路径报告（扁平列表），随后清空子节点自身的 errors，
@@ -294,17 +297,21 @@ func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth
 			opts.progress(st)
 
 		case targetInfo.Mode().IsRegular():
-			// 普通文件：累加逻辑字节（apparent size）；硬链接不去重，重复计数（文档 §5.4）。
-			rep.Bytes += targetInfo.Size()
+			// 普通文件：累加逻辑字节与磁盘占用；硬链接不去重，重复计数（文档 §5.4）。
+			n := targetInfo.Size()
+			rep.Bytes += n
+			rep.AllocatedBytes += allocatedSize(childPath, targetInfo)
 			rep.Files++
 			st.files++
-			st.bytes += targetInfo.Size()
+			st.bytes += n
 			opts.progress(st)
 
 		default:
-			// 其它不规则文件（socket/fifo/设备等）：只计自身字节，不计 files/dirs。
-			rep.Bytes += targetInfo.Size()
-			st.bytes += targetInfo.Size()
+			// 其它不规则文件（socket/fifo/设备等）：只计自身字节/占用，不计 files/dirs。
+			n := targetInfo.Size()
+			rep.Bytes += n
+			rep.AllocatedBytes += allocatedSize(childPath, targetInfo)
+			st.bytes += n
 			opts.progress(st)
 		}
 	}
@@ -386,15 +393,16 @@ func isLink(info fs.FileInfo, path string) bool {
 
 // newReport 构造一个 children/errors 均非 nil（空切片）的 SizeReport，
 // 保证 JSON 序列化输出 [] 而非 null（文档 §4.2「默认 []」）。
-func newReport(path, typ string, bytes, files, dirs int64) *SizeReport {
+func newReport(path, typ string, bytes, allocated, files, dirs int64) *SizeReport {
 	return &SizeReport{
-		Path:     path,
-		Type:     typ,
-		Bytes:    bytes,
-		Files:    files,
-		Dirs:     dirs,
-		Children: []*SizeReport{},
-		Errors:   []WalkError{},
+		Path:           path,
+		Type:           typ,
+		Bytes:          bytes,
+		AllocatedBytes: allocated,
+		Files:          files,
+		Dirs:           dirs,
+		Children:       []*SizeReport{},
+		Errors:         []WalkError{},
 	}
 }
 
