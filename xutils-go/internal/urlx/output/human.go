@@ -120,3 +120,11 @@ func FormatCodecSummary(command string, report *core.CodecReport) string {
 	}
 	return fmt.Sprintf("urlx: %s input_len=%d output_len=%d", command, len(report.Input), len(report.Output))
 }
+
+// FormatJoinSummary join 的 -v 摘要。
+func FormatJoinSummary(report *core.JoinReport) string {
+	if report == nil {
+		return "urlx: join"
+	}
+	return fmt.Sprintf("urlx: join base=%s ref=%s", report.Base, report.Ref)
+}

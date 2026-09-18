@@ -1,31 +1,31 @@
 # urlx — URL/URI 分解器
 
-> 状态：v0.2 本版定稿 · 技术栈：Go · 版本目标：0.2.0
+> 状态：v0.3 本版定稿 · 技术栈：Go · 版本目标：0.3.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-09-18
-> urlx 是 Go 项目（`xutils-go/`）的第九个工具。落地路径：`cmd/urlx` + `internal/urlx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 `urlx parse` 在 v0.1 降为平坦入口；v0.2 把 encode/decode 升格为独立动词，parse 仍平坦以保持兼容。
+> urlx 是 Go 项目（`xutils-go/`）的第九个工具。落地路径：`cmd/urlx` + `internal/urlx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 `urlx parse` 在 v0.1 降为平坦入口；v0.2 把 encode/decode 升格为独立动词；**v0.3 升格 join**：`urlx join <base> <ref>`，parse 仍平坦以保持兼容。
 
 ## 1. 一句话定位
 
-urlx 分解用户给出的**一条** URL/URI 为 scheme / host / port / path / query / fragment，并提供百分号编解码；**不是 curl**，默认不触碰网络与文件系统。
+urlx 分解用户给出的**一条** URL/URI 为 scheme / host / port / path / query / fragment，提供百分号编解码，并能把相对引用接到 base；**不是 curl**，默认不触碰网络与文件系统。
 
 核心边界（防止功能膨胀）：
 
 - 默认动作仍是「把这一条字面量拆成 URI 分量」，不发 HTTP、不读盘、不改查询串。
-- v0.2 增加 `encode` / `decode`（百分号编解码）；规范化仍只作为 parse 同源字段 `normalized`（标准库 `(*url.URL).String()` 重建），不做 `--set` query、不做 `--normalize` 旗标。
-- 输入必须由用户显式给出；不做 stdin 批处理、不做相对 URL 相对某个 base 的 join。
-- 解析与编解码都是纯函数；与网络 / 文件系统无关。
+- v0.2 增加 `encode` / `decode`（百分号编解码）；v0.3 增加 `join`（标准库 `(*url.URL).ResolveReference`）。规范化仍只作为 parse 同源字段 `normalized`（标准库 `(*url.URL).String()` 重建），不做 `--set` query、不做 `--normalize` 旗标。
+- 输入必须由用户显式给出；不做 stdin 批处理。
+- 解析、编解码与 join 都是纯函数；与网络 / 文件系统无关。
 
 ### 1.1 与 pathx / dnsx 的分界
 
 | | urlx | pathx | dnsx |
 |--|------|-------|------|
-| 动作 | 拆一条 URI 的分量；百分号编解码 | 解释/转换文件系统路径 | 查一次系统 DNS |
+| 动作 | 拆一条 URI 的分量；百分号编解码；相对引用接到 base | 解释/转换文件系统路径 | 查一次系统 DNS |
 | 输入 | URL/URI 字面量或待编解码字符串 | 路径字符串 | 主机名 |
 | 读什么 | 无 I/O | 默认纯词法；`resolve` 例外 | 系统解析器（I/O） |
 | `file:` | 仍当 URI 分量输出 | `pathx uri` 做路径 ↔ file URI | 不处理 |
 
-脚本里「这条 URL 的 host/query 是什么」或「这段字面量怎么百分号编解码」用 urlx；「这个文件系统路径怎么写」用 pathx；「这个名字现在解析成什么 IP」用 dnsx。
+脚本里「这条 URL 的 host/query 是什么」「这段字面量怎么百分号编解码」或「相对路径接到这个 base 是什么」用 urlx；「这个文件系统路径怎么写」用 pathx；「这个名字现在解析成什么 IP」用 dnsx。
 
 ### 1.2 对标与取舍
 
@@ -33,11 +33,12 @@ urlx 分解用户给出的**一条** URL/URI 为 scheme / host / port / path / q
 |------|----------|-----------|-------------|
 | `net/url.Parse` | RFC 3986 词法拆分 | 解析 oracle、`String()` 重建 | `ParseQuery` / `QueryUnescape`（丢顺序、`+` 当空格） |
 | `net/url.PathEscape` / `PathUnescape` | 百分号编解码 | encode/decode | `QueryEscape`（空格编成 `+`） |
-| 浏览器 URL API | href / 分量 | 分量 + `normalized` | 发请求、解析相对 base |
+| `(*url.URL).ResolveReference` | RFC 3986 相对引用解析 | `urlx join <base> <ref>` | 自写解析器、发请求 |
+| 浏览器 URL API | href / 分量 | 分量 + `normalized`；join 对齐 `new URL(ref, base)` | 发请求、IDNA |
 | curl | 请求 | 无 | HTTP 方法、header、重试 |
-| 早期方案 `urlx parse` | 人类轨分量块 | 平坦 `urlx <url>` + 分量输出；v0.2 升格 encode/decode | 子命令 `parse`；join / query `--set` |
+| 早期方案 `urlx parse` | 人类轨分量块 | 平坦 `urlx <url>` + 分量输出；v0.2 升格 encode/decode；v0.3 升格 join | 子命令 `parse`；query `--set` |
 
-入口形态（conventions §1.1）：parse 仍是默认核心动作，故 **平坦** `urlx <url>`。encode / decode 是独立动词，占用首个位置参数。`<url>` / `<s>` 是名词参数。
+入口形态（conventions §1.1）：parse 仍是默认核心动作，故 **平坦** `urlx <url>`。encode / decode / join 是独立动词，占用首个位置参数。`<url>` / `<s>` / `<base>` / `<ref>` 是名词参数。
 
 ## 2. 命令面
 
@@ -45,9 +46,10 @@ urlx 分解用户给出的**一条** URL/URI 为 scheme / host / port / path / q
 urlx [选项] <url>
 urlx encode <s>
 urlx decode <s>
+urlx join <base> <ref>
 ```
 
-调度：pflag 吃掉全局 flag 后，**第一个位置参数**精确匹配 `encode` / `decode`（大小写敏感）则走百分号编解码，否则整段仍当 v0.1 `<url>` 解析。
+调度：pflag 吃掉全局 flag 后，**第一个位置参数**精确匹配 `encode` / `decode` / `join`（大小写敏感）则走对应动作，否则整段仍当 v0.1 `<url>` 解析。
 
 JSON `command` 字段：
 
@@ -56,24 +58,29 @@ JSON `command` 字段：
 | 平坦 parse | `"urlx"`（对齐 sizex / dnsx / exitx / recentx 平坦式惯例） |
 | encode | `"encode"` |
 | decode | `"decode"` |
+| join | `"join"` |
 
 | 位置参数 | 约束 |
 |----------|------|
 | parse：单参数 `<url>` | 非空 URI 字面量；UTF-8 |
 | encode/decode：动词 + 单参数 `<s>` | 待编解码字符串；UTF-8；**不** TrimSpace |
+| join：动词 + `<base>` + `<ref>` | 两个 URI 字面量；UTF-8；各自 TrimSpace（与 parse 同源） |
 | 缺省 / 多余 | 用法错误（退出码 **2**） |
 
-单独 `-` **不当** stdin：parse 时按字面交给解析器（`net/url.Parse("-")` 成功则为相对路径，退出 **0**）；encode/decode 时按字面编解码。
+单独 `-` **不当** stdin：parse 时按字面交给解析器（`net/url.Parse("-")` 成功则为相对路径，退出 **0**）；encode/decode 时按字面编解码；join 时按字面当作 base 或 ref。
 
 ### 2.0 版本分期
 
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | v0.1（已发布） | 分解一条 URI；分量 + `normalized`；JSON 机器轨 | 最小可用集 |
-| **v0.2（本版）** | `urlx encode <s>` / `urlx decode <s>` 百分号编解码；parse 保持兼容 | 本文档定稿范围 |
-| v0.3+（仅记录不实现） | join、`--set` query、`--normalize` 旗标、stdin 批处理、IDNA | 见 §6 |
+| v0.2（已发布） | `urlx encode <s>` / `urlx decode <s>` 百分号编解码；parse 保持兼容 | `urlx-v0.2.0` |
+| **v0.3（本版）** | `urlx join <base> <ref>`：标准库 `ResolveReference`；输出解析后的 URI | 本文档定稿范围 |
+| v0.4+（仅记录不实现） | `--set` query、`--normalize` 旗标、stdin 批处理、IDNA | 见 §6 |
 
-v0.2 兼容说明：v0.1 把单独的字面量 `encode` / `decode` 当相对 URI 解析（退出 0）。本版将其保留为动词，缺少 `<s>` 时退出 **2**。若要分解这两个字面量，写成非精确匹配的 token（如 `urlx ./encode`）。其它 URI 的平坦 parse 行为不变。
+v0.2 兼容说明：v0.1 把单独的字面量 `encode` / `decode` 当相对 URI 解析（退出 0）。v0.2 将其保留为动词，缺少 `<s>` 时退出 **2**。若要分解这两个字面量，写成非精确匹配的 token（如 `urlx ./encode`）。
+
+v0.3 兼容说明：v0.2 把单独的字面量 `join` 当相对 URI 解析（退出 0）。本版将其保留为动词，缺少 `<base>` / `<ref>` 或多余参数时退出 **2**。若要分解这个字面量，写成 `urlx ./join`。其它 URI 的平坦 parse、encode/decode 行为不变（envelope `version` 升为 `0.3.0`）。
 
 后续扩展**不得**把 urlx 做成 curl 或 pathx。
 
@@ -83,16 +90,16 @@ v0.2 兼容说明：v0.1 把单独的字面量 `encode` / `decode` 当相对 URI
 
 | Flag | 说明 |
 |------|------|
-| `--json` | 机器轨输出（见 §4）；parse 同源 `ParseReport`，encode/decode 同源 `CodecReport` |
-| `-q, --quiet` | 只输出结果本身：parse 时 stdout 一行 `normalized`；encode/decode 时一行 `output`（与默认人类轨相同）；**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 向 **stderr** 输出摘要：parse 为 input/scheme/host；encode/decode 为动作与 input/output 长度；`-vv` 在 parse 上追加 query 项数 |
+| `--json` | 机器轨输出（见 §4）；parse 同源 `ParseReport`，encode/decode 同源 `CodecReport`，join 同源 `JoinReport` |
+| `-q, --quiet` | 只输出结果本身：parse 时 stdout 一行 `normalized`；encode/decode 时一行 `output`；join 时一行 `resolved`（与默认人类轨相同）；**-q 与 -v 同现时 -q 优先** |
+| `-v, --verbose` | 向 **stderr** 输出摘要：parse 为 input/scheme/host；encode/decode 为动作与 input/output 长度；join 为 base/ref；`-vv` 在 parse 上追加 query 项数 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
-| `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `urlx 0.2.0` |
+| `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5） |
+| `-V, --version` | 版本，输出 `urlx 0.3.0` |
 
-**不提供 `--dry-run`**：urlx 默认不修改系统状态，解析与编解码是纯词法；`--dry-run` 无意义、不实现。
+**不提供 `--dry-run`**：urlx 默认不修改系统状态，解析、编解码与 join 是纯词法；`--dry-run` 无意义、不实现。
 
-v0.2 **无工具专有选项**（无 `--normalize` / `--set`）。
+v0.3 **无工具专有选项**（无 `--normalize` / `--set`）。
 
 ### 2.2 解析规则
 
@@ -135,11 +142,23 @@ query 拆分（写死）：
 
 **不用** `url.QueryEscape` / `QueryUnescape`，与 §2.2 query 拆分同源。
 
-### 2.4 stdin 批处理
+### 2.4 join 规则
 
-v0.2 **不支持** `-` 从 stdin 逐行读入。见 §6。
+`urlx join <base> <ref>` 把相对引用接到 base，**不是** HTTP 请求，也不是 pathx 的文件系统路径拼接。
 
-### 2.5 示例即契约（`--help` 内嵌，每条都有对应测试）
+- 对 `<base>` 与 `<ref>` 各自按 §2.2 词法规则解析（TrimSpace、拒绝未编码空白、`net/url.Parse`）。任一方失败 → **3** `invalid_input`；错误消息标明 `base` 或 `ref`。
+- 两边都解析成功后，调用 `baseURL.ResolveReference(refURL)`（RFC 3986 §5.2）。`ref` 若已是绝对 URI，结果为 `ref` 的副本（忽略 base）。
+- `resolved` = 解析后 `(*url.URL).String()`。不额外要求 base 必须带 scheme：若 base 本身是相对引用，结果也可能仍是相对 URI（标准库行为）。不做 IDNA、不剥默认端口、不发 HTTP。
+- 缺少 `<base>` 或 `<ref>`，或多余参数 → **2** `usage_error`。
+- 成功 → **0**；人类轨 stdout 一行 `resolved`（`-q` 相同）。
+
+解析是纯函数：单测不触碰网络与文件系统。
+
+### 2.5 stdin 批处理
+
+v0.3 **不支持** `-` 从 stdin 逐行读入。见 §6。
+
+### 2.6 示例即契约（`--help` 内嵌，每条都有对应测试）
 
 以下示例真实可运行，不依赖 samples 夹具。Windows / PowerShell 下含 `?` / `#` 的字面量必须加引号（示例已加）。契约是命令行、输出结构与退出码。
 
@@ -167,39 +186,47 @@ urlx encode "中文 文件.txt"
 # → 退出码: 0
 ```
 
-IPv6、相对 URI、空白拒绝、畸形 `http://[`、非法百分号 decode 用单测覆盖，不写入 `--help`。
+示例 4 — 相对路径接到 base：
+
+```bash
+urlx join "https://example.com/api/" "../users"
+# → stdout: https://example.com/users
+# → 退出码: 0
+```
+
+IPv6、相对 URI、空白拒绝、畸形 `http://[`、非法百分号 decode、join 非法 URI / 缺参数用单测覆盖，不写入 `--help`。
 
 ## 3. 退出码表
 
 退出码语义严格继承 conventions §2，本表只填触发场景，不改写 0–5 / 124 的含义。
 
-urlx 是**解释器**，不是检查器：能拆开或能编解码就是成功，与「这条 URL 现在能不能访问」无关。
+urlx 是**解释器**，不是检查器：能拆开、能编解码或能 join 就是成功，与「这条 URL 现在能不能访问」无关。
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | parse：`net/url.Parse` 成功且无未编码空白；encode/decode：编解码成功 |
-| 1 | 一般性失败 / 结果为否 | v0.2 **不占用** |
-| 2 | 用法错误 | 未知 flag、缺参数、多余参数（含 `encode`/`decode` 缺少 `<s>`） |
-| 3 | 输入无效 | parse：空字面量、含未编码空白、`net/url.Parse` 失败；encode/decode：空字符串、非法百分号、解码含 NUL |
-| 4 | 资源不存在 | v0.2 **不占用**（不访问网络/文件系统） |
-| 5 | 权限不足 | v0.2 **不占用** |
+| 0 | 成功 | parse：`net/url.Parse` 成功且无未编码空白；encode/decode：编解码成功；join：两边解析成功并完成 ResolveReference |
+| 1 | 一般性失败 / 结果为否 | v0.3 **不占用** |
+| 2 | 用法错误 | 未知 flag、缺参数、多余参数（含 `encode`/`decode` 缺少 `<s>`，`join` 缺少 `<base>`/`<ref>`） |
+| 3 | 输入无效 | parse：空字面量、含未编码空白、`net/url.Parse` 失败；encode/decode：空字符串、非法百分号、解码含 NUL；join：base 或 ref 非法 URI |
+| 4 | 资源不存在 | v0.3 **不占用**（不访问网络/文件系统） |
+| 5 | 权限不足 | v0.3 **不占用** |
 | 10-63 | 暂无占用 | 预留 |
-| 124 | 超时 | 预留（v0.2 无超时控制，不会出现） |
+| 124 | 超时 | 预留（v0.3 无超时控制，不会出现） |
 
-v0.2 实际可能出现的退出码：**0、2、3**。退出码 1 / 4 / 5 / 124 预留不出现。瞬时纯函数，不处理 SIGINT/SIGTERM 专属退出。
+v0.3 实际可能出现的退出码：**0、2、3**。退出码 1 / 4 / 5 / 124 预留不出现。瞬时纯函数，不处理 SIGINT/SIGTERM 专属退出。
 
 ## 4. JSON 输出
 
 ### 4.1 Envelope
 
-envelope 结构固定（conventions §3.2），字段一律 snake_case。parse 的 `command` 为 `"urlx"`；encode/decode 分别为 `"encode"` / `"decode"`。`version` 为 `"0.2.0"`。
+envelope 结构固定（conventions §3.2），字段一律 snake_case。parse 的 `command` 为 `"urlx"`；encode/decode/join 分别为 `"encode"` / `"decode"` / `"join"`。`version` 为 `"0.3.0"`。
 
 成功 parse（`urlx --json "https://user@example.com:8443/api?a=1#result"`）：
 
 ```json
 {
   "tool": "urlx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "urlx",
   "ok": true,
   "result": {
@@ -226,7 +253,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "urlx",
   "ok": false,
   "result": null,
@@ -242,7 +269,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "encode",
   "ok": true,
   "result": {
@@ -253,7 +280,24 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 }
 ```
 
-用法错误：`result` 为 `null`，`error.code` 为 `usage_error`。encode/decode 用法错误时 `command` 为对应动词；尚未识别动词时为 `"urlx"`。
+成功 join（`urlx join --json "https://example.com/api/" "../users"`）：
+
+```json
+{
+  "tool": "urlx",
+  "version": "0.3.0",
+  "command": "join",
+  "ok": true,
+  "result": {
+    "base": "https://example.com/api/",
+    "ref": "../users",
+    "resolved": "https://example.com/users"
+  },
+  "error": null
+}
+```
+
+用法错误：`result` 为 `null`，`error.code` 为 `usage_error`。encode/decode/join 用法错误时 `command` 为对应动词；尚未识别动词时为 `"urlx"`。
 
 ### 4.2 parse result schema
 
@@ -286,21 +330,32 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 | `input` | string | 非空 | 用户给出的载荷（不 TrimSpace） |
 | `output` | string | 可空串 | 编码或解码结果 |
 
-### 4.4 错误码（error.code）
+### 4.4 join result schema
+
+人类轨与 `--json` 同源，均渲染同一 `JoinReport`。
+
+| 字段 | 类型 | 可空 | 说明 |
+|------|------|------|------|
+| `base` | string | 非空 | trim 后的 base 字面量 |
+| `ref` | string | 非空 | trim 后的 ref 字面量 |
+| `resolved` | string | 非空 | `ResolveReference` 后 `(*url.URL).String()` |
+
+### 4.5 错误码（error.code）
 
 `usage_error` · `invalid_input`
 
 | error.code | 退出码 | 触发场景 |
 |------------|--------|----------|
 | `usage_error` | 2 | 未知 flag / 缺参数 / 多余参数 |
-| `invalid_input` | 3 | parse：空字面量、含未编码空白、或 `net/url.Parse` 失败；encode/decode：空字符串、非法百分号、解码含 NUL |
+| `invalid_input` | 3 | parse：空字面量、含未编码空白、或 `net/url.Parse` 失败；encode/decode：空字符串、非法百分号、解码含 NUL；join：base 或 ref 非法 URI |
 
-### 4.5 双轨输出
+### 4.6 双轨输出
 
 | 模式 | stdout | stderr |
 |------|--------|--------|
 | 人类轨 parse | 分量块（小写标签）；`-q` 时一行 `normalized` | `-v`/`-vv` 解析摘要；用法/输入错误 |
 | 人类轨 encode/decode | 一行 `output`（`-q` 相同） | `-v` 编解码摘要；用法/输入错误 |
+| 人类轨 join | 一行 `resolved`（`-q` 相同） | `-v` join 摘要；用法/输入错误 |
 | `--json` | 单个 envelope | 无进度（`--json` 隐含 quiet）；错误细节在 envelope 内 |
 
 颜色仅用于人类轨 stderr；不依赖颜色传达唯一信息。人类轨 stdout 不用颜色（管道友好）。
@@ -326,23 +381,28 @@ scheme / host / port / path **始终**列出（空则值为空行右侧为空）
 %E4%B8%AD%E6%96%87%20%E6%96%87%E4%BB%B6.txt
 ```
 
+人类轨 join 默认形态（示意）：
+
+```
+https://example.com/users
+```
+
 ## 5. 平台与编码规则
 
 - 所有文本按 UTF-8 处理（conventions §4）。
-- 无文件系统路径参数；不把 `/` vs `\` 当路径分隔符解释。URI 字面量原样交给 `net/url`；encode/decode 原样交给 `PathEscape` / `PathUnescape`。
+- 无文件系统路径参数；不把 `/` vs `\` 当路径分隔符解释。URI 字面量原样交给 `net/url`；encode/decode 原样交给 `PathEscape` / `PathUnescape`；join 原样交给 `Parse` + `ResolveReference`。
 - 命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）。
-- 跨平台显式用例：含 `?`/`#` 的引号字面量、IPv6 方括号 host、UTF-8 查询百分号解码、相对 URI、未编码空白拒绝、UTF-8 百分号 encode（空格 → `%20`）。
-- 解析与编解码是纯函数：单测不触碰网络与文件系统。交叉编译成功 ≠ 该平台运行验证通过。
+- 跨平台显式用例：含 `?`/`#` 的引号字面量、IPv6 方括号 host、UTF-8 查询百分号解码、相对 URI、未编码空白拒绝、UTF-8 百分号 encode（空格 → `%20`）、join 相对路径接到 HTTPS base。
+- 解析、编解码与 join 是纯函数：单测不触碰网络与文件系统。交叉编译成功 ≠ 该平台运行验证通过。
 
 ## 6. 非目标
 
-- ❌ 不做 `urlx join`、相对 URL 相对某个 base 解析。
 - ❌ 不做 `--set` / 修改 query（那是后续编辑器，不是分解器）。
 - ❌ 不做 `--normalize` 旗标（parse 只把标准库 `String()` 放进 `normalized`；额外 RFC 规则 / 剥默认端口属后续版本）。
 - ❌ 不做 HTTP 请求、TLS、重定向、cookie（那是 curl 的领域）。
 - ❌ 不做 IDNA / punycode 转换。
 - ❌ 不做把 `file:` URI 转成 OS 路径（那是 pathx `uri --decode` 的领域）。
-- ❌ 不做 stdin 批处理、配置文件、man 页、shell 补全（v0.2 仅 `--help`）。
+- ❌ 不做 stdin 批处理、配置文件、man 页、shell 补全（v0.3 仅 `--help`）。
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`。
 - ❌ 不改 pathx / dnsx 行为与 golden。
 
@@ -353,24 +413,24 @@ scheme / host / port / path **始终**列出（空则值为空行右侧为空）
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
 | `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx 同一解析器；Cobra 对平坦工具过重。**本阶段不改 go.mod**（无新 module） | N/A |
-| `net/url` | URI 词法解析、`String()` 重建、`PathEscape` / `PathUnescape` | 标准库 | 自写 RFC 3986 | 用户指定优先标准库；与 query 拆分同源 | N/A |
+| `net/url` | URI 词法解析、`String()` 重建、`PathEscape` / `PathUnescape`、`ResolveReference` | 标准库 | 自写 RFC 3986 | 用户指定优先标准库；join 以 `ResolveReference` 为 oracle | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 dnsx / exitx | N/A |
 
 不引入 Cobra。不发网络请求。不把解析抽成跨工具共享库。
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.2 | 说明 |
+| 文件 | v0.3 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | 追加 encode/decode 用例；`--version` 期望改为 `urlx 0.2.0` |
+| `scripts/smoke.ps1` | 改 | 追加 join 相对路径用例；`--version` 期望改为 `urlx 0.3.0` |
 | `.github/workflows/release-go.yml` | **不改** | `urlx-v*` 已是一条 glob，禁止再写重复项 |
-| `README.md` | 改 | 工具状态表 urlx 行升到 v0.2.0 |
+| `README.md` | 改 | 工具状态表 urlx 行升到 v0.3.0 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
-| `samples/generate.ps1` | 不改 | 分解器 / 编解码无夹具依赖 |
+| `samples/generate.ps1` | 不改 | 分解器 / 编解码 / join 无夹具依赖 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/urlx` |
 
-不改 pathx / dnsx / sizex / exitx / recentx 行为与 golden。
+不改 pathx / dnsx / sizex / exitx / recentx / logx 行为与 golden。
 
 ## 8. 发布配置（Go 线）
 
@@ -387,16 +447,17 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/urlx     ./cmd/urlx
 | `win-x64` | `urlx.exe` |
 | `linux-x64` / `osx-arm64` | `urlx` |
 
-- 版本 `0.2.0`，独立附注标签 `urlx-v0.2.0`。
-- `-V/--version` 输出 `urlx 0.2.0`。
+- 版本 `0.3.0`，独立附注标签 `urlx-v0.3.0`。
+- `-V/--version` 输出 `urlx 0.3.0`。
 - 项目位置：`xutils-go/cmd/urlx/` + `xutils-go/internal/urlx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
 ## 9. 实现与测试要点
 
-- 分层对齐 exitx / dnsx：`cli` 装配 pflag / 颜色 / 调度；`core` 做解析与编解码并产出 `ParseReport` / `CodecReport`；`output` 只渲染报告。
+- 分层对齐 exitx / dnsx：`cli` 装配 pflag / 颜色 / 调度；`core` 做解析、编解码与 join 并产出 `ParseReport` / `CodecReport` / `JoinReport`；`output` 只渲染报告。
 - 解析纯函数化并单测：完整 HTTPS 分量、query 保序与重复键、`+` 不当空格、相对 URI、IPv6、UTF-8 百分号、空白拒绝、畸形 `http://[`、`file:` 不转路径。
 - 编解码纯函数化并单测：UTF-8 + 空格 → `%20`、`/` → `%2F`、二次编码、`+` 不当空格、非法百分号（`%ZZ` / 截断）、NUL、空字符串。
-- 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖；首 token 非 encode/decode 仍走 parse。
-- `--help` 每条示例均有对应测试（至少一条 parse + 一条 encode 或 decode）。
-- 跨平台显式用例：含 `?`/`#` 的字面量、IPv6 方括号、UTF-8 查询、相对 URI、未编码空白、百分号 encode。
+- join 纯函数化并单测：相对路径接到 HTTPS base、绝对 ref 忽略 base、query/fragment 按 RFC 3986、非法 URI（`http://[`）、未编码空白、缺参数/多余参数。
+- 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖；首 token 非 encode/decode/join 仍走 parse；单独字面量 `join` 不再当相对 URI。
+- `--help` 每条示例均有对应测试（至少一条 parse + 一条 encode 或 decode + 一条 join）。
+- 跨平台显式用例：含 `?`/`#` 的字面量、IPv6 方括号、UTF-8 查询、相对 URI、未编码空白、百分号 encode、join 相对路径。

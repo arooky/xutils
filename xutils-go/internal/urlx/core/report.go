@@ -1,14 +1,15 @@
-// Package core 是 urlx 的核心层：URI 词法解析、百分号编解码与报告数据模型。
+// Package core 是 urlx 的核心层：URI 词法解析、百分号编解码、相对引用解析与报告数据模型。
 //
 // 独立于 sizex 的 internal/core 与 dnsx/exitx 的 internal/*/core。禁止依赖 cli/output。
 package core
 
 const (
 	ToolName      = "urlx"
-	Version       = "0.2.0"
+	Version       = "0.3.0"
 	CommandName   = "urlx"
 	CommandEncode = "encode"
 	CommandDecode = "decode"
+	CommandJoin   = "join"
 )
 
 const (
@@ -51,6 +52,13 @@ type CodecReport struct {
 	Output string `json:"output"`
 }
 
+// JoinReport 是 join 的 envelope.result（设计文档 §4.4）。
+type JoinReport struct {
+	Base     string `json:"base"`
+	Ref      string `json:"ref"`
+	Resolved string `json:"resolved"`
+}
+
 // Error 是 urlx 自身的结构化错误。
 type Error struct {
 	Code    string
@@ -65,11 +73,15 @@ type Outcome struct {
 	ExitCode int
 	Report   *ParseReport
 	Codec    *CodecReport
+	Join     *JoinReport
 	Err      *Error
 }
 
 // Result 返回写入 JSON envelope.result 的同源对象；失败时为 nil。
 func (o Outcome) Result() any {
+	if o.Join != nil {
+		return o.Join
+	}
 	if o.Codec != nil {
 		return o.Codec
 	}

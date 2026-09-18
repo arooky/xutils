@@ -7,39 +7,36 @@ import (
 	"unicode"
 )
 
-// Parse 把用户字面量拆成 ParseReport。失败返回 invalid_input。
-func Parse(raw string) Outcome {
-	input := strings.TrimSpace(raw)
+// parseLiteral 按 §2.2 词法规则解析一条 URI。失败时 input 仍是 trim 后的原文（空串除外）。
+func parseLiteral(raw string) (u *url.URL, input string, err *Error) {
+	input = strings.TrimSpace(raw)
 	if input == "" {
-		return Outcome{
-			Command:  CommandName,
-			ExitCode: ExitInvalidInput,
-			Err: &Error{
-				Code:    CodeInvalidInput,
-				Message: "URL/URI 为空",
-			},
-		}
+		return nil, "", &Error{Code: CodeInvalidInput, Message: "URL/URI 为空"}
 	}
 	if strings.ContainsFunc(input, unicode.IsSpace) {
-		return Outcome{
-			Command:  CommandName,
-			ExitCode: ExitInvalidInput,
-			Err: &Error{
-				Code:    CodeInvalidInput,
-				Message: fmt.Sprintf("%s: 含未编码空白，无法解析为 URL/URI", input),
-			},
+		return nil, input, &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("%s: 含未编码空白，无法解析为 URL/URI", input),
 		}
 	}
+	u, perr := url.Parse(input)
+	if perr != nil {
+		return nil, input, &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("%s: 无法解析为 URL/URI", input),
+		}
+	}
+	return u, input, nil
+}
 
-	u, err := url.Parse(input)
-	if err != nil {
+// Parse 把用户字面量拆成 ParseReport。失败返回 invalid_input。
+func Parse(raw string) Outcome {
+	u, input, perr := parseLiteral(raw)
+	if perr != nil {
 		return Outcome{
 			Command:  CommandName,
 			ExitCode: ExitInvalidInput,
-			Err: &Error{
-				Code:    CodeInvalidInput,
-				Message: fmt.Sprintf("%s: 无法解析为 URL/URI", input),
-			},
+			Err:      perr,
 		}
 	}
 

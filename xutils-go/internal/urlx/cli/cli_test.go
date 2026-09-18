@@ -51,6 +51,19 @@ func codecResult(t *testing.T, env output.Envelope) core.CodecReport {
 	return r
 }
 
+func joinResult(t *testing.T, env output.Envelope) core.JoinReport {
+	t.Helper()
+	raw, err := json.Marshal(env.Result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r core.JoinReport
+	if err := json.Unmarshal(raw, &r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
 func TestHelpAndVersion(t *testing.T) {
 	out, _, exit := runCLI("--help")
 	if exit != 0 {
@@ -60,6 +73,7 @@ func TestHelpAndVersion(t *testing.T) {
 		`urlx "https://user@example.com:8443/api?a=1#result"`,
 		`urlx --json "https://example.com/search?q=xutils"`,
 		`urlx encode "中文 文件.txt"`,
+		`urlx join "https://example.com/api/" "../users"`,
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -67,7 +81,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "urlx 0.2.0" {
+	if exit != 0 || strings.TrimSpace(out) != "urlx 0.3.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -88,6 +102,10 @@ func TestUsageErrors(t *testing.T) {
 		{"whitespace host", []string{"http://ex ample.com"}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandName},
 		{"encode missing", []string{"encode"}, core.ExitUsage, core.CodeUsageError, core.CommandEncode},
 		{"decode extra", []string{"decode", "a", "b"}, core.ExitUsage, core.CodeUsageError, core.CommandDecode},
+		{"join missing", []string{"join"}, core.ExitUsage, core.CodeUsageError, core.CommandJoin},
+		{"join missing ref", []string{"join", "https://example.com/"}, core.ExitUsage, core.CodeUsageError, core.CommandJoin},
+		{"join extra", []string{"join", "https://example.com/", "../users", "extra"}, core.ExitUsage, core.CodeUsageError, core.CommandJoin},
+		{"join invalid", []string{"join", "http://[", "../users"}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandJoin},
 		{"encode empty", []string{"encode", ""}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandEncode},
 		{"decode bad percent", []string{"decode", "%ZZ"}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandDecode},
 	}
@@ -134,7 +152,7 @@ func TestJSONSuccess(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.2.0" {
+	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.3.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	r := parseResult(t, env)
@@ -161,7 +179,7 @@ func TestEncodeJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.2.0" {
+	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.3.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	c := codecResult(t, env)
@@ -197,6 +215,76 @@ func TestEncodeFlagsAfterVerb(t *testing.T) {
 	c := codecResult(t, env)
 	if c.Output != "a%20b" {
 		t.Fatalf("codec=%+v", c)
+	}
+}
+
+func TestJoinJSONAndHuman(t *testing.T) {
+	out, errb, exit := runCLI("join", "https://example.com/api/", "../users")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q", exit, errb)
+	}
+	want := "https://example.com/users"
+	if strings.TrimSpace(out) != want {
+		t.Fatalf("human=%q", out)
+	}
+
+	jout, _, exit := runCLI("--json", "join", "https://example.com/api/", "../users")
+	if exit != core.ExitOK {
+		t.Fatalf("json exit=%d %s", exit, jout)
+	}
+	env := decodeEnvelope(t, jout)
+	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.3.0" {
+		t.Fatalf("header=%+v", env)
+	}
+	j := joinResult(t, env)
+	if j.Base != "https://example.com/api/" || j.Ref != "../users" || j.Resolved != want {
+		t.Fatalf("join=%+v", j)
+	}
+}
+
+func TestJoinFlagsAfterVerb(t *testing.T) {
+	out, _, exit := runCLI("join", "--json", "https://example.com/api/", "../users")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d %s", exit, out)
+	}
+	env := decodeEnvelope(t, out)
+	if env.Command != core.CommandJoin {
+		t.Fatalf("command=%q", env.Command)
+	}
+	j := joinResult(t, env)
+	if j.Resolved != "https://example.com/users" {
+		t.Fatalf("join=%+v", j)
+	}
+}
+
+func TestLiteralJoinIsVerbNotParse(t *testing.T) {
+	out, _, exit := runCLI("--json", "join")
+	if exit != core.ExitUsage {
+		t.Fatalf("单独 join 应走动词用法错误，exit=%d out=%s", exit, out)
+	}
+	env := decodeEnvelope(t, out)
+	if env.Command != core.CommandJoin || env.Error == nil || env.Error.Code != core.CodeUsageError {
+		t.Fatalf("envelope=%+v", env)
+	}
+}
+
+func TestDotSlashJoinStillParses(t *testing.T) {
+	out, errb, exit := runCLI("./join")
+	if exit != core.ExitOK {
+		t.Fatalf("./join 应走 parse。exit=%d err=%q", exit, errb)
+	}
+	if !strings.Contains(out, "path: ./join") && !strings.Contains(out, "path: join") {
+		t.Fatalf("stdout=%q", out)
+	}
+}
+
+func TestCapitalJoinStillParses(t *testing.T) {
+	out, errb, exit := runCLI("Join")
+	if exit != core.ExitOK {
+		t.Fatalf("大小写敏感：Join 应走 parse。exit=%d err=%q", exit, errb)
+	}
+	if !strings.Contains(out, "path: Join") {
+		t.Fatalf("stdout=%q", out)
 	}
 }
 
@@ -265,6 +353,19 @@ func TestEncodeVerboseGoesToStderr(t *testing.T) {
 		t.Errorf("stdout=%q", out)
 	}
 	if !strings.Contains(errb, "urlx: encode input_len=") {
+		t.Errorf("stderr=%q", errb)
+	}
+}
+
+func TestJoinVerboseGoesToStderr(t *testing.T) {
+	out, errb, exit := runCLI("-v", "join", "https://example.com/api/", "../users")
+	if exit != 0 {
+		t.Fatalf("exit=%d", exit)
+	}
+	if strings.TrimSpace(out) != "https://example.com/users" {
+		t.Errorf("stdout=%q", out)
+	}
+	if !strings.Contains(errb, "urlx: join base=https://example.com/api/ ref=../users") {
 		t.Errorf("stderr=%q", errb)
 	}
 }

@@ -35,7 +35,7 @@ func StderrIsTTY() bool {
 	return fi.Mode()&os.ModeCharDevice != 0
 }
 
-// Run 装配 flag、校验、调度一次 parse 或 encode/decode，返回进程退出码。
+// Run 装配 flag、校验、调度一次 parse、encode/decode 或 join，返回进程退出码。
 func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
@@ -49,6 +49,8 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	switch rest[0] {
 	case core.CommandEncode, core.CommandDecode:
 		outcome = runCodec(rest)
+	case core.CommandJoin:
+		outcome = runJoin(rest)
 	default:
 		outcome = runParse(rest)
 	}
@@ -67,6 +69,9 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		}
 		if outcome.Codec != nil {
 			output.WriteProgress(stderr, output.FormatCodecSummary(outcome.Command, outcome.Codec), output.KindInfo, color)
+		}
+		if outcome.Join != nil {
+			output.WriteProgress(stderr, output.FormatJoinSummary(outcome.Join), output.KindInfo, color)
 		}
 	}
 	if !quiet && opts.Verbose >= 2 && outcome.Report != nil {
@@ -118,13 +123,37 @@ func runCodec(rest []string) core.Outcome {
 	return core.Decode(rest[1])
 }
 
+func runJoin(rest []string) core.Outcome {
+	if len(rest) < 3 {
+		return core.Outcome{
+			Command:  core.CommandJoin,
+			ExitCode: core.ExitUsage,
+			Err: &core.Error{
+				Code:    core.CodeUsageError,
+				Message: "join 需要 <base> <ref>（例如：urlx join \"https://example.com/api/\" \"../users\"）",
+			},
+		}
+	}
+	if len(rest) > 3 {
+		return core.Outcome{
+			Command:  core.CommandJoin,
+			ExitCode: core.ExitUsage,
+			Err: &core.Error{
+				Code:    core.CodeUsageError,
+				Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[3:], " ")),
+			},
+		}
+	}
+	return core.Join(rest[1], rest[2])
+}
+
 func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string, code int, handled bool) {
 	fs := pflag.NewFlagSet(core.ToolName, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
 
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
-	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（parse 一行 normalized；encode/decode 一行 output）")
+	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（parse 一行 normalized；encode/decode 一行 output；join 一行 resolved）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
@@ -196,6 +225,10 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 	}
 	if outcome.Codec != nil {
 		fmt.Fprintln(stdout, outcome.Codec.Output)
+		return outcome.ExitCode
+	}
+	if outcome.Join != nil {
+		fmt.Fprintln(stdout, outcome.Join.Resolved)
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {

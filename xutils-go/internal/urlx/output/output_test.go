@@ -67,3 +67,10 @@ func TestFormatCodecSummary(t *testing.T) {
 		t.Fatalf("%q", s)
 	}
 }
+
+func TestFormatJoinSummary(t *testing.T) {
+	s := FormatJoinSummary(&core.JoinReport{Base: "https://example.com/api/", Ref: "../users"})
+	if s != "urlx: join base=https://example.com/api/ ref=../users" {
+		t.Fatalf("%q", s)
+	}
+}
