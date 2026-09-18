@@ -113,6 +113,15 @@ public class CliTests
         port=1433
         """;
 
+    private const string AppToml = """
+        # sample
+        [database]
+        host = "localhost"
+        port = 1433
+        enabled = true
+        ratio = 1.5
+        """;
+
     [Theory]
     [InlineData("-V")]
     [InlineData("--version")]
@@ -120,13 +129,14 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("kvx 0.2.0\n", r.StdOut);
+        Assert.Equal("kvx 0.3.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("kvx inspect app.env")]
     [InlineData("kvx get app.env DB_HOST")]
     [InlineData("kvx get app.ini database.host")]
+    [InlineData("kvx inspect --format toml app.toml")]
     public void Help_ContainsRootExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -153,6 +163,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("kvx inspect app.env", r.StdOut);
         Assert.Contains("kvx inspect --json app.env", r.StdOut);
+        Assert.Contains("kvx inspect --format toml app.toml", r.StdOut);
     }
 
     [Fact]
@@ -164,6 +175,7 @@ public class CliTests
         Assert.Contains("kvx get --json app.env DB_HOST", r.StdOut);
         Assert.Contains("kvx get app.ini database.host", r.StdOut);
         Assert.Contains("kvx get --section database app.ini host", r.StdOut);
+        Assert.Contains("kvx get --format toml app.toml database.host", r.StdOut);
     }
 
     [Fact]
@@ -173,6 +185,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("kvx diff dev.env prod.env", r.StdOut);
         Assert.Contains("kvx --json diff dev.env prod.env", r.StdOut);
+        Assert.Contains("kvx diff --format toml left.toml right.toml", r.StdOut);
     }
 
     /// <summary>示例即契约：kvx inspect app.env</summary>
@@ -228,6 +241,48 @@ public class CliTests
         Assert.Contains("localhost", r.StdOut);
     }
 
+    /// <summary>示例即契约：kvx inspect --format toml app.toml</summary>
+    [Fact]
+    public void Example_InspectToml()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("app.toml", AppToml);
+        CliResult r = RunInCwd(tmp.Root, "--no-color", "inspect", "--format", "toml", "app.toml");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("database.host", r.StdOut);
+        Assert.Contains("database.port", r.StdOut);
+        Assert.DoesNotContain("localhost", r.StdOut);
+        Assert.DoesNotContain("1433", r.StdOut);
+    }
+
+    /// <summary>示例即契约：kvx get --format toml app.toml database.host</summary>
+    [Fact]
+    public void Example_GetTomlQualified()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("app.toml", AppToml);
+        CliResult r = RunInCwd(tmp.Root, "--no-color", "get", "--format", "toml", "app.toml", "database.host");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("section  database", r.StdOut);
+        Assert.Contains("localhost", r.StdOut);
+    }
+
+    /// <summary>示例即契约：kvx diff --format toml left.toml right.toml</summary>
+    [Fact]
+    public void Example_DiffToml()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("left.toml", "[database]\nhost = \"localhost\"\nport = 1433\n");
+        tmp.Write("right.toml", "[database]\nhost = \"db.prod\"\nuser = \"app\"\n");
+        CliResult r = RunInCwd(tmp.Root, "--no-color", "diff", "--format", "toml", "left.toml", "right.toml");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Contains("database.port", r.StdOut);
+        Assert.Contains("database.user", r.StdOut);
+        Assert.Contains("database.host", r.StdOut);
+        Assert.DoesNotContain("localhost", r.StdOut);
+        Assert.DoesNotContain("db.prod", r.StdOut);
+    }
+
     [Fact]
     public void InspectJson_HasFullValuesAndEnvelope()
     {
@@ -237,7 +292,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("kvx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         Assert.Equal("inspect", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -504,7 +559,7 @@ public class CliTests
         CliResult r = RunInCwd(tmp.Root, "--json", "get", "app.ini", "database.host");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         Assert.Equal("database.host", env.GetProperty("result").GetProperty("key").GetString());
         Assert.Equal("database", env.GetProperty("result").GetProperty("section").GetString());
         Assert.Equal("localhost", env.GetProperty("result").GetProperty("value").GetString());
@@ -585,6 +640,55 @@ public class CliTests
         CliResult r = Run("--json", "inspect", path);
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal("invalid_line", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void FormatToml_InspectMapsTableAndNormalizesScalars()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.toml", AppToml);
+        CliResult json = Run("--json", "--format", "toml", "inspect", path);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        JsonElement result = env.GetProperty("result");
+        Assert.Equal("localhost", FindEntry(result, "database.host").GetProperty("value").GetString());
+        Assert.Equal("1433", FindEntry(result, "database.port").GetProperty("value").GetString());
+        Assert.Equal("true", FindEntry(result, "database.enabled").GetProperty("value").GetString());
+        Assert.Equal("1.5", FindEntry(result, "database.ratio").GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void DefaultDialect_StillAcceptsColon_WithoutFormat()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.env", "A:1\n");
+        CliResult r = Run("-q", "inspect", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("A\n", r.StdOut);
+    }
+
+    [Fact]
+    public void FormatToml_ColonIsInvalidLine()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.toml", "A: 1\n");
+        CliResult r = Run("--json", "--format", "toml", "inspect", path);
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal("invalid_line", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void UnknownFormat_Exit2()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.toml", "A = 1\n");
+        CliResult yaml = Run("--no-color", "inspect", "--format", "yaml", path);
+        Assert.Equal(ExitCodes.Usage, yaml.Exit);
+        Assert.Contains("kvx:", yaml.StdErr);
+
+        CliResult yamlRoot = Run("--no-color", "--format", "yaml", "inspect", path);
+        Assert.Equal(ExitCodes.Usage, yamlRoot.Exit);
     }
 
     private static JsonElement FindEntry(JsonElement inspectResult, string key)

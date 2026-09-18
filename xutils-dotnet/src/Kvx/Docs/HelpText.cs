@@ -12,6 +12,7 @@ internal static class HelpText
           kvx inspect app.env
           kvx get app.env DB_HOST
           kvx get app.ini database.host
+          kvx inspect --format toml app.toml
         """;
 
     internal const string InspectExamples = InspectCommand.Examples;

@@ -41,7 +41,7 @@ public static class Program
     private static System.CommandLine.RootCommand BuildRootCommand(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "kvx — 只读检查简单 key=value 配置（.env / .properties / INI [section]）；不是 jq，禁止 set")
+            "kvx — 只读检查简单 key=value 配置（.env / .properties / INI [section]；--format toml 为 TOML 子集）；不是 jq，禁止 set")
         {
             TreatUnmatchedTokensAsErrors = true,
         };

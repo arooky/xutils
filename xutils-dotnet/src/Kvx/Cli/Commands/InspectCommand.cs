@@ -9,6 +9,7 @@ internal static class InspectCommand
         示例:
           kvx inspect app.env
           kvx inspect --json app.env
+          kvx inspect --format toml app.toml
         """;
 
     public static Command Build(GlobalOptions globals)

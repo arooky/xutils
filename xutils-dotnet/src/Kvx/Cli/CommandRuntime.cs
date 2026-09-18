@@ -18,7 +18,7 @@ internal static class CommandRuntime
         try
         {
             string file = RequirePath(parseResult, fileArgument, allowStdin: true);
-            KvDocument doc = Load(file);
+            KvDocument doc = Load(file, parseResult, globals);
             var result = InspectResult.From(file, doc);
             WriteInspect(ctx, result);
             return ExitCodes.Ok;
@@ -67,7 +67,7 @@ internal static class CommandRuntime
                 requestedSection = section;
             }
 
-            KvDocument doc = Load(file);
+            KvDocument doc = Load(file, parseResult, globals);
             KvAssignment? found = doc.Find(qualified);
             var result = found is null
                 ? new GetResult(file, qualified, requestedSection, Exists: false, Value: null, Line: null)
@@ -93,8 +93,8 @@ internal static class CommandRuntime
         {
             string left = RequirePath(parseResult, leftArgument, allowStdin: false);
             string right = RequirePath(parseResult, rightArgument, allowStdin: false);
-            KvDocument leftDoc = Load(left);
-            KvDocument rightDoc = Load(right);
+            KvDocument leftDoc = Load(left, parseResult, globals);
+            KvDocument rightDoc = Load(right, parseResult, globals);
             DiffResult result = DiffResult.Compare(left, leftDoc, right, rightDoc);
             KvxException? error = result.Identical ? null : KvxException.NotIdentical();
             WriteDiff(ctx, result, error);
@@ -132,7 +132,7 @@ internal static class CommandRuntime
         return file;
     }
 
-    private static KvDocument Load(string source)
+    private static KvDocument Load(string source, ParseResult parseResult, GlobalOptions globals)
     {
         byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
         ReadOnlySpan<byte> payload = StripBom(utf8);
@@ -146,7 +146,23 @@ internal static class CommandRuntime
             throw KvxException.InvalidEncoding(source);
         }
 
-        return KvParser.Parse(text);
+        return ParseByFormat(text, parseResult.GetValue(globals.Format));
+    }
+
+    /// <summary>缺省 env/INI；仅 <c>toml</c> 换方言。未知取值由 CLI 解析层拒绝（退出码 2）。</summary>
+    private static KvDocument ParseByFormat(string text, string? format)
+    {
+        if (string.IsNullOrEmpty(format))
+        {
+            return KvParser.Parse(text);
+        }
+
+        if (format.Equals("toml", StringComparison.Ordinal))
+        {
+            return TomlParser.Parse(text);
+        }
+
+        throw KvxException.Usage($"unknown --format '{format}'");
     }
 
     private static void WriteInspect(RunContext ctx, InspectResult result)

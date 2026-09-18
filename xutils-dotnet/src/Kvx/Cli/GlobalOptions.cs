@@ -11,7 +11,8 @@ internal sealed record GlobalOptions(
     Option<bool> Quiet,
     Option<bool> Verbose,
     Option<bool> NoColor,
-    Option<bool> Reveal)
+    Option<bool> Reveal,
+    Option<string?> Format)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -41,13 +42,22 @@ internal sealed record GlobalOptions(
             Description = "人类轨打印完整值（含敏感键）；不影响 --json",
             Recursive = true,
         };
+        var formatOption = new Option<string?>("--format")
+        {
+            Description = "输入方言：toml 为 TOML 子集；缺省仍为 env/INI",
+            HelpName = "toml",
+            Recursive = true,
+        };
+        // 未知取值由解析层拒绝 → 退出码 2（设计文档 §2.1）。
+        formatOption.AcceptOnlyFromAmong("toml");
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
         root.Options.Add(revealOption);
+        root.Options.Add(formatOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, revealOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, revealOption, formatOption);
     }
 }

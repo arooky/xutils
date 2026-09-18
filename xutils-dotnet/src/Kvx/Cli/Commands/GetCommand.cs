@@ -11,6 +11,7 @@ internal static class GetCommand
           kvx get --json app.env DB_HOST
           kvx get app.ini database.host
           kvx get --section database app.ini host
+          kvx get --format toml app.toml database.host
         """;
 
     public static Command Build(GlobalOptions globals)

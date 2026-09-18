@@ -9,6 +9,7 @@ internal static class DiffCommand
         示例:
           kvx diff dev.env prod.env
           kvx --json diff dev.env prod.env
+          kvx diff --format toml left.toml right.toml
         """;
 
     public static Command Build(GlobalOptions globals)

@@ -2,7 +2,7 @@ namespace Kvx;
 
 /// <summary>
 /// 简单 key=value 方言解析（设计文档 §2.4）：纯函数，零 I/O。
-/// v0.2 识别 <c>[section]</c>；折叠身份为限定名。
+/// 缺省（不加 --format）识别 <c>[section]</c>；折叠身份为限定名。TOML 子集见 <see cref="TomlParser"/>。
 /// </summary>
 internal static class KvParser
 {
