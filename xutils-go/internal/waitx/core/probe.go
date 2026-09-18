@@ -231,6 +231,10 @@ func realProbe(opts Options) ProbeFunc {
 		return func(ctx context.Context) ProbeResult {
 			return probeHTTP(ctx, opts.Target, opts.Contains, opts.ExpectStatus, opts.Insecure)
 		}
+	case KindPid:
+		return func(ctx context.Context) ProbeResult {
+			return probePid(ctx, opts.Target)
+		}
 	default:
 		return func(ctx context.Context) ProbeResult {
 			return ProbeResult{OK: false, Message: "unknown kind"}

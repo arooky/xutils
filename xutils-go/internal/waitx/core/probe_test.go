@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -192,4 +194,44 @@ func TestProbeHTTPHttptest(t *testing.T) {
 	if !r.OK {
 		t.Fatalf("expect-status 302 应满足：%+v", r)
 	}
+}
+
+func TestProbePidSelfAndMissing(t *testing.T) {
+	r := probePid(context.Background(), strconv.Itoa(os.Getpid()))
+	if r.OK || r.Message != "alive" {
+		t.Fatalf("自身 PID 缺省应未就绪（仍在）：%+v", r)
+	}
+	r = probePid(context.Background(), "999999")
+	if pidAlive(999999) {
+		t.Skip("999999 恰好存在，跳过不存在用例")
+	}
+	if !r.OK || r.Message != "not found" {
+		t.Fatalf("不存在 PID 缺省应就绪：%+v", r)
+	}
+}
+
+func TestProbePidExitedChild(t *testing.T) {
+	var cmd *exec.Cmd
+	if runtime.GOOS == "windows" {
+		cmd = exec.Command("cmd", "/c", "exit", "0")
+	} else {
+		cmd = exec.Command("true")
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Process.Release()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		r := probePid(context.Background(), strconv.Itoa(pid))
+		if r.OK && r.Message == "not found" {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("已退出子进程 PID %d 应视为不存在", pid)
 }

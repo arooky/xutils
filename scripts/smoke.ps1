@@ -1563,7 +1563,7 @@ if ($needWaitx) {
     Invoke-Case -Name '--version 输出' -Exe $Waitx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.4.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Waitx -Expect 0 `
         -CliArgs @('--help') `
@@ -1607,6 +1607,11 @@ if ($needWaitx) {
     Invoke-Case -Name '--invert --once 文件存在' -Exe $Waitx -Expect 1 `
         -CliArgs @('--invert', '--once', 'file', '.') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason
+
+    Invoke-Case -Name '--once pid 不存在' -Exe $Waitx -Expect 0 `
+        -CliArgs @('--once', 'pid', '999999') `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'pid' -and $r.StdOut -match 'ready' }
 }
 
 # ---------------------------------------------------------------- portcheck 用例

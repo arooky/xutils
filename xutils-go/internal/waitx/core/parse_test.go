@@ -16,6 +16,8 @@ func TestParseKind(t *testing.T) {
 		{"FILE", KindFile, true},
 		{" Tcp ", KindTCP, true},
 		{"HTTP", KindHTTP, true},
+		{"pid", KindPid, true},
+		{"PID", KindPid, true},
 		{"port", "", false},
 		{"", "", false},
 	}
@@ -78,6 +80,27 @@ func TestParseHTTPTarget(t *testing.T) {
 	}
 	if _, err = ParseHTTPTarget("ftp://x"); err == nil {
 		t.Fatal("ftp 应失败")
+	}
+}
+
+func TestParsePID(t *testing.T) {
+	t.Parallel()
+	n, err := ParsePID("999999")
+	if err != nil || n != 999999 {
+		t.Fatalf("999999 → %d %v", n, err)
+	}
+	n, err = ParsePID(" 1 ")
+	if err != nil || n != 1 {
+		t.Fatalf("1 → %d %v", n, err)
+	}
+	n, err = ParsePID("4294967295")
+	if err != nil || n != 4294967295 {
+		t.Fatalf("uint32 上限 → %d %v", n, err)
+	}
+	for _, s := range []string{"", "0", "-1", "+1", "abc", "1.5", "4294967296", "0x10"} {
+		if _, e := ParsePID(s); e == nil || e.Code != CodeInvalidInput {
+			t.Errorf("ParsePID(%q) 应 invalid_input，得到 %v", s, e)
+		}
 	}
 }
 

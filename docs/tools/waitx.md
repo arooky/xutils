@@ -1,22 +1,22 @@
 # waitx — 等到条件成立
 
-> 状态：v0.3 本版定稿 · 技术栈：Go · 版本目标：0.3.0
+> 状态：v0.4 本版定稿 · 技术栈：Go · 版本目标：0.4.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-09-18
-> 分期依据：v0.2 已发布就绪后 `--` 执行命令。v0.3 只做 `--invert`：等到条件为否。缺省不加 `--invert`，与 v0.2 兼容。仍可与 `--once` / `--` 组合。
+> 分期依据：v0.3 已发布 `--invert`。v0.4 只加探测种类 `pid`：`waitx pid <pid>` 等到该 PID 不存在。缺省 `file`/`tcp`/`http` 行为与 v0.3 兼容。可与 `--once` / `--invert` / `--` 组合；`--invert` 表示等到进程存在。
 > waitx 是 Go 项目（`xutils-go/`）的第三个工具，与 retryx / sizex 同线。落地路径：`cmd/waitx` + `internal/waitx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。
 
 ## 1. 一句话定位
 
-waitx 阻塞直到给定目标满足就绪条件（文件出现、TCP 可连、HTTP 探活），是脚本里 `until …; do sleep; done` 的现代、干净、可观测替代：**等到条件成立；探测本身只读**（stat / TCP connect / HTTP GET）。v0.2 起可选在就绪后执行 `--` 后面的命令（wait-for-it 风格）。v0.3 起 `--invert` 等到条件为否（文件不存在或为空、TCP 连不上、HTTP 非期望状态）。
+waitx 阻塞直到给定目标满足就绪条件（文件出现、TCP 可连、HTTP 探活、进程退出），是脚本里 `until …; do sleep; done` 的现代、干净、可观测替代：**等到条件成立；探测本身只读**（stat / TCP connect / HTTP GET / 进程存在性查询）。v0.2 起可选在就绪后执行 `--` 后面的命令（wait-for-it 风格）。v0.3 起 `--invert` 等到条件为否。v0.4 起 `pid` 等到该 PID 不存在（`--invert` 则等到进程存在）。
 
 核心边界（防止功能膨胀）：
 
 - 只做「等待 / 一次检查」，不做通用表达式引擎（无 CEL/Starlark/JSONPath/脚本条件，§6）。
 - 不把 retryx 的命令重试、退避、退出码白名单、stderr 匹配合并进来（那是 retryx 的领域，§6）。
-- 探测本身是只读的；不创建/删除文件、不发非 GET 请求。缺 `--` 时不 spawn，行为与 v0.1 完全一致。
+- 探测本身是只读的；不创建/删除文件、不发非 GET 请求、不杀进程（Unix `kill(pid, 0)` 不送达信号）。缺 `--` 时不 spawn，行为与 v0.1 完全一致。
 - `--` 之后的外部命令只在探测成功后执行一次；不做重试、不把 `--timeout` 套到子进程。
-- 时钟、文件系统、网络、子进程都是 I/O，不是纯函数；测试必须注入或夹具化，禁止拿真实公网当门禁。
+- 时钟、文件系统、网络、进程都是 I/O，不是纯函数；测试必须注入或夹具化，禁止拿真实公网当门禁。
 
 ### 1.1 对标与取舍
 
@@ -24,12 +24,12 @@ waitx 阻塞直到给定目标满足就绪条件（文件出现、TCP 可连、H
 |------|----------|------------|--------------|
 | GNU `timeout` | 给**已在跑的命令**加墙钟，超时杀进程，退出码 124 | 等待超时退出码 **124** 的语义对齐 | 不包装、不杀外部命令；`--timeout` 只约束探测，不套到 `--` 子进程 |
 | `wait-for-it` | 等 `host:port` TCP；可选 `--` 后续命令；默认超时 15s | TCP 探测、`--timeout` / `--interval` 轮询；**v0.2 采纳就绪后 `--` exec** | 不只做 TCP |
-| Wait4X | 子命令 `tcp` / `http` / `file` 等，功能面很宽 | 三种目标类型；HTTP 期望状态码；`--insecure` | 不做成子命令树；不做 Redis/MySQL 等应用协议；不做并行多目标 |
-| `inotifywait` / fsnotify | 内核/平台文件事件 | 无（统一轮询，三种 kind 同一模型） | 事件驱动监视是 watchfile（C++ 线）的领域；waitx 不替代 inotify |
+| Wait4X | 子命令 `tcp` / `http` / `file` 等，功能面很宽 | 四种目标类型（本版加 `pid`）；HTTP 期望状态码；`--insecure` | 不做成子命令树；不做 Redis/MySQL 等应用协议；不做并行多目标；不做按进程名等待 |
+| `inotifywait` / fsnotify | 内核/平台文件事件 | 无（统一轮询，四种 kind 同一模型） | 事件驱动监视是 watchfile（C++ 线）的领域；waitx 不替代 inotify |
 | `until curl …; do sleep; done` | 任意命令当条件 | 无 | 那是 retryx；waitx 只用内置探测当条件，`--` 命令是就绪后的副作用而不是探测本身 |
 | Docker `healthcheck` / K8s probe | 编排器内探活 | HTTP 2xx、TCP connect 的直觉 | 不做编排、不做 YAML、不做存活/就绪双探针 |
 
-入口形态（conventions §1.1）：waitx 只有一个核心动作——「等到目标就绪」，故 **平坦式**（无子命令），命令名即动词。`file` / `tcp` / `http` 是目标类型名词（对什么执行），不是动词，**不是子命令**：没有 `waitx file --help` 分树，全部 flag 一张表。外部命令必须放在 `--` 之后（conventions §1.1）。
+入口形态（conventions §1.1）：waitx 只有一个核心动作——「等到目标就绪」，故 **平坦式**（无子命令），命令名即动词。`file` / `tcp` / `http` / `pid` 是目标类型名词（对什么执行），不是动词，**不是子命令**：没有 `waitx file --help` 分树，全部 flag 一张表。外部命令必须放在 `--` 之后（conventions §1.1）。
 
 不采用的平坦替代：
 
@@ -47,7 +47,7 @@ waitx [选项] <kind> <target> -- 命令 [命令参数...]
 
 | 位置参数 | 约束 |
 |----------|------|
-| `kind` | 必填；大小写不敏感，规范化为小写后必须是 `file` / `tcp` / `http`；其它值 → 用法错误（退出码 **2**） |
+| `kind` | 必填；大小写不敏感，规范化为小写后必须是 `file` / `tcp` / `http` / `pid`；其它值 → 用法错误（退出码 **2**） |
 | `target` | 必填；语义随 kind（见 §2.3）；缺省 → 用法错误（退出码 **2**） |
 | `--` 后的命令 | 可选。缺 `--`：不执行外部命令（v0.1 行为）。有 `--` 但后面没有命令 → 用法错误（退出码 **2**） |
 
@@ -59,10 +59,11 @@ waitx [选项] <kind> <target> -- 命令 [命令参数...]
 |------|------|------|
 | v0.1（已发布） | `file` / `tcp` / `http` 三种探测、`--timeout` / `--interval` 轮询、`--once` 一次检查、`--contains`（file/http）、`--expect-status`、`--insecure`、JSON 机器轨 | 最小可用集；已实现、合入 master 并以 `waitx-v0.1.0` 打标签发布 |
 | v0.2（已发布） | 探测成功后执行 `--` 后面的命令；缺 `--` 时行为与 v0.1 完全一致 | 已实现、合入 master 并以 `waitx-v0.2.0` 打标签发布 |
-| **v0.3（本版）** | `--invert`：等到条件为否；缺省不加则与 v0.2 完全一致；可与 `--once` / `--` 组合 | 本文档定稿范围 |
-| v0.4+（仅记录不实现） | 进程/Unix socket/UDP、事件驱动文件监视、自定义 HTTP 头/方法、多目标并行 | 见 §6 |
+| v0.3（已发布） | `--invert`：等到条件为否；缺省不加则与 v0.2 完全一致；可与 `--once` / `--` 组合 | 已实现、合入 master 并以 `waitx-v0.3.0` 打标签发布 |
+| **v0.4（本版）** | 探测种类 `pid`：等到该 PID 不存在；`--invert` 等到进程存在；缺省 `file`/`tcp`/`http` 与 v0.3 完全一致；可与 `--once` / `--invert` / `--` 组合 | 本文档定稿范围 |
+| v0.5+（仅记录不实现） | 按进程名等待、Unix socket、UDP、事件驱动文件监视、自定义 HTTP 头/方法、多目标并行 | 见 §6 |
 
-v0.3 兼容说明：不传 `--invert` 时命令行、探测规则、人类轨 ready 行、`--` exec 与 v0.2 相同（envelope `version` 升为 `0.3.0`；`result` 增加 `invert`，缺省为 `false`）。后续扩展**不得**把 waitx 做成 retryx 或 GNU `timeout`。
+v0.4 兼容说明：不传 `pid` 时命令行、探测规则、人类轨 ready 行、`--` exec 与 v0.3 相同（envelope `version` 升为 `0.4.0`）。`pid` 缺省等到进程**不存在**（与 `file` 缺省等到存在方向相反，这是 wait-for-exit 的本意）；`--invert` 才等到进程存在。后续扩展**不得**把 waitx 做成 retryx、pidofx 或 GNU `timeout`。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -75,7 +76,7 @@ v0.3 兼容说明：不传 `--invert` 时命令行、探测规则、人类轨 re
 | `-v, --verbose` | 向 **stderr** 输出每次探测摘要；`-vv` 追加拨号地址、HTTP 状态行、文件大小 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `waitx 0.3.0` |
+| `-V, --version` | 版本，输出 `waitx 0.4.0` |
 
 **不提供 `--dry-run`**：探测是只读的；`--` 子进程的副作用由命令自身负责（对齐 retryx）。`--dry-run` 对调度器无意义、不实现。HTTP GET 若被服务端做成写操作，属服务端契约问题，不在 waitx 边界内。
 
@@ -86,10 +87,10 @@ v0.3 兼容说明：不传 `--invert` 时命令行、探测规则、人类轨 re
 | `--timeout <duration>` | `-t` | duration | `30s` | 总**等待**墙钟。`0` 表示不限时（可被 Ctrl+C 打断）。非法格式 → 退出码 **3**。负值 → 退出码 **2**。不约束 `--` 子进程 |
 | `--interval <duration>` | `-i` | duration | `1s` | 失败探测之后、下一次探测之前的间隔。必须 `> 0`；`0` 或负值 → 退出码 **2**。非法格式 → 退出码 **3** |
 | `--once` | | bool | `false` | 只探测一次，不等待：满足 → 0（若有 `--` 则再 exec），不满足 → **1**（不 spawn）。与 `--timeout` / `--interval` 的组合见下 |
-| `--contains <text>` | | string | （空=不启用） | `file` / `http`：目标内容须含该 **字面量子串**（UTF-8，非正则）。空字符串 → 退出码 **2**。用于 `tcp` → 退出码 **2** |
+| `--contains <text>` | | string | （空=不启用） | `file` / `http`：目标内容须含该 **字面量子串**（UTF-8，非正则）。空字符串 → 退出码 **2**。用于 `tcp` / `pid` → 退出码 **2** |
 | `--expect-status <codes>` | | []int | （空=任意 2xx） | 仅 `http`：逗号分隔精确状态码，如 `200` 或 `200,204`。空=200–299。用于非 http → 退出码 **2**。非整数 → 退出码 **3** |
 | `--insecure` | `-k` | bool | `false` | 仅 `https`：跳过 TLS 证书校验。用于 `http://` 或非 http kind → 退出码 **2** |
-| `--invert` | | bool | `false` | 等到条件为**否**（§2.3.1）。缺省不加，探测规则与 v0.2 相同。可与 `--once` / `--` 组合 |
+| `--invert` | | bool | `false` | 等到条件为**否**（§2.3.1）。缺省不加，file/tcp/http 与 v0.3 相同。`pid` 缺省等到不存在，加本 flag 等到存在。可与 `--once` / `--` 组合 |
 
 Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1m30s`）。
 
@@ -129,15 +130,31 @@ Duration 格式与 retryx 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1
 - TLS：默认用系统 CA；`--insecure` 仅对 `https://` 跳过校验。
 - 连接失败、TLS 失败、非期望状态码、body 不含子串：未满足。DNS 暂时失败同样未满足（与 tcp 一致）。
 
-#### 2.3.1 `--invert` — 等到条件为否（v0.3）
+#### `pid <pid>` — 等到该 PID 不存在（v0.4）
 
-缺省不加 `--invert` 时，上列正向规则不变。加上之后，waitx 等到**正向探测不满足**（可与 `--once` / `--` 组合）。`--timeout` / `--interval` / 探测节奏与正向相同，只翻转「何为满足」。
+`pid` 的缺省方向与 `file`/`tcp`/`http` **相反**：等到进程**消失**，不是等到出现。这是 wait-for-exit 的本意。进程存在性是 I/O（PID 复用、僵尸、权限），禁止当纯函数。
+
+- `target` 必须是**无符号**正十进制整数：`≥ 1` 且 `≤ 4294967295`（uint32 上限）。非法语法、`0`、负值、带 `+` 号、非十进制 → 输入无效（退出码 **3**），**不进入**等待循环。
+- 缺省（无 `--invert`）满足条件：该 PID **不存在**（已退出且不再占进程表）。
+- `--invert` 满足条件：该 PID **存在**。
+- `--once` 且 PID 不存在 → 退出码 **0**；`--once` 且 PID 仍在（**含自身 PID**）→ 退出码 **1**（**写死，不是 124**）。`--once` 恰好探测一次，不进入等待，故不会因墙钟走出 124。等待模式（无 `--once`）直到消失或超时 **124**。smoke 只跑 `--once` 对一个肯定不存在的 PID，**不得**对自身 PID 做无 `--once` 的等待（会挂死到超时）。
+- `--contains` / `--expect-status` / `--insecure` 用于 `pid` → 用法错误（退出码 **2**）。
+- 探测只读：不打开进程做写入、不杀进程。Unix `kill(pid, 0)` 不送达信号。
+- 平台口径（必须写死）：
+  - **Windows**：`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`。成功且 `GetExitCodeProcess == STILL_ACTIVE` → 存在（`last_message=alive`）。成功但退出码不是 `STILL_ACTIVE` → 不存在（已退出仍留句柄；`last_message=not found`）。`ERROR_ACCESS_DENIED` → **视为存在**（无法证明已退出；`last_message=alive`），**不**走退出码 5。`ERROR_INVALID_PARAMETER` 等其余打开失败 → 不存在（`last_message=not found`）。
+  - **Unix**（Linux / macOS 等）：`kill(pid, 0)`。成功或 `EPERM` → 存在（`alive`）。`ESRCH` → 不存在（`not found`）。其它 errno 保守视为存在（无法证明已退出）。僵尸进程仍占 PID，视为存在。Linux **不**另用 `/proc/<pid>` 作第二口径，避免与 `kill` 两套判断。
+- 不按进程名等待（那是 pidofx 的领域）；不做 PID 复用消歧（不绑 start time / 句柄到报告）。
+
+#### 2.3.1 `--invert` — 等到条件为否（v0.3；v0.4 对 `pid` 同样适用）
+
+缺省不加 `--invert` 时，上列正向规则不变（**含** `pid` 的「等到不存在」）。加上之后，waitx 等到**正向探测不满足**（可与 `--once` / `--` 组合）。`--timeout` / `--interval` / 探测节奏与正向相同，只翻转「何为满足」。
 
 | kind | invert 满足（条件为否） | invert 未满足（条件仍为是） |
 |------|-------------------------|------------------------------|
 | `file` | 路径不存在，**或**为 0 字节普通文件（空约定见下） | 路径存在且不是 0 字节普通文件（非空文件、目录、非普通文件） |
 | `tcp` | 连不上（拒绝、超时、DNS 暂时失败、无路由；与正向「未满足」同一集合） | TCP 三次握手成功 |
 | `http` | 非期望状态，或连接/TLS 失败，或 `--contains` 未命中（即正向探测不满足） | 正向探测满足（期望状态且可选子串命中） |
+| `pid` | 该 PID **存在**（`alive`；含权限不足仍视为存在） | 该 PID 不存在（`not found`） |
 
 **file 空约定**（本版必须写死，禁止实现时另猜）：
 
@@ -211,6 +228,22 @@ waitx --invert --once file .
 # → 退出码: 1
 ```
 
+示例 8 — 一次检查：不存在的 PID（`--once` 立即成功，不会挂死）：
+
+```bash
+waitx --once pid 999999
+# → 该 PID 不存在：stdout 一行 ready，退出码 0
+```
+
+示例 9 — 一次检查：自身 PID 仍在（`--once` 立刻失败，**写死退出码 1，不是 124**）。`--help` 把 `<pid>` 换成 `os.Getpid()`，复制即可运行：
+
+```bash
+waitx --once pid <本进程 pid>
+# → stdout: （无结果行）
+# → stderr: waitx: pid <pid> not ready (alive)
+# → 退出码: 1
+```
+
 ### 2.5 stdin 批处理
 
 **不支持** `-` 从 stdin 读入多条目标。见 §6。有 `--` 时子进程继承 waitx 的 stdin。
@@ -252,10 +285,10 @@ waitx --invert --once file .
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | 条件已满足（或 `--invert` 下条件为否）且（无 `--`，或 `--` 命令退出 0） |
-| 1 | 一般性失败 / 结果为否 | `--once` 且本次探测不满足（文件不存在、TCP 连不上、HTTP 未达期望；`--invert` 时则为条件仍为是：文件仍在且非空、TCP 可连、HTTP 仍为期望状态）；不 spawn |
-| 2 | 用法错误 | 未知 flag、缺 `kind`/`target`、非法 kind、负超时、间隔 ≤0、`--contains` 空串或用于 tcp、`--expect-status` / `--insecure` 用于错误 kind、有 `--` 但缺少命令、无 `--` 时多余参数 |
-| 3 | 输入无效 | duration 无法解析、`--expect-status` 非整数、tcp host:port 语法/端口非法、http URL 非法或缺 scheme |
+| 0 | 成功 | 条件已满足（或 `--invert` 下条件为否）且（无 `--`，或 `--` 命令退出 0）。含 `--once pid` 且该 PID 不存在 |
+| 1 | 一般性失败 / 结果为否 | `--once` 且本次探测不满足（文件不存在、TCP 连不上、HTTP 未达期望、**pid 仍在**；`--invert` 时则为条件仍为是：文件仍在且非空、TCP 可连、HTTP 仍为期望状态、**pid 不存在**）；自身 PID 的 `--once` 走本码，**不是 124**；不 spawn |
+| 2 | 用法错误 | 未知 flag、缺 `kind`/`target`、非法 kind、负超时、间隔 ≤0、`--contains` 空串或用于 tcp/pid、`--expect-status` / `--insecure` 用于错误 kind、有 `--` 但缺少命令、无 `--` 时多余参数 |
+| 3 | 输入无效 | duration 无法解析、`--expect-status` 非整数、tcp host:port 语法/端口非法、http URL 非法或缺 scheme、pid 非正整数或越界 |
 | 4 | 资源不存在 | **不占用**：目标不存在是「未就绪」而不是「参数所指资源缺失」；等待走 124，`--once` 走 1。命令未找到走 **127**（shell 惯例），不是 4 |
 | 5 | 权限不足 | `--once` 且 `file --contains` 因权限无法读取；等待模式不因单次权限失败立即退出。不 spawn |
 | 10–63 | 工具自定义 | 暂无占用 |
@@ -266,7 +299,7 @@ waitx --invert --once file .
 
 信号处理（不占用自定义段）：等待阶段收到 SIGINT/SIGTERM 时停止等待，退出 130 / 143（shell 惯例），**不**记为 124，**不** spawn。
 
-v0.3 实际可能出现的退出码：**0、1、2、3、5、124、126、127、130、143，以及命令透传值**。退出码 4 预留不出现。`--invert` 不新增退出码。
+v0.4 实际可能出现的退出码：**0、1、2、3、5、124、126、127、130、143，以及命令透传值**。退出码 4 预留不出现。`pid` 不新增退出码；权限无法查询的 PID 视为仍存在（`--once` 走 1，不走 5）。
 
 ## 4. JSON 输出
 
@@ -279,7 +312,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -303,7 +336,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -331,7 +364,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -358,7 +391,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -385,7 +418,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -413,12 +446,36 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 探测成功但命令非 0：`ok=false`，`result.exec.exit_code` 为该码，`error.code` 为 `command_failed`。用法 / 输入错误：`result` 为 `null`，`error.code` 为 `usage_error` / `invalid_input`。
 
+`--once pid 999999`（进程不存在，缺省即满足）：
+
+```json
+{
+  "tool": "waitx",
+  "version": "0.4.0",
+  "command": "waitx",
+  "ok": true,
+  "result": {
+    "kind": "pid",
+    "target": "999999",
+    "satisfied": true,
+    "once": true,
+    "invert": false,
+    "attempts": 1,
+    "elapsed_ms": 1.2,
+    "timeout_ms": 30000,
+    "interval_ms": 1000,
+    "last_message": "not found"
+  },
+  "error": null
+}
+```
+
 `--invert --once file ./gone.txt`（文件不存在，条件为否）：
 
 ```json
 {
   "tool": "waitx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -439,11 +496,11 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 ### 4.2 result schema
 
-人类轨与 `--json` 同源，均渲染同一 `WaitReport`。`--timeout 0` 时 `timeout_ms` 为 `null`。无 `--` 时不输出 `exec`（`omitempty`）。v0.3 增加 `invert`（缺省 `false`）；不传 `--invert` 时其余字段语义与 v0.2 相同。
+人类轨与 `--json` 同源，均渲染同一 `WaitReport`。`--timeout 0` 时 `timeout_ms` 为 `null`。无 `--` 时不输出 `exec`（`omitempty`）。v0.3 增加 `invert`（缺省 `false`）。v0.4 的 `kind` 增加 `"pid"`；不传 `pid` 时其余字段语义与 v0.3 相同。
 
 | 字段 | 类型 | 可空 | 说明 |
 |------|------|------|------|
-| `kind` | string | 非空 | `"file"` / `"tcp"` / `"http"` |
+| `kind` | string | 非空 | `"file"` / `"tcp"` / `"http"` / `"pid"` |
 | `target` | string | 非空 | 用户给定的目标原文 |
 | `satisfied` | bool | 非空 | 等待条件是否已满足（`--invert` 时表示条件为否） |
 | `once` | bool | 非空 | 是否 `--once` |
@@ -452,7 +509,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `elapsed_ms` | float | 非空 | 墙钟耗时（毫秒）；不含 `--` 子进程耗时 |
 | `timeout_ms` | float | 可空 | 配置的总等待超时；不限时为 `null` |
 | `interval_ms` | float | 非空 | 配置的间隔（`--once` 时仍报告配置值） |
-| `last_message` | string | 非空 | 最后一次探测的简短说明（如 `exists` / `empty` / `not found` / `connected` / `status 200` / `connection refused`） |
+| `last_message` | string | 非空 | 最后一次探测的简短说明（如 `exists` / `empty` / `not found` / `connected` / `status 200` / `connection refused` / `alive`） |
 | `exec` | object | 可空 | 仅探测成功后尝试执行 `--` 命令时出现 |
 | `exec.argv` | []string | 非空 | 用户给定的命令与参数原文 |
 | `exec.exit_code` | integer | 非空 | 子进程退出码；未找到为 127；Start 失败为 126 |
@@ -468,7 +525,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `not_ready` | 1 | `--once` 且条件不满足（含 `--invert` 时条件仍为是） |
 | `timeout` | 124 | 等待超过 `--timeout` |
 | `usage_error` | 2 | flag / kind / 选项组合非法、缺 `--` 命令、无 `--` 多余参数 |
-| `invalid_input` | 3 | duration / URL / host:port / 状态码列表无法解析 |
+| `invalid_input` | 3 | duration / URL / host:port / 状态码列表 / pid 无法解析 |
 | `permission_denied` | 5 | `--once` 文件内容探测权限不足 |
 | `command_not_found` | 127 | 探测成功后命令未找到 |
 | `command_failed` | 透传该次命令退出码（Start 失败为 126） | 探测成功后命令非 0 或无法启动 |
@@ -496,20 +553,21 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 - HTTP/TLS：标准库 `net/http`；系统证书库因平台而异，`--insecure` 是跨平台逃逸舱。
 - 文件存在性跟随符号链接（`os.Stat`）。Windows junction / reparse 按 Go `os.Stat` 行为；不断言 Win32 独有语义。
 - 子进程：标准库 `os/exec` + `LookPath`；Windows 上无 PATH 的名字按 Go `LookPath` 补 `.exe` 规则。跨平台显式用例：`--` 参数中的 `/` 与 `\`。
-- 时钟、文件系统、网络、进程均为 I/O：单测用可注入时钟、探测接口与 `Runner`；命令级测试用临时目录、本地监听端口、`httptest`、本机 `hostname`。交叉编译成功 ≠ 该平台运行验证通过。
+- 进程存在性：Windows `OpenProcess` + `GetExitCodeProcess`；Unix `kill(pid, 0)`。口径见 §2.3 `pid`。PID 复用、僵尸、权限均是 I/O。
+- 时钟、文件系统、网络、进程均为 I/O：单测用可注入时钟、探测接口与 `Runner`；命令级测试用临时目录、本地监听端口、`httptest`、本机 `hostname`、`os.Getpid()` 与已退出子进程 PID。交叉编译成功 ≠ 该平台运行验证通过。
 
 ## 6. 非目标
 
 - ❌ 不做通用表达式引擎（CEL / Starlark / regex 条件 / JSONPath / `jq` 断言）。`--contains` 只做字面量子串。
 - ❌ 不做对 retryx 的功能合并：不把用户命令当探测条件、不做退避策略、不做退出码白/黑名单、不做 stderr 正则重试。等命令成功请用 retryx；等端口/文件/HTTP 再用 `--` 启动下一步请用 waitx。
 - ❌ 不做 GNU `timeout`：不包装、不杀外部进程树；`--timeout` 不套到 `--` 子进程。
-- ❌ 不做 `inotifywait` / fsnotify 事件环（那是 watchfile 的领域）；三种 kind 统一轮询。
-- ❌ 不做多目标 AND/OR、并行等待。`--invert` 已在本版落地。
-- ❌ 不做进程名/PID、UDP、Unix socket、Redis/SQL 等应用协议探活。
+- ❌ 不做 `inotifywait` / fsnotify 事件环（那是 watchfile 的领域）；四种 kind 统一轮询。
+- ❌ 不做多目标 AND/OR、并行等待。`--invert` 已在 v0.3 落地；`pid` 已在本版落地。
+- ❌ 不做按进程名等待（那是 pidofx 的领域）、UDP、Unix socket、Redis/SQL 等应用协议探活。
 - ❌ 不做自定义 HTTP 方法、Header、Basic 认证、请求体（GET + 可选 `--insecure` / `--expect-status` / `--contains` 即可）。
 - ❌ 不做 stdin 批处理、配置文件、man 页、shell 补全（本版仅 `--help`）。
 - ❌ 不提供 `--dry-run`（探测只读；命令副作用归命令自身，对齐 retryx）。
-- ❌ 不改 retryx / sizex / portcheck 源码与 golden。不抽跨工具共享进程库。
+- ❌ 不改 retryx / sizex / portcheck / pidofx 源码与 golden。不抽跨工具共享进程库。
 
 ## 7. 依赖评估
 
@@ -521,6 +579,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `net` | TCP dial | 标准库 | — | `Dialer` + 超时覆盖 tcp kind | N/A |
 | `net/http` + `crypto/tls` | HTTP(S) GET、可选跳过校验 | 标准库 | 第三方 resty 等 | 探活不需要重型客户端 | N/A |
 | `os` / `io` | 文件 stat / 限量读 | 标准库 | — | file kind | N/A |
+| `golang.org/x/sys` | Windows `OpenProcess` / Unix `kill` | 已在 `xutils-go/go.mod` | 标准库 `syscall`（deprecated） | 与 retryx 同一依赖，**不改 go.mod** | N/A |
 | `os/exec` | 就绪后 LookPath + 启动用户命令 | 标准库 | 抽共享进程库；复制 retryx `process.go` | 无子进程超时、无 stderr 正则；复制口径不复制 retryx 文件 | N/A |
 | `time` | duration 解析、间隔、墙钟 | 标准库 | — | 与 retryx 同一 duration 方言；时钟经接口注入 | N/A |
 | `context` | 总超时与单次探测取消 | 标准库 | — | `WithTimeout` / `WithDeadline`；子进程用独立 Background，不被等待预算取消 | N/A |
@@ -529,18 +588,18 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 不引入 fsnotify、Cobra、表达式引擎、重试库。不改 `go.mod`。
 
-### 7.2 交叉点文件（v0.3 最小范围）
+### 7.2 交叉点文件（v0.4 最小范围）
 
-| 文件 | v0.3 | 说明 |
+| 文件 | v0.4 | 说明 |
 |------|------|------|
-| `xutils-go/go.mod` | 尽量不改 | 无新 module |
-| `scripts/smoke.ps1` | 改 | `--version` 期望改为 `waitx 0.3.0`；追加「文件存在时 `--invert --once` 退出 1 / 文件不存在退出 0」 |
+| `xutils-go/go.mod` | 尽量不改 | 无新 module；`golang.org/x/sys` 已是直接依赖 |
+| `scripts/smoke.ps1` | 改 | `--version` 期望改为 `waitx 0.4.0`；追加 `waitx pid --once` 对一个肯定不存在的 PID |
 | `.github/workflows/release-go.yml` | **不改** | `waitx-v*` 已是一条 glob，禁止再写重复项 |
-| `README.md` | 改 | 工具状态表 waitx 行升到 v0.3.0 |
+| `README.md` | 改 | 工具状态表 waitx 行升到 v0.4.0 |
 | `docs/conventions.md` | 未改 | §5 `src/Waitx` 与 Go 线冲突仅在本文档指出 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 不抽共享进程库 |
 
-不改 retryx / sizex / portcheck 行为与 golden。
+不改 retryx / sizex / portcheck / pidofx 行为与 golden。
 
 ## 8. 发布配置（Go 线）
 
@@ -557,7 +616,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waitx     ./cmd/waitx
 | `win-x64` | `waitx.exe` |
 | `linux-x64` / `osx-arm64` | `waitx` |
 
-- 版本 `0.3.0`，独立附注标签 `waitx-v0.3.0`。
-- `-V/--version` 输出 `waitx 0.3.0`。
+- 版本 `0.4.0`，独立附注标签 `waitx-v0.4.0`。禁止覆盖 `waitx-v0.3.0`。
+- `-V/--version` 输出 `waitx 0.4.0`。
 - 项目位置：`xutils-go/cmd/waitx/` + `xutils-go/internal/waitx/{cli,core,output}`（对齐 retryx 的工具内分层，避开 sizex 已占用的 `internal/{cli,core,output}`）。**不是** conventions §5 示例中的 `src/Waitx`。
-- 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file `--invert` 空约定。未在某平台实跑不得声称该平台运行通过。
+- 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file `--invert` 空约定、`--once pid` 对不存在 PID 与自身 PID。未在某平台实跑不得声称该平台运行通过。

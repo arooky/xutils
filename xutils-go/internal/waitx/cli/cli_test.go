@@ -42,13 +42,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"waitx --once file . -- hostname",
 		"waitx --invert --once file ./gone.txt",
 		"waitx --invert --once file .",
+		"waitx --once pid 999999",
+		fmt.Sprintf("waitx --once pid %d", os.Getpid()),
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "waitx 0.3.0" {
+	if exit != 0 || strings.TrimSpace(out) != "waitx 0.4.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -69,11 +71,16 @@ func TestUsageErrors(t *testing.T) {
 		{"neg timeout", []string{"--timeout", "-1s", "file", "."}, core.ExitUsage, core.CodeUsageError},
 		{"zero interval", []string{"--interval", "0s", "file", "."}, core.ExitUsage, core.CodeUsageError},
 		{"contains tcp", []string{"--contains", "x", "tcp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"contains pid", []string{"--contains", "x", "pid", "1"}, core.ExitUsage, core.CodeUsageError},
 		{"empty contains", []string{"--contains", "", "file", "."}, core.ExitUsage, core.CodeUsageError},
 		{"expect on file", []string{"--expect-status", "200", "file", "."}, core.ExitUsage, core.CodeUsageError},
+		{"expect on pid", []string{"--expect-status", "200", "pid", "1"}, core.ExitUsage, core.CodeUsageError},
 		{"insecure on file", []string{"--insecure", "file", "."}, core.ExitUsage, core.CodeUsageError},
+		{"insecure on pid", []string{"--insecure", "pid", "1"}, core.ExitUsage, core.CodeUsageError},
 		{"bad tcp", []string{"tcp", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad http", []string{"http", "localhost:80"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"bad pid", []string{"pid", "0"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"bad pid plus", []string{"pid", "+1"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"insecure http scheme", []string{"--insecure", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
 	}
 	for _, c := range cases {
@@ -193,7 +200,7 @@ func TestExecAfterReady(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("json: %v %s", err, out)
 		}
-		if !env.OK || env.Version != "0.3.0" || env.Result == nil || env.Result.Exec == nil {
+		if !env.OK || env.Version != "0.4.0" || env.Result == nil || env.Result.Exec == nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 		if env.Result.Exec.ExitCode != 0 || len(env.Result.Exec.Argv) != 1 || env.Result.Exec.Argv[0] != "hostname" {
@@ -311,6 +318,68 @@ func TestInvertOnceFile(t *testing.T) {
 		_, _, exit := runCLI("--invert", "--once", "http", u)
 		if exit != 0 {
 			t.Fatalf("服务已关 invert 应 0，得到 %d", exit)
+		}
+	})
+}
+
+func TestOncePid(t *testing.T) {
+	t.Run("missing json", func(t *testing.T) {
+		out, errb, exit := runCLI("--json", "--once", "pid", "999999")
+		if exit != 0 {
+			t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Result.Kind != "pid" || env.Result.Target != "999999" {
+			t.Fatalf("%+v", env)
+		}
+		if !env.Result.Satisfied || env.Result.Invert || env.Result.LastMessage != "not found" {
+			t.Fatalf("%+v", env.Result)
+		}
+	})
+
+	t.Run("self is not ready", func(t *testing.T) {
+		self := fmt.Sprintf("%d", os.Getpid())
+		_, errb, exit := runCLI("--once", "pid", self)
+		if exit != core.ExitNotReady {
+			t.Fatalf("自身 pid 应 1，得到 %d err=%q", exit, errb)
+		}
+	})
+
+	t.Run("invert missing is not ready", func(t *testing.T) {
+		_, _, exit := runCLI("--invert", "--once", "pid", "999999")
+		if exit != core.ExitNotReady {
+			t.Fatalf("不存在 pid invert 应 1，得到 %d", exit)
+		}
+	})
+
+	t.Run("invert self is success", func(t *testing.T) {
+		self := fmt.Sprintf("%d", os.Getpid())
+		out, _, exit := runCLI("--json", "--invert", "--once", "pid", self)
+		if exit != 0 {
+			t.Fatalf("自身 pid invert 应 0，得到 %d out=%s", exit, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || !env.Result.Invert || env.Result.LastMessage != "alive" {
+			t.Fatalf("%+v", env)
+		}
+	})
+
+	t.Run("exec after missing pid", func(t *testing.T) {
+		out, errb, exit := runCLI("--once", "pid", "999999", "--", "hostname")
+		if exit != 0 {
+			t.Fatalf("exit=%d stderr=%q stdout=%q", exit, errb, out)
+		}
+		if strings.Contains(out, "ready") {
+			t.Errorf("有 -- 时 stdout 不应含 ready：%q", out)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Errorf("hostname 应写 stdout：%q", out)
 		}
 	})
 }

@@ -57,7 +57,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	if !ok {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
-			Message: fmt.Sprintf("非法 kind：%s（允许 file / tcp / http）", kindStr),
+			Message: fmt.Sprintf("非法 kind：%s（允许 file / tcp / http / pid）", kindStr),
 		}, core.ExitUsage)
 	}
 
@@ -89,10 +89,10 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 			Message: "--contains 不能为空字符串",
 		}, core.ExitUsage)
 	}
-	if opts.Contains != "" && kind == core.KindTCP {
+	if opts.Contains != "" && (kind == core.KindTCP || kind == core.KindPid) {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
-			Message: "--contains 不能用于 tcp",
+			Message: "--contains 不能用于 " + string(kind),
 		}, core.ExitUsage)
 	}
 	if opts.ExpectStatus != "" && kind != core.KindHTTP {
@@ -123,6 +123,10 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 				Code:    core.CodeUsageError,
 				Message: "--insecure 仅用于 https（当前 scheme 为 " + u.Scheme + "）",
 			}, core.ExitUsage)
+		}
+	case core.KindPid:
+		if _, e := core.ParsePID(target); e != nil {
+			return emitFatal(stdout, stderr, opts, e, core.ExitInvalidInput)
 		}
 	}
 
@@ -178,7 +182,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "30s", "总等待墙钟；0 表示不限时")
 	fs.StringVarP(&opts.Interval, "interval", "i", "1s", "失败探测之后的间隔（必须 > 0）")
 	fs.BoolVar(&opts.Once, "once", false, "只探测一次，不等待")
-	fs.BoolVar(&opts.Invert, "invert", false, "等到条件为否（file 不存在或为空；tcp 连不上；http 非期望状态）")
+	fs.BoolVar(&opts.Invert, "invert", false, "等到条件为否（file 不存在或为空；tcp 连不上；http 非期望状态；pid 存在）")
 	fs.StringVar(&opts.Contains, "contains", "", "file/http 内容须含该字面量子串")
 	fs.StringVar(&opts.ExpectStatus, "expect-status", "", "http 精确状态码（逗号分隔）；空=任意 2xx")
 	fs.BoolVarP(&opts.Insecure, "insecure", "k", false, "https 跳过 TLS 证书校验")
@@ -247,6 +251,11 @@ func printHelp(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprint(w, "选项：\n")
 	fmt.Fprint(w, fs.FlagUsages())
 	fmt.Fprint(w, "\n"+helpExamples)
+	self := os.Getpid()
+	fmt.Fprintf(w, "  # 一次检查：自身 PID 仍在（--once 立刻失败，不是 124）\n")
+	fmt.Fprintf(w, "  waitx --once pid %d\n", self)
+	fmt.Fprintf(w, "  #   waitx: pid %d not ready (alive)                             退出码 1\n\n", self)
+	fmt.Fprint(w, helpExitCodes)
 }
 
 func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) int {

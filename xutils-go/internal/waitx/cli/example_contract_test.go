@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -11,7 +12,7 @@ import (
 	"github.com/xutils/xutils-go/internal/waitx/output"
 )
 
-// TestExampleContract 覆盖 --help 七条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 九条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_once_file_dot", func(t *testing.T) {
@@ -62,7 +63,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.3.0" || !env.OK {
+		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.4.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -115,6 +116,30 @@ func TestExampleContract(t *testing.T) {
 			t.Errorf("失败时 stdout 应空：%q", out)
 		}
 		if !strings.Contains(errb, "not ready") {
+			t.Errorf("stderr=%q", errb)
+		}
+	})
+
+	t.Run("example8_once_missing_pid", func(t *testing.T) {
+		out, errb, exit := runCLI("--once", "pid", "999999")
+		if exit != 0 {
+			t.Fatalf("不存在 pid --once 应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if !strings.Contains(out, "ready") {
+			t.Errorf("stdout=%q", out)
+		}
+	})
+
+	t.Run("example9_once_self_pid", func(t *testing.T) {
+		self := strconv.Itoa(os.Getpid())
+		out, errb, exit := runCLI("--once", "pid", self)
+		if exit != core.ExitNotReady {
+			t.Fatalf("自身 pid --once 应 1（不是 124），得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if out != "" {
+			t.Errorf("失败时 stdout 应空：%q", out)
+		}
+		if !strings.Contains(errb, "not ready") || !strings.Contains(errb, "alive") {
 			t.Errorf("stderr=%q", errb)
 		}
 	})

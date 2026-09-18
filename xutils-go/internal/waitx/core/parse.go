@@ -12,7 +12,7 @@ import (
 // ParseKind 解析位置参数 kind（大小写不敏感）。非法时 ok=false。
 func ParseKind(s string) (Kind, bool) {
 	switch Kind(strings.ToLower(strings.TrimSpace(s))) {
-	case KindFile, KindTCP, KindHTTP:
+	case KindFile, KindTCP, KindHTTP, KindPid:
 		return Kind(strings.ToLower(strings.TrimSpace(s))), true
 	default:
 		return "", false
@@ -119,4 +119,23 @@ func ParseHTTPTarget(target string) (*url.URL, *Error) {
 		}
 	}
 	return u, nil
+}
+
+// ParsePID 解析 pid 目标：无符号正十进制整数，范围 1–4294967295。
+func ParsePID(target string) (int, *Error) {
+	s := strings.TrimSpace(target)
+	invalid := func() (int, *Error) {
+		return 0, &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("pid 目标必须是 1–4294967295 的正十进制整数：%s", target),
+		}
+	}
+	if s == "" || strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-") {
+		return invalid()
+	}
+	n, err := strconv.ParseUint(s, 10, 32)
+	if err != nil || n < 1 {
+		return invalid()
+	}
+	return int(n), nil
 }

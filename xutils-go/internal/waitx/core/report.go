@@ -1,4 +1,4 @@
-// Package core 是 waitx 的核心层：等待循环、三种只读探测与 WaitReport 数据模型。
+// Package core 是 waitx 的核心层：等待循环、四种只读探测与 WaitReport 数据模型。
 //
 // 独立于 sizex 的 internal/core 与 retryx 的 internal/retryx/core。
 // 禁止依赖 cli/output；时钟、睡眠与探测通过接口注入。
@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "waitx"
-	Version     = "0.3.0"
+	Version     = "0.4.0"
 	CommandName = "waitx"
 )
 
@@ -42,6 +42,7 @@ const (
 	KindFile Kind = "file"
 	KindTCP  Kind = "tcp"
 	KindHTTP Kind = "http"
+	KindPid  Kind = "pid"
 )
 
 const contentWindow = 1 << 20 // 1 MiB，--contains 读写窗口（设计文档 §2.3）
