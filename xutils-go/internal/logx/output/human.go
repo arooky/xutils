@@ -46,37 +46,44 @@ func WriteProgress(w io.Writer, line string, kind Kind, color bool) {
 	fmt.Fprintln(w, Colorize(line, kind, color))
 }
 
+// FormatEvent 单条人类轨事件（-f 流式追加与 FormatResult 同源）。
+func FormatEvent(ev core.Event, multiPath, quiet bool) string {
+	if quiet {
+		return ev.Message
+	}
+	var b strings.Builder
+	if multiPath {
+		b.WriteString(ev.Path)
+		b.WriteByte('\t')
+	}
+	ts := "-"
+	if ev.Timestamp != nil && *ev.Timestamp != "" {
+		ts = *ev.Timestamp
+	}
+	level := ev.Level
+	if level == "" || level == core.LevelUnknown {
+		level = "-"
+	}
+	b.WriteString(ts)
+	b.WriteByte('\t')
+	b.WriteString(level)
+	b.WriteByte('\t')
+	b.WriteString(ev.Message)
+	return b.String()
+}
+
 // FormatResult 人类轨时间线（stdout，同源 LogReport）。
 func FormatResult(report *core.LogReport, quiet bool) string {
 	if report == nil {
 		return ""
 	}
+	multi := len(report.Paths) > 1
 	var b strings.Builder
 	for i, ev := range report.Events {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		if quiet {
-			b.WriteString(ev.Message)
-			continue
-		}
-		if len(report.Paths) > 1 {
-			b.WriteString(ev.Path)
-			b.WriteByte('\t')
-		}
-		ts := "-"
-		if ev.Timestamp != nil && *ev.Timestamp != "" {
-			ts = *ev.Timestamp
-		}
-		level := ev.Level
-		if level == "" || level == core.LevelUnknown {
-			level = "-"
-		}
-		b.WriteString(ts)
-		b.WriteByte('\t')
-		b.WriteString(level)
-		b.WriteByte('\t')
-		b.WriteString(ev.Message)
+		b.WriteString(FormatEvent(ev, multi, quiet))
 	}
 	return b.String()
 }

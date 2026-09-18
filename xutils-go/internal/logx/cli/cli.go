@@ -4,10 +4,12 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
 	"time"
 
@@ -19,15 +21,18 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	JSON    bool
-	Quiet   bool
-	Verbose int
-	NoColor bool
-	Help    bool
-	Version bool
-	Level   string
-	Since   string
-	Until   string
+	JSON        bool
+	Quiet       bool
+	Verbose     int
+	NoColor     bool
+	Help        bool
+	Version     bool
+	Level       string
+	Since       string
+	Until       string
+	Follow      bool
+	IdleTimeout string
+	Timeout     string
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -41,14 +46,51 @@ func StderrIsTTY() bool {
 
 // Run 装配 flag、校验、调度一次抽取，返回进程退出码。墙钟在此冻结一次后注入 core。
 func Run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool) int {
-	return RunAt(args, stdout, stderr, stdin, stderrIsTTY, time.Now())
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer cancel()
+	return RunWith(args, stdout, stderr, stdin, stderrIsTTY, time.Now(), core.FollowCtl{
+		Now:   time.Now,
+		Sleep: time.Sleep,
+		Stop:  ctx.Done(),
+		Poll:  50 * time.Millisecond,
+	})
 }
 
 // RunAt 与 Run 相同，但使用注入的 now（测试相对窗；禁止把 time.Now 当纯函数）。
 func RunAt(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool, now time.Time) int {
+	return RunWith(args, stdout, stderr, stdin, stderrIsTTY, now, core.FollowCtl{
+		Now:   time.Now,
+		Sleep: time.Sleep,
+		Poll:  50 * time.Millisecond,
+	})
+}
+
+// RunWith 注入跟随时钟与停止条件（测试 -f 禁止挂死）。
+func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool, now time.Time, ctl core.FollowCtl) int {
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
+	}
+
+	if !opts.Follow && (opts.IdleTimeout != "" || opts.Timeout != "") {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "--idle-timeout / --timeout 只能与 -f / --follow 联用",
+		}, core.ExitUsage)
+	}
+	if opts.IdleTimeout != "" {
+		d, errObj := core.ParsePositiveDuration(opts.IdleTimeout, "--idle-timeout")
+		if errObj != nil {
+			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+		}
+		ctl.Idle = d
+	}
+	if opts.Timeout != "" {
+		d, errObj := core.ParsePositiveDuration(opts.Timeout, "--timeout")
+		if errObj != nil {
+			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+		}
+		ctl.Timeout = d
 	}
 
 	filter, errObj := core.ParseFilter(opts.Level, opts.Since, opts.Until, now)
@@ -59,7 +101,18 @@ func RunAt(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
 
-	outcome := core.Scan(rest, stdin, filter)
+	var outcome core.Outcome
+	if opts.Follow {
+		if !opts.JSON {
+			multi := len(rest) > 1
+			ctl.OnEvent = func(ev core.Event) {
+				fmt.Fprintln(stdout, output.FormatEvent(ev, multi, opts.Quiet))
+			}
+		}
+		outcome = core.ScanFollow(rest, stdin, filter, ctl)
+	} else {
+		outcome = core.Scan(rest, stdin, filter)
+	}
 	if outcome.ExitCode != core.ExitOK {
 		return emitFatal(stdout, stderr, opts, outcome.Err, outcome.ExitCode)
 	}
@@ -71,6 +124,9 @@ func RunAt(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY
 		fmt.Fprintln(stderr, output.FormatFilter(outcome.Report))
 	}
 
+	if opts.Follow && !opts.JSON {
+		return outcome.ExitCode
+	}
 	return emitOutcome(stdout, stderr, opts, outcome)
 }
 
@@ -86,6 +142,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.StringVar(&opts.Level, "level", "", "最低严重度（trace/debug/info/warn/error/fatal）")
 	fs.StringVar(&opts.Since, "since", "", "时间窗下界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
 	fs.StringVar(&opts.Until, "until", "", "时间窗上界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
+	fs.BoolVarP(&opts.Follow, "follow", "f", false, "先输出当前已匹配事件，再跟随文件增长")
+	fs.StringVar(&opts.IdleTimeout, "idle-timeout", "", "仅与 -f 联用：EOF 后空闲该 duration 则成功结束")
+	fs.StringVar(&opts.Timeout, "timeout", "", "仅与 -f 联用：总墙钟到期退出 124")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 

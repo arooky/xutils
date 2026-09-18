@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 var tsHyphenRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?)`)
@@ -53,34 +54,87 @@ var levelRank = map[string]int{
 	LevelUnknown: -1,
 }
 
-// Extract 把整份文本切成事件。纯函数，零 I/O。
-func Extract(text string) []Event {
-	text = strings.TrimPrefix(text, "\ufeff")
-	lines := splitLines(text)
-	out := make([]Event, 0, len(lines))
-	var prev *Event
-	for i, line := range lines {
-		if line == "" {
-			continue
-		}
-		ev := parseLine(line, prev, i+1)
-		out = append(out, ev)
-		prev = &out[len(out)-1]
-	}
-	return out
+// Extractor 按块增量抽事件（跟随增长用）。零 I/O。
+type Extractor struct {
+	pending string
+	lineNo  int
+	prev    *Event
 }
 
-func splitLines(s string) []string {
-	if s == "" {
-		return nil
+// Extract 把整份文本切成事件。纯函数，零 I/O。
+func Extract(text string) []Event {
+	text = strings.TrimPrefix(text, utf8BOM)
+	var x Extractor
+	out, _ := x.Push(text)
+	fl, _ := x.Flush()
+	return append(out, fl...)
+}
+
+// Push 吃下一块文本，返回其中已凑齐换行的事件。未完成行留在缓冲。
+func (x *Extractor) Push(chunk string) ([]Event, *Error) {
+	if strings.IndexByte(chunk, 0) >= 0 || strings.IndexByte(x.pending, 0) >= 0 {
+		return nil, &Error{Code: CodeBinaryFile, Message: "二进制文件（含 NUL）"}
 	}
-	s = strings.ReplaceAll(s, "\r\n", "\n")
+	x.pending += chunk
+	return x.takeComplete()
+}
+
+// Flush 把未完成的最后一行当成完整行（无结尾换行仍计入）。
+func (x *Extractor) Flush() ([]Event, *Error) {
+	if x.pending == "" {
+		return nil, nil
+	}
+	if strings.IndexByte(x.pending, 0) >= 0 {
+		return nil, &Error{Code: CodeBinaryFile, Message: "二进制文件（含 NUL）"}
+	}
+	line := x.pending
+	x.pending = ""
+	ev, ok, err := x.emitLine(line)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, nil
+	}
+	return []Event{ev}, nil
+}
+
+func (x *Extractor) takeComplete() ([]Event, *Error) {
+	s := strings.ReplaceAll(x.pending, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
-	parts := strings.Split(s, "\n")
-	if len(parts) > 0 && parts[len(parts)-1] == "" {
-		parts = parts[:len(parts)-1]
+	idx := strings.LastIndexByte(s, '\n')
+	if idx < 0 {
+		x.pending = s
+		return nil, nil
 	}
-	return parts
+	head := s[:idx]
+	x.pending = s[idx+1:]
+	parts := strings.Split(head, "\n")
+	out := make([]Event, 0, len(parts))
+	for _, line := range parts {
+		ev, ok, err := x.emitLine(line)
+		if err != nil {
+			return out, err
+		}
+		if ok {
+			out = append(out, ev)
+		}
+	}
+	return out, nil
+}
+
+func (x *Extractor) emitLine(line string) (Event, bool, *Error) {
+	x.lineNo++
+	if !utf8.ValidString(line) {
+		return Event{}, false, &Error{Code: CodeInvalidEncoding, Message: "非法 UTF-8"}
+	}
+	if line == "" {
+		return Event{}, false, nil
+	}
+	ev := parseLine(line, x.prev, x.lineNo)
+	cp := ev
+	x.prev = &cp
+	return ev, true, nil
 }
 
 func parseLine(line string, prev *Event, lineNo int) Event {

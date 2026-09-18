@@ -1867,12 +1867,12 @@ if ($needLogx) {
     Invoke-Case -Name '--version 输出' -Exe $Logx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Logx -SkipReason $LogxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.4.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Logx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Logx -SkipReason $LogxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'logx samples/fixtures/logx/app.log' -and $r.StdOut -match 'logx --level error --json samples/fixtures/logx/app.log' -and $r.StdOut -match 'logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log' -and $r.StdOut -match 'logx --since 10m --json samples/fixtures/logx/recent.log' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'logx samples/fixtures/logx/app.log' -and $r.StdOut -match 'logx --level error --json samples/fixtures/logx/app.log' -and $r.StdOut -match 'logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log' -and $r.StdOut -match 'logx --since 10m --json samples/fixtures/logx/recent.log' -and $r.StdOut -match 'logx -f --idle-timeout 500ms samples/fixtures/logx/app.log' }
 
     Invoke-Case -Name '人类轨时间线' -Exe $Logx -Expect 0 `
         -CliArgs @($logxApp) `
@@ -1885,7 +1885,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'logx' -and $o.command -eq 'logx' -and
-                $o.version -eq '0.3.0' -and $null -eq $o.error -and
+                $o.version -eq '0.4.0' -and $null -eq $o.error -and
                 $o.result.matched -eq 2 -and @($o.result.events).Count -eq 2
         }
 
@@ -1897,7 +1897,7 @@ if ($needLogx) {
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
             $paths = @($o.result.events | ForEach-Object { $_.path })
-            $o.ok -eq $true -and $o.version -eq '0.3.0' -and $o.result.matched -eq 9 -and
+            $o.ok -eq $true -and $o.version -eq '0.4.0' -and $o.result.matched -eq 9 -and
                 $msgs[0] -eq 'started' -and $msgs[1] -eq 'worker up' -and
                 $msgs[-1] -eq 'worker done' -and
                 $paths[0] -eq $logxApp -and $paths[1] -eq $logxWorker
@@ -1920,9 +1920,20 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
-            $o.ok -eq $true -and $o.version -eq '0.3.0' -and $o.result.matched -eq 1 -and
+            $o.ok -eq $true -and $o.version -eq '0.4.0' -and $o.result.matched -eq 1 -and
                 $msgs[0] -eq 'recent-in-window'
         }
+
+    Invoke-Case -Name '-f --idle-timeout 可结束' -Exe $Logx -Expect 0 `
+        -CliArgs @('-f', '--idle-timeout', '500ms', $logxApp) `
+        -RequiresPath $Logx -SkipReason $LogxSkipReason `
+        -Validate { param($r) $r.StdOut -match "`tinfo`tstarted" -and $r.StdOut -match "`terror`tconnection refused" }
+
+    Invoke-Case -Name '-f stdin EOF 可结束' -Exe $Logx -Expect 0 `
+        -CliArgs @('-f', '-') `
+        -StdIn @('2026-07-27T17:10:00Z INFO started') `
+        -RequiresPath $Logx -SkipReason $LogxSkipReason `
+        -Validate { param($r) $r.StdOut -match "`tinfo`tstarted" }
 }
 
 # ---------------------------------------------------------------- driftx 用例

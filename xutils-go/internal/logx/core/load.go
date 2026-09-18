@@ -114,19 +114,7 @@ func Scan(paths []string, stdin io.Reader, filter Filter) Outcome {
 		matched = []Event{}
 	}
 	if len(paths) > 1 {
-		sort.SliceStable(matched, func(i, j int) bool {
-			a, b := matched[i], matched[j]
-			if a.HasTime != b.HasTime {
-				return a.HasTime
-			}
-			if a.HasTime && b.HasTime && !a.Instant.Equal(b.Instant) {
-				return a.Instant.Before(b.Instant)
-			}
-			if a.FileIndex != b.FileIndex {
-				return a.FileIndex < b.FileIndex
-			}
-			return a.Line < b.Line
-		})
+		sortMatched(matched)
 	}
 	return Outcome{
 		ExitCode: ExitOK,
@@ -141,4 +129,20 @@ func Scan(paths []string, stdin io.Reader, filter Filter) Outcome {
 			Events:  matched,
 		},
 	}
+}
+
+func sortMatched(matched []Event) {
+	sort.SliceStable(matched, func(i, j int) bool {
+		a, b := matched[i], matched[j]
+		if a.HasTime != b.HasTime {
+			return a.HasTime
+		}
+		if a.HasTime && b.HasTime && !a.Instant.Equal(b.Instant) {
+			return a.Instant.Before(b.Instant)
+		}
+		if a.FileIndex != b.FileIndex {
+			return a.FileIndex < b.FileIndex
+		}
+		return a.Line < b.Line
+	})
 }

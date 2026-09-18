@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "logx"
-	Version     = "0.3.0"
+	Version     = "0.4.0"
 	CommandName = "logx"
 )
 
@@ -18,6 +18,7 @@ const (
 	ExitInvalidInput = 3
 	ExitNotFound     = 4
 	ExitPermission   = 5
+	ExitTimeout      = 124
 )
 
 const (
@@ -29,6 +30,7 @@ const (
 	CodeNotFound         = "not_found"
 	CodePermissionDenied = "permission_denied"
 	CodeIOError          = "io_error"
+	CodeTimeout          = "timeout"
 )
 
 const (

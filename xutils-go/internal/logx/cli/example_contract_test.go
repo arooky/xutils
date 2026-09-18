@@ -41,7 +41,7 @@ func fixtureWorkerLog(t *testing.T) string {
 	return fixtureLogx(t, "worker.log")
 }
 
-// TestExampleContract 覆盖 --help 四条示例（设计文档 §2.5 / conventions §6）。
+// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.5 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	logPath := fixtureAppLog(t)
 	workerPath := fixtureWorkerLog(t)
@@ -68,7 +68,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.3.0" || !env.OK {
+		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.4.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -97,7 +97,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.3.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.4.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Matched != 9 {
@@ -142,11 +142,23 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.3.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.4.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Matched != 1 || env.Result.Events[0].Message != "recent-in-window" {
 			t.Fatalf("%+v", env.Result)
+		}
+	})
+
+	t.Run("example5_follow_idle", func(t *testing.T) {
+		now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+		ctl := fakeFollowClock(now)
+		out, errb, exit := runCLIWith(now, ctl, nil, "-f", "--idle-timeout", "500ms", logPath)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if !strings.Contains(out, "started") || !strings.Contains(out, "connection refused") {
+			t.Fatalf("stdout=%q", out)
 		}
 	})
 }

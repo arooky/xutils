@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -29,6 +30,28 @@ func runCLIStdin(stdin *bytes.Reader, args ...string) (stdout, stderr string, ex
 	return out.String(), errb.String(), exit
 }
 
+func runCLIWith(now time.Time, ctl core.FollowCtl, stdin io.Reader, args ...string) (stdout, stderr string, exit int) {
+	var out, errb bytes.Buffer
+	if stdin == nil {
+		stdin = bytes.NewReader(nil)
+	}
+	exit = RunWith(args, &out, &errb, stdin, false, now, ctl)
+	return out.String(), errb.String(), exit
+}
+
+func fakeFollowClock(start time.Time) core.FollowCtl {
+	cur := start
+	return core.FollowCtl{
+		Poll: time.Millisecond,
+		Now: func() time.Time {
+			return cur
+		},
+		Sleep: func(d time.Duration) {
+			cur = cur.Add(d)
+		},
+	}
+}
+
 func TestHelpAndVersion(t *testing.T) {
 	out, _, exit := runCLI("--help")
 	if exit != 0 {
@@ -39,6 +62,7 @@ func TestHelpAndVersion(t *testing.T) {
 		"logx --level error --json samples/fixtures/logx/app.log",
 		"logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log",
 		"logx --since 10m --json samples/fixtures/logx/recent.log",
+		"logx -f --idle-timeout 500ms samples/fixtures/logx/app.log",
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -46,7 +70,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "logx 0.3.0" {
+	if exit != 0 || strings.TrimSpace(out) != "logx 0.4.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -66,6 +90,8 @@ func TestUsageErrors(t *testing.T) {
 		{"bad level", []string{"--level", "nope", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad since", []string{"--since", "zzz", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad relative", []string{"--since", "10min", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"idle without follow", []string{"--idle-timeout", "200ms", "a.log"}, core.ExitUsage, core.CodeUsageError},
+		{"timeout without follow", []string{"--timeout", "200ms", "a.log"}, core.ExitUsage, core.CodeUsageError},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -110,7 +136,7 @@ func TestJSONAndHumanFromFile(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.3.0" {
+	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.4.0" {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result == nil || env.Result.Matched != 1 || env.Result.Level == nil || *env.Result.Level != "error" {
@@ -323,7 +349,7 @@ func TestRelativeSince10mInjectedClock(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.3.0" || env.Result == nil || env.Result.Matched != 1 {
+	if env.Version != "0.4.0" || env.Result == nil || env.Result.Matched != 1 {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result.Events[0].Message != "recent-in-window" {
@@ -355,5 +381,138 @@ func TestRelativeUntilForwardInjectedClock(t *testing.T) {
 	}
 	if env.Result.Matched != 2 {
 		t.Fatalf("until 往前 1h30m 应留下 past+near-future，得到 %+v", env.Result)
+	}
+}
+
+func TestFollowIdleJSONMatchesScan(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	body := "2026-07-27T17:10:00Z INFO started\n2026-07-27T17:30:00Z ERROR boom\n"
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	ctl := fakeFollowClock(now)
+	out, errb, exit := runCLIWith(now, ctl, nil, "--json", "-f", "--idle-timeout", "50ms", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Version != "0.4.0" || env.Result == nil || env.Result.Matched != 2 {
+		t.Fatalf("%+v", env)
+	}
+	if env.Result.Events[0].Message != "started" || env.Result.Events[1].Message != "boom" {
+		t.Fatalf("%+v", env.Result.Events)
+	}
+}
+
+func TestFollowHumanStreamsThenIdle(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(p, []byte("2026-07-27T17:10:00Z INFO started\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	out, errb, exit := runCLIWith(now, fakeFollowClock(now), nil, "-f", "--idle-timeout", "50ms", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%q", exit, errb, out)
+	}
+	if !strings.Contains(out, "started") || !strings.Contains(out, "\t") {
+		t.Fatalf("stdout=%q", out)
+	}
+}
+
+func TestFollowTimeout124FakeClock(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(p, []byte("2026-07-27T17:10:00Z INFO started\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	out, errb, exit := runCLIWith(now, fakeFollowClock(now), nil, "--json", "-f", "--timeout", "10ms", p)
+	if exit != core.ExitTimeout {
+		t.Fatalf("exit=%d 期望 124 err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeTimeout {
+		t.Fatalf("%+v", env)
+	}
+}
+
+func TestFollowStdinEOF(t *testing.T) {
+	in := bytes.NewReader([]byte("2026-07-27T17:10:00Z ERROR boom\n"))
+	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	out, errb, exit := runCLIWith(now, fakeFollowClock(now), in, "--json", "-f", "-")
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || env.Result.Path != "-" || env.Result.Matched != 1 {
+		t.Fatalf("%+v", env.Result)
+	}
+}
+
+func TestFollowGrowsThenIdle(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "grow.log")
+	if err := os.WriteFile(p, []byte("2026-07-27T17:10:00Z INFO first\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(40 * time.Millisecond)
+		f, err := os.OpenFile(p, os.O_APPEND|os.O_WRONLY, 0o644)
+		if err != nil {
+			return
+		}
+		_, _ = f.WriteString("2026-07-27T17:10:01Z INFO second\n")
+		_ = f.Close()
+	}()
+	ctl := core.FollowCtl{
+		Poll:  10 * time.Millisecond,
+		Now:   time.Now,
+		Sleep: time.Sleep,
+	}
+	now := time.Now()
+	out, errb, exit := runCLIWith(now, ctl, nil, "--json", "-f", "--idle-timeout", "250ms", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || env.Result.Matched != 2 {
+		t.Fatalf("应看到追加行 %+v", env.Result)
+	}
+	if env.Result.Events[1].Message != "second" {
+		t.Fatalf("%+v", env.Result.Events)
+	}
+}
+
+func TestFollowStopChannel(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	if err := os.WriteFile(p, []byte("2026-07-27T17:10:00Z INFO started\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	close(stop)
+	now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	ctl := fakeFollowClock(now)
+	ctl.Stop = stop
+	out, errb, exit := runCLIWith(now, ctl, nil, "--json", "-f", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || env.Result.Matched != 1 {
+		t.Fatalf("%+v", env.Result)
 	}
 }

@@ -1,0 +1,420 @@
+package core
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+const defaultFollowPoll = 50 * time.Millisecond
+
+// FollowCtl 控制 -f 的停止条件与时钟。墙钟和休眠都是 I/O，由调用方注入。
+type FollowCtl struct {
+	Idle    time.Duration
+	Timeout time.Duration
+	Poll    time.Duration
+	Sleep   func(d time.Duration)
+	Now     func() time.Time
+	Stop    <-chan struct{}
+	OnEvent func(Event)
+}
+
+func (c FollowCtl) poll() time.Duration {
+	if c.Poll > 0 {
+		return c.Poll
+	}
+	return defaultFollowPoll
+}
+
+func (c FollowCtl) now() time.Time {
+	if c.Now != nil {
+		return c.Now()
+	}
+	return time.Time{}
+}
+
+func (c FollowCtl) sleep(d time.Duration) {
+	if c.Sleep != nil {
+		c.Sleep(d)
+	}
+}
+
+func (c FollowCtl) stopped() bool {
+	if c.Stop == nil {
+		return false
+	}
+	select {
+	case <-c.Stop:
+		return true
+	default:
+		return false
+	}
+}
+
+type followAcc struct {
+	displays []string
+	scanned  int
+	matched  []Event
+	filter   Filter
+	onEvent  func(Event)
+}
+
+func (a *followAcc) addRaw(events []Event, display string, fileIndex int) *Error {
+	for i := range events {
+		events[i].Path = display
+		events[i].FileIndex = fileIndex
+		a.scanned++
+		got := Apply([]Event{events[i]}, a.filter)
+		if len(got) == 0 {
+			continue
+		}
+		a.matched = append(a.matched, got[0])
+		if a.onEvent != nil {
+			a.onEvent(got[0])
+		}
+	}
+	return nil
+}
+
+func (a *followAcc) report() *LogReport {
+	if a.matched == nil {
+		a.matched = []Event{}
+	}
+	return &LogReport{
+		Path:    a.displays[0],
+		Paths:   a.displays,
+		Scanned: a.scanned,
+		Matched: len(a.matched),
+		Level:   a.filter.levelJSON(),
+		Since:   a.filter.sinceJSON(),
+		Until:   a.filter.untilJSON(),
+		Events:  a.matched,
+	}
+}
+
+func followOutcome(acc *followAcc, code int, errObj *Error) Outcome {
+	if code != ExitOK {
+		return Outcome{ExitCode: code, Err: errObj}
+	}
+	return Outcome{ExitCode: ExitOK, Report: acc.report()}
+}
+
+// ScanFollow 先抽当前已匹配事件，再跟随增长。停止条件：EOF / idle / timeout / Stop。
+func ScanFollow(paths []string, stdin io.Reader, filter Filter, ctl FollowCtl) Outcome {
+	if len(paths) == 0 {
+		return Outcome{
+			ExitCode: ExitUsage,
+			Err:      &Error{Code: CodeUsageError, Message: "需要 <file>"},
+		}
+	}
+	if len(paths) == 1 && paths[0] == "-" {
+		return followStdin(stdin, filter, ctl)
+	}
+	return followFiles(paths, filter, ctl)
+}
+
+type fileTail struct {
+	path    string
+	display string
+	index   int
+	offset  int64
+	ext     Extractor
+}
+
+func followFiles(paths []string, filter Filter, ctl FollowCtl) Outcome {
+	acc := &followAcc{filter: filter, onEvent: nil, matched: []Event{}}
+	tails := make([]*fileTail, 0, len(paths))
+	initial := make([][]Event, len(paths))
+
+	for i, path := range paths {
+		t, events, errObj := openTail(path, i)
+		if errObj != nil {
+			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+		}
+		tails = append(tails, t)
+		acc.displays = append(acc.displays, t.display)
+		for j := range events {
+			events[j].Path = t.display
+			events[j].FileIndex = i
+		}
+		initial[i] = events
+	}
+
+	var snap []Event
+	scanned := 0
+	for _, events := range initial {
+		scanned += len(events)
+		snap = append(snap, Apply(events, filter)...)
+	}
+	if snap == nil {
+		snap = []Event{}
+	}
+	if len(paths) > 1 {
+		sortMatched(snap)
+	}
+	acc.scanned = scanned
+	acc.matched = snap
+	acc.onEvent = ctl.OnEvent
+	if ctl.OnEvent != nil {
+		for _, ev := range snap {
+			ctl.OnEvent(ev)
+		}
+	}
+
+	start := ctl.now()
+	lastData := start
+	for {
+		if ctl.stopped() {
+			if errObj := flushTails(tails, acc); errObj != nil {
+				return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+			}
+			return followOutcome(acc, ExitOK, nil)
+		}
+		now := ctl.now()
+		if ctl.Timeout > 0 && !start.IsZero() && now.Sub(start) >= ctl.Timeout {
+			_ = flushTails(tails, acc)
+			return Outcome{
+				ExitCode: ExitTimeout,
+				Err:      &Error{Code: CodeTimeout, Message: "跟随超时"},
+			}
+		}
+
+		grew := false
+		for _, t := range tails {
+			events, errObj, n := t.readNew()
+			if errObj != nil {
+				return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+			}
+			if n > 0 {
+				grew = true
+				if errObj := acc.addRaw(events, t.display, t.index); errObj != nil {
+					return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+				}
+			}
+		}
+		if grew {
+			lastData = ctl.now()
+		} else if ctl.Idle > 0 && !lastData.IsZero() && ctl.now().Sub(lastData) >= ctl.Idle {
+			if errObj := flushTails(tails, acc); errObj != nil {
+				return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+			}
+			return followOutcome(acc, ExitOK, nil)
+		}
+		ctl.sleep(ctl.poll())
+	}
+}
+
+func openTail(path string, index int) (*fileTail, []Event, *Error) {
+	if strings.TrimSpace(path) == "" {
+		return nil, nil, &Error{Code: CodeInvalidInput, Message: "路径为空"}
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, nil, classifyStat(path, err)
+	}
+	if info.IsDir() || !info.Mode().IsRegular() {
+		return nil, nil, &Error{Code: CodeNotAFile, Message: fmt.Sprintf("不是普通文件：'%s'", path)}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, nil, classifyStat(path, err)
+	}
+	if strings.IndexByte(string(raw), 0) >= 0 {
+		return nil, nil, &Error{Code: CodeBinaryFile, Message: fmt.Sprintf("二进制文件（含 NUL）：'%s'", path)}
+	}
+	if !utf8.Valid(raw) {
+		return nil, nil, &Error{Code: CodeInvalidEncoding, Message: fmt.Sprintf("非法 UTF-8：'%s'", path)}
+	}
+	content := strings.TrimPrefix(string(raw), utf8BOM)
+	t := &fileTail{path: path, display: path, index: index, offset: int64(len(raw))}
+	events, errObj := t.ext.Push(content)
+	if errObj != nil {
+		if errObj.Code == CodeBinaryFile {
+			errObj.Message = fmt.Sprintf("二进制文件（含 NUL）：'%s'", path)
+		} else if errObj.Code == CodeInvalidEncoding {
+			errObj.Message = fmt.Sprintf("非法 UTF-8：'%s'", path)
+		}
+		return nil, nil, errObj
+	}
+	return t, events, nil
+}
+
+func (t *fileTail) readNew() (events []Event, errObj *Error, n int64) {
+	info, err := os.Stat(t.path)
+	if err != nil {
+		return nil, classifyStat(t.path, err), 0
+	}
+	size := info.Size()
+	if size < t.offset {
+		t.offset = 0
+		t.ext = Extractor{}
+	}
+	if size == t.offset {
+		return nil, nil, 0
+	}
+	f, err := os.Open(t.path)
+	if err != nil {
+		return nil, classifyStat(t.path, err), 0
+	}
+	defer f.Close()
+	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
+		return nil, &Error{Code: CodeIOError, Message: fmt.Sprintf("读取失败：'%s'：%v", t.path, err)}, 0
+	}
+	buf := make([]byte, size-t.offset)
+	if _, err := io.ReadFull(f, buf); err != nil {
+		return nil, &Error{Code: CodeIOError, Message: fmt.Sprintf("读取失败：'%s'：%v", t.path, err)}, 0
+	}
+	n = int64(len(buf))
+	t.offset = size
+	if strings.IndexByte(string(buf), 0) >= 0 {
+		return nil, &Error{Code: CodeBinaryFile, Message: fmt.Sprintf("二进制文件（含 NUL）：'%s'", t.path)}, 0
+	}
+	events, errObj = t.ext.Push(string(buf))
+	if errObj != nil {
+		if errObj.Code == CodeBinaryFile {
+			errObj.Message = fmt.Sprintf("二进制文件（含 NUL）：'%s'", t.path)
+		} else if errObj.Code == CodeInvalidEncoding {
+			errObj.Message = fmt.Sprintf("非法 UTF-8：'%s'", t.path)
+		}
+		return nil, errObj, n
+	}
+	return events, nil, n
+}
+
+func flushTails(tails []*fileTail, acc *followAcc) *Error {
+	for _, t := range tails {
+		events, errObj := t.ext.Flush()
+		if errObj != nil {
+			if errObj.Code == CodeBinaryFile {
+				errObj.Message = fmt.Sprintf("二进制文件（含 NUL）：'%s'", t.path)
+			} else if errObj.Code == CodeInvalidEncoding {
+				errObj.Message = fmt.Sprintf("非法 UTF-8：'%s'", t.path)
+			}
+			return errObj
+		}
+		if errObj := acc.addRaw(events, t.display, t.index); errObj != nil {
+			return errObj
+		}
+	}
+	return nil
+}
+
+func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl) Outcome {
+	if stdin == nil {
+		stdin = os.Stdin
+	}
+	acc := &followAcc{
+		displays: []string{"-"},
+		matched:  []Event{},
+		filter:   filter,
+		onEvent:  ctl.OnEvent,
+	}
+	chunks := make(chan stdinChunk, 4)
+	go readStdinChunks(stdin, chunks)
+
+	var ext Extractor
+	start := ctl.now()
+	for {
+		if ctl.stopped() {
+			if errObj := flushStdin(&ext, acc); errObj != nil {
+				return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+			}
+			return followOutcome(acc, ExitOK, nil)
+		}
+		now := ctl.now()
+		if ctl.Timeout > 0 && !start.IsZero() && now.Sub(start) >= ctl.Timeout {
+			_ = flushStdin(&ext, acc)
+			return Outcome{
+				ExitCode: ExitTimeout,
+				Err:      &Error{Code: CodeTimeout, Message: "跟随超时"},
+			}
+		}
+		select {
+		case c, ok := <-chunks:
+			if !ok {
+				if errObj := flushStdin(&ext, acc); errObj != nil {
+					return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+				}
+				return followOutcome(acc, ExitOK, nil)
+			}
+			if c.err != nil && c.err != io.EOF && len(c.b) == 0 {
+				errObj := &Error{Code: CodeIOError, Message: fmt.Sprintf("读取 stdin 失败：%v", c.err)}
+				return Outcome{ExitCode: ExitIOError, Err: errObj}
+			}
+			if len(c.b) > 0 {
+				if strings.IndexByte(string(c.b), 0) >= 0 {
+					return Outcome{
+						ExitCode: ExitInvalidInput,
+						Err:      &Error{Code: CodeBinaryFile, Message: "二进制文件（含 NUL）：'-'"},
+					}
+				}
+				text := string(c.b)
+				if acc.scanned == 0 && ext.pending == "" {
+					text = strings.TrimPrefix(text, utf8BOM)
+				}
+				events, errObj := ext.Push(text)
+				if errObj != nil {
+					if errObj.Code == CodeBinaryFile {
+						errObj.Message = "二进制文件（含 NUL）：'-'"
+					} else if errObj.Code == CodeInvalidEncoding {
+						errObj.Message = "非法 UTF-8：'-'"
+					}
+					return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+				}
+				_ = acc.addRaw(events, "-", 0)
+			}
+			if c.err == io.EOF {
+				if errObj := flushStdin(&ext, acc); errObj != nil {
+					return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+				}
+				return followOutcome(acc, ExitOK, nil)
+			}
+			if c.err != nil {
+				errObj := &Error{Code: CodeIOError, Message: fmt.Sprintf("读取 stdin 失败：%v", c.err)}
+				return Outcome{ExitCode: ExitIOError, Err: errObj}
+			}
+		default:
+			// stdin 以流 EOF / --timeout / Stop 结束；空闲超时只约束文件跟随。
+			ctl.sleep(ctl.poll())
+		}
+	}
+}
+
+type stdinChunk struct {
+	b   []byte
+	err error
+}
+
+func readStdinChunks(r io.Reader, ch chan<- stdinChunk) {
+	buf := make([]byte, 4096)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			cp := make([]byte, n)
+			copy(cp, buf[:n])
+			ch <- stdinChunk{b: cp, err: err}
+		} else if err != nil {
+			ch <- stdinChunk{err: err}
+		}
+		if err != nil {
+			close(ch)
+			return
+		}
+	}
+}
+
+func flushStdin(ext *Extractor, acc *followAcc) *Error {
+	events, errObj := ext.Flush()
+	if errObj != nil {
+		if errObj.Code == CodeBinaryFile {
+			errObj.Message = "二进制文件（含 NUL）：'-'"
+		} else if errObj.Code == CodeInvalidEncoding {
+			errObj.Message = "非法 UTF-8：'-'"
+		}
+		return errObj
+	}
+	return acc.addRaw(events, "-", 0)
+}

@@ -144,3 +144,16 @@ func (f Filter) untilJSON() *string {
 	s := formatInstant(*f.Until)
 	return &s
 }
+
+// ParsePositiveDuration 解析 --idle-timeout / --timeout。必须 > 0。
+func ParsePositiveDuration(s, flag string) (time.Duration, *Error) {
+	raw := strings.TrimSpace(s)
+	if raw == "" {
+		return 0, &Error{Code: CodeInvalidInput, Message: flag + " 不能为空"}
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d <= 0 {
+		return 0, &Error{Code: CodeInvalidInput, Message: fmt.Sprintf("%q: %s 必须为正 duration", s, flag)}
+	}
+	return d, nil
+}
