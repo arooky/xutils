@@ -13,7 +13,8 @@ internal sealed record GlobalOptions(
     Option<int> Verbose,
     Option<bool> NoColor,
     Option<bool> IgnoreSpace,
-    Option<bool> IgnoreCase)
+    Option<bool> IgnoreCase,
+    Option<bool> CollapseSpace)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -46,6 +47,10 @@ internal sealed record GlobalOptions(
         {
             Description = "行比较忽略大小写（OrdinalIgnoreCase；可与 --ignore-space 同用）",
         };
+        var collapseSpaceOption = new Option<bool>("--collapse-space")
+        {
+            Description = "比较前把行内连续空格/TAB 折成单个空格（不去首尾）",
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
@@ -53,7 +58,10 @@ internal sealed record GlobalOptions(
         root.Options.Add(noColorOption);
         root.Options.Add(ignoreSpaceOption);
         root.Options.Add(ignoreCaseOption);
+        root.Options.Add(collapseSpaceOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, ignoreSpaceOption, ignoreCaseOption);
+        return new GlobalOptions(
+            jsonOption, quietOption, verboseOption, noColorOption,
+            ignoreSpaceOption, ignoreCaseOption, collapseSpaceOption);
     }
 }

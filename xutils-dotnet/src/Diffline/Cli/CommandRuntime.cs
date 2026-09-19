@@ -39,6 +39,12 @@ internal static class CommandRuntime
                 rightLines = LineSplitter.TrimEnds(rightLines);
             }
 
+            if (ctx.CollapseSpace)
+            {
+                leftLines = LineSplitter.CollapseSpace(leftLines);
+                rightLines = LineSplitter.CollapseSpace(rightLines);
+            }
+
             StringComparison comparison = ctx.IgnoreCase
                 ? StringComparison.OrdinalIgnoreCase
                 : StringComparison.Ordinal;

@@ -171,4 +171,23 @@ public class LineDifferTests
             StringComparison.OrdinalIgnoreCase);
         Assert.True(d.Identical);
     }
+
+    [Fact]
+    public void CollapseSpaceThenCompare_FoldsInternalRuns()
+    {
+        LineDiff d = LineDiffer.Compare(
+            LineSplitter.CollapseSpace(["foo  bar"]),
+            LineSplitter.CollapseSpace(["foo bar"]));
+        Assert.True(d.Identical);
+    }
+
+    [Fact]
+    public void TrimThenCollapseThenIgnoreCase_MakesIdentical()
+    {
+        LineDiff d = LineDiffer.Compare(
+            LineSplitter.CollapseSpace(LineSplitter.TrimEnds([" Foo  Bar "])),
+            LineSplitter.CollapseSpace(LineSplitter.TrimEnds(["foo bar"])),
+            StringComparison.OrdinalIgnoreCase);
+        Assert.True(d.Identical);
+    }
 }

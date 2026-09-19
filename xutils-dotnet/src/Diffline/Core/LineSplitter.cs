@@ -62,6 +62,50 @@ internal static class LineSplitter
         return trimmed;
     }
 
+    /// <summary>
+    /// 把每行内连续空格 / TAB（U+0020 / U+0009）折成单个空格（设计文档 §2.2.3）。
+    /// 不 trim、不折叠其他 Unicode 空白。纯函数，零 I/O。
+    /// </summary>
+    internal static string[] CollapseSpace(IReadOnlyList<string> lines)
+    {
+        var collapsed = new string[lines.Count];
+        for (int i = 0; i < lines.Count; i++)
+        {
+            collapsed[i] = CollapseLine(lines[i]);
+        }
+
+        return collapsed;
+    }
+
+    private static string CollapseLine(string line)
+    {
+        if (line.Length == 0)
+        {
+            return line;
+        }
+
+        var buffer = new StringBuilder(line.Length);
+        bool inRun = false;
+        foreach (char c in line)
+        {
+            if (c is ' ' or '\t')
+            {
+                if (!inRun)
+                {
+                    buffer.Append(' ');
+                    inRun = true;
+                }
+            }
+            else
+            {
+                buffer.Append(c);
+                inRun = false;
+            }
+        }
+
+        return buffer.ToString();
+    }
+
     /// <summary>剥离 UTF-8 BOM 后严格解码。非法 UTF-8 抛 <see cref="DifflineException"/>。</summary>
     internal static string DecodeUtf8(ReadOnlySpan<byte> utf8, string source)
     {

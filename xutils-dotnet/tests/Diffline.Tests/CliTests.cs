@@ -82,7 +82,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("diffline 0.3.0\n", r.StdOut);
+        Assert.Equal("diffline 0.4.0\n", r.StdOut);
     }
 
     [Theory]
@@ -90,6 +90,7 @@ public class CliTests
     [InlineData("diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md")]
     [InlineData("diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     [InlineData("diffline --ignore-case samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
+    [InlineData("diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -141,7 +142,7 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("different", env.GetProperty("error").GetProperty("code").GetString());
@@ -191,7 +192,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -257,7 +258,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-case", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -278,6 +279,88 @@ public class CliTests
         CliResult both = Run("--ignore-space", "--ignore-case", "-q", left, right);
         Assert.Equal(ExitCodes.Ok, both.Exit);
         Assert.Equal("0 0 0 0\n", both.StdOut);
+    }
+
+    /// <summary>示例即契约：diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp</summary>
+    [Fact]
+    public void Example_CollapseSpace_SameMainCpp_IsIdentical()
+    {
+        using var tmp = new TempDir();
+        string relative = Path.Combine("samples", "fixtures", "tree", "src", "main.cpp");
+        tmp.Write(relative.Replace('\\', '/'), "int main() { return 0; }\n");
+        string arg = relative.Replace('\\', '/');
+        CliResult r = RunInCwd(tmp.Root, "--collapse-space", arg, arg);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("identical  true", r.StdOut);
+    }
+
+    [Fact]
+    public void CollapseSpace_FoldsInternalWhitespace()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", "foo  bar\n");
+        string right = tmp.Write("right.txt", "foo bar\n");
+        CliResult without = Run("-q", left, right);
+        Assert.Equal(ExitCodes.ResultNo, without.Exit);
+        Assert.Equal("0 0 1 1\n", without.StdOut);
+
+        CliResult with = Run("--collapse-space", "-q", left, right);
+        Assert.Equal(ExitCodes.Ok, with.Exit);
+        Assert.Equal("0 0 0 0\n", with.StdOut);
+    }
+
+    [Fact]
+    public void CollapseSpace_FoldsTabs()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", "foo\t\tbar\n");
+        string right = tmp.Write("right.txt", "foo bar\n");
+        CliResult r = Run("--collapse-space", "-q", left, right);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("0 0 0 0\n", r.StdOut);
+    }
+
+    [Fact]
+    public void CollapseSpace_DoesNotTrim()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", " foo\n");
+        string right = tmp.Write("right.txt", "foo\n");
+        CliResult r = Run("--collapse-space", "-q", left, right);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal("0 0 1 1\n", r.StdOut);
+    }
+
+    [Fact]
+    public void CollapseSpace_Json_Identical_HasNoCollapseSpaceField()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", "foo  bar\n");
+        string right = tmp.Write("right.txt", "foo bar\n");
+        CliResult r = Run("--json", "--collapse-space", left, right);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.True(env.GetProperty("ok").GetBoolean());
+        JsonElement result = env.GetProperty("result");
+        Assert.True(result.GetProperty("identical").GetBoolean());
+        Assert.False(result.TryGetProperty("collapse_space", out _));
+        Assert.False(result.TryGetProperty("ignore_space", out _));
+        Assert.False(result.TryGetProperty("ignore_case", out _));
+    }
+
+    [Fact]
+    public void IgnoreSpaceThenCollapseThenIgnoreCase_MakesIdentical()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", " Foo  Bar \n");
+        string right = tmp.Write("right.txt", "foo bar\n");
+        CliResult collapseOnly = Run("--collapse-space", "-q", left, right);
+        Assert.Equal(ExitCodes.ResultNo, collapseOnly.Exit);
+
+        CliResult all = Run("--ignore-space", "--collapse-space", "--ignore-case", "-q", left, right);
+        Assert.Equal(ExitCodes.Ok, all.Exit);
+        Assert.Equal("0 0 0 0\n", all.StdOut);
     }
 
     [Fact]

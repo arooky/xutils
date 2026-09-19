@@ -50,6 +50,22 @@ public class LineSplitterTests
         => Assert.Empty(LineSplitter.TrimEnds([]));
 
     [Fact]
+    public void CollapseSpace_FoldsRunsOfSpaceAndTab()
+        => Assert.Equal(["foo bar", "a b c"], LineSplitter.CollapseSpace(["foo  bar", "a\t\tb\t c"]));
+
+    [Fact]
+    public void CollapseSpace_DoesNotTrim()
+        => Assert.Equal([" foo bar "], LineSplitter.CollapseSpace(["  foo   bar  "]));
+
+    [Fact]
+    public void CollapseSpace_LeavesOtherWhitespace()
+        => Assert.Equal(["foo\u00A0\u00A0bar"], LineSplitter.CollapseSpace(["foo\u00A0\u00A0bar"]));
+
+    [Fact]
+    public void CollapseSpace_EmptyInput_IsEmpty()
+        => Assert.Empty(LineSplitter.CollapseSpace([]));
+
+    [Fact]
     public void DecodeUtf8_StripsBom()
     {
         byte[] bom = [0xEF, 0xBB, 0xBF, (byte)'a', (byte)'\n'];
