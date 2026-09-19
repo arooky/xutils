@@ -15,7 +15,7 @@ internal static class HelpText
           0    成功（已定位最后一次变更）
           1    git 子进程失败
           2    用法错误
-          3    输入无效（空路径 / 非法 --line）
+          3    输入无效（空路径 / 非法 --line / 非法 --history）
           4    资源不存在（非 git 仓 / 路径无历史 / git 不在 PATH）
           5    权限不足
           124  超时

@@ -52,6 +52,8 @@ internal static class CommandRuntime
                 throw GitwhyException.Usage("--line cannot be combined with --follow");
             }
 
+            int? history = ReadHistory(parseResult, globals);
+
             string full = ResolveFullPath(raw);
             if (line is not null && Directory.Exists(full))
             {
@@ -67,7 +69,27 @@ internal static class CommandRuntime
 
             string pathspec = ToPathspec(identity.TopLevel, full);
             WhyReport report;
-            if (line is int lineNumber)
+            if (history is int historyCount)
+            {
+                string logText = line is int historyLine
+                    ? GitProcess.LogLineHistory(identity.TopLevel, pathspec, historyLine, historyCount)
+                    : GitProcess.Log(identity.TopLevel, pathspec, follow, historyCount);
+                IReadOnlyList<ParsedChange> parsedAll = GitLogParser.ParseAll(logText);
+                if (parsedAll.Count == 0)
+                {
+                    throw GitwhyException.NoHistory(raw);
+                }
+
+                report = GitLogParser.ToReport(
+                    raw,
+                    identity.TopLevel,
+                    parsedAll[0],
+                    follow,
+                    line,
+                    historyCount,
+                    parsedAll);
+            }
+            else if (line is int lineNumber)
             {
                 string blameText = GitProcess.Blame(identity.TopLevel, pathspec, lineNumber);
                 ParsedChange? blamed = GitBlameParser.Parse(blameText);
@@ -190,7 +212,80 @@ internal static class CommandRuntime
 
         Console.Write(ctx.Quiet
             ? report.ToQuietText()
-            : report.ToHumanBlock(ctx.Color, verbose: ctx.Verbose >= 1, showStat: ctx.Stat));
+            : report.History is not null
+                ? report.ToHistoryText(ctx.Color, verbose: ctx.Verbose >= 1, showStat: ctx.Stat)
+                : report.ToHumanBlock(ctx.Color, verbose: ctx.Verbose >= 1, showStat: ctx.Stat));
+    }
+
+    /// <summary>
+    /// 读取 <c>--history [&lt;n&gt;]</c>。未出现返回 null；出现且无 n 或缺省空串 → 10。
+    /// 下一独立 token 仅当匹配十进制数字时才当作 n。
+    /// </summary>
+    private static int? ReadHistory(ParseResult parseResult, GlobalOptions globals)
+    {
+        if (parseResult.GetResult(globals.History) is not OptionResult optionResult
+            || optionResult.IdentifierTokenCount == 0)
+        {
+            return null;
+        }
+
+        string? raw = parseResult.GetValue(globals.History);
+        if (string.IsNullOrEmpty(raw))
+        {
+            return GitLogParser.DefaultHistoryCount;
+        }
+
+        if (!GitLogParser.TryParseHistoryCount(raw, out int count))
+        {
+            throw GitwhyException.InvalidHistory(raw);
+        }
+
+        return count;
+    }
+
+    /// <summary>
+    /// 把 <c>--history 2</c> 收成 <c>--history=2</c>；无数字 token 时写成 <c>--history=10</c>。
+    /// 避免 ZeroOrOne 把路径吞成 n（设计文档 §2.1.2）。
+    /// </summary>
+    internal static string[] NormalizeHistoryArgs(string[] args)
+    {
+        var result = new List<string>(args.Length);
+        bool passthrough = false;
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            if (passthrough)
+            {
+                result.Add(arg);
+                continue;
+            }
+
+            if (arg == "--")
+            {
+                passthrough = true;
+                result.Add(arg);
+                continue;
+            }
+
+            if (arg == "--history")
+            {
+                if (i + 1 < args.Length && GitLogParser.IsUnsignedIntegerToken(args[i + 1]))
+                {
+                    result.Add("--history=" + args[i + 1]);
+                    i++;
+                }
+                else
+                {
+                    result.Add("--history=" + GitLogParser.DefaultHistoryCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                }
+
+                continue;
+            }
+
+            result.Add(arg);
+        }
+
+        return [.. result];
     }
 
     private static int Fail(RunContext ctx, GitwhyException e)

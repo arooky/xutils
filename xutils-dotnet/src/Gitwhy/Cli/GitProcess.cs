@@ -29,9 +29,10 @@ internal static class GitProcess
     }
 
     /// <summary>
-    /// 查询路径最后一次变更。缺省 <c>git log -1</c>；<paramref name="follow"/> 为 true 时插入 <c>--follow</c>（I/O）。
+    /// 查询路径最近 <paramref name="maxCount"/> 次变更。缺省 <c>git log -1</c>；
+    /// <paramref name="follow"/> 为 true 时插入 <c>--follow</c>（I/O）。
     /// </summary>
-    internal static string Log(string repoPath, string pathspec, bool follow)
+    internal static string Log(string repoPath, string pathspec, bool follow, int maxCount = 1)
     {
         var args = new List<string> { "log" };
         if (follow)
@@ -39,12 +40,55 @@ internal static class GitProcess
             args.Add("--follow");
         }
 
-        args.Add("-1");
-        args.Add("--pretty=format:" + GitLogParser.PrettyFormat);
+        args.Add("-" + maxCount.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        args.Add("--pretty=tformat:" + GitLogParser.PrettyFormat);
         args.Add("--numstat");
         args.Add("--");
         args.Add(pathspec);
         return RunRequired(repoPath, args);
+    }
+
+    /// <summary>
+    /// 查询文件第 <paramref name="line"/> 行最近 <paramref name="maxCount"/> 次变更（I/O）。
+    /// spawn <c>git log -L N,N:pathspec -n --pretty=tformat:… -s</c>。不可与 --follow 同用。
+    /// </summary>
+    internal static string LogLineHistory(string repoPath, string pathspec, int line, int maxCount)
+    {
+        string lineToken = line.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        string range = lineToken + "," + lineToken + ":" + pathspec;
+        GitRun result = RunRaw(
+            repoPath,
+            [
+                "log",
+                "-L",
+                range,
+                "-" + maxCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "--pretty=tformat:" + GitLogParser.PrettyFormat,
+                "-s",
+            ]);
+        if (result.Exit == 0)
+        {
+            return result.Stdout;
+        }
+
+        string detail = string.IsNullOrWhiteSpace(result.Stderr) ? result.Stdout : result.Stderr;
+        if (IsInvalidLineRange(detail) || IsInvalidLineTrace(detail))
+        {
+            throw GitwhyException.InvalidLine(lineToken);
+        }
+
+        if (IsNoSuchPath(detail) || IsNoCommits(detail))
+        {
+            throw GitwhyException.NoHistory(pathspec);
+        }
+
+        if (IsBlameDirectory(detail))
+        {
+            throw GitwhyException.InvalidPath(pathspec);
+        }
+
+        ThrowGitError(repoPath, result);
+        return "";
     }
 
     /// <summary>
@@ -128,6 +172,12 @@ internal static class GitProcess
 
     private static bool IsBlameDirectory(string detail)
         => detail.Contains("is a directory", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsInvalidLineTrace(string detail)
+        => detail.Contains("-L", StringComparison.OrdinalIgnoreCase)
+            && (detail.Contains("could not", StringComparison.OrdinalIgnoreCase)
+                || detail.Contains("invalid", StringComparison.OrdinalIgnoreCase)
+                || detail.Contains("has only", StringComparison.OrdinalIgnoreCase));
 
     private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs)
     {

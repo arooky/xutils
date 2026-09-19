@@ -18,6 +18,9 @@ internal sealed class GitwhyException(string code, string message, int exitCode)
     public static GitwhyException InvalidLine(string value)
         => new("invalid_line", $"invalid line '{value}'", ExitCodes.InvalidInput);
 
+    public static GitwhyException InvalidHistory(string value)
+        => new("invalid_history", $"invalid history count '{value}'", ExitCodes.InvalidInput);
+
     public static GitwhyException NotARepo(string path)
         => new("not_a_repo", $"not a git work tree: '{path}'", ExitCodes.NotFound);
 

@@ -14,7 +14,7 @@ public static class Program
     {
         System.CommandLine.RootCommand root = RootCommand.Build(out GlobalOptions globals);
 
-        ParseResult parseResult = root.Parse(args);
+        ParseResult parseResult = root.Parse(CommandRuntime.NormalizeHistoryArgs(args));
         if (parseResult.Action is GitwhyHelpAction or VersionAction)
         {
             return ((SynchronousCommandLineAction)parseResult.Action).Invoke(parseResult);

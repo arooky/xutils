@@ -14,7 +14,8 @@ internal sealed record GlobalOptions(
     Option<bool> NoColor,
     Option<bool> Stat,
     Option<bool> Follow,
-    Option<string?> Line)
+    Option<string?> Line,
+    Option<string?> History)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -25,7 +26,7 @@ internal sealed record GlobalOptions(
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：一行短 sha",
+            Description = "只输出结果本身：缺省一行短 sha；--history 时一行一个短 sha",
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
@@ -45,12 +46,17 @@ internal sealed record GlobalOptions(
         };
         var followOption = new Option<bool>("--follow")
         {
-            Description = "跨重命名追踪该路径最后一次变更（git log --follow -1）",
+            Description = "跨重命名追踪该路径（git log --follow）",
         };
         var lineOption = new Option<string?>("--line")
         {
-            Description = "对该文件第 N 行做只读 blame（1-based）",
+            Description = "对该文件第 N 行做只读 blame（1-based）；与 --history 同用时为该行历史",
             Arity = ArgumentArity.ExactlyOne,
+        };
+        var historyOption = new Option<string?>("--history")
+        {
+            Description = "列出该路径最近 n 次提交（缺省 n=10）",
+            Arity = ArgumentArity.ZeroOrOne,
         };
 
         root.Options.Add(jsonOption);
@@ -60,8 +66,9 @@ internal sealed record GlobalOptions(
         root.Options.Add(statOption);
         root.Options.Add(followOption);
         root.Options.Add(lineOption);
+        root.Options.Add(historyOption);
 
         return new GlobalOptions(
-            jsonOption, quietOption, verboseOption, noColorOption, statOption, followOption, lineOption);
+            jsonOption, quietOption, verboseOption, noColorOption, statOption, followOption, lineOption, historyOption);
     }
 }

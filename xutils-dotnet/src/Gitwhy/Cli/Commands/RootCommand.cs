@@ -18,6 +18,7 @@ internal static class RootCommand
           gitwhy --json README.md
           gitwhy --follow README.md
           gitwhy --line 1 README.md
+          gitwhy --history 2 README.md
         """;
 
     /// <summary>

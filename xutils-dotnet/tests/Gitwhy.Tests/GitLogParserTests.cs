@@ -88,6 +88,8 @@ public class GitLogParserTests
         Assert.Equal(1, report.Insertions);
         Assert.False(report.Follow);
         Assert.Null(report.Line);
+        Assert.Null(report.History);
+        Assert.Null(report.Commits);
     }
 
     [Fact]
@@ -104,6 +106,37 @@ public class GitLogParserTests
         WhyReport report = GitLogParser.ToReport("README.md", "/repo", parsed, follow: true);
         Assert.True(report.Follow);
         Assert.Null(report.Line);
+        Assert.Null(report.History);
+    }
+
+    [Fact]
+    public void ParseAll_TwoCommits_KeepsOrderAndSeparateNumstat()
+    {
+        char us = GitLogParser.UnitSep;
+        string sha1 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        string sha2 = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        string log = $"{sha1}{us}A{us}a@x{us}2026-01-02T00:00:00Z{us}first\n4\t1\ta.txt\n"
+            + $"{sha2}{us}B{us}b@x{us}2026-01-03T00:00:00Z{us}second\n2\t3\ta.txt\n";
+        IReadOnlyList<ParsedChange> all = GitLogParser.ParseAll(log);
+        Assert.Equal(2, all.Count);
+        Assert.Equal(sha1, all[0].Sha);
+        Assert.Equal("first", all[0].Subject);
+        Assert.Equal(4, all[0].Insertions);
+        Assert.Equal(1, all[0].Deletions);
+        Assert.Equal(sha2, all[1].Sha);
+        Assert.Equal("second", all[1].Subject);
+        Assert.Equal(2, all[1].Insertions);
+        Assert.Equal(3, all[1].Deletions);
+    }
+
+    [Fact]
+    public void TryParseHistoryCount_RejectsZeroAndJunk()
+    {
+        Assert.False(GitLogParser.TryParseHistoryCount("0", out _));
+        Assert.False(GitLogParser.TryParseHistoryCount("-1", out _));
+        Assert.False(GitLogParser.TryParseHistoryCount("foo", out _));
+        Assert.True(GitLogParser.TryParseHistoryCount("10", out int n));
+        Assert.Equal(10, n);
     }
 
     [Fact]
