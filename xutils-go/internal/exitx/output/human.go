@@ -64,6 +64,16 @@ func FormatResult(report *core.ExplainReport, quiet bool) string {
 	}
 
 	var b strings.Builder
+	if report.Argv != nil || report.Code != nil {
+		b.WriteString("命令：")
+		b.WriteString(strings.Join(report.Argv, " "))
+		b.WriteByte('\n')
+		b.WriteString("退出码：")
+		if report.Code != nil {
+			b.WriteString(strconv.Itoa(*report.Code))
+		}
+		b.WriteString("\n\n")
+	}
 	b.WriteString("值：\n")
 	b.WriteString("  ")
 	b.WriteString(report.Value.Hex)

@@ -10,7 +10,7 @@ import (
 	"github.com/xutils/xutils-go/internal/exitx/output"
 )
 
-// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 七条示例（设计文档 §2.4 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_127", func(t *testing.T) {
 		out, errb, exit := runCLI("127")
@@ -34,7 +34,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "exitx" || env.Command != "exitx" || env.Version != "0.3.0" || !env.OK {
+		if env.Tool != "exitx" || env.Command != "exitx" || env.Version != "0.4.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -85,7 +85,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(js), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Command != core.CommandLast || env.Version != "0.3.0" || !env.OK || env.Result == nil || env.Result.Input != "1" {
+		if env.Command != core.CommandLast || env.Version != "0.4.0" || !env.OK || env.Result == nil || env.Result.Input != "1" {
 			t.Fatalf("envelope=%+v", env)
 		}
 	})
@@ -113,6 +113,53 @@ func TestExampleContract(t *testing.T) {
 		}
 		if env.OK || env.Command != core.CommandLast || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeNoLast {
 			t.Fatalf("envelope=%+v", env)
+		}
+	})
+
+	t.Run("example6_run_exit_1", func(t *testing.T) {
+		args := append([]string{"run", "--"}, exitOneArgv()...)
+		out, errb, exit := runCLI(args...)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if !strings.Contains(out, "命令：") || !strings.Contains(out, "退出码：1") {
+			t.Errorf("应含命令/退出码头：%q", out)
+		}
+		if !strings.Contains(out, "general_error") {
+			t.Errorf("stdout 应含 general_error：%q", out)
+		}
+		if !strings.Contains(out, "ERROR_INVALID_FUNCTION") {
+			t.Errorf("stdout 应含 Win32：%q", out)
+		}
+	})
+
+	t.Run("example7_json_run_exit_1", func(t *testing.T) {
+		args := append([]string{"--json", "run", "--"}, exitOneArgv()...)
+		out, errb, exit := runCLI(args...)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Command != core.CommandRun || env.Version != "0.4.0" || env.Error != nil || env.Result == nil {
+			t.Fatalf("envelope=%+v", env)
+		}
+		if env.Result.Code == nil || *env.Result.Code != 1 || env.Result.Input != "1" {
+			t.Fatalf("code/input=%+v", env.Result)
+		}
+		if len(env.Result.Argv) == 0 {
+			t.Fatalf("argv 应非空：%+v", env.Result.Argv)
+		}
+		found := false
+		for _, m := range env.Result.Matches {
+			if m.Name == "general_error" {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("应含 general_error：%+v", env.Result.Matches)
 		}
 	})
 }

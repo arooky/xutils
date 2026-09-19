@@ -1,6 +1,9 @@
 package core
 
-import "fmt"
+import (
+	"fmt"
+	"strconv"
+)
 
 // Explain 解析字面量并查表（全部命中域）。解析失败退出 3；成功（含未收录）退出 0。
 func Explain(raw string) Outcome {
@@ -32,6 +35,22 @@ func ExplainLast(raw string, present bool, domains []string) Outcome {
 		Command:  CommandLast,
 		ExitCode: ExitOK,
 		Report:   Lookup(input, bits, domains),
+	}
+}
+
+// ExplainRun 把已取得的子进程退出码交给现有查表（设计文档 §2.1.3）。
+// bits 为 uint32(exitCode)（负 Windows 码按补码）。exitx 自身退出码恒为 0。
+func ExplainRun(argv []string, exitCode int, domains []string) Outcome {
+	bits := uint32(exitCode)
+	input := strconv.Itoa(exitCode)
+	report := Lookup(input, bits, domains)
+	report.Argv = append([]string(nil), argv...)
+	code := exitCode
+	report.Code = &code
+	return Outcome{
+		Command:  CommandRun,
+		ExitCode: ExitOK,
+		Report:   report,
 	}
 }
 

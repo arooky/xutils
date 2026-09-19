@@ -2106,12 +2106,12 @@ if ($needExitx) {
     Invoke-Case -Name '--version 输出' -Exe $Exitx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'exitx 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'exitx 0.4.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Exitx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'exitx 127' -and $r.StdOut -match 'exitx --json 0xC0000005' -and $r.StdOut -match 'exitx --domain posix 1' -and $r.StdOut -match 'LASTEXITCODE=1 exitx last' -and $r.StdOut -match 'exitx last' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'exitx 127' -and $r.StdOut -match 'exitx --json 0xC0000005' -and $r.StdOut -match 'exitx --domain posix 1' -and $r.StdOut -match 'LASTEXITCODE=1 exitx last' -and $r.StdOut -match 'exitx last' -and $r.StdOut -match 'exitx run -- cmd /c exit 1' -and $r.StdOut -match 'exitx --json run -- cmd /c exit 1' }
 
     Invoke-Case -Name '解释 127 退出 0' -Exe $Exitx -Expect 0 `
         -CliArgs @('127') `
@@ -2124,7 +2124,7 @@ if ($needExitx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'exitx' -and $o.command -eq 'exitx' -and
-                $o.version -eq '0.3.0' -and $null -eq $o.error -and
+                $o.version -eq '0.4.0' -and $null -eq $o.error -and
                 $o.result.value.hex -eq '0xC0000005' -and
                 (@($o.result.matches) | Where-Object { $_.name -eq 'STATUS_ACCESS_VIOLATION' }).Count -ge 1
         }
@@ -2134,7 +2134,7 @@ if ($needExitx) {
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.3.0' -and $null -eq $o.error -and
+            $o.ok -eq $true -and $o.version -eq '0.4.0' -and $null -eq $o.error -and
                 (@($o.result.matches).Count -eq 1) -and
                 (@($o.result.matches)[0].domain -eq 'posix') -and
                 (@($o.result.matches)[0].name -eq 'general_error')
@@ -2152,7 +2152,7 @@ if ($needExitx) {
             -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.command -eq 'last' -and $o.version -eq '0.3.0' -and
+                $o.ok -eq $true -and $o.command -eq 'last' -and $o.version -eq '0.4.0' -and
                     $null -eq $o.error -and $o.result.input -eq '1' -and
                     (@($o.result.matches) | Where-Object { $_.name -eq 'general_error' }).Count -ge 1
             }
@@ -2182,6 +2182,17 @@ if ($needExitx) {
             $env:LASTEXITCODE = $prevLastExit
         }
     }
+
+    Invoke-Case -Name 'run -- cmd /c exit 1 解释成功退出 0' -Exe $Exitx -Expect 0 `
+        -CliArgs @('--json', 'run', '--', 'cmd', '/c', 'exit', '1') `
+        -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.command -eq 'run' -and $o.version -eq '0.4.0' -and
+                $null -eq $o.error -and $o.result.code -eq 1 -and $o.result.input -eq '1' -and
+                (@($o.result.argv) -join ' ') -eq 'cmd /c exit 1' -and
+                (@($o.result.matches) | Where-Object { $_.name -eq 'general_error' }).Count -ge 1
+        }
 }
 
 # ---------------------------------------------------------------- recentx 用例

@@ -38,6 +38,11 @@ func StderrIsTTY() bool {
 
 // Run 装配 flag、校验、调度一次解释，返回进程退出码。
 func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
+	return RunWith(args, stdout, stderr, stderrIsTTY, RealRunner{})
+}
+
+// RunWith 允许测试注入 Runner（子进程是 I/O）。
+func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, runner Runner) int {
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -53,7 +58,35 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	}
 
 	var outcome core.Outcome
-	if rest[0] == core.CommandLast {
+	switch rest[0] {
+	case core.CommandRun:
+		argv, errObj := parseRunArgv(args, rest)
+		if errObj != nil {
+			return emitFatal(stdout, stderr, opts, core.CommandRun, errObj, core.ExitUsage)
+		}
+		if runner == nil {
+			runner = RealRunner{}
+		}
+		resolved, err := runner.LookPath(argv[0])
+		if err != nil {
+			return emitFatal(stdout, stderr, opts, core.CommandRun, &core.Error{
+				Code:    core.CodeCommandNotFound,
+				Message: fmt.Sprintf("找不到可执行文件：%s", argv[0]),
+			}, core.ExitNotFound)
+		}
+		childArgs := []string(nil)
+		if len(argv) > 1 {
+			childArgs = argv[1:]
+		}
+		exitCode, startErr := runner.Run(resolved, childArgs, os.Stdin, stderr, stderr)
+		if startErr != nil {
+			return emitFatal(stdout, stderr, opts, core.CommandRun, &core.Error{
+				Code:    core.CodeSpawnFailed,
+				Message: fmt.Sprintf("无法启动 %s：%v", argv[0], startErr),
+			}, core.ExitSpawnFailed)
+		}
+		outcome = core.ExplainRun(argv, exitCode, domains)
+	case core.CommandLast:
 		if len(rest) > 1 {
 			return emitFatal(stdout, stderr, opts, core.CommandLast, &core.Error{
 				Code:    core.CodeUsageError,
@@ -62,7 +95,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		}
 		raw, present := os.LookupEnv(core.EnvLastExit)
 		outcome = core.ExplainLast(raw, present, domains)
-	} else {
+	default:
 		if len(rest) > 1 {
 			return emitFatal(stdout, stderr, opts, core.CommandName, &core.Error{
 				Code:    core.CodeUsageError,
@@ -131,7 +164,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	if len(rest) == 0 {
 		return opts, nil, emitFatal(stdout, stderr, opts, core.CommandName, &core.Error{
 			Code:    core.CodeUsageError,
-			Message: "需要 <code> 或 last（例如：exitx 127）",
+			Message: "需要 <code>、last 或 run -- <命令>（例如：exitx 127）",
 		}, core.ExitUsage), true
 	}
 	return opts, rest, 0, false
@@ -194,10 +227,61 @@ func protectNegativeCodes(args []string) []string {
 }
 
 func commandOf(rest []string) string {
-	if len(rest) > 0 && rest[0] == core.CommandLast {
-		return core.CommandLast
+	if len(rest) == 0 {
+		return core.CommandName
 	}
-	return core.CommandName
+	switch rest[0] {
+	case core.CommandLast:
+		return core.CommandLast
+	case core.CommandRun:
+		return core.CommandRun
+	default:
+		return core.CommandName
+	}
+}
+
+// parseRunArgv 从原始 args 取 `--` 之后的 argv（设计文档 §2.1.3）。
+// 必须查原始参数：protectNegativeCodes 会为有符号十进制插入 `--`。
+func parseRunArgv(origArgs, rest []string) ([]string, *core.Error) {
+	dash := -1
+	for i, a := range origArgs {
+		if a == "--" {
+			dash = i
+			break
+		}
+	}
+	if dash < 0 {
+		return nil, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "run 必须使用 -- 分隔选项与外部命令",
+		}
+	}
+	argv := append([]string(nil), origArgs[dash+1:]...)
+	if len(argv) == 0 {
+		return nil, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "run 缺少要执行的命令",
+		}
+	}
+	if !stringSliceEqual(rest[1:], argv) {
+		return nil, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "run 与 -- 之间不得再有位置参数",
+		}
+	}
+	return argv, nil
+}
+
+func stringSliceEqual(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func containsArg(args []string, want string) bool {

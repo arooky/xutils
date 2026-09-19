@@ -195,3 +195,48 @@ func TestExplainLastUnset(t *testing.T) {
 		t.Fatalf("result 应空：%+v", o.Report)
 	}
 }
+
+func TestExplainRunOneMatchesExplicit(t *testing.T) {
+	argv := []string{"cmd", "/c", "exit", "1"}
+	o := ExplainRun(argv, 1, nil)
+	if o.ExitCode != ExitOK || o.Command != CommandRun || o.Report == nil {
+		t.Fatalf("%+v", o)
+	}
+	if o.Report.Input != "1" || o.Report.Value.Unsigned != 1 || o.Report.Code == nil || *o.Report.Code != 1 {
+		t.Fatalf("report=%+v", o.Report)
+	}
+	if len(o.Report.Argv) != 4 || o.Report.Argv[0] != "cmd" {
+		t.Fatalf("argv=%v", o.Report.Argv)
+	}
+	explicit := Explain("1")
+	if o.Report.Value != explicit.Report.Value {
+		t.Fatalf("value 应与 exitx 1 同位：run=%+v explicit=%+v", o.Report.Value, explicit.Report.Value)
+	}
+	if !hasMatch(o.Report, DomainPOSIX, "general_error") || !hasMatch(o.Report, DomainWin32, "ERROR_INVALID_FUNCTION") {
+		t.Fatalf("matches=%+v", o.Report.Matches)
+	}
+	argv[0] = "mutated"
+	if o.Report.Argv[0] != "cmd" {
+		t.Fatal("argv 应拷贝")
+	}
+}
+
+func TestExplainRunNegativeBits(t *testing.T) {
+	o := ExplainRun([]string{"crash"}, -1073741819, nil)
+	if o.ExitCode != ExitOK || o.Report == nil || o.Report.Value.Unsigned != 0xC0000005 {
+		t.Fatalf("%+v", o)
+	}
+	if o.Report.Input != "-1073741819" || o.Report.Code == nil || *o.Report.Code != -1073741819 {
+		t.Fatalf("input/code=%+v", o.Report)
+	}
+	if !hasMatch(o.Report, DomainNTStatus, "STATUS_ACCESS_VIOLATION") {
+		t.Fatalf("matches=%+v", o.Report.Matches)
+	}
+}
+
+func TestExplainRunDomainPosix(t *testing.T) {
+	o := ExplainRun([]string{"false"}, 1, []string{DomainPOSIX})
+	if o.ExitCode != ExitOK || o.Report == nil || len(o.Report.Matches) != 1 || o.Report.Matches[0].Domain != DomainPOSIX {
+		t.Fatalf("%+v", o.Report)
+	}
+}

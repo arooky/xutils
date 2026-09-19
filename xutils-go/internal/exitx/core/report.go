@@ -5,22 +5,27 @@ package core
 
 const (
 	ToolName    = "exitx"
-	Version     = "0.3.0"
+	Version     = "0.4.0"
 	CommandName = "exitx"
 	CommandLast = "last"
+	CommandRun  = "run"
 	EnvLastExit = "LASTEXITCODE"
 )
 
 const (
 	ExitOK           = 0
+	ExitSpawnFailed  = 1
 	ExitUsage        = 2
 	ExitInvalidInput = 3
+	ExitNotFound     = 4
 )
 
 const (
-	CodeUsageError   = "usage_error"
-	CodeInvalidInput = "invalid_input"
-	CodeNoLast       = "no_last"
+	CodeUsageError      = "usage_error"
+	CodeInvalidInput    = "invalid_input"
+	CodeNoLast          = "no_last"
+	CodeCommandNotFound = "command_not_found"
+	CodeSpawnFailed     = "spawn_failed"
 )
 
 const (
@@ -47,6 +52,8 @@ type Match struct {
 // ExplainReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type ExplainReport struct {
 	Input   string    `json:"input"`
+	Argv    []string  `json:"argv,omitempty"`
+	Code    *int      `json:"code,omitempty"`
 	Value   ValueBits `json:"value"`
 	Matches []Match   `json:"matches"`
 }

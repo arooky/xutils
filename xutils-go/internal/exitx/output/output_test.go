@@ -30,6 +30,18 @@ func TestFormatResult127(t *testing.T) {
 	}
 }
 
+func TestFormatResultRunHeader(t *testing.T) {
+	o := core.ExplainRun([]string{"cmd", "/c", "exit", "1"}, 1, nil)
+	h := FormatResult(o.Report, false)
+	if !strings.Contains(h, "命令：cmd /c exit 1") || !strings.Contains(h, "退出码：1") || !strings.Contains(h, "general_error") {
+		t.Fatalf("human=%q", h)
+	}
+	q := FormatResult(o.Report, true)
+	if q != "general_error\nERROR_INVALID_FUNCTION" {
+		t.Fatalf("quiet 仍只输出 name：%q", q)
+	}
+}
+
 func TestColorizeNoColorPreservesText(t *testing.T) {
 	s := Colorize("exitx: 错误", KindFatal, false)
 	if s != "exitx: 错误" {
