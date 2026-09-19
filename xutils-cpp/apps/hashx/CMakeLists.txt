@@ -1,9 +1,10 @@
 # hashx 可执行文件 + 可单测的 core/output 静态库。
-set(HASHX_VERSION_VALUE "0.4.0")
+set(HASHX_VERSION_VALUE "0.5.0")
 
 add_library(hashx_core STATIC
   src/core/algorithm.cpp
   src/core/digest.cpp
+  src/core/duplicates.cpp
   src/core/fsx.cpp
   src/core/gnu_checksum.cpp
   src/core/hash_file.cpp
@@ -12,6 +13,9 @@ add_library(hashx_core STATIC
 target_include_directories(hashx_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(hashx_core PUBLIC OpenSSL::Crypto)
 target_compile_definitions(hashx_core PUBLIC HASHX_VERSION="${HASHX_VERSION_VALUE}")
+if(MSVC)
+  target_compile_options(hashx_core PUBLIC /EHsc)
+endif()
 
 add_library(hashx_output STATIC
   src/output/envelope.cpp

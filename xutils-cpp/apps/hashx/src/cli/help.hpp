@@ -26,6 +26,10 @@ inline constexpr std::string_view kExampleVerifyStrict = "hashx verify --strict 
 
 inline constexpr std::string_view kExampleManifestFollow = "hashx manifest --follow samples/fixtures/links";
 
+inline constexpr std::string_view kExampleDuplicates = "hashx duplicates samples/fixtures/tree";
+
+inline constexpr std::string_view kExampleDuplicatesQuick = "hashx duplicates --quick samples/fixtures/tree";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   hashx hash samples/fixtures/tree/src/main.cpp
@@ -37,6 +41,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   hashx compare --fast samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
   hashx verify --strict tree.hashes.json
   hashx manifest --follow samples/fixtures/links
+  hashx duplicates samples/fixtures/tree
+  hashx duplicates --quick samples/fixtures/tree
 
 退出码：
   0 成功

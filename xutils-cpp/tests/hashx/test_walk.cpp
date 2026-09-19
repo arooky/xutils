@@ -1,3 +1,4 @@
+#include "core/duplicates.hpp"
 #include "core/walk.hpp"
 
 #include <doctest/doctest.h>
@@ -22,4 +23,17 @@ TEST_CASE("相对路径按 UTF-8 字节序排序") {
     CHECK(paths[0] == "a/x");
     CHECK(paths[1] == "a/y");
     CHECK(paths[2] == "b/z");
+}
+
+TEST_CASE("duplicates 组按 hash、组内路径按 UTF-8 字节序") {
+    using hashx::core::DuplicateGroup;
+    std::vector<DuplicateGroup> groups{{"bb", {"z", "a"}}, {"aa", {"c", "b"}}};
+    hashx::core::sort_duplicate_groups(groups);
+    REQUIRE(groups.size() == 2);
+    CHECK(groups[0].hash == "aa");
+    CHECK(groups[0].paths[0] == "b");
+    CHECK(groups[0].paths[1] == "c");
+    CHECK(groups[1].hash == "bb");
+    CHECK(groups[1].paths[0] == "a");
+    CHECK(groups[1].paths[1] == "z");
 }

@@ -87,6 +87,21 @@ struct VerifyReport {
     int exit_code = 0;
 };
 
+struct DuplicateGroupJson {
+    std::string hash;
+    std::vector<std::string> paths;
+};
+
+struct DuplicatesReport {
+    std::string algorithm;
+    std::string root;
+    bool quick = false;
+    std::vector<DuplicateGroupJson> groups;
+    std::vector<ManifestSkipJson> errors;
+    std::optional<ErrorInfo> error;
+    int exit_code = 0;
+};
+
 struct RenderOptions {
     bool json = false;
     bool quiet = false;

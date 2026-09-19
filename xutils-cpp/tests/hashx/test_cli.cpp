@@ -297,12 +297,12 @@ constexpr const char* kAbcSha256 =
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.4.0") {
+TEST_CASE("hashx -V 输出 hashx 0.5.0") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.4.0") != std::string::npos);
+    CHECK(out.find("hashx 0.5.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -315,6 +315,8 @@ TEST_CASE("--help 含 §2.7 示例与退出码") {
     CHECK(r.out.find(std::string(hashx::cli::kExampleCompareFast)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleVerifyStrict)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleManifestFollow)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleDuplicates)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleDuplicatesQuick)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -341,7 +343,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -945,4 +947,88 @@ TEST_CASE("退出码 5 无权限") {
     }
     CHECK(r.exit_code == 5);
 #endif
+}
+
+TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
+    REQUIRE(fixture_exists(kTreeRel));
+    const auto r = run_hashx({"duplicates", kTreeRel});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).empty());
+
+    const auto json = run_hashx({"duplicates", "--json", kTreeRel});
+    CHECK(json.exit_code == 0);
+    const auto j = nlohmann::json::parse(json.out);
+    CHECK(j["ok"] == true);
+    CHECK(j["command"] == "duplicates");
+    CHECK(j["version"] == "0.5.0");
+    CHECK(j["result"]["groups"].is_array());
+    CHECK(j["result"]["groups"].empty());
+    CHECK(j["result"]["group_count"].get<int>() == 0);
+    CHECK(j["result"]["quick"] == false);
+}
+
+TEST_CASE("§2.8 示例 10：duplicates --quick 夹具无重复组") {
+    REQUIRE(fixture_exists(kTreeRel));
+    const auto r = run_hashx({"duplicates", "--quick", kTreeRel});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).empty());
+
+    const auto json = run_hashx({"duplicates", "--quick", "--json", kTreeRel});
+    CHECK(json.exit_code == 0);
+    const auto j = nlohmann::json::parse(json.out);
+    CHECK(j["ok"] == true);
+    CHECK(j["command"] == "duplicates");
+    CHECK(j["result"]["quick"] == true);
+    CHECK(j["result"]["groups"].empty());
+}
+
+TEST_CASE("duplicates 临时两份相同内容聚成一组") {
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "hashx-v05-dup";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp_dir, ec);
+    std::filesystem::create_directories(tmp_dir, ec);
+    const auto a = tmp_dir / "empty-a.txt";
+    const auto b = tmp_dir / "empty-b.txt";
+    const auto unique = tmp_dir / "unique.bin";
+    {
+        std::ofstream oa(a, std::ios::binary | std::ios::trunc);
+        std::ofstream ob(b, std::ios::binary | std::ios::trunc);
+        std::ofstream ou(unique, std::ios::binary | std::ios::trunc);
+        REQUIRE(oa.good());
+        REQUIRE(ob.good());
+        REQUIRE(ou.good());
+        ou << "x";
+    }
+
+    const auto human = run_hashx({"duplicates", tmp_dir.string()});
+    CHECK(human.exit_code == 0);
+    const auto hout = strip_cr(human.out);
+    CHECK(hout.find(std::string(kEmptySha256) + "\n") == 0);
+    CHECK(hout.find("empty-a.txt\n") != std::string::npos);
+    CHECK(hout.find("empty-b.txt\n") != std::string::npos);
+    CHECK(hout.find("unique.bin") == std::string::npos);
+
+    const auto json = run_hashx({"duplicates", "--json", tmp_dir.string()});
+    CHECK(json.exit_code == 0);
+    const auto j = nlohmann::json::parse(json.out);
+    CHECK(j["ok"] == true);
+    CHECK(j["command"] == "duplicates");
+    REQUIRE(j["result"]["groups"].size() == 1);
+    CHECK(j["result"]["groups"][0]["hash"] == kEmptySha256);
+    CHECK(j["result"]["groups"][0]["paths"].size() == 2);
+    CHECK(j["result"]["groups"][0]["paths"][0] == "empty-a.txt");
+    CHECK(j["result"]["groups"][0]["paths"][1] == "empty-b.txt");
+
+    const auto quick = run_hashx({"duplicates", "--quick", "--json", tmp_dir.string()});
+    CHECK(quick.exit_code == 0);
+    const auto qj = nlohmann::json::parse(quick.out);
+    CHECK(qj["result"]["quick"] == true);
+    CHECK(qj["result"]["groups"] == j["result"]["groups"]);
+
+    const auto missing = run_hashx({"duplicates"});
+    CHECK(missing.exit_code == 2);
+    const auto gone = run_hashx({"duplicates", (tmp_dir / "no-such").string()});
+    CHECK(gone.exit_code == 4);
+
+    std::filesystem::remove_all(tmp_dir, ec);
 }

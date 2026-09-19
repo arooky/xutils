@@ -1,0 +1,111 @@
+#include "duplicates.hpp"
+
+#include "fsx.hpp"
+#include "hash_file.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace hashx::core {
+namespace {
+
+std::string path_to_utf8(const std::filesystem::path& p) {
+#ifdef _WIN32
+    auto u8 = p.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+#else
+    return p.string();
+#endif
+}
+
+bool utf8_less(std::string_view a, std::string_view b) {
+    return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
+                                        [](unsigned char x, unsigned char y) { return x < y; });
+}
+
+}  // namespace
+
+void sort_duplicate_groups(std::vector<DuplicateGroup>& groups) {
+    for (auto& g : groups) {
+        sort_rel_paths(g.paths);
+    }
+    std::sort(groups.begin(), groups.end(), [](const DuplicateGroup& a, const DuplicateGroup& b) {
+        return utf8_less(a.hash, b.hash);
+    });
+}
+
+DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, bool quick) {
+    DuplicatesWalk out;
+    out.root = std::string(root_utf8);
+    out.quick = quick;
+    if (root_utf8.empty()) {
+        out.exit_code = kExitInvalid;
+        out.top_code = "invalid_input";
+        out.top_message = "路径为空";
+        return out;
+    }
+
+    const auto listed = list_regular_relpaths(root_utf8, false);
+    out.exit_code = listed.exit_code;
+    out.top_code = listed.top_code;
+    out.top_message = listed.top_message;
+    out.errors = listed.errors;
+    if (listed.exit_code == kExitInvalid || listed.exit_code == kExitNotFound ||
+        listed.exit_code == kExitPermission) {
+        return out;
+    }
+
+    const auto root_path = utf8_to_path(root_utf8);
+    std::map<std::uint64_t, std::vector<std::string>> by_size;
+    for (const auto& rel : listed.paths) {
+        const auto native = root_path / utf8_to_path(rel);
+        const auto sz = regular_file_size(native);
+        if (!sz) {
+            out.errors.push_back(ManifestSkip{rel, "io_error", "无法读取大小：" + rel});
+            out.exit_code = std::max(out.exit_code, kExitNo);
+            continue;
+        }
+        by_size[*sz].push_back(rel);
+    }
+
+    std::map<std::string, std::vector<std::string>> by_hash;
+    for (const auto& [size, paths] : by_size) {
+        if (quick && paths.size() < 2) {
+            continue;
+        }
+        for (const auto& rel : paths) {
+            const auto native = root_path / utf8_to_path(rel);
+            const auto hashed = hash_file_path(path_to_utf8(native), algorithm);
+            if (!hashed.ok) {
+                const auto code = hashed.error_code.empty() ? std::string("io_error") : hashed.error_code;
+                out.errors.push_back(ManifestSkip{rel, code, hashed.error_message});
+                out.exit_code = std::max(out.exit_code, kExitNo);
+                continue;
+            }
+            by_hash[hashed.hash.value_or("")].push_back(rel);
+        }
+    }
+
+    for (auto& [hash, paths] : by_hash) {
+        if (paths.size() < 2) {
+            continue;
+        }
+        DuplicateGroup g;
+        g.hash = hash;
+        g.paths = std::move(paths);
+        out.groups.push_back(std::move(g));
+    }
+    sort_duplicate_groups(out.groups);
+    if (!out.errors.empty() && out.exit_code == kExitOk) {
+        out.exit_code = kExitNo;
+    }
+    return out;
+}
+
+}  // namespace hashx::core

@@ -1,0 +1,35 @@
+#pragma once
+
+#include "algorithm.hpp"
+#include "exit_codes.hpp"
+#include "walk.hpp"
+
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace hashx::core {
+
+struct DuplicateGroup {
+    std::string hash;
+    std::vector<std::string> paths;
+};
+
+struct DuplicatesWalk {
+    std::string root;
+    bool quick = false;
+    std::vector<DuplicateGroup> groups;
+    std::vector<ManifestSkip> errors;
+    int exit_code = kExitOk;
+    std::string top_code;
+    std::string top_message;
+};
+
+// 组按 hash 字节序；组内 paths 按 UTF-8 字节序（可单测）。
+void sort_duplicate_groups(std::vector<DuplicateGroup>& groups);
+
+// 按内容哈希聚合重复普通文件。follow 恒为 false（不跟随目录链接）。
+// quick：先按 size 分桶，同 size 才哈希。读文件是 I/O。
+DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, bool quick);
+
+}  // namespace hashx::core

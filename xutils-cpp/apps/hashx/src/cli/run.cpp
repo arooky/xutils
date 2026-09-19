@@ -143,6 +143,18 @@ int run(int argc, char** argv) {
         exit_code = report.exit_code;
     });
 
+    std::string duplicates_root;
+    bool duplicates_quick = false;
+    auto* duplicates = app.add_subcommand("duplicates", "按内容哈希聚合重复普通文件");
+    duplicates->add_option("root", duplicates_root, "根路径")->required();
+    duplicates->add_flag("--quick", duplicates_quick, "先按 size 分桶，同 size 才哈希");
+    duplicates->callback([&]() {
+        command = "duplicates";
+        auto report = exec_duplicates(opts, duplicates_root, duplicates_quick);
+        output::write_duplicates(std::cout, std::cerr, report, render_opts(opts));
+        exit_code = report.exit_code;
+    });
+
     try {
         std::vector<char*> argv_ptr;
         argv_ptr.reserve(argv_u8.size());

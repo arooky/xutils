@@ -11,6 +11,7 @@
 #endif
 
 #include <cstdlib>
+#include <cstddef>
 #include <sstream>
 
 namespace hashx::output {
@@ -254,6 +255,52 @@ void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& repo
                 err << "  " << f.error->message << '\n';
             }
         }
+    }
+}
+
+void write_duplicates(std::ostream& out, std::ostream& err, const DuplicatesReport& report, const RenderOptions& opts) {
+    if (opts.json) {
+        nlohmann::json result = nullptr;
+        if (report.exit_code != 2 && report.exit_code != 3 && report.exit_code != 4 && report.exit_code != 5) {
+            result = nlohmann::json{
+                {"algorithm", report.algorithm},
+                {"root", report.root},
+                {"quick", report.quick},
+                {"group_count", static_cast<int>(report.groups.size())},
+                {"groups", nlohmann::json::array()},
+                {"errors", nlohmann::json::array()},
+            };
+            for (const auto& g : report.groups) {
+                result["groups"].push_back({{"hash", g.hash}, {"paths", g.paths}});
+            }
+            for (const auto& e : report.errors) {
+                result["errors"].push_back({{"path", e.path}, {"code", e.code}, {"message", e.message}});
+            }
+        }
+        dump(out, envelope("duplicates", report.exit_code == 0, result, report.error));
+        return;
+    }
+    if (report.exit_code == 4 || report.exit_code == 5 || report.exit_code == 3 || report.exit_code == 2) {
+        if (report.error) {
+            err << "hashx: " << report.error->message << '\n';
+        }
+        return;
+    }
+    for (std::size_t i = 0; i < report.groups.size(); ++i) {
+        if (i > 0) {
+            out << '\n';
+        }
+        out << report.groups[i].hash << '\n';
+        for (const auto& p : report.groups[i].paths) {
+            out << p << '\n';
+        }
+    }
+    for (const auto& e : report.errors) {
+        err << "hashx: " << e.message << '\n';
+    }
+    if (!opts.quiet && opts.verbose > 0) {
+        err << "groups=" << report.groups.size() << " algorithm=" << report.algorithm << " root=" << report.root
+            << '\n';
     }
 }
 

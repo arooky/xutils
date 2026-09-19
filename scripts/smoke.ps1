@@ -2482,7 +2482,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.4\.0' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.5\.0' }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
         -CliArgs @('hash', $hashxMain) `
@@ -2633,6 +2633,40 @@ if ($needHashx) {
         }
         if (Test-Path -LiteralPath $hashxFollowTmp) {
             Remove-Item -LiteralPath $hashxFollowTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $hashxDupTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hashx-smoke-dup-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $hashxDupTmp | Out-Null
+    try {
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        $dupA = Join-Path $hashxDupTmp 'a.txt'
+        $dupB = Join-Path $hashxDupTmp 'b.txt'
+        $dupUnique = Join-Path $hashxDupTmp 'unique.bin'
+        [System.IO.File]::WriteAllText($dupA, "dup-payload`n", $utf8)
+        [System.IO.File]::WriteAllText($dupB, "dup-payload`n", $utf8)
+        [System.IO.File]::WriteAllText($dupUnique, "only-once`n", $utf8)
+
+        Invoke-Case -Name 'duplicates 两份相同内容' -Exe $Hashx -Expect 0 `
+            -CliArgs @('duplicates', $hashxDupTmp) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $r.StdOut -match 'a\.txt' -and $r.StdOut -match 'b\.txt' -and $r.StdOut -notmatch 'unique\.bin'
+            }
+
+        Invoke-Case -Name 'duplicates --quick --json 同组' -Exe $Hashx -Expect 0 `
+            -CliArgs @('duplicates', '--quick', '--json', $hashxDupTmp) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $paths = @($o.result.groups[0].paths)
+                $o.ok -eq $true -and $o.command -eq 'duplicates' -and $o.result.quick -eq $true -and
+                    $o.result.groups.Count -eq 1 -and ($paths -contains 'a.txt') -and ($paths -contains 'b.txt')
+            }
+    }
+    finally {
+        if (Test-Path -LiteralPath $hashxDupTmp) {
+            Remove-Item -LiteralPath $hashxDupTmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 }

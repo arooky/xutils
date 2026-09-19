@@ -1,6 +1,7 @@
 #include "execute.hpp"
 
 #include "core/algorithm.hpp"
+#include "core/duplicates.hpp"
 #include "core/exit_codes.hpp"
 #include "core/fsx.hpp"
 #include "core/gnu_checksum.hpp"
@@ -356,6 +357,31 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
         report.error = output::ErrorInfo{"verify_failed", "清单核对未全部通过"};
     } else {
         report.exit_code = core::kExitOk;
+    }
+    return report;
+}
+
+output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::string& root, bool quick) {
+    output::DuplicatesReport report;
+    report.algorithm = canon_algo(opts.algorithm);
+    report.root = root;
+    report.quick = quick;
+    const auto walked = core::find_duplicates(root, require_algo(opts.algorithm), quick);
+    report.exit_code = walked.exit_code;
+    report.root = walked.root;
+    report.quick = walked.quick;
+    for (const auto& g : walked.groups) {
+        report.groups.push_back(output::DuplicateGroupJson{g.hash, g.paths});
+    }
+    for (const auto& e : walked.errors) {
+        report.errors.push_back(output::ManifestSkipJson{e.path, e.code, e.message});
+    }
+    if (walked.exit_code != 0) {
+        if (!walked.top_code.empty()) {
+            report.error = output::ErrorInfo{walked.top_code, walked.top_message};
+        } else {
+            report.error = output::ErrorInfo{"partial_failure", "存在被跳过的子项"};
+        }
     }
     return report;
 }
