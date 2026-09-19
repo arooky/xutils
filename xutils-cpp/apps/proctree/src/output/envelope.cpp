@@ -119,9 +119,11 @@ nlohmann::json result_json(const QueryResult& report) {
           {"pid", opt_u32(report.query.pid)},
           {"name", opt_str(report.query.name)},
           {"ancestors", report.query.ancestors},
-          {"show", std::move(show)}}},
+          {"show", std::move(show)},
+          {"format", report.query.format}}},
         {"process_count", report.process_count},
         {"truncated", report.truncated},
+        {"dot", report.dot},
         {"roots", std::move(roots)},
     };
 }
@@ -237,15 +239,22 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         err << "process_count=" << report.process_count << " platform=" << report.platform << '\n';
     }
 
+    if (opts.quiet) {
+        for (const auto& root : report.roots) {
+            write_pids(out, root);
+        }
+        return;
+    }
+    if (opts.format == core::OutputFormat::Dot) {
+        out << report.dot;
+        return;
+    }
+
     const bool color = color_on(opts);
     const bool windows = report.platform == "windows";
     const bool verbose_path = opts.verbose > 0;
     for (const auto& root : report.roots) {
-        if (opts.quiet) {
-            write_pids(out, root);
-        } else {
-            write_tree_line(out, root, "", true, true, color, verbose_path, windows, report.query, opts.show);
-        }
+        write_tree_line(out, root, "", true, true, color, verbose_path, windows, report.query, opts.show);
     }
 }
 

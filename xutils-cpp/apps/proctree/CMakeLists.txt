@@ -1,7 +1,7 @@
 # proctree 可执行文件 + 可单测的 core/output 静态库。
-set(PROCTREE_VERSION_VALUE "0.3.0")
+set(PROCTREE_VERSION_VALUE "0.4.0")
 
-set(PROCTREE_CORE_SRCS src/core/tree.cpp src/core/show.cpp)
+set(PROCTREE_CORE_SRCS src/core/tree.cpp src/core/show.cpp src/core/dot.cpp)
 if(WIN32)
   list(APPEND PROCTREE_CORE_SRCS src/core/snapshot_win.cpp)
 else()

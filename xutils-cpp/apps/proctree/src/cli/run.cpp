@@ -4,6 +4,7 @@
 #include "help.hpp"
 #include "options.hpp"
 
+#include "core/dot.hpp"
 #include "core/exit_codes.hpp"
 #include "core/show.hpp"
 #include "output/envelope.hpp"
@@ -42,6 +43,7 @@ output::RenderOptions render_opts(const GlobalOptions& opts) {
     r.no_color = opts.no_color;
     r.verbose = opts.quiet ? 0 : opts.verbose;
     r.show = opts.show;
+    r.format = opts.format;
     return r;
 }
 
@@ -95,6 +97,8 @@ int run(int argc, char** argv) {
     app.add_flag("--ancestors", opts.ancestors, "从目标沿父进程走到森林根（须配 --pid 或 --name）");
     std::string show_spec;
     auto* show_opt = app.add_option("--show", show_spec, "人类轨追加列，逗号分隔 path,memory,user");
+    std::string format_spec;
+    auto* format_opt = app.add_option("--format", format_spec, "输出格式：dot 为 Graphviz；缺省为树");
     pid_opt->excludes(name_opt);
     name_opt->excludes(pid_opt);
     depth_opt->check(CLI::NonNegativeNumber);
@@ -144,6 +148,18 @@ int run(int argc, char** argv) {
             return core::kExitUsage;
         }
         opts.show = parsed.columns;
+    }
+    if (format_opt->count() > 0) {
+        const auto parsed = core::parse_format(format_spec);
+        if (!parsed.ok) {
+            if (opts.json) {
+                output::write_error_envelope(std::cout, "usage_error", parsed.error);
+            } else {
+                std::cerr << "proctree: " << parsed.error << '\n';
+            }
+            return core::kExitUsage;
+        }
+        opts.format = parsed.format;
     }
 
     auto report = exec_query(opts);

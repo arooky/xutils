@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/dot.hpp"
 #include "core/show.hpp"
 #include "core/tree.hpp"
 
@@ -20,6 +21,7 @@ struct QuerySpec {
     std::optional<std::string> name;
     bool ancestors = false;
     std::vector<std::string> show;
+    std::string format = "tree";
 };
 
 struct QueryResult {
@@ -27,6 +29,7 @@ struct QueryResult {
     QuerySpec query;
     int process_count = 0;
     bool truncated = false;
+    std::string dot;
     std::vector<core::TreeNode> roots;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
@@ -39,6 +42,7 @@ struct RenderOptions {
     bool no_color = false;
     int verbose = 0;
     std::vector<core::ShowColumn> show;
+    core::OutputFormat format = core::OutputFormat::Tree;
 };
 
 }  // namespace proctree::output

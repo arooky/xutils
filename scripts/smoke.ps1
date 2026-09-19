@@ -2851,7 +2851,7 @@ if ($needProctree) {
     Invoke-Case -Name '-V 输出版本' -Exe $Proctree -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
-        -Validate { param($r) $r.StdOut -match 'proctree 0\.3\.0' }
+        -Validate { param($r) $r.StdOut -match 'proctree 0\.4\.0' }
 
     Invoke-Case -Name '无参数退出 0' -Exe $Proctree -Expect 0 `
         -CliArgs @() `
@@ -2885,6 +2885,13 @@ if ($needProctree) {
         -CliArgs @('--pid', "$PID", '--show', 'path') `
         -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
         -Validate { param($r) $r.StdOut.Trim().Length -gt 0 }
+
+    Invoke-Case -Name '--pid 自身 --format dot 含 digraph' -Exe $Proctree -Expect 0 `
+        -CliArgs @('--pid', "$PID", '--format', 'dot') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r)
+            $r.StdOut -match 'digraph' -and $r.StdOut -match [regex]::Escape("$PID")
+        }
 }
 
 # ---------------------------------------------------------------- watchfile 用例

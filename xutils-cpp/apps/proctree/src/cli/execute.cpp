@@ -1,5 +1,6 @@
 #include "execute.hpp"
 
+#include "core/dot.hpp"
 #include "core/exit_codes.hpp"
 #include "core/show.hpp"
 #include "core/snapshot.hpp"
@@ -23,6 +24,7 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
         return report;
     }
     report.query.ancestors = opts.ancestors;
+    report.query.format = std::string(core::format_name(opts.format));
     for (auto col : opts.show) {
         report.query.show.emplace_back(core::show_column_name(col));
     }
@@ -53,8 +55,8 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
         return report;
     }
 
-    const bool windows_names = snap.platform == "windows";
-    const auto forest = core::build_forest(snap.processes, q, windows_names);
+    const bool windows = snap.platform == "windows";
+    const auto forest = core::build_forest(snap.processes, q, windows);
     report.warnings = forest.warnings;
 
     if (q.kind == core::QueryKind::Pid && !forest.found) {
@@ -72,6 +74,8 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     report.roots = forest.roots;
     report.process_count = forest.process_count;
     report.truncated = forest.truncated;
+    const bool verbose_path = opts.quiet ? false : opts.verbose > 0;
+    report.dot = core::format_dot(report.roots, opts.show, windows, verbose_path);
     report.exit_code = core::kExitOk;
     return report;
 }

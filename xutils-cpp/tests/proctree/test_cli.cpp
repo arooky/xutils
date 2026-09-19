@@ -284,7 +284,7 @@ nlohmann::json* find_json_pid(nlohmann::json& node, std::uint32_t pid) {
 
 }  // namespace
 
-TEST_CASE("--help 含五条示例与退出码表") {
+TEST_CASE("--help 含六条示例与退出码表") {
     const auto r = run_proctree({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -293,6 +293,7 @@ TEST_CASE("--help 含五条示例与退出码表") {
     CHECK(out.find(std::string(proctree::cli::kExampleName)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleAncestors)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleShow)) != std::string::npos);
+    CHECK(out.find(std::string(proctree::cli::kExampleDot)) != std::string::npos);
     CHECK(out.find("15 字节") != std::string::npos);
     CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
@@ -309,7 +310,7 @@ TEST_CASE("示例 2：proctree --json envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -318,6 +319,9 @@ TEST_CASE("示例 2：proctree --json envelope") {
     CHECK(j["result"]["query"]["ancestors"] == false);
     CHECK(j["result"]["query"]["show"].is_array());
     CHECK(j["result"]["query"]["show"].empty());
+    CHECK(j["result"]["query"]["format"] == "tree");
+    CHECK(j["result"]["dot"].is_string());
+    CHECK(j["result"]["dot"].get<std::string>().find("digraph") != std::string::npos);
     CHECK(j["result"]["roots"].is_array());
     CHECK(j["result"]["process_count"].get<int>() >= 1);
     REQUIRE_FALSE(j["result"]["roots"].empty());
@@ -349,23 +353,38 @@ TEST_CASE("示例 4：proctree --name proctree --ancestors") {
     CHECK(j["result"]["process_count"].get<int>() >= 1);
 }
 
-TEST_CASE("示例 5：proctree --name proctree --show path") {
-    const auto r = run_proctree({"--name", "proctree", "--show", "path"});
+TEST_CASE("示例 6：proctree --name proctree --format dot") {
+    const auto r = run_proctree({"--name", "proctree", "--format", "dot"});
     CHECK(r.exit_code == 0);
-    CHECK_FALSE(strip_cr(r.out).empty());
-    const auto js = run_proctree({"--json", "--name", "proctree", "--show", "path"});
+    const std::string out = strip_cr(r.out);
+    CHECK(out.find("digraph") != std::string::npos);
+    const auto js = run_proctree({"--json", "--name", "proctree", "--format", "dot"});
     REQUIRE(js.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(js.out));
     CHECK(j["ok"] == true);
-    REQUIRE(j["result"]["query"]["show"].is_array());
-    CHECK(j["result"]["query"]["show"].size() == 1);
-    CHECK(j["result"]["query"]["show"][0] == "path");
+    CHECK(j["result"]["query"]["format"] == "dot");
+    REQUIRE(j["result"]["dot"].is_string());
+    CHECK(j["result"]["dot"].get<std::string>().find("digraph") != std::string::npos);
+}
+
+TEST_CASE("未知 --format 退出 2") {
+    const auto r = run_proctree({"--format", "mermaid"});
+    CHECK(r.exit_code == 2);
+    const auto js = run_proctree({"--json", "--format", "json"});
+    REQUIRE(js.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["result"].is_null());
+    CHECK(run_proctree({"--format", "tree"}).exit_code == 2);
+    CHECK(run_proctree({"--format", "DOT"}).exit_code == 2);
+    CHECK(run_proctree({"--format", ""}).exit_code == 2);
 }
 
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.3.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.4.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -540,6 +559,35 @@ TEST_CASE("真实 Spawn 子进程后 --json --pid --show path,memory,user") {
         CHECK((*target)["user"].is_string());
         CHECK_FALSE((*target)["user"].get<std::string>().empty());
     }
+}
+
+TEST_CASE("真实 Spawn 子进程后 --format dot 与 JSON 同源") {
+    ScopedChild child;
+    REQUIRE(spawn_sleeper(child));
+#ifdef _WIN32
+    const std::uint32_t pid = child.pid;
+#else
+    const std::uint32_t pid = static_cast<std::uint32_t>(child.pid);
+#endif
+    const std::string pid_s = std::to_string(pid);
+    const auto human = run_proctree({"--pid", pid_s, "--format", "dot"});
+    REQUIRE(human.exit_code == 0);
+    const std::string human_dot = strip_cr(human.out);
+    CHECK(human_dot.find("digraph") != std::string::npos);
+    CHECK(human_dot.find(pid_s) != std::string::npos);
+
+    const auto js = run_proctree({"--json", "--pid", pid_s, "--format", "dot"});
+    REQUIRE(js.exit_code == 0);
+    auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["query"]["format"] == "dot");
+    REQUIRE(j["result"]["dot"].is_string());
+    CHECK(strip_cr(j["result"]["dot"].get<std::string>()) == human_dot);
+    CHECK(json_contains_pid(j["result"]["roots"][0], pid));
+
+    const auto shown = run_proctree({"--pid", pid_s, "--format", "dot", "--show", "path"});
+    REQUIRE(shown.exit_code == 0);
+    CHECK(strip_cr(shown.out).find("digraph") != std::string::npos);
 }
 
 TEST_CASE("退出码 5 快照失败无法构造则 skip" * doctest::skip(true)) {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/dot.hpp"
 #include "core/show.hpp"
 
 #include <cstdint>
@@ -19,6 +20,7 @@ struct GlobalOptions {
     std::optional<int> depth;
     bool ancestors = false;
     std::vector<core::ShowColumn> show;
+    core::OutputFormat format = core::OutputFormat::Tree;
 };
 
 #ifdef _WIN32
