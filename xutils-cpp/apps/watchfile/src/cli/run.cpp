@@ -120,6 +120,7 @@ int run(int argc, char** argv) {
     app.add_flag("--once", opts.once, "第一批事件后退出");
     app.add_flag("--recursive", opts.recursive, "目录目标监视子树（新建子目录补 watch）");
     app.add_option("--exclude", opts.exclude, "排除匹配 glob 的事件（可重复）");
+    app.add_flag("--initial", opts.initial, "进入监视循环前立刻执行一次 --then");
     app.add_flag("--then", opts.then_flag, "变化后执行 -- 后的命令");
 
     std::string debounce_s = "300ms";
@@ -160,6 +161,10 @@ int run(int argc, char** argv) {
     }
     if (!opts.then_flag && !then_args.empty()) {
         fail_usage(opts.json, "多余的命令参数；需要 --then -- <command>");
+        return core::kExitUsage;
+    }
+    if (opts.initial && !opts.then_flag) {
+        fail_usage(opts.json, "--initial 需要 --then");
         return core::kExitUsage;
     }
     opts.then_cmd = std::move(then_args);

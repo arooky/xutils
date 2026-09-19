@@ -14,6 +14,7 @@
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <string>
 #include <system_error>
 
 #ifdef _WIN32
@@ -72,6 +73,28 @@ void emit_fail(const output::RenderOptions& render, std::string_view code, std::
     }
 }
 
+// 跑一次 --then。dry-run 只写 stderr。返回 >=0 表示应退出（找不到命令）；
+// 成功 spawn 时写入 then_exit。dry-run 或未 spawn 时 then_exit 保持原值。
+int invoke_then(const GlobalOptions& opts, const output::RenderOptions& render, std::optional<int>& then_exit) {
+    if (opts.dry_run) {
+        if (!opts.quiet) {
+            std::cerr << "watchfile: would run: " << core::format_command(opts.then_cmd) << '\n';
+        }
+        return -1;
+    }
+    const auto sr = core::run_command(opts.then_cmd);
+    if (sr.not_found) {
+        emit_fail(render, "command_not_found", sr.error.empty() ? "找不到命令" : sr.error);
+        return core::kExitNotFound;
+    }
+    if (!sr.started) {
+        emit_fail(render, "command_not_found", sr.error.empty() ? "无法启动命令" : sr.error);
+        return core::kExitNotFound;
+    }
+    then_exit = sr.exit_code;
+    return -1;
+}
+
 int flush_group(std::vector<core::TimedEvent>& pending, const GlobalOptions& opts, const output::RenderOptions& render,
                 const std::string& backend) {
     if (pending.empty()) {
@@ -89,23 +112,15 @@ int flush_group(std::vector<core::TimedEvent>& pending, const GlobalOptions& opt
     ev.backend = backend;
 
     if (opts.then_flag) {
-        if (opts.dry_run) {
-            if (!opts.quiet) {
-                std::cerr << "watchfile: would run: " << core::format_command(opts.then_cmd) << '\n';
-            }
-        } else {
-            const auto sr = core::run_command(opts.then_cmd);
-            if (sr.not_found) {
-                emit_fail(render, "command_not_found", sr.error.empty() ? "找不到命令" : sr.error);
-                return core::kExitNotFound;
-            }
-            if (!sr.started) {
-                emit_fail(render, "command_not_found", sr.error.empty() ? "无法启动命令" : sr.error);
-                return core::kExitNotFound;
-            }
-            ev.then_exit_code = sr.exit_code;
+        std::optional<int> code;
+        const int rc = invoke_then(opts, render, code);
+        if (rc >= 0) {
+            return rc;
+        }
+        if (code) {
+            ev.then_exit_code = *code;
             output::write_event(std::cout, std::cerr, ev, render);
-            if (opts.once && sr.exit_code != 0) {
+            if (opts.once && *code != 0) {
                 return core::kExitNo;
             }
             if (opts.once) {
@@ -190,6 +205,20 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     clock::time_point pending_last = start;
     const std::string backend = opened.watcher->backend();
     const bool no_debounce = opts.debounce.count() <= 0;
+
+    if (opts.initial) {
+        std::optional<int> code;
+        const int rc = invoke_then(opts, render, code);
+        if (rc >= 0) {
+            g_watcher.store(nullptr);
+            return rc;
+        }
+        if (opts.once && code && *code != 0) {
+            emit_fail(render, "then_failed", "--then 命令退出码 " + std::to_string(*code));
+            g_watcher.store(nullptr);
+            return core::kExitNo;
+        }
+    }
 
     while (true) {
         if (g_stop.load()) {

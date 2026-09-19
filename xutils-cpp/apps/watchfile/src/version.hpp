@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef WATCHFILE_VERSION
-#define WATCHFILE_VERSION "0.3.0"
+#define WATCHFILE_VERSION "0.4.0"
 #endif
 
 namespace watchfile {

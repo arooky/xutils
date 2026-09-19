@@ -429,7 +429,7 @@ bool process_alive(const Running& p) {
 
 }  // namespace
 
-TEST_CASE("--help 含五条示例与退出码表") {
+TEST_CASE("--help 含六条示例与退出码表") {
     const auto r = run_watchfile({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -438,6 +438,7 @@ TEST_CASE("--help 含五条示例与退出码表") {
     CHECK(out.find(std::string(watchfile::cli::kExampleMissing)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleRecursive)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleExclude)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExampleInitial)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
 }
 
@@ -454,7 +455,7 @@ TEST_CASE("示例 2：JSON 超时 envelope") {
     REQUIRE(r.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     CHECK(j["command"] == "watchfile");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -486,10 +487,23 @@ TEST_CASE("示例 5：--exclude 空闲超时退出 124") {
     CHECK(strip_cr(r.out).empty());
 }
 
+TEST_CASE("示例 6：--initial 无 --then 退出 2") {
+    const auto dir = make_temp_dir();
+    const auto r = run_watchfile({".", "--initial", "--once", "--timeout", "200ms"}, dir);
+    CHECK(r.exit_code == 2);
+    CHECK(strip_cr(r.out).empty());
+    const auto js = run_watchfile({"--json", ".", "--initial", "--once", "--timeout", "200ms"}, dir);
+    REQUIRE(js.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["result"].is_null());
+}
+
 TEST_CASE("-V 输出版本") {
     const auto r = run_watchfile({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("watchfile 0.3.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("watchfile 0.4.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -554,7 +568,7 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
 #ifdef _WIN32
     CHECK(j["result"]["backend"] == "read_directory_changes");
 #else
@@ -645,10 +659,63 @@ TEST_CASE("--exclude *.tmp 丢掉噪声后看到 keep.txt") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.3.0");
+    CHECK(j["version"] == "0.4.0");
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("keep.txt") != std::string::npos);
     CHECK(p.find(".tmp") == std::string::npos);
+}
+#endif
+
+#if defined(_WIN32) || defined(__linux__)
+TEST_CASE("--once --timeout --initial --then 合法命令后超时 124") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+#ifdef _WIN32
+    const auto r = run_watchfile(
+        {dir_s, "--once", "--timeout", "200ms", "--initial", "--then", "--", "cmd.exe", "/c", "exit", "0"}, dir);
+#else
+    const auto r = run_watchfile(
+        {dir_s, "--once", "--timeout", "200ms", "--initial", "--then", "--", "/bin/true"}, dir);
+#endif
+    CHECK(r.exit_code == 124);
+}
+
+TEST_CASE("--initial --then 找不到命令立即退出 4") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    const auto r = run_watchfile(
+        {dir_s, "--json", "--once", "--timeout", "8s", "--initial", "--then", "--", "no-such-watchfile-cmd-xyz"}, dir);
+    REQUIRE(r.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "command_not_found");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("无 --initial 时 --then 找不到命令空闲超时仍 124") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    const auto r = run_watchfile(
+        {dir_s, "--once", "--timeout", "200ms", "--then", "--", "no-such-watchfile-cmd-xyz"}, dir);
+    CHECK(r.exit_code == 124);
+}
+
+TEST_CASE("--once --initial --then 非 0 退出 1 且 result 为 null") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+#ifdef _WIN32
+    const auto r = run_watchfile({dir_s, "--json", "--once", "--timeout", "8s", "--initial", "--then", "--", "cmd.exe",
+                                  "/c", "exit", "1"},
+                                 dir);
+#else
+    const auto r =
+        run_watchfile({dir_s, "--json", "--once", "--timeout", "8s", "--initial", "--then", "--", "/bin/false"}, dir);
+#endif
+    REQUIRE(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "then_failed");
+    CHECK(j["result"].is_null());
 }
 #endif
 

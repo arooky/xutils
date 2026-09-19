@@ -16,6 +16,7 @@ struct GlobalOptions {
     bool once = false;
     bool recursive = false;
     bool then_flag = false;
+    bool initial = false;
     std::string path;
     std::chrono::milliseconds debounce{300};
     std::optional<std::chrono::milliseconds> timeout;

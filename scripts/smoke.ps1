@@ -2808,7 +2808,7 @@ if ($needWatchfile) {
     Invoke-Case -Name '-V 输出版本' -Exe $Watchfile -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason `
-        -Validate { param($r) $r.StdOut -match 'watchfile 0\.3\.0' }
+        -Validate { param($r) $r.StdOut -match 'watchfile 0\.4\.0' }
 
     Invoke-Case -Name '缺失路径退出 4' -Exe $Watchfile -Expect 4 `
         -CliArgs @('no-such-watchfile-path') `
@@ -2946,6 +2946,10 @@ if ($needWatchfile) {
             Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+
+    Invoke-Case -Name '--initial --then 启动即跑后空闲 124' -Exe $Watchfile -Expect 124 `
+        -CliArgs @($watchfileReadme, '--once', '--timeout', '200ms', '--initial', '--then', '--', 'cmd.exe', '/c', 'exit', '0') `
+        -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
 }
 
 # ---------------------------------------------------------------- pidofx 用例
