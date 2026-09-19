@@ -152,6 +152,34 @@ output::QueryResult exec_pid(const GlobalOptions& opts) {
     return report;
 }
 
+output::QueryResult exec_service(const GlobalOptions& opts) {
+    output::QueryResult report;
+    report.kind = output::QueryKind::Service;
+    report.command = "service";
+    report.service = opts.service_text;
+
+    const auto parsed = core::parse_service_name(opts.service_text);
+    if (!parsed.ok) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
+        return report;
+    }
+
+    const auto snap = core::take_service_snapshot(parsed.name);
+    report.platform = snap.platform;
+    report.service = snap.service.empty() ? parsed.name : snap.service;
+    if (!snap.ok) {
+        report.exit_code = snap.exit_code;
+        report.error = output::ErrorInfo{snap.error_code, snap.error_message};
+        return report;
+    }
+
+    report.pid = snap.pid;
+    report.process_name = snap.name;
+    report.exit_code = core::kExitOk;
+    return report;
+}
+
 }  // namespace
 
 output::QueryResult exec_dll(const GlobalOptions& opts) {
@@ -212,6 +240,9 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     }
     if (opts.mode == QueryMode::Pid) {
         return exec_pid(opts);
+    }
+    if (opts.mode == QueryMode::Service) {
+        return exec_service(opts);
     }
     return exec_port(opts);
 }

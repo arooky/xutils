@@ -114,6 +114,13 @@ int run(int argc, char** argv) {
         opts.command = "pid";
     });
 
+    auto* service_cmd = app.add_subcommand("service", "查询指定服务对应的进程");
+    service_cmd->add_option("name", opts.service_text, "服务名")->required();
+    service_cmd->callback([&]() {
+        opts.mode = QueryMode::Service;
+        opts.command = "service";
+    });
+
     try {
         std::vector<char*> argv_ptr;
         argv_ptr.reserve(argv_u8.size());

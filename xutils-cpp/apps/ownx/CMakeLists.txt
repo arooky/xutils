@@ -1,5 +1,5 @@
 # ownx 可执行文件 + 可单测的 core/output 静态库。
-set(OWNX_VERSION_VALUE "0.4.0")
+set(OWNX_VERSION_VALUE "0.5.0")
 
 set(OWNX_CORE_SRCS src/core/parse.cpp)
 if(WIN32)
@@ -12,7 +12,7 @@ add_library(ownx_core STATIC ${OWNX_CORE_SRCS})
 target_include_directories(ownx_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(ownx_core PUBLIC OWNX_VERSION="${OWNX_VERSION_VALUE}")
 if(WIN32)
-  target_link_libraries(ownx_core PUBLIC iphlpapi ws2_32 Rstrtmgr psapi)
+  target_link_libraries(ownx_core PUBLIC iphlpapi ws2_32 Rstrtmgr psapi Advapi32)
 endif()
 
 add_library(ownx_output STATIC

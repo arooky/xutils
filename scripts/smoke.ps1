@@ -3118,7 +3118,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.4\.0' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.5\.0' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -3276,6 +3276,70 @@ if ($needOwnx) {
         Invoke-Case -Name 'dll 自身模块退出 0' -Exe $Ownx -Expect 0 `
             -CliArgs @('--json', 'dll', 'ownx.exe') `
             -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+    }
+
+    if ($IsWindows) {
+        Invoke-Case -Name 'service 不存在退出 4' -Exe $Ownx -Expect 4 `
+            -CliArgs @('service', '__ownx_no_such_service__') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+
+        Invoke-Case -Name 'service JSON 不存在' -Exe $Ownx -Expect 4 `
+            -CliArgs @('--json', 'service', '__ownx_no_such_service__') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.command -eq 'service' -and $o.error.code -eq 'not_found'
+            }
+
+        $ownxSvc = $null
+        if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
+            foreach ($n in @('EventLog', 'RpcSs')) {
+                $svc = Get-Service -Name $n -ErrorAction SilentlyContinue
+                if ($svc -and $svc.Status -eq 'Running') {
+                    $ownxSvc = $n
+                    break
+                }
+            }
+        }
+        if ($ownxSvc) {
+            Invoke-Case -Name 'service 本机常见服务退出 0' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--json', 'service', $ownxSvc) `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $true -and $o.command -eq 'service' -and
+                        $o.result.service -eq $ownxSvc -and $o.result.pid -ne 0 -and
+                        ($null -eq $o.result.PSObject.Properties['holders']) -and
+                        ($null -eq $o.result.PSObject.Properties['listeners'])
+                }
+        }
+        else {
+            Invoke-Case -Name 'service 本机常见服务退出 0' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--json', 'service', 'EventLog') `
+                -RequiresPath '__ownx_no_running_service__' `
+                -SkipReason '本机 EventLog/RpcSs 未运行或不存在，service 成功路径 skip'
+        }
+    }
+    else {
+        Invoke-Case -Name 'service 不存在退出 4' -Exe $Ownx -Expect 3 `
+            -CliArgs @('service', '__ownx_no_such_service__') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+
+        Invoke-Case -Name 'service JSON 不存在' -Exe $Ownx -Expect 3 `
+            -CliArgs @('--json', 'service', '__ownx_no_such_service__') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.command -eq 'service' -and $o.error.code -eq 'unsupported_platform'
+            }
+
+        Invoke-Case -Name 'service 本机常见服务退出 0' -Exe $Ownx -Expect 3 `
+            -CliArgs @('--json', 'service', 'EventLog') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.command -eq 'service' -and $o.error.code -eq 'unsupported_platform'
+            }
     }
 }
 

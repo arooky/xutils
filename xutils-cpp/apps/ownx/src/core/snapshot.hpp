@@ -49,6 +49,17 @@ struct PidSnapshot {
     int exit_code = 0;
 };
 
+struct ServiceSnapshot {
+    bool ok = false;
+    std::string platform;
+    std::string service;
+    std::uint32_t pid = 0;
+    std::string name;
+    std::string error_code;
+    std::string error_message;
+    int exit_code = 0;
+};
+
 // 读本机 TCP 监听表（I/O）。listeners 仅为该 port 的 LISTEN 行。
 Snapshot take_snapshot(std::uint16_t port);
 
@@ -60,5 +71,8 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
 
 // 读该 PID 的 TCP LISTEN 行（I/O）。进程不在快照 → exit 4；快照失败 / 读表失败 → 5。
 PidSnapshot take_pid_snapshot(std::uint32_t pid);
+
+// 读该服务的宿主 PID（I/O）。Windows SCM 只读；Linux / 其它平台 → exit 3。
+ServiceSnapshot take_service_snapshot(std::string_view service_name);
 
 }  // namespace ownx::core

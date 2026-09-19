@@ -13,6 +13,7 @@ using ownx::core::parse_module_name;
 using ownx::core::parse_pid;
 using ownx::core::parse_port;
 using ownx::core::parse_proc_net_tcp_line;
+using ownx::core::parse_service_name;
 using ownx::core::sort_and_unique;
 using ownx::core::sort_and_unique_holders;
 using ownx::core::sort_and_unique_pid_listeners;
@@ -145,6 +146,19 @@ TEST_CASE("parse_pid 非法 PID") {
     CHECK_FALSE(parse_pid("1 ").ok);
     CHECK(parse_pid("0").error_code == "invalid_input");
     CHECK(parse_pid("abc").error_code == "invalid_input");
+}
+
+TEST_CASE("parse_service_name 合法与空名") {
+    const auto a = parse_service_name("EventLog");
+    CHECK(a.ok);
+    CHECK(a.name == "EventLog");
+    const auto b = parse_service_name("RpcSs");
+    CHECK(b.ok);
+    CHECK(b.name == "RpcSs");
+    CHECK_FALSE(parse_service_name("").ok);
+    CHECK_FALSE(parse_service_name("   ").ok);
+    CHECK(parse_service_name("").error_code == "invalid_input");
+    CHECK(parse_service_name("   ").error_code == "invalid_input");
 }
 
 TEST_CASE("sort_and_unique_pid_listeners 按 port family address") {

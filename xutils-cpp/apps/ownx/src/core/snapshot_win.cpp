@@ -15,6 +15,7 @@
 #include <windows.h>
 #include <psapi.h>
 #include <RestartManager.h>
+#include <winsvc.h>
 
 #include <atomic>
 #include <chrono>
@@ -533,6 +534,66 @@ PidSnapshot take_pid_snapshot(std::uint32_t pid) {
 
     WSACleanup();
     sort_and_unique_pid_listeners(s.listeners);
+    s.ok = true;
+    return s;
+}
+
+ServiceSnapshot take_service_snapshot(std::string_view service_name) {
+    ServiceSnapshot s;
+    s.platform = "windows";
+    s.service = std::string(service_name);
+
+    const std::wstring wname = utf8_to_wide(s.service);
+    const SC_HANDLE scm = OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT);
+    if (scm == nullptr) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取服务信息";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    const SC_HANDLE svc = OpenServiceW(scm, wname.c_str(), SERVICE_QUERY_STATUS);
+    if (svc == nullptr) {
+        const DWORD err = GetLastError();
+        CloseServiceHandle(scm);
+        if (err == ERROR_SERVICE_DOES_NOT_EXIST) {
+            s.error_code = "not_found";
+            s.error_message = "找不到服务 " + s.service;
+            s.exit_code = kExitNotFound;
+            return s;
+        }
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取服务信息";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    SERVICE_STATUS_PROCESS ssp{};
+    DWORD bytes = 0;
+    const BOOL queried =
+        QueryServiceStatusEx(svc, SC_STATUS_PROCESS_INFO, reinterpret_cast<LPBYTE>(&ssp),
+                             sizeof(ssp), &bytes);
+    CloseServiceHandle(svc);
+    CloseServiceHandle(scm);
+    if (!queried) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取服务信息";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    if (ssp.dwProcessId == 0) {
+        s.error_code = "not_running";
+        s.error_message = "服务 " + s.service + " 未运行";
+        s.exit_code = kExitNo;
+        return s;
+    }
+
+    s.pid = ssp.dwProcessId;
+    bool snap_ok = false;
+    std::string name;
+    lookup_process(s.pid, name, snap_ok);
+    s.name = std::move(name);
     s.ok = true;
     return s;
 }

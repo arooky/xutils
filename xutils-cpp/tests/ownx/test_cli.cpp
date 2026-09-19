@@ -23,6 +23,7 @@
 #include <ws2tcpip.h>
 #include <windows.h>
 #include <tlhelp32.h>
+#include <winsvc.h>
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -357,9 +358,63 @@ std::uint32_t unused_pid() {
     return 4294967294u;
 }
 
+#ifdef _WIN32
+std::string wide_to_utf8(std::wstring_view w) {
+    if (w.empty()) {
+        return {};
+    }
+    const int needed =
+        WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    if (needed <= 0) {
+        return {};
+    }
+    std::string out(static_cast<std::size_t>(needed), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), out.data(), needed, nullptr, nullptr);
+    return out;
+}
+
+std::string find_stopped_service() {
+    const SC_HANDLE scm =
+        OpenSCManagerW(nullptr, nullptr, SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE);
+    if (scm == nullptr) {
+        return {};
+    }
+    DWORD bytes = 0;
+    DWORD count = 0;
+    DWORD resume = 0;
+    EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_INACTIVE, nullptr, 0, &bytes,
+                          &count, &resume, nullptr);
+    if (bytes == 0) {
+        CloseServiceHandle(scm);
+        return {};
+    }
+    std::vector<unsigned char> buf(bytes);
+    resume = 0;
+    if (!EnumServicesStatusExW(scm, SC_ENUM_PROCESS_INFO, SERVICE_WIN32, SERVICE_INACTIVE, buf.data(),
+                               static_cast<DWORD>(buf.size()), &bytes, &count, &resume, nullptr)) {
+        CloseServiceHandle(scm);
+        return {};
+    }
+    const auto* infos = reinterpret_cast<const ENUM_SERVICE_STATUS_PROCESSW*>(buf.data());
+    for (DWORD i = 0; i < count; ++i) {
+        if (infos[i].ServiceStatusProcess.dwProcessId != 0) {
+            continue;
+        }
+        if (infos[i].lpServiceName == nullptr || infos[i].lpServiceName[0] == L'\0') {
+            continue;
+        }
+        std::string name = wide_to_utf8(infos[i].lpServiceName);
+        CloseServiceHandle(scm);
+        return name;
+    }
+    CloseServiceHandle(scm);
+    return {};
+}
+#endif
+
 }  // namespace
 
-TEST_CASE("--help 含八条示例与退出码表") {
+TEST_CASE("--help 含十条示例与退出码表") {
     const auto r = run_ownx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -371,6 +426,8 @@ TEST_CASE("--help 含八条示例与退出码表") {
     CHECK(out.find(std::string(ownx::cli::kExampleDllJson)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExamplePid)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExamplePidJson)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleService)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleServiceJson)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
     CHECK(out.find("portcheck") != std::string::npos);
 }
@@ -390,7 +447,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
     const auto r = run_ownx({"--json", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["command"] == "ownx");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -406,7 +463,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_ownx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("ownx 0.4.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("ownx 0.5.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -499,7 +556,7 @@ TEST_CASE("ownx --json file 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["command"] == "file");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -610,7 +667,7 @@ TEST_CASE("示例 6：ownx --json dll 无人加载 envelope") {
     REQUIRE(r.exit_code == 1);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["command"] == "dll");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "no_holder");
@@ -680,7 +737,7 @@ TEST_CASE("示例 8：ownx --json pid 0 envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["command"] == "pid");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
@@ -724,7 +781,7 @@ TEST_CASE("本机 bind 后 ownx pid 自身退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "pid");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -770,8 +827,117 @@ TEST_CASE("ownx pid 当前进程零监听退出 1 或有监听成功") {
     }
 }
 
+TEST_CASE("ownx service 空名退出 3") {
+    const auto r = run_ownx({"--json", "service", ""});
+    REQUIRE(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "service");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_input");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx service 缺参与多余参数退出 2") {
+    CHECK(run_ownx({"service"}).exit_code == 2);
+    CHECK(run_ownx({"service", "a", "b"}).exit_code == 2);
+}
+
+#ifdef _WIN32
+TEST_CASE("示例 9：ownx service 不存在") {
+    const auto r = run_ownx({"service", "__ownx_no_such_service__"});
+    REQUIRE(r.exit_code == 4);
+    CHECK(strip_cr(r.out).empty());
+    CHECK(strip_cr(r.err).find("找不到服务 __ownx_no_such_service__") != std::string::npos);
+}
+
+TEST_CASE("示例 10：ownx --json service 不存在 envelope") {
+    const auto r = run_ownx({"--json", "service", "__ownx_no_such_service__"});
+    REQUIRE(r.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "ownx");
+    CHECK(j["version"] == "0.5.0");
+    CHECK(j["command"] == "service");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "not_found");
+    CHECK(j["error"]["code"] != "not_running");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx service 本机常见服务退出 0") {
+    bool hit = false;
+    for (const char* name : {"EventLog", "RpcSs"}) {
+        const auto r = run_ownx({"--json", "service", name});
+        if (r.exit_code != 0) {
+            continue;
+        }
+        hit = true;
+        const auto j = nlohmann::json::parse(strip_cr(r.out));
+        CHECK(j["ok"] == true);
+        CHECK(j["command"] == "service");
+        CHECK(j["version"] == "0.5.0");
+        CHECK(j["result"]["platform"] == "windows");
+        CHECK(j["result"]["service"] == name);
+        CHECK(j["result"]["pid"].get<std::uint32_t>() != 0);
+        CHECK(j["result"]["name"].is_string());
+        CHECK_FALSE(j["result"].contains("holders"));
+        CHECK_FALSE(j["result"].contains("listeners"));
+        CHECK_FALSE(j["result"].contains("path"));
+        CHECK_FALSE(j["result"].contains("module"));
+        CHECK_FALSE(j["result"].contains("port"));
+        break;
+    }
+    REQUIRE(hit);
+}
+
+TEST_CASE("ownx service 已停止退出 1 或 skip") {
+    const auto name = find_stopped_service();
+    if (name.empty()) {
+        // 本机没有已停止且 dwProcessId==0 的 Win32 服务，无法覆盖 not_running。
+        MESSAGE("skip not_running：本机没有已停止且无 PID 的 Win32 服务");
+        return;
+    }
+    const auto r = run_ownx({"--json", "service", name});
+    REQUIRE(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "service");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "not_running");
+    CHECK(j["error"]["code"] != "no_listener");
+    CHECK(j["error"]["code"] != "no_holder");
+    CHECK(j["result"].is_null());
+}
+#else
+TEST_CASE("示例 9：Linux ownx service 退出 3") {
+    const auto r = run_ownx({"service", "__ownx_no_such_service__"});
+    REQUIRE(r.exit_code == 3);
+    CHECK(strip_cr(r.out).empty());
+    CHECK(strip_cr(r.err).find("ownx service 仅支持 Windows") != std::string::npos);
+}
+
+TEST_CASE("示例 10：Linux ownx --json service envelope") {
+    const auto r = run_ownx({"--json", "service", "__ownx_no_such_service__"});
+    REQUIRE(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "ownx");
+    CHECK(j["version"] == "0.5.0");
+    CHECK(j["command"] == "service");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "unsupported_platform");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx service EventLog Linux 退出 3 不假装读 /proc") {
+    const auto r = run_ownx({"--json", "service", "EventLog"});
+    REQUIRE(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "service");
+    CHECK(j["error"]["code"] == "unsupported_platform");
+    CHECK(j["result"].is_null());
+}
+#endif
+
 TEST_CASE("权限不足退出 5 无法构造则 skip" * doctest::skip(true)) {
-    // Windows 下个别 PID OpenProcess 失败会跳过；进程快照与 GetExtendedTcpTable
-    // 对本机管理员会话通常成功，无法稳定把查询打成退出码 5。
+    // Windows 下个别 PID OpenProcess 失败会跳过；进程快照、GetExtendedTcpTable
+    // 与 SCM 对本机管理员会话通常成功，无法稳定把查询打成退出码 5。
     CHECK(false);
 }

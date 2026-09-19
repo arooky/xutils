@@ -73,6 +73,9 @@ const char* json_command_cstr(std::string_view command) {
     if (command == "pid") {
         return "pid";
     }
+    if (command == "service") {
+        return "service";
+    }
     return "ownx";
 }
 
@@ -122,6 +125,14 @@ nlohmann::json result_json(const QueryResult& report) {
             {"listeners", std::move(listeners)},
         };
     }
+    if (report.kind == QueryKind::Service) {
+        return nlohmann::json{
+            {"platform", report.platform},
+            {"service", report.service},
+            {"pid", report.pid},
+            {"name", report.process_name},
+        };
+    }
 
     nlohmann::json listeners = nlohmann::json::array();
     for (const auto& l : report.listeners) {
@@ -169,6 +180,8 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     if (!opts.quiet && opts.verbose > 1) {
         if (report.kind == QueryKind::File || report.kind == QueryKind::Dll) {
             err << "holder_count=" << report.holder_count << " platform=" << report.platform << '\n';
+        } else if (report.kind == QueryKind::Service) {
+            err << "pid=" << report.pid << " platform=" << report.platform << '\n';
         } else {
             err << "listener_count=" << report.listener_count << " platform=" << report.platform << '\n';
         }
@@ -220,6 +233,10 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         for (const auto& h : report.holders) {
             write_row(h.pid, h.name, {});
         }
+        return;
+    }
+    if (report.kind == QueryKind::Service) {
+        write_row(report.pid, report.process_name, {});
         return;
     }
     for (const auto& l : report.listeners) {

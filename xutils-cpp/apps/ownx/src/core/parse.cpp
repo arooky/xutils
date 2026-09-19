@@ -127,6 +127,18 @@ ParseModuleResult parse_module_name(std::string_view text) {
     return r;
 }
 
+ParseServiceResult parse_service_name(std::string_view text) {
+    ParseServiceResult r;
+    if (is_blank(text)) {
+        r.error_code = "invalid_input";
+        r.error_message = "服务名不能为空";
+        return r;
+    }
+    r.ok = true;
+    r.name = std::string(text);
+    return r;
+}
+
 ParsePidResult parse_pid(std::string_view text) {
     ParsePidResult r;
     if (!is_all_digits(text)) {

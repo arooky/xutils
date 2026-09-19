@@ -203,7 +203,7 @@ Snapshot take_snapshot(std::uint16_t port) {
     (void)port;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.4 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.5 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
@@ -295,7 +295,7 @@ FileSnapshot take_file_snapshot(std::string_view path) {
     (void)path;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.4 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.5 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
@@ -399,7 +399,7 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
     (void)basename;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.4 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.5 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
@@ -469,10 +469,25 @@ PidSnapshot take_pid_snapshot(std::uint32_t pid) {
 #else
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.4 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.5 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
+}
+
+ServiceSnapshot take_service_snapshot(std::string_view service_name) {
+    ServiceSnapshot s;
+    s.service = std::string(service_name);
+#if defined(__linux__)
+    s.platform = "linux";
+#else
+    s.platform = "unknown";
+#endif
+    // 本版不做 systemd / launchd：不读 /proc，不调用 systemctl。
+    s.error_code = "unsupported_platform";
+    s.error_message = "ownx service 仅支持 Windows";
+    s.exit_code = kExitInvalid;
+    return s;
 }
 
 }  // namespace ownx::core
