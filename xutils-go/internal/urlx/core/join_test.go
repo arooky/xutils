@@ -95,3 +95,13 @@ func TestJoinEmptyRef(t *testing.T) {
 		t.Fatalf("message=%q", out.Err.Message)
 	}
 }
+
+func TestJoinChineseHostToALabel(t *testing.T) {
+	out := Join("https://例子.com/api/", "../users")
+	if out.ExitCode != ExitOK || out.Join == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if out.Join.Resolved != "https://xn--fsqu00a.com/users" {
+		t.Fatalf("resolved=%q", out.Join.Resolved)
+	}
+}

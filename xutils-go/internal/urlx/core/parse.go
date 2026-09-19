@@ -2,9 +2,12 @@ package core
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"strings"
 	"unicode"
+
+	"golang.org/x/net/idna"
 )
 
 // parseLiteral 按 §2.2 词法规则解析一条 URI。失败时 input 仍是 trim 后的原文（空串除外）。
@@ -26,7 +29,40 @@ func parseLiteral(raw string) (u *url.URL, input string, err *Error) {
 			Message: fmt.Sprintf("%s: 无法解析为 URL/URI", input),
 		}
 	}
+	if idnaErr := applyIDNA(u); idnaErr != nil {
+		return nil, input, idnaErr
+	}
 	return u, input, nil
+}
+
+// applyIDNA 把非 ASCII 注册名写成 A-label。ASCII / punycode / IP 原样保留。纯函数，不查网。
+func applyIDNA(u *url.URL) *Error {
+	host := u.Hostname()
+	if host == "" || net.ParseIP(host) != nil || isASCII(host) {
+		return nil
+	}
+	ascii, err := idna.Lookup.ToASCII(host)
+	if err != nil || ascii == "" {
+		return &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("%s: 非法 IDNA 主机名", host),
+		}
+	}
+	if port := u.Port(); port != "" {
+		u.Host = ascii + ":" + port
+	} else {
+		u.Host = ascii
+	}
+	return nil
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] > 127 {
+			return false
+		}
+	}
+	return true
 }
 
 // Parse 把用户字面量拆成 ParseReport。失败返回 invalid_input。

@@ -9,7 +9,7 @@ import (
 	"github.com/xutils/xutils-go/internal/urlx/output"
 )
 
-// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.7 / conventions §6）。
+// TestExampleContract 覆盖 --help 六条示例（设计文档 §2.7 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_https_components", func(t *testing.T) {
 		out, errb, exit := runCLI("https://user@example.com:8443/api?a=1#result")
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.4.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.5.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -85,6 +85,24 @@ func TestExampleContract(t *testing.T) {
 		want := "https://example.com/search?q=xutils"
 		if strings.TrimSpace(out) != want {
 			t.Fatalf("stdout=%q 期望 %q", out, want)
+		}
+	})
+
+	t.Run("example6_chinese_idn", func(t *testing.T) {
+		out, errb, exit := runCLI("--json", "https://例子.com/")
+		if exit != core.ExitOK {
+			t.Fatalf("退出码 = %d out=%q err=%q", exit, out, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.5.0" || !env.OK {
+			t.Errorf("envelope 头部：%+v", env)
+		}
+		r := parseResult(t, env)
+		if r.Host != "xn--fsqu00a.com" || r.Normalized != "https://xn--fsqu00a.com/" {
+			t.Fatalf("result=%+v", r)
 		}
 	})
 }

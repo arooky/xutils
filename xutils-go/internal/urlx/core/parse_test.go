@@ -198,3 +198,66 @@ func TestParseBadPercentKeepsRaw(t *testing.T) {
 		t.Fatalf("query=%+v", out.Report.Query)
 	}
 }
+
+func TestParseChineseHostToALabel(t *testing.T) {
+	out := Parse("https://例子.com/")
+	if out.ExitCode != ExitOK || out.Report == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if out.Report.Host != "xn--fsqu00a.com" {
+		t.Errorf("host=%q", out.Report.Host)
+	}
+	if out.Report.HostPort != "xn--fsqu00a.com" {
+		t.Errorf("host_port=%q", out.Report.HostPort)
+	}
+	if out.Report.Normalized != "https://xn--fsqu00a.com/" {
+		t.Errorf("normalized=%q", out.Report.Normalized)
+	}
+	if out.Report.Input != "https://例子.com/" {
+		t.Errorf("input 应保留原文：%q", out.Report.Input)
+	}
+}
+
+func TestParseChineseHostKeepsPort(t *testing.T) {
+	out := Parse("https://user@例子.com:8443/api")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
+	}
+	r := out.Report
+	if r.Host != "xn--fsqu00a.com" || r.Port != "8443" || r.HostPort != "xn--fsqu00a.com:8443" {
+		t.Errorf("host/port: %+v", r)
+	}
+	if r.User != "user" || r.Path != "/api" {
+		t.Errorf("user/path: %+v", r)
+	}
+}
+
+func TestParsePunycodeHostUnchanged(t *testing.T) {
+	out := Parse("https://xn--fsqu00a.com/")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
+	}
+	if out.Report.Host != "xn--fsqu00a.com" || out.Report.Normalized != "https://xn--fsqu00a.com/" {
+		t.Errorf("punycode 应原样：%+v", out.Report)
+	}
+}
+
+func TestParseASCIIHostCaseUnchanged(t *testing.T) {
+	out := Parse("https://Example.COM/")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d", out.ExitCode)
+	}
+	if out.Report.Host != "Example.COM" {
+		t.Errorf("ASCII host 应保留大小写：%q", out.Report.Host)
+	}
+}
+
+func TestParseInvalidIDNA(t *testing.T) {
+	out := Parse("https://-例子.com/")
+	if out.ExitCode != ExitInvalidInput || out.Err == nil || out.Err.Code != CodeInvalidInput {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if !strings.Contains(out.Err.Message, "非法 IDNA") {
+		t.Errorf("message=%q", out.Err.Message)
+	}
+}

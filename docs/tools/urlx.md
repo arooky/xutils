@@ -1,20 +1,20 @@
 # urlx — URL/URI 分解器
 
-> 状态：v0.4 本版定稿 · 技术栈：Go · 版本目标：0.4.0
+> 状态：v0.5 本版定稿 · 技术栈：Go · 版本目标：0.5.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 负责人：xutils-go 线 · 日期：2026-09-18
-> urlx 是 Go 项目（`xutils-go/`）的第九个工具。落地路径：`cmd/urlx` + `internal/urlx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 `urlx parse` 在 v0.1 降为平坦入口；v0.2 把 encode/decode 升格为独立动词；v0.3 升格 join；**v0.4 升格 set**：`urlx set <url> <key>=<value>...`，解析后设置/覆盖 query，parse 仍平坦以保持兼容。
+> 负责人：xutils-go 线 · 日期：2026-09-19
+> urlx 是 Go 项目（`xutils-go/`）的第九个工具。落地路径：`cmd/urlx` + `internal/urlx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 `urlx parse` 在 v0.1 降为平坦入口；v0.2 把 encode/decode 升格为独立动词；v0.3 升格 join；v0.4 升格 set；**v0.5 升格 IDNA**：parse / join / set 对非 ASCII 注册名做 A-label（punycode），缺省开启、无旗标。
 
 ## 1. 一句话定位
 
-urlx 分解用户给出的**一条** URL/URI 为 scheme / host / port / path / query / fragment，提供百分号编解码，能把相对引用接到 base，并能设置/覆盖 query 项后输出新 URL；**不是 curl**，默认不触碰网络与文件系统。
+urlx 分解用户给出的**一条** URL/URI 为 scheme / host / port / path / query / fragment，提供百分号编解码，能把相对引用接到 base，并能设置/覆盖 query 项后输出新 URL；非 ASCII 注册名按 IDNA 写成 A-label；**不是 curl**，默认不触碰网络与文件系统。
 
 核心边界（防止功能膨胀）：
 
 - 默认动作仍是「把这一条字面量拆成 URI 分量」，不发 HTTP、不读盘。
-- v0.2 增加 `encode` / `decode`（百分号编解码）；v0.3 增加 `join`（标准库 `(*url.URL).ResolveReference`）；v0.4 增加动词 `set`（覆盖 query）。规范化仍只作为 parse 同源字段 `normalized`（标准库 `(*url.URL).String()` 重建），不做 `--set` 旗标、不做 `--normalize` 旗标。
+- v0.2 增加 `encode` / `decode`（百分号编解码）；v0.3 增加 `join`（标准库 `(*url.URL).ResolveReference`）；v0.4 增加动词 `set`（覆盖 query）；v0.5 在 parse / join / set 的 host 上做 IDNA（`golang.org/x/net/idna` Lookup，纯函数映射）。规范化仍只作为 parse 同源字段 `normalized`（标准库 `(*url.URL).String()` 重建），不做 `--idna` 旗标、不做 `--set` 旗标、不做 `--normalize` 旗标。
 - 输入必须由用户显式给出；不做 stdin 批处理。
-- 解析、编解码、join 与 set 都是纯函数；与网络 / 文件系统无关。
+- 解析、编解码、join 与 set 都是纯函数；IDNA 不查网、不读盘。
 
 ### 1.1 与 pathx / dnsx 的分界
 
@@ -25,7 +25,7 @@ urlx 分解用户给出的**一条** URL/URI 为 scheme / host / port / path / q
 | 读什么 | 无 I/O | 默认纯词法；`resolve` 例外 | 系统解析器（I/O） |
 | `file:` | 仍当 URI 分量输出 | `pathx uri` 做路径 ↔ file URI | 不处理 |
 
-脚本里「这条 URL 的 host/query 是什么」「这段字面量怎么百分号编解码」「相对路径接到这个 base 是什么」或「把 query 某键改成新值后的 URL 是什么」用 urlx；「这个文件系统路径怎么写」用 pathx；「这个名字现在解析成什么 IP」用 dnsx。
+脚本里「这条 URL 的 host/query 是什么（含 Unicode 域名的 A-label）」「这段字面量怎么百分号编解码」「相对路径接到这个 base 是什么」或「把 query 某键改成新值后的 URL 是什么」用 urlx；「这个文件系统路径怎么写」用 pathx；「这个名字现在解析成什么 IP」用 dnsx（dnsx 仍接收主机名，不替 urlx 做 IDNA）。
 
 ### 1.2 对标与取舍
 
@@ -34,7 +34,8 @@ urlx 分解用户给出的**一条** URL/URI 为 scheme / host / port / path / q
 | `net/url.Parse` | RFC 3986 词法拆分 | 解析 oracle、`String()` 重建 | `ParseQuery` / `QueryUnescape`（丢顺序、`+` 当空格） |
 | `net/url.PathEscape` / `PathUnescape` | 百分号编解码 | encode/decode；set 重建 query | `QueryEscape`（空格编成 `+`） |
 | `(*url.URL).ResolveReference` | RFC 3986 相对引用解析 | `urlx join <base> <ref>` | 自写解析器、发请求 |
-| 浏览器 URL API | href / 分量；`searchParams.set` | 分量 + `normalized`；join 对齐 `new URL(ref, base)`；set 对齐单值覆盖 | 发请求、IDNA、`append` 变数组 |
+| 浏览器 URL API | href / 分量；`searchParams.set`；host IDNA | 分量 + `normalized`；join 对齐 `new URL(ref, base)`；set 对齐单值覆盖；host 转 A-label | 发请求、`append` 变数组 |
+| `golang.org/x/net/idna` | UTS #46 / IDNA2008 Lookup → A-label | parse / join / set 的注册名 host | 注册（Registration）更严配置、反向 ToUnicode 展示、查 DNS |
 | curl | 请求 | 无 | HTTP 方法、header、重试 |
 | 早期方案 `urlx parse` | 人类轨分量块 | 平坦 `urlx <url>` + 分量输出；v0.2 升格 encode/decode；v0.3 升格 join；v0.4 升格动词 `set` | 子命令 `parse`；query `--set` 旗标 |
 
@@ -79,14 +80,17 @@ JSON `command` 字段：
 | v0.1（已发布） | 分解一条 URI；分量 + `normalized`；JSON 机器轨 | 最小可用集 |
 | v0.2（已发布） | `urlx encode <s>` / `urlx decode <s>` 百分号编解码；parse 保持兼容 | `urlx-v0.2.0` |
 | v0.3（已发布） | `urlx join <base> <ref>`：标准库 `ResolveReference`；输出解析后的 URI | `urlx-v0.3.0`（本版不覆盖） |
-| **v0.4（本版）** | `urlx set <url> <key>=<value>...`：解析后设置/覆盖 query，输出新 URL | 本文档定稿范围 |
-| v0.5+（仅记录不实现） | `--set` 旗标形态、`--normalize` 旗标、stdin 批处理、IDNA | 见 §6 |
+| v0.4（已发布） | `urlx set <url> <key>=<value>...`：解析后设置/覆盖 query，输出新 URL | `urlx-v0.4.0`（本版不覆盖） |
+| **v0.5（本版）** | parse / join / set 对 host 做 IDNA：非 ASCII 注册名 → A-label（punycode）；ASCII / 已是 punycode 保持原样；非法 IDNA → 退出码 **3** | 本文档定稿范围；缺省开启、无 `--idna` 旗标 |
+| v0.6+（仅记录不实现） | `--set` 旗标形态、`--normalize` 旗标、stdin 批处理、ToUnicode 展示 | 见 §6 |
 
 v0.2 兼容说明：v0.1 把单独的字面量 `encode` / `decode` 当相对 URI 解析（退出 0）。v0.2 将其保留为动词，缺少 `<s>` 时退出 **2**。若要分解这两个字面量，写成非精确匹配的 token（如 `urlx ./encode`）。
 
 v0.3 兼容说明：v0.2 把单独的字面量 `join` 当相对 URI 解析（退出 0）。v0.3 将其保留为动词，缺少 `<base>` / `<ref>` 或多余参数时退出 **2**。若要分解这个字面量，写成 `urlx ./join`。
 
-v0.4 兼容说明：v0.3 把单独的字面量 `set` 当相对 URI 解析（退出 0）。本版将其保留为动词，缺少 `<url>` / `<key>=<value>`、token 不含 `=` 或 key 为空时退出 **2**。若要分解这个字面量，写成 `urlx ./set`。其它 URI 的平坦 parse、encode/decode/join 行为不变（envelope `version` 升为 `0.4.0`）。
+v0.4 兼容说明：v0.3 把单独的字面量 `set` 当相对 URI 解析（退出 0）。v0.4 将其保留为动词，缺少 `<url>` / `<key>=<value>`、token 不含 `=` 或 key 为空时退出 **2**。若要分解这个字面量，写成 `urlx ./set`。
+
+v0.5 兼容说明：ASCII host（含已是 `xn--` 的 A-label）与 IPv4 / IPv6 **原样保留**（含大小写），既有 v0.4 用例继续成立。仅当 host 含非 ASCII 时才调用 `idna.Lookup.ToASCII` 并写回 `host` / `host_port` / `normalized` / `resolved` / `href`。**不提供 `--idna` / `--no-idna`**：URL 分解器应对 Unicode 域名，且 conventions §1.2 禁止除 `--no-color` 外的 `--xxx`/`--no-xxx` 成对。encode / decode 不碰 host，行为不变。envelope `version` 升为 `0.5.0`。
 
 后续扩展**不得**把 urlx 做成 curl 或 pathx。
 
@@ -101,11 +105,11 @@ v0.4 兼容说明：v0.3 把单独的字面量 `set` 当相对 URI 解析（退�
 | `-v, --verbose` | 向 **stderr** 输出摘要：parse 为 input/scheme/host；encode/decode 为动作与 input/output 长度；join 为 base/ref；set 为 input 与覆盖键；`-vv` 在 parse 上追加 query 项数 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.7） |
-| `-V, --version` | 版本，输出 `urlx 0.4.0` |
+| `-V, --version` | 版本，输出 `urlx 0.5.0` |
 
 **不提供 `--dry-run`**：urlx 默认不修改系统状态，解析、编解码、join 与 set 是纯词法；`--dry-run` 无意义、不实现。
 
-v0.4 **无工具专有选项**（无 `--normalize` / `--set` 旗标；query 编辑走动词 `set`）。
+v0.5 **无工具专有选项**（无 `--idna` / `--normalize` / `--set` 旗标；query 编辑走动词 `set`；IDNA 缺省开启）。
 
 ### 2.2 解析规则
 
@@ -126,13 +130,22 @@ query 拆分（写死）：
 
 其它分量：
 
-- `host` = `URL.Hostname()`（不含端口；IPv6 无方括号）。
+- `host` = `URL.Hostname()`（不含端口；IPv6 无方括号）。**IDNA 之后**的值：非 ASCII 注册名为 A-label。
 - `port` = `URL.Port()`（未写端口则为空字符串，不填默认 80/443）。
-- `host_port` = `URL.Host`（可能含端口；IPv6 带方括号）。
+- `host_port` = `URL.Host`（可能含端口；IPv6 带方括号；注册名 host 为 IDNA 之后的 A-label）。
 - `user` / `password`：无 userinfo 时为空字符串。
 - `opaque`：非层级 URI（如 `mailto:a@b`）走 opaque；层级 URI 为空。
-- `normalized` = 解析后 `(*url.URL).String()`。不做额外 RFC 规则、不做 IDNA/punycode、不剥默认端口。
+- `normalized` = IDNA 写回 host 之后 `(*url.URL).String()`。不做额外 RFC 规则、不剥默认端口、不把 A-label 转回 Unicode 展示。
 - 不发起网络、不读盘、不把 `file:` 转成 OS 路径。
+
+IDNA（parse / join / set 共用 `parseLiteral`，缺省开启、无旗标）：
+
+- `net/url.Parse` 成功后，对 `Hostname()` 做映射。空 host、IPv4、IPv6（`net.ParseIP` 能解析）跳过。
+- host **全部为 ASCII**（含已是 `xn--` 的 punycode）→ **不调用** IDNA，原样保留（兼容既有用例与大小写）。
+- 含非 ASCII 的注册名 → `idna.Lookup.ToASCII`（UTS #46 / IDNA2008 Lookup，浏览器查找配置）。成功则把 A-label 写回 `URL.Host`（保留原端口；非 IP 故无方括号）。
+- `ToASCII` 失败或得到空串 → 退出码 **3**，`error.code=invalid_input`。
+- encode / decode 不是 URI 分解，不做 IDNA。
+- 映射是纯函数：不查 DNS、不发 HTTP。
 
 ### 2.3 encode / decode 规则
 
@@ -154,7 +167,7 @@ query 拆分（写死）：
 
 - 对 `<base>` 与 `<ref>` 各自按 §2.2 词法规则解析（TrimSpace、拒绝未编码空白、`net/url.Parse`）。任一方失败 → **3** `invalid_input`；错误消息标明 `base` 或 `ref`。
 - 两边都解析成功后，调用 `baseURL.ResolveReference(refURL)`（RFC 3986 §5.2）。`ref` 若已是绝对 URI，结果为 `ref` 的副本（忽略 base）。
-- `resolved` = 解析后 `(*url.URL).String()`。不额外要求 base 必须带 scheme：若 base 本身是相对引用，结果也可能仍是相对 URI（标准库行为）。不做 IDNA、不剥默认端口、不发 HTTP。
+- `resolved` = 两边按 §2.2（含 IDNA）解析后 `ResolveReference` 再 `(*url.URL).String()`。不额外要求 base 必须带 scheme：若 base 本身是相对引用，结果也可能仍是相对 URI（标准库行为）。不剥默认端口、不发 HTTP。base 或 ref 的非法 IDNA 与非法 URI 一样 → **3**。
 - 缺少 `<base>` 或 `<ref>`，或多余参数 → **2** `usage_error`。
 - 成功 → **0**；人类轨 stdout 一行 `resolved`（`-q` 相同）。
 
@@ -171,14 +184,14 @@ query 拆分（写死）：
   - 原 query 已有该 key：在**首次出现位置**改成新 value，并删掉后续同 key。
   - 原 query 没有该 key：追加到末尾。
 - 重建 `RawQuery` 时对 key/value 用 `url.PathEscape`（空格 → `%20`）。**不用** `QueryEscape` / `ParseQuery`。已百分号编码的值会二次编码。保留 fragment / path / userinfo / opaque。
-- `href` = 改完 query 后 `(*url.URL).String()`。不做 IDNA、不剥默认端口、不发 HTTP。
+- `href` = 改完 query 后 `(*url.URL).String()`（host 已经过 §2.2 IDNA）。不剥默认端口、不发 HTTP。
 - 成功 → **0**；人类轨 stdout 一行 `href`（`-q` 相同）。
 
 解析与覆盖是纯函数：单测不触碰网络与文件系统。
 
 ### 2.6 stdin 批处理
 
-v0.4 **不支持** `-` 从 stdin 逐行读入。见 §6。
+v0.5 **不支持** `-` 从 stdin 逐行读入。见 §6。
 
 ### 2.7 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -224,7 +237,16 @@ urlx set "https://example.com/search?q=old" "q=xutils"
 # → 退出码: 0
 ```
 
-IPv6、相对 URI、空白拒绝、畸形 `http://[`、非法百分号 decode、join 非法 URI / 缺参数、set 缺 pair / 同 key 后者覆盖用单测覆盖，不写入 `--help`。
+示例 6 — 中文域名转 A-label（IDNA）：
+
+```bash
+urlx --json "https://例子.com/"
+# → stdout: 单个 JSON envelope，ok=true，result.host=xn--fsqu00a.com
+#           result.normalized=https://xn--fsqu00a.com/
+# → 退出码: 0
+```
+
+IPv6、相对 URI、空白拒绝、畸形 `http://[`、非法百分号 decode、join 非法 URI / 缺参数、set 缺 pair / 同 key 后者覆盖、ASCII/punycode host 原样、非法 IDNA 用单测覆盖，不写入 `--help`。
 
 ## 3. 退出码表
 
@@ -234,29 +256,29 @@ urlx 是**解释器**，不是检查器：能拆开、能编解码、能 join �
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | parse：`net/url.Parse` 成功且无未编码空白；encode/decode：编解码成功；join：两边解析成功并完成 ResolveReference；set：解析成功并完成覆盖 |
-| 1 | 一般性失败 / 结果为否 | v0.4 **不占用** |
+| 0 | 成功 | parse：`net/url.Parse` 成功、无未编码空白、且 IDNA 成功（无 host / ASCII host 视为成功）；encode/decode：编解码成功；join：两边解析成功（含 IDNA）并完成 ResolveReference；set：解析成功（含 IDNA）并完成覆盖 |
+| 1 | 一般性失败 / 结果为否 | v0.5 **不占用** |
 | 2 | 用法错误 | 未知 flag、缺参数、多余参数（含 `encode`/`decode` 缺少 `<s>`，`join` 缺少 `<base>`/`<ref>`，`set` 缺少 `<url>` / `<key>=<value>`、token 不含 `=` 或 key 为空） |
-| 3 | 输入无效 | parse：空字面量、含未编码空白、`net/url.Parse` 失败；encode/decode：空字符串、非法百分号、解码含 NUL；join：base 或 ref 非法 URI；set：`<url>` 非法 URI |
-| 4 | 资源不存在 | v0.4 **不占用**（不访问网络/文件系统） |
-| 5 | 权限不足 | v0.4 **不占用** |
+| 3 | 输入无效 | parse：空字面量、含未编码空白、`net/url.Parse` 失败、或非法 IDNA；encode/decode：空字符串、非法百分号、解码含 NUL；join：base 或 ref 非法 URI / 非法 IDNA；set：`<url>` 非法 URI / 非法 IDNA |
+| 4 | 资源不存在 | v0.5 **不占用**（不访问网络/文件系统） |
+| 5 | 权限不足 | v0.5 **不占用** |
 | 10-63 | 暂无占用 | 预留 |
-| 124 | 超时 | 预留（v0.4 无超时控制，不会出现） |
+| 124 | 超时 | 预留（v0.5 无超时控制，不会出现） |
 
-v0.4 实际可能出现的退出码：**0、2、3**。退出码 1 / 4 / 5 / 124 预留不出现。瞬时纯函数，不处理 SIGINT/SIGTERM 专属退出。
+v0.5 实际可能出现的退出码：**0、2、3**。退出码 1 / 4 / 5 / 124 预留不出现。瞬时纯函数，不处理 SIGINT/SIGTERM 专属退出。
 
 ## 4. JSON 输出
 
 ### 4.1 Envelope
 
-envelope 结构固定（conventions §3.2），字段一律 snake_case。parse 的 `command` 为 `"urlx"`；encode/decode/join/set 分别为 `"encode"` / `"decode"` / `"join"` / `"set"`。`version` 为 `"0.4.0"`。
+envelope 结构固定（conventions §3.2），字段一律 snake_case。parse 的 `command` 为 `"urlx"`；encode/decode/join/set 分别为 `"encode"` / `"decode"` / `"join"` / `"set"`。`version` 为 `"0.5.0"`。
 
 成功 parse（`urlx --json "https://user@example.com:8443/api?a=1#result"`）：
 
 ```json
 {
   "tool": "urlx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "urlx",
   "ok": true,
   "result": {
@@ -283,7 +305,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "urlx",
   "ok": false,
   "result": null,
@@ -299,7 +321,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "encode",
   "ok": true,
   "result": {
@@ -315,7 +337,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "join",
   "ok": true,
   "result": {
@@ -332,7 +354,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "set",
   "ok": true,
   "result": {
@@ -356,9 +378,9 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 | `scheme` | string | 可空串 | 方案；相对 URI 为空 |
 | `user` | string | 可空串 | userinfo 用户名 |
 | `password` | string | 可空串 | userinfo 密码；未给出则为 `""` |
-| `host` | string | 可空串 | `Hostname()`，不含端口 |
+| `host` | string | 可空串 | `Hostname()`，不含端口；非 ASCII 注册名为 A-label |
 | `port` | string | 可空串 | 显式端口；未写则为 `""` |
-| `host_port` | string | 可空串 | `URL.Host`（可能含端口 / IPv6 方括号） |
+| `host_port` | string | 可空串 | `URL.Host`（可能含端口 / IPv6 方括号；注册名为 A-label） |
 | `path` | string | 可空串 | 路径 |
 | `opaque` | string | 可空串 | 非层级 URI 的 opaque 部分 |
 | `raw_query` | string | 可空串 | 原始查询串（不含 `?`） |
@@ -366,7 +388,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 | `query[].key` | string | 可空串 | 查询键 |
 | `query[].value` | string | 可空串 | 查询值 |
 | `fragment` | string | 可空串 | 片段（不含 `#`） |
-| `normalized` | string | 非空 | `(*url.URL).String()` 重建 |
+| `normalized` | string | 非空 | IDNA 写回后 `(*url.URL).String()` 重建 |
 
 ### 4.3 encode / decode result schema
 
@@ -385,7 +407,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 |------|------|------|------|
 | `base` | string | 非空 | trim 后的 base 字面量 |
 | `ref` | string | 非空 | trim 后的 ref 字面量 |
-| `resolved` | string | 非空 | `ResolveReference` 后 `(*url.URL).String()` |
+| `resolved` | string | 非空 | `ResolveReference` 后 `(*url.URL).String()`（host 已 IDNA） |
 
 ### 4.5 set result schema
 
@@ -397,7 +419,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 | `set` | object[] | 非空数组 | 折叠后的覆盖项（首次出现键序） |
 | `set[].key` | string | 非空 | 查询键 |
 | `set[].value` | string | 可空串 | 查询值 |
-| `href` | string | 非空 | 改完 query 后 `(*url.URL).String()` |
+| `href` | string | 非空 | 改完 query 后 `(*url.URL).String()`（host 已 IDNA） |
 
 ### 4.6 错误码（error.code）
 
@@ -406,7 +428,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 | error.code | 退出码 | 触发场景 |
 |------------|--------|----------|
 | `usage_error` | 2 | 未知 flag / 缺参数 / 多余参数（含 set 缺 pair、token 不含 `=`、key 为空） |
-| `invalid_input` | 3 | parse：空字面量、含未编码空白、或 `net/url.Parse` 失败；encode/decode：空字符串、非法百分号、解码含 NUL；join：base 或 ref 非法 URI；set：`<url>` 非法 URI |
+| `invalid_input` | 3 | parse：空字面量、含未编码空白、`net/url.Parse` 失败、或非法 IDNA；encode/decode：空字符串、非法百分号、解码含 NUL；join：base 或 ref 非法 URI / 非法 IDNA；set：`<url>` 非法 URI / 非法 IDNA |
 
 ### 4.7 双轨输出
 
@@ -458,18 +480,19 @@ https://example.com/search?q=xutils
 - 所有文本按 UTF-8 处理（conventions §4）。
 - 无文件系统路径参数；不把 `/` vs `\` 当路径分隔符解释。URI 字面量原样交给 `net/url`；encode/decode 原样交给 `PathEscape` / `PathUnescape`；join 原样交给 `Parse` + `ResolveReference`；set 原样交给 `Parse` + `PathEscape` 重建 query。
 - 命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）。
-- 跨平台显式用例：含 `?`/`#` 的引号字面量、IPv6 方括号 host、UTF-8 查询百分号解码、相对 URI、未编码空白拒绝、UTF-8 百分号 encode（空格 → `%20`）、join 相对路径接到 HTTPS base、set 覆盖已有 query。
-- 解析、编解码、join 与 set 是纯函数：单测不触碰网络与文件系统。交叉编译成功 ≠ 该平台运行验证通过。
+- 跨平台显式用例：含 `?`/`#` 的引号字面量、IPv6 方括号 host、UTF-8 查询百分号解码、相对 URI、未编码空白拒绝、UTF-8 百分号 encode（空格 → `%20`）、join 相对路径接到 HTTPS base、set 覆盖已有 query、中文域名 → A-label、ASCII/punycode host 原样。
+- 解析、编解码、join 与 set 是纯函数：单测不触碰网络与文件系统（IDNA 为本地映射）。交叉编译成功 ≠ 该平台运行验证通过。
 
 ## 6. 非目标
 
-- ❌ 不做 `--set` 旗标（query 编辑走动词 `set`；旗标形态属 v0.5+）。
+- ❌ 不做 `--set` 旗标（query 编辑走动词 `set`；旗标形态属后续版本）。
 - ❌ 不做 append / 多值数组模式（同 key 写死为后者覆盖）。
 - ❌ 不做 `--normalize` 旗标（parse 只把标准库 `String()` 放进 `normalized`；额外 RFC 规则 / 剥默认端口属后续版本）。
+- ❌ 不做 `--idna` / `--no-idna` 旗标（IDNA 缺省开启；ASCII/punycode 跳过以保持兼容）。
+- ❌ 不做 ToUnicode 展示轨（输出 A-label，不把 punycode 转回汉字）。
 - ❌ 不做 HTTP 请求、TLS、重定向、cookie（那是 curl 的领域）。
-- ❌ 不做 IDNA / punycode 转换。
 - ❌ 不做把 `file:` URI 转成 OS 路径（那是 pathx `uri --decode` 的领域）。
-- ❌ 不做 stdin 批处理、配置文件、man 页、shell 补全（v0.4 仅 `--help`）。
+- ❌ 不做 stdin 批处理、配置文件、man 页、shell 补全（v0.5 仅 `--help`）。
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`。
 - ❌ 不改 pathx / dnsx 行为与 golden。
 
@@ -479,22 +502,23 @@ https://example.com/search?q=xutils
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx 同一解析器；Cobra 对平坦工具过重。**本阶段不改 go.mod**（无新 module） | N/A |
+| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx 同一解析器；Cobra 对平坦工具过重 | N/A |
 | `net/url` | URI 词法解析、`String()` 重建、`PathEscape` / `PathUnescape`、`ResolveReference` | 标准库 | 自写 RFC 3986 | 用户指定优先标准库；join 以 `ResolveReference` 为 oracle；set 以 `PathEscape` 重建 query | N/A |
+| `golang.org/x/net/idna` | 注册名 host → A-label（UTS #46 Lookup） | 已在 `go.mod` 的 `golang.org/x/net` v0.57.x（本版升为 **direct**，仅为此包；conventions §10） | 自写 punycode；`golang.org/x/net/idna` Registration 配置 | 标准库无 IDNA；Lookup 对齐浏览器查找；纯函数、不查网。禁止引入第二套 IDNA 库 | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 dnsx / exitx | N/A |
 
 不引入 Cobra。不发网络请求。不把解析抽成跨工具共享库。
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.4 | 说明 |
+| 文件 | v0.5 | 说明 |
 |------|------|------|
-| `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | 追加 set 覆盖 query；`--version` 期望改为 `urlx 0.4.0` |
+| `xutils-go/go.mod` | 改 | 仅将 `golang.org/x/net` 升为 direct（供 `idna`）；不改其它 require |
+| `scripts/smoke.ps1` | 改 | 追加 Unicode host 的 parse；`--version` 期望改为 `urlx 0.5.0` |
 | `.github/workflows/release-go.yml` | **不改** | `urlx-v*` 已是一条 glob，禁止再写重复项 |
-| `README.md` | 改 | 工具状态表 urlx 行升到 v0.4.0 |
+| `README.md` | 改 | 工具状态表 urlx 行升到 v0.5.0 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
-| `samples/generate.ps1` | 不改 | 分解器 / 编解码 / join / set 无夹具依赖 |
+| `samples/generate.ps1` | 不改 | 分解器 / 编解码 / join / set / IDNA 无夹具依赖 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/urlx` |
 
 不改 pathx / dnsx / sizex / exitx / recentx / logx 行为与 golden。
@@ -514,18 +538,20 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/urlx     ./cmd/urlx
 | `win-x64` | `urlx.exe` |
 | `linux-x64` / `osx-arm64` | `urlx` |
 
-- 版本 `0.4.0`，独立附注标签 `urlx-v0.4.0`。
-- `-V/--version` 输出 `urlx 0.4.0`。
+- 版本 `0.5.0`，独立附注标签 `urlx-v0.5.0`（不覆盖 `urlx-v0.4.0`）。
+- `-V/--version` 输出 `urlx 0.5.0`。
 - 项目位置：`xutils-go/cmd/urlx/` + `xutils-go/internal/urlx/{cli,core,output}`。
-- 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
+- 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试（含中文域名）；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
 ## 9. 实现与测试要点
 
-- 分层对齐 exitx / dnsx：`cli` 装配 pflag / 颜色 / 调度；`core` 做解析、编解码、join 与 set 并产出 `ParseReport` / `CodecReport` / `JoinReport` / `SetReport`；`output` 只渲染报告。
+- 分层对齐 exitx / dnsx：`cli` 装配 pflag / 颜色 / 调度；`core` 做解析、编解码、join、set 与 IDNA 并产出 `ParseReport` / `CodecReport` / `JoinReport` / `SetReport`；`output` 只渲染报告。
 - 解析纯函数化并单测：完整 HTTPS 分量、query 保序与重复键、`+` 不当空格、相对 URI、IPv6、UTF-8 百分号、空白拒绝、畸形 `http://[`、`file:` 不转路径。
+- IDNA 纯函数化并单测：中文域名 → A-label（`例子.com` → `xn--fsqu00a.com`）写入 host 与 normalized；已是 punycode 的 ASCII host 原样；IPv6 不走 IDNA；非法 IDNA → 退出码 3。join / set 各至少一条 Unicode host。不触碰网络。
 - 编解码纯函数化并单测：UTF-8 + 空格 → `%20`、`/` → `%2F`、二次编码、`+` 不当空格、非法百分号（`%ZZ` / 截断）、NUL、空字符串。
 - join 纯函数化并单测：相对路径接到 HTTPS base、绝对 ref 忽略 base、query/fragment 按 RFC 3986、非法 URI（`http://[`）、未编码空白、缺参数/多余参数。
 - set 纯函数化并单测：覆盖已有 key、追加新 key、同 key 后者覆盖、原 query 重复键只留首次位置、空 value、非法 URI、缺 pair / 不含 `=`、`PathEscape` 空格 → `%20`、保留 fragment。
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖；首 token 非 encode/decode/join/set 仍走 parse；单独字面量 `set` 不再当相对 URI。
-- `--help` 每条示例均有对应测试（至少一条 parse + 一条 encode 或 decode + 一条 join + 一条 set）。
-- 跨平台显式用例：含 `?`/`#` 的字面量、IPv6 方括号、UTF-8 查询、相对 URI、未编码空白、百分号 encode、join 相对路径、set 覆盖 query。
+- `--help` 每条示例均有对应测试（parse + JSON + encode + join + set + 中文域名）。
+- 跨平台显式用例：含 `?`/`#` 的字面量、IPv6 方括号、UTF-8 查询、相对 URI、未编码空白、百分号 encode、join 相对路径、set 覆盖 query、中文域名 IDNA。
+- 保留 v0.1–v0.4 兼容性测试。

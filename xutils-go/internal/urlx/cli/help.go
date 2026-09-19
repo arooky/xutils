@@ -5,7 +5,8 @@ package cli
 const helpHeader = `urlx — URL/URI 分解器
 
 分解用户给出的一条 URL/URI（scheme/host/port/path/query/fragment），
-对字面量做百分号编解码，把相对引用接到 base，或覆盖 query。不是 curl；不发请求。
+对字面量做百分号编解码，把相对引用接到 base，或覆盖 query。
+Unicode 域名转为 A-label（punycode）。不是 curl；不发请求。
 
 用法：
   urlx [选项] <url>
@@ -23,7 +24,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   urlx --json "https://example.com/search?q=xutils"
-  #   {"tool":"urlx","version":"0.4.0","command":"urlx","ok":true,...}
+  #   {"tool":"urlx","version":"0.5.0","command":"urlx","ok":true,...}
 
   # 百分号编码（空格 → %20）
   urlx encode "中文 文件.txt"
@@ -37,9 +38,13 @@ const helpExamples = `示例：
   urlx set "https://example.com/search?q=old" "q=xutils"
   #   https://example.com/search?q=xutils                            退出码 0
 
+  # 中文域名转 A-label（IDNA）
+  urlx --json "https://例子.com/"
+  #   result.host=xn--fsqu00a.com                                    退出码 0
+
 退出码：
   0 成功分解、编解码、join 或 set
   2 用法错误（未知 flag、缺参数、多余参数）
-  3 输入无效（空字面量、含未编码空白、无法解析、或非法百分号）
+  3 输入无效（空字面量、含未编码空白、无法解析、非法百分号、或非法 IDNA）
 
 `

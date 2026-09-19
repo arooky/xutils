@@ -135,3 +135,13 @@ func TestSetDoubleEncodesPercent(t *testing.T) {
 		t.Fatalf("已编码值应二次编码：href=%q", out.Set.Href)
 	}
 }
+
+func TestSetChineseHostToALabel(t *testing.T) {
+	out := Set("https://例子.com/search?q=old", []string{"q=xutils"})
+	if out.ExitCode != ExitOK || out.Set == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if out.Set.Href != "https://xn--fsqu00a.com/search?q=xutils" {
+		t.Fatalf("href=%q", out.Set.Href)
+	}
+}
