@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/xutils/xutils-go/internal/dnsx/core"
+	"github.com/xutils/xutils-go/internal/dnsx/dnstest"
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
@@ -43,13 +44,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"dnsx --type MX localhost",
 		"dnsx --server 127.0.0.1 localhost",
 		`dnsx --server "bad server" localhost`,
+		"dnsx --server 127.0.0.1 --compare-system localhost",
+		"dnsx --compare-system localhost",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.3.0" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.4.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -75,6 +78,7 @@ func TestUsageErrors(t *testing.T) {
 		{"empty server", []string{"--server=", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"url server", []string{"--server", "udp://127.0.0.1", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad port", []string{"--server", "127.0.0.1:0", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"compare without server", []string{"--compare-system", "localhost"}, core.ExitUsage, core.CodeUsageError},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -126,7 +130,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.3.0" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.4.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -218,5 +222,88 @@ func TestJSONNSInjected(t *testing.T) {
 	}
 	if env.Result.Records[0].Type != "NS" || env.Result.Records[0].Value != "ns.localhost" {
 		t.Fatalf("%+v", env.Result)
+	}
+}
+
+func TestCompareJSONMatchAndMismatch(t *testing.T) {
+	addr := dnstest.Start(t)
+
+	out, errb, exit := runInjectedLookups(core.Lookups{
+		IP: func(context.Context, string, string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("192.0.2.1")}, nil
+		},
+	}, "--json", "--type", "A", "--server", addr, "--compare-system", "dnsx-stub.test")
+	if exit != core.ExitOK {
+		t.Fatalf("match 应 0：exit=%d out=%s err=%s", exit, out, errb)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+		t.Fatalf("%+v", env)
+	}
+	if env.Version != "0.4.0" || env.Result.Server != addr {
+		t.Fatalf("header/server=%+v", env)
+	}
+
+	out, _, exit = runInjectedLookups(core.Lookups{
+		IP: func(context.Context, string, string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		},
+	}, "--json", "--type", "A", "--server", addr, "--compare-system", "dnsx-stub.test")
+	if exit != core.ExitNo {
+		t.Fatalf("mismatch 应 1：exit=%d out=%s", exit, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Error == nil || env.Error.Code != core.CodeMismatch || env.Result == nil || env.Result.Match == nil || *env.Result.Match {
+		t.Fatalf("mismatch envelope=%+v", env)
+	}
+}
+
+func TestCompareQuiet(t *testing.T) {
+	addr := dnstest.Start(t)
+	out, _, exit := runInjectedLookups(core.Lookups{
+		IP: func(context.Context, string, string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("192.0.2.1")}, nil
+		},
+	}, "-q", "--type", "A", "--server", addr, "--compare-system", "dnsx-stub.test")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%q", exit, out)
+	}
+	if strings.TrimSpace(out) != "true" {
+		t.Errorf("quiet match=%q", out)
+	}
+
+	out, _, exit = runInjectedLookups(core.Lookups{
+		IP: func(context.Context, string, string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		},
+	}, "-q", "--type", "A", "--server", addr, "--compare-system", "dnsx-stub.test")
+	if exit != core.ExitNo {
+		t.Fatalf("exit=%d out=%q", exit, out)
+	}
+	if strings.TrimSpace(out) != "false" {
+		t.Errorf("quiet mismatch=%q", out)
+	}
+}
+
+func TestCompareHumanSides(t *testing.T) {
+	addr := dnstest.Start(t)
+	out, _, exit := runInjectedLookups(core.Lookups{
+		IP: func(context.Context, string, string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		},
+	}, "--type", "A", "--server", addr, "--compare-system", "dnsx-stub.test")
+	if exit != core.ExitNo {
+		t.Fatalf("exit=%d out=%q", exit, out)
+	}
+	if !strings.Contains(out, "system:") || !strings.Contains(out, "server:") || !strings.Contains(out, "match: false") {
+		t.Errorf("人类轨应写清两侧：%q", out)
+	}
+	if !strings.Contains(out, "127.0.0.1") || !strings.Contains(out, "192.0.2.1") {
+		t.Errorf("应含两侧地址：%q", out)
 	}
 }

@@ -63,6 +63,38 @@ func TestFormatResultEmptyQuiet(t *testing.T) {
 	}
 }
 
+func TestFormatResultCompare(t *testing.T) {
+	t.Parallel()
+	match := false
+	sys := []core.Record{{Type: "A", Value: "127.0.0.1"}}
+	rep := &core.LookupReport{
+		Name:      "dnsx-stub.test",
+		Types:     []string{"A"},
+		Records:   []core.Record{{Type: "A", Value: "192.0.2.1"}},
+		ElapsedMs: 1.2,
+		System:    &sys,
+		Match:     &match,
+	}
+	got := FormatResult(rep, false)
+	if !strings.Contains(got, "system:\n  A:\n    127.0.0.1") {
+		t.Fatalf("system 侧：%q", got)
+	}
+	if !strings.Contains(got, "server:\n  A:\n    192.0.2.1") {
+		t.Fatalf("server 侧：%q", got)
+	}
+	if !strings.Contains(got, "match: false") {
+		t.Fatalf("match：%q", got)
+	}
+	if FormatResult(rep, true) != "false" {
+		t.Fatalf("quiet mismatch：%q", FormatResult(rep, true))
+	}
+	ok := true
+	rep.Match = &ok
+	if FormatResult(rep, true) != "true" {
+		t.Fatalf("quiet match：%q", FormatResult(rep, true))
+	}
+}
+
 func TestColorizeNoColorPreservesText(t *testing.T) {
 	t.Parallel()
 	s := FormatError("x")

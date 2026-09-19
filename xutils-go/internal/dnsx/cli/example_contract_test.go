@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"strings"
@@ -11,8 +12,8 @@ import (
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
-// TestExampleContract 覆盖 --help 七条示例（设计文档 §2.4 / conventions §6）。
-// 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具；--server 成功路径用自建桩。不把公网当门禁。
+// TestExampleContract 覆盖 --help 九条示例（设计文档 §2.4 / conventions §6）。
+// 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具；--server / --compare-system 成功路径用自建桩或注入。不把公网当门禁。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_localhost", func(t *testing.T) {
 		out, _, exit := runCLI("localhost")
@@ -39,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.3.0" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.4.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -118,6 +119,42 @@ func TestExampleContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		if env.OK || env.Error == nil || env.Error.Code != core.CodeInvalidInput || env.Result != nil {
+			t.Fatalf("envelope=%+v", env)
+		}
+	})
+
+	t.Run("example8_compare_stub", func(t *testing.T) {
+		addr := dnstest.Start(t)
+		out, errb, exit := runInjectedLookups(core.Lookups{
+			IP: func(_ context.Context, _, _ string) ([]net.IP, error) {
+				return []net.IP{net.ParseIP("192.0.2.1")}, nil
+			},
+		}, "--json", "--type", "A", "--server", addr, "--compare-system", "dnsx-stub.test")
+		if exit != core.ExitOK {
+			t.Fatalf("比较相同应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+			t.Fatalf("envelope=%+v", env)
+		}
+		if env.Result.System == nil || len(*env.Result.System) != 1 {
+			t.Fatalf("system=%+v", env.Result.System)
+		}
+	})
+
+	t.Run("example9_compare_without_server", func(t *testing.T) {
+		out, _, exit := runCLI("--json", "--compare-system", "localhost")
+		if exit != core.ExitUsage {
+			t.Fatalf("无 --server 比较应 2，得到 %d out=%q", exit, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.OK || env.Error == nil || env.Error.Code != core.CodeUsageError || env.Result != nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 	})

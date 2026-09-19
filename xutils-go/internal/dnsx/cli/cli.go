@@ -24,6 +24,7 @@ type Options struct {
 	Type          string
 	Server        string
 	ServerPresent bool
+	CompareSystem bool
 	JSON          bool
 	Quiet         bool
 	Verbose       int
@@ -73,6 +74,13 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core
 		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
 
+	if opts.CompareSystem && !opts.ServerPresent {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "--compare-system 需要同时给出 --server",
+		}, core.ExitUsage)
+	}
+
 	server := ""
 	if opts.ServerPresent {
 		server, errObj = core.ParseServer(opts.Server)
@@ -110,6 +118,7 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core
 		Types:     types,
 		Timeout:   timeout,
 		Server:    server,
+		Compare:   opts.CompareSystem,
 		Lookup:    lookups.IP,
 		LookupMX:  lookups.MX,
 		LookupTXT: lookups.TXT,
@@ -134,6 +143,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "5s", "单次查找墙钟（必须 > 0）")
 	fs.StringVar(&opts.Type, "type", "A,AAAA", "查询类型（A、AAAA、MX、TXT、NS；默认 A,AAAA）")
 	fs.StringVar(&opts.Server, "server", "", "指定 DNS 服务器（host 或 IP，默认端口 53）")
+	fs.BoolVar(&opts.CompareSystem, "compare-system", false, "比较系统解析器与 --server 的 RDATA 集合（必须同时给 --server）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个记录值）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")

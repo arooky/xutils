@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.3.0"
+	Version     = "0.4.0"
 	CommandName = "dnsx"
 )
 
@@ -27,6 +27,7 @@ const (
 	CodeNotFound     = "not_found"
 	CodeNoRecords    = "no_records"
 	CodeLookupFailed = "lookup_failed"
+	CodeMismatch     = "mismatch"
 	CodeTimeout      = "timeout"
 	CodeUsageError   = "usage_error"
 	CodeInvalidInput = "invalid_input"
@@ -43,12 +44,14 @@ type Record struct {
 
 // LookupReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type LookupReport struct {
-	Name      string   `json:"name"`
-	Types     []string `json:"types"`
-	Records   []Record `json:"records"`
-	ElapsedMs float64  `json:"elapsed_ms"`
-	TimeoutMs float64  `json:"timeout_ms"`
-	Server    string   `json:"server,omitempty"`
+	Name      string    `json:"name"`
+	Types     []string  `json:"types"`
+	Records   []Record  `json:"records"`
+	ElapsedMs float64   `json:"elapsed_ms"`
+	TimeoutMs float64   `json:"timeout_ms"`
+	Server    string    `json:"server,omitempty"`
+	System    *[]Record `json:"system,omitempty"` // 仅 --compare-system；指针以便空切片仍序列化
+	Match     *bool     `json:"match,omitempty"`  // 仅 --compare-system
 }
 
 // Error 是 dnsx 自身的结构化错误。

@@ -1,18 +1,20 @@
 # dnsx — 一次 DNS 解析解释器
 
-> 状态：v0.3 本版定稿 · 技术栈：Go · 版本目标：0.3.0
+> 状态：v0.4 本版定稿 · 技术栈：Go · 版本目标：0.4.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 负责人：xutils-go 线 · 日期：2026-09-18
+> 负责人：xutils-go 线 · 日期：2026-09-19
+> 分期依据：v0.3 已发布 `--server`。v0.4 只做 **`--compare-system`**：必须同时给 `--server`，对同一名字分别走系统解析器与指定服务器，比较所求类型的 RDATA 集合。缺省不加，与 v0.3 兼容。无 `--server` 却传 `--compare-system` → 退出码 **2**。
 > dnsx 是 Go 项目（`xutils-go/`）的第五个工具，与 waitx / retryx / sizex / portcheck 同线。落地路径：`cmd/dnsx` + `internal/dnsx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。命令名是 **dnsx**（不是早期方案档里的 dnsx-lite）。`docs/conventions.md` §5 示例目录已写 `cmd/dnsx`，与本裁决一致。
 
 ## 1. 一句话定位
 
-dnsx 对用户**明确指定**的主机名做**一次** DNS 解析，默认查询 A 与 AAAA 并报告墙钟耗时；可用 `--type` 改为 MX / TXT / NS。缺省走系统解析器；`--server <host-or-ip>` 改为对该服务器发查询（默认端口 53）。**不是 dig/nslookup 全家桶**，默认不修改系统状态。
+dnsx 对用户**明确指定**的主机名做**一次** DNS 解析，默认查询 A 与 AAAA 并报告墙钟耗时；可用 `--type` 改为 MX / TXT / NS。缺省走系统解析器；`--server <host-or-ip>` 改为对该服务器发查询（默认端口 53）。加 `--compare-system` 时（必须同时有 `--server`）比较两侧所求类型的 RDATA 集合。**不是 dig/nslookup 全家桶**，默认不修改系统状态。
 
 核心边界（防止功能膨胀）：
 
 - 缺省只做「解释这一次系统解析器给出的记录」；加 `--server` 时对该服务器发最小查询报文，仍只解释所求类型，不做区域传送、不做扫描。
-- 默认仍是 A+AAAA，与 v0.1 / v0.2 兼容；`--type` 可收窄到 A 或 AAAA，或改为 **MX / TXT / NS**（每次一种）。`--type` 对系统通道与 `--server` 通道同样生效。不做 SOA / PTR / ANY / CNAME 展示。
+- 默认仍是 A+AAAA，与 v0.1 / v0.2 / v0.3 兼容；`--type` 可收窄到 A 或 AAAA，或改为 **MX / TXT / NS**（每次一种）。`--type` 对系统通道与 `--server` 通道同样生效。不做 SOA / PTR / ANY / CNAME 展示。
+- `--compare-system` 只比较所求类型的 RDATA 集合，不展开 CNAME 链、不比较 TTL。
 - 主机名必须由用户给出；不猜测搜索域以外的默认名，不从 `/etc/hosts` 之外发明记录。
 - DNS 是 I/O，不是纯函数；测试用本机 `localhost`、RFC 2606 `.invalid`、可注入查找，以及**自建/注入的 DNS 应答桩**。禁止拿真实公网当门禁。
 
@@ -20,22 +22,22 @@ dnsx 对用户**明确指定**的主机名做**一次** DNS 解析，默认查�
 
 | | dnsx | portcheck | waitx |
 |--|------|-----------|-------|
-| 动作 | 立刻查一次名字 | 立刻探一次 TCP | 等到条件成立 |
+| 动作 | 立刻查一次名字；可选比较系统 vs 指定服务器 | 立刻探一次 TCP | 等到条件成立 |
 | 目标 | 主机名 → A/AAAA 或 MX/TXT/NS | `host`+`port` | `file` / `tcp` / `http` |
-| 无结果 | NXDOMAIN 为 **4**；无记录为 **1** | 不通为 **1** | `--once` 为 1；等待超时 **124** |
+| 无结果 | NXDOMAIN 为 **4**；无记录为 **1**；比较模式集合不同为 **1** | 不通为 **1** | `--once` 为 1；等待超时 **124** |
 | 超时 | 本次查找撞墙钟为 **124** | 拨号超时仍为 **1** | 总等待耗尽为 **124** |
 
-脚本里「这个名字现在解析成什么」用 dnsx；「这个端口现在通不通」用 portcheck。不改 portcheck / waitx。
+脚本里「这个名字现在解析成什么」或「系统解析器与这台服务器是否给出同一组记录」用 dnsx；「这个端口现在通不通」用 portcheck。不改 portcheck / waitx。
 
 ### 1.2 对标与取舍
 
 | 工具 | 核心能力 | dnsx 采纳 | dnsx 不采纳 |
 |------|----------|-----------|-------------|
 | `getent hosts` / `nslookup` 默认 | 系统解析器给出地址 | 系统 `net.Resolver`、A/AAAA、耗时 | 交互式 nslookup |
-| `dig` | 任意 RR、指定服务器、trace | 人类轨解释一次查询；**v0.3 采纳 `--server`**（默认 UDP/53） | `+trace`、AXFR、DNSSEC、SOA/PTR/ANY、`--compare-system` |
+| `dig` | 任意 RR、指定服务器、trace | 人类轨解释一次查询；**v0.3 采纳 `--server`**（默认 UDP/53）；**v0.4 采纳 `--compare-system`** | `+trace`、AXFR、DNSSEC、SOA/PTR/ANY |
 | `host` | 简短 A/AAAA/MX | 简短记录列表；MX/TXT/NS | CNAME 链、TTL 百科 |
 
-入口形态（conventions §1.1）：只有一个核心动作——「解释该名字的一次解析」，故 **平坦式**（无子命令）。`name` 是名词参数。
+入口形态（conventions §1.1）：只有一个核心动作——「解释该名字的一次解析」（比较是同一动作上的检查修饰），故 **平坦式**（无子命令）。`name` 是名词参数。`--compare-system` 是修饰，不是第二套动词。
 
 ## 2. 命令面
 
@@ -58,10 +60,11 @@ IP 字面量（如 `127.0.0.1`、`::1`）交给当前通道：系统解析器通
 |------|------|------|
 | v0.1（已发布） | 一次系统解析；默认 A+AAAA；`--type` 仅 A/AAAA；`--timeout`；JSON 机器轨 | 最小可用集；已实现、合入 master 并以 `dnsx-v0.1.0` 打标签发布 |
 | v0.2（已发布） | `--type` 增加 MX / TXT / NS（仍走系统 `net.Resolver`） | 已实现、合入 master 并以 `dnsx-v0.2.0` 打标签发布 |
-| **v0.3（本版）** | `--server <host-or-ip>`：对该服务器发查询，默认端口 53；缺省不加 `--server` 仍走系统解析器；已有 `--type` 对新通道同样生效 | 本文档定稿范围 |
-| v0.4+（仅记录不实现） | `--compare-system`、`--repeat`、CNAME 链展示、TTL、SOA/PTR/ANY | 见 §6 |
+| v0.3（已发布） | `--server <host-or-ip>`：对该服务器发查询，默认端口 53；缺省不加 `--server` 仍走系统解析器；已有 `--type` 对新通道同样生效 | 已实现、合入 master 并以 `dnsx-v0.3.0` 打标签发布 |
+| **v0.4（本版）** | `--compare-system`：必须同时给 `--server`；比较系统解析器与指定服务器所求类型的 RDATA 集合；相同退出 **0**、不同退出 **1** | 本文档定稿范围 |
+| v0.5+（仅记录不实现） | `--repeat`、CNAME 链展示、TTL、SOA/PTR/ANY | 见 §6 |
 
-v0.3 兼容说明：不传 `--server` 时查询通道、人类轨分组、JSON `records[].type` 与 v0.2 相同（envelope `version` 升为 `0.3.0`）。不传 `--type` 时仍是 A+AAAA。后续扩展**不得**把 dnsx 做成 dig。
+v0.4 兼容说明：不传 `--compare-system` 时查询通道、人类轨分组、JSON `records` / `server`（字符串 `host:port`）与 v0.3 相同（envelope `version` 升为 `0.4.0`）。不传 `--server` 时仍走系统解析器。不传 `--type` 时仍是 A+AAAA。后续扩展**不得**把 dnsx 做成 dig。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -70,11 +73,11 @@ v0.3 兼容说明：不传 `--server` 时查询通道、人类轨分组、JSON `
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `LookupReport` |
-| `-q, --quiet` | 只输出结果本身：stdout 每行一个记录值；抑制 stderr 详细信息；**-q 与 -v 同现时 -q 优先** |
+| `-q, --quiet` | 只输出结果本身：查找模式 stdout 每行一个记录值；比较模式 stdout 一行 `true` 或 `false`；抑制 stderr 详细信息；**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 向 **stderr** 输出查找摘要（名字、查询族、超时预算；有 `--server` 时附带服务器地址）；`-vv` 追加错误原文 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `dnsx 0.3.0` |
+| `-V, --version` | 版本，输出 `dnsx 0.4.0` |
 
 **不提供 `--dry-run`**：dnsx 默认不修改系统状态，查找是只读 DNS 查询；`--dry-run` 无意义、不实现。
 
@@ -82,26 +85,28 @@ v0.3 兼容说明：不传 `--server` 时查询通道、人类轨分组、JSON `
 
 | 选项 | 短 | 类型 | 默认 | 说明 |
 |------|-----|------|------|------|
-| `--timeout <duration>` | `-t` | duration | `5s` | 单次查找墙钟。必须 `> 0`；`0` 或负值 → 退出码 **2**。非法格式 → 退出码 **3** |
+| `--timeout <duration>` | `-t` | duration | `5s` | 单次查找墙钟。比较模式覆盖两侧。必须 `> 0`；`0` 或负值 → 退出码 **2**。非法格式 → 退出码 **3** |
 | `--type <rr>` | | string | `A,AAAA` | 查询类型。大小写不敏感。允许：`A`、`AAAA`、`A,AAAA`（顺序无关、去重）；或单独的 `MX`、`TXT`、`NS`。A/AAAA 不可与 MX/TXT/NS 组合；MX/TXT/NS 彼此不可组合。其它类型或非法组合 → 退出码 **3**。对系统通道与 `--server` 通道同样生效 |
 | `--server <host-or-ip>` | | string | 缺省 | 指定 DNS 服务器。省略则走系统解析器（与 v0.2 兼容）。`host-or-ip` 为 IPv4 / IPv6 / 主机名；**默认端口 53**。允许 `host:port` 与 `[IPv6]:port`（测试桩与非 53 服务）；纯 IPv6 字面量写成 `::1` 或 `[::1]`。非法值 → 退出码 **3**，**不发起**查找 |
+| `--compare-system` | | bool | 关 | 比较系统解析器与 `--server` 所求类型的 RDATA 集合。**必须**同时给出 `--server`；否则用法错误（退出码 **2**），**不发起**查找。缺省不加，与 v0.3 兼容 |
 
 Duration 格式与 waitx / retryx / portcheck 相同：Go `time.ParseDuration`（`500ms`、`2s`、`1m30s`）。
 
 查找超时占用 **124**（本次操作撞墙钟），与 portcheck「拨号超时仍为不通（1）」区分：dnsx 的产物是名字解释，超时不是「名字不存在」。
 
-`--server` 非法（退出码 **3**）包括：空串、仅空白、含空白、带 `://` 的 URL、含路径分隔符、端口非 1–65535、无法解析的 IPv6 括号写法。未知 flag 或缺 `--server` 的值仍是用法错误（**2**）。
+`--server` 非法（退出码 **3**）包括：空串、仅空白、含空白、带 `://` 的 URL、含路径分隔符、端口非 1–65535、无法解析的 IPv6 括号写法。未知 flag 或缺 `--server` 的值仍是用法错误（**2**）。无 `--server` 却传 `--compare-system` 也是用法错误（**2**）。
 
 ### 2.3 解析规则
 
-- 满足（成功）：当前通道返回至少一条所求类型的记录。
+- 满足（成功，非比较）：当前通道返回至少一条所求类型的记录。
 - **缺省（无 `--server`）**：一次 `LookupIP(ctx, "ip", name)`，再按 `To4()` 分成 A / AAAA；仅 `--type A` 用 `ip4`，仅 `--type AAAA` 用 `ip6`。`--type MX` → `Resolver.LookupMX`；`--type TXT` → `LookupTXT`；`--type NS` → `LookupNS`。均走 `net.DefaultResolver`（可注入），**不**自己拼 DNS 报文。
-- **`--server`**：对规范化后的 `host:port`（缺省端口 53）发查询。UDP 优先；应答 TC 截断则改 TCP 一次。用 `miekg/dns` 构造最小查询（RD=1）。默认 A+AAAA 时分两次查询（先 A 后 AAAA）；A 若 NXDOMAIN 则不再查 AAAA，整次为 NXDOMAIN。不跟随、不展示 CNAME 链：Answer 里只收所求类型。
+- **`--server`（无 `--compare-system`）**：对规范化后的 `host:port`（缺省端口 53）发查询。UDP 优先；应答 TC 截断则改 TCP 一次。用 `miekg/dns` 构造最小查询（RD=1）。默认 A+AAAA 时分两次查询（先 A 后 AAAA）；A 若 NXDOMAIN 则不再查 AAAA，整次为 NXDOMAIN。不跟随、不展示 CNAME 链：Answer 里只收所求类型。
+- **`--compare-system`（必须有 `--server`）**：同一 `name`、同一 `--type`，同一 `--timeout` 墙钟覆盖两侧。先走系统通道，再走 `--server` 报文通道。比较所求类型的 `(type, value)` **集合**（去重；与展示用的稳定排序无关）。集合相同 → 退出码 **0**；不同 → **1**（检查类）。NXDOMAIN / NODATA 视为该侧空集合，仍比较（比较模式**不**因单侧 NXDOMAIN 返回 4）。任一侧超时 → **124**。SERVFAIL / 网络错误 → 退出码 **1** 且 `match=false`（`lookup_failed`）。
 - 记录稳定排序：A 先于 AAAA，同类型按值升序；MX 按 preference 升序再按 host 升序；TXT / NS 按值升序。
 - MX 的 `value` 为 `"<preference> <host>"`（preference 十进制、host 为通道返回的名字，不去掉尾点、不跟 CNAME）。
 - 标准库与本版报文解析均不把 TTL 写入 JSON：**不包含** `ttl`。
-- NXDOMAIN（系统通道：`net.DNSError.IsNotFound`；`--server`：RCODE NXDOMAIN）→ 退出码 **4**，不发起「重试到成功」。
-- 名字存在但所求类型无记录（空切片且无 error，或等价 NODATA / NOERROR 空 Answer）→ 退出码 **1**。
+- 非比较模式：NXDOMAIN（系统通道：`net.DNSError.IsNotFound`；`--server`：RCODE NXDOMAIN）→ 退出码 **4**，不发起「重试到成功」。
+- 非比较模式：名字存在但所求类型无记录（空切片且无 error，或等价 NODATA / NOERROR 空 Answer）→ 退出码 **1**。
 - SERVFAIL、网络错误等 → 退出码 **1**（`lookup_failed`）。
 - 非法主机名（空、仅空白、含空白、带 `://` 的 URL）→ 退出码 **3**，**不发起**查找。
 - 非法 `--server` → 退出码 **3**，**不发起**查找。
@@ -112,6 +117,8 @@ Duration 格式与 waitx / retryx / portcheck 相同：Go `time.ParseDuration`�
 以下示例真实可运行。契约是命令行、输出结构与退出码。`localhost` 为本机稳定夹具；`no-such-host.invalid` 用 RFC 2606 `.invalid` 作为稳定 NXDOMAIN 夹具。不把公网当门禁。若本机 DNS 劫持 `.invalid` 导致非 4，命令级该条 Skip，注入用例仍锁死 NXDOMAIN。`--type MX`（及 TXT/NS）对 `localhost` 的退出码随本机解析器而变（有记录 **0**、NODATA **1**、NXDOMAIN **4**），命令级接受这三种并 Skip 其它；注入用例锁死成功 / 无记录 / NXDOMAIN。
 
 `--server` 成功路径**必须**由测试自建或注入 DNS 应答（随机高位端口），禁止依赖本机 `:53` 或公网。`--help` 示例 6 展示默认端口 53 的命令形；对应测试覆盖：help 含该字符串、非法 `--server` 退出 3、桩上 `--server 127.0.0.1:<port>` 锁死成功 / NXDOMAIN / 超时。
+
+`--compare-system` 成功/失败路径同样禁止公网：系统通道注入 Lookup，`--server` 走自建桩。示例 8 展示命令形；对应测试覆盖：help 含该字符串、注入+桩集合相同退出 0 / 不同退出 1、`--type` 对两通道同样生效。示例 9：无 `--server` 却传 `--compare-system` 退出 2。
 
 示例 1 — 默认解析 localhost（A 和/或 AAAA）：
 
@@ -167,9 +174,24 @@ dnsx --server "bad server" localhost
 # → 退出码: 3
 ```
 
+示例 8 — 比较系统解析器与指定服务器（v0.4）：
+
+```bash
+dnsx --server 127.0.0.1 --compare-system localhost
+# → 必须同时有 --server；本机 :53 无服务时退出码 1 或 124，不作为门禁
+# → 测试：注入系统 Lookup + 自建桩锁死 match=true 退出 0、match=false 退出 1
+```
+
+示例 9 — 无 --server 却比较：
+
+```bash
+dnsx --compare-system localhost
+# → 退出码: 2
+```
+
 ### 2.5 stdin 批处理
 
-v0.1 / v0.2 / v0.3 **不支持** `-` 从 stdin 读入多个名字。见 §6。
+v0.1 / v0.2 / v0.3 / v0.4 **不支持** `-` 从 stdin 读入多个名字。见 §6。
 
 ## 3. 退出码表
 
@@ -177,18 +199,18 @@ v0.1 / v0.2 / v0.3 **不支持** `-` 从 stdin 读入多个名字。见 §6。
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | 至少一条所求类型记录 |
-| 1 | 一般性失败 / 结果为否 | 无记录（NODATA）或查找失败（SERVFAIL 等） |
-| 2 | 用法错误 | 未知 flag、缺参数、多余参数、`--timeout` ≤ 0 |
+| 0 | 成功 | 查找：至少一条所求类型记录。比较：两侧 RDATA 集合相同 |
+| 1 | 一般性失败 / 结果为否 | 查找：无记录（NODATA）或查找失败（SERVFAIL 等）。比较：集合不同，或任一侧 SERVFAIL / 网络错误 |
+| 2 | 用法错误 | 未知 flag、缺参数、多余参数、`--timeout` ≤ 0、**无 `--server` 却传 `--compare-system`** |
 | 3 | 输入无效 | duration 无法解析、`--type` 非 A/AAAA/MX/TXT/NS 或非法组合、主机名语法非法、**非法 `--server`** |
-| 4 | 资源不存在 | NXDOMAIN（名字不存在） |
-| 5 | 权限不足 | v0.3 **不占用** |
+| 4 | 资源不存在 | NXDOMAIN（名字不存在）。比较模式不因单侧 NXDOMAIN 返回 4 |
+| 5 | 权限不足 | v0.4 **不占用** |
 | 10–63 | 工具自定义 | 暂无占用 |
-| 124 | 超时 | 本次查找撞上 `--timeout` 墙钟 |
+| 124 | 超时 | 本次查找（比较时含任一侧）撞上 `--timeout` 墙钟 |
 
 信号处理：收到 SIGINT/SIGTERM 时停止查找，退出 130 / 143（shell 惯例）。
 
-v0.3 实际可能出现的退出码：**0、1、2、3、4、124、130、143**。退出码 5 预留不出现。
+v0.4 实际可能出现的退出码：**0、1、2、3、4、124、130、143**。退出码 5 预留不出现。比较模式实际可能出现 **0、1、2、3、124、130、143**（不因单侧 NXDOMAIN 返回 4）。
 
 ## 4. JSON 输出
 
@@ -201,7 +223,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -218,12 +240,12 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 }
 ```
 
-`--server` 成功示意（自建桩；不把公网当门禁）。`server` 为规范化后的 `host:port`（缺省补 `:53`）；**无 `--server` 时省略该字段**（v0.2 JSON 形状兼容，仅 `version` 升为 `0.3.0`）：
+`--server` 成功示意（自建桩；不把公网当门禁）。`server` 为规范化后的 `host:port`（缺省补 `:53`）；**无 `--server` 时省略该字段**（v0.3 JSON 形状兼容，仅 `version` 升为 `0.4.0`）：
 
 ```json
 {
   "tool": "dnsx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -245,7 +267,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -266,7 +288,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -283,6 +305,61 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 }
 ```
 
+`--compare-system` 集合相同（注入系统 Lookup + 自建桩；不把公网当门禁）。为避开 v0.3 已发布的字符串字段 `server`（`host:port`），指定服务器通道的 RDATA 仍在 `records`；系统通道在 `system`；`match` 为 bool：
+
+```json
+{
+  "tool": "dnsx",
+  "version": "0.4.0",
+  "command": "dnsx",
+  "ok": true,
+  "result": {
+    "name": "dnsx-stub.test",
+    "types": ["A"],
+    "records": [
+      {"type": "A", "value": "192.0.2.1"}
+    ],
+    "elapsed_ms": 1.2,
+    "timeout_ms": 5000,
+    "server": "127.0.0.1:5353",
+    "system": [
+      {"type": "A", "value": "192.0.2.1"}
+    ],
+    "match": true
+  },
+  "error": null
+}
+```
+
+`--compare-system` 集合不同（`ok=false` 且 `result` 仍给出两侧；`error.code="mismatch"`）：
+
+```json
+{
+  "tool": "dnsx",
+  "version": "0.4.0",
+  "command": "dnsx",
+  "ok": false,
+  "result": {
+    "name": "dnsx-stub.test",
+    "types": ["A"],
+    "records": [
+      {"type": "A", "value": "192.0.2.1"}
+    ],
+    "elapsed_ms": 1.2,
+    "timeout_ms": 5000,
+    "server": "127.0.0.1:5353",
+    "system": [
+      {"type": "A", "value": "127.0.0.1"}
+    ],
+    "match": false
+  },
+  "error": {
+    "code": "mismatch",
+    "message": "dnsx-stub.test: system and server RDATA differ"
+  }
+}
+```
+
 用法 / 输入错误：`result` 为 `null`，`error.code` 为 `usage_error` / `invalid_input`。
 
 ### 4.2 result schema
@@ -293,36 +370,39 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 |------|------|------|------|
 | `name` | string | 非空 | 用户给出的名字（trim 后） |
 | `types` | string[] | 非空 | 实际查询的类型，稳定序 `A`、`AAAA`、`MX`、`TXT`、`NS`（本版一次查询只出现 A+AAAA 或其中一种） |
-| `records` | object[] | 非空数组（可空元素） | `{type, value}`；无记录时为 `[]` |
+| `records` | object[] | 非空数组（可空元素） | `{type, value}`；无记录时为 `[]`。查找模式：当前通道。比较模式：指定服务器通道 |
 | `records[].type` | string | 非空 | `A` / `AAAA` / `MX` / `TXT` / `NS` |
 | `records[].value` | string | 非空 | A/AAAA：IP 字面量（IPv6 不含方括号）；MX：`"<preference> <host>"`；TXT：TXT 文本；NS：NS host |
-| `elapsed_ms` | float | 非空 | 本次查找墙钟（毫秒） |
+| `elapsed_ms` | float | 非空 | 本次查找墙钟（毫秒）；比较模式含两侧 |
 | `timeout_ms` | float | 非空 | 配置的查找超时 |
-| `server` | string | 可省略 | 规范化后的查询目标 `host:port`。仅 `--server` 时出现 |
+| `server` | string | 可省略 | 规范化后的查询目标 `host:port`。仅 `--server` 时出现（比较模式也出现） |
+| `system` | object[] | 仅比较模式 | 系统通道 `{type, value}` 数组；形状同 `records[]`。非比较模式省略 |
+| `match` | bool | 仅比较模式 | 两侧所求类型 RDATA 集合是否相等。非比较模式省略 |
 
-无 `ttl` 字段。无单独的 `preference` 字段（已编码进 MX 的 `value`）。
+无 `ttl` 字段。无单独的 `preference` 字段（已编码进 MX 的 `value`）。非比较模式不出现 `system` / `match`（v0.3 JSON 形状兼容）。
 
 ### 4.3 错误码（error.code）
 
-`not_found` · `no_records` · `lookup_failed` · `timeout` · `usage_error` · `invalid_input`
+`not_found` · `no_records` · `lookup_failed` · `mismatch` · `timeout` · `usage_error` · `invalid_input`
 
 | error.code | 退出码 | 触发场景 |
 |------------|--------|----------|
-| `not_found` | 4 | NXDOMAIN |
-| `no_records` | 1 | 名字可解析但所求类型无记录 |
-| `lookup_failed` | 1 | SERVFAIL、网络错误等 |
-| `timeout` | 124 | 查找撞上 `--timeout` |
-| `usage_error` | 2 | flag / 参数个数 / `--timeout` ≤ 0 |
+| `not_found` | 4 | NXDOMAIN（非比较模式） |
+| `no_records` | 1 | 名字可解析但所求类型无记录（非比较模式） |
+| `lookup_failed` | 1 | SERVFAIL、网络错误等（比较模式任一侧失败亦用此码，且 `match=false`） |
+| `mismatch` | 1 | `--compare-system` 两侧 RDATA 集合不同 |
+| `timeout` | 124 | 查找撞上 `--timeout`（比较模式任一侧超时） |
+| `usage_error` | 2 | flag / 参数个数 / `--timeout` ≤ 0 / 无 `--server` 却传 `--compare-system` |
 | `invalid_input` | 3 | duration / `--type` / 主机名 / **`--server`** 无法解析 |
 
 ### 4.4 双轨输出
 
 | 模式 | stdout | stderr |
 |------|--------|--------|
-| 人类轨 | 按类型分组列出记录值，末行 `elapsed: <duration>`；`-q` 时每行一个记录值 | `-v`/`-vv` 查找摘要；用法/输入错误 |
+| 人类轨 | 查找：按类型分组列出记录值，末行 `elapsed: <duration>`；比较：`system:` / `server:` 两侧分组 + `match: true\|false` + `elapsed:`；`-q` 时查找每行一个记录值、比较只打一行 `true`/`false` | `-v`/`-vv` 查找摘要；用法/输入错误 |
 | `--json` | 单个 envelope | 无进度（`--json` 隐含 quiet）；错误细节在 envelope 内 |
 
-成功与「有解释结果的失败」（NXDOMAIN 等）人类轨仍在 **stdout** 写结果块，退出码表达语义。颜色仅用于人类轨 stderr；不依赖颜色传达唯一信息。
+成功与「有解释结果的失败」（NXDOMAIN、比较不匹配等）人类轨仍在 **stdout** 写结果块，退出码表达语义。颜色仅用于人类轨 stderr；不依赖颜色传达唯一信息。
 
 人类轨默认形态（示意）：
 
@@ -342,23 +422,35 @@ MX:
 elapsed: 1.2ms
 ```
 
-无某类型记录时省略该分组。`-q` 不输出 `elapsed` 行。人类轨 stdout **不**另打 `server` 行（避免破坏 `-q` 管道）；服务器出现在 JSON `result.server` 与 `-v` stderr。
+比较模式示意（`--compare-system`，人类轨标签 `system:` / `server:` 对应 JSON `system` / `records`）：
+
+```
+system:
+  A:
+    127.0.0.1
+server:
+  A:
+    192.0.2.1
+match: false
+elapsed: 1.2ms
+```
+
+无某类型记录时省略该分组。比较模式某侧无记录时仍输出该侧标题，其下无分组。`-q` 不输出 `elapsed` 行。查找模式人类轨 stdout **不**另打 `server` 行（避免破坏 `-q` 管道）；服务器出现在 JSON `result.server` 与 `-v` stderr。
 
 ## 5. 平台与编码规则
 
 - 所有文本按 UTF-8 处理（conventions §4）。
-- 主机名 / IDN / IPv4 / IPv6 字面量：无 `--server` 时按操作系统解析器（Windows 与 Unix 均走 Go `net.DefaultResolver`，可注入）；有 `--server` 时把该名字放进 DNS 问句，由目标服务器作答。
+- 主机名 / IDN / IPv4 / IPv6 字面量：无 `--server` 时按操作系统解析器（Windows 与 Unix 均走 Go `net.DefaultResolver`，可注入）；有 `--server` 时把该名字放进 DNS 问句，由目标服务器作答。比较模式系统侧同样走可注入的系统解析器。
 - 换行：本工具不读文件内容；命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）。
-- 跨平台显式用例：`localhost`（至少一条环回记录）、`--type A`、`--type MX`（本机退出码 0/1/4）、RFC 2606 `.invalid` NXDOMAIN、UTF-8 主机名语法拒绝（含空白）、**非法 `--server` 退出 3**、**自建桩 `--server` 成功 / NXDOMAIN / 超时**。某平台 `localhost` 无 A 时 `--type A` 用例按退出码 1 接受或 Skip，不得用公网替代。
+- 跨平台显式用例：`localhost`（至少一条环回记录）、`--type A`、`--type MX`（本机退出码 0/1/4）、RFC 2606 `.invalid` NXDOMAIN、UTF-8 主机名语法拒绝（含空白）、**非法 `--server` 退出 3**、**自建桩 `--server` 成功 / NXDOMAIN / 超时**、**无 `--server` 却 `--compare-system` 退出 2**、**注入+桩 `--compare-system` 相同 0 / 不同 1**。某平台 `localhost` 无 A 时 `--type A` 用例按退出码 1 接受或 Skip，不得用公网替代。
 - 时钟与 DNS 均为 I/O：系统通道单测可注入 `LookupFunc` / `LookupMXFunc` / `LookupTXTFunc` / `LookupNSFunc`；`--server` 通道测试必须自建或注入 DNS 应答，禁止公网门禁。交叉编译成功 ≠ 该平台运行验证通过。
 
 ## 6. 非目标
 
-- ❌ 不做 SOA / PTR / ANY / SVCB / HTTPS / CNAME 记录类型（那是 dig 的领域）。MX / TXT / NS 已在 **v0.2** 落地。`--server` 已在 **v0.3** 落地。
+- ❌ 不做 SOA / PTR / ANY / SVCB / HTTPS / CNAME 记录类型（那是 dig 的领域）。MX / TXT / NS 已在 **v0.2** 落地。`--server` 已在 **v0.3** 落地。`--compare-system` 已在 **v0.4** 落地。
 - ❌ 不做区域传送（AXFR/IXFR）、DNSSEC 验证、`+trace`、EDNS 选项百科。
 - ❌ 不做 `--watch` / `--repeat` / 扫描网段或字典爆破。
-- ❌ 不做 `--compare-system`（系统解析器 vs 指定服务器）。
-- ❌ 不做 CNAME 链展示、TTL 百科、缓存转储。
+- ❌ 不做 CNAME 链展示、TTL 百科、缓存转储。比较模式也不比较 TTL、不跟随 CNAME。
 - ❌ 不做 stdin 批处理、配置文件、man 页、shell 补全（本版仅 `--help`）。
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`。
 - ❌ 不把公网主机或真实互联网当测试门禁。
@@ -371,22 +463,22 @@ elapsed: 1.2ms
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
 | `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck 同一解析器；Cobra 对平坦工具过重 | N/A |
-| `github.com/miekg/dns` | `--server` 最小 DNS 查询/应答报文 | 实现时 `go get` 写入 `go.mod` 的次版本 | 手写 RFC 1035；`net.Resolver`+自定义 Dial | 系统解析器无法指向任意服务器；手写报文易错。**仅 dnsx 使用；本版只加这一处直接依赖** | N/A |
-| `net` | 系统 DNS 解析（`LookupIP` / `LookupMX` / `LookupTXT` / `LookupNS`） | 标准库 | — | 缺省通道调用系统解析 API | N/A |
+| `github.com/miekg/dns` | `--server` 最小 DNS 查询/应答报文 | 已在 `go.mod` | 手写 RFC 1035；`net.Resolver`+自定义 Dial | 系统解析器无法指向任意服务器；v0.4 复用，**不改 go.mod** | N/A |
+| `net` | 系统 DNS 解析（`LookupIP` / `LookupMX` / `LookupTXT` / `LookupNS`） | 标准库 | — | 缺省通道与比较模式系统侧调用系统解析 API | N/A |
 | `time` | duration 解析、墙钟 | 标准库 | — | 与 waitx / portcheck 同一 duration 方言 | N/A |
 | `context` | 单次查找取消与超时 | 标准库 | — | `WithTimeout` | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 waitx / portcheck | N/A |
 
-不引入 Cobra、pcap。不把 miekg/dns 抽到跨工具 `internal/`。
+不引入 Cobra、pcap。不把 miekg/dns 抽到跨工具 `internal/`。本版**不改** `go.mod`。
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.3 | 说明 |
+| 文件 | v0.4 | 说明 |
 |------|------|------|
-| `xutils-go/go.mod` | 改 | **只加** `github.com/miekg/dns`（及 go 自动写入的 indirect） |
-| `scripts/smoke.ps1` | 改 | 版本断言 `0.3.0`；追加 `--server` 指向测试桩或本机可控应答；非法 `--server` 退出 3 |
+| `xutils-go/go.mod` | 不改 | miekg/dns 已有，复用 |
+| `scripts/smoke.ps1` | 改 | 版本断言 `0.4.0`；追加 `--server` + `--compare-system`（测试桩）；无 `--server` 比较退出 2 |
 | `.github/workflows/release-go.yml` | 不改 | 标签白名单已覆盖 `dnsx-v*` |
-| `README.md` | 改 | 工具状态表 dnsx 行升到 v0.3.0 |
+| `README.md` | 改 | 工具状态表 dnsx 行升到 v0.4.0 |
 | `docs/conventions.md` | 不改 | §5 已列举 `cmd/dnsx` |
 | `xutils-go/internal/*` 共享提取 | 不提取 | miekg/dns 仅 dnsx 使用 |
 
@@ -407,15 +499,15 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/dnsx     ./cmd/dnsx
 | `win-x64` | `dnsx.exe` |
 | `linux-x64` / `osx-arm64` | `dnsx` |
 
-- 版本 `0.3.0`，独立附注标签 `dnsx-v0.3.0`。不覆盖 `dnsx-v0.2.0`。
-- `-V/--version` 输出 `dnsx 0.3.0`。
+- 版本 `0.4.0`，独立附注标签 `dnsx-v0.4.0`。不覆盖 `dnsx-v0.3.0`。
+- `-V/--version` 输出 `dnsx 0.4.0`。
 - 项目位置：`xutils-go/cmd/dnsx/` + `xutils-go/internal/dnsx/{cli,core,output}`；测试桩 `internal/dnsx/dnstest`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
 ## 9. 实现与测试要点
 
-- 分层对齐 portcheck：`cli` 装配 pflag / 颜色 / 调度；`core` 解析名字、`--server` 与查找（系统通道可注入 IP / MX / TXT / NS；`--server` 走报文）；`output` 只渲染 `LookupReport`。
-- 核心解析纯函数化并单测；真实 `LookupIP` / `LookupMX` 与本机 `localhost` 是 I/O；`--server` 必须自建或注入应答。禁止公网门禁。
+- 分层对齐 portcheck：`cli` 装配 pflag / 颜色 / 调度；`core` 解析名字、`--server`、比较与查找（系统通道可注入 IP / MX / TXT / NS；`--server` 走报文）；`output` 只渲染 `LookupReport`。
+- 核心解析与集合比较纯函数化并单测；真实 `LookupIP` / `LookupMX` 与本机 `localhost` 是 I/O；`--server` 与 `--compare-system` 必须自建或注入应答。禁止公网门禁。
 - 命令级：`os/exec` 构建产物 + 进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
-- `--help` 七条示例均有对应测试。
-- 跨平台显式用例：`localhost`、`--type A`、`--type MX`、`.invalid` NXDOMAIN（劫持则 Skip）、UTF-8 非法名（含空白）、非法 `--server`、桩上 `--server`。
+- `--help` 九条示例均有对应测试。
+- 跨平台显式用例：`localhost`、`--type A`、`--type MX`、`.invalid` NXDOMAIN（劫持则 Skip）、UTF-8 非法名（含空白）、非法 `--server`、桩上 `--server`、无 `--server` 的 `--compare-system`、注入+桩比较相同/不同。

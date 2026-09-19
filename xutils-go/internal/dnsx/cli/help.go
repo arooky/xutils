@@ -6,6 +6,7 @@ const helpHeader = `dnsx — 一次 DNS 解析解释器
 
 对用户明确指定的主机名做一次 DNS 解析（默认 A 与 AAAA，并报告耗时）。
 --type 可改为 MX / TXT / NS。缺省走系统解析器；--server 对该服务器查询（默认端口 53）。
+--compare-system 须同时给 --server，比较两侧所求类型的 RDATA 集合。
 不是 dig/nslookup 全家桶；立刻查一次并给出退出码。
 
 用法：
@@ -20,7 +21,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.3.0","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.4.0","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
@@ -42,12 +43,20 @@ const helpExamples = `示例：
   dnsx --server "bad server" localhost
   #   退出码 3
 
+  # 比较系统解析器与指定服务器
+  dnsx --server 127.0.0.1 --compare-system localhost
+  #   必须同时有 --server；测试用注入+自建桩，不把公网当门禁
+
+  # 无 --server 却比较
+  dnsx --compare-system localhost
+  #   退出码 2
+
 退出码：
-  0 至少一条所求类型记录
-  1 无记录或查找失败（SERVFAIL 等）
-  2 用法错误（未知 flag、缺参数、--timeout ≤ 0）
+  0 至少一条所求类型记录；比较时两侧集合相同
+  1 无记录或查找失败；比较时集合不同
+  2 用法错误（未知 flag、缺参数、--timeout ≤ 0、无 --server 却 --compare-system）
   3 输入无效（duration / --type / 主机名 / --server 无法解析）
-  4 NXDOMAIN（名字不存在）
+  4 NXDOMAIN（名字不存在；比较模式不因单侧 NXDOMAIN 返回 4）
   124 查找撞上 --timeout 墙钟
 
 `

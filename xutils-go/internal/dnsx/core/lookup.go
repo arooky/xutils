@@ -39,6 +39,7 @@ type Options struct {
 	Types     []string
 	Timeout   time.Duration
 	Server    string // 规范化 host:port；空则走系统解析器
+	Compare   bool   // --compare-system：系统通道 vs Server 通道
 	Now       func() time.Time
 	Lookup    LookupFunc
 	LookupMX  LookupMXFunc
@@ -97,6 +98,10 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 
 	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+
+	if opts.Compare {
+		return lookupCompare(lookupCtx, opts, report, now, start, types)
+	}
 
 	var recs []Record
 	var err error

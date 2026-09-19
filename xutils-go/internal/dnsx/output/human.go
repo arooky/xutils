@@ -52,6 +52,9 @@ func FormatResult(report *core.LookupReport, quiet bool) string {
 	if report == nil {
 		return ""
 	}
+	if report.Match != nil {
+		return formatCompare(report, quiet)
+	}
 	if quiet {
 		var ips []string
 		for _, rec := range report.Records {
@@ -60,33 +63,63 @@ func FormatResult(report *core.LookupReport, quiet bool) string {
 		return strings.Join(ips, "\n")
 	}
 	var b strings.Builder
-	writeGroup := func(rr string) {
+	writeRecordGroups(&b, report.Records, "")
+	writeElapsed(&b, report.ElapsedMs)
+	return b.String()
+}
+
+func formatCompare(report *core.LookupReport, quiet bool) string {
+	if quiet {
+		if *report.Match {
+			return "true"
+		}
+		return "false"
+	}
+	var b strings.Builder
+	b.WriteString("system:\n")
+	sys := []core.Record{}
+	if report.System != nil {
+		sys = *report.System
+	}
+	writeRecordGroups(&b, sys, "  ")
+	b.WriteString("server:\n")
+	writeRecordGroups(&b, report.Records, "  ")
+	if *report.Match {
+		b.WriteString("match: true\n")
+	} else {
+		b.WriteString("match: false\n")
+	}
+	writeElapsed(&b, report.ElapsedMs)
+	return b.String()
+}
+
+func writeRecordGroups(b *strings.Builder, recs []core.Record, indent string) {
+	for _, rr := range []string{"A", "AAAA", "MX", "TXT", "NS"} {
 		var vals []string
-		for _, rec := range report.Records {
+		for _, rec := range recs {
 			if rec.Type == rr {
 				vals = append(vals, rec.Value)
 			}
 		}
 		if len(vals) == 0 {
-			return
+			continue
 		}
+		b.WriteString(indent)
 		b.WriteString(rr)
 		b.WriteString(":\n")
 		for _, v := range vals {
+			b.WriteString(indent)
 			b.WriteString("  ")
 			b.WriteString(v)
 			b.WriteByte('\n')
 		}
 	}
-	writeGroup("A")
-	writeGroup("AAAA")
-	writeGroup("MX")
-	writeGroup("TXT")
-	writeGroup("NS")
-	elapsed := time.Duration(report.ElapsedMs * float64(time.Millisecond)).Round(100 * time.Microsecond)
+}
+
+func writeElapsed(b *strings.Builder, elapsedMs float64) {
+	elapsed := time.Duration(elapsedMs * float64(time.Millisecond)).Round(100 * time.Microsecond)
 	b.WriteString("elapsed: ")
 	b.WriteString(elapsed.String())
-	return b.String()
 }
 
 // FormatError 带 dnsx: 前缀的错误行。
