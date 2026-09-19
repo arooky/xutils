@@ -16,6 +16,7 @@ void write_compare(std::ostream& out, std::ostream& err, const CompareReport& re
 void write_manifest(std::ostream& out, std::ostream& err, const ManifestReport& report, const RenderOptions& opts);
 void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& report, const RenderOptions& opts);
 void write_duplicates(std::ostream& out, std::ostream& err, const DuplicatesReport& report, const RenderOptions& opts);
+void write_diff(std::ostream& out, std::ostream& err, const DiffReport& report, const RenderOptions& opts);
 
 // 解析 hashx manifest --json envelope；失败时 error 非空。
 struct ParsedManifest {

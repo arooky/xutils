@@ -4,7 +4,7 @@
 
 namespace hashx::cli {
 
-// --help 一句话定位、USAGE、§2.7 示例 1/3、退出码表。测试只做子串断言。
+// --help 一句话定位、USAGE、§2.9 示例、退出码表。测试只做子串断言。
 inline constexpr std::string_view kHelpDescription =
     "hashx — 文件哈希与目录清单工具。只读，不创建、不覆盖、不删除任何文件。";
 
@@ -30,6 +30,10 @@ inline constexpr std::string_view kExampleDuplicates = "hashx duplicates samples
 
 inline constexpr std::string_view kExampleDuplicatesQuick = "hashx duplicates --quick samples/fixtures/tree";
 
+inline constexpr std::string_view kExampleDiff = "hashx diff samples/fixtures/tree samples/fixtures/tree";
+
+inline constexpr std::string_view kExampleDiffChanged = "hashx diff left-tree right-tree";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   hashx hash samples/fixtures/tree/src/main.cpp
@@ -43,6 +47,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   hashx manifest --follow samples/fixtures/links
   hashx duplicates samples/fixtures/tree
   hashx duplicates --quick samples/fixtures/tree
+  hashx diff samples/fixtures/tree samples/fixtures/tree
+  hashx diff left-tree right-tree
 
 退出码：
   0 成功

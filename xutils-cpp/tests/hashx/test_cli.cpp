@@ -297,12 +297,12 @@ constexpr const char* kAbcSha256 =
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.5.0") {
+TEST_CASE("hashx -V 输出 hashx 0.6.0") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.5.0") != std::string::npos);
+    CHECK(out.find("hashx 0.6.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -317,6 +317,8 @@ TEST_CASE("--help 含 §2.7 示例与退出码") {
     CHECK(r.out.find(std::string(hashx::cli::kExampleManifestFollow)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleDuplicates)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleDuplicatesQuick)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleDiff)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleDiffChanged)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -343,7 +345,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -960,7 +962,7 @@ TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "duplicates");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["result"]["groups"].is_array());
     CHECK(j["result"]["groups"].empty());
     CHECK(j["result"]["group_count"].get<int>() == 0);
@@ -1031,4 +1033,90 @@ TEST_CASE("duplicates 临时两份相同内容聚成一组") {
     CHECK(gone.exit_code == 4);
 
     std::filesystem::remove_all(tmp_dir, ec);
+}
+
+TEST_CASE("§2.9 示例 11：diff 夹具 tree 对自身无差异") {
+    REQUIRE(fixture_exists(kTreeRel));
+    const auto r = run_hashx({"diff", kTreeRel, kTreeRel});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).empty());
+
+    const auto json = run_hashx({"diff", "--json", kTreeRel, kTreeRel});
+    CHECK(json.exit_code == 0);
+    const auto j = nlohmann::json::parse(json.out);
+    CHECK(j["ok"] == true);
+    CHECK(j["command"] == "diff");
+    CHECK(j["version"] == "0.6.0");
+    CHECK(j["result"]["added"].is_array());
+    CHECK(j["result"]["added"].empty());
+    CHECK(j["result"]["removed"].empty());
+    CHECK(j["result"]["changed"].empty());
+    CHECK(j["error"].is_null());
+}
+
+TEST_CASE("§2.9 示例 12：diff 临时两棵树仅一文件不同") {
+    TempTree left("hashx-v06-diff-left");
+    TempTree right("hashx-v06-diff-right");
+    left.write_file(left.root / "keep.txt", "same\n");
+    right.write_file(right.root / "keep.txt", "same\n");
+    right.write_file(right.root / "extra.txt", "only-right\n");
+
+    const auto human = run_hashx({"diff", left.root.string(), right.root.string()});
+    CHECK(human.exit_code == 1);
+    const auto hout = strip_cr(human.out);
+    CHECK(hout.find("added\n") != std::string::npos);
+    CHECK(hout.find("extra.txt") != std::string::npos);
+    CHECK(hout.find("keep.txt") == std::string::npos);
+
+    const auto json = run_hashx({"diff", "--json", left.root.string(), right.root.string()});
+    CHECK(json.exit_code == 1);
+    const auto j = nlohmann::json::parse(json.out);
+    CHECK(j["ok"] == false);
+    CHECK(j["command"] == "diff");
+    CHECK(j["error"]["code"] == "not_equal");
+    REQUIRE(j["result"]["added"].size() == 1);
+    CHECK(j["result"]["added"][0] == "extra.txt");
+    CHECK(j["result"]["removed"].empty());
+    CHECK(j["result"]["changed"].empty());
+
+    const auto missing = run_hashx({"diff", left.root.string()});
+    CHECK(missing.exit_code == 2);
+    const auto gone = run_hashx({"diff", left.root.string(), (right.root / "no-such").string()});
+    CHECK(gone.exit_code == 4);
+
+    const auto empty_path = run_hashx({"diff", "", right.root.string()});
+    CHECK(empty_path.exit_code == 3);
+}
+
+TEST_CASE("diff added/removed/changed 三类") {
+    TempTree left("hashx-v06-diff-all-l");
+    TempTree right("hashx-v06-diff-all-r");
+    left.write_file(left.root / "keep.txt", "same\n");
+    right.write_file(right.root / "keep.txt", "same\n");
+    left.write_file(left.root / "gone.txt", "only-left\n");
+    right.write_file(right.root / "new.txt", "only-right\n");
+    left.write_file(left.root / "edit.txt", "left-body\n");
+    right.write_file(right.root / "edit.txt", "right-body\n");
+
+    const auto json = run_hashx({"diff", "--json", left.root.string(), right.root.string()});
+    CHECK(json.exit_code == 1);
+    const auto j = nlohmann::json::parse(json.out);
+    CHECK(j["command"] == "diff");
+    CHECK(j["error"]["code"] == "not_equal");
+    REQUIRE(j["result"]["added"].size() == 1);
+    CHECK(j["result"]["added"][0] == "new.txt");
+    REQUIRE(j["result"]["removed"].size() == 1);
+    CHECK(j["result"]["removed"][0] == "gone.txt");
+    REQUIRE(j["result"]["changed"].size() == 1);
+    CHECK(j["result"]["changed"][0]["path"] == "edit.txt");
+    CHECK(j["result"]["changed"][0]["left_hash"].is_string());
+    CHECK(j["result"]["changed"][0]["right_hash"].is_string());
+    CHECK(j["result"]["changed"][0]["left_hash"] != j["result"]["changed"][0]["right_hash"]);
+
+    const auto human = run_hashx({"diff", "-q", left.root.string(), right.root.string()});
+    CHECK(human.exit_code == 1);
+    const auto hout = strip_cr(human.out);
+    CHECK(hout.find("added\nnew.txt\n") != std::string::npos);
+    CHECK(hout.find("removed\ngone.txt\n") != std::string::npos);
+    CHECK(hout.find("changed\nedit.txt\n") != std::string::npos);
 }

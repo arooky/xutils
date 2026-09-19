@@ -102,6 +102,24 @@ struct DuplicatesReport {
     int exit_code = 0;
 };
 
+struct ChangedFileJson {
+    std::string path;
+    std::string left_hash;
+    std::string right_hash;
+};
+
+struct DiffReport {
+    std::string algorithm;
+    std::string left;
+    std::string right;
+    std::vector<std::string> added;
+    std::vector<std::string> removed;
+    std::vector<ChangedFileJson> changed;
+    std::vector<ManifestSkipJson> errors;
+    std::optional<ErrorInfo> error;
+    int exit_code = 0;
+};
+
 struct RenderOptions {
     bool json = false;
     bool quiet = false;

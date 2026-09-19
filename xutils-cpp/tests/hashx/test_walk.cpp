@@ -1,3 +1,4 @@
+#include "core/diff.hpp"
 #include "core/duplicates.hpp"
 #include "core/walk.hpp"
 
@@ -36,4 +37,21 @@ TEST_CASE("duplicates 组按 hash、组内路径按 UTF-8 字节序") {
     CHECK(groups[1].hash == "bb");
     CHECK(groups[1].paths[0] == "a");
     CHECK(groups[1].paths[1] == "z");
+}
+
+TEST_CASE("diff 三类路径按 UTF-8 字节序") {
+    using hashx::core::TreeDiff;
+    TreeDiff d;
+    d.added = {"b/z", "a/x"};
+    d.removed = {"m", "c"};
+    d.changed = {{"z", "11", "22"}, {"a", "aa", "bb"}};
+    hashx::core::sort_tree_diff(d);
+    REQUIRE(d.added.size() == 2);
+    CHECK(d.added[0] == "a/x");
+    CHECK(d.added[1] == "b/z");
+    CHECK(d.removed[0] == "c");
+    CHECK(d.removed[1] == "m");
+    REQUIRE(d.changed.size() == 2);
+    CHECK(d.changed[0].path == "a");
+    CHECK(d.changed[1].path == "z");
 }

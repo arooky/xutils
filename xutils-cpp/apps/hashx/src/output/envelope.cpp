@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstddef>
 #include <sstream>
+#include <vector>
 
 namespace hashx::output {
 namespace {
@@ -301,6 +302,68 @@ void write_duplicates(std::ostream& out, std::ostream& err, const DuplicatesRepo
     if (!opts.quiet && opts.verbose > 0) {
         err << "groups=" << report.groups.size() << " algorithm=" << report.algorithm << " root=" << report.root
             << '\n';
+    }
+}
+
+void write_diff(std::ostream& out, std::ostream& err, const DiffReport& report, const RenderOptions& opts) {
+    if (opts.json) {
+        nlohmann::json result = nullptr;
+        if (report.exit_code != 2 && report.exit_code != 3 && report.exit_code != 4 && report.exit_code != 5) {
+            result = nlohmann::json{
+                {"algorithm", report.algorithm},
+                {"left", report.left},
+                {"right", report.right},
+                {"added", report.added},
+                {"removed", report.removed},
+                {"changed", nlohmann::json::array()},
+                {"errors", nlohmann::json::array()},
+            };
+            for (const auto& c : report.changed) {
+                result["changed"].push_back(
+                    {{"path", c.path}, {"left_hash", c.left_hash}, {"right_hash", c.right_hash}});
+            }
+            for (const auto& e : report.errors) {
+                result["errors"].push_back({{"path", e.path}, {"code", e.code}, {"message", e.message}});
+            }
+        }
+        dump(out, envelope("diff", report.exit_code == 0, result, report.error));
+        return;
+    }
+    if (report.exit_code == 4 || report.exit_code == 5 || report.exit_code == 3 || report.exit_code == 2) {
+        if (report.error) {
+            err << "hashx: " << report.error->message << '\n';
+        }
+        return;
+    }
+    bool first_group = true;
+    const auto emit_group = [&](const char* name, const std::vector<std::string>& paths) {
+        if (paths.empty()) {
+            return;
+        }
+        if (!first_group) {
+            out << '\n';
+        }
+        first_group = false;
+        out << name << '\n';
+        for (const auto& p : paths) {
+            out << p << '\n';
+        }
+    };
+    emit_group("added", report.added);
+    emit_group("removed", report.removed);
+    std::vector<std::string> changed_paths;
+    changed_paths.reserve(report.changed.size());
+    for (const auto& c : report.changed) {
+        changed_paths.push_back(c.path);
+    }
+    emit_group("changed", changed_paths);
+    for (const auto& e : report.errors) {
+        err << "hashx: " << e.message << '\n';
+    }
+    if (!opts.quiet && opts.verbose > 0) {
+        err << "added=" << report.added.size() << " removed=" << report.removed.size()
+            << " changed=" << report.changed.size() << " algorithm=" << report.algorithm << " left=" << report.left
+            << " right=" << report.right << '\n';
     }
 }
 

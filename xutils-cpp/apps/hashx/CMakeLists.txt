@@ -1,9 +1,10 @@
 # hashx 可执行文件 + 可单测的 core/output 静态库。
-set(HASHX_VERSION_VALUE "0.5.0")
+set(HASHX_VERSION_VALUE "0.6.0")
 
 add_library(hashx_core STATIC
   src/core/algorithm.cpp
   src/core/digest.cpp
+  src/core/diff.cpp
   src/core/duplicates.cpp
   src/core/fsx.cpp
   src/core/gnu_checksum.cpp

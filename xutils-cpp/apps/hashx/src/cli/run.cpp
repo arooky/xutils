@@ -155,6 +155,18 @@ int run(int argc, char** argv) {
         exit_code = report.exit_code;
     });
 
+    std::string diff_left;
+    std::string diff_right;
+    auto* diff = app.add_subcommand("diff", "按相对路径与内容哈希比较两棵目录树");
+    diff->add_option("root-a", diff_left, "左侧根路径")->required();
+    diff->add_option("root-b", diff_right, "右侧根路径")->required();
+    diff->callback([&]() {
+        command = "diff";
+        auto report = exec_diff(opts, diff_left, diff_right);
+        output::write_diff(std::cout, std::cerr, report, render_opts(opts));
+        exit_code = report.exit_code;
+    });
+
     try {
         std::vector<char*> argv_ptr;
         argv_ptr.reserve(argv_u8.size());

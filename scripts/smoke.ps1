@@ -2521,7 +2521,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.5\.0' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.6\.0' }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
         -CliArgs @('hash', $hashxMain) `
@@ -2706,6 +2706,40 @@ if ($needHashx) {
     finally {
         if (Test-Path -LiteralPath $hashxDupTmp) {
             Remove-Item -LiteralPath $hashxDupTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $hashxDiffTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hashx-smoke-diff-" + [guid]::NewGuid().ToString('N'))
+    $hashxDiffLeft = Join-Path $hashxDiffTmp 'left'
+    $hashxDiffRight = Join-Path $hashxDiffTmp 'right'
+    New-Item -ItemType Directory -Path $hashxDiffLeft | Out-Null
+    New-Item -ItemType Directory -Path $hashxDiffRight | Out-Null
+    try {
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText((Join-Path $hashxDiffLeft 'keep.txt'), "same`n", $utf8)
+        [System.IO.File]::WriteAllText((Join-Path $hashxDiffRight 'keep.txt'), "same`n", $utf8)
+        [System.IO.File]::WriteAllText((Join-Path $hashxDiffRight 'extra.txt'), "only-right`n", $utf8)
+
+        Invoke-Case -Name 'diff 两棵树仅一文件不同' -Exe $Hashx -Expect 1 `
+            -CliArgs @('diff', $hashxDiffLeft, $hashxDiffRight) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $r.StdOut -match 'added' -and $r.StdOut -match 'extra\.txt'
+            }
+
+        Invoke-Case -Name 'diff --json 仅 added extra.txt' -Exe $Hashx -Expect 1 `
+            -CliArgs @('diff', '--json', $hashxDiffLeft, $hashxDiffRight) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $added = @($o.result.added)
+                $o.ok -eq $false -and $o.command -eq 'diff' -and $o.error.code -eq 'not_equal' -and
+                    $added.Count -eq 1 -and ($added -contains 'extra.txt')
+            }
+    }
+    finally {
+        if (Test-Path -LiteralPath $hashxDiffTmp) {
+            Remove-Item -LiteralPath $hashxDiffTmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 }

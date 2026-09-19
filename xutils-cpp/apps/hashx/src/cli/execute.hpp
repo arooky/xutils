@@ -16,5 +16,6 @@ output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::strin
 output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& manifest_file,
                                  const std::string& root_override, bool has_root_override, bool strict);
 output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::string& root, bool quick);
+output::DiffReport exec_diff(const GlobalOptions& opts, const std::string& left, const std::string& right);
 
 }  // namespace hashx::cli

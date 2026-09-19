@@ -1,6 +1,7 @@
 #include "execute.hpp"
 
 #include "core/algorithm.hpp"
+#include "core/diff.hpp"
 #include "core/duplicates.hpp"
 #include "core/exit_codes.hpp"
 #include "core/fsx.hpp"
@@ -372,6 +373,33 @@ output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::s
     report.quick = walked.quick;
     for (const auto& g : walked.groups) {
         report.groups.push_back(output::DuplicateGroupJson{g.hash, g.paths});
+    }
+    for (const auto& e : walked.errors) {
+        report.errors.push_back(output::ManifestSkipJson{e.path, e.code, e.message});
+    }
+    if (walked.exit_code != 0) {
+        if (!walked.top_code.empty()) {
+            report.error = output::ErrorInfo{walked.top_code, walked.top_message};
+        } else {
+            report.error = output::ErrorInfo{"partial_failure", "存在被跳过的子项"};
+        }
+    }
+    return report;
+}
+
+output::DiffReport exec_diff(const GlobalOptions& opts, const std::string& left, const std::string& right) {
+    output::DiffReport report;
+    report.algorithm = canon_algo(opts.algorithm);
+    report.left = left;
+    report.right = right;
+    const auto walked = core::diff_trees(left, right, require_algo(opts.algorithm));
+    report.exit_code = walked.exit_code;
+    report.left = walked.left;
+    report.right = walked.right;
+    report.added = walked.added;
+    report.removed = walked.removed;
+    for (const auto& c : walked.changed) {
+        report.changed.push_back(output::ChangedFileJson{c.path, c.left_hash, c.right_hash});
     }
     for (const auto& e : walked.errors) {
         report.errors.push_back(output::ManifestSkipJson{e.path, e.code, e.message});
