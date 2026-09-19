@@ -12,7 +12,7 @@ import (
 	"github.com/xutils/xutils-go/internal/waitx/output"
 )
 
-// TestExampleContract 覆盖 --help 九条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 十一条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_once_file_dot", func(t *testing.T) {
@@ -63,7 +63,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.4.0" || !env.OK {
+		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.5.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -140,6 +140,32 @@ func TestExampleContract(t *testing.T) {
 			t.Errorf("失败时 stdout 应空：%q", out)
 		}
 		if !strings.Contains(errb, "not ready") || !strings.Contains(errb, "alive") {
+			t.Errorf("stderr=%q", errb)
+		}
+	})
+
+	t.Run("example10_once_method_head_closed", func(t *testing.T) {
+		out, errb, exit := runCLI("--once", "--method", "HEAD", "http", "http://127.0.0.1:1/")
+		if exit != core.ExitNotReady {
+			t.Fatalf("关闭端口 HEAD --once 应 1，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if out != "" {
+			t.Errorf("失败时 stdout 应空：%q", out)
+		}
+		if !strings.Contains(errb, "not ready") {
+			t.Errorf("stderr=%q", errb)
+		}
+	})
+
+	t.Run("example11_once_header_closed", func(t *testing.T) {
+		out, errb, exit := runCLI("--once", "--header", "X-Waitx:1", "http", "http://127.0.0.1:1/")
+		if exit != core.ExitNotReady {
+			t.Fatalf("关闭端口 --header --once 应 1，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if out != "" {
+			t.Errorf("失败时 stdout 应空：%q", out)
+		}
+		if !strings.Contains(errb, "not ready") {
 			t.Errorf("stderr=%q", errb)
 		}
 	})

@@ -170,29 +170,67 @@ func TestProbeHTTPHttptest(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	r := probeHTTP(ctx, ready.URL, "", nil, false)
+	r := probeHTTP(ctx, ready.URL, "", nil, false, "", nil)
 	if !r.OK || !strings.Contains(r.Message, "status 200") {
 		t.Fatalf("2xx：%+v", r)
 	}
-	r = probeHTTP(ctx, ready.URL, `"ok":true`, nil, false)
+	r = probeHTTP(ctx, ready.URL, `"ok":true`, nil, false, "", nil)
 	if !r.OK {
 		t.Fatalf("contains：%+v", r)
 	}
-	r = probeHTTP(ctx, ready.URL, "nope", nil, false)
+	r = probeHTTP(ctx, ready.URL, "nope", nil, false, "", nil)
 	if r.OK {
 		t.Fatalf("缺子串应失败：%+v", r)
 	}
-	r = probeHTTP(ctx, ready.URL, "", []int{204}, false)
+	r = probeHTTP(ctx, ready.URL, "", []int{204}, false, "", nil)
 	if r.OK {
 		t.Fatalf("期望 204 对 200 应失败：%+v", r)
 	}
-	r = probeHTTP(ctx, redir.URL, "", nil, false)
+	r = probeHTTP(ctx, redir.URL, "", nil, false, "", nil)
 	if r.OK {
 		t.Fatalf("不跟随重定向，3xx 默认不算满足：%+v", r)
 	}
-	r = probeHTTP(ctx, redir.URL, "", []int{302}, false)
+	r = probeHTTP(ctx, redir.URL, "", []int{302}, false, "", nil)
 	if !r.OK {
 		t.Fatalf("expect-status 302 应满足：%+v", r)
+	}
+}
+
+func TestProbeHTTPMethodAndHeaders(t *testing.T) {
+	var gotMethod string
+	var gotHeader string
+	var gotDup []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotHeader = r.Header.Get("X-Waitx")
+		gotDup = r.Header.Values("X-Dup")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	r := probeHTTP(ctx, srv.URL, "", nil, false, http.MethodHead, []HTTPHeader{
+		{Name: "X-Waitx", Value: "1"},
+		{Name: "X-Dup", Value: "a"},
+		{Name: "X-Dup", Value: "b"},
+	})
+	if !r.OK {
+		t.Fatalf("HEAD 2xx：%+v", r)
+	}
+	if gotMethod != http.MethodHead {
+		t.Errorf("方法应为 HEAD，得到 %s", gotMethod)
+	}
+	if gotHeader != "1" {
+		t.Errorf("X-Waitx=%q", gotHeader)
+	}
+	if len(gotDup) != 2 || gotDup[0] != "a" || gotDup[1] != "b" {
+		t.Errorf("同名头应全部发送：%v", gotDup)
+	}
+
+	r = probeHTTP(ctx, srv.URL, "needle", nil, false, http.MethodHead, nil)
+	if r.OK {
+		t.Fatalf("HEAD 空体 --contains 不应满足：%+v", r)
 	}
 }
 

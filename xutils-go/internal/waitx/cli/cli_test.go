@@ -44,13 +44,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"waitx --invert --once file .",
 		"waitx --once pid 999999",
 		fmt.Sprintf("waitx --once pid %d", os.Getpid()),
+		"waitx --once --method HEAD http http://127.0.0.1:1/",
+		"waitx --once --header X-Waitx:1 http http://127.0.0.1:1/",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "waitx 0.4.0" {
+	if exit != 0 || strings.TrimSpace(out) != "waitx 0.5.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -82,6 +84,16 @@ func TestUsageErrors(t *testing.T) {
 		{"bad pid", []string{"pid", "0"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad pid plus", []string{"pid", "+1"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"insecure http scheme", []string{"--insecure", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
+		{"method on file", []string{"--method", "HEAD", "file", "."}, core.ExitUsage, core.CodeUsageError},
+		{"method on tcp", []string{"--method", "GET", "tcp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"method on pid", []string{"--method", "HEAD", "pid", "1"}, core.ExitUsage, core.CodeUsageError},
+		{"header on file", []string{"--header", "X-Waitx:1", "file", "."}, core.ExitUsage, core.CodeUsageError},
+		{"header on tcp", []string{"--header", "X-Waitx:1", "tcp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"header on pid", []string{"--header", "X-Waitx:1", "pid", "1"}, core.ExitUsage, core.CodeUsageError},
+		{"unknown method", []string{"--method", "POST", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
+		{"empty method", []string{"--method", "", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
+		{"empty header name", []string{"--header", ":value", "http", "http://127.0.0.1/"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"header missing colon", []string{"--header", "nocolon", "http", "http://127.0.0.1/"}, core.ExitInvalidInput, core.CodeInvalidInput},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -200,7 +212,7 @@ func TestExecAfterReady(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("json: %v %s", err, out)
 		}
-		if !env.OK || env.Version != "0.4.0" || env.Result == nil || env.Result.Exec == nil {
+		if !env.OK || env.Version != "0.5.0" || env.Result == nil || env.Result.Exec == nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 		if env.Result.Exec.ExitCode != 0 || len(env.Result.Exec.Argv) != 1 || env.Result.Exec.Argv[0] != "hostname" {
@@ -380,6 +392,55 @@ func TestOncePid(t *testing.T) {
 		}
 		if strings.TrimSpace(out) == "" {
 			t.Errorf("hostname 应写 stdout：%q", out)
+		}
+	})
+}
+
+func TestHTTPMethodHeaderViaCLI(t *testing.T) {
+	var gotMethod, gotHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotHeader = r.Header.Get("X-Waitx")
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	t.Run("default GET compatible", func(t *testing.T) {
+		gotMethod, gotHeader = "", ""
+		out, errb, exit := runCLI("--json", "--once", "http", srv.URL)
+		if exit != 0 {
+			t.Fatalf("缺省 GET 应 0，得到 %d err=%q out=%s", exit, errb, out)
+		}
+		if gotMethod != http.MethodGet {
+			t.Errorf("缺省方法应为 GET，得到 %s", gotMethod)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Version != "0.5.0" || env.Result == nil || env.Result.Kind != "http" {
+			t.Fatalf("%+v", env)
+		}
+	})
+
+	t.Run("HEAD with header", func(t *testing.T) {
+		gotMethod, gotHeader = "", ""
+		out, errb, exit := runCLI("--json", "--once", "--method", "HEAD", "--header", "X-Waitx:1", "--header", "X-Waitx:2", "http", srv.URL)
+		if exit != 0 {
+			t.Fatalf("HEAD 应 0，得到 %d err=%q out=%s", exit, errb, out)
+		}
+		if gotMethod != http.MethodHead {
+			t.Errorf("方法应为 HEAD，得到 %s", gotMethod)
+		}
+		if gotHeader != "1" {
+			t.Errorf("Header.Get 取第一个：X-Waitx=%q", gotHeader)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || !env.Result.Satisfied {
+			t.Fatalf("%+v", env)
 		}
 	})
 }

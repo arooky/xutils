@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "waitx"
-	Version     = "0.4.0"
+	Version     = "0.5.0"
 	CommandName = "waitx"
 )
 
@@ -44,6 +44,12 @@ const (
 	KindHTTP Kind = "http"
 	KindPid  Kind = "pid"
 )
+
+// HTTPHeader 是一条自定义请求头（v0.5）。
+type HTTPHeader struct {
+	Name  string
+	Value string
+}
 
 const contentWindow = 1 << 20 // 1 MiB，--contains 读写窗口（设计文档 §2.3）
 

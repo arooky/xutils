@@ -28,6 +28,8 @@ type Options struct {
 	Contains     string
 	ExpectStatus string
 	Insecure     bool
+	Method       string
+	Headers      []string
 	JSON         bool
 	Quiet        bool
 	Verbose      int
@@ -35,6 +37,7 @@ type Options struct {
 	Help         bool
 	Version      bool
 	containsSet  bool
+	methodSet    bool
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -108,6 +111,35 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		}, core.ExitUsage)
 	}
 
+	method := ""
+	if opts.methodSet {
+		if kind != core.KindHTTP {
+			return emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeUsageError,
+				Message: "--method 仅用于 http",
+			}, core.ExitUsage)
+		}
+		m, e := core.ParseHTTPMethod(opts.Method)
+		if e != nil {
+			return emitFatal(stdout, stderr, opts, e, core.ExitUsage)
+		}
+		method = m
+	}
+	if len(opts.Headers) > 0 && kind != core.KindHTTP {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "--header 仅用于 http",
+		}, core.ExitUsage)
+	}
+	var headers []core.HTTPHeader
+	for _, raw := range opts.Headers {
+		n, v, e := core.ParseHTTPHeader(raw)
+		if e != nil {
+			return emitFatal(stdout, stderr, opts, e, core.ExitInvalidInput)
+		}
+		headers = append(headers, core.HTTPHeader{Name: n, Value: v})
+	}
+
 	switch kind {
 	case core.KindTCP:
 		if _, _, e := core.ParseTCPTarget(target); e != nil {
@@ -156,6 +188,8 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		Contains:     opts.Contains,
 		ExpectStatus: expect,
 		Insecure:     opts.Insecure,
+		Method:       method,
+		Headers:      headers,
 		Observer:     obs,
 		Verbose:      opts.Verbose,
 		Signals:      sigCh,
@@ -186,6 +220,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	fs.StringVar(&opts.Contains, "contains", "", "file/http 内容须含该字面量子串")
 	fs.StringVar(&opts.ExpectStatus, "expect-status", "", "http 精确状态码（逗号分隔）；空=任意 2xx")
 	fs.BoolVarP(&opts.Insecure, "insecure", "k", false, "https 跳过 TLS 证书校验")
+	fs.StringVar(&opts.Method, "method", "GET", "http 方法：GET 或 HEAD（缺省 GET）")
+	fs.StringArrayVar(&opts.Headers, "header", nil, "http 自定义请求头 Name:Value（可重复）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身，抑制进度")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
@@ -220,6 +256,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	}
 
 	opts.containsSet = fs.Changed("contains")
+	opts.methodSet = fs.Changed("method")
 
 	rest := fs.Args()
 	if len(rest) < 2 {

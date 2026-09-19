@@ -1,6 +1,7 @@
 package core
 
 import (
+	"net/http"
 	"testing"
 	"time"
 )
@@ -116,5 +117,51 @@ func TestParseStatusList(t *testing.T) {
 	}
 	if _, err = ParseStatusList("200,abc"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatalf("非整数应 invalid_input：%v", err)
+	}
+}
+
+func TestParseHTTPMethod(t *testing.T) {
+	t.Parallel()
+	got, err := ParseHTTPMethod("GET")
+	if err != nil || got != http.MethodGet {
+		t.Fatalf("GET → %s %v", got, err)
+	}
+	got, err = ParseHTTPMethod("head")
+	if err != nil || got != http.MethodHead {
+		t.Fatalf("head → %s %v", got, err)
+	}
+	got, err = ParseHTTPMethod(" Head ")
+	if err != nil || got != http.MethodHead {
+		t.Fatalf("trim HEAD → %s %v", got, err)
+	}
+	for _, s := range []string{"", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "getx"} {
+		if _, e := ParseHTTPMethod(s); e == nil || e.Code != CodeUsageError {
+			t.Errorf("ParseHTTPMethod(%q) 应 usage_error，得到 %v", s, e)
+		}
+	}
+}
+
+func TestParseHTTPHeader(t *testing.T) {
+	t.Parallel()
+	n, v, err := ParseHTTPHeader("X-Waitx:1")
+	if err != nil || n != "X-Waitx" || v != "1" {
+		t.Fatalf("got %q %q %v", n, v, err)
+	}
+	n, v, err = ParseHTTPHeader(" Authorization: Bearer a:b:c ")
+	if err != nil || n != "Authorization" || v != "Bearer a:b:c" {
+		t.Fatalf("冒号在值内：%q %q %v", n, v, err)
+	}
+	n, v, err = ParseHTTPHeader("X-Token:")
+	if err != nil || n != "X-Token" || v != "" {
+		t.Fatalf("空值应合法：%q %q %v", n, v, err)
+	}
+	if _, _, e := ParseHTTPHeader("nocolon"); e == nil || e.Code != CodeInvalidInput {
+		t.Fatalf("缺冒号应 invalid_input：%v", e)
+	}
+	if _, _, e := ParseHTTPHeader(":value"); e == nil || e.Code != CodeInvalidInput {
+		t.Fatalf("空名应 invalid_input：%v", e)
+	}
+	if _, _, e := ParseHTTPHeader("  : x"); e == nil || e.Code != CodeInvalidInput {
+		t.Fatalf("trim 后空名应 invalid_input：%v", e)
 	}
 }

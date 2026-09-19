@@ -100,10 +100,16 @@ func probeTCP(ctx context.Context, target string) ProbeResult {
 	return ProbeResult{OK: true, Message: "connected", Detail: "remote " + addr}
 }
 
-func probeHTTP(ctx context.Context, rawURL, contains string, expect []int, insecure bool) ProbeResult {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+func probeHTTP(ctx context.Context, rawURL, contains string, expect []int, insecure bool, method string, headers []HTTPHeader) ProbeResult {
+	if method == "" {
+		method = http.MethodGet
+	}
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
 		return ProbeResult{OK: false, Message: err.Error()}
+	}
+	for _, h := range headers {
+		req.Header.Add(h.Name, h.Value)
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if insecure {
@@ -229,7 +235,7 @@ func realProbe(opts Options) ProbeFunc {
 		}
 	case KindHTTP:
 		return func(ctx context.Context) ProbeResult {
-			return probeHTTP(ctx, opts.Target, opts.Contains, opts.ExpectStatus, opts.Insecure)
+			return probeHTTP(ctx, opts.Target, opts.Contains, opts.ExpectStatus, opts.Insecure, opts.Method, opts.Headers)
 		}
 	case KindPid:
 		return func(ctx context.Context) ProbeResult {

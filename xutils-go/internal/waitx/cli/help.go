@@ -5,7 +5,7 @@ package cli
 const helpHeader = `waitx — 等到条件成立（until …; do sleep; done 的现代、可观测替代）
 
 阻塞直到给定目标满足就绪条件（文件出现、TCP 可连、HTTP 探活、进程退出）。
-探测本身只读（stat / TCP connect / HTTP GET / 进程存在性查询）；可选在就绪后执行 -- 后面的命令。
+探测本身只读（stat / TCP connect / HTTP GET 或 HEAD / 进程存在性查询）；可选在就绪后执行 -- 后面的命令。
 --invert 等到条件为否（文件不存在或为空、TCP 连不上、HTTP 非期望状态、进程存在）。
 kind 是目标类型名词，不是子命令。外部命令必须放在 -- 之后。
 
@@ -17,6 +17,7 @@ kind 是目标类型名词，不是子命令。外部命令必须放在 -- 之�
   缺 -- 时只等待、不执行命令（与 v0.1 一致）。
   缺 --invert 时 file/tcp/http 探测规则与 v0.3 一致。
   pid 缺省等到该 PID 不存在；--invert 等到进程存在。
+  http 缺省 GET；--method GET|HEAD 与 --header Name:Value 仅用于 http。
 
 `
 
@@ -35,7 +36,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   waitx --json --once file .
-  #   {"tool":"waitx","version":"0.4.0","command":"waitx","ok":true,...}
+  #   {"tool":"waitx","version":"0.5.0","command":"waitx","ok":true,...}
 
   # 就绪后执行命令
   waitx --once file . -- hostname
@@ -53,13 +54,21 @@ const helpExamples = `示例：
   waitx --once pid 999999
   #   pid  999999  ready  <elapsed>                                退出码 0
 
+  # 一次检查：HTTP HEAD（关闭端口，通常未监听）
+  waitx --once --method HEAD http http://127.0.0.1:1/
+  #   waitx: http http://127.0.0.1:1/ not ready (...)              退出码 1
+
+  # 一次检查：自定义请求头（关闭端口，通常未监听）
+  waitx --once --header X-Waitx:1 http http://127.0.0.1:1/
+  #   waitx: http http://127.0.0.1:1/ not ready (...)              退出码 1
+
 `
 
 const helpExitCodes = `退出码：
   0 成功（条件已满足或 --invert 下条件为否，且无 -- 或命令退出 0）
   1 --once 且本次探测不满足（含 --invert 时条件仍为是；自身 pid --once 走本码，不是 124）
-  2 用法错误（未知 flag、缺 kind/target、有 -- 但缺命令、选项组合非法等）
-  3 输入无效（duration / URL / host:port / 状态码列表 / pid 无法解析）
+  2 用法错误（未知 flag、缺 kind/target、有 -- 但缺命令、未知 --method、选项组合非法等）
+  3 输入无效（duration / URL / host:port / 状态码列表 / pid / --header 无法解析）
   5 --once 且 file --contains 权限不足（invert 不把权限失败当成消失）
   124 等待超过 --timeout
   126 探测成功后命令找到但无法启动

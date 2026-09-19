@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"net"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -138,4 +139,42 @@ func ParsePID(target string) (int, *Error) {
 		return invalid()
 	}
 	return int(n), nil
+}
+
+// ParseHTTPMethod 解析显式 --method。仅允许 GET/HEAD（大小写不敏感）。空串与未知值均为用法错误。
+func ParseHTTPMethod(s string) (string, *Error) {
+	m := strings.ToUpper(strings.TrimSpace(s))
+	switch m {
+	case http.MethodGet, http.MethodHead:
+		return m, nil
+	default:
+		got := s
+		if strings.TrimSpace(s) == "" {
+			got = "（空）"
+		}
+		return "", &Error{
+			Code:    CodeUsageError,
+			Message: fmt.Sprintf("--method 仅允许 GET 或 HEAD，得到 %s", got),
+		}
+	}
+}
+
+// ParseHTTPHeader 解析单条 --header <Name>:<Value>。以第一个冒号分割；名称与值 trim。
+func ParseHTTPHeader(s string) (name, value string, err *Error) {
+	i := strings.IndexByte(s, ':')
+	if i < 0 {
+		return "", "", &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("--header 格式须为 Name:Value：%s", s),
+		}
+	}
+	name = strings.TrimSpace(s[:i])
+	value = strings.TrimSpace(s[i+1:])
+	if name == "" {
+		return "", "", &Error{
+			Code:    CodeInvalidInput,
+			Message: "--header 名称不能为空",
+		}
+	}
+	return name, value, nil
 }

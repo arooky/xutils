@@ -1563,7 +1563,7 @@ if ($needWaitx) {
     Invoke-Case -Name '--version 输出' -Exe $Waitx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.4.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.5.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Waitx -Expect 0 `
         -CliArgs @('--help') `
@@ -1612,6 +1612,63 @@ if ($needWaitx) {
         -CliArgs @('--once', 'pid', '999999') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
         -Validate { param($r) $r.StdOut -match 'pid' -and $r.StdOut -match 'ready' }
+
+    $waitxHttpListener = $null
+    $waitxHttpPs = $null
+    $waitxHttpAsync = $null
+    $waitxHttpPort = 0
+    if ($Waitx -and (Test-Path -LiteralPath $Waitx)) {
+        foreach ($tryPort in (Get-Random -Minimum 18000 -Maximum 19000 -Count 8)) {
+            $candidate = [System.Net.HttpListener]::new()
+            $candidate.Prefixes.Add("http://127.0.0.1:$tryPort/")
+            try {
+                $candidate.Start()
+                $waitxHttpListener = $candidate
+                $waitxHttpPort = [int]$tryPort
+                break
+            }
+            catch {
+                try { $candidate.Close() } catch {}
+            }
+        }
+    }
+    if ($waitxHttpListener) {
+        $waitxHttpPs = [powershell]::Create()
+        [void]$waitxHttpPs.AddScript({
+            param($l)
+            while ($l.IsListening) {
+                try {
+                    $ctx = $l.GetContext()
+                    $ctx.Response.StatusCode = 200
+                    $ctx.Response.Close()
+                }
+                catch {
+                    break
+                }
+            }
+        }).AddArgument($waitxHttpListener)
+        $waitxHttpAsync = $waitxHttpPs.BeginInvoke()
+        try {
+            Invoke-Case -Name '--once --method HEAD 本地 http' -Exe $Waitx -Expect 0 `
+                -CliArgs @('--once', '--method', 'HEAD', 'http', "http://127.0.0.1:$waitxHttpPort/") `
+                -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
+                -Validate { param($r) $r.StdOut -match 'http' -and $r.StdOut -match 'ready' }
+        }
+        finally {
+            try { $waitxHttpListener.Stop() } catch {}
+            try { $waitxHttpListener.Close() } catch {}
+            if ($waitxHttpPs -and $waitxHttpAsync) {
+                try { $waitxHttpPs.EndInvoke($waitxHttpAsync) } catch {}
+            }
+            if ($waitxHttpPs) { try { $waitxHttpPs.Dispose() } catch {} }
+        }
+    }
+    else {
+        Invoke-Case -Name '--once --method HEAD 本地 http' -Exe $Waitx -Expect 0 `
+            -CliArgs @('--once', '--method', 'HEAD', 'http', 'http://127.0.0.1:1/') `
+            -RequiresPath (Join-Path $Fixtures 'no-such-waitx-http-stub') `
+            -SkipReason '本机 HttpListener 无法绑定环回地址，HEAD 用例跳过'
+    }
 }
 
 # ---------------------------------------------------------------- portcheck 用例

@@ -30,6 +30,8 @@ type Options struct {
 	Contains     string
 	ExpectStatus []int
 	Insecure     bool
+	Method       string // GET 或 HEAD；空视为 GET
+	Headers      []HTTPHeader
 	Observer     Observer
 	Verbose      int
 	Sleep        SleepFunc
