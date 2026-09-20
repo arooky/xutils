@@ -27,6 +27,14 @@ struct PidListenerRecord {
     std::string family;
 };
 
+struct UdpHolderRecord {
+    std::uint32_t pid = 0;
+    std::string name;
+    std::string proto = "udp";
+    std::string address;
+    std::string family;
+};
+
 struct ParsePortResult {
     bool ok = false;
     std::uint16_t port = 0;
@@ -89,5 +97,8 @@ void sort_and_unique_holders(std::vector<HolderRecord>& holders);
 
 // 按 port 升序、family（ipv4 先于 ipv6）、address 字典序；同 port+family+address 去重。
 void sort_and_unique_pid_listeners(std::vector<PidListenerRecord>& listeners);
+
+// 按 pid 升序、family（ipv4 先于 ipv6）、address 字典序；同 pid+family+address 去重。
+void sort_and_unique_udp_holders(std::vector<UdpHolderRecord>& holders);
 
 }  // namespace ownx::core

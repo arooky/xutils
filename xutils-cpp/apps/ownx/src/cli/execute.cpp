@@ -231,6 +231,61 @@ output::QueryResult exec_dll(const GlobalOptions& opts) {
     return report;
 }
 
+output::QueryResult exec_udp(const GlobalOptions& opts) {
+    output::QueryResult report;
+    report.kind = output::QueryKind::Udp;
+    report.command = "udp";
+
+    if (opts.port_text.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少端口"};
+        return report;
+    }
+
+    const auto parsed = core::parse_port(opts.port_text);
+    if (!parsed.ok) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
+        return report;
+    }
+    report.port = parsed.port;
+
+    const auto snap = core::take_udp_snapshot(parsed.port);
+    report.platform = snap.platform;
+    if (!snap.ok) {
+        report.exit_code = snap.exit_code;
+        report.error = output::ErrorInfo{snap.error_code, snap.error_message};
+        return report;
+    }
+
+    report.udp_holders = snap.holders;
+    report.holder_count = static_cast<int>(report.udp_holders.size());
+    if (report.udp_holders.empty()) {
+        report.exit_code = core::kExitNo;
+        report.error = output::ErrorInfo{"no_holder",
+                                         "没有进程占用 UDP 端口 " + std::to_string(parsed.port)};
+        return report;
+    }
+
+    bool any_pid = false;
+    for (const auto& h : report.udp_holders) {
+        if (h.pid != 0) {
+            any_pid = true;
+            break;
+        }
+    }
+    if (!any_pid) {
+        report.exit_code = core::kExitPermission;
+        report.error = output::ErrorInfo{"permission_denied", "无法解析占用该 UDP 端口的进程"};
+        report.udp_holders.clear();
+        report.holder_count = 0;
+        return report;
+    }
+
+    report.exit_code = core::kExitOk;
+    return report;
+}
+
 output::QueryResult exec_query(const GlobalOptions& opts) {
     if (opts.mode == QueryMode::File) {
         return exec_file(opts);
@@ -243,6 +298,9 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     }
     if (opts.mode == QueryMode::Service) {
         return exec_service(opts);
+    }
+    if (opts.mode == QueryMode::Udp) {
+        return exec_udp(opts);
     }
     return exec_port(opts);
 }

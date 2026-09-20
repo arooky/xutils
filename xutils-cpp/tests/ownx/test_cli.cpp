@@ -189,6 +189,39 @@ LoopbackListen bind_loopback() {
     return l;
 }
 
+LoopbackListen bind_loopback_udp() {
+    LoopbackListen l;
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        return l;
+    }
+    l.sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (l.sock == INVALID_SOCKET) {
+        WSACleanup();
+        return l;
+    }
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (bind(l.sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        closesocket(l.sock);
+        l.sock = INVALID_SOCKET;
+        WSACleanup();
+        return l;
+    }
+    int len = sizeof(addr);
+    if (getsockname(l.sock, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
+        closesocket(l.sock);
+        l.sock = INVALID_SOCKET;
+        WSACleanup();
+        return l;
+    }
+    l.port = ntohs(addr.sin_port);
+    l.ok = l.port != 0;
+    return l;
+}
+
 void close_loopback(LoopbackListen& l) {
     if (l.sock != INVALID_SOCKET) {
         closesocket(l.sock);
@@ -316,6 +349,32 @@ LoopbackListen bind_loopback() {
     return l;
 }
 
+LoopbackListen bind_loopback_udp() {
+    LoopbackListen l;
+    l.sock = socket(AF_INET, SOCK_DGRAM, 0);
+    if (l.sock < 0) {
+        return l;
+    }
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = 0;
+    if (bind(l.sock, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) != 0) {
+        close(l.sock);
+        l.sock = -1;
+        return l;
+    }
+    socklen_t len = sizeof(addr);
+    if (getsockname(l.sock, reinterpret_cast<sockaddr*>(&addr), &len) != 0) {
+        close(l.sock);
+        l.sock = -1;
+        return l;
+    }
+    l.port = ntohs(addr.sin_port);
+    l.ok = l.port != 0;
+    return l;
+}
+
 void close_loopback(LoopbackListen& l) {
     if (l.sock >= 0) {
         close(l.sock);
@@ -341,6 +400,16 @@ std::string strip_cr(std::string s) {
 
 std::string unused_port_text() {
     auto l = bind_loopback();
+    if (!l.ok) {
+        return "1";
+    }
+    const auto p = std::to_string(l.port);
+    close_loopback(l);
+    return p;
+}
+
+std::string unused_udp_port_text() {
+    auto l = bind_loopback_udp();
     if (!l.ok) {
         return "1";
     }
@@ -414,7 +483,7 @@ std::string find_stopped_service() {
 
 }  // namespace
 
-TEST_CASE("--help 含十条示例与退出码表") {
+TEST_CASE("--help 含十二条示例与退出码表") {
     const auto r = run_ownx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -428,6 +497,8 @@ TEST_CASE("--help 含十条示例与退出码表") {
     CHECK(out.find(std::string(ownx::cli::kExamplePidJson)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExampleService)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExampleServiceJson)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleUdp)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleUdpJson)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
     CHECK(out.find("portcheck") != std::string::npos);
 }
@@ -447,7 +518,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
     const auto r = run_ownx({"--json", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["command"] == "ownx");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -463,7 +534,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_ownx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("ownx 0.5.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("ownx 0.6.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -556,7 +627,7 @@ TEST_CASE("ownx --json file 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["command"] == "file");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -667,7 +738,7 @@ TEST_CASE("示例 6：ownx --json dll 无人加载 envelope") {
     REQUIRE(r.exit_code == 1);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["command"] == "dll");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "no_holder");
@@ -737,7 +808,7 @@ TEST_CASE("示例 8：ownx --json pid 0 envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["command"] == "pid");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
@@ -781,7 +852,7 @@ TEST_CASE("本机 bind 后 ownx pid 自身退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "pid");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -855,7 +926,7 @@ TEST_CASE("示例 10：ownx --json service 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -874,7 +945,7 @@ TEST_CASE("ownx service 本机常见服务退出 0") {
         const auto j = nlohmann::json::parse(strip_cr(r.out));
         CHECK(j["ok"] == true);
         CHECK(j["command"] == "service");
-        CHECK(j["version"] == "0.5.0");
+        CHECK(j["version"] == "0.6.0");
         CHECK(j["result"]["platform"] == "windows");
         CHECK(j["result"]["service"] == name);
         CHECK(j["result"]["pid"].get<std::uint32_t>() != 0);
@@ -919,7 +990,7 @@ TEST_CASE("示例 10：Linux ownx --json service envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "unsupported_platform");
@@ -936,8 +1007,106 @@ TEST_CASE("ownx service EventLog Linux 退出 3 不假装读 /proc") {
 }
 #endif
 
+TEST_CASE("示例 11：ownx udp 1") {
+    const auto r = run_ownx({"udp", "1"});
+    if (r.exit_code == 1) {
+        CHECK(strip_cr(r.out).empty());
+        CHECK(strip_cr(r.err).find("没有进程占用 UDP 端口 1") != std::string::npos);
+    } else {
+        CHECK(r.exit_code == 0);
+        CHECK_FALSE(strip_cr(r.out).empty());
+    }
+}
+
+TEST_CASE("示例 12：ownx --json udp 1 envelope") {
+    const auto r = run_ownx({"--json", "udp", "1"});
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "ownx");
+    CHECK(j["version"] == "0.6.0");
+    CHECK(j["command"] == "udp");
+    if (r.exit_code == 1) {
+        CHECK(j["ok"] == false);
+        CHECK(j["error"]["code"] == "no_holder");
+        CHECK(j["error"]["code"] != "no_listener");
+        CHECK(j["result"].is_null());
+    } else {
+        CHECK(r.exit_code == 0);
+        CHECK(j["ok"] == true);
+        CHECK(j["result"]["port"] == 1);
+        CHECK(j["result"].contains("holders"));
+        CHECK_FALSE(j["result"].contains("listeners"));
+    }
+}
+
+TEST_CASE("ownx udp 缺参与多余参数退出 2") {
+    CHECK(run_ownx({"udp"}).exit_code == 2);
+    CHECK(run_ownx({"udp", "1", "2"}).exit_code == 2);
+}
+
+TEST_CASE("ownx udp 非法端口退出 3") {
+    CHECK(run_ownx({"udp", "0"}).exit_code == 3);
+    CHECK(run_ownx({"udp", "65536"}).exit_code == 3);
+    const auto js = run_ownx({"--json", "udp", "abc"});
+    REQUIRE(js.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["command"] == "udp");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_input");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx udp 空闲端口退出 1 no_holder") {
+    const auto port = unused_udp_port_text();
+    const auto r = run_ownx({"--json", "udp", port});
+    REQUIRE(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["command"] == "udp");
+    CHECK(j["error"]["code"] == "no_holder");
+    CHECK(j["error"]["code"] != "no_listener");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("本机 UDP bind 后找到占用者退出 0") {
+    auto l = bind_loopback_udp();
+    REQUIRE(l.ok);
+    const auto r = run_ownx({"--json", "udp", std::to_string(l.port)});
+    close_loopback(l);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["tool"] == "ownx");
+    CHECK(j["command"] == "udp");
+    CHECK(j["version"] == "0.6.0");
+#ifdef _WIN32
+    CHECK(j["result"]["platform"] == "windows");
+#elif defined(__linux__)
+    CHECK(j["result"]["platform"] == "linux");
+#endif
+    CHECK(j["result"]["port"].get<int>() == static_cast<int>(l.port));
+    CHECK(j["result"]["holder_count"].get<int>() >= 1);
+    CHECK(j["result"].contains("holders"));
+    CHECK_FALSE(j["result"].contains("listeners"));
+    CHECK_FALSE(j["result"].contains("path"));
+    CHECK_FALSE(j["result"].contains("module"));
+    CHECK_FALSE(j["result"].contains("service"));
+    bool found = false;
+    const auto self = current_pid();
+    for (const auto& item : j["result"]["holders"]) {
+        CHECK(item["proto"] == "udp");
+        CHECK(item["address"].is_string());
+        CHECK(item.contains("family"));
+        if (item["pid"].get<std::uint32_t>() == self) {
+            found = true;
+            CHECK(item["name"].is_string());
+            CHECK(item["family"] == "ipv4");
+        }
+    }
+    CHECK(found);
+}
+
 TEST_CASE("权限不足退出 5 无法构造则 skip" * doctest::skip(true)) {
-    // Windows 下个别 PID OpenProcess 失败会跳过；进程快照、GetExtendedTcpTable
-    // 与 SCM 对本机管理员会话通常成功，无法稳定把查询打成退出码 5。
+    // Windows 下个别 PID OpenProcess 失败会跳过；进程快照、GetExtendedTcpTable /
+    // GetExtendedUdpTable 与 SCM 对本机管理员会话通常成功，无法稳定把查询打成退出码 5。
     CHECK(false);
 }

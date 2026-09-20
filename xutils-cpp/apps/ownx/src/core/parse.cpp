@@ -291,4 +291,21 @@ void sort_and_unique_pid_listeners(std::vector<PidListenerRecord>& listeners) {
                     listeners.end());
 }
 
+void sort_and_unique_udp_holders(std::vector<UdpHolderRecord>& holders) {
+    std::sort(holders.begin(), holders.end(), [](const UdpHolderRecord& a, const UdpHolderRecord& b) {
+        if (a.pid != b.pid) {
+            return a.pid < b.pid;
+        }
+        if (a.family != b.family) {
+            return a.family < b.family;
+        }
+        return a.address < b.address;
+    });
+    holders.erase(std::unique(holders.begin(), holders.end(),
+                              [](const UdpHolderRecord& a, const UdpHolderRecord& b) {
+                                  return a.pid == b.pid && a.family == b.family && a.address == b.address;
+                              }),
+                  holders.end());
+}
+
 }  // namespace ownx::core

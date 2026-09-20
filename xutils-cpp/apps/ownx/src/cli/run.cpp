@@ -93,6 +93,13 @@ int run(int argc, char** argv) {
         opts.command = "ownx";
     });
 
+    auto* udp_cmd = app.add_subcommand("udp", "查询谁占用指定 UDP 端口");
+    udp_cmd->add_option("port", opts.port_text, "UDP 端口（1–65535）")->required();
+    udp_cmd->callback([&]() {
+        opts.mode = QueryMode::Udp;
+        opts.command = "udp";
+    });
+
     auto* file_cmd = app.add_subcommand("file", "查询谁占用指定文件");
     file_cmd->add_option("path", opts.path_text, "文件路径")->required();
     file_cmd->callback([&]() {

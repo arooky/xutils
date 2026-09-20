@@ -1,34 +1,35 @@
-# ownx — 查询谁占用指定 TCP 端口、文件、已加载模块、某进程在听哪些端口，或某服务对应哪个进程
+# ownx — 查询谁占用指定 TCP/UDP 端口、文件、已加载模块、某进程在听哪些 TCP 端口，或某服务对应哪个进程
 
-> 状态：v0.5 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第七个工具）· 版本目标：0.5.0 · 日期：2026-09-19
+> 状态：v0.6 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第七个工具）· 版本目标：0.6.0 · 日期：2026-09-20
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> v0.1 已发布平坦式 `ownx <port>` 查 TCP LISTEN。v0.2 已发布 `ownx port` 别名与 `ownx file`。v0.3 已发布 `ownx dll`。v0.4 已发布 `ownx pid`。v0.5 把 `ownx service <name>` 从 §10 升格为本版定稿：查出该服务对应的进程（`pid` + `name`）。JSON `command=service`。Windows：`OpenSCManager` / `OpenService` / `QueryServiceStatusEx`（只读）。服务不存在 → 退出码 **4**。存在但未运行 / 无 PID → 退出码 **1**（`error.code` 写死 `not_running`）。空名 → 退出码 **3**。Linux 本版不做 systemd 真实现 → 退出码 **3**（`unsupported_platform`），测试覆盖即可，不要假装读 `/proc`。保持 `ownx <port>` / `ownx port` / `ownx file` / `ownx dll` / `ownx pid` 兼容。只读，不杀进程、不关句柄、不停服务。不做 explain / release / UDP / 杀进程 / macOS 真实现。不改 pidofx / proctree。
-> 与 portcheck 分界：portcheck 是连不连得上；ownx 是谁占用该端口 / 某进程在听哪些端口 / 某服务对应哪个进程。
+> v0.1 已发布平坦式 `ownx <port>` 查 TCP LISTEN。v0.2 已发布 `ownx port` 别名与 `ownx file`。v0.3 已发布 `ownx dll`。v0.4 已发布 `ownx pid`。v0.5 已发布 `ownx service`。v0.6 把 `ownx udp <port>` 从 §10 升格为本版定稿：列出占用该 UDP 端口的进程（`pid` + `name` + `proto=udp`）。JSON `command=udp`。只查本机谁在听该 UDP 端口，不是扫描器。无人占用 → 退出码 **1**（`error.code` 写死 `no_holder`，**禁止**复用 `no_listener`）。非法 port → **3**。Windows：`GetExtendedUdpTable`（`UDP_TABLE_OWNER_PID`）。Linux：`/proc/net/udp` + `udp6` inode 反查。**禁止** UDP connect 探测（那是 portcheck `--udp`）。保持 `ownx <port>` / `ownx port` 仍只查 TCP LISTEN，与 v0.5 兼容。只读，不杀进程、不关句柄、不停服务。不做 explain / release / ESTABLISHED TCP / 杀进程 / Linux systemd / macOS 真实现。不改 pidofx / proctree / portcheck。
+> 与 portcheck 分界：portcheck 是连不连得上；ownx 是谁占用该端口 / 某进程在听哪些 TCP 端口 / 某服务对应哪个进程。
 > 与 pidofx 分界：pidofx 按进程名查 PID；ownx 按监听端口、打开的文件、已加载模块反查进程，按 PID 反查其 TCP LISTEN 端口，或按服务名反查宿主进程。
 
 ## 1. 一句话定位
 
-ownx 查询**谁在监听**用户指定的 TCP 端口、**谁占用**用户指定的文件、**哪些进程加载了**用户指定的模块、**某进程正在 LISTEN 的 TCP 端口**，或**某 Windows 服务对应的进程**；**只读，不杀进程、不释放句柄、不发起连接、不停服务**。
+ownx 查询**谁在监听**用户指定的 TCP 端口、**谁占用**用户指定的 UDP 端口、**谁占用**用户指定的文件、**哪些进程加载了**用户指定的模块、**某进程正在 LISTEN 的 TCP 端口**，或**某 Windows 服务对应的进程**；**只读，不杀进程、不释放句柄、不发起连接、不停服务**。
 
 核心边界（防止功能膨胀）：
 
-- 只做「读本机 TCP 监听表 / 读文件占用者 / 读已加载模块 / 按 PID 过滤 LISTEN 行 / 只读查询 SCM 服务状态 + 解析进程」，不做 kill / 关闭句柄 / 启停服务 / TCP connect / UDP / 端口扫描 / 列出该 pid 打开的全部文件。
+- 只做「读本机 TCP 监听表 / 读本机 UDP 占用表 / 读文件占用者 / 读已加载模块 / 按 PID 过滤 TCP LISTEN 行 / 只读查询 SCM 服务状态 + 解析进程」，不做 kill / 关闭句柄 / 启停服务 / TCP connect / UDP connect / 端口扫描 / 列出该 pid 打开的全部文件。
 - 网络表、进程表、文件句柄、模块列表、SCM 是 **I/O**，不是纯函数。
-- 与 portcheck 分工：portcheck 探「现在通不通」；ownx 答「谁在听 / 这进程在听什么 / 这服务落在哪个进程」。
-- 与 pidofx 分工：pidofx 按名列出 PID；ownx 按端口、文件、模块或服务反查占用者，或按 PID 列出其 LISTEN 端口。禁止把 `--port` 塞进 pidofx。不改 pidofx / proctree。
+- 与 portcheck 分工：portcheck 探「现在通不通」；ownx 答「谁在听 / 这进程在听什么 / 这服务落在哪个进程」。UDP 可连接性是 portcheck `--udp`；ownx `udp` 只读本机表。
+- 与 pidofx 分工：pidofx 按名列出 PID；ownx 按端口、文件、模块或服务反查占用者，或按 PID 列出其 LISTEN 端口。禁止把 `--port` 塞进 pidofx。不改 pidofx / proctree / portcheck。
 
 ## 2. 命令面
 
 ```
 ownx <port> [options]
 ownx port <port> [options]
+ownx udp <port> [options]
 ownx file <path> [options]
 ownx dll <name> [options]
 ownx pid <pid> [options]
 ownx service <name> [options]
 ```
 
-入口形态论证（conventions §1.1）：v0.1 只有一个核心动作，故采用平坦式 `ownx <port>`。v0.2 增加文件占用查询；v0.3 再增加模块加载查询；v0.4 增加按 PID 反查监听端口；v0.5 增加按服务名反查宿主进程。为保持兼容：平坦式 `ownx <port>` **继续可用**；`ownx port <port>` 是同一动作的别名，JSON `command` 仍为 `ownx`，result schema 不变。`ownx file <path>` JSON `command` 为 `file`。`ownx dll <name>` JSON `command` 为 `dll`。`ownx pid <pid>` JSON `command` 为 `pid`。`ownx service <name>` JSON `command` 为 `service`。不提供 `--port` flag。
+入口形态论证（conventions §1.1）：v0.1 只有一个核心动作，故采用平坦式 `ownx <port>`。v0.2 增加文件占用查询；v0.3 再增加模块加载查询；v0.4 增加按 PID 反查监听端口；v0.5 增加按服务名反查宿主进程；v0.6 增加按 UDP 端口反查占用进程。为保持兼容：平坦式 `ownx <port>` **继续可用且只查 TCP LISTEN**；`ownx port <port>` 是同一动作的别名，JSON `command` 仍为 `ownx`，result schema 不变。`ownx udp <port>` JSON `command` 为 `udp`。`ownx file <path>` JSON `command` 为 `file`。`ownx dll <name>` JSON `command` 为 `dll`。`ownx pid <pid>` JSON `command` 为 `pid`。`ownx service <name>` JSON `command` 为 `service`。不提供 `--port` flag。
 
 ### 2.0 版本分期
 
@@ -38,20 +39,21 @@ ownx service <name> [options]
 | v0.2（已发布） | `ownx port <port>` 别名（同数据模型）；`ownx file <path>`（Win Restart Manager / Linux `/proc/<pid>/fd` readlink） | 已实现、合入 master 并以 `ownx-v0.2.0` 打标签发布（本版不覆盖） |
 | v0.3（已发布） | `ownx dll <name>`：列出加载了该模块的进程（Win `EnumProcessModules` / Linux `/proc/<pid>/maps` 或 exe） | 已实现、合入 master 并以 `ownx-v0.3.0` 打标签发布（本版不覆盖） |
 | v0.4（已发布） | `ownx pid <pid>`：列出该进程正在 LISTEN 的 TCP 端口（`port` + `proto=tcp`） | 已实现、合入 master 并以 `ownx-v0.4.0` 打标签发布（本版不覆盖） |
-| **v0.5（本版）** | `ownx service <name>`：查出该服务对应的进程（`pid` + `name`）；Windows SCM 只读；Linux 退出 3 | 本文档定稿范围 |
-| v0.6+（扩展，仅记录不实现） | explain / release、UDP、列出该 pid 打开的全部文件、Linux systemd 真实现、macOS 真实现 | 见 §10 |
+| v0.5（已发布） | `ownx service <name>`：查出该服务对应的进程（`pid` + `name`）；Windows SCM 只读；Linux 退出 3 | 已实现、合入 master 并以 `ownx-v0.5.0` 打标签发布（本版不覆盖） |
+| **v0.6（本版）** | `ownx udp <port>`：列出占用该 UDP 端口的进程（`pid` + `name` + `proto=udp`）；只读本机表 | 本文档定稿范围 |
+| v0.7+（扩展，仅记录不实现） | explain / release、列出该 pid 打开的全部文件、Linux systemd 真实现、macOS 真实现、ESTABLISHED TCP | 见 §10 |
 
-v0.5 兼容：不加 `service` 时，`ownx <port>` / `ownx port` / `ownx file` / `ownx dll` / `ownx pid` 的人类轨、JSON `command`（端口仍为 `ownx`，file 为 `file`，dll 为 `dll`，pid 为 `pid`）、result schema 与退出码语义与 v0.4 一致（除 envelope `version` 升为 `0.5.0`）。保留 v0.1 / v0.2 / v0.3 / v0.4 测试。
+v0.6 兼容：不加 `udp` 时，`ownx <port>` / `ownx port` / `ownx file` / `ownx dll` / `ownx pid` / `ownx service` 的人类轨、JSON `command`（端口仍为 `ownx`，file 为 `file`，dll 为 `dll`，pid 为 `pid`，service 为 `service`）、result schema 与退出码语义与 v0.5 一致（除 envelope `version` 升为 `0.6.0`）。保留 v0.1 / v0.2 / v0.3 / v0.4 / v0.5 测试。
 
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `QueryResult` |
-| `-q, --quiet` | 只输出结果本身：端口 / file / dll / service 人类轨一行一个 PID；`pid` 查询一行一个端口号。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 详细模式：端口查询人类轨每行 `pid<TAB>name<TAB>address`。`pid` 查询每行 `port<TAB>tcp<TAB>address`。文件 / dll / service 查询无 bind 地址，`-v` 行仍为 `pid<TAB>name`。可叠加 `-vv`：stderr 追加 `listener_count=<n> platform=<...>`、`holder_count=<n> platform=<...>` 或 `pid=<n> platform=<...>`（service）。stdout 结果轨不受 `-vv` 影响 |
+| `-q, --quiet` | 只输出结果本身：TCP 端口 / UDP / file / dll / service 人类轨一行一个 PID；`pid` 查询一行一个端口号。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
+| `-v, --verbose` | 详细模式：TCP 端口与 UDP 查询人类轨每行 `pid<TAB>name<TAB>address`。`pid` 查询每行 `port<TAB>tcp<TAB>address`。文件 / dll / service 查询无 bind 地址，`-v` 行仍为 `pid<TAB>name`。可叠加 `-vv`：stderr 追加 `listener_count=<n> platform=<...>`、`holder_count=<n> platform=<...>`（file / dll / udp）或 `pid=<n> platform=<...>`（service）。stdout 结果轨不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀默认/`-v` 行的 `name` 或 `pid` 查询的 `proto`，无色时仍打印该字段，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `ownx 0.5.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `ownx 0.6.0` |
 
 **不提供 `--dry-run`**：ownx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -144,23 +146,41 @@ v0.5 兼容：不加 `service` 时，`ownx <port>` / `ownx port` / `ownx file` /
 - 进程名仍用 Toolhelp 按 pid 映射，与端口 / file / dll / pid 同口径。
 - JSON `command` 为 `service`。result 用 §4.6 服务 schema。**不得**混入 `holders` / `listeners` / `port` / `path` / `module`。
 
-### 2.7 人类轨
+### 2.7 UDP 查询：`ownx udp <port>`
+
+| 项 | 说明 |
+|----|------|
+| `<port>` | 恰好一个十进制整数，范围 **1–65535**（与 TCP 端口查询同一 `parse_port`） |
+
+规则：
+
+- 缺少端口或多余位置参数 → 退出码 **2**（`usage_error`）。
+- 非纯十进制数字、含 `+`/`-`、含范围（`80-90`）、值为 `0` 或 `>65535` → 退出码 **3**（`invalid_input`），发生在读表之前。非法 port **写死退出码 3**。
+- 至少一占用者（含已解析到 pid 的行） → **0**。
+- 表中无该端口的 UDP 行 → **1**，`error.code` **写死 `no_holder`**（消息区分「没有进程占用 UDP 端口 N」）。**禁止**复用 `no_listener`：该码只用于 TCP LISTEN（`ownx <port>` / `ownx pid`），TCP/UDP 不共用。
+- 无法读取 UDP 表（整次查询失败） → **5**（`permission_denied`）。行在但全部 pid 无法解析 → **5**。Windows 退出码 5 若本机造不出则测试 skip 并注明。
+- 同一端口号同时查 IPv4 与 IPv6。UDP 无 LISTEN 状态：凡本地端口匹配的绑定/占用行都入选（含已 `connect` 过的 UDP 套接字）。**禁止**对本机或远端做 UDP `connect` / 发包探测。
+- 只读：不关闭套接字、不杀进程、不 `bind` 探测。
+- JSON `command` 为 `udp`。result 用 §4.7 UDP schema。每条占用记录必含 `pid` / `name` / `proto`（恒为 `udp`）；另始终带 `address` / `family`（与 TCP 端口查询同源 I/O，供 `-v`）。**不得**混入 TCP `listeners` / `path` / `module` / `service`。
+- **不是扫描器**：只查用户给出的那一个本机端口，不做端口范围 / 网段扫描。
+
+### 2.8 人类轨
 
 默认一行一个结果。
 
-端口 / file / dll / service 默认：`pid<TAB>name`，无表头。
+TCP 端口 / UDP / file / dll / service 默认：`pid<TAB>name`，无表头。
 
 ```
 1234	sqlservr.exe
 ```
 
-`-q`（端口 / file / dll / service）只印 pid：
+`-q`（TCP 端口 / UDP / file / dll / service）只印 pid：
 
 ```
 1234
 ```
 
-`-v`（仅端口查询附 bind 地址）：
+`-v`（TCP 端口与 UDP 查询附 bind 地址）：
 
 ```
 1234	sqlservr.exe	0.0.0.0
@@ -186,19 +206,20 @@ v0.5 兼容：不加 `service` 时，`ownx <port>` / `ownx port` / `ownx file` /
 
 规则：
 
-- 端口：多监听者按 pid 升序，其次 `family`（ipv4 先于 ipv6），再按 `address` 字典序；同 pid+family+address 去重。
+- TCP 端口：多监听者按 pid 升序，其次 `family`（ipv4 先于 ipv6），再按 `address` 字典序；同 pid+family+address 去重。
+- UDP：多占用者按 pid 升序，其次 `family`（ipv4 先于 ipv6），再按 `address` 字典序；同 pid+family+address 去重。`proto` 恒为 `udp`，不参与排序键。
 - 文件 / dll：多占用者按 pid 升序，其次 `name` 字典序；同 pid 去重。
 - `pid` 查询：多监听行按 `port` 升序，其次 `family`（ipv4 先于 ipv6），再按 `address` 字典序；同 port+family+address 去重。`proto` 恒为 `tcp`，不参与排序键。
 - `service` 查询：恰好一行（一个宿主 PID）。失败（退出码 2/3/4/5，以及未运行的 1）：人类轨不写 stdout；错误写 stderr。`--json` 仍输出 envelope。
 - 不把颜色当作唯一信息。
 
-### 2.8 stdin
+### 2.9 stdin
 
-不适用。v0.5 不从 stdin 读端口、路径、模块名、PID 或服务名列表。见 §6。
+不适用。v0.6 不从 stdin 读端口、路径、模块名、PID 或服务名列表。见 §6。
 
-### 2.9 示例即契约（`--help` 内嵌，每条都有对应测试）
+### 2.10 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-「无人听」示例用端口 **1**（TCPMUX，本机通常未监听）。「找到监听者 / 找到占用者 / 找到加载者 / 该 PID 有 LISTEN / 该服务正在运行」路径由测试/smoke 本机 bind、打开临时文件、查询 `ntdll.dll` / 自身 `ownx.exe`、对本进程 PID 查询、或查询本机常见服务（如 `EventLog` / `RpcSs`）覆盖，不写入 `--help`（端口、临时路径、本机模块集合、PID 与服务 PID 不固定）。文件不存在示例用相对名 `__ownx_no_such_file__`（仓库根下不存在该文件）。无人加载模块示例用 `__ownx_no_such_dll__.dll`（不应被任何进程加载）。非法 PID 示例用 **0**（契约写死为 `invalid_input` / 退出码 3，与是否存在 Idle 进程无关）。服务不存在示例用 `__ownx_no_such_service__`（不应作为 SCM 服务名存在）。
+「无人听 / 无人占用 UDP」示例用端口 **1**（TCPMUX / 本机通常未占用）。「找到监听者 / 找到 UDP 占用者 / 找到占用者 / 找到加载者 / 该 PID 有 LISTEN / 该服务正在运行」路径由测试/smoke 本机 TCP listen、UDP bind（**禁止** connect）、打开临时文件、查询 `ntdll.dll` / 自身 `ownx.exe`、对本进程 PID 查询、或查询本机常见服务（如 `EventLog` / `RpcSs`）覆盖，不写入 `--help`（端口、临时路径、本机模块集合、PID 与服务 PID 不固定）。文件不存在示例用相对名 `__ownx_no_such_file__`（仓库根下不存在该文件）。无人加载模块示例用 `__ownx_no_such_dll__.dll`（不应被任何进程加载）。非法 PID 示例用 **0**（契约写死为 `invalid_input` / 退出码 3，与是否存在 Idle 进程无关）。服务不存在示例用 `__ownx_no_such_service__`（不应作为 SCM 服务名存在）。
 
 示例 1 — 查询未监听端口：
 
@@ -285,7 +306,24 @@ ownx --json service __ownx_no_such_service__
 # → Linux / macOS：error.code=unsupported_platform，退出码 3
 ```
 
-若本机确有进程监听端口 1，示例 1–3 的退出码变为 0；命令级测试对「无人听」另选已确认空闲的端口兜底，`--help` 文本仍固定为上述命令字符串。
+示例 11 — 查询未占用的 UDP 端口：
+
+```bash
+ownx udp 1
+# → stdout: 空
+# → stderr: ownx: 没有进程占用 UDP 端口 1
+# → 退出码 1
+```
+
+示例 12 — UDP JSON：
+
+```bash
+ownx --json udp 1
+# → stdout: 单个 JSON envelope，tool=ownx，command=udp，ok=false，error.code=no_holder（不得为 no_listener），result=null
+# → 退出码 1
+```
+
+若本机确有进程监听 TCP 端口 1，示例 1–3 的退出码变为 0；若本机确有进程占用 UDP 端口 1，示例 11–12 的退出码变为 0。命令级测试对「无人听 / 无人占用 UDP」另选已确认空闲的端口兜底，`--help` 文本仍固定为上述命令字符串。
 
 ## 3. 退出码表
 
@@ -293,34 +331,34 @@ ownx --json service __ownx_no_such_service__
 
 | 退出码 | 含义 | ownx 触发场景 |
 |--------|------|----------------|
-| 0 | 成功 | 至少一个已解析到 pid 的监听者、文件占用者、模块加载者，或该 PID 至少一条 TCP LISTEN 行，或该服务有宿主 PID |
-| 1 | 一般性失败 / 结果为否 | 该端口无 LISTEN 行（`no_listener`）；或该文件无人占用 / 该模块无人加载（`no_holder`）；或该 PID 在快照中但零 TCP LISTEN（`no_listener`）；或该服务存在但未运行 / 无 PID（`not_running`） |
+| 0 | 成功 | 至少一个已解析到 pid 的 TCP 监听者、UDP 占用者、文件占用者、模块加载者，或该 PID 至少一条 TCP LISTEN 行，或该服务有宿主 PID |
+| 1 | 一般性失败 / 结果为否 | 该 TCP 端口无 LISTEN 行（`no_listener`）；或该 UDP 端口无人占用 / 该文件无人占用 / 该模块无人加载（`no_holder`）；或该 PID 在快照中但零 TCP LISTEN（`no_listener`）；或该服务存在但未运行 / 无 PID（`not_running`） |
 | 2 | 用法错误 | 未知 flag、缺少端口/路径/模块名/PID/服务名、多余参数 |
-| 3 | 输入无效 | 端口非法（非数字、0、越界、范围）；模块名为空；PID 非法（非数字、0、溢出）；服务名为空；macOS 等非目标平台；Linux 上 `ownx service`（`unsupported_platform`） |
-| 4 | 资源不存在 | `ownx file` 路径不存在（`not_found`）；`ownx pid` 的 PID 不在进程快照（`not_found`）；Windows 上 `ownx service` 的服务不存在（`not_found`）。端口查询与 dll 查询不出现此码 |
-| 5 | 权限不足 | 无法读取 TCP 表 / 文件占用信息 / 进程模块表 / 进程快照 / SCM；或表中有 LISTEN/占用/加载行但全部 pid 无法解析 |
-| 10-63 | 工具自定义 | 暂无占用（v0.5 不占用自定义段） |
-| 124 | 超时 | 预留（v0.5 无超时控制，此码不会出现） |
+| 3 | 输入无效 | 端口非法（非数字、0、越界、范围，含 `ownx udp`）；模块名为空；PID 非法（非数字、0、溢出）；服务名为空；macOS 等非目标平台；Linux 上 `ownx service`（`unsupported_platform`） |
+| 4 | 资源不存在 | `ownx file` 路径不存在（`not_found`）；`ownx pid` 的 PID 不在进程快照（`not_found`）；Windows 上 `ownx service` 的服务不存在（`not_found`）。TCP 端口查询、UDP 查询与 dll 查询不出现此码 |
+| 5 | 权限不足 | 无法读取 TCP/UDP 表 / 文件占用信息 / 进程模块表 / 进程快照 / SCM；或表中有 LISTEN/占用/加载行但全部 pid 无法解析 |
+| 10-63 | 工具自定义 | 暂无占用（v0.6 不占用自定义段） |
+| 124 | 超时 | 预留（v0.6 无超时控制，此码不会出现） |
 
-v0.5 实际可能出现的退出码：**0、1、2、3、4、5**（本机 Windows 实跑覆盖端口 0/1/2/3、文件 0/1/4、dll 0/1/2/3、pid 0/1/2/3/4、service 0/1/2/3/4；5 若无法构造则测试 skip 并注明；macOS 的 3 仅在该平台出现；Linux 的 service 为 3）。
+v0.6 实际可能出现的退出码：**0、1、2、3、4、5**（本机 Windows 实跑覆盖端口 0/1/2/3、UDP 0/1/2/3、文件 0/1/4、dll 0/1/2/3、pid 0/1/2/3/4、service 0/1/2/3/4；5 若无法构造则测试 skip 并注明；macOS 的 3 仅在该平台出现；Linux 的 service 为 3）。
 
 报错策略：
 
 - 用法/输入错误（2/3）发生在读表 / 打开 SCM 之前或平台不受支持时，`result=null`。
-- 无人听（1，`no_listener`）/ 无人占用或无人加载（1，`no_holder`）/ 服务未运行（1，`not_running`）/ 文件、PID 或服务不存在（4）：`result=null`。
+- 无人听（1，`no_listener`）/ 无人占用 UDP、文件或无人加载（1，`no_holder`）/ 服务未运行（1，`not_running`）/ 文件、PID 或服务不存在（4）：`result=null`。
 
 ## 4. JSON 输出
 
 ### 4.1 Envelope
 
-envelope 结构固定（conventions §3.2），字段一律 snake_case。端口查询（含 `ownx port` 别名）`command` 恒为 `ownx`。文件查询 `command` 为 `file`。模块查询 `command` 为 `dll`。PID 查询 `command` 为 `pid`。服务查询 `command` 为 `service`。
+envelope 结构固定（conventions §3.2），字段一律 snake_case。端口查询（含 `ownx port` 别名）`command` 恒为 `ownx`。UDP 查询 `command` 为 `udp`。文件查询 `command` 为 `file`。模块查询 `command` 为 `dll`。PID 查询 `command` 为 `pid`。服务查询 `command` 为 `service`。
 
 成功示例 — 端口（本机 bind 后查询，listeners 已截断）：
 
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "ownx",
   "ok": true,
   "result": {
@@ -340,7 +378,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "ownx",
   "ok": false,
   "result": null,
@@ -353,7 +391,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "file",
   "ok": true,
   "result": {
@@ -373,7 +411,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "file",
   "ok": false,
   "result": null,
@@ -386,7 +424,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "dll",
   "ok": true,
   "result": {
@@ -406,7 +444,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "dll",
   "ok": false,
   "result": null,
@@ -419,7 +457,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "pid",
   "ok": true,
   "result": {
@@ -440,7 +478,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "pid",
   "ok": false,
   "result": null,
@@ -453,7 +491,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "pid",
   "ok": false,
   "result": null,
@@ -466,7 +504,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "service",
   "ok": true,
   "result": {
@@ -484,7 +522,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "service",
   "ok": false,
   "result": null,
@@ -497,7 +535,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "service",
   "ok": false,
   "result": null,
@@ -510,7 +548,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "service",
   "ok": false,
   "result": null,
@@ -518,7 +556,40 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 }
 ```
 
-用法错误（退出码 2）：`result=null`，`error.code="usage_error"`。文件不存在、PID 不在快照或 Windows 服务不存在（退出码 4）：`error.code="not_found"`。端口非法、模块名为空、PID 非法、服务名为空（退出码 3）：`error.code="invalid_input"`。Linux `ownx service`（退出码 3）：`error.code="unsupported_platform"`。
+成功示例 — UDP（本机 bind 后查询，holders 已截断）：
+
+```json
+{
+  "tool": "ownx",
+  "version": "0.6.0",
+  "command": "udp",
+  "ok": true,
+  "result": {
+    "platform": "windows",
+    "port": 54321,
+    "holder_count": 1,
+    "holders": [
+      { "pid": 6240, "name": "ownx_tests.exe", "proto": "udp", "address": "127.0.0.1", "family": "ipv4" }
+    ]
+  },
+  "error": null
+}
+```
+
+出错示例 — 无人占用 UDP（退出码 1）：
+
+```json
+{
+  "tool": "ownx",
+  "version": "0.6.0",
+  "command": "udp",
+  "ok": false,
+  "result": null,
+  "error": { "code": "no_holder", "message": "没有进程占用 UDP 端口 1" }
+}
+```
+
+用法错误（退出码 2）：`result=null`，`error.code="usage_error"`。文件不存在、PID 不在快照或 Windows 服务不存在（退出码 4）：`error.code="not_found"`。端口非法（含 `ownx udp`）、模块名为空、PID 非法、服务名为空（退出码 3）：`error.code="invalid_input"`。Linux `ownx service`（退出码 3）：`error.code="unsupported_platform"`。
 
 ### 4.2 result schema — 端口
 
@@ -590,7 +661,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `port` | integer | 本地监听端口（1–65535） |
-| `proto` | string | 恒为 `tcp`（v0.5 不做 UDP） |
+| `proto` | string | 恒为 `tcp`（`ownx pid` 本版仍只列 TCP LISTEN；UDP 走 `ownx udp`） |
 | `address` | string | 绑定地址，口径与 §4.2 相同 |
 | `family` | string | `ipv4` 或 `ipv6` |
 
@@ -609,20 +680,43 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 
 机器轨始终带 `pid`/`name`；人类默认轨印 pid 与 name，来自同一 result。
 
-### 4.7 错误码（error.code）
+### 4.7 result schema — UDP
+
+顶层 `result`（`ownx udp` 成功时）。**不得**混入 TCP `listeners` / `path` / `module` / `service`。
+
+| 字段 | 类型 | 可空 | 说明 |
+|------|------|------|------|
+| `platform` | string | 否 | `windows` 或 `linux` |
+| `port` | integer | 否 | 本次查询的端口（1–65535） |
+| `holder_count` | integer | 否 | `holders` 长度 |
+| `holders` | array | 否 | 占用者列表，已按 pid / family / address 排序去重 |
+
+每个占用者字段**始终出现**：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `pid` | uint32 | 非 null；Linux 若个别 inode 未映射则为 0（仅当至少另有已解析 pid 时出现在成功结果里） |
+| `name` | string | 与 TCP 端口查询同口径（Toolhelp / `comm`）；解析失败则为空串 |
+| `proto` | string | 恒为 `udp` |
+| `address` | string | 绑定地址，口径与 §4.2 相同 |
+| `family` | string | `ipv4` 或 `ipv6` |
+
+机器轨始终带 `proto`/`address`/`family`；人类默认轨只印 pid 与 name，来自同一 `holders`。
+
+### 4.8 错误码（error.code）
 
 `usage_error` · `invalid_input` · `unsupported_platform` · `no_listener` · `no_holder` · `not_running` · `not_found` · `permission_denied`
 
 | code | 退出码 | 场景 |
 |------|--------|------|
 | `usage_error` | 2 | 非法 flag、缺少端口/路径/模块名/PID/服务名、多余参数 |
-| `invalid_input` | 3 | 端口非法；模块名为空；PID 非法（非数字、0、溢出）；服务名为空 |
+| `invalid_input` | 3 | 端口非法（含 `ownx udp`）；模块名为空；PID 非法（非数字、0、溢出）；服务名为空 |
 | `unsupported_platform` | 3 | 非 Windows/Linux（含 macOS）；或 Linux / macOS 上的 `ownx service` |
-| `no_listener` | 1 | 该端口无 LISTEN 行（端口查询）；或该 PID 在快照中但零 TCP LISTEN（pid 查询）。pid 查询不得写成 `no_holder`。service 查询不得写成此码 |
-| `no_holder` | 1 | 该文件无人占用（仅文件查询）或该模块无人加载（仅 dll 查询）；不得写成 `no_listener`。service 查询不得写成此码 |
+| `no_listener` | 1 | 该 TCP 端口无 LISTEN 行（端口查询）；或该 PID 在快照中但零 TCP LISTEN（pid 查询）。pid 查询不得写成 `no_holder`。`ownx udp` **不得**写成此码 |
+| `no_holder` | 1 | 该文件无人占用（文件查询）、该模块无人加载（dll 查询）、或该 UDP 端口无人占用（`ownx udp`，**写死**）。不得写成 `no_listener`。service 查询不得写成此码 |
 | `not_running` | 1 | 仅 `ownx service`：服务存在但未运行或无 PID。**写死**此码 |
 | `not_found` | 4 | `ownx file` 路径不存在；`ownx pid` 的 PID 不在进程快照；Windows `ownx service` 的服务不存在 |
-| `permission_denied` | 5 | 无法读取 TCP 表、文件占用信息、进程模块表、进程快照或 SCM，或全部 pid 无法解析 |
+| `permission_denied` | 5 | 无法读取 TCP/UDP 表、文件占用信息、进程模块表、进程快照或 SCM，或全部 pid 无法解析 |
 
 ## 5. 平台与编码规则
 
@@ -665,6 +759,14 @@ PID：
 - `name` 用既有 Toolhelp 映射。找不到进程名则空串，仍成功（PID 来自 SCM）。
 - 链系统库 `Advapi32`。只读，不停服务、不改配置。
 
+UDP：
+
+- 枚举：`GetExtendedUdpTable`，`UDP_TABLE_OWNER_PID`，分别查询 `AF_INET`（`MIB_UDPTABLE_OWNER_PID`）与 `AF_INET6`（`MIB_UDP6TABLE_OWNER_PID`）。
+- 记录：`dwOwningPid`、本地地址、本地端口。匹配用户给出的端口。UDP 无 LISTEN 过滤。
+- **不**关闭套接字，不 `bind`/`connect`/发包探测。
+- 进程名仍用既有 Toolhelp 映射。
+- 读表失败 → 退出码 5。链系统库仍为 `iphlpapi`（v0.1 已链，本版不追加）。
+
 ### 5.2 Linux
 
 端口：
@@ -700,9 +802,17 @@ PID：
 
 - **本版不做 systemd 真实现。** `ownx service <name>`（非空名）直接返回 `unsupported_platform`、退出码 **3**。不读 `/proc`、不读 `/etc/systemd`、不调用 `systemctl`。
 
+UDP：
+
+- 读 `/proc/net/udp` 与 `/proc/net/udp6`。本地端口匹配即入选，**不**按 TCP `0A` LISTEN 过滤（UDP 常见 `st=07`）。
+- 行格式与 `/proc/net/tcp` 相同，复用 `parse_proc_net_tcp_line`（纯函数），但忽略 `listen` 标记。
+- inode 通过扫描 `/proc/<pid>/fd` 中指向 `socket:[inode]` 的符号链接反查 pid；名来自 `/proc/<pid>/comm`。
+- 无法打开 `/proc/net/udp`（IPv4 表）→ 5。`udp6` 不存在不当作整表失败（与 `tcp6` 同口径）。
+- **禁止** UDP `connect` / 发包探测，不调用 `ss`/`netstat`。
+
 ### 5.3 macOS 与其它
 
-v0.5 **非运行目标**。可编译；运行返回 `unsupported_platform`、退出码 **3**。不做 `libproc` / `sysctl`。端口、文件、dll、pid 与 service 查询均如此。
+v0.6 **非运行目标**。可编译；运行返回 `unsupported_platform`、退出码 **3**。不做 `libproc` / `sysctl`。端口、UDP、文件、dll、pid 与 service 查询均如此。
 
 Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报告必须注明。
 
@@ -714,14 +824,15 @@ Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报
 
 - ❌ 不杀进程、不释放句柄、不关闭套接字、不发送信号、不 `RmShutdown`、不卸载模块、不停/启服务。
 - ❌ 不做 explain / ancestry / release（后续扩展，§10）。
-- ❌ 不做 UDP、Unix socket、SCTP；不做 ESTABLISHED 连接列表。
-- ❌ 不列出该 pid 打开的全部文件、cwd、maps（v0.4 的 `pid` 只输出 TCP LISTEN 端口）。
+- ❌ 不做 Unix socket、SCTP；不做 ESTABLISHED TCP 连接列表。
+- ❌ 不做 UDP `connect` / 发包探测（那是 portcheck `--udp`）。`ownx udp` 只读本机占用表，不是扫描器。
+- ❌ 不列出该 pid 打开的全部文件、cwd、maps（v0.4 的 `pid` 只输出 TCP LISTEN 端口；v0.6 的 `udp` 不按 PID 反查）。
 - ❌ 不做 Linux systemd / macOS `launchd` 服务查询（v0.5 的 `service` 仅 Windows SCM）。
 - ❌ 不做端口范围 / 网段扫描、不做 `--port` flag。
 - ❌ 不做 TCP connect 可连接性检查（那是 portcheck 的领域）。
-- ❌ 不做按进程名查 PID（那是 pidofx 的领域）。不改 pidofx / proctree。
+- ❌ 不做按进程名查 PID（那是 pidofx 的领域）。不改 pidofx / proctree / portcheck。
 - ❌ 不做从 stdin 读端口、路径、模块名、PID 或服务名列表。
-- ❌ 不做 macOS 真实现（v0.5）。
+- ❌ 不做 macOS 真实现（v0.6）。
 - ❌ 不抽取 `xutils-cpp/libs/`（不改 hashx/headx/encx/proctree/watchfile/pidofx 源码与行为）。
 - ❌ 不改 `samples/generate.ps1`、`docs/conventions.md`。
 - ❌ 不必为新标签改 `release-cpp.yml` 的 `ownx-v*` glob。
@@ -734,12 +845,12 @@ Linux 本机未实跑时，交叉编译成功 ≠ 运行验证通过，发版报
 ```
 xutils-cpp/
 ├─ CMakeLists.txt              # 交叉点：v0.1 已追加 apps/ownx 与 tests/ownx；本版不改根列表
-├─ vcpkg.json                  # 不追加依赖（Rstrtmgr / psapi / Advapi32 为系统库）
+├─ vcpkg.json                  # 不追加依赖（GetExtendedUdpTable 已在 iphlpapi）
 ├─ apps/ownx/
-│  ├─ CMakeLists.txt           # VERSION 0.5.0；Windows 链 Rstrtmgr、psapi 与 Advapi32
+│  ├─ CMakeLists.txt           # VERSION 0.6.0；Windows 链 Rstrtmgr、psapi 与 Advapi32（iphlpapi 已有）
 │  └─ src/
 │     ├─ main.cpp
-│     ├─ cli/                  # CLI11：平坦端口 + port/file/dll/pid/service 子命令、帮助示例
+│     ├─ cli/                  # CLI11：平坦端口 + port/udp/file/dll/pid/service 子命令、帮助示例
 │     ├─ core/                 # parse_port / parse_pid / parse_module_name / parse_service_name / parse_proc_tcp 为纯函数；snapshot_* 为 I/O
 │     └─ output/               # 双轨；nlohmann-json 只出现在本层
 └─ tests/ownx/
@@ -751,24 +862,26 @@ xutils-cpp/
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| CLI11 | 平坦 flag、位置参数端口、port/file/dll/pid/service 子命令 | vcpkg `cli11` 已有 2.x | 手工 getopt | conventions §5；不新增 CLI 库 | N/A |
+| CLI11 | 平坦 flag、位置参数端口、port/udp/file/dll/pid/service 子命令 | vcpkg `cli11` 已有 2.x | 手工 getopt | conventions §5；不新增 CLI 库 | N/A |
 | nlohmann-json | `--json` envelope | vcpkg `nlohmann-json` 已有 3.x | 手写拼接 | 与 hashx/pidofx 同源；仅 output 层 | N/A |
 | doctest | 单测与命令级驱动 | vcpkg `doctest` 已有 2.x | Catch2 | 与 hashx 一致。**仅测试，不入发布物** | N/A |
-| iphlpapi `GetExtendedTcpTable` | Windows 监听表 | 系统自带 | `GetTcpTable`（无 PID） | v0.1 已选定；链 `iphlpapi`/`ws2_32` | N/A |
+| iphlpapi `GetExtendedTcpTable` | Windows TCP 监听表 | 系统自带 | `GetTcpTable`（无 PID） | v0.1 已选定；链 `iphlpapi`/`ws2_32` | N/A |
+| iphlpapi `GetExtendedUdpTable` | Windows UDP 占用表 | 系统自带 | `GetUdpTable`（无 PID）；UDP connect 探测 | v0.6 选定；只读本机表，禁止 connect | N/A |
 | Restart Manager `Rstrtmgr` | Windows 文件占用 | 系统自带 | 未文档化的句柄表 | v0.2 已选定 | N/A |
 | PSAPI `EnumProcessModules` | Windows 已加载模块 | 系统自带 | Toolhelp 模块快照（不含其它进程细节优势不明显） | v0.3 已选定 | N/A |
 | Win32 Toolhelp | Windows 进程名 / PID 是否在快照 | 系统自带 | `QueryFullProcessImageName` | 与 pidofx 同口径；pid 查询用快照判存在 | N/A |
 | Advapi32 SCM | Windows 服务状态 / 宿主 PID | 系统自带 | WMI；`sc.exe` | 只读 `QueryServiceStatusEx`；不启停 | N/A |
-| `/proc/net/tcp` + inode | Linux 监听表 | 内核接口 | libnl；`ss` | v0.1 已选定；pid 查询只扫目标 pid 的 fd | N/A |
+| `/proc/net/tcp` + inode | Linux TCP 监听表 | 内核接口 | libnl；`ss` | v0.1 已选定；pid 查询只扫目标 pid 的 fd | N/A |
+| `/proc/net/udp` + inode | Linux UDP 占用表 | 内核接口 | `ss`；UDP connect | v0.6 选定；不按 LISTEN 过滤 | N/A |
 | `/proc/<pid>/fd` readlink | Linux 文件占用 / pid 的 socket inode | 内核接口 | `lsof`；`fuser` | v0.2 已选定 | N/A |
 | `/proc/<pid>/maps` + `exe` | Linux 已加载模块 | 内核接口 | `lsof`；`pmap` | v0.3 已选定 | N/A |
 | C++20 标准库 | 容器 / 可选类型 | 实现自带 | — | 解析纯函数不引入图库 | N/A |
 
-根 `CMakeLists.txt` 不把新 `find_package` 做成全局依赖。OpenSSL 仍只给 hashx，libiconv 仍只给 encx。本机 `VCPKG_ROOT` 用 scoop vcpkg，与已跑通的 hashx/pidofx 同一套，不要第二份 vcpkg。Windows 可执行文件另链 `shell32`（UTF-8 命令行）、`Rstrtmgr`（文件占用）、`psapi`（模块枚举）与 `Advapi32`（SCM）。
+根 `CMakeLists.txt` 不把新 `find_package` 做成全局依赖。OpenSSL 仍只给 hashx，libiconv 仍只给 encx。本机 `VCPKG_ROOT` 用 scoop vcpkg，与已跑通的 hashx/pidofx 同一套，不要第二份 vcpkg。Windows 可执行文件另链 `shell32`（UTF-8 命令行）、`Rstrtmgr`（文件占用）、`psapi`（模块枚举）与 `Advapi32`（SCM）。`GetExtendedUdpTable` 与 TCP 共用已链的 `iphlpapi`。
 
 ## 8. 测试计划
 
-对齐 conventions §6 三层。端口解析、PID 解析、模块名解析、服务名解析与 `/proc/net/tcp` 行解析是纯函数；TCP 表、Restart Manager、`EnumProcessModules`、SCM、`/proc` fd/maps、进程快照与命令级测试必须走真实 I/O，**禁止**把 `GetExtendedTcpTable` / RM / `EnumProcessModules` / Toolhelp / `OpenService` / `/proc` 当纯函数 mock 掉命令级用例。
+对齐 conventions §6 三层。端口解析、PID 解析、模块名解析、服务名解析与 `/proc/net/tcp`（及同格式的 `/proc/net/udp`）行解析是纯函数；TCP 表、UDP 表、Restart Manager、`EnumProcessModules`、SCM、`/proc` fd/maps、进程快照与命令级测试必须走真实 I/O，**禁止**把 `GetExtendedTcpTable` / `GetExtendedUdpTable` / RM / `EnumProcessModules` / Toolhelp / `OpenService` / `/proc` 当纯函数 mock 掉命令级用例。**禁止**用 UDP `connect` 探测当测试。
 
 ### 8.1 核心单元测试（无 I/O）
 
@@ -777,15 +890,17 @@ xutils-cpp/
 - `parse_module_name`：`ntdll.dll` 合法；`C:\Windows\System32\ntdll.dll` 与 `/lib/libc.so.6` 取文件名；空串、仅空白、`/`、`\` 非法。
 - `parse_service_name`：`EventLog` / `RpcSs` 合法；空串、仅空白非法；`error.code=invalid_input`。
 - 伪造 `/proc/net/tcp` 行：hex 端口 `0050` → 80；state `0A` 入选；非 LISTEN 丢弃；不匹配端口丢弃。
+- 伪造 `/proc/net/udp` 行：state `07` 仍解析出本地端口与 inode；`listen` 为 false 但不妨碍 UDP 入选。
 - 多监听者按 pid / family / address 排序去重。
 - 多占用者按 pid / name 排序、按 pid 去重。
 - pid 查询监听行按 port / family / address 排序、同 port+family+address 去重。
+- UDP holders 按 pid / family / address 排序、同 pid+family+address 去重。
 
 ### 8.2 命令级（拉起真实 `ownx`）
 
-- §2.9 十条 `--help` 示例各一条测试（`--help` 文本含这十条命令字符串）。
+- §2.10 十二条 `--help` 示例各一条测试（`--help` 文本含这十二条命令字符串）。
 - 端口 1 若无人听：退出码 1；若有人听则改用已确认空闲端口断言 `no_listener`。
-- `--json 1`（或空闲端口）：envelope `ok=false`，`error.code=no_listener`，`command=ownx`，`version=0.5.0`。
+- `--json 1`（或空闲端口）：envelope `ok=false`，`error.code=no_listener`，`command=ownx`，`version=0.6.0`。
 - `ownx port 1` / `ownx --json port <空闲端口>`：与平坦式相同的退出码与 schema（`command=ownx`，含 `port`/`listeners`）。
 - `ownx file __ownx_no_such_file__`：退出码 4；`--json` 时 `error.code=not_found`，`command=file`。
 - 临时文件无人占用：退出码 1，`error.code=no_holder`（不得为 `no_listener`）。
@@ -805,22 +920,26 @@ xutils-cpp/
 - Windows：查询本机常见运行中服务（`EventLog` 或 `RpcSs`）→ 0，`command=service`，`pid != 0`，含 `name`；不得含 `holders` / `listeners`。
 - Windows：若能发现已停止且 `dwProcessId==0` 的服务 → 退出码 1，`error.code=not_running`（不得为 `no_listener` / `no_holder`）；找不到则 skip 并注明。
 - Linux：`ownx service EventLog` 与 `ownx --json service __ownx_no_such_service__` → 退出码 3，`error.code=unsupported_platform`（不得读 `/proc` 假装实现）。
-- `-V` → `ownx 0.5.0`。
-- 未知 flag → 2；无端口 → 2；多余参数 → 2；`ownx port` / `ownx file` / `ownx dll` / `ownx pid` / `ownx service` 缺参 → 2。
+- `ownx udp 1` / `ownx --json udp 1`：若无人占用则退出 1，`error.code=no_holder`（不得为 `no_listener`），`command=udp`；若有人占用则改用已确认空闲 UDP 端口兜底。`--help` 文本仍含这两条命令字符串。
+- `ownx udp` 缺参 / 多余参数：退出码 2。
+- `ownx udp 0` / `ownx udp 65536`：退出码 3，`error.code=invalid_input`。
+- 本机 `SOCK_DGRAM` bind `127.0.0.1` 临时端口（**禁止** connect）后 `ownx udp <p>` → 0，`command=udp`，holders 含测试进程 pid 且 `proto=udp`；不得含 TCP `listeners`。
+- `-V` → `ownx 0.6.0`。
+- 未知 flag → 2；无端口 → 2；多余参数 → 2；`ownx port` / `ownx udp` / `ownx file` / `ownx dll` / `ownx pid` / `ownx service` 缺参 → 2。
 - `0` / `65536` / `80-90` / `ownx port 0` → 3。
 - 本机 bind `127.0.0.1` 临时端口后 `ownx <p>` 与 `ownx port <p>` → 0，且 listeners 含测试进程 pid。
 - 5（读表 / SCM 失败）无法构造则 skip 并注明。
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 已含 `ownx`（不改集合）。保留既有 `-V`、无人听、`--json` envelope、`TcpListener` 命中、`ownx port`、`ownx file`、`ownx dll` 与 `ownx pid` 用例。追加 `ownx service`：Windows 查一个本机常见服务（`EventLog` / `RpcSs`）；若该服务未运行或不存在则 skip 并注明。`-V` 断言改为 `0.5.0`。不得无故 SKIP、不得 `--filter` 绕过。
+`scripts/smoke.ps1`：`ValidateSet` 已含 `ownx`（不改集合）。保留既有 `-V`、无人听、`--json` envelope、`TcpListener` 命中、`ownx port`、`ownx file`、`ownx dll`、`ownx pid` 与 `ownx service` 用例。追加 `ownx udp`：bind 临时 `UdpClient` 后立刻 Close，再查该高位端口，期望退出 **1**。`-V` 断言改为 `0.6.0`。不得无故 SKIP、不得 `--filter` 绕过。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`ownx.exe` / `ownx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `ownx 0.5.0`。独立附注标签 `ownx-v0.5.0`。不覆盖 `ownx-v0.1.0` / `ownx-v0.2.0` / `ownx-v0.3.0` / `ownx-v0.4.0`。
+- `-V/--version` 输出 `ownx 0.6.0`。独立附注标签 `ownx-v0.6.0`。不覆盖 `ownx-v0.1.0` / `ownx-v0.2.0` / `ownx-v0.3.0` / `ownx-v0.4.0` / `ownx-v0.5.0`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -834,11 +953,11 @@ xutils-cpp/
 |------|----------|
 | `xutils-cpp/CMakeLists.txt` | 不改（v0.1 已接入） |
 | `xutils-cpp/vcpkg.json` | 不追加依赖 |
-| `xutils-cpp/apps/ownx` | VERSION 0.5.0；`service`；Windows 链 Advapi32 |
-| `xutils-cpp/tests/ownx` | 版本断言 0.5.0；service 用例 |
+| `xutils-cpp/apps/ownx` | VERSION 0.6.0；`udp`；Windows 复用已链 iphlpapi |
+| `xutils-cpp/tests/ownx` | 版本断言 0.6.0；udp 用例 |
 | `.github/workflows/release-cpp.yml` | **不改**（`ownx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | 追加 service 用例；`-V` 改 0.5.0（ValidateSet 已有 ownx） |
-| `README.md` | ownx 行改为 v0.5.0 |
+| `scripts/smoke.ps1` | 追加 udp 空闲高位端口退出 1；`-V` 改 0.6.0（ValidateSet 已有 ownx） |
+| `README.md` | ownx 行改为 v0.6.0 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、既有 C++ 工具源码 | 不碰 |
@@ -850,6 +969,6 @@ xutils-cpp/
 | Linux systemd `ownx service` | 真查询 unit → PID；v0.5 仅退出 3 | 按需 |
 | `ownx explain` / `release` | 删不掉原因 / 释放（须 `--dry-run`） | 按需 |
 | 列出该 pid 打开的全部文件 | 完整功能范围；v0.4 的 `pid` 只做 TCP LISTEN | 按需 |
-| UDP / 非 LISTEN 连接 | 完整功能范围 | 按需 |
+| ESTABLISHED TCP / 非 LISTEN 连接 | 完整功能范围；v0.6 的 `udp` 只查本机占用表 | 按需 |
 | macOS `libproc` | 真运行支持 | 按需 |
 | man / completion | 对齐 pathx | 按需 |

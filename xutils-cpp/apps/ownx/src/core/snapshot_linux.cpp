@@ -73,6 +73,30 @@ void collect_from_file(const char* path, bool ipv6, std::uint16_t port, std::vec
     }
 }
 
+void collect_udp_from_file(const char* path, bool ipv6, std::uint16_t port, std::vector<ProcTcpRow>& rows,
+                           bool& unreadable) {
+    std::ifstream in(path);
+    if (!in) {
+        // udp6 在仅 IPv4 内核上可能不存在，不当作整表失败。
+        if (!ipv6) {
+            unreadable = true;
+        }
+        return;
+    }
+    std::string line;
+    while (std::getline(in, line)) {
+        auto parsed = parse_proc_net_tcp_line(line, ipv6);
+        if (!parsed) {
+            continue;
+        }
+        // UDP 无 LISTEN；常见 st=07。只按本地端口匹配。
+        if (parsed->local_port != port) {
+            continue;
+        }
+        rows.push_back(std::move(*parsed));
+    }
+}
+
 void collect_all_listen(const char* path, bool ipv6, std::vector<ProcTcpRow>& rows, bool& unreadable) {
     std::ifstream in(path);
     if (!in) {
@@ -203,7 +227,7 @@ Snapshot take_snapshot(std::uint16_t port) {
     (void)port;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.5 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.6 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
@@ -295,7 +319,7 @@ FileSnapshot take_file_snapshot(std::string_view path) {
     (void)path;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.5 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.6 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
@@ -399,7 +423,7 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
     (void)basename;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.5 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.6 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
@@ -469,7 +493,7 @@ PidSnapshot take_pid_snapshot(std::uint32_t pid) {
 #else
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx v0.5 仅支持 Windows 与 Linux";
+    s.error_message = "ownx v0.6 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif
@@ -488,6 +512,47 @@ ServiceSnapshot take_service_snapshot(std::string_view service_name) {
     s.error_message = "ownx service 仅支持 Windows";
     s.exit_code = kExitInvalid;
     return s;
+}
+
+UdpSnapshot take_udp_snapshot(std::uint16_t port) {
+    UdpSnapshot s;
+#if defined(__linux__)
+    s.platform = "linux";
+    bool unreadable = false;
+    std::vector<ProcTcpRow> rows;
+    collect_udp_from_file("/proc/net/udp", false, port, rows, unreadable);
+    collect_udp_from_file("/proc/net/udp6", true, port, rows, unreadable);
+    if (unreadable) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取 /proc/net/udp";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    const auto inodes = inode_to_pid();
+    for (const auto& row : rows) {
+        UdpHolderRecord rec;
+        rec.proto = "udp";
+        rec.address = row.address;
+        rec.family = row.family;
+        const auto it = inodes.find(row.inode);
+        if (it != inodes.end()) {
+            rec.pid = it->second;
+            rec.name = read_comm(rec.pid);
+        }
+        s.holders.push_back(std::move(rec));
+    }
+    sort_and_unique_udp_holders(s.holders);
+    s.ok = true;
+    return s;
+#else
+    (void)port;
+    s.platform = "unknown";
+    s.error_code = "unsupported_platform";
+    s.error_message = "ownx v0.6 仅支持 Windows 与 Linux";
+    s.exit_code = kExitInvalid;
+    return s;
+#endif
 }
 
 }  // namespace ownx::core

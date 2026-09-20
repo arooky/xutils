@@ -76,6 +76,9 @@ const char* json_command_cstr(std::string_view command) {
     if (command == "service") {
         return "service";
     }
+    if (command == "udp") {
+        return "udp";
+    }
     return "ownx";
 }
 
@@ -133,6 +136,24 @@ nlohmann::json result_json(const QueryResult& report) {
             {"name", report.process_name},
         };
     }
+    if (report.kind == QueryKind::Udp) {
+        nlohmann::json holders = nlohmann::json::array();
+        for (const auto& h : report.udp_holders) {
+            holders.push_back(nlohmann::json{
+                {"pid", h.pid},
+                {"name", h.name},
+                {"proto", h.proto},
+                {"address", h.address},
+                {"family", h.family},
+            });
+        }
+        return nlohmann::json{
+            {"platform", report.platform},
+            {"port", report.port},
+            {"holder_count", report.holder_count},
+            {"holders", std::move(holders)},
+        };
+    }
 
     nlohmann::json listeners = nlohmann::json::array();
     for (const auto& l : report.listeners) {
@@ -178,7 +199,8 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     }
 
     if (!opts.quiet && opts.verbose > 1) {
-        if (report.kind == QueryKind::File || report.kind == QueryKind::Dll) {
+        if (report.kind == QueryKind::File || report.kind == QueryKind::Dll ||
+            report.kind == QueryKind::Udp) {
             err << "holder_count=" << report.holder_count << " platform=" << report.platform << '\n';
         } else if (report.kind == QueryKind::Service) {
             err << "pid=" << report.pid << " platform=" << report.platform << '\n';
@@ -210,7 +232,8 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     }
 
     const bool with_name = !opts.quiet;
-    const bool with_addr = !opts.quiet && opts.verbose > 0 && report.kind == QueryKind::Port;
+    const bool with_addr =
+        !opts.quiet && opts.verbose > 0 && (report.kind == QueryKind::Port || report.kind == QueryKind::Udp);
     const bool color = with_name && color_on(opts);
 
     auto write_row = [&](std::uint32_t pid, const std::string& name, const std::string& address) {
@@ -237,6 +260,12 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     }
     if (report.kind == QueryKind::Service) {
         write_row(report.pid, report.process_name, {});
+        return;
+    }
+    if (report.kind == QueryKind::Udp) {
+        for (const auto& h : report.udp_holders) {
+            write_row(h.pid, h.name, h.address);
+        }
         return;
     }
     for (const auto& l : report.listeners) {

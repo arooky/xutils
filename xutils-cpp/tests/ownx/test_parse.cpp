@@ -17,6 +17,8 @@ using ownx::core::parse_service_name;
 using ownx::core::sort_and_unique;
 using ownx::core::sort_and_unique_holders;
 using ownx::core::sort_and_unique_pid_listeners;
+using ownx::core::sort_and_unique_udp_holders;
+using ownx::core::UdpHolderRecord;
 
 TEST_CASE("parse_port 合法端口") {
     const auto a = parse_port("80");
@@ -159,6 +161,35 @@ TEST_CASE("parse_service_name 合法与空名") {
     CHECK_FALSE(parse_service_name("   ").ok);
     CHECK(parse_service_name("").error_code == "invalid_input");
     CHECK(parse_service_name("   ").error_code == "invalid_input");
+}
+
+TEST_CASE("parse_proc_net_tcp_line UDP 行 st=07 非 LISTEN 仍解析端口") {
+    const auto row = parse_proc_net_tcp_line(
+        "  46: 0100007F:14E9 00000000:0000 07 00000000:00000000 00:00000000 00000000  1000        0 211123 2 0000000000000000 0",
+        false);
+    REQUIRE(row);
+    CHECK_FALSE(row->listen);
+    CHECK(row->local_port == 5353);
+    CHECK(row->address == "127.0.0.1");
+    CHECK(row->family == "ipv4");
+    CHECK(row->inode == 211123);
+}
+
+TEST_CASE("sort_and_unique_udp_holders 按 pid family address") {
+    std::vector<UdpHolderRecord> rows{
+        {30, "c", "udp", "127.0.0.1", "ipv4"},
+        {10, "a", "udp", "::", "ipv6"},
+        {10, "a", "udp", "0.0.0.0", "ipv4"},
+        {10, "a", "udp", "0.0.0.0", "ipv4"},
+    };
+    sort_and_unique_udp_holders(rows);
+    REQUIRE(rows.size() == 3);
+    CHECK(rows[0].pid == 10);
+    CHECK(rows[0].family == "ipv4");
+    CHECK(rows[0].proto == "udp");
+    CHECK(rows[1].pid == 10);
+    CHECK(rows[1].family == "ipv6");
+    CHECK(rows[2].pid == 30);
 }
 
 TEST_CASE("sort_and_unique_pid_listeners 按 port family address") {

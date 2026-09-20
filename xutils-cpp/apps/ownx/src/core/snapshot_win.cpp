@@ -598,4 +598,97 @@ ServiceSnapshot take_service_snapshot(std::string_view service_name) {
     return s;
 }
 
+bool fill_udp_table(ULONG family, std::uint16_t port, const std::unordered_map<std::uint32_t, std::string>& names,
+                    std::vector<UdpHolderRecord>& out, std::string& err) {
+    DWORD size = 0;
+    DWORD ret = GetExtendedUdpTable(nullptr, &size, FALSE, family, UDP_TABLE_OWNER_PID, 0);
+    if (ret != ERROR_INSUFFICIENT_BUFFER && ret != NO_ERROR) {
+        err = "无法读取 UDP 占用表";
+        return false;
+    }
+    std::vector<unsigned char> buf(size);
+    for (;;) {
+        ret = GetExtendedUdpTable(buf.data(), &size, FALSE, family, UDP_TABLE_OWNER_PID, 0);
+        if (ret == NO_ERROR) {
+            break;
+        }
+        if (ret == ERROR_INSUFFICIENT_BUFFER) {
+            buf.resize(size);
+            continue;
+        }
+        err = "无法读取 UDP 占用表";
+        return false;
+    }
+
+    if (family == AF_INET) {
+        const auto* table = reinterpret_cast<const MIB_UDPTABLE_OWNER_PID*>(buf.data());
+        for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+            const auto& row = table->table[i];
+            const auto local_port = ntohs(static_cast<u_short>(row.dwLocalPort));
+            if (local_port != port) {
+                continue;
+            }
+            UdpHolderRecord rec;
+            rec.pid = row.dwOwningPid;
+            rec.proto = "udp";
+            rec.family = "ipv4";
+            rec.address = ipv4_text(row.dwLocalAddr);
+            const auto it = names.find(rec.pid);
+            if (it != names.end()) {
+                rec.name = it->second;
+            }
+            out.push_back(std::move(rec));
+        }
+    } else {
+        const auto* table = reinterpret_cast<const MIB_UDP6TABLE_OWNER_PID*>(buf.data());
+        for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+            const auto& row = table->table[i];
+            const auto local_port = ntohs(static_cast<u_short>(row.dwLocalPort));
+            if (local_port != port) {
+                continue;
+            }
+            UdpHolderRecord rec;
+            rec.pid = row.dwOwningPid;
+            rec.proto = "udp";
+            rec.family = "ipv6";
+            rec.address = ipv6_text(row.ucLocalAddr);
+            const auto it = names.find(rec.pid);
+            if (it != names.end()) {
+                rec.name = it->second;
+            }
+            out.push_back(std::move(rec));
+        }
+    }
+    return true;
+}
+
+UdpSnapshot take_udp_snapshot(std::uint16_t port) {
+    UdpSnapshot s;
+    s.platform = "windows";
+
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法初始化 Winsock";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    const auto names = process_names();
+    std::string err;
+    if (!fill_udp_table(AF_INET, port, names, s.holders, err) ||
+        !fill_udp_table(AF_INET6, port, names, s.holders, err)) {
+        WSACleanup();
+        s.error_code = "permission_denied";
+        s.error_message = err.empty() ? "无法读取 UDP 占用表" : err;
+        s.exit_code = kExitPermission;
+        return s;
+    }
+
+    WSACleanup();
+    sort_and_unique_udp_holders(s.holders);
+    s.ok = true;
+    return s;
+}
+
 }  // namespace ownx::core

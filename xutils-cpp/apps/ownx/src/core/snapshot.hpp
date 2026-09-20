@@ -60,6 +60,15 @@ struct ServiceSnapshot {
     int exit_code = 0;
 };
 
+struct UdpSnapshot {
+    bool ok = false;
+    std::string platform;
+    std::vector<UdpHolderRecord> holders;
+    std::string error_code;
+    std::string error_message;
+    int exit_code = 0;
+};
+
 // 读本机 TCP 监听表（I/O）。listeners 仅为该 port 的 LISTEN 行。
 Snapshot take_snapshot(std::uint16_t port);
 
@@ -74,5 +83,8 @@ PidSnapshot take_pid_snapshot(std::uint32_t pid);
 
 // 读该服务的宿主 PID（I/O）。Windows SCM 只读；Linux / 其它平台 → exit 3。
 ServiceSnapshot take_service_snapshot(std::string_view service_name);
+
+// 读本机 UDP 占用表（I/O）。holders 仅为该 port 的 UDP 行。禁止 connect 探测。
+UdpSnapshot take_udp_snapshot(std::uint16_t port);
 
 }  // namespace ownx::core

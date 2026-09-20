@@ -3569,7 +3569,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.5\.0' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.6\.0' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -3791,6 +3791,28 @@ if ($needOwnx) {
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -eq $false -and $o.command -eq 'service' -and $o.error.code -eq 'unsupported_platform'
             }
+    }
+
+    if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
+        $ownxUdp = New-Object System.Net.Sockets.UdpClient(0)
+        try {
+            $ownxUdpPort = ([System.Net.IPEndPoint]$ownxUdp.Client.LocalEndPoint).Port
+        }
+        finally {
+            $ownxUdp.Close()
+        }
+        Invoke-Case -Name 'udp 未占用高位端口退出 1' -Exe $Ownx -Expect 1 `
+            -CliArgs @('--json', 'udp', "$ownxUdpPort") `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.command -eq 'udp' -and $o.error.code -eq 'no_holder'
+            }
+    }
+    else {
+        Invoke-Case -Name 'udp 未占用高位端口退出 1' -Exe $Ownx -Expect 1 `
+            -CliArgs @('--json', 'udp', '1') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
     }
 }
 
