@@ -1,8 +1,11 @@
 package core
 
 import (
+	"net"
 	"testing"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
 func TestParseDuration(t *testing.T) {
@@ -86,11 +89,18 @@ func TestParseTypes(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0] != "CNAME" {
 		t.Fatalf("cname → %v %v", got, err)
 	}
+	got, err = ParseTypes("ptr")
+	if err != nil || len(got) != 1 || got[0] != "PTR" {
+		t.Fatalf("ptr → %v %v", got, err)
+	}
 	if _, err = ParseTypes(""); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("空 type 应失败")
 	}
 	if _, err = ParseTypes("SOA"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("SOA 应失败")
+	}
+	if _, err = ParseTypes("ANY"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("ANY 应失败")
 	}
 	if _, err = ParseTypes("A,MX"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("A,MX 应失败")
@@ -98,11 +108,17 @@ func TestParseTypes(t *testing.T) {
 	if _, err = ParseTypes("A,CNAME"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("A,CNAME 应失败")
 	}
+	if _, err = ParseTypes("A,PTR"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("A,PTR 应失败")
+	}
 	if _, err = ParseTypes("MX,TXT"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("MX,TXT 应失败")
 	}
 	if _, err = ParseTypes("CNAME,MX"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("CNAME,MX 应失败")
+	}
+	if _, err = ParseTypes("PTR,NS"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("PTR,NS 应失败")
 	}
 	if _, err = ParseTypes("A,"); err == nil {
 		t.Fatal("空段应失败")
@@ -138,6 +154,9 @@ func TestLookupKind(t *testing.T) {
 	}
 	if LookupKind([]string{"CNAME"}) != "cname" {
 		t.Fatal("cname")
+	}
+	if LookupKind([]string{"PTR"}) != "ptr" {
+		t.Fatal("ptr")
 	}
 }
 
@@ -213,5 +232,54 @@ func TestParseRepeat(t *testing.T) {
 	}
 	if _, err = ParseRepeat("abc"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatalf("字母应非法，得到 %v", err)
+	}
+}
+
+func TestPtrQueryNameAndArpaToIP(t *testing.T) {
+	t.Parallel()
+	v4, err := dns.ReverseAddr("127.0.0.1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := PtrQueryName("127.0.0.1"); got != v4 {
+		t.Fatalf("IPv4 → arpa：%q want %q", got, v4)
+	}
+	v6, err := dns.ReverseAddr("::1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := PtrQueryName("::1"); got != v6 {
+		t.Fatalf("IPv6 → arpa：%q want %q", got, v6)
+	}
+	if got := PtrQueryName("1.0.0.127.in-addr.arpa"); got != "1.0.0.127.in-addr.arpa" {
+		t.Fatalf("已是 arpa 应原样：%q", got)
+	}
+	if got := PtrQueryName("1.0.0.127.in-addr.arpa."); got != "1.0.0.127.in-addr.arpa." {
+		t.Fatalf("已是 arpa 尾点应原样：%q", got)
+	}
+	if ip := ArpaToIP("1.0.0.127.in-addr.arpa"); ip == nil || !ip.Equal(net.ParseIP("127.0.0.1")) {
+		t.Fatalf("arpa → IPv4：%v", ip)
+	}
+	if ip := ArpaToIP("1.0.0.127.IN-ADDR.ARPA."); ip == nil || !ip.Equal(net.ParseIP("127.0.0.1")) {
+		t.Fatalf("大小写/尾点 arpa → IPv4：%v", ip)
+	}
+	if ip := ArpaToIP(v6); ip == nil || !ip.Equal(net.ParseIP("::1")) {
+		t.Fatalf("arpa → IPv6：%v", ip)
+	}
+	db8, err := dns.ReverseAddr("2001:db8::1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ip := ArpaToIP(db8); ip == nil || !ip.Equal(net.ParseIP("2001:db8::1")) {
+		t.Fatalf("文档 IPv6 arpa → IP：%v want 2001:db8::1", ip)
+	}
+	if ArpaToIP("localhost") != nil {
+		t.Fatal("普通名不得还原为 IP")
+	}
+	if PtrLookupAddr("127.0.0.1") != "127.0.0.1" {
+		t.Fatalf("IPv4 LookupAddr：%q", PtrLookupAddr("127.0.0.1"))
+	}
+	if PtrLookupAddr("1.0.0.127.in-addr.arpa.") != "127.0.0.1" {
+		t.Fatalf("arpa LookupAddr：%q", PtrLookupAddr("1.0.0.127.in-addr.arpa."))
 	}
 }

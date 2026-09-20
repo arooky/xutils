@@ -265,3 +265,64 @@ func TestLookupMXMustNotCallIP(t *testing.T) {
 		t.Fatalf("MX：%+v", out)
 	}
 }
+
+func TestLookupInjectedPTR(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "127.0.0.1",
+		Types:   []string{"PTR"},
+		Timeout: time.Second,
+		LookupAddr: func(_ context.Context, addr string) ([]string, error) {
+			if addr != "127.0.0.1" {
+				t.Fatalf("LookupAddr 应得 IP，得到 %q", addr)
+			}
+			return []string{"localhost."}, nil
+		},
+		Lookup: func(context.Context, string, string) ([]net.IP, error) {
+			t.Fatal("PTR 不得走 LookupIP")
+			return nil, nil
+		},
+	})
+	if out.ExitCode != ExitOK || len(out.Report.Records) != 1 {
+		t.Fatalf("PTR：%+v", out)
+	}
+	if out.Report.Name != "127.0.0.1" || out.Report.Records[0].Type != "PTR" || out.Report.Records[0].Value != "localhost." {
+		t.Fatalf("PTR 记录：%+v", out.Report)
+	}
+	arpa := Lookup(context.Background(), Options{
+		Name:    "1.0.0.127.in-addr.arpa",
+		Types:   []string{"PTR"},
+		Timeout: time.Second,
+		LookupAddr: func(_ context.Context, addr string) ([]string, error) {
+			if addr != "127.0.0.1" {
+				t.Fatalf("arpa 应还原为 IP，得到 %q", addr)
+			}
+			return []string{"localhost."}, nil
+		},
+	})
+	if arpa.ExitCode != ExitOK || arpa.Report.Name != "1.0.0.127.in-addr.arpa" || arpa.Report.Records[0].Value != "localhost." {
+		t.Fatalf("arpa PTR：%+v", arpa)
+	}
+}
+
+func TestLookupIPLiteralNotAutoPTR(t *testing.T) {
+	t.Parallel()
+	out := Lookup(context.Background(), Options{
+		Name:    "127.0.0.1",
+		Types:   []string{"A", "AAAA"},
+		Timeout: time.Second,
+		Lookup: func(_ context.Context, network, host string) ([]net.IP, error) {
+			if host != "127.0.0.1" {
+				t.Fatalf("默认通道应得字面量，得到 %q", host)
+			}
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		},
+		LookupAddr: func(context.Context, string) ([]string, error) {
+			t.Fatal("默认 A/AAAA 不得走 LookupAddr")
+			return nil, nil
+		},
+	})
+	if out.ExitCode != ExitOK || len(out.Report.Records) != 1 || out.Report.Records[0].Type != "A" || out.Report.Records[0].Value != "127.0.0.1" {
+		t.Fatalf("IP 字面量默认仍为 A：%+v", out)
+	}
+}

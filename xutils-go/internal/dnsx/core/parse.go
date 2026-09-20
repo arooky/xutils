@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/miekg/dns"
 )
 
 // ParseDuration 解析 Go duration。空串非法。负值与 0 由 CLI 判用法错误。
@@ -119,8 +121,8 @@ func splitServer(s string) (host, port string, err error) {
 	}
 }
 
-// ParseTypes 解析 --type：A / AAAA（可组合）或单独的 MX / TXT / NS / CNAME。
-// 逗号分隔、大小写不敏感、去重后稳定序 A、AAAA、MX、TXT、NS、CNAME。
+// ParseTypes 解析 --type：A / AAAA（可组合）或单独的 MX / TXT / NS / CNAME / PTR。
+// 逗号分隔、大小写不敏感、去重后稳定序 A、AAAA、MX、TXT、NS、CNAME、PTR。
 func ParseTypes(raw string) ([]string, *Error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -139,12 +141,12 @@ func ParseTypes(raw string) ([]string, *Error) {
 			}
 		}
 		switch tok {
-		case "A", "AAAA", "MX", "TXT", "NS", "CNAME":
+		case "A", "AAAA", "MX", "TXT", "NS", "CNAME", "PTR":
 			seen[tok] = true
 		default:
 			return nil, &Error{
 				Code:    CodeInvalidInput,
-				Message: fmt.Sprintf("--type 仅支持 A / AAAA / MX / TXT / NS / CNAME，得到 %s", tok),
+				Message: fmt.Sprintf("--type 仅支持 A / AAAA / MX / TXT / NS / CNAME / PTR，得到 %s", tok),
 			}
 		}
 	}
@@ -152,7 +154,7 @@ func ParseTypes(raw string) ([]string, *Error) {
 		return nil, err
 	}
 	out := make([]string, 0, 2)
-	for _, t := range []string{"A", "AAAA", "MX", "TXT", "NS", "CNAME"} {
+	for _, t := range []string{"A", "AAAA", "MX", "TXT", "NS", "CNAME", "PTR"} {
 		if seen[t] {
 			out = append(out, t)
 		}
@@ -163,7 +165,7 @@ func ParseTypes(raw string) ([]string, *Error) {
 func validateTypeCombo(seen map[string]bool) *Error {
 	ip := seen["A"] || seen["AAAA"]
 	other := 0
-	for _, t := range []string{"MX", "TXT", "NS", "CNAME"} {
+	for _, t := range []string{"MX", "TXT", "NS", "CNAME", "PTR"} {
 		if seen[t] {
 			other++
 		}
@@ -171,14 +173,77 @@ func validateTypeCombo(seen map[string]bool) *Error {
 	if ip && other > 0 {
 		return &Error{
 			Code:    CodeInvalidInput,
-			Message: "--type 不能把 A/AAAA 与 MX/TXT/NS/CNAME 组合",
+			Message: "--type 不能把 A/AAAA 与 MX/TXT/NS/CNAME/PTR 组合",
 		}
 	}
 	if other > 1 {
 		return &Error{
 			Code:    CodeInvalidInput,
-			Message: "--type MX / TXT / NS / CNAME 每次只能选一种",
+			Message: "--type MX / TXT / NS / CNAME / PTR 每次只能选一种",
 		}
+	}
+	return nil
+}
+
+// PtrQueryName 把 IP 字面量写成 in-addr.arpa / ip6.arpa；已是 arpa 或其它名字则原样返回。
+func PtrQueryName(name string) string {
+	s := strings.TrimSpace(name)
+	if ip := net.ParseIP(s); ip != nil {
+		arpa, err := dns.ReverseAddr(ip.String())
+		if err == nil {
+			return arpa
+		}
+	}
+	return s
+}
+
+// PtrLookupAddr 把 PTR 查询名还原为 LookupAddr 可用的 IP 字面量；无法还原则返回原名。
+func PtrLookupAddr(name string) string {
+	s := strings.TrimSpace(name)
+	if ip := net.ParseIP(s); ip != nil {
+		return ip.String()
+	}
+	if ip := ArpaToIP(s); ip != nil {
+		return ip.String()
+	}
+	return s
+}
+
+// ArpaToIP 把 *.in-addr.arpa / *.ip6.arpa 还原为 IP；无法识别则返回 nil。
+func ArpaToIP(name string) net.IP {
+	n := strings.ToLower(strings.TrimSpace(name))
+	n = strings.TrimSuffix(n, ".")
+	if strings.HasSuffix(n, ".in-addr.arpa") {
+		labels := strings.TrimSuffix(n, ".in-addr.arpa")
+		parts := strings.Split(labels, ".")
+		if len(parts) != 4 {
+			return nil
+		}
+		ip := net.ParseIP(parts[3] + "." + parts[2] + "." + parts[1] + "." + parts[0])
+		if ip == nil {
+			return nil
+		}
+		return ip.To4()
+	}
+	if strings.HasSuffix(n, ".ip6.arpa") {
+		labels := strings.TrimSuffix(n, ".ip6.arpa")
+		parts := strings.Split(labels, ".")
+		if len(parts) != 32 {
+			return nil
+		}
+		var b [16]byte
+		for i := 0; i < 32; i += 2 {
+			if len(parts[i]) != 1 || len(parts[i+1]) != 1 {
+				return nil
+			}
+			lo, err1 := strconv.ParseUint(parts[i], 16, 4)
+			hi, err2 := strconv.ParseUint(parts[i+1], 16, 4)
+			if err1 != nil || err2 != nil {
+				return nil
+			}
+			b[15-i/2] = byte(hi)<<4 | byte(lo)
+		}
+		return net.IP(b[:])
 	}
 	return nil
 }
@@ -228,7 +293,7 @@ func ParseRepeat(raw string) (int, *Error) {
 	return n, nil
 }
 
-// LookupKind 是 -v 查找摘要里的查询族：ip / ip4 / ip6 / mx / txt / ns / cname。
+// LookupKind 是 -v 查找摘要里的查询族：ip / ip4 / ip6 / mx / txt / ns / cname / ptr。
 func LookupKind(types []string) string {
 	if len(types) == 1 {
 		switch types[0] {
@@ -240,6 +305,8 @@ func LookupKind(types []string) string {
 			return "ns"
 		case "CNAME":
 			return "cname"
+		case "PTR":
+			return "ptr"
 		}
 	}
 	return NetworkFor(types)

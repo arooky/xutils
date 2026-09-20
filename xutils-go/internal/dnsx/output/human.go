@@ -140,7 +140,7 @@ func writeNamedGroup(b *strings.Builder, name string, vals []string, indent stri
 }
 
 func writeRecordGroups(b *strings.Builder, recs []core.Record, indent string) {
-	for _, rr := range []string{"A", "AAAA", "MX", "TXT", "NS", "CNAME"} {
+	for _, rr := range []string{"A", "AAAA", "MX", "TXT", "NS", "CNAME", "PTR"} {
 		var vals []string
 		for _, rec := range recs {
 			if rec.Type == rr {

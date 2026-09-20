@@ -49,6 +49,12 @@ func lookupViaServer(ctx context.Context, opts Options, types []string) ([]Recor
 				return nil, nil, err
 			}
 			return cnameRecordsFromRR(rrs, withTTL), nil, nil
+		case "PTR":
+			rrs, err := ex(ctx, opts.Server, PtrQueryName(opts.Name), dns.TypePTR)
+			if err != nil {
+				return nil, nil, err
+			}
+			return ptrRecordsFromRR(rrs, withTTL), nil, nil
 		}
 	}
 
@@ -343,5 +349,29 @@ func cnameRecordsFromRR(rrs []dns.RR, withTTL bool) []Record {
 		seen[key] = struct{}{}
 		recs = append(recs, Record{Type: "CNAME", Value: c.Target, TTL: optionalTTL(c.Hdr.Ttl, withTTL)})
 	}
+	return recs
+}
+
+func ptrRecordsFromRR(rrs []dns.RR, withTTL bool) []Record {
+	var recs []Record
+	seen := make(map[string]struct{})
+	for _, rr := range rrs {
+		p, ok := rr.(*dns.PTR)
+		if !ok {
+			continue
+		}
+		host := strings.TrimSpace(p.Ptr)
+		if host == "" {
+			continue
+		}
+		if _, ok := seen[host]; ok {
+			continue
+		}
+		seen[host] = struct{}{}
+		recs = append(recs, Record{Type: "PTR", Value: host, TTL: optionalTTL(p.Hdr.Ttl, withTTL)})
+	}
+	sort.Slice(recs, func(i, j int) bool {
+		return recs[i].Value < recs[j].Value
+	})
 	return recs
 }

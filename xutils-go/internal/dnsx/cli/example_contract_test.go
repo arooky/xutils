@@ -12,7 +12,7 @@ import (
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
-// TestExampleContract 覆盖 --help 十五条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 十六条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具；--server / --compare-system 成功路径用自建桩或注入。不把公网当门禁。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_localhost", func(t *testing.T) {
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.7.0" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.8.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -343,6 +343,64 @@ func TestExampleContract(t *testing.T) {
 		}
 		if env.OK || env.Error == nil || env.Error.Code != core.CodeUsageError || env.Result != nil {
 			t.Fatalf("envelope=%+v", env)
+		}
+	})
+
+	t.Run("example16_type_ptr", func(t *testing.T) {
+		out, _, exit := runCLI("--type", "PTR", "127.0.0.1")
+		switch exit {
+		case core.ExitOK:
+			if !strings.Contains(out, "PTR:") {
+				t.Errorf("有 PTR 时应有分组：%q", out)
+			}
+			if strings.Contains(out, "A:") || strings.Contains(out, "AAAA:") {
+				t.Errorf("--type PTR 不应含 A/AAAA：%q", out)
+			}
+		case core.ExitNo, core.ExitNotFound:
+			// 本机 127.0.0.1 无 PTR 或被当成 NXDOMAIN；不把公网当门禁
+		default:
+			t.Skipf("本机 --type PTR 127.0.0.1 得到 %d，注入用例仍锁死", exit)
+		}
+		addr := dnstest.Start(t)
+		jout, errb, jexit := runCLI("--json", "--type", "PTR", "--server", addr, "127.0.0.1")
+		if jexit != core.ExitOK {
+			t.Fatalf("桩 --type PTR 应 0，得到 %d out=%q err=%q", jexit, jout, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(jout), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Result.Name != "127.0.0.1" {
+			t.Fatalf("envelope=%+v", env)
+		}
+		if len(env.Result.Records) != 1 || env.Result.Records[0].Type != "PTR" || env.Result.Records[0].Value != dnstest.PtrIPv4Target {
+			t.Fatalf("records=%+v", env.Result.Records)
+		}
+		arpaOut, _, aexit := runCLI("--json", "--type", "PTR", "--server", addr, "1.0.0.127.in-addr.arpa")
+		if aexit != core.ExitOK {
+			t.Fatalf("桩 arpa PTR 应 0，得到 %d", aexit)
+		}
+		var arpaEnv output.Envelope
+		if err := json.Unmarshal([]byte(arpaOut), &arpaEnv); err != nil {
+			t.Fatal(err)
+		}
+		if arpaEnv.Result == nil || arpaEnv.Result.Name != "1.0.0.127.in-addr.arpa" || len(arpaEnv.Result.Records) != 1 || arpaEnv.Result.Records[0].Value != dnstest.PtrIPv4Target {
+			t.Fatalf("arpa envelope=%+v", arpaEnv.Result)
+		}
+		literal, _, lexit := runCLI("--json", "127.0.0.1")
+		if lexit != core.ExitOK {
+			t.Skipf("本机 127.0.0.1 默认解析得到 %d，注入用例仍锁死", lexit)
+		}
+		var litEnv output.Envelope
+		if err := json.Unmarshal([]byte(literal), &litEnv); err != nil {
+			t.Fatal(err)
+		}
+		if litEnv.Result != nil {
+			for _, rec := range litEnv.Result.Records {
+				if rec.Type == "PTR" {
+					t.Fatalf("默认 A/AAAA 不得自动 PTR：%+v", litEnv.Result.Records)
+				}
+			}
 		}
 	})
 }

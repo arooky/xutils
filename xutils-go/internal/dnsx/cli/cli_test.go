@@ -52,13 +52,14 @@ func TestHelpAndVersion(t *testing.T) {
 		"dnsx --repeat 1 localhost",
 		"dnsx --server 127.0.0.1 --ttl localhost",
 		"dnsx --ttl localhost",
+		"dnsx --type PTR 127.0.0.1",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.7.0" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.8.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -79,6 +80,7 @@ func TestUsageErrors(t *testing.T) {
 		{"bad type", []string{"--type", "SOA", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"mixed type", []string{"--type", "A,MX", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"mixed cname", []string{"--type", "A,CNAME", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"mixed ptr", []string{"--type", "A,PTR", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"url name", []string{"http://example.com"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"space name", []string{"foo bar"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad server", []string{"--server", "bad server", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
@@ -143,7 +145,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.7.0" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.8.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -256,7 +258,7 @@ func TestCompareJSONMatchAndMismatch(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
-	if env.Version != "0.7.0" || env.Result.Server != addr {
+	if env.Version != "0.8.0" || env.Result.Server != addr {
 		t.Fatalf("header/server=%+v", env)
 	}
 
@@ -390,7 +392,7 @@ func TestRepeatJSONMatchAndMismatch(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Version != "0.7.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+	if !env.OK || env.Version != "0.8.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
 	if len(env.Result.Attempts) != 2 {

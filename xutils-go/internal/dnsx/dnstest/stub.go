@@ -23,13 +23,25 @@ const (
 	AliasName = "alias.dnsx-stub.test."
 	// StubTTL 是夹具 RR 的已知 TTL 秒（--ttl 契约用，不是缓存百科）。
 	StubTTL = 300
+	// PtrIPv4Target 是 127.0.0.1 反向夹具的 PTR 目标。
+	PtrIPv4Target = "localhost."
+	// PtrIPv6Target 是 2001:db8::1 反向夹具的 PTR 目标。
+	PtrIPv6Target = "dnsx-stub.test."
 )
 
 // AValue / AAAAValue 是成功夹具的地址（TEST-NET-1 / 文档用 IPv6）。
 var (
 	AValue    = net.ParseIP("192.0.2.1").To4()
 	AAAAValue = net.ParseIP("2001:db8::1")
+	// PtrIPv4Arpa / PtrIPv6Arpa 是反向夹具 QNAME（含尾点）。
+	PtrIPv4Arpa string
+	PtrIPv6Arpa string
 )
+
+func init() {
+	PtrIPv4Arpa, _ = dns.ReverseAddr("127.0.0.1")
+	PtrIPv6Arpa, _ = dns.ReverseAddr(AAAAValue.String())
+}
 
 // Handler 按 RFC 1035 回答 dnsx-stub.test 夹具。
 func Handler(w dns.ResponseWriter, r *dns.Msg) {
@@ -100,6 +112,20 @@ func Handler(w dns.ResponseWriter, r *dns.Msg) {
 		// NOERROR 空 Answer
 	case SlowName:
 		return
+	case dns.Fqdn(PtrIPv4Arpa):
+		if q.Qtype == dns.TypePTR {
+			m.Answer = append(m.Answer, &dns.PTR{
+				Hdr: dns.RR_Header{Name: PtrIPv4Arpa, Rrtype: dns.TypePTR, Class: dns.ClassINET, Ttl: StubTTL},
+				Ptr: PtrIPv4Target,
+			})
+		}
+	case dns.Fqdn(PtrIPv6Arpa):
+		if q.Qtype == dns.TypePTR {
+			m.Answer = append(m.Answer, &dns.PTR{
+				Hdr: dns.RR_Header{Name: PtrIPv6Arpa, Rrtype: dns.TypePTR, Class: dns.ClassINET, Ttl: StubTTL},
+				Ptr: PtrIPv6Target,
+			})
+		}
 	default:
 		m.Rcode = dns.RcodeNameError
 	}

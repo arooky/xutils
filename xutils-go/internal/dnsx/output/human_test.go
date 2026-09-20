@@ -157,6 +157,23 @@ func TestFormatResultTypeCNAME(t *testing.T) {
 	}
 }
 
+func TestFormatResultPTR(t *testing.T) {
+	t.Parallel()
+	rep := &core.LookupReport{
+		Name:      "127.0.0.1",
+		Types:     []string{"PTR"},
+		Records:   []core.Record{{Type: "PTR", Value: "localhost."}},
+		ElapsedMs: 1.2,
+	}
+	got := FormatResult(rep, false)
+	if !strings.Contains(got, "PTR:\n  localhost.") {
+		t.Fatalf("PTR 分组：%q", got)
+	}
+	if FormatResult(rep, true) != "localhost." {
+		t.Fatalf("quiet PTR：%q", FormatResult(rep, true))
+	}
+}
+
 func TestFormatResultRepeat(t *testing.T) {
 	t.Parallel()
 	ok := true

@@ -27,6 +27,9 @@ type LookupNSFunc func(ctx context.Context, name string) ([]*net.NS, error)
 // LookupCNAMEFunc 可注入的 CNAME 查找（系统通道；返回规范名）。
 type LookupCNAMEFunc func(ctx context.Context, name string) (string, error)
 
+// LookupAddrFunc 可注入的 PTR 反向查找（系统通道；addr 为 IP 字面量）。
+type LookupAddrFunc func(ctx context.Context, addr string) ([]string, error)
+
 // Lookups 把可注入的系统解析器入口收在一处；零值字段走 DefaultResolver。
 type Lookups struct {
 	IP       LookupFunc
@@ -34,6 +37,7 @@ type Lookups struct {
 	TXT      LookupTXTFunc
 	NS       LookupNSFunc
 	CNAME    LookupCNAMEFunc
+	Addr     LookupAddrFunc
 	Exchange ExchangeFunc
 }
 
@@ -53,6 +57,7 @@ type Options struct {
 	LookupTXT   LookupTXTFunc
 	LookupNS    LookupNSFunc
 	LookupCNAME LookupCNAMEFunc
+	LookupAddr  LookupAddrFunc
 	// Exchange 可注入 --server 报文通道；nil 时用 miekg/dns。
 	Exchange ExchangeFunc
 }
@@ -82,6 +87,10 @@ func defaultLookupNS(ctx context.Context, name string) ([]*net.NS, error) {
 
 func defaultLookupCNAME(ctx context.Context, name string) (string, error) {
 	return net.DefaultResolver.LookupCNAME(ctx, name)
+}
+
+func defaultLookupAddr(ctx context.Context, addr string) ([]string, error) {
+	return net.DefaultResolver.LookupAddr(ctx, addr)
 }
 
 // Lookup 执行一次 DNS 解析（设计文档 §2.3）：无 Server 走系统解析器，有 Server 发查询报文。
@@ -213,6 +222,16 @@ func lookupRecords(ctx context.Context, opts Options, types []string) ([]Record,
 				return nil, err
 			}
 			return classifySystemCNAME(opts.Name, canon), nil
+		case "PTR":
+			fn := opts.LookupAddr
+			if fn == nil {
+				fn = defaultLookupAddr
+			}
+			names, err := fn(ctx, PtrLookupAddr(opts.Name))
+			if err != nil {
+				return nil, err
+			}
+			return classifyPTR(names), nil
 		}
 	}
 	lookup := opts.Lookup
@@ -355,6 +374,26 @@ func classifyNS(nss []*net.NS) []Record {
 		}
 		seen[host] = struct{}{}
 		recs = append(recs, Record{Type: "NS", Value: host})
+	}
+	sort.Slice(recs, func(i, j int) bool {
+		return recs[i].Value < recs[j].Value
+	})
+	return recs
+}
+
+func classifyPTR(names []string) []Record {
+	var recs []Record
+	seen := make(map[string]struct{})
+	for _, s := range names {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		recs = append(recs, Record{Type: "PTR", Value: s})
 	}
 	sort.Slice(recs, func(i, j int) bool {
 		return recs[i].Value < recs[j].Value

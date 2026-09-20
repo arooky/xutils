@@ -44,7 +44,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.7.0" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.8.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -167,6 +167,21 @@ func TestExec_TTLStub(t *testing.T) {
 		t.Fatalf("桩 --ttl 应 0：%v out=%q err=%q", err, out.String(), errb.String())
 	}
 	if !strings.Contains(out.String(), `"ttl"`) || !strings.Contains(out.String(), "300") {
+		t.Errorf("stdout=%q", out.String())
+	}
+}
+
+func TestExec_PTRStub(t *testing.T) {
+	bin := buildDnsx(t)
+	addr := dnstest.Start(t)
+	cmd := exec.Command(bin, "--json", "--type", "PTR", "--server", addr, "127.0.0.1")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("桩 --type PTR 应 0：%v out=%q err=%q", err, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), `"PTR"`) || !strings.Contains(out.String(), "localhost.") {
 		t.Errorf("stdout=%q", out.String())
 	}
 }

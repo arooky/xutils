@@ -150,3 +150,38 @@ func TestLookupServerInjectedExchange(t *testing.T) {
 		t.Fatalf("注入 Exchange：%+v", out)
 	}
 }
+
+func TestLookupServerPTR(t *testing.T) {
+	addr := dnstest.Start(t)
+	ip := Lookup(context.Background(), Options{
+		Name:    "127.0.0.1",
+		Types:   []string{"PTR"},
+		Timeout: time.Second,
+		Server:  addr,
+	})
+	if ip.ExitCode != ExitOK || ip.Report == nil || ip.Report.Name != "127.0.0.1" {
+		t.Fatalf("桩 PTR IP：%+v", ip)
+	}
+	if len(ip.Report.Records) != 1 || ip.Report.Records[0].Type != "PTR" || ip.Report.Records[0].Value != dnstest.PtrIPv4Target {
+		t.Fatalf("桩 PTR 目标：%+v", ip.Report.Records)
+	}
+	arpa := Lookup(context.Background(), Options{
+		Name:    "1.0.0.127.in-addr.arpa",
+		Types:   []string{"PTR"},
+		Timeout: time.Second,
+		Server:  addr,
+	})
+	if arpa.ExitCode != ExitOK || len(arpa.Report.Records) != 1 || arpa.Report.Records[0].Value != dnstest.PtrIPv4Target {
+		t.Fatalf("桩 PTR arpa：%+v", arpa)
+	}
+	ttl := Lookup(context.Background(), Options{
+		Name:    "127.0.0.1",
+		Types:   []string{"PTR"},
+		Timeout: time.Second,
+		Server:  addr,
+		ShowTTL: true,
+	})
+	if ttl.ExitCode != ExitOK || len(ttl.Report.Records) != 1 || ttl.Report.Records[0].TTL == nil || *ttl.Report.Records[0].TTL != dnstest.StubTTL {
+		t.Fatalf("桩 PTR --ttl：%+v", ttl)
+	}
+}
