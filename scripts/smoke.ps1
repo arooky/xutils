@@ -799,7 +799,7 @@ if ($needSizex) {
     Invoke-Case -Name '--version 输出' -Exe $Sizex -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Sizex -SkipReason $SizexSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.5.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.6.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Sizex -Expect 0 `
         -CliArgs @('--help') `
@@ -903,7 +903,7 @@ if ($needSizex) {
         -RequiresPath $SizexHlRequires -SkipReason $SizexHlSkip `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.5.0' -and
+            $o.ok -eq $true -and $o.version -eq '0.6.0' -and
                 $o.result.paths[0].bytes -eq 14 -and $o.result.paths[0].files -eq 2 -and
                 $o.result.paths[0].hardlinks_deduped -eq 1
         }
@@ -914,6 +914,14 @@ if ($needSizex) {
         -Validate { param($r)
             $line = ($r.StdOut -split "`n" | Where-Object { $_ }) | Select-Object -First 1
             $line -match "`t" -and $line.TrimEnd().EndsWith("`t$Tree")
+        }
+
+    Invoke-Case -Name '--jobs 2 对本仓小树' -Exe $Sizex -Expect 0 `
+        -CliArgs @('--jobs', '2', $Tree) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            @($r.StdOut -split "`n" | Where-Object { $_ -match "`t" }).Count -ge 1 -and
+                $r.StdOut.TrimEnd().EndsWith("`t$Tree")
         }
 }
 

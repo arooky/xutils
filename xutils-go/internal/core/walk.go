@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 )
 
 // dirKey 是目录的唯一标识类型，用于 --follow 时的环检测（文档 §5.3）。
@@ -30,12 +31,18 @@ type WalkOptions struct {
 	// MaxVisited 限制 -L 模式下累计进入的目录总数（含顶层；0 = 无限，文档 §5.9）。
 	// 仅在 Follow=true 时生效；超限时跳过子树并追加 WalkError。
 	MaxVisited int
+	// Jobs 是 --jobs 并行度（文档 §5.11）。n≥1；0 或未设时按 1（串行，与 v0.5 兼容）。
+	// 同一套累加算法的并发执行，不是换算法；children 仍按 ReadDir 序合并。
+	Jobs int
 	// DedupeHardlinks 是 --dedupe-hardlinks 开关（文档 §5.4）。
 	// 开启后同一 (dev,inode) / Windows (卷序列号, FileIndex) 的普通文件只计一次 apparent 与 allocated。
 	DedupeHardlinks bool
 	// SeenInodes 是去重已见表，一次调用内跨顶层路径共享（对齐 du）。
 	// nil 且 DedupeHardlinks 时由 StatPath 自建；CLI 应预先分配以便多路径共享。
 	SeenInodes map[string]struct{}
+	// SeenMu 保护 SeenInodes。Jobs>1 时必须非 nil；CLI 跨顶层路径应传入同一把锁。
+	// nil 且 DedupeHardlinks 时由 StatPath 自建（仅覆盖本次调用）。
+	SeenMu *sync.Mutex
 	// Trace 可为 nil；-vv 时由 cli 注入，记录符号链接处理决策到 stderr（文档 §2.1）。
 	// 用回调而非直接依赖 output 包，保持 core 的纯函数边界（文档 §7.1）。
 	Trace func(format string, args ...any)
@@ -47,9 +54,10 @@ type WalkOptions struct {
 // walkState 是遍历递归中共享的可变状态（非 WalkOptions 的纯输入参数）。
 // 由 StatPath 初始化，通过指针传递给 accumulate 递归。
 type walkState struct {
-	topPath      string // 顶层路径（用于计算 exclude 的相对路径）
-	rootDevice   string // 根设备标识（OneFileSystem 启用时非空）
-	visitedCount int    // --max-visited 累计进入的目录数（含顶层；仅 follow 模式下递增，C1）
+	mu           sync.Mutex // 保护计数、max-visited、进度累计；Jobs>1 时 worker 并发写
+	topPath      string     // 顶层路径（用于计算 exclude 的相对路径）
+	rootDevice   string     // 根设备标识（OneFileSystem 启用时非空）
+	visitedCount int        // --max-visited 累计进入的目录数（含顶层；仅 follow 模式下递增，C1）
 	// maxVisitedSkipped 是 --max-visited 超限被跳过的目录总数（S10）：首次超限记 WalkError，
 	// 后续超限只累加此计数，遍历结束后由 StatPath 追加一条聚合错误，避免宽目录下海量重复。
 	maxVisitedSkipped int
@@ -58,6 +66,10 @@ type walkState struct {
 	files              int64 // 进度：累计已处理文件数
 	dirs               int64 // 进度：累计已处理目录数
 	bytes              int64 // 进度：累计已处理字节数
+	jobs               int   // 归一后的并行度（至少 1）
+	// tokens 是额外 worker 令牌（容量 jobs-1）。当前 goroutine 占用第 1 个名额，
+	// 子目录仅在 tryWorker 成功时另起 goroutine，避免持锁等待子任务死锁。
+	tokens chan struct{}
 }
 
 // CheckTopPath 在遍历开始前校验单个顶层路径的存在性与可访问性（fail-fast，文档 §3）。
@@ -92,6 +104,9 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 	if opts.DedupeHardlinks && opts.SeenInodes == nil {
 		opts.SeenInodes = map[string]struct{}{}
 	}
+	if opts.DedupeHardlinks && opts.SeenMu == nil {
+		opts.SeenMu = &sync.Mutex{}
+	}
 	info, err := statTop(path, opts.Follow)
 	if err != nil {
 		return nil, classifyTopError(path, err)
@@ -125,6 +140,17 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 
 		// 初始化遍历共享状态。
 		st := &walkState{topPath: path}
+		st.jobs = opts.Jobs
+		if st.jobs < 1 {
+			st.jobs = 1
+		}
+		if st.jobs > 1 {
+			// 当前 goroutine 占用 1 个名额，其余 jobs-1 个令牌供兄弟子目录抢。
+			st.tokens = make(chan struct{}, st.jobs-1)
+			for i := 0; i < st.jobs-1; i++ {
+				st.tokens <- struct{}{}
+			}
+		}
 		st.dirs = 1 // 顶层目录自身
 		if opts.Follow {
 			// C1：根目录计为第 1 个 visited（消除 off-by-one）。--max-visited 度量的是
@@ -168,6 +194,15 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 // accumulate 递归累加 dirPath 下 entries 的字节/文件/目录数到 rep，并按 MaxDepth 展开 children。
 // curDepth 是 dirPath 相对顶层的深度（顶层为 0）。深层出错只收集进 rep.Errors 并继续（文档 §3）。
 func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth int, opts WalkOptions, visited map[dirKey]struct{}, st *walkState) {
+	if st != nil && st.jobs > 1 {
+		accumulateParallel(rep, dirPath, entries, curDepth, opts, visited, st)
+		return
+	}
+	accumulateSerial(rep, dirPath, entries, curDepth, opts, visited, st)
+}
+
+// accumulateSerial 是 v0.5 串行 DFS（--jobs 1 / 缺省），保持 ReadDir 序与既有测试字节级兼容。
+func accumulateSerial(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth int, opts WalkOptions, visited map[dirKey]struct{}, st *walkState) {
 	for _, e := range entries {
 		childPath := filepath.Join(dirPath, e.Name())
 
@@ -430,6 +465,10 @@ func skippedHardlink(path string, info fs.FileInfo, opts *WalkOptions) bool {
 		return false
 	}
 	id := string(key)
+	if opts.SeenMu != nil {
+		opts.SeenMu.Lock()
+		defer opts.SeenMu.Unlock()
+	}
 	if _, seen := opts.SeenInodes[id]; seen {
 		return true
 	}
@@ -471,10 +510,19 @@ func (o WalkOptions) trace(format string, args ...any) {
 }
 
 // progress 是 opts.Progress 的 nil 安全包装，传入 walkState 的累计值。
+// Jobs>1 时并发写计数，先在锁内快照再回调，避免 data race。
 func (o WalkOptions) progress(st *walkState) {
-	if o.Progress != nil {
-		o.Progress(st.files, st.dirs, st.bytes)
+	if o.Progress == nil || st == nil {
+		return
 	}
+	if st.jobs > 1 {
+		st.mu.Lock()
+		f, d, b := st.files, st.dirs, st.bytes
+		st.mu.Unlock()
+		o.Progress(f, d, b)
+		return
+	}
+	o.Progress(st.files, st.dirs, st.bytes)
 }
 
 // classifyErr 是统一的错误分类器（固化决策 D1）：顶层致命与深层子项共用同一口径，

@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -34,6 +35,7 @@ type Options struct {
 	NoProgress bool     // --no-progress（显式关闭进度指示器，即便 stderr 为 TTY）
 	Allocated  bool     // --allocated / --disk-usage（人类轨打印磁盘占用；canonical 为 --allocated）
 	DedupeHL   bool     // --dedupe-hardlinks（同一 inode 体积只计一次；缺省仍各自累计）
+	Jobs       int      // --jobs（并行遍历 goroutine 数，缺省 1）
 	JSON       bool     // --json（机器轨）
 	Quiet      bool     // -q, --quiet（只输出顶层汇总）
 	Verbose    int      // -v, --verbose（可叠加 -vv）
@@ -126,6 +128,14 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsT
 		})
 	}
 
+	// --jobs 非法 n（<1）→ 输入无效（退出码 3，文档 §5.11）。缺省 1 与 v0.5 串行兼容。
+	if opts.Jobs < 1 {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeInvalidInput,
+			Message: fmt.Sprintf("--jobs 必须 ≥ 1：%d", opts.Jobs),
+		})
+	}
+
 	// --exclude 模式预校验（W3）：空模式或 glob 语法非法 → 输入无效（退出码 3，文档 §3/§5.7）。
 	// 提前拦截，避免无效模式在遍历中被 path.Match 的 ErrBadPattern 静默吞掉。
 	for _, p := range opts.Exclude {
@@ -144,14 +154,19 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsT
 		ExcludePatterns: opts.Exclude,
 		OneFileSystem:   opts.OneFS,
 		MaxVisited:      opts.MaxVisited,
+		Jobs:            opts.Jobs,
 		DedupeHardlinks: opts.DedupeHL,
 	}
 	if opts.DedupeHL {
 		walkOpts.SeenInodes = map[string]struct{}{}
+		walkOpts.SeenMu = &sync.Mutex{}
 	}
 	// D4：-q 抑制 -v/-vv 写往 stderr 的非错误诊断（-q 优先级高于 -v 的诊断输出）；结果轨（stdout）照常。
 	if opts.Verbose >= 2 && !opts.Quiet {
+		var traceMu sync.Mutex
 		walkOpts.Trace = func(format string, a ...any) {
+			traceMu.Lock()
+			defer traceMu.Unlock()
 			fmt.Fprintf(stderr, "sizex: "+format+"\n", a...)
 		}
 	}
@@ -166,7 +181,10 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsT
 	if progressOn {
 		// 以启动时刻为基准，使首次渲染也遵循 100ms 节流：快遍历（<100ms）不渲染、也不写清除行（W4）。
 		lastProgressRender := time.Now()
+		var progressMu sync.Mutex
 		walkOpts.Progress = func(files, dirs, bytes int64) {
+			progressMu.Lock()
+			defer progressMu.Unlock()
 			if time.Since(lastProgressRender) < 100*time.Millisecond {
 				return
 			}
@@ -292,6 +310,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 	fs.BoolVar(&opts.Allocated, "allocated", false, "人类轨按磁盘占用（allocated size）输出；JSON 始终含 allocated_bytes")
 	fs.BoolVar(&opts.Allocated, "disk-usage", false, "等同 --allocated")
 	fs.BoolVar(&opts.DedupeHL, "dedupe-hardlinks", false, "同一硬链接只计一次体积（缺省各自累计，与 v0.3 兼容）")
+	fs.IntVar(&opts.Jobs, "jobs", 1, "并行遍历的工作 goroutine 数（≥1，缺省 1 与串行兼容）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出顶层汇总行，抑制子目录明细")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")

@@ -121,12 +121,12 @@ func TestRun_ExitNotFound_JSON(t *testing.T) {
 
 func TestRun_Version(t *testing.T) {
 	stdout, _, exit := runCLI(t, "--version")
-	if exit != core.ExitOK || stdout != "sizex 0.5.0\n" {
-		t.Errorf("--version stdout = %q exit = %d, 期望 'sizex 0.5.0' / 0", stdout, exit)
+	if exit != core.ExitOK || stdout != "sizex 0.6.0\n" {
+		t.Errorf("--version stdout = %q exit = %d, 期望 'sizex 0.6.0' / 0", stdout, exit)
 	}
 	// -V 短标志等价
 	stdout2, _, exit2 := runCLI(t, "-V")
-	if exit2 != core.ExitOK || stdout2 != "sizex 0.5.0\n" {
+	if exit2 != core.ExitOK || stdout2 != "sizex 0.6.0\n" {
 		t.Errorf("-V stdout = %q exit = %d", stdout2, exit2)
 	}
 }
@@ -138,7 +138,7 @@ func TestRun_Help(t *testing.T) {
 			t.Errorf("%s 退出码 = %d, 期望 0", flag, exit)
 		}
 		// --help 必须含描述、用法、≥2 条示例（conventions §1.3）
-		for _, want := range []string{"用法：", "sizex [选项] [路径...]", "示例：", "sizex --bytes", "--json", "--allocated", "--dedupe-hardlinks", "echo samples/fixtures/tree | sizex -"} {
+		for _, want := range []string{"用法：", "sizex [选项] [路径...]", "示例：", "sizex --bytes", "--json", "--allocated", "--dedupe-hardlinks", "echo samples/fixtures/tree | sizex -", "sizex --jobs 4"} {
 			if !strings.Contains(stdout, want) {
 				t.Errorf("%s 输出缺少 %q", flag, want)
 			}
@@ -193,7 +193,7 @@ func TestRun_Example4_JSON(t *testing.T) {
 	}
 	// 单数 result、paths 数组、tool/version/command、error=null、bytes/human 同源
 	for _, want := range []string{
-		`"tool": "sizex"`, `"version": "0.5.0"`, `"command": "sizex"`,
+		`"tool": "sizex"`, `"version": "0.6.0"`, `"command": "sizex"`,
 		`"ok": true`, `"result":`, `"paths":`, `"bytes": 4600`, `"allocated_bytes":`, `"hardlinks_deduped":`, `"human": "4.5 KiB"`, `"error": null`,
 	} {
 		if !strings.Contains(stdout, want) {
@@ -288,5 +288,54 @@ func TestColorFrom_Priority(t *testing.T) {
 	// 无 flag、无 NO_COLOR、且是 TTY → 着色
 	if !colorFrom(false, true) {
 		t.Error("TTY 且无禁用项时应着色")
+	}
+}
+
+func TestRun_ExitInvalidInput_Jobs(t *testing.T) {
+	buildFixtureChdir(t)
+	for _, n := range []string{"0", "-1"} {
+		_, stderr, exit := runCLI(t, "--jobs", n, "tree")
+		if exit != core.ExitInvalidInput {
+			t.Errorf("--jobs %s 退出码 = %d, 期望 3", n, exit)
+		}
+		if !strings.Contains(stderr, "--jobs") {
+			t.Errorf("--jobs %s stderr 应说明非法 n：%q", n, stderr)
+		}
+	}
+}
+
+func TestRun_JobsDefaultEqualsJobs1(t *testing.T) {
+	buildFixtureChdir(t)
+	plain, _, e1 := runCLI(t, "--json", "tree")
+	j1, _, e2 := runCLI(t, "--json", "--jobs", "1", "tree")
+	if e1 != 0 || e2 != 0 {
+		t.Fatalf("退出码 %d / %d", e1, e2)
+	}
+	if plain != j1 {
+		t.Errorf("省略 --jobs 应与 --jobs 1 的 JSON 相等")
+	}
+}
+
+func TestRun_Jobs1EqualsJobs4_JSON(t *testing.T) {
+	buildFixtureChdir(t)
+	j1, _, e1 := runCLI(t, "--json", "--jobs", "1", "--max-depth", "2", "tree")
+	j4, _, e4 := runCLI(t, "--json", "--jobs", "4", "--max-depth", "2", "tree")
+	if e1 != 0 || e4 != 0 {
+		t.Fatalf("退出码 jobs1=%d jobs4=%d", e1, e4)
+	}
+	if j1 != j4 {
+		t.Errorf("同一棵树 --jobs 1 与 --jobs 4 的 JSON 应相等：\n1=%s\n4=%s", j1, j4)
+	}
+}
+
+func TestRun_Jobs1EqualsJobs4_SortHuman(t *testing.T) {
+	buildFixtureChdir(t)
+	h1, _, e1 := runCLI(t, "--jobs", "1", "--max-depth", "1", "--sort", "--bytes", "tree")
+	h4, _, e4 := runCLI(t, "--jobs", "4", "--max-depth", "1", "--sort", "--bytes", "tree")
+	if e1 != 0 || e4 != 0 {
+		t.Fatalf("退出码 jobs1=%d jobs4=%d", e1, e4)
+	}
+	if h1 != h4 {
+		t.Errorf("人类轨排序应与 --jobs 1 一致：\n1=%q\n4=%q", h1, h4)
 	}
 }

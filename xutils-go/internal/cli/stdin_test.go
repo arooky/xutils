@@ -52,7 +52,7 @@ func TestRun_StdinDash_JSONSingleEnvelope(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
 		t.Fatalf("JSON 解析失败：%v\n%s", err, stdout)
 	}
-	if !env.OK || env.Version != "0.5.0" || env.Result == nil || len(env.Result.Paths) != 2 {
+	if !env.OK || env.Version != "0.6.0" || env.Result == nil || len(env.Result.Paths) != 2 {
 		t.Fatalf("单个 envelope 的 paths 应对应两行输入：%+v", env)
 	}
 	if env.Result.Paths[0].Path != "tree" || env.Result.Paths[1].Path != "small" {
@@ -151,5 +151,17 @@ func TestStdinDashHelpers(t *testing.T) {
 	}
 	if stdinMixed([]string{"-"}) || stdinMixed([]string{"a"}) {
 		t.Error("非混用不应判定")
+	}
+}
+
+func TestRun_StdinDash_ThenJobs(t *testing.T) {
+	buildFixtureChdir(t)
+	j1, _, e1 := runStdin(t, "tree\n", "--json", "--jobs", "1", "-")
+	j4, _, e4 := runStdin(t, "tree\n", "--json", "--jobs", "4", "-")
+	if e1 != 0 || e4 != 0 {
+		t.Fatalf("stdin+jobs 退出码 %d / %d", e1, e4)
+	}
+	if j1 != j4 {
+		t.Errorf("stdin 收齐后再 --jobs 4 应与 --jobs 1 JSON 相等")
 	}
 }

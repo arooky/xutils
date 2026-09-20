@@ -41,7 +41,7 @@ func buildBinary(t *testing.T) string {
 	return binPath
 }
 
-// TestExec_Version 验证真实二进制 --version 输出 "sizex 0.5.0" 且退出码 0（无 ExitError）。
+// TestExec_Version 验证真实二进制 --version 输出 "sizex 0.6.0" 且退出码 0（无 ExitError）。
 func TestExec_Version(t *testing.T) {
 	bin := buildBinary(t)
 	cmd := exec.Command(bin, "--version")
@@ -50,8 +50,8 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束（无 ExitError），实际 err=%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "sizex 0.5.0" {
-		t.Errorf("--version 输出 = %q, 期望 'sizex 0.5.0'", got)
+	if got := strings.TrimSpace(out.String()); got != "sizex 0.6.0" {
+		t.Errorf("--version 输出 = %q, 期望 'sizex 0.6.0'", got)
 	}
 }
 
@@ -125,6 +125,17 @@ func TestExec_ExitCodes(t *testing.T) {
 			t.Errorf("不存在路径退出码 = %d, 期望 4", ee.ExitCode())
 		}
 	})
+
+	t.Run("invalid_jobs_3", func(t *testing.T) {
+		err := exec.Command(bin, "--jobs", "0", tree).Run()
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) {
+			t.Fatalf("--jobs 0 应返回 *exec.ExitError，实际 err=%v", err)
+		}
+		if ee.ExitCode() != 3 {
+			t.Errorf("--jobs 0 退出码 = %d, 期望 3", ee.ExitCode())
+		}
+	})
 }
 
 // TestExec_StdinDash 验证真实二进制单独 - 从 stdin 读路径（文档 §2.3）。
@@ -155,5 +166,24 @@ func TestExec_StdinDash(t *testing.T) {
 		if !errors.As(err, &ee) || ee.ExitCode() != 2 {
 			t.Errorf("混用退出码期望 2，实际 err=%v", err)
 		}
+	}
+}
+
+func TestExec_Jobs1EqualsJobs4(t *testing.T) {
+	bin := buildBinary(t)
+	tree := buildTreeFixture(t)
+
+	run := func(jobs string) string {
+		t.Helper()
+		var out bytes.Buffer
+		cmd := exec.Command(bin, "--json", "--jobs", jobs, tree)
+		cmd.Stdout = &out
+		if err := cmd.Run(); err != nil {
+			t.Fatalf("--jobs %s 应退出码 0：%v", jobs, err)
+		}
+		return out.String()
+	}
+	if run("1") != run("4") {
+		t.Error("真实二进制同一夹具 --jobs 1 与 --jobs 4 的 JSON 应相等")
 	}
 }

@@ -244,8 +244,31 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
 			t.Fatalf("JSON 解析失败：%v", err)
 		}
-		if env.Version != "0.5.0" || env.Result == nil || len(env.Result.Paths) != 1 {
+		if env.Version != "0.6.0" || env.Result == nil || len(env.Result.Paths) != 1 {
 			t.Errorf("单个 envelope paths 应对应一行输入：version=%q paths=%+v", env.Version, env.Result)
+		}
+	})
+
+	// 示例 10（v0.6，--help 示例即契约）：--jobs 4 顶层汇总与 --jobs 1 一致。
+	t.Run("jobs_parallel", func(t *testing.T) {
+		out4, exit4 := runArgs("--jobs", "4", tree)
+		if exit4 != 0 {
+			t.Fatalf("--jobs 4 退出码 = %d, 期望 0", exit4)
+		}
+		out1, exit1 := runArgs("--jobs", "1", tree)
+		if exit1 != 0 {
+			t.Fatalf("--jobs 1 退出码 = %d, 期望 0", exit1)
+		}
+		if out4 != out1 {
+			t.Errorf("--jobs 4 人类轨应与 --jobs 1 一致：\n4=%q\n1=%q", out4, out1)
+		}
+		j4, jexit4 := runArgs("--json", "--jobs", "4", tree)
+		j1, jexit1 := runArgs("--json", "--jobs", "1", tree)
+		if jexit4 != 0 || jexit1 != 0 {
+			t.Fatalf("JSON 退出码 jobs4=%d jobs1=%d", jexit4, jexit1)
+		}
+		if j4 != j1 {
+			t.Errorf("同一夹具 --jobs 1 与 --jobs 4 的 JSON 应相等")
 		}
 	})
 }

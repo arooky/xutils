@@ -9,6 +9,7 @@ const helpHeader = `sizex — 目录/文件体积统计器（du -sh 的现代、
 统计一个或多个路径占用的逻辑字节数（apparent size），输出人类可读汇总或 JSON。
 加 --allocated（或别名 --disk-usage）则人类轨改为磁盘占用；JSON 始终同时给出 bytes 与 allocated_bytes。
 加 --dedupe-hardlinks 则同一硬链接只计一次体积（缺省仍各自累计）；JSON 始终含 hardlinks_deduped。
+加 --jobs n（n≥1，缺省 1）并行遍历目录，结果与串行一致。
 只读，不修改任何系统状态；stdout 只放结果数据，警告/进度写 stderr。
 
 用法：
@@ -55,6 +56,9 @@ const helpExamples = `示例：
 
   # stdin 批处理（单独 -；合成一份结果，与多路径相同；--json 仍单个 envelope）
   echo samples/fixtures/tree | sizex -
+
+  # 并行遍历（缺省 --jobs 1 与串行兼容；结果与 --jobs 1 一致）
+  sizex --jobs 4 samples/fixtures/tree
 
   （以上 <...> 为示意：实际大小随夹具内容、平台行尾与文件系统簇大小而变，精确值以真实运行为准。）
 
