@@ -154,6 +154,11 @@ nlohmann::json file_json(const FileReport& f) {
     } else {
         j["gif"] = nullptr;
     }
+    if (f.webp) {
+        j["webp"] = {{"width", opt_u32(f.webp->width)}, {"height", opt_u32(f.webp->height)}};
+    } else {
+        j["webp"] = nullptr;
+    }
     if (f.zip) {
         nlohmann::json z = {{"local", f.zip->local}};
         if (f.zip->entries) {
@@ -298,6 +303,12 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
         kv(out, "Version", f.gif->version);
         kv(out, "Width", std::to_string(f.gif->width));
         kv(out, "Height", std::to_string(f.gif->height));
+    }
+    if (f.webp) {
+        if (f.webp->width && f.webp->height) {
+            kv(out, "Width", std::to_string(*f.webp->width));
+            kv(out, "Height", std::to_string(*f.webp->height));
+        }
     }
     if (f.zip) {
         kv(out, "Local", f.zip->local ? "true" : "false");

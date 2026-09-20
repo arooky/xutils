@@ -321,3 +321,101 @@ TEST_CASE("WASM 不足 8 字节不命中") {
     CHECK(sniff(bytes({0x00, 0x61, 0x73, 0x6d})).kind != "wasm");
     CHECK(sniff(bytes({0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00})).kind != "wasm");
 }
+
+namespace {
+
+void put_le32(std::vector<unsigned char>& b, std::uint32_t v) {
+    b.push_back(static_cast<unsigned char>(v));
+    b.push_back(static_cast<unsigned char>(v >> 8));
+    b.push_back(static_cast<unsigned char>(v >> 16));
+    b.push_back(static_cast<unsigned char>(v >> 24));
+}
+
+void put_le16(std::vector<unsigned char>& b, std::uint16_t v) {
+    b.push_back(static_cast<unsigned char>(v));
+    b.push_back(static_cast<unsigned char>(v >> 8));
+}
+
+void put_fourcc(std::vector<unsigned char>& b, std::string_view tag) {
+    b.insert(b.end(), tag.begin(), tag.end());
+}
+
+std::vector<unsigned char> riff_webp(const std::vector<unsigned char>& chunks) {
+    std::vector<unsigned char> out;
+    put_fourcc(out, "RIFF");
+    put_le32(out, static_cast<std::uint32_t>(4 + chunks.size()));
+    put_fourcc(out, "WEBP");
+    out.insert(out.end(), chunks.begin(), chunks.end());
+    return out;
+}
+
+std::vector<unsigned char> webp_chunk(std::string_view fourcc, const std::vector<unsigned char>& payload) {
+    std::vector<unsigned char> c;
+    put_fourcc(c, fourcc);
+    put_le32(c, static_cast<std::uint32_t>(payload.size()));
+    c.insert(c.end(), payload.begin(), payload.end());
+    if ((payload.size() % 2) != 0) {
+        c.push_back(0);
+    }
+    return c;
+}
+
+}  // namespace
+
+TEST_CASE("WebP VP8X canvas 宽高") {
+    std::vector<unsigned char> payload(10, 0);
+    payload[4] = 9;   // width-1 = 9 → 10
+    payload[7] = 19;  // height-1 = 19 → 20
+    const auto r = sniff(riff_webp(webp_chunk("VP8X", payload)));
+    CHECK(r.kind == "webp");
+    REQUIRE(r.webp);
+    CHECK(r.webp->width == 10);
+    CHECK(r.webp->height == 20);
+}
+
+TEST_CASE("WebP VP8 与 VP8L 宽高") {
+    std::vector<unsigned char> vp8;
+    vp8.insert(vp8.end(), {0x00, 0x00, 0x00, 0x9d, 0x01, 0x2a});
+    put_le16(vp8, 10);
+    put_le16(vp8, 20);
+    const auto lossy = sniff(riff_webp(webp_chunk("VP8 ", vp8)));
+    CHECK(lossy.kind == "webp");
+    REQUIRE(lossy.webp);
+    CHECK(lossy.webp->width == 10);
+    CHECK(lossy.webp->height == 20);
+
+    std::vector<unsigned char> vp8l = {0x2f};
+    put_le32(vp8l, 9u | (19u << 14));
+    const auto lossless = sniff(riff_webp(webp_chunk("VP8L", vp8l)));
+    CHECK(lossless.kind == "webp");
+    REQUIRE(lossless.webp);
+    CHECK(lossless.webp->width == 10);
+    CHECK(lossless.webp->height == 20);
+}
+
+TEST_CASE("WebP 仅 12 字节魔数宽高为 null") {
+    std::vector<unsigned char> header;
+    put_fourcc(header, "RIFF");
+    put_le32(header, 4);
+    put_fourcc(header, "WEBP");
+    const auto r = sniff(header);
+    CHECK(r.kind == "webp");
+    REQUIRE(r.webp);
+    CHECK_FALSE(r.webp->width);
+    CHECK_FALSE(r.webp->height);
+}
+
+TEST_CASE("WebP 不足 12 字节与 WAVE 不命中") {
+    CHECK(sniff(from_text("RIFF")).kind != "webp");
+    std::vector<unsigned char> short_riff;
+    put_fourcc(short_riff, "RIFF");
+    put_le32(short_riff, 4);
+    put_fourcc(short_riff, "WEB");
+    CHECK(sniff(short_riff).kind != "webp");
+
+    std::vector<unsigned char> wave;
+    put_fourcc(wave, "RIFF");
+    put_le32(wave, 4);
+    put_fourcc(wave, "WAVE");
+    CHECK(sniff(wave).kind != "webp");
+}

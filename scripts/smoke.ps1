@@ -3128,7 +3128,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.6\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.7\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -3228,6 +3228,25 @@ if ($needHeadx) {
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.result.files[0].kind -eq 'wasm' -and
                 $o.result.files[0].wasm.version -eq 1
+        }
+
+    # 最小 VP8X WebP：RIFF + WEBP + VP8X canvas 10x20
+    $headxWebp = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v07-smoke-webp.bin'
+    $webpBytes = [byte[]]@(
+        0x52, 0x49, 0x46, 0x46, 0x16, 0x00, 0x00, 0x00,
+        0x57, 0x45, 0x42, 0x50,
+        0x56, 0x50, 0x38, 0x58, 0x0A, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x09, 0x00, 0x00, 0x13, 0x00, 0x00
+    )
+    [System.IO.File]::WriteAllBytes($headxWebp, $webpBytes)
+    Invoke-Case -Name '合成 WebP kind=webp' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxWebp) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'webp' -and
+                $o.result.files[0].webp.width -eq 10 -and
+                $o.result.files[0].webp.height -eq 20
         }
 }
 

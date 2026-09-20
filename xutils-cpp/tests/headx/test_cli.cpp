@@ -347,10 +347,10 @@ std::filesystem::path write_temp_png(std::string_view name, const std::vector<un
 
 }  // namespace
 
-TEST_CASE("headx -V 输出 headx 0.6.0") {
+TEST_CASE("headx -V 输出 headx 0.7.0") {
     const auto r = run_headx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("headx 0.6.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("headx 0.7.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.6 示例与退出码") {
@@ -382,7 +382,7 @@ TEST_CASE("--json 无路径 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "headx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -405,7 +405,7 @@ TEST_CASE("§2.6 示例 2：main.cpp --json kind=text") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "headx");
     REQUIRE(j["result"]["files"].is_array());
     CHECK(j["result"]["files"][0]["kind"] == "text");
@@ -580,7 +580,7 @@ TEST_CASE("临时 zip 默认无 entries 键；--entries 列出文件名") {
     const auto listed = run_headx({"--entries", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.6.0");
+    CHECK(jl["version"] == "0.7.0");
     CHECK(jl["result"]["files"][0]["kind"] == "zip");
     REQUIRE(jl["result"]["files"][0]["zip"]["entries"].is_array());
     CHECK(jl["result"]["files"][0]["zip"]["entries"].size() == 2);
@@ -658,7 +658,7 @@ TEST_CASE("临时 png 默认无 chunks 键；--chunks 列出 IHDR 之后") {
     const auto listed = run_headx({"--chunks", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.6.0");
+    CHECK(jl["version"] == "0.7.0");
     CHECK(jl["result"]["files"][0]["kind"] == "png");
     REQUIRE(jl["result"]["files"][0]["png"]["chunks"].is_array());
     CHECK(jl["result"]["files"][0]["png"]["chunks"].size() == 2);
@@ -707,7 +707,7 @@ TEST_CASE("§2.6 示例 5：--pe 用于非 PE → 退出码 3") {
     CHECK(js.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(js.out));
     CHECK(j["ok"] == false);
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["result"]["files"][0]["ok"] == false);
     CHECK(j["result"]["files"][0]["kind"].is_null());
     CHECK(j["result"]["files"][0]["error"]["code"] == "invalid_input");
@@ -731,7 +731,7 @@ TEST_CASE("默认嗅探 PE 无 sections/imports；--pe 列出节表") {
     const auto listed = run_headx({"--pe", "--json", exe.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.6.0");
+    CHECK(jl["version"] == "0.7.0");
     CHECK(jl["result"]["files"][0]["kind"] == "pe");
     REQUIRE(jl["result"]["files"][0]["pe"]["sections"].is_array());
     CHECK_FALSE(jl["result"]["files"][0]["pe"]["sections"].empty());
@@ -854,7 +854,7 @@ TEST_CASE("合成 Mach-O --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["result"]["files"][0]["kind"] == "macho");
     CHECK(j["result"]["files"][0]["macho"]["fat"] == false);
     CHECK(j["result"]["files"][0]["macho"]["bits"] == "64");
@@ -907,6 +907,7 @@ TEST_CASE("非 Mach-O JSON 含 macho null") {
     CHECK(j["result"]["files"][0]["kind"] == "text");
     CHECK(j["result"]["files"][0]["macho"].is_null());
     CHECK(j["result"]["files"][0]["wasm"].is_null());
+    CHECK(j["result"]["files"][0]["webp"].is_null());
     const auto human = run_headx({kMainRel});
     const auto hout = strip_cr(human.out);
     CHECK(hout.find("Fat:") == std::string::npos);
@@ -920,7 +921,7 @@ TEST_CASE("合成 WASM 8 字节 --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["result"]["files"][0]["kind"] == "wasm");
     CHECK(j["result"]["files"][0]["wasm"]["version"] == 1);
     CHECK(j["result"]["files"][0]["macho"].is_null());
@@ -954,6 +955,86 @@ TEST_CASE("stdin 8 字节 WASM") {
     CHECK(j["result"]["files"][0]["size"].is_null());
     CHECK(j["result"]["files"][0]["modified"].is_null());
     CHECK(j["result"]["files"][0]["wasm"]["version"] == 1);
+}
+
+namespace {
+
+std::vector<unsigned char> make_vp8x_webp(std::uint32_t width, std::uint32_t height) {
+    std::vector<unsigned char> payload(10, 0);
+    const std::uint32_t wm1 = width - 1;
+    const std::uint32_t hm1 = height - 1;
+    payload[4] = static_cast<unsigned char>(wm1);
+    payload[5] = static_cast<unsigned char>(wm1 >> 8);
+    payload[6] = static_cast<unsigned char>(wm1 >> 16);
+    payload[7] = static_cast<unsigned char>(hm1);
+    payload[8] = static_cast<unsigned char>(hm1 >> 8);
+    payload[9] = static_cast<unsigned char>(hm1 >> 16);
+    std::vector<unsigned char> chunks;
+    chunks.insert(chunks.end(), {'V', 'P', '8', 'X'});
+    const auto sz = static_cast<std::uint32_t>(payload.size());
+    chunks.push_back(static_cast<unsigned char>(sz));
+    chunks.push_back(static_cast<unsigned char>(sz >> 8));
+    chunks.push_back(static_cast<unsigned char>(sz >> 16));
+    chunks.push_back(static_cast<unsigned char>(sz >> 24));
+    chunks.insert(chunks.end(), payload.begin(), payload.end());
+    std::vector<unsigned char> out;
+    out.insert(out.end(), {'R', 'I', 'F', 'F'});
+    const auto riff_size = static_cast<std::uint32_t>(4 + chunks.size());
+    out.push_back(static_cast<unsigned char>(riff_size));
+    out.push_back(static_cast<unsigned char>(riff_size >> 8));
+    out.push_back(static_cast<unsigned char>(riff_size >> 16));
+    out.push_back(static_cast<unsigned char>(riff_size >> 24));
+    out.insert(out.end(), {'W', 'E', 'B', 'P'});
+    out.insert(out.end(), chunks.begin(), chunks.end());
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("合成 WebP --json / -q") {
+    const auto b = make_vp8x_webp(10, 20);
+    const auto path = write_temp_png("headx-v07-webp.bin", b);
+
+    const auto jrun = run_headx({"--json", path.string()});
+    CHECK(jrun.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(jrun.out));
+    CHECK(j["version"] == "0.7.0");
+    CHECK(j["result"]["files"][0]["kind"] == "webp");
+    CHECK(j["result"]["files"][0]["webp"]["width"] == 10);
+    CHECK(j["result"]["files"][0]["webp"]["height"] == 20);
+    CHECK(j["result"]["files"][0]["wasm"].is_null());
+
+    const auto human = run_headx({path.string()});
+    CHECK(human.exit_code == 0);
+    const auto hout = strip_cr(human.out);
+    CHECK(hout.find("Kind:") != std::string::npos);
+    CHECK(hout.find("webp") != std::string::npos);
+    CHECK(hout.find("Width:") != std::string::npos);
+    CHECK(hout.find("Height:") != std::string::npos);
+
+    const auto quiet = run_headx({"-q", path.string()});
+    CHECK(quiet.exit_code == 0);
+    CHECK(strip_cr(quiet.out) == "webp\n");
+
+    const auto pe = run_headx({"--pe", path.string()});
+    CHECK(pe.exit_code == 3);
+    CHECK(strip_cr(pe.out).empty());
+
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+TEST_CASE("stdin 最小 WebP") {
+    const auto b = make_vp8x_webp(10, 20);
+    const std::string payload(reinterpret_cast<const char*>(b.data()), b.size());
+    const auto r = run_headx({"--json", "-"}, payload);
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["kind"] == "webp");
+    CHECK(j["result"]["files"][0]["size"].is_null());
+    CHECK(j["result"]["files"][0]["modified"].is_null());
+    CHECK(j["result"]["files"][0]["webp"]["width"] == 10);
+    CHECK(j["result"]["files"][0]["webp"]["height"] == 20);
 }
 
 TEST_CASE("退出码 5 无权限") {

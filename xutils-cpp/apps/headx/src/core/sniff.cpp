@@ -15,6 +15,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace headx::core {
@@ -459,6 +460,100 @@ std::optional<output::JpegDetail> sniff_jpeg(std::span<const unsigned char> b) {
     return j;
 }
 
+std::uint32_t le24(std::span<const unsigned char> b, std::size_t off) {
+    return static_cast<std::uint32_t>(b[off]) | (static_cast<std::uint32_t>(b[off + 1]) << 8) |
+           (static_cast<std::uint32_t>(b[off + 2]) << 16);
+}
+
+bool fourcc_eq(std::span<const unsigned char> b, std::size_t off, std::string_view tag) {
+    if (off + tag.size() > b.size()) {
+        return false;
+    }
+    return std::memcmp(b.data() + off, tag.data(), tag.size()) == 0;
+}
+
+bool parse_vp8x_dims(std::span<const unsigned char> payload, std::uint32_t& width, std::uint32_t& height) {
+    if (payload.size() < 10) {
+        return false;
+    }
+    width = le24(payload, 4) + 1;
+    height = le24(payload, 7) + 1;
+    return true;
+}
+
+bool parse_vp8_dims(std::span<const unsigned char> payload, std::uint32_t& width, std::uint32_t& height) {
+    if (payload.size() < 10) {
+        return false;
+    }
+    if ((payload[0] & 0x01) != 0) {
+        return false;  // 非 keyframe，无独立宽高
+    }
+    if (payload[3] != 0x9d || payload[4] != 0x01 || payload[5] != 0x2a) {
+        return false;
+    }
+    width = static_cast<std::uint32_t>(le16(payload, 6) & 0x3fff);
+    height = static_cast<std::uint32_t>(le16(payload, 8) & 0x3fff);
+    return width > 0 && height > 0;
+}
+
+bool parse_vp8l_dims(std::span<const unsigned char> payload, std::uint32_t& width, std::uint32_t& height) {
+    if (payload.size() < 5) {
+        return false;
+    }
+    if (payload[0] != 0x2f) {
+        return false;
+    }
+    const std::uint32_t bits = le32(payload, 1);
+    width = (bits & 0x3fffu) + 1;
+    height = ((bits >> 14) & 0x3fffu) + 1;
+    return true;
+}
+
+std::optional<output::WebpDetail> try_webp_from_prefix(std::span<const unsigned char> b) {
+    if (b.size() < 12) {
+        return std::nullopt;
+    }
+    if (!fourcc_eq(b, 0, "RIFF") || !fourcc_eq(b, 8, "WEBP")) {
+        return std::nullopt;
+    }
+
+    output::WebpDetail w;
+    std::size_t i = 12;
+    while (i + 8 <= b.size()) {
+        const std::uint32_t sz = le32(b, i + 4);
+        const std::uint64_t payload_off = static_cast<std::uint64_t>(i) + 8;
+        const std::uint64_t payload_end = payload_off + sz;
+        if (payload_end > b.size()) {
+            break;
+        }
+        const auto payload = b.subspan(static_cast<std::size_t>(payload_off), sz);
+        std::uint32_t width = 0;
+        std::uint32_t height = 0;
+        bool got = false;
+        if (fourcc_eq(b, i, "VP8X")) {
+            got = parse_vp8x_dims(payload, width, height);
+        } else if (fourcc_eq(b, i, "VP8 ")) {
+            got = parse_vp8_dims(payload, width, height);
+        } else if (fourcc_eq(b, i, "VP8L")) {
+            got = parse_vp8l_dims(payload, width, height);
+        }
+        if (got) {
+            w.width = width;
+            w.height = height;
+            break;
+        }
+        std::uint64_t next = payload_end;
+        if ((sz % 2u) != 0) {
+            ++next;
+        }
+        if (next > b.size()) {
+            break;
+        }
+        i = static_cast<std::size_t>(next);
+    }
+    return w;
+}
+
 std::string format_mtime(const std::filesystem::path& path) {
     std::error_code ec;
     const auto ft = std::filesystem::last_write_time(path, ec);
@@ -575,6 +670,12 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
         }
         r.kind = "gif";
         r.gif = std::move(gif);
+        return r;
+    }
+
+    if (auto webp = try_webp_from_prefix(prefix)) {
+        r.kind = "webp";
+        r.webp = std::move(*webp);
         return r;
     }
 

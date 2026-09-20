@@ -70,6 +70,11 @@ struct GifDetail {
     std::uint32_t height = 0;
 };
 
+struct WebpDetail {
+    std::optional<std::uint32_t> width;
+    std::optional<std::uint32_t> height;
+};
+
 struct ZipDetail {
     bool local = false;
     std::optional<std::vector<std::string>> entries;
@@ -104,6 +109,7 @@ struct FileReport {
     std::optional<PngDetail> png;
     std::optional<JpegDetail> jpeg;
     std::optional<GifDetail> gif;
+    std::optional<WebpDetail> webp;
     std::optional<ZipDetail> zip;
     std::optional<PdfDetail> pdf;
     std::optional<JsonDetail> json;
