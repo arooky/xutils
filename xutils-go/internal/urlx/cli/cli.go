@@ -36,8 +36,9 @@ func StderrIsTTY() bool {
 	return fi.Mode()&os.ModeCharDevice != 0
 }
 
-// Run 装配 flag、校验、调度一次 parse、encode/decode、join 或 set，返回进程退出码。
-func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
+// Run 装配 flag、校验、调度 parse（含 stdin 批处理）、encode/decode、join 或 set，返回进程退出码。
+// stdin 由调用方注入；main 传 os.Stdin，测试注入 Reader。读 stdin 是 I/O。
+func Run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool) int {
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -46,18 +47,82 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
 
-	var outcome core.Outcome
 	switch rest[0] {
 	case core.CommandEncode, core.CommandDecode:
-		outcome = runCodec(rest)
+		return finish(stdout, stderr, opts, quiet, color, runCodec(rest))
 	case core.CommandJoin:
-		outcome = runJoin(rest, opts.Normalize)
+		return finish(stdout, stderr, opts, quiet, color, runJoin(rest, opts.Normalize))
 	case core.CommandSet:
-		outcome = runSet(rest, opts.Normalize)
+		return finish(stdout, stderr, opts, quiet, color, runSet(rest, opts.Normalize))
 	default:
-		outcome = runParse(rest, opts.Normalize)
+		return runParseCLI(stdout, stderr, stdin, opts, rest, quiet, color)
+	}
+}
+
+func runParseCLI(stdout, stderr io.Writer, stdin io.Reader, opts Options, rest []string, quiet bool, color bool) int {
+	if stdinMixed(rest) {
+		return emitFatal(stdout, stderr, opts, core.CommandName, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "单独的 - 表示从 stdin 读 URL，不能与其他位置参数混用",
+		}, core.ExitUsage)
+	}
+	if stdinDash(rest) {
+		return runStdinParse(stdout, stderr, stdin, opts, quiet, color)
+	}
+	return finish(stdout, stderr, opts, quiet, color, runParse(rest, opts.Normalize))
+}
+
+func runStdinParse(stdout, stderr io.Writer, stdin io.Reader, opts Options, quiet bool, color bool) int {
+	lines, err := readStdinURLs(stdin)
+	if err != nil {
+		return emitFatal(stdout, stderr, opts, core.CommandName, &core.Error{
+			Code:    core.CodeIOError,
+			Message: fmt.Sprintf("读取 stdin 失败：%v", err),
+		}, core.ExitIO)
 	}
 
+	maxExit := core.ExitOK
+	wroteHumanBlock := false
+	for _, line := range lines {
+		outcome := core.ParseWith(line, opts.Normalize)
+		if outcome.ExitCode > maxExit {
+			maxExit = outcome.ExitCode
+		}
+		if opts.JSON {
+			if outcome.ExitCode != core.ExitOK && outcome.Err != nil {
+				fmt.Fprintf(stderr, "urlx: 错误：%s\n", outcome.Err.Message)
+			}
+			if werr := output.WriteJSONL(stdout, outcome.Command, outcome.Result(), outcome.ExitCode == core.ExitOK, outcome.Err); werr != nil {
+				fmt.Fprintf(stderr, "urlx: 输出错误：%v\n", werr)
+			}
+			continue
+		}
+		if outcome.ExitCode != core.ExitOK {
+			if outcome.Err != nil {
+				fmt.Fprintf(stderr, "urlx: 错误：%s\n", outcome.Err.Message)
+			}
+			continue
+		}
+		if !quiet && opts.Verbose >= 1 && outcome.Report != nil {
+			output.WriteProgress(stderr, output.FormatSummary(outcome.Report), output.KindInfo, color)
+		}
+		if !quiet && opts.Verbose >= 2 && outcome.Report != nil {
+			fmt.Fprintln(stderr, output.FormatQueryCount(outcome.Report))
+		}
+		if !opts.Quiet && wroteHumanBlock {
+			fmt.Fprintln(stdout)
+		}
+		if outcome.Report != nil {
+			if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
+				fmt.Fprintln(stdout, s)
+			}
+		}
+		wroteHumanBlock = true
+	}
+	return maxExit
+}
+
+func finish(stdout, stderr io.Writer, opts Options, quiet bool, color bool, outcome core.Outcome) int {
 	if outcome.ExitCode != core.ExitOK {
 		cmd := outcome.Command
 		if cmd == "" {
@@ -172,7 +237,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
 
-	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
+	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope；stdin 批处理为 JSONL）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（parse 一行 normalized；encode/decode 一行 output；join 一行 resolved；set 一行 href）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")

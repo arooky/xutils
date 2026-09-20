@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
 
@@ -11,8 +12,15 @@ import (
 )
 
 func runCLI(args ...string) (stdout, stderr string, exit int) {
+	return runCLIStdin(strings.NewReader(""), args...)
+}
+
+func runCLIStdin(stdin io.Reader, args ...string) (stdout, stderr string, exit int) {
 	var out, errb bytes.Buffer
-	exit = Run(args, &out, &errb, false)
+	if stdin == nil {
+		stdin = strings.NewReader("")
+	}
+	exit = Run(args, &out, &errb, stdin, false)
 	return out.String(), errb.String(), exit
 }
 
@@ -23,6 +31,28 @@ func decodeEnvelope(t *testing.T, out string) output.Envelope {
 		t.Fatalf("json: %v %s", err, out)
 	}
 	return env
+}
+
+func decodeJSONL(t *testing.T, out string) []output.Envelope {
+	t.Helper()
+	raw := strings.TrimSpace(out)
+	if raw == "" {
+		return nil
+	}
+	lines := strings.Split(raw, "\n")
+	envs := make([]output.Envelope, 0, len(lines))
+	for i, line := range lines {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(line), &env); err != nil {
+			t.Fatalf("jsonl[%d]: %v %s", i, err, line)
+		}
+		envs = append(envs, env)
+	}
+	return envs
 }
 
 func parseResult(t *testing.T, env output.Envelope) core.ParseReport {
@@ -91,6 +121,8 @@ func TestHelpAndVersion(t *testing.T) {
 		`urlx --json "https://例子.com/"`,
 		`urlx --normalize -q "https://example.com:443/a"`,
 		`urlx "https://xn--fsqu00a.com/"`,
+		`printf 'https://example.com/\nhttps://example.org/\n' | urlx -`,
+		`printf 'https://example.com/\nhttps://example.org/\n' | urlx --json -`,
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -98,7 +130,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "urlx 0.7.0" {
+	if exit != 0 || strings.TrimSpace(out) != "urlx 0.8.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -130,6 +162,9 @@ func TestUsageErrors(t *testing.T) {
 		{"set invalid", []string{"set", "http://[", "q=1"}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandSet},
 		{"encode empty", []string{"encode", ""}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandEncode},
 		{"decode bad percent", []string{"decode", "%ZZ"}, core.ExitInvalidInput, core.CodeInvalidInput, core.CommandDecode},
+		{"stdin mixed extra", []string{"-", "https://example.com/"}, core.ExitUsage, core.CodeUsageError, core.CommandName},
+		{"stdin mixed before", []string{"https://example.com/", "-"}, core.ExitUsage, core.CodeUsageError, core.CommandName},
+		{"stdin mixed double", []string{"-", "-"}, core.ExitUsage, core.CodeUsageError, core.CommandName},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -174,7 +209,7 @@ func TestJSONSuccess(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.7.0" {
+	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.8.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	r := parseResult(t, env)
@@ -207,7 +242,7 @@ func TestEncodeJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.7.0" {
+	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.8.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	c := codecResult(t, env)
@@ -261,7 +296,7 @@ func TestJoinJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.7.0" {
+	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.8.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	j := joinResult(t, env)
@@ -429,7 +464,7 @@ func TestSetJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandSet || env.Version != "0.7.0" {
+	if !env.OK || env.Command != core.CommandSet || env.Version != "0.8.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	s := setResult(t, env)

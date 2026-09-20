@@ -8,5 +8,5 @@ import (
 )
 
 func main() {
-	os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr, cli.StderrIsTTY()))
+	os.Exit(cli.Run(os.Args[1:], os.Stdout, os.Stderr, os.Stdin, cli.StderrIsTTY()))
 }

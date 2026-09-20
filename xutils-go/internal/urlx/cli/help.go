@@ -6,10 +6,12 @@ const helpHeader = `urlx — URL/URI 分解器
 
 分解用户给出的一条 URL/URI（scheme/host/port/path/query/fragment），
 对字面量做百分号编解码，把相对引用接到 base，或覆盖 query。
-Unicode 域名转为 A-label（punycode），JSON 另给 host_unicode。可选 --normalize 剥默认端口。不是 curl；不发请求。
+Unicode 域名转为 A-label（punycode），JSON 另给 host_unicode。可选 --normalize 剥默认端口。
+parse 单独一个 "-" 从 stdin 逐行读 URL。不是 curl；不发请求。
 
 用法：
   urlx [选项] <url>
+  urlx [选项] -
   urlx encode <s>
   urlx decode <s>
   urlx join <base> <ref>
@@ -24,7 +26,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   urlx --json "https://example.com/search?q=xutils"
-  #   {"tool":"urlx","version":"0.7.0","command":"urlx","ok":true,...}
+  #   {"tool":"urlx","version":"0.8.0","command":"urlx","ok":true,...}
 
   # 百分号编码（空格 → %20）
   urlx encode "中文 文件.txt"
@@ -50,9 +52,18 @@ const helpExamples = `示例：
   urlx "https://xn--fsqu00a.com/"
   #   host: xn--fsqu00a.com (例子.com)                               退出码 0
 
+  # stdin 批处理（parse 单独 -；一行一条）
+  printf 'https://example.com/\nhttps://example.org/\n' | urlx -
+  #   两条与单次 parse 相同的分量块                                  退出码 0
+
+  # stdin --json 为 JSONL（每行一个完整 envelope）
+  printf 'https://example.com/\nhttps://example.org/\n' | urlx --json -
+  #   JSONL，两行完整 envelope，不包数组                             退出码 0
+
 退出码：
   0 成功分解、编解码、join 或 set
-  2 用法错误（未知 flag、缺参数、多余参数）
+  1 读 stdin 失败
+  2 用法错误（未知 flag、缺参数、多余参数、- 与位置参数混用）
   3 输入无效（空字面量、含未编码空白、无法解析、非法百分号、或非法 IDNA）
 
 `

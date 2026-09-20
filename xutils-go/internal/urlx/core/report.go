@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName      = "urlx"
-	Version       = "0.7.0"
+	Version       = "0.8.0"
 	CommandName   = "urlx"
 	CommandEncode = "encode"
 	CommandDecode = "decode"
@@ -15,6 +15,7 @@ const (
 
 const (
 	ExitOK           = 0
+	ExitIO           = 1
 	ExitUsage        = 2
 	ExitInvalidInput = 3
 )
@@ -22,6 +23,7 @@ const (
 const (
 	CodeUsageError   = "usage_error"
 	CodeInvalidInput = "invalid_input"
+	CodeIOError      = "io_error"
 )
 
 // QueryPair 是一条保序查询项。

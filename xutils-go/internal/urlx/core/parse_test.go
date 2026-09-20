@@ -188,7 +188,7 @@ func TestParseTrimSpace(t *testing.T) {
 func TestParseDashIsRelativePath(t *testing.T) {
 	out := Parse("-")
 	if out.ExitCode != ExitOK || out.Report == nil || out.Report.Path != "-" {
-		t.Fatalf("单独 - 不当 stdin，应解析为相对路径：%+v", out)
+		t.Fatalf("core 层单独 - 仍是相对路径（CLI 才拦截 stdin）：%+v", out)
 	}
 }
 

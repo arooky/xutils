@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.7.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.8.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -100,7 +100,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.7.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.8.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		r := parseResult(t, env)
@@ -134,6 +134,48 @@ func TestExampleContract(t *testing.T) {
 		want := "host: xn--fsqu00a.com (例子.com)"
 		if !strings.Contains(out, want) {
 			t.Fatalf("stdout 应含 %q：%q", want, out)
+		}
+	})
+
+	t.Run("example9_stdin_two_urls", func(t *testing.T) {
+		in := strings.NewReader("https://example.com/\nhttps://example.org/\n")
+		out, errb, exit := runCLIStdin(in, "-")
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if !strings.Contains(out, "host: example.com") || !strings.Contains(out, "host: example.org") {
+			t.Fatalf("应含两条分量块：%q", out)
+		}
+		if !strings.Contains(out, "scheme: https") {
+			t.Fatalf("应与单次 parse 相同分量块：%q", out)
+		}
+	})
+
+	t.Run("example10_stdin_jsonl", func(t *testing.T) {
+		in := strings.NewReader("https://example.com/\nhttps://example.org/\n")
+		out, errb, exit := runCLIStdin(in, "--json", "-")
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if strings.TrimSpace(out)[0] == '[' {
+			t.Fatalf("禁止包成数组：%s", out)
+		}
+		envs := decodeJSONL(t, out)
+		if len(envs) != 2 {
+			t.Fatalf("应两行 envelope，得到 %d：%s", len(envs), out)
+		}
+		for i, env := range envs {
+			if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.8.0" || !env.OK {
+				t.Errorf("envelope[%d] 头部：%+v", i, env)
+			}
+			if env.Error != nil || env.Result == nil {
+				t.Fatalf("envelope[%d] result/error：%+v %+v", i, env.Result, env.Error)
+			}
+		}
+		r0 := parseResult(t, envs[0])
+		r1 := parseResult(t, envs[1])
+		if r0.Host != "example.com" || r1.Host != "example.org" {
+			t.Fatalf("hosts=%q %q", r0.Host, r1.Host)
 		}
 	})
 }
