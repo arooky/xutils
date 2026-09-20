@@ -93,11 +93,12 @@ func TestParseTypes(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0] != "PTR" {
 		t.Fatalf("ptr → %v %v", got, err)
 	}
+	got, err = ParseTypes("soa")
+	if err != nil || len(got) != 1 || got[0] != "SOA" {
+		t.Fatalf("soa → %v %v", got, err)
+	}
 	if _, err = ParseTypes(""); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("空 type 应失败")
-	}
-	if _, err = ParseTypes("SOA"); err == nil || err.Code != CodeInvalidInput {
-		t.Fatal("SOA 应失败")
 	}
 	if _, err = ParseTypes("ANY"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("ANY 应失败")
@@ -111,6 +112,9 @@ func TestParseTypes(t *testing.T) {
 	if _, err = ParseTypes("A,PTR"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("A,PTR 应失败")
 	}
+	if _, err = ParseTypes("A,SOA"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("A,SOA 应失败")
+	}
 	if _, err = ParseTypes("MX,TXT"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("MX,TXT 应失败")
 	}
@@ -119,6 +123,9 @@ func TestParseTypes(t *testing.T) {
 	}
 	if _, err = ParseTypes("PTR,NS"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("PTR,NS 应失败")
+	}
+	if _, err = ParseTypes("MX,SOA"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("MX,SOA 应失败")
 	}
 	if _, err = ParseTypes("A,"); err == nil {
 		t.Fatal("空段应失败")
@@ -157,6 +164,9 @@ func TestLookupKind(t *testing.T) {
 	}
 	if LookupKind([]string{"PTR"}) != "ptr" {
 		t.Fatal("ptr")
+	}
+	if LookupKind([]string{"SOA"}) != "soa" {
+		t.Fatal("soa")
 	}
 }
 

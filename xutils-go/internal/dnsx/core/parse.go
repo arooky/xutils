@@ -121,8 +121,8 @@ func splitServer(s string) (host, port string, err error) {
 	}
 }
 
-// ParseTypes 解析 --type：A / AAAA（可组合）或单独的 MX / TXT / NS / CNAME / PTR。
-// 逗号分隔、大小写不敏感、去重后稳定序 A、AAAA、MX、TXT、NS、CNAME、PTR。
+// ParseTypes 解析 --type：A / AAAA（可组合）或单独的 MX / TXT / NS / CNAME / PTR / SOA。
+// 逗号分隔、大小写不敏感、去重后稳定序 A、AAAA、MX、TXT、NS、CNAME、PTR、SOA。
 func ParseTypes(raw string) ([]string, *Error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -141,12 +141,12 @@ func ParseTypes(raw string) ([]string, *Error) {
 			}
 		}
 		switch tok {
-		case "A", "AAAA", "MX", "TXT", "NS", "CNAME", "PTR":
+		case "A", "AAAA", "MX", "TXT", "NS", "CNAME", "PTR", "SOA":
 			seen[tok] = true
 		default:
 			return nil, &Error{
 				Code:    CodeInvalidInput,
-				Message: fmt.Sprintf("--type 仅支持 A / AAAA / MX / TXT / NS / CNAME / PTR，得到 %s", tok),
+				Message: fmt.Sprintf("--type 仅支持 A / AAAA / MX / TXT / NS / CNAME / PTR / SOA，得到 %s", tok),
 			}
 		}
 	}
@@ -154,7 +154,7 @@ func ParseTypes(raw string) ([]string, *Error) {
 		return nil, err
 	}
 	out := make([]string, 0, 2)
-	for _, t := range []string{"A", "AAAA", "MX", "TXT", "NS", "CNAME", "PTR"} {
+	for _, t := range []string{"A", "AAAA", "MX", "TXT", "NS", "CNAME", "PTR", "SOA"} {
 		if seen[t] {
 			out = append(out, t)
 		}
@@ -165,7 +165,7 @@ func ParseTypes(raw string) ([]string, *Error) {
 func validateTypeCombo(seen map[string]bool) *Error {
 	ip := seen["A"] || seen["AAAA"]
 	other := 0
-	for _, t := range []string{"MX", "TXT", "NS", "CNAME", "PTR"} {
+	for _, t := range []string{"MX", "TXT", "NS", "CNAME", "PTR", "SOA"} {
 		if seen[t] {
 			other++
 		}
@@ -173,13 +173,13 @@ func validateTypeCombo(seen map[string]bool) *Error {
 	if ip && other > 0 {
 		return &Error{
 			Code:    CodeInvalidInput,
-			Message: "--type 不能把 A/AAAA 与 MX/TXT/NS/CNAME/PTR 组合",
+			Message: "--type 不能把 A/AAAA 与 MX/TXT/NS/CNAME/PTR/SOA 组合",
 		}
 	}
 	if other > 1 {
 		return &Error{
 			Code:    CodeInvalidInput,
-			Message: "--type MX / TXT / NS / CNAME / PTR 每次只能选一种",
+			Message: "--type MX / TXT / NS / CNAME / PTR / SOA 每次只能选一种",
 		}
 	}
 	return nil
@@ -293,7 +293,7 @@ func ParseRepeat(raw string) (int, *Error) {
 	return n, nil
 }
 
-// LookupKind 是 -v 查找摘要里的查询族：ip / ip4 / ip6 / mx / txt / ns / cname / ptr。
+// LookupKind 是 -v 查找摘要里的查询族：ip / ip4 / ip6 / mx / txt / ns / cname / ptr / soa。
 func LookupKind(types []string) string {
 	if len(types) == 1 {
 		switch types[0] {
@@ -307,6 +307,8 @@ func LookupKind(types []string) string {
 			return "cname"
 		case "PTR":
 			return "ptr"
+		case "SOA":
+			return "soa"
 		}
 	}
 	return NetworkFor(types)

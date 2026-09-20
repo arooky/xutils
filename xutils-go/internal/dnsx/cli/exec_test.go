@@ -44,7 +44,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.8.0" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.9.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -183,5 +183,21 @@ func TestExec_PTRStub(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), `"PTR"`) || !strings.Contains(out.String(), "localhost.") {
 		t.Errorf("stdout=%q", out.String())
+	}
+}
+
+func TestExec_SOAStub(t *testing.T) {
+	bin := buildDnsx(t)
+	addr := dnstest.Start(t)
+	cmd := exec.Command(bin, "--json", "--type", "SOA", "--server", addr, "dnsx-stub.test")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("桩 --type SOA 应 0：%v out=%q err=%q", err, out.String(), errb.String())
+	}
+	s := out.String()
+	if !strings.Contains(s, `"SOA"`) || !strings.Contains(s, dnstest.StubSOAMname) || !strings.Contains(s, `"serial"`) {
+		t.Errorf("stdout=%q", s)
 	}
 }

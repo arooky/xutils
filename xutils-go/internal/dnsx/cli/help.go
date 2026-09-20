@@ -5,7 +5,7 @@ package cli
 const helpHeader = `dnsx — 一次 DNS 解析解释器
 
 对用户明确指定的主机名做 DNS 解析（默认 A 与 AAAA，并报告耗时）。
---type 可改为 MX / TXT / NS / CNAME / PTR。缺省走系统解析器；--server 对该服务器查询（默认端口 53）。
+--type 可改为 MX / TXT / NS / CNAME / PTR / SOA。缺省走系统解析器；--server 对该服务器查询（默认端口 53）。
 --compare-system 须同时给 --server，比较两侧所求类型的 RDATA 集合。
 --cname 缺省关：A/AAAA 且 --server 时列出 Answer 中的 CNAME 链。
 --repeat <n> 缺省不加：连续查 n 次（n≥2）并比较各次 RDATA 是否一致。
@@ -24,7 +24,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.8.0","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.9.0","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
@@ -80,6 +80,10 @@ const helpExamples = `示例：
 
   # 反向解析 PTR（IP 字面量写成 arpa 再查）
   dnsx --type PTR 127.0.0.1
+  #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
+
+  # 查询 SOA 权威记录
+  dnsx --type SOA localhost
   #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
 
 退出码：

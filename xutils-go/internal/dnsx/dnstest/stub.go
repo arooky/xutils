@@ -27,6 +27,16 @@ const (
 	PtrIPv4Target = "localhost."
 	// PtrIPv6Target 是 2001:db8::1 反向夹具的 PTR 目标。
 	PtrIPv6Target = "dnsx-stub.test."
+	// StubSOA* 是 dnsx-stub.test. 的已知 SOA 权威字段。
+	StubSOAMname   = "ns.dnsx-stub.test."
+	StubSOARname   = "hostmaster.dnsx-stub.test."
+	StubSOASerial  = uint32(2026010101)
+	StubSOARefresh = uint32(3600)
+	StubSOARetry   = uint32(600)
+	StubSOAExpire  = uint32(86400)
+	StubSOAMinimum = uint32(300)
+	// StubSOAValue 是同源规范 RDATA 一行。
+	StubSOAValue = "ns.dnsx-stub.test. hostmaster.dnsx-stub.test. 2026010101 3600 600 86400 300"
 )
 
 // AValue / AAAAValue 是成功夹具的地址（TEST-NET-1 / 文档用 IPv6）。
@@ -81,6 +91,17 @@ func Handler(w dns.ResponseWriter, r *dns.Msg) {
 			m.Answer = append(m.Answer, &dns.NS{
 				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: StubTTL},
 				Ns:  "ns.dnsx-stub.test.",
+			})
+		case dns.TypeSOA:
+			m.Answer = append(m.Answer, &dns.SOA{
+				Hdr:     dns.RR_Header{Name: StubName, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: StubTTL},
+				Ns:      StubSOAMname,
+				Mbox:    StubSOARname,
+				Serial:  StubSOASerial,
+				Refresh: StubSOARefresh,
+				Retry:   StubSOARetry,
+				Expire:  StubSOAExpire,
+				Minttl:  StubSOAMinimum,
 			})
 		default:
 			// NOERROR / NODATA

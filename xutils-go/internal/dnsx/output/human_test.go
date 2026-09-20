@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/xutils/xutils-go/internal/dnsx/core"
+	"github.com/xutils/xutils-go/internal/dnsx/dnstest"
 )
 
 func TestFormatResult(t *testing.T) {
@@ -171,6 +172,38 @@ func TestFormatResultPTR(t *testing.T) {
 	}
 	if FormatResult(rep, true) != "localhost." {
 		t.Fatalf("quiet PTR：%q", FormatResult(rep, true))
+	}
+}
+
+func TestFormatResultSOA(t *testing.T) {
+	t.Parallel()
+	serial := uint32(2026010101)
+	refresh := uint32(3600)
+	retry := uint32(600)
+	expire := uint32(86400)
+	minimum := uint32(300)
+	rep := &core.LookupReport{
+		Name:  "dnsx-stub.test",
+		Types: []string{"SOA"},
+		Records: []core.Record{{
+			Type:    "SOA",
+			Value:   dnstest.StubSOAValue,
+			MName:   dnstest.StubSOAMname,
+			RName:   dnstest.StubSOARname,
+			Serial:  &serial,
+			Refresh: &refresh,
+			Retry:   &retry,
+			Expire:  &expire,
+			Minimum: &minimum,
+		}},
+		ElapsedMs: 1.2,
+	}
+	got := FormatResult(rep, false)
+	if !strings.Contains(got, "SOA:\n  "+dnstest.StubSOAValue) {
+		t.Fatalf("SOA 分组一行：%q", got)
+	}
+	if FormatResult(rep, true) != dnstest.StubSOAValue {
+		t.Fatalf("quiet SOA：%q", FormatResult(rep, true))
 	}
 }
 

@@ -152,6 +152,7 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core
 		LookupNS:    lookups.NS,
 		LookupCNAME: lookups.CNAME,
 		LookupAddr:  lookups.Addr,
+		LookupSOA:   lookups.SOA,
 		Exchange:    lookups.Exchange,
 	})
 	if outcome.ExitCode == core.ExitInterrupted {
@@ -170,7 +171,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SortFlags = false
 
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "5s", "单次查找墙钟（必须 > 0）")
-	fs.StringVar(&opts.Type, "type", "A,AAAA", "查询类型（A、AAAA、MX、TXT、NS、CNAME、PTR；默认 A,AAAA）")
+	fs.StringVar(&opts.Type, "type", "A,AAAA", "查询类型（A、AAAA、MX、TXT、NS、CNAME、PTR、SOA；默认 A,AAAA）")
 	fs.StringVar(&opts.Server, "server", "", "指定 DNS 服务器（host 或 IP，默认端口 53）")
 	fs.BoolVar(&opts.CompareSystem, "compare-system", false, "比较系统解析器与 --server 的 RDATA 集合（必须同时给 --server）")
 	fs.BoolVar(&opts.ShowCNAME, "cname", false, "查询 A/AAAA 时列出 --server Answer 中的 CNAME 链（缺省关）")

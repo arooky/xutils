@@ -185,3 +185,51 @@ func TestLookupServerPTR(t *testing.T) {
 		t.Fatalf("桩 PTR --ttl：%+v", ttl)
 	}
 }
+
+func TestLookupServerSOA(t *testing.T) {
+	addr := dnstest.Start(t)
+	out := Lookup(context.Background(), Options{
+		Name:    "dnsx-stub.test",
+		Types:   []string{"SOA"},
+		Timeout: time.Second,
+		Server:  addr,
+	})
+	if out.ExitCode != ExitOK || out.Report == nil {
+		t.Fatalf("桩 SOA：%+v", out)
+	}
+	if len(out.Report.Records) != 1 {
+		t.Fatalf("桩 SOA records：%+v", out.Report.Records)
+	}
+	rec := out.Report.Records[0]
+	if rec.Type != "SOA" || rec.Value != dnstest.StubSOAValue {
+		t.Fatalf("桩 SOA value：%+v", rec)
+	}
+	if rec.MName != dnstest.StubSOAMname || rec.RName != dnstest.StubSOARname {
+		t.Fatalf("桩 SOA 名字：%+v", rec)
+	}
+	if rec.Serial == nil || *rec.Serial != dnstest.StubSOASerial {
+		t.Fatalf("桩 SOA serial：%+v", rec)
+	}
+	if rec.Refresh == nil || *rec.Refresh != dnstest.StubSOARefresh || rec.Retry == nil || *rec.Retry != dnstest.StubSOARetry {
+		t.Fatalf("桩 SOA refresh/retry：%+v", rec)
+	}
+	if rec.Expire == nil || *rec.Expire != dnstest.StubSOAExpire || rec.Minimum == nil || *rec.Minimum != dnstest.StubSOAMinimum {
+		t.Fatalf("桩 SOA expire/minimum：%+v", rec)
+	}
+	if rec.TTL != nil {
+		t.Fatalf("未开 --ttl 不得有 ttl：%+v", rec)
+	}
+	ttl := Lookup(context.Background(), Options{
+		Name:    "dnsx-stub.test",
+		Types:   []string{"SOA"},
+		Timeout: time.Second,
+		Server:  addr,
+		ShowTTL: true,
+	})
+	if ttl.ExitCode != ExitOK || len(ttl.Report.Records) != 1 || ttl.Report.Records[0].TTL == nil || *ttl.Report.Records[0].TTL != dnstest.StubTTL {
+		t.Fatalf("桩 SOA --ttl：%+v", ttl)
+	}
+	if ttl.Report.Records[0].Serial == nil || *ttl.Report.Records[0].Serial != dnstest.StubSOASerial {
+		t.Fatalf("桩 SOA --ttl 仍保留权威字段：%+v", ttl.Report.Records[0])
+	}
+}

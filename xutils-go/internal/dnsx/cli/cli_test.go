@@ -53,13 +53,14 @@ func TestHelpAndVersion(t *testing.T) {
 		"dnsx --server 127.0.0.1 --ttl localhost",
 		"dnsx --ttl localhost",
 		"dnsx --type PTR 127.0.0.1",
+		"dnsx --type SOA localhost",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.8.0" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.9.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -77,10 +78,12 @@ func TestUsageErrors(t *testing.T) {
 		{"zero timeout", []string{"--timeout", "0s", "localhost"}, core.ExitUsage, core.CodeUsageError},
 		{"neg timeout", []string{"--timeout", "-1s", "localhost"}, core.ExitUsage, core.CodeUsageError},
 		{"bad duration", []string{"--timeout", "xyz", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
-		{"bad type", []string{"--type", "SOA", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"bad type", []string{"--type", "ANY", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"mixed type", []string{"--type", "A,MX", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"mixed cname", []string{"--type", "A,CNAME", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"mixed ptr", []string{"--type", "A,PTR", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"mixed soa", []string{"--type", "A,SOA", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"soa with mx", []string{"--type", "MX,SOA", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"url name", []string{"http://example.com"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"space name", []string{"foo bar"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad server", []string{"--server", "bad server", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
@@ -145,7 +148,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.8.0" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.9.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -258,7 +261,7 @@ func TestCompareJSONMatchAndMismatch(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
-	if env.Version != "0.8.0" || env.Result.Server != addr {
+	if env.Version != "0.9.0" || env.Result.Server != addr {
 		t.Fatalf("header/server=%+v", env)
 	}
 
@@ -392,7 +395,7 @@ func TestRepeatJSONMatchAndMismatch(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Version != "0.8.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+	if !env.OK || env.Version != "0.9.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
 	if len(env.Result.Attempts) != 2 {
@@ -505,5 +508,30 @@ func TestJSONTTLWithoutServer(t *testing.T) {
 	}
 	if !strings.Contains(out, `"usage_error"`) {
 		t.Fatalf("应 usage_error：%s", out)
+	}
+}
+
+func TestJSONSOAStub(t *testing.T) {
+	addr := dnstest.Start(t)
+	out, _, exit := runCLI("--json", "--type", "SOA", "--server", addr, "dnsx-stub.test")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Version != "0.9.0" || env.Result == nil || len(env.Result.Records) != 1 {
+		t.Fatalf("%+v", env)
+	}
+	rec := env.Result.Records[0]
+	if rec.Type != "SOA" || rec.Value != dnstest.StubSOAValue || rec.MName != dnstest.StubSOAMname {
+		t.Fatalf("SOA record：%+v", rec)
+	}
+	if rec.Serial == nil || *rec.Serial != dnstest.StubSOASerial {
+		t.Fatalf("serial：%+v", rec)
+	}
+	if strings.Contains(out, `"ttl"`) {
+		t.Fatalf("未开 --ttl 不得出现 ttl：%s", out)
 	}
 }

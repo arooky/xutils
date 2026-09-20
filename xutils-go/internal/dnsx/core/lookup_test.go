@@ -321,8 +321,80 @@ func TestLookupIPLiteralNotAutoPTR(t *testing.T) {
 			t.Fatal("默认 A/AAAA 不得走 LookupAddr")
 			return nil, nil
 		},
+		LookupSOA: func(context.Context, string) ([]SOAData, error) {
+			t.Fatal("默认 A/AAAA 不得走 LookupSOA")
+			return nil, nil
+		},
 	})
 	if out.ExitCode != ExitOK || len(out.Report.Records) != 1 || out.Report.Records[0].Type != "A" || out.Report.Records[0].Value != "127.0.0.1" {
 		t.Fatalf("IP 字面量默认仍为 A：%+v", out)
+	}
+}
+
+func TestLookupInjectedSOA(t *testing.T) {
+	t.Parallel()
+	want := SOAData{
+		MName:   "ns.example.",
+		RName:   "hostmaster.example.",
+		Serial:  2026010101,
+		Refresh: 3600,
+		Retry:   600,
+		Expire:  86400,
+		Minimum: 300,
+	}
+	out := Lookup(context.Background(), Options{
+		Name:    "example.",
+		Types:   []string{"SOA"},
+		Timeout: time.Second,
+		LookupSOA: func(_ context.Context, name string) ([]SOAData, error) {
+			if name != "example." {
+				t.Fatalf("LookupSOA 应得查询名，得到 %q", name)
+			}
+			return []SOAData{want}, nil
+		},
+		Lookup: func(context.Context, string, string) ([]net.IP, error) {
+			t.Fatal("SOA 不得走 LookupIP")
+			return nil, nil
+		},
+	})
+	if out.ExitCode != ExitOK || len(out.Report.Records) != 1 {
+		t.Fatalf("SOA：%+v", out)
+	}
+	rec := out.Report.Records[0]
+	if rec.Type != "SOA" || rec.MName != want.MName || rec.RName != want.RName {
+		t.Fatalf("SOA 名字字段：%+v", rec)
+	}
+	if rec.Serial == nil || *rec.Serial != want.Serial || rec.Refresh == nil || *rec.Refresh != want.Refresh {
+		t.Fatalf("SOA serial/refresh：%+v", rec)
+	}
+	if rec.Retry == nil || *rec.Retry != want.Retry || rec.Expire == nil || *rec.Expire != want.Expire || rec.Minimum == nil || *rec.Minimum != want.Minimum {
+		t.Fatalf("SOA retry/expire/minimum：%+v", rec)
+	}
+	if rec.Value != FormatSOAValue(want) {
+		t.Fatalf("SOA value=%q", rec.Value)
+	}
+
+	empty := Lookup(context.Background(), Options{
+		Name:    "nodata.example.",
+		Types:   []string{"SOA"},
+		Timeout: time.Second,
+		LookupSOA: func(context.Context, string) ([]SOAData, error) {
+			return nil, nil
+		},
+	})
+	if empty.ExitCode != ExitNo || empty.Err == nil || empty.Err.Code != CodeNoRecords {
+		t.Fatalf("SOA NODATA：%+v", empty)
+	}
+
+	nx := Lookup(context.Background(), Options{
+		Name:    "nx.example.",
+		Types:   []string{"SOA"},
+		Timeout: time.Second,
+		LookupSOA: func(context.Context, string) ([]SOAData, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "nx.example.", IsNotFound: true}
+		},
+	})
+	if nx.ExitCode != ExitNotFound || nx.Err == nil || nx.Err.Code != CodeNotFound {
+		t.Fatalf("SOA NXDOMAIN：%+v", nx)
 	}
 }

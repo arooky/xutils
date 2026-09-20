@@ -12,7 +12,7 @@ import (
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
-// TestExampleContract 覆盖 --help 十六条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 十七条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具；--server / --compare-system 成功路径用自建桩或注入。不把公网当门禁。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_localhost", func(t *testing.T) {
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.8.0" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.9.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -403,6 +403,79 @@ func TestExampleContract(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("example17_type_soa", func(t *testing.T) {
+		out, _, exit := runCLI("--type", "SOA", "localhost")
+		switch exit {
+		case core.ExitOK:
+			if !strings.Contains(out, "SOA:") {
+				t.Errorf("有 SOA 时应有分组：%q", out)
+			}
+			if hasRecordGroup(out, "A") || hasRecordGroup(out, "AAAA") {
+				t.Errorf("--type SOA 不应含 A/AAAA：%q", out)
+			}
+		case core.ExitNo, core.ExitNotFound:
+			// 本机 localhost 无 SOA 或被当成 NXDOMAIN；不把公网当门禁
+		default:
+			t.Skipf("本机 --type SOA localhost 得到 %d，注入用例仍锁死", exit)
+		}
+		addr := dnstest.Start(t)
+		jout, errb, jexit := runCLI("--json", "--type", "SOA", "--server", addr, "dnsx-stub.test")
+		if jexit != core.ExitOK {
+			t.Fatalf("桩 --type SOA 应 0，得到 %d out=%q err=%q", jexit, jout, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(jout), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Result.Name != "dnsx-stub.test" {
+			t.Fatalf("envelope=%+v", env)
+		}
+		if len(env.Result.Records) != 1 {
+			t.Fatalf("records=%+v", env.Result.Records)
+		}
+		rec := env.Result.Records[0]
+		if rec.Type != "SOA" || rec.Value != dnstest.StubSOAValue {
+			t.Fatalf("SOA value：%+v", rec)
+		}
+		if rec.MName != dnstest.StubSOAMname || rec.RName != dnstest.StubSOARname {
+			t.Fatalf("SOA 名字：%+v", rec)
+		}
+		if rec.Serial == nil || *rec.Serial != dnstest.StubSOASerial || rec.Refresh == nil || *rec.Refresh != dnstest.StubSOARefresh {
+			t.Fatalf("SOA serial/refresh：%+v", rec)
+		}
+		if rec.Retry == nil || *rec.Retry != dnstest.StubSOARetry || rec.Expire == nil || *rec.Expire != dnstest.StubSOAExpire || rec.Minimum == nil || *rec.Minimum != dnstest.StubSOAMinimum {
+			t.Fatalf("SOA retry/expire/minimum：%+v", rec)
+		}
+		if rec.TTL != nil {
+			t.Fatalf("未开 --ttl 不得有 ttl：%+v", rec)
+		}
+		human, _, hexit := runCLI("--type", "SOA", "--server", addr, "dnsx-stub.test")
+		if hexit != core.ExitOK {
+			t.Fatalf("人类轨 SOA 应 0，得到 %d", hexit)
+		}
+		if !strings.Contains(human, "SOA:\n  "+dnstest.StubSOAValue) {
+			t.Fatalf("人类轨应一行权威 RDATA：%q", human)
+		}
+		quiet, _, qexit := runCLI("-q", "--type", "SOA", "--server", addr, "dnsx-stub.test")
+		if qexit != core.ExitOK || strings.TrimSpace(quiet) != dnstest.StubSOAValue {
+			t.Fatalf("-q 只打 value：exit=%d out=%q", qexit, quiet)
+		}
+		ttlOut, _, texit := runCLI("--json", "--type", "SOA", "--server", addr, "--ttl", "dnsx-stub.test")
+		if texit != core.ExitOK {
+			t.Fatalf("桩 SOA --ttl 应 0，得到 %d", texit)
+		}
+		if !strings.Contains(ttlOut, `"ttl"`) {
+			t.Fatalf("开 --ttl 原始 JSON 应含 ttl：%s", ttlOut)
+		}
+		var ttlEnv output.Envelope
+		if err := json.Unmarshal([]byte(ttlOut), &ttlEnv); err != nil {
+			t.Fatal(err)
+		}
+		if ttlEnv.Result == nil || len(ttlEnv.Result.Records) != 1 || ttlEnv.Result.Records[0].TTL == nil || *ttlEnv.Result.Records[0].TTL != dnstest.StubTTL {
+			t.Fatalf("SOA ttl：%+v", ttlEnv.Result)
+		}
+	})
 }
 
 func hasLoopbackLine(out string) bool {
@@ -410,6 +483,16 @@ func hasLoopbackLine(out string) bool {
 		s := strings.TrimSpace(line)
 		ip := net.ParseIP(s)
 		if ip != nil && ip.IsLoopback() {
+			return true
+		}
+	}
+	return false
+}
+
+func hasRecordGroup(out, name string) bool {
+	want := name + ":"
+	for _, line := range strings.Split(out, "\n") {
+		if strings.TrimSpace(line) == want {
 			return true
 		}
 	}

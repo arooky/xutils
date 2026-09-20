@@ -30,6 +30,9 @@ type LookupCNAMEFunc func(ctx context.Context, name string) (string, error)
 // LookupAddrFunc 可注入的 PTR 反向查找（系统通道；addr 为 IP 字面量）。
 type LookupAddrFunc func(ctx context.Context, addr string) ([]string, error)
 
+// LookupSOAFunc 可注入的 SOA 查找（系统通道）。Go 标准库无 LookupSOA。
+type LookupSOAFunc func(ctx context.Context, name string) ([]SOAData, error)
+
 // Lookups 把可注入的系统解析器入口收在一处；零值字段走 DefaultResolver。
 type Lookups struct {
 	IP       LookupFunc
@@ -38,6 +41,7 @@ type Lookups struct {
 	NS       LookupNSFunc
 	CNAME    LookupCNAMEFunc
 	Addr     LookupAddrFunc
+	SOA      LookupSOAFunc
 	Exchange ExchangeFunc
 }
 
@@ -58,6 +62,7 @@ type Options struct {
 	LookupNS    LookupNSFunc
 	LookupCNAME LookupCNAMEFunc
 	LookupAddr  LookupAddrFunc
+	LookupSOA   LookupSOAFunc
 	// Exchange 可注入 --server 报文通道；nil 时用 miekg/dns。
 	Exchange ExchangeFunc
 }
@@ -232,6 +237,16 @@ func lookupRecords(ctx context.Context, opts Options, types []string) ([]Record,
 				return nil, err
 			}
 			return classifyPTR(names), nil
+		case "SOA":
+			fn := opts.LookupSOA
+			if fn == nil {
+				fn = defaultLookupSOA
+			}
+			items, err := fn(ctx, opts.Name)
+			if err != nil {
+				return nil, err
+			}
+			return classifySOA(items), nil
 		}
 	}
 	lookup := opts.Lookup

@@ -55,6 +55,12 @@ func lookupViaServer(ctx context.Context, opts Options, types []string) ([]Recor
 				return nil, nil, err
 			}
 			return ptrRecordsFromRR(rrs, withTTL), nil, nil
+		case "SOA":
+			rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeSOA)
+			if err != nil {
+				return nil, nil, err
+			}
+			return soaRecordsFromRR(rrs, withTTL), nil, nil
 		}
 	}
 
