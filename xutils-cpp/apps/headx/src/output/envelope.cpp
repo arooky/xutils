@@ -112,6 +112,17 @@ nlohmann::json file_json(const FileReport& f) {
     } else {
         j["elf"] = nullptr;
     }
+    if (f.macho) {
+        nlohmann::json m = {{"fat", f.macho->fat},
+                            {"bits", opt_str(f.macho->bits)},
+                            {"endian", f.macho->endian},
+                            {"cpu", opt_str(f.macho->cpu)},
+                            {"filetype", opt_str(f.macho->filetype)},
+                            {"nfat_arch", opt_u32(f.macho->nfat_arch)}};
+        j["macho"] = std::move(m);
+    } else {
+        j["macho"] = nullptr;
+    }
     if (f.png) {
         nlohmann::json p = {{"width", opt_u32(f.png->width)},
                             {"height", opt_u32(f.png->height)},
@@ -236,6 +247,26 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
         kv(out, "Endian", f.elf->endian);
         kv(out, "Type", f.elf->type);
         kv(out, "Machine", f.elf->machine);
+    }
+    if (f.macho) {
+        if (f.macho->fat) {
+            kv(out, "Fat", "true");
+            kv(out, "Endian", f.macho->endian);
+            if (f.macho->nfat_arch) {
+                kv(out, "Arches", std::to_string(*f.macho->nfat_arch));
+            }
+        } else {
+            if (f.macho->bits) {
+                kv(out, "Bits", *f.macho->bits);
+            }
+            kv(out, "Endian", f.macho->endian);
+            if (f.macho->cpu) {
+                kv(out, "Cpu", *f.macho->cpu);
+            }
+            if (f.macho->filetype) {
+                kv(out, "Filetype", *f.macho->filetype);
+            }
+        }
     }
     if (f.png) {
         if (f.png->width && f.png->height) {

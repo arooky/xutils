@@ -33,6 +33,15 @@ struct ElfDetail {
     std::string machine;
 };
 
+struct MachoDetail {
+    bool fat = false;
+    std::optional<std::string> bits;
+    std::string endian;
+    std::optional<std::string> cpu;
+    std::optional<std::string> filetype;
+    std::optional<std::uint32_t> nfat_arch;
+};
+
 struct PngChunk {
     std::string type;
     std::uint32_t length = 0;
@@ -86,6 +95,7 @@ struct FileReport {
     std::optional<ErrorInfo> error;
     std::optional<PeDetail> pe;
     std::optional<ElfDetail> elf;
+    std::optional<MachoDetail> macho;
     std::optional<PngDetail> png;
     std::optional<JpegDetail> jpeg;
     std::optional<GifDetail> gif;

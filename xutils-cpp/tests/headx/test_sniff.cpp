@@ -152,3 +152,149 @@ TEST_CASE("PDF 版本") {
     REQUIRE(r.pdf);
     CHECK(r.pdf->pdf_version == "1.7");
 }
+
+std::vector<unsigned char> macho_thin(bool little, bool bits64, std::uint32_t cpu, std::uint32_t ft) {
+    std::vector<unsigned char> b(16, 0);
+    if (little && !bits64) {
+        b[0] = 0xce;
+        b[1] = 0xfa;
+        b[2] = 0xed;
+        b[3] = 0xfe;
+    } else if (!little && !bits64) {
+        b[0] = 0xfe;
+        b[1] = 0xed;
+        b[2] = 0xfa;
+        b[3] = 0xce;
+    } else if (little && bits64) {
+        b[0] = 0xcf;
+        b[1] = 0xfa;
+        b[2] = 0xed;
+        b[3] = 0xfe;
+    } else {
+        b[0] = 0xfe;
+        b[1] = 0xed;
+        b[2] = 0xfa;
+        b[3] = 0xcf;
+    }
+    auto put = [&](std::size_t off, std::uint32_t v) {
+        if (little) {
+            b[off] = static_cast<unsigned char>(v);
+            b[off + 1] = static_cast<unsigned char>(v >> 8);
+            b[off + 2] = static_cast<unsigned char>(v >> 16);
+            b[off + 3] = static_cast<unsigned char>(v >> 24);
+        } else {
+            b[off] = static_cast<unsigned char>(v >> 24);
+            b[off + 1] = static_cast<unsigned char>(v >> 16);
+            b[off + 2] = static_cast<unsigned char>(v >> 8);
+            b[off + 3] = static_cast<unsigned char>(v);
+        }
+    };
+    put(4, cpu);
+    put(12, ft);
+    return b;
+}
+
+TEST_CASE("Mach-O thin 32/64 LE/BE") {
+    const auto t32le = sniff(macho_thin(true, false, 7, 1));
+    CHECK(t32le.kind == "macho");
+    REQUIRE(t32le.macho);
+    CHECK(t32le.macho->fat == false);
+    CHECK(t32le.macho->bits == "32");
+    CHECK(t32le.macho->endian == "le");
+    CHECK(t32le.macho->cpu == "i386");
+    CHECK(t32le.macho->filetype == "object");
+    CHECK_FALSE(t32le.macho->nfat_arch);
+
+    const auto t32be = sniff(macho_thin(false, false, 7, 2));
+    CHECK(t32be.kind == "macho");
+    REQUIRE(t32be.macho);
+    CHECK(t32be.macho->bits == "32");
+    CHECK(t32be.macho->endian == "be");
+    CHECK(t32be.macho->cpu == "i386");
+    CHECK(t32be.macho->filetype == "execute");
+
+    const auto t64le = sniff(macho_thin(true, true, 0x0100000c, 2));
+    CHECK(t64le.kind == "macho");
+    REQUIRE(t64le.macho);
+    CHECK(t64le.macho->fat == false);
+    CHECK(t64le.macho->bits == "64");
+    CHECK(t64le.macho->endian == "le");
+    CHECK(t64le.macho->cpu == "arm64");
+    CHECK(t64le.macho->filetype == "execute");
+    CHECK_FALSE(t64le.macho->nfat_arch);
+
+    const auto t64be = sniff(macho_thin(false, true, 0x01000007, 6));
+    CHECK(t64be.kind == "macho");
+    REQUIRE(t64be.macho);
+    CHECK(t64be.macho->bits == "64");
+    CHECK(t64be.macho->endian == "be");
+    CHECK(t64be.macho->cpu == "x86_64");
+    CHECK(t64be.macho->filetype == "dylib");
+}
+
+TEST_CASE("Mach-O fat 32/64 LE/BE 与 nfat_arch 边界") {
+    auto fat = [](unsigned char a, unsigned char b, unsigned char c, unsigned char d, bool little,
+                  std::uint32_t n) {
+        std::vector<unsigned char> buf = {a, b, c, d, 0, 0, 0, 0};
+        if (little) {
+            buf[4] = static_cast<unsigned char>(n);
+            buf[5] = static_cast<unsigned char>(n >> 8);
+            buf[6] = static_cast<unsigned char>(n >> 16);
+            buf[7] = static_cast<unsigned char>(n >> 24);
+        } else {
+            buf[4] = static_cast<unsigned char>(n >> 24);
+            buf[5] = static_cast<unsigned char>(n >> 16);
+            buf[6] = static_cast<unsigned char>(n >> 8);
+            buf[7] = static_cast<unsigned char>(n);
+        }
+        return sniff(buf);
+    };
+
+    const auto f32be = fat(0xca, 0xfe, 0xba, 0xbe, false, 2);
+    CHECK(f32be.kind == "macho");
+    REQUIRE(f32be.macho);
+    CHECK(f32be.macho->fat == true);
+    CHECK(f32be.macho->bits == "32");
+    CHECK(f32be.macho->endian == "be");
+    CHECK_FALSE(f32be.macho->cpu);
+    CHECK_FALSE(f32be.macho->filetype);
+    CHECK(f32be.macho->nfat_arch == 2);
+
+    const auto f32le = fat(0xbe, 0xba, 0xfe, 0xca, true, 1);
+    CHECK(f32le.kind == "macho");
+    REQUIRE(f32le.macho);
+    CHECK(f32le.macho->endian == "le");
+    CHECK(f32le.macho->nfat_arch == 1);
+
+    const auto f64be = fat(0xca, 0xfe, 0xba, 0xbf, false, 0);
+    CHECK(f64be.kind == "macho");
+    REQUIRE(f64be.macho);
+    CHECK(f64be.macho->bits == "64");
+    CHECK(f64be.macho->nfat_arch == 0);
+
+    const auto f64le = fat(0xbf, 0xba, 0xfe, 0xca, true, 32);
+    CHECK(f64le.kind == "macho");
+    REQUIRE(f64le.macho);
+    CHECK(f64le.macho->endian == "le");
+    CHECK(f64le.macho->nfat_arch == 32);
+
+    const auto over = fat(0xca, 0xfe, 0xba, 0xbe, false, 33);
+    CHECK(over.kind != "macho");
+}
+
+TEST_CASE("Java CAFEBABE major 52 不是 macho") {
+    std::vector<unsigned char> java = {0xca, 0xfe, 0xba, 0xbe, 0x00, 0x00, 0x00, 0x34, 0x00, 0x00};
+    const auto r = sniff(java);
+    CHECK(r.kind != "macho");
+}
+
+TEST_CASE("Mach-O thin 仅 4 字节魔数") {
+    const auto r = sniff(bytes({0xce, 0xfa, 0xed, 0xfe}));
+    CHECK(r.kind == "macho");
+    REQUIRE(r.macho);
+    CHECK(r.macho->fat == false);
+    CHECK(r.macho->bits == "32");
+    CHECK(r.macho->endian == "le");
+    CHECK_FALSE(r.macho->cpu);
+    CHECK_FALSE(r.macho->filetype);
+}

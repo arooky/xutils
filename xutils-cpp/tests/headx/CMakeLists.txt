@@ -10,7 +10,7 @@ target_link_libraries(headx_tests PRIVATE headx_core headx_output doctest::docte
 file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." HEADX_REPO_ROOT)
 target_compile_definitions(headx_tests PRIVATE
   HEADX_EXECUTABLE="$<TARGET_FILE:headx>"
-  HEADX_VERSION="0.4.0"
+  HEADX_VERSION="0.5.0"
   HEADX_REPO_ROOT="${HEADX_REPO_ROOT}"
 )
 add_dependencies(headx_tests headx)

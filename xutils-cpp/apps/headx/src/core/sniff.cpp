@@ -75,6 +75,15 @@ std::string hex_u16(std::uint16_t v) {
     return s;
 }
 
+std::string hex_u32(std::uint32_t v) {
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string s = "0x";
+    for (int i = 28; i >= 0; i -= 4) {
+        s.push_back(kDigits[(v >> i) & 0xf]);
+    }
+    return s;
+}
+
 std::string pe_machine_name(std::uint16_t m) {
     switch (m) {
         case 0x014c:
@@ -119,6 +128,126 @@ std::string elf_type_name(std::uint16_t t) {
         default:
             return hex_u16(t);
     }
+}
+
+std::string macho_cpu_name(std::uint32_t cpu) {
+    switch (cpu) {
+        case 7:
+            return "i386";
+        case 0x01000007:
+            return "x86_64";
+        case 12:
+            return "arm";
+        case 0x0100000c:
+            return "arm64";
+        case 18:
+            return "ppc";
+        case 0x01000012:
+            return "ppc64";
+        default:
+            return hex_u32(cpu);
+    }
+}
+
+std::string macho_filetype_name(std::uint32_t ft) {
+    switch (ft) {
+        case 1:
+            return "object";
+        case 2:
+            return "execute";
+        case 3:
+            return "fvmlib";
+        case 4:
+            return "core";
+        case 5:
+            return "preload";
+        case 6:
+            return "dylib";
+        case 7:
+            return "dylinker";
+        case 8:
+            return "bundle";
+        case 9:
+            return "dylib_stub";
+        case 10:
+            return "dsym";
+        case 11:
+            return "kext";
+        case 12:
+            return "fileset";
+        default:
+            return hex_u32(ft);
+    }
+}
+
+bool magic4(std::span<const unsigned char> b, unsigned char a, unsigned char c, unsigned char d, unsigned char e) {
+    return b.size() >= 4 && b[0] == a && b[1] == c && b[2] == d && b[3] == e;
+}
+
+std::optional<output::MachoDetail> try_macho_from_prefix(std::span<const unsigned char> b) {
+    if (b.size() < 4) {
+        return std::nullopt;
+    }
+
+    bool fat = false;
+    bool little = false;
+    bool bits64 = false;
+    if (magic4(b, 0xce, 0xfa, 0xed, 0xfe)) {
+        little = true;
+        bits64 = false;
+    } else if (magic4(b, 0xfe, 0xed, 0xfa, 0xce)) {
+        little = false;
+        bits64 = false;
+    } else if (magic4(b, 0xcf, 0xfa, 0xed, 0xfe)) {
+        little = true;
+        bits64 = true;
+    } else if (magic4(b, 0xfe, 0xed, 0xfa, 0xcf)) {
+        little = false;
+        bits64 = true;
+    } else if (magic4(b, 0xca, 0xfe, 0xba, 0xbe)) {
+        fat = true;
+        little = false;
+        bits64 = false;
+    } else if (magic4(b, 0xbe, 0xba, 0xfe, 0xca)) {
+        fat = true;
+        little = true;
+        bits64 = false;
+    } else if (magic4(b, 0xca, 0xfe, 0xba, 0xbf)) {
+        fat = true;
+        little = false;
+        bits64 = true;
+    } else if (magic4(b, 0xbf, 0xba, 0xfe, 0xca)) {
+        fat = true;
+        little = true;
+        bits64 = true;
+    } else {
+        return std::nullopt;
+    }
+
+    output::MachoDetail m;
+    m.fat = fat;
+    m.bits = bits64 ? "64" : "32";
+    m.endian = little ? "le" : "be";
+
+    if (fat) {
+        if (b.size() < 8) {
+            return std::nullopt;
+        }
+        const std::uint32_t nfat = little ? le32(b, 4) : be32(b, 4);
+        if (nfat > 32) {
+            return std::nullopt;
+        }
+        m.nfat_arch = nfat;
+        return m;
+    }
+
+    if (b.size() >= 16) {
+        const std::uint32_t cpu = little ? le32(b, 4) : be32(b, 4);
+        const std::uint32_t ft = little ? le32(b, 12) : be32(b, 12);
+        m.cpu = macho_cpu_name(cpu);
+        m.filetype = macho_filetype_name(ft);
+    }
+    return m;
 }
 
 bool is_utf8_continuation(unsigned char c) {
@@ -397,6 +526,12 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
         elf.machine = elf_machine_name(mach);
         r.kind = "elf";
         r.elf = std::move(elf);
+        return r;
+    }
+
+    if (auto macho = try_macho_from_prefix(prefix)) {
+        r.kind = "macho";
+        r.macho = std::move(*macho);
         return r;
     }
 

@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef HEADX_VERSION
-#define HEADX_VERSION "0.4.0"
+#define HEADX_VERSION "0.5.0"
 #endif
 
 namespace headx {

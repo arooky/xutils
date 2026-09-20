@@ -2901,7 +2901,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.4\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.5\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -2969,6 +2969,26 @@ if ($needHeadx) {
     Invoke-Case -Name '--pe 用于非 PE 退出码 3' -Exe $Headx -Expect 3 `
         -CliArgs @('--pe', $headxReadme) `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason
+
+    # 最小 thin Mach-O 64 LE：magic + arm64 cputype + filetype=execute
+    $headxMacho = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v05-smoke-macho.bin'
+    $machoBytes = [byte[]]@(
+        0xCF, 0xFA, 0xED, 0xFE,
+        0x0C, 0x00, 0x00, 0x01,
+        0x00, 0x00, 0x00, 0x00,
+        0x02, 0x00, 0x00, 0x00
+    )
+    [System.IO.File]::WriteAllBytes($headxMacho, $machoBytes)
+    Invoke-Case -Name '合成 Mach-O kind=macho' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxMacho) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'macho' -and
+                $o.result.files[0].macho.fat -eq $false -and
+                $o.result.files[0].macho.cpu -eq 'arm64' -and
+                $o.result.files[0].macho.filetype -eq 'execute'
+        }
 }
 
 # ---------------------------------------------------------------- encx 用例
