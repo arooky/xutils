@@ -2221,12 +2221,12 @@ if ($needRecentx) {
     Invoke-Case -Name '--version 输出' -Exe $Recentx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.4.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Recentx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' -and $r.StdOut -match 'recentx --max-depth 1 samples/fixtures/tree' -and $r.StdOut -match 'recentx --exclude build samples/fixtures/tree' -and $r.StdOut -match 'recentx --group samples/fixtures/tree' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' -and $r.StdOut -match 'recentx --max-depth 1 samples/fixtures/tree' -and $r.StdOut -match 'recentx --exclude build samples/fixtures/tree' -and $r.StdOut -match 'recentx --group samples/fixtures/tree' -and $r.StdOut -match 'recentx --time atime samples/fixtures/tree' }
 
     Invoke-Case -Name 'tree 夹具列出文件' -Exe $Recentx -Expect 0 `
         -CliArgs @($Tree) `
@@ -2239,10 +2239,11 @@ if ($needRecentx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'recentx' -and $o.command -eq 'recentx' -and
-                $o.version -eq '0.3.0' -and $null -eq $o.error -and
+                $o.version -eq '0.4.0' -and $null -eq $o.error -and
                 $o.result.top -eq 3 -and @($o.result.files).Count -le 3 -and
                 $o.result.count -eq @($o.result.files).Count -and
-                $o.result.group -eq $false -and $null -eq $o.result.groups
+                $o.result.group -eq $false -and $null -eq $o.result.groups -and
+                $o.result.time_field -eq 'mtime'
         }
 
     Invoke-Case -Name '--max-depth 1 不含深层文件' -Exe $Recentx -Expect 0 `
@@ -2263,6 +2264,71 @@ if ($needRecentx) {
     Invoke-Case -Name '缺失路径退出 4' -Exe $Recentx -Expect 4 `
         -CliArgs @('no-such-recentx-path') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason
+
+    $mtimeEqName = '--time mtime 与缺省一致'
+    $mtimeEqCmd = 'recentx --time mtime <tree>'
+    if (-not $Recentx -or -not (Test-Path -LiteralPath $Recentx)) {
+        $script:Results.Add([pscustomobject]@{
+            Name = $mtimeEqName; Command = $mtimeEqCmd; Expected = '0'
+            Actual = '-'; Status = 'SKIP'; Summary = ''
+            Note = $RecentxSkipReason; StdOut = ''; StdErr = ''
+        })
+    }
+    else {
+        $defOut = @(& $Recentx $Tree 2>$script:StdErrFile)
+        $defCode = $LASTEXITCODE
+        $mtimeOut = @(& $Recentx --time mtime $Tree 2>$script:StdErrFile)
+        $mtimeCode = $LASTEXITCODE
+        $defText = ($defOut -join "`n")
+        $mtimeText = ($mtimeOut -join "`n")
+        $ok = ($defCode -eq 0 -and $mtimeCode -eq 0 -and $defText -eq $mtimeText)
+        $script:Results.Add([pscustomobject]@{
+            Name = $mtimeEqName; Command = $mtimeEqCmd; Expected = '0'
+            Actual = "$defCode/$mtimeCode"; Status = $(if ($ok) { 'PASS' } else { 'FAIL' }); Summary = ''
+            Note = $(if ($ok) { '' } else { '缺省 stdout 与 --time mtime 不一致' })
+            StdOut = $mtimeText; StdErr = ''
+        })
+    }
+
+    $atimeDir = Join-Path ([System.IO.Path]::GetTempPath()) ('recentx-atime-' + [guid]::NewGuid().ToString('N'))
+    $atimeReady = $false
+    try {
+        New-Item -ItemType Directory -Path $atimeDir -Force | Out-Null
+        $oldA = Join-Path $atimeDir 'old-atime.txt'
+        $newA = Join-Path $atimeDir 'new-atime.txt'
+        Set-Content -LiteralPath $oldA -Value 'old' -Encoding utf8NoBOM
+        Set-Content -LiteralPath $newA -Value 'new' -Encoding utf8NoBOM
+        $now = [datetime]::UtcNow
+        [System.IO.File]::SetLastWriteTimeUtc($oldA, $now.AddSeconds(-2))
+        [System.IO.File]::SetLastAccessTimeUtc($oldA, $now.AddSeconds(-10))
+        [System.IO.File]::SetLastWriteTimeUtc($newA, $now.AddSeconds(-10))
+        [System.IO.File]::SetLastAccessTimeUtc($newA, $now.AddSeconds(-2))
+        $ra = [System.IO.File]::GetLastAccessTimeUtc($newA)
+        $rb = [System.IO.File]::GetLastAccessTimeUtc($oldA)
+        if ($ra -gt $rb.AddSeconds(2)) { $atimeReady = $true }
+    }
+    catch {
+        $atimeReady = $false
+    }
+    $atimeRequire = $Recentx
+    $atimeSkip = $RecentxSkipReason
+    if ($Recentx -and (Test-Path -LiteralPath $Recentx)) {
+        if ($atimeReady) {
+            $atimeRequire = $atimeDir
+            $atimeSkip = ''
+        }
+        else {
+            $atimeRequire = Join-Path $atimeDir 'atime-not-sticky'
+            $atimeSkip = '无法造出可区分的 atime（LastAccessTime 可能被策略关闭），用例跳过'
+        }
+    }
+    Invoke-Case -Name '--time atime 按访问时间排序' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--time', 'atime', $atimeDir) `
+        -RequiresPath $atimeRequire -SkipReason $atimeSkip `
+        -Validate { param($r)
+            $first = (($r.StdOut -split "`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
+            $first -match 'new-atime\.txt'
+        }
 }
 
 # ---------------------------------------------------------------- urlx 用例

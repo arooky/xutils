@@ -33,6 +33,8 @@ type Options struct {
 	HasMaxDepth bool
 	Exclude     []string
 	Group       bool
+	Time        string
+	HasTime     bool
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -99,6 +101,14 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		req.Exclude = opts.Exclude
 	}
 	req.Group = opts.Group
+	req.TimeField = core.TimeMtime
+	if opts.HasTime {
+		tf, terr := core.ParseTimeField(opts.Time)
+		if terr != nil {
+			return emitFatal(stdout, stderr, opts, terr, core.ExitUsage)
+		}
+		req.TimeField = tf
+	}
 
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
@@ -151,6 +161,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.IntVar(&opts.MaxDepth, "max-depth", 0, "最大相对深度（0=仅顶层文件；省略则不限制）")
 	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定）")
 	fs.BoolVar(&opts.Group, "group", false, "按父目录聚合已选出的文件")
+	fs.StringVar(&opts.Time, "time", core.TimeMtime, "选用时间戳：mtime（缺省）/ atime / ctime")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 
@@ -183,6 +194,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	opts.HasWithin = fs.Changed("within")
 	opts.HasTop = fs.Changed("top")
 	opts.HasMaxDepth = fs.Changed("max-depth")
+	opts.HasTime = fs.Changed("time")
 	return opts, fs.Args(), 0, false
 }
 

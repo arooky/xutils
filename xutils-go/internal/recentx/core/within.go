@@ -72,19 +72,33 @@ func ParseMaxDepth(n int) *Error {
 	return nil
 }
 
-// SelectRecent 按 now / within / top 过滤并排序。纯函数，零 I/O。
-func SelectRecent(files []FileEntry, now time.Time, within time.Duration, top int) []FileEntry {
+// ParseTimeField 解析 `--time`：只接受 mtime / atime / ctime。未知或空 → usage_error。纯函数，零 I/O。
+func ParseTimeField(s string) (string, *Error) {
+	raw := strings.TrimSpace(s)
+	switch raw {
+	case TimeMtime, TimeAtime, TimeCtime:
+		return raw, nil
+	default:
+		return "", &Error{Code: CodeUsageError, Message: fmt.Sprintf("%q: --time 须为 mtime、atime 或 ctime", s)}
+	}
+}
+
+// SelectRecent 按 now / within / top / 选用时间戳过滤并排序。纯函数，零 I/O。
+func SelectRecent(files []FileEntry, now time.Time, within time.Duration, top int, field string) []FileEntry {
+	if field == "" {
+		field = TimeMtime
+	}
 	out := make([]FileEntry, 0, len(files))
 	for _, f := range files {
 		if within > 0 {
-			age := now.Sub(f.Mtime)
+			age := now.Sub(f.TimeOf(field))
 			if age > within {
 				continue
 			}
 		}
 		out = append(out, f)
 	}
-	sortEntries(out)
+	sortEntries(out, field)
 	if top > 0 && len(out) > top {
 		out = out[:top]
 	}

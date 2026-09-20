@@ -64,7 +64,7 @@ func FormatResult(report *core.RecentReport, quiet bool) string {
 			b.WriteString(it.Path)
 			continue
 		}
-		b.WriteString(it.Stamp)
+		b.WriteString(displayStamp(it))
 		b.WriteByte('\t')
 		b.WriteString(it.Path)
 	}
@@ -89,12 +89,19 @@ func formatGrouped(report *core.RecentReport, quiet bool) string {
 				b.WriteString(name)
 				continue
 			}
-			b.WriteString(it.Stamp)
+			b.WriteString(displayStamp(it))
 			b.WriteByte('\t')
 			b.WriteString(name)
 		}
 	}
 	return b.String()
+}
+
+func displayStamp(it core.FileEntry) string {
+	if it.ChosenStamp != "" {
+		return it.ChosenStamp
+	}
+	return it.Stamp
 }
 
 // FormatError 带 recentx: 前缀的错误行。

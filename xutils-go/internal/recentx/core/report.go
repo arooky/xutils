@@ -10,9 +10,12 @@ import (
 
 const (
 	ToolName    = "recentx"
-	Version     = "0.3.0"
+	Version     = "0.4.0"
 	CommandName = "recentx"
 	MaxTop      = 10000
+	TimeMtime   = "mtime"
+	TimeAtime   = "atime"
+	TimeCtime   = "ctime"
 )
 
 const (
@@ -40,11 +43,28 @@ const (
 	CodeNotADirectory    = "not_a_directory"
 )
 
-// FileEntry 是一条按 mtime 选出的普通文件。Mtime 是 I/O 读到的原始时间。
+// FileEntry 是一条选出的普通文件。Mtime/Atime/Ctime 是 I/O 读到的原始时间。
 type FileEntry struct {
-	Path  string    `json:"path"`
-	Mtime time.Time `json:"-"`
-	Stamp string    `json:"mtime"`
+	Path        string    `json:"path"`
+	Mtime       time.Time `json:"-"`
+	Atime       time.Time `json:"-"`
+	Ctime       time.Time `json:"-"`
+	Stamp       string    `json:"mtime"`
+	AtimeStamp  string    `json:"atime,omitempty"`
+	CtimeStamp  string    `json:"ctime,omitempty"`
+	ChosenStamp string    `json:"-"`
+}
+
+// TimeOf 返回选用字段对应的原始时间；未知或空字段按 mtime。
+func (f FileEntry) TimeOf(field string) time.Time {
+	switch field {
+	case TimeAtime:
+		return f.Atime
+	case TimeCtime:
+		return f.Ctime
+	default:
+		return f.Mtime
+	}
 }
 
 // FileGroup 是 --group 时按立即父目录聚合的一块（设计文档 §2.2.3）。
@@ -67,9 +87,10 @@ type RecentReport struct {
 	Within   *string     `json:"within"`
 	Top      *int        `json:"top"`
 	MaxDepth *int        `json:"max_depth"`
-	Exclude  []string    `json:"exclude"`
-	Group    bool        `json:"group"`
-	Count    int         `json:"count"`
+	Exclude   []string    `json:"exclude"`
+	Group     bool        `json:"group"`
+	TimeField string      `json:"time_field"`
+	Count     int         `json:"count"`
 	Files    []FileEntry `json:"files"`
 	Groups   []FileGroup `json:"groups"`
 	Errors   []ScanError `json:"errors"`
@@ -104,6 +125,7 @@ type ScanRequest struct {
 	MaxDepth  *int
 	Exclude   []string
 	Group     bool
+	TimeField string
 	Now       time.Time
 }
 
@@ -114,9 +136,10 @@ func NewReport(root string, within *string, top *int, maxDepth *int, exclude []s
 		Within:   within,
 		Top:      top,
 		MaxDepth: maxDepth,
-		Exclude:  exclude,
-		Files:    []FileEntry{},
-		Errors:   []ScanError{},
+		Exclude:   exclude,
+		TimeField: TimeMtime,
+		Files:     []FileEntry{},
+		Errors:    []ScanError{},
 	}
 }
 

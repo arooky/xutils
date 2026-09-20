@@ -1,6 +1,7 @@
 package core
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -86,29 +87,81 @@ func TestSelectRecent(t *testing.T) {
 	tie1 := FileEntry{Path: "z.txt", Mtime: now.Add(-2 * time.Second)}
 	tie2 := FileEntry{Path: "m.txt", Mtime: now.Add(-2 * time.Second)}
 
-	got := SelectRecent([]FileEntry{c, a, b}, now, 0, 0)
+	got := SelectRecent([]FileEntry{c, a, b}, now, 0, 0, TimeMtime)
 	if len(got) != 3 || got[0].Path != "a.txt" || got[1].Path != "b.txt" || got[2].Path != "c.txt" {
 		t.Fatalf("全量降序：%+v", got)
 	}
 
-	got = SelectRecent([]FileEntry{c, a, b}, now, 4*time.Second, 0)
+	got = SelectRecent([]FileEntry{c, a, b}, now, 4*time.Second, 0, TimeMtime)
 	if len(got) != 2 || got[0].Path != "a.txt" || got[1].Path != "b.txt" {
 		t.Fatalf("within 丢掉过旧：%+v", got)
 	}
 
-	got = SelectRecent([]FileEntry{c, a, b}, now, 0, 1)
+	got = SelectRecent([]FileEntry{c, a, b}, now, 0, 1, TimeMtime)
 	if len(got) != 1 || got[0].Path != "a.txt" {
 		t.Fatalf("top 截最新：%+v", got)
 	}
 
-	got = SelectRecent([]FileEntry{tie1, tie2}, now, 0, 0)
+	got = SelectRecent([]FileEntry{tie1, tie2}, now, 0, 0, TimeMtime)
 	if len(got) != 2 || got[0].Path != "m.txt" || got[1].Path != "z.txt" {
 		t.Fatalf("mtime 相同按路径：%+v", got)
 	}
 
 	future := FileEntry{Path: "future.txt", Mtime: now.Add(time.Second)}
-	got = SelectRecent([]FileEntry{future, c}, now, time.Second, 0)
+	got = SelectRecent([]FileEntry{future, c}, now, time.Second, 0, TimeMtime)
 	if len(got) != 1 || got[0].Path != "future.txt" {
 		t.Fatalf("未来 mtime 应保留：%+v", got)
+	}
+}
+
+func TestParseTimeField(t *testing.T) {
+	for _, in := range []string{TimeMtime, TimeAtime, TimeCtime, " mtime "} {
+		got, err := ParseTimeField(in)
+		if err != nil {
+			t.Fatalf("ParseTimeField(%q) 应合法：%v", in, err)
+		}
+		if got != strings.TrimSpace(in) {
+			t.Fatalf("ParseTimeField(%q)=%q", in, got)
+		}
+	}
+	bads := []string{"", "  ", "MTIME", "birth", "btime", "nope", "atime,ctime"}
+	for _, in := range bads {
+		_, err := ParseTimeField(in)
+		if err == nil || err.Code != CodeUsageError {
+			t.Errorf("ParseTimeField(%q) 应 usage_error，得到 %v", in, err)
+		}
+	}
+}
+
+func TestSelectRecentByAtimeAndCtime(t *testing.T) {
+	now := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+	a := FileEntry{
+		Path:  "a.txt",
+		Mtime: now.Add(-time.Second),
+		Atime: now.Add(-10 * time.Second),
+		Ctime: now.Add(-3 * time.Second),
+	}
+	b := FileEntry{
+		Path:  "b.txt",
+		Mtime: now.Add(-8 * time.Second),
+		Atime: now.Add(-time.Second),
+		Ctime: now.Add(-20 * time.Second),
+	}
+
+	got := SelectRecent([]FileEntry{a, b}, now, 0, 0, TimeMtime)
+	if len(got) != 2 || got[0].Path != "a.txt" {
+		t.Fatalf("mtime 应 a 先：%+v", got)
+	}
+	got = SelectRecent([]FileEntry{a, b}, now, 0, 0, TimeAtime)
+	if len(got) != 2 || got[0].Path != "b.txt" {
+		t.Fatalf("atime 应 b 先：%+v", got)
+	}
+	got = SelectRecent([]FileEntry{a, b}, now, 5*time.Second, 0, TimeAtime)
+	if len(got) != 1 || got[0].Path != "b.txt" {
+		t.Fatalf("within 跟 atime：%+v", got)
+	}
+	got = SelectRecent([]FileEntry{a, b}, now, 0, 0, TimeCtime)
+	if len(got) != 2 || got[0].Path != "a.txt" {
+		t.Fatalf("ctime 应 a 先：%+v", got)
 	}
 }

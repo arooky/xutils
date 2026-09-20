@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// Scan 对顶层目录做只读遍历，按 mtime 选出最近普通文件。文件系统时间是 I/O。
+// Scan 对顶层目录做只读遍历，按选用时间戳选出最近普通文件。文件系统时间是 I/O。
 func Scan(ctx context.Context, req ScanRequest) Outcome {
 	if err := ctx.Err(); err != nil {
 		return interruptOutcome()
@@ -32,7 +32,11 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 		}
 	}
 
+	if req.TimeField == "" {
+		req.TimeField = TimeMtime
+	}
 	report := NewReport(req.Root, req.Within, req.Top, req.MaxDepth, req.Exclude)
+	report.TimeField = req.TimeField
 	var collected []FileEntry
 	if err := walkRoot(ctx, req, report, &collected); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
@@ -49,10 +53,8 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 	if req.Top != nil {
 		top = *req.Top
 	}
-	selected := SelectRecent(collected, now, req.WithinDur, top)
-	for i := range selected {
-		selected[i].Stamp = FormatMtime(selected[i].Mtime)
-	}
+	selected := SelectRecent(collected, now, req.WithinDur, top, req.TimeField)
+	applyStamps(selected, req.TimeField)
 	report.Files = selected
 	report.Count = len(selected)
 	if req.Group {
@@ -159,9 +161,12 @@ func walkRoot(ctx context.Context, req ScanRequest, report *RecentReport, collec
 				return nil
 			}
 			report.VisitedFiles++
+			mt, at, ct := fileTimes(info)
 			*collected = append(*collected, FileEntry{
 				Path:  display,
-				Mtime: info.ModTime(),
+				Mtime: mt,
+				Atime: at,
+				Ctime: ct,
 			})
 		}
 		return nil

@@ -31,6 +31,7 @@ func TestHelpAndVersion(t *testing.T) {
 		"recentx --max-depth 1 samples/fixtures/tree",
 		"recentx --exclude build samples/fixtures/tree",
 		"recentx --group samples/fixtures/tree",
+		"recentx --time atime samples/fixtures/tree",
 		"扫描成功（含 0 条命中）",
 	} {
 		if !strings.Contains(out, s) {
@@ -38,7 +39,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "recentx 0.3.0" {
+	if exit != 0 || strings.TrimSpace(out) != "recentx 0.4.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -208,7 +209,7 @@ func TestJSONMaxDepthAndExclude(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.3.0" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
+	if env.Version != "0.4.0" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
 		t.Fatalf("max_depth：%+v", env)
 	}
 	if env.Result.Exclude != nil {
@@ -324,6 +325,96 @@ func TestJSONAndHumanGroup(t *testing.T) {
 	}
 	if env.Result.Count != 2 {
 		t.Fatalf("exclude docs 应剩 src 两文件：%+v", env.Result)
+	}
+}
+
+func TestTimeFlag(t *testing.T) {
+	root := t.TempDir()
+	a := filepath.Join(root, "a.txt")
+	if err := os.WriteFile(a, []byte("a"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, exit := runCLI("--json", "--time", "nope", root)
+	if exit != core.ExitUsage {
+		t.Fatalf("未知 --time exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Error == nil || env.Error.Code != core.CodeUsageError {
+		t.Fatalf("未知 --time envelope=%+v", env)
+	}
+
+	out, _, exit = runCLI("--json", "--time", "", root)
+	if exit != core.ExitUsage {
+		t.Fatalf("空 --time exit=%d out=%s", exit, out)
+	}
+
+	out, _, exit = runCLI("--json", "--time")
+	if exit != core.ExitUsage {
+		t.Fatalf("--time 缺值 exit=%d out=%s", exit, out)
+	}
+
+	defOut, errb, exit := runCLI(root)
+	if exit != 0 {
+		t.Fatalf("缺省 exit=%d err=%q", exit, errb)
+	}
+	mtimeOut, errb, exit := runCLI("--time", "mtime", root)
+	if exit != 0 {
+		t.Fatalf("--time mtime exit=%d err=%q", exit, errb)
+	}
+	if defOut != mtimeOut {
+		t.Fatalf("缺省应与 --time mtime 人类轨一致：%q vs %q", defOut, mtimeOut)
+	}
+
+	jdef, errb, exit := runCLI("--json", root)
+	if exit != 0 {
+		t.Fatalf("json 缺省 exit=%d err=%q", exit, errb)
+	}
+	jmtime, errb, exit := runCLI("--json", "--time", "mtime", root)
+	if exit != 0 {
+		t.Fatalf("json --time mtime exit=%d err=%q", exit, errb)
+	}
+	if err := json.Unmarshal([]byte(jdef), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || env.Result.TimeField != core.TimeMtime {
+		t.Fatalf("缺省 time_field：%+v", env.Result)
+	}
+	if strings.Contains(jdef, `"atime"`) || strings.Contains(jdef, `"ctime"`) {
+		t.Fatalf("缺省 JSON 不应含 atime/ctime 键：%s", jdef)
+	}
+	if jdef != jmtime {
+		t.Fatalf("缺省 JSON 应与 --time mtime 一致")
+	}
+
+	jout, errb, exit := runCLI("--json", "--time", "ctime", root)
+	if exit != 0 {
+		t.Fatalf("ctime exit=%d err=%q out=%s", exit, errb, jout)
+	}
+	if err := json.Unmarshal([]byte(jout), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || env.Result.TimeField != core.TimeCtime {
+		t.Fatalf("time_field 应为 ctime：%+v", env.Result)
+	}
+	if strings.Contains(jout, `"atime"`) {
+		t.Fatalf("选用 ctime 时不应出现 atime 键：%s", jout)
+	}
+	if len(env.Result.Files) != 1 || env.Result.Files[0].Stamp == "" || env.Result.Files[0].CtimeStamp == "" {
+		t.Fatalf("ctime 条应有 mtime+ctime：%+v", env.Result.Files)
+	}
+
+	hout, errb, exit := runCLI("--time", "ctime", root)
+	if exit != 0 {
+		t.Fatalf("human ctime exit=%d err=%q", exit, errb)
+	}
+	line := strings.TrimSpace(hout)
+	parts := strings.SplitN(line, "\t", 2)
+	if len(parts) != 2 || parts[0] != env.Result.Files[0].CtimeStamp {
+		t.Fatalf("人类轨第一列应为 ctime：%q json=%q", line, env.Result.Files[0].CtimeStamp)
 	}
 }
 

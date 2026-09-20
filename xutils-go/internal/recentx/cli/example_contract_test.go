@@ -86,7 +86,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "recentx" || env.Command != "recentx" || env.Version != "0.3.0" || !env.OK {
+		if env.Tool != "recentx" || env.Command != "recentx" || env.Version != "0.4.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -103,6 +103,9 @@ func TestExampleContract(t *testing.T) {
 		}
 		if env.Result.Group || env.Result.Groups != nil {
 			t.Fatalf("无 --group 时 groups 应为 null：%+v", env.Result)
+		}
+		if env.Result.TimeField != core.TimeMtime {
+			t.Fatalf("缺省 time_field 应为 mtime：%q", env.Result.TimeField)
 		}
 		for i := 1; i < len(env.Result.Files); i++ {
 			cur := parseStamp(t, env.Result.Files[i].Stamp)
@@ -211,6 +214,43 @@ func TestExampleContract(t *testing.T) {
 		joined := strings.Join(dirs, "\n")
 		if !strings.Contains(joined, "/src") || !strings.Contains(joined, "/docs") {
 			t.Fatalf("JSON 组应含 src 与 docs：%v", dirs)
+		}
+	})
+
+	t.Run("example6_time_atime", func(t *testing.T) {
+		out, errb, exit := runCLI("--time", "atime", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Fatal("tree 夹具应至少有一个普通文件")
+		}
+		linesSortedNewestFirst(t, out)
+
+		jout, errb, exit := runCLI("--json", "--time", "atime", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("json atime 应 0，得到 %d out=%q err=%q", exit, jout, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(jout), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Result == nil || env.Result.TimeField != core.TimeAtime {
+			t.Fatalf("time_field 应为 atime：%+v", env.Result)
+		}
+		if strings.Contains(jout, `"ctime"`) {
+			t.Fatalf("选用 atime 时不应出现 ctime 键：%s", jout)
+		}
+		if len(env.Result.Files) == 0 {
+			t.Fatal("应有 files")
+		}
+		for _, f := range env.Result.Files {
+			if f.Stamp == "" || f.AtimeStamp == "" {
+				t.Fatalf("atime 条应同时有 mtime 与 atime：%+v", f)
+			}
+			if f.CtimeStamp != "" {
+				t.Fatalf("不应填 ctime：%+v", f)
+			}
 		}
 	})
 }
