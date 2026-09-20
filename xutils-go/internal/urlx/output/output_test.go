@@ -52,6 +52,32 @@ func TestFormatResultAlwaysListsCoreFields(t *testing.T) {
 	}
 }
 
+func TestFormatResultALabelShowsUnicode(t *testing.T) {
+	uni := "例子.com"
+	s := FormatResult(&core.ParseReport{
+		Host:        "xn--fsqu00a.com",
+		HostUnicode: &uni,
+		Path:        "/",
+	}, false)
+	if !strings.Contains(s, "host: xn--fsqu00a.com (例子.com)") {
+		t.Fatalf("Host 行应含 Unicode：%q", s)
+	}
+}
+
+func TestFormatResultToUnicodeNullKeepsALabel(t *testing.T) {
+	s := FormatResult(&core.ParseReport{
+		Host:        "xn--",
+		HostUnicode: nil,
+		Path:        "/",
+	}, false)
+	if !strings.Contains(s, "host: xn--") {
+		t.Fatalf("失败时应只写 host：%q", s)
+	}
+	if strings.Contains(s, "(") {
+		t.Fatalf("null 时不应带括号：%q", s)
+	}
+}
+
 func TestColorizeNoColorPreservesText(t *testing.T) {
 	if Colorize("x", KindFatal, false) != "x" {
 		t.Fatal("无色不得丢信息")

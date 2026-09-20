@@ -104,4 +104,17 @@ func TestJoinChineseHostToALabel(t *testing.T) {
 	if out.Join.Resolved != "https://xn--fsqu00a.com/users" {
 		t.Fatalf("resolved=%q", out.Join.Resolved)
 	}
+	if derefHostUnicode(out.Join.HostUnicode) != "例子.com" {
+		t.Fatalf("host_unicode=%q", derefHostUnicode(out.Join.HostUnicode))
+	}
+}
+
+func TestJoinASCIIHostUnicodeEqualsHost(t *testing.T) {
+	out := Join("https://example.com/api/", "../users")
+	if out.ExitCode != ExitOK || out.Join == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if derefHostUnicode(out.Join.HostUnicode) != "example.com" {
+		t.Fatalf("host_unicode=%q", derefHostUnicode(out.Join.HostUnicode))
+	}
 }

@@ -17,6 +17,9 @@ func TestParseHTTPSComponents(t *testing.T) {
 	if r.Host != "example.com" || r.Port != "8443" || r.HostPort != "example.com:8443" {
 		t.Errorf("host/port: %+v", r)
 	}
+	if derefHostUnicode(r.HostUnicode) != "example.com" {
+		t.Errorf("host_unicode=%q", derefHostUnicode(r.HostUnicode))
+	}
 	if r.Path != "/api" || r.Fragment != "result" || r.RawQuery != "a=1" {
 		t.Errorf("path/query/fragment: %+v", r)
 	}
@@ -189,6 +192,13 @@ func TestParseDashIsRelativePath(t *testing.T) {
 	}
 }
 
+func derefHostUnicode(p *string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return *p
+}
+
 func TestParseBadPercentKeepsRaw(t *testing.T) {
 	out := Parse("https://example.com/?q=%zz")
 	if out.ExitCode != ExitOK {
@@ -216,6 +226,9 @@ func TestParseChineseHostToALabel(t *testing.T) {
 	if out.Report.Input != "https://例子.com/" {
 		t.Errorf("input 应保留原文：%q", out.Report.Input)
 	}
+	if derefHostUnicode(out.Report.HostUnicode) != "例子.com" {
+		t.Errorf("host_unicode=%q", derefHostUnicode(out.Report.HostUnicode))
+	}
 }
 
 func TestParseChineseHostKeepsPort(t *testing.T) {
@@ -226,6 +239,9 @@ func TestParseChineseHostKeepsPort(t *testing.T) {
 	r := out.Report
 	if r.Host != "xn--fsqu00a.com" || r.Port != "8443" || r.HostPort != "xn--fsqu00a.com:8443" {
 		t.Errorf("host/port: %+v", r)
+	}
+	if derefHostUnicode(r.HostUnicode) != "例子.com" {
+		t.Errorf("host_unicode=%q", derefHostUnicode(r.HostUnicode))
 	}
 	if r.User != "user" || r.Path != "/api" {
 		t.Errorf("user/path: %+v", r)
@@ -240,6 +256,9 @@ func TestParsePunycodeHostUnchanged(t *testing.T) {
 	if out.Report.Host != "xn--fsqu00a.com" || out.Report.Normalized != "https://xn--fsqu00a.com/" {
 		t.Errorf("punycode 应原样：%+v", out.Report)
 	}
+	if derefHostUnicode(out.Report.HostUnicode) != "例子.com" {
+		t.Errorf("host_unicode=%q", derefHostUnicode(out.Report.HostUnicode))
+	}
 }
 
 func TestParseASCIIHostCaseUnchanged(t *testing.T) {
@@ -250,6 +269,9 @@ func TestParseASCIIHostCaseUnchanged(t *testing.T) {
 	if out.Report.Host != "Example.COM" {
 		t.Errorf("ASCII host 应保留大小写：%q", out.Report.Host)
 	}
+	if derefHostUnicode(out.Report.HostUnicode) != "Example.COM" {
+		t.Errorf("ASCII host_unicode 应等于 host：%q", derefHostUnicode(out.Report.HostUnicode))
+	}
 }
 
 func TestParseInvalidIDNA(t *testing.T) {
@@ -259,5 +281,44 @@ func TestParseInvalidIDNA(t *testing.T) {
 	}
 	if !strings.Contains(out.Err.Message, "非法 IDNA") {
 		t.Errorf("message=%q", out.Err.Message)
+	}
+}
+
+func TestParseToUnicodeFailureIsNull(t *testing.T) {
+	out := Parse("https://xn--/")
+	if out.ExitCode != ExitOK || out.Report == nil {
+		t.Fatalf("残缺 A-label 应解析成功：%+v", out)
+	}
+	if out.Report.Host != "xn--" {
+		t.Errorf("host=%q", out.Report.Host)
+	}
+	if out.Report.HostUnicode != nil {
+		t.Errorf("ToUnicode 失败应为 null：%q", derefHostUnicode(out.Report.HostUnicode))
+	}
+}
+
+func TestParseIPv6HostUnicodeEqualsHost(t *testing.T) {
+	out := Parse("https://[2001:db8::1]/")
+	if out.ExitCode != ExitOK || out.Report == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if out.Report.Host != "2001:db8::1" {
+		t.Errorf("host=%q", out.Report.Host)
+	}
+	if derefHostUnicode(out.Report.HostUnicode) != "2001:db8::1" {
+		t.Errorf("host_unicode=%q", derefHostUnicode(out.Report.HostUnicode))
+	}
+}
+
+func TestParseRelativeEmptyHostUnicode(t *testing.T) {
+	out := Parse("/api?x=1")
+	if out.ExitCode != ExitOK || out.Report == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if out.Report.Host != "" {
+		t.Errorf("host=%q", out.Report.Host)
+	}
+	if out.Report.HostUnicode == nil || *out.Report.HostUnicode != "" {
+		t.Errorf("空 host 的 host_unicode 应为空串，得到 %q", derefHostUnicode(out.Report.HostUnicode))
 	}
 }

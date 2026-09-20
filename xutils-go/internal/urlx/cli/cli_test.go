@@ -90,6 +90,7 @@ func TestHelpAndVersion(t *testing.T) {
 		`urlx set "https://example.com/search?q=old" "q=xutils"`,
 		`urlx --json "https://例子.com/"`,
 		`urlx --normalize -q "https://example.com:443/a"`,
+		`urlx "https://xn--fsqu00a.com/"`,
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -97,7 +98,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "urlx 0.6.0" {
+	if exit != 0 || strings.TrimSpace(out) != "urlx 0.7.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -173,12 +174,18 @@ func TestJSONSuccess(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.6.0" {
+	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.7.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	r := parseResult(t, env)
 	if r.Host != "example.com" || r.Path != "/search" {
 		t.Fatalf("result=%+v", r)
+	}
+	if r.HostUnicode == nil || *r.HostUnicode != "example.com" {
+		t.Fatalf("host_unicode=%v", r.HostUnicode)
+	}
+	if !strings.Contains(out, `"host_unicode": "example.com"`) {
+		t.Errorf("JSON 应始终输出 host_unicode：%s", out)
 	}
 	if len(r.Query) != 1 || r.Query[0].Key != "q" || r.Query[0].Value != "xutils" {
 		t.Fatalf("query=%+v", r.Query)
@@ -200,7 +207,7 @@ func TestEncodeJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.6.0" {
+	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.7.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	c := codecResult(t, env)
@@ -254,12 +261,15 @@ func TestJoinJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.6.0" {
+	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.7.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	j := joinResult(t, env)
 	if j.Base != "https://example.com/api/" || j.Ref != "../users" || j.Resolved != want {
 		t.Fatalf("join=%+v", j)
+	}
+	if j.HostUnicode == nil || *j.HostUnicode != "example.com" {
+		t.Fatalf("host_unicode=%v", j.HostUnicode)
 	}
 }
 
@@ -419,7 +429,7 @@ func TestSetJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandSet || env.Version != "0.6.0" {
+	if !env.OK || env.Command != core.CommandSet || env.Version != "0.7.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	s := setResult(t, env)
@@ -428,6 +438,9 @@ func TestSetJSONAndHuman(t *testing.T) {
 	}
 	if len(s.Set) != 1 || s.Set[0].Key != "q" || s.Set[0].Value != "xutils" {
 		t.Fatalf("set pairs=%+v", s.Set)
+	}
+	if s.HostUnicode == nil || *s.HostUnicode != "example.com" {
+		t.Fatalf("host_unicode=%v", s.HostUnicode)
 	}
 }
 
@@ -556,3 +569,54 @@ func TestNormalizeIgnoredByEncode(t *testing.T) {
 	}
 }
 
+func TestHostUnicodeJSONAndHuman(t *testing.T) {
+	out, errb, exit := runCLI("https://例子.com/")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q", exit, errb)
+	}
+	if !strings.Contains(out, "host: xn--fsqu00a.com (例子.com)") {
+		t.Fatalf("人类轨 Host 行应含汉字：%q", out)
+	}
+
+	jout, _, exit := runCLI("--json", "https://xn--fsqu00a.com/")
+	if exit != core.ExitOK {
+		t.Fatalf("json exit=%d %s", exit, jout)
+	}
+	env := decodeEnvelope(t, jout)
+	r := parseResult(t, env)
+	if r.Host != "xn--fsqu00a.com" || r.HostUnicode == nil || *r.HostUnicode != "例子.com" {
+		t.Fatalf("result=%+v", r)
+	}
+
+	jout, _, exit = runCLI("--json", "join", "https://例子.com/api/", "../users")
+	if exit != core.ExitOK {
+		t.Fatalf("join json exit=%d %s", exit, jout)
+	}
+	j := joinResult(t, decodeEnvelope(t, jout))
+	if j.Resolved != "https://xn--fsqu00a.com/users" || j.HostUnicode == nil || *j.HostUnicode != "例子.com" {
+		t.Fatalf("join=%+v", j)
+	}
+
+	jout, _, exit = runCLI("--json", "set", "https://例子.com/search?q=old", "q=xutils")
+	if exit != core.ExitOK {
+		t.Fatalf("set json exit=%d %s", exit, jout)
+	}
+	s := setResult(t, decodeEnvelope(t, jout))
+	if s.Href != "https://xn--fsqu00a.com/search?q=xutils" || s.HostUnicode == nil || *s.HostUnicode != "例子.com" {
+		t.Fatalf("set=%+v", s)
+	}
+}
+
+func TestHostUnicodeFailureIsNullExitOK(t *testing.T) {
+	out, errb, exit := runCLI("--json", "https://xn--/")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	r := parseResult(t, decodeEnvelope(t, out))
+	if r.Host != "xn--" || r.HostUnicode != nil {
+		t.Fatalf("失败应为 null：%+v", r)
+	}
+	if !strings.Contains(out, `"host_unicode": null`) {
+		t.Errorf("JSON 应为 null：%s", out)
+	}
+}

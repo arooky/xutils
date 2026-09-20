@@ -65,6 +65,23 @@ func isASCII(s string) bool {
 	return true
 }
 
+// hostUnicode 按 §2.2.2 产出 ToUnicode 展示值。ASCII 非 A-label 等于 host；失败返回 nil（JSON null，不改退出码）。
+func hostUnicode(host string) *string {
+	if host == "" || net.ParseIP(host) != nil {
+		s := host
+		return &s
+	}
+	if !strings.Contains(strings.ToLower(host), "xn--") {
+		s := host
+		return &s
+	}
+	decoded, err := idna.Lookup.ToUnicode(host)
+	if err != nil || decoded == "" {
+		return nil
+	}
+	return &decoded
+}
+
 // Parse 把用户字面量拆成 ParseReport（不做 --normalize）。失败返回 invalid_input。
 func Parse(raw string) Outcome {
 	return ParseWith(raw, false)
@@ -99,19 +116,20 @@ func ParseWith(raw string, normalize bool) Outcome {
 		Command:  CommandName,
 		ExitCode: ExitOK,
 		Report: &ParseReport{
-			Input:      input,
-			Scheme:     u.Scheme,
-			User:       user,
-			Password:   password,
-			Host:       u.Hostname(),
-			Port:       u.Port(),
-			HostPort:   u.Host,
-			Path:       u.Path,
-			Opaque:     u.Opaque,
-			RawQuery:   u.RawQuery,
-			Query:      query,
-			Fragment:   u.Fragment,
-			Normalized: serialize(u, normalize),
+			Input:       input,
+			Scheme:      u.Scheme,
+			User:        user,
+			Password:    password,
+			Host:        u.Hostname(),
+			HostUnicode: hostUnicode(u.Hostname()),
+			Port:        u.Port(),
+			HostPort:    u.Host,
+			Path:        u.Path,
+			Opaque:      u.Opaque,
+			RawQuery:    u.RawQuery,
+			Query:       query,
+			Fragment:    u.Fragment,
+			Normalized:  serialize(u, normalize),
 		},
 	}
 }

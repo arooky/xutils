@@ -9,7 +9,7 @@ import (
 	"github.com/xutils/xutils-go/internal/urlx/output"
 )
 
-// TestExampleContract 覆盖 --help 七条示例（设计文档 §2.7 / conventions §6）。
+// TestExampleContract 覆盖 --help 八条示例（设计文档 §2.7 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_https_components", func(t *testing.T) {
 		out, errb, exit := runCLI("https://user@example.com:8443/api?a=1#result")
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.6.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.7.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -49,6 +49,9 @@ func TestExampleContract(t *testing.T) {
 		r := parseResult(t, env)
 		if r.Host != "example.com" || r.Path != "/search" {
 			t.Fatalf("result=%+v", r)
+		}
+		if r.HostUnicode == nil || *r.HostUnicode != "example.com" {
+			t.Fatalf("host_unicode=%v", r.HostUnicode)
 		}
 		if len(r.Query) != 1 || r.Query[0].Value != "xutils" {
 			t.Fatalf("query=%+v", r.Query)
@@ -97,12 +100,15 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.6.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.7.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		r := parseResult(t, env)
 		if r.Host != "xn--fsqu00a.com" || r.Normalized != "https://xn--fsqu00a.com/" {
 			t.Fatalf("result=%+v", r)
+		}
+		if r.HostUnicode == nil || *r.HostUnicode != "例子.com" {
+			t.Fatalf("host_unicode=%v", r.HostUnicode)
 		}
 	})
 
@@ -117,6 +123,17 @@ func TestExampleContract(t *testing.T) {
 		}
 		if strings.Contains(out, ":443") {
 			t.Fatalf("stdout 不应含 :443：%q", out)
+		}
+	})
+
+	t.Run("example8_alabel_tounicode", func(t *testing.T) {
+		out, errb, exit := runCLI("https://xn--fsqu00a.com/")
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		want := "host: xn--fsqu00a.com (例子.com)"
+		if !strings.Contains(out, want) {
+			t.Fatalf("stdout 应含 %q：%q", want, out)
 		}
 	})
 }

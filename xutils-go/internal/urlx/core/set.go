@@ -37,9 +37,10 @@ func SetWith(raw string, pairTokens []string, normalize bool) Outcome {
 
 	out.ExitCode = ExitOK
 	out.Set = &SetReport{
-		Input: input,
-		Set:   assignments,
-		Href:  serialize(u, normalize),
+		Input:       input,
+		Set:         assignments,
+		Href:        serialize(u, normalize),
+		HostUnicode: hostUnicode(u.Hostname()),
 	}
 	return out
 }

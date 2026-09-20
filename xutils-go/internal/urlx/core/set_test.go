@@ -144,4 +144,7 @@ func TestSetChineseHostToALabel(t *testing.T) {
 	if out.Set.Href != "https://xn--fsqu00a.com/search?q=xutils" {
 		t.Fatalf("href=%q", out.Set.Href)
 	}
+	if derefHostUnicode(out.Set.HostUnicode) != "例子.com" {
+		t.Fatalf("host_unicode=%q", derefHostUnicode(out.Set.HostUnicode))
+	}
 }

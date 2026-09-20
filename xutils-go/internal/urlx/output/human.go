@@ -59,7 +59,7 @@ func FormatResult(report *core.ParseReport, quiet bool) string {
 	writeField(&b, "scheme", report.Scheme, true)
 	writeField(&b, "user", report.User, false)
 	writeField(&b, "password", report.Password, false)
-	writeField(&b, "host", report.Host, true)
+	writeField(&b, "host", formatHost(report.Host, report.HostUnicode), true)
 	writeField(&b, "port", report.Port, true)
 	writeField(&b, "path", report.Path, true)
 	writeField(&b, "opaque", report.Opaque, false)
@@ -77,6 +77,14 @@ func FormatResult(report *core.ParseReport, quiet bool) string {
 	}
 	writeField(&b, "fragment", report.Fragment, false)
 	return b.String()
+}
+
+// formatHost 人类轨 Host 行：A-label 旁展示 Unicode；ASCII 相等或 ToUnicode 失败则只写 host。
+func formatHost(host string, unicode *string) string {
+	if unicode != nil && *unicode != host {
+		return host + " (" + *unicode + ")"
+	}
+	return host
 }
 
 func writeField(b *strings.Builder, name, value string, always bool) {

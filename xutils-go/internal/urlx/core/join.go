@@ -27,9 +27,10 @@ func JoinWith(baseRaw, refRaw string, normalize bool) Outcome {
 	resolved := baseURL.ResolveReference(refURL)
 	out.ExitCode = ExitOK
 	out.Join = &JoinReport{
-		Base:     base,
-		Ref:      ref,
-		Resolved: serialize(resolved, normalize),
+		Base:        base,
+		Ref:         ref,
+		Resolved:    serialize(resolved, normalize),
+		HostUnicode: hostUnicode(resolved.Hostname()),
 	}
 	return out
 }

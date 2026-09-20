@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName      = "urlx"
-	Version       = "0.6.0"
+	Version       = "0.7.0"
 	CommandName   = "urlx"
 	CommandEncode = "encode"
 	CommandDecode = "decode"
@@ -32,19 +32,20 @@ type QueryPair struct {
 
 // ParseReport 是 parse 的 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type ParseReport struct {
-	Input      string      `json:"input"`
-	Scheme     string      `json:"scheme"`
-	User       string      `json:"user"`
-	Password   string      `json:"password"`
-	Host       string      `json:"host"`
-	Port       string      `json:"port"`
-	HostPort   string      `json:"host_port"`
-	Path       string      `json:"path"`
-	Opaque     string      `json:"opaque"`
-	RawQuery   string      `json:"raw_query"`
-	Query      []QueryPair `json:"query"`
-	Fragment   string      `json:"fragment"`
-	Normalized string      `json:"normalized"`
+	Input       string      `json:"input"`
+	Scheme      string      `json:"scheme"`
+	User        string      `json:"user"`
+	Password    string      `json:"password"`
+	Host        string      `json:"host"`
+	HostUnicode *string     `json:"host_unicode"`
+	Port        string      `json:"port"`
+	HostPort    string      `json:"host_port"`
+	Path        string      `json:"path"`
+	Opaque      string      `json:"opaque"`
+	RawQuery    string      `json:"raw_query"`
+	Query       []QueryPair `json:"query"`
+	Fragment    string      `json:"fragment"`
+	Normalized  string      `json:"normalized"`
 }
 
 // CodecReport 是 encode/decode 的 envelope.result（设计文档 §4.3）。
@@ -55,16 +56,18 @@ type CodecReport struct {
 
 // JoinReport 是 join 的 envelope.result（设计文档 §4.4）。
 type JoinReport struct {
-	Base     string `json:"base"`
-	Ref      string `json:"ref"`
-	Resolved string `json:"resolved"`
+	Base        string  `json:"base"`
+	Ref         string  `json:"ref"`
+	Resolved    string  `json:"resolved"`
+	HostUnicode *string `json:"host_unicode"`
 }
 
 // SetReport 是 set 的 envelope.result（设计文档 §4.5）。
 type SetReport struct {
-	Input string      `json:"input"`
-	Set   []QueryPair `json:"set"`
-	Href  string      `json:"href"`
+	Input       string      `json:"input"`
+	Set         []QueryPair `json:"set"`
+	Href        string      `json:"href"`
+	HostUnicode *string     `json:"host_unicode"`
 }
 
 // Error 是 urlx 自身的结构化错误。
