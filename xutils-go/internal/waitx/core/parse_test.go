@@ -23,6 +23,8 @@ func TestParseKind(t *testing.T) {
 		{"UNIX", KindUnix, true},
 		{"name", KindName, true},
 		{"NAME", KindName, true},
+		{"udp", KindUDP, true},
+		{"UDP", KindUDP, true},
 		{"port", "", false},
 		{"", "", false},
 	}
@@ -71,6 +73,41 @@ func TestParseTCPTarget(t *testing.T) {
 	}
 	if _, _, err = ParseTCPTarget(":80"); err == nil {
 		t.Fatal("空主机应失败")
+	}
+}
+
+func TestParseUDPTarget(t *testing.T) {
+	t.Parallel()
+	got, err := ParseUDPTarget([]string{"127.0.0.1:1"})
+	if err != nil || got != "127.0.0.1:1" {
+		t.Fatalf("单参数回显原文：%q %v", got, err)
+	}
+	got, err = ParseUDPTarget([]string{"127.0.0.1", "1"})
+	if err != nil || got != "127.0.0.1:1" {
+		t.Fatalf("双参数规范化：%q %v", got, err)
+	}
+	got, err = ParseUDPTarget([]string{"::1", "53"})
+	if err != nil || got != "[::1]:53" {
+		t.Fatalf("裸 IPv6 双参数：%q %v", got, err)
+	}
+	got, err = ParseUDPTarget([]string{"[::1]:8080"})
+	if err != nil || got != "[::1]:8080" {
+		t.Fatalf("单参数 IPv6：%q %v", got, err)
+	}
+	if _, e := ParseUDPTarget([]string{"localhost"}); e == nil || e.Code != CodeInvalidInput {
+		t.Fatal("缺端口应 invalid_input")
+	}
+	if _, e := ParseUDPTarget([]string{"localhost", "99999"}); e == nil || e.Code != CodeInvalidInput {
+		t.Fatal("端口越界应 invalid_input")
+	}
+	if _, e := ParseUDPTarget([]string{":80"}); e == nil || e.Code != CodeInvalidInput {
+		t.Fatal("空主机应失败")
+	}
+	if _, e := ParseUDPTarget(nil); e == nil || e.Code != CodeUsageError {
+		t.Fatal("零参数应 usage_error")
+	}
+	if _, e := ParseUDPTarget([]string{"a", "1", "extra"}); e == nil || e.Code != CodeUsageError {
+		t.Fatal("三参数应 usage_error")
 	}
 }
 

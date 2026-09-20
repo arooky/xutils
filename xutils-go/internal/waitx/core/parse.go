@@ -13,7 +13,7 @@ import (
 // ParseKind 解析位置参数 kind（大小写不敏感）。非法时 ok=false。
 func ParseKind(s string) (Kind, bool) {
 	switch Kind(strings.ToLower(strings.TrimSpace(s))) {
-	case KindFile, KindTCP, KindHTTP, KindPid, KindUnix, KindName:
+	case KindFile, KindTCP, KindHTTP, KindPid, KindUnix, KindName, KindUDP:
 		return Kind(strings.ToLower(strings.TrimSpace(s))), true
 	default:
 		return "", false
@@ -74,33 +74,69 @@ func ParseStatusList(s string) ([]int, *Error) {
 
 // ParseTCPTarget 校验 host:port / [ipv6]:port，端口 1–65535。
 func ParseTCPTarget(target string) (host string, port int, err *Error) {
+	return parseHostPort("tcp", target)
+}
+
+// ParseUDPTarget 解析 udp 目标：单参数 host:port / [ipv6]:port，或双参数 host port。
+// 单参数回显用户原文；双参数规范化为 JoinHostPort（IPv6 带方括号）。
+func ParseUDPTarget(parts []string) (string, *Error) {
+	switch len(parts) {
+	case 1:
+		if _, _, err := parseHostPort("udp", parts[0]); err != nil {
+			return "", err
+		}
+		return parts[0], nil
+	case 2:
+		h, p, err := parseHostAndPort("udp", parts[0], parts[1], parts[0])
+		if err != nil {
+			return "", err
+		}
+		return net.JoinHostPort(h, strconv.Itoa(p)), nil
+	default:
+		return "", &Error{
+			Code:    CodeUsageError,
+			Message: "udp 需要 <host:port> 或 <host> <port>",
+		}
+	}
+}
+
+func parseHostPort(kind, target string) (host string, port int, err *Error) {
 	h, p, splitErr := net.SplitHostPort(target)
 	if splitErr != nil {
 		return "", 0, &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("tcp 目标非法（需要 host:port 或 [ipv6]:port）：%s", target),
+			Message: fmt.Sprintf("%s 目标非法（需要 host:port 或 [ipv6]:port）：%s", kind, target),
 		}
 	}
-	if strings.TrimSpace(h) == "" {
+	return parseHostAndPort(kind, h, p, target)
+}
+
+func parseHostAndPort(kind, host, portStr, emptyHostHint string) (string, int, *Error) {
+	host = strings.TrimSpace(host)
+	if host == "" {
+		hint := emptyHostHint
+		if hint == "" {
+			hint = host
+		}
 		return "", 0, &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("tcp 主机为空：%s", target),
+			Message: fmt.Sprintf("%s 主机为空：%s", kind, hint),
 		}
 	}
-	n, convErr := strconv.Atoi(p)
+	n, convErr := strconv.Atoi(strings.TrimSpace(portStr))
 	if convErr != nil {
 		return "", 0, &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("tcp 端口非法：%s", p),
+			Message: fmt.Sprintf("%s 端口非法：%s", kind, portStr),
 		}
 	}
 	if n < 1 || n > 65535 {
 		return "", 0, &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("tcp 端口越界：%d（允许 1-65535）", n),
+			Message: fmt.Sprintf("%s 端口越界：%d（允许 1-65535）", kind, n),
 		}
 	}
-	return h, n, nil
+	return host, n, nil
 }
 
 // ParseHTTPTarget 要求 http:// 或 https://。

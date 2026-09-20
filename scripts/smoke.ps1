@@ -1615,7 +1615,7 @@ if ($needWaitx) {
     Invoke-Case -Name '--version 输出' -Exe $Waitx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.7.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.8.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Waitx -Expect 0 `
         -CliArgs @('--help') `
@@ -1744,6 +1744,10 @@ if ($needWaitx) {
 
     Invoke-Case -Name '--once name 不存在进程' -Exe $Waitx -Expect 1 `
         -CliArgs @('--once', 'name', 'no-such-waitx-proc-xyz') `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason
+
+    Invoke-Case -Name '--once udp 关闭高位端口' -Exe $Waitx -Expect 1 `
+        -CliArgs @('--once', '--timeout', '2s', 'udp', '127.0.0.1:59999') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason
 }
 

@@ -100,6 +100,35 @@ func probeTCP(ctx context.Context, target string) ProbeResult {
 	return ProbeResult{OK: true, Message: "connected", Detail: "remote " + addr}
 }
 
+func probeUDP(ctx context.Context, target string) ProbeResult {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "udp", target)
+	if err != nil {
+		msg := shortenNetErr(err)
+		return ProbeResult{OK: false, Message: msg, Verbose: msg, Detail: err.Error()}
+	}
+	return probeUDPConn(ctx, conn)
+}
+
+func probeUDPConn(ctx context.Context, conn net.Conn) ProbeResult {
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		_ = conn.SetDeadline(dl)
+	}
+	if _, err := conn.Write(UDPPayload); err != nil {
+		msg := shortenNetErr(err)
+		return ProbeResult{OK: false, Message: msg, Verbose: msg, Detail: err.Error()}
+	}
+	buf := make([]byte, 512)
+	n, err := conn.Read(buf)
+	if err != nil {
+		msg := shortenNetErr(err)
+		return ProbeResult{OK: false, Message: msg, Verbose: msg, Detail: err.Error()}
+	}
+	_ = n // 应答内容不是 banner，丢弃
+	return ProbeResult{OK: true, Message: "replied", Detail: "udp reply"}
+}
+
 func probeUnix(ctx context.Context, path string) ProbeResult {
 	var d net.Dialer
 	conn, err := d.DialContext(ctx, "unix", path)
@@ -216,8 +245,24 @@ func shortenNetErr(err error) string {
 func lastColonMessage(s string) string {
 	// net 错误常为 "dial tcp 127.0.0.1:1: connectex: No connection could be made..." 或 "connection refused"
 	lower := s
-	for _, needle := range []string{"connection refused", "no such host", "network is unreachable", "i/o timeout", "timeout"} {
+	needles := []string{
+		"connection refused",
+		"port unreachable",
+		"forcibly closed",
+		"connection reset",
+		"no such host",
+		"network is unreachable",
+		"i/o timeout",
+		"timeout",
+	}
+	for _, needle := range needles {
 		if containsFold(lower, needle) {
+			if needle == "i/o timeout" || needle == "timeout" {
+				return "timeout"
+			}
+			if needle == "forcibly closed" || needle == "connection reset" || needle == "port unreachable" {
+				return "port unreachable"
+			}
 			return needle
 		}
 	}
@@ -260,6 +305,10 @@ func realProbe(opts Options) ProbeFunc {
 	case KindName:
 		return func(ctx context.Context) ProbeResult {
 			return probeName(ctx, opts.Target)
+		}
+	case KindUDP:
+		return func(ctx context.Context) ProbeResult {
+			return probeUDP(ctx, opts.Target)
 		}
 	default:
 		return func(ctx context.Context) ProbeResult {

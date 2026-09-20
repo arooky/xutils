@@ -60,7 +60,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	if !ok {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
-			Message: fmt.Sprintf("非法 kind：%s（允许 file / tcp / http / pid / unix / name）", kindStr),
+			Message: fmt.Sprintf("非法 kind：%s（允许 file / tcp / http / pid / unix / name / udp）", kindStr),
 		}, core.ExitUsage)
 	}
 
@@ -92,7 +92,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 			Message: "--contains 不能为空字符串",
 		}, core.ExitUsage)
 	}
-	if opts.Contains != "" && (kind == core.KindTCP || kind == core.KindPid || kind == core.KindUnix || kind == core.KindName) {
+	if opts.Contains != "" && (kind == core.KindTCP || kind == core.KindPid || kind == core.KindUnix || kind == core.KindName || kind == core.KindUDP) {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "--contains 不能用于 " + string(kind),
@@ -178,6 +178,12 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 			return emitFatal(stdout, stderr, opts, e, core.ExitInvalidInput)
 		}
 		target = name
+	case core.KindUDP:
+		canon, e := core.ParseUDPTarget([]string{target})
+		if e != nil {
+			return emitFatal(stdout, stderr, opts, e, core.ExitInvalidInput)
+		}
+		target = canon
 	}
 
 	expect, errObj := core.ParseStatusList(opts.ExpectStatus)
@@ -234,7 +240,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "30s", "总等待墙钟；0 表示不限时")
 	fs.StringVarP(&opts.Interval, "interval", "i", "1s", "失败探测之后的间隔（必须 > 0）")
 	fs.BoolVar(&opts.Once, "once", false, "只探测一次，不等待")
-	fs.BoolVar(&opts.Invert, "invert", false, "等到条件为否（file 不存在或为空；tcp/unix 连不上；http 非期望状态；pid 存在；name 零匹配）")
+	fs.BoolVar(&opts.Invert, "invert", false, "等到条件为否（file 不存在或为空；tcp/unix 连不上；http 非期望状态；pid 存在；name 零匹配；udp 无应答）")
 	fs.StringVar(&opts.Contains, "contains", "", "file/http 内容须含该字面量子串")
 	fs.StringVar(&opts.ExpectStatus, "expect-status", "", "http 精确状态码（逗号分隔）；空=任意 2xx")
 	fs.BoolVarP(&opts.Insecure, "insecure", "k", false, "https 跳过 TLS 证书校验")
@@ -276,29 +282,60 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	opts.containsSet = fs.Changed("contains")
 	opts.methodSet = fs.Changed("method")
 
+	argv, hasDash := dashDashTail(args)
 	rest := fs.Args()
-	if len(rest) < 2 {
-		return opts, "", "", nil, emitFatal(stdout, stderr, opts, &core.Error{
-			Code:    core.CodeUsageError,
-			Message: "需要 <kind> <target>（例如：waitx --once file .）",
-		}, core.ExitUsage), true
-	}
-	if containsDashDash(args) {
-		if len(rest) < 3 {
+	var pos []string
+	if hasDash {
+		if len(argv) == 0 {
 			return opts, "", "", nil, emitFatal(stdout, stderr, opts, &core.Error{
 				Code:    core.CodeUsageError,
 				Message: "缺少要执行的命令",
 			}, core.ExitUsage), true
 		}
-		return opts, rest[0], rest[1], append([]string(nil), rest[2:]...), 0, false
+		if len(rest) < len(argv) {
+			return opts, "", "", nil, emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeUsageError,
+				Message: "需要 <kind> <target>（例如：waitx --once file .）",
+			}, core.ExitUsage), true
+		}
+		pos = append([]string(nil), rest[:len(rest)-len(argv)]...)
+	} else {
+		pos = rest
+		argv = nil
 	}
-	if len(rest) > 2 {
+
+	if len(pos) < 2 {
 		return opts, "", "", nil, emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
-			Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[2:], " ")),
+			Message: "需要 <kind> <target>（例如：waitx --once file .）",
 		}, core.ExitUsage), true
 	}
-	return opts, rest[0], rest[1], nil, 0, false
+	kindStr := pos[0]
+	targs := pos[1:]
+	if isUDPKind(kindStr) {
+		if len(targs) > 2 {
+			return opts, "", "", nil, emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeUsageError,
+				Message: fmt.Sprintf("多余参数：%s", strings.Join(targs[2:], " ")),
+			}, core.ExitUsage), true
+		}
+		canon, e := core.ParseUDPTarget(targs)
+		if e != nil {
+			code := core.ExitInvalidInput
+			if e.Code == core.CodeUsageError {
+				code = core.ExitUsage
+			}
+			return opts, "", "", nil, emitFatal(stdout, stderr, opts, e, code), true
+		}
+		return opts, kindStr, canon, argv, 0, false
+	}
+	if len(targs) > 1 {
+		return opts, "", "", nil, emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: fmt.Sprintf("多余参数：%s", strings.Join(targs[1:], " ")),
+		}, core.ExitUsage), true
+	}
+	return opts, kindStr, targs[0], argv, 0, false
 }
 
 func printHelp(w io.Writer, fs *pflag.FlagSet) {
@@ -356,13 +393,17 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, color bool, outcome cor
 	return outcome.ExitCode
 }
 
-func containsDashDash(args []string) bool {
-	for _, a := range args {
+func dashDashTail(args []string) (argv []string, found bool) {
+	for i, a := range args {
 		if a == "--" {
-			return true
+			return append([]string(nil), args[i+1:]...), true
 		}
 	}
-	return false
+	return nil, false
+}
+
+func isUDPKind(s string) bool {
+	return strings.EqualFold(strings.TrimSpace(s), string(core.KindUDP))
 }
 
 func containsArg(args []string, want string) bool {

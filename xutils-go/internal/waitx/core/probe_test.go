@@ -3,6 +3,7 @@ package core
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -309,5 +310,115 @@ func TestProbeUnixLocal(t *testing.T) {
 	r = probeUnix(ctx, missing)
 	if r.OK {
 		t.Fatalf("缺失路径不应成功：%+v", r)
+	}
+}
+
+func startUDPEcho(t *testing.T, network, bind string) string {
+	t.Helper()
+	pc, err := net.ListenPacket(network, bind)
+	if err != nil {
+		t.Skipf("本机无法监听 UDP %s %s：%v", network, bind, err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, from, rerr := pc.ReadFrom(buf)
+			if rerr != nil {
+				return
+			}
+			_, _ = pc.WriteTo(buf[:n], from)
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+func TestProbeUDPLocalEchoAndClosed(t *testing.T) {
+	addr := startUDPEcho(t, "udp4", "127.0.0.1:0")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	r := probeUDP(ctx, addr)
+	if !r.OK || r.Message != "replied" {
+		t.Fatalf("本机 UDP 应答桩应满足：%+v", r)
+	}
+
+	r = probeUDP(ctx, "127.0.0.1:1")
+	if r.OK {
+		t.Fatalf("关闭 UDP 端口不应成功（不得把超时当成功）：%+v", r)
+	}
+	if r.Message == "" {
+		t.Fatal("未满足应有 last_message")
+	}
+}
+
+func TestShortenNetErrUDP(t *testing.T) {
+	t.Parallel()
+	if got := shortenNetErr(errors.New("read udp 127.0.0.1:9->127.0.0.1:1: wsarecvfrom: An existing connection was forcibly closed by the remote host.")); got != "port unreachable" {
+		t.Fatalf("windows udp reset → %q", got)
+	}
+	if got := shortenNetErr(errors.New("read udp 127.0.0.1:9->127.0.0.1:1: connection refused")); got != "connection refused" {
+		t.Fatalf("unix udp refused → %q", got)
+	}
+	if got := shortenNetErr(context.DeadlineExceeded); got != "timeout" {
+		t.Fatalf("deadline → %q", got)
+	}
+}
+
+type udpStubConn struct {
+	writeErr error
+	readFn   func([]byte) (int, error)
+}
+
+func (c udpStubConn) Read(b []byte) (int, error) {
+	if c.readFn != nil {
+		return c.readFn(b)
+	}
+	return 0, nil
+}
+func (c udpStubConn) Write(b []byte) (int, error) {
+	if c.writeErr != nil {
+		return 0, c.writeErr
+	}
+	return len(b), nil
+}
+func (udpStubConn) Close() error                     { return nil }
+func (udpStubConn) LocalAddr() net.Addr              { return stubUDPAddr("127.0.0.1:9") }
+func (udpStubConn) RemoteAddr() net.Addr             { return stubUDPAddr("127.0.0.1:1") }
+func (udpStubConn) SetDeadline(time.Time) error      { return nil }
+func (udpStubConn) SetReadDeadline(time.Time) error  { return nil }
+func (udpStubConn) SetWriteDeadline(time.Time) error { return nil }
+
+type stubUDPAddr string
+
+func (a stubUDPAddr) Network() string { return "udp" }
+func (a stubUDPAddr) String() string  { return string(a) }
+
+func TestProbeUDPConnInjected(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	r := probeUDPConn(ctx, udpStubConn{readFn: func([]byte) (int, error) { return 0, nil }})
+	if !r.OK || r.Message != "replied" {
+		t.Fatalf("0 长度应答应满足：%+v", r)
+	}
+
+	r = probeUDPConn(ctx, udpStubConn{
+		readFn: func([]byte) (int, error) {
+			return 0, errors.New("read udp 127.0.0.1:9->127.0.0.1:1: connection refused")
+		},
+	})
+	if r.OK || r.Message != "connection refused" {
+		t.Fatalf("ICMP 拒绝应不满足：%+v", r)
+	}
+
+	tctx, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	r = probeUDPConn(tctx, udpStubConn{
+		readFn: func([]byte) (int, error) {
+			<-tctx.Done()
+			return 0, tctx.Err()
+		},
+	})
+	if r.OK || r.Message != "timeout" {
+		t.Fatalf("超时应不满足且 last_message=timeout：%+v", r)
 	}
 }

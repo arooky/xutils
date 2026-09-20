@@ -1,4 +1,4 @@
-// Package core 是 waitx 的核心层：等待循环、六种只读探测与 WaitReport 数据模型。
+// Package core 是 waitx 的核心层：等待循环、七种只读探测与 WaitReport 数据模型。
 //
 // 独立于 sizex 的 internal/core 与 retryx 的 internal/retryx/core。
 // 禁止依赖 cli/output；时钟、睡眠与探测通过接口注入。
@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "waitx"
-	Version     = "0.7.0"
+	Version     = "0.8.0"
 	CommandName = "waitx"
 )
 
@@ -46,7 +46,11 @@ const (
 	KindPid  Kind = "pid"
 	KindUnix Kind = "unix"
 	KindName Kind = "name"
+	KindUDP  Kind = "udp"
 )
+
+// UDPPayload 是 v0.8 锁定的一次性 UDP 探测载荷：长度为 0 的空数据报（无应用数据）。
+var UDPPayload = []byte{}
 
 // HTTPHeader 是一条自定义请求头（v0.5）。
 type HTTPHeader struct {

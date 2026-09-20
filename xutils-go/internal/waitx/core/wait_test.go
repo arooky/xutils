@@ -201,6 +201,14 @@ func TestApplyInvert(t *testing.T) {
 	if got.OK {
 		t.Fatalf("name 仍有命中 invert 应不满足：%+v", got)
 	}
+	got = applyInvert(Options{Kind: KindUDP, Invert: true}, ProbeResult{OK: false, Message: "timeout"})
+	if !got.OK || got.Message != "timeout" {
+		t.Fatalf("udp 无应答 invert 应满足：%+v", got)
+	}
+	got = applyInvert(Options{Kind: KindUDP, Invert: true}, ProbeResult{OK: true, Message: "replied"})
+	if got.OK {
+		t.Fatalf("udp 已应答 invert 应不满足：%+v", got)
+	}
 	got = applyInvert(Options{Kind: KindFile}, ProbeResult{OK: true, Message: "exists", Empty: true})
 	if !got.OK || got.Message != "exists" {
 		t.Fatalf("无 invert 时空文件仍是正向存在：%+v", got)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -49,13 +50,16 @@ func TestHelpAndVersion(t *testing.T) {
 		"waitx --once unix ./no-such-waitx.sock",
 		"waitx --once name no-such-waitx-proc-xyz",
 		"waitx --invert --once name no-such-waitx-proc-xyz",
+		"waitx --once --timeout 2s udp 127.0.0.1:1",
+		"waitx --once --timeout 2s udp 127.0.0.1 1",
+		"waitx --invert --once --timeout 2s udp 127.0.0.1:1",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "waitx 0.7.0" {
+	if exit != 0 || strings.TrimSpace(out) != "waitx 0.8.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -107,6 +111,13 @@ func TestUsageErrors(t *testing.T) {
 		{"header on name", []string{"--header", "X-Waitx:1", "name", "waitx"}, core.ExitUsage, core.CodeUsageError},
 		{"empty name", []string{"name", ""}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"blank name", []string{"name", "   "}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"contains udp", []string{"--contains", "x", "udp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"expect on udp", []string{"--expect-status", "200", "udp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"insecure on udp", []string{"--insecure", "udp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"method on udp", []string{"--method", "HEAD", "udp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"header on udp", []string{"--header", "X-Waitx:1", "udp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"bad udp hostport", []string{"udp", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"udp extra args", []string{"udp", "127.0.0.1", "1", "extra"}, core.ExitUsage, core.CodeUsageError},
 		{"unknown method", []string{"--method", "POST", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
 		{"empty method", []string{"--method", "", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
 		{"empty header name", []string{"--header", ":value", "http", "http://127.0.0.1/"}, core.ExitInvalidInput, core.CodeInvalidInput},
@@ -229,7 +240,7 @@ func TestExecAfterReady(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("json: %v %s", err, out)
 		}
-		if !env.OK || env.Version != "0.7.0" || env.Result == nil || env.Result.Exec == nil {
+		if !env.OK || env.Version != "0.8.0" || env.Result == nil || env.Result.Exec == nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 		if env.Result.Exec.ExitCode != 0 || len(env.Result.Exec.Argv) != 1 || env.Result.Exec.Argv[0] != "hostname" {
@@ -435,7 +446,7 @@ func TestHTTPMethodHeaderViaCLI(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Version != "0.7.0" || env.Result == nil || env.Result.Kind != "http" {
+		if !env.OK || env.Version != "0.8.0" || env.Result == nil || env.Result.Kind != "http" {
 			t.Fatalf("%+v", env)
 		}
 	})
@@ -474,7 +485,7 @@ func TestNameKindOnce(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.OK || env.Version != "0.7.0" || env.Result == nil || env.Error == nil {
+		if env.OK || env.Version != "0.8.0" || env.Result == nil || env.Error == nil {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Kind != "name" || env.Result.Target != missing || env.Result.Satisfied || env.Result.LastMessage != "not found" {
@@ -527,6 +538,131 @@ func TestNameKindOnce(t *testing.T) {
 		}
 		if strings.Contains(out, "ready") {
 			t.Errorf("有 -- 时 stdout 不应含 ready：%q", out)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Errorf("hostname 应写 stdout：%q", out)
+		}
+	})
+}
+
+func startUDPEcho(t *testing.T) string {
+	t.Helper()
+	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Skipf("本机无法监听 UDP：%v", err)
+	}
+	t.Cleanup(func() { _ = pc.Close() })
+	go func() {
+		buf := make([]byte, 2048)
+		for {
+			n, from, rerr := pc.ReadFrom(buf)
+			if rerr != nil {
+				return
+			}
+			_, _ = pc.WriteTo(buf[:n], from)
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+func TestUDPKindOnce(t *testing.T) {
+	t.Run("closed json", func(t *testing.T) {
+		out, errb, exit := runCLI("--json", "--once", "--timeout", "2s", "udp", "127.0.0.1:1")
+		if exit != core.ExitNotReady {
+			t.Fatalf("关闭 UDP --once 应 1，得到 %d err=%q out=%s", exit, errb, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.OK || env.Version != "0.8.0" || env.Result == nil || env.Error == nil {
+			t.Fatalf("%+v", env)
+		}
+		if env.Result.Kind != "udp" || env.Result.Target != "127.0.0.1:1" || env.Result.Satisfied {
+			t.Fatalf("result=%+v", env.Result)
+		}
+		if env.Error.Code != core.CodeNotReady {
+			t.Fatalf("error=%+v", env.Error)
+		}
+		if env.Result.LastMessage == "" {
+			t.Fatal("last_message 不应空")
+		}
+	})
+
+	t.Run("host port form", func(t *testing.T) {
+		out, errb, exit := runCLI("--json", "--once", "--timeout", "2s", "udp", "127.0.0.1", "1")
+		if exit != core.ExitNotReady {
+			t.Fatalf("双参数关闭 UDP 应 1，得到 %d err=%q out=%s", exit, errb, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Result == nil || env.Result.Target != "127.0.0.1:1" {
+			t.Fatalf("双参数应规范化 target：%+v", env.Result)
+		}
+	})
+
+	t.Run("echo stub replied", func(t *testing.T) {
+		addr := startUDPEcho(t)
+		out, errb, exit := runCLI("--json", "--once", "--timeout", "2s", "udp", addr)
+		if exit != 0 {
+			t.Fatalf("应答桩应 0，得到 %d err=%q out=%s", exit, errb, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Result.Kind != "udp" || !env.Result.Satisfied || env.Result.LastMessage != "replied" {
+			t.Fatalf("%+v", env)
+		}
+	})
+
+	t.Run("invert closed is success", func(t *testing.T) {
+		out, errb, exit := runCLI("--invert", "--once", "--timeout", "2s", "udp", "127.0.0.1:1")
+		if exit != 0 {
+			t.Fatalf("关闭 UDP invert 应 0，得到 %d err=%q out=%q", exit, errb, out)
+		}
+		if !strings.Contains(out, "ready") {
+			t.Errorf("stdout=%q", out)
+		}
+	})
+
+	t.Run("echo stub invert fails", func(t *testing.T) {
+		addr := startUDPEcho(t)
+		out, errb, exit := runCLI("--invert", "--once", "--timeout", "2s", "udp", addr)
+		if exit != core.ExitNotReady {
+			t.Fatalf("应答桩 invert 应 1，得到 %d out=%q err=%q", exit, out, errb)
+		}
+	})
+
+	t.Run("closed does not spawn", func(t *testing.T) {
+		out, _, exit := runCLI("--once", "--timeout", "2s", "udp", "127.0.0.1:1", "--", "hostname")
+		if exit != core.ExitNotReady {
+			t.Fatalf("exit=%d out=%q", exit, out)
+		}
+		if strings.TrimSpace(out) != "" {
+			t.Errorf("探测失败不应 spawn：%q", out)
+		}
+	})
+
+	t.Run("invert closed then exec", func(t *testing.T) {
+		out, errb, exit := runCLI("--invert", "--once", "--timeout", "2s", "udp", "127.0.0.1:1", "--", "hostname")
+		if exit != 0 {
+			t.Fatalf("exit=%d stderr=%q stdout=%q", exit, errb, out)
+		}
+		if strings.Contains(out, "ready") {
+			t.Errorf("有 -- 时 stdout 不应含 ready：%q", out)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Errorf("hostname 应写 stdout：%q", out)
+		}
+	})
+
+	t.Run("host port then exec invert", func(t *testing.T) {
+		out, errb, exit := runCLI("--invert", "--once", "--timeout", "2s", "udp", "127.0.0.1", "1", "--", "hostname")
+		if exit != 0 {
+			t.Fatalf("双参数 + -- 应 0，得到 %d err=%q out=%q", exit, errb, out)
 		}
 		if strings.TrimSpace(out) == "" {
 			t.Errorf("hostname 应写 stdout：%q", out)
