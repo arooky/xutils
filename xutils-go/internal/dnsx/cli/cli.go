@@ -28,6 +28,7 @@ type Options struct {
 	ShowCNAME     bool
 	Repeat        string
 	RepeatPresent bool
+	ShowTTL       bool
 	JSON          bool
 	Quiet         bool
 	Verbose       int
@@ -81,6 +82,12 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "--compare-system 需要同时给出 --server",
+		}, core.ExitUsage)
+	}
+	if opts.ShowTTL && !opts.ServerPresent {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "--ttl 需要同时给出 --server",
 		}, core.ExitUsage)
 	}
 	if opts.RepeatPresent && opts.CompareSystem {
@@ -138,6 +145,7 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core
 		Compare:     opts.CompareSystem,
 		ShowCNAME:   opts.ShowCNAME,
 		Repeat:      repeat,
+		ShowTTL:     opts.ShowTTL,
 		Lookup:      lookups.IP,
 		LookupMX:    lookups.MX,
 		LookupTXT:   lookups.TXT,
@@ -166,6 +174,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVar(&opts.CompareSystem, "compare-system", false, "比较系统解析器与 --server 的 RDATA 集合（必须同时给 --server）")
 	fs.BoolVar(&opts.ShowCNAME, "cname", false, "查询 A/AAAA 时列出 --server Answer 中的 CNAME 链（缺省关）")
 	fs.StringVar(&opts.Repeat, "repeat", "", "连续查询次数并比较 RDATA（≥2；缺省不加）")
+	fs.BoolVar(&opts.ShowTTL, "ttl", false, "在 --server 通道把每条 RR 的 TTL（秒）写入输出（缺省不加）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个记录值）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")

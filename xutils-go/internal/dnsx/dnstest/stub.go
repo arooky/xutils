@@ -21,6 +21,8 @@ const (
 	SlowName = "slow.dnsx-stub.test."
 	// AliasName 是 1 跳 CNAME 夹具（CNAME → StubName）。
 	AliasName = "alias.dnsx-stub.test."
+	// StubTTL 是夹具 RR 的已知 TTL 秒（--ttl 契约用，不是缓存百科）。
+	StubTTL = 300
 )
 
 // AValue / AAAAValue 是成功夹具的地址（TEST-NET-1 / 文档用 IPv6）。
@@ -44,28 +46,28 @@ func Handler(w dns.ResponseWriter, r *dns.Msg) {
 		switch q.Qtype {
 		case dns.TypeA:
 			m.Answer = append(m.Answer, &dns.A{
-				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 0},
+				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: StubTTL},
 				A:   AValue,
 			})
 		case dns.TypeAAAA:
 			m.Answer = append(m.Answer, &dns.AAAA{
-				Hdr:  dns.RR_Header{Name: StubName, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 0},
+				Hdr:  dns.RR_Header{Name: StubName, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: StubTTL},
 				AAAA: AAAAValue,
 			})
 		case dns.TypeMX:
 			m.Answer = append(m.Answer, &dns.MX{
-				Hdr:        dns.RR_Header{Name: StubName, Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 0},
+				Hdr:        dns.RR_Header{Name: StubName, Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: StubTTL},
 				Preference: 10,
 				Mx:         "mail.dnsx-stub.test.",
 			})
 		case dns.TypeTXT:
 			m.Answer = append(m.Answer, &dns.TXT{
-				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 0},
+				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: StubTTL},
 				Txt: []string{"dnsx-stub"},
 			})
 		case dns.TypeNS:
 			m.Answer = append(m.Answer, &dns.NS{
-				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 0},
+				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: StubTTL},
 				Ns:  "ns.dnsx-stub.test.",
 			})
 		default:
@@ -73,18 +75,18 @@ func Handler(w dns.ResponseWriter, r *dns.Msg) {
 		}
 	case AliasName:
 		cname := &dns.CNAME{
-			Hdr:    dns.RR_Header{Name: AliasName, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 0},
+			Hdr:    dns.RR_Header{Name: AliasName, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: StubTTL},
 			Target: StubName,
 		}
 		switch q.Qtype {
 		case dns.TypeA:
 			m.Answer = append(m.Answer, cname, &dns.A{
-				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 0},
+				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: StubTTL},
 				A:   AValue,
 			})
 		case dns.TypeAAAA:
 			m.Answer = append(m.Answer, cname, &dns.AAAA{
-				Hdr:  dns.RR_Header{Name: StubName, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 0},
+				Hdr:  dns.RR_Header{Name: StubName, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: StubTTL},
 				AAAA: AAAAValue,
 			})
 		case dns.TypeCNAME:

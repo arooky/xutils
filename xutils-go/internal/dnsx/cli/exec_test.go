@@ -44,7 +44,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.6.0" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.7.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -142,6 +142,31 @@ func TestExec_RepeatStub(t *testing.T) {
 		t.Fatalf("桩 --repeat 2 应 0：%v out=%q err=%q", err, out.String(), errb.String())
 	}
 	if !strings.Contains(out.String(), `"attempts"`) || !strings.Contains(out.String(), `"match": true`) {
+		t.Errorf("stdout=%q", out.String())
+	}
+}
+
+func TestExec_TTLWithoutServer(t *testing.T) {
+	bin := buildDnsx(t)
+	cmd := exec.Command(bin, "--ttl", "localhost")
+	if err := cmd.Run(); err == nil {
+		t.Fatal("无 --server 却 --ttl 应非 0")
+	} else if ee, ok := err.(*exec.ExitError); !ok || ee.ExitCode() != 2 {
+		t.Fatalf("期望退出码 2：%v", err)
+	}
+}
+
+func TestExec_TTLStub(t *testing.T) {
+	bin := buildDnsx(t)
+	addr := dnstest.Start(t)
+	cmd := exec.Command(bin, "--json", "--type", "A", "--server", addr, "--ttl", "dnsx-stub.test")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("桩 --ttl 应 0：%v out=%q err=%q", err, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), `"ttl"`) || !strings.Contains(out.String(), "300") {
 		t.Errorf("stdout=%q", out.String())
 	}
 }

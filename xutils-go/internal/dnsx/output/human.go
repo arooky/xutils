@@ -144,7 +144,7 @@ func writeRecordGroups(b *strings.Builder, recs []core.Record, indent string) {
 		var vals []string
 		for _, rec := range recs {
 			if rec.Type == rr {
-				vals = append(vals, rec.Value)
+				vals = append(vals, formatRecordValue(rec))
 			}
 		}
 		if len(vals) == 0 {
@@ -152,6 +152,13 @@ func writeRecordGroups(b *strings.Builder, recs []core.Record, indent string) {
 		}
 		writeNamedGroup(b, rr, vals, indent)
 	}
+}
+
+func formatRecordValue(rec core.Record) string {
+	if rec.TTL == nil {
+		return rec.Value
+	}
+	return fmt.Sprintf("%s ttl=%d", rec.Value, *rec.TTL)
 }
 
 func writeElapsed(b *strings.Builder, elapsedMs float64) {

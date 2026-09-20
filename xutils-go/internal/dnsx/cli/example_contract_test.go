@@ -12,7 +12,7 @@ import (
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
-// TestExampleContract 覆盖 --help 十三条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 十五条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具；--server / --compare-system 成功路径用自建桩或注入。不把公网当门禁。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_localhost", func(t *testing.T) {
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.6.0" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.7.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -288,6 +288,60 @@ func TestExampleContract(t *testing.T) {
 			t.Fatal(err)
 		}
 		if env.OK || env.Error == nil || env.Error.Code != core.CodeInvalidInput || env.Result != nil {
+			t.Fatalf("envelope=%+v", env)
+		}
+	})
+
+	t.Run("example14_ttl_stub", func(t *testing.T) {
+		addr := dnstest.Start(t)
+		out, errb, exit := runCLI("--json", "--type", "A", "--server", addr, "--ttl", "dnsx-stub.test")
+		if exit != core.ExitOK {
+			t.Fatalf("--ttl 桩应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if !strings.Contains(out, `"ttl"`) {
+			t.Fatalf("开 --ttl 原始 JSON 应含 ttl：%s", out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || len(env.Result.Records) != 1 {
+			t.Fatalf("envelope=%+v", env)
+		}
+		rec := env.Result.Records[0]
+		if rec.Value != "192.0.2.1" || rec.TTL == nil || *rec.TTL != dnstest.StubTTL {
+			t.Fatalf("records[].ttl：%+v", rec)
+		}
+		human, _, hexit := runCLI("--type", "A", "--server", addr, "--ttl", "dnsx-stub.test")
+		if hexit != core.ExitOK {
+			t.Fatalf("人类轨 --ttl 应 0，得到 %d", hexit)
+		}
+		if !strings.Contains(human, "192.0.2.1 ttl=300") {
+			t.Fatalf("人类轨应在 value 旁 ttl=：%q", human)
+		}
+		quiet, _, qexit := runCLI("-q", "--type", "A", "--server", addr, "--ttl", "dnsx-stub.test")
+		if qexit != core.ExitOK || strings.TrimSpace(quiet) != "192.0.2.1" {
+			t.Fatalf("-q 不得打印 ttl=：exit=%d out=%q", qexit, quiet)
+		}
+		omit, _, oexit := runCLI("--json", "--type", "A", "--server", addr, "dnsx-stub.test")
+		if oexit != core.ExitOK {
+			t.Fatalf("未开 --ttl 应 0，得到 %d", oexit)
+		}
+		if strings.Contains(omit, `"ttl"`) {
+			t.Fatalf("未开 flag 不得出现 ttl：%s", omit)
+		}
+	})
+
+	t.Run("example15_ttl_without_server", func(t *testing.T) {
+		out, _, exit := runCLI("--json", "--ttl", "localhost")
+		if exit != core.ExitUsage {
+			t.Fatalf("无 --server 却 --ttl 应 2，得到 %d out=%q", exit, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.OK || env.Error == nil || env.Error.Code != core.CodeUsageError || env.Result != nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 	})

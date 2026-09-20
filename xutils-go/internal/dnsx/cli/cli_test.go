@@ -50,13 +50,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"dnsx --type CNAME localhost",
 		"dnsx --server 127.0.0.1 --repeat 2 localhost",
 		"dnsx --repeat 1 localhost",
+		"dnsx --server 127.0.0.1 --ttl localhost",
+		"dnsx --ttl localhost",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.6.0" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.7.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -84,6 +86,7 @@ func TestUsageErrors(t *testing.T) {
 		{"url server", []string{"--server", "udp://127.0.0.1", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad port", []string{"--server", "127.0.0.1:0", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"compare without server", []string{"--compare-system", "localhost"}, core.ExitUsage, core.CodeUsageError},
+		{"ttl without server", []string{"--ttl", "localhost"}, core.ExitUsage, core.CodeUsageError},
 		{"repeat with compare", []string{"--server", "127.0.0.1", "--compare-system", "--repeat", "2", "localhost"}, core.ExitUsage, core.CodeUsageError},
 		{"repeat one", []string{"--repeat", "1", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"repeat zero", []string{"--repeat", "0", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
@@ -140,7 +143,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.6.0" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.7.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -253,7 +256,7 @@ func TestCompareJSONMatchAndMismatch(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
-	if env.Version != "0.6.0" || env.Result.Server != addr {
+	if env.Version != "0.7.0" || env.Result.Server != addr {
 		t.Fatalf("header/server=%+v", env)
 	}
 
@@ -387,7 +390,7 @@ func TestRepeatJSONMatchAndMismatch(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Version != "0.6.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+	if !env.OK || env.Version != "0.7.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
 	if len(env.Result.Attempts) != 2 {
@@ -461,5 +464,44 @@ func TestRepeatWithCnameStub(t *testing.T) {
 	}
 	if len(env.Result.Attempts) != 2 {
 		t.Fatalf("attempts=%d", len(env.Result.Attempts))
+	}
+}
+
+func TestJSONTTLStub(t *testing.T) {
+	addr := dnstest.Start(t)
+	out, _, exit := runCLI("--json", "--type", "A", "--server", addr, "--ttl", "dnsx-stub.test")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	if !strings.Contains(out, `"ttl"`) {
+		t.Fatalf("开 --ttl 原始 JSON 应含 ttl：%s", out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || len(env.Result.Records) != 1 || env.Result.Records[0].TTL == nil || *env.Result.Records[0].TTL != dnstest.StubTTL {
+		t.Fatalf("%+v", env.Result)
+	}
+
+	omit, _, oexit := runCLI("--json", "--type", "A", "--server", addr, "dnsx-stub.test")
+	if oexit != core.ExitOK {
+		t.Fatalf("exit=%d", oexit)
+	}
+	if strings.Contains(omit, `"ttl"`) {
+		t.Fatalf("未开 --ttl 不得出现字段：%s", omit)
+	}
+}
+
+func TestJSONTTLWithoutServer(t *testing.T) {
+	out, _, exit := runInjected(func(_ context.Context, _, _ string) ([]net.IP, error) {
+		t.Fatal("无 --server 的 --ttl 不得发起查找")
+		return nil, nil
+	}, "--json", "--ttl", "localhost")
+	if exit != core.ExitUsage {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	if !strings.Contains(out, `"usage_error"`) {
+		t.Fatalf("应 usage_error：%s", out)
 	}
 }

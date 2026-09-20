@@ -46,6 +46,7 @@ type Options struct {
 	Compare     bool   // --compare-system：系统通道 vs Server 通道
 	ShowCNAME   bool   // --cname：从 --server A/AAAA Answer 抽链
 	Repeat      int    // --repeat：≥2 时连续查询 n 次并比较 RDATA；0 表示未开
+	ShowTTL     bool   // --ttl：把 --server Answer 所求类型 RR 的 TTL 秒写入 Record.TTL
 	Now         func() time.Time
 	Lookup      LookupFunc
 	LookupMX    LookupMXFunc
@@ -226,6 +227,14 @@ func lookupRecords(ctx context.Context, opts Options, types []string) ([]Record,
 }
 
 func classifyRecords(ips []net.IP, types []string) []Record {
+	items := make([]addrRR, 0, len(ips))
+	for _, ip := range ips {
+		items = append(items, addrRR{IP: ip})
+	}
+	return classifyAddr(items, types, false)
+}
+
+func classifyAddr(items []addrRR, types []string, withTTL bool) []Record {
 	wantA, wantAAAA := false, false
 	for _, t := range types {
 		if t == "A" {
@@ -237,11 +246,11 @@ func classifyRecords(ips []net.IP, types []string) []Record {
 	}
 	var recs []Record
 	seen := make(map[string]struct{})
-	for _, ip := range ips {
-		if ip == nil {
+	for _, it := range items {
+		if it.IP == nil {
 			continue
 		}
-		if v4 := ip.To4(); v4 != nil {
+		if v4 := it.IP.To4(); v4 != nil {
 			if !wantA {
 				continue
 			}
@@ -251,13 +260,13 @@ func classifyRecords(ips []net.IP, types []string) []Record {
 				continue
 			}
 			seen[key] = struct{}{}
-			recs = append(recs, Record{Type: "A", Value: val})
+			recs = append(recs, Record{Type: "A", Value: val, TTL: optionalTTL(it.TTL, withTTL)})
 			continue
 		}
 		if !wantAAAA {
 			continue
 		}
-		v6 := ip.To16()
+		v6 := it.IP.To16()
 		if v6 == nil {
 			continue
 		}
@@ -267,7 +276,7 @@ func classifyRecords(ips []net.IP, types []string) []Record {
 			continue
 		}
 		seen[key] = struct{}{}
-		recs = append(recs, Record{Type: "AAAA", Value: val})
+		recs = append(recs, Record{Type: "AAAA", Value: val, TTL: optionalTTL(it.TTL, withTTL)})
 	}
 	sort.Slice(recs, func(i, j int) bool {
 		if recs[i].Type != recs[j].Type {

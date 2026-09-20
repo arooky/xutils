@@ -9,6 +9,7 @@ const helpHeader = `dnsx — 一次 DNS 解析解释器
 --compare-system 须同时给 --server，比较两侧所求类型的 RDATA 集合。
 --cname 缺省关：A/AAAA 且 --server 时列出 Answer 中的 CNAME 链。
 --repeat <n> 缺省不加：连续查 n 次（n≥2）并比较各次 RDATA 是否一致。
+--ttl 缺省不加：--server 通道把每条所求类型 RR 的 TTL 秒写入输出；无 --server 则用法错误。
 不是 dig/nslookup 全家桶；立刻查询并给出退出码。
 
 用法：
@@ -23,7 +24,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.6.0","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.7.0","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
@@ -69,10 +70,18 @@ const helpExamples = `示例：
   dnsx --repeat 1 localhost
   #   退出码 3
 
+  # 记录 RR 的 TTL 秒（缺省不加）
+  dnsx --server 127.0.0.1 --ttl localhost
+  #   对该服务器:53 查询并给出 TTL 秒；测试用自建桩，不把公网当门禁
+
+  # 无 --server 却要 TTL
+  dnsx --ttl localhost
+  #   退出码 2
+
 退出码：
   0 至少一条所求类型记录；比较 / --repeat 时集合相同
   1 无记录或查找失败；比较 / --repeat 时集合不同
-  2 用法错误（未知 flag、缺参数、--timeout ≤ 0、无 --server 却 --compare-system、--repeat 与 --compare-system 同用）
+  2 用法错误（未知 flag、缺参数、--timeout ≤ 0、无 --server 却 --compare-system、无 --server 却 --ttl、--repeat 与 --compare-system 同用）
   3 输入无效（duration / --type / 主机名 / --server / --repeat 无法解析）
   4 NXDOMAIN（名字不存在；比较 / --repeat 不因 NXDOMAIN 返回 4）
   124 查找撞上 --timeout 墙钟

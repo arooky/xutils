@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.6.0"
+	Version     = "0.7.0"
 	CommandName = "dnsx"
 )
 
@@ -35,11 +35,13 @@ const (
 
 const DefaultTimeout = 5 * time.Second
 
-// Record 是一条 DNS 记录（无 TTL：系统解析器不提供）。
+// Record 是一条 DNS 记录。
 // A/AAAA 的 Value 是 IP；MX 为 "<preference> <host>"；TXT 为文本；NS 为 host；CNAME 为目标名。
+// TTL 仅 --ttl 且 --server 通道填写（秒）；未开 flag 或系统通道为 nil，JSON 省略。
 type Record struct {
-	Type  string `json:"type"`
-	Value string `json:"value"`
+	Type  string  `json:"type"`
+	Value string  `json:"value"`
+	TTL   *uint32 `json:"ttl,omitempty"`
 }
 
 // Attempt 是 --repeat 的一次查询（设计文档 §4.2 attempts[]）。

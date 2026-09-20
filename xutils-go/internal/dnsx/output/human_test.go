@@ -31,6 +31,29 @@ func TestFormatResult(t *testing.T) {
 	}
 }
 
+func TestFormatResultTTL(t *testing.T) {
+	t.Parallel()
+	ttl := uint32(300)
+	rep := &core.LookupReport{
+		Name:      "dnsx-stub.test",
+		Types:     []string{"A"},
+		Records:   []core.Record{{Type: "A", Value: "192.0.2.1", TTL: &ttl}},
+		ElapsedMs: 1.2,
+	}
+	got := FormatResult(rep, false)
+	if !strings.Contains(got, "A:\n  192.0.2.1 ttl=300") {
+		t.Fatalf("ttl= 应在 value 旁：%q", got)
+	}
+	if FormatResult(rep, true) != "192.0.2.1" {
+		t.Fatalf("quiet 不得含 ttl=：%q", FormatResult(rep, true))
+	}
+	zero := uint32(0)
+	rep.Records[0].TTL = &zero
+	if !strings.Contains(FormatResult(rep, false), "192.0.2.1 ttl=0") {
+		t.Fatalf("TTL 0 仍应打印：%q", FormatResult(rep, false))
+	}
+}
+
 func TestFormatResultMX(t *testing.T) {
 	t.Parallel()
 	rep := &core.LookupReport{

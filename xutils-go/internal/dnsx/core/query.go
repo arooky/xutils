@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 
 	"github.com/miekg/dns"
@@ -20,6 +21,7 @@ func lookupViaServer(ctx context.Context, opts Options, types []string) ([]Recor
 	if ex == nil {
 		ex = defaultExchange
 	}
+	withTTL := opts.ShowTTL
 
 	if len(types) == 1 {
 		switch types[0] {
@@ -28,25 +30,25 @@ func lookupViaServer(ctx context.Context, opts Options, types []string) ([]Recor
 			if err != nil {
 				return nil, nil, err
 			}
-			return classifyMX(mxFromRR(rrs)), nil, nil
+			return mxRecordsFromRR(rrs, withTTL), nil, nil
 		case "TXT":
 			rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeTXT)
 			if err != nil {
 				return nil, nil, err
 			}
-			return classifyTXT(txtFromRR(rrs)), nil, nil
+			return txtRecordsFromRR(rrs, withTTL), nil, nil
 		case "NS":
 			rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeNS)
 			if err != nil {
 				return nil, nil, err
 			}
-			return classifyNS(nsFromRR(rrs)), nil, nil
+			return nsRecordsFromRR(rrs, withTTL), nil, nil
 		case "CNAME":
 			rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeCNAME)
 			if err != nil {
 				return nil, nil, err
 			}
-			return classifyCNAME(cnameFromRR(rrs)), nil, nil
+			return cnameRecordsFromRR(rrs, withTTL), nil, nil
 		}
 	}
 
@@ -62,13 +64,13 @@ func lookupViaServer(ctx context.Context, opts Options, types []string) ([]Recor
 
 	extract := opts.ShowCNAME
 	var chain []string
-	var ips []net.IP
+	var items []addrRR
 	if wantA {
 		rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeA)
 		if err != nil {
 			return nil, nil, err
 		}
-		ips = append(ips, aFromRR(rrs)...)
+		items = append(items, aFromRR(rrs)...)
 		if extract {
 			chain = mergeCNAMEChain(chain, cnameChainFromAnswer(rrs))
 		}
@@ -76,17 +78,17 @@ func lookupViaServer(ctx context.Context, opts Options, types []string) ([]Recor
 	if wantAAAA {
 		rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeAAAA)
 		if err != nil {
-			if len(ips) == 0 || !isNotFound(err) {
+			if len(items) == 0 || !isNotFound(err) {
 				return nil, nil, err
 			}
 		} else {
-			ips = append(ips, aaaaFromRR(rrs)...)
+			items = append(items, aaaaFromRR(rrs)...)
 			if extract {
 				chain = mergeCNAMEChain(chain, cnameChainFromAnswer(rrs))
 			}
 		}
 	}
-	return classifyRecords(ips, types), chain, nil
+	return classifyAddr(items, types, withTTL), chain, nil
 }
 
 // cnameChainFromAnswer 按 Answer 出现顺序抽出 CNAME 目标。目标重复即停（环路）；最多 16 跳。
@@ -210,62 +212,136 @@ func answersOrRcode(r *dns.Msg, name, server string) ([]dns.RR, error) {
 	}
 }
 
-func aFromRR(rrs []dns.RR) []net.IP {
-	var ips []net.IP
+type addrRR struct {
+	IP  net.IP
+	TTL uint32
+}
+
+func optionalTTL(ttl uint32, on bool) *uint32 {
+	if !on {
+		return nil
+	}
+	t := ttl
+	return &t
+}
+
+func aFromRR(rrs []dns.RR) []addrRR {
+	var ips []addrRR
 	for _, rr := range rrs {
 		if a, ok := rr.(*dns.A); ok && a.A != nil {
-			ips = append(ips, a.A)
+			ips = append(ips, addrRR{IP: a.A, TTL: a.Hdr.Ttl})
 		}
 	}
 	return ips
 }
 
-func aaaaFromRR(rrs []dns.RR) []net.IP {
-	var ips []net.IP
+func aaaaFromRR(rrs []dns.RR) []addrRR {
+	var ips []addrRR
 	for _, rr := range rrs {
 		if aaaa, ok := rr.(*dns.AAAA); ok && aaaa.AAAA != nil {
-			ips = append(ips, aaaa.AAAA)
+			ips = append(ips, addrRR{IP: aaaa.AAAA, TTL: aaaa.Hdr.Ttl})
 		}
 	}
 	return ips
 }
 
-func mxFromRR(rrs []dns.RR) []*net.MX {
-	var mxs []*net.MX
-	for _, rr := range rrs {
-		if mx, ok := rr.(*dns.MX); ok {
-			mxs = append(mxs, &net.MX{Host: mx.Mx, Pref: mx.Preference})
-		}
+func mxRecordsFromRR(rrs []dns.RR, withTTL bool) []Record {
+	type item struct {
+		pref uint16
+		host string
+		val  string
+		ttl  uint32
 	}
-	return mxs
+	var items []item
+	seen := make(map[string]struct{})
+	for _, rr := range rrs {
+		mx, ok := rr.(*dns.MX)
+		if !ok {
+			continue
+		}
+		host := strings.TrimSpace(mx.Mx)
+		if host == "" {
+			continue
+		}
+		val := fmt.Sprintf("%d %s", mx.Preference, host)
+		if _, ok := seen[val]; ok {
+			continue
+		}
+		seen[val] = struct{}{}
+		items = append(items, item{pref: mx.Preference, host: host, val: val, ttl: mx.Hdr.Ttl})
+	}
+	sort.Slice(items, func(i, j int) bool {
+		if items[i].pref != items[j].pref {
+			return items[i].pref < items[j].pref
+		}
+		return items[i].host < items[j].host
+	})
+	recs := make([]Record, 0, len(items))
+	for _, it := range items {
+		recs = append(recs, Record{Type: "MX", Value: it.val, TTL: optionalTTL(it.ttl, withTTL)})
+	}
+	return recs
 }
 
-func txtFromRR(rrs []dns.RR) []string {
-	var txts []string
+func txtRecordsFromRR(rrs []dns.RR, withTTL bool) []Record {
+	var recs []Record
+	seen := make(map[string]struct{})
 	for _, rr := range rrs {
-		if txt, ok := rr.(*dns.TXT); ok {
-			txts = append(txts, strings.Join(txt.Txt, ""))
+		txt, ok := rr.(*dns.TXT)
+		if !ok {
+			continue
 		}
+		s := strings.Join(txt.Txt, "")
+		if _, ok := seen[s]; ok {
+			continue
+		}
+		seen[s] = struct{}{}
+		recs = append(recs, Record{Type: "TXT", Value: s, TTL: optionalTTL(txt.Hdr.Ttl, withTTL)})
 	}
-	return txts
+	sort.Slice(recs, func(i, j int) bool {
+		return recs[i].Value < recs[j].Value
+	})
+	return recs
 }
 
-func nsFromRR(rrs []dns.RR) []*net.NS {
-	var nss []*net.NS
+func nsRecordsFromRR(rrs []dns.RR, withTTL bool) []Record {
+	var recs []Record
+	seen := make(map[string]struct{})
 	for _, rr := range rrs {
-		if ns, ok := rr.(*dns.NS); ok {
-			nss = append(nss, &net.NS{Host: ns.Ns})
+		ns, ok := rr.(*dns.NS)
+		if !ok {
+			continue
 		}
+		host := strings.TrimSpace(ns.Ns)
+		if host == "" {
+			continue
+		}
+		if _, ok := seen[host]; ok {
+			continue
+		}
+		seen[host] = struct{}{}
+		recs = append(recs, Record{Type: "NS", Value: host, TTL: optionalTTL(ns.Hdr.Ttl, withTTL)})
 	}
-	return nss
+	sort.Slice(recs, func(i, j int) bool {
+		return recs[i].Value < recs[j].Value
+	})
+	return recs
 }
 
-func cnameFromRR(rrs []dns.RR) []string {
-	var out []string
+func cnameRecordsFromRR(rrs []dns.RR, withTTL bool) []Record {
+	var recs []Record
+	seen := make(map[string]struct{})
 	for _, rr := range rrs {
-		if c, ok := rr.(*dns.CNAME); ok && c.Target != "" {
-			out = append(out, c.Target)
+		c, ok := rr.(*dns.CNAME)
+		if !ok || c.Target == "" {
+			continue
 		}
+		key := strings.ToLower(c.Target)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		recs = append(recs, Record{Type: "CNAME", Value: c.Target, TTL: optionalTTL(c.Hdr.Ttl, withTTL)})
 	}
-	return out
+	return recs
 }

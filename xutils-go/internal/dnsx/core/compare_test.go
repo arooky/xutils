@@ -23,6 +23,13 @@ func TestRecordsEqual(t *testing.T) {
 	if !RecordsEqual(nil, []Record{}) {
 		t.Fatal("空与空应相等")
 	}
+	ttl1, ttl2 := uint32(300), uint32(60)
+	if !RecordsEqual(
+		[]Record{{Type: "A", Value: "192.0.2.1", TTL: &ttl1}},
+		[]Record{{Type: "A", Value: "192.0.2.1", TTL: &ttl2}},
+	) {
+		t.Fatal("TTL 不同仍应视为同一 RDATA 集合")
+	}
 }
 
 func TestCompareMatchStubAndInject(t *testing.T) {
