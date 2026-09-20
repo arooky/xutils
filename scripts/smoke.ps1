@@ -798,7 +798,7 @@ if ($needSizex) {
     Invoke-Case -Name '--version 输出' -Exe $Sizex -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Sizex -SkipReason $SizexSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.4.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.5.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Sizex -Expect 0 `
         -CliArgs @('--help') `
@@ -902,9 +902,17 @@ if ($needSizex) {
         -RequiresPath $SizexHlRequires -SkipReason $SizexHlSkip `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.4.0' -and
+            $o.ok -eq $true -and $o.version -eq '0.5.0' -and
                 $o.result.paths[0].bytes -eq 14 -and $o.result.paths[0].files -eq 2 -and
                 $o.result.paths[0].hardlinks_deduped -eq 1
+        }
+
+    Invoke-Case -Name 'stdin - 合成一份汇总' -Exe $Sizex -Expect 0 `
+        -CliArgs @('-') -StdIn @($Tree) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            $line = ($r.StdOut -split "`n" | Where-Object { $_ }) | Select-Object -First 1
+            $line -match "`t" -and $line.TrimEnd().EndsWith("`t$Tree")
         }
 }
 

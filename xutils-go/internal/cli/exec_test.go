@@ -41,7 +41,7 @@ func buildBinary(t *testing.T) string {
 	return binPath
 }
 
-// TestExec_Version 验证真实二进制 --version 输出 "sizex 0.4.0" 且退出码 0（无 ExitError）。
+// TestExec_Version 验证真实二进制 --version 输出 "sizex 0.5.0" 且退出码 0（无 ExitError）。
 func TestExec_Version(t *testing.T) {
 	bin := buildBinary(t)
 	cmd := exec.Command(bin, "--version")
@@ -50,8 +50,8 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束（无 ExitError），实际 err=%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "sizex 0.4.0" {
-		t.Errorf("--version 输出 = %q, 期望 'sizex 0.4.0'", got)
+	if got := strings.TrimSpace(out.String()); got != "sizex 0.5.0" {
+		t.Errorf("--version 输出 = %q, 期望 'sizex 0.5.0'", got)
 	}
 }
 
@@ -125,4 +125,35 @@ func TestExec_ExitCodes(t *testing.T) {
 			t.Errorf("不存在路径退出码 = %d, 期望 4", ee.ExitCode())
 		}
 	})
+}
+
+// TestExec_StdinDash 验证真实二进制单独 - 从 stdin 读路径（文档 §2.3）。
+func TestExec_StdinDash(t *testing.T) {
+	bin := buildBinary(t)
+	tree := buildTreeFixture(t)
+
+	cmd := exec.Command(bin, "--bytes", "-")
+	cmd.Stdin = strings.NewReader(tree + "\n")
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("stdin - 应退出码 0：%v", err)
+	}
+	line := strings.TrimRight(out.String(), "\n")
+	if !strings.Contains(line, "\t") || !strings.HasSuffix(line, tree) {
+		t.Errorf("人类轨应为 size\\tpath，实际 %q", out.String())
+	}
+	if !strings.HasPrefix(line, "4600\t") {
+		t.Errorf("夹具 bytes=4600，实际 %q", out.String())
+	}
+
+	mix := exec.Command(bin, "-", tree)
+	if err := mix.Run(); err == nil {
+		t.Fatal("混用应非零退出")
+	} else {
+		var ee *exec.ExitError
+		if !errors.As(err, &ee) || ee.ExitCode() != 2 {
+			t.Errorf("混用退出码期望 2，实际 err=%v", err)
+		}
+	}
 }

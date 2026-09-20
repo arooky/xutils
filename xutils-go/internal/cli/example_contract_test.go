@@ -216,4 +216,36 @@ func TestExampleContract(t *testing.T) {
 			t.Errorf("无硬链接夹具上 --dedupe-hardlinks 应与缺省体积相同：\n去重=%q\n缺省=%q", out, plain)
 		}
 	})
+
+	// 示例 9（v0.5，--help 示例即契约）：echo path | sizex - 合成一份人类轨汇总。
+	t.Run("stdin_dash", func(t *testing.T) {
+		var out, errb bytes.Buffer
+		exit := runWith([]string{"-"}, &out, &errb, strings.NewReader(tree+"\n"), false, false)
+		if exit != 0 {
+			t.Fatalf("退出码 = %d, 期望 0；stderr=%q", exit, errb.String())
+		}
+		lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("应只有顶层 1 行，实际 %d 行：%q", len(lines), out.String())
+		}
+		if !strings.Contains(lines[0], "\t") {
+			t.Errorf("人类轨应以 TAB 分隔：%q", lines[0])
+		}
+		if !strings.HasSuffix(lines[0], tree) {
+			t.Errorf("顶层行应以 stdin 路径原文结尾：%q", lines[0])
+		}
+		// --json 仍单个 envelope，paths 长度 1。
+		var jout, jerr bytes.Buffer
+		jexit := runWith([]string{"--json", "-"}, &jout, &jerr, strings.NewReader(tree+"\n"), false, false)
+		if jexit != 0 {
+			t.Fatalf("--json - 退出码 = %d", jexit)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
+			t.Fatalf("JSON 解析失败：%v", err)
+		}
+		if env.Version != "0.5.0" || env.Result == nil || len(env.Result.Paths) != 1 {
+			t.Errorf("单个 envelope paths 应对应一行输入：version=%q paths=%+v", env.Version, env.Result)
+		}
+	})
 }

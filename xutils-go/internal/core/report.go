@@ -14,7 +14,7 @@ const (
 	// ToolName 是工具名，envelope 的 tool 字段与 --version 前缀。
 	ToolName = "sizex"
 	// Version 是当前版本，envelope 的 version 字段与 -V/--version 输出。
-	Version = "0.4.0"
+	Version = "0.5.0"
 	// CommandName 是 envelope 的 command 字段。sizex 为平坦式工具，command 恒等于工具名
 	// （对齐 timex 惯例，文档 §4.1）。
 	CommandName = "sizex"
@@ -24,7 +24,7 @@ const (
 const (
 	ExitOK           = 0 // 成功：所有顶层路径统计完成，无跳过项
 	ExitFail         = 1 // 一般性失败/部分失败：深层子项被跳过
-	ExitUsage        = 2 // 用法错误：非法 flag / --max-depth 负值 / flag 组合错误
+	ExitUsage        = 2 // 用法错误：非法 flag / --max-depth 负值 / `-` 与位置路径混用
 	ExitInvalidInput = 3 // 输入无效：空字符串路径等
 	ExitNotFound     = 4 // 资源不存在：顶层路径不存在
 	ExitPermission   = 5 // 权限不足：顶层路径本身无权限访问

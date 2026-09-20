@@ -8,6 +8,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -61,13 +62,18 @@ func StderrIsTTY() bool {
 }
 
 // Run 是 cli 的入口：装配并解析 flag、校验、调度 core 统计、经 output 双轨渲染，返回退出码。
-// stdout/stderr 由调用方注入以便测试；stdoutIsTTY 由 main 传入真实判定（测试传 false）。
-func Run(args []string, stdout, stderr io.Writer, stdoutIsTTY bool) int {
-	return run(args, stdout, stderr, stdoutIsTTY, StderrIsTTY())
+// stdout/stderr/stdin 由调用方注入以便测试；stdoutIsTTY 由 main 传入真实判定（测试传 false）。
+func Run(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsTTY bool) int {
+	return runWith(args, stdout, stderr, stdin, stdoutIsTTY, StderrIsTTY())
 }
 
-// run 是 Run 的内部实现，额外接受 stderrIsTTY 以便测试注入。
+// run 是测试用入口：stdin 注入空流（不读 os.Stdin，避免测试卡住）。
 func run(args []string, stdout, stderr io.Writer, stdoutIsTTY, stderrIsTTY bool) int {
+	return runWith(args, stdout, stderr, bytes.NewReader(nil), stdoutIsTTY, stderrIsTTY)
+}
+
+// runWith 是内部实现，额外接受 stdin 与 stderrIsTTY。
+func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsTTY, stderrIsTTY bool) int {
 	opts, paths, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -75,6 +81,24 @@ func run(args []string, stdout, stderr io.Writer, stdoutIsTTY, stderrIsTTY bool)
 
 	// --follow / --no-follow 归一：默认不跟随；两者同现时 --no-follow 胜（文档 §2.2）。
 	follow := opts.Follow && !opts.NoFollow
+
+	// v0.5：单独 `-` 从 stdin 读路径；与位置路径混用 → 用法错误 2（未读 stdin、未遍历）。
+	if stdinMixed(paths) {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "单独的 - 表示从 stdin 读路径，不能与其他位置路径混用",
+		})
+	}
+	if stdinDash(paths) {
+		got, err := readStdinPaths(stdin)
+		if err != nil {
+			return emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeIOError,
+				Message: fmt.Sprintf("读取 stdin 失败：%v", err),
+			})
+		}
+		paths = got
+	}
 
 	// 输入校验：空字符串路径 → 输入无效（退出码 3，文档 §3）。
 	for _, p := range paths {

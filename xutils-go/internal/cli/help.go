@@ -15,6 +15,7 @@ const helpHeader = `sizex — 目录/文件体积统计器（du -sh 的现代、
   sizex [选项] [路径...]
 
   省略路径时统计当前目录 "."；可给定多个路径，逐个统计。
+  单独一个 "-" 从 stdin 逐行读路径（UTF-8，空行跳过）；与位置路径混用为用法错误。
 
 `
 
@@ -51,6 +52,9 @@ const helpExamples = `示例：
 
   # 硬链接去重（缺省仍各自累计；人类轨仍只打印总字节）
   sizex --dedupe-hardlinks --bytes samples/fixtures/tree
+
+  # stdin 批处理（单独 -；合成一份结果，与多路径相同；--json 仍单个 envelope）
+  echo samples/fixtures/tree | sizex -
 
   （以上 <...> 为示意：实际大小随夹具内容、平台行尾与文件系统簇大小而变，精确值以真实运行为准。）
 
