@@ -123,6 +123,11 @@ nlohmann::json file_json(const FileReport& f) {
     } else {
         j["macho"] = nullptr;
     }
+    if (f.wasm) {
+        j["wasm"] = {{"version", f.wasm->version}};
+    } else {
+        j["wasm"] = nullptr;
+    }
     if (f.png) {
         nlohmann::json p = {{"width", opt_u32(f.png->width)},
                             {"height", opt_u32(f.png->height)},
@@ -267,6 +272,9 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
                 kv(out, "Filetype", *f.macho->filetype);
             }
         }
+    }
+    if (f.wasm) {
+        kv(out, "Version", std::to_string(f.wasm->version));
     }
     if (f.png) {
         if (f.png->width && f.png->height) {

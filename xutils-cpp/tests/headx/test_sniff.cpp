@@ -298,3 +298,26 @@ TEST_CASE("Mach-O thin 仅 4 字节魔数") {
     CHECK_FALSE(r.macho->cpu);
     CHECK_FALSE(r.macho->filetype);
 }
+
+TEST_CASE("WASM 8 字节魔数 + little-endian version") {
+    const auto v1 = sniff(bytes({0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00}));
+    CHECK(v1.kind == "wasm");
+    REQUIRE(v1.wasm);
+    CHECK(v1.wasm->version == 1);
+    CHECK_FALSE(v1.macho);
+
+    const auto v0 = sniff(bytes({0x00, 0x61, 0x73, 0x6d, 0x00, 0x00, 0x00, 0x00}));
+    CHECK(v0.kind == "wasm");
+    REQUIRE(v0.wasm);
+    CHECK(v0.wasm->version == 0);
+
+    const auto v2 = sniff(bytes({0x00, 0x61, 0x73, 0x6d, 0x02, 0x00, 0x00, 0x00}));
+    CHECK(v2.kind == "wasm");
+    REQUIRE(v2.wasm);
+    CHECK(v2.wasm->version == 2);
+}
+
+TEST_CASE("WASM 不足 8 字节不命中") {
+    CHECK(sniff(bytes({0x00, 0x61, 0x73, 0x6d})).kind != "wasm");
+    CHECK(sniff(bytes({0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00})).kind != "wasm");
+}

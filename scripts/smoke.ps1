@@ -2985,7 +2985,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.5\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.6\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -3072,6 +3072,19 @@ if ($needHeadx) {
                 $o.result.files[0].macho.fat -eq $false -and
                 $o.result.files[0].macho.cpu -eq 'arm64' -and
                 $o.result.files[0].macho.filetype -eq 'execute'
+        }
+
+    # 最小 WASM：\0asm + little-endian version=1（8 字节）
+    $headxWasm = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v06-smoke-wasm.bin'
+    $wasmBytes = [byte[]]@(0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00)
+    [System.IO.File]::WriteAllBytes($headxWasm, $wasmBytes)
+    Invoke-Case -Name '合成 WASM kind=wasm' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxWasm) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'wasm' -and
+                $o.result.files[0].wasm.version -eq 1
         }
 }
 

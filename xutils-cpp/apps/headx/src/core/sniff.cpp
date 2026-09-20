@@ -535,6 +535,15 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
         return r;
     }
 
+    // WASM：\0asm + little-endian version，必须 8 字节。
+    if (prefix.size() >= 8 && prefix[0] == 0x00 && prefix[1] == 0x61 && prefix[2] == 0x73 && prefix[3] == 0x6d) {
+        output::WasmDetail wasm;
+        wasm.version = le32(prefix, 4);
+        r.kind = "wasm";
+        r.wasm = wasm;
+        return r;
+    }
+
     static constexpr unsigned char kPng[] = {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a};
     if (prefix.size() >= 8 && std::equal(std::begin(kPng), std::end(kPng), prefix.begin())) {
         output::PngDetail png;

@@ -42,6 +42,10 @@ struct MachoDetail {
     std::optional<std::uint32_t> nfat_arch;
 };
 
+struct WasmDetail {
+    std::uint32_t version = 0;
+};
+
 struct PngChunk {
     std::string type;
     std::uint32_t length = 0;
@@ -96,6 +100,7 @@ struct FileReport {
     std::optional<PeDetail> pe;
     std::optional<ElfDetail> elf;
     std::optional<MachoDetail> macho;
+    std::optional<WasmDetail> wasm;
     std::optional<PngDetail> png;
     std::optional<JpegDetail> jpeg;
     std::optional<GifDetail> gif;
