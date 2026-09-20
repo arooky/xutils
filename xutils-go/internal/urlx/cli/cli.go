@@ -25,6 +25,7 @@ type Options struct {
 	Help      bool
 	Version   bool
 	Normalize bool
+	Set       []string
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -48,14 +49,31 @@ func Run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 	quiet := opts.Quiet || opts.JSON
 
 	switch rest[0] {
-	case core.CommandEncode, core.CommandDecode:
-		return finish(stdout, stderr, opts, quiet, color, runCodec(rest))
-	case core.CommandJoin:
-		return finish(stdout, stderr, opts, quiet, color, runJoin(rest, opts.Normalize))
-	case core.CommandSet:
-		return finish(stdout, stderr, opts, quiet, color, runSet(rest, opts.Normalize))
+	case core.CommandEncode, core.CommandDecode, core.CommandJoin, core.CommandSet:
+		if len(opts.Set) > 0 {
+			return finish(stdout, stderr, opts, quiet, color, rejectSetFlag(rest[0]))
+		}
+		switch rest[0] {
+		case core.CommandEncode, core.CommandDecode:
+			return finish(stdout, stderr, opts, quiet, color, runCodec(rest))
+		case core.CommandJoin:
+			return finish(stdout, stderr, opts, quiet, color, runJoin(rest, opts.Normalize))
+		default:
+			return finish(stdout, stderr, opts, quiet, color, runSet(rest, opts.Normalize))
+		}
 	default:
 		return runParseCLI(stdout, stderr, stdin, opts, rest, quiet, color)
+	}
+}
+
+func rejectSetFlag(verb string) core.Outcome {
+	return core.Outcome{
+		Command:  verb,
+		ExitCode: core.ExitUsage,
+		Err: &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "--set 只能用在默认 parse 入口，不能与 " + verb + " 动词混用",
+		},
 	}
 }
 
@@ -65,6 +83,25 @@ func runParseCLI(stdout, stderr io.Writer, stdin io.Reader, opts Options, rest [
 			Code:    core.CodeUsageError,
 			Message: "单独的 - 表示从 stdin 读 URL，不能与其他位置参数混用",
 		}, core.ExitUsage)
+	}
+	if len(opts.Set) > 0 {
+		if _, err := core.CollapseAssignments(opts.Set); err != nil {
+			return emitFatal(stdout, stderr, opts, core.CommandSet, err, core.ExitUsage)
+		}
+		if stdinDash(rest) {
+			return runStdinParse(stdout, stderr, stdin, opts, quiet, color)
+		}
+		if len(rest) > 1 {
+			return finish(stdout, stderr, opts, quiet, color, core.Outcome{
+				Command:  core.CommandSet,
+				ExitCode: core.ExitUsage,
+				Err: &core.Error{
+					Code:    core.CodeUsageError,
+					Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " ")),
+				},
+			})
+		}
+		return finish(stdout, stderr, opts, quiet, color, core.SetWith(rest[0], opts.Set, opts.Normalize))
 	}
 	if stdinDash(rest) {
 		return runStdinParse(stdout, stderr, stdin, opts, quiet, color)
@@ -83,8 +120,14 @@ func runStdinParse(stdout, stderr io.Writer, stdin io.Reader, opts Options, quie
 
 	maxExit := core.ExitOK
 	wroteHumanBlock := false
+	useSet := len(opts.Set) > 0
 	for _, line := range lines {
-		outcome := core.ParseWith(line, opts.Normalize)
+		var outcome core.Outcome
+		if useSet {
+			outcome = core.SetWith(line, opts.Set, opts.Normalize)
+		} else {
+			outcome = core.ParseWith(line, opts.Normalize)
+		}
 		if outcome.ExitCode > maxExit {
 			maxExit = outcome.ExitCode
 		}
@@ -103,11 +146,22 @@ func runStdinParse(stdout, stderr io.Writer, stdin io.Reader, opts Options, quie
 			}
 			continue
 		}
-		if !quiet && opts.Verbose >= 1 && outcome.Report != nil {
-			output.WriteProgress(stderr, output.FormatSummary(outcome.Report), output.KindInfo, color)
+		if !quiet && opts.Verbose >= 1 {
+			if outcome.Report != nil {
+				output.WriteProgress(stderr, output.FormatSummary(outcome.Report), output.KindInfo, color)
+			}
+			if outcome.Set != nil {
+				output.WriteProgress(stderr, output.FormatSetSummary(outcome.Set), output.KindInfo, color)
+			}
 		}
 		if !quiet && opts.Verbose >= 2 && outcome.Report != nil {
 			fmt.Fprintln(stderr, output.FormatQueryCount(outcome.Report))
+		}
+		if useSet {
+			if outcome.Set != nil {
+				fmt.Fprintln(stdout, outcome.Set.Href)
+			}
+			continue
 		}
 		if !opts.Quiet && wroteHumanBlock {
 			fmt.Fprintln(stdout)
@@ -238,10 +292,11 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SortFlags = false
 
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope；stdin 批处理为 JSONL）")
-	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（parse 一行 normalized；encode/decode 一行 output；join 一行 resolved；set 一行 href）")
+	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（parse 一行 normalized；parse --set / set 一行 href；encode/decode 一行 output；join 一行 resolved）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVar(&opts.Normalize, "normalize", false, "parse/join/set：剥 http:80 与 https:443，scheme 小写；缺省关")
+	fs.StringArrayVar(&opts.Set, "set", nil, "可重复。仅 parse 入口：覆盖 query（key=value），与动词 set 同源；encode/decode/join/set 动词禁用")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 

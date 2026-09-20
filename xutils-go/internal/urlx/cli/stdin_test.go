@@ -126,7 +126,7 @@ func TestStdinOneInvalidTakesMaxExit(t *testing.T) {
 	if envs[1].Result != nil || envs[1].Error == nil || envs[1].Error.Code != core.CodeInvalidInput {
 		t.Fatalf("失败行 envelope=%+v", envs[1])
 	}
-	if envs[0].Version != "0.8.0" || envs[1].Version != "0.8.0" {
+	if envs[0].Version != "0.9.0" || envs[1].Version != "0.9.0" {
 		t.Fatalf("version=%s %s", envs[0].Version, envs[1].Version)
 	}
 }
@@ -215,5 +215,76 @@ func TestStdinJSONLEachLineCompleteObject(t *testing.T) {
 				t.Errorf("行 %d 缺字段 %s：%s", i, k, line)
 			}
 		}
+	}
+}
+
+func TestStdinSetFlagHumanHrefs(t *testing.T) {
+	out, errb, exit := runCLIStdin(
+		strings.NewReader("https://example.com/\nhttps://example.org/search?q=old\n"),
+		"-", "--set", "a=1",
+	)
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q out=%q", exit, errb, out)
+	}
+	got := strings.TrimSpace(out)
+	want := "https://example.com/?a=1\nhttps://example.org/search?q=old&a=1"
+	if got != want {
+		t.Fatalf("stdin --set href 行：%q 期望 %q", got, want)
+	}
+}
+
+func TestStdinSetFlagJSONL(t *testing.T) {
+	out, errb, exit := runCLIStdin(
+		strings.NewReader("https://example.com/\nhttps://example.org/\n"),
+		"--json", "-", "--set", "k=v",
+	)
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	if strings.HasPrefix(strings.TrimSpace(out), "[") {
+		t.Fatalf("禁止数组：%s", out)
+	}
+	envs := decodeJSONL(t, out)
+	if len(envs) != 2 {
+		t.Fatalf("行数=%d %s", len(envs), out)
+	}
+	for i, env := range envs {
+		if !env.OK || env.Command != core.CommandSet || env.Version != core.Version {
+			t.Fatalf("envelope[%d]=%+v", i, env)
+		}
+		s := setResult(t, env)
+		if !strings.Contains(s.Href, "k=v") {
+			t.Fatalf("href[%d]=%q", i, s.Href)
+		}
+	}
+	if envs[0].Result == nil || setResult(t, envs[0]).Href != "https://example.com/?k=v" {
+		t.Fatalf("第一行 href：%s", out)
+	}
+}
+
+func TestStdinSetFlagInvalidLineJSONL(t *testing.T) {
+	out, _, exit := runCLIStdin(strings.NewReader("https://example.com/\nhttp://[\n"), "--json", "-", "--set", "a=1")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("应 3，得到 %d %s", exit, out)
+	}
+	envs := decodeJSONL(t, out)
+	if len(envs) != 2 {
+		t.Fatalf("应两行：%s", out)
+	}
+	if !envs[0].OK || envs[0].Command != core.CommandSet {
+		t.Fatalf("成功行=%+v", envs[0])
+	}
+	if envs[1].OK || envs[1].Command != core.CommandSet || envs[1].Error == nil || envs[1].Error.Code != core.CodeInvalidInput {
+		t.Fatalf("失败行=%+v", envs[1])
+	}
+}
+
+func TestStdinSetFlagBadTokenDoesNotRead(t *testing.T) {
+	out, errb, exit := runCLIStdin(strings.NewReader("https://example.com/\n"), "-", "--set", "novalue")
+	if exit != core.ExitUsage {
+		t.Fatalf("非法 --set 应 2，得到 %d out=%q err=%q", exit, out, errb)
+	}
+	if strings.Contains(out, "example.com") {
+		t.Errorf("未读 stdin 不应有结果：%q", out)
 	}
 }

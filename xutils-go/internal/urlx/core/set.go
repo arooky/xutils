@@ -45,6 +45,12 @@ func SetWith(raw string, pairTokens []string, normalize bool) Outcome {
 	return out
 }
 
+// CollapseAssignments 按首次出现键序折叠 key=value（同 key 后者覆盖）。
+// 非法 token（无 `=`、key 为空、空列表）返回 usage_error。纯函数，供 CLI 在读 stdin 前校验 `--set`。
+func CollapseAssignments(tokens []string) ([]QueryPair, *Error) {
+	return collapseAssignments(tokens)
+}
+
 func collapseAssignments(tokens []string) ([]QueryPair, *Error) {
 	if len(tokens) == 0 {
 		return nil, &Error{

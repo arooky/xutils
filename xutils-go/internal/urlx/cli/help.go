@@ -7,7 +7,8 @@ const helpHeader = `urlx — URL/URI 分解器
 分解用户给出的一条 URL/URI（scheme/host/port/path/query/fragment），
 对字面量做百分号编解码，把相对引用接到 base，或覆盖 query。
 Unicode 域名转为 A-label（punycode），JSON 另给 host_unicode。可选 --normalize 剥默认端口。
-parse 单独一个 "-" 从 stdin 逐行读 URL。不是 curl；不发请求。
+parse 单独一个 "-" 从 stdin 逐行读 URL。parse 入口可重复 --set 覆盖 query（与动词 set 同源）。
+不是 curl；不发请求。
 
 用法：
   urlx [选项] <url>
@@ -26,7 +27,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   urlx --json "https://example.com/search?q=xutils"
-  #   {"tool":"urlx","version":"0.8.0","command":"urlx","ok":true,...}
+  #   {"tool":"urlx","version":"0.9.0","command":"urlx","ok":true,...}
 
   # 百分号编码（空格 → %20）
   urlx encode "中文 文件.txt"
@@ -60,10 +61,14 @@ const helpExamples = `示例：
   printf 'https://example.com/\nhttps://example.org/\n' | urlx --json -
   #   JSONL，两行完整 envelope，不包数组                             退出码 0
 
+  # parse 入口 --set 覆盖 query（与动词 set 的 href 相同）
+  urlx "https://example.com/search?q=old" --set q=xutils
+  #   https://example.com/search?q=xutils                            退出码 0
+
 退出码：
   0 成功分解、编解码、join 或 set
   1 读 stdin 失败
-  2 用法错误（未知 flag、缺参数、多余参数、- 与位置参数混用）
+  2 用法错误（未知 flag、缺参数、多余参数、- 与位置参数混用、动词混用 --set）
   3 输入无效（空字面量、含未编码空白、无法解析、非法百分号、或非法 IDNA）
 
 `

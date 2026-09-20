@@ -9,7 +9,7 @@ import (
 	"github.com/xutils/xutils-go/internal/urlx/output"
 )
 
-// TestExampleContract 覆盖 --help 八条示例（设计文档 §2.7 / conventions §6）。
+// TestExampleContract 覆盖 --help 十一条示例（设计文档 §2.7 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_https_components", func(t *testing.T) {
 		out, errb, exit := runCLI("https://user@example.com:8443/api?a=1#result")
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.8.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.9.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -100,7 +100,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.8.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.9.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		r := parseResult(t, env)
@@ -165,7 +165,7 @@ func TestExampleContract(t *testing.T) {
 			t.Fatalf("应两行 envelope，得到 %d：%s", len(envs), out)
 		}
 		for i, env := range envs {
-			if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.8.0" || !env.OK {
+			if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.9.0" || !env.OK {
 				t.Errorf("envelope[%d] 头部：%+v", i, env)
 			}
 			if env.Error != nil || env.Result == nil {
@@ -176,6 +176,24 @@ func TestExampleContract(t *testing.T) {
 		r1 := parseResult(t, envs[1])
 		if r0.Host != "example.com" || r1.Host != "example.org" {
 			t.Fatalf("hosts=%q %q", r0.Host, r1.Host)
+		}
+	})
+
+	t.Run("example11_parse_set_flag", func(t *testing.T) {
+		out, errb, exit := runCLI("https://example.com/search?q=old", "--set", "q=xutils")
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		want := "https://example.com/search?q=xutils"
+		if strings.TrimSpace(out) != want {
+			t.Fatalf("stdout=%q 期望 %q", out, want)
+		}
+		verbOut, _, verbExit := runCLI("set", "https://example.com/search?q=old", "q=xutils")
+		if verbExit != core.ExitOK {
+			t.Fatalf("动词 set 应 0，得到 %d", verbExit)
+		}
+		if strings.TrimSpace(out) != strings.TrimSpace(verbOut) {
+			t.Fatalf("parse --set 与动词 set 的 href 应相同：%q vs %q", out, verbOut)
 		}
 	})
 }
