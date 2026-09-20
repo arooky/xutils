@@ -60,7 +60,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	if !ok {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
-			Message: fmt.Sprintf("非法 kind：%s（允许 file / tcp / http / pid / unix）", kindStr),
+			Message: fmt.Sprintf("非法 kind：%s（允许 file / tcp / http / pid / unix / name）", kindStr),
 		}, core.ExitUsage)
 	}
 
@@ -92,7 +92,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 			Message: "--contains 不能为空字符串",
 		}, core.ExitUsage)
 	}
-	if opts.Contains != "" && (kind == core.KindTCP || kind == core.KindPid || kind == core.KindUnix) {
+	if opts.Contains != "" && (kind == core.KindTCP || kind == core.KindPid || kind == core.KindUnix || kind == core.KindName) {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "--contains 不能用于 " + string(kind),
@@ -172,6 +172,12 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 			}, core.ExitInvalidInput)
 		}
 		target = path
+	case core.KindName:
+		name, e := core.ParseNameTarget(target)
+		if e != nil {
+			return emitFatal(stdout, stderr, opts, e, core.ExitInvalidInput)
+		}
+		target = name
 	}
 
 	expect, errObj := core.ParseStatusList(opts.ExpectStatus)
@@ -228,7 +234,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "30s", "总等待墙钟；0 表示不限时")
 	fs.StringVarP(&opts.Interval, "interval", "i", "1s", "失败探测之后的间隔（必须 > 0）")
 	fs.BoolVar(&opts.Once, "once", false, "只探测一次，不等待")
-	fs.BoolVar(&opts.Invert, "invert", false, "等到条件为否（file 不存在或为空；tcp/unix 连不上；http 非期望状态；pid 存在）")
+	fs.BoolVar(&opts.Invert, "invert", false, "等到条件为否（file 不存在或为空；tcp/unix 连不上；http 非期望状态；pid 存在；name 零匹配）")
 	fs.StringVar(&opts.Contains, "contains", "", "file/http 内容须含该字面量子串")
 	fs.StringVar(&opts.ExpectStatus, "expect-status", "", "http 精确状态码（逗号分隔）；空=任意 2xx")
 	fs.BoolVarP(&opts.Insecure, "insecure", "k", false, "https 跳过 TLS 证书校验")

@@ -47,13 +47,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"waitx --once --method HEAD http http://127.0.0.1:1/",
 		"waitx --once --header X-Waitx:1 http http://127.0.0.1:1/",
 		"waitx --once unix ./no-such-waitx.sock",
+		"waitx --once name no-such-waitx-proc-xyz",
+		"waitx --invert --once name no-such-waitx-proc-xyz",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "waitx 0.6.0" {
+	if exit != 0 || strings.TrimSpace(out) != "waitx 0.7.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -98,6 +100,13 @@ func TestUsageErrors(t *testing.T) {
 		{"header on unix", []string{"--header", "X-Waitx:1", "unix", "./no-such-waitx.sock"}, core.ExitUsage, core.CodeUsageError},
 		{"empty unix path", []string{"unix", ""}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"blank unix path", []string{"unix", "   "}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"contains name", []string{"--contains", "x", "name", "waitx"}, core.ExitUsage, core.CodeUsageError},
+		{"expect on name", []string{"--expect-status", "200", "name", "waitx"}, core.ExitUsage, core.CodeUsageError},
+		{"insecure on name", []string{"--insecure", "name", "waitx"}, core.ExitUsage, core.CodeUsageError},
+		{"method on name", []string{"--method", "HEAD", "name", "waitx"}, core.ExitUsage, core.CodeUsageError},
+		{"header on name", []string{"--header", "X-Waitx:1", "name", "waitx"}, core.ExitUsage, core.CodeUsageError},
+		{"empty name", []string{"name", ""}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"blank name", []string{"name", "   "}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"unknown method", []string{"--method", "POST", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
 		{"empty method", []string{"--method", "", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
 		{"empty header name", []string{"--header", ":value", "http", "http://127.0.0.1/"}, core.ExitInvalidInput, core.CodeInvalidInput},
@@ -220,7 +229,7 @@ func TestExecAfterReady(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("json: %v %s", err, out)
 		}
-		if !env.OK || env.Version != "0.6.0" || env.Result == nil || env.Result.Exec == nil {
+		if !env.OK || env.Version != "0.7.0" || env.Result == nil || env.Result.Exec == nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 		if env.Result.Exec.ExitCode != 0 || len(env.Result.Exec.Argv) != 1 || env.Result.Exec.Argv[0] != "hostname" {
@@ -426,7 +435,7 @@ func TestHTTPMethodHeaderViaCLI(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Version != "0.6.0" || env.Result == nil || env.Result.Kind != "http" {
+		if !env.OK || env.Version != "0.7.0" || env.Result == nil || env.Result.Kind != "http" {
 			t.Fatalf("%+v", env)
 		}
 	})
@@ -452,3 +461,76 @@ func TestHTTPMethodHeaderViaCLI(t *testing.T) {
 		}
 	})
 }
+
+func TestNameKindOnce(t *testing.T) {
+	const missing = "no-such-waitx-proc-xyz"
+
+	t.Run("missing json", func(t *testing.T) {
+		out, errb, exit := runCLI("--json", "--once", "name", missing)
+		if exit != core.ExitNotReady {
+			t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.OK || env.Version != "0.7.0" || env.Result == nil || env.Error == nil {
+			t.Fatalf("%+v", env)
+		}
+		if env.Result.Kind != "name" || env.Result.Target != missing || env.Result.Satisfied || env.Result.LastMessage != "not found" {
+			t.Fatalf("result=%+v", env.Result)
+		}
+		if env.Error.Code != core.CodeNotReady {
+			t.Fatalf("error=%+v", env.Error)
+		}
+	})
+
+	t.Run("self process exists", func(t *testing.T) {
+		self := filepath.Base(os.Args[0])
+		out, errb, exit := runCLI("--once", "name", self)
+		if exit != 0 {
+			t.Fatalf("自身进程名 %q --once 应 0，得到 %d out=%q err=%q", self, exit, out, errb)
+		}
+		if !strings.Contains(out, "ready") {
+			t.Errorf("stdout=%q", out)
+		}
+	})
+
+	t.Run("invert self process fails", func(t *testing.T) {
+		self := filepath.Base(os.Args[0])
+		out, errb, exit := runCLI("--invert", "--once", "name", self)
+		if exit != core.ExitNotReady {
+			t.Fatalf("自身进程名 invert --once 应 1，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if out != "" {
+			t.Errorf("失败时 stdout 应空：%q", out)
+		}
+		if !strings.Contains(errb, "alive") {
+			t.Errorf("stderr=%q", errb)
+		}
+	})
+
+	t.Run("missing does not spawn", func(t *testing.T) {
+		out, _, exit := runCLI("--once", "name", missing, "--", "hostname")
+		if exit != core.ExitNotReady {
+			t.Fatalf("exit=%d out=%q", exit, out)
+		}
+		if strings.TrimSpace(out) != "" {
+			t.Errorf("探测失败不应 spawn：%q", out)
+		}
+	})
+
+	t.Run("invert missing then exec", func(t *testing.T) {
+		out, errb, exit := runCLI("--invert", "--once", "name", missing, "--", "hostname")
+		if exit != 0 {
+			t.Fatalf("exit=%d stderr=%q stdout=%q", exit, errb, out)
+		}
+		if strings.Contains(out, "ready") {
+			t.Errorf("有 -- 时 stdout 不应含 ready：%q", out)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Errorf("hostname 应写 stdout：%q", out)
+		}
+	})
+}
+

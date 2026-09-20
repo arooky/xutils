@@ -4,19 +4,20 @@ package cli
 
 const helpHeader = `waitx — 等到条件成立（until …; do sleep; done 的现代、可观测替代）
 
-阻塞直到给定目标满足就绪条件（文件出现、TCP 可连、HTTP 探活、进程退出、Unix 流套接字可连）。
-探测本身只读（stat / TCP connect / HTTP GET 或 HEAD / 进程存在性查询 / AF_UNIX connect）；可选在就绪后执行 -- 后面的命令。
---invert 等到条件为否（文件不存在或为空、TCP/Unix 连不上、HTTP 非期望状态、进程存在）。
+阻塞直到给定目标满足就绪条件（文件出现、TCP 可连、HTTP 探活、进程退出、Unix 流套接字可连、按进程名等到存在）。
+探测本身只读（stat / TCP connect / HTTP GET 或 HEAD / 进程存在性查询 / AF_UNIX connect / 进程名快照）；可选在就绪后执行 -- 后面的命令。
+--invert 等到条件为否（文件不存在或为空、TCP/Unix 连不上、HTTP 非期望状态、进程存在、该名进程都不在）。
 kind 是目标类型名词，不是子命令。外部命令必须放在 -- 之后。
 
 用法：
   waitx [选项] <kind> <target>
   waitx [选项] <kind> <target> -- 命令 [命令参数...]
 
-  kind 为 file / tcp / http / pid / unix（大小写不敏感）。
+  kind 为 file / tcp / http / pid / unix / name（大小写不敏感）。
   缺 -- 时只等待、不执行命令（与 v0.1 一致）。
   缺 --invert 时 file/tcp/http 探测规则与 v0.3 一致。
   pid 缺省等到该 PID 不存在；--invert 等到进程存在。
+  name 缺省等到至少有一个匹配进程；--invert 等到该名都不在。
   http 缺省 GET；--method GET|HEAD 与 --header Name:Value 仅用于 http。
   unix 等到 AF_UNIX 流套接字可 connect；Windows 不支持 AF_UNIX 时退出码 3。
 
@@ -37,7 +38,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   waitx --json --once file .
-  #   {"tool":"waitx","version":"0.6.0","command":"waitx","ok":true,...}
+  #   {"tool":"waitx","version":"0.7.0","command":"waitx","ok":true,...}
 
   # 就绪后执行命令
   waitx --once file . -- hostname
@@ -67,14 +68,22 @@ const helpExamples = `示例：
   waitx --once unix ./no-such-waitx.sock
   #   支持 AF_UNIX → not ready，退出码 1；不支持 → 退出码 3
 
+  # 一次检查：不存在的进程名（--once 立即结束，不会挂死）
+  waitx --once name no-such-waitx-proc-xyz
+  #   waitx: name no-such-waitx-proc-xyz not ready (not found)      退出码 1
+
+  # --invert：该名进程都不在则成功
+  waitx --invert --once name no-such-waitx-proc-xyz
+  #   name  no-such-waitx-proc-xyz  ready  <elapsed>               退出码 0
+
 `
 
 const helpExitCodes = `退出码：
   0 成功（条件已满足或 --invert 下条件为否，且无 -- 或命令退出 0）
-  1 --once 且本次探测不满足（含 --invert 时条件仍为是；自身 pid --once 走本码，不是 124）
+  1 --once 且本次探测不满足（含 --invert 时条件仍为是；自身 pid / 不存在进程名 --once 走本码，不是 124）
   2 用法错误（未知 flag、缺 kind/target、有 -- 但缺命令、未知 --method、选项组合非法等）
-  3 输入无效（duration / URL / host:port / 状态码列表 / pid / --header / unix 空路径；Windows 不支持 AF_UNIX）
-  5 --once 且 file --contains 权限不足（invert 不把权限失败当成消失）
+  3 输入无效（duration / URL / host:port / 状态码列表 / pid / --header / unix 空路径 / name 空进程名；Windows 不支持 AF_UNIX）
+  5 --once 且 file --contains 权限不足，或 name 进程表无法枚举（invert 不把权限失败当成消失）
   124 等待超过 --timeout
   126 探测成功后命令找到但无法启动
   127 探测成功后命令未找到

@@ -21,6 +21,8 @@ func TestParseKind(t *testing.T) {
 		{"PID", KindPid, true},
 		{"unix", KindUnix, true},
 		{"UNIX", KindUnix, true},
+		{"name", KindName, true},
+		{"NAME", KindName, true},
 		{"port", "", false},
 		{"", "", false},
 	}

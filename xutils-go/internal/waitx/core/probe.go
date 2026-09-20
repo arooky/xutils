@@ -257,6 +257,10 @@ func realProbe(opts Options) ProbeFunc {
 		return func(ctx context.Context) ProbeResult {
 			return probeUnix(ctx, opts.Target)
 		}
+	case KindName:
+		return func(ctx context.Context) ProbeResult {
+			return probeName(ctx, opts.Target)
+		}
 	default:
 		return func(ctx context.Context) ProbeResult {
 			return ProbeResult{OK: false, Message: "unknown kind"}

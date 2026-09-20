@@ -13,7 +13,7 @@ import (
 // ParseKind 解析位置参数 kind（大小写不敏感）。非法时 ok=false。
 func ParseKind(s string) (Kind, bool) {
 	switch Kind(strings.ToLower(strings.TrimSpace(s))) {
-	case KindFile, KindTCP, KindHTTP, KindPid, KindUnix:
+	case KindFile, KindTCP, KindHTTP, KindPid, KindUnix, KindName:
 		return Kind(strings.ToLower(strings.TrimSpace(s))), true
 	default:
 		return "", false
@@ -186,6 +186,18 @@ func ParseUnixTarget(target string) (string, *Error) {
 		return "", &Error{
 			Code:    CodeInvalidInput,
 			Message: fmt.Sprintf("unix 路径不能为空：%q", target),
+		}
+	}
+	return s, nil
+}
+
+// ParseNameTarget 校验进程名：trim 后非空。返回 trim 后的名字供探测使用。
+func ParseNameTarget(target string) (string, *Error) {
+	s := strings.TrimSpace(target)
+	if s == "" {
+		return "", &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("name 进程名不能为空：%q", target),
 		}
 	}
 	return s, nil

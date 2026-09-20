@@ -193,6 +193,14 @@ func TestApplyInvert(t *testing.T) {
 	if !got.OK || got.Message != "alive" {
 		t.Fatalf("pid 仍在 invert 应满足：%+v", got)
 	}
+	got = applyInvert(Options{Kind: KindName, Invert: true}, ProbeResult{OK: false, Message: "not found"})
+	if !got.OK || got.Message != "not found" {
+		t.Fatalf("name 零匹配 invert 应满足：%+v", got)
+	}
+	got = applyInvert(Options{Kind: KindName, Invert: true}, ProbeResult{OK: true, Message: "alive"})
+	if got.OK {
+		t.Fatalf("name 仍有命中 invert 应不满足：%+v", got)
+	}
 	got = applyInvert(Options{Kind: KindFile}, ProbeResult{OK: true, Message: "exists", Empty: true})
 	if !got.OK || got.Message != "exists" {
 		t.Fatalf("无 invert 时空文件仍是正向存在：%+v", got)

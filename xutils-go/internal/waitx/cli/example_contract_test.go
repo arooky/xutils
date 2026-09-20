@@ -12,7 +12,7 @@ import (
 	"github.com/xutils/xutils-go/internal/waitx/output"
 )
 
-// TestExampleContract 覆盖 --help 十一条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 十四条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_once_file_dot", func(t *testing.T) {
@@ -63,7 +63,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.6.0" || !env.OK {
+		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.7.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -189,6 +189,29 @@ func TestExampleContract(t *testing.T) {
 		}
 		if !strings.Contains(errb, "not ready") {
 			t.Errorf("stderr=%q", errb)
+		}
+	})
+
+	t.Run("example13_once_missing_name", func(t *testing.T) {
+		out, errb, exit := runCLI("--once", "name", "no-such-waitx-proc-xyz")
+		if exit != core.ExitNotReady {
+			t.Fatalf("不存在进程名 --once 应 1，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if out != "" {
+			t.Errorf("失败时 stdout 应空：%q", out)
+		}
+		if !strings.Contains(errb, "not ready") || !strings.Contains(errb, "not found") {
+			t.Errorf("stderr=%q", errb)
+		}
+	})
+
+	t.Run("example14_invert_once_missing_name", func(t *testing.T) {
+		out, errb, exit := runCLI("--invert", "--once", "name", "no-such-waitx-proc-xyz")
+		if exit != 0 {
+			t.Fatalf("零匹配 --invert --once 应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if !strings.Contains(out, "ready") {
+			t.Errorf("stdout=%q", out)
 		}
 	})
 }
