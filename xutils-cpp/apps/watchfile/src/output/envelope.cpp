@@ -93,6 +93,10 @@ nlohmann::ordered_json result_json(const EventResult& ev) {
     if (ev.include_hash) {
         j["hash"] = ev.hash ? nlohmann::json(*ev.hash) : nlohmann::json(nullptr);
     }
+    if (ev.include_diff && ev.has_diff) {
+        j["diff"] = ev.diff;
+        j["truncated"] = ev.diff_truncated;
+    }
     j["then_exit_code"] = ev.then_exit_code ? nlohmann::json(*ev.then_exit_code) : nlohmann::json(nullptr);
     return j;
 }
@@ -206,6 +210,15 @@ void write_event(std::ostream& out, std::ostream& err, const EventResult& ev, co
         out << "  backend=" << ev.backend << " count=" << ev.count;
     }
     out << '\n';
+    if (ev.include_diff && ev.has_diff && !ev.diff.empty()) {
+        out << ev.diff;
+        if (ev.diff.back() != '\n') {
+            out << '\n';
+        }
+        if (ev.diff_truncated) {
+            out << "truncated=true\n";
+        }
+    }
     out.flush();
 }
 

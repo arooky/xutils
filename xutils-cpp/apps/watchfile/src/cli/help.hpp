@@ -5,7 +5,7 @@
 namespace watchfile::cli {
 
 inline constexpr std::string_view kHelpDescription =
-    "watchfile — 监视本地文件或目录变化；可选防抖后执行命令。默认非递归；目录可加 --recursive；可用 --exclude 丢掉匹配 glob 的事件。--initial 在进循环前跑一次 --then。--hash 对普通文件附带 SHA-256 并丢掉内容未变的事件。不做跨机器、不做 nodemon 生态。";
+    "watchfile — 监视本地文件或目录变化；可选防抖后执行命令。默认非递归；目录可加 --recursive；可用 --exclude 丢掉匹配 glob 的事件。--initial 在进循环前跑一次 --then。--hash 对普通文件附带 SHA-256 并丢掉内容未变的事件。--diff 对普通文本附带有限 unified diff。不做跨机器、不做 nodemon 生态。";
 
 inline constexpr std::string_view kExampleIdle = "watchfile . --once --timeout 200ms";
 
@@ -21,6 +21,8 @@ inline constexpr std::string_view kExampleInitial = "watchfile . --initial --onc
 
 inline constexpr std::string_view kExampleHash = "watchfile . --hash --once --timeout 200ms";
 
+inline constexpr std::string_view kExampleDiff = "watchfile . --diff --once --timeout 200ms";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   watchfile . --once --timeout 200ms
@@ -30,6 +32,7 @@ inline constexpr std::string_view kHelpFooter = R"(
   watchfile . --exclude "*.tmp" --once --timeout 200ms
   watchfile . --initial --once --timeout 200ms
   watchfile . --hash --once --timeout 200ms
+  watchfile . --diff --once --timeout 200ms
 
 退出码：
   0 成功（Ctrl+C 优雅停止，或 --once 收到事件且 --then 未失败）

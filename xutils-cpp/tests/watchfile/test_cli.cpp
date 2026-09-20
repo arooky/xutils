@@ -92,7 +92,7 @@ CmdResult run_watchfile(const std::vector<std::string>& args, const std::filesys
     HANDLE err_w = nullptr;
     HANDLE in_r = nullptr;
     HANDLE in_w = nullptr;
-    if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0) ||
+    if (!CreatePipe(&out_r, &out_w, &sa, 1 << 20) || !CreatePipe(&err_r, &err_w, &sa, 1 << 16) ||
         !CreatePipe(&in_r, &in_w, &sa, 0)) {
         r.err = "CreatePipe failed";
         return r;
@@ -194,7 +194,7 @@ bool start_watchfile(const std::vector<std::string>& args, Running& p) {
     HANDLE out_w = nullptr;
     HANDLE err_r = nullptr;
     HANDLE err_w = nullptr;
-    if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0)) {
+    if (!CreatePipe(&out_r, &out_w, &sa, 1 << 20) || !CreatePipe(&err_r, &err_w, &sa, 1 << 16)) {
         return false;
     }
     SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
@@ -430,7 +430,7 @@ bool process_alive(const Running& p) {
 
 }  // namespace
 
-TEST_CASE("--help 含七条示例与退出码表") {
+TEST_CASE("--help 含八条示例与退出码表") {
     const auto r = run_watchfile({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -441,6 +441,7 @@ TEST_CASE("--help 含七条示例与退出码表") {
     CHECK(out.find(std::string(watchfile::cli::kExampleExclude)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleInitial)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleHash)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExampleDiff)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
 }
 
@@ -457,7 +458,7 @@ TEST_CASE("示例 2：JSON 超时 envelope") {
     REQUIRE(r.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["command"] == "watchfile");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -509,10 +510,17 @@ TEST_CASE("示例 7：--hash 空闲超时退出 124") {
     CHECK(strip_cr(r.out).empty());
 }
 
+TEST_CASE("示例 8：--diff 空闲超时退出 124") {
+    const auto dir = make_temp_dir();
+    const auto r = run_watchfile({".", "--diff", "--once", "--timeout", "200ms"}, dir);
+    CHECK(r.exit_code == 124);
+    CHECK(strip_cr(r.out).empty());
+}
+
 TEST_CASE("-V 输出版本") {
     const auto r = run_watchfile({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("watchfile 0.5.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("watchfile 0.6.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -577,7 +585,7 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
 #ifdef _WIN32
     CHECK(j["result"]["backend"] == "read_directory_changes");
 #else
@@ -587,6 +595,8 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     CHECK((kind == "created" || kind == "modified"));
     CHECK(j["result"]["path"].get<std::string>().find("probe.txt") != std::string::npos);
     CHECK_FALSE(j["result"].contains("hash"));
+    CHECK_FALSE(j["result"].contains("diff"));
+    CHECK_FALSE(j["result"].contains("truncated"));
 }
 
 TEST_CASE("非递归看不见子目录文件") {
@@ -669,7 +679,7 @@ TEST_CASE("--exclude *.tmp 丢掉噪声后看到 keep.txt") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("keep.txt") != std::string::npos);
     CHECK(p.find(".tmp") == std::string::npos);
@@ -690,7 +700,7 @@ TEST_CASE("--hash --json 写入普通文件带 64 hex") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.5.0");
+    CHECK(j["version"] == "0.6.0");
     REQUIRE(j["result"].contains("hash"));
     const auto hex = j["result"]["hash"].get<std::string>();
     CHECK(hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -761,6 +771,131 @@ TEST_CASE("--hash 同内容 touch 丢弃后改内容才输出") {
     CHECK(hashes.front() != hashes.back());
     const std::set<std::string> uniq(hashes.begin(), hashes.end());
     CHECK(uniq.size() == hashes.size());
+}
+
+TEST_CASE("--diff --json 预置文本改一行含该行") {
+    const auto dir = make_temp_dir();
+    {
+        std::ofstream f(dir / "keep.txt", std::ios::binary);
+        f << "line1\nold\nline3\n";
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--diff", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "keep.txt", std::ios::binary | std::ios::trunc);
+        f << "line1\nCHANGED_LINE\nline3\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["version"] == "0.6.0");
+    REQUIRE(j["result"].contains("diff"));
+    REQUIRE(j["result"].contains("truncated"));
+    const auto diff = j["result"]["diff"].get<std::string>();
+    CHECK(diff.find("CHANGED_LINE") != std::string::npos);
+    CHECK(j["result"]["truncated"].get<bool>() == false);
+}
+
+TEST_CASE("--diff 人类轨含同一行") {
+    const auto dir = make_temp_dir();
+    {
+        std::ofstream f(dir / "keep.txt", std::ios::binary);
+        f << "line1\nold\nline3\n";
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--diff", "--once", "--timeout", "8s", "--debounce", "0"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "keep.txt", std::ios::binary | std::ios::trunc);
+        f << "line1\nCHANGED_LINE\nline3\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto out = strip_cr(r.out);
+    CHECK(out.find("keep.txt") != std::string::npos);
+    CHECK(out.find("CHANGED_LINE") != std::string::npos);
+    CHECK(out.find("--- a/keep.txt") != std::string::npos);
+}
+
+TEST_CASE("--diff 新建文件无旧内容省略 diff") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--diff", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "new.txt", std::ios::binary);
+        f << "fresh\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK_FALSE(j["result"].contains("diff"));
+    CHECK_FALSE(j["result"].contains("truncated"));
+}
+
+TEST_CASE("--diff 二进制省略 diff") {
+    const auto dir = make_temp_dir();
+    {
+        std::ofstream f(dir / "bin.dat", std::ios::binary);
+        f << 'a' << '\0' << 'b';
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--diff", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "bin.dat", std::ios::binary | std::ios::trunc);
+        f << 'c' << '\0' << 'd';
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK_FALSE(j["result"].contains("diff"));
+}
+
+TEST_CASE("--diff 超限截断 truncated=true") {
+    const auto dir = make_temp_dir();
+    std::string old_t;
+    std::string new_t;
+    for (int i = 0; i < 400; ++i) {
+        old_t += "old-line-" + std::to_string(i) + "-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n";
+        new_t += "new-line-" + std::to_string(i) + "-yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy\n";
+    }
+    {
+        std::ofstream f(dir / "big.txt", std::ios::binary);
+        f << old_t;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--diff", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "big.txt", std::ios::binary | std::ios::trunc);
+        f << new_t;
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    REQUIRE(j["result"].contains("diff"));
+    CHECK(j["result"]["truncated"].get<bool>() == true);
+    CHECK(j["result"]["diff"].get<std::string>().size() <= 4096);
 }
 #endif
 

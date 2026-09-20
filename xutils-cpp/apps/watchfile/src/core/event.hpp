@@ -46,6 +46,9 @@ struct TimedEvent {
     std::string path;
     std::optional<std::string> old_path;
     std::optional<std::string> hash;
+    bool has_diff = false;
+    std::string diff;
+    bool diff_truncated = false;
 };
 
 struct EventBatch {
@@ -54,6 +57,9 @@ struct EventBatch {
     std::optional<std::string> old_path;
     int count = 1;
     std::optional<std::string> hash;
+    bool has_diff = false;
+    std::string diff;
+    bool diff_truncated = false;
 };
 
 }  // namespace watchfile::core

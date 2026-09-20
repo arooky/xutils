@@ -122,6 +122,7 @@ int run(int argc, char** argv) {
     app.add_option("--exclude", opts.exclude, "排除匹配 glob 的事件（可重复）");
     app.add_flag("--initial", opts.initial, "进入监视循环前立刻执行一次 --then");
     app.add_flag("--hash", opts.hash, "普通文件附带 SHA-256；同哈希事件丢弃");
+    app.add_flag("--diff", opts.diff, "普通文本附带有限 unified diff（4096 字节上限）");
     app.add_flag("--then", opts.then_flag, "变化后执行 -- 后的命令");
 
     std::string debounce_s = "300ms";

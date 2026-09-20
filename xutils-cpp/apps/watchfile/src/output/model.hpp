@@ -21,6 +21,10 @@ struct EventResult {
     std::string backend;
     bool include_hash = false;
     std::optional<std::string> hash;
+    bool include_diff = false;
+    bool has_diff = false;
+    std::string diff;
+    bool diff_truncated = false;
     std::optional<int> then_exit_code;
 };
 

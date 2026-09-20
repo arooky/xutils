@@ -1,5 +1,5 @@
 # watchfile 可执行文件 + 可单测的 core/output 静态库。
-set(WATCHFILE_VERSION_VALUE "0.5.0")
+set(WATCHFILE_VERSION_VALUE "0.6.0")
 
 set(WATCHFILE_CORE_SRCS
   src/core/duration.cpp
@@ -7,6 +7,7 @@ set(WATCHFILE_CORE_SRCS
   src/core/glob.cpp
   src/core/fsx.cpp
   src/core/content_hash.cpp
+  src/core/content_diff.cpp
 )
 if(WIN32)
   list(APPEND WATCHFILE_CORE_SRCS src/core/watch_win.cpp src/core/spawn_win.cpp)
@@ -20,6 +21,9 @@ add_library(watchfile_core STATIC ${WATCHFILE_CORE_SRCS})
 target_include_directories(watchfile_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(watchfile_core PUBLIC WATCHFILE_VERSION="${WATCHFILE_VERSION_VALUE}")
 target_link_libraries(watchfile_core PUBLIC OpenSSL::Crypto)
+if(MSVC)
+  target_compile_options(watchfile_core PUBLIC /EHsc)
+endif()
 
 add_library(watchfile_output STATIC
   src/output/envelope.cpp

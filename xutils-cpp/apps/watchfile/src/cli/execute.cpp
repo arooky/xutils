@@ -1,5 +1,6 @@
 #include "execute.hpp"
 
+#include "core/content_diff.hpp"
 #include "core/content_hash.hpp"
 #include "core/debounce.hpp"
 #include "core/exit_codes.hpp"
@@ -113,6 +114,10 @@ int flush_group(std::vector<core::TimedEvent>& pending, const GlobalOptions& opt
     ev.backend = backend;
     ev.include_hash = opts.hash;
     ev.hash = batch.hash;
+    ev.include_diff = opts.diff;
+    ev.has_diff = batch.has_diff;
+    ev.diff = batch.diff;
+    ev.diff_truncated = batch.diff_truncated;
 
     if (opts.then_flag) {
         std::optional<int> code;
@@ -194,7 +199,8 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     if (opts.verbose > 1 && !opts.quiet) {
         std::cerr << "watchfile: root=" << core::path_to_utf8(cfg.watch_dir)
                   << " debounce=" << opts.debounce.count() << "ms recursive=" << (cfg.recursive ? "1" : "0")
-                  << " exclude=" << opts.exclude.size() << " hash=" << (opts.hash ? "1" : "0") << '\n';
+                  << " exclude=" << opts.exclude.size() << " hash=" << (opts.hash ? "1" : "0")
+                  << " diff=" << (opts.diff ? "1" : "0") << '\n';
     }
 
     using clock = std::chrono::steady_clock;
@@ -209,6 +215,10 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     const std::string backend = opened.watcher->backend();
     const bool no_debounce = opts.debounce.count() <= 0;
     core::HashFilter hash_filter;
+    core::DiffStore diff_store;
+    if (opts.diff) {
+        diff_store.seed(cfg);
+    }
 
     if (opts.initial) {
         std::optional<int> code;
@@ -305,6 +315,13 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
             te.old_path = e.old_path;
             if (opts.hash) {
                 te.hash = std::move(hex);
+            }
+            if (opts.diff && e.kind != core::EventKind::Overflow) {
+                if (auto d = diff_store.capture(e, cfg.watch_dir)) {
+                    te.has_diff = true;
+                    te.diff = std::move(d->text);
+                    te.diff_truncated = d->truncated;
+                }
             }
             if (no_debounce) {
                 pending = {te};

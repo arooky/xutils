@@ -20,6 +20,9 @@ EventBatch make_batch(const std::vector<TimedEvent>& group) {
         b.old_path = group.back().old_path;
     }
     b.hash = group.back().hash;
+    b.has_diff = group.back().has_diff;
+    b.diff = group.back().diff;
+    b.diff_truncated = group.back().diff_truncated;
     return b;
 }
 
