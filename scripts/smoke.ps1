@@ -3253,7 +3253,7 @@ if ($needProctree) {
     Invoke-Case -Name '-V 输出版本' -Exe $Proctree -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
-        -Validate { param($r) $r.StdOut -match 'proctree 0\.4\.0' }
+        -Validate { param($r) $r.StdOut -match 'proctree 0\.5\.0' }
 
     Invoke-Case -Name '无参数退出 0' -Exe $Proctree -Expect 0 `
         -CliArgs @() `
@@ -3293,6 +3293,21 @@ if ($needProctree) {
         -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
         -Validate { param($r)
             $r.StdOut -match 'digraph' -and $r.StdOut -match [regex]::Escape("$PID")
+        }
+
+    Invoke-Case -Name '--watch --once 能结束' -Exe $Proctree -Expect 0 `
+        -CliArgs @('--watch', '--once') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r) $r.StdOut.Trim().Length -gt 0 }
+
+    Invoke-Case -Name '--json --watch --once JSONL' -Exe $Proctree -Expect 0 `
+        -CliArgs @('--json', '--watch', '--once') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r)
+            $line = $r.StdOut.Trim()
+            if ($line.StartsWith('[')) { return $false }
+            $o = $line | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'proctree' -and $o.result.query.watch -eq $true
         }
 }
 

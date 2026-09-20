@@ -284,7 +284,7 @@ nlohmann::json* find_json_pid(nlohmann::json& node, std::uint32_t pid) {
 
 }  // namespace
 
-TEST_CASE("--help 含六条示例与退出码表") {
+TEST_CASE("--help 含八条示例与退出码表") {
     const auto r = run_proctree({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -294,6 +294,8 @@ TEST_CASE("--help 含六条示例与退出码表") {
     CHECK(out.find(std::string(proctree::cli::kExampleAncestors)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleShow)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleDot)) != std::string::npos);
+    CHECK(out.find(std::string(proctree::cli::kExampleWatchOnce)) != std::string::npos);
+    CHECK(out.find(std::string(proctree::cli::kExampleWatchJson)) != std::string::npos);
     CHECK(out.find("15 字节") != std::string::npos);
     CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
@@ -310,7 +312,7 @@ TEST_CASE("示例 2：proctree --json envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -320,6 +322,9 @@ TEST_CASE("示例 2：proctree --json envelope") {
     CHECK(j["result"]["query"]["show"].is_array());
     CHECK(j["result"]["query"]["show"].empty());
     CHECK(j["result"]["query"]["format"] == "tree");
+    CHECK(j["result"]["query"]["watch"] == false);
+    CHECK(j["result"]["query"]["once"] == false);
+    CHECK(j["result"]["query"]["interval"].is_null());
     CHECK(j["result"]["dot"].is_string());
     CHECK(j["result"]["dot"].get<std::string>().find("digraph") != std::string::npos);
     CHECK(j["result"]["roots"].is_array());
@@ -367,6 +372,77 @@ TEST_CASE("示例 6：proctree --name proctree --format dot") {
     CHECK(j["result"]["dot"].get<std::string>().find("digraph") != std::string::npos);
 }
 
+TEST_CASE("示例 7：proctree --watch --once 能结束") {
+    const auto r = run_proctree({"--watch", "--once"});
+    CHECK(r.exit_code == 0);
+    const std::string out = strip_cr(r.out);
+    CHECK_FALSE(out.empty());
+    CHECK(out.find("\x1b[2J") == std::string::npos);
+}
+
+TEST_CASE("示例 8：proctree --json --watch --once JSONL 一行") {
+    const auto r = run_proctree({"--json", "--watch", "--once"});
+    REQUIRE(r.exit_code == 0);
+    std::string out = strip_cr(r.out);
+    REQUIRE_FALSE(out.empty());
+    CHECK(out.front() != '[');
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) {
+        out.pop_back();
+    }
+    CHECK(out.find('\n') == std::string::npos);
+    const auto j = nlohmann::json::parse(out);
+    CHECK(j.is_object());
+    CHECK(j["ok"] == true);
+    CHECK(j["tool"] == "proctree");
+    CHECK(j["version"] == "0.5.0");
+    CHECK(j["result"]["query"]["watch"] == true);
+    CHECK(j["result"]["query"]["once"] == true);
+    CHECK(j["result"]["query"]["interval"] == "1s");
+    CHECK(j["result"]["process_count"].get<int>() >= 1);
+}
+
+TEST_CASE("--once / --interval 无 --watch 退出 2") {
+    CHECK(run_proctree({"--once"}).exit_code == 2);
+    CHECK(run_proctree({"--interval", "1s"}).exit_code == 2);
+    const auto js = run_proctree({"--json", "--once"});
+    REQUIRE(js.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "usage_error");
+}
+
+TEST_CASE("--timeout 无 --once 退出 2") {
+    CHECK(run_proctree({"--timeout", "1s"}).exit_code == 2);
+    CHECK(run_proctree({"--watch", "--timeout", "1s"}).exit_code == 2);
+    const auto js = run_proctree({"--json", "--watch", "--timeout", "1s"});
+    REQUIRE(js.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "usage_error");
+}
+
+TEST_CASE("--watch --interval 0 退出 3") {
+    CHECK(run_proctree({"--watch", "--once", "--interval", "0"}).exit_code == 3);
+    CHECK(run_proctree({"--watch", "--once", "--interval", "0ms"}).exit_code == 3);
+    CHECK(run_proctree({"--watch", "--once", "--interval", "abc"}).exit_code == 3);
+}
+
+TEST_CASE("--watch --once --timeout 0 退出 124") {
+    const auto r = run_proctree({"--watch", "--once", "--timeout", "0"});
+    CHECK(r.exit_code == 124);
+    const auto js = run_proctree({"--json", "--watch", "--once", "--timeout", "0"});
+    REQUIRE(js.exit_code == 124);
+    std::string out = strip_cr(js.out);
+    while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) {
+        out.pop_back();
+    }
+    CHECK(out.find('\n') == std::string::npos);
+    const auto j = nlohmann::json::parse(out);
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "timeout");
+    CHECK(j["result"].is_null());
+}
+
 TEST_CASE("未知 --format 退出 2") {
     const auto r = run_proctree({"--format", "mermaid"});
     CHECK(r.exit_code == 2);
@@ -384,7 +460,7 @@ TEST_CASE("未知 --format 退出 2") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.4.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.5.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {

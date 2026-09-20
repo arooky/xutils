@@ -3,8 +3,10 @@
 #include "execute.hpp"
 #include "help.hpp"
 #include "options.hpp"
+#include "watch.hpp"
 
 #include "core/dot.hpp"
+#include "core/duration.hpp"
 #include "core/exit_codes.hpp"
 #include "core/show.hpp"
 #include "output/envelope.hpp"
@@ -12,8 +14,10 @@
 
 #include <CLI/CLI.hpp>
 
+#include <atomic>
 #include <iostream>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -26,8 +30,41 @@
 #include <windows.h>
 #endif
 
+#ifndef _WIN32
+#include <csignal>
+#endif
+
 namespace proctree::cli {
 namespace {
+
+std::atomic<bool> g_stop{false};
+
+#ifdef _WIN32
+BOOL WINAPI console_ctrl(DWORD type) {
+    if (type == CTRL_C_EVENT || type == CTRL_BREAK_EVENT || type == CTRL_CLOSE_EVENT) {
+        g_stop.store(true);
+        return TRUE;
+    }
+    return FALSE;
+}
+#else
+void on_signal(int) {
+    g_stop.store(true);
+}
+#endif
+
+void install_stop_handler() {
+#ifdef _WIN32
+    SetConsoleCtrlHandler(console_ctrl, TRUE);
+#else
+    struct sigaction sa {};
+    sa.sa_handler = on_signal;
+    sigemptyset(&sa.sa_mask);
+    sa.sa_flags = 0;
+    sigaction(SIGINT, &sa, nullptr);
+    sigaction(SIGTERM, &sa, nullptr);
+#endif
+}
 
 void configure_stdio_utf8() {
 #ifdef _WIN32
@@ -44,7 +81,24 @@ output::RenderOptions render_opts(const GlobalOptions& opts) {
     r.verbose = opts.quiet ? 0 : opts.verbose;
     r.show = opts.show;
     r.format = opts.format;
+    r.jsonl = opts.json && opts.watch;
     return r;
+}
+
+void fail_usage(bool json, bool compact, std::string_view message) {
+    if (json) {
+        output::write_error_envelope(std::cout, "usage_error", message, compact);
+    } else {
+        std::cerr << "proctree: " << message << '\n';
+    }
+}
+
+void fail_invalid(bool json, bool compact, std::string_view message) {
+    if (json) {
+        output::write_error_envelope(std::cout, "invalid_input", message, compact);
+    } else {
+        std::cerr << "proctree: " << message << '\n';
+    }
 }
 
 }  // namespace
@@ -99,6 +153,12 @@ int run(int argc, char** argv) {
     auto* show_opt = app.add_option("--show", show_spec, "人类轨追加列，逗号分隔 path,memory,user");
     std::string format_spec;
     auto* format_opt = app.add_option("--format", format_spec, "输出格式：dot 为 Graphviz；缺省为树");
+    auto* watch_opt = app.add_flag("--watch", opts.watch, "定时刷新进程树快照");
+    auto* once_opt = app.add_flag("--once", opts.once, "只打一拍后退出（须配 --watch）");
+    std::string interval_s = "1s";
+    auto* interval_opt = app.add_option("--interval", interval_s, "刷新间隔（缺省 1s）");
+    std::string timeout_s;
+    auto* timeout_opt = app.add_option("--timeout", timeout_s, "仅与 --once 联用的等待上限");
     pid_opt->excludes(name_opt);
     name_opt->excludes(pid_opt);
     depth_opt->check(CLI::NonNegativeNumber);
@@ -162,13 +222,58 @@ int run(int argc, char** argv) {
         opts.format = parsed.format;
     }
 
+    const bool compact_json = opts.json && opts.watch;
+    if (once_opt->count() > 0 && watch_opt->count() == 0) {
+        fail_usage(opts.json, compact_json, "--once 必须与 --watch 一起使用");
+        return core::kExitUsage;
+    }
+    if (interval_opt->count() > 0 && watch_opt->count() == 0) {
+        fail_usage(opts.json, compact_json, "--interval 必须与 --watch 一起使用");
+        return core::kExitUsage;
+    }
+    if (timeout_opt->count() > 0 && once_opt->count() == 0) {
+        fail_usage(opts.json, compact_json, "--timeout 只能与 --once 联用");
+        return core::kExitUsage;
+    }
+
+    const auto render = render_opts(opts);
+    if (opts.watch) {
+        opts.interval_text = interval_s;
+        const auto parsed_interval = core::parse_duration(interval_s);
+        if (!parsed_interval.value) {
+            fail_invalid(opts.json, compact_json, parsed_interval.error);
+            return core::kExitInvalid;
+        }
+        if (parsed_interval.value->count() <= 0) {
+            fail_invalid(opts.json, compact_json, "--interval 必须大于 0");
+            return core::kExitInvalid;
+        }
+        opts.interval = *parsed_interval.value;
+
+        if (timeout_opt->count() > 0) {
+            const auto parsed_timeout = core::parse_duration(timeout_s);
+            if (!parsed_timeout.value) {
+                fail_invalid(opts.json, compact_json, parsed_timeout.error);
+                return core::kExitInvalid;
+            }
+            opts.timeout = *parsed_timeout.value;
+        }
+
+        WatchDeps deps;
+        if (!opts.once) {
+            install_stop_handler();
+            deps.stopped = [] { return g_stop.load(); };
+        }
+        return run_watch(opts, render, std::cout, std::cerr, std::move(deps));
+    }
+
     auto report = exec_query(opts);
     if (report.exit_code == core::kExitUsage && opts.json) {
         output::write_error_envelope(std::cout, "usage_error",
                                      report.error ? report.error->message : "用法错误");
         return report.exit_code;
     }
-    output::write_query(std::cout, std::cerr, report, render_opts(opts));
+    output::write_query(std::cout, std::cerr, report, render);
     return report.exit_code;
 }
 

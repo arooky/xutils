@@ -4,12 +4,16 @@ add_executable(proctree_tests
   test_show.cpp
   test_dot.cpp
   test_cli.cpp
+  test_duration.cpp
+  test_watch.cpp
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../apps/proctree/src/cli/execute.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../apps/proctree/src/cli/watch.cpp"
 )
 target_link_libraries(proctree_tests PRIVATE proctree_core proctree_output doctest::doctest)
 file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." PROCTREE_REPO_ROOT)
 target_compile_definitions(proctree_tests PRIVATE
   PROCTREE_EXECUTABLE="$<TARGET_FILE:proctree>"
-  PROCTREE_VERSION="0.4.0"
+  PROCTREE_VERSION="0.5.0"
   PROCTREE_REPO_ROOT="${PROCTREE_REPO_ROOT}"
 )
 add_dependencies(proctree_tests proctree)

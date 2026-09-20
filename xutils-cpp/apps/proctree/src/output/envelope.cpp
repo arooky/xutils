@@ -37,8 +37,12 @@ nlohmann::json envelope(bool ok, const nlohmann::json& result, const std::option
     return body;
 }
 
-void dump(std::ostream& out, const nlohmann::json& body) {
-    out << body.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
+void dump(std::ostream& out, const nlohmann::json& body, bool compact) {
+    if (compact) {
+        out << body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
+    } else {
+        out << body.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
+    }
 }
 
 bool stdout_tty() {
@@ -120,7 +124,10 @@ nlohmann::json result_json(const QueryResult& report) {
           {"name", opt_str(report.query.name)},
           {"ancestors", report.query.ancestors},
           {"show", std::move(show)},
-          {"format", report.query.format}}},
+          {"format", report.query.format},
+          {"watch", report.query.watch},
+          {"once", report.query.once},
+          {"interval", opt_str(report.query.interval)}}},
         {"process_count", report.process_count},
         {"truncated", report.truncated},
         {"dot", report.dot},
@@ -209,17 +216,18 @@ void write_tree_line(std::ostream& out, const core::TreeNode& n, const std::stri
 
 }  // namespace
 
-void write_error_envelope(std::ostream& out, std::string_view code, std::string_view message) {
-    dump(out, envelope(false, nullptr, ErrorInfo{std::string(code), std::string(message)}));
+void write_error_envelope(std::ostream& out, std::string_view code, std::string_view message, bool compact) {
+    dump(out, envelope(false, nullptr, ErrorInfo{std::string(code), std::string(message)}), compact);
 }
 
 void write_query(std::ostream& out, std::ostream& err, const QueryResult& report, const RenderOptions& opts) {
+    const bool compact = opts.jsonl;
     if (opts.json) {
         if (report.exit_code != 0) {
-            dump(out, envelope(false, nullptr, report.error));
+            dump(out, envelope(false, nullptr, report.error), compact);
             return;
         }
-        dump(out, envelope(true, result_json(report), std::nullopt));
+        dump(out, envelope(true, result_json(report), std::nullopt), compact);
         return;
     }
 

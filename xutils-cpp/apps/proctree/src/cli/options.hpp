@@ -3,6 +3,7 @@
 #include "core/dot.hpp"
 #include "core/show.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -21,6 +22,11 @@ struct GlobalOptions {
     bool ancestors = false;
     std::vector<core::ShowColumn> show;
     core::OutputFormat format = core::OutputFormat::Tree;
+    bool watch = false;
+    bool once = false;
+    std::string interval_text = "1s";
+    std::chrono::milliseconds interval{1000};
+    std::optional<std::chrono::milliseconds> timeout;
 };
 
 #ifdef _WIN32

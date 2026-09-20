@@ -4,6 +4,7 @@
 #include "core/show.hpp"
 #include "core/tree.hpp"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +23,9 @@ struct QuerySpec {
     bool ancestors = false;
     std::vector<std::string> show;
     std::string format = "tree";
+    bool watch = false;
+    bool once = false;
+    std::optional<std::string> interval;
 };
 
 struct QueryResult {
@@ -43,6 +47,7 @@ struct RenderOptions {
     int verbose = 0;
     std::vector<core::ShowColumn> show;
     core::OutputFormat format = core::OutputFormat::Tree;
+    bool jsonl = false;
 };
 
 }  // namespace proctree::output

@@ -25,6 +25,11 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     }
     report.query.ancestors = opts.ancestors;
     report.query.format = std::string(core::format_name(opts.format));
+    report.query.watch = opts.watch;
+    report.query.once = opts.once;
+    if (opts.watch) {
+        report.query.interval = opts.interval_text;
+    }
     for (auto col : opts.show) {
         report.query.show.emplace_back(core::show_column_name(col));
     }
