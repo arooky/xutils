@@ -14,12 +14,20 @@ internal sealed record RunContext(
     bool Color,
     bool ErrorColor,
     bool Split,
-    string Target)
+    string Target,
+    bool TargetSpecified,
+    string? FilePath)
 {
     /// <summary>从 ParseResult 提取运行上下文（颜色顺序：--no-color > NO_COLOR > 非 TTY，conventions §3.3）。</summary>
     internal static RunContext From(ParseResult parseResult, GlobalOptions globals)
     {
         bool noColor = parseResult.GetValue(globals.NoColor);
+        bool targetSpecified = parseResult.GetResult(globals.Target) is OptionResult targetResult
+            && targetResult.IdentifierTokenCount > 0;
+        string? filePath = parseResult.GetResult(globals.File) is OptionResult fileResult
+            && fileResult.IdentifierTokenCount > 0
+            ? parseResult.GetValue(globals.File)
+            : null;
         return new RunContext(
             Json: parseResult.GetValue(globals.Json),
             Quiet: parseResult.GetValue(globals.Quiet),
@@ -27,6 +35,8 @@ internal sealed record RunContext(
             Color: ConsoleMode.StdoutColorEnabled(noColor),
             ErrorColor: ConsoleMode.StderrColorEnabled(noColor),
             Split: parseResult.GetValue(globals.Split),
-            Target: parseResult.GetValue(globals.Target) ?? EnvTarget.Process);
+            Target: parseResult.GetValue(globals.Target) ?? EnvTarget.Process,
+            TargetSpecified: targetSpecified,
+            FilePath: filePath);
     }
 }

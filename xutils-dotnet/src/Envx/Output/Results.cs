@@ -13,6 +13,7 @@ internal sealed record EnvReport(
     bool Exists,
     string? Value,
     string Target,
+    string? File,
     bool Split,
     IReadOnlyList<EnvEntry>? Entries)
 {
@@ -119,7 +120,7 @@ internal sealed record EnvVariable(string Name, string Value);
 /// <summary>
 /// 无参数列出的报告（设计文档 §4.3）。人类轨与机器轨共用此模型（conventions §3.1）。
 /// </summary>
-internal sealed record EnvListReport(string Target, IReadOnlyList<EnvVariable> Variables)
+internal sealed record EnvListReport(string Target, string? File, IReadOnlyList<EnvVariable> Variables)
 {
     internal int Count => Variables.Count;
 

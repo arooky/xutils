@@ -1,14 +1,17 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Text;
 
 namespace Envx;
 
 /// <summary>
-/// 命令运行骨架：读指定目标环境块、可选列出全部或拆分 PATH 类值、双轨输出与异常映射（conventions §3）。
-/// 装配由 Cli/Commands/RootCommand 负责，执行编排收敛到本类。环境块与 Directory.Exists 是 I/O。
+/// 命令运行骨架：读指定目标环境块或 KEY=VALUE 文件、可选列出全部或拆分 PATH 类值、双轨输出与异常映射（conventions §3）。
+/// 装配由 Cli/Commands/RootCommand 负责，执行编排收敛到本类。环境块、读文件与 Directory.Exists 是 I/O。
 /// </summary>
 internal static class CommandRuntime
 {
+    internal const string FileTarget = "file";
+
     /// <summary>执行一次查询或列出并写出人类轨或 envelope；返回进程退出码。</summary>
     internal static int Execute(
         ParseResult parseResult,
@@ -18,14 +21,37 @@ internal static class CommandRuntime
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
-            string? parsedTarget = EnvTarget.Parse(ctx.Target);
-            if (parsedTarget is null)
+            if (ctx.FilePath is not null && ctx.TargetSpecified)
             {
-                throw EnvxException.InvalidTarget($"unknown target '{ctx.Target}'");
+                throw EnvxException.Usage("--file cannot be combined with --target");
             }
 
-            EnvTarget.EnsureSupported(parsedTarget);
-            EnvironmentVariableTarget bclTarget = EnvTarget.ToBcl(parsedTarget);
+            Dictionary<string, string>? fileMap = null;
+            string targetToken;
+            string? filePath = ctx.FilePath;
+            EnvironmentVariableTarget bclTarget = EnvironmentVariableTarget.Process;
+            if (filePath is not null)
+            {
+                if (string.IsNullOrWhiteSpace(filePath))
+                {
+                    throw EnvxException.InvalidPath("file path is empty");
+                }
+
+                fileMap = ReadFile(filePath);
+                targetToken = FileTarget;
+            }
+            else
+            {
+                string? parsedTarget = EnvTarget.Parse(ctx.Target);
+                if (parsedTarget is null)
+                {
+                    throw EnvxException.InvalidTarget($"unknown target '{ctx.Target}'");
+                }
+
+                EnvTarget.EnsureSupported(parsedTarget);
+                bclTarget = EnvTarget.ToBcl(parsedTarget);
+                targetToken = parsedTarget;
+            }
 
             string? name = parseResult.GetValue(nameArgument);
             if (name is null)
@@ -35,7 +61,9 @@ internal static class CommandRuntime
                     throw EnvxException.Usage("--split requires a variable name");
                 }
 
-                EnvListReport listed = ReadAll(bclTarget, parsedTarget);
+                EnvListReport listed = fileMap is null
+                    ? ReadAll(bclTarget, targetToken)
+                    : ListFile(fileMap, filePath!);
                 WriteList(ctx, listed);
                 return ExitCodes.Ok;
             }
@@ -51,7 +79,9 @@ internal static class CommandRuntime
                 throw EnvxException.InvalidName(invalid);
             }
 
-            string? value = ReadVariable(name, bclTarget, parsedTarget);
+            string? value = fileMap is null
+                ? ReadVariable(name, bclTarget, targetToken)
+                : fileMap.TryGetValue(name, out string? fileValue) ? fileValue : null;
             bool exists = value is not null;
             IReadOnlyList<EnvEntry>? entries = null;
             if (ctx.Split && exists)
@@ -59,7 +89,7 @@ internal static class CommandRuntime
                 entries = SplitEntries(value!);
             }
 
-            var report = new EnvReport(name, exists, value, parsedTarget, ctx.Split, entries);
+            var report = new EnvReport(name, exists, value, targetToken, fileMap is null ? null : filePath, ctx.Split, entries);
             WriteResult(ctx, report);
             return exists ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
@@ -108,7 +138,57 @@ internal static class CommandRuntime
         }
 
         list.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
-        return new EnvListReport(token, list);
+        return new EnvListReport(token, File: null, list);
+    }
+
+    /// <summary>打开并读取 KEY=VALUE 文本。读文件是 I/O；解析是纯函数。</summary>
+    private static Dictionary<string, string> ReadFile(string path)
+    {
+        string text;
+        try
+        {
+            if (!File.Exists(path))
+            {
+                throw EnvxException.NotFound($"file not found: {path}");
+            }
+
+            text = File.ReadAllText(path, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        catch (EnvxException)
+        {
+            throw;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw EnvxException.PermissionDenied($"permission denied: {path}");
+        }
+        catch (DirectoryNotFoundException)
+        {
+            throw EnvxException.NotFound($"file not found: {path}");
+        }
+        catch (FileNotFoundException)
+        {
+            throw EnvxException.NotFound($"file not found: {path}");
+        }
+        catch (IOException ex)
+        {
+            throw EnvxException.NotFound($"file not found: {path} ({ex.Message})");
+        }
+
+        return EnvFileParser.Parse(text);
+    }
+
+    /// <summary>把文件解析表编成列出报告，按名字 Ordinal 排序。</summary>
+    private static EnvListReport ListFile(Dictionary<string, string> map, string path)
+    {
+        var list = new List<EnvVariable>(map.Count);
+        foreach (KeyValuePair<string, string> pair in map)
+        {
+            list.Add(new EnvVariable(pair.Key, pair.Value));
+        }
+
+        list.Sort(static (a, b) => string.CompareOrdinal(a.Name, b.Name));
+        return new EnvListReport(FileTarget, path, list);
     }
 
     /// <summary>

@@ -1,30 +1,32 @@
 # envx — 环境变量只读查询
 
-> 状态：v0.3 本版定稿 · 技术栈：C#/.NET · 版本目标：0.3.0
+> 状态：v0.4 本版定稿 · 技术栈：C#/.NET · 版本目标：0.4.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.2 已发布无参数列出当前进程环境块。v0.3 只做 **`--target process|user|machine`**（缺省 `process`，与 v0.2 兼容）。不做 set/unset、不写 User/Machine、不读 `.env`。不改 whichx。
+> 分期依据：v0.3 已发布 `--target process|user|machine`。v0.4 只做 **`--file <path>`** 从 KEY=VALUE 文本只读解析（查单名 / 无参数列出都针对该文件，不读、不写进程环境）。缺省不加 `--file`，与 v0.3 兼容。不是 dotenv 注入器，不是 setx。不改 whichx。
 
 ## 1. 一句话定位
 
-envx 查看指定目标环境块里一个变量是否存在及其值，或在无名称参数时列出该环境块的全部变量；可选把 PATH 类值按平台分隔符拆开并标注 missing / duplicate。缺省目标是当前进程。**只读查询，不是 set/unset，不是 whichx，不是 setx。**
+envx 查看指定目标里一个变量是否存在及其值，或在无名称参数时列出该目标的全部变量；可选把 PATH 类值按平台分隔符拆开并标注 missing / duplicate。缺省目标是当前进程；加 `--file` 时目标换成一份 KEY=VALUE 文本文件。**只读查询，不是 set/unset，不是 dotenv 注入器，不是 whichx，不是 setx。**
 
 核心边界（防止功能膨胀）：
 
-- 只读 `Environment.GetEnvironmentVariable(..., target)` / `GetEnvironmentVariables(target)`；不写 User/Machine 注册表，不改环境。
-- v0.3：`--target process|user|machine`，缺省 `process`。不传 `--target` 时查/列行为与 v0.2 相同（仅 `version` 升位）。不做 `.env` 文件、不做 set/unset。
+- 缺省只读 `Environment.GetEnvironmentVariable(..., target)` / `GetEnvironmentVariables(target)`；不写 User/Machine 注册表，不改环境。
+- v0.4：`--file <path>` 只读解析 KEY=VALUE 文本。查单名 / 列出都针对该文件。不把文件合并进进程环境，不 `SetEnvironmentVariable`，不递归 include。
+- `--file` 与 `--target` 同现 → 退出码 **2**。缺省不加 `--file` 时查/列行为与 v0.3 相同（仅 `version` 升位）。
 - Windows 上 `user`/`machine` 走对应 BCL 目标。非 Windows 上若 OS 不支持该目标 → 退出码 **3**（`unsupported_target`），不假装写成注册表，也不让 BCL 把 User/Machine 静默落到 Process。
-- 环境块是 I/O，不是纯函数；进程目标测试必须 `SetEnvironmentVariable` 实写进程环境再读。测试**禁止**写入 User/Machine。
+- 环境块与读文件都是 I/O，不是纯函数；进程目标测试必须 `SetEnvironmentVariable` 实写进程环境再读；`--file` 测试必须实建临时文件再读。测试**禁止**写入 User/Machine。
 
-### 1.1 与 whichx 的分界
+### 1.1 与 whichx / kvx 的分界
 
-| | envx | whichx |
-|--|------|--------|
-| 动作 | 查一个环境变量是否存在及其值；无参数时列出全部 | 解析命令会执行哪个文件 |
-| PATH | `--split` 时按分隔符拆开并标 missing/duplicate | `path` 子命令专做 PATH 健康检查，服务于命令解析 |
-| 退出码 | 存在=0，不存在=1；列出完成=0 | `resolve` 未命中=1；`path` 发现缺失/重复=1 |
-| 写环境 | 不做 | 不做 |
+| | envx | whichx | kvx |
+|--|------|--------|-----|
+| 动作 | 查一个变量是否存在及其值；无参数时列出全部 | 解析命令会执行哪个文件 | inspect / get / 只读 diff 配置文件 |
+| 数据源 | 进程 / User / Machine 环境块，或 `--file` 的 KEY=VALUE 文本 | PATH 上的可执行文件 | `.env` / INI / TOML 子集 |
+| PATH | `--split` 时按分隔符拆开并标 missing/duplicate | `path` 子命令专做 PATH 健康检查 | 不做 |
+| 退出码 | 存在=0，不存在=1；列出完成=0；文件不存在=4 | `resolve` 未命中=1；`path` 发现缺失/重复=1 | get 缺键=1；diff 有差异=1 |
+| 写环境 | 不做 | 不做 | 不做 |
 
-脚本里「这个变量有没有、值是什么 / 某目标环境块有哪些变量」用 envx；「系统会执行哪个 git」用 whichx。`envx --split PATH` 与 `whichx path` 可能看起来像，但前者是通用 PATH 类变量拆分，后者绑定命令解析语义（PATHEXT、占位符展开、候选次序）。不复制 whichx 的 resolve / PATHEXT / `--env` 快照。
+脚本里「这个变量有没有、值是什么 / 某目标环境块或一份 `.env` 文本里有哪些变量」用 envx；「系统会执行哪个 git」用 whichx；「这份配置文件 inspect/get/diff（含 `export` 前缀、INI、TOML）」用 kvx。`envx --split PATH` 与 `whichx path` 可能看起来像，但前者是通用 PATH 类变量拆分，后者绑定命令解析语义（PATHEXT、占位符展开、候选次序）。不复制 whichx 的 resolve / PATHEXT / `--env` 快照。不复制 kvx 的 `export` 剥离、INI 节、TOML。
 
 ### 1.2 对标与取舍
 
@@ -35,8 +37,9 @@ envx 查看指定目标环境块里一个变量是否存在及其值，或在无
 | POSIX `test -n "${NAME+x}"` | 区分未设置与空值 | 空值仍算存在（退出码 0） | shell 表达式 |
 | Windows `set NAME` | 列出前缀匹配 | 精确一名；无参数列出全部 | 前缀匹配、赋值 |
 | Windows `setx` | 写入 User/Machine | 只读对应目标 | 任何写入 |
+| dotenv / `.env` | `KEY=value`、`#` 注释、`export` 前缀、加载进环境 | 单行 `KEY=VALUE`、整行 `#` 注释、空行跳过 | **`export` 前缀（非法行退出 3）**、插值、多行值、引号展开、加载进进程环境、递归 include |
 
-入口形态（conventions §1.1）：只有一个核心动作——「查看指定目标的环境块」，故 **平坦式**（无子命令）。`[name]` 是名词参数；省略则列出；`--split` / `--target` 是修饰。
+入口形态（conventions §1.1）：只有一个核心动作——「查看指定目标的变量」，故 **平坦式**（无子命令）。`[name]` 是名词参数；省略则列出；`--split` / `--target` / `--file` 是修饰。
 
 ## 2. 命令面
 
@@ -49,7 +52,7 @@ envx [options] [name]
 | 位置参数 | 约束 |
 |----------|------|
 | `[name]` | 可选；给出时恰好一个环境变量名 |
-| 省略 | 列出指定目标环境块全部变量 |
+| 省略 | 列出指定目标全部变量 |
 | 空字符串 / 仅空白 / 单独 `-` | 输入无效（退出码 **3**），不发起查询 / 不列出 |
 | 名称含 `=` 或 NUL | 输入无效（退出码 **3**） |
 
@@ -59,13 +62,13 @@ envx [options] [name]
 |------|------|------|
 | v0.1（已发布） | 查一个进程环境变量的存在与值；`--split` 按平台分隔符拆开并标 missing/duplicate；双轨输出；存在=0、不存在=1 | 最小可用集 |
 | v0.2（已发布） | 无位置参数时列出当前进程环境块全部变量（对齐 printenv 无参数；人类轨 `NAME=value`，`-q` 只印 `NAME`） | 已合入并以 `envx-v0.2.0` 打标签 |
-| **v0.3（本版）** | `--target process\|user\|machine`（缺省 `process`） | 本文档定稿范围 |
-| v0.4+（仅记录不实现） | 从 `.env` 文件读 | 见 §6 |
-| 更后 | set / unset / 持久化写入 | 明确非目标，见 §6 |
+| v0.3（已发布） | `--target process\|user\|machine`（缺省 `process`） | 已合入并以 `envx-v0.3.0` 打标签 |
+| **v0.4（本版）** | `--file <path>` 从 KEY=VALUE 文本只读解析 | 本文档定稿范围 |
+| 更后 | set / unset / 持久化写入 / dotenv 注入 | 明确非目标，见 §6 |
 
-v0.3 兼容：不传 `--target`（或显式 `--target process`）时，查询/列出规则、人类轨摘要、退出码与 v0.2 相同。JSON `result` 增加必填 `target`（缺省 `"process"`）；envelope `version` 升为 `0.3.0`。
+v0.4 兼容：不传 `--file` 时，查询/列出规则、人类轨摘要、`--target`、退出码与 v0.3 相同。JSON `result` 增加可空 `file`（缺省 `null`）；envelope `version` 升为 `0.4.0`。`--file` 时 `target` 为 `"file"`，`file` 为调用方给出的路径原文。
 
-v0.3+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 管理器。
+v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -73,9 +76,9 @@ v0.3+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 管理器。
 |------|------|
 | `--json` | 机器轨输出（见 §4）。查单名与人类轨来自同一 `EnvReport`；列出与人类轨来自同一 `EnvListReport` |
 | `-q, --quiet` | 只输出结果本身：查单名、未拆分时 stdout 一行即值；`--split` 时每行一个条目原文；未设置时 stdout 为空。无参数列出时每行只印 `NAME`。**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 详细模式：查单名时人类轨追加 `source <target>` 与 `length`（原始值字符数；未设置时 length 为 0）。列出时不额外打摘要行（保持 printenv 形态） |
+| `-v, --verbose` | 详细模式：查单名时人类轨追加 `source <target>` 与 `length`（原始值字符数；未设置时 length 为 0）。`--file` 时 `source` 为 `file`。列出时不额外打摘要行（保持 printenv 形态） |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.3.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.4.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -84,9 +87,47 @@ v0.3+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 管理器。
 | Flag | 说明 |
 |------|------|
 | `--split` | 若变量存在，按平台 PATH 分隔符拆开条目并标注 missing / duplicate。未设置时仍按「不存在」处理，不拆。**无 `<name>` 时为用法错误（退出码 2）** |
-| `--target <store>` | 读取目标：`process`（缺省）、`user`、`machine`。取值大小写敏感，仅接受这三个小写词 |
+| `--target <store>` | 读取目标：`process`（缺省）、`user`、`machine`。取值大小写敏感，仅接受这三个小写词。与 `--file` 同现 → 退出码 **2** |
+| `--file <path>` | 从该路径的 KEY=VALUE 文本只读解析，不读进程环境。缺省不加 |
 
 ### 2.2 参数与行为
+
+#### `--file <path>`（v0.4）
+
+把数据源从环境块换成一份文本文件。查单名与无参数列出都只看该文件；**不读、不写进程环境**，不把文件合并进 `Environment`。
+
+```bash
+envx --file .env
+envx --file .env FOO
+envx --json --file .env FOO
+envx --split --file .env PATH
+```
+
+规则：
+
+- `--file` 与 `--target` 同现 → `error.code="usage"`，退出码 **2**。在读文件 / 读环境块之前判定（显式写出 `--target` 即算同现，含 `--target process`）
+- `--file` 缺路径 → 退出码 **2**（解析期）
+- 路径为空 / 仅空白 → `error.code="invalid_path"`，退出码 **3**
+- 文件不存在（含路径是目录、`File.Exists` 为假）→ `error.code="not_found"`，退出码 **4**。不回落到进程环境
+- 无权读文件 → `error.code="permission_denied"`，退出码 **5**
+- 读文件是 I/O；测试必须实建临时文件，禁止把磁盘内容当成纯计算
+- 文本按 UTF-8 解码（conventions §4）；接受 BOM；行结束为 `\n` / `\r\n` / `\r`
+- 解析器是纯函数（输入文本 → 键值表）；打开/读取文件在运行时
+
+文件方言（**不是** dotenv 注入器，也不是 kvx 的 dotenv/INI 方言）：
+
+- 跳过空行（trim 后长度为 0）
+- 跳过整行注释：trim 后以 `#` 开头
+- 其余行必须是 `KEY=VALUE`：按**第一个** `=` 切开。缺 `=` → `error.code="invalid_line"`，退出码 **3**（首条非法行即失败，不部分输出）
+- 键：`=` 左侧 trim 空白；空键 → `invalid_line`，退出码 **3**
+- 值：`=` 右侧原样保留（含前导/尾随空白、嵌入 `#`、引号字符）；不剥引号、不插值、不把 `#` 当行内注释
+- **`export` 前缀是非法行**：trim 后若以 `export` + 空白（空格或 TAB）开头 → `invalid_line`，退出码 **3**。不剥离关键字。`export=1`（键名为 `export`、无空白）仍合法
+- 重复键：**后写覆盖**（last wins）；列出按名字 **Ordinal** 排序（与环境块列出同一取舍）
+- 查找按名字 **Ordinal** 精确匹配（大小写敏感），**不**沿用 Windows 进程环境的大小写不敏感语义
+- 不做递归 include / `source` / 多文件
+- `--split` 仍可对文件里已设置的 PATH 类值生效（分隔符与 missing/duplicate 规则同环境块）
+
+`--file` 可与查单名、列出、`--split` 组合；`--split` 仍要求有 `<name>`。列出人类轨不因 `--file` 额外打摘要行；JSON `result.target` 为 `"file"`，`result.file` 为路径原文。
 
 #### `--target process|user|machine`（v0.3）
 
@@ -107,52 +148,58 @@ envx --json --target machine PATH
 - 只读。禁止 `SetEnvironmentVariable` 写 User/Machine，禁止写注册表
 - `--target` 可与查单名、列出、`--split` 组合；`--split` 仍要求有 `<name>`
 - 列出人类轨不因 `--target` 额外打摘要行；JSON `result.target` 始终给出实际目标
+- 与 `--file` 同现 → 退出码 **2**（见上）
 
-#### 无 `[name]` — 列出全部变量（v0.2；v0.3 按 `--target` 选块）
+#### 无 `[name]` — 列出全部变量（v0.2；v0.3 按 `--target` 选块；v0.4 亦可按 `--file`）
 
-省略名称参数时，读取**指定目标**环境块的全部变量，按变量名 **Ordinal** 升序输出。Hashtable 无序，Ordinal 排序是对 printenv「块序」的显式取舍，便于测试与人类阅读。
+省略名称参数时，读取**指定目标**的全部变量，按变量名 **Ordinal** 升序输出。Hashtable 无序，Ordinal 排序是对 printenv「块序」的显式取舍，便于测试与人类阅读。`--file` 时列出该文件解析后的键（后写覆盖之后），同样 Ordinal 排序。
 
 ```bash
 envx
 envx -q
 envx --json
 envx --target process
+envx --file .env
 ```
 
 规则：
 
-- 数据源是环境块 I/O，不是纯函数；进程目标测试须 `SetEnvironmentVariable` 实写再读。测试禁止写 User/Machine
+- 数据源是环境块或文件 I/O，不是纯函数；进程目标测试须 `SetEnvironmentVariable` 实写再读。测试禁止写 User/Machine。`--file` 测试须实建临时文件
 - 人类轨（默认）每行 `NAME=value`；值为空时仍输出 `NAME=`；值原样写出（含嵌入换行，与 printenv 相同，不转义）
 - 列出人类轨不着色（信息不依赖颜色）
 - `-q` 每行只印 `NAME`
 - `-v` 不额外打摘要行；`-q` 与 `-v` 同现时 `-q` 优先
-- `--json` 使用列出专用 result（`listed=true` + `variables` + `target`），不把字段并进单名 `EnvReport`，以免破坏 v0.1 字段形状
+- `--json` 使用列出专用 result（`listed=true` + `variables` + `target` + `file`），不把字段并进单名 `EnvReport`，以免破坏 v0.1 字段形状
 - `--split` 无名称 → 退出码 **2**（`error.code="usage"`）
-- 列出完成 → 退出码 **0**（含空环境块）；不是检查类「结果为否」
+- 列出完成 → 退出码 **0**（含空环境块 / 空文件）；不是检查类「结果为否」
 
 #### `[name]` — 待查询的环境变量名
 
-给出名称时恰好查询这一名。查询的是 `--target` 指定的环境块。缺省 `process` 时行为与 v0.2 一致。
+给出名称时恰好查询这一名。查询的是 `--target` 指定的环境块，或 `--file` 指定的文件。缺省 `process` 且无 `--file` 时行为与 v0.3 一致。
 
 ```bash
 envx PATH
 envx --json PATH
 envx --target process PATH
+envx --file .env FOO
 ```
 
 输入来源：
 
-- 名称按调用方原样用于查询与输出；Windows 上查找大小写不敏感（操作系统语义），Unix 大小写敏感
+- 名称按调用方原样用于查询与输出
+- 环境块：Windows 上查找大小写不敏感（操作系统语义），Unix 大小写敏感
+- `--file`：查找 **Ordinal** 精确匹配，Windows 上 `FOO` 与 `foo` 也是两名
 - 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实名称以 `-` 开头时请写 `-- -Name`（不额外提供 `--name`）
 - 单独 `-`、空串、仅空白 → 退出码 **3**
 - 多余位置参数 → 退出码 **2**
 
-存在性规则（v0.1 定稿，v0.3 沿用，读取带 target）：
+存在性规则（v0.1 定稿，v0.4 沿用；`--file` 查的是解析表而不是 `GetEnvironmentVariable`）：
 
-- `Environment.GetEnvironmentVariable(name, target)` 返回 `null` → **未设置**，退出码 **1**
-- 返回空字符串 → **已设置且值为空**，退出码 **0**
+- 环境块：`Environment.GetEnvironmentVariable(name, target)` 返回 `null` → **未设置**，退出码 **1**
+- `--file`：解析表中无该键 → **未设置**，退出码 **1**（不回落进程环境）
+- 返回空字符串 / 文件中 `KEY=` → **已设置且值为空**，退出码 **0**
 - 返回非空字符串 → **已设置**，退出码 **0**
-- 读环境块是 I/O，不得把环境当成纯函数
+- 读环境块与读文件都是 I/O，不得当成纯函数
 - 不写、不展开条目内的 `%VAR%` / `$VAR`（该目标给出的已是所见的值；Windows User/Machine 上 BCL 可能展开 `REG_EXPAND_SZ`，本版不另做展开）
 
 成功（已设置）时人类轨（默认）输出摘要，字段来自同一 `EnvReport`：
@@ -167,7 +214,7 @@ value    C:\Windows\system32;C:\Windows
 
 `-q` 时：已设置则 stdout 为值本身（可为空行）；未设置则 stdout 为空。
 
-`-v` 且非 `-q` 时，摘要后追加（`source` 为实际 `--target` 词，缺省 `process`）：
+`-v` 且非 `-q` 时，摘要后追加（`source` 为实际目标词：缺省 `process`，`--file` 时为 `file`）：
 
 ```
 source   process
@@ -178,7 +225,7 @@ length   <int>
 
 #### `--split` — PATH 类拆分
 
-仅当给出 `<name>` 且变量**已设置**时拆分。分隔符：Windows `;`，Unix `:`（`Path.PathSeparator`）。无 `<name>` 时 `--split` 为用法错误（退出码 **2**）。可与 `--target` 组合：拆的是该目标上的值。
+仅当给出 `<name>` 且变量**已设置**时拆分。分隔符：Windows `;`，Unix `:`（`Path.PathSeparator`）。无 `<name>` 时 `--split` 为用法错误（退出码 **2**）。可与 `--target` / `--file` 组合：拆的是该目标上的值。
 
 规则：
 
@@ -207,21 +254,25 @@ duplicates  1
 
 失败场景：
 
-- 多余位置参数 / 未知 flag / `--split` 无名称 → 退出码 **2**（解析期或进入动作后的 usage；人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
+- 多余位置参数 / 未知 flag / `--split` 无名称 / `--file` 与 `--target` 同现 / `--file` 缺路径 → 退出码 **2**（解析期或进入动作后的 usage；人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
 - 空名称 / `-` / 含 `=` 或 NUL → `error.code="invalid_name"`，退出码 **3**
 - 未知 `--target` → `error.code="invalid_target"`，退出码 **3**
 - 当前 OS 不支持该 `--target` → `error.code="unsupported_target"`，退出码 **3**
+- `--file` 路径为空 → `error.code="invalid_path"`，退出码 **3**
+- `--file` 非法行（缺 `=`、空键、`export` 前缀）→ `error.code="invalid_line"`，退出码 **3**
+- `--file` 文件不存在 → `error.code="not_found"`，退出码 **4**
+- `--file` 无权读取 → `error.code="permission_denied"`，退出码 **5**
 - 变量未设置 → `error.code="not_set"`，退出码 **1**（`result` 仍给出报告）
 
 查询完成且变量已设置 → 退出码 **0**（`ok=true`），无论值是否为空、拆分后是否有 missing/duplicate。列出完成 → 退出码 **0**。
 
 ### 2.3 stdin 批处理
 
-本版 **不做** stdin / 多名称。从 stdin 读名称列表见 §6。
+本版 **不做** stdin / 多名称。从 stdin 读名称列表见 §6。`--file -` 不表示 stdin，按字面路径 `-` 打开（通常因此退出 4）。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-以下示例真实可运行。缺省与 `--target process` 读取**当前进程**环境块（环境块是 I/O）；默认开发机上 `PATH` 已设置。
+以下示例真实可运行。缺省与 `--target process` 读取**当前进程**环境块（环境块是 I/O）；默认开发机上 `PATH` 已设置。`--file` 示例在含 `.env` 的目录下运行（测试用临时文件）。
 
 示例 1 — 列出全部变量：
 
@@ -247,7 +298,23 @@ envx --target process PATH
 # → 退出码: 0（PATH 已设置时）
 ```
 
-「未设置=1 / 空值=0 / `--split` missing+duplicate / `-q` 只印 NAME / 未知 target=3」用测试覆盖，不写入 `--help`。
+示例 4 — 从 `.env` 列出：
+
+```bash
+envx --file .env
+# → stdout: 每行 NAME=value（该文件解析结果，Ordinal 排序）
+# → 退出码: 0
+```
+
+示例 5 — 从 `.env` 查一名：
+
+```bash
+envx --file .env FOO
+# → stdout: name / exists true|false / value（存在时）
+# → 退出码: 0（FOO 在文件中）或 1（不在）
+```
+
+「未设置=1 / 空值=0 / `--split` missing+duplicate / `-q` 只印 NAME / 未知 target=3 / `--file` 与 `--target` 同现=2 / 文件不存在=4 / `export` 前缀=3」用测试覆盖；其中「临时 `.env` 查存在=0 / 不存在=1」覆盖示例 5。
 
 ## 3. 退出码表
 
@@ -264,25 +331,25 @@ envx --target process PATH
 |--------|------|----------|
 | 0 | 成功 / 结果为是 | 变量已设置（值可为空）；无参数时列出完成 |
 | 1 | 一般性失败 / 结果为否 | 变量未设置 |
-| 2 | 用法错误 | 未知 flag、多余名称参数、`--split` 无名称、`--target` 缺值 |
-| 3 | 输入无效 | 空名称、单独 `-`、名称含 `=` 或 NUL、未知 `--target`、当前 OS 不支持该 `--target` |
-| 4 | 资源不存在 | 预留（环境变量未设置走退出码 1，不占用 4） |
-| 5 | 权限不足 | 预留（读环境块不报 5；拆分条目无权限按 missing） |
+| 2 | 用法错误 | 未知 flag、多余名称参数、`--split` 无名称、`--target` 缺值、`--file` 缺路径、`--file` 与 `--target` 同现 |
+| 3 | 输入无效 | 空名称、单独 `-`、名称含 `=` 或 NUL、未知 `--target`、当前 OS 不支持该 `--target`、`--file` 路径为空、文件含非法行（缺 `=` / 空键 / `export` 前缀） |
+| 4 | 资源不存在 | `--file` 指定的文件不存在（含路径是目录） |
+| 5 | 权限不足 | `--file` 无权读取；拆分条目无权限仍按 missing、不改退出码 5 |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | 预留（本版无超时控制，不会出现） |
 
-本版实际可能出现的退出码：**0、1、2、3**。退出码 4、5、124 预留不出现。
+本版实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 预留不出现。环境变量未设置仍走退出码 1，不占用 4。
 
 ## 4. JSON 输出
 
 ### 4.1 Envelope
 
-已设置（查单名；相对 v0.2 增加 `target`，`version` 为 `0.3.0`）：
+已设置（查单名；相对 v0.3 增加 `file`，`version` 为 `0.4.0`）：
 
 ```json
 {
   "tool": "envx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -290,6 +357,32 @@ envx --target process PATH
     "exists": true,
     "value": "C:\\Windows\\system32;C:\\Windows",
     "target": "process",
+    "file": null,
+    "split": false,
+    "separator": null,
+    "count": null,
+    "missing": null,
+    "duplicates": null,
+    "entries": null
+  },
+  "error": null
+}
+```
+
+`--file` 且已设置（示意）：
+
+```json
+{
+  "tool": "envx",
+  "version": "0.4.0",
+  "command": "envx",
+  "ok": true,
+  "result": {
+    "name": "FOO",
+    "exists": true,
+    "value": "bar",
+    "target": "file",
+    "file": ".env",
     "split": false,
     "separator": null,
     "count": null,
@@ -306,7 +399,7 @@ envx --target process PATH
 ```json
 {
   "tool": "envx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "envx",
   "ok": false,
   "result": {
@@ -314,6 +407,7 @@ envx --target process PATH
     "exists": false,
     "value": null,
     "target": "process",
+    "file": null,
     "split": false,
     "separator": null,
     "count": null,
@@ -333,7 +427,7 @@ envx --target process PATH
 ```json
 {
   "tool": "envx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -341,6 +435,7 @@ envx --target process PATH
     "exists": true,
     "value": "C:\\Windows;C:\\Windows;D:\\Old",
     "target": "process",
+    "file": null,
     "split": true,
     "separator": ";",
     "count": 3,
@@ -361,12 +456,13 @@ envx --target process PATH
 ```json
 {
   "tool": "envx",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "command": "envx",
   "ok": true,
   "result": {
     "listed": true,
     "target": "process",
+    "file": null,
     "count": 2,
     "variables": [
       {"name": "FOO", "value": "bar"},
@@ -386,7 +482,8 @@ envx --target process PATH
 | `name` | 否 | 调用方给出的变量名原样 |
 | `exists` | 否 | 是否已设置 |
 | `value` | 未设置时 `null` | 原始值；已设置时可为空字符串 |
-| `target` | 否 | `"process"` / `"user"` / `"machine"`；缺省为 `"process"` |
+| `target` | 否 | `"process"` / `"user"` / `"machine"` / `"file"`；缺省为 `"process"` |
+| `file` | 未用 `--file` 时 `null` | 调用方给出的路径原文；不用 `--file` 时为 `null` |
 | `split` | 否 | 是否请求了 `--split` |
 | `separator` | 未拆分时 `null` | `";"` 或 `":"` |
 | `count` | 未拆分时 `null` | 非空条目数 |
@@ -398,43 +495,48 @@ envx --target process PATH
 | `entries[].missing` | 否 | 目录不存在 |
 | `entries[].duplicate_of` | 非重复时 `null` | 首次出现项的 index |
 
-人类轨与 `--json` 轨共用 `EnvReport`（conventions §3.1）。相对 v0.2 增加 `target`；其余字段形状不变。
+人类轨与 `--json` 轨共用 `EnvReport`（conventions §3.1）。相对 v0.3 增加 `file`；`--file` 时 `target` 为 `"file"`；其余字段形状不变。
 
 ### 4.3 result schema（列出）
 
 | 字段 | 可空性 | 说明 |
 |------|--------|------|
 | `listed` | 否 | 恒为 `true`，与查单名 result 区分 |
-| `target` | 否 | `"process"` / `"user"` / `"machine"`；缺省为 `"process"` |
+| `target` | 否 | `"process"` / `"user"` / `"machine"` / `"file"`；缺省为 `"process"` |
+| `file` | 未用 `--file` 时 `null` | 调用方给出的路径原文 |
 | `count` | 否 | 变量个数 |
-| `variables` | 否 | 数组；空环境块为 `[]` |
-| `variables[].name` | 否 | 该目标环境块中的变量名 |
+| `variables` | 否 | 数组；空环境块 / 空文件为 `[]` |
+| `variables[].name` | 否 | 该目标中的变量名 |
 | `variables[].value` | 否 | 原始值；已设置可为空字符串 |
 
 人类轨与 `--json` 轨共用 `EnvListReport`。AOT 下 lookup 走 `EnvelopeDto`+`EnvResultDto`；list 走 `ListEnvelopeDto`+`EnvListResultDto`（源生成，不反射）。
 
 ### 4.4 错误码（error.code）
 
-`not_set` · `invalid_name` · `invalid_target` · `unsupported_target` · `usage`
+`not_set` · `invalid_name` · `invalid_target` · `unsupported_target` · `invalid_path` · `invalid_line` · `not_found` · `permission_denied` · `usage`
 
-`not_set` 只在查询完成且变量未设置时与 `result` 一同出现。`invalid_target` / `unsupported_target` 尚未形成报告，`result` 为 `null`。
+`not_set` 只在查询完成且变量未设置时与 `result` 一同出现。其余错误尚未形成报告，`result` 为 `null`。
 
 ## 5. 平台与编码规则
 
-- 变量名与值按 UTF-8 处理（conventions §4）
-- Windows 查找大小写不敏感；Linux/macOS 大小写敏感。跨平台显式用例：同一进程内设置 `EnvxCase` 后查 `envxcase`——Windows 命中、Unix 未设置
+- 变量名与值按 UTF-8 处理（conventions §4）；`--file` 文本按 UTF-8 读，接受 BOM
+- 环境块：Windows 查找大小写不敏感；Linux/macOS 大小写敏感。跨平台显式用例：同一进程内设置 `EnvxCase` 后查 `envxcase`——Windows 命中、Unix 未设置
+- `--file`：查找 Ordinal 大小写敏感。跨平台显式用例：文件写 `FOO=bar` 后查 `foo` → 未设置（退出码 1），含 Windows
 - `--target user|machine` 仅 Windows 支持；非 Windows 退出码 3（`unsupported_target`）。跨平台显式用例：Unix 上 `envx --target user PATH` → 3
-- 列出按名字 Ordinal 排序（大小写敏感排序键；Windows 上 `Path` 与 `PATH` 不会同时出现）
+- 列出按名字 Ordinal 排序（大小写敏感排序键；Windows 环境块上 `Path` 与 `PATH` 不会同时出现；文件里可以同时有 `FOO` 与 `foo`）
 - `--split` 分隔符：Windows `;`，Unix `:`
 - 路径类条目在 Windows 上 `/` 与 `\` 在重复判定中视为相同；存在性探测交给操作系统
-- 读环境块与 `Directory.Exists` 都是 I/O，不得当成纯函数
+- 读环境块、读 `--file` 与 `Directory.Exists` 都是 I/O，不得当成纯函数
 - 命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）
-- 跨平台显式用例：Windows `/` 与 `\` 重复；Unix 冒号拆分；空值 vs 未设置；无参数列出含实测写入的进程变量；进程专有变量在 `user`/`machine` 上看不见
+- 跨平台显式用例：Windows `/` 与 `\` 重复；Unix 冒号拆分；空值 vs 未设置；无参数列出含实测写入的进程变量；进程专有变量在 `user`/`machine` 上看不见；`--file` 不读进程环境；文件不存在 → 4
 
 ## 6. 非目标
 
 - ❌ 不做 set / unset / `setx` / 写入 User 或 Machine（`--target` 只读）
-- ❌ 不做 `.env` 文件读写、dotenv 加载（见 v0.4+）
+- ❌ 不做 dotenv 注入：不把文件合并进进程环境，不 `SetEnvironmentVariable`
+- ❌ 不做 `export` 前缀剥离（非法行退出 3；完整 dotenv 方言是 kvx）
+- ❌ 不做递归 include / `source` / 多文件合并
+- ❌ 不做引号展开、插值、多行值、行内 `#` 注释
 - ❌ 不做命令解析、PATHEXT、PATH 占位符展开（那是 whichx）
 - ❌ 不做从 stdin 读名称列表或批处理
 - ❌ 不做环境快照 diff（可组合：两次 `envx --json` + diffline）
@@ -452,22 +554,23 @@ envx --target process PATH
 | System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/newerx 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
 | System.Text.Json | envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成 | ✅ |
 
-无第三方环境/文件系统库。测试依赖（xunit 等）不入发布物。不抽取 whichx 的 `PathDiagnostics`（尚未出现「相同且会因同一原因一起变化」的代码，conventions §5）。
+无第三方环境/文件系统库。测试依赖（xunit 等）不入发布物。不抽取 whichx 的 `PathDiagnostics`、不抽取 kvx 的 `KvParser`（尚未出现「相同且会因同一原因一起变化」的代码，conventions §5；envx 文件方言刻意比 kvx 更窄）。
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.3 | 说明 |
+| 文件 | v0.4 | 说明 |
 |------|------|------|
-| `xutils-dotnet/src/Envx/` | 改 | `--target` 实现与版本升位 |
-| `xutils-dotnet/tests/Envx.Tests/` | 改 | target 用例；保留 v0.1/v0.2 兼容测试 |
-| `scripts/smoke.ps1` | 改 | 版本串 `0.3.0`；追加 `--target process` 与未知 target 退出 3 |
-| `README.md` | 改 | envx 行升到 v0.3.0 |
+| `docs/tools/envx.md` | 改 | 本版定稿 |
+| `xutils-dotnet/src/Envx/` | 改 | `--file` 实现与版本升位 |
+| `xutils-dotnet/tests/Envx.Tests/` | 改 | `--file` 用例；保留 v0.1–v0.3 兼容测试 |
+| `scripts/smoke.ps1` | 改 | 版本串 `0.4.0`；追加 `--file` 夹具用例 |
+| `samples/generate.ps1` | 改 | 生成 `samples/fixtures/envx/.env` |
+| `README.md` | 改 | envx 行升到 v0.4.0 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `envx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
-| `samples/generate.ps1` | 不改 | `--help` 示例使用进程环境，无需新夹具 |
 
-不改 whichx / newerx 或其他工具行为与 golden。
+不改 whichx / kvx / newerx 或其他工具行为与 golden。
 
 ## 8. AOT 发布配置（C# 线）
 
@@ -478,17 +581,17 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `envx.exe` |
 | `linux-x64` / `osx-arm64` | `envx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.0`。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Envx/` + `xutils-dotnet/tests/Envx.Tests/`，挂入 `XUtils.slnx`
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
-- `EnvName.InvalidReason` 与 `EnvTarget.Parse` / `PathLikeSplit.Tokenize` 为纯函数，零 I/O；`GetEnvironmentVariable` / `GetEnvironmentVariables` 与 `Directory.Exists` 在 `CommandRuntime`。`EnvTarget.EnsureSupported` 读 OS 身份，不是环境块 I/O
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.4）：无参数列出、查单名 `PATH`、`--target process PATH`
-- 必测：空值 vs 未设置；Windows `/` 与 `\` 重复；`--split` 标注 missing；名称含 `=` → 退出码 3；未知 `--target` → 3（`invalid_target`）；非 Windows `user`/`machine` → 3（`unsupported_target`）；进程专有变量 `process` 可见而 `user`/`machine` 为 `not_set`（Windows）；Windows `--target machine` 只读现有 Machine 变量（如 `windir`/`OS`），测试不写 User/Machine；`SetEnvironmentVariable` 写入后无参数列出能看到该名；`-q` 列出只印 NAME；`--split` 无名称 → 2
+- `EnvName.InvalidReason`、`EnvTarget.Parse`、`PathLikeSplit.Tokenize`、`EnvFileParser.Parse` 为纯函数，零 I/O；`GetEnvironmentVariable` / `GetEnvironmentVariables`、`File.ReadAllText` 与 `Directory.Exists` 在 `CommandRuntime`。`EnvTarget.EnsureSupported` 读 OS 身份，不是环境块 I/O
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.4）：无参数列出、查单名 `PATH`、`--target process PATH`、`--file .env` 列出、`--file .env FOO`（临时 `.env` 存在=0 / 不存在=1）
+- 必测：空值 vs 未设置；Windows `/` 与 `\` 重复；`--split` 标注 missing；名称含 `=` → 退出码 3；未知 `--target` → 3（`invalid_target`）；非 Windows `user`/`machine` → 3（`unsupported_target`）；进程专有变量 `process` 可见而 `user`/`machine` 为 `not_set`（Windows）；Windows `--target machine` 只读现有 Machine 变量（如 `windir`/`OS`），测试不写 User/Machine；`SetEnvironmentVariable` 写入后无参数列出能看到该名；`-q` 列出只印 NAME；`--split` 无名称 → 2；`--file` 查存在=0 / 不存在=1；`--file` 与 `--target` 同现 → 2；文件不存在 → 4；`export` 前缀 → 3；`--file` 不读进程环境；文件内查找大小写敏感
 - 交叉点（最小）：见 §7.2
 
-## 10. v0.3 范围冻结
+## 10. v0.4 范围冻结
 
-本版只交付 §2.0「v0.3」行：只读 `--target process|user|machine`。set/unset、`.env`、写入 User/Machine、whichx 式命令解析不得以“顺便”名义进入本版。
+本版只交付 §2.0「v0.4」行：只读 `--file` KEY=VALUE 解析。set/unset、dotenv 注入、`export` 剥离、递归 include、写入 User/Machine、whichx 式命令解析不得以“顺便”名义进入本版。

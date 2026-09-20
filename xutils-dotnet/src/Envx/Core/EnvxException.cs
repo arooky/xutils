@@ -20,4 +20,16 @@ internal sealed class EnvxException(string code, string message, int exitCode) :
 
     public static EnvxException UnsupportedTarget(string message)
         => new("unsupported_target", message, ExitCodes.InvalidInput);
+
+    public static EnvxException InvalidPath(string message)
+        => new("invalid_path", message, ExitCodes.InvalidInput);
+
+    public static EnvxException InvalidLine(int line, string message)
+        => new("invalid_line", $"line {line}: {message}", ExitCodes.InvalidInput);
+
+    public static EnvxException NotFound(string message)
+        => new("not_found", message, ExitCodes.NotFound);
+
+    public static EnvxException PermissionDenied(string message)
+        => new("permission_denied", message, ExitCodes.PermissionDenied);
 }

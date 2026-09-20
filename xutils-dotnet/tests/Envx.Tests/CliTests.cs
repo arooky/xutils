@@ -40,6 +40,35 @@ public class CliTests
         }
     }
 
+    private static CliResult RunIn(string cwd, params string[] args)
+    {
+        lock (Gate)
+        {
+            string oldCwd = Directory.GetCurrentDirectory();
+            TextWriter oldOut = Console.Out;
+            TextWriter oldErr = Console.Error;
+            using var outWriter = new StringWriter();
+            using var errWriter = new StringWriter();
+            try
+            {
+                Directory.SetCurrentDirectory(cwd);
+                Console.SetOut(outWriter);
+                Console.SetError(errWriter);
+                int exit = Program.Main(args);
+                return new CliResult(
+                    exit,
+                    outWriter.ToString().ReplaceLineEndings("\n"),
+                    errWriter.ToString().ReplaceLineEndings("\n"));
+            }
+            finally
+            {
+                Directory.SetCurrentDirectory(oldCwd);
+                Console.SetOut(oldOut);
+                Console.SetError(oldErr);
+            }
+        }
+    }
+
     private static JsonElement Envelope(string stdout)
     {
         using JsonDocument doc = JsonDocument.Parse(stdout);
@@ -97,6 +126,19 @@ public class CliTests
             return path;
         }
 
+        public string WriteFile(string relative, string contents)
+        {
+            string path = Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            System.IO.File.WriteAllText(path, contents);
+            return path;
+        }
+
         public void Dispose()
         {
             try { Directory.Delete(Root, recursive: true); }
@@ -112,7 +154,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("envx 0.3.0\n", r.StdOut);
+        Assert.Equal("envx 0.4.0\n", r.StdOut);
     }
 
     [Fact]
@@ -124,6 +166,8 @@ public class CliTests
         Assert.Matches(@"(?m)^\s+envx\s*$", r.StdOut);
         Assert.Contains("envx PATH", r.StdOut);
         Assert.Contains("envx --target process PATH", r.StdOut);
+        Assert.Contains("envx --file .env", r.StdOut);
+        Assert.Contains("envx --file .env FOO", r.StdOut);
     }
 
     [Fact]
@@ -135,7 +179,9 @@ public class CliTests
         Assert.Contains("0    变量已设置（含空值）；无参数时列出完成", r.StdOut);
         Assert.Contains("1    变量未设置", r.StdOut);
         Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("3    输入无效（空名称 / 含 '=' / 未知或不受支持的 --target）", r.StdOut);
+        Assert.Contains("3    输入无效（空名称 / 含 '=' / 未知或不受支持的 --target / 非法文件行）", r.StdOut);
+        Assert.Contains("4    --file 指定的文件不存在", r.StdOut);
+        Assert.Contains("5    --file 无权读取", r.StdOut);
     }
 
     /// <summary>示例即契约：envx（无参数列出；环境块是 I/O）。</summary>
@@ -170,7 +216,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("envx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
         Assert.Equal("envx", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
@@ -407,7 +453,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement envJson = Envelope(r.StdOut);
         Assert.Equal("envx", envJson.GetProperty("tool").GetString());
-        Assert.Equal("0.3.0", envJson.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", envJson.GetProperty("version").GetString());
         Assert.True(envJson.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, envJson.GetProperty("error").ValueKind);
         JsonElement result = envJson.GetProperty("result");
@@ -576,5 +622,193 @@ public class CliTests
         JsonElement result = Envelope(r.StdOut).GetProperty("result");
         Assert.Equal("process", result.GetProperty("target").GetString());
         Assert.True(result.GetProperty("listed").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("file").ValueKind);
+    }
+
+    /// <summary>示例即契约：envx --file .env（读文件是 I/O）。</summary>
+    [Fact]
+    public void Example_File_List()
+    {
+        using var tmp = new TempDir();
+        tmp.WriteFile(".env", "# comment\n\nFOO=bar\nEMPTY=\n");
+        CliResult r = RunIn(tmp.Root, "--file", ".env");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("EMPTY=\nFOO=bar\n", r.StdOut);
+    }
+
+    /// <summary>示例即契约：临时 .env 查存在=0 / 不存在=1。</summary>
+    [Fact]
+    public void Example_File_Lookup_ExistsAndMissing()
+    {
+        using var tmp = new TempDir();
+        tmp.WriteFile(".env", "FOO=bar\n");
+        CliResult exists = RunIn(tmp.Root, "--no-color", "--file", ".env", "FOO");
+        Assert.Equal(ExitCodes.Ok, exists.Exit);
+        Assert.Matches(@"name\s+FOO", exists.StdOut);
+        Assert.Matches(@"exists\s+true", exists.StdOut);
+        Assert.Contains("bar", exists.StdOut);
+
+        CliResult missing = RunIn(tmp.Root, "--no-color", "--file", ".env", "NO_SUCH");
+        Assert.Equal(ExitCodes.ResultNo, missing.Exit);
+        Assert.Matches(@"exists\s+false", missing.StdOut);
+        Assert.DoesNotContain("value", missing.StdOut);
+    }
+
+    [Fact]
+    public void File_Json_IncludesTargetFileAndPath()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.WriteFile("vars.env", "FOO=bar\n");
+        CliResult r = Run("--json", "--file", path, "FOO");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        JsonElement result = env.GetProperty("result");
+        Assert.Equal("file", result.GetProperty("target").GetString());
+        Assert.Equal(path, result.GetProperty("file").GetString());
+        Assert.Equal("bar", result.GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void File_DoesNotReadProcessEnvironment()
+    {
+        using var tmp = new TempDir();
+        string name = UniqueName();
+        using var env = new EnvVar(name, "from-process");
+        string path = tmp.WriteFile("vars.env", name + "=from-file\nOTHER=only-file\n");
+
+        CliResult fromFile = Run("--json", "--file", path, name);
+        Assert.Equal(ExitCodes.Ok, fromFile.Exit);
+        Assert.Equal("from-file", Envelope(fromFile.StdOut).GetProperty("result").GetProperty("value").GetString());
+
+        CliResult fromProcess = Run("--json", name);
+        Assert.Equal(ExitCodes.Ok, fromProcess.Exit);
+        Assert.Equal("from-process", Envelope(fromProcess.StdOut).GetProperty("result").GetProperty("value").GetString());
+
+        CliResult listed = Run("--file", path);
+        Assert.Equal(ExitCodes.Ok, listed.Exit);
+        Assert.Contains(name + "=from-file\n", listed.StdOut);
+        Assert.DoesNotContain("from-process", listed.StdOut);
+        Assert.Contains("OTHER=only-file\n", listed.StdOut);
+    }
+
+    [Fact]
+    public void File_AndTarget_Exit2()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.WriteFile("vars.env", "FOO=bar\n");
+        CliResult human = Run("--file", path, "--target", "process", "FOO");
+        Assert.Equal(ExitCodes.Usage, human.Exit);
+        Assert.Contains("cannot be combined", human.StdErr);
+
+        CliResult json = Run("--json", "--file", path, "--target", "process");
+        Assert.Equal(ExitCodes.Usage, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("usage", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void File_Missing_Exit4()
+    {
+        using var tmp = new TempDir();
+        string path = Path.Combine(tmp.Root, "no-such.env");
+        CliResult human = Run("--file", path, "FOO");
+        Assert.Equal(ExitCodes.NotFound, human.Exit);
+        Assert.Contains("file not found", human.StdErr);
+
+        CliResult json = Run("--json", "--file", path);
+        Assert.Equal(ExitCodes.NotFound, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.Equal("not_found", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void File_Directory_Exit4()
+    {
+        using var tmp = new TempDir();
+        CliResult r = Run("--json", "--file", tmp.Root, "FOO");
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        Assert.Equal("not_found", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void File_ExportPrefix_Exit3()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.WriteFile("vars.env", "FOO=bar\nexport BAZ=qux\n");
+        CliResult r = Run("--json", "--file", path, "FOO");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("invalid_line", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void File_LookupIsCaseSensitive()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.WriteFile("vars.env", "FOO=bar\n");
+        CliResult r = Run("--json", "--file", path, "foo");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.False(Envelope(r.StdOut).GetProperty("result").GetProperty("exists").GetBoolean());
+    }
+
+    [Fact]
+    public void File_Split_WorksOnFileValue()
+    {
+        using var tmp = new TempDir();
+        string present = tmp.Dir("present");
+        string missing = Path.Combine(tmp.Root, "no-such-envx-dir");
+        char sep = Path.PathSeparator;
+        string value = string.Join(sep, present, present, missing);
+        string path = tmp.WriteFile("vars.env", "PATH_LIKE=" + value + "\n");
+        CliResult r = Run("--json", "--split", "--file", path, "PATH_LIKE");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal("file", result.GetProperty("target").GetString());
+        Assert.True(result.GetProperty("split").GetBoolean());
+        Assert.Equal(3, result.GetProperty("count").GetInt32());
+        Assert.Equal(1, result.GetProperty("missing").GetInt32());
+        Assert.Equal(1, result.GetProperty("duplicates").GetInt32());
+    }
+
+    [Fact]
+    public void File_Verbose_SourceIsFile()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.WriteFile("vars.env", "FOO=abcd\n");
+        CliResult r = Run("-v", "--no-color", "--file", path, "FOO");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Matches(@"source\s+file", r.StdOut);
+        Assert.Matches(@"length\s+4", r.StdOut);
+    }
+
+    [Fact]
+    public void File_EmptyValue_ExistsExit0()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.WriteFile("vars.env", "EMPTY=\n");
+        CliResult r = Run("--json", "--file", path, "EMPTY");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("", Envelope(r.StdOut).GetProperty("result").GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void File_ListJson_ListedShape()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.WriteFile("vars.env", "B=2\nA=1\n");
+        CliResult r = Run("--json", "--file", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.True(result.GetProperty("listed").GetBoolean());
+        Assert.Equal("file", result.GetProperty("target").GetString());
+        Assert.Equal(path, result.GetProperty("file").GetString());
+        Assert.Equal(2, result.GetProperty("count").GetInt32());
+        Assert.Equal("A", result.GetProperty("variables")[0].GetProperty("name").GetString());
+        Assert.Equal("B", result.GetProperty("variables")[1].GetProperty("name").GetString());
     }
 }

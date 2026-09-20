@@ -11,6 +11,7 @@
       bin/    whichx 用的假命令 stub（bin1/ bin2/ 同名影子）
       json/   jsoncheck 用的合法/非法 JSON 样例（含 Unicode、CRLF、compact、重复键）
       kv/     kvx 用的简单 key=value 样例（.env / INI [section] / TOML 子集 / 重复键 / 中文值 / CRLF）
+      envx/   envx --file 用的 KEY=VALUE 样例（注释、空行、空值；无 export 前缀）
       logx/   logx 用的文本日志样例（RFC3339 级别、续行、中文、多文件交错、相对窗 recent.log）
     并生成 env-snapshot.json 供 whichx --env 使用（路径为生成时的绝对路径）。
 
@@ -302,6 +303,20 @@ ratio = 1.5
     Add-Summary 'kv' 'app.env / app.ini / app.toml / dev.env / prod.env / crlf.env' '已生成'
 }
 
+# ---------------------------------------------------------------- envx/
+function New-EnvxFixture {
+    $dir = New-FixtureDirectory (Join-Path $Fixtures 'envx')
+    $dotenv = @"
+# envx --file sample
+FOO=bar
+
+EMPTY=
+GREETING=你好
+"@
+    [void](New-FixtureFile (Join-Path $dir '.env') $dotenv)
+    Add-Summary 'envx' '.env（FOO / EMPTY / GREETING；无 export）' '已生成'
+}
+
 # ---------------------------------------------------------------- logx/
 function New-LogxFixture {
     $dir = New-FixtureDirectory (Join-Path $Fixtures 'logx')
@@ -345,6 +360,7 @@ $binDirs = New-BinFixture
 New-EnvSnapshot -BinDirs $binDirs
 New-JsonFixture
 New-KvFixture
+New-EnvxFixture
 New-LogxFixture
 
 Write-Host ''

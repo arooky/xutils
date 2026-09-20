@@ -13,7 +13,8 @@ internal sealed record GlobalOptions(
     Option<int> Verbose,
     Option<bool> NoColor,
     Option<bool> Split,
-    Option<string> Target)
+    Option<string> Target,
+    Option<string?> File)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -44,9 +45,15 @@ internal sealed record GlobalOptions(
         };
         var targetOption = new Option<string>("--target")
         {
-            Description = "读取目标：process（缺省）、user、machine；只读",
+            Description = "读取目标：process（缺省）、user、machine；只读；与 --file 互斥",
             HelpName = "process|user|machine",
             DefaultValueFactory = static _ => EnvTarget.Process,
+        };
+        var fileOption = new Option<string?>("--file")
+        {
+            Description = "从 KEY=VALUE 文本文件只读解析（不读进程环境；与 --target 互斥）",
+            HelpName = "path",
+            Arity = ArgumentArity.ExactlyOne,
         };
 
         root.Options.Add(jsonOption);
@@ -55,7 +62,8 @@ internal sealed record GlobalOptions(
         root.Options.Add(noColorOption);
         root.Options.Add(splitOption);
         root.Options.Add(targetOption);
+        root.Options.Add(fileOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, targetOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, targetOption, fileOption);
     }
 }

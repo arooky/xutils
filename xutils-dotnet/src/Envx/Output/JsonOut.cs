@@ -19,6 +19,7 @@ internal sealed record EnvResultDto(
     bool Exists,
     string? Value,
     string Target,
+    string? File,
     bool Split,
     string? Separator,
     int? Count,
@@ -45,6 +46,7 @@ internal sealed record EnvVariableDto(string Name, string Value);
 internal sealed record EnvListResultDto(
     bool Listed,
     string Target,
+    string? File,
     int Count,
     EnvVariableDto[] Variables);
 
@@ -79,7 +81,7 @@ internal sealed partial class EnvxJsonContext : JsonSerializerContext;
 internal static class JsonOut
 {
     internal const string ToolName = "envx";
-    internal const string ToolVersion = "0.3.0";
+    internal const string ToolVersion = "0.4.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(EnvxJsonContext.Default.Options)
@@ -111,6 +113,7 @@ internal static class JsonOut
             result.Exists,
             result.Value,
             result.Target,
+            result.File,
             result.Split,
             separator,
             count,
@@ -127,7 +130,7 @@ internal static class JsonOut
     {
         EnvVariableDto[] variables =
             [.. result.Variables.Select(v => new EnvVariableDto(v.Name, v.Value))];
-        var dto = new EnvListResultDto(Listed: true, result.Target, result.Count, variables);
+        var dto = new EnvListResultDto(Listed: true, result.Target, result.File, result.Count, variables);
         return SerializeList(new ListEnvelopeDto(ToolName, ToolVersion, ToolName, Ok: true, dto, Error: null));
     }
 

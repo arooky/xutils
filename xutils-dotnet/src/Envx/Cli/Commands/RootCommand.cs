@@ -17,6 +17,8 @@ internal static class RootCommand
           envx
           envx PATH
           envx --target process PATH
+          envx --file .env
+          envx --file .env FOO
         """;
 
     /// <summary>
@@ -26,7 +28,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "envx — 查看指定目标环境变量是否存在及其值，或列出全部变量；可选拆分 PATH 类变量")
+            "envx — 查看指定目标或 KEY=VALUE 文件中的变量是否存在及其值，或列出全部变量；可选拆分 PATH 类变量")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
