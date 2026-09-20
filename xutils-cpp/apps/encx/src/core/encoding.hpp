@@ -16,6 +16,7 @@ enum class Encoding {
     Utf16Le,
     Utf16Be,
     Gbk,
+    Gb18030,
     Binary,
     Unknown,
 };
@@ -64,6 +65,8 @@ std::string rewrite_newlines(std::string_view utf8, Newline target);
 
 bool is_valid_utf8(std::span<const std::byte> bytes);
 bool is_valid_gbk_bytes(std::span<const std::byte> bytes);
+// 整段可解析，且至少含一段 GBK 不能表示的四字节（81–FE 30–39 81–FE 30–39）。
+bool is_valid_gb18030_bytes(std::span<const std::byte> bytes);
 
 // C0（不含 TAB/LF/CR）、DEL、C1。文本编码按 Unicode 码位计；否则按原始字节。
 bool is_reportable_control(char32_t cp);

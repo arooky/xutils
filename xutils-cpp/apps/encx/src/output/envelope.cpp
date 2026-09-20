@@ -152,6 +152,9 @@ std::string encoding_display(const FileReport& f) {
     if (*f.encoding == "gbk") {
         return "GBK";
     }
+    if (*f.encoding == "gb18030") {
+        return "GB18030";
+    }
     return *f.encoding;
 }
 

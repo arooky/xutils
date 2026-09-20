@@ -100,6 +100,8 @@ TEST_CASE("parse_encoding 别名") {
     CHECK(parse_encoding("UTF8") == Encoding::Utf8);
     CHECK(parse_encoding("utf8-bom") == Encoding::Utf8Bom);
     CHECK(parse_encoding("utf-16-le") == Encoding::Utf16Le);
+    CHECK(parse_encoding("gb18030") == Encoding::Gb18030);
+    CHECK(parse_encoding("GB-18030") == Encoding::Gb18030);
     CHECK_FALSE(parse_encoding("latin-1").has_value());
     CHECK_FALSE(parse_encoding("auto").has_value());
 }
@@ -114,6 +116,39 @@ TEST_CASE("GBK 中文往返") {
     const auto d = detect(*gbk);
     CHECK(d.encoding == Encoding::Gbk);
     const auto back = decode_to_utf8(*gbk, Encoding::Gbk);
+    REQUIRE(back.ok);
+    CHECK(back.utf8 == utf8);
+}
+
+TEST_CASE("四字节 GB18030 detect 为 gb18030") {
+    std::vector<std::byte> four{std::byte{0x81}, std::byte{0x30}, std::byte{0x81}, std::byte{0x30}};
+    CHECK(encx::core::is_valid_gb18030_bytes(four));
+    CHECK_FALSE(encx::core::is_valid_gbk_bytes(four));
+    const auto d = detect(four);
+    CHECK(d.encoding == Encoding::Gb18030);
+    CHECK_FALSE(d.binary);
+    const auto back = decode_to_utf8(four, Encoding::Gb18030);
+    CHECK(back.ok);
+}
+
+TEST_CASE("双字节 + 四字节混合仍为 gb18030") {
+    std::vector<std::byte> mixed{
+        std::byte{0xd6}, std::byte{0xd0}, std::byte{0x81}, std::byte{0x30}, std::byte{0x81}, std::byte{0x30}};
+    CHECK_FALSE(encx::core::is_valid_gbk_bytes(mixed));
+    CHECK(encx::core::is_valid_gb18030_bytes(mixed));
+    const auto d = detect(mixed);
+    CHECK(d.encoding == Encoding::Gb18030);
+}
+
+TEST_CASE("需四字节的 Unicode 经 GB18030 往返") {
+    const auto utf8 = std::string("😀");
+    const auto gb = encode_from_utf8(utf8, Encoding::Gb18030);
+    REQUIRE(gb);
+    REQUIRE(gb->size() == 4);
+    CHECK_FALSE(encx::core::is_valid_gbk_bytes(*gb));
+    const auto d = detect(*gb);
+    CHECK(d.encoding == Encoding::Gb18030);
+    const auto back = decode_to_utf8(*gb, Encoding::Gb18030);
     REQUIRE(back.ok);
     CHECK(back.utf8 == utf8);
 }

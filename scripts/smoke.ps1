@@ -3062,7 +3062,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.5\.0' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.6\.0' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -3118,6 +3118,24 @@ if ($needEncx) {
         -CliArgs @('inspect', '-') -StdIn @('hello') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
         -Validate { param($r) $r.StdOut -match 'UTF-8' -and $r.StdOut -match 'File:' }
+
+    $encxGbTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("encx-smoke-gb18030-" + [guid]::NewGuid().ToString('N') + ".bin")
+    try {
+        [System.IO.File]::WriteAllBytes($encxGbTmp, [byte[]](0x81, 0x30, 0x81, 0x30))
+        Invoke-Case -Name 'inspect 四字节 GB18030' -Exe $Encx -Expect 0 `
+            -CliArgs @('inspect', '--json', $encxGbTmp) `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $f = $o.result.files[0]
+                $o.ok -eq $true -and $o.version -eq '0.6.0' -and $f.encoding -eq 'gb18030'
+            }
+    }
+    finally {
+        if (Test-Path -LiteralPath $encxGbTmp) {
+            Remove-Item -LiteralPath $encxGbTmp -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # ---------------------------------------------------------------- proctree 用例

@@ -255,6 +255,8 @@ std::string encoding_name(Encoding enc) {
             return "utf-16be";
         case Encoding::Gbk:
             return "gbk";
+        case Encoding::Gb18030:
+            return "gb18030";
         case Encoding::Binary:
             return "binary";
         case Encoding::Unknown:
@@ -275,6 +277,8 @@ std::string encoding_human(Encoding enc) {
             return "UTF-16BE";
         case Encoding::Gbk:
             return "GBK";
+        case Encoding::Gb18030:
+            return "GB18030";
         case Encoding::Binary:
             return "binary";
         case Encoding::Unknown:
@@ -332,6 +336,9 @@ std::optional<Encoding> parse_encoding(std::string_view name) {
     if (n == "gbk") {
         return Encoding::Gbk;
     }
+    if (n == "gb18030" || n == "gb-18030") {
+        return Encoding::Gb18030;
+    }
     return std::nullopt;
 }
 
@@ -354,7 +361,7 @@ std::optional<Newline> parse_newline(std::string_view name) {
 
 bool is_text_encoding(Encoding enc) {
     return enc == Encoding::Utf8 || enc == Encoding::Utf8Bom || enc == Encoding::Utf16Le || enc == Encoding::Utf16Be ||
-           enc == Encoding::Gbk;
+           enc == Encoding::Gbk || enc == Encoding::Gb18030;
 }
 
 bool is_valid_utf8(std::span<const std::byte> bytes) {
@@ -388,6 +395,40 @@ bool is_valid_gbk_bytes(std::span<const std::byte> bytes) {
         i += 2;
     }
     return has_db;
+}
+
+bool is_valid_gb18030_bytes(std::span<const std::byte> bytes) {
+    bool has_four = false;
+    for (std::size_t i = 0; i < bytes.size();) {
+        const unsigned char c = static_cast<unsigned char>(bytes[i]);
+        if (c <= 0x7f) {
+            ++i;
+            continue;
+        }
+        if (c < 0x81 || c > 0xfe) {
+            return false;
+        }
+        if (i + 3 < bytes.size()) {
+            const unsigned char b1 = static_cast<unsigned char>(bytes[i + 1]);
+            const unsigned char b2 = static_cast<unsigned char>(bytes[i + 2]);
+            const unsigned char b3 = static_cast<unsigned char>(bytes[i + 3]);
+            if (b1 >= 0x30 && b1 <= 0x39 && b2 >= 0x81 && b2 <= 0xfe && b3 >= 0x30 && b3 <= 0x39) {
+                has_four = true;
+                i += 4;
+                continue;
+            }
+        }
+        if (i + 1 >= bytes.size()) {
+            return false;
+        }
+        const unsigned char t = static_cast<unsigned char>(bytes[i + 1]);
+        const bool ok_trail = (t >= 0x40 && t <= 0x7e) || (t >= 0x80 && t <= 0xfe);
+        if (!ok_trail) {
+            return false;
+        }
+        i += 2;
+    }
+    return has_four;
 }
 
 Newline detect_newline(std::string_view utf8) {
@@ -485,6 +526,16 @@ CodecResult decode_to_utf8(std::span<const std::byte> bytes, Encoding enc) {
             r.ok = true;
             return r;
         }
+        case Encoding::Gb18030: {
+            std::string in(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            if (!iconv_convert("GB18030", "UTF-8", in, r.utf8)) {
+                r.error = "不是合法 GB18030";
+                r.utf8.clear();
+                return r;
+            }
+            r.ok = true;
+            return r;
+        }
         default:
             r.error = "无法解码该编码";
             return r;
@@ -525,6 +576,17 @@ std::optional<std::vector<std::byte>> encode_from_utf8(std::string_view utf8, En
             out.resize(gbk.size());
             if (!gbk.empty()) {
                 std::memcpy(out.data(), gbk.data(), gbk.size());
+            }
+            return out;
+        }
+        case Encoding::Gb18030: {
+            std::string gb;
+            if (!iconv_convert("UTF-8", "GB18030", utf8, gb)) {
+                return std::nullopt;
+            }
+            out.resize(gb.size());
+            if (!gb.empty()) {
+                std::memcpy(out.data(), gb.data(), gb.size());
             }
             return out;
         }
@@ -601,6 +663,15 @@ DetectResult detect(std::span<const std::byte> bytes) {
     if (is_valid_gbk_bytes(bytes)) {
         d.encoding = Encoding::Gbk;
         auto decoded = decode_to_utf8(bytes, Encoding::Gbk);
+        if (decoded.ok) {
+            d.newline = detect_newline(decoded.utf8);
+        }
+        return d;
+    }
+
+    if (is_valid_gb18030_bytes(bytes)) {
+        d.encoding = Encoding::Gb18030;
+        auto decoded = decode_to_utf8(bytes, Encoding::Gb18030);
         if (decoded.ok) {
             d.newline = detect_newline(decoded.utf8);
         }
