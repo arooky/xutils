@@ -16,9 +16,12 @@ TEST_CASE("parse_algorithm 大小写不敏感，拒绝带连字符") {
     CHECK(parse_algorithm("md5") == Algorithm::Md5);
     CHECK(parse_algorithm("SHA1") == Algorithm::Sha1);
     CHECK(parse_algorithm("sha512") == Algorithm::Sha512);
+    CHECK(parse_algorithm("blake3") == Algorithm::Blake3);
+    CHECK(parse_algorithm("BLAKE3") == Algorithm::Blake3);
     CHECK_FALSE(parse_algorithm("sha-256").has_value());
+    CHECK_FALSE(parse_algorithm("blake-3").has_value());
+    CHECK_FALSE(parse_algorithm("b3").has_value());
     CHECK_FALSE(parse_algorithm("").has_value());
-    CHECK_FALSE(parse_algorithm("blake3").has_value());
 }
 
 TEST_CASE("NIST 空消息 SHA-256") {
@@ -43,6 +46,16 @@ TEST_CASE("NIST abc 四算法") {
     CHECK(hex(hashx::core::Algorithm::Sha512) ==
           "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
           "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f");
+    CHECK(hex(hashx::core::Algorithm::Blake3) ==
+          "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85");
+}
+
+TEST_CASE("BLAKE3 空消息官方向量") {
+    std::istringstream in{""};
+    const auto d = hashx::core::digest_stream(in, hashx::core::Algorithm::Blake3);
+    REQUIRE(d.ok);
+    CHECK(d.bytes == 0);
+    CHECK(d.hex == "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
 }
 
 TEST_CASE("分块边界长度 SHA-256") {

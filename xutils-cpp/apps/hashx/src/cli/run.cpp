@@ -89,7 +89,7 @@ int run(int argc, char** argv) {
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
     app.add_option("-a,--algorithm", opts.algorithm, "哈希算法")
-        ->check(CLI::IsMember({"md5", "sha1", "sha256", "sha512"}, CLI::ignore_case))
+        ->check(CLI::IsMember({"md5", "sha1", "sha256", "sha512", "blake3"}, CLI::ignore_case))
         ->capture_default_str()
         ->each([&](const std::string&) { opts.algorithm_explicit = true; });
 

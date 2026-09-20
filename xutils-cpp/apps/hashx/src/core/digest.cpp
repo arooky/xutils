@@ -2,9 +2,11 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <iomanip>
 #include <sstream>
 
+#include <blake3.h>
 #include <openssl/evp.h>
 
 namespace hashx::core {
@@ -20,6 +22,8 @@ const EVP_MD* evp_for(Algorithm algorithm) {
             return EVP_sha256();
         case Algorithm::Sha512:
             return EVP_sha512();
+        case Algorithm::Blake3:
+            break;
     }
     return EVP_sha256();
 }
@@ -37,6 +41,30 @@ std::string to_hex_lower(const unsigned char* data, unsigned int len) {
 
 Digest digest_stream(std::istream& in, Algorithm algorithm) {
     Digest result;
+    std::array<char, 64 * 1024> buf{};
+
+    if (algorithm == Algorithm::Blake3) {
+        blake3_hasher hasher;
+        blake3_hasher_init(&hasher);
+        while (in) {
+            in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
+            const auto n = in.gcount();
+            if (n > 0) {
+                result.bytes += static_cast<std::uint64_t>(n);
+                blake3_hasher_update(&hasher, buf.data(), static_cast<size_t>(n));
+            }
+        }
+        if (in.bad()) {
+            result.error_message = "读取输入失败";
+            return result;
+        }
+        std::array<std::uint8_t, BLAKE3_OUT_LEN> out{};
+        blake3_hasher_finalize(&hasher, out.data(), out.size());
+        result.ok = true;
+        result.hex = to_hex_lower(out.data(), static_cast<unsigned int>(out.size()));
+        return result;
+    }
+
     const EVP_MD* md = evp_for(algorithm);
     EVP_MD_CTX* ctx = EVP_MD_CTX_new();
     if (ctx == nullptr) {
@@ -49,7 +77,6 @@ Digest digest_stream(std::istream& in, Algorithm algorithm) {
         return result;
     }
 
-    std::array<char, 64 * 1024> buf{};
     while (in) {
         in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
         const auto n = in.gcount();

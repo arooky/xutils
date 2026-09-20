@@ -2735,12 +2735,18 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.6\.0' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.7\.0' }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
         -CliArgs @('hash', $hashxMain) `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
         -Validate { param($r) $r.StdOut -match $hashxHex }
+
+    $hashxBlake3 = '6c84de2fc78eac3b43babff520ef5cd691037576e0169a0d14dfd93ad91acd62'
+    Invoke-Case -Name 'hash --algorithm blake3 夹具小文件' -Exe $Hashx -Expect 0 `
+        -CliArgs @('hash', '--algorithm', 'blake3', $hashxMain) `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) $r.StdOut -match $hashxBlake3 }
 
     Invoke-Case -Name 'compare 同文件 equal' -Exe $Hashx -Expect 0 `
         -CliArgs @('compare', $hashxMain, $hashxMain) `

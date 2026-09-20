@@ -31,6 +31,9 @@ std::optional<Algorithm> parse_algorithm(std::string_view name) {
     if (key == "sha512") {
         return Algorithm::Sha512;
     }
+    if (key == "blake3") {
+        return Algorithm::Blake3;
+    }
     return std::nullopt;
 }
 
@@ -44,6 +47,8 @@ const char* algorithm_name(Algorithm algorithm) noexcept {
             return "sha256";
         case Algorithm::Sha512:
             return "sha512";
+        case Algorithm::Blake3:
+            return "blake3";
     }
     return "sha256";
 }

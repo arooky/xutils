@@ -34,6 +34,9 @@ inline constexpr std::string_view kExampleDiff = "hashx diff samples/fixtures/tr
 
 inline constexpr std::string_view kExampleDiffChanged = "hashx diff left-tree right-tree";
 
+inline constexpr std::string_view kExampleHashBlake3 =
+    "hashx hash --algorithm blake3 samples/fixtures/tree/src/main.cpp";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   hashx hash samples/fixtures/tree/src/main.cpp
@@ -49,6 +52,7 @@ inline constexpr std::string_view kHelpFooter = R"(
   hashx duplicates --quick samples/fixtures/tree
   hashx diff samples/fixtures/tree samples/fixtures/tree
   hashx diff left-tree right-tree
+  hashx hash --algorithm blake3 samples/fixtures/tree/src/main.cpp
 
 退出码：
   0 成功

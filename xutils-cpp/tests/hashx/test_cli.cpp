@@ -290,6 +290,8 @@ constexpr const char* kReadmeRel = "samples/fixtures/tree/docs/README.md";
 constexpr const char* kTreeRel = "samples/fixtures/tree";
 constexpr const char* kMainSha256 =
     "deac66ccb79f6d31c0fa7d358de48e083c15c02ff50ec1ebd4b64314b9e6e196";
+constexpr const char* kMainBlake3 =
+    "6c84de2fc78eac3b43babff520ef5cd691037576e0169a0d14dfd93ad91acd62";
 constexpr const char* kEmptySha256 =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 constexpr const char* kAbcSha256 =
@@ -297,12 +299,12 @@ constexpr const char* kAbcSha256 =
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.6.0") {
+TEST_CASE("hashx -V 输出 hashx 0.7.0") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.6.0") != std::string::npos);
+    CHECK(out.find("hashx 0.7.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -319,6 +321,7 @@ TEST_CASE("--help 含 §2.7 示例与退出码") {
     CHECK(r.out.find(std::string(hashx::cli::kExampleDuplicatesQuick)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleDiff)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleDiffChanged)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleHashBlake3)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -345,7 +348,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -354,6 +357,8 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
 TEST_CASE("非法 --algorithm → 退出码 2") {
     const auto r = run_hashx({"hash", "--algorithm", "sha-256", "x"});
     CHECK(r.exit_code == 2);
+    const auto b3 = run_hashx({"hash", "--algorithm", "blake-3", "x"});
+    CHECK(b3.exit_code == 2);
 }
 
 TEST_CASE("§2.7 示例 1：hash 夹具 main.cpp") {
@@ -962,7 +967,7 @@ TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "duplicates");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["result"]["groups"].is_array());
     CHECK(j["result"]["groups"].empty());
     CHECK(j["result"]["group_count"].get<int>() == 0);
@@ -1046,7 +1051,7 @@ TEST_CASE("§2.9 示例 11：diff 夹具 tree 对自身无差异") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "diff");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["result"]["added"].is_array());
     CHECK(j["result"]["added"].empty());
     CHECK(j["result"]["removed"].empty());
@@ -1119,4 +1124,76 @@ TEST_CASE("diff added/removed/changed 三类") {
     CHECK(hout.find("added\nnew.txt\n") != std::string::npos);
     CHECK(hout.find("removed\ngone.txt\n") != std::string::npos);
     CHECK(hout.find("changed\nedit.txt\n") != std::string::npos);
+}
+
+TEST_CASE("§2.9 示例 13：hash --algorithm blake3 夹具 main.cpp") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_hashx({"hash", "--algorithm", "blake3", kMainRel});
+    CHECK(r.exit_code == 0);
+    const auto out = strip_cr(r.out);
+    CHECK(out.find(std::string(kMainBlake3) + "  " + kMainRel) != std::string::npos);
+    CHECK(r.err.empty());
+
+    const auto json = run_hashx({"hash", "--json", "--algorithm", "blake3", kMainRel});
+    CHECK(json.exit_code == 0);
+    const auto j = nlohmann::json::parse(json.out);
+    CHECK(j["ok"] == true);
+    CHECK(j["version"] == "0.7.0");
+    CHECK(j["result"]["algorithm"] == "blake3");
+    CHECK(j["result"]["files"][0]["hash"] == kMainBlake3);
+
+    const auto def = run_hashx({"hash", "-q", kMainRel});
+    CHECK(def.exit_code == 0);
+    CHECK(strip_cr(def.out).find(kMainSha256) != std::string::npos);
+}
+
+TEST_CASE("GNU 64 hex 缺省 sha256；--algorithm blake3 消歧") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "hashx-v07-gnu-b3";
+    std::error_code ec;
+    std::filesystem::create_directories(tmp_dir, ec);
+    const auto sha_path = tmp_dir / "sums-sha.txt";
+    const auto b3_path = tmp_dir / "sums-b3.txt";
+    {
+        std::ofstream sha_out(sha_path, std::ios::binary | std::ios::trunc);
+        std::ofstream b3_out(b3_path, std::ios::binary | std::ios::trunc);
+        REQUIRE(sha_out.good());
+        REQUIRE(b3_out.good());
+        sha_out << kMainSha256 << "  " << kMainRel << '\n';
+        b3_out << kMainBlake3 << "  " << kMainRel << '\n';
+    }
+
+    const auto sha_ok = run_hashx({"verify", sha_path.string()});
+    CHECK(sha_ok.exit_code == 0);
+
+    const auto b3_ok = run_hashx({"verify", "--algorithm", "blake3", b3_path.string()});
+    CHECK(b3_ok.exit_code == 0);
+    CHECK(strip_cr(b3_ok.out).find("OK") != std::string::npos);
+
+    const auto b3_as_sha = run_hashx({"verify", b3_path.string()});
+    CHECK(b3_as_sha.exit_code == 1);
+}
+
+TEST_CASE("JSON blake3 清单与 --algorithm sha256 不一致 → 退出码 2") {
+    REQUIRE(fixture_exists(kTreeRel));
+    const auto man = run_hashx({"manifest", "--json", "--algorithm", "blake3", kTreeRel});
+    REQUIRE(man.exit_code == 0);
+    const auto j = nlohmann::json::parse(man.out);
+    CHECK(j["result"]["algorithm"] == "blake3");
+    const auto tmp_dir = std::filesystem::temp_directory_path() / "hashx-v07-json-b3";
+    std::filesystem::create_directories(tmp_dir);
+    const auto man_path = tmp_dir / "tree.blake3.json";
+    {
+        std::ofstream out(man_path, std::ios::binary | std::ios::trunc);
+        out << man.out;
+    }
+    const auto mismatch = run_hashx({"verify", "--algorithm", "sha256", man_path.string()});
+    CHECK(mismatch.exit_code == 2);
+
+    const auto ok = run_hashx({"verify", man_path.string()});
+    CHECK(ok.exit_code == 0);
+
+    const auto cmp = run_hashx({"compare", "--algorithm", "BLAKE3", kMainRel, kMainRel});
+    CHECK(cmp.exit_code == 0);
+    CHECK(strip_cr(cmp.out).find("equal") != std::string::npos);
 }

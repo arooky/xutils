@@ -263,6 +263,7 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
     const auto body = ss.str();
 
     output::ParsedManifest parsed;
+    bool from_gnu = false;
     if (core::looks_like_json_object(body)) {
         parsed = output::parse_manifest_envelope(body);
         if (!parsed.ok) {
@@ -277,6 +278,7 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
             report.error = output::ErrorInfo{gnu.error_code, gnu.error_message};
             return report;
         }
+        from_gnu = true;
         parsed.ok = true;
         parsed.report.algorithm = gnu.file.algorithm;
         parsed.report.root = ".";
@@ -286,9 +288,15 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
     }
 
     if (opts.algorithm_explicit && !ascii_ieq(opts.algorithm, parsed.report.algorithm)) {
-        report.exit_code = core::kExitUsage;
-        report.error = output::ErrorInfo{"usage_error", "--algorithm 与清单内算法不一致"};
-        return report;
+        // GNU 64 hex 推导为 sha256；与 blake3 同长，显式 --algorithm blake3 以 flag 为准。
+        const bool gnu_blake3_alias = from_gnu && ascii_ieq(parsed.report.algorithm, "sha256") &&
+                                      ascii_ieq(opts.algorithm, "blake3");
+        if (!gnu_blake3_alias) {
+            report.exit_code = core::kExitUsage;
+            report.error = output::ErrorInfo{"usage_error", "--algorithm 与清单内算法不一致"};
+            return report;
+        }
+        parsed.report.algorithm = "blake3";
     }
 
     report.algorithm = parsed.report.algorithm;

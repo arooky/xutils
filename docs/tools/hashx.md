@@ -1,8 +1,8 @@
 # hashx — 文件哈希与目录清单工具
 
-> 状态：v0.6 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线首个工具）· 版本目标：0.6.0 · 日期：2026-09-19
+> 状态：v0.7 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线首个工具）· 版本目标：0.7.0 · 日期：2026-09-20
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 第一版 file/compare，第二阶段 manifest/verify。v0.1 将两阶段合成最小可用集——**哈希与清单，只读**。v0.2 把 GNU 校验和 `verify` 与 `compare --fast` 升格为定稿。v0.3 把 `verify --strict` 升格为定稿。v0.4 把 `manifest --follow`/`-L` 从 §10 升格为本版定稿。v0.5 把 `duplicates` 从 §10 升格为本版定稿：按内容哈希聚合重复普通文件；可选 `--quick` 先按 size 分桶。v0.6 把 `diff` 从 §10 升格为本版定稿：按相对路径 + 内容哈希比较两棵目录树，报告 added / removed / changed。不做 BLAKE3、写盘 `-o`、删除/硬链接去重写盘、把一侧同步到另一侧。不把 `--follow` 接到 `diff`/`duplicates`/`hash`/`compare`/`verify`。
+> 第一版 file/compare，第二阶段 manifest/verify。v0.1 将两阶段合成最小可用集——**哈希与清单，只读**。v0.2 把 GNU 校验和 `verify` 与 `compare --fast` 升格为定稿。v0.3 把 `verify --strict` 升格为定稿。v0.4 把 `manifest --follow`/`-L` 从 §10 升格为本版定稿。v0.5 把 `duplicates` 从 §10 升格为本版定稿：按内容哈希聚合重复普通文件；可选 `--quick` 先按 size 分桶。v0.6 把 `diff` 从 §10 升格为本版定稿：按相对路径 + 内容哈希比较两棵目录树，报告 added / removed / changed。v0.7 把 `--algorithm blake3` 从 §10 升格为本版定稿：六子命令同一套算法旗标接受规范名 `blake3`；缺省仍 `sha256`。不做写盘 `-o`、SHA-3/CRC/XOF、删除/硬链接去重写盘、把一侧同步到另一侧。不把 `--follow` 接到 `diff`/`duplicates`/`hash`/`compare`/`verify`。
 > CMake 根与 vcpkg.json 已落地（§7.1 / §9.3）；`scripts/smoke.ps1` 已纳入 hashx。`.github/workflows/release-cpp.yml` 以 `hashx-v*` 触发 win-x64 编译与 `--version`/`--help` 冒烟。六子命令 `hash` / `compare` / `manifest` / `verify` / `duplicates` / `diff` 已按本文契约实现。
 
 ## 1. 一句话定位
@@ -36,10 +36,11 @@ hashx <subcommand> [options] [args]
 | v0.3（已发布） | `verify --strict`：清单未收录、但根下多出来的普通文件也算失败（退出码 1，`status=extra`） | 已发布 `hashx-v0.3.0`（本版不覆盖） |
 | v0.4（已发布） | `manifest --follow`/`-L`：跟随目录符号链接与 Windows junction 进入目标；祖先链判环（Unix `dev+inode`，Windows 卷序列号+文件索引）；环跳过并 stderr 警告；兄弟 DAG 汇聚不是环 | 已发布 `hashx-v0.4.0`（本版不覆盖） |
 | v0.5（已发布） | `duplicates <root>`：按内容哈希聚合重复普通文件；人类轨每组一块（hex 一行，随后路径）；JSON `command=duplicates`，`groups[].hash` + `groups[].paths`；无重复组 → 退出码 **0** 且 `groups` 为 `[]`；可选 `--quick` 先按 size 分桶、同 size 才哈希 | 已发布 `hashx-v0.5.0`（本版不覆盖） |
-| **v0.6（本版）** | `diff <root-a> <root-b>`：按相对路径 + 内容哈希比较两棵目录树；人类轨分组列出路径；JSON `command=diff`，`added[]` / `removed[]` / `changed[]`（changed 带 `left_hash`/`right_hash`）；无差异 → 退出码 **0**；有差异 → **1**（检查类） | 本文档定稿范围 |
-| v0.7+（扩展，仅记录不实现） | BLAKE3、写盘 `-o` | 见 §10 |
+| v0.6（已发布） | `diff <root-a> <root-b>`：按相对路径 + 内容哈希比较两棵目录树；人类轨分组列出路径；JSON `command=diff`，`added[]` / `removed[]` / `changed[]`（changed 带 `left_hash`/`right_hash`）；无差异 → 退出码 **0**；有差异 → **1**（检查类） | 已发布 `hashx-v0.6.0`（本版不覆盖） |
+| **v0.7（本版）** | `-a/--algorithm blake3`：六子命令（`hash` / `compare` / `manifest` / `verify` / `duplicates` / `diff`）同一套算法旗标接受规范名 `blake3`；默认摘要 32 字节 / 64 hex（非 XOF）；缺省仍 `sha256` | 本文档定稿范围 |
+| v0.8+（扩展，仅记录不实现） | 写盘 `-o` | 见 §10 |
 
-v0.6 兼容：不调用 `diff` 时，既有五子命令行为与 v0.5 一致（除 envelope `version` 升为 `0.6.0`）。`--follow` 仍仅 `manifest`，不接到 `diff`/`duplicates`/`hash`/`compare`/`verify`。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 测试。
+v0.7 兼容：不传 `--algorithm blake3` 时，六子命令行为与 v0.6 一致（除 envelope `version` 升为 `0.7.0`）。`--follow` 仍仅 `manifest`，不接到 `diff`/`duplicates`/`hash`/`compare`/`verify`。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 测试。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -49,8 +50,8 @@ v0.6 兼容：不调用 `diff` 时，既有五子命令行为与 v0.5 一致（�
 | `-q, --quiet` | 只输出结果本身：`hash` 仅打印摘要 hex；`compare` 无 stdout（只靠退出码）；`manifest` 仅文件行、无合计；`verify` 仅打印未通过的路径；`duplicates` 仍打印各组（无组则 stdout 空）；`diff` 仍打印非空分组（无差异则 stdout 空），无 stderr 合计。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件大小与耗时；可叠加 `-vv` 追加已读字节（进度感，非 TTY 动画）。stdout 结果轨不受 verbose 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅用于 `verify` 人类轨的 OK/FAILED 标签，无色时改为纯文本 `OK`/`FAILED`，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `hashx 0.6.0` |
-| `-a, --algorithm <name>` | 哈希算法：`md5` · `sha1` · `sha256`（默认）· `sha512`。大小写不敏感，JSON 与人类轨一律输出小写规范名。非法取值 → 退出码 **2**。`verify` 读 JSON 清单时以清单内算法为准；若同时传入本 flag 且与清单不一致 → 退出码 **2** |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `hashx 0.7.0` |
+| `-a, --algorithm <name>` | 哈希算法：`md5` · `sha1` · `sha256`（默认）· `sha512` · `blake3`。大小写不敏感，只接受这些规范名（拒绝 `sha-256` / `blake-3` / `b3`）。JSON 与人类轨一律输出小写规范名。非法取值 → 退出码 **2**。`verify` 读 **JSON** 清单时以清单内 `algorithm` 为准；若同时传入本 flag 且与清单字面不一致 → 退出码 **2**。GNU 64 hex 与 `blake3` 的消歧见 §2.5 |
 
 **不提供 `--dry-run`**：hashx 是只读工具，无任何修改系统状态的操作（清单不写盘），故 `--dry-run` 无意义、不实现。
 
@@ -141,7 +142,7 @@ hashx verify tree.hashes.json
 - 清单格式按文件内容分流（剥 UTF-8 BOM 与文件头空白后看首字节）：
   1. **JSON envelope**（以 `{` 开头）：必须是 `hashx manifest --json` 的 stdout。`tool`≠`hashx`，或 `command`≠`manifest`，或缺少 `result.schema=hashx/manifest/v1`，或 JSON 无法解析 → `invalid_manifest`，退出码 **3**。**不以 GNU 回退**。此路径行为与 v0.1 相同。
   2. **GNU 校验和行文本**（不以 `{` 开头）：消费 `sha256sum`/`md5sum` 风格行，与 `sha256sum -c` 互操作。每条非空行 `<hex><两个空格><path>` 或 `<hex> *<path>`（空格 + 星号为二进制标记）。hex 大小写不敏感，内部规范为小写。空行跳过。任一非空行无法解析、摘要长度不是 32/40/64/128、或同一文件内混用多种长度 → `invalid_manifest`，退出码 **3**。不支持 GNU 反斜杠转义文件名（行首 `\`）。
-- GNU 行的算法由 hex 长度决定：32=`md5`、40=`sha1`、64=`sha256`、128=`sha512`。`--algorithm` 若同时传入且与清单（JSON 内算法或 GNU 推导算法）不一致 → 退出码 **2**。
+- GNU 行的算法由 hex 长度决定：32=`md5`、40=`sha1`、64=`sha256`、128=`sha512`。64 hex **缺省仍当 `sha256`**（v0.6 兼容）。BLAKE3 默认摘要也是 32 字节 / 64 hex，GNU 行无法单靠长度区分 `blake3` 与 `sha256`。若显式传入 `--algorithm blake3` 且 GNU 推导为 `sha256`（同为 64 hex）→ **允许，以 flag 为准**（消歧，不是退出码 2）。JSON envelope 的 `algorithm` 是权威源：`--algorithm` 与 JSON 字面不一致仍退出码 **2**（含 `blake3` vs `sha256`）。其它长度与 flag 不一致仍 **2**（例如 `--algorithm md5` 对 64 hex GNU 行）。
 - 路径解析：`actual_path = join(root, files[].path)`。JSON 默认 `root` 取清单 `result.root`（相对路径相对**当前工作目录**）。GNU 无 root 字段，默认 `root` 为 `"."`（相对路径相对 CWD，对齐 `sha256sum -c`）。`--root <dir>` 覆盖（kebab-case）。**绝对路径原样打开**，不与 root 拼接。
 - 清单中的文件在磁盘上不存在 → 该条 `status=missing`（检查未通过，不是整次命令的退出码 4）。无权限 → `status=error` + `permission_denied`。哈希不同 → `status=mismatch`。匹配 → `status=match`。hex 比对前规范为小写。
 - **缺省不加 `--strict`**：不因磁盘上多出清单未收录的文件而失败，也不扫描 root（v0.2 兼容）。
@@ -166,7 +167,7 @@ hashx duplicates samples/fixtures/tree
 - 恰好一个 `root` 参数，缺/多 → 退出码 **2**。`root` 不存在 → **4**；无权限 → **5**；空字符串 → **3**。
 - 遍历规则与**缺省** `manifest` 相同：只收录普通文件；文件符号链接跟随目标内容，相对 path 用链接路径；**不跟随**目录符号链接 / Windows junction（遇到时 stderr 警告、计入部分失败、退出码 **1**，不进入其子树）。**不提供 `--follow`**（v0.5 不把 `--follow` 接到 `duplicates`：缺省不跟随已能在本树内按内容聚合；跟随会把链接词法路径与目标路径算成「重复」，不是本版目标）。
 - `root` 为普通文件时无法构成重复组：`groups` 为空，退出码 **0**。
-- 缺省算法与 `hash` 子命令一致：`sha256`。`-a/--algorithm` 全局可用。
+- 缺省算法与 `hash` 子命令一致：`sha256`。`-a/--algorithm` 全局可用，含 `blake3`。
 - **`--quick`（仅 `duplicates`，kebab-case）**：先按 `stat` size 分桶；**仅当同一 size 的普通文件不少于 2 个时才对这些文件做内容哈希**。size 唯一的文件不哈希、不进入任何组。size 不同则内容必不同，故 `--quick` 与缺省的最终 `groups` 一致；差异仅在于少做哈希。`stat` size 失败仍记 `errors[]`。
 - 成组规则：同一算法下内容哈希相同且路径数 ≥ 2。独一份哈希（含全部文件内容互异）**不出现在输出中**。两个空文件内容相同，构成一组。
 - 硬链接：按打开后的字节聚合（同一内容进同一组）；**不**把硬链接写成去重手段，不改磁盘。
@@ -215,7 +216,7 @@ hashx diff samples/fixtures/tree samples/fixtures/tree
 
 ### 2.9 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-`--help`（根命令或相应子命令）至少包含下列可运行示例。路径使用仓库夹具 `samples/fixtures/tree`（`samples/generate.ps1` 幂等生成）。`src/main.cpp` 内容固定为 `int main() { return 0; }\n`（LF，无 BOM），SHA-256 为 `deac66ccb79f6d31c0fa7d358de48e083c15c02ff50ec1ebd4b64314b9e6e196`。**示例即契约**：测试跑真实命令行，断言退出码、人类轨列格式与 JSON 字段形状；该夹具文件的摘要可写死（生成器保证字节稳定）。
+`--help`（根命令或相应子命令）至少包含下列可运行示例。路径使用仓库夹具 `samples/fixtures/tree`（`samples/generate.ps1` 幂等生成）。`src/main.cpp` 内容固定为 `int main() { return 0; }\n`（LF，无 BOM），SHA-256 为 `deac66ccb79f6d31c0fa7d358de48e083c15c02ff50ec1ebd4b64314b9e6e196`，BLAKE3 为 `6c84de2fc78eac3b43babff520ef5cd691037576e0169a0d14dfd93ad91acd62`。**示例即契约**：测试跑真实命令行，断言退出码、人类轨列格式与 JSON 字段形状；该夹具文件的摘要可写死（生成器保证字节稳定）。
 
 示例 1 — 单文件哈希（默认 sha256）：
 
@@ -326,6 +327,16 @@ hashx diff left-tree right-tree
 
 测试中：临时目录构造两棵树（不提交进仓库），共享同名同内容文件，右侧多一个普通文件；断言退出码 1、人类轨含 `added` 与该路径；`--json` 时 `command=diff`、`ok=false`、`error.code=not_equal`、`added` 含该路径。另测同路径不同内容 → `changed` 带 `left_hash`/`right_hash`；左侧多文件 → `removed`。
 
+示例 13 — `hash --algorithm blake3`（夹具 main.cpp）：
+
+```bash
+hashx hash --algorithm blake3 samples/fixtures/tree/src/main.cpp
+# → stdout: 6c84de2fc78eac3b43babff520ef5cd691037576e0169a0d14dfd93ad91acd62  samples/fixtures/tree/src/main.cpp
+# → 退出码 0
+```
+
+测试中：跑真实命令行，断言退出码 0、人类轨 hex 小写两空格行；`--json` 时 `algorithm` 为 `blake3`、`files[0].hash` 为上列 hex。不传本 flag 时缺省仍为 sha256（v0.6 兼容）。另测 GNU 64 hex 清单不加 flag 仍按 sha256 核对；同一 GNU 行加 `--algorithm blake3` 以 blake3 核对（消歧，不是退出码 2）；JSON envelope `algorithm=blake3` 与 `--algorithm sha256` → 退出码 2。
+
 ## 3. 退出码表
 
 退出码语义严格继承 conventions §2，本表只填 hashx 触发场景，不改写 0–5/124 的含义。
@@ -341,7 +352,7 @@ hashx diff left-tree right-tree
 | 10-63 | 工具自定义 | 暂无占用（v0.1 不占用自定义段） |
 | 124 | 超时 | 预留（v0.1 无超时控制，此码不会出现） |
 
-v0.6 实际可能出现的退出码：**0、1、2、3、4、5**（10–63 与 124 不出现）。
+v0.7 实际可能出现的退出码：**0、1、2、3、4、5**（10–63 与 124 不出现）。
 
 报错策略：
 
@@ -361,7 +372,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "hashx",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "command": "hash",
   "ok": true,
   "result": {
@@ -385,7 +396,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "hashx",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "command": "hash",
   "ok": false,
   "result": {
@@ -409,7 +420,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "hashx",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "command": "compare",
   "ok": false,
   "result": {
@@ -530,7 +541,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 
 ### 5.2 流式读取
 
-- 按块读取（实现建议 64 KiB，**非契约**，可调），喂给 OpenSSL EVP，禁止为求哈希把整个文件读进内存。
+- 按块读取（实现建议 64 KiB，**非契约**，可调），喂给 OpenSSL EVP（md5/sha*）或 BLAKE3 C API 的 `blake3_hasher_update`；禁止为求哈希把整个文件读进内存。读文件是 I/O。
 - 流式读取可限制处理大文件时的内存占用。
 
 ### 5.3 符号链接与 Windows 重解析点
@@ -554,8 +565,9 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | `sha1` | 20 | 40 |
 | `sha256` | 32 | 64 |
 | `sha512` | 64 | 128 |
+| `blake3` | 32 | 64 |
 
-提供 MD5/SHA-1 仅为核对既有清单；默认 SHA-256。文档与 `--help` 不把 MD5 宣传为安全算法。
+提供 MD5/SHA-1 仅为核对既有清单；默认仍 SHA-256。`blake3` 只用默认 32 字节输出，不做 XOF 可变长度。文档与 `--help` 不把 MD5 宣传为安全算法。GNU 行 64 hex 缺省推导为 `sha256`；与 `blake3` 的消歧见 §2.5。
 
 ## 6. 非目标
 
@@ -565,18 +577,18 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 - ❌ 不做文件监视（那是 watchfile）。
 - ❌ 不做编码/换行转换（那是 encx）；不做「看文件头猜类型」（那是 headx）。
 - ❌ 不做路径词法变换（那是 pathx）；不做体积统计（那是 sizex）。
-- ❌ 不做 BLAKE3 / SHA-3 / CRC 等 v0.1 未列算法。
+- ❌ 不做 SHA-3 / CRC 等未列算法；不做 BLAKE3 XOF 可变输出长度。
 - ❌ 不做 glob / `--exclude`；不做空目录条目。
 - ❌ 不做从 stdin 读路径列表（与 `hash -` 内容语义冲突）。
 - ❌ 不做 GNU 反斜杠转义文件名；不做 BSD `SHA256 (file) = hex` 格式。
 - ❌ 不做 man 页 / shell 补全（仅 `--help`）。
 - ❌ 不做 AI 增强层（确定性哈希工具，conventions §12 对本工具不启用）。
-- ❌ 不给 headx/encx/其它 C++ 工具抢改源码；CI（`release-cpp.yml`）`hashx-v*` 已覆盖。`scripts/smoke.ps1` 追加两棵仅一文件不同的临时树的 `diff`（v0.5 的 `duplicates` 用例保留）。
-- ❌ 不做 BLAKE3、写盘 `-o`（§10）。`--follow` 仅 `manifest`，不接到 `hash`/`compare`/`verify`/`duplicates`/`diff`。
+- ❌ 不给 headx/encx/其它 C++ 工具抢改源码；CI（`release-cpp.yml`）`hashx-v*` 已覆盖。`scripts/smoke.ps1` 追加 `hash --algorithm blake3` 一个小文件（v0.6 的 `diff` 与 v0.5 的 `duplicates` 用例保留）。
+- ❌ 不做写盘 `-o`（§10）。`--follow` 仅 `manifest`，不接到 `hash`/`compare`/`verify`/`duplicates`/`diff`。不改 sizex。
 
 ## 7. 架构
 
-hashx 是 C++ 线首个工具。本节把 conventions §14（C# 四层）翻译为 **C++ 兄弟版**，并记录与 C#/Go 的差异，供将来固化跨语言分层。六子命令已按契约实现（`cli/` / `core/` / `output/`，未抽 `libs/`）。v0.2 在 `core/` 增加 GNU 校验和行解析。v0.3 在 `verify` 增加 `--strict` 多余文件扫描（不哈希 extra）。v0.4 在 `manifest` 增加 `--follow`/`-L` 与祖先链判环（`core/walk` + 平台 `dir_id`）。v0.5 在 `core/` 增加 `duplicates` 按哈希聚组（`--quick` 先按 size 分桶）。v0.6 在 `core/` 增加 `diff`：两侧缺省 `walk_manifest` 后按 path+hash 分类。
+hashx 是 C++ 线首个工具。本节把 conventions §14（C# 四层）翻译为 **C++ 兄弟版**，并记录与 C#/Go 的差异，供将来固化跨语言分层。六子命令已按契约实现（`cli/` / `core/` / `output/`，未抽 `libs/`）。v0.2 在 `core/` 增加 GNU 校验和行解析。v0.3 在 `verify` 增加 `--strict` 多余文件扫描（不哈希 extra）。v0.4 在 `manifest` 增加 `--follow`/`-L` 与祖先链判环（`core/walk` + 平台 `dir_id`）。v0.5 在 `core/` 增加 `duplicates` 按哈希聚组（`--quick` 先按 size 分桶）。v0.6 在 `core/` 增加 `diff`：两侧缺省 `walk_manifest` 后按 path+hash 分类。v0.7 在 `core/` 增加 `blake3`：`digest_stream` 对 `Algorithm::Blake3` 走官方 C API，md5/sha* 仍 OpenSSL EVP；`verify` 对 GNU 64 hex 与显式 `--algorithm blake3` 做同长度消歧。
 
 ### 7.1 目录（骨架已引入）
 
@@ -590,7 +602,7 @@ xutils-cpp/
 │     └─ src/
 │        ├─ main.cpp           # 薄入口：装配 CLI11、调用执行、返回退出码
 │        ├─ cli/               # 选项结构、子命令装配、颜色/TTY、帮助示例常量
-│        ├─ core/              # 流式哈希、遍历、清单排序、GNU 校验和行解析、duplicates 聚组、diff 两树分类；禁依赖 CLI11
+│        ├─ core/              # 流式哈希（EVP + blake3）、遍历、清单排序、GNU 校验和行解析、duplicates 聚组、diff 两树分类；禁依赖 CLI11
 │        └─ output/            # 人类轨与 JSON 轨，共用 core 的同一 result 结构
 ├─ libs/                       # 空，直到第三个 C++ 工具才考虑抽取
 └─ tests/
@@ -605,7 +617,7 @@ xutils-cpp/
 |--------------|--------------|------|
 | `Program.cs` | `apps/hashx/src/main.cpp` | 不含哈希算法 |
 | `Cli/` + `Cli/Commands/` | `cli/`（每子命令一翻译单元） | 只编排；算法在 `core/` |
-| `Core/` | `core/` | 流式哈希与遍历；**禁止 include CLI11**；可用 `std::filesystem` 做 I/O（哈希不是纯字符串变换；I/O 与 EVP 更新放 core，golden 测可执行文件，摘要向量测可注入 `istream`） |
+| `Core/` | `core/` | 流式哈希与遍历；**禁止 include CLI11**；可用 `std::filesystem` 做 I/O（哈希不是纯字符串变换；I/O 与 EVP / blake3 更新放 core，golden 测可执行文件，摘要向量测可注入 `istream`） |
 | `Output/` | `output/` | 双轨同源；nlohmann-json 只出现在本层 |
 | `Docs/` | `cli/` 内 `constexpr` 示例字符串 | v0.1 无 man/completion，不单设 Docs |
 
@@ -624,12 +636,13 @@ xutils-cpp/
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
 | CLI11 | CLI 解析（子命令、短长 flag、`-vv`） | vcpkg `cli11` 最新稳定 2.x | Boost.Program_options；手工 `getopt` | conventions §5 指定 C++ 用 CLI11；子命令式与保留 flag 都能覆盖；header-only，体积小 | N/A |
-| OpenSSL | EVP 流式 MD5/SHA-1/SHA-256/SHA-512 | vcpkg `openssl` 3.x | Crypto++；Windows CNG + 各平台分派；自研 SHA-256 | 一条 EVP 流式 API 覆盖 v0.1 全部算法；vcpkg 三平台成熟。Crypto++ 更重；纯 CNG 要维护三套代码，作为首个 C++ 工具过早 | N/A |
+| OpenSSL | EVP 流式 MD5/SHA-1/SHA-256/SHA-512 | vcpkg `openssl` 3.x | Crypto++；Windows CNG + 各平台分派；自研 SHA-256 | 一条 EVP 流式 API 覆盖既有 md5/sha*；vcpkg 三平台成熟。Crypto++ 更重；纯 CNG 要维护三套代码 | N/A |
+| blake3 | 官方 C 实现流式 BLAKE3（默认 32 字节） | vcpkg `blake3` 1.8.3（baseline `e5a1490e14`，不加 tbb） | 自研；把 BLAKE3 接进 OpenSSL provider | 官方实现、CMake 目标 `BLAKE3::blake3`、与 OpenSSL 并存；不 bump baseline、不另装一份 vcpkg | N/A |
 | nlohmann-json | `--json` envelope | vcpkg `nlohmann-json` 3.x | jsoncpp；手写拼接 | header-only，schema 清晰；手写易与人类轨漂移。仅 output 层引用 | N/A |
 | doctest | 单测与命令级测试驱动 | vcpkg `doctest` 2.x | Catch2 | cpp-stack 允许二者；doctest 编译更快、header-only，适合小工具。**仅测试，不入发布物** | N/A |
 | C++20 标准库 | `filesystem` / `format` / iostream | 实现自带 | `{fmt}` | 2026 年 MSVC/GCC/Clang 对 `std::format` 已够用，不额外加 fmt | N/A |
 
-除测试用 doctest 外，发布物依赖为 CLI11 + OpenSSL + nlohmann-json。`xutils-cpp/vcpkg.json` 已锁定 `builtin-baseline` `e5a1490e14`（scoop vcpkg 仓库含此提交）。本机 `VCPKG_ROOT` 指向 `scoop prefix vcpkg`，不用 VS 自带 vcpkg。本机安装解析为 CLI11 2.6.1、OpenSSL 3.6.1、nlohmann-json 3.12.0、doctest 2.4.12。
+除测试用 doctest 外，发布物依赖为 CLI11 + OpenSSL + nlohmann-json + blake3。`xutils-cpp/vcpkg.json` 已锁定 `builtin-baseline` `e5a1490e14`（scoop vcpkg 仓库含此提交）。本机 `VCPKG_ROOT` 指向 `scoop prefix vcpkg`，不用 VS 自带 vcpkg、不另装第二份 vcpkg。本机安装解析为 CLI11 2.6.1、OpenSSL 3.6.1、nlohmann-json 3.12.0、doctest 2.4.12、blake3 1.8.3。
 
 ## 8. 测试计划
 
@@ -638,14 +651,15 @@ xutils-cpp/
 ### 8.1 核心单元测试（可注入 `istream`，不依赖真实大文件）
 
 - NIST/RFC 向量：空消息 SHA-256；`"abc"` 的 MD5/SHA-1/SHA-256/SHA-512。
+- BLAKE3 官方向量：空消息 `af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262`；`"abc"` `6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85`。
 - 分块边界：输入长度 = 0、63、64、65、64KiB±1（相对建议块大小）。
 - 清单排序：故意乱序插入后输出 path 字节序。
-- 算法名规范化：`SHA256`/`sha256` 同为 `sha256`；`sha-256` 非法 → 用法错误。
-- GNU 行解析：两空格、`*`、空行跳过、非法行、混长度、hex 大小写。
+- 算法名规范化：`SHA256`/`sha256` 同为 `sha256`；`BLAKE3`/`blake3` 同为 `blake3`；`sha-256` / `blake-3` / `b3` 非法 → 用法错误。
+- GNU 行解析：两空格、`*`、空行跳过、非法行、混长度、hex 大小写。64 hex 推导仍为 `sha256`。
 
 ### 8.2 命令级 golden（人类轨 + `--json`）
 
-- §2.9 十二条示例逐条对应测试（含 GNU verify、`compare --fast`、`verify --strict`、`manifest --follow`、`duplicates` / `duplicates --quick`、`diff` 无差异 / 有差异）。
+- §2.9 十三条示例逐条对应测试（含 GNU verify、`compare --fast`、`verify --strict`、`manifest --follow`、`duplicates` / `duplicates --quick`、`diff` 无差异 / 有差异、`hash --algorithm blake3`）。
 - `hash` 多文件、`-q` 只输出 hex、`-` stdin。
 - `compare` 相等 0 / 不等 1；`--fast` size 不同 JSON `hash` 为 `null`；不传 `--fast` 时 size 不同仍哈希（v0.1 兼容）。
 - `manifest` 相对路径 `/`、排序稳定、`--json` 含 `schema`。
@@ -656,6 +670,7 @@ xutils-cpp/
 - `duplicates`：夹具 tree 无重复组 → 退出码 0、人类轨空、JSON `groups=[]`；临时两份相同内容 → 一组，`hash`/`paths` 齐；`--quick` 与缺省 `groups` 一致；不同 size 的第三份文件不进组。
 - `--help` 示例与测试一一对应（conventions §6）。
 - `diff`：夹具 tree 对自身 → 退出码 0、人类轨空、JSON 三类 `[]`；临时两棵树仅一文件不同 → 退出码 1、人类轨分组、JSON `added`/`removed`/`changed` 形状（`changed` 含 `left_hash`/`right_hash`）。
+- `blake3`：夹具 `hash --algorithm blake3` 人类轨与 JSON；缺省 `hash` 仍 sha256；GNU 64 hex 无 flag 仍 sha256；GNU + `--algorithm blake3` 消歧闭环；JSON `algorithm=blake3` 与 `--algorithm sha256` → 2。
 
 ### 8.3 跨平台显式用例
 
@@ -681,7 +696,7 @@ xutils-cpp/
 
 ### 8.5 smoke（第三层，不阻塞构建）
 
-已纳入 `scripts/smoke.ps1`（交叉点，§9.3）：`ValidateSet` 含 `hashx`；Ninja 产物 `xutils-cpp/build/apps/hashx/hashx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。v0.6 追加两棵仅一文件不同的临时树的 `diff`。CI（`release-cpp.yml`）以 `hashx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。
+已纳入 `scripts/smoke.ps1`（交叉点，§9.3）：`ValidateSet` 含 `hashx`；Ninja 产物 `xutils-cpp/build/apps/hashx/hashx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。v0.7 追加 `hash --algorithm blake3` 一个小文件（夹具 `src/main.cpp`）。CI（`release-cpp.yml`）以 `hashx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。
 
 ## 9. 发布
 
@@ -691,7 +706,7 @@ xutils-cpp/
 - 目标：`win-x64` 优先，其次 `linux-x64`，`osx-arm64` 按需（conventions §7）。
 - **C++ 不交叉编译作为发布手段**：须在对应平台编译。交叉编译成功 ≠ 该平台运行验证通过（AGENTS 铁律）。
 - .NET Native AOT 规则（§9）不适用；无 IL 警告、无源生成 JSON。
-- `-V/--version` 输出 `hashx 0.6.0`。独立附注标签 `hashx-v0.6.0`。不覆盖已有标签 `hashx-v0.1.1` / `hashx-v0.2.0` / `hashx-v0.3.0` / `hashx-v0.4.0` / `hashx-v0.5.0`。
+- `-V/--version` 输出 `hashx 0.7.0`。独立附注标签 `hashx-v0.7.0`。不覆盖已有标签 `hashx-v0.1.1` / `hashx-v0.2.0` / `hashx-v0.3.0` / `hashx-v0.4.0` / `hashx-v0.5.0` / `hashx-v0.6.0`。
 
 | 目标 | 产物命名 |
 |------|----------|
@@ -709,10 +724,10 @@ OpenSSL 静态链接会显著大于「纯 SHA-256 实现」。v0.1 不设硬性 
 | 路径 | 现状（v0.1 实现） | 后续 |
 |------|-------------------|------|
 | `xutils-cpp/CMakeLists.txt` | 根项目 + `apps/hashx` + 测试开关 | headx/encx 再 `add_subdirectory` |
-| `xutils-cpp/vcpkg.json` | cli11 / openssl / nlohmann-json / doctest + builtin-baseline | 新工具只追加本工具新依赖 |
+| `xutils-cpp/vcpkg.json` | cli11 / openssl / nlohmann-json / doctest / **blake3**（v0.7 追加，不 bump baseline） | 新工具只追加本工具新依赖；|
 | `xutils-cpp/CMakePresets.json` | Ninja + `$env{VCPKG_ROOT}` toolchain | 发版可加静态 triplet preset |
-| `.github/workflows/release-cpp.yml` | **已建**：`hashx-v*` 触发、win-x64 编译 + `--version`/`--help` | headx/encx 追加标签前缀；linux/macOS 矩阵按需 |
-| `scripts/smoke.ps1` | **已纳入** `hashx`；v0.6 追加两棵仅一文件不同的临时树的 `diff` | 其它 C++ 工具再追加用例 |
+| `.github/workflows/release-cpp.yml` | **已建**：`hashx-v*` 触发、win-x64 编译 + `--version`/`--help` | 不改；`hashx-v*` 已覆盖 |
+| `scripts/smoke.ps1` | **已纳入** `hashx`；v0.7 追加 `hash --algorithm blake3` 小文件 | 其它 C++ 工具再追加用例 |
 | `samples/generate.ps1` | 未改；v0.1 夹具够用 | 不改 |
 | `docs/conventions.md` | 未改 | C++ CI 骨架若要写入规范再单独改 SSOT |
 | `xutils-dotnet/**`、`xutils-go/**` | 未碰 | 不碰 |
@@ -722,7 +737,6 @@ OpenSSL 静态链接会显著大于「纯 SHA-256 实现」。v0.1 不设硬性 
 | 演进项 | 说明 | 归属 |
 |--------|------|------|
 | `-o/--output` + `--dry-run` | 若确需工具自己写清单文件，必须同时给 `--dry-run` | 按需 |
-| BLAKE3 | 更快的默认候选；另加 vcpkg 依赖 | 按需 |
 | `--exclude` / glob | 清单过滤 | 按需 |
 | 空目录条目 | 清单记录目录结构 | 按需 |
 | `verify -` | 清单从 stdin 读 | 按需 |
