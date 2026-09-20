@@ -3,8 +3,24 @@ using System.Text.Json.Serialization;
 
 namespace Linex;
 
-/// <summary>单个计入文件的行统计（设计文档 §4.2）。</summary>
-internal sealed record FileStat(string Path, int Lines, int Empty, int Nonempty, int Longest);
+/// <summary>单个计入文件的行统计（设计文档 §4.2）。四桶不进 items JSON。</summary>
+internal sealed record FileStat(
+    string Path,
+    int Lines,
+    int Empty,
+    int Nonempty,
+    int Longest,
+    [property: JsonIgnore] int Bucket0To40 = 0,
+    [property: JsonIgnore] int Bucket41To80 = 0,
+    [property: JsonIgnore] int Bucket81To120 = 0,
+    [property: JsonIgnore] int Bucket121Plus = 0);
+
+/// <summary>固定四桶行长分布（设计文档 §2.2 / §4.2）。键名即桶界。</summary>
+internal sealed record HistogramCounts(
+    [property: JsonPropertyName("0-40")] int Bucket0To40,
+    [property: JsonPropertyName("41-80")] int Bucket41To80,
+    [property: JsonPropertyName("81-120")] int Bucket81To120,
+    [property: JsonPropertyName("121+")] int Bucket121Plus);
 
 /// <summary>一条超长行命中（设计文档 §2.2 / §4.2）。</summary>
 internal sealed record LongLineHit(string Path, int Line, int Length);
@@ -27,7 +43,9 @@ internal sealed record LineReport(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     int? LongerThan = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    LongLineHit[]? Hits = null)
+    LongLineHit[]? Hits = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    HistogramCounts? Histogram = null)
 {
     internal bool Ok => Errors.Length == 0;
 
@@ -108,6 +126,25 @@ internal sealed record LineReport(
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>--histogram 人类轨：四行桶计数（设计文档 §2.2）。</summary>
+    internal string ToHistogramHuman(bool color)
+    {
+        HistogramCounts h = Histogram ?? new HistogramCounts(0, 0, 0, 0);
+        var sb = new StringBuilder();
+        sb.Append($"{Label("0-40", color)} {h.Bucket0To40}\n");
+        sb.Append($"{Label("41-80", color)} {h.Bucket41To80}\n");
+        sb.Append($"{Label("81-120", color)} {h.Bucket81To120}\n");
+        sb.Append($"{Label("121+", color)} {h.Bucket121Plus}\n");
+        return sb.ToString();
+    }
+
+    /// <summary>--histogram -q：一行四个桶计数。</summary>
+    internal string ToHistogramQuiet()
+    {
+        HistogramCounts h = Histogram ?? new HistogramCounts(0, 0, 0, 0);
+        return $"{h.Bucket0To40} {h.Bucket41To80} {h.Bucket81To120} {h.Bucket121Plus}";
     }
 
     private static string Pad(int value) => value.ToString().PadLeft(7);

@@ -2,8 +2,16 @@ using System.Text;
 
 namespace Linex;
 
-/// <summary>单份文本的行统计（设计文档 §2.2）。纯函数，零 I/O。</summary>
-internal readonly record struct LineStats(int Lines, int Empty, int Nonempty, int Longest);
+/// <summary>单份文本的行统计（设计文档 §2.2）。纯函数，零 I/O。四桶始终按同一次切分累计。</summary>
+internal readonly record struct LineStats(
+    int Lines,
+    int Empty,
+    int Nonempty,
+    int Longest,
+    int Bucket0To40 = 0,
+    int Bucket41To80 = 0,
+    int Bucket81To120 = 0,
+    int Bucket121Plus = 0);
 
 /// <summary>
 /// 按换行切分行并统计空行 / 非空 / 最长行。输入为已解码文本（BOM 已剥离）。
@@ -32,6 +40,7 @@ internal static class LineCounter
         }
 
         int lines = 0, empty = 0, nonempty = 0, longest = 0;
+        int b040 = 0, b4180 = 0, b81120 = 0, b121 = 0;
         int start = 0;
         int i = 0;
         while (i < text.Length)
@@ -39,7 +48,11 @@ internal static class LineCounter
             char c = text[i];
             if (c is '\n' or '\r')
             {
-                Accumulate(text[start..i], ref lines, ref empty, ref nonempty, ref longest, path, longerThan, hits);
+                Accumulate(
+                    text[start..i],
+                    ref lines, ref empty, ref nonempty, ref longest,
+                    ref b040, ref b4180, ref b81120, ref b121,
+                    path, longerThan, hits);
                 if (c == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
                 {
                     i++;
@@ -55,10 +68,14 @@ internal static class LineCounter
 
         if (start < text.Length)
         {
-            Accumulate(text[start..], ref lines, ref empty, ref nonempty, ref longest, path, longerThan, hits);
+            Accumulate(
+                text[start..],
+                ref lines, ref empty, ref nonempty, ref longest,
+                ref b040, ref b4180, ref b81120, ref b121,
+                path, longerThan, hits);
         }
 
-        return new LineStats(lines, empty, nonempty, longest);
+        return new LineStats(lines, empty, nonempty, longest, b040, b4180, b81120, b121);
     }
 
     /// <summary>剥离 UTF-8 BOM 后严格解码并统计。非法 UTF-8 抛 <see cref="LinexException"/>。</summary>
@@ -109,6 +126,10 @@ internal static class LineCounter
         ref int empty,
         ref int nonempty,
         ref int longest,
+        ref int b040,
+        ref int b4180,
+        ref int b81120,
+        ref int b121,
         string path,
         int? longerThan,
         List<LongLineHit>? hits)
@@ -137,6 +158,23 @@ internal static class LineCounter
         if (runes > longest)
         {
             longest = runes;
+        }
+
+        if (runes <= 40)
+        {
+            b040++;
+        }
+        else if (runes <= 80)
+        {
+            b4180++;
+        }
+        else if (runes <= 120)
+        {
+            b81120++;
+        }
+        else
+        {
+            b121++;
         }
 
         if (hits is not null && longerThan is int n && runes > n)

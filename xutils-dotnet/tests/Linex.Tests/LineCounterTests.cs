@@ -137,4 +137,46 @@ public class LineCounterTests
         Assert.Equal(lfHits, crlfHits);
         Assert.Equal(2, lfHits[0].Line);
     }
+
+    [Fact]
+    public void Histogram_Boundaries_Inclusive()
+    {
+        LineStats emptyLine = LineCounter.Count("\n");
+        Assert.Equal(1, emptyLine.Bucket0To40);
+        Assert.Equal(0, emptyLine.Bucket41To80);
+
+        LineStats at40 = LineCounter.Count(new string('a', 40));
+        Assert.Equal(1, at40.Bucket0To40);
+        Assert.Equal(0, at40.Bucket41To80);
+
+        LineStats at41 = LineCounter.Count(new string('a', 41));
+        Assert.Equal(0, at41.Bucket0To40);
+        Assert.Equal(1, at41.Bucket41To80);
+
+        LineStats at80 = LineCounter.Count(new string('a', 80));
+        Assert.Equal(1, at80.Bucket41To80);
+        Assert.Equal(0, at80.Bucket81To120);
+
+        LineStats at81 = LineCounter.Count(new string('a', 81));
+        Assert.Equal(0, at81.Bucket41To80);
+        Assert.Equal(1, at81.Bucket81To120);
+
+        LineStats at120 = LineCounter.Count(new string('a', 120));
+        Assert.Equal(1, at120.Bucket81To120);
+        Assert.Equal(0, at120.Bucket121Plus);
+
+        LineStats at121 = LineCounter.Count(new string('a', 121));
+        Assert.Equal(0, at121.Bucket81To120);
+        Assert.Equal(1, at121.Bucket121Plus);
+    }
+
+    [Fact]
+    public void EmptyInput_Histogram_AllZero()
+    {
+        LineStats s = LineCounter.Count("");
+        Assert.Equal(0, s.Bucket0To40);
+        Assert.Equal(0, s.Bucket41To80);
+        Assert.Equal(0, s.Bucket81To120);
+        Assert.Equal(0, s.Bucket121Plus);
+    }
 }

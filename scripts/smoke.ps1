@@ -1094,7 +1094,7 @@ if ($needLinex) {
 
     Invoke-Case -Name '--version 输出' -Exe $Linex -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'linex 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'linex 0.3.0' }
 
     Invoke-Case -Name '单文件行统计' -Exe $Linex -Expect 0 `
         -CliArgs @($linexMain) `
@@ -1106,7 +1106,7 @@ if ($needLinex) {
         -RequiresPath $linexMain `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'linex' -and $o.version -eq '0.2.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'linex' -and $o.version -eq '0.3.0' -and
                 $o.command -eq 'linex' -and $null -eq $o.error -and
                 $o.result.files -eq 1 -and $o.result.lines -eq 1
         }
@@ -1145,9 +1145,30 @@ if ($needLinex) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $hits = @($o.result.hits)
-            $o.ok -eq $true -and $o.version -eq '0.2.0' -and
+            $o.ok -eq $true -and $o.version -eq '0.3.0' -and
                 $o.result.longer_than -eq 10 -and $hits.Count -eq 1 -and
                 $hits[0].line -eq 1 -and $hits[0].length -eq 24
+        }
+
+    Invoke-Case -Name '--histogram 四桶人类轨' -Exe $Linex -Expect 0 `
+        -CliArgs @('--histogram', '--no-color', $linexMain) `
+        -RequiresPath $linexMain `
+        -Validate { param($r)
+            $r.StdOut -match '0-40\s+1' -and $r.StdOut -match '41-80\s+0' -and
+                $r.StdOut -match '81-120\s+0' -and $r.StdOut -match '121\+\s+0'
+        }
+
+    Invoke-Case -Name '--histogram --json histogram' -Exe $Linex -Expect 0 `
+        -CliArgs @('--json', '--histogram', $linexMain) `
+        -RequiresPath $linexMain `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $h = $o.result.histogram
+            $o.ok -eq $true -and $o.version -eq '0.3.0' -and
+                $h.'0-40' -eq 1 -and $h.'41-80' -eq 0 -and
+                $h.'81-120' -eq 0 -and $h.'121+' -eq 0 -and
+                $o.result.lines -eq 1 -and
+                $null -eq $o.result.PSObject.Properties['longer_than']
         }
 }
 

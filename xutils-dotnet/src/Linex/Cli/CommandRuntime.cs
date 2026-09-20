@@ -27,12 +27,18 @@ internal static class CommandRuntime
             string[] paths = parseResult.GetValue(pathArgument) ?? [];
             HashSet<string>? extensions = ParseExtensions(parseResult.GetValue(globals.Extensions));
             int? longerThan = parseResult.GetValue(globals.LongerThan);
+            bool histogram = parseResult.GetValue(globals.Histogram);
+            if (histogram && longerThan is not null)
+            {
+                throw LinexException.Usage("cannot combine --histogram with --longer-than");
+            }
+
             if (longerThan is int n && n < 0)
             {
                 throw LinexException.InvalidLongerThan(n);
             }
 
-            LineReport report = Collect(paths, extensions, longerThan);
+            LineReport report = Collect(paths, extensions, longerThan, histogram);
             WriteResult(ctx, report);
             return report.Ok ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
@@ -77,7 +83,7 @@ internal static class CommandRuntime
         return set;
     }
 
-    private static LineReport Collect(string[] paths, HashSet<string>? extensions, int? longerThan)
+    private static LineReport Collect(string[] paths, HashSet<string>? extensions, int? longerThan, bool histogram)
     {
         string[] inputs = paths.Length == 0 ? ["."] : paths;
         var items = new List<FileStat>();
@@ -111,7 +117,7 @@ internal static class CommandRuntime
             AddPath(raw, extensions, items, errors, seen, topLevel: true, longerThan, hits);
         }
 
-        return BuildReport(items, errors, longerThan, hits);
+        return BuildReport(items, errors, longerThan, hits, histogram);
     }
 
     private static void AddPath(
@@ -303,7 +309,9 @@ internal static class CommandRuntime
         try
         {
             LineStats stats = LineCounter.CountUtf8(bytes, path, longerThan, hits);
-            items.Add(new FileStat(path, stats.Lines, stats.Empty, stats.Nonempty, stats.Longest));
+            items.Add(new FileStat(
+                path, stats.Lines, stats.Empty, stats.Nonempty, stats.Longest,
+                stats.Bucket0To40, stats.Bucket41To80, stats.Bucket81To120, stats.Bucket121Plus));
         }
         catch (LinexException e) when (e.Code == "invalid_encoding")
         {
@@ -317,7 +325,9 @@ internal static class CommandRuntime
         string text = Console.In.ReadToEnd();
         byte[] utf8 = Encoding.UTF8.GetBytes(text);
         LineStats stats = LineCounter.CountUtf8(utf8, "-", longerThan, hits);
-        return new FileStat("-", stats.Lines, stats.Empty, stats.Nonempty, stats.Longest);
+        return new FileStat(
+            "-", stats.Lines, stats.Empty, stats.Nonempty, stats.Longest,
+            stats.Bucket0To40, stats.Bucket41To80, stats.Bucket81To120, stats.Bucket121Plus);
     }
 
     private static bool ExtensionMatches(string path, HashSet<string> extensions)
@@ -335,7 +345,8 @@ internal static class CommandRuntime
         List<FileStat> items,
         List<SkipError> errors,
         int? longerThan,
-        List<LongLineHit>? hits)
+        List<LongLineHit>? hits,
+        bool histogram)
     {
         items.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
         if (hits is not null)
@@ -349,12 +360,17 @@ internal static class CommandRuntime
 
         int files = items.Count;
         int lines = 0, empty = 0, nonempty = 0, longest = 0;
+        int b040 = 0, b4180 = 0, b81120 = 0, b121 = 0;
         string? longestPath = null;
         foreach (FileStat item in items)
         {
             lines += item.Lines;
             empty += item.Empty;
             nonempty += item.Nonempty;
+            b040 += item.Bucket0To40;
+            b4180 += item.Bucket41To80;
+            b81120 += item.Bucket81To120;
+            b121 += item.Bucket121Plus;
             if (item.Longest > longest)
             {
                 longest = item.Longest;
@@ -362,9 +378,13 @@ internal static class CommandRuntime
             }
         }
 
+        HistogramCounts? hist = histogram
+            ? new HistogramCounts(b040, b4180, b81120, b121)
+            : null;
+
         return new LineReport(
             files, lines, empty, nonempty, longest, longestPath,
-            [.. items], [.. errors], longerThan, hits is null ? null : [.. hits]);
+            [.. items], [.. errors], longerThan, hits is null ? null : [.. hits], hist);
     }
 
     private static StringComparer PathComparer =>
@@ -381,6 +401,14 @@ internal static class CommandRuntime
         if (report.LongerThan is not null)
         {
             Console.Write(ctx.Quiet ? report.ToLongerThanQuiet() : report.ToLongerThanHuman());
+            return;
+        }
+
+        if (report.Histogram is not null)
+        {
+            Console.Write(ctx.Quiet
+                ? report.ToHistogramQuiet() + "\n"
+                : report.ToHistogramHuman(ctx.Color));
             return;
         }
 

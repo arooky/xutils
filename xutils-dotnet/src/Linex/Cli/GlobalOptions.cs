@@ -13,7 +13,8 @@ internal sealed record GlobalOptions(
     Option<int> Verbose,
     Option<bool> NoColor,
     Option<string[]> Extensions,
-    Option<int?> LongerThan)
+    Option<int?> LongerThan,
+    Option<bool> Histogram)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -24,7 +25,7 @@ internal sealed record GlobalOptions(
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：默认一行 lines empty nonempty longest；--longer-than 时每行路径:行号",
+            Description = "只输出结果本身：默认一行 lines empty nonempty longest；--longer-than 时每行路径:行号；--histogram 时一行四个桶计数",
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
@@ -65,6 +66,10 @@ internal sealed record GlobalOptions(
             Arity = ArgumentArity.ExactlyOne,
             DefaultValueFactory = _ => null,
         };
+        var histogramOption = new Option<bool>("--histogram")
+        {
+            Description = "按 rune 长度固定四桶计数（0-40 / 41-80 / 81-120 / 121+；含空行）",
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
@@ -72,8 +77,9 @@ internal sealed record GlobalOptions(
         root.Options.Add(noColorOption);
         root.Options.Add(extensionsOption);
         root.Options.Add(longerThanOption);
+        root.Options.Add(histogramOption);
 
         return new GlobalOptions(
-            jsonOption, quietOption, verboseOption, noColorOption, extensionsOption, longerThanOption);
+            jsonOption, quietOption, verboseOption, noColorOption, extensionsOption, longerThanOption, histogramOption);
     }
 }

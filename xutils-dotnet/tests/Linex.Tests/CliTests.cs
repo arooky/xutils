@@ -87,13 +87,14 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("linex 0.2.0\n", r.StdOut);
+        Assert.Equal("linex 0.3.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("linex samples/fixtures/tree/src/main.cpp")]
     [InlineData("linex --extensions md --json samples/fixtures/tree")]
     [InlineData("linex --longer-than 10 samples/fixtures/tree/src/main.cpp")]
+    [InlineData("linex --histogram samples/fixtures/tree/src/main.cpp")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -143,7 +144,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("linex", env.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         Assert.Equal("linex", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -340,7 +341,7 @@ public class CliTests
         CliResult withFlag = Run("--json", "--longer-than", "3", path);
         Assert.Equal(ExitCodes.Ok, withFlag.Exit);
         JsonElement env = Envelope(withFlag.StdOut);
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(3, result.GetProperty("longer_than").GetInt32());
         Assert.Equal(1, result.GetProperty("hits").GetArrayLength());
@@ -435,5 +436,123 @@ public class CliTests
         JsonElement hit = Envelope(r.StdOut).GetProperty("result").GetProperty("hits")[0];
         Assert.Equal("-", hit.GetProperty("path").GetString());
         Assert.Equal(2, hit.GetProperty("line").GetInt32());
+    }
+
+    /// <summary>示例即契约：linex --histogram samples/fixtures/tree/src/main.cpp</summary>
+    [Fact]
+    public void Example_Histogram_MainCpp()
+    {
+        using var tmp = new TempDir();
+        string relative = Path.Combine("samples", "fixtures", "tree", "src", "main.cpp");
+        tmp.Write(relative.Replace('\\', '/'), "int main() { return 0; }\n");
+        string arg = relative.Replace('\\', '/');
+        CliResult r = RunInCwd(tmp.Root, "--histogram", "--no-color", arg);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("0-40       1\n41-80      0\n81-120     0\n121+       0\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Histogram_SyntheticShortAndLong_BucketCounts()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write(
+            "hist.txt",
+            "\n" +
+            new string('a', 40) + "\n" +
+            new string('b', 41) + "\n" +
+            new string('c', 80) + "\n" +
+            new string('d', 81) + "\n" +
+            new string('e', 120) + "\n" +
+            new string('f', 121) + "\n");
+        CliResult quiet = Run("-q", "--histogram", path);
+        Assert.Equal(ExitCodes.Ok, quiet.Exit);
+        Assert.Equal("2 2 2 1\n", quiet.StdOut);
+
+        CliResult json = Run("--json", "--histogram", path);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        JsonElement result = env.GetProperty("result");
+        Assert.Equal(7, result.GetProperty("lines").GetInt32());
+        JsonElement hist = result.GetProperty("histogram");
+        Assert.Equal(2, hist.GetProperty("0-40").GetInt32());
+        Assert.Equal(2, hist.GetProperty("41-80").GetInt32());
+        Assert.Equal(2, hist.GetProperty("81-120").GetInt32());
+        Assert.Equal(1, hist.GetProperty("121+").GetInt32());
+        JsonElement item = result.GetProperty("items")[0];
+        Assert.False(item.TryGetProperty("bucket0_to40", out _));
+        Assert.False(item.TryGetProperty("0-40", out _));
+        Assert.False(item.TryGetProperty("histogram", out _));
+    }
+
+    [Fact]
+    public void Histogram_OmitsJsonKeyWithoutFlag()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("a.txt", "hi\n");
+        CliResult r = Run("--json", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.False(result.TryGetProperty("histogram", out _));
+    }
+
+    [Fact]
+    public void Histogram_EmptyFile_AllZero()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("empty.txt", "");
+        CliResult r = Run("-q", "--histogram", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("0 0 0 0\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Histogram_EmptyLine_CountsInFirstBucket()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("blank.txt", "\n  \n");
+        CliResult r = Run("-q", "--histogram", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("2 0 0 0\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Histogram_ChineseRunes_UseScalarCount()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("zh.txt", new string('你', 41) + "\n");
+        CliResult r = Run("-q", "--histogram", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("0 1 0 0\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Histogram_Crlf_SameBucketsAsLf()
+    {
+        using var tmp = new TempDir();
+        string lf = tmp.Write("lf.txt", new string('x', 41) + "\n" + new string('y', 121) + "\n");
+        string crlf = tmp.Write("crlf.txt", new string('x', 41) + "\n" + new string('y', 121) + "\n", crlf: true);
+        CliResult a = Run("-q", "--histogram", lf);
+        CliResult b = Run("-q", "--histogram", crlf);
+        Assert.Equal(ExitCodes.Ok, a.Exit);
+        Assert.Equal(a.StdOut, b.StdOut);
+        Assert.Equal("0 1 0 1\n", a.StdOut);
+    }
+
+    [Fact]
+    public void Histogram_WithLongerThan_Exit2()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("a.txt", "hi\n");
+        CliResult r = Run("--histogram", "--longer-than", "10", path);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("cannot combine --histogram with --longer-than", r.StdErr);
+
+        CliResult json = Run("--json", "--histogram", "--longer-than", "3", path);
+        Assert.Equal(ExitCodes.Usage, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("usage", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
     }
 }
