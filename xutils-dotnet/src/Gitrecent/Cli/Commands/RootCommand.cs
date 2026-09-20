@@ -5,7 +5,7 @@ using System.CommandLine.Parsing;
 namespace Gitrecent;
 
 /// <summary>
-/// 查询选项（--limit / --days / --since / --author / --first-parent 与 repo / pathspec）。
+/// 查询选项（--limit / --days / --since / --author / --first-parent / --group 与 repo / pathspec）。
 /// 装配由 RootCommand 负责，运行骨架按本记录读值。
 /// </summary>
 internal sealed record QueryOptions(
@@ -14,6 +14,7 @@ internal sealed record QueryOptions(
     Option<string?> Since,
     Option<string?> Author,
     Option<bool> FirstParent,
+    Option<string?> Group,
     Argument<string?> Repo,
     Argument<string[]> Paths);
 
@@ -33,6 +34,7 @@ internal static class RootCommand
           gitrecent --since "2 weeks ago" --json   用 git 能懂的时间串截断
           gitrecent --first-parent                 只沿第一父提交走合并历史
           gitrecent -- README.md                   只看触及该路径的提交
+          gitrecent --group directory --limit 5    按顶层目录聚合触及文件
         """;
 
     /// <summary>
@@ -73,11 +75,16 @@ internal static class RootCommand
         {
             Description = "只沿第一父提交（git log --first-parent）",
         };
+        var groupOption = new Option<string?>("--group")
+        {
+            Description = "按顶层目录聚合触及文件（仅 directory）",
+        };
         root.Options.Add(limitOption);
         root.Options.Add(daysOption);
         root.Options.Add(sinceOption);
         root.Options.Add(authorOption);
         root.Options.Add(firstParentOption);
+        root.Options.Add(groupOption);
 
         var repoArgument = new Argument<string?>("repo")
         {
@@ -93,7 +100,7 @@ internal static class RootCommand
         root.Arguments.Add(pathsArgument);
 
         query = new QueryOptions(
-            limitOption, daysOption, sinceOption, authorOption, firstParentOption, repoArgument, pathsArgument);
+            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, repoArgument, pathsArgument);
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {

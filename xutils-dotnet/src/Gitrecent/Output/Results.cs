@@ -18,8 +18,12 @@ internal sealed record AuthorItem(string Name, string Email, int Commits);
 /// <summary>文件触及计数（按选定提交）。</summary>
 internal sealed record FileItem(string Path, int Commits);
 
+/// <summary>顶层目录分组（设计文档 §2.2；仅 --group directory）。</summary>
+internal sealed record GroupItem(string Name, int Files, int Commits);
+
 /// <summary>
 /// 一次 git log 查询条件（设计文档 §2.2）。spawn 与摘要共用，避免两套参数列表。
+/// Group 为 null 表示不分组；为 <see cref="GitLogParser.GroupDirectory"/> 时对已选出的 files 聚合。
 /// </summary>
 internal sealed record LogQuery(
     int Limit,
@@ -27,7 +31,8 @@ internal sealed record LogQuery(
     string? Since,
     string? Author,
     bool FirstParent,
-    string[] Paths);
+    string[] Paths,
+    string? Group = null);
 
 /// <summary>
 /// 一次查询的摘要（设计文档 §4.2）。人类轨与机器轨共用此模型（conventions §3.1）。
@@ -47,7 +52,9 @@ internal sealed record RecentSummary(
     int FileCount,
     CommitItem[] Commits,
     AuthorItem[] Authors,
-    FileItem[] Files)
+    FileItem[] Files,
+    string? Group = null,
+    GroupItem[]? Groups = null)
 {
     /// <summary>-q 人类轨：仅文件排行 count + TAB + path。</summary>
     internal string ToQuietText()
@@ -137,6 +144,23 @@ internal sealed record RecentSummary(
             sb.Append("  ");
             sb.Append(file.Path);
             sb.Append('\n');
+        }
+
+        if (Groups is not null)
+        {
+            sb.Append('\n');
+            sb.Append($"{Section("directories", color)}\n");
+            int groupCommitWidth = CountWidth(Groups.Select(g => g.Commits));
+            int groupFileWidth = CountWidth(Groups.Select(g => g.Files));
+            foreach (GroupItem group in Groups)
+            {
+                sb.Append(group.Commits.ToString().PadLeft(groupCommitWidth));
+                sb.Append("  ");
+                sb.Append(group.Files.ToString().PadLeft(groupFileWidth));
+                sb.Append("  ");
+                sb.Append(group.Name);
+                sb.Append('\n');
+            }
         }
 
         return sb.ToString();

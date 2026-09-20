@@ -21,6 +21,9 @@ internal sealed class GitrecentException(string code, string message, int exitCo
     public static GitrecentException InvalidSince()
         => new("invalid_since", "invalid --since (expected a non-empty git date string)", ExitCodes.InvalidInput);
 
+    public static GitrecentException InvalidGroup(string group)
+        => new("invalid_group", $"invalid --group '{group}' (expected directory)", ExitCodes.InvalidInput);
+
     public static GitrecentException DaysAndSince()
         => new("usage", "--days and --since cannot be used together", ExitCodes.Usage);
 

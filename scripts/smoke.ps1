@@ -1047,7 +1047,7 @@ if ($needGitrecent) {
 
     Invoke-Case -Name '--version 输出' -Exe $Gitrecent -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.3.0' }
 
     Invoke-Case -Name '仓库根摘要' -Exe $Gitrecent -Expect 0 `
         -CliArgs @($RepoRoot) `
@@ -1057,7 +1057,7 @@ if ($needGitrecent) {
         -CliArgs @('--json', $RepoRoot) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.2.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.3.0' -and
                 $o.command -eq 'gitrecent' -and $null -eq $o.error -and
                 $o.result.commit_count -ge 1
         }
@@ -1080,6 +1080,18 @@ if ($needGitrecent) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.result.first_parent -eq $true -and $o.result.commit_count -ge 1
+        }
+
+    Invoke-Case -Name '--group directory' -Exe $Gitrecent -Expect 0 `
+        -CliArgs @('--group', 'directory', '--limit', '5', '--json', $RepoRoot) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.version -eq '0.3.0' -and
+                $o.result.group -eq 'directory' -and
+                $null -ne $o.result.groups -and $o.result.groups.Count -ge 1 -and
+                $o.result.groups[0].name -and $o.result.groups[0].files -ge 1 -and
+                $o.result.groups[0].commits -ge 1 -and
+                $o.result.commit_count -le 5
         }
 }
 

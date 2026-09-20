@@ -174,7 +174,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.2.0\n", r.StdOut);
+        Assert.Equal("gitrecent 0.3.0\n", r.StdOut);
     }
 
     [Theory]
@@ -183,6 +183,7 @@ public class CliTests
     [InlineData("gitrecent --since \"2 weeks ago\" --json   用 git 能懂的时间串截断")]
     [InlineData("gitrecent --first-parent                 只沿第一父提交走合并历史")]
     [InlineData("gitrecent -- README.md                   只看触及该路径的提交")]
+    [InlineData("gitrecent --group directory --limit 5    按顶层目录聚合触及文件")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -230,7 +231,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         Assert.Equal("gitrecent", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -243,6 +244,8 @@ public class CliTests
         Assert.Equal(JsonValueKind.Null, result.GetProperty("since").ValueKind);
         Assert.False(result.GetProperty("first_parent").GetBoolean());
         Assert.Equal(0, result.GetProperty("paths").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("group").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("groups").ValueKind);
     }
 
     /// <summary>示例即契约：gitrecent --since "2 weeks ago" --json</summary>
@@ -288,6 +291,32 @@ public class CliTests
         Assert.DoesNotContain("other", r.StdOut);
     }
 
+    /// <summary>示例即契约：对本仓 gitrecent --group directory --limit 5</summary>
+    [Fact]
+    public void Example_GroupDirectory_Limit5_ThisRepo()
+    {
+        string repoRoot = FindThisRepoRoot();
+        CliResult human = RunInCwd(repoRoot, "--group", "directory", "--limit", "5", "--no-color");
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Contains("directories\n", human.StdOut);
+        Assert.Empty(human.StdErr);
+
+        CliResult json = RunInCwd(repoRoot, "--group", "directory", "--limit", "5", "--json");
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        JsonElement result = Envelope(json.StdOut).GetProperty("result");
+        Assert.Equal("directory", result.GetProperty("group").GetString());
+        Assert.True(result.GetProperty("commit_count").GetInt32() <= 5);
+        Assert.True(result.GetProperty("commit_count").GetInt32() >= 1);
+        JsonElement groups = result.GetProperty("groups");
+        Assert.Equal(JsonValueKind.Array, groups.ValueKind);
+        Assert.True(groups.GetArrayLength() >= 1);
+        JsonElement first = groups[0];
+        Assert.False(string.IsNullOrEmpty(first.GetProperty("name").GetString()));
+        Assert.True(first.GetProperty("files").GetInt32() >= 1);
+        Assert.True(first.GetProperty("commits").GetInt32() >= 1);
+        Assert.Contains(first.GetProperty("name").GetString()!, human.StdOut);
+    }
+
     [Fact]
     public void EmptyRepo_SucceedsWithNullHead()
     {
@@ -301,6 +330,8 @@ public class CliTests
         Assert.Equal(JsonValueKind.Null, result.GetProperty("since").ValueKind);
         Assert.False(result.GetProperty("first_parent").GetBoolean());
         Assert.Equal(0, result.GetProperty("paths").GetArrayLength());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("group").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("groups").ValueKind);
     }
 
     [Fact]
@@ -563,6 +594,125 @@ public class CliTests
         Assert.Contains("side work", Subjects(allResult));
         Assert.DoesNotContain("side work", Subjects(firstResult));
         Assert.Contains("merge side", Subjects(firstResult));
+    }
+
+    [Fact]
+    public void GroupDirectory_AggregatesTopLevelAndNested()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("README.md", "r\n", "root file");
+        repo.Commit("src/a.cs", "a\n", "src a");
+        repo.Commit("src/b.cs", "b\n", "src b");
+        repo.Commit("docs/x.md", "d\n", "docs");
+        CliResult r = Run("--json", "--group", "directory", "--limit", "10", repo.Root);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal("directory", result.GetProperty("group").GetString());
+        Dictionary<string, (int Files, int Commits)> groups = ReadGroups(result);
+        Assert.Equal((2, 2), groups["src"]);
+        Assert.Equal((1, 1), groups["docs"]);
+        Assert.Equal((1, 1), groups["_"]);
+        Assert.Equal("src", result.GetProperty("groups")[0].GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public void GroupDirectory_WithPathspec_OnlySelectedFiles()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("src/a.cs", "a\n", "src");
+        repo.Commit("README.md", "r\n", "root");
+        CliResult r = Run("--json", "--group", "directory", repo.Root, "--", "src");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(1, result.GetProperty("groups").GetArrayLength());
+        Assert.Equal("src", result.GetProperty("groups")[0].GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public void GroupDirectory_WithSince_StillGroups()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("old.txt", "o\n", "old", date: "2020-06-01T00:00:00+00:00");
+        repo.Commit("src/new.cs", "n\n", "new", date: "2026-06-01T00:00:00+00:00");
+        CliResult r = Run("--json", "--group", "directory", "--since", "2023-01-01", repo.Root);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(1, result.GetProperty("commit_count").GetInt32());
+        Assert.Equal("src", result.GetProperty("groups")[0].GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public void GroupDirectory_WithDays_StillGroups()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("src/a.cs", "a\n", "src");
+        CliResult r = Run("--json", "--group", "directory", "--days", "7", repo.Root);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(7, result.GetProperty("days").GetInt32());
+        Assert.Equal("directory", result.GetProperty("group").GetString());
+        Assert.Equal("src", result.GetProperty("groups")[0].GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public void GroupDirectory_HumanTable_AfterFiles()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("README.md", "r\n", "root");
+        repo.Commit("src/a.cs", "a\n", "src");
+        CliResult r = Run("--no-color", "--group", "directory", repo.Root);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        int filesAt = r.StdOut.IndexOf("files\n", StringComparison.Ordinal);
+        int dirsAt = r.StdOut.IndexOf("directories\n", StringComparison.Ordinal);
+        Assert.True(filesAt >= 0 && dirsAt > filesAt);
+        Assert.Contains("src", r.StdOut[(dirsAt + "directories\n".Length)..]);
+        Assert.Contains("_\n", r.StdOut[dirsAt..]);
+    }
+
+    [Fact]
+    public void GroupDirectory_Quiet_StillFileRankingOnly()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("src/a.cs", "a\n", "src");
+        CliResult r = Run("-q", "--group", "directory", repo.Root);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("1\tsrc/a.cs\n", r.StdOut);
+        Assert.DoesNotContain("directories", r.StdOut);
+    }
+
+    [Fact]
+    public void InvalidGroup_Exit3()
+    {
+        CliResult r = Run("--json", "--group", "heatmap");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_group", env.GetProperty("error").GetProperty("code").GetString());
+    }
+
+    private static Dictionary<string, (int Files, int Commits)> ReadGroups(JsonElement result)
+    {
+        var map = new Dictionary<string, (int Files, int Commits)>(StringComparer.Ordinal);
+        foreach (JsonElement g in result.GetProperty("groups").EnumerateArray())
+        {
+            map[g.GetProperty("name").GetString() ?? ""] =
+                (g.GetProperty("files").GetInt32(), g.GetProperty("commits").GetInt32());
+        }
+        return map;
+    }
+
+    private static string FindThisRepoRoot()
+    {
+        string? dir = AppContext.BaseDirectory;
+        while (dir is not null)
+        {
+            if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git")))
+            {
+                return dir;
+            }
+            dir = Directory.GetParent(dir)?.FullName;
+        }
+        throw new InvalidOperationException("Gitrecent.Tests must run inside a git work tree");
     }
 
     private static List<string> Subjects(JsonElement result)

@@ -142,6 +142,7 @@ public class GitLogParserTests
         Assert.Contains("aaaaaaa  2026-09-16  Rooky  hello", text);
         Assert.Contains("Rooky <r@x>", text);
         Assert.Contains("a.txt", text);
+        Assert.DoesNotContain("directories", text);
         Assert.DoesNotContain("\e[", text);
     }
 
@@ -179,5 +180,90 @@ public class GitLogParserTests
         Assert.Equal(["a.txt", "src"], s.Paths);
         Assert.Null(s.Days);
         Assert.Equal("Alice", s.Author);
+        Assert.Null(s.Group);
+        Assert.Null(s.Groups);
     }
+
+    [Theory]
+    [InlineData("README.md", "_")]
+    [InlineData(".gitignore", "_")]
+    [InlineData("src/a.cs", "src")]
+    [InlineData("src\\a.cs", "src")]
+    [InlineData("docs/tools/gitrecent.md", "docs")]
+    [InlineData(".github/workflows/ci.yml", ".github")]
+    [InlineData("", "_")]
+    public void DirectoryGroupName_FirstSegmentOrTopLevel(string path, string expected)
+        => Assert.Equal(expected, GitLogParser.DirectoryGroupName(path));
+
+    [Fact]
+    public void ToSummary_DirectoryGroups_FromSameParsedCommits()
+    {
+        ParsedCommit[] parsed =
+        [
+            new("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "A", "a@x", "2026-01-02T00:00:00Z", "one", ["src/a.cs", "README.md"]),
+            new("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "B", "b@x", "2026-01-01T00:00:00Z", "two", ["src/b.cs"]),
+            new("cccccccccccccccccccccccccccccccccccccccc", "A", "a@x", "2025-12-31T00:00:00Z", "three", ["docs/x.md"]),
+        ];
+        RecentSummary s = GitLogParser.ToSummary(
+            "/repo", "master", parsed[0].Sha,
+            new LogQuery(10, null, null, null, false, [], GitLogParser.GroupDirectory),
+            parsed);
+        Assert.Equal(GitLogParser.GroupDirectory, s.Group);
+        Assert.NotNull(s.Groups);
+        Assert.Equal(3, s.Groups.Length);
+        Assert.Equal("src", s.Groups[0].Name);
+        Assert.Equal(2, s.Groups[0].Files);
+        Assert.Equal(2, s.Groups[0].Commits);
+        Assert.Equal("_", s.Groups[1].Name);
+        Assert.Equal(1, s.Groups[1].Files);
+        Assert.Equal(1, s.Groups[1].Commits);
+        Assert.Equal("docs", s.Groups[2].Name);
+        Assert.Equal(1, s.Groups[2].Files);
+        Assert.Equal(1, s.Groups[2].Commits);
+    }
+
+    [Fact]
+    public void ToSummary_WithoutGroup_LeavesGroupsNull()
+    {
+        ParsedCommit[] parsed =
+        [
+            new("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "A", "a@x", "2026-01-01T00:00:00Z", "m", ["src/a.cs"]),
+        ];
+        RecentSummary s = GitLogParser.ToSummary("r", "main", parsed[0].Sha, new LogQuery(10, null, null, null, false, []), parsed);
+        Assert.Null(s.Group);
+        Assert.Null(s.Groups);
+    }
+
+    [Fact]
+    public void HumanBlock_WithDirectoryGroups_AppendsTable()
+    {
+        ParsedCommit[] parsed =
+        [
+            new("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Rooky", "r@x", "2026-09-16T01:02:03+08:00", "hello", ["src/a.cs", "README.md"]),
+        ];
+        RecentSummary s = GitLogParser.ToSummary(
+            @"I:\repo", "master", parsed[0].Sha,
+            new LogQuery(10, null, null, null, false, [], GitLogParser.GroupDirectory),
+            parsed);
+        string text = s.ToHumanBlock(color: false, verbose: false);
+        Assert.Contains("directories\n", text);
+        int filesAt = text.IndexOf("files\n", StringComparison.Ordinal);
+        int dirsAt = text.IndexOf("directories\n", StringComparison.Ordinal);
+        Assert.True(dirsAt > filesAt);
+        Assert.Contains("src", text[dirsAt..]);
+        Assert.Contains("_\n", text[dirsAt..]);
+    }
+
+    [Fact]
+    public void ValidateQuery_RejectsUnknownGroup()
+    {
+        GitrecentException e = Assert.Throws<GitrecentException>(
+            () => GitLogParser.ValidateQuery(new LogQuery(10, null, null, null, false, [], "heatmap")));
+        Assert.Equal("invalid_group", e.Code);
+        Assert.Equal(ExitCodes.InvalidInput, e.ExitCode);
+    }
+
+    [Fact]
+    public void ValidateQuery_AcceptsDirectoryGroup()
+        => GitLogParser.ValidateQuery(new LogQuery(10, null, null, null, false, [], GitLogParser.GroupDirectory));
 }

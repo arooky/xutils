@@ -24,6 +24,10 @@ internal static class GitLogParser
     internal const int MinDays = 1;
     internal const int MaxDays = 36500;
     internal const int ShortShaLength = 7;
+    /// <summary>--group 唯一合法值（设计文档 §2.2）。</summary>
+    internal const string GroupDirectory = "directory";
+    /// <summary>无斜杠顶层文件的组名（写死，设计文档 §2.2）。</summary>
+    internal const string TopLevelGroupName = "_";
 
     /// <summary>交给 git log 的 --pretty=format: 字符串（%x1f = UnitSep）。</summary>
     internal const string PrettyFormat = "%H%x1f%an%x1f%ae%x1f%aI%x1f%s";
@@ -46,6 +50,11 @@ internal static class GitLogParser
         if (query.Days is not null && query.Since is not null)
         {
             throw GitrecentException.DaysAndSince();
+        }
+        if (query.Group is not null &&
+            !string.Equals(query.Group, GroupDirectory, StringComparison.Ordinal))
+        {
+            throw GitrecentException.InvalidGroup(query.Group);
         }
     }
 
@@ -147,10 +156,69 @@ internal static class GitLogParser
             .OrderByDescending(f => f.Commits)
             .ThenBy(f => f.Path, StringComparer.Ordinal)];
 
+        GroupItem[]? groups = query.Group is null ? null : BuildDirectoryGroups(parsed);
+
         return new RecentSummary(
             repo, branch, head, query.Limit, query.Days, query.Since, query.Author, query.FirstParent, query.Paths,
             commits.Length, authors.Length, files.Length,
-            commits, authors, files);
+            commits, authors, files, query.Group, groups);
+    }
+
+    /// <summary>
+    /// 仓库相对路径的第一段目录；无 <c>/</c> 或 <c>\</c> 时归 <see cref="TopLevelGroupName"/>。
+    /// 纯函数，零 I/O。
+    /// </summary>
+    internal static string DirectoryGroupName(string path)
+    {
+        int slash = path.IndexOf('/');
+        int backslash = path.IndexOf('\\');
+        int cut = slash < 0 ? backslash : backslash < 0 ? slash : Math.Min(slash, backslash);
+        if (cut <= 0)
+        {
+            return TopLevelGroupName;
+        }
+        return path[..cut];
+    }
+
+    /// <summary>按第一段目录聚合已解析提交（同源，不再 spawn git）。</summary>
+    private static GroupItem[] BuildDirectoryGroups(ParsedCommit[] parsed)
+    {
+        var fileSets = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        var commitSets = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+
+        foreach (ParsedCommit commit in parsed)
+        {
+            var seenInCommit = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string path in commit.Files)
+            {
+                string name = DirectoryGroupName(path);
+                if (!fileSets.TryGetValue(name, out HashSet<string>? files))
+                {
+                    files = new HashSet<string>(StringComparer.Ordinal);
+                    fileSets[name] = files;
+                }
+                files.Add(path);
+
+                if (seenInCommit.Add(name))
+                {
+                    if (!commitSets.TryGetValue(name, out HashSet<string>? shas))
+                    {
+                        shas = new HashSet<string>(StringComparer.Ordinal);
+                        commitSets[name] = shas;
+                    }
+                    shas.Add(commit.Sha);
+                }
+            }
+        }
+
+        return [.. fileSets
+            .Select(kv => new GroupItem(
+                kv.Key,
+                kv.Value.Count,
+                commitSets.GetValueOrDefault(kv.Key)?.Count ?? 0))
+            .OrderByDescending(g => g.Commits)
+            .ThenByDescending(g => g.Files)
+            .ThenBy(g => g.Name, StringComparer.Ordinal)];
     }
 
     /// <summary>人类轨默认提交行用的日历日：取 ISO-8601 中 T 之前的部分。</summary>

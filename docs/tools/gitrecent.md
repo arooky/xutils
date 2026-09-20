@@ -1,6 +1,6 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 状态：v0.2 本版定稿 · 技术栈：C#/.NET · 版本目标：0.2.0
+> 状态：v0.3 本版定稿 · 技术栈：C#/.NET · 版本目标：0.3.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -20,10 +20,11 @@ gitrecent [options] [repo] [--] [pathspec...]
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | v0.1（已发布） | 当前分支 `git log` 摘要：提交列表、作者计数、文件触及计数；`--limit` / `--days` / `--author`；工作树路径；双轨输出 | 最小可用集 |
-| **v0.2（本版）** | `--since` 原始 git 时间串；可选路径过滤（`repo` 之后的位置参数或 `--` 后的 pathspec）；`--first-parent` | 本文档定稿范围 |
-| 更后（仅记录不实现） | `--group directory`、`--extensions`、`--heatmap`、裸仓 | 明确非目标，见 §6 |
+| v0.2（已发布） | `--since` 原始 git 时间串；可选路径过滤（`repo` 之后的位置参数或 `--` 后的 pathspec）；`--first-parent` | 已发布 `gitrecent-v0.2.0` |
+| **v0.3（本版）** | `--group directory`：把触及文件按仓库相对路径的第一段目录聚合（只读分组，不是 gitk） | 本文档定稿范围 |
+| 更后（仅记录不实现） | `--extensions`、`--heatmap`、裸仓 | 明确非目标，见 §6 |
 
-v0.2 兼容：不传 `--since` / `--first-parent` / 路径过滤时，`--limit` / `--days` / `--author` / `[repo]` 的语义、退出码与人类轨布局与 v0.1 一致。`--json` 的 `version` 升为 `0.2.0`，并**追加**默认字段 `since=null`、`first_parent=false`、`paths=[]`；既有字段含义不变。
+v0.3 兼容：不传 `--group` 时，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.2 一致。`--json` 的 `version` 升为 `0.3.0`，并**追加**默认字段 `group=null`、`groups=null`；既有字段含义不变。`--group directory` 可与 `--limit` / `--days` / `--since` / pathspec / `--first-parent` / `--author` 组合；分组只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -51,6 +52,7 @@ gitrecent --days 7 --json                # 近 7 天变更的机器轨摘要
 gitrecent --since "2 weeks ago" --json   # 用 git 能懂的时间串截断
 gitrecent --first-parent                 # 只沿第一父提交走合并历史
 gitrecent -- README.md                   # 只看触及该路径的提交
+gitrecent --group directory --limit 5    # 按顶层目录聚合触及文件
 ```
 
 范围选项：
@@ -62,6 +64,7 @@ gitrecent -- README.md                   # 只看触及该路径的提交
 | `--since S` | 省略 | 原样交给 `git log --since=`（git approxidate：如 `2 weeks ago`、`2024-01-01`、`yesterday`）。本工具**不**二次解析。空白串 → `error.code="invalid_since"`，退出码 **3**。git 因该时间串非零退出 → `error.code="git_failed"`，退出码 **1**（部分 git 版本会吞掉无法识别的串并成功）。含空格的时间串须作为**一个**参数（加引号） |
 | `--author S` | 省略 | 原样交给 `git log --author=`（Git 子串/正则语义，**无 `me` 别名**） |
 | `--first-parent` | 关 | 传给 `git log --first-parent`：合并提交只沿第一父提交。默认关闭（与 v0.1 / 默认 `git log` 一致） |
+| `--group MODE` | 省略（不分组） | 只接受 **`directory`**（Ordinal 精确匹配）。把选定提交触及的文件按仓库相对路径的**第一段目录**聚合，见下「目录分组」。省略时人类轨不加 directories 段，JSON `group`/`groups` 为 `null`（v0.2 布局兼容）。其它值（含空白、`heatmap`、`extensions`）→ `error.code="invalid_group"`，退出码 **3** |
 
 `--days` 与 `--since` **互斥**：同时给出 → `error.code="usage"`，退出码 **2**（尚未 spawn git）。`--days` 是「最近 N 天」的糖；需要 git 原始时间串时用 `--since`。
 
@@ -75,12 +78,23 @@ gitrecent -- README.md                   # 只看触及该路径的提交
 - 不解释 git pathspec 语法（含 glob、`:(glob)` 等），也不把 pathspec 改成绝对路径
 - 空的 `--`（后面没有任何 token）与未过滤相同
 
+目录分组（`--group directory`）：
+
+- 输入是**已经选出的**提交及其 `files[]`（同一份 `git log --name-only`），再按路径第一段聚合；**禁止**再 spawn 一次 git
+- 路径以 `/` 或 `\` 分段（git `--name-only` 通常是 `/`）；第一段 = 第一个分隔符之前的部分
+- **无斜杠的顶层文件**（`README.md`、`.gitignore`）归 **`_`**（写死；名为 `_` 的顶层目录与顶层文件同组，接受此碰撞）
+- `.github/workflows/ci.yml` 的组名是 `.github`，不是 `_`
+- 每组：`name`（第一段或 `_`）、`files`（组内唯一路径数）、`commits`（至少触及该组一个文件的选定提交数）
+- 排序：`commits` 降序，同计数再 `files` 降序，再 `name` 的 Ordinal
+- 可与 `--limit` / `--days` / `--since` / `--author` / `--first-parent` / pathspec 同用：先按那些条件选出提交，再分组
+- `-q` 仍只输出文件排行，不加 directories 块（quiet 语义与 v0.2 相同）
+
 输入来源：
 
 - 给出 `repo`：必须存在且为目录；Windows 上同时接受 `/` 与 `\`
 - 省略 `repo`：使用 `Environment.CurrentDirectory`
 - 以 `-` 开头且不是单独 `-`、也不是 `--` 之后的参数视为未知 flag；真实目录名以 `-` 开头时请写 `./-dir`
-- v0.1 **不**把 `-` 当作 stdin；v0.2 仍不做 stdin
+- v0.1 **不**把 `-` 当作 stdin；v0.3 仍不做 stdin
 
 Git 调用（I/O，不是纯函数）：
 
@@ -116,6 +130,17 @@ files
      3  scripts/smoke.ps1
 ```
 
+缺省（无 `--group`）到 files 为止。`--group directory` 时在 files 之后追加：
+
+```
+directories
+     8  12  xutils-dotnet
+     3   4  docs
+     1   2  _
+```
+
+directories 段：左列 commits、中列 files、右列组名。
+
 - `repo`：`git rev-parse --show-toplevel` 原样
 - `branch`：`git rev-parse --abbrev-ref HEAD`
 - `head`：当前 `HEAD` 完整 sha 的短 7 位；无提交时为 `-`
@@ -124,14 +149,16 @@ files
 - `-q`：只输出文件排行，`count` + TAB + `path`，无表头；无文件时 stdout 为空
 - 作者按 name+email 聚合，计数降序，同计数再按 name、email 的 Ordinal
 - 文件按「被多少条选定提交触及」计数（单提交内重复路径只计一次），计数降序，同计数再按 path 的 Ordinal
+- 仅当 `--group directory` 时，在 files 段之后追加 **directories** 段：两列计数（commits、files）右对齐，然后是组名。缺省不加此段
 - 颜色只装饰标签/状态，无色时信息不丢失
-- 人类轨**不**回显 `--since` / `--first-parent` / pathspec（查询条件只在 `--json` 的 `since` / `first_parent` / `paths`）
+- 人类轨**不**回显 `--since` / `--first-parent` / pathspec / `--group`（查询条件只在 `--json` 的 `since` / `first_parent` / `paths` / `group`）
 
 失败场景：
 
 - `--limit` 越界 → `error.code="invalid_limit"`，退出码 **3**
 - `--days` 越界 → `error.code="invalid_days"`，退出码 **3**
 - `--since` 为空白串 → `error.code="invalid_since"`，退出码 **3**
+- `--group` 不是精确的 `directory`（含空白串）→ `error.code="invalid_group"`，退出码 **3**
 - `--days` 与 `--since` 同时给出 → `error.code="usage"`，退出码 **2**
 - 路径存在但不是目录（作为 `repo`）→ `error.code="not_a_directory"`，退出码 **3**
 - `repo` 路径不存在 / 空路径 → `error.code="not_found"`，退出码 **4**
@@ -144,7 +171,7 @@ files
 
 ### 2.3 stdin 批处理
 
-v0.2 **不做** stdin / JSONL 批处理。`repo` 省略表示当前目录，不是从 stdin 读路径列表。
+v0.3 **不做** stdin / JSONL 批处理。`repo` 省略表示当前目录，不是从 stdin 读路径列表。
 
 ## 3. 退出码表
 
@@ -153,13 +180,13 @@ v0.2 **不做** stdin / JSONL 批处理。`repo` 省略表示当前目录，不�
 | 0 | 成功 | 已生成摘要（含过滤后 0 条提交、空仓库） |
 | 1 | 一般性失败 / 结果为否 | git 子进程失败（非「不是仓库」、非「尚无提交」），含 git 因 `--since` 非零退出 |
 | 2 | 用法错误 | 未知 flag、flag 缺值、`--days` 与 `--since` 同用 |
-| 3 | 输入无效 | `--limit` / `--days` 越界、`--since` 空白、`repo` 不是目录 |
+| 3 | 输入无效 | `--limit` / `--days` 越界、`--since` 空白、`--group` 非法、`repo` 不是目录 |
 | 4 | 资源不存在 | `repo` 路径不存在、不是 git 工作树、git 不在 PATH |
 | 5 | 权限不足 | 无权读该目录或执行 git |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | git 子进程超过 30s |
 
-v0.2 实际可能出现的退出码：0、1、2、3、4、5、124。
+v0.3 实际可能出现的退出码：0、1、2、3、4、5、124。
 
 ## 4. JSON 输出
 
@@ -170,7 +197,7 @@ v0.2 实际可能出现的退出码：0、1、2、3、4、5、124。
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -183,6 +210,7 @@ v0.2 实际可能出现的退出码：0、1、2、3、4、5、124。
     "author": null,
     "first_parent": false,
     "paths": ["README.md"],
+    "group": null,
     "commit_count": 1,
     "author_count": 1,
     "file_count": 1,
@@ -202,7 +230,8 @@ v0.2 实际可能出现的退出码：0、1、2、3、4、5、124。
     ],
     "files": [
       { "path": "README.md", "commits": 1 }
-    ]
+    ],
+    "groups": null
   },
   "error": null
 }
@@ -213,7 +242,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -222,6 +251,16 @@ I/O / 用法失败（未形成摘要）：
     "message": "not a git work tree: 'C:\\Temp\\plain'"
   }
 }
+```
+
+`--group directory` 成功时 `group` 为 `"directory"`，`groups` 为数组（可空）。示意：
+
+```json
+"group": "directory",
+"groups": [
+  { "name": "docs", "files": 1, "commits": 1 },
+  { "name": "_", "files": 1, "commits": 1 }
+]
 ```
 
 平坦设计下 `command` 恒为 `"gitrecent"`。`committed_at` 取自 git `%aI`（作者日期，与默认 `git log` 一致）。
@@ -239,12 +278,14 @@ I/O / 用法失败（未形成摘要）：
 | `author` | 未指定时 `null` | `--author` 原样 |
 | `first_parent` | 否 | 是否传了 `--first-parent` |
 | `paths` | 否 | 交给 git 的 pathspec 数组；未过滤时 `[]` |
+| `group` | 未指定时 `null` | 仅 `"directory"`；缺省 `null` |
 | `commit_count` | 否 | `commits.length` |
 | `author_count` | 否 | `authors.length` |
 | `file_count` | 否 | `files.length` |
 | `commits` | 否 | 见下表；过滤后可为 `[]` |
 | `authors` | 否 | name+email 聚合 |
 | `files` | 否 | 路径触及计数 |
+| `groups` | 未分组时 `null` | `--group directory` 时为数组；每项 `name` + `files` + `commits`。0 命中为 `[]` |
 
 `commits[]` 元素：`sha`、`short_sha`（7 位）、`author_name`、`author_email`、`committed_at`、`subject`、`files`（字符串数组，可空数组）。
 
@@ -252,11 +293,13 @@ I/O / 用法失败（未形成摘要）：
 
 `files[]` 元素：`path`、`commits`。
 
+`groups[]` 元素：`name`、`files`（组内唯一路径数）、`commits`（触及该组的选定提交数）。与人类轨 directories 段同源，禁止第二套 git log。
+
 人类轨与 `--json` 轨共用 `RecentSummary`（conventions §3.1）。
 
 ### 4.3 错误码（error.code）
 
-`usage` · `invalid_limit` · `invalid_days` · `invalid_since` · `not_a_directory` · `not_found` · `not_a_repo` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
+`usage` · `invalid_limit` · `invalid_days` · `invalid_since` · `invalid_group` · `not_a_directory` · `not_found` · `not_a_repo` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
 
 ## 5. 平台与编码规则
 
@@ -264,7 +307,7 @@ I/O / 用法失败（未形成摘要）：
 - 所有文本按 UTF-8 处理（conventions §4）；git log 解析器将 CRLF / CR 规范为 LF
 - `core.quotepath=false`，中文等 Unicode 文件名按 UTF-8 原样进入 `files`
 - Git 可执行文件名：`git`（Windows 上即 PATH 中的 `git.exe`）
-- v0.2 只支持**工作树**；裸仓视为 `not_a_repo`
+- v0.3 只支持**工作树**；裸仓视为 `not_a_repo`
 - 本机必须安装 Git；工具不捆绑 git
 
 ## 6. 非目标
@@ -272,10 +315,10 @@ I/O / 用法失败（未形成摘要）：
 - ❌ 不做 gitk / TUI / 分页浏览 / 交互式历史
 - ❌ 不做交互式 rebase、commit、push、reset、checkout、stash 或任何写操作
 - ❌ 不做 LibGit2Sharp / libgit2（AOT 与原生库负担；本工具是进程调用 + 文本解析）
-- ❌ 不做 `--heatmap`、`--group directory`、`--extensions`
+- ❌ 不做 `--heatmap`、`--extensions`；`--group` 只接受 `directory`，不做按扩展名或其它键
 - ❌ 不做裸仓、`--all` 全引用、blame、`gitwhy`
 - ❌ 不做 stdin 路径列表 / JSONL 批处理
-- ❌ 不做 man / completion（v0.2 不交付）
+- ❌ 不做 man / completion（v0.3 不交付）
 
 ## 7. 依赖评估
 
@@ -298,7 +341,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.2.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.0`。
 
 ## 9. 实现与测试要点
 
@@ -306,10 +349,10 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Cli/GitProcess.cs`（I/O）+ `Core/GitLogParser.cs`（纯函数）+ `Output/` + `Docs/`；目录不映射命名空间
 - Git 是 I/O：spawn 与编码在 `GitProcess`；解析与聚合在 `GitLogParser`；禁止把 `git log` 当成纯函数去 mock 掉真实进程路径
 - `--` 分隔在入口拆开（对齐 runx/timex）：`--` 之后全部是 pathspec，不交给 System.CommandLine 当 flag
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.2 五条）；命令级用例在**临时真实 git 仓库**上跑，含 `--since` 日期截断、路径过滤、`--first-parent` 合并线
-- 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF
-- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--since` / `--first-parent` 并升版本号；`README.md` gitrecent 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `gitrecent-v*` **本版不改**。**不**改 gitwhy。**不**在 `samples/generate.ps1` 造 git 仓（幂等 wipe 不适合 `.git`）；smoke 打仓库根 `$RepoRoot`
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.2 六条，含对本仓 `gitrecent --group directory --limit 5`）；命令级用例在**临时真实 git 仓库**上跑，含 `--since` 日期截断、路径过滤、`--first-parent` 合并线、`--group directory` 顶层 `_` 与第一段聚合
+- 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF；分组同时接受 `/` 与 `\` 分段
+- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--group directory` 并升版本号；`README.md` gitrecent 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `gitrecent-v*` **本版不改**。**不**改 gitwhy。**不**在 `samples/generate.ps1` 造 git 仓（幂等 wipe 不适合 `.git`）；smoke 打仓库根 `$RepoRoot`
 
-## 10. v0.2 范围冻结
+## 10. v0.3 范围冻结
 
-v0.2 只交付 §2.0 本版行：`--since`、路径过滤、`--first-parent`。heatmap、`--group directory`、裸仓、man/completion、写操作均不进入本标签。
+v0.3 只交付 §2.0 本版行：`--group directory` 只读分组。`--extensions`、`--heatmap`、裸仓、man/completion、写操作均不进入本标签。

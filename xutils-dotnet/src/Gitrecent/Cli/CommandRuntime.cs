@@ -46,9 +46,10 @@ internal static class CommandRuntime
         string? since = parseResult.GetValue(query.Since);
         string? author = parseResult.GetValue(query.Author);
         bool firstParent = parseResult.GetValue(query.FirstParent);
+        string? group = parseResult.GetValue(query.Group);
         string[] positional = parseResult.GetValue(query.Paths) ?? [];
         string[] paths = ConcatPaths(positional, dashPaths);
-        return new LogQuery(limit, days, since, author, firstParent, paths);
+        return new LogQuery(limit, days, since, author, firstParent, paths, group);
     }
 
     private static string[] ConcatPaths(string[] positional, string[] dashPaths)
