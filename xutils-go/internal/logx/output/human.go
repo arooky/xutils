@@ -77,7 +77,7 @@ func FormatResult(report *core.LogReport, quiet bool) string {
 	if report == nil {
 		return ""
 	}
-	multi := len(report.Paths) > 1
+	multi := len(report.Paths) > 1 || uniqueEventPaths(report) > 1
 	var b strings.Builder
 	for i, ev := range report.Events {
 		if i > 0 {
@@ -122,4 +122,15 @@ func FormatFilter(report *core.LogReport) string {
 		until = *report.Until
 	}
 	return fmt.Sprintf("logx: level=%s since=%s until=%s", level, since, until)
+}
+
+func uniqueEventPaths(report *core.LogReport) int {
+	if report == nil {
+		return 0
+	}
+	seen := make(map[string]struct{}, len(report.Events))
+	for _, ev := range report.Events {
+		seen[ev.Path] = struct{}{}
+	}
+	return len(seen)
 }

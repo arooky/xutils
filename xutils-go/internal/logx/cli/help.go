@@ -4,8 +4,8 @@ package cli
 
 const helpHeader = `logx — 文本日志抽事件与时间线
 
-读一份或多份文本日志，抽出带时间戳与级别的事件，可按最低级别或时间窗（绝对时刻或相对现在的 duration）过滤并打一条时间线。
-多文件按时间戳合并。可选 -f/--follow 先输出当前已匹配事件再跟随增长；--json 与 -f 同用时每条新匹配事件一行完整 envelope（JSONL）。不是 ELK；不做 Event Log ingest、SQL/Nginx 专用解析或 AI explain。与 linex 分界：linex 数行，logx 抽事件。
+读一份或多份文本日志（普通文件或目录），抽出带时间戳与级别的事件，可按最低级别或时间窗（绝对时刻或相对现在的 duration）过滤并打一条时间线。
+目录递归普通文件，不跟随目录链接。多文件按时间戳合并。可选 -f/--follow 先输出当前已匹配事件再跟随增长（目录只跟随本次扫描到的文件）。--json 与 -f 同用时每条新匹配事件一行完整 envelope（JSONL）。不是 ELK；不做 Event Log ingest、SQL/Nginx 专用解析或 AI explain。与 linex 分界：linex 数行，logx 抽事件。
 
 用法：
   logx [选项] <file>...
@@ -19,7 +19,7 @@ const helpExamples = `示例：
 
   # 按最低级别过滤并输出 JSON
   logx --level error --json samples/fixtures/logx/app.log
-  #   {"tool":"logx","version":"0.5.0","command":"logx","ok":true,...}
+  #   {"tool":"logx","version":"0.6.0","command":"logx","ok":true,...}
 
   # 多文件按时间戳合并
   logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log
@@ -37,11 +37,19 @@ const helpExamples = `示例：
   logx --json -f --idle-timeout 500ms samples/fixtures/logx/app.log
   #   每条新匹配事件一行 envelope；空闲结束不另写汇总                     退出码 0
 
+  # 目录递归普通文件
+  logx --json samples/fixtures/logx
+  #   递归目录下普通文件；events[].path 为实际文件；paths 仍是目录        退出码 0
+
+  # 目录递归并排除
+  logx --exclude worker.log --json samples/fixtures/logx
+  #   exclude 回显；不含 worker.log 中的事件                             退出码 0
+
 退出码：
-  0 成功抽出时间线（含 0 条命中；-f 因 EOF / --idle-timeout / 信号结束）
+  0 成功抽出时间线（含 0 条命中、空目录；-f 因 EOF / --idle-timeout / 信号结束）
   1 读文件/stdin 的其他 I/O 错误
   2 用法错误（未知 flag、缺参数、- 与路径混用、多个 -、--idle-timeout/--timeout 未配 -f）
-  3 输入无效（空路径、非普通文件、非法 UTF-8、含 NUL、非法 --level/--since/--until/--idle-timeout/--timeout）
+  3 输入无效（空路径、非普通文件、非法 UTF-8、含 NUL、非法 --level/--since/--until/--idle-timeout/--timeout/--exclude）
   4 路径不存在
   5 权限不足
   124 -f --timeout 总墙钟到期

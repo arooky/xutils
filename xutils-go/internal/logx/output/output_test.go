@@ -38,6 +38,18 @@ func TestFormatResultTimelineAndQuiet(t *testing.T) {
 	if !strings.Contains(m, "a.log\t"+ts+"\tinfo\tstarted") {
 		t.Fatalf("多文件人类轨应带 path：%q", m)
 	}
+
+	fromDir := &core.LogReport{
+		Paths: []string{"logs"},
+		Events: []core.Event{
+			{Path: "logs/a.log", Timestamp: &ts, Level: core.LevelInfo, Message: "started"},
+			{Path: "logs/b.log", Timestamp: nil, Level: core.LevelUnknown, Message: "plain"},
+		},
+	}
+	d := FormatResult(fromDir, false)
+	if !strings.Contains(d, "logs/a.log\t") {
+		t.Fatalf("单目录展开多文件应带 path：%q", d)
+	}
 }
 
 func TestColorizeNoColorPreservesText(t *testing.T) {
@@ -68,6 +80,7 @@ func TestWriteJSONLineIsCompactEnvelope(t *testing.T) {
 		core.Event{Path: "app.log", Line: 1, Level: core.LevelInfo, Message: "started", Raw: "INFO started"},
 		1,
 		1,
+		nil,
 	)
 	if err := WriteJSONLine(&buf, rep, true, nil); err != nil {
 		t.Fatal(err)

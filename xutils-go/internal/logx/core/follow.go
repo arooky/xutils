@@ -60,6 +60,7 @@ type followAcc struct {
 	scanned  int
 	matched  []Event
 	filter   Filter
+	exclude  []string
 	onEvent  func(ev Event, scanned, matched int)
 }
 
@@ -84,14 +85,19 @@ func (a *followAcc) report() *LogReport {
 	if a.matched == nil {
 		a.matched = []Event{}
 	}
+	path := ""
+	if len(a.displays) > 0 {
+		path = a.displays[0]
+	}
 	return &LogReport{
-		Path:    a.displays[0],
-		Paths:   a.displays,
+		Path:    path,
+		Paths:   append([]string(nil), a.displays...),
 		Scanned: a.scanned,
 		Matched: len(a.matched),
 		Level:   a.filter.LevelJSON(),
 		Since:   a.filter.SinceJSON(),
 		Until:   a.filter.UntilJSON(),
+		Exclude: excludeOrNil(a.exclude),
 		Events:  a.matched,
 	}
 }
@@ -105,6 +111,11 @@ func followOutcome(acc *followAcc, code int, errObj *Error) Outcome {
 
 // ScanFollow 先抽当前已匹配事件，再跟随增长。停止条件：EOF / idle / timeout / Stop。
 func ScanFollow(paths []string, stdin io.Reader, filter Filter, ctl FollowCtl) Outcome {
+	return ScanFollowExclude(paths, stdin, filter, ctl, nil)
+}
+
+// ScanFollowExclude 与 ScanFollow 相同，并应用 --exclude。目录只 Expand 一次。
+func ScanFollowExclude(paths []string, stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string) Outcome {
 	if len(paths) == 0 {
 		return Outcome{
 			ExitCode: ExitUsage,
@@ -112,9 +123,18 @@ func ScanFollow(paths []string, stdin io.Reader, filter Filter, ctl FollowCtl) O
 		}
 	}
 	if len(paths) == 1 && paths[0] == "-" {
-		return followStdin(stdin, filter, ctl)
+		return followStdin(stdin, filter, ctl, exclude)
 	}
-	return followFiles(paths, filter, ctl)
+	files, errObj := Expand(paths, exclude)
+	if errObj != nil {
+		return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+	}
+	return FollowFiles(paths, files, filter, ctl, exclude)
+}
+
+// FollowFiles 跟随已经 Expand 过的普通文件列表。跟随时不重新扫目录、不加新文件。
+func FollowFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclude []string) Outcome {
+	return followFiles(userPaths, files, filter, ctl, exclude)
 }
 
 type fileTail struct {
@@ -125,18 +145,23 @@ type fileTail struct {
 	ext     Extractor
 }
 
-func followFiles(paths []string, filter Filter, ctl FollowCtl) Outcome {
-	acc := &followAcc{filter: filter, onEvent: nil, matched: []Event{}}
-	tails := make([]*fileTail, 0, len(paths))
-	initial := make([][]Event, len(paths))
+func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclude []string) Outcome {
+	acc := &followAcc{
+		displays: append([]string(nil), userPaths...),
+		filter:   filter,
+		exclude:  exclude,
+		onEvent:  nil,
+		matched:  []Event{},
+	}
+	tails := make([]*fileTail, 0, len(files))
+	initial := make([][]Event, len(files))
 
-	for i, path := range paths {
+	for i, path := range files {
 		t, events, errObj := openTail(path, i)
 		if errObj != nil {
 			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 		}
 		tails = append(tails, t)
-		acc.displays = append(acc.displays, t.display)
 		for j := range events {
 			events[j].Path = t.display
 			events[j].FileIndex = i
@@ -153,7 +178,7 @@ func followFiles(paths []string, filter Filter, ctl FollowCtl) Outcome {
 	if snap == nil {
 		snap = []Event{}
 	}
-	if len(paths) > 1 {
+	if len(files) > 1 {
 		sortMatched(snap)
 	}
 	acc.scanned = scanned
@@ -303,7 +328,7 @@ func flushTails(tails []*fileTail, acc *followAcc) *Error {
 	return nil
 }
 
-func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl) Outcome {
+func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string) Outcome {
 	if stdin == nil {
 		stdin = os.Stdin
 	}
@@ -311,6 +336,7 @@ func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl) Outcome {
 		displays: []string{"-"},
 		matched:  []Event{},
 		filter:   filter,
+		exclude:  exclude,
 		onEvent:  ctl.OnEvent,
 	}
 	chunks := make(chan stdinChunk, 4)

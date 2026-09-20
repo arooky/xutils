@@ -64,6 +64,8 @@ func TestHelpAndVersion(t *testing.T) {
 		"logx --since 10m --json samples/fixtures/logx/recent.log",
 		"logx -f --idle-timeout 500ms samples/fixtures/logx/app.log",
 		"logx --json -f --idle-timeout 500ms samples/fixtures/logx/app.log",
+		"logx --json samples/fixtures/logx",
+		"logx --exclude worker.log --json samples/fixtures/logx",
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -71,7 +73,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "logx 0.5.0" {
+	if exit != 0 || strings.TrimSpace(out) != "logx 0.6.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -93,6 +95,8 @@ func TestUsageErrors(t *testing.T) {
 		{"bad relative", []string{"--since", "10min", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"idle without follow", []string{"--idle-timeout", "200ms", "a.log"}, core.ExitUsage, core.CodeUsageError},
 		{"timeout without follow", []string{"--timeout", "200ms", "a.log"}, core.ExitUsage, core.CodeUsageError},
+		{"empty exclude", []string{"--exclude", "", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"bad exclude glob", []string{"--exclude", "[", "a.log"}, core.ExitInvalidInput, core.CodeInvalidInput},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -137,7 +141,7 @@ func TestJSONAndHumanFromFile(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.5.0" {
+	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.6.0" {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result == nil || env.Result.Matched != 1 || env.Result.Level == nil || *env.Result.Level != "error" {
@@ -148,6 +152,9 @@ func TestJSONAndHumanFromFile(t *testing.T) {
 	}
 	if env.Result.Events[0].Path != p || len(env.Result.Paths) != 1 || env.Result.Paths[0] != p {
 		t.Fatalf("path 字段：%+v", env.Result)
+	}
+	if env.Result.Exclude != nil {
+		t.Fatalf("未指定 exclude 应为 null：%v", env.Result.Exclude)
 	}
 }
 
@@ -350,7 +357,7 @@ func TestRelativeSince10mInjectedClock(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.5.0" || env.Result == nil || env.Result.Matched != 1 {
+	if env.Version != "0.6.0" || env.Result == nil || env.Result.Matched != 1 {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result.Events[0].Message != "recent-in-window" {
@@ -420,7 +427,7 @@ func TestFollowIdleJSONMatchesScan(t *testing.T) {
 	if len(envs) != 2 {
 		t.Fatalf("应两行 envelope，得到 %d\n%s", len(envs), out)
 	}
-	if !envs[0].OK || envs[0].Version != "0.5.0" || envs[0].Result == nil || envs[0].Result.Matched != 1 {
+	if !envs[0].OK || envs[0].Version != "0.6.0" || envs[0].Result == nil || envs[0].Result.Matched != 1 {
 		t.Fatalf("第1行 %+v", envs[0])
 	}
 	if len(envs[0].Result.Events) != 1 || envs[0].Result.Events[0].Message != "started" {
@@ -562,5 +569,43 @@ func TestFollowStopChannel(t *testing.T) {
 	envs := decodeJSONL(t, out)
 	if len(envs) != 1 || envs[0].Result == nil || envs[0].Result.Matched != 1 {
 		t.Fatalf("%+v", envs)
+	}
+}
+
+func TestEmptyDirJSONSuccess(t *testing.T) {
+	dir := t.TempDir()
+	out, errb, exit := runCLI("--json", dir)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Result == nil || env.Result.Matched != 0 || env.Result.Scanned != 0 {
+		t.Fatalf("%+v", env)
+	}
+	if env.Result.Events == nil || len(env.Result.Events) != 0 {
+		t.Fatalf("events 应为空数组：%+v", env.Result.Events)
+	}
+	if env.Result.Path != dir || len(env.Result.Paths) != 1 {
+		t.Fatalf("paths=%+v", env.Result)
+	}
+}
+
+func TestDirHumanIncludesPathColumn(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "a.log"), []byte("2026-07-27T17:10:00Z INFO a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.log"), []byte("2026-07-27T17:20:00Z INFO b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, exit := runCLI(dir)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q", exit, errb)
+	}
+	if !strings.Contains(out, "a.log") || !strings.Contains(out, "b.log") {
+		t.Fatalf("单目录多文件人类轨应带 path：%q", out)
 	}
 }

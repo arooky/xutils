@@ -67,6 +67,10 @@ func classifyStat(path string, err error) *Error {
 	return &Error{Code: CodeIOError, Message: fmt.Sprintf("读取失败：'%s'：%v", path, err)}
 }
 
+func ExitFor(err *Error) int {
+	return exitFor(err)
+}
+
 func exitFor(err *Error) int {
 	if err == nil {
 		return ExitOK
@@ -85,23 +89,41 @@ func exitFor(err *Error) int {
 	}
 }
 
-// Scan 读盘、抽事件、过滤，组装 Outcome。paths 长度 ≥1；N=1 保持文件序，N≥2 按时间戳合并。
+// Scan 读盘、抽事件、过滤，组装 Outcome。paths 为用户 argv；目录先 Expand。
+// 展开后 N=1 保持文件序，N≥2 按时间戳合并。
 func Scan(paths []string, stdin io.Reader, filter Filter) Outcome {
+	return ScanExclude(paths, stdin, filter, nil)
+}
+
+// ScanExclude 与 Scan 相同，并应用 --exclude。
+func ScanExclude(paths []string, stdin io.Reader, filter Filter, exclude []string) Outcome {
 	if len(paths) == 0 {
 		return Outcome{
 			ExitCode: ExitUsage,
 			Err:      &Error{Code: CodeUsageError, Message: "需要 <file>"},
 		}
 	}
-	displays := make([]string, 0, len(paths))
+	files, errObj := Expand(paths, exclude)
+	if errObj != nil {
+		return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+	}
+	return scanFiles(paths, files, stdin, filter, exclude)
+}
+
+func scanFiles(userPaths, files []string, stdin io.Reader, filter Filter, exclude []string) Outcome {
+	if len(files) == 0 {
+		return Outcome{
+			ExitCode: ExitOK,
+			Report:   emptyReport(userPaths, filter, exclude),
+		}
+	}
 	scanned := 0
 	matched := []Event{}
-	for i, path := range paths {
+	for i, path := range files {
 		content, display, errObj := Load(path, stdin)
 		if errObj != nil {
 			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 		}
-		displays = append(displays, display)
 		events := Extract(content)
 		for j := range events {
 			events[j].Path = display
@@ -113,21 +135,40 @@ func Scan(paths []string, stdin io.Reader, filter Filter) Outcome {
 	if matched == nil {
 		matched = []Event{}
 	}
-	if len(paths) > 1 {
+	if len(files) > 1 {
 		sortMatched(matched)
 	}
 	return Outcome{
 		ExitCode: ExitOK,
 		Report: &LogReport{
-			Path:    displays[0],
-			Paths:   displays,
+			Path:    userPaths[0],
+			Paths:   append([]string(nil), userPaths...),
 			Scanned: scanned,
 			Matched: len(matched),
 			Level:   filter.LevelJSON(),
 			Since:   filter.SinceJSON(),
 			Until:   filter.UntilJSON(),
+			Exclude: excludeOrNil(exclude),
 			Events:  matched,
 		},
+	}
+}
+
+func emptyReport(userPaths []string, filter Filter, exclude []string) *LogReport {
+	path := ""
+	if len(userPaths) > 0 {
+		path = userPaths[0]
+	}
+	return &LogReport{
+		Path:    path,
+		Paths:   append([]string(nil), userPaths...),
+		Scanned: 0,
+		Matched: 0,
+		Level:   filter.LevelJSON(),
+		Since:   filter.SinceJSON(),
+		Until:   filter.UntilJSON(),
+		Exclude: excludeOrNil(exclude),
+		Events:  []Event{},
 	}
 }
 

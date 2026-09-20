@@ -34,10 +34,14 @@ func WriteJSONLine(w io.Writer, report *core.LogReport, ok bool, errObj *core.Er
 }
 
 // StreamEventReport 用同一 LogReport 字段描述一条新匹配事件（禁止第二套 schema）。
-func StreamEventReport(paths []string, filter core.Filter, ev core.Event, scanned, matched int) *core.LogReport {
+func StreamEventReport(paths []string, filter core.Filter, ev core.Event, scanned, matched int, exclude []string) *core.LogReport {
 	path := "-"
 	if len(paths) > 0 {
 		path = paths[0]
+	}
+	ex := exclude
+	if len(ex) == 0 {
+		ex = nil
 	}
 	return &core.LogReport{
 		Path:    path,
@@ -47,6 +51,7 @@ func StreamEventReport(paths []string, filter core.Filter, ev core.Event, scanne
 		Level:   filter.LevelJSON(),
 		Since:   filter.SinceJSON(),
 		Until:   filter.UntilJSON(),
+		Exclude: ex,
 		Events:  []core.Event{ev},
 	}
 }

@@ -33,6 +33,7 @@ type Options struct {
 	Follow      bool
 	IdleTimeout string
 	Timeout     string
+	Exclude     []string
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -97,28 +98,42 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 	if errObj != nil {
 		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
+	for _, p := range opts.Exclude {
+		if errObj := core.ValidateExclude(p); errObj != nil {
+			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+		}
+	}
 
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
 
+	files, errObj := core.Expand(rest, opts.Exclude)
+	if errObj != nil {
+		return emitFatal(stdout, stderr, opts, errObj, core.ExitFor(errObj))
+	}
+
 	var outcome core.Outcome
 	if opts.Follow {
+		multi := len(files) > 1
 		if opts.JSON {
 			ctl.OnEvent = func(ev core.Event, scanned, matched int) {
-				rep := output.StreamEventReport(rest, filter, ev, scanned, matched)
+				rep := output.StreamEventReport(rest, filter, ev, scanned, matched, opts.Exclude)
 				if werr := output.WriteJSONLine(stdout, rep, true, nil); werr != nil {
 					fmt.Fprintf(stderr, "logx: 输出错误：%v\n", werr)
 				}
 			}
 		} else {
-			multi := len(rest) > 1
 			ctl.OnEvent = func(ev core.Event, _, _ int) {
 				fmt.Fprintln(stdout, output.FormatEvent(ev, multi, opts.Quiet))
 			}
 		}
-		outcome = core.ScanFollow(rest, stdin, filter, ctl)
+		if len(rest) == 1 && rest[0] == "-" {
+			outcome = core.ScanFollowExclude(rest, stdin, filter, ctl, opts.Exclude)
+		} else {
+			outcome = core.FollowFiles(rest, files, filter, ctl, opts.Exclude)
+		}
 	} else {
-		outcome = core.Scan(rest, stdin, filter)
+		outcome = core.ScanExclude(rest, stdin, filter, opts.Exclude)
 	}
 	if outcome.ExitCode != core.ExitOK {
 		return emitFatal(stdout, stderr, opts, outcome.Err, outcome.ExitCode)
@@ -153,6 +168,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Follow, "follow", "f", false, "先输出当前已匹配事件，再跟随文件增长")
 	fs.StringVar(&opts.IdleTimeout, "idle-timeout", "", "仅与 -f 联用：EOF 后空闲该 duration 则成功结束")
 	fs.StringVar(&opts.Timeout, "timeout", "", "仅与 -f 联用：总墙钟到期退出 124")
+	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定；仅目录递归子项）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 

@@ -41,7 +41,13 @@ func fixtureWorkerLog(t *testing.T) string {
 	return fixtureLogx(t, "worker.log")
 }
 
-// TestExampleContract 覆盖 --help 六条示例（设计文档 §2.5 / conventions §6）。
+func fixtureLogxDir(t *testing.T) string {
+	t.Helper()
+	p := fixtureAppLog(t)
+	return filepath.Dir(p)
+}
+
+// TestExampleContract 覆盖 --help 八条示例（设计文档 §2.5 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	logPath := fixtureAppLog(t)
 	workerPath := fixtureWorkerLog(t)
@@ -68,7 +74,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.5.0" || !env.OK {
+		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.6.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -97,7 +103,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.5.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.6.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Matched != 9 {
@@ -142,7 +148,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.5.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.6.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Matched != 1 || env.Result.Events[0].Message != "recent-in-window" {
@@ -174,12 +180,69 @@ func TestExampleContract(t *testing.T) {
 			t.Fatalf("JSONL 至少两行 envelope，得到 %d\n%s", len(envs), out)
 		}
 		for i, env := range envs {
-			if !env.OK || env.Version != "0.5.0" || env.Result == nil || len(env.Result.Events) != 1 {
+			if !env.OK || env.Version != "0.6.0" || env.Result == nil || len(env.Result.Events) != 1 {
 				t.Fatalf("行 %d %+v", i, env)
 			}
 		}
 		if envs[0].Result.Events[0].Message != "started" {
 			t.Fatalf("首条 %q", envs[0].Result.Events[0].Message)
+		}
+	})
+
+	t.Run("example7_dir_json", func(t *testing.T) {
+		dir := fixtureLogxDir(t)
+		out, errb, exit := runCLI("--json", dir)
+		if exit != core.ExitOK {
+			t.Fatalf("退出码 = %d out=%q err=%q", exit, out, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Version != "0.6.0" {
+			t.Fatalf("%+v", env)
+		}
+		if env.Result.Path != dir || len(env.Result.Paths) != 1 || env.Result.Paths[0] != dir {
+			t.Fatalf("paths 应为目录 argv：%+v", env.Result)
+		}
+		if env.Result.Matched == 0 {
+			t.Fatal("目录递归应扫到事件")
+		}
+		sawApp := false
+		for _, ev := range env.Result.Events {
+			if filepath.Base(ev.Path) == "app.log" {
+				sawApp = true
+				break
+			}
+		}
+		if !sawApp {
+			t.Fatalf("应含 app.log 事件：%+v", env.Result.Events)
+		}
+		if env.Result.Exclude != nil {
+			t.Fatalf("未指定 exclude 应为 null：%v", env.Result.Exclude)
+		}
+	})
+
+	t.Run("example8_dir_exclude_worker", func(t *testing.T) {
+		dir := fixtureLogxDir(t)
+		out, errb, exit := runCLI("--exclude", "worker.log", "--json", dir)
+		if exit != core.ExitOK {
+			t.Fatalf("退出码 = %d out=%q err=%q", exit, out, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil {
+			t.Fatalf("%+v", env)
+		}
+		if len(env.Result.Exclude) != 1 || env.Result.Exclude[0] != "worker.log" {
+			t.Fatalf("exclude 回显：%v", env.Result.Exclude)
+		}
+		for _, ev := range env.Result.Events {
+			if filepath.Base(ev.Path) == "worker.log" {
+				t.Fatalf("不应含 worker.log：%+v", ev)
+			}
 		}
 	})
 }
