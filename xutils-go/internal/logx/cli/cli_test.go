@@ -63,6 +63,7 @@ func TestHelpAndVersion(t *testing.T) {
 		"logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log",
 		"logx --since 10m --json samples/fixtures/logx/recent.log",
 		"logx -f --idle-timeout 500ms samples/fixtures/logx/app.log",
+		"logx --json -f --idle-timeout 500ms samples/fixtures/logx/app.log",
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -70,7 +71,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "logx 0.4.0" {
+	if exit != 0 || strings.TrimSpace(out) != "logx 0.5.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -136,7 +137,7 @@ func TestJSONAndHumanFromFile(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.4.0" {
+	if !env.OK || env.Tool != "logx" || env.Command != "logx" || env.Version != "0.5.0" {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result == nil || env.Result.Matched != 1 || env.Result.Level == nil || *env.Result.Level != "error" {
@@ -349,7 +350,7 @@ func TestRelativeSince10mInjectedClock(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.4.0" || env.Result == nil || env.Result.Matched != 1 {
+	if env.Version != "0.5.0" || env.Result == nil || env.Result.Matched != 1 {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result.Events[0].Message != "recent-in-window" {
@@ -384,6 +385,22 @@ func TestRelativeUntilForwardInjectedClock(t *testing.T) {
 	}
 }
 
+func decodeJSONL(t *testing.T, s string) []output.Envelope {
+	t.Helper()
+	dec := json.NewDecoder(strings.NewReader(s))
+	var out []output.Envelope
+	for {
+		var env output.Envelope
+		if err := dec.Decode(&env); err == io.EOF {
+			break
+		} else if err != nil {
+			t.Fatalf("jsonl: %v\n%s", err, s)
+		}
+		out = append(out, env)
+	}
+	return out
+}
+
 func TestFollowIdleJSONMatchesScan(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "app.log")
 	body := "2026-07-27T17:10:00Z INFO started\n2026-07-27T17:30:00Z ERROR boom\n"
@@ -396,15 +413,46 @@ func TestFollowIdleJSONMatchesScan(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
 	}
-	var env output.Envelope
-	if err := json.Unmarshal([]byte(out), &env); err != nil {
+	if strings.Contains(out, "\n  ") {
+		t.Fatalf("JSONL 应为 compact，不应 pretty-print：%q", out)
+	}
+	envs := decodeJSONL(t, out)
+	if len(envs) != 2 {
+		t.Fatalf("应两行 envelope，得到 %d\n%s", len(envs), out)
+	}
+	if !envs[0].OK || envs[0].Version != "0.5.0" || envs[0].Result == nil || envs[0].Result.Matched != 1 {
+		t.Fatalf("第1行 %+v", envs[0])
+	}
+	if len(envs[0].Result.Events) != 1 || envs[0].Result.Events[0].Message != "started" {
+		t.Fatalf("第1条 %+v", envs[0].Result.Events)
+	}
+	if envs[1].Result == nil || envs[1].Result.Matched != 2 || envs[1].Result.Events[0].Message != "boom" {
+		t.Fatalf("第2行 %+v", envs[1].Result)
+	}
+	if envs[1].Result.Scanned != 2 {
+		t.Fatalf("累计 scanned=%d", envs[1].Result.Scanned)
+	}
+}
+
+func TestJSONWithoutFollowStaysSingleEnvelope(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "app.log")
+	body := "2026-07-27T17:10:00Z INFO started\n2026-07-27T17:30:00Z ERROR boom\n"
+	if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Version != "0.4.0" || env.Result == nil || env.Result.Matched != 2 {
-		t.Fatalf("%+v", env)
+	out, errb, exit := runCLI("--json", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
 	}
-	if env.Result.Events[0].Message != "started" || env.Result.Events[1].Message != "boom" {
-		t.Fatalf("%+v", env.Result.Events)
+	envs := decodeJSONL(t, out)
+	if len(envs) != 1 {
+		t.Fatalf("无 -f 的 --json 必须是单个 envelope，得到 %d\n%s", len(envs), out)
+	}
+	if envs[0].Result == nil || envs[0].Result.Matched != 2 || len(envs[0].Result.Events) != 2 {
+		t.Fatalf("%+v", envs[0].Result)
+	}
+	if !strings.Contains(out, "\n  ") {
+		t.Fatalf("无 -f 应 pretty-print：%q", out)
 	}
 }
 
@@ -433,12 +481,18 @@ func TestFollowTimeout124FakeClock(t *testing.T) {
 	if exit != core.ExitTimeout {
 		t.Fatalf("exit=%d 期望 124 err=%q out=%s", exit, errb, out)
 	}
-	var env output.Envelope
-	if err := json.Unmarshal([]byte(out), &env); err != nil {
-		t.Fatal(err)
+	envs := decodeJSONL(t, out)
+	if len(envs) < 1 {
+		t.Fatalf("至少应有事件行或错误行：%s", out)
 	}
-	if env.OK || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeTimeout {
-		t.Fatalf("%+v", env)
+	last := envs[len(envs)-1]
+	if last.OK || last.Result != nil || last.Error == nil || last.Error.Code != core.CodeTimeout {
+		t.Fatalf("末行应为 timeout %+v", last)
+	}
+	if len(envs) >= 2 {
+		if !envs[0].OK || envs[0].Result == nil || envs[0].Result.Events[0].Message != "started" {
+			t.Fatalf("超时前应已写出事件行 %+v", envs[0])
+		}
 	}
 }
 
@@ -449,12 +503,9 @@ func TestFollowStdinEOF(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
 	}
-	var env output.Envelope
-	if err := json.Unmarshal([]byte(out), &env); err != nil {
-		t.Fatal(err)
-	}
-	if env.Result == nil || env.Result.Path != "-" || env.Result.Matched != 1 {
-		t.Fatalf("%+v", env.Result)
+	envs := decodeJSONL(t, out)
+	if len(envs) != 1 || envs[0].Result == nil || envs[0].Result.Path != "-" || envs[0].Result.Matched != 1 {
+		t.Fatalf("%+v", envs)
 	}
 }
 
@@ -482,15 +533,15 @@ func TestFollowGrowsThenIdle(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
 	}
-	var env output.Envelope
-	if err := json.Unmarshal([]byte(out), &env); err != nil {
-		t.Fatal(err)
+	envs := decodeJSONL(t, out)
+	if len(envs) != 2 {
+		t.Fatalf("应看到追加行 JSONL %d\n%s", len(envs), out)
 	}
-	if env.Result == nil || env.Result.Matched != 2 {
-		t.Fatalf("应看到追加行 %+v", env.Result)
+	if envs[0].Result == nil || envs[0].Result.Events[0].Message != "first" {
+		t.Fatalf("第1行 %+v", envs[0].Result)
 	}
-	if env.Result.Events[1].Message != "second" {
-		t.Fatalf("%+v", env.Result.Events)
+	if envs[1].Result == nil || envs[1].Result.Matched != 2 || envs[1].Result.Events[0].Message != "second" {
+		t.Fatalf("第2行 %+v", envs[1].Result)
 	}
 }
 
@@ -508,11 +559,8 @@ func TestFollowStopChannel(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
 	}
-	var env output.Envelope
-	if err := json.Unmarshal([]byte(out), &env); err != nil {
-		t.Fatal(err)
-	}
-	if env.Result == nil || env.Result.Matched != 1 {
-		t.Fatalf("%+v", env.Result)
+	envs := decodeJSONL(t, out)
+	if len(envs) != 1 || envs[0].Result == nil || envs[0].Result.Matched != 1 {
+		t.Fatalf("%+v", envs)
 	}
 }

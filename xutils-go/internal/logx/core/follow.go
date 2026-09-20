@@ -19,7 +19,8 @@ type FollowCtl struct {
 	Sleep   func(d time.Duration)
 	Now     func() time.Time
 	Stop    <-chan struct{}
-	OnEvent func(Event)
+	// OnEvent 每条新匹配事件回调一次。scanned / matched 为发出时的累计值。
+	OnEvent func(ev Event, scanned, matched int)
 }
 
 func (c FollowCtl) poll() time.Duration {
@@ -59,7 +60,7 @@ type followAcc struct {
 	scanned  int
 	matched  []Event
 	filter   Filter
-	onEvent  func(Event)
+	onEvent  func(ev Event, scanned, matched int)
 }
 
 func (a *followAcc) addRaw(events []Event, display string, fileIndex int) *Error {
@@ -73,7 +74,7 @@ func (a *followAcc) addRaw(events []Event, display string, fileIndex int) *Error
 		}
 		a.matched = append(a.matched, got[0])
 		if a.onEvent != nil {
-			a.onEvent(got[0])
+			a.onEvent(got[0], a.scanned, len(a.matched))
 		}
 	}
 	return nil
@@ -88,9 +89,9 @@ func (a *followAcc) report() *LogReport {
 		Paths:   a.displays,
 		Scanned: a.scanned,
 		Matched: len(a.matched),
-		Level:   a.filter.levelJSON(),
-		Since:   a.filter.sinceJSON(),
-		Until:   a.filter.untilJSON(),
+		Level:   a.filter.LevelJSON(),
+		Since:   a.filter.SinceJSON(),
+		Until:   a.filter.UntilJSON(),
 		Events:  a.matched,
 	}
 }
@@ -159,8 +160,8 @@ func followFiles(paths []string, filter Filter, ctl FollowCtl) Outcome {
 	acc.matched = snap
 	acc.onEvent = ctl.OnEvent
 	if ctl.OnEvent != nil {
-		for _, ev := range snap {
-			ctl.OnEvent(ev)
+		for i, ev := range snap {
+			ctl.OnEvent(ev, acc.scanned, i+1)
 		}
 	}
 

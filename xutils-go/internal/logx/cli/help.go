@@ -5,7 +5,7 @@ package cli
 const helpHeader = `logx — 文本日志抽事件与时间线
 
 读一份或多份文本日志，抽出带时间戳与级别的事件，可按最低级别或时间窗（绝对时刻或相对现在的 duration）过滤并打一条时间线。
-多文件按时间戳合并。可选 -f/--follow 先输出当前已匹配事件再跟随增长。不是 ELK；不做 Event Log ingest、SQL/Nginx 专用解析或 AI explain。与 linex 分界：linex 数行，logx 抽事件。
+多文件按时间戳合并。可选 -f/--follow 先输出当前已匹配事件再跟随增长；--json 与 -f 同用时每条新匹配事件一行完整 envelope（JSONL）。不是 ELK；不做 Event Log ingest、SQL/Nginx 专用解析或 AI explain。与 linex 分界：linex 数行，logx 抽事件。
 
 用法：
   logx [选项] <file>...
@@ -19,7 +19,7 @@ const helpExamples = `示例：
 
   # 按最低级别过滤并输出 JSON
   logx --level error --json samples/fixtures/logx/app.log
-  #   {"tool":"logx","version":"0.4.0","command":"logx","ok":true,...}
+  #   {"tool":"logx","version":"0.5.0","command":"logx","ok":true,...}
 
   # 多文件按时间戳合并
   logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log
@@ -32,6 +32,10 @@ const helpExamples = `示例：
   # 跟随文件，EOF 后空闲结束（禁止无限 follow）
   logx -f --idle-timeout 500ms samples/fixtures/logx/app.log
   #   先打出当前已匹配事件，空闲 500ms 后结束                             退出码 0
+
+  # --json -f：JSONL，每条匹配事件一行完整 envelope（禁止无限 follow）
+  logx --json -f --idle-timeout 500ms samples/fixtures/logx/app.log
+  #   每条新匹配事件一行 envelope；空闲结束不另写汇总                     退出码 0
 
 退出码：
   0 成功抽出时间线（含 0 条命中；-f 因 EOF / --idle-timeout / 信号结束）

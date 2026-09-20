@@ -123,9 +123,9 @@ func Scan(paths []string, stdin io.Reader, filter Filter) Outcome {
 			Paths:   displays,
 			Scanned: scanned,
 			Matched: len(matched),
-			Level:   filter.levelJSON(),
-			Since:   filter.sinceJSON(),
-			Until:   filter.untilJSON(),
+			Level:   filter.LevelJSON(),
+			Since:   filter.SinceJSON(),
+			Until:   filter.UntilJSON(),
 			Events:  matched,
 		},
 	}

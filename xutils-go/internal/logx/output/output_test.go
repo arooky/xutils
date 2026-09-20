@@ -59,3 +59,24 @@ func TestFormatSummaryAndFilter(t *testing.T) {
 		t.Fatalf("%q", got)
 	}
 }
+
+func TestWriteJSONLineIsCompactEnvelope(t *testing.T) {
+	var buf strings.Builder
+	rep := StreamEventReport(
+		[]string{"app.log"},
+		core.Filter{},
+		core.Event{Path: "app.log", Line: 1, Level: core.LevelInfo, Message: "started", Raw: "INFO started"},
+		1,
+		1,
+	)
+	if err := WriteJSONLine(&buf, rep, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	s := buf.String()
+	if strings.Count(s, "\n") != 1 || strings.Contains(s, "\n  ") {
+		t.Fatalf("JSONL 必须一行 compact：%q", s)
+	}
+	if !strings.Contains(s, `"matched":1`) || !strings.Contains(s, `"message":"started"`) {
+		t.Fatalf("%s", s)
+	}
+}

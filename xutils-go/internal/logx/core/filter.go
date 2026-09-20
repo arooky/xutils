@@ -121,7 +121,7 @@ func Apply(events []Event, f Filter) []Event {
 	return out
 }
 
-func (f Filter) levelJSON() *string {
+func (f Filter) LevelJSON() *string {
 	if !f.HasLevel {
 		return nil
 	}
@@ -129,7 +129,7 @@ func (f Filter) levelJSON() *string {
 	return &s
 }
 
-func (f Filter) sinceJSON() *string {
+func (f Filter) SinceJSON() *string {
 	if f.Since == nil {
 		return nil
 	}
@@ -137,7 +137,7 @@ func (f Filter) sinceJSON() *string {
 	return &s
 }
 
-func (f Filter) untilJSON() *string {
+func (f Filter) UntilJSON() *string {
 	if f.Until == nil {
 		return nil
 	}

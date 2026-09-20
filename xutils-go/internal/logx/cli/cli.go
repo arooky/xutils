@@ -103,9 +103,16 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 
 	var outcome core.Outcome
 	if opts.Follow {
-		if !opts.JSON {
+		if opts.JSON {
+			ctl.OnEvent = func(ev core.Event, scanned, matched int) {
+				rep := output.StreamEventReport(rest, filter, ev, scanned, matched)
+				if werr := output.WriteJSONLine(stdout, rep, true, nil); werr != nil {
+					fmt.Fprintf(stderr, "logx: 输出错误：%v\n", werr)
+				}
+			}
+		} else {
 			multi := len(rest) > 1
-			ctl.OnEvent = func(ev core.Event) {
+			ctl.OnEvent = func(ev core.Event, _, _ int) {
 				fmt.Fprintln(stdout, output.FormatEvent(ev, multi, opts.Quiet))
 			}
 		}
@@ -124,7 +131,8 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 		fmt.Fprintln(stderr, output.FormatFilter(outcome.Report))
 	}
 
-	if opts.Follow && !opts.JSON {
+	if opts.Follow {
+		// 人类轨与 JSONL 均已按事件流式写出；成功结束不再写汇总 envelope
 		return outcome.ExitCode
 	}
 	return emitOutcome(stdout, stderr, opts, outcome)
@@ -135,7 +143,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
 
-	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
+	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（无 -f 为单个 envelope；与 -f 同用为 JSONL）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一条 message）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
@@ -160,7 +168,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		fmt.Fprintf(stderr, "logx: %s\n", msg)
 		fmt.Fprintf(stderr, "运行 'logx --help' 查看用法。\n")
 		if wantJSON {
-			_ = output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
+			_ = writeEnvelope(stdout, opts, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
 		}
 		return opts, nil, core.ExitUsage, true
 	}
@@ -215,17 +223,24 @@ func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) 
 	}
 	fmt.Fprintf(stderr, "logx: 错误：%s\n", e.Message)
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
+		if werr := writeEnvelope(stdout, opts, nil, false, e); werr != nil {
 			fmt.Fprintf(stderr, "logx: 输出错误：%v\n", werr)
 		}
 	}
 	return code
 }
 
+func writeEnvelope(stdout io.Writer, opts Options, report *core.LogReport, ok bool, errObj *core.Error) error {
+	if opts.Follow {
+		return output.WriteJSONLine(stdout, report, ok, errObj)
+	}
+	return output.WriteJSON(stdout, report, ok, errObj)
+}
+
 func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) int {
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, outcome.Report, ok, outcome.Err); werr != nil {
+		if werr := writeEnvelope(stdout, opts, outcome.Report, ok, outcome.Err); werr != nil {
 			fmt.Fprintf(stderr, "logx: 输出错误：%v\n", werr)
 		}
 		return outcome.ExitCode

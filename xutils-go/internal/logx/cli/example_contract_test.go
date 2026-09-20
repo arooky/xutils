@@ -41,7 +41,7 @@ func fixtureWorkerLog(t *testing.T) string {
 	return fixtureLogx(t, "worker.log")
 }
 
-// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.5 / conventions §6）。
+// TestExampleContract 覆盖 --help 六条示例（设计文档 §2.5 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	logPath := fixtureAppLog(t)
 	workerPath := fixtureWorkerLog(t)
@@ -68,7 +68,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.4.0" || !env.OK {
+		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.5.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -97,7 +97,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.4.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.5.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Matched != 9 {
@@ -142,7 +142,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.4.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.5.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Matched != 1 || env.Result.Events[0].Message != "recent-in-window" {
@@ -159,6 +159,27 @@ func TestExampleContract(t *testing.T) {
 		}
 		if !strings.Contains(out, "started") || !strings.Contains(out, "connection refused") {
 			t.Fatalf("stdout=%q", out)
+		}
+	})
+
+	t.Run("example6_json_follow_jsonl", func(t *testing.T) {
+		now := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+		ctl := fakeFollowClock(now)
+		out, errb, exit := runCLIWith(now, ctl, nil, "--json", "-f", "--idle-timeout", "500ms", logPath)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		envs := decodeJSONL(t, out)
+		if len(envs) < 2 {
+			t.Fatalf("JSONL 至少两行 envelope，得到 %d\n%s", len(envs), out)
+		}
+		for i, env := range envs {
+			if !env.OK || env.Version != "0.5.0" || env.Result == nil || len(env.Result.Events) != 1 {
+				t.Fatalf("行 %d %+v", i, env)
+			}
+		}
+		if envs[0].Result.Events[0].Message != "started" {
+			t.Fatalf("首条 %q", envs[0].Result.Events[0].Message)
 		}
 	})
 }
