@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.4.0"
+	Version     = "0.5.0"
 	CommandName = "dnsx"
 )
 
@@ -36,7 +36,7 @@ const (
 const DefaultTimeout = 5 * time.Second
 
 // Record 是一条 DNS 记录（无 TTL：系统解析器不提供）。
-// A/AAAA 的 Value 是 IP；MX 为 "<preference> <host>"；TXT 为文本；NS 为 host。
+// A/AAAA 的 Value 是 IP；MX 为 "<preference> <host>"；TXT 为文本；NS 为 host；CNAME 为目标名。
 type Record struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
@@ -52,6 +52,7 @@ type LookupReport struct {
 	Server    string    `json:"server,omitempty"`
 	System    *[]Record `json:"system,omitempty"` // 仅 --compare-system；指针以便空切片仍序列化
 	Match     *bool     `json:"match,omitempty"`  // 仅 --compare-system
+	CNAME     *[]string `json:"cname,omitempty"`  // 仅 --cname 且 A/AAAA + --server；指针以便空切片仍序列化
 }
 
 // Error 是 dnsx 自身的结构化错误。

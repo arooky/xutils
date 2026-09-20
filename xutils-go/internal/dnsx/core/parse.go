@@ -119,8 +119,8 @@ func splitServer(s string) (host, port string, err error) {
 	}
 }
 
-// ParseTypes 解析 --type：A / AAAA（可组合）或单独的 MX / TXT / NS。
-// 逗号分隔、大小写不敏感、去重后稳定序 A、AAAA、MX、TXT、NS。
+// ParseTypes 解析 --type：A / AAAA（可组合）或单独的 MX / TXT / NS / CNAME。
+// 逗号分隔、大小写不敏感、去重后稳定序 A、AAAA、MX、TXT、NS、CNAME。
 func ParseTypes(raw string) ([]string, *Error) {
 	s := strings.TrimSpace(raw)
 	if s == "" {
@@ -139,12 +139,12 @@ func ParseTypes(raw string) ([]string, *Error) {
 			}
 		}
 		switch tok {
-		case "A", "AAAA", "MX", "TXT", "NS":
+		case "A", "AAAA", "MX", "TXT", "NS", "CNAME":
 			seen[tok] = true
 		default:
 			return nil, &Error{
 				Code:    CodeInvalidInput,
-				Message: fmt.Sprintf("--type 仅支持 A / AAAA / MX / TXT / NS，得到 %s", tok),
+				Message: fmt.Sprintf("--type 仅支持 A / AAAA / MX / TXT / NS / CNAME，得到 %s", tok),
 			}
 		}
 	}
@@ -152,7 +152,7 @@ func ParseTypes(raw string) ([]string, *Error) {
 		return nil, err
 	}
 	out := make([]string, 0, 2)
-	for _, t := range []string{"A", "AAAA", "MX", "TXT", "NS"} {
+	for _, t := range []string{"A", "AAAA", "MX", "TXT", "NS", "CNAME"} {
 		if seen[t] {
 			out = append(out, t)
 		}
@@ -163,7 +163,7 @@ func ParseTypes(raw string) ([]string, *Error) {
 func validateTypeCombo(seen map[string]bool) *Error {
 	ip := seen["A"] || seen["AAAA"]
 	other := 0
-	for _, t := range []string{"MX", "TXT", "NS"} {
+	for _, t := range []string{"MX", "TXT", "NS", "CNAME"} {
 		if seen[t] {
 			other++
 		}
@@ -171,13 +171,13 @@ func validateTypeCombo(seen map[string]bool) *Error {
 	if ip && other > 0 {
 		return &Error{
 			Code:    CodeInvalidInput,
-			Message: "--type 不能把 A/AAAA 与 MX/TXT/NS 组合",
+			Message: "--type 不能把 A/AAAA 与 MX/TXT/NS/CNAME 组合",
 		}
 	}
 	if other > 1 {
 		return &Error{
 			Code:    CodeInvalidInput,
-			Message: "--type MX / TXT / NS 每次只能选一种",
+			Message: "--type MX / TXT / NS / CNAME 每次只能选一种",
 		}
 	}
 	return nil
@@ -203,7 +203,7 @@ func NetworkFor(types []string) string {
 	return "ip6"
 }
 
-// LookupKind 是 -v 查找摘要里的查询族：ip / ip4 / ip6 / mx / txt / ns。
+// LookupKind 是 -v 查找摘要里的查询族：ip / ip4 / ip6 / mx / txt / ns / cname。
 func LookupKind(types []string) string {
 	if len(types) == 1 {
 		switch types[0] {
@@ -213,6 +213,8 @@ func LookupKind(types []string) string {
 			return "txt"
 		case "NS":
 			return "ns"
+		case "CNAME":
+			return "cname"
 		}
 	}
 	return NetworkFor(types)

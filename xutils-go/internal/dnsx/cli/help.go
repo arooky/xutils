@@ -5,8 +5,9 @@ package cli
 const helpHeader = `dnsx — 一次 DNS 解析解释器
 
 对用户明确指定的主机名做一次 DNS 解析（默认 A 与 AAAA，并报告耗时）。
---type 可改为 MX / TXT / NS。缺省走系统解析器；--server 对该服务器查询（默认端口 53）。
+--type 可改为 MX / TXT / NS / CNAME。缺省走系统解析器；--server 对该服务器查询（默认端口 53）。
 --compare-system 须同时给 --server，比较两侧所求类型的 RDATA 集合。
+--cname 缺省关：A/AAAA 且 --server 时列出 Answer 中的 CNAME 链。
 不是 dig/nslookup 全家桶；立刻查一次并给出退出码。
 
 用法：
@@ -21,7 +22,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.4.0","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.5.0","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
@@ -50,6 +51,14 @@ const helpExamples = `示例：
   # 无 --server 却比较
   dnsx --compare-system localhost
   #   退出码 2
+
+  # 展示 CNAME 链（缺省关）
+  dnsx --server 127.0.0.1 --cname localhost
+  #   A/AAAA 查询列出 Answer 中的链；测试用自建桩，不把公网当门禁
+
+  # 仅查询 CNAME（不跟到 A）
+  dnsx --type CNAME localhost
+  #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
 
 退出码：
   0 至少一条所求类型记录；比较时两侧集合相同

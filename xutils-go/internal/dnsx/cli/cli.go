@@ -25,6 +25,7 @@ type Options struct {
 	Server        string
 	ServerPresent bool
 	CompareSystem bool
+	ShowCNAME     bool
 	JSON          bool
 	Quiet         bool
 	Verbose       int
@@ -114,16 +115,18 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core
 	}
 
 	outcome := core.Lookup(ctx, core.Options{
-		Name:      name,
-		Types:     types,
-		Timeout:   timeout,
-		Server:    server,
-		Compare:   opts.CompareSystem,
-		Lookup:    lookups.IP,
-		LookupMX:  lookups.MX,
-		LookupTXT: lookups.TXT,
-		LookupNS:  lookups.NS,
-		Exchange:  lookups.Exchange,
+		Name:        name,
+		Types:       types,
+		Timeout:     timeout,
+		Server:      server,
+		Compare:     opts.CompareSystem,
+		ShowCNAME:   opts.ShowCNAME,
+		Lookup:      lookups.IP,
+		LookupMX:    lookups.MX,
+		LookupTXT:   lookups.TXT,
+		LookupNS:    lookups.NS,
+		LookupCNAME: lookups.CNAME,
+		Exchange:    lookups.Exchange,
 	})
 	if outcome.ExitCode == core.ExitInterrupted {
 		return core.ExitCodeForSignal(os.Interrupt)
@@ -141,9 +144,10 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SortFlags = false
 
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "5s", "单次查找墙钟（必须 > 0）")
-	fs.StringVar(&opts.Type, "type", "A,AAAA", "查询类型（A、AAAA、MX、TXT、NS；默认 A,AAAA）")
+	fs.StringVar(&opts.Type, "type", "A,AAAA", "查询类型（A、AAAA、MX、TXT、NS、CNAME；默认 A,AAAA）")
 	fs.StringVar(&opts.Server, "server", "", "指定 DNS 服务器（host 或 IP，默认端口 53）")
 	fs.BoolVar(&opts.CompareSystem, "compare-system", false, "比较系统解析器与 --server 的 RDATA 集合（必须同时给 --server）")
+	fs.BoolVar(&opts.ShowCNAME, "cname", false, "查询 A/AAAA 时列出 --server Answer 中的 CNAME 链（缺省关）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个记录值）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")

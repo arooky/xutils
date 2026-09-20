@@ -12,7 +12,7 @@ import (
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
-// TestExampleContract 覆盖 --help 九条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 十一条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具；--server / --compare-system 成功路径用自建桩或注入。不把公网当门禁。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_localhost", func(t *testing.T) {
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.4.0" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.5.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -156,6 +156,82 @@ func TestExampleContract(t *testing.T) {
 		}
 		if env.OK || env.Error == nil || env.Error.Code != core.CodeUsageError || env.Result != nil {
 			t.Fatalf("envelope=%+v", env)
+		}
+	})
+
+	t.Run("example10_cname_stub", func(t *testing.T) {
+		addr := dnstest.Start(t)
+		out, errb, exit := runCLI("--json", "--type", "A", "--server", addr, "--cname", "alias.dnsx-stub.test")
+		if exit != core.ExitOK {
+			t.Fatalf("--cname 桩应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Result.CNAME == nil || len(*env.Result.CNAME) != 1 {
+			t.Fatalf("cname 字段：%+v", env.Result)
+		}
+		if (*env.Result.CNAME)[0] != "dnsx-stub.test." {
+			t.Fatalf("cname=%v", *env.Result.CNAME)
+		}
+		if len(env.Result.Records) != 1 || env.Result.Records[0].Type != "A" || env.Result.Records[0].Value != "192.0.2.1" {
+			t.Fatalf("records 仍是 A：%+v", env.Result.Records)
+		}
+		human, _, hexit := runCLI("--type", "A", "--server", addr, "--cname", "alias.dnsx-stub.test")
+		if hexit != core.ExitOK {
+			t.Fatalf("人类轨 --cname 应 0，得到 %d", hexit)
+		}
+		if !strings.Contains(human, "CNAME:\n  dnsx-stub.test.") || !strings.Contains(human, "A:\n  192.0.2.1") {
+			t.Fatalf("人类轨应先链后 A：%q", human)
+		}
+		quiet, _, qexit := runCLI("-q", "--type", "A", "--server", addr, "--cname", "alias.dnsx-stub.test")
+		if qexit != core.ExitOK || strings.TrimSpace(quiet) != "192.0.2.1" {
+			t.Fatalf("-q 不得打印链：exit=%d out=%q", qexit, quiet)
+		}
+		omit, _, oexit := runCLI("--json", "--type", "A", "--server", addr, "alias.dnsx-stub.test")
+		if oexit != core.ExitOK {
+			t.Fatalf("未开 --cname 应 0，得到 %d", oexit)
+		}
+		var omitEnv output.Envelope
+		if err := json.Unmarshal([]byte(omit), &omitEnv); err != nil {
+			t.Fatal(err)
+		}
+		if omitEnv.Result == nil || omitEnv.Result.CNAME != nil {
+			t.Fatalf("未开 flag 应省略 cname：%+v", omitEnv.Result)
+		}
+	})
+
+	t.Run("example11_type_cname", func(t *testing.T) {
+		out, _, exit := runCLI("--type", "CNAME", "localhost")
+		switch exit {
+		case core.ExitOK:
+			if !strings.Contains(out, "CNAME:") {
+				t.Errorf("有 CNAME 时应有分组：%q", out)
+			}
+			if strings.Contains(out, "A:") || strings.Contains(out, "AAAA:") {
+				t.Errorf("--type CNAME 不应含 A/AAAA：%q", out)
+			}
+		case core.ExitNo, core.ExitNotFound:
+			// 本机 localhost 无 CNAME 或被当成 NXDOMAIN；不把公网当门禁
+		default:
+			t.Skipf("本机 --type CNAME localhost 得到 %d，注入用例仍锁死", exit)
+		}
+
+		addr := dnstest.Start(t)
+		jout, errb, jexit := runCLI("--json", "--type", "CNAME", "--server", addr, "alias.dnsx-stub.test")
+		if jexit != core.ExitOK {
+			t.Fatalf("桩 --type CNAME 应 0，得到 %d out=%q err=%q", jexit, jout, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(jout), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Result.CNAME != nil {
+			t.Fatalf("--type CNAME 不得填 cname[]：%+v", env.Result)
+		}
+		if len(env.Result.Records) != 1 || env.Result.Records[0].Type != "CNAME" || env.Result.Records[0].Value != "dnsx-stub.test." {
+			t.Fatalf("records=%+v", env.Result.Records)
 		}
 	})
 }

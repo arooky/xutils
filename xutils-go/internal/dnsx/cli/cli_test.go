@@ -46,13 +46,15 @@ func TestHelpAndVersion(t *testing.T) {
 		`dnsx --server "bad server" localhost`,
 		"dnsx --server 127.0.0.1 --compare-system localhost",
 		"dnsx --compare-system localhost",
+		"dnsx --server 127.0.0.1 --cname localhost",
+		"dnsx --type CNAME localhost",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.4.0" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.5.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -72,6 +74,7 @@ func TestUsageErrors(t *testing.T) {
 		{"bad duration", []string{"--timeout", "xyz", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad type", []string{"--type", "SOA", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"mixed type", []string{"--type", "A,MX", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"mixed cname", []string{"--type", "A,CNAME", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"url name", []string{"http://example.com"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"space name", []string{"foo bar"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad server", []string{"--server", "bad server", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
@@ -130,7 +133,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.4.0" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.5.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -243,7 +246,7 @@ func TestCompareJSONMatchAndMismatch(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
-	if env.Version != "0.4.0" || env.Result.Server != addr {
+	if env.Version != "0.5.0" || env.Result.Server != addr {
 		t.Fatalf("header/server=%+v", env)
 	}
 
@@ -305,5 +308,64 @@ func TestCompareHumanSides(t *testing.T) {
 	}
 	if !strings.Contains(out, "127.0.0.1") || !strings.Contains(out, "192.0.2.1") {
 		t.Errorf("应含两侧地址：%q", out)
+	}
+}
+
+func TestJSONCnameFlagStub(t *testing.T) {
+	addr := dnstest.Start(t)
+	out, _, exit := runCLI("--json", "--type", "A", "--server", addr, "--cname", "alias.dnsx-stub.test")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	if !strings.Contains(out, `"cname"`) {
+		t.Fatalf("开 --cname 原始 JSON 应含 cname：%s", out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || env.Result.CNAME == nil || len(*env.Result.CNAME) != 1 {
+		t.Fatalf("%+v", env.Result)
+	}
+
+	omit, _, oexit := runCLI("--json", "--type", "A", "--server", addr, "alias.dnsx-stub.test")
+	if oexit != core.ExitOK {
+		t.Fatalf("exit=%d", oexit)
+	}
+	if strings.Contains(omit, `"cname"`) {
+		t.Fatalf("未开 --cname 不得出现字段：%s", omit)
+	}
+}
+
+func TestJSONCnameWithoutServerOmits(t *testing.T) {
+	out, _, exit := runInjected(func(_ context.Context, _, _ string) ([]net.IP, error) {
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	}, "--json", "--cname", "localhost")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	if strings.Contains(out, `"cname"`) {
+		t.Fatalf("无 --server 应省略 cname：%s", out)
+	}
+}
+
+func TestJSONTypeCNAMEInjected(t *testing.T) {
+	out, _, exit := runInjectedLookups(core.Lookups{
+		CNAME: func(context.Context, string) (string, error) {
+			return "target.localhost.", nil
+		},
+	}, "--json", "--type", "CNAME", "localhost")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result.Types[0] != "CNAME" || env.Result.Records[0].Value != "target.localhost." {
+		t.Fatalf("%+v", env.Result)
+	}
+	if env.Result.CNAME != nil || strings.Contains(out, `"cname"`) {
+		t.Fatalf("--type CNAME 不得填 cname[]：%s", out)
 	}
 }

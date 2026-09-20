@@ -24,27 +24,33 @@ type LookupTXTFunc func(ctx context.Context, name string) ([]string, error)
 // LookupNSFunc 可注入的 NS 查找。
 type LookupNSFunc func(ctx context.Context, name string) ([]*net.NS, error)
 
+// LookupCNAMEFunc 可注入的 CNAME 查找（系统通道；返回规范名）。
+type LookupCNAMEFunc func(ctx context.Context, name string) (string, error)
+
 // Lookups 把可注入的系统解析器入口收在一处；零值字段走 DefaultResolver。
 type Lookups struct {
 	IP       LookupFunc
 	MX       LookupMXFunc
 	TXT      LookupTXTFunc
 	NS       LookupNSFunc
+	CNAME    LookupCNAMEFunc
 	Exchange ExchangeFunc
 }
 
 // Options 是一次查找的输入。
 type Options struct {
-	Name      string
-	Types     []string
-	Timeout   time.Duration
-	Server    string // 规范化 host:port；空则走系统解析器
-	Compare   bool   // --compare-system：系统通道 vs Server 通道
-	Now       func() time.Time
-	Lookup    LookupFunc
-	LookupMX  LookupMXFunc
-	LookupTXT LookupTXTFunc
-	LookupNS  LookupNSFunc
+	Name        string
+	Types       []string
+	Timeout     time.Duration
+	Server      string // 规范化 host:port；空则走系统解析器
+	Compare     bool   // --compare-system：系统通道 vs Server 通道
+	ShowCNAME   bool   // --cname：从 --server A/AAAA Answer 抽链
+	Now         func() time.Time
+	Lookup      LookupFunc
+	LookupMX    LookupMXFunc
+	LookupTXT   LookupTXTFunc
+	LookupNS    LookupNSFunc
+	LookupCNAME LookupCNAMEFunc
 	// Exchange 可注入 --server 报文通道；nil 时用 miekg/dns。
 	Exchange ExchangeFunc
 }
@@ -70,6 +76,10 @@ func defaultLookupTXT(ctx context.Context, name string) ([]string, error) {
 
 func defaultLookupNS(ctx context.Context, name string) ([]*net.NS, error) {
 	return net.DefaultResolver.LookupNS(ctx, name)
+}
+
+func defaultLookupCNAME(ctx context.Context, name string) (string, error) {
+	return net.DefaultResolver.LookupCNAME(ctx, name)
 }
 
 // Lookup 执行一次 DNS 解析（设计文档 §2.3）：无 Server 走系统解析器，有 Server 发查询报文。
@@ -104,9 +114,10 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 	}
 
 	var recs []Record
+	var chain []string
 	var err error
 	if opts.Server != "" {
-		recs, err = lookupViaServer(lookupCtx, opts, types)
+		recs, chain, err = lookupViaServer(lookupCtx, opts, types)
 	} else {
 		recs, err = lookupRecords(lookupCtx, opts, types)
 	}
@@ -115,6 +126,7 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 		elapsed = 0
 	}
 	report.ElapsedMs = DurationMs(elapsed)
+	attachCNAME(report, opts, types, chain)
 
 	if err != nil {
 		code, exit, short := classifyLookupErr(err)
@@ -186,6 +198,16 @@ func lookupRecords(ctx context.Context, opts Options, types []string) ([]Record,
 				return nil, err
 			}
 			return classifyNS(nss), nil
+		case "CNAME":
+			fn := opts.LookupCNAME
+			if fn == nil {
+				fn = defaultLookupCNAME
+			}
+			canon, err := fn(ctx, opts.Name)
+			if err != nil {
+				return nil, err
+			}
+			return classifySystemCNAME(opts.Name, canon), nil
 		}
 	}
 	lookup := opts.Lookup
@@ -325,6 +347,56 @@ func classifyNS(nss []*net.NS) []Record {
 		return recs[i].Value < recs[j].Value
 	})
 	return recs
+}
+
+func classifyCNAME(targets []string) []Record {
+	var recs []Record
+	seen := make(map[string]struct{})
+	for _, t := range targets {
+		t = strings.TrimSpace(t)
+		if t == "" {
+			continue
+		}
+		key := strings.ToLower(t)
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		recs = append(recs, Record{Type: "CNAME", Value: t})
+	}
+	return recs
+}
+
+func classifySystemCNAME(name, canon string) []Record {
+	if cnameIsSelf(name, canon) {
+		return []Record{}
+	}
+	return []Record{{Type: "CNAME", Value: canon}}
+}
+
+func cnameIsSelf(name, canon string) bool {
+	a := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(name)), ".")
+	b := strings.TrimSuffix(strings.ToLower(strings.TrimSpace(canon)), ".")
+	return a == b || b == ""
+}
+
+func wantsAddressTypes(types []string) bool {
+	for _, t := range types {
+		if t == "A" || t == "AAAA" {
+			return true
+		}
+	}
+	return false
+}
+
+func attachCNAME(report *LookupReport, opts Options, types []string, chain []string) {
+	if report == nil || !opts.ShowCNAME || opts.Server == "" || !wantsAddressTypes(types) {
+		return
+	}
+	if chain == nil {
+		chain = []string{}
+	}
+	report.CNAME = &chain
 }
 
 func classifyLookupErr(err error) (code string, exit int, short string) {

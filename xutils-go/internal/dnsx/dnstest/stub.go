@@ -19,6 +19,8 @@ const (
 	NodataName = "nodata.dnsx-stub.test."
 	// SlowName 是桩上延迟应答的夹具名（用于超时）。
 	SlowName = "slow.dnsx-stub.test."
+	// AliasName 是 1 跳 CNAME 夹具（CNAME → StubName）。
+	AliasName = "alias.dnsx-stub.test."
 )
 
 // AValue / AAAAValue 是成功夹具的地址（TEST-NET-1 / 文档用 IPv6）。
@@ -66,6 +68,27 @@ func Handler(w dns.ResponseWriter, r *dns.Msg) {
 				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 0},
 				Ns:  "ns.dnsx-stub.test.",
 			})
+		default:
+			// NOERROR / NODATA
+		}
+	case AliasName:
+		cname := &dns.CNAME{
+			Hdr:    dns.RR_Header{Name: AliasName, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 0},
+			Target: StubName,
+		}
+		switch q.Qtype {
+		case dns.TypeA:
+			m.Answer = append(m.Answer, cname, &dns.A{
+				Hdr: dns.RR_Header{Name: StubName, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 0},
+				A:   AValue,
+			})
+		case dns.TypeAAAA:
+			m.Answer = append(m.Answer, cname, &dns.AAAA{
+				Hdr:  dns.RR_Header{Name: StubName, Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 0},
+				AAAA: AAAAValue,
+			})
+		case dns.TypeCNAME:
+			m.Answer = append(m.Answer, cname)
 		default:
 			// NOERROR / NODATA
 		}

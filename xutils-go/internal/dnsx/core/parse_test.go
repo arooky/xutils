@@ -82,6 +82,10 @@ func TestParseTypes(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0] != "NS" {
 		t.Fatalf("NS 去重：%v %v", got, err)
 	}
+	got, err = ParseTypes("cname")
+	if err != nil || len(got) != 1 || got[0] != "CNAME" {
+		t.Fatalf("cname → %v %v", got, err)
+	}
 	if _, err = ParseTypes(""); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("空 type 应失败")
 	}
@@ -91,8 +95,14 @@ func TestParseTypes(t *testing.T) {
 	if _, err = ParseTypes("A,MX"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("A,MX 应失败")
 	}
+	if _, err = ParseTypes("A,CNAME"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("A,CNAME 应失败")
+	}
 	if _, err = ParseTypes("MX,TXT"); err == nil || err.Code != CodeInvalidInput {
 		t.Fatal("MX,TXT 应失败")
+	}
+	if _, err = ParseTypes("CNAME,MX"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatal("CNAME,MX 应失败")
 	}
 	if _, err = ParseTypes("A,"); err == nil {
 		t.Fatal("空段应失败")
@@ -125,6 +135,9 @@ func TestLookupKind(t *testing.T) {
 	}
 	if LookupKind([]string{"NS"}) != "ns" {
 		t.Fatal("ns")
+	}
+	if LookupKind([]string{"CNAME"}) != "cname" {
+		t.Fatal("cname")
 	}
 }
 

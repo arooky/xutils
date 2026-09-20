@@ -32,11 +32,11 @@ func lookupCompare(ctx context.Context, opts Options, report *LookupReport, now 
 	sysOpts := opts
 	sysOpts.Server = ""
 	sysOpts.Compare = false
-	sysRecs, sysCode, sysExit := lookupChannel(ctx, sysOpts, types)
+	sysRecs, _, sysCode, sysExit := lookupChannel(ctx, sysOpts, types)
 
 	srvOpts := opts
 	srvOpts.Compare = false
-	srvRecs, srvCode, srvExit := lookupChannel(ctx, srvOpts, types)
+	srvRecs, srvChain, srvCode, srvExit := lookupChannel(ctx, srvOpts, types)
 
 	elapsed := now().Sub(start)
 	if elapsed < 0 {
@@ -53,6 +53,7 @@ func lookupCompare(ctx context.Context, opts Options, report *LookupReport, now 
 	sysCopy := sysRecs
 	report.System = &sysCopy
 	report.Records = srvRecs
+	attachCNAME(report, opts, types, srvChain)
 
 	finish := func(code string, exit int, msg string) Outcome {
 		out := Outcome{Report: report, ExitCode: exit}
@@ -85,10 +86,10 @@ func lookupCompare(ctx context.Context, opts Options, report *LookupReport, now 
 	return finish(CodeMismatch, ExitNo, fmt.Sprintf("%s: system and server RDATA differ", opts.Name))
 }
 
-func lookupChannel(ctx context.Context, opts Options, types []string) (recs []Record, code string, exit int) {
+func lookupChannel(ctx context.Context, opts Options, types []string) (recs []Record, chain []string, code string, exit int) {
 	var err error
 	if opts.Server != "" {
-		recs, err = lookupViaServer(ctx, opts, types)
+		recs, chain, err = lookupViaServer(ctx, opts, types)
 	} else {
 		recs, err = lookupRecords(ctx, opts, types)
 	}
@@ -97,10 +98,10 @@ func lookupChannel(ctx context.Context, opts Options, types []string) (recs []Re
 	}
 	if err != nil {
 		code, exit, _ = classifyLookupErr(err)
-		return recs, code, exit
+		return recs, chain, code, exit
 	}
 	if len(recs) == 0 {
-		return recs, CodeNoRecords, ExitNo
+		return recs, chain, CodeNoRecords, ExitNo
 	}
-	return recs, "", ExitOK
+	return recs, chain, "", ExitOK
 }

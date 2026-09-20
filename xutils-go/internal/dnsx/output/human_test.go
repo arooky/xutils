@@ -95,6 +95,45 @@ func TestFormatResultCompare(t *testing.T) {
 	}
 }
 
+func TestFormatResultCNAMEChain(t *testing.T) {
+	t.Parallel()
+	chain := []string{"hop.dnsx-stub.test.", "dnsx-stub.test."}
+	rep := &core.LookupReport{
+		Name:      "alias.dnsx-stub.test",
+		Types:     []string{"A"},
+		Records:   []core.Record{{Type: "A", Value: "192.0.2.1"}},
+		ElapsedMs: 1.2,
+		CNAME:     &chain,
+	}
+	got := FormatResult(rep, false)
+	if !strings.Contains(got, "CNAME:\n  hop.dnsx-stub.test.\n  dnsx-stub.test.") {
+		t.Fatalf("链分组：%q", got)
+	}
+	if !strings.Contains(got, "A:\n  192.0.2.1") {
+		t.Fatalf("A 仍在：%q", got)
+	}
+	if FormatResult(rep, true) != "192.0.2.1" {
+		t.Fatalf("quiet 不得含链：%q", FormatResult(rep, true))
+	}
+}
+
+func TestFormatResultTypeCNAME(t *testing.T) {
+	t.Parallel()
+	rep := &core.LookupReport{
+		Name:      "alias.dnsx-stub.test",
+		Types:     []string{"CNAME"},
+		Records:   []core.Record{{Type: "CNAME", Value: "dnsx-stub.test."}},
+		ElapsedMs: 1.2,
+	}
+	got := FormatResult(rep, false)
+	if !strings.Contains(got, "CNAME:\n  dnsx-stub.test.") {
+		t.Fatalf("CNAME 记录：%q", got)
+	}
+	if FormatResult(rep, true) != "dnsx-stub.test." {
+		t.Fatalf("quiet CNAME：%q", FormatResult(rep, true))
+	}
+}
+
 func TestColorizeNoColorPreservesText(t *testing.T) {
 	t.Parallel()
 	s := FormatError("x")

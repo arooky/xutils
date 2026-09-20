@@ -13,7 +13,9 @@ import (
 // ExchangeFunc 可注入的 --server 一次查询。DNS 是 I/O，测试可注入或自建桩。
 type ExchangeFunc func(ctx context.Context, server, name string, qtype uint16) ([]dns.RR, error)
 
-func lookupViaServer(ctx context.Context, opts Options, types []string) ([]Record, error) {
+const maxCNAMEHops = 16
+
+func lookupViaServer(ctx context.Context, opts Options, types []string) ([]Record, []string, error) {
 	ex := opts.Exchange
 	if ex == nil {
 		ex = defaultExchange
@@ -24,21 +26,27 @@ func lookupViaServer(ctx context.Context, opts Options, types []string) ([]Recor
 		case "MX":
 			rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeMX)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			return classifyMX(mxFromRR(rrs)), nil
+			return classifyMX(mxFromRR(rrs)), nil, nil
 		case "TXT":
 			rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeTXT)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			return classifyTXT(txtFromRR(rrs)), nil
+			return classifyTXT(txtFromRR(rrs)), nil, nil
 		case "NS":
 			rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeNS)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			return classifyNS(nsFromRR(rrs)), nil
+			return classifyNS(nsFromRR(rrs)), nil, nil
+		case "CNAME":
+			rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeCNAME)
+			if err != nil {
+				return nil, nil, err
+			}
+			return classifyCNAME(cnameFromRR(rrs)), nil, nil
 		}
 	}
 
@@ -52,25 +60,81 @@ func lookupViaServer(ctx context.Context, opts Options, types []string) ([]Recor
 		}
 	}
 
+	extract := opts.ShowCNAME
+	var chain []string
 	var ips []net.IP
 	if wantA {
 		rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeA)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		ips = append(ips, aFromRR(rrs)...)
+		if extract {
+			chain = mergeCNAMEChain(chain, cnameChainFromAnswer(rrs))
+		}
 	}
 	if wantAAAA {
 		rrs, err := ex(ctx, opts.Server, opts.Name, dns.TypeAAAA)
 		if err != nil {
 			if len(ips) == 0 || !isNotFound(err) {
-				return nil, err
+				return nil, nil, err
 			}
 		} else {
 			ips = append(ips, aaaaFromRR(rrs)...)
+			if extract {
+				chain = mergeCNAMEChain(chain, cnameChainFromAnswer(rrs))
+			}
 		}
 	}
-	return classifyRecords(ips, types), nil
+	return classifyRecords(ips, types), chain, nil
+}
+
+// cnameChainFromAnswer 按 Answer 出现顺序抽出 CNAME 目标。目标重复即停（环路）；最多 16 跳。
+func cnameChainFromAnswer(rrs []dns.RR) []string {
+	var chain []string
+	seen := map[string]struct{}{}
+	for _, rr := range rrs {
+		c, ok := rr.(*dns.CNAME)
+		if !ok || c.Target == "" {
+			continue
+		}
+		key := strings.ToLower(dns.Fqdn(c.Target))
+		if _, ok := seen[key]; ok {
+			break
+		}
+		seen[key] = struct{}{}
+		chain = append(chain, c.Target)
+		if len(chain) >= maxCNAMEHops {
+			break
+		}
+	}
+	return chain
+}
+
+// mergeCNAMEChain 按首次出现顺序合并两份链（默认 A 然后 AAAA）。
+func mergeCNAMEChain(dst, src []string) []string {
+	if len(src) == 0 {
+		return dst
+	}
+	seen := map[string]struct{}{}
+	for _, s := range dst {
+		seen[strings.ToLower(dns.Fqdn(s))] = struct{}{}
+	}
+	for _, s := range src {
+		if s == "" {
+			continue
+		}
+		key := strings.ToLower(dns.Fqdn(s))
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		dst = append(dst, s)
+		if len(dst) >= maxCNAMEHops {
+			break
+		}
+	}
+	return dst
 }
 
 func isNotFound(err error) bool {
@@ -194,4 +258,14 @@ func nsFromRR(rrs []dns.RR) []*net.NS {
 		}
 	}
 	return nss
+}
+
+func cnameFromRR(rrs []dns.RR) []string {
+	var out []string
+	for _, rr := range rrs {
+		if c, ok := rr.(*dns.CNAME); ok && c.Target != "" {
+			out = append(out, c.Target)
+		}
+	}
+	return out
 }

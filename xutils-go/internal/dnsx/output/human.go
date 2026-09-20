@@ -63,6 +63,7 @@ func FormatResult(report *core.LookupReport, quiet bool) string {
 		return strings.Join(ips, "\n")
 	}
 	var b strings.Builder
+	writeCNAMEChain(&b, report.CNAME, "")
 	writeRecordGroups(&b, report.Records, "")
 	writeElapsed(&b, report.ElapsedMs)
 	return b.String()
@@ -83,6 +84,7 @@ func formatCompare(report *core.LookupReport, quiet bool) string {
 	}
 	writeRecordGroups(&b, sys, "  ")
 	b.WriteString("server:\n")
+	writeCNAMEChain(&b, report.CNAME, "  ")
 	writeRecordGroups(&b, report.Records, "  ")
 	if *report.Match {
 		b.WriteString("match: true\n")
@@ -93,8 +95,27 @@ func formatCompare(report *core.LookupReport, quiet bool) string {
 	return b.String()
 }
 
+func writeCNAMEChain(b *strings.Builder, chain *[]string, indent string) {
+	if chain == nil || len(*chain) == 0 {
+		return
+	}
+	writeNamedGroup(b, "CNAME", *chain, indent)
+}
+
+func writeNamedGroup(b *strings.Builder, name string, vals []string, indent string) {
+	b.WriteString(indent)
+	b.WriteString(name)
+	b.WriteString(":\n")
+	for _, v := range vals {
+		b.WriteString(indent)
+		b.WriteString("  ")
+		b.WriteString(v)
+		b.WriteByte('\n')
+	}
+}
+
 func writeRecordGroups(b *strings.Builder, recs []core.Record, indent string) {
-	for _, rr := range []string{"A", "AAAA", "MX", "TXT", "NS"} {
+	for _, rr := range []string{"A", "AAAA", "MX", "TXT", "NS", "CNAME"} {
 		var vals []string
 		for _, rec := range recs {
 			if rec.Type == rr {
@@ -104,15 +125,7 @@ func writeRecordGroups(b *strings.Builder, recs []core.Record, indent string) {
 		if len(vals) == 0 {
 			continue
 		}
-		b.WriteString(indent)
-		b.WriteString(rr)
-		b.WriteString(":\n")
-		for _, v := range vals {
-			b.WriteString(indent)
-			b.WriteString("  ")
-			b.WriteString(v)
-			b.WriteByte('\n')
-		}
+		writeNamedGroup(b, rr, vals, indent)
 	}
 }
 
