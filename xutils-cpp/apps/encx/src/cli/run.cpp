@@ -136,17 +136,19 @@ int run(int argc, char** argv) {
     std::string convert_from = "auto";
     std::string convert_to;
     bool convert_dry = false;
+    bool convert_backup = false;
     auto* convert = app.add_subcommand("convert", "白名单编码转换（文件就地写回；- 写 stdout）");
     convert->add_option("paths", convert_paths, "文件或目录路径");
     convert->add_option("--from", convert_from, "源编码（默认 auto）");
     convert->add_option("--to", convert_to, "目标编码")->required();
     convert->add_flag("--dry-run", convert_dry, "只报告，不写盘");
+    convert->add_flag("--backup", convert_backup, "写回前把原文复制为同目录 .bak");
     convert->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     convert->callback([&]() {
         command = "convert";
-        auto report = exec_convert(opts, convert_paths, convert_from, convert_to, convert_dry, exclude);
+        auto report = exec_convert(opts, convert_paths, convert_from, convert_to, convert_dry, convert_backup, exclude);
         output::write_report(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });
@@ -155,17 +157,19 @@ int run(int argc, char** argv) {
     std::string newline_from = "auto";
     std::string newline_to;
     bool newline_dry = false;
+    bool newline_backup = false;
     auto* newline = app.add_subcommand("newline", "统一换行（文件就地写回、编码感知；- 写 stdout）");
     newline->add_option("paths", newline_paths, "文件或目录路径");
     newline->add_option("--from", newline_from, "源编码（默认 auto）");
     newline->add_option("--to", newline_to, "目标换行 lf|crlf|cr")->required();
     newline->add_flag("--dry-run", newline_dry, "只报告，不写盘");
+    newline->add_flag("--backup", newline_backup, "写回前把原文复制为同目录 .bak");
     newline->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     newline->callback([&]() {
         command = "newline";
-        auto report = exec_newline(opts, newline_paths, newline_from, newline_to, newline_dry, exclude);
+        auto report = exec_newline(opts, newline_paths, newline_from, newline_to, newline_dry, newline_backup, exclude);
         output::write_report(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });

@@ -240,10 +240,10 @@ constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.6.0") {
+TEST_CASE("encx -V 输出 encx 0.7.0") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.6.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.7.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.9 示例与退出码") {
@@ -259,6 +259,7 @@ TEST_CASE("--help 含 §2.9 示例与退出码") {
     CHECK(r.out.find(std::string(encx::cli::kExampleInspectStdin)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleConvertStdinDry)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleConvertGb18030)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleConvertBackupDry)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -334,7 +335,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -467,7 +468,7 @@ TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "find");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["not"] == "utf-8");
@@ -665,7 +666,7 @@ TEST_CASE("inspect --control-characters --json 夹具无控制字符") {
     const auto r = run_encx({"inspect", "--json", "--control-characters", kMainRel});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["result"]["files"][0]["has_control_characters"] == false);
     CHECK(j["result"]["files"][0]["control_character_count"] == 0);
 }
@@ -926,7 +927,7 @@ TEST_CASE("inspect - --json path 为 -") {
     const auto r = run_encx({"inspect", "--json", "-"}, "hello\n");
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["result"]["files"][0]["path"] == "-");
     CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
     CHECK(j["result"]["files"][0]["newline"] == "lf");
@@ -1018,7 +1019,7 @@ TEST_CASE("inspect 四字节 GB18030") {
     const auto r = run_encx({"inspect", "--json", tmp.string()});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["result"]["files"][0]["encoding"] == "gb18030");
     CHECK(j["result"]["files"][0]["binary"] == false);
     std::error_code ec;
@@ -1070,4 +1071,171 @@ TEST_CASE("convert --from/--to gb18030 别名合法") {
     CHECK(j["result"]["files"][0]["encoding_to"] == "utf-8");
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("§2.9 示例 11：convert --backup --dry-run 不改夹具且无 .bak") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto src = repo_path(kMainRel);
+    const auto bak = std::filesystem::path(src.string() + ".bak");
+    const auto before = read_file_bytes(src);
+    std::error_code ec;
+    const bool bak_existed = std::filesystem::exists(bak, ec);
+    const auto r = run_encx(
+        {"convert", kMainRel, "--from", "utf-8", "--to", "utf-8-bom", "--backup", "--dry-run"});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).find("would convert") != std::string::npos);
+    CHECK(read_file_bytes(src) == before);
+    if (!bak_existed) {
+        CHECK(!std::filesystem::exists(bak, ec));
+    }
+}
+
+TEST_CASE("convert --backup 实写：.bak 字节与原文相同") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v07-backup.txt";
+    const auto bak = std::filesystem::path(tmp.string() + ".bak");
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write("hi\n", 3);
+    }
+    const auto original = read_file_bytes(tmp);
+    const auto r = run_encx({"convert", tmp.string(), "--from", "utf-8", "--to", "utf-8-bom", "--backup", "--json"});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["version"] == "0.7.0");
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["files"][0]["changed"] == true);
+    CHECK(!j["result"].contains("backup"));
+    CHECK(!j["result"]["files"][0].contains("backup"));
+    CHECK(read_file_bytes(bak) == original);
+    const auto after = read_file_bytes(tmp);
+    REQUIRE(after.size() == 6);
+    CHECK(after[0] == std::byte{0xef});
+    CHECK(after[1] == std::byte{0xbb});
+    CHECK(after[2] == std::byte{0xbf});
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+    std::filesystem::remove(bak, ec);
+}
+
+TEST_CASE("convert --backup --dry-run 临时文件无 .bak") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v07-backup-dry.txt";
+    const auto bak = std::filesystem::path(tmp.string() + ".bak");
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write("hi\n", 3);
+    }
+    std::error_code ec;
+    std::filesystem::remove(bak, ec);
+    const auto before = read_file_bytes(tmp);
+    const auto r = run_encx({"convert", tmp.string(), "--to", "utf-8-bom", "--backup", "--dry-run"});
+    CHECK(r.exit_code == 0);
+    CHECK(read_file_bytes(tmp) == before);
+    CHECK(!std::filesystem::exists(bak, ec));
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("convert --backup changed=false 不写 .bak") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v07-backup-unchanged.txt";
+    const auto bak = std::filesystem::path(tmp.string() + ".bak");
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write("hi\n", 3);
+    }
+    std::error_code ec;
+    std::filesystem::remove(bak, ec);
+    const auto r = run_encx({"convert", tmp.string(), "--from", "utf-8", "--to", "utf-8", "--backup"});
+    CHECK(r.exit_code == 0);
+    CHECK(!std::filesystem::exists(bak, ec));
+    std::filesystem::remove(tmp, ec);
+}
+
+TEST_CASE("convert --backup 覆盖已有 .bak") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v07-backup-overwrite.txt";
+    const auto bak = std::filesystem::path(tmp.string() + ".bak");
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write("orig\n", 5);
+    }
+    {
+        std::ofstream out(bak, std::ios::binary);
+        out.write("STALE", 5);
+    }
+    const auto original = read_file_bytes(tmp);
+    const auto r = run_encx({"convert", tmp.string(), "--to", "utf-8-bom", "--backup"});
+    CHECK(r.exit_code == 0);
+    CHECK(read_file_bytes(bak) == original);
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+    std::filesystem::remove(bak, ec);
+}
+
+TEST_CASE("newline --backup 实写：.bak 为原文 LF") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v07-nl-backup.txt";
+    const auto bak = std::filesystem::path(tmp.string() + ".bak");
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write("a\nb\n", 4);
+    }
+    const auto original = read_file_bytes(tmp);
+    const auto r = run_encx({"newline", tmp.string(), "--to", "crlf", "--backup"});
+    CHECK(r.exit_code == 0);
+    CHECK(read_file_bytes(bak) == original);
+    const auto after = read_file_bytes(tmp);
+    REQUIRE(after.size() == 6);
+    CHECK(after[1] == std::byte{'\r'});
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+    std::filesystem::remove(bak, ec);
+}
+
+TEST_CASE("convert - --backup → 退出码 2") {
+    const auto r = run_encx({"convert", "-", "--to", "utf-8-bom", "--backup", "--json"}, "hello\n");
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("newline - --backup → 退出码 2") {
+    const auto r = run_encx({"newline", "-", "--to", "crlf", "--backup", "--json"}, "a\n");
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["error"]["code"] == "usage_error");
+}
+
+TEST_CASE("inspect --backup → 退出码 2") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"inspect", "--backup", kMainRel, "--json"});
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["error"]["code"] == "usage_error");
+}
+
+TEST_CASE("find --backup → 退出码 2") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"find", "--backup", kMainRel, "--json"});
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["error"]["code"] == "usage_error");
+}
+
+TEST_CASE("convert --backup utf-16le 写回无 BOM") {
+    const auto tmp = std::filesystem::temp_directory_path() / "encx-v07-utf16-backup.txt";
+    const auto bak = std::filesystem::path(tmp.string() + ".bak");
+    {
+        std::ofstream out(tmp, std::ios::binary);
+        out.write("a", 1);
+    }
+    const auto original = read_file_bytes(tmp);
+    const auto r = run_encx({"convert", tmp.string(), "--from", "utf-8", "--to", "utf-16le", "--backup"});
+    CHECK(r.exit_code == 0);
+    CHECK(read_file_bytes(bak) == original);
+    const auto after = read_file_bytes(tmp);
+    REQUIRE(after.size() == 2);
+    CHECK(after[0] == std::byte{'a'});
+    CHECK(after[1] == std::byte{0});
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
+    std::filesystem::remove(bak, ec);
 }

@@ -16,10 +16,10 @@ output::Report exec_inspect(const GlobalOptions& opts, const std::vector<std::st
                             const std::vector<std::string>& exclude);
 
 output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::string>& paths, std::string from,
-                            std::string to, bool dry_run, const std::vector<std::string>& exclude);
+                            std::string to, bool dry_run, bool backup, const std::vector<std::string>& exclude);
 
 output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::string>& paths, std::string from,
-                            std::string to, bool dry_run, const std::vector<std::string>& exclude);
+                            std::string to, bool dry_run, bool backup, const std::vector<std::string>& exclude);
 
 output::Report exec_find(const GlobalOptions& opts, const std::vector<std::string>& paths, std::string not_encoding,
                          const std::vector<std::string>& exclude);

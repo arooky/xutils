@@ -360,4 +360,11 @@ bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, 
     return true;
 }
 
+bool write_backup(std::string_view dest_utf8, std::span<const std::byte> original, std::string& err) {
+    // 同目录 <文件名>.bak；已存在则覆盖。读写是 I/O。
+    std::string bak(dest_utf8);
+    bak += ".bak";
+    return atomic_write(bak, original, err);
+}
+
 }  // namespace encx::core

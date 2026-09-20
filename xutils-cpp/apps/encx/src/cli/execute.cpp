@@ -188,6 +188,15 @@ bool reject_dash_mix(output::Report& report, DashMode mode) {
     return true;
 }
 
+bool reject_stdin_backup(output::Report& report, DashMode mode, bool backup) {
+    if (!backup || mode != DashMode::Stdin) {
+        return false;
+    }
+    report.exit_code = core::kExitUsage;
+    report.error = output::ErrorInfo{"usage_error", "stdin 过滤器不支持 --backup"};
+    return true;
+}
+
 struct Converted {
     output::FileReport file;
     std::vector<std::byte> encoded;
@@ -332,7 +341,7 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
 }
 
 output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::string>& paths, std::string from,
-                            std::string to, bool dry_run, const std::vector<std::string>& exclude) {
+                            std::string to, bool dry_run, bool backup, const std::vector<std::string>& exclude) {
     output::Report report;
     report.command = "convert";
     report.dry_run = dry_run;
@@ -361,14 +370,23 @@ output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::st
     if (reject_dash_mix(report, dash)) {
         return report;
     }
+    if (reject_stdin_backup(report, dash, backup)) {
+        return report;
+    }
     if (!apply_exclude(report, exclude)) {
         return report;
     }
 
-    auto apply_one = [&](Converted&& c, bool write_file, std::string_view open_utf8) {
+    auto apply_one = [&](Converted&& c, bool write_file, std::string_view open_utf8,
+                         const std::vector<std::byte>& original) {
         if (c.file.ok && c.have_encoded && c.file.changed && !dry_run && write_file) {
             std::string err;
-            if (!core::atomic_write(open_utf8, c.encoded, err)) {
+            if (backup && !core::write_backup(open_utf8, original, err)) {
+                c.file.ok = false;
+                c.file.changed = false;
+                c.file.error = output::ErrorInfo{"io_error", err};
+                c.file.exit_code = core::kExitNo;
+            } else if (!core::atomic_write(open_utf8, c.encoded, err)) {
                 c.file.ok = false;
                 c.file.changed = false;
                 c.file.error = output::ErrorInfo{"io_error", err};
@@ -413,7 +431,7 @@ output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::st
                 continue;
             }
             apply_one(convert_buffer(item.display, read.bytes, from_enc, *to_enc, item.from_directory), true,
-                      item.open_utf8);
+                      item.open_utf8, read.bytes);
         }
     }
     set_top_error_if_needed(report);
@@ -421,7 +439,7 @@ output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::st
 }
 
 output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::string>& paths, std::string from,
-                            std::string to, bool dry_run, const std::vector<std::string>& exclude) {
+                            std::string to, bool dry_run, bool backup, const std::vector<std::string>& exclude) {
     output::Report report;
     report.command = "newline";
     report.dry_run = dry_run;
@@ -450,14 +468,23 @@ output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::st
     if (reject_dash_mix(report, dash)) {
         return report;
     }
+    if (reject_stdin_backup(report, dash, backup)) {
+        return report;
+    }
     if (!apply_exclude(report, exclude)) {
         return report;
     }
 
-    auto apply_one = [&](Converted&& c, bool write_file, std::string_view open_utf8) {
+    auto apply_one = [&](Converted&& c, bool write_file, std::string_view open_utf8,
+                         const std::vector<std::byte>& original) {
         if (c.file.ok && c.have_encoded && c.file.changed && !dry_run && write_file) {
             std::string err;
-            if (!core::atomic_write(open_utf8, c.encoded, err)) {
+            if (backup && !core::write_backup(open_utf8, original, err)) {
+                c.file.ok = false;
+                c.file.changed = false;
+                c.file.error = output::ErrorInfo{"io_error", err};
+                c.file.exit_code = core::kExitNo;
+            } else if (!core::atomic_write(open_utf8, c.encoded, err)) {
                 c.file.ok = false;
                 c.file.changed = false;
                 c.file.error = output::ErrorInfo{"io_error", err};
@@ -502,7 +529,7 @@ output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::st
                 continue;
             }
             apply_one(newline_buffer(item.display, read.bytes, from_enc, *to_nl, item.from_directory), true,
-                      item.open_utf8);
+                      item.open_utf8, read.bytes);
         }
     }
     set_top_error_if_needed(report);

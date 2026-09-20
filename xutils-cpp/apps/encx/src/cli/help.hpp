@@ -34,6 +34,9 @@ inline constexpr std::string_view kExampleConvertStdinDry =
 inline constexpr std::string_view kExampleConvertGb18030 =
     "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to gb18030 --dry-run";
 
+inline constexpr std::string_view kExampleConvertBackupDry =
+    "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --backup --dry-run";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   encx inspect samples/fixtures/tree/src/main.cpp
@@ -46,6 +49,7 @@ inline constexpr std::string_view kHelpFooter = R"(
   encx inspect -
   encx convert - --to utf-8-bom --dry-run
   encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to gb18030 --dry-run
+  encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --backup --dry-run
 
 退出码：
   0 成功

@@ -3227,7 +3227,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.6\.0' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.7\.0' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -3293,12 +3293,40 @@ if ($needEncx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $f = $o.result.files[0]
-                $o.ok -eq $true -and $o.version -eq '0.6.0' -and $f.encoding -eq 'gb18030'
+                $o.ok -eq $true -and $o.version -eq '0.7.0' -and $f.encoding -eq 'gb18030'
             }
     }
     finally {
         if (Test-Path -LiteralPath $encxGbTmp) {
             Remove-Item -LiteralPath $encxGbTmp -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $encxBakTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("encx-smoke-bak-" + [guid]::NewGuid().ToString('N') + ".txt")
+    $encxBakFile = $encxBakTmp + '.bak'
+    try {
+        $encxBakOrig = [byte[]](0x68, 0x69, 0x0A) # hi\n
+        [System.IO.File]::WriteAllBytes($encxBakTmp, $encxBakOrig)
+        Invoke-Case -Name 'convert --backup 核对 .bak' -Exe $Encx -Expect 0 `
+            -CliArgs @('convert', $encxBakTmp, '--from', 'utf-8', '--to', 'utf-8-bom', '--backup') `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate { param($r)
+                if (-not (Test-Path -LiteralPath $encxBakFile)) { return $false }
+                $bak = [System.IO.File]::ReadAllBytes($encxBakFile)
+                $after = [System.IO.File]::ReadAllBytes($encxBakTmp)
+                if ($bak.Length -ne $encxBakOrig.Length) { return $false }
+                for ($i = 0; $i -lt $encxBakOrig.Length; $i++) {
+                    if ($bak[$i] -ne $encxBakOrig[$i]) { return $false }
+                }
+                $after.Length -eq 6 -and $after[0] -eq 0xEF -and $after[1] -eq 0xBB -and $after[2] -eq 0xBF
+            }
+    }
+    finally {
+        if (Test-Path -LiteralPath $encxBakTmp) {
+            Remove-Item -LiteralPath $encxBakTmp -Force -ErrorAction SilentlyContinue
+        }
+        if (Test-Path -LiteralPath $encxBakFile) {
+            Remove-Item -LiteralPath $encxBakFile -Force -ErrorAction SilentlyContinue
         }
     }
 }

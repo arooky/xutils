@@ -66,5 +66,6 @@ ReadResult read_all_bytes(std::string_view open_utf8);
 ReadResult read_stdin_bytes();
 
 bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, std::string& err);
+bool write_backup(std::string_view dest_utf8, std::span<const std::byte> original, std::string& err);
 
 }  // namespace encx::core
