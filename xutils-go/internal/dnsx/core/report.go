@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.5.0"
+	Version     = "0.6.0"
 	CommandName = "dnsx"
 )
 
@@ -42,6 +42,11 @@ type Record struct {
 	Value string `json:"value"`
 }
 
+// Attempt 是 --repeat 的一次查询（设计文档 §4.2 attempts[]）。
+type Attempt struct {
+	Records []Record `json:"records"`
+}
+
 // LookupReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type LookupReport struct {
 	Name      string    `json:"name"`
@@ -50,9 +55,10 @@ type LookupReport struct {
 	ElapsedMs float64   `json:"elapsed_ms"`
 	TimeoutMs float64   `json:"timeout_ms"`
 	Server    string    `json:"server,omitempty"`
-	System    *[]Record `json:"system,omitempty"` // 仅 --compare-system；指针以便空切片仍序列化
-	Match     *bool     `json:"match,omitempty"`  // 仅 --compare-system
-	CNAME     *[]string `json:"cname,omitempty"`  // 仅 --cname 且 A/AAAA + --server；指针以便空切片仍序列化
+	System    *[]Record `json:"system,omitempty"`   // 仅 --compare-system；指针以便空切片仍序列化
+	Attempts  []Attempt `json:"attempts,omitempty"` // 仅 --repeat；长度 n
+	Match     *bool     `json:"match,omitempty"`    // --compare-system 或 --repeat
+	CNAME     *[]string `json:"cname,omitempty"`    // 仅 --cname 且 A/AAAA + --server；指针以便空切片仍序列化
 }
 
 // Error 是 dnsx 自身的结构化错误。

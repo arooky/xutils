@@ -4,11 +4,12 @@ package cli
 
 const helpHeader = `dnsx — 一次 DNS 解析解释器
 
-对用户明确指定的主机名做一次 DNS 解析（默认 A 与 AAAA，并报告耗时）。
+对用户明确指定的主机名做 DNS 解析（默认 A 与 AAAA，并报告耗时）。
 --type 可改为 MX / TXT / NS / CNAME。缺省走系统解析器；--server 对该服务器查询（默认端口 53）。
 --compare-system 须同时给 --server，比较两侧所求类型的 RDATA 集合。
 --cname 缺省关：A/AAAA 且 --server 时列出 Answer 中的 CNAME 链。
-不是 dig/nslookup 全家桶；立刻查一次并给出退出码。
+--repeat <n> 缺省不加：连续查 n 次（n≥2）并比较各次 RDATA 是否一致。
+不是 dig/nslookup 全家桶；立刻查询并给出退出码。
 
 用法：
   dnsx [选项] <name>
@@ -22,7 +23,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.5.0","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.6.0","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
@@ -60,12 +61,20 @@ const helpExamples = `示例：
   dnsx --type CNAME localhost
   #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
 
+  # 连续查询并比较 RDATA（缺省不加）
+  dnsx --server 127.0.0.1 --repeat 2 localhost
+  #   连续查 2 次；测试用自建桩，不把公网当门禁
+
+  # 非法 --repeat
+  dnsx --repeat 1 localhost
+  #   退出码 3
+
 退出码：
-  0 至少一条所求类型记录；比较时两侧集合相同
-  1 无记录或查找失败；比较时集合不同
-  2 用法错误（未知 flag、缺参数、--timeout ≤ 0、无 --server 却 --compare-system）
-  3 输入无效（duration / --type / 主机名 / --server 无法解析）
-  4 NXDOMAIN（名字不存在；比较模式不因单侧 NXDOMAIN 返回 4）
+  0 至少一条所求类型记录；比较 / --repeat 时集合相同
+  1 无记录或查找失败；比较 / --repeat 时集合不同
+  2 用法错误（未知 flag、缺参数、--timeout ≤ 0、无 --server 却 --compare-system、--repeat 与 --compare-system 同用）
+  3 输入无效（duration / --type / 主机名 / --server / --repeat 无法解析）
+  4 NXDOMAIN（名字不存在；比较 / --repeat 不因 NXDOMAIN 返回 4）
   124 查找撞上 --timeout 墙钟
 
 `

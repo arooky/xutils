@@ -45,6 +45,7 @@ type Options struct {
 	Server      string // 规范化 host:port；空则走系统解析器
 	Compare     bool   // --compare-system：系统通道 vs Server 通道
 	ShowCNAME   bool   // --cname：从 --server A/AAAA Answer 抽链
+	Repeat      int    // --repeat：≥2 时连续查询 n 次并比较 RDATA；0 表示未开
 	Now         func() time.Time
 	Lookup      LookupFunc
 	LookupMX    LookupMXFunc
@@ -109,6 +110,9 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 	lookupCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
+	if opts.Repeat >= 2 {
+		return lookupRepeat(lookupCtx, opts, report, now, start, types)
+	}
 	if opts.Compare {
 		return lookupCompare(lookupCtx, opts, report, now, start, types)
 	}

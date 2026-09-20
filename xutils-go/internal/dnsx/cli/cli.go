@@ -26,6 +26,8 @@ type Options struct {
 	ServerPresent bool
 	CompareSystem bool
 	ShowCNAME     bool
+	Repeat        string
+	RepeatPresent bool
 	JSON          bool
 	Quiet         bool
 	Verbose       int
@@ -81,6 +83,20 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core
 			Message: "--compare-system 需要同时给出 --server",
 		}, core.ExitUsage)
 	}
+	if opts.RepeatPresent && opts.CompareSystem {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "--repeat 不能与 --compare-system 同用",
+		}, core.ExitUsage)
+	}
+
+	repeat := 0
+	if opts.RepeatPresent {
+		repeat, errObj = core.ParseRepeat(opts.Repeat)
+		if errObj != nil {
+			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+		}
+	}
 
 	server := ""
 	if opts.ServerPresent {
@@ -121,6 +137,7 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, lookups core
 		Server:      server,
 		Compare:     opts.CompareSystem,
 		ShowCNAME:   opts.ShowCNAME,
+		Repeat:      repeat,
 		Lookup:      lookups.IP,
 		LookupMX:    lookups.MX,
 		LookupTXT:   lookups.TXT,
@@ -148,6 +165,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.StringVar(&opts.Server, "server", "", "指定 DNS 服务器（host 或 IP，默认端口 53）")
 	fs.BoolVar(&opts.CompareSystem, "compare-system", false, "比较系统解析器与 --server 的 RDATA 集合（必须同时给 --server）")
 	fs.BoolVar(&opts.ShowCNAME, "cname", false, "查询 A/AAAA 时列出 --server Answer 中的 CNAME 链（缺省关）")
+	fs.StringVar(&opts.Repeat, "repeat", "", "连续查询次数并比较 RDATA（≥2；缺省不加）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个记录值）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
@@ -173,6 +191,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	}
 
 	opts.ServerPresent = fs.Changed("server")
+	opts.RepeatPresent = fs.Changed("repeat")
 
 	if opts.Help {
 		printHelp(stdout, fs)

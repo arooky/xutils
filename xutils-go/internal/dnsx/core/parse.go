@@ -203,6 +203,31 @@ func NetworkFor(types []string) string {
 	return "ip6"
 }
 
+// ParseRepeat 解析 --repeat：必须是整数且 ≥ 2。空串非法（调用方仅在 flag 出现后调用）。
+func ParseRepeat(raw string) (int, *Error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, &Error{
+			Code:    CodeInvalidInput,
+			Message: "--repeat 不能为空",
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("--repeat 必须是整数且 ≥ 2，得到 %s", raw),
+		}
+	}
+	if n < 2 {
+		return 0, &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("--repeat 必须 ≥ 2，得到 %d", n),
+		}
+	}
+	return n, nil
+}
+
 // LookupKind 是 -v 查找摘要里的查询族：ip / ip4 / ip6 / mx / txt / ns / cname。
 func LookupKind(types []string) string {
 	if len(types) == 1 {

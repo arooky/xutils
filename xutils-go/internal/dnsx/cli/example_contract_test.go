@@ -12,7 +12,7 @@ import (
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
-// TestExampleContract 覆盖 --help 十一条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 十三条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具；--server / --compare-system 成功路径用自建桩或注入。不把公网当门禁。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_localhost", func(t *testing.T) {
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.5.0" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.6.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -232,6 +232,63 @@ func TestExampleContract(t *testing.T) {
 		}
 		if len(env.Result.Records) != 1 || env.Result.Records[0].Type != "CNAME" || env.Result.Records[0].Value != "dnsx-stub.test." {
 			t.Fatalf("records=%+v", env.Result.Records)
+		}
+	})
+
+	t.Run("example12_repeat_stub", func(t *testing.T) {
+		addr := dnstest.Start(t)
+		out, errb, exit := runCLI("--json", "--type", "A", "--server", addr, "--repeat", "2", "dnsx-stub.test")
+		if exit != core.ExitOK {
+			t.Fatalf("--repeat 2 桩应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+			t.Fatalf("envelope=%+v", env)
+		}
+		if len(env.Result.Attempts) != 2 {
+			t.Fatalf("attempts 长度：%d", len(env.Result.Attempts))
+		}
+		if env.Result.Attempts[0].Records[0].Value != "192.0.2.1" || env.Result.Attempts[1].Records[0].Value != "192.0.2.1" {
+			t.Fatalf("attempts=%+v", env.Result.Attempts)
+		}
+		human, _, hexit := runCLI("--type", "A", "--server", addr, "--repeat", "2", "dnsx-stub.test")
+		if hexit != core.ExitOK {
+			t.Fatalf("人类轨 --repeat 应 0，得到 %d", hexit)
+		}
+		if !strings.Contains(human, "attempt 1:") || !strings.Contains(human, "attempt 2:") || !strings.Contains(human, "match: true") {
+			t.Fatalf("人类轨应分组 attempts：%q", human)
+		}
+		quiet, _, qexit := runCLI("-q", "--type", "A", "--server", addr, "--repeat", "2", "dnsx-stub.test")
+		if qexit != core.ExitOK || strings.TrimSpace(quiet) != "true" {
+			t.Fatalf("-q 应为 true：exit=%d out=%q", qexit, quiet)
+		}
+		omit, _, oexit := runCLI("--json", "--type", "A", "--server", addr, "dnsx-stub.test")
+		if oexit != core.ExitOK {
+			t.Fatalf("未开 --repeat 应 0，得到 %d", oexit)
+		}
+		var omitEnv output.Envelope
+		if err := json.Unmarshal([]byte(omit), &omitEnv); err != nil {
+			t.Fatal(err)
+		}
+		if omitEnv.Result == nil || omitEnv.Result.Attempts != nil || omitEnv.Result.Match != nil {
+			t.Fatalf("未开 flag 应省略 attempts/match：%+v", omitEnv.Result)
+		}
+	})
+
+	t.Run("example13_bad_repeat", func(t *testing.T) {
+		out, _, exit := runCLI("--json", "--repeat", "1", "localhost")
+		if exit != core.ExitInvalidInput {
+			t.Fatalf("非法 --repeat 应 3，得到 %d out=%q", exit, out)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.OK || env.Error == nil || env.Error.Code != core.CodeInvalidInput || env.Result != nil {
+			t.Fatalf("envelope=%+v", env)
 		}
 	})
 }

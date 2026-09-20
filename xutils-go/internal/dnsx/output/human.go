@@ -52,6 +52,9 @@ func FormatResult(report *core.LookupReport, quiet bool) string {
 	if report == nil {
 		return ""
 	}
+	if report.Attempts != nil {
+		return formatRepeat(report, quiet)
+	}
 	if report.Match != nil {
 		return formatCompare(report, quiet)
 	}
@@ -87,6 +90,28 @@ func formatCompare(report *core.LookupReport, quiet bool) string {
 	writeCNAMEChain(&b, report.CNAME, "  ")
 	writeRecordGroups(&b, report.Records, "  ")
 	if *report.Match {
+		b.WriteString("match: true\n")
+	} else {
+		b.WriteString("match: false\n")
+	}
+	writeElapsed(&b, report.ElapsedMs)
+	return b.String()
+}
+
+func formatRepeat(report *core.LookupReport, quiet bool) string {
+	if quiet {
+		if report.Match != nil && *report.Match {
+			return "true"
+		}
+		return "false"
+	}
+	var b strings.Builder
+	writeCNAMEChain(&b, report.CNAME, "")
+	for i, att := range report.Attempts {
+		fmt.Fprintf(&b, "attempt %d:\n", i+1)
+		writeRecordGroups(&b, att.Records, "  ")
+	}
+	if report.Match != nil && *report.Match {
 		b.WriteString("match: true\n")
 	} else {
 		b.WriteString("match: false\n")

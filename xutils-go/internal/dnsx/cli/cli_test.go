@@ -48,13 +48,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"dnsx --compare-system localhost",
 		"dnsx --server 127.0.0.1 --cname localhost",
 		"dnsx --type CNAME localhost",
+		"dnsx --server 127.0.0.1 --repeat 2 localhost",
+		"dnsx --repeat 1 localhost",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.5.0" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.6.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -82,6 +84,11 @@ func TestUsageErrors(t *testing.T) {
 		{"url server", []string{"--server", "udp://127.0.0.1", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad port", []string{"--server", "127.0.0.1:0", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"compare without server", []string{"--compare-system", "localhost"}, core.ExitUsage, core.CodeUsageError},
+		{"repeat with compare", []string{"--server", "127.0.0.1", "--compare-system", "--repeat", "2", "localhost"}, core.ExitUsage, core.CodeUsageError},
+		{"repeat one", []string{"--repeat", "1", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"repeat zero", []string{"--repeat", "0", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"repeat neg", []string{"--repeat", "-2", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"repeat abc", []string{"--repeat", "abc", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -133,7 +140,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.5.0" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.6.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -246,7 +253,7 @@ func TestCompareJSONMatchAndMismatch(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
-	if env.Version != "0.5.0" || env.Result.Server != addr {
+	if env.Version != "0.6.0" || env.Result.Server != addr {
 		t.Fatalf("header/server=%+v", env)
 	}
 
@@ -367,5 +374,92 @@ func TestJSONTypeCNAMEInjected(t *testing.T) {
 	}
 	if env.Result.CNAME != nil || strings.Contains(out, `"cname"`) {
 		t.Fatalf("--type CNAME 不得填 cname[]：%s", out)
+	}
+}
+
+func TestRepeatJSONMatchAndMismatch(t *testing.T) {
+	addr := dnstest.Start(t)
+	out, errb, exit := runCLI("--json", "--type", "A", "--server", addr, "--repeat", "2", "dnsx-stub.test")
+	if exit != core.ExitOK {
+		t.Fatalf("match 应 0：exit=%d out=%s err=%s", exit, out, errb)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Version != "0.6.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+		t.Fatalf("%+v", env)
+	}
+	if len(env.Result.Attempts) != 2 {
+		t.Fatalf("attempts=%d", len(env.Result.Attempts))
+	}
+
+	var n int
+	out, _, exit = runInjectedLookups(core.Lookups{
+		IP: func(context.Context, string, string) ([]net.IP, error) {
+			n++
+			if n == 1 {
+				return []net.IP{net.ParseIP("192.0.2.1")}, nil
+			}
+			return []net.IP{net.ParseIP("192.0.2.99")}, nil
+		},
+	}, "--json", "--type", "A", "--repeat", "2", "localhost")
+	if exit != core.ExitNo {
+		t.Fatalf("mismatch 应 1：exit=%d out=%s", exit, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Error == nil || env.Error.Code != core.CodeMismatch || env.Result.Match == nil || *env.Result.Match {
+		t.Fatalf("mismatch envelope=%+v", env)
+	}
+}
+
+func TestRepeatQuiet(t *testing.T) {
+	addr := dnstest.Start(t)
+	out, _, exit := runCLI("-q", "--type", "A", "--server", addr, "--repeat", "2", "dnsx-stub.test")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%q", exit, out)
+	}
+	if strings.TrimSpace(out) != "true" {
+		t.Errorf("quiet match=%q", out)
+	}
+
+	var n int
+	out, _, exit = runInjectedLookups(core.Lookups{
+		IP: func(context.Context, string, string) ([]net.IP, error) {
+			n++
+			if n == 1 {
+				return []net.IP{net.ParseIP("192.0.2.1")}, nil
+			}
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		},
+	}, "-q", "--type", "A", "--repeat", "2", "localhost")
+	if exit != core.ExitNo {
+		t.Fatalf("exit=%d out=%q", exit, out)
+	}
+	if strings.TrimSpace(out) != "false" {
+		t.Errorf("quiet mismatch=%q", out)
+	}
+}
+
+func TestRepeatWithCnameStub(t *testing.T) {
+	addr := dnstest.Start(t)
+	out, _, exit := runCLI("--json", "--type", "A", "--server", addr, "--cname", "--repeat", "2", "alias.dnsx-stub.test")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+		t.Fatalf("%+v", env.Result)
+	}
+	if env.Result.CNAME == nil || len(*env.Result.CNAME) != 1 {
+		t.Fatalf("cname 应来自第一次：%+v", env.Result.CNAME)
+	}
+	if len(env.Result.Attempts) != 2 {
+		t.Fatalf("attempts=%d", len(env.Result.Attempts))
 	}
 }

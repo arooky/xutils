@@ -185,3 +185,33 @@ func TestParseServer(t *testing.T) {
 		t.Fatal("非法 IPv6:port 应失败")
 	}
 }
+
+func TestParseRepeat(t *testing.T) {
+	t.Parallel()
+	n, err := ParseRepeat("2")
+	if err != nil || n != 2 {
+		t.Fatalf("2 → %d %v", n, err)
+	}
+	n, err = ParseRepeat(" 10 ")
+	if err != nil || n != 10 {
+		t.Fatalf("10 → %d %v", n, err)
+	}
+	if _, err = ParseRepeat(""); err == nil || err.Code != CodeInvalidInput {
+		t.Fatalf("空串应 invalid_input，得到 %v", err)
+	}
+	if _, err = ParseRepeat("1"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatalf("1 应非法，得到 %v", err)
+	}
+	if _, err = ParseRepeat("0"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatalf("0 应非法，得到 %v", err)
+	}
+	if _, err = ParseRepeat("-3"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatalf("负数应非法，得到 %v", err)
+	}
+	if _, err = ParseRepeat("2.5"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatalf("非整数应非法，得到 %v", err)
+	}
+	if _, err = ParseRepeat("abc"); err == nil || err.Code != CodeInvalidInput {
+		t.Fatalf("字母应非法，得到 %v", err)
+	}
+}
