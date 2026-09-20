@@ -962,7 +962,7 @@ if ($needJsoncheck) {
 
     Invoke-Case -Name '--version 输出' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.3.0' }
 
     Invoke-Case -Name '合法对象文件' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @($jsonObject) `
@@ -974,7 +974,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.2.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.3.0' -and
                 $o.command -eq 'jsoncheck' -and $null -eq $o.error -and
                 $o.result.valid -eq $true -and $o.result.root_kind -eq 'object'
         }
@@ -1013,6 +1013,21 @@ if ($needJsoncheck) {
         -CliArgs @('--duplicate-keys', $jsonObject) `
         -RequiresPath $jsonObject `
         -Validate { param($r) $r.StdOut -match 'valid' }
+
+    Invoke-Case -Name '两份合法 JSON' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @($jsonObject, $jsonUnicode) `
+        -RequiresPath $jsonObject `
+        -Validate { param($r)
+            ($r.StdOut -split "`n" | Where-Object { $_.Trim() -ne '' }).Count -eq 2 -and
+                $r.StdOut -match 'valid' -and $r.StdOut -notmatch '(?m)^invalid'
+        }
+
+    Invoke-Case -Name '一份非法最终 1' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @($jsonObject, $jsonInvalid) `
+        -RequiresPath $jsonObject `
+        -Validate { param($r)
+            $r.StdOut -match 'valid' -and $r.StdOut -match 'invalid'
+        }
 
     Invoke-Case -Name '文件不存在' -Exe $Jsoncheck -Expect 4 `
         -CliArgs @('no-such-jsoncheck-file.json')

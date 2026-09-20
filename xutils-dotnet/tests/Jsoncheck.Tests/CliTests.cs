@@ -58,6 +58,15 @@ public class CliTests
         return doc.RootElement.Clone();
     }
 
+    private static JsonElement[] Jsonl(string stdout)
+        => stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Select(line =>
+            {
+                using JsonDocument doc = JsonDocument.Parse(line);
+                return doc.RootElement.Clone();
+            })
+            .ToArray();
+
     private sealed class TempDir : IDisposable
     {
         public string Root { get; } = Directory.CreateTempSubdirectory("jsoncheck-test-").FullName;
@@ -85,7 +94,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("jsoncheck 0.2.0\n", r.StdOut);
+        Assert.Equal("jsoncheck 0.3.0\n", r.StdOut);
     }
 
     [Theory]
@@ -93,6 +102,8 @@ public class CliTests
     [InlineData("jsoncheck --json -")]
     [InlineData("jsoncheck --pretty config.json")]
     [InlineData("jsoncheck --duplicate-keys dup.json")]
+    [InlineData("jsoncheck a.json b.json")]
+    [InlineData("jsoncheck good.json bad.json")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -134,7 +145,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("jsoncheck", env.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
         Assert.Equal("jsoncheck", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -223,13 +234,35 @@ public class CliTests
         Assert.Contains("jsoncheck:", r.StdErr);
     }
 
+    /// <summary>示例即契约：jsoncheck a.json b.json（两份合法 → 0）。</summary>
     [Fact]
-    public void ExtraArgs_Exit2()
+    public void Example_TwoValidFiles_Exit0()
     {
         using var tmp = new TempDir();
-        string path = tmp.Write("a.json", "{}");
-        CliResult r = Run(path, "extra.json");
-        Assert.Equal(ExitCodes.Usage, r.Exit);
+        tmp.Write("a.json", """{"a":1}""");
+        tmp.Write("b.json", "[1,2]");
+        CliResult r = RunInCwd(tmp.Root, "a.json", "b.json");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        string[] lines = r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("valid  a.json  object  properties=1  depth=2  bytes=", lines[0]);
+        Assert.StartsWith("valid  b.json  array  elements=2  depth=2  bytes=", lines[1]);
+        Assert.Empty(r.StdErr);
+    }
+
+    /// <summary>示例即契约：jsoncheck good.json bad.json（一份非法 → 最终 1）。</summary>
+    [Fact]
+    public void Example_OneInvalid_FinalExit1()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("good.json", "{}");
+        tmp.Write("bad.json", """{"a":1,}""");
+        CliResult r = RunInCwd(tmp.Root, "good.json", "bad.json");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        string[] lines = r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("valid  good.json", lines[0]);
+        Assert.StartsWith("invalid  bad.json  line=", lines[1]);
     }
 
     [Fact]
@@ -324,7 +357,7 @@ public class CliTests
         JsonElement result = env.GetProperty("result");
         Assert.False(result.TryGetProperty("pretty", out _));
         Assert.False(result.TryGetProperty("duplicates", out _));
-        Assert.Equal("0.2.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
     }
 
     [Fact]
@@ -401,5 +434,88 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         Assert.StartsWith("invalid\n", r.StdOut);
         Assert.DoesNotContain("  \"a\"", r.StdOut);
+    }
+
+    [Fact]
+    public void MultiFile_Json_IsJsonlNotArray()
+    {
+        using var tmp = new TempDir();
+        string a = tmp.Write("a.json", "{}");
+        string b = tmp.Write("b.json", "[1]");
+        CliResult r = Run("--json", a, b);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.False(r.StdOut.TrimStart().StartsWith('['));
+        JsonElement[] rows = Jsonl(r.StdOut);
+        Assert.Equal(2, rows.Length);
+        Assert.Equal("0.3.0", rows[0].GetProperty("version").GetString());
+        Assert.True(rows[0].GetProperty("ok").GetBoolean());
+        Assert.Equal("object", rows[0].GetProperty("result").GetProperty("root_kind").GetString());
+        Assert.True(rows[1].GetProperty("ok").GetBoolean());
+        Assert.Equal("array", rows[1].GetProperty("result").GetProperty("root_kind").GetString());
+    }
+
+    [Fact]
+    public void MultiFile_MissingContinues_Exit4()
+    {
+        using var tmp = new TempDir();
+        string a = tmp.Write("a.json", "{}");
+        string missing = Path.Combine(tmp.Root, "no-such.json");
+        CliResult r = Run(a, missing);
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        string[] lines = r.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.Equal(2, lines.Length);
+        Assert.StartsWith("valid  ", lines[0]);
+        Assert.Contains("error  ", lines[1]);
+        Assert.Contains("not_found", lines[1]);
+        Assert.Empty(r.StdErr);
+    }
+
+    [Fact]
+    public void MultiFile_Missing_JsonlFailEnvelope()
+    {
+        using var tmp = new TempDir();
+        string a = tmp.Write("a.json", "{}");
+        string missing = Path.Combine(tmp.Root, "no-such.json");
+        CliResult r = Run("--json", a, missing);
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        JsonElement[] rows = Jsonl(r.StdOut);
+        Assert.Equal(2, rows.Length);
+        Assert.True(rows[0].GetProperty("ok").GetBoolean());
+        Assert.False(rows[1].GetProperty("ok").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, rows[1].GetProperty("result").ValueKind);
+        Assert.Equal("not_found", rows[1].GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void Pretty_WithTwoFiles_Exit2()
+    {
+        using var tmp = new TempDir();
+        string a = tmp.Write("a.json", "{}");
+        string b = tmp.Write("b.json", "{}");
+        CliResult r = Run("--pretty", a, b);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("--pretty", r.StdErr);
+        Assert.Empty(r.StdOut);
+    }
+
+    [Fact]
+    public void StdinDash_MixedWithPath_Exit2()
+    {
+        using var tmp = new TempDir();
+        string a = tmp.Write("a.json", "{}");
+        CliResult r = Run("-", a);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("stdin", r.StdErr);
+    }
+
+    [Fact]
+    public void Quiet_MultiFile_OneWordPerFile()
+    {
+        using var tmp = new TempDir();
+        string a = tmp.Write("a.json", "{}");
+        string b = tmp.Write("b.json", "{");
+        CliResult r = Run("-q", a, b);
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Equal("valid\ninvalid\n", r.StdOut);
     }
 }

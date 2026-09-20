@@ -12,12 +12,13 @@ internal static class HelpText
     /// <summary>退出码表（conventions §2；jsoncheck 无自定义码段）。</summary>
     internal const string ExitCodeTable = """
         退出码:
-          0    成功（合法 JSON）
+          0    成功（合法 JSON；多文件则全部成功）
           1    校验不通过（非法 JSON / 重复键）
           2    用法错误
           3    输入无效（非法 UTF-8 / 非普通文件）
           4    资源不存在
           5    权限不足
+          多文件最终退出码取各文件最大值
         """;
 
     /// <summary>"示例 + 退出码表"附加段。</summary>

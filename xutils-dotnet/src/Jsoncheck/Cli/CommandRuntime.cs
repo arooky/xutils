@@ -10,22 +10,47 @@ namespace Jsoncheck;
 /// </summary>
 internal static class CommandRuntime
 {
-    /// <summary>执行一次校验并写出人类轨或 envelope；返回进程退出码。</summary>
-    internal static int Execute(ParseResult parseResult, GlobalOptions globals, Argument<string?> fileArgument)
+    /// <summary>执行一次或多次校验并写出人类轨或 envelope/JSONL；返回进程退出码。</summary>
+    internal static int Execute(ParseResult parseResult, GlobalOptions globals, Argument<string[]> fileArgument)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
-            string? file = parseResult.GetValue(fileArgument);
-            if (file is not null && file != "-" && file.StartsWith('-'))
+            string[] files = parseResult.GetValue(fileArgument) ?? [];
+            if (files.Length == 0)
             {
-                throw JsoncheckException.Usage($"unknown option '{file}'");
+                files = ["-"];
             }
-            string source = string.IsNullOrEmpty(file) ? "-" : file;
-            byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
-            CheckResult result = JsonChecker.Check(utf8, source, ctx.Pretty, ctx.DuplicateKeys);
-            WriteResult(ctx, result, utf8);
-            return result.Valid ? ExitCodes.Ok : ExitCodes.ResultNo;
+
+            if (ContainsStdinMix(files))
+            {
+                throw JsoncheckException.Usage("stdin '-' cannot be mixed with other paths");
+            }
+
+            foreach (string file in files)
+            {
+                if (file != "-" && file.StartsWith('-'))
+                {
+                    throw JsoncheckException.Usage($"unknown option '{file}'");
+                }
+            }
+
+            bool multi = files.Length >= 2;
+            if (multi && ctx.Pretty)
+            {
+                throw JsoncheckException.Usage("--pretty is only valid with a single document");
+            }
+
+            int exit = ExitCodes.Ok;
+            foreach (string file in files)
+            {
+                int fileExit = CheckOne(ctx, file, multi);
+                if (fileExit > exit)
+                {
+                    exit = fileExit;
+                }
+            }
+            return exit;
         }
         catch (JsoncheckException e)
         {
@@ -33,17 +58,44 @@ internal static class CommandRuntime
         }
     }
 
-    private static void WriteResult(RunContext ctx, CheckResult result, byte[] utf8)
+    private static bool ContainsStdinMix(string[] files)
+        => files.Length >= 2 && Array.Exists(files, f => f == "-");
+
+    private static int CheckOne(RunContext ctx, string file, bool multi)
+    {
+        string source = string.IsNullOrEmpty(file) ? "-" : file;
+        try
+        {
+            byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
+            CheckResult result = JsonChecker.Check(utf8, source, ctx.Pretty, ctx.DuplicateKeys);
+            WriteResult(ctx, result, utf8, multi);
+            return result.Valid ? ExitCodes.Ok : ExitCodes.ResultNo;
+        }
+        catch (JsoncheckException e)
+        {
+            if (!multi)
+            {
+                throw;
+            }
+
+            WriteIoError(ctx, source, e);
+            return e.ExitCode;
+        }
+    }
+
+    private static void WriteResult(RunContext ctx, CheckResult result, byte[] utf8, bool multi)
     {
         if (ctx.Json)
         {
             Console.WriteLine(JsonOut.Envelope(result));
-            return;
         }
-
-        if (ctx.Quiet)
+        else if (ctx.Quiet)
         {
             Console.Write(result.ToQuietLine() + "\n");
+        }
+        else if (multi)
+        {
+            Console.Write(result.ToHumanLine(ctx.Color));
         }
         else if (ctx.Pretty && result.Valid && result.Pretty is not null)
         {
@@ -63,6 +115,23 @@ internal static class CommandRuntime
             int caret = Math.Max(1, column);
             Console.Error.WriteLine($"  {new string(' ', caret - 1)}^");
         }
+    }
+
+    private static void WriteIoError(RunContext ctx, string source, JsoncheckException error)
+    {
+        if (ctx.Json)
+        {
+            Console.WriteLine(JsonOut.FailEnvelope(error));
+            return;
+        }
+
+        if (ctx.Quiet)
+        {
+            Console.Write("error\n");
+            return;
+        }
+
+        Console.Write(CheckResult.ToIoErrorLine(source, error.Code, ctx.Color));
     }
 
     private static int Fail(RunContext ctx, JsoncheckException e)

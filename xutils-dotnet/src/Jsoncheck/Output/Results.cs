@@ -95,6 +95,52 @@ internal sealed record CheckResult(
     /// <summary>-q 人类轨：仅 valid / invalid 一词。</summary>
     internal string ToQuietLine() => Valid ? "valid" : "invalid";
 
+    /// <summary>多文件人类轨：每文件一行摘要（设计文档 §2.2）。</summary>
+    internal string ToHumanLine(bool color)
+    {
+        var sb = new StringBuilder();
+        sb.Append(Valid ? Status("valid", color, ok: true) : Status("invalid", color, ok: false));
+        sb.Append("  ");
+        sb.Append(Source);
+        if (Valid)
+        {
+            sb.Append("  ");
+            sb.Append(RootKind);
+            if (PropertyCount is int properties)
+            {
+                sb.Append("  properties=");
+                sb.Append(properties);
+            }
+            if (ElementCount is int elements)
+            {
+                sb.Append("  elements=");
+                sb.Append(elements);
+            }
+            sb.Append("  depth=");
+            sb.Append(Depth);
+            sb.Append("  bytes=");
+            sb.Append(Bytes);
+        }
+        else
+        {
+            sb.Append("  line=");
+            sb.Append(Line);
+            sb.Append("  column=");
+            sb.Append(Column);
+            sb.Append("  ");
+            sb.Append(Message);
+        }
+        sb.Append('\n');
+        return sb.ToString();
+    }
+
+    /// <summary>多文件 I/O 失败行：error  source  code。</summary>
+    internal static string ToIoErrorLine(string source, string code, bool color)
+    {
+        string status = color ? "\e[31merror\e[0m" : "error";
+        return $"{status}  {source}  {code}\n";
+    }
+
     /// <summary>默认人类轨摘要块（设计文档 §2.2）。</summary>
     internal string ToHumanBlock(bool color)
     {

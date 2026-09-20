@@ -20,11 +20,11 @@ internal sealed record GlobalOptions(
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "机器可读输出（envelope）",
+            Description = "机器可读输出：单文件为 envelope，多文件为 JSONL（每文件一行完整 envelope）",
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：仅一行 valid 或 invalid",
+            Description = "只输出结果本身：单文件一行 valid 或 invalid；多文件每文件一行",
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
@@ -40,7 +40,7 @@ internal sealed record GlobalOptions(
         };
         var prettyOption = new Option<bool>("--pretty")
         {
-            Description = "只读美化打印到 stdout（不改文件）",
+            Description = "只读美化打印到 stdout（仅单文档，不改文件）",
         };
         var duplicateKeysOption = new Option<bool>("--duplicate-keys")
         {
