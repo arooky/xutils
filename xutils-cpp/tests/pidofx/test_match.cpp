@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <optional>
+
 using pidofx::core::ProcessRecord;
 using pidofx::core::command_line_matches;
 using pidofx::core::name_matches;
@@ -10,7 +12,8 @@ using pidofx::core::select_matches;
 namespace {
 
 ProcessRecord rec(std::uint32_t pid, std::string name, std::string command_line = {}, std::uint32_t ppid = 0,
-                  std::string exe_path = {}, std::string started_at = {}) {
+                  std::string exe_path = {}, std::string started_at = {},
+                  std::optional<std::uint64_t> rss_bytes = std::nullopt) {
     ProcessRecord r;
     r.pid = pid;
     r.ppid = ppid;
@@ -18,6 +21,7 @@ ProcessRecord rec(std::uint32_t pid, std::string name, std::string command_line 
     r.command_line = std::move(command_line);
     r.exe_path = std::move(exe_path);
     r.started_at = std::move(started_at);
+    r.rss_bytes = rss_bytes;
     return r;
 }
 
@@ -103,4 +107,14 @@ TEST_CASE("select_matches 透传 started_at 且不按启动时刻过滤") {
     REQUIRE(hits.size() == 1);
     CHECK(hits[0].pid == 20);
     CHECK(hits[0].started_at == "2026-09-20T05:12:34Z");
+}
+
+TEST_CASE("select_matches 透传 rss_bytes 且不按内存过滤") {
+    const std::vector<ProcessRecord> rows{rec(20, "child.exe", {}, 10, {}, {}, 4096),
+                                          rec(10, "parent.exe", {}, 1, {}, {}, 1024)};
+    const auto hits = select_matches(rows, {"child"}, true);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].pid == 20);
+    REQUIRE(hits[0].rss_bytes.has_value());
+    CHECK(*hits[0].rss_bytes == 4096);
 }

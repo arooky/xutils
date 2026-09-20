@@ -3293,7 +3293,7 @@ if ($needPidofx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'pidofx 0\.5\.0' }
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.6\.0' }
 
     Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
         -CliArgs @('pidofx') `
@@ -3310,7 +3310,8 @@ if ($needPidofx) {
                 -not ($o.result.processes[0].PSObject.Properties.Name -contains 'command_line') -and
                 -not ($o.result.processes[0].PSObject.Properties.Name -contains 'ppid') -and
                 -not ($o.result.processes[0].PSObject.Properties.Name -contains 'exe_path') -and
-                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'started_at')
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'started_at') -and
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'rss_bytes')
         }
 
     Invoke-Case -Name '零匹配退出 1' -Exe $Pidofx -Expect 1 `
@@ -3360,6 +3361,19 @@ if ($needPidofx) {
                     # ConvertFrom-Json 会把 RFC3339 收成 DateTime，须同时认字符串与日期。
                     if ($v -is [datetime]) { return $true }
                     $v -is [string] -and $v -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'
+                }).Count -ge 1
+        }
+
+    Invoke-Case -Name '--json --memory envelope' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--memory', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.match_count -ge 1 -and
+                ($o.result.processes[0].PSObject.Properties.Name -contains 'rss_bytes') -and
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'started_at') -and
+                @($o.result.processes | Where-Object {
+                    $null -ne $_.rss_bytes -and [uint64]$_.rss_bytes -gt 0
                 }).Count -ge 1
         }
 }

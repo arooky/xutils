@@ -1,6 +1,7 @@
 #include "snapshot.hpp"
 
 #include "exit_codes.hpp"
+#include "memory.hpp"
 #include "started.hpp"
 
 #include <cstdint>
@@ -128,11 +129,20 @@ std::string read_started_at(std::uint32_t pid, std::int64_t btime, long clk_tck)
     return format_unix_utc_rfc3339(*unix);
 }
 
+std::optional<std::uint64_t> read_rss_bytes(std::uint32_t pid) {
+    const std::string line = read_all("/proc/" + std::to_string(pid) + "/statm", false);
+    const auto pages = parse_statm_resident_pages(line);
+    if (!pages) {
+        return std::nullopt;
+    }
+    return rss_pages_to_bytes(*pages, sysconf(_SC_PAGESIZE));
+}
+
 #endif
 
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started, bool with_memory) {
     Snapshot s;
 #if defined(__linux__)
     s.platform = "linux";
@@ -172,6 +182,9 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
         if (with_started && btime) {
             r.started_at = read_started_at(pid, *btime, clk_tck);
         }
+        if (with_memory) {
+            r.rss_bytes = read_rss_bytes(pid);
+        }
         s.processes.push_back(std::move(r));
     }
     closedir(dir);
@@ -182,9 +195,10 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
     (void)with_parent;
     (void)with_paths;
     (void)with_started;
+    (void)with_memory;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "pidofx v0.5 仅支持 Windows 与 Linux";
+    s.error_message = "pidofx v0.6 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif

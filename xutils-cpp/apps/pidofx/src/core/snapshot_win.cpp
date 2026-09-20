@@ -15,10 +15,12 @@
 #include <windows.h>
 #include <objbase.h>
 #include <oleauto.h>
+#include <psapi.h>
 #include <tlhelp32.h>
 #include <wbemidl.h>
 
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -214,9 +216,25 @@ std::string query_started_at(std::uint32_t pid) {
     return format_unix_utc_rfc3339(*unix);
 }
 
+// 单 PID 读不到 RSS 时返回 nullopt，不把整次快照打成失败。
+std::optional<std::uint64_t> query_rss_bytes(std::uint32_t pid) {
+    const HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (proc == nullptr) {
+        return std::nullopt;
+    }
+    PROCESS_MEMORY_COUNTERS pmc{};
+    pmc.cb = sizeof(pmc);
+    const BOOL ok = GetProcessMemoryInfo(proc, &pmc, sizeof(pmc));
+    CloseHandle(proc);
+    if (ok == 0) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint64_t>(pmc.WorkingSetSize);
+}
+
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started, bool with_memory) {
     Snapshot s;
     s.platform = "windows";
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -249,6 +267,9 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
         }
         if (with_started) {
             r.started_at = query_started_at(r.pid);
+        }
+        if (with_memory) {
+            r.rss_bytes = query_rss_bytes(r.pid);
         }
         s.processes.push_back(std::move(r));
     } while (Process32NextW(snap, &pe));

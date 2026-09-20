@@ -87,6 +87,7 @@ int run(int argc, char** argv) {
     app.add_flag("--parent", opts.parent, "每个命中附带 ppid，不组树");
     app.add_flag("--paths", opts.paths, "每个命中附带可执行路径");
     app.add_flag("--started", opts.started, "每个命中附带启动时刻（UTC RFC3339）");
+    app.add_flag("--memory", opts.memory, "每个命中附带 RSS 字节");
     app.add_option("names", opts.names, "进程名（可多个，并集匹配）")->required();
 
     try {

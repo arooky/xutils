@@ -15,6 +15,7 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     report.include_parent = opts.parent;
     report.include_paths = opts.paths;
     report.include_started = opts.started;
+    report.include_memory = opts.memory;
 
     if (opts.names.empty()) {
         report.exit_code = core::kExitUsage;
@@ -29,7 +30,7 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
         }
     }
 
-    const auto snap = core::take_snapshot(opts.command_line, opts.parent, opts.paths, opts.started);
+    const auto snap = core::take_snapshot(opts.command_line, opts.parent, opts.paths, opts.started, opts.memory);
     report.platform = snap.platform;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;

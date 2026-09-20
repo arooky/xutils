@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -14,6 +15,7 @@ struct ProcessRecord {
     std::string command_line;
     std::string exe_path;
     std::string started_at;
+    std::optional<std::uint64_t> rss_bytes;
 };
 
 bool name_matches(std::string_view process_name, std::string_view query, bool windows_names);

@@ -22,6 +22,7 @@ struct QueryResult {
     bool include_parent = false;
     bool include_paths = false;
     bool include_started = false;
+    bool include_memory = false;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
 };

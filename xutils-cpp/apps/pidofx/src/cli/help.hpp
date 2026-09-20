@@ -27,6 +27,10 @@ inline constexpr std::string_view kExampleStarted = "pidofx --started pidofx";
 
 inline constexpr std::string_view kExampleJsonStarted = "pidofx --json --started pidofx";
 
+inline constexpr std::string_view kExampleMemory = "pidofx --memory pidofx";
+
+inline constexpr std::string_view kExampleJsonMemory = "pidofx --json --memory pidofx";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   pidofx pidofx
@@ -39,6 +43,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   pidofx --json --paths pidofx
   pidofx --started pidofx
   pidofx --json --started pidofx
+  pidofx --memory pidofx
+  pidofx --json --memory pidofx
 
 注意：
   Linux 内核将进程名（comm）限制为 15 字节（TASK_COMM_LEN=16 含 '\0'），
@@ -51,6 +57,9 @@ inline constexpr std::string_view kHelpFooter = R"(
   --started 在每个命中旁附带启动时刻（UTC RFC3339 秒级，Z 后缀）。Windows 用
   GetProcessTimes；Linux 用 /proc/<pid>/stat 的 starttime 换算墙钟。读不到则为空；
   JSON 字段为 started_at（string 或 null），不因此变成退出码 5。
+  --memory 在每个命中旁附带 RSS 字节。Windows 用 GetProcessMemoryInfo 的 WorkingSetSize；
+  Linux 用 /proc/<pid>/statm 第二字段（驻留页）× 页大小。读不到则为空；JSON 字段为
+  rss_bytes（整数或 null），不因此变成退出码 5。
   人类轨默认一行一个 PID（管道友好），与经典 pidof 的空格分隔不同；-v 附名称。
 
 退出码：

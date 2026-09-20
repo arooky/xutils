@@ -14,6 +14,7 @@ struct GlobalOptions {
     bool parent = false;
     bool paths = false;
     bool started = false;
+    bool memory = false;
     std::vector<std::string> names;
 };
 
