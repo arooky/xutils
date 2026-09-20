@@ -13,7 +13,8 @@ internal sealed record GlobalOptions(
     Option<int> Verbose,
     Option<bool> NoColor,
     Option<bool> Pretty,
-    Option<bool> DuplicateKeys)
+    Option<bool> DuplicateKeys,
+    Option<string?> Get)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -46,6 +47,11 @@ internal sealed record GlobalOptions(
         {
             Description = "报告重复对象键（未开启时不报告、不当失败）",
         };
+        var getOption = new Option<string?>("--get")
+        {
+            Description = "按 RFC 6901 JSON Pointer 取出节点（仅单文档，只读取、不写回）",
+            Arity = ArgumentArity.ExactlyOne,
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
@@ -53,8 +59,9 @@ internal sealed record GlobalOptions(
         root.Options.Add(noColorOption);
         root.Options.Add(prettyOption);
         root.Options.Add(duplicateKeysOption);
+        root.Options.Add(getOption);
 
         return new GlobalOptions(
-            jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption);
+            jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption);
     }
 }

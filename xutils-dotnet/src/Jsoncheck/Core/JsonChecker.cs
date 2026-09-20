@@ -34,15 +34,23 @@ internal static class JsonChecker
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    private static readonly JsonWriterOptions CompactWriterOptions = new()
+    {
+        Indented = false,
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
     /// <summary>
     /// 校验一份 JSON 文档。非法 UTF-8 抛 <see cref="JsoncheckException"/>（退出码 3）；
     /// 语法失败返回 <c>valid=false</c> 的结果（由调用方映射退出码 1），不抛。
+    /// <paramref name="jsonPointer"/> 非空时在语法（及可选重复键）通过后求值；非法指针语法抛退出码 3。
     /// </summary>
     internal static CheckResult Check(
         ReadOnlySpan<byte> utf8,
         string source,
         bool pretty = false,
-        bool duplicateKeys = false)
+        bool duplicateKeys = false,
+        string? jsonPointer = null)
     {
         ReadOnlySpan<byte> payload = StripBom(utf8);
         int bytes = payload.Length;
@@ -74,6 +82,29 @@ internal static class JsonChecker
                     prettyText);
             }
 
+            JsonElement? getValue = null;
+            if (jsonPointer is not null)
+            {
+                if (!JsonPointer.TryParse(jsonPointer, out string[] tokens, out string? pointerError))
+                {
+                    throw JsoncheckException.InvalidPointer(pointerError ?? "invalid JSON Pointer");
+                }
+
+                if (!JsonPointer.TryEvaluate(root, tokens, out JsonElement found))
+                {
+                    return CheckResult.PointerNotFound(
+                        source,
+                        RootKind(root.ValueKind),
+                        propertyCount: root.ValueKind == JsonValueKind.Object ? CountProperties(root) : null,
+                        elementCount: root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : null,
+                        depth: MeasureDepth(root),
+                        bytes,
+                        jsonPointer);
+                }
+
+                getValue = found.Clone();
+            }
+
             return CheckResult.Ok(
                 source,
                 RootKind(root.ValueKind),
@@ -82,7 +113,8 @@ internal static class JsonChecker
                 depth: MeasureDepth(root),
                 bytes,
                 prettyText,
-                duplicates);
+                duplicates,
+                getValue);
         }
         catch (JsonException ex)
         {
@@ -122,6 +154,18 @@ internal static class JsonChecker
         using (var writer = new Utf8JsonWriter(stream, PrettyWriterOptions))
         {
             root.WriteTo(writer);
+        }
+
+        return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
+    }
+
+    /// <summary>把节点重序列化为紧凑 JSON 并追加末尾 LF（设计文档 §2.2 --get 人类轨）。</summary>
+    internal static string FormatCompact(JsonElement node)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream, CompactWriterOptions))
+        {
+            node.WriteTo(writer);
         }
 
         return Encoding.UTF8.GetString(stream.ToArray()) + "\n";

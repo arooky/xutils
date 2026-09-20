@@ -20,6 +20,7 @@ internal static class RootCommand
           jsoncheck --duplicate-keys dup.json  报告重复对象键
           jsoncheck a.json b.json        逐份校验两份 JSON
           jsoncheck good.json bad.json   一份非法则最终退出 1
+          jsoncheck --get /a/b           从 stdin 取出 /a/b（如 {"a":{"b":1}} → 1）
         """;
 
     /// <summary>
@@ -29,7 +30,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "jsoncheck — 校验 JSON 语法与基本结构（文件或 stdin，可多文件），可选美化打印与重复键报告；只校验、不写回、不是 jq")
+            "jsoncheck — 校验 JSON 语法与基本结构（文件或 stdin，可多文件），可选美化打印、重复键报告与 JSON Pointer 只读取出；只校验、不写回、不是 jq")
         {
             TreatUnmatchedTokensAsErrors = true,
         };

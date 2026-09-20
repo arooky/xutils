@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Text;
+using System.Text.Json;
 
 namespace Jsoncheck;
 
@@ -41,6 +42,16 @@ internal static class CommandRuntime
                 throw JsoncheckException.Usage("--pretty is only valid with a single document");
             }
 
+            if (multi && ctx.Get is not null)
+            {
+                throw JsoncheckException.Usage("--get is only valid with a single document");
+            }
+
+            if (ctx.Pretty && ctx.Get is not null)
+            {
+                throw JsoncheckException.Usage("--pretty cannot be combined with --get");
+            }
+
             int exit = ExitCodes.Ok;
             foreach (string file in files)
             {
@@ -67,7 +78,7 @@ internal static class CommandRuntime
         try
         {
             byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
-            CheckResult result = JsonChecker.Check(utf8, source, ctx.Pretty, ctx.DuplicateKeys);
+            CheckResult result = JsonChecker.Check(utf8, source, ctx.Pretty, ctx.DuplicateKeys, ctx.Get);
             WriteResult(ctx, result, utf8, multi);
             return result.Valid ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
@@ -88,6 +99,10 @@ internal static class CommandRuntime
         if (ctx.Json)
         {
             Console.WriteLine(JsonOut.Envelope(result));
+        }
+        else if (result.Valid && result.Get is JsonElement node)
+        {
+            Console.Write(JsonChecker.FormatCompact(node));
         }
         else if (ctx.Quiet)
         {

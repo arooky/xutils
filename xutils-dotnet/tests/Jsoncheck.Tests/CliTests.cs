@@ -94,7 +94,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("jsoncheck 0.3.0\n", r.StdOut);
+        Assert.Equal("jsoncheck 0.4.0\n", r.StdOut);
     }
 
     [Theory]
@@ -104,6 +104,7 @@ public class CliTests
     [InlineData("jsoncheck --duplicate-keys dup.json")]
     [InlineData("jsoncheck a.json b.json")]
     [InlineData("jsoncheck good.json bad.json")]
+    [InlineData("jsoncheck --get /a/b")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -145,7 +146,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("jsoncheck", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
         Assert.Equal("jsoncheck", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -357,7 +358,7 @@ public class CliTests
         JsonElement result = env.GetProperty("result");
         Assert.False(result.TryGetProperty("pretty", out _));
         Assert.False(result.TryGetProperty("duplicates", out _));
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
     }
 
     [Fact]
@@ -447,7 +448,7 @@ public class CliTests
         Assert.False(r.StdOut.TrimStart().StartsWith('['));
         JsonElement[] rows = Jsonl(r.StdOut);
         Assert.Equal(2, rows.Length);
-        Assert.Equal("0.3.0", rows[0].GetProperty("version").GetString());
+        Assert.Equal("0.4.0", rows[0].GetProperty("version").GetString());
         Assert.True(rows[0].GetProperty("ok").GetBoolean());
         Assert.Equal("object", rows[0].GetProperty("result").GetProperty("root_kind").GetString());
         Assert.True(rows[1].GetProperty("ok").GetBoolean());
@@ -517,5 +518,167 @@ public class CliTests
         CliResult r = Run("-q", a, b);
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         Assert.Equal("valid\ninvalid\n", r.StdOut);
+    }
+
+    /// <summary>示例即契约：jsoncheck --get /a/b（stdin {"a":{"b":1}} → 1）。</summary>
+    [Fact]
+    public void Example_GetPointer_FromStdin()
+    {
+        CliResult r = RunWithStdin("""{"a":{"b":1}}""", "--get", "/a/b");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("1\n", r.StdOut);
+        Assert.Empty(r.StdErr);
+    }
+
+    [Fact]
+    public void Get_JsonEnvelope_GetIsJsonValueNotString()
+    {
+        CliResult r = RunWithStdin("""{"a":{"b":1}}""", "--json", "--get", "/a/b");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.True(env.GetProperty("ok").GetBoolean());
+        JsonElement result = env.GetProperty("result");
+        Assert.True(result.GetProperty("valid").GetBoolean());
+        JsonElement get = result.GetProperty("get");
+        Assert.Equal(JsonValueKind.Number, get.ValueKind);
+        Assert.Equal(1, get.GetInt32());
+    }
+
+    [Fact]
+    public void Get_ObjectNode_WritesCompactJson()
+    {
+        CliResult r = RunWithStdin("""{"a":{"b":1}}""", "--get", "/a");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("{\"b\":1}\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Get_FromFile()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("cfg.json", """{"a":{"b":1}}""");
+        CliResult r = Run("--get", "/a/b", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("1\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Get_EmptyPointer_WholeDocument()
+    {
+        CliResult r = RunWithStdin("""{"a":1}""", "--get", "");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("{\"a\":1}\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Get_NotFound_Exit1_ErrorCodeNotFound()
+    {
+        CliResult human = RunWithStdin("""{"a":{"b":1}}""", "--get", "/a/x");
+        Assert.Equal(ExitCodes.ResultNo, human.Exit);
+        Assert.StartsWith("invalid\n", human.StdOut);
+        Assert.Contains("JSON Pointer '/a/x' not found", human.StdOut);
+        Assert.DoesNotContain("line", human.StdOut);
+
+        CliResult json = RunWithStdin("""{"a":{"b":1}}""", "--json", "--get", "/a/x");
+        Assert.Equal(ExitCodes.ResultNo, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("not_found", env.GetProperty("error").GetProperty("code").GetString());
+        JsonElement result = env.GetProperty("result");
+        Assert.False(result.GetProperty("valid").GetBoolean());
+        Assert.Equal("object", result.GetProperty("root_kind").GetString());
+        Assert.False(result.TryGetProperty("get", out _));
+    }
+
+    [Fact]
+    public void Get_InvalidPointerSyntax_Exit3()
+    {
+        CliResult r = RunWithStdin("""{"a":1}""", "--get", "a/b");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Contains("JSON Pointer", r.StdErr);
+        Assert.Empty(r.StdOut);
+
+        CliResult json = RunWithStdin("""{"a":1}""", "--json", "--get", "/a~");
+        Assert.Equal(ExitCodes.InvalidInput, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_pointer", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void Get_InvalidJson_DoesNotEvaluatePointer()
+    {
+        CliResult r = RunWithStdin("""{"a":1,}""", "--json", "--get", "not-a-pointer");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("invalid_json", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.False(env.GetProperty("result").TryGetProperty("get", out _));
+    }
+
+    [Fact]
+    public void Get_WithTwoFiles_Exit2()
+    {
+        using var tmp = new TempDir();
+        string a = tmp.Write("a.json", "{}");
+        string b = tmp.Write("b.json", "{}");
+        CliResult r = Run("--get", "/a", a, b);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("--get", r.StdErr);
+        Assert.Empty(r.StdOut);
+    }
+
+    [Fact]
+    public void Get_WithPretty_Exit2()
+    {
+        CliResult r = RunWithStdin("""{"a":1}""", "--pretty", "--get", "/a");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("--pretty", r.StdErr);
+        Assert.Contains("--get", r.StdErr);
+    }
+
+    [Fact]
+    public void Get_EscapedSlashAndTilde()
+    {
+        CliResult slash = RunWithStdin("""{"a/b":1}""", "--get", "/a~1b");
+        Assert.Equal(ExitCodes.Ok, slash.Exit);
+        Assert.Equal("1\n", slash.StdOut);
+
+        CliResult tilde = RunWithStdin("""{"c~d":2}""", "--get", "/c~0d");
+        Assert.Equal(ExitCodes.Ok, tilde.Exit);
+        Assert.Equal("2\n", tilde.StdOut);
+    }
+
+    [Fact]
+    public void Get_ArrayIndex()
+    {
+        CliResult r = RunWithStdin("[10,20]", "--get", "/1");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("20\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Get_QuietSuccess_StillPrintsCompactJson()
+    {
+        CliResult r = RunWithStdin("""{"a":{"b":1}}""", "-q", "--get", "/a/b");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("1\n", r.StdOut);
+    }
+
+    [Fact]
+    public void Get_ChineseUnescaped()
+    {
+        CliResult r = RunWithStdin("""{"中文":"值"}""", "--get", "/中文");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("\"值\"\n", r.StdOut);
+        Assert.DoesNotContain("\\u", r.StdOut);
+    }
+
+    [Fact]
+    public void Get_MissingFlagValue_Exit2()
+    {
+        CliResult r = Run("--get");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
     }
 }

@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Jsoncheck;
@@ -28,7 +29,11 @@ internal sealed record CheckResult(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? Pretty = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    DuplicateHit[]? Duplicates = null)
+    DuplicateHit[]? Duplicates = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    JsonElement? Get = null,
+    [property: JsonIgnore]
+    string? ErrorCode = null)
 {
     internal static CheckResult Ok(
         string source,
@@ -38,7 +43,8 @@ internal sealed record CheckResult(
         int depth,
         int bytes,
         string? pretty = null,
-        DuplicateHit[]? duplicates = null)
+        DuplicateHit[]? duplicates = null,
+        JsonElement? get = null)
         => new(
             source,
             Valid: true,
@@ -51,7 +57,8 @@ internal sealed record CheckResult(
             Column: null,
             Message: null,
             pretty,
-            duplicates);
+            duplicates,
+            get);
 
     internal static CheckResult Invalid(string source, int bytes, int line, int column, string message)
         => new(
@@ -91,6 +98,27 @@ internal sealed record CheckResult(
             pretty,
             duplicates);
     }
+
+    internal static CheckResult PointerNotFound(
+        string source,
+        string rootKind,
+        int? propertyCount,
+        int? elementCount,
+        int depth,
+        int bytes,
+        string pointer)
+        => new(
+            source,
+            Valid: false,
+            rootKind,
+            propertyCount,
+            elementCount,
+            depth,
+            bytes,
+            Line: null,
+            Column: null,
+            Message: $"JSON Pointer '{pointer}' not found",
+            ErrorCode: "not_found");
 
     /// <summary>-q 人类轨：仅 valid / invalid 一词。</summary>
     internal string ToQuietLine() => Valid ? "valid" : "invalid";
@@ -164,8 +192,14 @@ internal sealed record CheckResult(
         }
         else
         {
-            sb.Append($"{Label("line", color)} {Line}\n");
-            sb.Append($"{Label("column", color)} {Column}\n");
+            if (Line is int line)
+            {
+                sb.Append($"{Label("line", color)} {line}\n");
+            }
+            if (Column is int column)
+            {
+                sb.Append($"{Label("column", color)} {column}\n");
+            }
             sb.Append($"{Label("message", color)} {Message}\n");
             if (Duplicates is { Length: > 0 } hits)
             {

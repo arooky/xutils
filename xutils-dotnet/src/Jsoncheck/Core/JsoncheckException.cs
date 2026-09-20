@@ -15,6 +15,9 @@ internal sealed class JsoncheckException(string code, string message, int exitCo
     public static JsoncheckException InvalidPath(string message)
         => new("invalid_path", message, ExitCodes.InvalidInput);
 
+    public static JsoncheckException InvalidPointer(string message)
+        => new("invalid_pointer", message, ExitCodes.InvalidInput);
+
     public static JsoncheckException InvalidEncoding(string source)
         => new("invalid_encoding", $"invalid UTF-8 encoding: '{source}'", ExitCodes.InvalidInput);
 

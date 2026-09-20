@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Jsoncheck;
 
 namespace Jsoncheck.Tests;
@@ -233,5 +234,44 @@ public class JsonCheckerTests
         Assert.True(r.Valid);
         Assert.NotNull(r.Duplicates);
         Assert.Empty(r.Duplicates);
+    }
+
+    [Fact]
+    public void Get_NestedNumber_ClonesElement()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":{"b":1}}"""), "in", jsonPointer: "/a/b");
+        Assert.True(r.Valid);
+        Assert.NotNull(r.Get);
+        Assert.Equal(JsonValueKind.Number, r.Get.Value.ValueKind);
+        Assert.Equal(1, r.Get.Value.GetInt32());
+        Assert.Equal("1\n", JsonChecker.FormatCompact(r.Get.Value));
+    }
+
+    [Fact]
+    public void Get_NotFound_SetsErrorCode()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":{"b":1}}"""), "in", jsonPointer: "/a/x");
+        Assert.False(r.Valid);
+        Assert.Equal("not_found", r.ErrorCode);
+        Assert.Null(r.Get);
+        Assert.Equal("object", r.RootKind);
+    }
+
+    [Fact]
+    public void Get_InvalidPointer_ThrowsAfterValidJson()
+    {
+        JsoncheckException ex = Assert.Throws<JsoncheckException>(
+            () => JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":1}"""), "in", jsonPointer: "a/b"));
+        Assert.Equal("invalid_pointer", ex.Code);
+        Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
+    }
+
+    [Fact]
+    public void Get_InvalidJson_DoesNotThrowPointer()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":1,}"""), "in", jsonPointer: "not-a-pointer");
+        Assert.False(r.Valid);
+        Assert.Null(r.ErrorCode);
+        Assert.Null(r.Get);
     }
 }
