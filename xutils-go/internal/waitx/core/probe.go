@@ -142,6 +142,10 @@ func probeUnix(ctx context.Context, path string) ProbeResult {
 }
 
 func probeHTTP(ctx context.Context, rawURL, contains string, expect []int, insecure bool, method string, headers []HTTPHeader) ProbeResult {
+	return probeHTTPAuth(ctx, rawURL, contains, expect, insecure, method, headers, "", "")
+}
+
+func probeHTTPAuth(ctx context.Context, rawURL, contains string, expect []int, insecure bool, method string, headers []HTTPHeader, user, pass string) ProbeResult {
 	if method == "" {
 		method = http.MethodGet
 	}
@@ -151,6 +155,9 @@ func probeHTTP(ctx context.Context, rawURL, contains string, expect []int, insec
 	}
 	for _, h := range headers {
 		req.Header.Add(h.Name, h.Value)
+	}
+	if user != "" {
+		req.SetBasicAuth(user, pass)
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if insecure {
@@ -172,10 +179,15 @@ func probeHTTP(ctx context.Context, rawURL, contains string, expect []int, insec
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		return ProbeResult{OK: false, Message: readErr.Error(), Detail: fmt.Sprintf("status %d", resp.StatusCode)}
 	}
+	authNote := ""
+	if user != "" {
+		authNote = " basic user " + user
+	}
 	if !statusMatches(resp.StatusCode, expect) {
 		return ProbeResult{
 			OK:      false,
 			Message: fmt.Sprintf("status %d", resp.StatusCode),
+			Verbose: fmt.Sprintf("status %d%s", resp.StatusCode, authNote),
 			Detail:  fmt.Sprintf("status %d body %d bytes", resp.StatusCode, len(window)),
 		}
 	}
@@ -183,11 +195,12 @@ func probeHTTP(ctx context.Context, rawURL, contains string, expect []int, insec
 		return ProbeResult{
 			OK:      false,
 			Message: "missing substring",
+			Verbose: "missing substring" + authNote,
 			Detail:  fmt.Sprintf("status %d window %d bytes", resp.StatusCode, len(window)),
 		}
 	}
 	msg := fmt.Sprintf("status %d", resp.StatusCode)
-	return ProbeResult{OK: true, Message: msg, Detail: fmt.Sprintf("%s window %d bytes", msg, len(window))}
+	return ProbeResult{OK: true, Message: msg, Verbose: msg + authNote, Detail: fmt.Sprintf("%s window %d bytes", msg, len(window))}
 }
 
 func statusMatches(code int, expect []int) bool {
@@ -292,7 +305,7 @@ func realProbe(opts Options) ProbeFunc {
 		}
 	case KindHTTP:
 		return func(ctx context.Context) ProbeResult {
-			return probeHTTP(ctx, opts.Target, opts.Contains, opts.ExpectStatus, opts.Insecure, opts.Method, opts.Headers)
+			return probeHTTPAuth(ctx, opts.Target, opts.Contains, opts.ExpectStatus, opts.Insecure, opts.Method, opts.Headers, opts.BasicUser, opts.BasicPass)
 		}
 	case KindPid:
 		return func(ctx context.Context) ProbeResult {

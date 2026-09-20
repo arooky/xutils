@@ -1682,7 +1682,7 @@ if ($needWaitx) {
     Invoke-Case -Name '--version 输出' -Exe $Waitx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.8.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.9.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Waitx -Expect 0 `
         -CliArgs @('--help') `
@@ -1815,6 +1815,10 @@ if ($needWaitx) {
 
     Invoke-Case -Name '--once udp 关闭高位端口' -Exe $Waitx -Expect 1 `
         -CliArgs @('--once', '--timeout', '2s', 'udp', '127.0.0.1:59999') `
+        -RequiresPath $Waitx -SkipReason $WaitxSkipReason
+
+    Invoke-Case -Name '--once --user http 关闭端口' -Exe $Waitx -Expect 1 `
+        -CliArgs @('--once', '--user', 'waitx:secret', 'http', 'http://127.0.0.1:1/') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason
 }
 

@@ -30,6 +30,7 @@ type Options struct {
 	Insecure     bool
 	Method       string
 	Headers      []string
+	User         string
 	JSON         bool
 	Quiet        bool
 	Verbose      int
@@ -38,6 +39,7 @@ type Options struct {
 	Version      bool
 	containsSet  bool
 	methodSet    bool
+	userSet      bool
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -139,6 +141,20 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		}
 		headers = append(headers, core.HTTPHeader{Name: n, Value: v})
 	}
+	basicUser, basicPass := "", ""
+	if opts.userSet {
+		if kind != core.KindHTTP {
+			return emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeUsageError,
+				Message: "--user 仅用于 http",
+			}, core.ExitUsage)
+		}
+		u, p, e := core.ParseHTTPUser(opts.User)
+		if e != nil {
+			return emitFatal(stdout, stderr, opts, e, core.ExitInvalidInput)
+		}
+		basicUser, basicPass = u, p
+	}
 
 	switch kind {
 	case core.KindTCP:
@@ -214,6 +230,8 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		Insecure:     opts.Insecure,
 		Method:       method,
 		Headers:      headers,
+		BasicUser:    basicUser,
+		BasicPass:    basicPass,
 		Observer:     obs,
 		Verbose:      opts.Verbose,
 		Signals:      sigCh,
@@ -246,6 +264,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	fs.BoolVarP(&opts.Insecure, "insecure", "k", false, "https 跳过 TLS 证书校验")
 	fs.StringVar(&opts.Method, "method", "GET", "http 方法：GET 或 HEAD（缺省 GET）")
 	fs.StringArrayVar(&opts.Headers, "header", nil, "http 自定义请求头 Name:Value（可重复）")
+	fs.StringVar(&opts.User, "user", "", "http Basic 认证 name:password")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身，抑制进度")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
@@ -281,6 +300,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 
 	opts.containsSet = fs.Changed("contains")
 	opts.methodSet = fs.Changed("method")
+	opts.userSet = fs.Changed("user")
 
 	argv, hasDash := dashDashTail(args)
 	rest := fs.Args()

@@ -53,13 +53,14 @@ func TestHelpAndVersion(t *testing.T) {
 		"waitx --once --timeout 2s udp 127.0.0.1:1",
 		"waitx --once --timeout 2s udp 127.0.0.1 1",
 		"waitx --invert --once --timeout 2s udp 127.0.0.1:1",
+		"waitx --once --user waitx:secret http http://127.0.0.1:1/",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "waitx 0.8.0" {
+	if exit != 0 || strings.TrimSpace(out) != "waitx 0.9.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -116,6 +117,14 @@ func TestUsageErrors(t *testing.T) {
 		{"insecure on udp", []string{"--insecure", "udp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
 		{"method on udp", []string{"--method", "HEAD", "udp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
 		{"header on udp", []string{"--header", "X-Waitx:1", "udp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"user on file", []string{"--user", "waitx:secret", "file", "."}, core.ExitUsage, core.CodeUsageError},
+		{"user on tcp", []string{"--user", "waitx:secret", "tcp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"user on pid", []string{"--user", "waitx:secret", "pid", "1"}, core.ExitUsage, core.CodeUsageError},
+		{"user on unix", []string{"--user", "waitx:secret", "unix", "./no-such-waitx.sock"}, core.ExitUsage, core.CodeUsageError},
+		{"user on name", []string{"--user", "waitx:secret", "name", "waitx"}, core.ExitUsage, core.CodeUsageError},
+		{"user on udp", []string{"--user", "waitx:secret", "udp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
+		{"user missing colon", []string{"--user", "nocolon", "http", "http://127.0.0.1/"}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"user empty name", []string{"--user", ":secret", "http", "http://127.0.0.1/"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"bad udp hostport", []string{"udp", "localhost"}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"udp extra args", []string{"udp", "127.0.0.1", "1", "extra"}, core.ExitUsage, core.CodeUsageError},
 		{"unknown method", []string{"--method", "POST", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
@@ -240,7 +249,7 @@ func TestExecAfterReady(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("json: %v %s", err, out)
 		}
-		if !env.OK || env.Version != "0.8.0" || env.Result == nil || env.Result.Exec == nil {
+		if !env.OK || env.Version != "0.9.0" || env.Result == nil || env.Result.Exec == nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 		if env.Result.Exec.ExitCode != 0 || len(env.Result.Exec.Argv) != 1 || env.Result.Exec.Argv[0] != "hostname" {
@@ -446,7 +455,7 @@ func TestHTTPMethodHeaderViaCLI(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Version != "0.8.0" || env.Result == nil || env.Result.Kind != "http" {
+		if !env.OK || env.Version != "0.9.0" || env.Result == nil || env.Result.Kind != "http" {
 			t.Fatalf("%+v", env)
 		}
 	})
@@ -473,6 +482,123 @@ func TestHTTPMethodHeaderViaCLI(t *testing.T) {
 	})
 }
 
+func TestHTTPBasicAuthViaCLI(t *testing.T) {
+	const user, pass = "waitx", "s3cr3t-waitx-pw"
+	var gotUser, gotPass string
+	var gotOK bool
+	var gotMethod, gotHeader string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotHeader = r.Header.Get("X-Waitx")
+		gotUser, gotPass, gotOK = r.BasicAuth()
+		if !gotOK || gotUser != user || gotPass != pass {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	assertNoPass := func(t *testing.T, chunks ...string) {
+		t.Helper()
+		for _, c := range chunks {
+			if strings.Contains(c, pass) {
+				t.Errorf("不得出现明文密码：%q", c)
+			}
+		}
+	}
+
+	t.Run("with user ready", func(t *testing.T) {
+		gotUser, gotPass, gotOK = "", "", false
+		out, errb, exit := runCLI("-v", "--json", "--once", "--user", user+":"+pass, "http", srv.URL)
+		if exit != 0 {
+			t.Fatalf("正确 --user 应 0，得到 %d err=%q out=%s", exit, errb, out)
+		}
+		if !gotOK || gotUser != user || gotPass != pass {
+			t.Errorf("桩应收到 Basic user=%q pass=%q ok=%v", gotUser, gotPass, gotOK)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Version != "0.9.0" || env.Result == nil || env.Result.Kind != "http" || !env.Result.Satisfied {
+			t.Fatalf("%+v", env)
+		}
+		assertNoPass(t, out, errb)
+		raw, _ := json.Marshal(env)
+		assertNoPass(t, string(raw))
+	})
+
+	t.Run("verbose does not print password", func(t *testing.T) {
+		out, errb, exit := runCLI("-vv", "--once", "--user", user+":"+pass, "http", srv.URL)
+		if exit != 0 {
+			t.Fatalf("-vv --user 应 0，得到 %d err=%q out=%q", exit, errb, out)
+		}
+		assertNoPass(t, out, errb)
+		if !strings.Contains(errb, user) {
+			t.Errorf("-v 可打 username，stderr=%q", errb)
+		}
+	})
+
+	t.Run("without user once fails", func(t *testing.T) {
+		gotOK = true
+		out, errb, exit := runCLI("--once", "http", srv.URL)
+		if exit != core.ExitNotReady {
+			t.Fatalf("无 --user --once 应 1，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if gotOK {
+			t.Errorf("无 --user 不应带 Basic")
+		}
+		if out != "" {
+			t.Errorf("失败时 stdout 应空：%q", out)
+		}
+		assertNoPass(t, out, errb)
+	})
+
+	t.Run("HEAD header user combo", func(t *testing.T) {
+		gotMethod, gotHeader, gotOK = "", "", false
+		out, errb, exit := runCLI("--json", "--once", "--method", "HEAD", "--header", "X-Waitx:1", "--user", user+":"+pass, "http", srv.URL)
+		if exit != 0 {
+			t.Fatalf("组合应 0，得到 %d err=%q out=%s", exit, errb, out)
+		}
+		if gotMethod != http.MethodHead {
+			t.Errorf("方法应为 HEAD，得到 %s", gotMethod)
+		}
+		if gotHeader != "1" {
+			t.Errorf("X-Waitx=%q", gotHeader)
+		}
+		if !gotOK || gotUser != user {
+			t.Errorf("Basic user=%q ok=%v", gotUser, gotOK)
+		}
+		assertNoPass(t, out, errb)
+	})
+
+	t.Run("invert without user is success", func(t *testing.T) {
+		out, errb, exit := runCLI("--invert", "--once", "http", srv.URL)
+		if exit != 0 {
+			t.Fatalf("无凭证 401 invert 应 0，得到 %d err=%q out=%q", exit, errb, out)
+		}
+		if !strings.Contains(out, "ready") {
+			t.Errorf("stdout=%q", out)
+		}
+		assertNoPass(t, out, errb)
+	})
+
+	t.Run("with user then exec", func(t *testing.T) {
+		out, errb, exit := runCLI("--once", "--user", user+":"+pass, "http", srv.URL, "--", "hostname")
+		if exit != 0 {
+			t.Fatalf("探测成功后 exec 应 0，得到 %d err=%q out=%q", exit, errb, out)
+		}
+		if strings.Contains(out, "ready") {
+			t.Errorf("有 -- 时 stdout 不应含 ready：%q", out)
+		}
+		if strings.TrimSpace(out) == "" {
+			t.Errorf("hostname 应写 stdout：%q", out)
+		}
+		assertNoPass(t, out, errb)
+	})
+}
+
 func TestNameKindOnce(t *testing.T) {
 	const missing = "no-such-waitx-proc-xyz"
 
@@ -485,7 +611,7 @@ func TestNameKindOnce(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.OK || env.Version != "0.8.0" || env.Result == nil || env.Error == nil {
+		if env.OK || env.Version != "0.9.0" || env.Result == nil || env.Error == nil {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Kind != "name" || env.Result.Target != missing || env.Result.Satisfied || env.Result.LastMessage != "not found" {
@@ -575,7 +701,7 @@ func TestUDPKindOnce(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.OK || env.Version != "0.8.0" || env.Result == nil || env.Error == nil {
+		if env.OK || env.Version != "0.9.0" || env.Result == nil || env.Error == nil {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Kind != "udp" || env.Result.Target != "127.0.0.1:1" || env.Result.Satisfied {

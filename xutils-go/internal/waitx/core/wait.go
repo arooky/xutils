@@ -32,6 +32,8 @@ type Options struct {
 	Insecure     bool
 	Method       string // GET 或 HEAD；空视为 GET
 	Headers      []HTTPHeader
+	BasicUser    string // --user 的用户名；空表示不加 Basic
+	BasicPass    string // --user 的密码；不得写入报告或日志
 	Observer     Observer
 	Verbose      int
 	Sleep        SleepFunc

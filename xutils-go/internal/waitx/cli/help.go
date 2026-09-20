@@ -21,7 +21,8 @@ kind 是目标类型名词，不是子命令。外部命令必须放在 -- 之�
   name 缺省等到至少有一个匹配进程；--invert 等到该名都不在。
   udp 发一次空 UDP 数据报并等到应答；超时 / ICMP 拒绝均不满足（不得把超时当成功）。
   udp 目标为 host:port 或 host port；本版不加 --ipv4/--ipv6，使用 DualStack。
-  http 缺省 GET；--method GET|HEAD 与 --header Name:Value 仅用于 http。
+  http 缺省 GET；--method GET|HEAD、--header Name:Value 与 --user name:password 仅用于 http。
+  --user 发出 Authorization: Basic；JSON / 人类轨 / -v 不打印明文密码。
   unix 等到 AF_UNIX 流套接字可 connect；Windows 不支持 AF_UNIX 时退出码 3。
 
 `
@@ -41,7 +42,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   waitx --json --once file .
-  #   {"tool":"waitx","version":"0.8.0","command":"waitx","ok":true,...}
+  #   {"tool":"waitx","version":"0.9.0","command":"waitx","ok":true,...}
 
   # 就绪后执行命令
   waitx --once file . -- hostname
@@ -91,13 +92,17 @@ const helpExamples = `示例：
   waitx --invert --once --timeout 2s udp 127.0.0.1:1
   #   udp  127.0.0.1:1  ready  <elapsed>                           退出码 0
 
+  # 一次检查：HTTP Basic（关闭端口，通常未监听；Authorization 由 httptest 覆盖）
+  waitx --once --user waitx:secret http http://127.0.0.1:1/
+  #   waitx: http http://127.0.0.1:1/ not ready (...)              退出码 1
+
 `
 
 const helpExitCodes = `退出码：
   0 成功（条件已满足或 --invert 下条件为否，且无 -- 或命令退出 0）
   1 --once 且本次探测不满足（含 --invert 时条件仍为是；自身 pid / 不存在进程名 / 关闭 UDP --once 走本码，不是 124）
-  2 用法错误（未知 flag、缺 kind/target、有 -- 但缺命令、未知 --method、选项组合非法等）
-  3 输入无效（duration / URL / host:port / udp host port / 状态码列表 / pid / --header / unix 空路径 / name 空进程名；Windows 不支持 AF_UNIX）
+  2 用法错误（未知 flag、缺 kind/target、有 -- 但缺命令、未知 --method、--user 用于非 http、选项组合非法等）
+  3 输入无效（duration / URL / host:port / udp host port / 状态码列表 / pid / --header / --user 缺冒号或空用户 / unix 空路径 / name 空进程名；Windows 不支持 AF_UNIX）
   5 --once 且 file --contains 权限不足，或 name 进程表无法枚举（invert 不把权限失败当成消失）
   124 等待超过 --timeout
   126 探测成功后命令找到但无法启动

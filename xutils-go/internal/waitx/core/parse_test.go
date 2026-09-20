@@ -207,6 +207,34 @@ func TestParseHTTPHeader(t *testing.T) {
 	}
 }
 
+func TestParseHTTPUser(t *testing.T) {
+	t.Parallel()
+	u, p, err := ParseHTTPUser("waitx:secret")
+	if err != nil || u != "waitx" || p != "secret" {
+		t.Fatalf("got %q %q %v", u, p, err)
+	}
+	u, p, err = ParseHTTPUser(" waitx:p:w:d ")
+	if err != nil || u != "waitx" || p != "p:w:d " {
+		t.Fatalf("密码可含冒号且不 trim：%q %q %v", u, p, err)
+	}
+	u, p, err = ParseHTTPUser("waitx:")
+	if err != nil || u != "waitx" || p != "" {
+		t.Fatalf("空密码应合法：%q %q %v", u, p, err)
+	}
+	if _, _, e := ParseHTTPUser("nocolon"); e == nil || e.Code != CodeInvalidInput {
+		t.Fatalf("缺冒号应 invalid_input：%v", e)
+	}
+	if _, _, e := ParseHTTPUser(":secret"); e == nil || e.Code != CodeInvalidInput {
+		t.Fatalf("空用户应 invalid_input：%v", e)
+	}
+	if _, _, e := ParseHTTPUser("  :secret"); e == nil || e.Code != CodeInvalidInput {
+		t.Fatalf("trim 后空用户应 invalid_input：%v", e)
+	}
+	if _, _, e := ParseHTTPUser(""); e == nil || e.Code != CodeInvalidInput {
+		t.Fatalf("空串应 invalid_input：%v", e)
+	}
+}
+
 func TestParseUnixTarget(t *testing.T) {
 	t.Parallel()
 	p, err := ParseUnixTarget("./no-such-waitx.sock")

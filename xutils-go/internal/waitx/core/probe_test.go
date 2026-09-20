@@ -235,6 +235,57 @@ func TestProbeHTTPMethodAndHeaders(t *testing.T) {
 	}
 }
 
+func TestProbeHTTPBasicAuth(t *testing.T) {
+	const user, pass = "waitx", "s3cr3t-waitx-pw"
+	var gotAuth string
+	var gotUser, gotPass string
+	var gotOK bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotUser, gotPass, gotOK = r.BasicAuth()
+		if !gotOK || gotUser != user || gotPass != pass {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	r := probeHTTPAuth(ctx, srv.URL, "", nil, false, "", nil, user, pass)
+	if !r.OK {
+		t.Fatalf("正确 Basic 应满足：%+v", r)
+	}
+	if !strings.HasPrefix(gotAuth, "Basic ") {
+		t.Errorf("Authorization=%q", gotAuth)
+	}
+	if !gotOK || gotUser != user || gotPass != pass {
+		t.Errorf("BasicAuth user=%q pass=%q ok=%v", gotUser, gotPass, gotOK)
+	}
+	if strings.Contains(r.Message, pass) || strings.Contains(r.Verbose, pass) || strings.Contains(r.Detail, pass) {
+		t.Errorf("探测结果不得含明文密码：%+v", r)
+	}
+	if !strings.Contains(r.Verbose, "basic user "+user) {
+		t.Errorf("verbose 可打 username：%q", r.Verbose)
+	}
+
+	gotAuth, gotUser, gotPass, gotOK = "", "", "", false
+	r = probeHTTP(ctx, srv.URL, "", nil, false, "", nil)
+	if r.OK || r.Message != "status 401" {
+		t.Fatalf("无 --user 应对 401 不满足：%+v", r)
+	}
+	if gotOK {
+		t.Errorf("无凭证不应解析出 BasicAuth")
+	}
+
+	gotAuth = ""
+	r = probeHTTPAuth(ctx, srv.URL, "", nil, false, http.MethodHead, []HTTPHeader{{Name: "X-Waitx", Value: "1"}}, user, pass)
+	if !r.OK {
+		t.Fatalf("HEAD + Basic 应满足：%+v", r)
+	}
+}
+
 func TestProbePidSelfAndMissing(t *testing.T) {
 	r := probePid(context.Background(), strconv.Itoa(os.Getpid()))
 	if r.OK || r.Message != "alive" {

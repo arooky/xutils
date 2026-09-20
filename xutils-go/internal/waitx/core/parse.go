@@ -215,6 +215,27 @@ func ParseHTTPHeader(s string) (name, value string, err *Error) {
 	return name, value, nil
 }
 
+// ParseHTTPUser 解析 --user <name:password>。以第一个冒号分割；用户名 trim。
+// 缺冒号或 trim 后用户名为空 → invalid_input。空密码合法。
+func ParseHTTPUser(s string) (user, pass string, err *Error) {
+	i := strings.IndexByte(s, ':')
+	if i < 0 {
+		return "", "", &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("--user 格式须为 name:password：%s", s),
+		}
+	}
+	user = strings.TrimSpace(s[:i])
+	pass = s[i+1:]
+	if user == "" {
+		return "", "", &Error{
+			Code:    CodeInvalidInput,
+			Message: "--user 用户名不能为空",
+		}
+	}
+	return user, pass, nil
+}
+
 // ParseUnixTarget 校验 unix 路径：trim 后非空。返回 trim 后的路径供探测使用。
 func ParseUnixTarget(target string) (string, *Error) {
 	s := strings.TrimSpace(target)
