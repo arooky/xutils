@@ -136,7 +136,7 @@ int run(int argc, char** argv) {
     std::string convert_from = "auto";
     std::string convert_to;
     bool convert_dry = false;
-    auto* convert = app.add_subcommand("convert", "白名单编码转换（会改文件）");
+    auto* convert = app.add_subcommand("convert", "白名单编码转换（文件就地写回；- 写 stdout）");
     convert->add_option("paths", convert_paths, "文件或目录路径");
     convert->add_option("--from", convert_from, "源编码（默认 auto）");
     convert->add_option("--to", convert_to, "目标编码")->required();
@@ -155,7 +155,7 @@ int run(int argc, char** argv) {
     std::string newline_from = "auto";
     std::string newline_to;
     bool newline_dry = false;
-    auto* newline = app.add_subcommand("newline", "统一换行（会改文件，编码感知）");
+    auto* newline = app.add_subcommand("newline", "统一换行（文件就地写回、编码感知；- 写 stdout）");
     newline->add_option("paths", newline_paths, "文件或目录路径");
     newline->add_option("--from", newline_from, "源编码（默认 auto）");
     newline->add_option("--to", newline_to, "目标换行 lf|crlf|cr")->required();

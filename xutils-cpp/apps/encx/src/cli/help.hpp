@@ -5,7 +5,7 @@
 namespace encx::cli {
 
 inline constexpr std::string_view kHelpDescription =
-    "encx — 文本编码与换行检查/转换。inspect / find 只读；convert / newline 会改文件，必须支持 --dry-run。";
+    "encx — 文本编码与换行检查/转换。inspect / find 只读；convert / newline 对文件就地改写，单独 - 把结果写到 stdout；必须支持 --dry-run。";
 
 inline constexpr std::string_view kExampleInspect = "encx inspect samples/fixtures/tree/src/main.cpp";
 
@@ -26,6 +26,11 @@ inline constexpr std::string_view kExampleInspectControls =
 inline constexpr std::string_view kExampleFindExclude =
     "encx find --exclude \"*.bin\" samples/fixtures/tree";
 
+inline constexpr std::string_view kExampleInspectStdin = "encx inspect -";
+
+inline constexpr std::string_view kExampleConvertStdinDry =
+    "encx convert - --to utf-8-bom --dry-run";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   encx inspect samples/fixtures/tree/src/main.cpp
@@ -35,6 +40,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   encx find --json --not utf-8 samples/fixtures/tree/src/main.cpp
   encx inspect --control-characters samples/fixtures/tree/src/main.cpp
   encx find --exclude "*.bin" samples/fixtures/tree
+  encx inspect -
+  encx convert - --to utf-8-bom --dry-run
 
 退出码：
   0 成功

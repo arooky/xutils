@@ -3,6 +3,7 @@
 #include "core/encoding.hpp"
 #include "core/exit_codes.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -45,6 +46,9 @@ struct Report {
     std::optional<std::string> not_encoding;
     int match_count = 0;
     std::optional<std::vector<std::string>> exclude;
+    // convert/newline 的 stdin 过滤器：人类轨非 dry-run 时 stdout 只放这些字节
+    bool emit_filter_stdout = false;
+    std::vector<std::byte> filter_stdout;
 };
 
 struct RenderOptions {

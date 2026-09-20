@@ -6,12 +6,14 @@
 #include <nlohmann/json.hpp>
 
 #ifdef _WIN32
+#include <fcntl.h>
 #include <io.h>
 #else
 #include <unistd.h>
 #endif
 
 #include <cstdlib>
+#include <cstdio>
 #include <iomanip>
 #include <sstream>
 #include <string>
@@ -216,6 +218,38 @@ void write_report(std::ostream& out, std::ostream& err, const Report& report, co
             result = nullptr;
         }
         dump(out, envelope(report.command, report.exit_code == 0, result, report.error));
+        return;
+    }
+
+    if (report.emit_filter_stdout) {
+#ifdef _WIN32
+        _setmode(_fileno(stdout), _O_BINARY);
+#endif
+        if (!report.filter_stdout.empty()) {
+            out.write(reinterpret_cast<const char*>(report.filter_stdout.data()),
+                      static_cast<std::streamsize>(report.filter_stdout.size()));
+        }
+        out.flush();
+        if (opts.verbose > 0 && !report.files.empty()) {
+            const auto& f = report.files.front();
+            if (report.command == "convert") {
+                const std::string from = f.encoding_from.value_or("-");
+                const std::string to = f.encoding_to.value_or("-");
+                if (f.changed) {
+                    err << "converted " << f.path << " : " << from << " -> " << to << '\n';
+                } else {
+                    err << "unchanged " << f.path << " (already " << to << ")\n";
+                }
+            } else if (report.command == "newline") {
+                const std::string from = f.newline_from.value_or("-");
+                const std::string to = f.newline_to.value_or("-");
+                if (f.changed) {
+                    err << "rewrote newlines " << f.path << " : " << from << " -> " << to << '\n';
+                } else {
+                    err << "unchanged " << f.path << " (already " << to << ")\n";
+                }
+            }
+        }
         return;
     }
 

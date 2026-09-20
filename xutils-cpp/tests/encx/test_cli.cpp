@@ -240,10 +240,10 @@ constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.4.0") {
+TEST_CASE("encx -V 输出 encx 0.5.0") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.4.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.5.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.9 示例与退出码") {
@@ -256,6 +256,8 @@ TEST_CASE("--help 含 §2.9 示例与退出码") {
     CHECK(r.out.find(std::string(encx::cli::kExampleFindJson)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleInspectControls)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleFindExclude)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleInspectStdin)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleConvertStdinDry)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -286,12 +288,18 @@ TEST_CASE("convert 遇 - 在写盘前退出 2") {
     std::filesystem::remove(tmp, ec);
 }
 
-TEST_CASE("newline 遇 - 退出 2") {
-    const auto r = run_encx({"newline", "-", "--to", "lf", "--json"});
-    CHECK(r.exit_code == 2);
+TEST_CASE("newline 单独 - --json 不吐转换体") {
+    const auto r = run_encx({"newline", "-", "--to", "lf", "--json"}, "a\r\nb\r\n");
+    CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["ok"] == false);
-    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["ok"] == true);
+    CHECK(j["command"] == "newline");
+    CHECK(j["result"]["dry_run"] == false);
+    CHECK(j["result"]["files"][0]["path"] == "-");
+    CHECK(j["result"]["files"][0]["changed"] == true);
+    CHECK(j["result"]["files"][0]["newline_from"] == "crlf");
+    CHECK(j["result"]["files"][0]["newline_to"] == "lf");
+    CHECK(r.out.find("a\nb") == std::string::npos);
 }
 
 TEST_CASE("convert 缺 --to → 退出码 2") {
@@ -325,7 +333,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -458,7 +466,7 @@ TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["command"] == "find");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["not"] == "utf-8");
@@ -472,12 +480,13 @@ TEST_CASE("find 零路径 → 退出码 2") {
     CHECK(r.exit_code == 2);
 }
 
-TEST_CASE("find 遇 - 退出 2") {
-    const auto r = run_encx({"find", "-", "--json"});
-    CHECK(r.exit_code == 2);
+TEST_CASE("find 单独 - 喂 utf-8 → 退出 0") {
+    const auto r = run_encx({"find", "-", "--json"}, "hello\n");
+    CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["ok"] == false);
-    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["match_count"] == 0);
+    CHECK(j["result"]["files"].empty());
 }
 
 TEST_CASE("find --not gbk → 退出码 2") {
@@ -655,7 +664,7 @@ TEST_CASE("inspect --control-characters --json 夹具无控制字符") {
     const auto r = run_encx({"inspect", "--json", "--control-characters", kMainRel});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["result"]["files"][0]["has_control_characters"] == false);
     CHECK(j["result"]["files"][0]["control_character_count"] == 0);
 }
@@ -900,4 +909,91 @@ TEST_CASE("inspect --exclude 多模式 OR") {
     REQUIRE(j["result"]["files"].size() == 1);
     CHECK(j["result"]["files"][0]["path"].get<std::string>().find("a.txt") != std::string::npos);
     std::filesystem::remove_all(root, ec);
+}
+
+TEST_CASE("§2.9 示例 8：inspect - 喂 utf-8") {
+    const auto r = run_encx({"inspect", "-"}, "hello\n");
+    CHECK(r.exit_code == 0);
+    const auto out = strip_cr(r.out);
+    CHECK(out.find("File:") != std::string::npos);
+    CHECK(out.find("-") != std::string::npos);
+    CHECK(out.find("UTF-8") != std::string::npos);
+    CHECK(out.find("LF") != std::string::npos);
+}
+
+TEST_CASE("inspect - --json path 为 -") {
+    const auto r = run_encx({"inspect", "--json", "-"}, "hello\n");
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["version"] == "0.5.0");
+    CHECK(j["result"]["files"][0]["path"] == "-");
+    CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
+    CHECK(j["result"]["files"][0]["newline"] == "lf");
+}
+
+TEST_CASE("- 与真实路径混用 → 退出码 2") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_encx({"inspect", kMainRel, "-", "--json"});
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("多个 - → 退出码 2") {
+    const auto r = run_encx({"find", "-", "-", "--json"});
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["error"]["code"] == "usage_error");
+}
+
+TEST_CASE("§2.9 示例 9：convert - --dry-run 不吐转换体") {
+    const auto r = run_encx({"convert", "-", "--to", "utf-8-bom", "--dry-run"}, "hello\n");
+    CHECK(r.exit_code == 0);
+    const auto out = strip_cr(r.out);
+    CHECK(out.find("would convert -") != std::string::npos);
+    CHECK(out.find("utf-8 -> utf-8-bom") != std::string::npos);
+    CHECK(r.out.find('\xef') == std::string::npos);
+}
+
+TEST_CASE("convert - 人类轨 stdout 为转码字节") {
+    const auto r = run_encx({"convert", "-", "--to", "utf-8-bom"}, "hello\n");
+    CHECK(r.exit_code == 0);
+    REQUIRE(r.out.size() >= 9);
+    CHECK(static_cast<unsigned char>(r.out[0]) == 0xef);
+    CHECK(static_cast<unsigned char>(r.out[1]) == 0xbb);
+    CHECK(static_cast<unsigned char>(r.out[2]) == 0xbf);
+    CHECK(r.out.substr(3) == "hello\n");
+    CHECK(r.out.find("converted") == std::string::npos);
+}
+
+TEST_CASE("convert - utf-16le 不写 BOM") {
+    const auto r = run_encx({"convert", "-", "--from", "utf-8", "--to", "utf-16le"}, "a");
+    CHECK(r.exit_code == 0);
+    REQUIRE(r.out.size() == 2);
+    CHECK(static_cast<unsigned char>(r.out[0]) == 'a');
+    CHECK(static_cast<unsigned char>(r.out[1]) == 0);
+}
+
+TEST_CASE("newline - 人类轨 stdout 为 CRLF") {
+    const auto r = run_encx({"newline", "-", "--to", "crlf"}, "a\nb\n");
+    CHECK(r.exit_code == 0);
+    CHECK(r.out == "a\r\nb\r\n");
+}
+
+TEST_CASE("find - 喂 utf-8-bom 列出并退出 1") {
+    const std::string bom = "\xef\xbb\xbfhello\n";
+    const auto r = run_encx({"find", "-"}, bom);
+    CHECK(r.exit_code == 1);
+    CHECK(strip_cr(r.out).find("- utf-8-bom") != std::string::npos);
+}
+
+TEST_CASE("convert - binary → 退出码 3 不吐转换体") {
+    const std::string bin("hi\0", 3);
+    const auto r = run_encx({"convert", "-", "--to", "utf-8", "--json"}, bin);
+    CHECK(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "binary_file");
+    CHECK(j["result"]["files"][0]["path"] == "-");
 }

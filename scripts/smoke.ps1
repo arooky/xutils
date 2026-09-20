@@ -2961,7 +2961,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.4\.0' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.5\.0' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -3012,6 +3012,11 @@ if ($needEncx) {
             Remove-Item -LiteralPath $encxCtrlTmp -Force -ErrorAction SilentlyContinue
         }
     }
+
+    Invoke-Case -Name 'inspect stdin utf-8' -Exe $Encx -Expect 0 `
+        -CliArgs @('inspect', '-') -StdIn @('hello') `
+        -RequiresPath $Encx -SkipReason $EncxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'UTF-8' -and $r.StdOut -match 'File:' }
 }
 
 # ---------------------------------------------------------------- proctree 用例

@@ -8,6 +8,8 @@
 #include <algorithm>
 #include <iostream>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -156,6 +158,109 @@ bool resolve_from(const core::DetectResult& d, const std::optional<Encoding>& fr
     return true;
 }
 
+enum class DashMode { Files, Stdin, Mix };
+
+DashMode classify_dash(const std::vector<std::string>& paths) {
+    int dash = 0;
+    int real = 0;
+    for (const auto& p : paths) {
+        if (p == "-") {
+            ++dash;
+        } else {
+            ++real;
+        }
+    }
+    if (dash == 0) {
+        return DashMode::Files;
+    }
+    if (dash == 1 && real == 0) {
+        return DashMode::Stdin;
+    }
+    return DashMode::Mix;
+}
+
+bool reject_dash_mix(output::Report& report, DashMode mode) {
+    if (mode != DashMode::Mix) {
+        return false;
+    }
+    report.exit_code = core::kExitUsage;
+    report.error = output::ErrorInfo{"usage_error", "单独一个 - 表示 stdin，不能与其它路径同时使用"};
+    return true;
+}
+
+struct Converted {
+    output::FileReport file;
+    std::vector<std::byte> encoded;
+    bool have_encoded = false;
+};
+
+Converted convert_buffer(std::string display, const std::vector<std::byte>& bytes,
+                         const std::optional<Encoding>& from_enc, Encoding to_enc, bool from_directory) {
+    Converted c;
+    output::FileReport& f = c.file;
+    f.path = std::move(display);
+    f.encoding_to = core::encoding_name(to_enc);
+    const auto d = core::detect(bytes);
+    Encoding src{};
+    if (!resolve_from(d, from_enc, src, f, from_directory)) {
+        return c;
+    }
+    f.encoding_from = core::encoding_name(src);
+    auto decoded = core::decode_to_utf8(bytes, src);
+    if (!decoded.ok) {
+        f.ok = false;
+        f.error = output::ErrorInfo{"decode_error", decoded.error + "：" + f.path};
+        f.exit_code = core::kExitInvalid;
+        return c;
+    }
+    auto encoded = core::encode_from_utf8(decoded.utf8, to_enc);
+    if (!encoded) {
+        f.ok = false;
+        f.error = output::ErrorInfo{"decode_error", "无法编码为目标编码：" + f.path};
+        f.exit_code = core::kExitInvalid;
+        return c;
+    }
+    f.changed = *encoded != bytes;
+    c.encoded = std::move(*encoded);
+    c.have_encoded = true;
+    return c;
+}
+
+Converted newline_buffer(std::string display, const std::vector<std::byte>& bytes,
+                         const std::optional<Encoding>& from_enc, Newline to_nl, bool from_directory) {
+    Converted c;
+    output::FileReport& f = c.file;
+    f.path = std::move(display);
+    f.newline_to = core::newline_name(to_nl);
+    const auto d = core::detect(bytes);
+    Encoding src{};
+    if (!resolve_from(d, from_enc, src, f, from_directory)) {
+        return c;
+    }
+    f.encoding = core::encoding_name(src);
+    auto decoded = core::decode_to_utf8(bytes, src);
+    if (!decoded.ok) {
+        f.ok = false;
+        f.error = output::ErrorInfo{"decode_error", decoded.error + "：" + f.path};
+        f.exit_code = core::kExitInvalid;
+        return c;
+    }
+    const auto from_nl = core::detect_newline(decoded.utf8);
+    f.newline_from = core::newline_name(from_nl);
+    const auto rewritten = core::rewrite_newlines(decoded.utf8, to_nl);
+    auto encoded = core::encode_from_utf8(rewritten, src);
+    if (!encoded) {
+        f.ok = false;
+        f.error = output::ErrorInfo{"decode_error", "无法按原编码写回：" + f.path};
+        f.exit_code = core::kExitInvalid;
+        return c;
+    }
+    f.changed = *encoded != bytes;
+    c.encoded = std::move(*encoded);
+    c.have_encoded = true;
+    return c;
+}
+
 }  // namespace
 
 output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths,
@@ -177,6 +282,10 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
     if (expect_newline && !core::parse_newline(*expect_newline)) {
         report.exit_code = core::kExitUsage;
         report.error = output::ErrorInfo{"usage_error", "非法换行名：" + *expect_newline};
+        return report;
+    }
+    const auto dash = classify_dash(paths);
+    if (reject_dash_mix(report, dash)) {
         return report;
     }
     if (!apply_exclude(report, exclude)) {
@@ -222,7 +331,7 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
     return report;
 }
 
-output::Report exec_convert(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths, std::string from,
+output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::string>& paths, std::string from,
                             std::string to, bool dry_run, const std::vector<std::string>& exclude) {
     output::Report report;
     report.command = "convert";
@@ -248,15 +357,38 @@ output::Report exec_convert(const GlobalOptions& /*opts*/, const std::vector<std
         return report;
     }
 
-    // 预校验：convert 不支持 stdin，在进入 I/O 前统一拒绝
-    for (const auto& p : paths) {
-        if (p == "-") {
-            report.exit_code = core::kExitUsage;
-            report.error = output::ErrorInfo{"usage_error", "convert 不支持 stdin（v0.1）"};
-            return report;
-        }
+    const auto dash = classify_dash(paths);
+    if (reject_dash_mix(report, dash)) {
+        return report;
     }
     if (!apply_exclude(report, exclude)) {
+        return report;
+    }
+
+    auto apply_one = [&](Converted&& c, bool write_file, std::string_view open_utf8) {
+        if (c.file.ok && c.have_encoded && c.file.changed && !dry_run && write_file) {
+            std::string err;
+            if (!core::atomic_write(open_utf8, c.encoded, err)) {
+                c.file.ok = false;
+                c.file.changed = false;
+                c.file.error = output::ErrorInfo{"io_error", err};
+                c.file.exit_code = core::kExitNo;
+            }
+        }
+        bump(report, c.file.exit_code);
+        report.files.push_back(std::move(c.file));
+    };
+
+    if (dash == DashMode::Stdin) {
+        auto read = core::read_stdin_bytes();
+        auto c = convert_buffer("-", read.bytes, from_enc, *to_enc, false);
+        if (c.file.ok && c.have_encoded && !dry_run && !opts.json) {
+            report.emit_filter_stdout = true;
+            report.filter_stdout = std::move(c.encoded);
+        }
+        bump(report, c.file.exit_code);
+        report.files.push_back(std::move(c.file));
+        set_top_error_if_needed(report);
         return report;
     }
 
@@ -273,63 +405,22 @@ output::Report exec_convert(const GlobalOptions& /*opts*/, const std::vector<std
             bump(report, listed.walk_exit);
         }
         for (const auto& item : listed.files) {
-            output::FileReport f;
-            f.path = item.display;
-            f.encoding_to = core::encoding_name(*to_enc);
             auto read = core::read_all_bytes(item.open_utf8);
             if (!read.ok) {
-                f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
+                auto f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
                 bump(report, f.exit_code);
                 report.files.push_back(std::move(f));
                 continue;
             }
-            const auto d = core::detect(read.bytes);
-            Encoding src{};
-            if (!resolve_from(d, from_enc, src, f, item.from_directory)) {
-                bump(report, f.exit_code);
-                report.files.push_back(std::move(f));
-                continue;
-            }
-            f.encoding_from = core::encoding_name(src);
-            auto decoded = core::decode_to_utf8(read.bytes, src);
-            if (!decoded.ok) {
-                f.ok = false;
-                f.error = output::ErrorInfo{"decode_error", decoded.error + "：" + item.display};
-                f.exit_code = core::kExitInvalid;
-                bump(report, f.exit_code);
-                report.files.push_back(std::move(f));
-                continue;
-            }
-            auto encoded = core::encode_from_utf8(decoded.utf8, *to_enc);
-            if (!encoded) {
-                f.ok = false;
-                f.error = output::ErrorInfo{"decode_error", "无法编码为目标编码：" + item.display};
-                f.exit_code = core::kExitInvalid;
-                bump(report, f.exit_code);
-                report.files.push_back(std::move(f));
-                continue;
-            }
-            f.changed = *encoded != read.bytes;
-            if (f.changed && !dry_run) {
-                std::string err;
-                if (!core::atomic_write(item.open_utf8, *encoded, err)) {
-                    f.ok = false;
-                    f.changed = false;
-                    f.error = output::ErrorInfo{"io_error", err};
-                    f.exit_code = core::kExitNo;
-                    bump(report, f.exit_code);
-                    report.files.push_back(std::move(f));
-                    continue;
-                }
-            }
-            report.files.push_back(std::move(f));
+            apply_one(convert_buffer(item.display, read.bytes, from_enc, *to_enc, item.from_directory), true,
+                      item.open_utf8);
         }
     }
     set_top_error_if_needed(report);
     return report;
 }
 
-output::Report exec_newline(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths, std::string from,
+output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::string>& paths, std::string from,
                             std::string to, bool dry_run, const std::vector<std::string>& exclude) {
     output::Report report;
     report.command = "newline";
@@ -355,15 +446,38 @@ output::Report exec_newline(const GlobalOptions& /*opts*/, const std::vector<std
         return report;
     }
 
-    // 预校验：newline 不支持 stdin，在进入 I/O 前统一拒绝
-    for (const auto& p : paths) {
-        if (p == "-") {
-            report.exit_code = core::kExitUsage;
-            report.error = output::ErrorInfo{"usage_error", "newline 不支持 stdin（v0.1）"};
-            return report;
-        }
+    const auto dash = classify_dash(paths);
+    if (reject_dash_mix(report, dash)) {
+        return report;
     }
     if (!apply_exclude(report, exclude)) {
+        return report;
+    }
+
+    auto apply_one = [&](Converted&& c, bool write_file, std::string_view open_utf8) {
+        if (c.file.ok && c.have_encoded && c.file.changed && !dry_run && write_file) {
+            std::string err;
+            if (!core::atomic_write(open_utf8, c.encoded, err)) {
+                c.file.ok = false;
+                c.file.changed = false;
+                c.file.error = output::ErrorInfo{"io_error", err};
+                c.file.exit_code = core::kExitNo;
+            }
+        }
+        bump(report, c.file.exit_code);
+        report.files.push_back(std::move(c.file));
+    };
+
+    if (dash == DashMode::Stdin) {
+        auto read = core::read_stdin_bytes();
+        auto c = newline_buffer("-", read.bytes, from_enc, *to_nl, false);
+        if (c.file.ok && c.have_encoded && !dry_run && !opts.json) {
+            report.emit_filter_stdout = true;
+            report.filter_stdout = std::move(c.encoded);
+        }
+        bump(report, c.file.exit_code);
+        report.files.push_back(std::move(c.file));
+        set_top_error_if_needed(report);
         return report;
     }
 
@@ -380,59 +494,15 @@ output::Report exec_newline(const GlobalOptions& /*opts*/, const std::vector<std
             bump(report, listed.walk_exit);
         }
         for (const auto& item : listed.files) {
-            output::FileReport f;
-            f.path = item.display;
-            f.newline_to = core::newline_name(*to_nl);
             auto read = core::read_all_bytes(item.open_utf8);
             if (!read.ok) {
-                f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
+                auto f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
                 bump(report, f.exit_code);
                 report.files.push_back(std::move(f));
                 continue;
             }
-            const auto d = core::detect(read.bytes);
-            Encoding src{};
-            if (!resolve_from(d, from_enc, src, f, item.from_directory)) {
-                bump(report, f.exit_code);
-                report.files.push_back(std::move(f));
-                continue;
-            }
-            f.encoding = core::encoding_name(src);
-            auto decoded = core::decode_to_utf8(read.bytes, src);
-            if (!decoded.ok) {
-                f.ok = false;
-                f.error = output::ErrorInfo{"decode_error", decoded.error + "：" + item.display};
-                f.exit_code = core::kExitInvalid;
-                bump(report, f.exit_code);
-                report.files.push_back(std::move(f));
-                continue;
-            }
-            const auto from_nl = core::detect_newline(decoded.utf8);
-            f.newline_from = core::newline_name(from_nl);
-            const auto rewritten = core::rewrite_newlines(decoded.utf8, *to_nl);
-            auto encoded = core::encode_from_utf8(rewritten, src);
-            if (!encoded) {
-                f.ok = false;
-                f.error = output::ErrorInfo{"decode_error", "无法按原编码写回：" + item.display};
-                f.exit_code = core::kExitInvalid;
-                bump(report, f.exit_code);
-                report.files.push_back(std::move(f));
-                continue;
-            }
-            f.changed = *encoded != read.bytes;
-            if (f.changed && !dry_run) {
-                std::string err;
-                if (!core::atomic_write(item.open_utf8, *encoded, err)) {
-                    f.ok = false;
-                    f.changed = false;
-                    f.error = output::ErrorInfo{"io_error", err};
-                    f.exit_code = core::kExitNo;
-                    bump(report, f.exit_code);
-                    report.files.push_back(std::move(f));
-                    continue;
-                }
-            }
-            report.files.push_back(std::move(f));
+            apply_one(newline_buffer(item.display, read.bytes, from_enc, *to_nl, item.from_directory), true,
+                      item.open_utf8);
         }
     }
     set_top_error_if_needed(report);
@@ -456,18 +526,27 @@ output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::s
         report.error = output::ErrorInfo{"usage_error", "缺少路径参数"};
         return report;
     }
-    for (const auto& p : paths) {
-        if (p == "-") {
-            report.exit_code = core::kExitUsage;
-            report.error = output::ErrorInfo{"usage_error", "find 不支持 stdin"};
-            return report;
-        }
+    const auto dash = classify_dash(paths);
+    if (reject_dash_mix(report, dash)) {
+        return report;
     }
     if (!apply_exclude(report, exclude)) {
         return report;
     }
 
     for (const auto& p : paths) {
+        if (p == "-") {
+            auto read = core::read_stdin_bytes();
+            auto f = inspect_bytes("-", read.bytes, std::nullopt, std::nullopt, false);
+            const bool hit = !f.encoding || *f.encoding != "utf-8";
+            if (!hit) {
+                continue;
+            }
+            ++report.match_count;
+            bump(report, core::kExitNo);
+            report.files.push_back(std::move(f));
+            continue;
+        }
         auto listed = core::list_targets(p, exclude);
         if (listed.failed_top) {
             auto f = fail_file(p, listed.top_code, listed.top_message, listed.top_exit);
