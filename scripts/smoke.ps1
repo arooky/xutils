@@ -2559,12 +2559,12 @@ if ($needDriftx) {
     Invoke-Case -Name '--version 输出' -Exe $Driftx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.4.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Driftx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx diff before.json after.json' -and $r.StdOut -match 'driftx snapshot --scope path env.json' -and $r.StdOut -match 'driftx diff --scope path before.json after.json' -and $r.StdOut -match 'driftx snapshot --scope tools --probe-version env.json' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx diff before.json after.json' -and $r.StdOut -match 'driftx snapshot --scope path env.json' -and $r.StdOut -match 'driftx diff --scope path before.json after.json' -and $r.StdOut -match 'driftx snapshot --scope tools --probe-version env.json' -and $r.StdOut -match 'driftx snapshot --scope tools --tools-file extra.txt env.json' }
 
     $driftxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("driftx-smoke-" + [guid]::NewGuid().ToString('N'))
     try {
@@ -2576,7 +2576,7 @@ if ($needDriftx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -eq $true -and $o.tool -eq 'driftx' -and $o.command -eq 'snapshot' -and
-                    $o.version -eq '0.3.0' -and $null -eq $o.error -and
+                    $o.version -eq '0.4.0' -and $null -eq $o.error -and
                     $o.result.written -eq $true -and $o.result.snapshot.schema -eq 'driftx.snapshot.v1' -and
                     (@($o.result.scope) -join ',') -eq 'path,tools,env' -and
                     (Test-Path -LiteralPath $snap)
@@ -2601,7 +2601,7 @@ if ($needDriftx) {
             -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.3.0' -and
+                $o.ok -eq $true -and $o.version -eq '0.4.0' -and
                     (@($o.result.scope) -join ',') -eq 'path' -and
                     @($o.result.snapshot.tools).Count -eq 0 -and
                     @($o.result.snapshot.env).Count -eq 0
@@ -2638,7 +2638,7 @@ if ($needDriftx) {
             -RequiresPath $probeRequires -SkipReason $probeSkip `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                if (-not ($o.ok -eq $true -and $o.version -eq '0.3.0' -and (@($o.result.scope) -join ',') -eq 'tools')) {
+                if (-not ($o.ok -eq $true -and $o.version -eq '0.4.0' -and (@($o.result.scope) -join ',') -eq 'tools')) {
                     return $false
                 }
                 $tools = @($o.result.snapshot.tools)
@@ -2648,6 +2648,27 @@ if ($needDriftx) {
                 $goOk = $goTool -and $goTool.found -eq $true -and ("$($goTool.version)" -match 'go version')
                 return [bool]($gitOk -or $goOk)
             }
+
+        $toolsFile = Join-Path $driftxTmp 'extra.txt'
+        $utf8NoBom = New-Object System.Text.UTF8Encoding $false
+        [System.IO.File]::WriteAllText($toolsFile, "# smoke extra`r`n`r`ngit`r`n", $utf8NoBom)
+        $toolsSnap = Join-Path $driftxTmp 'tools-file.json'
+        Invoke-Case -Name 'snapshot --scope tools --tools-file 含 git' -Exe $Driftx -Expect 0 `
+            -CliArgs @('--json', 'snapshot', '--scope', 'tools', '--tools-file', $toolsFile, $toolsSnap) `
+            -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                if (-not ($o.ok -eq $true -and $o.version -eq '0.4.0' -and (@($o.result.scope) -join ',') -eq 'tools')) {
+                    return $false
+                }
+                $tools = @($o.result.snapshot.tools)
+                $gitTool = $tools | Where-Object { $_.name -eq 'git' } | Select-Object -First 1
+                return [bool]($gitTool -and $tools.Count -eq 10)
+            }
+        $missingTools = Join-Path $driftxTmp 'no-such-tools.txt'
+        Invoke-Case -Name 'snapshot --tools-file 缺文件退出 4' -Exe $Driftx -Expect 4 `
+            -CliArgs @('snapshot', '--scope', 'tools', '--tools-file', $missingTools, (Join-Path $driftxTmp 'unused.json')) `
+            -RequiresPath $Driftx -SkipReason $DriftxSkipReason
     }
     finally {
         if (Test-Path -LiteralPath $driftxTmp) {

@@ -30,6 +30,7 @@ func TestHelpAndVersion(t *testing.T) {
 		"driftx snapshot --scope path env.json",
 		"driftx diff --scope path before.json after.json",
 		"driftx snapshot --scope tools --probe-version env.json",
+		"driftx snapshot --scope tools --tools-file extra.txt env.json",
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -37,7 +38,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "driftx 0.3.0" {
+	if exit != 0 || strings.TrimSpace(out) != "driftx 0.4.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -57,6 +58,7 @@ func TestUsageErrors(t *testing.T) {
 		{"snapshot dash", []string{"--json", "snapshot", "-"}, core.ExitInvalidInput, core.CodeInvalidPath},
 		{"unknown scope", []string{"--json", "snapshot", "--scope", "dotnet", "x.json"}, core.ExitUsage, core.CodeUsageError},
 		{"empty scope", []string{"--json", "snapshot", "--scope", ",", "x.json"}, core.ExitUsage, core.CodeUsageError},
+		{"tools-file missing value", []string{"--json", "snapshot", "--tools-file"}, core.ExitUsage, core.CodeUsageError},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -89,7 +91,7 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.3.0" {
+	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.4.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -428,4 +430,84 @@ func derefCLI(p *string) string {
 		return ""
 	}
 	return *p
+}
+
+func TestToolsFileCLI(t *testing.T) {
+	dir := t.TempDir()
+	extra := filepath.Join(dir, "extra.txt")
+	if err := os.WriteFile(extra, []byte("# comment\n\ngit\nrustc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "env.json")
+	probe := core.DefaultProbe()
+	var looked []string
+	probe.LookPath = func(name string) (string, error) {
+		looked = append(looked, name)
+		if name == "git" || name == "rustc" {
+			return `C:\fake\` + name + `.exe`, nil
+		}
+		return "", os.ErrNotExist
+	}
+
+	var out, errb bytes.Buffer
+	exit := RunWith([]string{"--json", "snapshot", "--scope", "tools", "--tools-file", extra, p}, &out, &errb, false, probe)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb.String(), out.String())
+	}
+	var env output.Envelope
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Version != "0.4.0" {
+		t.Fatalf("version=%s", env.Version)
+	}
+	raw, _ := json.Marshal(env.Result)
+	var rep core.SnapshotReport
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if len(rep.Snapshot.Tools) != len(core.ToolCatalog)+1 {
+		t.Fatalf("tools=%d", len(rep.Snapshot.Tools))
+	}
+	last := rep.Snapshot.Tools[len(rep.Snapshot.Tools)-1]
+	if last.Name != "rustc" || !last.Found {
+		t.Fatalf("extra %+v", last)
+	}
+	gitCount := 0
+	for _, n := range looked {
+		if n == "git" {
+			gitCount++
+		}
+	}
+	if gitCount != 1 {
+		t.Fatalf("looked=%v", looked)
+	}
+
+	missing := filepath.Join(dir, "no-such-tools.txt")
+	out.Reset()
+	errb.Reset()
+	exit = RunWith([]string{"--json", "snapshot", "--scope", "path", "--tools-file", missing, filepath.Join(dir, "p.json")}, &out, &errb, false, probe)
+	if exit != core.ExitNotFound {
+		t.Fatalf("缺文件应 4：exit=%d out=%s", exit, out.String())
+	}
+	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Error == nil || env.Error.Code != core.CodeNotFound {
+		t.Fatalf("%+v", env)
+	}
+
+	// diff 忽略 --tools-file（即使文件不存在）
+	a := filepath.Join(dir, "a.json")
+	b := filepath.Join(dir, "b.json")
+	if _, _, exit := runCLI("snapshot", "--scope", "path", a); exit != 0 {
+		t.Fatal(exit)
+	}
+	if _, _, exit := runCLI("snapshot", "--scope", "path", b); exit != 0 {
+		t.Fatal(exit)
+	}
+	_, errStr, exit := runCLI("diff", "--tools-file", missing, a, b)
+	if exit != 0 {
+		t.Fatalf("diff 应忽略 tools-file：exit=%d err=%q", exit, errStr)
+	}
 }

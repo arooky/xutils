@@ -28,6 +28,7 @@ type Options struct {
 	ScopeRaw     []string
 	Scope        core.Scope
 	ProbeVersion bool
+	ToolsFile    string
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -105,7 +106,17 @@ func runSnapshot(opts Options, rest []string, probe core.Probe) core.Outcome {
 		out.Err = e
 		return out
 	}
-	doc, warns := core.CaptureEx(probe, core.CaptureConfig{Scope: opts.Scope, ProbeVersion: opts.ProbeVersion})
+	var extra []string
+	if opts.ToolsFile != "" {
+		names, e := core.ReadToolsFile(opts.ToolsFile)
+		if e != nil {
+			out.ExitCode = core.ExitCodeFor(e)
+			out.Err = e
+			return out
+		}
+		extra = names
+	}
+	doc, warns := core.CaptureEx(probe, core.CaptureConfig{Scope: opts.Scope, ProbeVersion: opts.ProbeVersion, ExtraTools: extra})
 	rep := core.NewSnapshotReport(file, opts.DryRun, doc, opts.Scope)
 	rep.Warnings = warns
 	if !opts.DryRun {
@@ -170,7 +181,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "snapshot 采集但不写文件；diff 上忽略")
 	fs.StringArrayVar(&opts.ScopeRaw, "scope", nil, "采集/比较范围：path / tools / env（可重复或逗号分隔；缺省全开）")
-	fs.BoolVar(&opts.ProbeVersion, "probe-version", false, "snapshot 对已找到的冻结工具只读探测版本（缺省关；diff 上忽略）")
+	fs.BoolVar(&opts.ProbeVersion, "probe-version", false, "snapshot 对已找到的工具只读探测版本（缺省关；diff 上忽略）")
+	fs.StringVar(&opts.ToolsFile, "tools-file", "", "snapshot 额外工具名清单（一行一个；缺省不加；diff 上忽略）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 	fs.Usage = func() {}

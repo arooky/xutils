@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName = "driftx"
-	Version  = "0.3.0"
+	Version  = "0.4.0"
 )
 
 const SnapshotSchema = "driftx.snapshot.v1"

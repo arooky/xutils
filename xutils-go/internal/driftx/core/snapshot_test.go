@@ -213,3 +213,63 @@ func TestCheckUserPath(t *testing.T) {
 		t.Fatal("普通相对路径应通过")
 	}
 }
+
+func TestCaptureExtraToolsAppendAndDedup(t *testing.T) {
+	p := testProbe()
+	var looked []string
+	base := p.LookPath
+	p.LookPath = func(name string) (string, error) {
+		looked = append(looked, name)
+		if name == "rustc" {
+			return `/usr/bin/rustc`, nil
+		}
+		return base(name)
+	}
+	doc, _ := CaptureEx(p, CaptureConfig{
+		Scope:      Scope{Tools: true},
+		ExtraTools: []string{"git", "rustc", "git"},
+	})
+	if len(doc.Tools) != len(ToolCatalog)+1 {
+		t.Fatalf("tools=%d", len(doc.Tools))
+	}
+	last := doc.Tools[len(doc.Tools)-1]
+	if last.Name != "rustc" || !last.Found || deref(last.Path) != `/usr/bin/rustc` || last.Version != nil {
+		t.Fatalf("extra %+v", last)
+	}
+	gitCount := 0
+	for _, n := range looked {
+		if n == "git" {
+			gitCount++
+		}
+	}
+	if gitCount != 1 {
+		t.Fatalf("git 应去重后只 LookPath 一次：%v", looked)
+	}
+}
+
+func TestCaptureExtraToolsProbeVersion(t *testing.T) {
+	p := testProbe()
+	p.LookPath = func(name string) (string, error) {
+		if name == "rustc" {
+			return `/usr/bin/rustc`, nil
+		}
+		return "", errors.New("not found")
+	}
+	var spawned []string
+	p.VersionOf = func(path string, args []string, timeout time.Duration) VersionProbeResult {
+		spawned = append(spawned, path+" "+strings.Join(args, " "))
+		return VersionProbeResult{Line: "rustc 1.80"}
+	}
+	doc, _ := CaptureEx(p, CaptureConfig{
+		Scope:        Scope{Tools: true},
+		ProbeVersion: true,
+		ExtraTools:   []string{"rustc"},
+	})
+	if len(spawned) != 1 || spawned[0] != `/usr/bin/rustc --version` {
+		t.Fatalf("spawn=%v", spawned)
+	}
+	last := doc.Tools[len(doc.Tools)-1]
+	if last.Name != "rustc" || deref(last.Version) != "rustc 1.80" {
+		t.Fatalf("%+v", last)
+	}
+}

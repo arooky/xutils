@@ -1,6 +1,6 @@
 package core
 
-// ToolCatalog 是冻结的常见工具名（设计文档 §2.5），顺序固定。v0.2/v0.3 不改名单。
+// ToolCatalog 是冻结的常见工具名（设计文档 §2.5），顺序固定。v0.2–v0.4 不改名单；额外名走 --tools-file。
 var ToolCatalog = []string{
 	"git", "go", "python", "python3", "node", "dotnet", "cmake", "gcc", "docker", "pwsh",
 }

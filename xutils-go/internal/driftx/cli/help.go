@@ -34,12 +34,16 @@ const helpExamples = `示例：
   driftx snapshot --scope tools --probe-version env.json
   #   found=true 则 version 为首行；失败或未找到为 null     退出码 0
 
+  # 从文件追加额外工具名（冻结 10 项仍在前；缺省不加）
+  driftx snapshot --scope tools --tools-file extra.txt env.json
+  #   空行与 # 注释跳过；文件不存在退出 4                  退出码 0
+
 退出码：
   0 成功 / 快照已采集 / 两份快照无差异
   1 有差异（仅 diff）
   2 用法错误（未知子命令、未知 flag、缺参数、多余参数、非法 --scope）
   3 输入无效（空路径、目录、非法 JSON、错误 schema）
-  4 文件或父目录不存在
+  4 文件或父目录不存在（含 --tools-file）
   5 权限不足
 
 `

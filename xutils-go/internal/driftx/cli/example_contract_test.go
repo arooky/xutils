@@ -10,7 +10,7 @@ import (
 	"github.com/xutils/xutils-go/internal/driftx/output"
 )
 
-// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 六条示例（设计文档 §2.4 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
@@ -142,7 +142,42 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(jout), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != "snapshot" || env.Version != "0.3.0" {
+		if !env.OK || env.Command != "snapshot" || env.Version != "0.4.0" {
+			t.Fatalf("%+v", env)
+		}
+	})
+
+	t.Run("example6_snapshot_tools_file", func(t *testing.T) {
+		if err := os.WriteFile("extra.txt", []byte("# extra\n\ngit\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		out, errb, exit := runCLI("snapshot", "--scope", "tools", "--tools-file", "extra.txt", "env.json")
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		raw, err := os.ReadFile("env.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc core.Document
+		if err := json.Unmarshal(raw, &doc); err != nil {
+			t.Fatal(err)
+		}
+		if len(doc.Tools) != len(core.ToolCatalog) || len(doc.Env) != 0 {
+			t.Fatalf("git 已在冻结清单，追加后仍 10 项：tools=%d env=%d", len(doc.Tools), len(doc.Env))
+		}
+		if doc.Tools[0].Name != "git" {
+			t.Fatalf("冻结清单仍在前：%+v", doc.Tools[0])
+		}
+		jout, _, jexit := runCLI("--json", "snapshot", "--scope", "tools", "--tools-file", "extra.txt", "env2.json")
+		if jexit != 0 {
+			t.Fatal(jexit)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(jout), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Command != "snapshot" || env.Version != "0.4.0" {
 			t.Fatalf("%+v", env)
 		}
 	})

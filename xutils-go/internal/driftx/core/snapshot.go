@@ -10,6 +10,7 @@ import (
 type CaptureConfig struct {
 	Scope        Scope
 	ProbeVersion bool
+	ExtraTools   []string // --tools-file 解析后的额外名；读盘是 I/O，本切片已是结果
 }
 
 // Capture 读取探针所见的一小撮环境，产出快照文档。LookPath / 环境块 / 时钟都是 I/O。
@@ -63,8 +64,9 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 		if timeout <= 0 {
 			timeout = DefaultVersionTimeout
 		}
-		doc.Tools = make([]ToolEntry, 0, len(ToolCatalog))
-		for _, name := range ToolCatalog {
+		names := MergeToolNames(ToolCatalog, cfg.ExtraTools)
+		doc.Tools = make([]ToolEntry, 0, len(names))
+		for _, name := range names {
 			resolved, err := p.LookPath(name)
 			if err != nil || strings.TrimSpace(resolved) == "" {
 				doc.Tools = append(doc.Tools, ToolEntry{Name: name, Found: false, Path: nil, Version: nil})
