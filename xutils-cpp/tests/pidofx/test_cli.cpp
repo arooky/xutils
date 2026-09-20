@@ -1,10 +1,13 @@
 #include "cli/help.hpp"
+#include "core/started.hpp"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <string>
 #include <string_view>
@@ -198,7 +201,7 @@ std::string strip_cr(std::string s) {
 
 }  // namespace
 
-TEST_CASE("--help 含八条示例与退出码表") {
+TEST_CASE("--help 含十条示例与退出码表") {
     const auto r = run_pidofx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -210,6 +213,8 @@ TEST_CASE("--help 含八条示例与退出码表") {
     CHECK(out.find(std::string(pidofx::cli::kExampleJsonParent)) != std::string::npos);
     CHECK(out.find(std::string(pidofx::cli::kExamplePaths)) != std::string::npos);
     CHECK(out.find(std::string(pidofx::cli::kExampleJsonPaths)) != std::string::npos);
+    CHECK(out.find(std::string(pidofx::cli::kExampleStarted)) != std::string::npos);
+    CHECK(out.find(std::string(pidofx::cli::kExampleJsonStarted)) != std::string::npos);
     CHECK(out.find("15 字节") != std::string::npos);
     CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
@@ -226,7 +231,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["command"] == "pidofx");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -240,6 +245,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
     CHECK_FALSE(j["result"]["processes"][0].contains("command_line"));
     CHECK_FALSE(j["result"]["processes"][0].contains("ppid"));
     CHECK_FALSE(j["result"]["processes"][0].contains("exe_path"));
+    CHECK_FALSE(j["result"]["processes"][0].contains("started_at"));
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -250,7 +256,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_pidofx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("pidofx 0.4.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("pidofx 0.5.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -294,7 +300,7 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -304,6 +310,7 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     CHECK(j["result"]["processes"][0]["command_line"].is_string());
     CHECK_FALSE(j["result"]["processes"][0].contains("ppid"));
     CHECK_FALSE(j["result"]["processes"][0].contains("exe_path"));
+    CHECK_FALSE(j["result"]["processes"][0].contains("started_at"));
 }
 
 TEST_CASE("唯一 token 仅 --command-line 命中") {
@@ -336,6 +343,63 @@ TEST_CASE("-v --command-line 人类轨三列") {
     const auto tab1 = line.find('\t');
     REQUIRE(tab1 != std::string::npos);
     CHECK(line.find('\t', tab1 + 1) != std::string::npos);
+}
+
+bool parse_rfc3339_parts(std::string_view s, int& y, int& mo, int& d, int& h, int& mi, int& se) {
+    if (s.size() != 20 || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' || s[19] != 'Z') {
+        return false;
+    }
+    auto digits = [&](std::size_t off, std::size_t n, int& out) {
+        out = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            const char c = s[off + i];
+            if (c < '0' || c > '9') {
+                return false;
+            }
+            out = out * 10 + (c - '0');
+        }
+        return true;
+    };
+    return digits(0, 4, y) && digits(5, 2, mo) && digits(8, 2, d) && digits(11, 2, h) && digits(14, 2, mi) &&
+           digits(17, 2, se);
+}
+
+bool is_rfc3339_utc(std::string_view s) {
+    int y = 0;
+    int mo = 0;
+    int d = 0;
+    int h = 0;
+    int mi = 0;
+    int se = 0;
+    if (!parse_rfc3339_parts(s, y, mo, d, h, mi, se)) {
+        return false;
+    }
+    return y >= 1970 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h >= 0 && h <= 23 && mi >= 0 && mi <= 59 &&
+           se >= 0 && se <= 60;
+}
+
+std::int64_t rfc3339_to_unix(std::string_view s) {
+    std::tm tm{};
+    int y = 0;
+    int mo = 0;
+    int d = 0;
+    int h = 0;
+    int mi = 0;
+    int se = 0;
+    if (!parse_rfc3339_parts(s, y, mo, d, h, mi, se)) {
+        return -1;
+    }
+    tm.tm_year = y - 1900;
+    tm.tm_mon = mo - 1;
+    tm.tm_mday = d;
+    tm.tm_hour = h;
+    tm.tm_min = mi;
+    tm.tm_sec = se;
+#ifdef _WIN32
+    return static_cast<std::int64_t>(_mkgmtime(&tm));
+#else
+    return static_cast<std::int64_t>(timegm(&tm));
+#endif
 }
 
 bool is_decimal_uint(std::string_view s) {
@@ -381,7 +445,7 @@ TEST_CASE("示例 6：pidofx --json --parent pidofx 含 ppid") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -392,6 +456,7 @@ TEST_CASE("示例 6：pidofx --json --parent pidofx 含 ppid") {
         CHECK(p["ppid"].is_number_unsigned());
         CHECK_FALSE(p.contains("command_line"));
         CHECK_FALSE(p.contains("exe_path"));
+        CHECK_FALSE(p.contains("started_at"));
     }
 }
 
@@ -450,7 +515,7 @@ TEST_CASE("示例 8：pidofx --json --paths pidofx 含 exe_path") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -464,6 +529,7 @@ TEST_CASE("示例 8：pidofx --json --paths pidofx 含 exe_path") {
         CHECK(path_ok);
         CHECK_FALSE(p.contains("command_line"));
         CHECK_FALSE(p.contains("ppid"));
+        CHECK_FALSE(p.contains("started_at"));
         if (p["exe_path"].is_string()) {
             auto path = p["exe_path"].get<std::string>();
             for (char& c : path) {
@@ -502,6 +568,116 @@ TEST_CASE("-v --paths 人类轨三列") {
     const auto tab2 = line.find('\t', tab1 + 1);
     REQUIRE(tab2 != std::string::npos);
     CHECK(is_decimal_uint(line.substr(0, tab1)));
+}
+
+TEST_CASE("示例 9：pidofx --started pidofx 人类轨 pid TAB started_at") {
+    const auto r = run_pidofx({"--started", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    const std::string out = strip_cr(r.out);
+    REQUIRE_FALSE(out.empty());
+    std::size_t start = 0;
+    int lines = 0;
+    while (start < out.size()) {
+        auto nl = out.find('\n', start);
+        const std::string line = out.substr(start, nl == std::string::npos ? std::string::npos : nl - start);
+        if (!line.empty()) {
+            const auto tab = line.find('\t');
+            REQUIRE(tab != std::string::npos);
+            CHECK(is_decimal_uint(line.substr(0, tab)));
+            const auto rest = line.substr(tab + 1);
+            CHECK(line.find('\t', tab + 1) == std::string::npos);
+            if (!rest.empty()) {
+                CHECK(is_rfc3339_utc(rest));
+            }
+            ++lines;
+        }
+        if (nl == std::string::npos) {
+            break;
+        }
+        start = nl + 1;
+    }
+    CHECK(lines >= 1);
+}
+
+TEST_CASE("示例 10：pidofx --json --started pidofx 含 started_at") {
+    const auto r = run_pidofx({"--json", "--started", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "pidofx");
+    CHECK(j["version"] == "0.5.0");
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["match_count"].get<int>() >= 1);
+    REQUIRE(j["result"]["processes"].is_array());
+    REQUIRE_FALSE(j["result"]["processes"].empty());
+    bool saw_rfc = false;
+    for (const auto& p : j["result"]["processes"]) {
+        CHECK(p["pid"].is_number_unsigned());
+        CHECK(p["name"].is_string());
+        CHECK(p.contains("started_at"));
+        const bool ok = p["started_at"].is_string() || p["started_at"].is_null();
+        CHECK(ok);
+        CHECK_FALSE(p.contains("command_line"));
+        CHECK_FALSE(p.contains("ppid"));
+        CHECK_FALSE(p.contains("exe_path"));
+        if (!p["started_at"].is_string()) {
+            continue;
+        }
+        const auto ts = p["started_at"].get<std::string>();
+        CHECK(is_rfc3339_utc(ts));
+        saw_rfc = true;
+#ifdef _WIN32
+        const auto pid = p["pid"].get<std::uint32_t>();
+        const HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+        if (proc != nullptr) {
+            FILETIME create{};
+            FILETIME exit_t{};
+            FILETIME kernel{};
+            FILETIME user{};
+            if (GetProcessTimes(proc, &create, &exit_t, &kernel, &user) != 0) {
+                ULARGE_INTEGER u{};
+                u.LowPart = create.dwLowDateTime;
+                u.HighPart = create.dwHighDateTime;
+                const auto unix = pidofx::core::filetime_100ns_to_unix_sec(u.QuadPart);
+                const auto got = rfc3339_to_unix(ts);
+                if (unix && got >= 0) {
+                    const auto diff = *unix > got ? *unix - got : got - *unix;
+                    CHECK(diff <= 2);
+                }
+            }
+            CloseHandle(proc);
+        }
+#endif
+    }
+    CHECK(saw_rfc);
+}
+
+TEST_CASE("-q --started 人类轨仍一行一个 PID") {
+    const auto r = run_pidofx({"-q", "--started", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    const std::string out = strip_cr(r.out);
+    REQUIRE_FALSE(out.empty());
+    const auto nl = out.find('\n');
+    const std::string line = nl == std::string::npos ? out : out.substr(0, nl);
+    CHECK(line.find('\t') == std::string::npos);
+    CHECK(is_decimal_uint(line));
+}
+
+TEST_CASE("-v --started 人类轨三列") {
+    const auto r = run_pidofx({"-v", "--started", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    const std::string out = strip_cr(r.out);
+    REQUIRE_FALSE(out.empty());
+    const auto nl = out.find('\n');
+    const std::string line = nl == std::string::npos ? out : out.substr(0, nl);
+    const auto tab1 = line.find('\t');
+    REQUIRE(tab1 != std::string::npos);
+    const auto tab2 = line.find('\t', tab1 + 1);
+    REQUIRE(tab2 != std::string::npos);
+    CHECK(is_decimal_uint(line.substr(0, tab1)));
+    const auto mid = line.substr(tab1 + 1, tab2 - tab1 - 1);
+    if (!mid.empty()) {
+        CHECK(is_rfc3339_utc(mid));
+    }
 }
 
 TEST_CASE("退出码 5 快照失败无法构造则 skip" * doctest::skip(true)) {

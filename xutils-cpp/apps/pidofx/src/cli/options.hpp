@@ -13,6 +13,7 @@ struct GlobalOptions {
     bool command_line = false;
     bool parent = false;
     bool paths = false;
+    bool started = false;
     std::vector<std::string> names;
 };
 

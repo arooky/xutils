@@ -13,6 +13,7 @@ struct ProcessRecord {
     std::string name;
     std::string command_line;
     std::string exe_path;
+    std::string started_at;
 };
 
 bool name_matches(std::string_view process_name, std::string_view query, bool windows_names);

@@ -1,9 +1,12 @@
 #include "snapshot.hpp"
 
 #include "exit_codes.hpp"
+#include "started.hpp"
 
+#include <cstdint>
 #include <cstdlib>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -95,11 +98,41 @@ std::string read_exe(std::uint32_t pid) {
     return std::string(buf.data(), static_cast<std::size_t>(n));
 }
 
+std::optional<std::int64_t> read_btime() {
+    const std::string body = read_all("/proc/stat", false);
+    std::istringstream in(body);
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.rfind("btime ", 0) != 0) {
+            continue;
+        }
+        try {
+            return static_cast<std::int64_t>(std::stoll(line.substr(6)));
+        } catch (...) {
+            return std::nullopt;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string read_started_at(std::uint32_t pid, std::int64_t btime, long clk_tck) {
+    const std::string line = read_all("/proc/" + std::to_string(pid) + "/stat", false);
+    std::uint64_t ticks = 0;
+    if (!parse_starttime_from_stat(line, ticks)) {
+        return {};
+    }
+    const auto unix = linux_starttime_to_unix_sec(ticks, clk_tck, btime);
+    if (!unix) {
+        return {};
+    }
+    return format_unix_utc_rfc3339(*unix);
+}
+
 #endif
 
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started) {
     Snapshot s;
 #if defined(__linux__)
     s.platform = "linux";
@@ -109,6 +142,12 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
         s.error_message = "无法读取 /proc";
         s.exit_code = kExitPermission;
         return s;
+    }
+    std::optional<std::int64_t> btime;
+    long clk_tck = 0;
+    if (with_started) {
+        btime = read_btime();
+        clk_tck = sysconf(_SC_CLK_TCK);
     }
     while (dirent* ent = readdir(dir)) {
         if (!is_digits(ent->d_name)) {
@@ -130,6 +169,9 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
         if (with_paths) {
             r.exe_path = read_exe(pid);
         }
+        if (with_started && btime) {
+            r.started_at = read_started_at(pid, *btime, clk_tck);
+        }
         s.processes.push_back(std::move(r));
     }
     closedir(dir);
@@ -139,9 +181,10 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
     (void)with_command_line;
     (void)with_parent;
     (void)with_paths;
+    (void)with_started;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "pidofx v0.4 仅支持 Windows 与 Linux";
+    s.error_message = "pidofx v0.5 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif

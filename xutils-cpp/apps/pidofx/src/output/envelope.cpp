@@ -74,6 +74,13 @@ nlohmann::json result_json(const QueryResult& report) {
                 row["exe_path"] = p.exe_path;
             }
         }
+        if (report.include_started) {
+            if (p.started_at.empty()) {
+                row["started_at"] = nullptr;
+            } else {
+                row["started_at"] = p.started_at;
+            }
+        }
         processes.push_back(std::move(row));
     }
     return nlohmann::json{
@@ -114,6 +121,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     const bool with_name = !opts.quiet && opts.verbose > 0;
     const bool with_parent = !opts.quiet && report.include_parent;
     const bool with_paths = !opts.quiet && report.include_paths;
+    const bool with_started = !opts.quiet && report.include_started;
     const bool with_cmdline = with_name && report.include_command_line;
     const bool color = with_name && color_on(opts);
     for (const auto& p : report.processes) {
@@ -123,6 +131,9 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         }
         if (with_paths) {
             out << '\t' << p.exe_path;
+        }
+        if (with_started) {
+            out << '\t' << p.started_at;
         }
         if (with_name) {
             out << '\t';

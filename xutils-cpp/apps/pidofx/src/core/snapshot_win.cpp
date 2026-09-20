@@ -1,6 +1,7 @@
 #include "snapshot.hpp"
 
 #include "exit_codes.hpp"
+#include "started.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -188,9 +189,34 @@ std::string query_exe_path(std::uint32_t pid) {
     return out;
 }
 
+// 单 PID 读不到启动时刻时返回空串，不把整次快照打成失败。
+std::string query_started_at(std::uint32_t pid) {
+    const HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+    if (proc == nullptr) {
+        return {};
+    }
+    FILETIME create{};
+    FILETIME exit_t{};
+    FILETIME kernel{};
+    FILETIME user{};
+    const BOOL ok = GetProcessTimes(proc, &create, &exit_t, &kernel, &user);
+    CloseHandle(proc);
+    if (ok == 0) {
+        return {};
+    }
+    ULARGE_INTEGER u{};
+    u.LowPart = create.dwLowDateTime;
+    u.HighPart = create.dwHighDateTime;
+    const auto unix = filetime_100ns_to_unix_sec(u.QuadPart);
+    if (!unix) {
+        return {};
+    }
+    return format_unix_utc_rfc3339(*unix);
+}
+
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started) {
     Snapshot s;
     s.platform = "windows";
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -220,6 +246,9 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
         r.name = wide_to_utf8(pe.szExeFile);
         if (with_paths) {
             r.exe_path = query_exe_path(r.pid);
+        }
+        if (with_started) {
+            r.started_at = query_started_at(r.pid);
         }
         s.processes.push_back(std::move(r));
     } while (Process32NextW(snap, &pe));

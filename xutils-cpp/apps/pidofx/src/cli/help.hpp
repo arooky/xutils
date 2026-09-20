@@ -23,6 +23,10 @@ inline constexpr std::string_view kExamplePaths = "pidofx --paths pidofx";
 
 inline constexpr std::string_view kExampleJsonPaths = "pidofx --json --paths pidofx";
 
+inline constexpr std::string_view kExampleStarted = "pidofx --started pidofx";
+
+inline constexpr std::string_view kExampleJsonStarted = "pidofx --json --started pidofx";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   pidofx pidofx
@@ -33,6 +37,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   pidofx --json --parent pidofx
   pidofx --paths pidofx
   pidofx --json --paths pidofx
+  pidofx --started pidofx
+  pidofx --json --started pidofx
 
 注意：
   Linux 内核将进程名（comm）限制为 15 字节（TASK_COMM_LEN=16 含 '\0'），
@@ -42,6 +48,9 @@ inline constexpr std::string_view kHelpFooter = R"(
   --parent 在每个命中旁附带 ppid（Windows Toolhelp；Linux /proc/<pid>/stat），不组树。
   --paths 在每个命中旁附带可执行路径（Windows QueryFullProcessImageName / Toolhelp；
   Linux /proc/<pid>/exe）。读不到则为空；JSON 字段为 exe_path（string 或 null）。
+  --started 在每个命中旁附带启动时刻（UTC RFC3339 秒级，Z 后缀）。Windows 用
+  GetProcessTimes；Linux 用 /proc/<pid>/stat 的 starttime 换算墙钟。读不到则为空；
+  JSON 字段为 started_at（string 或 null），不因此变成退出码 5。
   人类轨默认一行一个 PID（管道友好），与经典 pidof 的空格分隔不同；-v 附名称。
 
 退出码：

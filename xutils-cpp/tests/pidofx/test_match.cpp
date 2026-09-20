@@ -10,13 +10,14 @@ using pidofx::core::select_matches;
 namespace {
 
 ProcessRecord rec(std::uint32_t pid, std::string name, std::string command_line = {}, std::uint32_t ppid = 0,
-                  std::string exe_path = {}) {
+                  std::string exe_path = {}, std::string started_at = {}) {
     ProcessRecord r;
     r.pid = pid;
     r.ppid = ppid;
     r.name = std::move(name);
     r.command_line = std::move(command_line);
     r.exe_path = std::move(exe_path);
+    r.started_at = std::move(started_at);
     return r;
 }
 
@@ -93,4 +94,13 @@ TEST_CASE("select_matches 透传 exe_path 且不按路径过滤") {
     REQUIRE(hits.size() == 1);
     CHECK(hits[0].pid == 20);
     CHECK(hits[0].exe_path == "C:\\bin\\child.exe");
+}
+
+TEST_CASE("select_matches 透传 started_at 且不按启动时刻过滤") {
+    const std::vector<ProcessRecord> rows{rec(20, "child.exe", {}, 10, {}, "2026-09-20T05:12:34Z"),
+                                          rec(10, "parent.exe", {}, 1, {}, "2020-01-01T00:00:00Z")};
+    const auto hits = select_matches(rows, {"child"}, true);
+    REQUIRE(hits.size() == 1);
+    CHECK(hits[0].pid == 20);
+    CHECK(hits[0].started_at == "2026-09-20T05:12:34Z");
 }
