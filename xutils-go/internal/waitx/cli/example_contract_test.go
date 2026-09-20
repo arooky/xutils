@@ -63,7 +63,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.5.0" || !env.OK {
+		if env.Tool != "waitx" || env.Command != "waitx" || env.Version != "0.6.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -161,6 +161,28 @@ func TestExampleContract(t *testing.T) {
 		out, errb, exit := runCLI("--once", "--header", "X-Waitx:1", "http", "http://127.0.0.1:1/")
 		if exit != core.ExitNotReady {
 			t.Fatalf("关闭端口 --header --once 应 1，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if out != "" {
+			t.Errorf("失败时 stdout 应空：%q", out)
+		}
+		if !strings.Contains(errb, "not ready") {
+			t.Errorf("stderr=%q", errb)
+		}
+	})
+
+	t.Run("example12_once_unix_missing", func(t *testing.T) {
+		out, errb, exit := runCLI("--once", "unix", "./no-such-waitx.sock")
+		if !core.AFUNIXSupported() {
+			if exit != core.ExitInvalidInput {
+				t.Fatalf("无 AF_UNIX 应 3，得到 %d out=%q err=%q", exit, out, errb)
+			}
+			if !strings.Contains(errb, "AF_UNIX") {
+				t.Errorf("stderr=%q", errb)
+			}
+			return
+		}
+		if exit != core.ExitNotReady {
+			t.Fatalf("缺失 unix --once 应 1，得到 %d out=%q err=%q", exit, out, errb)
 		}
 		if out != "" {
 			t.Errorf("失败时 stdout 应空：%q", out)

@@ -1607,7 +1607,7 @@ if ($needWaitx) {
     Invoke-Case -Name '--version 输出' -Exe $Waitx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.5.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'waitx 0.6.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Waitx -Expect 0 `
         -CliArgs @('--help') `
@@ -1712,6 +1712,26 @@ if ($needWaitx) {
             -CliArgs @('--once', '--method', 'HEAD', 'http', 'http://127.0.0.1:1/') `
             -RequiresPath (Join-Path $Fixtures 'no-such-waitx-http-stub') `
             -SkipReason '本机 HttpListener 无法绑定环回地址，HEAD 用例跳过'
+    }
+
+    $unixMissing = Join-Path $Fixtures 'no-such-waitx.sock'
+    $unixSkipReason = $null
+    if ($Waitx -and (Test-Path -LiteralPath $Waitx)) {
+        $null = & $Waitx --json --once unix $unixMissing 2>&1
+        if ($LASTEXITCODE -eq 3) {
+            $unixSkipReason = '本机不支持 AF_UNIX，unix --once 用例跳过'
+        }
+    }
+    if ($unixSkipReason) {
+        Invoke-Case -Name '--once unix 不存在路径' -Exe $Waitx -Expect 1 `
+            -CliArgs @('--once', 'unix', $unixMissing) `
+            -RequiresPath (Join-Path $Fixtures 'no-such-waitx-unix-stub') `
+            -SkipReason $unixSkipReason
+    }
+    else {
+        Invoke-Case -Name '--once unix 不存在路径' -Exe $Waitx -Expect 1 `
+            -CliArgs @('--once', 'unix', $unixMissing) `
+            -RequiresPath $Waitx -SkipReason $WaitxSkipReason
     }
 }
 

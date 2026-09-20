@@ -46,13 +46,14 @@ func TestHelpAndVersion(t *testing.T) {
 		fmt.Sprintf("waitx --once pid %d", os.Getpid()),
 		"waitx --once --method HEAD http http://127.0.0.1:1/",
 		"waitx --once --header X-Waitx:1 http http://127.0.0.1:1/",
+		"waitx --once unix ./no-such-waitx.sock",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "waitx 0.5.0" {
+	if exit != 0 || strings.TrimSpace(out) != "waitx 0.6.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -90,6 +91,13 @@ func TestUsageErrors(t *testing.T) {
 		{"header on file", []string{"--header", "X-Waitx:1", "file", "."}, core.ExitUsage, core.CodeUsageError},
 		{"header on tcp", []string{"--header", "X-Waitx:1", "tcp", "127.0.0.1:1"}, core.ExitUsage, core.CodeUsageError},
 		{"header on pid", []string{"--header", "X-Waitx:1", "pid", "1"}, core.ExitUsage, core.CodeUsageError},
+		{"contains unix", []string{"--contains", "x", "unix", "./no-such-waitx.sock"}, core.ExitUsage, core.CodeUsageError},
+		{"expect on unix", []string{"--expect-status", "200", "unix", "./no-such-waitx.sock"}, core.ExitUsage, core.CodeUsageError},
+		{"insecure on unix", []string{"--insecure", "unix", "./no-such-waitx.sock"}, core.ExitUsage, core.CodeUsageError},
+		{"method on unix", []string{"--method", "HEAD", "unix", "./no-such-waitx.sock"}, core.ExitUsage, core.CodeUsageError},
+		{"header on unix", []string{"--header", "X-Waitx:1", "unix", "./no-such-waitx.sock"}, core.ExitUsage, core.CodeUsageError},
+		{"empty unix path", []string{"unix", ""}, core.ExitInvalidInput, core.CodeInvalidInput},
+		{"blank unix path", []string{"unix", "   "}, core.ExitInvalidInput, core.CodeInvalidInput},
 		{"unknown method", []string{"--method", "POST", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
 		{"empty method", []string{"--method", "", "http", "http://127.0.0.1/"}, core.ExitUsage, core.CodeUsageError},
 		{"empty header name", []string{"--header", ":value", "http", "http://127.0.0.1/"}, core.ExitInvalidInput, core.CodeInvalidInput},
@@ -212,7 +220,7 @@ func TestExecAfterReady(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("json: %v %s", err, out)
 		}
-		if !env.OK || env.Version != "0.5.0" || env.Result == nil || env.Result.Exec == nil {
+		if !env.OK || env.Version != "0.6.0" || env.Result == nil || env.Result.Exec == nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 		if env.Result.Exec.ExitCode != 0 || len(env.Result.Exec.Argv) != 1 || env.Result.Exec.Argv[0] != "hostname" {
@@ -418,7 +426,7 @@ func TestHTTPMethodHeaderViaCLI(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Version != "0.5.0" || env.Result == nil || env.Result.Kind != "http" {
+		if !env.OK || env.Version != "0.6.0" || env.Result == nil || env.Result.Kind != "http" {
 			t.Fatalf("%+v", env)
 		}
 	})

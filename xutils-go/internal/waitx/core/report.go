@@ -1,4 +1,4 @@
-// Package core 是 waitx 的核心层：等待循环、四种只读探测与 WaitReport 数据模型。
+// Package core 是 waitx 的核心层：等待循环、五种只读探测与 WaitReport 数据模型。
 //
 // 独立于 sizex 的 internal/core 与 retryx 的 internal/retryx/core。
 // 禁止依赖 cli/output；时钟、睡眠与探测通过接口注入。
@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "waitx"
-	Version     = "0.5.0"
+	Version     = "0.6.0"
 	CommandName = "waitx"
 )
 
@@ -26,13 +26,14 @@ const (
 )
 
 const (
-	CodeNotReady         = "not_ready"
-	CodeTimeout          = "timeout"
-	CodeUsageError       = "usage_error"
-	CodeInvalidInput     = "invalid_input"
-	CodePermissionDenied = "permission_denied"
-	CodeCommandNotFound  = "command_not_found"
-	CodeCommandFailed    = "command_failed"
+	CodeNotReady            = "not_ready"
+	CodeTimeout             = "timeout"
+	CodeUsageError          = "usage_error"
+	CodeInvalidInput        = "invalid_input"
+	CodePermissionDenied    = "permission_denied"
+	CodeCommandNotFound     = "command_not_found"
+	CodeCommandFailed       = "command_failed"
+	CodeUnsupportedPlatform = "unsupported_platform"
 )
 
 // Kind 是目标类型名词（平坦式位置参数，不是子命令）。
@@ -43,6 +44,7 @@ const (
 	KindTCP  Kind = "tcp"
 	KindHTTP Kind = "http"
 	KindPid  Kind = "pid"
+	KindUnix Kind = "unix"
 )
 
 // HTTPHeader 是一条自定义请求头（v0.5）。

@@ -273,3 +273,41 @@ func TestProbePidExitedChild(t *testing.T) {
 	}
 	t.Fatalf("已退出子进程 PID %d 应视为不存在", pid)
 }
+
+func shortUnixPath(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(os.TempDir(), "wxu")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, strconv.FormatInt(time.Now().UnixNano()%1_000_000_000_000, 16)+".s")
+	_ = os.Remove(p)
+	t.Cleanup(func() { _ = os.Remove(p) })
+	return p
+}
+
+func TestProbeUnixLocal(t *testing.T) {
+	if !AFUNIXSupported() {
+		t.Skip("本机不支持 AF_UNIX，unix 探测测试 skip（设计文档 §2.3）")
+	}
+	p := shortUnixPath(t)
+	ln, err := net.Listen("unix", p)
+	if err != nil {
+		t.Fatalf("Listen unix %s：%v", p, err)
+	}
+	defer ln.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	r := probeUnix(ctx, p)
+	if !r.OK || r.Message != "connected" {
+		t.Fatalf("应连上本地 unix 套接字：%+v", r)
+	}
+
+	missing := filepath.Join(os.TempDir(), "wxu", "no-such-waitx.sock")
+	_ = os.Remove(missing)
+	r = probeUnix(ctx, missing)
+	if r.OK {
+		t.Fatalf("缺失路径不应成功：%+v", r)
+	}
+}

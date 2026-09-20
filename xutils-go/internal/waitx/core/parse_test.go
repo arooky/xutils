@@ -19,6 +19,8 @@ func TestParseKind(t *testing.T) {
 		{"HTTP", KindHTTP, true},
 		{"pid", KindPid, true},
 		{"PID", KindPid, true},
+		{"unix", KindUnix, true},
+		{"UNIX", KindUnix, true},
 		{"port", "", false},
 		{"", "", false},
 	}
@@ -163,5 +165,23 @@ func TestParseHTTPHeader(t *testing.T) {
 	}
 	if _, _, e := ParseHTTPHeader("  : x"); e == nil || e.Code != CodeInvalidInput {
 		t.Fatalf("trim 后空名应 invalid_input：%v", e)
+	}
+}
+
+func TestParseUnixTarget(t *testing.T) {
+	t.Parallel()
+	p, err := ParseUnixTarget("./no-such-waitx.sock")
+	if err != nil || p != "./no-such-waitx.sock" {
+		t.Fatalf("got %q %v", p, err)
+	}
+	p, err = ParseUnixTarget("  /tmp/waitx.sock  ")
+	if err != nil || p != "/tmp/waitx.sock" {
+		t.Fatalf("trim got %q %v", p, err)
+	}
+	if _, e := ParseUnixTarget(""); e == nil || e.Code != CodeInvalidInput {
+		t.Fatalf("空路径应 invalid_input：%v", e)
+	}
+	if _, e := ParseUnixTarget("   "); e == nil || e.Code != CodeInvalidInput {
+		t.Fatalf("空白路径应 invalid_input：%v", e)
 	}
 }

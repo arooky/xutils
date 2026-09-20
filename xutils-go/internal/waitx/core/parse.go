@@ -13,7 +13,7 @@ import (
 // ParseKind 解析位置参数 kind（大小写不敏感）。非法时 ok=false。
 func ParseKind(s string) (Kind, bool) {
 	switch Kind(strings.ToLower(strings.TrimSpace(s))) {
-	case KindFile, KindTCP, KindHTTP, KindPid:
+	case KindFile, KindTCP, KindHTTP, KindPid, KindUnix:
 		return Kind(strings.ToLower(strings.TrimSpace(s))), true
 	default:
 		return "", false
@@ -177,4 +177,16 @@ func ParseHTTPHeader(s string) (name, value string, err *Error) {
 		}
 	}
 	return name, value, nil
+}
+
+// ParseUnixTarget 校验 unix 路径：trim 后非空。返回 trim 后的路径供探测使用。
+func ParseUnixTarget(target string) (string, *Error) {
+	s := strings.TrimSpace(target)
+	if s == "" {
+		return "", &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("unix 路径不能为空：%q", target),
+		}
+	}
+	return s, nil
 }

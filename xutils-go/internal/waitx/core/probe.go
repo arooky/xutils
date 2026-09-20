@@ -100,6 +100,18 @@ func probeTCP(ctx context.Context, target string) ProbeResult {
 	return ProbeResult{OK: true, Message: "connected", Detail: "remote " + addr}
 }
 
+func probeUnix(ctx context.Context, path string) ProbeResult {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", path)
+	if err != nil {
+		msg := shortenNetErr(err)
+		return ProbeResult{OK: false, Message: msg, Verbose: msg, Detail: err.Error()}
+	}
+	addr := conn.RemoteAddr().String()
+	_ = conn.Close()
+	return ProbeResult{OK: true, Message: "connected", Detail: "remote " + addr}
+}
+
 func probeHTTP(ctx context.Context, rawURL, contains string, expect []int, insecure bool, method string, headers []HTTPHeader) ProbeResult {
 	if method == "" {
 		method = http.MethodGet
@@ -240,6 +252,10 @@ func realProbe(opts Options) ProbeFunc {
 	case KindPid:
 		return func(ctx context.Context) ProbeResult {
 			return probePid(ctx, opts.Target)
+		}
+	case KindUnix:
+		return func(ctx context.Context) ProbeResult {
+			return probeUnix(ctx, opts.Target)
 		}
 	default:
 		return func(ctx context.Context) ProbeResult {
