@@ -19,6 +19,8 @@ struct EventResult {
     std::optional<std::string> old_path;
     int count = 1;
     std::string backend;
+    bool include_hash = false;
+    std::optional<std::string> hash;
     std::optional<int> then_exit_code;
 };
 

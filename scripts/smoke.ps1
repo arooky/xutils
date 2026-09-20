@@ -3177,7 +3177,7 @@ if ($needWatchfile) {
     Invoke-Case -Name '-V 输出版本' -Exe $Watchfile -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason `
-        -Validate { param($r) $r.StdOut -match 'watchfile 0\.4\.0' }
+        -Validate { param($r) $r.StdOut -match 'watchfile 0\.5\.0' }
 
     Invoke-Case -Name '缺失路径退出 4' -Exe $Watchfile -Expect 4 `
         -CliArgs @('no-such-watchfile-path') `
@@ -3319,6 +3319,62 @@ if ($needWatchfile) {
     Invoke-Case -Name '--initial --then 启动即跑后空闲 124' -Exe $Watchfile -Expect 124 `
         -CliArgs @($watchfileReadme, '--once', '--timeout', '200ms', '--initial', '--then', '--', 'cmd.exe', '/c', 'exit', '0') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
+
+    $hashName = '--hash --once 写入后带 hex 可结束'
+    $hashCmd = 'watchfile <tmp> --hash --once --timeout 8s --debounce 0 --json'
+    if (-not $Watchfile -or -not (Test-Path -LiteralPath $Watchfile)) {
+        $script:Results.Add([pscustomobject]@{
+            Name = $hashName; Command = $hashCmd; Expected = '0'
+            Actual = '-'; Status = 'SKIP'; Summary = ''
+            Note = $WatchfileSkipReason; StdOut = ''; StdErr = ''
+        })
+    }
+    else {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('watchfile-smoke-hash-' + [guid]::NewGuid().ToString('N'))
+        $outFile = Join-Path $tmp 'stdout.txt'
+        $errFile = Join-Path $tmp 'stderr.txt'
+        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+        try {
+            $p = Start-Process -FilePath $Watchfile -ArgumentList @(
+                $tmp, '--hash', '--once', '--timeout', '8s', '--debounce', '0', '--json'
+            ) -WorkingDirectory $tmp -RedirectStandardOutput $outFile -RedirectStandardError $errFile -NoNewWindow -PassThru
+            Start-Sleep -Milliseconds 500
+            [System.IO.File]::WriteAllBytes((Join-Path $tmp 'probe.txt'), [byte[]](0x61, 0x62, 0x63))
+            $exited = $p.WaitForExit(8000)
+            if (-not $exited) {
+                try { $p.Kill() } catch { }
+                $p.WaitForExit(2000)
+            }
+            $actual = $p.ExitCode
+            $stdout = if (Test-Path -LiteralPath $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+            $stderr = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+            $status = 'FAIL'
+            $note = ''
+            if ($actual -eq 0) {
+                try {
+                    $o = $stdout | ConvertFrom-Json
+                    $h = [string]$o.result.hash
+                    if ($o.ok -eq $true -and $h -match '^[0-9a-f]{64}$') {
+                        $status = 'PASS'
+                    }
+                    else { $note = '退出码 0 但 result.hash 不是 64 位小写 hex' }
+                }
+                catch { $note = "输出校验异常：$($_.Exception.Message)" }
+            }
+            $script:Results.Add([pscustomobject]@{
+                Name = $hashName; Command = $hashCmd; Expected = '0'
+                Actual = [string]$actual; Status = $status
+                Summary = if ($stdout) { ($stdout -split "`r?`n" | Select-Object -First 1) } else { '(无输出)' }
+                Note = $note; StdOut = $stdout; StdErr = $stderr
+            })
+        }
+        finally {
+            if ($p -and -not $p.HasExited) {
+                try { $p.Kill() } catch { }
+            }
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 # ---------------------------------------------------------------- pidofx 用例

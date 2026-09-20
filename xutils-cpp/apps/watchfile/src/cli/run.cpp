@@ -121,6 +121,7 @@ int run(int argc, char** argv) {
     app.add_flag("--recursive", opts.recursive, "目录目标监视子树（新建子目录补 watch）");
     app.add_option("--exclude", opts.exclude, "排除匹配 glob 的事件（可重复）");
     app.add_flag("--initial", opts.initial, "进入监视循环前立刻执行一次 --then");
+    app.add_flag("--hash", opts.hash, "普通文件附带 SHA-256；同哈希事件丢弃");
     app.add_flag("--then", opts.then_flag, "变化后执行 -- 后的命令");
 
     std::string debounce_s = "300ms";

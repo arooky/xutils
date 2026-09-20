@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -429,7 +430,7 @@ bool process_alive(const Running& p) {
 
 }  // namespace
 
-TEST_CASE("--help 含六条示例与退出码表") {
+TEST_CASE("--help 含七条示例与退出码表") {
     const auto r = run_watchfile({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -439,6 +440,7 @@ TEST_CASE("--help 含六条示例与退出码表") {
     CHECK(out.find(std::string(watchfile::cli::kExampleRecursive)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleExclude)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleInitial)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExampleHash)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
 }
 
@@ -455,7 +457,7 @@ TEST_CASE("示例 2：JSON 超时 envelope") {
     REQUIRE(r.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     CHECK(j["command"] == "watchfile");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -500,10 +502,17 @@ TEST_CASE("示例 6：--initial 无 --then 退出 2") {
     CHECK(j["result"].is_null());
 }
 
+TEST_CASE("示例 7：--hash 空闲超时退出 124") {
+    const auto dir = make_temp_dir();
+    const auto r = run_watchfile({".", "--hash", "--once", "--timeout", "200ms"}, dir);
+    CHECK(r.exit_code == 124);
+    CHECK(strip_cr(r.out).empty());
+}
+
 TEST_CASE("-V 输出版本") {
     const auto r = run_watchfile({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("watchfile 0.4.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("watchfile 0.5.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -568,7 +577,7 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
 #ifdef _WIN32
     CHECK(j["result"]["backend"] == "read_directory_changes");
 #else
@@ -577,6 +586,7 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto kind = j["result"]["kind"].get<std::string>();
     CHECK((kind == "created" || kind == "modified"));
     CHECK(j["result"]["path"].get<std::string>().find("probe.txt") != std::string::npos);
+    CHECK_FALSE(j["result"].contains("hash"));
 }
 
 TEST_CASE("非递归看不见子目录文件") {
@@ -659,10 +669,98 @@ TEST_CASE("--exclude *.tmp 丢掉噪声后看到 keep.txt") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.4.0");
+    CHECK(j["version"] == "0.5.0");
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("keep.txt") != std::string::npos);
     CHECK(p.find(".tmp") == std::string::npos);
+}
+
+TEST_CASE("--hash --json 写入普通文件带 64 hex") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--hash", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "probe.txt", std::ios::binary);
+        f << "abc";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["version"] == "0.5.0");
+    REQUIRE(j["result"].contains("hash"));
+    const auto hex = j["result"]["hash"].get<std::string>();
+    CHECK(hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+}
+
+TEST_CASE("--hash 人类轨含同一 hex") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--hash", "--once", "--timeout", "8s", "--debounce", "0"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "probe.txt", std::ios::binary);
+        f << "abc";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto out = strip_cr(r.out);
+    CHECK(out.find("probe.txt") != std::string::npos);
+    CHECK(out.find("hash=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") != std::string::npos);
+}
+
+TEST_CASE("--hash 同内容 touch 丢弃后改内容才输出") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--hash", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "keep.txt", std::ios::binary);
+        f << "v1";
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    REQUIRE(process_alive(proc));
+    std::filesystem::last_write_time(
+        dir / "keep.txt", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    REQUIRE(process_alive(proc));
+    {
+        std::ofstream f(dir / "keep.txt", std::ios::binary | std::ios::trunc);
+        f << "v2";
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    CmdResult r;
+    close_running(proc, r, 2000);
+    std::vector<std::string> hashes;
+    std::istringstream ss(strip_cr(r.out));
+    std::string line;
+    while (std::getline(ss, line)) {
+        if (line.empty()) {
+            continue;
+        }
+        const auto j = nlohmann::json::parse(line, nullptr, false);
+        if (j.is_discarded() || !j.contains("result") || !j["result"].is_object()) {
+            continue;
+        }
+        if (!j["result"].contains("hash") || !j["result"]["hash"].is_string()) {
+            continue;
+        }
+        const auto p = j["result"].value("path", std::string{});
+        if (p.find("keep.txt") == std::string::npos) {
+            continue;
+        }
+        hashes.push_back(j["result"]["hash"].get<std::string>());
+    }
+    REQUIRE(hashes.size() >= 2);
+    CHECK(hashes.front() != hashes.back());
+    const std::set<std::string> uniq(hashes.begin(), hashes.end());
+    CHECK(uniq.size() == hashes.size());
 }
 #endif
 

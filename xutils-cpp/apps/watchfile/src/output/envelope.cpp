@@ -90,6 +90,9 @@ nlohmann::ordered_json result_json(const EventResult& ev) {
     j["old_path"] = ev.old_path ? nlohmann::json(*ev.old_path) : nlohmann::json(nullptr);
     j["count"] = ev.count;
     j["backend"] = ev.backend;
+    if (ev.include_hash) {
+        j["hash"] = ev.hash ? nlohmann::json(*ev.hash) : nlohmann::json(nullptr);
+    }
     j["then_exit_code"] = ev.then_exit_code ? nlohmann::json(*ev.then_exit_code) : nlohmann::json(nullptr);
     return j;
 }
@@ -195,6 +198,9 @@ void write_event(std::ostream& out, std::ostream& err, const EventResult& ev, co
         out << *ev.old_path << " -> " << ev.path;
     } else {
         out << ev.path;
+    }
+    if (ev.include_hash && ev.hash) {
+        out << "  hash=" << *ev.hash;
     }
     if (opts.verbose > 0) {
         out << "  backend=" << ev.backend << " count=" << ev.count;

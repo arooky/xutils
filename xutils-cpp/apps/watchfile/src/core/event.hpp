@@ -45,6 +45,7 @@ struct TimedEvent {
     EventKind kind = EventKind::Modified;
     std::string path;
     std::optional<std::string> old_path;
+    std::optional<std::string> hash;
 };
 
 struct EventBatch {
@@ -52,6 +53,7 @@ struct EventBatch {
     std::string path;
     std::optional<std::string> old_path;
     int count = 1;
+    std::optional<std::string> hash;
 };
 
 }  // namespace watchfile::core

@@ -1,5 +1,6 @@
 #include "execute.hpp"
 
+#include "core/content_hash.hpp"
 #include "core/debounce.hpp"
 #include "core/exit_codes.hpp"
 #include "core/fsx.hpp"
@@ -110,6 +111,8 @@ int flush_group(std::vector<core::TimedEvent>& pending, const GlobalOptions& opt
     ev.old_path = batch.old_path;
     ev.count = batch.count;
     ev.backend = backend;
+    ev.include_hash = opts.hash;
+    ev.hash = batch.hash;
 
     if (opts.then_flag) {
         std::optional<int> code;
@@ -191,7 +194,7 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     if (opts.verbose > 1 && !opts.quiet) {
         std::cerr << "watchfile: root=" << core::path_to_utf8(cfg.watch_dir)
                   << " debounce=" << opts.debounce.count() << "ms recursive=" << (cfg.recursive ? "1" : "0")
-                  << " exclude=" << opts.exclude.size() << '\n';
+                  << " exclude=" << opts.exclude.size() << " hash=" << (opts.hash ? "1" : "0") << '\n';
     }
 
     using clock = std::chrono::steady_clock;
@@ -205,6 +208,7 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     clock::time_point pending_last = start;
     const std::string backend = opened.watcher->backend();
     const bool no_debounce = opts.debounce.count() <= 0;
+    core::HashFilter hash_filter;
 
     if (opts.initial) {
         std::optional<int> code;
@@ -289,11 +293,19 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
                 core::event_excluded(e.path, e.old_path, opts.exclude)) {
                 continue;
             }
+            std::optional<std::string> hex;
+            if (opts.hash && e.kind != core::EventKind::Overflow &&
+                hash_filter.should_drop(e, cfg.watch_dir, hex)) {
+                continue;
+            }
             core::TimedEvent te;
             te.t_ms = std::chrono::duration_cast<std::chrono::milliseconds>(recv - start).count();
             te.kind = e.kind;
             te.path = e.path;
             te.old_path = e.old_path;
+            if (opts.hash) {
+                te.hash = std::move(hex);
+            }
             if (no_debounce) {
                 pending = {te};
                 const int rc = flush_group(pending, opts, render, backend);

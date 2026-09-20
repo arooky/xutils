@@ -19,6 +19,7 @@ EventBatch make_batch(const std::vector<TimedEvent>& group) {
     if (b.kind == EventKind::Renamed) {
         b.old_path = group.back().old_path;
     }
+    b.hash = group.back().hash;
     return b;
 }
 
