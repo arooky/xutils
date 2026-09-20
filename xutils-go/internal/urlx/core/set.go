@@ -8,6 +8,11 @@ import (
 
 // Set 解析 URI 后设置/覆盖 query。同 key 后者覆盖；非法 URI 为 invalid_input。
 func Set(raw string, pairTokens []string) Outcome {
+	return SetWith(raw, pairTokens, false)
+}
+
+// SetWith 与 Set 相同，normalize 为真时对 href 套 §2.2.1。
+func SetWith(raw string, pairTokens []string, normalize bool) Outcome {
 	out := Outcome{Command: CommandSet}
 
 	assignments, err := collapseAssignments(pairTokens)
@@ -34,7 +39,7 @@ func Set(raw string, pairTokens []string) Outcome {
 	out.Set = &SetReport{
 		Input: input,
 		Set:   assignments,
-		Href:  u.String(),
+		Href:  serialize(u, normalize),
 	}
 	return out
 }

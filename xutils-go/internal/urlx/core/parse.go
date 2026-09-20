@@ -65,8 +65,13 @@ func isASCII(s string) bool {
 	return true
 }
 
-// Parse 把用户字面量拆成 ParseReport。失败返回 invalid_input。
+// Parse 把用户字面量拆成 ParseReport（不做 --normalize）。失败返回 invalid_input。
 func Parse(raw string) Outcome {
+	return ParseWith(raw, false)
+}
+
+// ParseWith 与 Parse 相同，normalize 为真时对 normalized 套 §2.2.1。
+func ParseWith(raw string, normalize bool) Outcome {
 	u, input, perr := parseLiteral(raw)
 	if perr != nil {
 		return Outcome{
@@ -106,7 +111,7 @@ func Parse(raw string) Outcome {
 			RawQuery:   u.RawQuery,
 			Query:      query,
 			Fragment:   u.Fragment,
-			Normalized: u.String(),
+			Normalized: serialize(u, normalize),
 		},
 	}
 }

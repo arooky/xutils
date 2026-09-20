@@ -89,6 +89,7 @@ func TestHelpAndVersion(t *testing.T) {
 		`urlx join "https://example.com/api/" "../users"`,
 		`urlx set "https://example.com/search?q=old" "q=xutils"`,
 		`urlx --json "https://例子.com/"`,
+		`urlx --normalize -q "https://example.com:443/a"`,
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -96,7 +97,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "urlx 0.5.0" {
+	if exit != 0 || strings.TrimSpace(out) != "urlx 0.6.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -172,7 +173,7 @@ func TestJSONSuccess(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.5.0" {
+	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.6.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	r := parseResult(t, env)
@@ -199,7 +200,7 @@ func TestEncodeJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.5.0" {
+	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.6.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	c := codecResult(t, env)
@@ -253,7 +254,7 @@ func TestJoinJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.5.0" {
+	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.6.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	j := joinResult(t, env)
@@ -418,7 +419,7 @@ func TestSetJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandSet || env.Version != "0.5.0" {
+	if !env.OK || env.Command != core.CommandSet || env.Version != "0.6.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	s := setResult(t, env)
@@ -496,6 +497,62 @@ func TestSetVerboseGoesToStderr(t *testing.T) {
 	}
 	if !strings.Contains(errb, "urlx: set input=https://example.com/search?q=old keys=q") {
 		t.Errorf("stderr=%q", errb)
+	}
+}
+
+func TestNormalizeQuietStrips443(t *testing.T) {
+	out, errb, exit := runCLI("--normalize", "-q", "https://example.com:443/a")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q", exit, errb)
+	}
+	if strings.TrimSpace(out) != "https://example.com/a" {
+		t.Fatalf("stdout=%q", out)
+	}
+}
+
+func TestNormalizeJSONKeepsPortField(t *testing.T) {
+	out, _, exit := runCLI("--normalize", "--json", "https://example.com:443/a")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d %s", exit, out)
+	}
+	env := decodeEnvelope(t, out)
+	if env.Version != core.Version || !env.OK {
+		t.Fatalf("header=%+v", env)
+	}
+	r := parseResult(t, env)
+	if r.Normalized != "https://example.com/a" {
+		t.Fatalf("normalized=%q", r.Normalized)
+	}
+	if r.Port != "443" || r.HostPort != "example.com:443" {
+		t.Fatalf("分量应保留原文端口：%+v", r)
+	}
+}
+
+func TestNormalizeJoinAndSet(t *testing.T) {
+	out, errb, exit := runCLI("--normalize", "join", "https://example.com:443/api/", "../a")
+	if exit != core.ExitOK {
+		t.Fatalf("join exit=%d err=%q", exit, errb)
+	}
+	if strings.TrimSpace(out) != "https://example.com/a" {
+		t.Fatalf("join stdout=%q", out)
+	}
+
+	out, errb, exit = runCLI("set", "--normalize", "https://example.com:443/search?q=old", "q=xutils")
+	if exit != core.ExitOK {
+		t.Fatalf("set exit=%d err=%q", exit, errb)
+	}
+	if strings.TrimSpace(out) != "https://example.com/search?q=xutils" {
+		t.Fatalf("set stdout=%q", out)
+	}
+}
+
+func TestNormalizeIgnoredByEncode(t *testing.T) {
+	out, errb, exit := runCLI("--normalize", "encode", "a b")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q", exit, errb)
+	}
+	if strings.TrimSpace(out) != "a%20b" {
+		t.Fatalf("encode 应忽略 --normalize：%q", out)
 	}
 }
 

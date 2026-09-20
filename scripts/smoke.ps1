@@ -2366,12 +2366,12 @@ if ($needUrlx) {
     Invoke-Case -Name '--version 输出' -Exe $Urlx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.5.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.6.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Urlx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'urlx "https://user@example.com:8443/api\?a=1#result"' -and $r.StdOut -match 'urlx --json "https://example.com/search\?q=xutils"' -and $r.StdOut -match 'urlx encode "中文 文件.txt"' -and $r.StdOut -match 'urlx join "https://example.com/api/" "../users"' -and $r.StdOut -match 'urlx set "https://example.com/search\?q=old" "q=xutils"' -and $r.StdOut -match 'urlx --json "https://例子.com/"' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'urlx "https://user@example.com:8443/api\?a=1#result"' -and $r.StdOut -match 'urlx --json "https://example.com/search\?q=xutils"' -and $r.StdOut -match 'urlx encode "中文 文件.txt"' -and $r.StdOut -match 'urlx join "https://example.com/api/" "../users"' -and $r.StdOut -match 'urlx set "https://example.com/search\?q=old" "q=xutils"' -and $r.StdOut -match 'urlx --json "https://例子.com/"' -and $r.StdOut -match 'urlx --normalize -q "https://example.com:443/a"' }
 
     Invoke-Case -Name '分解 HTTPS 分量' -Exe $Urlx -Expect 0 `
         -CliArgs @('https://user@example.com:8443/api?a=1#result') `
@@ -2384,7 +2384,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.5.0' -and $null -eq $o.error -and
+                $o.version -eq '0.6.0' -and $null -eq $o.error -and
                 $o.result.host -eq 'example.com' -and $o.result.path -eq '/search'
         }
 
@@ -2399,7 +2399,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'decode' -and
-                $o.version -eq '0.5.0' -and $null -eq $o.error -and
+                $o.version -eq '0.6.0' -and $null -eq $o.error -and
                 $o.result.output -eq '中文'
         }
 
@@ -2419,10 +2419,15 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.5.0' -and $null -eq $o.error -and
+                $o.version -eq '0.6.0' -and $null -eq $o.error -and
                 $o.result.host -eq 'xn--fsqu00a.com' -and
                 $o.result.normalized -eq 'https://xn--fsqu00a.com/'
         }
+
+    Invoke-Case -Name '--normalize 剥 https 默认端口 443' -Exe $Urlx -Expect 0 `
+        -CliArgs @('--normalize', '-q', 'https://example.com:443/a') `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'https://example.com/a' }
 
     Invoke-Case -Name '无法解析退出 3' -Exe $Urlx -Expect 3 `
         -CliArgs @('http://[') `

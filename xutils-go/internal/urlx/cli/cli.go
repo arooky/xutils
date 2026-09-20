@@ -18,12 +18,13 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	JSON    bool
-	Quiet   bool
-	Verbose int
-	NoColor bool
-	Help    bool
-	Version bool
+	JSON      bool
+	Quiet     bool
+	Verbose   int
+	NoColor   bool
+	Help      bool
+	Version   bool
+	Normalize bool
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -50,11 +51,11 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	case core.CommandEncode, core.CommandDecode:
 		outcome = runCodec(rest)
 	case core.CommandJoin:
-		outcome = runJoin(rest)
+		outcome = runJoin(rest, opts.Normalize)
 	case core.CommandSet:
-		outcome = runSet(rest)
+		outcome = runSet(rest, opts.Normalize)
 	default:
-		outcome = runParse(rest)
+		outcome = runParse(rest, opts.Normalize)
 	}
 
 	if outcome.ExitCode != core.ExitOK {
@@ -86,7 +87,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	return emitOutcome(stdout, stderr, opts, outcome)
 }
 
-func runParse(rest []string) core.Outcome {
+func runParse(rest []string, normalize bool) core.Outcome {
 	if len(rest) > 1 {
 		return core.Outcome{
 			Command:  core.CommandName,
@@ -97,7 +98,7 @@ func runParse(rest []string) core.Outcome {
 			},
 		}
 	}
-	return core.Parse(rest[0])
+	return core.ParseWith(rest[0], normalize)
 }
 
 func runCodec(rest []string) core.Outcome {
@@ -128,7 +129,7 @@ func runCodec(rest []string) core.Outcome {
 	return core.Decode(rest[1])
 }
 
-func runJoin(rest []string) core.Outcome {
+func runJoin(rest []string, normalize bool) core.Outcome {
 	if len(rest) < 3 {
 		return core.Outcome{
 			Command:  core.CommandJoin,
@@ -149,10 +150,10 @@ func runJoin(rest []string) core.Outcome {
 			},
 		}
 	}
-	return core.Join(rest[1], rest[2])
+	return core.JoinWith(rest[1], rest[2], normalize)
 }
 
-func runSet(rest []string) core.Outcome {
+func runSet(rest []string, normalize bool) core.Outcome {
 	if len(rest) < 3 {
 		return core.Outcome{
 			Command:  core.CommandSet,
@@ -163,7 +164,7 @@ func runSet(rest []string) core.Outcome {
 			},
 		}
 	}
-	return core.Set(rest[1], rest[2:])
+	return core.SetWith(rest[1], rest[2:], normalize)
 }
 
 func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string, code int, handled bool) {
@@ -175,6 +176,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（parse 一行 normalized；encode/decode 一行 output；join 一行 resolved；set 一行 href）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
+	fs.BoolVar(&opts.Normalize, "normalize", false, "parse/join/set：剥 http:80 与 https:443，scheme 小写；缺省关")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 

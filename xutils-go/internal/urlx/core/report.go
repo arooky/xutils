@@ -1,11 +1,11 @@
-// Package core 是 urlx 的核心层：URI 词法解析、百分号编解码、相对引用解析、query 覆盖与报告数据模型。
+// Package core 是 urlx 的核心层：URI 词法解析、百分号编解码、相对引用解析、query 覆盖、可选规范化与报告数据模型。
 //
 // 独立于 sizex 的 internal/core 与 dnsx/exitx 的 internal/*/core。禁止依赖 cli/output。
 package core
 
 const (
 	ToolName      = "urlx"
-	Version       = "0.5.0"
+	Version       = "0.6.0"
 	CommandName   = "urlx"
 	CommandEncode = "encode"
 	CommandDecode = "decode"

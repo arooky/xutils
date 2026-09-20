@@ -9,7 +9,7 @@ import (
 	"github.com/xutils/xutils-go/internal/urlx/output"
 )
 
-// TestExampleContract 覆盖 --help 六条示例（设计文档 §2.7 / conventions §6）。
+// TestExampleContract 覆盖 --help 七条示例（设计文档 §2.7 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_https_components", func(t *testing.T) {
 		out, errb, exit := runCLI("https://user@example.com:8443/api?a=1#result")
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.5.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.6.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -97,12 +97,26 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.5.0" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.6.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		r := parseResult(t, env)
 		if r.Host != "xn--fsqu00a.com" || r.Normalized != "https://xn--fsqu00a.com/" {
 			t.Fatalf("result=%+v", r)
+		}
+	})
+
+	t.Run("example7_normalize_strip_443", func(t *testing.T) {
+		out, errb, exit := runCLI("--normalize", "-q", "https://example.com:443/a")
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		want := "https://example.com/a"
+		if strings.TrimSpace(out) != want {
+			t.Fatalf("stdout=%q 期望 %q", out, want)
+		}
+		if strings.Contains(out, ":443") {
+			t.Fatalf("stdout 不应含 :443：%q", out)
 		}
 	})
 }

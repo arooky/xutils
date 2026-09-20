@@ -4,6 +4,11 @@ import "fmt"
 
 // Join 把相对引用接到 base（(*url.URL).ResolveReference）。任一方非法 URI 为 invalid_input。
 func Join(baseRaw, refRaw string) Outcome {
+	return JoinWith(baseRaw, refRaw, false)
+}
+
+// JoinWith 与 Join 相同，normalize 为真时对 resolved 套 §2.2.1。
+func JoinWith(baseRaw, refRaw string, normalize bool) Outcome {
 	out := Outcome{Command: CommandJoin}
 
 	baseURL, base, err := parseLiteral(baseRaw)
@@ -24,7 +29,7 @@ func Join(baseRaw, refRaw string) Outcome {
 	out.Join = &JoinReport{
 		Base:     base,
 		Ref:      ref,
-		Resolved: resolved.String(),
+		Resolved: serialize(resolved, normalize),
 	}
 	return out
 }
