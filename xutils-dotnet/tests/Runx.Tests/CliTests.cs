@@ -56,13 +56,14 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("runx 0.2.0\n", r.StdOut);
+        Assert.Equal("runx 0.3.0\n", r.StdOut);
     }
 
     [Theory]
     [InlineData("runx -- dotnet --version")]
     [InlineData("runx --json -- dotnet --version")]
     [InlineData("runx --tee -- dotnet --version")]
+    [InlineData("runx --env --json -- dotnet --version")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -107,13 +108,14 @@ public class CliTests
         JsonElement o = Envelope(r.StdOut);
         Assert.True(o.GetProperty("ok").GetBoolean());
         Assert.Equal("runx", o.GetProperty("tool").GetString());
-        Assert.Equal("0.2.0", o.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", o.GetProperty("version").GetString());
         Assert.Equal("runx", o.GetProperty("command").GetString());
         Assert.Equal(JsonValueKind.Null, o.GetProperty("error").ValueKind);
         JsonElement result = o.GetProperty("result");
         Assert.Equal(0, result.GetProperty("exit_code").GetInt32());
         Assert.True(result.GetProperty("stdout_bytes").GetInt64() > 0);
         Assert.False(result.GetProperty("dry_run").GetBoolean());
+        Assert.False(result.TryGetProperty("env", out _));
         Assert.Empty(r.StdErr);
     }
 
@@ -290,7 +292,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement o = Envelope(r.StdOut);
         Assert.True(o.GetProperty("ok").GetBoolean());
-        Assert.Equal("0.2.0", o.GetProperty("version").GetString());
+        Assert.Equal("0.3.0", o.GetProperty("version").GetString());
         Assert.True(o.GetProperty("result").GetProperty("stdout_bytes").GetInt64() > 0);
         Assert.False(o.GetProperty("result").TryGetProperty("tee", out _));
         Assert.False(string.IsNullOrWhiteSpace(r.StdErr));
@@ -315,5 +317,143 @@ public class CliTests
         {
             Directory.Delete(dir, recursive: true);
         }
+    }
+
+    private const string FixtureKeyA = "RUNX_ENV_FIXTURE_A";
+    private const string FixtureKeyZ = "RUNX_ENV_FIXTURE_Z";
+    private const string FixtureValue = "runx-env-fixture-value-not-a-secret";
+
+    private static CliResult RunWithEnvFixture(params string[] args)
+    {
+        lock (Gate)
+        {
+            string? oldA = Environment.GetEnvironmentVariable(FixtureKeyA);
+            string? oldZ = Environment.GetEnvironmentVariable(FixtureKeyZ);
+            TextWriter oldOut = Console.Out;
+            TextWriter oldErr = Console.Error;
+            using var outWriter = new StringWriter();
+            using var errWriter = new StringWriter();
+            try
+            {
+                Environment.SetEnvironmentVariable(FixtureKeyZ, FixtureValue);
+                Environment.SetEnvironmentVariable(FixtureKeyA, FixtureValue);
+                Console.SetOut(outWriter);
+                Console.SetError(errWriter);
+                int exit = Program.Main(args);
+                return new CliResult(
+                    exit,
+                    outWriter.ToString().ReplaceLineEndings("\n"),
+                    errWriter.ToString().ReplaceLineEndings("\n"));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(FixtureKeyA, oldA);
+                Environment.SetEnvironmentVariable(FixtureKeyZ, oldZ);
+                Console.SetOut(oldOut);
+                Console.SetError(oldErr);
+            }
+        }
+    }
+
+    private static bool HasPathLikeKey(JsonElement env)
+    {
+        foreach (JsonProperty property in env.EnumerateObject())
+        {
+            if (property.Name.Equals("PATH", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>示例即契约：runx --env --json -- dotnet --version</summary>
+    [Fact]
+    public void Example_RunxEnvJsonDotnetVersion_IncludesEnvObject()
+    {
+        CliResult r = Run("--env", "--json", "--", "dotnet", "--version");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement o = Envelope(r.StdOut);
+        Assert.True(o.GetProperty("ok").GetBoolean());
+        Assert.Equal("0.3.0", o.GetProperty("version").GetString());
+        JsonElement env = o.GetProperty("result").GetProperty("env");
+        Assert.Equal(JsonValueKind.Object, env.ValueKind);
+        Assert.True(HasPathLikeKey(env));
+    }
+
+    [Fact]
+    public void JsonWithoutEnv_OmitsEnvProperty()
+    {
+        CliResult r = RunWithCommand(Fixtures.Echo, "--json");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.False(result.TryGetProperty("env", out _));
+    }
+
+    [Fact]
+    public void EnvJson_IsObjectWithPathLikeKey_SortedOrdinal_IncludesFixture()
+    {
+        CliResult r = RunWithEnvFixture(["--env", "--json", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut).GetProperty("result").GetProperty("env");
+        Assert.Equal(JsonValueKind.Object, env.ValueKind);
+        Assert.True(HasPathLikeKey(env));
+        Assert.Equal(FixtureValue, env.GetProperty(FixtureKeyA).GetString());
+        Assert.Equal(FixtureValue, env.GetProperty(FixtureKeyZ).GetString());
+
+        var names = new List<string>();
+        foreach (JsonProperty property in env.EnumerateObject())
+        {
+            names.Add(property.Name);
+        }
+
+        Assert.Equal(names.OrderBy(n => n, StringComparer.Ordinal).ToList(), names);
+        Assert.True(names.IndexOf(FixtureKeyA) < names.IndexOf(FixtureKeyZ));
+    }
+
+    [Fact]
+    public void EnvHuman_DoesNotPrintValues()
+    {
+        CliResult r = RunWithEnvFixture(["--no-color", "--env", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.DoesNotContain(FixtureValue, r.StdOut);
+        Assert.DoesNotContain(FixtureKeyA, r.StdOut);
+        Assert.Contains("exit", r.StdOut);
+    }
+
+    [Fact]
+    public void EnvVerbose_PrintsKeyCountOnly()
+    {
+        CliResult r = RunWithEnvFixture(["-v", "--no-color", "--env", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Matches(@"env\s+\d+ keys", r.StdOut);
+        Assert.DoesNotContain(FixtureValue, r.StdOut);
+        Assert.Contains("command", r.StdOut);
+    }
+
+    [Fact]
+    public void EnvQuiet_StillPrintsChildExitCodeOnly()
+    {
+        CliResult r = RunWithEnvFixture(["-q", "--no-color", "--env", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("0\n", r.StdOut);
+        Assert.DoesNotContain(FixtureValue, r.StdOut);
+    }
+
+    [Fact]
+    public void DryRun_EnvJson_IncludesEnvWithoutSpawning()
+    {
+        string dir = Path.Combine(Path.GetTempPath(), "runx-dry-env-" + Guid.NewGuid().ToString("N"));
+        CliResult r = RunWithEnvFixture(
+            ["--json", "--env", "--dry-run", "--out", dir, "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.False(Directory.Exists(dir));
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.True(result.GetProperty("dry_run").GetBoolean());
+        JsonElement env = result.GetProperty("env");
+        Assert.Equal(JsonValueKind.Object, env.ValueKind);
+        Assert.True(HasPathLikeKey(env));
+        Assert.Equal(FixtureValue, env.GetProperty(FixtureKeyA).GetString());
     }
 }

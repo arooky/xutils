@@ -35,6 +35,7 @@ internal static class CommandRuntime
             TimeSpan? timeout = timeoutText is null ? null : DurationParser.Parse(timeoutText);
             string? outDir = parseResult.GetValue(tools.OutDir);
             bool tee = parseResult.GetValue(tools.Tee);
+            bool snapshotEnv = parseResult.GetValue(tools.Env);
             string? stdoutFile = null;
             string? stderrFile = null;
             bool persistOut = false;
@@ -46,7 +47,7 @@ internal static class CommandRuntime
                     ValidateOutPath(outDir);
                 }
 
-                return WriteCompleted(ctx, CommandRunner.DryRun(explicitCommand, outDir, timeout));
+                return WriteCompleted(ctx, CommandRunner.DryRun(explicitCommand, outDir, timeout, snapshotEnv));
             }
 
             if (outDir is not null)
@@ -80,7 +81,7 @@ internal static class CommandRuntime
             try
             {
                 RunReport report = await CommandRunner.ExecuteAsync(
-                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee);
+                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee, snapshotEnv);
                 return WriteCompleted(ctx, report);
             }
             finally

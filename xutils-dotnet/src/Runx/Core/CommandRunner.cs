@@ -35,6 +35,7 @@ internal static class CommandRunner
     /// <summary>
     /// 运行 argv[0] 及其参数。stdout/stderr 以原始字节写入 <paramref name="stdoutFile"/> / <paramref name="stderrFile"/>。
     /// <paramref name="tee"/> 为真时同时实时转发到 <see cref="Console.Error"/>（不加前缀，两路加锁）。
+    /// <paramref name="snapshotEnv"/> 为真时把当前进程环境块（子进程将继承）挂到报告。
     /// 超时或取消时终止整个进程树；<c>exit_code</c> 为 null。
     /// 拷贝任务不跟超时 token：进程被杀后管道 EOF，拷贝自然结束，避免截断字节计数。
     /// </summary>
@@ -45,11 +46,13 @@ internal static class CommandRunner
         string stderrFile,
         TimeSpan? timeout,
         CancellationToken ct,
-        bool tee = false)
+        bool tee = false,
+        bool snapshotEnv = false)
     {
         string fileName = argv[0];
         string[] args = argv.Length > 1 ? argv[1..] : [];
         string command = FormatCommand(fileName, args);
+        Dictionary<string, string>? env = snapshotEnv ? EnvironmentSnapshot.Capture() : null;
 
         var startInfo = new ProcessStartInfo(fileName)
         {
@@ -129,7 +132,10 @@ internal static class CommandRunner
                 timeoutMs,
                 TimedOut: !cancelled,
                 Cancelled: cancelled,
-                DryRun: false);
+                DryRun: false)
+            {
+                Env = env,
+            };
         }
 
         await DrainCopiesAsync(copyOut, copyErr);
@@ -148,7 +154,10 @@ internal static class CommandRunner
             timeoutMs,
             TimedOut: false,
             Cancelled: false,
-            DryRun: false);
+            DryRun: false)
+        {
+            Env = env,
+        };
     }
 
     private static Stream OpenCapture(string path, bool tee, object? liveLock)
@@ -175,7 +184,7 @@ internal static class CommandRunner
         }
     }
 
-    internal static RunReport DryRun(string[] argv, string? outDir, TimeSpan? timeout)
+    internal static RunReport DryRun(string[] argv, string? outDir, TimeSpan? timeout, bool snapshotEnv = false)
     {
         double? timeoutMs = timeout is TimeSpan t ? Math.Round(t.TotalMilliseconds, 3) : null;
         return new RunReport(
@@ -189,7 +198,10 @@ internal static class CommandRunner
             timeoutMs,
             TimedOut: false,
             Cancelled: false,
-            DryRun: true);
+            DryRun: true)
+        {
+            Env = snapshotEnv ? EnvironmentSnapshot.Capture() : null,
+        };
     }
 
     private static async Task DrainCopiesAsync(Task copyOut, Task copyErr)

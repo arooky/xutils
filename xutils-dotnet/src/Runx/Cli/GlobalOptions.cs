@@ -27,7 +27,7 @@ internal sealed record GlobalOptions(
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "详细模式：人类轨追加 command / out 路径",
+            Description = "详细模式：人类轨追加 command / out 路径；--env 时追加键数量",
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount

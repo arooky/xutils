@@ -98,4 +98,32 @@ public class CommandRunnerTests
             Directory.Delete(dir, recursive: true);
         }
     }
+
+    [Fact]
+    public async Task Execute_SnapshotEnv_IncludesPathLikeKey()
+    {
+        string dir = Directory.CreateTempSubdirectory("runx-env-").FullName;
+        try
+        {
+            RunReport report = await CommandRunner.ExecuteAsync(
+                Fixtures.Echo.Tokens(), dir, Path.Combine(dir, "stdout"), Path.Combine(dir, "stderr"),
+                timeout: null, CancellationToken.None, tee: false, snapshotEnv: true);
+            Assert.NotNull(report.Env);
+            Assert.Contains(report.Env.Keys, k => k.Equals("PATH", StringComparison.OrdinalIgnoreCase));
+            Assert.Equal(report.Env.Keys.OrderBy(k => k, StringComparer.Ordinal).ToList(), report.Env.Keys.ToList());
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void DryRun_SnapshotEnv_CapturesWithoutSpawn()
+    {
+        RunReport report = CommandRunner.DryRun(Fixtures.Echo.Tokens(), outDir: null, timeout: null, snapshotEnv: true);
+        Assert.True(report.DryRun);
+        Assert.NotNull(report.Env);
+        Assert.Contains(report.Env.Keys, k => k.Equals("PATH", StringComparison.OrdinalIgnoreCase));
+    }
 }

@@ -4,8 +4,8 @@ using System.CommandLine.Parsing;
 
 namespace Runx;
 
-/// <summary>工具选项（--timeout / --out / --tee）。</summary>
-internal sealed record ToolOptions(Option<string?> Timeout, Option<string?> OutDir, Option<bool> Tee);
+/// <summary>工具选项（--timeout / --out / --tee / --env）。</summary>
+internal sealed record ToolOptions(Option<string?> Timeout, Option<string?> OutDir, Option<bool> Tee, Option<bool> Env);
 
 /// <summary>
 /// runx 根命令装配（平坦设计，无子命令，conventions §1.1）：全局选项 + 工具选项 +
@@ -21,6 +21,7 @@ internal static class RootCommand
           runx -- dotnet --version
           runx --json -- dotnet --version
           runx --tee -- dotnet --version
+          runx --env --json -- dotnet --version
         """;
 
     /// <summary>
@@ -55,10 +56,15 @@ internal static class RootCommand
         {
             Description = "捕获计数的同时，把子进程 stdout/stderr 实时转发到 runx 的 stderr",
         };
+        var envOption = new Option<bool>("--env")
+        {
+            Description = "把子进程将继承的环境块快照进 result（人类轨默认不打印；-v 打键数量；--json 才出键值）",
+        };
         root.Options.Add(timeoutOption);
         root.Options.Add(outOption);
         root.Options.Add(teeOption);
-        ToolOptions attachedTools = new(timeoutOption, outOption, teeOption);
+        root.Options.Add(envOption);
+        ToolOptions attachedTools = new(timeoutOption, outOption, teeOption, envOption);
         tools = attachedTools;
 
         for (int i = root.Options.Count - 1; i >= 0; i--)

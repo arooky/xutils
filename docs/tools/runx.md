@@ -1,11 +1,12 @@
 # runx — 跑一条命令并报告退出码、耗时与输出体积
 
-> 状态：v0.2 已发布 · 技术栈：C#/.NET · 版本目标：0.2.0
+> 状态：v0.3 本版定稿 · 技术栈：C#/.NET · 版本目标：0.3.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+> 分期依据：v0.2 已发布（`--tee`）。v0.3 只做 **`--env`**：在仍 spawn `--` argv 的同时，把**子进程将继承的**进程环境块快照进同一 `RunReport`（键值字典，稳定按键 Ordinal）。缺省不加 `--env`，JSON `result` 形状与 v0.2 兼容（省略 `env`）。人类轨默认不打印整表；`-v` 打键数量；`--json` 才出 env。不要做成 driftx/envx（不写快照文件、不 diff、不 `--target user|machine`、不加载 `.env`）。禁止进程树、replay、pack zip、网络溯源。不改 timex / retryx / envx。
 
 ## 1. 一句话定位
 
-runx 运行用户给出的**一条**命令（`--` 后 argv），报告子进程退出码、墙钟耗时、stdout/stderr **字节数**；可选把捕获的输出落到 `--out` 目录；可选 `--tee` 在捕获的同时把子进程输出实时转发到 runx 的 stderr。**不是 timex**（timex 专注多轮计时统计），**不是完整飞行记录器**：不做 replay、不做 pack zip、不做进程树/网络溯源。子进程是 I/O。
+runx 运行用户给出的**一条**命令（`--` 后 argv），报告子进程退出码、墙钟耗时、stdout/stderr **字节数**；可选把捕获的输出落到 `--out` 目录；可选 `--tee` 在捕获的同时把子进程输出实时转发到 runx 的 stderr；可选 `--env` 把子进程将继承的环境块快照进同一结果。**不是 timex**（timex 专注多轮计时统计），**不是 envx / driftx**（不查询/列举环境、不写快照文件、不 diff），**不是完整飞行记录器**：不做 replay、不做 pack zip、不做进程树/网络溯源。子进程与环境块是 I/O。
 
 核心边界（防止功能膨胀）：
 
@@ -13,6 +14,7 @@ runx 运行用户给出的**一条**命令（`--` 后 argv），报告子进程�
 - 不重试（那是 retryx）。
 - 默认不经 shell；`--` 后第一个 token 即可执行文件名。
 - 子进程 stdout/stderr **始终捕获**以便计字节；人类轨 stdout **只放 runx 报告**，不混入子进程输出。要保留原始输出请用 `--out`；要看实时输出请用 `--tee`（转发到 runx stderr，不污染 stdout）。
+- `--env` 只快照**当前进程环境块**（子进程默认继承此块）；不写文件、不 diff、不改环境、不读 `.env`。
 
 ### 1.1 与 timex / retryx 的分界
 
@@ -20,12 +22,23 @@ runx 运行用户给出的**一条**命令（`--` 后 argv），报告子进程�
 |--|------|-------|--------|
 | 动作 | 跑一次并报告结果 | 给命令计时（可多轮） | 失败则按策略重试 |
 | 子进程非 0 | runx 退出 **1**（**不透传**真实码） | timex 仍 **0** | **透传**最后一次退出码 |
-| 输出 | 退出码 + 耗时 + 字节数；可选落盘；可选 `--tee` 到 stderr | 统计摘要；子进程继承 stdio | 进度在 stderr；命令输出透传 |
+| 输出 | 退出码 + 耗时 + 字节数；可选落盘；可选 `--tee` 到 stderr；可选 `--env` 快照 | 统计摘要；子进程继承 stdio | 进度在 stderr；命令输出透传 |
 | 非目标交叉 | 不做多轮统计 | 不做输出捕获/落盘 | 不做单次执行报告 |
 
-脚本里「这条命令这次跑得怎样、输出有多大」用 runx；「它平均要多久」用 timex；「失败了再试」用 retryx。**不改 timex / retryx。**
+脚本里「这条命令这次跑得怎样、输出有多大、继承了哪些环境变量」用 runx；「它平均要多久」用 timex；「失败了再试」用 retryx。**不改 timex / retryx。**
 
-### 1.2 入口形态
+### 1.2 与 envx / driftx 的分界
+
+| | runx `--env` | envx | driftx |
+|--|--------------|------|--------|
+| 动作 | 跑一条命令时顺带快照**将继承的**进程环境块 | 只读查询/列出指定目标环境块 | 本机环境快照文件与 diff |
+| 数据落点 | 同一 `RunReport`（仅 `--json` 出键值） | stdout 查询结果 | 快照文件 |
+| 目标选择 | 仅当前进程（继承块） | `--target process\|user\|machine` | 本机状态 |
+| 非目标 | 不写文件、不 diff、不加载 `.env` | 不 spawn 命令 | 不跑用户命令 |
+
+「先跑再看这次继承了什么」用 runx `--env`；「这个变量在 user/machine 上是什么 / 列出环境块」用 envx；「两份本机快照差在哪」用 driftx。**不改 envx / driftx。**
+
+### 1.3 入口形态
 
 只有一个核心动作——「运行一条命令并报告」，故 **平坦式**（无子命令，conventions §1.1）。被执行命令及其参数一律置于 `--` 之后（conventions §1.1：传递外部命令一律使用 `--`）。JSON `command` 字段恒等于工具名 `runx`。
 
@@ -41,11 +54,12 @@ runx [options] -- <command> [arguments...]
 
 | 阶段 | 能力 | 说明 |
 |------|------|------|
-| **v0.1（第一版）** | 单次 spawn、墙钟耗时、stdout/stderr 字节数、`--timeout`、`--out` 落盘、`--dry-run`、Ctrl+C 转发给子进程树、双轨输出 | 已发布 |
-| **v0.2（本版）** | `--tee`：捕获并计数（及可选 `--out`）的同时，把子进程 stdout/stderr 实时转发到 runx stderr | 已实现、合入 master 并以 `runx-v0.2.0` 打标签发布 |
-| v0.3+（仅记录不实现） | 环境快照、进程树/资源、replay / pack zip / 网络溯源 | 见 §6 |
+| v0.1（已发布） | 单次 spawn、墙钟耗时、stdout/stderr 字节数、`--timeout`、`--out` 落盘、`--dry-run`、Ctrl+C 转发给子进程树、双轨输出 | 已发布 `runx-v0.1.0` |
+| v0.2（已发布） | `--tee`：捕获并计数（及可选 `--out`）的同时，把子进程 stdout/stderr 实时转发到 runx stderr | 已发布 `runx-v0.2.0`（本版不覆盖） |
+| **v0.3（本版）** | `--env`：把子进程将继承的进程环境块快照进同一 result（键值字典，键 Ordinal 升序）；缺省不加则 JSON 形状与 v0.2 兼容 | 本文档定稿范围 |
+| v0.4+（仅记录不实现） | 进程树/资源、replay / pack zip / 网络溯源 | 见 §6 |
 
-v0.3+ 扩展**不得**把 runx 做成 timex，也不得做成完整飞行记录器。`--tee` **不是**多轮计时，也不是飞行记录回放。
+v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` 行为与 v0.2 相同（除 envelope `version` 升为 `0.3.0`）。`--json` 无 `--env` 时 **省略** `result.env`。后续扩展**不得**把 runx 做成 timex、envx、driftx 或完整飞行记录器。`--env` **不是**环境查询工具，也不是快照文件。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -53,10 +67,10 @@ v0.3+ 扩展**不得**把 runx 做成 timex，也不得做成完整飞行记录�
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `RunReport` |
 | `-q, --quiet` | 只输出结果本身：一行子进程退出码（十进制）。**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 详细模式：人类轨追加 `command` / `argv` 原文，以及 `--out` 路径（若有）；说明性提示写 stderr |
+| `-v, --verbose` | 详细模式：人类轨追加 `command` / `argv` 原文，以及 `--out` 路径（若有）；若同时 `--env`，再追加环境块**键数量**（不打印键名或值）。说明性提示写 stderr |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本 |
-| `--dry-run` | 不 spawn、不写 `--out`；报告将要执行的命令后退出 **0**（无 `--tee` 可转发的流） |
+| `--dry-run` | 不 spawn、不写 `--out`；报告将要执行的命令后退出 **0**（无 `--tee` 可转发的流）。与 `--env` 组合时仍快照将继承的环境块 |
 
 runx 会启动任意用户命令（子进程可改系统状态），且 `--out` 写文件系统，故提供 `--dry-run`。
 
@@ -67,8 +81,11 @@ runx 会启动任意用户命令（子进程可改系统状态），且 `--out` 
 | `--timeout <duration>` | 无 | 超时后终止**整个进程树**并返回 **124**。格式与 timex 相同：`500ms`、`5s`、`1.5s`、`1m`、`1m30s`（正数，多段相加） |
 | `--out <dir>` | 无 | 把捕获的子进程 stdout/stderr **原样字节**分别写入 `<dir>/stdout` 与 `<dir>/stderr`（无扩展名）。目录不存在则递归创建；已有文件则覆盖 |
 | `--tee` | 关 | 在仍捕获并计数（及可选 `--out`）的同时，把子进程 stdout/stderr **实时**转发到 **runx 的 stderr**。runx 报告仍独占 stdout。`--json` 时子进程流仍走 stderr，envelope 仍在 stdout。`--tee` 是流选项，**不**进入 JSON `result` |
+| `--env` | 关 | 把**子进程将继承的**当前进程环境块快照进同一 `RunReport`。人类轨默认不打印整表（避免刷屏与泄密）；`-v` 只打键数量；**只有 `--json` 才输出 `result.env` 键值字典**（键按 Ordinal 升序）。`--env` 可能含秘密，不要把 JSON 提交到日志；测试与 smoke **不断言具体密钥值** |
 
 `--timeout` 非法 → 退出码 **3**（`invalid_duration`）。`--out` 指向已存在的普通文件、或为空/空白 → 退出码 **3**（`invalid_out`）。创建目录或写入失败因权限 → 退出码 **5**。
+
+`--env` 不是查询单个变量、不是 `--target`、不是写 `.env`；未知附加词（如 `runx --env PATH -- cmd`）按未匹配 token 处理 → 用法错误 **2**。
 
 ### 2.2 参数与行为
 
@@ -88,8 +105,10 @@ stderr    0
 - `exit`：子进程退出码（dry-run / 超时 / 取消尚未得到正常退出码时打印 `-`）
 - `duration`：`Stopwatch` 墙钟毫秒，与 JSON `duration_ms` 同源，保留 3 位小数
 - `stdout` / `stderr`：捕获字节数（不是字符数；跨平台换行差异计入字节）
-- `-v`：追加 `command` 行（空格拼接并按需加引号）
-- `-q`：stdout 仅一行子进程退出码；无正常退出码时 stdout 为空（仍走对应失败退出码）
+- `-v`：追加 `command` 行（空格拼接并按需加引号）；若有 `--out` 再追加 `out` 行
+- `-v --env`：再追加 `env        <N> keys`（只打数量，不打键名或值）
+- 无 `-v` 的 `--env`：人类轨与 v0.2 相同，不打印环境表
+- `-q`：stdout 仅一行子进程退出码；无正常退出码时 stdout 为空（仍走对应失败退出码）。`-q --env` 仍不打印环境
 - 颜色只装饰标签，无色时信息不丢失
 - `--tee`：子进程 stdout 与 stderr **都**转发到 runx stderr，不加前缀；两路写入加锁，避免单次 Write 交错。人类可读进度/输出流走 stderr，runx 报告仍独占 stdout
 
@@ -98,9 +117,9 @@ stderr    0
 - 缺 `--` / `--` 后无命令 / 未知 flag → 退出码 **2**（解析期；`--json` 未进入命令动作时不保证 envelope）
 - `--timeout` 格式非法、非正 → `error.code="invalid_duration"`，退出码 **3**
 - `--out` 为空、或路径已存在且不是目录 → `error.code="invalid_out"`，退出码 **3**
-- 可执行文件找不到 → `error.code="command_not_found"`，退出码 **4**
+- 可执行文件找不到 → `error.code="command_not_found"`，退出码 **4**（`result` 为 null，无 `env`）
 - 无权启动进程或无权创建/写入 `--out` → `error.code="permission_denied"`，退出码 **5**
-- `--timeout` 到期、进程树被终止 → `error.code="timeout"`，退出码 **124**（报告仍含已捕获字节与耗时）
+- `--timeout` 到期、进程树被终止 → `error.code="timeout"`，退出码 **124**（报告仍含已捕获字节与耗时；若 `--env` 则仍带环境快照）
 - Ctrl+C：转发给子进程（终止整个进程树），`error.code="cancelled"`，退出码 **1**
 - 子进程正常结束且退出码为 0 → runx 退出 **0**（`ok=true`）
 - 子进程正常结束且退出码非 0 → runx 退出 **1**（`ok=false`，`error.code="nonzero_exit"`；**真实码只在 result.exit_code**）
@@ -111,9 +130,11 @@ Ctrl+C：runx 捕获 `CancelKeyPress`（`e.Cancel = true` 以免自身先退）�
 
 捕获策略：子进程 stdout/stderr 以**原始字节**写入临时文件（若给了 `--out` 则直接写入目标文件），按文件长度计字节；无 `--out` 时删除临时文件。默认不把子进程输出回放到终端（保证 runx stdout 只有报告；`--json` 不被污染）。`--tee` 是唯一的实时回放开关：捕获照旧，同时把到达的字节实时转发到 runx stderr（UTF-8 Decoder，小缓冲 Flush）。
 
+`--env` 快照：读取 `Environment.GetEnvironmentVariables()`（当前进程块，即 `ProcessStartInfo` 默认继承块；**不**读 user/machine 注册表）。在 spawn / `--dry-run` / 超时 / 取消的报告路径挂上同一字典；键按 **Ordinal** 升序；值为 null 时记为 `""`。环境块是 I/O，不是纯函数。
+
 ### 2.3 stdin 批处理
 
-截至 v0.2 **不做** stdin / JSONL 批处理。runx 不把 `-` 当成命令列表；子进程继承调用方 stdin。
+截至 v0.3 **不做** stdin / JSONL 批处理。runx 不把 `-` 当成命令列表；子进程继承调用方 stdin。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -131,7 +152,7 @@ runx -- dotnet --version
 
 ```bash
 runx --json -- dotnet --version
-# → stdout: 单个 JSON envelope；result.exit_code=0，result.stdout_bytes>0
+# → stdout: 单个 JSON envelope；result.exit_code=0，result.stdout_bytes>0；无 result.env
 # → 退出码: 0
 ```
 
@@ -142,6 +163,15 @@ runx --tee -- dotnet --version
 # → stderr: 子进程 stdout/stderr 实时输出（dotnet 版本字符串）
 # → stdout: 仍是 exit / duration / stdout / stderr 报告
 # → 退出码: 0（dotnet --version 成功时）
+```
+
+示例 4 — `--env` 快照继承环境块（仅 JSON 出键值）：
+
+```bash
+runx --env --json -- dotnet --version
+# → stdout: envelope；result.env 为对象且含 PATH 类键（Windows 上常见 Path）
+# → 退出码: 0（dotnet --version 成功时）
+# → 不要把输出提交到日志：env 可能含秘密
 ```
 
 超时 / 非 0 / `--out` 落盘用测试夹具覆盖，不写入 `--help`（`--help` 示例必须原样可运行）。
@@ -161,7 +191,7 @@ runx --tee -- dotnet --version
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | `--timeout` 到期，子进程树被终止 |
 
-v0.2 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 相同）。
+v0.3 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 / v0.2 相同）。`--env` 不新增退出码。
 
 **不透传**：子进程自己的退出码出现在结果数据里，不成为 runx 进程退出码（0/1 映射除外：子进程 0 → 0，子进程非 0 → 1）。
 
@@ -169,12 +199,12 @@ v0.2 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 相
 
 ### 4.1 Envelope
 
-成功示例：
+成功示例（无 `--env`，`result` 形状与 v0.2 兼容，省略 `env`）：
 
 ```json
 {
   "tool": "runx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -194,12 +224,41 @@ v0.2 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 相
 }
 ```
 
+`--json --env` 时在 `result` 增加 `env`（键按 Ordinal 升序；下例值为示意，**不是**契约断言）：
+
+```json
+{
+  "tool": "runx",
+  "version": "0.3.0",
+  "command": "runx",
+  "ok": true,
+  "result": {
+    "command": "dotnet --version",
+    "argv": ["dotnet", "--version"],
+    "exit_code": 0,
+    "duration_ms": 45.125,
+    "stdout_bytes": 14,
+    "stderr_bytes": 0,
+    "out_dir": null,
+    "timeout_ms": null,
+    "timed_out": false,
+    "cancelled": false,
+    "dry_run": false,
+    "env": {
+      "OS": "Windows_NT",
+      "Path": "..."
+    }
+  },
+  "error": null
+}
+```
+
 子进程非 0（操作已执行，结果为否；result 仍填充，对齐 retryx 在失败时保留报告）：
 
 ```json
 {
   "tool": "runx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "runx",
   "ok": false,
   "result": {
@@ -227,7 +286,7 @@ v0.2 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 相
 ```json
 {
   "tool": "runx",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "command": "runx",
   "ok": false,
   "result": null,
@@ -239,6 +298,8 @@ v0.2 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 相
 ```
 
 `--json --tee`：envelope 仍在 stdout（schema 不变，无 `tee` 字段）；子进程流在 stderr，不得污染 envelope。
+
+`--env` 可能含秘密：不要在日志、测试 golden、smoke 里断言具体密钥值；smoke 只断言 `env` 为对象且含 PATH 类键。
 
 ### 4.2 result schema
 
@@ -255,8 +316,9 @@ v0.2 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 相
 | `timed_out` | bool | 是否因 `--timeout` 被终止 |
 | `cancelled` | bool | 是否因 Ctrl+C 被终止 |
 | `dry_run` | bool | 是否 `--dry-run`（未真正 spawn） |
+| `env` | object? | 仅 `--env`：子进程将继承的环境块，键值均为 string，键 Ordinal 升序。未传 `--env` 时**省略**该字段（不是 `null`） |
 
-人类轨与机器轨来自同一 `RunReport`（conventions §3.1）。`--tee` 不进入此模型。
+人类轨与机器轨来自同一 `RunReport`（conventions §3.1）。`--tee` 不进入此模型。`--env` 进入模型，但人类轨默认不渲染键值。
 
 ### 4.3 错误码（error.code）
 
@@ -270,21 +332,26 @@ v0.2 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 相
 - `--out` 路径在 Windows 上同时接受 `/` 与 `\`
 - 捕获按**原始字节**，不按 UTF-8 转码后再计数；runx 自身的人类轨 / JSON 输出为 UTF-8
 - `--tee` 转发：捕获仍是原始字节；写入 runx stderr 时用 UTF-8 `Decoder` 流式解码并 Flush（约 4KiB 缓冲），以便实时可见且进程内 `Console.SetError` 测试可观测
+- `--env`：Windows 环境块键大小写不敏感，JSON 保留进程块里的**原始键名**（常见 `Path` 而非 `PATH`）；排序按 Ordinal 比较原始键名。Unix 常见 `PATH`
 - 墙钟计时用 `Stopwatch`，含进程创建开销
 - 子进程 stdin 继承；stdout/stderr 重定向
+- `--env` 可能含秘密，文档与测试不得把真实密钥写进仓库
 
 ## 6. 非目标
 
 - ❌ 不做多轮计时、预热、百分位、资源采集（那是 **timex**）
 - ❌ 不做失败重试与退避（那是 **retryx**）
+- ❌ 不做环境查询/列出/`--target user|machine`（那是 **envx**）；不改 envx
+- ❌ 不写快照文件、不 diff 两份环境（那是 **driftx**）
+- ❌ 不加载 `.env`、不 set/unset、不清理 env 再跑、不做环境隔离 / 沙箱
 - ❌ 不做 replay / 按记录重跑
 - ❌ 不做 pack zip / 红acted 打包
-- ❌ 不做进程树、文件触及、网络溯源（完整飞行记录器；v0.3+ 再议）
-- ❌ 不做环境隔离 / 沙箱 / 清理 env 再跑
+- ❌ 不做进程树、文件触及、网络溯源（完整飞行记录器；v0.4+ 再议）
 - ❌ 不做 shell 解析（不走 `cmd /c` 或 `sh -c` 包裹，除非用户把它们写在 `--` 之后）
 - ❌ 不做默认把子进程输出回放到 runx **stdout**（会破坏报告与 `--json`）；`--tee` 只转发到 **stderr**
-- ❌ 截至 v0.2 不做 stdin 命令批处理、不做 JSONL
-- ❌ 不改 timex / retryx 的行为或文档契约
+- ❌ 人类轨默认不打印环境整表（避免刷屏与泄密）
+- ❌ 截至 v0.3 不做 stdin 命令批处理、不做 JSONL
+- ❌ 不改 timex / retryx / envx 的行为或文档契约
 
 ## 7. 依赖评估
 
@@ -295,6 +362,7 @@ v0.2 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 相
 | System.CommandLine | CLI 参数解析 | 2.0.10 | 手写解析 | 全仓统一版本 | ✅ |
 | System.Diagnostics.Process | 子进程创建与管理 | BCL 内置 | — | .NET 标准库，跨平台 | ✅ |
 | System.Diagnostics.Stopwatch | 墙钟计时 | BCL 内置 | DateTime | 不受系统时钟调整影响 | ✅ |
+| System.Environment | 读取当前进程环境块 | BCL 内置 | ProcessStartInfo.Environment | 与默认继承块同源；不走 user/machine | ✅ |
 | System.Text.Json 源生成 | `--json` envelope | BCL 内置 | Newtonsoft | conventions §9.1 强制源生成 | ✅ |
 
 无需额外第三方包。测试阶段依赖（xUnit + coverlet）不入发布物。时长解析在本工具内实现（不抽共享库；尚未满足「三个工具同一原因一起变」）。
@@ -314,9 +382,9 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 
 - 项目位置：`xutils-dotnet/src/Runx/` + `tests/Runx.Tests/`
 - 分层（conventions §14）：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/` + `Core/` + `Output/` + `Docs/`；`namespace Runx;`；目录不映射命名空间
-- `DurationParser`、`RunReport` 格式化为纯函数；`CommandRunner` 是 I/O（文件系统 + 进程 + 时钟），测试必须真 spawn
-- 命令级覆盖人类轨与 `--json`；`--help` 三条示例各有对应测试
-- 必测：
+- `DurationParser`、`RunReport` 格式化为纯函数；`CommandRunner` 与 `EnvironmentSnapshot` 是 I/O（文件系统 + 进程 + 时钟 + 环境块），测试必须真 spawn / 真读环境
+- 命令级覆盖人类轨与 `--json`；`--help` 四条示例各有对应测试
+- 必测（保留 v0.1 / v0.2）：
   - Windows vs Unix 启动夹具（`cmd /c` vs `/bin/sh -c`）
   - `--out` 同时接受 `/` 与 `\`（Windows）
   - 捕获字节与落盘文件长度一致；换行计入字节（不把 CRLF 规范化后再计数）
@@ -326,4 +394,8 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
   - `--dry-run` 不 spawn、不创建 `--out`
   - `--json` stdout 可解析且不被子进程输出污染
   - `--tee`：stderr 含子进程输出，stdout 仍是报告；`--json --tee` envelope 可解析；`--tee --out` 落盘字节与计数一致；无 `--tee` 时 echo 用例 stderr 仍空
-- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--tee` 用例并更新版本断言、`README.md` runx 行 v0.2.0。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `runx-v*` 已覆盖，不改。不改 timex / retryx。
+  - 无 `--env` 的 `--json`：`result` **没有** `env` 属性
+  - `--env --json`：`env` 为对象；含 PATH 类键（`PATH` / `Path` 大小写不敏感）；键数组 Ordinal 有序；可用测试进程内自设夹具键做正确性，**不断言机器上的秘密值**
+  - 人类轨 `--env`：stdout 不含夹具值；`-v --env` 含键数量；`-q --env` 仍只退出码
+  - `--dry-run --env --json` 仍带 `env`（将继承、未 spawn）
+- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--env --json` 用例并更新版本断言、`README.md` runx 行 v0.3.0。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `runx-v*` 已覆盖，不改。不改 timex / retryx / envx。

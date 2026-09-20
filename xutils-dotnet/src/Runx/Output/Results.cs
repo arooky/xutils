@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Runx;
 
@@ -18,10 +19,16 @@ internal sealed record RunReport(
     bool Cancelled,
     bool DryRun)
 {
+    /// <summary>
+    /// 子进程将继承的环境块；未传 --env 时为 null，JSON 省略该字段（v0.2 形状兼容）。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, string>? Env { get; init; }
+
     /// <summary>-q 人类轨：仅一行子进程退出码；无正常退出码时为空。</summary>
     internal string ToQuietText() => ExitCode is int c ? c.ToString() + "\n" : "";
 
-    /// <summary>默认 / -v 人类轨摘要块（设计文档 §2.2）。</summary>
+    /// <summary>默认 / -v 人类轨摘要块（设计文档 §2.2）。永不打印环境值。</summary>
     internal string ToHumanBlock(bool color, bool verbose)
     {
         var sb = new StringBuilder();
@@ -31,6 +38,11 @@ internal sealed record RunReport(
             if (OutDir is not null)
             {
                 sb.Append($"{Label("out", color)} {OutDir}\n");
+            }
+
+            if (Env is not null)
+            {
+                sb.Append($"{Label("env", color)} {Env.Count} keys\n");
             }
         }
 

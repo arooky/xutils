@@ -1483,7 +1483,7 @@ if ($needRunx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Runx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.2.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.3.0' }
 
     Invoke-Case -Name 'dotnet --version 报告' -Exe $Runx -Expect 0 `
         -CliArgs @('--', 'dotnet', '--version') `
@@ -1493,15 +1493,31 @@ if ($needRunx) {
         -CliArgs @('--json', '--', 'dotnet', '--version') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.2.0' -and
+            $hasEnv = $null -ne $o.result.PSObject.Properties['env']
+            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.3.0' -and
                 $o.command -eq 'runx' -and $null -eq $o.error -and
-                $o.result.exit_code -eq 0 -and $o.result.stdout_bytes -gt 0
+                $o.result.exit_code -eq 0 -and $o.result.stdout_bytes -gt 0 -and
+                -not $hasEnv
         }
 
     Invoke-Case -Name '--tee 转发到 stderr' -Exe $Runx -Expect 0 `
         -CliArgs @('--tee', '--', 'dotnet', '--version') `
         -Validate { param($r)
             $r.StdOut -match 'exit' -and -not [string]::IsNullOrWhiteSpace($r.StdErr)
+        }
+
+    Invoke-Case -Name '--env --json 含 PATH 类键' -Exe $Runx -Expect 0 `
+        -CliArgs @('--env', '--json', '--', 'dotnet', '--version') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $envObj = $o.result.env
+            if ($null -eq $envObj) { return $false }
+            $names = @($envObj.PSObject.Properties.Name)
+            $hasPath = $false
+            foreach ($n in $names) {
+                if ([string]::Equals($n, 'PATH', [System.StringComparison]::OrdinalIgnoreCase)) { $hasPath = $true; break }
+            }
+            $o.ok -eq $true -and $o.version -eq '0.3.0' -and $names.Count -gt 0 -and $hasPath
         }
 
     Invoke-Case -Name '缺少 --（用法错误）' -Exe $Runx -Expect 2 `
