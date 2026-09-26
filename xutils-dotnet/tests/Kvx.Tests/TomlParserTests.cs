@@ -88,6 +88,45 @@ public class TomlParserTests
     }
 
     [Fact]
+    public void CrOnly_SameAsLf()
+    {
+        KvDocument cr = TomlParser.Parse("A = 1\rB = 2\r");
+        Assert.Equal(["A", "B"], cr.Keys);
+        Assert.Equal("2", cr.Find("B")!.Value);
+        Assert.Equal(2, cr.Find("B")!.Line);
+    }
+
+    [Fact]
+    public void KeysAreCaseSensitive_EmptyStringIsPresent()
+    {
+        KvDocument doc = TomlParser.Parse("Host = 1\nhost = 2\nempty = \"\"\n");
+        Assert.Equal(["Host", "host", "empty"], doc.Keys);
+        Assert.Equal("1", doc.Find("Host")!.Value);
+        Assert.Equal("2", doc.Find("host")!.Value);
+        Assert.Null(doc.Find("HOST"));
+        Assert.Equal("", doc.Find("empty")!.Value);
+    }
+
+    [Fact]
+    public void NegativeZero_AndExponent_KeepLiteral()
+    {
+        KvDocument doc = TomlParser.Parse("n = -0\nr = 1e+2\n");
+        Assert.Equal("-0", doc.Find("n")!.Value);
+        Assert.Equal("1e+2", doc.Find("r")!.Value);
+    }
+
+    [Fact]
+    public void RepeatTable_LastWins_KeepsFirstSeenOrder()
+    {
+        KvDocument doc = TomlParser.Parse("[a]\nx = 1\n[b]\nx = 2\n[a]\nx = 3\n");
+        Assert.Equal(["a.x", "b.x"], doc.Keys);
+        Assert.Equal("3", doc.Find("a.x")!.Value);
+        Assert.Equal("a", doc.Find("a.x")!.Section);
+        Assert.Equal(2, doc.Find("a.x")!.Occurrences);
+        Assert.Equal(1, doc.DuplicateCount);
+    }
+
+    [Fact]
     public void ChineseString_Preserved()
     {
         KvDocument doc = TomlParser.Parse("GREETING = \"你好\"\n");
@@ -119,11 +158,35 @@ public class TomlParserTests
     [InlineData("A = 01\n")]
     [InlineData("A = 1 # inline\n")]
     [InlineData("; not a comment\nA = 1\n")]
+    [InlineData("msg = \"\"\"hi\"\"\"\n")]
+    [InlineData("msg = '''hi'''\n")]
+    [InlineData("d = 1979-05-27T07:32:00Z\n")]
+    [InlineData("\"host\" = 1\n")]
+    [InlineData("export host = 1\n")]
+    [InlineData("a = inf\n")]
+    [InlineData("a = nan\n")]
+    [InlineData("a = +1.0\n")]
+    [InlineData("a = .5\n")]
+    [InlineData("a = 1.\n")]
+    [InlineData("! not a comment\nA = 1\n")]
     public void RejectedForms_ThrowInvalidLine(string text)
     {
         KvxException ex = Assert.Throws<KvxException>(() => TomlParser.Parse(text));
         Assert.Equal("invalid_line", ex.Code);
         Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
+    }
+
+    [Fact]
+    public void InvalidKeyAndTable_DoNotEchoRawText()
+    {
+        const string secret = "synthetic-secret";
+        KvxException key = Assert.Throws<KvxException>(() => TomlParser.Parse($"x {secret} = 1\n"));
+        Assert.Equal("invalid line 1: invalid key", key.Message);
+        Assert.DoesNotContain(secret, key.Message);
+
+        KvxException table = Assert.Throws<KvxException>(() => TomlParser.Parse($"[PASSWORD={secret}]\n"));
+        Assert.Equal("invalid line 1: invalid table", table.Message);
+        Assert.DoesNotContain(secret, table.Message);
     }
 
     [Theory]

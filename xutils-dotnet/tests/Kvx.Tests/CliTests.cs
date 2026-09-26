@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using System.Text.Json;
 using Kvx;
@@ -129,7 +132,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("kvx 0.3.0\n", r.StdOut);
+        Assert.Equal("kvx 0.3.1\n", r.StdOut);
     }
 
     [Theory]
@@ -292,7 +295,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("kvx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
         Assert.Equal("inspect", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -559,7 +562,7 @@ public class CliTests
         CliResult r = RunInCwd(tmp.Root, "--json", "get", "app.ini", "database.host");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
         Assert.Equal("database.host", env.GetProperty("result").GetProperty("key").GetString());
         Assert.Equal("database", env.GetProperty("result").GetProperty("section").GetString());
         Assert.Equal("localhost", env.GetProperty("result").GetProperty("value").GetString());
@@ -650,7 +653,7 @@ public class CliTests
         CliResult json = Run("--json", "--format", "toml", "inspect", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("localhost", FindEntry(result, "database.host").GetProperty("value").GetString());
         Assert.Equal("1433", FindEntry(result, "database.port").GetProperty("value").GetString());
@@ -689,6 +692,664 @@ public class CliTests
 
         CliResult yamlRoot = Run("--no-color", "--format", "yaml", "inspect", path);
         Assert.Equal(ExitCodes.Usage, yamlRoot.Exit);
+    }
+
+    /// <summary>扩展名不是方言。.toml 不加 --format 仍走 env/INI（冒号、! 注释、不展开 \n）。</summary>
+    [Fact]
+    public void TomlExtension_WithoutFormat_StaysEnvDialect()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.toml", "! note\nA:1\nB=\"hi\\n\"\n");
+        CliResult json = Run("--json", "inspect", path);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        JsonElement result = Envelope(json.StdOut).GetProperty("result");
+        Assert.Equal("1", FindEntry(result, "A").GetProperty("value").GetString());
+        Assert.Equal("hi\\n", FindEntry(result, "B").GetProperty("value").GetString());
+
+        CliResult toml = Run("--json", "--format", "toml", "inspect", path);
+        Assert.Equal(ExitCodes.InvalidInput, toml.Exit);
+        Assert.Equal("invalid_line", Envelope(toml.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, Envelope(toml.StdOut).GetProperty("result").ValueKind);
+    }
+
+    /// <summary>显式 --format toml 不看扩展名：.env 里的数组被拒绝，而不是当成 env 值。</summary>
+    [Fact]
+    public void ExplicitToml_OnEnvExtension_RejectsArray()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.env", "nums = [1, 2]\n");
+        CliResult env = Run("--json", "inspect", path);
+        Assert.Equal(ExitCodes.Ok, env.Exit);
+        Assert.Equal("[1, 2]", FindEntry(Envelope(env.StdOut).GetProperty("result"), "nums").GetProperty("value").GetString());
+
+        CliResult toml = Run("--json", "inspect", "--format", "toml", path);
+        Assert.Equal(ExitCodes.InvalidInput, toml.Exit);
+        Assert.Equal("invalid_line", Envelope(toml.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Theory]
+    [InlineData("nums = [1, 2]\n")]
+    [InlineData("obj = { a = 1 }\n")]
+    [InlineData("msg = \"\"\"hi\"\"\"\n")]
+    [InlineData("msg = '''hi'''\n")]
+    public void TomlRejectedScalars_Exit3_DoNotPartiallyParse(string body)
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.toml", "host = \"localhost\"\n" + body);
+        CliResult json = Run("--json", "--format", "toml", "inspect", path);
+        Assert.Equal(ExitCodes.InvalidInput, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_line", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        Assert.Contains("line 2", env.GetProperty("error").GetProperty("message").GetString());
+
+        CliResult human = Run("--no-color", "--format", "toml", "inspect", path);
+        Assert.Equal(ExitCodes.InvalidInput, human.Exit);
+        Assert.Equal("", human.StdOut);
+        Assert.Contains("invalid line 2", human.StdErr);
+        Assert.DoesNotContain("localhost", human.StdOut);
+    }
+
+    [Theory]
+    [InlineData("TOML")]
+    [InlineData("Toml")]
+    public void FormatToml_MustBeLowercase(string format)
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.toml", "A = 1\n");
+        CliResult r = Run("--format", format, "inspect", path);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Equal("", r.StdOut);
+    }
+
+    [Fact]
+    public void KeysStayCaseSensitive_OnWindowsToo()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.env", "Host=1\nhost=2\nHost=3\n");
+        CliResult inspect = Run("--json", "inspect", path);
+        Assert.Equal(ExitCodes.Ok, inspect.Exit);
+        JsonElement result = Envelope(inspect.StdOut).GetProperty("result");
+        Assert.Equal("Host", result.GetProperty("keys")[0].GetString());
+        Assert.Equal("host", result.GetProperty("keys")[1].GetString());
+        Assert.Equal("3", FindEntry(result, "Host").GetProperty("value").GetString());
+        Assert.Equal(2, FindEntry(result, "Host").GetProperty("occurrences").GetInt32());
+
+        CliResult upper = Run("--json", "get", path, "HOST");
+        Assert.Equal(ExitCodes.ResultNo, upper.Exit);
+        Assert.False(Envelope(upper.StdOut).GetProperty("result").GetProperty("exists").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, Envelope(upper.StdOut).GetProperty("result").GetProperty("value").ValueKind);
+
+        CliResult exact = Run("-q", "get", path, "host");
+        Assert.Equal(ExitCodes.Ok, exact.Exit);
+        Assert.Equal("2\n", exact.StdOut);
+
+        string other = tmp.Write("other.env", "host=1\n");
+        CliResult diff = Run("--json", "diff", path, other);
+        Assert.Equal(ExitCodes.ResultNo, diff.Exit);
+        JsonElement compared = Envelope(diff.StdOut).GetProperty("result");
+        Assert.Equal("Host", compared.GetProperty("only_left")[0].GetString());
+        Assert.Equal("host", compared.GetProperty("different")[0].GetProperty("key").GetString());
+    }
+
+    [Fact]
+    public void SectionNamesStayCaseSensitive()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.ini", "[Database]\nhost=localhost\n");
+        CliResult hit = Run("--json", "get", path, "Database.host");
+        Assert.Equal(ExitCodes.Ok, hit.Exit);
+        Assert.Equal("localhost", Envelope(hit.StdOut).GetProperty("result").GetProperty("value").GetString());
+
+        CliResult miss = Run("--json", "get", path, "database.host");
+        Assert.Equal(ExitCodes.ResultNo, miss.Exit);
+        Assert.False(Envelope(miss.StdOut).GetProperty("result").GetProperty("exists").GetBoolean());
+    }
+
+    [Fact]
+    public void EmptyValue_DiffersFromMissingKey()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.env", "EMPTY=\nQUOTED=\"\"\n");
+        CliResult present = Run("--json", "get", path, "EMPTY");
+        Assert.Equal(ExitCodes.Ok, present.Exit);
+        JsonElement hit = Envelope(present.StdOut).GetProperty("result");
+        Assert.True(hit.GetProperty("exists").GetBoolean());
+        Assert.Equal("", hit.GetProperty("value").GetString());
+
+        CliResult quiet = Run("-q", "get", path, "QUOTED");
+        Assert.Equal(ExitCodes.Ok, quiet.Exit);
+        Assert.Equal("\n", quiet.StdOut);
+
+        CliResult missing = Run("--json", "-q", "get", path, "MISSING");
+        Assert.Equal(ExitCodes.ResultNo, missing.Exit);
+        Assert.Equal(JsonValueKind.Null, Envelope(missing.StdOut).GetProperty("result").GetProperty("value").ValueKind);
+
+        CliResult quietMiss = Run("-q", "get", path, "MISSING");
+        Assert.Equal(ExitCodes.ResultNo, quietMiss.Exit);
+        Assert.Equal("", quietMiss.StdOut);
+
+        CliResult human = Run("--no-color", "get", path, "MISSING");
+        Assert.Contains("exists   false", human.StdOut);
+        Assert.DoesNotContain("value", human.StdOut);
+    }
+
+    [Fact]
+    public void TomlEmptyString_DiffersFromMissingKey()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.toml", "name = \"\"\n");
+        CliResult present = Run("--json", "--format", "toml", "get", path, "name");
+        Assert.Equal(ExitCodes.Ok, present.Exit);
+        Assert.Equal("", Envelope(present.StdOut).GetProperty("result").GetProperty("value").GetString());
+
+        CliResult missing = Run("-q", "--format", "toml", "get", path, "other");
+        Assert.Equal(ExitCodes.ResultNo, missing.Exit);
+        Assert.Equal("", missing.StdOut);
+    }
+
+    [Fact]
+    public void TomlSectionFlag_RejectsDottedName_IniAllowsIt()
+    {
+        using var tmp = new TempDir();
+        string ini = tmp.Write("app.ini", "[a.b]\nhost=localhost\n");
+        CliResult iniHit = Run("--json", "get", "--section", "a.b", ini, "host");
+        Assert.Equal(ExitCodes.Ok, iniHit.Exit);
+        Assert.Equal("a.b.host", Envelope(iniHit.StdOut).GetProperty("result").GetProperty("key").GetString());
+        Assert.Equal("localhost", Envelope(iniHit.StdOut).GetProperty("result").GetProperty("value").GetString());
+
+        string toml = tmp.Write("app.toml", "[database]\nhost = \"localhost\"\n");
+        CliResult bad = Run("--json", "get", "--format", "toml", "--section", "a.b", toml, "host");
+        Assert.Equal(ExitCodes.InvalidInput, bad.Exit);
+        Assert.Equal("invalid_section", Envelope(bad.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, Envelope(bad.StdOut).GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void Stdin_IsOneWholeDocument()
+    {
+        const string doc = "[database]\nhost=localhost\n\n# comment\nport=1433\n";
+        CliResult inspect = RunWithStdin(doc, "-q", "inspect", "-");
+        Assert.Equal(ExitCodes.Ok, inspect.Exit);
+        Assert.Equal("database.host\ndatabase.port\n", inspect.StdOut);
+
+        CliResult get = RunWithStdin(doc, "-q", "get", "-", "database.port");
+        Assert.Equal(ExitCodes.Ok, get.Exit);
+        Assert.Equal("1433\n", get.StdOut);
+
+        CliResult toml = RunWithStdin("[database]\nhost = \"localhost\"\n", "--json", "--format", "toml", "get", "-", "database.host");
+        Assert.Equal(ExitCodes.Ok, toml.Exit);
+        JsonElement result = Envelope(toml.StdOut).GetProperty("result");
+        Assert.Equal("-", result.GetProperty("source").GetString());
+        Assert.Equal("localhost", result.GetProperty("value").GetString());
+        Assert.Equal("database", result.GetProperty("section").GetString());
+    }
+
+    [Theory]
+    [InlineData("-", "right.env")]
+    [InlineData("left.env", "-")]
+    public void Diff_RejectsStdinOnEitherSide(string left, string right)
+    {
+        using var tmp = new TempDir();
+        tmp.Write("left.env", "A=1\n");
+        tmp.Write("right.env", "A=1\n");
+        CliResult human = RunInCwd(tmp.Root, "--no-color", "diff", left, right);
+        Assert.Equal(ExitCodes.InvalidInput, human.Exit);
+        Assert.Equal("", human.StdOut);
+        Assert.Contains("stdin", human.StdErr);
+
+        CliResult json = RunInCwd(tmp.Root, "--json", "diff", left, right);
+        Assert.Equal(ExitCodes.InvalidInput, json.Exit);
+        Assert.Equal("invalid_path", Envelope(json.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, Envelope(json.StdOut).GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void Quiet_BeatsVerboseAndReveal()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.env", "PASSWORD=s3cret\nNAME=localhost\n");
+        CliResult inspect = Run("-q", "-v", "--reveal", "inspect", path);
+        Assert.Equal(ExitCodes.Ok, inspect.Exit);
+        Assert.Equal("PASSWORD\nNAME\n", inspect.StdOut);
+        Assert.DoesNotContain("s3cret", inspect.StdOut);
+        Assert.DoesNotContain("localhost", inspect.StdOut);
+
+        string right = tmp.Write("other.env", "PASSWORD=other\nNAME=remote\n");
+        CliResult diff = Run("-q", "-v", "--reveal", "diff", path, right);
+        Assert.Equal(ExitCodes.ResultNo, diff.Exit);
+        Assert.Equal("~PASSWORD\n~NAME\n", diff.StdOut);
+        Assert.DoesNotContain("s3cret", diff.StdOut);
+        Assert.DoesNotContain("→", diff.StdOut);
+    }
+
+    [Fact]
+    public void DiffVerboseAndReveal_ProjectOnlyDifferentValues()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.env", "PASSWORD=super-secret-value\nNAME=abcdefghijklmnopqrstuvwxyz0123\nONLY_LEFT=1\nSAME=1\n");
+        string right = tmp.Write("right.env", "PASSWORD=other-secret-value\nNAME=zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\nONLY_RIGHT=1\nSAME=1\n");
+
+        CliResult plain = Run("--no-color", "diff", left, right);
+        Assert.Equal(ExitCodes.ResultNo, plain.Exit);
+        Assert.Contains("ONLY_LEFT", plain.StdOut);
+        Assert.Contains("PASSWORD", plain.StdOut);
+        Assert.DoesNotContain("super-secret-value", plain.StdOut);
+        Assert.DoesNotContain("abcdefghijklmnopqrstuvwxyz0123", plain.StdOut);
+        Assert.DoesNotContain("→", plain.StdOut);
+
+        CliResult verbose = Run("--no-color", "-v", "diff", left, right);
+        Assert.Contains("********", verbose.StdOut);
+        Assert.Contains("abcdefghijklmnopqrstuvwx…", verbose.StdOut);
+        Assert.DoesNotContain("super-secret-value", verbose.StdOut);
+        Assert.DoesNotContain("abcdefghijklmnopqrstuvwxyz0123", verbose.StdOut);
+        Assert.Contains("ONLY_LEFT", verbose.StdOut);
+        Assert.DoesNotContain("ONLY_LEFT  ", verbose.StdOut);
+
+        CliResult reveal = Run("--no-color", "--reveal", "diff", left, right);
+        Assert.Contains("super-secret-value", reveal.StdOut);
+        Assert.Contains("other-secret-value", reveal.StdOut);
+        Assert.Contains("abcdefghijklmnopqrstuvwxyz0123", reveal.StdOut);
+
+        CliResult json = Run("--json", "diff", left, right);
+        JsonElement different = Envelope(json.StdOut).GetProperty("result").GetProperty("different");
+        Assert.Equal("super-secret-value", different[0].GetProperty("left").GetString());
+        Assert.Equal("other-secret-value", different[0].GetProperty("right").GetString());
+    }
+
+    [Fact]
+    public void Get_PrintsRequestedSecret_JsonIsRaw()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.env", "PASSWORD=s3cret\n");
+        CliResult human = Run("--no-color", "-v", "get", path, "PASSWORD");
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Contains("s3cret", human.StdOut);
+        Assert.DoesNotContain("********", human.StdOut);
+
+        CliResult json = Run("--json", "-q", "get", path, "PASSWORD");
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        Assert.Equal("s3cret", Envelope(json.StdOut).GetProperty("result").GetProperty("value").GetString());
+        Assert.DoesNotContain("********", json.StdOut);
+    }
+
+    [Fact]
+    public void InspectVerbose_TruncatesLongValue()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.env", "NAME=abcdefghijklmnopqrstuvwxyz0123\n");
+        CliResult r = Run("--no-color", "-v", "inspect", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("abcdefghijklmnopqrstuvwx…", r.StdOut);
+        Assert.DoesNotContain("abcdefghijklmnopqrstuvwxyz0123", r.StdOut);
+    }
+
+    [Fact]
+    public void EmptyAndWhitespacePath_Exit3()
+    {
+        CliResult empty = Run("--json", "inspect", "");
+        Assert.Equal(ExitCodes.InvalidInput, empty.Exit);
+        Assert.Equal("invalid_path", Envelope(empty.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, Envelope(empty.StdOut).GetProperty("result").ValueKind);
+
+        CliResult blank = Run("--json", "get", "   ", "KEY");
+        Assert.Equal(ExitCodes.InvalidInput, blank.Exit);
+        Assert.Equal("invalid_path", Envelope(blank.StdOut).GetProperty("error").GetProperty("code").GetString());
+
+        CliResult emptyKey = Run("--json", "get", "app.env", "");
+        Assert.Equal(ExitCodes.InvalidInput, emptyKey.Exit);
+        Assert.Equal("invalid_key", Envelope(emptyKey.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void MissingFileArgument_AndUnknownSubcommand_Exit2()
+    {
+        CliResult missing = Run("inspect");
+        Assert.Equal(ExitCodes.Usage, missing.Exit);
+
+        CliResult extra = Run("inspect", "a.env", "b.env");
+        Assert.Equal(ExitCodes.Usage, extra.Exit);
+
+        CliResult unknown = Run("set");
+        Assert.Equal(ExitCodes.Usage, unknown.Exit);
+
+        CliResult format = Run("inspect", "--format");
+        Assert.Equal(ExitCodes.Usage, format.Exit);
+    }
+
+    /// <summary>
+    /// 非法键、节名、表名的诊断只有行号和原因。期望文本是手写字面量，秘密只用于断言它没有出现。
+    /// </summary>
+    [Fact]
+    public void InvalidNames_DoNotEchoRawText_FileAndStdin()
+    {
+        const string secret = "synthetic-secret";
+        const string sectionDoc = "[PASSWORD=synthetic-secret]\n";
+        const string keyDoc = "x synthetic-secret=1\n";
+
+        using var tmp = new TempDir();
+        string ini = tmp.Write("bad.ini", sectionDoc);
+        string iniKey = tmp.Write("bad-key.env", keyDoc);
+        string toml = tmp.Write("bad.toml", sectionDoc);
+        string tomlKey = tmp.Write("bad-key.toml", "x synthetic-secret = 1\n");
+
+        AssertDiagnosticHidesSecret(Run("--no-color", "inspect", ini), secret, "invalid line 1: invalid section", json: false);
+        AssertDiagnosticHidesSecret(Run("--json", "inspect", ini), secret, "invalid line 1: invalid section", json: true);
+        AssertDiagnosticHidesSecret(RunWithStdin(sectionDoc, "--no-color", "inspect", "-"), secret, "invalid line 1: invalid section", json: false);
+        AssertDiagnosticHidesSecret(RunWithStdin(sectionDoc, "--json", "inspect", "-"), secret, "invalid line 1: invalid section", json: true);
+        AssertDiagnosticHidesSecret(RunWithStdin(sectionDoc, "--json", "--format", "toml", "inspect", "-"), secret, "invalid line 1: invalid table", json: true);
+        AssertDiagnosticHidesSecret(Run("--no-color", "--format", "toml", "inspect", toml), secret, "invalid line 1: invalid table", json: false);
+        AssertDiagnosticHidesSecret(Run("--json", "--format", "toml", "inspect", toml), secret, "invalid line 1: invalid table", json: true);
+        AssertDiagnosticHidesSecret(Run("--json", "inspect", iniKey), secret, "invalid line 1: invalid key", json: true);
+        AssertDiagnosticHidesSecret(Run("--json", "--format", "toml", "inspect", tomlKey), secret, "invalid line 1: invalid key", json: true);
+        AssertDiagnosticHidesSecret(RunWithStdin(keyDoc, "--no-color", "inspect", "-"), secret, "invalid line 1: invalid key", json: false);
+
+        CliResult sectionFlag = Run("--json", "get", "--section", "PASSWORD=synthetic-secret", ini, "host");
+        Assert.Equal(ExitCodes.InvalidInput, sectionFlag.Exit);
+        Assert.Equal("invalid_section", Envelope(sectionFlag.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("invalid section", Envelope(sectionFlag.StdOut).GetProperty("error").GetProperty("message").GetString());
+        Assert.DoesNotContain(secret, sectionFlag.StdOut);
+        Assert.DoesNotContain(secret, sectionFlag.StdErr);
+    }
+
+    private static void AssertDiagnosticHidesSecret(CliResult result, string secret, string reason, bool json)
+    {
+        Assert.Equal(ExitCodes.InvalidInput, result.Exit);
+        Assert.DoesNotContain(secret, result.StdOut);
+        Assert.DoesNotContain(secret, result.StdErr);
+        if (json)
+        {
+            Assert.Equal("", result.StdErr);
+            JsonElement env = Envelope(result.StdOut);
+            Assert.False(env.GetProperty("ok").GetBoolean());
+            Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+            Assert.Equal("invalid_line", env.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(reason, env.GetProperty("error").GetProperty("message").GetString());
+            return;
+        }
+
+        Assert.Equal("", result.StdOut);
+        Assert.Equal("kvx: " + reason + "\n", result.StdErr);
+    }
+
+    [Fact]
+    public void InvalidLine_DoesNotEmitEarlierKeys()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("bad.env", "A=1\nNOSEP\nB=2\n");
+        CliResult human = Run("--no-color", "inspect", path);
+        Assert.Equal(ExitCodes.InvalidInput, human.Exit);
+        Assert.Equal("", human.StdOut);
+        Assert.Contains("invalid line 2", human.StdErr);
+        Assert.DoesNotContain("\nA\n", "\n" + human.StdOut);
+    }
+
+    [Fact]
+    public void CommentsOnly_AndEmptyFile_Exit0()
+    {
+        using var tmp = new TempDir();
+        string empty = tmp.Write("empty.env", "");
+        CliResult none = Run("--no-color", "inspect", empty);
+        Assert.Equal(ExitCodes.Ok, none.Exit);
+        Assert.Contains("count        0", none.StdOut);
+
+        string comments = tmp.Write("notes.env", "# only\n\n! skip\n");
+        CliResult quiet = Run("-q", "inspect", comments);
+        Assert.Equal(ExitCodes.Ok, quiet.Exit);
+        Assert.Equal("", quiet.StdOut);
+    }
+
+    [Fact]
+    public void BomAndCrlf_Together()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.env", "A=1\nB=你好\n", crlf: true, bom: true);
+        CliResult r = Run("--json", "inspect", path);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("你好", FindEntry(Envelope(r.StdOut).GetProperty("result"), "B").GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void DuplicateQualifiedNames_KeepFirstSeenOrder()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.ini", "[b]\nx=1\n[a]\nx=1\n[b]\nx=9\n");
+        CliResult inspect = Run("--json", "inspect", left);
+        JsonElement keys = Envelope(inspect.StdOut).GetProperty("result").GetProperty("keys");
+        Assert.Equal("b.x", keys[0].GetString());
+        Assert.Equal("a.x", keys[1].GetString());
+        Assert.Equal("9", FindEntry(Envelope(inspect.StdOut).GetProperty("result"), "b.x").GetProperty("value").GetString());
+
+        string right = tmp.Write("right.ini", "[a]\nx=1\n");
+        CliResult diff = Run("-q", "diff", left, right);
+        Assert.Equal(ExitCodes.ResultNo, diff.Exit);
+        Assert.Equal("-b.x\n", diff.StdOut);
+    }
+
+    /// <summary>
+    /// '|' 在 Windows 上是非法路径字符，必须是 invalid_path（3），不能记成权限或不存在。
+    /// Unix 上它是普通文件名，应能读到键。
+    /// </summary>
+    [Fact]
+    public void PipeCharacterInName_FollowsCurrentPlatform()
+    {
+        using var tmp = new TempDir();
+        const string name = "kvx-pipe|name.env";
+        if (OperatingSystem.IsWindows())
+        {
+            string path = tmp.Root + Path.DirectorySeparatorChar + name;
+            CliResult r = Run("--json", "inspect", path);
+            Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+            Assert.Equal("invalid_path", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, Envelope(r.StdOut).GetProperty("result").ValueKind);
+            return;
+        }
+
+        string unixPath = tmp.Write(name, "A=1\n");
+        CliResult ok = Run("-q", "inspect", unixPath);
+        Assert.Equal(ExitCodes.Ok, ok.Exit);
+        Assert.Equal("A\n", ok.StdOut);
+    }
+
+    [Fact]
+    public void PermissionDenied_Exit5_WhenReadIsBlocked()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("secret.env", "SECRET=1\n");
+        Assert.True(TryDenyRead(path), "当前进程无法构造不可读文件，权限场景未实跑");
+        try
+        {
+            CliResult human = Run("--no-color", "inspect", path);
+            Assert.Equal(ExitCodes.PermissionDenied, human.Exit);
+            Assert.Equal("", human.StdOut);
+            Assert.Contains("permission denied", human.StdErr);
+            Assert.DoesNotContain("SECRET", human.StdOut);
+
+            CliResult json = Run("--json", "get", path, "SECRET");
+            Assert.Equal(ExitCodes.PermissionDenied, json.Exit);
+            JsonElement env = Envelope(json.StdOut);
+            Assert.Equal("permission_denied", env.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        }
+        finally
+        {
+            RestoreRead(path);
+        }
+    }
+
+    [Fact]
+    public void StdinPipe_InvalidUtf8_BomAndChinese()
+    {
+        CliResult bad = RunPipe([0x41, 0x3D, 0xFF, 0x0A], "--json", "inspect", "-");
+        Assert.Equal(ExitCodes.InvalidInput, bad.Exit);
+        JsonElement env = Envelope(bad.StdOut);
+        Assert.Equal("invalid_encoding", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        Assert.Equal("", bad.StdErr);
+
+        CliResult bom = RunPipe([0xEF, 0xBB, 0xBF, (byte)'A', (byte)'=', (byte)'1', (byte)'\n'], "-q", "inspect", "-");
+        Assert.Equal(ExitCodes.Ok, bom.Exit);
+        Assert.Equal("A\n", bom.StdOut);
+
+        byte[] chinese = Encoding.UTF8.GetBytes("GREETING=你好\n");
+        CliResult text = RunPipe(chinese, "--json", "get", "-", "GREETING");
+        Assert.Equal(ExitCodes.Ok, text.Exit);
+        Assert.Equal("你好", Envelope(text.StdOut).GetProperty("result").GetProperty("value").GetString());
+    }
+
+    /// <summary>管道上的 JSON 必须是 UTF-8 字节，不能随 Windows 控制台代码页变成 GBK。</summary>
+    [Fact]
+    public void RedirectedStdout_JsonAndHelp_AreUtf8()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.Write("app.env", "GREETING=你好\n");
+        byte[] json = RunPipeRaw("--json", "get", path, "GREETING");
+        Assert.True(ContainsBytes(json, [0xE4, 0xBD, 0xA0, 0xE5, 0xA5, 0xBD]));
+        Assert.False(ContainsBytes(json, [0xC4, 0xE3, 0xBA, 0xC3]));
+
+        byte[] help = RunPipeRaw("--help");
+        Assert.True(ContainsBytes(help, [0xE7, 0xA4, 0xBA, 0xE4, 0xBE, 0x8B]));
+    }
+
+    private static bool ContainsBytes(byte[] haystack, byte[] needle)
+    {
+        if (needle.Length == 0 || haystack.Length < needle.Length)
+        {
+            return false;
+        }
+
+        for (int i = 0; i <= haystack.Length - needle.Length; i++)
+        {
+            bool match = true;
+            for (int j = 0; j < needle.Length; j++)
+            {
+                if (haystack[i + j] != needle[j])
+                {
+                    match = false;
+                    break;
+                }
+            }
+
+            if (match)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static byte[] RunPipeRaw(params string[] args)
+    {
+        (byte[] stdout, _, int _) = StartPipe(null, args);
+        return stdout;
+    }
+
+    private static CliResult RunPipe(byte[] stdin, params string[] args)
+    {
+        (byte[] stdout, byte[] stderr, int exit) = StartPipe(stdin, args);
+        return new CliResult(
+            exit,
+            Encoding.UTF8.GetString(stdout).ReplaceLineEndings("\n"),
+            Encoding.UTF8.GetString(stderr).ReplaceLineEndings("\n"));
+    }
+
+    private static (byte[] Stdout, byte[] Stderr, int Exit) StartPipe(byte[]? stdin, string[] args)
+    {
+        string exe = KvxExe();
+        var start = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (string arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 kvx");
+        if (stdin is not null)
+        {
+            process.StandardInput.BaseStream.Write(stdin);
+        }
+
+        process.StandardInput.Close();
+        using var stdout = new MemoryStream();
+        using var stderr = new MemoryStream();
+        process.StandardOutput.BaseStream.CopyTo(stdout);
+        process.StandardError.BaseStream.CopyTo(stderr);
+        if (!process.WaitForExit(20_000))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new TimeoutException("kvx 管道测试超时");
+        }
+
+        return (stdout.ToArray(), stderr.ToArray(), process.ExitCode);
+    }
+
+    private static string KvxExe()
+    {
+        var baseDir = new DirectoryInfo(AppContext.BaseDirectory);
+        string config = baseDir.Parent!.Name;
+        string file = OperatingSystem.IsWindows() ? "kvx.exe" : "kvx";
+        string exe = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory,
+            "..", "..", "..", "..", "..",
+            "src", "Kvx", "bin", config, "net10.0", file));
+        Assert.True(File.Exists(exe), $"找不到 kvx 可执行文件：{exe}");
+        return exe;
+    }
+
+    /// <summary>构造当前平台上读会被拒绝的文件。失败时返回 false，调用方不得把该情况当成退出码 5。</summary>
+    private static bool TryDenyRead(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var info = new FileInfo(path);
+            FileSecurity security = info.GetAccessControl(AccessControlSections.Access);
+            using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            security.AddAccessRule(new FileSystemAccessRule(
+                identity.User!,
+                FileSystemRights.ReadData,
+                AccessControlType.Deny));
+            info.SetAccessControl(security);
+        }
+        else
+        {
+            File.SetUnixFileMode(path, UnixFileMode.None);
+        }
+
+        try
+        {
+            _ = File.ReadAllBytes(path);
+            return false;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return true;
+        }
+    }
+
+    private static void RestoreRead(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            var info = new FileInfo(path);
+            FileSecurity security = info.GetAccessControl(AccessControlSections.Access);
+            using WindowsIdentity identity = WindowsIdentity.GetCurrent();
+            security.RemoveAccessRule(new FileSystemAccessRule(
+                identity.User!,
+                FileSystemRights.ReadData,
+                AccessControlType.Deny));
+            info.SetAccessControl(security);
+            return;
+        }
+
+        File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
     }
 
     private static JsonElement FindEntry(JsonElement inspectResult, string key)

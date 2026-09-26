@@ -26,7 +26,7 @@ internal static class GetCommand
         };
         var sectionOption = new Option<string?>("--section")
         {
-            Description = "INI 节名；与 <key> 组成限定名 section.key",
+            Description = "节名；与 <key> 组成限定名 section.key。env/INI 可含点，TOML 表名不含点",
             HelpName = "name",
         };
         var command = new Command("get", "读取简单 key=value 文件中的一个键");

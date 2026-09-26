@@ -66,6 +66,43 @@ public class KvParserTests
     }
 
     [Fact]
+    public void CrOnly_SameAsLf()
+    {
+        KvDocument lf = KvParser.Parse("A=1\nB=2\n");
+        KvDocument cr = KvParser.Parse("A=1\rB=2\r");
+        Assert.Equal(lf.Keys, cr.Keys);
+        Assert.Equal("2", cr.Find("B")!.Value);
+        Assert.Equal(2, cr.Find("B")!.Line);
+    }
+
+    [Fact]
+    public void KeysAreCaseSensitive()
+    {
+        KvDocument doc = KvParser.Parse("Host=1\nhost=2\nHost=3\n");
+        Assert.Equal(["Host", "host"], doc.Keys);
+        Assert.Equal("3", doc.Find("Host")!.Value);
+        Assert.Equal(2, doc.Find("Host")!.Occurrences);
+        Assert.Equal("2", doc.Find("host")!.Value);
+        Assert.Null(doc.Find("HOST"));
+    }
+
+    [Fact]
+    public void EmptyValue_IsPresent()
+    {
+        KvDocument doc = KvParser.Parse("EMPTY=\nQUOTED=\"\"\n");
+        Assert.Equal("", doc.Find("EMPTY")!.Value);
+        Assert.Equal("", doc.Find("QUOTED")!.Value);
+        Assert.Null(doc.Find("MISSING"));
+    }
+
+    [Fact]
+    public void EscapesAreNotExpanded()
+    {
+        KvDocument doc = KvParser.Parse("A=\"hi\\n\"\n");
+        Assert.Equal("hi\\n", doc.Find("A")!.Value);
+    }
+
+    [Fact]
     public void ChineseValue_Preserved()
     {
         KvDocument doc = KvParser.Parse("GREETING=你好\n");
@@ -163,7 +200,21 @@ public class KvParserTests
     {
         KvxException ex = Assert.Throws<KvxException>(() => KvParser.Parse("bad key=1\n"));
         Assert.Equal("invalid_line", ex.Code);
-        Assert.Contains("invalid key", ex.Message);
+        Assert.Equal("invalid line 1: invalid key", ex.Message);
+        Assert.DoesNotContain("bad key", ex.Message);
+    }
+
+    [Fact]
+    public void InvalidKeyAndSection_DoNotEchoRawText()
+    {
+        const string secret = "synthetic-secret";
+        KvxException key = Assert.Throws<KvxException>(() => KvParser.Parse($"x {secret}=1\n"));
+        Assert.Equal("invalid line 1: invalid key", key.Message);
+        Assert.DoesNotContain(secret, key.Message);
+
+        KvxException section = Assert.Throws<KvxException>(() => KvParser.Parse($"[PASSWORD={secret}]\n"));
+        Assert.Equal("invalid line 1: invalid section", section.Message);
+        Assert.DoesNotContain(secret, section.Message);
     }
 
     [Fact]

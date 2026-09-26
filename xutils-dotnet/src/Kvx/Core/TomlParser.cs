@@ -122,7 +122,7 @@ internal static class TomlParser
 
         if (!IsValidName(localKey))
         {
-            throw KvxException.InvalidLine(lineNo, $"invalid key '{localKey}'");
+            throw KvxException.InvalidLine(lineNo, "invalid key");
         }
 
         string value = ParseScalar(TrimLeadingWs(rest[(eq + 1)..]), lineNo);
@@ -177,7 +177,7 @@ internal static class TomlParser
         string name = inner.ToString();
         if (!IsValidName(name))
         {
-            throw KvxException.InvalidLine(lineNo, $"invalid table '{name}'");
+            throw KvxException.InvalidLine(lineNo, "invalid table");
         }
 
         return name;

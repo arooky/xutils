@@ -1,8 +1,8 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 状态：v0.3 本版定稿 · 技术栈：C#/.NET · 版本目标：0.3.0
+> 状态：v0.3.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。
+> 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。v0.3.1 不新增 flag，只收已有稳定化修复，不覆盖 `kvx-v0.3.0`。
 
 ## 1. 一句话定位
 
@@ -54,11 +54,14 @@ kvx diff [--format toml] [options] <left> <right>
 |------|--------------|------|
 | v0.1（已发布） | `inspect` `get` `diff`；简单 kv 方言；人类轨默认不打印值（inspect/diff）；双轨输出 | 最小可用集；`[section]` 视为非法行 |
 | v0.2（已发布） | 识别 `[section]`；机器轨键为限定名 `section.key`；无节时 `section` 为空串；get 可用 `--section` 或 `section.key`；diff 按限定名比较 | 已实现、合入 master 并以 `kvx-v0.2.0` 打标签 |
-| **v0.3（本版）** | `--format toml`：TOML 表 → `section.key`；标量值为字符串；缺省不加 `--format` 仍走 v0.2 env/INI；未知 `--format` → 退出码 2 | 本文档定稿范围 |
+| v0.3（已发布） | `--format toml`：TOML 表 → `section.key`；标量值为字符串；缺省不加 `--format` 仍走 v0.2 env/INI；未知 `--format` → 退出码 2 | 已发布 `kvx-v0.3.0`（本版不覆盖） |
+| **v0.3.1（本版补丁）** | 不新增 flag。管道 stdout 固定 UTF-8；stdin 非法字节按原始字节拒绝；TOML 表名不含点；非法路径不再记成权限不足；非法键与节名诊断不回显原文 | 命令面与 v0.3.0 相同；envelope `version` 为 `0.3.1` |
 | v0.4+（仅记录不实现） | YAML、自动 `--format` 探测、完整 TOML 全家桶 | 见 §6 |
 | 更后 | `set` / 写回 / 原地编辑 | **明确非目标**，见 §6 |
 
-v0.3 兼容：不传 `--format` 时解析、人类轨、查找、退出码与 v0.2 相同；envelope `version` 升为 `0.3.0`。不按扩展名探测方言。
+v0.3 兼容：不传 `--format` 时解析、人类轨、查找、退出码与 v0.2 相同。不按扩展名探测方言。
+
+v0.3.1 兼容：命令面、退出码与 result 字段与 `kvx-v0.3.0` 相同，仅 `-V` / 帮助版本与 envelope `version` 为 `0.3.1`。不覆盖 `kvx-v0.3.0`。
 
 v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 
@@ -70,7 +73,7 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v / `--reveal` 同现时 -q 优先** |
 | `-v, --verbose` | inspect/diff 人类轨打印截断或脱敏后的值 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.3.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.3.1` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -158,7 +161,7 @@ kvx get --format toml app.toml database.host
 - `<file>` 规则同 inspect（含 `-` 表示 stdin）
 - `<key>` 必需；空串或仅空白 → `error.code="invalid_key"`，退出码 **3**
 - 无 `--section`：把 `<key>` **整段**当作限定名查找（`DB_HOST` 与 `database.host` 都走这条，不按点拆分）
-- 有 `--section`：查找 `name + "." + key`（不再拆 `<key>`）。`name` 空/仅空白/不匹配节名模式 → `error.code="invalid_section"`，退出码 **3**
+- 有 `--section`：查找 `name + "." + key`（不再拆 `<key>`）。`name` 空/仅空白/不匹配**当前方言**的节名模式 → `error.code="invalid_section"`，退出码 **3**，诊断不回显所给节名。env/INI 用 §2.4 的键模式（可含点）；`--format toml` 用 §2.4.1 的表名模式（不含点）
 - 键存在（值可为空字符串）→ 退出码 **0**
 - 键不存在 → 退出码 **1**（`error.code="missing_key"`，`result` 仍给出报告）
 
@@ -224,7 +227,7 @@ different:
 
 ### 2.3 stdin 批处理
 
-v0.3 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **整份**当作一个文档。diff 不读 stdin。`--format toml` 对 stdin 同样生效。
+v0.3 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **整份**当作一个文档。diff 不读 stdin。`--format toml` 对 stdin 同样生效。stdin 与文件相同：按原始字节做严格 UTF-8，可剥离 BOM；不经控制台代码页把非法字节换成 U+FFFD。
 
 ### 2.4 方言（缺省：v0.2 env/INI）
 
@@ -242,7 +245,7 @@ v0.3 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **
 - 折叠身份是限定名：同节重复键后写覆盖；不同节同名本地键是两条（`a.x` / `b.x`）。无节键 `foo.bar` 与 `[foo]` 下的 `bar` 共用限定名 `foo.bar`，后写覆盖（不另做消歧）
 - 值：分隔符右侧去掉**前导**空白，**保留**尾随空白；若整段被成对 `"` 或 `'` 包裹则剥一层。不做 `\n` / `\t` / `\uXXXX` 展开，不做 `${}` / `%VAR%` 插值，不做 `\` 续行
 - 重复键：**后写覆盖**（dotenv）；inspect 报告 `duplicate_count` 与每键 `occurrences`，不改退出码
-- 首条非法行即失败（`invalid_line`，退出码 3），不继续半解析
+- 首条非法行即失败（`invalid_line`，退出码 3），不继续半解析。诊断为 `invalid line <n>: <reason>`，只含行号和原因，不回显键、节名或该行原文
 - 整份读入内存；不提供流式 / 超大文件模式
 
 ### 2.4.1 方言（`--format toml`）
@@ -261,7 +264,7 @@ v0.3 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **
    - **float**：必须含 `.` 或指数 `e`/`E`。形如可选 `-` + 整数部（`0` 或无前导零）+ 可选小数 `.`+数字 + 可选指数。无 `_`、无 `inf`/`nan`。值字符串等于去掉 `=` 右侧前导空白后的**字面 token**（`1.0` → `"1.0"`，`5e-2` → `"5e-2"`）
    - **string**：成对 `"..."`（基本）或 `'...'`（字面）。基本串允许转义 `\\` `\"` `\n` `\t` `\r`；其它转义、未闭合、跨行 → 非法。字面串不做转义、不能含 `'`。剥一层引号后的内容即为值（可为空串）
 6. 重复限定名后写覆盖，规则同 §2.4
-7. 首条非法行即失败，不半解析
+7. 首条非法行即失败，不半解析。诊断同样不回显表名、键或该行原文（与 §2.4 相同）
 
 明确拒绝（均为 `invalid_line`，退出码 3）：`[[array of tables]]`、inline table `{ a = 1 }`、数组 `[1, 2]`、日期/时间、点分键、点分表名、多行 `"""` / `'''`、quoted key、`export` 前缀、YAML 语法。
 
@@ -341,7 +344,7 @@ inspect 成功（无节文件；加法字段 `section` 为空串）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -364,7 +367,7 @@ inspect 带节（INI 或 `--format toml`；`key` 为限定名）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -386,7 +389,7 @@ get 键不存在（`ok=false` 且 `result` 仍给出报告）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "get",
   "ok": false,
   "result": {
@@ -409,7 +412,7 @@ diff 有差异（`ok=false` 且 `result` 仍给出报告；无节时 `key` 与 v
 ```json
 {
   "tool": "kvx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "diff",
   "ok": false,
   "result": {
@@ -451,6 +454,7 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 
 - 路径参数在 Windows 上同时接受 `/` 与 `\`；Linux/macOS 按 POSIX 路径
 - 所有文本输入按 UTF-8 处理（conventions §4）；UTF-8 BOM 可接受
+- 重定向到管道或文件的 stdout（含 `--json` 与人类轨）按 UTF-8 写出，不随控制台代码页变成 GBK 等本地编码；不修改交互式控制台代码页。Windows 上换行仍可能是 CRLF
 - 键查找、节名与值比较一律 **Ordinal**（Windows 也不做大小写折叠——这是文件内容，不是 Win32 环境块）
 - 换行风格本身不是检查目标（CRLF 文件仍按方言解析）；那是 encx 的领域
 - 读文件是 I/O，不得当成纯函数
@@ -489,9 +493,9 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 | 文件 | v0.3 | 说明 |
 |------|------|------|
 | `xutils-dotnet/src/Kvx` 与 `tests/Kvx.Tests` | 改 | 本工具实现与测试 |
-| `scripts/smoke.ps1` | 改 | 版本串 `0.3.0`；追加一份最小 `.toml` inspect |
-| `samples/generate.ps1` | 改 | 幂等生成 `fixtures/kv/app.toml` |
-| `README.md` | 改 | kvx 行升到 v0.3.0 |
+| `scripts/smoke.ps1` | 改 | v0.3.1 把 kvx 的 `-V` 与 envelope 版本串升到 `0.3.1`；不改其他工具 |
+| `samples/generate.ps1` | 不改 | v0.3 已幂等生成 `fixtures/kv/app.toml` |
+| `README.md` | 改 | kvx 行升到 v0.3.1 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `kvx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -507,7 +511,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `kvx.exe` |
 | `linux-x64` / `osx-arm64` | `kvx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.1`。不覆盖 `kvx-v0.3.0`。
 
 ## 9. 实现与测试要点
 
@@ -522,4 +526,4 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 
 ## 10. v0.3 范围冻结
 
-本版只交付 §2.0 第三行（`--format toml` 子集）。YAML、自动探测、完整 TOML 全家桶、set/写回、jq 式查询、完整 INI 全家桶、插值、man/completion 不得以“顺便”名义进入本版。
+v0.3 只交付 `--format toml` 子集。v0.3.1 不新增 flag、不做 YAML。YAML、自动探测、完整 TOML 全家桶、set/写回、jq 式查询、完整 INI 全家桶、插值、man/completion 不得以“顺便”名义进入本版。

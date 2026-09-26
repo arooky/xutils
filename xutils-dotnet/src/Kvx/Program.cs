@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.CommandLine.Help;
 using System.CommandLine.Invocation;
 using System.CommandLine.Parsing;
+using System.Text;
 
 namespace Kvx;
 
@@ -13,6 +14,19 @@ public static class Program
 {
     public static int Main(string[] args)
     {
+        // JSON 交换编码是 UTF-8。仅在 stdout 被重定向时切换，避免改掉交互式控制台代码页。
+        if (Console.IsOutputRedirected)
+        {
+            try
+            {
+                Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+            }
+            catch (IOException)
+            {
+                // 句柄拒绝修改编码时保持运行时默认值。
+            }
+        }
+
         System.CommandLine.RootCommand root = BuildRootCommand(out GlobalOptions globals);
 
         ParseResult parseResult = root.Parse(args);

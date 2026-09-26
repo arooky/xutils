@@ -1459,7 +1459,7 @@ if ($needKvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Kvx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.3.1' }
 
     Invoke-Case -Name 'inspect 列键且不打印值' -Exe $Kvx -Expect 0 `
         -CliArgs @('--no-color', 'inspect', $appEnv) `
@@ -1476,7 +1476,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'inspect', $appEnv) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'kvx' -and $o.version -eq '0.3.0' -and
+            $o.tool -eq 'kvx' -and $o.version -eq '0.3.1' -and
                 $o.command -eq 'inspect' -and $o.ok -eq $true -and
                 $null -eq $o.error -and $o.result.count -ge 1
         }

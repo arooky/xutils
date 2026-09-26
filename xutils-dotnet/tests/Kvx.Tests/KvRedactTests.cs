@@ -10,6 +10,7 @@ public class KvRedactTests
     [InlineData("api_key", true)]
     [InlineData("APIKEY", true)]
     [InlineData("TOKEN", true)]
+    [InlineData("database.password", true)]
     [InlineData("DB_HOST", false)]
     [InlineData("RETRY", false)]
     public void SensitiveMarkers(string key, bool expected)

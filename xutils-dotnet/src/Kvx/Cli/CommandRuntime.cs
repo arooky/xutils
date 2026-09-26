@@ -1,8 +1,18 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace Kvx;
+
+/// <summary>在测试替换 <see cref="Console.In"/> 之前记住进程最初的标准输入。</summary>
+internal static class StdinCapture
+{
+    internal static TextReader Initial { get; private set; } = TextReader.Null;
+
+    [ModuleInitializer]
+    internal static void Capture() => Initial = Console.In;
+}
 
 /// <summary>
 /// 命令运行骨架：读文件或 stdin、调用纯函数核心、双轨输出与异常映射（conventions §3）。
@@ -57,10 +67,15 @@ internal static class CommandRuntime
             else
             {
                 string section = sectionFlag.Trim();
-                if (section.Length == 0 || !KvParser.IsValidKey(section))
+                // 节名模式随方言：env/INI 可含点；TOML 表名不含点（设计文档 §2.2 / §2.4 / §2.4.1）。
+                string? format = parseResult.GetValue(globals.Format);
+                bool sectionOk = string.Equals(format, "toml", StringComparison.Ordinal)
+                    ? TomlParser.IsValidName(section)
+                    : KvParser.IsValidKey(section);
+                if (section.Length == 0 || !sectionOk)
                 {
                     throw KvxException.InvalidSection(
-                        section.Length == 0 ? "section is empty" : $"invalid section '{section}'");
+                        section.Length == 0 ? "section is empty" : "invalid section");
                 }
 
                 qualified = KvParser.Qualify(section, key);
@@ -218,8 +233,16 @@ internal static class CommandRuntime
 
     private static byte[] ReadStdin()
     {
-        string text = Console.In.ReadToEnd();
-        return Encoding.UTF8.GetBytes(text);
+        // 进程内测试用 Console.SetIn 注入的是 Unicode 文本，没有原始字节。
+        // 真实重定向的 stdin 必须读原始字节：控制台解码会把非法 UTF-8 换成 U+FFFD，退出码不再是 3。
+        if (Console.IsInputRedirected && ReferenceEquals(Console.In, StdinCapture.Initial))
+        {
+            using var buffer = new MemoryStream();
+            Console.OpenStandardInput().CopyTo(buffer);
+            return buffer.ToArray();
+        }
+
+        return Encoding.UTF8.GetBytes(Console.In.ReadToEnd());
     }
 
     private static byte[] ReadFile(string path)
@@ -258,6 +281,11 @@ internal static class CommandRuntime
         catch (UnauthorizedAccessException)
         {
             throw KvxException.PermissionDenied(path);
+        }
+        catch (IOException) when (path.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
+        {
+            // 非法路径字符随当前平台（Unix 上 '|' 可以是文件名）。语法错误不是权限不足。
+            throw KvxException.InvalidPath($"invalid path: '{path}'");
         }
         catch (IOException)
         {

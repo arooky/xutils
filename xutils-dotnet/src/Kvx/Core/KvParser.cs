@@ -108,7 +108,7 @@ internal static class KvParser
 
         if (!IsValidKey(localKey))
         {
-            throw KvxException.InvalidLine(lineNo, $"invalid key '{localKey}'");
+            throw KvxException.InvalidLine(lineNo, "invalid key");
         }
 
         string qualified = Qualify(currentSection, localKey);
@@ -159,7 +159,7 @@ internal static class KvParser
         string name = inner.ToString();
         if (!IsValidKey(name))
         {
-            throw KvxException.InvalidLine(lineNo, $"invalid section '{name}'");
+            throw KvxException.InvalidLine(lineNo, "invalid section");
         }
 
         return name;
