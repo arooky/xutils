@@ -225,7 +225,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitwhy 0.4.0\n", r.StdOut);
+        Assert.Equal("gitwhy 0.4.1\n", r.StdOut);
     }
 
     [Theory]
@@ -281,7 +281,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitwhy", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
         Assert.Equal("gitwhy", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -430,14 +430,19 @@ public class CliTests
         CliResult slash = RunInCwd(repo.Root, "sub/cfg.txt");
         Assert.Equal(ExitCodes.Ok, slash.Exit);
         Assert.Contains("cfg", slash.StdOut);
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
+        Assert.DoesNotContain("cfg.txt", slash.StdErr);
+    }
 
+    /// <summary>反斜杠只在 Windows 上是分隔符；其他平台跳过，避免空返回冒充已验证。</summary>
+    [WindowsOnlyFact("反斜杠路径分隔符仅 Windows 适用")]
+    public void WindowsBackslash_SameFile()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("sub/cfg.txt", "x\n", "cfg");
         CliResult backslash = RunInCwd(repo.Root, @"sub\cfg.txt");
         Assert.Equal(ExitCodes.Ok, backslash.Exit);
         Assert.Contains("cfg", backslash.StdOut);
+        Assert.Empty(backslash.StdErr);
     }
 
     [Fact]
@@ -893,5 +898,298 @@ public class CliTests
         CliResult json = RunInCwd(repo.Root, "--json", "a.txt");
         Assert.Equal(JsonValueKind.Null, Envelope(json.StdOut).GetProperty("result").GetProperty("history").ValueKind);
         Assert.Equal(JsonValueKind.Null, Envelope(json.StdOut).GetProperty("result").GetProperty("commits").ValueKind);
+    }
+
+    /// <summary>
+    /// <c>--</c> 之后以 <c>-</c> 开头的路径是 pathspec，不是未知选项。
+    /// 期望来自本次提交的字面消息与 <c>git rev-parse</c>，不用 gitwhy 解析器生成。
+    /// </summary>
+    [Fact]
+    public void EndOfOptions_DashPath_ReturnsLastCommitWithoutEchoingSource()
+    {
+        const string name = "-synthetic-path";
+        const string secret = "SOURCE-LINE-MUST-NOT-ECHO-7f3a";
+        const string message = "track dash path";
+        using var repo = new TempRepo();
+        repo.Commit(name, secret + "\n", message);
+        string head = repo.Git("rev-parse", "HEAD").Trim();
+        string status = repo.Git("status", "--porcelain");
+
+        CliResult json = RunInCwd(repo.Root, "--json", "--", name);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        Assert.Equal("", json.StdErr);
+        Assert.Contains("\"ok\":true", json.StdOut);
+        Assert.Contains("\"path\":\"-synthetic-path\"", json.StdOut);
+        Assert.Contains("\"subject\":\"track dash path\"", json.StdOut);
+        Assert.Contains("\"error\":null", json.StdOut);
+        AssertNoSecret(json, secret);
+        JsonElement result = Envelope(json.StdOut).GetProperty("result");
+        Assert.Equal(name, result.GetProperty("path").GetString());
+        Assert.Equal(message, result.GetProperty("subject").GetString());
+        Assert.Equal(head, result.GetProperty("sha").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("line").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("history").ValueKind);
+        Assert.False(result.GetProperty("follow").GetBoolean());
+
+        CliResult human = RunInCwd(repo.Root, "--no-color", "--", name);
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Equal("", human.StdErr);
+        Assert.Contains("path       -synthetic-path\n", human.StdOut);
+        Assert.Contains("message    track dash path\n", human.StdOut);
+        AssertNoSecret(human, secret);
+        AssertRepoUntouched(repo, head, status);
+        Assert.Equal(secret + "\n", File.ReadAllText(Path.Combine(repo.Root, name)));
+    }
+
+    [Fact]
+    public void DashPath_WithoutEndOfOptions_IsUsage()
+    {
+        const string name = "-synthetic-path";
+        const string secret = "SOURCE-LINE-MUST-NOT-ECHO-7f3a";
+        using var repo = new TempRepo();
+        repo.Commit(name, secret + "\n", "track dash path");
+        string head = repo.Git("rev-parse", "HEAD").Trim();
+        string status = repo.Git("status", "--porcelain");
+
+        CliResult r = RunInCwd(repo.Root, "--json", name);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        AssertNoSecret(r, secret);
+        Assert.DoesNotContain("\"ok\":true", r.StdOut);
+        if (r.StdOut.TrimStart().StartsWith('{'))
+        {
+            JsonElement env = Envelope(r.StdOut);
+            Assert.False(env.GetProperty("ok").GetBoolean());
+            Assert.Equal("usage", env.GetProperty("error").GetProperty("code").GetString());
+            Assert.Contains("unknown option", env.GetProperty("error").GetProperty("message").GetString());
+        }
+        else
+        {
+            Assert.Contains("gitwhy:", r.StdErr);
+        }
+
+        AssertRepoUntouched(repo, head, status);
+    }
+
+    [Fact]
+    public void DotSlashDashPath_ReturnsLastCommit()
+    {
+        const string name = "-synthetic-path";
+        const string secret = "SOURCE-LINE-MUST-NOT-ECHO-7f3a";
+        using var repo = new TempRepo();
+        repo.Commit(name, secret + "\n", "track dash path");
+        CliResult r = RunInCwd(repo.Root, "--json", "./" + name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("", r.StdErr);
+        Assert.Equal("./" + name, Envelope(r.StdOut).GetProperty("result").GetProperty("path").GetString());
+        Assert.Equal("track dash path", Envelope(r.StdOut).GetProperty("result").GetProperty("subject").GetString());
+        AssertNoSecret(r, secret);
+    }
+
+    [Fact]
+    public void EndOfOptions_MissingDashPath_IsNoHistoryNotUsage()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("tracked.txt", "x\n", "init");
+        CliResult r = RunInCwd(repo.Root, "--json", "--", "-not-in-history");
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        Assert.Equal("", r.StdErr);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("no_history", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        Assert.DoesNotContain("unknown option", r.StdOut);
+    }
+
+    [Fact]
+    public void EndOfOptions_HistoryDoesNotSwallowDashPath()
+    {
+        const string name = "-synthetic-path";
+        const string secret = "SOURCE-LINE-MUST-NOT-ECHO-7f3a";
+        using var repo = new TempRepo();
+        repo.Commit(name, secret + "\n", "only dash");
+        string head = repo.Git("rev-parse", "HEAD").Trim();
+
+        CliResult r = RunInCwd(repo.Root, "--json", "--history", "--", name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("", r.StdErr);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(name, result.GetProperty("path").GetString());
+        Assert.Equal(10, result.GetProperty("history").GetInt32());
+        Assert.Equal(1, result.GetProperty("commits").GetArrayLength());
+        Assert.Equal("only dash", result.GetProperty("subject").GetString());
+        Assert.Equal(head, result.GetProperty("sha").GetString());
+        AssertNoSecret(r, secret);
+
+        CliResult bare = RunInCwd(repo.Root, "--json", "--history", name);
+        Assert.Equal(ExitCodes.Usage, bare.Exit);
+        AssertNoSecret(bare, secret);
+        Assert.DoesNotContain("\"ok\":true", bare.StdOut);
+    }
+
+    [Fact]
+    public void EndOfOptions_LineDoesNotEchoSource()
+    {
+        const string name = "-synthetic-path";
+        const string secret = "SOURCE-LINE-MUST-NOT-ECHO-7f3a";
+        using var repo = new TempRepo();
+        repo.Commit(name, secret + "\n", "blame dash");
+        string head = repo.Git("rev-parse", "HEAD").Trim();
+
+        CliResult ok = RunInCwd(repo.Root, "--json", "--line", "1", "--", name);
+        Assert.Equal(ExitCodes.Ok, ok.Exit);
+        Assert.Equal("", ok.StdErr);
+        JsonElement result = Envelope(ok.StdOut).GetProperty("result");
+        Assert.Equal(1, result.GetProperty("line").GetInt32());
+        Assert.Equal("blame dash", result.GetProperty("subject").GetString());
+        Assert.Equal(head, result.GetProperty("sha").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("insertions").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("deletions").ValueKind);
+        AssertNoSecret(ok, secret);
+
+        CliResult human = RunInCwd(repo.Root, "--no-color", "--line", "1", "--", name);
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Contains("line       1\n", human.StdOut);
+        AssertNoSecret(human, secret);
+
+        CliResult illegal = RunInCwd(repo.Root, "--json", "--line", "0", "--", name);
+        Assert.Equal(ExitCodes.InvalidInput, illegal.Exit);
+        Assert.Equal("invalid_line", Envelope(illegal.StdOut).GetProperty("error").GetProperty("code").GetString());
+        AssertNoSecret(illegal, secret);
+
+        CliResult range = RunInCwd(repo.Root, "--json", "--line", "99", "--", name);
+        Assert.Equal(ExitCodes.InvalidInput, range.Exit);
+        Assert.Equal("invalid_line", Envelope(range.StdOut).GetProperty("error").GetProperty("code").GetString());
+        AssertNoSecret(range, secret);
+        Assert.DoesNotContain(secret, range.StdOut);
+        Assert.DoesNotContain(secret, range.StdErr);
+    }
+
+    [Fact]
+    public void EndOfOptions_LineAndFollow_IsUsageNotUnknownOption()
+    {
+        const string name = "-synthetic-path";
+        const string secret = "SOURCE-LINE-MUST-NOT-ECHO-7f3a";
+        using var repo = new TempRepo();
+        repo.Commit(name, secret + "\n", "blame dash");
+        CliResult r = RunInCwd(repo.Root, "--json", "--line", "1", "--follow", "--", name);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        JsonElement error = Envelope(r.StdOut).GetProperty("error");
+        Assert.Equal("usage", error.GetProperty("code").GetString());
+        Assert.Contains("cannot be combined", error.GetProperty("message").GetString());
+        Assert.DoesNotContain("unknown option", r.StdOut);
+        AssertNoSecret(r, secret);
+    }
+
+    [Fact]
+    public void EndOfOptions_DeletedDashPath_StillFindsCommit()
+    {
+        const string name = "-synthetic-path";
+        const string secret = "SOURCE-LINE-MUST-NOT-ECHO-7f3a";
+        using var repo = new TempRepo();
+        repo.Commit(name, secret + "\n", "add dash");
+        repo.Git("rm", "--", name);
+        repo.CommitStaged("remove dash", name: null, email: null);
+        string head = repo.Git("rev-parse", "HEAD").Trim();
+        string status = repo.Git("status", "--porcelain");
+
+        CliResult r = RunInCwd(repo.Root, "--json", "--", name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("", r.StdErr);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal("remove dash", result.GetProperty("subject").GetString());
+        Assert.Equal(head, result.GetProperty("sha").GetString());
+        Assert.Equal(name, result.GetProperty("path").GetString());
+        AssertNoSecret(r, secret);
+        AssertRepoUntouched(repo, head, status);
+    }
+
+    [Fact]
+    public void EndOfOptions_FollowRenamedDashPath_MatchesHead()
+    {
+        const string secret = "SOURCE-LINE-MUST-NOT-ECHO-7f3a";
+        using var repo = new TempRepo();
+        repo.Commit("old.txt", "v1\n", "add old");
+        repo.Git("mv", "--", "old.txt", "-new.txt");
+        repo.CommitStaged("rename to dash", name: null, email: null);
+        repo.Commit("-new.txt", secret + "\n", "edit dash");
+        string head = repo.Git("rev-parse", "HEAD").Trim();
+
+        CliResult followed = RunInCwd(repo.Root, "--json", "--follow", "--", "-new.txt");
+        Assert.Equal(ExitCodes.Ok, followed.Exit);
+        JsonElement result = Envelope(followed.StdOut).GetProperty("result");
+        Assert.True(result.GetProperty("follow").GetBoolean());
+        Assert.Equal("edit dash", result.GetProperty("subject").GetString());
+        Assert.Equal(head, result.GetProperty("sha").GetString());
+        Assert.Equal("-new.txt", result.GetProperty("path").GetString());
+        AssertNoSecret(followed, secret);
+
+        CliResult oldPath = RunInCwd(repo.Root, "--json", "old.txt");
+        Assert.Equal(ExitCodes.Ok, oldPath.Exit);
+        Assert.Equal("rename to dash", Envelope(oldPath.StdOut).GetProperty("result").GetProperty("subject").GetString());
+    }
+
+    [Fact]
+    public void EndOfOptions_HistoryAndLine_DoesNotEchoSource()
+    {
+        const string name = "-synthetic-path";
+        const string secret = "SOURCE-LINE-MUST-NOT-ECHO-7f3a";
+        using var repo = new TempRepo();
+        repo.Commit(name, secret + "\n", "line hist");
+        CliResult r = RunInCwd(repo.Root, "--json", "--history", "2", "--line", "1", "--", name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(1, result.GetProperty("line").GetInt32());
+        Assert.Equal(2, result.GetProperty("history").GetInt32());
+        Assert.Equal("line hist", result.GetProperty("subject").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("commits")[0].GetProperty("insertions").ValueKind);
+        AssertNoSecret(r, secret);
+    }
+
+    [Fact]
+    public void UnknownFlag_StillUsageBesideDashPath()
+    {
+        const string secret = "SOURCE-LINE-MUST-NOT-ECHO-7f3a";
+        using var repo = new TempRepo();
+        repo.Commit("-synthetic-path", secret + "\n", "track dash path");
+        CliResult r = RunInCwd(repo.Root, "--json", "--no-such-flag", "--", "-synthetic-path");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.DoesNotContain("\"ok\":true", r.StdOut);
+        AssertNoSecret(r, secret);
+        Assert.Contains("gitwhy:", r.StdErr);
+    }
+
+    [Fact]
+    public void LoneDash_IsPathNotUnknownOption()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("tracked.txt", "x\n", "init");
+        CliResult r = RunInCwd(repo.Root, "--json", "-");
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        Assert.Equal("no_history", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.DoesNotContain("unknown option", r.StdOut);
+    }
+
+    private static void AssertNoSecret(CliResult result, string secret)
+    {
+        Assert.DoesNotContain(secret, result.StdOut);
+        Assert.DoesNotContain(secret, result.StdErr);
+    }
+
+    private static void AssertRepoUntouched(TempRepo repo, string head, string status)
+    {
+        Assert.Equal(head, repo.Git("rev-parse", "HEAD").Trim());
+        Assert.Equal(status, repo.Git("status", "--porcelain"));
+    }
+}
+
+/// <summary>xUnit 2：发现期写入 Skip，非 Windows 明确跳过而不是提前 return。</summary>
+public sealed class WindowsOnlyFactAttribute : FactAttribute
+{
+    public WindowsOnlyFactAttribute(string reason)
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = reason;
+        }
     }
 }

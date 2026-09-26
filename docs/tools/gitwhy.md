@@ -1,6 +1,6 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 状态：v0.4 本版定稿 · 技术栈：C#/.NET · 版本目标：0.4.0
+> 状态：v0.4.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -60,10 +60,13 @@ gitwhy [options] <path>
 | v0.1（已发布） | 单路径 `git log -1`：sha / 作者 / 日期 / subject；`--stat` 显示 +/-；双轨输出 | 最小可用集；标签 `gitwhy-v0.1.0` |
 | v0.2（已发布） | `--follow`：跨重命名追踪该路径最后一次变更（spawn `git log --follow -1`） | 缺省不加 `--follow`，与 v0.1 兼容；标签 `gitwhy-v0.2.0` |
 | v0.3（已发布） | `--line <N>`：对该文件第 N 行做只读 blame（spawn `git blame -L N,N --porcelain`） | 缺省不加 `--line`，与 v0.2 兼容；标签 `gitwhy-v0.3.0`（本版不覆盖） |
-| **v0.4（本版）** | `--history [<n>]`：对该路径列出最近 n 次提交（缺省 n=10）；可与 `--follow` 同用；与 `--line` 同用时为该行的 `git log -L` 历史 | 缺省不加 `--history`，与 v0.3 兼容 |
+| v0.4（已发布） | `--history [<n>]`：对该路径列出最近 n 次提交（缺省 n=10）；可与 `--follow` 同用；与 `--line` 同用时为该行的 `git log -L` 历史 | 缺省不加 `--history`，与 v0.3 兼容；标签 `gitwhy-v0.4.0`（本版不覆盖） |
+| **v0.4.1（本版补丁）** | `--` 之后的路径不再被当成未知选项 | 不新增 flag、不升 minor；envelope 与 `-V` 为 `0.4.1` |
 | 更后 | gitk / TUI、写操作、裸仓、作者汇总 | 明确非目标，见 §6 |
 
-v0.4 兼容：不传 `--history` 时，spawn 仍为 `git log -1` 或 `git blame`（可加 `--follow` / `--line`）；人类轨布局与 v0.3 相同。`--json` 的 `version` 升为 `0.4.0`，并**追加**默认字段 `history=null`、`commits=null`。`follow` / `line` 字段含义不变。顶层 `sha` / `author_*` / `subject` 等仍表示**最近一次**变更。
+v0.4 兼容：不传 `--history` 时，spawn 仍为 `git log -1` 或 `git blame`（可加 `--follow` / `--line`）；人类轨布局与 v0.3 相同。`--json` 的 `version` 在 v0.4 升为 `0.4.0`，并**追加**默认字段 `history=null`、`commits=null`。`follow` / `line` 字段含义不变。顶层 `sha` / `author_*` / `subject` 等仍表示**最近一次**变更。
+
+v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出现在 `--` 之前才判为用法错误。envelope `version` 与 `-V/--version` 为 `0.4.1`。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -75,7 +78,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.4.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.4.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -112,7 +115,7 @@ n 必须是十进制正整数（≥ 1）。缺省 **10**。校验在 spawn git *
 - `--history 5` / `--history=5` → n=5
 - `0`、负数（`--history=-1`）、非整数（`--history=foo` / `--history=1.5`）→ `error.code="invalid_history"`，退出码 **3**
 - `--history -1`（`-1` 作为独立 token）可能被解析器当成未知 flag → 退出码 **2**；契约用例用 `--history=-1`
-- 独立 token 仅当匹配 `^[0-9]+$` 时才当作 n，以免 `gitwhy --history README.md` 把路径吞成 n。`--help` 示例写死带数字：`gitwhy --history 2 README.md`
+- 独立 token 仅当匹配 `^[0-9]+$` 时才当作 n，以免 `gitwhy --history README.md` 把路径吞成 n。`--` 不是 n，因此 `gitwhy --history -- -file` 的 n 为 10，`-file` 是路径。`--help` 示例写死带数字：`gitwhy --history 2 README.md`
 - 实际提交数可以少于 n（与 `git log -n` 相同）；0 条 → `no_history`，退出码 **4**
 
 spawn（I/O）：
@@ -154,7 +157,7 @@ gitwhy --history 2 README.md
 输入来源：
 
 - Windows 上路径同时接受 `/` 与 `\`
-- 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实路径以 `-` 开头时请写 `./-file` 或 `-- -file`
+- 以 `-` 开头且不是单独 `-` 的参数，在 `--` 之前视为未知 flag（退出码 **2**）。`--` 结束选项解析，其后的 token 只作为路径，即使以 `-` 开头也不再按选项判断。真实路径以 `-` 开头时请写 `./-file` 或 `-- -file`。这不接受 `--` 之前的未知选项（如 `--no-such`、`-file`）
 - 单独 `-` 按字面路径处理（通常无历史 → 退出码 4）；**不**把 `-` 当作 stdin
 - 缺少参数、多余参数 → 退出码 **2**
 - 空路径字符串 → 退出码 **3**
@@ -315,7 +318,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -347,7 +350,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -426,8 +429,8 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 | 文件 | v0.4 | 说明 |
 |------|------|------|
 | `xutils-dotnet/src/Gitwhy` 与 `tests/Gitwhy.Tests` | 改 | 本版实现与测试 |
-| `scripts/smoke.ps1` | 改 | 追加一次本仓库某文件 `--history 2`；version `0.4.0` |
-| `README.md` | 改 | gitwhy 行升到 v0.4.0 |
+| `scripts/smoke.ps1` | 改 | `-V` 期望与 envelope `version` 对齐 `0.4.1`（v0.4 已追加 `--history 2`） |
+| `README.md` | 改 | gitwhy 行升到 v0.4.1 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `gitwhy-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -443,7 +446,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` / `osx-arm64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.1`。
 
 ## 9. 实现与测试要点
 
@@ -462,4 +465,4 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 
 ## 10. v0.4 范围冻结
 
-v0.4 只交付 §2.0 本版行。`--deleted` 旗标、裸仓、man/completion、整文件 blame、gitrecent 式作者汇总均不进入本标签。
+v0.4 只交付 `--history`。v0.4.1 不扩命令面：只把 `--` 之后的路径从未知选项里放开，版本号升到 `0.4.1`。不覆盖 `gitwhy-v0.4.0`。`--deleted` 旗标、裸仓、man/completion、整文件 blame、gitrecent 式作者汇总均不进入本标签。

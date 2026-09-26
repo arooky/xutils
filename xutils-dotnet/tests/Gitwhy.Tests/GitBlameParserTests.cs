@@ -37,6 +37,9 @@ public class GitBlameParserTests
         Assert.Equal("Alice", parsed.AuthorName);
         Assert.Equal("a@x", parsed.AuthorEmail);
         Assert.Equal("init blame", parsed.Subject);
+        Assert.DoesNotContain("hello", parsed.Subject);
+        Assert.DoesNotContain("hello", parsed.AuthorName);
+        Assert.DoesNotContain("hello", parsed.Sha);
         Assert.Null(parsed.Insertions);
         Assert.Null(parsed.Deletions);
         Assert.Equal("1970-01-01T08:00:00+08:00", parsed.AuthorDate);

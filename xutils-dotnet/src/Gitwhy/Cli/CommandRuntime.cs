@@ -24,7 +24,8 @@ internal static class CommandRuntime
                 throw GitwhyException.Usage("expected exactly one path");
             }
 
-            if (raw != "-" && raw.StartsWith('-'))
+            // `--` 之后的 token 已是路径。没有 DoubleDash 时仍拒绝，避免把未知选项当成路径。
+            if (raw != "-" && raw.StartsWith('-') && !IsArgumentAfterDoubleDash(parseResult, raw))
             {
                 throw GitwhyException.Usage($"unknown option '{raw}'");
             }
@@ -119,6 +120,31 @@ internal static class CommandRuntime
         {
             return Fail(ctx, e);
         }
+    }
+
+    /// <summary>
+    /// 路径 token 出现在 <see cref="TokenType.DoubleDash"/> 之后时，即使以 <c>-</c> 开头也是操作数。
+    /// </summary>
+    private static bool IsArgumentAfterDoubleDash(ParseResult parseResult, string raw)
+    {
+        bool afterEnd = false;
+        foreach (Token token in parseResult.Tokens)
+        {
+            if (token.Type == TokenType.DoubleDash)
+            {
+                afterEnd = true;
+                continue;
+            }
+
+            if (afterEnd
+                && token.Type == TokenType.Argument
+                && string.Equals(token.Value, raw, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static string ResolveFullPath(string raw)

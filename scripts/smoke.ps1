@@ -1513,7 +1513,7 @@ if ($needGitwhy) {
 
     Invoke-Case -Name '--version 输出' -Exe $Gitwhy -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitwhy 0.4.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitwhy 0.4.1' }
 
     Invoke-Case -Name 'README.md 最后变更' -Exe $Gitwhy -Expect 0 `
         -CliArgs @($gitwhyReadme) `
@@ -1523,7 +1523,7 @@ if ($needGitwhy) {
         -CliArgs @('--json', $gitwhyReadme) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'gitwhy' -and $o.version -eq '0.4.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'gitwhy' -and $o.version -eq '0.4.1' -and
                 $o.command -eq 'gitwhy' -and $null -eq $o.error -and
                 $o.result.follow -eq $false -and $null -eq $o.result.line -and
                 $null -eq $o.result.history -and $null -eq $o.result.commits -and
@@ -1534,7 +1534,7 @@ if ($needGitwhy) {
         -CliArgs @('--follow', '--json', $gitwhyReadme) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.4.0' -and $o.result.follow -eq $true -and
+            $o.ok -eq $true -and $o.version -eq '0.4.1' -and $o.result.follow -eq $true -and
                 $null -eq $o.result.line -and
                 -not [string]::IsNullOrEmpty($o.result.sha)
         }
@@ -1543,7 +1543,7 @@ if ($needGitwhy) {
         -CliArgs @('--line', '1', '--json', $gitwhyReadme) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.4.0' -and $o.result.line -eq 1 -and
+            $o.ok -eq $true -and $o.version -eq '0.4.1' -and $o.result.line -eq 1 -and
                 $o.result.follow -eq $false -and
                 -not [string]::IsNullOrEmpty($o.result.sha)
         }
@@ -1552,7 +1552,7 @@ if ($needGitwhy) {
         -CliArgs @('--history', '2', '--json', $gitwhyReadme) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.4.0' -and $o.result.history -eq 2 -and
+            $o.ok -eq $true -and $o.version -eq '0.4.1' -and $o.result.history -eq 2 -and
                 @($o.result.commits).Count -ge 1 -and @($o.result.commits).Count -le 2 -and
                 $o.result.sha -eq $o.result.commits[0].sha -and
                 -not [string]::IsNullOrEmpty($o.result.sha)
