@@ -651,11 +651,25 @@ public static class PathLexical
         return key;
     }
 
-    /// <summary>是否 Windows 风格根（盘符 / UNC / \\?\ 前缀）——决定比较是否忽略大小写。</summary>
+    /// <summary>
+    /// 是否 Windows 风格根（盘符 / UNC / \\?\ 前缀）——决定比较是否忽略大小写。
+    /// POSIX 实现定义根恰好为两个分隔符（<c>//</c>，无 server 组件）是 Unix 根，必须大小写敏感（§2.3）；
+    /// 它只在 <c>--as unix</c> 的拆根结果里出现。联合解析下的 UNC 根至少含 server，长度大于 2。
+    /// </summary>
     internal static bool IsWindowsStyleRoot(string? root)
-        => root is not null
-            && ((root.Length >= 2 && root[1] == ':')
-                || (root.Length >= 2 && IsSep(root[0]) && IsSep(root[1])));
+    {
+        if (root is null)
+        {
+            return false;
+        }
+        if (root.Length >= 2 && root[1] == ':')
+        {
+            return true; // 盘符根 C:\ / 拆根后补上的 C:\
+        }
+        // 双前导分隔符且后面还有内容：UNC（//server、\\server\share）或 \\?\ 前缀。
+        // 长度恰好为 2 的 "//" 不是 UNC，排除在 Windows 风格之外。
+        return root.Length > 2 && IsSep(root[0]) && IsSep(root[1]);
+    }
 
     /// <summary>
     /// 父目录提取（设计文档 §2.8 dirname）：拆根 + 折叠组件 + 去掉最后一个组件 + 渲染输出。

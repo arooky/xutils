@@ -1,6 +1,6 @@
 # pathx — 路径解释与转换工具
 
-> 状态：v0.7 已发布 · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.7.0 · 修订：2026-09-15
+> 状态：v0.7.1 稳定化补丁 · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.7.1 · 修订：2026-09-26
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅 normalize / absolute / relative / split，其余为后续扩展
 > 变更记录：2026-07-30 依同类工具对标调研（realpath / cygpath / wslpath / PowerShell / Python pathlib / Node.js path / Go filepath）新增 split `extensions[]`（§2.2）、全局选项 `--as`（§2.1）、v0.2+ 候选清单（§2.3）
@@ -12,6 +12,8 @@
 > 变更记录：2026-09-13 **v0.5 定稿**——新增 `join` 子命令（§2.7，对标 Node path.join / Go filepath.Join）；修正 CanonicalRootKey 边界使 `same`/`relative` 把 **裸** server-only UNC 根 `\\server` 与 `\\server\` 视为同一根（§2.3 裁决记录；`\\?\` 长路径前缀形态显式排除，保持 v0.4 行为）；14 命令全量适用矩阵（§2.6）；v0.1–v0.4 已定契约不变（机器轨兼容性红线，§10）
 > 变更记录：2026-09-15 **v0.6 定稿**——新增 `dirname`（§2.8，对标 GNU coreutils dirname / Node path.dirname）与 `is-under`（§2.8，对标 Python PurePath.is_relative_to）两个子命令；16 命令全量适用矩阵（§2.6）；对标遗留项 `dirname`/`is-under` 由"长期候选"升格纳入 v0.6；v0.1–v0.5 已定契约不变（机器轨兼容性红线，§10）
 > 变更记录：2026-09-15 **v0.7 定稿**——新增 `commonpath`（§2.9，对标 Python `os.path.commonpath`：组件前缀而非字符前缀）；`is-under` 增补非安全边界声明（§2.8/§6）；17 命令全量适用矩阵（§2.6）；v0.1–v0.6 已定契约不变（机器轨兼容性红线，§10；envelope `version` 升至 0.7.0 为允许的 golden 例外）
+> 变更记录：2026-09-23 **v0.7 稳定化澄清**——不新增命令或 flag。澄清 POSIX 实现定义根 `//` 是 Unix 根、按 Ordinal 比较，不得因双前导分隔符当成 UNC（§2.3）；`commonpath` 的 stdin 空记录使整次聚合失败，不按逐记录 JSONL 继续（§2.9）
+> 变更记录：2026-09-26 **v0.7.1 稳定化补丁**——不新增命令或 flag。POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）。envelope `version` 升至 `0.7.1`。JSON schema、退出码与命令面不变
 
 ## 1. 一句话定位
 
@@ -34,6 +36,7 @@ pathx <subcommand> [args] [flags]
 | **v0.5（已发布）** | `join` + CanonicalRootKey UNC 边界修正 | §2.7 为定稿规格（含裁决记录）；`join` 对标 Node/Go/Python 的词法拼接；修正 server-only UNC 根尾分隔符的 `same`/`relative` 同一性判定（§2.3 裁决记录） |
 | **v0.6（已发布）** | `dirname` + `is-under` | §2.8 为定稿规格（含裁决记录）；`dirname` 对标 GNU coreutils/Node/Python 的父目录提取；`is-under` 对标 Python `PurePath.is_relative_to()` 的路径包含判定；已合入 master 并以 `pathx-v0.6.0` 打标签发布 |
 | **v0.7（已发布）** | `commonpath` + `is-under` 非安全边界声明 | §2.9 为定稿规格；`commonpath` 对标 Python `os.path.commonpath`（组件前缀）；本版不纳入 `with-name` / glob；已合入 master 并以 `pathx-v0.7.0` 打标签发布 |
+| **v0.7.1（本版）** | 无新子命令 | POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）；不新增 flag；不覆盖 `pathx-v0.7.0` |
 
 v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选清单定稿去向》；v0.4 范围已定稿（§2.6），对标遗留项已全部终局裁决（§2.6《对标遗留项最终去向》）；v0.5 从遗留项中采纳 `join`（§2.7）；v0.6 从遗留项中采纳 `dirname`/`is-under`（§2.8）；v0.7 采纳 `commonpath`（§2.9），`with-suffix` 仍为长期候选（不排期），无遗留待决候选。
 
@@ -255,7 +258,7 @@ pathx isabs "../x" && echo yes   # → false（退出码 1，yes 不打印）
 
 **词法模式（默认，纯词法）**：两路径各自绝对化（基于 cwd，规则同 `absolute`）+ 规范化后逐组件比较；不要求路径存在。
 
-- 大小写策略**与 v0.1 `relative` 完全一致**（同一比较原语）：Windows 风格根（盘符 / UNC / `\\?\` 前缀）→ 根与组件均按 OrdinalIgnoreCase；Unix 根 → Ordinal（大小写敏感）；`--ci` 强制全部 OrdinalIgnoreCase（覆盖 Unix 根场景，如 macOS 默认大小写不敏感卷）
+- 大小写策略**与 v0.1 `relative` 完全一致**（同一比较原语）：Windows 风格根（盘符 / UNC / `\\?\` 前缀）→ 根与组件均按 OrdinalIgnoreCase；Unix 根 → Ordinal（大小写敏感）；`--ci` 强制全部 OrdinalIgnoreCase（覆盖 Unix 根场景，如 macOS 默认大小写不敏感卷）。**POSIX 实现定义根 `//`（`--as unix` 下恰好两个前导 `/`，后面没有 server 组件）是 Unix 根，不是 UNC**：组件按 Ordinal 比较。联合解析下的 `//server` / `\\server` 仍是 UNC 根，忽略大小写。不得因 `//` 以双分隔符开头就套用 Windows 风格，也不得把 `\\?\` 长路径前缀形态改判成裸 server-only UNC（后者的尾分隔符归一见下条，长路径前缀显式排除）
 - 两路径分属不同风格根（如 `C:\x` vs `/x`）→ 合法判定，结果"不同"（退出码 1），不报错；分隔符风格差异（`C:/x` vs `C:\x`）不影响同一性
 - 空路径（任一参数）→ `invalid_path`，退出码 **3**
 
@@ -950,7 +953,7 @@ printf 'a/b\nc/d\n' | pathx dirname -      # → a\nc
 - **不是文件系统安全边界**：符号链接 / junction / 8.3 短名 / 卷大小写 / TOCTOU 均可绕过；不得当 jail、chroot 或授权检查使用（§6）
 - **归一化后比较**：对 base 和 target 各自调用 `AbsoluteParts`（基于 cwd 绝对化 + 词法规范化），然后逐组件前缀比较；等价于 `relative --base` 的 under 判定逻辑
 - **根必须相同**：跨根（如 `C:\` vs `D:\`、不同 UNC server）→ `is_under=false`，退出码 **1**（合法判定而非错误，ok=true）
-- **大小写敏感性**：Windows 风格根（盘符/UNC/`\\?\`）不敏感（OrdinalIgnoreCase）；Unix 根敏感（Ordinal）；与 `same` 命令保持一致的跨平台策略
+- **大小写敏感性**：Windows 风格根（盘符/UNC/`\\?\`）不敏感（OrdinalIgnoreCase）；Unix 根敏感（Ordinal），含 POSIX 实现定义根 `//`（§2.3）；与 `same` 命令保持一致的跨平台策略
 - **默认严格子目录语义（裁决）**：`--base /usr /usr` → `is_under=false`，退出码 1。理由：“under”的自然语义是“在…之下”，自身不算“之下”；与 Python `is_relative_to()` 的差异显式记录（Python 自身返回 True）；提供 `--or-self` flag 包含自身（此时 `--base /usr /usr` → `is_under=true`，退出码 0）
 - **UNC 路径**：正确比较根部分（server+share），根不同则直接 `is_under=false`
 - **空 base 或空 target** → `error.code="invalid_path"`，退出码 **3**
@@ -1018,10 +1021,10 @@ v0.7 不改变 v0.1–v0.6 任何已定稿契约（机器轨兼容性红线，�
 - **组件前缀而非字符前缀**：`/usr/lib` 与 `/usr/local/lib` → `/usr`，**不得**得到 `/usr/l`
 - **混用绝对/相对** → `error.code="invalid_path"`，退出码 **3**（对齐 Python `ValueError: Can't mix absolute and relative paths`）
 - **跨根**（不同盘符、不同 UNC server/share）或相对路径折叠后无公共组件（如 `foo` 与 `bar`）→ `error.code="no_common_path"`，退出码 **1**
-- **大小写**：Windows 风格根 OrdinalIgnoreCase，其余 Ordinal（与 `is-under`/`same` 一致）；输出拼写取**第一条**路径的根与公共组件
+- **大小写**：Windows 风格根 OrdinalIgnoreCase，其余 Ordinal（与 `is-under`/`same` 一致，含 POSIX `//` 根，§2.3）；输出拼写取**第一条**路径的根与公共组件
 - **尾部分隔符 / `.` / `..`**：先按 `normalize` 同源规则折叠再比较；`/usr/lib/` 与 `/usr/lib` → `/usr/lib`；`.` 与 `foo/..` → `.`
 - **空路径** → `invalid_path`，退出码 **3**
-- **stdin `-`**：把全部记录聚合成**一次** `commonpath` 计算，人类轨一条结果、`--json` **一条 envelope**（不是 JSONL）。空流或不足 2 条 → 退出码 **2**
+- **stdin `-`**：把全部记录聚合成**一次** `commonpath` 计算，人类轨一条结果、`--json` **一条 envelope**（不是 JSONL）。空流或不足 2 条 → 退出码 **2**。记录内容原样参与比较（`--read0` 不剥 CR/LF，§2.6）。空记录是空路径：整次聚合失败（`invalid_path`，退出码 **3**，一条错误结果），不按 §2.6 逐记录批处理那样写出已成功的行并继续
 - **auto 输出分隔符**：扫描全部显式路径（含 stdin 聚合后的记录），取首个出现的分隔符（`DetectSeparator`）
 - **不能当安全边界**：同 `is-under`（§6）
 
@@ -1074,7 +1077,7 @@ printf 'a/b/c\na/b/d\n' | pathx commonpath -          # → a/b
 ```json
 {
   "tool": "pathx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "normalize",
   "ok": true,
   "result": { "input": "./src/../src/main.cpp", "normalized": "src/main.cpp" },
@@ -1087,7 +1090,7 @@ printf 'a/b/c\na/b/d\n' | pathx commonpath -          # → a/b
 ```json
 {
   "tool": "pathx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "relative",
   "ok": false,
   "result": null,
@@ -1143,6 +1146,8 @@ v0.5 **同样不新增 error.code**：`join` 仅复用 `invalid_path`（空段�
 v0.6 **不新增既有命令的 error.code**：`dirname` 与 `is-under` 仅复用 `invalid_path`（空路径）；用法错误为退出码 2，不进 JSON envelope；`is-under` 判定为 false 时 ok=true、退出码 1（合法判定而非错误，同 `isabs`/`same` 既有模式）。JSON envelope 结构与全部既有 result schema 字节级不变（§10 兼容性红线）。
 
 v0.7 **新增 error.code `no_common_path`**（仅 `commonpath`，退出码 1）：跨根或相对路径无公共组件。混用绝对/相对与空路径仍复用 `invalid_path`。既有命令的 result schema 与 error.code 枚举不变；envelope `version` 升至 `0.7.0`（允许的 golden 例外，§10）。
+
+v0.7.1 **不新增 error.code、不新增退出码、不改命令面**：POSIX 实现定义根 `//` 的大小写比较固定为 Ordinal（§2.3）。envelope `version` 升至 `0.7.1`（允许的 golden 例外）。
 
 ## 5. 平台与编码规则
 
@@ -1359,4 +1364,9 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 - 本版不做 `with-name`、不做 glob、不 push
 - 实现阶段注意事项：`completion`/`man`/`HelpText` 六项联动；`Read0Applicable` 对 `commonpath` 的 `-` 聚合特殊处理；新增 `CommonPathResult` 登记 `PathxJsonContext`
 
-> 仓库实现已对齐本文档 v0.1–v0.7；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。
+### v0.7.1 交付状态（本版）
+
+- 无新子命令、无新 flag。POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）；`pathx-v0.7.0` 不覆盖
+- envelope `version` 升至 `0.7.1`（允许的 golden 例外）。JSON schema、退出码与命令面不变
+
+> 仓库实现已对齐本文档 v0.1–v0.7.1；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。

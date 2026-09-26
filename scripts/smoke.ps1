@@ -553,6 +553,10 @@ Write-Note "夹具  ：$Fixtures"
 if ($needPathx) {
     Write-Section 'pathx'
 
+    Invoke-Case -Name '-V 输出版本' -Exe $Pathx -Expect 0 `
+        -CliArgs @('-V') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'pathx 0.7.1' }
+
     Invoke-Case -Name 'normalize 折叠 . 与 ..' -Exe $Pathx -Expect 0 `
         -CliArgs @('normalize', (Join-Path $Tree 'src\..\docs\.\README.md')) `
         -Validate { param($r) $r.StdOut.TrimEnd() -eq (Join-Path $Tree 'docs\README.md') }

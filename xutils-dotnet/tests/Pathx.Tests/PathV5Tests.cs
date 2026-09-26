@@ -222,8 +222,9 @@ public class CanonicalRootKeyTests
         => Assert.True(PathLexical.RootsEqual(a, b));
 
     /// <summary>
-    /// POSIX `//` 陷阱护栏：IsWindowsStyleRoot("//") 为 true，若无差别 TrimEnd 会把 "//" 清成空串、
-    /// "/" 留 "/"，键空间被搅乱且有与其它根意外相等的风险——剥尾只命中"双前导分隔符 + 恰一个组件"。
+    /// POSIX `//` 陷阱护栏：剥尾只命中“双前导分隔符 + 恰一个组件 + 尾分隔符”。
+    /// 恰好两个字符的 `//` 不满足长度条件，不会被收成空串；它也不是 Windows 风格根
+    /// （<see cref="PathLexical.IsWindowsStyleRoot"/>），组件比较走 Ordinal（§2.3）。
     /// </summary>
     [Theory]
     [InlineData("//", "/")]            // 双斜杠根 ≠ 单斜杠根（键 "//" 不被清空）

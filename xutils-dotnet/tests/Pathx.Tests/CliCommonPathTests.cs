@@ -257,6 +257,46 @@ public class CommonPathCliTests
         Assert.Equal("a/b\n", r.StdOut);
     }
 
+    /// <summary>流末尾无 NUL 的残片仍算一条记录，整次聚合成一条结果（§2.6/§2.9）。</summary>
+    [Fact]
+    public void Read0_TrailingFragment_AggregatesOnce()
+    {
+        CliResult r = Run("a/b/c\0a/b/d", "commonpath", "-", "--read0", "--json");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal(
+            OkEnvelope("""{"paths":["a/b/c","a/b/d"],"common":"a/b"}"""),
+            r.StdOut);
+        Assert.Equal(1, r.StdOut.Count(static c => c == '\n'));
+    }
+
+    /// <summary>
+    /// 空记录是空路径：整次聚合失败，一条错误 envelope，不按逐记录 JSONL 继续（§2.9）。
+    /// 对照 normalize 批处理：空记录写 stderr 后仍输出其余行。
+    /// </summary>
+    [Fact]
+    public void Read0_EmptyRecord_FailsWholeAggregation()
+    {
+        CliResult human = Run("a/b\0\0c/d\0", "commonpath", "-", "--read0");
+        Assert.Equal(ExitCodes.InvalidInput, human.Exit);
+        Assert.Equal("", human.StdOut);
+        Assert.Contains("path is empty", human.StdErr);
+
+        CliResult json = Run("a/b\0\0c/d\0", "commonpath", "-", "--read0", "--json");
+        Assert.Equal(ExitCodes.InvalidInput, json.Exit);
+        Assert.Equal(ErrEnvelope("invalid_path", "path is empty"), json.StdOut);
+        Assert.Equal("", json.StdErr);
+        Assert.Equal(1, json.StdOut.Count(static c => c == '\n'));
+    }
+
+    /// <summary>--read0 不剥 CR：尾随 CR 留在组件里，与无 CR 的同名组件不是公共后缀（§2.6）。</summary>
+    [Fact]
+    public void Read0_PreservesTrailingCrInComparison()
+    {
+        CliResult r = Run("a/b\r\0a/b\0", "commonpath", "-", "--read0");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("a\n", r.StdOut);
+    }
+
     // ---- --help / 命令面联动 ----
 
     [Fact]
