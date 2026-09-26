@@ -1,6 +1,6 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 状态：v0.3 本版定稿 · 技术栈：C#/.NET · 版本目标：0.3.0
+> 状态：v0.3.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -21,10 +21,11 @@ gitrecent [options] [repo] [--] [pathspec...]
 |------|------|------|
 | v0.1（已发布） | 当前分支 `git log` 摘要：提交列表、作者计数、文件触及计数；`--limit` / `--days` / `--author`；工作树路径；双轨输出 | 最小可用集 |
 | v0.2（已发布） | `--since` 原始 git 时间串；可选路径过滤（`repo` 之后的位置参数或 `--` 后的 pathspec）；`--first-parent` | 已发布 `gitrecent-v0.2.0` |
-| **v0.3（本版）** | `--group directory`：把触及文件按仓库相对路径的第一段目录聚合（只读分组，不是 gitk） | 本文档定稿范围 |
+| v0.3（已发布） | `--group directory`：把触及文件按仓库相对路径的第一段目录聚合（只读分组，不是 gitk） | 已发布 `gitrecent-v0.3.0`（本补丁不覆盖） |
+| **v0.3.1（本版补丁）** | 无新 flag。log 用 NUL 分隔并按字节反引用 C 引用；引号内原样 Unicode 与转义字节按严格 UTF-8 合并；无提交且 `for-each-ref` 没有引用诊断才算空仓，损坏引用是 `git_failed` | 不扩命令面；不覆盖 `gitrecent-v0.3.0` |
 | 更后（仅记录不实现） | `--extensions`、`--heatmap`、裸仓 | 明确非目标，见 §6 |
 
-v0.3 兼容：不传 `--group` 时，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.2 一致。`--json` 的 `version` 升为 `0.3.0`，并**追加**默认字段 `group=null`、`groups=null`；既有字段含义不变。`--group directory` 可与 `--limit` / `--days` / `--since` / pathspec / `--first-parent` / `--author` 组合；分组只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。
+v0.3 兼容：不传 `--group` 时，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.2 一致。`--json` 的 `version` 为 `0.3.1`（v0.3.0 起追加默认字段 `group=null`、`groups=null`，本补丁不改字段）；既有字段含义不变。`--group directory` 可与 `--limit` / `--days` / `--since` / pathspec / `--first-parent` / `--author` 组合；分组只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -60,7 +61,7 @@ gitrecent --group directory --limit 5    # 按顶层目录聚合触及文件
 | Flag | 默认 | 规则 |
 |------|------|------|
 | `--limit N` | 10 | 最多取 N 条提交，范围 **1–1000**；越界 → `error.code="invalid_limit"`，退出码 **3** |
-| `--days N` | 省略（不按日期截） | 映射为 `git log --since=N days ago`，与 `--limit` 同时生效；范围 **1–36500**；越界 → `error.code="invalid_days"`，退出码 **3** |
+| `--days N` | 省略（不按日期截） | 映射为单个参数 `git log --since=N days ago`，与 `--limit` 同时生效；范围 **1–36500**；越界 → `error.code="invalid_days"`，退出码 **3**。上界只约束本工具；窗口由本机 git approxidate 解释（过大的 N 可能落到 git 无法表示的时间并得到空列表，仍是退出码 0） |
 | `--since S` | 省略 | 原样交给 `git log --since=`（git approxidate：如 `2 weeks ago`、`2024-01-01`、`yesterday`）。本工具**不**二次解析。空白串 → `error.code="invalid_since"`，退出码 **3**。git 因该时间串非零退出 → `error.code="git_failed"`，退出码 **1**（部分 git 版本会吞掉无法识别的串并成功）。含空格的时间串须作为**一个**参数（加引号） |
 | `--author S` | 省略 | 原样交给 `git log --author=`（Git 子串/正则语义，**无 `me` 别名**） |
 | `--first-parent` | 关 | 传给 `git log --first-parent`：合并提交只沿第一父提交。默认关闭（与 v0.1 / 默认 `git log` 一致） |
@@ -74,7 +75,7 @@ gitrecent --group directory --limit 5    # 按顶层目录聚合触及文件
 - 省略全部 pathspec：不过滤路径（与 v0.1 相同）
 - **单个位置参数且未写在 `--` 之后时仍是 `repo`**（v0.1 兼容）：`gitrecent src/` 表示「把 `src/` 当工作树位置」，不是「过滤到 `src/`」
 - 当前仓库按路径过滤须写 `gitrecent -- src/` 或 `gitrecent . -- src/`
-- 以 `-` 开头的 pathspec 必须放在 `--` 之后（否则视为未知 flag）
+- 以 `-` 开头的 pathspec 必须放在 `--` 之后（否则视为未知 flag，`error.code="usage"`，退出码 **2**；已进入命令动作，`--json` 有 envelope）
 - 不解释 git pathspec 语法（含 glob、`:(glob)` 等），也不把 pathspec 改成绝对路径
 - 空的 `--`（后面没有任何 token）与未过滤相同
 
@@ -99,15 +100,16 @@ gitrecent --group directory --limit 5    # 按顶层目录聚合触及文件
 Git 调用（I/O，不是纯函数）：
 
 - 通过 `ProcessStartInfo` + `ArgumentList` spawn 本机 `git`，不经 shell，不引 LibGit2Sharp
-- 固定注入 `-C <repo> -c core.quotepath=false`（Unicode 路径不八进制转义）
-- 环境变量 `GIT_TERMINAL_PROMPT=0`
-- stdout/stderr 按 **UTF-8**
+- 固定注入 `-C <repo> -c core.quotepath=false -c i18n.logOutputEncoding=utf-8`。`quotepath=false` 避免把非 ASCII 字节写成八进制；`logOutputEncoding` 覆盖仓库或用户配置，保证提交说明按 UTF-8 输出。引号、反斜杠和控制字符仍会被 Git 用 C 字符串引用，解析时按字节反引用再 UTF-8 解码
+- 子进程环境只追加 `GIT_TERMINAL_PROMPT=0`、`GIT_OPTIONAL_LOCKS=0`、`GCM_INTERACTIVE=Never`，不修改用户环境
+- stdout/stderr 按 **UTF-8** 解码
 - 子进程超时 **30s** → 退出码 **124**
-- 日志格式：`git log --pretty=format:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --name-only -n <limit> [--since=...] [--author=...] [--first-parent] [-- <pathspec>...]`
+- 日志格式：`git log --pretty=format:%H%x00%an%x00%ae%x00%aI%x00%s --name-only -n <limit> [--since=...] [--author=...] [--first-parent] [-- <pathspec>...]`
+- 字段分隔符是 NUL（`%x00`）。作者名、邮箱或主题中的 Unit Separator 仍属于原字段
 - `--days N` → 单个参数 `--since=N days ago`；`--since S` → 单个参数 `--since=S`
 - 有 pathspec 时在选项之后插入 `--`，再逐个追加 pathspec（避免被 git 当成修订）
 - 默认跟随 `git log`（当前分支）。**不传** `--first-parent` 时行为与 v0.1 相同（**不**加 `-m`）。合并提交常无文件列表，对应 `files` 为空数组
-- 尚未产生任何提交的仓库：成功，空列表，`head` 为 `null`（不把 `git log` 的 128 当成失败）
+- 尚未产生任何提交的仓库：`symbolic-ref HEAD` 成功，`rev-parse --verify HEAD` 的 stderr 整段只是 `Needed a single revision` 或 `does not have any commits yet`，且只读 `for-each-ref --format=%(objectname)` 没有对象、没有诊断时成功，空列表，`head` 为 `null`。`verify` 正文里再混有其它诊断，或 `for-each-ref` 报告损坏引用，都是 `git_failed`，不得当成空仓。`bad object`、空 stderr 同样不是空仓
 
 成功时人类轨（默认）来自同一 `RecentSummary`：
 
@@ -197,7 +199,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5、124。
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -242,7 +244,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -305,7 +307,7 @@ I/O / 用法失败（未形成摘要）：
 
 - 路径参数在 Windows 上同时接受 `/` 与 `\`；Linux/macOS 按 POSIX 路径
 - 所有文本按 UTF-8 处理（conventions §4）；git log 解析器将 CRLF / CR 规范为 LF
-- `core.quotepath=false`，中文等 Unicode 文件名按 UTF-8 原样进入 `files`
+- `core.quotepath=false` 且 `i18n.logOutputEncoding=utf-8`：中文等 Unicode 文件名与提交说明按 UTF-8 进入结果。Git 仍会引用引号、反斜杠和控制字符；同一对引号里可以混有原样 Unicode 与转义。解析器把未转义字符的 UTF-8 字节和反转义字节按严格 UTF-8 合并，`files` 里是仓库路径本身，不是带引号的转义文本。非法转义或孤立代理项是 `git_failed`
 - Git 可执行文件名：`git`（Windows 上即 PATH 中的 `git.exe`）
 - v0.3 只支持**工作树**；裸仓视为 `not_a_repo`
 - 本机必须安装 Git；工具不捆绑 git
@@ -341,13 +343,13 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.1`。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Gitrecent/` + `xutils-dotnet/tests/Gitrecent.Tests/`，挂入 `XUtils.slnx`（v0.1 已挂入，本版不改 slnx）
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Cli/GitProcess.cs`（I/O）+ `Core/GitLogParser.cs`（纯函数）+ `Output/` + `Docs/`；目录不映射命名空间
-- Git 是 I/O：spawn 与编码在 `GitProcess`；解析与聚合在 `GitLogParser`；禁止把 `git log` 当成纯函数去 mock 掉真实进程路径
+- Git 是 I/O：spawn 与编码在 `GitProcess`；解析与聚合在 `GitLogParser`（NUL 字段分隔、C 引用反引用）；禁止把 `git log` 当成纯函数去 mock 掉真实进程路径
 - `--` 分隔在入口拆开（对齐 runx/timex）：`--` 之后全部是 pathspec，不交给 System.CommandLine 当 flag
 - 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.2 六条，含对本仓 `gitrecent --group directory --limit 5`）；命令级用例在**临时真实 git 仓库**上跑，含 `--since` 日期截断、路径过滤、`--first-parent` 合并线、`--group directory` 顶层 `_` 与第一段聚合
 - 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF；分组同时接受 `/` 与 `\` 分段
@@ -355,4 +357,4 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 
 ## 10. v0.3 范围冻结
 
-v0.3 只交付 §2.0 本版行：`--group directory` 只读分组。`--extensions`、`--heatmap`、裸仓、man/completion、写操作均不进入本标签。
+v0.3 只交付 `--group directory` 只读分组。v0.3.1 不新增 flag，只收紧已有 log 解析与空仓判定。`--extensions`、`--heatmap`、裸仓、man/completion、写操作均不进入本标签。

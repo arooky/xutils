@@ -266,4 +266,123 @@ public class GitLogParserTests
     [Fact]
     public void ValidateQuery_AcceptsDirectoryGroup()
         => GitLogParser.ValidateQuery(new LogQuery(10, null, null, null, false, [], GitLogParser.GroupDirectory));
+
+    /// <summary>
+    /// 转义序列取自本机 git log --name-only（core.quotepath=false 仍会引用引号、反斜杠和控制字符）。
+    /// 命令级用例再用真实仓库复核，这里只锁反引用映射。
+    /// </summary>
+    [Fact]
+    public void Parse_UnquotesGitCStylePath()
+    {
+        string sha = new string('c', 40);
+        string log = Header(sha, "A", "a@x", "2026-01-02T00:00:00Z", "weird") + "\n"
+            + "\"qdir/a\\\"b.txt\"\n"
+            + "\"qdir/a\\tb.txt\"\n"
+            + "\"qdir/a\\nb.txt\"\n"
+            + "\"qdir/a\\\\b.txt\"\n"
+            + "\"qdir/a\\037b.txt\"\n"
+            + "\"\\344\\270\\255.txt\"\n";
+        ParsedCommit[] parsed = GitLogParser.Parse(log);
+        Assert.Single(parsed);
+        Assert.Equal(
+            new[]
+            {
+                "qdir/a\"b.txt",
+                "qdir/a\tb.txt",
+                "qdir/a\nb.txt",
+                "qdir/a\\b.txt",
+                "qdir/a\u001fb.txt",
+                "中.txt",
+            },
+            parsed[0].Files);
+        Assert.Equal("qdir", GitLogParser.DirectoryGroupName(parsed[0].Files[0]));
+        Assert.Equal("qdir", GitLogParser.DirectoryGroupName(parsed[0].Files[4]));
+    }
+
+    /// <summary>
+    /// core.quotepath=false 时，Git 在一对引号里混写原样 Unicode 与转义。
+    /// 该行形状来自本机 git log --name-only（quotepath=false）："中文\t.txt"。
+    /// </summary>
+    [Fact]
+    public void Parse_UnquotesLiteralUnicodeMixedWithEscapes()
+    {
+        string sha = new string('f', 40);
+        string emoji = "\U0001F600";
+        string log = Header(sha, "A", "a@x", "2026-01-02T00:00:00Z", "mix") + "\n"
+            + "\"中文\\t.txt\"\n"
+            + "\"中\\t文.txt\"\n"
+            + "\"\\344\\270\\255文\\t2.txt\"\n"
+            + "\"qdir/a\\\"b\\t.txt\"\n"
+            + "\"qdir/a\\\\b\\011.txt\"\n"
+            + "\"" + emoji + "\\t.txt\"\n";
+        ParsedCommit[] parsed = GitLogParser.Parse(log);
+        Assert.Equal(
+            new[]
+            {
+                "中文\t.txt",
+                "中\t文.txt",
+                "中文\t2.txt",
+                "qdir/a\"b\t.txt",
+                "qdir/a\\b\t.txt",
+                emoji + "\t.txt",
+            },
+            Assert.Single(parsed).Files);
+    }
+
+    [Fact]
+    public void Parse_RejectsIllegalEscapeAndLoneSurrogateInsideQuotes()
+    {
+        string sha = new string('a', 40);
+        string illegal = Header(sha, "A", "a@x", "2026-01-02T00:00:00Z", "bad") + "\n\"\\q.txt\"\n";
+        GitrecentException badEscape = Assert.Throws<GitrecentException>(() => GitLogParser.Parse(illegal));
+        Assert.Equal("git_failed", badEscape.Code);
+        Assert.Equal(1, badEscape.ExitCode);
+        Assert.DoesNotContain("\\q", badEscape.Message);
+
+        string lone = Header(sha, "A", "a@x", "2026-01-02T00:00:00Z", "bad") + "\n\"\uD800\\t.txt\"\n";
+        GitrecentException badSurrogate = Assert.Throws<GitrecentException>(() => GitLogParser.Parse(lone));
+        Assert.Equal("git_failed", badSurrogate.Code);
+        Assert.Equal(1, badSurrogate.ExitCode);
+    }
+
+    [Fact]
+    public void Parse_AuthorAndSubjectKeepUnitSeparator()
+    {
+        string sha = new string('d', 40);
+        string log = Header(sha, "Ada\u001fLovelace", "ada@example.com", "2026-01-02T00:00:00Z", "sub\u001fject");
+        ParsedCommit[] parsed = GitLogParser.Parse(log);
+        Assert.Single(parsed);
+        Assert.Equal("Ada\u001fLovelace", parsed[0].AuthorName);
+        Assert.Equal("ada@example.com", parsed[0].AuthorEmail);
+        Assert.Equal("2026-01-02T00:00:00Z", parsed[0].AuthorDate);
+        Assert.Equal("sub\u001fject", parsed[0].Subject);
+        Assert.Empty(parsed[0].Files);
+    }
+
+    [Fact]
+    public void UnbornHead_RequiresKnownEmptyMessage()
+    {
+        Assert.True(GitProcess.IsUnbornHead(128, "", "fatal: Needed a single revision\n"));
+        Assert.True(GitProcess.IsUnbornHead(128, "", "fatal: your current branch 'master' does not have any commits yet\n"));
+        Assert.False(GitProcess.IsUnbornHead(128, "", "fatal: bad object HEAD\n"));
+        Assert.False(GitProcess.IsUnbornHead(128, "", "fatal: your current branch appears to be broken\n"));
+        Assert.False(GitProcess.IsUnbornHead(128, "", ""));
+        Assert.False(GitProcess.IsUnbornHead(0, new string('a', 40), ""));
+        Assert.False(GitProcess.IsUnbornHead(1, new string('a', 40), "fatal: bad object HEAD\n"));
+        Assert.False(GitProcess.IsUnbornHead(
+            128,
+            "",
+            "warning: ignoring broken ref refs/heads/main\nfatal: Needed a single revision\n"));
+    }
+
+    [Fact]
+    public void Parse_RejectsUnterminatedGitQuote()
+    {
+        string sha = new string('e', 40);
+        string log = Header(sha, "A", "a@x", "2026-01-02T00:00:00Z", "bad") + "\n\"unterminated\n";
+        GitrecentException e = Assert.Throws<GitrecentException>(() => GitLogParser.Parse(log));
+        Assert.Equal("git_failed", e.Code);
+        Assert.Equal(1, e.ExitCode);
+        Assert.DoesNotContain("unterminated", e.Message);
+    }
 }

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace Gitrecent;
 
@@ -17,7 +18,8 @@ internal sealed record ParsedCommit(
 /// </summary>
 internal static class GitLogParser
 {
-    internal const char UnitSep = '\x1f';
+    /// <summary>pretty 字段分隔符。用 NUL：作者名和主题可以含 Unit Separator，但不能含 NUL。</summary>
+    internal const char UnitSep = '\0';
     internal const int DefaultLimit = 10;
     internal const int MinLimit = 1;
     internal const int MaxLimit = 1000;
@@ -29,8 +31,8 @@ internal static class GitLogParser
     /// <summary>无斜杠顶层文件的组名（写死，设计文档 §2.2）。</summary>
     internal const string TopLevelGroupName = "_";
 
-    /// <summary>交给 git log 的 --pretty=format: 字符串（%x1f = UnitSep）。</summary>
-    internal const string PrettyFormat = "%H%x1f%an%x1f%ae%x1f%aI%x1f%s";
+    /// <summary>交给 git log 的 --pretty=format: 字符串（%x00 = NUL = <see cref="UnitSep"/>）。</summary>
+    internal const string PrettyFormat = "%H%x00%an%x00%ae%x00%aI%x00%s";
 
     /// <summary>校验 --limit / --days / --since；越界或空白 since 抛 <see cref="GitrecentException"/>。</summary>
     internal static void ValidateQuery(LogQuery query)
@@ -61,6 +63,7 @@ internal static class GitLogParser
     /// <summary>
     /// 解析 <c>git log --pretty=format:PrettyFormat --name-only</c> 的 stdout。
     /// CRLF / CR 规范为 LF；空输入得到空数组。
+    /// 文件行若被 Git 用 C 字符串引用，按字节反引用后再 UTF-8 解码。
     /// </summary>
     internal static ParsedCommit[] Parse(string logText)
     {
@@ -111,7 +114,7 @@ internal static class GitLogParser
             {
                 continue;
             }
-            files.Add(line);
+            files.Add(UnquoteGitPath(line));
         }
 
         Flush();
@@ -231,6 +234,133 @@ internal static class GitLogParser
     internal static string FormatLimit(int limit) => limit.ToString(CultureInfo.InvariantCulture);
 
     internal static string FormatDays(int days) => days.ToString(CultureInfo.InvariantCulture);
+
+    private static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>
+    /// Git <c>quote_c_style</c> 反引用。未以引号开头的行原样返回（已由进程按 UTF-8 解码）。
+    /// 引号内的八进制转义是原始字节，不是 Latin-1 码位。
+    /// </summary>
+    private static string UnquoteGitPath(string line)
+    {
+        if (line.Length == 0 || line[0] != '"')
+        {
+            return line;
+        }
+
+        var bytes = new List<byte>(line.Length);
+        int i = 1;
+        while (i < line.Length)
+        {
+            char c = line[i];
+            if (c == '"')
+            {
+                if (i != line.Length - 1)
+                {
+                    throw BadPathQuote();
+                }
+                return DecodeQuotedPath(bytes);
+            }
+            if (c != '\\')
+            {
+                if (char.IsHighSurrogate(c))
+                {
+                    if (i + 1 >= line.Length || !char.IsLowSurrogate(line[i + 1]))
+                    {
+                        throw BadPathQuote();
+                    }
+                    AppendUtf8(bytes, line.AsSpan(i, 2));
+                    i += 2;
+                    continue;
+                }
+                if (char.IsLowSurrogate(c))
+                {
+                    throw BadPathQuote();
+                }
+                if (c <= 0x7F)
+                {
+                    bytes.Add((byte)c);
+                }
+                else
+                {
+                    AppendUtf8(bytes, line.AsSpan(i, 1));
+                }
+                i++;
+                continue;
+            }
+            if (i + 1 >= line.Length)
+            {
+                throw BadPathQuote();
+            }
+            i++;
+            char escaped = line[i];
+            if (escaped is >= '0' and <= '7')
+            {
+                int value = 0;
+                int digits = 0;
+                while (digits < 3 && i < line.Length && line[i] is >= '0' and <= '7')
+                {
+                    value = (value << 3) + (line[i] - '0');
+                    digits++;
+                    i++;
+                }
+                if (value > 255)
+                {
+                    throw BadPathQuote();
+                }
+                bytes.Add((byte)value);
+                continue;
+            }
+            byte simple = escaped switch
+            {
+                'a' => 0x07,
+                'b' => 0x08,
+                't' => 0x09,
+                'n' => 0x0A,
+                'v' => 0x0B,
+                'f' => 0x0C,
+                'r' => 0x0D,
+                '\\' => (byte)'\\',
+                '"' => (byte)'"',
+                _ => throw BadPathQuote(),
+            };
+            bytes.Add(simple);
+            i++;
+        }
+        throw BadPathQuote();
+    }
+
+    /// <summary>引号内未转义的 Unicode 按严格 UTF-8 并入字节流，不替换非法序列。</summary>
+    private static void AppendUtf8(List<byte> bytes, ReadOnlySpan<char> chars)
+    {
+        try
+        {
+            int count = Utf8Strict.GetByteCount(chars);
+            byte[] encoded = new byte[count];
+            Utf8Strict.GetBytes(chars, encoded);
+            bytes.AddRange(encoded);
+        }
+        catch (ArgumentException)
+        {
+            throw BadPathQuote();
+        }
+    }
+
+    private static string DecodeQuotedPath(List<byte> bytes)
+    {
+        try
+        {
+            return Utf8Strict.GetString(bytes.ToArray());
+        }
+        catch (DecoderFallbackException)
+        {
+            throw BadPathQuote();
+        }
+    }
+
+    /// <summary>不把原始路径写进错误正文，避免控制字符或意外内容进入 stderr。</summary>
+    private static GitrecentException BadPathQuote()
+        => GitrecentException.GitFailed("unreadable git path quoting");
 
     private static string[] DistinctOrdinal(List<string> files)
     {

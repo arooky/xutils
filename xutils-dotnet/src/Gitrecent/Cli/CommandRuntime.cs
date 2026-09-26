@@ -48,6 +48,14 @@ internal static class CommandRuntime
         bool firstParent = parseResult.GetValue(query.FirstParent);
         string? group = parseResult.GetValue(query.Group);
         string[] positional = parseResult.GetValue(query.Paths) ?? [];
+        foreach (string path in positional)
+        {
+            // 以 - 开头的 pathspec 必须写在 -- 之后，否则与未知 flag 一样拒绝。
+            if (path.StartsWith('-'))
+            {
+                throw GitrecentException.Usage($"unknown option '{path}'");
+            }
+        }
         string[] paths = ConcatPaths(positional, dashPaths);
         return new LogQuery(limit, days, since, author, firstParent, paths, group);
     }

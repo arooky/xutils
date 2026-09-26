@@ -10,7 +10,7 @@ namespace Gitrecent.Tests;
 /// Console 重定向为进程级共享状态，全部用例经全局锁串行执行。
 /// Git 是 I/O：涉及仓库的用例在临时真实 git 仓库上跑，不把 git log 当纯函数。
 /// </summary>
-public class CliTests
+public partial class CliTests
 {
     private static readonly Lock Gate = new();
 
@@ -55,7 +55,7 @@ public class CliTests
         return doc.RootElement.Clone();
     }
 
-    private sealed class TempRepo : IDisposable
+    private sealed partial class TempRepo : IDisposable
     {
         public string Root { get; } = Directory.CreateTempSubdirectory("gitrecent-test-").FullName;
 
@@ -116,7 +116,33 @@ public class CliTests
 
         public void Git(params string[] args) => Git(args, env: null);
 
-        public void Git(string[] args, IReadOnlyDictionary<string, string>? env)
+        public string LastStderr { get; private set; } = "";
+
+        public string GitCapture(params string[] args) => GitOk(args, stdin: null, env: null).Stdout;
+
+        public string GitStdin(byte[] stdin, params string[] args) => GitOk(args, stdin, env: null).Stdout;
+
+        /// <summary>当前分支 ref 文件中的 sha。读文件，不调用 gitrecent。</summary>
+        public string ReadHeadSha()
+        {
+            string path = Path.Combine(Root, ".git", "refs", "heads", "master");
+            return File.ReadAllText(path).Trim();
+        }
+
+        public void Git(string[] args, IReadOnlyDictionary<string, string>? env) => GitOk(args, stdin: null, env);
+
+        private GitResult GitOk(string[] args, byte[]? stdin, IReadOnlyDictionary<string, string>? env)
+        {
+            GitResult result = RunGit(args, stdin, env);
+            if (result.Exit != 0)
+            {
+                throw new InvalidOperationException(
+                    $"git {string.Join(' ', args)} failed ({result.Exit}): {result.Stderr}");
+            }
+            return result;
+        }
+
+        private GitResult RunGit(string[] args, byte[]? stdin, IReadOnlyDictionary<string, string>? env)
         {
             var psi = new ProcessStartInfo("git")
             {
@@ -150,14 +176,28 @@ public class CliTests
             {
                 throw new InvalidOperationException("git executable not found; gitrecent tests require git on PATH", e);
             }
-            process.StandardInput.Close();
-            string stderr = process.StandardError.ReadToEnd();
-            process.WaitForExit();
-            if (process.ExitCode != 0)
+            if (stdin is not null)
             {
-                throw new InvalidOperationException($"git {string.Join(' ', args)} failed ({process.ExitCode}): {stderr}");
+                process.StandardInput.BaseStream.Write(stdin, 0, stdin.Length);
             }
+            process.StandardInput.Close();
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(60_000))
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                throw new InvalidOperationException("git timed out in test fixture");
+            }
+            var result = new GitResult(
+                process.ExitCode,
+                stdoutTask.GetAwaiter().GetResult(),
+                stderrTask.GetAwaiter().GetResult());
+            LastStderr = result.Stderr;
+            return result;
         }
+
+        private readonly record struct GitResult(int Exit, string Stdout, string Stderr);
 
         public void Dispose()
         {
@@ -174,7 +214,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.3.0\n", r.StdOut);
+        Assert.Equal("gitrecent 0.3.1\n", r.StdOut);
     }
 
     [Theory]
@@ -231,7 +271,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
         Assert.Equal("gitrecent", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
