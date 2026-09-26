@@ -6,7 +6,6 @@ import (
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 const defaultFollowPoll = 50 * time.Millisecond
@@ -251,12 +250,10 @@ func openTail(path string, index int) (*fileTail, []Event, *Error) {
 	if strings.IndexByte(string(raw), 0) >= 0 {
 		return nil, nil, &Error{Code: CodeBinaryFile, Message: fmt.Sprintf("二进制文件（含 NUL）：'%s'", path)}
 	}
-	if !utf8.Valid(raw) {
-		return nil, nil, &Error{Code: CodeInvalidEncoding, Message: fmt.Sprintf("非法 UTF-8：'%s'", path)}
-	}
-	content := strings.TrimPrefix(string(raw), utf8BOM)
+	// 不在整文件上 utf8.Valid：末尾可能是尚未写完的多字节字符，交给 Extractor 缓冲。
+	// 完整行里的非法/截断序列仍在切行时拒绝，不替换成 U+FFFD。
 	t := &fileTail{path: path, display: path, index: index, offset: int64(len(raw))}
-	events, errObj := t.ext.Push(content)
+	events, errObj := t.ext.Push(string(raw))
 	if errObj != nil {
 		if errObj.Code == CodeBinaryFile {
 			errObj.Message = fmt.Sprintf("二进制文件（含 NUL）：'%s'", path)
@@ -339,8 +336,9 @@ func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string
 		exclude:  exclude,
 		onEvent:  ctl.OnEvent,
 	}
+	// stdin 由调用方拥有：这里只读，不 Close。Stop/超时后读协程在下一次 Read 返回时退出，避免堵在发送上。
 	chunks := make(chan stdinChunk, 4)
-	go readStdinChunks(stdin, chunks)
+	go readStdinChunks(stdin, chunks, ctl.Stop)
 
 	var ext Extractor
 	start := ctl.now()
@@ -378,11 +376,7 @@ func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string
 						Err:      &Error{Code: CodeBinaryFile, Message: "二进制文件（含 NUL）：'-'"},
 					}
 				}
-				text := string(c.b)
-				if acc.scanned == 0 && ext.pending == "" {
-					text = strings.TrimPrefix(text, utf8BOM)
-				}
-				events, errObj := ext.Push(text)
+				events, errObj := ext.Push(string(c.b))
 				if errObj != nil {
 					if errObj.Code == CodeBinaryFile {
 						errObj.Message = "二进制文件（含 NUL）：'-'"
@@ -415,21 +409,40 @@ type stdinChunk struct {
 	err error
 }
 
-func readStdinChunks(r io.Reader, ch chan<- stdinChunk) {
+func readStdinChunks(r io.Reader, ch chan<- stdinChunk, stop <-chan struct{}) {
+	defer close(ch)
 	buf := make([]byte, 4096)
 	for {
-		n, err := r.Read(buf)
-		if n > 0 {
-			cp := make([]byte, n)
-			copy(cp, buf[:n])
-			ch <- stdinChunk{b: cp, err: err}
-		} else if err != nil {
-			ch <- stdinChunk{err: err}
-		}
-		if err != nil {
-			close(ch)
+		if stopClosed(stop) {
 			return
 		}
+		n, err := r.Read(buf)
+		if stopClosed(stop) {
+			return
+		}
+		if n > 0 || err != nil {
+			cp := append([]byte(nil), buf[:n]...)
+			select {
+			case <-stop:
+				return
+			case ch <- stdinChunk{b: cp, err: err}:
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func stopClosed(stop <-chan struct{}) bool {
+	if stop == nil {
+		return false
+	}
+	select {
+	case <-stop:
+		return true
+	default:
+		return false
 	}
 }
 

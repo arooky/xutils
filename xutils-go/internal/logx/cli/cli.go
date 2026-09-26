@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -47,7 +48,7 @@ func StderrIsTTY() bool {
 
 // Run 装配 flag、校验、调度一次抽取，返回进程退出码。墙钟在此冻结一次后注入 core。
 func Run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool) int {
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := signal.NotifyContext(context.Background(), stopSignals()...)
 	defer cancel()
 	return RunWith(args, stdout, stderr, stdin, stderrIsTTY, time.Now(), core.FollowCtl{
 		Now:   time.Now,
@@ -279,6 +280,11 @@ func containsArg(args []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// stopSignals 是 -f 交互停止信号。交付时未向本进程发送 SIGINT/SIGTERM。
+func stopSignals() []os.Signal {
+	return []os.Signal{os.Interrupt, syscall.SIGTERM}
 }
 
 func colorFrom(noColorFlag, tty bool) bool {

@@ -55,10 +55,12 @@ var levelRank = map[string]int{
 }
 
 // Extractor 按块增量抽事件（跟随增长用）。零 I/O。
+// 调用方保留输入字节的所有权；Extractor 只复制进 pending，不关闭任何 Reader。
 type Extractor struct {
-	pending string
-	lineNo  int
-	prev    *Event
+	pending  string
+	lineNo   int
+	prev     *Event
+	bomDone  bool
 }
 
 // Extract 把整份文本切成事件。纯函数，零 I/O。
@@ -71,24 +73,42 @@ func Extract(text string) []Event {
 }
 
 // Push 吃下一块文本，返回其中已凑齐换行的事件。未完成行留在缓冲。
+// 块尾的 CR 先挂起，避免 CRLF 被拆到两次 Read 时变成两行。
+// 行首 BOM 在字节拼齐后剥离一次；半个合法字符留到后续块，不在这里判非法。
 func (x *Extractor) Push(chunk string) ([]Event, *Error) {
 	if strings.IndexByte(chunk, 0) >= 0 || strings.IndexByte(x.pending, 0) >= 0 {
 		return nil, &Error{Code: CodeBinaryFile, Message: "二进制文件（含 NUL）"}
 	}
 	x.pending += chunk
+	x.stripLeadingBOM()
 	return x.takeComplete()
+}
+
+func (x *Extractor) stripLeadingBOM() {
+	if x.bomDone {
+		return
+	}
+	if strings.HasPrefix(x.pending, utf8BOM) {
+		x.pending = strings.TrimPrefix(x.pending, utf8BOM)
+		x.bomDone = true
+		return
+	}
+	if !strings.HasPrefix(utf8BOM, x.pending) {
+		x.bomDone = true
+	}
 }
 
 // Flush 把未完成的最后一行当成完整行（无结尾换行仍计入）。
 func (x *Extractor) Flush() ([]Event, *Error) {
-	if x.pending == "" {
-		return nil, nil
-	}
 	if strings.IndexByte(x.pending, 0) >= 0 {
 		return nil, &Error{Code: CodeBinaryFile, Message: "二进制文件（含 NUL）"}
 	}
-	line := x.pending
+	x.stripLeadingBOM()
+	line := strings.TrimSuffix(x.pending, "\r")
 	x.pending = ""
+	if line == "" {
+		return nil, nil
+	}
 	ev, ok, err := x.emitLine(line)
 	if err != nil {
 		return nil, err
@@ -100,15 +120,27 @@ func (x *Extractor) Flush() ([]Event, *Error) {
 }
 
 func (x *Extractor) takeComplete() ([]Event, *Error) {
-	s := strings.ReplaceAll(x.pending, "\r\n", "\n")
+	s := x.pending
+	holdCR := false
+	if strings.HasSuffix(s, "\r") {
+		s = s[:len(s)-1]
+		holdCR = true
+	}
+	s = strings.ReplaceAll(s, "\r\n", "\n")
 	s = strings.ReplaceAll(s, "\r", "\n")
 	idx := strings.LastIndexByte(s, '\n')
 	if idx < 0 {
 		x.pending = s
+		if holdCR {
+			x.pending += "\r"
+		}
 		return nil, nil
 	}
 	head := s[:idx]
 	x.pending = s[idx+1:]
+	if holdCR {
+		x.pending += "\r"
+	}
 	parts := strings.Split(head, "\n")
 	out := make([]Event, 0, len(parts))
 	for _, line := range parts {

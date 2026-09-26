@@ -1,9 +1,9 @@
 # logx — 文本日志事件抽取器
 
-> 状态：v0.6 本版定稿 · 技术栈：Go · 版本目标：0.6.0
+> 状态：v0.6.1 稳定化补丁 · 技术栈：Go · 版本目标：0.6.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-09-20
-> logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；v0.2 升格多文件按时间戳合并；v0.3 升格相对时间窗；v0.4 升格 `--follow` / `-f`；v0.5 升格 `--json` 与 `-f` 同用时为 JSONL；**v0.6 升格目录递归**：位置参数若是目录，递归普通文件（不跟随目录链接），可重复 `--exclude`。缺省文件路径行为与 v0.5 兼容。无 `-f` 的 `--json` 仍是单个 envelope。
+> logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；v0.2 升格多文件按时间戳合并；v0.3 升格相对时间窗；v0.4 升格 `--follow` / `-f`；v0.5 升格 `--json` 与 `-f` 同用时为 JSONL；v0.6 升格目录递归：位置参数若是目录，递归普通文件（不跟随目录链接），可重复 `--exclude`。缺省文件路径行为与 v0.5 兼容。无 `-f` 的 `--json` 仍是单个 envelope。**v0.6.1 不新增 flag**，只稳定分块解码与 follow 停止，并把版本串对齐到 0.6.1。
 
 ## 1. 一句话定位
 
@@ -64,10 +64,11 @@ logx [选项] <file>...
 | v0.3 | `--since` / `--until` 除绝对时刻外，接受相对窗 `10m` / `1h30m` / `500ms` | 已发布 `logx-v0.3.0` |
 | v0.4 | `--follow` / `-f`：先输出当前已匹配事件，再跟随文件增长追加新行；`--idle-timeout` 在 EOF 后空闲结束（0）；`--timeout` 总时限（124） | 已发布 `logx-v0.4.0` |
 | v0.5 | `--json` 与 `-f` 同用时改为 JSONL：每条新匹配事件一行完整 envelope；无 `-f` 的 `--json` 仍是单个 envelope | 已发布 `logx-v0.5.0` |
-| **v0.6（本版）** | 位置参数若是目录，递归普通文件（不跟随目录链接）；可重复 `--exclude`；多文件仍按时间戳合并 | 本标签交付 |
+| v0.6（已发布） | 位置参数若是目录，递归普通文件（不跟随目录链接）；可重复 `--exclude`；多文件仍按时间戳合并 | 已发布 `logx-v0.6.0`（本版不覆盖） |
+| **v0.6.1（本版补丁）** | 无新 flag。跨 Read 的 CRLF、BOM 与半个 UTF-8 不再被误切或整文件拒绝；Stop 后不再把 stdin 读协程堵在发送上 | 不扩命令面；附注标签 `logx-v0.6.1` |
 | v0.7+（仅记录不实现） | 专用 parser、ELK、索引 | 见 §6 |
 
-v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤规则、人类轨布局与 v0.5 相同（envelope `version` 升为 `0.6.0`；JSON 新增 `exclude`，未指定为 `null`）。无 `-f` 的 `--json` **不得**悄悄变成 JSONL。目录递归是新增能力，不改变「给出一个普通文件」的字段形状（`path` / `paths` / `events[].path` 仍是该文件）。后续扩展**不得**把 logx 做成 ELK 或 linex。
+v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤规则、人类轨布局与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`；JSON 新增 `exclude`，未指定为 `null`）。无 `-f` 的 `--json` **不得**悄悄变成 JSONL。目录递归是新增能力，不改变「给出一个普通文件」的字段形状（`path` / `paths` / `events[].path` 仍是该文件）。v0.6.1 兼容：命令面与 JSON 字段形状与 v0.6.0 相同，仅 envelope `version` 升为 `0.6.1`。后续扩展**不得**把 logx 做成 ELK 或 linex。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -80,7 +81,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `-v, --verbose` | 向 **stderr** 输出 `paths` / `scanned` / `matched` 摘要；`-vv` 追加过滤条件。`-f` 时摘要在跟随**结束**后写一次（计入追加行）；`--json` 仍隐含 quiet |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5；本版 8 条） |
-| `-V, --version` | 版本，输出 `logx 0.6.0` |
+| `-V, --version` | 版本，输出 `logx 0.6.1` |
 
 **不提供 `--dry-run`**：logx 只读，不修改系统状态；`--dry-run` 无意义、不实现。
 
@@ -312,7 +313,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "logx",
   "ok": true,
   "result": {
@@ -352,7 +353,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -368,7 +369,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -382,7 +383,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f` JSONL 成功行（compact，一行一个对象；`events` 仅含本条新匹配事件；`scanned` / `matched` 为发出该行时的累计值）：
 
 ```json
-{"tool":"logx","version":"0.6.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
+{"tool":"logx","version":"0.6.1","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
 ```
 
 用法错误：`result` 为 `null`，`error.code` 为 `usage_error`。
@@ -437,6 +438,10 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 颜色仅用于人类轨 stderr；不依赖颜色传达唯一信息。人类轨 stdout 不用颜色（管道友好）。JSONL 每行必须是完整可解析对象（对齐 watchfile 流式 envelope，而不是 pathx stdin 那种裸 result）。
 
+### 4.5 待裁决（本版不改 schema）
+
+`docs/conventions.md` §3.2 写：列表型结果输出 JSONL 时每行一个完整对象，不带外层包装。logx `--json -f` 自 v0.5 起每行是**完整 envelope**（含 `tool` / `version` / `command`），不是裸 `result`。本稳定化只记录冲突，不改字段形状。若要改成无 envelope 的裸对象，需单独裁决后再动契约。
+
 ## 5. 平台与编码规则
 
 - 路径参数在 Windows 上同时接受 `/` 与 `\`；Linux/macOS 按 POSIX 路径。
@@ -483,10 +488,10 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | 文件 | v0.6 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | 版本断言 `0.6.0`；追加对 `samples/fixtures/logx` 目录的 `--json` |
+| `scripts/smoke.ps1` | 改 | 版本断言 `0.6.1`；保留对 `samples/fixtures/logx` 目录的 `--json`；`-f` 用例带 `--idle-timeout` 或 stdin EOF，必须能结束 |
 | `.github/workflows/release-go.yml` | 不改 | `logx-v*` 已覆盖 |
 | `samples/generate.ps1` | 不改 | 示例 7/8 复用已有 `samples/fixtures/logx` |
-| `README.md` | 改 | 工具状态表 logx 行改为 v0.6.0 |
+| `README.md` | 改 | 工具状态表 logx 行改为 v0.6.1 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/logx` |
 | linex / recentx / watchfile | 不改 | 不改行为与 golden |
@@ -506,8 +511,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 | `win-x64` | `logx.exe` |
 | `linux-x64` / `osx-arm64` | `logx` |
 
-- 版本 `0.6.0`，独立附注标签 `logx-v0.6.0`（不覆盖 `logx-v0.5.0`）。
-- `-V/--version` 输出 `logx 0.6.0`。
+- 版本 `0.6.1`，独立附注标签 `logx-v0.6.1`（不覆盖 `logx-v0.6.0`）。
+- `-V/--version` 输出 `logx 0.6.1`。
 - 项目位置：`xutils-go/cmd/logx/` + `xutils-go/internal/logx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
