@@ -274,4 +274,200 @@ public class JsonCheckerTests
         Assert.Null(r.ErrorCode);
         Assert.Null(r.Get);
     }
+
+    [Theory]
+    [InlineData("{\"a\":1,}", 1, 8, 8)]
+    [InlineData("{\"中\":1,}", 1, 10, 10)]
+    [InlineData("\"\\q\"", 1, 3, 4)]
+    [InlineData("\"\\u12\"", 1, 6, 6)]
+    [InlineData("\"a\nb\"", 1, 3, 5)]
+    [InlineData("+1", 1, 1, 2)]
+    [InlineData("01", 1, 2, 2)]
+    [InlineData("{\"a\":1}//x", 1, 8, 10)]
+    [InlineData("#", 1, 1, 1)]
+    [InlineData("[1,]", 1, 4, 4)]
+    [InlineData("{\"a\":", 1, 6, 5)]
+    [InlineData("{\"a\":1}\n{\"b\":2}", 2, 1, 15)]
+    [InlineData("   \n  ", 2, 3, 6)]
+    [InlineData("{\r\"a\":1,}", 1, 9, 9)]
+    public void InvalidJson_LineColumnAndBytes_DoNotDependOnExceptionText(string json, int line, int column, int bytes)
+    {
+        CheckResult r = Check(json);
+        Assert.False(r.Valid);
+        Assert.Equal(line, r.Line);
+        Assert.Equal(column, r.Column);
+        Assert.Equal(bytes, r.Bytes);
+        Assert.False(string.IsNullOrWhiteSpace(r.Message));
+        Assert.Null(r.RootKind);
+        Assert.Null(r.Get);
+    }
+
+    [Fact]
+    public void WhitespaceOnly_IsInvalidNotEncodingError()
+    {
+        CheckResult r = Check(" \t\r ");
+        Assert.False(r.Valid);
+        Assert.Equal(4, r.Bytes);
+        Assert.Null(r.ErrorCode);
+    }
+
+    [Fact]
+    public void BomOnly_IsEmptyDocument()
+    {
+        CheckResult r = JsonChecker.Check([0xEF, 0xBB, 0xBF], "bom.json");
+        Assert.False(r.Valid);
+        Assert.Equal(0, r.Bytes);
+        Assert.Equal(1, r.Line);
+        Assert.Equal(1, r.Column);
+    }
+
+    [Fact]
+    public void LoneCr_IsWhitespaceAndSameLine()
+    {
+        CheckResult r = Check("{\r\"a\": 1\r}");
+        Assert.True(r.Valid);
+        Assert.Equal("object", r.RootKind);
+        Assert.Equal(1, r.PropertyCount);
+    }
+
+    [Fact]
+    public void TopLevelScalars_AreValid()
+    {
+        Assert.Equal("boolean", Check("false").RootKind);
+        Assert.Equal("string", Check("\"\"").RootKind);
+        Assert.Equal("number", Check("-0").RootKind);
+        Assert.Equal("number", Check("1e2").RootKind);
+        Assert.True(Check("\"\\uD83D\\uDE00\"").Valid);
+        Assert.True(Check("{\"a\":\"😀\"}").Valid);
+    }
+
+    [Fact]
+    public void InvalidUtf8Sequences_ThrowEncoding()
+    {
+        byte[][] samples = [[0xC0, 0x80], [0xE4], [0xED, 0xA0, 0x80]];
+        foreach (byte[] bad in samples)
+        {
+            JsoncheckException ex = Assert.Throws<JsoncheckException>(() => JsonChecker.Check(bad, "bad.json"));
+            Assert.Equal("invalid_encoding", ex.Code);
+            Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
+        }
+    }
+
+    [Fact]
+    public void Depth64_IsValid_Depth65_IsInvalidJson()
+    {
+        string ok = new string('[', 64) + new string(']', 64);
+        CheckResult valid = Check(ok);
+        Assert.True(valid.Valid);
+        Assert.Equal(64, valid.Depth);
+        Assert.Equal("array", valid.RootKind);
+
+        string tooDeep = new string('[', 65) + new string(']', 65);
+        CheckResult invalid = Check(tooDeep);
+        Assert.False(invalid.Valid);
+        Assert.Null(invalid.Depth);
+        Assert.False(string.IsNullOrWhiteSpace(invalid.Message));
+    }
+
+    [Fact]
+    public void LongString_IsValidAndByteCountMatches()
+    {
+        string body = new string('a', 64 * 1024);
+        CheckResult r = Check("\"" + body + "\"");
+        Assert.True(r.Valid);
+        Assert.Equal("string", r.RootKind);
+        Assert.Equal(body.Length + 2, r.Bytes);
+        Assert.Equal(1, r.Depth);
+    }
+
+    [Fact]
+    public void TruncatedLargeArray_IsInvalidWithoutThrowing()
+    {
+        CheckResult r = Check(new string('[', 8192));
+        Assert.False(r.Valid);
+        Assert.Equal(8192, r.Bytes);
+        Assert.True(r.Line >= 1);
+        Assert.True(r.Column >= 1);
+    }
+
+    [Fact]
+    public void DuplicateKeys_Crlf_UsesLfLineBreaks()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("{\r\n\"a\":1,\r\n\"a\":2}"), "in", duplicateKeys: true);
+        Assert.False(r.Valid);
+        Assert.NotNull(r.Duplicates);
+        Assert.Equal(3, r.Duplicates[0].Line);
+        Assert.Equal(1, r.Duplicates[0].Column);
+        Assert.Equal("/a", r.Duplicates[0].Pointer);
+    }
+
+    [Fact]
+    public void DuplicateKeys_StringPayload_IsNotAKey()
+    {
+        CheckResult r = JsonChecker.Check(
+            Encoding.UTF8.GetBytes("""{"a":"\"a\":1,\"a\":2"}"""),
+            "in",
+            duplicateKeys: true);
+        Assert.True(r.Valid);
+        Assert.Empty(r.Duplicates!);
+        Assert.Equal(1, r.PropertyCount);
+    }
+
+    [Fact]
+    public void DuplicateKeys_ManyHits_AreCountedInOrder()
+    {
+        var sb = new StringBuilder();
+        sb.Append('{');
+        for (int i = 0; i < 40; i++)
+        {
+            if (i > 0) sb.Append(',');
+            sb.Append("\"k\":");
+            sb.Append(i);
+        }
+        sb.Append('}');
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes(sb.ToString()), "in", duplicateKeys: true);
+        Assert.False(r.Valid);
+        Assert.NotNull(r.Duplicates);
+        Assert.Equal(39, r.Duplicates.Length);
+        Assert.Equal(2, r.Duplicates[0].Occurrence);
+        Assert.Equal(40, r.Duplicates[^1].Occurrence);
+        Assert.Equal(1, r.PropertyCount);
+    }
+
+    [Fact]
+    public void Get_DuplicateKeyWithoutFlag_UsesLastValue()
+    {
+        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":1,"a":2}"""), "in", jsonPointer: "/a");
+        Assert.True(r.Valid);
+        Assert.Equal(2, r.Get!.Value.GetInt32());
+    }
+
+    [Fact]
+    public void Get_DuplicateKeysFlag_DoesNotGet()
+    {
+        CheckResult r = JsonChecker.Check(
+            Encoding.UTF8.GetBytes("""{"a":1,"a":2}"""),
+            "in",
+            duplicateKeys: true,
+            jsonPointer: "/a");
+        Assert.False(r.Valid);
+        Assert.Null(r.Get);
+        Assert.NotNull(r.Duplicates);
+        Assert.Equal("duplicate object key 'a'", r.Message);
+    }
+
+    [Fact]
+    public void HumanLine_FoldsNewlinesSoEachFileStaysOneLine()
+    {
+        CheckResult r = JsonChecker.Check(
+            Encoding.UTF8.GetBytes("{\"a\\nb\":1,\"a\\nb\":2}"),
+            "dup.json",
+            duplicateKeys: true);
+        string line = r.ToHumanLine(color: false);
+        Assert.False(line.Contains('\n') && line.TrimEnd('\n').Contains('\n'));
+        Assert.StartsWith("invalid  dup.json  line=", line);
+        Assert.EndsWith("\n", line);
+        Assert.Contains("duplicate object key 'a b'", line);
+        Assert.Contains("\n", r.Message);
+    }
 }

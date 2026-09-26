@@ -15,7 +15,7 @@ internal static class HelpText
           0    成功（合法 JSON；多文件则全部成功）
           1    校验不通过（非法 JSON / 重复键 / Pointer 不存在）
           2    用法错误
-          3    输入无效（非法 UTF-8 / 非普通文件 / 非法 Pointer）
+          3    输入无效（非法 UTF-8 / 空路径 / 非法路径 / 非普通文件 / 非法 Pointer）
           4    资源不存在
           5    权限不足
           多文件最终退出码取各文件最大值

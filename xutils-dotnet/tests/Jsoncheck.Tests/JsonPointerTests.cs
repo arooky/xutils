@@ -67,4 +67,21 @@ public class JsonPointerTests
         Assert.True(JsonPointer.TryParse("/-", out string[] tokens, out _));
         Assert.False(JsonPointer.TryEvaluate(doc.RootElement, tokens, out _));
     }
+
+    [Fact]
+    public void Evaluate_EmptyKeyAndScalarDrillAndHugeIndex()
+    {
+        using JsonDocument obj = JsonDocument.Parse("""{"":1}""");
+        Assert.True(JsonPointer.TryParse("/", out string[] empty, out _));
+        Assert.True(JsonPointer.TryEvaluate(obj.RootElement, empty, out JsonElement value));
+        Assert.Equal(1, value.GetInt32());
+
+        using JsonDocument scalar = JsonDocument.Parse("1");
+        Assert.True(JsonPointer.TryParse("/a", out string[] drill, out _));
+        Assert.False(JsonPointer.TryEvaluate(scalar.RootElement, drill, out _));
+
+        using JsonDocument array = JsonDocument.Parse("[1]");
+        Assert.True(JsonPointer.TryParse("/999999999999", out string[] huge, out _));
+        Assert.False(JsonPointer.TryEvaluate(array.RootElement, huge, out _));
+    }
 }

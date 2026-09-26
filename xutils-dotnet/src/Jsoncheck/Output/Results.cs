@@ -156,7 +156,7 @@ internal sealed record CheckResult(
             sb.Append("  column=");
             sb.Append(Column);
             sb.Append("  ");
-            sb.Append(Message);
+            sb.Append(OneLine(Message));
         }
         sb.Append('\n');
         return sb.ToString();
@@ -200,14 +200,14 @@ internal sealed record CheckResult(
             {
                 sb.Append($"{Label("column", color)} {column}\n");
             }
-            sb.Append($"{Label("message", color)} {Message}\n");
+            sb.Append($"{Label("message", color)} {OneLine(Message)}\n");
             if (Duplicates is { Length: > 0 } hits)
             {
                 sb.Append($"{Label("duplicates", color)} {hits.Length}\n");
                 foreach (DuplicateHit hit in hits)
                 {
-                    sb.Append($"{Label("pointer", color)} {hit.Pointer}\n");
-                    sb.Append($"{Label("key", color)} {hit.Key}\n");
+                    sb.Append($"{Label("pointer", color)} {OneLine(hit.Pointer)}\n");
+                    sb.Append($"{Label("key", color)} {OneLine(hit.Key)}\n");
                     sb.Append($"{Label("line", color)} {hit.Line}\n");
                     sb.Append($"{Label("column", color)} {hit.Column}\n");
                     sb.Append($"{Label("occurrence", color)} {hit.Occurrence}\n");
@@ -215,6 +215,21 @@ internal sealed record CheckResult(
             }
         }
         return sb.ToString();
+    }
+
+    /// <summary>
+    /// 人类轨按行对齐。诊断文案里的 CR/LF 折成空格；机器轨仍保留原始字符。
+    /// </summary>
+    private static string OneLine(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return "";
+        }
+
+        return text.Replace("\r\n", " ", StringComparison.Ordinal)
+            .Replace('\r', ' ')
+            .Replace('\n', ' ');
     }
 
     private static string Label(string name, bool color)
