@@ -126,7 +126,7 @@ func TestStdinOneInvalidTakesMaxExit(t *testing.T) {
 	if envs[1].Result != nil || envs[1].Error == nil || envs[1].Error.Code != core.CodeInvalidInput {
 		t.Fatalf("失败行 envelope=%+v", envs[1])
 	}
-	if envs[0].Version != "0.9.0" || envs[1].Version != "0.9.0" {
+	if envs[0].Version != "0.9.1" || envs[1].Version != "0.9.1" {
 		t.Fatalf("version=%s %s", envs[0].Version, envs[1].Version)
 	}
 }
@@ -276,6 +276,80 @@ func TestStdinSetFlagInvalidLineJSONL(t *testing.T) {
 	}
 	if envs[1].OK || envs[1].Command != core.CommandSet || envs[1].Error == nil || envs[1].Error.Code != core.CodeInvalidInput {
 		t.Fatalf("失败行=%+v", envs[1])
+	}
+}
+
+func TestStdinLFCRLFAndNoTrailingNewline(t *testing.T) {
+	in := "https://example.com/\nhttps://example.org/\r\nhttps://example.net"
+	out, errb, exit := runCLIStdin(strings.NewReader(in), "-q", "-")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q", exit, errb)
+	}
+	got := strings.TrimSpace(out)
+	want := "https://example.com/\nhttps://example.org/\nhttps://example.net"
+	if got != want {
+		t.Fatalf("stdout=%q", got)
+	}
+
+	jout, _, exit := runCLIStdin(strings.NewReader("https://example.com/\nhttp://["), "--json", "-")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("exit=%d %s", exit, jout)
+	}
+	envs := decodeJSONL(t, jout)
+	if len(envs) != 2 || !envs[0].OK || envs[1].OK {
+		t.Fatalf("最后一行无换行仍应各是完整 envelope：%+v", envs)
+	}
+	if envs[1].Error == nil || envs[1].Result != nil || envs[1].Command != core.CommandName {
+		t.Fatalf("失败行=%+v", envs[1])
+	}
+}
+
+func TestStdinLineTooLongIsIOErrorBeforeRows(t *testing.T) {
+	too := strings.Repeat("a", maxStdinLine+1) + "\nhttps://example.com/\n"
+	out, errb, exit := runCLIStdin(strings.NewReader(too), "--json", "-")
+	if exit != core.ExitIO {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	if strings.Contains(out, "example.com") {
+		t.Fatalf("超长行不应开始逐行输出：%s", out)
+	}
+	env := decodeEnvelope(t, out)
+	if env.OK || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeIOError {
+		t.Fatalf("envelope=%+v", env)
+	}
+	if !strings.Contains(env.Error.Message, "1 MiB") {
+		t.Fatalf("message=%q", env.Error.Message)
+	}
+
+	prefix := "https://example.com/"
+	okLine := prefix + strings.Repeat("a", maxStdinLine-len(prefix))
+	if len(okLine) != maxStdinLine {
+		t.Fatalf("边界长度=%d", len(okLine))
+	}
+	out, errb, exit = runCLIStdin(strings.NewReader(okLine), "-q", "-")
+	if exit != core.ExitOK {
+		t.Fatalf("恰好 1 MiB 应成功 exit=%d err=%q", exit, errb)
+	}
+	if strings.TrimSpace(out) == "" {
+		t.Fatal("恰好 1 MiB 应有 normalized")
+	}
+}
+
+func TestDecodeAndSetDashAreLiteral(t *testing.T) {
+	out, errb, exit := runCLIStdin(strings.NewReader("https://secret.example/\n"), "decode", "-")
+	if exit != core.ExitOK || strings.TrimSpace(out) != "-" {
+		t.Fatalf("decode - exit=%d out=%q err=%q", exit, out, errb)
+	}
+	if strings.Contains(out, "secret.example") {
+		t.Fatalf("decode 不应读 stdin：%q", out)
+	}
+
+	out, errb, exit = runCLIStdin(strings.NewReader("https://secret.example/\n"), "set", "-", "a=1")
+	if exit != core.ExitOK {
+		t.Fatalf("set - exit=%d err=%q", exit, errb)
+	}
+	if strings.TrimSpace(out) != "-?a=1" || strings.Contains(out, "secret.example") {
+		t.Fatalf("set - 应为字面量，得到 %q", out)
 	}
 }
 

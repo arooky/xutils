@@ -1,7 +1,6 @@
 package core
 
 import (
-	"net"
 	"net/url"
 	"strings"
 )
@@ -25,12 +24,19 @@ func applyNormalize(u *url.URL) {
 	if !isDefaultPort(u.Scheme, u.Port()) {
 		return
 	}
-	host := u.Hostname()
-	if host == "" {
+	if u.Host == "" {
 		return
 	}
-	if ip := net.ParseIP(host); ip != nil && strings.Contains(host, ":") {
-		u.Host = "[" + host + "]"
+	// IPv6 字面量（含 zone）以 '[' 开头。从原 Host 去掉 ":port"，保留方括号。
+	// 不用 Hostname()+ParseIP：zone 会使 ParseIP 失败，从而写成无方括号 host。
+	if strings.HasPrefix(u.Host, "[") {
+		if i := strings.LastIndex(u.Host, "]:"); i >= 0 {
+			u.Host = u.Host[:i+1]
+		}
+		return
+	}
+	host := u.Hostname()
+	if host == "" {
 		return
 	}
 	u.Host = host

@@ -131,7 +131,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "urlx 0.9.0" {
+	if exit != 0 || strings.TrimSpace(out) != "urlx 0.9.1" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -217,7 +217,7 @@ func TestJSONSuccess(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.9.0" {
+	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.9.1" {
 		t.Fatalf("header=%+v", env)
 	}
 	r := parseResult(t, env)
@@ -250,7 +250,7 @@ func TestEncodeJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.9.0" {
+	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.9.1" {
 		t.Fatalf("header=%+v", env)
 	}
 	c := codecResult(t, env)
@@ -304,7 +304,7 @@ func TestJoinJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.9.0" {
+	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.9.1" {
 		t.Fatalf("header=%+v", env)
 	}
 	j := joinResult(t, env)
@@ -472,7 +472,7 @@ func TestSetJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandSet || env.Version != "0.9.0" {
+	if !env.OK || env.Command != core.CommandSet || env.Version != "0.9.1" {
 		t.Fatalf("header=%+v", env)
 	}
 	s := setResult(t, env)
@@ -717,6 +717,234 @@ func TestParseSetFlagLastWriteWins(t *testing.T) {
 	}
 	if strings.TrimSpace(out) != "https://example.com/?a=2" {
 		t.Fatalf("后者覆盖 stdout=%q", out)
+	}
+}
+
+func TestParseSetFlagPreservesQueryLikeVerb(t *testing.T) {
+	const raw = "https://example.com/?q=a+b&flag&p=%2f"
+	flagOut, errb, flagExit := runCLI(raw, "--set", "page=1")
+	if flagExit != core.ExitOK {
+		t.Fatalf("flag exit=%d err=%q", flagExit, errb)
+	}
+	verbOut, _, verbExit := runCLI("set", raw, "page=1")
+	if verbExit != core.ExitOK || strings.TrimSpace(flagOut) != strings.TrimSpace(verbOut) {
+		t.Fatalf("flag=%q verb=%q", flagOut, verbOut)
+	}
+	want := "https://example.com/?q=a+b&flag&p=%2f&page=1"
+	if strings.TrimSpace(flagOut) != want {
+		t.Fatalf("stdout=%q", flagOut)
+	}
+}
+
+func TestParseSetFlagKeepsCommaInValue(t *testing.T) {
+	out, errb, exit := runCLI("--json", "https://example.com/", "--set", "a=b,c")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	s := setResult(t, decodeEnvelope(t, out))
+	if len(s.Set) != 1 || s.Set[0].Key != "a" || s.Set[0].Value != "b,c" {
+		t.Fatalf("不应按逗号拆：%+v", s.Set)
+	}
+	if s.Href != "https://example.com/?a=b%2Cc" {
+		t.Fatalf("href=%q", s.Href)
+	}
+}
+
+func TestVerboseRedactsPasswordButResultKeepsIt(t *testing.T) {
+	out, errb, exit := runCLI("-v", "https://user:s3cret@example.com/x")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d", exit)
+	}
+	if !strings.Contains(out, "password: s3cret") {
+		t.Fatalf("成功结果应含密码：%q", out)
+	}
+	if strings.Contains(errb, "s3cret") || !strings.Contains(errb, "user:***@example.com/x") {
+		t.Fatalf("stderr=%q", errb)
+	}
+
+	jout, _, exit := runCLI("--json", "https://user:s3cret@example.com/")
+	if exit != core.ExitOK {
+		t.Fatalf("json exit=%d %s", exit, jout)
+	}
+	r := parseResult(t, decodeEnvelope(t, jout))
+	if r.Password != "s3cret" || r.User != "user" {
+		t.Fatalf("JSON 结果应保留密码：%+v", r)
+	}
+
+	bad, _, exit := runCLI("--json", "https://user:s3cret@ex ample.com")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("exit=%d %s", exit, bad)
+	}
+	env := decodeEnvelope(t, bad)
+	if env.Error == nil || strings.Contains(env.Error.Message, "s3cret") {
+		t.Fatalf("诊断泄漏：%+v", env.Error)
+	}
+}
+
+func TestReproducedDiagnosticsOmitSampleSecret(t *testing.T) {
+	const secret = "sample-secret"
+
+	out, errb, exit := runCLI("-v", "//u:"+secret+"@h/?x=https://x")
+	if exit != core.ExitOK {
+		t.Fatalf("exit=%d err=%q out=%q", exit, errb, out)
+	}
+	if strings.Contains(errb, secret) {
+		t.Fatalf("stderr 泄漏：%q", errb)
+	}
+	if !strings.Contains(errb, "input=//u:***@h/?x=https://x") {
+		t.Fatalf("摘要=%q", errb)
+	}
+	if !strings.Contains(out, "password: "+secret) {
+		t.Fatalf("成功结果应保留密码：%q", out)
+	}
+
+	jout, errb, exit := runCLI("--json", "//u:"+secret+"@h/?x=https://x")
+	if exit != core.ExitOK {
+		t.Fatalf("json exit=%d %s", exit, jout)
+	}
+	r := parseResult(t, decodeEnvelope(t, jout))
+	if r.Password != secret || !strings.Contains(r.Input, secret) {
+		t.Fatalf("JSON 结果应保留原文：%+v", r)
+	}
+
+	jout, errb, exit = runCLI("--json", "https://u:"+secret+" value@h/")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("exit=%d out=%s err=%q", exit, jout, errb)
+	}
+	if strings.Contains(errb, secret) || strings.Contains(jout, secret) {
+		t.Fatalf("畸形 URL 泄漏 stderr=%q stdout=%q", errb, jout)
+	}
+	env := decodeEnvelope(t, jout)
+	if env.Error == nil || strings.Contains(env.Error.Message, secret) {
+		t.Fatalf("error.message=%+v", env.Error)
+	}
+	if !strings.Contains(env.Error.Message, "未编码空白") {
+		t.Fatalf("message=%q", env.Error.Message)
+	}
+
+	jout, errb, exit = runCLI("--json", "set", "https://h/", "https://u:"+secret+"@h/")
+	if exit != core.ExitUsage {
+		t.Fatalf("set exit=%d out=%s err=%q", exit, jout, errb)
+	}
+	if strings.Contains(errb, secret) || strings.Contains(jout, secret) {
+		t.Fatalf("非法赋值泄漏 stderr=%q stdout=%q", errb, jout)
+	}
+	env = decodeEnvelope(t, jout)
+	if env.Error == nil || strings.Contains(env.Error.Message, secret) || !strings.Contains(env.Error.Message, "<key>=<value>") {
+		t.Fatalf("error.message=%+v", env.Error)
+	}
+
+	jout, errb, exit = runCLI("--json", "https://h/", "--set", "https://u:"+secret+"@h/")
+	if exit != core.ExitUsage || strings.Contains(errb, secret) || strings.Contains(jout, secret) {
+		t.Fatalf("--set 泄漏 exit=%d stderr=%q stdout=%q", exit, errb, jout)
+	}
+
+	jout, errb, exit = runCLI("--json", "https://example.com/", "https://u:"+secret+"@h/")
+	if exit != core.ExitUsage || strings.Contains(errb, secret) || strings.Contains(jout, secret) {
+		t.Fatalf("多余参数泄漏 exit=%d stderr=%q stdout=%q", exit, errb, jout)
+	}
+
+	jout, errb, exit = runCLI("--json", "join", "https://u:"+secret+" value@h/", "../x")
+	if exit != core.ExitInvalidInput || strings.Contains(errb, secret) || strings.Contains(jout, secret) {
+		t.Fatalf("join 泄漏 exit=%d stderr=%q stdout=%q", exit, errb, jout)
+	}
+
+	jout, errb, exit = runCLI("--json", "decode", "https://u:"+secret+"@h/%ZZ")
+	if exit != core.ExitInvalidInput || strings.Contains(errb, secret) || strings.Contains(jout, secret) {
+		t.Fatalf("decode 泄漏 exit=%d stderr=%q stdout=%q", exit, errb, jout)
+	}
+
+	in := "https://u:" + secret + "@example.com/\nhttps://u:" + secret + " value@h/\n"
+	jout, errb, exit = runCLIStdin(strings.NewReader(in), "--json", "-")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("stdin exit=%d err=%q out=%s", exit, errb, jout)
+	}
+	if strings.Contains(errb, secret) {
+		t.Fatalf("stdin stderr 泄漏：%q", errb)
+	}
+	envs := decodeJSONL(t, jout)
+	if len(envs) != 2 || !envs[0].OK || envs[1].OK || envs[1].Error == nil {
+		t.Fatalf("jsonl=%+v %+v", envs, jout)
+	}
+	if parseResult(t, envs[0]).Password != secret {
+		t.Fatalf("成功行应保留密码：%s", jout)
+	}
+	if strings.Contains(envs[1].Error.Message, secret) {
+		t.Fatalf("失败行 error.message 泄漏：%q", envs[1].Error.Message)
+	}
+}
+
+func TestMultiURLDiagnosticsOmitEverySecret(t *testing.T) {
+	const first = "first-secret"
+	const second = "second-secret"
+	const third = "third-secret"
+
+	out, errb, exit := runCLI("-v", "join", "https://u:"+first+"@h", "https://v:"+second+"@other")
+	if exit != core.ExitOK {
+		t.Fatalf("join exit=%d err=%q out=%q", exit, errb, out)
+	}
+	if strings.Contains(errb, first) || strings.Contains(errb, second) {
+		t.Fatalf("join stderr 泄漏：%q", errb)
+	}
+	if !strings.Contains(errb, "join base=https://u:***@h") || !strings.Contains(errb, "ref=https://v:***@other") {
+		t.Fatalf("join 摘要=%q", errb)
+	}
+	if !strings.Contains(out, second) {
+		t.Fatalf("成功 resolved 应保留 ref 原文：%q", out)
+	}
+
+	out, errb, exit = runCLI("-v", "join", "//u:"+first+"@h", "//v:"+second+"@other")
+	if exit != core.ExitOK {
+		t.Fatalf("协议相对 join exit=%d err=%q out=%q", exit, errb, out)
+	}
+	if strings.Contains(errb, first) || strings.Contains(errb, second) {
+		t.Fatalf("协议相对 stderr 泄漏：%q", errb)
+	}
+	if !strings.Contains(errb, "base=//u:***@h") || !strings.Contains(errb, "ref=//v:***@other") {
+		t.Fatalf("协议相对摘要=%q", errb)
+	}
+	if !strings.Contains(out, second) {
+		t.Fatalf("协议相对成功结果应保留密码：%q", out)
+	}
+
+	jout, errb, exit := runCLI("--json", "https://example.com/", "https://u:"+first+"@h", "https://v:"+second+"@other")
+	if exit != core.ExitUsage {
+		t.Fatalf("多余参数 exit=%d out=%s err=%q", exit, jout, errb)
+	}
+	if strings.Contains(errb, first) || strings.Contains(errb, second) {
+		t.Fatalf("多余参数 stderr 泄漏：%q", errb)
+	}
+	env := decodeEnvelope(t, jout)
+	if env.OK || env.Error == nil || env.Error.Code != core.CodeUsageError {
+		t.Fatalf("envelope=%+v", env)
+	}
+	if strings.Contains(env.Error.Message, first) || strings.Contains(env.Error.Message, second) {
+		t.Fatalf("error.message 泄漏：%q", env.Error.Message)
+	}
+	if !strings.Contains(env.Error.Message, "多余参数") ||
+		!strings.Contains(env.Error.Message, "https://u:***@h") ||
+		!strings.Contains(env.Error.Message, "https://v:***@other") {
+		t.Fatalf("error.message=%q", env.Error.Message)
+	}
+
+	jout, errb, exit = runCLI("--json", "https://example.com/", "//u:"+first+"@h", "//v:"+second+"@other", "https://w:"+third+"@z")
+	if exit != core.ExitUsage {
+		t.Fatalf("三条多余参数 exit=%d out=%s err=%q", exit, jout, errb)
+	}
+	if strings.Contains(errb, first) || strings.Contains(errb, second) || strings.Contains(errb, third) {
+		t.Fatalf("三条 stderr 泄漏：%q", errb)
+	}
+	env = decodeEnvelope(t, jout)
+	if env.Error == nil ||
+		strings.Contains(env.Error.Message, first) ||
+		strings.Contains(env.Error.Message, second) ||
+		strings.Contains(env.Error.Message, third) {
+		t.Fatalf("三条 error.message=%+v", env.Error)
+	}
+	if !strings.Contains(env.Error.Message, "//u:***@h") ||
+		!strings.Contains(env.Error.Message, "//v:***@other") ||
+		!strings.Contains(env.Error.Message, "https://w:***@z") {
+		t.Fatalf("三条 error.message=%q", env.Error.Message)
 	}
 }
 

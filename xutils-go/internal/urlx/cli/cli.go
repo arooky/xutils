@@ -97,7 +97,7 @@ func runParseCLI(stdout, stderr io.Writer, stdin io.Reader, opts Options, rest [
 				ExitCode: core.ExitUsage,
 				Err: &core.Error{
 					Code:    core.CodeUsageError,
-					Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " ")),
+					Message: fmt.Sprintf("多余参数：%s", redactJoined(rest[1:])),
 				},
 			})
 		}
@@ -133,7 +133,10 @@ func runStdinParse(stdout, stderr io.Writer, stdin io.Reader, opts Options, quie
 		}
 		if opts.JSON {
 			if outcome.ExitCode != core.ExitOK && outcome.Err != nil {
-				fmt.Fprintf(stderr, "urlx: 错误：%s\n", outcome.Err.Message)
+				fmt.Fprintf(stderr, "urlx: 错误：%s\n", core.RedactPassword(outcome.Err.Message))
+			}
+			if outcome.Err != nil {
+				outcome.Err.Message = core.RedactPassword(outcome.Err.Message)
 			}
 			if werr := output.WriteJSONL(stdout, outcome.Command, outcome.Result(), outcome.ExitCode == core.ExitOK, outcome.Err); werr != nil {
 				fmt.Fprintf(stderr, "urlx: 输出错误：%v\n", werr)
@@ -142,7 +145,7 @@ func runStdinParse(stdout, stderr io.Writer, stdin io.Reader, opts Options, quie
 		}
 		if outcome.ExitCode != core.ExitOK {
 			if outcome.Err != nil {
-				fmt.Fprintf(stderr, "urlx: 错误：%s\n", outcome.Err.Message)
+				fmt.Fprintf(stderr, "urlx: 错误：%s\n", core.RedactPassword(outcome.Err.Message))
 			}
 			continue
 		}
@@ -213,7 +216,7 @@ func runParse(rest []string, normalize bool) core.Outcome {
 			ExitCode: core.ExitUsage,
 			Err: &core.Error{
 				Code:    core.CodeUsageError,
-				Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " ")),
+				Message: fmt.Sprintf("多余参数：%s", redactJoined(rest[1:])),
 			},
 		}
 	}
@@ -238,7 +241,7 @@ func runCodec(rest []string) core.Outcome {
 			ExitCode: core.ExitUsage,
 			Err: &core.Error{
 				Code:    core.CodeUsageError,
-				Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[2:], " ")),
+				Message: fmt.Sprintf("多余参数：%s", redactJoined(rest[2:])),
 			},
 		}
 	}
@@ -265,7 +268,7 @@ func runJoin(rest []string, normalize bool) core.Outcome {
 			ExitCode: core.ExitUsage,
 			Err: &core.Error{
 				Code:    core.CodeUsageError,
-				Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[3:], " ")),
+				Message: fmt.Sprintf("多余参数：%s", redactJoined(rest[3:])),
 			},
 		}
 	}
@@ -308,7 +311,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 			return opts, nil, core.ExitOK, true
 		}
 		wantJSON := opts.JSON || containsArg(args, "--json")
-		msg := err.Error()
+		msg := core.RedactPassword(err.Error())
 		fmt.Fprintf(stderr, "urlx: %s\n", msg)
 		fmt.Fprintf(stderr, "运行 'urlx --help' 查看用法。\n")
 		if wantJSON {
@@ -347,6 +350,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, command string, e *core.E
 	if e == nil {
 		e = &core.Error{Code: core.CodeUsageError, Message: "未知错误"}
 	}
+	e.Message = core.RedactPassword(e.Message)
 	fmt.Fprintf(stderr, "urlx: 错误：%s\n", e.Message)
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, command, nil, false, e); werr != nil {
@@ -382,6 +386,14 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 		}
 	}
 	return outcome.ExitCode
+}
+
+func redactJoined(parts []string) string {
+	redacted := make([]string, len(parts))
+	for i, p := range parts {
+		redacted[i] = core.RedactPassword(p)
+	}
+	return strings.Join(redacted, " ")
 }
 
 func containsArg(args []string, want string) bool {

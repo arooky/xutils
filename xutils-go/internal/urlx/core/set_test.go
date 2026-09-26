@@ -136,6 +136,57 @@ func TestSetDoubleEncodesPercent(t *testing.T) {
 	}
 }
 
+func TestSetPreservesUntouchedQueryAndUserinfo(t *testing.T) {
+	raw := "https://user:s3cret@example.com/a/b?q=a+b&flag&p=%2f&enc=%2B&bad=%zz&keep=&a=1&a=2#frag"
+	out := Set(raw, []string{"a=9", "new=x y"})
+	if out.ExitCode != ExitOK || out.Set == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	want := "https://user:s3cret@example.com/a/b?q=a+b&flag&p=%2f&enc=%2B&bad=%zz&keep=&a=9&new=x%20y#frag"
+	if out.Set.Href != want {
+		t.Fatalf("href=%q\nwant %q", out.Set.Href, want)
+	}
+}
+
+func TestSetEncodedKeyMatchesDecodedLiteral(t *testing.T) {
+	out := Set("https://example.com/?%61=1&b=2", []string{"a=9"})
+	if out.ExitCode != ExitOK || out.Set.Href != "https://example.com/?a=9&b=2" {
+		t.Fatalf("%%61 应与字面 key a 相同：%+v", out.Set)
+	}
+	out = Set("https://example.com/?a=1", []string{"%61=9"})
+	if out.ExitCode != ExitOK || out.Set.Href != "https://example.com/?a=1&%2561=9" {
+		t.Fatalf("赋值 %%61 不先解码：href=%q", out.Set.Href)
+	}
+}
+
+func TestSetAmpersandDoesNotSplitSegment(t *testing.T) {
+	out := Set("https://example.com/?q=a+b", []string{"a&b=1", "c=x&y"})
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
+	}
+	if out.Set.Href != "https://example.com/?q=a+b&a%26b=1&c=x%26y" {
+		t.Fatalf("href=%q", out.Set.Href)
+	}
+	out = Set("https://example.com/", []string{"q=a=b"})
+	if out.ExitCode != ExitOK || out.Set.Href != "https://example.com/?q=a=b" {
+		t.Fatalf("等号应留在 value：href=%q", out.Set.Href)
+	}
+}
+
+func TestSetPlusValueIsNotSpace(t *testing.T) {
+	out := Set("https://example.com/?q=old", []string{"q=a+b"})
+	if out.ExitCode != ExitOK || out.Set.Href != "https://example.com/?q=a+b" {
+		t.Fatalf("+ 不得变成空格或 %%2B：href=%q", out.Set.Href)
+	}
+}
+
+func TestSetOpaquePreserved(t *testing.T) {
+	out := Set("mailto:a@b.example", []string{"x=1"})
+	if out.ExitCode != ExitOK || out.Set.Href != "mailto:a@b.example?x=1" {
+		t.Fatalf("opaque 应保留：href=%q err=%v", out.Set.Href, out.Err)
+	}
+}
+
 func TestSetChineseHostToALabel(t *testing.T) {
 	out := Set("https://例子.com/search?q=old", []string{"q=xutils"})
 	if out.ExitCode != ExitOK || out.Set == nil {

@@ -109,7 +109,7 @@ func FormatSummary(report *core.ParseReport) string {
 	if report == nil {
 		return "urlx: parse"
 	}
-	return fmt.Sprintf("urlx: input=%s scheme=%s host=%s", report.Input, report.Scheme, report.Host)
+	return core.RedactPassword(fmt.Sprintf("urlx: input=%s scheme=%s host=%s", report.Input, report.Scheme, report.Host))
 }
 
 // FormatQueryCount -vv 追加的 query 项数。
@@ -134,7 +134,7 @@ func FormatJoinSummary(report *core.JoinReport) string {
 	if report == nil {
 		return "urlx: join"
 	}
-	return fmt.Sprintf("urlx: join base=%s ref=%s", report.Base, report.Ref)
+	return fmt.Sprintf("urlx: join base=%s ref=%s", core.RedactPassword(report.Base), core.RedactPassword(report.Ref))
 }
 
 // FormatSetSummary set 的 -v 摘要。
@@ -146,5 +146,5 @@ func FormatSetSummary(report *core.SetReport) string {
 	for _, p := range report.Set {
 		keys = append(keys, p.Key)
 	}
-	return fmt.Sprintf("urlx: set input=%s keys=%s", report.Input, strings.Join(keys, ","))
+	return core.RedactPassword(fmt.Sprintf("urlx: set input=%s keys=%s", report.Input, strings.Join(keys, ",")))
 }

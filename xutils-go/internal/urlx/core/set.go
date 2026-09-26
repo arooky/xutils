@@ -29,11 +29,7 @@ func SetWith(raw string, pairTokens []string, normalize bool) Outcome {
 		return out
 	}
 
-	pairs := splitQuery(u.RawQuery)
-	for _, a := range assignments {
-		pairs = overwriteQuery(pairs, a)
-	}
-	u.RawQuery = joinQuery(pairs)
+	u.RawQuery = applyAssignments(u.RawQuery, assignments)
 
 	out.ExitCode = ExitOK
 	out.Set = &SetReport{
@@ -66,7 +62,7 @@ func collapseAssignments(tokens []string) ([]QueryPair, *Error) {
 		if !ok {
 			return nil, &Error{
 				Code:    CodeUsageError,
-				Message: fmt.Sprintf("%s: 需要 <key>=<value>", tok),
+				Message: fmt.Sprintf("%s: 需要 <key>=<value>", RedactPassword(tok)),
 			}
 		}
 		if key == "" {
@@ -88,32 +84,65 @@ func collapseAssignments(tokens []string) ([]QueryPair, *Error) {
 	return out, nil
 }
 
-func overwriteQuery(pairs []QueryPair, a QueryPair) []QueryPair {
+// applyAssignments 覆盖 query：未改动段保留原文，只有被写的段用 PathEscape 重写。
+func applyAssignments(rawQuery string, assignments []QueryPair) string {
+	segs := splitQuerySegments(rawQuery)
+	for _, a := range assignments {
+		segs = overwriteSegment(segs, a)
+	}
+	return joinSegments(segs)
+}
+
+func overwriteSegment(segs []querySegment, a QueryPair) []querySegment {
+	rewritten := querySegment{
+		raw: escapeQueryPart(a.Key) + "=" + escapeQueryPart(a.Value),
+		key: a.Key,
+		val: a.Value,
+	}
 	found := false
-	out := make([]QueryPair, 0, len(pairs)+1)
-	for _, p := range pairs {
-		if p.Key != a.Key {
-			out = append(out, p)
+	out := make([]querySegment, 0, len(segs)+1)
+	for _, s := range segs {
+		if s.key != a.Key {
+			out = append(out, s)
 			continue
 		}
 		if !found {
-			out = append(out, a)
+			out = append(out, rewritten)
 			found = true
 		}
 	}
 	if !found {
-		out = append(out, a)
+		out = append(out, rewritten)
 	}
 	return out
 }
 
-func joinQuery(pairs []QueryPair) string {
-	if len(pairs) == 0 {
+// escapeQueryPart 用 PathEscape 重写 query 分量：空格为 %20，+ 保持加号。
+// PathEscape 留下的裸 & 会拆段，因此再写成 %26。不用 QueryEscape。
+func escapeQueryPart(s string) string {
+	escaped := url.PathEscape(s)
+	if !strings.Contains(escaped, "&") {
+		return escaped
+	}
+	var b strings.Builder
+	b.Grow(len(escaped) + 2)
+	for i := 0; i < len(escaped); i++ {
+		if escaped[i] == '&' {
+			b.WriteString("%26")
+			continue
+		}
+		b.WriteByte(escaped[i])
+	}
+	return b.String()
+}
+
+func joinSegments(segs []querySegment) string {
+	if len(segs) == 0 {
 		return ""
 	}
-	parts := make([]string, 0, len(pairs))
-	for _, p := range pairs {
-		parts = append(parts, url.PathEscape(p.Key)+"="+url.PathEscape(p.Value))
+	parts := make([]string, len(segs))
+	for i, s := range segs {
+		parts[i] = s.raw
 	}
 	return strings.Join(parts, "&")
 }

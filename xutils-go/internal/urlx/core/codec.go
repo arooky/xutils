@@ -32,7 +32,7 @@ func Decode(raw string) Outcome {
 		out.ExitCode = ExitInvalidInput
 		out.Err = &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("%s: 非法百分号编码", raw),
+			Message: fmt.Sprintf("%s: 非法百分号编码", RedactPassword(raw)),
 		}
 		return out
 	}
@@ -40,7 +40,7 @@ func Decode(raw string) Outcome {
 		out.ExitCode = ExitInvalidInput
 		out.Err = &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("%s: 解码结果含 NUL", raw),
+			Message: fmt.Sprintf("%s: 解码结果含 NUL", RedactPassword(raw)),
 		}
 		return out
 	}

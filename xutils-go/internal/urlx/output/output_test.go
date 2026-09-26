@@ -101,6 +101,31 @@ func TestFormatJoinSummary(t *testing.T) {
 	}
 }
 
+func TestFormatSummariesRedactPassword(t *testing.T) {
+	parseLine := FormatSummary(&core.ParseReport{
+		Input:  "https://user:s3cret@example.com/x",
+		Scheme: "https",
+		Host:   "example.com",
+	})
+	if strings.Contains(parseLine, "s3cret") || !strings.Contains(parseLine, "user:***@example.com/x") {
+		t.Fatalf("parse 摘要：%q", parseLine)
+	}
+	joinLine := FormatJoinSummary(&core.JoinReport{
+		Base: "https://user:s3cret@example.com/api/",
+		Ref:  "../users",
+	})
+	if strings.Contains(joinLine, "s3cret") {
+		t.Fatalf("join 摘要：%q", joinLine)
+	}
+	setLine := FormatSetSummary(&core.SetReport{
+		Input: "https://user:s3cret@example.com/",
+		Set:   []core.QueryPair{{Key: "q", Value: "1"}},
+	})
+	if strings.Contains(setLine, "s3cret") || !strings.Contains(setLine, "keys=q") {
+		t.Fatalf("set 摘要：%q", setLine)
+	}
+}
+
 func TestFormatSetSummary(t *testing.T) {
 	s := FormatSetSummary(&core.SetReport{
 		Input: "https://example.com/search?q=old",

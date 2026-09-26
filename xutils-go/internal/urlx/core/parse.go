@@ -19,14 +19,14 @@ func parseLiteral(raw string) (u *url.URL, input string, err *Error) {
 	if strings.ContainsFunc(input, unicode.IsSpace) {
 		return nil, input, &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("%s: 含未编码空白，无法解析为 URL/URI", input),
+			Message: fmt.Sprintf("%s: 含未编码空白，无法解析为 URL/URI", RedactPassword(input)),
 		}
 	}
 	u, perr := url.Parse(input)
 	if perr != nil {
 		return nil, input, &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("%s: 无法解析为 URL/URI", input),
+			Message: fmt.Sprintf("%s: 无法解析为 URL/URI", RedactPassword(input)),
 		}
 	}
 	if idnaErr := applyIDNA(u); idnaErr != nil {
@@ -134,13 +134,20 @@ func ParseWith(raw string, normalize bool) Outcome {
 	}
 }
 
-// splitQuery 按 & 保序拆 query；不用 url.ParseQuery / QueryUnescape（避免丢顺序、+ 当空格）。
-func splitQuery(raw string) []QueryPair {
+// querySegment 是 query 的一段原文及其解码后的 key/value。set 未改动段必须留 raw。
+type querySegment struct {
+	raw string
+	key string
+	val string
+}
+
+// splitQuerySegments 按 & 保序拆 query，丢弃空段。不用 url.ParseQuery（避免丢顺序、+ 当空格）。
+func splitQuerySegments(raw string) []querySegment {
 	if raw == "" {
-		return []QueryPair{}
+		return nil
 	}
 	parts := strings.Split(raw, "&")
-	out := make([]QueryPair, 0, len(parts))
+	out := make([]querySegment, 0, len(parts))
 	for _, p := range parts {
 		if p == "" {
 			continue
@@ -149,12 +156,179 @@ func splitQuery(raw string) []QueryPair {
 		if !found {
 			value = ""
 		}
-		out = append(out, QueryPair{
-			Key:   unescapeComponent(key),
-			Value: unescapeComponent(value),
+		out = append(out, querySegment{
+			raw: p,
+			key: unescapeComponent(key),
+			val: unescapeComponent(value),
 		})
 	}
 	return out
+}
+
+// splitQuery 按 & 保序拆 query；不用 url.ParseQuery / QueryUnescape（避免丢顺序、+ 当空格）。
+func splitQuery(raw string) []QueryPair {
+	segs := splitQuerySegments(raw)
+	out := make([]QueryPair, 0, len(segs))
+	for _, s := range segs {
+		out = append(out, QueryPair{Key: s.key, Value: s.val})
+	}
+	return out
+}
+
+// RedactPassword 遮蔽诊断文本里 userinfo 的非空密码。成功报告的 input / password 不经过这里。
+//
+// authority 从方案的 :// 或协议相对 // 起算，不把查询串里更晚的 :// 当成起点。
+// 空白不断开 userinfo：畸形的 "user:secret value@host" 仍遮蔽密码。
+// 同一段诊断里更晚的 URL 是下一段 authority，不并进没有路径的前一个 URL。
+func RedactPassword(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(raw))
+	i := 0
+	for i < len(raw) {
+		content, ok := findAuthorityContent(raw, i)
+		if !ok {
+			b.WriteString(raw[i:])
+			break
+		}
+		if content < i {
+			b.WriteString(raw[i:])
+			break
+		}
+		b.WriteString(raw[i:content])
+		end := authorityEnd(raw, content)
+		if end < content {
+			end = content
+		}
+		b.WriteString(redactAuthority(raw[content:end]))
+		if end <= i {
+			if i >= len(raw) {
+				break
+			}
+			b.WriteByte(raw[i])
+			i++
+			continue
+		}
+		i = end
+	}
+	return b.String()
+}
+
+// findAuthorityContent 返回从 from 起最早一处 authority 正文的下标（:// 或 // 之后）。
+func findAuthorityContent(s string, from int) (int, bool) {
+	if from < 0 || from > len(s) {
+		return 0, false
+	}
+	best := -1
+	if i := strings.Index(s[from:], "://"); i >= 0 {
+		colon := from + i
+		if schemeImmediatelyBefore(s, colon) {
+			best = colon + len("://")
+		}
+	}
+	search := from
+	for search < len(s) {
+		j := strings.Index(s[search:], "//")
+		if j < 0 {
+			break
+		}
+		abs := search + j
+		if abs > 0 && s[abs-1] == ':' && schemeImmediatelyBefore(s, abs-1) {
+			search = abs + len("//")
+			continue
+		}
+		content := abs + len("//")
+		if best < 0 || content < best {
+			best = content
+		}
+		break
+	}
+	if best < 0 || best > len(s) {
+		return 0, false
+	}
+	return best, true
+}
+
+func schemeImmediatelyBefore(s string, colon int) bool {
+	if colon <= 0 || colon > len(s) {
+		return false
+	}
+	i := colon - 1
+	if i < 0 || !isSchemeByte(s[i]) {
+		return false
+	}
+	for i >= 0 && isSchemeByte(s[i]) {
+		i--
+	}
+	first := i + 1
+	return first < colon && isAlpha(s[first])
+}
+
+func isSchemeByte(c byte) bool {
+	return isAlpha(c) || (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.'
+}
+
+func isAlpha(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// authorityEnd 停在路径、查询或片段，也停在 content 之后才开始的下一个 URL。
+// 不停在空白，以便畸形 userinfo 仍能看到 @。
+// 下一个 scheme:// 或 // 的斜杠不算当前路径，否则无尾斜杠的前一个 URL 会吞掉后一个方案名。
+func authorityEnd(s string, content int) int {
+	if content < 0 || content > len(s) {
+		return len(s)
+	}
+	for i := content; i < len(s); i++ {
+		switch s[i] {
+		case '?', '#':
+			return i
+		case '/':
+			if start, ok := introducerStart(s, i, content); ok {
+				return start
+			}
+			return i
+		}
+	}
+	return len(s)
+}
+
+// introducerStart 在 slash 属于更晚一个 URL 的 "//" 时，返回该 URL 的起点。
+func introducerStart(s string, slash, content int) (int, bool) {
+	if slash < 0 || slash+1 >= len(s) || s[slash] != '/' || s[slash+1] != '/' {
+		return 0, false
+	}
+	start := slash
+	if slash > 0 && s[slash-1] == ':' && schemeImmediatelyBefore(s, slash-1) {
+		start = schemeStart(s, slash-1)
+	}
+	if start <= content {
+		return 0, false
+	}
+	return start, true
+}
+
+func schemeStart(s string, colon int) int {
+	i := colon - 1
+	for i >= 0 && isSchemeByte(s[i]) {
+		i--
+	}
+	return i + 1
+}
+
+func redactAuthority(authority string) string {
+	at := strings.LastIndex(authority, "@")
+	if at <= 0 {
+		return authority
+	}
+	userinfo := authority[:at]
+	colon := strings.IndexByte(userinfo, ':')
+	if colon < 0 || colon == len(userinfo)-1 {
+		return authority
+	}
+	return userinfo[:colon+1] + "***" + authority[at:]
 }
 
 func unescapeComponent(s string) string {

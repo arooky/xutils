@@ -95,6 +95,16 @@ func TestDecodeNUL(t *testing.T) {
 	}
 }
 
+func TestDecodeDiagnosticRedactsPassword(t *testing.T) {
+	out := Decode("https://user:s3cret@example.com/%ZZ")
+	if out.ExitCode != ExitInvalidInput || out.Err == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if strings.Contains(out.Err.Message, "s3cret") || !strings.Contains(out.Err.Message, "user:***@") {
+		t.Fatalf("message=%q", out.Err.Message)
+	}
+}
+
 func TestDecodeEmpty(t *testing.T) {
 	out := Decode("")
 	if out.ExitCode != ExitInvalidInput || out.Err == nil || out.Err.Code != CodeInvalidInput {

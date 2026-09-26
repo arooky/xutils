@@ -80,6 +80,43 @@ func TestNormalizeIPv6DefaultPort(t *testing.T) {
 	if out.Report.Normalized != "https://[::1]/a" {
 		t.Errorf("IPv6 应保留方括号并剥 :443：%q", out.Report.Normalized)
 	}
+	if out.Report.Port != "443" || out.Report.HostPort != "[::1]:443" || out.Report.Host != "::1" {
+		t.Errorf("分量仍应反映原文：%+v", out.Report)
+	}
+}
+
+func TestNormalizeIPv6ZoneKeepsBrackets(t *testing.T) {
+	out := ParseWith("http://[fe80::1%25eth0]:80/", true)
+	if out.ExitCode != ExitOK || out.Report == nil {
+		t.Fatalf("outcome=%+v", out)
+	}
+	if out.Report.Normalized != "http://[fe80::1%25eth0]/" {
+		t.Errorf("zone 应保留方括号：%q", out.Report.Normalized)
+	}
+	if out.Report.Port != "80" || out.Report.HostPort != "[fe80::1%eth0]:80" {
+		t.Errorf("分量仍应反映原文端口：port=%q host_port=%q", out.Report.Port, out.Report.HostPort)
+	}
+	plain := Parse("http://[::1]:80")
+	norm := ParseWith("http://[::1]:80", true)
+	if plain.Report.Normalized != "http://[::1]:80" {
+		t.Errorf("缺省应保留 :80：%q", plain.Report.Normalized)
+	}
+	if norm.Report.Normalized != "http://[::1]" || norm.Report.Path != "" || norm.Report.Port != "80" {
+		t.Errorf("剥 :80 且不补 /：norm=%q path=%q port=%q", norm.Report.Normalized, norm.Report.Path, norm.Report.Port)
+	}
+}
+
+func TestNormalizeKeepsUserinfoPasswordInResult(t *testing.T) {
+	out := ParseWith("https://user:s3cret@[::1]:443/a", true)
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
+	}
+	if out.Report.Normalized != "https://user:s3cret@[::1]/a" {
+		t.Errorf("normalized=%q", out.Report.Normalized)
+	}
+	if out.Report.Password != "s3cret" || out.Report.Port != "443" || out.Report.HostPort != "[::1]:443" {
+		t.Errorf("结果字段应保留密码与原文端口：%+v", out.Report)
+	}
 }
 
 func TestNormalizeJoinStrips443(t *testing.T) {

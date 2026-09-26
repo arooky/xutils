@@ -199,6 +199,138 @@ func derefHostUnicode(p *string) string {
 	return *p
 }
 
+func TestParseSemicolonIsNotSeparator(t *testing.T) {
+	out := Parse("https://example.com/?a=1;b=2&c=3")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d", out.ExitCode)
+	}
+	want := []QueryPair{{"a", "1;b=2"}, {"c", "3"}}
+	if len(out.Report.Query) != len(want) || out.Report.Query[0] != want[0] || out.Report.Query[1] != want[1] {
+		t.Fatalf("分号不是分隔符：%+v", out.Report.Query)
+	}
+	if out.Report.RawQuery != "a=1;b=2&c=3" {
+		t.Fatalf("raw_query=%q", out.Report.RawQuery)
+	}
+}
+
+func TestParseEmptyQuerySegmentsDroppedFromPairsOnly(t *testing.T) {
+	out := Parse("https://example.com/?a=1&&b=2")
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d", out.ExitCode)
+	}
+	if out.Report.RawQuery != "a=1&&b=2" {
+		t.Fatalf("raw_query 应保留空段：%q", out.Report.RawQuery)
+	}
+	want := []QueryPair{{"a", "1"}, {"b", "2"}}
+	if len(out.Report.Query) != 2 || out.Report.Query[0] != want[0] || out.Report.Query[1] != want[1] {
+		t.Fatalf("空段应从 query 对中丢弃：%+v", out.Report.Query)
+	}
+}
+
+func TestParseFragmentDecodedAndInvalidPercentFails(t *testing.T) {
+	out := Parse("https://user:s3cret@example.com/#a%2Fb")
+	if out.ExitCode != ExitOK || out.Report.Fragment != "a/b" {
+		t.Fatalf("fragment=%q err=%v", out.Report.Fragment, out.Err)
+	}
+	if out.Report.Password != "s3cret" {
+		t.Fatalf("成功结果应保留密码：%q", out.Report.Password)
+	}
+	bad := Parse("https://user:s3cret@example.com/#a%zz")
+	if bad.ExitCode != ExitInvalidInput || bad.Err == nil {
+		t.Fatalf("非法 fragment 百分号应失败：%+v", bad)
+	}
+	if strings.Contains(bad.Err.Message, "s3cret") {
+		t.Fatalf("诊断泄漏密码：%q", bad.Err.Message)
+	}
+	if !strings.Contains(bad.Err.Message, "user:***@") {
+		t.Fatalf("应遮蔽密码：%q", bad.Err.Message)
+	}
+}
+
+func TestDiagnosticShapesKeepResultAndHideSecret(t *testing.T) {
+	const secret = "sample-secret"
+	ok := Parse("//u:" + secret + "@h/?x=https://x")
+	if ok.ExitCode != ExitOK || ok.Report == nil {
+		t.Fatalf("协议相对应解析成功：%+v", ok)
+	}
+	if ok.Report.Password != secret || !strings.Contains(ok.Report.Input, secret) {
+		t.Fatalf("成功结果应保留原文密码：%+v", ok.Report)
+	}
+	bad := Parse("https://u:" + secret + " value@h/")
+	if bad.ExitCode != ExitInvalidInput || bad.Err == nil {
+		t.Fatalf("畸形 userinfo 应失败：%+v", bad)
+	}
+	if strings.Contains(bad.Err.Message, secret) {
+		t.Fatalf("error.message 泄漏：%q", bad.Err.Message)
+	}
+	if !strings.Contains(bad.Err.Message, "未编码空白") || !strings.Contains(bad.Err.Message, "u:***@") {
+		t.Fatalf("message=%q", bad.Err.Message)
+	}
+	assign := Set("https://h/", []string{"https://u:" + secret + "@h/"})
+	if assign.ExitCode != ExitUsage || assign.Err == nil || strings.Contains(assign.Err.Message, secret) {
+		t.Fatalf("非法赋值泄漏：%+v", assign)
+	}
+}
+
+func TestRedactPasswordSeparatesAdjacentURLs(t *testing.T) {
+	const first = "first-secret"
+	const second = "second-secret"
+	const third = "third-secret"
+	cases := []struct {
+		in, want string
+	}{
+		{
+			in:   "urlx: join base=https://u:" + first + "@h ref=https://v:" + second + "@other",
+			want: "urlx: join base=https://u:***@h ref=https://v:***@other",
+		},
+		{
+			in:   "多余参数：" + "https://u:" + first + "@h https://v:" + second + "@other https://w:" + third + "@z",
+			want: "多余参数：https://u:***@h https://v:***@other https://w:***@z",
+		},
+		{
+			in:   "//u:" + first + "@h //v:" + second + "@other",
+			want: "//u:***@h //v:***@other",
+		},
+		{
+			in:   "https://u:" + first + "@[::1] https://v:" + second + "@[::2]",
+			want: "https://u:***@[::1] https://v:***@[::2]",
+		},
+		{
+			in:   "https://u:@h https://v:" + second + "@other",
+			want: "https://u:@h https://v:***@other",
+		},
+	}
+	for _, tc := range cases {
+		got := RedactPassword(tc.in)
+		if strings.Contains(got, first) || strings.Contains(got, second) || strings.Contains(got, third) {
+			t.Fatalf("泄漏 %q", got)
+		}
+		if got != tc.want {
+			t.Fatalf("got %q want %q", got, tc.want)
+		}
+	}
+}
+
+func TestRedactPasswordLeavesNonSecretURLs(t *testing.T) {
+	for _, raw := range []string{
+		"http://[",
+		"http://user@example.com/",
+		"http://user:@example.com/",
+		"https://example.com/?q=1",
+	} {
+		if got := RedactPassword(raw); got != raw {
+			t.Errorf("%q → %q", raw, got)
+		}
+	}
+	got := RedactPassword("https://user:s3cret@[::1]:443/a")
+	if got != "https://user:***@[::1]:443/a" || strings.Contains(got, "s3cret") {
+		t.Fatalf("got %q", got)
+	}
+	if strings.Contains(Parse("https://user:s3cret@ex ample.com").Err.Message, "s3cret") {
+		t.Fatal("空白错误泄漏密码")
+	}
+}
+
 func TestParseBadPercentKeepsRaw(t *testing.T) {
 	out := Parse("https://example.com/?q=%zz")
 	if out.ExitCode != ExitOK {
