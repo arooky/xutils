@@ -84,6 +84,14 @@ internal static class CommandRuntime
         {
             throw DifflineException.InvalidPath($"invalid path: '{path}'");
         }
+        catch (NotSupportedException)
+        {
+            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+        }
+        catch (PathTooLongException)
+        {
+            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+        }
         catch (FileNotFoundException)
         {
             throw DifflineException.NotFound(path);
@@ -95,6 +103,10 @@ internal static class CommandRuntime
         catch (UnauthorizedAccessException)
         {
             throw DifflineException.PermissionDenied(path);
+        }
+        catch (IOException ex) when (IsPathSyntaxIo(ex))
+        {
+            throw DifflineException.InvalidPath($"invalid path: '{path}'");
         }
         catch (IOException)
         {
@@ -112,6 +124,18 @@ internal static class CommandRuntime
         {
             return File.ReadAllBytes(path);
         }
+        catch (ArgumentException)
+        {
+            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+        }
+        catch (NotSupportedException)
+        {
+            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+        }
+        catch (PathTooLongException)
+        {
+            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+        }
         catch (UnauthorizedAccessException)
         {
             throw DifflineException.PermissionDenied(path);
@@ -124,10 +148,25 @@ internal static class CommandRuntime
         {
             throw DifflineException.NotFound(path);
         }
+        catch (IOException ex) when (IsPathSyntaxIo(ex))
+        {
+            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+        }
         catch (IOException)
         {
             throw DifflineException.PermissionDenied(path);
         }
+    }
+
+    /// <summary>
+    /// 路径语法错误，不是共享冲突或拒绝访问。
+    /// 87 是 Windows 对 <c>NUL</c> / <c>CON</c> 一类设备名的 <c>ERROR_INVALID_PARAMETER</c>；
+    /// 123 / 161 / 206 是非法名字、坏路径和超长。32（共享冲突）留在权限不足。
+    /// </summary>
+    private static bool IsPathSyntaxIo(IOException ex)
+    {
+        int win32 = ex.HResult & 0xFFFF;
+        return win32 is 87 or 123 or 161 or 206;
     }
 
     private static void WriteResult(RunContext ctx, DiffReport report)

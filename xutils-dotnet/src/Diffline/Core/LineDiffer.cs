@@ -1,10 +1,17 @@
+using System.Text.Json.Serialization;
+
 namespace Diffline;
 
-/// <summary>差异块种类（设计文档 §2.2）：增 / 删 / 改。</summary>
+/// <summary>差异块种类（设计文档 §2.2）：增 / 删 / 改。JSON 词与人类轨 <c>-v</c> 相同。</summary>
 internal enum HunkKind
 {
+    [JsonStringEnumMemberName("add")]
     Add,
+
+    [JsonStringEnumMemberName("delete")]
     Delete,
+
+    [JsonStringEnumMemberName("change")]
     Change,
 }
 
@@ -44,6 +51,24 @@ internal static class LineDiffer
         IReadOnlyList<string> right,
         StringComparison comparison = StringComparison.Ordinal)
     {
+        // 单侧为空时编辑脚本只有一种：整段插入或整段删除。
+        // 若仍走 Myers，会为每一轮 d 复制整幅 V（长度 2*(n+m)+1），空对 N 行约是 O(N^2)。
+        // 两侧都空仍是相同，不制造块。这里不改变两侧都非空时的 tie-break。
+        if (left.Count == 0 && right.Count == 0)
+        {
+            return new LineDiff(true, 0, 0, 0, null, []);
+        }
+
+        if (left.Count == 0)
+        {
+            return new LineDiff(false, 1, 0, 0, 1, [new DiffHunk(HunkKind.Add, 1, 0, 1, right.Count)]);
+        }
+
+        if (right.Count == 0)
+        {
+            return new LineDiff(false, 0, 1, 0, 1, [new DiffHunk(HunkKind.Delete, 1, left.Count, 1, 0)]);
+        }
+
         List<Op> script = Myers(left, right, comparison);
         return Coalesce(script);
     }
@@ -60,6 +85,8 @@ internal static class LineDiffer
         int max = n + m;
         var v = new int[2 * max + 1];
         v[max + 1] = 0;
+        // 每一轮保存整幅 V，回溯才能还原同一条脚本。d 接近 n+m 时分配是平方级。
+        // v0.4 不改这条路径的算法，也不加限制 flag；单侧空输入已在 Compare 里避开。
         var trace = new List<int[]>(max + 1);
 
         for (int d = 0; d <= max; d++)

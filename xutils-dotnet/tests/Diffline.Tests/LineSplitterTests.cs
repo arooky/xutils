@@ -80,4 +80,48 @@ public class LineSplitterTests
         Assert.Equal("invalid_encoding", ex.Code);
         Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
     }
+
+    [Fact]
+    public void DecodeUtf8_BomOnly_IsEmptyText()
+        => Assert.Equal("", LineSplitter.DecodeUtf8([0xEF, 0xBB, 0xBF], "bom"));
+
+    [Theory]
+    [InlineData(new byte[] { 0xE4, 0xB8 })]
+    [InlineData(new byte[] { 0xC3 })]
+    [InlineData(new byte[] { 0xED, 0xA0, 0x80 })]
+    [InlineData(new byte[] { 0xEF, 0xBB, 0xBF, 0xE4 })]
+    public void DecodeUtf8_TruncatedOrIllegal_IsInvalidEncoding(byte[] utf8)
+    {
+        DifflineException ex = Assert.Throws<DifflineException>(() => LineSplitter.DecodeUtf8(utf8, "cut.txt"));
+        Assert.Equal("invalid_encoding", ex.Code);
+        Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
+        Assert.Equal("invalid UTF-8 encoding: 'cut.txt'", ex.Message);
+    }
+
+    [Fact]
+    public void NormalizeOrder_IsSplitThenUnicodeTrimThenAsciiCollapse()
+    {
+        string[] split = LineSplitter.Split("  Foo\t\tBar \n\u00A0Baz  qux\t\n");
+        Assert.Equal(["  Foo\t\tBar ", "\u00A0Baz  qux\t"], split);
+
+        string[] trimmed = LineSplitter.TrimEnds(split);
+        Assert.Equal(["Foo\t\tBar", "Baz  qux"], trimmed);
+
+        string[] collapsed = LineSplitter.CollapseSpace(trimmed);
+        Assert.Equal(["Foo Bar", "Baz qux"], collapsed);
+
+        string[] collapsedFirst = LineSplitter.CollapseSpace(split);
+        Assert.Equal([" Foo Bar ", "\u00A0Baz qux "], collapsedFirst);
+    }
+
+    [Fact]
+    public void BareCrAndCrlf_DoNotInventTrailingEmptyLine()
+    {
+        Assert.Equal(["a", "b"], LineSplitter.Split("a\rb\r"));
+        Assert.Equal(["a", "b"], LineSplitter.Split("a\r\nb\r\n"));
+        Assert.Equal([""], LineSplitter.Split("\r"));
+        Assert.Equal([""], LineSplitter.Split("\r\n"));
+        Assert.Equal(["a", ""], LineSplitter.Split("a\n\n"));
+        Assert.Equal(["a", "b"], LineSplitter.Split("a\nb"));
+    }
 }

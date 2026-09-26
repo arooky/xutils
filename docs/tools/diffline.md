@@ -1,6 +1,6 @@
 # diffline — 两个文本文件的行级差异摘要
 
-> 状态：v0.4 本版定稿 · 技术栈：C#/.NET · 版本目标：0.4.0 · 日期：2026-09-19
+> 状态：v0.4.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.1 · 日期：2026-09-26
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.3 已发布 `--ignore-space`（去首尾空白）与 `--ignore-case`（OrdinalIgnoreCase）。v0.4 只做 **`--collapse-space`**（比较前把行内连续空白折成单个空格）。缺省不加，与 v0.3 兼容（仅 `version` 升位）。可与 `--ignore-space` / `--ignore-case` 同用（顺序写死：先按 `--ignore-space` 决定是否 Trim，再折叠行内空白，再按 `--ignore-case` 比较）。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。不改 linex。
 
@@ -23,7 +23,8 @@ diffline [options] <left> <right>
 | v0.1（已发布） | 两个普通文本文件的行级 Myers 摘要：增块 / 删块 / 改块计数、首处变更行号；双轨输出；相同=0、有差异=1 | 最小可用集；标签 `diffline-v0.1.0` |
 | v0.2（已发布） | `--ignore-space`：比较前去掉每行首尾空白；Ordinal 仍区分大小写 | 标签 `diffline-v0.2.0`；不传该 flag 时比较规则与 v0.1 相同 |
 | v0.3（已发布） | `--ignore-case`：行比较改 OrdinalIgnoreCase；可与 `--ignore-space` 同用（先 Trim 再忽略大小写） | 标签 `diffline-v0.3.0`；不传该 flag 时比较规则与 v0.2 相同 |
-| **v0.4（本版）** | `--collapse-space`：比较前把行内连续空格/TAB 折成单个空格；可与 `--ignore-space` / `--ignore-case` 同用（先 Trim，再折叠，再忽略大小写） | 本文档定稿范围；不传该 flag 时比较规则与 v0.3 相同（envelope `version` 升为 `0.4.0`，不新增 result 字段） |
+| v0.4（已发布） | `--collapse-space`：比较前把行内连续空格/TAB 折成单个空格；可与 `--ignore-space` / `--ignore-case` 同用（先 Trim，再折叠，再忽略大小写） | 标签 `diffline-v0.4.0`（本版不覆盖）；不传该 flag 时比较规则与 v0.3 相同（当时 envelope `version` 为 `0.4.0`，不新增 result 字段） |
+| **v0.4.1（本版补丁）** | 无新 flag。平台拒绝的路径回到退出码 3；单侧空比较不再做平方分配 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `diffline-v0.4.0` |
 | 更后（仅记录不实现） | `--mode json` / `--mode properties` 结构化比较 | 见 §6 |
 | 更后 | 目录递归 diff、统一 diff 正文、三路合并、补丁应用 | 明确非目标，见 §6 |
 
@@ -40,7 +41,7 @@ v0.4 兼容说明：不传 `--collapse-space` 时**不**折叠行内空白；不
 | `--ignore-space` | 比较前去掉每行首尾空白（§2.2.1）；缺省关闭 |
 | `--ignore-case` | 行比较改 OrdinalIgnoreCase（§2.2.2）；缺省关闭 |
 | `--collapse-space` | 比较前把行内连续空格/TAB 折成单个空格（§2.2.3）；缺省关闭 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.4.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.4.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -64,6 +65,7 @@ diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tr
 - 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实文件名以 `-` 开头时请写 `./-file`
 - v0.4 **不**把 `-` 当作 stdin；缺少参数、多余参数 → 退出码 **2**
 - 空路径字符串 → 退出码 **3**
+- 当前平台拒绝的路径语法 → `error.code="invalid_path"`，退出码 **3**。包括非法字符，以及 Windows 上会落到设备或报路径语法错误的名字（如 `NUL`、`CON`、`NUL:`、`\\.\NUL`，以及含 `|`、`?`、`*` 的路径）。不打开这些路径，诊断不转发系统异常原文，也不把它们报成缺失（4）或权限不足（5）。本平台允许作为普通文件名创建的拼写（例如当前 Windows 上的 `nul.txt`）仍按普通文件处理：不存在是 **4**，读到内容再按行比较
 
 行规则（v0.4 定稿；缺省与 v0.3 / v0.2 / v0.1 相同）：
 
@@ -151,7 +153,7 @@ first      4
 失败场景：
 
 - 缺参数 / 多余位置参数 / 未知 flag → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
-- 空路径 → `error.code="invalid_path"`，退出码 **3**
+- 空路径、当前平台拒绝的路径语法 → `error.code="invalid_path"`，退出码 **3**
 - 路径存在但不是普通文件（目录、重解析点等）→ `error.code="not_a_file"`，退出码 **3**
 - 非法 UTF-8 → `error.code="invalid_encoding"`，退出码 **3**
 - 路径不存在 → `error.code="not_found"`，退出码 **4**
@@ -184,7 +186,7 @@ diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tr
 | 0 | 成功 | 两文件行序列相同（含 `--ignore-space` 去首尾空白后相同，或 `--ignore-case` 忽略大小写后相同，或 `--collapse-space` 折叠行内空白后相同） |
 | 1 | 一般性失败 / 结果为否 | 两文件有行级差异 |
 | 2 | 用法错误 | 未知 flag、缺少或多余路径参数 |
-| 3 | 输入无效 | 空路径、非普通文件、非法 UTF-8 |
+| 3 | 输入无效 | 空路径、当前平台拒绝的路径语法、非普通文件、非法 UTF-8 |
 | 4 | 资源不存在 | 左或右路径不存在 |
 | 5 | 权限不足 | 无权读取左或右文件 |
 | 10-63 | 暂无占用 | 预留 |
@@ -201,7 +203,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5。与 v0.3 / v0.2 / 
 ```json
 {
   "tool": "diffline",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "diffline",
   "ok": true,
   "result": {
@@ -223,7 +225,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5。与 v0.3 / v0.2 / 
 ```json
 {
   "tool": "diffline",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "diffline",
   "ok": false,
   "result": {
@@ -318,7 +320,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `diffline.exe` |
 | `linux-x64` / `osx-arm64` | `diffline` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.1`。
 
 ## 9. 实现与测试要点
 
@@ -328,12 +330,14 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - `--ignore-space` 在切分之后、Myers 之前调用 `TrimEnds`；缺省路径不得 trim
 - `--collapse-space` 在可选 Trim 之后、Myers 之前调用 `CollapseSpace`；缺省路径不得折叠；只折叠空格与 TAB
 - `--ignore-case` 把 Myers 行相等改为 `StringComparison.OrdinalIgnoreCase`；缺省仍为 Ordinal；三 flag 同用时先 Trim，再折叠，再忽略大小写
+- 单侧行序列为空时直接给出唯一增块或删块，不分配 Myers 的整幅 V 快照。两侧都非空时仍用原来的 Myers 与同样的 tie-break。编辑距离接近两侧行数之和时，trace 仍保存每一轮的整幅 V，内存是平方级；v0.4 不因此改算法，也不加限制 flag
+- JSON `hunks[].kind` 与人类轨 `-v` 使用同一组小写词：`add` / `delete` / `change`
 - 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 五条示例均有对应测试（§2.4）
 - 必测：左右仅首尾空白不同时缺省退出 1、`--ignore-space` 退出 0；`--ignore-space` 单独使用仍不折叠行内空白、仍区分大小写
 - 必测：左右仅大小写不同时缺省退出 1、`--ignore-case` 退出 0；两 flag 同用时 `" Foo "` 与 `" foo "` 退出 0；JSON 不出现 `ignore_case`
 - 必测：`foo  bar` 与 `foo bar` 缺省退出 1、`--collapse-space` 退出 0；TAB 混合同样折叠；仅折叠不 trim；三开关同用时先 Trim 再折叠再忽略大小写；JSON 不出现 `collapse_space`
 - 必测跨平台用例：CRLF 与 LF 且行文本相同 → 退出码 0；UTF-8 中文行 Ordinal 比较；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；插入一行只计 1 个增块而不是整文件改块
-- 交叉点（最小）：`scripts/smoke.ps1` 追加 `foo  bar` 与 `foo bar` 的临时文件（缺省退出 1，`--collapse-space` 退出 0）；`README.md` diffline 行升到 v0.4.0。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。不改其他工具行为，不改 `samples/generate.ps1`，不改 linex
+- 交叉点（最小）：`scripts/smoke.ps1` 追加 `foo  bar` 与 `foo bar` 的临时文件（缺省退出 1，`--collapse-space` 退出 0）；`README.md` diffline 行与 smoke `-V` 期望为 v0.4.1。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。不改其他工具行为，不改 `samples/generate.ps1`，不改 linex
 
 ## 10. v0.4 范围冻结
 
