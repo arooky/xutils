@@ -1,9 +1,9 @@
 # dnsx — 一次 DNS 解析解释器
 
-> 状态：v0.9 本版定稿 · 技术栈：Go · 版本目标：0.9.0
+> 状态：v0.9.1 补丁定稿 · 技术栈：Go · 版本目标：0.9.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-09-20
-> 分期依据：v0.8 已发布 `--type PTR`。v0.9 只做 **`--type SOA`**：权威记录。JSON `records[]` 含 `mname` / `rname` / `serial` / `refresh` / `retry` / `expire` / `minimum`（同源人类轨一行）。系统通道与 `--server` 通道都生效。缺省仍 A+AAAA，与 v0.8 兼容。SOA 不可与 A/AAAA/MX/TXT/NS/CNAME/PTR 组合。不做 ANY、stdin 批处理、TTL 百科。不改 portcheck。
+> 分期依据：v0.8 已发布 `--type PTR`。v0.9 只做 **`--type SOA`**：权威记录。JSON `records[]` 含 `mname` / `rname` / `serial` / `refresh` / `retry` / `expire` / `minimum`（同源人类轨一行）。系统通道与 `--server` 通道都生效。缺省仍 A+AAAA，与 v0.8 兼容。SOA 不可与 A/AAAA/MX/TXT/NS/CNAME/PTR 组合。不做 ANY、stdin 批处理、TTL 百科。不改 portcheck。**v0.9.1 不新增 flag**：`--server` 每次报文交换使用剩余墙钟，比较与 `--repeat` 的后续轮次不再重新拿到库默认 2 秒读写上限。不改 `go.mod`。
 > dnsx 是 Go 项目（`xutils-go/`）的第五个工具，与 waitx / retryx / sizex / portcheck 同线。落地路径：`cmd/dnsx` + `internal/dnsx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。命令名是 **dnsx**（不是早期方案档里的 dnsx-lite）。`docs/conventions.md` §5 示例目录已写 `cmd/dnsx`，与本裁决一致。
 
 ## 1. 一句话定位
@@ -69,10 +69,13 @@ IP 字面量（如 `127.0.0.1`、`::1`）在缺省 A/AAAA（及 `--type A` / `--
 | v0.6（已发布） | `--repeat <n>`：对同一查询连续做 n 次（n≥2）；比较各次所求类型 RDATA 集合；全部相同退出 **0**、有次不同退出 **1**；JSON `attempts[]` / `match`。缺省不加，与 v0.5 单次查询兼容 | 已实现、合入 master 并以 `dnsx-v0.6.0` 打标签发布 |
 | v0.7（已发布） | `--ttl`：`--server` 通道把每条所求类型 RR 的 TTL（秒）写入 JSON `records[].ttl`，人类轨在 value 旁打印 `ttl=<n>`。缺省不加，与 v0.6 无 `ttl` 字段兼容。无 `--server` 却传 `--ttl` → **2** | 已实现、合入 master 并以 `dnsx-v0.7.0` 打标签发布 |
 | v0.8（已发布） | `--type PTR`：反向解析。查询名可以是已是 `*.in-addr.arpa` / `*.ip6.arpa` 的名字，或 IPv4/IPv6 字面量（写成对应 arpa 名再查）。JSON `records[].value` 为 PTR 目标域名。系统通道与 `--server` 通道都生效。缺省仍 A+AAAA | 已实现、合入 master 并以 `dnsx-v0.8.0` 打标签发布 |
-| **v0.9（本版）** | `--type SOA`：权威记录。JSON `records[]` 含 `mname` / `rname` / `serial` / `refresh` / `retry` / `expire` / `minimum`（`value` 为同源规范 RDATA 一行）。系统通道与 `--server` 通道都生效。缺省仍 A+AAAA。SOA 不可与其它类型组合 | 本文档定稿范围 |
+| v0.9（已发布） | `--type SOA`：权威记录。JSON `records[]` 含 `mname` / `rname` / `serial` / `refresh` / `retry` / `expire` / `minimum`（`value` 为同源规范 RDATA 一行）。系统通道与 `--server` 通道都生效。缺省仍 A+AAAA。SOA 不可与其它类型组合 | 已发布 `dnsx-v0.9.0`（本版不覆盖） |
+| **v0.9.1（本版补丁）** | 无新 flag。`--server` 每次报文交换使用 context 剩余墙钟；比较与 `--repeat` 的后续轮次不再重新拿到库默认 2 秒读写上限。超时仍为 **124** | 不扩命令面；附注标签 `dnsx-v0.9.1` |
 | v0.9+（仅记录不实现） | TTL 百科与缓存转储、ANY、stdin 批处理 | 见 §6 |
 
-v0.9 兼容说明：不传 `--type SOA` 时查询通道、人类轨分组、JSON `records` / `server` / `system` / `match` / `cname` / `attempts` / `ttl` 与 v0.8 相同（envelope `version` 升为 `0.9.0`）。不传 `--type PTR` 时不自动做反向解析。不传 `--ttl` 时仍无 `ttl` 字段。不传 `--repeat` 时仍是单次查询。不传 `--server` 时仍走系统解析器。不传 `--type` 时仍是 A+AAAA。不传 `--cname` 时仍省略 `cname`。IP 字面量在默认 A/AAAA 通道**不**自动做 PTR。后续扩展**不得**把 dnsx 做成 dig。
+v0.9 兼容说明：不传 `--type SOA` 时查询通道、人类轨分组、JSON `records` / `server` / `system` / `match` / `cname` / `attempts` / `ttl` 与 v0.8 相同（当时 envelope `version` 为 `0.9.0`）。不传 `--type PTR` 时不自动做反向解析。不传 `--ttl` 时仍无 `ttl` 字段。不传 `--repeat` 时仍是单次查询。不传 `--server` 时仍走系统解析器。不传 `--type` 时仍是 A+AAAA。不传 `--cname` 时仍省略 `cname`。IP 字面量在默认 A/AAAA 通道**不**自动做 PTR。后续扩展**不得**把 dnsx 做成 dig。
+
+v0.9.1 兼容说明（不新增 flag，envelope `version` 升为 `0.9.1`）：命令面与 JSON 字段形状与 v0.9.0 相同。`--server` 交换按本次剩余墙钟计时；超时仍为 **124**。不改 `go.mod`。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -85,7 +88,7 @@ v0.9 兼容说明：不传 `--type SOA` 时查询通道、人类轨分组、JSON
 | `-v, --verbose` | 向 **stderr** 输出查找摘要（名字、查询族、超时预算；有 `--server` 时附带服务器地址）；`-vv` 追加错误原文 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `dnsx 0.9.0` |
+| `-V, --version` | 版本，输出 `dnsx 0.9.1` |
 
 **不提供 `--dry-run`**：dnsx 默认不修改系统状态，查找是只读 DNS 查询；`--dry-run` 无意义、不实现。
 
@@ -310,12 +313,12 @@ v0.9 实际可能出现的退出码：**0、1、2、3、4、124、130、143**。
 
 envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦式：`command` 恒为 `"dnsx"`。
 
-成功（`dnsx --json localhost`，地址随本机 hosts 而变）。未开 `--cname`、未开 `--repeat`、未开 `--ttl` 时**省略** `cname` / `attempts` / `records[].ttl`（v0.8 JSON 形状兼容，仅 `version` 升为 `0.9.0`）：
+成功（`dnsx --json localhost`，地址随本机 hosts 而变）。未开 `--cname`、未开 `--repeat`、未开 `--ttl` 时**省略** `cname` / `attempts` / `records[].ttl`（v0.8 JSON 形状兼容，仅 `version` 升为 `0.9.1`）：
 
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -337,7 +340,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -359,7 +362,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -381,7 +384,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -404,7 +407,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -425,7 +428,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -447,7 +450,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -469,7 +472,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -501,7 +504,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -523,7 +526,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -549,7 +552,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -578,7 +581,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -605,7 +608,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -813,9 +816,9 @@ elapsed: 1.2ms
 | 文件 | v0.9 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | miekg/dns 已有，复用 TypeSOA；x/sys 已有 |
-| `scripts/smoke.ps1` | 改 | 版本断言 `0.9.0`；追加 `--server` 桩 + `--type SOA`；保留 PTR / `--ttl` / `--repeat 2` |
+| `scripts/smoke.ps1` | 改 | `--version` 期望改为 `dnsx 0.9.1`；既有 JSON `version` 升为 `0.9.1`。|
 | `.github/workflows/release-go.yml` | 不改 | 标签白名单已覆盖 `dnsx-v*` |
-| `README.md` | 改 | 工具状态表 dnsx 行升到 v0.9.0 |
+| `README.md` | 改 | 工具状态表 dnsx 行升到 v0.9.1 |
 | `docs/conventions.md` | 不改 | §5 已列举 `cmd/dnsx` |
 | `xutils-go/internal/*` 共享提取 | 不提取 | miekg/dns 仅 dnsx 使用 |
 
@@ -836,8 +839,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/dnsx     ./cmd/dnsx
 | `win-x64` | `dnsx.exe` |
 | `linux-x64` / `osx-arm64` | `dnsx` |
 
-- 版本 `0.9.0`，独立附注标签 `dnsx-v0.9.0`。不覆盖 `dnsx-v0.8.0`。
-- `-V/--version` 输出 `dnsx 0.9.0`。
+- 版本 `0.9.1`，独立附注标签 `dnsx-v0.9.1`。不覆盖 `dnsx-v0.9.0`。
+- `-V/--version` 输出 `dnsx 0.9.1`。
 - 项目位置：`xutils-go/cmd/dnsx/` + `xutils-go/internal/dnsx/{cli,core,output}`；测试桩 `internal/dnsx/dnstest`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

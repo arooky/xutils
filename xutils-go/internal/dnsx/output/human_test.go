@@ -205,6 +205,21 @@ func TestFormatResultSOA(t *testing.T) {
 	if FormatResult(rep, true) != dnstest.StubSOAValue {
 		t.Fatalf("quiet SOA：%q", FormatResult(rep, true))
 	}
+
+	zero := uint32(0)
+	zeroRep := &core.LookupReport{
+		Name:  "zero.soa.test",
+		Types: []string{"SOA"},
+		Records: []core.Record{{
+			Type: "SOA", Value: "ns. a. 0 0 0 0 0", TTL: &zero,
+			MName: "ns.", RName: "a.",
+			Serial: &zero, Refresh: &zero, Retry: &zero, Expire: &zero, Minimum: &zero,
+		}},
+		ElapsedMs: 1,
+	}
+	if !strings.Contains(FormatResult(zeroRep, false), "ns. a. 0 0 0 0 0 ttl=0") {
+		t.Fatalf("零值 SOA 人类轨：%q", FormatResult(zeroRep, false))
+	}
 }
 
 func TestFormatResultRepeat(t *testing.T) {

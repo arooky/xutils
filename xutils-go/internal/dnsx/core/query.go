@@ -7,6 +7,7 @@ import (
 	"net"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/miekg/dns"
 )
@@ -179,6 +180,13 @@ func defaultExchange(ctx context.Context, server, name string, qtype uint16) ([]
 
 func exchangeOnce(ctx context.Context, network string, msg *dns.Msg, server string) (*dns.Msg, error) {
 	client := &dns.Client{Net: network}
+	// miekg 在 Timeout==0 时读写上限是 2s，且只把 context 当作更短的截止。
+	// 这里把本次剩余墙钟写进 Timeout，比较 / repeat 才不会每轮重新拿到库默认预算。
+	if deadline, ok := ctx.Deadline(); ok {
+		if remain := time.Until(deadline); remain > 0 {
+			client.Timeout = remain
+		}
+	}
 	r, _, err := client.ExchangeContext(ctx, msg, server)
 	return r, err
 }

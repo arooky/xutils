@@ -153,6 +153,46 @@ func Handler(w dns.ResponseWriter, r *dns.Msg) {
 	_ = w.WriteMsg(m)
 }
 
+// ListenBoth 在 127.0.0.1 的同一端口同时听 UDP 与 TCP。调用方负责 stop。
+func ListenBoth(h dns.HandlerFunc) (addr string, stop func(), err error) {
+	if h == nil {
+		h = Handler
+	}
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		return "", nil, err
+	}
+	udpAddr, ok := pc.LocalAddr().(*net.UDPAddr)
+	if !ok {
+		_ = pc.Close()
+		return "", nil, fmt.Errorf("非 UDP 地址：%v", pc.LocalAddr())
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", udpAddr.Port))
+	if err != nil {
+		_ = pc.Close()
+		return "", nil, err
+	}
+	udpSrv := &dns.Server{PacketConn: pc, Handler: h, ReadTimeout: 8 * time.Second, WriteTimeout: 8 * time.Second}
+	tcpSrv := &dns.Server{Listener: ln, Handler: h, ReadTimeout: 8 * time.Second, WriteTimeout: 8 * time.Second}
+	udpDone := make(chan struct{})
+	tcpDone := make(chan struct{})
+	go func() {
+		defer close(udpDone)
+		_ = udpSrv.ActivateAndServe()
+	}()
+	go func() {
+		defer close(tcpDone)
+		_ = tcpSrv.ActivateAndServe()
+	}()
+	stop = func() {
+		_ = udpSrv.Shutdown()
+		_ = tcpSrv.Shutdown()
+		<-udpDone
+		<-tcpDone
+	}
+	return udpAddr.String(), stop, nil
+}
+
 // Listen 在 127.0.0.1 的随机 UDP 端口启动桩。调用方负责 stop。
 func Listen(h dns.HandlerFunc) (addr string, stop func(), err error) {
 	if h == nil {
