@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"strings"
@@ -48,14 +49,50 @@ func ReadDocument(path string) (*Document, *Error) {
 	if !utf8OK(raw) {
 		return nil, invalidSnapshot(fmt.Sprintf("%s 不是合法 UTF-8", path))
 	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	var fields map[string]json.RawMessage
+	if err := dec.Decode(&fields); err != nil {
+		return nil, invalidSnapshot(fmt.Sprintf("%s 不是合法 JSON：%v", path, err))
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		return nil, invalidSnapshot(fmt.Sprintf("%s 不是合法 JSON", path))
+	}
+	if _, ok := fields["schema"]; !ok {
+		return nil, invalidSnapshot("缺少 schema")
+	}
+	for _, key := range []string{"path", "tools", "env"} {
+		if e := classifyCollection(key, fields); e != nil {
+			return nil, e
+		}
+	}
 	var doc Document
 	if err := json.Unmarshal(raw, &doc); err != nil {
+		var te *json.UnmarshalTypeError
+		if errors.As(err, &te) {
+			return nil, invalidSnapshot(fmt.Sprintf("%s 类型错误：%s", path, te.Field))
+		}
 		return nil, invalidSnapshot(fmt.Sprintf("%s 不是合法 JSON：%v", path, err))
 	}
 	if verr := validateDocument(&doc); verr != nil {
 		return nil, verr
 	}
 	return &doc, nil
+}
+
+// classifyCollection 区分缺字段、null、非数组与合法空数组。不新增 schema 以外的必填项。
+func classifyCollection(key string, fields map[string]json.RawMessage) *Error {
+	raw, ok := fields[key]
+	if !ok {
+		return invalidSnapshot("缺少 " + key)
+	}
+	trim := bytes.TrimSpace(raw)
+	if bytes.Equal(trim, []byte("null")) {
+		return invalidSnapshot(key + " 为 null")
+	}
+	if len(trim) == 0 || trim[0] != '[' {
+		return invalidSnapshot(key + " 类型错误")
+	}
+	return nil
 }
 
 func rejectDir(path string) *Error {
@@ -72,15 +109,6 @@ func rejectDir(path string) *Error {
 func validateDocument(doc *Document) *Error {
 	if doc.Schema != SnapshotSchema {
 		return invalidSnapshot(fmt.Sprintf("不支持的 schema %q（需要 %s）", doc.Schema, SnapshotSchema))
-	}
-	if doc.Path == nil {
-		doc.Path = []string{}
-	}
-	if doc.Tools == nil {
-		return invalidSnapshot("缺少 tools")
-	}
-	if doc.Env == nil {
-		return invalidSnapshot("缺少 env")
 	}
 	return nil
 }

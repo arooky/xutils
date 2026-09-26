@@ -1,6 +1,6 @@
 # driftx — 本机环境快照与差异
 
-> 状态：v0.4 本版 · 技术栈：Go · 版本目标：0.4.0
+> 状态：v0.4.1 补丁 · 技术栈：Go · 版本目标：0.4.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-09-20
 > driftx 是 Go 项目（`xutils-go/`）的工具。落地路径：`cmd/driftx` + `internal/driftx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 resolve / verify / plan / apply、注册表 / VS 工作负载 / 证书 **本版不做**。
@@ -55,7 +55,8 @@ driftx diff [选项] <left> <right>
 | v0.1 | `snapshot` `diff`；冻结 PATH/工具/变量目录；双轨输出；无差异 0 / 有差异 1 | 已发布 |
 | v0.2 | `snapshot` / `diff` 增加 `--scope`：`path` / `tools` / `env`；可重复或逗号分隔；缺省三者全开（与 v0.1 快照形状兼容） | 已发布 |
 | v0.3 | `--probe-version`：对 `found=true` 的条目只读 spawn 版本旗标；`tools[].version`；缺省关（只 LookPath，`version=null`） | 已发布 |
-| **v0.4（本版）** | `--tools-file <path>`：额外一行一个工具名，并入 LookPath（及可选 `--probe-version`）；缺省不加，冻结清单与 v0.3 快照形状兼容 | 最小切片 |
+| v0.4（已发布） | `--tools-file <path>`：额外一行一个工具名，并入 LookPath（及可选 `--probe-version`）；缺省不加，冻结清单与 v0.3 快照形状兼容 | 已发布 `driftx-v0.4.0`（本补丁不覆盖） |
+| **v0.4.1（本版）** | 无新 flag。读入时区分合法空数组与 `null`；版本探测只执行已解析路径与冻结 argv | 稳定化补丁，不扩命令面 |
 | 更后（仅记录） | 自定义变量清单 / `--vars-file` | 见 §6；本版明确不做 |
 | 明确非目标 | `resolve` / `verify` / `plan` / `apply`；注册表 / VS 工作负载 / 证书 | 本版与更后均不做 apply/plan |
 
@@ -78,7 +79,7 @@ v0.4 扩展**不得**把 driftx 做成环境配置器、envx、whichx，也**不
 | `--probe-version` | **仅 snapshot**：对 `found=true` 的工具（冻结清单 + `--tools-file` 额外名）只读 spawn 版本旗标（§2.1.2）。缺省 **关**。与 `diff` 同现时忽略（diff 只比较已写入的 `version`） |
 | `--tools-file <path>` | **仅 snapshot**：额外工具名清单（§2.1.3）。缺省 **不加**。与 `diff` 同现时忽略 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `driftx 0.4.0` |
+| `-V, --version` | 版本，输出 `driftx 0.4.1` |
 
 `--dry-run` 必须提供：snapshot 会写文件（conventions §1.2）。不成对 `--no-dry-run`。不成对 `--no-version`。
 
@@ -127,7 +128,7 @@ diff：只比较选中类。未选中类的差异**不计入** `identical`：`pa
 - 退出码 0 且首行非空 → `version` 为该行。
 - 超时、非零退出、启动失败、首行为空 → `version=null`，并向 **stderr** 写一行警告（`-q` / `--json` 抑制提示，JSON 里仍是 `null`）。snapshot **仍退出 0**（采集本身不因单个工具版本失败而失败）。
 - **单工具超时上限 1s**（`context` 取消）。不把 snapshot 变成退出码 124；124 仍预留、本版不出现。
-- 子进程是 I/O。测试注入可执行夹具或短超时；禁止把 spawn 当纯函数。
+- 子进程是 I/O。测试注入可执行夹具或短超时；禁止把 spawn 当纯函数。只执行 LookPath 已经解析出的路径和冻结 argv，不再按工具名搜索 PATH。单次探测最多保留 64KiB 输出，超出部分丢弃并排空管道；超时后结束该子进程。
 - 额外工具名不在上表时，argv 仍为 `--version`（与表中非 `go` 行相同）。`go` 无论来自冻结清单还是文件去重后的唯一条目，仍用 `version`。
 
 #### 2.1.3 `--tools-file`
@@ -361,7 +362,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。子命�
 ```json
 {
   "tool": "driftx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "snapshot",
   "ok": true,
   "result": {
@@ -397,7 +398,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "diff",
   "ok": false,
   "result": {
@@ -482,6 +483,8 @@ UTF-8 JSON，缩进 2 空格，`SetEscapeHTML(false)`。这是跨机器搬运的
 
 `tools[].version`：探测成功为首行字符串；未找到、未探测、超时、非零、空输出均为 `null`。读入时剥 UTF-8 BOM；LF / CRLF 均可。非法 UTF-8 → `invalid_snapshot`。
 
+`path` / `tools` / `env` 必须是 JSON 数组：缺字段为缺少必需字段；`null` 或其他非数组类型为类型错误；`[]` 是合法空集合。不因此把 `captured_at`、`hostname`、`os`、`arch`、`path_separator` 或 `tools[].version` 改成新的必填（`version` 缺键仍视为 `null`）。磁盘文件仍是快照文档，不是 CLI envelope。
+
 ## 5. 平台与编码规则
 
 - 所有文本按 UTF-8 处理（conventions §4）。
@@ -549,8 +552,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/driftx     ./cmd/driftx
 | `win-x64` | `driftx.exe` |
 | `linux-x64` / `osx-arm64` | `driftx` |
 
-- 版本 `0.4.0`，独立附注标签 `driftx-v0.4.0`。不覆盖 `driftx-v0.3.0`。
-- `-V/--version` 输出 `driftx 0.4.0`。
+- 版本 `0.4.1`，独立附注标签 `driftx-v0.4.1`。不覆盖 `driftx-v0.4.0`。
+- `-V/--version` 输出 `driftx 0.4.1`。
 - 项目位置：`xutils-go/cmd/driftx/` + `xutils-go/internal/driftx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

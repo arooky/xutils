@@ -2,9 +2,12 @@ package core
 
 import (
 	"errors"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -103,5 +106,116 @@ func TestCaptureProbeVersionRealSpawn(t *testing.T) {
 	}
 	if deref(doc.Tools[0].Version) != "fixture 1.2.3" {
 		t.Fatalf("git %+v", doc.Tools[0])
+	}
+}
+
+func TestProbeDoesNotSearchPATH(t *testing.T) {
+	dir := t.TempDir()
+	bin := buildVerprobe(t)
+	placed := filepath.Join(dir, filepath.Base(bin))
+	raw, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(placed, raw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	marker := filepath.Join(dir, "ran")
+	res := ProbeToolVersion(filepath.Base(bin), []string{"-touch", marker}, time.Second)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("未给出已解析路径时不得再搜索 PATH 执行候选")
+	}
+	if res.StartErr == "" {
+		t.Fatalf("字面文件名应启动失败：%+v", res)
+	}
+	res = ProbeToolVersion(placed, []string{"-touch", marker}, time.Second)
+	if res.StartErr != "" || res.NonZero || res.TimedOut {
+		t.Fatalf("已解析路径应执行：%+v", res)
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProbeOffDoesNotRunCandidate(t *testing.T) {
+	bin := buildVerprobe(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	p := testProbe()
+	p.LookPath = func(name string) (string, error) {
+		if name == "git" {
+			return bin, nil
+		}
+		return "", errors.New("not found")
+	}
+	p.VersionOf = func(path string, args []string, timeout time.Duration) VersionProbeResult {
+		if path != bin {
+			t.Errorf("应执行 LookPath 路径 %s，得到 %s", bin, path)
+		}
+		if len(args) != 1 || args[0] != "--version" {
+			t.Errorf("应使用冻结 argv，得到 %v", args)
+		}
+		return ProbeToolVersion(path, []string{"-touch", marker}, timeout)
+	}
+	_, _ = CaptureEx(p, CaptureConfig{Scope: Scope{Tools: true}})
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("未开 probe-version 不得执行候选")
+	}
+	doc, _ := CaptureEx(p, CaptureConfig{Scope: Scope{Tools: true}, ProbeVersion: true})
+	if _, err := os.Stat(marker); err != nil {
+		t.Fatalf("开启后应执行 LookPath 路径：%v doc=%+v", err, doc.Tools[0])
+	}
+	if doc.Tools[0].Version != nil {
+		t.Fatalf("-touch 无版本行应为 null：%+v", doc.Tools[0])
+	}
+}
+
+func TestProbeFloodAndHangReaped(t *testing.T) {
+	bin := buildVerprobe(t)
+	start := time.Now()
+	flood := ProbeToolVersion(bin, []string{"-flood"}, time.Second)
+	if flood.Line != "fixture 1.2.3" || flood.TimedOut || flood.NonZero || flood.StartErr != "" {
+		t.Fatalf("大量输出仍应取首行：%+v", flood)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("大量输出耗时过长：%s", time.Since(start))
+	}
+
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	start = time.Now()
+	hang := ProbeToolVersion(bin, []string{"-hang", pidFile}, 200*time.Millisecond)
+	if !hang.TimedOut {
+		t.Fatalf("应超时：%+v", hang)
+	}
+	if time.Since(start) > 2*time.Second {
+		t.Fatalf("超时未有界：%s", time.Since(start))
+	}
+	pidRaw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(pidRaw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for processStillRunning(pid) && time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if processStillRunning(pid) {
+		t.Fatalf("超时后进程 %d 仍在", pid)
+	}
+}
+
+func TestProbeDefaultTimeoutIsOneSecond(t *testing.T) {
+	bin := buildVerprobe(t)
+	start := time.Now()
+	res := ProbeToolVersion(bin, []string{"-hang"}, 0)
+	elapsed := time.Since(start)
+	if !res.TimedOut {
+		t.Fatalf("timeout<=0 应使用 1s：%+v", res)
+	}
+	if elapsed < 700*time.Millisecond || elapsed > 3*time.Second {
+		t.Fatalf("默认超时应约 1s，实际 %s", elapsed)
 	}
 }

@@ -38,7 +38,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "driftx 0.4.0" {
+	if exit != 0 || strings.TrimSpace(out) != "driftx 0.4.1" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -91,7 +91,7 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.4.0" {
+	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.4.1" {
 		t.Fatalf("header=%+v", env)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -392,6 +392,79 @@ func TestProbeVersionCLI(t *testing.T) {
 	}
 }
 
+func TestDryRunPreservesExistingBytes(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "env.json")
+	orig := []byte("{\n  \"keep\": true\n}\n")
+	if err := os.WriteFile(p, orig, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, exit := runCLI("snapshot", "--dry-run", p)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%q out=%s", exit, errb, out)
+	}
+	if !strings.Contains(out, "written  false") {
+		t.Fatalf("人类轨应 written false：%q", out)
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, orig) {
+		t.Fatalf("dry-run 覆盖了原字节：%q", got)
+	}
+	out, _, exit = runCLI("--json", "snapshot", "--dry-run", p)
+	if exit != 0 {
+		t.Fatal(exit)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(env.Result)
+	var rep core.SnapshotReport
+	if err := json.Unmarshal(raw, &rep); err != nil {
+		t.Fatal(err)
+	}
+	if rep.Written || !rep.DryRun {
+		t.Fatalf("%+v", rep)
+	}
+	got, err = os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, orig) {
+		t.Fatalf("json dry-run 覆盖了原字节：%q", got)
+	}
+}
+
+func TestProbeWarningSuppressedByQuietAndJSON(t *testing.T) {
+	dir := t.TempDir()
+	probe := core.DefaultProbe()
+	probe.LookPath = func(name string) (string, error) {
+		if name == "git" {
+			return `C:\fake\git.exe`, nil
+		}
+		return "", os.ErrNotExist
+	}
+	probe.VersionOf = func(path string, args []string, timeout time.Duration) core.VersionProbeResult {
+		return core.VersionProbeResult{}
+	}
+	for _, args := range [][]string{
+		{"-q", "snapshot", "--scope", "tools", "--probe-version", filepath.Join(dir, "q.json")},
+		{"--json", "snapshot", "--scope", "tools", "--probe-version", filepath.Join(dir, "j.json")},
+	} {
+		var out, errb bytes.Buffer
+		exit := RunWith(args, &out, &errb, false, probe)
+		if exit != 0 {
+			t.Fatalf("args=%v exit=%d out=%s err=%s", args, exit, out.String(), errb.String())
+		}
+		if strings.Contains(errb.String(), "version") || strings.Contains(out.String(), "无版本输出") {
+			t.Fatalf("应抑制提示 args=%v stdout=%q stderr=%q", args, out.String(), errb.String())
+		}
+	}
+}
+
 func TestProbeVersionWarningOnStderr(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "env.json")
@@ -458,7 +531,7 @@ func TestToolsFileCLI(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.4.0" {
+	if env.Version != "0.4.1" {
 		t.Fatalf("version=%s", env.Version)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -509,5 +582,118 @@ func TestToolsFileCLI(t *testing.T) {
 	_, errStr, exit := runCLI("diff", "--tools-file", missing, a, b)
 	if exit != 0 {
 		t.Fatalf("diff 应忽略 tools-file：exit=%d err=%q", exit, errStr)
+	}
+}
+
+func TestToolsFileUTF8AndScopeSkip(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.txt")
+	if err := os.WriteFile(bad, []byte{0xef, 0xbb, 0xbf, 0xff, 'g', 'i', 't'}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, exit := runCLI("--json", "snapshot", "--scope", "path", "--tools-file", bad, filepath.Join(dir, "no.json"))
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("非法 UTF-8 应 3：exit=%d %s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Error == nil || env.Error.Code != core.CodeInvalidPath {
+		t.Fatalf("%+v", env.Error)
+	}
+
+	okf := filepath.Join(dir, "ok.txt")
+	body := []byte{0xEF, 0xBB, 0xBF}
+	body = append(body, []byte("git\rrustc\r\n")...)
+	if err := os.WriteFile(okf, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probe := core.DefaultProbe()
+	probe.LookPath = func(name string) (string, error) {
+		t.Fatalf("scope 不含 tools 不得 LookPath：%s", name)
+		return "", os.ErrNotExist
+	}
+	probe.VersionOf = func(path string, args []string, timeout time.Duration) core.VersionProbeResult {
+		t.Fatalf("scope 不含 tools 不得 spawn")
+		return core.VersionProbeResult{}
+	}
+	var stdout, stderr bytes.Buffer
+	p := filepath.Join(dir, "path.json")
+	exit = RunWith([]string{"snapshot", "--scope", "path", "--tools-file", okf, p}, &stdout, &stderr, false, probe)
+	if exit != 0 {
+		t.Fatalf("exit=%d err=%s", exit, stderr.String())
+	}
+	doc, e := core.ReadDocument(p)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(doc.Tools) != 0 || len(doc.Env) != 0 {
+		t.Fatalf("未选 tools/env 应为空数组 tools=%d env=%d", len(doc.Tools), len(doc.Env))
+	}
+
+	_, errStr, exit := runCLI("diff", "--tools-file", bad, p, p)
+	if exit != 0 {
+		t.Fatalf("diff 不得读取 tools-file：exit=%d err=%q", exit, errStr)
+	}
+}
+
+func TestDiffOSArchHumanMatchesJSON(t *testing.T) {
+	dir := t.TempDir()
+	left := filepath.Join(dir, "left.json")
+	right := filepath.Join(dir, "right.json")
+	base := `{
+  "schema": "driftx.snapshot.v1",
+  "captured_at": "2026-01-01T00:00:00Z",
+  "os": "windows",
+  "arch": "amd64",
+  "hostname": "a",
+  "path_separator": ";",
+  "path": ["C:\\A", "C:\\B"],
+  "tools": [],
+  "env": []
+}`
+	if err := os.WriteFile(left, []byte(base), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	meta := strings.Replace(base, `"hostname": "a"`, `"hostname": "b"`, 1)
+	meta = strings.Replace(meta, "2026-01-01T00:00:00Z", "2099-01-01T00:00:00Z", 1)
+	if err := os.WriteFile(right, []byte(meta), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, exit := runCLI("diff", "--scope", "path", left, right)
+	if exit != 0 || !strings.Contains(out, "identical  true") {
+		t.Fatalf("hostname/captured_at 不得计入：exit=%d %q", exit, out)
+	}
+	js, _, exit := runCLI("--json", "diff", "--scope", "path", left, right)
+	if exit != 0 || !strings.Contains(js, `"identical": true`) {
+		t.Fatalf("json 应一致：exit=%d %s", exit, js)
+	}
+
+	arch := strings.Replace(base, `"arch": "amd64"`, `"arch": "arm64"`, 1)
+	arch = strings.Replace(arch, `"os": "windows"`, `"os": "linux"`, 1)
+	if err := os.WriteFile(right, []byte(arch), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, exit = runCLI("diff", "--scope", "env", left, right)
+	if exit != 1 || !strings.Contains(out, "os         changed") || !strings.Contains(out, "arch       changed") {
+		t.Fatalf("人类轨应含 os/arch：exit=%d %q", exit, out)
+	}
+	js, _, exit = runCLI("--json", "diff", "--scope", "env", left, right)
+	if exit != 1 || !strings.Contains(js, `"os_changed": true`) || !strings.Contains(js, `"arch_changed": true`) || !strings.Contains(js, `"identical": false`) {
+		t.Fatalf("json 应含 os/arch：exit=%d %s", exit, js)
+	}
+
+	reordered := strings.Replace(base, `["C:\\A", "C:\\B"]`, `["C:\\B", "C:\\A"]`, 1)
+	if err := os.WriteFile(right, []byte(reordered), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, exit = runCLI("diff", left, right)
+	if exit != 1 || !strings.Contains(out, "reordered") {
+		t.Fatalf("人类轨应顺序敏感：exit=%d %q", exit, out)
+	}
+	js, _, exit = runCLI("--json", "diff", left, right)
+	if exit != 1 || !strings.Contains(js, `"reordered": true`) {
+		t.Fatalf("json 应顺序敏感：%s", js)
 	}
 }

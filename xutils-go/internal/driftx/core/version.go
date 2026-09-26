@@ -13,6 +13,9 @@ import (
 // DefaultVersionTimeout 是单工具版本探测上限，避免拖垮 smoke。
 const DefaultVersionTimeout = time.Second
 
+// maxVersionCapture 限制单次探测保留的 stdout/stderr，超出部分丢弃但仍排空管道。
+const maxVersionCapture = 64 << 10
+
 // VersionProbeResult 是一次版本 spawn 的结果。超时/非零/启动失败时 Line 不采用。
 type VersionProbeResult struct {
 	Line     string
@@ -28,11 +31,16 @@ func ProbeToolVersion(path string, args []string, timeout time.Duration) Version
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
+	// 使用调用方给出的路径，避免 Command 对无分隔符的名字再次 LookPath。
 	cmd := exec.CommandContext(ctx, path, args...)
+	cmd.Err = nil
+	cmd.Path = path
+	cmd.Args = append([]string{path}, args...)
 	applyNoWindow(cmd)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
+	stdout := &limitedWriter{max: maxVersionCapture}
+	stderr := &limitedWriter{max: maxVersionCapture}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
 	err := cmd.Run()
 	if ctx.Err() == context.DeadlineExceeded {
 		return VersionProbeResult{TimedOut: true}
@@ -44,7 +52,26 @@ func ProbeToolVersion(path string, args []string, timeout time.Duration) Version
 		}
 		return VersionProbeResult{StartErr: err.Error()}
 	}
-	return VersionProbeResult{Line: FirstVersionLine(stdout.Bytes(), stderr.Bytes())}
+	return VersionProbeResult{Line: FirstVersionLine(stdout.buf.Bytes(), stderr.buf.Bytes())}
+}
+
+// limitedWriter 只保留前 max 字节，其余写入视为成功以便子进程能退出。
+type limitedWriter struct {
+	buf bytes.Buffer
+	n   int
+	max int
+}
+
+func (w *limitedWriter) Write(p []byte) (int, error) {
+	if w.n < w.max {
+		take := w.max - w.n
+		if take > len(p) {
+			take = len(p)
+		}
+		_, _ = w.buf.Write(p[:take])
+		w.n += take
+	}
+	return len(p), nil
 }
 
 // FirstVersionLine 先看 stdout 再看 stderr，取第一条非空行。

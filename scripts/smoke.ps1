@@ -2803,7 +2803,7 @@ if ($needDriftx) {
     Invoke-Case -Name '--version 输出' -Exe $Driftx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.4.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.4.1' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Driftx -Expect 0 `
         -CliArgs @('--help') `
@@ -2820,7 +2820,7 @@ if ($needDriftx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -eq $true -and $o.tool -eq 'driftx' -and $o.command -eq 'snapshot' -and
-                    $o.version -eq '0.4.0' -and $null -eq $o.error -and
+                    $o.version -eq '0.4.1' -and $null -eq $o.error -and
                     $o.result.written -eq $true -and $o.result.snapshot.schema -eq 'driftx.snapshot.v1' -and
                     (@($o.result.scope) -join ',') -eq 'path,tools,env' -and
                     (Test-Path -LiteralPath $snap)
@@ -2845,7 +2845,7 @@ if ($needDriftx) {
             -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.4.0' -and
+                $o.ok -eq $true -and $o.version -eq '0.4.1' -and
                     (@($o.result.scope) -join ',') -eq 'path' -and
                     @($o.result.snapshot.tools).Count -eq 0 -and
                     @($o.result.snapshot.env).Count -eq 0
@@ -2882,7 +2882,7 @@ if ($needDriftx) {
             -RequiresPath $probeRequires -SkipReason $probeSkip `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                if (-not ($o.ok -eq $true -and $o.version -eq '0.4.0' -and (@($o.result.scope) -join ',') -eq 'tools')) {
+                if (-not ($o.ok -eq $true -and $o.version -eq '0.4.1' -and (@($o.result.scope) -join ',') -eq 'tools')) {
                     return $false
                 }
                 $tools = @($o.result.snapshot.tools)
@@ -2902,7 +2902,7 @@ if ($needDriftx) {
             -RequiresPath $Driftx -SkipReason $DriftxSkipReason `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                if (-not ($o.ok -eq $true -and $o.version -eq '0.4.0' -and (@($o.result.scope) -join ',') -eq 'tools')) {
+                if (-not ($o.ok -eq $true -and $o.version -eq '0.4.1' -and (@($o.result.scope) -join ',') -eq 'tools')) {
                     return $false
                 }
                 $tools = @($o.result.snapshot.tools)

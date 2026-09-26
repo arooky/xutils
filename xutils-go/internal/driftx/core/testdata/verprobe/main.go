@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"strconv"
 	"time"
 )
 
@@ -13,6 +14,9 @@ func main() {
 	}
 	switch os.Args[1] {
 	case "-hang":
+		if len(os.Args) >= 3 {
+			_ = os.WriteFile(os.Args[2], []byte(strconv.Itoa(os.Getpid())), 0o644)
+		}
 		time.Sleep(time.Hour)
 	case "-fail":
 		os.Exit(2)
@@ -20,6 +24,25 @@ func main() {
 		fmt.Fprintln(os.Stderr, "stderr-version 9.9.9")
 	case "-empty":
 		return
+	case "-touch":
+		if len(os.Args) < 3 {
+			os.Exit(2)
+		}
+		if err := os.WriteFile(os.Args[2], []byte("ran"), 0o644); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	case "-flood":
+		fmt.Println("fixture 1.2.3")
+		chunk := make([]byte, 4096)
+		for i := range chunk {
+			chunk[i] = 'x'
+		}
+		for i := 0; i < 512; i++ {
+			if _, err := os.Stdout.Write(chunk); err != nil {
+				return
+			}
+		}
 	case "--version", "version":
 		fmt.Println("fixture 1.2.3")
 	default:
