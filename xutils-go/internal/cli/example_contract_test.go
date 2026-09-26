@@ -244,7 +244,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
 			t.Fatalf("JSON 解析失败：%v", err)
 		}
-		if env.Version != "0.6.0" || env.Result == nil || len(env.Result.Paths) != 1 {
+		if env.Version != "0.6.1" || env.Result == nil || len(env.Result.Paths) != 1 {
 			t.Errorf("单个 envelope paths 应对应一行输入：version=%q paths=%+v", env.Version, env.Result)
 		}
 	})

@@ -15,11 +15,28 @@ type entryOutcome struct {
 	bytes, allocated, files, dirs, deduped int64
 	errors                                 []WalkError
 	child                                  *SizeReport // 可读子目录；ReadDir 失败时为 nil
+	childSteps                             []visitStep // 子目录内部的 DFS 序，供合并后归属
+	isFile                                 bool
+	path                                   string
+	touchID                                string
+	nlink                                  uint64
+	record                                 bool // 参与延迟硬链接归属的直接贡献
+}
+
+// visitStep 是并行遍历收集的 ReadDir DFS 序。硬链接体积在 settleHardlinks 时按此序登记。
+type visitStep struct {
+	bytes, allocated int64
+	isFile           bool
+	path             string
+	touchID          string
+	nlink            uint64
+	child            *SizeReport
+	childSteps       []visitStep
 }
 
 // accumulateParallel 与 accumulateSerial 同一套累加规则，仅对兄弟子目录做有界并发。
 // 当前 goroutine 已占用 1 个 jobs 名额；tryWorker 成功才另起 goroutine，失败则内联，避免死锁。
-func accumulateParallel(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth int, opts WalkOptions, visited map[dirKey]struct{}, st *walkState) {
+func accumulateParallel(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth int, opts WalkOptions, visited map[dirKey]struct{}, st *walkState) []visitStep {
 	n := len(entries)
 	outcomes := make([]*entryOutcome, n)
 	var wg sync.WaitGroup
@@ -49,8 +66,12 @@ func accumulateParallel(rep *SizeReport, dirPath string, entries []fs.DirEntry, 
 		if link && !opts.Follow {
 			nBytes := info.Size()
 			alloc := allocatedSize(childPath, info)
-			outcomes[i] = &entryOutcome{bytes: nBytes, allocated: alloc}
-			st.addProgress(0, 0, nBytes)
+			outcomes[i] = &entryOutcome{bytes: nBytes, allocated: alloc, record: opts.DedupeHardlinks}
+			if opts.DedupeHardlinks {
+				st.addProgress(0, 0, 0)
+			} else {
+				st.addProgress(0, 0, nBytes)
+			}
 			opts.trace("跳过符号链接（不跟随）：%s", childPath)
 			opts.progress(st)
 			continue
@@ -86,6 +107,27 @@ func accumulateParallel(rep *SizeReport, dirPath string, entries []fs.DirEntry, 
 
 		case targetInfo.Mode().IsRegular():
 			out := &entryOutcome{}
+			nBytes := targetInfo.Size()
+			alloc := allocatedSize(childPath, targetInfo)
+			if opts.DedupeHardlinks {
+				// 先记下标识，合并后按 DFS 序登记，避免与兄弟子树抢首次归属。
+				out.bytes = nBytes
+				out.allocated = alloc
+				out.files = 1
+				out.isFile = true
+				out.path = childPath
+				out.record = true
+				if key, nlink, ok := fileID(childPath, targetInfo); ok {
+					out.touchID = string(key)
+					out.nlink = nlink
+				} else {
+					opts.trace("无法取 inode，硬链接不去重：%s", childPath)
+				}
+				st.addProgress(1, 0, 0)
+				opts.progress(st)
+				outcomes[i] = out
+				break
+			}
 			if skippedHardlink(childPath, targetInfo, &opts) {
 				out.deduped = 1
 				out.files = 1
@@ -95,9 +137,8 @@ func accumulateParallel(rep *SizeReport, dirPath string, entries []fs.DirEntry, 
 				outcomes[i] = out
 				break
 			}
-			nBytes := targetInfo.Size()
 			out.bytes = nBytes
-			out.allocated = allocatedSize(childPath, targetInfo)
+			out.allocated = alloc
 			out.files = 1
 			st.addProgress(1, 0, nBytes)
 			opts.progress(st)
@@ -108,39 +149,92 @@ func accumulateParallel(rep *SizeReport, dirPath string, entries []fs.DirEntry, 
 			outcomes[i] = &entryOutcome{
 				bytes:     nBytes,
 				allocated: allocatedSize(childPath, targetInfo),
+				record:    opts.DedupeHardlinks,
 			}
-			st.addProgress(0, 0, nBytes)
+			if opts.DedupeHardlinks {
+				st.addProgress(0, 0, 0)
+			} else {
+				st.addProgress(0, 0, nBytes)
+			}
 			opts.progress(st)
 		}
 	}
 
 	wg.Wait()
 
+	// deferBytes：硬链接去重的体积改由 settleHardlinks 按 DFS 序写入，这里只合并计数与子树结构。
+	deferBytes := opts.DedupeHardlinks
+	var steps []visitStep
 	for _, o := range outcomes {
 		if o == nil {
 			continue
 		}
 		if o.child != nil {
-			rep.Bytes += o.child.Bytes
-			rep.AllocatedBytes += o.child.AllocatedBytes
+			if !deferBytes {
+				rep.Bytes += o.child.Bytes
+				rep.AllocatedBytes += o.child.AllocatedBytes
+				rep.HardlinksDeduped += o.child.HardlinksDeduped
+			}
 			rep.Files += o.child.Files
 			rep.Dirs += o.child.Dirs
-			rep.HardlinksDeduped += o.child.HardlinksDeduped
 			rep.Errors = append(rep.Errors, o.child.Errors...)
 			o.child.Errors = []WalkError{}
 			if curDepth < opts.MaxDepth {
 				rep.Children = append(rep.Children, o.child)
 			}
+			if deferBytes {
+				steps = append(steps, visitStep{child: o.child, childSteps: o.childSteps})
+			}
 			continue
 		}
-		rep.Bytes += o.bytes
-		rep.AllocatedBytes += o.allocated
+		if !deferBytes {
+			rep.Bytes += o.bytes
+			rep.AllocatedBytes += o.allocated
+			rep.HardlinksDeduped += o.deduped
+		}
 		rep.Files += o.files
 		rep.Dirs += o.dirs
-		rep.HardlinksDeduped += o.deduped
 		rep.Errors = append(rep.Errors, o.errors...)
+		if deferBytes && o.record {
+			steps = append(steps, visitStep{
+				bytes: o.bytes, allocated: o.allocated,
+				isFile: o.isFile, path: o.path, touchID: o.touchID, nlink: o.nlink,
+			})
+		}
 	}
 
+	if opts.Sort && !deferBytes {
+		sort.SliceStable(rep.Children, func(i, j int) bool {
+			return rep.Children[i].Bytes > rep.Children[j].Bytes
+		})
+	}
+	return steps
+}
+
+// settleHardlinks 按与串行 DFS 相同的 ReadDir 序登记已见表，并回填各级体积与去重次数。
+func settleHardlinks(rep *SizeReport, steps []visitStep, opts *WalkOptions, st *walkState) {
+	rep.Bytes = 0
+	rep.AllocatedBytes = 0
+	rep.HardlinksDeduped = 0
+	for _, step := range steps {
+		if step.child != nil {
+			settleHardlinks(step.child, step.childSteps, opts, st)
+			rep.Bytes += step.child.Bytes
+			rep.AllocatedBytes += step.child.AllocatedBytes
+			rep.HardlinksDeduped += step.child.HardlinksDeduped
+			continue
+		}
+		if step.isFile && step.touchID != "" && noteSeen(step.touchID, step.nlink, opts) {
+			rep.HardlinksDeduped++
+			opts.trace("跳过硬链接重复（已计过同一 inode）：%s", step.path)
+			opts.progress(st)
+			continue
+		}
+		rep.Bytes += step.bytes
+		rep.AllocatedBytes += step.allocated
+		st.addProgress(0, 0, step.bytes)
+		opts.progress(st)
+	}
 	if opts.Sort {
 		sort.SliceStable(rep.Children, func(i, j int) bool {
 			return rep.Children[i].Bytes > rep.Children[j].Bytes
@@ -204,7 +298,7 @@ func descendDirParallel(childPath string, curDepth int, opts WalkOptions, visite
 
 	childRep := newReport(childPath, TypeDir, 0, 0, 0, 1)
 	st.addProgress(0, 1, 0)
-	accumulate(childRep, childPath, childEntries, curDepth+1, opts, childVisited, st)
+	out.childSteps = accumulate(childRep, childPath, childEntries, curDepth+1, opts, childVisited, st)
 	out.child = childRep
 	opts.progress(st)
 	return out

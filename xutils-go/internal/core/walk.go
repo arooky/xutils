@@ -165,7 +165,11 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 			// 取不到设备标识时 rootDevice 为空，后续检查会跳过（宽容降级）。
 		}
 
-		accumulate(rep, path, entries, 0, opts, visited, st)
+		steps := accumulate(rep, path, entries, 0, opts, visited, st)
+		// 并行且开启硬链接去重时，体积归属按 ReadDir DFS 序在遍历结束后登记（文档 §5.4）。
+		if len(steps) > 0 {
+			settleHardlinks(rep, steps, &opts, st)
+		}
 		// S10：遍历结束后，若首次超限之外还有被跳过的目录，追加一条聚合错误（只报一次），
 		// 避免宽目录下成千上万条重复的 max_visited_exceeded。
 		if st.maxVisitedSkipped > 1 {
@@ -193,12 +197,12 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 
 // accumulate 递归累加 dirPath 下 entries 的字节/文件/目录数到 rep，并按 MaxDepth 展开 children。
 // curDepth 是 dirPath 相对顶层的深度（顶层为 0）。深层出错只收集进 rep.Errors 并继续（文档 §3）。
-func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth int, opts WalkOptions, visited map[dirKey]struct{}, st *walkState) {
+func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth int, opts WalkOptions, visited map[dirKey]struct{}, st *walkState) []visitStep {
 	if st != nil && st.jobs > 1 {
-		accumulateParallel(rep, dirPath, entries, curDepth, opts, visited, st)
-		return
+		return accumulateParallel(rep, dirPath, entries, curDepth, opts, visited, st)
 	}
 	accumulateSerial(rep, dirPath, entries, curDepth, opts, visited, st)
+	return nil
 }
 
 // accumulateSerial 是 v0.5 串行 DFS（--jobs 1 / 缺省），保持 ReadDir 序与既有测试字节级兼容。
@@ -464,7 +468,15 @@ func skippedHardlink(path string, info fs.FileInfo, opts *WalkOptions) bool {
 		opts.trace("无法取 inode，硬链接不去重：%s", path)
 		return false
 	}
-	id := string(key)
+	return noteSeen(string(key), nlink, opts)
+}
+
+// noteSeen 在已见表中登记 inode。已见过返回 true（调用方不再计入体积）。
+// nlink≤1 不入表。调用方须已确认 DedupeHardlinks 且 id 非空。
+func noteSeen(id string, nlink uint64, opts *WalkOptions) bool {
+	if opts.SeenInodes == nil {
+		opts.SeenInodes = map[string]struct{}{}
+	}
 	if opts.SeenMu != nil {
 		opts.SeenMu.Lock()
 		defer opts.SeenMu.Unlock()

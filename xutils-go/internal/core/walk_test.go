@@ -128,6 +128,15 @@ func TestSortReports(t *testing.T) {
 	if reports[0].Bytes != 300 || reports[1].Bytes != 200 || reports[2].Bytes != 100 {
 		t.Errorf("SortReports 未按降序：%d/%d/%d", reports[0].Bytes, reports[1].Bytes, reports[2].Bytes)
 	}
+	// allocated 更大但 apparent 更小的项不得排到前面。
+	byApparent := []*SizeReport{
+		newReport("small", TypeDir, 10, 9999, 0, 1),
+		newReport("large", TypeDir, 20, 1, 0, 1),
+	}
+	SortReports(byApparent)
+	if byApparent[0].Path != "large" || byApparent[1].Path != "small" {
+		t.Errorf("排序键应是 bytes 而非 allocated：%s, %s", byApparent[0].Path, byApparent[1].Path)
+	}
 }
 
 // TestStatPath_NotFound 验证顶层路径不存在 → not_found（退出码 4，文档 §3）。
