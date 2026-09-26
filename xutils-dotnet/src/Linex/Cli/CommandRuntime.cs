@@ -10,14 +10,6 @@ namespace Linex;
 /// </summary>
 internal static class CommandRuntime
 {
-    private static readonly EnumerationOptions WalkOptions = new()
-    {
-        RecurseSubdirectories = true,
-        IgnoreInaccessible = false,
-        AttributesToSkip = FileAttributes.ReparsePoint,
-        ReturnSpecialDirectories = false,
-    };
-
     /// <summary>执行一次统计并写出人类轨或 envelope；返回进程退出码。</summary>
     internal static int Execute(ParseResult parseResult, GlobalOptions globals, Argument<string[]> pathArgument)
     {
@@ -193,6 +185,10 @@ internal static class CommandRuntime
         CountFile(raw, extensions, applyFilter: false, items, errors, seen, topLevel, longerThan, hits);
     }
 
+    /// <summary>
+    /// 递归收集普通文件。每个目录项先看属性：重解析点不进入、不当文本、不记入 errors，
+    /// 因此 junction / 目录符号链接不会成环，也不会把目标树算进来。
+    /// </summary>
     private static void WalkDirectory(
         string dir,
         HashSet<string>? extensions,
@@ -202,38 +198,88 @@ internal static class CommandRuntime
         int? longerThan,
         List<LongLineHit>? hits)
     {
-        IEnumerable<string> files;
-        try
+        var files = new List<string>();
+        var pending = new Stack<string>();
+        pending.Push(dir);
+        bool isRoot = true;
+        while (pending.Count > 0)
         {
-            files = Directory.EnumerateFiles(dir, "*", WalkOptions);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            throw LinexException.PermissionDenied(dir);
-        }
-        catch (IOException)
-        {
-            throw LinexException.PermissionDenied(dir);
+            string current = pending.Pop();
+            bool root = isRoot;
+            isRoot = false;
+
+            List<string> entries;
+            try
+            {
+                entries = Directory.EnumerateFileSystemEntries(current).ToList();
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                if (root)
+                {
+                    throw LinexException.PermissionDenied(current);
+                }
+
+                errors.Add(new SkipError(current, "permission_denied", $"permission denied: '{ex.Message}'"));
+                continue;
+            }
+            catch (IOException ex)
+            {
+                if (root)
+                {
+                    throw LinexException.PermissionDenied(current);
+                }
+
+                errors.Add(new SkipError(current, "permission_denied", $"permission denied: '{ex.Message}'"));
+                continue;
+            }
+
+            entries.Sort(StringComparer.Ordinal);
+            foreach (string entry in entries)
+            {
+                FileAttributes attr;
+                try
+                {
+                    attr = File.GetAttributes(entry);
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    errors.Add(new SkipError(entry, "permission_denied", $"permission denied: '{entry}'"));
+                    continue;
+                }
+                catch (FileNotFoundException)
+                {
+                    errors.Add(new SkipError(entry, "not_found", $"path does not exist: '{entry}'"));
+                    continue;
+                }
+                catch (DirectoryNotFoundException)
+                {
+                    errors.Add(new SkipError(entry, "not_found", $"path does not exist: '{entry}'"));
+                    continue;
+                }
+                catch (IOException)
+                {
+                    errors.Add(new SkipError(entry, "permission_denied", $"permission denied: '{entry}'"));
+                    continue;
+                }
+
+                if ((attr & FileAttributes.ReparsePoint) != 0)
+                {
+                    continue;
+                }
+
+                if ((attr & FileAttributes.Directory) != 0)
+                {
+                    pending.Push(entry);
+                    continue;
+                }
+
+                files.Add(entry);
+            }
         }
 
-        List<string> list;
-        try
-        {
-            list = files.ToList();
-        }
-        catch (UnauthorizedAccessException ex)
-        {
-            errors.Add(new SkipError(dir, "permission_denied", $"permission denied: '{ex.Message}'"));
-            return;
-        }
-        catch (IOException ex)
-        {
-            errors.Add(new SkipError(dir, "permission_denied", $"permission denied: '{ex.Message}'"));
-            return;
-        }
-
-        list.Sort(StringComparer.Ordinal);
-        foreach (string file in list)
+        files.Sort(StringComparer.Ordinal);
+        foreach (string file in files)
         {
             CountFile(file, extensions, applyFilter: true, items, errors, seen, topLevel: false, longerThan, hits);
         }
@@ -322,12 +368,39 @@ internal static class CommandRuntime
 
     private static FileStat CountStdin(int? longerThan, List<LongLineHit>? hits)
     {
-        string text = Console.In.ReadToEnd();
-        byte[] utf8 = Encoding.UTF8.GetBytes(text);
+        byte[] utf8 = ReadStdinBytes();
         LineStats stats = LineCounter.CountUtf8(utf8, "-", longerThan, hits);
         return new FileStat(
             "-", stats.Lines, stats.Empty, stats.Nonempty, stats.Longest,
             stats.Bucket0To40, stats.Bucket41To80, stats.Bucket81To120, stats.Bucket121Plus);
+    }
+
+    /// <summary>启动时的标准输入。测试在 <see cref="Console.SetIn"/> 之前触发捕获，以便和注入的 reader 区分。</summary>
+    private static readonly TextReader InitialIn = Console.In;
+
+    /// <summary>供测试在替换 <see cref="Console.In"/> 之前调用，固定 <see cref="InitialIn"/>。</summary>
+    internal static void PrepareStdinCapture() => _ = InitialIn;
+
+    /// <summary>
+    /// stdin 按原始字节做严格 UTF-8。重定向（管道或文件）不走控制台解码，
+    /// 否则非法字节会被换成 U+FFFD，退出码 3 无法发生。
+    /// 进程内测试用 <see cref="Console.SetIn"/> 注入的文本读取器已是 Unicode。
+    /// </summary>
+    private static byte[] ReadStdinBytes()
+    {
+        if (Console.IsInputRedirected && ReferenceEquals(Console.In, InitialIn))
+        {
+            return ReadToEnd(Console.OpenStandardInput());
+        }
+
+        return Encoding.UTF8.GetBytes(Console.In.ReadToEnd());
+    }
+
+    private static byte[] ReadToEnd(Stream stream)
+    {
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
     }
 
     private static bool ExtensionMatches(string path, HashSet<string> extensions)

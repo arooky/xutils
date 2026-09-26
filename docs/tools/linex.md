@@ -1,8 +1,8 @@
 # linex — 文本行统计器
 
-> 状态：v0.3 本版定稿 · 技术栈：C#/.NET · 版本目标：0.3.0
+> 状态：v0.3.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.2 已发布 `--longer-than`。v0.3 只做 **`--histogram`** 按 rune 长度固定四桶计数（只读行长分布）。不做语言识别、注释分类、cloc 报表。不改 encx。
+> 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 不新增 flag：收紧行统计边界；按平台创建目录重解析点；子目录拒绝访问仍保留成功项。不做语言识别、注释分类、cloc 报表。不改 encx。
 
 ## 1. 一句话定位
 
@@ -22,10 +22,11 @@ linex [options] [path...]
 |------|------|------|
 | v0.1（已发布） | 文件 / 目录 / stdin 行统计；总行、空行、非空、最长行；目录递归 + `--extensions` 过滤；双轨输出 | 最小可用集 |
 | v0.2（已发布） | `--longer-than <N>`：列出 rune 长度 **大于** N 的行（路径+行号+长度；`-q` 只印路径:行号） | 超长行列表 |
-| **v0.3（本版）** | `--histogram`：按 rune 长度固定四桶 `0–40` / `41–80` / `81–120` / `121+` 计数（含空行） | 本文档定稿范围 |
+| v0.3（已发布） | `--histogram`：按 rune 长度固定四桶 `0–40` / `41–80` / `81–120` / `121+` 计数（含空行） | 已发布 `linex-v0.3.0`（本版不覆盖） |
+| **v0.3.1（本版）** | 无新 flag。收紧行统计边界；按平台创建目录重解析点；子目录拒绝访问仍保留成功项 | 稳定化补丁；不扩命令面 |
 | v0.4+（仅记录不实现） | 语言识别、注释/空白分类、cloc 兼容报表 | 明确非目标，见 §6 |
 
-v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--longer-than` 行为、退出码与 `--json` 字段（除 `version` 升为 `0.3.0`）与 v0.2 一致。
+v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--longer-than` 行为、退出码与 `--json` 字段（除 `version`）与 v0.2 一致。v0.3.1 不新增 flag、不改 result 字段与退出码；`-V` 与 envelope `version` 为 `0.3.1`。
 
 后续扩展**不得**把 linex 做成代码统计平台。
 
@@ -37,7 +38,7 @@ v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--lon
 | `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.3.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.3.1` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -65,8 +66,9 @@ linex --histogram samples/fixtures/tree/src/main.cpp  # 按固定四桶输出行
 输入来源：
 
 - 给出文件路径：按文件读取；Windows 上路径同时接受 `/` 与 `\`
-- 给出目录：递归展开普通文件（不跟随符号链接 / junction / 其他重解析点）
-- 参数为 `-`：从 stdin 读取整个流
+- 给出目录：递归展开普通文件。符号链接、junction 与其他重解析点**不进入、不当文本、不记入 `errors`**（避免成环，也不把链接目标算进本次展开）
+- 显式路径本身是重解析点 → `not_a_file`，退出码 **3**，不打开链接目标
+- 参数为 `-`：把 stdin 的**原始字节**整份当作一份 UTF-8 文本（名为 `-`）。非法 UTF-8 → 退出码 **3**（不经控制台编码把非法字节换成 U+FFFD）
 - `--extensions` **只过滤目录展开**；显式文件参数与 stdin 始终计入
 - 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实文件名以 `-` 开头时请写 `./-file`
 - 空路径字符串 → 退出码 **3**
@@ -77,9 +79,9 @@ linex --histogram samples/fixtures/tree/src/main.cpp  # 按固定四桶输出行
 - 换行：识别 `LF` / `CRLF` / 单独 `CR`；行长度**不含**换行符
 - 空文件 → 0 行；末尾换行**不**额外产生空行（`a\n` 为 1 行）
 - 无结尾换行的最后一行仍计入
-- **空行**：去掉换行后长度为 0，或每个 Unicode 标量均为空白（`Rune.IsWhiteSpace`）
-- **最长行 / `--longer-than` / `--histogram` 长度**：该行 Unicode 标量个数（rune count，不是 UTF-16 代码单元、不是显示列）
-- 目录展开时，前 8 KiB 含 `NUL` 的文件视为二进制并跳过（计入 `errors`，退出码 1）；显式文件参数即使含 `NUL` 也按 UTF-8 文本统计
+- **空行**：去掉换行后长度为 0，或每个 Unicode 标量均为空白（`Rune.IsWhiteSpace` / Unicode White_Space，如 U+00A0、U+3000）。U+200B 等格式字符不是空白，该行非空
+- **最长行 / `--longer-than` / `--histogram` 长度**：该行 Unicode 标量个数（rune count，不是 UTF-16 代码单元、不是显示列）。非 BMP 标量（如 U+1F600）计 1；组合字符序列按标量个数计，不按字素簇
+- 目录展开时，前 8 KiB 含 `NUL` 的文件视为二进制并跳过（计入 `errors`，退出码 1）。NUL 出现在第 8192 字节之后仍按文本。显式文件参数即使含 `NUL` 也按 UTF-8 文本统计（U+0000 计入 rune，不套用目录二进制规则）
 - 重叠路径按规范化绝对路径去重（Windows 上忽略大小写）
 
 成功时人类轨（默认，无 `--longer-than`、无 `--histogram`）输出摘要，字段来自同一 `LineReport`：
@@ -172,13 +174,13 @@ src/foo.cs:42
 
 - 顶层路径不存在 → `error.code="not_found"`，退出码 **4**
 - 顶层路径无权访问 → `error.code="permission_denied"`，退出码 **5**
-- 显式文件不是普通文件（例如把目录误当成需要 `--extensions` 以外的“文件打开失败”之外：目录走展开）——对显式路径：目录=展开；其他非普通文件 → `error.code="not_a_file"`，退出码 **3**
+- 显式文件不是普通文件——对显式路径：普通目录=展开；符号链接 / junction / 其他重解析点以及其他非普通文件 → `error.code="not_a_file"`，退出码 **3**（不跟随打开目标）
 - 显式文件 / stdin 非法 UTF-8 → `error.code="invalid_encoding"`，退出码 **3**
 - `--extensions` 分词后为空（如 `--extensions ,`）→ `error.code="invalid_extensions"`，退出码 **3**
 - `--longer-than` 为负数 → `error.code="invalid_longer_than"`，退出码 **3**
 - `--longer-than` 缺省值或无法解析为整数 → 退出码 **2**
 - `--histogram` 与 `--longer-than` 同现 → `error.code="usage"`，退出码 **2**
-- 目录展开中个别文件读失败 / 非法 UTF-8 / 二进制跳过 → 汇总仍输出，`errors` 非空，退出码 **1**，`error.code="partial_failure"`
+- 目录展开中个别文件读失败 / 非法 UTF-8 / 二进制跳过 / 子目录无权列出 → 汇总仍输出已统计文件，`errors` 非空，退出码 **1**，`error.code="partial_failure"`。无权列出的子目录记 `errors[].code="permission_denied"`，不丢掉同层已成功的文件
 - 未知 flag → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
 
 ### 2.3 stdin 批处理
@@ -217,12 +219,12 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 
 ### 4.1 Envelope
 
-成功（无 `--longer-than`、无 `--histogram`；字段与 v0.2 相同，仅 `version` 为 `0.3.0`）：
+成功（无 `--longer-than`、无 `--histogram`；字段与 v0.2 相同，仅 `version` 为 `0.3.1`）：
 
 ```json
 {
   "tool": "linex",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -252,7 +254,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 ```json
 {
   "tool": "linex",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -292,7 +294,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 ```json
 {
   "tool": "linex",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -330,7 +332,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 ```json
 {
   "tool": "linex",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "linex",
   "ok": false,
   "result": {
@@ -402,7 +404,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 - 所有文本输入按 UTF-8 处理（conventions §4）；UTF-8 BOM 可接受
 - 换行风格只影响切分，不报告 LF/CRLF（那是 encx 的领域）
 - 扩展名匹配使用 **OrdinalIgnoreCase**（`cs` 与 `.CS` 相同）；路径比较 Windows 上忽略大小写，其他平台 Ordinal
-- 目录展开不跟随重解析点；显式路径交给操作系统打开语义
+- 目录展开不跟随重解析点（不进入、不把链接当文本、不记入 `errors`）。显式给出的重解析点同样不跟随，退出码 **3**（`not_a_file`）。非重解析的显式文件与目录才交给操作系统打开
 - 读文件是 I/O，不得把文件系统当成纯函数
 
 ## 6. 非目标
@@ -439,7 +441,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` / `osx-arm64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.1`。
 
 ## 9. 实现与测试要点
 
@@ -447,9 +449,9 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
 - `LineCounter.Count` 纯函数，零 I/O；超长行命中、四桶直方图与摘要在同一次切分中收集；文件/目录/stdin 读取在 `CommandRuntime`
 - 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 四条示例均有对应测试（§2.4）；合成短/长行文件断言桶计数与边界（40/41、80/81、120/121）
-- 必测跨平台用例：CRLF 与 LF 行数/行号/分桶一致；UTF-8 中文行的 rune 长度；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；`--longer-than` 零命中退出 0；负阈值退出 3；`--histogram` 与 `--longer-than` 同现退出 2
-- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--histogram` 与版本 `0.3.0`；`README.md` linex 行；`.github/workflows/release-dotnet.yml` 的 `linex-v*` 已覆盖。不改 encx。
+- 必测跨平台用例：CRLF 与 LF 行数/行号/分桶一致；混合换行；UTF-8 BOM；非法 UTF-8（显式文件与重定向 stdin 退出 3，目录内个别文件进入 `errors` 且成功项仍输出）；UTF-8 中文、非 BMP、组合字符按 rune 而非 UTF-16/显示列；Unicode 空白空行；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；`--longer-than` 严格大于且零命中退出 0；负阈值退出 3；`--histogram` 含空行、固定桶界，与 `--longer-than` 同现退出 2；目录前 8 KiB 含 NUL 才跳过二进制，显式含 NUL 文件按文本；目录内不跟随重解析点（Windows 为真实 junction，Unix 为真实目录符号链接，覆盖越界与循环），显式重解析点退出 3；子目录无权列出时其余文件仍计入。文件符号链接无法创建时用 xUnit `Fact.Skip` 报告跳过，不能当成通过
+- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--histogram` 与版本 `0.3.1`；`README.md` linex 行；`.github/workflows/release-dotnet.yml` 的 `linex-v*` 已覆盖。不改 encx。
 
 ## 10. v0.3 范围冻结
 
-本版只交付 §2.0 的 v0.3 行。语言识别、注释分类、cloc 报表、可配置桶宽不得以“顺便”名义进入本版。
+v0.3 只交付 `--histogram`。v0.3.1 不新增 flag，只收束已有行统计边界。语言识别、注释分类、cloc 报表、可配置桶宽不得以“顺便”名义进入本版。

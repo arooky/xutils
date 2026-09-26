@@ -179,4 +179,135 @@ public class LineCounterTests
         Assert.Equal(0, s.Bucket81To120);
         Assert.Equal(0, s.Bucket121Plus);
     }
+
+    [Fact]
+    public void MixedNewlines_LfCrlfAndBareCr()
+    {
+        LineStats s = LineCounter.Count("a\nb\r\nc\rd");
+        Assert.Equal(4, s.Lines);
+        Assert.Equal(0, s.Empty);
+        Assert.Equal(4, s.Nonempty);
+        Assert.Equal(1, s.Longest);
+        Assert.Equal(4, s.Bucket0To40);
+    }
+
+    [Fact]
+    public void NoTrailingNewline_StillCountsLastLine()
+    {
+        LineStats s = LineCounter.Count("a\nb");
+        Assert.Equal(2, s.Lines);
+        Assert.Equal(0, s.Empty);
+        Assert.Equal(2, s.Nonempty);
+    }
+
+    [Fact]
+    public void BomOnly_IsZeroLines()
+    {
+        LineStats s = LineCounter.CountUtf8([0xEF, 0xBB, 0xBF], "bom");
+        Assert.Equal(0, s.Lines);
+        Assert.Equal(0, s.Longest);
+    }
+
+    [Fact]
+    public void NonBmp_CountsOneRuneNotTwoUtf16Units()
+    {
+        // U+1F600 😀：1 个标量、2 个 UTF-16 单元、终端常占 2 列。
+        const string emoji = "\U0001F600";
+        Assert.Equal(2, emoji.Length);
+        LineStats s = LineCounter.Count(emoji);
+        Assert.Equal(1, s.Lines);
+        Assert.Equal(1, s.Nonempty);
+        Assert.Equal(1, s.Longest);
+        Assert.Equal(1, s.Bucket0To40);
+    }
+
+    [Fact]
+    public void CombiningCharacter_CountsScalarsNotGrapheme()
+    {
+        // e + U+0301 是 1 个字素、2 个标量，显示列通常为 1。
+        const string decomposed = "e\u0301";
+        Assert.Equal(2, decomposed.EnumerateRunes().Count());
+        LineStats s = LineCounter.Count(decomposed);
+        Assert.Equal(2, s.Longest);
+        Assert.Equal(1, s.Nonempty);
+    }
+
+    [Fact]
+    public void ZwjSequence_CountsEachScalar()
+    {
+        // 家庭表情：4 个非 BMP 标量 + 3 个 ZWJ = 7 rune，UTF-16 长度为 11，显示列不是 7。
+        const string family = "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466";
+        Assert.Equal(11, family.Length);
+        Assert.Equal(7, family.EnumerateRunes().Count());
+        LineStats s = LineCounter.Count(family);
+        Assert.Equal(7, s.Longest);
+        Assert.Equal(1, s.Nonempty);
+    }
+
+    [Theory]
+    [InlineData("\u00A0")]
+    [InlineData("\u3000")]
+    [InlineData("\u2003")]
+    [InlineData(" \t\u00A0\u3000")]
+    public void UnicodeWhiteSpace_IsEmpty(string line)
+    {
+        LineStats s = LineCounter.Count(line);
+        Assert.Equal(1, s.Lines);
+        Assert.Equal(1, s.Empty);
+        Assert.Equal(0, s.Nonempty);
+        Assert.Equal(line.EnumerateRunes().Count(), s.Longest);
+        Assert.Equal(1, s.Bucket0To40 + s.Bucket41To80 + s.Bucket81To120 + s.Bucket121Plus);
+    }
+
+    [Fact]
+    public void ZeroWidthSpace_IsNotEmpty()
+    {
+        LineStats s = LineCounter.Count("\u200B");
+        Assert.Equal(1, s.Lines);
+        Assert.Equal(0, s.Empty);
+        Assert.Equal(1, s.Nonempty);
+        Assert.Equal(1, s.Longest);
+    }
+
+    [Fact]
+    public void WhitespaceLine_BucketsByRuneLength()
+    {
+        string spaces = new string('\u3000', 41);
+        LineStats s = LineCounter.Count(spaces);
+        Assert.Equal(1, s.Empty);
+        Assert.Equal(0, s.Nonempty);
+        Assert.Equal(41, s.Longest);
+        Assert.Equal(0, s.Bucket0To40);
+        Assert.Equal(1, s.Bucket41To80);
+
+        var hits = new List<LongLineHit>();
+        LineCounter.Count(spaces, "w", 40, hits);
+        Assert.Equal(41, Assert.Single(hits).Length);
+        hits.Clear();
+        LineCounter.Count(spaces, "w", 41, hits);
+        Assert.Empty(hits);
+    }
+
+    [Fact]
+    public void HasNulPrefix_OnlyFirst8KiB()
+    {
+        byte[] atBoundary = new byte[8192];
+        Array.Fill(atBoundary, (byte)'a');
+        atBoundary[8191] = 0;
+        Assert.True(LineCounter.HasNulPrefix(atBoundary));
+
+        byte[] after = new byte[8193];
+        Array.Fill(after, (byte)'a');
+        after[8192] = 0;
+        Assert.False(LineCounter.HasNulPrefix(after));
+    }
+
+    [Fact]
+    public void TruncatedUtf8_Throws()
+    {
+        byte[] bad = [0xE2, 0x82];
+        LinexException ex = Assert.Throws<LinexException>(() => LineCounter.CountUtf8(bad, "cut"));
+        Assert.Equal("invalid_encoding", ex.Code);
+        Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
+    }
 }
