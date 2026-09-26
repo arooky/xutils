@@ -1,8 +1,8 @@
 # retryx — 命令重试执行器
 
-> 状态：v0.2 本版定稿 · 技术栈：Go · 版本目标：0.2.0 · 关联规范：[docs/conventions.md](../conventions.md)
+> 状态：v0.2.1 补丁 · 技术栈：Go · 版本目标：0.2.1 · 关联规范：[docs/conventions.md](../conventions.md)
 > 负责人：xutils-go 线 · 日期：2026-09-18
-> retryx 是 Go 项目（`xutils-go/`）的第二个工具，复用 sizex 已建立的 `cmd/<tool>` + `internal/{cli,core,output}` 分层布局与 `release-go.yml` CI。v0.1 已发布；本版只补 Windows 进程树终止，不改退避策略与命令面。
+> retryx 是 Go 项目（`xutils-go/`）的第二个工具，复用 sizex 已建立的 `cmd/<tool>` + `internal/{cli,core,output}` 分层布局与 `release-go.yml` CI。v0.1 与 v0.2.0 已发布。v0.2.1 不新增 flag：单次超时在进程恢复执行后才起算，测试用有界就绪协议区分夹具未发布与进程树未回收。
 
 ## 1. 一句话定位
 
@@ -43,7 +43,8 @@ retryx [选项] -- 命令 [命令参数...]
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | **v0.1（已发布）** | 三退避策略、jitter、双超时、退出码白/黑名单、stderr 模式匹配、JSON 报告、环境变量注入；Unix 进程组终止；Windows 仅 Kill 直接子进程 | `retryx-v0.1.0` |
-| **v0.2（本版）** | Windows 超时/信号时用 Job Object 终止**整个进程树**（`CreateJobObject` + `AssignProcessToJobObject` + `TerminateJobObject`）。Unix 继续进程组。不改退避策略，不加 `--condition` / stdin 重放 / Fibonacci | 本文档定稿范围 |
+| v0.2（已发布） | Windows 超时/信号时用 Job Object 终止**整个进程树**（`CreateJobObject` + `AssignProcessToJobObject` + `TerminateJobObject`）。Unix 继续进程组。不改退避策略，不加 `--condition` / stdin 重放 / Fibonacci | 已发布 `retryx-v0.2.0`（本补丁不覆盖） |
+| **v0.2.1（本版）** | 无新 flag。单次 `--timeout` 在进程恢复执行后才起算；夹具原子发布 pidfile，测试在有界时间内区分未发布与进程树未回收 | 稳定化补丁，不扩命令面 |
 | v0.3+（仅记录不实现） | `--condition` 表达式、stdin 重放、输出缓冲、Fibonacci 退避、可复现种子 | 见 §10 |
 
 ### 3.1 全局 flag（继承全局契约）
@@ -57,7 +58,7 @@ retryx [选项] -- 命令 [命令参数...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每次尝试的计时、退避计算细节（基础延迟 × 因子 = 实际延迟，jitter 扰动值）；支持叠加 `-vv`，追加子进程 PID、环境变量注入详情 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§3.4，示例即契约） |
-| `-V, --version` | 版本，输出 `retryx 0.2.0`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `retryx 0.2.1`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：retryx 本身不修改系统状态（只调度命令执行），命令的副作用由命令自身负责；`--dry-run` 对调度器无意义、不实现。
 
@@ -150,7 +151,7 @@ retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh
 ```bash
 retryx --json --max-attempts 2 --delay 500ms -- false
 # → stdout（单个 JSON envelope）:
-# {"tool":"retryx","version":"0.2.0","command":"retryx","ok":false,
+# {"tool":"retryx","version":"0.2.1","command":"retryx","ok":false,
 #  "result":{"attempts_used":2,"attempts_max":2,"final_exit_code":1,
 #            "total_duration_ms":550.2,"backoff":"constant",
 #            "history":[{"attempt":1,"exit_code":1,"duration_ms":5.1,"delay_before_ms":0,"timed_out":false},
@@ -171,7 +172,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "command": "retryx",
   "ok": true,
   "result": {
@@ -206,7 +207,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -230,7 +231,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -253,7 +254,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "command": "retryx",
   "ok": false,
   "result": null,
@@ -375,8 +376,8 @@ retryx 的 stdout/stderr 处理比纯计算工具复杂——存在**三方输�
 
 ### 8.3 超时终止
 
-- 单次 `--timeout`：使用 `context.WithTimeout` 控制子进程生命周期；超时后终止**整个进程树**（§9），标记 `timed_out=true`，该次退出码视为 124，继续重试判定。
-- 全局 `--timeout-total`：维护全局 deadline context，超时后终止当前进程树并**跳出重试循环**，最终退出码 124。
+- 单次 `--timeout`：子进程已挂入进程树并恢复执行之后才开始计时（`RunRequest.Timeout`）。Windows 上 `CREATE_SUSPENDED`、加入 Job、恢复进程的窗口**不计入**该预算，避免进程尚未运行即被判 124。超时后终止**整个进程树**（§9），标记 `timed_out=true`，该次退出码视为 124，继续重试判定。父 context 若已到期（全局超时或取消），仍立即终止，不另开更长的单次预算。
+- 全局 `--timeout-total`：从调度开始计算（含延迟与上述挂起窗口），超时后终止当前进程树并**跳出重试循环**，最终退出码 124。
 
 ### 8.4 信号处理
 
@@ -398,9 +399,9 @@ retryx 的 stdout/stderr 处理比纯计算工具复杂——存在**三方输�
 |------|----------|---------|
 | Linux | 创建新进程组（`Setpgid`），kill 整个进程组 | `syscall.SysProcAttr{Setpgid: true}` + `syscall.Kill(-pgid, SIGKILL)` |
 | macOS | 同 Linux（POSIX 进程组） | 同上 |
-| Windows | 创建 Job Object，进程以 `CREATE_SUSPENDED` 启动后立刻 `AssignProcessToJobObject`，再恢复主线程；超时/信号时 `TerminateJobObject` | `golang.org/x/sys/windows`：`CreateJobObject` + `SetInformationJobObject(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)` + `AssignProcessToJobObject` + `TerminateJobObject` |
+| Windows | 创建 Job Object，进程以 `CREATE_SUSPENDED` 启动后立刻 `AssignProcessToJobObject`，再恢复挂起进程；超时/信号时 `TerminateJobObject` | `golang.org/x/sys/windows`：`CreateJobObject` + `SetInformationJobObject(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)` + `AssignProcessToJobObject` + `NtResumeProcess`（失败才回退枚举线程）+ `TerminateJobObject` |
 
-**v0.2 Windows 裁决**：必须引入 `golang.org/x/sys/windows`（标准库 `syscall` 无 Job Object 封装）。用 Job Object 杀整树，不再使用仅杀直接子进程的 `os.Process.Kill()` 作为主路径；若创建/加入 Job 失败则回退到 `Kill()` 直接子进程（已知降级）。挂起启动再加入 Job，是为了避免子进程在 Assign 之前就 spawn 孙子、导致孙子不在 Job 内。
+**v0.2 Windows 裁决**：必须引入 `golang.org/x/sys/windows`（标准库 `syscall` 无 Job Object 封装）。用 Job Object 杀整树，不再使用仅杀直接子进程的 `os.Process.Kill()` 作为主路径；若创建/加入 Job 失败则回退到 `Kill()` 直接子进程（已知降级）。挂起启动再加入 Job，是为了避免子进程在 Assign 之前就 spawn 孙子、导致孙子不在 Job 内。恢复执行优先 `NtResumeProcess`（一次系统调用）；只有它失败时才回退全系统线程枚举。单次超时在恢复之后才起算，见 §8.3。
 
 平台差异通过构建标签文件拆分（`process_unix.go` / `process_windows.go`），由 `core` 暴露统一接口。不改 waitx / runx / timex。
 
@@ -501,7 +502,7 @@ xutils-go/
 
 ### 13.3 跨平台显式用例（conventions §6 末条硬要求）
 
-- 进程终止：Unix 进程组 kill / Windows Job Object `TerminateJobObject`；子进程再 spawn 孙子、超时后**孙子不得残留**（无孤儿）。Windows 本机必须实跑该用例。
+- 进程终止：Unix 进程组 kill / Windows Job Object `TerminateJobObject`；子进程再 spawn 孙子、超时或取消后**父子都不得残留**。夹具在孙进程已 `Start` 之后用同目录临时文件 `Sync` + `Rename` 原子发布 pidfile，写入或启动失败写明 `retryx-helper:` 后退出且不进入挂起。测试在有界时间内等待该文件：缺失且 stderr 含「写入 pidfile」为写入失败；进程在发布前退出为未就绪；发布后曾观察到存活、回收后仍存活为杀树失败。不得靠加大超时、插入 sleep 或自动重跑掩盖。Windows 本机必须实跑该用例。
 - 信号转发：SIGINT 时子进程组收到信号并退出（Unix 专属测试，Windows skip）；Windows 中断走 Job Object 杀树。
 - 路径分隔符：命令参数含路径时 Windows `/` 与 `\` 均正确传递。
 - 换行：stderr 逐行扫描在 CRLF（Windows）与 LF（Unix）下均正确匹配。
@@ -548,8 +549,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 
 ### 14.2 版本与标签
 
-- 版本 `v0.2.0`，独立附注标签 `retryx-v0.2.0`（conventions §7、AGENTS 铁律"独立版本标签"）。
-- `-V/--version` 输出 `retryx 0.2.0`。
+- 版本 `0.2.1`，独立附注标签 `retryx-v0.2.1`。不覆盖 `retryx-v0.2.0`。
+- `-V/--version` 输出 `retryx 0.2.1`。
 - 复用已有 `.github/workflows/release-go.yml` 的 `retryx-v*` 白名单，本版不改 workflow。
 
 ## 15. 退出码表

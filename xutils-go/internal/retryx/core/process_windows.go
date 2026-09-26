@@ -61,7 +61,36 @@ func assignPIDToJob(job windows.Handle, pid uint32) error {
 	return windows.AssignProcessToJobObject(job, h)
 }
 
+// processSuspendResume 是 PROCESS_SUSPEND_RESUME。用一次 NtResumeProcess 恢复挂起进程，
+// 避免枚举全系统线程把单次超时预算吃掉。
+const processSuspendResume = 0x0800
+
+var ntResumeProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
+
 func resumeProcess(pid uint32) {
+	if ntResume(pid) == nil {
+		return
+	}
+	resumeProcessByThreads(pid)
+}
+
+func ntResume(pid uint32) error {
+	h, err := windows.OpenProcess(processSuspendResume, false, pid)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(h)
+	status, _, callErr := ntResumeProcess.Call(uintptr(h))
+	if status != 0 {
+		if callErr != nil && callErr != windows.ERROR_SUCCESS {
+			return callErr
+		}
+		return syscall.Errno(status)
+	}
+	return nil
+}
+
+func resumeProcessByThreads(pid uint32) {
 	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {
 		return

@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"time"
 )
 
 // RunRequest 是一次子进程调用的输入。
@@ -23,6 +24,9 @@ type RunRequest struct {
 	Stderr      io.Writer
 	StderrMatch *regexp.Regexp
 	Signals     <-chan os.Signal // nil 则不在本次 Run 中接收信号
+	// Timeout 是单次尝试超时。RealRunner 在进程已挂入进程树并恢复执行后才开始计时。
+	// 0 表示不另设单次超时；ctx 取消与更早的 deadline 仍然生效。
+	Timeout time.Duration
 }
 
 // RunResult 是一次子进程调用的输出。
@@ -96,6 +100,15 @@ func (RealRunner) Run(ctx context.Context, req RunRequest) RunResult {
 	attachProcessTree(cmd)
 	defer releaseProcessTree(cmd)
 
+	// 挂起加入进程树的时间不计入单次超时；计时从进程已恢复执行开始。
+	runCtx, stopRun := context.WithCancel(ctx)
+	defer stopRun()
+	if req.Timeout > 0 {
+		var cancelTimeout context.CancelFunc
+		runCtx, cancelTimeout = context.WithTimeout(ctx, req.Timeout)
+		defer cancelTimeout()
+	}
+
 	waitErr := make(chan error, 1)
 	go func() { waitErr <- cmd.Wait() }()
 
@@ -105,7 +118,7 @@ func (RealRunner) Run(ctx context.Context, req RunRequest) RunResult {
 	var runErr error
 	select {
 	case runErr = <-waitErr:
-	case <-ctx.Done():
+	case <-runCtx.Done():
 		timedOut = true
 		killProcessTree(cmd)
 		runErr = <-waitErr

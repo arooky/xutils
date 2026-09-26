@@ -29,7 +29,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨（stdout 只放 envelope；命令 stdout 改走 stderr）
   retryx --json --max-attempts 2 --delay 500ms -- false
-  #   {"tool":"retryx","version":"0.2.0","command":"retryx","ok":false,...}
+  #   {"tool":"retryx","version":"0.2.1","command":"retryx","ok":false,...}
 
 退出码：
   0 成功（任一次命令退出码 0 且未触发 stderr 重试）

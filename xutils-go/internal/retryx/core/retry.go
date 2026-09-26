@@ -155,7 +155,7 @@ func Retry(ctx context.Context, opts Options) Outcome {
 			return finish(ExitTimeout, timeoutErr(opts.TimeoutTotal, len(report.History)))
 		}
 
-		attemptCtx, attemptCancel := deriveAttemptCtx(workCtx, opts.Timeout)
+		attemptCtx, attemptCancel := context.WithCancel(workCtx)
 		runStart := now()
 		env := WithRetryEnv(envBase, attempt, opts.MaxAttempts)
 		req := RunRequest{
@@ -167,6 +167,7 @@ func Retry(ctx context.Context, opts Options) Outcome {
 			Stderr:      opts.Stderr,
 			StderrMatch: opts.RetryOnStderr,
 			Signals:     opts.Signals,
+			Timeout:     opts.Timeout,
 		}
 		res := runner.Run(attemptCtx, req)
 		attemptCancel()
@@ -270,23 +271,6 @@ func timeoutErr(total time.Duration, used int) *Error {
 		Code:    CodeTimeout,
 		Message: fmt.Sprintf("total timeout %s exceeded after %d attempts", total, used),
 	}
-}
-
-func deriveAttemptCtx(parent context.Context, perAttempt time.Duration) (context.Context, context.CancelFunc) {
-	if perAttempt <= 0 {
-		return context.WithCancel(parent)
-	}
-	if deadline, ok := parent.Deadline(); ok {
-		remain := time.Until(deadline)
-		if remain <= 0 {
-			return context.WithCancel(parent)
-		}
-		if remain < perAttempt {
-			// 剩余全局预算更紧，沿用 parent deadline，超时后由循环判定为 total timeout。
-			return context.WithCancel(parent)
-		}
-	}
-	return context.WithTimeout(parent, perAttempt)
 }
 
 // DefaultSleep 等待 d，可被 ctx 或信号打断。

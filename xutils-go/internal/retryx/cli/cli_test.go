@@ -2,8 +2,10 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -17,7 +19,7 @@ func TestRun_Version(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit=%d stderr=%s", exit, errb)
 	}
-	if strings.TrimSpace(out) != "retryx 0.2.0" {
+	if strings.TrimSpace(out) != "retryx 0.2.1" {
 		t.Errorf("--version = %q", out)
 	}
 	if errb != "" {
@@ -94,6 +96,36 @@ func TestRun_BadRegex(t *testing.T) {
 	_, _, exit := runCLI([]string{"--retry-on-stderr", "[", "--", "true"})
 	if exit != 3 {
 		t.Fatalf("非法正则应为 3，得到 %d", exit)
+	}
+}
+
+func TestRun_ExitCodePassthrough(t *testing.T) {
+	h := buildHelper(t)
+	out, _, exit := runCLI([]string{"-q", "--", h, "-echo-args", "-exit", "0", "payload-line"})
+	if exit != 0 || !strings.Contains(out, "payload-line") || strings.Contains(out, "retryx:") {
+		t.Fatalf("人类轨应透传命令 stdout：exit=%d out=%q", exit, out)
+	}
+	for _, code := range []int{4, 5, 42} {
+		_, _, exit := runCLI([]string{"-n", "1", "--", h, "-exit", strconv.Itoa(code)})
+		if exit != code {
+			t.Errorf("退出码 %d 被改写为 %d", code, exit)
+		}
+	}
+
+	notExe := filepath.Join(t.TempDir(), "not-a-binary.txt")
+	if err := os.WriteFile(notExe, []byte("not a binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, errb, exit := runCLI([]string{"--json", "-n", "1", "--", notExe})
+	if exit != 126 {
+		t.Fatalf("找到但无法执行应为 126，得到 %d stderr=%s stdout=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Error == nil || env.Error.Code == core.CodeCommandNotFound || env.Result == nil || env.Result.FinalExitCode != 126 {
+		t.Fatalf("126 不得套成 command_not_found/4/5：exit=%d env=%+v err=%v", exit, env.Result, env.Error)
 	}
 }
 
