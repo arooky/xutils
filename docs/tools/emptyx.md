@@ -1,6 +1,6 @@
 # emptyx — 空文件与空目录检查器
 
-> 状态：v0.4 本版定稿 · 技术栈：Go · 版本目标：0.4.0 · 日期：2026-09-18
+> 状态：v0.4.1 稳定化补丁 · 技术栈：Go · 版本目标：0.4.1 · 日期：2026-10-05
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.3 已发布 `--max-depth` / `--exclude`。v0.4 只做 **`-L/--follow`**：跟随目录符号链接与 Windows junction 进入目标，祖先链判环。缺省不跟随，列出行为与 v0.3 兼容。不做 `--remove`（即便带 `--dry-run` 也不做）。
 > emptyx 是 Go 项目（`xutils-go/`）的第六个工具，与 waitx / retryx / sizex / portcheck / dnsx 同线。落地路径：`cmd/emptyx` + `internal/emptyx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `emptyx-v*` 已覆盖。
@@ -59,10 +59,13 @@ emptyx [选项] [路径...]
 | v0.1（已发布） | 递归列出零字节文件与空目录；多路径；JSON 机器轨；不跟随链接 | 最小可用集；已实现、合入 master 并以 `emptyx-v0.1.0` 打标签发布 |
 | v0.2（已发布） | `--kind file\|dir`：可重复或逗号分隔；缺省等于两者都列出 | 已实现、合入 master 并以 `emptyx-v0.2.0` 打标签发布 |
 | v0.3（已发布） | `--max-depth <N>`（0=仅顶层，缺省不限制）；`--exclude <glob>` 可重复 | 已实现、合入 master 并以 `emptyx-v0.3.0` 打标签发布 |
-| **v0.4（本版）** | `-L/--follow`：跟随目录符号链接与 Windows junction 进入目标；祖先链判环 | 本文档定稿范围；不传 `-L` 时列出行为与 v0.3 相同（envelope `version` 升为 `0.4.0`） |
+| v0.4（已发布） | `-L/--follow`：跟随目录符号链接与 Windows junction 进入目标；祖先链判环 | 已发布 `emptyx-v0.4.0`（本补丁不覆盖）。不传 `-L` 时列出行为与 v0.3 相同（当时 envelope `version` 为 `0.4.0`） |
+| **v0.4.1（本版补丁）** | 无新 flag。用真实目录树锁住空文件、空目录、过滤计数、跟随判环和字面路径的现有契约 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `emptyx-v0.4.0` |
 | v0.5+（扩展，仅记录不实现） | `--remove`（必须 `--dry-run` 可测） | 见 §6 |
 
 v0.4 兼容说明：不传 `-L/--follow` 时，扫描范围、`--kind` 过滤、人类轨 `kind<TAB>path`、`-q` 仅路径、`--max-depth` / `--exclude` 与 v0.3 相同。JSON `result` 增加 `follow`（bool，缺省 `false`）。不新增 `kinds` 字段。后续扩展**不得**把 `--remove` 做成无 `--dry-run` 的删除。
+
+v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag，不改变扫描语义。只把已进 master 的只读扫描边界回归收进本标签。envelope `version` 与 `-V` 为 `0.4.1`。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -79,7 +82,7 @@ v0.4 兼容说明：不传 `-L/--follow` 时，扫描范围、`--kind` 过滤、
 | `--exclude <glob>` | 排除匹配 glob 的路径，可重复（§2.2.2） |
 | `-L, --follow` | 跟随目录符号链接与 Windows junction 进入目标（§2.2.3）；缺省不跟随 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `emptyx 0.4.0` |
+| `-V, --version` | 版本，输出 `emptyx 0.4.1` |
 
 **不提供 `--dry-run`**：emptyx 默认不修改系统状态，扫描是只读遍历；`--dry-run` 无意义、不实现。本版也不做 `--remove`，因此没有「先 dry-run 再删」的路径。
 
@@ -258,7 +261,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "emptyx",
   "ok": true,
   "result": {
@@ -285,7 +288,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "emptyx",
   "ok": false,
   "result": null,
@@ -402,6 +405,8 @@ file	z.txt
 
 不改 sizex / linex / dnsx / waitx / retryx / portcheck / recentx / hashx 行为与 golden。
 
+v0.4.1 只把 emptyx 的版本串从 `0.4.0` 改为 `0.4.1`（`core.Version`、帮助示例、`-V`、README emptyx 行、smoke 里 emptyx 的 `-V` 与 `--json` 版本期望）。不改其他工具的 smoke 用例，不改 `go.mod`。
+
 ## 8. 发布配置（Go 线）
 
 C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（`emptyx-v*` 已接入，本版不改 workflow）。
@@ -417,8 +422,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 | `win-x64` | `emptyx.exe` |
 | `linux-x64` / `osx-arm64` | `emptyx` |
 
-- 版本 `0.4.0`，独立附注标签 `emptyx-v0.4.0`。
-- `-V/--version` 输出 `emptyx 0.4.0`。
+- 版本 `0.4.1`，独立附注标签 `emptyx-v0.4.1`。不覆盖 `emptyx-v0.4.0`。
+- `-V/--version` 输出 `emptyx 0.4.1`。
 - 项目位置：`xutils-go/cmd/emptyx/` + `xutils-go/internal/emptyx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -431,4 +436,4 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 - `--help` 六条示例均有对应测试（夹具缺失则 Skip 并提示 `pwsh samples/generate.ps1`）。逗号分隔、重复 `--kind`、非法 token、负 `--max-depth`、空/非法 `--exclude` 用单测覆盖。造不出目录链接则 Skip 并注明。
 - 不把遍历写成无 I/O 的假纯函数。不复制 sizex / recentx / hashx 源码。
 
-本版只交付 §2.0「v0.4」行：`-L/--follow`。`--remove` 不得以「顺便」名义进入本版。
+v0.4 只交付 §2.0「v0.4」行：`-L/--follow`。`--remove` 不得以「顺便」名义进入。v0.4.1 不新增 flag，只把已进 master 的只读扫描边界回归收进本标签。

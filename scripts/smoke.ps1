@@ -2253,7 +2253,7 @@ if ($needEmptyx) {
     Invoke-Case -Name '--version 输出' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.4.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.4.1' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--help') `
@@ -2271,7 +2271,7 @@ if ($needEmptyx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'emptyx' -and $o.command -eq 'emptyx' -and
-                $o.version -eq '0.4.0' -and $null -eq $o.error -and
+                $o.version -eq '0.4.1' -and $null -eq $o.error -and
                 $o.result.empty_files -eq 0 -and $o.result.empty_dirs -eq 0 -and
                 @($o.result.items).Count -eq 0
         }
