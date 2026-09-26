@@ -3,7 +3,6 @@
 package core
 
 import (
-	"os"
 	"syscall"
 	"time"
 )
@@ -19,10 +18,7 @@ func trySetAtimeMtime(path string, atime, mtime time.Time) bool {
 	return timesMatch(path, &mtime, &atime, nil)
 }
 
-func trySetCtime(path string, _ time.Time) bool {
-	// Unix ctime 不能用 utimes 写入；chmod 会推高 inode ctime。
-	if err := os.Chmod(path, 0o644); err != nil {
-		return false
-	}
-	return true
+func trySetCtime(string, time.Time) bool {
+	// ctime 由内核在元数据变更时更新，不能写成调用方给出的时刻，也不是 birth time。
+	return false
 }

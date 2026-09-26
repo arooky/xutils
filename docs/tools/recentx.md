@@ -1,6 +1,6 @@
 # recentx — 按所选时间戳列出目录树里最近变化的文件
 
-> 状态：v0.4 本版定稿 · 技术栈：Go · 版本目标：0.4.0 · 日期：2026-09-20
+> 状态：v0.4.1 稳定化补丁 · 技术栈：Go · 版本目标：0.4.1 · 日期：2026-09-26
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.1 已发布按 mtime 列出最近文件（`--within` / `--top`）。v0.2 已发布 **`--max-depth <N>`** 与 **`--exclude <glob>`**。v0.3 已发布 **`--group`**。v0.4 只做 **`--time mtime|atime|ctime`**：排序与 `--within` 都改用所选时间戳。缺省 `--time mtime`，列出顺序与字段与 v0.3 兼容。不做 git、find 谓词。
 > recentx 是 Go 项目（`xutils-go/`）的第八个工具。落地路径：`cmd/recentx` + `internal/recentx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `recentx-v*` 已覆盖。
@@ -58,9 +58,12 @@ recentx [选项] [路径]
 | v0.1（已发布） | 递归列出普通文件，按 mtime 新→旧；`--within` / `--top`；JSON 机器轨；不跟随链接 | 最小可用集；已实现、合入 master 并以 `recentx-v0.1.0` 打标签发布 |
 | v0.2（已发布） | `--max-depth <N>`（0=仅顶层文件，缺省不限制）；`--exclude <glob>` 可重复 | 已实现并以 `recentx-v0.2.0` 打标签发布 |
 | v0.3（已发布） | `--group`：按父目录聚合已选出的文件 | 已实现并以 `recentx-v0.3.0` 打标签发布 |
-| **v0.4（本版）** | `--time mtime\|atime\|ctime`：排序与 `--within` 用所选时间戳 | 本文档定稿范围。省略 `--time` 时与 v0.3 兼容（envelope `version` 升为 `0.4.0`；JSON 增加 `time_field: "mtime"`） |
+| v0.4（已发布） | `--time mtime\|atime\|ctime`：排序与 `--within` 用所选时间戳 | 已发布 `recentx-v0.4.0`（本补丁不覆盖）。省略 `--time` 时与 v0.3 兼容（当时 envelope `version` 为 `0.4.0`；JSON 增加 `time_field: "mtime"`） |
+| **v0.4.1（本版补丁）** | 无新 flag。时长溢出不再回绕；顶层列出失败与深层部分失败分开；Windows FILETIME 按秒换算，避免纳秒溢出 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `recentx-v0.4.0` |
 
 v0.4 兼容说明：不传 `--time`（或显式 `--time mtime`）时，扫描范围、排序、`--within`、人类轨 `mtime<TAB>path`、`-q` 仅完整路径、过滤顺序（`--exclude` → `--max-depth` → `--within` → 全局 `--top`）与 v0.3 相同。JSON `result` 增加 `time_field`（缺省 `"mtime"`）；`files[]` 仍有 `path` + `mtime`，不含 `atime` / `ctime` 键。后续扩展**不得**把 recentx 做成 find 或 gitrecent。
+
+v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag。`--within` 超出 `time.Duration` 正区间时为 `invalid_within`、退出码 **3**，不再回绕。顶层列出根目录失败时 `result` 为 null（权限不足为 **5**，其它 I/O 为 **1**）；深层失败仍保留已发现文件（退出码 **1**）。Windows FILETIME 按秒与余数换算。envelope `version` 与 `-V` 为 `0.4.1`。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -70,7 +73,7 @@ v0.4 兼容说明：不传 `--time`（或显式 `--time mtime`）时，扫描范
 | `-q, --quiet` | 只输出结果本身。无 `--group` 时每行一个完整路径；有 `--group` 时每块仍含目录行，其下每行一个基名。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 向 **stderr** 输出扫描摘要（访问文件数、命中数、跳过的链接）；`-vv` 追加每个跳过的链接路径；**stdout 结果轨不受 verbose 影响** |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`recentx 0.4.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`recentx 0.4.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -90,12 +93,14 @@ v0.4 兼容说明：不传 `--time`（或显式 `--time mtime`）时，扫描范
 - 形态：`整数` + 单位，单位为 `s` / `m` / `h` / `d`（秒 / 分 / 时 / 天），大小写不敏感。例：`30s`、`5m`、`2h`、`7d`。
 - 整数必须 ≥ 1。不接受 Go `time.ParseDuration` 的复合串（如 `1h30m`）、不接受纯数字、不接受 `ms`。
 - 先 `TrimSpace`；空字符串（flag 给了值但是空白）→ 退出码 **3**。
+- 换算后的时长必须落在 `time.Duration` 能表示的正区间内（上限约 292 年）。超出 → `error.code="invalid_within"`，退出码 **3**。不得回绕成负数或更短窗口后继续扫描。
 
 过滤与排序（写死）：
 
 - 时钟：一次 `Lstat` / `DirEntry.Info()` 读出 mtime、atime、ctime（平台含义见 §2.2.4 / §5），比较与展示一律 **UTC**。
-- `now` 在一次扫描开始时冻结（注入时钟便于测试；生产用 `time.Now()`）。
-- 排序：选用时间戳 **降序**；相同时按展示路径 **Ordinal**（字节序，`string <`）升序。
+- `now` 在一次扫描开始时冻结（注入时钟便于测试；生产用 `time.Now()`）。遍历和过滤都用这一次的值，不在中途再次取时钟。
+- `--within` 保留 `now - 选用时间戳 ≤ DUR` 的文件，**含等于 DUR 的边界**。时间戳晚于该 `now` 的文件（未来）保留。
+- 排序：选用时间戳 **降序**；相同时按展示路径 **Ordinal**（字节序，`string <`）升序。`--top` 在这次全局排序之后截断，然后再按立即父目录分组。
 - 遍历中先应用 `--exclude`，再应用 `--max-depth`（排除判断先于深度截断；被排除项不占用深度层级）。选出候选后再按选用时间戳过滤 `--within`，最后截 `--top`。若指定 `--group`，再对**已经选出的** `files[]` 按父目录分组（组顺序随选用时间戳的全局排序走）。
 - 读文件系统时间是 I/O，不得把文件系统当成纯函数。
 
@@ -180,7 +185,8 @@ Windows `LastAccessTime` 可能不准或被禁用：测试用显式 `SetFileTime
 - Unix：`ModeSymlink` 跳过。
 - 设备文件、socket 等非普通文件：跳过。
 - 先对顶层路径 `Lstat`：不存在 → 退出码 **4**；无权限 → 退出码 **5**。
-- 深层遍历出错（子项无权限等）：跳过该子树，记入 `result.errors`，继续，退出码 **1**。
+- 顶层目录能够 `Lstat`，但列出根目录本身失败：权限不足 → 退出码 **5**（`permission_denied`，`result` 为 null）；其它 I/O 错误 → 退出码 **1**（`io_error`，`result` 为 null）。这是顶层失败，不是部分成功。
+- 深层遍历出错（子项无权限等）：跳过该子树，已发现的文件仍进入 `result`，错误记入 `result.errors`，退出码 **1**（`partial_failure`）。
 - Windows 上路径同时接受 `/` 与 `\`。
 - 单独 `-` 按字面路径处理（通常不存在 → 退出码 4）；v0.4 **不**把 `-` 当作 stdin。
 - 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实目录名以 `-` 开头时请写 `./-dir`。
@@ -249,7 +255,7 @@ recentx --time atime samples/fixtures/tree
 # → 退出码: 0
 ```
 
-`--within` 与确定性排序用 `t.TempDir()` + `Chtimes` / `SetFileTime`（间隔 ≥2s，避开 FAT 2s 粒度）覆盖，不写入 `--help`。`--time mtime` 与缺省一致性、未知 `--time` 退出 2 同样用命令级测试覆盖。`--top` 与 `--group` 同用时「全局截断后再分组」同样用临时树覆盖。atime/ctime 造不出可区分时戳则 skip 并注明。
+`--within` 的精确边界、未来时间戳和时长溢出用注入时钟覆盖，不写入 `--help`。文件系统用例用 `t.TempDir()` + `Chtimes` / `SetFileTime`（间隔 ≥2s，避开 FAT 2s 粒度）设时戳并读回；读回与请求不一致则跳过并注明，不用 `sleep` 赌时序。`--time mtime` 与缺省一致性、未知 `--time` 退出 2 同样用命令级测试覆盖。`--top` 与 `--group` 同用时「全局截断后再分组」同样用临时树覆盖。atime/ctime 造不出可区分时戳则 skip 并注明。Unix 不能把 ctime 写成任意时刻。
 
 ## 3. 退出码表
 
@@ -284,7 +290,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -316,7 +322,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -373,7 +379,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "recentx",
   "ok": false,
   "result": null,
@@ -423,8 +429,10 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 - JSON 用 `encoding/json` + `SetEscapeHTML(false)`，非 ASCII 文件名原样输出
 - 读文件系统时间是 I/O，不得把文件系统当成纯函数；`GroupFiles` / `SelectRecent` / `ParseTimeField` 是纯函数
 - **mtime**：Windows `LastWriteTime`；Unix `mtime`
-- **atime**：Windows `LastAccessTime`（可能被 NtfsDisableLastAccessUpdate 等策略关掉；测试造不出可区分值则 skip）；Unix `atime`
+- **atime**：Windows `LastAccessTime`（可能被 NtfsDisableLastAccessUpdate 等策略关掉；测试造不出可区分值则 skip）。读取文件不保证更新 atime，测试不得靠「读一次就会变新」来造顺序。Unix `atime`
 - **ctime**：Windows `CreationTime`；Linux/macOS inode `ctime`（chmod 等元数据变更会更新；**不是** birth）。契约写死平台含义，不把 Windows 创建时间与 Unix ctime 当成同一种语义
+- Windows 这三个字段都是 FILETIME：自 1601-01-01 UTC 起的 100ns 计数。换算按秒和余数拆开，保留 100ns 与 UTC，覆盖 Unix epoch 之前以及超出 int64 纳秒范围的时刻。不得把整段间隔乘进 int64 纳秒，否则早期文件会回绕成未来时间并误入 `--within`
+- 排序、`--within` 边界和时长溢出用注入的 `now` 验证。I/O 用例显式设时戳并读回；读回对不上则跳过并说明。不得用 `sleep` 赌 ctime 先后。Unix 上 ctime 不能写成调用方指定的时刻
 - 跨平台显式用例：Windows `/` 与 `\`；临时文件时间戳间隔 ≥2s；`--within` 过滤；`--top` 截断；`--max-depth 0` 仅顶层；`--exclude` 分隔符归一后 `path.Match`；空目录 → `files=[]` / 退出码 0；`--group` 按立即父目录分块；`--top` 与 `--group` 同用时全局截断；`--time mtime` 与缺省一致；未知 `--time` 退出 2；能造出 atime/ctime 时按选用字段排序
 
 ## 6. 非目标
@@ -471,6 +479,8 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 
 不改 emptyx / newerx / gitrecent / sizex 行为与 golden。
 
+v0.4.1 只把 recentx 的版本串从 `0.4.0` 改为 `0.4.1`（`core.Version`、帮助示例、`-V`、README recentx 行、smoke 里 recentx 的 `-V` 与 `--json` 版本期望）。不改其他工具的 smoke 用例，不改 `go.mod`。
+
 ## 8. 发布配置（Go 线）
 
 C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（v0.4 不改 workflow）。
@@ -486,8 +496,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/recentx     ./cmd/recen
 | `win-x64` | `recentx.exe` |
 | `linux-x64` / `osx-arm64` | `recentx` |
 
-- 版本 `0.4.0`，独立附注标签 `recentx-v0.4.0`。不覆盖 `recentx-v0.3.0`。
-- `-V/--version` 输出 `recentx 0.4.0`。
+- 版本 `0.4.1`，独立附注标签 `recentx-v0.4.1`。不覆盖 `recentx-v0.4.0`。
+- `-V/--version` 输出 `recentx 0.4.1`。
 - 项目位置：`xutils-go/cmd/recentx/` + `xutils-go/internal/recentx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

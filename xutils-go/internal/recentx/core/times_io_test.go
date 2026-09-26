@@ -119,22 +119,14 @@ func TestScanCtimeOrder(t *testing.T) {
 	mtimeNew := now.Add(-2 * time.Second)
 	mtimeOld := now.Add(-8 * time.Second)
 
+	if runtime.GOOS != "windows" {
+		t.Skip("Unix ctime 是 inode 元数据变更时间，不能设成指定时刻，也不是 birth time。不使用 sleep 伪造先后")
+	}
 	if !trySetAtimeMtime(older, mtimeNew, mtimeNew) || !trySetAtimeMtime(newer, mtimeOld, mtimeOld) {
 		t.Skip("无法先写入 mtime 夹具")
 	}
-
-	if runtime.GOOS == "windows" {
-		if !trySetCtime(older, ctimeOld) || !trySetCtime(newer, ctimeNew) {
-			t.Skip("无法用 SetFileTime 写入 CreationTime")
-		}
-	} else {
-		if err := os.Chmod(older, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		time.Sleep(2 * time.Second)
-		if err := os.Chmod(newer, 0o600); err != nil {
-			t.Fatal(err)
-		}
+	if !trySetCtime(older, ctimeOld) || !trySetCtime(newer, ctimeNew) {
+		t.Skip("无法用 SetFileTime 写入 CreationTime")
 	}
 
 	infoNew, err := os.Lstat(newer)
@@ -158,7 +150,47 @@ func TestScanCtimeOrder(t *testing.T) {
 	if filepath.Base(out.Report.Files[0].Path) != "newer-ctime.txt" {
 		t.Fatalf("ctime 最新应是 newer-ctime.txt：%+v", out.Report.Files)
 	}
-	if out.Report.Files[0].CtimeStamp == "" || out.Report.Files[0].Stamp == "" || out.Report.Files[0].AtimeStamp != "" {
-		t.Fatalf("ctime 条应有 mtime+ctime、无 atime：%+v", out.Report.Files[0])
+	if out.Report.Files[0].CtimeStamp != FormatMtime(ctNew) || out.Report.Files[0].ChosenStamp != out.Report.Files[0].CtimeStamp {
+		t.Fatalf("展示应等于读回的 CreationTime：stamp=%s chosen=%s read=%s", out.Report.Files[0].CtimeStamp, out.Report.Files[0].ChosenStamp, FormatMtime(ctNew))
+	}
+	if out.Report.Files[0].Stamp == "" || out.Report.Files[0].AtimeStamp != "" {
+		t.Fatalf("ctime 条应有 mtime、无 atime：%+v", out.Report.Files[0])
+	}
+}
+
+func TestScanReportsStatAtimeAfterRead(t *testing.T) {
+	root := t.TempDir()
+	p := filepath.Join(root, "a.txt")
+	writeFile(t, p, "payload")
+	now := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+	atime := now.Add(-30 * time.Second)
+	mtime := now.Add(-90 * time.Second)
+	if !trySetAtimeMtime(p, atime, mtime) {
+		t.Skip("无法显式设置 atime；不假设读取文件会更新 atime")
+	}
+	if _, err := os.ReadFile(p); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mt, at, _ := fileTimes(info)
+	out := Scan(context.Background(), ScanRequest{Root: root, TimeField: TimeAtime, Now: now})
+	if out.ExitCode != ExitOK || out.Report.Count != 1 {
+		t.Fatalf("atime 扫描：%+v", out)
+	}
+	got := out.Report.Files[0]
+	if got.Stamp != FormatMtime(mt) {
+		t.Fatalf("mtime 字段应等于读回 %s，得到 %s", FormatMtime(mt), got.Stamp)
+	}
+	if got.AtimeStamp != FormatMtime(at) || got.ChosenStamp != got.AtimeStamp {
+		t.Fatalf("展示应等于读取后的 stat atime %s，得到 %+v", FormatMtime(at), got)
+	}
+	if got.AtimeStamp == got.Stamp {
+		t.Skip("读取后的 atime 与 mtime 相同，无法证明选用字段；不伪造通过")
+	}
+	if got.CtimeStamp != "" {
+		t.Fatalf("选用 atime 时不应写出 ctime：%+v", got)
 	}
 }

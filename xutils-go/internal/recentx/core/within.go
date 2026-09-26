@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"time"
@@ -42,18 +43,35 @@ func ParseWithin(s string) (time.Duration, *Error) {
 	if unitIdx != len(raw)-1 {
 		return 0, &Error{Code: CodeInvalidWithin, Message: fmt.Sprintf("%q: --within 不接受复合时长", s)}
 	}
+	var unit time.Duration
 	switch strings.ToLower(raw[unitIdx:]) {
 	case "s":
-		return time.Duration(n) * time.Second, nil
+		unit = time.Second
 	case "m":
-		return time.Duration(n) * time.Minute, nil
+		unit = time.Minute
 	case "h":
-		return time.Duration(n) * time.Hour, nil
+		unit = time.Hour
 	case "d":
-		return time.Duration(n) * 24 * time.Hour, nil
+		unit = 24 * time.Hour
 	default:
 		return 0, &Error{Code: CodeInvalidWithin, Message: fmt.Sprintf("%q: --within 单位须为 s/m/h/d", s)}
 	}
+	d, ok := scaleDuration(n, unit)
+	if !ok {
+		return 0, &Error{Code: CodeInvalidWithin, Message: fmt.Sprintf("%q: --within 超出可表示范围", s)}
+	}
+	return d, nil
+}
+
+// scaleDuration 把正整数乘上单位。乘积超出 time.Duration 时返回 false，避免回绕成负数或更短窗口。
+func scaleDuration(n int64, unit time.Duration) (time.Duration, bool) {
+	if n < 1 || unit < 1 {
+		return 0, false
+	}
+	if n > int64(math.MaxInt64)/int64(unit) {
+		return 0, false
+	}
+	return time.Duration(n) * unit, true
 }
 
 // ParseTop 校验 `--top` 范围 1–10000。纯函数，零 I/O。
@@ -91,6 +109,7 @@ func SelectRecent(files []FileEntry, now time.Time, within time.Duration, top in
 	out := make([]FileEntry, 0, len(files))
 	for _, f := range files {
 		if within > 0 {
+			// age == within 保留；未来时间戳 age 为负，同样保留。
 			age := now.Sub(f.TimeOf(field))
 			if age > within {
 				continue

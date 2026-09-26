@@ -43,6 +43,51 @@ func TestGroupFilesByParentOrder(t *testing.T) {
 	}
 }
 
+func TestSelectRecentTopThenGroupIsGlobal(t *testing.T) {
+	now := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+	files := []FileEntry{
+		{Path: filepath.Join("a", "new.txt"), Mtime: now},
+		{Path: filepath.Join("a", "mid.txt"), Mtime: now.Add(-time.Second)},
+		{Path: filepath.Join("a", "old.txt"), Mtime: now.Add(-2 * time.Second)},
+		{Path: filepath.Join("b", "only.txt"), Mtime: now.Add(-3 * time.Second)},
+	}
+	selected := SelectRecent(files, now, 0, 2, TimeMtime)
+	groups := GroupFiles(selected)
+	if len(selected) != 2 || len(groups) != 1 || groups[0].Count != 2 {
+		t.Fatalf("全局 top=2 应只留 a 组两条，不是每组各取：selected=%+v groups=%+v", selected, groups)
+	}
+	if filepath.Base(selected[0].Path) != "new.txt" || filepath.Base(selected[1].Path) != "mid.txt" {
+		t.Fatalf("应是全局最新两条：%+v", selected)
+	}
+
+	all := SelectRecent(files, now, 0, 0, TimeMtime)
+	groups = GroupFiles(all)
+	seen := map[string]int{}
+	sum := 0
+	var flat []string
+	for _, g := range groups {
+		if g.Count != len(g.Files) {
+			t.Fatalf("组 count 应等于组内文件数：%+v", g)
+		}
+		sum += g.Count
+		for _, f := range g.Files {
+			seen[f.Path]++
+			flat = append(flat, f.Path)
+		}
+	}
+	if sum != len(all) || len(flat) != len(all) {
+		t.Fatalf("groups 应是 files 的划分：sum=%d files=%d", sum, len(all))
+	}
+	for i, f := range all {
+		if seen[f.Path] != 1 || flat[i] != f.Path {
+			t.Fatalf("组内顺序应跟随全局排序：flat=%v all=%+v", flat, all)
+		}
+	}
+	if filepath.Base(groups[0].Dir) != "a" || filepath.Base(groups[1].Dir) != "b" {
+		t.Fatalf("组顺序应跟随全局首次出现：%+v", groups)
+	}
+}
+
 func TestGroupFilesRootFiles(t *testing.T) {
 	root := filepath.FromSlash("samples/fixtures/tree")
 	f := FileEntry{Path: filepath.Join(root, "notes.txt")}

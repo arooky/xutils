@@ -156,7 +156,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个路径）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
-	fs.StringVar(&opts.Within, "within", "", "只保留 now-mtime 不超过此时长的文件（整数+s/m/h/d）")
+	fs.StringVar(&opts.Within, "within", "", "只保留 now 与选用时间戳之差不超过此时长的文件（整数+s/m/h/d）")
 	fs.IntVar(&opts.Top, "top", 0, "排序后最多保留 N 条（1–10000）")
 	fs.IntVar(&opts.MaxDepth, "max-depth", 0, "最大相对深度（0=仅顶层文件；省略则不限制）")
 	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定）")

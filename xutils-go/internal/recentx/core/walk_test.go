@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -277,4 +278,165 @@ func TestScanGroupAfterFilters(t *testing.T) {
 			t.Fatalf("exclude 先于分组：%+v", out.Report.Groups)
 		}
 	}
+}
+
+func TestScanWithinExactBoundaryAndFrozenNow(t *testing.T) {
+	root := t.TempDir()
+	edge := filepath.Join(root, "edge.txt")
+	older := filepath.Join(root, "older.txt")
+	future := filepath.Join(root, "future.txt")
+	writeFile(t, edge, "edge")
+	writeFile(t, older, "older")
+	writeFile(t, future, "future")
+
+	now := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	within := 4 * time.Second
+	want := map[string]time.Time{
+		edge:   now.Add(-within),
+		older:  now.Add(-within - 2*time.Second),
+		future: now.Add(2 * time.Second),
+	}
+	for path, ts := range want {
+		chtimes(t, path, ts)
+	}
+	readBack := map[string]time.Time{}
+	for path, ts := range want {
+		got, ok := readMtime(t, path)
+		if !ok || !got.Equal(ts) {
+			t.Skipf("无法把 %s 的 mtime 设成 %s，读回 %s；不把近似值当成边界通过", filepath.Base(path), ts.Format(time.RFC3339Nano), got.Format(time.RFC3339Nano))
+		}
+		readBack[path] = got
+	}
+
+	literal := "4s"
+	out := Scan(context.Background(), ScanRequest{
+		Root: root, Within: &literal, WithinDur: within, Now: now,
+	})
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
+	}
+	gotNames := map[string]string{}
+	for _, f := range out.Report.Files {
+		gotNames[filepath.Base(f.Path)] = f.Stamp
+	}
+	if _, ok := gotNames["older.txt"]; ok {
+		t.Fatalf("边界外的 older 应丢掉：%+v", out.Report.Files)
+	}
+	for _, base := range []string{"edge.txt", "future.txt"} {
+		stamp, ok := gotNames[base]
+		if !ok {
+			t.Fatalf("应保留 %s：%+v", base, out.Report.Files)
+		}
+		var path string
+		switch base {
+		case "edge.txt":
+			path = edge
+		default:
+			path = future
+		}
+		if stamp != FormatMtime(readBack[path]) {
+			t.Fatalf("%s 展示 %s 应等于读回 %s", base, stamp, FormatMtime(readBack[path]))
+		}
+	}
+	if len(out.Report.Files) != 2 || filepath.Base(out.Report.Files[0].Path) != "future.txt" {
+		t.Fatalf("未来文件应排在边界文件之前：%+v", out.Report.Files)
+	}
+}
+
+func TestScanSkipsLinks(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(root, "real.txt"), "real")
+	writeFile(t, filepath.Join(outside, "secret-via-link.txt"), "secret")
+	link := filepath.Join(root, "linked")
+	if !makeDirLink(t, link, outside) {
+		t.Skip("当前环境无法构造目录链接，不把跟随链接当成通过")
+	}
+	fileLink := filepath.Join(root, "real.link")
+	if err := os.Symlink(filepath.Join(root, "real.txt"), fileLink); err != nil {
+		t.Logf("无法构造文件符号链接（%v），只验证目录链接", err)
+	}
+
+	out := Scan(context.Background(), ScanRequest{Root: root})
+	if out.ExitCode != ExitOK {
+		t.Fatalf("exit=%d err=%v", out.ExitCode, out.Err)
+	}
+	listed := names(out.Report)
+	if !containsBase(listed, "real.txt") {
+		t.Fatalf("应列出普通文件：%+v", out.Report.Files)
+	}
+	for _, base := range []string{"secret-via-link.txt", "linked", "real.link"} {
+		if containsBase(listed, base) {
+			t.Fatalf("不应跟随链接或把 %s 列入：%+v", base, out.Report.Files)
+		}
+	}
+
+	top := Scan(context.Background(), ScanRequest{Root: link})
+	if top.ExitCode != ExitInvalidInput || top.Err == nil || top.Err.Code != CodeNotADirectory || top.Report != nil {
+		t.Fatalf("顶层链接应是 not_a_directory：%+v", top)
+	}
+}
+
+func TestScanDeepDenialIsPartial(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "ok.txt"), "ok")
+	locked := filepath.Join(root, "locked")
+	writeFile(t, filepath.Join(locked, "secret.txt"), "no")
+	if !tryDenyList(t, locked) {
+		t.Skip("当前平台无法禁止列出子目录，不伪造部分失败")
+	}
+	out := Scan(context.Background(), ScanRequest{Root: root})
+	if out.ExitCode != ExitPartial || out.Report == nil || out.Err == nil || out.Err.Code != CodePartialFailure {
+		t.Fatalf("深层失败应为部分失败：exit=%d report=%+v err=%v", out.ExitCode, out.Report, out.Err)
+	}
+	listed := names(out.Report)
+	if !containsBase(listed, "ok.txt") || containsBase(listed, "secret.txt") {
+		t.Fatalf("应保留可访问文件并跳过无权限子树：%+v errors=%+v", out.Report.Files, out.Report.Errors)
+	}
+	if len(out.Report.Errors) == 0 || out.Report.Errors[0].Code != CodePermissionDenied {
+		t.Fatalf("应记录 permission_denied：%+v", out.Report.Errors)
+	}
+}
+
+func TestScanTopListDenial(t *testing.T) {
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "a.txt"), "a")
+	if !tryDenyList(t, root) {
+		t.Skip("当前平台无法禁止列出顶层目录，不伪造顶层权限失败")
+	}
+	out := Scan(context.Background(), ScanRequest{Root: root})
+	if out.ExitCode != ExitPermission || out.Report != nil || out.Err == nil || out.Err.Code != CodePermissionDenied {
+		t.Fatalf("顶层无法列出应是权限不足且无 result：exit=%d report=%+v err=%v", out.ExitCode, out.Report, out.Err)
+	}
+}
+
+func readMtime(t *testing.T, path string) (time.Time, bool) {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		return time.Time{}, false
+	}
+	mt, _, _ := fileTimes(info)
+	return mt, true
+}
+
+func makeDirLink(t *testing.T, link, target string) bool {
+	t.Helper()
+	abs, err := filepath.Abs(target)
+	if err != nil {
+		t.Logf("绝对路径：%v", err)
+		return false
+	}
+	if runtime.GOOS == "windows" {
+		cmd := exec.Command("cmd", "/c", "mklink", "/J", link, abs)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Logf("创建 junction 失败（%v）：%s", err, out)
+			return false
+		}
+	} else if err := os.Symlink(abs, link); err != nil {
+		t.Logf("创建符号链接失败：%v", err)
+		return false
+	}
+	t.Cleanup(func() { _ = os.Remove(link) })
+	return true
 }

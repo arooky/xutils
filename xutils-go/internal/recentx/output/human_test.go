@@ -72,6 +72,35 @@ func TestFormatResultGrouped(t *testing.T) {
 	}
 }
 
+func TestFormatResultUsesChosenStamp(t *testing.T) {
+	mt := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
+	at := mt.Add(-time.Hour)
+	entry := core.FileEntry{
+		Path:        "a.txt",
+		Stamp:       core.FormatMtime(mt),
+		AtimeStamp:  core.FormatMtime(at),
+		ChosenStamp: core.FormatMtime(at),
+	}
+	plain := FormatResult(&core.RecentReport{Files: []core.FileEntry{entry}}, false)
+	if strings.Contains(plain, entry.Stamp) || !strings.Contains(plain, entry.AtimeStamp) {
+		t.Fatalf("未分组人类轨应展示选用的 atime：%q", plain)
+	}
+	dir := filepath.Join("tree", "src")
+	groupedEntry := entry
+	groupedEntry.Path = filepath.Join(dir, "a.txt")
+	grouped := FormatResult(&core.RecentReport{
+		Group: true,
+		Groups: []core.FileGroup{{
+			Dir:   dir,
+			Count: 1,
+			Files: []core.FileEntry{groupedEntry},
+		}},
+	}, false)
+	if strings.Contains(grouped, entry.Stamp) || !strings.Contains(grouped, entry.AtimeStamp) {
+		t.Fatalf("分组人类轨应展示选用的 atime：%q", grouped)
+	}
+}
+
 func TestColorizeNoLoss(t *testing.T) {
 	s := FormatError("权限不足")
 	if Colorize(s, KindFatal, false) != s {

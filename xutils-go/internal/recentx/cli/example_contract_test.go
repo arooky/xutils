@@ -86,7 +86,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "recentx" || env.Command != "recentx" || env.Version != "0.4.0" || !env.OK {
+		if env.Tool != "recentx" || env.Command != "recentx" || env.Version != "0.4.1" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {

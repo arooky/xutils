@@ -42,11 +42,8 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return interruptOutcome()
 		}
-		return Outcome{
-			ExitCode: ExitPartial,
-			Report:   report,
-			Err:      &Error{Code: CodeIOError, Message: err.Error()},
-		}
+		// 列出根目录本身失败是顶层错误，不把空结果伪装成部分成功。
+		return topLevelStatError(req.Root, err)
 	}
 
 	top := 0
@@ -109,6 +106,9 @@ func walkRoot(ctx context.Context, req ScanRequest, report *RecentReport, collec
 		}
 		display := displayPath(root, path)
 		if err != nil {
+			if path == root {
+				return err
+			}
 			appendDeepError(report, display, err)
 			if d != nil && d.IsDir() {
 				return fs.SkipDir
@@ -118,6 +118,9 @@ func walkRoot(ctx context.Context, req ScanRequest, report *RecentReport, collec
 
 		info, infoErr := d.Info()
 		if infoErr != nil {
+			if path == root {
+				return infoErr
+			}
 			appendDeepError(report, display, infoErr)
 			if d.IsDir() {
 				return fs.SkipDir

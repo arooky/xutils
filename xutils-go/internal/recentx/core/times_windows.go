@@ -18,8 +18,22 @@ func fileTimes(info fs.FileInfo) (mtime, atime, ctime time.Time) {
 	if !ok {
 		return
 	}
-	mtime = time.Unix(0, d.LastWriteTime.Nanoseconds()).UTC()
-	atime = time.Unix(0, d.LastAccessTime.Nanoseconds()).UTC()
-	ctime = time.Unix(0, d.CreationTime.Nanoseconds()).UTC()
+	mtime = filetimeToTime(d.LastWriteTime)
+	atime = filetimeToTime(d.LastAccessTime)
+	ctime = filetimeToTime(d.CreationTime)
 	return
+}
+
+// filetimeToTime 把 FILETIME（自 1601-01-01 UTC 起的 100ns）转成 UTC。
+// 按秒和余数拆开，避免把整段间隔乘进 int64 纳秒后回绕。
+func filetimeToTime(ft syscall.Filetime) time.Time {
+	const ticksPerSec = uint64(10_000_000)
+	const unixEpochTicks = uint64(116444736000000000)
+	ticks := uint64(ft.HighDateTime)<<32 | uint64(ft.LowDateTime)
+	if ticks >= unixEpochTicks {
+		delta := ticks - unixEpochTicks
+		return time.Unix(int64(delta/ticksPerSec), int64((delta%ticksPerSec)*100)).UTC()
+	}
+	delta := unixEpochTicks - ticks
+	return time.Unix(-int64(delta/ticksPerSec), -int64((delta%ticksPerSec)*100)).UTC()
 }

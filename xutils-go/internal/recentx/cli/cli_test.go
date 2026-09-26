@@ -39,7 +39,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "recentx 0.4.0" {
+	if exit != 0 || strings.TrimSpace(out) != "recentx 0.4.1" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -209,7 +209,7 @@ func TestJSONMaxDepthAndExclude(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.4.0" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
+	if env.Version != "0.4.1" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
 		t.Fatalf("max_depth：%+v", env)
 	}
 	if env.Result.Exclude != nil {
@@ -415,6 +415,88 @@ func TestTimeFlag(t *testing.T) {
 	parts := strings.SplitN(line, "\t", 2)
 	if len(parts) != 2 || parts[0] != env.Result.Files[0].CtimeStamp {
 		t.Fatalf("人类轨第一列应为 ctime：%q json=%q", line, env.Result.Files[0].CtimeStamp)
+	}
+}
+
+func TestWithinOverflowAndEmptyAndDash(t *testing.T) {
+	out, _, exit := runCLI("--json", "--within", "9999999999d", ".")
+	if exit != core.ExitInvalidInput {
+		t.Fatalf("溢出 within exit=%d out=%s", exit, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.OK || env.Error == nil || env.Error.Code != core.CodeInvalidWithin {
+		t.Fatalf("溢出应 invalid_within：%+v", env)
+	}
+
+	root := t.TempDir()
+	p := filepath.Join(root, "old.txt")
+	if err := os.WriteFile(p, []byte("o"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-3 * time.Hour).UTC().Truncate(time.Second)
+	if err := os.Chtimes(p, old, old); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(info.ModTime()) < time.Hour {
+		t.Skip("无法把 mtime 设到一小时前，不把当前时间当成空结果")
+	}
+	out, errb, exit := runCLI("--json", "--within", "1s", root)
+	if exit != 0 {
+		t.Fatalf("无命中应退出 0，exit=%d err=%s out=%s", exit, errb, out)
+	}
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if !env.OK || env.Result == nil || env.Result.Count != 0 || len(env.Result.Files) != 0 {
+		t.Fatalf("无命中 JSON：%+v", env.Result)
+	}
+	out, errb, exit = runCLI("--json", "--group", "--within", "1s", root)
+	if exit != 0 {
+		t.Fatalf("分组无命中 exit=%d err=%s", exit, errb)
+	}
+	if !strings.Contains(out, `"groups": []`) || strings.Contains(out, `"groups": null`) {
+		t.Fatalf("分组无命中 groups 应为 []：%s", out)
+	}
+	human, errb, exit := runCLI("--within", "1s", root)
+	if exit != 0 || strings.TrimSpace(human) != "" {
+		t.Fatalf("无命中人类轨应为空，exit=%d err=%s out=%q", exit, errb, human)
+	}
+}
+
+func TestDashIsLiteralPath(t *testing.T) {
+	dashRoot := t.TempDir()
+	dashDir := filepath.Join(dashRoot, "-")
+	if err := os.Mkdir(dashDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	inside := filepath.Join(dashDir, "inside.txt")
+	if err := os.WriteFile(inside, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dashRoot)
+	out, errb, exit := runCLI("--json", "-")
+	if exit != 0 {
+		t.Fatalf("目录名为 - 时应按路径扫描，exit=%d err=%s out=%s", exit, errb, out)
+	}
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil || env.Result.Count != 1 || filepath.Base(env.Result.Files[0].Path) != "inside.txt" {
+		t.Fatalf("- 应扫到 inside.txt：%+v", env.Result)
+	}
+
+	t.Chdir(t.TempDir())
+	out, _, exit = runCLI("--json", "-")
+	if exit != core.ExitNotFound {
+		t.Fatalf("不存在的 - 应是路径不存在，exit=%d out=%s", exit, out)
 	}
 }
 
