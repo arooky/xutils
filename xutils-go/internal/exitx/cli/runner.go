@@ -34,6 +34,9 @@ func (RealRunner) Run(path string, args []string, stdin io.Reader, stdout, stder
 	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
+		// 只交还 Go 的 ExitCode()。Unix 上进程被信号终止时该值为 -1，
+		// 且此处不再保留 WaitStatus.Signaled()。契约只定义正常结束，
+		// 因此不把 -1 改写成 Windows 位模式，也不合成 128+signal（§2.1.4）。
 		return ee.ExitCode(), nil
 	}
 	return 0, err

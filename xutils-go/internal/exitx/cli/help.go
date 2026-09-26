@@ -23,7 +23,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨解释 NTSTATUS 访问违例
   exitx --json 0xC0000005
-  #   {"tool":"exitx","version":"0.4.0","command":"exitx","ok":true,...}
+  #   {"tool":"exitx","version":"0.4.1","command":"exitx","ok":true,...}
 
   # 只看 POSIX/shell 域（码 1 缺省会同时命中 Win32）
   exitx --domain posix 1
@@ -43,7 +43,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨 run
   exitx --json run -- cmd /c exit 1
-  #   {"tool":"exitx","version":"0.4.0","command":"run","ok":true,...}
+  #   {"tool":"exitx","version":"0.4.1","command":"run","ok":true,...}
 
 退出码：
   0 成功解释（含未收录的常见码、含 --domain 滤空、含 run 子进程非 0；与被解释的码是否为 0 无关）

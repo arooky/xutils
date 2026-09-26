@@ -1,8 +1,8 @@
 # exitx — 退出码解释器
 
-> 状态：v0.4 本版定稿 · 技术栈：Go · 版本目标：0.4.0 · 日期：2026-09-19
+> 状态：v0.4.1 稳定化补丁 · 技术栈：Go · 版本目标：0.4.1 · 日期：2026-10-05
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.3 已发布（`last` 读 `LASTEXITCODE`）。v0.4 只做动词 **`exitx run -- <argv>`**：不经 shell spawn 该命令，取其退出码，再用现有解释表输出（与对显式数字调用同一数据模型；JSON `command=run`，含 `argv` 与 `code`）。exitx 自身退出码仍按解释规则：解释成功恒 **0**，子进程码只出现在 `result`（不透传；对齐 runx「真实码在 result」）。缺 `--` 或 argv 空 → **2**。找不到可执行文件 → **4**。可与 `--domain` 组合。不做 sqlite 域、HRESULT 百科、errno 全家桶。不要做成 runx（不计耗时、不计字节、不 `--out`/`--tee`）或 retryx。子进程是 I/O。不改 runx。
+> 分期依据：v0.3 已发布（`last` 读 `LASTEXITCODE`）。v0.4 只做动词 **`exitx run -- <argv>`**：不经 shell spawn 该命令，取其退出码，再用现有解释表输出（与对显式数字调用同一数据模型；JSON `command=run`，含 `argv` 与 `code`）。exitx 自身退出码仍按解释规则：解释成功恒 **0**，子进程码只出现在 `result`（不透传；对齐 runx「真实码在 result」）。缺 `--` 或 argv 空 → **2**。找不到可执行文件 → **4**。可与 `--domain` 组合。不做 sqlite 域、HRESULT 百科、errno 全家桶。不要做成 runx（不计耗时、不计字节、不 `--out`/`--tee`）或 retryx。子进程是 I/O。不改 runx。v0.4.1 不新增 flag、不升 minor：把已进 master 的状态码边界、`last` 与 `run` 回归收成补丁。Unix 信号终止仍未定义，不合成 128+signal。
 > exitx 是 Go 项目（`xutils-go/`）的第七个工具，与 waitx / retryx / sizex / portcheck / dnsx / emptyx 同线。落地路径：`cmd/exitx` + `internal/exitx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `exitx-v*` 已覆盖。
 
 ## 1. 一句话定位
@@ -75,7 +75,8 @@ JSON `command` 字段：
 | v0.1（已发布） | 解释一个码；十进制/`0x` 十六进制；有符号/无符号换算；POSIX/shell + 一小撮 Win32/NTSTATUS；JSON 机器轨；同时列出所有命中域 | 最小可用集；已实现、合入 master 并以 `exitx-v0.1.0` 打标签发布 |
 | v0.2（已发布） | `--domain posix\|win32\|ntstatus\|errno`：可重复；缺省仍列出全部命中 | 已实现、合入 master 并以 `exitx-v0.2.0` 打标签发布。未知 domain → 退出码 3。不扩常见表、不收录 errno 条目 |
 | v0.3（已发布） | 动词 `exitx last`：只读环境变量 `LASTEXITCODE`（十进制整数）；解释规则 / `--domain` / 人类轨 / JSON `result` 与显式数字调用相同（`command=last`） | 已实现、合入 master 并以 `exitx-v0.3.0` 打标签发布。未设置或非整数 → 退出码 3、`error.code=no_last` |
-| **v0.4（本版）** | 动词 `exitx run -- <argv>`：不经 shell spawn，取其退出码再走现有解释表（`command=run`，`result` 含 `argv` 与 `code`）；解释成功恒 0 | 本文档定稿范围。缺 `--` / argv 空 → 2。LookPath 失败 → 4、`command_not_found`。可与 `--domain` 组合。不做 sqlite / HRESULT / errno 全家桶 |
+| v0.4（已发布） | 动词 `exitx run -- <argv>`：不经 shell spawn，取其退出码再走现有解释表（`command=run`，`result` 含 `argv` 与 `code`）；解释成功恒 0 | 已实现、合入 master 并以 `exitx-v0.4.0` 打标签发布（本补丁不覆盖）。缺 `--` / argv 空 → 2。LookPath 失败 → 4、`command_not_found`。可与 `--domain` 组合。不做 sqlite / HRESULT / errno 全家桶 |
+| **v0.4.1（本版补丁）** | 无新 flag。锁定十进制与 `0x` 极值、未知码、`LASTEXITCODE` 与 `run --` 的既有行为 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `exitx-v0.4.0`。Unix 信号终止仍未定义，不合成 128+signal |
 | v0.5+（扩展，仅记录不实现） | sqlite 域、HRESULT 百科、errno 全家桶 | 见 §6 |
 
 v0.2 兼容说明：不传 `--domain` 时，解析规则、稳定域序、人类轨值块+按域列出、`-q` 每行一个 name、JSON `result` 字段集合与 v0.1 相同。`--domain` 只过滤 `matches`，不改查表本身。
@@ -83,6 +84,8 @@ v0.2 兼容说明：不传 `--domain` 时，解析规则、稳定域序、人类
 v0.3 兼容说明：不传 `last` 时，`<code>` 解析、`--domain`、人类轨与 JSON `result` 与 v0.2 相同（envelope `version` 升为 `0.3.0`，不新增 result 字段）。v0.2 把单独的字面量 `last` 当无法解析的码（退出 3、`invalid_input`）。v0.3 将其保留为动词。
 
 v0.4 兼容说明：不传 `run` 时，`<code>` / `last` / `--domain`、人类轨与 JSON `result` 与 v0.3 相同（envelope `version` 升为 `0.4.0`；平坦/`last` 成功时仍无 `argv`/`code`）。v0.3 把单独的字面量 `run` 当无法解析的码（退出 3、`invalid_input`）。本版将其保留为动词。
+
+v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag。解释规则、退出码、`last` / `run` 语义与 v0.4.0 相同。envelope `version` 与 `-V` 为 `0.4.1`。Unix 信号终止仍未定义（§2.1.4），不把 -1 规定成状态码，不合成 128+signal。
 
 后续扩展**不得**把 exitx 做成 runx / retryx 或 winerror.h 百科。
 
@@ -98,7 +101,7 @@ v0.4 兼容说明：不传 `run` 时，`<code>` / `last` / `--domain`、人类�
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `--domain <token>` | 只列出指定域（§2.1.1）；可与 `last` / `run` 组合 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `exitx 0.4.0` |
+| `-V, --version` | 版本，输出 `exitx 0.4.1` |
 
 **不提供 `--dry-run`**：查表本身不改系统状态；`run` 的副作用由被跑命令负责（对齐 retryx / waitx）。`--dry-run` 无意义、不实现。
 
@@ -169,6 +172,7 @@ exitx run -- sh -c "exit 1"
 - LookPath 失败 → `error.code="command_not_found"`，退出码 **4**，`command` 为 `"run"`。`result` 为 `null`。
 - LookPath 成功但进程未能启动 → `error.code="spawn_failed"`，退出码 **1**，`command` 为 `"run"`。`result` 为 `null`。
 - 子进程正常结束（含退出码非 0）后：把该退出码按 **int → uint32 位模式**（负 Windows 码按补码，与显式有符号十进制相同）交给现有 `Lookup`。exitx **自身退出码恒为 0**。子进程码只出现在 `result.code`，**不透传**（若与「检查类」冲突：契约写死解释成功恒 0）。
+- `result.code` 是 Go `ExitCode()` 的原值，`result.input` 是它的十进制原文（`strconv.Itoa`）。64 位 Windows 上这个 int 是 `GetExitCodeProcess` 所得 uint32 的零扩展（`0xC0000005` → `3221225477`），不是先压成 int32 的 `-1073741819`。`value.unsigned` 与 `value.signed` 仍是低 32 位的两种视图，位模式必须一致。Unix 退出码只有 8 位，不能用子进程表达 32 位 NTSTATUS。
 - JSON：`command` 为 `"run"`。`result` 与 `exitx <该十进制字面量>` 同一数据模型，并增加：
   - `argv`：`--` 后原始 token（未 LookPath 解析前的用户写法）
   - `code`：子进程退出码（Go `ExitCode()`，含 0；非 omitempty）
@@ -179,6 +183,25 @@ exitx run -- sh -c "exit 1"
 - 子进程是 I/O：命令级测试必须真实 spawn（或注入 `Runner` 测 LookPath 失败）；不得把 spawn 当成纯函数。`ExplainRun`（argv + 已取得的码 → report）是纯函数并单测。
 
 `run` 可与 `--json` / `-q` / `-v` / `--domain` 组合：`exitx --json run -- cmd /c exit 1`、`exitx --domain posix run -- cmd /c exit 1`。
+
+### 2.1.4 决策点：Unix 信号终止（本版不定义）
+
+§2.1.3 只覆盖子进程**正常结束**（含退出码非 0）。被信号杀死不是正常结束。本版**不**为它增加退出码、`error.code` 或 flag。
+
+证据（Go 1.27 标准库，不是本工具的新语义）：
+
+- `os.ProcessState.ExitCode` 的文档：进程尚未退出**或被信号终止**时返回 **-1**。
+- Linux `syscall.WaitStatus.ExitStatus`：`!Exited()` 时返回 -1；信号号在 `Signal()`，不在退出码里。
+- Windows `WaitStatus.Signaled` **恒为 false**。`ExitStatus` 是 `int(uint32 退出码)`。`TerminateProcess` 只产生退出码，不是 Unix 信号。
+
+`RealRunner` 在 `*exec.ExitError` 时只把 `ExitCode()` 交回，**丢弃** `Signaled()`。因此若在 Unix 上把这个 -1 交给 `ExplainRun`，`uint32(-1)` 的位模式会是 `0xFFFFFFFF`，看起来像有符号十进制 `-1`。这是实现偶合，**不是**本版承诺的解释。
+
+本轮决策：
+
+- **不**把 -1 规定成 Windows 状态码并解释成功。
+- **不**自动改成 bash 的 128+signal。Windows 没有这条语义，而且它会和真正的 32 位状态码缠在一起。
+- 正常结束的 `ExitCode()` 仍走现有查表。信号终止的结果**未定义，不得依赖**。
+- 非 Unix 环境的对应测试必须 Skip，不能把「没跑」写成已验证。后续若要定义，须在 `RealRunner` 保留 `WaitStatus.Signaled()` 并单独立项。
 
 ### 2.2 解析与匹配规则
 
@@ -306,7 +329,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "exitx",
   "ok": true,
   "result": {
@@ -335,7 +358,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "run",
   "ok": true,
   "result": {
@@ -369,7 +392,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "exitx",
   "ok": false,
   "result": null,
@@ -504,6 +527,8 @@ Windows NTSTATUS:
 
 不改 sizex / emptyx / dnsx / waitx / retryx / portcheck / recentx / urlx / runx 行为与 golden。本版只改 exitx 段与 README 的 exitx 行。
 
+v0.4.1 只把 exitx 的版本串从 `0.4.0` 改为 `0.4.1`（`core.Version`、帮助示例、当前版本测试、`-V`、README exitx 行、smoke 里 exitx 的 `-V` 与 `--json` 版本期望）。不改其他工具的 smoke 用例，不改 `go.mod`。不新增 flag。Unix 信号终止仍未定义，不合成 128+signal。
+
 ## 8. 发布配置（Go 线）
 
 C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（`exitx-v*` 已接入，本版不改 workflow）。
@@ -519,8 +544,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/exitx     ./cmd/exitx
 | `win-x64` | `exitx.exe` |
 | `linux-x64` / `osx-arm64` | `exitx` |
 
-- 版本 `0.4.0`，独立附注标签 `exitx-v0.4.0`。**不覆盖** `exitx-v0.3.0`。
-- `-V/--version` 输出 `exitx 0.4.0`。
+- 版本 `0.4.1`，独立附注标签 `exitx-v0.4.1`。**不覆盖** `exitx-v0.4.0`。
+- `-V/--version` 输出 `exitx 0.4.1`。
 - 项目位置：`xutils-go/cmd/exitx/` + `xutils-go/internal/exitx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试（含 `LASTEXITCODE=1`、未设置、`run -- cmd /c exit 1`）；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -533,8 +558,9 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/exitx     ./cmd/exitx
 - `ExplainRun`：`code=1` 与 `exitx 1` 的 `value`/`matches` 同位；`argv`/`code` 写入 report；`command=run`；exitx 退出码 0。负 Windows 码 `uint32(int)` 补码与显式有符号十进制同位。
 - 命令级：进程内 `cli.Run`；`t.Setenv("LASTEXITCODE", "1")` 与 `Unsetenv`；人类轨与 `--json` 双覆盖；`command=last`。`--domain posix last` 滤掉 Win32。
 - `run` 命令级（I/O）：Windows `cmd /c exit 1`、POSIX `sh -c "exit 1"`；自身退出码 **0**；JSON `command=run`、`code=1`、`argv` 为原始 token；`--domain posix` 滤掉 Win32。缺 `--` / 空 argv → 2。注入 `Runner` 测 LookPath 失败 → 4。
+- 边界回归：十进制与 `0x`、MinInt32 / MaxInt32 / MaxUint32、超界、非法字符与空输入；uint32 位模式与 int32 视图一致；未收录的合法码仍退出 0（`-q` 为 `unknown`）。`last` 只读 `LASTEXITCODE`，缺失或非法为 `no_last`，不读父 shell 内部状态。`run` 用合成程序验证 `--`、LookPath / 启动失败、参数原样传递、双流进 stderr、非零子进程码不透传。Unix 信号终止见 §2.1.4，本版不定义。
 - `--help` 七条示例均有对应测试（含 `LASTEXITCODE=1`、未设置、`run -- cmd /c exit 1`）。
 - 跨平台显式用例：`0x`/`0X`、有符号十进制、`0127` 不当八进制、UTF-8 非法字面量。
 - 查表仍是纯函数；不把 `--domain` 过滤写成 I/O。环境读取与子进程不要当成纯函数。
 
-本版只交付 §2.0「v0.4」行：动词 `exitx run --`。sqlite 域、HRESULT 百科、errno 全家桶不得以「顺便」名义进入本版。
+v0.4 只交付动词 `exitx run --`。v0.4.1 不新增 flag、不升 minor，只把已合入的状态码边界、`last` 与 `run` 回归收成补丁。Unix 信号终止见 §2.1.4，仍不定义，不合成 128+signal。sqlite 域、HRESULT 百科、errno 全家桶不得以「顺便」名义进入本版。
