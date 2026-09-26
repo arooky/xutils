@@ -730,6 +730,10 @@ if ($needPathx) {
 if ($needWhichx) {
     Write-Section 'whichx'
 
+    Invoke-Case -Name '--version 输出' -Exe $Whichx -Expect 0 `
+        -CliArgs @('--version') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'whichx 0.6.1' }
+
     Invoke-Case -Name 'resolve pwsh 命中' -Exe $Whichx -Expect 0 `
         -CliArgs @('resolve', 'pwsh') `
         -Validate { param($r) $r.StdOut -match 'Selected:' -and $r.StdOut -match 'pwsh' }

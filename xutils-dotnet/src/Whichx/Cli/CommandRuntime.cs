@@ -115,7 +115,7 @@ internal static class CommandRuntime
         try
         {
             ResolveResult result = CommandResolver.Resolve(
-                name, env.ResolvedPathEntries, env.PathExtensions, env.IsWindows, env.Probe);
+                name, env.ResolvedPathEntries, env.PathExtensions, env.IsWindows, env.Probe, env.Cwd);
             // 仅在 JSON 轨或非 quiet 人类轨时执行 enrichment；-q 非 JSON 只输出路径，
             // enrichment 结果被丢弃（避免 --hash 等场景的无谓全文件读取）
             object payload = (ctx.Json || !ctx.Quiet) ? Enrich(result, env, flags) : result;
@@ -176,7 +176,7 @@ internal static class CommandRuntime
             try
             {
                 ResolveResult result = CommandResolver.Resolve(
-                    line, env.ResolvedPathEntries, env.PathExtensions, env.IsWindows, env.Probe);
+                    line, env.ResolvedPathEntries, env.PathExtensions, env.IsWindows, env.Probe, env.Cwd);
                 if (result.Selected is null)
                 {
                     // 机器轨：未命中行仍输出 result 对象（与单命令 envelope 决策同构）；人类轨：错误写 stderr

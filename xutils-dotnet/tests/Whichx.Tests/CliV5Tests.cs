@@ -72,6 +72,8 @@ public class CliV5Tests
         // 注：文件存在但不可读；Stat 应返回 null，JSON 中 size_bytes 为 null
         Assert.Contains("\"size_bytes\":null", r.StdOut);
         Assert.Contains("\"modified_utc\":null", r.StdOut);
+        CliResult human = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--stat", "--no-color");
+        Assert.Contains("stat: (inaccessible)", human.StdOut);
     }
 
     /// <summary>--stat 示例即契约：resolve --help 含 --stat 示例行。</summary>
@@ -135,6 +137,8 @@ public class CliV5Tests
         }
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--hash", "--json");
         Assert.Contains("\"content_hash\":null", r.StdOut);
+        CliResult human = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--hash", "--no-color");
+        Assert.Contains("hash: (inaccessible)", human.StdOut);
     }
 
     /// <summary>--hash 示例即契约：resolve --help 含 --hash 示例行。</summary>
@@ -164,26 +168,23 @@ public class CliV5Tests
     }
 
     /// <summary>--relative Windows 跨盘符：无公共根时 relative 为 null（设计文档 §2.7.3）。</summary>
-    [WindowsOnlyFact]
+    [WindowsCrossVolumeFact]
     public void Resolve_Relative_CrossDrive_Null()
     {
         using var temp = new TempPath();
         string d1 = temp.Dir("bin");
         TempPath.Exe(d1, ExeName("tool"));
-        // temp 目录在系统盘（通常 C:），尝试将 cwd 设到另一个盘符
+        // 与 WindowsCrossVolumeFact 同一判据：临时目录盘之外的 C: 或 D:
         string tempRoot = Path.GetPathRoot(Path.GetFullPath(d1))!;
         char tempDrive = char.ToUpperInvariant(tempRoot[0]);
         char otherDrive = tempDrive == 'C' ? 'D' : 'C';
         string otherRoot = $@"{otherDrive}:\";
-        if (!Directory.Exists(otherRoot)) return; // 无可用跨盘环境，静默跳过
-        try
-        {
-            // cwd 切换在 CliRunner 全局锁内完成，避免进程级状态泄漏（Fix 5）
-            CliResult r = RunInCwd(otherRoot, null, JoinPath(d1), TestPathExt, "resolve", "tool", "--relative", "--json");
-            Assert.Equal(ExitCodes.Ok, r.Exit);
-            Assert.Contains("\"relative\":null", r.StdOut);
-        }
-        catch (IOException) { /* 无法设置 cwd 到目标盘，跳过 */ }
+        // cwd 切换在 CliRunner 全局锁内完成，避免进程级状态泄漏（Fix 5）
+        CliResult r = RunInCwd(otherRoot, null, JoinPath(d1), TestPathExt, "resolve", "tool", "--relative", "--json");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("\"relative\":null", r.StdOut);
+        CliResult human = RunInCwd(otherRoot, null, JoinPath(d1), TestPathExt, "resolve", "tool", "--relative", "--no-color");
+        Assert.DoesNotContain("relative:", human.StdOut);
     }
 
     /// <summary>--relative PATH 含相对目录项：候选路径为相对路径时 relative 字段正确输出，不误判为跨根（Fix 1 回归）。</summary>
@@ -198,9 +199,11 @@ public class CliV5Tests
         // 等值命中 → 误判跨根 → relative 误为 null；新实现用 Path.IsPathRooted 判据，相对路径非 rooted → 正确输出。
         CliResult r = RunInCwd(temp.Root, null, "bin", TestPathExt, "resolve", "tool", "--relative", "--json");
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        // 相对路径候选非 rooted，应正确输出相对路径而非 null（J 转义反斜杠以匹配 JSON 文本）
-        string expected = J(Path.Combine("bin", ExeName("tool")));
-        Assert.Contains($"\"relative\":\"{expected}\"", r.StdOut);
+        string absolute = Path.Combine(temp.Root, "bin", ExeName("tool"));
+        string relative = Path.Combine("bin", ExeName("tool"));
+        Assert.Contains($"\"selected\":\"{J(absolute)}\"", r.StdOut);
+        Assert.Contains($"\"relative\":\"{J(relative)}\"", r.StdOut);
+        Assert.DoesNotContain($"\"selected\":\"{J(relative)}\"", r.StdOut);
     }
 
     /// <summary>无 --relative 时 JSON 不含 relative 字段（v0.1-v0.4 golden 字节级兼容）。</summary>

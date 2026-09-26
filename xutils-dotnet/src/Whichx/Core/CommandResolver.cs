@@ -124,20 +124,22 @@ internal static class CommandResolver
     /// 对命令名执行与操作系统一致的 PATH 搜索（设计文档 §2.2 / §5）：
     /// 候选次序 = PATH 目录序优先，同目录内 Windows 按 PATHEXT 声明序；
     /// 无效/不存在目录静默跳过（但保留 PATH 序号）；重复目录导致的重复命中原样保留。
-    /// 输出为“目录 + 文件名”词法拼接，不解析符号链接、不还原真实大小写。
+    /// 输出为“目录 + 文件名”词法拼接的绝对路径。相对目录项用调用方传入的 cwd 词法绝对化，
+    /// 不读当前环境、不解析符号链接、不还原真实大小写。已是绝对路径的目录项保持原词法。
     /// </summary>
     internal static ResolveResult Resolve(
         string name,
         IReadOnlyList<string> pathEntries,
         IReadOnlyList<string> pathExtensions,
         bool isWindows,
-        IExecutableProbe probe)
+        IExecutableProbe probe,
+        string cwd)
     {
         ValidateCommandName(name, isWindows);
         List<ResolveCandidate> candidates = [];
         for (int i = 0; i < pathEntries.Count; i++)
         {
-            string directory = pathEntries[i];
+            string directory = AbsolutizeDirectory(cwd, pathEntries[i], isWindows);
             if (!probe.DirectoryExists(directory))
             {
                 continue;
@@ -191,13 +193,134 @@ internal static class CommandResolver
         }
     }
 
-    /// <summary>词法拼接目录与文件名：目录已带尾分隔符时不重复追加；不做风格转换（设计文档 §5）。</summary>
+    /// <summary>
+    /// 相对目录项词法绝对化（设计文档 §2.2）。只折叠 <c>.</c> / <c>..</c>，
+    /// 不访问文件系统，因此不解析符号链接、不还原真实大小写。
+    /// 已是绝对路径的条目原样返回（含分隔符风格）。
+    /// </summary>
+    internal static string AbsolutizeDirectory(string cwd, string directory, bool isWindows)
+    {
+        if (!PathDiagnostics.IsRelativeEntry(directory, isWindows) || string.IsNullOrEmpty(cwd))
+        {
+            return directory;
+        }
+        return LexicalAbsolute(cwd, directory, isWindows);
+    }
+
+    /// <summary>把相对路径接到 cwd 上。cwd 与 relative 都由调用方传入，本方法不读环境。</summary>
+    internal static string LexicalAbsolute(string cwd, string relative, bool isWindows)
+    {
+        (string prefix, List<string> parts) = SplitBase(cwd, isWindows);
+        string body = relative;
+        if (isWindows && body.Length >= 2 && char.IsAsciiLetter(body[0]) && body[1] == ':')
+        {
+            // 盘符相对（C:foo）：同盘沿用 cwd，异盘没有另一盘的 cwd，落到该盘根
+            bool sameDrive = prefix.Length >= 2 && prefix[1] == ':'
+                && char.ToUpperInvariant(prefix[0]) == char.ToUpperInvariant(body[0]);
+            if (!sameDrive)
+            {
+                prefix = body[..2];
+                parts.Clear();
+            }
+            body = body[2..];
+        }
+        else if (body.Length > 0 && (body[0] == '/' || (isWindows && body[0] == '\\')))
+        {
+            parts.Clear();
+            body = isWindows ? body.TrimStart('\\', '/') : body.TrimStart('/');
+        }
+
+        foreach (string segment in body.Split(Separators(isWindows)))
+        {
+            if (segment.Length == 0 || segment == ".")
+            {
+                continue;
+            }
+            if (segment == "..")
+            {
+                if (parts.Count > 0)
+                {
+                    parts.RemoveAt(parts.Count - 1);
+                }
+                continue;
+            }
+            parts.Add(segment);
+        }
+        return JoinBase(prefix, parts, isWindows);
+    }
+
+    private static (string Prefix, List<string> Parts) SplitBase(string cwd, bool isWindows)
+    {
+        var parts = new List<string>();
+        if (isWindows && cwd.Length >= 2 && char.IsAsciiLetter(cwd[0]) && cwd[1] == ':')
+        {
+            AddSegments(parts, cwd[2..], isWindows: true);
+            return (cwd[..2], parts);
+        }
+        if (isWindows && cwd.Length >= 2 && cwd[0] is '\\' or '/' && cwd[1] is '\\' or '/')
+        {
+            string[] segs = cwd.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries);
+            if (segs.Length >= 2)
+            {
+                for (int i = 2; i < segs.Length; i++)
+                {
+                    parts.Add(segs[i]);
+                }
+                return (@"\\" + segs[0] + @"\" + segs[1], parts);
+            }
+        }
+        if (!isWindows)
+        {
+            AddSegments(parts, cwd.TrimStart('/'), isWindows: false);
+            return ("/", parts);
+        }
+        AddSegments(parts, cwd, isWindows: true);
+        return ("", parts);
+    }
+
+    /// <summary>Windows 认 <c>\</c> 与 <c>/</c>；Unix 只认 <c>/</c>，反斜杠是文件名字符。</summary>
+    private static char[] Separators(bool isWindows) => isWindows ? ['\\', '/'] : ['/'];
+
+    private static void AddSegments(List<string> parts, string path, bool isWindows)
+    {
+        foreach (string segment in path.Split(Separators(isWindows), StringSplitOptions.RemoveEmptyEntries))
+        {
+            parts.Add(segment);
+        }
+    }
+
+    private static string JoinBase(string prefix, List<string> parts, bool isWindows)
+    {
+        char sep = isWindows ? '\\' : '/';
+        if (prefix == "/")
+        {
+            return parts.Count == 0 ? "/" : "/" + string.Join('/', parts);
+        }
+        if (prefix.Length == 2 && prefix[1] == ':')
+        {
+            return parts.Count == 0 ? prefix + "\\" : prefix + "\\" + string.Join('\\', parts);
+        }
+        if (prefix.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            return parts.Count == 0 ? prefix : prefix + "\\" + string.Join('\\', parts);
+        }
+        if (prefix.Length == 0)
+        {
+            return string.Join(sep, parts);
+        }
+        return parts.Count == 0 ? prefix : prefix.TrimEnd(sep) + sep + string.Join(sep, parts);
+    }
+
+    /// <summary>
+    /// 词法拼接目录与文件名：目录已带本平台尾分隔符时不重复追加；不做风格转换（设计文档 §5）。
+    /// Unix 只把 <c>/</c> 当尾分隔符，尾反斜杠属于目录名。
+    /// </summary>
     internal static string JoinLexical(string directory, string fileName, bool isWindows)
     {
         char separator = isWindows ? '\\' : '/';
-        return directory.Length > 0 && (directory[^1] == '\\' || directory[^1] == '/')
-            ? directory + fileName
-            : directory + separator + fileName;
+        bool trailing = directory.Length > 0
+            && (directory[^1] == '/' || (isWindows && directory[^1] == '\\'));
+        return trailing ? directory + fileName : directory + separator + fileName;
     }
 
     private static void AddIfNotEmpty(List<string> entries, StringBuilder current)

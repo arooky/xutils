@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.6 已发布 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.6.0 · 修订：2026-09-15
+> 状态：v0.6.1 稳定化补丁 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.6.1 · 修订：2026-09-26
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
 
@@ -29,7 +29,8 @@ whichx <subcommand> [args] [flags]
 | v0.3 | `resolve --all`（`-a`）· `path` 人类轨按严重性分组 | 呈现层优化：对齐 GNU `which -a` 用户预期与问题聚焦的诊断报告；其余候选（--compare / --hash / --register-apps / -r 递归等）经研究推迟或否决，不在本版范围 |
 | v0.4 | `completion` · `man` · Docs 三件套补全 · 命令面守护测试 · 测试结构重整 | 补齐 conventions §14.1 合规缺口（Docs/ 三件套）；为后续版本建立新增命令的完整轨道（六项联动修改面全走通） |
 | **v0.5（已发布）** | `resolve --stat`（候选文件元数据）· `resolve --hash`（SHA-256/64 内容指纹）· `resolve --relative`（相对 cwd 路径）· 全局 `-0/--zero`（NUL 结尾输出）· CliValidation 互斥校验 · Docs 三件套同步 · ToolVersion 0.5.0 | enrichment 三件套 + NUL 输出；零新增 NuGet 依赖；已实现、合入 master 并以 `whichx-v0.5.0` 打标签发布 |
-| **v0.6（已发布）** | `resolve --why`（选中原因 + 结构化遮蔽分类 + 查找范围声明）· Docs 三件套同步 · ToolVersion 0.6.0 | 解释轴 opt-in；零 I/O、零新增 NuGet、零新退出码；默认输出与无 `--why` 的 JSON 字节级兼容 v0.5（版本号除外）；已实现、合入 master 并以 `whichx-v0.6.0` 打标签发布 |
+| **v0.6（已发布）** | `resolve --why`（选中原因 + 结构化遮蔽分类 + 查找范围声明）· Docs 三件套同步 · ToolVersion 0.6.0 | 解释轴 opt-in；零 I/O、零新增 NuGet、零新退出码；绝对 PATH 项的默认输出与无 `--why` 的 JSON 仍与 v0.5 一致（版本号除外）。已实现、合入 master 并以 `whichx-v0.6.0` 打标签发布 |
+| **v0.6.1（本版）** | 无新 flag。相对 PATH 命中改为已捕获 cwd 下的词法绝对路径；Unix 反斜杠按文件名保留；环境变量观察与恢复在同一把锁内。ToolVersion 0.6.1 | 稳定化补丁；不扩命令面、不新增退出码。不覆盖 `whichx-v0.6.0` |
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -77,6 +78,8 @@ PATH precedence:
 - Selected 恒等于 Candidates 首项；候选次序 = PATH 目录序优先，同目录内 Windows 按 PATHEXT 声明序（§5），与 CreateProcess / shell 的实际选择一致
 - PATH precedence 段由 candidates 的 `directory` / `path_index` 去重派生（人类轨与机器轨同一数据模型，conventions §3.1）；序号为 1-based
 - 输出为"目录 + 文件名"词法拼接的绝对路径；不解析符号链接、不还原真实大小写（那是 v0.2 `--trace` 与 pathx `resolve` 的领域）
+- 相对 PATH 目录项（`.`、`quoted bin`、盘符相对、根相对）在探测前用**已捕获的** `ToolEnvironment.Cwd` 做词法绝对化：只折叠 `.` / `..`，Core 不读当前环境、不访问文件系统来解析符号链接、不执行候选。已经是绝对路径的目录项保持原词法（含 `/` 与 `\`），不做风格转换。空 cwd 时无法绝对化，保留相对拼接。此前 `PATH=.` 命中 `.\probe.EXE` 是缺陷，不是兼容基线。Unix 上 `\` 是文件名字符，分段和尾分隔符只认 `/`；Windows 同时认 `\` 与 `/`，盘符相对与 UNC 不变
+- `path` 子命令仍显示 PATH 条目原文（包括 `.`）、保持原序、重复诊断与相对目录项提示；不把诊断行改写成绝对路径。`--relative` 仍是 `Path.GetRelativePath(cwd, 绝对候选路径)`，跨根为 null，人类轨省略该行
 - 重复 PATH 目录导致的重复命中原样保留（反映真实搜索次序），治理归 `path --duplicates`
 - 未命中 → `error.code="not_found"`，退出码 **1**（结果为否，与传统 which 语义一致；JSON 形态见 §4.1）
 - 命令名含路径分隔符（`/` 或 `\`）、盘符或平台非法文件名字符，或为空串 → `error.code="invalid_command_name"`，退出码 **3**（whichx 只做 PATH 搜索，不解析路径式调用如 `bin/dotnet`）
@@ -106,7 +109,7 @@ whichx path --duplicates --json
 
 规则：
 - 重复判定为**纯词法**规范化比较：剥离目录项两端双引号（Windows PATH 语义）、去尾部分隔符；Windows 额外忽略大小写与 `/`/`\` 差异；不解析符号链接、不展开环境变量；`duplicate_of` 指向首次出现项的序号
-- 空项（连续分隔符产生）跳过、不占序号；相对目录项（如 `.`）按当前工作目录解释后探测存在性，`-v` 时提示；含环境变量占位符的目录项按展开后的实际目录探测存在性（与 `resolve` 同款展开），显示与重复判定仍用原样原文
+- 空项（连续分隔符产生）跳过、不占序号；相对目录项（如 `.`）按当前工作目录解释后探测存在性，`-v` 时提示；含环境变量占位符的目录项按展开后的实际目录探测存在性（与 `resolve` 同款展开），显示与重复判定仍用原样原文。`path` 的 stdout 不把相对项改写成绝对路径
 - 存在性探测失败（如无权限）按不存在处理并在 `-v` 时 stderr 说明，不报退出码 5（v0.1 决策，见 §3）
 - PATH 未设置 → 空清单、计数为 0、退出码 **0**，stderr 警告
 
@@ -406,7 +409,7 @@ internal readonly record struct EnrichmentFlags(bool Trace, bool ProbeVersion, b
 
 ### 2.8 v0.6 扩展：`resolve --why`（选中原因 / 遮蔽分类 / 查找范围）
 
-> v0.6 新增 resolve 专属 opt-in 开关 `--why`。它是**解释轴**，不是文件 I/O enrichment：只从已有候选列表（`path` / `directory` / `path_index`）与平台规则派生结论，**不读候选文件、不执行候选、不枚举目录**。与 `--trace` / `--probe-version` / `--stat` / `--hash` / `--relative` / `--all` 正交，可任意组合。默认三段报告、无 `--why` 的 JSON、候选顺序、`-0` 与 enrichment 成本边界均与 v0.5 字节级一致（envelope `version` 升位除外）。零新增 NuGet 依赖、零新增退出码、零新增 error.code。
+> v0.6 新增 resolve 专属 opt-in 开关 `--why`。它是**解释轴**，不是文件 I/O enrichment：只从已有候选列表（`path` / `directory` / `path_index`）与平台规则派生结论，**不读候选文件、不执行候选、不枚举目录**。与 `--trace` / `--probe-version` / `--stat` / `--hash` / `--relative` / `--all` 正交，可任意组合。绝对 PATH 项的默认三段报告、无 `--why` 的 JSON、候选顺序、`-0` 与 enrichment 成本边界均与 v0.5 一致（envelope `version` 升位除外）。相对 PATH 项的 `selected` / `path` / `directory` 现为捕获 cwd 下的词法绝对路径，不再与旧的相对拼接输出字节级兼容。零新增 NuGet 依赖、零新增退出码、零新增 error.code。
 
 #### 2.8.1 定位与边界
 
@@ -508,10 +511,11 @@ ExtendedResolveResult 顶层：command / selected / candidates / **selection** /
 
 #### 2.8.7 v0.6 机器轨兼容性
 
-- 未传 `--why`：JSON 不出现 `shadow` / `selection` / `lookup`；与 v0.5 字节级一致（仅 envelope `version` `"0.5.0"` → `"0.6.0"`）
+- 未传 `--why`：JSON 不出现 `shadow` / `selection` / `lookup`。绝对 PATH 项与 v0.5 字节级一致（仅 envelope `version` `"0.5.0"` → `"0.6.0"`）。相对 PATH 项的命中路径改为词法绝对路径，旧相对输出不在兼容范围内
 - `--all` 不改变 JSON；`--why` 才改变
 - 既有 error.code 集合不变；`--why` 传入非 resolve → 解析层 exit 2
 - 候选顺序、`-0`、quiet 延迟 enrichment 均不变
+- v0.6.1：无新字段。envelope `version` 为 `"0.6.1"`
 
 ## 3. 退出码表
 
@@ -541,7 +545,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -561,7 +565,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -576,7 +580,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "resolve",
   "ok": false,
   "result": null,
@@ -736,5 +740,11 @@ v0.4 不改变任何既有 JSON schema、字段、退出码或 error.code 枚举
 ### v0.6 交付状态（已发布）
 
 - 本文档 §2.8（`resolve --why`：选中原因、结构化遮蔽分类、查找范围声明）为 v0.6 定稿规格；实现与测试已交付，合入 master 并以 `whichx-v0.6.0` 打标签发布。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.0`。
-- **机器轨兼容性红线**：未传 `--why` 时 JSON 不出现 `shadow` / `selection` / `lookup`，与 v0.5 字节级一致（仅 envelope `version` `"0.5.0"` → `"0.6.0"`）；单独 `--all` 人类轨与 v0.3/v0.5 逐字节一致。零 I/O、零新增退出码、零新增 error.code、零新增 NuGet 依赖。
+- **机器轨兼容性红线**：未传 `--why` 时 JSON 不出现 `shadow` / `selection` / `lookup`。绝对 PATH 项与 v0.5 字节级一致（仅 envelope `version` `"0.5.0"` → `"0.6.0"`）；单独 `--all` 在绝对 PATH 项上与 v0.3/v0.5 逐字节一致。相对 PATH 项命中改为捕获 cwd 下的词法绝对路径，`.\probe.EXE` 这类旧输出不再兼容。零 I/O、零新增退出码、零新增 error.code、零新增 NuGet 依赖。
 - **明确不做**：不查询注册表 App Paths；不做未命中 did-you-mean；不把 `--why` 写成调用者 shell 的完整解析；不新增 enrichment 轴。
+
+### v0.6.1 交付状态（本版）
+
+- 无新 flag、无新退出码、无新 error.code。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.1`。`-V/--version` 输出 `whichx 0.6.1`。
+- 相对 PATH 目录项的命中改为已捕获 cwd 下的词法绝对路径；Unix 上 `\` 按文件名保留；环境变量的进入值与恢复值在同一把锁内读取。绝对 PATH 项与 v0.6.0 的字段形状一致（envelope `version` `"0.6.0"` → `"0.6.1"`）。
+- 独立附注标签 `whichx-v0.6.1`。不覆盖 `whichx-v0.6.0`。

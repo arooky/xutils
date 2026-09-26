@@ -23,7 +23,7 @@ public class CliTests
     {
         CliResult r = Run(null, null, null, flag);
         Assert.Equal(0, r.Exit);
-        Assert.Equal("whichx 0.6.0\n", r.StdOut);
+        Assert.Equal("whichx 0.6.1\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
@@ -84,7 +84,7 @@ public class CliTests
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "git", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.6.0","command":"resolve","ok":true,"result":{"command":"git","selected":"{{J(p1)}}","candidates":[{"path":"{{J(p1)}}","directory":"{{J(d1)}}","path_index":1}]},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.6.1","command":"resolve","ok":true,"result":{"command":"git","selected":"{{J(p1)}}","candidates":[{"path":"{{J(p1)}}","directory":"{{J(d1)}}","path_index":1}]},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -110,7 +110,7 @@ public class CliTests
             "resolve", "nosuchtool", "--json");
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         Assert.Equal(
-            """{"tool":"whichx","version":"0.6.0","command":"resolve","ok":false,"result":{"command":"nosuchtool","selected":null,"candidates":[]},"error":{"code":"not_found","message":"command 'nosuchtool' not found in PATH"}}""" + "\n",
+            """{"tool":"whichx","version":"0.6.1","command":"resolve","ok":false,"result":{"command":"nosuchtool","selected":null,"candidates":[]},"error":{"code":"not_found","message":"command 'nosuchtool' not found in PATH"}}""" + "\n",
             r.StdOut);
     }
 
@@ -123,7 +123,7 @@ public class CliTests
             "resolve", "bin/dotnet", "--json");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal(
-            """{"tool":"whichx","version":"0.6.0","command":"resolve","ok":false,"result":null,"error":{"code":"invalid_command_name","message":"command name must not contain path separators: 'bin/dotnet'"}}""" + "\n",
+            """{"tool":"whichx","version":"0.6.1","command":"resolve","ok":false,"result":null,"error":{"code":"invalid_command_name","message":"command name must not contain path separators: 'bin/dotnet'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -303,7 +303,7 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         string sep = OperatingSystem.IsWindows() ? ";" : ":";
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.6.0","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.6.1","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -352,7 +352,7 @@ public class CliTests
         Assert.Equal(0, r.Exit);
         string sep = OperatingSystem.IsWindows() ? ";" : ":";
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.6.0","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[],"missing_count":0,"duplicate_count":0},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.6.1","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[],"missing_count":0,"duplicate_count":0},"error":null}""" + "\n",
             r.StdOut);
         Assert.Contains("PATH 未设置或为空", r.StdErr);
     }
@@ -430,18 +430,27 @@ public class CliTests
 
     // ---- 环境变量占位符展开（设计文档 §2.2：resolve 先展开再探测，path 显示保留原样） ----
 
-    /// <summary>在临时环境变量作用域内运行（用后恢复），供 %VAR% 展开用例构造占位符。</summary>
+    /// <summary>在全局锁内设置环境变量并在返回前恢复原值，供 %VAR% 展开用例构造占位符。</summary>
     private static CliResult RunWithVar(string varName, string varValue, string? stdin, string? path, string? pathExt, params string[] args)
+        => RunWithVariables(
+            new Dictionary<string, string?> { [varName] = varValue },
+            null, stdin, path, pathExt, args);
+
+    [WindowsOnlyFact]
+    public void PlaceholderOverride_RestoresPriorValue_NotCleared()
     {
-        Environment.SetEnvironmentVariable(varName, varValue);
-        try
-        {
-            return Run(stdin, path, pathExt, args);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(varName, null);
-        }
+        // 覆盖值必须在锁内恢复成进入前写入的 seed，不能清成 null，也不能泄漏到锁外
+        const string name = "WHICHX_TEST_ROOT";
+        using var temp = new TempPath();
+        string d1 = temp.Dir("bin");
+        string file = TempPath.Exe(d1, "tool.exe");
+        (CliResult r, string? observed, string? before, string? after) = RunOverSeed(
+            name, "prior-value", d1, null, null, "%WHICHX_TEST_ROOT%", ".exe", "resolve", "tool", "-q");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal(file + "\n", r.StdOut);
+        Assert.Equal("prior-value", observed);
+        Assert.Equal(before, after);
+        Assert.NotEqual(d1, after);
     }
 
     [WindowsOnlyFact]

@@ -112,7 +112,8 @@ public sealed record ExtendedResolveResult(
         }
         if (Lookup is LookupDto lookup)
         {
-            sb.Append("\n\nLookup:\n");
+            // 与 Selected / Candidates / PATH precedence 相同：上一行已带换行，这里再补一个换行即一段空白
+            sb.Append("\nLookup:\n");
             sb.Append($"  scope: {ShadowClassifier.HumanScope(lookup.Scope)}\n");
             sb.Append($"  not searched: {ShadowClassifier.HumanSkipped(lookup.Skipped)}\n");
             sb.Append("  note: this-process PATH query; not caller-shell resolution");
