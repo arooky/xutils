@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 
 	"github.com/spf13/pflag"
 
@@ -76,13 +77,17 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, core.InterruptSignals()...)
 	defer signal.Stop(sigCh)
+	var sigMu sync.Mutex
+	var gotSig os.Signal
 	go func() {
 		select {
 		case sig := <-sigCh:
+			sigMu.Lock()
+			gotSig = sig
+			sigMu.Unlock()
 			if !quiet {
 				output.WriteProgress(stderr, output.FormatError("interrupted"), output.KindFatal, color)
 			}
-			_ = sig
 			cancel()
 		case <-ctx.Done():
 		}
@@ -99,7 +104,13 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		Network: network,
 	})
 	if outcome.ExitCode == core.ExitInterrupted {
-		return core.ExitCodeForSignal(os.Interrupt)
+		sigMu.Lock()
+		sig := gotSig
+		sigMu.Unlock()
+		if sig == nil {
+			sig = os.Interrupt
+		}
+		return core.ExitCodeForSignal(sig)
 	}
 	if !quiet && opts.Verbose >= 2 && outcome.Report != nil {
 		fmt.Fprintf(stderr, "portcheck: %s elapsed_ms=%.3f\n", outcome.Report.LastMessage, outcome.Report.ElapsedMs)

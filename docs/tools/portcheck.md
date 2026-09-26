@@ -1,6 +1,6 @@
 # portcheck — 一次性 TCP/UDP 可连接性检查
 
-> 状态：v0.3 本版定稿 · 技术栈：Go · 版本目标：0.3.0 · 日期：2026-09-18
+> 状态：v0.3.1 补丁定稿 · 技术栈：Go · 版本目标：0.3.1 · 日期：2026-09-26
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.2 已发布（TCP + `--ipv4` / `--ipv6`）。v0.3 只做 **`--udp`**：对 `host:port` 发一次空 UDP 数据报。缺省仍是 TCP，与 v0.2 兼容。禁止做占用查询（ownx）、`--watch`、端口范围、banner。不是扫描器。不改 dnsx。
 > portcheck 是 Go 项目（`xutils-go/`）的第四个工具，与 waitx / retryx / sizex 同线。落地路径：`cmd/portcheck` + `internal/portcheck/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`docs/conventions.md` §5 示例目录已写 `cmd/portcheck`，与本裁决一致。`release-go.yml` 的 `portcheck-v*` 已覆盖。
@@ -61,7 +61,8 @@ portcheck [选项] <host> <port>
 |------|------|------|
 | v0.1（已发布） | 一次性 TCP 探测；`host:port` 或 `host port`；`--timeout`；JSON 机器轨 | 最小可用集；已实现、合入 master 并以 `portcheck-v0.1.0` 打标签发布 |
 | v0.2（已发布） | `--ipv4` / `--ipv6`：强制地址族再拨号；两者同现 → 退出码 2 | 已实现、合入 master 并以 `portcheck-v0.2.0` 打标签发布 |
-| **v0.3（本版）** | `--udp`：发一次空 UDP 数据报；可与 `--ipv4` / `--ipv6` 组合；缺省仍 TCP | 本文档定稿范围；不传 `--udp` 时与 v0.2 拨号行为兼容（envelope `version` 升为 `0.3.0`，不新增 result 字段） |
+| v0.3（已发布） | `--udp`：发一次空 UDP 数据报；可与 `--ipv4` / `--ipv6` 组合；缺省仍 TCP | 已实现、合入 master 并以 `portcheck-v0.3.0` 打标签发布；不传 `--udp` 时与 v0.2 拨号行为兼容（当时 envelope `version` 为 `0.3.0`，不新增 result 字段） |
+| **v0.3.1（本版）** | 无新 flag、无新 result 字段。取消时关闭 UDP 连接并按信号区分退出码；与取消交错的明确 UDP 拒绝仍为退出码 1 | 补丁；envelope `version` 为 `0.3.1`；不覆盖 `portcheck-v0.3.0` |
 | v0.4+（扩展，仅记录不实现） | `--watch`、占用查询、端口范围、banner | 见 §6 |
 
 v0.3 兼容说明：不传 `--udp` 时仍走 TCP（缺省 DualStack `tcp`；`--ipv4`/`--ipv6` 同 v0.2）。人类轨与 JSON `result` 字段集合与 v0.2 相同。后续扩展**不得**把本工具做成扫描器或占用查询器。
@@ -80,7 +81,7 @@ v0.3 兼容说明：不传 `--udp` 时仍走 TCP（缺省 DualStack `tcp`；`--i
 | `--ipv6` | 仅 IPv6 拨号（§2.2.1） |
 | `--udp` | 一次性 UDP 探测（§2.2.2）。无短 flag（不实现 `-u`）。不提供 `--tcp`：TCP 是缺省 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `portcheck 0.3.0` |
+| `-V, --version` | 版本，输出 `portcheck 0.3.1` |
 
 **不提供 `--dry-run`**：portcheck 默认不修改系统状态，探测是只读 connect / 一次 UDP 数据报；`--dry-run` 无意义、不实现。
 
@@ -116,6 +117,7 @@ Duration 格式与 waitx / retryx 相同：Go `time.ParseDuration`（`500ms`、`
 - **通**：收到任意 UDP 应答（含 0 长度）→ `reachable=true`，`last_message=replied`，退出码 **0**（人类轨 `open`）。
 - **明确拒绝**：ICMP 不可达 / 端口拒绝（Unix 常见 `connection refused`；Windows 常见 reset / forcibly closed）→ `reachable=false`，退出码 **1**（人类轨 `closed`）。
 - **超时**：读截止到期且无应答 → `reachable=false`，**`last_message=timeout`**，退出码 **1**。nmap 式 `open|filtered` 一律为「否」，**不得把超时当成功**。
+- **取消**：探测尚未结束时 context 被取消（SIGINT/SIGTERM）必须立刻关闭套接字并返回，不得继续阻塞到原先的读截止。取消不是单次探测超时：退出码按信号为 **130 / 143**，不是 1，也不是 124。本端 Close / `SetDeadline` 造成的错误才按取消或超时归因；Read/Write 已经返回的明确拒绝（如 `connection refused`）仍是退出码 **1**，不得改写成 `interrupted` 或 `timeout`。
 - 可与 `--ipv4` / `--ipv6` 组合：`udp` / `udp4` / `udp6`。
 - `--udp` 是布尔 flag；不接受取值。不提供 `--tcp`。`--udp` 与 TCP **不是**两个位置参数。
 
@@ -214,7 +216,7 @@ v0.3 **不支持** `-` 从 stdin 读入多条目标。见 §6。
 | 10–63 | 工具自定义 | 暂无占用 |
 | 124 | 超时 | v0.3 **预留不占用**：单次探测超时走 1，与 waitx 等待超时区分 |
 
-信号处理：收到 SIGINT/SIGTERM 时停止探测，退出 130 / 143（shell 惯例）。`--help` / `-V` 优先于 `--ipv4`/`--ipv6` 互斥检测。
+信号处理：收到 SIGINT/SIGTERM 时停止探测并立刻关闭连接，退出 130 / 143（shell 惯例）。必须保留具体信号，不得把 SIGTERM 记成 SIGINT。`--help` / `-V` 优先于 `--ipv4`/`--ipv6` 互斥检测。
 
 v0.3 实际可能出现的退出码：**0、1、2、3、130、143**。退出码 4、5、124 预留不出现。
 
@@ -229,7 +231,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "portcheck",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "portcheck",
   "ok": false,
   "result": {
@@ -253,7 +255,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "portcheck",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "portcheck",
   "ok": true,
   "result": {
@@ -357,6 +359,8 @@ UDP 通（自建应答桩）：`last_message` 为 `"replied"`，其余字段形�
 | `docs/conventions.md` | 不改 | §5 已列举 `cmd/portcheck` |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 不改 waitx / dnsx / ownx |
 
+v0.3.1 只把 `scripts/smoke.ps1` 里 portcheck 的 `-V` 与 `--json` `version`、以及 `README.md` 的 portcheck 行升到 `0.3.1`。不改 `go.mod`，不新增 smoke 用例。
+
 不改 waitx / retryx / sizex / dnsx / ownx 行为与 golden。
 
 ## 8. 发布配置（Go 线）
@@ -374,8 +378,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/portcheck     ./cmd/por
 | `win-x64` | `portcheck.exe` |
 | `linux-x64` / `osx-arm64` | `portcheck` |
 
-- 版本 `0.3.0`，独立附注标签 `portcheck-v0.3.0`。不覆盖 `portcheck-v0.2.0`。
-- `-V/--version` 输出 `portcheck 0.3.0`。
+- 版本 `0.3.1`，独立附注标签 `portcheck-v0.3.1`。不覆盖 `portcheck-v0.3.0`。
+- `-V/--version` 输出 `portcheck 0.3.1`。
 - 项目位置：`xutils-go/cmd/portcheck/` + `xutils-go/internal/portcheck/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -387,6 +391,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/portcheck     ./cmd/por
 - `--help` 七条示例均有对应测试。
 - `--ipv4` 与 `--ipv6` 同现：退出码 2，不得探测。
 - UDP 超时注入测试断言 `last_message=timeout` 且退出码 1。本机关闭 UDP 端口只断言退出 1（ICMP 与 timeout 都是「否」）。
+- context 取消必须打断 UDP Read/Write（关闭连接），不能只依赖最初的 `SetDeadline`。
+- CLI 保留收到的具体信号并交给 `ExitCodeForSignal`；禁止固定传 `os.Interrupt`。Unix 上 SIGINT=130、SIGTERM=143 须实跑进程信号；未实跑不得记为已验证。
 - 跨平台显式用例：IPv4 环回、两参数形式、关闭端口 1、本机 TCP 监听成功路径、`--ipv4` 本机回环、`--udp` 本机应答桩；IPv6 `::1` 在 Listen 失败时跳过。
 
-本版只交付 §2.0「v0.3」行：`--udp`。`--watch`、占用查询、端口范围、banner 不得以「顺便」名义进入本版。
+v0.3 已交付 §2.0「v0.3」行：`--udp`。v0.3.1 不新增命令面，只收束已写入的取消关闭与交错拒绝，并把版本对齐到 `0.3.1`。`--watch`、占用查询、端口范围、banner 不得以「顺便」名义进入本版。

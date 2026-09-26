@@ -25,7 +25,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   portcheck --json 127.0.0.1:1
-  #   {"tool":"portcheck","version":"0.3.0","command":"portcheck","ok":false,...}
+  #   {"tool":"portcheck","version":"0.3.1","command":"portcheck","ok":false,...}
 
   # 缩短拨号超时
   portcheck --timeout 500ms 127.0.0.1:1

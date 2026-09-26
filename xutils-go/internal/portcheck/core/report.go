@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "portcheck"
-	Version     = "0.3.0"
+	Version     = "0.3.1"
 	CommandName = "portcheck"
 )
 

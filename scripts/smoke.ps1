@@ -1847,7 +1847,7 @@ if ($needPortcheck) {
     Invoke-Case -Name '--version 输出' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.3.1' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--help') `
@@ -1870,7 +1870,7 @@ if ($needPortcheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $false -and $o.tool -eq 'portcheck' -and $o.command -eq 'portcheck' -and
-                $o.version -eq '0.3.0' -and
+                $o.version -eq '0.3.1' -and
                 $o.result.reachable -eq $false -and $o.error.code -eq 'unreachable'
         }
 

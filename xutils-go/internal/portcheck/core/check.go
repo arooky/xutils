@@ -142,19 +142,71 @@ func probeUDP(ctx context.Context, conn net.Conn, report *CheckReport) Outcome {
 		_ = conn.SetDeadline(dl)
 	}
 
+	// Read/Write 不观察 context。取消或超时时必须关掉连接，否则会堵到最初的 deadline。
+	readDone := make(chan struct{})
+	watcherDone := make(chan struct{})
+	aborted := make(chan struct{})
+	go func() {
+		defer close(watcherDone)
+		select {
+		case <-ctx.Done():
+			close(aborted)
+			_ = conn.SetDeadline(time.Now())
+			_ = conn.Close()
+		case <-readDone:
+		}
+	}()
+	defer func() {
+		close(readDone)
+		<-watcherDone
+	}()
+
 	if _, err := conn.Write(UDPPayload); err != nil {
-		return failNet(report, err)
+		return failNet(report, errFromAbort(ctx, aborted, err))
 	}
 
 	buf := make([]byte, 512)
 	n, err := conn.Read(buf)
 	if err != nil {
-		return failNet(report, err)
+		return failNet(report, errFromAbort(ctx, aborted, err))
 	}
-	_ = n // 应答内容不是 banner，丢弃
+	_ = n // 应答内容不是 banner；0 字节应答也是成功
 	report.Reachable = true
 	report.LastMessage = "replied"
 	return Outcome{Report: report, ExitCode: ExitOK}
+}
+
+// errFromAbort 只在主动关闭造成的错误上改用 context 原因。
+// 已经到手的明确网络错误（如 connection refused）不改写成 interrupted 或 timeout。
+func errFromAbort(ctx context.Context, aborted <-chan struct{}, err error) error {
+	select {
+	case <-aborted:
+		if definitePeerErr(err) {
+			return err
+		}
+		if cerr := ctx.Err(); cerr != nil {
+			return cerr
+		}
+		return context.Canceled
+	default:
+		return err
+	}
+}
+
+// definitePeerErr 为真表示对端或解析器已经给出明确失败，而不是本端 Close / SetDeadline 的后果。
+func definitePeerErr(err error) bool {
+	if err == nil || errors.Is(err, net.ErrClosed) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return false
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "use of closed network connection") {
+		return false
+	}
+	return true
 }
 
 func shortenNetErr(err error) string {

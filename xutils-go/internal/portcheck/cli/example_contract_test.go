@@ -44,7 +44,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.3.0" || env.OK {
+		if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.3.1" || env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error == nil || env.Result == nil || env.Result.Reachable {
@@ -180,7 +180,7 @@ func TestJSONResultHasNoFamilyField(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.3.0" || env.Result == nil || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
+	if env.Version != "0.3.1" || env.Result == nil || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
 		t.Fatalf("result 形状应与 v0.1 兼容：%+v", env)
 	}
 }
