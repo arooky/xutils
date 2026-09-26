@@ -99,4 +99,67 @@ public class EnvFileParserTests
         Assert.Equal("baz", map["foo"]);
         Assert.False(map.ContainsKey("Foo"));
     }
+
+    [Fact]
+    public void EmptyText_IsEmptyMap()
+    {
+        Assert.Empty(EnvFileParser.Parse(""));
+        Assert.Empty(EnvFileParser.Parse("\n\r\n\r"));
+        Assert.Empty(EnvFileParser.Parse("# only\n\n  \n\t\n"));
+    }
+
+    [Fact]
+    public void CrLines()
+    {
+        Dictionary<string, string> map = EnvFileParser.Parse("A=1\rB=2\r");
+        Assert.Equal("1", map["A"]);
+        Assert.Equal("2", map["B"]);
+    }
+
+    [Fact]
+    public void KeepsQuotesEqualsWhitespaceAndDoesNotExpand()
+    {
+        Dictionary<string, string> map = EnvFileParser.Parse(
+            "Q=\"hello world\"\nE=a=b=c\nD=$HOME\nP=%PATH%\nZ=你好\nS=   \nT= bar # not comment\n");
+        Assert.Equal("\"hello world\"", map["Q"]);
+        Assert.Equal("a=b=c", map["E"]);
+        Assert.Equal("$HOME", map["D"]);
+        Assert.Equal("%PATH%", map["P"]);
+        Assert.Equal("你好", map["Z"]);
+        Assert.Equal("   ", map["S"]);
+        Assert.Equal(" bar # not comment", map["T"]);
+    }
+
+    [Fact]
+    public void CommentAndExport_RespectLeadingSpaceOrTab()
+    {
+        Dictionary<string, string> map = EnvFileParser.Parse("  # comment\n\texport=1\n");
+        Assert.Equal("1", map["export"]);
+        Assert.Single(map);
+
+        EnvxException ex = Assert.Throws<EnvxException>(() => EnvFileParser.Parse(" \texport FOO=1\n"));
+        Assert.Equal("invalid_line", ex.Code);
+        Assert.Contains("line 1", ex.Message);
+        Assert.DoesNotContain("FOO=1", ex.Message);
+    }
+
+    [Fact]
+    public void FirstIllegalLine_ReportsThatLineOnly()
+    {
+        EnvxException ex = Assert.Throws<EnvxException>(() => EnvFileParser.Parse("OK=1\n\nSECRET_SHOULD_NOT_ECHO\nLATER=2\n"));
+        Assert.Equal("invalid_line", ex.Code);
+        Assert.Contains("line 3", ex.Message);
+        Assert.Contains("missing '='", ex.Message);
+        Assert.DoesNotContain("SECRET_SHOULD_NOT_ECHO", ex.Message);
+        Assert.DoesNotContain("LATER", ex.Message);
+    }
+
+    [Fact]
+    public void DuplicateKeys_LastWinsAndCaseStaysDistinct()
+    {
+        Dictionary<string, string> map = EnvFileParser.Parse("FOO=one\nfoo=lower\nFOO=two\n");
+        Assert.Equal(2, map.Count);
+        Assert.Equal("two", map["FOO"]);
+        Assert.Equal("lower", map["foo"]);
+    }
 }

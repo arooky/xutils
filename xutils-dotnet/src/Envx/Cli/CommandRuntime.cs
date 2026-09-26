@@ -141,41 +141,95 @@ internal static class CommandRuntime
         return new EnvListReport(token, File: null, list);
     }
 
+    /// <summary>
+    /// 严格 UTF-8 解码器。非法或截断字节抛 <see cref="DecoderFallbackException"/>，不带 BOM 前缀。
+    /// 读取走字节，避免 StreamReader 按 UTF-16/UTF-32 BOM 改判编码。
+    /// </summary>
+    private static readonly UTF8Encoding Utf8Strict =
+        new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>
+    /// Win32 <c>ERROR_INVALID_NAME</c>（123）的 HRESULT。
+    /// Windows 对 <c>|</c> 等非法文件名抛 <see cref="IOException"/>，不是 <see cref="ArgumentException"/>。
+    /// Unix 上该字符可以是合法文件名，不会返回这个码，因此不能按字符本身拒绝。
+    /// </summary>
+    private const int HResultInvalidName = unchecked((int)0x8007007B);
+
     /// <summary>打开并读取 KEY=VALUE 文本。读文件是 I/O；解析是纯函数。</summary>
     private static Dictionary<string, string> ReadFile(string path)
     {
-        string text;
+        byte[] bytes;
         try
         {
-            if (!File.Exists(path))
+            FileAttributes attributes = File.GetAttributes(path);
+            if ((attributes & FileAttributes.Directory) != 0)
             {
                 throw EnvxException.NotFound($"file not found: {path}");
             }
 
-            text = File.ReadAllText(path, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            bytes = File.ReadAllBytes(path);
         }
         catch (EnvxException)
         {
             throw;
         }
+        catch (ArgumentException)
+        {
+            throw EnvxException.InvalidPath($"invalid path: {path}");
+        }
+        catch (NotSupportedException)
+        {
+            throw EnvxException.InvalidPath($"invalid path: {path}");
+        }
+        catch (PathTooLongException)
+        {
+            throw EnvxException.InvalidPath($"invalid path: {path}");
+        }
         catch (UnauthorizedAccessException)
         {
             throw EnvxException.PermissionDenied($"permission denied: {path}");
-        }
-        catch (DirectoryNotFoundException)
-        {
-            throw EnvxException.NotFound($"file not found: {path}");
         }
         catch (FileNotFoundException)
         {
             throw EnvxException.NotFound($"file not found: {path}");
         }
-        catch (IOException ex)
+        catch (DirectoryNotFoundException)
         {
-            throw EnvxException.NotFound($"file not found: {path} ({ex.Message})");
+            throw EnvxException.NotFound($"file not found: {path}");
+        }
+        catch (IOException ex) when (ex.HResult == HResultInvalidName)
+        {
+            throw EnvxException.InvalidPath($"invalid path: {path}");
+        }
+        catch (IOException)
+        {
+            // 能走到这里说明不是「不存在」，也不是非法文件名。
+            // 拒绝访问或共享冲突都算读不了，不能再报 not_found，也不能改判成输入错误。
+            // 诊断不附带异常原文，避免把路径以外的系统文本带出去。
+            throw EnvxException.PermissionDenied($"permission denied: {path}");
         }
 
-        return EnvFileParser.Parse(text);
+        return EnvFileParser.Parse(DecodeUtf8(bytes));
+    }
+
+    /// <summary>剥离 UTF-8 BOM 后严格解码。坏字节不替换，也不改判为 UTF-16/UTF-32。</summary>
+    private static string DecodeUtf8(byte[] bytes)
+    {
+        ReadOnlySpan<byte> payload = bytes;
+        if (payload.Length >= 3 && payload[0] == 0xEF && payload[1] == 0xBB && payload[2] == 0xBF)
+        {
+            payload = payload[3..];
+        }
+
+        try
+        {
+            return Utf8Strict.GetString(payload);
+        }
+        catch (DecoderFallbackException)
+        {
+            // 诊断不含文件正文，避免把坏字节或替换字符写出去。
+            throw EnvxException.InvalidEncoding("invalid UTF-8 encoding");
+        }
     }
 
     /// <summary>把文件解析表编成列出报告，按名字 Ordinal 排序。</summary>

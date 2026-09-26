@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.CommandLine.Parsing;
+using System.Text;
 
 namespace Envx;
 
@@ -10,8 +11,12 @@ namespace Envx;
 /// </summary>
 public static class Program
 {
+    /// <summary>无 BOM 的 UTF-8。控制台代码页不得改写变量值里的中文。</summary>
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
     public static int Main(string[] args)
     {
+        UseUtf8Console();
         System.CommandLine.RootCommand root = RootCommand.Build(out GlobalOptions globals);
 
         ParseResult parseResult = root.Parse(args);
@@ -29,5 +34,18 @@ public static class Program
             return ExitCodes.Usage;
         }
         return parseResult.Invoke();
+    }
+
+    /// <summary>标准流按 UTF-8 写出。个别重定向句柄拒绝切换时保持宿主编码，不因此失败。</summary>
+    private static void UseUtf8Console()
+    {
+        try
+        {
+            Console.InputEncoding = Utf8NoBom;
+            Console.OutputEncoding = Utf8NoBom;
+        }
+        catch (IOException)
+        {
+        }
     }
 }

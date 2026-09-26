@@ -1392,7 +1392,7 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Envx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.4.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.4.1' }
 
     Invoke-Case -Name '无参数列出' -Exe $Envx -Expect 0 `
         -CliArgs @() `
@@ -1406,7 +1406,7 @@ if ($needEnvx) {
         -CliArgs @('--json', 'PATH') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'envx' -and $o.version -eq '0.4.0' -and
+            $o.tool -eq 'envx' -and $o.version -eq '0.4.1' -and
                 $o.command -eq 'envx' -and $o.ok -eq $true -and
                 $o.result.exists -eq $true -and $null -ne $o.result.value
         }

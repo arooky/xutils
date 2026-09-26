@@ -1,4 +1,7 @@
+using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
 using System.Text.Json;
 
 namespace Envx.Tests;
@@ -139,6 +142,19 @@ public class CliTests
             return path;
         }
 
+        public string WriteBytes(string relative, byte[] contents)
+        {
+            string path = Path.Combine(Root, relative.Replace('/', Path.DirectorySeparatorChar));
+            string? dir = Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(dir))
+            {
+                Directory.CreateDirectory(dir);
+            }
+
+            System.IO.File.WriteAllBytes(path, contents);
+            return path;
+        }
+
         public void Dispose()
         {
             try { Directory.Delete(Root, recursive: true); }
@@ -154,7 +170,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("envx 0.4.0\n", r.StdOut);
+        Assert.Equal("envx 0.4.1\n", r.StdOut);
     }
 
     [Fact]
@@ -179,7 +195,7 @@ public class CliTests
         Assert.Contains("0    变量已设置（含空值）；无参数时列出完成", r.StdOut);
         Assert.Contains("1    变量未设置", r.StdOut);
         Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("3    输入无效（空名称 / 含 '=' / 未知或不受支持的 --target / 非法文件行）", r.StdOut);
+        Assert.Contains("3    输入无效（空名称 / 含 '=' / 未知或不受支持的 --target / 非法文件行 / 非法 UTF-8）", r.StdOut);
         Assert.Contains("4    --file 指定的文件不存在", r.StdOut);
         Assert.Contains("5    --file 无权读取", r.StdOut);
     }
@@ -216,7 +232,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("envx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
         Assert.Equal("envx", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
@@ -453,7 +469,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement envJson = Envelope(r.StdOut);
         Assert.Equal("envx", envJson.GetProperty("tool").GetString());
-        Assert.Equal("0.4.0", envJson.GetProperty("version").GetString());
+        Assert.Equal("0.4.1", envJson.GetProperty("version").GetString());
         Assert.True(envJson.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, envJson.GetProperty("error").ValueKind);
         JsonElement result = envJson.GetProperty("result");
@@ -662,7 +678,7 @@ public class CliTests
         CliResult r = Run("--json", "--file", path, "FOO");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("file", result.GetProperty("target").GetString());
         Assert.Equal(path, result.GetProperty("file").GetString());
@@ -810,5 +826,603 @@ public class CliTests
         Assert.Equal(2, result.GetProperty("count").GetInt32());
         Assert.Equal("A", result.GetProperty("variables")[0].GetProperty("name").GetString());
         Assert.Equal("B", result.GetProperty("variables")[1].GetProperty("name").GetString());
+    }
+
+    [Fact]
+    public void ProcessJson_FileFieldIsNull()
+    {
+        using var env = new EnvVar(UniqueName(), "v");
+        CliResult r = Run("--json", env.Name);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal(JsonValueKind.Null, Envelope(r.StdOut).GetProperty("result").GetProperty("file").ValueKind);
+    }
+
+    [Fact]
+    public void Process_UnsetEmptyAndWhitespaceStayDistinct()
+    {
+        string missing = UniqueName();
+        Environment.SetEnvironmentVariable(missing, null);
+        using var empty = new EnvVar(UniqueName(), value: null, empty: true);
+        using var spaces = new EnvVar(UniqueName(), "   ");
+        using var words = new EnvVar(UniqueName(), "hello world");
+        using var cjk = new EnvVar(UniqueName(), "你好");
+        using var equals = new EnvVar(UniqueName(), "a=b=c");
+
+        CliResult missingHuman = Run("--no-color", missing);
+        Assert.Equal(ExitCodes.ResultNo, missingHuman.Exit);
+        Assert.Matches(@"exists\s+false", missingHuman.StdOut);
+        Assert.DoesNotContain("value", missingHuman.StdOut);
+        Assert.Equal("", Run("-q", missing).StdOut);
+
+        CliResult emptyJson = Run("--json", empty.Name);
+        Assert.Equal(ExitCodes.Ok, emptyJson.Exit);
+        Assert.Equal("", Envelope(emptyJson.StdOut).GetProperty("result").GetProperty("value").GetString());
+        CliResult emptyHuman = Run("--no-color", empty.Name);
+        Assert.Matches(@"exists\s+true", emptyHuman.StdOut);
+        Assert.Contains("value", emptyHuman.StdOut);
+        Assert.Equal("\n", Run("-q", empty.Name).StdOut);
+
+        Assert.Equal("   ", Envelope(Run("--json", spaces.Name).StdOut).GetProperty("result").GetProperty("value").GetString());
+        Assert.Equal("   \n", Run("-q", spaces.Name).StdOut);
+        Assert.Equal("hello world", Envelope(Run("--json", words.Name).StdOut).GetProperty("result").GetProperty("value").GetString());
+        Assert.Equal("你好", Envelope(Run("--json", cjk.Name).StdOut).GetProperty("result").GetProperty("value").GetString());
+        Assert.Equal("a=b=c", Envelope(Run("--json", equals.Name).StdOut).GetProperty("result").GetProperty("value").GetString());
+        Assert.Contains("a=b=c", Run("--no-color", equals.Name).StdOut);
+    }
+
+    /// <summary>设计文档 §5：设置 EnvxCase 后查 envxcase。Windows 命中，Unix 未设置。报告名保持调用方原文。</summary>
+    [Fact]
+    public void ProcessLookup_CaseFollowsOs_NameStaysAsGiven()
+    {
+        string suffix = Guid.NewGuid().ToString("N");
+        string stored = "EnvxCase" + suffix;
+        string queried = "envxcase" + suffix;
+        Environment.SetEnvironmentVariable(stored, "CaseValue");
+        try
+        {
+            CliResult r = Run("--json", queried);
+            JsonElement result = Envelope(r.StdOut).GetProperty("result");
+            Assert.Equal(queried, result.GetProperty("name").GetString());
+            if (OperatingSystem.IsWindows())
+            {
+                Assert.Equal(ExitCodes.Ok, r.Exit);
+                Assert.True(result.GetProperty("exists").GetBoolean());
+                Assert.Equal("CaseValue", result.GetProperty("value").GetString());
+            }
+            else
+            {
+                Assert.Equal(ExitCodes.ResultNo, r.Exit);
+                Assert.False(result.GetProperty("exists").GetBoolean());
+                Assert.Equal(JsonValueKind.Null, result.GetProperty("value").ValueKind);
+            }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(stored, null);
+            Environment.SetEnvironmentVariable(queried, null);
+        }
+    }
+
+    [Fact]
+    public void File_Empty_ListExit0()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.WriteBytes("empty.env", []);
+        CliResult human = Run("--file", path);
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Equal("", human.StdOut);
+
+        CliResult json = Run("--json", "--file", path);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        JsonElement result = Envelope(json.StdOut).GetProperty("result");
+        Assert.True(result.GetProperty("listed").GetBoolean());
+        Assert.Equal(0, result.GetProperty("count").GetInt32());
+        Assert.Equal(0, result.GetProperty("variables").GetArrayLength());
+    }
+
+    [Fact]
+    public void File_Utf8Bom_DoesNotPrefixFirstKey()
+    {
+        using var tmp = new TempDir();
+        byte[] body = "FOO=bar\n"u8.ToArray();
+        byte[] bytes = [0xEF, 0xBB, 0xBF, .. body];
+        string path = tmp.WriteBytes("bom.env", bytes);
+        CliResult r = Run("--json", "--file", path, "FOO");
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal("bar", result.GetProperty("value").GetString());
+        Assert.Equal("FOO", result.GetProperty("name").GetString());
+
+        CliResult listed = Run("--file", path);
+        Assert.Equal("FOO=bar\n", listed.StdOut);
+        Assert.DoesNotContain("\uFEFF", listed.StdOut);
+    }
+
+    [Fact]
+    public void File_Utf16Bom_IsNotDecodedAsUnicode()
+    {
+        using var tmp = new TempDir();
+        byte[] utf16 = System.Text.Encoding.Unicode.GetBytes("FOO=1\n");
+        byte[] bytes = new byte[utf16.Length + 2];
+        bytes[0] = 0xFF;
+        bytes[1] = 0xFE;
+        utf16.CopyTo(bytes, 2);
+        string path = tmp.WriteBytes("utf16.env", bytes);
+
+        CliResult r = Run("--json", "--file", path, "FOO");
+        // 严格 UTF-8：UTF-16 BOM 不是合法序列，也不切换编码读成 FOO=1。
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("invalid_encoding", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.DoesNotContain("FOO=1", r.StdOut);
+    }
+
+    [Fact]
+    public void File_CrlfAndCr_PreserveValues()
+    {
+        using var tmp = new TempDir();
+        string crlf = tmp.WriteBytes("crlf.env", "A=1\r\nB=你好\r\n"u8.ToArray());
+        CliResult crlfResult = Run("--file", crlf);
+        Assert.Equal(ExitCodes.Ok, crlfResult.Exit);
+        Assert.Equal("A=1\nB=你好\n", crlfResult.StdOut);
+
+        string cr = tmp.WriteBytes("cr.env", "A=1\rB=2\r"u8.ToArray());
+        Assert.Equal("A=1\nB=2\n", Run("--file", cr).StdOut);
+    }
+
+    [Fact]
+    public void File_SpecialValues_AreLiteralAndDistinct()
+    {
+        using var tmp = new TempDir();
+        // 尾随空格放在字符串内部，避免源码行尾空白。
+        string text = string.Join('\n',
+            "EMPTY=",
+            "SPACES=" + new string(' ', 3),
+            "WORDS=hello world",
+            "ZH=你好",
+            "EQ=a=b=c",
+            "QUOTED=\"hello world\"",
+            "DOLLAR=$HOME",
+            "PERCENT=%PATH%",
+            "HASH=bar # not comment",
+            "DUP=first",
+            "foo=lower",
+            "FOO=upper",
+            "DUP=second",
+            "") + "\n";
+        string path = tmp.WriteFile("vars.env", text);
+
+        CliResult missing = Run("--json", "--file", path, "NO_SUCH");
+        Assert.Equal(ExitCodes.ResultNo, missing.Exit);
+        Assert.Equal(JsonValueKind.Null, Envelope(missing.StdOut).GetProperty("result").GetProperty("value").ValueKind);
+
+        AssertValue(path, "EMPTY", "");
+        AssertValue(path, "SPACES", "   ");
+        AssertValue(path, "WORDS", "hello world");
+        AssertValue(path, "ZH", "你好");
+        AssertValue(path, "EQ", "a=b=c");
+        AssertValue(path, "QUOTED", "\"hello world\"");
+        AssertValue(path, "DOLLAR", "$HOME");
+        AssertValue(path, "PERCENT", "%PATH%");
+        AssertValue(path, "HASH", "bar # not comment");
+        AssertValue(path, "DUP", "second");
+        AssertValue(path, "FOO", "upper");
+        AssertValue(path, "foo", "lower");
+
+        CliResult foo = Run("--json", "--file", path, "Foo");
+        Assert.Equal(ExitCodes.ResultNo, foo.Exit);
+
+        CliResult listed = Run("--json", "--file", path);
+        JsonElement variables = Envelope(listed.StdOut).GetProperty("result").GetProperty("variables");
+        string[] names = [.. variables.EnumerateArray().Select(v => v.GetProperty("name").GetString()!)];
+        string sorted = string.Join("\n", names.Order(StringComparer.Ordinal));
+        Assert.Equal(sorted, string.Join("\n", names));
+        Assert.Equal(12, names.Length);
+        Assert.Contains("FOO", names);
+        Assert.Contains("foo", names);
+
+        CliResult human = Run("--file", path);
+        Assert.Contains("QUOTED=\"hello world\"\n", human.StdOut);
+        Assert.Contains("DUP=second\n", human.StdOut);
+        Assert.DoesNotContain("DUP=first", human.StdOut);
+        int humanLines = human.StdOut.Split('\n', StringSplitOptions.RemoveEmptyEntries).Length;
+        Assert.Equal(names.Length, humanLines);
+    }
+
+    private static void AssertValue(string path, string name, string expected)
+    {
+        CliResult json = Run("--json", "--file", path, name);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        Assert.Equal(expected, Envelope(json.StdOut).GetProperty("result").GetProperty("value").GetString());
+        CliResult quiet = Run("-q", "--file", path, name);
+        Assert.Equal(expected + "\n", quiet.StdOut);
+    }
+
+    [Fact]
+    public void File_QuotedMultiline_IsInvalidRatherThanJoined()
+    {
+        using var tmp = new TempDir();
+        string path = tmp.WriteFile("vars.env", "FOO=\"hello\nworld\"\n");
+        CliResult r = Run("--json", "--file", path, "FOO");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("invalid_line", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        Assert.DoesNotContain("hello", r.StdOut);
+        Assert.DoesNotContain("world", r.StdErr);
+    }
+
+    [Fact]
+    public void File_IllegalLine_DoesNotEchoLineOrEarlierValues()
+    {
+        using var tmp = new TempDir();
+        const string secret = "ENVX_SYNTHETIC_SECRET_VALUE";
+        string path = tmp.WriteFile("vars.env", "OK=1\n" + secret + "\nLATER=2\n");
+        CliResult r = Run("--json", "--file", path);
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        string message = Envelope(r.StdOut).GetProperty("error").GetProperty("message").GetString()!;
+        Assert.Contains("line 2", message);
+        Assert.DoesNotContain(secret, r.StdOut);
+        Assert.DoesNotContain(secret, r.StdErr);
+        Assert.DoesNotContain("LATER=2", r.StdOut);
+
+        CliResult human = Run("--file", path);
+        Assert.Equal(ExitCodes.InvalidInput, human.Exit);
+        Assert.Equal("", human.StdOut);
+        Assert.DoesNotContain(secret, human.StdErr);
+    }
+
+    [Fact]
+    public void File_BlankPath_Exit3()
+    {
+        CliResult r = Run("--json", "--file", "   ", "FOO");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("invalid_path", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void File_MissingOptionValue_Exit2()
+    {
+        CliResult r = Run("--file");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("envx:", r.StdErr);
+    }
+
+    [Fact]
+    public void File_EmbeddedNul_Exit3()
+    {
+        CliResult r = Run("--json", "--file", "bad\0name");
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal("invalid_path", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void File_Locked_Exit5_DoesNotEchoContents()
+    {
+        using var tmp = new TempDir();
+        const string secret = "ENVX_SYNTHETIC_LOCK_MARKER";
+        string path = tmp.WriteFile("locked.env", "TOKEN=" + secret + "\n");
+        using var hold = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        CliResult r = Run("--json", "--file", path, "TOKEN");
+        Assert.Equal(ExitCodes.PermissionDenied, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("permission_denied", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        Assert.DoesNotContain(secret, r.StdOut);
+        Assert.DoesNotContain(secret, r.StdErr);
+    }
+
+    [Fact]
+    public void File_InvalidUtf8_ReproByte_Exit3_NoPartialValue()
+    {
+        AssertInvalidUtf8Rejected(
+            [0x54, 0x4F, 0x4B, 0x45, 0x4E, 0x3D, 0xFF, 0x0A],
+            ["TOKEN", "\uFFFD"]);
+    }
+
+    [Fact]
+    public void File_InvalidUtf8_FirstByte_Exit3()
+    {
+        AssertInvalidUtf8Rejected([0xFF, 0x0A], ["\uFFFD"]);
+    }
+
+    [Fact]
+    public void File_InvalidUtf8_MiddleByte_DoesNotKeepEarlierKeys()
+    {
+        AssertInvalidUtf8Rejected(
+            [0x4F, 0x4B, 0x3D, 0x31, 0x0A, 0xFF, 0x0A, 0x4C, 0x41, 0x54, 0x45, 0x52, 0x3D, 0x32, 0x0A],
+            ["OK=1", "LATER=2", "\uFFFD"]);
+    }
+
+    [Fact]
+    public void File_InvalidUtf8_TruncatedMultibyte_Exit3()
+    {
+        AssertInvalidUtf8Rejected(
+            [0x54, 0x4F, 0x4B, 0x45, 0x4E, 0x3D, 0xE4, 0xBD, 0x0A],
+            ["TOKEN", "\u4F60", "\uFFFD"]);
+    }
+
+    [Fact]
+    public void File_Utf16AndUtf32_AreInvalidEncoding_NotSwitched()
+    {
+        byte[] utf16Le = [0xFF, 0xFE, 0x46, 0x00, 0x4F, 0x00, 0x4F, 0x00, 0x3D, 0x00, 0x31, 0x00, 0x0A, 0x00];
+        byte[] utf16Be = [0xFE, 0xFF, 0x00, 0x46, 0x00, 0x4F, 0x00, 0x4F, 0x00, 0x3D, 0x00, 0x31, 0x00, 0x0A];
+        byte[] utf32Le = [0xFF, 0xFE, 0x00, 0x00, 0x46, 0x00, 0x00, 0x00, 0x3D, 0x00, 0x00, 0x00, 0x31, 0x00, 0x00, 0x00];
+        byte[] utf32Be = [0x00, 0x00, 0xFE, 0xFF, 0x00, 0x00, 0x00, 0x46, 0x00, 0x00, 0x00, 0x3D, 0x00, 0x00, 0x00, 0x31];
+        AssertInvalidUtf8Rejected(utf16Le, ["FOO=1", "\uFFFD"]);
+        AssertInvalidUtf8Rejected(utf16Be, ["FOO=1", "\uFFFD"]);
+        AssertInvalidUtf8Rejected(utf32Le, ["FOO", "\uFFFD"]);
+        AssertInvalidUtf8Rejected(utf32Be, ["FOO", "\uFFFD"]);
+    }
+
+    [Fact]
+    public void File_BomThenInvalidUtf8_Exit3()
+    {
+        AssertInvalidUtf8Rejected([0xEF, 0xBB, 0xBF, 0xFF], ["\uFFFD", "TOKEN"]);
+    }
+
+    [Fact]
+    public void File_LegalReplacementChar_IsKept()
+    {
+        using var tmp = new TempDir();
+        byte[] bytes = [0x54, 0x4F, 0x4B, 0x45, 0x4E, 0x3D, 0xEF, 0xBF, 0xBD, 0x0A];
+        string path = tmp.WriteBytes("fffd.env", bytes);
+        CliResult json = Run("--json", "--file", path, "TOKEN");
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        JsonElement result = Envelope(json.StdOut).GetProperty("result");
+        Assert.True(result.GetProperty("exists").GetBoolean());
+        Assert.Equal("\uFFFD", result.GetProperty("value").GetString());
+        Assert.Equal(JsonValueKind.Null, Envelope(json.StdOut).GetProperty("error").ValueKind);
+    }
+
+    [Fact]
+    public void File_ChineseUtf8_RoundTrips()
+    {
+        using var tmp = new TempDir();
+        byte[] bytes = [0x5A, 0x48, 0x3D, 0xE4, 0xBD, 0xA0, 0xE5, 0xA5, 0xBD, 0x0A];
+        string path = tmp.WriteBytes("zh.env", bytes);
+        CliResult json = Run("--json", "--file", path, "ZH");
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        Assert.Equal("\u4F60\u597D", Envelope(json.StdOut).GetProperty("result").GetProperty("value").GetString());
+    }
+
+    /// <summary>
+    /// 本版不读 stdin。这里只锁定 <c>--file -</c> 仍是字面路径，避免把未实现的输入当成已验证的严格解码。
+    /// </summary>
+    [Fact]
+    public void File_Dash_IsLiteralPath_NotStdinBytes()
+    {
+        using var tmp = new TempDir();
+        CliResult r = RunIn(tmp.Root, "--json", "--file", "-");
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        Assert.Equal("not_found", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, Envelope(r.StdOut).GetProperty("result").ValueKind);
+    }
+
+    private static void AssertInvalidUtf8Rejected(byte[] bytes, string[] absent)
+    {
+        using var tmp = new TempDir();
+        string path = tmp.WriteBytes("bad.env", bytes);
+        CliResult json = Run("--json", "--file", path);
+        Assert.Equal(ExitCodes.InvalidInput, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_encoding", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        foreach (string token in absent)
+        {
+            Assert.DoesNotContain(token, json.StdOut);
+        }
+
+        CliResult human = Run("--file", path);
+        Assert.Equal(ExitCodes.InvalidInput, human.Exit);
+        Assert.Equal("", human.StdOut);
+        Assert.Contains("invalid UTF-8", human.StdErr);
+        foreach (string token in absent)
+        {
+            Assert.DoesNotContain(token, human.StdErr);
+        }
+    }
+
+    /// <summary>
+    /// Windows 上 <c>foo|bar.env</c> 是非法文件名（IOException / ERROR_INVALID_NAME）→ 3。
+    /// Unix 上竖线合法：缺文件为 4，建出文件后能读到值。
+    /// </summary>
+    [Fact]
+    public void File_PipeName_FollowsPlatform()
+    {
+        using var tmp = new TempDir();
+        string path = Path.Combine(tmp.Root, "foo|bar.env");
+        CliResult r = Run("--json", "--file", path);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+            Assert.Equal("invalid_path", env.GetProperty("error").GetProperty("code").GetString());
+
+            CliResult exact = Run("--json", "--file", "foo|bar.env");
+            Assert.Equal(ExitCodes.InvalidInput, exact.Exit);
+            Assert.Equal("invalid_path", Envelope(exact.StdOut).GetProperty("error").GetProperty("code").GetString());
+            return;
+        }
+
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        Assert.Equal("not_found", env.GetProperty("error").GetProperty("code").GetString());
+
+        System.IO.File.WriteAllText(path, "FOO=bar\n");
+        CliResult exists = Run("--json", "--file", path, "FOO");
+        Assert.Equal(ExitCodes.Ok, exists.Exit);
+        Assert.Equal("bar", Envelope(exists.StdOut).GetProperty("result").GetProperty("value").GetString());
+    }
+
+    [Fact]
+    public void File_Missing_StaysNotFound_NotPermission()
+    {
+        using var tmp = new TempDir();
+        string path = Path.Combine(tmp.Root, "missing.env");
+        CliResult r = Run("--json", "--file", path);
+        Assert.Equal(ExitCodes.NotFound, r.Exit);
+        Assert.Equal("not_found", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public void File_AccessDenied_Exit5_DoesNotEchoContents()
+    {
+        using var tmp = new TempDir();
+        const string secret = "ENVX_SYNTHETIC_DENY_MARKER";
+        string path = tmp.WriteFile("deny.env", "TOKEN=" + secret + "\n");
+        if (OperatingSystem.IsWindows())
+        {
+            string user = WindowsIdentity.GetCurrent().Name;
+            string icacls = Path.Combine(Environment.SystemDirectory, "icacls.exe");
+            RunTool(icacls, path, "/deny", user + ":(R)");
+            try
+            {
+                AssertPermissionDenied(path, secret);
+            }
+            finally
+            {
+                RunTool(icacls, path, "/remove:d", user);
+            }
+
+            return;
+        }
+
+        UnixFileMode previous = System.IO.File.GetUnixFileMode(path);
+        System.IO.File.SetUnixFileMode(path, UnixFileMode.None);
+        try
+        {
+            AssertPermissionDenied(path, secret);
+        }
+        finally
+        {
+            System.IO.File.SetUnixFileMode(path, previous);
+        }
+    }
+
+    /// <summary>
+    /// 真实进程的 stdout/stderr 字节。不用 StringWriter，也不用父进程代码页解码。
+    /// </summary>
+    [Fact]
+    public void NativeProcess_Utf8Bytes_ForChineseValueAndDiagnostic()
+    {
+        using var tmp = new TempDir();
+        byte[] nihao = [0xE4, 0xBD, 0xA0, 0xE5, 0xA5, 0xBD];
+        string nihaoText = Utf8NoBom.GetString(nihao);
+        byte[] body = [.."ZH="u8, .. nihao, (byte)'\n'];
+        string file = tmp.WriteBytes("zh.env", body);
+
+        NativeResult value = RunNative("-q", "--file", file, "ZH");
+        Assert.Equal(ExitCodes.Ok, value.Exit);
+        Assert.Equal(Convert.ToHexString(nihao) + "0A", Convert.ToHexString(value.StdOut));
+        Assert.DoesNotContain("C4E3BAC3", Convert.ToHexString(value.StdOut));
+        Assert.Equal(nihaoText + "\n", Utf8NoBom.GetString(value.StdOut));
+
+        string missing = Path.Combine(tmp.Root, nihaoText + ".env");
+        NativeResult human = RunNative("--file", missing);
+        Assert.Equal(ExitCodes.NotFound, human.Exit);
+        Assert.Empty(human.StdOut);
+        string err = Utf8NoBom.GetString(human.StdErr);
+        Assert.Contains("file not found", err);
+        Assert.Contains(nihaoText, err);
+        Assert.Contains(Convert.ToHexString(nihao), Convert.ToHexString(human.StdErr));
+        Assert.DoesNotContain("C4E3BAC3", Convert.ToHexString(human.StdErr));
+
+        NativeResult json = RunNative("--json", "--file", missing);
+        Assert.Equal(ExitCodes.NotFound, json.Exit);
+        string jsonText = Utf8NoBom.GetString(json.StdOut);
+        using JsonDocument doc = JsonDocument.Parse(jsonText);
+        Assert.Equal("not_found", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Contains(nihaoText, doc.RootElement.GetProperty("error").GetProperty("message").GetString());
+        Assert.Contains(Convert.ToHexString(nihao), Convert.ToHexString(json.StdOut));
+        Assert.DoesNotContain("C4E3BAC3", Convert.ToHexString(json.StdOut));
+    }
+
+    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+
+    private static void AssertPermissionDenied(string path, string secret)
+    {
+        CliResult r = Run("--json", "--file", path, "TOKEN");
+        Assert.Equal(ExitCodes.PermissionDenied, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("permission_denied", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        Assert.DoesNotContain(secret, r.StdOut);
+        Assert.DoesNotContain(secret, r.StdErr);
+    }
+
+    private readonly record struct NativeResult(int Exit, byte[] StdOut, byte[] StdErr);
+
+    /// <summary>读子进程原始字节，再用无 BOM 的 UTF-8 解码。不经过父进程控制台代码页。</summary>
+    private static NativeResult RunNative(params string[] args)
+    {
+        string dll = typeof(Program).Assembly.Location;
+        string dir = Path.GetDirectoryName(dll)!;
+        string exeName = OperatingSystem.IsWindows() ? "envx.exe" : "envx";
+        string exe = Path.Combine(dir, exeName);
+        var psi = new ProcessStartInfo
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        if (File.Exists(exe))
+        {
+            psi.FileName = exe;
+        }
+        else
+        {
+            psi.FileName = "dotnet";
+            psi.ArgumentList.Add("exec");
+            psi.ArgumentList.Add(dll);
+        }
+
+        foreach (string arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using Process process = Process.Start(psi)!;
+        Task<byte[]> stdoutTask = ReadAllBytesAsync(process.StandardOutput.BaseStream);
+        Task<byte[]> stderrTask = ReadAllBytesAsync(process.StandardError.BaseStream);
+        process.WaitForExit();
+        return new NativeResult(process.ExitCode, stdoutTask.GetAwaiter().GetResult(), stderrTask.GetAwaiter().GetResult());
+    }
+
+    private static async Task<byte[]> ReadAllBytesAsync(Stream stream)
+    {
+        using var buffer = new MemoryStream();
+        await stream.CopyToAsync(buffer);
+        return buffer.ToArray();
+    }
+
+    private static void RunTool(string fileName, params string[] args)
+    {
+        var psi = new ProcessStartInfo(fileName)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            CreateNoWindow = true,
+        };
+        foreach (string arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using Process process = Process.Start(psi)!;
+        Task<byte[]> stdoutTask = ReadAllBytesAsync(process.StandardOutput.BaseStream);
+        Task<byte[]> stderrTask = ReadAllBytesAsync(process.StandardError.BaseStream);
+        process.WaitForExit();
+        stdoutTask.GetAwaiter().GetResult();
+        stderrTask.GetAwaiter().GetResult();
+        Assert.Equal(0, process.ExitCode);
     }
 }

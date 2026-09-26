@@ -27,6 +27,9 @@ internal sealed class EnvxException(string code, string message, int exitCode) :
     public static EnvxException InvalidLine(int line, string message)
         => new("invalid_line", $"line {line}: {message}", ExitCodes.InvalidInput);
 
+    public static EnvxException InvalidEncoding(string message)
+        => new("invalid_encoding", message, ExitCodes.InvalidInput);
+
     public static EnvxException NotFound(string message)
         => new("not_found", message, ExitCodes.NotFound);
 
