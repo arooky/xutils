@@ -1,8 +1,8 @@
 # pidofx — 按进程名列出匹配 PID
 
-> 状态：v0.6 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.6.0 · 日期：2026-09-20
+> 状态：v0.6.1 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.6.1 · 日期：2026-10-05
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> v0.5 已发布 **`--started`**。v0.6 把 **内存表** 从 §10 升格为本版定稿：可选 `--memory`，每个匹配进程附带内存字节。缺省不加该 flag 时人类轨与 JSON 进程对象形状与 v0.5 相同（仅 envelope `version` 升为 `0.6.0`）。JSON 字段名写死为 **`rss_bytes`**。Windows 用 `GetProcessMemoryInfo` 的 `WorkingSetSize`（`PROCESS_QUERY_LIMITED_INFORMATION`）；Toolhelp `PROCESSENTRY32` 无工作集字段，无第二来源。Linux 读 `/proc/<pid>/statm` 第二字段（驻留页）× `sysconf(_SC_PAGESIZE)` 换成字节；本版不读 `/proc/<pid>/status` 的 `VmRSS`。页大小与 `/proc` 都是 I/O：换算函数可注入测试。读不到则为 JSON `null`，**不**因此改成退出码 5。禁止假装同一 syscall。只读，不杀进程。不做 `--port`（那是 ownx 的领域）、macOS `libproc`、组树（归 proctree）。不改 proctree / waitx。
+> v0.5 已发布 **`--started`**。v0.6 把 **内存表** 从 §10 升格为本版定稿：可选 `--memory`，每个匹配进程附带内存字节。缺省不加该 flag 时人类轨与 JSON 进程对象形状与 v0.5 相同（仅 envelope `version` 升为 `0.6.0`）。JSON 字段名写死为 **`rss_bytes`**。Windows 用 `GetProcessMemoryInfo` 的 `WorkingSetSize`（`PROCESS_QUERY_LIMITED_INFORMATION`）；Toolhelp `PROCESSENTRY32` 无工作集字段，无第二来源。Linux 读 `/proc/<pid>/statm` 第二字段（驻留页）× `sysconf(_SC_PAGESIZE)` 换成字节；本版不读 `/proc/<pid>/status` 的 `VmRSS`。页大小与 `/proc` 都是 I/O：换算函数可注入测试。读不到则为 JSON `null`，**不**因此改成退出码 5。禁止假装同一 syscall。只读，不杀进程。不做 `--port`（那是 ownx 的领域）、macOS `libproc`、组树（归 proctree）。不改 proctree / waitx。v0.6.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。驻留页 × 页大小超过 `uint64_t` 时换算返回空（JSON `null`），禁止无符号回绕。
 > 与 proctree 分界：proctree 出树（已有 `--name` 出子树）；pidofx 出扁平 PID 列表，不复制成第二棵树。`--paths` 只附带路径字符串，`--started` 只附带启动时刻，`--memory` 只附带 RSS 字节，不组树。
 > CMake 根与 `release-cpp.yml` 的 `pidofx-v*` 已接入（§9.2）。本版不新增 vcpkg 依赖。Windows 另链系统自带 `psapi`（`GetProcessMemoryInfo`）。
 
@@ -39,10 +39,13 @@ JSON envelope 的 `command` 字段恒为工具名 `pidofx`（对齐 sizex / time
 | v0.3（已发布） | `--parent`：每个匹配进程附带 ppid；Windows Toolhelp `th32ParentProcessID`；Linux `/proc/<pid>/stat` | 已实现、合入 master 并以 `pidofx-v0.3.0` 打标签发布（本版不覆盖） |
 | v0.4（已发布） | `--paths`：每个匹配进程附带可执行路径；Windows `QueryFullProcessImageNameW`（失败再试 Toolhelp 模块 `szExePath`）；Linux `/proc/<pid>/exe` | 已实现、合入 master 并以 `pidofx-v0.4.0` 打标签发布（本版不覆盖） |
 | v0.5（已发布） | `--started`：每个匹配进程附带启动时刻（UTC RFC3339）；JSON 字段名写死 `started_at`；Windows `GetProcessTimes`；Linux `/proc/<pid>/stat` `starttime` 换墙钟 | 已实现、合入 master 并以 `pidofx-v0.5.0` 打标签发布（本版不覆盖） |
-| **v0.6（本版）** | `--memory`：每个匹配进程附带 RSS 字节；JSON 字段名写死 `rss_bytes`；Windows `GetProcessMemoryInfo` `WorkingSetSize`；Linux `/proc/<pid>/statm` 驻留页 × 页大小 | 本文档定稿范围；无该 flag 时人类轨与 JSON 进程对象形状与 v0.5 相同（envelope `version` 升为 `0.6.0`） |
+| v0.6（已发布） | `--memory`：每个匹配进程附带 RSS 字节；JSON 字段名写死 `rss_bytes`；Windows `GetProcessMemoryInfo` `WorkingSetSize`；Linux `/proc/<pid>/statm` 驻留页 × 页大小 | 已实现、合入 master 并以 `pidofx-v0.6.0` 打标签发布（本版不覆盖）；无该 flag 时人类轨与 JSON 进程对象形状与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`） |
+| **v0.6.1（本版）** | 无新 flag | `rss_pages_to_bytes`：`resident_pages × page_size` 超过 `uint64_t` 时返回空，禁止无符号回绕；envelope `version` 升为 `0.6.1` |
 | v0.7+（扩展，仅记录不实现） | `--port`（归 ownx）、macOS `libproc`、杀进程、组树（归 proctree） | 见 §10 |
 
 v0.6 兼容说明：不传 `--memory` 时，名字匹配、人类默认一行 PID、`-v` 的 `pid<TAB>name`、JSON 进程对象仅 `pid`/`name`（无 `--command-line` 时不出现 `command_line` 键，无 `--parent` 时不出现 `ppid` 键，无 `--paths` 时不出现 `exe_path` 键，无 `--started` 时不出现 `started_at` 键，且**不出现 `rss_bytes` 键**）与 v0.5 相同。后续扩展**不得**把 `--port` 做成 pidofx 的领域，也不得把组树复制进本工具。
+
+v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（envelope `version` 升为 `0.6.1`）。可表示的驻留页乘积不变。`page_size<=0`、解析失败，以及乘积超过 `uint64_t` 时 `rss_bytes` 仍为空 / JSON `null`，不改退出码。不覆盖 `pidofx-v0.6.0`。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -52,7 +55,7 @@ v0.6 兼容说明：不传 `--memory` 时，名字匹配、人类默认一行 PI
 | `-q, --quiet` | 只输出结果本身：人类轨一行一个 PID。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先**；有 `--parent` / `--paths` / `--started` / `--memory` 时也不打印 ppid / 路径 / 启动时刻 / RSS |
 | `-v, --verbose` | 详细模式：无 `--command-line` 时每行 `pid<TAB>name`；有 `--parent` / `--paths` / `--started` / `--memory` 时附加列紧挨 PID（见 §2.2.2–§2.2.5）。可叠加 `-vv`：stderr 追加 `match_count=<n> platform=<...>`。stdout 结果轨不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `-v` 行的 `name`，无色时仍打印 name，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `pidofx 0.6.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `pidofx 0.6.1` |
 
 **不提供 `--dry-run`**：pidofx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -189,7 +192,7 @@ v0.6 兼容说明：不传 `--memory` 时，名字匹配、人类默认一行 PI
 - 每个命中进程附带 **RSS 字节**。不按内存过滤，不组树。
 - **单位**（两轨同源）：字节整数，无单位后缀、无千分位。人类轨十进制；JSON 无符号整数。
 - **Windows**：`OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `GetProcessMemoryInfo` 取 `PROCESS_MEMORY_COUNTERS.WorkingSetSize`（已是字节）。Toolhelp `PROCESSENTRY32` **没有**工作集字段，本版不以 WMI `WorkingSetSize` / `NtQuerySystemInformation` 作为第二来源。拿不到则为空。
-- **Linux**：读 `/proc/<pid>/statm`，取第二字段（resident set size，单位为页），乘以 `sysconf(_SC_PAGESIZE)` 得字节。契约写死这条换算；本版**不**读 `/proc/<pid>/status` 的 `VmRSS`（kB）。页大小每个进程查询时读取（`sysconf`）；`page_size<=0` 或解析失败则为空。`/proc` 与页大小都是 I/O，不是纯函数。
+- **Linux**：读 `/proc/<pid>/statm`，取第二字段（resident set size，单位为页），乘以 `sysconf(_SC_PAGESIZE)` 得字节。契约写死这条换算；本版**不**读 `/proc/<pid>/status` 的 `VmRSS`（kB）。页大小每个进程查询时读取（`sysconf`）；`page_size<=0`、解析失败，或乘积超过 `uint64_t` 则为空，禁止无符号回绕。`/proc` 与页大小都是 I/O，不是纯函数。
 - 单 PID 读不到 RSS**不**改成退出码 5；只有整次快照无权限才是 5。
 - **人类默认轨**（未 `-v`、未 `-q`）：RSS 在已有附加列之后（`--started` 之后）：
   - 仅 `--memory`：每行 `pid<TAB>rss_bytes`（空值仍保留 TAB，第二列可空）
@@ -201,13 +204,13 @@ v0.6 兼容说明：不传 `--memory` 时，名字匹配、人类默认一行 PI
   - 仅 `--memory`：`pid<TAB>rss_bytes<TAB>name`；有 `--command-line` 再追加 `<TAB>command_line`
   - 有 `--parent` / `--paths` / `--started` 时按上表在 name 前插入对应列。
 - **`-q` 优先**：即使有 `--memory` 也只印 PID。
-- JSON 每个 process **增加** `rss_bytes`：读到为无符号整数，读不到为 **`null`**。无 `--memory` 时**不得**出现 `rss_bytes` 键。
+- JSON 每个 process **增加** `rss_bytes`：读到且乘积可装入 `uint64` 时为无符号整数；读不到、页大小无效或乘积溢出为 **`null`**。无 `--memory` 时**不得**出现 `rss_bytes` 键。
 
 无该 flag 时不读取内存；JSON 进程对象不出现 `rss_bytes` 键。Linux 无该 flag 时不读 `/proc/<pid>/statm`。Windows 无该 flag 时不 `GetProcessMemoryInfo`。与 `--paths` / `--started` 叠用时各自 `OpenProcess`，禁止假装同一 syscall。
 
 `--memory` 后面的非 option 词仍是位置参数进程名（例如 `pidofx --memory foo` 表示查询 `foo`）。
 
-工作集/RSS 是瞬时值：两次快照之间可以变化。命令级只断言形状（整数或空/null）与自发现至少一项为正整数；不把两次 `GetProcessMemoryInfo` / `statm` 读数当作必须相等。换算公式本身用注入的驻留页与页大小做单测。
+工作集/RSS 是瞬时值：两次快照之间可以变化。命令级只断言形状（整数或空/null）与自发现至少一项为正整数；不把两次 `GetProcessMemoryInfo` / `statm` 读数当作必须相等。换算公式本身用注入的驻留页与页大小做单测，覆盖正常值、非正页大小、恰好可表示的边界与溢出边界。
 
 ### 2.3 人类轨
 
@@ -451,7 +454,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -471,7 +474,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -491,7 +494,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -511,7 +514,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -531,7 +534,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -551,7 +554,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -571,7 +574,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "pidofx",
   "ok": false,
   "result": null,
@@ -602,7 +605,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | `ppid` | uint32 | **仅当传入 `--parent` 时出现**。Windows 为 Toolhelp `th32ParentProcessID`；Linux 为 `/proc/<pid>/stat` 解析出的父 PID。读不到则为 `0`。非 null。无该 flag 时**不得**出现此键 |
 | `exe_path` | string\|null | **仅当传入 `--paths` 时出现**。Windows 为 `QueryFullProcessImageNameW`（失败则 Toolhelp 模块 `szExePath`）；Linux 为 `readlink /proc/<pid>/exe`。读到为 UTF-8 字符串，读不到为 **`null`**。无该 flag 时**不得**出现此键。字段名写死为 `exe_path`，不用 `path` |
 | `started_at` | string\|null | **仅当传入 `--started` 时出现**。UTC RFC3339 秒级（`YYYY-MM-DDTHH:MM:SSZ`）。Windows 为 `GetProcessTimes` 的 `CreationTime`（截断到秒）；Linux 为 `/proc/<pid>/stat` `starttime` 加 `btime` 除以 `CLK_TCK`。读到为字符串，读不到为 **`null`**。无该 flag 时**不得**出现此键。字段名写死为 `started_at` |
-| `rss_bytes` | uint64\|null | **仅当传入 `--memory` 时出现**。Windows 为 `GetProcessMemoryInfo` 的 `WorkingSetSize`（字节）；Linux 为 `/proc/<pid>/statm` 第二字段 × `PAGESIZE`。读到为无符号整数，读不到为 **`null`**。无该 flag 时**不得**出现此键。字段名写死为 `rss_bytes`，不用 `memory` |
+| `rss_bytes` | uint64\|null | **仅当传入 `--memory` 时出现**。Windows 为 `GetProcessMemoryInfo` 的 `WorkingSetSize`（字节）；Linux 为 `/proc/<pid>/statm` 第二字段 × `PAGESIZE`。读到且乘积可装入 `uint64` 时为无符号整数；读不到、页大小无效或乘积溢出为 **`null`**。无该 flag 时**不得**出现此键。字段名写死为 `rss_bytes`，不用 `memory` |
 
 机器轨始终带 `name`；人类默认轨只印 PID（有 `--parent` 时印 `pid<TAB>ppid`，有 `--paths` 时路径紧挨 PID 之后，有 `--started` 时启动时刻接在已有附加列之后，有 `--memory` 时 RSS 接在已有附加列之后），来自同一 `processes`。序列化：非 ASCII 进程名 / cmdline / 路径原样 UTF-8，不 `\uXXXX` 转义。
 
@@ -639,7 +642,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 - ppid（仅 `--parent`）：读 `/proc/<pid>/stat`，定位最后一个 `)` 之后解析 state 与 ppid。读失败则为 `0`。无该 flag 且无 `--started` 时不读 `stat`。
 - 路径（仅 `--paths`）：`readlink /proc/<pid>/exe`。读失败则为空（JSON `null`）。无该 flag 时不读 `exe`。
 - 启动时刻（仅 `--started`）：读 `/proc/<pid>/stat` 的 `starttime`；快照级读一次 `/proc/stat` 的 `btime` 与 `sysconf(_SC_CLK_TCK)`。换算失败则为空（JSON `null`）。无该 flag 时不解析 `starttime`、不读 `btime`。
-- RSS（仅 `--memory`）：读 `/proc/<pid>/statm` 第二字段（驻留页）× `sysconf(_SC_PAGESIZE)`。读失败、页大小无效则为空（JSON `null`）。无该 flag 时不读 `statm`。不读 `status` 的 `VmRSS`。
+- RSS（仅 `--memory`）：读 `/proc/<pid>/statm` 第二字段（驻留页）× `sysconf(_SC_PAGESIZE)`。读失败、页大小无效或乘积超过 `uint64_t` 则为空（JSON `null`），禁止无符号回绕。无该 flag 时不读 `statm`。不读 `status` 的 `VmRSS`。
 - 快照**非原子**。时钟与页大小是 I/O。
 
 ### 5.3 macOS 与其它
@@ -702,7 +705,7 @@ xutils-cpp/
 
 ## 8. 测试计划
 
-对齐 conventions §6 三层。匹配是纯函数；快照与命令级测试必须走真实 I/O，**禁止**把 Toolhelp / WMI / `/proc` / `QueryFullProcessImageName` / `GetProcessTimes` / `GetProcessMemoryInfo` 当纯函数 mock 掉命令级用例。FILETIME / Linux `starttime` 换 Unix 秒与 RFC3339 格式化可注入单测；`statm` 驻留页 × 页大小可注入单测。保留全部 v0.1 / v0.2 / v0.3 / v0.4 / v0.5 兼容测试。
+对齐 conventions §6 三层。匹配是纯函数；快照与命令级测试必须走真实 I/O，**禁止**把 Toolhelp / WMI / `/proc` / `QueryFullProcessImageName` / `GetProcessTimes` / `GetProcessMemoryInfo` 当纯函数 mock 掉命令级用例。FILETIME / Linux `starttime` 换 Unix 秒与 RFC3339 格式化可注入单测；`statm` 驻留页 × 页大小可注入单测。保留全部 v0.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 兼容测试。
 
 ### 8.1 核心单元测试（`match.cpp` / `started.cpp` / `memory.cpp`，注入 `vector<ProcessRecord>` 与换算参数）
 
@@ -720,13 +723,13 @@ xutils-cpp/
 - `linux_starttime_to_unix_sec`：注入 `starttime`/`CLK_TCK`/`btime`；`CLK_TCK<=0` → nullopt。
 - `parse_starttime_from_stat`：括号含空格的 comm 仍能取到第 20 字段。
 - `parse_statm_resident_pages`：注入 `statm` 文本取第二字段；缺字段 → nullopt。
-- `rss_pages_to_bytes`：注入驻留页与页大小；`page_size<=0` → nullopt。
+- `rss_pages_to_bytes`：注入驻留页与页大小；正常值得到字节；`page_size<=0` → nullopt；恰好可表示的乘积保留；超过 `uint64_t` → nullopt，不回绕。
 
 ### 8.2 命令级（拉起真实 `pidofx`）
 
 - §2.5 十二条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`/`processes`）。
 - `--help` 文本含这十二条示例字符串，以及 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
-- `-V` → `pidofx 0.6.0`。
+- `-V` → `pidofx 0.6.1`。
 - 示例 2：进程对象**不得**含 `command_line` 键，也**不得**含 `ppid` / `exe_path` / `started_at` / `rss_bytes` 键。
 - 示例 4：每个 process 的 `command_line` 为 string，无 `ppid` / `exe_path` / `started_at` / `rss_bytes` 键。
 - 示例 5：人类轨每行两列十进制整数（`pid<TAB>ppid`）。
@@ -746,14 +749,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 已含 `pidofx`；`-V` 断言 `0.6.0`、自名命中退出 0、`--json` envelope（无 `command_line` / `ppid` / `exe_path` / `started_at` / `rss_bytes` 键）、零匹配退出 1、保留 `--json --command-line pidofx`、`--json --parent pidofx`、`--json --paths pidofx` 与 `--json --started pidofx`，追加 `--json --memory pidofx`（`rss_bytes` 为无符号整数或 null；自进程应为正整数）。CI `release-cpp.yml` 的 `pidofx-v*` 已覆盖，本版不改。
+`scripts/smoke.ps1`：`ValidateSet` 已含 `pidofx`；`-V` 断言 `0.6.1`、自名命中退出 0、`--json` envelope（无 `command_line` / `ppid` / `exe_path` / `started_at` / `rss_bytes` 键）、零匹配退出 1、保留 `--json --command-line pidofx`、`--json --parent pidofx`、`--json --paths pidofx` 与 `--json --started pidofx`，保留 `--json --memory pidofx`（`rss_bytes` 为无符号整数或 null；自进程应为正整数）。CI `release-cpp.yml` 的 `pidofx-v*` 已覆盖，本版不改。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`pidofx.exe` / `pidofx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `pidofx 0.6.0`。独立附注标签 `pidofx-v0.6.0`。不覆盖 `pidofx-v0.4.0` / `pidofx-v0.5.0`。
+- `-V/--version` 输出 `pidofx 0.6.1`。独立附注标签 `pidofx-v0.6.1`。不覆盖 `pidofx-v0.6.0`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -766,8 +769,8 @@ xutils-cpp/
 | 路径 | 本版改动 |
 |------|----------|
 | `xutils-cpp/apps/pidofx/**`、`xutils-cpp/tests/pidofx/**` | 实现与测试 |
-| `scripts/smoke.ps1` | 版本串 `0.6.0`；追加 `--memory` 冒烟 |
-| `README.md` | pidofx 行升到 v0.6.0 |
+| `scripts/smoke.ps1` | 仅版本串 `0.6.1` |
+| `README.md` | pidofx 行升到 v0.6.1 |
 | `xutils-cpp/CMakeLists.txt` | 不改（v0.1 已接入） |
 | `xutils-cpp/vcpkg.json` | 不改 |
 | `.github/workflows/release-cpp.yml` | 不改（`pidofx-v*` 已覆盖） |

@@ -233,7 +233,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     CHECK(j["command"] == "pidofx");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -259,7 +259,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_pidofx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("pidofx 0.6.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("pidofx 0.6.1") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -303,7 +303,7 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -449,7 +449,7 @@ TEST_CASE("示例 6：pidofx --json --parent pidofx 含 ppid") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -520,7 +520,7 @@ TEST_CASE("示例 8：pidofx --json --paths pidofx 含 exe_path") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -610,7 +610,7 @@ TEST_CASE("示例 10：pidofx --json --started pidofx 含 started_at") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -721,7 +721,7 @@ TEST_CASE("示例 12：pidofx --json --memory pidofx 含 rss_bytes") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());

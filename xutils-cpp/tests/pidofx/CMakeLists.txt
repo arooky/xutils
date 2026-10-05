@@ -9,7 +9,7 @@ target_link_libraries(pidofx_tests PRIVATE pidofx_core pidofx_output doctest::do
 file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." PIDOFX_REPO_ROOT)
 target_compile_definitions(pidofx_tests PRIVATE
   PIDOFX_EXECUTABLE="$<TARGET_FILE:pidofx>"
-  PIDOFX_VERSION="0.6.0"
+  PIDOFX_VERSION="0.6.1"
   PIDOFX_REPO_ROOT="${PIDOFX_REPO_ROOT}"
 )
 add_dependencies(pidofx_tests pidofx)

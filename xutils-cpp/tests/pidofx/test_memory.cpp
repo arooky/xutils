@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <cstdint>
+#include <limits>
 #include <string>
 
 using pidofx::core::parse_statm_resident_pages;
@@ -24,4 +26,21 @@ TEST_CASE("rss_pages_to_bytes 注入页大小") {
     const auto zero = rss_pages_to_bytes(0, 4096);
     REQUIRE(zero.has_value());
     CHECK(*zero == 0);
+}
+
+TEST_CASE("rss_pages_to_bytes 拒绝无符号回绕") {
+    constexpr auto kMax = std::numeric_limits<std::uint64_t>::max();
+    constexpr long kPage = 4096;
+    const auto max_pages = kMax / static_cast<std::uint64_t>(kPage);
+
+    const auto exact = rss_pages_to_bytes(max_pages, kPage);
+    REQUIRE(exact.has_value());
+    CHECK(*exact == max_pages * static_cast<std::uint64_t>(kPage));
+
+    const auto full = rss_pages_to_bytes(kMax, 1);
+    REQUIRE(full.has_value());
+    CHECK(*full == kMax);
+
+    CHECK_FALSE(rss_pages_to_bytes(max_pages + 1, kPage).has_value());
+    CHECK_FALSE(rss_pages_to_bytes(kMax, 2).has_value());
 }
