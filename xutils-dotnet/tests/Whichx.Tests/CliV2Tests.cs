@@ -1,3 +1,4 @@
+using System.Text;
 using Whichx;
 using static Whichx.Tests.CliRunner;
 
@@ -70,7 +71,7 @@ public class CliV2Tests
         CliResult r = Run(null, null, TestPathExt, "resolve", "tool", "--json", "--env", missing);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.6.1","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.6.2","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -118,7 +119,7 @@ public class CliV2Tests
         CliResult r = Run(null, null, TestPathExt, "path", "--json", "--env", missing);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.6.1","command":"path","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.6.2","command":"path","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -140,6 +141,91 @@ public class CliV2Tests
         CliResult r = Run(null, null, null, "resolve", "--help");
         Assert.Contains("whichx resolve dotnet --env terminal-a.json", r.StdOut);
         Assert.Contains("4   资源不存在（--env 快照文件不存在）", r.StdOut);
+        Assert.Contains("快照格式或编码非法", r.StdOut);
+    }
+
+    [Fact]
+    public void ResolveEnv_IllegalUtf8_Exit3_DoesNotSubstitute()
+    {
+        // 非法 UTF-8 不得换成 U+FFFD 后继续解析。
+        using var temp = new TempPath();
+        byte[] head = Encoding.UTF8.GetBytes("{\"path\":\"a");
+        byte[] tail = Encoding.UTF8.GetBytes("b\"}");
+        byte[] bytes = new byte[head.Length + 1 + tail.Length];
+        head.CopyTo(bytes, 0);
+        bytes[head.Length] = 0xFF;
+        tail.CopyTo(bytes, head.Length + 1);
+        string file = WriteBytes(temp, bytes);
+
+        CliResult r = Run(null, null, TestPathExt, "resolve", "tool", "--json", "--env", file);
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Contains("\"code\":\"invalid_env_file\"", r.StdOut);
+        Assert.Contains("invalid encoding", r.StdOut);
+        Assert.DoesNotContain("\uFFFD", r.StdOut);
+        Assert.DoesNotContain("\uFFFD", r.StdErr);
+    }
+
+    [Fact]
+    public void ResolveEnv_TruncatedUtf16_Exit3()
+    {
+        using var temp = new TempPath();
+        byte[] body = Encoding.Unicode.GetBytes("{\"path\":\"/usr/bin\"}");
+        byte[] bytes = new byte[2 + body.Length - 1];
+        bytes[0] = 0xFF;
+        bytes[1] = 0xFE;
+        body.AsSpan(0, body.Length - 1).CopyTo(bytes.AsSpan(2));
+        string file = WriteBytes(temp, bytes);
+
+        CliResult r = Run(null, null, TestPathExt, "resolve", "tool", "--no-color", "--env", file);
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal("", r.StdOut);
+        Assert.Contains("invalid encoding", r.StdErr);
+        Assert.DoesNotContain("\uFFFD", r.StdErr);
+    }
+
+    [Fact]
+    public void ResolveEnv_Utf8Bom_ResolvesSnapshotPath()
+    {
+        using var temp = new TempPath();
+        string snapDir = temp.Dir("snapshot");
+        string selected = TempPath.Exe(snapDir, ExeName("tool"));
+        byte[] json = Encoding.UTF8.GetBytes($$"""{ "path": "{{J(snapDir)}}" }""");
+        byte[] bytes = new byte[3 + json.Length];
+        bytes[0] = 0xEF;
+        bytes[1] = 0xBB;
+        bytes[2] = 0xBF;
+        json.CopyTo(bytes, 3);
+
+        CliResult r = Run(null, null, TestPathExt, "resolve", "tool", "-q", "--env", WriteBytes(temp, bytes));
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"{selected}\n", r.StdOut);
+    }
+
+    [Fact]
+    public void ResolveEnv_PowerShellUtf16LeBom_ResolvesSnapshotPath()
+    {
+        // 合成带 BOM 的 UTF-16 LE 快照，形状对齐 Windows PowerShell 5.1 的重定向，不读真实环境。
+        using var temp = new TempPath();
+        string snapDir = temp.Dir("snapshot");
+        string selected = TempPath.Exe(snapDir, ExeName("tool"));
+        string json = "{\r\n    \"path\":  \"" + J(snapDir) + "\"\r\n}\r\n";
+        byte[] body = Encoding.Unicode.GetBytes(json);
+        byte[] bytes = new byte[2 + body.Length];
+        bytes[0] = 0xFF;
+        bytes[1] = 0xFE;
+        body.CopyTo(bytes, 2);
+
+        CliResult r = Run(null, null, TestPathExt, "resolve", "tool", "-q", "--env", WriteBytes(temp, bytes));
+        Assert.Equal(0, r.Exit);
+        Assert.Equal($"{selected}\n", r.StdOut);
+        Assert.DoesNotContain("\uFFFD", r.StdOut);
+    }
+
+    private static string WriteBytes(TempPath temp, byte[] bytes)
+    {
+        string file = Path.Combine(temp.Root, "snapshot.bin.json");
+        File.WriteAllBytes(file, bytes);
+        return file;
     }
 
     // ---- --env 与 stdin 批处理组合（设计文档 §2.3：快照加载失败直接结束，不读 stdin） ----
@@ -188,7 +274,7 @@ public class CliV2Tests
         CliResult r = Run("alfa\nbravo\n", JoinPath(d1), TestPathExt, "resolve", "-", "--json", "--env", missing);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.6.1","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.6.2","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -250,7 +336,7 @@ public class CliV2Tests
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--json", "--trace");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.6.1","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"trace":{"type":"binary","target":null,"chain":[]}}]},"error":null}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.6.2","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"trace":{"type":"binary","target":null,"chain":[]}}]},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -330,7 +416,7 @@ public class CliV2Tests
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--json", "--probe-version");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.6.1","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"file_version":null}]},"error":null}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.6.2","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"file_version":null}]},"error":null}""" + "\n",
             r.StdOut);
     }
 

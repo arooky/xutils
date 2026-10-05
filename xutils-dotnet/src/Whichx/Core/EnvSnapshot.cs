@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 
 namespace Whichx;
@@ -12,10 +13,29 @@ public sealed record EnvSnapshotDto(string? Path, string? Pathext);
 
 /// <summary>
 /// --env 环境快照读取（设计文档 §2.3）：只读的"在那个环境下会解析到什么"查询。
-/// 文件不存在 → env_file_not_found（退出码 4）；非 JSON 或缺 path 字段 → invalid_env_file（退出码 3）。
+/// 文件不存在 → env_file_not_found（退出码 4）。
+/// 非 JSON、缺 path，或 BOM 选定编码下的畸形/截断字节 → invalid_env_file（退出码 3）。
+/// 按 BOM 识别与 File.ReadAllText 相同的兼容编码，但使用严格解码器，不把非法字节替换成 U+FFFD。
+/// 无 BOM 视为 UTF-8。带 BOM 的 UTF-16（含 Windows PowerShell ConvertTo-Json 重定向）与 UTF-32 仍可读。
 /// </summary>
 internal static class EnvSnapshot
 {
+    // 严格解码器。不要改回 StreamReader：它按 BOM 换上的是带替换回退的静态 Encoding，非法字节会变成 U+FFFD。
+    private static readonly UTF8Encoding Utf8Strict =
+        new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private static readonly UnicodeEncoding Utf16LeStrict =
+        new(bigEndian: false, byteOrderMark: false, throwOnInvalidBytes: true);
+
+    private static readonly UnicodeEncoding Utf16BeStrict =
+        new(bigEndian: true, byteOrderMark: false, throwOnInvalidBytes: true);
+
+    private static readonly UTF32Encoding Utf32LeStrict =
+        new(bigEndian: false, byteOrderMark: false, throwOnInvalidCharacters: true);
+
+    private static readonly UTF32Encoding Utf32BeStrict =
+        new(bigEndian: true, byteOrderMark: false, throwOnInvalidCharacters: true);
+
     /// <summary>读取并校验快照文件（I/O 边界；解析逻辑在纯函数 Parse 中）。</summary>
     internal static EnvSnapshotDto Load(string file)
     {
@@ -23,17 +43,77 @@ internal static class EnvSnapshot
         {
             throw WhichxException.EnvFileNotFound(file);
         }
-        string text;
+
+        byte[] bytes;
         try
         {
-            text = File.ReadAllText(file);
+            bytes = File.ReadAllBytes(file);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             // 文件存在但不可读：按格式非法处理（退出码 5 预留未启用，设计文档 §3）
             throw WhichxException.InvalidEnvFile($"cannot read env snapshot file '{file}': {e.Message}");
         }
+
+        string text;
+        try
+        {
+            text = Decode(bytes);
+        }
+        catch (DecoderFallbackException)
+        {
+            // 诊断不含正文，避免把坏字节或替换字符写出去。
+            throw WhichxException.InvalidEnvFile($"env snapshot file has invalid encoding: '{file}'");
+        }
+
         return Parse(text, file);
+    }
+
+    /// <summary>
+    /// 按 BOM 选择编码并严格解码。BOM 不进入正文。
+    /// 探测顺序与 StreamReader 一致：UTF-16 BE、UTF-32 LE / UTF-16 LE、UTF-8、UTF-32 BE，其余为 UTF-8。
+    /// </summary>
+    internal static string Decode(ReadOnlySpan<byte> bytes)
+    {
+        Encoding encoding;
+        int bomLength;
+        if (bytes.Length >= 2 && bytes[0] == 0xFE && bytes[1] == 0xFF)
+        {
+            encoding = Utf16BeStrict;
+            bomLength = 2;
+        }
+        else if (bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xFE)
+        {
+            // FF FE 00 00 是 UTF-32 LE，必须先于 UTF-16 LE 判定（与 StreamReader 相同）。
+            if (bytes.Length >= 4 && bytes[2] == 0x00 && bytes[3] == 0x00)
+            {
+                encoding = Utf32LeStrict;
+                bomLength = 4;
+            }
+            else
+            {
+                encoding = Utf16LeStrict;
+                bomLength = 2;
+            }
+        }
+        else if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
+        {
+            encoding = Utf8Strict;
+            bomLength = 3;
+        }
+        else if (bytes.Length >= 4
+            && bytes[0] == 0x00 && bytes[1] == 0x00 && bytes[2] == 0xFE && bytes[3] == 0xFF)
+        {
+            encoding = Utf32BeStrict;
+            bomLength = 4;
+        }
+        else
+        {
+            encoding = Utf8Strict;
+            bomLength = 0;
+        }
+
+        return encoding.GetString(bytes[bomLength..]);
     }
 
     /// <summary>纯函数解析（供单测）：非 JSON / 非对象 / 缺 path 字段 → invalid_env_file。</summary>

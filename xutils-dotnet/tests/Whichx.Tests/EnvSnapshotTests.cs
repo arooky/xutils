@@ -1,3 +1,4 @@
+using System.Text;
 using Whichx;
 
 namespace Whichx.Tests;
@@ -60,5 +61,190 @@ public class EnvSnapshotTests
         WhichxException e = Assert.Throws<WhichxException>(() => EnvSnapshot.Load(missing));
         Assert.Equal("env_file_not_found", e.Code);
         Assert.Equal(ExitCodes.NotFound, e.ExitCode);
+    }
+
+    [Fact]
+    public void Load_IllegalUtf8_ThrowsInvalidEnvFile()
+    {
+        // 0xFF 夹在字符串里：旧的 ReadAllText 会换成 U+FFFD，JSON 仍能解析。
+        byte[] head = Encoding.UTF8.GetBytes("{\"path\":\"a");
+        byte[] tail = Encoding.UTF8.GetBytes("b\"}");
+        byte[] bytes = new byte[head.Length + 1 + tail.Length];
+        head.CopyTo(bytes, 0);
+        bytes[head.Length] = 0xFF;
+        tail.CopyTo(bytes, head.Length + 1);
+
+        WhichxException e = LoadBytes(bytes);
+        AssertInvalidEncoding(e);
+    }
+
+    [Fact]
+    public void Load_TruncatedUtf8Sequence_ThrowsInvalidEnvFile()
+    {
+        // U+20AC 的 UTF-8 是 E2 82 AC；这里丢掉最后一字节。
+        byte[] head = Encoding.UTF8.GetBytes("{\"path\":\"x");
+        byte[] tail = Encoding.UTF8.GetBytes("\"}");
+        byte[] bytes = new byte[head.Length + 2 + tail.Length];
+        head.CopyTo(bytes, 0);
+        bytes[head.Length] = 0xE2;
+        bytes[head.Length + 1] = 0x82;
+        tail.CopyTo(bytes, head.Length + 2);
+
+        WhichxException e = LoadBytes(bytes);
+        AssertInvalidEncoding(e);
+    }
+
+    [Fact]
+    public void Load_TruncatedUtf16_ThrowsInvalidEnvFile()
+    {
+        // Windows PowerShell 重定向的 UTF-16 LE BOM，正文少一个字节。
+        byte[] body = Encoding.Unicode.GetBytes("{\"path\":\"/usr/bin\"}");
+        byte[] bytes = new byte[2 + body.Length - 1];
+        bytes[0] = 0xFF;
+        bytes[1] = 0xFE;
+        body.AsSpan(0, body.Length - 1).CopyTo(bytes.AsSpan(2));
+
+        WhichxException e = LoadBytes(bytes);
+        AssertInvalidEncoding(e);
+    }
+
+    [Fact]
+    public void Load_Utf8Bom_ReadsSnapshot()
+    {
+        byte[] json = Encoding.UTF8.GetBytes("""{"path":"/usr/bin","pathext":".sh"}""");
+        byte[] bytes = new byte[3 + json.Length];
+        bytes[0] = 0xEF;
+        bytes[1] = 0xBB;
+        bytes[2] = 0xBF;
+        json.CopyTo(bytes, 3);
+
+        EnvSnapshotDto dto = LoadOk(bytes);
+        Assert.Equal("/usr/bin", dto.Path);
+        Assert.Equal(".sh", dto.Pathext);
+        Assert.DoesNotContain('\uFEFF', dto.Path!);
+    }
+
+    [Fact]
+    public void Load_PowerShellUtf16LeBom_ReadsSnapshot()
+    {
+        // 合成 Windows PowerShell 5.1「ConvertTo-Json 再重定向」的字节：
+        // UTF-16 LE BOM、CRLF、冒号后两个空格。路径是夹具，不读真实环境。
+        const string json = "{\r\n    \"path\":  \"C:\\\\Tools\\\\bin\",\r\n    \"pathext\":  \".EXE;.CMD\"\r\n}\r\n";
+        byte[] bytes = Utf16LeBom(json);
+        Assert.Equal(0xFF, bytes[0]);
+        Assert.Equal(0xFE, bytes[1]);
+
+        EnvSnapshotDto dto = LoadOk(bytes);
+        Assert.Equal(@"C:\Tools\bin", dto.Path);
+        Assert.Equal(".EXE;.CMD", dto.Pathext);
+        Assert.DoesNotContain('\uFFFD', dto.Path!);
+    }
+
+    [Fact]
+    public void Load_Utf16BeBom_ReadsSnapshot()
+    {
+        byte[] body = new UnicodeEncoding(bigEndian: true, byteOrderMark: false).GetBytes("""{"path":"/opt/bin"}""");
+        byte[] bytes = new byte[2 + body.Length];
+        bytes[0] = 0xFE;
+        bytes[1] = 0xFF;
+        body.CopyTo(bytes, 2);
+
+        EnvSnapshotDto dto = LoadOk(bytes);
+        Assert.Equal("/opt/bin", dto.Path);
+    }
+
+    [Fact]
+    public void Load_Utf32LeBom_ReadsSnapshot()
+    {
+        // FF FE 00 00 必须判成 UTF-32 LE，不能当成 UTF-16 LE。
+        byte[] body = new UTF32Encoding(bigEndian: false, byteOrderMark: false).GetBytes("""{"path":"/bin"}""");
+        byte[] bytes = new byte[4 + body.Length];
+        bytes[0] = 0xFF;
+        bytes[1] = 0xFE;
+        bytes[2] = 0x00;
+        bytes[3] = 0x00;
+        body.CopyTo(bytes, 4);
+
+        EnvSnapshotDto dto = LoadOk(bytes);
+        Assert.Equal("/bin", dto.Path);
+    }
+
+    [Fact]
+    public void Load_LiteralReplacementCharacter_IsAccepted()
+    {
+        // 正文里合法的 U+FFFD（EF BF BD）不是解码失败。
+        byte[] head = Encoding.UTF8.GetBytes("{\"path\":\"a");
+        byte[] tail = Encoding.UTF8.GetBytes("b\"}");
+        byte[] bytes = new byte[head.Length + 3 + tail.Length];
+        head.CopyTo(bytes, 0);
+        bytes[head.Length] = 0xEF;
+        bytes[head.Length + 1] = 0xBF;
+        bytes[head.Length + 2] = 0xBD;
+        tail.CopyTo(bytes, head.Length + 3);
+
+        EnvSnapshotDto dto = LoadOk(bytes);
+        Assert.Equal("a\uFFFDb", dto.Path);
+    }
+
+    private static byte[] Utf16LeBom(string text)
+    {
+        byte[] body = Encoding.Unicode.GetBytes(text);
+        byte[] all = new byte[2 + body.Length];
+        all[0] = 0xFF;
+        all[1] = 0xFE;
+        body.CopyTo(all, 2);
+        return all;
+    }
+
+    private static WhichxException LoadBytes(byte[] bytes)
+    {
+        string path = WriteTemp(bytes);
+        try
+        {
+            return Assert.Throws<WhichxException>(() => EnvSnapshot.Load(path));
+        }
+        finally
+        {
+            TryDelete(path);
+        }
+    }
+
+    private static EnvSnapshotDto LoadOk(byte[] bytes)
+    {
+        string path = WriteTemp(bytes);
+        try
+        {
+            return EnvSnapshot.Load(path);
+        }
+        finally
+        {
+            TryDelete(path);
+        }
+    }
+
+    private static void AssertInvalidEncoding(WhichxException e)
+    {
+        Assert.Equal("invalid_env_file", e.Code);
+        Assert.Equal(ExitCodes.InvalidInput, e.ExitCode);
+        Assert.Contains("invalid encoding", e.Message);
+        Assert.DoesNotContain("\uFFFD", e.Message);
+    }
+
+    private static string WriteTemp(byte[] bytes)
+    {
+        string path = Path.Combine(Path.GetTempPath(), "whichx-env-" + Guid.NewGuid().ToString("N") + ".json");
+        File.WriteAllBytes(path, bytes);
+        return path;
+    }
+
+    private static void TryDelete(string path)
+    {
+        try
+        {
+            File.Delete(path);
+        }
+        catch (IOException)
+        {
+        }
     }
 }

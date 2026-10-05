@@ -21,7 +21,7 @@ public sealed class WhichxException(string code, string message, int exitCode) :
     public static WhichxException EnvFileNotFound(string file)
         => new("env_file_not_found", $"env snapshot file not found: '{file}'", ExitCodes.NotFound);
 
-    /// <summary>--env 快照格式非法（非 JSON 或缺 path 字段）→ 退出码 3（设计文档 §2.3）。</summary>
+    /// <summary>--env 快照格式或编码非法（非 JSON、缺 path、畸形/截断字节）→ 退出码 3（设计文档 §2.3）。</summary>
     public static WhichxException InvalidEnvFile(string message)
         => new("invalid_env_file", message, ExitCodes.InvalidInput);
 }
