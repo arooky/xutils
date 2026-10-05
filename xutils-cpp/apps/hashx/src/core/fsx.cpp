@@ -201,4 +201,21 @@ std::string generic_relative_utf8(const std::filesystem::path& path, const std::
     return s;
 }
 
+bool is_json_manifest_relative_path(std::string_view utf8) {
+    if (utf8.empty() || utf8.find('\0') != std::string_view::npos) {
+        return false;
+    }
+    const auto path = utf8_to_path(utf8);
+    // 盘符、UNC、根目录（/foo、\foo）以及盘符相对（C:foo）在 join 时都会离开 root。
+    if (path.empty() || path.is_absolute() || path.has_root_name() || path.has_root_directory()) {
+        return false;
+    }
+    for (const auto& part : path) {
+        if (part == "..") {
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace hashx::core

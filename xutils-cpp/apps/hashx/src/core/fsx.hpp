@@ -42,4 +42,7 @@ std::optional<std::string> directory_id(const std::filesystem::path& path);
 
 std::string generic_relative_utf8(const std::filesystem::path& path, const std::filesystem::path& root);
 
+// JSON manifest 的 files[].path：非空、无根、无 `..` 分量。GNU 校验和路径不走此函数。
+bool is_json_manifest_relative_path(std::string_view utf8);
+
 }  // namespace hashx::core

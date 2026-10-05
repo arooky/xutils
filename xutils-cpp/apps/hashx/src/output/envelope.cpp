@@ -1,5 +1,6 @@
 #include "envelope.hpp"
 
+#include "core/fsx.hpp"
 #include "version.hpp"
 
 #include <nlohmann/json.hpp>
@@ -367,46 +368,112 @@ void write_diff(std::ostream& out, std::ostream& err, const DiffReport& report, 
     }
 }
 
-ParsedManifest parse_manifest_envelope(std::string_view json_text) {
+namespace {
+
+ParsedManifest fail_manifest(std::string message) {
     ParsedManifest parsed;
-    nlohmann::json j;
-    try {
-        j = nlohmann::json::parse(json_text.begin(), json_text.end());
-    } catch (const nlohmann::json::exception& e) {
-        parsed.error_code = "invalid_manifest";
-        parsed.error_message = std::string("清单不是合法 JSON：") + e.what();
-        return parsed;
+    parsed.error_code = "invalid_manifest";
+    parsed.error_message = std::move(message);
+    return parsed;
+}
+
+ParsedManifest parse_manifest_object(const nlohmann::json& j) {
+    if (!j.is_object()) {
+        return fail_manifest("清单不是 hashx manifest envelope");
     }
-    if (!j.is_object() || j.value("tool", "") != "hashx" || j.value("command", "") != "manifest") {
-        parsed.error_code = "invalid_manifest";
-        parsed.error_message = "清单不是 hashx manifest envelope";
-        return parsed;
+    if (!j.contains("tool") || !j.contains("command")) {
+        return fail_manifest("清单不是 hashx manifest envelope");
     }
-    if (!j.contains("result") || !j["result"].is_object()) {
-        parsed.error_code = "invalid_manifest";
-        parsed.error_message = "清单缺少 result";
-        return parsed;
+    if (!j["tool"].is_string() || !j["command"].is_string()) {
+        return fail_manifest("清单字段类型无效");
+    }
+    if (j["tool"].get<std::string>() != "hashx" || j["command"].get<std::string>() != "manifest") {
+        return fail_manifest("清单不是 hashx manifest envelope");
+    }
+    if (!j.contains("result")) {
+        return fail_manifest("清单缺少 result");
+    }
+    if (!j["result"].is_object()) {
+        return fail_manifest("清单字段类型无效");
     }
     const auto& r = j["result"];
-    if (r.value("schema", "") != "hashx/manifest/v1") {
-        parsed.error_code = "invalid_manifest";
-        parsed.error_message = "清单 schema 不是 hashx/manifest/v1";
-        return parsed;
+    if (!r.contains("schema")) {
+        return fail_manifest("清单 schema 不是 hashx/manifest/v1");
     }
+    if (!r["schema"].is_string()) {
+        return fail_manifest("清单字段类型无效");
+    }
+    if (r["schema"].get<std::string>() != "hashx/manifest/v1") {
+        return fail_manifest("清单 schema 不是 hashx/manifest/v1");
+    }
+
+    ParsedManifest parsed;
     parsed.report.schema = "hashx/manifest/v1";
-    parsed.report.algorithm = r.value("algorithm", "sha256");
-    parsed.report.root = r.value("root", "");
-    if (r.contains("files") && r["files"].is_array()) {
+    if (r.contains("algorithm")) {
+        if (!r["algorithm"].is_string()) {
+            return fail_manifest("清单字段类型无效");
+        }
+        parsed.report.algorithm = r["algorithm"].get<std::string>();
+    } else {
+        parsed.report.algorithm = "sha256";
+    }
+    if (r.contains("root")) {
+        if (!r["root"].is_string()) {
+            return fail_manifest("清单字段类型无效");
+        }
+        parsed.report.root = r["root"].get<std::string>();
+    }
+    if (r.contains("files")) {
+        if (!r["files"].is_array()) {
+            return fail_manifest("清单字段类型无效");
+        }
         for (const auto& f : r["files"]) {
+            if (!f.is_object()) {
+                return fail_manifest("清单 files 项不是对象");
+            }
+            if (!f.contains("path") || !f["path"].is_string()) {
+                return fail_manifest("清单字段类型无效");
+            }
+            const auto path = f["path"].get<std::string>();
+            if (!core::is_json_manifest_relative_path(path)) {
+                return fail_manifest("清单 path 不是非空相对路径");
+            }
             ManifestFileJson row;
-            row.path = f.value("path", "");
-            row.size = f.value("size", static_cast<std::uint64_t>(0));
-            row.hash = f.value("hash", "");
+            row.path = path;
+            if (f.contains("size")) {
+                if (!f["size"].is_number_unsigned()) {
+                    return fail_manifest("清单字段类型无效");
+                }
+                row.size = f["size"].get<std::uint64_t>();
+            }
+            if (f.contains("hash")) {
+                if (!f["hash"].is_string()) {
+                    return fail_manifest("清单字段类型无效");
+                }
+                row.hash = f["hash"].get<std::string>();
+            }
             parsed.report.files.push_back(std::move(row));
         }
     }
     parsed.ok = true;
     return parsed;
+}
+
+}  // namespace
+
+ParsedManifest parse_manifest_envelope(std::string_view json_text) {
+    nlohmann::json j;
+    try {
+        j = nlohmann::json::parse(json_text.begin(), json_text.end());
+    } catch (const nlohmann::json::exception& e) {
+        return fail_manifest(std::string("清单不是合法 JSON：") + e.what());
+    }
+    try {
+        return parse_manifest_object(j);
+    } catch (const nlohmann::json::exception&) {
+        // 类型不匹配时 nlohmann 会抛 type_error / out_of_range；一律收成 invalid_manifest。
+        return fail_manifest("清单字段类型无效");
+    }
 }
 
 }  // namespace hashx::output

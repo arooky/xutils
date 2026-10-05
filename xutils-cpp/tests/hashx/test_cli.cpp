@@ -285,6 +285,34 @@ struct TempTree {
     }
 };
 
+std::string path_to_utf8(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const auto u8 = path.u8string();
+    return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
+#else
+    return path.string();
+#endif
+}
+
+nlohmann::json manifest_envelope(const std::string& root, nlohmann::json files) {
+    return nlohmann::json{
+        {"tool", "hashx"},
+        {"version", "0.7.1"},
+        {"command", "manifest"},
+        {"ok", true},
+        {"result",
+         {{"schema", "hashx/manifest/v1"},
+          {"algorithm", "sha256"},
+          {"root", root},
+          {"files", std::move(files)}}},
+    };
+}
+
+void write_json_file(const std::filesystem::path& path, const nlohmann::json& body) {
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out << body.dump();
+}
+
 constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 constexpr const char* kReadmeRel = "samples/fixtures/tree/docs/README.md";
 constexpr const char* kTreeRel = "samples/fixtures/tree";
@@ -299,12 +327,12 @@ constexpr const char* kAbcSha256 =
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.7.0") {
+TEST_CASE("hashx -V 输出 hashx 0.7.1") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.7.0") != std::string::npos);
+    CHECK(out.find("hashx 0.7.1") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -348,7 +376,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -967,7 +995,7 @@ TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "duplicates");
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
     CHECK(j["result"]["groups"].is_array());
     CHECK(j["result"]["groups"].empty());
     CHECK(j["result"]["group_count"].get<int>() == 0);
@@ -1051,7 +1079,7 @@ TEST_CASE("§2.9 示例 11：diff 夹具 tree 对自身无差异") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "diff");
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
     CHECK(j["result"]["added"].is_array());
     CHECK(j["result"]["added"].empty());
     CHECK(j["result"]["removed"].empty());
@@ -1138,7 +1166,7 @@ TEST_CASE("§2.9 示例 13：hash --algorithm blake3 夹具 main.cpp") {
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
     CHECK(j["result"]["algorithm"] == "blake3");
     CHECK(j["result"]["files"][0]["hash"] == kMainBlake3);
 
@@ -1196,4 +1224,96 @@ TEST_CASE("JSON blake3 清单与 --algorithm sha256 不一致 → 退出码 2") 
     const auto cmp = run_hashx({"compare", "--algorithm", "BLAKE3", kMainRel, kMainRel});
     CHECK(cmp.exit_code == 0);
     CHECK(strip_cr(cmp.out).find("equal") != std::string::npos);
+}
+
+TEST_CASE("verify JSON 非对象 files 项 → 退出码 3") {
+    TempTree tree("hashx-v071-item");
+    const auto man = tree.root / "bad-item.json";
+    write_json_file(man, manifest_envelope(".", nlohmann::json::parse(R"([1])")));
+    const auto r = run_hashx({"verify", "--json", man.string()});
+    CHECK(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_manifest");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("verify JSON 错误字段类型 → 退出码 3") {
+    TempTree tree("hashx-v071-type");
+    tree.write_file(tree.root / "a.txt", "abc");
+    nlohmann::json files = nlohmann::json::array({nlohmann::json{{"path", "a.txt"}, {"size", "3"}, {"hash", kAbcSha256}}});
+    const auto man = tree.root / "bad-type.json";
+    write_json_file(man, manifest_envelope(path_to_utf8(tree.root), std::move(files)));
+    const auto r = run_hashx({"verify", "--json", man.string()});
+    CHECK(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["error"]["code"] == "invalid_manifest");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("verify JSON 绝对 path 不越过 root") {
+    TempTree tree("hashx-v071-abs");
+    const auto outside = tree.root / "outside.txt";
+    tree.write_file(outside, "abc");
+    const auto root = tree.root / "root";
+    std::filesystem::create_directories(root);
+    nlohmann::json files = nlohmann::json::array(
+        {nlohmann::json{{"path", path_to_utf8(std::filesystem::absolute(outside))}, {"size", 3}, {"hash", kAbcSha256}}});
+    const auto man = tree.root / "abs.json";
+    write_json_file(man, manifest_envelope(path_to_utf8(root), std::move(files)));
+    const auto r = run_hashx({"verify", "--json", man.string()});
+    CHECK(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["error"]["code"] == "invalid_manifest");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("verify JSON ../ 不越过 root") {
+    TempTree tree("hashx-v071-dotdot");
+    tree.write_file(tree.root / "secret.txt", "abc");
+    const auto root = tree.root / "root";
+    std::filesystem::create_directories(root);
+    nlohmann::json files =
+        nlohmann::json::array({nlohmann::json{{"path", "../secret.txt"}, {"size", 3}, {"hash", kAbcSha256}}});
+    const auto man = tree.root / "dotdot.json";
+    write_json_file(man, manifest_envelope(path_to_utf8(root), std::move(files)));
+    const auto r = run_hashx({"verify", "--json", man.string()});
+    CHECK(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["error"]["code"] == "invalid_manifest");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("verify JSON 合法相对路径") {
+    TempTree tree("hashx-v071-rel");
+    const auto root = tree.root / "root";
+    tree.write_file(root / "sub" / "a.txt", "abc");
+    nlohmann::json files = nlohmann::json::array({nlohmann::json{{"path", "sub/a.txt"}, {"size", 3}, {"hash", kAbcSha256}}});
+    const auto man = tree.root / "ok.json";
+    write_json_file(man, manifest_envelope(path_to_utf8(root), std::move(files)));
+    const auto r = run_hashx({"verify", "--json", man.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["matched"] == 1);
+    CHECK(j["result"]["files"][0]["status"] == "match");
+    CHECK(j["result"]["files"][0]["path"] == "sub/a.txt");
+}
+
+TEST_CASE("verify GNU 绝对路径仍打开该文件") {
+    TempTree tree("hashx-v071-gnu-abs");
+    const auto file = tree.root / "payload.txt";
+    tree.write_file(file, "abc");
+    const auto sums = tree.root / "sums.txt";
+    {
+        std::ofstream out(sums, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << kAbcSha256 << "  " << path_to_utf8(std::filesystem::absolute(file)) << '\n';
+    }
+    const auto r = run_hashx({"verify", "--json", sums.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["matched"] == 1);
+    CHECK(j["result"]["files"][0]["status"] == "match");
 }
