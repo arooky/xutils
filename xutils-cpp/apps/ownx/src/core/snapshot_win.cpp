@@ -1,6 +1,7 @@
 #include "snapshot.hpp"
 
 #include "exit_codes.hpp"
+#include "module_scan.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -17,13 +18,10 @@
 #include <RestartManager.h>
 #include <winsvc.h>
 
-#include <atomic>
 #include <chrono>
 #include <cstring>
-#include <memory>
 #include <string>
 #include <string_view>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -376,8 +374,6 @@ bool names_equal_ci(std::string_view a, std::string_view b) {
                                 static_cast<int>(wb.size()), TRUE) == CSTR_EQUAL;
 }
 
-enum class ModuleScan { Hit, Miss, Timeout };
-
 bool process_loaded_module(HANDLE proc, std::string_view want_base) {
     DWORD needed = 0;
     if (!EnumProcessModulesEx(proc, nullptr, 0, &needed, LIST_MODULES_ALL) && needed == 0) {
@@ -414,24 +410,15 @@ bool process_loaded_module(HANDLE proc, std::string_view want_base) {
 
 // EnumProcessModulesEx 在个别挂起/调试中的进程上会无限阻塞。
 // 单 PID 超时则跳过该进程，避免整次 dll 查询卡死（快照本就非原子）。
+// 返回后 proc 归 worker：枚举返回后、发布完成状态前恰好 CloseHandle 一次。
+// 调用方无论 Hit / Miss / Timeout 都不得再关。永久阻塞则不关闭，句柄保持有效。
 ModuleScan process_loaded_module_bounded(HANDLE proc, std::string want_base) {
-    auto done = std::make_shared<std::atomic<bool>>(false);
-    auto hit = std::make_shared<std::atomic<bool>>(false);
-    std::thread worker([proc, want_base, done, hit] {
-        hit->store(process_loaded_module(proc, want_base), std::memory_order_release);
-        done->store(true, std::memory_order_release);
-    });
-    const auto deadline =
-        std::chrono::steady_clock::now() + std::chrono::milliseconds(200);
-    while (!done->load(std::memory_order_acquire)) {
-        if (std::chrono::steady_clock::now() >= deadline) {
-            worker.detach();
-            return ModuleScan::Timeout;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-    }
-    worker.join();
-    return hit->load(std::memory_order_acquire) ? ModuleScan::Hit : ModuleScan::Miss;
+    return run_bounded_module_scan(
+        [proc, want_base = std::move(want_base)] {
+            return process_loaded_module(proc, want_base);
+        },
+        [proc] { CloseHandle(proc); }, kModuleScanBudget,
+        [] { return std::chrono::steady_clock::now(); });
 }
 
 DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view basename) {
@@ -474,10 +461,8 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
             CloseHandle(proc);
             continue;
         }
+        // 所有权已交给 worker。Hit / Miss / Timeout 都不再 CloseHandle。
         const auto scan = process_loaded_module_bounded(proc, std::string(basename));
-        if (scan != ModuleScan::Timeout) {
-            CloseHandle(proc);
-        }
         if (scan == ModuleScan::Hit) {
             HolderRecord h;
             h.pid = pid;
