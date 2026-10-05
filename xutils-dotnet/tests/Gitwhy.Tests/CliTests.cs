@@ -225,7 +225,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitwhy 0.4.1\n", r.StdOut);
+        Assert.Equal("gitwhy 0.4.2\n", r.StdOut);
     }
 
     [Theory]
@@ -281,7 +281,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitwhy", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
         Assert.Equal("gitwhy", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -420,6 +420,54 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Equal("中文.txt", Envelope(r.StdOut).GetProperty("result").GetProperty("path").GetString());
         Assert.Equal("unicode", Envelope(r.StdOut).GetProperty("result").GetProperty("subject").GetString());
+    }
+
+    /// <summary>
+    /// 仓库把 log 输出设成非 UTF-8 时，log / blame 仍应按 UTF-8 取回作者与主题。
+    /// 只写临时仓库的本地配置，不碰全局 Git 配置，也不使用业务仓库。
+    /// </summary>
+    [Fact]
+    public void NonUtf8LogOutputEncoding_KeepsAuthorAndSubject()
+    {
+        const string author = "李雷";
+        const string subject = "主题：说明";
+        using var repo = new TempRepo();
+        repo.Git("config", "i18n.logOutputEncoding", "GBK");
+        repo.Commit("note.txt", "hello\n", subject, author, "lilei@example.com");
+
+        AssertNoReplacement(repo, ["--no-color", "note.txt"], ["--json", "note.txt"], history: false);
+        AssertNoReplacement(repo, ["--no-color", "--line", "1", "note.txt"], ["--json", "--line", "1", "note.txt"], history: false);
+        AssertNoReplacement(repo, ["--no-color", "--history", "1", "note.txt"], ["--json", "--history", "1", "note.txt"], history: true);
+        AssertNoReplacement(
+            repo,
+            ["--no-color", "--history", "1", "--line", "1", "note.txt"],
+            ["--json", "--history", "1", "--line", "1", "note.txt"],
+            history: true);
+
+        void AssertNoReplacement(TempRepo target, string[] humanArgs, string[] jsonArgs, bool history)
+        {
+            CliResult human = RunInCwd(target.Root, humanArgs);
+            CliResult json = RunInCwd(target.Root, jsonArgs);
+            Assert.Equal(ExitCodes.Ok, human.Exit);
+            Assert.Equal(ExitCodes.Ok, json.Exit);
+            Assert.Empty(human.StdErr);
+            Assert.Empty(json.StdErr);
+            Assert.DoesNotContain("\uFFFD", human.StdOut);
+            Assert.DoesNotContain("\uFFFD", json.StdOut);
+            Assert.Contains(author, human.StdOut);
+            Assert.Contains(subject, human.StdOut);
+            JsonElement result = Envelope(json.StdOut).GetProperty("result");
+            Assert.Equal(author, result.GetProperty("author_name").GetString());
+            Assert.Equal(subject, result.GetProperty("subject").GetString());
+            if (!history)
+            {
+                return;
+            }
+
+            JsonElement commit = result.GetProperty("commits")[0];
+            Assert.Equal(author, commit.GetProperty("author_name").GetString());
+            Assert.Equal(subject, commit.GetProperty("subject").GetString());
+        }
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 状态：v0.4.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.1
+> 状态：v0.4.2 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.2
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -61,12 +61,15 @@ gitwhy [options] <path>
 | v0.2（已发布） | `--follow`：跨重命名追踪该路径最后一次变更（spawn `git log --follow -1`） | 缺省不加 `--follow`，与 v0.1 兼容；标签 `gitwhy-v0.2.0` |
 | v0.3（已发布） | `--line <N>`：对该文件第 N 行做只读 blame（spawn `git blame -L N,N --porcelain`） | 缺省不加 `--line`，与 v0.2 兼容；标签 `gitwhy-v0.3.0`（本版不覆盖） |
 | v0.4（已发布） | `--history [<n>]`：对该路径列出最近 n 次提交（缺省 n=10）；可与 `--follow` 同用；与 `--line` 同用时为该行的 `git log -L` 历史 | 缺省不加 `--history`，与 v0.3 兼容；标签 `gitwhy-v0.4.0`（本版不覆盖） |
-| **v0.4.1（本版补丁）** | `--` 之后的路径不再被当成未知选项 | 不新增 flag、不升 minor；envelope 与 `-V` 为 `0.4.1` |
+| v0.4.1（已发布） | `--` 之后的路径不再被当成未知选项 | 不新增 flag；标签 `gitwhy-v0.4.1`（本版不覆盖） |
+| **v0.4.2（本版补丁）** | `git log` / `git blame` 显式覆盖 `i18n.logOutputEncoding=utf-8`。仓库把 log 输出改成非 UTF-8 时，作者与主题不再被按 UTF-8 解码成 U+FFFD | 不新增 flag、不升 minor；envelope 与 `-V` 为 `0.4.2` |
 | 更后 | gitk / TUI、写操作、裸仓、作者汇总 | 明确非目标，见 §6 |
 
 v0.4 兼容：不传 `--history` 时，spawn 仍为 `git log -1` 或 `git blame`（可加 `--follow` / `--line`）；人类轨布局与 v0.3 相同。`--json` 的 `version` 在 v0.4 升为 `0.4.0`，并**追加**默认字段 `history=null`、`commits=null`。`follow` / `line` 字段含义不变。顶层 `sha` / `author_*` / `subject` 等仍表示**最近一次**变更。
 
-v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出现在 `--` 之前才判为用法错误。envelope `version` 与 `-V/--version` 为 `0.4.1`。
+v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出现在 `--` 之前才判为用法错误。
+
+v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。envelope `version` 与 `-V/--version` 为 `0.4.2`。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -78,7 +81,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.4.1`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.4.2`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -170,7 +173,7 @@ gitwhy --history 2 README.md
 - `git -C <start> rev-parse --show-toplevel` 得到工作树根
 - pathspec 用相对 toplevel 的 `/` 路径交给 `git log` / `git blame`
 - 通过 `ProcessStartInfo` + `ArgumentList` spawn 本机 `git`，不经 shell，不引 LibGit2Sharp
-- 固定注入 `-C <toplevel> -c core.quotepath=false`
+- 固定注入 `-C <toplevel> -c core.quotepath=false -c i18n.logOutputEncoding=utf-8`。两个 `-c` 都在子命令之前；`quotepath` 仍在前。其后的 `log` / `blame` 参数顺序与 v0.4.1 相同。`logOutputEncoding` 覆盖仓库或用户配置里的同名项，保证作者、主题和文件名按 UTF-8 输出
 - 环境变量 `GIT_TERMINAL_PROMPT=0`
 - stdout/stderr 按 **UTF-8**
 - 子进程超时 **30s** → 退出码 **124**
@@ -318,7 +321,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -350,7 +353,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -393,6 +396,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 - 路径参数在 Windows 上同时接受 `/` 与 `\`；Linux/macOS 按 POSIX 路径
 - 所有文本按 UTF-8 处理（conventions §4）；git log / blame 解析器将 CRLF / CR 规范为 LF
 - `core.quotepath=false`，中文等 Unicode 文件名按 UTF-8 原样进入 `path` / numstat
+- 命令行 `i18n.logOutputEncoding=utf-8` 盖过仓库的非 UTF-8 `logOutputEncoding`。不覆盖时，GBK 等输出被按 UTF-8 解码会变成 U+FFFD；覆盖后人类轨与 `--json` 仍是作者和主题原文
 - Git 可执行文件名：`git`（Windows 上即 PATH 中的 `git.exe`）
 - 只支持**工作树**；裸仓视为 `not_a_repo`
 - 本机必须安装 Git；工具不捆绑 git
@@ -429,8 +433,8 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 | 文件 | v0.4 | 说明 |
 |------|------|------|
 | `xutils-dotnet/src/Gitwhy` 与 `tests/Gitwhy.Tests` | 改 | 本版实现与测试 |
-| `scripts/smoke.ps1` | 改 | `-V` 期望与 envelope `version` 对齐 `0.4.1`（v0.4 已追加 `--history 2`） |
-| `README.md` | 改 | gitwhy 行升到 v0.4.1 |
+| `scripts/smoke.ps1` | 改 | `-V` 期望与 envelope `version` 对齐 `0.4.2`（不改其他工具用例） |
+| `README.md` | 改 | gitwhy 行升到 v0.4.2 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `gitwhy-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -446,7 +450,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` / `osx-arm64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.2`。
 
 ## 9. 实现与测试要点
 
@@ -461,8 +465,9 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 非法 N（`0` / `-1` / `foo`）→ 3；`--line` 缺参数 → 2；`--line` + `--follow` → 2；越界行 → 3
 - 非法 history n（`0` / `--history=-1` / `--history=foo`）→ 3；`--history` 省略 n → 10
 - 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF；二进制 numstat → `null`
+- 临时 Git 仓库只写本地 `i18n.logOutputEncoding=GBK`（不写全局配置、不用业务仓库），提交非 ASCII 作者与主题。缺省 `git log`、`--line` 的 `git blame`、`--history`、`--history --line` 的人类轨与 `--json` 原文都不得出现 U+FFFD，作者与主题与提交时一致
 - 交叉点（最小）：见 §7.2
 
 ## 10. v0.4 范围冻结
 
-v0.4 只交付 `--history`。v0.4.1 不扩命令面：只把 `--` 之后的路径从未知选项里放开，版本号升到 `0.4.1`。不覆盖 `gitwhy-v0.4.0`。`--deleted` 旗标、裸仓、man/completion、整文件 blame、gitrecent 式作者汇总均不进入本标签。
+v0.4 只交付 `--history`。v0.4.1 不扩命令面：只把 `--` 之后的路径从未知选项里放开。v0.4.2 不扩命令面：只让 `git log` / `git blame` 的输出编码固定为 UTF-8，版本号升到 `0.4.2`。不覆盖 `gitwhy-v0.4.1`。`--deleted` 旗标、裸仓、man/completion、整文件 blame、gitrecent 式作者汇总均不进入本标签。

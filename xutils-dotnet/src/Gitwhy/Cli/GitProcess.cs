@@ -196,6 +196,10 @@ internal static class GitProcess
         psi.ArgumentList.Add(repoPath);
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("core.quotepath=false");
+        // 命令行 -c 盖过仓库或用户的 i18n.logOutputEncoding，且必须在子命令之前。
+        // quotepath 仍在前；log / blame 参数顺序不改。只作用于本次进程，不写配置。
+        psi.ArgumentList.Add("-c");
+        psi.ArgumentList.Add("i18n.logOutputEncoding=utf-8");
         foreach (string arg in gitArgs)
         {
             psi.ArgumentList.Add(arg);
