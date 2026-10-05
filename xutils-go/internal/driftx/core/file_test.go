@@ -1,6 +1,8 @@
 package core
 
 import (
+	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -170,7 +172,8 @@ func TestReadDirectoryAndWritePermission(t *testing.T) {
 		t.Fatalf("dir read: %v", e)
 	}
 	p := filepath.Join(dir, "ro.json")
-	if err := os.WriteFile(p, []byte("{}\n"), 0o644); err != nil {
+	old := []byte("{}\n")
+	if err := os.WriteFile(p, old, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(p, 0o444); err != nil {
@@ -180,5 +183,123 @@ func TestReadDirectoryAndWritePermission(t *testing.T) {
 	e = WriteDocument(p, Capture(testProbe()))
 	if e == nil || e.Code != CodePermissionDenied {
 		t.Fatalf("readonly write: %v", e)
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, old) {
+		t.Fatalf("只读文件被改写：%q", got)
+	}
+	assertNoDriftxTemp(t, dir)
+}
+
+func TestWriteOverwriteReplacesBytes(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "env.json")
+	if err := os.WriteFile(p, []byte("OLD-SNAPSHOT"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if e := WriteDocument(p, Capture(testProbe())); e != nil {
+		t.Fatal(e)
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte("OLD-SNAPSHOT")) {
+		t.Fatalf("旧字节仍在：%s", raw)
+	}
+	got, e := ReadDocument(p)
+	if e != nil || got.Hostname != "dev-pc" {
+		t.Fatalf("read=%v doc=%+v", e, got)
+	}
+	assertNoDriftxTemp(t, dir)
+}
+
+func TestWriteSyncFailureKeepsOldBytes(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "env.json")
+	old := []byte("KEEP-OLD-BYTES\n")
+	if err := os.WriteFile(p, old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig := syncSnapshot
+	syncSnapshot = func(*os.File) error { return errors.New("sync failed") }
+	t.Cleanup(func() { syncSnapshot = orig })
+
+	e := WriteDocument(p, Capture(testProbe()))
+	if e == nil {
+		t.Fatal("Sync 失败应返回错误")
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, old) {
+		t.Fatalf("旧字节被改：%q", got)
+	}
+	assertNoDriftxTemp(t, dir)
+}
+
+func TestWriteReplaceFailureKeepsOldBytes(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "env.json")
+	old := []byte("KEEP-OLD-BYTES\n")
+	if err := os.WriteFile(p, old, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	orig := replaceSnapshot
+	replaceSnapshot = func(string, string) error { return errors.New("replace failed") }
+	t.Cleanup(func() { replaceSnapshot = orig })
+
+	e := WriteDocument(p, Capture(testProbe()))
+	if e == nil {
+		t.Fatal("替换失败应返回错误")
+	}
+	got, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, old) {
+		t.Fatalf("旧字节被改：%q", got)
+	}
+	assertNoDriftxTemp(t, dir)
+}
+
+func TestWriteReplaceDirectoryKeepsDir(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "target-dir")
+	if err := os.Mkdir(dest, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSnapshotBytes(dest, []byte("must-not-land")); err == nil {
+		t.Fatal("替换目录应失败")
+	}
+	fi, err := os.Stat(dest)
+	if err != nil || !fi.IsDir() {
+		t.Fatalf("目录应保留：%v", err)
+	}
+	entries, err := os.ReadDir(dest)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("目录应仍为空：%v %v", err, entries)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "must-not-land")); err == nil {
+		t.Fatal("失败路径不得留下新文件")
+	}
+	assertNoDriftxTemp(t, dir)
+}
+
+func assertNoDriftxTemp(t *testing.T, dir string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, ent := range entries {
+		name := ent.Name()
+		if strings.Contains(name, ".driftx-") && strings.HasSuffix(name, ".tmp") {
+			t.Fatalf("临时文件残留：%s", name)
+		}
 	}
 }

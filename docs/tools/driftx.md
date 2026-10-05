@@ -1,8 +1,8 @@
 # driftx — 本机环境快照与差异
 
-> 状态：v0.4.1 补丁 · 技术栈：Go · 版本目标：0.4.1
+> 状态：v0.4.2 补丁 · 技术栈：Go · 版本目标：0.4.2
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 负责人：xutils-go 线 · 日期：2026-09-20
+> 负责人：xutils-go 线 · 日期：2026-10-05
 > driftx 是 Go 项目（`xutils-go/`）的工具。落地路径：`cmd/driftx` + `internal/driftx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 resolve / verify / plan / apply、注册表 / VS 工作负载 / 证书 **本版不做**。
 
 ## 1. 一句话定位
@@ -56,11 +56,14 @@ driftx diff [选项] <left> <right>
 | v0.2 | `snapshot` / `diff` 增加 `--scope`：`path` / `tools` / `env`；可重复或逗号分隔；缺省三者全开（与 v0.1 快照形状兼容） | 已发布 |
 | v0.3 | `--probe-version`：对 `found=true` 的条目只读 spawn 版本旗标；`tools[].version`；缺省关（只 LookPath，`version=null`） | 已发布 |
 | v0.4（已发布） | `--tools-file <path>`：额外一行一个工具名，并入 LookPath（及可选 `--probe-version`）；缺省不加，冻结清单与 v0.3 快照形状兼容 | 已发布 `driftx-v0.4.0`（本补丁不覆盖） |
-| **v0.4.1（本版）** | 无新 flag。读入时区分合法空数组与 `null`；版本探测只执行已解析路径与冻结 argv | 稳定化补丁，不扩命令面 |
+| v0.4.1（已发布） | 无新 flag。读入时区分合法空数组与 `null`；版本探测只执行已解析路径与冻结 argv | 已发布 `driftx-v0.4.1`（本补丁不覆盖） |
+| **v0.4.2（本版）** | 无新 flag。覆盖已有快照时先在同目录写临时文件，完整写入、Sync、关闭后再原子替换；此前失败或替换失败都保留原字节并清理临时文件 | 稳定化补丁，不扩命令面 |
 | 更后（仅记录） | 自定义变量清单 / `--vars-file` | 见 §6；本版明确不做 |
 | 明确非目标 | `resolve` / `verify` / `plan` / `apply`；注册表 / VS 工作负载 / 证书 | 本版与更后均不做 apply/plan |
 
 v0.4 扩展**不得**把 driftx 做成环境配置器、envx、whichx，也**不得**把 `--tools-file` 做成改 PATH / 冻结环境变量名的 `--vars-file`。
+
+v0.4.2 兼容：命令面、退出码与 JSON 形状与 v0.4.1 相同，envelope `version` 与 `-V` 为 `0.4.2`。不新增 flag。`snapshot` 覆盖已有普通文件时不再截断打开旧文件。`--dry-run` 仍不创建、不覆盖。
 
 **`--probe-version` 缺省关（写死，不用 `--no-version`）**：conventions §1.2 规定布尔 flag 默认为 false，不成对 `--xxx` / `--no-xxx`（`--no-color` 除外）。因此本版不采用「缺省开探测 + `--no-version` 关掉」，也不另开豁免。未传 `--probe-version` 时行为与 v0.2 相同：只 `LookPath`，不 spawn；JSON 仍写出 `version` 字段且为 `null`（文档字段集相对 v0.2 多此键；缺省关探测时语义仍是「只 which」）。
 
@@ -79,7 +82,7 @@ v0.4 扩展**不得**把 driftx 做成环境配置器、envx、whichx，也**不
 | `--probe-version` | **仅 snapshot**：对 `found=true` 的工具（冻结清单 + `--tools-file` 额外名）只读 spawn 版本旗标（§2.1.2）。缺省 **关**。与 `diff` 同现时忽略（diff 只比较已写入的 `version`） |
 | `--tools-file <path>` | **仅 snapshot**：额外工具名清单（§2.1.3）。缺省 **不加**。与 `diff` 同现时忽略 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `driftx 0.4.1` |
+| `-V, --version` | 版本，输出 `driftx 0.4.2` |
 
 `--dry-run` 必须提供：snapshot 会写文件（conventions §1.2）。不成对 `--no-dry-run`。不成对 `--no-version`。
 
@@ -181,7 +184,7 @@ driftx snapshot --scope tools --tools-file extra.txt env.json
 - 路径指向已有目录 → `error.code="not_a_file"`，退出码 **3**。
 - 父目录不存在 → `error.code="not_found"`，退出码 **4**。
 - 无权写入 → `error.code="permission_denied"`，退出码 **5**。
-- 已有普通文件：**覆盖**（不交互）。覆盖是 I/O。
+- 已有普通文件：**覆盖**（不交互）。覆盖是 I/O。先在目标所在目录创建临时文件（模式 `0644`，受 umask 影响），把完整 JSON 写入、`Sync`、关闭后，再原子替换目标。Windows 使用 `MoveFileExW`（`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`）；其他平台使用同目录 `rename`。替换之前的任何失败，以及替换本身失败，都必须保留目标原字节并删除本次临时文件。禁止先删除旧文件再 `rename`。只读文件仍为 `permission_denied`（退出码 5），不替换。
 - `--dry-run`：仍采集并出报告，`written=false`，不创建/不覆盖文件。
 - 缺少 `<file>`、多余位置参数、未知 flag、未知子命令、非法 `--scope`、`--tools-file` 缺值 → 退出码 **2**。
 - `--tools-file` 指向的清单不存在 → 退出码 **4**（先于写快照）。
@@ -362,7 +365,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。子命�
 ```json
 {
   "tool": "driftx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "snapshot",
   "ok": true,
   "result": {
@@ -398,7 +401,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "diff",
   "ok": false,
   "result": {
@@ -552,8 +555,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/driftx     ./cmd/driftx
 | `win-x64` | `driftx.exe` |
 | `linux-x64` / `osx-arm64` | `driftx` |
 
-- 版本 `0.4.1`，独立附注标签 `driftx-v0.4.1`。不覆盖 `driftx-v0.4.0`。
-- `-V/--version` 输出 `driftx 0.4.1`。
+- 版本 `0.4.2`，独立附注标签 `driftx-v0.4.2`。不覆盖 `driftx-v0.4.1`。
+- `-V/--version` 输出 `driftx 0.4.2`。
 - 项目位置：`xutils-go/cmd/driftx/` + `xutils-go/internal/driftx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -561,6 +564,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/driftx     ./cmd/driftx
 
 - 分层对齐 urlx：`cli` 装配 pflag / 颜色 / 调度；`core` 产出 `SnapshotReport` / `DiffReport`；`output` 只渲染。采集通过可注入 `Probe`（LookupEnv / LookPath / VersionOf / Now / Hostname / GOOS / 分隔符）。
 - PATH 拆分与路径规范化、`--scope` 解析、tools-file 字节解析与去并为纯函数并单测；`LookPath`、读 `--tools-file`、版本 spawn、写文件、时钟为 I/O。`--scope` 关闭 `tools` 或未 `--probe-version` 时测试探针不得被 spawn。
+- 写快照是 I/O。覆盖测试须先放入旧字节：正常覆盖后内容为新文档且无 `.driftx-*.tmp`；`Sync` 失败与替换失败（目标为目录）时旧字节或目录保留，临时文件不残留。禁止把写盘当纯函数。
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖。版本探测用 testdata 夹具覆盖成功首行 / stderr 首行 / 非零 / 超时。`--tools-file` 覆盖注释/空行/去重/缺文件/目录。
 - `--help` 六条示例均有对应测试（临时目录 + 真实采集；示例 6 写 `extra.txt`）。逗号分隔与重复 `--scope` 用单测覆盖。
 - 跨平台显式用例：Windows `/` `\` PATH 条目视为相同；Unix 冒号拆分；CRLF JSON 与 tools-file 可读；空值 vs 未设置。
