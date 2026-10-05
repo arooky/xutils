@@ -348,13 +348,11 @@ bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, 
     std::error_code ec;
     std::filesystem::rename(tmp, dest, ec);
     if (ec) {
-        std::filesystem::remove(dest, ec);
-        std::filesystem::rename(tmp, dest, ec);
-        if (ec) {
-            err = "无法替换目标文件：" + std::string(dest_utf8);
-            std::filesystem::remove(tmp, ec);
-            return false;
-        }
+        // rename 失败必须保留原目标（含已有空目录）。不得先删除目标再重试。
+        err = "无法替换目标文件：" + std::string(dest_utf8);
+        std::error_code rm_ec;
+        std::filesystem::remove(tmp, rm_ec);
+        return false;
     }
 #endif
     return true;

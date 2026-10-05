@@ -1,8 +1,8 @@
 # encx — 文本编码与换行检查/转换
 
-> 状态：v0.7 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.7.0 · 日期：2026-09-20
+> 状态：v0.7.1 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.7.1 · 日期：2026-10-05
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> v0.6 已发布 **gb18030**。v0.7 把 **`--backup`** 从 §10 升格为本版定稿：仅 `convert` / `newline` 对真实路径写回前，把已读原字节复制为同目录 `<文件名>.bak`（已存在则覆盖）。`changed=false` 不写 `.bak`。`--dry-run` 不写盘也不写 `.bak`。stdin `-` 过滤器不写 `.bak`；对 `-` 传 `--backup` → 2。`inspect` / `find` 传 `--backup` → 2。缺省不加 `--backup`，与 v0.6 兼容。utf-16 写回仍不写 BOM。不做 latin-1 / shift-jis、`find --not` 其它编码。不改 headx。读/写文件是 I/O。
+> v0.6 已发布 **gb18030**。v0.7 把 **`--backup`** 从 §10 升格为本版定稿：仅 `convert` / `newline` 对真实路径写回前，把已读原字节复制为同目录 `<文件名>.bak`（已存在则覆盖）。`changed=false` 不写 `.bak`。`--dry-run` 不写盘也不写 `.bak`。stdin `-` 过滤器不写 `.bak`；对 `-` 传 `--backup` → 2。`inspect` / `find` 传 `--backup` → 2。缺省不加 `--backup`，与 v0.6 兼容。utf-16 写回仍不写 BOM。不做 latin-1 / shift-jis、`find --not` 其它编码。不改 headx。v0.7.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow，不扩展 `--backup` 契约。`convert` / `newline` 写回仍先写同目录 `<目标>.encx.tmp` 再替换。POSIX 上 `rename` 失败后保留原目标、删除本次临时文件并返回失败，不得先删除目标再重试。Windows `MoveFileExW`（`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`）保持原语义。读/写文件是 I/O。
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已覆盖 encx（§9.2）。vcpkg 已有 libiconv，本版不新加依赖。
 
 ## 1. 一句话定位
@@ -41,10 +41,13 @@ JSON envelope 的 `command` 为子命令名（`inspect` / `find` / `convert` / `
 | v0.4（已发布） | 可重复 `--exclude <glob>`：inspect / find / convert / newline 递归时，相对顶层路径匹配则跳过 | 已发布 `encx-v0.4.0`（本版不覆盖） |
 | v0.5（已发布） | 单独 `-` = stdin：inspect / find 整份当一个文件（path `-`）；convert / newline 转换体写 stdout、不写盘；`--dry-run` 只报告不吐转换体；与真实路径混用 → 2 | 已发布 `encx-v0.5.0`（本版不覆盖） |
 | v0.6（已发布） | 白名单加入 `gb18030`：inspect 检测、convert `--from`/`--to` 经 libiconv `GB18030`；检测在合法 GBK 之后才报四字节 GB18030 | 已发布 `encx-v0.6.0`（本版不覆盖） |
-| **v0.7（本版）** | `--backup`：仅 convert / newline 对真实路径写回前留同目录 `<文件名>.bak` | 本文档定稿范围 |
+| v0.7（已发布） | `--backup`：仅 convert / newline 对真实路径写回前留同目录 `<文件名>.bak` | 已发布 `encx-v0.7.0`（本版不覆盖） |
+| **v0.7.1（本版）** | 无新 flag、不升 minor | POSIX `rename` 失败时保留原目标，清理本次 `<目标>.encx.tmp` 并返回失败；Windows `MoveFileExW` 路径保持原语义 |
 | v0.8+（扩展，仅记录不实现） | `find --not` 其它编码、latin-1 / shift-jis | 见 §10 |
 
 v0.7 兼容：不加 `--backup` 时，inspect/find/convert/newline 的 JSON 形状、退出码与人类轨（除 envelope `version` 升为 `0.7.0`）与 v0.6 一致。JSON **不**新增 `backup` 键；人类轨也不打印 `.bak` 路径。纯 GBK 字节（如 `D6 D0`）仍报 `gbk`。`find --not` 仍仅 utf-8（`--not gbk` / `--not gb18030` / `--not utf-8-bom` → 2）。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 测试。`utf-16le`/`utf-16be` 写回仍不写 BOM（含 stdout）。
+
+v0.7.1 兼容：命令面、退出码与 JSON 形状与 v0.7.0 一致（除 envelope `version` 升为 `0.7.1`）。`--backup` 契约不变。写回替换失败仍是既有 `io_error`、退出码 **1**。以已有目录（含空目录）作为替换目标时必须失败，原目录保留，`.encx.tmp` 不残留。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 / v0.7 测试。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -54,7 +57,7 @@ v0.7 兼容：不加 `--backup` 时，inspect/find/convert/newline 的 JSON 形�
 | `-q, --quiet` | 只输出结果本身：`inspect` 每文件一行 `path encoding newline`；`find` 每命中一行路径；`convert`/`newline` 对**文件**只打印发生（或 dry-run 将发生）变更的路径。stdin 过滤器人类轨非 dry-run 时 stdout **只**放转换体，`-q` 不另印路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 size / 检测备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响。stdin 过滤器人类轨非 dry-run 时，`converted` / `rewrote newlines` 状态行仅 `-v` 写 stderr |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀人类轨 Encoding/Newline 标签，无色时键名与取值仍在 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.7.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.7.1` |
 | `--dry-run` | **仅 `convert` / `newline`**：报告将改哪些文件（或 stdin 将发生的变更），不写盘、**不吐转换体**、**不写 `.bak`**。`inspect` / `find` 只读，不提供本 flag |
 | `--backup` | **v0.7，仅 `convert` / `newline`**。对真实路径且即将写回（`changed=true`、非 `--dry-run`）时，写回前把已读原字节复制为同目录 `<文件名>.bak`（如 `main.cpp.bak`；已存在则覆盖）。`changed=false` 不写 `.bak`。stdin `-` 不写 `.bak`；对 `-` 传本 flag → **2**。`inspect` / `find` 不提供本 flag（传入 → **2**）。缺省不加，与 v0.6 兼容。无短 flag |
 | `--exclude <glob>` | **v0.4**。可重复。inspect / find / convert / newline 递归时排除匹配 glob 的子路径（§2.8）。缺省不排除。空模式或非法 glob → **3**。缺值 → **2**。无短 flag。单独 `-` 的 stdin 不走 glob |
@@ -155,7 +158,7 @@ encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --dr
 
 规则：
 
-- 无 `--dry-run`、路径为真实文件：就地改写（同目录临时文件再 replace；失败删除临时文件，不留半截目标）
+- 无 `--dry-run`、路径为真实文件：就地改写。先把完整内容写入同目录 `<目标名>.encx.tmp`，再替换目标。成功后不留临时文件。替换失败时删除本次临时文件并**保留原目标**（已有空目录不得被删掉再换成文件）。POSIX：`rename` 失败后直接返回失败，不得 `remove` 目标再重试。Windows：`MoveFileExW` + `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`，失败同样只删临时文件。`newline` 写回走同一路径
 - `--backup`（v0.7）：仅真实路径、`changed=true`、非 `--dry-run` 时，在 replace **之前**把已读原字节写成同目录 `<文件名>.bak`（已存在则覆盖）。backup 失败则不写目标，该条目 `io_error`、退出 **1**。`changed=false` 不写 `.bak`（已有 `.bak` 也不删）。JSON 不新增 `backup` 键；人类轨不打印 `.bak` 路径
 - 单独 `-`（v0.5）：读 stdin 全部字节，**不写盘、不写 `.bak`**。对 `-` 传 `--backup` → 退出码 **2**（进入 I/O 前，`usage_error`）。人类轨且非 `--json` 且非 `--dry-run` 时，stdout **只**放转码后的字节（Windows 二进制模式，避免擅自改换行）；状态行不写 stdout（`-v` 时写 stderr）。`--json` 占用 stdout，故不吐转换体，envelope 的 `files[0].path` 为 `-`
 - 有 `--dry-run`：只报告将发生的变更，字节与 mtime 不变、**不写 `.bak`**（可与 `--backup` 同现）；stdin 模式下 stdout **不吐转换体**（人类轨 `would convert - : ...`）
@@ -358,9 +361,9 @@ encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --ba
 | 4 | 资源不存在 | 顶层路径不存在 |
 | 5 | 权限不足 | 顶层路径无权限 |
 | 10-63 | 工具自定义 | 暂无占用 |
-| 124 | 超时 | 预留（v0.7 不会出现） |
+| 124 | 超时 | 预留（v0.7.1 不会出现） |
 
-v0.7 实际可能出现的退出码：**0、1、2、3、4、5**。命中 `--exclude` 本身不新增退出码。`--control-characters` 不新增退出码。stdin 过滤器不新增退出码。gb18030 不新增退出码。`--backup` 不新增退出码（失败走既有 `io_error` / 1）。
+v0.7.1 实际可能出现的退出码仍为：**0、1、2、3、4、5**。命中 `--exclude` 本身不新增退出码。`--control-characters` 不新增退出码。stdin 过滤器不新增退出码。gb18030 不新增退出码。`--backup` 不新增退出码（失败走既有 `io_error` / 1）。写回替换失败（含目标已是目录）同样走既有 `io_error` / 1，不新增退出码。
 
 报错策略：多路径 continue，最终取最大退出码。用法错误（2）与 `--exclude` 非法（3）在 I/O 前，`result=null`。
 
@@ -373,7 +376,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 ```json
 {
   "tool": "encx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "inspect",
   "ok": true,
   "result": { "files": [] },
@@ -513,6 +516,9 @@ xutils-cpp/
 - `inspect --backup` / `find --backup` → 2
 - newline 实写 `--backup`：`.bak` 为原文 LF 字节
 - utf-16le 写回仍无 BOM（可顺带 `--backup`）
+- 自建临时目录上直接调用 `atomic_write`：替换已有普通文件成功，内容为新字节，`.encx.tmp` 不残留
+- 自建临时目录上以已有空目录为目标调用 `atomic_write`：必须失败，该目录仍存在且仍为空，`.encx.tmp` 不残留
+- 既有正常替换与 `--backup` 实写 / dry-run / 覆盖用例保留
 - `find --not utf8` 别名成功；`--not gbk` / `--not utf-8-bom` / `--not gb18030` → 2
 - 临时四字节 GB18030 文件 → `inspect` JSON `encoding=gb18030`；`find` 列出并退出 1
 - `convert --from utf-8 --to gb18030 --dry-run` 夹具 main.cpp 不改盘
@@ -545,14 +551,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；`-V` 期望 0.7.0、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。
+`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；`-V` 期望 0.7.1、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`encx.exe` / `encx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `encx 0.7.0`。独立附注标签 `encx-v0.7.0`（不覆盖 `encx-v0.6.0`）。
+- `-V/--version` 输出 `encx 0.7.1`。独立附注标签 `encx-v0.7.1`（不覆盖 `encx-v0.7.0` / `encx-v0.6.0`）。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -564,12 +570,12 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | `--backup` 实现与测试；版本 0.7.0 |
+| `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | POSIX `rename` 失败保留原目标；空目录目标回归；版本 0.7.1。保留既有 `--backup` 测试 |
 | `xutils-cpp/CMakeLists.txt` | 不改（v0.1 已 add_subdirectory） |
 | `xutils-cpp/vcpkg.json` | 不改（已有 libiconv） |
 | `.github/workflows/release-cpp.yml` | 不改（`encx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | 追加 convert `--backup` 再核对 `.bak`；`-V` 期望改为 0.7.0 |
-| `README.md` | 目录表 encx 行升到 v0.7.0 |
+| `scripts/smoke.ps1` | 仅把 encx `-V` 与 JSON `version` 期望改为 0.7.1；保留既有 `--backup` 用例 |
+| `README.md` | 目录表 encx 行升到 v0.7.1 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、hashx/headx 源码 | 不碰 |
