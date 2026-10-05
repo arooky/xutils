@@ -179,7 +179,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 	fs.StringVar(&opts.TimeoutTotal, "timeout-total", "0s", "全局超时（尝试+延迟）；0 表示不超时")
 	fs.StringVar(&opts.RetryOnExit, "retry-on-exit", "", "仅这些退出码触发重试（逗号分隔）；空=非 0 全重试")
 	fs.StringVar(&opts.FailOnExit, "fail-on-exit", "", "这些退出码立即终止、不再重试（逗号分隔）")
-	fs.StringVar(&opts.RetryOnStderr, "retry-on-stderr", "", "stderr 行匹配该 RE2 正则时触发重试")
+	fs.StringVar(&opts.RetryOnStderr, "retry-on-stderr", "", "不超过 1 MiB 的 stderr 完整行匹配该 RE2 正则时触发重试")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "抑制 retryx: 进度；命令自身输出仍透传")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")

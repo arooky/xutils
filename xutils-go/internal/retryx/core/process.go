@@ -76,14 +76,9 @@ func (RealRunner) Run(ctx context.Context, req RunRequest) RunResult {
 		scanDone = make(chan struct{})
 		go func() {
 			defer close(scanDone)
-			sc := bufio.NewScanner(pr)
-			buf := make([]byte, 0, 64*1024)
-			sc.Buffer(buf, 1024*1024)
-			for sc.Scan() {
-				if req.StderrMatch.MatchString(sc.Text()) {
-					matched.Store(true)
-				}
-			}
+			// 必须一直读到 EOF。Scanner 遇到超长 token 会停读，pipe 无缓冲，
+			// 子进程后续写入和 cmd.Wait 会一起卡住。这里不关闭读端。
+			consumeStderrMatch(pr, req.StderrMatch, &matched)
 		}()
 		cmd.Stderr = io.MultiWriter(stderrDest, pw)
 	} else {
@@ -151,6 +146,86 @@ func (RealRunner) Run(ctx context.Context, req RunRequest) RunResult {
 	}
 	result.ExitCode = exitCodeFromErr(runErr)
 	return result
+}
+
+// maxStderrMatchLine 是 --retry-on-stderr 的单行匹配上限（1 MiB）。
+// 按去掉结尾 LF、并去掉至多一个行尾 CR 后的内容计。超过上限的行不参与匹配。
+const maxStderrMatchLine = 1 << 20
+
+// consumeStderrMatch 持续读完 r。完整且不超过 maxStderrMatchLine 的行按 Go RE2 匹配；
+// 超长行丢弃匹配缓存并继续读到行尾或 EOF，其后的正常行仍可匹配。
+func consumeStderrMatch(r io.Reader, re *regexp.Regexp, matched *atomic.Bool) {
+	br := bufio.NewReaderSize(r, 64*1024)
+	var line []byte
+	overlong := false
+	for {
+		chunk, err := br.ReadSlice('\n')
+		if len(chunk) > 0 {
+			overlong = absorbStderrLine(&line, overlong, chunk, re, matched)
+		}
+		if err == nil {
+			continue
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		// EOF 或其他读错误：末尾没有换行的一段仍按 ScanLines 的 atEOF 规则处理。
+		if !overlong && len(line) > 0 {
+			tryMatchStderrLine(line, re, matched)
+		}
+		return
+	}
+}
+
+// absorbStderrLine 把 chunk 并入当前行。chunk 以 LF 结尾表示这一行结束。
+// 行内容超过 1 MiB（另留 1 字节给可被丢弃的行尾 CR）后，丢弃缓存并跳过该行剩余字节。
+func absorbStderrLine(line *[]byte, overlong bool, chunk []byte, re *regexp.Regexp, matched *atomic.Bool) bool {
+	hasNL := chunk[len(chunk)-1] == '\n'
+	body := chunk
+	if hasNL {
+		body = chunk[:len(chunk)-1]
+	}
+	if !overlong && len(body) > 0 {
+		if len(*line) >= maxStderrMatchLine+1 || len(*line)+len(body) > maxStderrMatchLine+1 {
+			*line = nil
+			overlong = true
+		} else {
+			*line = append(*line, body...)
+		}
+	}
+	if !hasNL {
+		return overlong
+	}
+	if !overlong {
+		tryMatchStderrLine(*line, re, matched)
+		if *line != nil {
+			*line = (*line)[:0]
+		}
+	} else {
+		*line = nil
+	}
+	return false
+}
+
+func tryMatchStderrLine(line []byte, re *regexp.Regexp, matched *atomic.Bool) {
+	if matched.Load() {
+		return
+	}
+	token := dropTrailingCR(line)
+	if len(token) > maxStderrMatchLine {
+		return
+	}
+	if re.Match(token) {
+		matched.Store(true)
+	}
+}
+
+// dropTrailingCR 与 bufio.ScanLines 一样，只去掉行尾一个 CR。
+func dropTrailingCR(data []byte) []byte {
+	if len(data) > 0 && data[len(data)-1] == '\r' {
+		return data[:len(data)-1]
+	}
+	return data
 }
 
 func exitCodeFromErr(err error) int {

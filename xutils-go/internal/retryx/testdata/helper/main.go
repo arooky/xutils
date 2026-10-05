@@ -3,6 +3,7 @@ package main
 import (
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,6 +16,9 @@ func main() {
 	exit := flag.Int("exit", 1, "退出码")
 	sleep := flag.Duration("sleep", 0, "退出前睡眠")
 	stderrMsg := flag.String("stderr", "", "写到 stderr 的一行")
+	stderrBytes := flag.Int("stderr-bytes", 0, "自行生成并写入 stderr 的字节数")
+	stderrFill := flag.String("stderr-fill", "x", "stderr-bytes 的填充，只取首字节")
+	stderrNewline := flag.Bool("stderr-newline", false, "stderr-bytes 之后写换行，结束该行")
 	crlf := flag.Bool("crlf", false, "stderr 使用 CRLF")
 	succeedOn := flag.Int("succeed-on", 0, "RETRYX_ATTEMPT 达到该值时改以 0 退出")
 	echoArgs := flag.Bool("echo-args", false, "把剩余参数逐行写到 stdout")
@@ -77,6 +81,26 @@ func main() {
 			os.Exit(0)
 		}
 	}
+	if *stderrBytes > 0 {
+		fill := byte('x')
+		if *stderrFill != "" {
+			fill = (*stderrFill)[0]
+		}
+		if err := writeRepeated(os.Stderr, fill, *stderrBytes); err != nil {
+			fmt.Fprintf(os.Stderr, "retryx-helper: 写入 stderr 失败：%v\n", err)
+			os.Exit(1)
+		}
+	}
+	if *stderrNewline {
+		nl := []byte{'\n'}
+		if *crlf {
+			nl = []byte{'\r', '\n'}
+		}
+		if _, err := os.Stderr.Write(nl); err != nil {
+			fmt.Fprintf(os.Stderr, "retryx-helper: 写入 stderr 失败：%v\n", err)
+			os.Exit(1)
+		}
+	}
 	if *stderrMsg != "" {
 		nl := "\n"
 		if *crlf {
@@ -117,4 +141,28 @@ func main() {
 		time.Sleep(*sleep)
 	}
 	os.Exit(*exit)
+}
+
+// writeRepeated 在夹具进程内生成填充字节，避免把超长 stderr 放进 argv。
+func writeRepeated(w io.Writer, fill byte, n int) error {
+	buf := make([]byte, 32*1024)
+	for i := range buf {
+		buf[i] = fill
+	}
+	left := n
+	for left > 0 {
+		chunk := buf
+		if left < len(chunk) {
+			chunk = buf[:left]
+		}
+		nw, err := w.Write(chunk)
+		left -= nw
+		if err != nil {
+			return err
+		}
+		if nw == 0 {
+			return io.ErrShortWrite
+		}
+	}
+	return nil
 }
