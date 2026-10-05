@@ -3539,7 +3539,7 @@ if ($needWatchfile) {
     Invoke-Case -Name '-V 输出版本' -Exe $Watchfile -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason `
-        -Validate { param($r) $r.StdOut -match 'watchfile 0\.6\.0' }
+        -Validate { param($r) $r.StdOut -match 'watchfile 0\.6\.1' }
 
     Invoke-Case -Name '缺失路径退出 4' -Exe $Watchfile -Expect 4 `
         -CliArgs @('no-such-watchfile-path') `

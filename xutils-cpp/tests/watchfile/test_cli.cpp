@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <fstream>
 #include <set>
 #include <sstream>
@@ -375,6 +376,48 @@ std::string strip_cr(std::string s) {
     return s;
 }
 
+unsigned long long milliseconds_rep_limit() {
+    using Rep = std::chrono::milliseconds::rep;
+    return static_cast<unsigned long long>(std::numeric_limits<Rep>::max());
+}
+
+void expect_duration_rejected(const std::string& text) {
+    const auto deb = run_watchfile({"--json", ".", "--debounce", text});
+    REQUIRE(deb.exit_code == 3);
+    const auto deb_json = nlohmann::json::parse(strip_cr(deb.out));
+    CHECK(deb_json["version"] == "0.6.1");
+    CHECK(deb_json["ok"] == false);
+    CHECK(deb_json["error"]["code"] == "invalid_input");
+    CHECK(deb_json["result"].is_null());
+
+    const auto timeout = run_watchfile({"--json", ".", "--once", "--timeout", text});
+    REQUIRE(timeout.exit_code == 3);
+    const auto timeout_json = nlohmann::json::parse(strip_cr(timeout.out));
+    CHECK(timeout_json["version"] == "0.6.1");
+    CHECK(timeout_json["ok"] == false);
+    CHECK(timeout_json["error"]["code"] == "invalid_input");
+    CHECK(timeout_json["result"].is_null());
+}
+
+void expect_duration_accepted(const std::string& text) {
+    // 不存在的路径：时长已被接受，随后 not_found，不会打开监视。
+    const auto deb = run_watchfile({"--json", "no-such-watchfile-duration-bound", "--debounce", text});
+    REQUIRE(deb.exit_code == 4);
+    const auto deb_json = nlohmann::json::parse(strip_cr(deb.out));
+    CHECK(deb_json["version"] == "0.6.1");
+    CHECK(deb_json["ok"] == false);
+    CHECK(deb_json["error"]["code"] == "not_found");
+    CHECK(deb_json["result"].is_null());
+
+    const auto timeout = run_watchfile({"--json", "no-such-watchfile-duration-bound", "--once", "--timeout", text});
+    REQUIRE(timeout.exit_code == 4);
+    const auto timeout_json = nlohmann::json::parse(strip_cr(timeout.out));
+    CHECK(timeout_json["version"] == "0.6.1");
+    CHECK(timeout_json["ok"] == false);
+    CHECK(timeout_json["error"]["code"] == "not_found");
+    CHECK(timeout_json["result"].is_null());
+}
+
 std::filesystem::path make_temp_dir() {
     const auto base = std::filesystem::temp_directory_path() / "watchfile-v0.3-tests";
     std::error_code ec;
@@ -458,7 +501,7 @@ TEST_CASE("示例 2：JSON 超时 envelope") {
     REQUIRE(r.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     CHECK(j["command"] == "watchfile");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -520,7 +563,7 @@ TEST_CASE("示例 8：--diff 空闲超时退出 124") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_watchfile({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("watchfile 0.6.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("watchfile 0.6.1") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -563,6 +606,31 @@ TEST_CASE("非法 --debounce 退出 3") {
     CHECK(j["error"]["code"] == "invalid_input");
 }
 
+TEST_CASE("duration 边界 JSON：恰好可表示、超过一单位、超长数字、正常值") {
+    const auto limit = milliseconds_rep_limit();
+    const std::string huge(40, '9');
+    const auto exact_ms = std::to_string(limit) + "ms";
+    const auto exact_s = std::to_string(limit / 1000ULL) + "s";
+    const auto exact_m = std::to_string(limit / 60000ULL) + "m";
+    const auto over_ms = std::to_string(limit + 1ULL) + "ms";
+    const auto over_s = std::to_string(limit / 1000ULL + 1ULL) + "s";
+    const auto over_m = std::to_string(limit / 60000ULL + 1ULL) + "m";
+
+    expect_duration_accepted(exact_ms);
+    expect_duration_accepted(exact_s);
+    expect_duration_accepted(exact_m);
+    for (const char* normal : {"300ms", "2s", "1m", "0", "0ms", "0s", "0m"}) {
+        expect_duration_accepted(normal);
+    }
+
+    expect_duration_rejected(over_ms);
+    expect_duration_rejected(over_s);
+    expect_duration_rejected(over_m);
+    expect_duration_rejected(huge + "ms");
+    expect_duration_rejected(huge + "s");
+    expect_duration_rejected(huge + "m");
+}
+
 TEST_CASE("空 path 退出 3") {
     const auto r = run_watchfile({""});
     CHECK(r.exit_code == 3);
@@ -585,7 +653,7 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
 #ifdef _WIN32
     CHECK(j["result"]["backend"] == "read_directory_changes");
 #else
@@ -679,7 +747,7 @@ TEST_CASE("--exclude *.tmp 丢掉噪声后看到 keep.txt") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("keep.txt") != std::string::npos);
     CHECK(p.find(".tmp") == std::string::npos);
@@ -700,7 +768,7 @@ TEST_CASE("--hash --json 写入普通文件带 64 hex") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     REQUIRE(j["result"].contains("hash"));
     const auto hex = j["result"]["hash"].get<std::string>();
     CHECK(hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -793,7 +861,7 @@ TEST_CASE("--diff --json 预置文本改一行含该行") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.6.0");
+    CHECK(j["version"] == "0.6.1");
     REQUIRE(j["result"].contains("diff"));
     REQUIRE(j["result"].contains("truncated"));
     const auto diff = j["result"]["diff"].get<std::string>();

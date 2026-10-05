@@ -38,7 +38,7 @@ inline constexpr std::string_view kHelpFooter = R"(
   0 成功（Ctrl+C 优雅停止，或 --once 收到事件且 --then 未失败）
   1 一般性失败 / 结果为否（--once 下 --then 命令非 0）
   2 用法错误（含 --initial 无 --then）
-  3 输入无效（非法 duration、空路径、空或非法 --exclude glob、非目标平台）
+  3 输入无效（非法 duration，含超出毫秒上限；空路径、空或非法 --exclude glob、非目标平台）
   4 资源不存在（路径或 --then 命令找不到；监视根被删）
   5 权限不足（无法建立内核监视）
   124 超时（--once --timeout 到期无事件）

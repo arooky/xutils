@@ -1,8 +1,8 @@
 # watchfile — 监视本地文件/目录变化
 
-> 状态：v0.6 本版定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.6.0 · 日期：2026-09-20
+> 状态：v0.6.1 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.6.1 · 日期：2026-10-05
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> v0.5 已发布 `--hash`。v0.6 只做 **`--diff`**：对普通文本文件记住上一拍 UTF-8 正文，本拍输出有限 unified diff（`result.diff`，与人类轨同源一块）。输出硬上限 **4096 字节**，超出截断并设 `truncated=true`。二进制 / 无法当 UTF-8 解码 → **无 `diff` 字段**（不塞 hex）。目录事件、新建无旧内容、删除无新内容：**省略** `diff` / `truncated`（不写空对象、不写 null）。缺省不加 `--diff`，与 v0.5 兼容。可与 `--hash` / `--once` / `--timeout` 组合。不做完整 `.gitignore`、轮询降级、macOS FSEvents、git diff 全家桶、把整文件正文无上限打到 stdout。不改 encx / diffline / hashx。
+> v0.5 已发布 `--hash`。v0.6 只做 **`--diff`**：对普通文本文件记住上一拍 UTF-8 正文，本拍输出有限 unified diff（`result.diff`，与人类轨同源一块）。输出硬上限 **4096 字节**，超出截断并设 `truncated=true`。二进制 / 无法当 UTF-8 解码 → **无 `diff` 字段**（不塞 hex）。目录事件、新建无旧内容、删除无新内容：**省略** `diff` / `truncated`（不写空对象、不写 null）。缺省不加 `--diff`，与 v0.5 兼容。可与 `--hash` / `--once` / `--timeout` 组合。不做完整 `.gitignore`、轮询降级、macOS FSEvents、git diff 全家桶、把整文件正文无上限打到 stdout。不改 encx / diffline / hashx。v0.6.1 不新增 flag、不升 minor、不改依赖：`--debounce` / `--timeout` 在 `std::stoull` 成功后若无法安全落入 `std::chrono::milliseconds::rep`（含 `ms` / `s` / `m` 换算），收成 `invalid_input` / 退出码 3。`0` / `0ms` / `0s` / `0m` 仍合法。
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已接入 watchfile（§9.2）。不新增 vcpkg 依赖。平坦式 `watchfile [options] <path>` 已按本文契约实现。
 
 ## 1. 一句话定位
@@ -42,10 +42,13 @@ JSON envelope 的 `command` 字段恒为工具名 `watchfile`（对齐 sizex / t
 | v0.3（已发布） | 可重复 `--exclude <glob>`：命中则丢弃，不进入 debounce / `--then` | 缺省无排除，与 v0.2 兼容；标签 `watchfile-v0.3.0` |
 | v0.4（已发布） | `--initial`：打开监视后、进入循环前立刻跑一次 `--then`（同 argv） | 缺省不加则与 v0.3 兼容；无 `--then` 时传 `--initial` → **2**；标签 `watchfile-v0.4.0` |
 | v0.5（已发布） | `--hash`：普通文件 SHA-256 hex 附带；同路径哈希未变则丢弃 | 算法写死；缺省不加则与 v0.4 兼容；标签 `watchfile-v0.5.0` |
-| **v0.6（本版）** | `--diff`：普通文本有限 unified diff 附带（4096 字节上限） | 本文档定稿范围；opt-in；缺省不加则与 v0.5 兼容（除 envelope `version`）；不是 git diff 全家桶 |
+| v0.6（已发布） | `--diff`：普通文本有限 unified diff 附带（4096 字节上限） | opt-in；缺省不加则与 v0.5 兼容（除 envelope `version`）；不是 git diff 全家桶；标签 `watchfile-v0.6.0` |
+| **v0.6.1（本版补丁）** | 无新 flag。`--debounce` / `--timeout` 超出 `milliseconds` 可表示范围（含 `ms` / `s` / `m` 换算）视为非法时长（`invalid_input` / 退出码 3）；`0` / `0ms` / `0s` / `0m` 仍合法 | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.6.1`；不覆盖 `watchfile-v0.6.0` |
 | v0.7+（扩展，仅记录不实现） | 完整 `.gitignore` / `--ext`、轮询降级、macOS FSEvents | 见 §10 |
 
 v0.6 兼容说明：不传 `--diff` 时，监视范围、防抖、`--exclude`、`--initial`、`--then`、`--hash`、人类轨与 JSON `result` 字段与 v0.5 相同（envelope `version` 升为 `0.6.0`；`result` **不出现** `diff` / `truncated`）。后续扩展**不得**把 watchfile 做成 nodemon。
+
+v0.6.1 兼容：命令面与 JSON 形状与 v0.6.0 一致（除 envelope `version` 升为 `0.6.1`）。合法时长行为不变，含 `0` / `0ms` / `0s` / `0m`。原先 `stoull` 成功但无法装入 `milliseconds` 的输入（无符号转有符号回绕，或 `s` / `m` 乘法溢出）现在退出码 **3**（`invalid_input`），不再构造回绕后的时长。不新增 flag。保留 v0.6 测试。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -56,7 +59,7 @@ v0.6 兼容说明：不传 `--diff` 时，监视范围、防抖、`--exclude`、
 | `-v, --verbose` | 人类轨在行尾追加 `backend=<name> count=<n>`。可叠加 `-vv`：stderr 再写监视根、debounce、`recursive=0\|1`、`exclude=<n>`、`hash=0\|1` 与 `diff=0\|1`。stdout 结果轨结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `kind` 词，无色时仍打印 kind 文本 |
 | `--dry-run` | 有 `--then` 时：仍监视并打印事件，stderr 写 `watchfile: would run: <argv>`，**不 spawn**。`--initial --dry-run` 同样只写 would-run，再进循环。无 `--then` 时为 no-op（监视本身只读） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.6.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.6.1` |
 
 提供 `--dry-run` 的理由：`--then` 会启动用户命令、修改系统状态（conventions §1.2 / §12）。
 
@@ -65,9 +68,9 @@ v0.6 兼容说明：不传 `--diff` 时，监视范围、防抖、`--exclude`、
 | Flag | 说明 |
 |------|------|
 | `<path>` | 必填位置参数。必须在启动时存在（文件或目录）。Windows 同时接受 `/` 与 `\`。空字符串 → **3**。缺省 → **2**。不存在 → **4** |
-| `--debounce <duration>` | 尾部防抖，默认 **`300ms`**。`0` / `0ms` / `0s` 表示不合并（每条内核事件一批）。必须 ≥ 0。非法格式 → **3** |
+| `--debounce <duration>` | 尾部防抖，默认 **`300ms`**。`0` / `0ms` / `0s` / `0m` 表示不合并（每条内核事件一批）。必须 ≥ 0。非法格式，或换算后超出 `milliseconds` 可表示范围 → **3** |
 | `--once` | 第一批防抖事件输出（并完成可选 `--then`）后退出。`--initial` **不**算一批事件，不满足 `--once` |
-| `--timeout <duration>` | **仅与 `--once` 联用** 的等待上限。到期仍无一批可输出事件 → **124**。未配 `--once` → **2**。非法格式 → **3** |
+| `--timeout <duration>` | **仅与 `--once` 联用** 的等待上限。到期仍无一批可输出事件 → **124**。未配 `--once` → **2**。非法格式，或换算后超出 `milliseconds` 可表示范围 → **3** |
 | `--recursive` | 目录目标：监视整棵子树（含启动时已有子目录，以及之后新建的子目录）。文件目标：接受该 flag，**无额外效果**（仍盯父目录 + basename 过滤）。默认关闭。无配对 `--no-recursive` |
 | `--exclude <glob>` | **v0.3**。可重复。见 §2.2.1。缺省不排除。空模式或 glob 语法非法 → **3**。缺值 → **2**。无短 flag |
 | `--initial` | **v0.4**。见 §2.2.2。缺省关闭。无 `--then` 时传此 flag → **2**。无短 flag，无配对 `--no-initial` |
@@ -75,7 +78,7 @@ v0.6 兼容说明：不传 `--diff` 时，监视范围、防抖、`--exclude`、
 | `--diff` | **v0.6**。见 §2.2.4。缺省关闭。无短 flag，无配对 `--no-diff`，无算法/上下文/上限参数（unified + 4096 字节写死） |
 | `--then` | 声明其后 `--` 的 argv 为变化后要跑的命令。每批最多跑一次，等子进程结束再收下一轮。无 `--` 或 `--` 后无命令 → **2**。无 `--then` 却有 `--` 后参数 → **2**。启动失败（找不到命令）→ **4**。`--once` 下命令非 0 → **1**。长跑模式命令失败只写入该批 `then_exit_code` 并继续 |
 
-Duration 格式（waitx 子集，非法 → **3**）：非负整数 + 单位 `ms` / `s` / `m`，或单独的 `0`。例：`300ms`、`2s`、`1m`、`0`。不支持 `1m30s` 组合、不支持小数。
+Duration 格式（waitx 子集，非法 → **3** / `invalid_input`）：非负整数 + 单位 `ms` / `s` / `m`，或单独的 `0`。例：`300ms`、`2s`、`1m`、`0`、`0ms`、`0s`、`0m`。不支持 `1m30s` 组合、不支持小数。`std::stoull` 成功还不够：数值必须能装入 `std::chrono::milliseconds::rep`。`ms` 在构造前与该上限比较；`s` 在乘 1000 之前、`m` 在乘 60000 之前比较。超出一单位、或数字长到 `stoull` 无法表示 → 退出码 **3**。不发生无符号转有符号回绕，也不发生乘法溢出。
 
 规则：
 
@@ -241,7 +244,7 @@ watchfile . --diff --once --timeout 200ms
 | 0 | 成功 | Ctrl+C 优雅停止；`--once` 收到至少一批事件且 `--then` 未失败（或未使用） |
 | 1 | 一般性失败 / 结果为否 | `--once` + `--then` 子进程以非 0 退出（含 `--initial` 的初始一次） |
 | 2 | 用法错误 | 缺 path、未知 flag、`--then` 无 `--` 或无命令、有多余 `--` 参数但无 `--then`、`--timeout` 未配 `--once`、`--exclude` 缺值、`--initial` 无 `--then` |
-| 3 | 输入无效 | 非法 duration、空 path、空或非法 `--exclude` glob、macOS 等非目标平台（`unsupported_platform`） |
+| 3 | 输入无效 | 非法 duration（含超出 `milliseconds` 可表示范围）、空 path、空或非法 `--exclude` glob、macOS 等非目标平台（`unsupported_platform`） |
 | 4 | 资源不存在 | path 启动时不存在；`--then` 命令找不到（含 `--initial`）；监视根目录被删（`watch_gone`） |
 | 5 | 权限不足 | 打不开监视（`CreateFile`/`ReadDirectoryChangesW` 失败，或 `inotify_init`/`inotify_add_watch` 失败，含 `--recursive` 初始 walk 的 `ENOSPC`/`EACCES`） |
 | 10-63 | 工具自定义 | 暂无占用（本版不占用自定义段） |
@@ -268,7 +271,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "watchfile",
   "ok": true,
   "result": {
@@ -289,7 +292,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "watchfile",
   "ok": false,
   "result": null,
@@ -331,7 +334,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 | code | 退出码 | 场景 |
 |------|--------|------|
 | `usage_error` | 2 | 非法 flag、缺 path、`--then`/`--timeout` 组合错误、`--exclude` 缺值、`--initial` 无 `--then` |
-| `invalid_input` | 3 | 空 path、非法 duration、空或非法 `--exclude` glob |
+| `invalid_input` | 3 | 空 path、非法 duration（含超出 `milliseconds` 可表示范围）、空或非法 `--exclude` glob |
 | `unsupported_platform` | 3 | 非 Windows/Linux（含 macOS） |
 | `not_found` | 4 | 启动时 path 不存在 |
 | `command_not_found` | 4 | `--then` 命令找不到（含 `--initial`） |
@@ -456,7 +459,7 @@ xutils-cpp/
 
 ### 8.1 核心单元测试
 
-- duration：`300ms`/`2s`/`1m`/`0` 合法；负数、空、`1.5s`、`1m30s`、未知单位非法。
+- duration：`300ms`/`2s`/`1m`/`0`/`0ms`/`0s`/`0m` 合法；`ms`/`s`/`m` 恰好落入 `milliseconds::rep`（换算后）合法；超过一单位、超长数字、负数、空、`1.5s`、`1m30s`、未知单位非法。
 - debounce=0：三条事件 → 三批。
 - debounce=300ms：t=0/50/100 一批；t=0 与 t=400 两批。
 - 全 `modified` → kind=`modified`；混 kind → `mixed`。
@@ -478,9 +481,10 @@ xutils-cpp/
 - §2.5 示例 6：`--initial --once --timeout 200ms` → **2**；`--json` 时 `usage_error`。
 - §2.5 示例 7：隔离临时目录，`--hash --once --timeout 200ms` → **124**。
 - §2.5 示例 8：隔离临时目录，`--diff --once --timeout 200ms` → **124**。
-- `-V` → `watchfile 0.6.0`。
+- `-V` → `watchfile 0.6.1`。
 - 未知 flag → 2；`--timeout` 无 `--once` → 2；`--then` 无命令 → 2；`--exclude` 缺值 → 2；`--initial` 无 `--then` → 2。
 - `--debounce -1ms` 或 `abc` → 3。
+- `--debounce` / `--timeout`：每种单位恰好可表示与正常值（含 `0` / `0ms` / `0s` / `0m`）被接受（缺失路径仍为 **4** / `not_found`，不打开监视）；超过一单位与超长数字 → **3**，`--json` 时 `invalid_input`、`result=null`。
 - 空 path → 3。
 - `--exclude ""` 与 `--exclude "["` → **3**；`--json` 时 `invalid_input`。
 - 临时目录 `--once --timeout 8s --json`，测进程写入文件后 `ok=true`、`kind` 为 `created` 或 `modified`（Windows `backend=read_directory_changes`；Linux `inotify`）；`result` **无** `hash` / `diff` / `truncated` 字段。
@@ -504,14 +508,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.6.0`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束、`--once --timeout 200ms --initial --then -- cmd.exe /c exit 0` → 124、`--hash --once --timeout 8s --json` 写入后可结束且 `hash` 为 64 hex、**预置文本后 `--diff --once --timeout` 改一行可结束且 `diff` 含该行**。CI `release-cpp.yml` 的 `watchfile-v*` 已覆盖，本版不改 workflow。smoke 必须能结束（`--then` 写完即停或超时 124），禁止挂死。
+`scripts/smoke.ps1`：`ValidateSet` 含 `watchfile`；`-V` 匹配 `0.6.1`、缺失路径 4、`--once --timeout` 124、`--recursive` 空闲 124、本机递归 I/O（预建 `nested` 后写入 `nested/probe.txt`）、`--exclude *.tmp` 过滤噪声后写 `keep.txt` 可结束、`--once --timeout 200ms --initial --then -- cmd.exe /c exit 0` → 124、`--hash --once --timeout 8s --json` 写入后可结束且 `hash` 为 64 hex、**预置文本后 `--diff --once --timeout` 改一行可结束且 `diff` 含该行**。CI `release-cpp.yml` 的 `watchfile-v*` 已覆盖，本版不改 workflow。smoke 必须能结束（`--then` 写完即停或超时 124），禁止挂死。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`watchfile.exe` / `watchfile`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `watchfile 0.6.0`。独立附注标签 `watchfile-v0.6.0`。不覆盖 `watchfile-v0.5.0`。
+- `-V/--version` 输出 `watchfile 0.6.1`。独立附注标签 `watchfile-v0.6.1`。不覆盖 `watchfile-v0.6.0`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -523,12 +527,12 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/watchfile/**`、`xutils-cpp/tests/watchfile/**` | `--diff` 实现与测试 |
+| `xutils-cpp/apps/watchfile/**`、`xutils-cpp/tests/watchfile/**` | duration 上限检查、边界测试与 v0.6.1 版本串 |
 | `xutils-cpp/CMakeLists.txt` | 不改 |
 | `xutils-cpp/vcpkg.json` | 不改 |
 | `.github/workflows/release-cpp.yml` | 不改（`watchfile-v*` 已覆盖） |
-| `scripts/smoke.ps1` | `-V` 升到 0.6.0；追加 `--diff --once` 可结束用例 |
-| `README.md` | 目录表 watchfile 行升到 v0.6.0 |
+| `scripts/smoke.ps1` | 只把 watchfile `-V` 期望改为 `0.6.1` |
+| `README.md` | 目录表 watchfile 行升到 v0.6.1 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、既有 C++ 工具源码 | 不碰 |

@@ -11,7 +11,7 @@ target_link_libraries(watchfile_tests PRIVATE watchfile_core watchfile_output do
 file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." WATCHFILE_REPO_ROOT)
 target_compile_definitions(watchfile_tests PRIVATE
   WATCHFILE_EXECUTABLE="$<TARGET_FILE:watchfile>"
-  WATCHFILE_VERSION="0.6.0"
+  WATCHFILE_VERSION="0.6.1"
   WATCHFILE_REPO_ROOT="${WATCHFILE_REPO_ROOT}"
 )
 add_dependencies(watchfile_tests watchfile)

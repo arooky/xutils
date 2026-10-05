@@ -1,9 +1,37 @@
 #include "duration.hpp"
 
 #include <cctype>
+#include <limits>
 #include <string>
 
 namespace watchfile::core {
+namespace {
+
+using MillisecondsRep = std::chrono::milliseconds::rep;
+
+// rep 是有符号整数，且上限必须能放进 unsigned long long，才能在转型和乘法之前比较。
+static_assert(std::numeric_limits<MillisecondsRep>::is_signed);
+static_assert(std::numeric_limits<MillisecondsRep>::digits <= std::numeric_limits<unsigned long long>::digits);
+
+constexpr unsigned long long kMillisecondsPerSecond = 1000ULL;
+constexpr unsigned long long kMillisecondsPerMinute = 60ULL * kMillisecondsPerSecond;
+
+// count * factor 能否落入 milliseconds::rep。先除后比，避免无符号乘法回绕。
+bool fits_milliseconds(unsigned long long count, unsigned long long factor) {
+    const auto limit = static_cast<unsigned long long>(std::numeric_limits<MillisecondsRep>::max());
+    if (factor == 0 || count > limit / factor) {
+        return false;
+    }
+    return true;
+}
+
+ParsedDuration reject(std::string_view input) {
+    ParsedDuration out;
+    out.error = "非法 duration：" + std::string(input);
+    return out;
+}
+
+}  // namespace
 
 ParsedDuration parse_duration(std::string_view input) {
     ParsedDuration out;
@@ -38,18 +66,31 @@ ParsedDuration parse_duration(std::string_view input) {
     }
 
     const auto unit = input.substr(i);
-    std::chrono::milliseconds ms{0};
     if (unit == "ms") {
-        ms = std::chrono::milliseconds{static_cast<std::chrono::milliseconds::rep>(n)};
-    } else if (unit == "s") {
-        ms = std::chrono::seconds{static_cast<std::chrono::seconds::rep>(n)};
-    } else if (unit == "m") {
-        ms = std::chrono::minutes{static_cast<std::chrono::minutes::rep>(n)};
-    } else {
-        out.error = "非法 duration：" + std::string(input);
+        // 构造前拒绝无法装入有符号 rep 的值，避免无符号转有符号回绕。
+        if (!fits_milliseconds(n, 1)) {
+            return reject(input);
+        }
+        out.value = std::chrono::milliseconds{static_cast<MillisecondsRep>(n)};
         return out;
     }
-    out.value = ms;
+    if (unit == "s") {
+        // 换算成毫秒前拒绝 n * 1000 超出 rep 的值。
+        if (!fits_milliseconds(n, kMillisecondsPerSecond)) {
+            return reject(input);
+        }
+        out.value = std::chrono::milliseconds{static_cast<MillisecondsRep>(n * kMillisecondsPerSecond)};
+        return out;
+    }
+    if (unit == "m") {
+        // 换算成毫秒前拒绝 n * 60000 超出 rep 的值。
+        if (!fits_milliseconds(n, kMillisecondsPerMinute)) {
+            return reject(input);
+        }
+        out.value = std::chrono::milliseconds{static_cast<MillisecondsRep>(n * kMillisecondsPerMinute)};
+        return out;
+    }
+    out.error = "非法 duration：" + std::string(input);
     return out;
 }
 
