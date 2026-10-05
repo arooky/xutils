@@ -42,7 +42,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "waitx 0.9.0" {
+	if got := strings.TrimSpace(out.String()); got != "waitx 0.9.1" {
 		t.Errorf("--version = %q", got)
 	}
 }

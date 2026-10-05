@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -472,4 +473,110 @@ func TestProbeUDPConnInjected(t *testing.T) {
 	if r.OK || r.Message != "timeout" {
 		t.Fatalf("超时应不满足且 last_message=timeout：%+v", r)
 	}
+}
+
+func TestProbeUDPConnCancelUnblocksRead(t *testing.T) {
+	client, server := net.Pipe()
+	t.Cleanup(func() { _ = server.Close() })
+
+	consumed := make(chan struct{})
+	go func() {
+		buf := make([]byte, 8)
+		_, _ = server.Read(buf)
+		close(consumed)
+	}()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	done := make(chan ProbeResult, 1)
+	go func() {
+		done <- probeUDPConn(ctx, client)
+	}()
+
+	select {
+	case <-consumed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("对端没有读到空 UDP 载荷")
+	}
+
+	cancel()
+	started := time.Now()
+	select {
+	case r := <-done:
+		if elapsed := time.Since(started); elapsed > time.Second {
+			t.Fatalf("取消后仍等到最初 deadline：%s，结果 %+v", elapsed, r)
+		}
+		if r.OK || r.Message != "timeout" {
+			t.Fatalf("取消应立刻以 timeout 返回：%+v", r)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("取消后 Read 仍堵在最初 deadline")
+	}
+}
+
+func TestProbeHTTPClosesIdleConnections(t *testing.T) {
+	var mu sync.Mutex
+	closed := 0
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bad" {
+			w.WriteHeader(http.StatusInternalServerError)
+		} else {
+			w.WriteHeader(http.StatusOK)
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			mu.Lock()
+			closed++
+			mu.Unlock()
+		}
+	}
+	srv.Start()
+	t.Cleanup(srv.Close)
+	if !strings.Contains(srv.URL, "127.0.0.1") {
+		t.Fatalf("连接回收测试必须留在 localhost，实际 %s", srv.URL)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+
+	snap := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return closed
+	}
+	awaitClosed := func(before int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if snap() > before {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatal("httptest 连接未在探测返回后关闭")
+	}
+
+	before := snap()
+	r := probeHTTP(ctx, srv.URL+"/", "", nil, false, "", nil)
+	if !r.OK || r.Message != "status 200" {
+		t.Fatalf("成功路径：%+v", r)
+	}
+	awaitClosed(before)
+
+	before = snap()
+	r = probeHTTP(ctx, srv.URL+"/bad", "", nil, false, "", nil)
+	if r.OK || r.Message != "status 500" {
+		t.Fatalf("状态不符路径：%+v", r)
+	}
+	awaitClosed(before)
+
+	before = snap()
+	r = probeHTTP(ctx, srv.URL+"/", "missing", nil, false, "", nil)
+	if r.OK || r.Message != "missing substring" {
+		t.Fatalf("缺子串路径：%+v", r)
+	}
+	awaitClosed(before)
 }

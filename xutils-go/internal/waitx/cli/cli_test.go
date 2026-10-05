@@ -60,7 +60,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "waitx 0.9.0" {
+	if exit != 0 || strings.TrimSpace(out) != "waitx 0.9.1" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -249,7 +249,7 @@ func TestExecAfterReady(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("json: %v %s", err, out)
 		}
-		if !env.OK || env.Version != "0.9.0" || env.Result == nil || env.Result.Exec == nil {
+		if !env.OK || env.Version != "0.9.1" || env.Result == nil || env.Result.Exec == nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 		if env.Result.Exec.ExitCode != 0 || len(env.Result.Exec.Argv) != 1 || env.Result.Exec.Argv[0] != "hostname" {
@@ -455,7 +455,7 @@ func TestHTTPMethodHeaderViaCLI(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Version != "0.9.0" || env.Result == nil || env.Result.Kind != "http" {
+		if !env.OK || env.Version != "0.9.1" || env.Result == nil || env.Result.Kind != "http" {
 			t.Fatalf("%+v", env)
 		}
 	})
@@ -521,7 +521,7 @@ func TestHTTPBasicAuthViaCLI(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Version != "0.9.0" || env.Result == nil || env.Result.Kind != "http" || !env.Result.Satisfied {
+		if !env.OK || env.Version != "0.9.1" || env.Result == nil || env.Result.Kind != "http" || !env.Result.Satisfied {
 			t.Fatalf("%+v", env)
 		}
 		assertNoPass(t, out, errb)
@@ -611,7 +611,7 @@ func TestNameKindOnce(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.OK || env.Version != "0.9.0" || env.Result == nil || env.Error == nil {
+		if env.OK || env.Version != "0.9.1" || env.Result == nil || env.Error == nil {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Kind != "name" || env.Result.Target != missing || env.Result.Satisfied || env.Result.LastMessage != "not found" {
@@ -701,7 +701,7 @@ func TestUDPKindOnce(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.OK || env.Version != "0.9.0" || env.Result == nil || env.Error == nil {
+		if env.OK || env.Version != "0.9.1" || env.Result == nil || env.Error == nil {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Kind != "udp" || env.Result.Target != "127.0.0.1:1" || env.Result.Satisfied {
@@ -795,4 +795,3 @@ func TestUDPKindOnce(t *testing.T) {
 		}
 	})
 }
-

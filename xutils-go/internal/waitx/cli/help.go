@@ -42,7 +42,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   waitx --json --once file .
-  #   {"tool":"waitx","version":"0.9.0","command":"waitx","ok":true,...}
+  #   {"tool":"waitx","version":"0.9.1","command":"waitx","ok":true,...}
 
   # 就绪后执行命令
   waitx --once file . -- hostname

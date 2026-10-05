@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"time"
 )
 
 // ProbeResult 是一次探测的结果。
@@ -115,6 +116,11 @@ func probeUDPConn(ctx context.Context, conn net.Conn) ProbeResult {
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
+	// Read/Write 不观察 context。取消时把 deadline 收到过去，阻塞读立刻返回，不等最初的 deadline。
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Unix(1, 0))
+	})
+	defer stop()
 	if _, err := conn.Write(UDPPayload); err != nil {
 		msg := shortenNetErr(err)
 		return ProbeResult{OK: false, Message: msg, Verbose: msg, Detail: err.Error()}
@@ -160,6 +166,8 @@ func probeHTTPAuth(ctx context.Context, rawURL, contains string, expect []int, i
 		req.SetBasicAuth(user, pass)
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// 每次探测独占这份 Clone。所有返回路径都关掉空闲连接，避免 keep-alive 留到进程退出。
+	defer transport.CloseIdleConnections()
 	if insecure {
 		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // 契约：--insecure 显式跳过校验
 	}
