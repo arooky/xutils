@@ -1,6 +1,7 @@
 #include "snapshot.hpp"
 
 #include "exit_codes.hpp"
+#include "memory.hpp"
 
 #include <cstdlib>
 #include <fstream>
@@ -118,11 +119,7 @@ std::optional<std::uint64_t> read_rss_bytes(std::uint32_t pid) {
     if (!(in >> size >> resident)) {
         return std::nullopt;
     }
-    const long page = sysconf(_SC_PAGESIZE);
-    if (page <= 0) {
-        return std::nullopt;
-    }
-    return resident * static_cast<std::uint64_t>(page);
+    return rss_pages_to_bytes(static_cast<std::uint64_t>(resident), sysconf(_SC_PAGESIZE));
 }
 
 std::optional<std::string> username_of(int uid) {

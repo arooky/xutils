@@ -42,7 +42,7 @@ inline constexpr std::string_view kHelpFooter = R"(
   0 成功（含 --watch --once 第一拍成功；长跑 Ctrl+C 优雅停止）
   1 一般性失败 / 结果为否（--name 零匹配）
   2 用法错误
-  3 输入无效（空名字、非目标平台、非法 duration、非正 --interval）
+  3 输入无效（空名字、非目标平台、非法或超出可表示范围的 duration、非正 --interval）
   4 资源不存在（--pid 不在快照）
   5 权限不足（无法取得进程快照）
   124 超时（--watch --once --timeout 到期未写出第一拍）
