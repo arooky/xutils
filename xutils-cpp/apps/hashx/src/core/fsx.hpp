@@ -11,12 +11,13 @@
 namespace hashx::core {
 
 enum class PathKind {
-    RegularFile,   // 可哈希的普通文件（含跟随后的文件符号链接）
-    Directory,     // 目录，或目录符号链接 / junction
+    RegularFile,  // 可哈希的普通文件（含跟随后的文件符号链接）
+    Directory,    // 目录，或目录符号链接 / junction
     Missing,
     Permission,
     IoError,
-    Empty,  // 空字符串路径
+    Empty,       // 空字符串路径
+    NotRegular,  // FIFO、socket、字符/块设备等；含指向这些目标的符号链接。不打开。
 };
 
 struct PathInfo {
@@ -31,7 +32,8 @@ std::filesystem::path utf8_to_path(std::string_view utf8);
 // 普通文件 size（跟随文件符号链接）。失败返回 nullopt。
 std::optional<std::uint64_t> regular_file_size(const std::filesystem::path& native);
 
-// 探测路径种类。file 符号链接跟随目标；目录链接 / junction 归为 Directory。
+// 探测路径种类。文件符号链接跟随目标；目录链接 / junction 归为 Directory。
+// 直接路径与符号链接目标都必须是普通文件，否则为 NotRegular（不打开）。
 PathInfo inspect_path(std::string_view utf8);
 
 bool is_directory_link(const std::filesystem::path& path);

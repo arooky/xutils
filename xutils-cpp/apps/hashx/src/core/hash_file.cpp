@@ -58,7 +58,7 @@ FileHash from_stream(std::istream& in, std::string_view path, Algorithm algorith
 
 FileHash hash_file_path(std::string_view utf8_path, Algorithm algorithm) {
     const auto info = inspect_path(utf8_path);
-    if (info.kind == PathKind::Empty) {
+    if (info.kind == PathKind::Empty || info.kind == PathKind::NotRegular) {
         return fail(utf8_path, kExitInvalid, "invalid_input", info.message);
     }
     if (info.kind == PathKind::Directory) {

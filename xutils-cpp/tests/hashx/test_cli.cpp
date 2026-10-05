@@ -146,7 +146,9 @@ CmdResult run_hashx(const std::vector<std::string>& args, std::string_view stdin
 #else
 
 #include <array>
+#include <csignal>
 #include <cstdio>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -208,6 +210,113 @@ CmdResult run_hashx(const std::vector<std::string>& args, std::string_view stdin
     int status = 0;
     waitpid(pid, &status, 0);
     r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    return r;
+}
+
+// 带超时的启动。子进程若卡在打开 FIFO 上，到时 SIGKILL 并 waitpid，不留阻塞进程。
+CmdResult run_hashx_bounded(const std::vector<std::string>& args, int timeout_ms) {
+    CmdResult r;
+    const std::string exe = HASHX_EXECUTABLE;
+    int out_pipe[2]{-1, -1};
+    int err_pipe[2]{-1, -1};
+    int in_pipe[2]{-1, -1};
+    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(in_pipe) != 0) {
+        r.err = "pipe failed";
+        return r;
+    }
+    const pid_t pid = fork();
+    if (pid < 0) {
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        close(in_pipe[0]);
+        close(in_pipe[1]);
+        r.err = "fork failed";
+        return r;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        dup2(in_pipe[0], STDIN_FILENO);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        close(in_pipe[0]);
+        close(in_pipe[1]);
+        if (chdir(HASHX_REPO_ROOT) != 0) {
+            _exit(127);
+        }
+        std::vector<char*> argv;
+        argv.push_back(const_cast<char*>(exe.c_str()));
+        std::vector<std::string> copy = args;
+        for (auto& a : copy) {
+            argv.push_back(a.data());
+        }
+        argv.push_back(nullptr);
+        execv(exe.c_str(), argv.data());
+        _exit(127);
+    }
+    setpgid(pid, pid);
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+    close(in_pipe[0]);
+    close(in_pipe[1]);
+
+    pid_t live = pid;
+    struct Reap {
+        pid_t* proc;
+        ~Reap() {
+            if (proc == nullptr || *proc <= 0) {
+                return;
+            }
+            kill(-(*proc), SIGKILL);
+            kill(*proc, SIGKILL);
+            int status = 0;
+            waitpid(*proc, &status, 0);
+            *proc = -1;
+        }
+    } reap{&live};
+
+    int status = 0;
+    bool done = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            done = true;
+            break;
+        }
+        usleep(20000);
+    }
+    if (!done) {
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+        live = -1;
+        r.exit_code = -1;
+        r.err = "超时已终止子进程";
+    } else {
+        live = -1;
+        if (WIFEXITED(status)) {
+            r.exit_code = WEXITSTATUS(status);
+        } else {
+            r.exit_code = -1;
+            r.err = "子进程被信号终止";
+        }
+    }
+
+    std::array<char, 4096> buf{};
+    ssize_t n = 0;
+    while ((n = read(out_pipe[0], buf.data(), buf.size())) > 0) {
+        r.out.append(buf.data(), static_cast<size_t>(n));
+    }
+    while ((n = read(err_pipe[0], buf.data(), buf.size())) > 0) {
+        r.err.append(buf.data(), static_cast<size_t>(n));
+    }
+    close(out_pipe[0]);
+    close(err_pipe[0]);
     return r;
 }
 
@@ -297,7 +406,7 @@ std::string path_to_utf8(const std::filesystem::path& path) {
 nlohmann::json manifest_envelope(const std::string& root, nlohmann::json files) {
     return nlohmann::json{
         {"tool", "hashx"},
-        {"version", "0.7.1"},
+        {"version", "0.7.2"},
         {"command", "manifest"},
         {"ok", true},
         {"result",
@@ -327,12 +436,12 @@ constexpr const char* kAbcSha256 =
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.7.1") {
+TEST_CASE("hashx -V 输出 hashx 0.7.2") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.7.1") != std::string::npos);
+    CHECK(out.find("hashx 0.7.2") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -376,7 +485,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -995,7 +1104,7 @@ TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "duplicates");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["result"]["groups"].is_array());
     CHECK(j["result"]["groups"].empty());
     CHECK(j["result"]["group_count"].get<int>() == 0);
@@ -1079,7 +1188,7 @@ TEST_CASE("§2.9 示例 11：diff 夹具 tree 对自身无差异") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "diff");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["result"]["added"].is_array());
     CHECK(j["result"]["added"].empty());
     CHECK(j["result"]["removed"].empty());
@@ -1166,7 +1275,7 @@ TEST_CASE("§2.9 示例 13：hash --algorithm blake3 夹具 main.cpp") {
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["result"]["algorithm"] == "blake3");
     CHECK(j["result"]["files"][0]["hash"] == kMainBlake3);
 
@@ -1317,3 +1426,69 @@ TEST_CASE("verify GNU 绝对路径仍打开该文件") {
     CHECK(j["result"]["matched"] == 1);
     CHECK(j["result"]["files"][0]["status"] == "match");
 }
+
+#ifndef _WIN32
+TEST_CASE("POSIX FIFO 与指向 FIFO 的符号链接不打开即退出 3") {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("hashx-fifo-" + std::to_string(static_cast<long long>(::getpid())) + "-" +
+                      std::to_string(static_cast<long long>(stamp)));
+    struct DirGuard {
+        std::filesystem::path path;
+        ~DirGuard() {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    } guard{dir};
+    std::filesystem::create_directories(dir);
+    const auto fifo = dir / "pipe";
+    const auto link = dir / "pipe-link";
+    const auto regular = dir / "regular.txt";
+    {
+        std::ofstream out(regular, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << "abc";
+    }
+    REQUIRE(mkfifo(fifo.c_str(), 0600) == 0);
+    std::error_code ec;
+    std::filesystem::create_symlink(fifo, link, ec);
+    REQUIRE_FALSE(ec);
+
+    const auto fifo_utf8 = path_to_utf8(fifo);
+    const auto link_utf8 = path_to_utf8(link);
+    const auto regular_utf8 = path_to_utf8(regular);
+    constexpr int kBoundMs = 2000;
+
+    const auto hashed = run_hashx_bounded({"hash", "-q", regular_utf8}, kBoundMs);
+    REQUIRE(hashed.exit_code == 0);
+    CHECK(strip_cr(hashed.out) == std::string(kAbcSha256) + "\n");
+
+    const auto human = run_hashx_bounded({"hash", fifo_utf8}, kBoundMs);
+    REQUIRE(human.exit_code == 3);
+    CHECK(strip_cr(human.out).empty());
+    CHECK(human.err.find("不是普通文件") != std::string::npos);
+
+    const auto via_link = run_hashx_bounded({"hash", "--json", link_utf8}, kBoundMs);
+    REQUIRE(via_link.exit_code == 3);
+    const auto link_json = nlohmann::json::parse(via_link.out);
+    CHECK(link_json["ok"] == false);
+    CHECK(link_json["error"]["code"] == "invalid_input");
+    CHECK(link_json["result"]["files"][0]["ok"] == false);
+    CHECK(link_json["result"]["files"][0]["error"]["code"] == "invalid_input");
+    CHECK(link_json["result"]["files"][0]["hash"].is_null());
+
+    const auto compared = run_hashx_bounded({"compare", "--json", fifo_utf8, regular_utf8}, kBoundMs);
+    REQUIRE(compared.exit_code == 3);
+    const auto cmp_json = nlohmann::json::parse(compared.out);
+    CHECK(cmp_json["ok"] == false);
+    CHECK(cmp_json["error"]["code"] == "invalid_input");
+    CHECK(cmp_json["result"].is_null());
+
+    const auto fast = run_hashx_bounded({"compare", "--fast", "--json", link_utf8, regular_utf8}, kBoundMs);
+    REQUIRE(fast.exit_code == 3);
+    const auto fast_json = nlohmann::json::parse(fast.out);
+    CHECK(fast_json["ok"] == false);
+    CHECK(fast_json["error"]["code"] == "invalid_input");
+    CHECK(fast_json["result"].is_null());
+}
+#endif

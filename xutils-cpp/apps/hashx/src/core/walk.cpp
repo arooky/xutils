@@ -194,6 +194,13 @@ ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool
     }
 
     if (!std::filesystem::is_directory(lst) && !is_directory_link(root_path)) {
+        const auto probed = inspect_path(root_utf8);
+        if (probed.kind == PathKind::NotRegular) {
+            out.exit_code = kExitInvalid;
+            out.top_code = "invalid_input";
+            out.top_message = probed.message;
+            return out;
+        }
         // 单文件：root 设为父目录，verify 拼接 root/filename 才正确
         auto parent = root_path.parent_path();
         if (parent.empty()) {

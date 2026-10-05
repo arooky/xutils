@@ -10,7 +10,7 @@ target_link_libraries(hashx_tests PRIVATE hashx_core hashx_output doctest::docte
 file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." HASHX_REPO_ROOT)
 target_compile_definitions(hashx_tests PRIVATE
   HASHX_EXECUTABLE="$<TARGET_FILE:hashx>"
-  HASHX_VERSION="0.7.1"
+  HASHX_VERSION="0.7.2"
   HASHX_REPO_ROOT="${HASHX_REPO_ROOT}"
 )
 add_dependencies(hashx_tests hashx)

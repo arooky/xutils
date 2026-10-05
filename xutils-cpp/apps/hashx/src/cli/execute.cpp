@@ -147,7 +147,7 @@ output::CompareReport exec_compare(const GlobalOptions& opts, const std::string&
         h.ok = false;
         h.exit_code = info.exit_code;
         h.error_code = core::kind_error_code(info.exit_code);
-        if (info.kind == core::PathKind::Empty) {
+        if (info.kind == core::PathKind::Empty || info.kind == core::PathKind::NotRegular) {
             h.error_code = "invalid_input";
         }
         h.error_message = info.message;
@@ -244,6 +244,11 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
     if (info.kind == core::PathKind::Directory) {
         report.exit_code = core::kExitInvalid;
         report.error = output::ErrorInfo{"invalid_manifest", "清单路径是目录"};
+        return report;
+    }
+    if (info.kind == core::PathKind::NotRegular) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{"invalid_input", info.message};
         return report;
     }
 
