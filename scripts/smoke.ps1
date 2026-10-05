@@ -2755,7 +2755,7 @@ if ($needLogx) {
     Invoke-Case -Name '--version 输出' -Exe $Logx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Logx -SkipReason $LogxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.6.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.6.2' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Logx -Expect 0 `
         -CliArgs @('--help') `
@@ -2773,7 +2773,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'logx' -and $o.command -eq 'logx' -and
-                $o.version -eq '0.6.1' -and $null -eq $o.error -and
+                $o.version -eq '0.6.2' -and $null -eq $o.error -and
                 $o.result.matched -eq 2 -and @($o.result.events).Count -eq 2
         }
 
@@ -2785,7 +2785,7 @@ if ($needLogx) {
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
             $paths = @($o.result.events | ForEach-Object { $_.path })
-            $o.ok -eq $true -and $o.version -eq '0.6.1' -and $o.result.matched -eq 9 -and
+            $o.ok -eq $true -and $o.version -eq '0.6.2' -and $o.result.matched -eq 9 -and
                 $msgs[0] -eq 'started' -and $msgs[1] -eq 'worker up' -and
                 $msgs[-1] -eq 'worker done' -and
                 $paths[0] -eq $logxApp -and $paths[1] -eq $logxWorker
@@ -2808,7 +2808,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
-            $o.ok -eq $true -and $o.version -eq '0.6.1' -and $o.result.matched -eq 1 -and
+            $o.ok -eq $true -and $o.version -eq '0.6.2' -and $o.result.matched -eq 1 -and
                 $msgs[0] -eq 'recent-in-window'
         }
 
@@ -2826,8 +2826,8 @@ if ($needLogx) {
             $o1 = $lines[0] | ConvertFrom-Json
             $o2 = $lines[1] | ConvertFrom-Json
             $o1.ok -eq $true -and $o2.ok -eq $true -and
-                $o1.tool -eq 'logx' -and $o1.version -eq '0.6.1' -and
-                $o2.version -eq '0.6.1' -and
+                $o1.tool -eq 'logx' -and $o1.version -eq '0.6.2' -and
+                $o2.version -eq '0.6.2' -and
                 @($o1.result.events).Count -eq 1 -and @($o2.result.events).Count -eq 1
         }
 
@@ -2837,7 +2837,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $evPaths = @($o.result.events | ForEach-Object { $_.path })
-            $o.ok -eq $true -and $o.version -eq '0.6.1' -and $o.result.matched -gt 0 -and
+            $o.ok -eq $true -and $o.version -eq '0.6.2' -and $o.result.matched -gt 0 -and
                 ($evPaths | Where-Object { $_ -like '*app.log' }).Count -ge 1
         }
 

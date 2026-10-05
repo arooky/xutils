@@ -142,6 +142,9 @@ type fileTail struct {
 	index   int
 	offset  int64
 	ext     Extractor
+	// ident 是打开句柄上的文件身份（f.Stat），不是事后按路径再解析的结果。
+	// Windows 的 os.Stat 会把文件索引留到 SameFile 时才按路径打开；轮转后那次打开会看到新文件。
+	ident os.FileInfo
 }
 
 func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclude []string) Outcome {
@@ -243,7 +246,19 @@ func openTail(path string, index int) (*fileTail, []Event, *Error) {
 	if info.IsDir() || !info.Mode().IsRegular() {
 		return nil, nil, &Error{Code: CodeNotAFile, Message: fmt.Sprintf("不是普通文件：'%s'", path)}
 	}
-	raw, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, classifyStat(path, err)
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, nil, classifyStat(path, err)
+	}
+	if opened.IsDir() || !opened.Mode().IsRegular() {
+		return nil, nil, &Error{Code: CodeNotAFile, Message: fmt.Sprintf("不是普通文件：'%s'", path)}
+	}
+	raw, err := io.ReadAll(f)
 	if err != nil {
 		return nil, nil, classifyStat(path, err)
 	}
@@ -252,7 +267,14 @@ func openTail(path string, index int) (*fileTail, []Event, *Error) {
 	}
 	// 不在整文件上 utf8.Valid：末尾可能是尚未写完的多字节字符，交给 Extractor 缓冲。
 	// 完整行里的非法/截断序列仍在切行时拒绝，不替换成 U+FFFD。
-	t := &fileTail{path: path, display: path, index: index, offset: int64(len(raw))}
+	// ident 取已打开句柄，保证身份与读到的字节是同一文件。
+	t := &fileTail{
+		path:    path,
+		display: path,
+		index:   index,
+		offset:  int64(len(raw)),
+		ident:   opened,
+	}
 	events, errObj := t.ext.Push(string(raw))
 	if errObj != nil {
 		if errObj.Code == CodeBinaryFile {
@@ -270,12 +292,8 @@ func (t *fileTail) readNew() (events []Event, errObj *Error, n int64) {
 	if err != nil {
 		return nil, classifyStat(t.path, err), 0
 	}
-	size := info.Size()
-	if size < t.offset {
-		t.offset = 0
-		t.ext = Extractor{}
-	}
-	if size == t.offset {
+	// 同一文件且尺寸未变：不打开。追加（变大）与原文件截断（变小）走下面的读取。
+	if t.ident != nil && os.SameFile(t.ident, info) && info.Size() == t.offset {
 		return nil, nil, 0
 	}
 	f, err := os.Open(t.path)
@@ -283,6 +301,24 @@ func (t *fileTail) readNew() (events []Event, errObj *Error, n int64) {
 		return nil, classifyStat(t.path, err), 0
 	}
 	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, classifyStat(t.path, err), 0
+	}
+	if t.ident == nil || !os.SameFile(t.ident, opened) {
+		// 路径已指向另一个文件：丢掉旧文件未完成片段，从字节 0 重读。
+		t.ext = Extractor{}
+		t.offset = 0
+		t.ident = opened
+	} else if opened.Size() < t.offset {
+		// 仍是原文件，但被截断。
+		t.ext = Extractor{}
+		t.offset = 0
+	}
+	size := opened.Size()
+	if size == t.offset {
+		return nil, nil, 0
+	}
 	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
 		return nil, &Error{Code: CodeIOError, Message: fmt.Sprintf("读取失败：'%s'：%v", t.path, err)}, 0
 	}

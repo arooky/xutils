@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -188,6 +189,165 @@ func TestFollowShrinkResetsLineAndContinuation(t *testing.T) {
 		if ev.Raw == "    orphan" && ev.Level == LevelError {
 			t.Fatalf("缩小后不得继承旧续行：%+v", ev)
 		}
+	}
+}
+
+// openFileID 取已打开句柄上的文件身份。
+// Windows 的 os.Stat 会把索引留到 SameFile 时再按路径打开；轮转后两条路径 Stat 会看起来像同一文件。
+func openFileID(t *testing.T, path string) os.FileInfo {
+	t.Helper()
+	f, err := os.Open(path)
+	if err != nil {
+		t.Errorf("open: %v", err)
+		return nil
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		t.Errorf("fstat: %v", err)
+		return nil
+	}
+	return info
+}
+
+// replacePathWithNewFile 把 path 改名让出，再在原路径创建另一个文件。
+// 这是路径轮转，不是对原文件就地截断。
+func replacePathWithNewFile(t *testing.T, path, body string) {
+	t.Helper()
+	before := openFileID(t, path)
+	if before == nil {
+		return
+	}
+	if err := os.Rename(path, path+".rotated"); err != nil {
+		t.Errorf("轮转改名: %v", err)
+		return
+	}
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Errorf("写入新文件: %v", err)
+		return
+	}
+	after := openFileID(t, path)
+	if after == nil {
+		return
+	}
+	if os.SameFile(before, after) {
+		t.Errorf("替换后路径仍指向原文件")
+	}
+}
+
+func assertRotatedPrefix(t *testing.T, got Outcome, dangling string) {
+	t.Helper()
+	if got.ExitCode != ExitOK || got.Report == nil {
+		t.Fatalf("%+v", got)
+	}
+	var prefix *Event
+	sawOld := false
+	for i := range got.Report.Events {
+		ev := &got.Report.Events[i]
+		if strings.Contains(ev.Raw, dangling) || strings.Contains(ev.Message, dangling) {
+			t.Fatalf("旧文件未完成片段不得进入新文件：%+v", ev)
+		}
+		if ev.Message == "old" {
+			sawOld = true
+		}
+		if ev.Message == "prefix" {
+			prefix = ev
+		}
+	}
+	if !sawOld {
+		t.Fatalf("初始快照应保留：%+v", got.Report.Events)
+	}
+	if prefix == nil || prefix.Line != 1 || !strings.HasPrefix(prefix.Raw, "2026-01-02T00:00:01Z INFO prefix") {
+		t.Fatalf("新文件前缀不得因旧偏移丢失：%+v", got.Report.Events)
+	}
+}
+
+func TestFollowSameSizeReplaceKeepsPrefix(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "app.log")
+	const (
+		oldBody = "2026-01-02T00:00:00Z INFO old\nDANGLING"
+		newLine = "2026-01-02T00:00:01Z INFO prefix\n"
+	)
+	if len(newLine) >= len(oldBody) {
+		t.Fatalf("夹具：新行应短于旧文件 %d >= %d", len(newLine), len(oldBody))
+	}
+	newBody := newLine + strings.Repeat(".", len(oldBody)-len(newLine))
+	if len(newBody) != len(oldBody) {
+		t.Fatalf("同尺寸夹具 %d != %d", len(newBody), len(oldBody))
+	}
+	if err := os.WriteFile(p, []byte(oldBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cur := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	phase := 0
+	ctl := FollowCtl{
+		Idle: 30 * time.Millisecond,
+		Poll: 10 * time.Millisecond,
+		Now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return cur
+		},
+		Sleep: func(d time.Duration) {
+			mu.Lock()
+			defer mu.Unlock()
+			if phase == 0 {
+				phase = 1
+				replacePathWithNewFile(t, p, newBody)
+			}
+			cur = cur.Add(d)
+		},
+	}
+	got := ScanFollow([]string{p}, nil, Filter{}, ctl)
+	assertRotatedPrefix(t, got, "DANGLING")
+}
+
+func TestFollowLargerReplaceKeepsPrefix(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "app.log")
+	const (
+		oldBody = "2026-01-02T00:00:00Z INFO old\nHALF"
+		newBody = "2026-01-02T00:00:01Z INFO prefix\n2026-01-02T00:00:02Z INFO tail\n"
+	)
+	if len(newBody) <= len(oldBody) {
+		t.Fatalf("夹具：新文件应更大 %d <= %d", len(newBody), len(oldBody))
+	}
+	if err := os.WriteFile(p, []byte(oldBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cur := time.Date(2026, 9, 18, 12, 0, 0, 0, time.UTC)
+	var mu sync.Mutex
+	phase := 0
+	ctl := FollowCtl{
+		Idle: 30 * time.Millisecond,
+		Poll: 10 * time.Millisecond,
+		Now: func() time.Time {
+			mu.Lock()
+			defer mu.Unlock()
+			return cur
+		},
+		Sleep: func(d time.Duration) {
+			mu.Lock()
+			defer mu.Unlock()
+			if phase == 0 {
+				phase = 1
+				replacePathWithNewFile(t, p, newBody)
+			}
+			cur = cur.Add(d)
+		},
+	}
+	got := ScanFollow([]string{p}, nil, Filter{}, ctl)
+	assertRotatedPrefix(t, got, "HALF")
+	sawTail := false
+	for _, ev := range got.Report.Events {
+		if ev.Message == "tail" {
+			sawTail = true
+		}
+	}
+	if !sawTail {
+		t.Fatalf("更大替换应读到新文件后续行：%+v", got.Report.Events)
 	}
 }
 

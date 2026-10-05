@@ -1,9 +1,9 @@
 # logx — 文本日志事件抽取器
 
-> 状态：v0.6.1 稳定化补丁 · 技术栈：Go · 版本目标：0.6.1
+> 状态：v0.6.2 稳定化补丁 · 技术栈：Go · 版本目标：0.6.2
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 负责人：xutils-go 线 · 日期：2026-09-20
-> logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；v0.2 升格多文件按时间戳合并；v0.3 升格相对时间窗；v0.4 升格 `--follow` / `-f`；v0.5 升格 `--json` 与 `-f` 同用时为 JSONL；v0.6 升格目录递归：位置参数若是目录，递归普通文件（不跟随目录链接），可重复 `--exclude`。缺省文件路径行为与 v0.5 兼容。无 `-f` 的 `--json` 仍是单个 envelope。**v0.6.1 不新增 flag**，只稳定分块解码与 follow 停止，并把版本串对齐到 0.6.1。
+> 负责人：xutils-go 线 · 日期：2026-10-05
+> logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；v0.2 升格多文件按时间戳合并；v0.3 升格相对时间窗；v0.4 升格 `--follow` / `-f`；v0.5 升格 `--json` 与 `-f` 同用时为 JSONL；v0.6 升格目录递归：位置参数若是目录，递归普通文件（不跟随目录链接），可重复 `--exclude`。缺省文件路径行为与 v0.5 兼容。无 `-f` 的 `--json` 仍是单个 envelope。v0.6.1 不新增 flag，只稳定分块解码与 follow 停止。**v0.6.2 不新增 flag**，只让 `--follow` 在路径指向另一个文件时丢掉未完成片段并从字节 0 重读，并把版本串对齐到 0.6.2。
 
 ## 1. 一句话定位
 
@@ -65,10 +65,11 @@ logx [选项] <file>...
 | v0.4 | `--follow` / `-f`：先输出当前已匹配事件，再跟随文件增长追加新行；`--idle-timeout` 在 EOF 后空闲结束（0）；`--timeout` 总时限（124） | 已发布 `logx-v0.4.0` |
 | v0.5 | `--json` 与 `-f` 同用时改为 JSONL：每条新匹配事件一行完整 envelope；无 `-f` 的 `--json` 仍是单个 envelope | 已发布 `logx-v0.5.0` |
 | v0.6（已发布） | 位置参数若是目录，递归普通文件（不跟随目录链接）；可重复 `--exclude`；多文件仍按时间戳合并 | 已发布 `logx-v0.6.0`（本版不覆盖） |
-| **v0.6.1（本版补丁）** | 无新 flag。跨 Read 的 CRLF、BOM 与半个 UTF-8 不再被误切或整文件拒绝；Stop 后不再把 stdin 读协程堵在发送上 | 不扩命令面；附注标签 `logx-v0.6.1` |
+| v0.6.1（已发布） | 无新 flag。跨 Read 的 CRLF、BOM 与半个 UTF-8 不再被误切或整文件拒绝；Stop 后不再把 stdin 读协程堵在发送上 | 已发布 `logx-v0.6.1`（本版不覆盖） |
+| **v0.6.2（本版补丁）** | 无新 flag。`--follow` 按路径跟随时记住打开时的文件身份；路径换成另一个文件（同尺寸或更大替换）时丢弃旧文件未完成片段，偏移与 Extractor 归零，从新文件字节 0 读取。同一文件追加、原文件截断、固定文件列表、不重新扫描目录保持不变 | 不扩命令面；附注标签 `logx-v0.6.2` |
 | v0.7+（仅记录不实现） | 专用 parser、ELK、索引 | 见 §6 |
 
-v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤规则、人类轨布局与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`；JSON 新增 `exclude`，未指定为 `null`）。无 `-f` 的 `--json` **不得**悄悄变成 JSONL。目录递归是新增能力，不改变「给出一个普通文件」的字段形状（`path` / `paths` / `events[].path` 仍是该文件）。v0.6.1 兼容：命令面与 JSON 字段形状与 v0.6.0 相同，仅 envelope `version` 升为 `0.6.1`。后续扩展**不得**把 logx 做成 ELK 或 linex。
+v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤规则、人类轨布局与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`；JSON 新增 `exclude`，未指定为 `null`）。无 `-f` 的 `--json` **不得**悄悄变成 JSONL。目录递归是新增能力，不改变「给出一个普通文件」的字段形状（`path` / `paths` / `events[].path` 仍是该文件）。v0.6.1 兼容：命令面与 JSON 字段形状与 v0.6.0 相同，仅 envelope `version` 升为 `0.6.1`。v0.6.2 兼容：命令面与 JSON 字段形状与 v0.6.1 相同，仅 envelope `version` 升为 `0.6.2`；修正的是路径轮转漏读新文件前缀，不新增字段。后续扩展**不得**把 logx 做成 ELK 或 linex。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -81,7 +82,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `-v, --verbose` | 向 **stderr** 输出 `paths` / `scanned` / `matched` 摘要；`-vv` 追加过滤条件。`-f` 时摘要在跟随**结束**后写一次（计入追加行）；`--json` 仍隐含 quiet |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5；本版 8 条） |
-| `-V, --version` | 版本，输出 `logx 0.6.1` |
+| `-V, --version` | 版本，输出 `logx 0.6.2` |
 
 **不提供 `--dry-run`**：logx 只读，不修改系统状态；`--dry-run` 无意义、不实现。
 
@@ -194,17 +195,18 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 加上 `-f`：
 
 1. **初始快照**：先按 §2.3.2 **展开一次**得到普通文件列表。读出这些文件当前已有内容，按 §2.3 抽取并过滤，先输出已匹配事件（人类轨立即逐行；`--json` 每条命中立即写一行完整 envelope）。空目录展开为零文件：初始无事件，仍须满足停止条件。
-2. **跟随增长**：只跟随**本次扫描到的**普通文件，从各文件当时大小继续读新增字节（轮询，不引入 fsnotify / 不改 `go.mod`）。**跟随时新出现的文件本版不自动加入 watch**（契约写死）。新的完整行按同一规则解析、过滤后追加（人类轨一行；`--json` 再写一行 envelope）。stdin（单独 `-`）按行读直到流 EOF。
-3. **未完成行**：缓冲到换行或跟随结束；结束时 flush，与无 `-f` 时「无结尾换行的最后一行仍计入」一致。
-4. **截断**：若文件尺寸小于已读偏移（日志轮转），从 0 重新读，该文件行号与续行状态重置。
-5. **停止条件**（必须有一条，测试与 smoke 禁止无限 follow）：
+2. **跟随增长**：只跟随**本次扫描到的**普通文件（轮询，不引入 fsnotify / 不改 `go.mod`）。**跟随时不重新扫描目录，文件列表固定，新出现的文件不自动加入 watch**（契约写死）。同一文件变大时，从该文件已读偏移继续读新增字节。新的完整行按同一规则解析、过滤后追加（人类轨一行；`--json` 再写一行 envelope）。stdin（单独 `-`）按行读直到流 EOF。
+3. **未完成行**：缓冲到换行或跟随结束；结束时 flush，与无 `-f` 时「无结尾换行的最后一行仍计入」一致。路径换成另一个文件时，旧文件尚未成行的片段**丢弃**，不 flush、不接到新文件开头。
+4. **同一文件截断**：文件身份不变且尺寸小于已读偏移时，从 0 重新读，该文件行号与续行状态重置。
+5. **路径指向另一个文件**：打开时从该文件句柄记下身份（`os.SameFile`；不在事后仅凭路径重新解析，否则 Windows 上轮转后会仍看成原文件）。再次按同一路径查看时若已不是该文件（轮转、同尺寸替换或更大文件替换），丢弃旧文件未完成片段，将偏移与 Extractor 重置，从新文件字节 0 读取。新文件前缀不得因沿用旧偏移而丢失。替换后的文件仍是原来那条 watch，不因此扩大文件列表。
+6. **停止条件**（必须有一条，测试与 smoke 禁止无限 follow）：
    - stdin 流 **EOF** → 成功 **0**
    - `--idle-timeout`：当前已到 EOF 且持续无新字节 → 成功 **0**（空目录无文件可跟随时，从进入跟随起算空闲）
    - `--timeout`：总墙钟到期 → **124**
    - SIGINT / SIGTERM（交互）→ 成功 **0**（已收集的事件照常输出；`--json` 已写出的 JSONL 行保留，结束时不另写汇总）
-6. 跟随阶段文件消失或其它读失败 → 按既有 I/O 分类（通常 `io_error` / **1**），fail-fast。`--json -f` 时已写出的 JSONL 行保留，再追加一行 `ok=false` 的完整 envelope。
+7. 跟随阶段文件消失或其它读失败 → 按既有 I/O 分类（通常 `io_error` / **1**），fail-fast。`--json -f` 时已写出的 JSONL 行保留，再追加一行 `ok=false` 的完整 envelope。
 
-测试：注入有限 reader，或短文件 + 后台追加 + `--idle-timeout` / `--timeout` / 可取消的 stop。Sleep 与 now 可注入。目录 `-f`：扫描后新建的文件不得出现在输出。
+测试：注入有限 reader，或短文件 + 后台追加 + `--idle-timeout` / `--timeout` / 可取消的 stop。Sleep 与 now 可注入。目录 `-f`：扫描后新建的文件不得出现在输出。同尺寸替换与更大文件替换须证明新文件前缀不丢失，且旧文件未完成片段不进入新文件。同一文件追加与原文件截断的既有用例保持。
 
 失败场景：
 
@@ -313,7 +315,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "logx",
   "ok": true,
   "result": {
@@ -353,7 +355,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -369,7 +371,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -383,7 +385,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f` JSONL 成功行（compact，一行一个对象；`events` 仅含本条新匹配事件；`scanned` / `matched` 为发出该行时的累计值）：
 
 ```json
-{"tool":"logx","version":"0.6.1","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
+{"tool":"logx","version":"0.6.2","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
 ```
 
 用法错误：`result` 为 `null`，`error.code` 为 `usage_error`。
@@ -488,10 +490,10 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | 文件 | v0.6 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | 版本断言 `0.6.1`；保留对 `samples/fixtures/logx` 目录的 `--json`；`-f` 用例带 `--idle-timeout` 或 stdin EOF，必须能结束 |
+| `scripts/smoke.ps1` | 改 | 版本断言 `0.6.2`；保留对 `samples/fixtures/logx` 目录的 `--json`；`-f` 用例带 `--idle-timeout` 或 stdin EOF，必须能结束 |
 | `.github/workflows/release-go.yml` | 不改 | `logx-v*` 已覆盖 |
 | `samples/generate.ps1` | 不改 | 示例 7/8 复用已有 `samples/fixtures/logx` |
-| `README.md` | 改 | 工具状态表 logx 行改为 v0.6.1 |
+| `README.md` | 改 | 工具状态表 logx 行改为 v0.6.2 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/logx` |
 | linex / recentx / watchfile | 不改 | 不改行为与 golden |
@@ -511,8 +513,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 | `win-x64` | `logx.exe` |
 | `linux-x64` / `osx-arm64` | `logx` |
 
-- 版本 `0.6.1`，独立附注标签 `logx-v0.6.1`（不覆盖 `logx-v0.6.0`）。
-- `-V/--version` 输出 `logx 0.6.1`。
+- 版本 `0.6.2`，独立附注标签 `logx-v0.6.2`（不覆盖 `logx-v0.6.0` / `logx-v0.6.1`）。
+- `-V/--version` 输出 `logx 0.6.2`。
 - 项目位置：`xutils-go/cmd/logx/` + `xutils-go/internal/logx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -525,6 +527,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 - v0.4：`-f` 先打出现有命中再追加；缺省不加 `-f` 与 v0.3 兼容；`--idle-timeout` 空闲结束 0；`--timeout` 124；stdin EOF 结束；短文件后台追加；注入 reader / Sleep / stop，**测试禁止挂死**。
 - v0.5：`--json -f` JSONL（每条新匹配事件一行完整 envelope，同一 `LogReport`）；无 `-f` 的 `--json` 仍是单个 envelope；空闲/EOF 结束不写汇总行；`--timeout` 保留已写 JSONL 再追加 `ok=false`；测试与 smoke 必须带 `--idle-timeout` 或 stdin EOF。
 - v0.6：目录递归路径序 + 时间戳合并；空目录 0 且 `events=[]`；`--exclude` 分隔符归一、根自身不参与、可重复 OR；子目录链接不进入（造不出则 Skip 并注明）；`-f` 对目录只跟随本次扫描到的文件，扫描后新建的文件不出现；单文件 argv 与 v0.5 字段形状兼容（仅 `version` 与 `exclude=null`）。`Load` 仍拒绝目录（内部只读普通文件）；目录展开在 `Expand`。
+- v0.6.2：`--follow` 按路径保存打开时的文件身份；路径换成另一个文件时丢弃未完成片段，偏移与 Extractor 归零并从字节 0 读取。同尺寸替换与更大替换的新文件前缀出现在结果中。同一文件追加不重排、同一文件缩小后行号与续行重置、目录 `-f` 不加入新文件的既有测试保持。
 - 命令级：进程内 `cli.Run`（生产读一次墙钟后注入）；人类轨与 `--json` 双覆盖；缺失路径 4。相对窗命令级测试走 `RunAt`。跟随走 `RunWith` 注入 FollowCtl。
 - `--help` 八条示例均有对应测试。
 - 跨平台显式用例：CRLF、UTF-8 中文、Windows `/` 与 `\`、`--exclude` 分隔符归一。
@@ -532,4 +535,4 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 
 ## 10. v0.6 范围冻结
 
-本版只交付 §2.0「v0.6（本版）」行。Event Log、专用解析器、query 语言、AI explain、索引、跟随时自动加入新文件不得以「顺便」名义进入本版。无 `-f` 的 `--json` 不得改为 JSONL。不改 linex / recentx。
+v0.6.2 只交付 §2.0「v0.6.2（本版补丁）」行。Event Log、专用解析器、query 语言、AI explain、索引、跟随时自动加入新文件、新 flag 不得以「顺便」名义进入本版。无 `-f` 的 `--json` 不得改为 JSONL。不改 linex / recentx。同一文件追加、原文件截断、固定文件列表与不重新扫描目录的契约保持不变。
