@@ -95,7 +95,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("newerx 0.3.0\n", r.StdOut);
+        Assert.Equal("newerx 0.3.1\n", r.StdOut);
     }
 
     [Theory]
@@ -151,7 +151,7 @@ public class CliTests
         Assert.True(r.Exit is ExitCodes.Ok or ExitCodes.ResultNo);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("newerx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
         Assert.Equal("newerx", env.GetProperty("command").GetString());
         JsonElement result = env.GetProperty("result");
         string? newer = result.GetProperty("newer").GetString();
@@ -444,7 +444,7 @@ public class CliTests
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("equal", env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("equal", env.GetProperty("result").GetProperty("newer").GetString());
-        Assert.Equal("0.3.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
     }
 
     [Fact]
@@ -474,6 +474,38 @@ public class CliTests
         JsonElement env = Envelope(r.StdOut);
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("invalid_duration", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void ToleranceSingleSegmentOverflow_Exit3_JsonEnvelope()
+    {
+        using var tmp = new TempDir();
+        string first = tmp.Write("first.txt");
+        string second = tmp.Write("second.txt");
+        CliResult r = Run("--json", "--tolerance", new string('9', 300) + "s", first, second);
+        AssertInvalidDurationEnvelope(r);
+    }
+
+    [Fact]
+    public void ToleranceCumulativeOverflow_Exit3_JsonEnvelope()
+    {
+        using var tmp = new TempDir();
+        string first = tmp.Write("first.txt");
+        string second = tmp.Write("second.txt");
+        CliResult r = Run("--json", "--tolerance", "600000000000s600000000000s", first, second);
+        AssertInvalidDurationEnvelope(r);
+    }
+
+    private static void AssertInvalidDurationEnvelope(CliResult r)
+    {
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal(3, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("newerx", env.GetProperty("tool").GetString());
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_duration", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.False(string.IsNullOrEmpty(env.GetProperty("error").GetProperty("message").GetString()));
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
     }
 

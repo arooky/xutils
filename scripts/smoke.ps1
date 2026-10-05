@@ -935,9 +935,10 @@ if ($needSizex) {
 
 # ---------------------------------------------------------------- timex 用例
 #
-# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 timex 最小三例，不改 pathx/whichx/sizex 用例。
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 timex 用例，不改其他工具。
 # Windows 上 echo 是 cmd 内建，UseShellExecute=false 找不到 echo.exe；与 Timex.Tests Fixtures.Echo 同构。
 # 被计时命令 stdout 继承 timex 句柄，故 --json 从首个 '{' 起解析 envelope。
+# v0.4.1：单段超大与累计溢出的 --timeout 在启动命令前失败，stdout 即 envelope。
 
 if ($needTimex) {
     Write-Section 'timex'
@@ -946,7 +947,7 @@ if ($needTimex) {
 
     Invoke-Case -Name '--version 输出' -Exe $Timex -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.4.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.4.1' }
 
     Invoke-Case -Name '单次 -- echo' -Exe $Timex -Expect 0 `
         -CliArgs $timexEcho `
@@ -958,9 +959,27 @@ if ($needTimex) {
             $start = $r.StdOut.IndexOf('{')
             if ($start -lt 0) { return $false }
             $o = $r.StdOut.Substring($start) | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.4.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.4.1' -and
                 $o.command -eq 'timex' -and $null -eq $o.error -and
                 $o.result.runs -eq 1 -and @($o.result.timings).Count -eq 1
+        }
+
+    Invoke-Case -Name '单段超大 duration' -Exe $Timex -Expect 3 `
+        -CliArgs (@('--json', '--timeout', ('9' * 300 + 's')) + $timexEcho) `
+        -Validate { param($r)
+            $start = $r.StdOut.IndexOf('{')
+            if ($start -lt 0) { return $false }
+            $o = $r.StdOut.Substring($start) | ConvertFrom-Json
+            $o.ok -eq $false -and $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
+        }
+
+    Invoke-Case -Name '累计溢出 duration' -Exe $Timex -Expect 3 `
+        -CliArgs (@('--json', '--timeout', '600000000000s600000000000s') + $timexEcho) `
+        -Validate { param($r)
+            $start = $r.StdOut.IndexOf('{')
+            if ($start -lt 0) { return $false }
+            $o = $r.StdOut.Substring($start) | ConvertFrom-Json
+            $o.ok -eq $false -and $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
         }
 }
 
@@ -1318,7 +1337,7 @@ if ($needNewerx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Newerx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'newerx 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'newerx 0.3.1' }
 
     Invoke-Case -Name '同一文件 mtime 相同' -Exe $Newerx -Expect 1 `
         -CliArgs @($newerxFirst, $newerxFirst) `
@@ -1330,7 +1349,7 @@ if ($needNewerx) {
         -RequiresPath $newerxFirst `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'newerx' -and $o.version -eq '0.3.0' -and
+            $o.tool -eq 'newerx' -and $o.version -eq '0.3.1' -and
                 $o.command -eq 'newerx' -and $null -ne $o.result -and
                 $o.result.newer -in @('first', 'second', 'equal')
         }
@@ -1344,6 +1363,22 @@ if ($needNewerx) {
 
     Invoke-Case -Name '非法 duration' -Exe $Newerx -Expect 3 `
         -CliArgs @('--json', '--tolerance', 'notaduration', $newerxFirst, $newerxFirst) `
+        -RequiresPath $newerxFirst `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
+        }
+
+    Invoke-Case -Name '单段超大 duration' -Exe $Newerx -Expect 3 `
+        -CliArgs @('--json', '--tolerance', ('9' * 300 + 's'), $newerxFirst, $newerxFirst) `
+        -RequiresPath $newerxFirst `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
+        }
+
+    Invoke-Case -Name '累计溢出 duration' -Exe $Newerx -Expect 3 `
+        -CliArgs @('--json', '--tolerance', '600000000000s600000000000s', $newerxFirst, $newerxFirst) `
         -RequiresPath $newerxFirst `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
@@ -1579,7 +1614,7 @@ if ($needRunx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Runx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.3.1' }
 
     Invoke-Case -Name 'dotnet --version 报告' -Exe $Runx -Expect 0 `
         -CliArgs @('--', 'dotnet', '--version') `
@@ -1590,7 +1625,7 @@ if ($needRunx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $hasEnv = $null -ne $o.result.PSObject.Properties['env']
-            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.3.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.3.1' -and
                 $o.command -eq 'runx' -and $null -eq $o.error -and
                 $o.result.exit_code -eq 0 -and $o.result.stdout_bytes -gt 0 -and
                 -not $hasEnv
@@ -1613,7 +1648,23 @@ if ($needRunx) {
             foreach ($n in $names) {
                 if ([string]::Equals($n, 'PATH', [System.StringComparison]::OrdinalIgnoreCase)) { $hasPath = $true; break }
             }
-            $o.ok -eq $true -and $o.version -eq '0.3.0' -and $names.Count -gt 0 -and $hasPath
+            $o.ok -eq $true -and $o.version -eq '0.3.1' -and $names.Count -gt 0 -and $hasPath
+        }
+
+    Invoke-Case -Name '单段超大 --timeout' -Exe $Runx -Expect 3 `
+        -CliArgs @('--json', '--timeout', ('9' * 300 + 's'), '--', 'dotnet', '--version') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.tool -eq 'runx' -and $o.version -eq '0.3.1' -and
+                $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
+        }
+
+    Invoke-Case -Name '累计溢出 --timeout' -Exe $Runx -Expect 3 `
+        -CliArgs @('--json', '--timeout', '600000000000s600000000000s', '--', 'dotnet', '--version') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.tool -eq 'runx' -and $o.version -eq '0.3.1' -and
+                $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
         }
 
     Invoke-Case -Name '缺少 --（用法错误）' -Exe $Runx -Expect 2 `

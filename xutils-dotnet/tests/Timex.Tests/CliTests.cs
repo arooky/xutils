@@ -67,7 +67,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Success, r.Exit);
-        Assert.Equal("timex 0.4.0\n", r.StdOut);
+        Assert.Equal("timex 0.4.1\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
@@ -144,7 +144,7 @@ public class CliTests
 
         JsonElement root = Envelope(r.StdOut);
         Assert.Equal("timex", root.GetProperty("tool").GetString());
-        Assert.Equal("0.4.0", root.GetProperty("version").GetString());
+        Assert.Equal("0.4.1", root.GetProperty("version").GetString());
         Assert.Equal("timex", root.GetProperty("command").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("error").ValueKind);
@@ -687,6 +687,33 @@ public class CliTests
         Assert.Contains("invalid duration 'abc'", root.GetProperty("error").GetProperty("message").GetString());
         // JSON 轨错误不重复写 stderr（conventions §3.2）
         Assert.Equal("", r.StdErr);
+    }
+
+    [Fact]
+    public void TimeoutSingleSegmentOverflow_Exit3_JsonEnvelope()
+    {
+        CliResult r = Run("--json", "--timeout", new string('9', 300) + "s", "--", "echo");
+        AssertInvalidDurationEnvelope(r);
+    }
+
+    [Fact]
+    public void TimeoutCumulativeOverflow_Exit3_JsonEnvelope()
+    {
+        CliResult r = Run("--json", "--timeout", "600000000000s600000000000s", "--", "echo");
+        AssertInvalidDurationEnvelope(r);
+    }
+
+    private static void AssertInvalidDurationEnvelope(CliResult r)
+    {
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal(3, r.Exit);
+        Assert.Equal("", r.StdErr);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("timex", env.GetProperty("tool").GetString());
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_duration", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.False(string.IsNullOrEmpty(env.GetProperty("error").GetProperty("message").GetString()));
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
     }
 
     // ---- 退出码 2：用法错误 ----

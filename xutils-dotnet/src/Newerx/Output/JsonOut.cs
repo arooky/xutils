@@ -46,7 +46,7 @@ internal sealed partial class NewerxJsonContext : JsonSerializerContext;
 internal static class JsonOut
 {
     internal const string ToolName = "newerx";
-    internal const string ToolVersion = "0.3.0";
+    internal const string ToolVersion = "0.3.1";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(NewerxJsonContext.Default.Options)

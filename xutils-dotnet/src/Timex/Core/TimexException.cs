@@ -17,7 +17,7 @@ internal sealed class TimexException(string code, string message, int exitCode) 
     internal static TimexException CommandFailed(string cmd, string reason)
         => new("command_failed", $"failed to start command '{cmd}': {reason}", ExitCodes.Failure);
 
-    /// <summary>--timeout 时长格式非法 → 退出码 3（格式正确但内容无法处理）。</summary>
+    /// <summary>--timeout 时长格式非法，或单段/累计超出 TimeSpan → 退出码 3。</summary>
     internal static TimexException InvalidDuration(string input)
         => new("invalid_duration", $"invalid duration '{input}': expected forms like 500ms, 5s, 1.5s, 1m, 1m30s", ExitCodes.InvalidInput);
 

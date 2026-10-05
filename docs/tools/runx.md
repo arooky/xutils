@@ -1,8 +1,8 @@
 # runx — 跑一条命令并报告退出码、耗时与输出体积
 
-> 状态：v0.3 本版定稿 · 技术栈：C#/.NET · 版本目标：0.3.0
+> 状态：v0.3.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.1 · 修订：2026-10-05
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.2 已发布（`--tee`）。v0.3 只做 **`--env`**：在仍 spawn `--` argv 的同时，把**子进程将继承的**进程环境块快照进同一 `RunReport`（键值字典，稳定按键 Ordinal）。缺省不加 `--env`，JSON `result` 形状与 v0.2 兼容（省略 `env`）。人类轨默认不打印整表；`-v` 打键数量；`--json` 才出 env。不要做成 driftx/envx（不写快照文件、不 diff、不 `--target user|machine`、不加载 `.env`）。禁止进程树、replay、pack zip、网络溯源。不改 timex / retryx / envx。
+> 分期依据：v0.2 已发布（`--tee`）。v0.3 只做 **`--env`**：在仍 spawn `--` argv 的同时，把**子进程将继承的**进程环境块快照进同一 `RunReport`（键值字典，稳定按键 Ordinal）。缺省不加 `--env`，JSON `result` 形状与 v0.2 兼容（省略 `env`）。人类轨默认不打印整表；`-v` 打键数量；`--json` 才出 env。不要做成 driftx/envx（不写快照文件、不 diff、不 `--target user|machine`、不加载 `.env`）。禁止进程树、replay、pack zip、网络溯源。不改 timex / retryx / envx。v0.3.1 不新增 flag、不升 minor、不改 timex 或公共框架：单段或累计后无法落入 `TimeSpan` 的 `--timeout` 收成 `invalid_duration` / 退出码 3；正时长规则不变（`0s` 仍非法）。
 
 ## 1. 一句话定位
 
@@ -56,10 +56,11 @@ runx [options] -- <command> [arguments...]
 |------|------|------|
 | v0.1（已发布） | 单次 spawn、墙钟耗时、stdout/stderr 字节数、`--timeout`、`--out` 落盘、`--dry-run`、Ctrl+C 转发给子进程树、双轨输出 | 已发布 `runx-v0.1.0` |
 | v0.2（已发布） | `--tee`：捕获并计数（及可选 `--out`）的同时，把子进程 stdout/stderr 实时转发到 runx stderr | 已发布 `runx-v0.2.0`（本版不覆盖） |
-| **v0.3（本版）** | `--env`：把子进程将继承的进程环境块快照进同一 result（键值字典，键 Ordinal 升序）；缺省不加则 JSON 形状与 v0.2 兼容 | 本文档定稿范围 |
+| v0.3（已发布） | `--env`：把子进程将继承的进程环境块快照进同一 result（键值字典，键 Ordinal 升序）；缺省不加则 JSON 形状与 v0.2 兼容 | 已发布 `runx-v0.3.0`（本版不覆盖）；当时 envelope `version` 为 `0.3.0` |
+| **v0.3.1（本版补丁）** | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--timeout` 视为非法时长（`invalid_duration` / 退出码 3） | 不扩命令面、不升 minor、不改依赖、不改 timex；envelope 与 `-V` 为 `0.3.1`；正时长规则不变；不覆盖 `runx-v0.3.0` |
 | v0.4+（仅记录不实现） | 进程树/资源、replay / pack zip / 网络溯源 | 见 §6 |
 
-v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` 行为与 v0.2 相同（除 envelope `version` 升为 `0.3.0`）。`--json` 无 `--env` 时 **省略** `result.env`。后续扩展**不得**把 runx 做成 timex、envx、driftx 或完整飞行记录器。`--env` **不是**环境查询工具，也不是快照文件。
+v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` 行为与 v0.2 相同（v0.3.0 的 envelope `version` 为 `0.3.0`）。`--json` 无 `--env` 时 **省略** `result.env`。v0.3.1 兼容：命令面、退出码与 `result` 字段与 v0.3.0 相同，仅 envelope `version` 为 `0.3.1`；超大 `--timeout` 不再漏出未捕获异常。后续扩展**不得**把 runx 做成 timex、envx、driftx 或完整飞行记录器。`--env` **不是**环境查询工具，也不是快照文件。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -69,7 +70,7 @@ v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--time
 | `-q, --quiet` | 只输出结果本身：一行子进程退出码（十进制）。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨追加 `command` / `argv` 原文，以及 `--out` 路径（若有）；若同时 `--env`，再追加环境块**键数量**（不打印键名或值）。说明性提示写 stderr |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.3.1`） |
 | `--dry-run` | 不 spawn、不写 `--out`；报告将要执行的命令后退出 **0**（无 `--tee` 可转发的流）。与 `--env` 组合时仍快照将继承的环境块 |
 
 runx 会启动任意用户命令（子进程可改系统状态），且 `--out` 写文件系统，故提供 `--dry-run`。
@@ -78,12 +79,12 @@ runx 会启动任意用户命令（子进程可改系统状态），且 `--out` 
 
 | Flag | 默认 | 说明 |
 |------|------|------|
-| `--timeout <duration>` | 无 | 超时后终止**整个进程树**并返回 **124**。格式与 timex 相同：`500ms`、`5s`、`1.5s`、`1m`、`1m30s`（正数，多段相加） |
+| `--timeout <duration>` | 无 | 超时后终止**整个进程树**并返回 **124**。格式与 timex 相同：`500ms`、`5s`、`1.5s`、`1m`、`1m30s`（正数，多段相加）。单段或累计后不是有限值，或超出 `TimeSpan`，仍是非法时长 |
 | `--out <dir>` | 无 | 把捕获的子进程 stdout/stderr **原样字节**分别写入 `<dir>/stdout` 与 `<dir>/stderr`（无扩展名）。目录不存在则递归创建；已有文件则覆盖 |
 | `--tee` | 关 | 在仍捕获并计数（及可选 `--out`）的同时，把子进程 stdout/stderr **实时**转发到 **runx 的 stderr**。runx 报告仍独占 stdout。`--json` 时子进程流仍走 stderr，envelope 仍在 stdout。`--tee` 是流选项，**不**进入 JSON `result` |
 | `--env` | 关 | 把**子进程将继承的**当前进程环境块快照进同一 `RunReport`。人类轨默认不打印整表（避免刷屏与泄密）；`-v` 只打键数量；**只有 `--json` 才输出 `result.env` 键值字典**（键按 Ordinal 升序）。`--env` 可能含秘密，不要把 JSON 提交到日志；测试与 smoke **不断言具体密钥值** |
 
-`--timeout` 非法 → 退出码 **3**（`invalid_duration`）。`--out` 指向已存在的普通文件、或为空/空白 → 退出码 **3**（`invalid_out`）。创建目录或写入失败因权限 → 退出码 **5**。
+`--timeout` 非法、非正、或单段/累计后无法落入 `TimeSpan` → 退出码 **3**（`invalid_duration`）。正时长规则不变：`0s` / `0ms` 仍非法。`--out` 指向已存在的普通文件、或为空/空白 → 退出码 **3**（`invalid_out`）。创建目录或写入失败因权限 → 退出码 **5**。
 
 `--env` 不是查询单个变量、不是 `--target`、不是写 `.env`；未知附加词（如 `runx --env PATH -- cmd`）按未匹配 token 处理 → 用法错误 **2**。
 
@@ -115,7 +116,7 @@ stderr    0
 失败场景：
 
 - 缺 `--` / `--` 后无命令 / 未知 flag → 退出码 **2**（解析期；`--json` 未进入命令动作时不保证 envelope）
-- `--timeout` 格式非法、非正 → `error.code="invalid_duration"`，退出码 **3**
+- `--timeout` 格式非法、非正、或单段/累计后不是有限值或超出 `TimeSpan` → `error.code="invalid_duration"`，退出码 **3**（不把 `OverflowException` 漏出进程；入口不做 catch-all）
 - `--out` 为空、或路径已存在且不是目录 → `error.code="invalid_out"`，退出码 **3**
 - 可执行文件找不到 → `error.code="command_not_found"`，退出码 **4**（`result` 为 null，无 `env`）
 - 无权启动进程或无权创建/写入 `--out` → `error.code="permission_denied"`，退出码 **5**
@@ -185,13 +186,13 @@ runx --env --json -- dotnet --version
 | 0 | 成功 | 子进程正常结束且退出码为 0；或 `--dry-run` 完成 |
 | 1 | 一般性失败 / 结果为否 | 子进程正常结束且退出码非 0；Ctrl+C 取消 |
 | 2 | 用法错误 | 缺少 `--`、缺少命令、未知 flag |
-| 3 | 输入无效 | `--timeout` 无法解析；`--out` 路径非法 |
+| 3 | 输入无效 | `--timeout` 无法解析、非正，或单段/累计超出 `TimeSpan`；`--out` 路径非法 |
 | 4 | 资源不存在 | 可执行文件找不到 |
 | 5 | 权限不足 | 无权启动进程或无权写 `--out` |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | `--timeout` 到期，子进程树被终止 |
 
-v0.3 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 / v0.2 相同）。`--env` 不新增退出码。
+v0.3 / v0.3.1 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 / v0.2 相同）。`--env` 不新增退出码。v0.3.1 不新增 error.code。
 
 **不透传**：子进程自己的退出码出现在结果数据里，不成为 runx 进程退出码（0/1 映射除外：子进程 0 → 0，子进程非 0 → 1）。
 
@@ -204,7 +205,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 / v
 ```json
 {
   "tool": "runx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "runx",
   "ok": true,
   "result": {
@@ -229,7 +230,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 / v
 ```json
 {
   "tool": "runx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "runx",
   "ok": true,
   "result": {
@@ -258,7 +259,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 / v
 ```json
 {
   "tool": "runx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "runx",
   "ok": false,
   "result": {
@@ -286,7 +287,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 / v
 ```json
 {
   "tool": "runx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "runx",
   "ok": false,
   "result": null,
@@ -376,7 +377,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `runx.exe` |
 | `linux-x64` / `osx-arm64` | `runx` |
 
-体积预算 <15MB，冷启动预算 <100ms。
+体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.1`。不覆盖 `runx-v0.3.0`。
 
 ## 9. 实现与测试要点
 
@@ -390,6 +391,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
   - 捕获字节与落盘文件长度一致；换行计入字节（不把 CRLF 规范化后再计数）
   - 子进程非 0 → runx 退出 1，JSON `exit_code` 为真实码（不透传）
   - 找不到命令 → 4；非法 timeout → 3；缺 `--` → 2
+  - 单段超大与累计溢出的 `--timeout` → `invalid_duration` / 3，且 `--json` 仍有 envelope（`result` 为 null）；`0s` 仍为非法正时长
   - `--timeout` 短于 sleep 夹具 → 124，进程树被杀
   - `--dry-run` 不 spawn、不创建 `--out`
   - `--json` stdout 可解析且不被子进程输出污染
@@ -398,4 +400,11 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
   - `--env --json`：`env` 为对象；含 PATH 类键（`PATH` / `Path` 大小写不敏感）；键数组 Ordinal 有序；可用测试进程内自设夹具键做正确性，**不断言机器上的秘密值**
   - 人类轨 `--env`：stdout 不含夹具值；`-v --env` 含键数量；`-q --env` 仍只退出码
   - `--dry-run --env --json` 仍带 `env`（将继承、未 spawn）
-- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--env --json` 用例并更新版本断言、`README.md` runx 行 v0.3.0。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `runx-v*` 已覆盖，不改。不改 timex / retryx / envx。
+- 交叉点（最小）：`scripts/smoke.ps1` 的 runx 段把版本断言升到 `0.3.1` 并追加单段超大 / 累计溢出 `--timeout`；`README.md` 只改 runx 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `runx-v*` 已覆盖，不改。不改 timex / retryx / envx，不改公共框架。
+
+## 10. v0.3.1 交付状态（本版补丁）
+
+- 无新 flag、无新退出码、无新 error.code、不改依赖、不升 minor。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.3.1`。`-V/--version` 输出 `runx 0.3.1`。
+- `--timeout` 单段超大，或各段合法但累计超出 `TimeSpan`，均为 `invalid_duration`，退出码 **3**；`--json` 仍给出 envelope（`result` 为 `null`）。溢出只在 `DurationParser` 内把 `OverflowException` 收成 `RunxException`，入口不做 catch-all。
+- 正时长规则不变：`0s` / `0ms` / 负值仍是 `invalid_duration`。
+- 独立附注标签 `runx-v0.3.1`。不覆盖 `runx-v0.3.0`。

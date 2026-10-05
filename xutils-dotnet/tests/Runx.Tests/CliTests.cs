@@ -56,7 +56,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("runx 0.3.0\n", r.StdOut);
+        Assert.Equal("runx 0.3.1\n", r.StdOut);
     }
 
     [Theory]
@@ -108,7 +108,7 @@ public class CliTests
         JsonElement o = Envelope(r.StdOut);
         Assert.True(o.GetProperty("ok").GetBoolean());
         Assert.Equal("runx", o.GetProperty("tool").GetString());
-        Assert.Equal("0.3.0", o.GetProperty("version").GetString());
+        Assert.Equal("0.3.1", o.GetProperty("version").GetString());
         Assert.Equal("runx", o.GetProperty("command").GetString());
         Assert.Equal(JsonValueKind.Null, o.GetProperty("error").ValueKind);
         JsonElement result = o.GetProperty("result");
@@ -153,6 +153,34 @@ public class CliTests
         Assert.False(o.GetProperty("ok").GetBoolean());
         Assert.Equal("invalid_duration", o.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal(JsonValueKind.Null, o.GetProperty("result").ValueKind);
+    }
+
+    [Fact]
+    public void TimeoutSingleSegmentOverflow_Exit3_JsonEnvelope()
+    {
+        CliResult r = RunWithCommand(Fixtures.Echo, "--json", "--timeout", new string('9', 300) + "s");
+        AssertInvalidDurationEnvelope(r);
+    }
+
+    [Fact]
+    public void TimeoutCumulativeOverflow_Exit3_JsonEnvelope()
+    {
+        CliResult r = RunWithCommand(Fixtures.Echo, "--json", "--timeout", "600000000000s600000000000s");
+        AssertInvalidDurationEnvelope(r);
+    }
+
+    private static void AssertInvalidDurationEnvelope(CliResult r)
+    {
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal(3, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("runx", env.GetProperty("tool").GetString());
+        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("invalid_duration", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.False(string.IsNullOrEmpty(env.GetProperty("error").GetProperty("message").GetString()));
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        Assert.DoesNotContain("RUNX_ENV_FIXTURE", r.StdOut);
     }
 
     [Fact]
@@ -292,7 +320,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement o = Envelope(r.StdOut);
         Assert.True(o.GetProperty("ok").GetBoolean());
-        Assert.Equal("0.3.0", o.GetProperty("version").GetString());
+        Assert.Equal("0.3.1", o.GetProperty("version").GetString());
         Assert.True(o.GetProperty("result").GetProperty("stdout_bytes").GetInt64() > 0);
         Assert.False(o.GetProperty("result").TryGetProperty("tee", out _));
         Assert.False(string.IsNullOrWhiteSpace(r.StdErr));
@@ -376,7 +404,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement o = Envelope(r.StdOut);
         Assert.True(o.GetProperty("ok").GetBoolean());
-        Assert.Equal("0.3.0", o.GetProperty("version").GetString());
+        Assert.Equal("0.3.1", o.GetProperty("version").GetString());
         JsonElement env = o.GetProperty("result").GetProperty("env");
         Assert.Equal(JsonValueKind.Object, env.ValueKind);
         Assert.True(HasPathLikeKey(env));

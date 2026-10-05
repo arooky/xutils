@@ -1,8 +1,8 @@
 # newerx — 两个现有文件或目录谁更新（mtime）
 
-> 状态：v0.3 本版定稿 · 技术栈：C#/.NET · 版本目标：0.3.0 · 日期：2026-09-18
+> 状态：v0.3.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.1 · 日期：2026-09-18 · 修订：2026-10-05
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.1 已发布两文件 mtime 比较（第一严格更新=0，否则=1）。v0.2 已发布 `--tolerance`。v0.3 只做 **比较目录节点自身 mtime**：两个参数都可以是普通文件或目录；目录只读该目录节点的 `LastWriteTimeUtc`，不递归子项。缺省仍禁止「文件 vs 不存在」等 v0.2 错误码。不做 glob 多源、make、递归比树。
+> 分期依据：v0.1 已发布两文件 mtime 比较（第一严格更新=0，否则=1）。v0.2 已发布 `--tolerance`。v0.3 只做 **比较目录节点自身 mtime**：两个参数都可以是普通文件或目录；目录只读该目录节点的 `LastWriteTimeUtc`，不递归子项。缺省仍禁止「文件 vs 不存在」等 v0.2 错误码。不做 glob 多源、make、递归比树。v0.3.1 不新增 flag、不升 minor、不改依赖：单段或累计后无法落入 `TimeSpan` 的 `--tolerance` 收成 `invalid_duration` / 退出码 3。
 > 落地路径：`xutils-dotnet/src/Newerx` + `tests/Newerx.Tests`。`release-dotnet.yml` 的 `newerx-v*` 已覆盖。
 
 ## 1. 一句话定位
@@ -58,10 +58,11 @@ newerx [options] <first> <second>
 |------|------|------|
 | v0.1（已发布） | 恰好两个普通文件的 mtime 比较；双轨输出；第一严格更新=0，否则=1（含相同） | 最小可用集；已实现、合入 master 并以 `newerx-v0.1.0` 打标签发布 |
 | v0.2（已发布） | `--tolerance <duration>`：`\|t1-t2\| ≤ tolerance` 视为相同（仍退出 1） | 已实现并以 `newerx-v0.2.0` 打标签；不传 `--tolerance` 时比较行为与 v0.1 相同 |
-| **v0.3（本版）** | 两个参数都可以是普通文件或目录；目录只比该目录节点自身的 `LastWriteTimeUtc`，不递归子项 | 本文档定稿范围；保留 `--tolerance`；envelope `version` 升为 `0.3.0`，不新增 result 字段 |
+| v0.3（已发布） | 两个参数都可以是普通文件或目录；目录只比该目录节点自身的 `LastWriteTimeUtc`，不递归子项 | 已实现并以 `newerx-v0.3.0` 打标签；保留 `--tolerance`；当时 envelope `version` 为 `0.3.0`，不新增 result 字段 |
+| **v0.3.1（本版补丁）** | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--tolerance` 视为非法时长（`invalid_duration` / 退出码 3） | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.3.1`；不覆盖 `newerx-v0.3.0` |
 | v0.4+（扩展，仅记录不实现） | glob 多源、`--stale` 依赖图、make 规则、递归比树 | 明确非目标，见 §6 |
 
-v0.3 兼容说明：两个参数仍是普通文件、且不传 `--tolerance` 时，比较规则、人类轨字段、`-q` 一行、JSON `result` 字段集合与 v0.2 相同（仅 envelope `version` 为 `0.3.0`）。目录不再触发 `not_a_file`。后续扩展**不得**把 newerx 做成 make。
+v0.3 兼容说明：两个参数仍是普通文件、且不传 `--tolerance` 时，比较规则、人类轨字段、`-q` 一行、JSON `result` 字段集合与 v0.2 相同（v0.3.0 的 envelope `version` 为 `0.3.0`）。目录不再触发 `not_a_file`。v0.3.1 兼容：命令面、退出码与 `result` 字段与 v0.3.0 相同，仅 envelope `version` 为 `0.3.1`；超大时长不再漏出未捕获异常。后续扩展**不得**把 newerx 做成 make。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -72,7 +73,7 @@ v0.3 兼容说明：两个参数仍是普通文件、且不传 `--tolerance` 时
 | `-v, --verbose` | 详细模式：人类轨在摘要后追加 `first_ticks` / `second_ticks`（UTC ticks） |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `--tolerance <duration>` | mtime 容差（§2.1.1）；缺省不传等于 0 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `newerx 0.3.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `newerx 0.3.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -86,9 +87,9 @@ v0.3 兼容说明：两个参数仍是普通文件、且不传 `--tolerance` 时
 - **超出容差**且第一时刻更大 → `newer=first`，退出码 **0**。
 - **超出容差**且第二时刻更大 → `newer=second`，`error.code="not_newer"`，退出码 **1**。
 
-缺省（未出现 `--tolerance`）等于 `TimeSpan.Zero`：必须时刻相等才 `equal`，与 v0.1 完全一致。envelope 仅 `version` 升为 `0.3.0`，**result 不新增字段**（不输出 `tolerance`）。人类轨默认摘要块也不输出容差；效果只体现在 `newer` 与退出码。
+缺省（未出现 `--tolerance`）等于 `TimeSpan.Zero`：必须时刻相等才 `equal`，与 v0.1 完全一致。v0.3 起相对 v0.2 只升 envelope `version`，**result 不新增字段**（不输出 `tolerance`）。v0.3.1 的 envelope `version` 为 `0.3.1`。人类轨默认摘要块也不输出容差；效果只体现在 `newer` 与退出码。
 
-时长格式对齐 timex / runx：`500ms`、`1s`、`1.5s`、`1m`、`1m30s`；单位 ∈ `ms|s|m`；可多段相加；允许前后空白。非法形态 → `error.code="invalid_duration"`，退出码 **3**。
+时长格式对齐 timex / runx：`500ms`、`1s`、`1.5s`、`1m`、`1m30s`；单位 ∈ `ms|s|m`；可多段相加；允许前后空白。非法形态 → `error.code="invalid_duration"`，退出码 **3**。单段或累计后不是有限值，或超出 `TimeSpan` 可表示范围，同样是 `invalid_duration` / 退出码 **3**（不把 `OverflowException` 漏出进程）。
 
 与 timex **超时**的唯一差别：`0s` / `0ms` **合法**（显式精确比较，等价于不传 flag）。负值（`-1s`）、缺单位（`5`）、未知单位（`5x`、`1h`）、空串 / 仅空白 → 非法。
 
@@ -235,7 +236,7 @@ v0.3 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 
 ```json
 {
   "tool": "newerx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -254,7 +255,7 @@ v0.3 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 
 ```json
 {
   "tool": "newerx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -276,7 +277,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -361,7 +362,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 | `docs/conventions.md` | 不改 | 不改 | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | 不改 | 不改 | `--help` 示例使用已有 `tree` 夹具 |
 
-不改 diffline / emptyx / linex / kvx / gitwhy 或其他工具行为与 golden。
+不改 diffline / emptyx / linex / kvx / gitwhy 或其他工具行为与 golden。v0.3.1 只改这两处里 newerx 的版本串，并在 smoke 追加超大 `--tolerance` 用例。
 
 ## 8. AOT 发布配置（C# 线）
 
@@ -372,7 +373,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `newerx.exe` |
 | `linux-x64` / `osx-arm64` | `newerx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.1`。不覆盖 `newerx-v0.3.0`。
 
 ## 9. 实现与测试要点
 
@@ -380,9 +381,15 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
 - `NewerCompare.Compare(DateTime, DateTime, TimeSpan)` 纯函数，零 I/O；`DurationParser` 纯函数；`GetAttributes` / `GetLastWriteTimeUtc` 在 `CommandRuntime`（目录与文件同一 API，读节点自身）
 - 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 四条示例均有对应测试（§2.4）
-- 必测跨平台用例：Windows 路径 `/` 与 `\`；同一文件两次 → 退出码 1 且 `newer=equal`；临时文件 mtime 间隔 ≥2s 的第一更新=0 / 第二更新=1；200ms 间隔 + `--tolerance 1s` → equal / 1；非法 duration → 3；两目录比较只看节点（子文件更新也不改赢家）；文件 vs 目录混合合法；路径不存在仍为 4
+- 必测跨平台用例：Windows 路径 `/` 与 `\`；同一文件两次 → 退出码 1 且 `newer=equal`；临时文件 mtime 间隔 ≥2s 的第一更新=0 / 第二更新=1；200ms 间隔 + `--tolerance 1s` → equal / 1；非法 duration → 3；单段超大与累计溢出的 duration → `invalid_duration` / 3 且 `--json` 仍有 envelope；两目录比较只看节点（子文件更新也不改赢家）；文件 vs 目录混合合法；路径不存在仍为 4
 - 交叉点（最小）：见 §7.2
 
 ## 10. v0.3 范围冻结
 
 本版只交付 §2.0 的 v0.3 行（目录节点自身 mtime）。make、glob 多源、`--stale`、递归比树、跟随重解析点、atime/ctime 不得以“顺便”名义进入本版。
+
+### v0.3.1 交付状态（本版补丁）
+
+- 无新 flag、无新退出码、无新 error.code、不改依赖。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.3.1`。`-V/--version` 输出 `newerx 0.3.1`。
+- `--tolerance` 单段超大，或各段合法但累计超出 `TimeSpan`，均为 `invalid_duration`，退出码 **3**；`--json` 仍给出 envelope（`result` 为 `null`）。
+- 独立附注标签 `newerx-v0.3.1`。不覆盖 `newerx-v0.3.0`。

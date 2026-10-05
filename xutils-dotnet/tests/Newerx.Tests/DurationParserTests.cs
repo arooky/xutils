@@ -59,4 +59,28 @@ public class DurationParserTests
         Assert.Contains("500ms", e.Message);
         Assert.Contains("1m30s", e.Message);
     }
+
+    [Fact]
+    public void Parse_SingleSegmentBeyondTimeSpan_ThrowsInvalidDuration()
+    {
+        // 300 位十进制仍是有限 double，但换算后超出 TimeSpan.FromMilliseconds。
+        string input = new string('9', 300) + "s";
+        NewerxException e = Assert.Throws<NewerxException>(() => DurationParser.Parse(input));
+        Assert.Equal("invalid_duration", e.Code);
+        Assert.Equal(ExitCodes.InvalidInput, e.ExitCode);
+        Assert.Equal(3, e.ExitCode);
+    }
+
+    [Fact]
+    public void Parse_CumulativeOverflow_ThrowsInvalidDuration()
+    {
+        // 6e11 秒单独落在 TimeSpan 内；两段相加超过 MaxValue。
+        const string segment = "600000000000s";
+        Assert.Equal(TimeSpan.FromSeconds(600_000_000_000d), DurationParser.Parse(segment));
+
+        NewerxException e = Assert.Throws<NewerxException>(() => DurationParser.Parse(segment + segment));
+        Assert.Equal("invalid_duration", e.Code);
+        Assert.Equal(ExitCodes.InvalidInput, e.ExitCode);
+        Assert.Equal(3, e.ExitCode);
+    }
 }
