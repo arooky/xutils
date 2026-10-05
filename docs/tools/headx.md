@@ -1,8 +1,8 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.7 本版定稿 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.7.0 · 日期：2026-09-20
+> 状态：v0.7.1 补丁定稿 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.7.1 · 日期：2026-10-05
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别从 §10 升格为本版定稿：识别 `RIFF....WEBP`。`kind=webp`。能从 VP8 / VP8L / VP8X 读出宽高则写入 JSON `webp.width` / `webp.height`（整数像素）；读不出则字段为 `null`，仍报 `kind=webp`。缺省不加新 flag。不做 `--hex`、BMP，不解码像素、不做动画帧列表。
+> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别从 §10 升格为定稿：识别 `RIFF....WEBP`。`kind=webp`。能从 VP8 / VP8L / VP8X 读出宽高则写入 JSON `webp.width` / `webp.height`（整数像素）；读不出则字段为 `null`，仍报 `kind=webp`。缺省不加新 flag。不做 `--hex`、BMP，不解码像素、不做动画帧列表。v0.7.1 是补丁：不新增格式、flag 或依赖。可 seek 的 PE 在使用 `e_lfanew` 之前先校验文件大小与 `streamoff` 范围，合法远偏移只 seek 并读取所需 PE 头，不按偏移分配中间空洞；RVA→文件偏移的区间用 64 位计算，避免 `uint32` 加法回绕。
 > CMake 根与 `.github/workflows/release-cpp.yml` 的 `headx-v*` 已覆盖。不新增 vcpkg 依赖。平坦式 `headx [options] <path>...` 已按本文契约实现。
 
 ## 1. 一句话定位
@@ -40,10 +40,11 @@ JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex
 | v0.4（已发布） | `--pe`：对判定为 pe 的文件列出节表与导入 DLL 名（只读摘要） | 已发布 `headx-v0.4.0`（本版不覆盖） |
 | v0.5（已发布） | Mach-O：识别 32/64、thin/fat；报告 cpu / filetype 或 nfat_arch；`kind=macho`；无新 flag | 已发布 `headx-v0.5.0`（本版不覆盖） |
 | v0.6（已发布） | WASM：识别 `\0asm` + little-endian version；`kind=wasm`；JSON `wasm.version`；无新 flag | 已发布 `headx-v0.6.0`（本版不覆盖） |
-| **v0.7（本版）** | WebP：识别 `RIFF....WEBP`；`kind=webp`；JSON `webp.width` / `webp.height`（读不出则为 `null`）；无新 flag | 本文档定稿范围 |
+| v0.7（已发布） | WebP：识别 `RIFF....WEBP`；`kind=webp`；JSON `webp.width` / `webp.height`（读不出则为 `null`）；无新 flag | 已发布 `headx-v0.7.0`（本版不覆盖） |
+| **v0.7.1（本版）** | 无新格式、无新 flag | 可 seek 的 `e_lfanew` 先校验文件大小与 `streamoff`；合法远偏移只 seek 并读取 PE 头，不按偏移分配空洞；`rva_to_off` 区间用 64 位，避免 uint32 加法回绕 |
 | v0.8+（扩展，仅记录不实现） | `--hex` 前缀转储、BMP / TIFF、`--guess` 置信度、Mach-O load command、WASM section | 见 §10 |
 
-v0.7 兼容：不加新 flag 时，非 WebP 文件的人类轨键值块、既有 JSON 类型对象（`pe` / `elf` / `macho` / `wasm` / `png` / …）与退出码语义与 v0.6 一致（除 envelope `version` 升为 `0.7.0`，以及每个成功/失败条目新增恒出现的 `webp` 键：非 webp 为 `null`）。不加 `--pe` 时 JSON `pe` 仍无 `sections` / `imports` 键；不加 `--chunks` 时 JSON `png` 仍无 `chunks` 键；不加 `--entries` 时 JSON `zip` 仍无 `entries` 键。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 测试。
+v0.7.1 兼容：命令面、退出码与 JSON 形状与 v0.7.0 一致（除 envelope `version` 升为 `0.7.1`）。正常 PE 的人类轨与 `pe` 对象不变。超出文件或无法装入 `streamoff` 的 `e_lfanew` 不再按偏移分配，回落前缀嗅探（小型畸形 MZ 通常为 `unknown`，退出码仍为 0）。原先因 uint32 回绕而映射失败的高位 RVA，现在按真实区间映射。不加 `--pe` 时 JSON `pe` 仍无 `sections` / `imports` 键；不加 `--chunks` 时 JSON `png` 仍无 `chunks` 键；不加 `--entries` 时 JSON `zip` 仍无 `entries` 键。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 / v0.7 测试。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -56,7 +57,7 @@ v0.7 兼容：不加新 flag 时，非 WebP 文件的人类轨键值块、既有
 | `--entries` | 对判定为 `zip` 的文件，从中央目录列出文件名（§2.7）。非 zip 忽略该 flag，行为与默认嗅探相同 |
 | `--chunks` | 对判定为 `png` 的文件，列出 IHDR 之后的 chunk 类型与长度（§2.8）。非 png 忽略该 flag，行为与默认嗅探相同。与 `--entries` 互不排斥，按 kind 各自生效 |
 | `--pe` | 对判定为 `pe` 的文件，列出节表与导入 DLL 名（§2.9）。**非 pe（嗅探已成功）→ 该条目退出码 3**，不忽略。与 `--entries` / `--chunks` 互不排斥；`--pe` 的「非 PE → 3」优先于后两者的忽略语义 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.7.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.7.1` |
 
 **不提供 `--dry-run`**：headx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -73,7 +74,7 @@ v0.7 兼容：不加新 flag 时，非 WebP 文件的人类轨键值块、既有
 
 ### 2.3 识别顺序与 kind
 
-对每个成功打开的文件，先取前缀（默认至多 64 KiB）。**PE 额外按 `e_lfanew` seek**（不把整个文件读进内存）。识别按下列顺序，命中即停：
+对每个成功打开的文件，先取前缀（默认至多 64 KiB）。**PE 额外按 `e_lfanew` seek**（不把整个文件读进内存）。v0.7.1：该偏移在 seek 之前必须能装入 `std::streamoff`，并且小于文件大小（调用方未给出大小时先 seek 到末尾测量）。通过校验的远偏移只再读至多 94 字节 PE 头；**不得**按 `e_lfanew` 分配包含中间空洞的缓冲区。校验失败则不 seek、不按偏移分配，只用已读前缀继续识别。识别按下列顺序，命中即停：
 
 | 顺序 | `kind` | 判定 | 抽出的字段 |
 |------|--------|------|-----------------|
@@ -249,6 +250,7 @@ PE 成功路径（节表非空、导入 DLL 名）用构建出的 `headx` 可执
 - 从 `e_lfanew` 处的 `PE\0\0` 之后读 COFF：`NumberOfSections`、`SizeOfOptionalHeader`。节表紧跟 Optional Header，每项 40 字节。
 - 每节：`name` 为 COFF 8 字节名、去掉尾部 NUL（不足 8 字节则原样；`/nn` 字符串表名**不**解析）；`virtual_size` 为 `Misc.VirtualSize`；`raw_size` 为 `SizeOfRawData`。顺序与节表一致。
 - 导入：仅 `IMAGE_DIRECTORY_ENTRY_IMPORT`（DataDirectory[1]）。按 Optional Magic 区分 PE32（`0x10b`，目录始于可选头偏移 96）与 PE32+（`0x20b`，始于 112）。RVA 经节表映射到文件偏移；逐条读 20 字节 `IMAGE_IMPORT_DESCRIPTOR` 直至全零项。只取 `Name` RVA 指向的 ASCIIZ DLL 名（原样大小写）。**不**解析 OriginalFirstThunk / FirstThunk。
+- RVA 区间（v0.7.1）：`span = max(VirtualSize, SizeOfRawData)`，命中条件为 `rva >= VirtualAddress && rva - VirtualAddress < span`，两端都用 64 位。`VirtualAddress + span` 不得在 `uint32` 上回绕后再比较；回绕后落到低地址的 RVA 不算命中。文件偏移为 `PointerToRawData + (rva - VirtualAddress)`，同样用 64 位。
 - 可 seek 文件：按偏移读 COFF / 节表 / 导入描述符 / DLL 名，不读节 raw 内容。不加 `--pe` 时**不**为深字段额外 seek（大 `e_lfanew` 的 `bytes_read=65536+94` 与 v0.1.1 一致）。
 - stdin / 不可 seek：只解析已读 64 KiB 前缀里的完整节表项与完整导入描述符。
 - 截断、损坏、RVA 无法映射、无导入目录、`NumberOfRvaAndSizes < 2`：已列出的保留，缺则 `sections=[]` 和/或 `imports=[]`，kind 仍为 `pe`，退出码 0（嗅探已成功；不把坏 PE 升格为失败）。
@@ -284,7 +286,7 @@ PE 成功路径（节表非空、导入 DLL 名）用构建出的 `headx` 可执
 - 不解析 section 头、不读 name 自定义段、不枚举 export / function。
 - 对 wasm 文件传 `--pe` → 该条目退出码 **3**（与其它非 PE 相同）。
 
-### 2.12 WebP（本版）
+### 2.12 WebP（v0.7，本版保留）
 
 缺省嗅探即可，**不加新 flag**。只读 `RIFF....WEBP` 与少量 chunk 头字段。
 
@@ -336,7 +338,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "headx",
   "ok": true,
   "result": {
@@ -454,7 +456,7 @@ kind=webp 时，`webp` 为：
 ```json
 {
   "tool": "headx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "headx",
   "ok": false,
   "result": {
@@ -650,6 +652,9 @@ xutils-cpp/
 - 零路径 → 退出码 2。
 - `--help` 示例字符串与测试一一对应。
 - 大 `e_lfanew`（超出 64 KiB 前缀窗）可 seek 文件、无 `--pe`：`kind=pe`，`bytes_read=65536+94`。
+- 小型 MZ，`e_lfanew=UINT32_MAX`（文件远小于该偏移）：不按偏移分配，`kind=unknown`，`bytes_read` 等于已读前缀长度，退出码 0。
+- 合法远偏移（文件内、可装入 `streamoff`、超出 64 KiB）：`kind=pe`，实际读取量为前缀窗口加 PE 头，而不是 `e_lfanew` 加头长。
+- 节 `VirtualAddress` 贴近 `uint32` 上界且 `span` 相加会回绕：落在真实区间内的 Name RVA（含 `UINT32_MAX`）仍映射出 DLL 名；回绕后的低地址 RVA 不映射。
 - Windows `/` 与 `\` 打开同一文件，`kind` 相同。
 - 临时 zip：不加 `--entries` 时 JSON `zip` 无 `entries` 键；加 `--entries` 时列出文件名；人类轨出现 `Entries:`。
 - 默认嗅探 zip 仍报 `kind=zip` 与 `local`，退出码 0。
@@ -693,7 +698,7 @@ xutils-cpp/
 
 ### 8.5 smoke
 
-纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。保留临时 zip 的 `--entries`、临时 png 的 `--chunks`、`--pe`、合成 Mach-O / WASM 用例；追加合成 `RIFF....WEBP` 断言 `kind=webp` 与宽高。`-V` 期望 `0.7.0`。不改 `samples/generate.ps1`。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。
+纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。保留临时 zip 的 `--entries`、临时 png 的 `--chunks`、`--pe`、合成 Mach-O / WASM / WebP 用例。`-V` 期望 `0.7.1`。不改 `samples/generate.ps1`。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。
 
 ## 9. 发布
 
@@ -701,7 +706,7 @@ xutils-cpp/
 
 - 发布形态：`headx.exe` / `headx`。
 - 目标：`win-x64` 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `headx 0.7.0`。独立**附注**标签 `headx-v0.7.0`。不覆盖已有标签 `headx-v0.1.1` / `headx-v0.2.0` / `headx-v0.3.0` / `headx-v0.4.0` / `headx-v0.5.0` / `headx-v0.6.0`。
+- `-V/--version` 输出 `headx 0.7.1`。独立**附注**标签 `headx-v0.7.1`。不覆盖已有标签 `headx-v0.1.1` / `headx-v0.2.0` / `headx-v0.3.0` / `headx-v0.4.0` / `headx-v0.5.0` / `headx-v0.6.0` / `headx-v0.7.0`。
 - 语言标准：C++20。MSVC 19.4x（VS 2022）/ GCC 13+ / Clang 17+。
 
 | 目标 | 产物命名 |
@@ -721,8 +726,8 @@ xutils-cpp/
 | `xutils-cpp/vcpkg.json` | **不追加依赖**；本机 toolchain 用 scoop vcpkg |
 | `xutils-cpp/apps/headx` · `xutils-cpp/tests/headx` | 本版实现与测试 |
 | `.github/workflows/release-cpp.yml` | **不改**（`headx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | 追加合成 webp 用例；`-V` 期望改为 `0.7.0` |
-| `README.md` | headx 行升到 v0.7.0 |
+| `scripts/smoke.ps1` | headx `-V` 期望改为 `0.7.1`；保留其他工具已有用例 |
+| `README.md` | headx 行升到 v0.7.1；保留其他工具已有行 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、hashx/encx 源码 | 不碰 |

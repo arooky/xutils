@@ -7,11 +7,13 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <istream>
+#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -574,6 +576,23 @@ output::FileReport fail_report(std::string_view path, int exit_code, std::string
     return r;
 }
 
+bool offset_fits_streamoff(std::uint64_t off) {
+    return off <= static_cast<std::uint64_t>(std::numeric_limits<std::streamoff>::max());
+}
+
+std::optional<std::uint64_t> resolve_stream_size(std::istream& in, std::optional<std::uint64_t> file_size) {
+    if (file_size) {
+        return file_size;
+    }
+    in.clear();
+    in.seekg(0, std::ios::end);
+    const auto pos = in.tellg();
+    if (pos < 0) {
+        return std::nullopt;
+    }
+    return static_cast<std::uint64_t>(pos);
+}
+
 }  // namespace
 
 output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned char> prefix,
@@ -857,25 +876,42 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
         return sniff_prefix(path, {}, file_size.value_or(0), std::move(modified));
     }
 
-    // 可 seek 且 MZ：若 e_lfanew 超出已读窗口，再读 PE 头。
+    // 可 seek 且 MZ：e_lfanew 超出已读窗口时，先校验文件大小与 streamoff，再 seek 读取 PE 头。
+    // 禁止按 e_lfanew 分配中间空洞——畸形小文件的 UINT32_MAX 偏移会变成数 GiB 申请。
     if (can_seek && buf.size() >= 0x40 && buf[0] == 'M' && buf[1] == 'Z') {
+        constexpr std::size_t kPeHeaderSize = 4 + 20 + 0x46;  // PE sig + COFF + 到 subsystem 的可选头
+        constexpr std::size_t kPeMinBytes = 4 + 20 + 2;       // 签名 + COFF + Optional Magic
         const std::uint32_t lfanew = le32(std::span<const unsigned char>(buf.data(), buf.size()), 0x3c);
-        const std::uint64_t need = static_cast<std::uint64_t>(lfanew) + 4 + 20 + 0x46;
+        const auto lfanew64 = static_cast<std::uint64_t>(lfanew);
+        const std::uint64_t need = lfanew64 + kPeHeaderSize;
         if (lfanew >= 0x40 && need > buf.size()) {
-            // 直接 seek 到 lfanew，只读 94 字节 PE 头，不读中间空洞
-            constexpr std::size_t kPeHeaderSize = 4 + 20 + 0x46;  // PE sig + COFF + optional
-            std::vector<unsigned char> pe(lfanew + kPeHeaderSize);
-            std::memcpy(pe.data(), buf.data(), buf.size());
-            in.clear();
-            in.seekg(static_cast<std::streamoff>(lfanew), std::ios::beg);
-            if (in) {
-                in.read(reinterpret_cast<char*>(pe.data() + lfanew), static_cast<std::streamsize>(kPeHeaderSize));
-                const auto got = static_cast<std::size_t>(in.gcount());
-                pe.resize(lfanew + got);
-                auto report = sniff_prefix(path, pe, file_size, std::move(modified));
-                report.bytes_read = buf.size() + got;
-                attach_optional_lists(report, in, pe, file_size, can_seek, flags);
-                return report;
+            const auto file_sz = resolve_stream_size(in, file_size);
+            if (file_sz && offset_fits_streamoff(lfanew64) && lfanew64 < *file_sz) {
+                const auto remain = *file_sz - lfanew64;
+                const auto want = static_cast<std::size_t>(std::min<std::uint64_t>(kPeHeaderSize, remain));
+                unsigned char hdr[kPeHeaderSize]{};
+                in.clear();
+                in.seekg(static_cast<std::streamoff>(lfanew64), std::ios::beg);
+                if (in) {
+                    in.read(reinterpret_cast<char*>(hdr), static_cast<std::streamsize>(want));
+                    const auto got = static_cast<std::size_t>(in.gcount());
+                    if (got >= kPeMinBytes && hdr[0] == 'P' && hdr[1] == 'E' && hdr[2] == 0 && hdr[3] == 0) {
+                        // 只拼接 DOS 头与刚读到的 PE 头，把 e_lfanew 改写到紧凑缓冲内。
+                        std::vector<unsigned char> compact(0x40 + got);
+                        std::memcpy(compact.data(), buf.data(), 0x40);
+                        compact[0x3c] = 0x40;
+                        compact[0x3d] = 0;
+                        compact[0x3e] = 0;
+                        compact[0x3f] = 0;
+                        std::memcpy(compact.data() + 0x40, hdr, got);
+                        auto report = sniff_prefix(path, compact, file_size, modified);
+                        if (report.kind && *report.kind == "pe") {
+                            report.bytes_read = static_cast<std::uint64_t>(buf.size()) + static_cast<std::uint64_t>(got);
+                            attach_optional_lists(report, in, compact, file_size, can_seek, flags);
+                            return report;
+                        }
+                    }
+                }
             }
         }
     }

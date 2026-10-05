@@ -78,13 +78,16 @@ struct SectionRaw {
 };
 
 std::optional<std::uint64_t> rva_to_off(const std::vector<SectionRaw>& secs, std::uint32_t rva) {
+    const auto rva64 = static_cast<std::uint64_t>(rva);
     for (const auto& s : secs) {
-        const std::uint32_t span = std::max(s.virtual_size, s.raw_size);
+        const auto span = static_cast<std::uint64_t>(std::max(s.virtual_size, s.raw_size));
         if (span == 0) {
             continue;
         }
-        if (rva >= s.virtual_address && rva < s.virtual_address + span) {
-            return static_cast<std::uint64_t>(s.pointer_to_raw) + (rva - s.virtual_address);
+        const auto va = static_cast<std::uint64_t>(s.virtual_address);
+        // 区间上界用 64 位：virtual_address + span 在 uint32 上会回绕，把高位 RVA 判出区间。
+        if (rva64 >= va && rva64 - va < span) {
+            return static_cast<std::uint64_t>(s.pointer_to_raw) + (rva64 - va);
         }
     }
     return std::nullopt;
