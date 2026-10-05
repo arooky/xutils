@@ -414,7 +414,12 @@ internal static class CommandRuntime
         return ext.Length > 0 && extensions.Contains(ext);
     }
 
-    private static LineReport BuildReport(
+    /// <summary>
+    /// 把已计入的 <see cref="FileStat"/> 收成一份 <see cref="LineReport"/>。
+    /// 汇总行数与四桶用 64 位累加，避免多个未超过 <see cref="int.MaxValue"/> 的文件合计回绕；
+    /// 单文件计数、最长行、行号与文件数仍是 32 位。测试可直接传入合成统计，不必造数十亿行文件。
+    /// </summary>
+    internal static LineReport BuildReport(
         List<FileStat> items,
         List<SkipError> errors,
         int? longerThan,
@@ -432,8 +437,9 @@ internal static class CommandRuntime
         }
 
         int files = items.Count;
-        int lines = 0, empty = 0, nonempty = 0, longest = 0;
-        int b040 = 0, b4180 = 0, b81120 = 0, b121 = 0;
+        long lines = 0, empty = 0, nonempty = 0;
+        int longest = 0;
+        long b040 = 0, b4180 = 0, b81120 = 0, b121 = 0;
         string? longestPath = null;
         foreach (FileStat item in items)
         {

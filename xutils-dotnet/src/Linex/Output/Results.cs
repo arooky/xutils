@@ -15,12 +15,15 @@ internal sealed record FileStat(
     [property: JsonIgnore] int Bucket81To120 = 0,
     [property: JsonIgnore] int Bucket121Plus = 0);
 
-/// <summary>固定四桶行长分布（设计文档 §2.2 / §4.2）。键名即桶界。</summary>
+/// <summary>
+/// 固定四桶行长分布（设计文档 §2.2 / §4.2）。键名即桶界。
+/// 多文件汇总按 64 位整数表示；JSON 仍是 number。
+/// </summary>
 internal sealed record HistogramCounts(
-    [property: JsonPropertyName("0-40")] int Bucket0To40,
-    [property: JsonPropertyName("41-80")] int Bucket41To80,
-    [property: JsonPropertyName("81-120")] int Bucket81To120,
-    [property: JsonPropertyName("121+")] int Bucket121Plus);
+    [property: JsonPropertyName("0-40")] long Bucket0To40,
+    [property: JsonPropertyName("41-80")] long Bucket41To80,
+    [property: JsonPropertyName("81-120")] long Bucket81To120,
+    [property: JsonPropertyName("121+")] long Bucket121Plus);
 
 /// <summary>一条超长行命中（设计文档 §2.2 / §4.2）。</summary>
 internal sealed record LongLineHit(string Path, int Line, int Length);
@@ -30,12 +33,14 @@ internal sealed record SkipError(string Path, string Code, string Message);
 
 /// <summary>
 /// 一次调用的汇总报告（设计文档 §4.2）。人类轨与机器轨共用此模型（conventions §3.1）。
+/// <see cref="Lines"/> / <see cref="Empty"/> / <see cref="Nonempty"/> 为 64 位汇总；
+/// 文件数、最长行与 <see cref="FileStat"/> 仍为 32 位。
 /// </summary>
 internal sealed record LineReport(
     int Files,
-    int Lines,
-    int Empty,
-    int Nonempty,
+    long Lines,
+    long Empty,
+    long Nonempty,
     int Longest,
     string? LongestPath,
     FileStat[] Items,

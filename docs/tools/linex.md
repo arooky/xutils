@@ -1,8 +1,8 @@
 # linex — 文本行统计器
 
-> 状态：v0.3.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.1
+> 状态：v0.3.2 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.2
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 不新增 flag：收紧行统计边界；按平台创建目录重解析点；子目录拒绝访问仍保留成功项。不做语言识别、注释分类、cloc 报表。不改 encx。
+> 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 不新增 flag：多文件汇总的 `lines` / `empty` / `nonempty` 与直方图四桶按 64 位整数累加，合计超过 32 位时不再回绕。单文件统计、最长行、行号及文件数仍为 32 位整数。不做语言识别、注释分类、cloc 报表。不改 encx。
 
 ## 1. 一句话定位
 
@@ -23,10 +23,11 @@ linex [options] [path...]
 | v0.1（已发布） | 文件 / 目录 / stdin 行统计；总行、空行、非空、最长行；目录递归 + `--extensions` 过滤；双轨输出 | 最小可用集 |
 | v0.2（已发布） | `--longer-than <N>`：列出 rune 长度 **大于** N 的行（路径+行号+长度；`-q` 只印路径:行号） | 超长行列表 |
 | v0.3（已发布） | `--histogram`：按 rune 长度固定四桶 `0–40` / `41–80` / `81–120` / `121+` 计数（含空行） | 已发布 `linex-v0.3.0`（本版不覆盖） |
-| **v0.3.1（本版）** | 无新 flag。收紧行统计边界；按平台创建目录重解析点；子目录拒绝访问仍保留成功项 | 稳定化补丁；不扩命令面 |
+| v0.3.1（已发布） | 无新 flag。收紧行统计边界；按平台创建目录重解析点；子目录拒绝访问仍保留成功项 | 已发布 `linex-v0.3.1`（本版不覆盖） |
+| **v0.3.2（本版）** | 无新 flag。多文件汇总 `lines` / `empty` / `nonempty` 与直方图四桶按 64 位整数表示，合计超过 32 位不再回绕 | 稳定化补丁；不扩命令面 |
 | v0.4+（仅记录不实现） | 语言识别、注释/空白分类、cloc 兼容报表 | 明确非目标，见 §6 |
 
-v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--longer-than` 行为、退出码与 `--json` 字段（除 `version`）与 v0.2 一致。v0.3.1 不新增 flag、不改 result 字段与退出码；`-V` 与 envelope `version` 为 `0.3.1`。
+v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--longer-than` 行为、退出码与 `--json` 字段（除 `version`）与 v0.2 一致。v0.3.2 不新增 flag、不改 result 字段名、JSON number 类型、排序与退出码；汇总计数按 64 位整数表示，`-V` 与 envelope `version` 为 `0.3.2`。单文件 `items[]` 计数仍为 32 位整数。
 
 后续扩展**不得**把 linex 做成代码统计平台。
 
@@ -38,7 +39,7 @@ v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--lon
 | `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.3.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.3.2` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -96,7 +97,7 @@ longest_in src/foo.cs
 ```
 
 - `files`：计入的文件数（含 stdin 这一份）
-- `lines` = `empty` + `nonempty`
+- `lines` = `empty` + `nonempty`。汇总的 `lines` / `empty` / `nonempty` 按 64 位整数累加并输出；单个文件的这三项仍为 32 位整数。多个各自未超过 32 位的文件合计可以超过 2^31−1，不得回绕成负数
 - `longest_in`：拥有最长行的文件路径；0 个文件时省略该行，JSON 中为 `null`
 - 并列最长时取遍历中先出现的那一个（文件按 Ordinal 路径排序后稳定）
 
@@ -143,7 +144,7 @@ src/foo.cs:42
 
 - **含空行**：空行（含仅空白行）按其 rune 长度入桶；长度为 0 的空行计入 `0-40`
 - 空文件（0 行）四桶均为 0
-- 多文件 / 目录 / stdin 合并为一份直方图（同一 `LineReport`）
+- 多文件 / 目录 / stdin 合并为一份直方图（同一 `LineReport`）。四桶汇总按 64 位整数累加；单文件分桶仍为 32 位整数
 - 切分、编码、换行规则与摘要 / `--longer-than` **同一次切分**，禁止第二套长度算法
 - 不做语言识别、不做注释分类、不输出 cloc 报表；直方图只是行长分布
 
@@ -219,12 +220,12 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 
 ### 4.1 Envelope
 
-成功（无 `--longer-than`、无 `--histogram`；字段与 v0.2 相同，仅 `version` 为 `0.3.1`）：
+成功（无 `--longer-than`、无 `--histogram`；字段与 v0.2 相同，仅 `version` 为 `0.3.2`）：
 
 ```json
 {
   "tool": "linex",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -254,7 +255,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 ```json
 {
   "tool": "linex",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -294,7 +295,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 ```json
 {
   "tool": "linex",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -332,7 +333,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 ```json
 {
   "tool": "linex",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "command": "linex",
   "ok": false,
   "result": {
@@ -372,19 +373,19 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 
 | 字段 | 可空性 | 说明 |
 |------|--------|------|
-| `files` | 否 | 计入的文件数 |
-| `lines` | 否 | 总行 |
-| `empty` | 否 | 空行 |
-| `nonempty` | 否 | 非空行 |
-| `longest` | 否 | 全局最长行 rune 数；无文件时为 0 |
+| `files` | 否 | 计入的文件数（32 位整数） |
+| `lines` | 否 | 总行。汇总按 64 位整数表示，JSON 仍为 number |
+| `empty` | 否 | 空行。汇总按 64 位整数表示，JSON 仍为 number |
+| `nonempty` | 否 | 非空行。汇总按 64 位整数表示，JSON 仍为 number |
+| `longest` | 否 | 全局最长行 rune 数（32 位整数）；无文件时为 0 |
 | `longest_path` | 无文件时 `null` | 拥有最长行的路径 |
 | `items` | 否（可空数组） | 每个计入文件一份 `FileStat` |
 | `errors` | 否（可空数组） | 跳过项；无跳过时为 `[]` |
 | `longer_than` | 仅 `--longer-than` 时出现 | 阈值 N |
 | `hits` | 仅 `--longer-than` 时出现 | 超长行命中；零命中为 `[]` |
-| `histogram` | 仅 `--histogram` 时出现 | 四桶对象；键为 `0-40` / `41-80` / `81-120` / `121+`，值为非负整数 |
+| `histogram` | 仅 `--histogram` 时出现 | 四桶对象；键为 `0-40` / `41-80` / `81-120` / `121+`。汇总值为 64 位非负整数，JSON 仍为 number |
 
-`items[]`：`path`, `lines`, `empty`, `nonempty`, `longest`（均不可空）。不含 per-file 直方图。
+`items[]`：`path`, `lines`, `empty`, `nonempty`, `longest`（均不可空，单文件计数仍为 32 位整数）。不含 per-file 直方图。多文件合计的 `lines` / `empty` / `nonempty` 与 `histogram` 四桶按 64 位整数表示，可以超过 2^31−1，不得回绕。
 
 `hits[]`：`path`, `line`（1-based）, `length`（rune 数）；均不可空。不包含行文本。
 
@@ -441,7 +442,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` / `osx-arm64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.2`。
 
 ## 9. 实现与测试要点
 
@@ -449,9 +450,10 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
 - `LineCounter.Count` 纯函数，零 I/O；超长行命中、四桶直方图与摘要在同一次切分中收集；文件/目录/stdin 读取在 `CommandRuntime`
 - 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 四条示例均有对应测试（§2.4）；合成短/长行文件断言桶计数与边界（40/41、80/81、120/121）
+- 汇总溢出：用合成 `FileStat` 覆盖多文件合计超过 32 位。断言总行数不回绕、`lines = empty + nonempty`、四桶之和等于 `lines`，且人类轨与 JSON 轨都写出大于 32 位的正确整数。单文件模型保持 32 位整数
 - 必测跨平台用例：CRLF 与 LF 行数/行号/分桶一致；混合换行；UTF-8 BOM；非法 UTF-8（显式文件与重定向 stdin 退出 3，目录内个别文件进入 `errors` 且成功项仍输出）；UTF-8 中文、非 BMP、组合字符按 rune 而非 UTF-16/显示列；Unicode 空白空行；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；`--longer-than` 严格大于且零命中退出 0；负阈值退出 3；`--histogram` 含空行、固定桶界，与 `--longer-than` 同现退出 2；目录前 8 KiB 含 NUL 才跳过二进制，显式含 NUL 文件按文本；目录内不跟随重解析点（Windows 为真实 junction，Unix 为真实目录符号链接，覆盖越界与循环），显式重解析点退出 3；子目录无权列出时其余文件仍计入。文件符号链接无法创建时用 xUnit `Fact.Skip` 报告跳过，不能当成通过
-- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--histogram` 与版本 `0.3.1`；`README.md` linex 行；`.github/workflows/release-dotnet.yml` 的 `linex-v*` 已覆盖。不改 encx。
+- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--histogram` 与版本 `0.3.2`；`README.md` linex 行；`.github/workflows/release-dotnet.yml` 的 `linex-v*` 已覆盖。不改 encx。
 
 ## 10. v0.3 范围冻结
 
-v0.3 只交付 `--histogram`。v0.3.1 不新增 flag，只收束已有行统计边界。语言识别、注释分类、cloc 报表、可配置桶宽不得以“顺便”名义进入本版。
+v0.3 只交付 `--histogram`。v0.3.1 不新增 flag，只收束已有行统计边界。v0.3.2 不新增 flag、不升 minor，只把多文件汇总计数改为 64 位整数，避免合法大文件合计回绕。语言识别、注释分类、cloc 报表、可配置桶宽不得以“顺便”名义进入本版。
