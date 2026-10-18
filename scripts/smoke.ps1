@@ -1685,7 +1685,7 @@ if ($needRetryx) {
     Invoke-Case -Name '--version 输出' -Exe $Retryx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Retryx -SkipReason $RetryxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.2.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.2.3' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Retryx -Expect 0 `
         -CliArgs @('--help') `

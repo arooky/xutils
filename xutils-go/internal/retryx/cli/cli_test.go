@@ -19,7 +19,7 @@ func TestRun_Version(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit=%d stderr=%s", exit, errb)
 	}
-	if strings.TrimSpace(out) != "retryx 0.2.2" {
+	if strings.TrimSpace(out) != "retryx 0.2.3" {
 		t.Errorf("--version = %q", out)
 	}
 	if errb != "" {
@@ -114,6 +114,9 @@ func TestRun_ExitCodePassthrough(t *testing.T) {
 
 	notExe := filepath.Join(t.TempDir(), "not-a-binary.txt")
 	if err := os.WriteFile(notExe, []byte("not a binary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(notExe, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	out, errb, exit := runCLI([]string{"--json", "-n", "1", "--", notExe})

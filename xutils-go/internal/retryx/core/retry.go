@@ -2,9 +2,12 @@ package core
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
+	"os/exec"
 	"regexp"
 	"time"
 )
@@ -92,7 +95,7 @@ func Retry(ctx context.Context, opts Options) Outcome {
 	}
 
 	resolved, err := runner.LookPath(opts.Argv[0])
-	if err != nil {
+	if err != nil && lookPathIsNotFound(err) {
 		return Outcome{
 			ExitCode: ExitNotFound,
 			Err: &Error{
@@ -100,6 +103,11 @@ func Retry(ctx context.Context, opts Options) Outcome {
 				Message: fmt.Sprintf("executable not found: %s", opts.Argv[0]),
 			},
 		}
+	}
+	if err != nil && resolved == "" {
+		// 路径已指向某个对象，但 LookPath 拒绝执行（Unix：不可执行或目录）。
+		// 用调用方路径进入尝试循环，由 Start 失败得到 126（设计文档 §8.2）。
+		resolved = opts.Argv[0]
 	}
 
 	delayCfg := DelayConfig{
@@ -264,6 +272,14 @@ func Retry(ctx context.Context, opts Options) Outcome {
 		Code:    CodeRetriesExhausted,
 		Message: fmt.Sprintf("%d attempts exhausted, last exit code: %d", opts.MaxAttempts, last),
 	})
+}
+
+// lookPathIsNotFound 为 true 时记 127 command_not_found，且不进入重试。
+// exec.ErrNotFound 是 PATH 未命中；fs.ErrNotExist 是显式路径不存在。
+// exec.ErrDot 维持既有处理：同样 127，不改用 LookPath 返回的路径。
+// 其余错误（如 fs.ErrPermission、EACCES、EISDIR）返回 false，交给 Start。
+func lookPathIsNotFound(err error) bool {
+	return errors.Is(err, exec.ErrNotFound) || errors.Is(err, fs.ErrNotExist) || errors.Is(err, exec.ErrDot)
 }
 
 func timeoutErr(total time.Duration, used int) *Error {

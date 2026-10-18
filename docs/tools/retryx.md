@@ -1,8 +1,8 @@
 # retryx — 命令重试执行器
 
-> 状态：v0.2.2 补丁 · 技术栈：Go · 版本目标：0.2.2 · 关联规范：[docs/conventions.md](../conventions.md)
-> 负责人：xutils-go 线 · 日期：2026-09-18
-> retryx 是 Go 项目（`xutils-go/`）的第二个工具，复用 sizex 已建立的 `cmd/<tool>` + `internal/{cli,core,output}` 分层布局与 `release-go.yml` CI。v0.1 与 v0.2.0、v0.2.1 已发布。v0.2.2 不新增 flag：`--retry-on-stderr` 只匹配不超过 1 MiB 的完整行；超长行持续读完并透传、不参与匹配，避免无换行超长 stderr 堵住 `cmd.Wait`。
+> 状态：v0.2.3 补丁 · 技术栈：Go · 版本目标：0.2.3 · 关联规范：[docs/conventions.md](../conventions.md)
+> 负责人：xutils-go 线 · 日期：2026-10-19
+> retryx 是 Go 项目（`xutils-go/`）的第二个工具，复用 sizex 已建立的 `cmd/<tool>` + `internal/{cli,core,output}` 分层布局与 `release-go.yml` CI。v0.1 与 v0.2.0、v0.2.1、v0.2.2 已发布。v0.2.3 不新增 flag：LookPath 只有 `exec.ErrNotFound` 与 `fs.ErrNotExist` 记 127 `command_not_found` 且不重试；`exec.ErrDot` 维持 127 且不重试。其余 LookPath 错误进入尝试循环，由 Start 失败得到 126 并进入重试判定。PATH 搜索未命中仍是 127。
 
 ## 1. 一句话定位
 
@@ -45,7 +45,8 @@ retryx [选项] -- 命令 [命令参数...]
 | **v0.1（已发布）** | 三退避策略、jitter、双超时、退出码白/黑名单、stderr 模式匹配、JSON 报告、环境变量注入；Unix 进程组终止；Windows 仅 Kill 直接子进程 | `retryx-v0.1.0` |
 | v0.2（已发布） | Windows 超时/信号时用 Job Object 终止**整个进程树**（`CreateJobObject` + `AssignProcessToJobObject` + `TerminateJobObject`）。Unix 继续进程组。不改退避策略，不加 `--condition` / stdin 重放 / Fibonacci | 已发布 `retryx-v0.2.0`（本补丁不覆盖） |
 | **v0.2.1（已发布）** | 无新 flag。单次 `--timeout` 在进程恢复执行后才起算；夹具原子发布 pidfile，测试在有界时间内区分未发布与进程树未回收 | `retryx-v0.2.1` |
-| **v0.2.2（本版）** | 无新 flag。`--retry-on-stderr` 单行匹配上限 1 MiB：不超过上限的完整行仍按 Go RE2 匹配；超长行完整透传但不匹配，丢弃该行缓存后后续正常行继续匹配。不停止读 stderr，也不关闭读端 | 稳定化补丁，不扩命令面 |
+| **v0.2.2（已发布）** | 无新 flag。`--retry-on-stderr` 单行匹配上限 1 MiB：不超过上限的完整行仍按 Go RE2 匹配；超长行完整透传但不匹配，丢弃该行缓存后后续正常行继续匹配。不停止读 stderr，也不关闭读端 | `retryx-v0.2.2` |
+| **v0.2.3（本版）** | 无新 flag。LookPath 仅 `exec.ErrNotFound`（PATH 未命中）与 `fs.ErrNotExist`（显式路径不存在）记 127 `command_not_found` 且不进入重试；`exec.ErrDot` 维持 127 且不重试。其余 LookPath 错误（Unix 上含分隔符路径不可执行或为目录）进入尝试循环，Start 失败得到 126 并进入重试判定。Windows 行为不变 | 稳定化补丁，不扩命令面 |
 | v0.3+（仅记录不实现） | `--condition` 表达式、stdin 重放、输出缓冲、Fibonacci 退避、可复现种子 | 见 §10 |
 
 ### 3.1 全局 flag（继承全局契约）
@@ -59,7 +60,7 @@ retryx [选项] -- 命令 [命令参数...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每次尝试的计时、退避计算细节（基础延迟 × 因子 = 实际延迟，jitter 扰动值）；支持叠加 `-vv`，追加子进程 PID、环境变量注入详情 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§3.4，示例即契约） |
-| `-V, --version` | 版本，输出 `retryx 0.2.2`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `retryx 0.2.3`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：retryx 本身不修改系统状态（只调度命令执行），命令的副作用由命令自身负责；`--dry-run` 对调度器无意义、不实现。
 
@@ -152,7 +153,7 @@ retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh
 ```bash
 retryx --json --max-attempts 2 --delay 500ms -- false
 # → stdout（单个 JSON envelope）:
-# {"tool":"retryx","version":"0.2.2","command":"retryx","ok":false,
+# {"tool":"retryx","version":"0.2.3","command":"retryx","ok":false,
 #  "result":{"attempts_used":2,"attempts_max":2,"final_exit_code":1,
 #            "total_duration_ms":550.2,"backoff":"constant",
 #            "history":[{"attempt":1,"exit_code":1,"duration_ms":5.1,"delay_before_ms":0,"timed_out":false},
@@ -173,7 +174,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "command": "retryx",
   "ok": true,
   "result": {
@@ -208,7 +209,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -232,7 +233,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -255,7 +256,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "command": "retryx",
   "ok": false,
   "result": null,
@@ -298,7 +299,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 |------------|--------|----------|
 | `retries_exhausted` | 透传最后一次命令退出码 | 所有尝试均失败，重试次数耗尽 |
 | `timeout` | 124 | `--timeout-total` 全局超时触发 |
-| `command_not_found` | 127 | 目标命令可执行文件未找到 |
+| `command_not_found` | 127 | PATH 未命中（`exec.ErrNotFound`）、显式路径不存在（`fs.ErrNotExist`），或 `exec.ErrDot`。不可执行与目录不是此码 |
 | `usage_error` | 2 | flag 解析失败、非法选项组合、`--max-attempts < 1` |
 | `invalid_input` | 3 | duration 格式非法、正则表达式编译失败 |
 | `fail_on_triggered` | 透传该次命令退出码 | `--fail-on-exit` 黑名单命中，立即终止 |
@@ -337,6 +338,7 @@ retryx 的 stdout/stderr 处理比纯计算工具复杂——存在**三方输�
 | `--fail-on-exit` 命中 | **透传该次命令退出码** |
 | `--timeout-total` 全局超时 | **124** |
 | 最后一次单次 `--timeout` 超时且重试耗尽 | **124** |
+| 找到但无法启动 | **126**（进入重试判定；耗尽或不再重试时透传 126） |
 | 命令未找到 | **127** |
 | retryx 自身用法/输入错误 | **2** 或 **3** |
 
@@ -369,11 +371,14 @@ retryx 的 stdout/stderr 处理比纯计算工具复杂——存在**三方输�
 ### 8.1 命令未找到
 
 - 启动子进程前使用 `exec.LookPath` 检查可执行文件是否存在。
-- 未找到 → 立即报错，**不进入重试循环**（重试也不会有不同结果），退出码 127。
+- 仅 `exec.ErrNotFound`（PATH 搜索未命中）或 `fs.ErrNotExist`（显式路径不存在）→ 立即报错，**不进入重试循环**（重试也不会有不同结果），退出码 127，`error.code` 为 `command_not_found`。
+- `exec.ErrDot` 维持既有处理：同样 127、`command_not_found`、不进入重试，也不改用 LookPath 返回的路径。
 
 ### 8.2 子进程启动失败
 
-- `exec.Command.Start()` 返回错误（如权限不足、文件非可执行格式）→ 视为命令退出码 126（shell 惯例：found but not executable），进入重试判定。
+- 其余 LookPath 错误不记 127。Unix 上含分隔符的路径不可执行时为 `EACCES` 或 `fs.ErrPermission`，目录为 `EISDIR`。此时使用调用方给出的路径进入尝试循环。
+- `exec.Command.Start()` 返回错误（如权限不足、文件非可执行格式、目标是目录）→ 视为命令退出码 126（shell 惯例：found but not executable），进入重试判定。`--retry-on-exit 126` 会再次尝试。JSON 的 `error.code` 不得是 `command_not_found`。
+- Windows 上已存在的普通文件仍由 LookPath 成功返回，再因 Start 失败得到 126；本补丁不改变 Windows 行为。
 
 ### 8.3 超时终止
 
@@ -521,6 +526,7 @@ xutils-go/
 | 2 | `--max-attempts 0` / 未知 flag / 缺少 `--` |
 | 3 | `--delay notaduration` / `--retry-on-stderr "[invalid"` |
 | 124 | `--timeout-total 1s` + 命令 `sleep 10` |
+| 126 | Unix：0644 普通文件或目录作为命令；`--retry-on-exit 126` 会重试。Windows：已存在的非可执行文件由 Start 失败得到 126 |
 | 127 | `retryx -- nonexist-command-xyz` |
 
 ### 13.5 示例即契约（conventions §6 / AGENTS 铁律）
@@ -554,8 +560,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 
 ### 14.2 版本与标签
 
-- 版本 `0.2.2`，独立附注标签 `retryx-v0.2.2`。不覆盖 `retryx-v0.2.1`。
-- `-V/--version` 输出 `retryx 0.2.2`。
+- 版本 `0.2.3`，独立附注标签 `retryx-v0.2.3`。不覆盖 `retryx-v0.2.2`。
+- `-V/--version` 输出 `retryx 0.2.3`。
 - 复用已有 `.github/workflows/release-go.yml` 的 `retryx-v*` 白名单，本版不改 workflow。
 
 ## 15. 退出码表
@@ -570,8 +576,9 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 | 3 | 输入无效 | `--delay`/`--timeout`/`--timeout-total`/`--max-delay` duration 格式非法、`--retry-on-stderr` 正则编译失败 |
 | 10-63 | 工具自定义 | 暂无自定义（占位保留，retryx 未占用任何自定义退出码） |
 | 124 | 超时 | `--timeout-total` 全局超时触发；或最后一次尝试因 `--timeout` 超时且重试耗尽 |
-| 127 | 命令未找到 | `exec.LookPath` 未找到目标可执行文件 |
+| 126 | 找到但无法启动 | 命令已定位但 `Start` 失败。来源：Unix 上含分隔符且不可执行（`EACCES` / `fs.ErrPermission`）或目录（`EISDIR`）时，LookPath 错误进入尝试循环后由 Start 得到 126，并进入重试判定。Windows 上已存在的普通文件仍是 LookPath 成功后再由 Start 失败得到 126 |
+| 127 | 命令未找到 | `exec.LookPath` 返回 `exec.ErrNotFound`（PATH 未命中）或 `fs.ErrNotExist`（显式路径不存在）。`exec.ErrDot` 维持 127 且不进入重试 |
 
-v0.2 实际可能出现的退出码：**0、2、3、124、127，以及命令退出码透传值**（透传值范围 1-255，取决于被重试命令）。退出码表相对 v0.1 **无变化**。
+v0.2.3 起，126 由「找到但无法启动」产生并进入重试判定，耗尽后透传 126。实际可能出现的退出码：**0、2、3、124、126、127，以及命令退出码透传值**（透传值范围 1-255，取决于被重试命令）。相对 v0.2.2，不可执行的显式路径与目录不再误报为 127。
 
 > **"透传"与固定退出码的关系**：retryx 的退出码空间分为两层——retryx 自身错误用固定码（2/3/124/127），命令执行结果用透传码。若命令最后一次退出码恰好为 2/3/124/127，调用方无法从退出码单独区分是 retryx 错误还是命令透传——这是**有意设计**（对齐 shell `timeout` 命令行为），`--json` 轨的 `error.code` 字段可消歧。
