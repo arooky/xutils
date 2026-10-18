@@ -39,16 +39,38 @@ func WriteDocument(path string, doc *Document) *Error {
 // syncSnapshot 在关闭临时文件前刷盘。测试可替换以模拟 Sync 失败。
 var syncSnapshot = func(f *os.File) error { return f.Sync() }
 
-// replaceSnapshot 把已关闭的临时文件换成目标。失败时不得删除目标再重试。
+// replaceSnapshot 把已关闭的临时文件换成已解析的实际目标。失败时不得删除目标再重试。
 var replaceSnapshot = replaceSnapshotFile
 
-// writeSnapshotBytes 先在目标同目录写完临时文件，再原子替换。
-// 替换前失败或替换失败都保留目标原字节，并删除本次临时文件。
+// maxSnapshotSymlinks 是文件链接链的跟随上限。成环或超过上限则失败，不改链上节点。
+const maxSnapshotSymlinks = 40
+
+// snapshotCreateMode 是新快照文件的约定创建权限（仍受 umask 影响）。
+const snapshotCreateMode fs.FileMode = 0o644
+
+// snapshotDest 是原子替换的实际目标。path 为最终普通文件或目录；新建文件时即请求路径。
+type snapshotDest struct {
+	path     string
+	mode     fs.FileMode
+	existing bool
+	isDir    bool
+}
+
+// writeSnapshotBytes 先在实际目标同目录写完临时文件，再原子替换该目标。
+// 文件符号链接（含相对链接与链接链）跟随到最终普通文件，链接本身不替换。
+// 替换前失败或替换失败都保留目标原字节，并删除本次临时文件。禁止先删除旧目标再重试。
 func writeSnapshotBytes(path string, data []byte) error {
-	if err := ensureWritableFile(path); err != nil {
+	dest, err := resolveSnapshotDest(path)
+	if err != nil {
 		return err
 	}
-	f, err := createSnapshotTemp(filepath.Dir(path))
+	if dest.isDir {
+		return fmt.Errorf("%s：是目录", dest.path)
+	}
+	if err := ensureWritableFile(dest.path); err != nil {
+		return err
+	}
+	f, err := createSnapshotTemp(filepath.Dir(dest.path), dest.mode, dest.existing)
 	if err != nil {
 		return err
 	}
@@ -57,15 +79,129 @@ func writeSnapshotBytes(path string, data []byte) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	if err := replaceSnapshot(tmp, path); err != nil {
+	if err := replaceSnapshot(tmp, dest.path); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
 	return nil
 }
 
-// ensureWritableFile 在替换前确认已有普通文件可写，避免只读文件被 rename 换掉。
-// 目录留给替换步骤失败并保留；不存在则交给创建临时文件。
+// resolveSnapshotDest 解析应被原子替换的路径。
+// 请求路径不存在：按新文件处理，模式 0644。
+// 相对链接相对于链接所在目录的物理路径解析，不相对于进程工作目录。
+// 断链返回不存在错误，不把链接当成新文件。目录（含指向目录的链接）标为 isDir。
+func resolveSnapshotDest(path string) (snapshotDest, error) {
+	cur := path
+	seen := make(map[string]struct{})
+	for hop := 0; hop <= maxSnapshotSymlinks; hop++ {
+		fi, err := os.Lstat(cur)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) && hop == 0 {
+				return snapshotDest{path: path, mode: snapshotCreateMode}, nil
+			}
+			return snapshotDest{}, err
+		}
+		if fi.Mode()&os.ModeSymlink == 0 {
+			mode := snapshotCreateMode
+			if !fi.IsDir() {
+				mode = fi.Mode().Perm()
+			}
+			return snapshotDest{path: cur, mode: mode, existing: true, isDir: fi.IsDir()}, nil
+		}
+		if hop == maxSnapshotSymlinks {
+			return snapshotDest{}, fmt.Errorf("符号链接层级过多")
+		}
+		key, err := symlinkVisitKey(cur)
+		if err != nil {
+			return snapshotDest{}, err
+		}
+		if _, ok := seen[key]; ok {
+			return snapshotDest{}, fmt.Errorf("符号链接环")
+		}
+		seen[key] = struct{}{}
+		next, err := followSymlink(cur)
+		if err != nil {
+			return snapshotDest{}, err
+		}
+		cur = next
+	}
+	return snapshotDest{}, fmt.Errorf("符号链接层级过多")
+}
+
+func symlinkVisitKey(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(abs), nil
+}
+
+// followSymlink 读取链接文本，按内核顺序解析：先展开中间符号链接，再处理 ..。
+// 不用 filepath.Join/Clean 先按字面消掉 ..。目录部分交给 EvalSymlinks；
+// 最终文件名在解析后再接上，因此目标文件尚不存在时目录仍然正确。
+func followSymlink(link string) (string, error) {
+	target, err := os.Readlink(link)
+	if err != nil {
+		return "", err
+	}
+	dirPart, file := splitRawLinkTarget(target)
+	var dirToEval string
+	if filepath.IsAbs(target) {
+		dirToEval = dirPart
+	} else {
+		parent, err := filepath.EvalSymlinks(filepath.Dir(link))
+		if err != nil {
+			return "", err
+		}
+		if dirPart == "" {
+			if file == "" {
+				return parent, nil
+			}
+			return parent + string(os.PathSeparator) + file, nil
+		}
+		dirToEval = parent + string(os.PathSeparator) + dirPart
+	}
+	if dirToEval == "" {
+		return file, nil
+	}
+	resolvedDir, err := filepath.EvalSymlinks(dirToEval)
+	if err != nil {
+		return "", err
+	}
+	if file == "" {
+		return resolvedDir, nil
+	}
+	return resolvedDir + string(os.PathSeparator) + file, nil
+}
+
+// splitRawLinkTarget 只按最后一个分隔符切开，不 Clean。
+// 最后一段是 . 或 .. 时整段留给目录解析，避免把 .. 当成文件名。
+func splitRawLinkTarget(target string) (dirPart, file string) {
+	i := strings.LastIndexAny(target, `/\`)
+	var last string
+	if i < 0 {
+		last = target
+	} else {
+		last = target[i+1:]
+	}
+	if last == "" || last == "." || last == ".." {
+		return target, ""
+	}
+	if i < 0 {
+		return "", last
+	}
+	if i == 0 {
+		return target[:1], last
+	}
+	dirPart = target[:i]
+	if vol := filepath.VolumeName(dirPart); vol != "" && vol == dirPart {
+		return target[:i+1], last
+	}
+	return dirPart, last
+}
+
+// ensureWritableFile 在替换前确认已解析的普通文件可写，避免只读文件被换掉。
+// 路径不存在则交给创建临时文件。目录由调用方先行拒绝，此处不再删除。
 func ensureWritableFile(path string) error {
 	fi, err := os.Lstat(path)
 	if err != nil {
@@ -84,7 +220,9 @@ func ensureWritableFile(path string) error {
 	return f.Close()
 }
 
-func createSnapshotTemp(dir string) (*os.File, error) {
+// createSnapshotTemp 以 mode 独占创建临时文件。
+// restoreMode 为真时，在写入任何字节之前 chmod 到 mode，避免 umask 或默认 0644 放宽既有目标。
+func createSnapshotTemp(dir string, mode fs.FileMode, restoreMode bool) (*os.File, error) {
 	var last error
 	for i := 0; i < 32; i++ {
 		var rnd [8]byte
@@ -92,8 +230,15 @@ func createSnapshotTemp(dir string) (*os.File, error) {
 			return nil, err
 		}
 		name := filepath.Join(dir, ".driftx-"+hex.EncodeToString(rnd[:])+".tmp")
-		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 		if err == nil {
+			if restoreMode {
+				if cerr := f.Chmod(mode); cerr != nil {
+					_ = f.Close()
+					_ = os.Remove(name)
+					return nil, cerr
+				}
+			}
 			return f, nil
 		}
 		if errors.Is(err, fs.ErrExist) {
