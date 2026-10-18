@@ -41,8 +41,17 @@ struct ListedFile {
     bool from_directory = false;
 };
 
+// 深层遍历失败。顶层失败走 ListResult::failed_top，不放这里。
+struct WalkFailure {
+    std::string display;
+    std::string code;
+    std::string message;
+    int exit_code = kExitNo;
+};
+
 struct ListResult {
     std::vector<ListedFile> files;
+    std::vector<WalkFailure> failures;
     std::vector<std::string> skip_messages;
     int walk_exit = kExitOk;
     std::string top_code;

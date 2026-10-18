@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -20,6 +21,11 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -238,12 +244,78 @@ std::vector<std::byte> read_file_bytes(const std::filesystem::path& p) {
 
 constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 
+#ifndef _WIN32
+struct UnixPermTree {
+    std::filesystem::path root;
+    std::vector<std::filesystem::path> denied;
+
+    explicit UnixPermTree(const char* prefix) {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = std::filesystem::temp_directory_path() /
+               (std::string(prefix) + "-" + std::to_string(static_cast<long long>(::getpid())) + "-" +
+                std::to_string(static_cast<long long>(stamp)));
+        std::filesystem::create_directories(root);
+    }
+
+    UnixPermTree(const UnixPermTree&) = delete;
+    UnixPermTree& operator=(const UnixPermTree&) = delete;
+
+    void deny(const std::filesystem::path& path) {
+        REQUIRE(::chmod(path.c_str(), 0) == 0);
+        denied.push_back(path);
+    }
+
+    void restore() {
+        for (auto it = denied.rbegin(); it != denied.rend(); ++it) {
+            ::chmod(it->c_str(), 0700);
+        }
+        denied.clear();
+    }
+
+    ~UnixPermTree() {
+        restore();
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+};
+
+void write_text(const std::filesystem::path& path, std::string_view body) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    REQUIRE(out);
+    out.write(body.data(), static_cast<std::streamsize>(body.size()));
+}
+
+bool open_denied(const std::filesystem::path& path) {
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        ::close(fd);
+        return false;
+    }
+    return errno == EACCES || errno == EPERM;
+}
+
+bool listing_denied(const std::filesystem::path& path) {
+    std::error_code ec;
+    std::filesystem::directory_iterator probe(path, ec);
+    return static_cast<bool>(ec);
+}
+
+bool require_unprivileged() {
+    if (::geteuid() == 0) {
+        WARN("特权用户无法用 mode 000 构造无权限场景，SKIP");
+        return false;
+    }
+    return true;
+}
+#endif
+
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.7.1") {
+TEST_CASE("encx -V 输出 encx 0.7.2") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.7.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.7.2") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.9 示例与退出码") {
@@ -335,7 +407,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -468,7 +540,7 @@ TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["command"] == "find");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["not"] == "utf-8");
@@ -635,21 +707,24 @@ TEST_CASE("find 顶层无权限 → 退出码 5") {
 #ifdef _WIN32
     WARN("Windows 无法稳定构造无权限文件，SKIP");
 #else
-    const auto tmp_dir = std::filesystem::temp_directory_path() / "encx-v02-perm";
-    std::filesystem::create_directories(tmp_dir);
-    const auto file = tmp_dir / "denied.txt";
-    {
-        std::ofstream out(file, std::ios::binary);
-        out << "x";
-    }
-    std::filesystem::permissions(file, std::filesystem::perms::none);
-    const auto r = run_encx({"find", file.string()});
-    std::filesystem::permissions(file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
-    if (r.exit_code != 5) {
-        WARN("无法构造无权限场景，SKIP");
+    if (!require_unprivileged()) {
         return;
     }
-    CHECK(r.exit_code == 5);
+    UnixPermTree tree("encx-v072-explicit-find");
+    const auto file = tree.root / "denied.txt";
+    write_text(file, "x\n");
+    tree.deny(file);
+    REQUIRE(open_denied(file));
+    const auto r = run_encx({"find", "--json", file.string()});
+    REQUIRE(r.exit_code == 5);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "permission_denied");
+    CHECK(j["result"]["files"][0]["ok"] == false);
+    CHECK(j["result"]["files"][0]["error"]["code"] == "permission_denied");
+    const auto human = run_encx({"find", file.string()});
+    CHECK(human.exit_code == 5);
+    CHECK(human.err.find("权限不足") != std::string::npos);
 #endif
 }
 
@@ -666,7 +741,7 @@ TEST_CASE("inspect --control-characters --json 夹具无控制字符") {
     const auto r = run_encx({"inspect", "--json", "--control-characters", kMainRel});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["result"]["files"][0]["has_control_characters"] == false);
     CHECK(j["result"]["files"][0]["control_character_count"] == 0);
 }
@@ -927,7 +1002,7 @@ TEST_CASE("inspect - --json path 为 -") {
     const auto r = run_encx({"inspect", "--json", "-"}, "hello\n");
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["result"]["files"][0]["path"] == "-");
     CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
     CHECK(j["result"]["files"][0]["newline"] == "lf");
@@ -1019,7 +1094,7 @@ TEST_CASE("inspect 四字节 GB18030") {
     const auto r = run_encx({"inspect", "--json", tmp.string()});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["result"]["files"][0]["encoding"] == "gb18030");
     CHECK(j["result"]["files"][0]["binary"] == false);
     std::error_code ec;
@@ -1101,7 +1176,7 @@ TEST_CASE("convert --backup 实写：.bak 字节与原文相同") {
     const auto r = run_encx({"convert", tmp.string(), "--from", "utf-8", "--to", "utf-8-bom", "--backup", "--json"});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["files"][0]["changed"] == true);
     CHECK(!j["result"].contains("backup"));
@@ -1239,3 +1314,301 @@ TEST_CASE("convert --backup utf-16le 写回无 BOM") {
     std::filesystem::remove(tmp, ec);
     std::filesystem::remove(bak, ec);
 }
+
+#ifndef _WIN32
+
+namespace {
+
+bool path_has(const nlohmann::json& file, std::string_view token) {
+    return file["path"].get<std::string>().find(token) != std::string::npos;
+}
+
+void expect_top_permission(const std::vector<std::string>& args) {
+    std::vector<std::string> json_args = args;
+    json_args.insert(json_args.begin() + 1, "--json");
+    const auto jrun = run_encx(json_args);
+    REQUIRE(jrun.exit_code == 5);
+    const auto j = nlohmann::json::parse(strip_cr(jrun.out));
+    CHECK(j["version"] == "0.7.2");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "permission_denied");
+    REQUIRE(j["result"]["files"].is_array());
+    REQUIRE_FALSE(j["result"]["files"].empty());
+    CHECK(j["result"]["files"][0]["ok"] == false);
+    CHECK(j["result"]["files"][0]["error"]["code"] == "permission_denied");
+    const auto human = run_encx(args);
+    CHECK(human.exit_code == 5);
+    CHECK((human.err.find("权限不足") != std::string::npos || human.err.find("无法遍历") != std::string::npos));
+    CHECK(human.out.find("hidden") == std::string::npos);
+}
+
+}  // namespace
+
+TEST_CASE("不可读扫描根是顶层 permission_denied") {
+    if (!require_unprivileged()) {
+        return;
+    }
+    UnixPermTree tree("encx-v072-root");
+    const auto hidden = tree.root / "hidden.txt";
+    write_text(hidden, "secret\n");
+    const auto before = read_file_bytes(hidden);
+    tree.deny(tree.root);
+    REQUIRE(listing_denied(tree.root));
+    const auto root = tree.root.string();
+    expect_top_permission({"inspect", root});
+    expect_top_permission({"find", root});
+    expect_top_permission({"convert", root, "--from", "utf-8", "--to", "utf-8-bom", "--dry-run"});
+    expect_top_permission({"newline", root, "--to", "crlf", "--dry-run"});
+    tree.restore();
+    CHECK(read_file_bytes(hidden) == before);
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(hidden.string() + ".bak")));
+}
+
+TEST_CASE("不可读显式文件在四条命令上都是顶层 permission_denied") {
+    if (!require_unprivileged()) {
+        return;
+    }
+    UnixPermTree tree("encx-v072-file");
+    const auto file = tree.root / "denied.txt";
+    write_text(file, "no\n");
+    const auto before = read_file_bytes(file);
+    tree.deny(file);
+    REQUIRE(open_denied(file));
+    const auto path = file.string();
+    expect_top_permission({"inspect", path});
+    expect_top_permission({"find", path});
+    expect_top_permission({"convert", path, "--from", "utf-8", "--to", "utf-8-bom", "--dry-run"});
+    expect_top_permission({"newline", path, "--to", "crlf", "--dry-run"});
+    tree.restore();
+    CHECK(read_file_bytes(file) == before);
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(file.string() + ".bak")));
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(file.string() + ".encx.tmp")));
+}
+
+TEST_CASE("深层不可读目录可见且可读兄弟继续") {
+    if (!require_unprivileged()) {
+        return;
+    }
+    UnixPermTree tree("encx-v072-deep-dir");
+    const auto ok = tree.root / "ok.txt";
+    write_text(ok, "hi\n");
+    const auto hidden = tree.root / "secret" / "hidden.txt";
+    write_text(hidden, "hidden\n");
+    const auto ok_before = read_file_bytes(ok);
+    const auto hidden_before = read_file_bytes(hidden);
+    tree.deny(tree.root / "secret");
+    REQUIRE(listing_denied(tree.root / "secret"));
+    std::error_code parent_ec;
+    std::filesystem::directory_iterator parent(tree.root, parent_ec);
+    REQUIRE_FALSE(parent_ec);
+    REQUIRE(parent != std::filesystem::directory_iterator{});
+    const auto root = tree.root.string();
+
+    const auto insp = run_encx({"inspect", "--json", root});
+    REQUIRE(insp.exit_code == 1);
+    const auto ij = nlohmann::json::parse(strip_cr(insp.out));
+    CHECK(ij["error"]["code"] == "partial_failure");
+    bool saw_ok = false;
+    bool saw_secret = false;
+    bool saw_hidden = false;
+    for (const auto& f : ij["result"]["files"]) {
+        if (path_has(f, "ok.txt")) {
+            saw_ok = true;
+            CHECK(f["ok"] == true);
+            CHECK(f["encoding"] == "utf-8");
+        }
+        if (path_has(f, "hidden.txt")) {
+            saw_hidden = true;
+        }
+        if (path_has(f, "secret") && f["ok"] == false) {
+            saw_secret = true;
+            CHECK(f["error"]["code"] == "partial_failure");
+            CHECK(f["error"]["message"].get<std::string>().find("权限不足") != std::string::npos);
+        }
+    }
+    CHECK(saw_ok);
+    CHECK(saw_secret);
+    CHECK_FALSE(saw_hidden);
+    const auto human = run_encx({"inspect", root});
+    CHECK(human.exit_code == 1);
+    CHECK(human.out.find("ok.txt") != std::string::npos);
+    CHECK(human.err.find("权限不足") != std::string::npos);
+    CHECK(human.out.find("hidden.txt") == std::string::npos);
+
+    const auto found = run_encx({"find", "--json", root});
+    REQUIRE(found.exit_code == 1);
+    const auto fj = nlohmann::json::parse(strip_cr(found.out));
+    CHECK(fj["error"]["code"] == "partial_failure");
+    CHECK(fj["result"]["match_count"] == 0);
+    bool find_secret = false;
+    for (const auto& f : fj["result"]["files"]) {
+        CHECK_FALSE(path_has(f, "ok.txt"));
+        CHECK_FALSE(path_has(f, "hidden.txt"));
+        if (path_has(f, "secret")) {
+            find_secret = true;
+            CHECK(f["error"]["code"] == "partial_failure");
+        }
+    }
+    CHECK(find_secret);
+
+    const auto conv = run_encx({"convert", "--json", root, "--from", "utf-8", "--to", "utf-8-bom", "--dry-run"});
+    REQUIRE(conv.exit_code == 1);
+    const auto cj = nlohmann::json::parse(strip_cr(conv.out));
+    CHECK(cj["result"]["dry_run"] == true);
+    CHECK(cj["error"]["code"] == "partial_failure");
+    bool conv_ok = false;
+    for (const auto& f : cj["result"]["files"]) {
+        if (path_has(f, "ok.txt")) {
+            conv_ok = true;
+            CHECK(f["ok"] == true);
+            CHECK(f["changed"] == true);
+        }
+        if (path_has(f, "hidden.txt")) {
+            CHECK(false);
+        }
+    }
+    CHECK(conv_ok);
+    const auto conv_human = run_encx({"convert", root, "--from", "utf-8", "--to", "utf-8-bom", "--dry-run"});
+    CHECK(conv_human.exit_code == 1);
+    CHECK(conv_human.out.find("would convert") != std::string::npos);
+    CHECK(conv_human.err.find("权限不足") != std::string::npos);
+
+    const auto nl = run_encx({"newline", "--json", root, "--to", "crlf", "--dry-run"});
+    REQUIRE(nl.exit_code == 1);
+    const auto nj = nlohmann::json::parse(strip_cr(nl.out));
+    CHECK(nj["result"]["dry_run"] == true);
+    bool nl_ok = false;
+    for (const auto& f : nj["result"]["files"]) {
+        if (path_has(f, "ok.txt")) {
+            nl_ok = true;
+            CHECK(f["ok"] == true);
+            CHECK(f["changed"] == true);
+        }
+    }
+    CHECK(nl_ok);
+    tree.restore();
+    CHECK(read_file_bytes(ok) == ok_before);
+    CHECK(read_file_bytes(hidden) == hidden_before);
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(ok.string() + ".bak")));
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(ok.string() + ".encx.tmp")));
+}
+
+TEST_CASE("深层不可读文件可见且可读兄弟继续") {
+    if (!require_unprivileged()) {
+        return;
+    }
+    UnixPermTree tree("encx-v072-deep-file");
+    const auto ok = tree.root / "ok.txt";
+    const auto denied = tree.root / "denied.txt";
+    write_text(ok, "hi\n");
+    write_text(denied, "no\n");
+    const auto ok_before = read_file_bytes(ok);
+    const auto denied_before = read_file_bytes(denied);
+    tree.deny(denied);
+    REQUIRE(open_denied(denied));
+    const auto root = tree.root.string();
+
+    const auto insp = run_encx({"inspect", "--json", root});
+    REQUIRE(insp.exit_code == 1);
+    const auto ij = nlohmann::json::parse(strip_cr(insp.out));
+    CHECK(ij["error"]["code"] == "partial_failure");
+    bool saw_ok = false;
+    bool saw_denied = false;
+    for (const auto& f : ij["result"]["files"]) {
+        if (path_has(f, "ok.txt")) {
+            saw_ok = true;
+            CHECK(f["ok"] == true);
+            CHECK(f["encoding"] == "utf-8");
+        }
+        if (path_has(f, "denied.txt")) {
+            saw_denied = true;
+            CHECK(f["ok"] == false);
+            CHECK(f["error"]["code"] == "partial_failure");
+            CHECK(f["error"]["message"].get<std::string>().find("权限不足") != std::string::npos);
+        }
+    }
+    CHECK(saw_ok);
+    CHECK(saw_denied);
+    const auto human = run_encx({"inspect", root});
+    CHECK(human.exit_code == 1);
+    CHECK(human.out.find("ok.txt") != std::string::npos);
+    CHECK(human.err.find("权限不足") != std::string::npos);
+    CHECK(human.err.find("denied.txt") != std::string::npos);
+
+    const auto found = run_encx({"find", "--json", root});
+    REQUIRE(found.exit_code == 1);
+    const auto fj = nlohmann::json::parse(strip_cr(found.out));
+    CHECK(fj["result"]["match_count"] == 0);
+    bool find_denied = false;
+    for (const auto& f : fj["result"]["files"]) {
+        CHECK_FALSE(path_has(f, "ok.txt"));
+        if (path_has(f, "denied.txt")) {
+            find_denied = true;
+            CHECK(f["error"]["code"] == "partial_failure");
+        }
+    }
+    CHECK(find_denied);
+
+    const auto conv = run_encx({"convert", "--json", root, "--from", "utf-8", "--to", "utf-8-bom", "--dry-run"});
+    REQUIRE(conv.exit_code == 1);
+    const auto cj = nlohmann::json::parse(strip_cr(conv.out));
+    bool conv_ok = false;
+    bool conv_denied = false;
+    for (const auto& f : cj["result"]["files"]) {
+        if (path_has(f, "ok.txt")) {
+            conv_ok = true;
+            CHECK(f["changed"] == true);
+            CHECK(f["encoding_to"] == "utf-8-bom");
+        }
+        if (path_has(f, "denied.txt")) {
+            conv_denied = true;
+            CHECK(f["ok"] == false);
+            CHECK(f["error"]["code"] == "partial_failure");
+        }
+    }
+    CHECK(conv_ok);
+    CHECK(conv_denied);
+
+    const auto nl = run_encx({"newline", root, "--to", "crlf", "--dry-run"});
+    CHECK(nl.exit_code == 1);
+    CHECK(nl.out.find("would rewrite newlines") != std::string::npos);
+    CHECK(nl.out.find("ok.txt") != std::string::npos);
+    CHECK(nl.err.find("权限不足") != std::string::npos);
+
+    tree.restore();
+    CHECK(read_file_bytes(ok) == ok_before);
+    CHECK(read_file_bytes(denied) == denied_before);
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(ok.string() + ".bak")));
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(denied.string() + ".encx.tmp")));
+}
+
+TEST_CASE("exclude 命中的不可读文件不打开也不改变其它结果") {
+    if (!require_unprivileged()) {
+        return;
+    }
+    UnixPermTree tree("encx-v072-exclude");
+    write_text(tree.root / "ok.txt", "hi\n");
+    write_text(tree.root / "b.txt", "yo\n");
+    const auto skipped = tree.root / "skip.bin";
+    write_text(skipped, "bin");
+    tree.deny(skipped);
+    REQUIRE(open_denied(skipped));
+    const auto root = tree.root.string();
+    const auto insp = run_encx({"inspect", "--json", "--exclude", "*.bin", root});
+    REQUIRE(insp.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(insp.out));
+    CHECK(j["ok"] == true);
+    CHECK(j["error"].is_null());
+    int n = 0;
+    for (const auto& f : j["result"]["files"]) {
+        CHECK(f["ok"] == true);
+        CHECK_FALSE(path_has(f, "skip.bin"));
+        ++n;
+    }
+    CHECK(n == 2);
+    const auto found = run_encx({"find", "--exclude", "*.bin", root});
+    CHECK(found.exit_code == 0);
+    CHECK(strip_cr(found.out).empty());
+}
+
+#endif

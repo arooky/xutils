@@ -14,7 +14,15 @@
 #include <algorithm>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <system_error>
+
+#ifndef _WIN32
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 #ifdef _WIN32
 #include <fcntl.h>
@@ -39,6 +47,40 @@ std::wstring utf8_to_wide(std::string_view s) {
 std::string from_u8(const std::u8string& s) {
     return std::string(reinterpret_cast<const char*>(s.data()), s.size());
 }
+
+ReadResult fail_read(std::string code, std::string message, int exit_code) {
+    ReadResult r;
+    r.error_code = std::move(code);
+    r.error_message = std::move(message);
+    r.exit_code = exit_code;
+    return r;
+}
+
+#ifdef _WIN32
+struct WinHandle {
+    HANDLE handle = INVALID_HANDLE_VALUE;
+    ~WinHandle() {
+        if (handle != INVALID_HANDLE_VALUE) {
+            CloseHandle(handle);
+        }
+    }
+    WinHandle() = default;
+    WinHandle(const WinHandle&) = delete;
+    WinHandle& operator=(const WinHandle&) = delete;
+};
+#else
+struct PosixFd {
+    int fd = -1;
+    ~PosixFd() {
+        if (fd >= 0) {
+            ::close(fd);
+        }
+    }
+    PosixFd() = default;
+    PosixFd(const PosixFd&) = delete;
+    PosixFd& operator=(const PosixFd&) = delete;
+};
+#endif
 
 }  // namespace
 
@@ -201,12 +243,13 @@ ListResult list_targets(std::string_view path_utf8, std::span<const std::string>
     const auto root_path = info.native;
     std::vector<std::filesystem::path> dirs;
     dirs.push_back(root_path);
-    const auto skip_denied = std::filesystem::directory_options::skip_permission_denied;
+    // 不用 skip_permission_denied。libstdc++ / MSVC 在打开目录得到拒绝且带上该选项时
+    // 会清掉 error_code 并返回 end，顶层不可读目录会变成空 files 且退出码 0。
     while (!dirs.empty()) {
         const auto dir = std::move(dirs.back());
         dirs.pop_back();
         std::error_code it_ec;
-        auto it = std::filesystem::directory_iterator(dir, skip_denied, it_ec);
+        auto it = std::filesystem::directory_iterator(dir, it_ec);
         if (it_ec) {
             const auto rel = dir == root_path ? std::string{} : generic_relative_utf8(dir, root_path);
             const bool perm = it_ec == std::errc::permission_denied || it_ec == std::errc::operation_not_permitted;
@@ -217,7 +260,12 @@ ListResult list_targets(std::string_view path_utf8, std::span<const std::string>
                 out.top_message = perm ? ("无法遍历：" + std::string(path_utf8)) : ("遍历失败：" + std::string(path_utf8));
                 return out;
             }
-            out.skip_messages.push_back((perm ? "权限不足：" : "无法遍历：") + rel);
+            WalkFailure fail;
+            fail.display = join_display(path_utf8, rel);
+            fail.code = "partial_failure";
+            fail.message = (perm ? "权限不足：" : "无法遍历：") + fail.display;
+            fail.exit_code = kExitNo;
+            out.failures.push_back(std::move(fail));
             out.walk_exit = std::max(out.walk_exit, kExitNo);
             continue;
         }
@@ -240,7 +288,12 @@ ListResult list_targets(std::string_view path_utf8, std::span<const std::string>
             std::error_code st_ec;
             const auto entry_st = it->symlink_status(st_ec);
             if (st_ec == std::errc::permission_denied || st_ec == std::errc::operation_not_permitted) {
-                out.skip_messages.push_back("权限不足：" + rel);
+                WalkFailure fail;
+                fail.display = join_display(path_utf8, rel);
+                fail.code = "partial_failure";
+                fail.message = "权限不足：" + fail.display;
+                fail.exit_code = kExitNo;
+                out.failures.push_back(std::move(fail));
                 out.walk_exit = std::max(out.walk_exit, kExitNo);
                 continue;
             }
@@ -262,39 +315,92 @@ ListResult list_targets(std::string_view path_utf8, std::span<const std::string>
 }
 
 ReadResult read_all_bytes(std::string_view open_utf8) {
-    ReadResult r;
     const auto path = utf8_to_path(open_utf8);
+    const std::string shown(open_utf8);
 #ifdef _WIN32
-    std::ifstream in(path, std::ios::binary);
-#else
-    std::ifstream in(path, std::ios::binary);
-#endif
-    if (!in) {
-        r.error_code = "io_error";
-        r.error_message = "无法读取：" + std::string(open_utf8);
-        r.exit_code = kExitNo;
-        return r;
+    WinHandle file;
+    file.handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file.handle == INVALID_HANDLE_VALUE) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_ACCESS_DENIED) {
+            return fail_read("permission_denied", "权限不足：" + shown, kExitPermission);
+        }
+        return fail_read("io_error", "无法读取：" + shown, kExitNo);
     }
-    in.seekg(0, std::ios::end);
-    const auto end = in.tellg();
-    in.seekg(0, std::ios::beg);
-    if (end < 0) {
-        r.error_code = "io_error";
-        r.error_message = "无法读取：" + std::string(open_utf8);
-        r.exit_code = kExitNo;
-        return r;
+    LARGE_INTEGER size{};
+    if (!GetFileSizeEx(file.handle, &size) || size.QuadPart < 0 ||
+        static_cast<unsigned long long>(size.QuadPart) >
+            static_cast<unsigned long long>(std::numeric_limits<std::size_t>::max())) {
+        return fail_read("io_error", "无法读取：" + shown, kExitNo);
     }
-    r.bytes.resize(static_cast<std::size_t>(end));
-    if (end > 0 && !in.read(reinterpret_cast<char*>(r.bytes.data()), end)) {
-        r.error_code = "io_error";
-        r.error_message = "读取中途失败：" + std::string(open_utf8);
-        r.exit_code = kExitNo;
-        r.bytes.clear();
-        return r;
+    ReadResult r;
+    r.bytes.resize(static_cast<std::size_t>(size.QuadPart));
+    std::size_t got = 0;
+    while (got < r.bytes.size()) {
+        const auto chunk = static_cast<DWORD>(std::min<std::size_t>(r.bytes.size() - got, static_cast<std::size_t>(1u << 20)));
+        DWORD n = 0;
+        if (!ReadFile(file.handle, reinterpret_cast<char*>(r.bytes.data()) + got, chunk, &n, nullptr) || n == 0) {
+            return fail_read("io_error", "读取中途失败：" + shown, kExitNo);
+        }
+        got += n;
     }
     r.ok = true;
     r.size = r.bytes.size();
     return r;
+#else
+    PosixFd file;
+    file.fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (file.fd < 0) {
+        const int err = errno;
+        if (err == EACCES || err == EPERM) {
+            return fail_read("permission_denied", "权限不足：" + shown, kExitPermission);
+        }
+        return fail_read("io_error", "无法读取：" + shown, kExitNo);
+    }
+    struct stat st {};
+    if (::fstat(file.fd, &st) != 0 || st.st_size < 0) {
+        return fail_read("io_error", "无法读取：" + shown, kExitNo);
+    }
+    if (!S_ISREG(st.st_mode)) {
+        // 目录能打开，但 read 会失败：这是读取中途的 I/O，不是打开拒绝。
+        // FIFO / socket 可能阻塞，与原先 seek 失败一样直接记无法读取，不读。
+        if (!S_ISDIR(st.st_mode)) {
+            return fail_read("io_error", "无法读取：" + shown, kExitNo);
+        }
+        char probe = 0;
+        for (;;) {
+            const auto n = ::read(file.fd, &probe, 1);
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            return fail_read("io_error", "读取中途失败：" + shown, kExitNo);
+        }
+    }
+    if (static_cast<unsigned long long>(st.st_size) >
+        static_cast<unsigned long long>(std::numeric_limits<std::size_t>::max())) {
+        return fail_read("io_error", "无法读取：" + shown, kExitNo);
+    }
+    ReadResult r;
+    r.bytes.resize(static_cast<std::size_t>(st.st_size));
+    std::size_t got = 0;
+    while (got < r.bytes.size()) {
+        const auto n = ::read(file.fd, reinterpret_cast<char*>(r.bytes.data()) + got, r.bytes.size() - got);
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            return fail_read("io_error", "读取中途失败：" + shown, kExitNo);
+        }
+        if (n == 0) {
+            return fail_read("io_error", "读取中途失败：" + shown, kExitNo);
+        }
+        got += static_cast<std::size_t>(n);
+    }
+    r.ok = true;
+    r.size = r.bytes.size();
+    return r;
+#endif
 }
 
 ReadResult read_stdin_bytes() {

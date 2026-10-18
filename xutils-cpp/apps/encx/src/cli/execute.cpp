@@ -72,6 +72,25 @@ output::FileReport fail_file(std::string path, std::string code, std::string mes
     return f;
 }
 
+output::FileReport fail_read(const core::ListedFile& item, const core::ReadResult& read) {
+    std::string code = read.error_code;
+    int exit_code = read.exit_code;
+    // 目录遍历得到的文件是深层：打开拒绝记部分失败，不升成顶层退出码 5。
+    if (item.from_directory && code == "permission_denied") {
+        code = "partial_failure";
+        exit_code = core::kExitNo;
+    }
+    return fail_file(item.display, std::move(code), read.error_message, exit_code);
+}
+
+void append_walk_failures(output::Report& report, const core::ListResult& listed) {
+    for (const auto& fail : listed.failures) {
+        auto f = fail_file(fail.display, fail.code, fail.message, fail.exit_code);
+        bump(report, f.exit_code);
+        report.files.push_back(std::move(f));
+    }
+}
+
 output::FileReport inspect_bytes(std::string path, const std::vector<std::byte>& bytes,
                                 const std::optional<std::string>& expect_encoding,
                                 const std::optional<std::string>& expect_newline, bool control_characters) {
@@ -326,7 +345,7 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
         for (const auto& item : listed.files) {
             auto read = core::read_all_bytes(item.open_utf8);
             if (!read.ok) {
-                auto f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
+                auto f = fail_read(item, read);
                 bump(report, f.exit_code);
                 report.files.push_back(std::move(f));
                 continue;
@@ -335,6 +354,7 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
             bump(report, f.exit_code);
             report.files.push_back(std::move(f));
         }
+        append_walk_failures(report, listed);
     }
     set_top_error_if_needed(report);
     return report;
@@ -425,7 +445,7 @@ output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::st
         for (const auto& item : listed.files) {
             auto read = core::read_all_bytes(item.open_utf8);
             if (!read.ok) {
-                auto f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
+                auto f = fail_read(item, read);
                 bump(report, f.exit_code);
                 report.files.push_back(std::move(f));
                 continue;
@@ -433,6 +453,7 @@ output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::st
             apply_one(convert_buffer(item.display, read.bytes, from_enc, *to_enc, item.from_directory), true,
                       item.open_utf8, read.bytes);
         }
+        append_walk_failures(report, listed);
     }
     set_top_error_if_needed(report);
     return report;
@@ -523,7 +544,7 @@ output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::st
         for (const auto& item : listed.files) {
             auto read = core::read_all_bytes(item.open_utf8);
             if (!read.ok) {
-                auto f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
+                auto f = fail_read(item, read);
                 bump(report, f.exit_code);
                 report.files.push_back(std::move(f));
                 continue;
@@ -531,6 +552,7 @@ output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::st
             apply_one(newline_buffer(item.display, read.bytes, from_enc, *to_nl, item.from_directory), true,
                       item.open_utf8, read.bytes);
         }
+        append_walk_failures(report, listed);
     }
     set_top_error_if_needed(report);
     return report;
@@ -591,7 +613,7 @@ output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::s
         for (const auto& item : listed.files) {
             auto read = core::read_all_bytes(item.open_utf8);
             if (!read.ok) {
-                auto f = fail_file(item.display, read.error_code, read.error_message, read.exit_code);
+                auto f = fail_read(item, read);
                 bump(report, f.exit_code);
                 report.files.push_back(std::move(f));
                 continue;
@@ -606,6 +628,7 @@ output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::s
             bump(report, core::kExitNo);
             report.files.push_back(std::move(f));
         }
+        append_walk_failures(report, listed);
     }
     set_top_error_if_needed(report);
     if (!report.error && report.match_count > 0) {

@@ -1,8 +1,8 @@
 # encx — 文本编码与换行检查/转换
 
-> 状态：v0.7.1 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.7.1 · 日期：2026-10-05
+> 状态：v0.7.2 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.7.2 · 日期：2026-10-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> v0.6 已发布 **gb18030**。v0.7 把 **`--backup`** 从 §10 升格为本版定稿：仅 `convert` / `newline` 对真实路径写回前，把已读原字节复制为同目录 `<文件名>.bak`（已存在则覆盖）。`changed=false` 不写 `.bak`。`--dry-run` 不写盘也不写 `.bak`。stdin `-` 过滤器不写 `.bak`；对 `-` 传 `--backup` → 2。`inspect` / `find` 传 `--backup` → 2。缺省不加 `--backup`，与 v0.6 兼容。utf-16 写回仍不写 BOM。不做 latin-1 / shift-jis、`find --not` 其它编码。不改 headx。v0.7.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow，不扩展 `--backup` 契约。`convert` / `newline` 写回仍先写同目录 `<目标>.encx.tmp` 再替换。POSIX 上 `rename` 失败后保留原目标、删除本次临时文件并返回失败，不得先删除目标再重试。Windows `MoveFileExW`（`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`）保持原语义。读/写文件是 I/O。
+> v0.6 已发布 **gb18030**。v0.7 把 **`--backup`** 从 §10 升格为本版定稿：仅 `convert` / `newline` 对真实路径写回前，把已读原字节复制为同目录 `<文件名>.bak`（已存在则覆盖）。`changed=false` 不写 `.bak`。`--dry-run` 不写盘也不写 `.bak`。stdin `-` 过滤器不写 `.bak`；对 `-` 传 `--backup` → 2。`inspect` / `find` 传 `--backup` → 2。缺省不加 `--backup`，与 v0.6 兼容。utf-16 写回仍不写 BOM。不做 latin-1 / shift-jis、`find --not` 其它编码。不改 headx。v0.7.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow，不扩展 `--backup` 契约。`convert` / `newline` 写回仍先写同目录 `<目标>.encx.tmp` 再替换。POSIX 上 `rename` 失败后保留原目标、删除本次临时文件并返回失败，不得先删除目标再重试。Windows `MoveFileExW`（`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`）保持原语义。读/写文件是 I/O。v0.7.2 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。目录遍历不得使用会把 `EACCES` 清成空目录的 `skip_permission_denied`。顶层目录无法列出，或顶层显式文件打开被拒绝，为 `permission_denied` / **5**，不能成功返回空 `files`。深层目录无法列出，或目录遍历得到的文件打开被拒绝，必须可见且为部分失败 / **1**，已列出的可读兄弟继续处理。打开成功后的读取失败仍是 `io_error` / **1**。不因该分类改变转码结果、`--exclude` 或遍历顺序。保留 v0.7.1 替换失败不删目标与 `--backup` 语义。
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已覆盖 encx（§9.2）。vcpkg 已有 libiconv，本版不新加依赖。
 
 ## 1. 一句话定位
@@ -42,12 +42,15 @@ JSON envelope 的 `command` 为子命令名（`inspect` / `find` / `convert` / `
 | v0.5（已发布） | 单独 `-` = stdin：inspect / find 整份当一个文件（path `-`）；convert / newline 转换体写 stdout、不写盘；`--dry-run` 只报告不吐转换体；与真实路径混用 → 2 | 已发布 `encx-v0.5.0`（本版不覆盖） |
 | v0.6（已发布） | 白名单加入 `gb18030`：inspect 检测、convert `--from`/`--to` 经 libiconv `GB18030`；检测在合法 GBK 之后才报四字节 GB18030 | 已发布 `encx-v0.6.0`（本版不覆盖） |
 | v0.7（已发布） | `--backup`：仅 convert / newline 对真实路径写回前留同目录 `<文件名>.bak` | 已发布 `encx-v0.7.0`（本版不覆盖） |
-| **v0.7.1（本版）** | 无新 flag、不升 minor | POSIX `rename` 失败时保留原目标，清理本次 `<目标>.encx.tmp` 并返回失败；Windows `MoveFileExW` 路径保持原语义 |
+| v0.7.1（已发布） | 无新 flag、不升 minor | POSIX `rename` 失败时保留原目标，清理本次 `<目标>.encx.tmp` 并返回失败；Windows `MoveFileExW` 路径保持原语义。已发布 `encx-v0.7.1`（本版不覆盖） |
+| **v0.7.2（本版）** | 无新 flag、不升 minor | 顶层无法列出的目录与顶层显式文件的打开拒绝为 `permission_denied` / **5**；深层目录与目录内文件的打开拒绝可见且为部分失败 / **1**；打开成功后的读取失败仍为 `io_error` / **1** |
 | v0.8+（扩展，仅记录不实现） | `find --not` 其它编码、latin-1 / shift-jis | 见 §10 |
 
 v0.7 兼容：不加 `--backup` 时，inspect/find/convert/newline 的 JSON 形状、退出码与人类轨（除 envelope `version` 升为 `0.7.0`）与 v0.6 一致。JSON **不**新增 `backup` 键；人类轨也不打印 `.bak` 路径。纯 GBK 字节（如 `D6 D0`）仍报 `gbk`。`find --not` 仍仅 utf-8（`--not gbk` / `--not gb18030` / `--not utf-8-bom` → 2）。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 测试。`utf-16le`/`utf-16be` 写回仍不写 BOM（含 stdout）。
 
 v0.7.1 兼容：命令面、退出码与 JSON 形状与 v0.7.0 一致（除 envelope `version` 升为 `0.7.1`）。`--backup` 契约不变。写回替换失败仍是既有 `io_error`、退出码 **1**。以已有目录（含空目录）作为替换目标时必须失败，原目录保留，`.encx.tmp` 不残留。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 / v0.7 测试。
+
+v0.7.2 兼容：命令面与 JSON 形状与 v0.7.1 一致（除 envelope `version` 升为 `0.7.2`）。不新增 flag、不新增 `error.code`。可读文件的检测、转码、换行、`--exclude` 命中与遍历顺序不变。`--backup` 与替换失败不删目标的语义不变。原先被 `skip_permission_denied` 当成空目录成功返回的不可读顶层目录，现在退出码 **5**（`permission_denied`）。深层权限失败不再被吞掉：退出码 **1**（`partial_failure`），可读兄弟仍处理。顶层显式文件打开被拒绝从误记的 `io_error` / **1** 改为 `permission_denied` / **5**；读取中途失败仍是 `io_error` / **1**。保留 v0.7.1 测试。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -57,7 +60,7 @@ v0.7.1 兼容：命令面、退出码与 JSON 形状与 v0.7.0 一致（除 enve
 | `-q, --quiet` | 只输出结果本身：`inspect` 每文件一行 `path encoding newline`；`find` 每命中一行路径；`convert`/`newline` 对**文件**只打印发生（或 dry-run 将发生）变更的路径。stdin 过滤器人类轨非 dry-run 时 stdout **只**放转换体，`-q` 不另印路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 size / 检测备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响。stdin 过滤器人类轨非 dry-run 时，`converted` / `rewrote newlines` 状态行仅 `-v` 写 stderr |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀人类轨 Encoding/Newline 标签，无色时键名与取值仍在 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.7.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.7.2` |
 | `--dry-run` | **仅 `convert` / `newline`**：报告将改哪些文件（或 stdin 将发生的变更），不写盘、**不吐转换体**、**不写 `.bak`**。`inspect` / `find` 只读，不提供本 flag |
 | `--backup` | **v0.7，仅 `convert` / `newline`**。对真实路径且即将写回（`changed=true`、非 `--dry-run`）时，写回前把已读原字节复制为同目录 `<文件名>.bak`（如 `main.cpp.bak`；已存在则覆盖）。`changed=false` 不写 `.bak`。stdin `-` 不写 `.bak`；对 `-` 传本 flag → **2**。`inspect` / `find` 不提供本 flag（传入 → **2**）。缺省不加，与 v0.6 兼容。无短 flag |
 | `--exclude <glob>` | **v0.4**。可重复。inspect / find / convert / newline 递归时排除匹配 glob 的子路径（§2.8）。缺省不排除。空模式或非法 glob → **3**。缺值 → **2**。无短 flag。单独 `-` 的 stdin 不走 glob |
@@ -110,6 +113,9 @@ encx inspect samples/fixtures/tree/src/main.cpp
 - `-` 与真实路径同时出现，或出现多个 `-` → 退出码 **2**（进入 I/O 前）
 - 多路径 / 目录：**不 fail-fast**，最终退出码取各条目最大值
 - 顶层路径不存在 **4**、无权限 **5**；空字符串路径 **3**
+- 顶层目录无法列出（打开目录被拒绝）是无权限 **5**（`permission_denied`）。不得把它当成空目录并以退出码 **0**、空 `files` 成功返回
+- 顶层显式文件打开被拒绝是无权限 **5**（`permission_denied`）。打开成功之后读取中途失败是 `io_error` / **1**
+- 深层目录无法列出，或目录遍历得到的文件打开被拒绝：该失败必须出现在 stderr 与 JSON（条目 `partial_failure`），最终退出码 **1**；已经列出的可读兄弟继续检查。命中 `--exclude` 的路径仍不打开、不报权限
 - 目录链接在遍历中跳过并 stderr 警告，计入 **1**（`partial_failure`）
 - `--expect-encoding <name>` / `--expect-newline <lf|crlf|cr|none>`：该文件检测结果与期望不完全相等 → 该条目失败、退出码 **1**（`expect_mismatch`）
 - `-q`：`path encoding newline`（缺失的 encoding 打 `-`）；失败条目不打 stdout，错误在 stderr。**`--control-characters` 不改变 `-q` 形状**（脚本用 JSON 取 count）
@@ -163,6 +169,7 @@ encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --dr
 - 单独 `-`（v0.5）：读 stdin 全部字节，**不写盘、不写 `.bak`**。对 `-` 传 `--backup` → 退出码 **2**（进入 I/O 前，`usage_error`）。人类轨且非 `--json` 且非 `--dry-run` 时，stdout **只**放转码后的字节（Windows 二进制模式，避免擅自改换行）；状态行不写 stdout（`-v` 时写 stderr）。`--json` 占用 stdout，故不吐转换体，envelope 的 `files[0].path` 为 `-`
 - 有 `--dry-run`：只报告将发生的变更，字节与 mtime 不变、**不写 `.bak`**（可与 `--backup` 同现）；stdin 模式下 stdout **不吐转换体**（人类轨 `would convert - : ...`）
 - 递归时 `--exclude` 命中的文件不转码、不出现在 `files[]`（§2.8）
+- 读取边界与 `inspect` 相同：顶层目录无法列出或顶层显式文件打开被拒绝 → **5**；深层权限失败可见且为 **1**，可读兄弟仍转换；读取中途失败 → `io_error` / **1**。`--dry-run` 只验证该读取边界，不写盘、不写 `.bak`。权限分类不改变已成功读到的字节及其转码结果
 - 转码按 Unicode 码位，**不**改换行序列
 - 输出字节与输入完全相同 → `changed=false`；文件路径不写盘，退出 **0**。stdin 过滤器人类轨非 dry-run / 非 JSON 时仍把（相同）字节写到 stdout
 - `--from auto` 且检测为 binary / unknown：该参数是**文件或单独 `-`** → 条目 **3** `binary_file` / `unsupported_encoding`（stdin 不吐转换体）；该文件来自**目录遍历** → 跳过、警告、最终 **1**
@@ -188,6 +195,7 @@ encx newline samples/fixtures/tree/src/main.cpp --to crlf --dry-run
 - `--backup` 语义同 `convert`（§2.4）：仅真实路径写回前留 `.bak`；对 `-` 传 `--backup` → **2**
 - 单独 `-`（v0.5）：语义同 `convert` 的 stdin 过滤器——结果写 stdout、不写盘、不写 `.bak`；`--dry-run` / `--json` 不吐转换体；人类轨非 dry-run 非 JSON 时 stdout 只放改写后的字节；按原编码+原 BOM 策略编码（utf-16 仍不写 BOM）
 - 递归时 `--exclude` 命中的文件不改写、不出现在 `files[]`（§2.8）
+- 读取边界与 `inspect` 相同：顶层目录无法列出或顶层显式文件打开被拒绝 → **5**；深层权限失败可见且为 **1**，可读兄弟仍改写；读取中途失败 → `io_error` / **1**。`--dry-run` 只验证该读取边界，不写盘、不写 `.bak`。权限分类不改变已成功读到的字节及其换行结果
 - binary / unknown 策略同 `convert`
 - UTF-16 必须走解码路径，禁止把 `0A` 当 LF 字节替换
 
@@ -219,7 +227,8 @@ encx find samples/fixtures/tree
 - `-` 与真实路径同时出现，或出现多个 `-` → 退出码 **2**（进入 I/O 前）
 - 不提供 `--dry-run`、`--control-characters`、`--backup`（传入 → **2**）
 - 多路径 / 目录：**不 fail-fast**，最终退出码取最大值
-- 顶层不存在 **4**、无权限 **5**；空字符串路径 **3**
+- 顶层不存在 **4**、无权限 **5**；空字符串路径 **3**。顶层目录无法列出或顶层显式文件打开被拒绝均为 **5**（`permission_denied`），不能成功返回空结果
+- 深层目录无法列出，或目录遍历得到的文件打开被拒绝：失败可见，`partial_failure`，退出码 **1**；可读兄弟继续扫描。读取中途失败为 `io_error` / **1**。命中 `--exclude` 的路径不打开
 - 目录链接跳过并 stderr 警告，计入 **1**（`partial_failure`）
 - 人类轨默认每命中一行 `path encoding`（缺失 encoding 打 `-`）；`-q` 只打印 `path`
 - 无命中：stdout 空，退出 **0**，`ok=true`，`match_count=0`
@@ -359,11 +368,11 @@ encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --ba
 | 2 | 用法错误 | 未知子命令/flag、缺路径、缺 `--to`、非法编码名/换行名、`find --not` 不是 utf-8、`-` 与真实路径混用或多个 `-`、`--exclude` 缺值、对 `-` 传 `--backup`、`inspect`/`find` 传 `--backup` |
 | 3 | 输入无效 | 空路径；单文件或 stdin binary/unknown 无法转；显式 `--from` 解码失败；`--exclude` 空模式或 glob 语法非法 |
 | 4 | 资源不存在 | 顶层路径不存在 |
-| 5 | 权限不足 | 顶层路径无权限 |
+| 5 | 权限不足 | 顶层路径无权限：顶层目录无法列出，或顶层显式文件打开被拒绝 |
 | 10-63 | 工具自定义 | 暂无占用 |
-| 124 | 超时 | 预留（v0.7.1 不会出现） |
+| 124 | 超时 | 预留（v0.7.2 不会出现） |
 
-v0.7.1 实际可能出现的退出码仍为：**0、1、2、3、4、5**。命中 `--exclude` 本身不新增退出码。`--control-characters` 不新增退出码。stdin 过滤器不新增退出码。gb18030 不新增退出码。`--backup` 不新增退出码（失败走既有 `io_error` / 1）。写回替换失败（含目标已是目录）同样走既有 `io_error` / 1，不新增退出码。
+v0.7.2 实际可能出现的退出码仍为：**0、1、2、3、4、5**。不新增退出码。命中 `--exclude` 本身不新增退出码。`--control-characters` 不新增退出码。stdin 过滤器不新增退出码。gb18030 不新增退出码。`--backup` 不新增退出码（失败走既有 `io_error` / 1）。写回替换失败（含目标已是目录）同样走既有 `io_error` / 1，不新增退出码。深层权限失败走既有 `partial_failure` / 1，不把深层失败升成退出码 5。
 
 报错策略：多路径 continue，最终取最大退出码。用法错误（2）与 `--exclude` 非法（3）在 I/O 前，`result=null`。
 
@@ -376,7 +385,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 ```json
 {
   "tool": "encx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "inspect",
   "ok": true,
   "result": { "files": [] },
@@ -424,14 +433,14 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 | `invalid_input` | 3 | 空路径 |
 | `invalid_exclude` | 3 | `--exclude` 空模式或 glob 语法非法 |
 | `not_found` | 4 | 顶层不存在 |
-| `permission_denied` | 5 | 顶层无权限 |
+| `permission_denied` | 5 | 顶层无权限：顶层目录无法列出，或顶层显式文件打开被拒绝。深层不用此码 |
 | `decode_error` | 3 | 按指定/检测编码解码失败 |
 | `unsupported_encoding` | 3 | `--from auto` 得到 unknown（文件或 stdin） |
 | `binary_file` | 3 | `--from auto` 得到 binary（文件或 stdin） |
 | `expect_mismatch` | 1 | inspect 期望不匹配 |
 | `not_utf8` | 1 | find 发现至少 1 个非 utf-8（检查结果为否） |
-| `partial_failure` | 1 | 目录跳过或批次部分失败 |
-| `io_error` | 1 | 读写中途失败（含 `--backup` 写 `.bak` 失败） |
+| `partial_failure` | 1 | 目录链接跳过、深层目录无法列出、目录内文件打开被拒绝，或批次部分失败。失败必须出现在 stderr 与对应 JSON 条目；可读兄弟仍保留 |
+| `io_error` | 1 | 打开成功后读取中途失败，或打开失败但不是权限拒绝；也含 `--backup` 写 `.bak` 失败与替换失败。不是「打开被拒绝」的同义词 |
 
 ## 5. 平台与编码规则
 
@@ -539,7 +548,7 @@ xutils-cpp/
 - `newline - --to crlf` 人类轨 stdout 为 CRLF 字节；`--json` 不吐转换体
 - utf-16le 经 stdin convert 写出仍无 BOM
 - `find` 不存在 → 4
-- Unix：顶层无权限 → 5；Windows 造不出则 SKIP 并注明
+- Unix 非特权用户、仅用临时目录：不可读扫描根 → inspect/find/convert/newline 均为退出码 **5**、`permission_denied`，不能成功返回空 `files`；不可读显式文件同样是 **5**。深层不可读目录与深层不可读文件 → 退出码 **1**、`partial_failure`，人类轨与 JSON 都能看到该错误，可读兄弟继续处理。权限在用例结束时恢复。convert/newline 用 `--dry-run` 验证读取边界且不写盘；既有真实写回与 `--backup`、空目录替换失败用例保留。打开成功后的读取失败仍是 `io_error`，不是 `permission_denied`。Windows 造不出顶层无权限则 SKIP 并注明；特权用户无法用 mode `000` 构造该场景时不得把它当成通过
 - `--help` 示例字符串与测试一一对应
 - Windows `/` 与 `\` 打开同一文件 encoding 相同（inspect 与 find）
 - 临时树含 utf-8 与 `.bin`：`find` 命中 `.bin` 退出 1；`--exclude "*.bin"` 跳过并退出 0；`--exclude "*.BIN"` 大小写敏感仍命中
@@ -551,14 +560,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；`-V` 期望 0.7.1、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。
+`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；`-V` 期望 0.7.2、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。权限用例依赖非特权 Unix，不放进 Windows smoke。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`encx.exe` / `encx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `encx 0.7.1`。独立附注标签 `encx-v0.7.1`（不覆盖 `encx-v0.7.0` / `encx-v0.6.0`）。
+- `-V/--version` 输出 `encx 0.7.2`。独立附注标签 `encx-v0.7.2`（不覆盖 `encx-v0.7.1` / `encx-v0.7.0` / `encx-v0.6.0`）。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -570,12 +579,12 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | POSIX `rename` 失败保留原目标；空目录目标回归；版本 0.7.1。保留既有 `--backup` 测试 |
+| `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | 顶层/深层权限分类；打开拒绝与读取中途失败区分；版本 0.7.2。保留 v0.7.1 替换失败与 `--backup` 测试 |
 | `xutils-cpp/CMakeLists.txt` | 不改（v0.1 已 add_subdirectory） |
 | `xutils-cpp/vcpkg.json` | 不改（已有 libiconv） |
 | `.github/workflows/release-cpp.yml` | 不改（`encx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | 仅把 encx `-V` 与 JSON `version` 期望改为 0.7.1；保留既有 `--backup` 用例 |
-| `README.md` | 目录表 encx 行升到 v0.7.1 |
+| `scripts/smoke.ps1` | 仅把 encx `-V` 与 JSON `version` 期望改为 0.7.2；保留既有 `--backup` 用例 |
+| `README.md` | 目录表 encx 行升到 v0.7.2 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、hashx/headx 源码 | 不碰 |
