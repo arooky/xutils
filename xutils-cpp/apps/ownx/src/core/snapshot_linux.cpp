@@ -3,6 +3,7 @@
 #include "exit_codes.hpp"
 #include "parse.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -150,8 +151,18 @@ PidFdStatus collect_pid_inodes(std::uint32_t pid, std::unordered_map<unsigned lo
     return PidFdStatus::Ok;
 }
 
-std::unordered_map<unsigned long long, std::uint32_t> inode_to_pid() {
-    std::unordered_map<unsigned long long, std::uint32_t> map;
+// 同一 socket inode 对应去重后的多个 PID。扫描顺序保留：向量首元素即旧 emplace 会留下的那个 PID。
+using InodePidMap = std::unordered_map<unsigned long long, std::vector<std::uint32_t>>;
+
+void remember_inode_pid(InodePidMap& map, unsigned long long inode, std::uint32_t pid) {
+    auto& pids = map[inode];
+    if (std::find(pids.begin(), pids.end(), pid) == pids.end()) {
+        pids.push_back(pid);
+    }
+}
+
+InodePidMap inode_to_pid() {
+    InodePidMap map;
     DIR* proc = opendir("/proc");
     if (proc == nullptr) {
         return map;
@@ -181,7 +192,7 @@ std::unordered_map<unsigned long long, std::uint32_t> inode_to_pid() {
             if (std::sscanf(target, "socket:[%llu]", &inode) != 1) {
                 continue;
             }
-            map.emplace(inode, pid);
+            remember_inode_pid(map, inode, pid);
         }
         closedir(fds);
     }
@@ -210,15 +221,23 @@ Snapshot take_snapshot(std::uint16_t port) {
 
     const auto inodes = inode_to_pid();
     for (const auto& row : rows) {
-        ListenerRecord rec;
-        rec.address = row.address;
-        rec.family = row.family;
         const auto it = inodes.find(row.inode);
-        if (it != inodes.end()) {
-            rec.pid = it->second;
-            rec.name = read_comm(rec.pid);
+        if (it == inodes.end() || it->second.empty()) {
+            ListenerRecord rec;
+            rec.address = row.address;
+            rec.family = row.family;
+            s.listeners.push_back(std::move(rec));
+            continue;
         }
-        s.listeners.push_back(std::move(rec));
+        // 共享监听 socket：每个去重后的持有进程各一条，再交给既有排序去重。
+        for (const auto pid : it->second) {
+            ListenerRecord rec;
+            rec.address = row.address;
+            rec.family = row.family;
+            rec.pid = pid;
+            rec.name = read_comm(pid);
+            s.listeners.push_back(std::move(rec));
+        }
     }
     sort_and_unique(s.listeners);
     s.ok = true;
@@ -536,8 +555,9 @@ UdpSnapshot take_udp_snapshot(std::uint16_t port) {
         rec.address = row.address;
         rec.family = row.family;
         const auto it = inodes.find(row.inode);
-        if (it != inodes.end()) {
-            rec.pid = it->second;
+        // UDP 不展开多 PID：仍只用扫描顺序中的第一个，与旧 emplace 语义一致。
+        if (it != inodes.end() && !it->second.empty()) {
+            rec.pid = it->second.front();
             rec.name = read_comm(rec.pid);
         }
         s.holders.push_back(std::move(rec));

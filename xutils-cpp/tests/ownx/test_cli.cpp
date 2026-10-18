@@ -26,6 +26,7 @@
 #include <winsvc.h>
 #else
 #include <arpa/inet.h>
+#include <csignal>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -518,7 +519,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
     const auto r = run_ownx({"--json", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["command"] == "ownx");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -534,7 +535,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_ownx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("ownx 0.6.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("ownx 0.6.2") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -604,6 +605,311 @@ TEST_CASE("本机 bind 后找到监听者退出 0") {
     CHECK(found);
 }
 
+#if defined(__linux__)
+#include <cerrno>
+#include <chrono>
+#include <dirent.h>
+#include <poll.h>
+#include <sys/prctl.h>
+
+namespace {
+
+constexpr int kSharedListenQueryDeadlineMs = 5000;
+
+// 只回收本用例记下的 PID。不杀进程组，也不 waitpid(-1)。
+void reap_created_pid(pid_t& pid) {
+    if (pid <= 0) {
+        return;
+    }
+    const pid_t target = pid;
+    if (::kill(target, SIGKILL) != 0 && errno != ESRCH) {
+        // 进程可能已退出；下面仍 waitpid，避免留下僵尸。
+    }
+    for (;;) {
+        int status = 0;
+        const pid_t got = waitpid(target, &status, 0);
+        if (got == target || (got < 0 && errno != EINTR)) {
+            break;
+        }
+    }
+    pid = -1;
+}
+
+// fork 前记下的父 PID。父进程若死在 fork 与 prctl 之间，孤儿可能被 subreaper 收养，
+// getppid() 不一定是 1；只要不再是原来的父进程就退出，避免 pause 永久挂住。
+void arm_parent_death_signal(pid_t parent_pid) {
+    ::prctl(PR_SET_PDEATHSIG, SIGKILL);
+    if (::getppid() != parent_pid) {
+        _exit(127);
+    }
+}
+
+int count_socket_fds(const std::string& fd_dir, const std::string& socket_target) {
+    DIR* dir = ::opendir(fd_dir.c_str());
+    if (dir == nullptr) {
+        return 0;
+    }
+    int count = 0;
+    while (struct dirent* ent = ::readdir(dir)) {
+        if (ent->d_name[0] == '.') {
+            continue;
+        }
+        const std::string link = fd_dir + "/" + ent->d_name;
+        char buf[256]{};
+        const ssize_t n = ::readlink(link.c_str(), buf, sizeof(buf) - 1);
+        if (n <= 0) {
+            continue;
+        }
+        buf[n] = '\0';
+        if (socket_target == buf) {
+            ++count;
+        }
+    }
+    ::closedir(dir);
+    return count;
+}
+
+void drain_nonblock(int fd, std::string& acc) {
+    std::array<char, 4096> buf{};
+    for (;;) {
+        const ssize_t n = ::read(fd, buf.data(), buf.size());
+        if (n > 0) {
+            acc.append(buf.data(), static_cast<std::size_t>(n));
+            continue;
+        }
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        break;
+    }
+}
+
+struct PipeEnds {
+    int rd = -1;
+    int wr = -1;
+    ~PipeEnds() {
+        if (rd >= 0) {
+            ::close(rd);
+        }
+        if (wr >= 0) {
+            ::close(wr);
+        }
+    }
+};
+
+// 查询在固定期限内结束。超时、读管道或中途失败时，只回收 query_pid。
+CmdResult run_ownx_deadline(const std::vector<std::string>& args, pid_t& query_pid) {
+    CmdResult r;
+    query_pid = -1;
+    const std::string exe = OWNX_EXECUTABLE;
+    int out_raw[2]{-1, -1};
+    int err_raw[2]{-1, -1};
+    if (::pipe(out_raw) != 0) {
+        r.err = "pipe failed";
+        r.exit_code = -1;
+        return r;
+    }
+    if (::pipe(err_raw) != 0) {
+        ::close(out_raw[0]);
+        ::close(out_raw[1]);
+        r.err = "pipe failed";
+        r.exit_code = -1;
+        return r;
+    }
+    PipeEnds out{out_raw[0], out_raw[1]};
+    PipeEnds err{err_raw[0], err_raw[1]};
+
+    const pid_t parent_pid = ::getpid();
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        r.err = "fork failed";
+        r.exit_code = -1;
+        return r;
+    }
+    if (pid == 0) {
+        arm_parent_death_signal(parent_pid);
+        ::dup2(out.wr, STDOUT_FILENO);
+        ::dup2(err.wr, STDERR_FILENO);
+        ::close(out.rd);
+        ::close(out.wr);
+        ::close(err.rd);
+        ::close(err.wr);
+        if (::chdir(OWNX_REPO_ROOT) != 0) {
+            _exit(127);
+        }
+        std::vector<char*> argv;
+        argv.push_back(const_cast<char*>(exe.c_str()));
+        std::vector<std::string> copy = args;
+        for (auto& a : copy) {
+            argv.push_back(a.data());
+        }
+        argv.push_back(nullptr);
+        ::execv(exe.c_str(), argv.data());
+        _exit(127);
+    }
+
+    query_pid = pid;
+    ::close(out.wr);
+    out.wr = -1;
+    ::close(err.wr);
+    err.wr = -1;
+
+    auto set_nonblock = [](int fd) {
+        const int flags = ::fcntl(fd, F_GETFL);
+        return flags >= 0 && ::fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
+    };
+    if (!set_nonblock(out.rd) || !set_nonblock(err.rd)) {
+        reap_created_pid(query_pid);
+        r.err = "fcntl failed";
+        r.exit_code = -1;
+        return r;
+    }
+
+    const auto deadline = std::chrono::steady_clock::now() +
+                          std::chrono::milliseconds(kSharedListenQueryDeadlineMs);
+    bool exited = false;
+    int status = 0;
+    while (std::chrono::steady_clock::now() < deadline) {
+        drain_nonblock(out.rd, r.out);
+        drain_nonblock(err.rd, r.err);
+        const pid_t got = waitpid(pid, &status, WNOHANG);
+        if (got == pid) {
+            exited = true;
+            query_pid = -1;
+            break;
+        }
+        if (got < 0 && errno == EINTR) {
+            continue;
+        }
+        if (got < 0) {
+            exited = true;
+            query_pid = -1;
+            r.exit_code = 1;
+            break;
+        }
+        const auto remain = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                deadline - std::chrono::steady_clock::now())
+                                .count();
+        if (remain <= 0) {
+            break;
+        }
+        pollfd fds[2]{};
+        fds[0].fd = out.rd;
+        fds[0].events = POLLIN;
+        fds[1].fd = err.rd;
+        fds[1].events = POLLIN;
+        const int slice = remain > 50 ? 50 : static_cast<int>(remain);
+        if (::poll(fds, 2, slice) < 0 && errno == EINTR) {
+            continue;
+        }
+    }
+    drain_nonblock(out.rd, r.out);
+    drain_nonblock(err.rd, r.err);
+    if (!exited) {
+        reap_created_pid(query_pid);
+        drain_nonblock(out.rd, r.out);
+        drain_nonblock(err.rd, r.err);
+        r.exit_code = -1;
+        if (!r.err.empty() && r.err.back() != '\n') {
+            r.err.push_back('\n');
+        }
+        r.err += "查询超过 5000ms 确定期限";
+        return r;
+    }
+    if (r.exit_code == -1) {
+        r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    }
+    return r;
+}
+
+}  // namespace
+
+TEST_CASE("Linux fork 后共享监听 socket 的父子 PID 都出现且同 PID 不重复") {
+    auto listener = bind_loopback();
+    REQUIRE(listener.ok);
+
+    pid_t child = -1;
+    int dup_fd = -1;
+    pid_t query = -1;
+    struct Cleanup {
+        LoopbackListen* listener = nullptr;
+        pid_t* child = nullptr;
+        int* dup_fd = nullptr;
+        pid_t* query = nullptr;
+        ~Cleanup() {
+            if (query != nullptr) {
+                reap_created_pid(*query);
+            }
+            if (child != nullptr) {
+                reap_created_pid(*child);
+            }
+            if (dup_fd != nullptr && *dup_fd >= 0) {
+                ::close(*dup_fd);
+                *dup_fd = -1;
+            }
+            if (listener != nullptr) {
+                close_loopback(*listener);
+            }
+        }
+    } cleanup{&listener, &child, &dup_fd, &query};
+
+    dup_fd = ::dup(listener.sock);
+    REQUIRE(dup_fd >= 0);
+    const pid_t saved_parent = ::getpid();
+    child = ::fork();
+    if (child == 0) {
+        arm_parent_death_signal(saved_parent);
+        for (;;) {
+            ::pause();
+        }
+    }
+    REQUIRE(child > 0);
+
+    auto read_fd_target = [](const std::string& path) {
+        char buf[256]{};
+        const ssize_t n = ::readlink(path.c_str(), buf, sizeof(buf) - 1);
+        if (n <= 0) {
+            return std::string{};
+        }
+        buf[n] = '\0';
+        return std::string(buf);
+    };
+    const auto fd_name = std::to_string(listener.sock);
+    const auto parent_target = read_fd_target("/proc/self/fd/" + fd_name);
+    const auto dup_target = read_fd_target("/proc/self/fd/" + std::to_string(dup_fd));
+    const auto child_target =
+        read_fd_target("/proc/" + std::to_string(child) + "/fd/" + fd_name);
+    REQUIRE(parent_target == child_target);
+    REQUIRE(parent_target == dup_target);
+    REQUIRE(parent_target.rfind("socket:[", 0) == 0);
+    REQUIRE(count_socket_fds("/proc/self/fd", parent_target) >= 2);
+    REQUIRE(count_socket_fds("/proc/" + std::to_string(child) + "/fd", parent_target) >= 2);
+    // 查询进程不再继承这两条监听 fd，结果里的持有者只来自本用例创建的父子进程。
+    REQUIRE(::fcntl(listener.sock, F_SETFD, FD_CLOEXEC) == 0);
+    REQUIRE(::fcntl(dup_fd, F_SETFD, FD_CLOEXEC) == 0);
+
+    const auto parent_pid = current_pid();
+    const auto child_pid = static_cast<std::uint32_t>(child);
+    const auto r = run_ownx_deadline({"--json", std::to_string(listener.port)}, query);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "ownx");
+    int parent_rows = 0;
+    int child_rows = 0;
+    for (const auto& item : j["result"]["listeners"]) {
+        const auto pid = item["pid"].get<std::uint32_t>();
+        if (pid == parent_pid) {
+            ++parent_rows;
+        }
+        if (pid == child_pid) {
+            ++child_rows;
+        }
+    }
+    CHECK(parent_rows == 1);
+    CHECK(child_rows == 1);
+}
+#endif
+
 TEST_CASE("示例 3：ownx port 1") {
     const auto r = run_ownx({"port", "1"});
     if (r.exit_code == 1) {
@@ -627,7 +933,7 @@ TEST_CASE("ownx --json file 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["command"] == "file");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -738,7 +1044,7 @@ TEST_CASE("示例 6：ownx --json dll 无人加载 envelope") {
     REQUIRE(r.exit_code == 1);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["command"] == "dll");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "no_holder");
@@ -808,7 +1114,7 @@ TEST_CASE("示例 8：ownx --json pid 0 envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["command"] == "pid");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
@@ -852,7 +1158,7 @@ TEST_CASE("本机 bind 后 ownx pid 自身退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "pid");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -926,7 +1232,7 @@ TEST_CASE("示例 10：ownx --json service 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -945,7 +1251,7 @@ TEST_CASE("ownx service 本机常见服务退出 0") {
         const auto j = nlohmann::json::parse(strip_cr(r.out));
         CHECK(j["ok"] == true);
         CHECK(j["command"] == "service");
-        CHECK(j["version"] == "0.6.1");
+        CHECK(j["version"] == "0.6.2");
         CHECK(j["result"]["platform"] == "windows");
         CHECK(j["result"]["service"] == name);
         CHECK(j["result"]["pid"].get<std::uint32_t>() != 0);
@@ -990,7 +1296,7 @@ TEST_CASE("示例 10：Linux ownx --json service envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "unsupported_platform");
@@ -1022,7 +1328,7 @@ TEST_CASE("示例 12：ownx --json udp 1 envelope") {
     const auto r = run_ownx({"--json", "udp", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["command"] == "udp");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -1077,7 +1383,7 @@ TEST_CASE("本机 UDP bind 后找到占用者退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "udp");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
