@@ -1,8 +1,8 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.7.1 补丁定稿 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.7.1 · 日期：2026-10-05
+> 状态：v0.7.2 补丁定稿 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.7.2 · 日期：2026-10-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别从 §10 升格为定稿：识别 `RIFF....WEBP`。`kind=webp`。能从 VP8 / VP8L / VP8X 读出宽高则写入 JSON `webp.width` / `webp.height`（整数像素）；读不出则字段为 `null`，仍报 `kind=webp`。缺省不加新 flag。不做 `--hex`、BMP，不解码像素、不做动画帧列表。v0.7.1 是补丁：不新增格式、flag 或依赖。可 seek 的 PE 在使用 `e_lfanew` 之前先校验文件大小与 `streamoff` 范围，合法远偏移只 seek 并读取所需 PE 头，不按偏移分配中间空洞；RVA→文件偏移的区间用 64 位计算，避免 `uint32` 加法回绕。
+> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别从 §10 升格为定稿：识别 `RIFF....WEBP`。`kind=webp`。能从 VP8 / VP8L / VP8X 读出宽高则写入 JSON `webp.width` / `webp.height`（整数像素）；读不出则字段为 `null`，仍报 `kind=webp`。缺省不加新 flag。不做 `--hex`、BMP，不解码像素、不做动画帧列表。v0.7.1 是补丁：不新增格式、flag 或依赖。可 seek 的 PE 在使用 `e_lfanew` 之前先校验文件大小与 `streamoff` 范围，合法远偏移只 seek 并读取所需 PE 头，不按偏移分配中间空洞；RVA→文件偏移的区间用 64 位计算，避免 `uint32` 加法回绕。v0.7.2 是补丁：不新增格式、flag、依赖或 workflow。路径输入只允许普通文件；直接路径与符号链接的跟随目标都用 `status` / `is_regular_file` 确认。FIFO、socket、字符设备、块设备等非普通文件立即 `invalid_input` / 退出码 **3**，不调用 `file_size`、不打开。显式 `-` 的 stdin 仍可读管道。目录仍 `is_directory` / **3**，缺失仍 **4**，权限仍 **5**。
 > CMake 根与 `.github/workflows/release-cpp.yml` 的 `headx-v*` 已覆盖。不新增 vcpkg 依赖。平坦式 `headx [options] <path>...` 已按本文契约实现。
 
 ## 1. 一句话定位
@@ -41,10 +41,13 @@ JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex
 | v0.5（已发布） | Mach-O：识别 32/64、thin/fat；报告 cpu / filetype 或 nfat_arch；`kind=macho`；无新 flag | 已发布 `headx-v0.5.0`（本版不覆盖） |
 | v0.6（已发布） | WASM：识别 `\0asm` + little-endian version；`kind=wasm`；JSON `wasm.version`；无新 flag | 已发布 `headx-v0.6.0`（本版不覆盖） |
 | v0.7（已发布） | WebP：识别 `RIFF....WEBP`；`kind=webp`；JSON `webp.width` / `webp.height`（读不出则为 `null`）；无新 flag | 已发布 `headx-v0.7.0`（本版不覆盖） |
-| **v0.7.1（本版）** | 无新格式、无新 flag | 可 seek 的 `e_lfanew` 先校验文件大小与 `streamoff`；合法远偏移只 seek 并读取 PE 头，不按偏移分配空洞；`rva_to_off` 区间用 64 位，避免 uint32 加法回绕 |
+| v0.7.1（已发布） | 无新格式、无新 flag | 可 seek 的 `e_lfanew` 先校验文件大小与 `streamoff`；合法远偏移只 seek 并读取 PE 头，不按偏移分配空洞；`rva_to_off` 区间用 64 位，避免 uint32 加法回绕。已发布 `headx-v0.7.1`（本版不覆盖） |
+| **v0.7.2（本版）** | 无新格式、无新 flag | 直接路径与符号链接目标都必须是普通文件。FIFO、socket、字符/块设备等非普通文件立即退出码 **3** / `invalid_input`，不打开。显式 `-` 仍可读管道 |
 | v0.8+（扩展，仅记录不实现） | `--hex` 前缀转储、BMP / TIFF、`--guess` 置信度、Mach-O load command、WASM section | 见 §10 |
 
 v0.7.1 兼容：命令面、退出码与 JSON 形状与 v0.7.0 一致（除 envelope `version` 升为 `0.7.1`）。正常 PE 的人类轨与 `pe` 对象不变。超出文件或无法装入 `streamoff` 的 `e_lfanew` 不再按偏移分配，回落前缀嗅探（小型畸形 MZ 通常为 `unknown`，退出码仍为 0）。原先因 uint32 回绕而映射失败的高位 RVA，现在按真实区间映射。不加 `--pe` 时 JSON `pe` 仍无 `sections` / `imports` 键；不加 `--chunks` 时 JSON `png` 仍无 `chunks` 键；不加 `--entries` 时 JSON `zip` 仍无 `entries` 键。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 / v0.7 测试。
+
+v0.7.2 兼容：命令面、退出码与 JSON 形状与 v0.7.1 一致（除 envelope `version` 升为 `0.7.2`）。目录仍 `is_directory` / **3**，缺失仍 **4**，权限仍 **5**。普通文件与指向普通文件的符号链接继续打开并跟随。直接路径或符号链接目标若不是普通文件，该条目现在退出码 **3**（`invalid_input`），在 `file_size` 与打开之前返回，不再因 FIFO 阻塞。显式 `-` 的 stdin 仍按管道读取前缀。多路径仍不 fail-fast：最终退出码取各条目最大值；成功与失败并存时 envelope `error.code="partial_failure"`。不新增 flag。保留 v0.7.1 的 PE 远偏移与 RVA 区间修复，以及既有 PE / ELF / ZIP 等格式识别。保留 v0.7.1 测试。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -57,7 +60,7 @@ v0.7.1 兼容：命令面、退出码与 JSON 形状与 v0.7.0 一致（除 enve
 | `--entries` | 对判定为 `zip` 的文件，从中央目录列出文件名（§2.7）。非 zip 忽略该 flag，行为与默认嗅探相同 |
 | `--chunks` | 对判定为 `png` 的文件，列出 IHDR 之后的 chunk 类型与长度（§2.8）。非 png 忽略该 flag，行为与默认嗅探相同。与 `--entries` 互不排斥，按 kind 各自生效 |
 | `--pe` | 对判定为 `pe` 的文件，列出节表与导入 DLL 名（§2.9）。**非 pe（嗅探已成功）→ 该条目退出码 3**，不忽略。与 `--entries` / `--chunks` 互不排斥；`--pe` 的「非 PE → 3」优先于后两者的忽略语义 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.7.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.7.2` |
 
 **不提供 `--dry-run`**：headx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -69,7 +72,9 @@ v0.7.1 兼容：命令面、退出码与 JSON 形状与 v0.7.0 一致（除 enve
 - 零个路径 → 用法错误，退出码 **2**（**不**隐式读 stdin，避免 Windows 上误卡住；stdin 必须显式 `-`）。
 - `-`：从 stdin 读前缀窗口（至多 64 KiB）。`size` 与 `modified` 为 `null`。stdin 不可 seek：若 `MZ` 的 `e_lfanew` 超出已读窗口，不报 `pe`，回落后续规则（通常 `unknown`）。Mach-O 只看已读前缀（thin 4 字节魔数即可；fat 需 8 字节且 `nfat_arch` 在 0–32）。WASM 只看已读前缀（必须凑齐 8 字节：`\0asm` + LE version）。WebP 只看已读前缀（必须凑齐 12 字节：`RIFF` + 尺寸 + `WEBP`；宽高仅当前缀内有完整可解析的 VP8 / VP8L / VP8X）。`--entries` 仅当 EOCD 落在已读前缀内才列出（空归档或整包小于 64 KiB）；否则 `entries` 为空数组，kind 仍为 `zip`，退出码 0。`--chunks` 仅列出前缀内完整 chunk；超出前缀的后续 chunk 不列入，kind 仍为 `png`，退出码 0。`--pe` 仅解析前缀内完整节表与导入描述符；否则已读到的列入、缺则空数组，kind 仍为 `pe`，退出码 0。stdin 内容不是 PE 且传了 `--pe` → 退出码 **3**。
 - 路径是目录（含目录符号链接 / junction）→ 该条目 `error.code="is_directory"`，退出码 **3**。
-- 文件符号链接：跟随目标，识别目标内容；目标不存在 → 该条目 **4**。
+- 直接路径必须是普通文件。FIFO、socket、字符设备、块设备以及其它 `is_regular_file` 为假的节点 → `error.code="invalid_input"`，退出码 **3**，不打开。判定只用 `status` / `is_regular_file`，不读节点内容。`file_size` 失败不得继续打开。
+- 文件符号链接：目标是普通文件时跟随并识别目标内容。目标不存在 → 该条目 **4**。目标是目录 → `is_directory` / **3**。目标不是普通文件 → `invalid_input` / **3**，不打开。跟随目标同样用 `status` / `is_regular_file` 确认。
+- 显式 `-` 不走路径类型检查。stdin 可以是管道，仍只读前缀窗口。
 - 多路径：**不 fail-fast**，逐个处理，最终退出码取各条目中的**最大**值。
 
 ### 2.3 识别顺序与 kind
@@ -311,7 +316,7 @@ PE 成功路径（节表非空、导入 DLL 名）用构建出的 `headx` 可执
 | 0 | 成功 | 全部路径识别完成（含 `unknown`：已成功读头，只是未匹配已知格式；含 zip `--entries` 列出 0 个名字；含 png `--chunks` 列出 0 个 chunk；含 pe `--pe` 列出 0 个节/DLL；含 `kind=macho`；含 `kind=wasm`；含 `kind=webp`，宽高可为 `null`） |
 | 1 | 一般性失败 / 结果为否 | 多文件中有失败条目（与成功条目并存时取最大值）；读中途 I/O 错误 |
 | 2 | 用法错误 | 未知 flag、零个路径 |
-| 3 | 输入无效 | 路径是目录（`is_directory`）；路径参数为空字符串；**对非 PE 传 `--pe`（`invalid_input`，含 macho / wasm / webp）** |
+| 3 | 输入无效 | 路径是目录（`is_directory`）；路径或符号链接目标不是普通文件（`invalid_input`，含 FIFO / socket / 字符设备 / 块设备，不打开）；路径参数为空字符串；**对非 PE 传 `--pe`（`invalid_input`，含 macho / wasm / webp）** |
 | 4 | 资源不存在 | 顶层文件不存在（单文件即为整次命令 4；多文件时该条目 4，最终取最大） |
 | 5 | 权限不足 | 顶层文件无权限读取 |
 | 10-63 | 工具自定义 | 暂无占用（v0.7 不占用自定义段） |
@@ -338,7 +343,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "headx",
   "ok": true,
   "result": {
@@ -456,7 +461,7 @@ kind=webp 时，`webp` 为：
 ```json
 {
   "tool": "headx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "headx",
   "ok": false,
   "result": {
@@ -542,7 +547,7 @@ kind=webp 时，`webp` 为：
 | code | 退出码 | 场景 |
 |------|--------|------|
 | `usage_error` | 2 | 非法 flag / 零路径 |
-| `invalid_input` | 3 | 空路径；对非 PE 传 `--pe` |
+| `invalid_input` | 3 | 空路径；对非 PE 传 `--pe`；路径或符号链接目标不是普通文件（不打开） |
 | `is_directory` | 3 | 接到目录 |
 | `not_found` | 4 | 顶层路径不存在 |
 | `permission_denied` | 5 | 顶层无权限 |
@@ -556,7 +561,7 @@ kind=webp 时，`webp` 为：
 - 长路径 `>260`：必要时加 `\\?\` 前缀。
 - 始终按**二进制**读前缀，不做换行转换或 BOM 剥离（BOM 只用于判定 `text`/`json`）。
 - `modified` 一律 UTC。测试不断言具体时间戳，只断言字段存在与 `Z` 后缀（文件）或 JSON `null`（stdin）。
-- Linux/macOS：v0.7 在 win-x64 实跑；其它平台交叉编译成功 ≠ 运行验证通过。
+- Linux/macOS：v0.7.1 及更早在 win-x64 实跑；其它平台交叉编译成功 ≠ 运行验证通过。v0.7.2 的 FIFO、FIFO 符号链接与 Unix socket 用例必须在 POSIX 实跑后才能合入；Windows 不构造这些节点。
 - 退出码 5：Windows 无法稳定构造无权限文件时测试 SKIP 并注明；不因此改退出码表。
 
 ## 6. 非目标
@@ -680,7 +685,8 @@ xutils-cpp/
 
 - 夹具 `src/main.cpp` 为 LF 文本，三平台 `kind=text`。
 - 路径分隔符（Windows）。
-- stdin 与文件路径。
+- stdin 与文件路径。显式 `-` 仍从管道读前缀。
+- POSIX：临时 FIFO、指向 FIFO 的符号链接、Unix socket（或同等可安全构造的特殊节点）在打开前拒绝，退出码 **3** / `invalid_input`。普通文件与指向普通文件的符号链接仍识别。单路径人类轨错误在 stderr、`--json` 为 `invalid_input`；多路径成功与失败并存时退出码取最大值且 `error.code="partial_failure"`。测试有超时，只回收自己创建的进程。Windows 不跑这组节点。
 - ZIP 中央目录文件名使用 `/`（ZIP 约定），不断言本机路径分隔符。
 - PE 节名与 DLL 名按文件内字节，不断言本机路径分隔符。
 - Mach-O 魔数与头字段按文件内字节序，不断言宿主 endian。
@@ -692,13 +698,13 @@ xutils-cpp/
 - 0：成功识别 text / unknown / zip `--entries` / png `--chunks` / pe `--pe` / macho / wasm / webp。
 - 1：多文件中一个不存在（最大码 4，若两文件一成功一 I/O 则为 1；构造「一成功 + 一 io」较难，以「一成功 + 一 missing」断言最终 4 为准；另测全部成功中的 unknown 仍为 0）。
 - 2：无路径；未知 flag。
-- 3：目录；对非 PE 传 `--pe`。
+- 3：目录；对非 PE 传 `--pe`；POSIX 上 FIFO、指向 FIFO 的符号链接、Unix socket（不打开）。
 - 4：不存在。
 - 5：无权限（Unix 去读权限；Windows 若无法构造则 skip 并注明）。
 
 ### 8.5 smoke
 
-纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。保留临时 zip 的 `--entries`、临时 png 的 `--chunks`、`--pe`、合成 Mach-O / WASM / WebP 用例。`-V` 期望 `0.7.1`。不改 `samples/generate.ps1`。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。
+纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。保留临时 zip 的 `--entries`、临时 png 的 `--chunks`、`--pe`、合成 Mach-O / WASM / WebP 用例。`-V` 期望 `0.7.2`。不改 `samples/generate.ps1`。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。本版不改 workflow。
 
 ## 9. 发布
 
@@ -706,7 +712,7 @@ xutils-cpp/
 
 - 发布形态：`headx.exe` / `headx`。
 - 目标：`win-x64` 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `headx 0.7.1`。独立**附注**标签 `headx-v0.7.1`。不覆盖已有标签 `headx-v0.1.1` / `headx-v0.2.0` / `headx-v0.3.0` / `headx-v0.4.0` / `headx-v0.5.0` / `headx-v0.6.0` / `headx-v0.7.0`。
+- `-V/--version` 输出 `headx 0.7.2`。独立**附注**标签 `headx-v0.7.2`。不覆盖已有标签 `headx-v0.1.1` / `headx-v0.2.0` / `headx-v0.3.0` / `headx-v0.4.0` / `headx-v0.5.0` / `headx-v0.6.0` / `headx-v0.7.0` / `headx-v0.7.1`。
 - 语言标准：C++20。MSVC 19.4x（VS 2022）/ GCC 13+ / Clang 17+。
 
 | 目标 | 产物命名 |
@@ -726,8 +732,8 @@ xutils-cpp/
 | `xutils-cpp/vcpkg.json` | **不追加依赖**；本机 toolchain 用 scoop vcpkg |
 | `xutils-cpp/apps/headx` · `xutils-cpp/tests/headx` | 本版实现与测试 |
 | `.github/workflows/release-cpp.yml` | **不改**（`headx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | headx `-V` 期望改为 `0.7.1`；保留其他工具已有用例 |
-| `README.md` | headx 行升到 v0.7.1；保留其他工具已有行 |
+| `scripts/smoke.ps1` | headx `-V` 期望改为 `0.7.2`；保留其他工具已有用例 |
+| `README.md` | headx 行升到 v0.7.2；保留其他工具已有行 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、hashx/encx 源码 | 不碰 |

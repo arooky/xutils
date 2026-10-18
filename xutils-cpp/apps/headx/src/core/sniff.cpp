@@ -923,7 +923,7 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
 
 output::FileReport inspect_path_file(std::string_view utf8_path, InspectFlags flags) {
     const auto info = inspect_path(utf8_path);
-    if (info.kind == PathKind::Empty) {
+    if (info.kind == PathKind::Empty || info.kind == PathKind::NotRegular) {
         return fail_report(utf8_path, kExitInvalid, "invalid_input", info.message);
     }
     if (info.kind == PathKind::Directory) {
@@ -934,6 +934,20 @@ output::FileReport inspect_path_file(std::string_view utf8_path, InspectFlags fl
     }
     if (info.kind == PathKind::Permission) {
         return fail_report(utf8_path, kExitPermission, "permission_denied", info.message);
+    }
+
+    // 打开前再确认跟随目标仍是普通文件。FIFO 上 file_size 会失败，失败后不得继续 ifstream。
+    {
+        std::error_code type_ec;
+        const auto followed = std::filesystem::status(info.native, type_ec);
+        if (!type_ec && !std::filesystem::is_regular_file(followed)) {
+            if (std::filesystem::is_directory(followed)) {
+                return fail_report(utf8_path, kExitInvalid, "is_directory",
+                                   "是目录，headx 不递归：" + std::string(utf8_path));
+            }
+            return fail_report(utf8_path, kExitInvalid, "invalid_input",
+                               "不是普通文件：" + std::string(utf8_path));
+        }
     }
 
     std::error_code ec;

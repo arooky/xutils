@@ -104,6 +104,9 @@ PathInfo inspect_path(std::string_view utf8) {
         return info;
     }
 
+    // 即将打开的对象：直接路径用自身 status，符号链接用跟随目标。
+    // 两者都必须是普通文件。FIFO / socket / 字符设备 / 块设备打开可能阻塞。
+    std::filesystem::file_status effective = lst;
     if (std::filesystem::is_symlink(lst)) {
         const auto followed = std::filesystem::status(info.native, ec);
         if (ec || !std::filesystem::exists(followed)) {
@@ -118,6 +121,13 @@ PathInfo inspect_path(std::string_view utf8) {
             info.exit_code = kExitInvalid;
             return info;
         }
+        effective = followed;
+    }
+    if (!std::filesystem::is_regular_file(effective)) {
+        info.kind = PathKind::NotRegular;
+        info.message = "不是普通文件：" + std::string(utf8);
+        info.exit_code = kExitInvalid;
+        return info;
     }
 
     info.kind = PathKind::RegularFile;

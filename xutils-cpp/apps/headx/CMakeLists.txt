@@ -1,5 +1,5 @@
 # headx 可执行文件 + 可单测的 core/output 静态库。
-set(HEADX_VERSION_VALUE "0.7.1")
+set(HEADX_VERSION_VALUE "0.7.2")
 
 add_library(headx_core STATIC
   src/core/fsx.cpp

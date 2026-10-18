@@ -141,7 +141,13 @@ CmdResult run_headx(const std::vector<std::string>& args, std::string_view stdin
 
 #else
 
+#include <chrono>
+#include <csignal>
 #include <cstdio>
+#include <cstdlib>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -203,6 +209,119 @@ CmdResult run_headx(const std::vector<std::string>& args, std::string_view stdin
     int status = 0;
     waitpid(pid, &status, 0);
     r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+    return r;
+}
+
+// 带超时的启动。子进程若卡在打开 FIFO 上，到时 SIGKILL 并 waitpid，不留阻塞进程。
+CmdResult run_headx_bounded(const std::vector<std::string>& args, int timeout_ms, std::string_view stdin_data = {}) {
+    CmdResult r;
+    const std::string exe = HEADX_EXECUTABLE;
+    int out_pipe[2]{-1, -1};
+    int err_pipe[2]{-1, -1};
+    int in_pipe[2]{-1, -1};
+    if (pipe(out_pipe) != 0 || pipe(err_pipe) != 0 || pipe(in_pipe) != 0) {
+        r.err = "pipe failed";
+        return r;
+    }
+    const pid_t pid = fork();
+    if (pid < 0) {
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        close(in_pipe[0]);
+        close(in_pipe[1]);
+        r.err = "fork failed";
+        return r;
+    }
+    if (pid == 0) {
+        setpgid(0, 0);
+        dup2(out_pipe[1], STDOUT_FILENO);
+        dup2(err_pipe[1], STDERR_FILENO);
+        dup2(in_pipe[0], STDIN_FILENO);
+        close(out_pipe[0]);
+        close(out_pipe[1]);
+        close(err_pipe[0]);
+        close(err_pipe[1]);
+        close(in_pipe[0]);
+        close(in_pipe[1]);
+        if (chdir(HEADX_REPO_ROOT) != 0) {
+            _exit(127);
+        }
+        std::vector<char*> argv;
+        argv.push_back(const_cast<char*>(exe.c_str()));
+        std::vector<std::string> copy = args;
+        for (auto& a : copy) {
+            argv.push_back(a.data());
+        }
+        argv.push_back(nullptr);
+        execv(exe.c_str(), argv.data());
+        _exit(127);
+    }
+    setpgid(pid, pid);
+    close(out_pipe[1]);
+    close(err_pipe[1]);
+    close(in_pipe[0]);
+    if (!stdin_data.empty()) {
+        const auto wrote = write(in_pipe[1], stdin_data.data(), stdin_data.size());
+        if (wrote < 0) {
+            r.err = "stdin write failed";
+        }
+    }
+    close(in_pipe[1]);
+
+    pid_t live = pid;
+    struct Reap {
+        pid_t* proc;
+        ~Reap() {
+            if (proc == nullptr || *proc <= 0) {
+                return;
+            }
+            kill(-(*proc), SIGKILL);
+            kill(*proc, SIGKILL);
+            int status = 0;
+            waitpid(*proc, &status, 0);
+            *proc = -1;
+        }
+    } reap{&live};
+
+    int status = 0;
+    bool done = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    while (std::chrono::steady_clock::now() < deadline) {
+        if (waitpid(pid, &status, WNOHANG) == pid) {
+            done = true;
+            break;
+        }
+        usleep(20000);
+    }
+    if (!done) {
+        kill(-pid, SIGKILL);
+        kill(pid, SIGKILL);
+        waitpid(pid, &status, 0);
+        live = -1;
+        r.exit_code = -1;
+        r.err = "超时已终止子进程";
+    } else {
+        live = -1;
+        if (WIFEXITED(status)) {
+            r.exit_code = WEXITSTATUS(status);
+        } else {
+            r.exit_code = -1;
+            r.err = "子进程被信号终止";
+        }
+    }
+
+    std::array<char, 4096> buf{};
+    ssize_t n = 0;
+    while ((n = read(out_pipe[0], buf.data(), buf.size())) > 0) {
+        r.out.append(buf.data(), static_cast<size_t>(n));
+    }
+    while ((n = read(err_pipe[0], buf.data(), buf.size())) > 0) {
+        r.err.append(buf.data(), static_cast<size_t>(n));
+    }
+    close(out_pipe[0]);
+    close(err_pipe[0]);
     return r;
 }
 
@@ -347,10 +466,10 @@ std::filesystem::path write_temp_png(std::string_view name, const std::vector<un
 
 }  // namespace
 
-TEST_CASE("headx -V 输出 headx 0.7.1") {
+TEST_CASE("headx -V 输出 headx 0.7.2") {
     const auto r = run_headx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("headx 0.7.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("headx 0.7.2") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.6 示例与退出码") {
@@ -382,7 +501,7 @@ TEST_CASE("--json 无路径 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["command"] == "headx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -405,7 +524,7 @@ TEST_CASE("§2.6 示例 2：main.cpp --json kind=text") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["command"] == "headx");
     REQUIRE(j["result"]["files"].is_array());
     CHECK(j["result"]["files"][0]["kind"] == "text");
@@ -447,6 +566,77 @@ TEST_CASE("目录 → 退出码 3") {
     const auto r = run_headx({kTreeRel});
     CHECK(r.exit_code == 3);
 }
+
+#ifdef _WIN32
+TEST_CASE("Windows 目录与 NUL 等非普通路径被拒绝") {
+    const auto dir = std::filesystem::temp_directory_path() /
+                     ("headx-v072-win-" + std::to_string(GetCurrentProcessId()) + "-" +
+                      std::to_string(GetTickCount64()));
+    struct DirGuard {
+        std::filesystem::path path;
+        ~DirGuard() {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    } guard{dir};
+    std::filesystem::create_directories(dir);
+    const auto regular = dir / "regular.txt";
+    {
+        std::ofstream out(regular, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << "hello\n";
+    }
+
+    const auto file = run_headx({"--json", regular.string()});
+    REQUIRE(file.exit_code == 0);
+    const auto file_body = nlohmann::json::parse(strip_cr(file.out));
+    CHECK(file_body["ok"] == true);
+    CHECK(file_body["result"]["files"][0]["kind"] == "text");
+
+    const auto as_dir = run_headx({"--json", dir.string()});
+    REQUIRE(as_dir.exit_code == 3);
+    const auto dir_body = nlohmann::json::parse(strip_cr(as_dir.out));
+    CHECK(dir_body["ok"] == false);
+    CHECK(dir_body["error"]["code"] == "is_directory");
+    CHECK(dir_body["result"]["files"][0]["ok"] == false);
+    CHECK(dir_body["result"]["files"][0]["kind"].is_null());
+    CHECK(dir_body["result"]["files"][0]["error"]["code"] == "is_directory");
+
+    const auto dir_human = run_headx({dir.string()});
+    REQUIRE(dir_human.exit_code == 3);
+    CHECK(strip_cr(dir_human.out).empty());
+    CHECK(dir_human.err.find("是目录") != std::string::npos);
+
+    // MSVC 文件系统把 DOS 设备名报成不存在。拒绝必须发生在打开之前，不能当成普通文件嗅探。
+    const auto nul = run_headx({"--json", "NUL"});
+    REQUIRE(nul.exit_code == 4);
+    const auto nul_body = nlohmann::json::parse(strip_cr(nul.out));
+    CHECK(nul_body["ok"] == false);
+    CHECK(nul_body["error"]["code"] == "not_found");
+    CHECK(nul_body["result"]["files"][0]["ok"] == false);
+    CHECK(nul_body["result"]["files"][0]["kind"].is_null());
+    CHECK(nul_body["result"]["files"][0]["path"] == "NUL");
+
+    const auto nul_human = run_headx({"NUL"});
+    REQUIRE(nul_human.exit_code == 4);
+    CHECK(strip_cr(nul_human.out).empty());
+    CHECK(nul_human.err.find("路径不存在") != std::string::npos);
+
+    const auto nul_under = (dir / "NUL").string();
+    const auto nul_child = run_headx({"--json", nul_under});
+    REQUIRE(nul_child.exit_code == 4);
+    const auto nul_child_body = nlohmann::json::parse(strip_cr(nul_child.out));
+    CHECK(nul_child_body["error"]["code"] == "not_found");
+    CHECK(nul_child_body["result"]["files"][0]["kind"].is_null());
+
+    const auto con = run_headx({"--json", "CON"});
+    REQUIRE(con.exit_code == 4);
+    const auto con_body = nlohmann::json::parse(strip_cr(con.out));
+    CHECK(con_body["ok"] == false);
+    CHECK(con_body["result"]["files"][0]["kind"].is_null());
+    CHECK(con_body["result"]["files"][0]["error"]["code"] == "not_found");
+}
+#endif
 
 TEST_CASE("不存在 → 退出码 4") {
     const auto r = run_headx({"samples/fixtures/no-such-headx-file"});
@@ -580,7 +770,7 @@ TEST_CASE("临时 zip 默认无 entries 键；--entries 列出文件名") {
     const auto listed = run_headx({"--entries", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.7.1");
+    CHECK(jl["version"] == "0.7.2");
     CHECK(jl["result"]["files"][0]["kind"] == "zip");
     REQUIRE(jl["result"]["files"][0]["zip"]["entries"].is_array());
     CHECK(jl["result"]["files"][0]["zip"]["entries"].size() == 2);
@@ -658,7 +848,7 @@ TEST_CASE("临时 png 默认无 chunks 键；--chunks 列出 IHDR 之后") {
     const auto listed = run_headx({"--chunks", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.7.1");
+    CHECK(jl["version"] == "0.7.2");
     CHECK(jl["result"]["files"][0]["kind"] == "png");
     REQUIRE(jl["result"]["files"][0]["png"]["chunks"].is_array());
     CHECK(jl["result"]["files"][0]["png"]["chunks"].size() == 2);
@@ -707,7 +897,7 @@ TEST_CASE("§2.6 示例 5：--pe 用于非 PE → 退出码 3") {
     CHECK(js.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(js.out));
     CHECK(j["ok"] == false);
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["result"]["files"][0]["ok"] == false);
     CHECK(j["result"]["files"][0]["kind"].is_null());
     CHECK(j["result"]["files"][0]["error"]["code"] == "invalid_input");
@@ -731,7 +921,7 @@ TEST_CASE("默认嗅探 PE 无 sections/imports；--pe 列出节表") {
     const auto listed = run_headx({"--pe", "--json", exe.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.7.1");
+    CHECK(jl["version"] == "0.7.2");
     CHECK(jl["result"]["files"][0]["kind"] == "pe");
     REQUIRE(jl["result"]["files"][0]["pe"]["sections"].is_array());
     CHECK_FALSE(jl["result"]["files"][0]["pe"]["sections"].empty());
@@ -854,7 +1044,7 @@ TEST_CASE("合成 Mach-O --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["result"]["files"][0]["kind"] == "macho");
     CHECK(j["result"]["files"][0]["macho"]["fat"] == false);
     CHECK(j["result"]["files"][0]["macho"]["bits"] == "64");
@@ -921,7 +1111,7 @@ TEST_CASE("合成 WASM 8 字节 --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["result"]["files"][0]["kind"] == "wasm");
     CHECK(j["result"]["files"][0]["wasm"]["version"] == 1);
     CHECK(j["result"]["files"][0]["macho"].is_null());
@@ -998,7 +1188,7 @@ TEST_CASE("合成 WebP --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.7.2");
     CHECK(j["result"]["files"][0]["kind"] == "webp");
     CHECK(j["result"]["files"][0]["webp"]["width"] == 10);
     CHECK(j["result"]["files"][0]["webp"]["height"] == 20);
@@ -1062,3 +1252,134 @@ TEST_CASE("退出码 5 无权限") {
     std::filesystem::remove_all(tmp_dir, ec);
 #endif
 }
+
+#ifndef _WIN32
+TEST_CASE("POSIX FIFO、FIFO 链接与 Unix socket 不打开即退出 3") {
+    char dir_tmpl[] = "/tmp/headx-spec-XXXXXX";
+    char* made = mkdtemp(dir_tmpl);
+    REQUIRE(made != nullptr);
+    const std::filesystem::path dir{made};
+    struct DirGuard {
+        std::filesystem::path path;
+        ~DirGuard() {
+            std::error_code ec;
+            std::filesystem::remove_all(path, ec);
+        }
+    } guard{dir};
+
+    const auto fifo = dir / "pipe";
+    const auto fifo_link = dir / "pipe-link";
+    const auto regular = dir / "regular.txt";
+    const auto regular_link = dir / "regular-link";
+    const auto sock_path = dir / "node.sock";
+    {
+        std::ofstream out(regular, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << "hello\n";
+    }
+    REQUIRE(mkfifo(fifo.c_str(), 0600) == 0);
+    std::error_code ec;
+    std::filesystem::create_symlink(fifo, fifo_link, ec);
+    REQUIRE_FALSE(ec);
+    std::filesystem::create_symlink(regular, regular_link, ec);
+    REQUIRE_FALSE(ec);
+
+    const int sock_fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    REQUIRE(sock_fd >= 0);
+    struct SocketGuard {
+        int fd = -1;
+        ~SocketGuard() {
+            if (fd >= 0) {
+                ::close(fd);
+            }
+        }
+    } sock_guard{sock_fd};
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    const auto sock_native = sock_path.string();
+    REQUIRE(sock_native.size() < sizeof(addr.sun_path));
+    std::snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", sock_native.c_str());
+    REQUIRE(::bind(sock_fd, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) == 0);
+
+    REQUIRE(std::filesystem::is_fifo(fifo));
+    REQUIRE(std::filesystem::is_symlink(fifo_link));
+    REQUIRE(std::filesystem::is_fifo(std::filesystem::status(fifo_link)));
+    REQUIRE_FALSE(std::filesystem::is_regular_file(fifo));
+    REQUIRE_FALSE(std::filesystem::is_regular_file(std::filesystem::status(fifo_link)));
+    REQUIRE(std::filesystem::is_socket(sock_path));
+    REQUIRE_FALSE(std::filesystem::is_regular_file(sock_path));
+    REQUIRE(std::filesystem::is_symlink(regular_link));
+    REQUIRE(std::filesystem::is_regular_file(regular_link));
+
+    const auto fifo_utf8 = fifo.string();
+    const auto link_utf8 = fifo_link.string();
+    const auto regular_utf8 = regular.string();
+    const auto regular_link_utf8 = regular_link.string();
+    const auto sock_utf8 = sock_path.string();
+    constexpr int kBoundMs = 2000;
+
+    const auto file_q = run_headx_bounded({"-q", regular_utf8}, kBoundMs);
+    REQUIRE(file_q.exit_code == 0);
+    CHECK(strip_cr(file_q.out) == "text\n");
+
+    const auto link_q = run_headx_bounded({"-q", regular_link_utf8}, kBoundMs);
+    REQUIRE(link_q.exit_code == 0);
+    CHECK(strip_cr(link_q.out) == "text\n");
+
+    const auto stdin_pipe = run_headx_bounded({"-q", "-"}, kBoundMs, "hello\n");
+    REQUIRE(stdin_pipe.exit_code == 0);
+    CHECK(strip_cr(stdin_pipe.out) == "text\n");
+
+    const auto human = run_headx_bounded({fifo_utf8}, kBoundMs);
+    REQUIRE(human.exit_code == 3);
+    CHECK(strip_cr(human.out).empty());
+    CHECK(human.err.find("不是普通文件") != std::string::npos);
+
+    const auto fifo_json = run_headx_bounded({"--json", fifo_utf8}, kBoundMs);
+    REQUIRE(fifo_json.exit_code == 3);
+    const auto fifo_body = nlohmann::json::parse(strip_cr(fifo_json.out));
+    CHECK(fifo_body["ok"] == false);
+    CHECK(fifo_body["error"]["code"] == "invalid_input");
+    CHECK(fifo_body["result"]["files"].size() == 1);
+    CHECK(fifo_body["result"]["files"][0]["ok"] == false);
+    CHECK(fifo_body["result"]["files"][0]["kind"].is_null());
+    CHECK(fifo_body["result"]["files"][0]["error"]["code"] == "invalid_input");
+
+    const auto via_link = run_headx_bounded({"--json", link_utf8}, kBoundMs);
+    REQUIRE(via_link.exit_code == 3);
+    const auto link_body = nlohmann::json::parse(strip_cr(via_link.out));
+    CHECK(link_body["ok"] == false);
+    CHECK(link_body["error"]["code"] == "invalid_input");
+    CHECK(link_body["result"]["files"][0]["error"]["code"] == "invalid_input");
+
+    const auto via_sock = run_headx_bounded({"--json", sock_utf8}, kBoundMs);
+    REQUIRE(via_sock.exit_code == 3);
+    const auto sock_body = nlohmann::json::parse(strip_cr(via_sock.out));
+    CHECK(sock_body["ok"] == false);
+    CHECK(sock_body["error"]["code"] == "invalid_input");
+    CHECK(sock_body["result"]["files"][0]["kind"].is_null());
+    CHECK(sock_body["result"]["files"][0]["error"]["code"] == "invalid_input");
+
+    const auto mixed = run_headx_bounded({"--json", regular_utf8, fifo_utf8}, kBoundMs);
+    REQUIRE(mixed.exit_code == 3);
+    const auto mixed_body = nlohmann::json::parse(strip_cr(mixed.out));
+    CHECK(mixed_body["ok"] == false);
+    CHECK(mixed_body["error"]["code"] == "partial_failure");
+    CHECK(mixed_body["result"]["files"].size() == 2);
+    CHECK(mixed_body["result"]["files"][0]["ok"] == true);
+    CHECK(mixed_body["result"]["files"][0]["kind"] == "text");
+    CHECK(mixed_body["result"]["files"][1]["ok"] == false);
+    CHECK(mixed_body["result"]["files"][1]["error"]["code"] == "invalid_input");
+
+    const auto mixed_human = run_headx_bounded({"-q", regular_utf8, link_utf8}, kBoundMs);
+    REQUIRE(mixed_human.exit_code == 3);
+    CHECK(strip_cr(mixed_human.out) == "text\n");
+    CHECK(mixed_human.err.find("不是普通文件") != std::string::npos);
+
+    const auto as_dir = run_headx_bounded({"--json", dir.string()}, kBoundMs);
+    REQUIRE(as_dir.exit_code == 3);
+    const auto dir_body = nlohmann::json::parse(strip_cr(as_dir.out));
+    CHECK(dir_body["error"]["code"] == "is_directory");
+    CHECK(dir_body["result"]["files"][0]["error"]["code"] == "is_directory");
+}
+#endif
