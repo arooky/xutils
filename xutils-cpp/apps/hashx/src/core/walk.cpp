@@ -89,7 +89,9 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow) {
     }
     dirs.push_back(std::move(root_job));
 
-    const auto skip_denied = std::filesystem::directory_options::skip_permission_denied;
+    // 不用 skip_permission_denied。libstdc++ 在 opendir 得到 EACCES 且带上该选项时会清掉
+    // error_code，根目录和深层目录都会变成空迭代并成功返回。顶层必须是
+    // permission_denied/5；深层记入 errors，退出码 1。
     const auto enqueue_dir = [&](const std::filesystem::path& child, const std::unordered_set<std::string>& ancestors,
                                  const std::string& rel) {
         auto next_anc = ancestors;
@@ -112,7 +114,7 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow) {
         dirs.pop_back();
         const auto& dir = job.dir;
         std::error_code it_ec;
-        auto it = std::filesystem::directory_iterator(dir, skip_denied, it_ec);
+        auto it = std::filesystem::directory_iterator(dir, it_ec);
         if (it_ec) {
             const auto rel = dir == root_path ? std::string{} : generic_relative_utf8(dir, root_path);
             const bool perm =

@@ -1,5 +1,5 @@
 # hashx 可执行文件 + 可单测的 core/output 静态库。
-set(HASHX_VERSION_VALUE "0.7.2")
+set(HASHX_VERSION_VALUE "0.7.3")
 
 find_package(blake3 CONFIG REQUIRED)
 

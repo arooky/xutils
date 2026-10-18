@@ -65,6 +65,15 @@ DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, 
     std::map<std::uint64_t, std::vector<std::string>> by_size;
     for (const auto& rel : listed.paths) {
         const auto native = root_path / utf8_to_path(rel);
+        // 先判定类型再按 size 分桶。FIFO 等非普通文件的 file_size 会失败，
+        // 若先分桶就会记成 io_error；--quick 在 size 唯一时还会直接跳过，漏掉拒绝。
+        // inspect_path 只用 status，不打开。
+        const auto info = inspect_path(path_to_utf8(native));
+        if (info.kind == PathKind::NotRegular) {
+            out.errors.push_back(ManifestSkip{rel, "invalid_input", info.message});
+            out.exit_code = std::max(out.exit_code, kExitNo);
+            continue;
+        }
         const auto sz = regular_file_size(native);
         if (!sz) {
             out.errors.push_back(ManifestSkip{rel, "io_error", "无法读取大小：" + rel});

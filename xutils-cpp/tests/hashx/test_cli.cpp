@@ -23,6 +23,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <aclapi.h>
 #include <stdlib.h>
 #endif
 
@@ -406,7 +407,7 @@ std::string path_to_utf8(const std::filesystem::path& path) {
 nlohmann::json manifest_envelope(const std::string& root, nlohmann::json files) {
     return nlohmann::json{
         {"tool", "hashx"},
-        {"version", "0.7.2"},
+        {"version", "0.7.3"},
         {"command", "manifest"},
         {"ok", true},
         {"result",
@@ -434,14 +435,106 @@ constexpr const char* kEmptySha256 =
 constexpr const char* kAbcSha256 =
     "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
+#ifdef _WIN32
+// 只拒绝当前用户列出/读取该临时目录。不改父目录 ACL，析构时还原原 DACL。
+struct WinListingLock {
+    std::wstring path;
+    PSECURITY_DESCRIPTOR original = nullptr;
+    bool armed = false;
+    bool blocked = false;
+
+    explicit WinListingLock(const std::filesystem::path& dir) {
+        path = dir.wstring();
+        HANDLE token = nullptr;
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+            return;
+        }
+        DWORD bytes = 0;
+        GetTokenInformation(token, TokenUser, nullptr, 0, &bytes);
+        std::vector<unsigned char> token_buf(bytes);
+        if (bytes == 0 || !GetTokenInformation(token, TokenUser, token_buf.data(), bytes, &bytes)) {
+            CloseHandle(token);
+            return;
+        }
+        CloseHandle(token);
+        const auto* token_user = reinterpret_cast<const TOKEN_USER*>(token_buf.data());
+
+        PACL old_dacl = nullptr;
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (GetNamedSecurityInfoW(path.c_str(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr,
+                                  &old_dacl, nullptr, &sd) != ERROR_SUCCESS) {
+            return;
+        }
+        original = sd;
+
+        EXPLICIT_ACCESS_W deny{};
+        // 只拒绝列出。保留读取属性，让 diff 走到「根目录无法遍历」而不是「看不见路径」。
+        deny.grfAccessPermissions = FILE_LIST_DIRECTORY;
+        deny.grfAccessMode = DENY_ACCESS;
+        deny.grfInheritance = NO_INHERITANCE;
+        deny.Trustee.TrusteeForm = TRUSTEE_IS_SID;
+        deny.Trustee.TrusteeType = TRUSTEE_IS_USER;
+        deny.Trustee.ptstrName = static_cast<LPWSTR>(token_user->User.Sid);
+
+        PACL new_dacl = nullptr;
+        if (SetEntriesInAclW(1, &deny, old_dacl, &new_dacl) != ERROR_SUCCESS) {
+            LocalFree(original);
+            original = nullptr;
+            return;
+        }
+        std::wstring mutable_path = path;
+        const DWORD set = SetNamedSecurityInfoW(mutable_path.data(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION,
+                                                 nullptr, nullptr, new_dacl, nullptr);
+        LocalFree(new_dacl);
+        if (set != ERROR_SUCCESS) {
+            LocalFree(original);
+            original = nullptr;
+            return;
+        }
+        armed = true;
+
+        std::error_code ec;
+        std::filesystem::directory_iterator probe(dir, ec);
+        blocked = static_cast<bool>(ec) &&
+                  (ec == std::errc::permission_denied || ec == std::errc::operation_not_permitted);
+    }
+
+    ~WinListingLock() {
+        if (!armed || original == nullptr) {
+            return;
+        }
+        BOOL present = FALSE;
+        BOOL defaulted = FALSE;
+        PACL dacl = nullptr;
+        if (GetSecurityDescriptorDacl(original, &present, &dacl, &defaulted)) {
+            SECURITY_DESCRIPTOR_CONTROL control = 0;
+            DWORD revision = 0;
+            GetSecurityDescriptorControl(original, &control, &revision);
+            SECURITY_INFORMATION info = DACL_SECURITY_INFORMATION;
+            info |= ((control & SE_DACL_PROTECTED) != 0) ? PROTECTED_DACL_SECURITY_INFORMATION
+                                                         : UNPROTECTED_DACL_SECURITY_INFORMATION;
+            std::wstring mutable_path = path;
+            SetNamedSecurityInfoW(mutable_path.data(), SE_FILE_OBJECT, info, nullptr, nullptr,
+                                  present ? dacl : nullptr, nullptr);
+        }
+        LocalFree(original);
+        original = nullptr;
+        armed = false;
+    }
+
+    WinListingLock(const WinListingLock&) = delete;
+    WinListingLock& operator=(const WinListingLock&) = delete;
+};
+#endif
+
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.7.2") {
+TEST_CASE("hashx -V 输出 hashx 0.7.3") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.7.2") != std::string::npos);
+    CHECK(out.find("hashx 0.7.3") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -485,7 +578,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.7.2");
+    CHECK(j["version"] == "0.7.3");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -1104,7 +1197,7 @@ TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "duplicates");
-    CHECK(j["version"] == "0.7.2");
+    CHECK(j["version"] == "0.7.3");
     CHECK(j["result"]["groups"].is_array());
     CHECK(j["result"]["groups"].empty());
     CHECK(j["result"]["group_count"].get<int>() == 0);
@@ -1188,7 +1281,7 @@ TEST_CASE("§2.9 示例 11：diff 夹具 tree 对自身无差异") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "diff");
-    CHECK(j["version"] == "0.7.2");
+    CHECK(j["version"] == "0.7.3");
     CHECK(j["result"]["added"].is_array());
     CHECK(j["result"]["added"].empty());
     CHECK(j["result"]["removed"].empty());
@@ -1275,7 +1368,7 @@ TEST_CASE("§2.9 示例 13：hash --algorithm blake3 夹具 main.cpp") {
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.2");
+    CHECK(j["version"] == "0.7.3");
     CHECK(j["result"]["algorithm"] == "blake3");
     CHECK(j["result"]["files"][0]["hash"] == kMainBlake3);
 
@@ -1490,5 +1583,314 @@ TEST_CASE("POSIX FIFO 与指向 FIFO 的符号链接不打开即退出 3") {
     CHECK(fast_json["ok"] == false);
     CHECK(fast_json["error"]["code"] == "invalid_input");
     CHECK(fast_json["result"].is_null());
+}
+
+struct UnixTemp {
+    std::filesystem::path root;
+    std::vector<std::filesystem::path> locked;
+
+    explicit UnixTemp(const char* prefix) {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        root = std::filesystem::temp_directory_path() /
+               (std::string(prefix) + "-" + std::to_string(static_cast<long long>(::getpid())) + "-" +
+                std::to_string(static_cast<long long>(stamp)));
+        std::filesystem::create_directories(root);
+    }
+
+    void lock_listing(const std::filesystem::path& path) {
+        REQUIRE(::chmod(path.c_str(), 0) == 0);
+        locked.push_back(path);
+    }
+
+    ~UnixTemp() {
+        for (auto it = locked.rbegin(); it != locked.rend(); ++it) {
+            ::chmod(it->c_str(), 0700);
+        }
+        std::error_code ec;
+        std::filesystem::remove_all(root, ec);
+    }
+};
+
+void write_utf8_file(const std::filesystem::path& path, std::string_view body) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    REQUIRE(out.good());
+    out << body;
+}
+
+bool listing_denied(const std::filesystem::path& path) {
+    std::error_code ec;
+    std::filesystem::directory_iterator probe(path, ec);
+    return static_cast<bool>(ec);
+}
+
+void expect_top_invalid_input(const std::vector<std::string>& args) {
+    constexpr int kBoundMs = 2000;
+    const auto r = run_hashx_bounded(args, kBoundMs);
+    REQUIRE(r.exit_code == 3);
+    REQUIRE(r.err.find("超时已终止子进程") == std::string::npos);
+    REQUIRE_FALSE(r.out.empty());
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_input");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("目录内 FIFO 链接在 duplicates 与 --quick 中拒绝且不打开") {
+    constexpr int kBoundMs = 2000;
+    UnixTemp tree("hashx-v073-dup-fifo");
+    write_utf8_file(tree.root / "same-a.txt", "abc");
+    write_utf8_file(tree.root / "same-b.txt", "abc");
+    write_utf8_file(tree.root / "unique.bin", "x");
+    const auto fifo = tree.root / "pipe";
+    const auto link = tree.root / "pipe-link";
+    REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
+    std::error_code ec;
+    std::filesystem::create_symlink(fifo, link, ec);
+    REQUIRE_FALSE(ec);
+
+    const auto root_utf8 = path_to_utf8(tree.root);
+    const auto check_json = [&](bool quick) {
+        std::vector<std::string> args{"duplicates"};
+        if (quick) {
+            args.push_back("--quick");
+        }
+        args.push_back("--json");
+        args.push_back(root_utf8);
+        const auto r = run_hashx_bounded(args, kBoundMs);
+        REQUIRE(r.exit_code == 1);
+        REQUIRE(r.err.find("超时已终止子进程") == std::string::npos);
+        const auto j = nlohmann::json::parse(r.out);
+        CHECK(j["ok"] == false);
+        CHECK(j["command"] == "duplicates");
+        CHECK(j["error"]["code"] == "partial_failure");
+        CHECK(j["result"]["quick"] == quick);
+        REQUIRE(j["result"]["groups"].size() == 1);
+        CHECK(j["result"]["groups"][0]["hash"] == kAbcSha256);
+        CHECK(j["result"]["groups"][0]["paths"][0] == "same-a.txt");
+        CHECK(j["result"]["groups"][0]["paths"][1] == "same-b.txt");
+        bool saw_link = false;
+        for (const auto& e : j["result"]["errors"]) {
+            const auto path = e["path"].get<std::string>();
+            const auto code = e["code"].get<std::string>();
+            CHECK(path != "pipe");
+            CHECK(code != "io_error");
+            if (path == "pipe-link") {
+                saw_link = true;
+                CHECK(code == "invalid_input");
+                CHECK(e["message"].get<std::string>().find("不是普通文件") != std::string::npos);
+            }
+        }
+        CHECK(saw_link);
+    };
+    check_json(false);
+    check_json(true);
+
+    const auto human = run_hashx_bounded({"duplicates", root_utf8}, kBoundMs);
+    REQUIRE(human.exit_code == 1);
+    CHECK(strip_cr(human.out).find(std::string(kAbcSha256) + "\n") != std::string::npos);
+    CHECK(strip_cr(human.out).find("pipe-link") == std::string::npos);
+    CHECK(human.err.find("不是普通文件") != std::string::npos);
+    const auto quick_human = run_hashx_bounded({"duplicates", "--quick", root_utf8}, kBoundMs);
+    REQUIRE(quick_human.exit_code == 1);
+    CHECK(quick_human.err.find("不是普通文件") != std::string::npos);
+    CHECK(quick_human.err.find("超时已终止子进程") == std::string::npos);
+
+    const auto fifo_root = run_hashx_bounded({"duplicates", "--json", path_to_utf8(fifo)}, kBoundMs);
+    REQUIRE(fifo_root.exit_code == 0);
+    const auto fifo_json = nlohmann::json::parse(fifo_root.out);
+    CHECK(fifo_json["ok"] == true);
+    CHECK(fifo_json["result"]["groups"].empty());
+    CHECK(fifo_json["result"]["errors"].empty());
+    const auto link_root = run_hashx_bounded({"duplicates", "--quick", "--json", path_to_utf8(link)}, kBoundMs);
+    REQUIRE(link_root.exit_code == 0);
+    const auto link_json = nlohmann::json::parse(link_root.out);
+    CHECK(link_json["ok"] == true);
+    CHECK(link_json["result"]["quick"] == true);
+    CHECK(link_json["result"]["groups"].empty());
+    CHECK(link_json["result"]["errors"].empty());
+}
+
+TEST_CASE("manifest/diff 根与 verify 清单路径拒绝 FIFO 及其链接") {
+    UnixTemp tree("hashx-v073-fifo-root");
+    write_utf8_file(tree.root / "regular.txt", "abc");
+    const auto fifo = tree.root / "pipe";
+    const auto link = tree.root / "pipe-link";
+    REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
+    std::error_code ec;
+    std::filesystem::create_symlink(fifo, link, ec);
+    REQUIRE_FALSE(ec);
+    const auto fifo_utf8 = path_to_utf8(fifo);
+    const auto link_utf8 = path_to_utf8(link);
+    const auto dir_utf8 = path_to_utf8(tree.root);
+
+    expect_top_invalid_input({"manifest", "--json", fifo_utf8});
+    expect_top_invalid_input({"manifest", "--json", link_utf8});
+    expect_top_invalid_input({"diff", "--json", fifo_utf8, dir_utf8});
+    expect_top_invalid_input({"diff", "--json", dir_utf8, link_utf8});
+    expect_top_invalid_input({"verify", "--json", fifo_utf8});
+    expect_top_invalid_input({"verify", "--json", link_utf8});
+}
+
+TEST_CASE("无权限根目录退出 5") {
+    if (::geteuid() == 0) {
+        WARN("特权用户无法用 mode 000 构造无权限目录，SKIP");
+        return;
+    }
+    constexpr int kBoundMs = 2000;
+    UnixTemp tree("hashx-v073-perm-root");
+    write_utf8_file(tree.root / "visible.txt", "abc");
+    tree.lock_listing(tree.root);
+    if (!listing_denied(tree.root)) {
+        WARN("无法构造无权限根目录，SKIP");
+        return;
+    }
+    const auto root_utf8 = path_to_utf8(tree.root);
+    const auto man = run_hashx_bounded({"manifest", "--json", root_utf8}, kBoundMs);
+    REQUIRE(man.exit_code == 5);
+    const auto mj = nlohmann::json::parse(man.out);
+    CHECK(mj["ok"] == false);
+    CHECK(mj["error"]["code"] == "permission_denied");
+    CHECK(mj["result"].is_null());
+    const auto dup = run_hashx_bounded({"duplicates", "--json", root_utf8}, kBoundMs);
+    REQUIRE(dup.exit_code == 5);
+    const auto dj = nlohmann::json::parse(dup.out);
+    CHECK(dj["ok"] == false);
+    CHECK(dj["error"]["code"] == "permission_denied");
+    CHECK(dj["result"].is_null());
+}
+
+TEST_CASE("无权限深层子目录记 errors 并退出 1") {
+    if (::geteuid() == 0) {
+        WARN("特权用户无法用 mode 000 构造无权限目录，SKIP");
+        return;
+    }
+    constexpr int kBoundMs = 2000;
+    UnixTemp tree("hashx-v073-perm-deep");
+    write_utf8_file(tree.root / "same-a.txt", "abc");
+    write_utf8_file(tree.root / "same-b.txt", "abc");
+    const auto secret = tree.root / "secret";
+    write_utf8_file(secret / "hidden.txt", "hidden");
+    tree.lock_listing(secret);
+    std::error_code parent_ec;
+    std::filesystem::directory_iterator parent_probe(tree.root, parent_ec);
+    REQUIRE_FALSE(parent_ec);
+    if (!listing_denied(secret)) {
+        WARN("无法构造无权限深层目录，SKIP");
+        return;
+    }
+
+    const auto root_utf8 = path_to_utf8(tree.root);
+    const auto assert_manifest = [&](const std::vector<std::string>& args) {
+        const auto r = run_hashx_bounded(args, kBoundMs);
+        REQUIRE(r.exit_code == 1);
+        const auto j = nlohmann::json::parse(r.out);
+        CHECK(j["ok"] == false);
+        CHECK(j["error"]["code"] == "partial_failure");
+        bool saw_a = false;
+        bool saw_hidden = false;
+        for (const auto& f : j["result"]["files"]) {
+            const auto path = f["path"].get<std::string>();
+            if (path == "same-a.txt") {
+                saw_a = true;
+            }
+            if (path.find("hidden.txt") != std::string::npos) {
+                saw_hidden = true;
+            }
+        }
+        CHECK(saw_a);
+        CHECK_FALSE(saw_hidden);
+        bool saw_secret = false;
+        for (const auto& e : j["result"]["errors"]) {
+            if (e["path"] == "secret" && e["code"] == "permission_denied") {
+                saw_secret = true;
+            }
+        }
+        CHECK(saw_secret);
+    };
+    assert_manifest({"manifest", "--json", root_utf8});
+    assert_manifest({"manifest", "--follow", "--json", root_utf8});
+
+    const auto dup = run_hashx_bounded({"duplicates", "--json", root_utf8}, kBoundMs);
+    REQUIRE(dup.exit_code == 1);
+    const auto dj = nlohmann::json::parse(dup.out);
+    CHECK(dj["error"]["code"] == "partial_failure");
+    REQUIRE(dj["result"]["groups"].size() == 1);
+    CHECK(dj["result"]["groups"][0]["hash"] == kAbcSha256);
+    bool saw_secret = false;
+    for (const auto& e : dj["result"]["errors"]) {
+        if (e["path"] == "secret" && e["code"] == "permission_denied") {
+            saw_secret = true;
+        }
+    }
+    CHECK(saw_secret);
+    const auto quick = run_hashx_bounded({"duplicates", "--quick", "--json", root_utf8}, kBoundMs);
+    REQUIRE(quick.exit_code == 1);
+    const auto qj = nlohmann::json::parse(quick.out);
+    CHECK(qj["result"]["groups"] == dj["result"]["groups"]);
+    bool quick_secret = false;
+    for (const auto& e : qj["result"]["errors"]) {
+        if (e["path"] == "secret" && e["code"] == "permission_denied") {
+            quick_secret = true;
+        }
+    }
+    CHECK(quick_secret);
+}
+#endif
+
+#ifdef _WIN32
+TEST_CASE("diff 根目录不可读时退出 5") {
+    TempTree left("hashx-v073-diff-perm-l");
+    TempTree right("hashx-v073-diff-perm-r");
+    left.write_file(left.root / "a.txt", "abc");
+    right.write_file(right.root / "a.txt", "abc");
+
+    const auto expect_denied = [](const std::filesystem::path& denied, const std::filesystem::path& other,
+                                  bool denied_on_left) {
+        const auto denied_u = path_to_utf8(denied);
+        const auto other_u = path_to_utf8(other);
+        std::vector<std::string> json_args{"diff", "--json"};
+        std::vector<std::string> human_args{"diff"};
+        if (denied_on_left) {
+            json_args.push_back(denied_u);
+            json_args.push_back(other_u);
+            human_args.push_back(denied_u);
+            human_args.push_back(other_u);
+        } else {
+            json_args.push_back(other_u);
+            json_args.push_back(denied_u);
+            human_args.push_back(other_u);
+            human_args.push_back(denied_u);
+        }
+        const auto json = run_hashx(json_args);
+        REQUIRE(json.exit_code == 5);
+        const auto j = nlohmann::json::parse(json.out);
+        CHECK(j["ok"] == false);
+        CHECK(j["command"] == "diff");
+        CHECK(j["error"]["code"] == "permission_denied");
+        CHECK(j["result"].is_null());
+
+        const auto human = run_hashx(human_args);
+        CHECK(human.exit_code == 5);
+        CHECK(strip_cr(human.out).empty());
+        CHECK(human.err.find("hashx:") != std::string::npos);
+    };
+
+    {
+        WinListingLock lock(left.root);
+        if (!lock.armed || !lock.blocked) {
+            WARN("无法构造不可读的 diff 根目录，SKIP");
+            return;
+        }
+        expect_denied(left.root, right.root, true);
+    }
+    {
+        WinListingLock lock(right.root);
+        if (!lock.armed || !lock.blocked) {
+            WARN("无法构造不可读的 diff 根目录，SKIP");
+            return;
+        }
+        expect_denied(right.root, left.root, false);
+    }
 }
 #endif
