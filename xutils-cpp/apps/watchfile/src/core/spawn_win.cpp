@@ -13,17 +13,35 @@
 namespace watchfile::core {
 namespace {
 
+// CommandLineToArgvW：反斜杠只在紧挨引号时特殊。
+// 引号前 n 个反斜杠写成 2n+1；我们补上的结束引号前 n 个写成 2n。
+// 空参数、空格、制表符、引号才加引号。没有这些字符时反斜杠原样传递。
 std::wstring quote_arg(std::wstring_view arg) {
-    if (arg.find_first_of(L" \t\"") == std::wstring_view::npos && !arg.empty()) {
+    if (!arg.empty() && arg.find_first_of(L" \t\"") == std::wstring_view::npos) {
         return std::wstring(arg);
     }
-    std::wstring q = L"\"";
+    std::wstring q;
+    q.push_back(L'"');
+    std::size_t backslashes = 0;
     for (wchar_t c : arg) {
-        if (c == L'"') {
-            q += L"\\\"";
-        } else {
-            q.push_back(c);
+        if (c == L'\\') {
+            ++backslashes;
+            continue;
         }
+        if (c == L'"') {
+            q.append(backslashes * 2 + 1, L'\\');
+            q.push_back(L'"');
+            backslashes = 0;
+            continue;
+        }
+        if (backslashes > 0) {
+            q.append(backslashes, L'\\');
+            backslashes = 0;
+        }
+        q.push_back(c);
+    }
+    if (backslashes > 0) {
+        q.append(backslashes * 2, L'\\');
     }
     q.push_back(L'"');
     return q;
