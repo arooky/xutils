@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -14,16 +15,21 @@ public partial class CliTests
     [Fact]
     public void ChildProcess_PassesArgvAndNonInteractiveEnv()
     {
-        string stubDir = EnsureGitStub();
+        PreparedGitStub stub = EnsureGitStub();
         string dump = Path.Combine(Path.GetTempPath(), "gitrecent-stub-dump-" + Guid.NewGuid().ToString("N"));
         string repo = Directory.CreateTempSubdirectory("gitrecent-stub-repo-").FullName;
         string? oldPath = Environment.GetEnvironmentVariable("PATH");
+        string? oldRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT");
         string? oldDump = Environment.GetEnvironmentVariable("GITRECENT_STUB_DUMP");
         string? oldMode = Environment.GetEnvironmentVariable("GITRECENT_STUB");
         string? oldSentinel = Environment.GetEnvironmentVariable("GITRECENT_SENTINEL");
         try
         {
-            Environment.SetEnvironmentVariable("PATH", stubDir + Path.PathSeparator + oldPath);
+            Environment.SetEnvironmentVariable("PATH", stub.Directory + Path.PathSeparator + oldPath);
+            if (stub.DotnetRoot is not null)
+            {
+                Environment.SetEnvironmentVariable("DOTNET_ROOT", stub.DotnetRoot);
+            }
             Environment.SetEnvironmentVariable("GITRECENT_STUB_DUMP", dump);
             Environment.SetEnvironmentVariable("GITRECENT_STUB", "protocol");
             Environment.SetEnvironmentVariable("GITRECENT_SENTINEL", Sentinel);
@@ -62,6 +68,7 @@ public partial class CliTests
         finally
         {
             Environment.SetEnvironmentVariable("PATH", oldPath);
+            Environment.SetEnvironmentVariable("DOTNET_ROOT", oldRoot);
             Environment.SetEnvironmentVariable("GITRECENT_STUB_DUMP", oldDump);
             Environment.SetEnvironmentVariable("GITRECENT_STUB", oldMode);
             Environment.SetEnvironmentVariable("GITRECENT_SENTINEL", oldSentinel);
@@ -78,16 +85,21 @@ public partial class CliTests
     [Fact]
     public void ChildProcess_TimeoutIs124()
     {
-        string stubDir = EnsureGitStub();
+        PreparedGitStub stub = EnsureGitStub();
         string repo = Directory.CreateTempSubdirectory("gitrecent-stub-timeout-").FullName;
         string? oldPath = Environment.GetEnvironmentVariable("PATH");
+        string? oldRoot = Environment.GetEnvironmentVariable("DOTNET_ROOT");
         string? oldMode = Environment.GetEnvironmentVariable("GITRECENT_STUB");
         string? oldSentinel = Environment.GetEnvironmentVariable("GITRECENT_SENTINEL");
         int oldTimeout = Gitrecent.GitProcess.TimeoutMs;
         try
         {
             Gitrecent.GitProcess.TimeoutMs = 400;
-            Environment.SetEnvironmentVariable("PATH", stubDir + Path.PathSeparator + oldPath);
+            Environment.SetEnvironmentVariable("PATH", stub.Directory + Path.PathSeparator + oldPath);
+            if (stub.DotnetRoot is not null)
+            {
+                Environment.SetEnvironmentVariable("DOTNET_ROOT", stub.DotnetRoot);
+            }
             Environment.SetEnvironmentVariable("GITRECENT_STUB", "sleep");
             Environment.SetEnvironmentVariable("GITRECENT_SENTINEL", Sentinel);
 
@@ -111,6 +123,7 @@ public partial class CliTests
         {
             Gitrecent.GitProcess.TimeoutMs = oldTimeout;
             Environment.SetEnvironmentVariable("PATH", oldPath);
+            Environment.SetEnvironmentVariable("DOTNET_ROOT", oldRoot);
             Environment.SetEnvironmentVariable("GITRECENT_STUB", oldMode);
             Environment.SetEnvironmentVariable("GITRECENT_SENTINEL", oldSentinel);
             try { Directory.Delete(repo, recursive: true); }
@@ -127,52 +140,140 @@ public partial class CliTests
         return parts;
     }
 
-    private static string EnsureGitStub()
+    private readonly record struct PreparedGitStub(string Directory, string? DotnetRoot);
+
+    private static string GitStubFileName => OperatingSystem.IsWindows() ? "git.exe" : "git";
+
+    private static PreparedGitStub EnsureGitStub()
     {
         string root = Path.Combine(Path.GetTempPath(), "gitrecent-git-stub");
-        string exe = Path.Combine(root, "out", "git.exe");
+        string exe = Path.Combine(root, "out", GitStubFileName);
         string stampPath = Path.Combine(root, "stamp.txt");
-        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(StubSource)));
-        if (File.Exists(exe) && File.Exists(stampPath) && File.ReadAllText(stampPath) == hash)
+        string hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(StubSource + GitStubFileName)));
+        if (!(File.Exists(exe) && File.Exists(stampPath) && File.ReadAllText(stampPath) == hash))
         {
-            return Path.GetDirectoryName(exe)!;
+            Directory.CreateDirectory(root);
+            File.WriteAllText(Path.Combine(root, "gitstub.csproj"), StubProject);
+            File.WriteAllText(Path.Combine(root, "Program.cs"), StubSource);
+            var psi = new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                WorkingDirectory = root,
+            };
+            psi.ArgumentList.Add("publish");
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("Release");
+            psi.ArgumentList.Add("-o");
+            psi.ArgumentList.Add(Path.Combine(root, "out"));
+            psi.ArgumentList.Add("--nologo");
+            using var process = new Process { StartInfo = psi };
+            process.Start();
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(90_000))
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (InvalidOperationException) { }
+                FailStub("编译 git 替身超时，子进程环境与超时分类未验证");
+            }
+            string stdout = stdoutTask.GetAwaiter().GetResult();
+            string stderr = stderrTask.GetAwaiter().GetResult();
+            if (process.ExitCode != 0 || !File.Exists(exe))
+            {
+                FailStub("无法编译 git 替身，子进程环境与超时分类未验证: " + FirstLine(stderr + stdout));
+            }
+            File.WriteAllText(stampPath, hash);
         }
 
-        Directory.CreateDirectory(root);
-        File.WriteAllText(Path.Combine(root, "gitstub.csproj"), StubProject);
-        File.WriteAllText(Path.Combine(root, "Program.cs"), StubSource);
-        var psi = new ProcessStartInfo("dotnet")
+        return new PreparedGitStub(Path.GetDirectoryName(exe)!, ResolveStubDotnetRoot(exe));
+    }
+
+    /// <summary>
+    /// 框架依赖的 apphost 在非默认安装位置找不到运行时时，返回当前进程运行时所属的安装根。
+    /// 已能启动则返回 null，不改环境。探测只作用在替身子进程上。
+    /// </summary>
+    private static string? ResolveStubDotnetRoot(string exe)
+    {
+        if (StubHostStarts(exe, null))
+        {
+            return null;
+        }
+
+        string? root = CurrentProcessDotnetRoot();
+        if (root is not null && StubHostStarts(exe, root))
+        {
+            return root;
+        }
+
+        FailStub("git 替身 apphost 找不到 dotnet 运行时，子进程环境与超时分类未验证");
+        return null;
+    }
+
+    private static bool StubHostStarts(string exe, string? dotnetRoot)
+    {
+        var psi = new ProcessStartInfo(exe)
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
-            WorkingDirectory = root,
         };
-        psi.ArgumentList.Add("publish");
-        psi.ArgumentList.Add("-c");
-        psi.ArgumentList.Add("Release");
-        psi.ArgumentList.Add("-o");
-        psi.ArgumentList.Add(Path.Combine(root, "out"));
-        psi.ArgumentList.Add("--nologo");
+        if (dotnetRoot is not null)
+        {
+            psi.Environment["DOTNET_ROOT"] = dotnetRoot;
+        }
+
         using var process = new Process { StartInfo = psi };
-        process.Start();
+        try
+        {
+            if (!process.Start())
+            {
+                return false;
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or FileNotFoundException or System.ComponentModel.Win32Exception)
+        {
+            return false;
+        }
+
         Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
         Task<string> stderrTask = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(90_000))
+        if (!process.WaitForExit(15_000))
         {
             try { process.Kill(entireProcessTree: true); }
             catch (InvalidOperationException) { }
-            throw Xunit.Sdk.SkipException.ForSkip("编译 git.exe 替身超时，子进程环境与超时分类未验证");
+            return false;
         }
-        string stdout = stdoutTask.GetAwaiter().GetResult();
-        string stderr = stderrTask.GetAwaiter().GetResult();
-        if (process.ExitCode != 0 || !File.Exists(exe))
+
+        string text = stderrTask.GetAwaiter().GetResult() + stdoutTask.GetAwaiter().GetResult();
+        return process.ExitCode == 1 && text.Contains("unexpected stub args", StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// 当前进程的运行时目录是 shared/Microsoft.NETCore.App/&lt;version&gt;，DOTNET_ROOT 要安装根。
+    /// </summary>
+    private static string? CurrentProcessDotnetRoot()
+    {
+        var version = new DirectoryInfo(RuntimeEnvironment.GetRuntimeDirectory());
+        DirectoryInfo? install = version.Parent?.Parent?.Parent;
+        if (install is null)
         {
-            throw Xunit.Sdk.SkipException.ForSkip(
-                "无法编译 git.exe 替身，子进程环境与超时分类未验证: " + FirstLine(stderr + stdout));
+            return null;
         }
-        File.WriteAllText(stampPath, hash);
-        return Path.GetDirectoryName(exe)!;
+
+        string host = Path.Combine(install.FullName, OperatingSystem.IsWindows() ? "dotnet.exe" : "dotnet");
+        return File.Exists(host) ? install.FullName : null;
+    }
+
+    private static void FailStub(string message)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            throw Xunit.Sdk.SkipException.ForSkip(message);
+        }
+
+        throw new InvalidOperationException(message);
     }
 
     private const string StubProject = """

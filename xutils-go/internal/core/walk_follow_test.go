@@ -1,6 +1,7 @@
 package core
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -76,11 +77,20 @@ func TestStatPath_NoFollowSiblingLinksUnchanged(t *testing.T) {
 		t.Fatalf("StatPath 返回致命错误：%v", e)
 	}
 	// 不跟随：目标 100B 文件不计入，files=0，无 errors（链接自身字节不计入 files）。
+	// 链接自身大小取 Lstat：Windows junction 常为 0，Unix symlink 等于目标路径长度（文档 §5.3）。
 	if rep.Files != 0 {
 		t.Errorf("不跟随时不应计入链接目标文件：Files=%d, 期望 0", rep.Files)
 	}
-	if rep.Bytes >= 100 {
-		t.Errorf("不跟随时 bytes 不应包含目标文件 100：Bytes=%d", rep.Bytes)
+	var wantBytes int64
+	for _, link := range []string{filepath.Join(root, "a", "link"), filepath.Join(root, "b", "link")} {
+		info, lerr := os.Lstat(link)
+		if lerr != nil {
+			t.Fatalf("Lstat %s：%v", link, lerr)
+		}
+		wantBytes += info.Size()
+	}
+	if rep.Bytes != wantBytes {
+		t.Errorf("不跟随时应只计链接自身 Lstat 大小：Bytes=%d, 期望 %d", rep.Bytes, wantBytes)
 	}
 	if len(rep.Errors) != 0 {
 		t.Errorf("不跟随不应产生 errors，实际=%+v", rep.Errors)

@@ -22,6 +22,16 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -140,16 +150,6 @@ CmdResult run_headx(const std::vector<std::string>& args, std::string_view stdin
 }
 
 #else
-
-#include <chrono>
-#include <csignal>
-#include <cstdio>
-#include <cstdlib>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 CmdResult run_headx(const std::vector<std::string>& args, std::string_view stdin_data = {}) {
     CmdResult r;
@@ -458,6 +458,54 @@ std::vector<unsigned char> make_tiny_png() {
 }
 
 std::filesystem::path write_temp_png(std::string_view name, const std::vector<unsigned char>& bytes) {
+    auto path = std::filesystem::temp_directory_path() / path_from_utf8(name);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    return path;
+}
+
+// 最小 PE32：1 个 .text 节 + KERNEL32.dll。不依赖本机 headx 可执行文件（Linux 上那是 ELF）。
+std::vector<unsigned char> make_minimal_pe() {
+    std::vector<unsigned char> b(0x400, 0);
+    b[0] = 'M';
+    b[1] = 'Z';
+    b[0x3c] = 0x40;
+    b[0x40] = 'P';
+    b[0x41] = 'E';
+    b[0x44] = 0x4c;
+    b[0x45] = 0x01;
+    b[0x46] = 1;
+    b[0x54] = 0x70;
+    b[0x58] = 0x0b;
+    b[0x59] = 0x01;
+    b[0x58 + 92] = 2;
+    b[0x58 + 96 + 8] = 0x00;
+    b[0x58 + 96 + 9] = 0x10;
+    b[0x58 + 96 + 12] = 40;
+    constexpr std::size_t kSect = 0xc8;
+    b[kSect] = '.';
+    b[kSect + 1] = 't';
+    b[kSect + 2] = 'e';
+    b[kSect + 3] = 'x';
+    b[kSect + 4] = 't';
+    b[kSect + 8] = 0x00;
+    b[kSect + 9] = 0x01;
+    b[kSect + 12] = 0x00;
+    b[kSect + 13] = 0x10;
+    b[kSect + 16] = 0x00;
+    b[kSect + 17] = 0x02;
+    b[kSect + 20] = 0x00;
+    b[kSect + 21] = 0x02;
+    b[0x200 + 12] = 0x28;
+    b[0x200 + 13] = 0x10;
+    constexpr char kDll[] = "KERNEL32.dll";
+    for (std::size_t i = 0; kDll[i] != 0; ++i) {
+        b[0x228 + i] = static_cast<unsigned char>(kDll[i]);
+    }
+    return b;
+}
+
+std::filesystem::path write_temp_pe(std::string_view name, const std::vector<unsigned char>& bytes) {
     auto path = std::filesystem::temp_directory_path() / path_from_utf8(name);
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -909,16 +957,15 @@ TEST_CASE("--pe 打不存在路径仍为 4") {
 }
 
 TEST_CASE("默认嗅探 PE 无 sections/imports；--pe 列出节表") {
-    const std::filesystem::path exe{HEADX_EXECUTABLE};
-    REQUIRE(std::filesystem::exists(exe));
-    const auto plain = run_headx({"--json", exe.string()});
+    const auto tmp = write_temp_pe("headx-min-pe.bin", make_minimal_pe());
+    const auto plain = run_headx({"--json", tmp.string()});
     CHECK(plain.exit_code == 0);
     const auto jp = nlohmann::json::parse(strip_cr(plain.out));
     CHECK(jp["result"]["files"][0]["kind"] == "pe");
     CHECK_FALSE(jp["result"]["files"][0]["pe"].contains("sections"));
     CHECK_FALSE(jp["result"]["files"][0]["pe"].contains("imports"));
 
-    const auto listed = run_headx({"--pe", "--json", exe.string()});
+    const auto listed = run_headx({"--pe", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
     CHECK(jl["version"] == "0.7.2");
@@ -930,7 +977,7 @@ TEST_CASE("默认嗅探 PE 无 sections/imports；--pe 列出节表") {
     CHECK(jl["result"]["files"][0]["pe"]["sections"][0].contains("raw_size"));
     REQUIRE(jl["result"]["files"][0]["pe"]["imports"].is_array());
 
-    const auto human = run_headx({"--pe", exe.string()});
+    const auto human = run_headx({"--pe", tmp.string()});
     CHECK(human.exit_code == 0);
     const auto hout = strip_cr(human.out);
     CHECK(hout.find("Kind:") != std::string::npos);
@@ -938,9 +985,11 @@ TEST_CASE("默认嗅探 PE 无 sections/imports；--pe 列出节表") {
     CHECK(hout.find("Sections:") != std::string::npos);
     CHECK(hout.find("Imports:") != std::string::npos);
 
-    const auto quiet = run_headx({"-q", "--pe", exe.string()});
+    const auto quiet = run_headx({"-q", "--pe", tmp.string()});
     CHECK(quiet.exit_code == 0);
     CHECK(strip_cr(quiet.out) == "pe\n");
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
 }
 
 TEST_CASE("-q --pe 非 PE 不输出 kind") {
@@ -951,10 +1000,9 @@ TEST_CASE("-q --pe 非 PE 不输出 kind") {
 }
 
 TEST_CASE("成功 PE + 非 PE --pe → 退出码 3") {
-    const std::filesystem::path exe{HEADX_EXECUTABLE};
-    REQUIRE(std::filesystem::exists(exe));
+    const auto tmp = write_temp_pe("headx-min-pe-mix.bin", make_minimal_pe());
     REQUIRE(fixture_exists(kReadmeRel));
-    const auto r = run_headx({"--pe", "--json", exe.string(), kReadmeRel});
+    const auto r = run_headx({"--pe", "--json", tmp.string(), kReadmeRel});
     CHECK(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == false);
@@ -965,6 +1013,8 @@ TEST_CASE("成功 PE + 非 PE --pe → 退出码 3") {
     CHECK(j["result"]["files"][1]["ok"] == false);
     CHECK(j["result"]["files"][1]["kind"].is_null());
     CHECK(j["result"]["files"][1]["error"]["code"] == "invalid_input");
+    std::error_code ec;
+    std::filesystem::remove(tmp, ec);
 }
 
 TEST_CASE("stdin --pe 非 PE → 退出码 3") {
@@ -978,42 +1028,7 @@ TEST_CASE("stdin --pe 非 PE → 退出码 3") {
 }
 
 TEST_CASE("stdin 小 PE --pe 能列出") {
-    std::vector<unsigned char> b(0x400, 0);
-    b[0] = 'M';
-    b[1] = 'Z';
-    b[0x3c] = 0x40;
-    b[0x40] = 'P';
-    b[0x41] = 'E';
-    b[0x44] = 0x4c;
-    b[0x45] = 0x01;
-    b[0x46] = 1;
-    b[0x54] = 0x70;
-    b[0x58] = 0x0b;
-    b[0x59] = 0x01;
-    b[0x58 + 92] = 2;
-    b[0x58 + 96 + 8] = 0x00;
-    b[0x58 + 96 + 9] = 0x10;
-    b[0x58 + 96 + 12] = 40;
-    constexpr std::size_t kSect = 0xc8;
-    b[kSect] = '.';
-    b[kSect + 1] = 't';
-    b[kSect + 2] = 'e';
-    b[kSect + 3] = 'x';
-    b[kSect + 4] = 't';
-    b[kSect + 8] = 0x00;
-    b[kSect + 9] = 0x01;
-    b[kSect + 12] = 0x00;
-    b[kSect + 13] = 0x10;
-    b[kSect + 16] = 0x00;
-    b[kSect + 17] = 0x02;
-    b[kSect + 20] = 0x00;
-    b[kSect + 21] = 0x02;
-    b[0x200 + 12] = 0x28;
-    b[0x200 + 13] = 0x10;
-    constexpr char kDll[] = "KERNEL32.dll";
-    for (std::size_t i = 0; kDll[i] != 0; ++i) {
-        b[0x228 + i] = static_cast<unsigned char>(kDll[i]);
-    }
+    const auto b = make_minimal_pe();
     const std::string payload(reinterpret_cast<const char*>(b.data()), b.size());
     const auto r = run_headx({"--pe", "--json", "-"}, payload);
     CHECK(r.exit_code == 0);

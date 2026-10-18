@@ -25,6 +25,12 @@
 #include <windows.h>
 #include <aclapi.h>
 #include <stdlib.h>
+#else
+#include <csignal>
+#include <cstdio>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -145,13 +151,6 @@ CmdResult run_hashx(const std::vector<std::string>& args, std::string_view stdin
 }
 
 #else
-
-#include <array>
-#include <csignal>
-#include <cstdio>
-#include <sys/stat.h>
-#include <sys/wait.h>
-#include <unistd.h>
 
 CmdResult run_hashx(const std::vector<std::string>& args, std::string_view stdin_data = {}) {
     CmdResult r;

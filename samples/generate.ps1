@@ -189,11 +189,15 @@ function New-LinksFixture {
 #>
 function New-BinFixture {
     $bin = New-FixtureDirectory (Join-Path $Fixtures 'bin')
-    $stubSource = @(
-        (Join-Path $env:SystemRoot 'System32\hostname.exe'),
-        (Join-Path $env:SystemRoot 'System32\whoami.exe'),
-        (Join-Path $env:SystemRoot 'System32\where.exe')
-    ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    # 非 Windows 或 SystemRoot 为空时 Join-Path 会抛错，直接走下方文本占位；Windows 仍复制系统 PE。
+    $stubSource = $null
+    if ($IsWindows -and -not [string]::IsNullOrWhiteSpace($env:SystemRoot)) {
+        $stubSource = @(
+            (Join-Path $env:SystemRoot 'System32\hostname.exe'),
+            (Join-Path $env:SystemRoot 'System32\whoami.exe'),
+            (Join-Path $env:SystemRoot 'System32\where.exe')
+        ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    }
 
     $dirs = @()
     foreach ($which in 1, 2) {

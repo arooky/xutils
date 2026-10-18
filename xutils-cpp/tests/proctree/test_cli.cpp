@@ -20,6 +20,11 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#else
+#include <csignal>
+#include <cstdio>
+#include <sys/wait.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -165,11 +170,6 @@ bool spawn_sleeper(ScopedChild& child) {
 }
 
 #else
-
-#include <csignal>
-#include <cstdio>
-#include <sys/wait.h>
-#include <unistd.h>
 
 CmdResult run_proctree(const std::vector<std::string>& args) {
     CmdResult r;

@@ -56,24 +56,30 @@ public class CliV5Tests
         Assert.DoesNotContain("modified_utc", r.StdOut);
     }
 
-    /// <summary>--stat 对不可读文件：注解行显示 "(inaccessible)"；JSON 输出 null。</summary>
+    /// <summary>
+    /// POSIX 去掉读权限不影响 stat（whichx.md §2.7.1：不可访问才是 null）。
+    /// 人类轨与 JSON 轨都断言 size 仍可用，而不是 (inaccessible)。
+    /// </summary>
     [UnixOnlyFact]
-    public void Resolve_Stat_Inaccessible()
+    public void Resolve_Stat_WithoutReadPermission_StillAvailable()
     {
         using var temp = new TempPath();
         string d1 = temp.Dir("bin");
         string p1 = TempPath.Exe(d1, ExeName("tool"));
-        // 移除读权限使 Stat 返回 null（UnixOnlyFact 保证此处必为 Unix，运行时守卫满足 CA1416）
+        // UnixOnlyFact 在 Windows 上跳过；运行时守卫满足 CA1416。
         if (!OperatingSystem.IsWindows())
         {
             File.SetUnixFileMode(p1, UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--stat", "--json");
-        // 注：文件存在但不可读；Stat 应返回 null，JSON 中 size_bytes 为 null
-        Assert.Contains("\"size_bytes\":null", r.StdOut);
-        Assert.Contains("\"modified_utc\":null", r.StdOut);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("\"size_bytes\":0", r.StdOut);
+        Assert.DoesNotContain("\"size_bytes\":null", r.StdOut);
+        Assert.Matches(@"""modified_utc"":""\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z""", r.StdOut);
         CliResult human = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--stat", "--no-color");
-        Assert.Contains("stat: (inaccessible)", human.StdOut);
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Contains("     stat: 0 bytes, modified ", human.StdOut);
+        Assert.DoesNotContain("stat: (inaccessible)", human.StdOut);
     }
 
     /// <summary>--stat 示例即契约：resolve --help 含 --stat 示例行。</summary>
