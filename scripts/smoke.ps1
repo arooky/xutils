@@ -1236,7 +1236,7 @@ if ($needDiffline) {
 
     Invoke-Case -Name '--version 输出' -Exe $Diffline -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'diffline 0.4.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'diffline 0.4.2' }
 
     Invoke-Case -Name '同一文件相同' -Exe $Diffline -Expect 0 `
         -CliArgs @($difflineLeft, $difflineLeft) `
@@ -1248,7 +1248,7 @@ if ($needDiffline) {
         -RequiresPath $difflineLeft `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.4.1' -and
+            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.4.2' -and
                 $o.command -eq 'diffline' -and $o.error.code -eq 'different' -and
                 $o.result.identical -eq $false -and $o.result.changed -eq 1 -and
                 $o.result.first_line -eq 1
@@ -1281,39 +1281,39 @@ if ($needDiffline) {
             -CliArgs @('--json', $difflinePad, $difflineBare) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.version -eq '0.4.1' -and $o.error.code -eq 'different'
+                $o.ok -eq $false -and $o.version -eq '0.4.2' -and $o.error.code -eq 'different'
             }
         Invoke-Case -Name '--ignore-space 去首尾空白后相同' -Exe $Diffline -Expect 0 `
             -CliArgs @('--ignore-space', '--json', $difflinePad, $difflineBare) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.4.1' -and $o.result.identical -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.4.2' -and $o.result.identical -eq $true -and
                     @($o.result.PSObject.Properties.Name) -notcontains 'ignore_space'
             }
         Invoke-Case -Name '缺省区分大小写' -Exe $Diffline -Expect 1 `
             -CliArgs @('--json', $difflineUpper, $difflineLower) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.version -eq '0.4.1' -and $o.error.code -eq 'different'
+                $o.ok -eq $false -and $o.version -eq '0.4.2' -and $o.error.code -eq 'different'
             }
         Invoke-Case -Name '--ignore-case 忽略大小写后相同' -Exe $Diffline -Expect 0 `
             -CliArgs @('--ignore-case', '--json', $difflineUpper, $difflineLower) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.4.1' -and $o.result.identical -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.4.2' -and $o.result.identical -eq $true -and
                     @($o.result.PSObject.Properties.Name) -notcontains 'ignore_case'
             }
         Invoke-Case -Name '缺省保留行内连续空白' -Exe $Diffline -Expect 1 `
             -CliArgs @('--json', $difflineWide, $difflineNarrow) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.version -eq '0.4.1' -and $o.error.code -eq 'different'
+                $o.ok -eq $false -and $o.version -eq '0.4.2' -and $o.error.code -eq 'different'
             }
         Invoke-Case -Name '--collapse-space 折叠行内空白后相同' -Exe $Diffline -Expect 0 `
             -CliArgs @('--collapse-space', '--json', $difflineWide, $difflineNarrow) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.4.1' -and $o.result.identical -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.4.2' -and $o.result.identical -eq $true -and
                     @($o.result.PSObject.Properties.Name) -notcontains 'collapse_space'
             }
     }

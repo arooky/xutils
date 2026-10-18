@@ -90,7 +90,7 @@ internal static class CommandRuntime
         }
         catch (PathTooLongException)
         {
-            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+            throw MapPathTooLong(path);
         }
         catch (FileNotFoundException)
         {
@@ -134,7 +134,7 @@ internal static class CommandRuntime
         }
         catch (PathTooLongException)
         {
-            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+            throw MapPathTooLong(path);
         }
         catch (UnauthorizedAccessException)
         {
@@ -157,6 +157,16 @@ internal static class CommandRuntime
             throw DifflineException.PermissionDenied(path);
         }
     }
+
+    /// <summary>
+    /// Windows 上超长组件是拒绝的路径语法（退出码 3）。
+    /// 非 Windows 上 <see cref="PathTooLongException"/> 来自 ENAMETOOLONG：
+    /// 超长文件名或超过 PATH_MAX 的路径按不存在处理（退出码 4）。
+    /// </summary>
+    private static DifflineException MapPathTooLong(string path)
+        => OperatingSystem.IsWindows()
+            ? DifflineException.InvalidPath($"invalid path: '{path}'")
+            : DifflineException.NotFound(path);
 
     /// <summary>
     /// 路径语法错误，不是共享冲突或拒绝访问。

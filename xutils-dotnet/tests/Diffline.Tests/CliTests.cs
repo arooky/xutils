@@ -92,7 +92,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("diffline 0.4.1\n", r.StdOut);
+        Assert.Equal("diffline 0.4.2\n", r.StdOut);
     }
 
     [Theory]
@@ -154,7 +154,7 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("different", env.GetProperty("error").GetProperty("code").GetString());
@@ -204,7 +204,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -270,7 +270,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-case", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -352,7 +352,7 @@ public class CliTests
         CliResult r = Run("--json", "--collapse-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -1036,6 +1036,25 @@ public class CliTests
         AssertJsonFailure(r, ExitCodes.NotFound, "not_found", $"path does not exist: '{missing}'");
     }
 
+    [UnixOnlyFact]
+    public void UnixPathLongerThanPathMax_MissingIsNotFound()
+    {
+        using var tmp = new TempDir();
+        string left = tmp.Write("left.txt", "a\n");
+        // Linux PATH_MAX 为 4096。组件短于 NAME_MAX，总长超过 PATH_MAX，与 300 字符单组件分开。
+        const int pathMax = 4096;
+        string segment = new string('p', 200);
+        string missing = tmp.Root;
+        while (missing.Length <= pathMax)
+        {
+            missing = Path.Combine(missing, segment);
+        }
+
+        Assert.True(missing.Length > pathMax);
+        CliResult r = Run("--json", left, missing);
+        AssertJsonFailure(r, ExitCodes.NotFound, "not_found", $"path does not exist: '{missing}'");
+    }
+
     [ReadDenialFact]
     public void ReadDenied_IsPermissionDenied_NotOtherCodes()
     {
@@ -1122,7 +1141,7 @@ public class CliTests
         Assert.Equal("", r.StdErr);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
