@@ -1,6 +1,6 @@
 # jsoncheck — JSON 语法与基本结构校验器
 
-> 状态：v0.4.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.1
+> 状态：v0.4.2 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.2
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -23,12 +23,15 @@ jsoncheck [options] [file...]
 | v0.2（已发布） | `--pretty` 只读美化打印到 stdout；`--duplicate-keys` 重复对象键报告 | 已发布 `jsoncheck-v0.2.0` |
 | v0.3（已发布） | ≥2 个路径位置参数：逐份校验；人类轨每文件一行摘要；`--json` 为 JSONL（每文件一个完整 envelope，禁止包成数组）；最终退出码取各文件最大值 | 已发布 `jsoncheck-v0.3.0` |
 | v0.4（已发布） | `--get <pointer>`：按 RFC 6901 从**单文档**取出节点；人类轨打印该节点的**紧凑 JSON**；`--json` 时 `result.get` 为同源 JSON 值 | 已发布 `jsoncheck-v0.4.0`（本补丁不覆盖） |
-| **v0.4.1（本补丁）** | 无新 flag。空路径与 stdin 非法字节回到契约退出码；当前平台非法路径与 Windows 设备冒号别名为 `invalid_path` / **3** | 不扩命令面、不做写回 |
+| v0.4.1（已发布） | 无新 flag。空路径与 stdin 非法字节回到契约退出码；当前平台非法路径与 Windows 设备冒号别名为 `invalid_path` / **3** | 已发布 `jsoncheck-v0.4.1`（本补丁不覆盖） |
+| **v0.4.2（本补丁）** | 无新 flag。目录、FIFO、socket、设备等非普通文件，以及指向它们的符号链接，在可能阻塞的打开之前拒绝为 `not_a_file` / **3** | 不扩命令面、不做写回 |
 | v0.5+（仅记录不实现） | `--set` / `--diff` / `--sort-keys`、JSON Schema、写回 | 明确非目标，见 §6 |
 
 v0.4 兼容：不传 `--get` 时，单文件、stdin、多文件、`--pretty`、`--duplicate-keys` 的行为与 v0.3 一致（除 envelope / `--version` 的 `version` 升为 `0.4.0`）。重复键**不报告、不当失败**，除非显式 `--duplicate-keys`。`properties` / `property_count` 计唯一键。`--pretty` 与 `--get` 均仅作用于**单文档**。
 
 **v0.4.1 稳定化**：已发布的 `jsoncheck-v0.4.0` 把当前平台拒绝的路径语法误报为 `permission_denied` / **5**。这违反 [conventions §2](../conventions.md)：路径非法是输入无效 **3**，权限不足才是 **5**。本补丁按**当前平台**识别非法路径，返回 `invalid_path` / **3**；空路径与 stdin 非法字节回到契约退出码。兼容性影响：Windows 上依赖 `foo|bar.json`、`NUL`、`nul.json`、`NUL:`、`CON:`、`COM1:`、`\\.\NUL` 等退出 **4** 或 **5** 的脚本会变为 **3**。盘符冒号（`C:\...`、`C:file.json`）不变。Unix 上这些字符串可以是普通文件名，本纠错不把它们改成 3：文件不存在仍为 **4**，存在且内容合法仍为 **0**。无权读取与文件被占用仍为 **5**。其它 `IOException` 不改判为 3。envelope / `-V` 为 `0.4.1`。不覆盖 `jsoncheck-v0.4.0`。不扩命令面，不做写回。
+
+**v0.4.2 稳定化**：无新 flag。v0.4.1 及更早只把带目录位的路径拒绝为 `not_a_file`，FIFO、socket、字符/块设备等仍会进入读取；对 FIFO 的打开可能一直阻塞。本补丁在可能阻塞的打开之前做非阻塞类型探测：Unix 用跟随符号链接的 `stat`，要求普通文件（`S_ISREG`）；Windows 用只读属性的 overlapped 打开，要求 `FILE_TYPE_DISK` 且不是目录或设备。探测先取完整路径；长度达到 260 时加上 `\\?\` 前缀（UNC 为 `\\?\UNC\`），因此未启用长路径策略时，超过 `MAX_PATH` 的合法普通文件仍成功。直接路径和符号链接目标都覆盖。指向普通文件的符号链接仍读取目标。缺失、权限、非法路径、Windows 设备名拒绝、显式 stdin、原始字节严格 UTF-8 与 v0.4.1 相同。envelope / `-V` 为 `0.4.2`。不覆盖 `jsoncheck-v0.4.1`。不扩命令面，不做写回。
 
 **破坏性**：相对 v0.3 **无**行为破坏（仅版本号字段）。v0.2 把多余位置参数视为用法错误（退出 **2**）；自 v0.3 起 ≥2 个路径视为多文件汇总。单路径后若再跟未知 flag，仍是用法错误。
 
@@ -130,7 +133,7 @@ message    ...
 - `--get` 指针语法合法但路径不存在 → `error.code="not_found"`，退出码 **1**（语法已通过；不写入 `result.get`）
 - `--get` 指针非法（RFC 6901 语法） → `error.code="invalid_pointer"`，退出码 **3**
 - 非法 UTF-8 字节 → `error.code="invalid_encoding"`，退出码 **3**
-- 路径存在但是目录或其他非普通文件 → `error.code="not_a_file"`，退出码 **3**
+- 路径存在但是目录或其他非普通文件（FIFO、socket、字符/块设备，以及指向这些目标的符号链接）→ `error.code="not_a_file"`，退出码 **3**。类型在可能阻塞的打开之前判定。指向普通文件的符号链接仍按普通文件读取
 - 空路径字符串，或仅空白的路径 → `error.code="invalid_path"`，退出码 **3**
 - 当前平台的非法路径 → `error.code="invalid_path"`，退出码 **3**。Windows 含 `Path.GetInvalidPathChars()` 中的字符（如 `|`）、保留设备名（`NUL` / `CON` / `PRN` / `AUX` / `COM1`–`COM9` / `LPT1`–`LPT9`，大小写不敏感，含 `nul.json` 这类扩展名），以及冒号别名（`NUL:`、`CoN:`、`COM1:`、`NUL:.`）和设备命名空间（`\\.\NUL`）。单个字母加冒号是盘符（`C:`、`C:\file.json`、`C:file.json`），不是非法路径。系统以路径语法错误拒绝的超长路径同样是 **3**。Unix 上 `|`、`NUL`、`NUL:` 可以是普通文件，不因名字本身失败；路径中的 NUL 字节仍是非法路径
 - 文件不存在 → `error.code="not_found"`，退出码 **4**
@@ -303,7 +306,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5。
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "jsoncheck",
   "ok": true,
   "result": {
@@ -329,7 +332,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5。
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -356,7 +359,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5。
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -392,7 +395,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5。
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -446,7 +449,7 @@ I/O 类失败与非法 pointer 语法（未形成检查结果，或指针语法�
 
 ### 4.4 多文件 JSONL
 
-≥2 个路径且 `--json`：stdout 为 JSONL，每文件一行完整 compact envelope，字段与 §4.1 相同（`version` 为 `0.4.1`）。
+≥2 个路径且 `--json`：stdout 为 JSONL，每文件一行完整 compact envelope，字段与 §4.1 相同（`version` 为 `0.4.2`）。
 
 - 校验完成：该行即 `JsonOut.Envelope(CheckResult)`（`ok` 跟随该文件 `valid`）
 - I/O 失败：该行即 `JsonOut.FailEnvelope`（`result=null`，`error.code` 为该文件的码）
@@ -500,7 +503,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `jsoncheck.exe` |
 | `linux-x64` / `osx-arm64` | `jsoncheck` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.2`。
 
 ## 9. 实现与测试要点
 
@@ -511,8 +514,9 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测跨平台用例：CRLF 文档仍合法；UTF-8 中文键值合法；错误列按字节；Windows 路径 `/` 与 `\`；`--pretty` 输出 LF；无 `--duplicate-keys` 时 `{"a":1,"a":2}` 仍 valid
 - 多文件必测：两份合法 → 0、一行一个摘要；一份非法 → 1 且两行都写出；缺失文件 → 该条 4 并继续；`--json` 为 JSONL 而非数组；`--pretty` 与两路径 → 2；`-` 与路径混用 → 2
 - `--get` 必测：命中标量/对象/数组；空 pointer 整份文档；`~0`/`~1` 转义；非法语法 → 3；路径不存在 → 1 / `not_found`；语法失败不 get；与 `--pretty` → 2；与两路径 → 2；stdin 与单文件均可；`--json` 的 `result.get` 为 JSON 值而非字符串
-- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--get` 用例并升版本；`README.md` jsoncheck 行。`samples/generate.ps1` 已有夹具，本版不改（`--get` 用 stdin）。`release-dotnet.yml` 的 `jsoncheck-v*` 已覆盖，不改。不改 kvx
+- 非普通文件：Unix FIFO 与指向 FIFO 的符号链接，人类轨与 `--json` 均为 `not_a_file` / **3**，stdout 无检查结果，且在时限内返回；普通 JSON 文件与普通文件链接仍成功。夹具限时，超时杀掉子进程。Windows 命名管道同样在打开前拒绝。不在本机实跑的 Unix 用例不能算验收通过
+- 交叉点（最小）：`scripts/smoke.ps1` 的 jsoncheck 版本期望升到 `0.4.2`；`README.md` jsoncheck 行。`samples/generate.ps1` 已有夹具，本版不改。`release-dotnet.yml` 的 `jsoncheck-v*` 已覆盖，不改。不改 kvx
 
 ## 10. v0.4 范围冻结
 
-v0.4 只交付 `--get <pointer>` RFC 6901 单文档只读取出、人类轨紧凑 JSON、`--json` 同源 `result.get`、非法指针 3、路径不存在 1/`not_found`。v0.4.1 只收口已有退出码修复，不新增 flag。`--set`、`--diff`、Schema、写回、man/completion 均不进入本标签。
+v0.4 只交付 `--get <pointer>` RFC 6901 单文档只读取出、人类轨紧凑 JSON、`--json` 同源 `result.get`、非法指针 3、路径不存在 1/`not_found`。v0.4.1 只收口已有退出码修复，不新增 flag。v0.4.2 不新增 flag，只把非普通文件（含符号链接目标）在可能阻塞的打开之前拒绝为 `not_a_file` / **3**。`--set`、`--diff`、Schema、写回、man/completion 均不进入本标签。

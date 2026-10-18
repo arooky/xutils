@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.IO.Pipes;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using Jsoncheck;
@@ -9,7 +11,7 @@ namespace Jsoncheck.Tests;
 /// 命令级测试（conventions §6：覆盖人类轨与 --json 轨；--help 每条示例即契约）。
 /// Console 重定向为进程级共享状态，全部用例经全局锁串行执行。
 /// </summary>
-public class CliTests
+public partial class CliTests
 {
     private static readonly Lock Gate = new();
 
@@ -153,7 +155,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("jsoncheck 0.4.1\n", r.StdOut);
+        Assert.Equal("jsoncheck 0.4.2\n", r.StdOut);
     }
 
     [Theory]
@@ -205,7 +207,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("jsoncheck", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
         Assert.Equal("jsoncheck", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -417,7 +419,7 @@ public class CliTests
         JsonElement result = env.GetProperty("result");
         Assert.False(result.TryGetProperty("pretty", out _));
         Assert.False(result.TryGetProperty("duplicates", out _));
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
     }
 
     [Fact]
@@ -507,7 +509,7 @@ public class CliTests
         Assert.False(r.StdOut.TrimStart().StartsWith('['));
         JsonElement[] rows = Jsonl(r.StdOut);
         Assert.Equal(2, rows.Length);
-        Assert.Equal("0.4.1", rows[0].GetProperty("version").GetString());
+        Assert.Equal("0.4.2", rows[0].GetProperty("version").GetString());
         Assert.True(rows[0].GetProperty("ok").GetBoolean());
         Assert.Equal("object", rows[0].GetProperty("result").GetProperty("root_kind").GetString());
         Assert.True(rows[1].GetProperty("ok").GetBoolean());
@@ -595,7 +597,7 @@ public class CliTests
         CliResult r = RunWithStdin("""{"a":{"b":1}}""", "--json", "--get", "/a/b");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("valid").GetBoolean());
@@ -1175,6 +1177,224 @@ public class CliTests
         Assert.DoesNotContain("properties", r.StdOut);
         Assert.Empty(r.StdErr);
     }
+
+    /// <summary>
+    /// 未启用长路径时，超过 260 字符的合法 JSON 与指向它的文件链接仍应成功。
+    /// 夹具只建在临时目录，结束删除。
+    /// </summary>
+    [Fact]
+    public void LongPath_JsonAndFileLink_Exit0()
+    {
+        string root = Directory.CreateTempSubdirectory("jsoncheck-long-").FullName;
+        try
+        {
+            string dir = root;
+            string file;
+            do
+            {
+                dir = Path.Combine(dir, new string('a', 40));
+                file = Path.Combine(dir, "ok.json");
+            }
+            while (file.Length <= 260);
+
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(file, "{\"a\":1}", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            Assert.True(file.Length > 260, $"路径长度应超过 260，实际 {file.Length}");
+
+            CliResult human = Run(file);
+            Assert.Equal(ExitCodes.Ok, human.Exit);
+            Assert.Contains("valid", human.StdOut);
+            Assert.Contains("root_kind  object", human.StdOut);
+            Assert.Empty(human.StdErr);
+
+            CliResult json = Run("--json", file);
+            Assert.Equal(ExitCodes.Ok, json.Exit);
+            JsonElement env = Envelope(json.StdOut);
+            Assert.True(env.GetProperty("ok").GetBoolean());
+            Assert.Equal("object", env.GetProperty("result").GetProperty("root_kind").GetString());
+            Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
+            Assert.Empty(json.StdErr);
+
+            string link = Path.Combine(dir, "link.json");
+            File.CreateSymbolicLink(link, file);
+            Assert.True(link.Length > 260);
+            CliResult via = Run("--json", link);
+            Assert.Equal(ExitCodes.Ok, via.Exit);
+            JsonElement linkEnv = Envelope(via.StdOut);
+            Assert.True(linkEnv.GetProperty("ok").GetBoolean());
+            Assert.Equal("object", linkEnv.GetProperty("result").GetProperty("root_kind").GetString());
+            Assert.Equal(JsonValueKind.Null, linkEnv.GetProperty("error").ValueKind);
+            Assert.Empty(via.StdErr);
+        }
+        finally
+        {
+            DeleteFixture(root);
+        }
+    }
+
+    /// <summary>
+    /// 命名管道的属性不是目录。元数据打开必须立刻返回 not_a_file，不能进入会阻塞的读取。
+    /// </summary>
+    [WindowsPipeFact]
+    public void NamedPipe_IsNotAFileAndReturnsPromptly()
+    {
+        string name = "jsoncheck-" + Guid.NewGuid().ToString("N");
+        using var server = new NamedPipeServerStream(
+            name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        string path = @"\\.\pipe\" + name;
+        AssertNotAFilePromptly(path);
+    }
+
+    /// <summary>
+    /// FIFO 与指向 FIFO 的符号链接在打开前拒绝。普通 JSON 文件和普通文件链接仍成功。
+    /// 子进程限时，超时即杀掉，避免回归时留下阻塞的 jsoncheck。
+    /// </summary>
+    [UnixFifoFact]
+    public void UnixFifoAndFifoLink_AreNotAFileAndReturnPromptly()
+    {
+        string root = Directory.CreateTempSubdirectory("jsoncheck-fifo-").FullName;
+        try
+        {
+            string regular = Path.Combine(root, "ok.json");
+            File.WriteAllText(regular, "{\"a\":1}", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            string regularLink = Path.Combine(root, "ok-link.json");
+            File.CreateSymbolicLink(regularLink, regular);
+
+            CliResult humanFile = Run(regular);
+            Assert.Equal(ExitCodes.Ok, humanFile.Exit);
+            Assert.Contains("valid", humanFile.StdOut);
+            Assert.Contains("root_kind  object", humanFile.StdOut);
+            Assert.Empty(humanFile.StdErr);
+
+            CliResult jsonLink = Run("--json", regularLink);
+            Assert.Equal(ExitCodes.Ok, jsonLink.Exit);
+            JsonElement linkEnv = Envelope(jsonLink.StdOut);
+            Assert.True(linkEnv.GetProperty("ok").GetBoolean());
+            Assert.Equal("object", linkEnv.GetProperty("result").GetProperty("root_kind").GetString());
+            Assert.Equal(JsonValueKind.Null, linkEnv.GetProperty("error").ValueKind);
+            Assert.Empty(jsonLink.StdErr);
+
+            string fifo = Path.Combine(root, "pipe");
+            int mk = MkFifo(fifo, 0x180);
+            Assert.Equal(0, mk);
+            string fifoLink = Path.Combine(root, "pipe-link");
+            File.CreateSymbolicLink(fifoLink, fifo);
+
+            AssertNotAFilePromptly(fifo);
+            AssertNotAFilePromptly(fifoLink);
+        }
+        finally
+        {
+            DeleteFixture(root);
+        }
+    }
+
+    private static void AssertNotAFilePromptly(string path)
+    {
+        CliResult human = RunBounded(2000, path);
+        Assert.Equal(ExitCodes.InvalidInput, human.Exit);
+        Assert.Empty(human.StdOut);
+        Assert.Contains("not a regular file", human.StdErr);
+        Assert.DoesNotContain("valid", human.StdOut);
+
+        CliResult json = RunBounded(2000, "--json", path);
+        Assert.Equal(ExitCodes.InvalidInput, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("not_a_file", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        Assert.Empty(json.StdErr);
+        Assert.DoesNotContain("\"root_kind\"", json.StdOut);
+    }
+
+    /// <summary>启动 jsoncheck 子进程。超时则杀掉整棵进程树，避免 FIFO / 管道上的阻塞读取留下来。</summary>
+    private static CliResult RunBounded(int timeoutMs, params string[] args)
+    {
+        string dir = Path.GetDirectoryName(typeof(Program).Assembly.Location)!;
+        string exe = Path.Combine(dir, OperatingSystem.IsWindows() ? "jsoncheck.exe" : "jsoncheck");
+        var psi = new ProcessStartInfo(exe)
+        {
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            UseShellExecute = false,
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
+        };
+        foreach (string arg in args)
+        {
+            psi.ArgumentList.Add(arg);
+        }
+
+        using Process proc = Process.Start(psi)!;
+        try
+        {
+            proc.StandardInput.Close();
+            Task<string> stdoutTask = proc.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = proc.StandardError.ReadToEndAsync();
+            if (!proc.WaitForExit(timeoutMs))
+            {
+                KillProcess(proc);
+                _ = stdoutTask.Wait(1000);
+                _ = stderrTask.Wait(1000);
+                Assert.Fail($"jsoncheck 未在 {timeoutMs}ms 内返回，已终止进程");
+            }
+
+            proc.WaitForExit();
+            return new CliResult(
+                proc.ExitCode,
+                stdoutTask.GetAwaiter().GetResult().ReplaceLineEndings("\n"),
+                stderrTask.GetAwaiter().GetResult().ReplaceLineEndings("\n"));
+        }
+        finally
+        {
+            if (!proc.HasExited)
+            {
+                KillProcess(proc);
+            }
+        }
+    }
+
+    private static void KillProcess(Process proc)
+    {
+        try
+        {
+            proc.Kill(entireProcessTree: true);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (NotSupportedException)
+        {
+            try { proc.Kill(); }
+            catch (InvalidOperationException) { }
+        }
+
+        proc.WaitForExit(2000);
+    }
+
+    private static void DeleteFixture(string root)
+    {
+        for (int i = 0; i < 8 && Directory.Exists(root); i++)
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+                return;
+            }
+            catch (IOException) when (i < 7)
+            {
+                Thread.Sleep(50);
+            }
+            catch (UnauthorizedAccessException) when (i < 7)
+            {
+                Thread.Sleep(50);
+            }
+        }
+    }
+
+    [LibraryImport("libc", EntryPoint = "mkfifo", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int MkFifo(string path, uint mode);
 }
 
 /// <summary>xUnit 2 在发现测试时写入 <see cref="FactAttribute.Skip"/>，不用 xUnit 3 的动态跳过。</summary>
@@ -1209,6 +1429,30 @@ public sealed class UnixOnlyFactAttribute : FactAttribute
         if (OperatingSystem.IsWindows())
         {
             Skip = "这些名字在 Windows 上是保留设备，不能当作普通文件创建";
+        }
+    }
+}
+
+/// <summary>FIFO 只能在 Unix 上创建。Windows 上跳过，不能代替实跑验收。</summary>
+public sealed class UnixFifoFactAttribute : FactAttribute
+{
+    public UnixFifoFactAttribute()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            Skip = "FIFO 类型探测只在 Unix 上实跑";
+        }
+    }
+}
+
+/// <summary>命名管道回归只在 Windows 上实跑。</summary>
+public sealed class WindowsPipeFactAttribute : FactAttribute
+{
+    public WindowsPipeFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = "命名管道只在 Windows 上验证非阻塞拒绝";
         }
     }
 }

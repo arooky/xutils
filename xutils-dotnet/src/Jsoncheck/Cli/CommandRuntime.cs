@@ -1,8 +1,10 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 
 namespace Jsoncheck;
 
@@ -19,7 +21,7 @@ internal static class StdinCapture
     internal static void Capture() => Initial = Console.In;
 }
 
-internal static class CommandRuntime
+internal static partial class CommandRuntime
 {
     /// <summary>执行一次或多次校验并写出人类轨或 envelope/JSONL；返回进程退出码。</summary>
     internal static int Execute(ParseResult parseResult, GlobalOptions globals, Argument<string[]> fileArgument)
@@ -227,11 +229,9 @@ internal static class CommandRuntime
 
         try
         {
-            var attr = File.GetAttributes(path);
-            if ((attr & FileAttributes.Directory) != 0)
-            {
-                throw JsoncheckException.NotAFile(path);
-            }
+            // 目录位不够：FIFO / 管道的属性同样不是目录，接着 ReadAllBytes 会阻塞。
+            // 先做非阻塞类型探测，直接路径和符号链接目标都要是普通文件。
+            EnsureRegularFile(path);
             return File.ReadAllBytes(path);
         }
         catch (JsoncheckException)
@@ -350,5 +350,277 @@ internal static class CommandRuntime
         int win32 = ex.HResult & 0xFFFF;
         // ERROR_INVALID_NAME, ERROR_BAD_PATHNAME, ERROR_FILENAME_EXCED_RANGE
         return win32 is 123 or 161 or 206;
+    }
+
+    /// <summary>
+    /// 打开前确认路径（跟随符号链接之后）是普通文件。
+    /// Unix 用 <c>stat</c>（不打开，FIFO 不会阻塞），要求 <c>S_ISREG</c>。
+    /// Windows 用只读属性的 overlapped 打开，要求 <c>FILE_TYPE_DISK</c>；目录也是磁盘类型，所以还要排除目录位。
+    /// 探测失败时抛与 <see cref="File.GetAttributes"/> 同类的异常，交给 <see cref="ReadFile"/> 的既有分类。
+    /// </summary>
+    private static void EnsureRegularFile(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            EnsureRegularFileWindows(path);
+            return;
+        }
+
+        EnsureRegularFileUnix(path);
+    }
+
+    private static void EnsureRegularFileWindows(string path)
+    {
+        const uint fileReadAttributes = 0x80;
+        const uint shareAll = 0x7; // READ | WRITE | DELETE
+        const uint openExisting = 3;
+        const uint backupSemantics = 0x02000000;
+        const uint overlapped = 0x40000000;
+        const uint fileTypeDisk = 1;
+        const int errorPipeBusy = 231;
+
+        using SafeFileHandle handle = NativeProbe.CreateFileW(
+            WindowsProbePath(path),
+            fileReadAttributes,
+            shareAll,
+            IntPtr.Zero,
+            openExisting,
+            backupSemantics | overlapped,
+            IntPtr.Zero);
+        if (handle.IsInvalid)
+        {
+            int error = Marshal.GetLastWin32Error();
+            // 命名管道没有监听实例时立刻返回，不能再交给会阻塞的 ReadAllBytes。
+            if (error == errorPipeBusy)
+            {
+                throw JsoncheckException.NotAFile(path);
+            }
+
+            throw Win32OpenException(path, error);
+        }
+
+        uint fileType = NativeProbe.GetFileType(handle);
+        if (fileType != fileTypeDisk)
+        {
+            throw JsoncheckException.NotAFile(path);
+        }
+
+        if (!NativeProbe.GetFileInformationByHandle(handle, out NativeProbe.ByHandleFileInformation info))
+        {
+            throw Win32OpenException(path, Marshal.GetLastWin32Error());
+        }
+
+        const uint directory = 0x10;
+        const uint device = 0x40;
+        if ((info.FileAttributes & directory) != 0 || (info.FileAttributes & device) != 0)
+        {
+            throw JsoncheckException.NotAFile(path);
+        }
+    }
+
+    /// <summary>
+    /// 与 kvx 的探测一致：先取完整路径。未启用长路径时，长度达到 260 的路径要加 <c>\\?\</c>，
+    /// UNC 用 <c>\\?\UNC\</c>。已是 <c>\\?\</c> 或 <c>\\.\</c> 的不再改写，短路径保持原样。
+    /// 错误仍按调用方传入的原始路径分类。
+    /// </summary>
+    private static string WindowsProbePath(string path)
+    {
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch (ArgumentException)
+        {
+            return path;
+        }
+
+        if (full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal))
+        {
+            return full;
+        }
+
+        if (full.Length < 260)
+        {
+            return full;
+        }
+
+        if (full.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            return @"\\?\UNC\" + full[2..];
+        }
+
+        return @"\\?\" + full;
+    }
+
+    private static Exception Win32OpenException(string path, int error)
+    {
+        const int hresultMask = unchecked((int)0x80070000);
+        return error switch
+        {
+            2 => new FileNotFoundException(null, path),
+            3 => new DirectoryNotFoundException(path),
+            5 => new UnauthorizedAccessException(path),
+            206 => new PathTooLongException(path),
+            _ => new IOException(path) { HResult = hresultMask | error },
+        };
+    }
+
+    private static int _unixStatKind; // 0 未探测，1 stat，2 __xstat
+
+    private static void EnsureRegularFileUnix(string path)
+    {
+        const int bufferSize = 512;
+        const uint typeMask = 0xF000;
+        const uint regular = 0x8000;
+        IntPtr buffer = Marshal.AllocHGlobal(bufferSize);
+        try
+        {
+            var zeros = new byte[bufferSize];
+            Marshal.Copy(zeros, 0, buffer, bufferSize);
+            int rc;
+            try
+            {
+                rc = UnixStat(path, buffer);
+            }
+            catch (EntryPointNotFoundException ex)
+            {
+                throw new IOException($"file type probe unavailable: '{path}'", ex);
+            }
+            catch (DllNotFoundException ex)
+            {
+                throw new IOException($"file type probe unavailable: '{path}'", ex);
+            }
+
+            if (rc != 0)
+            {
+                ThrowErrno(path, Marshal.GetLastPInvokeError());
+            }
+
+            uint mode = ReadUnixMode(buffer);
+            if ((mode & typeMask) != regular)
+            {
+                throw JsoncheckException.NotAFile(path);
+            }
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    private static int UnixStat(string path, IntPtr buffer)
+    {
+        if (_unixStatKind == 2)
+        {
+            return NativeProbe.XStat(1, path, buffer);
+        }
+
+        try
+        {
+            int rc = NativeProbe.Stat(path, buffer);
+            _unixStatKind = 1;
+            return rc;
+        }
+        catch (EntryPointNotFoundException) when (_unixStatKind == 0 && OperatingSystem.IsLinux())
+        {
+            _unixStatKind = 2;
+            return NativeProbe.XStat(1, path, buffer);
+        }
+    }
+
+    /// <summary>
+    /// <c>st_mode</c> 偏移与 pathx 已核对的 <c>stat</c> 布局一致：macOS 的 <c>st_dev</c> 为 4 字节、<c>st_ino</c> 在偏移 8，故 mode 在偏移 4。
+    /// Linux x64 的 mode 在偏移 24；aarch64 在偏移 16。类型位都在低 16 位。
+    /// </summary>
+    private static uint ReadUnixMode(IntPtr buffer)
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            return unchecked((ushort)Marshal.ReadInt16(buffer, 4));
+        }
+
+        int offset = RuntimeInformation.OSArchitecture == Architecture.Arm64 ? 16 : 24;
+        return unchecked((uint)Marshal.ReadInt32(buffer, offset));
+    }
+
+    private static void ThrowErrno(string path, int errno)
+    {
+        int nameTooLong = OperatingSystem.IsMacOS() ? 63 : 36;
+        if (errno == 2)
+        {
+            throw new FileNotFoundException(null, path);
+        }
+
+        if (errno == 20)
+        {
+            throw new DirectoryNotFoundException(path);
+        }
+
+        if (errno is 1 or 13)
+        {
+            throw new UnauthorizedAccessException(path);
+        }
+
+        if (errno == nameTooLong)
+        {
+            throw new PathTooLongException(path);
+        }
+
+        if (errno == 22)
+        {
+            throw new ArgumentException(path, nameof(path));
+        }
+
+        // ELOOP 等其余错误与原先 GetAttributes 的 IOException 一样，读失败归权限不足。
+        throw new IOException(path);
+    }
+
+    /// <summary>源生成 P/Invoke。只查询类型，不读文件内容。</summary>
+    private static partial class NativeProbe
+    {
+        [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true,
+            StringMarshalling = StringMarshalling.Utf16)]
+        internal static partial SafeFileHandle CreateFileW(
+            string fileName,
+            uint desiredAccess,
+            uint shareMode,
+            IntPtr securityAttributes,
+            uint creationDisposition,
+            uint flagsAndAttributes,
+            IntPtr templateFile);
+
+        [LibraryImport("kernel32.dll", EntryPoint = "GetFileType")]
+        internal static partial uint GetFileType(SafeFileHandle file);
+
+        [LibraryImport("kernel32.dll", EntryPoint = "GetFileInformationByHandle", SetLastError = true)]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        internal static partial bool GetFileInformationByHandle(SafeFileHandle file, out ByHandleFileInformation info);
+
+        [LibraryImport("libc", EntryPoint = "stat", SetLastError = true,
+            StringMarshalling = StringMarshalling.Utf8)]
+        internal static partial int Stat(string path, IntPtr statBuffer);
+
+        [LibraryImport("libc", EntryPoint = "__xstat", SetLastError = true,
+            StringMarshalling = StringMarshalling.Utf8)]
+        internal static partial int XStat(int version, string path, IntPtr statBuffer);
+
+        [StructLayout(LayoutKind.Sequential)]
+        internal struct ByHandleFileInformation
+        {
+            public uint FileAttributes;
+            public uint CreationTimeLow;
+            public uint CreationTimeHigh;
+            public uint LastAccessTimeLow;
+            public uint LastAccessTimeHigh;
+            public uint LastWriteTimeLow;
+            public uint LastWriteTimeHigh;
+            public uint VolumeSerialNumber;
+            public uint FileSizeHigh;
+            public uint FileSizeLow;
+            public uint NumberOfLinks;
+            public uint FileIndexHigh;
+            public uint FileIndexLow;
+        }
     }
 }
