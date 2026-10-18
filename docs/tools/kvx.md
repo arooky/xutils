@@ -1,8 +1,8 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 状态：v0.3.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.1
+> 状态：v0.3.2 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.2
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。v0.3.1 不新增 flag，只收已有稳定化修复，不覆盖 `kvx-v0.3.0`。
+> 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。v0.3.1 不新增 flag，只收已有稳定化修复，不覆盖 `kvx-v0.3.0`。v0.3.2 不新增 flag、不改依赖：打开路径前确认是普通文件，FIFO / socket / 设备及指向它们的符号链接不再进入读内容。不覆盖 `kvx-v0.3.1`。
 
 ## 1. 一句话定位
 
@@ -55,13 +55,16 @@ kvx diff [--format toml] [options] <left> <right>
 | v0.1（已发布） | `inspect` `get` `diff`；简单 kv 方言；人类轨默认不打印值（inspect/diff）；双轨输出 | 最小可用集；`[section]` 视为非法行 |
 | v0.2（已发布） | 识别 `[section]`；机器轨键为限定名 `section.key`；无节时 `section` 为空串；get 可用 `--section` 或 `section.key`；diff 按限定名比较 | 已实现、合入 master 并以 `kvx-v0.2.0` 打标签 |
 | v0.3（已发布） | `--format toml`：TOML 表 → `section.key`；标量值为字符串；缺省不加 `--format` 仍走 v0.2 env/INI；未知 `--format` → 退出码 2 | 已发布 `kvx-v0.3.0`（本版不覆盖） |
-| **v0.3.1（本版补丁）** | 不新增 flag。管道 stdout 固定 UTF-8；stdin 非法字节按原始字节拒绝；TOML 表名不含点；非法路径不再记成权限不足；非法键与节名诊断不回显原文 | 命令面与 v0.3.0 相同；envelope `version` 为 `0.3.1` |
+| v0.3.1（已发布） | 不新增 flag。管道 stdout 固定 UTF-8；stdin 非法字节按原始字节拒绝；TOML 表名不含点；非法路径不再记成权限不足；非法键与节名诊断不回显原文 | 已发布 `kvx-v0.3.1`（本版不覆盖） |
+| **v0.3.2（本版补丁）** | 不新增 flag。直接路径与符号链接目标都必须是普通文件，否则 `not_a_file` / **3**，且不打开。FIFO、socket、字符设备、块设备（含指向它们的符号链接）不再读内容。指向普通文件的符号链接仍跟随。目录、缺失、权限、非法路径分类不变。显式 `-` 仍读 stdin 管道 | 命令面与 v0.3.1 相同；envelope `version` 为 `0.3.2` |
 | v0.4+（仅记录不实现） | YAML、自动 `--format` 探测、完整 TOML 全家桶 | 见 §6 |
 | 更后 | `set` / 写回 / 原地编辑 | **明确非目标**，见 §6 |
 
 v0.3 兼容：不传 `--format` 时解析、人类轨、查找、退出码与 v0.2 相同。不按扩展名探测方言。
 
 v0.3.1 兼容：命令面、退出码与 result 字段与 `kvx-v0.3.0` 相同，仅 `-V` / 帮助版本与 envelope `version` 为 `0.3.1`。不覆盖 `kvx-v0.3.0`。
+
+v0.3.2 兼容：命令面、退出码与 result 字段与 `kvx-v0.3.1` 相同，仅 `-V` / 帮助版本与 envelope `version` 为 `0.3.2`。普通文件、目录、缺失、权限、非法路径与显式 stdin 行为不变。直接路径或符号链接目标若是 FIFO、socket、字符设备或块设备，inspect/get/diff 在打开前退出码 **3**（`not_a_file`），不再阻塞。不覆盖 `kvx-v0.3.1`。
 
 v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 
@@ -73,7 +76,7 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v / `--reveal` 同现时 -q 优先** |
 | `-v, --verbose` | inspect/diff 人类轨打印截断或脱敏后的值 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.3.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.3.2` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -138,7 +141,7 @@ database.port
 
 - 首条无法解析的行 → `error.code="invalid_line"`，退出码 **3**（整文件不半解析）
 - 非法 UTF-8 → `error.code="invalid_encoding"`，退出码 **3**
-- 路径存在但是目录或其他非普通文件 → `error.code="not_a_file"`，退出码 **3**
+- 路径存在但是目录，或其他非普通文件（FIFO、socket、字符设备、块设备，以及指向这些类型的符号链接）→ `error.code="not_a_file"`，退出码 **3**。类型只用目标平台的元数据探测（不把「非目录」当成普通文件，也不先打开再判断），因此不会在 FIFO 上阻塞。指向普通文件的符号链接仍跟随并读取目标内容。目录、不存在、无权限、非法路径的分类与 v0.3.1 相同
 - 空路径字符串 → `error.code="invalid_path"`，退出码 **3**
 - 文件不存在 → `error.code="not_found"`，退出码 **4**
 - 无权读取 → `error.code="permission_denied"`，退出码 **5**
@@ -227,7 +230,7 @@ different:
 
 ### 2.3 stdin 批处理
 
-v0.3 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **整份**当作一个文档。diff 不读 stdin。`--format toml` 对 stdin 同样生效。stdin 与文件相同：按原始字节做严格 UTF-8，可剥离 BOM；不经控制台代码页把非法字节换成 U+FFFD。
+v0.3 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **整份**当作一个文档。diff 不读 stdin。`--format toml` 对 stdin 同样生效。stdin 与文件相同：按原始字节做严格 UTF-8，可剥离 BOM；不经控制台代码页把非法字节换成 U+FFFD。显式 `-` 读的是标准输入，可以是管道；这不是文件系统上的 FIFO，不走 `not_a_file`。
 
 ### 2.4 方言（缺省：v0.2 env/INI）
 
@@ -327,7 +330,7 @@ kvx diff --format toml left.toml right.toml
 | 0 | 成功 / 结果为是 | inspect 解析成功；get 键存在；diff 映射相同 |
 | 1 | 一般性失败 / 结果为否 | get 键不存在；diff 映射不同 |
 | 2 | 用法错误 | 缺子命令、未知子命令、未知 flag、缺少或多余参数、未知 `--format` |
-| 3 | 输入无效 | 非法 UTF-8、非法行、空路径、非普通文件、空键名、非法节名、diff 的 `-` |
+| 3 | 输入无效 | 非法 UTF-8、非法行、空路径、目录或其他非普通文件（含 FIFO、socket、字符/块设备，以及指向它们的符号链接；元数据判定，不打开）、空键名、非法节名、diff 的 `-` |
 | 4 | 资源不存在 | 文件不存在 |
 | 5 | 权限不足 | 无权读取该文件 |
 | 10-63 | 暂无占用 | 预留 |
@@ -344,7 +347,7 @@ inspect 成功（无节文件；加法字段 `section` 为空串）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -367,7 +370,7 @@ inspect 带节（INI 或 `--format toml`；`key` 为限定名）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -389,7 +392,7 @@ get 键不存在（`ok=false` 且 `result` 仍给出报告）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "command": "get",
   "ok": false,
   "result": {
@@ -412,7 +415,7 @@ diff 有差异（`ok=false` 且 `result` 仍给出报告；无节时 `key` 与 v
 ```json
 {
   "tool": "kvx",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "command": "diff",
   "ok": false,
   "result": {
@@ -493,9 +496,9 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 | 文件 | v0.3 | 说明 |
 |------|------|------|
 | `xutils-dotnet/src/Kvx` 与 `tests/Kvx.Tests` | 改 | 本工具实现与测试 |
-| `scripts/smoke.ps1` | 改 | v0.3.1 把 kvx 的 `-V` 与 envelope 版本串升到 `0.3.1`；不改其他工具 |
+| `scripts/smoke.ps1` | 改 | v0.3.2 把 kvx 的 `-V` 与 envelope 版本串升到 `0.3.2`；不改其他工具 |
 | `samples/generate.ps1` | 不改 | v0.3 已幂等生成 `fixtures/kv/app.toml` |
-| `README.md` | 改 | kvx 行升到 v0.3.1 |
+| `README.md` | 改 | kvx 行升到 v0.3.2 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `kvx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -511,7 +514,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `kvx.exe` |
 | `linux-x64` / `osx-arm64` | `kvx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.1`。不覆盖 `kvx-v0.3.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.2`。不覆盖 `kvx-v0.3.1`。
 
 ## 9. 实现与测试要点
 
@@ -522,8 +525,10 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测跨平台用例：CRLF 文件；UTF-8 中文值；Windows 路径 `/` 与 `\`；重复键后写覆盖；敏感键人类轨不默认打印全文；get 缺键=1；diff 差异=1
 - 必测节：合法 `[section]`；跨节同名本地键是两条；`--section` 与 `section.key` 同源；无节文件 JSON `section` 为空串且键名不变；非法节头仍 `invalid_line`
 - 必测 TOML：`--format toml` 表映射 `section.key`；int/bool/float 字面规范化；缺省不加 `--format` 仍走 env/INI（含 `:` 分隔仍合法）；未知 `--format` 退出码 2；`[[array]]` / 点分键 / inline table 为 `invalid_line`
+- 读路径：`File.GetAttributes` 只用于保留目录 / 缺失 / 权限 / 非法路径分类（它不打开 FIFO）。随后确认普通文件，确认之后才 `ReadAllBytes`。Windows 用 `CreateFileW`（仅 `FILE_READ_ATTRIBUTES`、共享全开、`FILE_FLAG_BACKUP_SEMANTICS`）加 `GetFileType` / `GetFileInformationByHandle`；长路径失败时用 `\\?\` 再试一次。不用 `FindFirstFile`，以免父目录拒绝列目录（RD）而文件本身可读时被记成权限不足。命名管道与 `NUL`/`CON` 不是磁盘文件，目录看句柄属性，均 `not_a_file`。Linux 只做一次跟随链接的 `statx`（失败再 `stat`），不再先 `lstat`；FIFO 与指向 FIFO 的链接都得到非普通类型。macOS 仍用 `lstat`/`stat`。指向普通文件的符号链接继续跟随。探测用 `LibraryImport`（AOT 源生成，无新依赖）；csproj 因此打开 `AllowUnsafeBlocks`
+- POSIX：临时 FIFO、指向该 FIFO 的符号链接、指向普通文件的符号链接交给**外部** kvx 进程。FIFO 与 FIFO 链接的人类轨和 `--json` 均为退出码 3 / `not_a_file`；普通文件链接仍读到内容。测试有时限，超时则杀掉进程树；`finally` 只删除本用例创建的临时目录。非 POSIX 不执行该用例，缺平台时不得把跳过当成已实跑
 - 交叉点（最小）：见 §7.2
 
 ## 10. v0.3 范围冻结
 
-v0.3 只交付 `--format toml` 子集。v0.3.1 不新增 flag、不做 YAML。YAML、自动探测、完整 TOML 全家桶、set/写回、jq 式查询、完整 INI 全家桶、插值、man/completion 不得以“顺便”名义进入本版。
+v0.3 只交付 `--format toml` 子集。v0.3.1 不新增 flag、不做 YAML。v0.3.2 不新增 flag、不改依赖，只补上「非普通文件不打开」这条已有契约。YAML、自动探测、完整 TOML 全家桶、set/写回、jq 式查询、完整 INI 全家桶、插值、man/completion 不得以“顺便”名义进入本版。

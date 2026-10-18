@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Text;
@@ -132,7 +133,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("kvx 0.3.1\n", r.StdOut);
+        Assert.Equal("kvx 0.3.2\n", r.StdOut);
     }
 
     [Theory]
@@ -295,7 +296,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("kvx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.2", env.GetProperty("version").GetString());
         Assert.Equal("inspect", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -459,6 +460,162 @@ public class CliTests
         Assert.Contains("not a regular file", r.StdErr);
     }
 
+    /// <summary>
+    /// POSIX FIFO 与指向它的符号链接必须在打开前退出 3。外部进程带时限，超时杀掉进程树。
+    /// 非 POSIX 在发现阶段 Skip，不把直接 return 当成通过。
+    /// </summary>
+    [UnixOnlyFact]
+    public void UnixFifoAndLinks_NotAFile_DoesNotBlock()
+    {
+        string root = Directory.CreateTempSubdirectory("kvx-fifo-").FullName;
+        try
+        {
+            string fifo = Path.Combine(root, "pipe");
+            string fifoLink = Path.Combine(root, "pipe-link");
+            string regular = Path.Combine(root, "regular.env");
+            string fileLink = Path.Combine(root, "file-link");
+            File.WriteAllText(regular, "A=1\n");
+            CreateFifo(fifo);
+            File.CreateSymbolicLink(fifoLink, fifo);
+            File.CreateSymbolicLink(fileLink, regular);
+
+            string fifoKind = StatFileType(fifo);
+            string linkKind = StatFileType(fifoLink);
+            Assert.Contains("fifo", fifoKind, StringComparison.OrdinalIgnoreCase);
+            Assert.True(
+                linkKind.Contains("symbolic", StringComparison.OrdinalIgnoreCase)
+                || linkKind.Contains("link", StringComparison.OrdinalIgnoreCase),
+                $"FIFO 链接类型异常：{linkKind}");
+
+            CliResult followedHuman = RunBounded(FifoBoundMs, "--no-color", "-q", "inspect", fileLink);
+            Assert.Equal(ExitCodes.Ok, followedHuman.Exit);
+            Assert.Equal("A\n", followedHuman.StdOut);
+
+            CliResult followedJson = RunBounded(FifoBoundMs, "--json", "get", fileLink, "A");
+            Assert.Equal(ExitCodes.Ok, followedJson.Exit);
+            Assert.Equal("1", Envelope(followedJson.StdOut).GetProperty("result").GetProperty("value").GetString());
+
+            CliResult fifoHuman = RunBounded(FifoBoundMs, "--no-color", "inspect", fifo);
+            Assert.Equal(ExitCodes.InvalidInput, fifoHuman.Exit);
+            Assert.Equal("", fifoHuman.StdOut);
+            Assert.Contains("not a regular file", fifoHuman.StdErr);
+
+            CliResult fifoJson = RunBounded(FifoBoundMs, "--json", "inspect", fifo);
+            Assert.Equal(ExitCodes.InvalidInput, fifoJson.Exit);
+            Assert.Equal("", fifoJson.StdErr);
+            JsonElement fifoEnv = Envelope(fifoJson.StdOut);
+            Assert.False(fifoEnv.GetProperty("ok").GetBoolean());
+            Assert.Equal("not_a_file", fifoEnv.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, fifoEnv.GetProperty("result").ValueKind);
+
+            CliResult linkHuman = RunBounded(FifoBoundMs, "--no-color", "get", fifoLink, "A");
+            Assert.Equal(ExitCodes.InvalidInput, linkHuman.Exit);
+            Assert.Equal("", linkHuman.StdOut);
+            Assert.Contains("not a regular file", linkHuman.StdErr);
+
+            CliResult linkJson = RunBounded(FifoBoundMs, "--json", "get", fifoLink, "A");
+            Assert.Equal(ExitCodes.InvalidInput, linkJson.Exit);
+            Assert.Equal("", linkJson.StdErr);
+            JsonElement linkEnv = Envelope(linkJson.StdOut);
+            Assert.False(linkEnv.GetProperty("ok").GetBoolean());
+            Assert.Equal("not_a_file", linkEnv.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, linkEnv.GetProperty("result").ValueKind);
+        }
+        finally
+        {
+            DeleteOwnedFifoFixture(root);
+        }
+    }
+
+    /// <summary>父目录拒绝列目录（RD），文件本身仍可读时 get 必须成功。FindFirstFile 会把这种情况记成退出码 5。</summary>
+    [SupportedOSPlatform("windows")]
+    [WindowsOnlyFact]
+    public void ParentListDenied_GetStillReadsFile()
+    {
+        string root = Directory.CreateTempSubdirectory("kvx-acl-").FullName;
+        string user = WindowsIdentity.GetCurrent().Name;
+        bool denied = false;
+        try
+        {
+            string file = Path.Combine(root, "app.env");
+            File.WriteAllText(file, "A=1\n");
+            RunOwnedIcacls(root, "/deny", $"{user}:(RD)");
+            denied = true;
+
+            CliResult result = Run("--json", "get", file, "A");
+            Assert.Equal(ExitCodes.Ok, result.Exit);
+            Assert.Equal("1", Envelope(result.StdOut).GetProperty("result").GetProperty("value").GetString());
+        }
+        finally
+        {
+            try
+            {
+                if (denied)
+                {
+                    RunOwnedIcacls(root, "/remove:d", user);
+                }
+            }
+            finally
+            {
+                DeleteOwnedTempFixture(root, "kvx-acl-");
+            }
+        }
+    }
+
+    [Fact]
+    public void SymlinkToRegularFile_IsFollowed()
+    {
+        using var tmp = new TempDir();
+        string file = tmp.Write("app.env", "A=1\n");
+        string link = Path.Combine(tmp.Root, "link.env");
+        File.CreateSymbolicLink(link, file);
+
+        CliResult human = Run("-q", "get", link, "A");
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Equal("1\n", human.StdOut);
+
+        CliResult json = Run("--json", "get", link, "A");
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        Assert.Equal("1", Envelope(json.StdOut).GetProperty("result").GetProperty("value").GetString());
+    }
+
+    [SupportedOSPlatform("windows")]
+    [WindowsOnlyFact]
+    public void NulAndCon_NotAFile()
+    {
+        foreach (string device in new[] { "NUL", "CON" })
+        {
+            CliResult result = RunBounded(FifoBoundMs, "--json", "get", device, "A");
+            Assert.Equal(ExitCodes.InvalidInput, result.Exit);
+            Assert.Equal("", result.StdErr);
+            JsonElement env = Envelope(result.StdOut);
+            Assert.False(env.GetProperty("ok").GetBoolean());
+            Assert.Equal("not_a_file", env.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    [WindowsOnlyFact]
+    public void NamedPipe_NotAFile_DoesNotBlock()
+    {
+        string name = "kvx-pipe-" + Guid.NewGuid().ToString("N");
+        using var server = new System.IO.Pipes.NamedPipeServerStream(
+            name,
+            System.IO.Pipes.PipeDirection.InOut,
+            1,
+            System.IO.Pipes.PipeTransmissionMode.Byte,
+            System.IO.Pipes.PipeOptions.Asynchronous);
+        string path = @"\\.\pipe\" + name;
+        CliResult result = RunBounded(FifoBoundMs, "--json", "get", path, "A");
+        Assert.Equal(ExitCodes.InvalidInput, result.Exit);
+        Assert.Equal("", result.StdErr);
+        JsonElement env = Envelope(result.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("not_a_file", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
     [Fact]
     public void InvalidLine_Exit3()
     {
@@ -562,7 +719,7 @@ public class CliTests
         CliResult r = RunInCwd(tmp.Root, "--json", "get", "app.ini", "database.host");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.2", env.GetProperty("version").GetString());
         Assert.Equal("database.host", env.GetProperty("result").GetProperty("key").GetString());
         Assert.Equal("database", env.GetProperty("result").GetProperty("section").GetString());
         Assert.Equal("localhost", env.GetProperty("result").GetProperty("value").GetString());
@@ -653,7 +810,7 @@ public class CliTests
         CliResult json = Run("--json", "--format", "toml", "inspect", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.2", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("localhost", FindEntry(result, "database.host").GetProperty("value").GetString());
         Assert.Equal("1433", FindEntry(result, "database.port").GetProperty("value").GetString());
@@ -1363,5 +1520,244 @@ public class CliTests
         }
 
         throw new InvalidOperationException($"missing entry {key}");
+    }
+
+    private const int FifoBoundMs = 5_000;
+
+    private static void CreateFifo(string path)
+    {
+        var start = new ProcessStartInfo("mkfifo")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add("-m");
+        start.ArgumentList.Add("600");
+        start.ArgumentList.Add(path);
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 mkfifo");
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        _ = process.StandardOutput.ReadToEndAsync();
+        if (!process.WaitForExit(FifoBoundMs))
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(FifoBoundMs);
+            throw new TimeoutException("mkfifo 超时，已终止");
+        }
+
+        if (!error.Wait(FifoBoundMs))
+        {
+            throw new TimeoutException("mkfifo 错误输出未排空");
+        }
+
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"mkfifo 失败：{error.Result}");
+        }
+    }
+
+    /// <summary>用系统 stat 确认夹具类型。默认不跟随符号链接，也不打开 FIFO。</summary>
+    private static string StatFileType(string path)
+    {
+        var start = new ProcessStartInfo("stat")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        if (OperatingSystem.IsLinux())
+        {
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("%F");
+        }
+        else
+        {
+            start.ArgumentList.Add("-f");
+            start.ArgumentList.Add("%HT");
+        }
+
+        start.ArgumentList.Add(path);
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 stat");
+        Task<string> output = process.StandardOutput.ReadToEndAsync();
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(FifoBoundMs))
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(FifoBoundMs);
+            throw new TimeoutException("stat 超时，已终止");
+        }
+
+        if (!Task.WaitAll([output, error], FifoBoundMs))
+        {
+            throw new TimeoutException("stat 输出未排空");
+        }
+
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"stat 失败：{error.Result}");
+        }
+
+        return output.Result.Trim();
+    }
+
+    /// <summary>外部 kvx。先等退出再读完输出；超时则杀掉整个进程树，避免卡在 FIFO 的 open 上。</summary>
+    private static CliResult RunBounded(int timeoutMs, params string[] args)
+    {
+        var start = new ProcessStartInfo(KvxExe())
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (string arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 kvx");
+        process.StandardInput.Close();
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        bool exited = false;
+        try
+        {
+            exited = process.WaitForExit(timeoutMs);
+            if (!exited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(timeoutMs);
+            }
+            else
+            {
+                process.WaitForExit();
+            }
+
+            if (!Task.WaitAll([stdout, stderr], timeoutMs))
+            {
+                throw new TimeoutException("kvx 输出未在期限内排空");
+            }
+
+            if (!exited)
+            {
+                throw new TimeoutException("kvx 在期限内未退出，已终止进程树");
+            }
+
+            return new CliResult(
+                process.ExitCode,
+                stdout.Result.ReplaceLineEndings("\n"),
+                stderr.Result.ReplaceLineEndings("\n"));
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                process.WaitForExit(timeoutMs);
+            }
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void RunOwnedIcacls(string root, params string[] args)
+    {
+        string name = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (!name.StartsWith("kvx-acl-", StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException($"拒绝操作非本用例目录：{root}");
+        }
+
+        string exe = Path.Combine(Environment.SystemDirectory, "icacls.exe");
+        var start = new ProcessStartInfo(exe)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add(root);
+        foreach (string arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 icacls");
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        if (!process.WaitForExit(FifoBoundMs))
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(FifoBoundMs);
+            throw new TimeoutException("icacls 超时，已终止");
+        }
+
+        if (!Task.WaitAll([stdout, stderr], FifoBoundMs))
+        {
+            throw new TimeoutException("icacls 输出未排空");
+        }
+
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"icacls 失败：{stdout.Result} {stderr.Result}");
+        }
+    }
+
+    private static void DeleteOwnedFifoFixture(string root) => DeleteOwnedTempFixture(root, "kvx-fifo-");
+
+    private static void DeleteOwnedTempFixture(string root, string prefix)
+    {
+        string name = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (!name.StartsWith(prefix, StringComparison.Ordinal) || !Directory.Exists(root))
+        {
+            return;
+        }
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(50);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 4)
+            {
+                Thread.Sleep(50);
+            }
+        }
+    }
+}
+
+/// <summary>非 POSIX 上 Skip，避免用例体直接 return 被记成通过。</summary>
+internal sealed class UnixOnlyFactAttribute : FactAttribute
+{
+    public UnixOnlyFactAttribute()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS())
+        {
+            Skip = "需要 Linux 或 macOS 实跑 FIFO";
+        }
+    }
+}
+
+/// <summary>仅 Windows 执行；其他平台 Skip。</summary>
+internal sealed class WindowsOnlyFactAttribute : FactAttribute
+{
+    public WindowsOnlyFactAttribute()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            Skip = "仅 Windows";
+        }
     }
 }
