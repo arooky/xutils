@@ -180,7 +180,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("linex 0.3.2\n", r.StdOut);
+        Assert.Equal("linex 0.3.3\n", r.StdOut);
     }
 
     [Theory]
@@ -237,7 +237,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("linex", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.3", env.GetProperty("version").GetString());
         Assert.Equal("linex", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -434,7 +434,7 @@ public class CliTests
         CliResult withFlag = Run("--json", "--longer-than", "3", path);
         Assert.Equal(ExitCodes.Ok, withFlag.Exit);
         JsonElement env = Envelope(withFlag.StdOut);
-        Assert.Equal("0.3.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.3", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(3, result.GetProperty("longer_than").GetInt32());
         Assert.Equal(1, result.GetProperty("hits").GetArrayLength());
@@ -564,7 +564,7 @@ public class CliTests
         CliResult json = Run("--json", "--histogram", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.3.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.3.3", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(7, result.GetProperty("lines").GetInt32());
         JsonElement hist = result.GetProperty("histogram");
@@ -1038,6 +1038,181 @@ public class CliTests
             stderr.ReplaceLineEndings("\n"));
     }
 
+    /// <summary>
+    /// 显式 FIFO 与 /dev/null 必须在打开前退出 3；目录里的 FIFO 静默跳过。
+    /// 外部进程带时限，超时杀掉进程树。进程内 ReadAllBytes 会卡住测试宿主。
+    /// </summary>
+    [LinuxOnlyFact]
+    public void LinuxNonRegularFile_DoesNotBlock()
+    {
+        string root = Directory.CreateTempSubdirectory("linex-fifo-").FullName;
+        try
+        {
+            string scan = Path.Combine(root, "scan");
+            Directory.CreateDirectory(scan);
+            string keep = Path.Combine(scan, "keep.txt");
+            File.WriteAllText(keep, "yes\n");
+            string fifo = Path.Combine(scan, "skip-me.fifo");
+            CreateFifo(fifo);
+
+            CliResult explicitJson = RunBounded(FifoBoundMs, "--json", fifo);
+            Assert.Equal(ExitCodes.InvalidInput, explicitJson.Exit);
+            JsonElement explicitEnv = Envelope(explicitJson.StdOut);
+            Assert.False(explicitEnv.GetProperty("ok").GetBoolean());
+            Assert.Equal("not_a_file", explicitEnv.GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, explicitEnv.GetProperty("result").ValueKind);
+
+            CliResult scanned = RunBounded(FifoBoundMs, "--json", scan);
+            Assert.Equal(ExitCodes.Ok, scanned.Exit);
+            JsonElement result = Envelope(scanned.StdOut).GetProperty("result");
+            Assert.Equal(1, result.GetProperty("files").GetInt32());
+            Assert.Equal(1, result.GetProperty("items").GetArrayLength());
+            Assert.Contains("keep.txt", result.GetProperty("items")[0].GetProperty("path").GetString());
+            Assert.DoesNotContain("skip-me.fifo", result.GetProperty("items").ToString());
+            Assert.Equal(0, result.GetProperty("errors").GetArrayLength());
+
+            if (File.Exists("/dev/null"))
+            {
+                CliResult device = RunBounded(FifoBoundMs, "--json", "/dev/null");
+                Assert.Equal(ExitCodes.InvalidInput, device.Exit);
+                JsonElement deviceEnv = Envelope(device.StdOut);
+                Assert.False(deviceEnv.GetProperty("ok").GetBoolean());
+                Assert.Equal("not_a_file", deviceEnv.GetProperty("error").GetProperty("code").GetString());
+                Assert.Equal(JsonValueKind.Null, deviceEnv.GetProperty("result").ValueKind);
+            }
+        }
+        finally
+        {
+            DeleteOwnedFifoFixture(root);
+        }
+    }
+
+    private const int FifoBoundMs = 5_000;
+
+    private static void CreateFifo(string path)
+    {
+        var start = new ProcessStartInfo("mkfifo")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add("-m");
+        start.ArgumentList.Add("600");
+        start.ArgumentList.Add(path);
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 mkfifo");
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        _ = process.StandardOutput.ReadToEndAsync();
+        if (!process.WaitForExit(FifoBoundMs))
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(FifoBoundMs);
+            throw new TimeoutException("mkfifo 超时，已终止");
+        }
+
+        if (!error.Wait(FifoBoundMs))
+        {
+            throw new TimeoutException("mkfifo 错误输出未排空");
+        }
+
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"mkfifo 失败：{error.Result}");
+        }
+    }
+
+    /// <summary>外部 linex。先等退出再读完输出；超时则杀掉整个进程树，避免卡在 FIFO 的 open 上。</summary>
+    private static CliResult RunBounded(int timeoutMs, params string[] args)
+    {
+        var start = new ProcessStartInfo(LinexExe())
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (string arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 linex");
+        process.StandardInput.Close();
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        bool exited = false;
+        try
+        {
+            exited = process.WaitForExit(timeoutMs);
+            if (!exited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(timeoutMs);
+            }
+            else
+            {
+                process.WaitForExit();
+            }
+
+            if (!Task.WaitAll([stdout, stderr], timeoutMs))
+            {
+                throw new TimeoutException("linex 输出未在期限内排空");
+            }
+
+            if (!exited)
+            {
+                throw new TimeoutException("linex 在期限内未退出，已终止进程树");
+            }
+
+            return new CliResult(
+                process.ExitCode,
+                stdout.Result.ReplaceLineEndings("\n"),
+                stderr.Result.ReplaceLineEndings("\n"));
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                process.WaitForExit(timeoutMs);
+            }
+        }
+    }
+
+    private static void DeleteOwnedFifoFixture(string root)
+    {
+        string name = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (!name.StartsWith("linex-fifo-", StringComparison.Ordinal) || !Directory.Exists(root))
+        {
+            return;
+        }
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(50);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 4)
+            {
+                Thread.Sleep(50);
+            }
+        }
+    }
+
     private static string LinexExe()
     {
         var baseDir = new DirectoryInfo(AppContext.BaseDirectory);
@@ -1049,6 +1224,18 @@ public class CliTests
             "src", "Linex", "bin", config, "net10.0", file));
         Assert.True(File.Exists(exe), $"找不到 linex 可执行文件：{exe}");
         return exe;
+    }
+}
+
+/// <summary>仅 Linux 执行；其他平台 Skip。FIFO 不能在发现阶段直接 return，否则会被记成通过。</summary>
+internal sealed class LinuxOnlyFactAttribute : FactAttribute
+{
+    public LinuxOnlyFactAttribute()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Skip = "需要 Linux 实跑 FIFO";
+        }
     }
 }
 

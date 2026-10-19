@@ -1,6 +1,6 @@
 # diffline — 两个文本文件的行级差异摘要
 
-> 状态：v0.4.2 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.2 · 日期：2026-10-19
+> 状态：v0.4.3 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.3 · 日期：2026-10-19
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.3 已发布 `--ignore-space`（去首尾空白）与 `--ignore-case`（OrdinalIgnoreCase）。v0.4 只做 **`--collapse-space`**（比较前把行内连续空白折成单个空格）。缺省不加，与 v0.3 兼容（仅 `version` 升位）。可与 `--ignore-space` / `--ignore-case` 同用（顺序写死：先按 `--ignore-space` 决定是否 Trim，再折叠行内空白，再按 `--ignore-case` 比较）。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。不改 linex。
 
@@ -25,13 +25,16 @@ diffline [options] <left> <right>
 | v0.3（已发布） | `--ignore-case`：行比较改 OrdinalIgnoreCase；可与 `--ignore-space` 同用（先 Trim 再忽略大小写） | 标签 `diffline-v0.3.0`；不传该 flag 时比较规则与 v0.2 相同 |
 | v0.4（已发布） | `--collapse-space`：比较前把行内连续空格/TAB 折成单个空格；可与 `--ignore-space` / `--ignore-case` 同用（先 Trim，再折叠，再忽略大小写） | 标签 `diffline-v0.4.0`（本版不覆盖）；不传该 flag 时比较规则与 v0.3 相同（当时 envelope `version` 为 `0.4.0`，不新增 result 字段） |
 | v0.4.1（已发布） | 无新 flag。平台拒绝的路径回到退出码 3；单侧空比较不再做平方分配 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `diffline-v0.4.0` |
-| **v0.4.2（本版补丁）** | 无新 flag。非 Windows 上超长文件名或超过 PATH_MAX 的路径按不存在处理，退出码 4；Windows 上超长组件仍是退出码 3 | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.4.2`；不覆盖 `diffline-v0.4.1` |
+| v0.4.2（已发布） | 无新 flag。非 Windows 上超长文件名或超过 PATH_MAX 的路径按不存在处理，退出码 4；Windows 上超长组件仍是退出码 3 | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.4.2`；不覆盖 `diffline-v0.4.1` |
+| **v0.4.3（本版补丁）** | 无新 flag、无新 error.code。两个参数在打开前必须是普通文件：FIFO、字符设备（如 `/dev/null`）、指向 FIFO 的符号链接返回 `not_a_file`（退出码 3），不阻塞 | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.4.3`；不覆盖 `diffline-v0.4.2`。Windows 保留设备名仍是 `invalid_path` |
 | 更后（仅记录不实现） | `--mode json` / `--mode properties` 结构化比较 | 见 §6 |
 | 更后 | 目录递归 diff、统一 diff 正文、三路合并、补丁应用 | 明确非目标，见 §6 |
 
 v0.4 兼容说明：不传 `--collapse-space` 时**不**折叠行内空白；不传 `--ignore-case` 时，行相等仍为 **Ordinal**（区分大小写）；不传 `--ignore-space` 时仍**含首尾空白**。人类轨布局、退出码与 JSON `result` 字段集合与 v0.3 / v0.2 / v0.1 相同。后续扩展**不得**把 `--mode` 做成与全局 `--json` 冲突的输出形态，也不得把 diffline 做成 git diff / 合并工具。
 
 v0.4.2 兼容：命令面、Windows 路径拒绝规则与 JSON `result` 字段与 v0.4.1 相同，仅 envelope `version` 为 `0.4.2`。非 Windows 上超长文件名或超过 PATH_MAX 的路径改为退出码 **4**（`not_found`）。
+
+v0.4.3 兼容：命令面、退出码表、JSON `result` 字段与错误码集合与 v0.4.2 相同，仅 envelope `version` 为 `0.4.3`。不存在、权限不足、目录、普通文件和 Windows 保留设备名的分类不变。非普通文件在打开前拒绝。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -44,7 +47,7 @@ v0.4.2 兼容：命令面、Windows 路径拒绝规则与 JSON `result` 字段�
 | `--ignore-space` | 比较前去掉每行首尾空白（§2.2.1）；缺省关闭 |
 | `--ignore-case` | 行比较改 OrdinalIgnoreCase（§2.2.2）；缺省关闭 |
 | `--collapse-space` | 比较前把行内连续空格/TAB 折成单个空格（§2.2.3）；缺省关闭 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.4.2`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.4.3`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -69,6 +72,7 @@ diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tr
 - v0.4 **不**把 `-` 当作 stdin；缺少参数、多余参数 → 退出码 **2**
 - 空路径字符串 → 退出码 **3**
 - 当前平台拒绝的路径语法 → `error.code="invalid_path"`，退出码 **3**。包括非法字符，以及 Windows 上会落到设备或报路径语法错误的名字（如 `NUL`、`CON`、`NUL:`、`\\.\NUL`，以及含 `|`、`?`、`*` 的路径）。不打开这些路径，诊断不转发系统异常原文，也不把它们报成缺失（4）或权限不足（5）。本平台允许作为普通文件名创建的拼写（例如当前 Windows 上的 `nul.txt`）仍按普通文件处理：不存在是 **4**，读到内容再按行比较。Unix 上超长文件名或路径按不存在处理，退出码 **4**；Windows 上超长组件仍按本条拒绝
+- 打开前确认两个参数都是普通文件。Unix 用跟随链接的 `statx` / `stat`；Windows 用 `CreateFileW(FILE_READ_ATTRIBUTES)` 加 `GetFileType`，非磁盘类型拒绝。FIFO、字符设备（`/dev/null`）以及指向它们的路径都是 `not_a_file`，不打开、不阻塞。目录与重解析点（含指向普通文件或 FIFO 的符号链接）仍在探测前拒绝，不跟随读取目标
 
 行规则（v0.4 定稿；缺省与 v0.3 / v0.2 / v0.1 相同）：
 
@@ -157,7 +161,7 @@ first      4
 
 - 缺参数 / 多余位置参数 / 未知 flag → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
 - 空路径、当前平台拒绝的路径语法 → `error.code="invalid_path"`，退出码 **3**。Unix 上超长文件名或路径按不存在处理，退出码 **4**
-- 路径存在但不是普通文件（目录、重解析点等）→ `error.code="not_a_file"`，退出码 **3**
+- 路径存在但不是普通文件（目录、重解析点、FIFO、字符设备等）→ `error.code="not_a_file"`，退出码 **3**。在打开前判定，FIFO 不会阻塞
 - 非法 UTF-8 → `error.code="invalid_encoding"`，退出码 **3**
 - 路径不存在 → `error.code="not_found"`，退出码 **4**。Unix 上超长文件名或超过 PATH_MAX 的路径同样是 **4**，消息为 `path does not exist: '<path>'`
 - 无权读取 → `error.code="permission_denied"`，退出码 **5**
@@ -206,7 +210,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5。与 v0.3 / v0.2 / 
 ```json
 {
   "tool": "diffline",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "diffline",
   "ok": true,
   "result": {
@@ -228,7 +232,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5。与 v0.3 / v0.2 / 
 ```json
 {
   "tool": "diffline",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "diffline",
   "ok": false,
   "result": {
@@ -323,7 +327,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `diffline.exe` |
 | `linux-x64` / `osx-arm64` | `diffline` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.2`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.3`。
 
 ## 9. 实现与测试要点
 
@@ -341,7 +345,9 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测：`foo  bar` 与 `foo bar` 缺省退出 1、`--collapse-space` 退出 0；TAB 混合同样折叠；仅折叠不 trim；三开关同用时先 Trim 再折叠再忽略大小写；JSON 不出现 `collapse_space`
 - 必测跨平台用例：CRLF 与 LF 且行文本相同 → 退出码 0；UTF-8 中文行 Ordinal 比较；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；插入一行只计 1 个增块而不是整文件改块
 - 必测 Unix：300 字符的缺失文件名，以及总长超过 PATH_MAX 的缺失路径，都是退出码 4（`not_found`）。Windows 上超长组件仍是退出码 3
-- 交叉点（最小）：`scripts/smoke.ps1` 的 diffline 段把 `-V` 与 envelope `version` 期望改为 `0.4.2`（只改本工具版本串）。`README.md` diffline 行同步为 v0.4.2。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。不改其他工具行为，不改 `samples/generate.ps1`，不改 linex
+- 打开前探测文件类型，通过后才 `ReadAllBytes`。Unix 跟随链接 `statx`/`stat`；Windows `CreateFileW(FILE_READ_ATTRIBUTES)` + `GetFileType`，非磁盘类型拒绝。目录、重解析点仍先按属性拒绝。Windows `NUL`/`CON` 等保留设备名仍是 `invalid_path`
+- 必测 Linux：FIFO 在左右两个参数位、`/dev/null`、指向 FIFO 的符号链接都是退出码 3（`not_a_file`），`--json` 的 `error.code` 正确。FIFO 用例有超时保护，夹具在临时目录里由测试自己 `mkfifo` 并清理
+- 交叉点（最小）：`scripts/smoke.ps1` 的 diffline 段把 `-V` 与 envelope `version` 期望改为 `0.4.3`（只改本工具版本串）。`README.md` diffline 行同步为 v0.4.3。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。不改其他工具行为，不改 `samples/generate.ps1`，不改 linex
 
 ## 10. v0.4 范围冻结
 

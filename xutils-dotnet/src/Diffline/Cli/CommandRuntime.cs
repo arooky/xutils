@@ -1,5 +1,8 @@
 using System.CommandLine;
 using System.CommandLine.Parsing;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.Marshalling;
+using Microsoft.Win32.SafeHandles;
 
 namespace Diffline;
 
@@ -7,7 +10,7 @@ namespace Diffline;
 /// 命令运行骨架：读取两个文件、调用纯函数核心、双轨输出与异常映射（conventions §3）。
 /// 装配由 Cli/Commands/RootCommand 负责，执行编排收敛到本类。读文件是 I/O。
 /// </summary>
-internal static class CommandRuntime
+internal static partial class CommandRuntime
 {
     /// <summary>执行一次比较并写出人类轨或 envelope；返回进程退出码。</summary>
     internal static int Execute(
@@ -120,6 +123,10 @@ internal static class CommandRuntime
             throw DifflineException.NotAFile(path);
         }
 
+        // GetAttributes 对 Unix FIFO 与 /dev/null 仍像普通文件。打开前再探测，避免 ReadAllBytes 阻塞。
+        // 目录和重解析点已在上面拒绝，符号链接不会走到这里，也不会跟随读取目标。
+        EnsureRegularFile(path);
+
         try
         {
             return File.ReadAllBytes(path);
@@ -205,4 +212,393 @@ internal static class CommandRuntime
 
         return e.ExitCode;
     }
+
+    /// <summary>
+    /// 读取前确认路径是普通文件。显式非普通文件抛 <see cref="DifflineException.NotAFile"/>。
+    /// 探测期间的消失与权限错误沿用现有分类。调用方须已排除重解析点。
+    /// </summary>
+    private static void EnsureRegularFile(string path)
+    {
+        bool regular;
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                regular = IsWindowsRegularFile(path);
+            }
+            else
+            {
+                regular = IsUnixRegularFile(path);
+            }
+        }
+        catch (DifflineException)
+        {
+            throw;
+        }
+        catch (ArgumentException)
+        {
+            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+        }
+        catch (NotSupportedException)
+        {
+            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+        }
+        catch (PathTooLongException)
+        {
+            throw MapPathTooLong(path);
+        }
+        catch (FileNotFoundException)
+        {
+            throw DifflineException.NotFound(path);
+        }
+        catch (DirectoryNotFoundException)
+        {
+            throw DifflineException.NotFound(path);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw DifflineException.PermissionDenied(path);
+        }
+        catch (IOException ex) when (IsPathSyntaxIo(ex))
+        {
+            throw DifflineException.InvalidPath($"invalid path: '{path}'");
+        }
+        catch (IOException)
+        {
+            throw DifflineException.PermissionDenied(path);
+        }
+
+        if (!regular)
+        {
+            throw DifflineException.NotAFile(path);
+        }
+    }
+
+    /// <summary>
+    /// CreateFileW 只请求 FILE_READ_ATTRIBUTES。命名管道等非磁盘类型由 GetFileType 拒绝。
+    /// NUL/CON 等保留设备名在 GetAttributes 阶段已是 invalid_path，不会走到这里。
+    /// 确认之后才 ReadAllBytes。
+    /// </summary>
+    private static bool IsWindowsRegularFile(string path)
+    {
+        using SafeFileHandle handle = OpenWindowsAttributes(path);
+        uint kind = GetFileType(handle) & ~FileTypeRemote;
+        if (kind != FileTypeDisk)
+        {
+            return false;
+        }
+
+        if (!GetFileInformationByHandle(handle, out ByHandleFileInformation info))
+        {
+            throw Win32ToIoException(Marshal.GetLastPInvokeError());
+        }
+
+        uint attributes = info.FileAttributes;
+        return (attributes & FileAttributeDirectory) == 0 && (attributes & FileAttributeDevice) == 0;
+    }
+
+    private static SafeFileHandle OpenWindowsAttributes(string path)
+    {
+        string full = Path.GetFullPath(path);
+        if (TryCreateAttributesHandle(full, out SafeFileHandle? handle, out int error))
+        {
+            return handle!;
+        }
+
+        string extended = ToExtendedWin32Path(full);
+        if (!string.Equals(extended, full, StringComparison.Ordinal)
+            && TryCreateAttributesHandle(extended, out handle, out error))
+        {
+            return handle!;
+        }
+
+        // 路径已经是命名管道，但实例被占满。这不是权限不足。
+        if (error == ErrorPipeBusy)
+        {
+            throw DifflineException.NotAFile(path);
+        }
+
+        throw Win32ToIoException(error);
+    }
+
+    private static bool TryCreateAttributesHandle(string path, out SafeFileHandle? handle, out int error)
+    {
+        SafeFileHandle opened = CreateFileW(
+            path,
+            FileReadAttributes,
+            FileShareAll,
+            IntPtr.Zero,
+            OpenExisting,
+            FileFlagBackupSemantics,
+            IntPtr.Zero);
+        if (!opened.IsInvalid)
+        {
+            handle = opened;
+            error = 0;
+            return true;
+        }
+
+        error = Marshal.GetLastPInvokeError();
+        opened.Dispose();
+        handle = null;
+        return false;
+    }
+
+    private static string ToExtendedWin32Path(string path)
+    {
+        string full;
+        try
+        {
+            full = Path.GetFullPath(path);
+        }
+        catch (ArgumentException)
+        {
+            return path;
+        }
+
+        if (full.StartsWith(@"\\?\", StringComparison.Ordinal) || full.StartsWith(@"\\.\", StringComparison.Ordinal))
+        {
+            return full;
+        }
+
+        if (full.StartsWith(@"\\", StringComparison.Ordinal))
+        {
+            return @"\\?\UNC\" + full[2..];
+        }
+
+        return @"\\?\" + full;
+    }
+
+    private static Exception Win32ToIoException(int error) => error switch
+    {
+        ErrorFileNotFound => new FileNotFoundException(),
+        ErrorPathNotFound => new DirectoryNotFoundException(),
+        ErrorAccessDenied => new UnauthorizedAccessException(),
+        ErrorInvalidName or ErrorBadPathName or ErrorFilenameExcedRange => new ArgumentException("invalid path"),
+        _ => new IOException($"file type probe failed: {error}"),
+    };
+
+    private static bool IsUnixRegularFile(string path)
+    {
+        // Linux：跟随链接的一次 stat/statx。调用方已排除重解析点，文件符号链接不会走到这里。
+        // FIFO 与字符设备都落到非普通类型，不必打开。
+        if (OperatingSystem.IsLinux())
+        {
+            return UnixFileTypeOrThrow(path, follow: true) == UnixRegular;
+        }
+
+        uint direct = UnixFileTypeOrThrow(path, follow: false);
+        if (direct == UnixRegular)
+        {
+            return true;
+        }
+
+        if (direct != UnixSymlink)
+        {
+            return false;
+        }
+
+        return UnixFileTypeOrThrow(path, follow: true) == UnixRegular;
+    }
+
+    private static uint UnixFileTypeOrThrow(string path, bool follow)
+    {
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                if (TryStatx(path, follow, out uint type, out int errno))
+                {
+                    return type;
+                }
+
+                if (errno != UnixEnosys)
+                {
+                    throw ErrnoToIoException(errno);
+                }
+            }
+            catch (EntryPointNotFoundException)
+            {
+                // 旧 libc 没有 statx，改用 stat / lstat。
+            }
+            catch (DllNotFoundException ex)
+            {
+                throw new IOException("file type probe failed", ex);
+            }
+        }
+
+        return StatFileTypeOrThrow(path, follow);
+    }
+
+    /// <summary>
+    /// Linux statx 的 stx_mode 在 UAPI 偏移 28（各架构相同）。只读这一字段，缓冲区留足内核写入。
+    /// </summary>
+    private static bool TryStatx(string path, bool follow, out uint type, out int errno)
+    {
+        type = 0;
+        errno = 0;
+        IntPtr buffer = Marshal.AllocHGlobal(StatBufferBytes);
+        try
+        {
+            int flags = follow ? 0 : AtSymlinkNofollow;
+            int rc = Statx(AtFdcwd, path, flags, StatxType, buffer);
+            if (rc != 0)
+            {
+                errno = Marshal.GetLastPInvokeError();
+                return false;
+            }
+
+            uint mask = unchecked((uint)Marshal.ReadInt32(buffer, 0));
+            if ((mask & StatxType) == 0)
+            {
+                errno = UnixEnosys;
+                return false;
+            }
+
+            uint mode = unchecked((ushort)Marshal.ReadInt16(buffer, 28));
+            type = mode & UnixTypeMask;
+            return true;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    private static uint StatFileTypeOrThrow(string path, bool follow)
+    {
+        (int offset, int width) = UnixModeField();
+        IntPtr buffer = Marshal.AllocHGlobal(StatBufferBytes);
+        try
+        {
+            int rc = follow ? Stat(path, buffer) : LStat(path, buffer);
+            if (rc != 0)
+            {
+                throw ErrnoToIoException(Marshal.GetLastPInvokeError());
+            }
+
+            uint mode = width == 2
+                ? unchecked((ushort)Marshal.ReadInt16(buffer, offset))
+                : unchecked((uint)Marshal.ReadInt32(buffer, offset));
+            return mode & UnixTypeMask;
+        }
+        catch (DllNotFoundException ex)
+        {
+            throw new IOException("file type probe failed", ex);
+        }
+        catch (EntryPointNotFoundException ex)
+        {
+            throw new IOException("file type probe failed", ex);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(buffer);
+        }
+    }
+
+    /// <summary>
+    /// macOS st_mode 在偏移 4（uint16）。Linux arm/arm64 的 glibc stat 中 st_mode 在偏移 16；x86/x64 在偏移 24。
+    /// statx 成功时不会走到这里。
+    /// </summary>
+    private static (int Offset, int Width) UnixModeField()
+    {
+        if (OperatingSystem.IsMacOS())
+        {
+            return (4, 2);
+        }
+
+        return RuntimeInformation.ProcessArchitecture is Architecture.Arm or Architecture.Arm64
+            ? (16, 4)
+            : (24, 4);
+    }
+
+    private static Exception ErrnoToIoException(int errno)
+    {
+        // ENOENT / ENOTDIR、EPERM / EACCES、EINVAL 在 Linux 与 macOS 上数值相同。
+        if (errno is 2 or 20)
+        {
+            return new FileNotFoundException();
+        }
+
+        if (errno is 1 or 13)
+        {
+            return new UnauthorizedAccessException();
+        }
+
+        if (errno == 22 || (OperatingSystem.IsLinux() && errno == 36) || (OperatingSystem.IsMacOS() && errno == 63))
+        {
+            return new ArgumentException("invalid path");
+        }
+
+        return new IOException($"file type probe failed: {errno}");
+    }
+
+    private const int StatBufferBytes = 1024;
+    private const uint FileReadAttributes = 0x80;
+    private const uint FileShareAll = 0x00000007;
+    private const uint OpenExisting = 3;
+    private const uint FileFlagBackupSemantics = 0x02000000;
+    private const uint FileTypeDisk = 0x0001;
+    private const uint FileTypeRemote = 0x8000;
+    private const int AtFdcwd = -100;
+    private const int AtSymlinkNofollow = 0x100;
+    private const uint StatxType = 0x1;
+    private const int UnixEnosys = 38;
+    private const uint UnixTypeMask = 0xF000;
+    private const uint UnixRegular = 0x8000;
+    private const uint UnixSymlink = 0xA000;
+    private const uint FileAttributeDirectory = 0x10;
+    private const uint FileAttributeDevice = 0x40;
+    private const int ErrorFileNotFound = 2;
+    private const int ErrorPathNotFound = 3;
+    private const int ErrorAccessDenied = 5;
+    private const int ErrorPipeBusy = 231;
+    private const int ErrorInvalidName = 123;
+    private const int ErrorBadPathName = 161;
+    private const int ErrorFilenameExcedRange = 206;
+
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
+    private static partial SafeFileHandle CreateFileW(
+        string fileName,
+        uint desiredAccess,
+        uint shareMode,
+        IntPtr securityAttributes,
+        uint creationDisposition,
+        uint flagsAndAttributes,
+        IntPtr templateFile);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFileType", SetLastError = true)]
+    private static partial uint GetFileType(SafeFileHandle file);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetFileInformationByHandle", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool GetFileInformationByHandle(SafeFileHandle file, out ByHandleFileInformation info);
+
+    /// <summary>BY_HANDLE_FILE_INFORMATION。只读取 FileAttributes，其余字段占位以保持布局。</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ByHandleFileInformation
+    {
+        public uint FileAttributes;
+        public uint CreationTimeLow;
+        public uint CreationTimeHigh;
+        public uint LastAccessTimeLow;
+        public uint LastAccessTimeHigh;
+        public uint LastWriteTimeLow;
+        public uint LastWriteTimeHigh;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
+    [LibraryImport("libc", EntryPoint = "statx", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int Statx(int dirFd, string path, int flags, uint mask, IntPtr buffer);
+
+    [LibraryImport("libc", EntryPoint = "stat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int Stat(string path, IntPtr buffer);
+
+    [LibraryImport("libc", EntryPoint = "lstat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int LStat(string path, IntPtr buffer);
 }

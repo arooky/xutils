@@ -1146,7 +1146,7 @@ if ($needLinex) {
 
     Invoke-Case -Name '--version 输出' -Exe $Linex -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'linex 0.3.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'linex 0.3.3' }
 
     Invoke-Case -Name '单文件行统计' -Exe $Linex -Expect 0 `
         -CliArgs @($linexMain) `
@@ -1158,7 +1158,7 @@ if ($needLinex) {
         -RequiresPath $linexMain `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'linex' -and $o.version -eq '0.3.2' -and
+            $o.ok -eq $true -and $o.tool -eq 'linex' -and $o.version -eq '0.3.3' -and
                 $o.command -eq 'linex' -and $null -eq $o.error -and
                 $o.result.files -eq 1 -and $o.result.lines -eq 1
         }
@@ -1197,7 +1197,7 @@ if ($needLinex) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $hits = @($o.result.hits)
-            $o.ok -eq $true -and $o.version -eq '0.3.2' -and
+            $o.ok -eq $true -and $o.version -eq '0.3.3' -and
                 $o.result.longer_than -eq 10 -and $hits.Count -eq 1 -and
                 $hits[0].line -eq 1 -and $hits[0].length -eq 24
         }
@@ -1216,7 +1216,7 @@ if ($needLinex) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $h = $o.result.histogram
-            $o.ok -eq $true -and $o.version -eq '0.3.2' -and
+            $o.ok -eq $true -and $o.version -eq '0.3.3' -and
                 $h.'0-40' -eq 1 -and $h.'41-80' -eq 0 -and
                 $h.'81-120' -eq 0 -and $h.'121+' -eq 0 -and
                 $o.result.lines -eq 1 -and
@@ -1236,7 +1236,7 @@ if ($needDiffline) {
 
     Invoke-Case -Name '--version 输出' -Exe $Diffline -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'diffline 0.4.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'diffline 0.4.3' }
 
     Invoke-Case -Name '同一文件相同' -Exe $Diffline -Expect 0 `
         -CliArgs @($difflineLeft, $difflineLeft) `
@@ -1248,7 +1248,7 @@ if ($needDiffline) {
         -RequiresPath $difflineLeft `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.4.2' -and
+            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.4.3' -and
                 $o.command -eq 'diffline' -and $o.error.code -eq 'different' -and
                 $o.result.identical -eq $false -and $o.result.changed -eq 1 -and
                 $o.result.first_line -eq 1
@@ -1281,39 +1281,39 @@ if ($needDiffline) {
             -CliArgs @('--json', $difflinePad, $difflineBare) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.version -eq '0.4.2' -and $o.error.code -eq 'different'
+                $o.ok -eq $false -and $o.version -eq '0.4.3' -and $o.error.code -eq 'different'
             }
         Invoke-Case -Name '--ignore-space 去首尾空白后相同' -Exe $Diffline -Expect 0 `
             -CliArgs @('--ignore-space', '--json', $difflinePad, $difflineBare) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.4.2' -and $o.result.identical -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.4.3' -and $o.result.identical -eq $true -and
                     @($o.result.PSObject.Properties.Name) -notcontains 'ignore_space'
             }
         Invoke-Case -Name '缺省区分大小写' -Exe $Diffline -Expect 1 `
             -CliArgs @('--json', $difflineUpper, $difflineLower) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.version -eq '0.4.2' -and $o.error.code -eq 'different'
+                $o.ok -eq $false -and $o.version -eq '0.4.3' -and $o.error.code -eq 'different'
             }
         Invoke-Case -Name '--ignore-case 忽略大小写后相同' -Exe $Diffline -Expect 0 `
             -CliArgs @('--ignore-case', '--json', $difflineUpper, $difflineLower) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.4.2' -and $o.result.identical -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.4.3' -and $o.result.identical -eq $true -and
                     @($o.result.PSObject.Properties.Name) -notcontains 'ignore_case'
             }
         Invoke-Case -Name '缺省保留行内连续空白' -Exe $Diffline -Expect 1 `
             -CliArgs @('--json', $difflineWide, $difflineNarrow) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.version -eq '0.4.2' -and $o.error.code -eq 'different'
+                $o.ok -eq $false -and $o.version -eq '0.4.3' -and $o.error.code -eq 'different'
             }
         Invoke-Case -Name '--collapse-space 折叠行内空白后相同' -Exe $Diffline -Expect 0 `
             -CliArgs @('--collapse-space', '--json', $difflineWide, $difflineNarrow) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.4.2' -and $o.result.identical -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.4.3' -and $o.result.identical -eq $true -and
                     @($o.result.PSObject.Properties.Name) -notcontains 'collapse_space'
             }
     }
@@ -1431,7 +1431,7 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Envx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.4.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.4.2' }
 
     Invoke-Case -Name '无参数列出' -Exe $Envx -Expect 0 `
         -CliArgs @() `
@@ -1445,7 +1445,7 @@ if ($needEnvx) {
         -CliArgs @('--json', 'PATH') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'envx' -and $o.version -eq '0.4.1' -and
+            $o.tool -eq 'envx' -and $o.version -eq '0.4.2' -and
                 $o.command -eq 'envx' -and $o.ok -eq $true -and
                 $o.result.exists -eq $true -and $null -ne $o.result.value
         }

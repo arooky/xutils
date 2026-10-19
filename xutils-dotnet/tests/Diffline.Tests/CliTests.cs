@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
 using System.Text.Json;
@@ -92,7 +93,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("diffline 0.4.2\n", r.StdOut);
+        Assert.Equal("diffline 0.4.3\n", r.StdOut);
     }
 
     [Theory]
@@ -154,7 +155,7 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.3", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("different", env.GetProperty("error").GetProperty("code").GetString());
@@ -204,7 +205,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.3", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -270,7 +271,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-case", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.3", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -352,7 +353,7 @@ public class CliTests
         CliResult r = Run("--json", "--collapse-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.3", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -1128,6 +1129,185 @@ public class CliTests
         Assert.Equal("dash-line\n"u8.ToArray(), File.ReadAllBytes(dash));
     }
 
+    /// <summary>
+    /// 显式 FIFO 在左右两个参数位、/dev/null、指向 FIFO 的符号链接都必须在打开前退出 3。
+    /// 外部进程带时限，超时杀掉进程树。进程内 ReadAllBytes 会卡住测试宿主。
+    /// </summary>
+    [LinuxOnlyFact]
+    public void LinuxNonRegularFile_DoesNotBlock()
+    {
+        string root = Directory.CreateTempSubdirectory("diffline-fifo-").FullName;
+        try
+        {
+            string regular = Path.Combine(root, "regular.txt");
+            File.WriteAllText(regular, "hello\n");
+            string fifo = Path.Combine(root, "pipe.fifo");
+            CreateFifo(fifo);
+            string link = Path.Combine(root, "pipe.link");
+            File.CreateSymbolicLink(link, fifo);
+
+            AssertNotRegular(fifo, regular, fifo);
+            AssertNotRegular(regular, fifo, fifo);
+            AssertNotRegular("/dev/null", regular, "/dev/null");
+            AssertNotRegular(link, regular, link);
+        }
+        finally
+        {
+            DeleteOwnedFifoFixture(root);
+        }
+    }
+
+    private const int FifoBoundMs = 5_000;
+
+    private static void AssertNotRegular(string left, string right, string bad)
+    {
+        CliResult human = RunBounded(FifoBoundMs, "--no-color", left, right);
+        AssertHumanFailure(human, ExitCodes.InvalidInput, $"diffline: not a regular file: '{bad}'\n");
+        Assert.DoesNotContain("hello", human.StdOut);
+        Assert.DoesNotContain("hello", human.StdErr);
+
+        CliResult json = RunBounded(FifoBoundMs, "--json", left, right);
+        AssertJsonFailure(json, ExitCodes.InvalidInput, "not_a_file", $"not a regular file: '{bad}'");
+        Assert.DoesNotContain("hello", json.StdOut);
+    }
+
+    private static void CreateFifo(string path)
+    {
+        var start = new ProcessStartInfo("mkfifo")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add("-m");
+        start.ArgumentList.Add("600");
+        start.ArgumentList.Add(path);
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 mkfifo");
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        _ = process.StandardOutput.ReadToEndAsync();
+        if (!process.WaitForExit(FifoBoundMs))
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(FifoBoundMs);
+            throw new TimeoutException("mkfifo 超时，已终止");
+        }
+
+        if (!error.Wait(FifoBoundMs))
+        {
+            throw new TimeoutException("mkfifo 错误输出未排空");
+        }
+
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"mkfifo 失败：{error.Result}");
+        }
+    }
+
+    /// <summary>外部 diffline。先等退出再读完输出；超时则杀掉整个进程树，避免卡在 FIFO 的 open 上。</summary>
+    private static CliResult RunBounded(int timeoutMs, params string[] args)
+    {
+        var start = new ProcessStartInfo(DifflineExe())
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (string arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 diffline");
+        process.StandardInput.Close();
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        bool exited = false;
+        try
+        {
+            exited = process.WaitForExit(timeoutMs);
+            if (!exited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(timeoutMs);
+            }
+            else
+            {
+                process.WaitForExit();
+            }
+
+            if (!Task.WaitAll([stdout, stderr], timeoutMs))
+            {
+                throw new TimeoutException("diffline 输出未在期限内排空");
+            }
+
+            if (!exited)
+            {
+                throw new TimeoutException("diffline 在期限内未退出，已终止进程树");
+            }
+
+            return new CliResult(
+                process.ExitCode,
+                stdout.Result.ReplaceLineEndings("\n"),
+                stderr.Result.ReplaceLineEndings("\n"));
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                process.WaitForExit(timeoutMs);
+            }
+        }
+    }
+
+    private static void DeleteOwnedFifoFixture(string root)
+    {
+        string name = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (!name.StartsWith("diffline-fifo-", StringComparison.Ordinal) || !Directory.Exists(root))
+        {
+            return;
+        }
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(50);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 4)
+            {
+                Thread.Sleep(50);
+            }
+        }
+    }
+
+    private static string DifflineExe()
+    {
+        var baseDir = new DirectoryInfo(AppContext.BaseDirectory);
+        string config = baseDir.Parent!.Name;
+        string file = OperatingSystem.IsWindows() ? "diffline.exe" : "diffline";
+        string exe = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory,
+            "..", "..", "..", "..", "..",
+            "src", "Diffline", "bin", config, "net10.0", file));
+        Assert.True(File.Exists(exe), $"找不到 diffline 可执行文件：{exe}");
+        return exe;
+    }
+
     private static void AssertHumanFailure(CliResult r, int exit, string stderr)
     {
         Assert.Equal(exit, r.Exit);
@@ -1141,7 +1321,7 @@ public class CliTests
         Assert.Equal("", r.StdErr);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.3", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
@@ -1168,6 +1348,18 @@ public sealed class WindowsOnlyFactAttribute : FactAttribute
         if (!OperatingSystem.IsWindows())
         {
             Skip = "Windows 拒绝的路径语法（保留设备名、非法字符、过长组件）只在 Windows 上验证";
+        }
+    }
+}
+
+/// <summary>仅 Linux 执行；其他平台 Skip。FIFO 不能在发现阶段直接 return，否则会被记成通过。</summary>
+internal sealed class LinuxOnlyFactAttribute : FactAttribute
+{
+    public LinuxOnlyFactAttribute()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Skip = "需要 Linux 实跑 FIFO";
         }
     }
 }

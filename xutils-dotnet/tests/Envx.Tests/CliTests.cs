@@ -170,7 +170,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("envx 0.4.1\n", r.StdOut);
+        Assert.Equal("envx 0.4.2\n", r.StdOut);
     }
 
     [Fact]
@@ -232,7 +232,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("envx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
         Assert.Equal("envx", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
@@ -469,7 +469,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement envJson = Envelope(r.StdOut);
         Assert.Equal("envx", envJson.GetProperty("tool").GetString());
-        Assert.Equal("0.4.1", envJson.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", envJson.GetProperty("version").GetString());
         Assert.True(envJson.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, envJson.GetProperty("error").ValueKind);
         JsonElement result = envJson.GetProperty("result");
@@ -678,7 +678,7 @@ public class CliTests
         CliResult r = Run("--json", "--file", path, "FOO");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("file", result.GetProperty("target").GetString());
         Assert.Equal(path, result.GetProperty("file").GetString());
@@ -1424,5 +1424,198 @@ public class CliTests
         stdoutTask.GetAwaiter().GetResult();
         stderrTask.GetAwaiter().GetResult();
         Assert.Equal(0, process.ExitCode);
+    }
+
+    /// <summary>
+    /// FIFO、指向 FIFO 的符号链接和 /dev/null 必须在打开前退出 4。
+    /// 外部进程带时限，超时杀掉进程树。进程内 ReadAllBytes 会卡住测试宿主。
+    /// </summary>
+    [LinuxOnlyFact]
+    public void LinuxNonRegularFile_ReturnsNotFound_DoesNotBlock()
+    {
+        string root = Directory.CreateTempSubdirectory("envx-fifo-").FullName;
+        try
+        {
+            string fifo = Path.Combine(root, "f");
+            CreateFifo(fifo);
+            string fifoLink = Path.Combine(root, "lnk");
+            File.CreateSymbolicLink(fifoLink, "f");
+
+            string regular = Path.Combine(root, "ok.env");
+            File.WriteAllText(regular, "FOO=bar\n");
+            string regularLink = Path.Combine(root, "ok.lnk");
+            File.CreateSymbolicLink(regularLink, "ok.env");
+
+            AssertNotFoundBounded(fifo);
+            AssertNotFoundBounded(fifoLink);
+            AssertNotFoundBounded("/dev/null");
+
+            CliResult followed = RunBounded(FifoBoundMs, "--json", "--file", regularLink, "FOO");
+            Assert.Equal(ExitCodes.Ok, followed.Exit);
+            Assert.Equal("bar", Envelope(followed.StdOut).GetProperty("result").GetProperty("value").GetString());
+        }
+        finally
+        {
+            DeleteOwnedFifoFixture(root);
+        }
+    }
+
+    private const int FifoBoundMs = 5_000;
+
+    private static void AssertNotFoundBounded(string path)
+    {
+        CliResult result = RunBounded(FifoBoundMs, "--json", "--file", path);
+        Assert.Equal(ExitCodes.NotFound, result.Exit);
+        JsonElement env = Envelope(result.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("not_found", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal($"file not found: {path}", env.GetProperty("error").GetProperty("message").GetString());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
+    }
+
+    private static void CreateFifo(string path)
+    {
+        var start = new ProcessStartInfo("mkfifo")
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        start.ArgumentList.Add("-m");
+        start.ArgumentList.Add("600");
+        start.ArgumentList.Add(path);
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 mkfifo");
+        Task<string> error = process.StandardError.ReadToEndAsync();
+        _ = process.StandardOutput.ReadToEndAsync();
+        if (!process.WaitForExit(FifoBoundMs))
+        {
+            process.Kill(entireProcessTree: true);
+            process.WaitForExit(FifoBoundMs);
+            throw new TimeoutException("mkfifo 超时，已终止");
+        }
+
+        if (!error.Wait(FifoBoundMs))
+        {
+            throw new TimeoutException("mkfifo 错误输出未排空");
+        }
+
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"mkfifo 失败：{error.Result}");
+        }
+    }
+
+    /// <summary>外部 envx。先等退出再读完输出；超时则杀掉整个进程树，避免卡在 FIFO 的 open 上。</summary>
+    private static CliResult RunBounded(int timeoutMs, params string[] args)
+    {
+        var start = new ProcessStartInfo(EnvxExe())
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        foreach (string arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 envx");
+        process.StandardInput.Close();
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        bool exited = false;
+        try
+        {
+            exited = process.WaitForExit(timeoutMs);
+            if (!exited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(timeoutMs);
+            }
+            else
+            {
+                process.WaitForExit();
+            }
+
+            if (!Task.WaitAll([stdout, stderr], timeoutMs))
+            {
+                throw new TimeoutException("envx 输出未在期限内排空");
+            }
+
+            if (!exited)
+            {
+                throw new TimeoutException("envx 在期限内未退出，已终止进程树");
+            }
+
+            return new CliResult(
+                process.ExitCode,
+                stdout.Result.ReplaceLineEndings("\n"),
+                stderr.Result.ReplaceLineEndings("\n"));
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                process.WaitForExit(timeoutMs);
+            }
+        }
+    }
+
+    private static void DeleteOwnedFifoFixture(string root)
+    {
+        string name = Path.GetFileName(root.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (!name.StartsWith("envx-fifo-", StringComparison.Ordinal) || !Directory.Exists(root))
+        {
+            return;
+        }
+
+        for (int attempt = 0; attempt < 5; attempt++)
+        {
+            try
+            {
+                Directory.Delete(root, recursive: true);
+                return;
+            }
+            catch (IOException) when (attempt < 4)
+            {
+                Thread.Sleep(50);
+            }
+            catch (UnauthorizedAccessException) when (attempt < 4)
+            {
+                Thread.Sleep(50);
+            }
+        }
+    }
+
+    private static string EnvxExe()
+    {
+        string dll = typeof(Program).Assembly.Location;
+        string dir = Path.GetDirectoryName(dll)!;
+        string file = OperatingSystem.IsWindows() ? "envx.exe" : "envx";
+        string exe = Path.Combine(dir, file);
+        Assert.True(File.Exists(exe), $"找不到 envx 可执行文件：{exe}");
+        return exe;
+    }
+}
+
+/// <summary>仅 Linux 执行；其他平台 Skip。FIFO 不能在发现阶段直接 return，否则会被记成通过。</summary>
+internal sealed class LinuxOnlyFactAttribute : FactAttribute
+{
+    public LinuxOnlyFactAttribute()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Skip = "需要 Linux 实跑 FIFO";
+        }
     }
 }
