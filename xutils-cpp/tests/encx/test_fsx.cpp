@@ -268,4 +268,59 @@ TEST_CASE("list_targets 深层不可读目录记 partial_failure 并保留兄弟
     CHECK(saw_secret);
 }
 
+TEST_CASE("read_all_bytes 对 FIFO 在打开前返回 io_error，目录内 FIFO 不列入") {
+    OwnedTempDir dir;
+    const auto fifo = dir.path / "pipe";
+    REQUIRE(::mkfifo(fifo.c_str(), 0600) == 0);
+
+    const auto started = std::chrono::steady_clock::now();
+    const auto got = encx::core::read_all_bytes(encx::core::path_to_utf8(fifo));
+    const auto elapsed = std::chrono::steady_clock::now() - started;
+    CHECK(elapsed < std::chrono::seconds(2));
+    CHECK_FALSE(got.ok);
+    CHECK(got.error_code == "io_error");
+    CHECK(got.exit_code == encx::core::kExitNo);
+    CHECK(got.bytes.empty());
+
+    const auto nested = dir.path / "with-fifo";
+    std::filesystem::create_directory(nested);
+    const auto inner = nested / "inner.pipe";
+    REQUIRE(::mkfifo(inner.c_str(), 0600) == 0);
+    const auto sibling = nested / "ok.txt";
+    {
+        std::ofstream out(sibling, std::ios::binary);
+        REQUIRE(out);
+        out.write("ok\n", 3);
+    }
+    const auto listed = encx::core::list_targets(encx::core::path_to_utf8(nested));
+    CHECK_FALSE(listed.failed_top);
+    bool saw_fifo = false;
+    bool saw_ok = false;
+    for (const auto& f : listed.files) {
+        if (f.display.find("inner.pipe") != std::string::npos || f.open_utf8.find("inner.pipe") != std::string::npos) {
+            saw_fifo = true;
+        }
+        if (f.display.find("ok.txt") != std::string::npos) {
+            saw_ok = true;
+        }
+    }
+    CHECK_FALSE(saw_fifo);
+    CHECK(saw_ok);
+
+    // 目录遍历会列出指向 FIFO 的符号链接；读取仍在打开前判定，不阻塞。
+    const auto link_dir = dir.path / "links";
+    std::filesystem::create_directory(link_dir);
+    const auto link = link_dir / "to-pipe";
+    std::filesystem::create_symlink(fifo, link);
+    const auto linked = encx::core::list_targets(encx::core::path_to_utf8(link_dir));
+    REQUIRE(linked.files.size() == 1);
+    const auto link_started = std::chrono::steady_clock::now();
+    const auto via_link = encx::core::read_all_bytes(linked.files[0].open_utf8);
+    CHECK(std::chrono::steady_clock::now() - link_started < std::chrono::seconds(2));
+    CHECK_FALSE(via_link.ok);
+    CHECK(via_link.error_code == "io_error");
+    CHECK(via_link.exit_code == encx::core::kExitNo);
+    CHECK(via_link.bytes.empty());
+}
+
 #endif

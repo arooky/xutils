@@ -349,6 +349,12 @@ ReadResult read_all_bytes(std::string_view open_utf8) {
     r.size = r.bytes.size();
     return r;
 #else
+    // 显式 FIFO 的 open 会阻塞到对端打开。先 stat 并跟随链接：成功且既非普通文件也非目录
+    //（FIFO、套接字、设备，以及指向它们的符号链接）时直接失败，不打开。stat 失败则保持下面的 open 路径。
+    struct stat pre {};
+    if (::stat(path.c_str(), &pre) == 0 && !S_ISREG(pre.st_mode) && !S_ISDIR(pre.st_mode)) {
+        return fail_read("io_error", "无法读取：" + shown, kExitNo);
+    }
     PosixFd file;
     file.fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (file.fd < 0) {
