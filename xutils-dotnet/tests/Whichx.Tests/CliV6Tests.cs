@@ -240,7 +240,7 @@ public class CliV6Tests
 
         Assert.DoesNotContain("\"lookup\"", r.StdOut);
 
-        Assert.Contains("\"version\":\"0.6.2\"", r.StdOut);
+        Assert.Contains("\"version\":\"0.6.3\"", r.StdOut);
 
     }
 
