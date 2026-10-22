@@ -1498,7 +1498,7 @@ if ($needKvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Kvx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.3.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.4.0' }
 
     Invoke-Case -Name 'inspect 列键且不打印值' -Exe $Kvx -Expect 0 `
         -CliArgs @('--no-color', 'inspect', $appEnv) `
@@ -1515,7 +1515,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'inspect', $appEnv) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'kvx' -and $o.version -eq '0.3.2' -and
+            $o.tool -eq 'kvx' -and $o.version -eq '0.4.0' -and
                 $o.command -eq 'inspect' -and $o.ok -eq $true -and
                 $null -eq $o.error -and $o.result.count -ge 1
         }
@@ -1538,6 +1538,20 @@ if ($needKvx) {
 
     Invoke-Case -Name 'diff 有差异' -Exe $Kvx -Expect 1 `
         -CliArgs @('--no-color', 'diff', $devEnv, $prodEnv)
+
+    Invoke-Case -Name 'completion bash 静态脚本' -Exe $Kvx -Expect 0 `
+        -CliArgs @('completion', 'bash') `
+        -Validate { param($r)
+            $r.StdOut -match '_kvx_complete' -and $r.StdOut -match 'inspect' -and
+                $r.StdOut -notmatch "`r"
+        }
+
+    Invoke-Case -Name 'man 含版本且无 CR' -Exe $Kvx -Expect 0 `
+        -CliArgs @('man') `
+        -Validate { param($r)
+            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.4.0' -and
+                $r.StdOut -notmatch "`r"
+        }
 }
 
 # ---------------------------------------------------------------- gitwhy 用例

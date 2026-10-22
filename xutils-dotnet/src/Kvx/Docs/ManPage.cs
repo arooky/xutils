@@ -1,0 +1,140 @@
+namespace Kvx;
+
+/// <summary>
+/// man 子命令的内嵌静态 roff 模板（设计文档 §2.7）。
+/// 二进制自包含、离线可用、AOT 零反射。正文中文，段落标题保留 man 英文惯例形态。
+/// 行尾固定 LF。连字符按 roff 写成 \-。命令面漂移由 ManGuardTests 封堵。
+/// </summary>
+internal static class ManPage
+{
+    /// <summary>
+    /// 完整 roff 源文本。.TH 行版本串与 JsonOut.ToolVersion 同源
+    /// （拼接而非硬编码，与 --version 一致）。
+    /// </summary>
+    public static readonly string Text =
+        ($".TH KVX 1 \"2026-10-22\" \"kvx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+            .ReplaceLineEndings("\n");
+
+    private const string Body = """
+        .SH NAME
+        kvx \- 简单 key=value 配置只读检查
+        .SH SYNOPSIS
+        .B kvx
+        .I subcommand
+        [\fIargs\fR] [\fIflags\fR]
+        .br
+        .B kvx inspect
+        [\fB\-\-format\fR \fItoml\fR] \fIfile\fR
+        .br
+        .B kvx get
+        [\fB\-\-format\fR \fItoml\fR] [\fB\-\-section\fR \fIname\fR] \fIfile\fR \fIkey\fR
+        .br
+        .B kvx diff
+        [\fB\-\-format\fR \fItoml\fR] \fIleft\fR \fIright\fR
+        .br
+        .B kvx completion
+        .I bash|zsh|pwsh
+        .br
+        .B kvx man
+        .SH DESCRIPTION
+        .B kvx
+        只读检查简单配置文件（.env / .properties / 带 [section] 的 INI 子集；
+        显式 \fB\-\-format toml\fR 时为 TOML 标量子集）：inspect 列出键、get 取一键、
+        diff 只读比较两份文件。不是 jq，禁止 set / 写回。
+        .PP
+        \fBcompletion\fR 与 \fBman\fR 输出脚本/文档工件而非查询数据，
+        不适用双轨输出原则（无机器轨）、不参与 stdin。
+        模板是编译期常量，不做运行时生成。
+        .SH COMMANDS
+        .TP
+        \fBinspect\fR \fIfile\fR
+        列出文件中的键（默认不打印值）。\fIfile\fR 为 \fB\-\fR 时从 stdin 读取整个文档。
+        .TP
+        \fBget\fR \fIfile\fR \fIkey\fR
+        读取一个键。键不存在时退出码 1。
+        .TP
+        \fBdiff\fR \fIleft\fR \fIright\fR
+        只读比较两份映射。有差异时退出码 1。不读 stdin。
+        .TP
+        \fBcompletion\fR \fIbash|zsh|pwsh\fR
+        补全脚本生成：输出静态补全模板到 stdout（不接受 \fB\-\-json\fR / \fB\-\-format\fR / \fB\-\-reveal\fR）。
+        .TP
+        \fBman\fR
+        Man 手册页输出：输出本 roff 源到 stdout（不接受 \fB\-\-json\fR / \fB\-\-format\fR / \fB\-\-reveal\fR）。
+        .SH OPTIONS
+        \fB\-\-json\fR、\fB\-q\fR/\fB\-\-quiet\fR、\fB\-v\fR/\fB\-\-verbose\fR、\fB\-\-no\-color\fR
+        对所有子命令可见。工件命令传入 \fB\-\-json\fR 以退出码 2 报用法错误；
+        \fB\-q\fR / \fB\-v\fR / \fB\-\-no\-color\fR 在工件命令上静默无效果。
+        \fB\-\-format\fR 与 \fB\-\-reveal\fR 只注册在根命令以及 inspect / get / diff 上。
+        .TP
+        .B \-\-json
+        机器可读输出（envelope）。与人类轨来自同一结果模型。
+        .TP
+        \fB\-q\fR, \fB\-\-quiet\fR
+        只输出结果本身（inspect/diff 仅键；get 仅值）。与 \fB\-v\fR / \fB\-\-reveal\fR 同现时 \fB\-q\fR 优先。
+        .TP
+        \fB\-v\fR, \fB\-\-verbose\fR
+        inspect/diff 人类轨打印截断或脱敏后的值。
+        .TP
+        .B \-\-no\-color
+        禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）。
+        .TP
+        .B \-\-reveal
+        人类轨打印完整值（含敏感键）。不影响 \fB\-\-json\fR。completion / man 不注册本选项。
+        .TP
+        \fB\-\-format\fR \fItoml\fR
+        输入方言。仅允许 toml。缺省走 env/INI。未知取值 → 退出码 2。
+        可写在数据子命令前或后。completion / man 不注册本选项。
+        .TP
+        \fB\-h\fR, \fB\-\-help\fR
+        显示帮助（含示例与退出码表）。
+        .TP
+        \fB\-V\fR, \fB\-\-version\fR
+        显示版本号（kvx 与语义化版本）。
+        .SS get 专属选项
+        .TP
+        \fB\-\-section\fR \fIname\fR
+        节名，与 \fIkey\fR 组成限定名 section.key。仅 get。inspect / diff / completion / man 不注册。
+        .SH EXIT STATUS
+        .TP
+        .B 0
+        成功（inspect 解析成功；get 键存在；diff 映射相同；completion/man 正常输出）。
+        .TP
+        .B 1
+        结果为否（get 键不存在；diff 映射不同）。completion/man 不使用。
+        .TP
+        .B 2
+        用法错误（未知子命令、缺少或多余参数、未知 flag、未知 \-\-format；
+        completion 缺 shell 或 shell 非法；man 多余参数；
+        向工件命令传入 \-\-json 或未注册的 \-\-format / \-\-reveal / \-\-section）。
+        .TP
+        .B 3
+        输入无效（非法 UTF-8、非法行、空路径、非普通文件、空键名、非法节名、diff 的 \-）。
+        .TP
+        .B 4
+        资源不存在（文件不存在）。
+        .TP
+        .B 5
+        权限不足（无权读取该文件）。
+        .TP
+        .B 10\-63
+        工具自定义（暂无占用）。
+        .TP
+        .B 124
+        超时（预留，当前无超时控制）。
+        .SH EXAMPLES
+        .nf
+        kvx inspect app.env
+        kvx get app.env DB_HOST
+        kvx inspect \-\-format toml app.toml
+        kvx diff dev.env prod.env
+        kvx completion bash
+        kvx man
+        .fi
+        .SH SEE ALSO
+        .BR envx (1)
+        .PP
+        项目仓库：xutils（设计文档 docs/tools/kvx.md）。
+
+        """;
+}

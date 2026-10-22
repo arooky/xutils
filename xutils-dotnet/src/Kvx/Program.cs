@@ -64,12 +64,15 @@ public static class Program
         // 新增子命令的维护约定（联动修改面，缺一项即出现行为、文档与测试不一致）：
         // 1) 此处注册 XxxCommand.Build(globals)；
         // 2) 命令类内的 Examples 常量（--help 示例）；
-        // 3) Output/Results.cs 新增结果类型，并在 Output/JsonOut.cs 的 KvxJsonContext 上补 JsonSerializable 注册；
-        // 4) Docs/HelpText.ExtraFor 同步；
-        // 5) 命令级 golden 测试同步。
+        // 3) 数据命令：Output/Results.cs 新增结果类型，并在 Output/JsonOut.cs 的 KvxJsonContext 上补 JsonSerializable 注册；
+        //    工件命令（completion / man）不新增 Output 类型，传入 --json 直接拒绝；
+        // 4) Docs/HelpText、Docs/CompletionScripts、Docs/ManPage 三处文档工件同步；
+        // 5) CompletionGuardTests / ManGuardTests 与命令级 golden 测试同步。
         root.Subcommands.Add(InspectCommand.Build(globals));
         root.Subcommands.Add(GetCommand.Build(globals));
         root.Subcommands.Add(DiffCommand.Build(globals));
+        root.Subcommands.Add(CompletionCommand.Build(globals));
+        root.Subcommands.Add(ManCommand.Build(globals));
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {
@@ -86,7 +89,7 @@ public static class Program
 
         root.SetAction(_ =>
         {
-            Console.Error.WriteLine("kvx: 缺少子命令（inspect / get / diff），用 --help 查看用法");
+            Console.Error.WriteLine("kvx: 缺少子命令（inspect / get / diff / completion / man），用 --help 查看用法");
             return ExitCodes.Usage;
         });
 

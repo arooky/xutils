@@ -25,6 +25,8 @@ internal static class DiffCommand
         var command = new Command("diff", "只读比较两份简单 key=value 文件的键值映射");
         command.Arguments.Add(leftArgument);
         command.Arguments.Add(rightArgument);
+        command.Options.Add(globals.Format);
+        command.Options.Add(globals.Reveal);
         command.SetAction(parseResult => CommandRuntime.Diff(parseResult, globals, leftArgument, rightArgument));
         return command;
     }

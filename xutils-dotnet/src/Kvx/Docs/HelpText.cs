@@ -13,11 +13,15 @@ internal static class HelpText
           kvx get app.env DB_HOST
           kvx get app.ini database.host
           kvx inspect --format toml app.toml
+          kvx completion bash
+          kvx man
         """;
 
     internal const string InspectExamples = InspectCommand.Examples;
     internal const string GetExamples = GetCommand.Examples;
     internal const string DiffExamples = DiffCommand.Examples;
+    internal const string CompletionExamples = CompletionCommand.Examples;
+    internal const string ManExamples = ManCommand.Examples;
 
     /// <summary>退出码表（conventions §2；kvx 无自定义码段）。</summary>
     internal const string ExitCodeTable = """
@@ -37,6 +41,8 @@ internal static class HelpText
             "inspect" => InspectExamples,
             "get" => GetExamples,
             "diff" => DiffExamples,
+            "completion" => CompletionExamples,
+            "man" => ManExamples,
             _ => RootExamples,
         };
         return $"{examples}\n\n{ExitCodeTable}";

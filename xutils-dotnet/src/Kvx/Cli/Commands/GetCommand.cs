@@ -33,6 +33,8 @@ internal static class GetCommand
         command.Arguments.Add(fileArgument);
         command.Arguments.Add(keyArgument);
         command.Options.Add(sectionOption);
+        command.Options.Add(globals.Format);
+        command.Options.Add(globals.Reveal);
         command.SetAction(parseResult =>
             CommandRuntime.Get(parseResult, globals, fileArgument, keyArgument, sectionOption));
         return command;

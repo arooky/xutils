@@ -20,6 +20,9 @@ internal static class InspectCommand
         };
         var command = new Command("inspect", "列出简单 key=value 文件中的键（默认不打印值）");
         command.Arguments.Add(fileArgument);
+        // 与根命令共享同一选项实例，子命令前后两种写法都成立；不挂到 completion / man。
+        command.Options.Add(globals.Format);
+        command.Options.Add(globals.Reveal);
         command.SetAction(parseResult => CommandRuntime.Inspect(parseResult, globals, fileArgument));
         return command;
     }

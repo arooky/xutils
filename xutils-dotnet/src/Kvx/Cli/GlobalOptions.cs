@@ -4,7 +4,8 @@ namespace Kvx;
 
 /// <summary>
 /// 全局选项集合（conventions §1.2 保留 flag；只读检查，无 --dry-run）。
-/// Recursive 使其对 inspect / get / diff 生效。
+/// --json / -q / -v / --no-color 为 Recursive，对全部子命令生效。
+/// --format / --reveal 同时挂在根命令与 inspect / get / diff 上，不 Recursive 下推到 completion / man。
 /// </summary>
 internal sealed record GlobalOptions(
     Option<bool> Json,
@@ -40,13 +41,11 @@ internal sealed record GlobalOptions(
         var revealOption = new Option<bool>("--reveal")
         {
             Description = "人类轨打印完整值（含敏感键）；不影响 --json",
-            Recursive = true,
         };
         var formatOption = new Option<string?>("--format")
         {
             Description = "输入方言：toml 为 TOML 子集；缺省仍为 env/INI",
             HelpName = "toml",
-            Recursive = true,
         };
         // 未知取值由解析层拒绝 → 退出码 2（设计文档 §2.1）。
         formatOption.AcceptOnlyFromAmong("toml");
