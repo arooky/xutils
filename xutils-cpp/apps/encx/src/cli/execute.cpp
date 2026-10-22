@@ -563,12 +563,14 @@ output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::s
     output::Report report;
     report.command = "find";
     const auto parsed = core::parse_encoding(not_encoding);
-    if (!parsed || *parsed != Encoding::Utf8) {
+    if (!parsed) {
         report.exit_code = core::kExitUsage;
-        report.error = output::ErrorInfo{"usage_error", "find --not 仅支持 utf-8（v0.2）"};
+        report.error = output::ErrorInfo{"usage_error", "find --not 只接受白名单编码"};
         return report;
     }
-    report.not_encoding = core::encoding_name(*parsed);
+    // 与 inspect 同一套 canonical。binary / unknown 的 encoding 为空，不等于任何白名单名。
+    const std::string want = core::encoding_name(*parsed);
+    report.not_encoding = want;
 
     if (paths.empty()) {
         report.exit_code = core::kExitUsage;
@@ -587,7 +589,7 @@ output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::s
         if (p == "-") {
             auto read = core::read_stdin_bytes();
             auto f = inspect_bytes("-", read.bytes, std::nullopt, std::nullopt, false);
-            const bool hit = !f.encoding || *f.encoding != "utf-8";
+            const bool hit = !f.encoding || *f.encoding != want;
             if (!hit) {
                 continue;
             }
@@ -619,8 +621,8 @@ output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::s
                 continue;
             }
             auto f = inspect_bytes(item.display, read.bytes, std::nullopt, std::nullopt, false);
-            // 命中：canonical 不是无 BOM 的 utf-8（含 utf-8-bom / binary / unknown）
-            const bool hit = !f.encoding || *f.encoding != "utf-8";
+            // 命中：inspect 的 canonical 严格不等于 --not（空 encoding 视为不等于）。
+            const bool hit = !f.encoding || *f.encoding != want;
             if (!hit) {
                 continue;
             }
@@ -632,7 +634,8 @@ output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::s
     }
     set_top_error_if_needed(report);
     if (!report.error && report.match_count > 0) {
-        report.error = output::ErrorInfo{"not_utf8", "发现 " + std::to_string(report.match_count) + " 个非 utf-8 文件"};
+        report.error = output::ErrorInfo{"not_utf8",
+                                         "发现 " + std::to_string(report.match_count) + " 个非 " + want + " 文件"};
     }
     return report;
 }

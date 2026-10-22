@@ -312,10 +312,10 @@ bool require_unprivileged() {
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.7.3") {
+TEST_CASE("encx -V 输出 encx 0.8.0") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.7.3") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.8.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.9 示例与退出码") {
@@ -332,6 +332,7 @@ TEST_CASE("--help 含 §2.9 示例与退出码") {
     CHECK(r.out.find(std::string(encx::cli::kExampleConvertStdinDry)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleConvertGb18030)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleConvertBackupDry)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleFindNotGbk)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -407,7 +408,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -540,7 +541,7 @@ TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["command"] == "find");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["not"] == "utf-8");
@@ -561,18 +562,6 @@ TEST_CASE("find 单独 - 喂 utf-8 → 退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"] == 0);
     CHECK(j["result"]["files"].empty());
-}
-
-TEST_CASE("find --not gbk → 退出码 2") {
-    const auto r = run_encx({"find", "--not", "gbk", kMainRel, "--json"});
-    CHECK(r.exit_code == 2);
-    const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["error"]["code"] == "usage_error");
-}
-
-TEST_CASE("find --not utf-8-bom → 退出码 2") {
-    const auto r = run_encx({"find", "--not", "utf-8-bom", kMainRel});
-    CHECK(r.exit_code == 2);
 }
 
 TEST_CASE("find --not utf8 别名") {
@@ -600,6 +589,8 @@ TEST_CASE("find 列出 utf-8-bom 并退出 1") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_utf8");
+    CHECK(j["error"]["message"] == "发现 1 个非 utf-8 文件");
+    CHECK(j["result"]["not"] == "utf-8");
     CHECK(j["result"]["match_count"] == 1);
     CHECK(j["result"]["files"][0]["encoding"] == "utf-8-bom");
     CHECK(j["result"]["files"][0]["ok"] == true);
@@ -741,7 +732,7 @@ TEST_CASE("inspect --control-characters --json 夹具无控制字符") {
     const auto r = run_encx({"inspect", "--json", "--control-characters", kMainRel});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["files"][0]["has_control_characters"] == false);
     CHECK(j["result"]["files"][0]["control_character_count"] == 0);
 }
@@ -1002,7 +993,7 @@ TEST_CASE("inspect - --json path 为 -") {
     const auto r = run_encx({"inspect", "--json", "-"}, "hello\n");
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["files"][0]["path"] == "-");
     CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
     CHECK(j["result"]["files"][0]["newline"] == "lf");
@@ -1094,7 +1085,7 @@ TEST_CASE("inspect 四字节 GB18030") {
     const auto r = run_encx({"inspect", "--json", tmp.string()});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["files"][0]["encoding"] == "gb18030");
     CHECK(j["result"]["files"][0]["binary"] == false);
     std::error_code ec;
@@ -1117,11 +1108,132 @@ TEST_CASE("find 列出 gb18030 并退出 1") {
     std::filesystem::remove(tmp, ec);
 }
 
-TEST_CASE("find --not gb18030 → 退出码 2") {
-    const auto r = run_encx({"find", "--not", "gb18030", kMainRel, "--json"});
-    CHECK(r.exit_code == 2);
-    const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["error"]["code"] == "usage_error");
+TEST_CASE("§2.9 示例 12：find --not gbk 夹具纯 ASCII") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto src = repo_path(kMainRel);
+    const auto before = read_file_bytes(src);
+    const auto r = run_encx({"find", "--not", "gbk", kMainRel});
+    CHECK(r.exit_code == 1);
+    CHECK(strip_cr(r.out) == std::string(kMainRel) + " utf-8\n");
+    CHECK(read_file_bytes(src) == before);
+}
+
+TEST_CASE("v0.8 find --not 白名单严格比较") {
+    const auto dir = std::filesystem::temp_directory_path() / "encx-v08-not";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+
+    auto write_bytes = [&](const char* name, const unsigned char* data, std::size_t n) {
+        std::ofstream out(dir / name, std::ios::binary);
+        out.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(n));
+    };
+    const unsigned char ascii[] = {'h', 'i', '\n'};
+    const unsigned char bom[] = {0xef, 0xbb, 0xbf, 'a', '\n'};
+    const unsigned char le[] = {0x61, 0x00, 0x0a, 0x00};
+    const unsigned char be[] = {0x00, 0x61, 0x00, 0x0a};
+    const unsigned char gbk[] = {0xd6, 0xd0};
+    const unsigned char gb18030[] = {0x81, 0x30, 0x81, 0x30};
+    const unsigned char bin[] = {0x00, 0x01, 0xff};
+    write_bytes("ascii.txt", ascii, sizeof(ascii));
+    write_bytes("bom.txt", bom, sizeof(bom));
+    write_bytes("le.txt", le, sizeof(le));
+    write_bytes("be.txt", be, sizeof(be));
+    write_bytes("gbk.txt", gbk, sizeof(gbk));
+    write_bytes("gb18030.txt", gb18030, sizeof(gb18030));
+    write_bytes("bin.txt", bin, sizeof(bin));
+    {
+        std::ofstream out(dir / "empty.txt", std::ios::binary);
+    }
+
+    auto run_not = [&](const std::string& enc, const char* file) {
+        return run_encx({"find", "--json", "--not", enc, (dir / file).string()});
+    };
+    auto expect_miss = [&](const std::string& enc, const char* file, const char* canonical) {
+        const auto r = run_not(enc, file);
+        CHECK(r.exit_code == 0);
+        const auto j = nlohmann::json::parse(strip_cr(r.out));
+        CHECK(j["version"] == "0.8.0");
+        CHECK(j["ok"] == true);
+        CHECK(j["result"]["not"] == canonical);
+        CHECK(j["result"]["match_count"] == 0);
+        CHECK(j["result"]["files"].empty());
+        CHECK(j["error"].is_null());
+    };
+    auto expect_hit = [&](const std::string& enc, const char* file, const char* canonical, const char* encoding) {
+        const auto before = read_file_bytes(dir / file);
+        const auto r = run_not(enc, file);
+        CHECK(r.exit_code == 1);
+        const auto j = nlohmann::json::parse(strip_cr(r.out));
+        CHECK(j["ok"] == false);
+        CHECK(j["error"]["code"] == "not_utf8");
+        CHECK(j["error"]["message"] == std::string("发现 1 个非 ") + canonical + " 文件");
+        CHECK(j["result"]["not"] == canonical);
+        CHECK(j["result"]["match_count"] == 1);
+        CHECK(j["result"]["files"].size() == 1);
+        CHECK(j["result"]["files"][0]["ok"] == true);
+        CHECK(j["result"]["files"][0]["encoding"] == encoding);
+        CHECK(read_file_bytes(dir / file) == before);
+    };
+
+    expect_miss("utf-8", "ascii.txt", "utf-8");
+    expect_miss("utf-8-bom", "bom.txt", "utf-8-bom");
+    expect_miss("utf-16le", "le.txt", "utf-16le");
+    expect_miss("utf-16be", "be.txt", "utf-16be");
+    expect_miss("gbk", "gbk.txt", "gbk");
+    expect_miss("gb18030", "gb18030.txt", "gb18030");
+
+    expect_hit("gb18030", "gbk.txt", "gb18030", "gbk");
+    expect_hit("gbk", "gb18030.txt", "gbk", "gb18030");
+    expect_hit("utf-8-bom", "ascii.txt", "utf-8-bom", "utf-8");
+    expect_hit("utf-8", "bom.txt", "utf-8", "utf-8-bom");
+    expect_hit("utf-16be", "le.txt", "utf-16be", "utf-16le");
+    expect_hit("utf-16le", "be.txt", "utf-16le", "utf-16be");
+
+    expect_miss("utf8", "ascii.txt", "utf-8");
+    expect_miss("utf8-bom", "bom.txt", "utf-8-bom");
+    expect_miss("utf-16-le", "le.txt", "utf-16le");
+    expect_miss("UTF-16-BE", "be.txt", "utf-16be");
+    expect_hit("gb-18030", "gbk.txt", "gb18030", "gbk");
+    expect_hit("gbk", "ascii.txt", "gbk", "utf-8");
+    expect_hit("gbk", "empty.txt", "gbk", "utf-8");
+    expect_miss("utf-8", "empty.txt", "utf-8");
+
+    {
+        const auto r = run_not("gbk", "bin.txt");
+        CHECK(r.exit_code == 1);
+        const auto j = nlohmann::json::parse(strip_cr(r.out));
+        CHECK(j["result"]["not"] == "gbk");
+        CHECK(j["result"]["files"][0]["encoding"].is_null());
+        CHECK(j["result"]["files"][0]["binary"] == true);
+        CHECK(j["error"]["code"] == "not_utf8");
+    }
+    {
+        const auto missing = (dir / "no-such.txt").string();
+        const auto r = run_encx({"find", "--json", "--not", "latin-1", missing});
+        CHECK(r.exit_code == 2);
+        const auto j = nlohmann::json::parse(strip_cr(r.out));
+        CHECK(j["error"]["code"] == "usage_error");
+        CHECK(j["result"].is_null());
+        CHECK_FALSE(std::filesystem::exists(dir / "no-such.txt", ec));
+    }
+    {
+        const auto before = read_file_bytes(dir / "ascii.txt");
+        const auto r = run_encx({"find", "--not", "shift-jis", (dir / "ascii.txt").string()});
+        CHECK(r.exit_code == 2);
+        CHECK(read_file_bytes(dir / "ascii.txt") == before);
+    }
+    {
+        const auto r = run_encx({"find", "--json", "--not", "auto", (dir / "ascii.txt").string()});
+        CHECK(r.exit_code == 2);
+        CHECK(nlohmann::json::parse(strip_cr(r.out))["error"]["code"] == "usage_error");
+    }
+    {
+        const auto r = run_encx({"find", "--not", "gbk", (dir / "no-such.txt").string()});
+        CHECK(r.exit_code == 4);
+    }
+
+    std::filesystem::remove_all(dir, ec);
 }
 
 TEST_CASE("convert --to latin-1 → 退出码 2") {
@@ -1176,7 +1288,7 @@ TEST_CASE("convert --backup 实写：.bak 字节与原文相同") {
     const auto r = run_encx({"convert", tmp.string(), "--from", "utf-8", "--to", "utf-8-bom", "--backup", "--json"});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["files"][0]["changed"] == true);
     CHECK(!j["result"].contains("backup"));
@@ -1329,7 +1441,7 @@ void expect_top_permission(const std::vector<std::string>& args) {
     const auto jrun = run_encx(json_args);
     REQUIRE(jrun.exit_code == 5);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "permission_denied");
     REQUIRE(j["result"]["files"].is_array());

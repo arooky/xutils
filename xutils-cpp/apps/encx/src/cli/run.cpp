@@ -119,9 +119,9 @@ int run(int argc, char** argv) {
 
     std::vector<std::string> find_paths;
     std::string find_not = "utf-8";
-    auto* find = app.add_subcommand("find", "列出编码不是 utf-8（无 BOM）的文件");
+    auto* find = app.add_subcommand("find", "列出编码不等于 --not 的文件（缺省 utf-8）");
     find->add_option("paths", find_paths, "文件或目录路径");
-    find->add_option("--not", find_not, "反选编码（v0.2 仅 utf-8）");
+    find->add_option("--not", find_not, "反选编码（白名单 canonical 或别名，缺省 utf-8）");
     find->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
