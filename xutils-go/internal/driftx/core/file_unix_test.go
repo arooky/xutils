@@ -7,7 +7,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 func TestOverwriteKeeps0600(t *testing.T) {
@@ -177,5 +180,170 @@ func TestWriteDotDotThroughIntermediateSymlinkPOSIX(t *testing.T) {
 	}
 	if after != before {
 		t.Fatalf("链接文本 %q，原来 %q", after, before)
+	}
+}
+
+const nonRegularLimit = 2 * time.Second
+
+func TestDiffSidesRejectFifo(t *testing.T) {
+	dir := t.TempDir()
+	fifo := mkFifo(t, dir, "f")
+	right := filepath.Join(dir, "b.json")
+	if e := WriteDocument(right, Capture(testProbe())); e != nil {
+		t.Fatal(e)
+	}
+
+	var leftErr *Error
+	mustFinish(t, func() { _, leftErr = ReadDocument(fifo) })
+	assertNotRegular(t, leftErr)
+	if _, e := ReadDocument(right); e != nil {
+		t.Fatal(e)
+	}
+
+	var rightErr *Error
+	if _, e := ReadDocument(right); e != nil {
+		t.Fatal(e)
+	}
+	mustFinish(t, func() { _, rightErr = ReadDocument(fifo) })
+	assertNotRegular(t, rightErr)
+	assertFifo(t, fifo)
+	assertNoDriftxTemp(t, dir)
+}
+
+func TestSnapshotExistingFifoRejected(t *testing.T) {
+	dir := t.TempDir()
+	fifo := mkFifo(t, dir, "snap.fifo")
+	var e *Error
+	mustFinish(t, func() { e = WriteDocument(fifo, Capture(testProbe())) })
+	assertNotRegular(t, e)
+	var werr error
+	mustFinish(t, func() { werr = writeSnapshotBytes(fifo, []byte("NEW-SNAPSHOT\n")) })
+	if !errors.Is(werr, errNotRegularFile) {
+		t.Fatalf("writeSnapshotBytes: %v", werr)
+	}
+	assertFifo(t, fifo)
+	assertNoDriftxTemp(t, dir)
+}
+
+func TestSymlinkToFifoRejected(t *testing.T) {
+	dir := t.TempDir()
+	fifo := mkFifo(t, dir, "f")
+	link := filepath.Join(dir, "link.json")
+	if err := os.Symlink("f", link); err != nil {
+		t.Fatal(err)
+	}
+	var readErr *Error
+	mustFinish(t, func() { _, readErr = ReadDocument(link) })
+	assertNotRegular(t, readErr)
+	var writeErr *Error
+	mustFinish(t, func() { writeErr = WriteDocument(link, Capture(testProbe())) })
+	assertNotRegular(t, writeErr)
+	var werr error
+	mustFinish(t, func() { werr = writeSnapshotBytes(link, []byte("NEW-SNAPSHOT\n")) })
+	if !errors.Is(werr, errNotRegularFile) {
+		t.Fatalf("writeSnapshotBytes: %v", werr)
+	}
+	assertSymlink(t, link, "f")
+	assertFifo(t, fifo)
+	assertNoDriftxTemp(t, dir)
+}
+
+func TestDevNullRejected(t *testing.T) {
+	const devNull = "/dev/null"
+	before := driftxTempNames(t, "/dev")
+	t.Cleanup(func() { removeNewDriftxTemps(t, "/dev", before) })
+
+	var readErr *Error
+	mustFinish(t, func() { _, readErr = ReadDocument(devNull) })
+	assertNotRegular(t, readErr)
+	var writeErr *Error
+	mustFinish(t, func() { writeErr = WriteDocument(devNull, Capture(testProbe())) })
+	assertNotRegular(t, writeErr)
+	var werr error
+	mustFinish(t, func() { werr = writeSnapshotBytes(devNull, []byte("NEW-SNAPSHOT\n")) })
+	if !errors.Is(werr, errNotRegularFile) {
+		t.Fatalf("writeSnapshotBytes: %v", werr)
+	}
+	fi, err := os.Lstat(devNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().IsRegular() {
+		t.Fatalf("/dev/null 变成普通文件：%v", fi.Mode())
+	}
+	after := driftxTempNames(t, "/dev")
+	if len(after) != len(before) {
+		t.Fatalf("/dev 出现临时文件：before=%v after=%v", before, after)
+	}
+}
+
+func mkFifo(t *testing.T, dir, name string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := syscall.Mkfifo(path, 0o644); err != nil {
+		t.Fatalf("mkfifo %s：%v", path, err)
+	}
+	return path
+}
+
+func mustFinish(t *testing.T, fn func()) {
+	t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	select {
+	case <-done:
+	case <-time.After(nonRegularLimit):
+		t.Fatalf("超过 %s 仍未返回，疑似阻塞在非普通文件上", nonRegularLimit)
+	}
+}
+
+func assertNotRegular(t *testing.T, e *Error) {
+	t.Helper()
+	if e == nil || e.Code != CodeNotAFile || ExitCodeFor(e) != ExitInvalidInput {
+		t.Fatalf("want not_a_file 3，got %#v", e)
+	}
+}
+
+func assertFifo(t *testing.T, path string) {
+	t.Helper()
+	fi, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode()&os.ModeNamedPipe == 0 {
+		t.Fatalf("%s 不再是 FIFO：%v", path, fi.Mode())
+	}
+}
+
+func driftxTempNames(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, ent := range entries {
+		name := ent.Name()
+		if strings.Contains(name, ".driftx-") && strings.HasSuffix(name, ".tmp") {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func removeNewDriftxTemps(t *testing.T, dir string, before []string) {
+	t.Helper()
+	keep := map[string]struct{}{}
+	for _, name := range before {
+		keep[name] = struct{}{}
+	}
+	for _, name := range driftxTempNames(t, dir) {
+		if _, ok := keep[name]; ok {
+			continue
+		}
+		_ = os.Remove(filepath.Join(dir, name))
 	}
 }

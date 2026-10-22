@@ -31,6 +31,9 @@ func WriteDocument(path string, doc *Document) *Error {
 		return &Error{Code: CodeInvalidSnapshot, Message: fmt.Sprintf("无法序列化快照：%v", err)}
 	}
 	if err := writeSnapshotBytes(path, buf.Bytes()); err != nil {
+		if errors.Is(err, errNotRegularFile) {
+			return notAFile(path)
+		}
 		return mapFSError(path, err, true)
 	}
 	return nil
@@ -200,8 +203,12 @@ func splitRawLinkTarget(target string) (dirPart, file string) {
 	return dirPart, last
 }
 
+// errNotRegularFile 表示目标已存在但不是普通文件。不得打开它，调用方映射为 not_a_file。
+var errNotRegularFile = errors.New("不是普通文件")
+
 // ensureWritableFile 在替换前确认已解析的普通文件可写，避免只读文件被换掉。
 // 路径不存在则交给创建临时文件。目录由调用方先行拒绝，此处不再删除。
+// 已存在的非普通文件（含指向 FIFO 的链接）在任何 OpenFile 之前拒绝，避免在 FIFO 上阻塞。
 func ensureWritableFile(path string) error {
 	fi, err := os.Lstat(path)
 	if err != nil {
@@ -212,6 +219,19 @@ func ensureWritableFile(path string) error {
 	}
 	if fi.IsDir() {
 		return nil
+	}
+	followed := fi
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+		followed, err = os.Stat(path)
+		if err != nil {
+			return err
+		}
+		if followed.IsDir() {
+			return nil
+		}
+	}
+	if !followed.Mode().IsRegular() {
+		return errNotRegularFile
 	}
 	f, err := os.OpenFile(path, os.O_WRONLY, 0)
 	if err != nil {
@@ -327,12 +347,14 @@ func classifyCollection(key string, fields map[string]json.RawMessage) *Error {
 	return nil
 }
 
+// rejectDir 在打开前拒绝目录与其他非普通文件。os.Stat 跟随链接。
+// Stat 失败则交给后续打开与 mapFSError，权限映射不变。
 func rejectDir(path string) *Error {
 	fi, err := os.Stat(path)
 	if err != nil {
 		return nil
 	}
-	if fi.IsDir() {
+	if !fi.Mode().IsRegular() {
 		return notAFile(path)
 	}
 	return nil

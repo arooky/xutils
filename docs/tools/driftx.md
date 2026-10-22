@@ -1,6 +1,6 @@
 # driftx — 本机环境快照与差异
 
-> 状态：v0.4.3 补丁 · 技术栈：Go · 版本目标：0.4.3
+> 状态：v0.4.4 补丁 · 技术栈：Go · 版本目标：0.4.4
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-10-13
 > driftx 是 Go 项目（`xutils-go/`）的工具。落地路径：`cmd/driftx` + `internal/driftx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 resolve / verify / plan / apply、注册表 / VS 工作负载 / 证书 **本版不做**。
@@ -58,7 +58,8 @@ driftx diff [选项] <left> <right>
 | v0.4（已发布） | `--tools-file <path>`：额外一行一个工具名，并入 LookPath（及可选 `--probe-version`）；缺省不加，冻结清单与 v0.3 快照形状兼容 | 已发布 `driftx-v0.4.0`（本补丁不覆盖） |
 | v0.4.1（已发布） | 无新 flag。读入时区分合法空数组与 `null`；版本探测只执行已解析路径与冻结 argv | 已发布 `driftx-v0.4.1`（本补丁不覆盖） |
 | v0.4.2（已发布） | 无新 flag。覆盖已有快照时先在同目录写临时文件，完整写入、Sync、关闭后再原子替换；此前失败或替换失败都保留原字节并清理临时文件 | 已发布 `driftx-v0.4.2`（本补丁不覆盖） |
-| **v0.4.3（本版）** | 无新 flag。覆盖仍先完整写入、Sync、关闭再原子替换；文件符号链接跟随到最终普通文件，并在该文件所在目录替换，链接本身保留；已有目标权限不得放宽，临时文件在写入前使用不宽于目标的权限；新文件仍为 `0644`（受 umask 影响） | 稳定化补丁，不扩命令面 |
+| v0.4.3（已发布） | 无新 flag。覆盖仍先完整写入、Sync、关闭再原子替换；文件符号链接跟随到最终普通文件，并在该文件所在目录替换，链接本身保留；已有目标权限不得放宽，临时文件在写入前使用不宽于目标的权限；新文件仍为 `0644`（受 umask 影响） | 已发布 `driftx-v0.4.3`（本补丁不覆盖） |
+| **v0.4.4（本版）** | 无新 flag、无新 error.code。读快照、`--tools-file` 与覆盖目标在打开前必须是普通文件：FIFO、设备（如 `/dev/null`）、指向它们的符号链接返回 `not_a_file`（退出码 3），不阻塞、不创建临时文件，FIFO 与链接保持原样 | 稳定化补丁，不扩命令面、不升 minor |
 | 更后（仅记录） | 自定义变量清单 / `--vars-file` | 见 §6；本版明确不做 |
 | 明确非目标 | `resolve` / `verify` / `plan` / `apply`；注册表 / VS 工作负载 / 证书 | 本版与更后均不做 apply/plan |
 
@@ -67,6 +68,8 @@ v0.4 扩展**不得**把 driftx 做成环境配置器、envx、whichx，也**不
 v0.4.2 兼容：命令面、退出码与 JSON 形状与 v0.4.1 相同，envelope `version` 与 `-V` 为 `0.4.2`。不新增 flag。`snapshot` 覆盖已有普通文件时不再截断打开旧文件。`--dry-run` 仍不创建、不覆盖。
 
 v0.4.3 兼容：命令面、退出码与 JSON 形状与 v0.4.2 相同，envelope `version` 与 `-V` 为 `0.4.3`。不新增 flag。不改冻结 PATH/env 键表与采集范围。覆盖仍不截断打开旧文件；失败仍保留原字节并清理临时文件。文件链接跟随与权限规则见下文。
+
+v0.4.4 兼容：命令面、退出码表与 JSON 形状与 v0.4.3 相同，envelope `version` 与 `-V` 为 `0.4.4`。不新增 flag，不新增 error.code。目录仍是 `not_a_file`。非普通文件在打开前拒绝，避免在 FIFO 上阻塞；不存在的路径仍按新文件创建；链接跟随、权限映射与原子替换语义不变。
 
 **`--probe-version` 缺省关（写死，不用 `--no-version`）**：conventions §1.2 规定布尔 flag 默认为 false，不成对 `--xxx` / `--no-xxx`（`--no-color` 除外）。因此本版不采用「缺省开探测 + `--no-version` 关掉」，也不另开豁免。未传 `--probe-version` 时行为与 v0.2 相同：只 `LookPath`，不 spawn；JSON 仍写出 `version` 字段且为 `null`（文档字段集相对 v0.2 多此键；缺省关探测时语义仍是「只 which」）。
 
@@ -85,7 +88,7 @@ v0.4.3 兼容：命令面、退出码与 JSON 形状与 v0.4.2 相同，envelope
 | `--probe-version` | **仅 snapshot**：对 `found=true` 的工具（冻结清单 + `--tools-file` 额外名）只读 spawn 版本旗标（§2.1.2）。缺省 **关**。与 `diff` 同现时忽略（diff 只比较已写入的 `version`） |
 | `--tools-file <path>` | **仅 snapshot**：额外工具名清单（§2.1.3）。缺省 **不加**。与 `diff` 同现时忽略 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `driftx 0.4.3` |
+| `-V, --version` | 版本，输出 `driftx 0.4.4` |
 
 `--dry-run` 必须提供：snapshot 会写文件（conventions §1.2）。不成对 `--no-dry-run`。不成对 `--no-version`。
 
@@ -153,7 +156,7 @@ diff：只比较选中类。未选中类的差异**不计入** `identical`：`pa
 
 - `--tools-file` 缺值 → pflag 用法错误，退出码 **2**。
 - 空串、仅空白、单独 `-` → `error.code="invalid_path"`，退出码 **3**。
-- 路径指向已有目录 → `error.code="not_a_file"`，退出码 **3**。
+- 路径指向已有目录，或跟随链接后不是普通文件（FIFO、设备、指向它们的符号链接）→ `error.code="not_a_file"`，退出码 **3**。不打开该路径。
 - 文件不存在 → `error.code="not_found"`，退出码 **4**。
 - 无权读取 → `error.code="permission_denied"`，退出码 **5**。
 
@@ -184,7 +187,7 @@ driftx snapshot --scope tools --tools-file extra.txt env.json
 
 - `<file>` 必需；恰好一个路径。Windows 上同时接受 `/` 与 `\`。
 - 单独 `-`、空串、仅空白 → `error.code="invalid_path"`，退出码 **3**（本版不从 stdin 写快照）。
-- 路径指向已有目录 → `error.code="not_a_file"`，退出码 **3**。
+- 路径指向已有目录，或跟随链接后不是普通文件（FIFO、设备、指向它们的符号链接）→ `error.code="not_a_file"`，退出码 **3**。不打开该路径。
 - 父目录不存在 → `error.code="not_found"`，退出码 **4**。
 - 无权写入 → `error.code="permission_denied"`，退出码 **5**。
 - 已有普通文件：**覆盖**（不交互）。覆盖是 I/O。先解析实际写入目标，在该目标所在目录创建临时文件，把完整 JSON 写入、`Sync`、关闭后，再原子替换该目标。Windows 使用 `MoveFileExW`（`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`）；其他平台使用同目录 `rename`。替换之前的任何失败，以及替换本身失败，都必须保留目标原字节并删除本次临时文件。禁止先删除旧目标再重试替换。只读目标仍为 `permission_denied`（退出码 5），不替换。
@@ -193,6 +196,7 @@ driftx snapshot --scope tools --tools-file extra.txt env.json
 - **文件符号链接**（含相对链接与链接链）：跟随到最终非符号链接。相对目标相对于链接所在目录的物理目录解析（先解析父目录里的符号链接），不相对于进程工作目录。目标中的 `..` 不先按字面消掉：把该物理目录与原始目标的目录部分拼成字符串，交给路径解析先展开中间符号链接再处理 `..`，然后接上最终文件名。最终文件尚不存在时仍解析目录部分；该文件缺失仍是断链。绝对目标的目录部分同样先解析再接上文件名。临时文件建在最终普通文件所在目录，原子替换的是该文件；原始链接节点与链接文本保持不变。链接链逐级跟随，最多 40 跳。成环或超过上限则失败，退出码 **3**（`invalid_path`），不修改链上任何节点，不创建临时文件。
 - **断链**：链上某一跳的目标不存在则失败，退出码 **4**（`not_found`）。不创建缺失目标，不把符号链接换成普通文件。
 - **目录**：请求路径经跟随（`stat`）后是目录，含指向目录的符号链接 → `not_a_file`，退出码 **3**。不删除目录，不替换链接。下层写入在确认目标是目录时直接失败，不创建临时文件、不删除目录。
+- **非普通文件**：请求路径经跟随（`stat`）后不是普通文件（FIFO、字符设备如 `/dev/null`、套接字，含指向它们的符号链接）→ `not_a_file`，退出码 **3**。不打开该路径，不创建临时文件，不修改 FIFO 或链接。目标不存在时仍按新普通文件创建。
 - `--dry-run`：仍采集并出报告，`written=false`，不创建/不覆盖文件。
 - 缺少 `<file>`、多余位置参数、未知 flag、未知子命令、非法 `--scope`、`--tools-file` 缺值 → 退出码 **2**。
 - `--tools-file` 指向的清单不存在 → 退出码 **4**（先于写快照）。
@@ -247,7 +251,7 @@ PATH 比较（仅 `--scope` 含 `path` 时）：
 失败场景：
 
 - 文件不是合法 UTF-8 JSON、缺少必需字段、`schema` 不是 `driftx.snapshot.v1` → `error.code="invalid_snapshot"`，退出码 **3**。
-- 路径为空 / `-` / 指向目录 → `error.code="invalid_path"` 或 `not_a_file`，退出码 **3**。
+- 路径为空 / `-` / 指向目录或非普通文件 → `error.code="invalid_path"` 或 `not_a_file`，退出码 **3**。
 - 文件不存在 → `error.code="not_found"`，退出码 **4**。
 - 无权读取 → `error.code="permission_denied"`，退出码 **5**。
 - 缺参 / 多余参数 / 未知 flag / 非法 `--scope` / `--tools-file` 缺值 → 退出码 **2**。
@@ -373,7 +377,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。子命�
 ```json
 {
   "tool": "driftx",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "command": "snapshot",
   "ok": true,
   "result": {
@@ -409,7 +413,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "command": "diff",
   "ok": false,
   "result": {
@@ -462,7 +466,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 |------------|--------|----------|
 | `usage_error` | 2 | 未知子命令 / 未知 flag / 缺参 / 多余参数 / 非法 `--scope` / `--tools-file` 缺值 |
 | `invalid_path` | 3 | 空路径、仅空白、单独 `-`；`--tools-file` 空/`-`/非法 UTF-8 |
-| `not_a_file` | 3 | 路径是目录（快照或 `--tools-file`） |
+| `not_a_file` | 3 | 路径是目录或其他非普通文件（快照或 `--tools-file`；含 FIFO、设备、指向它们的符号链接） |
 | `invalid_snapshot` | 3 | 非法 JSON、错误 schema、缺字段 |
 | `not_found` | 4 | 快照文件、父目录或不存在的 `--tools-file` |
 | `permission_denied` | 5 | 读/写权限不足（含 `--tools-file`） |
@@ -550,6 +554,8 @@ UTF-8 JSON，缩进 2 空格，`SetEscapeHTML(false)`。这是跨机器搬运的
 
 v0.4.3 交叉点只动两处版本对齐：`README.md` 的 driftx 行，`scripts/smoke.ps1` 里 driftx 用例的版本期望。不改 `go.mod`、`.github/workflows/*`、冻结 PATH/env 键表。
 
+v0.4.4 交叉点同样只动这两处版本对齐。不改 `go.mod` / `go.sum`、`.github/workflows/*`、冻结 PATH/env 键表，不改其他工具。
+
 ## 8. 发布配置（Go 线）
 
 C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（`driftx-v*` 已在白名单）。
@@ -565,8 +571,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/driftx     ./cmd/driftx
 | `win-x64` | `driftx.exe` |
 | `linux-x64` / `osx-arm64` | `driftx` |
 
-- 版本 `0.4.3`，独立附注标签 `driftx-v0.4.3`。不覆盖 `driftx-v0.4.2`。
-- `-V/--version` 输出 `driftx 0.4.3`。
+- 版本 `0.4.4`，独立附注标签 `driftx-v0.4.4`。不覆盖 `driftx-v0.4.3`。
+- `-V/--version` 输出 `driftx 0.4.4`。
 - 项目位置：`xutils-go/cmd/driftx/` + `xutils-go/internal/driftx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；Unix 权限用例须在 Unix 实跑。未在某平台实跑不得声称该平台运行通过。
 
@@ -574,6 +580,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/driftx     ./cmd/driftx
 
 - 分层对齐 urlx：`cli` 装配 pflag / 颜色 / 调度；`core` 产出 `SnapshotReport` / `DiffReport`；`output` 只渲染。采集通过可注入 `Probe`（LookupEnv / LookPath / VersionOf / Now / Hostname / GOOS / 分隔符）。
 - PATH 拆分与路径规范化、`--scope` 解析、tools-file 字节解析与去并为纯函数并单测；`LookPath`、读 `--tools-file`、版本 spawn、写文件、时钟为 I/O。`--scope` 关闭 `tools` 或未 `--probe-version` 时测试探针不得被 spawn。
+- Unix 上 FIFO、指向 FIFO 的符号链接与 `/dev/null` 在 `diff` 两侧、`--tools-file` 和 snapshot 目标上须在打开前返回 `not_a_file`（退出码 3）；FIFO 仍是 FIFO，且没有残留临时文件。用例放在 `t.TempDir()`，并加超时，避免回归时卡死。
 - 写快照是 I/O。覆盖测试须先放入旧字节：临时目录中正常覆盖后内容为新文档且无 `.driftx-*.tmp`；`Sync` 失败与替换失败（目标为目录）时旧字节或目录保留，临时文件不残留。相对文件链接与链接链只更新最终普通文件，链接文本不变；`s -> real/sub` 且 `link -> s/../t.json` 时新内容落在 `real/t.json`，字面 `./t.json` 不得被创建或覆盖。失败后链接与旧目标原字节都不变。断链不创建目标、不把链接换成普通文件。指向目录的链接保持 `not_a_file`，目录与链接都保留。Unix 上 `0600` 覆盖后仍为 `0600`，且替换前临时文件权限不宽于 `0600`；新文件与同目录按 `0644` 创建（受 umask）的权限一致。Windows 上可构造的文件链接须实跑。禁止把写盘当纯函数，禁止用真实秘密当夹具。
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖。版本探测用 testdata 夹具覆盖成功首行 / stderr 首行 / 非零 / 超时。`--tools-file` 覆盖注释/空行/去重/缺文件/目录。
 - `--help` 六条示例均有对应测试（临时目录 + 真实采集；示例 6 写 `extra.txt`）。逗号分隔与重复 `--scope` 用单测覆盖。
