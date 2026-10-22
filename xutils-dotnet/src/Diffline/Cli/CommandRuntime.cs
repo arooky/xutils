@@ -29,11 +29,36 @@ internal static partial class CommandRuntime
                 throw DifflineException.Usage("expected exactly two file paths");
             }
 
+            // 两个精确 "-" 必须在打开文件或读取 stdin 之前返回。stdin 一直不关闭也不能先读再等 EOF。
+            if (left == "-" && right == "-")
+            {
+                throw DifflineException.Usage("at most one input may be '-'");
+            }
+
             ValidatePathToken(left);
             ValidatePathToken(right);
 
-            string leftText = LineSplitter.DecodeUtf8(ReadFile(left), left);
-            string rightText = LineSplitter.DecodeUtf8(ReadFile(right), right);
+            // 只有一侧是 "-" 时先完成另一侧的路径检查与读取。那一侧失败就不读 stdin。
+            byte[] leftBytes;
+            byte[] rightBytes;
+            if (left == "-")
+            {
+                rightBytes = ReadFile(right);
+                leftBytes = ReadStdin();
+            }
+            else if (right == "-")
+            {
+                leftBytes = ReadFile(left);
+                rightBytes = ReadStdin();
+            }
+            else
+            {
+                leftBytes = ReadFile(left);
+                rightBytes = ReadFile(right);
+            }
+
+            string leftText = LineSplitter.DecodeUtf8(leftBytes, left);
+            string rightText = LineSplitter.DecodeUtf8(rightBytes, right);
             string[] leftLines = LineSplitter.Split(leftText);
             string[] rightLines = LineSplitter.Split(rightText);
             if (ctx.IgnoreSpace)
@@ -73,6 +98,26 @@ internal static partial class CommandRuntime
         if (string.IsNullOrWhiteSpace(raw))
         {
             throw DifflineException.InvalidPath("path is empty");
+        }
+    }
+
+    /// <summary>
+    /// 从 stdin 读到 EOF 的原始字节。必须用 <see cref="Console.OpenStandardInput"/>，
+    /// 不能用 <see cref="Console.In"/>：文本解码会把非法 UTF-8 换成 U+FFFD，退出码 3 不再发生。
+    /// 调用方已排除两个参数都是 "-"。
+    /// </summary>
+    private static byte[] ReadStdin()
+    {
+        try
+        {
+            Stream input = Console.OpenStandardInput();
+            using var buffer = new MemoryStream();
+            input.CopyTo(buffer);
+            return buffer.ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw DifflineException.InvalidPath("failed to read stdin");
         }
     }
 

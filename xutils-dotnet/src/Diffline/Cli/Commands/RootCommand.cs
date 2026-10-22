@@ -19,6 +19,8 @@ internal static class RootCommand
           diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
           diffline --ignore-case samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
           diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
+          diffline - samples/fixtures/tree/src/main.cpp
+          diffline samples/fixtures/tree/docs/README.md -
         """;
 
     /// <summary>
@@ -28,7 +30,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "diffline — 两个文本文件的行级差异摘要（增/删/改块数、首处变更行号）；不是完整 diff")
+            "diffline — 两个文本输入的行级差异摘要（增/删/改块数、首处变更行号）；最多一侧为 stdin；不是完整 diff")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -37,11 +39,11 @@ internal static class RootCommand
 
         var leftArgument = new Argument<string>("left")
         {
-            Description = "左侧文本文件",
+            Description = "左侧文本文件；精确的 - 表示从 stdin 读取",
         };
         var rightArgument = new Argument<string>("right")
         {
-            Description = "右侧文本文件",
+            Description = "右侧文本文件；精确的 - 表示从 stdin 读取",
         };
         root.Arguments.Add(leftArgument);
         root.Arguments.Add(rightArgument);

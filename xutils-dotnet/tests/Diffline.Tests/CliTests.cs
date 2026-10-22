@@ -93,7 +93,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("diffline 0.4.3\n", r.StdOut);
+        Assert.Equal("diffline 0.5.0\n", r.StdOut);
     }
 
     [Theory]
@@ -102,6 +102,8 @@ public class CliTests
     [InlineData("diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     [InlineData("diffline --ignore-case samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     [InlineData("diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
+    [InlineData("diffline - samples/fixtures/tree/src/main.cpp")]
+    [InlineData("diffline samples/fixtures/tree/docs/README.md -")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -155,7 +157,7 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("different", env.GetProperty("error").GetProperty("code").GetString());
@@ -205,7 +207,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -271,7 +273,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-case", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -353,7 +355,7 @@ public class CliTests
         CliResult r = Run("--json", "--collapse-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -1109,23 +1111,239 @@ public class CliTests
         Assert.Equal(targetBefore, File.ReadAllBytes(target));
     }
 
+    /// <summary>示例即契约：diffline - samples/fixtures/tree/src/main.cpp</summary>
     [Fact]
-    public void DashPath_IsAFile_NotStdin()
+    public void Example_StdinLeft_SameMainCpp_IsIdentical()
+    {
+        using var tmp = new TempDir();
+        const string text = "int main() { return 0; }\n";
+        string relative = Path.Combine("samples", "fixtures", "tree", "src", "main.cpp").Replace('\\', '/');
+        tmp.Write(relative, text);
+        CliResult r = RunPipe(Encoding.UTF8.GetBytes(text), tmp.Root, "-", relative);
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Contains("identical  true", r.StdOut);
+        Assert.Contains("left       -", r.StdOut);
+        Assert.Contains(relative, r.StdOut);
+        Assert.DoesNotContain("first", r.StdOut);
+    }
+
+    /// <summary>示例即契约：diffline samples/fixtures/tree/docs/README.md -</summary>
+    [Fact]
+    public void Example_StdinRight_ReadmeDiffers()
+    {
+        using var tmp = new TempDir();
+        string relative = Path.Combine("samples", "fixtures", "tree", "docs", "README.md").Replace('\\', '/');
+        tmp.Write(relative, "# 文档根（夹具占位）\n");
+        CliResult r = RunPipe("int main() { return 0; }\n"u8.ToArray(), tmp.Root, relative, "-");
+        Assert.Equal(ExitCodes.ResultNo, r.Exit);
+        Assert.Contains("identical  false", r.StdOut);
+        Assert.Contains("right      -", r.StdOut);
+        Assert.Contains("changed    1", r.StdOut);
+        Assert.Contains("first      1", r.StdOut);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StdinSide_SameBytes_JsonKeepsDash(bool stdinIsLeft)
+    {
+        using var tmp = new TempDir();
+        byte[] payload = "alpha\nbeta\n"u8.ToArray();
+        string file = tmp.WriteBytes("side.txt", payload);
+        CliResult r = RunPipe(payload, null, SideArgs(stdinIsLeft, file, "--json"));
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        JsonElement env = Envelope(r.StdOut);
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.True(env.GetProperty("ok").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
+        JsonElement result = env.GetProperty("result");
+        Assert.Equal(
+            new[] { "left", "right", "identical", "added", "deleted", "changed", "first_line", "hunks" },
+            result.EnumerateObject().Select(property => property.Name).ToArray());
+        Assert.True(result.GetProperty("identical").GetBoolean());
+        Assert.Equal(stdinIsLeft ? "-" : file, result.GetProperty("left").GetString());
+        Assert.Equal(stdinIsLeft ? file : "-", result.GetProperty("right").GetString());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("first_line").ValueKind);
+        Assert.Equal(0, result.GetProperty("hunks").GetArrayLength());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StdinSide_DifferentBytes_Exit1(bool stdinIsLeft)
+    {
+        using var tmp = new TempDir();
+        string file = tmp.WriteBytes("side.txt", "left-line\n"u8.ToArray());
+        CliResult human = RunPipe("right-line\n"u8.ToArray(), null, SideArgs(stdinIsLeft, file, "--no-color"));
+        Assert.Equal(ExitCodes.ResultNo, human.Exit);
+        Assert.Contains("identical  false", human.StdOut);
+        Assert.Contains(stdinIsLeft ? "left       -" : "right      -", human.StdOut);
+        Assert.Equal("", human.StdErr);
+
+        CliResult json = RunPipe("right-line\n"u8.ToArray(), null, SideArgs(stdinIsLeft, file, "--json", "-q"));
+        Assert.Equal(ExitCodes.ResultNo, json.Exit);
+        JsonElement env = Envelope(json.StdOut);
+        Assert.False(env.GetProperty("ok").GetBoolean());
+        Assert.Equal("different", env.GetProperty("error").GetProperty("code").GetString());
+        JsonElement result = env.GetProperty("result");
+        Assert.False(result.GetProperty("identical").GetBoolean());
+        Assert.Equal(1, result.GetProperty("changed").GetInt32());
+        Assert.Equal(stdinIsLeft ? "-" : file, result.GetProperty("left").GetString());
+        Assert.Equal(stdinIsLeft ? file : "-", result.GetProperty("right").GetString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StdinSide_Empty_IsIdentical(bool stdinIsLeft)
+    {
+        using var tmp = new TempDir();
+        string file = tmp.WriteBytes("empty.txt", []);
+        CliResult r = RunPipe([], null, SideArgs(stdinIsLeft, file, "-q"));
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("0 0 0 0\n", r.StdOut);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StdinSide_Bom_IsStripped(bool stdinIsLeft)
+    {
+        using var tmp = new TempDir();
+        string file = tmp.WriteBytes("plain.txt", "你好\n"u8.ToArray());
+        byte[] stdin = [0xEF, 0xBB, 0xBF, 0xE4, 0xBD, 0xA0, 0xE5, 0xA5, 0xBD, (byte)'\n'];
+        CliResult r = RunPipe(stdin, null, SideArgs(stdinIsLeft, file, "--json"));
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.True(Envelope(r.StdOut).GetProperty("result").GetProperty("identical").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StdinSide_InvalidUtf8_Exit3(bool stdinIsLeft)
+    {
+        using var tmp = new TempDir();
+        string file = tmp.WriteBytes("plain.txt", "a\n"u8.ToArray());
+        CliResult human = RunPipe([0xFF, 0xFE], null, SideArgs(stdinIsLeft, file, "--no-color"));
+        AssertHumanFailure(human, ExitCodes.InvalidInput, "diffline: invalid UTF-8 encoding: '-'\n");
+
+        CliResult json = RunPipe([0x80], null, SideArgs(stdinIsLeft, file, "--json"));
+        AssertJsonFailure(json, ExitCodes.InvalidInput, "invalid_encoding", "invalid UTF-8 encoding: '-'");
+    }
+
+    [Theory]
+    [InlineData(true, "a\r\nb\r\n")]
+    [InlineData(false, "a\r\nb\r\n")]
+    [InlineData(true, "a\rb\r")]
+    [InlineData(false, "a\rb\r")]
+    [InlineData(true, "a")]
+    [InlineData(false, "a")]
+    public void StdinSide_Newlines_MatchFileLines(bool stdinIsLeft, string stdinText)
+    {
+        using var tmp = new TempDir();
+        string file = tmp.WriteBytes("lf.txt", "a\nb\n"u8.ToArray());
+        if (stdinText == "a")
+        {
+            file = tmp.WriteBytes("lf.txt", "a\n"u8.ToArray());
+        }
+
+        CliResult r = RunPipe(Encoding.UTF8.GetBytes(stdinText), null, SideArgs(stdinIsLeft, file, "-q"));
+        Assert.Equal(ExitCodes.Ok, r.Exit);
+        Assert.Equal("0 0 0 0\n", r.StdOut);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StdinSide_CompareFlags_KeepOrder(bool stdinIsLeft)
+    {
+        using var tmp = new TempDir();
+        string padded = tmp.WriteBytes("padded.txt", "foo\n"u8.ToArray());
+        CliResult rawSpace = RunPipe("  foo  \n"u8.ToArray(), null, SideArgs(stdinIsLeft, padded, "-q"));
+        Assert.Equal(ExitCodes.ResultNo, rawSpace.Exit);
+        CliResult ignoreSpace = RunPipe("  foo  \n"u8.ToArray(), null, SideArgs(stdinIsLeft, padded, "--ignore-space", "-q"));
+        Assert.Equal(ExitCodes.Ok, ignoreSpace.Exit);
+        Assert.Equal("0 0 0 0\n", ignoreSpace.StdOut);
+
+        string lower = tmp.WriteBytes("lower.txt", "hello\n"u8.ToArray());
+        CliResult rawCase = RunPipe("Hello\n"u8.ToArray(), null, SideArgs(stdinIsLeft, lower, "-q"));
+        Assert.Equal(ExitCodes.ResultNo, rawCase.Exit);
+        CliResult ignoreCase = RunPipe("Hello\n"u8.ToArray(), null, SideArgs(stdinIsLeft, lower, "--ignore-case", "-q"));
+        Assert.Equal(ExitCodes.Ok, ignoreCase.Exit);
+
+        string narrow = tmp.WriteBytes("narrow.txt", "foo bar\n"u8.ToArray());
+        CliResult rawCollapse = RunPipe("foo  bar\n"u8.ToArray(), null, SideArgs(stdinIsLeft, narrow, "-q"));
+        Assert.Equal(ExitCodes.ResultNo, rawCollapse.Exit);
+        CliResult collapse = RunPipe("foo\t\tbar\n"u8.ToArray(), null, SideArgs(stdinIsLeft, narrow, "--collapse-space", "-q"));
+        Assert.Equal(ExitCodes.Ok, collapse.Exit);
+
+        string folded = tmp.WriteBytes("folded.txt", "foo bar\n"u8.ToArray());
+        CliResult all = RunPipe("  FOO\t\tBAR  \n"u8.ToArray(), null, SideArgs(
+            stdinIsLeft, folded, "--ignore-space", "--collapse-space", "--ignore-case", "-q"));
+        Assert.Equal(ExitCodes.Ok, all.Exit);
+        Assert.Equal("0 0 0 0\n", all.StdOut);
+    }
+
+    [Fact]
+    public void BothStdin_IsUsage_WhileStdinStaysOpen()
+    {
+        using var tmp = new TempDir();
+        const string marker = "SECRET-NOT-IN-OUTPUT";
+        string dash = tmp.Write("-", marker + "\n");
+        byte[] before = File.ReadAllBytes(dash);
+
+        CliResult human = RunHeldStdin(2_000, tmp.Root, "--no-color", "-", "-");
+        AssertHumanFailure(human, ExitCodes.Usage, "diffline: at most one input may be '-'\n");
+        Assert.DoesNotContain(marker, human.StdOut);
+        Assert.DoesNotContain(marker, human.StdErr);
+
+        CliResult json = RunHeldStdin(2_000, tmp.Root, "--json", "-", "-");
+        AssertJsonFailure(json, ExitCodes.Usage, "usage", "at most one input may be '-'");
+        Assert.DoesNotContain(marker, json.StdOut);
+        Assert.Equal(before, File.ReadAllBytes(dash));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StdinWithMissingFile_FailsBeforeRead(bool stdinIsLeft)
+    {
+        using var tmp = new TempDir();
+        string missing = Path.Combine(tmp.Root, "no-such-stdin-peer.txt");
+        CliResult json = RunHeldStdin(2_000, tmp.Root, SideArgs(stdinIsLeft, missing, "--json"));
+        AssertJsonFailure(json, ExitCodes.NotFound, "not_found", $"path does not exist: '{missing}'");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StdinWithDirectory_FailsBeforeRead(bool stdinIsLeft)
+    {
+        using var tmp = new TempDir();
+        string dir = Path.Combine(tmp.Root, "sub");
+        Directory.CreateDirectory(dir);
+        CliResult json = RunHeldStdin(2_000, tmp.Root, SideArgs(stdinIsLeft, dir, "--json"));
+        AssertJsonFailure(json, ExitCodes.InvalidInput, "not_a_file", $"not a regular file: '{dir}'");
+    }
+
+    [Fact]
+    public void DotSlashDash_IsAFile_NotStdin()
     {
         using var tmp = new TempDir();
         const string marker = "SECRET-NOT-IN-OUTPUT";
         string dash = tmp.Write("-", "dash-line\n");
-        string other = tmp.Write("other.txt", "dash-line\n");
-        CliResult same = RunInCwd(tmp.Root, "-q", "-", "other.txt");
+        tmp.Write("other.txt", "dash-line\n");
+        CliResult same = RunPipe(Encoding.UTF8.GetBytes(marker + "\n"), tmp.Root, "-q", "./-", "other.txt");
         Assert.Equal(ExitCodes.Ok, same.Exit);
         Assert.Equal("0 0 0 0\n", same.StdOut);
         Assert.DoesNotContain(marker, same.StdOut);
         Assert.DoesNotContain("dash-line", same.StdOut);
 
-        CliResult missing = Run("--json", "-", Path.Combine(tmp.Root, "no-such-dash.txt"));
+        CliResult missing = RunHeldStdin(2_000, tmp.Root, "--json", "./-", Path.Combine(tmp.Root, "no-such-dash.txt"));
         Assert.Equal(ExitCodes.NotFound, missing.Exit);
         Assert.Equal("not_found", Envelope(missing.StdOut).GetProperty("error").GetProperty("code").GetString());
         Assert.DoesNotContain("usage", missing.StdOut);
+        Assert.DoesNotContain(marker, missing.StdOut);
         Assert.Equal("dash-line\n"u8.ToArray(), File.ReadAllBytes(dash));
     }
 
@@ -1150,6 +1368,8 @@ public class CliTests
             AssertNotRegular(regular, fifo, fifo);
             AssertNotRegular("/dev/null", regular, "/dev/null");
             AssertNotRegular(link, regular, link);
+            AssertNotRegularHeld("-", fifo, fifo);
+            AssertNotRegularHeld(fifo, "-", fifo);
         }
         finally
         {
@@ -1167,6 +1387,14 @@ public class CliTests
         Assert.DoesNotContain("hello", human.StdErr);
 
         CliResult json = RunBounded(FifoBoundMs, "--json", left, right);
+        AssertJsonFailure(json, ExitCodes.InvalidInput, "not_a_file", $"not a regular file: '{bad}'");
+        Assert.DoesNotContain("hello", json.StdOut);
+    }
+
+    /// <summary>stdin 保持打开时，另一侧非普通文件仍须在读取 stdin 之前退出。</summary>
+    private static void AssertNotRegularHeld(string left, string right, string bad)
+    {
+        CliResult json = RunHeldStdin(FifoBoundMs, null, "--json", left, right);
         AssertJsonFailure(json, ExitCodes.InvalidInput, "not_a_file", $"not a regular file: '{bad}'");
         Assert.DoesNotContain("hello", json.StdOut);
     }
@@ -1200,6 +1428,126 @@ public class CliTests
         if (process.ExitCode != 0)
         {
             throw new InvalidOperationException($"mkfifo 失败：{error.Result}");
+        }
+    }
+
+    private static string[] SideArgs(bool stdinIsLeft, string file, params string[] prefix)
+    {
+        var args = new List<string>(prefix.Length + 2);
+        args.AddRange(prefix);
+        if (stdinIsLeft)
+        {
+            args.Add("-");
+            args.Add(file);
+        }
+        else
+        {
+            args.Add(file);
+            args.Add("-");
+        }
+
+        return args.ToArray();
+    }
+
+    /// <summary>把原始字节写进 stdin 后关闭。不经过会改编码或换行的文本管道。</summary>
+    private static CliResult RunPipe(byte[] stdin, string? cwd, params string[] args)
+        => RunExternal(stdin, cwd, holdStdin: false, timeoutMs: 20_000, args);
+
+    /// <summary>stdin 保持打开，直到进程退出或超时。用于证明实现没有去读 stdin。</summary>
+    private static CliResult RunHeldStdin(int timeoutMs, string? cwd, params string[] args)
+        => RunExternal(stdin: null, cwd, holdStdin: true, timeoutMs, args);
+
+    private static CliResult RunExternal(byte[]? stdin, string? cwd, bool holdStdin, int timeoutMs, string[] args)
+    {
+        var start = new ProcessStartInfo(DifflineExe())
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        if (cwd is not null)
+        {
+            start.WorkingDirectory = cwd;
+        }
+
+        foreach (string arg in args)
+        {
+            start.ArgumentList.Add(arg);
+        }
+
+        using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 diffline");
+        if (!holdStdin)
+        {
+            if (stdin is { Length: > 0 })
+            {
+                process.StandardInput.BaseStream.Write(stdin, 0, stdin.Length);
+                process.StandardInput.BaseStream.Flush();
+            }
+
+            process.StandardInput.Close();
+        }
+
+        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        bool exited = false;
+        try
+        {
+            exited = process.WaitForExit(timeoutMs);
+            if (!exited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(timeoutMs);
+            }
+            else
+            {
+                process.WaitForExit();
+            }
+
+            if (!Task.WaitAll([stdout, stderr], timeoutMs))
+            {
+                throw new TimeoutException("diffline 输出未在期限内排空");
+            }
+
+            if (!exited)
+            {
+                throw new TimeoutException("diffline 在期限内未退出，已终止进程树");
+            }
+
+            return new CliResult(
+                process.ExitCode,
+                stdout.Result.ReplaceLineEndings("\n"),
+                stderr.Result.ReplaceLineEndings("\n"));
+        }
+        finally
+        {
+            if (holdStdin)
+            {
+                try
+                {
+                    process.StandardInput.Close();
+                }
+                catch (IOException)
+                {
+                }
+                catch (InvalidOperationException)
+                {
+                }
+            }
+
+            if (!process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (InvalidOperationException)
+                {
+                }
+
+                process.WaitForExit(timeoutMs);
+            }
         }
     }
 
@@ -1321,7 +1669,7 @@ public class CliTests
         Assert.Equal("", r.StdErr);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);

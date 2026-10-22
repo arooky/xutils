@@ -1,12 +1,12 @@
 # diffline — 两个文本文件的行级差异摘要
 
-> 状态：v0.4.3 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.3 · 日期：2026-10-19
+> 状态：v0.5.0 一侧 stdin · 技术栈：C#/.NET · 版本目标：0.5.0 · 日期：2026-10-22
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.3 已发布 `--ignore-space`（去首尾空白）与 `--ignore-case`（OrdinalIgnoreCase）。v0.4 只做 **`--collapse-space`**（比较前把行内连续空白折成单个空格）。缺省不加，与 v0.3 兼容（仅 `version` 升位）。可与 `--ignore-space` / `--ignore-case` 同用（顺序写死：先按 `--ignore-space` 决定是否 Trim，再折叠行内空白，再按 `--ignore-case` 比较）。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。不改 linex。
+> 分期依据：v0.4.3 已发布非普通文件在打开前拒绝（`diffline-v0.4.3`，本版不覆盖）。v0.5 只允许 **左右两个输入里最多一个精确的 `-`** 表示从 stdin 读取文本字节。不改 Myers、不改 trim / collapse / ignore-case 顺序、不扩展完整 diff 或递归比较。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。不改 linex。
 
 ## 1. 一句话定位
 
-diffline 对**两个文本文件**做行级差异摘要（增/删/改块数、首处变更行号）；**只读，不是完整 diff / git diff，也不是合并工具**。v0.2 起可用 `--ignore-space` 在比较前去掉每行首尾空白；v0.3 起可用 `--ignore-case` 按 OrdinalIgnoreCase 比较行；v0.4 起可用 `--collapse-space` 把行内连续空格/TAB 折成单个空格。
+diffline 对**两个文本输入**做行级差异摘要（增/删/改块数、首处变更行号）；**只读，不是完整 diff / git diff，也不是合并工具**。两侧默认是普通文件；v0.5 起最多一侧可以是精确的 `-`，表示从 stdin 读取文本。v0.2 起可用 `--ignore-space` 在比较前去掉每行首尾空白；v0.3 起可用 `--ignore-case` 按 OrdinalIgnoreCase 比较行；v0.4 起可用 `--collapse-space` 把行内连续空格/TAB 折成单个空格。
 
 ## 2. 命令面
 
@@ -14,7 +14,7 @@ diffline 对**两个文本文件**做行级差异摘要（增/删/改块数、�
 diffline [options] <left> <right>
 ```
 
-入口形态论证（conventions §1.1）：diffline 只有一个核心动作——"比较两个文本文件并给出行级摘要"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。`left` / `right` 是名词参数，选项只修饰输出形态。
+入口形态论证（conventions §1.1）：diffline 只有一个核心动作——"比较两个文本输入并给出行级摘要"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。`left` / `right` 是名词参数，选项只修饰比较与输出形态。
 
 ### 2.0 版本分期
 
@@ -26,7 +26,8 @@ diffline [options] <left> <right>
 | v0.4（已发布） | `--collapse-space`：比较前把行内连续空格/TAB 折成单个空格；可与 `--ignore-space` / `--ignore-case` 同用（先 Trim，再折叠，再忽略大小写） | 标签 `diffline-v0.4.0`（本版不覆盖）；不传该 flag 时比较规则与 v0.3 相同（当时 envelope `version` 为 `0.4.0`，不新增 result 字段） |
 | v0.4.1（已发布） | 无新 flag。平台拒绝的路径回到退出码 3；单侧空比较不再做平方分配 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `diffline-v0.4.0` |
 | v0.4.2（已发布） | 无新 flag。非 Windows 上超长文件名或超过 PATH_MAX 的路径按不存在处理，退出码 4；Windows 上超长组件仍是退出码 3 | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.4.2`；不覆盖 `diffline-v0.4.1` |
-| **v0.4.3（本版补丁）** | 无新 flag、无新 error.code。两个参数在打开前必须是普通文件：FIFO、字符设备（如 `/dev/null`）、指向 FIFO 的符号链接返回 `not_a_file`（退出码 3），不阻塞 | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.4.3`；不覆盖 `diffline-v0.4.2`。Windows 保留设备名仍是 `invalid_path` |
+| v0.4.3（已发布） | 无新 flag、无新 error.code。两个参数在打开前必须是普通文件：FIFO、字符设备（如 `/dev/null`）、指向 FIFO 的符号链接返回 `not_a_file`（退出码 3），不阻塞 | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.4.3`；不覆盖 `diffline-v0.4.2`。Windows 保留设备名仍是 `invalid_path` |
+| **v0.5.0（本版）** | 无新 flag、无新 error.code、不改 JSON `result` 字段。左右参数仍必须显式给出两个；其中最多一个精确的 `-` 表示从 stdin 读文本字节到 EOF。两个 `-` 在任何读取前返回用法错误 2 | 标签 `diffline-v0.5.0`（本版不覆盖 `diffline-v0.4.3`）；envelope 与 `-V` 为 `0.5.0`。`./-` 仍是普通文件。比较算法与相同/不同退出码不变 |
 | 更后（仅记录不实现） | `--mode json` / `--mode properties` 结构化比较 | 见 §6 |
 | 更后 | 目录递归 diff、统一 diff 正文、三路合并、补丁应用 | 明确非目标，见 §6 |
 
@@ -35,6 +36,8 @@ v0.4 兼容说明：不传 `--collapse-space` 时**不**折叠行内空白；不
 v0.4.2 兼容：命令面、Windows 路径拒绝规则与 JSON `result` 字段与 v0.4.1 相同，仅 envelope `version` 为 `0.4.2`。非 Windows 上超长文件名或超过 PATH_MAX 的路径改为退出码 **4**（`not_found`）。
 
 v0.4.3 兼容：命令面、退出码表、JSON `result` 字段与错误码集合与 v0.4.2 相同，仅 envelope `version` 为 `0.4.3`。不存在、权限不足、目录、普通文件和 Windows 保留设备名的分类不变。非普通文件在打开前拒绝。
+
+v0.5.0 兼容：不传 `-` 时，路径检查、比较规则、人类轨布局、退出码与 JSON `result` 字段集合与 v0.4.3 相同，仅 envelope `version` 为 `0.5.0`。`-` 只在参数**精确等于**这一个字符时表示 stdin；`./-` 与其他路径仍按文件打开。结果里的 `left` / `right` 原样保留调用方写下的 `-`，不改成占位路径。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -47,15 +50,15 @@ v0.4.3 兼容：命令面、退出码表、JSON `result` 字段与错误码集�
 | `--ignore-space` | 比较前去掉每行首尾空白（§2.2.1）；缺省关闭 |
 | `--ignore-case` | 行比较改 OrdinalIgnoreCase（§2.2.2）；缺省关闭 |
 | `--collapse-space` | 比较前把行内连续空格/TAB 折成单个空格（§2.2.3）；缺省关闭 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.4.3`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.5.0`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
 ### 2.2 参数与行为
 
-#### `<left> <right>` — 待比较的两个文本文件
+#### `<left> <right>` — 待比较的两个文本输入
 
-必须恰好两个路径参数。比较的是**解码后的行序列**（不含换行符），不是字节级 memcmp。
+必须恰好两个参数。比较的是**解码后的行序列**（不含换行符），不是字节级 memcmp。
 
 ```bash
 diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
@@ -63,16 +66,22 @@ diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/RE
 diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
 diffline --ignore-case samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
 diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
+diffline - samples/fixtures/tree/src/main.cpp
+diffline samples/fixtures/tree/docs/README.md -
 ```
 
 输入来源：
 
-- 两个参数都必须是普通文件；Windows 上路径同时接受 `/` 与 `\`
-- 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实文件名以 `-` 开头时请写 `./-file`
-- v0.4 **不**把 `-` 当作 stdin；缺少参数、多余参数 → 退出码 **2**
+- 两个参数都必须显式给出。省略任一侧不会自动改读 stdin；不接受路径列表，也不把 stdin 读第二次
+- 参数**精确等于** `-` 时，这一侧从 stdin 读取原始字节直到 EOF，再走与文件完全相同的严格 UTF-8 / BOM 解码和分行。最多一侧可以是 `-`。`left` / `right` 结果字段原样保留 `-`
+- 两个参数都是 `-` → 退出码 **2**（`usage`）。必须在打开文件或读取 stdin **之前**返回；stdin 一直不关闭也不能等待
+- `./-` 与其他含 `-` 的路径仍是实际文件，不表示 stdin。以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实文件名以 `-` 开头时请写 `./-file`
+- 非 `-` 的参数必须是普通文件；Windows 上路径同时接受 `/` 与 `\`
+- 缺少参数、多余参数 → 退出码 **2**
 - 空路径字符串 → 退出码 **3**
 - 当前平台拒绝的路径语法 → `error.code="invalid_path"`，退出码 **3**。包括非法字符，以及 Windows 上会落到设备或报路径语法错误的名字（如 `NUL`、`CON`、`NUL:`、`\\.\NUL`，以及含 `|`、`?`、`*` 的路径）。不打开这些路径，诊断不转发系统异常原文，也不把它们报成缺失（4）或权限不足（5）。本平台允许作为普通文件名创建的拼写（例如当前 Windows 上的 `nul.txt`）仍按普通文件处理：不存在是 **4**，读到内容再按行比较。Unix 上超长文件名或路径按不存在处理，退出码 **4**；Windows 上超长组件仍按本条拒绝
-- 打开前确认两个参数都是普通文件。Unix 用跟随链接的 `statx` / `stat`；Windows 用 `CreateFileW(FILE_READ_ATTRIBUTES)` 加 `GetFileType`，非磁盘类型拒绝。FIFO、字符设备（`/dev/null`）以及指向它们的路径都是 `not_a_file`，不打开、不阻塞。目录与重解析点（含指向普通文件或 FIFO 的符号链接）仍在探测前拒绝，不跟随读取目标
+- 非 stdin 的参数在打开前确认是普通文件。Unix 用跟随链接的 `statx` / `stat`；Windows 用 `CreateFileW(FILE_READ_ATTRIBUTES)` 加 `GetFileType`，非磁盘类型拒绝。FIFO、字符设备（`/dev/null`）以及指向它们的路径都是 `not_a_file`，不打开、不阻塞。目录与重解析点（含指向普通文件或 FIFO 的符号链接）仍在探测前拒绝，不跟随读取目标。读取中的异常按原分类结构化返回，不泄漏未处理异常
+- stdin 使用 `Console.OpenStandardInput` 读到 EOF，不用 `Console.In`（后者会把非法字节换成 U+FFFD）。非法 UTF-8 仍是 `invalid_encoding` / 退出码 **3**，来源名是 `-`。只有一侧是 `-` 时，先完成另一侧的路径检查与读取，再读 stdin；另一侧已经失败时不读 stdin
 
 行规则（v0.4 定稿；缺省与 v0.3 / v0.2 / v0.1 相同）：
 
@@ -160,6 +169,7 @@ first      4
 失败场景：
 
 - 缺参数 / 多余位置参数 / 未知 flag → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
+- 两个参数都是精确的 `-` → 退出码 **2**（`error.code="usage"`）。在打开文件或读取 stdin 之前返回；stdin 不关闭也不等待。此时已进入命令动作，`--json` 给出 envelope
 - 空路径、当前平台拒绝的路径语法 → `error.code="invalid_path"`，退出码 **3**。Unix 上超长文件名或路径按不存在处理，退出码 **4**
 - 路径存在但不是普通文件（目录、重解析点、FIFO、字符设备等）→ `error.code="not_a_file"`，退出码 **3**。在打开前判定，FIFO 不会阻塞
 - 非法 UTF-8 → `error.code="invalid_encoding"`，退出码 **3**
@@ -168,13 +178,13 @@ first      4
 
 比较完成且两文件相同 → 退出码 **0**；比较完成且有差异 → 退出码 **1**（`error.code="different"`，`result` 仍给出摘要）。
 
-### 2.3 stdin 批处理
+### 2.3 stdin
 
-v0.4 **仍不做** stdin / `-`。从 stdin 读文件对或路径列表见 §6。
+v0.5 的 `-` **只**表示这一侧的文本内容，不是路径列表，也不是批处理。不提供省略参数自动读 stdin，不提供 `--read0`，不能两侧同时消费 stdin。从 stdin 读路径对或路径列表仍见 §6。
 
 ### 2.4 示例即契约
 
-以下五条写入 `--help`，每条都有对应测试：
+以下七条写入 `--help`，每条都有对应测试：
 
 ```bash
 diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
@@ -182,9 +192,11 @@ diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/RE
 diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
 diffline --ignore-case samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
 diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
+diffline - samples/fixtures/tree/src/main.cpp
+diffline samples/fixtures/tree/docs/README.md -
 ```
 
-夹具由 `samples/generate.ps1` 幂等生成。第一条：同一文件，退出码 0，`identical=true`。第二条：`main.cpp` 与 `README.md` 各一行且文本不同，退出码 1，`changed=1`，`first_line=1`。第三条：同一文件加 `--ignore-space`，退出码 0。第四条：同一文件加 `--ignore-case`，退出码 0。第五条：同一文件加 `--collapse-space`，退出码 0。首尾空白被忽略的行为由命令级测试用临时文件覆盖：左右仅首尾空白不同时，缺省退出 1，传 `--ignore-space` 退出 0。仅大小写不同时，缺省退出 1，传 `--ignore-case` 退出 0。行内连续空白不同时（`foo  bar` 与 `foo bar`），缺省退出 1，传 `--collapse-space` 退出 0。三 flag 同用时先 Trim，再折叠行内空白，再忽略大小写。
+夹具由 `samples/generate.ps1` 幂等生成。第一条：同一文件，退出码 0，`identical=true`。第二条：`main.cpp` 与 `README.md` 各一行且文本不同，退出码 1，`changed=1`，`first_line=1`。第三条：同一文件加 `--ignore-space`，退出码 0。第四条：同一文件加 `--ignore-case`，退出码 0。第五条：同一文件加 `--collapse-space`，退出码 0。第六条：stdin 与 `main.cpp` 字节相同，退出码 0，`left` 为 `-`。第七条：`README.md` 与 stdin 文本不同，退出码 1，`right` 为 `-`。首尾空白被忽略的行为由命令级测试用临时文件覆盖：左右仅首尾空白不同时，缺省退出 1，传 `--ignore-space` 退出 0。仅大小写不同时，缺省退出 1，传 `--ignore-case` 退出 0。行内连续空白不同时（`foo  bar` 与 `foo bar`），缺省退出 1，传 `--collapse-space` 退出 0。三 flag 同用时先 Trim，再折叠行内空白，再忽略大小写。这些比较开关对 stdin 一侧同样生效，顺序不变。
 
 ## 3. 退出码表
 
@@ -192,14 +204,14 @@ diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tr
 |--------|------|----------|
 | 0 | 成功 | 两文件行序列相同（含 `--ignore-space` 去首尾空白后相同，或 `--ignore-case` 忽略大小写后相同，或 `--collapse-space` 折叠行内空白后相同） |
 | 1 | 一般性失败 / 结果为否 | 两文件有行级差异 |
-| 2 | 用法错误 | 未知 flag、缺少或多余路径参数 |
-| 3 | 输入无效 | 空路径、当前平台拒绝的路径语法、非普通文件、非法 UTF-8 |
+| 2 | 用法错误 | 未知 flag、缺少或多余路径参数、两个参数都是 `-` |
+| 3 | 输入无效 | 空路径、当前平台拒绝的路径语法、非普通文件、非法 UTF-8（文件或 stdin）、stdin 读取失败 |
 | 4 | 资源不存在 | 左或右路径不存在。Unix 上超长文件名或路径同样记为不存在 |
 | 5 | 权限不足 | 无权读取左或右文件 |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | 预留（v0.4 无超时控制，不会出现） |
 
-v0.4 实际可能出现的退出码：0、1、2、3、4、5。与 v0.3 / v0.2 / v0.1 相同，无新增自定义码。
+v0.5 实际可能出现的退出码：0、1、2、3、4、5。与 v0.4.3 / v0.3 / v0.2 / v0.1 相同，无新增自定义码。
 
 ## 4. JSON 输出
 
@@ -210,7 +222,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5。与 v0.3 / v0.2 / 
 ```json
 {
   "tool": "diffline",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "command": "diffline",
   "ok": true,
   "result": {
@@ -232,7 +244,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5。与 v0.3 / v0.2 / 
 ```json
 {
   "tool": "diffline",
-  "version": "0.4.3",
+  "version": "0.5.0",
   "command": "diffline",
   "ok": false,
   "result": {
@@ -266,8 +278,8 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 
 | 字段 | 可空性 | 说明 |
 |------|--------|------|
-| `left` | 否 | 左路径（调用方原样） |
-| `right` | 否 | 右路径（调用方原样） |
+| `left` | 否 | 左参数（调用方原样；stdin 时为 `-`） |
+| `right` | 否 | 右参数（调用方原样；stdin 时为 `-`） |
 | `identical` | 否 | 行序列是否相同（若传 `--ignore-space` / `--ignore-case` / `--collapse-space`，则是按对应规则比较后的结果） |
 | `added` | 否 | 增块数 |
 | `deleted` | 否 | 删块数 |
@@ -303,9 +315,9 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 - ❌ 不做二进制 / 哈希比较（那是 hashx 的领域）
 - ❌ 不做编码探测或转码（那是 encx）
 - ❌ 不做行统计（那是 linex）
-- ❌ 不做从 stdin 读路径对或 `-` 表示 stdin
+- ❌ 不做省略参数后自动读 stdin，不做从 stdin 读路径对或路径列表，不做两侧同时读 stdin
 - ❌ 不做 git 仓库感知、rename 检测、word-diff
-- ❌ 不做 man / completion（v0.4 不交付）
+- ❌ 不做 man / completion 子命令（v0.5 仍不交付；本版只更新 `--help` 里的示例与参数说明）
 
 ## 7. 依赖评估
 
@@ -316,7 +328,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 | System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/linex 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
 | System.Text.Json | envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成 | ✅ |
 
-无第三方 diff 库（Myers 自实现）。测试依赖（xunit 等）不入发布物。v0.4 不新增依赖。
+无第三方 diff 库（Myers 自实现）。测试依赖（xunit 等）不入发布物。v0.5 不新增依赖。
 
 ## 8. AOT 发布配置（C# 线）
 
@@ -327,7 +339,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `diffline.exe` |
 | `linux-x64` / `osx-arm64` | `diffline` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.3`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。
 
 ## 9. 实现与测试要点
 
@@ -339,16 +351,19 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - `--ignore-case` 把 Myers 行相等改为 `StringComparison.OrdinalIgnoreCase`；缺省仍为 Ordinal；三 flag 同用时先 Trim，再折叠，再忽略大小写
 - 单侧行序列为空时直接给出唯一增块或删块，不分配 Myers 的整幅 V 快照。两侧都非空时仍用原来的 Myers 与同样的 tie-break。编辑距离接近两侧行数之和时，trace 仍保存每一轮的整幅 V，内存是平方级；v0.4 不因此改算法，也不加限制 flag
 - JSON `hunks[].kind` 与人类轨 `-v` 使用同一组小写词：`add` / `delete` / `change`
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 五条示例均有对应测试（§2.4）
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 七条示例均有对应测试（§2.4）
 - 必测：左右仅首尾空白不同时缺省退出 1、`--ignore-space` 退出 0；`--ignore-space` 单独使用仍不折叠行内空白、仍区分大小写
 - 必测：左右仅大小写不同时缺省退出 1、`--ignore-case` 退出 0；两 flag 同用时 `" Foo "` 与 `" foo "` 退出 0；JSON 不出现 `ignore_case`
 - 必测：`foo  bar` 与 `foo bar` 缺省退出 1、`--collapse-space` 退出 0；TAB 混合同样折叠；仅折叠不 trim；三开关同用时先 Trim 再折叠再忽略大小写；JSON 不出现 `collapse_space`
 - 必测跨平台用例：CRLF 与 LF 且行文本相同 → 退出码 0；UTF-8 中文行 Ordinal 比较；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；插入一行只计 1 个增块而不是整文件改块
 - 必测 Unix：300 字符的缺失文件名，以及总长超过 PATH_MAX 的缺失路径，都是退出码 4（`not_found`）。Windows 上超长组件仍是退出码 3
 - 打开前探测文件类型，通过后才 `ReadAllBytes`。Unix 跟随链接 `statx`/`stat`；Windows `CreateFileW(FILE_READ_ATTRIBUTES)` + `GetFileType`，非磁盘类型拒绝。目录、重解析点仍先按属性拒绝。Windows `NUL`/`CON` 等保留设备名仍是 `invalid_path`
+- 精确 `-` 不走路径探测。`Console.OpenStandardInput` 读到 EOF 后调用同一个 `DecodeUtf8` / `Split`。两个 `-` 在探测和读取之前抛 `usage`。只有一侧是 `-` 时先读另一侧文件，失败则不读 stdin。stdin 的 `IOException` / `UnauthorizedAccessException` 映射为 `invalid_path`（消息 `failed to read stdin`，退出码 3），不泄漏未处理异常
+- `./-` 按普通文件读取。名为 `-` 的文件要用 `./-` 访问；参数 `-` 不会打开当前目录里的这个文件
 - 必测 Linux：FIFO 在左右两个参数位、`/dev/null`、指向 FIFO 的符号链接都是退出码 3（`not_a_file`），`--json` 的 `error.code` 正确。FIFO 用例有超时保护，夹具在临时目录里由测试自己 `mkfifo` 并清理
-- 交叉点（最小）：`scripts/smoke.ps1` 的 diffline 段把 `-V` 与 envelope `version` 期望改为 `0.4.3`（只改本工具版本串）。`README.md` diffline 行同步为 v0.4.3。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。不改其他工具行为，不改 `samples/generate.ps1`，不改 linex
+- 必测 stdin：左右各一侧；空输入；UTF-8 BOM；非法 UTF-8；CR / LF / CRLF；无末尾换行；`--ignore-space` / `--ignore-case` / `--collapse-space`；人类轨与 `--json` 的 `left`/`right` 保留 `-`；两个 `-` 在 stdin 保持打开时迅速退出 2；`./-` 仍比较该文件且不消费用于制造差异的 stdin 字节
+- 交叉点（最小）：`scripts/smoke.ps1` 的 diffline 段把 `-V` 与 envelope `version` 期望改为 `0.5.0`，并用原始字节进程夹具覆盖一侧 stdin 与双 `-`（不走会改编码或换行的文本管道）。`README.md` diffline 行同步为 v0.5.0。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。不改其他工具行为，不改 `samples/generate.ps1`，不改 linex。本工具没有 completion / man 工件，不新造子命令
 
-## 10. v0.4 范围冻结
+## 10. v0.5 范围冻结
 
-本版只交付 §2.0 本版行。完整 diff 正文、目录递归、`--mode json/properties`、stdin 不得以“顺便”名义进入本版。
+本版只交付 §2.0 本版行：一侧 stdin。完整 diff 正文、目录递归、`--mode json/properties`、路径列表批处理、man / completion 子命令不得以“顺便”名义进入本版。

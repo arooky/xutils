@@ -39,7 +39,7 @@ internal sealed partial class DifflineJsonContext : JsonSerializerContext;
 internal static class JsonOut
 {
     internal const string ToolName = "diffline";
-    internal const string ToolVersion = "0.4.3";
+    internal const string ToolVersion = "0.5.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(DifflineJsonContext.Default.Options)
