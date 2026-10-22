@@ -24,6 +24,9 @@ internal sealed class GitrecentException(string code, string message, int exitCo
     public static GitrecentException InvalidGroup(string group)
         => new("invalid_group", $"invalid --group '{group}' (expected directory)", ExitCodes.InvalidInput);
 
+    public static GitrecentException InvalidExtensions()
+        => new("invalid_extensions", "invalid --extensions (expected comma-separated extensions like cs,.md)", ExitCodes.InvalidInput);
+
     public static GitrecentException DaysAndSince()
         => new("usage", "--days and --since cannot be used together", ExitCodes.Usage);
 

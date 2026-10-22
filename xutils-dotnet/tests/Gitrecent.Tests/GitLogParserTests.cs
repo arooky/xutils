@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Gitrecent;
 
 namespace Gitrecent.Tests;
@@ -384,5 +385,125 @@ public class GitLogParserTests
         Assert.Equal("git_failed", e.Code);
         Assert.Equal(1, e.ExitCode);
         Assert.DoesNotContain("unterminated", e.Message);
+    }
+
+    [Fact]
+    public void NormalizeExtensions_TrimsLeadingDotLowercasesAndDedupesFirstSeen()
+    {
+        Assert.Null(GitLogParser.NormalizeExtensions(null));
+        string[] normalized = GitLogParser.NormalizeExtensions(" .CS , md, .cs ,CS,.GZ ,.md ")!;
+        Assert.Equal([".cs", ".md", ".gz"], normalized);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData(",")]
+    [InlineData("cs,")]
+    [InlineData("cs,,md")]
+    [InlineData(".")]
+    [InlineData("..")]
+    [InlineData(".tar.gz")]
+    [InlineData("tar.gz")]
+    [InlineData("a/b")]
+    [InlineData("a\\b")]
+    [InlineData("*.cs")]
+    [InlineData("cs*")]
+    [InlineData("a?b")]
+    [InlineData("[cs]")]
+    [InlineData("cs]")]
+    public void NormalizeExtensions_RejectsEmptyDotPathAndGlob(string csv)
+    {
+        GitrecentException e = Assert.Throws<GitrecentException>(() => GitLogParser.NormalizeExtensions(csv));
+        Assert.Equal("invalid_extensions", e.Code);
+        Assert.Equal(ExitCodes.InvalidInput, e.ExitCode);
+    }
+
+    [Theory]
+    [InlineData(".gitignore", null)]
+    [InlineData("notes.", null)]
+    [InlineData("readme", null)]
+    [InlineData("archive.tar.gz", ".gz")]
+    [InlineData("pkg/archive.tar.gz", ".gz")]
+    [InlineData("Src/File.CS", ".CS")]
+    [InlineData("dir/.hidden.txt", ".txt")]
+    [InlineData("dir/.gitignore", null)]
+    [InlineData("foo\\bar.cs", ".cs")]
+    [InlineData("dir/a\\b.txt", ".txt")]
+    [InlineData("a.b.", ".b.")]
+    public void FileExtension_LastInteriorDot_SlashSegmentsOnly(string path, string? expected)
+        => Assert.Equal(expected, GitLogParser.FileExtension(path));
+
+    [Fact]
+    public void FilterCommits_NullKeepsEmptyFileCommit_SpecifiedDropsIt()
+    {
+        ParsedCommit empty = new(new string('a', 40), "A", "a@x", "2026-01-01T00:00:00Z", "merge", []);
+        Assert.Same(empty, Assert.Single(GitLogParser.FilterCommits([empty], null)));
+        Assert.Empty(GitLogParser.FilterCommits([empty], [".cs"]));
+    }
+
+    [Fact]
+    public void ToSummary_ExtensionsFilterFeedsAuthorsFilesAndGroups()
+    {
+        ParsedCommit[] parsed =
+        [
+            new(new string('a', 40), "Ada", "ada@x", "2026-01-03T00:00:00Z", "mixed", ["src/a.cs", "docs/b.md", ".gitignore"]),
+            new(new string('b', 40), "Bea", "bea@x", "2026-01-02T00:00:00Z", "only md", ["docs/c.MD"]),
+            new(new string('c', 40), "Ada", "ada@x", "2026-01-01T00:00:00Z", "empty", []),
+        ];
+        var filtered = new LogQuery(2, null, null, null, false, ["src"], GitLogParser.GroupDirectory, [".cs"]);
+        RecentSummary hit = GitLogParser.ToSummary("/repo", "master", "HEADSHA", filtered, parsed);
+        Assert.NotNull(hit.Extensions);
+        Assert.Equal([".cs"], hit.Extensions);
+        Assert.Equal(2, hit.Limit);
+        Assert.Equal(["src"], hit.Paths);
+        Assert.Equal("HEADSHA", hit.Head);
+        Assert.Equal(1, hit.CommitCount);
+        Assert.Equal("mixed", hit.Commits[0].Subject);
+        Assert.Equal(["src/a.cs"], hit.Commits[0].Files);
+        Assert.Equal("Ada", Assert.Single(hit.Authors).Name);
+        Assert.Equal(1, hit.Authors[0].Commits);
+        Assert.Equal("src/a.cs", Assert.Single(hit.Files).Path);
+        Assert.NotNull(hit.Groups);
+        GroupItem only = Assert.Single(hit.Groups);
+        Assert.Equal("src", only.Name);
+        Assert.Equal(1, only.Files);
+        Assert.Equal(1, only.Commits);
+
+        RecentSummary plain = GitLogParser.ToSummary(
+            "/repo", "master", "HEADSHA",
+            new LogQuery(10, null, null, null, false, [], GitLogParser.GroupDirectory),
+            parsed);
+        Assert.Null(plain.Extensions);
+        Assert.Equal(3, plain.CommitCount);
+        Assert.Empty(plain.Commits[2].Files);
+        Assert.Equal(2, plain.AuthorCount);
+        Assert.Contains(plain.Groups!, g => g.Name == "_" && g.Files == 1);
+        Assert.Contains(plain.Groups!, g => g.Name == "docs" && g.Files == 2 && g.Commits == 2);
+    }
+
+    [Fact]
+    public void Envelope_OmitsExtensionsUnlessSpecified()
+    {
+        ParsedCommit[] parsed =
+        [
+            new(new string('a', 40), "A", "a@x", "2026-01-01T00:00:00Z", "m", ["src/a.cs", "readme"]),
+        ];
+        string absent = JsonOut.Envelope(GitLogParser.ToSummary(
+            "r", "main", parsed[0].Sha, new LogQuery(10, null, null, null, false, []), parsed));
+        using JsonDocument without = JsonDocument.Parse(absent);
+        Assert.Equal("0.4.0", without.RootElement.GetProperty("version").GetString());
+        Assert.False(without.RootElement.GetProperty("result").TryGetProperty("extensions", out _));
+        Assert.Equal(1, without.RootElement.GetProperty("result").GetProperty("commit_count").GetInt32());
+
+        string present = JsonOut.Envelope(GitLogParser.ToSummary(
+            "r", "main", parsed[0].Sha,
+            new LogQuery(10, null, null, null, false, [], Extensions: [".cs"]),
+            parsed));
+        using JsonDocument with = JsonDocument.Parse(present);
+        JsonElement result = with.RootElement.GetProperty("result");
+        Assert.Equal(".cs", result.GetProperty("extensions")[0].GetString());
+        Assert.Equal("src/a.cs", result.GetProperty("commits")[0].GetProperty("files")[0].GetString());
+        Assert.Equal(1, result.GetProperty("commit_count").GetInt32());
     }
 }

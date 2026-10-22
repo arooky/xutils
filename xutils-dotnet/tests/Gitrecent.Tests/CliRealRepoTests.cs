@@ -481,6 +481,260 @@ public partial class CliTests
         Assert.Equal(untrackedBefore, File.ReadAllText(Path.Combine(repo.Root, "untracked.txt")));
     }
 
+    [Fact]
+    public void Extensions_CaseDotfileAndCompoundSuffix()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("Src/File.CS", "a\n", "upper", name: "Ada", email: "ada@example.com");
+        repo.Commit(".gitignore", "temp\n", "ignore", name: "Bea", email: "bea@example.com");
+        repo.Commit("readme", "r\n", "plain", name: "Bea", email: "bea@example.com");
+        repo.Commit("pkg/archive.tar.gz", "z\n", "archive", name: "Ada", email: "ada@example.com");
+        repo.Commit("docs/guide.md", "m\n", "guide", name: "Cy", email: "cy@example.com");
+
+        CliResult cs = Run("--json", "--extensions", ".CS,cs", repo.Root);
+        Assert.Equal(0, cs.Exit);
+        JsonElement csResult = Envelope(cs.StdOut).GetProperty("result");
+        Assert.Equal([".cs"], Strings(csResult.GetProperty("extensions")));
+        Assert.Equal(1, csResult.GetProperty("commit_count").GetInt32());
+        Assert.Equal("upper", csResult.GetProperty("commits")[0].GetProperty("subject").GetString());
+        Assert.Equal(["Src/File.CS"], Strings(csResult.GetProperty("commits")[0].GetProperty("files")));
+        Assert.Equal("Ada", AssertSingleAuthor(csResult));
+        Assert.Equal(["Src/File.CS"], FilePaths(csResult));
+        Assert.Equal(repo.ReadHeadSha(), csResult.GetProperty("head").GetString());
+
+        CliResult gz = Run("--json", "--extensions", "GZ", repo.Root);
+        Assert.Equal(0, gz.Exit);
+        JsonElement gzResult = Envelope(gz.StdOut).GetProperty("result");
+        Assert.Equal([".gz"], Strings(gzResult.GetProperty("extensions")));
+        Assert.Equal("archive", gzResult.GetProperty("commits")[0].GetProperty("subject").GetString());
+        Assert.Equal(["pkg/archive.tar.gz"], FilePaths(gzResult));
+        Assert.Equal(1, gzResult.GetProperty("author_count").GetInt32());
+
+        CliResult none = Run("--json", "--extensions", "gitignore", repo.Root);
+        Assert.Equal(0, none.Exit);
+        JsonElement noneResult = Envelope(none.StdOut).GetProperty("result");
+        Assert.Equal(0, noneResult.GetProperty("commit_count").GetInt32());
+        Assert.Equal(0, noneResult.GetProperty("author_count").GetInt32());
+        Assert.Equal(0, noneResult.GetProperty("file_count").GetInt32());
+        Assert.Equal(0, noneResult.GetProperty("commits").GetArrayLength());
+        Assert.Equal(0, noneResult.GetProperty("authors").GetArrayLength());
+        Assert.Equal(0, noneResult.GetProperty("files").GetArrayLength());
+        Assert.Equal([".gitignore"], Strings(noneResult.GetProperty("extensions")));
+        Assert.Equal("master", noneResult.GetProperty("branch").GetString());
+        Assert.False(string.IsNullOrEmpty(noneResult.GetProperty("repo").GetString()));
+        Assert.Equal(repo.ReadHeadSha(), noneResult.GetProperty("head").GetString());
+    }
+
+    [Fact]
+    public void Extensions_MixedCommitPathspecAndGroupUseOneFilteredSequence()
+    {
+        using var repo = new TempRepo();
+        repo.Write("src/a.cs", "a\n");
+        repo.Write("docs/b.md", "b\n");
+        repo.Git("add", "--", "src/a.cs", "docs/b.md");
+        repo.Git("-c", "user.name=Ada", "-c", "user.email=ada@example.com", "commit", "-m", "mixed");
+        repo.Commit("src/c.md", "c\n", "src md", name: "Bea", email: "bea@example.com");
+        repo.Commit("docs/d.cs", "d\n", "docs cs", name: "Cy", email: "cy@example.com");
+
+        CliResult scoped = Run(
+            "--json", "--extensions", "cs, md", "--group", "directory", repo.Root, "--", "src");
+        Assert.Equal(0, scoped.Exit);
+        JsonElement scopedResult = Envelope(scoped.StdOut).GetProperty("result");
+        Assert.Equal([".cs", ".md"], Strings(scopedResult.GetProperty("extensions")));
+        Assert.Equal(["src"], Strings(scopedResult.GetProperty("paths")));
+        Assert.Equal(2, scopedResult.GetProperty("commit_count").GetInt32());
+        Assert.Equal(["src/c.md"], Strings(scopedResult.GetProperty("commits")[0].GetProperty("files")));
+        Assert.Equal(["src/a.cs"], Strings(scopedResult.GetProperty("commits")[1].GetProperty("files")));
+        Assert.Equal(["src/a.cs", "src/c.md"], FilePaths(scopedResult).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(2, scopedResult.GetProperty("author_count").GetInt32());
+        Assert.DoesNotContain("Cy", scopedResult.GetProperty("authors").EnumerateArray().Select(a => a.GetProperty("name").GetString()));
+        JsonElement group = Assert.Single(scopedResult.GetProperty("groups").EnumerateArray());
+        Assert.Equal("src", group.GetProperty("name").GetString());
+        Assert.Equal(2, group.GetProperty("files").GetInt32());
+        Assert.Equal(2, group.GetProperty("commits").GetInt32());
+        Assert.Contains("directories\n", Run("--group", "directory", "--extensions", "cs,md", "--no-color", repo.Root, "--", "src").StdOut);
+
+        CliResult all = Run("--json", "--extensions", ".cs,.md", "--group", "directory", repo.Root);
+        Assert.Equal(0, all.Exit);
+        JsonElement allResult = Envelope(all.StdOut).GetProperty("result");
+        Assert.Equal(3, allResult.GetProperty("commit_count").GetInt32());
+        Assert.Contains(allResult.GetProperty("groups").EnumerateArray(), g => g.GetProperty("name").GetString() == "docs" && g.GetProperty("files").GetInt32() == 2);
+        Assert.Contains(allResult.GetProperty("groups").EnumerateArray(), g => g.GetProperty("name").GetString() == "src" && g.GetProperty("files").GetInt32() == 2);
+        Assert.Contains("docs/b.md", FilePaths(allResult));
+        Assert.Contains("docs/d.cs", FilePaths(allResult));
+    }
+
+    [Fact]
+    public void Extensions_UnsetKeepsCommitsThatHaveNoFiles()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("keep.cs", "a\n", "base");
+        repo.Git("checkout", "-b", "side");
+        repo.Commit("side.md", "b\n", "side work");
+        repo.Git("checkout", "master");
+        repo.Git("merge", "--no-ff", "-m", "merge side", "side");
+
+        CliResult plain = Run("--json", "--limit", "10", repo.Root);
+        Assert.Equal(0, plain.Exit);
+        JsonElement plainResult = Envelope(plain.StdOut).GetProperty("result");
+        Assert.False(plainResult.TryGetProperty("extensions", out _));
+        Assert.Equal(3, plainResult.GetProperty("commit_count").GetInt32());
+        JsonElement merge = plainResult.GetProperty("commits").EnumerateArray().First(c => c.GetProperty("subject").GetString() == "merge side");
+        Assert.Equal(0, merge.GetProperty("files").GetArrayLength());
+        Assert.Contains("keep.cs", FilePaths(plainResult));
+        Assert.Contains("side.md", FilePaths(plainResult));
+
+        CliResult filtered = Run("--json", "--extensions", "cs", repo.Root);
+        Assert.Equal(0, filtered.Exit);
+        JsonElement filteredResult = Envelope(filtered.StdOut).GetProperty("result");
+        Assert.Equal(1, filteredResult.GetProperty("commit_count").GetInt32());
+        Assert.Equal("base", filteredResult.GetProperty("commits")[0].GetProperty("subject").GetString());
+        Assert.Equal(["keep.cs"], FilePaths(filteredResult));
+        Assert.Equal([".cs"], Strings(filteredResult.GetProperty("extensions")));
+        Assert.Equal(plainResult.GetProperty("head").GetString(), filteredResult.GetProperty("head").GetString());
+        Assert.Equal(plainResult.GetProperty("repo").GetString(), filteredResult.GetProperty("repo").GetString());
+    }
+
+    [Fact]
+    public void Extensions_LimitRunsTheOriginalLogOnceAndDoesNotBackfill()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("old.cs", "a\n", "old cs", name: "Ada", email: "ada@example.com");
+        repo.Commit("new.md", "b\n", "new md", name: "Bea", email: "bea@example.com");
+        string trace = Path.Combine(Path.GetTempPath(), "gitrecent-ext-" + Guid.NewGuid().ToString("N"));
+        string? oldTrace = Environment.GetEnvironmentVariable("GIT_TRACE2_EVENT");
+        try
+        {
+            Environment.SetEnvironmentVariable("GIT_TRACE2_EVENT", trace);
+            CliResult narrow = Run("--json", "--limit", "1", "--extensions", "cs", repo.Root);
+            Assert.Equal(0, narrow.Exit);
+            JsonElement narrowResult = Envelope(narrow.StdOut).GetProperty("result");
+            Assert.Equal(0, narrowResult.GetProperty("commit_count").GetInt32());
+            Assert.Equal(0, narrowResult.GetProperty("commits").GetArrayLength());
+            Assert.Equal(1, narrowResult.GetProperty("limit").GetInt32());
+            Assert.Equal(repo.ReadHeadSha(), narrowResult.GetProperty("head").GetString());
+            Assert.Equal(1, CountLogStarts(trace));
+            string[] log = ReadTraceArgv(trace).First(a => a.Contains("log", StringComparer.Ordinal));
+            AssertContiguous(log, "-n", "1");
+            Assert.Contains("--name-only", log);
+            Assert.DoesNotContain(log, a => a.Contains("extension", StringComparison.OrdinalIgnoreCase));
+
+            File.Delete(trace);
+            CliResult wider = Run("--json", "--limit", "2", "--extensions", "cs", repo.Root);
+            Assert.Equal(0, wider.Exit);
+            JsonElement widerResult = Envelope(wider.StdOut).GetProperty("result");
+            Assert.Equal(1, widerResult.GetProperty("commit_count").GetInt32());
+            Assert.Equal("old cs", widerResult.GetProperty("commits")[0].GetProperty("subject").GetString());
+            Assert.Equal("old.cs", widerResult.GetProperty("commits")[0].GetProperty("files")[0].GetString());
+            Assert.Equal(1, CountLogStarts(trace));
+            string[] widerLog = ReadTraceArgv(trace).First(a => a.Contains("log", StringComparer.Ordinal));
+            AssertContiguous(widerLog, "-n", "2");
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GIT_TRACE2_EVENT", oldTrace);
+            if (File.Exists(trace))
+            {
+                File.Delete(trace);
+            }
+        }
+    }
+
+    [Fact]
+    public void Extensions_InvalidValuesDoNotSpawnGit()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("a.cs", "a\n", "one");
+        string trace = Path.Combine(Path.GetTempPath(), "gitrecent-bad-ext-" + Guid.NewGuid().ToString("N"));
+        string? oldTrace = Environment.GetEnvironmentVariable("GIT_TRACE2_EVENT");
+        try
+        {
+            Environment.SetEnvironmentVariable("GIT_TRACE2_EVENT", trace);
+            string[] bad =
+            [
+                "", " ", ",", "cs,", "cs,,md", ".", "..", ".tar.gz", "tar.gz",
+                "a/b", "a\\b", "*.cs", "cs*", "a?b", "[cs]",
+            ];
+            foreach (string csv in bad)
+            {
+                if (File.Exists(trace))
+                {
+                    File.Delete(trace);
+                }
+                CliResult r = Run("--json", "--extensions", csv, repo.Root);
+                Assert.Equal(3, r.Exit);
+                Assert.Equal("invalid_extensions", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+                Assert.Equal(JsonValueKind.Null, Envelope(r.StdOut).GetProperty("result").ValueKind);
+                Assert.False(File.Exists(trace));
+            }
+
+            CliResult human = Run("--extensions", "tar.gz", "--no-color", repo.Root);
+            Assert.Equal(3, human.Exit);
+            Assert.Equal("", human.StdOut);
+            Assert.Equal("gitrecent: invalid --extensions (expected comma-separated extensions like cs,.md)\n", human.StdErr);
+            Assert.False(File.Exists(trace));
+
+            CliResult missing = Run("--extensions");
+            Assert.Equal(2, missing.Exit);
+            Assert.Equal("", missing.StdOut);
+            Assert.Contains("extensions", missing.StdErr, StringComparison.OrdinalIgnoreCase);
+            Assert.False(File.Exists(trace));
+
+            CliResult missingJson = Run("--json", "--extensions");
+            Assert.Equal(2, missingJson.Exit);
+            Assert.Equal("", missingJson.StdOut);
+            Assert.False(File.Exists(trace));
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("GIT_TRACE2_EVENT", oldTrace);
+            if (File.Exists(trace))
+            {
+                File.Delete(trace);
+            }
+        }
+    }
+
+    private static string[] Strings(JsonElement array)
+        => array.EnumerateArray().Select(e => e.GetString() ?? "").ToArray();
+
+    private static string AssertSingleAuthor(JsonElement result)
+    {
+        Assert.Equal(1, result.GetProperty("author_count").GetInt32());
+        return result.GetProperty("authors")[0].GetProperty("name").GetString() ?? "";
+    }
+
+    private static int CountLogStarts(string tracePath)
+    {
+        if (!File.Exists(tracePath))
+        {
+            return 0;
+        }
+        int count = 0;
+        foreach (string line in File.ReadAllLines(tracePath))
+        {
+            if (line.Length == 0)
+            {
+                continue;
+            }
+            using JsonDocument doc = JsonDocument.Parse(line);
+            JsonElement root = doc.RootElement;
+            if (!root.TryGetProperty("event", out JsonElement ev) || ev.GetString() != "start")
+            {
+                continue;
+            }
+            if (!root.TryGetProperty("argv", out JsonElement argv))
+            {
+                continue;
+            }
+            if (argv.EnumerateArray().Any(a => a.GetString() == "log"))
+            {
+                count++;
+            }
+        }
+        return count;
+    }
+
     private static void TryIndex(TempRepo repo, string blob, string path)
     {
         try
@@ -568,7 +822,7 @@ public partial class CliTests
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
         Assert.Equal(code, env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
         Assert.DoesNotContain(Sentinel, r.StdOut);
         Assert.DoesNotContain(Sentinel, r.StdErr);
         Assert.Equal("", r.StdErr);

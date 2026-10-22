@@ -1,6 +1,6 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 状态：v0.3.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.1
+> 状态：v0.4.0 · 技术栈：C#/.NET · 版本目标：0.4.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -21,11 +21,12 @@ gitrecent [options] [repo] [--] [pathspec...]
 |------|------|------|
 | v0.1（已发布） | 当前分支 `git log` 摘要：提交列表、作者计数、文件触及计数；`--limit` / `--days` / `--author`；工作树路径；双轨输出 | 最小可用集 |
 | v0.2（已发布） | `--since` 原始 git 时间串；可选路径过滤（`repo` 之后的位置参数或 `--` 后的 pathspec）；`--first-parent` | 已发布 `gitrecent-v0.2.0` |
-| v0.3（已发布） | `--group directory`：把触及文件按仓库相对路径的第一段目录聚合（只读分组，不是 gitk） | 已发布 `gitrecent-v0.3.0`（本补丁不覆盖） |
-| **v0.3.1（本版补丁）** | 无新 flag。log 用 NUL 分隔并按字节反引用 C 引用；引号内原样 Unicode 与转义字节按严格 UTF-8 合并；无提交且 `for-each-ref` 没有引用诊断才算空仓，损坏引用是 `git_failed` | 不扩命令面；不覆盖 `gitrecent-v0.3.0` |
-| 更后（仅记录不实现） | `--extensions`、`--heatmap`、裸仓 | 明确非目标，见 §6 |
+| v0.3（已发布） | `--group directory`：把触及文件按仓库相对路径的第一段目录聚合（只读分组，不是 gitk） | 已发布 `gitrecent-v0.3.0` |
+| v0.3.1（已发布） | 无新 flag。log 用 NUL 分隔并按字节反引用 C 引用；引号内原样 Unicode 与转义字节按严格 UTF-8 合并；无提交且 `for-each-ref` 没有引用诊断才算空仓，损坏引用是 `git_failed` | 已发布 `gitrecent-v0.3.1` |
+| **v0.4（本版）** | `--extensions <csv>`：先按原有 limit/time/author/pathspec 做那一次 `git log`，再过滤各提交的文件；提交、作者、文件与 `--group directory` 都从过滤后的同一序列汇总 | 不补抓提交凑 `--limit`；未指定时字段缺省，无文件提交仍保留 |
+| 更后（仅记录不实现） | `--heatmap`、裸仓、man / completion | 明确非目标，见 §6 |
 
-v0.3 兼容：不传 `--group` 时，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.2 一致。`--json` 的 `version` 为 `0.3.1`（v0.3.0 起追加默认字段 `group=null`、`groups=null`，本补丁不改字段）；既有字段含义不变。`--group directory` 可与 `--limit` / `--days` / `--since` / pathspec / `--first-parent` / `--author` 组合；分组只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。
+v0.4 兼容：不传 `--extensions` 时，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.3.1 一致。`--json` 的 `version` 为 `0.4.0`；既有字段含义不变，且**不**出现 `extensions`。尤其不得删除原来没有文件列表的提交（默认 `git log` 的合并提交）。`--extensions` 与 `--group directory` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -54,6 +55,7 @@ gitrecent --since "2 weeks ago" --json   # 用 git 能懂的时间串截断
 gitrecent --first-parent                 # 只沿第一父提交走合并历史
 gitrecent -- README.md                   # 只看触及该路径的提交
 gitrecent --group directory --limit 5    # 按顶层目录聚合触及文件
+gitrecent --extensions cs,md             # 只保留这些扩展名的文件变更
 ```
 
 范围选项：
@@ -66,6 +68,7 @@ gitrecent --group directory --limit 5    # 按顶层目录聚合触及文件
 | `--author S` | 省略 | 原样交给 `git log --author=`（Git 子串/正则语义，**无 `me` 别名**） |
 | `--first-parent` | 关 | 传给 `git log --first-parent`：合并提交只沿第一父提交。默认关闭（与 v0.1 / 默认 `git log` 一致） |
 | `--group MODE` | 省略（不分组） | 只接受 **`directory`**（Ordinal 精确匹配）。把选定提交触及的文件按仓库相对路径的**第一段目录**聚合，见下「目录分组」。省略时人类轨不加 directories 段，JSON `group`/`groups` 为 `null`（v0.2 布局兼容）。其它值（含空白、`heatmap`、`extensions`）→ `error.code="invalid_group"`，退出码 **3** |
+| `--extensions CSV` | 省略（不过滤扩展名） | 逗号分隔的扩展名。各项 trim，允许一个前导点，规范化为小写 `.ext`，按首次出现去重。指定后只保留文件名扩展名匹配的路径，并删掉因此没有任何文件的提交。见下「扩展名过滤」 |
 
 `--days` 与 `--since` **互斥**：同时给出 → `error.code="usage"`，退出码 **2**（尚未 spawn git）。`--days` 是「最近 N 天」的糖；需要 git 原始时间串时用 `--since`。
 
@@ -87,8 +90,21 @@ gitrecent --group directory --limit 5    # 按顶层目录聚合触及文件
 - `.github/workflows/ci.yml` 的组名是 `.github`，不是 `_`
 - 每组：`name`（第一段或 `_`）、`files`（组内唯一路径数）、`commits`（至少触及该组一个文件的选定提交数）
 - 排序：`commits` 降序，同计数再 `files` 降序，再 `name` 的 Ordinal
-- 可与 `--limit` / `--days` / `--since` / `--author` / `--first-parent` / pathspec 同用：先按那些条件选出提交，再分组
+- 可与 `--limit` / `--days` / `--since` / `--author` / `--first-parent` / pathspec / `--extensions` 同用：先按 git 条件选出提交，再按扩展名过滤文件，最后分组
 - `-q` 仍只输出文件排行，不加 directories 块（quiet 语义与 v0.2 相同）
+
+扩展名过滤（`--extensions`）：
+
+- 在**任何** git 子进程之前校验。非法值 → `error.code="invalid_extensions"`，退出码 **3**，不 spawn git。选项存在但缺少值仍是用法错误，退出码 **2**（解析期，与其它缺值 flag 相同）
+- CSV 按逗号拆开，各项 trim。允许恰好一个前导点；规范化为小写且带点的 `.ext`。`.CS`、`cs`、`.cs` 都是 `.cs`，按规范化结果的首次出现去重，保留该顺序
+- 整段空白、空项、去掉一个前导点后为空、剩余部分含 `.`、路径分隔符（`/`、`\`）或 glob 字符（`*`、`?`、`[`、`]`）都是 `invalid_extensions`。不把这些交给 git
+- 先执行原来那一次 `git log`（`--limit` / `--days` / `--since` / `--author` / `--first-parent` / pathspec 照旧，**不**把扩展名传给 git，也**不**为了凑满 limit 再查一次）
+- 扩展名取文件名里**最后一个非首位、非末位的 `.`** 直到文件名结尾，与规范化列表做 OrdinalIgnoreCase 比较。文件名是 Git 路径按 `/` 分段后的最后一段；不把 `\` 当成分隔符（Unix 文件名里的反斜杠留在文件名中）
+- `archive.tar.gz` 是 `.gz`；`.gitignore`、没有 `.`、以及 `.` 只出现在文件名末尾的路径没有扩展名
+- 只删除过滤后文件列表为空的提交。未指定本选项时，原来就没有文件的提交保持原样
+- 提交列表、作者计数、文件触及计数、`--group directory` 的组都从这同一份过滤后的提交序列生成。`repo` / `branch` / `head` 仍是仓库元数据，不随过滤改变
+- 过滤后零条提交：退出码 **0**，列表为空（分组已指定时 `groups` 为 `[]`）
+- 指定时 JSON 增加 `extensions`（规范化列表）。未指定时该字段缺省，不写 `null`
 
 输入来源：
 
@@ -153,7 +169,7 @@ directories 段：左列 commits、中列 files、右列组名。
 - 文件按「被多少条选定提交触及」计数（单提交内重复路径只计一次），计数降序，同计数再按 path 的 Ordinal
 - 仅当 `--group directory` 时，在 files 段之后追加 **directories** 段：两列计数（commits、files）右对齐，然后是组名。缺省不加此段
 - 颜色只装饰标签/状态，无色时信息不丢失
-- 人类轨**不**回显 `--since` / `--first-parent` / pathspec / `--group`（查询条件只在 `--json` 的 `since` / `first_parent` / `paths` / `group`）
+- 人类轨**不**回显 `--since` / `--first-parent` / pathspec / `--group` / `--extensions`（查询条件只在 `--json` 的 `since` / `first_parent` / `paths` / `group` / `extensions`）
 
 失败场景：
 
@@ -161,6 +177,7 @@ directories 段：左列 commits、中列 files、右列组名。
 - `--days` 越界 → `error.code="invalid_days"`，退出码 **3**
 - `--since` 为空白串 → `error.code="invalid_since"`，退出码 **3**
 - `--group` 不是精确的 `directory`（含空白串）→ `error.code="invalid_group"`，退出码 **3**
+- `--extensions` 为空、空项、去掉前导点后为空、含内部点 / 路径分隔符 / glob 字符 → `error.code="invalid_extensions"`，退出码 **3**（尚未 spawn git）
 - `--days` 与 `--since` 同时给出 → `error.code="usage"`，退出码 **2**
 - 路径存在但不是目录（作为 `repo`）→ `error.code="not_a_directory"`，退出码 **3**
 - `repo` 路径不存在 / 空路径 → `error.code="not_found"`，退出码 **4**
@@ -182,13 +199,13 @@ v0.3 **不做** stdin / JSONL 批处理。`repo` 省略表示当前目录，不�
 | 0 | 成功 | 已生成摘要（含过滤后 0 条提交、空仓库） |
 | 1 | 一般性失败 / 结果为否 | git 子进程失败（非「不是仓库」、非「尚无提交」），含 git 因 `--since` 非零退出 |
 | 2 | 用法错误 | 未知 flag、flag 缺值、`--days` 与 `--since` 同用 |
-| 3 | 输入无效 | `--limit` / `--days` 越界、`--since` 空白、`--group` 非法、`repo` 不是目录 |
+| 3 | 输入无效 | `--limit` / `--days` 越界、`--since` 空白、`--group` 非法、`--extensions` 非法、`repo` 不是目录 |
 | 4 | 资源不存在 | `repo` 路径不存在、不是 git 工作树、git 不在 PATH |
 | 5 | 权限不足 | 无权读该目录或执行 git |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | git 子进程超过 30s |
 
-v0.3 实际可能出现的退出码：0、1、2、3、4、5、124。
+v0.4 实际可能出现的退出码：0、1、2、3、4、5、124。
 
 ## 4. JSON 输出
 
@@ -199,7 +216,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5、124。
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -244,7 +261,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -280,6 +297,7 @@ I/O / 用法失败（未形成摘要）：
 | `author` | 未指定时 `null` | `--author` 原样 |
 | `first_parent` | 否 | 是否传了 `--first-parent` |
 | `paths` | 否 | 交给 git 的 pathspec 数组；未过滤时 `[]` |
+| `extensions` | 未指定时字段缺省 | 仅当传入 `--extensions` 时出现，值为规范化后的 `.ext` 列表。未指定时**不写该键**（不是 `null`） |
 | `group` | 未指定时 `null` | 仅 `"directory"`；缺省 `null` |
 | `commit_count` | 否 | `commits.length` |
 | `author_count` | 否 | `authors.length` |
@@ -297,11 +315,13 @@ I/O / 用法失败（未形成摘要）：
 
 `groups[]` 元素：`name`、`files`（组内唯一路径数）、`commits`（触及该组的选定提交数）。与人类轨 directories 段同源，禁止第二套 git log。
 
-人类轨与 `--json` 轨共用 `RecentSummary`（conventions §3.1）。
+指定 `--extensions cs,.MD` 时，上述对象另增 `"extensions": [".cs", ".md"]`。`commits` / `authors` / `files` / `groups` 都已经按该列表过滤。未指定时没有 `extensions` 键。
+
+人类轨与 `--json` 轨共用 `RecentSummary`（conventions §3.1）。`extensions` 仅在有值时序列化。
 
 ### 4.3 错误码（error.code）
 
-`usage` · `invalid_limit` · `invalid_days` · `invalid_since` · `invalid_group` · `not_a_directory` · `not_found` · `not_a_repo` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
+`usage` · `invalid_limit` · `invalid_days` · `invalid_since` · `invalid_group` · `invalid_extensions` · `not_a_directory` · `not_found` · `not_a_repo` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
 
 ## 5. 平台与编码规则
 
@@ -317,10 +337,10 @@ I/O / 用法失败（未形成摘要）：
 - ❌ 不做 gitk / TUI / 分页浏览 / 交互式历史
 - ❌ 不做交互式 rebase、commit、push、reset、checkout、stash 或任何写操作
 - ❌ 不做 LibGit2Sharp / libgit2（AOT 与原生库负担；本工具是进程调用 + 文本解析）
-- ❌ 不做 `--heatmap`、`--extensions`；`--group` 只接受 `directory`，不做按扩展名或其它键
+- ❌ 不做 `--heatmap`；`--group` 只接受 `directory`，不按扩展名再分组（扩展名是文件过滤，不是分组键）
 - ❌ 不做裸仓、`--all` 全引用、blame、`gitwhy`
 - ❌ 不做 stdin 路径列表 / JSONL 批处理
-- ❌ 不做 man / completion（v0.3 不交付）
+- ❌ 不做 man / completion 子命令（本版仍不交付；`--help` 含示例与退出码表）
 
 ## 7. 依赖评估
 
@@ -343,7 +363,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.0`。
 
 ## 9. 实现与测试要点
 
@@ -351,10 +371,11 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Cli/GitProcess.cs`（I/O）+ `Core/GitLogParser.cs`（纯函数）+ `Output/` + `Docs/`；目录不映射命名空间
 - Git 是 I/O：spawn 与编码在 `GitProcess`；解析与聚合在 `GitLogParser`（NUL 字段分隔、C 引用反引用）；禁止把 `git log` 当成纯函数去 mock 掉真实进程路径
 - `--` 分隔在入口拆开（对齐 runx/timex）：`--` 之后全部是 pathspec，不交给 System.CommandLine 当 flag
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.2 六条，含对本仓 `gitrecent --group directory --limit 5`）；命令级用例在**临时真实 git 仓库**上跑，含 `--since` 日期截断、路径过滤、`--first-parent` 合并线、`--group directory` 顶层 `_` 与第一段聚合
-- 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF；分组同时接受 `/` 与 `\` 分段
-- 交叉点（最小）：`scripts/smoke.ps1` 追加 `--group directory` 并升版本号；`README.md` gitrecent 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `gitrecent-v*` **本版不改**。**不**改 gitwhy。**不**在 `samples/generate.ps1` 造 git 仓（幂等 wipe 不适合 `.git`）；smoke 打仓库根 `$RepoRoot`
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.2 七条，含对本仓 `gitrecent --group directory --limit 5` 与临时仓库上的 `--extensions cs,md`）；命令级用例在**临时真实 git 仓库**上跑，含 `--since` 日期截断、路径过滤、`--first-parent` 合并线、`--group directory` 顶层 `_` 与第一段聚合
+- 扩展名：纯函数覆盖大小写、点文件、多重后缀、反斜杠不分段；临时仓库覆盖混合提交、零匹配、limit 先于过滤、pathspec/group 组合、无选项仍保留无文件提交、非法值不 spawn、只执行原来那一次 `git log`
+- 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF；分组同时接受 `/` 与 `\` 分段。扩展名只按 `/` 取文件名
+- 交叉点（最小）：`scripts/smoke.ps1` 的 gitrecent 段改为自建临时 Git 仓库（`git -c user.name` / `user.email`，不改 Git 配置）并升版本号；`README.md` gitrecent 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `gitrecent-v*` **本版不改**。**不**改 gitwhy、公共规范、依赖或 CI。**不**在 `samples/generate.ps1` 造 git 仓（幂等 wipe 不适合 `.git`）
 
-## 10. v0.3 范围冻结
+## 10. v0.4 范围冻结
 
-v0.3 只交付 `--group directory` 只读分组。v0.3.1 不新增 flag，只收紧已有 log 解析与空仓判定。`--extensions`、`--heatmap`、裸仓、man/completion、写操作均不进入本标签。
+v0.4 只交付 `--extensions` 只读文件过滤，以及由此保持同源的提交 / 作者 / 文件 / 目录汇总。不覆盖 `gitrecent-v0.3.1`。`--heatmap`、裸仓、man/completion、写操作均不进入本标签。

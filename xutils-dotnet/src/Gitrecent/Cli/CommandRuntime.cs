@@ -47,6 +47,8 @@ internal static class CommandRuntime
         string? author = parseResult.GetValue(query.Author);
         bool firstParent = parseResult.GetValue(query.FirstParent);
         string? group = parseResult.GetValue(query.Group);
+        // 扩展名在 spawn git 之前规范化；非法值在这里抛，不会进入 Identify / Log。
+        string[]? extensions = GitLogParser.NormalizeExtensions(parseResult.GetValue(query.Extensions));
         string[] positional = parseResult.GetValue(query.Paths) ?? [];
         foreach (string path in positional)
         {
@@ -57,7 +59,7 @@ internal static class CommandRuntime
             }
         }
         string[] paths = ConcatPaths(positional, dashPaths);
-        return new LogQuery(limit, days, since, author, firstParent, paths, group);
+        return new LogQuery(limit, days, since, author, firstParent, paths, group, extensions);
     }
 
     private static string[] ConcatPaths(string[] positional, string[] dashPaths)

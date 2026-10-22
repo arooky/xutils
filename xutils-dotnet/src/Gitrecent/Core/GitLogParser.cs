@@ -121,7 +121,82 @@ internal static class GitLogParser
         return [.. commits];
     }
 
-    /// <summary>把解析结果聚合成双轨共用的 <see cref="RecentSummary"/>。</summary>
+    /// <summary>
+    /// 规范化 <c>--extensions</c>。null 表示未指定。非法 CSV 抛 <see cref="GitrecentException"/>，调用方必须在 spawn git 之前调用。
+    /// </summary>
+    internal static string[]? NormalizeExtensions(string? csv)
+    {
+        if (csv is null)
+        {
+            return null;
+        }
+
+        string[] parts = csv.Split(',');
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<string>(parts.Length);
+        foreach (string part in parts)
+        {
+            if (!TryNormalizeExtension(part.Trim(), out string normalized))
+            {
+                throw GitrecentException.InvalidExtensions();
+            }
+            if (seen.Add(normalized))
+            {
+                list.Add(normalized);
+            }
+        }
+
+        if (list.Count == 0)
+        {
+            throw GitrecentException.InvalidExtensions();
+        }
+        return [.. list];
+    }
+
+    /// <summary>
+    /// Git 路径的扩展名（含点，保留原大小写）。文件名只按 <c>/</c> 取最后一段。
+    /// 没有「非首位且非末位」的点时返回 null。
+    /// </summary>
+    internal static string? FileExtension(string gitPath)
+    {
+        int slash = gitPath.LastIndexOf('/');
+        ReadOnlySpan<char> name = slash < 0 ? gitPath.AsSpan() : gitPath.AsSpan(slash + 1);
+        int last = -1;
+        for (int i = 1; i < name.Length - 1; i++)
+        {
+            if (name[i] == '.')
+            {
+                last = i;
+            }
+        }
+        return last < 0 ? null : name[last..].ToString();
+    }
+
+    /// <summary>
+    /// 按扩展名过滤已解析提交。extensions 为 null 时原样返回（含无文件提交）。
+    /// 指定时只保留命中文件，并删掉因此没有任何文件的提交；不改变其余提交的顺序。
+    /// </summary>
+    internal static ParsedCommit[] FilterCommits(ParsedCommit[] parsed, string[]? extensions)
+    {
+        if (extensions is null)
+        {
+            return parsed;
+        }
+
+        var kept = new List<ParsedCommit>(parsed.Length);
+        foreach (ParsedCommit commit in parsed)
+        {
+            string[] files = FilterFiles(commit.Files, extensions);
+            if (files.Length == 0)
+            {
+                continue;
+            }
+            kept.Add(files.Length == commit.Files.Length ? commit : commit with { Files = files });
+        }
+        return [.. kept];
+    }
+
+    /// <summary>把解析结果聚合成双轨共用的 <see cref="RecentSummary"/>。扩展名过滤先于作者、文件与目录汇总。</summary>
     internal static RecentSummary ToSummary(
         string repo,
         string branch,
@@ -129,13 +204,14 @@ internal static class GitLogParser
         LogQuery query,
         ParsedCommit[] parsed)
     {
+        ParsedCommit[] selected = FilterCommits(parsed, query.Extensions);
         var authorCounts = new Dictionary<(string Name, string Email), int>();
         var fileCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        var commits = new CommitItem[parsed.Length];
+        var commits = new CommitItem[selected.Length];
 
-        for (int i = 0; i < parsed.Length; i++)
+        for (int i = 0; i < selected.Length; i++)
         {
-            ParsedCommit c = parsed[i];
+            ParsedCommit c = selected[i];
             string shortSha = c.Sha.Length >= ShortShaLength ? c.Sha[..ShortShaLength] : c.Sha;
             commits[i] = new CommitItem(c.Sha, shortSha, c.AuthorName, c.AuthorEmail, c.AuthorDate, c.Subject, c.Files);
 
@@ -159,12 +235,12 @@ internal static class GitLogParser
             .OrderByDescending(f => f.Commits)
             .ThenBy(f => f.Path, StringComparer.Ordinal)];
 
-        GroupItem[]? groups = query.Group is null ? null : BuildDirectoryGroups(parsed);
+        GroupItem[]? groups = query.Group is null ? null : BuildDirectoryGroups(selected);
 
         return new RecentSummary(
             repo, branch, head, query.Limit, query.Days, query.Since, query.Author, query.FirstParent, query.Paths,
             commits.Length, authors.Length, files.Length,
-            commits, authors, files, query.Group, groups);
+            commits, authors, files, query.Group, groups, query.Extensions);
     }
 
     /// <summary>
@@ -361,6 +437,51 @@ internal static class GitLogParser
     /// <summary>不把原始路径写进错误正文，避免控制字符或意外内容进入 stderr。</summary>
     private static GitrecentException BadPathQuote()
         => GitrecentException.GitFailed("unreadable git path quoting");
+
+    private static bool TryNormalizeExtension(string item, out string normalized)
+    {
+        normalized = "";
+        if (item.Length == 0)
+        {
+            return false;
+        }
+        string body = item[0] == '.' ? item[1..] : item;
+        if (body.Length == 0)
+        {
+            return false;
+        }
+        foreach (char c in body)
+        {
+            if (c is '.' or '/' or '\\' or '*' or '?' or '[' or ']')
+            {
+                return false;
+            }
+        }
+        normalized = "." + body.ToLowerInvariant();
+        return true;
+    }
+
+    private static string[] FilterFiles(string[] files, string[] extensions)
+    {
+        var matched = new List<string>(files.Length);
+        foreach (string path in files)
+        {
+            string? ext = FileExtension(path);
+            if (ext is null)
+            {
+                continue;
+            }
+            foreach (string wanted in extensions)
+            {
+                if (ext.Equals(wanted, StringComparison.OrdinalIgnoreCase))
+                {
+                    matched.Add(path);
+                    break;
+                }
+            }
+        }
+        return matched.Count == files.Length ? files : [.. matched];
+    }
 
     private static string[] DistinctOrdinal(List<string> files)
     {

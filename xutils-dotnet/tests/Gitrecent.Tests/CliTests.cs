@@ -214,7 +214,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.3.1\n", r.StdOut);
+        Assert.Equal("gitrecent 0.4.0\n", r.StdOut);
     }
 
     [Theory]
@@ -224,6 +224,7 @@ public partial class CliTests
     [InlineData("gitrecent --first-parent                 只沿第一父提交走合并历史")]
     [InlineData("gitrecent -- README.md                   只看触及该路径的提交")]
     [InlineData("gitrecent --group directory --limit 5    按顶层目录聚合触及文件")]
+    [InlineData("gitrecent --extensions cs,md             只保留这些扩展名的文件变更")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -271,7 +272,8 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.False(env.GetProperty("result").TryGetProperty("extensions", out _));
         Assert.Equal("gitrecent", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -355,6 +357,31 @@ public partial class CliTests
         Assert.True(first.GetProperty("files").GetInt32() >= 1);
         Assert.True(first.GetProperty("commits").GetInt32() >= 1);
         Assert.Contains(first.GetProperty("name").GetString()!, human.StdOut);
+    }
+
+    /// <summary>示例即契约：gitrecent --extensions cs,md</summary>
+    [Fact]
+    public void Example_Extensions_KeepsOnlyMatchingFiles()
+    {
+        using var repo = new TempRepo();
+        repo.Commit("src/a.cs", "a\n", "code");
+        repo.Commit("docs/b.md", "b\n", "doc");
+        repo.Commit("readme.txt", "t\n", "text");
+        CliResult human = RunInCwd(repo.Root, "--extensions", "cs,md", "--no-color");
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Contains("commits    2", human.StdOut);
+        Assert.Contains("src/a.cs", human.StdOut);
+        Assert.Contains("docs/b.md", human.StdOut);
+        Assert.DoesNotContain("readme.txt", human.StdOut);
+        Assert.Empty(human.StdErr);
+
+        CliResult json = RunInCwd(repo.Root, "--extensions", "cs,md", "--json");
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        JsonElement result = Envelope(json.StdOut).GetProperty("result");
+        Assert.Equal(2, result.GetProperty("commit_count").GetInt32());
+        Assert.Equal(".cs", result.GetProperty("extensions")[0].GetString());
+        Assert.Equal(".md", result.GetProperty("extensions")[1].GetString());
+        Assert.Equal(2, result.GetProperty("extensions").GetArrayLength());
     }
 
     [Fact]

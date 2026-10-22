@@ -1079,60 +1079,134 @@ if ($needJsoncheck) {
 
 # ---------------------------------------------------------------- gitrecent 用例
 #
-# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只加 gitrecent 最小用例，不改已发布工具行为。
-# 不造 samples git 仓：对真实 $RepoRoot 做只读摘要。
+# 交叉点：scripts/smoke.ps1（conventions §13.3）。本段只改 gitrecent 用例。
+# 不造 samples git 仓（幂等 wipe 不适合 .git）。行为验证用自建临时仓库，
+# 提交身份只通过 git -c 传入，不写 git config。
 
 if ($needGitrecent) {
     Write-Section 'gitrecent'
 
-    Invoke-Case -Name '--version 输出' -Exe $Gitrecent -Expect 0 `
-        -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.3.1' }
+    $gitrecentRepo = Join-Path ([System.IO.Path]::GetTempPath()) ('gitrecent-smoke-' + [guid]::NewGuid().ToString('N'))
+    $gitrecentHooks = Join-Path $gitrecentRepo '.empty-hooks'
+    try {
+        New-Item -ItemType Directory -Path $gitrecentHooks -Force | Out-Null
+        $gitrecentUtf8 = [System.Text.UTF8Encoding]::new($false)
 
-    Invoke-Case -Name '仓库根摘要' -Exe $Gitrecent -Expect 0 `
-        -CliArgs @($RepoRoot) `
-        -Validate { param($r) $r.StdOut -match 'commits' -and $r.StdOut -match 'authors' -and $r.StdOut -match 'files' }
-
-    Invoke-Case -Name '--json envelope' -Exe $Gitrecent -Expect 0 `
-        -CliArgs @('--json', $RepoRoot) `
-        -Validate { param($r)
-            $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.3.1' -and
-                $o.command -eq 'gitrecent' -and $null -eq $o.error -and
-                $o.result.commit_count -ge 1
+        function Invoke-GitRecentGit {
+            param([Parameter(Mandatory)][string[]] $GitArgs)
+            $gitOut = & git -C $gitrecentRepo -c "core.hooksPath=$gitrecentHooks" @GitArgs 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "gitrecent smoke 的临时仓库 git 失败（退出码 $LASTEXITCODE）：$($GitArgs -join ' ') $($gitOut -join ' ')"
+            }
         }
 
-    Invoke-Case -Name '路径不存在' -Exe $Gitrecent -Expect 4 `
-        -CliArgs @('no-such-gitrecent-repo-dir')
-
-    Invoke-Case -Name '未知 flag（用法错误）' -Exe $Gitrecent -Expect 2 `
-        -CliArgs @('--no-such-flag')
-
-    Invoke-Case -Name '--since 时间串' -Exe $Gitrecent -Expect 0 `
-        -CliArgs @('--since', '2 weeks ago', '--json', $RepoRoot) `
-        -Validate { param($r)
-            $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.result.since -eq '2 weeks ago' -and $o.result.commit_count -ge 1
+        function Write-GitRecentFile {
+            param([Parameter(Mandatory)][string] $Relative, [Parameter(Mandatory)][string] $Content)
+            $path = Join-Path $gitrecentRepo ($Relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar))
+            $parent = Split-Path -Parent $path
+            if ($parent) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }
+            [System.IO.File]::WriteAllText($path, $Content, $gitrecentUtf8)
         }
 
-    Invoke-Case -Name '--first-parent' -Exe $Gitrecent -Expect 0 `
-        -CliArgs @('--first-parent', '--json', $RepoRoot) `
-        -Validate { param($r)
-            $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.result.first_parent -eq $true -and $o.result.commit_count -ge 1
+        function Add-GitRecentCommit {
+            param(
+                [Parameter(Mandatory)][string] $Relative,
+                [Parameter(Mandatory)][string] $Content,
+                [Parameter(Mandatory)][string] $Message)
+            Write-GitRecentFile -Relative $Relative -Content $Content
+            $stored = $Relative.Replace('/', [System.IO.Path]::DirectorySeparatorChar)
+            Invoke-GitRecentGit @('add', '--', $stored)
+            Invoke-GitRecentGit @(
+                '-c', 'user.name=Smoke',
+                '-c', 'user.email=smoke@example.com',
+                '-c', 'commit.gpgsign=false',
+                'commit', '-m', $Message)
         }
 
-    Invoke-Case -Name '--group directory' -Exe $Gitrecent -Expect 0 `
-        -CliArgs @('--group', 'directory', '--limit', '5', '--json', $RepoRoot) `
-        -Validate { param($r)
-            $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.3.1' -and
-                $o.result.group -eq 'directory' -and
-                $null -ne $o.result.groups -and $o.result.groups.Count -ge 1 -and
-                $o.result.groups[0].name -and $o.result.groups[0].files -ge 1 -and
-                $o.result.groups[0].commits -ge 1 -and
-                $o.result.commit_count -le 5
+        Invoke-GitRecentGit @('init', '-b', 'master')
+        Add-GitRecentCommit -Relative 'README.md' -Content "hello`n" -Message 'init readme'
+        Add-GitRecentCommit -Relative 'src/App.cs' -Content "class App {}`n" -Message 'add source'
+        Add-GitRecentCommit -Relative 'docs/guide.md' -Content "guide`n" -Message 'add guide'
+
+        Invoke-Case -Name '--version 输出' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--version') `
+            -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.4.0' }
+
+        Invoke-Case -Name '仓库根摘要' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @($gitrecentRepo) `
+            -Validate { param($r) $r.StdOut -match 'commits' -and $r.StdOut -match 'authors' -and $r.StdOut -match 'files' }
+
+        Invoke-Case -Name '--json envelope' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.4.0' -and
+                    $o.command -eq 'gitrecent' -and $null -eq $o.error -and
+                    $o.result.commit_count -ge 1 -and
+                    $null -eq $o.result.PSObject.Properties['extensions']
+            }
+
+        Invoke-Case -Name '路径不存在' -Exe $Gitrecent -Expect 4 `
+            -CliArgs @('no-such-gitrecent-repo-dir')
+
+        Invoke-Case -Name '未知 flag（用法错误）' -Exe $Gitrecent -Expect 2 `
+            -CliArgs @('--no-such-flag')
+
+        Invoke-Case -Name '--since 时间串' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--since', '2 weeks ago', '--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.since -eq '2 weeks ago' -and $o.result.commit_count -ge 1
+            }
+
+        Invoke-Case -Name '--first-parent' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--first-parent', '--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.first_parent -eq $true -and $o.result.commit_count -ge 1
+            }
+
+        Invoke-Case -Name '--group directory' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--group', 'directory', '--limit', '5', '--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.version -eq '0.4.0' -and
+                    $o.result.group -eq 'directory' -and
+                    $null -ne $o.result.groups -and $o.result.groups.Count -ge 1 -and
+                    $o.result.groups[0].name -and $o.result.groups[0].files -ge 1 -and
+                    $o.result.groups[0].commits -ge 1 -and
+                    $o.result.commit_count -le 5
+            }
+
+        Invoke-Case -Name '--extensions 过滤' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--extensions', 'CS,.cs', '--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $files = @($o.result.files)
+                @($o.result.extensions) -join ',' -eq '.cs' -and
+                    $o.ok -eq $true -and $o.version -eq '0.4.0' -and
+                    $o.result.commit_count -eq 1 -and
+                    $files.Count -eq 1 -and $files[0].path -eq 'src/App.cs' -and
+                    $o.result.commits[0].subject -eq 'add source'
+            }
+
+        Invoke-Case -Name '--extensions 非法' -Exe $Gitrecent -Expect 3 `
+            -CliArgs @('--json', '--extensions', '*.cs', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.error.code -eq 'invalid_extensions'
+            }
+
+        Invoke-Case -Name '--extensions 缺值' -Exe $Gitrecent -Expect 2 `
+            -CliArgs @('--extensions')
+    }
+    finally {
+        if (Test-Path -LiteralPath $gitrecentRepo) {
+            Get-ChildItem -LiteralPath $gitrecentRepo -Recurse -Force -ErrorAction SilentlyContinue |
+                ForEach-Object { $_.Attributes = 'Normal' }
+            Remove-Item -LiteralPath $gitrecentRepo -Recurse -Force -ErrorAction SilentlyContinue
         }
+    }
 }
 
 # ---------------------------------------------------------------- linex 用例

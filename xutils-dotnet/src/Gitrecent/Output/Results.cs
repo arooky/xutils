@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Gitrecent;
 
@@ -24,6 +25,7 @@ internal sealed record GroupItem(string Name, int Files, int Commits);
 /// <summary>
 /// 一次 git log 查询条件（设计文档 §2.2）。spawn 与摘要共用，避免两套参数列表。
 /// Group 为 null 表示不分组；为 <see cref="GitLogParser.GroupDirectory"/> 时对已选出的 files 聚合。
+/// Extensions 为 null 表示不过滤；非 null 时是已经规范化的 <c>.ext</c> 列表，汇总前先过滤文件。
 /// </summary>
 internal sealed record LogQuery(
     int Limit,
@@ -32,7 +34,8 @@ internal sealed record LogQuery(
     string? Author,
     bool FirstParent,
     string[] Paths,
-    string? Group = null);
+    string? Group = null,
+    string[]? Extensions = null);
 
 /// <summary>
 /// 一次查询的摘要（设计文档 §4.2）。人类轨与机器轨共用此模型（conventions §3.1）。
@@ -54,7 +57,9 @@ internal sealed record RecentSummary(
     AuthorItem[] Authors,
     FileItem[] Files,
     string? Group = null,
-    GroupItem[]? Groups = null)
+    GroupItem[]? Groups = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string[]? Extensions = null)
 {
     /// <summary>-q 人类轨：仅文件排行 count + TAB + path。</summary>
     internal string ToQuietText()
