@@ -1,0 +1,158 @@
+#pragma once
+
+#include "version.hpp"
+
+#include <string>
+#include <string_view>
+
+namespace encx::docs {
+
+inline constexpr std::string_view kManBody = R"ENCX(.SH NAME
+encx \- 文本编码与换行检查/转换
+.SH SYNOPSIS
+.B encx
+.I subcommand
+[\fIoptions\fR]
+.br
+.B encx inspect
+[\fIoptions\fR] \fIpath\fR...
+.br
+.B encx find
+[\fB\-\-not\fR \fIencoding\fR] [\fIoptions\fR] \fIpath\fR...
+.br
+.B encx convert
+\fB\-\-to\fR \fIencoding\fR [\fIoptions\fR] \fIpath\fR...
+.br
+.B encx newline
+\fB\-\-to\fR \fIlf|crlf|cr\fR [\fIoptions\fR] \fIpath\fR...
+.br
+.B encx completion
+.I bash|zsh|pwsh
+.br
+.B encx man
+.SH DESCRIPTION
+.B encx
+检查文本的编码、BOM 与换行，并在白名单内做编码转换或换行统一。
+\fBinspect\fR / \fBfind\fR 只读。
+\fBconvert\fR / \fBnewline\fR 对真实路径就地改写，对单独 \fB\-\fR 把结果写到 stdout。
+\fBcompletion\fR / \fBman\fR 只向 stdout 输出静态脚本或 roff，不读取业务文件，不转换，不改写换行，不安装 profile。
+.PP
+编码白名单：utf-8、utf8、utf-8-bom、utf8-bom、utf-16le、utf-16-le、utf16le、utf-16be、utf-16-be、utf16be、gbk、gb18030、gb-18030。
+\fBauto\fR 只用于 convert / newline 的 \fB\-\-from\fR。
+newline 的 \fB\-\-to\fR 只有 lf、crlf、cr。
+inspect 的 \fB\-\-expect\-newline\fR 为 lf、crlf、cr、none。
+.SH COMMANDS
+.TP
+\fBinspect\fR \fIpath\fR...
+报告编码、BOM 与换行。可带 \fB\-\-expect\-encoding\fR、\fB\-\-expect\-newline\fR、\fB\-\-control\-characters\fR、\fB\-\-exclude\fR。
+.TP
+\fBfind\fR \fIpath\fR...
+列出 canonical 编码不等于 \fB\-\-not\fR 的文件。缺省 utf-8。可带 \fB\-\-exclude\fR。
+.TP
+\fBconvert\fR \fIpath\fR...
+白名单转码。\fB\-\-from\fR 默认 auto。\fB\-\-to\fR 必填且不含 auto。可带 \fB\-\-dry\-run\fR、\fB\-\-backup\fR、\fB\-\-exclude\fR。
+.TP
+\fBnewline\fR \fIpath\fR...
+统一换行。\fB\-\-to\fR 只接受 lf、crlf、cr。\fB\-\-from\fR 默认 auto。可带 \fB\-\-dry\-run\fR、\fB\-\-backup\fR、\fB\-\-exclude\fR。
+.TP
+\fBcompletion\fR \fIbash|zsh|pwsh\fR
+输出静态补全脚本。恰好一个 shell 名。不接受 \fB\-\-json\fR 与数据命令专属选项。
+.TP
+\fBman\fR
+输出本页 roff。不接受位置参数，不接受 \fB\-\-json\fR 与数据命令专属选项。
+.SH OPTIONS
+\fB\-q\fR / \fB\-\-quiet\fR、\fB\-v\fR / \fB\-\-verbose\fR、\fB\-\-no\-color\fR 对工件命令静默无效果，不改变 stdout 字节。
+\fB\-h\fR / \fB\-\-help\fR 与 \fB\-V\fR / \fB\-\-version\fR 保持帮助和版本。
+数据命令的 \fB\-\-json\fR 仍输出 envelope。工件命令传入 \fB\-\-json\fR 或数据命令专属选项时退出码 2，stdout 为空，诊断在 stderr。
+路由按已经解析到的子命令，\fBinspect man\fR 或路径 \fBcompletion\fR 仍是数据命令。
+.TP
+.B \-\-json
+机器轨。仅 inspect / find / convert / newline。
+.TP
+\fB\-q\fR, \fB\-\-quiet\fR
+只输出结果本身。与 \fB\-v\fR 同现时 \fB\-q\fR 优先。
+.TP
+\fB\-v\fR, \fB\-\-verbose\fR
+详细信息写 stderr。可叠加。
+.TP
+.B \-\-no\-color
+禁用颜色。顺序为该 flag、NO_COLOR、非 TTY。
+.TP
+\fB\-\-dry\-run\fR
+仅 convert / newline。只报告，不写盘。
+.TP
+\fB\-\-backup\fR
+仅 convert / newline 的真实路径写回前留同目录 .bak。
+.TP
+\fB\-\-exclude\fR \fIglob\fR
+可重复。递归时排除相对路径。空模式或非法 glob 退出码 3。
+.TP
+\fB\-\-from\fR \fIauto|encoding\fR
+仅 convert / newline。auto 只出现在这里。
+.TP
+\fB\-\-to\fR \fIvalue\fR
+convert 为目标编码（不含 auto）。newline 只为 lf、crlf、cr。
+.TP
+\fB\-\-not\fR \fIencoding\fR
+仅 find。白名单编码，不含 auto。
+.TP
+\fB\-\-expect\-encoding\fR \fIencoding\fR
+仅 inspect。不含 auto。
+.TP
+\fB\-\-expect\-newline\fR \fIlf|crlf|cr|none\fR
+仅 inspect。
+.TP
+.B \-\-control\-characters
+仅 inspect。报告 C0/C1/DEL，不含 TAB/LF/CR。
+.TP
+\fB\-h\fR, \fB\-\-help\fR
+显示帮助。
+.TP
+\fB\-V\fR, \fB\-\-version\fR
+显示版本。
+.SH EXIT STATUS
+.TP
+.B 0
+成功。含 completion / man 正常输出。
+.TP
+.B 1
+一般性失败或结果为否。find 命中、expect 不匹配、部分失败。
+.TP
+.B 2
+用法错误。含 completion 缺参、非法或多余参数，man 多余参数，以及向工件命令传入 \-\-json 或数据命令专属选项。
+.TP
+.B 3
+输入无效。空路径、无法转码、非法 exclude。
+.TP
+.B 4
+资源不存在。
+.TP
+.B 5
+权限不足。
+.TP
+.B 10\-63
+工具自定义。暂无占用。
+.TP
+.B 124
+超时。预留，本工具当前不会出现。
+.SH SEE ALSO
+iconv(1), dos2unix(1)
+)ENCX";
+
+inline std::string man_page() {
+    std::string text = ".TH ENCX 1 \"2026-10-22\" \"encx ";
+    text += encx::kToolVersion;
+    text += "\" \"xutils\"\n";
+    text.reserve(text.size() + kManBody.size());
+    for (unsigned char c : kManBody) {
+        if (c != '\r') {
+            text.push_back(static_cast<char>(c));
+        }
+    }
+    if (text.empty() || text.back() != '\n') {
+        text.push_back('\n');
+    }
+    return text;
+}
+
+}  // namespace encx::docs

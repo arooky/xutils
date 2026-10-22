@@ -5,7 +5,7 @@
 namespace encx::cli {
 
 inline constexpr std::string_view kHelpDescription =
-    "encx — 文本编码与换行检查/转换。inspect / find 只读；convert / newline 对文件就地改写，单独 - 把结果写到 stdout；必须支持 --dry-run。";
+    "encx — 文本编码与换行检查/转换。inspect / find 只读；convert / newline 对文件就地改写，单独 - 把结果写到 stdout；completion / man 只输出静态脚本或 roff。";
 
 inline constexpr std::string_view kExampleInspect = "encx inspect samples/fixtures/tree/src/main.cpp";
 
@@ -40,6 +40,10 @@ inline constexpr std::string_view kExampleConvertGb18030 =
 inline constexpr std::string_view kExampleConvertBackupDry =
     "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --backup --dry-run";
 
+inline constexpr std::string_view kExampleCompletionBash = "encx completion bash";
+
+inline constexpr std::string_view kExampleMan = "encx man";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   encx inspect samples/fixtures/tree/src/main.cpp
@@ -54,6 +58,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   encx convert - --to utf-8-bom --dry-run
   encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to gb18030 --dry-run
   encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --backup --dry-run
+  encx completion bash
+  encx man
 
 退出码：
   0 成功

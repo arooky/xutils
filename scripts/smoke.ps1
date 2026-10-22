@@ -3841,7 +3841,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.8\.0' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.9\.0' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -3907,7 +3907,7 @@ if ($needEncx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $f = $o.result.files[0]
-                $o.ok -eq $true -and $o.version -eq '0.8.0' -and $f.encoding -eq 'gb18030'
+                $o.ok -eq $true -and $o.version -eq '0.9.0' -and $f.encoding -eq 'gb18030'
             }
     }
     finally {
@@ -3943,6 +3943,36 @@ if ($needEncx) {
             Remove-Item -LiteralPath $encxBakFile -Force -ErrorAction SilentlyContinue
         }
     }
+
+    Invoke-Case -Name 'completion bash' -Exe $Encx -Expect 0 `
+        -CliArgs @('completion', 'bash') `
+        -RequiresPath $Encx -SkipReason $EncxSkipReason `
+        -Validate { param($r) $r.StdOut -match '_encx_complete' -and $r.StdOut -match 'newline' }
+
+    Invoke-Case -Name 'completion zsh' -Exe $Encx -Expect 0 `
+        -CliArgs @('completion', 'zsh') `
+        -RequiresPath $Encx -SkipReason $EncxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'compdef _encx encx' }
+
+    Invoke-Case -Name 'completion pwsh' -Exe $Encx -Expect 0 `
+        -CliArgs @('completion', 'pwsh') `
+        -RequiresPath $Encx -SkipReason $EncxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'Register-ArgumentCompleter' }
+
+    Invoke-Case -Name 'completion 缺 shell' -Exe $Encx -Expect 2 `
+        -CliArgs @('completion') `
+        -RequiresPath $Encx -SkipReason $EncxSkipReason `
+        -Validate { param($r) [string]::IsNullOrEmpty($r.StdOut) }
+
+    Invoke-Case -Name 'man roff' -Exe $Encx -Expect 0 `
+        -CliArgs @('man') `
+        -RequiresPath $Encx -SkipReason $EncxSkipReason `
+        -Validate { param($r) $r.StdOut -match '\.TH' -and $r.StdOut -match 'encx 0\.9\.0' }
+
+    Invoke-Case -Name 'man 多余参数' -Exe $Encx -Expect 2 `
+        -CliArgs @('man', 'extra') `
+        -RequiresPath $Encx -SkipReason $EncxSkipReason `
+        -Validate { param($r) [string]::IsNullOrEmpty($r.StdOut) }
 }
 
 # ---------------------------------------------------------------- proctree 用例

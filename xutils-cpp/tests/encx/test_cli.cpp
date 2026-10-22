@@ -1,4 +1,6 @@
 #include "cli/help.hpp"
+#include "docs/completion.hpp"
+#include "docs/man_page.hpp"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -312,10 +314,10 @@ bool require_unprivileged() {
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.8.0") {
+TEST_CASE("encx -V 输出 encx 0.9.0") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.8.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.9.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.9 示例与退出码") {
@@ -333,6 +335,8 @@ TEST_CASE("--help 含 §2.9 示例与退出码") {
     CHECK(r.out.find(std::string(encx::cli::kExampleConvertGb18030)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleConvertBackupDry)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleFindNotGbk)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleCompletionBash)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleMan)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -408,7 +412,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -541,7 +545,7 @@ TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "find");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["not"] == "utf-8");
@@ -732,7 +736,7 @@ TEST_CASE("inspect --control-characters --json 夹具无控制字符") {
     const auto r = run_encx({"inspect", "--json", "--control-characters", kMainRel});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["files"][0]["has_control_characters"] == false);
     CHECK(j["result"]["files"][0]["control_character_count"] == 0);
 }
@@ -993,7 +997,7 @@ TEST_CASE("inspect - --json path 为 -") {
     const auto r = run_encx({"inspect", "--json", "-"}, "hello\n");
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["files"][0]["path"] == "-");
     CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
     CHECK(j["result"]["files"][0]["newline"] == "lf");
@@ -1085,7 +1089,7 @@ TEST_CASE("inspect 四字节 GB18030") {
     const auto r = run_encx({"inspect", "--json", tmp.string()});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["files"][0]["encoding"] == "gb18030");
     CHECK(j["result"]["files"][0]["binary"] == false);
     std::error_code ec;
@@ -1153,7 +1157,7 @@ TEST_CASE("v0.8 find --not 白名单严格比较") {
         const auto r = run_not(enc, file);
         CHECK(r.exit_code == 0);
         const auto j = nlohmann::json::parse(strip_cr(r.out));
-        CHECK(j["version"] == "0.8.0");
+        CHECK(j["version"] == "0.9.0");
         CHECK(j["ok"] == true);
         CHECK(j["result"]["not"] == canonical);
         CHECK(j["result"]["match_count"] == 0);
@@ -1288,7 +1292,7 @@ TEST_CASE("convert --backup 实写：.bak 字节与原文相同") {
     const auto r = run_encx({"convert", tmp.string(), "--from", "utf-8", "--to", "utf-8-bom", "--backup", "--json"});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["files"][0]["changed"] == true);
     CHECK(!j["result"].contains("backup"));
@@ -1441,7 +1445,7 @@ void expect_top_permission(const std::vector<std::string>& args) {
     const auto jrun = run_encx(json_args);
     REQUIRE(jrun.exit_code == 5);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "permission_denied");
     REQUIRE(j["result"]["files"].is_array());
@@ -1724,3 +1728,295 @@ TEST_CASE("exclude 命中的不可读文件不打开也不改变其它结果") {
 }
 
 #endif
+
+namespace {
+
+bool artifact_bytes(const std::string& s) {
+    if (s.empty() || s.back() != '\n') {
+        return false;
+    }
+    if (s.find('\r') != std::string::npos) {
+        return false;
+    }
+    if (s.size() >= 3 && static_cast<unsigned char>(s[0]) == 0xEF && static_cast<unsigned char>(s[1]) == 0xBB &&
+        static_cast<unsigned char>(s[2]) == 0xBF) {
+        return false;
+    }
+    return true;
+}
+
+void expect_artifact_usage(const std::vector<std::string>& args) {
+    const auto r = run_encx(args);
+    std::string shown;
+    for (const auto& a : args) {
+        shown += a;
+        shown.push_back(' ');
+    }
+    INFO(shown);
+    CHECK(r.exit_code == 2);
+    CHECK(r.out.empty());
+    CHECK_FALSE(r.err.empty());
+}
+
+bool has_text(const std::string& s, std::string_view needle) {
+    return s.find(needle) != std::string::npos;
+}
+
+}  // namespace
+
+TEST_CASE("示例 13：completion bash 原始字节") {
+    const auto r = run_encx({"completion", "bash"});
+    CHECK(r.exit_code == 0);
+    CHECK(r.err.empty());
+    CHECK(artifact_bytes(r.out));
+    CHECK(r.out == encx::docs::completion_script("bash"));
+    CHECK(has_text(r.out, "_encx_complete"));
+    CHECK(has_text(r.out, "complete -F _encx_complete encx"));
+}
+
+TEST_CASE("示例 14：man 原始字节与版本") {
+    const auto ver = run_encx({"-V"});
+    std::string version = ver.out;
+    while (!version.empty() && (version.back() == '\n' || version.back() == '\r')) {
+        version.pop_back();
+    }
+    const auto r = run_encx({"man"});
+    CHECK(r.exit_code == 0);
+    CHECK(r.err.empty());
+    CHECK(artifact_bytes(r.out));
+    CHECK(r.out == encx::docs::man_page());
+    CHECK(has_text(r.out, ".TH ENCX 1 \"2026-10-22\" \""));
+    CHECK(has_text(r.out, version));
+    CHECK(version == "encx 0.9.0");
+}
+
+TEST_CASE("completion zsh 与 pwsh 原始字节") {
+    const auto zsh = run_encx({"completion", "zsh"});
+    const auto pwsh = run_encx({"completion", "pwsh"});
+    CHECK(zsh.exit_code == 0);
+    CHECK(pwsh.exit_code == 0);
+    CHECK(artifact_bytes(zsh.out));
+    CHECK(artifact_bytes(pwsh.out));
+    CHECK(zsh.out == encx::docs::completion_script("zsh"));
+    CHECK(pwsh.out == encx::docs::completion_script("pwsh"));
+    CHECK(has_text(zsh.out, "compdef _encx encx"));
+    CHECK(has_text(pwsh.out, "Register-ArgumentCompleter -Native -CommandName encx"));
+    CHECK(zsh.out != pwsh.out);
+}
+
+TEST_CASE("工件 -q -v --no-color 不改变字节") {
+    const auto plain = run_encx({"completion", "bash"});
+    const auto quiet = run_encx({"-q", "completion", "bash"});
+    const auto verbose = run_encx({"completion", "bash", "-vv"});
+    const auto nocolor = run_encx({"--no-color", "completion", "bash", "--quiet"});
+    CHECK(plain.exit_code == 0);
+    CHECK(quiet.out == plain.out);
+    CHECK(verbose.out == plain.out);
+    CHECK(nocolor.out == plain.out);
+    const auto man = run_encx({"man"});
+    const auto man_q = run_encx({"man", "-q", "-v", "--no-color"});
+    CHECK(man_q.exit_code == 0);
+    CHECK(man_q.out == man.out);
+    CHECK(artifact_bytes(man.out));
+}
+
+TEST_CASE("completion/man 的 help 与 version 仍是帮助和版本") {
+    const auto help = run_encx({"completion", "--help"});
+    CHECK(help.exit_code == 0);
+    CHECK(has_text(help.out, "退出码"));
+    CHECK(has_text(help.out, std::string(encx::cli::kExampleCompletionBash)));
+    CHECK_FALSE(has_text(help.out, "_encx_complete"));
+    const auto man_help = run_encx({"man", "-h"});
+    CHECK(man_help.exit_code == 0);
+    CHECK(has_text(man_help.out, std::string(encx::cli::kExampleMan)));
+    CHECK_FALSE(has_text(man_help.out, ".TH ENCX"));
+    const auto ver = run_encx({"completion", "bash", "-V"});
+    CHECK(ver.exit_code == 0);
+    CHECK(has_text(strip_cr(ver.out), "encx 0.9.0"));
+    CHECK_FALSE(has_text(ver.out, "_encx_complete"));
+    const auto man_ver = run_encx({"man", "--version"});
+    CHECK(man_ver.exit_code == 0);
+    CHECK(has_text(strip_cr(man_ver.out), "encx 0.9.0"));
+    CHECK_FALSE(has_text(man_ver.out, ".TH ENCX"));
+}
+
+TEST_CASE("工件非法、缺失、多余参数与数据选项") {
+    const std::vector<std::vector<std::string>> cases = {
+        {"completion"},
+        {"completion", "fish"},
+        {"completion", "powershell"},
+        {"completion", "cmd"},
+        {"completion", "Bash"},
+        {"completion", "bash", "zsh"},
+        {"completion", "bash", "extra"},
+        {"man", "extra"},
+        {"man", "bash"},
+        {"man", "completion"},
+        {"completion", "bash", "--dry-run"},
+        {"completion", "bash", "--backup"},
+        {"completion", "bash", "--from", "auto"},
+        {"completion", "bash", "--to", "utf-8"},
+        {"completion", "--exclude", "*.bin", "bash"},
+        {"completion", "bash", "--not", "utf-8"},
+        {"completion", "bash", "--expect-encoding", "utf-8"},
+        {"completion", "bash", "--expect-newline", "lf"},
+        {"completion", "bash", "--control-characters"},
+        {"man", "--dry-run"},
+        {"man", "--backup"},
+        {"man", "--from", "auto"},
+        {"man", "--to", "lf"},
+        {"man", "--not", "utf-8"},
+        {"man", "--exclude", "*.bin"},
+        {"man", "--control-characters"},
+        {"man", "--expect-encoding", "utf-8"},
+        {"man", "--expect-newline", "lf"},
+    };
+    for (const auto& args : cases) {
+        expect_artifact_usage(args);
+    }
+}
+
+TEST_CASE("工件 --json 不同位置都不输出 envelope") {
+    const std::vector<std::vector<std::string>> cases = {
+        {"--json", "completion", "bash"},
+        {"completion", "--json", "bash"},
+        {"completion", "bash", "--json"},
+        {"--json", "completion"},
+        {"completion", "--json"},
+        {"--json", "man"},
+        {"man", "--json"},
+        {"--json", "man", "extra"},
+        {"completion", "--json", "--dry-run"},
+        {"man", "--json", "--backup"},
+        {"--json", "completion", "bash", "--from", "utf-8"},
+    };
+    for (const auto& args : cases) {
+        expect_artifact_usage(args);
+        const auto r = run_encx(args);
+        CHECK(r.out.find('{') == std::string::npos);
+    }
+}
+
+TEST_CASE("inspect 的路径 man/completion 不是工件命令") {
+    const auto human_man = run_encx({"inspect", "man"});
+    CHECK(human_man.exit_code == 4);
+    CHECK_FALSE(has_text(human_man.out, ".TH ENCX"));
+    CHECK_FALSE(has_text(human_man.out, "_encx_complete"));
+    const auto human_completion = run_encx({"inspect", "completion"});
+    CHECK(human_completion.exit_code == 4);
+    CHECK_FALSE(has_text(human_completion.out, "Register-ArgumentCompleter"));
+    const auto json_man = run_encx({"inspect", "--json", "man"});
+    CHECK(json_man.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(json_man.out));
+    CHECK(j["command"] == "inspect");
+    CHECK(j["tool"] == "encx");
+    CHECK_FALSE(has_text(json_man.out, ".TH ENCX"));
+    const auto json_completion = run_encx({"--json", "inspect", "completion"});
+    CHECK(json_completion.exit_code == 4);
+    const auto jc = nlohmann::json::parse(strip_cr(json_completion.out));
+    CHECK(jc["command"] == "inspect");
+    CHECK_FALSE(has_text(json_completion.out, "_encx_complete"));
+    const auto find_man = run_encx({"find", "man"});
+    CHECK(find_man.exit_code == 4);
+    CHECK_FALSE(has_text(find_man.out, ".TH ENCX"));
+}
+
+TEST_CASE("数据命令 JSON 错误 envelope 保持原样") {
+    const auto missing = run_encx({"--json", "inspect"});
+    CHECK(missing.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(missing.out));
+    CHECK(j["command"] == "inspect");
+    CHECK(j["ok"] == false);
+    CHECK(j["result"].is_null());
+    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["version"] == "0.9.0");
+    const auto bad_flag = run_encx({"inspect", "--backup", "--json", kMainRel});
+    CHECK(bad_flag.exit_code == 2);
+    const auto b = nlohmann::json::parse(strip_cr(bad_flag.out));
+    CHECK(b["command"] == "encx");
+    CHECK(b["ok"] == false);
+    CHECK(b["error"]["code"] == "usage_error");
+    CHECK(b["result"].is_null());
+}
+
+TEST_CASE("补全与 man 模板覆盖命令面") {
+    const auto bash = encx::docs::completion_script("bash");
+    const auto zsh = encx::docs::completion_script("zsh");
+    const auto pwsh = encx::docs::completion_script("pwsh");
+    const auto man = encx::docs::man_page();
+    const char* subs[] = {"inspect", "find", "convert", "newline", "completion", "man"};
+    const char* flags[] = {"--json",     "--quiet",
+                           "-q",         "--verbose",
+                           "-v",         "--no-color",
+                           "--help",     "-h",
+                           "--version",  "-V",
+                           "--expect-encoding",
+                           "--expect-newline",
+                           "--control-characters",
+                           "--not",      "--exclude",
+                           "--from",     "--to",
+                           "--dry-run",  "--backup"};
+    const char* enums[] = {"auto",     "utf-8",      "utf8",       "utf-8-bom", "utf8-bom", "utf-16le",
+                           "utf-16-le", "utf16le",    "utf-16be",   "utf-16-be", "utf16be",  "gbk",
+                           "gb18030",   "gb-18030",   "lf",         "crlf",      "cr",       "none",
+                           "bash",      "zsh",        "pwsh"};
+    for (const char* s : subs) {
+        CHECK(has_text(bash, s));
+        CHECK(has_text(zsh, s));
+        CHECK(has_text(pwsh, s));
+        CHECK(has_text(man, s));
+    }
+    for (const char* f : flags) {
+        CHECK(has_text(bash, f));
+        CHECK(has_text(zsh, f));
+        CHECK(has_text(pwsh, f));
+    }
+    for (const char* e : enums) {
+        CHECK(has_text(bash, e));
+        CHECK(has_text(zsh, e));
+        CHECK(has_text(pwsh, e));
+        CHECK(has_text(man, e));
+    }
+    const char* man_flags[] = {"\\-\\-json",
+                               "\\-\\-quiet",
+                               "\\-q",
+                               "\\-\\-verbose",
+                               "\\-v",
+                               "\\-\\-no\\-color",
+                               "\\-\\-help",
+                               "\\-h",
+                               "\\-\\-version",
+                               "\\-V",
+                               "\\-\\-expect\\-encoding",
+                               "\\-\\-expect\\-newline",
+                               "\\-\\-control\\-characters",
+                               "\\-\\-not",
+                               "\\-\\-exclude",
+                               "\\-\\-from",
+                               "\\-\\-to",
+                               "\\-\\-dry\\-run",
+                               "\\-\\-backup"};
+    for (const char* f : man_flags) {
+        CHECK(has_text(man, f));
+    }
+    CHECK(has_text(man, ".B 0"));
+    CHECK(has_text(man, ".B 1"));
+    CHECK(has_text(man, ".B 2"));
+    CHECK(has_text(man, ".B 3"));
+    CHECK(has_text(man, ".B 4"));
+    CHECK(has_text(man, ".B 5"));
+    CHECK(has_text(man, ".B 124"));
+    CHECK(has_text(bash, "marker from=auto+encoding"));
+    CHECK(has_text(bash, "marker newline-to=lf crlf cr"));
+    CHECK(has_text(zsh, "marker newline-to=lf crlf cr"));
+    CHECK(has_text(pwsh, "marker expect-newline=lf crlf cr none"));
+    std::string plain;
+    for (std::size_t i = 0; i < man.size(); ++i) {
+        if (man[i] == '\\' && i + 1 < man.size() && man[i + 1] == '-') {
+            ++i;
+            continue;
+        }
+        plain.push_back(man[i]);
+    }
+    CHECK(plain.find("--") == std::string::npos);
+}

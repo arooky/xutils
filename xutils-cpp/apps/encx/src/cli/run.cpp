@@ -5,14 +5,18 @@
 #include "options.hpp"
 
 #include "core/exit_codes.hpp"
+#include "docs/completion.hpp"
+#include "docs/man_page.hpp"
 #include "output/envelope.hpp"
 #include "version.hpp"
 
 #include <CLI/CLI.hpp>
 
+#include <cstdio>
 #include <iostream>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -23,6 +27,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <fcntl.h>
+#include <io.h>
 #endif
 
 namespace encx::cli {
@@ -42,6 +48,54 @@ output::RenderOptions render_opts(const GlobalOptions& opts) {
     r.no_color = opts.no_color;
     r.verbose = opts.quiet ? 0 : opts.verbose;
     return r;
+}
+
+bool is_root_flag(const std::string& arg) {
+    if (arg == "--json" || arg == "--quiet" || arg == "-q" || arg == "--verbose" || arg == "-v" ||
+        arg == "--no-color" || arg == "--help" || arg == "-h" || arg == "--version" || arg == "-V") {
+        return true;
+    }
+    if (arg.size() >= 2 && arg[0] == '-' && arg[1] == 'v') {
+        return arg.find_first_not_of('v', 1) == std::string::npos;
+    }
+    return false;
+}
+
+// 只看第一个位置参数。inspect 后面的路径 man / completion 不是工件命令。
+std::string first_command_token(const std::vector<std::string>& argv) {
+    for (std::size_t i = 1; i < argv.size(); ++i) {
+        const std::string& arg = argv[i];
+        if (arg == "--") {
+            return {};
+        }
+        if (is_root_flag(arg)) {
+            continue;
+        }
+        if (!arg.empty() && arg[0] == '-') {
+            return {};
+        }
+        return arg;
+    }
+    return {};
+}
+
+bool is_artifact_name(const std::string& name) {
+    return name == "completion" || name == "man";
+}
+
+// 只给工件成功输出切到二进制模式，避免 Windows 把 LF 写成 CRLF。其它输出不经过这里。
+void write_artifact_stdout(std::string_view bytes) {
+#ifdef _WIN32
+    std::cout.flush();
+    _setmode(_fileno(stdout), _O_BINARY);
+    if (!bytes.empty()) {
+        std::fwrite(bytes.data(), 1, bytes.size(), stdout);
+    }
+    std::fflush(stdout);
+#else
+    std::cout.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    std::cout.flush();
+#endif
 }
 
 }  // namespace
@@ -174,6 +228,40 @@ int run(int argc, char** argv) {
         exit_code = report.exit_code;
     });
 
+    std::string completion_shell;
+    auto* completion = app.add_subcommand("completion", "输出 bash、zsh 或 pwsh 补全脚本");
+    completion->add_option("shell", completion_shell, "bash、zsh 或 pwsh")
+        ->required()
+        ->check(CLI::IsMember({"bash", "zsh", "pwsh"}));
+    completion->callback([&]() {
+        command = "completion";
+        if (opts.json) {
+            std::cerr << "encx: 工件命令不接受 --json\n";
+            exit_code = core::kExitUsage;
+            return;
+        }
+        const std::string script = docs::completion_script(completion_shell);
+        if (script.empty()) {
+            std::cerr << "encx: 补全脚本只接受 bash、zsh 或 pwsh\n";
+            exit_code = core::kExitUsage;
+            return;
+        }
+        write_artifact_stdout(script);
+        exit_code = core::kExitOk;
+    });
+
+    auto* man_cmd = app.add_subcommand("man", "输出 roff 手册页");
+    man_cmd->callback([&]() {
+        command = "man";
+        if (opts.json) {
+            std::cerr << "encx: 工件命令不接受 --json\n";
+            exit_code = core::kExitUsage;
+            return;
+        }
+        write_artifact_stdout(docs::man_page());
+        exit_code = core::kExitOk;
+    });
+
     try {
         std::vector<char*> argv_ptr;
         argv_ptr.reserve(argv_u8.size());
@@ -191,6 +279,16 @@ int run(int argc, char** argv) {
         std::cout << "encx " << encx::kToolVersion << '\n';
         return core::kExitOk;
     } catch (const CLI::ParseError& e) {
+        // 以 CLI11 已经选定的子命令为准；还没选定才看第一个位置参数。
+        const bool selected_artifact = completion->parsed() || man_cmd->parsed();
+        const bool selected_data =
+            inspect->parsed() || find->parsed() || convert->parsed() || newline->parsed();
+        const bool artifact =
+            selected_artifact || (!selected_data && is_artifact_name(first_command_token(argv_u8)));
+        if (artifact) {
+            std::cerr << "encx: " << e.what() << '\n';
+            return core::kExitUsage;
+        }
         if (opts.json) {
             output::write_error_envelope(std::cout, command.empty() ? "encx" : command, "usage_error", e.what());
         } else {
