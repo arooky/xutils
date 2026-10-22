@@ -17,6 +17,7 @@ const helpHeader = `sizex — 目录/文件体积统计器（du -sh 的现代、
 
   省略路径时统计当前目录 "."；可给定多个路径，逐个统计。
   单独一个 "-" 从 stdin 逐行读路径（UTF-8，空行跳过）；与位置路径混用为用法错误。
+  --read0 仅在此时把记录终止符改为 NUL（记录内换行、回车和空格原样保留）；没有 "-" 时传入为用法错误。
 
 `
 
@@ -59,6 +60,9 @@ const helpExamples = `示例：
 
   # 并行遍历（缺省 --jobs 1 与串行兼容；结果与 --jobs 1 一致）
   sizex --jobs 4 samples/fixtures/tree
+
+  # NUL 记录（--read0 仅与单独 - 同用；末尾有没有 NUL 都算一条记录）
+  printf 'samples/fixtures/tree\0' | sizex --read0 -
 
   （以上 <...> 为示意：实际大小随夹具内容、平台行尾与文件系统簇大小而变，精确值以真实运行为准。）
 

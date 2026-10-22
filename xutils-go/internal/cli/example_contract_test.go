@@ -244,7 +244,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
 			t.Fatalf("JSON 解析失败：%v", err)
 		}
-		if env.Version != "0.6.1" || env.Result == nil || len(env.Result.Paths) != 1 {
+		if env.Version != "0.7.0" || env.Result == nil || len(env.Result.Paths) != 1 {
 			t.Errorf("单个 envelope paths 应对应一行输入：version=%q paths=%+v", env.Version, env.Result)
 		}
 	})
@@ -269,6 +269,33 @@ func TestExampleContract(t *testing.T) {
 		}
 		if j4 != j1 {
 			t.Errorf("同一夹具 --jobs 1 与 --jobs 4 的 JSON 应相等")
+		}
+	})
+
+	// 示例 11（v0.7，--help 示例即契约）：printf 'path\0' | sizex --read0 -。
+	// 测试直接喂入 NUL 字节，不依赖 printf / find -print0。
+	t.Run("read0_nul", func(t *testing.T) {
+		payload := tree + "\x00"
+		var out, errb bytes.Buffer
+		exit := runWith([]string{"--read0", "-"}, &out, &errb, strings.NewReader(payload), false, false)
+		if exit != 0 {
+			t.Fatalf("退出码 = %d, 期望 0；stderr=%q", exit, errb.String())
+		}
+		lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
+		if len(lines) != 1 || !strings.Contains(lines[0], "\t") || !strings.HasSuffix(lines[0], tree) {
+			t.Fatalf("人类轨应为一行 TAB 分隔并以路径结尾：%q", out.String())
+		}
+		var jout, jerr bytes.Buffer
+		jexit := runWith([]string{"--json", "--read0", "-"}, &jout, &jerr, strings.NewReader(payload), false, false)
+		if jexit != 0 {
+			t.Fatalf("--json --read0 退出码 = %d；stderr=%q", jexit, jerr.String())
+		}
+		var env output.Envelope
+		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
+			t.Fatalf("JSON 解析失败：%v", err)
+		}
+		if env.Version != "0.7.0" || env.Result == nil || len(env.Result.Paths) != 1 || env.Result.Paths[0].Path != tree {
+			t.Errorf("单个 envelope 应对应一条 NUL 记录：version=%q paths=%+v", env.Version, env.Result)
 		}
 	})
 }

@@ -36,6 +36,7 @@ type Options struct {
 	Allocated  bool     // --allocated / --disk-usage（人类轨打印磁盘占用；canonical 为 --allocated）
 	DedupeHL   bool     // --dedupe-hardlinks（同一 inode 体积只计一次；缺省仍各自累计）
 	Jobs       int      // --jobs（并行遍历 goroutine 数，缺省 1）
+	Read0      bool     // --read0（stdin 以 NUL 为记录终止符；仅单独 - 时合法）
 	JSON       bool     // --json（机器轨）
 	Quiet      bool     // -q, --quiet（只输出顶层汇总）
 	Verbose    int      // -v, --verbose（可叠加 -vv）
@@ -85,14 +86,21 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsT
 	follow := opts.Follow && !opts.NoFollow
 
 	// v0.5：单独 `-` 从 stdin 读路径；与位置路径混用 → 用法错误 2（未读 stdin、未遍历）。
+	// v0.7：--read0 只在位置参数恰为单独 - 时合法；否则同样是用法错误 2，不读 stdin、不遍历。
 	if stdinMixed(paths) {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "单独的 - 表示从 stdin 读路径，不能与其他位置路径混用",
 		})
 	}
+	if opts.Read0 && !stdinDash(paths) {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "--read0 只在位置参数恰为单独 - 时可用",
+		})
+	}
 	if stdinDash(paths) {
-		got, err := readStdinPaths(stdin)
+		got, err := readStdinPaths(stdin, opts.Read0)
 		if err != nil {
 			return emitFatal(stdout, stderr, opts, &core.Error{
 				Code:    core.CodeIOError,
@@ -311,6 +319,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 	fs.BoolVar(&opts.Allocated, "disk-usage", false, "等同 --allocated")
 	fs.BoolVar(&opts.DedupeHL, "dedupe-hardlinks", false, "同一硬链接只计一次体积（缺省各自累计，与 v0.3 兼容）")
 	fs.IntVar(&opts.Jobs, "jobs", 1, "并行遍历的工作 goroutine 数（≥1，缺省 1 与串行兼容）")
+	fs.BoolVar(&opts.Read0, "read0", false, "stdin 以 NUL 为记录终止符（仅与单独 - 同用）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出顶层汇总行，抑制子目录明细")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
