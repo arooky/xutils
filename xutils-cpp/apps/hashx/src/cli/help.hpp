@@ -37,6 +37,18 @@ inline constexpr std::string_view kExampleDiffChanged = "hashx diff left-tree ri
 inline constexpr std::string_view kExampleHashBlake3 =
     "hashx hash --algorithm blake3 samples/fixtures/tree/src/main.cpp";
 
+inline constexpr std::string_view kExampleManifestExclude =
+    R"(hashx manifest --exclude "docs" samples/fixtures/tree)";
+
+inline constexpr std::string_view kExampleDuplicatesExclude =
+    R"(hashx duplicates --exclude "build" samples/fixtures/tree)";
+
+inline constexpr std::string_view kExampleDiffExclude =
+    R"(hashx diff --exclude "docs" samples/fixtures/tree samples/fixtures/tree)";
+
+inline constexpr std::string_view kExampleVerifyExclude =
+    R"(hashx verify --strict --exclude "*.bin" tree.hashes.json)";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   hashx hash samples/fixtures/tree/src/main.cpp
@@ -53,6 +65,10 @@ inline constexpr std::string_view kHelpFooter = R"(
   hashx diff samples/fixtures/tree samples/fixtures/tree
   hashx diff left-tree right-tree
   hashx hash --algorithm blake3 samples/fixtures/tree/src/main.cpp
+  hashx manifest --exclude "docs" samples/fixtures/tree
+  hashx duplicates --exclude "build" samples/fixtures/tree
+  hashx diff --exclude "docs" samples/fixtures/tree samples/fixtures/tree
+  hashx verify --strict --exclude "*.bin" tree.hashes.json
 
 退出码：
   0 成功

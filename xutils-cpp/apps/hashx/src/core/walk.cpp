@@ -1,6 +1,7 @@
 #include "walk.hpp"
 
 #include "fsx.hpp"
+#include "glob.hpp"
 #include "hash_file.hpp"
 
 #include <algorithm>
@@ -49,7 +50,7 @@ void add_file(ManifestWalk& out, std::string_view display_rel, std::string_view 
 
 }  // namespace
 
-ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow) {
+ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::span<const std::string> exclude) {
     ListedFiles out;
     if (root_utf8.empty()) {
         out.exit_code = kExitInvalid;
@@ -137,8 +138,12 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow) {
                 continue;
             }
             const auto& p = it->path();
+            const auto rel = generic_relative_utf8(p, root_path);
+            // 命中在分类之前：目录整棵剪枝，文件不收录，目录链接也不记部分失败。
+            if (path_excluded(rel, exclude)) {
+                continue;
+            }
             if (is_directory_link(p)) {
-                const auto rel = generic_relative_utf8(p, root_path);
                 if (!follow) {
                     out.errors.push_back(ManifestSkip{rel, "partial_failure", "跳过目录链接（不跟随）：" + rel});
                     out.exit_code = std::max(out.exit_code, kExitNo);
@@ -150,20 +155,18 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow) {
             std::error_code st_ec;
             const auto entry_st = it->symlink_status(st_ec);
             if (st_ec == std::errc::permission_denied || st_ec == std::errc::operation_not_permitted) {
-                const auto rel = generic_relative_utf8(p, root_path);
                 out.errors.push_back(ManifestSkip{rel, "permission_denied", "权限不足：" + rel});
                 out.exit_code = std::max(out.exit_code, kExitNo);
                 continue;
             }
             if (std::filesystem::is_directory(entry_st)) {
-                const auto rel = generic_relative_utf8(p, root_path);
                 enqueue_dir(p, job.ancestors, rel);
                 continue;
             }
             if (!(std::filesystem::is_regular_file(entry_st) || std::filesystem::is_symlink(entry_st))) {
                 continue;
             }
-            out.paths.push_back(generic_relative_utf8(p, root_path));
+            out.paths.push_back(rel);
         }
     }
 
@@ -174,7 +177,8 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow) {
     return out;
 }
 
-ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool follow) {
+ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool follow,
+                           std::span<const std::string> exclude) {
     ManifestWalk out;
     out.root = std::string(root_utf8);
     if (root_utf8.empty()) {
@@ -219,12 +223,13 @@ ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool
             auto u8 = root_path.filename().generic_u8string();
             return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
         }();
+        // 单文件是扫描根，不因 --exclude 丢掉用户明确给出的路径。
         add_file(out, name, root_utf8, algorithm);
         sort_manifest_files(out.files);
         return out;
     }
 
-    const auto listed = list_regular_relpaths(root_utf8, follow);
+    const auto listed = list_regular_relpaths(root_utf8, follow, exclude);
     out.exit_code = listed.exit_code;
     out.top_code = listed.top_code;
     out.top_message = listed.top_message;

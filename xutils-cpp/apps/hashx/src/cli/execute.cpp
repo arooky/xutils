@@ -5,6 +5,7 @@
 #include "core/duplicates.hpp"
 #include "core/exit_codes.hpp"
 #include "core/fsx.hpp"
+#include "core/glob.hpp"
 #include "core/gnu_checksum.hpp"
 #include "core/hash_file.hpp"
 #include "core/walk.hpp"
@@ -17,6 +18,8 @@
 #include <fstream>
 #include <iostream>
 #include <sstream>
+#include <optional>
+#include <span>
 #include <unordered_set>
 
 namespace hashx::cli {
@@ -29,6 +32,16 @@ core::Algorithm require_algo(const std::string& name) {
 
 std::string canon_algo(const std::string& name) {
     return core::algorithm_name(require_algo(name));
+}
+
+std::optional<std::string> first_bad_exclude(std::span<const std::string> exclude) {
+    for (const auto& pattern : exclude) {
+        const auto msg = core::validate_exclude_pattern(pattern);
+        if (!msg.empty()) {
+            return msg;
+        }
+    }
+    return std::nullopt;
 }
 
 bool ascii_ieq(std::string_view a, std::string_view b) {
@@ -198,11 +211,17 @@ output::CompareReport exec_compare(const GlobalOptions& opts, const std::string&
     return report;
 }
 
-output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::string& root, bool follow) {
+output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::string& root, bool follow,
+                                     std::span<const std::string> exclude) {
     output::ManifestReport report;
     report.algorithm = canon_algo(opts.algorithm);
     report.root = root;
-    const auto walked = core::walk_manifest(root, require_algo(opts.algorithm), follow);
+    if (const auto bad = first_bad_exclude(exclude)) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{"invalid_exclude", *bad};
+        return report;
+    }
+    const auto walked = core::walk_manifest(root, require_algo(opts.algorithm), follow, exclude);
     report.exit_code = walked.exit_code;
     report.root = walked.root;
     for (const auto& f : walked.files) {
@@ -222,9 +241,20 @@ output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::strin
 }
 
 output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& manifest_file,
-                                 const std::string& root_override, bool has_root_override, bool strict) {
+                                 const std::string& root_override, bool has_root_override, bool strict,
+                                 std::span<const std::string> exclude) {
     output::VerifyReport report;
     report.manifest = manifest_file;
+    if (!exclude.empty() && !strict) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "verify 的 --exclude 只能与 --strict 同用"};
+        return report;
+    }
+    if (const auto bad = first_bad_exclude(exclude)) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{"invalid_exclude", *bad};
+        return report;
+    }
     if (manifest_file.empty()) {
         report.exit_code = core::kExitInvalid;
         report.error = output::ErrorInfo{"invalid_input", "路径为空"};
@@ -347,7 +377,7 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
     }
 
     if (strict) {
-        const auto listed = core::list_regular_relpaths(report.root);
+        const auto listed = core::list_regular_relpaths(report.root, false, exclude);
         std::unordered_set<std::string> known;
         known.reserve(parsed.report.files.size());
         for (const auto& item : parsed.report.files) {
@@ -375,12 +405,18 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
     return report;
 }
 
-output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::string& root, bool quick) {
+output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::string& root, bool quick,
+                                         std::span<const std::string> exclude) {
     output::DuplicatesReport report;
     report.algorithm = canon_algo(opts.algorithm);
     report.root = root;
     report.quick = quick;
-    const auto walked = core::find_duplicates(root, require_algo(opts.algorithm), quick);
+    if (const auto bad = first_bad_exclude(exclude)) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{"invalid_exclude", *bad};
+        return report;
+    }
+    const auto walked = core::find_duplicates(root, require_algo(opts.algorithm), quick, exclude);
     report.exit_code = walked.exit_code;
     report.root = walked.root;
     report.quick = walked.quick;
@@ -400,12 +436,18 @@ output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::s
     return report;
 }
 
-output::DiffReport exec_diff(const GlobalOptions& opts, const std::string& left, const std::string& right) {
+output::DiffReport exec_diff(const GlobalOptions& opts, const std::string& left, const std::string& right,
+                             std::span<const std::string> exclude) {
     output::DiffReport report;
     report.algorithm = canon_algo(opts.algorithm);
     report.left = left;
     report.right = right;
-    const auto walked = core::diff_trees(left, right, require_algo(opts.algorithm));
+    if (const auto bad = first_bad_exclude(exclude)) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{"invalid_exclude", *bad};
+        return report;
+    }
+    const auto walked = core::diff_trees(left, right, require_algo(opts.algorithm), exclude);
     report.exit_code = walked.exit_code;
     report.left = walked.left;
     report.right = walked.right;

@@ -119,12 +119,16 @@ int run(int argc, char** argv) {
 
     std::string manifest_root;
     bool manifest_follow = false;
+    std::vector<std::string> manifest_exclude;
     auto* manifest = app.add_subcommand("manifest", "为目录（或单文件）生成清单");
     manifest->add_option("root", manifest_root, "根路径")->required();
     manifest->add_flag("-L,--follow", manifest_follow, "跟随目录符号链接与 Windows junction");
+    manifest->add_option("--exclude", manifest_exclude, "排除匹配 glob 的相对路径（可重复）")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     manifest->callback([&]() {
         command = "manifest";
-        auto report = exec_manifest(opts, manifest_root, manifest_follow);
+        auto report = exec_manifest(opts, manifest_root, manifest_follow, manifest_exclude);
         output::write_manifest(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });
@@ -132,37 +136,50 @@ int run(int argc, char** argv) {
     std::string verify_file;
     std::string verify_root;
     bool verify_strict = false;
+    std::vector<std::string> verify_exclude;
     auto* verify = app.add_subcommand("verify", "按清单核对当前文件");
     verify->add_option("manifest-file", verify_file, "清单文件")->required();
     auto* root_opt = verify->add_option("--root", verify_root, "覆盖清单内 root");
     verify->add_flag("--strict", verify_strict, "根下清单未收录的普通文件也失败");
+    verify->add_option("--exclude", verify_exclude, "与 --strict 同用，过滤多余文件扫描（可重复）")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     verify->callback([&]() {
         command = "verify";
-        auto report = exec_verify(opts, verify_file, verify_root, root_opt->count() > 0, verify_strict);
+        auto report =
+            exec_verify(opts, verify_file, verify_root, root_opt->count() > 0, verify_strict, verify_exclude);
         output::write_verify(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });
 
     std::string duplicates_root;
     bool duplicates_quick = false;
+    std::vector<std::string> duplicates_exclude;
     auto* duplicates = app.add_subcommand("duplicates", "按内容哈希聚合重复普通文件");
     duplicates->add_option("root", duplicates_root, "根路径")->required();
     duplicates->add_flag("--quick", duplicates_quick, "先按 size 分桶，同 size 才哈希");
+    duplicates->add_option("--exclude", duplicates_exclude, "排除匹配 glob 的相对路径（可重复）")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     duplicates->callback([&]() {
         command = "duplicates";
-        auto report = exec_duplicates(opts, duplicates_root, duplicates_quick);
+        auto report = exec_duplicates(opts, duplicates_root, duplicates_quick, duplicates_exclude);
         output::write_duplicates(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });
 
     std::string diff_left;
     std::string diff_right;
+    std::vector<std::string> diff_exclude;
     auto* diff = app.add_subcommand("diff", "按相对路径与内容哈希比较两棵目录树");
     diff->add_option("root-a", diff_left, "左侧根路径")->required();
     diff->add_option("root-b", diff_right, "右侧根路径")->required();
+    diff->add_option("--exclude", diff_exclude, "两侧按同一组 glob 排除（可重复）")
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     diff->callback([&]() {
         command = "diff";
-        auto report = exec_diff(opts, diff_left, diff_right);
+        auto report = exec_diff(opts, diff_left, diff_right, diff_exclude);
         output::write_diff(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });

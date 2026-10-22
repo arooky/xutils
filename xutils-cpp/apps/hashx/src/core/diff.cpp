@@ -30,7 +30,8 @@ void sort_tree_diff(TreeDiff& diff) {
     });
 }
 
-TreeDiff diff_trees(std::string_view left_utf8, std::string_view right_utf8, Algorithm algorithm) {
+TreeDiff diff_trees(std::string_view left_utf8, std::string_view right_utf8, Algorithm algorithm,
+                    std::span<const std::string> exclude) {
     TreeDiff out;
     out.left = std::string(left_utf8);
     out.right = std::string(right_utf8);
@@ -42,7 +43,7 @@ TreeDiff diff_trees(std::string_view left_utf8, std::string_view right_utf8, Alg
         return out;
     }
 
-    const auto left_walk = walk_manifest(left_utf8, algorithm, false);
+    const auto left_walk = walk_manifest(left_utf8, algorithm, false, exclude);
     if (is_fail_fast(left_walk.exit_code)) {
         out.exit_code = left_walk.exit_code;
         out.top_code = left_walk.top_code;
@@ -50,7 +51,7 @@ TreeDiff diff_trees(std::string_view left_utf8, std::string_view right_utf8, Alg
         return out;
     }
 
-    const auto right_walk = walk_manifest(right_utf8, algorithm, false);
+    const auto right_walk = walk_manifest(right_utf8, algorithm, false, exclude);
     if (is_fail_fast(right_walk.exit_code)) {
         out.exit_code = right_walk.exit_code;
         out.top_code = right_walk.top_code;

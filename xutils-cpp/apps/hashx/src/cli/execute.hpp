@@ -4,6 +4,7 @@
 
 #include "output/model.hpp"
 
+#include <span>
 #include <string>
 #include <vector>
 
@@ -12,10 +13,14 @@ namespace hashx::cli {
 output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::string>& paths);
 output::CompareReport exec_compare(const GlobalOptions& opts, const std::string& left, const std::string& right,
                                    bool fast);
-output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::string& root, bool follow);
+output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::string& root, bool follow,
+                                     std::span<const std::string> exclude);
 output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& manifest_file,
-                                 const std::string& root_override, bool has_root_override, bool strict);
-output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::string& root, bool quick);
-output::DiffReport exec_diff(const GlobalOptions& opts, const std::string& left, const std::string& right);
+                                 const std::string& root_override, bool has_root_override, bool strict,
+                                 std::span<const std::string> exclude);
+output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::string& root, bool quick,
+                                         std::span<const std::string> exclude);
+output::DiffReport exec_diff(const GlobalOptions& opts, const std::string& left, const std::string& right,
+                             std::span<const std::string> exclude);
 
 }  // namespace hashx::cli

@@ -528,12 +528,12 @@ struct WinListingLock {
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.7.3") {
+TEST_CASE("hashx -V 输出 hashx 0.8.0") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.7.3") != std::string::npos);
+    CHECK(out.find("hashx 0.8.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -551,6 +551,10 @@ TEST_CASE("--help 含 §2.7 示例与退出码") {
     CHECK(r.out.find(std::string(hashx::cli::kExampleDiff)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleDiffChanged)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleHashBlake3)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleManifestExclude)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleDuplicatesExclude)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleDiffExclude)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleVerifyExclude)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -577,7 +581,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -1196,7 +1200,7 @@ TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "duplicates");
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["groups"].is_array());
     CHECK(j["result"]["groups"].empty());
     CHECK(j["result"]["group_count"].get<int>() == 0);
@@ -1280,7 +1284,7 @@ TEST_CASE("§2.9 示例 11：diff 夹具 tree 对自身无差异") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "diff");
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["added"].is_array());
     CHECK(j["result"]["added"].empty());
     CHECK(j["result"]["removed"].empty());
@@ -1367,7 +1371,7 @@ TEST_CASE("§2.9 示例 13：hash --algorithm blake3 夹具 main.cpp") {
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.3");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["algorithm"] == "blake3");
     CHECK(j["result"]["files"][0]["hash"] == kMainBlake3);
 
@@ -1893,3 +1897,342 @@ TEST_CASE("diff 根目录不可读时退出 5") {
     }
 }
 #endif
+
+namespace {
+
+bool contains_path(const nlohmann::json& files, std::string_view path) {
+    for (const auto& f : files) {
+        if (f["path"].get<std::string>() == path) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+TEST_CASE("§2.9 示例 14：manifest --exclude docs 剪枝") {
+    REQUIRE(fixture_exists(kTreeRel));
+    const auto r = run_hashx({"manifest", "--json", "--exclude", "docs", kTreeRel});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["ok"] == true);
+    CHECK(j["version"] == "0.8.0");
+    CHECK(j["result"]["schema"] == "hashx/manifest/v1");
+    CHECK_FALSE(j["result"].contains("exclude"));
+    CHECK(contains_path(j["result"]["files"], "src/main.cpp"));
+    CHECK(contains_path(j["result"]["files"], "build/release-notes.md"));
+    for (const auto& f : j["result"]["files"]) {
+        const auto p = f["path"].get<std::string>();
+        CHECK(p != "docs");
+        CHECK_FALSE(p.starts_with("docs/"));
+        CHECK(f.contains("path"));
+        CHECK(f.contains("size"));
+        CHECK(f.contains("hash"));
+        CHECK(f.size() == 3);
+    }
+    CHECK(j["result"]["file_count"] == static_cast<int>(j["result"]["files"].size()));
+}
+
+TEST_CASE("manifest --exclude docs/** 命中直接子项并剪枝") {
+    REQUIRE(fixture_exists(kTreeRel));
+    const auto r = run_hashx({"manifest", "--json", "--exclude", "docs/**", kTreeRel});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK_FALSE(contains_path(j["result"]["files"], "docs/README.md"));
+    CHECK_FALSE(contains_path(j["result"]["files"], "docs/api/v1/reference/index.md"));
+    CHECK(contains_path(j["result"]["files"], "src/main.cpp"));
+}
+
+TEST_CASE("§2.9 示例 15：duplicates --exclude build 夹具无重复") {
+    REQUIRE(fixture_exists(kTreeRel));
+    const auto r = run_hashx({"duplicates", "--exclude", "build", kTreeRel});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).empty());
+    const auto json = run_hashx({"duplicates", "--json", "--exclude", "build", kTreeRel});
+    CHECK(json.exit_code == 0);
+    const auto j = nlohmann::json::parse(json.out);
+    CHECK(j["command"] == "duplicates");
+    CHECK(j["result"]["groups"].empty());
+    CHECK_FALSE(j["result"].contains("exclude"));
+}
+
+TEST_CASE("§2.9 示例 16：diff --exclude docs 夹具对自身") {
+    REQUIRE(fixture_exists(kTreeRel));
+    const auto r = run_hashx({"diff", "--exclude", "docs", kTreeRel, kTreeRel});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).empty());
+}
+
+TEST_CASE("manifest 多条 --exclude、大小写、分隔符与根自身") {
+    TempTree tree("hashx-v08-match");
+    const auto root = tree.root / "rootname";
+    tree.write_file(root / "keep.txt", "keep\n");
+    tree.write_file(root / "noise.bin", "bin\n");
+    tree.write_file(root / "Case.TXT", "case\n");
+    tree.write_file(root / "nested" / "a.txt", "nested\n");
+    tree.write_file(root / "nested" / "noise.bin", "bin\n");
+    tree.write_file(root / "skip" / "deep" / "secret.txt", "secret\n");
+    tree.write_file(root / "rootname", "self-name\n");
+
+    const auto multi = run_hashx({"manifest", "--json", "--exclude", "*.bin", "--exclude", "skip", path_to_utf8(root)});
+    CHECK(multi.exit_code == 0);
+    const auto jm = nlohmann::json::parse(multi.out);
+    CHECK(contains_path(jm["result"]["files"], "keep.txt"));
+    CHECK(contains_path(jm["result"]["files"], "Case.TXT"));
+    CHECK(contains_path(jm["result"]["files"], "nested/a.txt"));
+    CHECK(contains_path(jm["result"]["files"], "rootname"));
+    CHECK_FALSE(contains_path(jm["result"]["files"], "noise.bin"));
+    CHECK_FALSE(contains_path(jm["result"]["files"], "nested/noise.bin"));
+    CHECK_FALSE(contains_path(jm["result"]["files"], "skip/deep/secret.txt"));
+
+    const auto lower = run_hashx({"manifest", "--json", "--exclude", "*.txt", path_to_utf8(root)});
+    CHECK(lower.exit_code == 0);
+    const auto jl = nlohmann::json::parse(lower.out);
+    CHECK_FALSE(contains_path(jl["result"]["files"], "keep.txt"));
+    CHECK_FALSE(contains_path(jl["result"]["files"], "nested/a.txt"));
+    CHECK(contains_path(jl["result"]["files"], "Case.TXT"));
+
+    const auto upper = run_hashx({"manifest", "--json", "--exclude", "*.TXT", path_to_utf8(root)});
+    CHECK(upper.exit_code == 0);
+    const auto ju = nlohmann::json::parse(upper.out);
+    CHECK(contains_path(ju["result"]["files"], "keep.txt"));
+    CHECK_FALSE(contains_path(ju["result"]["files"], "Case.TXT"));
+
+    const auto slash = run_hashx({"manifest", "--json", "--exclude", R"(nested\*.txt)", path_to_utf8(root)});
+    CHECK(slash.exit_code == 0);
+    const auto js = nlohmann::json::parse(slash.out);
+    CHECK_FALSE(contains_path(js["result"]["files"], "nested/a.txt"));
+    CHECK(contains_path(js["result"]["files"], "keep.txt"));
+
+    const auto root_pat = run_hashx({"manifest", "--json", "--exclude", "rootname", path_to_utf8(root)});
+    CHECK(root_pat.exit_code == 0);
+    const auto jr = nlohmann::json::parse(root_pat.out);
+    CHECK(contains_path(jr["result"]["files"], "keep.txt"));
+    CHECK(contains_path(jr["result"]["files"], "nested/a.txt"));
+    CHECK_FALSE(contains_path(jr["result"]["files"], "rootname"));
+
+    const auto file = root / "keep.txt";
+    const auto one = run_hashx({"manifest", "--json", "--exclude", "keep.txt", path_to_utf8(file)});
+    CHECK(one.exit_code == 0);
+    const auto jo = nlohmann::json::parse(one.out);
+    REQUIRE(jo["result"]["files"].size() == 1);
+    CHECK(jo["result"]["files"][0]["path"] == "keep.txt");
+}
+
+TEST_CASE("manifest --exclude 命中目录则剪枝，不报目录链接") {
+    TempTree tree("hashx-v08-prune");
+    const auto root = tree.root / "root";
+    tree.write_file(root / "keep.txt", "keep\n");
+    tree.write_file(root / "skip" / "secret.txt", "secret\n");
+    const auto linked = tree.add_dir_link(root / "skip" / "via", root);
+    const auto r = run_hashx({"manifest", "--json", "--exclude", "skip", path_to_utf8(root)});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(r.out);
+    REQUIRE(j["result"]["files"].size() == 1);
+    CHECK(j["result"]["files"][0]["path"] == "keep.txt");
+    CHECK(j["result"]["errors"].empty());
+    CHECK(r.err.find("跳过") == std::string::npos);
+    if (!linked) {
+        WARN("未能构造目录链接；secret.txt 未出现仍说明该子树没有进入清单");
+    } else {
+        const auto plain = run_hashx({"manifest", "--json", path_to_utf8(root)});
+        CHECK(plain.exit_code == 1);
+        const auto jp = nlohmann::json::parse(plain.out);
+        bool saw_link = false;
+        for (const auto& e : jp["result"]["errors"]) {
+            if (e["path"].get<std::string>().find("skip/via") != std::string::npos &&
+                e["code"].get<std::string>() == "partial_failure") {
+                saw_link = true;
+            }
+        }
+        CHECK(saw_link);
+    }
+}
+
+TEST_CASE("manifest --follow --exclude 不进入命中的目录链接") {
+    TempTree tree("hashx-v08-follow-ex");
+    const auto real = tree.root / "real";
+    tree.write_file(real / "payload.txt", "payload\n");
+    const auto root = tree.root / "root";
+    tree.write_file(root / "keep.txt", "keep\n");
+    if (!tree.add_dir_link(root / "via", real)) {
+        WARN("无法构造目录链接，跳过 --follow 剪枝");
+        return;
+    }
+    const auto excluded = run_hashx({"manifest", "--json", "--follow", "--exclude", "via", path_to_utf8(root)});
+    CHECK(excluded.exit_code == 0);
+    const auto j = nlohmann::json::parse(excluded.out);
+    REQUIRE(j["result"]["files"].size() == 1);
+    CHECK(j["result"]["files"][0]["path"] == "keep.txt");
+    CHECK(j["result"]["errors"].empty());
+
+    const auto followed = run_hashx({"manifest", "--json", "--follow", path_to_utf8(root)});
+    CHECK(followed.exit_code == 0);
+    CHECK(contains_path(nlohmann::json::parse(followed.out)["result"]["files"], "via/payload.txt"));
+}
+
+TEST_CASE("duplicates --exclude 不参与分桶和哈希") {
+    TempTree tree("hashx-v08-dup");
+    tree.write_file(tree.root / "a.txt", "same\n");
+    tree.write_file(tree.root / "b.txt", "same\n");
+    tree.write_file(tree.root / "skip" / "c.txt", "same\n");
+    tree.write_file(tree.root / "unique.txt", "nope\n");
+    const auto root = path_to_utf8(tree.root);
+
+    const auto plain = run_hashx({"duplicates", "--json", root});
+    CHECK(plain.exit_code == 0);
+    const auto jp = nlohmann::json::parse(plain.out);
+    REQUIRE(jp["result"]["groups"].size() == 1);
+    const auto all = jp["result"]["groups"][0]["paths"].get<std::vector<std::string>>();
+    CHECK(all.size() == 3);
+
+    const auto excluded = run_hashx({"duplicates", "--json", "--exclude", "skip", root});
+    CHECK(excluded.exit_code == 0);
+    const auto je = nlohmann::json::parse(excluded.out);
+    REQUIRE(je["result"]["groups"].size() == 1);
+    const auto kept = je["result"]["groups"][0]["paths"].get<std::vector<std::string>>();
+    CHECK(kept == std::vector<std::string>{"a.txt", "b.txt"});
+
+    const auto quick = run_hashx({"duplicates", "--quick", "--json", "--exclude", "skip", root});
+    CHECK(quick.exit_code == 0);
+    const auto jq = nlohmann::json::parse(quick.out);
+    CHECK(jq["result"]["groups"][0]["paths"].get<std::vector<std::string>>() == kept);
+    CHECK(jq["result"]["quick"] == true);
+}
+
+TEST_CASE("diff 两侧按同一组 --exclude 排除") {
+    TempTree left("hashx-v08-diff-l");
+    TempTree right("hashx-v08-diff-r");
+    left.write_file(left.root / "keep.txt", "same\n");
+    right.write_file(right.root / "keep.txt", "same\n");
+    left.write_file(left.root / "skip" / "only-left.txt", "L\n");
+    right.write_file(right.root / "skip" / "only-right.txt", "R\n");
+    right.write_file(right.root / "added.txt", "add\n");
+    const auto l = path_to_utf8(left.root);
+    const auto r = path_to_utf8(right.root);
+
+    const auto plain = run_hashx({"diff", "--json", l, r});
+    CHECK(plain.exit_code == 1);
+    const auto jp = nlohmann::json::parse(plain.out);
+    CHECK(jp["error"]["code"] == "not_equal");
+    const auto removed = jp["result"]["removed"].get<std::vector<std::string>>();
+    CHECK(std::find(removed.begin(), removed.end(), "skip/only-left.txt") != removed.end());
+
+    const auto excluded = run_hashx({"diff", "--json", "--exclude", "skip", l, r});
+    CHECK(excluded.exit_code == 1);
+    const auto je = nlohmann::json::parse(excluded.out);
+    const auto added = je["result"]["added"].get<std::vector<std::string>>();
+    CHECK(added == std::vector<std::string>{"added.txt"});
+    CHECK(je["result"]["removed"].empty());
+    CHECK(je["result"]["changed"].empty());
+
+    const auto both = run_hashx({"diff", "--exclude", "skip", "--exclude", "added.txt", l, r});
+    CHECK(both.exit_code == 0);
+    CHECK(strip_cr(both.out).empty());
+}
+
+TEST_CASE("§2.9 示例 17：verify --strict --exclude 只过滤 extra") {
+    TempTree tree("hashx-v08-verify");
+    const auto root = tree.root / "root";
+    tree.write_file(root / "keep.txt", "keep\n");
+    tree.write_file(root / "noise.bin", "noise\n");
+    const auto man = run_hashx({"manifest", "--json", path_to_utf8(root)});
+    REQUIRE(man.exit_code == 0);
+    const auto man_path = tree.root / "tree.hashes.json";
+    {
+        std::ofstream out(man_path, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << man.out;
+    }
+    tree.write_file(root / "extra.bin", "extra-bin\n");
+    tree.write_file(root / "extra.txt", "extra-txt\n");
+
+    const auto filtered = run_hashx(
+        {"verify", "--strict", "--json", "--exclude", "*.bin", "--root", path_to_utf8(root), path_to_utf8(man_path)});
+    CHECK(filtered.exit_code == 1);
+    const auto j = nlohmann::json::parse(filtered.out);
+    CHECK(j["error"]["code"] == "verify_failed");
+    CHECK(j["result"]["extra"] == 1);
+    int matched_bin = 0;
+    bool saw_extra_txt = false;
+    bool saw_extra_bin = false;
+    for (const auto& f : j["result"]["files"]) {
+        const auto path = f["path"].get<std::string>();
+        const auto status = f["status"].get<std::string>();
+        if (path == "noise.bin") {
+            CHECK(status == "match");
+            ++matched_bin;
+        }
+        if (path == "keep.txt") {
+            CHECK(status == "match");
+        }
+        if (path == "extra.txt") {
+            CHECK(status == "extra");
+            saw_extra_txt = true;
+        }
+        if (path == "extra.bin") {
+            saw_extra_bin = true;
+        }
+    }
+    CHECK(matched_bin == 1);
+    CHECK(saw_extra_txt);
+    CHECK_FALSE(saw_extra_bin);
+
+    std::filesystem::remove(root / "extra.txt");
+    const auto only_bin = run_hashx(
+        {"verify", "--strict", "--json", "--exclude", "*.bin", "--root", path_to_utf8(root), path_to_utf8(man_path)});
+    CHECK(only_bin.exit_code == 0);
+    const auto jb = nlohmann::json::parse(only_bin.out);
+    CHECK(jb["result"]["extra"] == 0);
+    CHECK(jb["result"]["matched"] == 2);
+    CHECK(contains_path(jb["result"]["files"], "noise.bin"));
+}
+
+TEST_CASE("--exclude 缺值、非法组合与非法 glob") {
+    const auto hash_flag = run_hashx({"hash", "--exclude", "x", "missing-file"});
+    CHECK(hash_flag.exit_code == 2);
+
+    const auto compare_flag = run_hashx({"compare", "--exclude", "x", "a", "b"});
+    CHECK(compare_flag.exit_code == 2);
+
+    const auto manifest_missing = run_hashx({"manifest", "--exclude"});
+    CHECK(manifest_missing.exit_code == 2);
+    const auto dup_missing = run_hashx({"duplicates", "--exclude"});
+    CHECK(dup_missing.exit_code == 2);
+    const auto diff_missing = run_hashx({"diff", "--exclude"});
+    CHECK(diff_missing.exit_code == 2);
+    const auto verify_missing = run_hashx({"verify", "--strict", "--exclude"});
+    CHECK(verify_missing.exit_code == 2);
+
+    const auto verify_combo = run_hashx({"verify", "--exclude", "*.bin", "missing-manifest.json"});
+    CHECK(verify_combo.exit_code == 2);
+    CHECK(verify_combo.err.find("只能与 --strict") != std::string::npos);
+
+    const auto verify_json = run_hashx({"verify", "--json", "--exclude", "[", "missing-manifest.json"});
+    CHECK(verify_json.exit_code == 2);
+    const auto vj = nlohmann::json::parse(verify_json.out);
+    CHECK(vj["ok"] == false);
+    CHECK(vj["error"]["code"] == "usage_error");
+    CHECK(vj["result"].is_null());
+
+    const auto empty_pat = run_hashx({"manifest", "--json", "--exclude", "", "missing-root"});
+    CHECK(empty_pat.exit_code == 3);
+    const auto ej = nlohmann::json::parse(empty_pat.out);
+    CHECK(ej["error"]["code"] == "invalid_exclude");
+    CHECK(ej["result"].is_null());
+
+    const auto bad_pat = run_hashx({"duplicates", "--json", "--exclude", "[", "missing-root"});
+    CHECK(bad_pat.exit_code == 3);
+    CHECK(nlohmann::json::parse(bad_pat.out)["error"]["code"] == "invalid_exclude");
+
+    const auto diff_bad = run_hashx({"diff", "--json", "--exclude", "[", "left", "right"});
+    CHECK(diff_bad.exit_code == 3);
+    CHECK(nlohmann::json::parse(diff_bad.out)["result"].is_null());
+
+    const auto verify_bad = run_hashx({"verify", "--strict", "--json", "--exclude", "[", "missing-manifest.json"});
+    CHECK(verify_bad.exit_code == 3);
+    const auto vb = nlohmann::json::parse(verify_bad.out);
+    CHECK(vb["error"]["code"] == "invalid_exclude");
+    CHECK(vb["result"].is_null());
+}

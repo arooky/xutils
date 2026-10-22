@@ -40,7 +40,8 @@ void sort_duplicate_groups(std::vector<DuplicateGroup>& groups) {
     });
 }
 
-DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, bool quick) {
+DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, bool quick,
+                               std::span<const std::string> exclude) {
     DuplicatesWalk out;
     out.root = std::string(root_utf8);
     out.quick = quick;
@@ -51,7 +52,7 @@ DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, 
         return out;
     }
 
-    const auto listed = list_regular_relpaths(root_utf8, false);
+    const auto listed = list_regular_relpaths(root_utf8, false, exclude);
     out.exit_code = listed.exit_code;
     out.top_code = listed.top_code;
     out.top_message = listed.top_message;
