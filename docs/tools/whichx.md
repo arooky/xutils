@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.6.3 稳定化补丁 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.6.3 · 修订：2026-10-22
+> 状态：v0.6.4 稳定化补丁 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.6.4 · 修订：2026-10-22
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
 
@@ -32,7 +32,8 @@ whichx <subcommand> [args] [flags]
 | **v0.6（已发布）** | `resolve --why`（选中原因 + 结构化遮蔽分类 + 查找范围声明）· Docs 三件套同步 · ToolVersion 0.6.0 | 解释轴 opt-in；零 I/O、零新增 NuGet、零新退出码；绝对 PATH 项的默认输出与无 `--why` 的 JSON 仍与 v0.5 一致（版本号除外）。已实现、合入 master 并以 `whichx-v0.6.0` 打标签发布 |
 | **v0.6.1（已发布）** | 无新 flag。相对 PATH 命中改为已捕获 cwd 下的词法绝对路径；Unix 反斜杠按文件名保留；环境变量观察与恢复在同一把锁内。ToolVersion 0.6.1 | 稳定化补丁；不扩命令面、不新增退出码。不覆盖 `whichx-v0.6.0` |
 | **v0.6.2（已发布）** | 无新 flag。`--env` 按 BOM 识别既有兼容编码并用严格解码器；畸形或截断的 UTF-8/UTF-16/UTF-32 为 `invalid_env_file`（退出码 3），不再替换为 U+FFFD。保留 PowerShell 重定向产生的带 BOM UTF-16 LE 快照。ToolVersion 0.6.2 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.1` |
-| **v0.6.3（本版）** | 无新 flag。`--env` 在打开前跟随链接确认目标为普通文件；FIFO、设备、socket 及指向它们的链接返回 `invalid_env_file`（退出码 3），不再阻塞。ToolVersion 0.6.3 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.2` |
+| **v0.6.3（已发布）** | 无新 flag。`--env` 在打开前跟随链接确认目标为普通文件；FIFO、设备、socket 及指向它们的链接返回 `invalid_env_file`（退出码 3），不再阻塞。ToolVersion 0.6.3 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.2` |
+| **v0.6.4（本版）** | 无新 flag。空 `--env` 与平台非法路径不再泄漏 `ArgumentException`，归一为既有 `env_file_not_found`（退出码 4）。保留 v0.6.3 的普通文件探测。ToolVersion 0.6.4 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.3` |
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -146,6 +147,7 @@ whichx resolve dotnet --env terminal-b.json    # 两次调用 + diff 即完成�
 - 快照文件不存在或路径是目录 → `error.code="env_file_not_found"`，退出码 **4**
 - 快照格式非法（非 JSON 或缺 `path` 字段）→ `error.code="invalid_env_file"`，退出码 **3**；文件存在但不可读同按格式非法处理（v0.2 实现时定稿）
 - 文件类型（v0.6.3）：只打开普通文件；探测跟随符号链接检查最终目标。FIFO、设备、socket 及指向它们的链接在读取前返回 `invalid_env_file`、退出码 **3**，不得等待写端或读取设备；普通文件链接仍可读
+- 空路径与平台非法路径（v0.6.4）：`--env` 为空字符串、被运行时判定为空路径的空白，或被平台拒绝的路径（路径中的 NUL、Windows 非法文件名、超长路径、Unix 上超过名称长度上限的分量）在打开前归一为 `env_file_not_found`、退出码 **4**。不得把 `ArgumentException` 或 `PathTooLongException` 泄漏到 stderr；JSON 模式 stdout 仍是完整 envelope，不得为空或混入异常文本。这与 v0.6.3 之前 `File.Exists` 对这类路径返回 false 的结果一致。不得退回“只做存在性判断后直接读取”，文件类型探测保持上一条
 - 编码（v0.6.2）：先按 BOM 识别与 `File.ReadAllText` 相同的既有兼容编码，再对去掉 BOM 后的正文使用严格解码器。无 BOM 视为 UTF-8。BOM 对照：`EF BB BF` → UTF-8；`FF FE` 且其后不是 `00 00` → UTF-16 LE；`FE FF` → UTF-16 BE；`FF FE 00 00` → UTF-32 LE；`00 00 FE FF` → UTF-32 BE。BOM 本身不进入 JSON 正文
 - 畸形或截断的字节（非法 UTF-8、未完成的 UTF-8 序列、奇数长度或未完成的 UTF-16/UTF-32）不替换为 U+FFFD，返回 `invalid_env_file`，退出码 **3**。诊断信息不包含文件正文，也不包含 U+FFFD
 - Windows PowerShell 5.1 的 `ConvertTo-Json` 经 `>` 重定向写出带 BOM 的 UTF-16 LE，仍然可读。不把 UTF-16 整类拒绝。PowerShell 7 的 `>` 默认为无 BOM 的 UTF-8，同样可读。正文里已经是合法 UTF-8 的 U+FFFD 字符（字节 `EF BF BD`）仍接受；被拒绝的是解码器无法翻译的字节
@@ -524,6 +526,7 @@ ExtendedResolveResult 顶层：command / selected / candidates / **selection** /
 - v0.6.1：无新字段。envelope `version` 为 `"0.6.1"`
 - v0.6.2：无新字段、无新 error.code。envelope `version` 为 `"0.6.2"`。合法快照的字段形状不变。原先会被替换成 U+FFFD 后继续解析的畸形快照改为退出码 3
 - v0.6.3：无新字段、无新 error.code。envelope `version` 为 `"0.6.3"`。FIFO、设备、socket 及指向它们的链接由可能阻塞改为读取前返回既有 `invalid_env_file`
+- v0.6.4：无新字段、无新 error.code。envelope `version` 为 `"0.6.4"`。空路径与平台非法 `--env` 从泄漏未处理异常（退出码 1、stdout 空）改回既有 `env_file_not_found`（退出码 4）
 
 ## 3. 退出码表
 
@@ -533,7 +536,7 @@ ExtendedResolveResult 顶层：command / selected / candidates / **selection** /
 | 1 | 一般性失败 / 结果为否 | `resolve` 命令未命中（与传统 which 语义一致）；`path` 发现缺失或重复目录 |
 | 2 | 用法错误 | 未知子命令、缺少必需参数、非法 flag |
 | 3 | 输入无效 | 命令名含路径分隔符/盘符/非法字符或为空串；v0.2+ `--env` 快照格式非法；v0.6.2 起快照编码非法（畸形或截断的 UTF-8/UTF-16/UTF-32）；v0.6.3 起快照路径为 FIFO、设备、socket 或指向它们的链接 |
-| 4 | 资源不存在 | v0.2+ `--env` 快照文件不存在或路径是目录（**注意**：命令未命中不用 4——`resolve` 是检查型命令，"结果为否"归退出码 1） |
+| 4 | 资源不存在 | v0.2+ `--env` 快照文件不存在或路径是目录；v0.6.4 起空路径与平台非法路径同样归入此码，不新增错误码（**注意**：命令未命中不用 4——`resolve` 是检查型命令，"结果为否"归退出码 1） |
 | 5 | 权限不足 | （预留；v0.1 对无法读取的 PATH 目录按不存在处理并 `-v` 提示，不报 5） |
 | 10-63 | 暂无占用 | — |
 | 124 | 超时 | （预留，无长耗时操作） |
@@ -544,7 +547,7 @@ v0.4 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（completion/man 仅使用 0 
 
 v0.5 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--stat`/`--hash`/`--relative` 为 resolve 专属选项，传入其他子命令由解析层拒绝 → 2；`-0 × --json` 互斥拒绝 → 2；不引入新退出码）。
 
-v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属选项，传入其他子命令由解析层拒绝 → 2；不引入新退出码）。v0.6.3 仅把非普通 `--env` 输入归入既有退出码 3。
+v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属选项，传入其他子命令由解析层拒绝 → 2；不引入新退出码）。v0.6.3 仅把非普通 `--env` 输入归入既有退出码 3。v0.6.4 仅把空 `--env` 与平台非法路径归入既有退出码 4。
 
 ## 4. JSON 输出
 
@@ -553,7 +556,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -573,7 +576,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -588,7 +591,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "command": "resolve",
   "ok": false,
   "result": null,
@@ -630,7 +633,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 
 `not_found` · `invalid_command_name` · `env_file_not_found`（v0.2+）· `invalid_env_file`（v0.2+）
 
-与 §2/§3 失败场景一一对应：`not_found` → 退出码 1；`invalid_command_name` → 3；`env_file_not_found` → 4；`invalid_env_file` → 3（格式非法或编码非法，同一错误码）。`path` 检查发现问题不产生 error code（`ok=true` + 退出码 1，检查型结果由退出码与 result 计数表达）。
+与 §2/§3 失败场景一一对应：`not_found` → 退出码 1；`invalid_command_name` → 3；`env_file_not_found` → 4（不存在、目录，以及 v0.6.4 起的空路径与平台非法路径）；`invalid_env_file` → 3（格式非法、编码非法，或 v0.6.3 起的非普通文件，同一错误码）。`path` 检查发现问题不产生 error code（`ok=true` + 退出码 1，检查型结果由退出码与 result 计数表达）。
 
 ## 5. 平台与编码规则
 
@@ -764,8 +767,14 @@ v0.4 不改变任何既有 JSON schema、字段、退出码或 error.code 枚举
 - `--env` 仍按 BOM 读取既有兼容编码（UTF-8、UTF-16 LE/BE、UTF-32 LE/BE），但解码器在畸形或截断字节上失败，返回 `invalid_env_file`、退出码 3，不再静默替换为 U+FFFD。Windows PowerShell 5.1 `ConvertTo-Json` 重定向产生的带 BOM UTF-16 LE 快照保持可读。合法快照的 JSON 字段形状与 v0.6.1 一致（envelope `version` `"0.6.1"` → `"0.6.2"`）。
 - 独立附注标签 `whichx-v0.6.2`。不覆盖 `whichx-v0.6.0` / `whichx-v0.6.1`。
 
-### v0.6.3 交付状态（本版）
+### v0.6.3 交付状态（已发布）
 
 - 无新 flag、无新退出码、无新 error.code。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.3`。`-V/--version` 输出 `whichx 0.6.3`，man 页版本同源。
 - `--env` 在打开前跟随链接确认最终目标为普通文件。FIFO、设备、socket 及指向它们的链接返回 `invalid_env_file`、退出码 3；不存在与目录保持 `env_file_not_found`、退出码 4；不可读文件、BOM 兼容、严格解码、resolve/path 输出与 enrichment 行为不变。
 - 独立附注标签 `whichx-v0.6.3`。不覆盖既有 whichx 标签。
+
+### v0.6.4 交付状态（本版）
+
+- 无新 flag、无新退出码、无新 error.code。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.4`。`-V/--version` 输出 `whichx 0.6.4`，man 页版本同源。
+- `--env` 的空路径与平台非法路径在 `EnvSnapshot` 边界归一为 `env_file_not_found`、退出码 4，不再泄漏 `ArgumentException`。FIFO、设备、socket、指向它们的链接、不可读文件、BOM 兼容与严格解码保持 v0.6.3 / v0.6.2 契约。合法快照的 JSON 字段形状不变（envelope `version` `"0.6.3"` → `"0.6.4"`）。
+- 独立附注标签 `whichx-v0.6.4`。不覆盖既有 whichx 标签。

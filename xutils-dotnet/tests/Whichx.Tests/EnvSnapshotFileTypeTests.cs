@@ -75,6 +75,59 @@ public class EnvSnapshotFileTypeTests
         AssertInvalidEnvFile(Run(null, bin, TestPathExt, "path", "--env", invalid, "--json"));
     }
 
+    [Fact]
+    public void ResolveAndPath_EmptyEnvArgument_Exit4WithoutException()
+    {
+        // ArgumentList 才能把精确空字符串送进进程；shell 会吞掉 ""。
+        AssertNoProbeLeak(RunBounded(".", "path", "--env", "", "--no-color"), json: false, command: "path");
+        AssertNoProbeLeak(RunBounded(".", "path", "--env", "", "--json", "--no-color"), json: true, command: "path");
+        AssertNoProbeLeak(
+            RunBounded(".", "resolve", "not-a-real-command", "--env", "", "--no-color"),
+            json: false,
+            command: "resolve");
+        AssertNoProbeLeak(
+            RunBounded(".", "resolve", "not-a-real-command", "--env", "", "--json", "--no-color"),
+            json: true,
+            command: "resolve");
+    }
+
+    [WindowsOnlyFact]
+    public void ResolveAndPath_WindowsIllegalEnvPath_Exit4WithoutException()
+    {
+        // '|' 能经 argv 传入。GetFullPath 接受它，CreateFile 返回 ERROR_INVALID_NAME。
+        const string illegal = "env|snap.json";
+        AssertNoProbeLeak(RunBounded(".", "path", "--env", illegal, "--no-color"), json: false, command: "path");
+        AssertNoProbeLeak(RunBounded(".", "path", "--env", illegal, "--json", "--no-color"), json: true, command: "path");
+        AssertNoProbeLeak(
+            RunBounded(".", "resolve", "not-a-real-command", "--env", illegal, "--no-color"),
+            json: false,
+            command: "resolve");
+        AssertNoProbeLeak(
+            RunBounded(".", "resolve", "not-a-real-command", "--env", illegal, "--json", "--no-color"),
+            json: true,
+            command: "resolve");
+    }
+
+    [UnixOnlyFact]
+    public void ResolveAndPath_UnixOverlongEnvComponent_Exit4WithoutException()
+    {
+        // 单个路径分量超过 NAME_MAX。stat 返回 ENAMETOOLONG，不能当成普通缺失文件用阻塞读取验证。
+        string root = Directory.CreateTempSubdirectory("whichx-env-long-").FullName;
+        try
+        {
+            string illegal = Path.Combine(root, new string('a', 256));
+            AssertNoProbeLeak(RunBounded(".", "path", "--env", illegal, "--json", "--no-color"), json: true, command: "path");
+            AssertNoProbeLeak(
+                RunBounded(".", "resolve", "not-a-real-command", "--env", illegal, "--json", "--no-color"),
+                json: true,
+                command: "resolve");
+        }
+        finally
+        {
+            TryDeleteDirectory(root);
+        }
+    }
+
     private static void AssertInvalidEnvFile(CliResult result)
         => AssertEnvError(result, ExitCodes.InvalidInput, "invalid_env_file");
 
@@ -89,9 +142,39 @@ public class EnvSnapshotFileTypeTests
         Assert.Equal(JsonValueKind.Null, root.GetProperty("result").ValueKind);
     }
 
+    private static void AssertNoProbeLeak(CliResult result, bool json, string command)
+    {
+        Assert.Equal(ExitCodes.NotFound, result.Exit);
+        string combined = result.StdOut + result.StdErr;
+        Assert.DoesNotContain("ArgumentException", combined, StringComparison.Ordinal);
+        Assert.DoesNotContain("PathTooLongException", combined, StringComparison.Ordinal);
+        Assert.DoesNotContain("at Whichx", combined, StringComparison.Ordinal);
+        Assert.DoesNotContain("GetFullPath", combined, StringComparison.Ordinal);
+        if (json)
+        {
+            Assert.Equal("", result.StdErr);
+            Assert.False(string.IsNullOrWhiteSpace(result.StdOut));
+            using JsonDocument document = JsonDocument.Parse(result.StdOut);
+            JsonElement root = document.RootElement;
+            Assert.Equal("whichx", root.GetProperty("tool").GetString());
+            Assert.Equal("0.6.4", root.GetProperty("version").GetString());
+            Assert.Equal(command, root.GetProperty("command").GetString());
+            Assert.False(root.GetProperty("ok").GetBoolean());
+            Assert.Equal("env_file_not_found", root.GetProperty("error").GetProperty("code").GetString());
+            Assert.Contains("env snapshot file not found", root.GetProperty("error").GetProperty("message").GetString());
+            Assert.Equal(JsonValueKind.Null, root.GetProperty("result").ValueKind);
+            return;
+        }
+
+        Assert.Equal("", result.StdOut);
+        Assert.Contains("whichx:", result.StdErr, StringComparison.Ordinal);
+        Assert.Contains("env snapshot file not found", result.StdErr, StringComparison.Ordinal);
+    }
+
     private static void CreateFifo(string path)
     {
-        var start = new ProcessStartInfo("mkfifo")
+        // 其他用例会在进程内临时替换 PATH。裸命令名会落到那份临时 PATH 上，所以这里用绝对路径。
+        var start = new ProcessStartInfo(ResolveMkfifo())
         {
             UseShellExecute = false,
             RedirectStandardOutput = true,
@@ -119,6 +202,19 @@ public class EnvSnapshotFileTypeTests
         {
             throw new InvalidOperationException($"mkfifo 失败：{stderr.Result}");
         }
+    }
+
+    private static string ResolveMkfifo()
+    {
+        foreach (string candidate in new[] { "/usr/bin/mkfifo", "/bin/mkfifo" })
+        {
+            if (File.Exists(candidate))
+            {
+                return candidate;
+            }
+        }
+
+        return "mkfifo";
     }
 
     private static CliResult RunBounded(string path, params string[] args)

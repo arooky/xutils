@@ -280,7 +280,9 @@ function Invoke-Case {
         [string] $Note = '',
         [string] $RequiresPath = '',
         # SkipReason：覆盖 -RequiresPath 缺失时的默认 SKIP 文案（如“Go 工具链不可用”比“前置夹具缺失”更贴切）
-        [string] $SkipReason = ''
+        [string] $SkipReason = '',
+        # 空字符串必须走 ArgumentList。Windows 原生参数传递会丢掉 splat 中的空参数。
+        [switch] $UseArgumentList
     )
 
     $commandLine = Format-CommandLine -Exe $Exe -CliArgs $CliArgs
@@ -297,18 +299,70 @@ function Invoke-Case {
         return
     }
 
-    if ($StdIn.Count -gt 0) {
+    $stdoutLines = @()
+    if ($UseArgumentList) {
+        $start = [System.Diagnostics.ProcessStartInfo]::new()
+        $start.FileName = $Exe
+        $start.UseShellExecute = $false
+        $start.CreateNoWindow = $true
+        $start.RedirectStandardInput = $true
+        $start.RedirectStandardOutput = $true
+        $start.RedirectStandardError = $true
+        foreach ($arg in @($CliArgs)) {
+            $start.ArgumentList.Add([string]$arg)
+        }
+        $process = [System.Diagnostics.Process]::Start($start)
+        if (-not $process) { throw "无法启动 $Exe" }
+        try {
+            $process.StandardInput.Close()
+            $stdoutTask = $process.StandardOutput.ReadToEndAsync()
+            $stderrTask = $process.StandardError.ReadToEndAsync()
+            $timeoutMs = 5000
+            if (-not $process.WaitForExit($timeoutMs)) {
+                try { $process.Kill($true) } catch { }
+                $process.WaitForExit($timeoutMs)
+                $actual = 124
+                $stdout = ''
+                $stderr = 'whichx 在期限内未退出'
+                $stdoutLines = @()
+            }
+            else {
+                if (-not [System.Threading.Tasks.Task]::WaitAll(@($stdoutTask, $stderrTask), $timeoutMs)) {
+                    $actual = 124
+                    $stdout = ''
+                    $stderr = 'whichx 输出未在期限内排空'
+                    $stdoutLines = @()
+                }
+                else {
+                    $actual = $process.ExitCode
+                    $stdout = $stdoutTask.Result
+                    $stderr = $stderrTask.Result
+                    $stdoutLines = @($stdout -split "`r?`n")
+                }
+            }
+        }
+        finally {
+            $process.Dispose()
+        }
+    }
+    elseif ($StdIn.Count -gt 0) {
         $stdoutLines = $StdIn | & $Exe @CliArgs 2>$script:StdErrFile
+        $actual = $LASTEXITCODE
+        $stdout = (@($stdoutLines) -join "`n")
+        $stderr = if ((Get-Item -LiteralPath $script:StdErrFile).Length -gt 0) {
+            [System.IO.File]::ReadAllText($script:StdErrFile, [System.Text.UTF8Encoding]::new($false))
+        }
+        else { '' }
     }
     else {
         $stdoutLines = & $Exe @CliArgs 2>$script:StdErrFile
+        $actual = $LASTEXITCODE
+        $stdout = (@($stdoutLines) -join "`n")
+        $stderr = if ((Get-Item -LiteralPath $script:StdErrFile).Length -gt 0) {
+            [System.IO.File]::ReadAllText($script:StdErrFile, [System.Text.UTF8Encoding]::new($false))
+        }
+        else { '' }
     }
-    $actual = $LASTEXITCODE
-    $stdout = (@($stdoutLines) -join "`n")
-    $stderr = if ((Get-Item -LiteralPath $script:StdErrFile).Length -gt 0) {
-        [System.IO.File]::ReadAllText($script:StdErrFile, [System.Text.UTF8Encoding]::new($false))
-    }
-    else { '' }
 
     $status = if ($Expect -contains $actual) { 'PASS' } else { 'FAIL' }
     $note = $Note
@@ -732,7 +786,7 @@ if ($needWhichx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Whichx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'whichx 0.6.3' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'whichx 0.6.4' }
 
     Invoke-Case -Name 'resolve pwsh 命中' -Exe $Whichx -Expect 0 `
         -CliArgs @('resolve', 'pwsh') `
@@ -775,6 +829,44 @@ if ($needWhichx) {
 
     Invoke-Case -Name 'resolve --env 文件不存在' -Exe $Whichx -Expect 4 `
         -CliArgs @('resolve', 'hellox', '--env', (Join-Path $Fixtures 'no-such-env.json'))
+
+    Invoke-Case -Name 'path --env 空路径人类轨' -Exe $Whichx -Expect 4 -UseArgumentList `
+        -CliArgs @('path', '--env', '', '--no-color') `
+        -Validate { param($r)
+            $r.StdOut.Trim().Length -eq 0 -and $r.StdErr -match 'env snapshot file not found' -and
+            $r.StdErr -notmatch 'ArgumentException'
+        }
+
+    Invoke-Case -Name 'path --env 空路径 JSON' -Exe $Whichx -Expect 4 -UseArgumentList `
+        -CliArgs @('path', '--env', '', '--json', '--no-color') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.error.code -eq 'env_file_not_found' -and
+            $r.StdOut.Trim().Length -gt 0 -and $r.StdErr -notmatch 'ArgumentException'
+        }
+
+    Invoke-Case -Name 'resolve --env 空路径人类轨' -Exe $Whichx -Expect 4 -UseArgumentList `
+        -CliArgs @('resolve', 'not-a-real-command', '--env', '', '--no-color') `
+        -Validate { param($r)
+            $r.StdOut.Trim().Length -eq 0 -and $r.StdErr -match 'env snapshot file not found' -and
+            $r.StdErr -notmatch 'ArgumentException'
+        }
+
+    Invoke-Case -Name 'resolve --env 空路径 JSON' -Exe $Whichx -Expect 4 -UseArgumentList `
+        -CliArgs @('resolve', 'not-a-real-command', '--env', '', '--json', '--no-color') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.error.code -eq 'env_file_not_found' -and
+            $r.StdOut.Trim().Length -gt 0 -and $r.StdErr -notmatch 'ArgumentException'
+        }
+
+    Invoke-Case -Name 'path --env 非法路径 JSON' -Exe $Whichx -Expect 4 -UseArgumentList `
+        -CliArgs @('path', '--env', 'env|snap.json', '--json', '--no-color') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.error.code -eq 'env_file_not_found' -and
+            $r.StdErr -notmatch 'ArgumentException'
+        }
 
     Invoke-Case -Name 'resolve 未知 flag（用法错误）' -Exe $Whichx -Expect 2 `
         -CliArgs @('resolve', 'pwsh', '--bogus')

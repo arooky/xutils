@@ -17,7 +17,7 @@ public sealed class WhichxException(string code, string message, int exitCode) :
     public static WhichxException InvalidCommandName(string message)
         => new("invalid_command_name", message, ExitCodes.InvalidInput);
 
-    /// <summary>--env 快照文件不存在 → 退出码 4（资源不存在，设计文档 §2.3 / §3）。</summary>
+    /// <summary>--env 快照不存在、是目录、空路径或平台非法路径 → 退出码 4（设计文档 §2.3 / §3）。</summary>
     public static WhichxException EnvFileNotFound(string file)
         => new("env_file_not_found", $"env snapshot file not found: '{file}'", ExitCodes.NotFound);
 

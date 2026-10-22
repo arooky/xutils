@@ -4,7 +4,7 @@
     <OutputType>Exe</OutputType>
     <AssemblyName>whichx</AssemblyName>
     <RootNamespace>Whichx</RootNamespace>
-    <Version>0.6.3</Version>
+    <Version>0.6.4</Version>
     <!-- LibraryImport 源生成的文件类型探测编组桩需要 unsafe。 -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- AOT 兼容性分析在普通 build 即生效，IL2xxx/IL3xxx 警告随 TreatWarningsAsErrors 视为错误（conventions §9.1） -->

@@ -59,8 +59,43 @@ public class EnvSnapshotTests
     {
         string missing = Path.Combine(Path.GetTempPath(), "whichx-no-such-snapshot.json");
         WhichxException e = Assert.Throws<WhichxException>(() => EnvSnapshot.Load(missing));
-        Assert.Equal("env_file_not_found", e.Code);
-        Assert.Equal(ExitCodes.NotFound, e.ExitCode);
+        AssertEnvNotFound(e);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData(" ")]
+    public void Load_EmptyPath_ThrowsEnvFileNotFound(string path)
+    {
+        // 空字符串与被运行时当成空路径的空白。v0.6.3 的 GetFullPath 会抛 ArgumentException。
+        WhichxException e = Assert.Throws<WhichxException>(() => EnvSnapshot.Load(path));
+        AssertEnvNotFound(e);
+    }
+
+    [Fact]
+    public void Load_EmbeddedNul_ThrowsEnvFileNotFound()
+    {
+        // NUL 无法经 OS argv 传入，只在 Core 边界覆盖，不伪造进程参数。
+        WhichxException e = Assert.Throws<WhichxException>(() => EnvSnapshot.Load("snap\0shot.json"));
+        AssertEnvNotFound(e);
+        Assert.DoesNotContain("invalid path", e.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Load_PlatformIllegalPath_ThrowsEnvFileNotFound()
+    {
+        string path = OperatingSystem.IsWindows()
+            ? "env|snap.json"
+            : Path.Combine(Path.GetTempPath(), new string('a', 256));
+        WhichxException e = Assert.Throws<WhichxException>(() => EnvSnapshot.Load(path));
+        AssertEnvNotFound(e);
+    }
+
+    [Fact]
+    public void Load_PathTooLong_ThrowsEnvFileNotFound()
+    {
+        WhichxException e = Assert.Throws<WhichxException>(() => EnvSnapshot.Load(new string('a', 40_000)));
+        AssertEnvNotFound(e);
     }
 
     [Fact]
@@ -220,6 +255,14 @@ public class EnvSnapshotTests
         {
             TryDelete(path);
         }
+    }
+
+    private static void AssertEnvNotFound(WhichxException exception)
+    {
+        Assert.Equal("env_file_not_found", exception.Code);
+        Assert.Equal(ExitCodes.NotFound, exception.ExitCode);
+        Assert.Contains("env snapshot file not found", exception.Message);
+        Assert.DoesNotContain("ArgumentException", exception.Message, StringComparison.Ordinal);
     }
 
     private static void AssertInvalidEncoding(WhichxException e)

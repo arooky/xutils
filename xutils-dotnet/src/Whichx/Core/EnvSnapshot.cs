@@ -16,8 +16,8 @@ public sealed record EnvSnapshotDto(string? Path, string? Pathext);
 
 /// <summary>
 /// --env 环境快照读取（设计文档 §2.3）：只读的"在那个环境下会解析到什么"查询。
-/// 文件不存在 → env_file_not_found（退出码 4）。
-/// 非 JSON、缺 path，或 BOM 选定编码下的畸形/截断字节 → invalid_env_file（退出码 3）。
+/// 文件不存在、路径是目录、空路径或平台非法路径 → env_file_not_found（退出码 4）。
+/// 非普通文件、非 JSON、缺 path，或 BOM 选定编码下的畸形/截断字节 → invalid_env_file（退出码 3）。
 /// 按 BOM 识别与 File.ReadAllText 相同的兼容编码，但使用严格解码器，不把非法字节替换成 U+FFFD。
 /// 无 BOM 视为 UTF-8。带 BOM 的 UTF-16（含 Windows PowerShell ConvertTo-Json 重定向）与 UTF-32 仍可读。
 /// </summary>
@@ -39,7 +39,10 @@ internal static partial class EnvSnapshot
     private static readonly UTF32Encoding Utf32BeStrict =
         new(bigEndian: true, byteOrderMark: false, throwOnInvalidCharacters: true);
 
-    /// <summary>读取并校验快照文件（I/O 边界；解析逻辑在纯函数 Parse 中）。</summary>
+    /// <summary>
+    /// 读取并校验快照文件（I/O 边界；解析逻辑在纯函数 Parse 中）。
+    /// 空路径与平台非法路径在此收成 env_file_not_found，不把探测异常泄漏到进程外。
+    /// </summary>
     internal static EnvSnapshotDto Load(string file)
     {
         byte[] bytes;
@@ -61,8 +64,10 @@ internal static partial class EnvSnapshot
         {
             throw;
         }
-        catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException)
+        catch (Exception e) when (IsAbsentEnvPath(e))
         {
+            // v0.6.3 之前 File.Exists 对空路径和平台非法路径返回 false，对外是退出码 4。
+            // 类型探测会抛 ArgumentException / PathTooLongException，在边界收回，避免退出码 1 且 stdout 为空。
             throw WhichxException.EnvFileNotFound(file);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -84,6 +89,16 @@ internal static partial class EnvSnapshot
 
         return Parse(text, file);
     }
+
+    /// <summary>
+    /// 不存在，或路径本身被平台拒绝。后者包括空字符串、NUL、Win32 非法名、
+    /// Unix EINVAL/ENAMETOOLONG，以及运行时路径长度上限。不可读文件不走这里。
+    /// </summary>
+    private static bool IsAbsentEnvPath(Exception exception)
+        => exception is FileNotFoundException
+            or DirectoryNotFoundException
+            or ArgumentException
+            or PathTooLongException;
 
     private static bool IsRegularFile(string path)
     {
