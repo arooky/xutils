@@ -33,6 +33,9 @@ type Options struct {
 	HasMaxDepth bool
 	Exclude     []string
 	Group       bool
+	HasGroup    bool
+	GroupBy     string
+	HasGroupBy  bool
 	Time        string
 	HasTime     bool
 }
@@ -100,7 +103,6 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		}
 		req.Exclude = opts.Exclude
 	}
-	req.Group = opts.Group
 	req.TimeField = core.TimeMtime
 	if opts.HasTime {
 		tf, terr := core.ParseTimeField(opts.Time)
@@ -108,6 +110,23 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 			return emitFatal(stdout, stderr, opts, terr, core.ExitUsage)
 		}
 		req.TimeField = tf
+	}
+	if opts.HasGroupBy {
+		by, gerr := core.ParseGroupBy(opts.GroupBy)
+		if gerr != nil {
+			return emitFatal(stdout, stderr, opts, gerr, core.ExitInvalidInput)
+		}
+		if opts.HasGroup && !opts.Group {
+			return emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeUsageError,
+				Message: "--group=false 与 --group-by 冲突",
+			}, core.ExitUsage)
+		}
+		req.Group = true
+		req.GroupBy = by
+		req.ExplicitGroupBy = true
+	} else {
+		req.Group = opts.Group
 	}
 
 	color := colorFrom(opts.NoColor, stderrIsTTY)
@@ -161,6 +180,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.IntVar(&opts.MaxDepth, "max-depth", 0, "最大相对深度（0=仅顶层文件；省略则不限制）")
 	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定）")
 	fs.BoolVar(&opts.Group, "group", false, "按父目录聚合已选出的文件")
+	fs.StringVar(&opts.GroupBy, "group-by", "", "分组键：directory 或 extension（指定后启用分组）")
 	fs.StringVar(&opts.Time, "time", core.TimeMtime, "选用时间戳：mtime（缺省）/ atime / ctime")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
@@ -194,6 +214,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	opts.HasWithin = fs.Changed("within")
 	opts.HasTop = fs.Changed("top")
 	opts.HasMaxDepth = fs.Changed("max-depth")
+	opts.HasGroup = fs.Changed("group")
+	opts.HasGroupBy = fs.Changed("group-by")
 	opts.HasTime = fs.Changed("time")
 	return opts, fs.Args(), 0, false
 }

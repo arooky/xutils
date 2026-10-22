@@ -10,7 +10,7 @@ import (
 
 const (
 	ToolName    = "recentx"
-	Version     = "0.4.1"
+	Version     = "0.5.0"
 	CommandName = "recentx"
 	MaxTop      = 10000
 	TimeMtime   = "mtime"
@@ -40,6 +40,7 @@ const (
 	CodeInvalidTop       = "invalid_top"
 	CodeInvalidMaxDepth  = "invalid_max_depth"
 	CodeInvalidExclude   = "invalid_exclude"
+	CodeInvalidGroupBy   = "invalid_group_by"
 	CodeNotADirectory    = "not_a_directory"
 )
 
@@ -67,11 +68,13 @@ func (f FileEntry) TimeOf(field string) time.Time {
 	}
 }
 
-// FileGroup 是 --group 时按立即父目录聚合的一块（设计文档 §2.2.3）。
+// FileGroup 是分组后的一块（设计文档 §2.2.3）。
+// 目录组只填 Dir；扩展名组只填 Extension（无扩展名是指向 "" 的指针，以便 JSON 写出空字符串）。
 type FileGroup struct {
-	Dir   string      `json:"dir"`
-	Count int         `json:"count"`
-	Files []FileEntry `json:"files"`
+	Dir       string      `json:"dir,omitempty"`
+	Extension *string     `json:"extension,omitempty"`
+	Count     int         `json:"count"`
+	Files     []FileEntry `json:"files"`
 }
 
 // ScanError 是深层遍历中跳过的一项。
@@ -83,17 +86,18 @@ type ScanError struct {
 
 // RecentReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type RecentReport struct {
-	Root     string      `json:"root"`
-	Within   *string     `json:"within"`
-	Top      *int        `json:"top"`
-	MaxDepth *int        `json:"max_depth"`
+	Root      string      `json:"root"`
+	Within    *string     `json:"within"`
+	Top       *int        `json:"top"`
+	MaxDepth  *int        `json:"max_depth"`
 	Exclude   []string    `json:"exclude"`
 	Group     bool        `json:"group"`
+	GroupBy   string      `json:"group_by,omitempty"`
 	TimeField string      `json:"time_field"`
 	Count     int         `json:"count"`
-	Files    []FileEntry `json:"files"`
-	Groups   []FileGroup `json:"groups"`
-	Errors   []ScanError `json:"errors"`
+	Files     []FileEntry `json:"files"`
+	Groups    []FileGroup `json:"groups"`
+	Errors    []ScanError `json:"errors"`
 
 	VisitedFiles int      `json:"-"`
 	VisitedDirs  int      `json:"-"`
@@ -118,24 +122,26 @@ type Outcome struct {
 
 // ScanRequest 是一次扫描的输入。Now 为零值时由 Scan 取 time.Now()。
 type ScanRequest struct {
-	Root      string
-	Within    *string
-	WithinDur time.Duration
-	Top       *int
-	MaxDepth  *int
-	Exclude   []string
-	Group     bool
-	TimeField string
-	Now       time.Time
+	Root            string
+	Within          *string
+	WithinDur       time.Duration
+	Top             *int
+	MaxDepth        *int
+	Exclude         []string
+	Group           bool
+	GroupBy         string
+	ExplicitGroupBy bool
+	TimeField       string
+	Now             time.Time
 }
 
 // NewReport 保证 files/errors 序列化为 [] 而非 null；未指定的 max_depth/exclude 保持 JSON null。
 func NewReport(root string, within *string, top *int, maxDepth *int, exclude []string) *RecentReport {
 	return &RecentReport{
-		Root:     root,
-		Within:   within,
-		Top:      top,
-		MaxDepth: maxDepth,
+		Root:      root,
+		Within:    within,
+		Top:       top,
+		MaxDepth:  maxDepth,
 		Exclude:   exclude,
 		TimeField: TimeMtime,
 		Files:     []FileEntry{},

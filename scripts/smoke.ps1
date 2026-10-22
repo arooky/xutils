@@ -2626,12 +2626,12 @@ if ($needRecentx) {
     Invoke-Case -Name '--version 输出' -Exe $Recentx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.4.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.5.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Recentx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' -and $r.StdOut -match 'recentx --max-depth 1 samples/fixtures/tree' -and $r.StdOut -match 'recentx --exclude build samples/fixtures/tree' -and $r.StdOut -match 'recentx --group samples/fixtures/tree' -and $r.StdOut -match 'recentx --time atime samples/fixtures/tree' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' -and $r.StdOut -match 'recentx --max-depth 1 samples/fixtures/tree' -and $r.StdOut -match 'recentx --exclude build samples/fixtures/tree' -and $r.StdOut -match 'recentx --group samples/fixtures/tree' -and $r.StdOut -match 'recentx --time atime samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by extension samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by directory samples/fixtures/tree' }
 
     Invoke-Case -Name 'tree 夹具列出文件' -Exe $Recentx -Expect 0 `
         -CliArgs @($Tree) `
@@ -2644,7 +2644,7 @@ if ($needRecentx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'recentx' -and $o.command -eq 'recentx' -and
-                $o.version -eq '0.4.1' -and $null -eq $o.error -and
+                $o.version -eq '0.5.0' -and $null -eq $o.error -and
                 $o.result.top -eq 3 -and @($o.result.files).Count -le 3 -and
                 $o.result.count -eq @($o.result.files).Count -and
                 $o.result.group -eq $false -and $null -eq $o.result.groups -and
@@ -2664,6 +2664,85 @@ if ($needRecentx) {
         -Validate { param($r)
             $slash = $r.StdOut.Replace('\', '/')
             $slash -match '/src' -and $slash -match '/docs' -and $r.StdOut -match "`t"
+        }
+
+    Invoke-Case -Name '--json --group 不含 group_by' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--json', '--group', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $g0 = @($o.result.groups)[0]
+            $o.ok -eq $true -and $o.result.group -eq $true -and
+                $o.result.PSObject.Properties.Name -notcontains 'group_by' -and
+                @($o.result.groups).Count -ge 1 -and
+                $g0.PSObject.Properties.Name -contains 'dir' -and
+                $g0.PSObject.Properties.Name -notcontains 'extension'
+        }
+
+    Invoke-Case -Name '--group-by directory 人类轨同 --group' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--group-by', 'directory', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $legacy = @(& $Recentx --group $Tree 2>$null) -join "`n"
+            ($r.StdOut.TrimEnd() -replace "`r", '') -eq ($legacy.TrimEnd() -replace "`r", '')
+        }
+
+    Invoke-Case -Name '--json --group-by directory 含 group_by' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--json', '--group-by', 'directory', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.group_by -eq 'directory' -and $o.result.group -eq $true -and
+                $null -ne @($o.result.groups)[0].dir
+        }
+
+    Invoke-Case -Name '--group-by extension 按扩展名分块' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--group-by', 'extension', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $text = $r.StdOut
+            $hasSrc = $text -match '(?m)^\.cpp$' -or $text -match '(?m)^\.hpp$'
+            $hasSrc -and $text -match '(?m)^\.gz$' -and $text -match 'app\.tar\.gz' -and $text -match "`t" -and $text -match '[\\/]app\.tar\.gz'
+        }
+
+    Invoke-Case -Name '--group-by extension -q 保留标题与完整路径' -Exe $Recentx -Expect 0 `
+        -CliArgs @('-q', '--group-by', 'extension', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $r.StdOut -notmatch "`t" -and $r.StdOut -match '(?m)^\.md$' -and $r.StdOut -match '[\\/]README\.md'
+        }
+
+    Invoke-Case -Name '--json --group-by extension --top 1 全局截断' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--json', '--group-by', 'extension', '--top', '1', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $g0 = @($o.result.groups)[0]
+            $o.ok -eq $true -and $o.result.group_by -eq 'extension' -and
+                $o.result.count -eq 1 -and @($o.result.groups).Count -eq 1 -and
+                @($o.result.files).Count -eq 1 -and @($g0.files).Count -eq 1 -and
+                $g0.PSObject.Properties.Name -notcontains 'dir' -and
+                $null -ne $g0.extension
+        }
+
+    Invoke-Case -Name '--group-by 缺值退出 2' -Exe $Recentx -Expect 2 `
+        -CliArgs @('--group-by') `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason
+
+    Invoke-Case -Name '--group-by 未知值退出 3' -Exe $Recentx -Expect 3 `
+        -CliArgs @('--json', '--group-by', 'nope', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -eq 'invalid_group_by'
+        }
+
+    Invoke-Case -Name '--group=false 与 --group-by 冲突退出 2' -Exe $Recentx -Expect 2 `
+        -CliArgs @('--json', '--group=false', '--group-by', 'extension', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -eq 'usage_error'
         }
 
     Invoke-Case -Name '缺失路径退出 4' -Exe $Recentx -Expect 4 `

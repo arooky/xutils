@@ -1,18 +1,18 @@
 # recentx — 按所选时间戳列出目录树里最近变化的文件
 
-> 状态：v0.4.1 稳定化补丁 · 技术栈：Go · 版本目标：0.4.1 · 日期：2026-09-26
+> 状态：v0.5.0 扩展名分组 · 技术栈：Go · 版本目标：0.5.0 · 日期：2026-10-22
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.1 已发布按 mtime 列出最近文件（`--within` / `--top`）。v0.2 已发布 **`--max-depth <N>`** 与 **`--exclude <glob>`**。v0.3 已发布 **`--group`**。v0.4 只做 **`--time mtime|atime|ctime`**：排序与 `--within` 都改用所选时间戳。缺省 `--time mtime`，列出顺序与字段与 v0.3 兼容。不做 git、find 谓词。
+> 分期依据：v0.1 已发布按 mtime 列出最近文件（`--within` / `--top`）。v0.2 已发布 **`--max-depth <N>`** 与 **`--exclude <glob>`**。v0.3 已发布 **`--group`**。v0.4 只做 **`--time mtime|atime|ctime`**：排序与 `--within` 都改用所选时间戳。v0.4.1 是稳定化补丁。v0.5 新增 **`--group-by directory|extension`**，并完整保留布尔 `--group`。缺省仍不分组。不做 git、find 谓词。
 > recentx 是 Go 项目（`xutils-go/`）的第八个工具。落地路径：`cmd/recentx` + `internal/recentx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `recentx-v*` 已覆盖。
 
 ## 1. 一句话定位
 
-recentx 列出用户指定目录下按 **所选时间戳**（缺省 **mtime**，可选 atime / ctime）最近变化的普通文件，可用 `--within` / `--top` / `--max-depth` / `--exclude` 收窄，可选 **`--group`** 按父目录聚合；**只读扫描文件系统时间，不是 find 全家桶，不做 git**。
+recentx 列出用户指定目录下按 **所选时间戳**（缺省 **mtime**，可选 atime / ctime）最近变化的普通文件，可用 `--within` / `--top` / `--max-depth` / `--exclude` 收窄，可选 **`--group`** 按父目录聚合，或用 **`--group-by directory|extension`** 显式选择分组键；**只读扫描文件系统时间，不是 find 全家桶，不做 git**。
 
 核心边界（防止功能膨胀）：
 
 - 只扫一棵目录树的普通文件时间戳并按新→旧排序；不读内容、不统计体积、不比较两个路径。
-- v0.4 只升格 `--time`；不做 git、不做 find 谓词组合、不引入第四种 `btime`。
+- v0.5 只增加扩展名分组与显式分组键；不做 git、不做 find 谓词组合、不引入第四种 `btime`。
 - 文件系统时间是 I/O，不是纯函数；测试用 `t.TempDir()` 实建树并用 `Chtimes` / `SetFileTime` / `UtimesNano` 造时戳，禁止把 mtime/atime/ctime 当成纯计算。分组本身（`GroupFiles`）与按字段选择（`SelectRecent`）是纯函数，作用在已读到的条目上。
 
 ### 1.1 与 newerx / gitrecent 的分界
@@ -32,7 +32,7 @@ recentx 列出用户指定目录下按 **所选时间戳**（缺省 **mtime**，
 |------|----------|-------------|---------------|
 | `find -mtime` + `ls -t` | 按时间列文件 | 只读、递归、所选时间戳降序 | find 谓词全家桶、`-type` 组合、执行 `-exec`、GNU `find -maxdepth` 从 `.` 起算的编号 |
 | `git log --since` | 近期变更 | `--within` 时间窗语义 | spawn git、作者、提交 |
-| 早期方案「recent files」 | 最近变化的文件 | `--within` / `--top` / `--group` 按父目录聚合；`--time` 选时戳 | `--group` 按扩展名或其它键、相对时间人类化（`2 min`） |
+| 早期方案「recent files」 | 最近变化的文件 | `--within` / `--top` / `--group` 按父目录聚合；`--group-by extension` 按扩展名聚合；`--time` 选时戳 | 其它分组键、相对时间人类化（`2 min`） |
 | sizex v0.2 `--exclude` | glob 排除 | 分隔符归一 `/` 后 `path.Match`；相对路径 + 裸名；可重复 OR | 不复制 sizex 源码；不引入 `-x` / `--max-visited` / 进度 |
 
 入口形态（conventions §1.1）：只有一个核心动作——「列出这棵树里最近的文件」，故 **平坦式**（无子命令）。`path` 是名词参数。
@@ -59,21 +59,24 @@ recentx [选项] [路径]
 | v0.2（已发布） | `--max-depth <N>`（0=仅顶层文件，缺省不限制）；`--exclude <glob>` 可重复 | 已实现并以 `recentx-v0.2.0` 打标签发布 |
 | v0.3（已发布） | `--group`：按父目录聚合已选出的文件 | 已实现并以 `recentx-v0.3.0` 打标签发布 |
 | v0.4（已发布） | `--time mtime\|atime\|ctime`：排序与 `--within` 用所选时间戳 | 已发布 `recentx-v0.4.0`（本补丁不覆盖）。省略 `--time` 时与 v0.3 兼容（当时 envelope `version` 为 `0.4.0`；JSON 增加 `time_field: "mtime"`） |
-| **v0.4.1（本版补丁）** | 无新 flag。时长溢出不再回绕；顶层列出失败与深层部分失败分开；Windows FILETIME 按秒换算，避免纳秒溢出 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `recentx-v0.4.0` |
+| v0.4.1（已发布） | 无新 flag。时长溢出不再回绕；顶层列出失败与深层部分失败分开；Windows FILETIME 按秒换算，避免纳秒溢出 | 不扩命令面；已发布 `recentx-v0.4.1`（本版不覆盖） |
+| **v0.5（本版）** | `--group-by directory\|extension`：显式分组键；`extension` 按 basename 后缀分组 | `--group` 仍是布尔且单独使用时按父目录分组。未指定 `--group-by` 时，人类轨与 JSON 除 `version` 外与 v0.4.1 相同 |
 
 v0.4 兼容说明：不传 `--time`（或显式 `--time mtime`）时，扫描范围、排序、`--within`、人类轨 `mtime<TAB>path`、`-q` 仅完整路径、过滤顺序（`--exclude` → `--max-depth` → `--within` → 全局 `--top`）与 v0.3 相同。JSON `result` 增加 `time_field`（缺省 `"mtime"`）；`files[]` 仍有 `path` + `mtime`，不含 `atime` / `ctime` 键。后续扩展**不得**把 recentx 做成 find 或 gitrecent。
 
 v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag。`--within` 超出 `time.Duration` 正区间时为 `invalid_within`、退出码 **3**，不再回绕。顶层列出根目录失败时 `result` 为 null（权限不足为 **5**，其它 I/O 为 **1**）；深层失败仍保留已发现文件（退出码 **1**）。Windows FILETIME 按秒与余数换算。envelope `version` 与 `-V` 为 `0.4.1`。
+
+v0.5 兼容：单独 `--group`、或不传任何分组选项时，分组键、人类轨和 JSON 字段与 v0.4.1 相同；唯一允许的字节差异是 envelope `version` 与 `-V` 变为 `0.5.0`。`--group` **保持布尔**，不改成必填字符串。显式 `--group-by` 才启用新键，并在 JSON 增加 `group_by`。过滤顺序仍是 `--exclude` → `--max-depth` → `--within` → 全局时间与路径排序 → 全局 `--top` → 分组。
 
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `RecentReport` |
-| `-q, --quiet` | 只输出结果本身。无 `--group` 时每行一个完整路径；有 `--group` 时每块仍含目录行，其下每行一个基名。**-q 与 -v 同现时 -q 优先** |
+| `-q, --quiet` | 只输出结果本身。未分组时每行一个完整路径。目录分组时每块仍含目录行，其下每行一个基名。扩展名分组时每块仍含组标题，其下每行一个完整路径。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 向 **stderr** 输出扫描摘要（访问文件数、命中数、跳过的链接）；`-vv` 追加每个跳过的链接路径；**stdout 结果轨不受 verbose 影响** |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`recentx 0.4.1`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`recentx 0.5.0`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -82,10 +85,11 @@ v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag。`--within` 超出 
 | 选项 | 默认 | 规则 |
 |------|------|------|
 | `--within DUR` | 省略（不按时间窗过滤） | 只保留 `now - 选用时间戳 ≤ DUR` 的文件；未来时间戳（时钟漂移）视为最近并保留。格式见下。非法 → `error.code="invalid_within"`，退出码 **3** |
-| `--top N` | 省略（不截断） | 按选用时间戳排序后最多保留 N 条。范围 **1–10000**；越界 / 非正整数 → `error.code="invalid_top"`，退出码 **3**。与 `--group` 同用时仍按**全局**选用时间戳截断，不是每组各 top |
+| `--top N` | 省略（不截断） | 按选用时间戳排序后最多保留 N 条。范围 **1–10000**；越界 / 非正整数 → `error.code="invalid_top"`，退出码 **3**。与分组同用时仍按**全局**选用时间戳截断，不是每组各 top |
 | `--max-depth N` | 省略（不限制深度，与 v0.1 兼容） | 见 §2.2.1。负值 → `error.code="invalid_max_depth"`，退出码 **3**。缺值 → pflag 用法错误，退出码 **2** |
 | `--exclude GLOB` | 省略（不排除） | 见 §2.2.2。可重复。空模式或 glob 语法非法 → `error.code="invalid_exclude"`，退出码 **3**。缺值 → 退出码 **2** |
-| `--group` | 省略（不分组，与 v0.2 兼容） | 见 §2.2.3。布尔 flag，无短 flag、无参数。出现即为 true |
+| `--group` | 省略（不分组，与 v0.2 兼容） | 见 §2.2.3。布尔 flag，无短 flag、无参数。单独出现时按直接父目录分组。不得改成字符串 |
+| `--group-by KEY` | 省略（不因本 flag 分组） | 见 §2.2.3。只接受 `directory` / `extension`。出现即启用分组。缺值 → 退出码 **2**。未知值 → `invalid_group_by`，退出码 **3**。与显式 `--group=false` 冲突 → 退出码 **2** |
 | `--time FIELD` | 省略（`mtime`，与 v0.3 兼容） | 见 §2.2.4。只接受 `mtime` / `atime` / `ctime`。未知值或空值 → 退出码 **2**。缺值 → pflag 用法错误，退出码 **2** |
 
 `--within` 字面量（写死）：
@@ -100,8 +104,8 @@ v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag。`--within` 超出 
 - 时钟：一次 `Lstat` / `DirEntry.Info()` 读出 mtime、atime、ctime（平台含义见 §2.2.4 / §5），比较与展示一律 **UTC**。
 - `now` 在一次扫描开始时冻结（注入时钟便于测试；生产用 `time.Now()`）。遍历和过滤都用这一次的值，不在中途再次取时钟。
 - `--within` 保留 `now - 选用时间戳 ≤ DUR` 的文件，**含等于 DUR 的边界**。时间戳晚于该 `now` 的文件（未来）保留。
-- 排序：选用时间戳 **降序**；相同时按展示路径 **Ordinal**（字节序，`string <`）升序。`--top` 在这次全局排序之后截断，然后再按立即父目录分组。
-- 遍历中先应用 `--exclude`，再应用 `--max-depth`（排除判断先于深度截断；被排除项不占用深度层级）。选出候选后再按选用时间戳过滤 `--within`，最后截 `--top`。若指定 `--group`，再对**已经选出的** `files[]` 按父目录分组（组顺序随选用时间戳的全局排序走）。
+- 排序：选用时间戳 **降序**；相同时按展示路径 **Ordinal**（字节序，`string <`）升序。`--top` 在这次全局排序之后截断，然后再分组。
+- 遍历中先应用 `--exclude`，再应用 `--max-depth`（排除判断先于深度截断；被排除项不占用深度层级）。选出候选后再按选用时间戳过滤 `--within`，最后截 `--top`。若分组（单独 `--group`，或显式 `--group-by`），再对**已经选出的** `files[]` 分组。组顺序是最终文件序列里分组键的首次出现顺序，组内保持该顺序。不得先按组取 top。
 - 读文件系统时间是 I/O，不得把文件系统当成纯函数。
 
 #### 2.2.1 `--max-depth`（v0.2）
@@ -126,19 +130,30 @@ v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag。`--within` 超出 
 - **多次指定**：`--exclude` 可重复（StringArray），逻辑 OR。
 - **JSON**：未指定时 `exclude` 为 `null`；指定时为调用方给出的 pattern 数组（原样字面量）。
 
-#### 2.2.3 `--group`（v0.3）
+#### 2.2.3 `--group` 与 `--group-by`（v0.3 / v0.5）
 
-按**立即父目录**聚合已经选出的文件。先过滤、再分组；人类轨与 `--json` 共用同一 `RecentReport`。
+聚合已经选出的文件。先过滤、排序、全局 `--top`，再分组。人类轨与 `--json` 共用同一 `RecentReport`。
 
-- **省略**（flag 未出现）：不分组。人类轨仍为每行 `选用时间戳<TAB>path`（缺省即 mtime）；JSON `group` 为 `false`，`groups` 为 `null`。缺省 `--time mtime` 时 `files[]` 顺序与 `path`/`mtime` 字段与 v0.3 相同。
-- **出现**：`group` 为 `true`；`groups` 为数组（0 命中时为 `[]`，不是 `null`）。顶层 `files[]` **始终**保留选出的全集（完整展示路径 + `mtime`，以及按 §4 选用的 atime/ctime）；`count` 仍等于 `files.length`。`groups[].files` 是 `files[]` 的划分，不增不删。
-- **分组键**：展示路径的立即父目录 `filepath.Dir(path)`。扫描根下的直接文件归到 `root` 那一组。没有命中文件的目录不出现。
-- **组顺序**：按全局选用时间戳排序后**首次出现**的父目录（即组内最新文件越新越靠前）。组内文件保持全局选用时间戳降序；相同时 Ordinal。
-- **`--top`**：仍按全局选用时间戳截断后再分组，不是每组各 top。
-- **无短 flag**（不用 `-g`）。不接受分组键参数；不做按扩展名或其它键聚合。
-- 不新增退出码：`--group` 本身不会失败。
+- **两个 flag 都省略**：不分组。人类轨仍为每行 `选用时间戳<TAB>path`；JSON `group` 为 `false`，`groups` 为 `null`，**没有** `group_by` 键。
+- **单独 `--group`**（布尔出现，且未写 `--group-by`）：按**直接父目录**分组，与 v0.4.1 相同。`group` 为 `true`；`groups` 为数组（0 命中时为 `[]`，不是 `null`）。JSON **不**增加 `group_by`，组对象仍只有 `dir` / `count` / `files`，没有 `extension`。
+- **显式 `--group-by directory`**：同样按直接父目录分组，并自动启用分组（不必再写 `--group`）。人类轨与单独 `--group` 相同。JSON 增加 `group_by: "directory"`，组结构仍是 `dir` / `count` / `files`。
+- **显式 `--group-by extension`**：按扩展名分组，并自动启用分组。JSON 增加 `group_by: "extension"`。组对象使用 `extension` / `count` / `files`，**不**把扩展名写入 `dir`，也**不**输出 `dir`。无扩展名的 `extension` 是 `""`，不是省略、不是 `null`。
+- **`--group` 与 `--group-by` 同用**：`--group`（true）不冲突，键以 `--group-by` 为准。显式 `--group=false` 与任意 `--group-by` 冲突 → 退出码 **2**，`error.code="usage_error"`，不扫描。
+- **取值**：只接受小写 `directory` / `extension`。`Directory`、`ext`、空字符串 → `invalid_group_by`，退出码 **3**。flag 缺值（`--group-by` 后面没有参数）是 pflag 用法错误，退出码 **2**。
+- 顶层 `files[]` **始终**保留选出的全集；`count` 仍等于 `files.length`。`groups[].files` 是 `files[]` 的划分，不增不删，组内顺序与全集里的相对顺序一致。
+- **目录键**：展示路径的立即父目录 `filepath.Dir(path)`。扫描根下的直接文件归到该根那一组。没有命中文件的目录不出现。
+- **扩展名键**：只看 basename。取**最后一个既不是首字符、也不是末字符的 `.`**，其后的后缀规范化为小写，并保留这个点。没有这样的点则为无扩展名。
+  - `a.tar.gz` / `app.tar.gz` → `.gz`（不是 `.tar.gz`）
+  - `File.TXT` → `.txt`
+  - `.hidden.txt` → `.txt`（首位的点不算，后面的点算）
+  - `.gitignore`、无点的 `readme`、末尾点的 `readme.` → 无扩展名 `""`
+  - `a.b.` → `.b.`（末位的点自身不合格，它前面那个点合格，后缀含末尾点）
+- **组顺序**：最终文件序列中分组键**首次出现**的顺序。组内保持该序列的原顺序。
+- **`--top`**：仍是全局截断后再分组，不是每组各 top。
+- **无短 flag**（不用 `-g`）。不接受 `directory` / `extension` 以外的键。
+- 合法分组不新增退出码。非法 `--group-by` 复用 **2** / **3**。
 
-人类轨（`--group`，stdout）：每个目录一块。
+人类轨（目录分组，含单独 `--group` 与 `--group-by directory`）：
 
 ```
 <dir>
@@ -150,10 +165,25 @@ v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag。`--within` 超出 
 ```
 
 - 目录行：`groups[].dir`（单独一行，无 TAB）。
-- 其下文件：`选用时间戳<TAB>基名`（相对该父目录；立即父目录下相对路径就是 `filepath.Base`）。JSON 里 `groups[].files[].path` 仍是完整展示路径。
+- 其下文件：`选用时间戳<TAB>基名`。JSON 里 `groups[].files[].path` 仍是完整展示路径。
 - `-q`：目录行 + 基名，无时间戳。
+
+人类轨（`--group-by extension`）：
+
+```
+.ext
+<stamp><TAB><full path>
+<stamp><TAB><full path>
+
+(no extension)
+<stamp><TAB><full path>
+```
+
+- 有扩展名的标题就是键本身（`.ext`，小写、含点）。无扩展名的标题是 `(no extension)`，对应 JSON `extension: ""`。
+- 组内显示**完整路径**，避免跨目录同 basename 混在同一扩展名组里无法区分。
+- `-q` 仍保留组标题，其下每行一个完整路径，无时间戳。
 - 组与组之间空一行；最后一组后无多余空行（进程仍以换行结束 stdout）。
-- 无命中时 stdout 为空，退出码仍为 **0**。
+- 无命中时 stdout 为空，退出码仍为 **0**；分组时 JSON `groups` 为 `[]`。
 
 #### 2.2.4 `--time`（v0.4）
 
@@ -197,7 +227,7 @@ Windows `LastAccessTime` 可能不准或被禁用：测试用显式 `SetFileTime
 <stamp><TAB><path>
 ```
 
-`stamp` 为选用时间戳的 UTC RFC3339Nano（`Z` 后缀）。缺省 `--time mtime` 时即 mtime，与 JSON `files[].mtime` 同源。`-q` 时每行仅路径。无命中时 stdout 为空，退出码仍为 **0**。有 `--group` 时见 §2.2.3。
+`stamp` 为选用时间戳的 UTC RFC3339Nano（`Z` 后缀）。缺省 `--time mtime` 时即 mtime，与 JSON `files[].mtime` 同源。`-q` 时每行仅路径。无命中时 stdout 为空，退出码仍为 **0**。分组时见 §2.2.3。
 
 ### 2.4 stdin 批处理
 
@@ -255,7 +285,23 @@ recentx --time atime samples/fixtures/tree
 # → 退出码: 0
 ```
 
-`--within` 的精确边界、未来时间戳和时长溢出用注入时钟覆盖，不写入 `--help`。文件系统用例用 `t.TempDir()` + `Chtimes` / `SetFileTime`（间隔 ≥2s，避开 FAT 2s 粒度）设时戳并读回；读回与请求不一致则跳过并注明，不用 `sleep` 赌时序。`--time mtime` 与缺省一致性、未知 `--time` 退出 2 同样用命令级测试覆盖。`--top` 与 `--group` 同用时「全局截断后再分组」同样用临时树覆盖。atime/ctime 造不出可区分时戳则 skip 并注明。Unix 不能把 ctime 写成任意时刻。
+示例 7 — 按扩展名聚合（`app.tar.gz` 归入 `.gz`，组内是完整路径）：
+
+```bash
+recentx --group-by extension samples/fixtures/tree
+# → stdout: 标题为 .cpp / .hpp / .md / .gz 等；文件行是 mtime<TAB>完整路径
+# → 退出码: 0
+```
+
+示例 8 — 显式按父目录聚合（人类轨与单独 `--group` 相同）：
+
+```bash
+recentx --group-by directory samples/fixtures/tree
+# → stdout: 每个目录一块（目录路径一行，其下 mtime<TAB>基名）
+# → 退出码: 0
+```
+
+`--within` 的精确边界、未来时间戳和时长溢出用注入时钟覆盖，不写入 `--help`。文件系统用例用 `t.TempDir()` + `Chtimes` / `SetFileTime`（间隔 ≥2s，避开 FAT 2s 粒度）设时戳并读回；读回与请求不一致则跳过并注明，不用 `sleep` 赌时序。`--time mtime` 与缺省一致性、未知 `--time` 退出 2 同样用命令级测试覆盖。`--top` 与分组同用时「全局截断后再分组」同样用临时树覆盖。大写后缀、点文件、多重后缀、空扩展、跨目录同名、显式 `--group=false` 冲突和非法 `--group-by` 用临时树或纯函数覆盖，不改 `samples/generate.ps1`。atime/ctime 造不出可区分时戳则 skip 并注明。Unix 不能把 ctime 写成任意时刻。
 
 ## 3. 退出码表
 
@@ -270,16 +316,16 @@ recentx --time atime samples/fixtures/tree
 |--------|------|----------|
 | 0 | 成功 | 顶层目录扫描完成且无深层跳过项（无论是否命中文件） |
 | 1 | 一般性失败 / 部分失败 | 深层子项无权限或遍历出错：仍输出已发现项，JSON 把跳过项收进 `result.errors` |
-| 2 | 用法错误 | 未知 flag、多余位置参数、flag 缺值、未知 / 空 `--time` |
-| 3 | 输入无效 | 空路径、顶层不是目录、`--within` / `--top` / `--max-depth`（负值） / `--exclude`（空或非法 glob）非法 |
+| 2 | 用法错误 | 未知 flag、多余位置参数、flag 缺值、未知 / 空 `--time`、`--group-by` 缺值、显式 `--group=false` 与 `--group-by` 冲突 |
+| 3 | 输入无效 | 空路径、顶层不是目录、`--within` / `--top` / `--max-depth`（负值） / `--exclude`（空或非法 glob）非法、`--group-by` 未知值（`invalid_group_by`） |
 | 4 | 资源不存在 | **顶层**指定路径不存在 |
 | 5 | 权限不足 | **顶层**路径本身无权限访问 |
 | 10-63 | 暂无占用 | 预留 |
-| 124 | 超时 | 预留（v0.4 无超时控制，不会出现） |
+| 124 | 超时 | 预留（v0.5 无超时控制，不会出现） |
 
 信号处理：收到 SIGINT/SIGTERM 时停止遍历，退出 130 / 143（shell 惯例）。
 
-v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。退出码 124 预留不出现。命中 `--exclude`、`--max-depth` 截断、`--group` 或合法 `--time` 本身不产生新退出码（过滤 / 展示，不是错误）。
+v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。退出码 124 预留不出现。不新增退出码数字。命中 `--exclude`、`--max-depth` 截断、合法 `--group` / `--group-by` 或合法 `--time` 本身不产生新退出码（过滤 / 展示，不是错误）。未知 `--group-by` 复用 **3**，缺值与 `--group=false` 冲突复用 **2**。
 
 ## 4. JSON 输出
 
@@ -290,7 +336,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -322,7 +368,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -372,14 +418,49 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 }
 ```
 
-未指定 `--within` 时 `within` 为 `null`；未指定 `--top` 时 `top` 为 `null`；未指定 `--max-depth` 时 `max_depth` 为 `null`；未指定 `--exclude` 时 `exclude` 为 `null`。未指定 `--group` 时 `group` 为 `false`、`groups` 为 `null`。`time_field` 恒为 `mtime` / `atime` / `ctime`（省略 `--time` 时为 `mtime`）。无命中时 `files` 为 `[]`，`count` 为 0，`ok` 仍为 true；若同时 `--group`，`groups` 为 `[]`。
+未指定 `--within` 时 `within` 为 `null`；未指定 `--top` 时 `top` 为 `null`；未指定 `--max-depth` 时 `max_depth` 为 `null`；未指定 `--exclude` 时 `exclude` 为 `null`。未分组时 `group` 为 `false`、`groups` 为 `null`，且不出现 `group_by`。单独 `--group` 时 `group` 为 `true`、`groups` 为目录组数组，同样不出现 `group_by`。只有显式 `--group-by` 才增加 `group_by`（`"directory"` 或 `"extension"`）。`time_field` 恒为 `mtime` / `atime` / `ctime`（省略 `--time` 时为 `mtime`）。无命中时 `files` 为 `[]`，`count` 为 0，`ok` 仍为 true；若同时分组，`groups` 为 `[]`。
+
+`--group-by extension` 时组对象用 `extension` 而不是 `dir`（示意；无扩展名是空字符串）：
+
+```json
+{
+  "group": true,
+  "group_by": "extension",
+  "count": 2,
+  "files": [],
+  "groups": [
+    {
+      "extension": ".gz",
+      "count": 1,
+      "files": [
+        {
+          "path": "samples/fixtures/tree/build/Debug/obj/x64/artifacts/app.tar.gz",
+          "mtime": "2026-09-17T10:00:02.0000000Z"
+        }
+      ]
+    },
+    {
+      "extension": "",
+      "count": 1,
+      "files": [
+        {
+          "path": "samples/fixtures/tree/.gitignore",
+          "mtime": "2026-09-17T10:00:01.0000000Z"
+        }
+      ]
+    }
+  ]
+}
+```
+
+上面只摘 `result` 里与分组有关的字段。`files` 仍是选出的全集，与 `groups[].files` 的并集一致；示例里把顶层 `files` 写成 `[]` 只是为了缩短，实现不得省略已选出的文件。
 
 顶层不存在：
 
 ```json
 {
   "tool": "recentx",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "command": "recentx",
   "ok": false,
   "result": null,
@@ -392,11 +473,11 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 
 部分失败：`ok=false`，`result` 仍给出已发现项，`error.code="partial_failure"`。
 
-用法 / 输入错误：`result` 为 `null`，`error.code` 为 `usage_error` / `invalid_input` / `invalid_within` / `invalid_top` / `invalid_max_depth` / `invalid_exclude` / `not_a_directory`。未知 `--time` 走 `usage_error`。
+用法 / 输入错误：`result` 为 `null`，`error.code` 为 `usage_error` / `invalid_input` / `invalid_within` / `invalid_top` / `invalid_max_depth` / `invalid_exclude` / `invalid_group_by` / `not_a_directory`。未知 `--time`、`--group-by` 缺值、以及 `--group=false` 与 `--group-by` 冲突走 `usage_error`。未知 `--group-by` 走 `invalid_group_by`。
 
 ### 4.2 result schema
 
-人类轨与 `--json` 轨共用 `RecentReport`（conventions §3.1）。选型写死为 **`groups[].dir` + `groups[].files[]`**，不是 `files[].dir`。
+人类轨与 `--json` 轨共用 `RecentReport`（conventions §3.1）。目录分组写死为 **`groups[].dir` + `groups[].files[]`**。扩展名分组写死为 **`groups[].extension` + `groups[].files[]`**，不是 `files[].dir`，也不把扩展名塞进 `dir`。
 
 | 字段 | 可空性 | 说明 |
 |------|--------|------|
@@ -405,11 +486,12 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 | `top` | 未指定时 `null` | `--top` 整数值 |
 | `max_depth` | 未指定时 `null` | `--max-depth` 整数值（含 `0`） |
 | `exclude` | 未指定时 `null` | `--exclude` 原样 pattern 数组 |
-| `group` | 否 | `--group` 是否出现；未出现为 `false` |
+| `group` | 否 | 是否分组；未分组为 `false`。单独 `--group` 或显式 `--group-by` 为 `true` |
+| `group_by` | 未显式 `--group-by` 时省略 | 仅 `"directory"` 或 `"extension"`。单独 `--group` 不输出此键 |
 | `time_field` | 否 | `mtime` / `atime` / `ctime`；省略 `--time` 时为 `mtime` |
 | `count` | 否 | `files.length`（过滤与截断之后；分组不改变此值） |
 | `files` | 否 | 选出的全集，见下表；可为 `[]` |
-| `groups` | 未分组时 `null` | `--group` 时为数组；每项含 `dir`、`count`、`files[]`。0 命中为 `[]` |
+| `groups` | 未分组时 `null` | 分组时为数组。目录组含 `dir`、`count`、`files[]`（无 `extension`）。扩展名组含 `extension`、`count`、`files[]`（无 `dir`；无扩展名为 `""`）。0 命中为 `[]` |
 | `errors` | 否 | 深层跳过项；无则 `[]` |
 
 `files[]` 元素：`path`（完整展示路径）、`mtime`（UTC RFC3339Nano，`Z` 后缀，**始终给出**）。选用 atime 时另给 `atime`；选用 ctime 时另给 `ctime`；未选用的字段省略。`groups[].files[]` 元素同形，是顶层 `files[]` 的划分。
@@ -418,7 +500,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 
 ### 4.3 错误码（error.code）
 
-`usage_error` · `invalid_input` · `invalid_within` · `invalid_top` · `invalid_max_depth` · `invalid_exclude` · `not_a_directory` · `not_found` · `permission_denied` · `partial_failure` · `io_error`
+`usage_error` · `invalid_input` · `invalid_within` · `invalid_top` · `invalid_max_depth` · `invalid_exclude` · `invalid_group_by` · `not_a_directory` · `not_found` · `permission_denied` · `partial_failure` · `io_error`
 
 ## 5. 平台与编码规则
 
@@ -433,12 +515,12 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 - **ctime**：Windows `CreationTime`；Linux/macOS inode `ctime`（chmod 等元数据变更会更新；**不是** birth）。契约写死平台含义，不把 Windows 创建时间与 Unix ctime 当成同一种语义
 - Windows 这三个字段都是 FILETIME：自 1601-01-01 UTC 起的 100ns 计数。换算按秒和余数拆开，保留 100ns 与 UTC，覆盖 Unix epoch 之前以及超出 int64 纳秒范围的时刻。不得把整段间隔乘进 int64 纳秒，否则早期文件会回绕成未来时间并误入 `--within`
 - 排序、`--within` 边界和时长溢出用注入的 `now` 验证。I/O 用例显式设时戳并读回；读回对不上则跳过并说明。不得用 `sleep` 赌 ctime 先后。Unix 上 ctime 不能写成调用方指定的时刻
-- 跨平台显式用例：Windows `/` 与 `\`；临时文件时间戳间隔 ≥2s；`--within` 过滤；`--top` 截断；`--max-depth 0` 仅顶层；`--exclude` 分隔符归一后 `path.Match`；空目录 → `files=[]` / 退出码 0；`--group` 按立即父目录分块；`--top` 与 `--group` 同用时全局截断；`--time mtime` 与缺省一致；未知 `--time` 退出 2；能造出 atime/ctime 时按选用字段排序
+- 跨平台显式用例：Windows `/` 与 `\`；临时文件时间戳间隔 ≥2s；`--within` 过滤；`--top` 截断；`--max-depth 0` 仅顶层；`--exclude` 分隔符归一后 `path.Match`；空目录 → `files=[]` / 退出码 0；`--group` 按立即父目录分块且 JSON 无 `group_by`；`--group-by directory` 人类轨与 `--group` 相同并写出 `group_by`；`--group-by extension` 的大写后缀、点文件、多重后缀、空扩展、跨目录同名、全局 top、首现组序与空结果；显式 `--group=false` 冲突退出 2；未知 `--group-by` 退出 3；`--time mtime` 与缺省一致；未知 `--time` 退出 2；能造出 atime/ctime 时按选用字段排序
 
 ## 6. 非目标
 
 - ❌ 不做 find 谓词全家桶（`-name` / `-type` / `-exec` / `-delete`）
-- ❌ 不做按扩展名 / 其它键的 `--group`；本版只按立即父目录
+- ❌ 不做 `directory` / `extension` 以外的分组键；`--group` 不改成字符串
 - ❌ 不做 git / spawn git（那是 gitrecent）
 - ❌ 不做两文件谁新（那是 newerx）
 - ❌ 不做空文件/空目录检查（那是 emptyx）
@@ -446,7 +528,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 - ❌ 不做第四种 `btime` / birth；ctime 的平台含义见 §2.2.4，不在 Unix 上伪装成创建时间
 - ❌ 不做 touch、复制时间戳、修改文件时间（测试夹具里的 SetFileTime 不是产品功能）
 - ❌ 不做从 stdin 读路径或 `-` 表示 stdin
-- ❌ 不做 man / completion（v0.4 不交付）
+- ❌ 不做 man / completion（v0.5 仍不交付；本工具没有这两份工件，新选项只同步 `--help`）
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`
 - ❌ 不把 GNU `find -maxdepth` 的从 `.` 起算编号当作本工具深度语义
 
@@ -458,7 +540,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数、`--exclude` StringArray、`--group` 布尔、`--time` 字符串） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 emptyx / exitx 同一解析器；Cobra 对平坦工具过重。**本阶段不改 go.mod**（无新 module） | N/A |
+| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数、`--exclude` StringArray、`--group` 布尔、`--group-by` 字符串、`--time` 字符串） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 emptyx / exitx 同一解析器；Cobra 对平坦工具过重。**本阶段不改 go.mod**（无新 module） | N/A |
 | `os` / `io/fs` / `path` / `path/filepath` / `syscall` | 只读遍历、平台时戳、`--exclude` 的 `path.Match`、分组用 `Dir`/`Base` | 标准库 | `golang.org/x/sys` | 文件系统是 I/O；exclude 用 `path.Match` 保证跨平台 `'/'` 语义；时戳用标准库 `syscall`，不把 x/sys 提成直接依赖 | N/A |
 | `time` | `--within` 与选用时间戳比较 | 标准库 | — | 自定义 `整数+s/m/h/d` 解析，不引入第三方 duration 库 | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 emptyx / exitx | N/A |
@@ -467,19 +549,19 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.4 | 说明 |
+| 文件 | v0.5 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | 追加 `--time mtime` 与缺省一致；能构造 atime 再加一条；版本断言升到 `0.4.0` |
+| `scripts/smoke.ps1` | 改 | 只改 recentx 段：版本升到 `0.5.0`，追加 `--group-by` 目录/扩展名、quiet、top 与非法值 |
 | `.github/workflows/release-go.yml` | 不改 | 标签白名单已有 `recentx-v*` |
-| `README.md` | 改 | 工具状态表 recentx 行升到 v0.4.0 |
+| `README.md` | 改 | 只改工具状态表 recentx 行 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
-| `samples/generate.ps1` | 不改 | `--help` 示例与 smoke 使用已有 `tree` 夹具（含 `src/`、`docs/` 两层） |
-| `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/recentx` |
+| `samples/generate.ps1` | 不改 | `--help` 示例与 smoke 使用已有 `tree` 夹具（含 `.cpp` / `.hpp` / `.md` / `app.tar.gz`） |
+| `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/recentx`；不改时间采集、链接策略或排序 |
 
 不改 emptyx / newerx / gitrecent / sizex 行为与 golden。
 
-v0.4.1 只把 recentx 的版本串从 `0.4.0` 改为 `0.4.1`（`core.Version`、帮助示例、`-V`、README recentx 行、smoke 里 recentx 的 `-V` 与 `--json` 版本期望）。不改其他工具的 smoke 用例，不改 `go.mod`。
+v0.4.1 只把 recentx 的版本串从 `0.4.0` 改为 `0.4.1`。v0.5 把版本串改为 `0.5.0`（`core.Version`、帮助示例、`-V`、README recentx 行、smoke 里 recentx 的 `-V` 与 `--json` 版本期望），并只在 recentx 段追加 `--group-by` 用例。不改其他工具的 smoke 用例，不改 `go.mod`，不改 CI。
 
 ## 8. 发布配置（Go 线）
 
@@ -496,8 +578,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/recentx     ./cmd/recen
 | `win-x64` | `recentx.exe` |
 | `linux-x64` / `osx-arm64` | `recentx` |
 
-- 版本 `0.4.1`，独立附注标签 `recentx-v0.4.1`。不覆盖 `recentx-v0.4.0`。
-- `-V/--version` 输出 `recentx 0.4.1`。
+- 版本 `0.5.0`，独立附注标签 `recentx-v0.5.0`。不覆盖 `recentx-v0.4.1`。
+- `-V/--version` 输出 `recentx 0.5.0`。
 - 项目位置：`xutils-go/cmd/recentx/` + `xutils-go/internal/recentx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -506,10 +588,10 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/recentx     ./cmd/recen
 - 分层对齐 emptyx / exitx：`cli` 装配 pflag / 颜色 / 调度；`core` 做遍历、选择与分组并产出 `RecentReport`；`output` 只渲染该 report。
 - `ParseWithin` / `ParseTop` / `ParseMaxDepth` / `ParseTimeField` / `ValidateExclude` / `SelectRecent` / `MatchExclude` / `GroupFiles` 纯函数并单测；`Lstat` / `WalkDir` / `Chtimes` / `SetFileTime` 在 walk 与命令级测试中实跑，禁止把文件系统时间当纯计算。
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
-- `--help` 六条示例均有对应测试。
-- 必测：Windows `/` 与 `\`；空目录退出 0；`--top 1` 只留最新；`--within` 丢掉过旧文件；时间戳间隔 ≥2s；顶层不是目录 → 3；不存在 → 4；`--max-depth 0` 仅顶层文件；`--max-depth` 负值 → 3；`--exclude` 裸名与 glob；空/非法 glob → 3；Windows 上 `/` 与 `\` 的 exclude 模式等价；exclude 大小写敏感；无 `--group` 时 `groups==null` 且行格式不变；`--group` 人类块（目录行 + 基名）与 JSON `groups[]` 同源；`--top` 与 `--group` 同用时全局截断后再分组；`--exclude` / `--max-depth` 先过滤再分组；缺省与 `--time mtime` 一致；未知 `--time` → 2；`--time atime` JSON 含 `mtime`+`atime`、无 `ctime`；能造出 atime 时排序与 `--within` 跟 atime 走（造不出则 skip）。
+- `--help` 八条示例均有对应测试。
+- 必测：Windows `/` 与 `\`；空目录退出 0；`--top 1` 只留最新；`--within` 丢掉过旧文件；时间戳间隔 ≥2s；顶层不是目录 → 3；不存在 → 4；`--max-depth 0` 仅顶层文件；`--max-depth` 负值 → 3；`--exclude` 裸名与 glob；空/非法 glob → 3；Windows 上 `/` 与 `\` 的 exclude 模式等价；exclude 大小写敏感；无分组时 `groups==null` 且行格式不变；单独 `--group` 的人类块（目录行 + 基名）与 JSON `groups[]` 同源，且 JSON 无 `group_by` / `extension`；`--group-by directory` 人类轨与 `--group` 相同，JSON 多 `group_by`；`--group-by extension` 覆盖大写后缀、点文件、多重后缀、空扩展、跨目录同名、全局 top、首现组序、空结果与双轨同源；显式 `--group=false` 与 `--group-by` 冲突 → 2；未知 `--group-by` → 3 / `invalid_group_by`；缺值 → 2；`--top` 与分组同用时全局截断后再分组；`--exclude` / `--max-depth` 先过滤再分组；缺省与 `--time mtime` 一致；未知 `--time` → 2；`--time atime` JSON 含 `mtime`+`atime`、无 `ctime`；能造出 atime 时排序与 `--within` 跟 atime 走（造不出则 skip）。
 - 交叉点（最小）：见 §7.2。
 
-## 10. v0.4 范围冻结
+## 10. v0.5 范围冻结
 
-本版只交付 §2.0「v0.4」行：`--time mtime|atime|ctime`。git、find 谓词、stdin、按扩展名分组、btime、newerx/gitrecent 改动不得以「顺便」名义进入本版。
+本版只交付 §2.0「v0.5」行：`--group-by directory|extension`，并保留布尔 `--group`。git、find 谓词、stdin、其它分组键、btime、man/completion、时间采集、链接策略、排序契约、go.mod 与 CI 不得以「顺便」名义进入本版。

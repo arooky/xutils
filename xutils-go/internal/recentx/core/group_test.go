@@ -1,7 +1,9 @@
 package core
 
 import (
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -85,6 +87,110 @@ func TestSelectRecentTopThenGroupIsGlobal(t *testing.T) {
 	}
 	if filepath.Base(groups[0].Dir) != "a" || filepath.Base(groups[1].Dir) != "b" {
 		t.Fatalf("组顺序应跟随全局首次出现：%+v", groups)
+	}
+}
+
+func TestExtensionKey(t *testing.T) {
+	cases := []struct {
+		path string
+		want string
+	}{
+		{filepath.Join("dir", "a.tar.gz"), ".gz"},
+		{filepath.Join("dir", "File.TXT"), ".txt"},
+		{filepath.Join("dir", ".hidden.txt"), ".txt"},
+		{filepath.Join("dir", ".gitignore"), ""},
+		{filepath.Join("dir", "readme"), ""},
+		{filepath.Join("dir", "readme."), ""},
+		{filepath.Join("dir", "a.b."), ".b."},
+		{"FILE.TAR.GZ", ".gz"},
+	}
+	for _, c := range cases {
+		if got := ExtensionKey(c.path); got != c.want {
+			t.Errorf("ExtensionKey(%q)=%q want %q", c.path, got, c.want)
+		}
+	}
+}
+
+func TestParseGroupBy(t *testing.T) {
+	got, err := ParseGroupBy(" directory ")
+	if err != nil || got != GroupByDirectory {
+		t.Fatalf("directory：%q %v", got, err)
+	}
+	if _, err = ParseGroupBy("extension"); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"", "  ", "EXTENSION", "ext", "dir"} {
+		_, err = ParseGroupBy(bad)
+		if err == nil || err.Code != CodeInvalidGroupBy {
+			t.Fatalf("%q 应 invalid_group_by，得到 %v", bad, err)
+		}
+	}
+}
+
+func TestGroupFilesByExtensionOrderAndTop(t *testing.T) {
+	now := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	files := []FileEntry{
+		{Path: filepath.Join("docs", "new.md"), Mtime: now},
+		{Path: filepath.Join("src", "a.TXT"), Mtime: now.Add(-time.Second)},
+		{Path: filepath.Join("docs", "old.md"), Mtime: now.Add(-2 * time.Second)},
+		{Path: filepath.Join("src", "a.tar.gz"), Mtime: now.Add(-3 * time.Second)},
+		{Path: filepath.Join("src", ".gitignore"), Mtime: now.Add(-4 * time.Second)},
+	}
+	selected := SelectRecent(files, now, 0, 0, TimeMtime)
+	groups := GroupFilesBy(selected, GroupByExtension)
+	if len(groups) != 4 {
+		t.Fatalf("应 4 组：%+v", groups)
+	}
+	if groups[0].Extension == nil || *groups[0].Extension != ".md" || groups[0].Count != 2 || groups[0].Dir != "" {
+		t.Fatalf("首现组应为 .md：%+v", groups[0])
+	}
+	if filepath.Base(groups[0].Files[0].Path) != "new.md" || filepath.Base(groups[0].Files[1].Path) != "old.md" {
+		t.Fatalf("组内应保持原顺序：%+v", groups[0].Files)
+	}
+	if groups[1].Extension == nil || *groups[1].Extension != ".txt" || groups[1].Count != 1 {
+		t.Fatalf("第二组应为 .txt：%+v", groups[1])
+	}
+	if groups[2].Extension == nil || *groups[2].Extension != ".gz" {
+		t.Fatalf("多重后缀应为 .gz：%+v", groups[2])
+	}
+	if groups[3].Extension == nil || *groups[3].Extension != "" || groups[3].Count != 1 {
+		t.Fatalf("点文件应归无扩展：%+v", groups[3])
+	}
+
+	topped := SelectRecent(files, now, 0, 2, TimeMtime)
+	topGroups := GroupFilesBy(topped, GroupByExtension)
+	if len(topped) != 2 || len(topGroups) != 2 || topGroups[0].Count != 1 || topGroups[1].Count != 1 {
+		t.Fatalf("全局 top=2 后再分组，不是每组各取：selected=%+v groups=%+v", topped, topGroups)
+	}
+	if *topGroups[0].Extension != ".md" || *topGroups[1].Extension != ".txt" {
+		t.Fatalf("top 后首现顺序应为 .md 然后 .txt：%+v", topGroups)
+	}
+}
+
+func TestGroupJSONShape(t *testing.T) {
+	dirGroups := GroupFiles([]FileEntry{{Path: filepath.Join("src", "a.txt")}})
+	raw, err := json.Marshal(dirGroups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "extension") || strings.Contains(string(raw), "group_by") {
+		t.Fatalf("目录组 JSON 不得含 extension：%s", raw)
+	}
+	if !strings.Contains(string(raw), `"dir"`) {
+		t.Fatalf("目录组应含 dir：%s", raw)
+	}
+
+	extGroups := GroupFilesBy([]FileEntry{{Path: filepath.Join("src", ".gitignore")}}, GroupByExtension)
+	raw, err = json.Marshal(extGroups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if strings.Contains(text, `"dir"`) {
+		t.Fatalf("扩展名组不得含 dir：%s", text)
+	}
+	if !strings.Contains(text, `"extension":""`) {
+		t.Fatalf("无扩展应明确为空字符串：%s", text)
 	}
 }
 

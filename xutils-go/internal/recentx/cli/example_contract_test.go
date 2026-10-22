@@ -62,7 +62,7 @@ func linesSortedNewestFirst(t *testing.T, stdout string) {
 	}
 }
 
-// TestExampleContract 覆盖 --help 五条示例（设计文档 §2.5 / conventions §6）。
+// TestExampleContract 覆盖 --help 示例（设计文档 §2.5 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	tree := fixtureTree(t)
 
@@ -86,7 +86,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "recentx" || env.Command != "recentx" || env.Version != "0.4.1" || !env.OK {
+		if env.Tool != "recentx" || env.Command != "recentx" || env.Version != core.Version || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -196,6 +196,9 @@ func TestExampleContract(t *testing.T) {
 		if env.Result == nil || !env.Result.Group || env.Result.Groups == nil {
 			t.Fatalf("group JSON：%+v", env.Result)
 		}
+		if strings.Contains(jout, `"group_by"`) || strings.Contains(jout, `"extension"`) {
+			t.Fatalf("单独 --group 的 JSON 不得出现 group_by 或 extension：%s", jout)
+		}
 		if env.Result.Count != len(env.Result.Files) {
 			t.Fatalf("count 应等于 files：%d vs %d", env.Result.Count, len(env.Result.Files))
 		}
@@ -251,6 +254,103 @@ func TestExampleContract(t *testing.T) {
 			if f.CtimeStamp != "" {
 				t.Fatalf("不应填 ctime：%+v", f)
 			}
+		}
+	})
+
+	t.Run("example7_group_by_extension", func(t *testing.T) {
+		out, errb, exit := runCLI("--group-by", "extension", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if !strings.Contains(out, "\n.cpp\n") && !strings.HasPrefix(out, ".cpp\n") {
+			t.Fatalf("应有 .cpp 组标题：%q", out)
+		}
+		if !strings.Contains(out, "\n.gz\n") && !strings.HasPrefix(out, ".gz\n") {
+			t.Fatalf("app.tar.gz 应归入 .gz：%q", out)
+		}
+		if !strings.Contains(out, "app.tar.gz") {
+			t.Fatalf("应列出 app.tar.gz：%q", out)
+		}
+		sawFull := false
+		for _, line := range strings.Split(out, "\n") {
+			if !strings.Contains(line, "\t") || !strings.Contains(line, "app.tar.gz") {
+				continue
+			}
+			parts := strings.SplitN(line, "\t", 2)
+			if strings.ContainsAny(parts[1], `/\`) {
+				sawFull = true
+			}
+		}
+		if !sawFull {
+			t.Fatalf("扩展名组内应是完整路径：%q", out)
+		}
+
+		jout, errb, exit := runCLI("--json", "--group-by", "extension", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("json extension 应 0，得到 %d out=%q err=%q", exit, jout, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(jout), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Result == nil || !env.Result.Group || env.Result.GroupBy != core.GroupByExtension {
+			t.Fatalf("group_by：%+v", env.Result)
+		}
+		if env.Result.Count != len(env.Result.Files) {
+			t.Fatalf("count=%d files=%d", env.Result.Count, len(env.Result.Files))
+		}
+		grouped := 0
+		var gz []string
+		for _, g := range env.Result.Groups {
+			grouped += g.Count
+			if g.Dir != "" || g.Extension == nil {
+				t.Fatalf("扩展名组不得使用 dir：%+v", g)
+			}
+			if *g.Extension == ".gz" {
+				for _, f := range g.Files {
+					gz = append(gz, filepath.ToSlash(f.Path))
+				}
+			}
+			if *g.Extension == ".tar.gz" || *g.Extension == ".tar" {
+				t.Fatalf("多重后缀应只取最后一段：%q", *g.Extension)
+			}
+		}
+		if grouped != env.Result.Count {
+			t.Fatalf("groups 应划分 files：grouped=%d count=%d", grouped, env.Result.Count)
+		}
+		joined := strings.Join(gz, "\n")
+		if !strings.Contains(joined, "app.tar.gz") {
+			t.Fatalf(".gz 组应含 app.tar.gz：%v", gz)
+		}
+	})
+
+	t.Run("example8_group_by_directory", func(t *testing.T) {
+		legacy, errb, exit := runCLI("--group", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("legacy group 应 0，得到 %d err=%q", exit, errb)
+		}
+		out, errb, exit := runCLI("--group-by", "directory", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("应 0，得到 %d out=%q err=%q", exit, out, errb)
+		}
+		if out != legacy {
+			t.Fatalf("--group-by directory 人类轨应与 --group 相同：\nexplicit=%q\nlegacy=%q", out, legacy)
+		}
+
+		jlegacy, errb, exit := runCLI("--json", "--group", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("json legacy 应 0，得到 %d err=%q", exit, errb)
+		}
+		jout, errb, exit := runCLI("--json", "--group-by", "directory", tree)
+		if exit != core.ExitOK {
+			t.Fatalf("json directory 应 0，得到 %d err=%q", exit, errb)
+		}
+		const marker = "\n    \"group_by\": \"directory\","
+		if !strings.Contains(jout, marker) {
+			t.Fatalf("显式 directory 应写出 group_by：%s", jout)
+		}
+		if strings.Replace(jout, marker, "", 1) != jlegacy {
+			t.Fatalf("除 group_by 外 JSON 应与单独 --group 相同")
 		}
 	})
 }

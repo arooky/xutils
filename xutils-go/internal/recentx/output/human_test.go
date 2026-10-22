@@ -72,6 +72,46 @@ func TestFormatResultGrouped(t *testing.T) {
 	}
 }
 
+func TestFormatResultExtensionGrouped(t *testing.T) {
+	mt := time.Date(2026, 10, 22, 12, 0, 0, 0, time.UTC)
+	newer := core.FormatMtime(mt)
+	older := core.FormatMtime(mt.Add(-2 * time.Second))
+	txt := ".txt"
+	none := ""
+	a := filepath.Join("dirA", "note.txt")
+	b := filepath.Join("dirB", "note.txt")
+	dot := filepath.Join("dirC", ".gitignore")
+	r := &core.RecentReport{
+		Group:   true,
+		GroupBy: core.GroupByExtension,
+		Groups: []core.FileGroup{
+			{
+				Extension: &txt,
+				Count:     2,
+				Files: []core.FileEntry{
+					{Path: a, Stamp: newer},
+					{Path: b, Stamp: older},
+				},
+			},
+			{
+				Extension: &none,
+				Count:     1,
+				Files:     []core.FileEntry{{Path: dot, Stamp: older}},
+			},
+		},
+	}
+	got := FormatResult(r, false)
+	want := ".txt\n" + newer + "\t" + a + "\n" + older + "\t" + b + "\n\n(no extension)\n" + older + "\t" + dot
+	if got != want {
+		t.Fatalf("extension grouped=%q want %q", got, want)
+	}
+	got = FormatResult(r, true)
+	want = ".txt\n" + a + "\n" + b + "\n\n(no extension)\n" + dot
+	if got != want {
+		t.Fatalf("extension quiet=%q want %q", got, want)
+	}
+}
+
 func TestFormatResultUsesChosenStamp(t *testing.T) {
 	mt := time.Date(2026, 9, 17, 12, 0, 0, 0, time.UTC)
 	at := mt.Add(-time.Hour)

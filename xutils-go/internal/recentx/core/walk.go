@@ -56,7 +56,14 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 	report.Count = len(selected)
 	if req.Group {
 		report.Group = true
-		report.Groups = GroupFiles(selected)
+		by := req.GroupBy
+		if by == "" {
+			by = GroupByDirectory
+		}
+		report.Groups = GroupFilesBy(selected, by)
+		if req.ExplicitGroupBy {
+			report.GroupBy = by
+		}
 	}
 
 	if len(report.Errors) > 0 {

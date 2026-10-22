@@ -75,16 +75,20 @@ func formatGrouped(report *core.RecentReport, quiet bool) string {
 	if len(report.Groups) == 0 {
 		return ""
 	}
+	extMode := report.GroupBy == core.GroupByExtension
 	var b strings.Builder
 	for i, g := range report.Groups {
 		if i > 0 {
 			b.WriteByte('\n')
 			b.WriteByte('\n')
 		}
-		b.WriteString(g.Dir)
+		b.WriteString(groupTitle(g, extMode))
 		for _, it := range g.Files {
 			b.WriteByte('\n')
 			name := filepath.Base(it.Path)
+			if extMode {
+				name = it.Path
+			}
 			if quiet {
 				b.WriteString(name)
 				continue
@@ -95,6 +99,16 @@ func formatGrouped(report *core.RecentReport, quiet bool) string {
 		}
 	}
 	return b.String()
+}
+
+func groupTitle(g core.FileGroup, extMode bool) string {
+	if !extMode {
+		return g.Dir
+	}
+	if g.Extension == nil || *g.Extension == "" {
+		return "(no extension)"
+	}
+	return *g.Extension
 }
 
 func displayStamp(it core.FileEntry) string {
