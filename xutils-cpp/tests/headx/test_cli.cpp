@@ -514,10 +514,10 @@ std::filesystem::path write_temp_pe(std::string_view name, const std::vector<uns
 
 }  // namespace
 
-TEST_CASE("headx -V 输出 headx 0.7.2") {
+TEST_CASE("headx -V 输出 headx 0.8.0") {
     const auto r = run_headx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("headx 0.7.2") != std::string::npos);
+    CHECK(strip_cr(r.out).find("headx 0.8.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.6 示例与退出码") {
@@ -549,7 +549,7 @@ TEST_CASE("--json 无路径 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.7.2");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["command"] == "headx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -572,7 +572,7 @@ TEST_CASE("§2.6 示例 2：main.cpp --json kind=text") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.7.2");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["command"] == "headx");
     REQUIRE(j["result"]["files"].is_array());
     CHECK(j["result"]["files"][0]["kind"] == "text");
@@ -818,7 +818,7 @@ TEST_CASE("临时 zip 默认无 entries 键；--entries 列出文件名") {
     const auto listed = run_headx({"--entries", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.7.2");
+    CHECK(jl["version"] == "0.8.0");
     CHECK(jl["result"]["files"][0]["kind"] == "zip");
     REQUIRE(jl["result"]["files"][0]["zip"]["entries"].is_array());
     CHECK(jl["result"]["files"][0]["zip"]["entries"].size() == 2);
@@ -896,7 +896,7 @@ TEST_CASE("临时 png 默认无 chunks 键；--chunks 列出 IHDR 之后") {
     const auto listed = run_headx({"--chunks", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.7.2");
+    CHECK(jl["version"] == "0.8.0");
     CHECK(jl["result"]["files"][0]["kind"] == "png");
     REQUIRE(jl["result"]["files"][0]["png"]["chunks"].is_array());
     CHECK(jl["result"]["files"][0]["png"]["chunks"].size() == 2);
@@ -945,7 +945,7 @@ TEST_CASE("§2.6 示例 5：--pe 用于非 PE → 退出码 3") {
     CHECK(js.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(js.out));
     CHECK(j["ok"] == false);
-    CHECK(j["version"] == "0.7.2");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["files"][0]["ok"] == false);
     CHECK(j["result"]["files"][0]["kind"].is_null());
     CHECK(j["result"]["files"][0]["error"]["code"] == "invalid_input");
@@ -968,7 +968,7 @@ TEST_CASE("默认嗅探 PE 无 sections/imports；--pe 列出节表") {
     const auto listed = run_headx({"--pe", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.7.2");
+    CHECK(jl["version"] == "0.8.0");
     CHECK(jl["result"]["files"][0]["kind"] == "pe");
     REQUIRE(jl["result"]["files"][0]["pe"]["sections"].is_array());
     CHECK_FALSE(jl["result"]["files"][0]["pe"]["sections"].empty());
@@ -1059,7 +1059,7 @@ TEST_CASE("合成 Mach-O --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.7.2");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["files"][0]["kind"] == "macho");
     CHECK(j["result"]["files"][0]["macho"]["fat"] == false);
     CHECK(j["result"]["files"][0]["macho"]["bits"] == "64");
@@ -1113,6 +1113,8 @@ TEST_CASE("非 Mach-O JSON 含 macho null") {
     CHECK(j["result"]["files"][0]["macho"].is_null());
     CHECK(j["result"]["files"][0]["wasm"].is_null());
     CHECK(j["result"]["files"][0]["webp"].is_null());
+    CHECK(j["result"]["files"][0]["bmp"].is_null());
+    CHECK(j["result"]["files"][0]["tiff"].is_null());
     const auto human = run_headx({kMainRel});
     const auto hout = strip_cr(human.out);
     CHECK(hout.find("Fat:") == std::string::npos);
@@ -1126,7 +1128,7 @@ TEST_CASE("合成 WASM 8 字节 --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.7.2");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["files"][0]["kind"] == "wasm");
     CHECK(j["result"]["files"][0]["wasm"]["version"] == 1);
     CHECK(j["result"]["files"][0]["macho"].is_null());
@@ -1194,6 +1196,18 @@ std::vector<unsigned char> make_vp8x_webp(std::uint32_t width, std::uint32_t hei
     return out;
 }
 
+std::vector<unsigned char> make_bmp_info(std::int32_t width, std::int32_t height, std::uint16_t bits_per_pixel) {
+    std::vector<unsigned char> out(14, 0);
+    out[0] = 'B';
+    out[1] = 'M';
+    put_le32(out, 40);
+    put_le32(out, static_cast<std::uint32_t>(width));
+    put_le32(out, static_cast<std::uint32_t>(height));
+    put_le16(out, 1);
+    put_le16(out, bits_per_pixel);
+    return out;
+}
+
 }  // namespace
 
 TEST_CASE("合成 WebP --json / -q") {
@@ -1203,7 +1217,7 @@ TEST_CASE("合成 WebP --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.7.2");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["result"]["files"][0]["kind"] == "webp");
     CHECK(j["result"]["files"][0]["webp"]["width"] == 10);
     CHECK(j["result"]["files"][0]["webp"]["height"] == 20);
@@ -1240,6 +1254,100 @@ TEST_CASE("stdin 最小 WebP") {
     CHECK(j["result"]["files"][0]["modified"].is_null());
     CHECK(j["result"]["files"][0]["webp"]["width"] == 10);
     CHECK(j["result"]["files"][0]["webp"]["height"] == 20);
+}
+
+TEST_CASE("合成 BMP 人类轨 JSON 与 quiet") {
+    const auto b = make_bmp_info(640, -480, 24);
+    const auto path = write_temp_png("headx-v08-bmp.bin", b);
+
+    const auto json_run = run_headx({"--json", path.string()});
+    CHECK(json_run.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(json_run.out));
+    CHECK(j["version"] == "0.8.0");
+    CHECK(j["result"]["files"][0]["kind"] == "bmp");
+    CHECK(j["result"]["files"][0]["bmp"]["width"] == 640);
+    CHECK(j["result"]["files"][0]["bmp"]["height"] == 480);
+    CHECK(j["result"]["files"][0]["bmp"]["bits_per_pixel"] == 24);
+    CHECK(j["result"]["files"][0]["tiff"].is_null());
+
+    const auto human = run_headx({path.string()});
+    CHECK(human.exit_code == 0);
+    const auto hout = strip_cr(human.out);
+    CHECK(hout.find("Kind:") != std::string::npos);
+    CHECK(hout.find("bmp") != std::string::npos);
+    CHECK(hout.find("Width:") != std::string::npos);
+    CHECK(hout.find("Height:") != std::string::npos);
+    CHECK(hout.find("Bits/pixel:") != std::string::npos);
+
+    const auto quiet = run_headx({"-q", path.string()});
+    CHECK(quiet.exit_code == 0);
+    CHECK(strip_cr(quiet.out) == "bmp\n");
+
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+TEST_CASE("stdin BMP 与截断 BMP") {
+    const auto b = make_bmp_info(10, 20, 8);
+    const std::string payload(reinterpret_cast<const char*>(b.data()), b.size());
+    const auto stdin_run = run_headx({"--json", "-"}, payload);
+    CHECK(stdin_run.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(stdin_run.out));
+    CHECK(j["result"]["files"][0]["kind"] == "bmp");
+    CHECK(j["result"]["files"][0]["size"].is_null());
+    CHECK(j["result"]["files"][0]["bmp"]["width"] == 10);
+
+    const std::string truncated(payload.data(), 25);
+    const auto short_run = run_headx({"--json", "-"}, truncated);
+    CHECK(short_run.exit_code == 0);
+    const auto short_json = nlohmann::json::parse(strip_cr(short_run.out));
+    CHECK(short_json["result"]["files"][0]["kind"] != "bmp");
+    CHECK(short_json["result"]["files"][0]["bmp"].is_null());
+
+    const std::string without_bpp(payload.data(), 26);
+    const auto partial_run = run_headx({"--json", "-"}, without_bpp);
+    CHECK(partial_run.exit_code == 0);
+    const auto partial_json = nlohmann::json::parse(strip_cr(partial_run.out));
+    CHECK(partial_json["result"]["files"][0]["kind"] == "bmp");
+    CHECK(partial_json["result"]["files"][0]["bmp"]["width"] == 10);
+    CHECK(partial_json["result"]["files"][0]["bmp"]["height"] == 20);
+    CHECK(partial_json["result"]["files"][0]["bmp"]["bits_per_pixel"].is_null());
+}
+
+TEST_CASE("合成 TIFF 人类轨 JSON quiet 与 BigTIFF stdin") {
+    const std::vector<unsigned char> classic = {0x4d, 0x4d, 0x00, 0x2a};
+    const auto path = write_temp_png("headx-v08-tiff.bin", classic);
+
+    const auto json_run = run_headx({"--json", path.string()});
+    CHECK(json_run.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(json_run.out));
+    CHECK(j["result"]["files"][0]["kind"] == "tiff");
+    CHECK(j["result"]["files"][0]["tiff"]["byte_order"] == "big");
+    CHECK(j["result"]["files"][0]["tiff"]["bigtiff"] == false);
+    CHECK(j["result"]["files"][0]["bmp"].is_null());
+
+    const auto human = run_headx({path.string()});
+    CHECK(human.exit_code == 0);
+    const auto hout = strip_cr(human.out);
+    CHECK(hout.find("tiff") != std::string::npos);
+    CHECK(hout.find("Byte order:") != std::string::npos);
+    CHECK(hout.find("BigTIFF:") != std::string::npos);
+
+    const auto quiet = run_headx({"-q", path.string()});
+    CHECK(quiet.exit_code == 0);
+    CHECK(strip_cr(quiet.out) == "tiff\n");
+
+    const std::string bigtiff("II\x2b\x00", 4);
+    const auto stdin_run = run_headx({"--json", "-"}, bigtiff);
+    CHECK(stdin_run.exit_code == 0);
+    const auto stdin_json = nlohmann::json::parse(strip_cr(stdin_run.out));
+    CHECK(stdin_json["result"]["files"][0]["kind"] == "tiff");
+    CHECK(stdin_json["result"]["files"][0]["tiff"]["byte_order"] == "little");
+    CHECK(stdin_json["result"]["files"][0]["tiff"]["bigtiff"] == true);
+    CHECK(stdin_json["result"]["files"][0]["size"].is_null());
+
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
 }
 
 TEST_CASE("退出码 5 无权限") {

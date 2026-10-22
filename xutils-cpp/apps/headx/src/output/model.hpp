@@ -75,6 +75,17 @@ struct WebpDetail {
     std::optional<std::uint32_t> height;
 };
 
+struct BmpDetail {
+    std::optional<std::int64_t> width;
+    std::optional<std::uint64_t> height;
+    std::optional<std::uint16_t> bits_per_pixel;
+};
+
+struct TiffDetail {
+    std::string byte_order;
+    bool bigtiff = false;
+};
+
 struct ZipDetail {
     bool local = false;
     std::optional<std::vector<std::string>> entries;
@@ -110,6 +121,8 @@ struct FileReport {
     std::optional<JpegDetail> jpeg;
     std::optional<GifDetail> gif;
     std::optional<WebpDetail> webp;
+    std::optional<BmpDetail> bmp;
+    std::optional<TiffDetail> tiff;
     std::optional<ZipDetail> zip;
     std::optional<PdfDetail> pdf;
     std::optional<JsonDetail> json;

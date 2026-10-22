@@ -3241,7 +3241,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.7\.2' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.8\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -3360,6 +3360,50 @@ if ($needHeadx) {
             $o.ok -eq $true -and $o.result.files[0].kind -eq 'webp' -and
                 $o.result.files[0].webp.width -eq 10 -and
                 $o.result.files[0].webp.height -eq 20
+        }
+
+    # BITMAPINFOHEADER：10x-20、24 bpp
+    $headxBmp = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v08-smoke-bmp.bin'
+    $bmpBytes = [byte[]]@(
+        0x42, 0x4D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x28, 0x00, 0x00, 0x00,
+        0x0A, 0x00, 0x00, 0x00,
+        0xEC, 0xFF, 0xFF, 0xFF,
+        0x01, 0x00, 0x18, 0x00
+    )
+    [System.IO.File]::WriteAllBytes($headxBmp, $bmpBytes)
+    Invoke-Case -Name '合成 BMP kind=bmp' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxBmp) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'bmp' -and
+                $o.result.files[0].bmp.width -eq 10 -and
+                $o.result.files[0].bmp.height -eq 20 -and
+                $o.result.files[0].bmp.bits_per_pixel -eq 24
+        }
+
+    $headxBmpTruncated = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v08-smoke-bmp-truncated.bin'
+    [System.IO.File]::WriteAllBytes($headxBmpTruncated, $bmpBytes[0..24])
+    Invoke-Case -Name '截断 BMP 不误判' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxBmpTruncated) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].kind -ne 'bmp' -and $null -eq $o.result.files[0].bmp
+        }
+
+    $headxTiff = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v08-smoke-bigtiff.bin'
+    [System.IO.File]::WriteAllBytes($headxTiff, [byte[]]@(0x49, 0x49, 0x2B, 0x00))
+    Invoke-Case -Name '合成 BigTIFF kind=tiff' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxTiff) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'tiff' -and
+                $o.result.files[0].tiff.byte_order -eq 'little' -and
+                $o.result.files[0].tiff.bigtiff -eq $true
         }
 }
 

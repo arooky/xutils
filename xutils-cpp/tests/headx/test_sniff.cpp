@@ -3,6 +3,7 @@
 #include <doctest/doctest.h>
 
 #include <cstdint>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -336,6 +337,31 @@ void put_le16(std::vector<unsigned char>& b, std::uint16_t v) {
     b.push_back(static_cast<unsigned char>(v >> 8));
 }
 
+std::vector<unsigned char> bmp_core(std::uint16_t width, std::uint16_t height, std::uint16_t bits_per_pixel) {
+    std::vector<unsigned char> b(14, 0);
+    b[0] = 'B';
+    b[1] = 'M';
+    put_le32(b, 12);
+    put_le16(b, width);
+    put_le16(b, height);
+    put_le16(b, 1);
+    put_le16(b, bits_per_pixel);
+    return b;
+}
+
+std::vector<unsigned char> bmp_info(std::int32_t width, std::int32_t height, std::uint16_t bits_per_pixel,
+                                    std::uint32_t dib_size = 40) {
+    std::vector<unsigned char> b(14, 0);
+    b[0] = 'B';
+    b[1] = 'M';
+    put_le32(b, dib_size);
+    put_le32(b, static_cast<std::uint32_t>(width));
+    put_le32(b, static_cast<std::uint32_t>(height));
+    put_le16(b, 1);
+    put_le16(b, bits_per_pixel);
+    return b;
+}
+
 void put_fourcc(std::vector<unsigned char>& b, std::string_view tag) {
     b.insert(b.end(), tag.begin(), tag.end());
 }
@@ -418,4 +444,89 @@ TEST_CASE("WebP 不足 12 字节与 WAVE 不命中") {
     put_le32(wave, 4);
     put_fourcc(wave, "WAVE");
     CHECK(sniff(wave).kind != "webp");
+}
+
+TEST_CASE("BMP CORE 与 INFO 头字段") {
+    const auto core = sniff(bmp_core(320, 200, 8));
+    CHECK(core.kind == "bmp");
+    REQUIRE(core.bmp);
+    CHECK(core.bmp->width == 320);
+    CHECK(core.bmp->height == 200);
+    CHECK(core.bmp->bits_per_pixel == 8);
+
+    const auto info = sniff(bmp_info(640, 480, 24));
+    CHECK(info.kind == "bmp");
+    REQUIRE(info.bmp);
+    CHECK(info.bmp->width == 640);
+    CHECK(info.bmp->height == 480);
+    CHECK(info.bmp->bits_per_pixel == 24);
+}
+
+TEST_CASE("BMP 支持的 DIB 长度与负高度") {
+    for (const std::uint32_t dib_size : {40u, 52u, 56u, 108u, 124u}) {
+        const auto r = sniff(bmp_info(10, -20, 32, dib_size));
+        CAPTURE(dib_size);
+        CHECK(r.kind == "bmp");
+        REQUIRE(r.bmp);
+        CHECK(r.bmp->width == 10);
+        CHECK(r.bmp->height == 20);
+        CHECK(r.bmp->bits_per_pixel == 32);
+    }
+}
+
+TEST_CASE("BMP INT32_MIN 高度安全取绝对值") {
+    const auto r = sniff(bmp_info(1, std::numeric_limits<std::int32_t>::min(), 1));
+    CHECK(r.kind == "bmp");
+    REQUIRE(r.bmp);
+    CHECK(r.bmp->height == 2147483648ull);
+}
+
+TEST_CASE("BMP 非法 DIB 长度与字段截断") {
+    CHECK(sniff(bmp_info(1, 1, 24, 16)).kind != "bmp");
+
+    auto truncated = bmp_info(1, 1, 24);
+    truncated.resize(25);
+    CHECK(sniff(truncated).kind != "bmp");
+    CHECK(sniff(bytes({'B', 'M'})).kind != "bmp");
+
+    auto without_bpp = bmp_info(7, 9, 24);
+    without_bpp.resize(26);
+    const auto r = sniff(without_bpp);
+    CHECK(r.kind == "bmp");
+    REQUIRE(r.bmp);
+    CHECK(r.bmp->width == 7);
+    CHECK(r.bmp->height == 9);
+    CHECK_FALSE(r.bmp->bits_per_pixel.has_value());
+}
+
+TEST_CASE("TIFF classic 与 BigTIFF 大小端") {
+    const auto classic_le = sniff(bytes({0x49, 0x49, 0x2a, 0x00}));
+    CHECK(classic_le.kind == "tiff");
+    REQUIRE(classic_le.tiff);
+    CHECK(classic_le.tiff->byte_order == "little");
+    CHECK(classic_le.tiff->bigtiff == false);
+
+    const auto classic_be = sniff(bytes({0x4d, 0x4d, 0x00, 0x2a}));
+    CHECK(classic_be.kind == "tiff");
+    REQUIRE(classic_be.tiff);
+    CHECK(classic_be.tiff->byte_order == "big");
+    CHECK(classic_be.tiff->bigtiff == false);
+
+    const auto big_le = sniff(bytes({0x49, 0x49, 0x2b, 0x00}));
+    CHECK(big_le.kind == "tiff");
+    REQUIRE(big_le.tiff);
+    CHECK(big_le.tiff->byte_order == "little");
+    CHECK(big_le.tiff->bigtiff == true);
+
+    const auto big_be = sniff(bytes({0x4d, 0x4d, 0x00, 0x2b}));
+    CHECK(big_be.kind == "tiff");
+    REQUIRE(big_be.tiff);
+    CHECK(big_be.tiff->byte_order == "big");
+    CHECK(big_be.tiff->bigtiff == true);
+}
+
+TEST_CASE("TIFF 截断与版本不匹配不命中") {
+    CHECK(sniff(bytes({0x49, 0x49, 0x2a})).kind != "tiff");
+    CHECK(sniff(bytes({0x49, 0x49, 0x2c, 0x00})).kind != "tiff");
+    CHECK(sniff(bytes({0x4d, 0x4d, 0x2a, 0x00})).kind != "tiff");
 }

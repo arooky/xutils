@@ -72,6 +72,14 @@ nlohmann::json opt_u32(const std::optional<std::uint32_t>& v) {
     return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
 }
 
+nlohmann::json opt_i64(const std::optional<std::int64_t>& v) {
+    return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
+}
+
+nlohmann::json opt_u16(const std::optional<std::uint16_t>& v) {
+    return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
+}
+
 nlohmann::json opt_int(const std::optional<int>& v) {
     return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
 }
@@ -158,6 +166,18 @@ nlohmann::json file_json(const FileReport& f) {
         j["webp"] = {{"width", opt_u32(f.webp->width)}, {"height", opt_u32(f.webp->height)}};
     } else {
         j["webp"] = nullptr;
+    }
+    if (f.bmp) {
+        j["bmp"] = {{"width", opt_i64(f.bmp->width)},
+                    {"height", opt_u64(f.bmp->height)},
+                    {"bits_per_pixel", opt_u16(f.bmp->bits_per_pixel)}};
+    } else {
+        j["bmp"] = nullptr;
+    }
+    if (f.tiff) {
+        j["tiff"] = {{"byte_order", f.tiff->byte_order}, {"bigtiff", f.tiff->bigtiff}};
+    } else {
+        j["tiff"] = nullptr;
     }
     if (f.zip) {
         nlohmann::json z = {{"local", f.zip->local}};
@@ -309,6 +329,21 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
             kv(out, "Width", std::to_string(*f.webp->width));
             kv(out, "Height", std::to_string(*f.webp->height));
         }
+    }
+    if (f.bmp) {
+        if (f.bmp->width) {
+            kv(out, "Width", std::to_string(*f.bmp->width));
+        }
+        if (f.bmp->height) {
+            kv(out, "Height", std::to_string(*f.bmp->height));
+        }
+        if (f.bmp->bits_per_pixel) {
+            kv(out, "Bits/pixel", std::to_string(*f.bmp->bits_per_pixel));
+        }
+    }
+    if (f.tiff) {
+        kv(out, "Byte order", f.tiff->byte_order);
+        kv(out, "BigTIFF", f.tiff->bigtiff ? "true" : "false");
     }
     if (f.zip) {
         kv(out, "Local", f.zip->local ? "true" : "false");

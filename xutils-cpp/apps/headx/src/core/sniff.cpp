@@ -6,6 +6,7 @@
 #include "zip_cd.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -35,6 +36,10 @@ std::uint32_t le32(std::span<const unsigned char> b, std::size_t off) {
     return static_cast<std::uint32_t>(b[off] | (static_cast<unsigned>(b[off + 1]) << 8) |
                                       (static_cast<unsigned>(b[off + 2]) << 16) |
                                       (static_cast<unsigned>(b[off + 3]) << 24));
+}
+
+std::int32_t le_i32(std::span<const unsigned char> b, std::size_t off) {
+    return std::bit_cast<std::int32_t>(le32(b, off));
 }
 
 std::uint32_t be32(std::span<const unsigned char> b, std::size_t off) {
@@ -556,6 +561,57 @@ std::optional<output::WebpDetail> try_webp_from_prefix(std::span<const unsigned 
     return w;
 }
 
+bool supported_bmp_dib_size(std::uint32_t size) {
+    return size == 12 || size == 40 || size == 52 || size == 56 || size == 108 || size == 124;
+}
+
+std::optional<output::BmpDetail> try_bmp_from_prefix(std::span<const unsigned char> b) {
+    if (b.size() < 26 || b[0] != 'B' || b[1] != 'M') {
+        return std::nullopt;
+    }
+    const std::uint32_t dib_size = le32(b, 14);
+    if (!supported_bmp_dib_size(dib_size)) {
+        return std::nullopt;
+    }
+
+    output::BmpDetail bmp;
+    if (dib_size == 12) {
+        if (b.size() >= 22) {
+            bmp.width = le16(b, 18);
+            bmp.height = le16(b, 20);
+        }
+        if (b.size() >= 26) {
+            bmp.bits_per_pixel = le16(b, 24);
+        }
+    } else {
+        if (b.size() >= 26) {
+            bmp.width = static_cast<std::int64_t>(le_i32(b, 18));
+            const auto signed_height = static_cast<std::int64_t>(le_i32(b, 22));
+            bmp.height = static_cast<std::uint64_t>(signed_height < 0 ? -signed_height : signed_height);
+        }
+        if (b.size() >= 30) {
+            bmp.bits_per_pixel = le16(b, 28);
+        }
+    }
+    return bmp;
+}
+
+std::optional<output::TiffDetail> try_tiff_from_prefix(std::span<const unsigned char> b) {
+    if (starts_with_bytes(b, {0x49, 0x49, 0x2a, 0x00})) {
+        return output::TiffDetail{"little", false};
+    }
+    if (starts_with_bytes(b, {0x4d, 0x4d, 0x00, 0x2a})) {
+        return output::TiffDetail{"big", false};
+    }
+    if (starts_with_bytes(b, {0x49, 0x49, 0x2b, 0x00})) {
+        return output::TiffDetail{"little", true};
+    }
+    if (starts_with_bytes(b, {0x4d, 0x4d, 0x00, 0x2b})) {
+        return output::TiffDetail{"big", true};
+    }
+    return std::nullopt;
+}
+
 std::string format_mtime(const std::filesystem::path& path) {
     std::error_code ec;
     const auto ft = std::filesystem::last_write_time(path, ec);
@@ -695,6 +751,18 @@ output::FileReport sniff_prefix(std::string_view path, std::span<const unsigned 
     if (auto webp = try_webp_from_prefix(prefix)) {
         r.kind = "webp";
         r.webp = std::move(*webp);
+        return r;
+    }
+
+    if (auto bmp = try_bmp_from_prefix(prefix)) {
+        r.kind = "bmp";
+        r.bmp = std::move(*bmp);
+        return r;
+    }
+
+    if (auto tiff = try_tiff_from_prefix(prefix)) {
+        r.kind = "tiff";
+        r.tiff = std::move(*tiff);
         return r;
     }
 

@@ -1,17 +1,17 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.7.2 补丁定稿 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.7.2 · 日期：2026-10-18
+> 状态：v0.8.0 定稿 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.8.0 · 日期：2026-10-22
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别从 §10 升格为定稿：识别 `RIFF....WEBP`。`kind=webp`。能从 VP8 / VP8L / VP8X 读出宽高则写入 JSON `webp.width` / `webp.height`（整数像素）；读不出则字段为 `null`，仍报 `kind=webp`。缺省不加新 flag。不做 `--hex`、BMP，不解码像素、不做动画帧列表。v0.7.1 是补丁：不新增格式、flag 或依赖。可 seek 的 PE 在使用 `e_lfanew` 之前先校验文件大小与 `streamoff` 范围，合法远偏移只 seek 并读取所需 PE 头，不按偏移分配中间空洞；RVA→文件偏移的区间用 64 位计算，避免 `uint32` 加法回绕。v0.7.2 是补丁：不新增格式、flag、依赖或 workflow。路径输入只允许普通文件；直接路径与符号链接的跟随目标都用 `status` / `is_regular_file` 确认。FIFO、socket、字符设备、块设备等非普通文件立即 `invalid_input` / 退出码 **3**，不调用 `file_size`、不打开。显式 `-` 的 stdin 仍可读管道。目录仍 `is_directory` / **3**，缺失仍 **4**，权限仍 **5**。
+> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别升格为定稿。v0.7.1 修复 PE 远偏移与 RVA 回绕，v0.7.2 在打开前拒绝非普通文件。v0.8 新增 BMP 与 TIFF/BigTIFF 只读头识别：BMP 仅接受 `BM`、受支持 DIB 长度和至少 26 字节前缀，输出宽、高、位深；TIFF 仅识别大小端与 classic/BigTIFF 魔数。不新增 flag、依赖或 workflow，不遍历 TIFF IFD，不解码像素。
 > CMake 根与 `.github/workflows/release-cpp.yml` 的 `headx-v*` 已覆盖。不新增 vcpkg 依赖。平坦式 `headx [options] <path>...` 已按本文契约实现。
 
 ## 1. 一句话定位
 
-headx 根据文件头部魔数与少量固定偏移字段，报告文件的结构类型（文本 / JSON / PE / ELF / Mach-O / WASM / PNG / JPEG / GIF / WebP / 常见图片等）；对 zip 可用 `--entries` 列出中央目录文件名，对 png 可用 `--chunks` 列出 IHDR 之后的 chunk 类型与长度，对 pe 可用 `--pe` 列出节表与导入 DLL 名。**默认只读，不创建、不覆盖、不删除、不解压任何文件。**
+headx 根据文件头部魔数与少量固定偏移字段，报告文件的结构类型（文本 / JSON / PE / ELF / Mach-O / WASM / PNG / JPEG / GIF / WebP / BMP / TIFF 等）；对 zip 可用 `--entries` 列出中央目录文件名，对 png 可用 `--chunks` 列出 IHDR 之后的 chunk 类型与长度，对 pe 可用 `--pe` 列出节表与导入 DLL 名。**默认只读，不创建、不覆盖、不删除、不解压任何文件。**
 
 核心边界（防止功能膨胀）：
 
-- 只做「看文件头猜类型 + 抽出少量头部字段」；zip 的 `--entries` 只读中央目录文件名，不解码压缩流、不校验 CRC、不列大小/方法。png 的 `--chunks` 只列 IHDR 之后的类型与长度，不校验 CRC、不解码 tEXt / IDAT。`--pe` 只列节表三字段与导入 DLL 名，不解析 thunk / 导入符号。Mach-O 只读魔数与少量头字段（thin：cpu / filetype；fat：nfat_arch），不解析 load command，不解码 fat slice。WASM 只读 8 字节魔数与 version，不解析 section / name 自定义段。WebP 只读 `RIFF....WEBP` 与 VP8 / VP8L / VP8X 宽高，不解码像素、不列 ANMF 动画帧。
+- 只做「看文件头猜类型 + 抽出少量头部字段」；zip 的 `--entries` 只读中央目录文件名，不解码压缩流、不校验 CRC、不列大小/方法。png 的 `--chunks` 只列 IHDR 之后的类型与长度，不校验 CRC、不解码 tEXt / IDAT。`--pe` 只列节表三字段与导入 DLL 名，不解析 thunk / 导入符号。Mach-O 只读魔数与少量头字段（thin：cpu / filetype；fat：nfat_arch），不解析 load command，不解码 fat slice。WASM 只读 8 字节魔数与 version，不解析 section / name 自定义段。WebP 只读 `RIFF....WEBP` 与 VP8 / VP8L / VP8X 宽高，不解码像素、不列 ANMF 动画帧。BMP 只读文件头后的 DIB 固定字段；TIFF 只读四字节大小端与版本魔数，不遍历 IFD。
 - 不当 hexdump 替代品：本版**不**提供 `--hex`（会撞上 hexdump 边界，见 §6 / §10）。
 - 不按扩展名猜测类型；扩展名只是路径的一部分，识别一律看内容。
 - 不递归目录：路径必须是普通文件或显式 `-`（stdin）。
@@ -42,12 +42,13 @@ JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex
 | v0.6（已发布） | WASM：识别 `\0asm` + little-endian version；`kind=wasm`；JSON `wasm.version`；无新 flag | 已发布 `headx-v0.6.0`（本版不覆盖） |
 | v0.7（已发布） | WebP：识别 `RIFF....WEBP`；`kind=webp`；JSON `webp.width` / `webp.height`（读不出则为 `null`）；无新 flag | 已发布 `headx-v0.7.0`（本版不覆盖） |
 | v0.7.1（已发布） | 无新格式、无新 flag | 可 seek 的 `e_lfanew` 先校验文件大小与 `streamoff`；合法远偏移只 seek 并读取 PE 头，不按偏移分配空洞；`rva_to_off` 区间用 64 位，避免 uint32 加法回绕。已发布 `headx-v0.7.1`（本版不覆盖） |
-| **v0.7.2（本版）** | 无新格式、无新 flag | 直接路径与符号链接目标都必须是普通文件。FIFO、socket、字符/块设备等非普通文件立即退出码 **3** / `invalid_input`，不打开。显式 `-` 仍可读管道 |
-| v0.8+（扩展，仅记录不实现） | `--hex` 前缀转储、BMP / TIFF、`--guess` 置信度、Mach-O load command、WASM section | 见 §10 |
+| v0.7.2（已发布补丁） | 无新格式、无新 flag | 直接路径与符号链接目标都必须是普通文件。FIFO、socket、字符/块设备等非普通文件立即退出码 **3** / `invalid_input`，不打开。显式 `-` 仍可读管道。已发布 `headx-v0.7.2`（本版不覆盖） |
+| **v0.8（本版）** | BMP 与 TIFF/BigTIFF 只读头识别；无新 flag | BMP 输出宽、高、位深；TIFF 输出字节序与 BigTIFF 标记；不遍历 IFD、不解码像素 |
+| v0.9+（扩展，仅记录不实现） | `--hex` 前缀转储、`--guess` 置信度、Mach-O load command、WASM section | 见 §10 |
 
-v0.7.1 兼容：命令面、退出码与 JSON 形状与 v0.7.0 一致（除 envelope `version` 升为 `0.7.1`）。正常 PE 的人类轨与 `pe` 对象不变。超出文件或无法装入 `streamoff` 的 `e_lfanew` 不再按偏移分配，回落前缀嗅探（小型畸形 MZ 通常为 `unknown`，退出码仍为 0）。原先因 uint32 回绕而映射失败的高位 RVA，现在按真实区间映射。不加 `--pe` 时 JSON `pe` 仍无 `sections` / `imports` 键；不加 `--chunks` 时 JSON `png` 仍无 `chunks` 键；不加 `--entries` 时 JSON `zip` 仍无 `entries` 键。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 / v0.7 测试。
+v0.7.2 兼容：目录仍 `is_directory` / **3**，缺失仍 **4**，权限仍 **5**。普通文件与指向普通文件的符号链接继续打开并跟随。直接路径或符号链接目标若不是普通文件，该条目退出码 **3**（`invalid_input`），在 `file_size` 与打开之前返回，不因 FIFO 阻塞。显式 `-` 的 stdin 仍按管道读取前缀。多路径仍不 fail-fast：最终退出码取各条目最大值；成功与失败并存时 envelope `error.code="partial_failure"`。保留 v0.7.1 的 PE 远偏移与 RVA 区间修复。
 
-v0.7.2 兼容：命令面、退出码与 JSON 形状与 v0.7.1 一致（除 envelope `version` 升为 `0.7.2`）。目录仍 `is_directory` / **3**，缺失仍 **4**，权限仍 **5**。普通文件与指向普通文件的符号链接继续打开并跟随。直接路径或符号链接目标若不是普通文件，该条目现在退出码 **3**（`invalid_input`），在 `file_size` 与打开之前返回，不再因 FIFO 阻塞。显式 `-` 的 stdin 仍按管道读取前缀。多路径仍不 fail-fast：最终退出码取各条目最大值；成功与失败并存时 envelope `error.code="partial_failure"`。不新增 flag。保留 v0.7.1 的 PE 远偏移与 RVA 区间修复，以及既有 PE / ELF / ZIP 等格式识别。保留 v0.7.1 测试。
+v0.8.0 兼容：命令面、退出码、`--entries` / `--chunks` / `--pe` 语义与 v0.7.2 一致；envelope `version` 升为 `0.8.0`，每个文件对象新增固定键 `bmp` / `tiff`（非对应 kind 时为 `null`）。BMP/TIFF 使用与普通文件相同的前缀规则，stdin 与路径输入同源；`-q` 仍只输出 kind。BMP/TIFF 上使用 `--pe` 与其它非 PE 一样返回退出码 **3**。不新增 flag、依赖或 workflow。保留全部既有格式、PE 远偏移、RVA 区间与非普通文件测试。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -60,7 +61,7 @@ v0.7.2 兼容：命令面、退出码与 JSON 形状与 v0.7.1 一致（除 enve
 | `--entries` | 对判定为 `zip` 的文件，从中央目录列出文件名（§2.7）。非 zip 忽略该 flag，行为与默认嗅探相同 |
 | `--chunks` | 对判定为 `png` 的文件，列出 IHDR 之后的 chunk 类型与长度（§2.8）。非 png 忽略该 flag，行为与默认嗅探相同。与 `--entries` 互不排斥，按 kind 各自生效 |
 | `--pe` | 对判定为 `pe` 的文件，列出节表与导入 DLL 名（§2.9）。**非 pe（嗅探已成功）→ 该条目退出码 3**，不忽略。与 `--entries` / `--chunks` 互不排斥；`--pe` 的「非 PE → 3」优先于后两者的忽略语义 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.7.2` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.8.0` |
 
 **不提供 `--dry-run`**：headx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -70,7 +71,7 @@ v0.7.2 兼容：命令面、退出码与 JSON 形状与 v0.7.1 一致（除 enve
 
 - `<path>...`：一个或多个文件路径。Windows 同时接受 `/` 与 `\`。
 - 零个路径 → 用法错误，退出码 **2**（**不**隐式读 stdin，避免 Windows 上误卡住；stdin 必须显式 `-`）。
-- `-`：从 stdin 读前缀窗口（至多 64 KiB）。`size` 与 `modified` 为 `null`。stdin 不可 seek：若 `MZ` 的 `e_lfanew` 超出已读窗口，不报 `pe`，回落后续规则（通常 `unknown`）。Mach-O 只看已读前缀（thin 4 字节魔数即可；fat 需 8 字节且 `nfat_arch` 在 0–32）。WASM 只看已读前缀（必须凑齐 8 字节：`\0asm` + LE version）。WebP 只看已读前缀（必须凑齐 12 字节：`RIFF` + 尺寸 + `WEBP`；宽高仅当前缀内有完整可解析的 VP8 / VP8L / VP8X）。`--entries` 仅当 EOCD 落在已读前缀内才列出（空归档或整包小于 64 KiB）；否则 `entries` 为空数组，kind 仍为 `zip`，退出码 0。`--chunks` 仅列出前缀内完整 chunk；超出前缀的后续 chunk 不列入，kind 仍为 `png`，退出码 0。`--pe` 仅解析前缀内完整节表与导入描述符；否则已读到的列入、缺则空数组，kind 仍为 `pe`，退出码 0。stdin 内容不是 PE 且传了 `--pe` → 退出码 **3**。
+- `-`：从 stdin 读前缀窗口（至多 64 KiB）。`size` 与 `modified` 为 `null`。stdin 不可 seek：若 `MZ` 的 `e_lfanew` 超出已读窗口，不报 `pe`，回落后续规则（通常 `unknown`）。Mach-O 只看已读前缀（thin 4 字节魔数即可；fat 需 8 字节且 `nfat_arch` 在 0–32）。WASM 只看已读前缀（必须凑齐 8 字节：`\0asm` + LE version）。WebP 只看已读前缀（必须凑齐 12 字节：`RIFF` + 尺寸 + `WEBP`；宽高仅当前缀内有完整可解析的 VP8 / VP8L / VP8X）。BMP 必须凑齐 26 字节并满足 DIB 长度白名单；TIFF/BigTIFF 必须凑齐四字节签名。`--entries` 仅当 EOCD 落在已读前缀内才列出（空归档或整包小于 64 KiB）；否则 `entries` 为空数组，kind 仍为 `zip`，退出码 0。`--chunks` 仅列出前缀内完整 chunk；超出前缀的后续 chunk 不列入，kind 仍为 `png`，退出码 0。`--pe` 仅解析前缀内完整节表与导入描述符；否则已读到的列入、缺则空数组，kind 仍为 `pe`，退出码 0。stdin 内容不是 PE 且传了 `--pe` → 退出码 **3**。
 - 路径是目录（含目录符号链接 / junction）→ 该条目 `error.code="is_directory"`，退出码 **3**。
 - 直接路径必须是普通文件。FIFO、socket、字符设备、块设备以及其它 `is_regular_file` 为假的节点 → `error.code="invalid_input"`，退出码 **3**，不打开。判定只用 `status` / `is_regular_file`，不读节点内容。`file_size` 失败不得继续打开。
 - 文件符号链接：目标是普通文件时跟随并识别目标内容。目标不存在 → 该条目 **4**。目标是目录 → `is_directory` / **3**。目标不是普通文件 → `invalid_input` / **3**，不打开。跟随目标同样用 `status` / `is_regular_file` 确认。
@@ -92,11 +93,13 @@ v0.7.2 兼容：命令面、退出码与 JSON 形状与 v0.7.1 一致（除 enve
 | 7 | `jpeg` | `FF D8 FF` | `width` / `height`（前缀窗口内找到 SOF 才有，否则 `null`） |
 | 8 | `gif` | `GIF87a` / `GIF89a` | `version` · `width` · `height` |
 | 9 | `webp` | 12 字节：`RIFF` + 4 字节 LE 尺寸（不校验文件总长）+ `WEBP` | `width` · `height`（来自第一个可解析的 VP8 / VP8L / VP8X；读不出则为 `null`） |
-| 10 | `zip` | `PK\x03\x04` / `PK\x05\x06` / `PK\x07\x08` | `local`（是否为本地文件头 `PK\x03\x04`）。`--entries` 另见 §2.7 |
-| 11 | `pdf` | 以 `%PDF-` 开头 | `pdf_version`（`%PDF-` 后至空白或 8 字符） |
-| 12 | `json` | 可选 UTF-8 BOM + 空白后首字节为 `{` 或 `[` | `top_level`（`object` / `array`）。**不**做完整 JSON 解析或合法性校验 |
-| 13 | `text` | UTF-8/UTF-16 BOM，或无 NUL 且可视为 UTF-8 文本（允许 `\t` `\n` `\r`） | `encoding`（`utf-8` / `utf-8-bom` / `utf-16le` / `utf-16be`）· `preview`（首行截断至 80 字符） |
-| 14 | `unknown` | 其余 | 仅 `magic`（前至多 8 字节） |
+| 10 | `bmp` | `BM`；offset 14 的 LE DIB 长度属于 12 / 40 / 52 / 56 / 108 / 124；前缀至少 26 字节 | `width` · `height` · `bits_per_pixel`；见 §2.13 |
+| 11 | `tiff` | classic：`II 2A 00` / `MM 00 2A`；BigTIFF：`II 2B 00` / `MM 00 2B` | `byte_order`（`little` / `big`）· `bigtiff`；见 §2.14 |
+| 12 | `zip` | `PK\x03\x04` / `PK\x05\x06` / `PK\x07\x08` | `local`（是否为本地文件头 `PK\x03\x04`）。`--entries` 另见 §2.7 |
+| 13 | `pdf` | 以 `%PDF-` 开头 | `pdf_version`（`%PDF-` 后至空白或 8 字符） |
+| 14 | `json` | 可选 UTF-8 BOM + 空白后首字节为 `{` 或 `[` | `top_level`（`object` / `array`）。**不**做完整 JSON 解析或合法性校验 |
+| 15 | `text` | UTF-8/UTF-16 BOM，或无 NUL 且可视为 UTF-8 文本（允许 `\t` `\n` `\r`） | `encoding`（`utf-8` / `utf-8-bom` / `utf-16le` / `utf-16be`）· `preview`（首行截断至 80 字符） |
+| 16 | `unknown` | 其余 | 仅 `magic`（前至多 8 字节） |
 
 Mach-O 魔数写死文件内前 4 字节（含字节序变体）：
 
@@ -116,6 +119,10 @@ thin：4 字节魔数即可报 `macho`；头不足 16 字节时 `cpu` / `filetyp
 WASM：文件内前 4 字节必须为 `\0asm`（`00 61 73 6d`），随后 4 字节按 **little-endian** 读 u32 为 `version`。必须凑齐 **8 字节** 才报 `wasm`；不足则不命中、继续后续规则。不解析 section、name 自定义段、function/export。`version` 原样给出（常见为 1，其它整数值仍报 `wasm`）。
 
 WebP：文件内前 4 字节必须为 `RIFF`，offset 8 起 4 字节必须为 `WEBP`（共 **12 字节**）。offset 4 的 LE u32 是 RIFF 尺寸字段，**不**与文件总长核对。不足 12 字节或 offset 8 不是 `WEBP`（如 `WAVE`）则不命中、继续后续规则（`RIFF` 可能落到 `text`）。宽高仅从已读前缀内完整 chunk 解析，见 §2.12。
+
+BMP：前两字节必须为 `BM`，offset 14 的 DIB header size 按 LE u32 读取且只能是 12 / 40 / 52 / 56 / 108 / 124，并且前缀至少 **26 字节**才命中。DIB 长度不在白名单或字段截断时不报 `bmp`。字段规则见 §2.13。
+
+TIFF：只看前四字节。`49 49 2a 00` / `4d 4d 00 2a` 为 classic TIFF；`49 49 2b 00` / `4d 4d 00 2b` 为 BigTIFF。其它 `II` / `MM` 前缀不命中。字段规则见 §2.14。
 
 `magic` 一律为前缀前至多 8 字节的小写 hex。人类轨带空格（`4d 5a`），JSON 不带空格（`4d5a`）。空文件 `magic` 为空字符串。
 
@@ -150,12 +157,14 @@ Preview:    # title
 - macho fat：在 Magic 之后打印 `Fat:        true`、`Endian`、`Arches:     <n>`（即 `nfat_arch`）。
 - wasm：在 Magic 之后打印 `Version:    <n>`（即 `wasm.version`）。
 - webp：能读出宽高时在 Magic 之后打印 `Width` / `Height`（对齐 jpeg）；读不出则省略这两行，Kind 仍为 `webp`。
+- bmp：字段非 null 时在 Magic 之后依次打印 `Width` / `Height` / `Bits/pixel`。
+- tiff：在 Magic 之后打印 `Byte order: little|big` 与 `BigTIFF:   true|false`。
 
 ### 2.5 stdin
 
-| 场景 | v0.7 |
+| 场景 | v0.8 |
 |------|------|
-| `headx -` | ✅ 嗅探 stdin 前缀（至多 64 KiB）；Mach-O / WASM / WebP 只看前缀（WASM 需 8 字节；WebP 需 12 字节） |
+| `headx -` | ✅ 嗅探 stdin 前缀（至多 64 KiB）；Mach-O / WASM / WebP / BMP / TIFF 使用与文件相同的前缀规则 |
 | `headx --entries -` | ✅ kind 仍按前缀判定；仅当前缀内含完整 EOCD 时列出文件名，否则 `entries=[]` |
 | `headx --chunks -` | ✅ kind 仍按前缀判定；仅列出前缀内完整 chunk，否则已读到的列入、缺则 `chunks=[]` |
 | `headx --pe -` | ✅ 若前缀判定为 pe：仅解析前缀内完整节表/导入描述符；否则已读到的列入、缺则空数组。若不是 pe（含 macho / wasm / webp）→ 退出码 3 |
@@ -166,7 +175,7 @@ Preview:    # title
 
 ### 2.6 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-`--help` 至少包含下列可运行示例。路径使用仓库夹具 `samples/fixtures/tree`（`samples/generate.ps1` 幂等生成）。二进制 zip / png / pe / macho / wasm / webp 用测试 / smoke 临时文件或构建出的 `headx.exe` 覆盖，不改 `samples/generate.ps1`。
+`--help` 至少包含下列可运行示例。路径使用仓库夹具 `samples/fixtures/tree`（`samples/generate.ps1` 幂等生成）。二进制 zip / png / pe / macho / wasm / webp / bmp / tiff 用测试 / smoke 临时文件或构建出的 `headx.exe` 覆盖，不改 `samples/generate.ps1`。
 
 示例 1 — 文本文件：
 
@@ -208,7 +217,7 @@ headx --pe samples/fixtures/tree/docs/README.md
 # → 退出码 3
 ```
 
-PE 成功路径（节表非空、导入 DLL 名）用构建出的 `headx` 可执行文件与合成夹具覆盖，不把不稳定的构建路径写进 `--help`。Mach-O 成功路径用合成最小 thin/fat 字节覆盖，同样不把临时路径写进 `--help`。WASM 成功路径用合成最小 8 字节（`\0asm` + LE version）覆盖，不把临时路径写进 `--help`。WebP 成功路径用合成最小 `RIFF....WEBP`（含 VP8 / VP8L / VP8X）覆盖，不把临时路径写进 `--help`。
+PE 成功路径（节表非空、导入 DLL 名）用构建出的 `headx` 可执行文件与合成夹具覆盖，不把不稳定的构建路径写进 `--help`。Mach-O、WASM、WebP、BMP、TIFF 成功路径均用合成字节与临时文件覆盖，不把临时路径写进 `--help`。本版不新增 help 示例；既有五条示例继续逐条测试。
 
 ### 2.7 `--entries`（v0.2，本版保留）
 
@@ -307,24 +316,53 @@ PE 成功路径（节表非空、导入 DLL 名）用构建出的 `headx` 可执
 - 不解码像素、不列 ANMF 动画帧、不读 ICCP / EXIF / XMP、不校验 RIFF 尺寸或 chunk CRC。
 - 对 webp 文件传 `--pe` → 该条目退出码 **3**（与其它非 PE 相同）。
 
+### 2.13 BMP（v0.8，本版新增）
+
+缺省嗅探即可，**不加新 flag**。只读 BMP 文件头后的 DIB 固定字段。
+
+规则：
+
+- 前两字节必须为 ASCII `BM`。
+- offset 14 的 DIB header size 按 little-endian u32 读取，只接受 **12 / 40 / 52 / 56 / 108 / 124**。
+- 必须至少读到 **26 字节**才报 `kind=bmp`；签名、DIB 长度或最小前缀任一不满足都继续后续规则。
+- DIB size=12（BITMAPCOREHEADER）：offset 18 / 20 的宽高按 little-endian uint16 读取；offset 24 的 `bits_per_pixel` 按 little-endian uint16 读取。
+- 其余受支持 DIB：offset 18 / 22 的宽高按 little-endian int32 读取；高度输出绝对值。`INT32_MIN` 必须先扩展到安全的宽整数再取绝对值，结果为 `2147483648`，不得有有符号溢出；offset 28 的 `bits_per_pixel` 按 little-endian uint16 读取。
+- 任何字段若实际前缀不足则为 `null`，不得越界读取；例如 26–29 字节的非 CORE BMP 仍识别为 `bmp`，但 `bits_per_pixel` 为 `null`。
+- 不校验文件总长、像素数组偏移、planes、compression 或颜色表；不解码像素。
+- 对 bmp 文件传 `--pe` → 该条目退出码 **3**（与其它非 PE 相同）。
+
+### 2.14 TIFF / BigTIFF（v0.8，本版新增）
+
+缺省嗅探即可，**不加新 flag**。只读四字节签名。
+
+规则：
+
+- `49 49 2a 00` → `byte_order=little`、`bigtiff=false`。
+- `4d 4d 00 2a` → `byte_order=big`、`bigtiff=false`。
+- `49 49 2b 00` → `byte_order=little`、`bigtiff=true`。
+- `4d 4d 00 2b` → `byte_order=big`、`bigtiff=true`。
+- 不足 4 字节或版本字不匹配时不报 `tiff`。
+- 不读取 offset size/reserved 字段，不遍历 IFD，不解析 tag，不解码 strip/tile/像素。
+- 对 tiff 文件传 `--pe` → 该条目退出码 **3**（与其它非 PE 相同）。
+
 ## 3. 退出码表
 
 退出码语义严格继承 conventions §2，本表只填 headx 触发场景，不改写 0–5/124 的含义。
 
 | 退出码 | 含义 | headx 触发场景 |
 |--------|------|----------------|
-| 0 | 成功 | 全部路径识别完成（含 `unknown`：已成功读头，只是未匹配已知格式；含 zip `--entries` 列出 0 个名字；含 png `--chunks` 列出 0 个 chunk；含 pe `--pe` 列出 0 个节/DLL；含 `kind=macho`；含 `kind=wasm`；含 `kind=webp`，宽高可为 `null`） |
+| 0 | 成功 | 全部路径识别完成（含 `unknown`：已成功读头，只是未匹配已知格式；含 zip `--entries` 列出 0 个名字；含 png `--chunks` 列出 0 个 chunk；含 pe `--pe` 列出 0 个节/DLL；含 `kind=macho` / `wasm` / `webp` / `bmp` / `tiff`） |
 | 1 | 一般性失败 / 结果为否 | 多文件中有失败条目（与成功条目并存时取最大值）；读中途 I/O 错误 |
 | 2 | 用法错误 | 未知 flag、零个路径 |
-| 3 | 输入无效 | 路径是目录（`is_directory`）；路径或符号链接目标不是普通文件（`invalid_input`，含 FIFO / socket / 字符设备 / 块设备，不打开）；路径参数为空字符串；**对非 PE 传 `--pe`（`invalid_input`，含 macho / wasm / webp）** |
+| 3 | 输入无效 | 路径是目录（`is_directory`）；路径或符号链接目标不是普通文件（`invalid_input`，含 FIFO / socket / 字符设备 / 块设备，不打开）；路径参数为空字符串；**对非 PE 传 `--pe`（`invalid_input`，含 bmp / tiff）** |
 | 4 | 资源不存在 | 顶层文件不存在（单文件即为整次命令 4；多文件时该条目 4，最终取最大） |
 | 5 | 权限不足 | 顶层文件无权限读取 |
-| 10-63 | 工具自定义 | 暂无占用（v0.7 不占用自定义段） |
-| 124 | 超时 | 预留（v0.7 无超时控制，此码不会出现） |
+| 10-63 | 工具自定义 | 暂无占用（v0.8 不占用自定义段） |
+| 124 | 超时 | 预留（v0.8 无超时控制，此码不会出现） |
 
-v0.7 实际可能出现的退出码：**0、1、2、3、4、5**（10–63 与 124 不出现）。
+v0.8 实际可能出现的退出码：**0、1、2、3、4、5**（10–63 与 124 不出现）。
 
-`unknown` **不是**失败：操作已执行且给出了头部信息，退出码 **0**。对其传 `--pe` 则变为 3。`kind=macho` / `kind=wasm` / `kind=webp` 同样是成功（0）。
+`unknown` **不是**失败：操作已执行且给出了头部信息，退出码 **0**。对其传 `--pe` 则变为 3。`kind=macho` / `wasm` / `webp` / `bmp` / `tiff` 同样是成功（0）。
 
 报错策略：
 
@@ -343,7 +381,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "headx",
   "ok": true,
   "result": {
@@ -365,6 +403,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
         "jpeg": null,
         "gif": null,
         "webp": null,
+        "bmp": null,
+        "tiff": null,
         "zip": null,
         "pdf": null,
         "json": null,
@@ -456,12 +496,28 @@ kind=webp 时，`webp` 为：
 
 读不出宽高时两字段为 JSON `null`：`{ "width": null, "height": null }`。非 webp 时 `webp` 为 `null`。
 
+kind=bmp 时，`bmp` 为：
+
+```json
+{ "width": 640, "height": 480, "bits_per_pixel": 24 }
+```
+
+三个字段在前缀不足时分别为 JSON `null`；负 DIB 高度输出绝对值，`INT32_MIN` 输出 `2147483648`。非 bmp 时 `bmp` 为 `null`。
+
+kind=tiff 时，`tiff` 为：
+
+```json
+{ "byte_order": "little", "bigtiff": false }
+```
+
+非 tiff 时 `tiff` 为 `null`。
+
 出错示例 — 单文件不存在（退出码 4）：
 
 ```json
 {
   "tool": "headx",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "headx",
   "ok": false,
   "result": {
@@ -483,6 +539,8 @@ kind=webp 时，`webp` 为：
         "jpeg": null,
         "gif": null,
         "webp": null,
+        "bmp": null,
+        "tiff": null,
         "zip": null,
         "pdf": null,
         "json": null,
@@ -512,7 +570,7 @@ kind=webp 时，`webp` 为：
 | `magic` | string | 失败时 null | 小写 hex，无空格 |
 | `bytes_read` | int64 | 失败时 null | 实际读入用于嗅探（及 `--entries` / `--chunks` / `--pe` 额外读取）的字节 |
 | `error` | object | 成功时 null | `{code,message}` |
-| `pe` / `elf` / `macho` / `wasm` / `png` / `jpeg` / `gif` / `webp` / `zip` / `pdf` / `json` / `text` | object | 非对应 kind 时 null | 见下 |
+| `pe` / `elf` / `macho` / `wasm` / `png` / `jpeg` / `gif` / `webp` / `bmp` / `tiff` / `zip` / `pdf` / `json` / `text` | object | 非对应 kind 时 null | 见下 |
 
 **`pe`**：`machine`（string，如 `x64` / `i386` / `arm64`，未知则 `0xNNNN`）、`pe_format`（`pe32` / `pe32+`）、`subsystem`（int 或 null）。`--pe` 时另有 `sections`（对象数组，每项 `name` / `virtual_size` / `raw_size`）与 `imports`（字符串数组，DLL 名，顺序与导入目录一致）。
 
@@ -529,6 +587,10 @@ kind=webp 时，`webp` 为：
 **`gif`**：`version`（`87a` / `89a`）、`width` · `height`。
 
 **`webp`**：`width` · `height`（整数像素或 null）。来自第一个可解析的 VP8 / VP8L / VP8X；映射见 §2.12。
+
+**`bmp`**：`width`（有符号整数或 null）· `height`（非负整数或 null）· `bits_per_pixel`（无符号整数或 null）。CORE 头尺寸按 uint16，其余按 int32；高度安全取绝对值。映射见 §2.13。
+
+**`tiff`**：`byte_order`（`little` / `big`）· `bigtiff`（bool）。映射见 §2.14。
 
 **`zip`**：`local`（bool）。`--entries` 时另有 `entries`（string 数组，中央目录文件名，顺序与目录一致）。
 
@@ -566,10 +628,10 @@ kind=webp 时，`webp` 为：
 
 ## 6. 非目标
 
-- ❌ 不做完整解析器（JPEG 熵解码、ZIP 解压/CRC/方法/大小、PNG CRC/像素解码、JSON 合法性/schema）。`--pe` 不等于 dumpbin：不解析导入符号、不读 delay-load。`--chunks` 只列类型与长度，不等于 pngcheck。Mach-O 不等于 `otool`：不解析 load command、不解码 fat slice。WASM 不等于 wasm-objdump：不解析 section / name 自定义段。WebP 不等于 libwebp：不解码像素、不列 ANMF 动画帧。
+- ❌ 不做完整解析器（JPEG 熵解码、ZIP 解压/CRC/方法/大小、PNG CRC/像素解码、JSON 合法性/schema）。`--pe` 不等于 dumpbin：不解析导入符号、不读 delay-load。`--chunks` 只列类型与长度，不等于 pngcheck。Mach-O 不等于 `otool`：不解析 load command、不解码 fat slice。WASM 不等于 wasm-objdump：不解析 section / name 自定义段。WebP 不等于 libwebp：不解码像素、不列 ANMF 动画帧。BMP 不解析像素偏移、压缩或颜色表；TIFF 不遍历 IFD/tag/strip/tile。
 - ❌ 不做写回、不修改文件、不解压，因此不做 `--dry-run`。
 - ❌ 不做 hexdump 替代品，不提供 `--hex` / `--dump`（本版明确不做）。
-- ❌ 不做 BMP / TIFF / 7z / tar。
+- ❌ 不做 7z / tar。
 - ❌ 不递归目录、不 glob。
 - ❌ 不按扩展名猜测类型。
 - ❌ 不做编码/换行转换（encx）；不做哈希（hashx）；不做体积统计（sizex）。
@@ -591,7 +653,7 @@ xutils-cpp/
 │  └─ src/
 │     ├─ main.cpp
 │     ├─ cli/
-│     ├─ core/                 # 嗅探（含 Mach-O / WASM / WebP）、路径探测、ZIP 中央目录、PNG chunk、PE 节表/导入摘要；禁依赖 CLI11
+│     ├─ core/                 # 嗅探（含 Mach-O / WASM / WebP / BMP / TIFF）、路径探测、ZIP 中央目录、PNG chunk、PE 节表/导入摘要；禁依赖 CLI11
 │     └─ output/               # 双轨；nlohmann-json 只出现在本层
 └─ tests/headx/
 ```
@@ -602,10 +664,10 @@ xutils-cpp/
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| CLI11 | CLI 解析（平坦选项、短长 flag、`-vv`） | vcpkg `cli11` 已有 2.x | Boost.Program_options；手工 `getopt` | conventions §5 指定 C++ 用 CLI11；v0.7 不新增依赖 | N/A |
+| CLI11 | CLI 解析（平坦选项、短长 flag、`-vv`） | vcpkg `cli11` 已有 2.x | Boost.Program_options；手工 `getopt` | conventions §5 指定 C++ 用 CLI11；v0.8 不新增依赖 | N/A |
 | nlohmann-json | `--json` envelope | vcpkg `nlohmann-json` 已有 3.x | jsoncpp；手写拼接 | 与 hashx 同源；仅 output 层引用 | N/A |
 | doctest | 单测与命令级测试驱动 | vcpkg `doctest` 已有 2.x | Catch2 | 与 hashx 一致。**仅测试，不入发布物** | N/A |
-| C++20 标准库 | `filesystem` / `span` / 二进制读 | 实现自带 | libpeconv；llvm Object；llvm MachO；wasm-tools；libwebp | 只读 WebP RIFF 头与 VP8/VP8L/VP8X 宽高 / WASM 8 字节头 / Mach-O 魔数与少量头字段 / PE 节表头，不需要完整对象库；避免新 vcpkg 依赖 | N/A |
+| C++20 标准库 | `filesystem` / `span` / 二进制读 | 实现自带 | libpeconv；llvm Object；llvm MachO；wasm-tools；libwebp；libtiff | 只读既有格式头、BMP DIB 固定字段与 TIFF 四字节魔数，不需要完整对象或图像库；避免新 vcpkg 依赖 | N/A |
 
 不链接 OpenSSL（那是 hashx 的）。根 `CMakeLists.txt` 的 `find_package(OpenSSL)` 保留给 hashx，headx 目标不使用。本机 `VCPKG_ROOT` 用 scoop vcpkg；`vcpkg.json` 不追加依赖。
 
@@ -645,6 +707,10 @@ xutils-cpp/
 - 合成 VP8 / VP8L 最小头 → 同样给出整数宽高。
 - 仅 12 字节 `RIFF....WEBP`（无 chunk）→ `kind=webp`，`width` / `height` 为 `null`。
 - 不足 12 字节、或 `RIFF....WAVE` → **不是** webp。
+- BMP BITMAPCOREHEADER（DIB=12）按 uint16 读宽高和位深；BITMAPINFOHEADER（DIB=40）按 int32 读宽高。
+- BMP 负高度取绝对值；`INT32_MIN` 高度安全输出 `2147483648`。
+- BMP DIB 长度不在 12 / 40 / 52 / 56 / 108 / 124 时不命中；不足 26 字节不命中且不越界。
+- classic TIFF 的 II/MM 两种字节序与 BigTIFF 的 II/MM 两种字节序均命中，`byte_order` / `bigtiff` 正确；不足四字节或版本不匹配不命中。
 
 ### 8.2 命令级 golden（人类轨 + `--json`）
 
@@ -680,6 +746,10 @@ xutils-cpp/
 - stdin 最小 WebP → `kind=webp`，`size`/`modified` 为 JSON null。
 - `--pe` 打合成 webp → 退出码 3。
 - 非 WebP 的 JSON 含 `webp: null`；人类轨文本夹具无来自 webp 的 Width/Height 行。
+- 临时合成 BMP：人类轨出现 `Width` / `Height` / `Bits/pixel`；JSON `bmp` 三字段正确；`-q` 只输出 `bmp`。
+- stdin BMP 使用相同规则；截断 BMP 不误判且不崩溃；非 BMP JSON 含 `bmp: null`。
+- 临时合成 classic TIFF 与 BigTIFF：人类轨出现 `Byte order` / `BigTIFF`；JSON `tiff.byte_order` / `tiff.bigtiff` 正确；`-q` 只输出 `tiff`。
+- stdin TIFF 使用相同规则；非 TIFF JSON 含 `tiff: null`。
 
 ### 8.3 跨平台显式用例
 
@@ -692,10 +762,12 @@ xutils-cpp/
 - Mach-O 魔数与头字段按文件内字节序，不断言宿主 endian。
 - WASM version 按文件内 little-endian 读取，不断言宿主 endian。
 - WebP 宽高按文件内 little-endian / 24-bit 字段读取，不断言宿主 endian。
+- BMP DIB 字段固定按 little-endian 读取，负高度用宽整数取绝对值，不断言宿主 endian。
+- TIFF 字节序由签名报告，不按宿主 endian 改写。
 
 ### 8.4 退出码用例
 
-- 0：成功识别 text / unknown / zip `--entries` / png `--chunks` / pe `--pe` / macho / wasm / webp。
+- 0：成功识别 text / unknown / zip `--entries` / png `--chunks` / pe `--pe` / macho / wasm / webp / bmp / tiff。
 - 1：多文件中一个不存在（最大码 4，若两文件一成功一 I/O 则为 1；构造「一成功 + 一 io」较难，以「一成功 + 一 missing」断言最终 4 为准；另测全部成功中的 unknown 仍为 0）。
 - 2：无路径；未知 flag。
 - 3：目录；对非 PE 传 `--pe`；POSIX 上 FIFO、指向 FIFO 的符号链接、Unix socket（不打开）。
@@ -704,7 +776,7 @@ xutils-cpp/
 
 ### 8.5 smoke
 
-纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。保留临时 zip 的 `--entries`、临时 png 的 `--chunks`、`--pe`、合成 Mach-O / WASM / WebP 用例。`-V` 期望 `0.7.2`。不改 `samples/generate.ps1`。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。本版不改 workflow。
+纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。保留临时 zip 的 `--entries`、临时 png 的 `--chunks`、`--pe`、合成 Mach-O / WASM / WebP 用例，新增合成 BMP / TIFF 正常与截断输入实跑。`-V` 期望 `0.8.0`。不改 `samples/generate.ps1`。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。本版不改 workflow。
 
 ## 9. 发布
 
@@ -712,7 +784,7 @@ xutils-cpp/
 
 - 发布形态：`headx.exe` / `headx`。
 - 目标：`win-x64` 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `headx 0.7.2`。独立**附注**标签 `headx-v0.7.2`。不覆盖已有标签 `headx-v0.1.1` / `headx-v0.2.0` / `headx-v0.3.0` / `headx-v0.4.0` / `headx-v0.5.0` / `headx-v0.6.0` / `headx-v0.7.0` / `headx-v0.7.1`。
+- `-V/--version` 输出 `headx 0.8.0`。独立**附注**标签 `headx-v0.8.0`。不覆盖已有 `headx-v*` 标签。
 - 语言标准：C++20。MSVC 19.4x（VS 2022）/ GCC 13+ / Clang 17+。
 
 | 目标 | 产物命名 |
@@ -732,8 +804,8 @@ xutils-cpp/
 | `xutils-cpp/vcpkg.json` | **不追加依赖**；本机 toolchain 用 scoop vcpkg |
 | `xutils-cpp/apps/headx` · `xutils-cpp/tests/headx` | 本版实现与测试 |
 | `.github/workflows/release-cpp.yml` | **不改**（`headx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | headx `-V` 期望改为 `0.7.2`；保留其他工具已有用例 |
-| `README.md` | headx 行升到 v0.7.2；保留其他工具已有行 |
+| `scripts/smoke.ps1` | headx `-V` 期望改为 `0.8.0`；增加 BMP/TIFF 合成字节实跑，保留其他工具已有用例 |
+| `README.md` | headx 行升到 v0.8.0；保留其他工具已有行 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、hashx/encx 源码 | 不碰 |
@@ -742,8 +814,7 @@ xutils-cpp/
 
 | 演进项 | 说明 | 归属 |
 |--------|------|------|
-| `--hex <n>` | 前缀十六进制转储 | v0.8+；须重新评估与「非 hexdump 替代品」边界。**本版明确不做** |
-| BMP / TIFF | 更多魔数 | v0.8+ |
+| `--hex <n>` | 前缀十六进制转储 | v0.9+；须重新评估与「非 hexdump 替代品」边界。**本版明确不做** |
 | WASM section / name 自定义段 | 深字段 | 按需 |
 | Mach-O load command / fat slice | 深字段 | 按需 |
 | delay-load / 导出表 | PE 更深字段 | 按需 |
