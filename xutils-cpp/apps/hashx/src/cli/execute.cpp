@@ -8,6 +8,7 @@
 #include "core/glob.hpp"
 #include "core/gnu_checksum.hpp"
 #include "core/hash_file.hpp"
+#include "core/stream_read.hpp"
 #include "core/walk.hpp"
 #include "output/envelope.hpp"
 
@@ -17,7 +18,6 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <sstream>
 #include <optional>
 #include <span>
 #include <unordered_set>
@@ -260,42 +260,61 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
         report.error = output::ErrorInfo{"invalid_input", "路径为空"};
         return report;
     }
-    const auto info = core::inspect_path(manifest_file);
-    if (info.kind == core::PathKind::Missing) {
-        report.exit_code = core::kExitNotFound;
-        report.error = output::ErrorInfo{"not_found", "路径不存在：" + manifest_file};
-        return report;
-    }
-    if (info.kind == core::PathKind::Permission) {
-        report.exit_code = core::kExitPermission;
-        report.error = output::ErrorInfo{"permission_denied", info.message};
-        return report;
-    }
-    if (info.kind == core::PathKind::Directory) {
-        report.exit_code = core::kExitInvalid;
-        report.error = output::ErrorInfo{"invalid_manifest", "清单路径是目录"};
-        return report;
-    }
-    if (info.kind == core::PathKind::NotRegular) {
-        report.exit_code = core::kExitInvalid;
-        report.error = output::ErrorInfo{"invalid_input", info.message};
-        return report;
-    }
 
-    std::ifstream in;
+    std::string body;
+    if (manifest_file == "-") {
+        // 只有精确的 "-" 读 stdin。./- 等路径仍走下面的文件入口。
+        const auto read = core::read_stdin_fully();
+        if (!read.ok) {
+            report.exit_code = core::kExitNo;
+            report.suppress_result = true;
+            report.error = output::ErrorInfo{"io_error", "读取标准输入上的清单失败"};
+            return report;
+        }
+        body = std::move(read.bytes);
+    } else {
+        const auto info = core::inspect_path(manifest_file);
+        if (info.kind == core::PathKind::Missing) {
+            report.exit_code = core::kExitNotFound;
+            report.error = output::ErrorInfo{"not_found", "路径不存在：" + manifest_file};
+            return report;
+        }
+        if (info.kind == core::PathKind::Permission) {
+            report.exit_code = core::kExitPermission;
+            report.error = output::ErrorInfo{"permission_denied", info.message};
+            return report;
+        }
+        if (info.kind == core::PathKind::Directory) {
+            report.exit_code = core::kExitInvalid;
+            report.error = output::ErrorInfo{"invalid_manifest", "清单路径是目录"};
+            return report;
+        }
+        if (info.kind == core::PathKind::NotRegular) {
+            report.exit_code = core::kExitInvalid;
+            report.error = output::ErrorInfo{"invalid_input", info.message};
+            return report;
+        }
+
+        std::ifstream in;
 #ifdef _WIN32
-    in.open(info.native.wstring(), std::ios::binary);
+        in.open(info.native.wstring(), std::ios::binary);
 #else
-    in.open(info.native, std::ios::binary);
+        in.open(info.native, std::ios::binary);
 #endif
-    if (!in) {
-        report.exit_code = core::kExitPermission;
-        report.error = output::ErrorInfo{"permission_denied", "无法读取清单：" + manifest_file};
-        return report;
+        if (!in) {
+            report.exit_code = core::kExitPermission;
+            report.error = output::ErrorInfo{"permission_denied", "无法读取清单：" + manifest_file};
+            return report;
+        }
+        const auto read = core::read_stream_fully(in);
+        if (!read.ok) {
+            report.exit_code = core::kExitNo;
+            report.suppress_result = true;
+            report.error = output::ErrorInfo{"io_error", "读取清单失败：" + manifest_file};
+            return report;
+        }
+        body = std::move(read.bytes);
     }
-    std::ostringstream ss;
-    ss << in.rdbuf();
-    const auto body = ss.str();
 
     output::ParsedManifest parsed;
     bool from_gnu = false;

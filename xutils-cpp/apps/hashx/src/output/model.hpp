@@ -85,6 +85,8 @@ struct VerifyReport {
     std::vector<VerifyFileJson> files;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
+    // 清单读取失败时退出码仍是 1，但 JSON result 必须为 null。
+    bool suppress_result = false;
 };
 
 struct DuplicateGroupJson {

@@ -138,7 +138,7 @@ int run(int argc, char** argv) {
     bool verify_strict = false;
     std::vector<std::string> verify_exclude;
     auto* verify = app.add_subcommand("verify", "按清单核对当前文件");
-    verify->add_option("manifest-file", verify_file, "清单文件")->required();
+    verify->add_option("manifest-file", verify_file, "清单文件；精确的 - 表示从标准输入读取")->required();
     auto* root_opt = verify->add_option("--root", verify_root, "覆盖清单内 root");
     verify->add_flag("--strict", verify_strict, "根下清单未收录的普通文件也失败");
     verify->add_option("--exclude", verify_exclude, "与 --strict 同用，过滤多余文件扫描（可重复）")

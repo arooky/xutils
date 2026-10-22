@@ -528,12 +528,12 @@ struct WinListingLock {
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.8.0") {
+TEST_CASE("hashx -V 输出 hashx 0.9.0") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.8.0") != std::string::npos);
+    CHECK(out.find("hashx 0.9.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -555,6 +555,7 @@ TEST_CASE("--help 含 §2.7 示例与退出码") {
     CHECK(r.out.find(std::string(hashx::cli::kExampleDuplicatesExclude)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleDiffExclude)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleVerifyExclude)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleVerifyStdin)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -581,7 +582,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -1200,7 +1201,7 @@ TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "duplicates");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["groups"].is_array());
     CHECK(j["result"]["groups"].empty());
     CHECK(j["result"]["group_count"].get<int>() == 0);
@@ -1284,7 +1285,7 @@ TEST_CASE("§2.9 示例 11：diff 夹具 tree 对自身无差异") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "diff");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["added"].is_array());
     CHECK(j["result"]["added"].empty());
     CHECK(j["result"]["removed"].empty());
@@ -1371,7 +1372,7 @@ TEST_CASE("§2.9 示例 13：hash --algorithm blake3 夹具 main.cpp") {
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["algorithm"] == "blake3");
     CHECK(j["result"]["files"][0]["hash"] == kMainBlake3);
 
@@ -1917,7 +1918,7 @@ TEST_CASE("§2.9 示例 14：manifest --exclude docs 剪枝") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["schema"] == "hashx/manifest/v1");
     CHECK_FALSE(j["result"].contains("exclude"));
     CHECK(contains_path(j["result"]["files"], "src/main.cpp"));
@@ -2235,4 +2236,276 @@ TEST_CASE("--exclude 缺值、非法组合与非法 glob") {
     const auto vb = nlohmann::json::parse(verify_bad.out);
     CHECK(vb["error"]["code"] == "invalid_exclude");
     CHECK(vb["result"].is_null());
+}
+
+namespace {
+
+std::string with_crlf(std::string text) {
+    std::string out;
+    out.reserve(text.size() + 8);
+    for (const char c : text) {
+        if (c == '\n') {
+            out += "\r\n";
+        } else {
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
+std::string file_status(const nlohmann::json& files, const std::string& path) {
+    for (const auto& f : files) {
+        if (f["path"] == path) {
+            return f["status"].get<std::string>();
+        }
+    }
+    return {};
+}
+
+}  // namespace
+
+TEST_CASE("§2.9 示例 18：verify - 同时检查生产者与消费者退出码") {
+    REQUIRE(fixture_exists(kTreeRel));
+    const auto man = run_hashx({"manifest", "--json", kTreeRel});
+    CHECK(man.exit_code == 0);
+    const auto ver = run_hashx({"verify", "-"}, man.out);
+    CHECK(ver.exit_code == 0);
+    const auto out = strip_cr(ver.out);
+    CHECK(out.find("OK") != std::string::npos);
+    CHECK(out.find("FAILED") == std::string::npos);
+
+    const auto json = run_hashx({"verify", "--json", "-"}, man.out);
+    CHECK(json.exit_code == 0);
+    const auto j = nlohmann::json::parse(json.out);
+    CHECK(j["ok"] == true);
+    CHECK(j["version"] == "0.9.0");
+    CHECK(j["result"]["manifest"] == "-");
+    CHECK(j["result"]["matched"].get<int>() > 0);
+
+    const auto bad = run_hashx({"manifest", "--json", "samples/fixtures/no-such-hashx-tree"});
+    CHECK(bad.exit_code == 4);
+    const auto consumed = run_hashx({"verify", "--json", "-"}, bad.out);
+    CHECK(consumed.exit_code == 3);
+    const auto cj = nlohmann::json::parse(consumed.out);
+    CHECK(cj["error"]["code"] == "invalid_manifest");
+    CHECK(cj["result"].is_null());
+}
+
+TEST_CASE("verify - JSON/GNU、BOM/CRLF、空与坏输入") {
+    REQUIRE(fixture_exists(kMainRel));
+    const std::string gnu = std::string(kMainSha256) + "  " + kMainRel + "\n";
+    const std::string gnu_crlf_bom = std::string("\xEF\xBB\xBF") + kMainSha256 + "  " + kMainRel + "\r\n";
+    const auto gnu_ok = run_hashx({"verify", "--json", "-"}, gnu);
+    CHECK(gnu_ok.exit_code == 0);
+    const auto gj = nlohmann::json::parse(gnu_ok.out);
+    CHECK(gj["result"]["manifest"] == "-");
+    CHECK(gj["result"]["root"] == ".");
+    CHECK(gj["result"]["algorithm"] == "sha256");
+    CHECK(gj["result"]["files"][0]["status"] == "match");
+
+    const auto bom = run_hashx({"verify", "-"}, gnu_crlf_bom);
+    CHECK(bom.exit_code == 0);
+    CHECK(strip_cr(bom.out).find("OK") != std::string::npos);
+
+    const auto man = run_hashx({"manifest", "--json", kMainRel});
+    REQUIRE(man.exit_code == 0);
+    const auto crlf = run_hashx({"verify", "--json", "-"}, with_crlf(man.out));
+    CHECK(crlf.exit_code == 0);
+    CHECK(nlohmann::json::parse(crlf.out)["result"]["matched"] == 1);
+
+    const std::string bom_json = std::string("\xEF\xBB\xBF") + man.out;
+    const auto bom_stdin = run_hashx({"verify", "--json", "-"}, bom_json);
+    CHECK(bom_stdin.exit_code == 0);
+    CHECK(nlohmann::json::parse(bom_stdin.out)["result"]["manifest"] == "-");
+    CHECK(nlohmann::json::parse(bom_stdin.out)["result"]["matched"].get<int>() >= 1);
+    TempTree bom_tree("hashx-v09-bom");
+    const auto bom_file = bom_tree.root / "bom.json";
+    {
+        std::ofstream out(bom_file, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << bom_json;
+    }
+    const auto bom_path = run_hashx({"verify", "--json", path_to_utf8(bom_file)});
+    CHECK(bom_path.exit_code == 0);
+    CHECK(nlohmann::json::parse(bom_path.out)["result"]["matched"].get<int>() >= 1);
+
+    const auto empty = run_hashx({"verify", "--json", "-"}, "");
+    CHECK(empty.exit_code == 3);
+    CHECK(nlohmann::json::parse(empty.out)["result"].is_null());
+    CHECK(nlohmann::json::parse(empty.out)["error"]["code"] == "invalid_manifest");
+    const auto blank = run_hashx({"verify", "--json", "-"}, "\n\r\n  \n");
+    CHECK(blank.exit_code == 3);
+    const auto bad = run_hashx({"verify", "--json", "-"}, "not a manifest\n");
+    CHECK(bad.exit_code == 3);
+    CHECK(nlohmann::json::parse(bad.out)["error"]["code"] == "invalid_manifest");
+
+    const std::string legal_empty =
+        R"({"tool":"hashx","command":"manifest","result":{"schema":"hashx/manifest/v1","algorithm":"sha256","root":".","files":[]}})";
+    const auto empty_json = run_hashx({"verify", "--json", "-"}, legal_empty);
+    CHECK(empty_json.exit_code == 0);
+    const auto ej = nlohmann::json::parse(empty_json.out);
+    CHECK(ej["result"]["checked"] == 0);
+    CHECK(ej["result"]["manifest"] == "-");
+    const auto empty_file = bom_tree.root / "empty.json";
+    {
+        std::ofstream out(empty_file, std::ios::binary | std::ios::trunc);
+        out << legal_empty;
+    }
+    const auto empty_path = run_hashx({"verify", "--json", path_to_utf8(empty_file)});
+    CHECK(empty_path.exit_code == 0);
+    CHECK(nlohmann::json::parse(empty_path.out)["result"]["checked"] == 0);
+
+    std::string prefixed = man.out;
+    prefixed.push_back('\x1a');
+    prefixed += "TAIL";
+    const auto cut = run_hashx({"verify", "--json", "-"}, prefixed);
+    CHECK(cut.exit_code == 3);
+    CHECK(nlohmann::json::parse(cut.out)["result"].is_null());
+}
+
+TEST_CASE("verify - match/mismatch/missing/extra、root 与算法") {
+    REQUIRE(fixture_exists(kMainRel));
+    TempTree tree("hashx-v09-rows");
+    tree.write_file(tree.root / "keep.txt", "abc");
+    const auto man = run_hashx({"manifest", "--json", path_to_utf8(tree.root)});
+    REQUIRE(man.exit_code == 0);
+    const auto matched = run_hashx({"verify", "--json", "-"}, man.out);
+    CHECK(matched.exit_code == 0);
+    const auto mj = nlohmann::json::parse(matched.out);
+    CHECK(mj["result"]["manifest"] == "-");
+    CHECK(file_status(mj["result"]["files"], "keep.txt") == "match");
+
+    auto mismatch_doc = nlohmann::json::parse(man.out);
+    auto& hex = mismatch_doc["result"]["files"][0]["hash"];
+    auto hex_text = hex.get<std::string>();
+    hex_text[0] = (hex_text[0] == 'a') ? 'b' : 'a';
+    hex = hex_text;
+    const auto mismatched = run_hashx({"verify", "--json", "-"}, mismatch_doc.dump());
+    CHECK(mismatched.exit_code == 1);
+    const auto mm = nlohmann::json::parse(mismatched.out);
+    CHECK(mm["error"]["code"] == "verify_failed");
+    CHECK(file_status(mm["result"]["files"], "keep.txt") == "mismatch");
+
+    nlohmann::json missing_files =
+        nlohmann::json::array({nlohmann::json{{"path", "missing.txt"}, {"size", 3}, {"hash", kAbcSha256}}});
+    const auto missing_body = manifest_envelope(path_to_utf8(tree.root), std::move(missing_files)).dump();
+    const auto missing = run_hashx({"verify", "--json", "-"}, missing_body);
+    CHECK(missing.exit_code == 1);
+    const auto ms = nlohmann::json::parse(missing.out);
+    CHECK(file_status(ms["result"]["files"], "missing.txt") == "missing");
+
+    tree.write_file(tree.root / "extra.bin", "extra");
+    const auto extra = run_hashx({"verify", "--strict", "--json", "-"}, man.out);
+    CHECK(extra.exit_code == 1);
+    const auto ex = nlohmann::json::parse(extra.out);
+    CHECK(ex["result"]["extra"].get<int>() >= 1);
+    CHECK(file_status(ex["result"]["files"], "extra.bin") == "extra");
+    CHECK(file_status(ex["result"]["files"], "keep.txt") == "match");
+
+    const auto rooted = run_hashx(
+        {"verify", "--json", "--root", "samples/fixtures/tree/src", "-"}, std::string(kMainSha256) + "  main.cpp\n");
+    CHECK(rooted.exit_code == 0);
+    CHECK(nlohmann::json::parse(rooted.out)["result"]["files"][0]["status"] == "match");
+    const auto cwd_miss = run_hashx({"verify", "--json", "-"}, std::string(kMainSha256) + "  main.cpp\n");
+    CHECK(cwd_miss.exit_code == 1);
+    CHECK(file_status(nlohmann::json::parse(cwd_miss.out)["result"]["files"], "main.cpp") == "missing");
+
+    const auto b3man = run_hashx({"manifest", "--json", "--algorithm", "blake3", path_to_utf8(tree.root / "keep.txt")});
+    REQUIRE(b3man.exit_code == 0);
+    const auto b3 = run_hashx({"verify", "--json", "-"}, b3man.out);
+    CHECK(b3.exit_code == 0);
+    CHECK(nlohmann::json::parse(b3.out)["result"]["algorithm"] == "blake3");
+
+    const std::string gnu_b3 = std::string(kMainBlake3) + "  " + kMainRel + "\n";
+    const auto b3_gnu = run_hashx({"verify", "--algorithm", "blake3", "--json", "-"}, gnu_b3);
+    CHECK(b3_gnu.exit_code == 0);
+    CHECK(nlohmann::json::parse(b3_gnu.out)["result"]["algorithm"] == "blake3");
+    const auto b3_as_sha = run_hashx({"verify", "--json", "-"}, gnu_b3);
+    CHECK(b3_as_sha.exit_code == 1);
+}
+
+TEST_CASE("verify - 保留 JSON 路径限制，GNU 路径不套用") {
+    TempTree tree("hashx-v09-path");
+    tree.write_file(tree.root / "secret.txt", "abc");
+    const auto root = tree.root / "root";
+    std::filesystem::create_directories(root);
+    nlohmann::json files =
+        nlohmann::json::array({nlohmann::json{{"path", "../secret.txt"}, {"size", 3}, {"hash", kAbcSha256}}});
+    const auto body = manifest_envelope(path_to_utf8(root), std::move(files)).dump();
+    const auto denied = run_hashx({"verify", "--json", "-"}, body);
+    CHECK(denied.exit_code == 3);
+    const auto dj = nlohmann::json::parse(denied.out);
+    CHECK(dj["error"]["code"] == "invalid_manifest");
+    CHECK(dj["result"].is_null());
+
+    const auto secret = std::filesystem::absolute(tree.root / "secret.txt");
+    const std::string gnu = std::string(kAbcSha256) + "  " + path_to_utf8(secret) + "\n";
+    const auto opened = run_hashx({"verify", "--json", "-"}, gnu);
+    CHECK(opened.exit_code == 0);
+    CHECK(nlohmann::json::parse(opened.out)["result"]["files"][0]["status"] == "match");
+
+    const std::string gnu_parent = std::string(kAbcSha256) + "  ../secret.txt\n";
+    const auto parent = run_hashx({"verify", "--json", "--root", path_to_utf8(root), "-"}, gnu_parent);
+    CHECK(parent.exit_code == 0);
+    CHECK(nlohmann::json::parse(parent.out)["result"]["files"][0]["status"] == "match");
+}
+
+TEST_CASE("verify ./- 仍是文件，精确 - 才读 stdin") {
+    REQUIRE(fixture_exists(kMainRel));
+    const std::string valid = std::string(kMainSha256) + "  " + kMainRel + "\n";
+    const std::filesystem::path dash = std::filesystem::path(HASHX_REPO_ROOT) / "-";
+    std::error_code exists_ec;
+    REQUIRE_FALSE(std::filesystem::exists(dash, exists_ec));
+    struct DashGuard {
+        std::filesystem::path path;
+        ~DashGuard() {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+    } guard{dash};
+    {
+        std::ofstream out(dash, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << valid;
+    }
+
+    const auto as_file = run_hashx({"verify", "--json", "./-"}, "not a manifest\n");
+    CHECK(as_file.exit_code == 0);
+    const auto fj = nlohmann::json::parse(as_file.out);
+    CHECK(fj["result"]["manifest"] == "./-");
+    CHECK(fj["result"]["files"][0]["status"] == "match");
+
+    const auto as_stdin_bad = run_hashx({"verify", "--json", "-"}, "not a manifest\n");
+    CHECK(as_stdin_bad.exit_code == 3);
+
+    const auto as_stdin = run_hashx({"verify", "--json", "-"}, valid);
+    CHECK(as_stdin.exit_code == 0);
+    CHECK(nlohmann::json::parse(as_stdin.out)["result"]["manifest"] == "-");
+
+    TempTree tree("hashx-v09-dashfile");
+    const auto nested = tree.root / "-";
+    {
+        std::ofstream out(nested, std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out << valid;
+    }
+    const auto nested_run = run_hashx({"verify", "--json", path_to_utf8(nested)}, "not a manifest\n");
+    CHECK(nested_run.exit_code == 0);
+    CHECK(nlohmann::json::parse(nested_run.out)["result"]["manifest"] == path_to_utf8(nested));
+
+    std::filesystem::remove(dash);
+    const auto missing = run_hashx({"verify", "--json", "./-"}, valid);
+    CHECK(missing.exit_code == 4);
+    CHECK(nlohmann::json::parse(missing.out)["result"].is_null());
+
+    const auto usage = run_hashx({"verify", "--exclude", "*.bin", "-"}, valid);
+    CHECK(usage.exit_code == 2);
+}
+
+TEST_CASE("不带 --strict 的 verify --exclude - 在读取前拒绝") {
+    const auto r = run_hashx({"verify", "--json", "--exclude", "*.bin", "-"}, "not a manifest\n");
+    CHECK(r.exit_code == 2);
+    const auto j = nlohmann::json::parse(r.out);
+    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["result"].is_null());
 }

@@ -198,9 +198,11 @@ void write_manifest(std::ostream& out, std::ostream& err, const ManifestReport& 
 }
 
 void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& report, const RenderOptions& opts) {
+    const bool null_result = report.suppress_result || report.exit_code == 2 || report.exit_code == 3 ||
+                             report.exit_code == 4 || report.exit_code == 5;
     if (opts.json) {
         nlohmann::json result = nullptr;
-        if (!(report.exit_code == 2 || report.exit_code == 3 || report.exit_code == 4 || report.exit_code == 5)) {
+        if (!null_result) {
             result = {
                 {"algorithm", report.algorithm},
                 {"manifest", report.manifest},
@@ -224,7 +226,7 @@ void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& repo
         dump(out, envelope("verify", report.exit_code == 0, result, report.error));
         return;
     }
-    if (report.exit_code == 2 || report.exit_code == 3 || report.exit_code == 4 || report.exit_code == 5) {
+    if (null_result) {
         if (report.error) {
             err << "hashx: " << report.error->message << '\n';
         }

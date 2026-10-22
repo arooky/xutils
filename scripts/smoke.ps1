@@ -3246,7 +3246,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.8\.0' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.9\.0' }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
         -CliArgs @('hash', $hashxMain) `
@@ -3313,6 +3313,39 @@ if ($needHashx) {
             Remove-Item -LiteralPath $hashxGnuTmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
+
+    if ($Hashx -and (Test-Path -LiteralPath $Hashx)) {
+        $hashxManLines = @(& $Hashx @('manifest', '--json', $Tree) 2>$script:StdErrFile)
+        $hashxManCode = $LASTEXITCODE
+        $script:Results.Add([pscustomobject]@{
+            Name = 'manifest --json 管道生产者'
+            Command = "hashx manifest --json $Tree"
+            Expected = '0'
+            Actual = "$hashxManCode"
+            Status = $(if ($hashxManCode -eq 0) { 'PASS' } else { 'FAIL' })
+            Summary = ''
+            Note = $(if ($hashxManCode -eq 0) { '' } else { '生产者失败，不把消费者当成管道成功' })
+            StdOut = ''
+            StdErr = ''
+        })
+        if ($hashxManCode -eq 0) {
+            Invoke-Case -Name 'verify - JSON stdin' -Exe $Hashx -Expect 0 `
+                -CliArgs @('verify', '-') -StdIn $hashxManLines `
+                -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+                -Validate { param($r) $r.StdOut -match 'OK' -and $r.StdOut -notmatch 'FAILED' }
+        }
+    }
+    else {
+        Invoke-Case -Name 'verify - JSON stdin' -Exe $Hashx -Expect 0 `
+            -CliArgs @('verify', '-') `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason
+    }
+
+    $hashxGnuStdin = '{0}  {1}' -f $hashxHex, $hashxMain
+    Invoke-Case -Name 'verify - GNU stdin' -Exe $Hashx -Expect 0 `
+        -CliArgs @('verify', '-') -StdIn @($hashxGnuStdin) `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'OK' -and $r.StdOut -notmatch 'FAILED' }
 
     $hashxStrictTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hashx-smoke-strict-" + [guid]::NewGuid().ToString('N'))
     $hashxStrictTree = Join-Path $hashxStrictTmp 'tree'

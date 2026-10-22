@@ -1,5 +1,5 @@
 # hashx 可执行文件 + 可单测的 core/output 静态库。
-set(HASHX_VERSION_VALUE "0.8.0")
+set(HASHX_VERSION_VALUE "0.9.0")
 
 find_package(blake3 CONFIG REQUIRED)
 
@@ -12,6 +12,7 @@ add_library(hashx_core STATIC
   src/core/glob.cpp
   src/core/gnu_checksum.cpp
   src/core/hash_file.cpp
+  src/core/stream_read.cpp
   src/core/walk.cpp
 )
 target_include_directories(hashx_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
