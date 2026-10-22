@@ -3486,7 +3486,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.8\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.9\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -3585,7 +3585,48 @@ if ($needHeadx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.result.files[0].kind -eq 'wasm' -and
-                $o.result.files[0].wasm.version -eq 1
+                $o.result.files[0].wasm.version -eq 1 -and
+                -not ($o.result.files[0].wasm.PSObject.Properties.Name -contains 'sections')
+        }
+
+    Invoke-Case -Name '--sections 空模块输出空数组' -Exe $Headx -Expect 0 `
+        -CliArgs @('--sections', '--json', $headxWasm) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'wasm' -and
+                $o.result.files[0].wasm.version -eq 1 -and
+                @($o.result.files[0].wasm.sections).Count -eq 0
+        }
+
+    # version=1：零长度段、自定义段、普通段。offset 指向 section id。
+    $headxWasmSections = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v09-smoke-wasm-sections.bin'
+    $wasmSec = [byte[]]@(
+        0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
+        0x01, 0x00,
+        0x00, 0x03, 0x01, 0x61, 0x00,
+        0x02, 0x04, 0x01, 0x60, 0x00, 0x00
+    )
+    [System.IO.File]::WriteAllBytes($headxWasmSections, $wasmSec)
+    Invoke-Case -Name '--sections 列出 wasm section' -Exe $Headx -Expect 0 `
+        -CliArgs @('--sections', '--json', $headxWasmSections) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $secs = @($o.result.files[0].wasm.sections)
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'wasm' -and
+                $secs.Count -eq 3 -and
+                $secs[0].id -eq 1 -and $secs[0].offset -eq 8 -and $secs[0].size -eq 0 -and
+                $secs[1].id -eq 0 -and $secs[1].offset -eq 10 -and $secs[1].size -eq 3 -and
+                $secs[2].id -eq 2 -and $secs[2].offset -eq 15 -and $secs[2].size -eq 4
+        }
+
+    Invoke-Case -Name '--sections 忽略非 wasm' -Exe $Headx -Expect 0 `
+        -CliArgs @('--sections', '--json', $headxReadme) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'text' -and $null -eq $o.result.files[0].wasm
         }
 
     # 最小 VP8X WebP：RIFF + WEBP + VP8X canvas 10x20

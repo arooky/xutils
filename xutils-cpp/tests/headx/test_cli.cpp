@@ -514,10 +514,10 @@ std::filesystem::path write_temp_pe(std::string_view name, const std::vector<uns
 
 }  // namespace
 
-TEST_CASE("headx -V 输出 headx 0.8.0") {
+TEST_CASE("headx -V 输出 headx 0.9.0") {
     const auto r = run_headx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("headx 0.8.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("headx 0.9.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.6 示例与退出码") {
@@ -528,6 +528,7 @@ TEST_CASE("--help 含 §2.6 示例与退出码") {
     CHECK(r.out.find(std::string(headx::cli::kExampleEntries)) != std::string::npos);
     CHECK(r.out.find(std::string(headx::cli::kExampleChunks)) != std::string::npos);
     CHECK(r.out.find(std::string(headx::cli::kExamplePe)) != std::string::npos);
+    CHECK(r.out.find(std::string(headx::cli::kExampleSections)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -549,7 +550,7 @@ TEST_CASE("--json 无路径 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "headx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -572,7 +573,7 @@ TEST_CASE("§2.6 示例 2：main.cpp --json kind=text") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "headx");
     REQUIRE(j["result"]["files"].is_array());
     CHECK(j["result"]["files"][0]["kind"] == "text");
@@ -818,7 +819,7 @@ TEST_CASE("临时 zip 默认无 entries 键；--entries 列出文件名") {
     const auto listed = run_headx({"--entries", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.8.0");
+    CHECK(jl["version"] == "0.9.0");
     CHECK(jl["result"]["files"][0]["kind"] == "zip");
     REQUIRE(jl["result"]["files"][0]["zip"]["entries"].is_array());
     CHECK(jl["result"]["files"][0]["zip"]["entries"].size() == 2);
@@ -896,7 +897,7 @@ TEST_CASE("临时 png 默认无 chunks 键；--chunks 列出 IHDR 之后") {
     const auto listed = run_headx({"--chunks", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.8.0");
+    CHECK(jl["version"] == "0.9.0");
     CHECK(jl["result"]["files"][0]["kind"] == "png");
     REQUIRE(jl["result"]["files"][0]["png"]["chunks"].is_array());
     CHECK(jl["result"]["files"][0]["png"]["chunks"].size() == 2);
@@ -945,7 +946,7 @@ TEST_CASE("§2.6 示例 5：--pe 用于非 PE → 退出码 3") {
     CHECK(js.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(js.out));
     CHECK(j["ok"] == false);
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["files"][0]["ok"] == false);
     CHECK(j["result"]["files"][0]["kind"].is_null());
     CHECK(j["result"]["files"][0]["error"]["code"] == "invalid_input");
@@ -968,7 +969,7 @@ TEST_CASE("默认嗅探 PE 无 sections/imports；--pe 列出节表") {
     const auto listed = run_headx({"--pe", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.8.0");
+    CHECK(jl["version"] == "0.9.0");
     CHECK(jl["result"]["files"][0]["kind"] == "pe");
     REQUIRE(jl["result"]["files"][0]["pe"]["sections"].is_array());
     CHECK_FALSE(jl["result"]["files"][0]["pe"]["sections"].empty());
@@ -1059,7 +1060,7 @@ TEST_CASE("合成 Mach-O --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["files"][0]["kind"] == "macho");
     CHECK(j["result"]["files"][0]["macho"]["fat"] == false);
     CHECK(j["result"]["files"][0]["macho"]["bits"] == "64");
@@ -1128,9 +1129,10 @@ TEST_CASE("合成 WASM 8 字节 --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["files"][0]["kind"] == "wasm");
     CHECK(j["result"]["files"][0]["wasm"]["version"] == 1);
+    CHECK_FALSE(j["result"]["files"][0]["wasm"].contains("sections"));
     CHECK(j["result"]["files"][0]["macho"].is_null());
 
     const auto human = run_headx({path.string()});
@@ -1139,6 +1141,7 @@ TEST_CASE("合成 WASM 8 字节 --json / -q") {
     CHECK(hout.find("Kind:") != std::string::npos);
     CHECK(hout.find("wasm") != std::string::npos);
     CHECK(hout.find("Version:") != std::string::npos);
+    CHECK(hout.find("Sections:") == std::string::npos);
     CHECK(hout.find("1") != std::string::npos);
 
     const auto quiet = run_headx({"-q", path.string()});
@@ -1162,6 +1165,195 @@ TEST_CASE("stdin 8 字节 WASM") {
     CHECK(j["result"]["files"][0]["size"].is_null());
     CHECK(j["result"]["files"][0]["modified"].is_null());
     CHECK(j["result"]["files"][0]["wasm"]["version"] == 1);
+    CHECK_FALSE(j["result"]["files"][0]["wasm"].contains("sections"));
+}
+
+TEST_CASE("§2.6 示例 6：--sections 用于非 wasm 与默认相同") {
+    REQUIRE(fixture_exists(kReadmeRel));
+    const auto plain = run_headx({kReadmeRel});
+    const auto flagged = run_headx({"--sections", kReadmeRel});
+    CHECK(plain.exit_code == 0);
+    CHECK(flagged.exit_code == 0);
+    CHECK(strip_cr(plain.out) == strip_cr(flagged.out));
+    CHECK(strip_cr(flagged.out).find("Sections:") == std::string::npos);
+    CHECK(strip_cr(flagged.out).find("text") != std::string::npos);
+}
+
+TEST_CASE("-q 加 --sections 的非 wasm 仍只输出 kind") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_headx({"-q", "--sections", kMainRel});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out) == "text\n");
+}
+
+TEST_CASE("--sections 多段自定义段与零长度，双轨同源") {
+    const std::vector<unsigned char> bytes = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00,
+                                              0x00, 0x03, 0x01, 0x61, 0x00, 0x02, 0x04, 0x01, 0x60, 0x00, 0x00};
+    const auto path = write_temp_png("headx-v09-wasm-sections.bin", bytes);
+    const auto listed = run_headx({"--sections", "--json", path.string()});
+    CHECK(listed.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(listed.out));
+    CHECK(j["version"] == "0.9.0");
+    const auto& secs = j["result"]["files"][0]["wasm"]["sections"];
+    REQUIRE(secs.is_array());
+    REQUIRE(secs.size() == 3);
+    CHECK(secs[0]["id"] == 1);
+    CHECK(secs[0]["offset"] == 8);
+    CHECK(secs[0]["size"] == 0);
+    CHECK_FALSE(secs[1].contains("name"));
+    CHECK(secs[1]["id"] == 0);
+    CHECK(secs[1]["offset"] == 10);
+    CHECK(secs[1]["size"] == 3);
+    CHECK(secs[2]["id"] == 2);
+    CHECK(secs[2]["offset"] == 15);
+    CHECK(secs[2]["size"] == 4);
+
+    const auto human = run_headx({"--sections", path.string()});
+    CHECK(human.exit_code == 0);
+    const auto hout = strip_cr(human.out);
+    CHECK(hout.find("Sections:   3\n") != std::string::npos);
+    CHECK(hout.find("  1 8 0\n") != std::string::npos);
+    CHECK(hout.find("  0 10 3\n") != std::string::npos);
+    CHECK(hout.find("  2 15 4\n") != std::string::npos);
+
+    const auto quiet = run_headx({"-q", "--sections", path.string()});
+    CHECK(quiet.exit_code == 0);
+    CHECK(strip_cr(quiet.out) == "wasm\n");
+
+    const auto plain = run_headx({"--json", path.string()});
+    const auto jp = nlohmann::json::parse(strip_cr(plain.out));
+    CHECK_FALSE(jp["result"]["files"][0]["wasm"].contains("sections"));
+
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+TEST_CASE("--sections 空模块、未知版本、截断与越界仍退出 0") {
+    const auto empty_path = write_temp_png("headx-v09-wasm-empty.bin",
+                                           {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00});
+    const auto empty = run_headx({"--sections", "--json", empty_path.string()});
+    CHECK(empty.exit_code == 0);
+    const auto je = nlohmann::json::parse(strip_cr(empty.out));
+    CHECK(je["result"]["files"][0]["wasm"]["sections"].empty());
+    const auto empty_human = run_headx({"--sections", empty_path.string()});
+    CHECK(strip_cr(empty_human.out).find("Sections:   0\n") != std::string::npos);
+
+    const auto v2_path = write_temp_png("headx-v09-wasm-v2.bin",
+                                        {0x00, 0x61, 0x73, 0x6d, 0x02, 0x00, 0x00, 0x00, 0x01, 0x00});
+    const auto v2 = run_headx({"--sections", "--json", v2_path.string()});
+    CHECK(v2.exit_code == 0);
+    const auto j2 = nlohmann::json::parse(strip_cr(v2.out));
+    CHECK(j2["result"]["files"][0]["kind"] == "wasm");
+    CHECK(j2["result"]["files"][0]["wasm"]["version"] == 2);
+    CHECK(j2["result"]["files"][0]["wasm"]["sections"].empty());
+
+    const std::vector<unsigned char> trunc = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x03, 0x80};
+    const auto trunc_path = write_temp_png("headx-v09-wasm-trunc.bin", trunc);
+    const auto trunc_run = run_headx({"--sections", "--json", trunc_path.string()});
+    CHECK(trunc_run.exit_code == 0);
+    const auto jt = nlohmann::json::parse(strip_cr(trunc_run.out));
+    REQUIRE(jt["result"]["files"][0]["wasm"]["sections"].size() == 1);
+    CHECK(jt["result"]["files"][0]["wasm"]["sections"][0]["id"] == 1);
+
+    const std::vector<unsigned char> overflow = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+                                                 0x01, 0x80, 0x80, 0x80, 0x80, 0x10};
+    const auto overflow_path = write_temp_png("headx-v09-wasm-overflow.bin", overflow);
+    const auto overflow_run = run_headx({"--sections", "--json", overflow_path.string()});
+    CHECK(overflow_run.exit_code == 0);
+    const auto jo = nlohmann::json::parse(strip_cr(overflow_run.out));
+    CHECK(jo["result"]["files"][0]["wasm"]["sections"].empty());
+
+    const std::vector<unsigned char> past = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x01, 0x22, 0x05, 0x05, 0xAA};
+    const auto past_path = write_temp_png("headx-v09-wasm-past.bin", past);
+    const auto past_run = run_headx({"--sections", "--json", past_path.string()});
+    CHECK(past_run.exit_code == 0);
+    const auto jp = nlohmann::json::parse(strip_cr(past_run.out));
+    REQUIRE(jp["result"]["files"][0]["wasm"]["sections"].size() == 1);
+    CHECK(jp["result"]["files"][0]["wasm"]["sections"][0]["size"] == 1);
+
+    std::error_code ec;
+    std::filesystem::remove(empty_path, ec);
+    std::filesystem::remove(v2_path, ec);
+    std::filesystem::remove(trunc_path, ec);
+    std::filesystem::remove(overflow_path, ec);
+    std::filesystem::remove(past_path, ec);
+}
+
+TEST_CASE("stdin --sections 只收录 64KiB 前缀内完整 section") {
+    constexpr std::size_t kLimit = 64 * 1024;
+    std::string payload(kLimit, '\xAB');
+    payload[0] = '\x00';
+    payload[1] = 'a';
+    payload[2] = 's';
+    payload[3] = 'm';
+    payload[4] = '\x01';
+    payload[5] = '\x00';
+    payload[6] = '\x00';
+    payload[7] = '\x00';
+    payload[8] = '\x01';
+    payload[9] = '\x04';
+    payload[10] = '\x01';
+    payload[11] = '\x02';
+    payload[12] = '\x03';
+    payload[13] = '\x04';
+    payload[14] = '\x02';
+    payload[15] = '\x80';
+    payload[16] = '\x80';
+    payload[17] = '\x04';
+    const auto r = run_headx({"--sections", "--json", "-"}, payload);
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["kind"] == "wasm");
+    CHECK(j["result"]["files"][0]["size"].is_null());
+    REQUIRE(j["result"]["files"][0]["wasm"]["sections"].size() == 1);
+    CHECK(j["result"]["files"][0]["wasm"]["sections"][0]["id"] == 1);
+    CHECK(j["result"]["files"][0]["wasm"]["sections"][0]["offset"] == 8);
+    CHECK(j["result"]["files"][0]["wasm"]["sections"][0]["size"] == 4);
+}
+
+TEST_CASE("可 seek 大 payload --sections 跳读") {
+    constexpr std::uint32_t kPayload = 70000;
+    std::vector<unsigned char> bytes = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0xF0, 0xA2, 0x04};
+    bytes.resize(bytes.size() + kPayload, 0x5A);
+    bytes.push_back(0);
+    bytes.push_back(1);
+    bytes.push_back(0x61);
+    const auto path = write_temp_png("headx-v09-wasm-big.bin", bytes);
+    const auto r = run_headx({"--sections", "--json", path.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    const auto& secs = j["result"]["files"][0]["wasm"]["sections"];
+    REQUIRE(secs.size() == 2);
+    CHECK(secs[0]["id"] == 1);
+    CHECK(secs[0]["offset"] == 8);
+    CHECK(secs[0]["size"] == kPayload);
+    CHECK(secs[1]["id"] == 0);
+    CHECK(secs[1]["offset"] == 70012);
+    CHECK(secs[1]["size"] == 1);
+    CHECK(j["result"]["files"][0]["bytes_read"] == 65538);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+TEST_CASE("--pe 优先于 --sections") {
+    const std::vector<unsigned char> wasm = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00};
+    const auto wasm_path = write_temp_png("headx-v09-wasm-pe.bin", wasm);
+    const auto denied = run_headx({"--pe", "--sections", wasm_path.string()});
+    CHECK(denied.exit_code == 3);
+    CHECK(strip_cr(denied.out).empty());
+
+    const auto pe_path = write_temp_pe("headx-v09-pe-sections.bin", make_minimal_pe());
+    const auto allowed = run_headx({"--pe", "--sections", "--json", pe_path.string()});
+    CHECK(allowed.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(allowed.out));
+    CHECK(j["result"]["files"][0]["kind"] == "pe");
+    CHECK(j["result"]["files"][0]["pe"]["sections"].is_array());
+    CHECK_FALSE(j["result"]["files"][0]["pe"]["sections"].empty());
+    CHECK(j["result"]["files"][0]["wasm"].is_null());
+
+    std::error_code ec;
+    std::filesystem::remove(wasm_path, ec);
+    std::filesystem::remove(pe_path, ec);
 }
 
 namespace {
@@ -1217,7 +1409,7 @@ TEST_CASE("合成 WebP --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["files"][0]["kind"] == "webp");
     CHECK(j["result"]["files"][0]["webp"]["width"] == 10);
     CHECK(j["result"]["files"][0]["webp"]["height"] == 20);
@@ -1263,7 +1455,7 @@ TEST_CASE("合成 BMP 人类轨 JSON 与 quiet") {
     const auto json_run = run_headx({"--json", path.string()});
     CHECK(json_run.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(json_run.out));
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["files"][0]["kind"] == "bmp");
     CHECK(j["result"]["files"][0]["bmp"]["width"] == 640);
     CHECK(j["result"]["files"][0]["bmp"]["height"] == 480);

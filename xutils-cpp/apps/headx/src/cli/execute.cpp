@@ -49,6 +49,7 @@ output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<
     flags.list_zip_entries = opts.entries;
     flags.list_png_chunks = opts.chunks;
     flags.list_pe_deep = opts.pe;
+    flags.list_wasm_sections = opts.sections;
 
     for (const auto& p : paths) {
         output::FileReport one;

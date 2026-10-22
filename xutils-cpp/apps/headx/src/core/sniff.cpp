@@ -3,6 +3,7 @@
 #include "fsx.hpp"
 #include "pe_deep.hpp"
 #include "png_chunks.hpp"
+#include "wasm_sections.hpp"
 #include "zip_cd.hpp"
 
 #include <algorithm>
@@ -914,6 +915,38 @@ void attach_pe_deep(output::FileReport& report, std::istream& in, std::span<cons
     }
 }
 
+void attach_wasm_sections(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
+                          std::optional<std::uint64_t> file_size, bool can_seek) {
+    if (!report.kind || *report.kind != "wasm" || !report.wasm) {
+        return;
+    }
+    if (report.wasm->version != 1) {
+        report.wasm->sections = std::vector<output::WasmSection>{};
+        return;
+    }
+    WasmSectionList listed;
+    if (file_size && *file_size <= prefix.size()) {
+        listed = list_wasm_sections(prefix);
+    } else if (can_seek) {
+        std::uint64_t sz = file_size.value_or(0);
+        if (!file_size) {
+            in.clear();
+            in.seekg(0, std::ios::end);
+            const auto end = in.tellg();
+            if (end >= 0) {
+                sz = static_cast<std::uint64_t>(end);
+            }
+        }
+        listed = list_wasm_sections(in, sz, prefix.size());
+    } else {
+        listed = list_wasm_sections(prefix);
+    }
+    report.wasm->sections = std::move(listed.sections);
+    if (listed.extra_bytes_read > 0 && report.bytes_read) {
+        *report.bytes_read += listed.extra_bytes_read;
+    }
+}
+
 void attach_optional_lists(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
                            std::optional<std::uint64_t> file_size, bool can_seek, InspectFlags flags) {
     if (flags.list_zip_entries) {
@@ -924,6 +957,9 @@ void attach_optional_lists(output::FileReport& report, std::istream& in, std::sp
     }
     if (flags.list_pe_deep) {
         attach_pe_deep(report, in, prefix, file_size, can_seek);
+    }
+    if (flags.list_wasm_sections) {
+        attach_wasm_sections(report, in, prefix, file_size, can_seek);
     }
 }
 

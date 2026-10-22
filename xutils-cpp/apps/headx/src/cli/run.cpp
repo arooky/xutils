@@ -86,6 +86,7 @@ int run(int argc, char** argv) {
     app.add_flag("--entries", opts.entries, "列出 zip 中央目录文件名（只读，不解压）");
     app.add_flag("--chunks", opts.chunks, "列出 png 在 IHDR 之后的 chunk 类型与长度（只读）");
     app.add_flag("--pe", opts.pe, "列出 PE 节表与导入 DLL 名（只读摘要）");
+    app.add_flag("--sections", opts.sections, "列出 wasm section 的 id、偏移与 payload 长度（只读）");
 
     std::vector<std::string> paths;
     app.add_option("paths", paths, "文件路径")->expected(-1);

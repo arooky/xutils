@@ -17,6 +17,8 @@ inline constexpr std::string_view kExampleChunks = "headx --chunks samples/fixtu
 
 inline constexpr std::string_view kExamplePe = "headx --pe samples/fixtures/tree/docs/README.md";
 
+inline constexpr std::string_view kExampleSections = "headx --sections samples/fixtures/tree/docs/README.md";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   headx samples/fixtures/tree/docs/README.md
@@ -24,6 +26,7 @@ inline constexpr std::string_view kHelpFooter = R"(
   headx --entries samples/fixtures/tree/docs/README.md
   headx --chunks samples/fixtures/tree/docs/README.md
   headx --pe samples/fixtures/tree/docs/README.md
+  headx --sections samples/fixtures/tree/docs/README.md
 
 退出码：
   0 成功（含 unknown：已读头但未匹配已知格式）

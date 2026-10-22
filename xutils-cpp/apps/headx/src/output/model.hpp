@@ -42,8 +42,15 @@ struct MachoDetail {
     std::optional<std::uint32_t> nfat_arch;
 };
 
+struct WasmSection {
+    std::uint32_t id = 0;
+    std::uint64_t offset = 0;
+    std::uint32_t size = 0;
+};
+
 struct WasmDetail {
     std::uint32_t version = 0;
+    std::optional<std::vector<WasmSection>> sections;
 };
 
 struct PngChunk {

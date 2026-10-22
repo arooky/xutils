@@ -12,6 +12,7 @@ struct GlobalOptions {
     bool entries = false;
     bool chunks = false;
     bool pe = false;
+    bool sections = false;
     int verbose = 0;
 };
 

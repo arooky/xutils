@@ -132,7 +132,15 @@ nlohmann::json file_json(const FileReport& f) {
         j["macho"] = nullptr;
     }
     if (f.wasm) {
-        j["wasm"] = {{"version", f.wasm->version}};
+        nlohmann::json w = {{"version", f.wasm->version}};
+        if (f.wasm->sections) {
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& s : *f.wasm->sections) {
+                arr.push_back({{"id", s.id}, {"offset", s.offset}, {"size", s.size}});
+            }
+            w["sections"] = std::move(arr);
+        }
+        j["wasm"] = std::move(w);
     } else {
         j["wasm"] = nullptr;
     }
@@ -300,6 +308,12 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
     }
     if (f.wasm) {
         kv(out, "Version", std::to_string(f.wasm->version));
+        if (f.wasm->sections) {
+            kv(out, "Sections", std::to_string(f.wasm->sections->size()));
+            for (const auto& s : *f.wasm->sections) {
+                out << "  " << s.id << ' ' << s.offset << ' ' << s.size << '\n';
+            }
+        }
     }
     if (f.png) {
         if (f.png->width && f.png->height) {
