@@ -64,6 +64,12 @@ internal static partial class CommandRuntime
                 throw JsoncheckException.Usage("--pretty cannot be combined with --get");
             }
 
+            if (ctx.ExpectType is not null && !JsonChecker.IsRootTypeName(ctx.ExpectType))
+            {
+                throw JsoncheckException.Usage(
+                    "--expect-type must be one of: object, array, string, number, boolean, null");
+            }
+
             int exit = ExitCodes.Ok;
             foreach (string file in files)
             {
@@ -103,7 +109,8 @@ internal static partial class CommandRuntime
         try
         {
             byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
-            CheckResult result = JsonChecker.Check(utf8, source, ctx.Pretty, ctx.DuplicateKeys, ctx.Get);
+            CheckResult result = JsonChecker.Check(
+                utf8, source, ctx.Pretty, ctx.DuplicateKeys, ctx.Get, ctx.ExpectType);
             WriteResult(ctx, result, utf8, multi);
             return result.Valid ? ExitCodes.Ok : ExitCodes.ResultNo;
         }

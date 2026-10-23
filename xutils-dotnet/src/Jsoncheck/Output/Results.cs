@@ -32,6 +32,9 @@ internal sealed record CheckResult(
     DuplicateHit[]? Duplicates = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     JsonElement? Get = null,
+    /// <summary>所要求的根类型。未传 --expect-type 时为 null，序列化时省略；字符串 "null" 表示期望 JSON null。</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? ExpectedType = null,
     [property: JsonIgnore]
     string? ErrorCode = null)
 {
@@ -44,7 +47,8 @@ internal sealed record CheckResult(
         int bytes,
         string? pretty = null,
         DuplicateHit[]? duplicates = null,
-        JsonElement? get = null)
+        JsonElement? get = null,
+        string? expectedType = null)
         => new(
             source,
             Valid: true,
@@ -58,9 +62,11 @@ internal sealed record CheckResult(
             Message: null,
             pretty,
             duplicates,
-            get);
+            get,
+            expectedType);
 
-    internal static CheckResult Invalid(string source, int bytes, int line, int column, string message)
+    internal static CheckResult Invalid(
+        string source, int bytes, int line, int column, string message, string? expectedType = null)
         => new(
             source,
             Valid: false,
@@ -71,7 +77,8 @@ internal sealed record CheckResult(
             bytes,
             line,
             column,
-            message);
+            message,
+            ExpectedType: expectedType);
 
     internal static CheckResult DuplicateKeys(
         string source,
@@ -81,7 +88,8 @@ internal sealed record CheckResult(
         int depth,
         int bytes,
         DuplicateHit[] duplicates,
-        string? pretty)
+        string? pretty,
+        string? expectedType = null)
     {
         DuplicateHit first = duplicates[0];
         return new(
@@ -96,8 +104,40 @@ internal sealed record CheckResult(
             first.Column,
             $"duplicate object key '{first.Key}'",
             pretty,
-            duplicates);
+            duplicates,
+            ExpectedType: expectedType);
     }
+
+    /// <summary>
+    /// 根类型不符（设计文档 §2.2）。保留真实结构字段，不编造行列。
+    /// pretty / duplicates 沿用语法已通过后的既有保留规则。
+    /// </summary>
+    internal static CheckResult TypeMismatch(
+        string source,
+        string rootKind,
+        int? propertyCount,
+        int? elementCount,
+        int depth,
+        int bytes,
+        string expectedType,
+        string? pretty,
+        DuplicateHit[]? duplicates)
+        => new(
+            source,
+            Valid: false,
+            rootKind,
+            propertyCount,
+            elementCount,
+            depth,
+            bytes,
+            Line: null,
+            Column: null,
+            Message: $"expected root type '{expectedType}', found '{rootKind}'",
+            pretty,
+            duplicates,
+            Get: null,
+            expectedType,
+            ErrorCode: "type_mismatch");
 
     internal static CheckResult PointerNotFound(
         string source,
@@ -106,7 +146,8 @@ internal sealed record CheckResult(
         int? elementCount,
         int depth,
         int bytes,
-        string pointer)
+        string pointer,
+        string? expectedType = null)
         => new(
             source,
             Valid: false,
@@ -118,6 +159,7 @@ internal sealed record CheckResult(
             Line: null,
             Column: null,
             Message: $"JSON Pointer '{pointer}' not found",
+            ExpectedType: expectedType,
             ErrorCode: "not_found");
 
     /// <summary>-q 人类轨：仅 valid / invalid 一词。</summary>
@@ -151,10 +193,19 @@ internal sealed record CheckResult(
         }
         else
         {
-            sb.Append("  line=");
-            sb.Append(Line);
-            sb.Append("  column=");
-            sb.Append(Column);
+            // 语法失败与重复键失败有行列。根类型不符没有位置，不能印出空的 line= / column=。
+            if (Line is int line)
+            {
+                sb.Append("  line=");
+                sb.Append(line);
+            }
+
+            if (Column is int column)
+            {
+                sb.Append("  column=");
+                sb.Append(column);
+            }
+
             sb.Append("  ");
             sb.Append(OneLine(Message));
         }

@@ -155,7 +155,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("jsoncheck 0.4.2\n", r.StdOut);
+        Assert.Equal("jsoncheck 0.5.0\n", r.StdOut);
     }
 
     [Theory]
@@ -166,6 +166,7 @@ public partial class CliTests
     [InlineData("jsoncheck a.json b.json")]
     [InlineData("jsoncheck good.json bad.json")]
     [InlineData("jsoncheck --get /a/b")]
+    [InlineData("jsoncheck --expect-type object config.json")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -207,7 +208,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("jsoncheck", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.Equal("jsoncheck", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -419,7 +420,8 @@ public partial class CliTests
         JsonElement result = env.GetProperty("result");
         Assert.False(result.TryGetProperty("pretty", out _));
         Assert.False(result.TryGetProperty("duplicates", out _));
-        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
+        Assert.False(result.TryGetProperty("expected_type", out _));
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
     }
 
     [Fact]
@@ -509,7 +511,7 @@ public partial class CliTests
         Assert.False(r.StdOut.TrimStart().StartsWith('['));
         JsonElement[] rows = Jsonl(r.StdOut);
         Assert.Equal(2, rows.Length);
-        Assert.Equal("0.4.2", rows[0].GetProperty("version").GetString());
+        Assert.Equal("0.5.0", rows[0].GetProperty("version").GetString());
         Assert.True(rows[0].GetProperty("ok").GetBoolean());
         Assert.Equal("object", rows[0].GetProperty("result").GetProperty("root_kind").GetString());
         Assert.True(rows[1].GetProperty("ok").GetBoolean());
@@ -597,7 +599,7 @@ public partial class CliTests
         CliResult r = RunWithStdin("""{"a":{"b":1}}""", "--json", "--get", "/a/b");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("valid").GetBoolean());

@@ -14,7 +14,8 @@ internal sealed record GlobalOptions(
     Option<bool> NoColor,
     Option<bool> Pretty,
     Option<bool> DuplicateKeys,
-    Option<string?> Get)
+    Option<string?> Get,
+    Option<string> ExpectType)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -52,6 +53,15 @@ internal sealed record GlobalOptions(
             Description = "按 RFC 6901 JSON Pointer 取出节点（仅单文档，只读取、不写回）",
             Arity = ArgumentArity.ExactlyOne,
         };
+        var expectTypeOption = new Option<string>("--expect-type")
+        {
+            Description = "断言原文档根类型：object、array、string、number、boolean 或 null（true/false 都是 boolean）",
+            HelpName = "type",
+            Arity = ArgumentArity.ExactlyOne,
+            // 直接取 token 原文。不能把参数字符串 "null" 解析成未指定。
+            CustomParser = result => result.Tokens.Count == 0 ? "" : result.Tokens[0].Value,
+        };
+        expectTypeOption.AcceptOnlyFromAmong("object", "array", "string", "number", "boolean", "null");
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
@@ -60,8 +70,10 @@ internal sealed record GlobalOptions(
         root.Options.Add(prettyOption);
         root.Options.Add(duplicateKeysOption);
         root.Options.Add(getOption);
+        root.Options.Add(expectTypeOption);
 
         return new GlobalOptions(
-            jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption);
+            jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption,
+            expectTypeOption);
     }
 }

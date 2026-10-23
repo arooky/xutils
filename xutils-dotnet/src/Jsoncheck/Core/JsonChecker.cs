@@ -40,17 +40,24 @@ internal static class JsonChecker
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
+    /// <summary>六个根类型名。JSON true/false 都对应 boolean；字符串 "null" 是类型名，不是未指定。</summary>
+    internal static bool IsRootTypeName(string value)
+        => value is "object" or "array" or "string" or "number" or "boolean" or "null";
+
     /// <summary>
     /// 校验一份 JSON 文档。非法 UTF-8 抛 <see cref="JsoncheckException"/>（退出码 3）；
     /// 语法失败返回 <c>valid=false</c> 的结果（由调用方映射退出码 1），不抛。
-    /// <paramref name="jsonPointer"/> 非空时在语法（及可选重复键）通过后求值；非法指针语法抛退出码 3。
+    /// 顺序固定：严格解码与语法 → 重复键 → 原文档根类型断言 → JSON Pointer。
+    /// 类型断言使用同一次 <see cref="JsonDocument"/> 的根，不第二次解析，也不改成断言取出的节点。
+    /// <paramref name="jsonPointer"/> 非空时仅在语法、重复键与根类型都通过后求值；非法指针语法抛退出码 3。
     /// </summary>
     internal static CheckResult Check(
         ReadOnlySpan<byte> utf8,
         string source,
         bool pretty = false,
         bool duplicateKeys = false,
-        string? jsonPointer = null)
+        string? jsonPointer = null,
+        string? expectedType = null)
     {
         ReadOnlySpan<byte> payload = StripBom(utf8);
         int bytes = payload.Length;
@@ -67,19 +74,39 @@ internal static class JsonChecker
         {
             using JsonDocument doc = JsonDocument.Parse(payload.ToArray(), ParseOptions);
             JsonElement root = doc.RootElement;
+            string kind = RootKind(root.ValueKind);
+            int? propertyCount = root.ValueKind == JsonValueKind.Object ? CountProperties(root) : null;
+            int? elementCount = root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : null;
+            int depth = MeasureDepth(root);
             string? prettyText = pretty ? FormatPretty(root) : null;
             DuplicateHit[]? duplicates = duplicateKeys ? FindDuplicateKeys(payload) : null;
             if (duplicates is { Length: > 0 })
             {
                 return CheckResult.DuplicateKeys(
                     source,
-                    RootKind(root.ValueKind),
-                    propertyCount: root.ValueKind == JsonValueKind.Object ? CountProperties(root) : null,
-                    elementCount: root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : null,
-                    depth: MeasureDepth(root),
+                    kind,
+                    propertyCount,
+                    elementCount,
+                    depth,
                     bytes,
                     duplicates,
-                    prettyText);
+                    prettyText,
+                    expectedType);
+            }
+
+            if (expectedType is not null
+                && !string.Equals(kind, expectedType, StringComparison.Ordinal))
+            {
+                return CheckResult.TypeMismatch(
+                    source,
+                    kind,
+                    propertyCount,
+                    elementCount,
+                    depth,
+                    bytes,
+                    expectedType,
+                    prettyText,
+                    duplicates);
             }
 
             JsonElement? getValue = null;
@@ -94,12 +121,13 @@ internal static class JsonChecker
                 {
                     return CheckResult.PointerNotFound(
                         source,
-                        RootKind(root.ValueKind),
-                        propertyCount: root.ValueKind == JsonValueKind.Object ? CountProperties(root) : null,
-                        elementCount: root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : null,
-                        depth: MeasureDepth(root),
+                        kind,
+                        propertyCount,
+                        elementCount,
+                        depth,
                         bytes,
-                        jsonPointer);
+                        jsonPointer,
+                        expectedType);
                 }
 
                 getValue = found.Clone();
@@ -107,21 +135,22 @@ internal static class JsonChecker
 
             return CheckResult.Ok(
                 source,
-                RootKind(root.ValueKind),
-                propertyCount: root.ValueKind == JsonValueKind.Object ? CountProperties(root) : null,
-                elementCount: root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : null,
-                depth: MeasureDepth(root),
+                kind,
+                propertyCount,
+                elementCount,
+                depth,
                 bytes,
                 prettyText,
                 duplicates,
-                getValue);
+                getValue,
+                expectedType);
         }
         catch (JsonException ex)
         {
             int line = ToOneBased(ex.LineNumber);
             int column = ToOneBased(ex.BytePositionInLine);
             string message = ex.Message;
-            return CheckResult.Invalid(source, bytes, line, column, message);
+            return CheckResult.Invalid(source, bytes, line, column, message, expectedType);
         }
     }
 

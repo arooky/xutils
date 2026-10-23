@@ -1090,7 +1090,7 @@ if ($needJsoncheck) {
 
     Invoke-Case -Name '--version 输出' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.4.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.5.0' }
 
     Invoke-Case -Name '合法对象文件' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @($jsonObject) `
@@ -1102,7 +1102,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.4.2' -and
+            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.5.0' -and
                 $o.command -eq 'jsoncheck' -and $null -eq $o.error -and
                 $o.result.valid -eq $true -and $o.result.root_kind -eq 'object'
         }
@@ -1167,6 +1167,24 @@ if ($needJsoncheck) {
         -CliArgs @('--get', '/a/b', '-') `
         -StdIn @('{"a":{"b":1}}') `
         -Validate { param($r) $r.StdOut.TrimEnd() -eq '1' }
+
+    Invoke-Case -Name '--expect-type 根类型相符' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--expect-type', 'object', '--json', $jsonObject) `
+        -RequiresPath $jsonObject `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.version -eq '0.5.0' -and $o.result.valid -eq $true -and
+                $o.result.root_kind -eq 'object' -and $o.result.expected_type -eq 'object' -and
+                $null -eq $o.error
+        }
+
+    Invoke-Case -Name '--expect-type 根类型不符' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('--expect-type', 'array', $jsonObject) `
+        -RequiresPath $jsonObject `
+        -Validate { param($r)
+            $r.StdOut -match 'invalid' -and $r.StdOut -match "expected root type 'array', found 'object'" -and
+                $r.StdOut -notmatch 'line='
+        }
 }
 
 # ---------------------------------------------------------------- gitrecent 用例

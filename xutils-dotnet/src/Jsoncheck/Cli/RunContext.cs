@@ -8,7 +8,8 @@ namespace Jsoncheck;
 /// 颜色分两轨判定：Color 用于 stdout 的人类轨报告，ErrorColor 用于 stderr。
 /// </summary>
 internal sealed record RunContext(
-    bool Json, bool Quiet, int Verbose, bool Color, bool ErrorColor, bool Pretty, bool DuplicateKeys, string? Get)
+    bool Json, bool Quiet, int Verbose, bool Color, bool ErrorColor, bool Pretty, bool DuplicateKeys, string? Get,
+    string? ExpectType)
 {
     /// <summary>从 ParseResult 提取运行上下文（颜色顺序：--no-color > NO_COLOR > 非 TTY，conventions §3.3）。</summary>
     internal static RunContext From(ParseResult parseResult, GlobalOptions globals)
@@ -22,6 +23,26 @@ internal sealed record RunContext(
             ErrorColor: ConsoleMode.StderrColorEnabled(noColor),
             Pretty: parseResult.GetValue(globals.Pretty),
             DuplicateKeys: parseResult.GetValue(globals.DuplicateKeys),
-            Get: parseResult.GetValue(globals.Get));
+            Get: parseResult.GetValue(globals.Get),
+            ExpectType: ReadExpectType(parseResult, globals.ExpectType));
+    }
+
+    /// <summary>
+    /// 读取 --expect-type 的原始 token。未出现该 flag 时返回 null。
+    /// 参数字符串 "null" 是合法类型名，不得与未指定混淆。重复指定与非法值由调用方在读取前拒绝。
+    /// </summary>
+    internal static string? ReadExpectType(ParseResult parseResult, Option<string> option)
+    {
+        if (parseResult.GetResult(option) is not OptionResult result || result.Implicit || result.IdentifierTokenCount == 0)
+        {
+            return null;
+        }
+
+        if (result.IdentifierTokenCount != 1 || result.Tokens.Count != 1)
+        {
+            throw JsoncheckException.Usage("--expect-type must be specified once");
+        }
+
+        return result.Tokens[0].Value;
     }
 }

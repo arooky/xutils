@@ -20,6 +20,7 @@ public class JsonCheckerTests
         Assert.Null(r.ElementCount);
         Assert.Equal(3, r.Depth);
         Assert.Equal(40, r.Bytes);
+        Assert.Null(r.ExpectedType);
     }
 
     [Fact]
