@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "logx"
-	Version     = "0.7.0"
+	Version     = "0.8.0"
 	CommandName = "logx"
 )
 
@@ -67,6 +67,7 @@ type LogReport struct {
 	Since    *string  `json:"since"`
 	Until    *string  `json:"until"`
 	Contains *string  `json:"contains,omitempty"`
+	Regex    *string  `json:"regex,omitempty"`
 	Exclude  []string `json:"exclude"`
 	Events   []Event  `json:"events"`
 }

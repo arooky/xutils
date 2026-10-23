@@ -2,11 +2,12 @@ package core
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 )
 
-// Filter 是级别、时间窗与 message 字面量子串条件。零值表示不过滤。
+// Filter 是级别、时间窗、message 字面量子串与正则条件。零值表示不过滤。
 type Filter struct {
 	LevelName   string
 	MinRank     int
@@ -15,6 +16,8 @@ type Filter struct {
 	Until       *time.Time
 	Contains    string
 	HasContains bool
+	Regex       string
+	re          *regexp.Regexp
 }
 
 // ParseFilter 解析 --level / --since / --until。给定 now 后纯函数，不读墙钟。
@@ -72,6 +75,27 @@ func WithContains(f Filter, raw string, set bool) (Filter, *Error) {
 	return f, nil
 }
 
+// WithRegex 在 --contains 之后套用 --regex，整次运行只在此编译一次。
+// set 为 false 表示未传 flag；显式空串或编译失败为 invalid_input；模式原样保留，不 Trim。
+func WithRegex(f Filter, raw string, set bool) (Filter, *Error) {
+	if !set {
+		return f, nil
+	}
+	if raw == "" {
+		return Filter{}, &Error{Code: CodeInvalidInput, Message: "--regex 不能为空"}
+	}
+	re, err := regexp.Compile(raw)
+	if err != nil {
+		return Filter{}, &Error{Code: CodeInvalidInput, Message: fmt.Sprintf("--regex %q 不是合法的正则表达式：%v", raw, err)}
+	}
+	f.Regex = raw
+	f.re = re
+	return f, nil
+}
+
+// HasRegex 报告是否传入了 --regex。
+func (f Filter) HasRegex() bool { return f.re != nil }
+
 // ParseTimeWindow 先绝对后相对。asUntil=true 时日期取当日最后一纳秒；相对窗则 now+d。
 func ParseTimeWindow(s string, asUntil bool, now time.Time) (time.Time, *Error) {
 	raw := strings.TrimSpace(s)
@@ -112,7 +136,7 @@ func ParseTimeLiteral(s string, dateOnlyAsEnd bool) (time.Time, *Error) {
 	return time.Time{}, &Error{Code: CodeInvalidInput, Message: fmt.Sprintf("%q: 无法解析为时间", s)}
 }
 
-// Apply 按级别、时间窗与 message 字面量子串过滤。纯函数，零 I/O。
+// Apply 按级别、时间窗、message 字面量子串与正则过滤。纯函数，零 I/O。
 // 各条件取 AND。保留文件顺序，不按时间重排，也不把相邻事件拼成一条。
 func Apply(events []Event, f Filter) []Event {
 	out := make([]Event, 0, len(events))
@@ -134,6 +158,9 @@ func Apply(events []Event, f Filter) []Event {
 			}
 		}
 		if f.HasContains && !strings.Contains(ev.Message, f.Contains) {
+			continue
+		}
+		if f.re != nil && !f.re.MatchString(ev.Message) {
 			continue
 		}
 		out = append(out, ev)
@@ -174,6 +201,15 @@ func (f Filter) ContainsJSON() *string {
 	return &s
 }
 
+// RegexJSON 仅在传入 --regex 时非 nil，值为原始模式。
+func (f Filter) RegexJSON() *string {
+	if f.re == nil {
+		return nil
+	}
+	s := f.Regex
+	return &s
+}
+
 // Stamp 把过滤条件写进同源 LogReport。静态、空结果与 follow 都走这里。
 func (f Filter) Stamp(r *LogReport) {
 	if r == nil {
@@ -183,6 +219,7 @@ func (f Filter) Stamp(r *LogReport) {
 	r.Since = f.SinceJSON()
 	r.Until = f.UntilJSON()
 	r.Contains = f.ContainsJSON()
+	r.Regex = f.RegexJSON()
 }
 
 // ParsePositiveDuration 解析 --idle-timeout / --timeout。必须 > 0。

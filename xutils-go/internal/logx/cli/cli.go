@@ -37,6 +37,8 @@ type Options struct {
 	Exclude     []string
 	Contains    string
 	ContainsSet bool
+	Regex       string
+	RegexSet    bool
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -110,6 +112,10 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 	if errObj != nil {
 		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
+	filter, errObj = core.WithRegex(filter, opts.Regex, opts.RegexSet)
+	if errObj != nil {
+		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+	}
 
 	color := colorFrom(opts.NoColor, stderrIsTTY)
 	quiet := opts.Quiet || opts.JSON
@@ -173,6 +179,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.StringVar(&opts.Since, "since", "", "时间窗下界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
 	fs.StringVar(&opts.Until, "until", "", "时间窗上界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
 	fs.StringVar(&opts.Contains, "contains", "", "按已提取 message 做区分大小写的字面子串过滤")
+	fs.StringVar(&opts.Regex, "regex", "", "按已提取 message 做 Go 正则（RE2）搜索匹配；可用 (?i) 等内联标志")
 	fs.BoolVarP(&opts.Follow, "follow", "f", false, "先输出当前已匹配事件，再跟随文件增长")
 	fs.StringVar(&opts.IdleTimeout, "idle-timeout", "", "仅与 -f 联用：EOF 后空闲该 duration 则成功结束")
 	fs.StringVar(&opts.Timeout, "timeout", "", "仅与 -f 联用：总墙钟到期退出 124")
@@ -198,6 +205,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	}
 
 	opts.ContainsSet = fs.Changed("contains")
+	opts.RegexSet = fs.Changed("regex")
 
 	if opts.Help {
 		printHelp(stdout, fs)

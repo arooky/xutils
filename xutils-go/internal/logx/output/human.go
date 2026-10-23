@@ -125,6 +125,9 @@ func FormatFilter(report *core.LogReport) string {
 	if report != nil && report.Contains != nil {
 		line += " contains=" + *report.Contains
 	}
+	if report != nil && report.Regex != nil {
+		line += " regex=" + *report.Regex
+	}
 	return line
 }
 

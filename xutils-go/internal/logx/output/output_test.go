@@ -72,7 +72,12 @@ func TestFormatSummaryAndFilter(t *testing.T) {
 	}
 	needle := "connection refused"
 	rep.Contains = &needle
-	if got := FormatFilter(rep); !strings.Contains(got, "contains=connection refused") {
+	if got := FormatFilter(rep); !strings.Contains(got, "contains=connection refused") || strings.Contains(got, "regex=") {
+		t.Fatalf("%q", got)
+	}
+	pattern := "^connection (refused|reset)"
+	rep.Regex = &pattern
+	if got := FormatFilter(rep); !strings.HasSuffix(got, "contains=connection refused regex=^connection (refused|reset)") {
 		t.Fatalf("%q", got)
 	}
 }
@@ -97,12 +102,16 @@ func TestWriteJSONLineIsCompactEnvelope(t *testing.T) {
 	if !strings.Contains(s, `"matched":1`) || !strings.Contains(s, `"message":"started"`) {
 		t.Fatalf("%s", s)
 	}
-	if strings.Contains(s, `"contains"`) {
-		t.Fatalf("未传 contains 时 JSONL 不得出现该字段：%s", s)
+	if strings.Contains(s, `"contains"`) || strings.Contains(s, `"regex"`) {
+		t.Fatalf("未传 contains/regex 时 JSONL 不得出现该字段：%s", s)
 	}
 
 	var with strings.Builder
 	f, err := core.WithContains(core.Filter{}, "started", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err = core.WithRegex(f, "^start", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +126,7 @@ func TestWriteJSONLineIsCompactEnvelope(t *testing.T) {
 	if err := WriteJSONLine(&with, rep, true, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(with.String(), `"contains":"started"`) {
-		t.Fatalf("JSONL 应带 contains：%s", with.String())
+	if !strings.Contains(with.String(), `"contains":"started","regex":"^start","exclude":null`) {
+		t.Fatalf("JSONL 应带 contains 与 regex：%s", with.String())
 	}
 }
