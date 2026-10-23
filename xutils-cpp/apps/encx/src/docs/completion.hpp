@@ -334,7 +334,9 @@ compdef _encx encx
 
 inline constexpr std::string_view kPwsh = R"ENCX(# encx PowerShell 补全脚本（由 `encx completion pwsh` 生成；面向 PowerShell 7+，假定 encx 在 PATH 中）
 # 在当前进程点源本文件。本工具不修改 $PROFILE。
-# CommandElements 已是词法单元，不再按空格拆开。含空格或 Unicode 的路径作为一条 CompletionResult。
+# CommandElements 已是词法单元，不再按空格拆开。
+# 路径候选一律作为单个字面参数插入：CompletionText 单引号包裹，内部单引号双写；
+# ListItemText / ToolTip 是未加引号的路径。已有引号前缀先剥掉，目录分隔符沿用用户输入。
 # marker from=auto+encoding
 # marker newline-to=lf crlf cr
 # marker expect-newline=lf crlf cr none
@@ -367,6 +369,24 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
             }
         }
         return $text
+    }
+
+    function PathPrefix-Encx([string]$text) {
+        if ([string]::IsNullOrEmpty($text)) { return '' }
+        $unquoted = Unquote-Encx $text
+        if ($unquoted -ne $text) { return $unquoted }
+        $head = $text[0]
+        if ($head -eq "'" -or $head -eq '"') {
+            $inner = $text.Substring(1)
+            if ($head -eq "'") { return $inner.Replace("''", "'") }
+            return $inner
+        }
+        return $text
+    }
+
+    function Quote-EncxLiteral([string]$path) {
+        if ($null -eq $path) { $path = '' }
+        return "'" + $path.Replace("'", "''") + "'"
     }
 
     $texts = @($commandAst.CommandElements | ForEach-Object { $_.Extent.Text } | Select-Object -Skip 1)
@@ -431,7 +451,8 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
     else { $fileMode = $true }
 
     if ($fileMode) {
-        $prefix = $current
+        # 引号前缀不属于路径。剥掉后再切目录，插入时只包一层单引号。
+        $prefix = PathPrefix-Encx ([string]$wordToComplete)
         $dir = '.'
         $leaf = $prefix
         $lastSep = [Math]::Max($prefix.LastIndexOf('\'), $prefix.LastIndexOf('/'))
@@ -443,11 +464,8 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
         $items = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
         foreach ($item in $items) {
             if ($leaf -and -not $item.Name.StartsWith($leaf, [System.StringComparison]::Ordinal)) { continue }
-            $shown = if ($lastSep -ge 0) { (Join-Path $dir $item.Name) } else { $item.Name }
-            $insert = $shown
-            if ($insert -match "[\s']") {
-                $insert = "'" + ($insert -replace "'", "''") + "'"
-            }
+            $shown = if ($lastSep -ge 0) { $prefix.Substring(0, $lastSep + 1) + $item.Name } else { $item.Name }
+            $insert = Quote-EncxLiteral $shown
             [System.Management.Automation.CompletionResult]::new($insert, $shown, 'ProviderItem', $shown)
         }
         return

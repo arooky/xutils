@@ -314,10 +314,10 @@ bool require_unprivileged() {
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.9.0") {
+TEST_CASE("encx -V 输出 encx 0.9.1") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.9.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.9.1") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.9 示例与退出码") {
@@ -412,7 +412,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.9.1");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -545,7 +545,7 @@ TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.9.1");
     CHECK(j["command"] == "find");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["not"] == "utf-8");
@@ -736,7 +736,7 @@ TEST_CASE("inspect --control-characters --json 夹具无控制字符") {
     const auto r = run_encx({"inspect", "--json", "--control-characters", kMainRel});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.9.1");
     CHECK(j["result"]["files"][0]["has_control_characters"] == false);
     CHECK(j["result"]["files"][0]["control_character_count"] == 0);
 }
@@ -997,7 +997,7 @@ TEST_CASE("inspect - --json path 为 -") {
     const auto r = run_encx({"inspect", "--json", "-"}, "hello\n");
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.9.1");
     CHECK(j["result"]["files"][0]["path"] == "-");
     CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
     CHECK(j["result"]["files"][0]["newline"] == "lf");
@@ -1089,7 +1089,7 @@ TEST_CASE("inspect 四字节 GB18030") {
     const auto r = run_encx({"inspect", "--json", tmp.string()});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.9.1");
     CHECK(j["result"]["files"][0]["encoding"] == "gb18030");
     CHECK(j["result"]["files"][0]["binary"] == false);
     std::error_code ec;
@@ -1157,7 +1157,7 @@ TEST_CASE("v0.8 find --not 白名单严格比较") {
         const auto r = run_not(enc, file);
         CHECK(r.exit_code == 0);
         const auto j = nlohmann::json::parse(strip_cr(r.out));
-        CHECK(j["version"] == "0.9.0");
+        CHECK(j["version"] == "0.9.1");
         CHECK(j["ok"] == true);
         CHECK(j["result"]["not"] == canonical);
         CHECK(j["result"]["match_count"] == 0);
@@ -1292,7 +1292,7 @@ TEST_CASE("convert --backup 实写：.bak 字节与原文相同") {
     const auto r = run_encx({"convert", tmp.string(), "--from", "utf-8", "--to", "utf-8-bom", "--backup", "--json"});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.9.1");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["files"][0]["changed"] == true);
     CHECK(!j["result"].contains("backup"));
@@ -1445,7 +1445,7 @@ void expect_top_permission(const std::vector<std::string>& args) {
     const auto jrun = run_encx(json_args);
     REQUIRE(jrun.exit_code == 5);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.9.1");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "permission_denied");
     REQUIRE(j["result"]["files"].is_array());
@@ -1787,7 +1787,7 @@ TEST_CASE("示例 14：man 原始字节与版本") {
     CHECK(r.out == encx::docs::man_page());
     CHECK(has_text(r.out, ".TH ENCX 1 \"2026-10-22\" \""));
     CHECK(has_text(r.out, version));
-    CHECK(version == "encx 0.9.0");
+    CHECK(version == "encx 0.9.1");
 }
 
 TEST_CASE("completion zsh 与 pwsh 原始字节") {
@@ -1832,11 +1832,11 @@ TEST_CASE("completion/man 的 help 与 version 仍是帮助和版本") {
     CHECK_FALSE(has_text(man_help.out, ".TH ENCX"));
     const auto ver = run_encx({"completion", "bash", "-V"});
     CHECK(ver.exit_code == 0);
-    CHECK(has_text(strip_cr(ver.out), "encx 0.9.0"));
+    CHECK(has_text(strip_cr(ver.out), "encx 0.9.1"));
     CHECK_FALSE(has_text(ver.out, "_encx_complete"));
     const auto man_ver = run_encx({"man", "--version"});
     CHECK(man_ver.exit_code == 0);
-    CHECK(has_text(strip_cr(man_ver.out), "encx 0.9.0"));
+    CHECK(has_text(strip_cr(man_ver.out), "encx 0.9.1"));
     CHECK_FALSE(has_text(man_ver.out, ".TH ENCX"));
 }
 
@@ -1929,7 +1929,7 @@ TEST_CASE("数据命令 JSON 错误 envelope 保持原样") {
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.9.1");
     const auto bad_flag = run_encx({"inspect", "--backup", "--json", kMainRel});
     CHECK(bad_flag.exit_code == 2);
     const auto b = nlohmann::json::parse(strip_cr(bad_flag.out));

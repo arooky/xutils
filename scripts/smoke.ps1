@@ -4056,7 +4056,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.9\.0' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.9\.1' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -4122,7 +4122,7 @@ if ($needEncx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $f = $o.result.files[0]
-                $o.ok -eq $true -and $o.version -eq '0.9.0' -and $f.encoding -eq 'gb18030'
+                $o.ok -eq $true -and $o.version -eq '0.9.1' -and $f.encoding -eq 'gb18030'
             }
     }
     finally {
@@ -4182,7 +4182,7 @@ if ($needEncx) {
     Invoke-Case -Name 'man roff' -Exe $Encx -Expect 0 `
         -CliArgs @('man') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match '\.TH' -and $r.StdOut -match 'encx 0\.9\.0' }
+        -Validate { param($r) $r.StdOut -match '\.TH' -and $r.StdOut -match 'encx 0\.9\.1' }
 
     Invoke-Case -Name 'man 多余参数' -Exe $Encx -Expect 2 `
         -CliArgs @('man', 'extra') `

@@ -1,9 +1,9 @@
 # encx — 文本编码与换行检查/转换
 
-> 状态：v0.9.0 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.9.0 · 日期：2026-10-22
+> 状态：v0.9.1 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.9.1 · 日期：2026-10-23
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.6 已发布 **gb18030**。v0.7 把 **`--backup`** 从 §10 升格为本版定稿：仅 `convert` / `newline` 对真实路径写回前，把已读原字节复制为同目录 `<文件名>.bak`（已存在则覆盖）。`changed=false` 不写 `.bak`。`--dry-run` 不写盘也不写 `.bak`。stdin `-` 过滤器不写 `.bak`；对 `-` 传 `--backup` → 2。`inspect` / `find` 传 `--backup` → 2。缺省不加 `--backup`，与 v0.6 兼容。utf-16 写回仍不写 BOM。不做 latin-1 / shift-jis、`find --not` 其它编码。不改 headx。v0.7.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow，不扩展 `--backup` 契约。`convert` / `newline` 写回仍先写同目录 `<目标>.encx.tmp` 再替换。POSIX 上 `rename` 失败后保留原目标、删除本次临时文件并返回失败，不得先删除目标再重试。Windows `MoveFileExW`（`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`）保持原语义。读/写文件是 I/O。v0.7.2 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。目录遍历不得使用会把 `EACCES` 清成空目录的 `skip_permission_denied`。顶层目录无法列出，或顶层显式文件打开被拒绝，为 `permission_denied` / **5**，不能成功返回空 `files`。深层目录无法列出，或目录遍历得到的文件打开被拒绝，必须可见且为部分失败 / **1**，已列出的可读兄弟继续处理。打开成功后的读取失败仍是 `io_error` / **1**。不因该分类改变转码结果、`--exclude` 或遍历顺序。保留 v0.7.1 替换失败不删目标与 `--backup` 语义。v0.7.3 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。POSIX 上非普通文件在打开前判定，io_error/1，不阻塞：`stat`（跟随链接）成功且既非普通文件也非目录时，inspect / find / convert / newline 直接返回，不调用 `open`。`stat` 失败仍走原打开路径，权限、找不到与读取中途失败的分类不变。目录内直接出现的 FIFO 仍跳过。Windows 读取分支不变。v0.8 把 **`find --not` 其它编码**从 §10 升格为本版定稿：`--not` 接受 §2.2 白名单全部 canonical 名及既有别名，按 inspect 判定出的 canonical 编码做严格比较，列出不等于给定值的文件。严格区分 `utf-8` 与 `utf-8-bom`，也严格区分 `gbk` 与 `gb18030`。纯 GBK 字节仍判 `gbk`，所以 `--not gb18030` 会列出它。纯 ASCII 按现有判定结果（`utf-8`）参与比较。白名单外的名称仍 → **2**。缺省仍是 `utf-8`。不新增 flag，不扩编码白名单，不做 latin-1 / shift-jis。`--exclude`、遍历顺序、v0.7.2 权限分类、v0.7.3 FIFO 不阻塞全部不变。JSON 形状不变，只是 envelope `version` 升为 `0.8.0`。
-> CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已覆盖 encx（§9.2）。vcpkg 已有 libiconv，本版不新加依赖。v0.9 补齐 `completion` 与 `man`：静态脚本和 roff，不读业务文件，不改编码白名单、转换、换行和写回，不安装 profile。数据命令 JSON 形状不变，只是 envelope `version` 升为 `0.9.0`。
+> CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已覆盖 encx（§9.2）。vcpkg 已有 libiconv，本版不新加依赖。v0.9 补齐 `completion` 与 `man`：静态脚本和 roff，不读业务文件，不改编码白名单、转换、换行和写回，不安装 profile。数据命令 JSON 形状不变，只是 envelope `version` 升为 `0.9.0`。v0.9.1 是补丁：只修 pwsh 路径补全的引用边界。每个路径候选都作为单个字面参数插入：单引号包裹，内部单引号双写；显示文本与插入文本分开。已有引号前缀先剥掉再匹配，目录分隔符沿用用户已经输入的 `/` 或 `\`，不能再包一层把路径改掉，也不把文件名当表达式执行。不改编码白名单、转换、换行和写回，不重做 bash/zsh 补全与 man 正文，不安装 profile。
 
 ## 1. 一句话定位
 
@@ -48,7 +48,8 @@ JSON envelope 的 `command` 为子命令名（`inspect` / `find` / `convert` / `
 | v0.7.2（已发布） | 无新 flag、不升 minor | 顶层无法列出的目录与顶层显式文件的打开拒绝为 `permission_denied` / **5**；深层目录与目录内文件的打开拒绝可见且为部分失败 / **1**；打开成功后的读取失败仍为 `io_error` / **1**。已发布 `encx-v0.7.2`（本版不覆盖） |
 | v0.7.3（已发布） | 无新 flag、不升 minor | POSIX 上非普通文件在打开前判定，io_error/1，不阻塞。`stat` 失败仍走原打开路径。目录内直接 FIFO 仍跳过。已发布 `encx-v0.7.3`（本版不覆盖） |
 | v0.8（已发布） | `find --not <encoding>` | `--not` 接受白名单全部 canonical 名及既有别名，按 inspect 的 canonical 严格比较。缺省仍 `utf-8`。不新增 flag，不扩白名单。已发布 `encx-v0.8.0`（本版不覆盖） |
-| **v0.9（本版）** | `completion bash\|zsh\|pwsh` · `man` | 静态补全脚本与 roff。不改编码白名单、转换、换行、写回。不安装 profile |
+| v0.9（已发布） | `completion bash\|zsh\|pwsh` · `man` | 静态补全脚本与 roff。不改编码白名单、转换、换行、写回。不安装 profile。已发布 `encx-v0.9.0`（本版不覆盖） |
+| **v0.9.1（本版）** | 无新子命令 | pwsh 路径补全把每个路径候选作为单个字面参数插入。不改编码、换行、写回，不重做 bash/zsh/man |
 | v0.10+（扩展，仅记录不实现） | latin-1 / shift-jis | 见 §10 |
 
 v0.7 兼容：不加 `--backup` 时，inspect/find/convert/newline 的 JSON 形状、退出码与人类轨（除 envelope `version` 升为 `0.7.0`）与 v0.6 一致。JSON **不**新增 `backup` 键；人类轨也不打印 `.bak` 路径。纯 GBK 字节（如 `D6 D0`）仍报 `gbk`。`find --not` 仍仅 utf-8（`--not gbk` / `--not gb18030` / `--not utf-8-bom` → 2）。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 测试。`utf-16le`/`utf-16be` 写回仍不写 BOM（含 stdout）。
@@ -63,6 +64,8 @@ v0.8 兼容：不新增 flag、不新增 `error.code`、不改退出码、不扩
 
 v0.9 兼容：新增 `completion` 与 `man`，不改 inspect / find / convert / newline 的编码白名单、转换、换行和写回。不加这些子命令时，JSON 形状与 v0.8 一致，只是 envelope `version` 升为 `0.9.0`。工件命令成功时 stdout 只有静态脚本或 roff（LF、无 BOM），不产生 JSON envelope。`-q` / `-v` / `--no-color` 不改变工件字节。`--json` 与数据命令专属选项在工件命令上退出码 **2**，stdout 为空，诊断在 stderr。错误按已经解析到的子命令路由：`encx inspect man` 与路径 `completion` 仍是数据命令。保留 v0.8 测试。
 
+v0.9.1 兼容：不新增 flag、不新增子命令、不新增退出码、不改 JSON 形状，只是 envelope `version` 升为 `0.9.1`。编码白名单、转换、换行和写回与 v0.9.0 相同。bash / zsh 补全脚本与 man 正文不改；man 的 `.TH` 版本随 `--version` 变为 `0.9.1`。pwsh 只改路径候选的引用：一律单引号字面插入。不安装 profile。保留 v0.9.0 测试。
+
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
@@ -71,7 +74,7 @@ v0.9 兼容：新增 `completion` 与 `man`，不改 inspect / find / convert / 
 | `-q, --quiet` | 只输出结果本身：`inspect` 每文件一行 `path encoding newline`；`find` 每命中一行路径；`convert`/`newline` 对**文件**只打印发生（或 dry-run 将发生）变更的路径。stdin 过滤器人类轨非 dry-run 时 stdout **只**放转换体，`-q` 不另印路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 size / 检测备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响。stdin 过滤器人类轨非 dry-run 时，`converted` / `rewrote newlines` 状态行仅 `-v` 写 stderr |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀人类轨 Encoding/Newline 标签，无色时键名与取值仍在 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.9.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.9.1` |
 | `--dry-run` | **仅 `convert` / `newline`**：报告将改哪些文件（或 stdin 将发生的变更），不写盘、**不吐转换体**、**不写 `.bak`**。`inspect` / `find` 只读，不提供本 flag |
 | `--backup` | **v0.7，仅 `convert` / `newline`**。对真实路径且即将写回（`changed=true`、非 `--dry-run`）时，写回前把已读原字节复制为同目录 `<文件名>.bak`（如 `main.cpp.bak`；已存在则覆盖）。`changed=false` 不写 `.bak`。stdin `-` 不写 `.bak`；对 `-` 传本 flag → **2**。`inspect` / `find` 不提供本 flag（传入 → **2**）。缺省不加，与 v0.6 兼容。无短 flag |
 | `--exclude <glob>` | **v0.4**。可重复。inspect / find / convert / newline 递归时排除匹配 glob 的子路径（§2.8）。缺省不排除。空模式或非法 glob → **3**。缺值 → **2**。无短 flag。单独 `-` 的 stdin 不走 glob |
@@ -290,6 +293,8 @@ Windows 上只有这条成功 stdout 使用二进制模式。帮助、版本、�
 
 补全覆盖六个子命令、现有 flag 与别名、编码别名。`auto` 只出现在 convert / newline 的 `--from`。newline 的 `--to` 只有 `lf` / `crlf` / `cr`。`--expect-newline` 才包含 `none`。带空格和 Unicode 的路径按一个词补全，不拆开。
 
+v0.9.1 的 pwsh 路径候选全部作为单个字面参数插入。`CompletionText` 用单引号包裹，路径中的单引号写成两个单引号；`ListItemText` 与 `ToolTip` 是未加引号的路径，与插入文本分开。用户已经输入的单引号或双引号前缀先从匹配用的路径里剥掉，再按剥掉之后的目录前缀补全，替换范围包含该前缀，因此不会再包一层引号。目录分隔符保持用户已经输入的 `/` 或 `\`，不用 `Join-Path` 改写。补全只生成插入文本；回归只解析拼回后的命令，不把文件名当表达式执行。bash / zsh 与 man 正文不因该规则改写。
+
 ### 2.11 `man` — roff 手册页
 
 签名：`encx man`。不接收位置参数。多余参数 → 退出码 **2**。
@@ -427,11 +432,13 @@ encx man
 | 4 | 资源不存在 | 顶层路径不存在 |
 | 5 | 权限不足 | 顶层路径无权限：顶层目录无法列出，或顶层显式文件打开被拒绝 |
 | 10-63 | 工具自定义 | 暂无占用 |
-| 124 | 超时 | 预留（v0.9.0 不会出现） |
+| 124 | 超时 | 预留（v0.9.1 不会出现） |
 
 v0.8.0 实际可能出现的退出码仍为：**0、1、2、3、4、5**。不新增退出码。`find --not` 接受其它白名单名不新增退出码：命中仍是 **1** / `not_utf8`，白名单外仍是 **2** / `usage_error`。命中 `--exclude` 本身不新增退出码。`--control-characters` 不新增退出码。stdin 过滤器不新增退出码。gb18030 不新增退出码。`--backup` 不新增退出码（失败走既有 `io_error` / 1）。写回替换失败（含目标已是目录）同样走既有 `io_error` / 1，不新增退出码。深层权限失败走既有 `partial_failure` / 1，不把深层失败升成退出码 5。非普通文件在打开前判定仍是既有 `io_error` / 1，不新增退出码。
 
 v0.9.0 实际可能出现的退出码仍为：**0、1、2、3、4、5**。completion / man 的成功是 **0**，参数或选项错误是 **2**，不新增退出码。
+
+v0.9.1 实际可能出现的退出码仍为：**0、1、2、3、4、5**。pwsh 路径引用不新增退出码。
 
 报错策略：多路径 continue，最终取最大退出码。用法错误（2）与 `--exclude` 非法（3）在 I/O 前，`result=null`。
 
@@ -444,7 +451,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 ```json
 {
   "tool": "encx",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "inspect",
   "ok": true,
   "result": { "files": [] },
@@ -508,7 +515,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 - 始终按**二进制**读写；Windows 不得用文本模式 ifstream（避免擅自改换行）。
 - 文件内容**不是**「一律当 UTF-8」：encx 显式声明处理其它编码（conventions §4 例外）。
 - GBK / GB18030 仅经 libiconv 的 `GBK` / `GB18030` 名，不暴露其它 iconv 编码。
-- Linux/macOS：v0.9 在 win-x64 实跑，并在 WSL 上实跑测试；其它平台交叉编译成功 ≠ 运行验证通过。数据命令的 stdin/stdout 按二进制读写（Windows 不得用文本模式）。completion / man 的成功 stdout 在 Windows 上单独使用二进制模式，其它输出不因此改写。
+- Linux/macOS：v0.9.1 在 win-x64 实跑，并在 WSL 上实跑测试与 pwsh 路径补全回归；其它平台交叉编译成功 ≠ 运行验证通过。数据命令的 stdin/stdout 按二进制读写（Windows 不得用文本模式）。completion / man 的成功 stdout 在 Windows 上单独使用二进制模式，其它输出不因此改写。
 
 ## 6. 非目标
 
@@ -578,6 +585,7 @@ xutils-cpp/
 
 - §2.12 十四条示例逐条对应；convert/newline dry-run 后夹具字节不变；示例 12 只读，夹具字节不变；示例 13 / 14 只输出静态工件
 - completion bash / zsh / pwsh：原始 stdout 为 LF、无 BOM，且与静态模板字节相同；`-q` / `-v` / `--no-color` 不改变这些字节
+- pwsh 路径补全回归：在临时 `-NoProfile` 会话点源 `encx completion pwsh`，不改 profile、不注册全局补全。自建文件名覆盖空格、Unicode、单引号、分号、`$`、反引号、`&`、圆括号、方括号，以及 `/` 与 `\` 目录前缀和已有引号前缀。`TabExpansion2` 的 `CompletionText` 拼回后只解析：恰好一条语句、恰好一个单引号字面路径参数，解析值等于原路径；显示文本与插入文本分开。不执行文件名携带的文本
 - completion 缺参、非法 shell、多余参数，man 多余参数，以及 `--json` 出现在子命令前、中、后：退出码 2，stdout 为空，stderr 有诊断
 - 数据命令专属选项出现在 completion / man 上同样退出码 2 且 stdout 为空
 - `encx inspect man`、`encx inspect completion` 不输出 roff 或补全脚本；带 `--json` 时仍是 inspect 的 envelope
@@ -634,14 +642,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；`-V` 期望 0.9.0、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030` 且 `version=0.9.0`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同，以及 `completion bash|zsh|pwsh`、缺 shell、`man` 与多余参数。原始字节由命令级测试检查，smoke 只核对文本。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。权限用例与 FIFO 用例依赖 POSIX，不放进 Windows smoke。
+`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；`-V` 期望 0.9.1、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030` 且 `version=0.9.1`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同，以及 `completion bash|zsh|pwsh`、缺 shell、`man` 与多余参数。原始字节与 pwsh 引用回归由命令级测试检查，smoke 只核对文本。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。权限用例与 FIFO 用例依赖 POSIX，不放进 Windows smoke。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`encx.exe` / `encx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `encx 0.9.0`。独立附注标签 `encx-v0.9.0`（不覆盖 `encx-v0.8.0` 及更早标签）。
+- `-V/--version` 输出 `encx 0.9.1`。独立附注标签 `encx-v0.9.1`（不覆盖 `encx-v0.9.0` 及更早标签）。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -653,12 +661,12 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | `completion` / `man` 静态模板与命令面测试；版本 0.9.0。不改编码与写回。保留既有回归 |
+| `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | pwsh 路径补全引用与回归；版本 0.9.1。不改编码与写回，不改 bash/zsh/man 正文。保留既有回归 |
 | `xutils-cpp/CMakeLists.txt` | 不改（v0.1 已 add_subdirectory） |
 | `xutils-cpp/vcpkg.json` | 不改（已有 libiconv） |
 | `.github/workflows/release-cpp.yml` | 不改（`encx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | encx 版本期望改为 0.9.0，并增加 completion / man 冒烟。不改其它工具用例 |
-| `README.md` | 目录表 encx 行升到 v0.9.0 |
+| `scripts/smoke.ps1` | 只把 encx 的版本期望改为 0.9.1。不新增用例，不改其它工具 |
+| `README.md` | 目录表 encx 行升到 v0.9.1 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、hashx/headx 源码 | 不碰 |
