@@ -1833,7 +1833,7 @@ if ($needKvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Kvx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.4.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.5.0' }
 
     Invoke-Case -Name 'inspect 列键且不打印值' -Exe $Kvx -Expect 0 `
         -CliArgs @('--no-color', 'inspect', $appEnv) `
@@ -1850,7 +1850,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'inspect', $appEnv) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'kvx' -and $o.version -eq '0.4.0' -and
+            $o.tool -eq 'kvx' -and $o.version -eq '0.5.0' -and
                 $o.command -eq 'inspect' -and $o.ok -eq $true -and
                 $null -eq $o.error -and $o.result.count -ge 1
         }
@@ -1874,6 +1874,31 @@ if ($needKvx) {
     Invoke-Case -Name 'diff 有差异' -Exe $Kvx -Expect 1 `
         -CliArgs @('--no-color', 'diff', $devEnv, $prodEnv)
 
+    # 合成数据。默认人类轨不打印值。StdIn 由冒烟脚本写入后关闭；保持打开的双 stdin 拒绝在测试里覆盖。
+    Invoke-Case -Name 'diff 左侧 stdin' -Exe $Kvx -Expect 1 `
+        -CliArgs @('--no-color', 'diff', '-', $prodEnv) `
+        -StdIn @('DEBUG=true', 'DB_HOST=localhost') `
+        -Validate { param($r)
+            $r.StdOut -match 'DEBUG' -and $r.StdOut -notmatch 'localhost' -and
+                $r.StdOut -notmatch 'prod-secret' -and $r.StdOut -notmatch 'db.prod'
+        }
+
+    Invoke-Case -Name 'diff 右侧 stdin' -Exe $Kvx -Expect 1 `
+        -CliArgs @('--no-color', '-q', 'diff', $devEnv, '-') `
+        -StdIn @('DB_HOST=db.prod.example') `
+        -Validate { param($r)
+            $r.StdOut -match '(?m)^-DEBUG' -and $r.StdOut -match '(?m)^~DB_HOST' -and
+                $r.StdOut -notmatch 'localhost' -and $r.StdOut -notmatch 'db.prod'
+        }
+
+    Invoke-Case -Name 'diff 两侧 stdin 为用法错误' -Exe $Kvx -Expect 2 `
+        -CliArgs @('--json', 'diff', '-', '-') `
+        -StdIn @('A=1') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.command -eq 'diff' -and $null -eq $o.result -and $o.error.code -eq 'usage'
+        }
+
     Invoke-Case -Name 'completion bash 静态脚本' -Exe $Kvx -Expect 0 `
         -CliArgs @('completion', 'bash') `
         -Validate { param($r)
@@ -1884,7 +1909,7 @@ if ($needKvx) {
     Invoke-Case -Name 'man 含版本且无 CR' -Exe $Kvx -Expect 0 `
         -CliArgs @('man') `
         -Validate { param($r)
-            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.4.0' -and
+            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.5.0' -and
                 $r.StdOut -notmatch "`r"
         }
 }

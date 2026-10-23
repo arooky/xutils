@@ -30,7 +30,7 @@ internal static partial class CommandRuntime
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
-            string file = RequirePath(parseResult, fileArgument, allowStdin: true);
+            string file = RequirePath(parseResult, fileArgument);
             KvDocument doc = Load(file, parseResult, globals);
             var result = InspectResult.From(file, doc);
             WriteInspect(ctx, result);
@@ -52,7 +52,7 @@ internal static partial class CommandRuntime
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
-            string file = RequirePath(parseResult, fileArgument, allowStdin: true);
+            string file = RequirePath(parseResult, fileArgument);
             string? key = parseResult.GetValue(keyArgument);
             if (string.IsNullOrWhiteSpace(key))
             {
@@ -109,8 +109,17 @@ internal static partial class CommandRuntime
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
-            string left = RequirePath(parseResult, leftArgument, allowStdin: false);
-            string right = RequirePath(parseResult, rightArgument, allowStdin: false);
+            // 两侧 token 先校验。两个精确 "-" 在打开文件或读取 stdin 之前拒绝，
+            // 避免 stdin 一直不关闭时阻塞等待 EOF。
+            string left = ValidateDiffToken(parseResult.GetValue(leftArgument));
+            string right = ValidateDiffToken(parseResult.GetValue(rightArgument));
+            if (left == "-" && right == "-")
+            {
+                throw KvxException.Usage("at most one input may be '-'");
+            }
+
+            // 严格左→右 Load / 解码 / 解析。左侧失败立即返回，不预读右侧，
+            // 以免把现有错误优先级改成 diffline 的「先读文件侧」。
             KvDocument leftDoc = Load(left, parseResult, globals);
             KvDocument rightDoc = Load(right, parseResult, globals);
             DiffResult result = DiffResult.Compare(left, leftDoc, right, rightDoc);
@@ -124,7 +133,31 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static string RequirePath(ParseResult parseResult, Argument<string> argument, bool allowStdin)
+    /// <summary>
+    /// diff 的一个参数 token。精确 <c>-</c> 是 stdin；<c>./-</c> 仍是路径。
+    /// 不读文件、不读 stdin。
+    /// </summary>
+    private static string ValidateDiffToken(string? raw)
+    {
+        if (raw == "-")
+        {
+            return raw;
+        }
+
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            throw KvxException.InvalidPath("path is empty");
+        }
+
+        if (raw.StartsWith('-'))
+        {
+            throw KvxException.Usage($"unknown option '{raw}'");
+        }
+
+        return raw;
+    }
+
+    private static string RequirePath(ParseResult parseResult, Argument<string> argument)
     {
         string? file = parseResult.GetValue(argument);
         if (string.IsNullOrWhiteSpace(file))
@@ -134,11 +167,6 @@ internal static partial class CommandRuntime
 
         if (file == "-")
         {
-            if (!allowStdin)
-            {
-                throw KvxException.InvalidPath("stdin is not supported by diff");
-            }
-
             return file;
         }
 

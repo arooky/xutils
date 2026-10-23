@@ -1,8 +1,8 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 状态：v0.4 规格已定稿 · 技术栈：C#/.NET · 版本目标：0.4.0
+> 状态：v0.5 规格已定稿 · 技术栈：C#/.NET · 版本目标：0.5.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。v0.3.1 不新增 flag，只收已有稳定化修复，不覆盖 `kvx-v0.3.0`。v0.3.2 不新增 flag、不改依赖：打开路径前确认是普通文件，FIFO / socket / 设备及指向它们的符号链接不再进入读内容。不覆盖 `kvx-v0.3.1`。v0.4 不新增数据 flag、不改依赖：补齐 `completion` / `man` 与 conventions §14.1 `Docs/` 三件套。不覆盖 `kvx-v0.3.2`。
+> 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。v0.3.1 不新增 flag，只收已有稳定化修复，不覆盖 `kvx-v0.3.0`。v0.3.2 不新增 flag、不改依赖：打开路径前确认是普通文件，FIFO / socket / 设备及指向它们的符号链接不再进入读内容。不覆盖 `kvx-v0.3.1`。v0.4 不新增数据 flag、不改依赖：补齐 `completion` / `man` 与 conventions §14.1 `Docs/` 三件套。不覆盖 `kvx-v0.3.2`。v0.5 不新增方言、不写配置、不合并：`diff` 最多一侧用精确 `-` 从 stdin 读取整份文档。不覆盖 `kvx-v0.4.0`。
 
 ## 1. 一句话定位
 
@@ -10,7 +10,7 @@ kvx **只读检查**简单配置文件（`.env` / `.properties` / 带 `[section]
 
 核心边界（防止功能膨胀）：
 
-- 只读文件（或 inspect/get 的 stdin）；不改文件、不写环境、不做 dotenv 加载进进程。
+- 只读文件，或 stdin 上的整份文档（inspect/get 的 `-`，以及 diff 最多一侧的精确 `-`）；不改文件、不写环境、不做 dotenv 加载进进程，不做合并。
 - v0.1 方言是 `.env` 与 Java `.properties` 的**交集子集**；v0.2 在此之上识别 `[section]`；v0.3 仅在显式 `--format toml` 时换用 TOML 子集，仍不是配置格式全家桶。
 - 读文件是 I/O，不是纯函数；测试必须实建临时文件或夹具再读，禁止把磁盘内容当成纯计算。
 
@@ -18,7 +18,7 @@ kvx **只读检查**简单配置文件（`.env` / `.properties` / 带 `[section]
 
 | | kvx | envx | jsoncheck |
 |--|-----|------|-----------|
-| 读什么 | 磁盘上的 key=value 文件（可选 TOML 子集） | 当前进程环境块 | JSON 文档 |
+| 读什么 | 磁盘上的 key=value 文件，或 stdin 整份文档（diff 最多一侧；可选 TOML 子集） | 当前进程环境块 | JSON 文档 |
 | 动作 | inspect / get / 只读 diff | 查一个变量是否存在；无参数列出全部 | 语法与基本结构校验 |
 | 写 | 不做 | 不做 | 不做 |
 | 退出码检查语义 | get 缺键=1；diff 有差异=1 | 未设置=1 | 非法 JSON=1 |
@@ -59,8 +59,9 @@ kvx man
 | v0.3（已发布） | `--format toml`：TOML 表 → `section.key`；标量值为字符串；缺省不加 `--format` 仍走 v0.2 env/INI；未知 `--format` → 退出码 2 | 已发布 `kvx-v0.3.0`（本版不覆盖） |
 | v0.3.1（已发布） | 不新增 flag。管道 stdout 固定 UTF-8；stdin 非法字节按原始字节拒绝；TOML 表名不含点；非法路径不再记成权限不足；非法键与节名诊断不回显原文 | 已发布 `kvx-v0.3.1`（本版不覆盖） |
 | v0.3.2（已发布） | 不新增 flag。直接路径与符号链接目标都必须是普通文件，否则 `not_a_file` / **3**，且不打开。FIFO、socket、字符设备、块设备（含指向它们的符号链接）不再读内容。指向普通文件的符号链接仍跟随。目录、缺失、权限、非法路径分类不变。显式 `-` 仍读 stdin 管道 | 已发布 `kvx-v0.3.2`（本版不覆盖） |
-| **v0.4（本版）** | `completion` · `man` · Docs 三件套 · 命令面守护测试。不新增数据 flag、不改依赖 | 补齐 conventions §14.1（`HelpText` · `CompletionScripts` · `ManPage`）。inspect/get/diff 结果字节除版本号外不变 |
-| v0.5+（仅记录不实现） | YAML、自动 `--format` 探测、完整 TOML 全家桶 | 见 §6 |
+| v0.4（已发布） | `completion` · `man` · Docs 三件套 · 命令面守护测试。不新增数据 flag、不改依赖 | 已发布 `kvx-v0.4.0`（本版不覆盖）。inspect/get/diff 结果字节除版本号外与 v0.3.2 相同 |
+| **v0.5（本版）** | `diff` 最多一侧为精确 `-` 时从 stdin 读取整份文档。两侧都是 `-` 在读取前为用法错误。不新增方言、不写配置、不合并 | 先校验两侧参数 token，再严格左→右 Load / 解码 / 解析。不预读右侧 |
+| v0.6+（仅记录不实现） | YAML、自动 `--format` 探测、完整 TOML 全家桶 | 见 §6 |
 | 更后 | `set` / 写回 / 原地编辑 | **明确非目标**，见 §6 |
 
 v0.3 兼容：不传 `--format` 时解析、人类轨、查找、退出码与 v0.2 相同。不按扩展名探测方言。
@@ -70,6 +71,8 @@ v0.3.1 兼容：命令面、退出码与 result 字段与 `kvx-v0.3.0` 相同，
 v0.3.2 兼容：命令面、退出码与 result 字段与 `kvx-v0.3.1` 相同，仅 `-V` / 帮助版本与 envelope `version` 为 `0.3.2`。普通文件、目录、缺失、权限、非法路径与显式 stdin 行为不变。直接路径或符号链接目标若是 FIFO、socket、字符设备或块设备，inspect/get/diff 在打开前退出码 **3**（`not_a_file`），不再阻塞。不覆盖 `kvx-v0.3.1`。
 
 v0.4 兼容：inspect / get / diff 的人类轨、JSON 字段、退出码与 error.code 与 v0.3.2 相同。唯一允许的字节变化是 `-V` / 帮助版本与 envelope `version` 由 `0.3.2` 变为 `0.4.0`。`completion` / `man` 只输出工件文本，不产生 JSON result；传入 `--json` 退出码 **2**。不新增 result 字段，不新增 error.code，不新增退出码。不覆盖 `kvx-v0.3.2`。
+
+v0.5 兼容：两侧都是普通文件时，inspect / get / diff 的人类轨、JSON 字段、退出码与 error.code 与 v0.4 相同。允许的字节变化是 `-V` / 帮助版本与 envelope `version` 由 `0.4.0` 变为 `0.5.0`。行为变化只发生在 diff 的参数 token：精确 `-` 从 `invalid_path` / **3** 改为这一侧的整份文档；两侧都是精确 `-` 从对左侧立即 `invalid_path` / **3** 改为读取前的 `usage` / **2**（`--json` 时 `result` 为 `null`）。不新增 flag、result 字段、error.code 或退出码。不覆盖 `kvx-v0.4.0`。
 
 v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 
@@ -81,7 +84,7 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v / `--reveal` 同现时 -q 优先** |
 | `-v, --verbose` | inspect/diff 人类轨打印截断或脱敏后的值 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.4.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.5.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -196,21 +199,29 @@ value    localhost
 
 `-q`：存在则 stdout 一行即值（可为空行）；不存在则 stdout 为空。
 
-#### `diff <left> <right>` — 只读比较两份 kv 文件
+#### `diff <left> <right>` — 只读比较两份 kv 文档
 
-比较两份文件**后写覆盖后的限定名键值映射**（不是逐行文本 diff）。那是 diffline 的领域。
+比较两份文档**后写覆盖后的限定名键值映射**（不是逐行文本 diff，也不是三方合并）。那是 diffline 的领域。
 
 ```bash
 kvx diff dev.env prod.env
 kvx --json diff dev.env prod.env
 kvx diff --format toml left.toml right.toml
+kvx diff - right.env
+kvx diff left.env -
 ```
 
-- 恰好两个路径；**不**接受 `-`（stdin 不是目标）→ `-` 视为 `error.code="invalid_path"`，退出码 **3**
-- 两侧共用同一方言（缺省 env/INI，或两边都按 `--format toml`）
-- 映射相同（同一组限定名、每个键 ordinal 值相等）→ 退出码 **0**
+- 恰好两个参数。每个参数要么是路径，要么**精确等于** `-`
+- 精确 `-`：这一侧从 stdin 读取**整份原始文档**（不是逐行记录，也不是路径列表），再走与文件相同的 BOM 剥离、严格 UTF-8 与当前方言解析。`left` / `right` 结果字段原样保留 `-`
+- 最多一侧是 `-`。两侧都是精确 `-` → 退出码 **2**（`error.code="usage"`，消息 `at most one input may be '-'`）。必须在打开文件或读取 stdin **之前**返回；stdin 一直不关闭也不能等待 EOF。此时已进入命令动作，`--json` 的 `result` 为 `null`
+- `./-` 与其他含 `-` 的路径仍是实际文件，不表示 stdin。以 `-` 开头且不是单独 `-` 的参数视为未知 flag（退出码 **2**）；真实文件名以 `-` 开头时请写 `./-file`
+- **先校验两侧参数 token，再严格按左→右 Load / 解码 / 解析，遇错立即返回。** 不预读右侧，也不借用 diffline「先读文件侧、失败则不读 stdin」的顺序。左侧解析、编码、缺失、非文件或权限错误优先于右侧的任何错误；左侧已失败时不读取右侧（右侧若是 `-`，stdin 保持未读）
+- 空路径或仅空白 → `invalid_path` / **3**，同样在读取之前按左→右裁决
+- 两侧共用同一方言（缺省 env/INI，或两边都按 `--format toml`）。不按扩展名猜测。`--format` 对文件侧与 stdin 侧同样生效
+- 映射相同（同一组限定名、每个键 ordinal 值相等）→ 退出码 **0**。比较模型仍是唯一的 `DiffResult`
 - 有仅左侧 / 仅右侧 / 同限定名不同值 → 退出码 **1**（`error.code="not_identical"`，`result` 仍给出报告）
-- 任一侧文件不存在 → 退出码 **4**；解析/编码/非文件错误同 inspect
+- 缺失键与空字符串值不同：一侧没有该限定名是 `only_left` / `only_right`；两侧都有且值都是空串则该键相同；一侧空串、另一侧非空才进入 `different`
+- 任一侧路径不存在 → 退出码 **4**；解析/编码/非文件错误同 inspect。显式 `-` 不是文件系统路径，不走 `not_a_file`，也可以是管道。空 stdin（零字节，或只有注释/空行）是空文档：`count` 意义上没有键，退出码仍按比较结果，不是用法错误
 
 人类轨（默认；**只列限定名，不打印值**）：
 
@@ -235,7 +246,9 @@ different:
 
 ### 2.3 stdin 批处理
 
-v0.3 **不做**逐行多文档批处理。inspect/get 的 `-` 表示把 stdin **整份**当作一个文档。diff 不读 stdin。`--format toml` 对 stdin 同样生效。stdin 与文件相同：按原始字节做严格 UTF-8，可剥离 BOM；不经控制台代码页把非法字节换成 U+FFFD。显式 `-` 读的是标准输入，可以是管道；这不是文件系统上的 FIFO，不走 `not_a_file`。
+v0.5 **不做**逐行多文档批处理，也不把 stdin 读第二次。inspect / get 的 `-`，以及 diff **恰好一侧**的精确 `-`，都表示把 stdin **整份原始字节**当作一个文档。`--format` 对文件与 stdin 同样生效，diff 两侧仍共用一个方言。stdin 与文件相同：按原始字节做严格 UTF-8，可剥离 BOM；不经控制台代码页把非法字节换成 U+FFFD。显式 `-` 读的是标准输入，可以是管道；这不是文件系统上的 FIFO，不走 `not_a_file`。
+
+diff 两侧都是精确 `-` 时在读取前拒绝（退出码 2，`result` 为 `null`）。普通文件的类型探测、FIFO 提前拒绝，以及 inspect / get 的 stdin 行为保持不变。重复键、节与 TOML 子集规则不因来源是 stdin 而改变。源路径字段在该侧为 `-`。
 
 ### 2.4 方言（缺省：v0.2 env/INI）
 
@@ -318,6 +331,8 @@ kvx get --format toml app.toml database.host
 kvx diff dev.env prod.env
 kvx --json diff dev.env prod.env
 kvx diff --format toml left.toml right.toml
+kvx diff - right.env
+kvx diff left.env -
 ```
 
 `completion` / `man` 的 `--help` 示例（每条有对应测试；重定向与管道后缀属于 shell，测试只跑 kvx 自身）：
@@ -329,7 +344,7 @@ kvx man
 kvx man | man -l -
 ```
 
-`kvx get app.ini database.host` 同时出现在根帮助与 get 帮助中，对应同一条命令级测试即可。`kvx inspect --format toml app.toml` 同时出现在根帮助与 inspect 帮助中，对应同一条命令级测试即可。
+`kvx get app.ini database.host` 同时出现在根帮助与 get 帮助中，对应同一条命令级测试即可。`kvx inspect --format toml app.toml` 同时出现在根帮助与 inspect 帮助中，对应同一条命令级测试即可。`kvx diff - right.env` 与 `kvx diff left.env -` 只出现在 diff 帮助中；对应测试必须用外部进程写入原始 stdin 字节，不能只替换 `Console.In`。
 
 ### 2.7 v0.4 扩展：`completion` 与 `man`
 
@@ -366,7 +381,7 @@ kvx completion pwsh > kvx-complete.ps1
 
 交付方式：**新子命令输出内嵌静态 roff 模板**（`Docs/ManPage.cs` 编译期常量）。`.TH` 的版本串与 `JsonOut.ToolVersion` 拼接，和 `kvx --version` 一致，不另硬编码一份版本。正文中文，段落标题保留 man 英文大写惯例（NAME/SYNOPSIS/…），供 `lexgrog` / `apropos` 识别 `NAME`。模板为 UTF-8，面向 man-db/groff。连字符按 roff 写成 `\-`。输出不含 CR。不读 stdin。
 
-内容至少包括：全部子命令（inspect / get / diff / completion / man）、全局选项与 get 的 `--section`、完整退出码表（0、1、2、3、4、5、10–63、124）。
+内容至少包括：全部子命令（inspect / get / diff / completion / man）、全局选项与 get 的 `--section`、完整退出码表（0、1、2、3、4、5、10–63、124）。diff 段写明最多一侧为精确 `-` 时读取整份文档，两侧都是 `-` 在读取前拒绝。退出码 2 覆盖这一用法错误；退出码 3 不再把 diff 的 `-` 写成输入无效。
 
 选项适用性与 `completion` 相同：`--json` → **2**；`--format` / `--reveal` / `--section` 未注册 → **2**；`-q` / `-v` / `--no-color` 静默无效果。
 
@@ -387,7 +402,9 @@ kvx man | man -l -
 
 #### 机器轨兼容性红线
 
-v0.4 **不改变**任何既有 JSON schema、字段、退出码或 error.code 枚举。inspect / get / diff 的 envelope、result 字段与顺序、error.code 全部字节级不变。`completion` / `man` 不产生 JSON result（传入 `--json` 直接拒绝，退出码 2），因此 §4.2 与 §4.3 **不新增行**。唯一允许的字节变化是 envelope `version` 随 `ToolVersion` 由 `"0.3.2"` 变为 `"0.4.0"`（§4.1 示例已同步）。
+v0.4 **不改变**任何既有 JSON schema、字段、退出码或 error.code 枚举。inspect / get / diff 的 envelope、result 字段与顺序、error.code 全部字节级不变。`completion` / `man` 不产生 JSON result（传入 `--json` 直接拒绝，退出码 2），因此 §4.2 与 §4.3 **不新增行**。当时唯一允许的字节变化是 envelope `version` 随 `ToolVersion` 由 `"0.3.2"` 变为 `"0.4.0"`。
+
+v0.5 同样不新增 result 字段或 error.code。两侧都是普通文件时，envelope 除 `version` 由 `"0.4.0"` 变为 `"0.5.0"` 外字节级不变。`diff - -` 进入命令动作后给出 envelope，`result` 为 `null`，`error.code` 为已有的 `usage`。
 
 ## 3. 退出码表
 
@@ -403,14 +420,14 @@ v0.4 **不改变**任何既有 JSON schema、字段、退出码或 error.code �
 |--------|------|----------|
 | 0 | 成功 / 结果为是 | inspect 解析成功；get 键存在；diff 映射相同；completion / man 正常输出 |
 | 1 | 一般性失败 / 结果为否 | get 键不存在；diff 映射不同。completion / man 不使用 1 |
-| 2 | 用法错误 | 缺子命令、未知子命令、未知 flag、缺少或多余参数、未知 `--format`；completion 缺 shell 或 shell 非法；man 多余参数；向 completion / man 传入 `--json` 或未注册的 `--format` / `--reveal` / `--section` |
-| 3 | 输入无效 | 非法 UTF-8、非法行、空路径、目录或其他非普通文件（含 FIFO、socket、字符/块设备，以及指向它们的符号链接；元数据判定，不打开）、空键名、非法节名、diff 的 `-` |
+| 2 | 用法错误 | 缺子命令、未知子命令、未知 flag、缺少或多余参数、未知 `--format`；completion 缺 shell 或 shell 非法；man 多余参数；向 completion / man 传入 `--json` 或未注册的 `--format` / `--reveal` / `--section`；diff 两侧参数都是精确 `-`（读取前拒绝） |
+| 3 | 输入无效 | 非法 UTF-8、非法行、空路径、目录或其他非普通文件（含 FIFO、socket、字符/块设备，以及指向它们的符号链接；元数据判定，不打开）、空键名、非法节名 |
 | 4 | 资源不存在 | 文件不存在 |
 | 5 | 权限不足 | 无权读取该文件 |
 | 10-63 | 暂无占用 | 预留 |
-| 124 | 超时 | 预留（v0.4 无超时控制，不会出现） |
+| 124 | 超时 | 预留（v0.5 无超时控制，不会出现） |
 
-v0.4 实际可能出现的退出码仍是：**0、1、2、3、4、5**。completion / man 只用 0 与 2。退出码 124 与 10–63 预留不出现。不新增退出码。
+v0.5 实际可能出现的退出码仍是：**0、1、2、3、4、5**。completion / man 只用 0 与 2。退出码 124 与 10–63 预留不出现。不新增退出码。
 
 ## 4. JSON 输出
 
@@ -421,7 +438,7 @@ inspect 成功（无节文件；加法字段 `section` 为空串）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -444,7 +461,7 @@ inspect 带节（INI 或 `--format toml`；`key` 为限定名）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -466,7 +483,7 @@ get 键不存在（`ok=false` 且 `result` 仍给出报告）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "get",
   "ok": false,
   "result": {
@@ -489,7 +506,7 @@ diff 有差异（`ok=false` 且 `result` 仍给出报告；无节时 `key` 与 v
 ```json
 {
   "tool": "kvx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "diff",
   "ok": false,
   "result": {
@@ -549,6 +566,8 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 - ❌ 不做 `${VAR}` / `%VAR%` 插值、`\` 续行（env/INI）；TOML 基本串只允许 §2.4.1 列出的转义
 - ❌ 不做行内注释
 - ❌ 不做逐行文本 diff（那是 diffline）
+- ❌ 不做 diff 两侧同时读 stdin，也不把 `-` 当成路径列表或逐行记录
+- ❌ 不做配置合并或三方合并
 - ❌ 不做目录递归、glob、多文件汇总
 - ❌ 不做运行时生成 man / completion，也不把补全脚本安装进 shell profile（v0.4 只交付编译期静态模板）
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`
@@ -567,12 +586,13 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 
 ### 7.2 交叉点文件（本版最小范围）
 
-| 文件 | v0.3 | 说明 |
+| 文件 | v0.5 | 说明 |
 |------|------|------|
 | `xutils-dotnet/src/Kvx` 与 `tests/Kvx.Tests` | 改 | 本工具实现与测试 |
-| `scripts/smoke.ps1` | 改 | 只改 kvx 段：`-V` 与 envelope 版本串升到 `0.4.0`，并加 completion / man 冒烟；不改其他工具 |
-| `samples/generate.ps1` | 不改 | v0.3 已幂等生成 `fixtures/kv/app.toml` |
-| `README.md` | 改 | 只改 kvx 行，升到 v0.4.0 |
+| `docs/tools/kvx.md` | 改 | 本设计文档 |
+| `scripts/smoke.ps1` | 改 | 只改 kvx 段：版本串升到 `0.5.0`，并加 diff 单侧 stdin 冒烟；不改其他工具 |
+| `samples/generate.ps1` | 不改 | 夹具已够用；缺夹具时才重新生成 |
+| `README.md` | 改 | 只改 kvx 行，升到 v0.5.0 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `kvx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -588,7 +608,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `kvx.exe` |
 | `linux-x64` / `osx-arm64` | `kvx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.0`。不覆盖 `kvx-v0.3.2`。v0.4 零新增 NuGet 依赖。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。不覆盖 `kvx-v0.4.0`。v0.5 零新增 NuGet 依赖。
 
 ## 9. 实现与测试要点
 
@@ -602,8 +622,9 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测 TOML：`--format toml` 表映射 `section.key`；int/bool/float 字面规范化；缺省不加 `--format` 仍走 env/INI（含 `:` 分隔仍合法）；未知 `--format` 退出码 2；`[[array]]` / 点分键 / inline table 为 `invalid_line`
 - 读路径：`File.GetAttributes` 只用于保留目录 / 缺失 / 权限 / 非法路径分类（它不打开 FIFO）。随后确认普通文件，确认之后才 `ReadAllBytes`。Windows 用 `CreateFileW`（仅 `FILE_READ_ATTRIBUTES`、共享全开、`FILE_FLAG_BACKUP_SEMANTICS`）加 `GetFileType` / `GetFileInformationByHandle`；长路径失败时用 `\\?\` 再试一次。不用 `FindFirstFile`，以免父目录拒绝列目录（RD）而文件本身可读时被记成权限不足。命名管道与 `NUL`/`CON` 不是磁盘文件，目录看句柄属性，均 `not_a_file`。Linux 只做一次跟随链接的 `statx`（失败再 `stat`），不再先 `lstat`；FIFO 与指向 FIFO 的链接都得到非普通类型。macOS 仍用 `lstat`/`stat`。指向普通文件的符号链接继续跟随。探测用 `LibraryImport`（AOT 源生成，无新依赖）；csproj 因此打开 `AllowUnsafeBlocks`
 - POSIX：临时 FIFO、指向该 FIFO 的符号链接、指向普通文件的符号链接交给**外部** kvx 进程。FIFO 与 FIFO 链接的人类轨和 `--json` 均为退出码 3 / `not_a_file`；普通文件链接仍读到内容。测试有时限，超时则杀掉进程树；`finally` 只删除本用例创建的临时目录。非 POSIX 不执行该用例，缺平台时不得把跳过当成已实跑
+- diff stdin：左右两侧各有外部进程用例，stdin 写入原始字节（含 BOM 与非法 UTF-8），不能只替换 `Console.In`。两侧都是 `-` 时保持 stdin 打开并在时限内退出 2，`--json` 的 `result` 为 `null`。另覆盖空流与空值、`only_left` / `only_right` 方向、`different`、缺省 env/INI 与 `--format toml`、`./-`、左侧解析错误优先于右侧缺失、默认 / `-q` / `-v` / `--reveal` / `--json`，以及全部 `--help` 示例。比较仍只用 `DiffResult`；人类轨默认与 `-q` 不打印值
 - 交叉点（最小）：见 §7.2
 
 ## 10. v0.3 范围冻结
 
-v0.3 只交付 `--format toml` 子集。v0.3.1 不新增 flag、不做 YAML。v0.3.2 不新增 flag、不改依赖，只补上「非普通文件不打开」这条已有契约。v0.4 只交付 `completion` / `man` 与 Docs 三件套：不新增数据 flag、不改依赖、不改 release workflow、不改其他工具。YAML、自动探测、完整 TOML 全家桶、set/写回、jq 式查询、完整 INI 全家桶、插值、运行时生成补全/man、安装 shell profile，不得以“顺便”名义进入本版。
+v0.3 只交付 `--format toml` 子集。v0.3.1 不新增 flag、不做 YAML。v0.3.2 不新增 flag、不改依赖，只补上「非普通文件不打开」这条已有契约。v0.4 只交付 `completion` / `man` 与 Docs 三件套：不新增数据 flag、不改依赖、不改 release workflow、不改其他工具。v0.5 只让 diff 最多一侧从 stdin 读取整份配置文档：不新增方言、不写配置、不合并、不改依赖、不改 release workflow、不改其他工具、不改全局规范。YAML、自动探测、完整 TOML 全家桶、set/写回、jq 式查询、完整 INI 全家桶、插值、两侧同时读 stdin、运行时生成补全/man、安装 shell profile，不得以“顺便”名义进入本版。

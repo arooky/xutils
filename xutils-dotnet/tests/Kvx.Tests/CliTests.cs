@@ -134,7 +134,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("kvx 0.4.0\n", r.StdOut);
+        Assert.Equal("kvx 0.5.0\n", r.StdOut);
     }
 
     [Theory]
@@ -193,6 +193,8 @@ public class CliTests
         Assert.Contains("kvx diff dev.env prod.env", r.StdOut);
         Assert.Contains("kvx --json diff dev.env prod.env", r.StdOut);
         Assert.Contains("kvx diff --format toml left.toml right.toml", r.StdOut);
+        Assert.Contains("kvx diff - right.env", r.StdOut);
+        Assert.Contains("kvx diff left.env -", r.StdOut);
     }
 
     /// <summary>示例即契约：kvx inspect app.env</summary>
@@ -299,7 +301,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("kvx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.Equal("inspect", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -423,16 +425,6 @@ public class CliTests
     }
 
     [Fact]
-    public void DiffStdin_Exit3()
-    {
-        using var tmp = new TempDir();
-        string path = tmp.Write("a.env", "A=1\n");
-        CliResult r = Run("diff", "-", path);
-        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
-        Assert.Contains("stdin", r.StdErr);
-    }
-
-    [Fact]
     public void InspectStdin_Json()
     {
         CliResult r = RunWithStdin("A=1\nB=2\n", "--json", "inspect", "-");
@@ -523,6 +515,16 @@ public class CliTests
             Assert.False(linkEnv.GetProperty("ok").GetBoolean());
             Assert.Equal("not_a_file", linkEnv.GetProperty("error").GetProperty("code").GetString());
             Assert.Equal(JsonValueKind.Null, linkEnv.GetProperty("result").ValueKind);
+
+            CliResult diffLeft = RunBounded(FifoBoundMs, "--json", "diff", fifo, regular);
+            Assert.Equal(ExitCodes.InvalidInput, diffLeft.Exit);
+            Assert.Equal("not_a_file", Envelope(diffLeft.StdOut).GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, Envelope(diffLeft.StdOut).GetProperty("result").ValueKind);
+
+            CliResult diffRight = RunBounded(FifoBoundMs, "--json", "diff", regular, fifo);
+            Assert.Equal(ExitCodes.InvalidInput, diffRight.Exit);
+            Assert.Equal("not_a_file", Envelope(diffRight.StdOut).GetProperty("error").GetProperty("code").GetString());
+            Assert.Equal(JsonValueKind.Null, Envelope(diffRight.StdOut).GetProperty("result").ValueKind);
         }
         finally
         {
@@ -722,7 +724,7 @@ public class CliTests
         CliResult r = RunInCwd(tmp.Root, "--json", "get", "app.ini", "database.host");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.Equal("database.host", env.GetProperty("result").GetProperty("key").GetString());
         Assert.Equal("database", env.GetProperty("result").GetProperty("section").GetString());
         Assert.Equal("localhost", env.GetProperty("result").GetProperty("value").GetString());
@@ -813,7 +815,7 @@ public class CliTests
         CliResult json = Run("--json", "--format", "toml", "inspect", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("localhost", FindEntry(result, "database.host").GetProperty("value").GetString());
         Assert.Equal("1433", FindEntry(result, "database.port").GetProperty("value").GetString());
@@ -1044,25 +1046,6 @@ public class CliTests
         Assert.Equal("-", result.GetProperty("source").GetString());
         Assert.Equal("localhost", result.GetProperty("value").GetString());
         Assert.Equal("database", result.GetProperty("section").GetString());
-    }
-
-    [Theory]
-    [InlineData("-", "right.env")]
-    [InlineData("left.env", "-")]
-    public void Diff_RejectsStdinOnEitherSide(string left, string right)
-    {
-        using var tmp = new TempDir();
-        tmp.Write("left.env", "A=1\n");
-        tmp.Write("right.env", "A=1\n");
-        CliResult human = RunInCwd(tmp.Root, "--no-color", "diff", left, right);
-        Assert.Equal(ExitCodes.InvalidInput, human.Exit);
-        Assert.Equal("", human.StdOut);
-        Assert.Contains("stdin", human.StdErr);
-
-        CliResult json = RunInCwd(tmp.Root, "--json", "diff", left, right);
-        Assert.Equal(ExitCodes.InvalidInput, json.Exit);
-        Assert.Equal("invalid_path", Envelope(json.StdOut).GetProperty("error").GetProperty("code").GetString());
-        Assert.Equal(JsonValueKind.Null, Envelope(json.StdOut).GetProperty("result").ValueKind);
     }
 
     [Fact]

@@ -10,19 +10,21 @@ internal static class DiffCommand
           kvx diff dev.env prod.env
           kvx --json diff dev.env prod.env
           kvx diff --format toml left.toml right.toml
+          kvx diff - right.env
+          kvx diff left.env -
         """;
 
     public static Command Build(GlobalOptions globals)
     {
         var leftArgument = new Argument<string>("left")
         {
-            Description = "左侧 kv 文件路径",
+            Description = "左侧 kv 文档；精确 - 表示从 stdin 读取整份文档",
         };
         var rightArgument = new Argument<string>("right")
         {
-            Description = "右侧 kv 文件路径",
+            Description = "右侧 kv 文档；精确 - 表示从 stdin 读取整份文档",
         };
-        var command = new Command("diff", "只读比较两份简单 key=value 文件的键值映射");
+        var command = new Command("diff", "只读比较两份简单 key=value 文档（最多一侧从 stdin 读取）");
         command.Arguments.Add(leftArgument);
         command.Arguments.Add(rightArgument);
         command.Options.Add(globals.Format);

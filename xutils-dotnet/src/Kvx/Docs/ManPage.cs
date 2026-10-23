@@ -12,7 +12,7 @@ internal static class ManPage
     /// （拼接而非硬编码，与 --version 一致）。
     /// </summary>
     public static readonly string Text =
-        ($".TH KVX 1 \"2026-10-22\" \"kvx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+        ($".TH KVX 1 \"2026-10-23\" \"kvx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
             .ReplaceLineEndings("\n");
 
     private const string Body = """
@@ -40,7 +40,7 @@ internal static class ManPage
         .B kvx
         只读检查简单配置文件（.env / .properties / 带 [section] 的 INI 子集；
         显式 \fB\-\-format toml\fR 时为 TOML 标量子集）：inspect 列出键、get 取一键、
-        diff 只读比较两份文件。不是 jq，禁止 set / 写回。
+        diff 只读比较两份文档，最多一侧从 stdin 读取整份文档。不是 jq，禁止 set / 写回，也不做合并。
         .PP
         \fBcompletion\fR 与 \fBman\fR 输出脚本/文档工件而非查询数据，
         不适用双轨输出原则（无机器轨）、不参与 stdin。
@@ -54,7 +54,9 @@ internal static class ManPage
         读取一个键。键不存在时退出码 1。
         .TP
         \fBdiff\fR \fIleft\fR \fIright\fR
-        只读比较两份映射。有差异时退出码 1。不读 stdin。
+        只读比较两份映射。有差异时退出码 1。
+        参数精确为 \fB\-\fR 时，这一侧从 stdin 读取整份文档；最多一侧可以是 \fB\-\fR。
+        两侧都是 \fB\-\fR 时在读取前拒绝（退出码 2）。\fB./\-\fR 仍是普通文件。
         .TP
         \fBcompletion\fR \fIbash|zsh|pwsh\fR
         补全脚本生成：输出静态补全模板到 stdout（不接受 \fB\-\-json\fR / \fB\-\-format\fR / \fB\-\-reveal\fR）。
@@ -106,10 +108,11 @@ internal static class ManPage
         .B 2
         用法错误（未知子命令、缺少或多余参数、未知 flag、未知 \-\-format；
         completion 缺 shell 或 shell 非法；man 多余参数；
-        向工件命令传入 \-\-json 或未注册的 \-\-format / \-\-reveal / \-\-section）。
+        向工件命令传入 \-\-json 或未注册的 \-\-format / \-\-reveal / \-\-section；
+        diff 两侧都是 \-）。
         .TP
         .B 3
-        输入无效（非法 UTF-8、非法行、空路径、非普通文件、空键名、非法节名、diff 的 \-）。
+        输入无效（非法 UTF-8、非法行、空路径、非普通文件、空键名、非法节名）。
         .TP
         .B 4
         资源不存在（文件不存在）。
@@ -128,6 +131,8 @@ internal static class ManPage
         kvx get app.env DB_HOST
         kvx inspect \-\-format toml app.toml
         kvx diff dev.env prod.env
+        kvx diff \- right.env
+        kvx diff left.env \-
         kvx completion bash
         kvx man
         .fi

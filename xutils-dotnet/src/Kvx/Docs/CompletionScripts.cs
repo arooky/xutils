@@ -89,7 +89,7 @@ internal static class CompletionScripts
             subcmds=(
                 'inspect:列出键'
                 'get:读取一个键'
-                'diff:只读比较两份映射'
+                'diff:只读比较两份映射，最多一侧为 stdin'
                 'completion:补全脚本生成'
                 'man:Man 手册页输出'
             )
