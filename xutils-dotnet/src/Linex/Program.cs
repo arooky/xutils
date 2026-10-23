@@ -12,7 +12,7 @@ public static class Program
 {
     public static int Main(string[] args)
     {
-        System.CommandLine.RootCommand root = RootCommand.Build(out GlobalOptions globals);
+        System.CommandLine.RootCommand root = RootCommand.Build(out GlobalOptions globals, ArtifactArgs.IsArtifact(args));
 
         ParseResult parseResult = root.Parse(args);
         if (parseResult.Action is LinexHelpAction or VersionAction)

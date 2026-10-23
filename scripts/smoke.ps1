@@ -1349,7 +1349,7 @@ if ($needLinex) {
 
     Invoke-Case -Name '--version 输出' -Exe $Linex -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'linex 0.3.3' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'linex 0.4.0' }
 
     Invoke-Case -Name '单文件行统计' -Exe $Linex -Expect 0 `
         -CliArgs @($linexMain) `
@@ -1361,7 +1361,7 @@ if ($needLinex) {
         -RequiresPath $linexMain `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'linex' -and $o.version -eq '0.3.3' -and
+            $o.ok -eq $true -and $o.tool -eq 'linex' -and $o.version -eq '0.4.0' -and
                 $o.command -eq 'linex' -and $null -eq $o.error -and
                 $o.result.files -eq 1 -and $o.result.lines -eq 1
         }
@@ -1400,7 +1400,7 @@ if ($needLinex) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $hits = @($o.result.hits)
-            $o.ok -eq $true -and $o.version -eq '0.3.3' -and
+            $o.ok -eq $true -and $o.version -eq '0.4.0' -and
                 $o.result.longer_than -eq 10 -and $hits.Count -eq 1 -and
                 $hits[0].line -eq 1 -and $hits[0].length -eq 24
         }
@@ -1419,12 +1419,35 @@ if ($needLinex) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $h = $o.result.histogram
-            $o.ok -eq $true -and $o.version -eq '0.3.3' -and
+            $o.ok -eq $true -and $o.version -eq '0.4.0' -and
                 $h.'0-40' -eq 1 -and $h.'41-80' -eq 0 -and
                 $h.'81-120' -eq 0 -and $h.'121+' -eq 0 -and
                 $o.result.lines -eq 1 -and
                 $null -eq $o.result.PSObject.Properties['longer_than']
         }
+
+    Invoke-Case -Name 'completion bash 静态脚本' -Exe $Linex -Expect 0 `
+        -CliArgs @('completion', 'bash') `
+        -Validate { param($r)
+            $r.StdOut -match '_linex_complete' -and $r.StdOut -match 'complete -F' -and
+                $r.StdOut -notmatch "`r"
+        }
+
+    Invoke-Case -Name 'completion 缺少 shell' -Exe $Linex -Expect 2 `
+        -CliArgs @('completion') `
+        -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
+
+    Invoke-Case -Name 'man 静态手册' -Exe $Linex -Expect 0 `
+        -CliArgs @('man') `
+        -Validate { param($r) $r.StdOut -match 'USAGE' -and $r.StdOut -match '\.SH OPTIONS' }
+
+    Invoke-Case -Name 'man 多余参数' -Exe $Linex -Expect 2 `
+        -CliArgs @('man', 'extra') `
+        -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
+
+    Invoke-Case -Name 'man 拒绝 --json' -Exe $Linex -Expect 2 `
+        -CliArgs @('--json', 'man') `
+        -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) -and $r.StdErr -match 'json' }
 }
 
 # ---------------------------------------------------------------- diffline 用例

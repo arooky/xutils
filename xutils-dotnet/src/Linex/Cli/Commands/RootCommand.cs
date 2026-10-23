@@ -5,8 +5,9 @@ using System.CommandLine.Parsing;
 namespace Linex;
 
 /// <summary>
-/// linex 根命令装配（平坦设计，无子命令，conventions §1.1）：全局选项 + [path...] 参数 +
-/// -V/--version + --help + 执行动作一次性装配完整。入口 Program 只负责 help/version 短路与解析错误输出。
+/// linex 根命令装配：统计入口保持 linex [options] [path...]。
+/// includeArtifacts 为真时才挂上 completion / man，避免同名路径和选项值被当成命令。
+/// 入口 Program 只负责 help/version 短路与解析错误输出。
 /// 注意：本类名与 System.CommandLine.RootCommand 同名，故对后者的引用一律全限定。
 /// </summary>
 internal static class RootCommand
@@ -18,13 +19,15 @@ internal static class RootCommand
           linex --extensions md --json samples/fixtures/tree  目录展开并按扩展名过滤
           linex --longer-than 10 samples/fixtures/tree/src/main.cpp  列出超过 10 个 rune 的行
           linex --histogram samples/fixtures/tree/src/main.cpp  按固定四桶输出行长分布
+          linex completion bash                                 输出 Bash 补全脚本
+          linex man                                             输出 roff 手册页
         """;
 
     /// <summary>
     /// 构建完整装配的根命令。<paramref name="globals"/> 经 out 回传，
     /// 供入口在解析错误路径读取 --no-color。
     /// </summary>
-    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
+    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals, bool includeArtifacts = true)
     {
         var root = new System.CommandLine.RootCommand(
             "linex — 统计文本行（总行、空行、非空、最长行）；可扫目录、列超长行、输出行长四桶；不是 cloc")
@@ -48,10 +51,20 @@ internal static class RootCommand
                 root.Options.RemoveAt(i);
             }
         }
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V")
+        {
+            Action = new VersionAction(),
+            Recursive = true,
+        });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
         helpOption.Action = new LinexHelpAction((HelpAction)helpOption.Action!);
+
+        if (includeArtifacts)
+        {
+            root.Subcommands.Add(CompletionCommand.Build(attached));
+            root.Subcommands.Add(ManCommand.Build(attached));
+        }
 
         root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, pathArgument));
         return root;

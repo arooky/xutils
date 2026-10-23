@@ -11,7 +11,7 @@ namespace Linex.Tests;
 /// 命令级测试（conventions §6：覆盖人类轨与 --json 轨；--help 每条示例即契约）。
 /// Console 重定向为进程级共享状态，全部用例经全局锁串行执行。
 /// </summary>
-public class CliTests
+public partial class CliTests
 {
     private static readonly Lock Gate = new();
 
@@ -180,7 +180,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("linex 0.3.3\n", r.StdOut);
+        Assert.Equal("linex 0.4.0\n", r.StdOut);
     }
 
     [Theory]
@@ -188,6 +188,8 @@ public class CliTests
     [InlineData("linex --extensions md --json samples/fixtures/tree")]
     [InlineData("linex --longer-than 10 samples/fixtures/tree/src/main.cpp")]
     [InlineData("linex --histogram samples/fixtures/tree/src/main.cpp")]
+    [InlineData("linex completion bash")]
+    [InlineData("linex man")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -237,7 +239,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("linex", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
         Assert.Equal("linex", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -434,7 +436,7 @@ public class CliTests
         CliResult withFlag = Run("--json", "--longer-than", "3", path);
         Assert.Equal(ExitCodes.Ok, withFlag.Exit);
         JsonElement env = Envelope(withFlag.StdOut);
-        Assert.Equal("0.3.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(3, result.GetProperty("longer_than").GetInt32());
         Assert.Equal(1, result.GetProperty("hits").GetArrayLength());
@@ -564,7 +566,7 @@ public class CliTests
         CliResult json = Run("--json", "--histogram", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.3.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(7, result.GetProperty("lines").GetInt32());
         JsonElement hist = result.GetProperty("histogram");

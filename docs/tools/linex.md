@@ -1,20 +1,22 @@
 # linex — 文本行统计器
 
-> 状态：v0.3.3 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.3.3
+> 状态：v0.4.0 静态工件 · 技术栈：C#/.NET · 版本目标：0.4.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 不新增 flag、不升 minor、不改依赖：显式非普通文件在读取前拒绝（退出码 3 / `not_a_file`）；目录展开中的 FIFO 等非普通项静默跳过、不写入 errors。符号链接、stdin `-` 与 `--extensions` 行为不变。不做语言识别、注释分类、cloc 报表。
+> 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 已发布显式非普通文件拒绝（`linex-v0.3.3`，本版不覆盖）。v0.4 只补静态 `completion` / `man`，不改行统计，不新增扫描 flag。不做语言识别、注释分类、cloc 报表、`--exclude` 或 `.gitignore`。
 
 ## 1. 一句话定位
 
-linex 统计一份文本或一棵目录里的行数（总行、空行、非空、最长行），可用扩展名过滤目录展开，可列出超过给定 rune 长度的行，也可按固定四桶输出行长直方图；**只读行统计，不是 cloc/scc，不做语言识别或注释分类**。
+linex 统计一份文本或一棵目录里的行数（总行、空行、非空、最长行），可用扩展名过滤目录展开，可列出超过给定 rune 长度的行，也可按固定四桶输出行长直方图；v0.4 起可把 bash/zsh/pwsh 补全脚本和 man 手册页写到 stdout。**只读行统计，不是 cloc/scc，不做语言识别或注释分类**。
 
 ## 2. 命令面
 
 ```
 linex [options] [path...]
+linex completion <bash|zsh|pwsh>
+linex man
 ```
 
-入口形态论证（conventions §1.1）：linex 只有一个核心动作——"统计文本行"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。`path` 是名词参数，选项只修饰扫描范围与输出形态。`--longer-than` 与 `--histogram` 都是同一动作上的投影，不是另一套动词；二者互斥。
+入口形态论证（conventions §1.1）：linex 的核心动作仍是"统计文本行"。`path` 是名词参数，选项只修饰扫描范围与输出形态。`--longer-than` 与 `--histogram` 都是同一动作上的投影，不是另一套动词；二者互斥。v0.4 在这个平坦入口旁边只增加 `completion` 与 `man` 两个工件命令，**不**把统计改名为 `scan`，已有 `linex [options] [path...]` 调用不用改写。
 
 ### 2.0 版本分期
 
@@ -25,10 +27,11 @@ linex [options] [path...]
 | v0.3（已发布） | `--histogram`：按 rune 长度固定四桶 `0–40` / `41–80` / `81–120` / `121+` 计数（含空行） | 已发布 `linex-v0.3.0`（本版不覆盖） |
 | v0.3.1（已发布） | 无新 flag。收紧行统计边界；按平台创建目录重解析点；子目录拒绝访问仍保留成功项 | 已发布 `linex-v0.3.1`（本版不覆盖） |
 | v0.3.2（已发布） | 无新 flag。多文件汇总 `lines` / `empty` / `nonempty` 与直方图四桶按 64 位整数表示，合计超过 32 位不再回绕 | 已发布 `linex-v0.3.2`（本版不覆盖） |
-| **v0.3.3（本版）** | 无新 flag。显式非普通文件在读取前拒绝，退出码 **3**（`not_a_file`）。目录展开中的非普通项静默跳过，不写入 `errors` | 稳定化补丁；不扩命令面、不新增退出码 |
+| v0.3.3（已发布） | 无新 flag。显式非普通文件在读取前拒绝，退出码 **3**（`not_a_file`）。目录展开中的非普通项静默跳过，不写入 `errors` | 已发布 `linex-v0.3.3`（本版不覆盖） |
+| **v0.4（本版）** | `completion bash\|zsh\|pwsh` 与 `man` | 静态补全脚本与 roff。不改行统计、不新增扫描 flag、不安装 profile |
 | v0.4+（仅记录不实现） | 语言识别、注释/空白分类、cloc 兼容报表 | 明确非目标，见 §6 |
 
-v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--longer-than` 行为、退出码与 `--json` 字段（除 `version`）与 v0.2 一致。v0.3.3 不新增 flag、不改 result 字段名、JSON number 类型、排序与退出码；符号链接、stdin `-`、`--extensions` 与双轨输出形状不变。显式 FIFO、socket、字符设备与块设备在打开前退出码 **3**。目录内同类项不计入 `items`，也不写入 `errors`。`-V` 与 envelope `version` 为 `0.3.3`。汇总计数仍按 64 位整数表示。单文件 `items[]` 计数仍为 32 位整数。
+v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--longer-than` 行为、退出码与 `--json` 字段（除 `version`）与 v0.2 一致。v0.3.3 不新增 flag、不改 result 字段名、JSON number 类型、排序与退出码；符号链接、stdin `-`、`--extensions` 与双轨输出形状不变。显式 FIFO、socket、字符设备与块设备在打开前退出码 **3**。目录内同类项不计入 `items`，也不写入 `errors`。汇总计数仍按 64 位整数表示。单文件 `items[]` 计数仍为 32 位整数。v0.4 不改变上述统计规则与 result 字段；`-V` 与 envelope `version` 为 `0.4.0`。不调用 `completion` / `man` 时，stdout 仍只是统计结果。
 
 后续扩展**不得**把 linex 做成代码统计平台。
 
@@ -40,7 +43,7 @@ v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--lon
 | `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.3.3` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.4.0`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -63,6 +66,8 @@ linex samples/fixtures/tree/src/main.cpp          # 统计单个文件
 linex --extensions md --json samples/fixtures/tree  # 目录展开并按扩展名过滤，输出 envelope
 linex --longer-than 10 samples/fixtures/tree/src/main.cpp  # 列出超过 10 个 rune 的行
 linex --histogram samples/fixtures/tree/src/main.cpp  # 按固定四桶输出行长分布
+linex completion bash                                 # 输出 Bash 补全脚本
+linex man                                             # 输出 roff 手册页
 ```
 
 输入来源：
@@ -192,42 +197,80 @@ v0.3 **不做**逐行路径批处理。`-` 表示把 stdin **整份**当作一�
 
 ### 2.4 示例即契约
 
-以下四条写入 `--help`，每条都有对应测试：
+以下六条写入 `--help`，每条都有对应测试：
 
 ```bash
 linex samples/fixtures/tree/src/main.cpp
 linex --extensions md --json samples/fixtures/tree
 linex --longer-than 10 samples/fixtures/tree/src/main.cpp
 linex --histogram samples/fixtures/tree/src/main.cpp
+linex completion bash
+linex man
 ```
 
-夹具由 `samples/generate.ps1` 幂等生成。契约是命令行、字段形状与退出码；`main.cpp` 夹具内容为一行 C++ 占位，断言 `lines=1`；第三条断言该行 rune 长度大于 10 且人类轨含 `main.cpp:1`；第四条断言该行（24 个 rune）落入 `0-40` 桶。另用合成短/长行文件断言四桶边界与计数。
+夹具由 `samples/generate.ps1` 幂等生成。契约是命令行、字段形状与退出码；`main.cpp` 夹具内容为一行 C++ 占位，断言 `lines=1`；第三条断言该行 rune 长度大于 10 且人类轨含 `main.cpp:1`；第四条断言该行（24 个 rune）落入 `0-40` 桶。另用合成短/长行文件断言四桶边界与计数。第五条断言 stdout 为 Bash 补全脚本且退出码 0；第六条断言 stdout 为 roff 且含 USAGE。
+
+### 2.5 `completion` 与 `man` — 静态工件（v0.4）
+
+默认入口仍是 `linex [options] [path...]`。省略路径时统计当前目录，`-` 仍把 stdin 整份当作一份文本。不新增 `scan` 子命令。
+
+```text
+linex completion <bash|zsh|pwsh>
+linex man
+```
+
+裸词 `completion` 与 `man` 是工件命令，不是扫描路径。同名文件或目录写成 `./completion`、`./man`，或放在 `--` 之后：
+
+```bash
+linex ./man                 # 统计名为 man 的路径
+linex -- completion         # 统计名为 completion 的路径
+linex -e man ./src          # man 是 -e/--extensions 的值，不是 man 命令
+linex --longer-than 10 ./man
+```
+
+选项值不是命令。`-e` / `--extensions` 与 `--longer-than` 的下一个参数，以及 `--extensions=...`、`--longer-than=...`、`-e=...` 的等号右侧，只当作选项值。`--longer-than man` 是非法整数（退出码 **2**），不输出手册页。`--` 之后的位置参数一律是路径，即使写成 `man` 或 `completion`。
+
+成功时 stdout **只有**一份静态脚本或 roff：UTF-8、无 BOM、LF 行尾，多次运行字节相同，退出码 **0**。不扫描路径，不读 stdin，不创建目录，不修改 shell profile。stdin 即使保持打开且没有数据，命令也立即结束。
+
+| 输入 | 结果 |
+|------|------|
+| `completion bash` / `zsh` / `pwsh` | 对应静态补全脚本 |
+| `man` | 静态 roff（含 USAGE、真实选项、退出码、至少两条可运行示例） |
+| 缺少 shell、shell 不是上述三者（含 `fish`、`cmd`、`powershell` 与大小写变体）、多余位置参数 | 退出码 **2**，stdout 空 |
+| `--json` 出现在工件命令之前或之后 | 退出码 **2**，stdout 空，诊断在 stderr。不输出 envelope，不新增 JSON 模型 |
+| `--extensions` / `-e` / `--longer-than` / `--histogram` 出现在工件命令之前或之后 | 退出码 **2**。不得静默忽略 |
+| `-q` / `--quiet`、`-v` / `--verbose`、`--no-color` | 接受，不改变工件字节 |
+| `-h` / `--help`、`-V` / `--version` | 与统计入口相同，优先于工件输出和解析错误 |
+
+补全脚本覆盖全部真实 flag、shell 枚举 `bash|zsh|pwsh`，以及统计时的路径上下文。`--longer-than` 的数值位置和 `--extensions` / `-e` 的扩展名位置不补路径。PowerShell 在当前词为空且脚本没有任何输出时会退回路径补全，因此这些位置以及 `man`、已写完 shell 的 `completion` 会给出两个非路径占位 `''` / `""`，避免插入文件。每条路径候选都按该 shell 引用。PowerShell 把路径放进单引号，使分号、`$`、反引号、括号、空格和单引号都按字面插入（内部单引号写成 `''`）。名为 `man` 或 `completion` 的路径候选写成 `./man`、`./completion`，避免补全结果变成工件命令。脚本只在当前进程 source 或注册，不写 profile。
 
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | 统计/列出/直方图完成且无跳过项（含 `--longer-than` 零命中、空直方图） |
+| 0 | 成功 | 统计/列出/直方图完成且无跳过项（含 `--longer-than` 零命中、空直方图）；或 `completion` / `man` 工件已写出 |
 | 1 | 一般性失败 / 结果为否 | 目录展开部分文件跳过或读失败（仍给出可统计部分） |
-| 2 | 用法错误 | 未知 flag、非法选项组合、`--longer-than` 缺值或非整数、`--histogram` 与 `--longer-than` 同现 |
+| 2 | 用法错误 | 未知 flag、非法选项组合、`--longer-than` 缺值或非整数、`--histogram` 与 `--longer-than` 同现；工件命令缺少 shell、shell 非法、多余参数；工件命令上出现 `--json`、`--extensions` / `-e`、`--longer-than` 或 `--histogram` |
 | 3 | 输入无效 | 非法 UTF-8（显式文件/stdin）、空路径、非普通文件、非法 `--extensions`、负的 `--longer-than` |
 | 4 | 资源不存在 | 顶层路径不存在 |
 | 5 | 权限不足 | 无权读取顶层路径 |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | 预留（v0.3 无超时控制，不会出现） |
 
-v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` 零命中不是退出码 1。`--histogram` 四桶全 0 不是退出码 1。
+v0.3 与 v0.4 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` 零命中不是退出码 1。`--histogram` 四桶全 0 不是退出码 1。工件命令的失败只使用退出码 2，不新增 10–63 码，也不产生 JSON envelope。
 
 ## 4. JSON 输出
 
 ### 4.1 Envelope
 
-成功（无 `--longer-than`、无 `--histogram`；字段与 v0.2 相同，仅 `version` 为 `0.3.3`）：
+成功（无 `--longer-than`、无 `--histogram`；字段与 v0.2 相同，仅 `version` 为 `0.4.0`）：
+
+`completion` / `man` 没有机器轨。`--json` 与二者同现时退出码为 **2**，stdout 为空，诊断写 stderr。不为工件增加 DTO 或 `JsonSerializable`。
 
 ```json
 {
   "tool": "linex",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -257,7 +300,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 ```json
 {
   "tool": "linex",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -297,7 +340,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 ```json
 {
   "tool": "linex",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -335,7 +378,7 @@ v0.3 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` �
 ```json
 {
   "tool": "linex",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "command": "linex",
   "ok": false,
   "result": {
@@ -424,7 +467,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 - ❌ 不做从 stdin 逐行读路径列表
 - ❌ 不做 `--exclude` glob、尊重 `.gitignore`、跳过 `node_modules` 默认黑名单
 - ❌ 不做并行扫描、进度条
-- ❌ 不做 man / completion（v0.3 不交付）
+- ❌ 不把 `completion` / `man` 安装进 shell profile，不做运行时生成，也不做 fish / nushell / cmd 补全（v0.4 只交付 bash、zsh、pwsh 与 man 的静态工件）
 - ❌ 不改 encx 行为与 golden
 
 ## 7. 依赖评估
@@ -447,7 +490,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` / `osx-arm64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.3.3`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.0`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。工件文本是编译期常量，不新增序列化类型。
 
 ## 9. 实现与测试要点
 
@@ -458,8 +501,9 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 汇总溢出：用合成 `FileStat` 覆盖多文件合计超过 32 位。断言总行数不回绕、`lines = empty + nonempty`、四桶之和等于 `lines`，且人类轨与 JSON 轨都写出大于 32 位的正确整数。单文件模型保持 32 位整数
 - 必测跨平台用例：CRLF 与 LF 行数/行号/分桶一致；混合换行；UTF-8 BOM；非法 UTF-8（显式文件与重定向 stdin 退出 3，目录内个别文件进入 `errors` 且成功项仍输出）；UTF-8 中文、非 BMP、组合字符按 rune 而非 UTF-16/显示列；Unicode 空白空行；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；`--longer-than` 严格大于且零命中退出 0；负阈值退出 3；`--histogram` 含空行、固定桶界，与 `--longer-than` 同现退出 2；目录前 8 KiB 含 NUL 才跳过二进制，显式含 NUL 文件按文本；目录内不跟随重解析点（Windows 为真实 junction，Unix 为真实目录符号链接，覆盖越界与循环），显式重解析点退出 3；子目录无权列出时其余文件仍计入。文件符号链接无法创建时用 xUnit `Fact.Skip` 报告跳过，不能当成通过
 - Linux 进程级：显式 FIFO 与存在的 `/dev/null` 退出 3（`not_a_file`）；含 FIFO 的目录退出 0，FIFO 不在 `items`，`errors` 为空。用例带超时，超时则终止进程树。FIFO 只建在临时目录并删除
-- 交叉点（最小）：`scripts/smoke.ps1` 的 linex 版本串改为 `0.3.3`（只改 linex 断言）；`README.md` linex 行。不改 workflow、不改依赖、不改 encx。
+- 工件：`Docs/CompletionScripts` 与 `Docs/ManPage` 为静态模板。命令面守护测试枚举真实 flag、shell 枚举，并断言 man 含 USAGE、选项、退出码与至少两条可运行示例。补全在临时 shell 里实际加载，检查路径候选的引用和 `--longer-than` / `--extensions` 值位置不补路径；不修改 profile。roff 只用本机已有的 groff / nroff / mandoc，缺失则跳过并报告，不把未验证的检查接进 CI
+- 交叉点（最小）：`scripts/smoke.ps1` 的 linex 版本串改为 `0.4.0`，并只加 linex 的工件冒烟；`README.md` linex 行。不改 workflow、不改依赖、不改 encx。
 
-## 10. v0.3 范围冻结
+## 10. v0.4 范围冻结
 
-v0.3 只交付 `--histogram`。v0.3.1 不新增 flag，只收束已有行统计边界。v0.3.2 不新增 flag、不升 minor，只把多文件汇总计数改为 64 位整数，避免合法大文件合计回绕。v0.3.3 不新增 flag、不升 minor、不改依赖，只让显式非普通文件在打开前退出 3，并让目录中的非普通项静默跳过。语言识别、注释分类、cloc 报表、可配置桶宽不得以“顺便”名义进入本版。
+v0.3 只交付 `--histogram`。v0.3.1 不新增 flag，只收束已有行统计边界。v0.3.2 不新增 flag、不升 minor，只把多文件汇总计数改为 64 位整数，避免合法大文件合计回绕。v0.3.3 不新增 flag、不升 minor、不改依赖，只让显式非普通文件在打开前退出 3，并让目录中的非普通项静默跳过。v0.4 只交付静态 `completion` 与 `man`。语言识别、注释分类、cloc 报表、可配置桶宽、`--exclude` 与 `.gitignore` 不得以“顺便”名义进入本版。

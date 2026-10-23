@@ -1,0 +1,105 @@
+namespace Linex;
+
+/// <summary>
+/// man 的静态 roff（设计文档 §2.5）。编译期常量，输出时去掉 CR 与 BOM。
+/// 正文中文，段标题用 man 的英文惯例。连字符写成 \-。
+/// </summary>
+internal static class ManPage
+{
+    /// <summary>.TH 版本与 <see cref="JsonOut.ToolVersion"/> 拼接，不单独硬编码。</summary>
+    internal static readonly string Text = ArtifactText.Normalize(
+        $".TH LINEX 1 \"linex {JsonOut.ToolVersion}\" \"xutils\"\n" + Body);
+
+    private const string Body = """
+        .SH NAME
+        linex \- 统计文本行
+        .SH USAGE
+        .B linex
+        [\fIoptions\fR] [\fIpath\fR...]
+        .br
+        .B linex completion
+        .I bash|zsh|pwsh
+        .br
+        .B linex man
+        .SH DESCRIPTION
+        .B linex
+        统计文本的总行、空行、非空行和最长行，并可按扩展名过滤目录、列出超长行或输出固定四桶直方图。
+        它不是 cloc，不做语言识别。
+        .PP
+        默认入口仍是
+        .B linex
+        [\fIoptions\fR] [\fIpath\fR...]。
+        省略路径时统计当前目录。单独的
+        .B \-
+        表示把 stdin 整份当作一份文本。
+        .PP
+        \fBcompletion\fR 与 \fBman\fR 只把静态脚本或本页 roff 写到 stdout。
+        它们不扫描、不读 stdin、不修改 shell profile。
+        名为 man 或 completion 的路径要写成 \fB./man\fR、\fB./completion\fR，或放在 \fB\-\-\fR 之后。
+        \fB\-e\fR / \fB\-\-extensions\fR 与 \fB\-\-longer\-than\fR 的参数值不是命令。
+        .SH OPTIONS
+        .TP
+        .B \-\-json
+        统计结果的机器可读 envelope。与 completion / man 同现时退出码 2，不输出 JSON。
+        .TP
+        \fB\-q\fR, \fB\-\-quiet\fR
+        统计时只输出结果本身。对工件命令无效果，不改变其字节。
+        .TP
+        \fB\-v\fR, \fB\-\-verbose\fR
+        统计时在摘要前列出每个文件。对工件命令无效果，不改变其字节。
+        .TP
+        .B \-\-no\-color
+        禁用颜色（同时尊重 NO_COLOR 与非 TTY）。对工件字节无影响。
+        .TP
+        \fB\-e\fR, \fB\-\-extensions\fR \fIlist\fR
+        目录展开时按扩展名过滤（逗号分隔，可重复）。不作用于显式文件与 stdin。
+        出现在 completion / man 之前或之后都以退出码 2 拒绝。
+        .TP
+        \fB\-\-longer\-than\fR \fIN\fR
+        列出 rune 个数大于 N 的行。N 为非负整数。与 \fB\-\-histogram\fR 互斥。
+        出现在 completion / man 之前或之后都以退出码 2 拒绝。
+        .TP
+        .B \-\-histogram
+        按 rune 长度输出固定四桶：0\-40、41\-80、81\-120、121+。含空行。
+        出现在 completion / man 之前或之后都以退出码 2 拒绝。
+        .TP
+        \fB\-h\fR, \fB\-\-help\fR
+        显示帮助。优先于工件输出和解析错误。
+        .TP
+        \fB\-V\fR, \fB\-\-version\fR
+        显示版本。优先于工件输出和解析错误。
+        .SH EXIT STATUS
+        .TP
+        .B 0
+        统计、列表或直方图完成且无跳过项；或 completion / man 已写出工件。
+        .TP
+        .B 1
+        目录展开中部分文件被跳过或读取失败，已统计的部分仍然输出。
+        .TP
+        .B 2
+        用法错误。包括未知 flag、非法组合、工件命令的非法 shell 或多余参数，
+        以及工件命令上的 \fB\-\-json\fR、\fB\-\-extensions\fR、\fB\-\-longer\-than\fR、\fB\-\-histogram\fR。
+        .TP
+        .B 3
+        输入无效：非法 UTF\-8、空路径、非普通文件、非法扩展名，或负的 \fB\-\-longer\-than\fR。
+        .TP
+        .B 4
+        顶层路径不存在。
+        .TP
+        .B 5
+        无权读取顶层路径。
+        .TP
+        .B 10\-63
+        保留。linex 未占用。
+        .TP
+        .B 124
+        保留。linex 无超时控制。
+        .SH EXAMPLES
+        .nf
+        linex samples/fixtures/tree/src/main.cpp
+        linex \-\-histogram samples/fixtures/tree/src/main.cpp
+        linex completion bash
+        linex man
+        .fi
+        """;
+}

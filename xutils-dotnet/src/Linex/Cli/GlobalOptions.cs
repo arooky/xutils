@@ -5,7 +5,8 @@ namespace Linex;
 
 /// <summary>
 /// 全局选项集合（conventions §1.2 保留 flag；只读统计，无 --dry-run）。
-/// linex 为平坦设计（无子命令），故选项不需 Recursive。
+/// --json / -q / -v / --no-color 对 completion 与 man 递归可见。
+/// --extensions / --longer-than / --histogram 只属于统计。
 /// </summary>
 internal sealed record GlobalOptions(
     Option<bool> Json,
@@ -22,14 +23,17 @@ internal sealed record GlobalOptions(
         var jsonOption = new Option<bool>("--json")
         {
             Description = "机器可读输出（envelope）",
+            Recursive = true,
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
             Description = "只输出结果本身：默认一行 lines empty nonempty longest；--longer-than 时每行路径:行号；--histogram 时一行四个桶计数",
+            Recursive = true,
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
             Description = "详细模式：摘要前输出每个计入文件的一行明细",
+            Recursive = true,
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount
@@ -38,6 +42,7 @@ internal sealed record GlobalOptions(
         var noColorOption = new Option<bool>("--no-color")
         {
             Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
+            Recursive = true,
         };
         var extensionsOption = new Option<string[]>("--extensions", "-e")
         {
