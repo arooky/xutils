@@ -23,6 +23,9 @@
 .PARAMETER Generate
     夹具缺失时（或强制）先运行 samples/generate.ps1 重建夹具。
 
+.PARAMETER FixturesRoot
+    夹具根目录，默认 samples/fixtures；并行会话可各自指向仓库外的独立目录（配合 -Generate 生成）。
+
 .PARAMETER Json
     把完整结果表另存为 scripts/smoke-report.json（该文件不提交）。
 
@@ -31,6 +34,9 @@
 
 .EXAMPLE
     pwsh scripts/smoke.ps1 -Build -Generate -Tool pathx -Json
+
+.EXAMPLE
+    pwsh scripts/smoke.ps1 -Generate -FixturesRoot $env:TEMP/xutils-fixtures-run1
 #>
 [CmdletBinding()]
 param(
@@ -38,6 +44,7 @@ param(
     [string] $Tool = 'all',
     [switch] $Build,
     [switch] $Generate,
+    [string] $FixturesRoot,
     [switch] $Json
 )
 
@@ -50,7 +57,7 @@ $DotnetRoot = Join-Path $RepoRoot 'xutils-dotnet'
 $GoRoot = Join-Path $RepoRoot 'xutils-go'
 $Solution = Join-Path $DotnetRoot 'XUtils.slnx'
 $SamplesRoot = Join-Path $RepoRoot 'samples'
-$Fixtures = Join-Path $SamplesRoot 'fixtures'
+$Fixtures = if ($FixturesRoot) { [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($FixturesRoot)) } else { Join-Path $SamplesRoot 'fixtures' }
 $GeneratorScript = Join-Path $SamplesRoot 'generate.ps1'
 $ReportPath = Join-Path $PSScriptRoot 'smoke-report.json'
 
@@ -461,12 +468,12 @@ if ($Build -and $Tool -in 'pathx', 'whichx', 'timex', 'jsoncheck', 'gitrecent', 
 
 if ($Generate -or -not (Test-Path -LiteralPath (Join-Path $Fixtures 'env-snapshot.json'))) {
     if ($Generate) {
-        Write-Note "生成夹具：pwsh `"$GeneratorScript`""
-        & $GeneratorScript | Out-Null
+        Write-Note "生成夹具：pwsh `"$GeneratorScript`" -OutputRoot `"$Fixtures`""
+        & $GeneratorScript -OutputRoot $Fixtures | Out-Null
     }
     else {
-        Write-Host 'samples/fixtures 不存在或不完整。' -ForegroundColor Yellow
-        Write-Host "请先运行：pwsh `"$GeneratorScript`"" -ForegroundColor Yellow
+        Write-Host "夹具目录 $Fixtures 不存在或不完整。" -ForegroundColor Yellow
+        Write-Host "请先运行：pwsh `"$GeneratorScript`" -OutputRoot `"$Fixtures`"" -ForegroundColor Yellow
         Write-Host '或以 -Generate 开关重跑本脚本自动生成。' -ForegroundColor Yellow
         exit 2
     }
