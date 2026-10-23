@@ -44,11 +44,11 @@ internal sealed record GlobalOptions(
         };
         var formatOption = new Option<string?>("--format")
         {
-            Description = "输入方言：toml 为 TOML 子集；缺省仍为 env/INI",
-            HelpName = "toml",
+            Description = "输入方言：toml 为 TOML 子集；auto 按文件名后缀推断（.toml/.env/.ini，不读 stdin）；缺省仍为 env/INI",
+            HelpName = "toml|auto",
         };
         // 未知取值由解析层拒绝 → 退出码 2（设计文档 §2.1）。
-        formatOption.AcceptOnlyFromAmong("toml");
+        formatOption.AcceptOnlyFromAmong(InputFormat.Toml, InputFormat.Auto);
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);

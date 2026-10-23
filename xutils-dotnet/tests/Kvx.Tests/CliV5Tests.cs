@@ -345,7 +345,7 @@ public class DiffStdinProcessTests
     private static CliResult RunHeld(int timeoutMs, string? cwd, params string[] args)
         => RunExternal(stdin: null, cwd, holdStdin: true, timeoutMs, args);
 
-    private static CliResult RunExternal(byte[]? stdin, string? cwd, bool holdStdin, int timeoutMs, string[] args)
+    internal static CliResult RunExternal(byte[]? stdin, string? cwd, bool holdStdin, int timeoutMs, string[] args)
     {
         var start = new ProcessStartInfo(KvxExe())
         {

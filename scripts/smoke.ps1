@@ -1977,7 +1977,7 @@ if ($needKvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Kvx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.5.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.6.0' }
 
     Invoke-Case -Name 'inspect 列键且不打印值' -Exe $Kvx -Expect 0 `
         -CliArgs @('--no-color', 'inspect', $appEnv) `
@@ -1994,7 +1994,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'inspect', $appEnv) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'kvx' -and $o.version -eq '0.5.0' -and
+            $o.tool -eq 'kvx' -and $o.version -eq '0.6.0' -and
                 $o.command -eq 'inspect' -and $o.ok -eq $true -and
                 $null -eq $o.error -and $o.result.count -ge 1
         }
@@ -2053,8 +2053,51 @@ if ($needKvx) {
     Invoke-Case -Name 'man 含版本且无 CR' -Exe $Kvx -Expect 0 `
         -CliArgs @('man') `
         -Validate { param($r)
-            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.5.0' -and
+            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.6.0' -and
                 $r.StdOut -notmatch "`r"
+        }
+
+    # v0.6 --format auto：只按文件名后缀推断，不嗅探内容、不读 stdin。
+    Invoke-Case -Name 'inspect --format auto 推断 .toml' -Exe $Kvx -Expect 0 `
+        -CliArgs @('--no-color', 'inspect', '--format', 'auto', $appToml) `
+        -Validate { param($r)
+            $r.StdOut -match 'database.host' -and $r.StdOut -match 'database.enabled' -and
+                $r.StdOut -notmatch 'localhost'
+        }
+
+    Invoke-Case -Name '--json get --format auto --section 推断 .ini' -Exe $Kvx -Expect 0 `
+        -CliArgs @('--json', 'get', '--format', 'auto', '--section', 'database', $appIni, 'host') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.version -eq '0.6.0' -and $o.ok -eq $true -and
+                $o.result.key -eq 'database.host' -and $o.result.value -eq 'localhost'
+        }
+
+    Invoke-Case -Name 'diff --format auto 同方言有差异' -Exe $Kvx -Expect 1 `
+        -CliArgs @('--no-color', '-q', 'diff', '--format', 'auto', $devEnv, $prodEnv) `
+        -Validate { param($r) $r.StdOut -match '(?m)^-DEBUG' -and $r.StdOut -notmatch 'prod-secret' }
+
+    Invoke-Case -Name 'diff --format auto 混合方言为用法错误' -Exe $Kvx -Expect 2 `
+        -CliArgs @('--json', 'diff', '--format', 'auto', $appToml, $appEnv) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $null -eq $o.result -and $o.error.code -eq 'usage'
+        }
+
+    Invoke-Case -Name 'inspect --format auto 拒绝 stdin' -Exe $Kvx -Expect 2 `
+        -CliArgs @('--json', 'inspect', '--format', 'auto', '-') `
+        -StdIn @('A=1') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $null -eq $o.result -and $o.error.code -eq 'usage'
+        }
+
+    # 后缀先于读取裁决：不建该文件，也应报 unsupported_format 而非 not_found。
+    Invoke-Case -Name 'inspect --format auto 不支持的后缀' -Exe $Kvx -Expect 3 `
+        -CliArgs @('--json', 'inspect', '--format', 'auto', (Join-Path $KvDir 'no-such-kvx.yaml')) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $null -eq $o.result -and $o.error.code -eq 'unsupported_format'
         }
 }
 

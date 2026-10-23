@@ -31,7 +31,8 @@ internal static partial class CommandRuntime
         try
         {
             string file = RequirePath(parseResult, fileArgument);
-            KvDocument doc = Load(file, parseResult, globals);
+            KvDialect dialect = InputFormat.Resolve(parseResult.GetValue(globals.Format), file);
+            KvDocument doc = Load(file, dialect);
             var result = InspectResult.From(file, doc);
             WriteInspect(ctx, result);
             return ExitCodes.Ok;
@@ -53,6 +54,7 @@ internal static partial class CommandRuntime
         try
         {
             string file = RequirePath(parseResult, fileArgument);
+            KvDialect dialect = InputFormat.Resolve(parseResult.GetValue(globals.Format), file);
             string? key = parseResult.GetValue(keyArgument);
             if (string.IsNullOrWhiteSpace(key))
             {
@@ -70,9 +72,8 @@ internal static partial class CommandRuntime
             else
             {
                 string section = sectionFlag.Trim();
-                // 节名模式随方言：env/INI 可含点；TOML 表名不含点（设计文档 §2.2 / §2.4 / §2.4.1）。
-                string? format = parseResult.GetValue(globals.Format);
-                bool sectionOk = string.Equals(format, "toml", StringComparison.Ordinal)
+                // 节名模式随解析后的真实方言（auto 已按后缀落定）：env/INI 可含点；TOML 表名不含点。
+                bool sectionOk = dialect == KvDialect.Toml
                     ? TomlParser.IsValidName(section)
                     : KvParser.IsValidKey(section);
                 if (section.Length == 0 || !sectionOk)
@@ -85,7 +86,7 @@ internal static partial class CommandRuntime
                 requestedSection = section;
             }
 
-            KvDocument doc = Load(file, parseResult, globals);
+            KvDocument doc = Load(file, dialect);
             KvAssignment? found = doc.Find(qualified);
             var result = found is null
                 ? new GetResult(file, qualified, requestedSection, Exists: false, Value: null, Line: null)
@@ -118,10 +119,24 @@ internal static partial class CommandRuntime
                 throw KvxException.Usage("at most one input may be '-'");
             }
 
+            // auto 只看文件名：任一侧 stdin 在读取前拒绝；再左→右推断，两侧方言不同也在读取前拒绝。
+            string? format = parseResult.GetValue(globals.Format);
+            if (InputFormat.IsAuto(format) && (left == "-" || right == "-"))
+            {
+                throw InputFormat.StdinRejected();
+            }
+
+            KvDialect leftDialect = InputFormat.Resolve(format, left);
+            KvDialect rightDialect = InputFormat.Resolve(format, right);
+            if (leftDialect != rightDialect)
+            {
+                throw KvxException.Usage("--format auto resolved different dialects for left and right");
+            }
+
             // 严格左→右 Load / 解码 / 解析。左侧失败立即返回，不预读右侧，
             // 以免把现有错误优先级改成 diffline 的「先读文件侧」。
-            KvDocument leftDoc = Load(left, parseResult, globals);
-            KvDocument rightDoc = Load(right, parseResult, globals);
+            KvDocument leftDoc = Load(left, leftDialect);
+            KvDocument rightDoc = Load(right, rightDialect);
             DiffResult result = DiffResult.Compare(left, leftDoc, right, rightDoc);
             KvxException? error = result.Identical ? null : KvxException.NotIdentical();
             WriteDiff(ctx, result, error);
@@ -178,7 +193,7 @@ internal static partial class CommandRuntime
         return file;
     }
 
-    private static KvDocument Load(string source, ParseResult parseResult, GlobalOptions globals)
+    private static KvDocument Load(string source, KvDialect dialect)
     {
         byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
         ReadOnlySpan<byte> payload = StripBom(utf8);
@@ -192,23 +207,7 @@ internal static partial class CommandRuntime
             throw KvxException.InvalidEncoding(source);
         }
 
-        return ParseByFormat(text, parseResult.GetValue(globals.Format));
-    }
-
-    /// <summary>缺省 env/INI；仅 <c>toml</c> 换方言。未知取值由 CLI 解析层拒绝（退出码 2）。</summary>
-    private static KvDocument ParseByFormat(string text, string? format)
-    {
-        if (string.IsNullOrEmpty(format))
-        {
-            return KvParser.Parse(text);
-        }
-
-        if (format.Equals("toml", StringComparison.Ordinal))
-        {
-            return TomlParser.Parse(text);
-        }
-
-        throw KvxException.Usage($"unknown --format '{format}'");
+        return dialect == KvDialect.Toml ? TomlParser.Parse(text) : KvParser.Parse(text);
     }
 
     private static void WriteInspect(RunContext ctx, InspectResult result)

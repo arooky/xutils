@@ -13,6 +13,7 @@ internal static class HelpText
           kvx get app.env DB_HOST
           kvx get app.ini database.host
           kvx inspect --format toml app.toml
+          kvx inspect --format auto app.toml
           kvx completion bash
           kvx man
         """;
@@ -28,8 +29,8 @@ internal static class HelpText
         退出码:
           0    成功（inspect 解析成功；get 键存在；diff 映射相同）
           1    结果为否（get 键不存在；diff 映射不同）
-          2    用法错误
-          3    输入无效（非法行 / 非法 UTF-8 / 非普通文件）
+          2    用法错误（含 --format auto 遇到 stdin '-' 或 diff 两侧推断方言不同）
+          3    输入无效（非法行 / 非法 UTF-8 / 非普通文件 / --format auto 不支持的后缀）
           4    资源不存在
           5    权限不足
         """;

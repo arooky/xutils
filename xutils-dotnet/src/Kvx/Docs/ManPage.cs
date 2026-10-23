@@ -24,13 +24,13 @@ internal static class ManPage
         [\fIargs\fR] [\fIflags\fR]
         .br
         .B kvx inspect
-        [\fB\-\-format\fR \fItoml\fR] \fIfile\fR
+        [\fB\-\-format\fR \fItoml|auto\fR] \fIfile\fR
         .br
         .B kvx get
-        [\fB\-\-format\fR \fItoml\fR] [\fB\-\-section\fR \fIname\fR] \fIfile\fR \fIkey\fR
+        [\fB\-\-format\fR \fItoml|auto\fR] [\fB\-\-section\fR \fIname\fR] \fIfile\fR \fIkey\fR
         .br
         .B kvx diff
-        [\fB\-\-format\fR \fItoml\fR] \fIleft\fR \fIright\fR
+        [\fB\-\-format\fR \fItoml|auto\fR] \fIleft\fR \fIright\fR
         .br
         .B kvx completion
         .I bash|zsh|pwsh
@@ -39,7 +39,7 @@ internal static class ManPage
         .SH DESCRIPTION
         .B kvx
         只读检查简单配置文件（.env / .properties / 带 [section] 的 INI 子集；
-        显式 \fB\-\-format toml\fR 时为 TOML 标量子集）：inspect 列出键、get 取一键、
+        显式 \fB\-\-format toml\fR 时为 TOML 标量子集；\fB\-\-format auto\fR 只按文件名后缀推断）：inspect 列出键、get 取一键、
         diff 只读比较两份文档，最多一侧从 stdin 读取整份文档。不是 jq，禁止 set / 写回，也不做合并。
         .PP
         \fBcompletion\fR 与 \fBman\fR 输出脚本/文档工件而非查询数据，
@@ -84,8 +84,12 @@ internal static class ManPage
         .B \-\-reveal
         人类轨打印完整值（含敏感键）。不影响 \fB\-\-json\fR。completion / man 不注册本选项。
         .TP
-        \fB\-\-format\fR \fItoml\fR
-        输入方言。仅允许 toml。缺省走 env/INI。未知取值 → 退出码 2。
+        \fB\-\-format\fR \fItoml|auto\fR
+        输入方言。仅允许小写 toml 或 auto。缺省走 env/INI，不看文件名。toml 不看后缀。
+        auto 只按文件名后缀推断，不嗅探内容：.toml → TOML 子集；.env / .ini → env/INI（大小写不敏感，
+        含文件名恰为 .env）。.env.local、无后缀与其他后缀 → unsupported_format（退出码 3），不回退。
+        auto 遇到精确 \fB\-\fR（含 diff 任一侧）在读取前退出码 2；diff 两侧推断方言不同也在读取前退出码 2。
+        get 的 \fB\-\-section\fR 按推断后的方言校验。未知取值 → 退出码 2。
         可写在数据子命令前或后。completion / man 不注册本选项。
         .TP
         \fB\-h\fR, \fB\-\-help\fR
@@ -109,10 +113,10 @@ internal static class ManPage
         用法错误（未知子命令、缺少或多余参数、未知 flag、未知 \-\-format；
         completion 缺 shell 或 shell 非法；man 多余参数；
         向工件命令传入 \-\-json 或未注册的 \-\-format / \-\-reveal / \-\-section；
-        diff 两侧都是 \-）。
+        diff 两侧都是 \-；\-\-format auto 遇到 \- 或 diff 两侧推断方言不同）。
         .TP
         .B 3
-        输入无效（非法 UTF-8、非法行、空路径、非普通文件、空键名、非法节名）。
+        输入无效（非法 UTF-8、非法行、空路径、非普通文件、空键名、非法节名、\-\-format auto 不支持的后缀）。
         .TP
         .B 4
         资源不存在（文件不存在）。
@@ -130,6 +134,7 @@ internal static class ManPage
         kvx inspect app.env
         kvx get app.env DB_HOST
         kvx inspect \-\-format toml app.toml
+        kvx inspect \-\-format auto app.toml
         kvx diff dev.env prod.env
         kvx diff \- right.env
         kvx diff left.env \-

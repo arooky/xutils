@@ -22,18 +22,6 @@ internal static class CompletionScripts
             local subcmds="inspect get diff completion man"
             local global_opts="--json --quiet -q --verbose -v --no-color --reveal --format --help -h --version -V"
 
-            # --format 的取值只有 toml。--section 是自由节名，不按文件名补全。
-            # 位置参数的路径交给 complete -o default，避免 IFS 把含空格的文件名再拆开。
-            case "$prev" in
-                --format)
-                    COMPREPLY=( $(compgen -W "toml" -- "$cur") )
-                    return
-                    ;;
-                --section)
-                    return
-                    ;;
-            esac
-
             # 探测子命令：遍历已输入词，跳过前置选项（-* 开头）。
             # --format / --section 还要跳过紧随的值，保证 `kvx --format toml inspect <Tab>`
             # 不会把 toml 当成子命令。
@@ -50,6 +38,22 @@ internal static class CompletionScripts
                     *)    subcmd="${COMP_WORDS[i]}"; break ;;
                 esac
             done
+
+            # --format 的取值只有 toml / auto，且只给数据命令；工件命令不注册 --format。
+            # --section 是自由节名，不按文件名补全。
+            # 位置参数的路径交给 complete -o default，避免 IFS 把含空格的文件名再拆开。
+            case "$prev" in
+                --format)
+                    case "$subcmd" in
+                        completion|man) ;;
+                        *) COMPREPLY=( $(compgen -W "toml auto" -- "$cur") ) ;;
+                    esac
+                    return
+                    ;;
+                --section)
+                    return
+                    ;;
+            esac
 
             if [ -z "$subcmd" ]; then
                 COMPREPLY=( $(compgen -W "$subcmds $global_opts" -- "$cur") )
@@ -99,7 +103,7 @@ internal static class CompletionScripts
                 '(-v --verbose)'{-v,--verbose}'[详细模式]'
                 '--no-color[禁用颜色]'
                 '--reveal[人类轨打印完整值]'
-                '--format[输入方言]:dialect:(toml)'
+                '--format[输入方言]:dialect:(toml auto)'
                 '(-h --help)'{-h,--help}'[帮助]'
                 '(-V --version)'{-V,--version}'[版本]'
             )
@@ -180,8 +184,14 @@ internal static class CompletionScripts
             }
 
             $artifactOptions = @('--quiet', '-q', '--verbose', '-v', '--no-color', '--help', '-h', '--version', '-V')
+            $lastToken = if ($tokens.Count -gt 0) { $tokens[-1] } else { $null }
+            # --format 的取值只有 toml / auto，且只给数据命令；--section 是自由节名，不给候选。
             $candidates =
-                if ($subcommand -eq 'completion') { @('bash', 'zsh', 'pwsh') }
+                if ($lastToken -eq '--section') { @() }
+                elseif ($lastToken -eq '--format') {
+                    if ($subcommand -eq 'completion' -or $subcommand -eq 'man') { @() } else { @('toml', 'auto') }
+                }
+                elseif ($subcommand -eq 'completion') { @('bash', 'zsh', 'pwsh') }
                 elseif ($subcommand -eq 'man') { $artifactOptions }
                 elseif (-not $subcommand) { $subcommands + $globalOptions }
                 elseif ($commandOptions.ContainsKey($subcommand)) { $globalOptions + $commandOptions[$subcommand] }

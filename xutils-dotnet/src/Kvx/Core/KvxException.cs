@@ -30,6 +30,9 @@ internal sealed class KvxException(string code, string message, int exitCode) : 
     public static KvxException NotAFile(string path)
         => new("not_a_file", $"not a regular file: '{path}'", ExitCodes.InvalidInput);
 
+    public static KvxException UnsupportedFormat(string path)
+        => new("unsupported_format", $"--format auto cannot infer a dialect from file name: '{path}'", ExitCodes.InvalidInput);
+
     public static KvxException NotFound(string path)
         => new("not_found", $"path does not exist: '{path}'", ExitCodes.NotFound);
 
