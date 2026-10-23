@@ -186,7 +186,7 @@ public class Read0CliTests
     }
 
     /// <summary>
-    /// 适用矩阵正向验证：12 个支持 stdin 读取的命令在 - 形态下均接受 --read0（§2.6 全量矩阵）。
+    /// 适用矩阵正向验证：13 个支持 stdin 读取的命令在 - 形态下均接受 --read0（§2.6 全量矩阵）。
     /// resolve 用 "." 保证物理存在；commonpath 的 stdin 是聚合一次（§2.9），故 stdin 给两条记录。
     /// </summary>
     [Theory]
@@ -202,6 +202,7 @@ public class Read0CliTests
     [InlineData("a/b\0", new[] { "dirname", "-", "--read0" })]
     [InlineData("/usr/lib\0", new[] { "is-under", "-", "--base", "/usr", "--read0" })]
     [InlineData("a/b/c\0a/b/d\0", new[] { "commonpath", "-", "--read0" })]
+    [InlineData("a/b.txt\0", new[] { "change-extension", "-", "--to", "md", "--read0" })]
     public void BatchCapableCommands_AcceptRead0(string stdin, string[] args)
     {
         CliResult r = Run(stdin, args);

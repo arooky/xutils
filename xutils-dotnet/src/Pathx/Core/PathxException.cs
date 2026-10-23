@@ -12,6 +12,12 @@ public sealed class PathxException(string code, string message, int exitCode) : 
     /// <summary>输入无效（路径为空、含非法字符等）→ 退出码 3。</summary>
     public static PathxException InvalidPath(string message) => new("invalid_path", message, ExitCodes.InvalidInput);
 
+    /// <summary>扩展名非法（非空且含 . / \）→ 退出码 3（设计文档 §2.10 change-extension）。</summary>
+    public static PathxException InvalidExtension(string? extension)
+        => new("invalid_extension",
+            extension is null ? "invalid extension" : $"invalid extension: '{extension}'",
+            ExitCodes.InvalidInput);
+
     /// <summary>跨盘符 / 不同 UNC 根之间不存在相对路径 → 退出码 1（设计文档 §2.2 relative）。</summary>
     public static PathxException NoRelativePath(string rootFrom, string rootTo)
         => new("no_relative_path", $"no relative path exists between roots '{rootFrom}' and '{rootTo}'", ExitCodes.ResultNo);

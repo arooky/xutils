@@ -1,6 +1,6 @@
 # pathx — 路径解释与转换工具
 
-> 状态：v0.7.1 稳定化补丁 · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.7.1 · 修订：2026-09-26
+> 状态：v0.8.0 change-extension · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.8.0 · 修订：2026-10-23
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅 normalize / absolute / relative / split，其余为后续扩展
 > 变更记录：2026-07-30 依同类工具对标调研（realpath / cygpath / wslpath / PowerShell / Python pathlib / Node.js path / Go filepath）新增 split `extensions[]`（§2.2）、全局选项 `--as`（§2.1）、v0.2+ 候选清单（§2.3）
@@ -14,10 +14,11 @@
 > 变更记录：2026-09-15 **v0.7 定稿**——新增 `commonpath`（§2.9，对标 Python `os.path.commonpath`：组件前缀而非字符前缀）；`is-under` 增补非安全边界声明（§2.8/§6）；17 命令全量适用矩阵（§2.6）；v0.1–v0.6 已定契约不变（机器轨兼容性红线，§10；envelope `version` 升至 0.7.0 为允许的 golden 例外）
 > 变更记录：2026-09-23 **v0.7 稳定化澄清**——不新增命令或 flag。澄清 POSIX 实现定义根 `//` 是 Unix 根、按 Ordinal 比较，不得因双前导分隔符当成 UNC（§2.3）；`commonpath` 的 stdin 空记录使整次聚合失败，不按逐记录 JSONL 继续（§2.9）
 > 变更记录：2026-09-26 **v0.7.1 稳定化补丁**——不新增命令或 flag。POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）。envelope `version` 升至 `0.7.1`。JSON schema、退出码与命令面不变
+> 变更记录：2026-10-23 **v0.8 定稿**——新增 `change-extension`（§2.10，纯词法替换或删除最后一个扩展名，不做真实重命名）；18 命令全量适用矩阵（§2.6）；对标遗留项 `with-suffix` 以本命令兑现；v0.1–v0.7.1 已定契约不变（机器轨兼容性红线，§10；envelope `version` 升至 0.8.0 为允许的 golden 例外；新增 `invalid_extension` 仅本命令）
 
 ## 1. 一句话定位
 
-对路径字符串做**纯词法**的解释、比较与转换（规范化、绝对化、相对化、拼接、拆分、父目录提取、绝对性判定、同一性比较、包含关系判定、最长公共目录、格式转换、URI、shell 引用），默认不触碰文件系统；仅 `resolve` 与 `same --physical` 例外。`is-under` / `commonpath` 是词法结果，**不是**文件系统安全边界。
+对路径字符串做**纯词法**的解释、比较与转换（规范化、绝对化、相对化、拼接、拆分、父目录提取、扩展名替换、绝对性判定、同一性比较、包含关系判定、最长公共目录、格式转换、URI、shell 引用），默认不触碰文件系统；仅 `resolve` 与 `same --physical` 例外。`change-extension` 不重命名文件。`is-under` / `commonpath` 是词法结果，**不是**文件系统安全边界。
 
 ## 2. 命令面
 
@@ -36,9 +37,10 @@ pathx <subcommand> [args] [flags]
 | **v0.5（已发布）** | `join` + CanonicalRootKey UNC 边界修正 | §2.7 为定稿规格（含裁决记录）；`join` 对标 Node/Go/Python 的词法拼接；修正 server-only UNC 根尾分隔符的 `same`/`relative` 同一性判定（§2.3 裁决记录） |
 | **v0.6（已发布）** | `dirname` + `is-under` | §2.8 为定稿规格（含裁决记录）；`dirname` 对标 GNU coreutils/Node/Python 的父目录提取；`is-under` 对标 Python `PurePath.is_relative_to()` 的路径包含判定；已合入 master 并以 `pathx-v0.6.0` 打标签发布 |
 | **v0.7（已发布）** | `commonpath` + `is-under` 非安全边界声明 | §2.9 为定稿规格；`commonpath` 对标 Python `os.path.commonpath`（组件前缀）；本版不纳入 `with-name` / glob；已合入 master 并以 `pathx-v0.7.0` 打标签发布 |
-| **v0.7.1（本版）** | 无新子命令 | POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）；不新增 flag；不覆盖 `pathx-v0.7.0` |
+| **v0.7.1（已发布）** | 无新子命令 | POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）；不新增 flag；不覆盖 `pathx-v0.7.0` |
+| **v0.8（本版）** | `change-extension` | §2.10 为定稿规格；纯词法替换或删除最后一个扩展名，零文件系统 I/O，不做真实重命名；`with-suffix` 以此兑现 |
 
-v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选清单定稿去向》；v0.4 范围已定稿（§2.6），对标遗留项已全部终局裁决（§2.6《对标遗留项最终去向》）；v0.5 从遗留项中采纳 `join`（§2.7）；v0.6 从遗留项中采纳 `dirname`/`is-under`（§2.8）；v0.7 采纳 `commonpath`（§2.9），`with-suffix` 仍为长期候选（不排期），无遗留待决候选。
+v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选清单定稿去向》；v0.4 范围已定稿（§2.6），对标遗留项已全部终局裁决（§2.6《对标遗留项最终去向》）；v0.5 从遗留项中采纳 `join`（§2.7）；v0.6 从遗留项中采纳 `dirname`/`is-under`（§2.8）；v0.7 采纳 `commonpath`（§2.9）；v0.8 以 `change-extension` 兑现 `with-suffix`（§2.10）。无遗留待决候选。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -774,9 +776,9 @@ sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 m
 
 边界用例：`man` 输出含全部 17 个子命令名与全部退出码（守护测试断言）；`.TH` 版本串与 `pathx --version` 一致（守护测试断言）；`man extra` → 退出码 2；`man --json` → 退出码 2；`man -0` → 退出码 2；`man --as unix` → 退出码 2；`man --read0` → 退出码 2；`man -q` → 正常输出（静默无效果）。
 
-#### stdin / `--as` / `-0` / `--read0` 全量适用矩阵（v0.4 定稿，v0.5/v0.6/v0.7 扩展）
+#### stdin / `--as` / `-0` / `--read0` 全量适用矩阵（v0.4 定稿，v0.5/v0.6/v0.7/v0.8 扩展）
 
-本表为 v0.1–v0.7 全部 17 命令的适用矩阵，对 v0.1–v0.3 命令的 stdin/`--as`/`-0` 结论与 §2.4 既有矩阵完全一致；`--read0` 列为 v0.4 新增（✅ 仅当本次调用实际以 `-` 触发批处理时合法，普通位置参数调用下传入一律 → 2，见本节 `--read0` 裁决）；`join` 行为 v0.5 新增；`dirname`/`is-under` 行为 v0.6 新增；`commonpath` 行为 v0.7 新增（stdin `-` 为**聚合一次**而非逐行 JSONL）：
+本表为 v0.1–v0.8 全部 18 命令的适用矩阵，对 v0.1–v0.3 命令的 stdin/`--as`/`-0` 结论与 §2.4 既有矩阵完全一致；`--read0` 列为 v0.4 新增（✅ 仅当本次调用实际以 `-` 触发批处理时合法，普通位置参数调用下传入一律 → 2，见本节 `--read0` 裁决）；`join` 行为 v0.5 新增；`dirname`/`is-under` 行为 v0.6 新增；`commonpath` 行为 v0.7 新增（stdin `-` 为**聚合一次**而非逐行 JSONL）；`change-extension` 行为 v0.8 新增（逐记录 JSONL，同 `dirname`）：
 
 | 命令 | stdin `-` 批处理 | `--as` | `-0` | `--read0` | 分组 |
 |------|------------------|--------|------|-----------|------|
@@ -797,6 +799,7 @@ sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 m
 | `dirname` | ✅ | ✅ | ✅ | ✅ | 纯词法（v0.6） |
 | `is-under` | ✅ | ✅ | ✅ | ✅ | 纯词法（v0.6；判定类命令，同 `isabs`/`same`） |
 | `commonpath` | 聚合（唯一参数为 `-` 时读入全部记录算一次，产出一条结果，不是 JSONL） | ✅ | ✅ | ✅（仅 `-`） | 纯词法（v0.7；≥2 条路径） |
+| `change-extension` | ✅ | ✅ | ✅ | ✅ | 纯词法（v0.8；`--to` 必填；零文件系统 I/O） |
 
 #### 对标遗留项最终去向（v0.4 终局裁决）
 
@@ -815,11 +818,11 @@ sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 m
 | AI 增强层 | ❌ 永久性非目标（§6，v0.3 用户决断） | 已终局，不再列入任何候选池 |
 | `join`（词法拼接，Node path.join / Go filepath.Join / Python os.path.join） | ✅ 纳入 v0.5（§2.7） | 业界三大语言运行时均提供，纯词法、零文件系统访问，与 §1 定位完全契合；实现复用 `normalize` 核心，增量成本低 |
 | `dirname`（GNU coreutils） | ✅ 纳入 v0.6（§2.8） | 功能虽被 `split` 的 `dir` 字段覆盖，但独立子命令在管道场景下无需 `--json` + `jq` 即可直接取父目录，与 `basename` 对称（单一输出、批处理友好），真实脚本需求确认 |
-| `with-suffix`（替换/添加扩展名） | 长期候选（不排期） | 可用 `split` + `join` 组合表达；独立子命令需决策多扩展名场景的语义（替换最后一个还是全部），复杂度与收益不匹配 |
+| `with-suffix`（替换/添加扩展名） | ✅ 纳入 v0.8，命令名为 `change-extension`（§2.10） | 只替换最后一个扩展名（沿用 `SplitExtensions`）；空 `--to` 表示删除；非空扩展名不带点且不得含 `.` `/` `\`；不做真实重命名 |
 | `is-under`（判定路径是否位于某目录下） | ✅ 纳入 v0.6（§2.8） | 功能虽可由 `relative --base` 间接表达，但独立子命令提供退出码直接表达结果（无需解析输出），脚本可读性与健壮性更佳，对标 Python `PurePath.is_relative_to()`，真实需求确认 |
 | `commonpath`（最长公共目录，Python `os.path.commonpath`） | ✅ 纳入 v0.7（§2.9） | 组件前缀而非字符前缀；纯词法、零文件系统访问，与 §1 定位契合；stdin `-` 聚合一次而非 JSONL |
 
-至此对标候选池清空：除一项"长期候选（不排期）"（`with-suffix`）外无任何待决项；长期候选仅在出现真实需求时重新立项，不进入版本规划默认议程。
+至此对标候选池清空：`with-suffix` 已由 v0.8 `change-extension` 兑现。仍为长期候选、不排期的只剩 `--validate` 与 fish / nushell 补全；它们不进入版本规划默认议程。
 
 ### 2.7 子命令（v0.5 定稿，已交付）
 
@@ -1056,19 +1059,82 @@ printf 'a/b/c\na/b/d\n' | pathx commonpath -          # → a/b
 
 **命令面联动（维护约定触发）**：新增 `commonpath` 属命令面变更，`completion` 三份模板须同步加入 `commonpath`（无专属选项，与 `dirname`/`join` 同组）；`man` roff 模板须同步加入 `commonpath`；命令面守护测试的子命令断言数由 16 增为 17。
 
+### 2.10 子命令（v0.8 定稿，本版）
+
+v0.8 不改变 v0.1–v0.7.1 任何已定稿命令的 result schema（机器轨兼容性红线，见 §10）。envelope `version` 升至 `0.8.0` 是允许的 golden 例外。新增一个子命令 `change-extension`，**纯词法**、**零文件系统 I/O**、**不做真实重命名**。它兑现对标遗留项 `with-suffix`（§2.6），命令名用 `change-extension`：动作是改扩展名字符串，不是 `with-name`，也不是写盘。
+
+#### `change-extension <path> --to <extension>` — 替换或删除最后一个扩展名
+
+签名：`pathx change-extension <path> --to <extension> [--as <auto|windows|unix>] [全局 flag]`
+
+| 参数/选项 | 说明 |
+|------|------|
+| `<path>` | 要处理的路径；使用 `-` 从 stdin 逐记录读入 |
+| `--to <extension>` | **必填**。新扩展名，**不带点**。空字符串表示删除最后一个扩展名。未传 → 退出码 **2** |
+| `--as <auto\|windows\|unix>` | 分隔符解释与输出风格，规则与 `dirname`/`basename` 一致（§2.1） |
+| `--read0` | stdin 批处理时以 NUL 为记录终止符（仅 `<path>` 为 `-` 时合法，§2.6） |
+
+精确语义（定稿）：
+
+- **零文件系统 I/O**：不检查存在性，不解析符号链接，不调用会触盘的 API，不重命名
+- **不 Trim**：路径与 `--to` 的值都不做 Trim，也不偷偷去掉尾点。`" a.txt"` 的前导空格保留；`a.` 的尾点保留
+- **扩展名合法性**：空字符串合法（删除）。非空值不得含 `.`、`/`、`\`（Ordinal，不认全角点）。非法值 → `error.code="invalid_extension"`，退出码 **3**。这是整次调用的选项错误：在读 stdin 之前失败**一次**（`--json` 时一条 envelope，不是逐记录 JSONL）
+- **只替换最后一个扩展名**，切分规则与 `PathLexical.SplitExtensions` 相同（§2.2）：以 `.` 结尾的末组件视为无扩展名；否则剥掉前导 `.` 再按 `.` 分段，最后一段是扩展名
+  - `a.tar.gz` + `txt` → `a.tar.txt`；空 `--to` → `a.tar`
+  - `.gitignore` 无扩展名，添加 → `.gitignore.txt`；删除不变
+  - `.tar.gz` → `.tar.txt`
+  - `a.` 无扩展名：删除仍是 `a.`；添加 → `a..txt`
+- **非根先剥尾部分隔符，再处理末组件**。`a/b.txt/` 与 `a/b.txt` 一样得到 `a/b.md`（`--to md`）。尾随分隔符不保留
+- **纯根不追加扩展**：`/`、POSIX `//`、`C:\`、UNC 根 `\\server\share`（含尾随根分隔符的形态）输出根本身，分隔符按 `--as` 归一。`\\server\share\` 的输出根不另带尾分隔符（沿用 `SplitRoot` 的根记号）
+- **末组件恰好是 `.` 或 `..` 时不追加扩展**：`foo/../` 剥尾后是 `foo/..`，输出仍是 `foo/..`（分隔符按风格替换）。删除同样不变，因为它们没有扩展名
+- **保留前缀点段和重复分隔符**。禁止用会折叠 `.` / `..` / 空段的 `Split`、`Normalize`、`CollapseSegments` 把路径重拼出来。`./../a.txt` → `./../a.md`；`a//b.txt` → `a//b.md`（`--as windows` 时分隔符换成 `\`，重数保留：`a\\b.md`）；`foo/./bar.txt` 不折叠成 `foo/bar.txt`
+- **根边界仍用 `SplitRoot` 定位**（盘符、UNC、`\\?\`、POSIX `//`），根记号用 `NormalizeRootSeparators` 渲染。这只决定根与其余部分的分界，不折叠根后面的点段。盘符相对 `C:foo.txt` 在 windows/auto 下根是 `C:\`，输出 `C:\foo.md`；`--as unix` 下 `\` 与盘符都不是根，`C:foo.txt` 是单一组件 → `C:foo.md`
+- **分隔符解释与输出遵守 `--as`**：`auto` / `windows` 把 `/` 与 `\` 都当分隔符，输出分别跟随输入首个分隔符或强制 `\`；`unix` 只把 `/` 当分隔符，`\` 是文件名里的普通字符（`a\b.txt` → `a\b.md`）。只替换分隔符字符，不合并重复分隔符
+- **空路径**沿用 `invalid_path`，退出码 **3**
+- **stdin 批处理**：`<path>` 为 `-` 时逐记录计算，人类轨逐行、`--json` 为 JSONL（不是 envelope）。错误写 stderr 并继续，退出码取最大值（§2.5）。空记录是空路径。`--read0` 与 `-0` 沿用既有记录协议；`-0` 与 `--json` 互斥 → **2**
+
+退出码：**0** 成功；**2** 用法错误（缺少 `--to`、`--as` 非法值、非批处理传 `--read0`、`-0 --json`）；**3** `invalid_path` 或 `invalid_extension`。不用 1/4/5，不新增退出码。
+
+人类轨：只输出新路径。JSON 轨 result：
+
+```json
+{
+  "input": "a.tar.gz",
+  "path": "a.tar.txt"
+}
+```
+
+result schema：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `input` | string | 原始输入路径（不剥尾分隔符、不 Trim） |
+| `path` | string | 替换或删除扩展名后的路径 |
+
+```bash
+pathx change-extension a.tar.gz --to txt             # → a.tar.txt
+pathx change-extension .gitignore --to bak           # → .gitignore.bak
+pathx change-extension a.txt --to ""                 # → a
+printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
+```
+
+边界用例：`change-extension a.txt`（缺少 `--to`）→ 退出码 2；`change-extension a.txt --to ""` → `a`（真实空 argv，不是未传）；`change-extension a.txt --to .txt` / `--to tar.gz` / `--to a/b` / `--to a\b` → `invalid_extension`，退出码 3；`change-extension "" --to txt` → `invalid_path`，退出码 3；`change-extension a. --to txt` → `a..txt`；`change-extension a. --to ""` → `a.`；`change-extension . --to txt` → `.`；`change-extension .. --to txt` → `..`；`change-extension / --to txt` → `/`；`change-extension --as windows C:\ --to txt` → `C:\`；`change-extension --as windows \\server\share\a.tar.gz --to txt` → `\\server\share\a.tar.txt`；`change-extension --as windows C:foo.txt --to md` → `C:\foo.md`；`change-extension --as unix 'a\b.txt' --to md` → `a\b.md`；`change-extension ./../a.txt --to md` → `./../a.md`；`change-extension a//b.txt --to md` → `a//b.md`；stdin 空记录继续并贡献退出码 3；`change-extension a.txt --read0 --to txt` → 2；`change-extension a.txt --json -0 --to txt` → 2。
+
+**命令面联动（维护约定触发）**：`completion` 三份模板加入 `change-extension` 与专属 `--to`。该 `--to` 是自由扩展名，**不得**复用 `convert --to` 的 `windows|unix|wsl` 枚举。`man` roff 模板同步加入本命令。`Read0Applicable` 白名单加入 `change-extension`。命令面守护测试的子命令断言数由 17 增为 18。新增 `ChangeExtensionResult` 登记 `PathxJsonContext`。
+
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | 含 `same` 判定为"相同"、`isabs` 判定为"绝对"；`relative --base` 回退输出绝对路径（v0.3，回退非错误）；v0.4 `man` 成功输出、`--read0` 空流 0 条记录；v0.5 `join` 拼接成功；v0.6 `dirname` 提取成功、`is-under` 判定为"是 under"；v0.7 `commonpath` 计算出公共目录 |
+| 0 | 成功 | 含 `same` 判定为"相同"、`isabs` 判定为"绝对"；`relative --base` 回退输出绝对路径（v0.3，回退非错误）；v0.4 `man` 成功输出、`--read0` 空流 0 条记录；v0.5 `join` 拼接成功；v0.6 `dirname` 提取成功、`is-under` 判定为"是 under"；v0.7 `commonpath` 计算出公共目录；v0.8 `change-extension` 替换或删除扩展名成功 |
 | 1 | 结果为否 | `same` 不同；`isabs` 相对；`relative` 跨根无相对路径（含 `--base` 下 from/to 跨根）；v0.6 `is-under` 判定为"不是 under"；v0.7 `commonpath` 无公共目录（`no_common_path`） |
-| 2 | 用法错误 | 未知子命令、缺少必需参数、非法 flag；互斥选项组合（`same --physical --ci`、`resolve -P -L`、`quote --shell cmd --raw`、v0.3 `-0 --json` 并用）；向不适用命令传 `--as`/`-0`/`--json`（§2.4 矩阵）；v0.3 `completion` 缺失/不支持的 shell 名、`basename --strip` 空值或重复传入；v0.4 非批处理或不适用命令传 `--read0`、`man` 多余参数或不适用选项（§2.6 矩阵）；v0.5 `join` <2 段、`--as` 非法值、传入 `--read0`（§2.7）；v0.6 `dirname` `--as` 非法值、非批处理传 `--read0`；`is-under` 缺少 `--base`、`--as` 非法值、非批处理传 `--read0`（§2.8）；v0.7 `commonpath` <2 条、非 `-` 传 `--read0`、`--as` 非法值（§2.9） |
-| 3 | 输入无效 | 路径含非法内容/为空（含 v0.3 `relative --base` 的空 base、v0.4 `--read0` 的空记录、v0.5 `join` 的空段、v0.6 `dirname`/`is-under` 的空路径、v0.7 `commonpath` 空路径或混用绝对/相对）、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用（含换行） |
+| 2 | 用法错误 | 未知子命令、缺少必需参数、非法 flag；互斥选项组合（`same --physical --ci`、`resolve -P -L`、`quote --shell cmd --raw`、v0.3 `-0 --json` 并用）；向不适用命令传 `--as`/`-0`/`--json`（§2.4 矩阵）；v0.3 `completion` 缺失/不支持的 shell 名、`basename --strip` 空值或重复传入；v0.4 非批处理或不适用命令传 `--read0`、`man` 多余参数或不适用选项（§2.6 矩阵）；v0.5 `join` <2 段、`--as` 非法值、传入 `--read0`（§2.7）；v0.6 `dirname` `--as` 非法值、非批处理传 `--read0`；`is-under` 缺少 `--base`、`--as` 非法值、非批处理传 `--read0`（§2.8）；v0.7 `commonpath` <2 条、非 `-` 传 `--read0`、`--as` 非法值（§2.9）；v0.8 `change-extension` 缺少 `--to`、非批处理传 `--read0`、`--as` 非法值 |
+| 3 | 输入无效 | 路径含非法内容/为空（含 v0.3 `relative --base` 的空 base、v0.4 `--read0` 的空记录、v0.5 `join` 的空段、v0.6 `dirname`/`is-under` 的空路径、v0.7 `commonpath` 空路径或混用绝对/相对、v0.8 `change-extension` 空路径或非法扩展名 `invalid_extension`）、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用（含换行） |
 | 4 | 资源不存在 | `resolve` / `same --physical` 的路径（含中间组件、悬空链接目标）不存在 |
 | 5 | 权限不足 | `resolve` / `same --physical` 遇到无权访问的中间目录 |
 | 124 | 超时 | （预留，无长耗时操作） |
 
-10-63 自定义段：**暂无占用**。v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3；v0.2 起 `resolve` 与 `same --physical` 可能出现 4 / 5；v0.3 新增命令/选项不引入新退出码（`basename`/`completion` 仅 0/2/3，`relative --base` 沿用 0/1/2/3）；v0.4 同样不引入新退出码（`man` 仅 0/2；`--read0` 不改变各命令既有退出码集合，空记录复用 3）；v0.5 同样不引入新退出码（`join` 仅 0/2/3；CanonicalRootKey 修正不改变退出码语义，仅改变 `same`/`relative` 在特定 UNC 边界下的判定结果）；v0.6 同样不引入新退出码（`dirname` 仅 0/2/3；`is-under` 仅 0/1/2/3）；v0.7 同样不引入新退出码（`commonpath` 仅 0/1/2/3，复用 1 表达 `no_common_path`）。
+10-63 自定义段：**暂无占用**。v0.1 实际可能出现的退出码仅 0 / 1 / 2 / 3；v0.2 起 `resolve` 与 `same --physical` 可能出现 4 / 5；v0.3 新增命令/选项不引入新退出码（`basename`/`completion` 仅 0/2/3，`relative --base` 沿用 0/1/2/3）；v0.4 同样不引入新退出码（`man` 仅 0/2；`--read0` 不改变各命令既有退出码集合，空记录复用 3）；v0.5 同样不引入新退出码（`join` 仅 0/2/3；CanonicalRootKey 修正不改变退出码语义，仅改变 `same`/`relative` 在特定 UNC 边界下的判定结果）；v0.6 同样不引入新退出码（`dirname` 仅 0/2/3；`is-under` 仅 0/1/2/3）；v0.7 同样不引入新退出码（`commonpath` 仅 0/1/2/3，复用 1 表达 `no_common_path`）。v0.8 同样不引入新退出码（`change-extension` 仅 0/2/3；`invalid_extension` 复用退出码 3）。
 
 ## 4. JSON 输出
 
@@ -1077,7 +1143,7 @@ printf 'a/b/c\na/b/d\n' | pathx commonpath -          # → a/b
 ```json
 {
   "tool": "pathx",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "command": "normalize",
   "ok": true,
   "result": { "input": "./src/../src/main.cpp", "normalized": "src/main.cpp" },
@@ -1090,7 +1156,7 @@ printf 'a/b/c\na/b/d\n' | pathx commonpath -          # → a/b
 ```json
 {
   "tool": "pathx",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "command": "relative",
   "ok": false,
   "result": null,
@@ -1119,6 +1185,7 @@ printf 'a/b/c\na/b/d\n' | pathx commonpath -          # → a/b
 | `dirname` | `input`, `dirname`（v0.6，§2.8） |
 | `is-under` | `input`, `base`, `or_self`(bool), `is_under`(bool), `resolved_input`, `resolved_base`（v0.6，§2.8） |
 | `commonpath` | `paths`(string[]), `common`（v0.7，§2.9；stdin `-` 仍为单条 envelope，不是 JSONL） |
+| `change-extension` | `input`, `path`（v0.8，§2.10；stdin `-` 为 JSONL） |
 
 ### 4.3 错误码（error.code）
 
@@ -1127,6 +1194,7 @@ printf 'a/b/c\na/b/d\n' | pathx commonpath -          # → a/b
 | `invalid_path` | 3 | 全部（quote 除外，空输入合法） | 空路径等无法处理的输入 |
 | `no_relative_path` | 1 | `relative` | 跨盘符 / 不同 UNC 根 |
 | `no_common_path` | 1 | `commonpath` | 跨根或相对路径无公共组件（v0.7，§2.9） |
+| `invalid_extension` | 3 | `change-extension` | `--to` 非空且含 `.`、`/` 或 `\`（v0.8，§2.10）。空字符串不是非法值，表示删除 |
 | `unsupported_conversion` | 3 | `convert` | 不可转换组合（§2.3 转换规则表） |
 | `not_file_uri` | 3 | `uri --decode` | 非 `file:` scheme |
 | `invalid_uri` | 3 | `uri --decode` | 非法百分号编码、含 NUL、含 query/fragment |
@@ -1149,6 +1217,8 @@ v0.7 **新增 error.code `no_common_path`**（仅 `commonpath`，退出码 1）�
 
 v0.7.1 **不新增 error.code、不新增退出码、不改命令面**：POSIX 实现定义根 `//` 的大小写比较固定为 Ordinal（§2.3）。envelope `version` 升至 `0.7.1`（允许的 golden 例外）。
 
+v0.8 **新增 error.code `invalid_extension`**（仅 `change-extension`，退出码 3）：非空 `--to` 含 `.`、`/` 或 `\`。空路径仍复用 `invalid_path`。既有命令的 result schema 与 error.code 枚举不变；envelope `version` 升至 `0.8.0`（允许的 golden 例外，§10）。
+
 ## 5. 平台与编码规则
 
 - Windows 路径解析支持：盘符（`C:\`）、UNC（`\\server\share`）、长路径前缀（`\\?\`，输出时保留）、正反斜杠混用输入
@@ -1166,7 +1236,7 @@ v0.7.1 **不新增 error.code、不新增退出码、不改命令面**：POSIX �
 - ❌ 不做 shell 补全脚本与 man 手册页以外的 shell 深度集成（v0.3 `completion` 与 v0.4 `man` 均为该条豁免的静态文档/脚本工件本身，非深度集成）
 - ❌ **不做 AI 增强层（v0.3 用户决断，永久性非目标）**：pathx 是确定性、可组合的纯路径工具，conventions §12 的 AI 增强层对本工具不启用（非"未配置模型时可用"的弱约束，而是明确不做）
 - ❌ fish / nushell 补全脚本不做，长期候选不排期（v0.4 终局裁决，§2.6 去向表）
-- ❌ mixed 格式、DOS 8.3 短名生成、`--stream`、Docker 路径集成均已终局否决；`--validate`、`with-suffix` 长期候选不排期（理由见 §2.6《对标遗留项最终去向》）；`dirname`/`is-under` 已纳入 v0.6（§2.8）；`commonpath` 已纳入 v0.7（§2.9）；本工具不做 `with-name`、不做 glob
+- ❌ mixed 格式、DOS 8.3 短名生成、`--stream`、Docker 路径集成均已终局否决；`--validate` 长期候选不排期（理由见 §2.6《对标遗留项最终去向》）；`dirname`/`is-under` 已纳入 v0.6（§2.8）；`commonpath` 已纳入 v0.7（§2.9）；`with-suffix` 已由 v0.8 `change-extension` 兑现（§2.10，纯词法，不做真实重命名）；本工具不做 `with-name`、不做 glob
 - ❌ **`is-under` / `commonpath` 不是文件系统安全边界**：纯词法结果；符号链接 / junction / 8.3 短名 / 卷大小写 / TOCTOU 均可绕过，不得当 jail、chroot 或授权检查使用
 
 ## 7. 实现与测试要点
@@ -1215,6 +1285,14 @@ v0.7.1 **不新增 error.code、不新增退出码、不改命令面**：POSIX �
   - `Read0Applicable` 对 `commonpath` 特殊处理：仅当路径参数数组长度为 1 且值为 `-`
   - 无新增外部依赖；本版不做 `with-name` / glob
   - 必测：§2.9 词法矩阵（Unix `/usr`、Windows 盘符、UNC 同 share/不同 share、混用 abs/rel、`foo`+`bar`、大小写拼写取首条、尾部分隔符、`..` 折叠、`.`+`foo/..`）、`--help` 三条示例、JSON envelope、stdin 聚合非 JSONL、`--read0`、<2 条→2、空路径→3、`-0`、`--json -0`→2、非 `-` 传 `--read0`→2、命令面守护 16→17
+- v0.8 实现要点（本版）：
+  - `change-extension` 只改末组件。非根先剥尾部分隔符；纯根与末组件 `.` / `..` 不追加扩展。扩展名切分复用 `SplitExtensions`，不 Trim、不消除尾点
+  - 重建路径时禁止 `Normalize` / `Split` / `CollapseSegments`。前缀中的 `.`、`..` 与重复分隔符原样保留，只按 `--as` 替换分隔符字符。根边界用 `SplitRoot` + `NormalizeRootSeparators`
+  - 零文件系统 I/O。非法 `--to` 在读 stdin 之前以 `invalid_extension` 失败一次
+  - 新增 `ChangeExtensionResult`（`input`、`path`）登记 `PathxJsonContext`；`PathxException.InvalidExtension`
+  - `completion` 三份模板加入 `change-extension`；其 `--to` 不复用 `convert` 的风格枚举。`man` / `HelpText` 同步。`Read0Applicable` 白名单加入 `change-extension`
+  - 无新增外部依赖
+  - 必测：隐藏文件、多点名、尾点、无扩展、Unicode、根/UNC/盘符相对、混合分隔符、`--as unix` 反斜杠字面量、`./`/`../` 前缀不折叠、空 `--to` 的真实 argv、非法扩展名、stdin 空记录、`--read0`/`-0`/`--json` 组合、每条 `--help` 示例、命令面守护 17→18
 - 必测跨平台用例：正反斜杠混用、UNC、`\\?\` 前缀、Unicode（中文/空格/引号）路径、前导 `..`、根之上的 `..`、盘符大小写；v0.2 追加：§2.3 各命令边界用例清单逐条覆盖、互斥选项组合退出码 2、`--as` 适用矩阵逐命令验证
 - 发布：Native AOT 单文件（`PublishAot`，win-x64 优先，见 §9），符合"非重装化"单文件目标
 
@@ -1247,7 +1325,7 @@ v0.7.1 **不新增 error.code、不新增退出码、不改命令面**：POSIX �
 |----|------|------|
 | 入口 | `Program.cs`（百行量级） | 命令树装配、解析错误输出、`--help`/`-V` 短路、全局校验调度；不含业务逻辑 |
 | `Cli/` | `GlobalOptions`、`RunContext`、`CommandRuntime`、`CliValidation`、`ConsoleMode`、`HelpAction` | 运行支撑：全局选项、运行上下文、单条/批处理骨架、解析级组合校验（`-0`×`--json` 互斥、`--read0` 仅批处理）、颜色检测、帮助包装 |
-| `Cli/Commands/` | 17 个命令类（normalize … commonpath 各一文件） | 每命令 `internal static class XxxCommand` + `public static Command Build(GlobalOptions)` + `public const string Examples` |
+| `Cli/Commands/` | 18 个命令类（normalize … change-extension 各一文件） | 每命令 `internal static class XxxCommand` + `public static Command Build(GlobalOptions)` + `public const string Examples` |
 | `Core/` | `PathLexical`、`PathPhysical`、`PathConvert`、`PathQuote`、`PathUri`、`PathxException`、`ExitCodes` | 纯函数核心与异常/退出码，不依赖 System.CommandLine（§7“词法核心纯函数化”的物理体现） |
 | `Output/` | `Results`、`JsonOut` | 双轨同源的 Result 类型与 `PathxJsonContext` 源生成序列化 |
 | `Docs/` | `HelpText`、`CompletionScripts`、`ManPage` | `--help` 附加段落门面、三份补全模板、roff 模板（均为编译期常量） |
@@ -1364,9 +1442,16 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 - 本版不做 `with-name`、不做 glob、不 push
 - 实现阶段注意事项：`completion`/`man`/`HelpText` 六项联动；`Read0Applicable` 对 `commonpath` 的 `-` 聚合特殊处理；新增 `CommonPathResult` 登记 `PathxJsonContext`
 
-### v0.7.1 交付状态（本版）
+### v0.7.1 交付状态（已发布）
 
 - 无新子命令、无新 flag。POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）；`pathx-v0.7.0` 不覆盖
 - envelope `version` 升至 `0.7.1`（允许的 golden 例外）。JSON schema、退出码与命令面不变
 
-> 仓库实现已对齐本文档 v0.1–v0.7.1；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。
+### v0.8 交付状态（本版）
+
+- 本文档 §2.10（`change-extension`）/ §2.6（18 命令全量适用矩阵、`with-suffix` 去向）为 v0.8 定稿规格
+- **机器轨兼容性红线**：v0.1–v0.7.1 已定命令的 result schema 不变。允许的 golden 例外是 envelope `version` 从 `0.7.1` 升至 `0.8.0`。v0.8 新增 `invalid_extension`（仅 `change-extension`）
+- 纯词法，零文件系统 I/O，不做真实重命名。不新增依赖，不改全局规范 / 技能 / CI
+- 实现阶段注意事项：`completion` 的 `change-extension --to` 不得复用 `convert --to` 枚举；`man` / `HelpText` / `Read0Applicable` / `ChangeExtensionResult` 六项联动；`--help` 示例逐条配测试
+
+> 仓库实现已对齐本文档 v0.1–v0.8.0；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。

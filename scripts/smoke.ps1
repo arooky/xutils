@@ -609,7 +609,7 @@ if ($needPathx) {
 
     Invoke-Case -Name '-V 输出版本' -Exe $Pathx -Expect 0 `
         -CliArgs @('-V') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'pathx 0.7.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'pathx 0.8.0' }
 
     Invoke-Case -Name 'normalize 折叠 . 与 ..' -Exe $Pathx -Expect 0 `
         -CliArgs @('normalize', (Join-Path $Tree 'src\..\docs\.\README.md')) `
@@ -735,6 +735,25 @@ if ($needPathx) {
 
     Invoke-Case -Name 'commonpath 段数不足（用法错误）' -Exe $Pathx -Expect 2 `
         -CliArgs @('commonpath', 'a')
+
+    Invoke-Case -Name 'change-extension 替换最后扩展' -Exe $Pathx -Expect 0 `
+        -CliArgs @('change-extension', 'a.tar.gz', '--to', 'txt') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'a.tar.txt' }
+
+    Invoke-Case -Name 'change-extension 隐藏文件添加扩展' -Exe $Pathx -Expect 0 `
+        -CliArgs @('change-extension', '.gitignore', '--to', 'bak') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq '.gitignore.bak' }
+
+    Invoke-Case -Name 'change-extension 空 --to 删除扩展' -Exe $Pathx -Expect 0 `
+        -CliArgs @('change-extension', 'a.txt', '--to', '') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'a' }
+
+    Invoke-Case -Name 'change-extension 非法扩展（输入无效）' -Exe $Pathx -Expect 3 `
+        -CliArgs @('change-extension', 'a.txt', '--to', 'tar.gz')
+
+    Invoke-Case -Name 'change-extension stdin 批处理' -Exe $Pathx -Expect 0 `
+        -CliArgs @('change-extension', '-', '--to', 'txt') -StdIn @('src/a.tar.gz', 'Makefile') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq "src/a.tar.txt`nMakefile.txt" }
 
     Invoke-Case -Name 'convert --to wsl' -Exe $Pathx -Expect 0 `
         -CliArgs @('convert', 'C:\Users\dev\project', '--to', 'wsl') `

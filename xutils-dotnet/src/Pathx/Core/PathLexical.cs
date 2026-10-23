@@ -834,6 +834,134 @@ public static class PathLexical
         return new CommonPathResult(originals, Render(firstRoot, common, outSep));
     }
 
+    /// <summary>
+    /// 非空扩展名合法：不得含 '.'、'/'、'\'。空字符串合法，表示删除最后一个扩展名（§2.10）。
+    /// 不 Trim：空白是扩展名内容，不是“空”。
+    /// </summary>
+    internal static bool IsLegalExtension(string? extension)
+    {
+        if (extension is null)
+        {
+            return false;
+        }
+        foreach (char c in extension)
+        {
+            if (c is '.' or '/' or '\\')
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// <summary>
+    /// 替换或删除最后一个扩展名（设计文档 §2.10 change-extension，v0.8）。
+    /// 纯词法、零 I/O。只改末组件：非根先剥尾部分隔符；纯根与末组件恰好为 "." / ".." 时不追加。
+    /// 扩展名切分复用 <see cref="SplitExtensions"/>（以 '.' 结尾视为无扩展名，故 a. 添加得到 a..txt）。
+    /// 不调用 Normalize / Split / CollapseSegments，因此前缀中的 "."、".." 与重复分隔符原样保留，只按 --as 替换分隔符字符。
+    /// 根边界仍用 SplitRoot 定位（盘符 / UNC / POSIX //），根记号按 NormalizeRootSeparators 渲染。
+    /// </summary>
+    public static ChangeExtensionResult ChangeExtension(string input, string extension, PathStyle style, char sep)
+    {
+        if (string.IsNullOrEmpty(input))
+        {
+            throw PathxException.InvalidPath("path is empty");
+        }
+        if (!IsLegalExtension(extension))
+        {
+            throw PathxException.InvalidExtension(extension);
+        }
+
+        bool posix = style == PathStyle.Unix;
+        var (root, rest) = SplitRoot(input, posix);
+
+        int end = rest.Length;
+        while (end > 0 && IsStyleSep(rest[end - 1], posix))
+        {
+            end--;
+        }
+        string trimmed = rest[..end];
+        if (trimmed.Length == 0)
+        {
+            // 纯根：不追加扩展。无根的防御回退原样（非空输入剥尾后为空时联合解析必已拆出根）。
+            string rootOut = root is null ? input : NormalizeRootSeparators(root, sep);
+            return new ChangeExtensionResult(input, rootOut);
+        }
+
+        int lastSep = LastStyleSep(trimmed, posix);
+        string name = trimmed[(lastSep + 1)..];
+        string prefix = trimmed[..(lastSep + 1)];
+        // 末组件恰好是 . 或 ..：不追加扩展（删除本就无扩展名，结果同样不变）。
+        string newName = name is "." or ".." ? name : ReplaceLastExtension(name, extension);
+        return new ChangeExtensionResult(input, RenderPreservedPrefix(root, prefix, newName, posix, sep));
+    }
+
+    /// <summary>按 SplitExtensions 替换或删除末组件的最后一个扩展名。调用方已排除 "." / ".."。</summary>
+    private static string ReplaceLastExtension(string fileName, string extension)
+    {
+        var (stem, ext, _) = SplitExtensions(fileName);
+        if (ext is null)
+        {
+            // 无扩展名：删除不变；添加是原名 + '.' + 新扩展（a. → a..txt，不消除尾点）。
+            return extension.Length == 0 ? fileName : fileName + "." + extension;
+        }
+        string stemText = stem ?? fileName;
+        return extension.Length == 0 ? stemText : stemText + "." + extension;
+    }
+
+    /// <summary>
+    /// 拼接根与未折叠的前缀。前缀里的分隔符换成输出分隔符，其余字符（含 posix 下的 '\'、'.'、'..'）不动。
+    /// 根不含尾分隔符且前缀也不以分隔符开头时，补一个输出分隔符（UNC share 与文件名之间的那一个）。
+    /// </summary>
+    private static string RenderPreservedPrefix(string? root, string prefix, string name, bool posix, char sep)
+    {
+        string prefixOut = ConvertStyleSeparators(prefix, posix, sep);
+        if (root is null)
+        {
+            return prefixOut + name;
+        }
+        string rootOut = NormalizeRootSeparators(root, sep);
+        if (prefixOut.Length == 0)
+        {
+            return EndsWithSeparator(rootOut) ? rootOut + name : rootOut + sep + name;
+        }
+        if (EndsWithSeparator(rootOut) || prefixOut[0] == sep)
+        {
+            return rootOut + prefixOut + name;
+        }
+        return rootOut + sep + prefixOut + name;
+    }
+
+    private static string ConvertStyleSeparators(string text, bool posix, char sep)
+    {
+        if (text.Length == 0)
+        {
+            return text;
+        }
+        return string.Create(text.Length, (text, posix, sep), static (span, state) =>
+        {
+            for (int i = 0; i < state.text.Length; i++)
+            {
+                char c = state.text[i];
+                span[i] = IsStyleSep(c, state.posix) ? state.sep : c;
+            }
+        });
+    }
+
+    private static int LastStyleSep(string text, bool posix)
+    {
+        for (int i = text.Length - 1; i >= 0; i--)
+        {
+            if (IsStyleSep(text[i], posix))
+            {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static bool IsStyleSep(char c, bool posix) => posix ? c == '/' : IsSep(c);
+
     private static bool EndsWithSeparator(string s) => s.Length > 0 && IsSep(s[^1]);
 
     internal static bool IsSep(char c) => c is '/' or '\\';

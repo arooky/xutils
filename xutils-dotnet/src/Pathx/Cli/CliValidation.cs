@@ -54,7 +54,7 @@ internal static class CliValidation
         }
         if (command.Name is not ("normalize" or "absolute" or "split" or "isabs"
             or "resolve" or "convert" or "uri" or "quote" or "basename"
-            or "dirname" or "is-under"))
+            or "dirname" or "is-under" or "change-extension"))
         {
             return false;
         }

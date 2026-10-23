@@ -20,28 +20,13 @@ public static class CompletionScripts
             cur="${COMP_WORDS[COMP_CWORD]}"
             prev="${COMP_WORDS[COMP_CWORD-1]}"
 
-            local subcmds="normalize absolute relative split isabs same resolve convert uri quote basename join dirname is-under commonpath completion man"
+            local subcmds="normalize absolute relative split isabs same resolve convert uri quote basename join dirname is-under commonpath change-extension completion man"
             local global_opts="--json --quiet -q --verbose -v --no-color --as --zero -0 --read0 --help -h --version -V"
-
-            # 枚举值选项：上一个词决定候选集
-            case "$prev" in
-                --as)
-                    COMPREPLY=( $(compgen -W "auto windows unix" -- "$cur") )
-                    return
-                    ;;
-                --to)
-                    COMPREPLY=( $(compgen -W "windows unix wsl" -- "$cur") )
-                    return
-                    ;;
-                --shell)
-                    COMPREPLY=( $(compgen -W "auto bash powershell cmd" -- "$cur") )
-                    return
-                    ;;
-            esac
 
             # 探测子命令：遍历已输入词，跳过前置全局选项（-* 开头），取首个非选项词，
             # 支持 `pathx --as unix normalize <Tab>` 等前置全局选项写法；
-            # 带值全局选项（--as）的值 token 不以 - 开头，显式跳过其下一个词以免误判为子命令
+            # 带值全局选项（--as）的值 token 不以 - 开头，显式跳过其下一个词以免误判为子命令。
+            # 先于枚举补全执行，以便 change-extension 的 --to（自由扩展名）不套用 convert 的风格枚举。
             subcmd=""
             local i skip_next=0
             for ((i = 1; i < COMP_CWORD; i++)); do
@@ -55,6 +40,26 @@ public static class CompletionScripts
                     *)    subcmd="${COMP_WORDS[i]}"; break ;;
                 esac
             done
+
+            # 枚举值选项：上一个词决定候选集
+            case "$prev" in
+                --as)
+                    COMPREPLY=( $(compgen -W "auto windows unix" -- "$cur") )
+                    return
+                    ;;
+                --to)
+                    # change-extension 的 --to 是不带点的自由扩展名，空串表示删除，没有枚举
+                    if [ "$subcmd" = "change-extension" ]; then
+                        return
+                    fi
+                    COMPREPLY=( $(compgen -W "windows unix wsl" -- "$cur") )
+                    return
+                    ;;
+                --shell)
+                    COMPREPLY=( $(compgen -W "auto bash powershell cmd" -- "$cur") )
+                    return
+                    ;;
+            esac
 
             # 尚无子命令：候选为子命令名 + 全局选项
             if [ -z "$subcmd" ]; then
@@ -75,6 +80,7 @@ public static class CompletionScripts
                 dirname)    ;; # dirname 无专属选项
                 is-under)   opts="$opts --base --or-self" ;;
                 commonpath) ;; # commonpath 无专属选项（可变路径参数）
+                change-extension) opts="$opts --to" ;;
                 completion)
                     COMPREPLY=( $(compgen -W "bash zsh pwsh" -- "$cur") )
                     return
@@ -117,6 +123,7 @@ public static class CompletionScripts
                 'dirname:父目录提取'
                 'is-under:路径包含判定'
                 'commonpath:最长公共目录'
+                'change-extension:替换或删除最后一个扩展名'
                 'completion:补全脚本生成'
                 'man:Man 手册页输出'
             )
@@ -169,6 +176,7 @@ public static class CompletionScripts
                 dirname)    ;; # dirname 无专属选项
                 is-under)   opts+=('--base[基准路径]:dir:_files -/' '--or-self[含自身]') ;;
                 commonpath) ;; # commonpath 无专属选项
+                change-extension) opts+=('--to[新扩展名，不带点；空字符串表示删除]:ext:') ;;
                 # join 无专属选项：可变段位置参数由末行 '*:path:_files' 补全
                 completion) _values 'shell' bash zsh pwsh; return ;;
                 man)        _arguments $global_opts; return ;;
@@ -186,7 +194,7 @@ public static class CompletionScripts
         Register-ArgumentCompleter -Native -CommandName pathx -ScriptBlock {
             param($wordToComplete, $commandAst, $cursorPosition)
 
-            $subcommands = @('normalize', 'absolute', 'relative', 'split', 'isabs', 'same', 'resolve', 'convert', 'uri', 'quote', 'basename', 'join', 'dirname', 'is-under', 'commonpath', 'completion', 'man')
+            $subcommands = @('normalize', 'absolute', 'relative', 'split', 'isabs', 'same', 'resolve', 'convert', 'uri', 'quote', 'basename', 'join', 'dirname', 'is-under', 'commonpath', 'change-extension', 'completion', 'man')
             $globalOptions = @('--json', '--quiet', '-q', '--verbose', '-v', '--no-color', '--as', '--zero', '-0', '--read0', '--help', '-h', '--version', '-V')
             $commandOptions = @{
                 'absolute' = @('--base')
@@ -199,6 +207,7 @@ public static class CompletionScripts
                 'basename' = @('--strip')
                 # dirname 无专属选项（单路径参数 + 全局选项），故不在 $commandOptions 中登记
                 'is-under' = @('--base', '--or-self')
+                'change-extension' = @('--to')
                 # commonpath / join 无专属选项（可变段参数 + 全局选项），故不在 $commandOptions 中登记
             }
             $optionValues = @{
@@ -227,7 +236,8 @@ public static class CompletionScripts
             }
 
             $candidates =
-                if ($prev -and $optionValues.ContainsKey($prev)) { $optionValues[$prev] }
+                if ($prev -eq '--to' -and $subcommand -eq 'change-extension') { @() }
+                elseif ($prev -and $optionValues.ContainsKey($prev)) { $optionValues[$prev] }
                 elseif ($subcommand -eq 'completion') { @('bash', 'zsh', 'pwsh') }
                 elseif (-not $subcommand) { $subcommands + $globalOptions }
                 elseif ($commandOptions.ContainsKey($subcommand)) { $globalOptions + $commandOptions[$subcommand] }

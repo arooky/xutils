@@ -9,9 +9,10 @@ namespace Pathx;
 /// pathx 入口：仅负责命令树装配、解析错误输出与全局校验调度（设计文档 §2）。
 /// 分层：Core/ 纯函数核心、Output/ 输出模型与序列化、Docs/ 文档工件、
 /// Cli/ 运行支撑（全局选项、运行上下文、命令骨架、校验）、Cli/Commands/ 单命令装配。
-/// 17 个子命令：normalize / absolute / relative / split（v0.1）、
+/// 18 个子命令：normalize / absolute / relative / split（v0.1）、
 /// isabs / same / resolve / convert / uri / quote（v0.2）、basename / completion（v0.3）、
-/// man（v0.4）、join（v0.5）、dirname / is-under（v0.6）、commonpath（v0.7）。
+/// man（v0.4）、join（v0.5）、dirname / is-under（v0.6）、commonpath（v0.7）、
+/// change-extension（v0.8）。
 /// 全局 --as / --json / -q / -v / --no-color / -0 / --read0 的定义见 GlobalOptions。
 /// </summary>
 public static class Program
@@ -75,6 +76,7 @@ public static class Program
         root.Subcommands.Add(DirnameCommand.Build(globals));
         root.Subcommands.Add(IsUnderCommand.Build(globals));
         root.Subcommands.Add(CommonPathCommand.Build(globals));
+        root.Subcommands.Add(ChangeExtensionCommand.Build(globals));
         root.Subcommands.Add(CompletionCommand.Build(globals));
         root.Subcommands.Add(ManCommand.Build(globals));
 
@@ -98,7 +100,7 @@ public static class Program
         root.SetAction(parseResult =>
         {
             Console.Error.WriteLine(
-                "pathx: 缺少子命令（normalize / absolute / relative / split / isabs / same / resolve / convert / uri / quote / basename / join / dirname / is-under / commonpath / completion / man），用 --help 查看用法");
+                "pathx: 缺少子命令（normalize / absolute / relative / split / isabs / same / resolve / convert / uri / quote / basename / join / dirname / is-under / commonpath / change-extension / completion / man），用 --help 查看用法");
             return ExitCodes.Usage;
         });
 

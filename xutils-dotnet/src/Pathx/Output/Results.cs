@@ -199,3 +199,12 @@ public sealed record CommonPathResult(string[] Paths, string Common) : IHumanOut
 {
     string IHumanOutput.HumanValue => Common;
 }
+
+/// <summary>
+/// change-extension 的 result（JSON schema：input, path，设计文档 §2.10/§4.2，v0.8）。
+/// 人类轨只输出替换后的路径；与 JSON 的 path 字段同源。
+/// </summary>
+public sealed record ChangeExtensionResult(string Input, string Path) : IHumanOutput
+{
+    string IHumanOutput.HumanValue => Path;
+}
