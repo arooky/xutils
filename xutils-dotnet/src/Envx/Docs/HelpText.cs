@@ -13,7 +13,7 @@ internal static class HelpText
     internal const string ExitCodeTable = """
         退出码:
           0    变量已设置（含空值）；无参数时列出完成
-          1    变量未设置
+          1    变量未设置；读取 stdin 失败
           2    用法错误
           3    输入无效（空名称 / 含 '=' / 未知或不受支持的 --target / 非法文件行 / 非法 UTF-8）
           4    --file 指定的文件不存在

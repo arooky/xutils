@@ -35,4 +35,8 @@ internal sealed class EnvxException(string code, string message, int exitCode) :
 
     public static EnvxException PermissionDenied(string message)
         => new("permission_denied", message, ExitCodes.PermissionDenied);
+
+    /// <summary>读取 stdin 失败。退出码 1，与「变量未设置」同码，但 result 为 null。</summary>
+    public static EnvxException IoError(string message)
+        => new("io_error", message, ExitCodes.ResultNo);
 }

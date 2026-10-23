@@ -51,7 +51,7 @@ internal sealed record GlobalOptions(
         };
         var fileOption = new Option<string?>("--file")
         {
-            Description = "从 KEY=VALUE 文本文件只读解析（不读进程环境；与 --target 互斥）",
+            Description = "从 KEY=VALUE 文本只读解析；参数精确为 - 时读原始 stdin 至 EOF（不读进程环境；与 --target 互斥）",
             HelpName = "path",
             Arity = ArgumentArity.ExactlyOne,
         };

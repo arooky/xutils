@@ -1,20 +1,21 @@
 # envx — 环境变量只读查询
 
-> 状态：v0.4.2 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.2
+> 状态：v0.5.0 · 技术栈：C#/.NET · 版本目标：0.5.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.3 已发布 `--target process|user|machine`。v0.4 只做 **`--file <path>`** 从 KEY=VALUE 文本只读解析（查单名 / 无参数列出都针对该文件，不读、不写进程环境）。缺省不加 `--file`，与 v0.3 兼容。不是 dotenv 注入器，不是 setx。不改 whichx。
+> 分期依据：v0.4.2 已发布。v0.5 不新增 flag，只让 **`--file` 的参数精确为 `-`** 时从原始标准输入读整份 KEY=VALUE 文本至 EOF。`./-` 仍是普通文件。不读真实秘密，不做环境注入或写入。不是 dotenv 注入器，不是 setx。不改 whichx。
 
 ## 1. 一句话定位
 
-envx 查看指定目标里一个变量是否存在及其值，或在无名称参数时列出该目标的全部变量；可选把 PATH 类值按平台分隔符拆开并标注 missing / duplicate。缺省目标是当前进程；加 `--file` 时目标换成一份 KEY=VALUE 文本文件。**只读查询，不是 set/unset，不是 dotenv 注入器，不是 whichx，不是 setx。**
+envx 查看指定目标里一个变量是否存在及其值，或在无名称参数时列出该目标的全部变量；可选把 PATH 类值按平台分隔符拆开并标注 missing / duplicate。缺省目标是当前进程；加 `--file` 时目标换成一份 KEY=VALUE 文本；`--file` 的参数精确为 `-` 时，这份文本来自原始标准输入。**只读查询，不是 set/unset，不是 dotenv 注入器，不是 whichx，不是 setx。**
 
 核心边界（防止功能膨胀）：
 
 - 缺省只读 `Environment.GetEnvironmentVariable(..., target)` / `GetEnvironmentVariables(target)`；不写 User/Machine 注册表，不改环境。
 - v0.4：`--file <path>` 只读解析 KEY=VALUE 文本。查单名 / 列出都针对该文件。不把文件合并进进程环境，不 `SetEnvironmentVariable`，不递归 include。
+- v0.5：`--file` 参数与 `-` Ordinal 相等时，用原始标准输入读至 EOF，再走与普通文件相同的严格 UTF-8 和 `EnvFileParser`。不经 `Console.In` 文本重编码。查询 / 列出 / `--split` 只看这份解析表，不回退进程环境。`./-` 仍按普通文件探测。
 - `--file` 与 `--target` 同现 → 退出码 **2**。缺省不加 `--file` 时查/列行为与 v0.3 相同（仅 `version` 升位）。
 - Windows 上 `user`/`machine` 走对应 BCL 目标。非 Windows 上若 OS 不支持该目标 → 退出码 **3**（`unsupported_target`），不假装写成注册表，也不让 BCL 把 User/Machine 静默落到 Process。
-- 环境块与读文件都是 I/O，不是纯函数；进程目标测试必须 `SetEnvironmentVariable` 实写进程环境再读；`--file` 测试必须实建临时文件再读。测试**禁止**写入 User/Machine。
+- 环境块、读文件与读 stdin 都是 I/O，不是纯函数；进程目标测试必须 `SetEnvironmentVariable` 实写进程环境再读；`--file` 测试必须实建临时文件再读；`--file -` 测试必须由子进程写入原始字节。测试**禁止**写入 User/Machine，禁止读取真实秘密。
 
 ### 1.1 与 whichx / kvx 的分界
 
@@ -65,7 +66,8 @@ envx [options] [name]
 | v0.3（已发布） | `--target process\|user\|machine`（缺省 `process`） | 已合入并以 `envx-v0.3.0` 打标签 |
 | v0.4（已发布） | `--file <path>` 从 KEY=VALUE 文本只读解析 | 已合入并以 `envx-v0.4.0` 打标签 |
 | v0.4.1（已发布） | 不新增 flag。`--file` 收紧为严格 UTF-8；区分文件不存在与读失败；Windows 非法文件名映射为 `invalid_path` | 已合入并以 `envx-v0.4.1` 打标签。不覆盖 `envx-v0.4.0` |
-| **v0.4.2（本版）** | 不新增 flag。`--file` 在打开前拒绝目录以外的非普通文件（FIFO、字符/块设备、socket，以及指向它们的链接），与目录一样返回 `not_found`（退出码 4） | 稳定化补丁。envelope `version` 与 `-V` 为 `0.4.2`。不覆盖 `envx-v0.4.1` |
+| v0.4.2（已发布） | 不新增 flag。`--file` 在打开前拒绝目录以外的非普通文件（FIFO、字符/块设备、socket，以及指向它们的链接），与目录一样返回 `not_found`（退出码 4） | 已合入并以 `envx-v0.4.2` 打标签。不覆盖 `envx-v0.4.1` |
+| **v0.5.0（本版）** | 不新增 flag。`--file` 参数精确为 `-` 时从原始标准输入读整份 KEY=VALUE 至 EOF；`./-` 仍是普通文件 | envelope `version` 与 `-V` 为 `0.5.0`。读取 stdin 失败为 `io_error`（退出码 1，`result` 为 null）。不覆盖 `envx-v0.4.2` |
 | 更后 | set / unset / 持久化写入 / dotenv 注入 | 明确非目标，见 §6 |
 
 v0.4 兼容：不传 `--file` 时，查询/列出规则、人类轨摘要、`--target`、退出码与 v0.3 相同。JSON `result` 增加可空 `file`（缺省 `null`）；当时 envelope `version` 升为 `0.4.0`。`--file` 时 `target` 为 `"file"`，`file` 为调用方给出的路径原文。
@@ -73,6 +75,8 @@ v0.4 兼容：不传 `--file` 时，查询/列出规则、人类轨摘要、`--t
 v0.4.1 兼容：命令面与 v0.4.0 相同，不做 set/unset。envelope `version` 与 `-V` 为 `0.4.1`。相对 v0.4.0，`--file` 按严格 UTF-8 解码（非法或截断序列为 `invalid_encoding`，退出码 3）；文件不存在为退出码 4，已确认存在后的读失败为退出码 5；Windows 非法文件名映射为 `invalid_path`（退出码 3）。
 
 v0.4.2 兼容：命令面与 v0.4.1 相同，不新增 flag、不新增 `error.code`、不升 minor。相对 v0.4.1，`--file` 指向 FIFO、字符/块设备、socket，以及指向它们的符号链接时，在打开前返回 `not_found`（退出码 4），不再阻塞，也不再把 `/dev/null` 读成空文件。普通文件、指向普通文件的符号链接、权限不足 5、Windows 非法文件名 `invalid_path` 与严格 UTF-8 不变。envelope `version` 与 `-V` 为 `0.4.2`。
+
+v0.5.0 兼容：不传精确的 `--file -` 时，查询 / 列出、普通文件探测与错误优先级、`--target`、人类轨与 JSON `result` 字段集合与 v0.4.2 相同，仅 envelope `version` 与 `-V` 升为 `0.5.0`。`--file -` 的 `target` 仍为 `"file"`，`file` 为 `"-"`。空 stdin 等价空 map。读 stdin 失败为 `io_error`（退出码 1，`result` 为 null）。`--file` 与显式 `--target` 冲突、无名称的 `--split`、非法名称在读取 stdin 之前拒绝。普通文件仍先探测再校验名称，错误优先级不变。
 
 v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 
@@ -84,7 +88,7 @@ v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 | `-q, --quiet` | 只输出结果本身：查单名、未拆分时 stdout 一行即值；`--split` 时每行一个条目原文；未设置时 stdout 为空。无参数列出时每行只印 `NAME`。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：查单名时人类轨追加 `source <target>` 与 `length`（原始值字符数；未设置时 length 为 0）。`--file` 时 `source` 为 `file`。列出时不额外打摘要行（保持 printenv 形态） |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.4.2` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.5.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -94,7 +98,7 @@ v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 |------|------|
 | `--split` | 若变量存在，按平台 PATH 分隔符拆开条目并标注 missing / duplicate。未设置时仍按「不存在」处理，不拆。**无 `<name>` 时为用法错误（退出码 2）** |
 | `--target <store>` | 读取目标：`process`（缺省）、`user`、`machine`。取值大小写敏感，仅接受这三个小写词。与 `--file` 同现 → 退出码 **2** |
-| `--file <path>` | 从该路径的 KEY=VALUE 文本只读解析，不读进程环境。缺省不加 |
+| `--file <path>` | 从该路径的 KEY=VALUE 文本只读解析，不读进程环境。参数精确为 `-` 时改为读原始 stdin 至 EOF。缺省不加 |
 
 ### 2.2 参数与行为
 
@@ -117,8 +121,9 @@ envx --split --file .env PATH
 - 文件不存在（含目录及其他非普通文件）→ `error.code="not_found"`，退出码 **4**。不回落到进程环境。不用 `File.Exists == false` 概括权限失败（无权限时它也返回 false）
 - 无权读文件，或已确认文件存在之后的拒绝访问 / 共享冲突 → `error.code="permission_denied"`，退出码 **5**。不把其余 `IOException` 改判成输入错误。诊断只含路径与原因，不回显文件正文，也不转储进程环境
 - 读文件是 I/O；测试必须实建临时文件，禁止把磁盘内容当成纯计算
-- `--file` 文件字节按严格 UTF-8 解码：接受并剥离 UTF-8 BOM（`EF BB BF`）。非法首字节、非法后续字节或截断的多字节序列 → `error.code="invalid_encoding"`，退出码 **3**。不替换成 U+FFFD，不输出已读到的部分键值。合法字符 U+FFFD（字节 `EF BF BD`）是普通值，不因此拒绝。不根据 UTF-16/UTF-32 BOM 切换编码。行结束为 `\n` / `\r\n` / `\r`。本版不从 stdin 读内容（`--file -` 是字面路径，见 §2.3），没有可解码的 stdin 字节流
-- 解析器是纯函数（输入文本 → 键值表）；打开/读取文件在运行时
+- `--file` 字节按严格 UTF-8 解码：接受并剥离 UTF-8 BOM（`EF BB BF`）。非法首字节、非法后续字节或截断的多字节序列 → `error.code="invalid_encoding"`，退出码 **3**。不替换成 U+FFFD，不输出已读到的部分键值。合法字符 U+FFFD（字节 `EF BF BD`）是普通值，不因此拒绝。不根据 UTF-16/UTF-32 BOM 切换编码。行结束为 `\n` / `\r\n` / `\r`。stdin 与普通文件共用这套解码，不另做 UTF-16 或 shell dotenv
+- 解析器是纯函数（输入文本 → 键值表）；打开/读取文件与读取 stdin 在运行时
+- 参数与 `-` Ordinal 相等时走下文「`--file -`」，不把 `-` 当字面路径。`./-`、`.\-` 以及其他路径仍走本节的普通文件探测与错误映射
 
 文件方言（**不是** dotenv 注入器，也不是 kvx 的 dotenv/INI 方言）：
 
@@ -133,7 +138,31 @@ envx --split --file .env PATH
 - 不做递归 include / `source` / 多文件
 - `--split` 仍可对文件里已设置的 PATH 类值生效（分隔符与 missing/duplicate 规则同环境块）
 
-`--file` 可与查单名、列出、`--split` 组合；`--split` 仍要求有 `<name>`。列出人类轨不因 `--file` 额外打摘要行；JSON `result.target` 为 `"file"`，`result.file` 为路径原文。
+`--file` 可与查单名、列出、`--split` 组合；`--split` 仍要求有 `<name>`。列出人类轨不因 `--file` 额外打摘要行；JSON `result.target` 为 `"file"`，`result.file` 为路径原文（stdin 时为 `"-"`）。
+
+#### `--file -`（v0.5）
+
+只有 `--file` 的参数与字符串 `-` 按 Ordinal 完全相等时，从原始标准输入读到 EOF，作为整份 KEY=VALUE 文本。`./-`、`.\-` 以及任何其他路径都不是这个哨兵。
+
+```bash
+envx --file -
+envx --file - FOO
+envx --json --file - FOO
+envx --split --file - PATH_LIKE
+```
+
+规则：
+
+- 字节来自 `Console.OpenStandardInput()`，读至 EOF。不用 `Console.In`、`StreamReader` 或控制台代码页，因此非法 UTF-8 不会先被重编码成 U+FFFD
+- 读完后的解码与解析复用普通文件：可选剥离 UTF-8 BOM、严格 UTF-8、`EnvFileParser`。不新增 UTF-16/UTF-32，不接受 `export` 前缀、插值或引号展开
+- 键 Ordinal、重复键后写覆盖、值原样保留、列出按名字 Ordinal 排序，与文件相同
+- 查询、列出、`--split` 都来自这份解析表，绝不调用 `GetEnvironmentVariable` / `GetEnvironmentVariables`
+- 报告沿用 `target="file"`、`file="-"`。不增加、不删除 result 字段
+- 空流（0 字节）等价空 map：列出退出码 **0**（`variables` 为 `[]`）；查询缺失键退出码 **1**（`not_set`，result 仍是报告）
+- 坏字节 → `invalid_encoding`，退出码 **3**；坏行 → `invalid_line`，退出码 **3**。`result` 为 null，不输出部分键值，诊断不回显正文
+- 读取 stdin 本身失败（流抛出 I/O 错误）→ `error.code="io_error"`，退出码 **1**，`result` 为 null。不解析已读到的部分字节，诊断不含正文，也不把该失败改判成 `permission_denied` 或 `not_found`
+- 下列错误在读取 stdin **之前**拒绝。stdin 保持打开、对端不关闭时，这些调用也必须退出，不能卡在读 EOF：`--file` 与显式 `--target` 同现（退出码 **2**）、无名称却 `--split`（退出码 **2**）、非法名称（退出码 **3**，含空、仅空白、单独 `-`、含 `=` 或 NUL）、以 `-` 开头且不是单独 `-` 的未知选项（退出码 **2**）
+- 普通文件的错误优先级不变：仍先探测并读取，再校验名称与 `--split`。缺文件再加上非法名称，或无名称的 `--split`，仍是 `not_found`（退出码 **4**），不会提前变成 2 或 3
 
 #### `--target process|user|machine`（v0.3）
 
@@ -266,16 +295,19 @@ duplicates  1
 - 当前 OS 不支持该 `--target` → `error.code="unsupported_target"`，退出码 **3**
 - `--file` 路径为空或含非法字符 → `error.code="invalid_path"`，退出码 **3**
 - `--file` 非法行（缺 `=`、空键、`export` 前缀）→ `error.code="invalid_line"`，退出码 **3**
-- `--file` 含非法或截断 UTF-8 → `error.code="invalid_encoding"`，退出码 **3**（`result` 为 `null`，不输出部分键值，也不把坏字节换成 U+FFFD）
-- `--file` 文件不存在（含目录及其他非普通文件）→ `error.code="not_found"`，退出码 **4**
-- `--file` 无权读取，或文件已存在但读取失败 → `error.code="permission_denied"`，退出码 **5**
+- `--file` 含非法或截断 UTF-8（含 stdin）→ `error.code="invalid_encoding"`，退出码 **3**（`result` 为 `null`，不输出部分键值，也不把坏字节换成 U+FFFD）
+- `--file` 文件不存在（含目录及其他非普通文件）→ `error.code="not_found"`，退出码 **4**。不适用于精确的 `--file -`
+- `--file` 无权读取，或文件已存在但读取失败 → `error.code="permission_denied"`，退出码 **5**。stdin 读失败不是 5
+- `--file -` 读取原始流失败 → `error.code="io_error"`，退出码 **1**（`result` 为 `null`，无部分结果、诊断不含正文）
 - 变量未设置 → `error.code="not_set"`，退出码 **1**（`result` 仍给出报告）
 
 查询完成且变量已设置 → 退出码 **0**（`ok=true`），无论值是否为空、拆分后是否有 missing/duplicate。列出完成 → 退出码 **0**。
 
-### 2.3 stdin 批处理
+### 2.3 stdin
 
-本版 **不做** stdin / 多名称。从 stdin 读名称列表见 §6。`--file -` 不表示 stdin，按字面路径 `-` 打开（通常因此退出 4）。文件内容的严格 UTF-8 只作用于 `--file` 读到的字节。
+本版不做「从 stdin 读名称列表」的批处理，也不提供 `--read0`（名称列表见 §6）。
+
+`--file` 参数精确为 `-` 时，读的是整份 KEY=VALUE 文本，不是名称列表。一次调用只读到 EOF 一次。位置参数里的单独 `-` 仍是非法名称（退出码 **3**）；只有 `--file` 的值精确为 `-` 才表示 stdin。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -321,7 +353,24 @@ envx --file .env FOO
 # → 退出码: 0（FOO 在文件中）或 1（不在）
 ```
 
-「未设置=1 / 空值=0 / `--split` missing+duplicate / `-q` 只印 NAME / 未知 target=3 / `--file` 与 `--target` 同现=2 / 文件不存在=4 / `export` 前缀=3」用测试覆盖；其中「临时 `.env` 查存在=0 / 不存在=1」覆盖示例 5。
+示例 6 — 从原始 stdin 列出：
+
+```bash
+envx --file -
+# 标准输入是整份 KEY=VALUE 文本（可为空）
+# → stdout: 每行 NAME=value（解析结果，Ordinal 排序）
+# → 退出码: 0
+```
+
+示例 7 — 从原始 stdin 查一名：
+
+```bash
+envx --file - FOO
+# → stdout: name / exists true|false / value（存在时）
+# → 退出码: 0（FOO 在 stdin 中）或 1（不在）
+```
+
+「未设置=1 / 空值=0 / `--split` missing+duplicate / `-q` 只印 NAME / 未知 target=3 / `--file` 与 `--target` 同现=2 / 文件不存在=4 / `export` 前缀=3 / `--file -` 坏 UTF-8=3 / 读 stdin 失败=`io_error`」用测试覆盖；其中「临时 `.env` 查存在=0 / 不存在=1」覆盖示例 5，「原始字节 stdin 列出 / 查 FOO」覆盖示例 6 与 7。`--file -` 的用法错误与非法名称在 stdin 保持打开时仍须退出。
 
 ## 3. 退出码表
 
@@ -337,11 +386,11 @@ envx --file .env FOO
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 / 结果为是 | 变量已设置（值可为空）；无参数时列出完成 |
-| 1 | 一般性失败 / 结果为否 | 变量未设置 |
+| 1 | 一般性失败 / 结果为否 | 变量未设置（`not_set`，result 仍在）；`--file -` 读取 stdin 失败（`io_error`，result 为 null） |
 | 2 | 用法错误 | 未知 flag、多余名称参数、`--split` 无名称、`--target` 缺值、`--file` 缺路径、`--file` 与 `--target` 同现 |
-| 3 | 输入无效 | 空名称、单独 `-`、名称含 `=` 或 NUL、未知 `--target`、当前 OS 不支持该 `--target`、`--file` 路径为空或含非法字符、文件含非法行（缺 `=` / 空键 / `export` 前缀）、文件含非法或截断 UTF-8 |
+| 3 | 输入无效 | 空名称、单独 `-`、名称含 `=` 或 NUL、未知 `--target`、当前 OS 不支持该 `--target`、`--file` 路径为空或含非法字符、文件或 stdin 含非法行（缺 `=` / 空键 / `export` 前缀）、文件或 stdin 含非法或截断 UTF-8 |
 | 4 | 资源不存在 | `--file` 指定的文件不存在（含目录及其他非普通文件） |
-| 5 | 权限不足 | `--file` 无权读取，或文件已存在但读取失败；拆分条目无权限仍按 missing、不改退出码 5 |
+| 5 | 权限不足 | `--file` 无权读取，或普通文件已存在但读取失败；拆分条目无权限仍按 missing、不改退出码 5。stdin 读失败走退出码 1 的 `io_error`，不是 5 |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | 预留（本版无超时控制，不会出现） |
 
@@ -351,12 +400,12 @@ envx --file .env FOO
 
 ### 4.1 Envelope
 
-已设置（查单名；相对 v0.3 增加 `file`，`version` 为 `0.4.2`）：
+已设置（查单名；相对 v0.3 增加 `file`，`version` 为 `0.5.0`）：
 
 ```json
 {
   "tool": "envx",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -376,12 +425,12 @@ envx --file .env FOO
 }
 ```
 
-`--file` 且已设置（示意）：
+`--file` 且已设置（示意）。`--file -` 时字段集合相同，`file` 为 `"-"`：
 
 ```json
 {
   "tool": "envx",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -406,7 +455,7 @@ envx --file .env FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "command": "envx",
   "ok": false,
   "result": {
@@ -434,7 +483,7 @@ envx --file .env FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -463,7 +512,7 @@ envx --file .env FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "command": "envx",
   "ok": true,
   "result": {
@@ -520,13 +569,13 @@ envx --file .env FOO
 
 ### 4.4 错误码（error.code）
 
-`not_set` · `invalid_name` · `invalid_target` · `unsupported_target` · `invalid_path` · `invalid_line` · `invalid_encoding` · `not_found` · `permission_denied` · `usage`
+`not_set` · `invalid_name` · `invalid_target` · `unsupported_target` · `invalid_path` · `invalid_line` · `invalid_encoding` · `not_found` · `permission_denied` · `io_error` · `usage`
 
-`not_set` 只在查询完成且变量未设置时与 `result` 一同出现。其余错误尚未形成报告，`result` 为 `null`。
+`not_set` 只在查询完成且变量未设置时与 `result` 一同出现。`io_error` 只在 `--file -` 读取原始流失败时出现，退出码 1，`result` 为 null，与 `not_set` 不同。其余错误尚未形成报告，`result` 为 `null`。
 
 ## 5. 平台与编码规则
 
-- 进程环境变量仍按操作系统返回的字符串读取，不做文件那套字节校验。`--file` 文件按严格 UTF-8 读取：剥离 UTF-8 BOM；非法或截断序列为 `invalid_encoding`（退出码 3），不替换成 U+FFFD，不切换到 UTF-16/UTF-32。合法 U+FFFD（`EF BF BD`）保留。本版不读 stdin
+- 进程环境变量仍按操作系统返回的字符串读取，不做文件那套字节校验。`--file` 的普通文件与精确 `-` 的原始 stdin 都按严格 UTF-8 读取：剥离 UTF-8 BOM；非法或截断序列为 `invalid_encoding`（退出码 3），不替换成 U+FFFD，不切换到 UTF-16/UTF-32。合法 U+FFFD（`EF BF BD`）保留。stdin 不经 `Console.In` 重编码。读流失败为 `io_error`（退出码 1）
 - 标准输出与标准错误按无 BOM 的 UTF-8 写出，不用 Windows 控制台代码页改写中文等非 ASCII 值。个别重定向句柄拒绝切换编码时不因此失败
 - 环境块：Windows 查找大小写不敏感；Linux/macOS 大小写敏感。跨平台显式用例：同一进程内设置 `EnvxCase` 后查 `envxcase`——Windows 命中、Unix 未设置
 - `--file`：查找 Ordinal 大小写敏感。跨平台显式用例：文件写 `FOO=bar` 后查 `foo` → 未设置（退出码 1），含 Windows
@@ -534,7 +583,7 @@ envx --file .env FOO
 - 列出按名字 Ordinal 排序（大小写敏感排序键；Windows 环境块上 `Path` 与 `PATH` 不会同时出现；文件里可以同时有 `FOO` 与 `foo`）
 - `--split` 分隔符：Windows `;`，Unix `:`
 - 路径类条目在 Windows 上 `/` 与 `\` 在重复判定中视为相同；存在性探测交给操作系统
-- 读环境块、读 `--file` 与 `Directory.Exists` 都是 I/O，不得当成纯函数
+- 读环境块、读 `--file`、读 `--file -` 与 `Directory.Exists` 都是 I/O，不得当成纯函数
 - 命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）
 - 跨平台显式用例：Windows `/` 与 `\` 重复；Unix 冒号拆分；空值 vs 未设置；无参数列出含实测写入的进程变量；进程专有变量在 `user`/`machine` 上看不见；`--file` 不读进程环境；文件不存在 → 4
 
@@ -546,7 +595,7 @@ envx --file .env FOO
 - ❌ 不做递归 include / `source` / 多文件合并
 - ❌ 不做引号展开、插值、多行值、行内 `#` 注释
 - ❌ 不做命令解析、PATHEXT、PATH 占位符展开（那是 whichx）
-- ❌ 不做从 stdin 读名称列表或批处理
+- ❌ 不做从 stdin 读名称列表或批处理（`--file -` 只读整份 KEY=VALUE 文本，不是名称列表）
 - ❌ 不做环境快照 diff（可组合：两次 `envx --json` + diffline）
 - ❌ 不做前缀匹配（Windows `set NAME`）
 - ❌ 不做 man / completion（本版不交付）
@@ -584,6 +633,8 @@ v0.4.1 只把版本串从 `0.4.0` 改为 `0.4.1`（`JsonOut.ToolVersion`、cspro
 
 v0.4.2 只把版本串从 `0.4.1` 改为 `0.4.2`（`JsonOut.ToolVersion`、csproj `<Version>`、`-V`、README envx 行、smoke 里 envx 的版本期望），并把 `--file` 的非普通文件拒绝收进本标签。不改其他工具的 smoke 用例，不改依赖。
 
+v0.5.0 把版本串改为 `0.5.0`（同上五处），并让 `--file -` 读原始 stdin。`scripts/smoke.ps1` 只改 envx 段：无 `--file` 的查询改到清空继承环境的隔离子进程，只设置合成变量与 stub PATH，可执行文件用绝对路径。不删原有覆盖。不改其他工具用例，不改 `samples/generate.ps1`，不改依赖，不改全局规范与 CI。
+
 ## 8. AOT 发布配置（C# 线）
 
 csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishAot` + `InvariantGlobalization` + `StripSymbols`）。`InvariantGlobalization` 已在 `Directory.Build.props` 全局启用。AOT 不支持交叉编译，各 RID 在对应平台编译（CI 矩阵见 conventions §11）。
@@ -593,17 +644,17 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `envx.exe` |
 | `linux-x64` / `osx-arm64` | `envx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.2`。文件类型探测用 `LibraryImport`（源生成 P/Invoke），csproj 因此打开 `AllowUnsafeBlocks`；不新增 NuGet 依赖。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。文件类型探测用 `LibraryImport`（源生成 P/Invoke），csproj 因此打开 `AllowUnsafeBlocks`；不新增 NuGet 依赖。stdin 使用 BCL `Stream`，不新增依赖。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Envx/` + `xutils-dotnet/tests/Envx.Tests/`，挂入 `XUtils.slnx`
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
-- `EnvName.InvalidReason`、`EnvTarget.Parse`、`PathLikeSplit.Tokenize`、`EnvFileParser.Parse` 为纯函数，零 I/O；`GetEnvironmentVariable` / `GetEnvironmentVariables`、按 UTF-8 读取文件字节与 `Directory.Exists` 在 `CommandRuntime`。`EnvTarget.EnsureSupported` 读 OS 身份，不是环境块 I/O
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.4）：无参数列出、查单名 `PATH`、`--target process PATH`、`--file .env` 列出、`--file .env FOO`（临时 `.env` 存在=0 / 不存在=1）
-- 必测：空值 vs 未设置 vs 仅空白值；值含空格 / 中文 / `=` / 引号且不展开 `$` / `%`；Windows `/` 与 `\` 重复；`--split` 标注 missing；名称含 `=` → 退出码 3；未知 `--target` → 3（`invalid_target`）；非 Windows `user`/`machine` → 3（`unsupported_target`）；进程专有变量 `process` 可见而 `user`/`machine` 为 `not_set`（Windows）；Windows `--target machine` 只读现有 Machine 变量（如 `windir`/`OS`），测试不写 User/Machine；同一进程设置 `EnvxCase` 后查 `envxcase`（Windows 命中、Unix 未设置），报告名保持调用方原文；`SetEnvironmentVariable` 写入后无参数列出能看到该名；`-q` 列出只印 NAME；`--split` 无名称 → 2；`--file` 查存在=0 / 不存在=1；`--file` 与 `--target` 同现 → 2；文件不存在 → 4；目录 → 4；Linux 上 FIFO、指向 FIFO 的符号链接、`/dev/null` → 4（`not_found`，外部进程带超时，临时目录自建自清）；指向普通文件的符号链接仍读到值；存在但读失败 → 5；空文件列出 = 0；UTF-8 BOM 可查到首键；非法首字节 / 中间字节 / 截断多字节 → `invalid_encoding` 且无部分结果；合法 U+FFFD 与中文保留；UTF-16/UTF-32 不切换编码；LF/CRLF/CR；重复键后写覆盖且按 Ordinal 排序；`export` 前缀 → 3 且诊断不回显该行正文；`--file` 不读进程环境；文件内查找大小写敏感
+- `EnvName.InvalidReason`、`EnvTarget.Parse`、`PathLikeSplit.Tokenize`、`EnvFileParser.Parse` 为纯函数，零 I/O；`GetEnvironmentVariable` / `GetEnvironmentVariables`、按 UTF-8 读取文件字节、从 `Console.OpenStandardInput` 读至 EOF 与 `Directory.Exists` 在 `CommandRuntime`。`EnvTarget.EnsureSupported` 读 OS 身份，不是环境块 I/O
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.4）：无参数列出、查单名 `PATH`、`--target process PATH`、`--file .env` 列出、`--file .env FOO`（临时 `.env` 存在=0 / 不存在=1）、`--file -` 列出、`--file - FOO`（原始字节存在=0 / 不存在=1）
+- 必测：空值 vs 未设置 vs 仅空白值；值含空格 / 中文 / `=` / 引号且不展开 `$` / `%`；Windows `/` 与 `\` 重复；`--split` 标注 missing；名称含 `=` → 退出码 3；未知 `--target` → 3（`invalid_target`）；非 Windows `user`/`machine` → 3（`unsupported_target`）；进程专有变量 `process` 可见而 `user`/`machine` 为 `not_set`（Windows）；Windows `--target machine` 只读现有 Machine 变量（如 `windir`/`OS`），测试不写 User/Machine；同一进程设置 `EnvxCase` 后查 `envxcase`（Windows 命中、Unix 未设置），报告名保持调用方原文；`SetEnvironmentVariable` 写入后无参数列出能看到该名；`-q` 列出只印 NAME；`--split` 无名称 → 2；`--file` 查存在=0 / 不存在=1；`--file` 与 `--target` 同现 → 2；文件不存在 → 4；目录 → 4；Linux 上 FIFO、指向 FIFO 的符号链接、`/dev/null` → 4（`not_found`，外部进程带超时，临时目录自建自清）；指向普通文件的符号链接仍读到值；存在但读失败 → 5；空文件列出 = 0；UTF-8 BOM 可查到首键；非法首字节 / 中间字节 / 截断多字节 → `invalid_encoding` 且无部分结果；合法 U+FFFD 与中文保留；UTF-16/UTF-32 不切换编码；LF/CRLF/CR；重复键后写覆盖且按 Ordinal 排序；`export` 前缀 → 3 且诊断不回显该行正文；`--file` 不读进程环境；文件内查找大小写敏感；`--file -` 原始字节、BOM、坏 UTF-8、空流、CR/LF/CRLF、重复键、空值、`--split`、大小写、`./-` 仍是文件、查询不回退进程环境、错误不泄露正文、stdin 保持打开时参数错误提前退出；读流失败为 `io_error` / 1 且不解析部分字节；缺文件加非法名称或无名称 `--split` 仍是 4
 - 交叉点（最小）：见 §7.2
 
 ## 10. v0.4 范围冻结
 
-v0.4 只交付只读 `--file` KEY=VALUE 解析。v0.4.1 不新增 flag，只收紧已有 `--file` 的编码、缺文件与非法路径语义。v0.4.2 不新增 flag、不新增 `error.code`、不升 minor，只把非普通文件在打开前收成 `not_found`（退出码 4）。set/unset、dotenv 注入、`export` 剥离、递归 include、写入 User/Machine、whichx 式命令解析不得以“顺便”名义进入本版。
+v0.4 只交付只读 `--file` KEY=VALUE 解析。v0.4.1 不新增 flag，只收紧已有 `--file` 的编码、缺文件与非法路径语义。v0.4.2 不新增 flag、不新增 `error.code`、不升 minor，只把非普通文件在打开前收成 `not_found`（退出码 4）。v0.5.0 不新增 flag，只把 `--file` 参数精确为 `-` 的输入改为原始 stdin 整份文本，并增加 `io_error`。普通文件行为与 v0.4.2 相同。set/unset、dotenv 注入、`export` 剥离、递归 include、从 stdin 读名称列表、写入 User/Machine、whichx 式命令解析不得以“顺便”名义进入本版。不覆盖 `envx-v0.4.2`。

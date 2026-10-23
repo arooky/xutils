@@ -8,8 +8,9 @@ using Microsoft.Win32.SafeHandles;
 namespace Envx;
 
 /// <summary>
-/// 命令运行骨架：读指定目标环境块或 KEY=VALUE 文件、可选列出全部或拆分 PATH 类值、双轨输出与异常映射（conventions §3）。
-/// 装配由 Cli/Commands/RootCommand 负责，执行编排收敛到本类。环境块、读文件与 Directory.Exists 是 I/O。
+/// 命令运行骨架：读指定目标环境块、KEY=VALUE 文件，或在 --file 精确为 - 时读原始 stdin。
+/// 可选列出全部或拆分 PATH 类值、双轨输出与异常映射（conventions §3）。
+/// 装配由 Cli/Commands/RootCommand 负责，执行编排收敛到本类。环境块、读文件、读 stdin 与 Directory.Exists 是 I/O。
 /// </summary>
 internal static partial class CommandRuntime
 {
@@ -29,6 +30,14 @@ internal static partial class CommandRuntime
                 throw EnvxException.Usage("--file cannot be combined with --target");
             }
 
+            string? name = parseResult.GetValue(nameArgument);
+            // 只有参数与 "-" Ordinal 相等才读 stdin。./- 仍走普通文件，错误优先级不提前。
+            bool stdin = string.Equals(ctx.FilePath, "-", StringComparison.Ordinal);
+            if (stdin)
+            {
+                ValidateQuery(ctx, name);
+            }
+
             Dictionary<string, string>? fileMap = null;
             string targetToken;
             string? filePath = ctx.FilePath;
@@ -40,7 +49,7 @@ internal static partial class CommandRuntime
                     throw EnvxException.InvalidPath("file path is empty");
                 }
 
-                fileMap = ReadFile(filePath);
+                fileMap = stdin ? ReadStdin() : ReadFile(filePath);
                 targetToken = FileTarget;
             }
             else
@@ -56,30 +65,18 @@ internal static partial class CommandRuntime
                 targetToken = parsedTarget;
             }
 
-            string? name = parseResult.GetValue(nameArgument);
+            if (!stdin)
+            {
+                ValidateQuery(ctx, name);
+            }
+
             if (name is null)
             {
-                if (ctx.Split)
-                {
-                    throw EnvxException.Usage("--split requires a variable name");
-                }
-
                 EnvListReport listed = fileMap is null
                     ? ReadAll(bclTarget, targetToken)
                     : ListFile(fileMap, filePath!);
                 WriteList(ctx, listed);
                 return ExitCodes.Ok;
-            }
-
-            if (name != "-" && name.StartsWith('-'))
-            {
-                throw EnvxException.Usage($"unknown option '{name}'");
-            }
-
-            string? invalid = EnvName.InvalidReason(name);
-            if (invalid is not null)
-            {
-                throw EnvxException.InvalidName(invalid);
             }
 
             string? value = fileMap is null
@@ -100,6 +97,69 @@ internal static partial class CommandRuntime
         {
             return Fail(ctx, e);
         }
+    }
+
+    /// <summary>
+    /// 校验名称与 <c>--split</c>。stdin 必须在读取前调用，避免打开的管道卡住用法错误。
+    /// 普通文件与环境块仍在打开之后调用，缺文件等既有错误优先于名称错误。
+    /// </summary>
+    private static void ValidateQuery(RunContext ctx, string? name)
+    {
+        if (name is null)
+        {
+            if (ctx.Split)
+            {
+                throw EnvxException.Usage("--split requires a variable name");
+            }
+
+            return;
+        }
+
+        if (name != "-" && name.StartsWith('-'))
+        {
+            throw EnvxException.Usage($"unknown option '{name}'");
+        }
+
+        string? invalid = EnvName.InvalidReason(name);
+        if (invalid is not null)
+        {
+            throw EnvxException.InvalidName(invalid);
+        }
+    }
+
+    /// <summary>
+    /// 从原始标准输入读至 EOF 再解析。不用 <see cref="Console.In"/>，避免文本重编码把坏字节换成 U+FFFD。
+    /// 流失败为 <c>io_error</c>，不解析已读到的部分字节。
+    /// </summary>
+    private static Dictionary<string, string> ReadStdin()
+    {
+        try
+        {
+            return ParseStdin(Console.OpenStandardInput());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            throw EnvxException.IoError("failed to read stdin");
+        }
+    }
+
+    /// <summary>读完整份原始流并解析。I/O 失败不返回部分映射。</summary>
+    internal static Dictionary<string, string> ParseStdin(Stream input)
+    {
+        byte[] bytes;
+        try
+        {
+            using var buffer = new MemoryStream();
+            input.CopyTo(buffer);
+            bytes = buffer.ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            // 固定诊断，不附带异常原文或已读字节，避免把正文带出去。
+            throw EnvxException.IoError("failed to read stdin");
+        }
+
+        return EnvFileParser.Parse(DecodeUtf8(bytes));
     }
 
     /// <summary>读指定目标环境块。返回 null 表示未设置；空字符串表示已设置且值为空。</summary>
