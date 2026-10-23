@@ -127,6 +127,13 @@ nlohmann::json file_json(const FileReport& f) {
                             {"cpu", opt_str(f.macho->cpu)},
                             {"filetype", opt_str(f.macho->filetype)},
                             {"nfat_arch", opt_u32(f.macho->nfat_arch)}};
+        if (f.macho->load_commands) {
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& c : *f.macho->load_commands) {
+                arr.push_back({{"cmd", c.cmd}, {"offset", c.offset}, {"size", c.size}});
+            }
+            m["load_commands"] = std::move(arr);
+        }
         j["macho"] = std::move(m);
     } else {
         j["macho"] = nullptr;
@@ -303,6 +310,12 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
             }
             if (f.macho->filetype) {
                 kv(out, "Filetype", *f.macho->filetype);
+            }
+        }
+        if (f.macho->load_commands) {
+            kv(out, "Load cmds", std::to_string(f.macho->load_commands->size()));
+            for (const auto& c : *f.macho->load_commands) {
+                out << "  " << c.cmd << ' ' << c.offset << ' ' << c.size << '\n';
             }
         }
     }

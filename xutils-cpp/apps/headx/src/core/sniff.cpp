@@ -3,6 +3,7 @@
 #include "fsx.hpp"
 #include "pe_deep.hpp"
 #include "png_chunks.hpp"
+#include "macho_load_commands.hpp"
 #include "wasm_sections.hpp"
 #include "zip_cd.hpp"
 
@@ -947,6 +948,38 @@ void attach_wasm_sections(output::FileReport& report, std::istream& in, std::spa
     }
 }
 
+void attach_macho_load_commands(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
+                                std::optional<std::uint64_t> file_size, bool can_seek) {
+    if (!report.kind || *report.kind != "macho" || !report.macho) {
+        return;
+    }
+    if (report.macho->fat) {
+        report.macho->load_commands = std::vector<output::MachoLoadCommand>{};
+        return;
+    }
+    MachoLoadCommandList listed;
+    if (file_size && *file_size <= prefix.size()) {
+        listed = list_macho_load_commands(prefix);
+    } else if (can_seek) {
+        std::uint64_t sz = file_size.value_or(0);
+        if (!file_size) {
+            in.clear();
+            in.seekg(0, std::ios::end);
+            const auto end = in.tellg();
+            if (end >= 0) {
+                sz = static_cast<std::uint64_t>(end);
+            }
+        }
+        listed = list_macho_load_commands(in, prefix, sz, prefix.size());
+    } else {
+        listed = list_macho_load_commands(prefix);
+    }
+    report.macho->load_commands = std::move(listed.commands);
+    if (listed.extra_bytes_read > 0 && report.bytes_read) {
+        *report.bytes_read += listed.extra_bytes_read;
+    }
+}
+
 void attach_optional_lists(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
                            std::optional<std::uint64_t> file_size, bool can_seek, InspectFlags flags) {
     if (flags.list_zip_entries) {
@@ -960,6 +993,9 @@ void attach_optional_lists(output::FileReport& report, std::istream& in, std::sp
     }
     if (flags.list_wasm_sections) {
         attach_wasm_sections(report, in, prefix, file_size, can_seek);
+    }
+    if (flags.list_macho_load_commands) {
+        attach_macho_load_commands(report, in, prefix, file_size, can_seek);
     }
 }
 

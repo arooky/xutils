@@ -514,10 +514,10 @@ std::filesystem::path write_temp_pe(std::string_view name, const std::vector<uns
 
 }  // namespace
 
-TEST_CASE("headx -V 输出 headx 0.9.0") {
+TEST_CASE("headx -V 输出 headx 0.10.0") {
     const auto r = run_headx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("headx 0.9.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("headx 0.10.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.6 示例与退出码") {
@@ -529,6 +529,7 @@ TEST_CASE("--help 含 §2.6 示例与退出码") {
     CHECK(r.out.find(std::string(headx::cli::kExampleChunks)) != std::string::npos);
     CHECK(r.out.find(std::string(headx::cli::kExamplePe)) != std::string::npos);
     CHECK(r.out.find(std::string(headx::cli::kExampleSections)) != std::string::npos);
+    CHECK(r.out.find(std::string(headx::cli::kExampleLoadCommands)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -550,7 +551,7 @@ TEST_CASE("--json 无路径 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "headx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -573,7 +574,7 @@ TEST_CASE("§2.6 示例 2：main.cpp --json kind=text") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "headx");
     REQUIRE(j["result"]["files"].is_array());
     CHECK(j["result"]["files"][0]["kind"] == "text");
@@ -819,7 +820,7 @@ TEST_CASE("临时 zip 默认无 entries 键；--entries 列出文件名") {
     const auto listed = run_headx({"--entries", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.9.0");
+    CHECK(jl["version"] == "0.10.0");
     CHECK(jl["result"]["files"][0]["kind"] == "zip");
     REQUIRE(jl["result"]["files"][0]["zip"]["entries"].is_array());
     CHECK(jl["result"]["files"][0]["zip"]["entries"].size() == 2);
@@ -897,7 +898,7 @@ TEST_CASE("临时 png 默认无 chunks 键；--chunks 列出 IHDR 之后") {
     const auto listed = run_headx({"--chunks", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.9.0");
+    CHECK(jl["version"] == "0.10.0");
     CHECK(jl["result"]["files"][0]["kind"] == "png");
     REQUIRE(jl["result"]["files"][0]["png"]["chunks"].is_array());
     CHECK(jl["result"]["files"][0]["png"]["chunks"].size() == 2);
@@ -946,7 +947,7 @@ TEST_CASE("§2.6 示例 5：--pe 用于非 PE → 退出码 3") {
     CHECK(js.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(js.out));
     CHECK(j["ok"] == false);
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["result"]["files"][0]["ok"] == false);
     CHECK(j["result"]["files"][0]["kind"].is_null());
     CHECK(j["result"]["files"][0]["error"]["code"] == "invalid_input");
@@ -969,7 +970,7 @@ TEST_CASE("默认嗅探 PE 无 sections/imports；--pe 列出节表") {
     const auto listed = run_headx({"--pe", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.9.0");
+    CHECK(jl["version"] == "0.10.0");
     CHECK(jl["result"]["files"][0]["kind"] == "pe");
     REQUIRE(jl["result"]["files"][0]["pe"]["sections"].is_array());
     CHECK_FALSE(jl["result"]["files"][0]["pe"]["sections"].empty());
@@ -1060,7 +1061,7 @@ TEST_CASE("合成 Mach-O --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["result"]["files"][0]["kind"] == "macho");
     CHECK(j["result"]["files"][0]["macho"]["fat"] == false);
     CHECK(j["result"]["files"][0]["macho"]["bits"] == "64");
@@ -1129,7 +1130,7 @@ TEST_CASE("合成 WASM 8 字节 --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["result"]["files"][0]["kind"] == "wasm");
     CHECK(j["result"]["files"][0]["wasm"]["version"] == 1);
     CHECK_FALSE(j["result"]["files"][0]["wasm"].contains("sections"));
@@ -1193,7 +1194,7 @@ TEST_CASE("--sections 多段自定义段与零长度，双轨同源") {
     const auto listed = run_headx({"--sections", "--json", path.string()});
     CHECK(listed.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     const auto& secs = j["result"]["files"][0]["wasm"]["sections"];
     REQUIRE(secs.is_array());
     REQUIRE(secs.size() == 3);
@@ -1358,6 +1359,221 @@ TEST_CASE("--pe 优先于 --sections") {
 
 namespace {
 
+void put_u32_at(std::vector<unsigned char>& b, std::size_t at, std::uint32_t v, bool little) {
+    if (b.size() < at + 4) {
+        b.resize(at + 4, 0);
+    }
+    for (int i = 0; i < 4; ++i) {
+        const int shift = little ? i * 8 : (3 - i) * 8;
+        b[at + static_cast<std::size_t>(i)] = static_cast<unsigned char>((v >> shift) & 0xFFu);
+    }
+}
+
+// 合成 thin Mach-O：头 + 若干 {cmd, cmdsize} 命令，payload 以 0xEE 填充。
+std::vector<unsigned char> make_thin_macho(bool bits64, bool little, std::uint32_t ncmds, std::uint32_t sizeofcmds,
+                                           const std::vector<std::pair<std::uint32_t, std::uint32_t>>& cmds) {
+    std::vector<unsigned char> b(bits64 ? 32 : 28, 0);
+    put_u32_at(b, 0, bits64 ? 0xfeedfacfu : 0xfeedfaceu, little);
+    put_u32_at(b, 4, bits64 ? 0x0100000cu : 7u, little);
+    put_u32_at(b, 12, 2, little);
+    put_u32_at(b, 16, ncmds, little);
+    put_u32_at(b, 20, sizeofcmds, little);
+    for (const auto& [cmd, size] : cmds) {
+        const std::size_t at = b.size();
+        b.resize(at + size, 0xEE);
+        put_u32_at(b, at, cmd, little);
+        put_u32_at(b, at + 4, size, little);
+    }
+    return b;
+}
+
+}  // namespace
+
+TEST_CASE("§2.6 示例 7：--load-commands 用于非 Mach-O 与默认相同") {
+    REQUIRE(fixture_exists(kReadmeRel));
+    const auto plain = run_headx({kReadmeRel});
+    const auto flagged = run_headx({"--load-commands", kReadmeRel});
+    CHECK(plain.exit_code == 0);
+    CHECK(flagged.exit_code == 0);
+    CHECK(strip_cr(plain.out) == strip_cr(flagged.out));
+    CHECK(strip_cr(flagged.out).find("Load cmds:") == std::string::npos);
+    CHECK(strip_cr(flagged.out).find("text") != std::string::npos);
+
+    const auto jf = run_headx({"--load-commands", "--json", kReadmeRel});
+    CHECK(jf.exit_code == 0);
+    CHECK(nlohmann::json::parse(strip_cr(jf.out))["result"]["files"][0]["macho"].is_null());
+}
+
+TEST_CASE("-q 加 --load-commands 的非 Mach-O 仍只输出 kind") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto r = run_headx({"-q", "--load-commands", kMainRel});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out) == "text\n");
+}
+
+TEST_CASE("--load-commands 四种 thin 双轨同源与 quiet") {
+    struct Variant {
+        bool bits64;
+        bool little;
+        const char* name;
+    };
+    const Variant variants[] = {{false, true, "headx-v010-lc-32le.bin"},
+                                {false, false, "headx-v010-lc-32be.bin"},
+                                {true, true, "headx-v010-lc-64le.bin"},
+                                {true, false, "headx-v010-lc-64be.bin"}};
+    for (const auto& v : variants) {
+        CAPTURE(v.name);
+        const std::uint32_t s1 = v.bits64 ? 24 : 20;
+        const std::uint64_t hdr = v.bits64 ? 32 : 28;
+        const auto bytes = make_thin_macho(v.bits64, v.little, 2, s1 + 16, {{0x19, s1}, {0x80000022u, 16}});
+        const auto path = write_temp_png(v.name, bytes);
+
+        const auto jrun = run_headx({"--load-commands", "--json", path.string()});
+        CHECK(jrun.exit_code == 0);
+        const auto j = nlohmann::json::parse(strip_cr(jrun.out));
+        CHECK(j["version"] == "0.10.0");
+        const auto& f = j["result"]["files"][0];
+        CHECK(f["kind"] == "macho");
+        CHECK(f["macho"]["bits"] == (v.bits64 ? "64" : "32"));
+        CHECK(f["macho"]["endian"] == (v.little ? "le" : "be"));
+        const auto& lc = f["macho"]["load_commands"];
+        REQUIRE(lc.is_array());
+        REQUIRE(lc.size() == 2);
+        CHECK(lc[0]["cmd"] == 0x19);
+        CHECK(lc[0]["offset"] == hdr);
+        CHECK(lc[0]["size"] == s1);
+        CHECK(lc[1]["cmd"] == 0x80000022u);
+        CHECK(lc[1]["offset"] == hdr + s1);
+        CHECK(lc[1]["size"] == 16);
+        CHECK(f["bytes_read"] == bytes.size());
+
+        const auto human = run_headx({"--load-commands", path.string()});
+        CHECK(human.exit_code == 0);
+        const auto hout = strip_cr(human.out);
+        CHECK(hout.find("Load cmds:  2\n") != std::string::npos);
+        CHECK(hout.find("  25 " + std::to_string(hdr) + " " + std::to_string(s1) + "\n") != std::string::npos);
+        CHECK(hout.find("  2147483682 " + std::to_string(hdr + s1) + " 16\n") != std::string::npos);
+
+        const auto quiet = run_headx({"-q", "--load-commands", path.string()});
+        CHECK(quiet.exit_code == 0);
+        CHECK(strip_cr(quiet.out) == "macho\n");
+
+        const auto plain = run_headx({"--json", path.string()});
+        const auto jp = nlohmann::json::parse(strip_cr(plain.out));
+        CHECK_FALSE(jp["result"]["files"][0]["macho"].contains("load_commands"));
+        const auto plain_human = run_headx({path.string()});
+        CHECK(strip_cr(plain_human.out).find("Load cmds:") == std::string::npos);
+
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+}
+
+TEST_CASE("--load-commands 0 命令、fat、短头、小 cmdsize、错对齐与越界仍退出 0") {
+    struct Case {
+        const char* name;
+        std::vector<unsigned char> bytes;
+        std::size_t expect;
+    };
+    std::vector<unsigned char> fat = {0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 1};
+    fat.resize(48, 0);
+    auto short_hdr = make_thin_macho(true, true, 1, 8, {});
+    short_hdr.resize(31);
+    auto small = make_thin_macho(false, true, 2, 16, {{1, 8}});
+    put_u32_at(small, 36, 2, true);
+    put_u32_at(small, 40, 4, true);
+    auto beyond = make_thin_macho(true, false, 2, 0xFFFFFFF8u, {{1, 8}});
+    put_u32_at(beyond, 40, 2, false);
+    put_u32_at(beyond, 44, 0xFFFFFFF0u, false);
+    std::vector<Case> cases;
+    cases.push_back({"headx-v010-lc-zero.bin", make_thin_macho(true, true, 0, 0, {}), 0});
+    cases.push_back({"headx-v010-lc-fat.bin", fat, 0});
+    cases.push_back({"headx-v010-lc-short.bin", short_hdr, 0});
+    cases.push_back({"headx-v010-lc-small.bin", small, 1});
+    cases.push_back({"headx-v010-lc-misalign.bin", make_thin_macho(true, true, 2, 20, {{1, 12}, {2, 8}}), 0});
+    cases.push_back({"headx-v010-lc-count.bin", make_thin_macho(true, true, 5, 16, {{1, 8}, {2, 8}, {3, 8}}), 2});
+    cases.push_back({"headx-v010-lc-beyond.bin", beyond, 1});
+    for (const auto& c : cases) {
+        CAPTURE(c.name);
+        const auto path = write_temp_png(c.name, c.bytes);
+        const auto r = run_headx({"--load-commands", "--json", path.string()});
+        CHECK(r.exit_code == 0);
+        const auto j = nlohmann::json::parse(strip_cr(r.out));
+        CHECK(j["result"]["files"][0]["kind"] == "macho");
+        const auto& lc = j["result"]["files"][0]["macho"]["load_commands"];
+        REQUIRE(lc.is_array());
+        CHECK(lc.size() == c.expect);
+        CHECK(j["result"]["files"][0]["bytes_read"] == c.bytes.size());
+        std::error_code ec;
+        std::filesystem::remove(path, ec);
+    }
+}
+
+TEST_CASE("stdin --load-commands 只用 64KiB 前缀") {
+    constexpr std::uint32_t kLimit = 64 * 1024;
+    const std::uint32_t first = kLimit - 32 - 8;
+    const auto bytes = make_thin_macho(true, true, 3, first + 16, {{1, first}, {2, 8}});
+    REQUIRE(bytes.size() == kLimit);
+    const std::string payload(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    const auto r = run_headx({"--load-commands", "--json", "-"}, payload);
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["size"].is_null());
+    const auto& lc = j["result"]["files"][0]["macho"]["load_commands"];
+    REQUIRE(lc.size() == 2);
+    CHECK(lc[1]["offset"] == kLimit - 8);
+    CHECK(j["result"]["files"][0]["bytes_read"] == kLimit);
+
+    const auto cut = run_headx({"--load-commands", "--json", "-"}, payload.substr(0, kLimit - 1));
+    CHECK(cut.exit_code == 0);
+    const auto jc = nlohmann::json::parse(strip_cr(cut.out));
+    CHECK(jc["result"]["files"][0]["macho"]["load_commands"].size() == 1);
+}
+
+TEST_CASE("可 seek 大 payload --load-commands 跳读") {
+    constexpr std::uint32_t kBig = 80000;
+    const auto bytes = make_thin_macho(true, true, 2, kBig + 16, {{0x19, kBig}, {0x80000028u, 16}});
+    const auto path = write_temp_png("headx-v010-lc-big.bin", bytes);
+    const auto r = run_headx({"--load-commands", "--json", path.string()});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    const auto& lc = j["result"]["files"][0]["macho"]["load_commands"];
+    REQUIRE(lc.size() == 2);
+    CHECK(lc[1]["cmd"] == 0x80000028u);
+    CHECK(lc[1]["offset"] == 32 + kBig);
+    CHECK(j["result"]["files"][0]["bytes_read"] == 65536 + 8);
+
+    const auto plain = run_headx({"--json", path.string()});
+    CHECK(nlohmann::json::parse(strip_cr(plain.out))["result"]["files"][0]["bytes_read"] == 65536);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+TEST_CASE("--pe 优先于 --load-commands") {
+    const auto macho_path =
+        write_temp_png("headx-v010-lc-pe.bin", make_thin_macho(true, true, 1, 8, {{1, 8}}));
+    const auto denied = run_headx({"--pe", "--load-commands", macho_path.string()});
+    CHECK(denied.exit_code == 3);
+    CHECK(strip_cr(denied.out).empty());
+
+    const auto pe_path = write_temp_pe("headx-v010-pe-lc.bin", make_minimal_pe());
+    const auto allowed = run_headx({"--pe", "--load-commands", "--json", pe_path.string()});
+    CHECK(allowed.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(allowed.out));
+    CHECK(j["result"]["files"][0]["kind"] == "pe");
+    CHECK(j["result"]["files"][0]["pe"]["sections"].is_array());
+    CHECK(j["result"]["files"][0]["macho"].is_null());
+
+    const auto missing = run_headx({"--load-commands", "headx-v010-no-such-file.bin"});
+    CHECK(missing.exit_code == 4);
+
+    std::error_code ec;
+    std::filesystem::remove(macho_path, ec);
+    std::filesystem::remove(pe_path, ec);
+}
+
+namespace {
+
 std::vector<unsigned char> make_vp8x_webp(std::uint32_t width, std::uint32_t height) {
     std::vector<unsigned char> payload(10, 0);
     const std::uint32_t wm1 = width - 1;
@@ -1409,7 +1625,7 @@ TEST_CASE("合成 WebP --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["result"]["files"][0]["kind"] == "webp");
     CHECK(j["result"]["files"][0]["webp"]["width"] == 10);
     CHECK(j["result"]["files"][0]["webp"]["height"] == 20);
@@ -1455,7 +1671,7 @@ TEST_CASE("合成 BMP 人类轨 JSON 与 quiet") {
     const auto json_run = run_headx({"--json", path.string()});
     CHECK(json_run.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(json_run.out));
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["result"]["files"][0]["kind"] == "bmp");
     CHECK(j["result"]["files"][0]["bmp"]["width"] == 640);
     CHECK(j["result"]["files"][0]["bmp"]["height"] == 480);

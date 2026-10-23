@@ -33,6 +33,12 @@ struct ElfDetail {
     std::string machine;
 };
 
+struct MachoLoadCommand {
+    std::uint32_t cmd = 0;
+    std::uint64_t offset = 0;
+    std::uint32_t size = 0;
+};
+
 struct MachoDetail {
     bool fat = false;
     std::optional<std::string> bits;
@@ -40,6 +46,7 @@ struct MachoDetail {
     std::optional<std::string> cpu;
     std::optional<std::string> filetype;
     std::optional<std::uint32_t> nfat_arch;
+    std::optional<std::vector<MachoLoadCommand>> load_commands;
 };
 
 struct WasmSection {

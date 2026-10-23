@@ -1,17 +1,17 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.9.0 定稿 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.9.0 · 日期：2026-10-22
+> 状态：v0.10.0 定稿 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.10.0 · 日期：2026-10-23
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别升格为定稿。v0.7.1 修复 PE 远偏移与 RVA 回绕，v0.7.2 在打开前拒绝非普通文件。v0.8 新增 BMP 与 TIFF/BigTIFF 只读头识别：BMP 仅接受 `BM`、受支持 DIB 长度和至少 26 字节前缀，输出宽、高、位深；TIFF 仅识别大小端与 classic/BigTIFF 魔数。不遍历 TIFF IFD，不解码像素。v0.9 新增 `--sections`：仅对 `kind=wasm` 且 `version=1` 做有边界的 section 索引（`id` / `offset` / `size`）。不解析 custom name、export、function 或 code，不做完整模块校验。
+> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别升格为定稿。v0.7.1 修复 PE 远偏移与 RVA 回绕，v0.7.2 在打开前拒绝非普通文件。v0.8 新增 BMP 与 TIFF/BigTIFF 只读头识别：BMP 仅接受 `BM`、受支持 DIB 长度和至少 26 字节前缀，输出宽、高、位深；TIFF 仅识别大小端与 classic/BigTIFF 魔数。不遍历 TIFF IFD，不解码像素。v0.9 新增 `--sections`：仅对 `kind=wasm` 且 `version=1` 做有边界的 section 索引（`id` / `offset` / `size`）。不解析 custom name、export、function 或 code，不做完整模块校验。v0.10 新增 `--load-commands`：仅对 thin Mach-O（32/64 位、两种字节序）做有边界的 load command 索引（`cmd` / `offset` / `size`）。fat 输出空数组，不进入 slice；不解析 segment、符号、rpath 或 dylib 名，不做完整格式校验。
 > CMake 根与 `.github/workflows/release-cpp.yml` 的 `headx-v*` 已覆盖。不新增 vcpkg 依赖。平坦式 `headx [options] <path>...` 已按本文契约实现。
 
 ## 1. 一句话定位
 
-headx 根据文件头部魔数与少量固定偏移字段，报告文件的结构类型（文本 / JSON / PE / ELF / Mach-O / WASM / PNG / JPEG / GIF / WebP / BMP / TIFF 等）；对 zip 可用 `--entries` 列出中央目录文件名，对 png 可用 `--chunks` 列出 IHDR 之后的 chunk 类型与长度，对 pe 可用 `--pe` 列出节表与导入 DLL 名，对 wasm 可用 `--sections` 列出 section 的 id、偏移与 payload 长度。**默认只读，不创建、不覆盖、不删除、不解压任何文件。**
+headx 根据文件头部魔数与少量固定偏移字段，报告文件的结构类型（文本 / JSON / PE / ELF / Mach-O / WASM / PNG / JPEG / GIF / WebP / BMP / TIFF 等）；对 zip 可用 `--entries` 列出中央目录文件名，对 png 可用 `--chunks` 列出 IHDR 之后的 chunk 类型与长度，对 pe 可用 `--pe` 列出节表与导入 DLL 名，对 wasm 可用 `--sections` 列出 section 的 id、偏移与 payload 长度，对 thin Mach-O 可用 `--load-commands` 列出 load command 的 cmd、偏移与 cmdsize。**默认只读，不创建、不覆盖、不删除、不解压任何文件。**
 
 核心边界（防止功能膨胀）：
 
-- 只做「看文件头猜类型 + 抽出少量头部字段」；zip 的 `--entries` 只读中央目录文件名，不解码压缩流、不校验 CRC、不列大小/方法。png 的 `--chunks` 只列 IHDR 之后的类型与长度，不校验 CRC、不解码 tEXt / IDAT。`--pe` 只列节表三字段与导入 DLL 名，不解析 thunk / 导入符号。Mach-O 只读魔数与少量头字段（thin：cpu / filetype；fat：nfat_arch），不解析 load command，不解码 fat slice。WASM 缺省只读 8 字节魔数与 version；`--sections` 只索引 section 头的数值（`id` / `offset` / `size`），不解析 name 自定义段、export、function 或 code，也不做完整模块合法性判断。WebP 只读 `RIFF....WEBP` 与 VP8 / VP8L / VP8X 宽高，不解码像素、不列 ANMF 动画帧。BMP 只读文件头后的 DIB 固定字段；TIFF 只读四字节大小端与版本魔数，不遍历 IFD。
+- 只做「看文件头猜类型 + 抽出少量头部字段」；zip 的 `--entries` 只读中央目录文件名，不解码压缩流、不校验 CRC、不列大小/方法。png 的 `--chunks` 只列 IHDR 之后的类型与长度，不校验 CRC、不解码 tEXt / IDAT。`--pe` 只列节表三字段与导入 DLL 名，不解析 thunk / 导入符号。Mach-O 缺省只读魔数与少量头字段（thin：cpu / filetype；fat：nfat_arch）；`--load-commands` 只索引 thin 的 load command 头数值（`cmd` / `offset` / `size`），不解析 segment、符号、rpath、dylib 名，不解码 fat slice。WASM 缺省只读 8 字节魔数与 version；`--sections` 只索引 section 头的数值（`id` / `offset` / `size`），不解析 name 自定义段、export、function 或 code，也不做完整模块合法性判断。WebP 只读 `RIFF....WEBP` 与 VP8 / VP8L / VP8X 宽高，不解码像素、不列 ANMF 动画帧。BMP 只读文件头后的 DIB 固定字段；TIFF 只读四字节大小端与版本魔数，不遍历 IFD。
 - 不当 hexdump 替代品：本版**不**提供 `--hex`（会撞上 hexdump 边界，见 §6 / §10）。
 - 不按扩展名猜测类型；扩展名只是路径的一部分，识别一律看内容。
 - 不递归目录：路径必须是普通文件或显式 `-`（stdin）。
@@ -23,7 +23,7 @@ headx 根据文件头部魔数与少量固定偏移字段，报告文件的结�
 headx [options] <path>...
 ```
 
-入口形态论证（conventions §1.1）：headx 只有一个核心动作——「查看文件头部结构」。参数是名词（文件路径），选项是修饰（`--json`、`-q`、`--entries`、`--chunks`、`--pe`、`--sections`）。早期方案中的 `--pe` / `--hex` / `--chunks` 是对同一动作的修饰，不是另一套动词。若做成 `headx pe` / `headx png` 子命令，会把类型名升格成动词，并引入大量互斥动作选项。故采用**平坦式**。
+入口形态论证（conventions §1.1）：headx 只有一个核心动作——「查看文件头部结构」。参数是名词（文件路径），选项是修饰（`--json`、`-q`、`--entries`、`--chunks`、`--pe`、`--sections`、`--load-commands`）。早期方案中的 `--pe` / `--hex` / `--chunks` 是对同一动作的修饰，不是另一套动词。若做成 `headx pe` / `headx png` 子命令，会把类型名升格成动词，并引入大量互斥动作选项。故采用**平坦式**。
 
 对标：Unix `file`(1)、`unzip -Z1`（仅文件名列表；**不对标**完整 unzip / `xxd` / `pngcheck` / dumpbin）。xutils 侧把 `file` 的「类型 + 少量结构字段」做成双轨输出。
 
@@ -44,8 +44,9 @@ JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex
 | v0.7.1（已发布） | 无新格式、无新 flag | 可 seek 的 `e_lfanew` 先校验文件大小与 `streamoff`；合法远偏移只 seek 并读取 PE 头，不按偏移分配空洞；`rva_to_off` 区间用 64 位，避免 uint32 加法回绕。已发布 `headx-v0.7.1`（本版不覆盖） |
 | v0.7.2（已发布补丁） | 无新格式、无新 flag | 直接路径与符号链接目标都必须是普通文件。FIFO、socket、字符/块设备等非普通文件立即退出码 **3** / `invalid_input`，不打开。显式 `-` 仍可读管道。已发布 `headx-v0.7.2`（本版不覆盖） |
 | v0.8（已发布） | BMP 与 TIFF/BigTIFF 只读头识别；无新 flag | BMP 输出宽、高、位深；TIFF 输出字节序与 BigTIFF 标记；不遍历 IFD、不解码像素。已发布 `headx-v0.8.0`（本版不覆盖） |
-| **v0.9（本版）** | `--sections`：WASM version=1 的有边界 section 索引 | 每项 `id` / `offset` / `size`；自定义段只记 id；不解析 payload。见 §2.15 |
-| v0.10+（扩展，仅记录不实现） | `--hex` 前缀转储、`--guess` 置信度、Mach-O load command、WASM 名字与导出 | 见 §10 |
+| v0.9（已发布） | `--sections`：WASM version=1 的有边界 section 索引 | 每项 `id` / `offset` / `size`；自定义段只记 id；不解析 payload。见 §2.15。已发布 `headx-v0.9.0`（本版不覆盖） |
+| **v0.10（本版）** | `--load-commands`：thin Mach-O 的有边界 load command 索引 | 每项 `cmd` / `offset` / `size`；fat 为空数组；不解析命令内容。见 §2.16 |
+| v0.11+（扩展，仅记录不实现） | `--hex` 前缀转储、`--guess` 置信度、WASM 名字与导出 | 见 §10 |
 
 v0.7.2 兼容：目录仍 `is_directory` / **3**，缺失仍 **4**，权限仍 **5**。普通文件与指向普通文件的符号链接继续打开并跟随。直接路径或符号链接目标若不是普通文件，该条目退出码 **3**（`invalid_input`），在 `file_size` 与打开之前返回，不因 FIFO 阻塞。显式 `-` 的 stdin 仍按管道读取前缀。多路径仍不 fail-fast：最终退出码取各条目最大值；成功与失败并存时 envelope `error.code="partial_failure"`。保留 v0.7.1 的 PE 远偏移与 RVA 区间修复。
 
@@ -53,19 +54,22 @@ v0.8.0 兼容：命令面、退出码、`--entries` / `--chunks` / `--pe` 语义
 
 v0.9.0 兼容：不开 `--sections` 时，人类轨与 JSON 与 v0.8.0 同形（envelope `version` 升为 `0.9.0`），`wasm` 仍只有 `version`，**不**出现 `sections`。`--sections` 只对 `kind=wasm` 生效，其它格式忽略。`-q` 仍只输出 kind。`--pe` 的「非 PE → 退出码 3」优先于 `--sections` 的忽略语义。不新增依赖或 workflow。已交付的 BMP/TIFF 识别不重做。
 
+v0.10.0 兼容：不开 `--load-commands` 时，人类轨与 JSON 与 v0.9.0 同形（envelope `version` 升为 `0.10.0`），`macho` **不**出现 `load_commands`。`--load-commands` 只对 `kind=macho` 生效，其它格式忽略；fat 输出空数组。`-q` 仍只输出 kind。`--pe` 的「非 PE → 退出码 3」优先于 `--load-commands`。打开与基础读取错误保持原退出码。`bytes_read` 沿用既有口径，seek 跳过的 payload 不计入。不新增依赖或 workflow。
+
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `InspectReport` |
-| `-q, --quiet` | 只输出结果本身：人类轨每文件一行 `kind`（多文件仍一行一个）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先**。`--entries` / `--chunks` / `--pe` / `--sections` 不改变 `-q` 形状（脚本用 JSON 取 `zip.entries` / `png.chunks` / `pe.sections` / `pe.imports` / `wasm.sections`） |
+| `-q, --quiet` | 只输出结果本身：人类轨每文件一行 `kind`（多文件仍一行一个）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先**。`--entries` / `--chunks` / `--pe` / `--sections` / `--load-commands` 不改变 `-q` 形状（脚本用 JSON 取 `zip.entries` / `png.chunks` / `pe.sections` / `pe.imports` / `wasm.sections` / `macho.load_commands`） |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 `bytes_read` 与识别备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅用于人类轨 `Kind` 标签点缀，无色时仍打印 `Kind:` 行，信息不丢失 |
 | `--entries` | 对判定为 `zip` 的文件，从中央目录列出文件名（§2.7）。非 zip 忽略该 flag，行为与默认嗅探相同 |
 | `--chunks` | 对判定为 `png` 的文件，列出 IHDR 之后的 chunk 类型与长度（§2.8）。非 png 忽略该 flag，行为与默认嗅探相同。与 `--entries` 互不排斥，按 kind 各自生效 |
-| `--pe` | 对判定为 `pe` 的文件，列出节表与导入 DLL 名（§2.9）。**非 pe（嗅探已成功）→ 该条目退出码 3**，不忽略。与 `--entries` / `--chunks` / `--sections` 互不排斥；`--pe` 的「非 PE → 3」优先于后三者的忽略语义 |
+| `--pe` | 对判定为 `pe` 的文件，列出节表与导入 DLL 名（§2.9）。**非 pe（嗅探已成功）→ 该条目退出码 3**，不忽略。与 `--entries` / `--chunks` / `--sections` / `--load-commands` 互不排斥；`--pe` 的「非 PE → 3」优先于后四者的忽略语义 |
 | `--sections` | 对判定为 `wasm` 的文件，列出 section 索引（§2.15）。非 wasm 忽略该 flag，行为与默认嗅探相同。与 `--entries` / `--chunks` 互不排斥，按 kind 各自生效 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.9.0` |
+| `--load-commands` | 对判定为 `macho` 的文件，列出 thin load command 索引（§2.16）；fat 输出空数组。非 macho 忽略该 flag，行为与默认嗅探相同。与其它列表 flag 互不排斥，按 kind 各自生效 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.10.0` |
 
 **不提供 `--dry-run`**：headx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -75,7 +79,7 @@ v0.9.0 兼容：不开 `--sections` 时，人类轨与 JSON 与 v0.8.0 同形（
 
 - `<path>...`：一个或多个文件路径。Windows 同时接受 `/` 与 `\`。
 - 零个路径 → 用法错误，退出码 **2**（**不**隐式读 stdin，避免 Windows 上误卡住；stdin 必须显式 `-`）。
-- `-`：从 stdin 读前缀窗口（至多 64 KiB）。`size` 与 `modified` 为 `null`。stdin 不可 seek：若 `MZ` 的 `e_lfanew` 超出已读窗口，不报 `pe`，回落后续规则（通常 `unknown`）。Mach-O 只看已读前缀（thin 4 字节魔数即可；fat 需 8 字节且 `nfat_arch` 在 0–32）。WASM 只看已读前缀（必须凑齐 8 字节：`\0asm` + LE version）。WebP 只看已读前缀（必须凑齐 12 字节：`RIFF` + 尺寸 + `WEBP`；宽高仅当前缀内有完整可解析的 VP8 / VP8L / VP8X）。BMP 必须凑齐 26 字节并满足 DIB 长度白名单；TIFF/BigTIFF 必须凑齐四字节签名。`--entries` 仅当 EOCD 落在已读前缀内才列出（空归档或整包小于 64 KiB）；否则 `entries` 为空数组，kind 仍为 `zip`，退出码 0。`--chunks` 仅列出前缀内完整 chunk；超出前缀的后续 chunk 不列入，kind 仍为 `png`，退出码 0。`--pe` 仅解析前缀内完整节表与导入描述符；否则已读到的列入、缺则空数组，kind 仍为 `pe`，退出码 0。`--sections` 仅收录前缀内完整的 WASM section（id、LEB128 与 payload 都落在已读字节内）；未完成的下一项不列入，已收集项保留，kind 仍为 `wasm`，退出码 0。stdin 内容不是 PE 且传了 `--pe` → 退出码 **3**。
+- `-`：从 stdin 读前缀窗口（至多 64 KiB）。`size` 与 `modified` 为 `null`。stdin 不可 seek：若 `MZ` 的 `e_lfanew` 超出已读窗口，不报 `pe`，回落后续规则（通常 `unknown`）。Mach-O 只看已读前缀（thin 4 字节魔数即可；fat 需 8 字节且 `nfat_arch` 在 0–32）。WASM 只看已读前缀（必须凑齐 8 字节：`\0asm` + LE version）。WebP 只看已读前缀（必须凑齐 12 字节：`RIFF` + 尺寸 + `WEBP`；宽高仅当前缀内有完整可解析的 VP8 / VP8L / VP8X）。BMP 必须凑齐 26 字节并满足 DIB 长度白名单；TIFF/BigTIFF 必须凑齐四字节签名。`--entries` 仅当 EOCD 落在已读前缀内才列出（空归档或整包小于 64 KiB）；否则 `entries` 为空数组，kind 仍为 `zip`，退出码 0。`--chunks` 仅列出前缀内完整 chunk；超出前缀的后续 chunk 不列入，kind 仍为 `png`，退出码 0。`--pe` 仅解析前缀内完整节表与导入描述符；否则已读到的列入、缺则空数组，kind 仍为 `pe`，退出码 0。`--sections` 仅收录前缀内完整的 WASM section（id、LEB128 与 payload 都落在已读字节内）；未完成的下一项不列入，已收集项保留，kind 仍为 `wasm`，退出码 0。`--load-commands` 仅收录前缀内完整的 thin load command（8 字节命令头与整个 cmdsize 范围都落在已读字节内），不为补齐而继续读 stdin；未完成的下一项不列入，kind 仍为 `macho`，退出码 0。stdin 内容不是 PE 且传了 `--pe` → 退出码 **3**。
 - 路径是目录（含目录符号链接 / junction）→ 该条目 `error.code="is_directory"`，退出码 **3**。
 - 直接路径必须是普通文件。FIFO、socket、字符设备、块设备以及其它 `is_regular_file` 为假的节点 → `error.code="invalid_input"`，退出码 **3**，不打开。判定只用 `status` / `is_regular_file`，不读节点内容。`file_size` 失败不得继续打开。
 - 文件符号链接：目标是普通文件时跟随并识别目标内容。目标不存在 → 该条目 **4**。目标是目录 → `is_directory` / **3**。目标不是普通文件 → `invalid_input` / **3**，不打开。跟随目标同样用 `status` / `is_regular_file` 确认。
@@ -91,7 +95,7 @@ v0.9.0 兼容：不开 `--sections` 时，人类轨与 JSON 与 v0.8.0 同形（
 | 1 | `empty` | 大小为 0（stdin 已读 0 字节） | 无 |
 | 2 | `pe` | `MZ` 且 `e_lfanew` 处为 `PE\0\0` | `machine` · `pe_format`（`pe32` / `pe32+`）· `subsystem`（读得到则为整数，否则 `null`）。`--pe` 另见 §2.9 |
 | 3 | `elf` | `7F 45 4C 46` | `elf_class`（`32` / `64`）· `endian`（`le` / `be`）· `type` · `machine` |
-| 4 | `macho` | 见下：thin / fat 魔数（含字节序变体） | thin：`cpu` · `filetype`（头不足 16 字节则为 `null`）。fat：`nfat_arch`。公共：`fat` · `bits` · `endian` |
+| 4 | `macho` | 见下：thin / fat 魔数（含字节序变体） | thin：`cpu` · `filetype`（头不足 16 字节则为 `null`）。fat：`nfat_arch`。公共：`fat` · `bits` · `endian`。`--load-commands` 另见 §2.16 |
 | 5 | `wasm` | `\0asm`（`00 61 73 6d`）且其后 4 字节 little-endian version（共 8 字节） | `version`（无符号整数）。`--sections` 另见 §2.15 |
 | 6 | `png` | 8 字节 PNG 签名 | `width` · `height` · `bit_depth` · `color_type`（来自 IHDR；IHDR 不完整则这些为 `null`）。`--chunks` 另见 §2.8 |
 | 7 | `jpeg` | `FF D8 FF` | `width` / `height`（前缀窗口内找到 SOF 才有，否则 `null`） |
@@ -118,7 +122,7 @@ Mach-O 魔数写死文件内前 4 字节（含字节序变体）：
 | fat 64 BE | `CA FE BA BF` | FAT_MAGIC_64 |
 | fat 64 LE | `BF BA FE CA` | FAT_CIGAM_64 |
 
-thin：4 字节魔数即可报 `macho`；头不足 16 字节时 `cpu` / `filetype` 为 `null`。fat：必须读到 8 字节；`nfat_arch` 按该魔数的字节序取 u32，仅当 **0–32（含）** 才报 `macho`，否则不命中、继续后续规则（避免把 Java class 的 `CAFEBABE` 误判为 fat；典型 Java major≥45）。不解析 load command，不解码 fat 里每一 slice。
+thin：4 字节魔数即可报 `macho`；头不足 16 字节时 `cpu` / `filetype` 为 `null`。fat：必须读到 8 字节；`nfat_arch` 按该魔数的字节序取 u32，仅当 **0–32（含）** 才报 `macho`，否则不命中、继续后续规则（避免把 Java class 的 `CAFEBABE` 误判为 fat；典型 Java major≥45）。缺省不解析 load command；`--load-commands` 的扫描规则见 §2.16。不解码 fat 里每一 slice。
 
 WASM：文件内前 4 字节必须为 `\0asm`（`00 61 73 6d`），随后 4 字节按 **little-endian** 读 u32 为 `version`。必须凑齐 **8 字节** 才报 `wasm`；不足则不命中、继续后续规则。缺省不解析 section。`version` 原样给出（常见为 1，其它整数值仍报 `wasm`）。`--sections` 的扫描规则见 §2.15。
 
@@ -159,6 +163,7 @@ Preview:    # title
 - pe 且 `--pe`：在 Machine/Format/Subsystem 之后打印 `Sections:   <n>`，随后每节独占一行、前缀两个空格，格式 `name virtual_size raw_size`；再打印 `Imports:    <n>`，随后每个 DLL 名独占一行、前缀两个空格（无节/无导入则只有对应计数行）。
 - macho thin：在 Magic 之后打印 `Bits`（`32` / `64`）、`Endian`（`le` / `be`）、`Cpu`、`Filetype`（头不足则省略 Cpu/Filetype）。
 - macho fat：在 Magic 之后打印 `Fat:        true`、`Endian`、`Arches:     <n>`（即 `nfat_arch`）。
+- macho 且 `--load-commands`：在上述行之后打印 `Load cmds:  <n>`，随后每项独占一行、前缀两个空格，格式 `cmd offset size`（十进制；fat 与空数组只有计数行 `Load cmds:  0`）。
 - wasm：在 Magic 之后打印 `Version:    <n>`（即 `wasm.version`）。`--sections` 时再打印 `Sections:   <n>`，随后每项独占一行、前缀两个空格，格式 `id offset size`（十进制；空数组只有计数行）。
 - webp：能读出宽高时在 Magic 之后打印 `Width` / `Height`（对齐 jpeg）；读不出则省略这两行，Kind 仍为 `webp`。
 - bmp：字段非 null 时在 Magic 之后依次打印 `Width` / `Height` / `Bits/pixel`。
@@ -166,12 +171,13 @@ Preview:    # title
 
 ### 2.5 stdin
 
-| 场景 | v0.9 |
+| 场景 | v0.10 |
 |------|------|
 | `headx -` | ✅ 嗅探 stdin 前缀（至多 64 KiB）；Mach-O / WASM / WebP / BMP / TIFF 使用与文件相同的前缀规则 |
 | `headx --entries -` | ✅ kind 仍按前缀判定；仅当前缀内含完整 EOCD 时列出文件名，否则 `entries=[]` |
 | `headx --chunks -` | ✅ kind 仍按前缀判定；仅列出前缀内完整 chunk，否则已读到的列入、缺则 `chunks=[]` |
 | `headx --sections -` | ✅ kind 仍按前缀判定；仅收录前缀内完整的 WASM section，否则已读到的列入、缺则 `sections=[]`。非 wasm 忽略 |
+| `headx --load-commands -` | ✅ kind 仍按前缀判定；仅收录前缀内完整的 thin load command，不继续读 stdin；fat 为 `load_commands=[]`。非 macho 忽略 |
 | `headx --pe -` | ✅ 若前缀判定为 pe：仅解析前缀内完整节表/导入描述符；否则已读到的列入、缺则空数组。若不是 pe（含 macho / wasm / webp）→ 退出码 3 |
 | 从 stdin **逐行读路径** | ❌ 不做（与 `headx -` 的内容语义冲突）。路径列表用实参或 xargs |
 | 目录 | ❌ 拒绝（退出码 3） |
@@ -222,13 +228,21 @@ headx --pe samples/fixtures/tree/docs/README.md
 # → 退出码 3
 ```
 
-PE 成功路径（节表非空、导入 DLL 名）用构建出的 `headx` 可执行文件与合成夹具覆盖，不把不稳定的构建路径写进 `--help`。Mach-O、WASM、WebP、BMP、TIFF 成功路径均用合成字节与临时文件覆盖，不把临时路径写进 `--help`。WASM `--sections` 的成功路径同样用合成字节覆盖。
+PE 成功路径（节表非空、导入 DLL 名）用构建出的 `headx` 可执行文件与合成夹具覆盖，不把不稳定的构建路径写进 `--help`。Mach-O、WASM、WebP、BMP、TIFF 成功路径均用合成字节与临时文件覆盖，不把临时路径写进 `--help`。WASM `--sections` 的成功路径同样用合成字节覆盖。Mach-O `--load-commands` 的成功路径只用合成字节覆盖，不读取本机真实 Mach-O。
 
 示例 6 — `--sections` 用于非 wasm（忽略该 flag）：
 
 ```bash
 headx --sections samples/fixtures/tree/docs/README.md
 # → stdout: 与不加 --sections 相同（Kind: text）；不出现 Sections 行
+# → 退出码 0
+```
+
+示例 7 — `--load-commands` 用于非 Mach-O（忽略该 flag）：
+
+```bash
+headx --load-commands samples/fixtures/tree/docs/README.md
+# → stdout: 与不加 --load-commands 相同（Kind: text）；不出现 Load cmds 行
 # → 退出码 0
 ```
 
@@ -288,9 +302,9 @@ headx --sections samples/fixtures/tree/docs/README.md
 - 加 `--pe` 且为 pe：`pe.sections` 恒为对象数组（可空），`pe.imports` 恒为字符串数组（可空）。
 - 不列出节 Characteristics、VirtualAddress、PointerToRawData；不列出导出表、重定位、TLS、delay-load。
 
-### 2.10 Mach-O（v0.5，本版保留）
+### 2.10 Mach-O（v0.5，本版保留；load command 索引见 §2.16）
 
-缺省嗅探即可，**不加新 flag**。只读魔数与少量固定偏移字段。
+缺省嗅探只读魔数与少量固定偏移字段。`--load-commands` 才扫描 thin load command 头。
 
 规则：
 
@@ -298,8 +312,8 @@ headx --sections samples/fixtures/tree/docs/README.md
 - `cpu` 映射：`i386`(7)、`x86_64`(0x01000007)、`arm`(12)、`arm64`(0x0100000c)、`ppc`(18)、`ppc64`(0x01000012)；其余 `0x........`（8 位小写 hex）。
 - `filetype` 映射：`object`(1)、`execute`(2)、`fvmlib`(3)、`core`(4)、`preload`(5)、`dylib`(6)、`dylinker`(7)、`bundle`(8)、`dylib_stub`(9)、`dsym`(10)、`kext`(11)、`fileset`(12)；其余 `0x........`。
 - fat：只读 `nfat_arch`（偏移 4，u32），不遍历 `fat_arch` / `fat_arch_64`，不打开各 slice。
-- 不解析 load command、符号表、uuid、rpath。
-- 对 macho 文件传 `--pe` → 该条目退出码 **3**（与其它非 PE 相同）。
+- 不加 `--load-commands` 时不解析 load command。任何情况下都不解析符号表、uuid、rpath。
+- 对 macho 文件传 `--pe` → 该条目退出码 **3**（与其它非 PE 相同），即使同时传了 `--load-commands`。
 
 ### 2.11 WASM（v0.6，本版保留；section 索引见 §2.15）
 
@@ -358,7 +372,7 @@ headx --sections samples/fixtures/tree/docs/README.md
 - 不读取 offset size/reserved 字段，不遍历 IFD，不解析 tag，不解码 strip/tile/像素。
 - 对 tiff 文件传 `--pe` → 该条目退出码 **3**（与其它非 PE 相同）。
 
-### 2.15 `--sections`（v0.9，本版新增）
+### 2.15 `--sections`（v0.9，本版保留）
 
 仅当该路径已被 §2.3 判定为 `wasm` 时生效。只记录 section 头，**不解析 payload、不读 custom name、不枚举 export / function / code、不校验 section 顺序或模块合法性**。
 
@@ -387,22 +401,52 @@ headx --sections samples/fixtures/tree/docs/README.md
 
 人类轨与 JSON 共用同一 `wasm.sections`。空数组也输出：人类轨为 `Sections:   0`，JSON 为 `"sections": []`。
 
+### 2.16 `--load-commands`（v0.10，本版新增）
+
+仅当该路径已被 §2.3 判定为 `macho` 时生效。只记录 thin load command 的 8 字节命令头，**不解析 segment / section 内容、符号表、rpath、dylib 名，不进入 fat slice，不反汇编，不执行输入文件，不做完整 Mach-O 格式校验**。
+
+规则：
+
+- 非 macho：忽略 `--load-commands`（示例 7）。输出与不加该 flag 相同，不出现 `Load cmds` 行，JSON `macho` 仍为 `null`。
+- 不加 `--load-commands`：JSON `macho` 不出现 `load_commands` 键，人类轨不出现 `Load cmds` 行。
+- 加 `--load-commands` 且为 macho：`macho.load_commands` 恒为数组（可空）。fat Mach-O 恒为 `[]`，不进入任何 slice。thin 每项为：
+
+```json
+{ "cmd": 25, "offset": 32, "size": 72 }
+```
+
+  - `cmd`：load command 的 u32 原值（按头部字节序读取），保留 `LC_REQ_DYLD`（`0x80000000`）等高位标志，不映射名字；未知值同样原样输出。
+  - `offset`：该命令头距文件起点的字节偏移。
+  - `size`：`cmdsize`，含 8 字节命令头本身。
+- 头部长度：32 位 `mach_header` 为 **28** 字节，64 位 `mach_header_64` 为 **32** 字节。头不完整（含只够魔数或只够 cpu/filetype 的短文件）→ 空数组。
+- 扫描范围：从头部末尾起，至多 `ncmds` 条，并且不超出 `头长 + sizeofcmds`（两者均为偏移 16 / 20 的 u32，按魔数字节序读取）。两者矛盾时取先到者：`ncmds` 更少则只列 `ncmds` 条；`sizeofcmds` 更短则在声明终点停止。
+- 每条命令：剩余范围不足 8 字节则停止；`cmdsize < 8` 停止；32 位要求 `cmdsize` 为 4 的倍数、64 位要求为 8 的倍数，否则停止；命令终点必须同时不超出声明范围（`sizeofcmds`）与实际可用范围（可 seek 文件为文件大小，stdin 为已读前缀），否则停止且该项不列入。偏移加法均为无回绕的 64 位运算；seek 前确认偏移能装入 `std::streamoff`。
+- 可 seek 文件：前缀内的命令头直接取自前缀；超出前缀时 seek 到命令头并只读 8 字节，确认终点不越界后跳过 payload。**不按 `ncmds` / `cmdsize` 分配缓冲区**，也不把 payload 读入内存。`bytes_read` 只增加超出前缀后实际读到的命令头字节，不含被跳过的 payload；命令头读不满 8 字节时停止，实际读到的字节仍计入。
+- stdin 不可 seek：只用已读 64 KiB 前缀，不为补齐而继续读取；跨出前缀的项不列入。
+- 损坏、越界、截断：停止，保留此前完整项，不列入未完成的那一项。kind 仍为 `macho`，退出码 **0**。这只表示嗅探成功，不代表文件是合法 Mach-O。
+- 最多 100000 项。达到上限后停止，保留这 100000 项，不再读取下一条命令头，退出码 0。
+- 打开、类型检查与基础读取错误保持原退出码（目录 3、不存在 4、无权限 5、I/O 1）。
+- `-q` 仍只输出 kind。
+- 与 `--entries` / `--chunks` / `--sections` 互不排斥。`--pe` 的「非 PE → 退出码 3」优先：对 macho 传 `--pe` 仍是 `invalid_input` / **3**，不输出 load command 列表。
+
+人类轨与 JSON 共用同一 `macho.load_commands`。空数组也输出：人类轨为 `Load cmds:  0`，JSON 为 `"load_commands": []`。
+
 ## 3. 退出码表
 
 退出码语义严格继承 conventions §2，本表只填 headx 触发场景，不改写 0–5/124 的含义。
 
 | 退出码 | 含义 | headx 触发场景 |
 |--------|------|----------------|
-| 0 | 成功 | 全部路径识别完成（含 `unknown`：已成功读头，只是未匹配已知格式；含 zip `--entries` 列出 0 个名字；含 png `--chunks` 列出 0 个 chunk；含 pe `--pe` 列出 0 个节/DLL；含 wasm `--sections` 列出 0 个 section，或在截断/坏长度/越界处停止并保留已收集项；含 `kind=macho` / `wasm` / `webp` / `bmp` / `tiff`） |
+| 0 | 成功 | 全部路径识别完成（含 `unknown`：已成功读头，只是未匹配已知格式；含 zip `--entries` 列出 0 个名字；含 png `--chunks` 列出 0 个 chunk；含 pe `--pe` 列出 0 个节/DLL；含 wasm `--sections` 列出 0 个 section，或在截断/坏长度/越界处停止并保留已收集项；含 macho `--load-commands` 列出 0 条（含 fat），或在损坏/越界/截断/上限处停止并保留已收集项；含 `kind=macho` / `wasm` / `webp` / `bmp` / `tiff`） |
 | 1 | 一般性失败 / 结果为否 | 多文件中有失败条目（与成功条目并存时取最大值）；读中途 I/O 错误 |
 | 2 | 用法错误 | 未知 flag、零个路径 |
 | 3 | 输入无效 | 路径是目录（`is_directory`）；路径或符号链接目标不是普通文件（`invalid_input`，含 FIFO / socket / 字符设备 / 块设备，不打开）；路径参数为空字符串；**对非 PE 传 `--pe`（`invalid_input`，含 bmp / tiff）** |
 | 4 | 资源不存在 | 顶层文件不存在（单文件即为整次命令 4；多文件时该条目 4，最终取最大） |
 | 5 | 权限不足 | 顶层文件无权限读取 |
-| 10-63 | 工具自定义 | 暂无占用（v0.9 不占用自定义段） |
-| 124 | 超时 | 预留（v0.9 无超时控制，此码不会出现） |
+| 10-63 | 工具自定义 | 暂无占用（v0.10 不占用自定义段） |
+| 124 | 超时 | 预留（v0.10 无超时控制，此码不会出现） |
 
-v0.9 实际可能出现的退出码：**0、1、2、3、4、5**（10–63 与 124 不出现）。截断、坏 LEB128 或 section 越界不是失败，退出码仍为 0。
+v0.10 实际可能出现的退出码：**0、1、2、3、4、5**（10–63 与 124 不出现）。截断、坏 LEB128、section 越界，以及 load command 损坏、越界、截断或达到上限都不是失败，退出码仍为 0。
 
 `unknown` **不是**失败：操作已执行且给出了头部信息，退出码 **0**。对其传 `--pe` 则变为 3。`kind=macho` / `wasm` / `webp` / `bmp` / `tiff` 同样是成功（0）。
 
@@ -423,7 +467,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "command": "headx",
   "ok": true,
   "result": {
@@ -522,6 +566,25 @@ kind=macho 且 fat 时，`macho` 为：
 
 thin 与 fat 键集固定；非 macho 时 `macho` 为 `null`。
 
+`--load-commands` 且 kind=macho 时，`macho` 另有 `load_commands`（空列表也输出；fat 恒为 `[]`）：
+
+```json
+{
+  "fat": false,
+  "bits": "64",
+  "endian": "le",
+  "cpu": "arm64",
+  "filetype": "execute",
+  "nfat_arch": null,
+  "load_commands": [
+    { "cmd": 25, "offset": 32, "size": 72 },
+    { "cmd": 2147483688, "offset": 104, "size": 24 }
+  ]
+}
+```
+
+不加 `--load-commands` 时 `macho` 无 `load_commands` 键。`cmd` 为 u32 原值（含 `0x80000000` 等高位标志），`offset` 为命令头的文件偏移，`size` 为含 8 字节头的 `cmdsize`。
+
 kind=wasm 且不加 `--sections` 时，`wasm` 为：
 
 ```json
@@ -571,7 +634,7 @@ kind=tiff 时，`tiff` 为：
 ```json
 {
   "tool": "headx",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "command": "headx",
   "ok": false,
   "result": {
@@ -622,7 +685,7 @@ kind=tiff 时，`tiff` 为：
 | `size` | int64 | stdin / 失败时 null | 逻辑字节数 |
 | `modified` | string | stdin / 失败时 null | UTC ISO-8601 |
 | `magic` | string | 失败时 null | 小写 hex，无空格 |
-| `bytes_read` | int64 | 失败时 null | 实际读入用于嗅探（及 `--entries` / `--chunks` / `--pe` / `--sections` 额外读取）的字节。`--sections` 跳过的 payload 不计入 |
+| `bytes_read` | int64 | 失败时 null | 实际读入用于嗅探（及 `--entries` / `--chunks` / `--pe` / `--sections` / `--load-commands` 额外读取）的字节。`--sections` 与 `--load-commands` 跳过的 payload 不计入 |
 | `error` | object | 成功时 null | `{code,message}` |
 | `pe` / `elf` / `macho` / `wasm` / `png` / `jpeg` / `gif` / `webp` / `bmp` / `tiff` / `zip` / `pdf` / `json` / `text` | object | 非对应 kind 时 null | 见下 |
 
@@ -630,7 +693,7 @@ kind=tiff 时，`tiff` 为：
 
 **`elf`**：`elf_class`（`32` / `64`）、`endian`（`le` / `be`）、`type`（`rel` / `exec` / `dyn` / `core` / `0xNNNN`）、`machine`（常见名或 `0xNNNN`）。
 
-**`macho`**：`fat`（bool）、`bits`（`32` / `64`，读不到则 null）、`endian`（`le` / `be`）、`cpu`（thin 有完整 cputype 时给出，fat 恒 null）、`filetype`（thin 有完整 filetype 时给出，fat 恒 null）、`nfat_arch`（fat 为整数，thin 恒 null）。映射见 §2.10。
+**`macho`**：`fat`（bool）、`bits`（`32` / `64`，读不到则 null）、`endian`（`le` / `be`）、`cpu`（thin 有完整 cputype 时给出，fat 恒 null）、`filetype`（thin 有完整 filetype 时给出，fat 恒 null）、`nfat_arch`（fat 为整数，thin 恒 null）。`--load-commands` 时另有 `load_commands`（对象数组，每项 `cmd` / `offset` / `size`；fat 为空数组）。映射见 §2.10 与 §2.16。
 
 **`wasm`**：`version`（无符号整数，little-endian u32 原样；常见为 1）。`--sections` 时另有 `sections`（对象数组，每项 `id` / `offset` / `size`；`version` 不是 1 时为空数组）。映射见 §2.15。
 
@@ -682,7 +745,7 @@ kind=tiff 时，`tiff` 为：
 
 ## 6. 非目标
 
-- ❌ 不做完整解析器（JPEG 熵解码、ZIP 解压/CRC/方法/大小、PNG CRC/像素解码、JSON 合法性/schema）。`--pe` 不等于 dumpbin：不解析导入符号、不读 delay-load。`--chunks` 只列类型与长度，不等于 pngcheck。Mach-O 不等于 `otool`：不解析 load command、不解码 fat slice。`--sections` 不等于 wasm-objdump：不解析 custom name、export、function、code，也不校验模块合法性。WebP 不等于 libwebp：不解码像素、不列 ANMF 动画帧。BMP 不解析像素偏移、压缩或颜色表；TIFF 不遍历 IFD/tag/strip/tile。
+- ❌ 不做完整解析器（JPEG 熵解码、ZIP 解压/CRC/方法/大小、PNG CRC/像素解码、JSON 合法性/schema）。`--pe` 不等于 dumpbin：不解析导入符号、不读 delay-load。`--chunks` 只列类型与长度，不等于 pngcheck。Mach-O 不等于 `otool`：`--load-commands` 只给出 thin 命令头的 `cmd` / `offset` / `size`，不解析 segment 内容、符号、rpath、dylib 名，不解码 fat slice，不反汇编。`--sections` 不等于 wasm-objdump：不解析 custom name、export、function、code，也不校验模块合法性。WebP 不等于 libwebp：不解码像素、不列 ANMF 动画帧。BMP 不解析像素偏移、压缩或颜色表；TIFF 不遍历 IFD/tag/strip/tile。
 - ❌ 不做写回、不修改文件、不解压，因此不做 `--dry-run`。
 - ❌ 不做 hexdump 替代品，不提供 `--hex` / `--dump`（本版明确不做）。
 - ❌ 不做 7z / tar。
@@ -707,7 +770,7 @@ xutils-cpp/
 │  └─ src/
 │     ├─ main.cpp
 │     ├─ cli/
-│     ├─ core/                 # 嗅探（含 Mach-O / WASM / WebP / BMP / TIFF）、路径探测、ZIP 中央目录、PNG chunk、PE 节表/导入摘要、WASM section 索引；禁依赖 CLI11
+│     ├─ core/                 # 嗅探（含 Mach-O / WASM / WebP / BMP / TIFF）、路径探测、ZIP 中央目录、PNG chunk、PE 节表/导入摘要、WASM section 索引、Mach-O load command 索引；禁依赖 CLI11
 │     └─ output/               # 双轨；nlohmann-json 只出现在本层
 └─ tests/headx/
 ```
@@ -718,10 +781,10 @@ xutils-cpp/
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| CLI11 | CLI 解析（平坦选项、短长 flag、`-vv`） | vcpkg `cli11` 已有 2.x | Boost.Program_options；手工 `getopt` | conventions §5 指定 C++ 用 CLI11；v0.9 不新增依赖 | N/A |
+| CLI11 | CLI 解析（平坦选项、短长 flag、`-vv`） | vcpkg `cli11` 已有 2.x | Boost.Program_options；手工 `getopt` | conventions §5 指定 C++ 用 CLI11；v0.10 不新增依赖 | N/A |
 | nlohmann-json | `--json` envelope | vcpkg `nlohmann-json` 已有 3.x | jsoncpp；手写拼接 | 与 hashx 同源；仅 output 层引用 | N/A |
 | doctest | 单测与命令级测试驱动 | vcpkg `doctest` 已有 2.x | Catch2 | 与 hashx 一致。**仅测试，不入发布物** | N/A |
-| C++20 标准库 | `filesystem` / `span` / 二进制读 | 实现自带 | libpeconv；llvm Object；llvm MachO；wasm-tools；libwebp；libtiff | 只读既有格式头、BMP DIB 固定字段、TIFF 四字节魔数与 WASM section 头，不需要完整对象、WASM 或图像库；避免新 vcpkg 依赖 | N/A |
+| C++20 标准库 | `filesystem` / `span` / 二进制读 | 实现自带 | libpeconv；llvm Object；llvm MachO；wasm-tools；libwebp；libtiff | 只读既有格式头、BMP DIB 固定字段、TIFF 四字节魔数、WASM section 头与 Mach-O load command 头，不需要完整对象、WASM 或图像库；避免新 vcpkg 依赖 | N/A |
 
 不链接 OpenSSL（那是 hashx 的）。根 `CMakeLists.txt` 的 `find_package(OpenSSL)` 保留给 hashx，headx 目标不使用。本机 `VCPKG_ROOT` 用 scoop vcpkg；`vcpkg.json` 不追加依赖。
 
@@ -765,6 +828,13 @@ xutils-cpp/
 - 超过 100000 项时只保留前 100000 项。
 - version≠1 → `sections` 为空数组，不扫描。
 - stdin 前缀内完整的 section 列入，跨出 64 KiB 前缀的下一项不列入。
+- Mach-O `--load-commands`（全部合成字节，不读本机真实 Mach-O）：thin 32/64 × LE/BE 四种变体列出相同的 `cmd` / `offset` / `size`；0 条命令为空数组；未知 cmd 与 `0x80000000` 高位标志原样保留。
+- fat 输出空数组且不进入 slice；Java-like `CAFEBABE` 不是 macho，`--load-commands` 不产生 `macho`。
+- 短头（28 / 32 字节不足）为空数组；`cmdsize < 8`、32 位非 4 对齐、64 位非 8 对齐时停止并保留此前项；`ncmds` 多于 `sizeofcmds` 可容纳、`sizeofcmds` 多于 `ncmds` 所需两种矛盾各自按先到者停止；跨越声明终点或文件终点的命令不列入；`ncmds` / `sizeofcmds` 取 `UINT32_MAX` 不溢出；声明近 4 GiB 的 `cmdsize` 不分配。
+- 超过 100000 条时只保留前 100000 条，不读第 100001 条命令头。
+- 可 seek 大 payload：越过 64 KiB 前缀的命令只读 8 字节命令头，`bytes_read = 65536 + 8`，不含 payload；尾部命令超出文件时保留此前项。
+- stdin 只用 64 KiB 前缀：恰好落在边界的命令列入，少 1 字节则不列入，跨出前缀的下一项不列入。
+- 不开 `--load-commands` 时无 `load_commands`；非 macho 忽略该 flag。
 - 合成 `RIFF....WEBP` + VP8X canvas 10×20 → `kind=webp`，宽高 10 / 20。
 - 合成 VP8 / VP8L 最小头 → 同样给出整数宽高。
 - 仅 12 字节 `RIFF....WEBP`（无 chunk）→ `kind=webp`，`width` / `height` 为 `null`。
@@ -776,8 +846,8 @@ xutils-cpp/
 
 ### 8.2 命令级 golden（人类轨 + `--json`）
 
-- §2.6 六条示例逐条对应测试。
-- `-q` 只输出 `text`（加 `--entries` 的非 zip、加 `--chunks` 的非 png、加 `--sections` 的非 wasm 仍只输出 `text`）。
+- §2.6 七条示例逐条对应测试。
+- `-q` 只输出 `text`（加 `--entries` 的非 zip、加 `--chunks` 的非 png、加 `--sections` 的非 wasm、加 `--load-commands` 的非 macho 仍只输出 `text`）。
 - `-q --pe` 成功 PE 仍只输出 `pe`；非 PE 无 stdout kind（失败条目）。
 - `-` stdin JSON 对象 → `kind=json`，`size`/`modified` 为 JSON null。
 - 目录 → 退出码 3。
@@ -806,6 +876,11 @@ xutils-cpp/
 - 非 WASM 的 JSON 含 `wasm: null`；人类轨无 WASM `Version:` 行（文本夹具无该键值）。`--sections` 打文本夹具与默认输出相同。
 - 临时合成多 section 的 wasm：`--sections --json` 与人类轨给出同一组 `id` / `offset` / `size`；`-q --sections` 仍只输出 `wasm`。
 - stdin `--sections` 在 64 KiB 前缀边界只保留完整项。
+- 临时合成 thin Mach-O 四种变体：`--load-commands --json` 与人类轨（`Load cmds:` + `cmd offset size` 行）给出同一组数值；`-q --load-commands` 仍只输出 `macho`；不加该 flag 时 JSON 无 `load_commands` 键、人类轨无 `Load cmds:` 行。
+- 临时合成 0 命令、fat、短头、小 cmdsize、错对齐、数量矛盾、越界的 Mach-O：`--load-commands` 退出码 0，保留完整项，`bytes_read` 等于文件长度。
+- stdin 恰好 64 KiB 的 thin Mach-O：边界上的命令列入，少 1 字节时不列入。
+- 可 seek 大 payload：`--load-commands` 的 `bytes_read = 65536 + 8`，不加 flag 时为 65536。
+- `--pe --load-commands` 打合成 macho → 退出码 3、stdout 空；打合成 PE → `kind=pe`、`macho=null`；不存在路径仍为 4。
 - 临时合成 RIFF/WEBP：`--json` 给出 `kind=webp` 与 `webp.width` / `webp.height`；`-q` 只输出 `webp`；人类轨出现 `Width:` / `Height:`。
 - stdin 最小 WebP → `kind=webp`，`size`/`modified` 为 JSON null。
 - `--pe` 打合成 webp → 退出码 3。
@@ -823,7 +898,7 @@ xutils-cpp/
 - POSIX：临时 FIFO、指向 FIFO 的符号链接、Unix socket（或同等可安全构造的特殊节点）在打开前拒绝，退出码 **3** / `invalid_input`。普通文件与指向普通文件的符号链接仍识别。单路径人类轨错误在 stderr、`--json` 为 `invalid_input`；多路径成功与失败并存时退出码取最大值且 `error.code="partial_failure"`。测试有超时，只回收自己创建的进程。Windows 不跑这组节点。
 - ZIP 中央目录文件名使用 `/`（ZIP 约定），不断言本机路径分隔符。
 - PE 节名与 DLL 名按文件内字节，不断言本机路径分隔符。
-- Mach-O 魔数与头字段按文件内字节序，不断言宿主 endian。
+- Mach-O 魔数、头字段与 load command 头按文件内字节序，不断言宿主 endian。合成 Mach-O 用例在 Windows / Linux 运行，**不**等于 macOS 平台验证。
 - WASM version 按文件内 little-endian 读取，section 长度按无符号 LEB128 读取，不断言宿主 endian。
 - WebP 宽高按文件内 little-endian / 24-bit 字段读取，不断言宿主 endian。
 - BMP DIB 字段固定按 little-endian 读取，负高度用宽整数取绝对值，不断言宿主 endian。
@@ -831,7 +906,7 @@ xutils-cpp/
 
 ### 8.4 退出码用例
 
-- 0：成功识别 text / unknown / zip `--entries` / png `--chunks` / pe `--pe` / macho / wasm / wasm `--sections`（含截断后保留已收集项）/ webp / bmp / tiff。
+- 0：成功识别 text / unknown / zip `--entries` / png `--chunks` / pe `--pe` / macho / macho `--load-commands`（含 fat 空数组与损坏后保留已收集项）/ wasm / wasm `--sections`（含截断后保留已收集项）/ webp / bmp / tiff。
 - 1：多文件中一个不存在（最大码 4，若两文件一成功一 I/O 则为 1；构造「一成功 + 一 io」较难，以「一成功 + 一 missing」断言最终 4 为准；另测全部成功中的 unknown 仍为 0）。
 - 2：无路径；未知 flag。
 - 3：目录；对非 PE 传 `--pe`；POSIX 上 FIFO、指向 FIFO 的符号链接、Unix socket（不打开）。
@@ -840,7 +915,7 @@ xutils-cpp/
 
 ### 8.5 smoke
 
-纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。保留临时 zip 的 `--entries`、临时 png 的 `--chunks`、`--pe`、合成 Mach-O / WASM / WebP / BMP / TIFF 用例，新增合成 WASM 的 `--sections` 实跑。`-V` 期望 `0.9.0`。不改 `samples/generate.ps1`。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。本版不改 workflow。
+纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。保留临时 zip 的 `--entries`、临时 png 的 `--chunks`、`--pe`、合成 Mach-O / WASM / WebP / BMP / TIFF 用例，新增合成 WASM 的 `--sections` 实跑。v0.10 新增合成 thin Mach-O（64 LE、32 BE）、fat 与截断 Mach-O 的 `--load-commands` 实跑（四种变体全集在单测与命令级测试中）。`--pe` 打产物自身仅在 Windows 断言列出节表；Linux/macOS 产物不是 PE，改为断言退出码 3 / `invalid_input`。`-V` 期望 `0.10.0`。不改 `samples/generate.ps1`。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。本版不改 workflow。
 
 ## 9. 发布
 
@@ -848,7 +923,7 @@ xutils-cpp/
 
 - 发布形态：`headx.exe` / `headx`。
 - 目标：`win-x64` 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `headx 0.9.0`。独立**附注**标签 `headx-v0.9.0`。不覆盖已有 `headx-v*` 标签。
+- `-V/--version` 输出 `headx 0.10.0`。独立**附注**标签 `headx-v0.10.0`。不覆盖已有 `headx-v*` 标签。
 - 语言标准：C++20。MSVC 19.4x（VS 2022）/ GCC 13+ / Clang 17+。
 
 | 目标 | 产物命名 |
@@ -868,8 +943,8 @@ xutils-cpp/
 | `xutils-cpp/vcpkg.json` | **不追加依赖**；本机 toolchain 用 scoop vcpkg |
 | `xutils-cpp/apps/headx` · `xutils-cpp/tests/headx` | 本版实现与测试 |
 | `.github/workflows/release-cpp.yml` | **不改**（`headx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | headx `-V` 期望改为 `0.9.0`；增加 WASM `--sections` 合成字节实跑，保留其他工具已有用例 |
-| `README.md` | headx 行升到 v0.9.0；保留其他工具已有行 |
+| `scripts/smoke.ps1` | headx `-V` 期望改为 `0.10.0`；增加 Mach-O `--load-commands` 合成字节实跑；`--pe` 打产物自身按平台分支（非 Windows 断言退出码 3）；保留其他工具已有用例 |
+| `README.md` | headx 行升到 v0.10.0；保留其他工具已有行 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、hashx/encx 源码 | 不碰 |
@@ -880,7 +955,7 @@ xutils-cpp/
 |--------|------|------|
 | `--hex <n>` | 前缀十六进制转储 | 须重新评估与「非 hexdump 替代品」边界。**本版明确不做** |
 | WASM custom name / export / function / code | 深字段 | 按需。v0.9 只索引 section 头，不解析这些内容 |
-| Mach-O load command / fat slice | 深字段 | 按需 |
+| Mach-O segment / section / 符号 / rpath / dylib 名、fat slice | 深字段 | 按需。v0.10 只索引 thin load command 头，不解析这些内容 |
 | delay-load / 导出表 | PE 更深字段 | 按需 |
 | `--guess` | 多候选与置信度 | 按需 |
 | man / completion | 对齐 pathx | 按需 |

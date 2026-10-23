@@ -3912,7 +3912,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.9\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.10\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -3967,15 +3967,26 @@ if ($needHeadx) {
                 $chunks[1].type -eq 'IEND' -and $chunks[1].length -eq 0
         }
 
-    Invoke-Case -Name '--pe 列出节表（产物自身）' -Exe $Headx -Expect 0 `
-        -CliArgs @('--pe', '--json', $Headx) `
-        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r)
-            $o = $r.StdOut | ConvertFrom-Json
-            $secs = @($o.result.files[0].pe.sections)
-            $o.ok -eq $true -and $o.result.files[0].kind -eq 'pe' -and $secs.Count -gt 0 -and
-                $null -ne $secs[0].name -and $null -ne $secs[0].virtual_size -and $null -ne $secs[0].raw_size
-        }
+    # 产物自身只在 Windows 上是 PE；其它平台是 ELF / Mach-O，--pe 应拒绝
+    if ($IsWindows) {
+        Invoke-Case -Name '--pe 列出节表（产物自身）' -Exe $Headx -Expect 0 `
+            -CliArgs @('--pe', '--json', $Headx) `
+            -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $secs = @($o.result.files[0].pe.sections)
+                $o.ok -eq $true -and $o.result.files[0].kind -eq 'pe' -and $secs.Count -gt 0 -and
+                    $null -ne $secs[0].name -and $null -ne $secs[0].virtual_size -and $null -ne $secs[0].raw_size
+            }
+    } else {
+        Invoke-Case -Name '--pe 拒绝非 PE 产物自身' -Exe $Headx -Expect 3 `
+            -CliArgs @('--pe', '--json', $Headx) `
+            -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.result.files[0].error.code -eq 'invalid_input'
+            }
+    }
 
     Invoke-Case -Name '--pe 用于非 PE 退出码 3' -Exe $Headx -Expect 3 `
         -CliArgs @('--pe', $headxReadme) `
@@ -3999,6 +4010,101 @@ if ($needHeadx) {
                 $o.result.files[0].macho.fat -eq $false -and
                 $o.result.files[0].macho.cpu -eq 'arm64' -and
                 $o.result.files[0].macho.filetype -eq 'execute'
+        }
+
+    # thin 64 LE：ncmds=2、sizeofcmds=40；cmd 0x19/24 字节 + 高位 cmd 0x80000022/16 字节
+    $headxLc64 = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v010-smoke-lc64le.bin'
+    $lc64Bytes = [byte[]](
+        @(0xCF, 0xFA, 0xED, 0xFE, 0x0C, 0x00, 0x00, 0x01,
+          0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+          0x02, 0x00, 0x00, 0x00, 0x28, 0x00, 0x00, 0x00,
+          0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00) +
+        @(0x19, 0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00) + (@(0) * 16) +
+        @(0x22, 0x00, 0x00, 0x80, 0x10, 0x00, 0x00, 0x00) + (@(0) * 8)
+    )
+    [System.IO.File]::WriteAllBytes($headxLc64, $lc64Bytes)
+    Invoke-Case -Name '--load-commands thin 64 LE' -Exe $Headx -Expect 0 `
+        -CliArgs @('--load-commands', '--json', $headxLc64) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $f = $o.result.files[0]
+            $lc = @($f.macho.load_commands)
+            $o.ok -eq $true -and $f.kind -eq 'macho' -and $f.bytes_read -eq 72 -and $lc.Count -eq 2 -and
+                $lc[0].cmd -eq 25 -and $lc[0].offset -eq 32 -and $lc[0].size -eq 24 -and
+                $lc[1].cmd -eq 2147483682 -and $lc[1].offset -eq 56 -and $lc[1].size -eq 16
+        }
+
+    Invoke-Case -Name '不加 --load-commands 无 load_commands 键' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxLc64) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.result.files[0].kind -eq 'macho' -and
+                -not ($o.result.files[0].macho.PSObject.Properties.Name -contains 'load_commands')
+        }
+
+    Invoke-Case -Name '--load-commands 人类轨列出命令' -Exe $Headx -Expect 0 `
+        -CliArgs @('--load-commands', $headxLc64) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'Load cmds:\s+2' -and $r.StdOut -match '2147483682 56 16' }
+
+    Invoke-Case -Name '-q --load-commands 只输出 kind' -Exe $Headx -Expect 0 `
+        -CliArgs @('-q', '--load-commands', $headxLc64) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'macho' }
+
+    # 截断：第二条命令声明 16 字节但文件只剩 8 字节，保留第一条
+    $headxLcTrunc = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v010-smoke-lc-trunc.bin'
+    [System.IO.File]::WriteAllBytes($headxLcTrunc, $lc64Bytes[0..63])
+    Invoke-Case -Name '--load-commands 截断保留已收集项' -Exe $Headx -Expect 0 `
+        -CliArgs @('--load-commands', '--json', $headxLcTrunc) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $lc = @($o.result.files[0].macho.load_commands)
+            $o.ok -eq $true -and $lc.Count -eq 1 -and $lc[0].offset -eq 32
+        }
+
+    # thin 32 BE：ncmds=1、sizeofcmds=12；cmd=1、cmdsize=12
+    $headxLc32 = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v010-smoke-lc32be.bin'
+    $lc32Bytes = [byte[]]@(
+        0xFE, 0xED, 0xFA, 0xCE, 0x00, 0x00, 0x00, 0x07,
+        0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0C,
+        0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x0C,
+        0x00, 0x00, 0x00, 0x00
+    )
+    [System.IO.File]::WriteAllBytes($headxLc32, $lc32Bytes)
+    Invoke-Case -Name '--load-commands thin 32 BE' -Exe $Headx -Expect 0 `
+        -CliArgs @('--load-commands', '--json', $headxLc32) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $lc = @($o.result.files[0].macho.load_commands)
+            $o.ok -eq $true -and $o.result.files[0].macho.endian -eq 'be' -and $lc.Count -eq 1 -and
+                $lc[0].cmd -eq 1 -and $lc[0].offset -eq 28 -and $lc[0].size -eq 12
+        }
+
+    $headxLcFat = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v010-smoke-lc-fat.bin'
+    [System.IO.File]::WriteAllBytes($headxLcFat, [byte[]]@(0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 0x02))
+    Invoke-Case -Name '--load-commands fat 输出空数组' -Exe $Headx -Expect 0 `
+        -CliArgs @('--load-commands', '--json', $headxLcFat) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $m = $o.result.files[0].macho
+            $o.ok -eq $true -and $m.fat -eq $true -and
+                ($m.PSObject.Properties.Name -contains 'load_commands') -and @($m.load_commands).Count -eq 0
+        }
+
+    Invoke-Case -Name '--load-commands 忽略非 Mach-O' -Exe $Headx -Expect 0 `
+        -CliArgs @('--load-commands', '--json', $headxReadme) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'text' -and $null -eq $o.result.files[0].macho
         }
 
     # 最小 WASM：\0asm + little-endian version=1（8 字节）
