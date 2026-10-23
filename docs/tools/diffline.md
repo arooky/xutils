@@ -1,8 +1,8 @@
 # diffline — 两个文本文件的行级差异摘要
 
-> 状态：v0.5.0 一侧 stdin · 技术栈：C#/.NET · 版本目标：0.5.0 · 日期：2026-10-22
+> 状态：v0.5.1 按侧解码 · 技术栈：C#/.NET · 版本目标：0.5.1 · 日期：2026-10-23
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.4.3 已发布非普通文件在打开前拒绝（`diffline-v0.4.3`，本版不覆盖）。v0.5 只允许 **左右两个输入里最多一个精确的 `-`** 表示从 stdin 读取文本字节。不改 Myers、不改 trim / collapse / ignore-case 顺序、不扩展完整 diff 或递归比较。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。不改 linex。
+> 分期依据：v0.4.3 已发布非普通文件在打开前拒绝（`diffline-v0.4.3`，本版不覆盖）。v0.5 只允许 **左右两个输入里最多一个精确的 `-`** 表示从 stdin 读取文本字节。不改 Myers、不改 trim / collapse / ignore-case 顺序、不扩展完整 diff 或递归比较。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。不改 linex。v0.5.1 只修复 v0.5.0 延后解码造成的错误优先级和 stdin 等待退化，不重做已完成的单侧 stdin，不新增 flag。
 
 ## 1. 一句话定位
 
@@ -27,7 +27,8 @@ diffline [options] <left> <right>
 | v0.4.1（已发布） | 无新 flag。平台拒绝的路径回到退出码 3；单侧空比较不再做平方分配 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `diffline-v0.4.0` |
 | v0.4.2（已发布） | 无新 flag。非 Windows 上超长文件名或超过 PATH_MAX 的路径按不存在处理，退出码 4；Windows 上超长组件仍是退出码 3 | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.4.2`；不覆盖 `diffline-v0.4.1` |
 | v0.4.3（已发布） | 无新 flag、无新 error.code。两个参数在打开前必须是普通文件：FIFO、字符设备（如 `/dev/null`）、指向 FIFO 的符号链接返回 `not_a_file`（退出码 3），不阻塞 | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.4.3`；不覆盖 `diffline-v0.4.2`。Windows 保留设备名仍是 `invalid_path` |
-| **v0.5.0（本版）** | 无新 flag、无新 error.code、不改 JSON `result` 字段。左右参数仍必须显式给出两个；其中最多一个精确的 `-` 表示从 stdin 读文本字节到 EOF。两个 `-` 在任何读取前返回用法错误 2 | 标签 `diffline-v0.5.0`（本版不覆盖 `diffline-v0.4.3`）；envelope 与 `-V` 为 `0.5.0`。`./-` 仍是普通文件。比较算法与相同/不同退出码不变 |
+| v0.5.0（已发布） | 无新 flag、无新 error.code、不改 JSON `result` 字段。左右参数仍必须显式给出两个；其中最多一个精确的 `-` 表示从 stdin 读文本字节到 EOF。两个 `-` 在任何读取前返回用法错误 2 | 标签 `diffline-v0.5.0`（不覆盖 `diffline-v0.4.3`）；envelope 与 `-V` 为 `0.5.0`。`./-` 仍是普通文件。比较算法与相同/不同退出码不变 |
+| **v0.5.1（本版）** | 无新 flag、无新 error.code、不改 JSON `result` 字段，不重做一侧 stdin。两个普通文件恢复左 `ReadFile`+`DecodeUtf8`、再右 `ReadFile`+`DecodeUtf8`。一侧为 `-` 时，先完整读取并解码普通文件，成功后才读取并解码 stdin | 标签 `diffline-v0.5.1`（本版不覆盖 `diffline-v0.5.0`）；envelope 与 `-V` 为 `0.5.1`。双 `-` 仍在读取前返回用法错误 2。比较算法、正常输入输出与路径错误分类不变 |
 | 更后（仅记录不实现） | `--mode json` / `--mode properties` 结构化比较 | 见 §6 |
 | 更后 | 目录递归 diff、统一 diff 正文、三路合并、补丁应用 | 明确非目标，见 §6 |
 
@@ -38,6 +39,8 @@ v0.4.2 兼容：命令面、Windows 路径拒绝规则与 JSON `result` 字段�
 v0.4.3 兼容：命令面、退出码表、JSON `result` 字段与错误码集合与 v0.4.2 相同，仅 envelope `version` 为 `0.4.3`。不存在、权限不足、目录、普通文件和 Windows 保留设备名的分类不变。非普通文件在打开前拒绝。
 
 v0.5.0 兼容：不传 `-` 时，路径检查、比较规则、人类轨布局、退出码与 JSON `result` 字段集合与 v0.4.3 相同，仅 envelope `version` 为 `0.5.0`。`-` 只在参数**精确等于**这一个字符时表示 stdin；`./-` 与其他路径仍按文件打开。结果里的 `left` / `right` 原样保留调用方写下的 `-`，不改成占位路径。
+
+v0.5.1 兼容：命令面、退出码表、JSON `result` 字段与错误码集合与 v0.5.0 相同，仅 envelope `version` 与 `-V` 为 `0.5.1`。v0.5.0 把两侧字节都读完才一起 `DecodeUtf8`，左侧非法 UTF-8 会被右侧 `not_found` 盖过；坏 UTF-8 普通文件与 stdin 组合时也会先等 stdin 关闭。本版恢复按侧解码：两个普通文件先左后右，每一侧读完立刻解码；只有一侧是 `-` 时，普通文件读取并解码成功后才读 stdin。因此仅含非法 UTF-8 的左文件配缺失的右文件返回 `invalid_encoding` / **3**，而不是 `not_found` / **4**。坏 UTF-8 普通文件在左右两种 stdin 位置上，都在 stdin 仍打开时返回 **3**，且 `--json` envelope 完整。文件不存在、目录、非普通文件仍按原分类，在读取 stdin 或打开会阻塞的目标之前失败。左路径本身缺失时仍是 `not_found` / **4**，不提前解码右侧。双 `-` 仍在任何读取前返回 **2**。路径 token 预检、stdin 原始字节、结果 `left` / `right` 原样 `-`、文件类型防护、比较算法与正常比较输出不变。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -50,7 +53,7 @@ v0.5.0 兼容：不传 `-` 时，路径检查、比较规则、人类轨布局�
 | `--ignore-space` | 比较前去掉每行首尾空白（§2.2.1）；缺省关闭 |
 | `--ignore-case` | 行比较改 OrdinalIgnoreCase（§2.2.2）；缺省关闭 |
 | `--collapse-space` | 比较前把行内连续空格/TAB 折成单个空格（§2.2.3）；缺省关闭 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.5.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.5.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -81,7 +84,8 @@ diffline samples/fixtures/tree/docs/README.md -
 - 空路径字符串 → 退出码 **3**
 - 当前平台拒绝的路径语法 → `error.code="invalid_path"`，退出码 **3**。包括非法字符，以及 Windows 上会落到设备或报路径语法错误的名字（如 `NUL`、`CON`、`NUL:`、`\\.\NUL`，以及含 `|`、`?`、`*` 的路径）。不打开这些路径，诊断不转发系统异常原文，也不把它们报成缺失（4）或权限不足（5）。本平台允许作为普通文件名创建的拼写（例如当前 Windows 上的 `nul.txt`）仍按普通文件处理：不存在是 **4**，读到内容再按行比较。Unix 上超长文件名或路径按不存在处理，退出码 **4**；Windows 上超长组件仍按本条拒绝
 - 非 stdin 的参数在打开前确认是普通文件。Unix 用跟随链接的 `statx` / `stat`；Windows 用 `CreateFileW(FILE_READ_ATTRIBUTES)` 加 `GetFileType`，非磁盘类型拒绝。FIFO、字符设备（`/dev/null`）以及指向它们的路径都是 `not_a_file`，不打开、不阻塞。目录与重解析点（含指向普通文件或 FIFO 的符号链接）仍在探测前拒绝，不跟随读取目标。读取中的异常按原分类结构化返回，不泄漏未处理异常
-- stdin 使用 `Console.OpenStandardInput` 读到 EOF，不用 `Console.In`（后者会把非法字节换成 U+FFFD）。非法 UTF-8 仍是 `invalid_encoding` / 退出码 **3**，来源名是 `-`。只有一侧是 `-` 时，先完成另一侧的路径检查与读取，再读 stdin；另一侧已经失败时不读 stdin
+- 两个参数都是普通文件时，按左 `ReadFile` + `DecodeUtf8`、再右 `ReadFile` + `DecodeUtf8`。左侧解码失败就不再读取右侧，所以左侧非法 UTF-8 优先于右侧不存在、目录或非普通文件。左路径先失败时仍用原来的路径错误分类，不解码右侧
+- stdin 使用 `Console.OpenStandardInput` 读到 EOF，不用 `Console.In`（后者会把非法字节换成 U+FFFD）。非法 UTF-8 仍是 `invalid_encoding` / 退出码 **3**，来源名是 `-`。只有一侧是 `-` 时，先完整读取并解码另一侧普通文件，成功后才读取并解码 stdin；普通文件已经失败（含非法 UTF-8、不存在、目录、非普通文件）时不读 stdin
 
 行规则（v0.4 定稿；缺省与 v0.3 / v0.2 / v0.1 相同）：
 
@@ -172,7 +176,7 @@ first      4
 - 两个参数都是精确的 `-` → 退出码 **2**（`error.code="usage"`）。在打开文件或读取 stdin 之前返回；stdin 不关闭也不等待。此时已进入命令动作，`--json` 给出 envelope
 - 空路径、当前平台拒绝的路径语法 → `error.code="invalid_path"`，退出码 **3**。Unix 上超长文件名或路径按不存在处理，退出码 **4**
 - 路径存在但不是普通文件（目录、重解析点、FIFO、字符设备等）→ `error.code="not_a_file"`，退出码 **3**。在打开前判定，FIFO 不会阻塞
-- 非法 UTF-8 → `error.code="invalid_encoding"`，退出码 **3**
+- 非法 UTF-8 → `error.code="invalid_encoding"`，退出码 **3**。两个普通文件先解码左侧：左侧非法时不再读取右侧。与 stdin 组合时，普通文件非法 UTF-8 在读取 stdin 之前返回，stdin 不关闭也不等待
 - 路径不存在 → `error.code="not_found"`，退出码 **4**。Unix 上超长文件名或超过 PATH_MAX 的路径同样是 **4**，消息为 `path does not exist: '<path>'`
 - 无权读取 → `error.code="permission_denied"`，退出码 **5**
 
@@ -211,7 +215,7 @@ diffline samples/fixtures/tree/docs/README.md -
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | 预留（v0.4 无超时控制，不会出现） |
 
-v0.5 实际可能出现的退出码：0、1、2、3、4、5。与 v0.4.3 / v0.3 / v0.2 / v0.1 相同，无新增自定义码。
+v0.5.1 实际可能出现的退出码：0、1、2、3、4、5。与 v0.5.0 / v0.4.3 / v0.3 / v0.2 / v0.1 相同，无新增自定义码。错误优先级变化不新增退出码：左侧非法 UTF-8 配右侧缺失从 **4** 改回 **3**。
 
 ## 4. JSON 输出
 
@@ -222,7 +226,7 @@ v0.5 实际可能出现的退出码：0、1、2、3、4、5。与 v0.4.3 / v0.3 
 ```json
 {
   "tool": "diffline",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "diffline",
   "ok": true,
   "result": {
@@ -244,7 +248,7 @@ v0.5 实际可能出现的退出码：0、1、2、3、4、5。与 v0.4.3 / v0.3 
 ```json
 {
   "tool": "diffline",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "diffline",
   "ok": false,
   "result": {
@@ -328,7 +332,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 | System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/linex 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
 | System.Text.Json | envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成 | ✅ |
 
-无第三方 diff 库（Myers 自实现）。测试依赖（xunit 等）不入发布物。v0.5 不新增依赖。
+无第三方 diff 库（Myers 自实现）。测试依赖（xunit 等）不入发布物。v0.5 与 v0.5.1 都不新增依赖。
 
 ## 8. AOT 发布配置（C# 线）
 
@@ -339,7 +343,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `diffline.exe` |
 | `linux-x64` / `osx-arm64` | `diffline` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.1`。
 
 ## 9. 实现与测试要点
 
@@ -358,12 +362,13 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测跨平台用例：CRLF 与 LF 且行文本相同 → 退出码 0；UTF-8 中文行 Ordinal 比较；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；插入一行只计 1 个增块而不是整文件改块
 - 必测 Unix：300 字符的缺失文件名，以及总长超过 PATH_MAX 的缺失路径，都是退出码 4（`not_found`）。Windows 上超长组件仍是退出码 3
 - 打开前探测文件类型，通过后才 `ReadAllBytes`。Unix 跟随链接 `statx`/`stat`；Windows `CreateFileW(FILE_READ_ATTRIBUTES)` + `GetFileType`，非磁盘类型拒绝。目录、重解析点仍先按属性拒绝。Windows `NUL`/`CON` 等保留设备名仍是 `invalid_path`
-- 精确 `-` 不走路径探测。`Console.OpenStandardInput` 读到 EOF 后调用同一个 `DecodeUtf8` / `Split`。两个 `-` 在探测和读取之前抛 `usage`。只有一侧是 `-` 时先读另一侧文件，失败则不读 stdin。stdin 的 `IOException` / `UnauthorizedAccessException` 映射为 `invalid_path`（消息 `failed to read stdin`，退出码 3），不泄漏未处理异常
+- 精确 `-` 不走路径探测。`Console.OpenStandardInput` 读到 EOF 后调用同一个 `DecodeUtf8` / `Split`。两个 `-` 在探测和读取之前抛 `usage`。两个普通文件按左 `ReadFile`+`DecodeUtf8`、再右 `ReadFile`+`DecodeUtf8`。只有一侧是 `-` 时，先完整读取并解码另一侧普通文件，成功后才读取并解码 stdin。stdin 的 `IOException` / `UnauthorizedAccessException` 映射为 `invalid_path`（消息 `failed to read stdin`，退出码 3），不泄漏未处理异常
 - `./-` 按普通文件读取。名为 `-` 的文件要用 `./-` 访问；参数 `-` 不会打开当前目录里的这个文件
-- 必测 Linux：FIFO 在左右两个参数位、`/dev/null`、指向 FIFO 的符号链接都是退出码 3（`not_a_file`），`--json` 的 `error.code` 正确。FIFO 用例有超时保护，夹具在临时目录里由测试自己 `mkfifo` 并清理
+- 必测 Linux：FIFO 在左右两个参数位、`/dev/null`、指向 FIFO 的符号链接都是退出码 3（`not_a_file`），`--json` 的 `error.code` 正确。FIFO 用例有超时保护，夹具在临时目录里由测试自己 `mkfifo` 并清理。超时只终止测试自己启动的子进程
 - 必测 stdin：左右各一侧；空输入；UTF-8 BOM；非法 UTF-8；CR / LF / CRLF；无末尾换行；`--ignore-space` / `--ignore-case` / `--collapse-space`；人类轨与 `--json` 的 `left`/`right` 保留 `-`；两个 `-` 在 stdin 保持打开时迅速退出 2；`./-` 仍比较该文件且不消费用于制造差异的 stdin 字节
-- 交叉点（最小）：`scripts/smoke.ps1` 的 diffline 段把 `-V` 与 envelope `version` 期望改为 `0.5.0`，并用原始字节进程夹具覆盖一侧 stdin 与双 `-`（不走会改编码或换行的文本管道）。`README.md` diffline 行同步为 v0.5.0。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。不改其他工具行为，不改 `samples/generate.ps1`，不改 linex。本工具没有 completion / man 工件，不新造子命令
+- 必测解码顺序：左文件仅含非法 UTF-8、右文件不存在时，真实子进程退出码 3（`invalid_encoding`），不是 4。左右两种 stdin 位置在 stdin 保持打开时，坏 UTF-8 普通文件已经返回 3，且 `--json` envelope 完整。文件不存在、目录、非普通文件仍在读取 stdin 之前按原分类失败。左路径缺失配右侧坏 UTF-8 仍是 4
+- 交叉点（最小）：`scripts/smoke.ps1` 的 diffline 段把 `-V` 与 envelope `version` 期望改为 `0.5.1`，保留原始字节一侧 stdin 与双 `-`，并覆盖坏左文件配缺失右文件、以及 stdin 仍打开时的坏普通文件。`README.md` diffline 行同步为 v0.5.1。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。不改其他工具行为，不改 `samples/generate.ps1`，不改 linex，不改全局规范与依赖。本工具没有 completion / man 工件，不新造子命令
 
-## 10. v0.5 范围冻结
+## 10. v0.5.1 范围冻结
 
-本版只交付 §2.0 本版行：一侧 stdin。完整 diff 正文、目录递归、`--mode json/properties`、路径列表批处理、man / completion 子命令不得以“顺便”名义进入本版。
+v0.5.0 已交付一侧 stdin。本版只修复延后解码造成的错误优先级和 stdin 等待退化，不重做该功能，不新增 flag，不改比较算法、JSON schema、正常输入输出或既有路径错误分类。完整 diff 正文、目录递归、`--mode json/properties`、路径列表批处理、man / completion 子命令不得以“顺便”名义进入本版。

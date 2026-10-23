@@ -93,7 +93,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("diffline 0.5.0\n", r.StdOut);
+        Assert.Equal("diffline 0.5.1\n", r.StdOut);
     }
 
     [Theory]
@@ -157,7 +157,7 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("different", env.GetProperty("error").GetProperty("code").GetString());
@@ -207,7 +207,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -273,7 +273,7 @@ public class CliTests
         CliResult r = Run("--json", "--ignore-case", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -355,7 +355,7 @@ public class CliTests
         CliResult r = Run("--json", "--collapse-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -900,6 +900,28 @@ public class CliTests
         Assert.DoesNotContain("different", r.StdOut);
     }
 
+    /// <summary>
+    /// 左文件仅含 0xFF、右文件不存在时必须是 invalid_encoding/3。
+    /// 左路径先缺失时仍是 not_found/4，不提前解码右侧坏字节。真实子进程，超时只杀该进程。
+    /// </summary>
+    [Fact]
+    public void BadLeftUtf8_MissingRight_IsInvalidEncoding()
+    {
+        using var tmp = new TempDir();
+        string bad = tmp.WriteBytes("bad-left.txt", [0xFF]);
+        string missing = Path.Combine(tmp.Root, "missing-right.txt");
+        CliResult json = RunBounded(5_000, "--json", bad, missing);
+        AssertJsonFailure(json, ExitCodes.InvalidInput, "invalid_encoding", $"invalid UTF-8 encoding: '{bad}'");
+        Assert.DoesNotContain("not_found", json.StdOut);
+        Assert.DoesNotContain("does not exist", json.StdOut);
+
+        string badRight = tmp.WriteBytes("bad-right.txt", [0xFF]);
+        string missingLeft = Path.Combine(tmp.Root, "missing-left.txt");
+        CliResult leftMissing = RunBounded(5_000, "--json", missingLeft, badRight);
+        AssertJsonFailure(leftMissing, ExitCodes.NotFound, "not_found", $"path does not exist: '{missingLeft}'");
+        Assert.DoesNotContain("invalid_encoding", leftMissing.StdOut);
+    }
+
     [Fact]
     public void MissingAndDirectory_AreNotConfused()
     {
@@ -1153,7 +1175,7 @@ public class CliTests
         CliResult r = RunPipe(payload, null, SideArgs(stdinIsLeft, file, "--json"));
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
         JsonElement result = env.GetProperty("result");
@@ -1324,6 +1346,22 @@ public class CliTests
         Directory.CreateDirectory(dir);
         CliResult json = RunHeldStdin(2_000, tmp.Root, SideArgs(stdinIsLeft, dir, "--json"));
         AssertJsonFailure(json, ExitCodes.InvalidInput, "not_a_file", $"not a regular file: '{dir}'");
+    }
+
+    /// <summary>
+    /// 坏 UTF-8 普通文件与 stdin 组合时，stdin 保持打开也必须先返回完整 envelope。
+    /// 超时只结束本测试启动的 diffline。
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BadFileUtf8_HeldStdin_ReturnsBeforeStdinCloses(bool stdinIsLeft)
+    {
+        using var tmp = new TempDir();
+        string bad = tmp.WriteBytes("bad-peer.txt", [0xFF]);
+        CliResult json = RunHeldStdin(5_000, null, SideArgs(stdinIsLeft, bad, "--json"));
+        AssertJsonFailure(json, ExitCodes.InvalidInput, "invalid_encoding", $"invalid UTF-8 encoding: '{bad}'");
+        Assert.DoesNotContain("not_found", json.StdOut);
     }
 
     [Fact]
@@ -1669,7 +1707,7 @@ public class CliTests
         Assert.Equal("", r.StdErr);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);

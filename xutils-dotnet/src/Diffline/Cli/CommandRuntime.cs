@@ -7,7 +7,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Diffline;
 
 /// <summary>
-/// 命令运行骨架：读取两个文件、调用纯函数核心、双轨输出与异常映射（conventions §3）。
+/// 命令运行骨架：按侧读取并解码、调用纯函数核心、双轨输出与异常映射（conventions §3）。
 /// 装配由 Cli/Commands/RootCommand 负责，执行编排收敛到本类。读文件是 I/O。
 /// </summary>
 internal static partial class CommandRuntime
@@ -38,27 +38,25 @@ internal static partial class CommandRuntime
             ValidatePathToken(left);
             ValidatePathToken(right);
 
-            // 只有一侧是 "-" 时先完成另一侧的路径检查与读取。那一侧失败就不读 stdin。
-            byte[] leftBytes;
-            byte[] rightBytes;
+            // 每一侧读完立刻解码。两个普通文件先左后右，左侧非法 UTF-8 不再被右侧缺失盖过。
+            // 只有一侧是 "-" 时，先完整读取并解码普通文件；成功后才读取并解码 stdin。
+            string leftText;
+            string rightText;
             if (left == "-")
             {
-                rightBytes = ReadFile(right);
-                leftBytes = ReadStdin();
+                rightText = ReadAndDecodeFile(right);
+                leftText = ReadAndDecodeStdin();
             }
             else if (right == "-")
             {
-                leftBytes = ReadFile(left);
-                rightBytes = ReadStdin();
+                leftText = ReadAndDecodeFile(left);
+                rightText = ReadAndDecodeStdin();
             }
             else
             {
-                leftBytes = ReadFile(left);
-                rightBytes = ReadFile(right);
+                leftText = ReadAndDecodeFile(left);
+                rightText = ReadAndDecodeFile(right);
             }
-
-            string leftText = LineSplitter.DecodeUtf8(leftBytes, left);
-            string rightText = LineSplitter.DecodeUtf8(rightBytes, right);
             string[] leftLines = LineSplitter.Split(leftText);
             string[] rightLines = LineSplitter.Split(rightText);
             if (ctx.IgnoreSpace)
@@ -101,10 +99,18 @@ internal static partial class CommandRuntime
         }
     }
 
+    /// <summary>读取普通文件并立刻严格解码。解码失败时调用方尚未碰下一侧。</summary>
+    private static string ReadAndDecodeFile(string path)
+        => LineSplitter.DecodeUtf8(ReadFile(path), path);
+
+    /// <summary>读取 stdin 原始字节并立刻严格解码。来源名保持调用方写下的 <c>-</c>。</summary>
+    private static string ReadAndDecodeStdin()
+        => LineSplitter.DecodeUtf8(ReadStdin(), "-");
+
     /// <summary>
     /// 从 stdin 读到 EOF 的原始字节。必须用 <see cref="Console.OpenStandardInput"/>，
     /// 不能用 <see cref="Console.In"/>：文本解码会把非法 UTF-8 换成 U+FFFD，退出码 3 不再发生。
-    /// 调用方已排除两个参数都是 "-"。
+    /// 调用方已排除两个参数都是 "-"，并且另一侧普通文件已经读取并解码成功。
     /// </summary>
     private static byte[] ReadStdin()
     {
