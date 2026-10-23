@@ -25,6 +25,8 @@ struct HashReport {
     std::vector<FileEntry> files;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
+    // 路径清单整体失败：JSON result 为 null，人类轨只写 stderr。
+    bool suppress_result = false;
 };
 
 struct CompareSide {

@@ -3662,7 +3662,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.9\.0' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.10\.0' }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
         -CliArgs @('hash', $hashxMain) `
@@ -3762,6 +3762,62 @@ if ($needHashx) {
         -CliArgs @('verify', '-') -StdIn @($hashxGnuStdin) `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
         -Validate { param($r) $r.StdOut -match 'OK' -and $r.StdOut -notmatch 'FAILED' }
+
+    $hashxListTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hashx-smoke-list-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $hashxListTmp | Out-Null
+    try {
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        $listFile = Join-Path $hashxListTmp 'paths.txt'
+        [System.IO.File]::WriteAllText($listFile, ($hashxMain + "`r`n" + $hashxReadme + "`n" + $hashxMain + "`n"), $utf8)
+        Invoke-Case -Name 'hash --files-from 清单文件保序保重复' -Exe $Hashx -Expect 0 `
+            -CliArgs @('hash', '--files-from', $listFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $lines = @($r.StdOut -split "`r?`n" | Where-Object { $_ -ne '' })
+                $lines.Count -eq 3 -and $lines[0] -eq ('{0}  {1}' -f $hashxHex, $hashxMain) -and
+                    $lines[1].EndsWith('  ' + $hashxReadme) -and $lines[2] -eq $lines[0]
+            }
+
+        Invoke-Case -Name 'hash --files-from --json' -Exe $Hashx -Expect 0 `
+            -CliArgs @('hash', '--json', '--files-from', $listFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.command -eq 'hash' -and @($o.result.files).Count -eq 3 -and
+                    $o.result.files[0].path -eq $hashxMain -and $o.result.files[0].hash -eq $hashxHex
+            }
+
+        Invoke-Case -Name 'hash --files-from 清单不存在退出 4' -Exe $Hashx -Expect 4 `
+            -CliArgs @('hash', '--json', '--files-from', (Join-Path $hashxListTmp 'missing.txt')) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $null -eq $o.result -and $o.error.code -eq 'not_found'
+            }
+
+        Invoke-Case -Name 'hash --files-from 与位置路径混用退出 2' -Exe $Hashx -Expect 2 `
+            -CliArgs @('hash', '--files-from', $listFile, $hashxMain) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
+    }
+    finally {
+        if (Test-Path -LiteralPath $hashxListTmp) {
+            Remove-Item -LiteralPath $hashxListTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    Invoke-Case -Name 'hash --files-from - stdin 清单' -Exe $Hashx -Expect 0 `
+        -CliArgs @('hash', '--files-from', '-') -StdIn @($hashxMain) `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim() -eq ('{0}  {1}' -f $hashxHex, $hashxMain) }
+
+    Invoke-Case -Name 'hash --files-from - 记录为 - 退出 3' -Exe $Hashx -Expect 3 `
+        -CliArgs @('hash', '--json', '--files-from', '-') -StdIn @('-') `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $null -eq $o.result -and $o.error.code -eq 'invalid_input'
+        }
 
     $hashxStrictTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hashx-smoke-strict-" + [guid]::NewGuid().ToString('N'))
     $hashxStrictTree = Join-Path $hashxStrictTmp 'tree'

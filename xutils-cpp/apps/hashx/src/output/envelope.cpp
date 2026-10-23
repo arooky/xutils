@@ -92,6 +92,14 @@ void write_error_envelope(std::ostream& out, std::string_view command, std::stri
 }
 
 void write_hash(std::ostream& out, std::ostream& err, const HashReport& report, const RenderOptions& opts) {
+    if (report.suppress_result) {
+        if (opts.json) {
+            dump(out, envelope("hash", false, nullptr, report.error));
+        } else if (report.error) {
+            err << "hashx: " << report.error->message << '\n';
+        }
+        return;
+    }
     if (opts.json) {
         nlohmann::json result;
         result["algorithm"] = report.algorithm;

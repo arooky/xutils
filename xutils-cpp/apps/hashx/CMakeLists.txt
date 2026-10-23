@@ -1,5 +1,5 @@
 # hashx 可执行文件 + 可单测的 core/output 静态库。
-set(HASHX_VERSION_VALUE "0.9.0")
+set(HASHX_VERSION_VALUE "0.10.0")
 
 find_package(blake3 CONFIG REQUIRED)
 
@@ -8,6 +8,7 @@ add_library(hashx_core STATIC
   src/core/digest.cpp
   src/core/diff.cpp
   src/core/duplicates.cpp
+  src/core/files_from.cpp
   src/core/fsx.cpp
   src/core/glob.cpp
   src/core/gnu_checksum.cpp

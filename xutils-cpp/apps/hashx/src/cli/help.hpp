@@ -52,6 +52,11 @@ inline constexpr std::string_view kExampleVerifyExclude =
 inline constexpr std::string_view kExampleVerifyStdin =
     "hashx manifest samples/fixtures/tree --json | hashx verify -";
 
+inline constexpr std::string_view kExampleHashFilesFrom = "hashx hash --files-from paths.txt";
+
+inline constexpr std::string_view kExampleHashFilesFromStdin =
+    "echo samples/fixtures/tree/src/main.cpp | hashx hash --files-from -";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   hashx hash samples/fixtures/tree/src/main.cpp
@@ -73,6 +78,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   hashx diff --exclude "docs" samples/fixtures/tree samples/fixtures/tree
   hashx verify --strict --exclude "*.bin" tree.hashes.json
   hashx manifest samples/fixtures/tree --json | hashx verify -
+  hashx hash --files-from paths.txt
+  echo samples/fixtures/tree/src/main.cpp | hashx hash --files-from -
 
 退出码：
   0 成功

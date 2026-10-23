@@ -4,6 +4,7 @@
 #include "core/diff.hpp"
 #include "core/duplicates.hpp"
 #include "core/exit_codes.hpp"
+#include "core/files_from.hpp"
 #include "core/fsx.hpp"
 #include "core/glob.hpp"
 #include "core/gnu_checksum.hpp"
@@ -126,6 +127,19 @@ output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::s
         report.error = output::ErrorInfo{"partial_failure", "哈希失败"};
     }
     return report;
+}
+
+output::HashReport exec_hash_files_from(const GlobalOptions& opts, const std::string& source) {
+    const auto list = core::load_files_from(source);
+    if (!list.ok) {
+        output::HashReport report;
+        report.algorithm = canon_algo(opts.algorithm);
+        report.exit_code = list.exit_code;
+        report.suppress_result = true;
+        report.error = output::ErrorInfo{list.error_code, list.error_message};
+        return report;
+    }
+    return exec_hash(opts, list.paths);
 }
 
 output::CompareReport exec_compare(const GlobalOptions& opts, const std::string& left, const std::string& right,

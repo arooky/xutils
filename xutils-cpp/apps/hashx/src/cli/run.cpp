@@ -94,11 +94,25 @@ int run(int argc, char** argv) {
         ->each([&](const std::string&) { opts.algorithm_explicit = true; });
 
     std::vector<std::string> hash_paths;
+    std::string hash_files_from;
     auto* hash = app.add_subcommand("hash", "计算文件内容哈希");
-    hash->add_option("paths", hash_paths, "文件路径")->required();
+    auto* hash_paths_opt = hash->add_option("paths", hash_paths, "文件路径；精确的 - 表示哈希标准输入内容");
+    auto* files_from_opt =
+        hash->add_option("--files-from", hash_files_from, "从清单文件逐行读取路径；精确的 - 表示从标准输入读清单")
+            ->multi_option_policy(CLI::MultiOptionPolicy::Throw);
+    hash_paths_opt->excludes(files_from_opt);
     hash->callback([&]() {
         command = "hash";
-        auto report = exec_hash(opts, hash_paths);
+        output::HashReport report;
+        if (files_from_opt->count() > 0) {
+            report = exec_hash_files_from(opts, hash_files_from);
+        } else if (hash_paths.empty()) {
+            report.exit_code = core::kExitUsage;
+            report.suppress_result = true;
+            report.error = output::ErrorInfo{"usage_error", "hash 需要路径参数或 --files-from"};
+        } else {
+            report = exec_hash(opts, hash_paths);
+        }
         output::write_hash(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
     });
