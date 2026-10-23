@@ -57,7 +57,8 @@ internal static class JsonChecker
         bool pretty = false,
         bool duplicateKeys = false,
         string? jsonPointer = null,
-        string? expectedType = null)
+        string? expectedType = null,
+        bool sortKeys = false)
     {
         ReadOnlySpan<byte> payload = StripBom(utf8);
         int bytes = payload.Length;
@@ -78,7 +79,7 @@ internal static class JsonChecker
             int? propertyCount = root.ValueKind == JsonValueKind.Object ? CountProperties(root) : null;
             int? elementCount = root.ValueKind == JsonValueKind.Array ? root.GetArrayLength() : null;
             int depth = MeasureDepth(root);
-            string? prettyText = pretty ? FormatPretty(root) : null;
+            string? prettyText = pretty ? FormatPretty(root, sortKeys) : null;
             DuplicateHit[]? duplicates = duplicateKeys ? FindDuplicateKeys(payload) : null;
             if (duplicates is { Length: > 0 })
             {
@@ -177,15 +178,62 @@ internal static class JsonChecker
         return "";
     }
 
-    private static string FormatPretty(JsonElement root)
+    /// <summary>
+    /// 美化重序列化（2 空格、LF、末尾换行）。<paramref name="sortKeys"/> 时递归按解码后键名 Ordinal 稳定排序对象成员，
+    /// 重复键全部保留且保持原相对顺序；数组元素不重排。
+    /// </summary>
+    internal static string FormatPretty(JsonElement root, bool sortKeys = false)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, PrettyWriterOptions))
         {
-            root.WriteTo(writer);
+            if (sortKeys)
+            {
+                WriteSorted(root, writer);
+            }
+            else
+            {
+                root.WriteTo(writer);
+            }
         }
 
         return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
+    }
+
+    private static void WriteSorted(JsonElement element, Utf8JsonWriter writer)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+            {
+                var members = new List<(string Name, JsonElement Value)>();
+                foreach (JsonProperty property in element.EnumerateObject())
+                {
+                    members.Add((property.Name, property.Value));
+                }
+
+                writer.WriteStartObject();
+                // OrderBy 是稳定排序：同名键按原文出现顺序写出，不丢键。
+                foreach ((string name, JsonElement value) in members.OrderBy(m => m.Name, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(name);
+                    WriteSorted(value, writer);
+                }
+                writer.WriteEndObject();
+                break;
+            }
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (JsonElement child in element.EnumerateArray())
+                {
+                    WriteSorted(child, writer);
+                }
+                writer.WriteEndArray();
+                break;
+            default:
+                element.WriteTo(writer);
+                break;
+        }
     }
 
     /// <summary>把节点重序列化为紧凑 JSON 并追加末尾 LF（设计文档 §2.2 --get 人类轨）。</summary>

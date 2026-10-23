@@ -1116,7 +1116,7 @@ if ($needJsoncheck) {
 
     Invoke-Case -Name '--version 输出' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.5.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.6.0' }
 
     Invoke-Case -Name '合法对象文件' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @($jsonObject) `
@@ -1128,7 +1128,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.5.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.6.0' -and
                 $o.command -eq 'jsoncheck' -and $null -eq $o.error -and
                 $o.result.valid -eq $true -and $o.result.root_kind -eq 'object'
         }
@@ -1199,7 +1199,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.5.0' -and $o.result.valid -eq $true -and
+            $o.ok -eq $true -and $o.version -eq '0.6.0' -and $o.result.valid -eq $true -and
                 $o.result.root_kind -eq 'object' -and $o.result.expected_type -eq 'object' -and
                 $null -eq $o.error
         }
@@ -1211,6 +1211,29 @@ if ($needJsoncheck) {
             $r.StdOut -match 'invalid' -and $r.StdOut -match "expected root type 'array', found 'object'" -and
                 $r.StdOut -notmatch 'line='
         }
+
+    $sortedPretty = "{`n  `"a`": [`n    {`n      `"x`": 2,`n      `"y`": 1`n    },`n    2,`n    1`n  ],`n  `"b`": 1,`n  `"b`": 3`n}`n"
+    Invoke-Case -Name '--pretty --sort-keys 人类轨' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--pretty', '--sort-keys', '-') `
+        -StdIn @('{"b":1,"a":[{"y":1,"x":2},2,1],"b":3}') `
+        -Validate { param($r) $r.StdOut -ceq $sortedPretty.TrimEnd("`n") }
+
+    Invoke-Case -Name '--pretty --sort-keys --json 同源' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--json', '--pretty', '--sort-keys', '-') `
+        -StdIn @('{"b":1,"a":[{"y":1,"x":2},2,1],"b":3}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.version -eq '0.6.0' -and $o.result.pretty -ceq $sortedPretty
+        }
+
+    Invoke-Case -Name '--sort-keys 缺 --pretty（用法错误）' -Exe $Jsoncheck -Expect 2 `
+        -CliArgs @('--sort-keys', 'no-such-jsoncheck-file.json') `
+        -Validate { param($r) $r.StdErr -match '--sort-keys requires --pretty' }
+
+    Invoke-Case -Name '--pretty --sort-keys 多文件（用法错误）' -Exe $Jsoncheck -Expect 2 `
+        -CliArgs @('--pretty', '--sort-keys', $jsonObject, $jsonUnicode) `
+        -RequiresPath $jsonObject `
+        -Validate { param($r) $r.StdOut -eq '' }
 }
 
 # ---------------------------------------------------------------- gitrecent 用例

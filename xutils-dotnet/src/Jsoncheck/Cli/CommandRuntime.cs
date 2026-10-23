@@ -48,6 +48,11 @@ internal static partial class CommandRuntime
                 }
             }
 
+            if (ctx.SortKeys && !ctx.Pretty)
+            {
+                throw JsoncheckException.Usage("--sort-keys requires --pretty");
+            }
+
             bool multi = files.Length >= 2;
             if (multi && ctx.Pretty)
             {
@@ -110,7 +115,7 @@ internal static partial class CommandRuntime
         {
             byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
             CheckResult result = JsonChecker.Check(
-                utf8, source, ctx.Pretty, ctx.DuplicateKeys, ctx.Get, ctx.ExpectType);
+                utf8, source, ctx.Pretty, ctx.DuplicateKeys, ctx.Get, ctx.ExpectType, ctx.SortKeys);
             WriteResult(ctx, result, utf8, multi);
             return result.Valid ? ExitCodes.Ok : ExitCodes.ResultNo;
         }

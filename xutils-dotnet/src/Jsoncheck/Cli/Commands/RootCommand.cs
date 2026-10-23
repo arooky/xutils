@@ -22,6 +22,7 @@ internal static class RootCommand
           jsoncheck good.json bad.json   一份非法则最终退出 1
           jsoncheck --get /a/b           从 stdin 取出 /a/b（如 {"a":{"b":1}} → 1）
           jsoncheck --expect-type object config.json  断言根类型为 object
+          jsoncheck --pretty --sort-keys config.json  按键名排序后美化打印
         """;
 
     /// <summary>
@@ -31,7 +32,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "jsoncheck — 校验 JSON 语法与基本结构（文件或 stdin，可多文件），可选根类型断言、美化打印、重复键报告与 JSON Pointer 只读取出；只校验、不写回、不是 jq")
+            "jsoncheck — 校验 JSON 语法与基本结构（文件或 stdin，可多文件），可选根类型断言、美化打印（可按键排序）、重复键报告与 JSON Pointer 只读取出；只校验、不写回、不是 jq")
         {
             TreatUnmatchedTokensAsErrors = true,
         };

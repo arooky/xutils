@@ -15,7 +15,8 @@ internal sealed record GlobalOptions(
     Option<bool> Pretty,
     Option<bool> DuplicateKeys,
     Option<string?> Get,
-    Option<string> ExpectType)
+    Option<string> ExpectType,
+    Option<bool> SortKeys)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -62,18 +63,23 @@ internal sealed record GlobalOptions(
             CustomParser = result => result.Tokens.Count == 0 ? "" : result.Tokens[0].Value,
         };
         expectTypeOption.AcceptOnlyFromAmong("object", "array", "string", "number", "boolean", "null");
+        var sortKeysOption = new Option<bool>("--sort-keys")
+        {
+            Description = "配合 --pretty：递归按键名（Ordinal）稳定排序对象成员；数组顺序不变，只读不写回",
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
         root.Options.Add(prettyOption);
+        root.Options.Add(sortKeysOption);
         root.Options.Add(duplicateKeysOption);
         root.Options.Add(getOption);
         root.Options.Add(expectTypeOption);
 
         return new GlobalOptions(
             jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption,
-            expectTypeOption);
+            expectTypeOption, sortKeysOption);
     }
 }
