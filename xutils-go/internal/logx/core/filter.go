@@ -6,13 +6,15 @@ import (
 	"time"
 )
 
-// Filter 是级别与时间窗条件。零值表示不过滤。
+// Filter 是级别、时间窗与 message 字面量子串条件。零值表示不过滤。
 type Filter struct {
-	LevelName string
-	MinRank   int
-	HasLevel  bool
-	Since     *time.Time
-	Until     *time.Time
+	LevelName   string
+	MinRank     int
+	HasLevel    bool
+	Since       *time.Time
+	Until       *time.Time
+	Contains    string
+	HasContains bool
 }
 
 // ParseFilter 解析 --level / --since / --until。给定 now 后纯函数，不读墙钟。
@@ -56,6 +58,20 @@ func ParseFilter(level, since, until string, now time.Time) (Filter, *Error) {
 	return f, nil
 }
 
+// WithContains 在既有级别与时间窗校验之后套用 --contains。
+// set 为 false 表示未传 flag，过滤器保持原样。显式空串无效；非空内容（含空白）原样保留，不 Trim。
+func WithContains(f Filter, raw string, set bool) (Filter, *Error) {
+	if !set {
+		return f, nil
+	}
+	if raw == "" {
+		return Filter{}, &Error{Code: CodeInvalidInput, Message: "--contains 不能为空"}
+	}
+	f.Contains = raw
+	f.HasContains = true
+	return f, nil
+}
+
 // ParseTimeWindow 先绝对后相对。asUntil=true 时日期取当日最后一纳秒；相对窗则 now+d。
 func ParseTimeWindow(s string, asUntil bool, now time.Time) (time.Time, *Error) {
 	raw := strings.TrimSpace(s)
@@ -96,7 +112,8 @@ func ParseTimeLiteral(s string, dateOnlyAsEnd bool) (time.Time, *Error) {
 	return time.Time{}, &Error{Code: CodeInvalidInput, Message: fmt.Sprintf("%q: 无法解析为时间", s)}
 }
 
-// Apply 按级别与时间窗过滤。纯函数，零 I/O。保留文件顺序，不按时间重排。
+// Apply 按级别、时间窗与 message 字面量子串过滤。纯函数，零 I/O。
+// 各条件取 AND。保留文件顺序，不按时间重排，也不把相邻事件拼成一条。
 func Apply(events []Event, f Filter) []Event {
 	out := make([]Event, 0, len(events))
 	for _, ev := range events {
@@ -115,6 +132,9 @@ func Apply(events []Event, f Filter) []Event {
 			if f.Until != nil && ev.Instant.After(*f.Until) {
 				continue
 			}
+		}
+		if f.HasContains && !strings.Contains(ev.Message, f.Contains) {
+			continue
 		}
 		out = append(out, ev)
 	}
@@ -143,6 +163,26 @@ func (f Filter) UntilJSON() *string {
 	}
 	s := formatInstant(*f.Until)
 	return &s
+}
+
+// ContainsJSON 仅在传入 --contains 时非 nil，供 LogReport 用 omitempty 省略字段。
+func (f Filter) ContainsJSON() *string {
+	if !f.HasContains {
+		return nil
+	}
+	s := f.Contains
+	return &s
+}
+
+// Stamp 把过滤条件写进同源 LogReport。静态、空结果与 follow 都走这里。
+func (f Filter) Stamp(r *LogReport) {
+	if r == nil {
+		return
+	}
+	r.Level = f.LevelJSON()
+	r.Since = f.SinceJSON()
+	r.Until = f.UntilJSON()
+	r.Contains = f.ContainsJSON()
 }
 
 // ParsePositiveDuration 解析 --idle-timeout / --timeout。必须 > 0。

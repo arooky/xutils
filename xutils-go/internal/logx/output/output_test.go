@@ -67,7 +67,12 @@ func TestFormatSummaryAndFilter(t *testing.T) {
 	if got := FormatSummary(rep); !strings.Contains(got, "scanned=6") || !strings.Contains(got, "matched=2") || !strings.Contains(got, "paths=app.log") {
 		t.Fatalf("%q", got)
 	}
-	if got := FormatFilter(rep); !strings.Contains(got, "level=error") {
+	if got := FormatFilter(rep); !strings.Contains(got, "level=error") || strings.Contains(got, "contains=") {
+		t.Fatalf("未传 contains 时 -vv 行保持原样：%q", got)
+	}
+	needle := "connection refused"
+	rep.Contains = &needle
+	if got := FormatFilter(rep); !strings.Contains(got, "contains=connection refused") {
 		t.Fatalf("%q", got)
 	}
 }
@@ -91,5 +96,28 @@ func TestWriteJSONLineIsCompactEnvelope(t *testing.T) {
 	}
 	if !strings.Contains(s, `"matched":1`) || !strings.Contains(s, `"message":"started"`) {
 		t.Fatalf("%s", s)
+	}
+	if strings.Contains(s, `"contains"`) {
+		t.Fatalf("未传 contains 时 JSONL 不得出现该字段：%s", s)
+	}
+
+	var with strings.Builder
+	f, err := core.WithContains(core.Filter{}, "started", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep = StreamEventReport(
+		[]string{"app.log"},
+		f,
+		core.Event{Path: "app.log", Line: 1, Level: core.LevelInfo, Message: "started", Raw: "INFO started"},
+		1,
+		1,
+		nil,
+	)
+	if err := WriteJSONLine(&with, rep, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(with.String(), `"contains":"started"`) {
+		t.Fatalf("JSONL 应带 contains：%s", with.String())
 	}
 }

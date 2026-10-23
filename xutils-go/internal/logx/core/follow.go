@@ -88,17 +88,16 @@ func (a *followAcc) report() *LogReport {
 	if len(a.displays) > 0 {
 		path = a.displays[0]
 	}
-	return &LogReport{
+	rep := &LogReport{
 		Path:    path,
 		Paths:   append([]string(nil), a.displays...),
 		Scanned: a.scanned,
 		Matched: len(a.matched),
-		Level:   a.filter.LevelJSON(),
-		Since:   a.filter.SinceJSON(),
-		Until:   a.filter.UntilJSON(),
 		Exclude: excludeOrNil(a.exclude),
 		Events:  a.matched,
 	}
+	a.filter.Stamp(rep)
+	return rep
 }
 
 func followOutcome(acc *followAcc, code int, errObj *Error) Outcome {

@@ -121,7 +121,11 @@ func FormatFilter(report *core.LogReport) string {
 	if report != nil && report.Until != nil {
 		until = *report.Until
 	}
-	return fmt.Sprintf("logx: level=%s since=%s until=%s", level, since, until)
+	line := fmt.Sprintf("logx: level=%s since=%s until=%s", level, since, until)
+	if report != nil && report.Contains != nil {
+		line += " contains=" + *report.Contains
+	}
+	return line
 }
 
 func uniqueEventPaths(report *core.LogReport) int {

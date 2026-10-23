@@ -138,19 +138,18 @@ func scanFiles(userPaths, files []string, stdin io.Reader, filter Filter, exclud
 	if len(files) > 1 {
 		sortMatched(matched)
 	}
+	rep := &LogReport{
+		Path:    userPaths[0],
+		Paths:   append([]string(nil), userPaths...),
+		Scanned: scanned,
+		Matched: len(matched),
+		Exclude: excludeOrNil(exclude),
+		Events:  matched,
+	}
+	filter.Stamp(rep)
 	return Outcome{
 		ExitCode: ExitOK,
-		Report: &LogReport{
-			Path:    userPaths[0],
-			Paths:   append([]string(nil), userPaths...),
-			Scanned: scanned,
-			Matched: len(matched),
-			Level:   filter.LevelJSON(),
-			Since:   filter.SinceJSON(),
-			Until:   filter.UntilJSON(),
-			Exclude: excludeOrNil(exclude),
-			Events:  matched,
-		},
+		Report:   rep,
 	}
 }
 
@@ -159,17 +158,16 @@ func emptyReport(userPaths []string, filter Filter, exclude []string) *LogReport
 	if len(userPaths) > 0 {
 		path = userPaths[0]
 	}
-	return &LogReport{
+	rep := &LogReport{
 		Path:    path,
 		Paths:   append([]string(nil), userPaths...),
 		Scanned: 0,
 		Matched: 0,
-		Level:   filter.LevelJSON(),
-		Since:   filter.SinceJSON(),
-		Until:   filter.UntilJSON(),
 		Exclude: excludeOrNil(exclude),
 		Events:  []Event{},
 	}
+	filter.Stamp(rep)
+	return rep
 }
 
 func sortMatched(matched []Event) {

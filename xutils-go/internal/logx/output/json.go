@@ -43,15 +43,14 @@ func StreamEventReport(paths []string, filter core.Filter, ev core.Event, scanne
 	if len(ex) == 0 {
 		ex = nil
 	}
-	return &core.LogReport{
+	rep := &core.LogReport{
 		Path:    path,
 		Paths:   paths,
 		Scanned: scanned,
 		Matched: matched,
-		Level:   filter.LevelJSON(),
-		Since:   filter.SinceJSON(),
-		Until:   filter.UntilJSON(),
 		Exclude: ex,
 		Events:  []core.Event{ev},
 	}
+	filter.Stamp(rep)
+	return rep
 }
