@@ -161,8 +161,16 @@ PathInfo inspect_path(std::string_view utf8) {
     // 两者都必须再确认是普通文件。FIFO / socket / 字符设备 / 块设备打开可能阻塞。
     std::filesystem::file_status effective = lst;
     if (std::filesystem::is_symlink(lst)) {
-        const auto followed = std::filesystem::status(info.native, ec);
-        if (ec || !std::filesystem::exists(followed)) {
+        // 链接本身可 lstat。目标落在不可搜索目录时 stat 得到 EACCES，这是权限不足，不是不存在。
+        std::error_code follow_ec;
+        const auto followed = std::filesystem::status(info.native, follow_ec);
+        if (follow_ec == std::errc::permission_denied || follow_ec == std::errc::operation_not_permitted) {
+            info.kind = PathKind::Permission;
+            info.message = "权限不足：" + std::string(utf8);
+            info.exit_code = kExitPermission;
+            return info;
+        }
+        if (follow_ec || !std::filesystem::exists(followed)) {
             info.kind = PathKind::Missing;
             info.message = "路径不存在：" + std::string(utf8);
             info.exit_code = kExitNotFound;

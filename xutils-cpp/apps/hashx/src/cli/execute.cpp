@@ -129,8 +129,7 @@ output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::s
     return report;
 }
 
-output::HashReport exec_hash_files_from(const GlobalOptions& opts, const std::string& source) {
-    const auto list = core::load_files_from(source);
+output::HashReport exec_hash_from_list(const GlobalOptions& opts, const core::FilesFromList& list) {
     if (!list.ok) {
         output::HashReport report;
         report.algorithm = canon_algo(opts.algorithm);
@@ -140,6 +139,14 @@ output::HashReport exec_hash_files_from(const GlobalOptions& opts, const std::st
         return report;
     }
     return exec_hash(opts, list.paths);
+}
+
+output::HashReport exec_hash_files_from(const GlobalOptions& opts, const std::string& source) {
+    return exec_hash_from_list(opts, core::load_files_from(source));
+}
+
+output::HashReport exec_hash_files0_from(const GlobalOptions& opts, const std::string& source) {
+    return exec_hash_from_list(opts, core::load_files0_from(source));
 }
 
 output::CompareReport exec_compare(const GlobalOptions& opts, const std::string& left, const std::string& right,

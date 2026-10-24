@@ -13,6 +13,7 @@ namespace hashx::cli {
 output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::string>& paths);
 // 先完整读取并校验清单，再复用 exec_hash；清单级失败不产生任何逐项结果。
 output::HashReport exec_hash_files_from(const GlobalOptions& opts, const std::string& source);
+output::HashReport exec_hash_files0_from(const GlobalOptions& opts, const std::string& source);
 output::CompareReport exec_compare(const GlobalOptions& opts, const std::string& left, const std::string& right,
                                    bool fast);
 output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::string& root, bool follow,

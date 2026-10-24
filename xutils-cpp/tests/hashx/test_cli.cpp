@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -28,6 +29,7 @@
 #else
 #include <csignal>
 #include <cstdio>
+#include <cerrno>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -531,12 +533,12 @@ struct WinListingLock {
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.10.0") {
+TEST_CASE("hashx -V 输出 hashx 0.11.0") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.10.0") != std::string::npos);
+    CHECK(out.find("hashx 0.11.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -561,6 +563,8 @@ TEST_CASE("--help 含 §2.7 示例与退出码") {
     CHECK(r.out.find(std::string(hashx::cli::kExampleVerifyStdin)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleHashFilesFrom)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleHashFilesFromStdin)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleHashFiles0From)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kExampleHashFiles0FromStdin)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -587,7 +591,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == "0.11.0");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -1206,7 +1210,7 @@ TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "duplicates");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == "0.11.0");
     CHECK(j["result"]["groups"].is_array());
     CHECK(j["result"]["groups"].empty());
     CHECK(j["result"]["group_count"].get<int>() == 0);
@@ -1290,7 +1294,7 @@ TEST_CASE("§2.9 示例 11：diff 夹具 tree 对自身无差异") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "diff");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == "0.11.0");
     CHECK(j["result"]["added"].is_array());
     CHECK(j["result"]["added"].empty());
     CHECK(j["result"]["removed"].empty());
@@ -1377,7 +1381,7 @@ TEST_CASE("§2.9 示例 13：hash --algorithm blake3 夹具 main.cpp") {
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == "0.11.0");
     CHECK(j["result"]["algorithm"] == "blake3");
     CHECK(j["result"]["files"][0]["hash"] == kMainBlake3);
 
@@ -1624,7 +1628,8 @@ void write_utf8_file(const std::filesystem::path& path, std::string_view body) {
     std::filesystem::create_directories(path.parent_path());
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     REQUIRE(out.good());
-    out << body;
+    out.write(body.data(), static_cast<std::streamsize>(body.size()));
+    REQUIRE(out.good());
 }
 
 bool listing_denied(const std::filesystem::path& path) {
@@ -1923,7 +1928,7 @@ TEST_CASE("§2.9 示例 14：manifest --exclude docs 剪枝") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == "0.11.0");
     CHECK(j["result"]["schema"] == "hashx/manifest/v1");
     CHECK_FALSE(j["result"].contains("exclude"));
     CHECK(contains_path(j["result"]["files"], "src/main.cpp"));
@@ -2283,7 +2288,7 @@ TEST_CASE("§2.9 示例 18：verify - 同时检查生产者与消费者退出码
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == "0.11.0");
     CHECK(j["result"]["manifest"] == "-");
     CHECK(j["result"]["matched"].get<int>() > 0);
 
@@ -2723,7 +2728,8 @@ struct FilesFromTree {
         std::filesystem::create_directories((tree.root / path_from_utf8(rel)).parent_path());
         std::ofstream out(tree.root / path_from_utf8(rel), std::ios::binary | std::ios::trunc);
         REQUIRE(out.good());
-        out << body;
+        out.write(body.data(), static_cast<std::streamsize>(body.size()));
+        REQUIRE(out.good());
     }
 };
 
@@ -3082,5 +3088,242 @@ TEST_CASE("v0.10 POSIX：FIFO 与其链接不阻塞，链接与权限") {
     const auto lj = nlohmann::json::parse(locked.out);
     CHECK(lj["error"]["code"] == "permission_denied");
     CHECK(lj["result"].is_null());
+}
+#endif
+
+namespace {
+
+std::string nul_join(std::initializer_list<std::string_view> parts) {
+    std::string out;
+    for (const auto part : parts) {
+        out.append(part);
+        out.push_back('\0');
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("v0.11 --files0-from 用法错误在读取前退出 2") {
+    CHECK(run_hashx({"hash", "--files0-from"}).exit_code == 2);
+    CHECK(run_hashx({"hash", "--files0-from", "a", "--files0-from", "b"}).exit_code == 2);
+    CHECK(run_hashx({"hash", "--files0-from", "a", "x"}).exit_code == 2);
+    CHECK(run_hashx({"hash", "x", "--files0-from", "a"}).exit_code == 2);
+    CHECK(run_hashx({"hash", "--files-from", "a", "--files0-from", "b"}).exit_code == 2);
+    CHECK(run_hashx({"hash", "--files0-from", "a", "--files-from", "b"}).exit_code == 2);
+    CHECK(run_hashx({"hash", "-", "--files0-from", "-"}, nul_join({"a.txt"})).exit_code == 2);
+
+    const auto mixed = run_hashx({"hash", "--json", "--files0-from", "-", "x"}, nul_join({"a.txt"}));
+    CHECK(mixed.exit_code == 2);
+    const auto mj = nlohmann::json::parse(mixed.out);
+    CHECK(mj["error"]["code"] == "usage_error");
+    CHECK(mj["result"].is_null());
+    const auto both = run_hashx({"hash", "--json", "--files-from", "-", "--files0-from", "-"}, "\xFF");
+    CHECK(both.exit_code == 2);
+    CHECK(nlohmann::json::parse(both.out)["result"].is_null());
+
+    CHECK(run_hashx({"compare", "--files0-from", "a", "x", "y"}).exit_code == 2);
+    CHECK(run_hashx({"verify", "--files0-from", "a", "-"}, "x").exit_code == 2);
+    CHECK(run_hashx({"manifest", "--files0-from", "a", "."}).exit_code == 2);
+    CHECK(run_hashx({"duplicates", "--files0-from", "a", "."}).exit_code == 2);
+    CHECK(run_hashx({"diff", "--files0-from", "a", ".", "."}).exit_code == 2);
+    CHECK(run_hashx({"--files0-from", "a", "hash", "x"}).exit_code == 2);
+}
+
+TEST_CASE("v0.11 stdin 保持打开时 --files0-from 互斥立即退出") {
+    const auto control = run_hashx_stdin_held({"hash", "--files0-from", "-"}, 1500);
+    CHECK(control.exit_code == -1);
+
+    const std::vector<std::vector<std::string>> cases{
+        {"hash", "--files0-from", "-", "x"},
+        {"hash", "--files0-from", "-", "--files0-from", "-"},
+        {"hash", "--files0-from", "-", "--files-from", "-"},
+        {"hash", "--files-from", "-", "--files0-from", "-"},
+        {"hash", "--files0-from"},
+        {"hash", "-", "--files0-from", "-"},
+        {"hash", "--json", "x", "--files0-from", "-"},
+        {"verify", "--files0-from", "-", "-"},
+    };
+    for (const auto& args : cases) {
+        const auto r = run_hashx_stdin_held(args, 10000);
+        CHECK(r.exit_code == 2);
+        CHECK(r.err.find("超时已终止子进程") == std::string::npos);
+    }
+}
+
+TEST_CASE("v0.11 --files0-from 保序保重复、cwd、BOM 与不 trim") {
+    FilesFromTree t("hashx-v011-order");
+    const std::string bom_name = "\xEF\xBB\xBF" "bom.txt";
+    t.tree.write_file(t.tree.root / path_from_utf8(bom_name), "abc");
+    const std::vector<std::string> records{"a.txt", bom_name, "a.txt", "  a.txt", "./-"};
+    t.list("sub/list0", nul_join({"a.txt", bom_name, "a.txt", "  a.txt", "./-"}));
+
+    const auto j = run_hashx({"hash", "--json", "--files0-from", "sub/list0"}, {}, t.root);
+    CHECK(j.exit_code == 4);
+    const auto doc = nlohmann::json::parse(j.out);
+    CHECK(doc["error"]["code"] == "partial_failure");
+    const auto& files = doc["result"]["files"];
+    REQUIRE(files.size() == records.size());
+    CHECK(files[0]["path"] == "a.txt");
+    CHECK(files[0]["hash"] == kAbcSha256);
+    CHECK(files[1]["path"] == bom_name);
+    CHECK(files[1]["hash"] == kAbcSha256);
+    CHECK(files[2]["hash"] == kAbcSha256);
+    CHECK(files[3]["path"] == "  a.txt");
+    CHECK(files[3]["ok"] == false);
+    CHECK(files[3]["error"]["code"] == "not_found");
+    CHECK(files[4]["path"] == "./-");
+    CHECK(files[4]["ok"] == true);
+
+    const auto human = run_hashx({"hash", "--files0-from", "sub/list0"}, {}, t.root);
+    CHECK(human.exit_code == 4);
+    CHECK(strip_cr(human.out).find(std::string(kAbcSha256) + "  " + bom_name + "\n") != std::string::npos);
+    const auto quiet = run_hashx({"hash", "-q", "--files0-from=sub/list0"}, {}, t.root);
+    CHECK(quiet.exit_code == 4);
+    CHECK(lines_of(quiet.out).size() == 4);
+
+    const auto from_sub = run_hashx({"hash", "--json", "--files0-from", "list0"}, {},
+                                    path_to_utf8(t.tree.root / "sub"));
+    CHECK(from_sub.exit_code == 4);
+    const auto sj = nlohmann::json::parse(from_sub.out);
+    CHECK(sj["result"]["files"][0]["ok"] == true);
+    CHECK(sj["result"]["files"][0]["hash"] != kAbcSha256);
+}
+
+TEST_CASE("v0.11 坏末记录与清单级拒绝零次哈希") {
+    FilesFromTree t("hashx-v011-reject");
+    const std::vector<std::pair<std::string, std::string>> bad{
+        {"empty", ""},
+        {"only-nul", std::string("\0", 1)},
+        {"double-nul", std::string("a.txt\0\0", 7)},
+        {"no-final", "a.txt"},
+        {"split-final", std::string("a.txt\0b", 7)},
+        {"bad-utf8", std::string("a.txt\0\xFF\0", 8)},
+        {"dash", std::string("a.txt\0-\0", 8)},
+    };
+    for (const auto& [name, body] : bad) {
+        CAPTURE(name);
+        t.list(name + ".bin", body);
+        expect_list_rejected({"--files0-from", name + ".bin"}, {}, t.root, 3, "invalid_input");
+        expect_list_rejected({"--files0-from", "-"}, body, t.root, 3, "invalid_input");
+    }
+    expect_list_rejected({"--files0-from", "missing-list.bin"}, {}, t.root, 4, "not_found");
+    expect_list_rejected({"--files0-from", "sub"}, {}, t.root, 3, "invalid_input");
+    expect_list_rejected({"--files0-from", ""}, {}, t.root, 3, "invalid_input");
+}
+
+TEST_CASE("v0.11 条目失败继续，算法与直接哈希一致") {
+    FilesFromTree t("hashx-v011-mixed");
+    t.list("list0", nul_join({"a.txt", "missing.txt", "sub", "a.txt"}));
+    const auto j = run_hashx({"hash", "--json", "--files0-from", "list0"}, {}, t.root);
+    CHECK(j.exit_code == 4);
+    const auto doc = nlohmann::json::parse(j.out);
+    CHECK(doc["error"]["code"] == "partial_failure");
+    REQUIRE(doc["result"]["files"].size() == 4);
+    CHECK(doc["result"]["files"][0]["hash"] == kAbcSha256);
+    CHECK(doc["result"]["files"][1]["error"]["code"] == "not_found");
+    CHECK(doc["result"]["files"][2]["error"]["code"] == "is_directory");
+    CHECK(doc["result"]["files"][3]["hash"] == kAbcSha256);
+
+    t.list("one", nul_join({"a.txt", "中文 名.txt"}));
+    for (const char* algo : {"md5", "sha1", "sha256", "sha512", "blake3"}) {
+        CAPTURE(algo);
+        const auto aj = run_hashx({"hash", "--json", "--algorithm", algo, "--files0-from", "one"}, {}, t.root);
+        CHECK(aj.exit_code == 0);
+        const auto ad = nlohmann::json::parse(aj.out);
+        CHECK(ad["result"]["files"][0]["hash"] == direct_hash(algo, "a.txt", t.root));
+        CHECK(ad["result"]["files"][1]["hash"] == direct_hash(algo, "中文 名.txt", t.root));
+    }
+}
+
+TEST_CASE("v0.11 二进制 stdin：0x1A 不截断，成功路径含末尾 NUL") {
+    FilesFromTree t("hashx-v011-stdin");
+    const auto ok = run_hashx({"hash", "--json", "--files0-from", "-"}, nul_join({"a.txt"}), t.root);
+    CHECK(ok.exit_code == 0);
+    CHECK(nlohmann::json::parse(ok.out)["result"]["files"][0]["hash"] == kAbcSha256);
+
+    const auto embedded = run_hashx({"hash", "--json", "--files0-from", "-"}, std::string("a.txt\x1a\0", 7), t.root);
+    CHECK(embedded.exit_code == 4);
+    const auto ej = nlohmann::json::parse(embedded.out);
+    REQUIRE(ej["result"]["files"].size() == 1);
+    CHECK(ej["result"]["files"][0]["path"] == "a.txt\x1a");
+    CHECK(ej["result"]["files"][0]["error"]["code"] == "not_found");
+
+    const auto trap = run_hashx({"hash", "--json", "--files0-from", "-"}, std::string("a.txt\0\x1a", 7), t.root);
+    CHECK(trap.exit_code == 3);
+    CHECK(nlohmann::json::parse(trap.out)["result"].is_null());
+    CHECK(nlohmann::json::parse(trap.out)["error"]["code"] == "invalid_input");
+
+    const auto dash_file = run_hashx({"hash", "-q", "--files0-from", "-"}, nul_join({"./-"}), t.root);
+    CHECK(dash_file.exit_code == 0);
+    CHECK(strip_cr(dash_file.out) == direct_hash("sha256", "./-", t.root) + "\n");
+}
+
+TEST_CASE("v0.11 帮助示例 21/22 可运行") {
+    REQUIRE(fixture_exists(kMainRel));
+    TempTree tree("hashx-v011-help");
+    const auto main_abs = path_to_utf8(repo_path(kMainRel));
+    {
+        std::ofstream out(tree.root / "paths0.txt", std::ios::binary | std::ios::trunc);
+        REQUIRE(out.good());
+        out.write(main_abs.data(), static_cast<std::streamsize>(main_abs.size()));
+        out.put('\0');
+        REQUIRE(out.good());
+    }
+    const auto ex21 = run_hashx({"hash", "--files0-from", "paths0.txt"}, {}, path_to_utf8(tree.root));
+    CHECK(ex21.exit_code == 0);
+    CHECK(strip_cr(ex21.out) == std::string(kMainSha256) + "  " + main_abs + "\n");
+
+    const auto ex22 = run_hashx({"hash", "--files0-from", "-"}, nul_join({kMainRel}));
+    CHECK(ex22.exit_code == 0);
+    CHECK(strip_cr(ex22.out) == std::string(kMainSha256) + "  " + kMainRel + "\n");
+}
+
+#ifndef _WIN32
+TEST_CASE("v0.11 POSIX：CR/LF 文件名，可访问链接指向不可搜索目录") {
+    UnixTemp tree("hashx-v011-posix");
+    write_utf8_file(tree.root / "payload.txt", "abc");
+    const std::string cr_name = "cr\rname";
+    const std::string lf_name = "lf\nname";
+    write_utf8_file(tree.root / cr_name, "abc");
+    write_utf8_file(tree.root / lf_name, "abc");
+    write_utf8_file(tree.root / "names0", nul_join({cr_name, lf_name}));
+    const auto cwd = path_to_utf8(tree.root);
+    const auto named = run_hashx({"hash", "--json", "--files0-from", "names0"}, {}, cwd);
+    CHECK(named.exit_code == 0);
+    const auto nd = nlohmann::json::parse(named.out);
+    REQUIRE(nd["result"]["files"].size() == 2);
+    CHECK(nd["result"]["files"][0]["path"] == cr_name);
+    CHECK(nd["result"]["files"][1]["path"] == lf_name);
+    CHECK(nd["result"]["files"][0]["hash"] == kAbcSha256);
+    CHECK(nd["result"]["files"][1]["hash"] == kAbcSha256);
+    const auto human = run_hashx({"hash", "--files0-from", "names0"}, {}, cwd);
+    CHECK(human.exit_code == 0);
+    CHECK(human.out.find(cr_name) != std::string::npos);
+    CHECK(human.out.find(lf_name) != std::string::npos);
+
+    std::filesystem::create_directories(tree.root / "secret");
+    write_utf8_file(tree.root / "secret" / "lines.txt", "payload.txt\n");
+    write_utf8_file(tree.root / "secret" / "nuls", nul_join({"payload.txt"}));
+    std::error_code ec;
+    std::filesystem::create_symlink(tree.root / "secret" / "lines.txt", tree.root / "link-lines", ec);
+    REQUIRE_FALSE(ec);
+    std::filesystem::create_symlink(tree.root / "secret" / "nuls", tree.root / "link-nuls", ec);
+    REQUIRE_FALSE(ec);
+    std::filesystem::create_symlink(tree.root / "missing-target", tree.root / "dangling0", ec);
+    REQUIRE_FALSE(ec);
+    tree.lock_listing(tree.root / "secret");
+
+    if (::geteuid() == 0) {
+        MESSAGE("root 可绕过权限位，跳过权限断言");
+        return;
+    }
+    struct stat st {};
+    REQUIRE(::stat((tree.root / "link-lines").c_str(), &st) != 0);
+    REQUIRE(errno == EACCES);
+    expect_list_rejected({"--files-from", path_to_utf8(tree.root / "link-lines")}, {}, cwd, 5, "permission_denied");
+    expect_list_rejected({"--files0-from", path_to_utf8(tree.root / "link-nuls")}, {}, cwd, 5, "permission_denied");
+    expect_list_rejected({"--files-from", path_to_utf8(tree.root / "dangling0")}, {}, cwd, 4, "not_found");
+    expect_list_rejected({"--files0-from", path_to_utf8(tree.root / "dangling0")}, {}, cwd, 4, "not_found");
 }
 #endif

@@ -68,6 +68,12 @@ FilesFromParse parse_fail(std::size_t line, std::string_view what) {
     return r;
 }
 
+FilesFromParse parse_fail_item(std::size_t index, std::string_view what) {
+    FilesFromParse r;
+    r.message = "路径清单第 " + std::to_string(index) + " 条" + std::string(what);
+    return r;
+}
+
 FilesFromList list_fail(int exit_code, std::string_view code, std::string message) {
     FilesFromList r;
     r.exit_code = exit_code;
@@ -122,11 +128,53 @@ FilesFromParse parse_files_from(std::string_view bytes) {
     return parsed;
 }
 
-FilesFromList files_from_read(const StreamRead& read, std::string_view label) {
+FilesFromParse parse_files0_from(std::string_view bytes) {
+    if (bytes.empty()) {
+        FilesFromParse r;
+        r.message = "路径清单为空";
+        return r;
+    }
+    if (bytes.back() != '\0') {
+        FilesFromParse r;
+        r.message = "路径清单不以 NUL 结尾";
+        return r;
+    }
+
+    FilesFromParse parsed;
+    std::size_t index = 1;
+    std::size_t start = 0;
+    while (start < bytes.size()) {
+        const auto nul = bytes.find('\0', start);
+        const auto record = bytes.substr(start, nul - start);
+        if (record.empty()) {
+            return parse_fail_item(index, "为空记录");
+        }
+        if (!valid_utf8(record)) {
+            return parse_fail_item(index, "不是合法 UTF-8");
+        }
+        if (record == "-") {
+            return parse_fail_item(index, "为 -：清单内不能引用标准输入（文件名为 - 请写 ./-）");
+        }
+        parsed.paths.emplace_back(record);
+        start = nul + 1;
+        if (start == bytes.size()) {
+            break;
+        }
+        ++index;
+    }
+    parsed.ok = true;
+    return parsed;
+}
+
+namespace {
+
+enum class ListFormat { Lines, Nul };
+
+FilesFromList interpret_list(const StreamRead& read, std::string_view label, ListFormat format) {
     if (!read.ok) {
         return list_fail(kExitNo, "io_error", "读取路径清单失败：" + std::string(label));
     }
-    auto parsed = parse_files_from(read.bytes);
+    auto parsed = format == ListFormat::Nul ? parse_files0_from(read.bytes) : parse_files_from(read.bytes);
     if (!parsed.ok) {
         return list_fail(kExitInvalid, "invalid_input", std::move(parsed.message));
     }
@@ -137,13 +185,9 @@ FilesFromList files_from_read(const StreamRead& read, std::string_view label) {
     return list;
 }
 
-FilesFromList load_files_from_stream(std::istream& in, std::string_view label) {
-    return files_from_read(read_stream_fully(in), label);
-}
-
-FilesFromList load_files_from(std::string_view source) {
+FilesFromList open_list(std::string_view source, ListFormat format) {
     if (source == "-") {
-        return files_from_read(read_stdin_fully(), "标准输入");
+        return interpret_list(read_stdin_fully(), "标准输入", format);
     }
     const auto info = inspect_path(source);
     switch (info.kind) {
@@ -172,7 +216,25 @@ FilesFromList load_files_from(std::string_view source) {
     if (!in) {
         return list_fail(kExitPermission, "permission_denied", "无法读取路径清单：" + std::string(source));
     }
-    return load_files_from_stream(in, source);
+    return interpret_list(read_stream_fully(in), source, format);
+}
+
+}  // namespace
+
+FilesFromList files_from_read(const StreamRead& read, std::string_view label) {
+    return interpret_list(read, label, ListFormat::Lines);
+}
+
+FilesFromList load_files_from_stream(std::istream& in, std::string_view label) {
+    return files_from_read(read_stream_fully(in), label);
+}
+
+FilesFromList load_files_from(std::string_view source) {
+    return open_list(source, ListFormat::Lines);
+}
+
+FilesFromList load_files0_from(std::string_view source) {
+    return open_list(source, ListFormat::Nul);
 }
 
 }  // namespace hashx::core

@@ -3873,7 +3873,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.10\.0' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.11\.0' }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
         -CliArgs @('hash', $hashxMain) `
@@ -4029,6 +4029,133 @@ if ($needHashx) {
             $o = $r.StdOut | ConvertFrom-Json
             $null -eq $o.result -and $o.error.code -eq 'invalid_input'
         }
+
+    $hashxZeroTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hashx-smoke-zero-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path $hashxZeroTmp | Out-Null
+    try {
+        $utf8 = New-Object System.Text.UTF8Encoding $false
+        $zeroFile = Join-Path $hashxZeroTmp 'paths0.bin'
+        $zeroBody = $utf8.GetBytes($hashxMain + "`0" + $hashxReadme + "`0" + $hashxMain + "`0")
+        [System.IO.File]::WriteAllBytes($zeroFile, $zeroBody)
+        Invoke-Case -Name 'hash --files0-from 清单文件保序保重复' -Exe $Hashx -Expect 0 `
+            -CliArgs @('hash', '--files0-from', $zeroFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $lines = @($r.StdOut -split "`r?`n" | Where-Object { $_ -ne '' })
+                $lines.Count -eq 3 -and $lines[0] -eq ('{0}  {1}' -f $hashxHex, $hashxMain) -and
+                    $lines[1].EndsWith('  ' + $hashxReadme) -and $lines[2] -eq $lines[0]
+            }
+
+        Invoke-Case -Name 'hash --files0-from --json' -Exe $Hashx -Expect 0 `
+            -CliArgs @('hash', '--json', '--files0-from', $zeroFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.command -eq 'hash' -and @($o.result.files).Count -eq 3 -and
+                    $o.result.files[0].path -eq $hashxMain -and $o.result.files[0].hash -eq $hashxHex -and
+                    $o.result.files[2].path -eq $hashxMain
+            }
+
+        $truncated = $utf8.GetBytes($hashxMain)
+        $badFile = Join-Path $hashxZeroTmp 'no-nul.bin'
+        [System.IO.File]::WriteAllBytes($badFile, $truncated)
+        Invoke-Case -Name 'hash --files0-from 缺少末尾 NUL 退出 3' -Exe $Hashx -Expect 3 `
+            -CliArgs @('hash', '--json', '--files0-from', $badFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $null -eq $o.result -and $o.error.code -eq 'invalid_input'
+            }
+
+        Invoke-Case -Name 'hash --files0-from 清单不存在退出 4' -Exe $Hashx -Expect 4 `
+            -CliArgs @('hash', '--json', '--files0-from', (Join-Path $hashxZeroTmp 'missing.bin')) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $null -eq $o.result -and $o.error.code -eq 'not_found'
+            }
+
+        Invoke-Case -Name 'hash --files0-from 与位置路径混用退出 2' -Exe $Hashx -Expect 2 `
+            -CliArgs @('hash', '--files0-from', $zeroFile, $hashxMain) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
+
+        Invoke-Case -Name 'hash --files0-from 与 --files-from 混用退出 2' -Exe $Hashx -Expect 2 `
+            -CliArgs @('hash', '--files-from', $zeroFile, '--files0-from', $zeroFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
+    }
+    finally {
+        if (Test-Path -LiteralPath $hashxZeroTmp) {
+            Remove-Item -LiteralPath $hashxZeroTmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    if ($Hashx) {
+        $binCases = @(
+            @{ Name = 'hash --files0-from - 二进制 stdin'; Payload = $utf8.GetBytes($hashxMain + "`0"); Expect = 0 },
+            @{ Name = 'hash --files0-from - 0x1A 后仍读取并拒绝坏末记录'; Payload = $utf8.GetBytes($hashxMain + "`0" + [char]0x1A); Expect = 3 }
+        )
+        foreach ($bin in $binCases) {
+            $psi = [System.Diagnostics.ProcessStartInfo]::new()
+            $psi.FileName = $Hashx
+            $psi.UseShellExecute = $false
+            $psi.CreateNoWindow = $true
+            $psi.RedirectStandardInput = $true
+            $psi.RedirectStandardOutput = $true
+            $psi.RedirectStandardError = $true
+            $psi.ArgumentList.Add('hash')
+            $psi.ArgumentList.Add('--json')
+            $psi.ArgumentList.Add('--files0-from')
+            $psi.ArgumentList.Add('-')
+            $proc = [System.Diagnostics.Process]::Start($psi)
+            $proc.StandardInput.BaseStream.Write($bin.Payload, 0, $bin.Payload.Length)
+            $proc.StandardInput.Close()
+            $stdoutTask = $proc.StandardOutput.ReadToEndAsync()
+            $stderrTask = $proc.StandardError.ReadToEndAsync()
+            $finished = $proc.WaitForExit(10000)
+            if (-not $finished) {
+                try { $proc.Kill($true) } catch { }
+                $proc.WaitForExit(2000)
+            }
+            [void][System.Threading.Tasks.Task]::WaitAll(@($stdoutTask, $stderrTask), 2000)
+            $actual = if ($finished) { $proc.ExitCode } else { 124 }
+            $stdout = $stdoutTask.Result
+            $status = if ($actual -eq $bin.Expect) { 'PASS' } else { 'FAIL' }
+            $note = ''
+            if ($status -eq 'PASS') {
+                try {
+                    $o = $stdout | ConvertFrom-Json
+                    if ($bin.Expect -eq 0) {
+                        if (-not ($o.ok -eq $true -and $o.result.files[0].path -eq $hashxMain -and $o.result.files[0].hash -eq $hashxHex)) {
+                            $status = 'FAIL'
+                            $note = '退出码正确但 JSON 不是预期路径摘要'
+                        }
+                    }
+                    elseif ($null -ne $o.result -or $o.error.code -ne 'invalid_input') {
+                        $status = 'FAIL'
+                        $note = '0x1A 之后应整份拒绝且 result 为 null'
+                    }
+                }
+                catch {
+                    $status = 'FAIL'
+                    $note = "输出校验异常：$($_.Exception.Message)"
+                }
+            }
+            $script:Results.Add([pscustomobject]@{
+                Name = $bin.Name
+                Command = "$Hashx hash --json --files0-from - <binary>"
+                Expected = [string]$bin.Expect
+                Actual = [string]$actual
+                Status = $status
+                Summary = (($stdout -split "`r?`n" | Where-Object { $_ }) | Select-Object -First 1)
+                Note = $note
+                StdOut = $stdout
+                StdErr = $stderrTask.Result
+            })
+            $proc.Dispose()
+        }
+    }
 
     $hashxStrictTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("hashx-smoke-strict-" + [guid]::NewGuid().ToString('N'))
     $hashxStrictTree = Join-Path $hashxStrictTmp 'tree'

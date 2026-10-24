@@ -57,6 +57,11 @@ inline constexpr std::string_view kExampleHashFilesFrom = "hashx hash --files-fr
 inline constexpr std::string_view kExampleHashFilesFromStdin =
     "echo samples/fixtures/tree/src/main.cpp | hashx hash --files-from -";
 
+inline constexpr std::string_view kExampleHashFiles0From = "hashx hash --files0-from paths0.txt";
+
+inline constexpr std::string_view kExampleHashFiles0FromStdin =
+    "printf '%s\\0' samples/fixtures/tree/src/main.cpp | hashx hash --files0-from -";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   hashx hash samples/fixtures/tree/src/main.cpp
@@ -80,6 +85,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   hashx manifest samples/fixtures/tree --json | hashx verify -
   hashx hash --files-from paths.txt
   echo samples/fixtures/tree/src/main.cpp | hashx hash --files-from -
+  hashx hash --files0-from paths0.txt
+  printf '%s\0' samples/fixtures/tree/src/main.cpp | hashx hash --files0-from -
 
 退出码：
   0 成功

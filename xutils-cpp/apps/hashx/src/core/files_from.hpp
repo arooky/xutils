@@ -19,6 +19,10 @@ struct FilesFromParse {
 // 空清单、空记录、非法 UTF-8、NUL、裸 CR、精确为 - 的记录均整体拒绝。
 FilesFromParse parse_files_from(std::string_view bytes);
 
+// 严格 UTF-8、NUL 分隔，整份必须以 NUL 结尾。不剥 BOM、不 trim。
+// CR/LF 与开头 U+FEFF 属于路径内容。空输入、空记录、非法 UTF-8、未以 NUL 结尾、精确为 - 均整体拒绝。
+FilesFromParse parse_files0_from(std::string_view bytes);
+
 struct FilesFromList {
     bool ok = false;
     std::vector<std::string> paths;
@@ -34,5 +38,8 @@ FilesFromList load_files_from_stream(std::istream& in, std::string_view label);
 
 // 精确的 - 从 stdin 读清单；其余按路径打开，打开前拒绝目录、特殊文件及指向它们的链接。
 FilesFromList load_files_from(std::string_view source);
+
+// 与 load_files_from 同一套打开规则，解析走 parse_files0_from。
+FilesFromList load_files0_from(std::string_view source);
 
 }  // namespace hashx::core

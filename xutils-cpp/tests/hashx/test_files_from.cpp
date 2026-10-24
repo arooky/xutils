@@ -176,3 +176,51 @@ TEST_CASE("files-from：清单路径为空、不存在或是目录") {
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
 }
+
+namespace {
+
+std::vector<std::string> ok_nul(std::string_view bytes) {
+    const auto r = hashx::core::parse_files0_from(bytes);
+    REQUIRE_MESSAGE(r.ok, r.message);
+    return r.paths;
+}
+
+void expect_nul_reject(std::string_view bytes, std::string_view fragment) {
+    const auto r = hashx::core::parse_files0_from(bytes);
+    CHECK_FALSE(r.ok);
+    CHECK(r.paths.empty());
+    CHECK_MESSAGE(r.message.find(fragment) != std::string::npos, r.message);
+}
+
+}  // namespace
+
+TEST_CASE("files0-from：末尾 NUL、保序保重复，CR/LF 与 BOM 留在路径里") {
+    CHECK(ok_nul("a\0b\0"sv) == std::vector<std::string>{"a", "b"});
+    CHECK(ok_nul("only\0"sv) == std::vector<std::string>{"only"});
+    CHECK(ok_nul("a\0a\0"sv) == std::vector<std::string>{"a", "a"});
+    CHECK(ok_nul("a\r\nb\0c\n\0"sv) == std::vector<std::string>{"a\r\nb", "c\n"});
+    CHECK(ok_nul(std::string_view("\xEF\xBB\xBF" "a\0", 5)) == std::vector<std::string>{"\xEF\xBB\xBF" "a"});
+    CHECK(ok_nul(" a \0\"q\"\0"sv) == std::vector<std::string>{" a ", "\"q\""});
+    CHECK(ok_nul("./-\0-x\0"sv) == std::vector<std::string>{"./-", "-x"});
+    CHECK(ok_nul("中文 名.txt\0"sv) == std::vector<std::string>{"中文 名.txt"});
+}
+
+TEST_CASE("files0-from：空输入、连续 NUL、缺末尾 NUL、非法 UTF-8、记录 -") {
+    expect_nul_reject("", "为空");
+    expect_nul_reject("\0"sv, "第 1 条为空记录");
+    expect_nul_reject("a\0\0"sv, "第 2 条为空记录");
+    expect_nul_reject("\0a\0"sv, "第 1 条为空记录");
+    expect_nul_reject("a", "不以 NUL 结尾");
+    expect_nul_reject("a\0b"sv, "不以 NUL 结尾");
+    expect_nul_reject("a\0\xFF"sv, "不以 NUL 结尾");
+    expect_nul_reject("\xFF\0"sv, "第 1 条不是合法 UTF-8");
+    expect_nul_reject("a\0\xFF\0"sv, "第 2 条不是合法 UTF-8");
+    expect_nul_reject("\xC0\xAF\0"sv, "不是合法 UTF-8");
+    expect_nul_reject("\xED\xA0\x80\0"sv, "不是合法 UTF-8");
+    expect_nul_reject("\xE4\xB8\0"sv, "不是合法 UTF-8");
+    expect_nul_reject("-\0"sv, "第 1 条为 -");
+    expect_nul_reject("a\0-\0"sv, "第 2 条为 -");
+    const auto prefix = hashx::core::parse_files0_from("keep\0\xFF\0"sv);
+    CHECK_FALSE(prefix.ok);
+    CHECK(prefix.paths.empty());
+}
