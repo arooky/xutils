@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/miekg/dns"
 )
@@ -28,7 +29,9 @@ func ParseDuration(name, s string) (time.Duration, *Error) {
 	return d, nil
 }
 
-// ParseName 校验一次查找的主机名。trim 后非空、不含空白、不是带 scheme 的 URL。
+// ParseName 校验一次查找的主机名。
+// 首尾空白与内部空白用同一套 Unicode 空白（unicode.IsSpace，与 strings.TrimSpace 一致），
+// 含 VT、FF、NBSP。不做大小写折叠、尾点剥离或 IDNA。
 func ParseName(raw string) (string, *Error) {
 	name := strings.TrimSpace(raw)
 	if name == "" {
@@ -37,7 +40,7 @@ func ParseName(raw string) (string, *Error) {
 			Message: "主机名为空",
 		}
 	}
-	if strings.ContainsAny(name, " \t\r\n") {
+	if strings.ContainsFunc(name, unicode.IsSpace) {
 		return "", &Error{
 			Code:    CodeInvalidInput,
 			Message: fmt.Sprintf("主机名含空白：%s", raw),

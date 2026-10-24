@@ -7,7 +7,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/miekg/dns"
 
 	"github.com/xutils/xutils-go/internal/dnsx/dnstest"
 )
@@ -30,6 +34,14 @@ func buildDnsx(t *testing.T) string {
 	binPath := filepath.Join(t.TempDir(), name)
 	cmd := exec.Command(goBin, "build", "-o", binPath, "./cmd/dnsx")
 	cmd.Dir = modRoot
+	env := make([]string, 0, len(os.Environ())+1)
+	for _, e := range os.Environ() {
+		if strings.HasPrefix(strings.ToUpper(e), "CGO_ENABLED=") {
+			continue
+		}
+		env = append(env, e)
+	}
+	cmd.Env = append(env, "CGO_ENABLED=0")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("go build 失败：%v\n%s", err, out)
 	}
@@ -44,7 +56,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.10.0" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.10.1" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -63,26 +75,18 @@ func TestExec_Localhost(t *testing.T) {
 	}
 }
 
-func TestExec_TypeMXLocalhost(t *testing.T) {
+func TestExec_TypeMXStub(t *testing.T) {
 	bin := buildDnsx(t)
-	cmd := exec.Command(bin, "--type", "MX", "localhost")
+	addr := dnstest.Start(t)
+	cmd := exec.Command(bin, "--json", "--type", "MX", "--server", addr, "dnsx-stub.test")
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
-	err := cmd.Run()
-	code := 0
-	if err != nil {
-		ee, ok := err.(*exec.ExitError)
-		if !ok {
-			t.Fatalf("启动失败：%v out=%q err=%q", err, out.String(), errb.String())
-		}
-		code = ee.ExitCode()
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("桩 MX 应 0：%v out=%q err=%q", err, out.String(), errb.String())
 	}
-	switch code {
-	case 0, 1, 4:
-		// 本机可重复；不把公网当门禁
-	default:
-		t.Skipf("本机 --type MX localhost 得到 %d out=%q err=%q", code, out.String(), errb.String())
+	if !strings.Contains(out.String(), `"MX"`) || !strings.Contains(out.String(), "mail.dnsx-stub.test.") {
+		t.Errorf("stdout=%q", out.String())
 	}
 }
 
@@ -217,10 +221,11 @@ func TestExec_StdinBatchLocalhost(t *testing.T) {
 	}
 }
 
-func TestExec_StdinBatchInvalid(t *testing.T) {
+func TestExec_StdinBatchNXStub(t *testing.T) {
 	bin := buildDnsx(t)
-	cmd := exec.Command(bin, "--type", "A", "-")
-	cmd.Stdin = strings.NewReader("no-such-host.invalid\n")
+	addr := dnstest.Start(t)
+	cmd := exec.Command(bin, "--json", "--type", "A", "--server", addr, "-")
+	cmd.Stdin = strings.NewReader("nx.dnsx-stub.test\n")
 	var out, errb bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &errb
@@ -234,9 +239,70 @@ func TestExec_StdinBatchInvalid(t *testing.T) {
 		code = ee.ExitCode()
 	}
 	if code != 4 {
-		t.Skipf("本机 DNS 未对 .invalid 返回 NXDOMAIN（得到 %d）", code)
+		t.Fatalf("桩 NXDOMAIN 应 4，得到 %d out=%q err=%q", code, out.String(), errb.String())
 	}
-	if !strings.Contains(out.String(), "no-such-host.invalid") {
+	if !strings.Contains(out.String(), "nx.dnsx-stub.test") || !strings.Contains(out.String(), "not_found") {
 		t.Errorf("stdout=%q", out.String())
+	}
+}
+
+func TestExec_StdinUnicodeSpaceQueriesNothing(t *testing.T) {
+	bin := buildDnsx(t)
+	var queries atomic.Int32
+	h := func(w dns.ResponseWriter, r *dns.Msg) {
+		queries.Add(1)
+		dnstest.Handler(w, r)
+	}
+	addr, stop, err := dnstest.Listen(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	cmd := exec.Command(bin, "--json", "--type", "A", "--server", addr, "-")
+	cmd.Stdin = strings.NewReader("ok.test\nbad\u00a0name\n")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err = cmd.Run()
+	code := 0
+	if err != nil {
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("启动失败：%v", err)
+		}
+		code = ee.ExitCode()
+	}
+	if code != 3 {
+		t.Fatalf("坏末行应 3，得到 %d out=%q err=%q", code, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), `"result": null`) || !strings.Contains(out.String(), "第 2 行") {
+		t.Fatalf("stdout=%q", out.String())
+	}
+	if queries.Load() != 0 {
+		t.Fatalf("坏末行不得查询，queries=%d", queries.Load())
+	}
+}
+
+func TestExec_StubTimeoutStill124(t *testing.T) {
+	bin := buildDnsx(t)
+	h := func(dns.ResponseWriter, *dns.Msg) {}
+	addr, stop, err := dnstest.Listen(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	cmd := exec.Command(bin, "--timeout", "400ms", "--type", "A", "--server", addr, "hold.dnsx-stub.test")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	start := time.Now()
+	err = cmd.Run()
+	elapsed := time.Since(start)
+	ee, ok := err.(*exec.ExitError)
+	if !ok || ee.ExitCode() != 124 {
+		t.Fatalf("静默桩应 124，得到 %v out=%q err=%q", err, out.String(), errb.String())
+	}
+	if elapsed < 200*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("超时应接近 400ms，耗时 %s", elapsed)
 	}
 }

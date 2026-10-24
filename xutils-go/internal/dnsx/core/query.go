@@ -179,16 +179,51 @@ func defaultExchange(ctx context.Context, server, name string, qtype uint16) ([]
 }
 
 func exchangeOnce(ctx context.Context, network string, msg *dns.Msg, server string) (*dns.Msg, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	client := &dns.Client{Net: network}
 	// miekg 在 Timeout==0 时读写上限是 2s，且只把 context 当作更短的截止。
 	// 这里把本次剩余墙钟写进 Timeout，比较 / repeat 才不会每轮重新拿到库默认预算。
 	if deadline, ok := ctx.Deadline(); ok {
-		if remain := time.Until(deadline); remain > 0 {
-			client.Timeout = remain
+		remain := time.Until(deadline)
+		if remain <= 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return nil, context.DeadlineExceeded
 		}
+		client.Timeout = remain
 	}
-	r, _, err := client.ExchangeContext(ctx, msg, server)
-	return r, err
+	// 每次交换自建连接。取消时只关闭这一条，让阻塞中的 UDP/TCP 读立刻返回；
+	// miekg 的 ExchangeContext 只在开始时写下读截止，不会因 ctx 取消打断已在进行的读。
+	conn, err := client.DialContext(ctx, server)
+	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
+		return nil, err
+	}
+	defer conn.Close()
+
+	stopWatch := make(chan struct{})
+	defer close(stopWatch)
+	go func() {
+		select {
+		case <-ctx.Done():
+			_ = conn.Close()
+		case <-stopWatch:
+		}
+	}()
+
+	r, _, err := client.ExchangeWithConnContext(ctx, msg, conn)
+	if err != nil {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
+		return nil, err
+	}
+	return r, nil
 }
 
 func wrapExchangeErr(err error, name, server string) error {

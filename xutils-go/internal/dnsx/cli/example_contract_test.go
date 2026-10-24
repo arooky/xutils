@@ -13,7 +13,8 @@ import (
 )
 
 // TestExampleContract 覆盖 --help 十九条示例（设计文档 §2.4 / conventions §6）。
-// 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具；--server / --compare-system 成功路径用自建桩或注入。不把公网当门禁。
+// 计时不锁死毫秒。localhost 的 A/AAAA 是确定的本机场景。
+// .invalid、.test、MX、CNAME、PTR、SOA 与比较的系统侧用注入或 127.0.0.1 桩，不访问系统解析器。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_localhost", func(t *testing.T) {
 		out, _, exit := runCLI("localhost")
@@ -40,7 +41,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.10.0" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.10.1" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -53,9 +54,6 @@ func TestExampleContract(t *testing.T) {
 
 	t.Run("example3_type_a", func(t *testing.T) {
 		out, _, exit := runCLI("--type", "A", "localhost")
-		if exit == core.ExitNo {
-			t.Skip("本机 localhost 无 A 记录")
-		}
 		if exit != core.ExitOK {
 			t.Fatalf("退出码 = %d out=%q", exit, out)
 		}
@@ -68,26 +66,28 @@ func TestExampleContract(t *testing.T) {
 	})
 
 	t.Run("example4_nxdomain", func(t *testing.T) {
-		_, _, exit := runCLI("no-such-host.invalid")
+		_, _, exit := runInjected(func(_ context.Context, _, _ string) ([]net.IP, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "no-such-host.invalid", IsNotFound: true}
+		}, "no-such-host.invalid")
 		if exit != core.ExitNotFound {
-			t.Skipf("本机 DNS 未对 .invalid 返回 NXDOMAIN（得到 %d），注入用例仍锁死", exit)
+			t.Fatalf("注入 NXDOMAIN 应 4，得到 %d", exit)
 		}
 	})
 
 	t.Run("example5_type_mx", func(t *testing.T) {
-		out, _, exit := runCLI("--type", "MX", "localhost")
-		switch exit {
-		case core.ExitOK:
-			if !strings.Contains(out, "MX:") {
-				t.Errorf("有 MX 时应有分组：%q", out)
-			}
-			if strings.Contains(out, "A:") || strings.Contains(out, "AAAA:") {
-				t.Errorf("--type MX 不应含 A/AAAA：%q", out)
-			}
-		case core.ExitNo, core.ExitNotFound:
-			// 本机 localhost 无 MX 或被当成 NXDOMAIN；不把公网当门禁
-		default:
-			t.Skipf("本机 --type MX localhost 得到 %d，注入用例仍锁死", exit)
+		out, _, exit := runInjectedLookups(core.Lookups{
+			MX: func(context.Context, string) ([]*net.MX, error) {
+				return []*net.MX{{Host: "mail.localhost.", Pref: 10}}, nil
+			},
+		}, "--type", "MX", "localhost")
+		if exit != core.ExitOK {
+			t.Fatalf("注入 MX 应 0，得到 %d out=%q", exit, out)
+		}
+		if !strings.Contains(out, "MX:") {
+			t.Errorf("有 MX 时应有分组：%q", out)
+		}
+		if strings.Contains(out, "A:") || strings.Contains(out, "AAAA:") {
+			t.Errorf("--type MX 不应含 A/AAAA：%q", out)
 		}
 	})
 
@@ -203,19 +203,19 @@ func TestExampleContract(t *testing.T) {
 	})
 
 	t.Run("example11_type_cname", func(t *testing.T) {
-		out, _, exit := runCLI("--type", "CNAME", "localhost")
-		switch exit {
-		case core.ExitOK:
-			if !strings.Contains(out, "CNAME:") {
-				t.Errorf("有 CNAME 时应有分组：%q", out)
-			}
-			if strings.Contains(out, "A:") || strings.Contains(out, "AAAA:") {
-				t.Errorf("--type CNAME 不应含 A/AAAA：%q", out)
-			}
-		case core.ExitNo, core.ExitNotFound:
-			// 本机 localhost 无 CNAME 或被当成 NXDOMAIN；不把公网当门禁
-		default:
-			t.Skipf("本机 --type CNAME localhost 得到 %d，注入用例仍锁死", exit)
+		out, _, exit := runInjectedLookups(core.Lookups{
+			CNAME: func(context.Context, string) (string, error) {
+				return "target.localhost.", nil
+			},
+		}, "--type", "CNAME", "localhost")
+		if exit != core.ExitOK {
+			t.Fatalf("注入 CNAME 应 0，得到 %d out=%q", exit, out)
+		}
+		if !strings.Contains(out, "CNAME:") {
+			t.Errorf("有 CNAME 时应有分组：%q", out)
+		}
+		if strings.Contains(out, "A:") || strings.Contains(out, "AAAA:") {
+			t.Errorf("--type CNAME 不应含 A/AAAA：%q", out)
 		}
 
 		addr := dnstest.Start(t)
@@ -347,19 +347,19 @@ func TestExampleContract(t *testing.T) {
 	})
 
 	t.Run("example16_type_ptr", func(t *testing.T) {
-		out, _, exit := runCLI("--type", "PTR", "127.0.0.1")
-		switch exit {
-		case core.ExitOK:
-			if !strings.Contains(out, "PTR:") {
-				t.Errorf("有 PTR 时应有分组：%q", out)
-			}
-			if strings.Contains(out, "A:") || strings.Contains(out, "AAAA:") {
-				t.Errorf("--type PTR 不应含 A/AAAA：%q", out)
-			}
-		case core.ExitNo, core.ExitNotFound:
-			// 本机 127.0.0.1 无 PTR 或被当成 NXDOMAIN；不把公网当门禁
-		default:
-			t.Skipf("本机 --type PTR 127.0.0.1 得到 %d，注入用例仍锁死", exit)
+		out, _, exit := runInjectedLookups(core.Lookups{
+			Addr: func(context.Context, string) ([]string, error) {
+				return []string{"localhost"}, nil
+			},
+		}, "--type", "PTR", "127.0.0.1")
+		if exit != core.ExitOK {
+			t.Fatalf("注入 PTR 应 0，得到 %d out=%q", exit, out)
+		}
+		if !strings.Contains(out, "PTR:") {
+			t.Errorf("有 PTR 时应有分组：%q", out)
+		}
+		if strings.Contains(out, "A:") || strings.Contains(out, "AAAA:") {
+			t.Errorf("--type PTR 不应含 A/AAAA：%q", out)
 		}
 		addr := dnstest.Start(t)
 		jout, errb, jexit := runCLI("--json", "--type", "PTR", "--server", addr, "127.0.0.1")
@@ -387,9 +387,11 @@ func TestExampleContract(t *testing.T) {
 		if arpaEnv.Result == nil || arpaEnv.Result.Name != "1.0.0.127.in-addr.arpa" || len(arpaEnv.Result.Records) != 1 || arpaEnv.Result.Records[0].Value != dnstest.PtrIPv4Target {
 			t.Fatalf("arpa envelope=%+v", arpaEnv.Result)
 		}
-		literal, _, lexit := runCLI("--json", "127.0.0.1")
+		literal, _, lexit := runInjected(func(_ context.Context, _, _ string) ([]net.IP, error) {
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		}, "--json", "127.0.0.1")
 		if lexit != core.ExitOK {
-			t.Skipf("本机 127.0.0.1 默认解析得到 %d，注入用例仍锁死", lexit)
+			t.Fatalf("注入的 IP 字面量应 0，得到 %d", lexit)
 		}
 		var litEnv output.Envelope
 		if err := json.Unmarshal([]byte(literal), &litEnv); err != nil {
@@ -405,19 +407,22 @@ func TestExampleContract(t *testing.T) {
 	})
 
 	t.Run("example17_type_soa", func(t *testing.T) {
-		out, _, exit := runCLI("--type", "SOA", "localhost")
-		switch exit {
-		case core.ExitOK:
-			if !strings.Contains(out, "SOA:") {
-				t.Errorf("有 SOA 时应有分组：%q", out)
-			}
-			if hasRecordGroup(out, "A") || hasRecordGroup(out, "AAAA") {
-				t.Errorf("--type SOA 不应含 A/AAAA：%q", out)
-			}
-		case core.ExitNo, core.ExitNotFound:
-			// 本机 localhost 无 SOA 或被当成 NXDOMAIN；不把公网当门禁
-		default:
-			t.Skipf("本机 --type SOA localhost 得到 %d，注入用例仍锁死", exit)
+		out, _, exit := runInjectedLookups(core.Lookups{
+			SOA: func(context.Context, string) ([]core.SOAData, error) {
+				return []core.SOAData{{
+					MName: "ns.localhost.", RName: "hostmaster.localhost.",
+					Serial: 1, Refresh: 2, Retry: 3, Expire: 4, Minimum: 5,
+				}}, nil
+			},
+		}, "--type", "SOA", "localhost")
+		if exit != core.ExitOK {
+			t.Fatalf("注入 SOA 应 0，得到 %d out=%q", exit, out)
+		}
+		if !strings.Contains(out, "SOA:") {
+			t.Errorf("有 SOA 时应有分组：%q", out)
+		}
+		if hasRecordGroup(out, "A") || hasRecordGroup(out, "AAAA") {
+			t.Errorf("--type SOA 不应含 A/AAAA：%q", out)
 		}
 		addr := dnstest.Start(t)
 		jout, errb, jexit := runCLI("--json", "--type", "SOA", "--server", addr, "dnsx-stub.test")

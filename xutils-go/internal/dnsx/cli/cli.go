@@ -132,6 +132,8 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 	}
 	ctx, cancel := context.WithCancel(base)
 	defer cancel()
+	stopPipe := armPipeSignals()
+	defer stopPipe()
 	stop, taken := armSignals(ctx, cancel, quiet, stderr, color)
 	defer stop()
 
@@ -140,7 +142,7 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 	}
 
 	outcome := core.Lookup(ctx, lookupOptions(name, types, timeout, server, repeat, opts, lookups))
-	if outcome.ExitCode == core.ExitInterrupted {
+	if outcome.ExitCode == core.ExitInterrupted || ctx.Err() != nil {
 		return core.ExitCodeForSignal(taken())
 	}
 	if !quiet && opts.Verbose >= 2 && outcome.Err != nil {
@@ -167,6 +169,8 @@ func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, types []s
 	}
 	ctx, cancel := context.WithCancel(base)
 	defer cancel()
+	stopPipe := armPipeSignals()
+	defer stopPipe()
 	stop, taken := armSignals(ctx, cancel, quiet, stderr, color)
 	defer stop()
 
@@ -180,12 +184,16 @@ func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, types []s
 			output.WriteProgress(stderr, output.FormatLookup(core.LookupKind(types), name, server, timeout), output.KindInfo, color)
 		}
 		outcome := core.Lookup(ctx, lookupOptions(name, types, timeout, server, 0, opts, lookups))
-		if outcome.ExitCode == core.ExitInterrupted {
+		// 查询返回后仍看取消：进行中的查找被打断，或返回时上下文已取消，都不再查后项。
+		if outcome.ExitCode == core.ExitInterrupted || ctx.Err() != nil {
 			return core.ExitCodeForSignal(taken())
 		}
 		if werr := emitBatch(stdout, opts, outcome, quiet, &wrote); werr != nil {
 			fmt.Fprintf(stderr, "dnsx: 输出错误（io_error）：%v\n", werr)
 			return core.ExitNo
+		}
+		if ctx.Err() != nil {
+			return core.ExitCodeForSignal(taken())
 		}
 		if !quiet && opts.Verbose >= 2 && outcome.Err != nil {
 			fmt.Fprintf(stderr, "dnsx: %s\n", outcome.Err.Message)
@@ -360,13 +368,17 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, outcome.Report, ok, outcome.Err); werr != nil {
-			fmt.Fprintf(stderr, "dnsx: 输出错误：%v\n", werr)
+			fmt.Fprintf(stderr, "dnsx: 输出错误（io_error）：%v\n", werr)
+			return core.ExitNo
 		}
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {
 		if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
-			fmt.Fprintln(stdout, s)
+			if _, werr := fmt.Fprintln(stdout, s); werr != nil {
+				fmt.Fprintf(stderr, "dnsx: 输出错误（io_error）：%v\n", werr)
+				return core.ExitNo
+			}
 		}
 	}
 	return outcome.ExitCode

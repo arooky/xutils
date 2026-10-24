@@ -426,3 +426,124 @@ func TestWireCNAMEOrderLoopAndCap(t *testing.T) {
 		t.Fatalf("目标重复即停：%+v", loopOut.Report.CNAME)
 	}
 }
+
+func TestWireCancelAbortsOwnedUDPRead(t *testing.T) {
+	seen := make(chan struct{}, 1)
+	h := func(w dns.ResponseWriter, r *dns.Msg) {
+		if len(r.Question) == 0 || !strings.Contains(r.Question[0].Name, "hold.") {
+			dnstest.Handler(w, r)
+			return
+		}
+		select {
+		case seen <- struct{}{}:
+		default:
+		}
+	}
+	addr, stop, err := dnstest.ListenBoth(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan Outcome, 1)
+	start := time.Now()
+	go func() {
+		done <- Lookup(ctx, Options{
+			Name: "hold.dnsx-stub.test", Types: []string{"A"}, Timeout: 3 * time.Second, Server: addr,
+		})
+	}()
+	select {
+	case <-seen:
+	case <-time.After(2 * time.Second):
+		t.Fatal("未看到静默 UDP 查询")
+	}
+	cancel()
+	var out Outcome
+	select {
+	case out = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("取消后 UDP 读未返回")
+	}
+	if time.Since(start) >= 2500*time.Millisecond {
+		t.Fatalf("取消不得等满超时，耗时 %s", time.Since(start))
+	}
+	if out.ExitCode != ExitInterrupted {
+		t.Fatalf("应中断而非超时：%+v", out)
+	}
+	again := Lookup(context.Background(), Options{
+		Name: "dnsx-stub.test", Types: []string{"A"}, Timeout: time.Second, Server: addr,
+	})
+	if again.ExitCode != ExitOK || len(again.Report.Records) != 1 {
+		t.Fatalf("取消只应关掉本次连接：%+v", again)
+	}
+}
+
+func TestWireCancelAbortsOwnedTCPRead(t *testing.T) {
+	var udpN, tcpN atomic.Int32
+	seenTCP := make(chan struct{}, 1)
+	var answer atomic.Bool
+	h := func(w dns.ResponseWriter, r *dns.Msg) {
+		if answer.Load() {
+			dnstest.Handler(w, r)
+			return
+		}
+		m := new(dns.Msg)
+		m.SetReply(r)
+		if writerNet(w) == "udp" {
+			udpN.Add(1)
+			m.Truncated = true
+			_ = w.WriteMsg(m)
+			return
+		}
+		tcpN.Add(1)
+		select {
+		case seenTCP <- struct{}{}:
+		default:
+		}
+	}
+	addr, stop, err := dnstest.ListenBoth(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan Outcome, 1)
+	start := time.Now()
+	go func() {
+		done <- Lookup(ctx, Options{
+			Name: "hold.dnsx-stub.test", Types: []string{"A"}, Timeout: 3 * time.Second, Server: addr,
+		})
+	}()
+	select {
+	case <-seenTCP:
+	case <-time.After(2 * time.Second):
+		t.Fatal("未看到静默 TCP 查询")
+	}
+	cancel()
+	var out Outcome
+	select {
+	case out = <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("取消后 TCP 读未返回")
+	}
+	if time.Since(start) >= 2500*time.Millisecond {
+		t.Fatalf("取消不得等满超时，耗时 %s", time.Since(start))
+	}
+	if out.ExitCode != ExitInterrupted {
+		t.Fatalf("应中断而非超时：%+v", out)
+	}
+	if udpN.Load() != 1 || tcpN.Load() != 1 {
+		t.Fatalf("应先 UDP 再停在本次 TCP：udp=%d tcp=%d", udpN.Load(), tcpN.Load())
+	}
+	answer.Store(true)
+	again := Lookup(context.Background(), Options{
+		Name: "dnsx-stub.test", Types: []string{"A"}, Timeout: time.Second, Server: addr,
+	})
+	if again.ExitCode != ExitOK || len(again.Report.Records) != 1 {
+		t.Fatalf("取消只应关掉本次连接：%+v", again)
+	}
+}

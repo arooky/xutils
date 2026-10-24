@@ -46,6 +46,49 @@ func TestBatchBadLastLineQueriesNothing(t *testing.T) {
 	}
 }
 
+func TestBatchUnicodeSpaceLastLineQueriesNothing(t *testing.T) {
+	for _, bad := range []string{"bad\u00a0name", "bad\vname", "bad\fname"} {
+		var calls int
+		out, errb, exit := runBatchCLI(strings.NewReader("ok.test\n"+bad+"\n"), nil, core.Lookups{IP: func(context.Context, string, string) ([]net.IP, error) {
+			calls++
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		}}, "--json", "--type", "A", "-")
+		if calls != 0 {
+			t.Fatalf("bad=%q 查询了 %d 次", bad, calls)
+		}
+		if exit != core.ExitInvalidInput {
+			t.Fatalf("bad=%q exit=%d err=%q out=%s", bad, exit, errb, out)
+		}
+		env := mustOneEnvelope(t, out)
+		if env.OK || env.Result != nil || env.Error == nil || env.Error.Code != core.CodeInvalidInput {
+			t.Fatalf("bad=%q %+v", bad, env)
+		}
+		if !strings.Contains(env.Error.Message, "第 2 行") {
+			t.Fatalf("bad=%q message=%q", bad, env.Error.Message)
+		}
+	}
+}
+
+func TestBatchCancelAfterReturnSkipsRest(t *testing.T) {
+	base, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var calls int
+	out, _, exit := runBatchCLI(strings.NewReader("one.test\ntwo.test\n"), base, core.Lookups{IP: func(context.Context, string, string) ([]net.IP, error) {
+		calls++
+		cancel()
+		return []net.IP{net.ParseIP("127.0.0.1")}, nil
+	}}, "--type", "A", "-")
+	if exit != core.ExitInterrupted {
+		t.Fatalf("exit=%d out=%q", exit, out)
+	}
+	if calls != 1 {
+		t.Fatalf("返回后仍须停住，calls=%d", calls)
+	}
+	if strings.Contains(out, "two.test") {
+		t.Fatalf("不得查询后项：%q", out)
+	}
+}
+
 func TestBatchReadErrorQueriesNothing(t *testing.T) {
 	var calls int
 	r := &scriptedReader{ops: []readOp{
@@ -316,7 +359,7 @@ func TestSingleNameStaysIndentedJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.10.0" || !env.OK {
+	if env.Version != "0.10.1" || !env.OK {
 		t.Fatalf("%+v", env)
 	}
 

@@ -26,19 +26,19 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.10.0","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.10.1","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
   #   仅 A 分组（本机 localhost 有 A 时）                          退出码 0
 
-  # NXDOMAIN（RFC 2606 .invalid）
+  # NXDOMAIN（RFC 2606 .invalid；测试用注入锁死，不访问系统解析器）
   dnsx no-such-host.invalid
   #   退出码 4
 
-  # 仅查询 MX（本机 localhost 通常无 MX）
+  # 仅查询 MX（测试用注入或 127.0.0.1 桩锁死）
   dnsx --type MX localhost
-  #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
+  #   有记录时退出码 0
 
   # 指定服务器（默认端口 53）
   dnsx --server 127.0.0.1 localhost
@@ -60,9 +60,9 @@ const helpExamples = `示例：
   dnsx --server 127.0.0.1 --cname localhost
   #   A/AAAA 查询列出 Answer 中的链；测试用自建桩，不把公网当门禁
 
-  # 仅查询 CNAME（不跟到 A）
+  # 仅查询 CNAME（不跟到 A；测试用注入或桩锁死）
   dnsx --type CNAME localhost
-  #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
+  #   有记录时退出码 0
 
   # 连续查询并比较 RDATA（缺省不加）
   dnsx --server 127.0.0.1 --repeat 2 localhost
@@ -80,13 +80,13 @@ const helpExamples = `示例：
   dnsx --ttl localhost
   #   退出码 2
 
-  # 反向解析 PTR（IP 字面量写成 arpa 再查）
+  # 反向解析 PTR（IP 字面量写成 arpa 再查；测试用桩锁死）
   dnsx --type PTR 127.0.0.1
-  #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
+  #   桩上有记录时退出码 0
 
-  # 查询 SOA 权威记录
+  # 查询 SOA 权威记录（测试用桩锁死）
   dnsx --type SOA localhost
-  #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
+  #   桩上有记录时退出码 0
 
   # 从 stdin 逐行批量查询（唯一位置参数 -）
   dnsx --type A -
@@ -100,8 +100,11 @@ const helpExamples = `示例：
   0 至少一条所求类型记录；比较 / --repeat 时集合相同；批量时每个名字都成功
   1 无记录或查找失败；比较 / --repeat 时集合不同；批量聚合时 1 盖过 4；stdin/stdout I/O 错误（io_error）
   2 用法错误（未知 flag、缺参数、--timeout ≤ 0、无 --server 却 --compare-system、无 --server 却 --ttl、--repeat 与 --compare-system 同用、批量与显式 --repeat 或 --compare-system 同用）
-  3 输入无效（duration / --type / 主机名 / --server / --repeat 无法解析；stdin 全空或坏行）
+  3 输入无效（duration / --type / 主机名 / --server / --repeat 无法解析；主机名含 Unicode 空白；stdin 全空或坏行）
   4 NXDOMAIN（名字不存在；比较 / --repeat 不因 NXDOMAIN 返回 4；批量时没有 1 或 124 才取 4）
-  124 查找撞上 --timeout 墙钟（批量任一名字超时则总退出码 124）
+  124 查找撞上 --timeout 墙钟（批量任一名字超时则总退出码 124）。取消进行中的查询不改记为 124
+  130 收到 SIGINT，停止查找（批量不再查询后续名字）
+  143 收到 SIGTERM，停止查找（批量不再查询后续名字）
+  stdout 断管走写失败（退出码 1，stderr 说明 io_error），不用信号 141 结束；已开始的批量不再查询后续名字
 
 `

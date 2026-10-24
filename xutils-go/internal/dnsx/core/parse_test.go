@@ -2,6 +2,7 @@ package core
 
 import (
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -41,6 +42,30 @@ func TestParseName(t *testing.T) {
 	}
 	if _, err = ParseName("foo bar"); err == nil {
 		t.Fatal("含空白应失败")
+	}
+	if _, err = ParseName("bad\u00a0name"); err == nil || !strings.Contains(err.Message, "空白") {
+		t.Fatal("内部 NBSP 应失败")
+	}
+	if _, err = ParseName("bad\vname"); err == nil {
+		t.Fatal("内部 VT 应失败")
+	}
+	if _, err = ParseName("bad\fname"); err == nil {
+		t.Fatal("内部 FF 应失败")
+	}
+	if _, err = ParseName("\u00a0"); err == nil || err.Message != "主机名为空" {
+		t.Fatalf("仅 NBSP 应为空名：%v", err)
+	}
+	got, err = ParseName("\vok.test\f")
+	if err != nil || got != "ok.test" {
+		t.Fatalf("首尾 VT/FF 应 trim：%q %v", got, err)
+	}
+	got, err = ParseName("\u00a0ok.test\u00a0")
+	if err != nil || got != "ok.test" {
+		t.Fatalf("首尾 NBSP 应 trim：%q %v", got, err)
+	}
+	got, err = ParseName("OK.TEST")
+	if err != nil || got != "OK.TEST" {
+		t.Fatalf("不得顺带折叠大小写：%q %v", got, err)
 	}
 	if _, err = ParseName("http://example.com"); err == nil {
 		t.Fatal("URL 应失败")

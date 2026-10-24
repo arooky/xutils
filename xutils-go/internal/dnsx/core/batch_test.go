@@ -20,6 +20,16 @@ func TestReadNamesBOMCRLFNoTrailingNewlineAndDuplicates(t *testing.T) {
 	}
 }
 
+func TestReadNamesTrimsUnicodeSpaceEdges(t *testing.T) {
+	got, errObj := ReadNames(strings.NewReader("ok.test\v\nok.test\f\n\u00a0ok.test\u00a0\n"))
+	if errObj != nil {
+		t.Fatalf("err=%v", errObj)
+	}
+	if strings.Join(got, ",") != "ok.test,ok.test,ok.test" {
+		t.Fatalf("got=%v", got)
+	}
+}
+
 func TestReadNamesEmpty(t *testing.T) {
 	for _, in := range []string{"", "\n\n", "  \r\n", "\uFEFF\n"} {
 		got, errObj := ReadNames(strings.NewReader(in))
@@ -39,6 +49,9 @@ func TestReadNamesFirstBadLine(t *testing.T) {
 		frag string
 	}{
 		{"ok.test\nfoo bar\nalso.test", "2", "空白"},
+		{"ok.test\nbad\u00a0name", "2", "空白"},
+		{"ok.test\nbad\vname", "2", "空白"},
+		{"ok.test\nbad\fname", "2", "空白"},
 		{"ok.test\n-\n", "2", `"-"`},
 		{"ok.test\nlo\x00cal\n", "2", "NUL"},
 		{"ok.test\n\xff\n", "2", "UTF-8"},
