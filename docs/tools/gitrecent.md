@@ -1,6 +1,6 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 状态：v0.4.0 · 技术栈：C#/.NET · 版本目标：0.4.0
+> 状态：v0.5.0 · 技术栈：C#/.NET · 版本目标：0.5.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -23,10 +23,10 @@ gitrecent [options] [repo] [--] [pathspec...]
 | v0.2（已发布） | `--since` 原始 git 时间串；可选路径过滤（`repo` 之后的位置参数或 `--` 后的 pathspec）；`--first-parent` | 已发布 `gitrecent-v0.2.0` |
 | v0.3（已发布） | `--group directory`：把触及文件按仓库相对路径的第一段目录聚合（只读分组，不是 gitk） | 已发布 `gitrecent-v0.3.0` |
 | v0.3.1（已发布） | 无新 flag。log 用 NUL 分隔并按字节反引用 C 引用；引号内原样 Unicode 与转义字节按严格 UTF-8 合并；无提交且 `for-each-ref` 没有引用诊断才算空仓，损坏引用是 `git_failed` | 已发布 `gitrecent-v0.3.1` |
-| **v0.4（本版）** | `--extensions <csv>`：先按原有 limit/time/author/pathspec 做那一次 `git log`，再过滤各提交的文件；提交、作者、文件与 `--group directory` 都从过滤后的同一序列汇总 | 不补抓提交凑 `--limit`；未指定时字段缺省，无文件提交仍保留 |
-| 更后（仅记录不实现） | `--heatmap`、裸仓、man / completion | 明确非目标，见 §6 |
+| v0.4（已发布） | `--extensions <csv>`：先按原有 limit/time/author/pathspec 做那一次 `git log`，再过滤各提交的文件；提交、作者、文件与 `--group directory` 都从过滤后的同一序列汇总 | 已发布 `gitrecent-v0.4.0`。不补抓提交凑 `--limit`；未指定时字段缺省，无文件提交仍保留 |
+| **v0.5（本版）** | 布尔 `--heatmap`：对已经选出、并经过 `--extensions` 过滤的同一提交集合按作者日期的原偏移日历日计数 | 每提交一次；不补窗口、不再查 git；未传 flag 时字段缺省 |
 
-v0.4 兼容：不传 `--extensions` 时，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.3.1 一致。`--json` 的 `version` 为 `0.4.0`；既有字段含义不变，且**不**出现 `extensions`。尤其不得删除原来没有文件列表的提交（默认 `git log` 的合并提交）。`--extensions` 与 `--group directory` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。
+v0.5 兼容：不传 `--heatmap` 时，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.4 一致。`--json` 的 `version` 为 `0.5.0`；既有字段含义不变（含 `committed_at` 仍是完整 `%aI`），且**不**出现 `heatmap`。不传 `--extensions` 时仍保留无文件提交。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -56,6 +56,7 @@ gitrecent --first-parent                 # 只沿第一父提交走合并历史
 gitrecent -- README.md                   # 只看触及该路径的提交
 gitrecent --group directory --limit 5    # 按顶层目录聚合触及文件
 gitrecent --extensions cs,md             # 只保留这些扩展名的文件变更
+gitrecent --heatmap --json               # 已选提交按作者日期的日历日计数
 ```
 
 范围选项：
@@ -69,6 +70,7 @@ gitrecent --extensions cs,md             # 只保留这些扩展名的文件变�
 | `--first-parent` | 关 | 传给 `git log --first-parent`：合并提交只沿第一父提交。默认关闭（与 v0.1 / 默认 `git log` 一致） |
 | `--group MODE` | 省略（不分组） | 只接受 **`directory`**（Ordinal 精确匹配）。把选定提交触及的文件按仓库相对路径的**第一段目录**聚合，见下「目录分组」。省略时人类轨不加 directories 段，JSON `group`/`groups` 为 `null`（v0.2 布局兼容）。其它值（含空白、`heatmap`、`extensions`）→ `error.code="invalid_group"`，退出码 **3** |
 | `--extensions CSV` | 省略（不过滤扩展名） | 逗号分隔的扩展名。各项 trim，允许一个前导点，规范化为小写 `.ext`，按首次出现去重。指定后只保留文件名扩展名匹配的路径，并删掉因此没有任何文件的提交。见下「扩展名过滤」 |
+| `--heatmap` | 关 | 布尔开关。对过滤后的同一提交集合按作者日期 `%aI` 的原偏移日历日计数。见下「按日计数」 |
 
 `--days` 与 `--since` **互斥**：同时给出 → `error.code="usage"`，退出码 **2**（尚未 spawn git）。`--days` 是「最近 N 天」的糖；需要 git 原始时间串时用 `--since`。
 
@@ -105,6 +107,18 @@ gitrecent --extensions cs,md             # 只保留这些扩展名的文件变�
 - 提交列表、作者计数、文件触及计数、`--group directory` 的组都从这同一份过滤后的提交序列生成。`repo` / `branch` / `head` 仍是仓库元数据，不随过滤改变
 - 过滤后零条提交：退出码 **0**，列表为空（分组已指定时 `groups` 为 `[]`）
 - 指定时 JSON 增加 `extensions`（规范化列表）。未指定时该字段缺省，不写 `null`
+
+按日计数（`--heatmap`）：
+
+- 输入是**已经选出并经过 `--extensions` 过滤**的提交序列，与作者计数、文件触及计数、`--group directory` 同源。每条提交计一次，与该提交的文件数无关；无文件提交只要还留在序列里就计一次
+- 日历日取 `%aI` 中第一个 `T` 之前的原文。`2026-01-01T23:30:00-05:00` 归 `2026-01-01`，即使对应 UTC 已是次日。不换算 UTC，不换算本机时区，也不改 `committed_at`（仍是完整 `%aI`）
+- 只输出计数大于 0 的日期，按日期字符串的 Ordinal 升序（零填充的 `YYYY-MM-DD` 即时间升序）。不填补 `--days` / `--since` 窗口里没有提交的日期
+- 不把 `--heatmap` 传给 git，也不为了凑满 `--limit` 或补空洞再 spawn 一次 `git log`
+- 各桶 `commits` 之和等于 `commit_count`。过滤后或空仓零条提交：退出码 **0**，`heatmap` 为 `[]`
+- 未传本 flag：JSON **不写** `heatmap` 键；人类轨不加 heatmap 段
+- 传入时 JSON 为 `heatmap: [{ "date", "commits" }, ...]`。默认与 `-v` 在全文末尾追加日期计数表（若有 directories 段，则在其后）。`-q` 仍只输出文件排行。同时给出 `--json` 时只写 JSON
+- 可与现有过滤及 `--group directory` 同用。不新增 `--group heatmap`；`--group heatmap` 仍是 `invalid_group`，退出码 **3**
+- 不画图形日历
 
 输入来源：
 
@@ -148,7 +162,7 @@ files
      3  scripts/smoke.ps1
 ```
 
-缺省（无 `--group`）到 files 为止。`--group directory` 时在 files 之后追加：
+缺省（无 `--group` 且无 `--heatmap`）到 files 为止。`--group directory` 时在 files 之后追加：
 
 ```
 directories
@@ -159,6 +173,16 @@ directories
 
 directories 段：左列 commits、中列 files、右列组名。
 
+`--heatmap` 时在全文末尾（directories 段之后，若有）追加：
+
+```
+heatmap
+2026-09-16  2
+2026-09-17  1
+```
+
+heatmap 段：左列日历日，右列该日提交数（右对齐）。只列非空日期，升序。未传 flag 时没有这段；过滤后没有提交时只有段标题、没有数据行。`-q` 不加这段。
+
 - `repo`：`git rev-parse --show-toplevel` 原样
 - `branch`：`git rev-parse --abbrev-ref HEAD`
 - `head`：当前 `HEAD` 完整 sha 的短 7 位；无提交时为 `-`
@@ -168,8 +192,9 @@ directories 段：左列 commits、中列 files、右列组名。
 - 作者按 name+email 聚合，计数降序，同计数再按 name、email 的 Ordinal
 - 文件按「被多少条选定提交触及」计数（单提交内重复路径只计一次），计数降序，同计数再按 path 的 Ordinal
 - 仅当 `--group directory` 时，在 files 段之后追加 **directories** 段：两列计数（commits、files）右对齐，然后是组名。缺省不加此段
+- 仅当 `--heatmap` 时，在全文末尾追加 **heatmap** 段。缺省不加此段；`-q` 即使传了 `--heatmap` 也不加
 - 颜色只装饰标签/状态，无色时信息不丢失
-- 人类轨**不**回显 `--since` / `--first-parent` / pathspec / `--group` / `--extensions`（查询条件只在 `--json` 的 `since` / `first_parent` / `paths` / `group` / `extensions`）
+- 人类轨**不**回显 `--since` / `--first-parent` / pathspec / `--group` / `--extensions` / `--heatmap` 这些查询开关本身（查询条件只在 `--json` 的 `since` / `first_parent` / `paths` / `group` / `extensions`；`heatmap` 数组是计数结果，不是开关回显）
 
 失败场景：
 
@@ -205,7 +230,7 @@ v0.3 **不做** stdin / JSONL 批处理。`repo` 省略表示当前目录，不�
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | git 子进程超过 30s |
 
-v0.4 实际可能出现的退出码：0、1、2、3、4、5、124。
+v0.5 实际可能出现的退出码：0、1、2、3、4、5、124。`--heatmap` 不新增退出码。
 
 ## 4. JSON 输出
 
@@ -216,7 +241,7 @@ v0.4 实际可能出现的退出码：0、1、2、3、4、5、124。
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -261,7 +286,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -306,6 +331,7 @@ I/O / 用法失败（未形成摘要）：
 | `authors` | 否 | name+email 聚合 |
 | `files` | 否 | 路径触及计数 |
 | `groups` | 未分组时 `null` | `--group directory` 时为数组；每项 `name` + `files` + `commits`。0 命中为 `[]` |
+| `heatmap` | 未指定时字段缺省 | 仅当传入 `--heatmap` 时出现。元素为 `date`（原偏移日历日）+ `commits`（该日提交数，每提交一次）。0 条提交为 `[]`。未指定时**不写该键**（不是 `null`） |
 
 `commits[]` 元素：`sha`、`short_sha`（7 位）、`author_name`、`author_email`、`committed_at`、`subject`、`files`（字符串数组，可空数组）。
 
@@ -315,9 +341,22 @@ I/O / 用法失败（未形成摘要）：
 
 `groups[]` 元素：`name`、`files`（组内唯一路径数）、`commits`（触及该组的选定提交数）。与人类轨 directories 段同源，禁止第二套 git log。
 
-指定 `--extensions cs,.MD` 时，上述对象另增 `"extensions": [".cs", ".md"]`。`commits` / `authors` / `files` / `groups` 都已经按该列表过滤。未指定时没有 `extensions` 键。
+`heatmap[]` 元素：`date`、`commits`。与人类轨 heatmap 段同源，来自过滤后的同一 `commits[]`，禁止第二套 git log。各元素 `commits` 之和等于 `commit_count`。
 
-人类轨与 `--json` 轨共用 `RecentSummary`（conventions §3.1）。`extensions` 仅在有值时序列化。
+指定 `--extensions cs,.MD` 时，上述对象另增 `"extensions": [".cs", ".md"]`。`commits` / `authors` / `files` / `groups` / `heatmap` 都已经按该列表过滤。未指定时没有 `extensions` 键。
+
+指定 `--heatmap` 时另增例如：
+
+```json
+"heatmap": [
+  { "date": "2026-09-16", "commits": 2 },
+  { "date": "2026-09-17", "commits": 1 }
+]
+```
+
+未指定时没有 `heatmap` 键。上面的成功示例未传 `--heatmap`，因此结果里不出现该键。
+
+人类轨与 `--json` 轨共用 `RecentSummary`（conventions §3.1）。`extensions` 与 `heatmap` 仅在有值时序列化；`heatmap` 的值可以是空数组。
 
 ### 4.3 错误码（error.code）
 
@@ -337,7 +376,9 @@ I/O / 用法失败（未形成摘要）：
 - ❌ 不做 gitk / TUI / 分页浏览 / 交互式历史
 - ❌ 不做交互式 rebase、commit、push、reset、checkout、stash 或任何写操作
 - ❌ 不做 LibGit2Sharp / libgit2（AOT 与原生库负担；本工具是进程调用 + 文本解析）
-- ❌ 不做 `--heatmap`；`--group` 只接受 `directory`，不按扩展名再分组（扩展名是文件过滤，不是分组键）
+- ❌ 不做图形日历 / 贡献图；`--heatmap` 只输出非空日期的计数
+- ❌ 不为 `--heatmap` 追加 `git log`、不填补 `--days` / `--since` 空洞、不把作者日期换算成 UTC 或本机时区
+- ❌ `--group` 只接受 `directory`，不接受 `heatmap`，也不按扩展名再分组（扩展名是文件过滤，不是分组键）
 - ❌ 不做裸仓、`--all` 全引用、blame、`gitwhy`
 - ❌ 不做 stdin 路径列表 / JSONL 批处理
 - ❌ 不做 man / completion 子命令（本版仍不交付；`--help` 含示例与退出码表）
@@ -363,7 +404,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。
 
 ## 9. 实现与测试要点
 
@@ -371,11 +412,12 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Cli/GitProcess.cs`（I/O）+ `Core/GitLogParser.cs`（纯函数）+ `Output/` + `Docs/`；目录不映射命名空间
 - Git 是 I/O：spawn 与编码在 `GitProcess`；解析与聚合在 `GitLogParser`（NUL 字段分隔、C 引用反引用）；禁止把 `git log` 当成纯函数去 mock 掉真实进程路径
 - `--` 分隔在入口拆开（对齐 runx/timex）：`--` 之后全部是 pathspec，不交给 System.CommandLine 当 flag
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.2 七条，含对本仓 `gitrecent --group directory --limit 5` 与临时仓库上的 `--extensions cs,md`）；命令级用例在**临时真实 git 仓库**上跑，含 `--since` 日期截断、路径过滤、`--first-parent` 合并线、`--group directory` 顶层 `_` 与第一段聚合
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.2 八条，含临时仓库上的 `gitrecent --group directory --limit 5`、`--extensions cs,md` 与 `--heatmap --json`）；命令级 Git 用例都在**隔离的临时真实 git 仓库**上跑（空的全局/系统配置、空模板、空 hooks，清掉 `GIT_DIR` 等，不读用户 Git 配置），含 `--since` 日期截断、路径过滤、`--first-parent` 合并线、`--group directory` 顶层 `_` 与第一段聚合
 - 扩展名：纯函数覆盖大小写、点文件、多重后缀、反斜杠不分段；临时仓库覆盖混合提交、零匹配、limit 先于过滤、pathspec/group 组合、无选项仍保留无文件提交、非法值不 spawn、只执行原来那一次 `git log`
+- 按日计数：纯函数覆盖跨偏移午夜（不换算 UTC）、同日多文件只计一次、无文件提交仍计数、空结果为 `[]`、不填补空洞、未传 flag 时字段缺省；临时仓库覆盖作者日期与提交者日期不同、空仓、扩展名滤空、与 `--group directory` 组合、quiet 仍只输出文件排行、`--json` 优先，以及有无 `--heatmap` 都只 spawn 一次原来的 `git log`
 - 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF；分组同时接受 `/` 与 `\` 分段。扩展名只按 `/` 取文件名
-- 交叉点（最小）：`scripts/smoke.ps1` 的 gitrecent 段改为自建临时 Git 仓库（`git -c user.name` / `user.email`，不改 Git 配置）并升版本号；`README.md` gitrecent 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `gitrecent-v*` **本版不改**。**不**改 gitwhy、公共规范、依赖或 CI。**不**在 `samples/generate.ps1` 造 git 仓（幂等 wipe 不适合 `.git`）
+- 交叉点（最小）：`scripts/smoke.ps1` 的 gitrecent 段继续用自建临时 Git 仓库（隔离配置与 hooks，`git -c user.name` / `user.email`，不改用户 Git 配置）并升版本号、增加 `--heatmap` 用例；`README.md` 只改 gitrecent 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `gitrecent-v*` **本版不改**。**不**改 gitwhy、公共规范、依赖或 CI。**不**在 `samples/generate.ps1` 造 git 仓（幂等 wipe 不适合 `.git`）
 
-## 10. v0.4 范围冻结
+## 10. v0.5 范围冻结
 
-v0.4 只交付 `--extensions` 只读文件过滤，以及由此保持同源的提交 / 作者 / 文件 / 目录汇总。不覆盖 `gitrecent-v0.3.1`。`--heatmap`、裸仓、man/completion、写操作均不进入本标签。
+v0.5 只交付布尔 `--heatmap`：在现有单次 `git log`、并经 `--extensions` 过滤后的同一提交集合上，按 `%aI` 原偏移日历日计数。不覆盖 `gitrecent-v0.4.0`。图形日历、补窗口、追加历史查询、裸仓、man/completion、写操作均不进入本标签。

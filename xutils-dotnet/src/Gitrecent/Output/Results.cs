@@ -22,10 +22,14 @@ internal sealed record FileItem(string Path, int Commits);
 /// <summary>顶层目录分组（设计文档 §2.2；仅 --group directory）。</summary>
 internal sealed record GroupItem(string Name, int Files, int Commits);
 
+/// <summary>按日计数的一桶（设计文档 §2.2；仅 --heatmap）。date 是作者日期的原偏移日历日。</summary>
+internal sealed record HeatmapDay(string Date, int Commits);
+
 /// <summary>
 /// 一次 git log 查询条件（设计文档 §2.2）。spawn 与摘要共用，避免两套参数列表。
 /// Group 为 null 表示不分组；为 <see cref="GitLogParser.GroupDirectory"/> 时对已选出的 files 聚合。
 /// Extensions 为 null 表示不过滤；非 null 时是已经规范化的 <c>.ext</c> 列表，汇总前先过滤文件。
+/// Heatmap 为 true 时对过滤后的提交按作者日历日计数；不增加 git 参数。
 /// </summary>
 internal sealed record LogQuery(
     int Limit,
@@ -35,7 +39,8 @@ internal sealed record LogQuery(
     bool FirstParent,
     string[] Paths,
     string? Group = null,
-    string[]? Extensions = null);
+    string[]? Extensions = null,
+    bool Heatmap = false);
 
 /// <summary>
 /// 一次查询的摘要（设计文档 §4.2）。人类轨与机器轨共用此模型（conventions §3.1）。
@@ -59,7 +64,9 @@ internal sealed record RecentSummary(
     string? Group = null,
     GroupItem[]? Groups = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    string[]? Extensions = null)
+    string[]? Extensions = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    HeatmapDay[]? Heatmap = null)
 {
     /// <summary>-q 人类轨：仅文件排行 count + TAB + path。</summary>
     internal string ToQuietText()
@@ -164,6 +171,20 @@ internal sealed record RecentSummary(
                 sb.Append(group.Files.ToString().PadLeft(groupFileWidth));
                 sb.Append("  ");
                 sb.Append(group.Name);
+                sb.Append('\n');
+            }
+        }
+
+        if (Heatmap is not null)
+        {
+            sb.Append('\n');
+            sb.Append($"{Section("heatmap", color)}\n");
+            int dayWidth = CountWidth(Heatmap.Select(d => d.Commits));
+            foreach (HeatmapDay day in Heatmap)
+            {
+                sb.Append(day.Date);
+                sb.Append("  ");
+                sb.Append(day.Commits.ToString().PadLeft(dayWidth));
                 sb.Append('\n');
             }
         }

@@ -5,7 +5,7 @@ using System.CommandLine.Parsing;
 namespace Gitrecent;
 
 /// <summary>
-/// 查询选项（--limit / --days / --since / --author / --first-parent / --group / --extensions 与 repo / pathspec）。
+/// 查询选项（--limit / --days / --since / --author / --first-parent / --group / --extensions / --heatmap 与 repo / pathspec）。
 /// 装配由 RootCommand 负责，运行骨架按本记录读值。
 /// </summary>
 internal sealed record QueryOptions(
@@ -16,6 +16,7 @@ internal sealed record QueryOptions(
     Option<bool> FirstParent,
     Option<string?> Group,
     Option<string?> Extensions,
+    Option<bool> Heatmap,
     Argument<string?> Repo,
     Argument<string[]> Paths);
 
@@ -37,6 +38,7 @@ internal static class RootCommand
           gitrecent -- README.md                   只看触及该路径的提交
           gitrecent --group directory --limit 5    按顶层目录聚合触及文件
           gitrecent --extensions cs,md             只保留这些扩展名的文件变更
+          gitrecent --heatmap --json               已选提交按作者日期的日历日计数
         """;
 
     /// <summary>
@@ -85,6 +87,10 @@ internal static class RootCommand
         {
             Description = "只保留这些扩展名的文件（逗号分隔，如 cs,.md）；在已选出的提交上过滤",
         };
+        var heatmapOption = new Option<bool>("--heatmap")
+        {
+            Description = "按已选提交的作者日期日历日计数（不补窗口、不再查一次 git）",
+        };
         root.Options.Add(limitOption);
         root.Options.Add(daysOption);
         root.Options.Add(sinceOption);
@@ -92,6 +98,7 @@ internal static class RootCommand
         root.Options.Add(firstParentOption);
         root.Options.Add(groupOption);
         root.Options.Add(extensionsOption);
+        root.Options.Add(heatmapOption);
 
         var repoArgument = new Argument<string?>("repo")
         {
@@ -107,7 +114,7 @@ internal static class RootCommand
         root.Arguments.Add(pathsArgument);
 
         query = new QueryOptions(
-            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, repoArgument, pathsArgument);
+            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, heatmapOption, repoArgument, pathsArgument);
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {

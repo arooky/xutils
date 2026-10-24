@@ -9,10 +9,61 @@ namespace Gitrecent.Tests;
 /// 命令级测试（conventions §6：覆盖人类轨与 --json 轨；--help 每条示例即契约）。
 /// Console 重定向为进程级共享状态，全部用例经全局锁串行执行。
 /// Git 是 I/O：涉及仓库的用例在临时真实 git 仓库上跑，不把 git log 当纯函数。
+/// 临时仓库隔离全局/系统 Git 配置、hooks 与模板，不碰用户环境里的其它仓库。
 /// </summary>
 public partial class CliTests
 {
     private static readonly Lock Gate = new();
+
+    /// <summary>
+    /// 只在 <see cref="RunCore"/> 持有 <see cref="Gate"/> 期间改本进程环境，结束时原样恢复。
+    /// 让待测 gitrecent 的子进程看不到用户的 GIT_DIR / 全局配置；不写用户 Git 配置。
+    /// </summary>
+    private sealed class GitEnvScope : IDisposable
+    {
+        private static readonly string EmptyConfig = CreateEmptyConfig();
+        private readonly (string Name, string? Value)[] _saved;
+
+        private static readonly string[] Names =
+        [
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_NAMESPACE",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+        ];
+
+        internal GitEnvScope()
+        {
+            _saved = Names.Select(name => (name, Environment.GetEnvironmentVariable(name))).ToArray();
+            Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", EmptyConfig);
+            Environment.SetEnvironmentVariable("GIT_CONFIG_NOSYSTEM", "1");
+            Environment.SetEnvironmentVariable("GIT_CONFIG_SYSTEM", EmptyConfig);
+            for (int i = 3; i < Names.Length; i++)
+            {
+                Environment.SetEnvironmentVariable(Names[i], null);
+            }
+        }
+
+        public void Dispose()
+        {
+            foreach ((string name, string? value) in _saved)
+            {
+                Environment.SetEnvironmentVariable(name, value);
+            }
+        }
+
+        private static string CreateEmptyConfig()
+        {
+            string path = Path.Combine(Path.GetTempPath(), "gitrecent-test-gitconfig-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllText(path, "");
+            return path;
+        }
+    }
 
     private sealed record CliResult(int Exit, string StdOut, string StdErr);
 
@@ -24,6 +75,7 @@ public partial class CliTests
     {
         lock (Gate)
         {
+            using var gitEnv = new GitEnvScope();
             string? oldCwd = cwd is null ? null : Environment.CurrentDirectory;
             TextWriter oldOut = Console.Out;
             TextWriter oldErr = Console.Error;
@@ -58,10 +110,33 @@ public partial class CliTests
     private sealed partial class TempRepo : IDisposable
     {
         public string Root { get; } = Directory.CreateTempSubdirectory("gitrecent-test-").FullName;
+        private readonly string _emptyConfig;
+        private readonly string _emptyTemplate;
+        private readonly string _emptyHooks;
+
+        private static readonly string[] ScrubbedGitEnv =
+        [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_NAMESPACE",
+            "GIT_CONFIG_COUNT",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_AUTHOR_NAME",
+            "GIT_AUTHOR_EMAIL",
+            "GIT_AUTHOR_DATE",
+            "GIT_COMMITTER_NAME",
+            "GIT_COMMITTER_EMAIL",
+            "GIT_COMMITTER_DATE",
+        ];
 
         public TempRepo()
         {
-            Git("init", "-b", "master");
+            _emptyConfig = Path.Combine(Path.GetTempPath(), "gitrecent-repo-gitconfig-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllText(_emptyConfig, "");
+            _emptyTemplate = Directory.CreateTempSubdirectory("gitrecent-template-").FullName;
+            _emptyHooks = Directory.CreateTempSubdirectory("gitrecent-hooks-").FullName;
+            Git("init", "-b", "master", "--template=" + _emptyTemplate);
             Git("config", "user.name", "Tester");
             Git("config", "user.email", "tester@example.com");
             Git("config", "commit.gpgsign", "false");
@@ -84,7 +159,8 @@ public partial class CliTests
             string message,
             string? name = null,
             string? email = null,
-            string? date = null)
+            string? date = null,
+            string? committerDate = null)
         {
             Write(relative, content);
             Git("add", "--", relative.Replace('/', Path.DirectorySeparatorChar));
@@ -103,15 +179,32 @@ public partial class CliTests
             args.Add("-m");
             args.Add(message);
             Dictionary<string, string>? env = null;
-            if (date is not null)
+            if (date is not null || committerDate is not null)
             {
-                env = new Dictionary<string, string>(StringComparer.Ordinal)
+                env = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (date is not null)
                 {
-                    ["GIT_AUTHOR_DATE"] = date,
-                    ["GIT_COMMITTER_DATE"] = date,
-                };
+                    env["GIT_AUTHOR_DATE"] = date;
+                }
+                env["GIT_COMMITTER_DATE"] = committerDate ?? date ?? "";
             }
             Git(args.ToArray(), env);
+        }
+
+        /// <summary>空提交（无文件）。身份与日期只通过本次子进程传入。</summary>
+        public void CommitEmpty(string message, string? date = null, string? committerDate = null)
+        {
+            Dictionary<string, string>? env = null;
+            if (date is not null || committerDate is not null)
+            {
+                env = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (date is not null)
+                {
+                    env["GIT_AUTHOR_DATE"] = date;
+                }
+                env["GIT_COMMITTER_DATE"] = committerDate ?? date ?? "";
+            }
+            Git(["commit", "--allow-empty", "-m", message], env);
         }
 
         public void Git(params string[] args) => Git(args, env: null);
@@ -156,6 +249,15 @@ public partial class CliTests
             };
             psi.ArgumentList.Add("-C");
             psi.ArgumentList.Add(Root);
+            psi.ArgumentList.Add("-c");
+            psi.ArgumentList.Add("core.hooksPath=" + _emptyHooks);
+            foreach (string name in ScrubbedGitEnv)
+            {
+                psi.Environment.Remove(name);
+            }
+            psi.Environment["GIT_CONFIG_GLOBAL"] = _emptyConfig;
+            psi.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
+            psi.Environment["GIT_CONFIG_SYSTEM"] = _emptyConfig;
             foreach (string arg in args)
             {
                 psi.ArgumentList.Add(arg);
@@ -204,6 +306,15 @@ public partial class CliTests
             try { Directory.Delete(Root, recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+            try { Directory.Delete(_emptyTemplate, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            try { Directory.Delete(_emptyHooks, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            try { File.Delete(_emptyConfig); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -214,7 +325,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.4.0\n", r.StdOut);
+        Assert.Equal("gitrecent 0.5.0\n", r.StdOut);
     }
 
     [Theory]
@@ -225,6 +336,7 @@ public partial class CliTests
     [InlineData("gitrecent -- README.md                   只看触及该路径的提交")]
     [InlineData("gitrecent --group directory --limit 5    按顶层目录聚合触及文件")]
     [InlineData("gitrecent --extensions cs,md             只保留这些扩展名的文件变更")]
+    [InlineData("gitrecent --heatmap --json               已选提交按作者日期的日历日计数")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -272,7 +384,8 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.False(env.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("extensions", out _));
         Assert.Equal("gitrecent", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
@@ -333,11 +446,14 @@ public partial class CliTests
         Assert.DoesNotContain("other", r.StdOut);
     }
 
-    /// <summary>示例即契约：对本仓 gitrecent --group directory --limit 5</summary>
+    /// <summary>示例即契约：gitrecent --group directory --limit 5</summary>
     [Fact]
-    public void Example_GroupDirectory_Limit5_ThisRepo()
+    public void Example_GroupDirectory_Limit5_TempRepo()
     {
-        string repoRoot = FindThisRepoRoot();
+        using var repo = new TempRepo();
+        repo.Commit("src/a.cs", "a\n", "src");
+        repo.Commit("README.md", "r\n", "root");
+        string repoRoot = repo.Root;
         CliResult human = RunInCwd(repoRoot, "--group", "directory", "--limit", "5", "--no-color");
         Assert.Equal(ExitCodes.Ok, human.Exit);
         Assert.Contains("directories\n", human.StdOut);
@@ -766,20 +882,6 @@ public partial class CliTests
                 (g.GetProperty("files").GetInt32(), g.GetProperty("commits").GetInt32());
         }
         return map;
-    }
-
-    private static string FindThisRepoRoot()
-    {
-        string? dir = AppContext.BaseDirectory;
-        while (dir is not null)
-        {
-            if (Directory.Exists(Path.Combine(dir, ".git")) || File.Exists(Path.Combine(dir, ".git")))
-            {
-                return dir;
-            }
-            dir = Directory.GetParent(dir)?.FullName;
-        }
-        throw new InvalidOperationException("Gitrecent.Tests must run inside a git work tree");
     }
 
     private static List<string> Subjects(JsonElement result)

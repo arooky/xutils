@@ -236,11 +236,30 @@ internal static class GitLogParser
             .ThenBy(f => f.Path, StringComparer.Ordinal)];
 
         GroupItem[]? groups = query.Group is null ? null : BuildDirectoryGroups(selected);
+        HeatmapDay[]? heatmap = query.Heatmap ? BuildHeatmap(selected) : null;
 
         return new RecentSummary(
             repo, branch, head, query.Limit, query.Days, query.Since, query.Author, query.FirstParent, query.Paths,
             commits.Length, authors.Length, files.Length,
-            commits, authors, files, query.Group, groups, query.Extensions);
+            commits, authors, files, query.Group, groups, query.Extensions, heatmap);
+    }
+
+    /// <summary>
+    /// 按作者日期的原偏移日历日计数。每条提交一次；不换算时区，不填补没有提交的日期。
+    /// 日期字符串 Ordinal 升序。空输入得到空数组，不是 null。
+    /// </summary>
+    private static HeatmapDay[] BuildHeatmap(ParsedCommit[] selected)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (ParsedCommit commit in selected)
+        {
+            string day = CalendarDate(commit.AuthorDate);
+            counts[day] = counts.GetValueOrDefault(day) + 1;
+        }
+
+        return [.. counts
+            .OrderBy(static pair => pair.Key, StringComparer.Ordinal)
+            .Select(static pair => new HeatmapDay(pair.Key, pair.Value))];
     }
 
     /// <summary>

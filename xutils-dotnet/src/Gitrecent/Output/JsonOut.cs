@@ -33,6 +33,7 @@ internal sealed record EnvelopeDto(
 [JsonSerializable(typeof(AuthorItem))]
 [JsonSerializable(typeof(FileItem))]
 [JsonSerializable(typeof(GroupItem))]
+[JsonSerializable(typeof(HeatmapDay))]
 [JsonSerializable(typeof(ErrorDto))]
 internal sealed partial class GitrecentJsonContext : JsonSerializerContext;
 
@@ -40,7 +41,7 @@ internal sealed partial class GitrecentJsonContext : JsonSerializerContext;
 internal static class JsonOut
 {
     internal const string ToolName = "gitrecent";
-    internal const string ToolVersion = "0.4.0";
+    internal const string ToolVersion = "0.5.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(GitrecentJsonContext.Default.Options)

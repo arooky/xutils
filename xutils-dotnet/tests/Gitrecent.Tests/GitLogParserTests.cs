@@ -144,6 +144,7 @@ public class GitLogParserTests
         Assert.Contains("Rooky <r@x>", text);
         Assert.Contains("a.txt", text);
         Assert.DoesNotContain("directories", text);
+        Assert.DoesNotContain("heatmap", text);
         Assert.DoesNotContain("\e[", text);
     }
 
@@ -492,7 +493,8 @@ public class GitLogParserTests
         string absent = JsonOut.Envelope(GitLogParser.ToSummary(
             "r", "main", parsed[0].Sha, new LogQuery(10, null, null, null, false, []), parsed));
         using JsonDocument without = JsonDocument.Parse(absent);
-        Assert.Equal("0.4.0", without.RootElement.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", without.RootElement.GetProperty("version").GetString());
+        Assert.False(without.RootElement.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(without.RootElement.GetProperty("result").TryGetProperty("extensions", out _));
         Assert.Equal(1, without.RootElement.GetProperty("result").GetProperty("commit_count").GetInt32());
 
@@ -505,5 +507,87 @@ public class GitLogParserTests
         Assert.Equal(".cs", result.GetProperty("extensions")[0].GetString());
         Assert.Equal("src/a.cs", result.GetProperty("commits")[0].GetProperty("files")[0].GetString());
         Assert.Equal(1, result.GetProperty("commit_count").GetInt32());
+        Assert.False(result.TryGetProperty("heatmap", out _));
+    }
+
+    [Fact]
+    public void ToSummary_Heatmap_KeepsAuthorCalendarDayAndSkipsEmptyDates()
+    {
+        ParsedCommit[] parsed =
+        [
+            new(new string('a', 40), "A", "a@x", "2026-01-02T00:30:00+09:00", "local-next", ["a.txt", "b.txt", "c.txt"]),
+            new(new string('b', 40), "B", "b@x", "2026-01-01T23:30:00-05:00", "local-prev", ["d.txt"]),
+            new(new string('c', 40), "C", "c@x", "2026-01-01T16:00:00+08:00", "same-day", []),
+            new(new string('d', 40), "D", "d@x", "2026-01-03T01:00:00Z", "later", ["e.cs"]),
+        ];
+        RecentSummary summary = GitLogParser.ToSummary(
+            "/repo", "master", parsed[0].Sha,
+            new LogQuery(10, null, null, null, false, [], Heatmap: true),
+            parsed);
+
+        Assert.Equal(4, summary.CommitCount);
+        Assert.NotNull(summary.Heatmap);
+        Assert.Equal(
+            [("2026-01-01", 2), ("2026-01-02", 1), ("2026-01-03", 1)],
+            summary.Heatmap.Select(day => (day.Date, day.Commits)).ToArray());
+        Assert.Equal(summary.CommitCount, summary.Heatmap.Sum(day => day.Commits));
+        Assert.Equal("2026-01-02T00:30:00+09:00", summary.Commits[0].CommittedAt);
+        Assert.DoesNotContain(summary.Heatmap, day => day.Date == "2026-01-04");
+
+        RecentSummary filtered = GitLogParser.ToSummary(
+            "/repo", "master", parsed[0].Sha,
+            new LogQuery(10, null, null, null, false, [], Extensions: [".cs"], Heatmap: true),
+            parsed);
+        HeatmapDay only = Assert.Single(filtered.Heatmap!);
+        Assert.Equal("2026-01-03", only.Date);
+        Assert.Equal(1, only.Commits);
+        Assert.Equal(1, filtered.CommitCount);
+
+        RecentSummary absent = GitLogParser.ToSummary(
+            "/repo", "master", parsed[0].Sha,
+            new LogQuery(10, null, null, null, false, []),
+            parsed);
+        Assert.Null(absent.Heatmap);
+        Assert.Equal(4, absent.CommitCount);
+    }
+
+    [Fact]
+    public void ToSummary_Heatmap_EmptySelectionIsEmptyArray()
+    {
+        RecentSummary summary = GitLogParser.ToSummary(
+            "/repo", "master", null,
+            new LogQuery(10, null, null, null, false, [], Heatmap: true),
+            []);
+        Assert.NotNull(summary.Heatmap);
+        Assert.Empty(summary.Heatmap);
+        Assert.Equal(0, summary.CommitCount);
+        string json = JsonOut.Envelope(summary);
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement heatmap = doc.RootElement.GetProperty("result").GetProperty("heatmap");
+        Assert.Equal(JsonValueKind.Array, heatmap.ValueKind);
+        Assert.Equal(0, heatmap.GetArrayLength());
+    }
+
+    [Fact]
+    public void HumanBlock_AppendsHeatmapAfterDirectories_QuietStaysFileRanking()
+    {
+        ParsedCommit[] parsed =
+        [
+            new(new string('a', 40), "A", "a@x", "2026-01-03T00:00:00+08:00", "new", ["src/a.cs"]),
+            new(new string('b', 40), "A", "a@x", "2026-01-01T00:00:00+08:00", "old", ["README.md", "docs/b.md"]),
+        ];
+        RecentSummary summary = GitLogParser.ToSummary(
+            "/repo", "master", parsed[0].Sha,
+            new LogQuery(10, null, null, null, false, [], GitLogParser.GroupDirectory, Heatmap: true),
+            parsed);
+        string text = summary.ToHumanBlock(color: false, verbose: true);
+        int filesAt = text.IndexOf("files\n", StringComparison.Ordinal);
+        int dirsAt = text.IndexOf("directories\n", StringComparison.Ordinal);
+        int heatAt = text.IndexOf("heatmap\n", StringComparison.Ordinal);
+        Assert.True(filesAt >= 0 && dirsAt > filesAt && heatAt > dirsAt);
+        Assert.Contains("2026-01-01  1\n", text);
+        Assert.Contains("2026-01-03  1\n", text);
+        Assert.Equal("1\tREADME.md\n1\tdocs/b.md\n1\tsrc/a.cs\n", summary.ToQuietText());
+        Assert.DoesNotContain("heatmap", summary.ToQuietText());
     }
 }
