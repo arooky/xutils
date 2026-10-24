@@ -19,7 +19,7 @@ func TestRun_Version(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit=%d stderr=%s", exit, errb)
 	}
-	if strings.TrimSpace(out) != "retryx 0.2.3" {
+	if strings.TrimSpace(out) != "retryx 0.3.0" {
 		t.Errorf("--version = %q", out)
 	}
 	if errb != "" {
@@ -39,6 +39,8 @@ func TestRun_Help(t *testing.T) {
 		"retryx --max-attempts 5 --delay 2s --backoff exponential --jitter --timeout 30s -- npm run build",
 		"retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh",
 		"retryx --json --max-attempts 2 --delay 500ms -- false",
+		"retryx --jitter --seed 1 --max-attempts 3 --delay 200ms -- false",
+		"--seed",
 		"退出码：",
 	} {
 		if !strings.Contains(out, needle) {

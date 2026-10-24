@@ -40,7 +40,44 @@ type Options struct {
 	NoColor       bool
 	Help          bool
 	Version       bool
+	Seed          uint64
+	SeedSet       bool
 }
+
+// seedValue 只接受十进制 uint64。0 有效。重复指定直接失败，避免静默采用最后一次。
+type seedValue struct {
+	set bool
+	n   uint64
+}
+
+func (s *seedValue) String() string {
+	if s == nil || !s.set {
+		return ""
+	}
+	return strconv.FormatUint(s.n, 10)
+}
+
+func (s *seedValue) Set(raw string) error {
+	if s.set {
+		return fmt.Errorf("--seed 重复指定")
+	}
+	if raw == "" || strings.TrimSpace(raw) != raw {
+		return fmt.Errorf("--seed 非法：%q", raw)
+	}
+	n, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		var ne *strconv.NumError
+		if errors.As(err, &ne) && errors.Is(ne.Err, strconv.ErrRange) {
+			return fmt.Errorf("--seed 溢出：%s", raw)
+		}
+		return fmt.Errorf("--seed 非法：%s", raw)
+	}
+	s.set = true
+	s.n = n
+	return nil
+}
+
+func (s *seedValue) Type() string { return "uint64" }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
 func StderrIsTTY() bool {
@@ -56,6 +93,12 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	opts, argv, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
+	}
+	if opts.SeedSet && !opts.Jitter {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "--seed 必须与 --jitter 同时使用",
+		}, core.ExitUsage)
 	}
 
 	delay, errObj := parseDurationFlag("--delay", opts.Delay)
@@ -127,6 +170,10 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	if !quiet {
 		obs = &progressObserver{w: stderr, color: color, verbose: opts.Verbose}
 	}
+	var randFloat func() float64
+	if opts.SeedSet {
+		randFloat = core.NewJitterSource(opts.Seed)
+	}
 
 	sigCh := make(chan os.Signal, 1)
 	signal.Notify(sigCh, core.InterruptSignals()...)
@@ -151,6 +198,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		Stderr:        stderr,
 		Observer:      obs,
 		Signals:       sigCh,
+		RandFloat:     randFloat,
 	})
 
 	okRun := outcome.Err == nil && outcome.ExitCode == 0
@@ -175,6 +223,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 	fs.Float64Var(&opts.BackoffFactor, "backoff-factor", 2.0, "指数退避因子（仅 --backoff exponential 时有效）")
 	fs.StringVarP(&opts.MaxDelay, "max-delay", "m", "0s", "单次延迟封顶；0 表示不封顶")
 	fs.BoolVarP(&opts.Jitter, "jitter", "j", false, "开启 ±25% 均匀抖动")
+	var seedFlag seedValue
+	fs.Var(&seedFlag, "seed", "诊断用十进制 uint64 种子（0 有效）；必须与 --jitter 同用。默认随机；同一种子多实例会削弱并发打散")
 	fs.StringVarP(&opts.Timeout, "timeout", "t", "0s", "单次尝试超时；0 表示不超时")
 	fs.StringVar(&opts.TimeoutTotal, "timeout-total", "0s", "全局超时（尝试+延迟）；0 表示不超时")
 	fs.StringVar(&opts.RetryOnExit, "retry-on-exit", "", "仅这些退出码触发重试（逗号分隔）；空=非 0 全重试")
@@ -226,6 +276,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 			Message: "缺少要执行的命令",
 		}, core.ExitUsage), true
 	}
+	opts.Seed = seedFlag.n
+	opts.SeedSet = seedFlag.set
 	return opts, argv, 0, false
 }
 

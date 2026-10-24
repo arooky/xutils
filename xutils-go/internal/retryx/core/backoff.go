@@ -14,7 +14,16 @@ type DelayConfig struct {
 	Factor    float64
 	MaxDelay  time.Duration // 0 = 不封顶
 	Jitter    bool
-	RandFloat func() float64 // 返回 [0,1)；nil 时用 math/rand/v2.Float64
+	RandFloat func() float64 // 返回 [0,1)。nil 且开启 jitter 时用全局 Float64（默认仍随机）。诊断种子由 NewJitterSource 注入。
+}
+
+// NewJitterSource 为一次运行构造独立的 math/rand/v2 PRNG。
+// 映射固定为 PCG(seed, 0)，即 rand.New(rand.NewPCG(seed, 0))。
+// 不读取、不改写全局随机状态。返回的函数只供这一条重试循环使用。
+// 多个实例若传入同一个 seed，会得到同一条抖动序列，从而削弱并发打散。
+func NewJitterSource(seed uint64) func() float64 {
+	r := rand.New(rand.NewPCG(seed, 0))
+	return r.Float64
 }
 
 // DelayBreakdown 暴露计算过程，供 -v 详细日志（设计文档 §3.1）。

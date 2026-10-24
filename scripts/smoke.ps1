@@ -2349,7 +2349,7 @@ if ($needRetryx) {
     Invoke-Case -Name '--version 输出' -Exe $Retryx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Retryx -SkipReason $RetryxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.2.3' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.3.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Retryx -Expect 0 `
         -CliArgs @('--help') `
@@ -2381,6 +2381,14 @@ if ($needRetryx) {
         -CliArgs @('--delay', 'notaduration', '--', 'true') `
         -RequiresPath $Retryx -SkipReason $RetryxSkipReason
 
+    Invoke-Case -Name '--seed 未启用 jitter' -Exe $Retryx -Expect 2 `
+        -CliArgs @('--seed', '1', '--max-attempts', '1', '--', 'nonexist-retryx-seed-cmd') `
+        -RequiresPath $Retryx -SkipReason $RetryxSkipReason
+
+    Invoke-Case -Name '--seed 溢出' -Exe $Retryx -Expect 2 `
+        -CliArgs @('--jitter', '--seed', '18446744073709551616', '--', 'nonexist-retryx-seed-cmd') `
+        -RequiresPath $Retryx -SkipReason $RetryxSkipReason
+
     $helperName = if ($IsWindows) { 'retryx-helper.exe' } else { 'retryx-helper' }
     $helperOut = Join-Path $GoRoot "dist/$helperName"
     if ($Retryx -and (Test-Path -LiteralPath $Retryx) -and (Get-Command go -ErrorAction SilentlyContinue)) {
@@ -2391,6 +2399,31 @@ if ($needRetryx) {
             exit 1
         }
     }
+    $script:RetryxSeedDelays = $null
+    $seedArgs = @('--json', '--jitter', '--seed', '1', '--max-attempts', '3', '--delay', '10ms', '--backoff', 'exponential', '--max-delay', '50ms', '--', $helperOut, '-exit', '1')
+    Invoke-Case -Name '固定种子计划延迟' -Exe $Retryx -Expect 1 `
+        -CliArgs $seedArgs `
+        -RequiresPath $helperOut -SkipReason $RetryxSkipReason `
+        -Validate {
+            param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            if ($o.version -ne '0.3.0' -or $null -eq $o.result) { return $false }
+            if ($o.PSObject.Properties.Name -contains 'seed') { return $false }
+            if ($o.result.PSObject.Properties.Name -contains 'seed') { return $false }
+            $script:RetryxSeedDelays = @($o.result.history | ForEach-Object { [string]$_.delay_before_ms })
+            return ($script:RetryxSeedDelays.Count -eq 3 -and $script:RetryxSeedDelays[0] -eq '0')
+        }
+    Invoke-Case -Name '相同种子计划延迟一致' -Exe $Retryx -Expect 1 `
+        -CliArgs $seedArgs `
+        -RequiresPath $helperOut -SkipReason $RetryxSkipReason `
+        -Validate {
+            param($r)
+            if (-not $script:RetryxSeedDelays) { return $false }
+            $o = $r.StdOut | ConvertFrom-Json
+            $again = @($o.result.history | ForEach-Object { [string]$_.delay_before_ms })
+            return (($again -join ',') -eq ($script:RetryxSeedDelays -join ','))
+        }
+
     $treePidFile = Join-Path ([System.IO.Path]::GetTempPath()) ("retryx-tree-" + [guid]::NewGuid().ToString('n') + '.txt')
     Invoke-Case -Name '超时终止进程树（含孙子进程）' -Exe $Retryx -Expect 124 `
         -CliArgs @('-n', '1', '--timeout', '400ms', '--', $helperOut, '-spawn-hang', '-pidfile', $treePidFile) `

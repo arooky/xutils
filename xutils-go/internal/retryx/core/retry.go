@@ -45,7 +45,7 @@ type Options struct {
 	Observer      Observer
 	Runner        Runner
 	Sleep         SleepFunc
-	RandFloat     func() float64
+	RandFloat     func() float64 // nil 时 jitter 走全局随机；--seed 传入 NewJitterSource，不碰全局状态
 	Now           func() time.Time
 	Signals       <-chan os.Signal
 }
@@ -118,6 +118,10 @@ func Retry(ctx context.Context, opts Options) Outcome {
 		Jitter:    opts.Jitter,
 		RandFloat: opts.RandFloat,
 	}
+	// 每个决定重试的间隔只抽样一次，缓存完整分解。
+	// 失败预告、sleep、verbose 与下一次 history.delay_before_ms 都读这一份，禁止再次 ComputeDelay。
+	var queued DelayBreakdown
+	var hasQueued bool
 
 	finish := func(code int, e *Error) Outcome {
 		report.AttemptsUsed = len(report.History)
@@ -132,8 +136,9 @@ func Retry(ctx context.Context, opts Options) Outcome {
 
 	for attempt := 1; attempt <= opts.MaxAttempts; attempt++ {
 		var delayBefore time.Duration
-		if attempt > 1 {
-			bd := ComputeDelay(attempt-1, delayCfg)
+		if hasQueued {
+			bd := queued
+			hasQueued = false
 			delayBefore = bd.Actual
 			if opts.Observer != nil {
 				opts.Observer.VerboseBackoff(bd)
@@ -240,7 +245,9 @@ func Retry(ctx context.Context, opts Options) Outcome {
 		willRetry := retry && !failHit && attempt < opts.MaxAttempts
 		var nextDelay time.Duration
 		if willRetry {
-			nextDelay = ComputeDelay(attempt, delayCfg).Actual
+			queued = ComputeDelay(attempt, delayCfg)
+			hasQueued = true
+			nextDelay = queued.Actual
 		}
 		if opts.Observer != nil {
 			opts.Observer.AttemptFailed(attempt, opts.MaxAttempts, exitCode, timedOut, willRetry, nextDelay)

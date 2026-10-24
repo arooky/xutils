@@ -29,12 +29,17 @@ const helpExamples = `示例：
 
   # JSON 机器轨（stdout 只放 envelope；命令 stdout 改走 stderr）
   retryx --json --max-attempts 2 --delay 500ms -- false
-  #   {"tool":"retryx","version":"0.2.3","command":"retryx","ok":false,...}
+  #   {"tool":"retryx","version":"0.3.0","command":"retryx","ok":false,...}
+
+  # 诊断：固定 jitter 种子（必须与 --jitter 同用；同一种子多实例会削弱并发打散）
+  retryx --jitter --seed 1 --max-attempts 3 --delay 200ms -- false
+  #   相同种子与重试前缀的计划延迟相同；未写 --seed 时仍随机
+  #   退出码透传最后一次命令退出码
 
 退出码：
   0 成功（任一次命令退出码 0 且未触发 stderr 重试）
   透传 重试耗尽或 --fail-on-exit 命中时的最后一次命令退出码
-  2 用法错误（未知 flag、缺少 --、--max-attempts < 1、非法退避策略等）
+  2 用法错误（未知 flag、缺少 --、--max-attempts < 1、非法退避策略、--seed 缺值/重复/非法/溢出或未与 --jitter 同用等）
   3 输入无效（duration 格式非法、正则编译失败）
   124 全局超时，或最后一次单次超时且重试耗尽
   127 目标命令未找到

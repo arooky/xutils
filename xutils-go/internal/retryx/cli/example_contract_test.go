@@ -8,8 +8,9 @@ import (
 	"github.com/xutils/xutils-go/internal/retryx/output"
 )
 
-// TestExampleContract 覆盖 --help 中 4 条示例的命令面（设计文档 §3.4 / conventions §6）。
-// 计时数值不硬编码；用 helper 代替 curl/npm/false，断言结构与退出码。
+// TestExampleContract 覆盖 --help 中 5 条示例的命令面（设计文档 §3.4 / conventions §6）。
+// 未指定种子时计时数值不硬编码；用 helper 代替 curl/npm/false，断言结构与退出码。
+// 示例 5 用同一 --seed 跑两次，比较计划延迟，不比较墙钟。
 func TestExampleContract(t *testing.T) {
 	h := buildHelper(t)
 
@@ -78,4 +79,46 @@ func TestExampleContract(t *testing.T) {
 			t.Errorf("result=%+v", env.Result)
 		}
 	})
+
+	t.Run("example5_seed", func(t *testing.T) {
+		args := []string{"--json", "--jitter", "--seed", "1", "--max-attempts", "3", "--delay", "1ms", "--", h, "-exit", "1"}
+		first, _, exit1 := runCLI(args)
+		second, _, exit2 := runCLI(args)
+		if exit1 != 1 || exit2 != 1 {
+			t.Fatalf("示例 5 应透传 1，得到 %d / %d", exit1, exit2)
+		}
+		d1 := delayBefores(t, first)
+		d2 := delayBefores(t, second)
+		if len(d1) != 3 || d1[0] != 0 || !sameFloats(d1, d2) {
+			t.Fatalf("相同种子的计划延迟应一致：%v vs %v", d1, d2)
+		}
+	})
+}
+
+func delayBefores(t *testing.T, out string) []float64 {
+	t.Helper()
+	var env output.Envelope
+	if err := json.Unmarshal([]byte(out), &env); err != nil {
+		t.Fatal(err)
+	}
+	if env.Result == nil {
+		t.Fatal("result 为空")
+	}
+	got := make([]float64, len(env.Result.History))
+	for i, rec := range env.Result.History {
+		got[i] = rec.DelayBeforeMs
+	}
+	return got
+}
+
+func sameFloats(a, b []float64) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
