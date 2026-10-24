@@ -10,10 +10,12 @@ const helpHeader = `dnsx — 一次 DNS 解析解释器
 --cname 缺省关：A/AAAA 且 --server 时列出 Answer 中的 CNAME 链。
 --repeat <n> 缺省不加：连续查 n 次（n≥2）并比较各次 RDATA 是否一致。
 --ttl 缺省不加：--server 通道把每条所求类型 RR 的 TTL 秒写入输出；无 --server 则用法错误。
+位置参数恰好为 - 时，从 stdin 逐行读取显式名字并串行查询。
 不是 dig/nslookup 全家桶；立刻查询并给出退出码。
 
 用法：
   dnsx [选项] <name>
+  dnsx [选项] -
 
 `
 
@@ -24,7 +26,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.9.1","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.10.0","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
@@ -86,12 +88,20 @@ const helpExamples = `示例：
   dnsx --type SOA localhost
   #   有记录 0 / 无记录 1 / NXDOMAIN 4（不把公网当门禁）
 
+  # 从 stdin 逐行批量查询（唯一位置参数 -）
+  dnsx --type A -
+  #   每行一个名字，串行查询；测试注入锁死，不把公网当门禁
+
+  # 批量与 --repeat 互斥
+  dnsx --repeat 2 -
+  #   与显式 --repeat 或 --compare-system 互斥，退出码 2；不读 stdin
+
 退出码：
-  0 至少一条所求类型记录；比较 / --repeat 时集合相同
-  1 无记录或查找失败；比较 / --repeat 时集合不同
-  2 用法错误（未知 flag、缺参数、--timeout ≤ 0、无 --server 却 --compare-system、无 --server 却 --ttl、--repeat 与 --compare-system 同用）
-  3 输入无效（duration / --type / 主机名 / --server / --repeat 无法解析）
-  4 NXDOMAIN（名字不存在；比较 / --repeat 不因 NXDOMAIN 返回 4）
-  124 查找撞上 --timeout 墙钟
+  0 至少一条所求类型记录；比较 / --repeat 时集合相同；批量时每个名字都成功
+  1 无记录或查找失败；比较 / --repeat 时集合不同；批量聚合时 1 盖过 4；stdin/stdout I/O 错误（io_error）
+  2 用法错误（未知 flag、缺参数、--timeout ≤ 0、无 --server 却 --compare-system、无 --server 却 --ttl、--repeat 与 --compare-system 同用、批量与显式 --repeat 或 --compare-system 同用）
+  3 输入无效（duration / --type / 主机名 / --server / --repeat 无法解析；stdin 全空或坏行）
+  4 NXDOMAIN（名字不存在；比较 / --repeat 不因 NXDOMAIN 返回 4；批量时没有 1 或 124 才取 4）
+  124 查找撞上 --timeout 墙钟（批量任一名字超时则总退出码 124）
 
 `

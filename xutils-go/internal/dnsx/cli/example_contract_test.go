@@ -12,7 +12,7 @@ import (
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
-// TestExampleContract 覆盖 --help 十七条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 十九条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。localhost / .invalid 是本机 I/O 夹具；--server / --compare-system 成功路径用自建桩或注入。不把公网当门禁。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_localhost", func(t *testing.T) {
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.9.1" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.10.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -474,6 +474,44 @@ func TestExampleContract(t *testing.T) {
 		}
 		if ttlEnv.Result == nil || len(ttlEnv.Result.Records) != 1 || ttlEnv.Result.Records[0].TTL == nil || *ttlEnv.Result.Records[0].TTL != dnstest.StubTTL {
 			t.Fatalf("SOA ttl：%+v", ttlEnv.Result)
+		}
+	})
+
+	t.Run("example18_stdin_batch", func(t *testing.T) {
+		var hosts []string
+		lookups := core.Lookups{IP: func(_ context.Context, network, host string) ([]net.IP, error) {
+			if network != "ip4" {
+				t.Fatalf("network=%s", network)
+			}
+			hosts = append(hosts, host)
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		}}
+		out, errb, exit := runBatchCLI(strings.NewReader("localhost\nlocalhost\n"), nil, lookups, "--type", "A", "-")
+		if exit != core.ExitOK {
+			t.Fatalf("exit=%d err=%q out=%q", exit, errb, out)
+		}
+		if strings.Join(hosts, ",") != "localhost,localhost" {
+			t.Fatalf("hosts=%v", hosts)
+		}
+		if !strings.Contains(out, "localhost\nA:\n") || !strings.Contains(out, "\n\nlocalhost\n") {
+			t.Fatalf("应按名字分块：%q", out)
+		}
+	})
+
+	t.Run("example19_repeat_mutex", func(t *testing.T) {
+		cr := &countReader{r: strings.NewReader("localhost\n")}
+		_, errb, exit := runBatchCLI(cr, nil, core.Lookups{IP: func(context.Context, string, string) ([]net.IP, error) {
+			t.Fatal("互斥时不得查询")
+			return nil, nil
+		}}, "--repeat", "2", "-")
+		if exit != core.ExitUsage {
+			t.Fatalf("exit=%d err=%q", exit, errb)
+		}
+		if cr.n != 0 {
+			t.Fatalf("不得读取 stdin，读了 %d 次", cr.n)
+		}
+		if !strings.Contains(errb, "stdin 批量") {
+			t.Fatalf("stderr=%q", errb)
 		}
 	})
 }

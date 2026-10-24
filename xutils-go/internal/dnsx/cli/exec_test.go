@@ -44,7 +44,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.9.1" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.10.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -199,5 +199,44 @@ func TestExec_SOAStub(t *testing.T) {
 	s := out.String()
 	if !strings.Contains(s, `"SOA"`) || !strings.Contains(s, dnstest.StubSOAMname) || !strings.Contains(s, `"serial"`) {
 		t.Errorf("stdout=%q", s)
+	}
+}
+
+func TestExec_StdinBatchLocalhost(t *testing.T) {
+	bin := buildDnsx(t)
+	cmd := exec.Command(bin, "--type", "A", "-")
+	cmd.Stdin = strings.NewReader("localhost\n")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("stdin localhost 应 0：%v out=%q err=%q", err, out.String(), errb.String())
+	}
+	if !strings.Contains(out.String(), "localhost") || !strings.Contains(out.String(), "elapsed:") {
+		t.Errorf("stdout=%q", out.String())
+	}
+}
+
+func TestExec_StdinBatchInvalid(t *testing.T) {
+	bin := buildDnsx(t)
+	cmd := exec.Command(bin, "--type", "A", "-")
+	cmd.Stdin = strings.NewReader("no-such-host.invalid\n")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err := cmd.Run()
+	code := 0
+	if err != nil {
+		ee, ok := err.(*exec.ExitError)
+		if !ok {
+			t.Fatalf("启动失败：%v", err)
+		}
+		code = ee.ExitCode()
+	}
+	if code != 4 {
+		t.Skipf("本机 DNS 未对 .invalid 返回 NXDOMAIN（得到 %d）", code)
+	}
+	if !strings.Contains(out.String(), "no-such-host.invalid") {
+		t.Errorf("stdout=%q", out.String())
 	}
 }

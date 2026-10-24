@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.9.1"
+	Version     = "0.10.0"
 	CommandName = "dnsx"
 )
 
@@ -31,6 +31,7 @@ const (
 	CodeTimeout      = "timeout"
 	CodeUsageError   = "usage_error"
 	CodeInvalidInput = "invalid_input"
+	CodeIOError      = "io_error"
 )
 
 const DefaultTimeout = 5 * time.Second

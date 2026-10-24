@@ -21,13 +21,13 @@ func runCLI(args ...string) (stdout, stderr string, exit int) {
 
 func runInjected(lookup core.LookupFunc, args ...string) (stdout, stderr string, exit int) {
 	var out, errb bytes.Buffer
-	exit = run(args, &out, &errb, false, core.Lookups{IP: lookup})
+	exit = run(args, &out, &errb, nil, false, core.Lookups{IP: lookup}, nil)
 	return out.String(), errb.String(), exit
 }
 
 func runInjectedLookups(lookups core.Lookups, args ...string) (stdout, stderr string, exit int) {
 	var out, errb bytes.Buffer
-	exit = run(args, &out, &errb, false, lookups)
+	exit = run(args, &out, &errb, nil, false, lookups, nil)
 	return out.String(), errb.String(), exit
 }
 
@@ -54,13 +54,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"dnsx --ttl localhost",
 		"dnsx --type PTR 127.0.0.1",
 		"dnsx --type SOA localhost",
+		"dnsx --type A -",
+		"dnsx --repeat 2 -",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.9.1" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.10.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -148,7 +150,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.9.1" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.10.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -261,7 +263,7 @@ func TestCompareJSONMatchAndMismatch(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
-	if env.Version != "0.9.1" || env.Result.Server != addr {
+	if env.Version != "0.10.0" || env.Result.Server != addr {
 		t.Fatalf("header/server=%+v", env)
 	}
 
@@ -395,7 +397,7 @@ func TestRepeatJSONMatchAndMismatch(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Version != "0.9.1" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+	if !env.OK || env.Version != "0.10.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
 	if len(env.Result.Attempts) != 2 {
@@ -521,7 +523,7 @@ func TestJSONSOAStub(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.9.1" || env.Result == nil || len(env.Result.Records) != 1 {
+	if env.Version != "0.10.0" || env.Result == nil || len(env.Result.Records) != 1 {
 		t.Fatalf("%+v", env)
 	}
 	rec := env.Result.Records[0]
