@@ -8,6 +8,8 @@
 #include <string>
 #include <vector>
 
+using headx::core::kMaxWasmCustomNameBudget;
+using headx::core::kMaxWasmCustomNameBytes;
 using headx::core::kMaxWasmSections;
 using headx::core::kPrefixLimit;
 using headx::core::inspect_stream;
@@ -61,6 +63,7 @@ TEST_CASE("多段、自定义段与零长度只记录数值") {
     CHECK(listed.sections[1].id == 0);
     CHECK(listed.sections[1].offset == 10);
     CHECK(listed.sections[1].size == 3);
+    CHECK_FALSE(listed.sections[1].has_name);
     CHECK(listed.sections[2].id == 2);
     CHECK(listed.sections[2].offset == 15);
     CHECK(listed.sections[2].size == 4);
@@ -289,4 +292,277 @@ TEST_CASE("非 wasm 忽略 --sections") {
     CHECK(report.exit_code == 0);
     CHECK(report.kind == "text");
     CHECK_FALSE(report.wasm);
+}
+
+TEST_CASE("自定义节名称：空名、中文、控制字符与五字节 LEB") {
+    static_assert(kMaxWasmCustomNameBytes == 4096);
+    static_assert(kMaxWasmCustomNameBudget == 1024ull * 1024ull);
+
+    auto empty = wasm_header(1);
+    append_section(empty, 0, {0x00, 0x11, 0x22});
+    append_section(empty, 1, {});
+    const auto empty_listed = list_wasm_sections(empty, true);
+    REQUIRE(empty_listed.sections.size() == 2);
+    CHECK(empty_listed.sections[0].has_name);
+    REQUIRE(empty_listed.sections[0].name);
+    CHECK(empty_listed.sections[0].name->empty());
+    CHECK(empty_listed.sections[0].size == 3);
+    CHECK_FALSE(empty_listed.sections[1].has_name);
+
+    auto zh = wasm_header(1);
+    append_section(zh, 0, {0x03, 0xE8, 0x8A, 0x82});
+    const auto zh_listed = list_wasm_sections(zh, true);
+    REQUIRE(zh_listed.sections.size() == 1);
+    REQUIRE(zh_listed.sections[0].name);
+    CHECK(*zh_listed.sections[0].name == "节");
+
+    auto ctrl = wasm_header(1);
+    append_section(ctrl, 0, {0x02, 0x1B, 0x0A});
+    const auto ctrl_listed = list_wasm_sections(ctrl, true);
+    REQUIRE(ctrl_listed.sections.size() == 1);
+    REQUIRE(ctrl_listed.sections[0].name);
+    CHECK(*ctrl_listed.sections[0].name == std::string("\x1b\n", 2));
+
+    auto wide = wasm_header(1);
+    append_section(wide, 0, {0x81, 0x80, 0x80, 0x80, 0x00, 'Q'});
+    append_section(wide, 3, {});
+    const auto wide_listed = list_wasm_sections(wide, true);
+    REQUIRE(wide_listed.sections.size() == 2);
+    CHECK(wide_listed.sections[0].offset == 8);
+    CHECK(wide_listed.sections[0].size == 6);
+    REQUIRE(wide_listed.sections[0].name);
+    CHECK(*wide_listed.sections[0].name == "Q");
+    CHECK(wide_listed.sections[1].id == 3);
+    CHECK(wide_listed.sections[1].offset == 16);
+    CHECK_FALSE(wide_listed.sections[1].has_name);
+}
+
+TEST_CASE("坏名称保留索引并从下一节边界继续") {
+    auto bad = wasm_header(1);
+    append_section(bad, 0, {0x01, 0xFF});
+    append_section(bad, 2, {0x00});
+    const auto utf8 = list_wasm_sections(bad, true);
+    REQUIRE(utf8.sections.size() == 2);
+    CHECK(utf8.sections[0].has_name);
+    CHECK_FALSE(utf8.sections[0].name);
+    CHECK(utf8.sections[0].size == 2);
+    CHECK(utf8.sections[1].id == 2);
+    CHECK(utf8.sections[1].offset == 12);
+    CHECK(utf8.sections[1].size == 1);
+    CHECK_FALSE(utf8.sections[1].has_name);
+
+    auto overlong = wasm_header(1);
+    append_section(overlong, 0, {0x02, 0xC0, 0x80});
+    append_section(overlong, 1, {});
+    const auto over = list_wasm_sections(overlong, true);
+    REQUIRE(over.sections.size() == 2);
+    CHECK_FALSE(over.sections[0].name);
+    CHECK(over.sections[1].id == 1);
+    CHECK(over.sections[1].offset == 13);
+
+    auto cross = wasm_header(1);
+    append_section(cross, 0, {0x05, 0x41});
+    append_section(cross, 1, {});
+    const auto crossed = list_wasm_sections(cross, true);
+    REQUIRE(crossed.sections.size() == 2);
+    CHECK(crossed.sections[0].offset == 8);
+    CHECK(crossed.sections[0].size == 2);
+    CHECK_FALSE(crossed.sections[0].name);
+    CHECK(crossed.sections[1].id == 1);
+    CHECK(crossed.sections[1].offset == 12);
+    CHECK(crossed.sections[1].size == 0);
+
+    auto leb = wasm_header(1);
+    append_section(leb, 0, {0x80, 0x80, 0x80, 0x80, 0x10});
+    append_section(leb, 4, {});
+    const auto bad_leb = list_wasm_sections(leb, true);
+    REQUIRE(bad_leb.sections.size() == 2);
+    CHECK_FALSE(bad_leb.sections[0].name);
+    CHECK(bad_leb.sections[0].size == 5);
+    CHECK(bad_leb.sections[1].id == 4);
+    CHECK(bad_leb.sections[1].offset == 15);
+
+    auto none = wasm_header(1);
+    append_section(none, 0, {});
+    append_section(none, 1, {0x7F});
+    const auto empty_payload = list_wasm_sections(none, true);
+    REQUIRE(empty_payload.sections.size() == 2);
+    CHECK(empty_payload.sections[0].has_name);
+    CHECK_FALSE(empty_payload.sections[0].name);
+    CHECK(empty_payload.sections[1].offset == 10);
+    CHECK_FALSE(empty_payload.sections[1].has_name);
+}
+
+TEST_CASE("名称超过 4096 不读取正文") {
+    auto too_big = wasm_header(1);
+    too_big.push_back(0);
+    too_big.insert(too_big.end(), {0x83, 0x20});
+    too_big.insert(too_big.end(), {0x81, 0x20});
+    too_big.resize(too_big.size() + 4097, 'Z');
+    too_big.push_back(1);
+    too_big.push_back(0);
+    auto in = as_stream(too_big);
+    const auto listed = list_wasm_sections(in, too_big.size(), 0, true);
+    REQUIRE(listed.sections.size() == 2);
+    CHECK(listed.sections[0].size == 4099);
+    CHECK(listed.sections[0].has_name);
+    CHECK_FALSE(listed.sections[0].name);
+    CHECK(listed.sections[1].id == 1);
+    CHECK(listed.sections[1].offset == 8 + 1 + 2 + 4099);
+    CHECK(listed.extra_bytes_read == 7);
+
+    std::vector<unsigned char> exact_name(4096, 'b');
+    auto fit = wasm_header(1);
+    fit.push_back(0);
+    fit.insert(fit.end(), {0x82, 0x20});
+    fit.insert(fit.end(), {0x80, 0x20});
+    fit.insert(fit.end(), exact_name.begin(), exact_name.end());
+    fit.push_back(1);
+    fit.push_back(0);
+    auto fit_in = as_stream(fit);
+    const auto fitted = list_wasm_sections(fit_in, fit.size(), 0, true);
+    REQUIRE(fitted.sections.size() == 2);
+    REQUIRE(fitted.sections[0].name);
+    CHECK(fitted.sections[0].name->size() == 4096);
+    CHECK(fitted.sections[0].name->front() == 'b');
+    CHECK_FALSE(fitted.sections[1].has_name);
+    CHECK(fitted.extra_bytes_read == 4103);
+}
+
+TEST_CASE("名称预算用尽后仍列出后续节") {
+    constexpr std::size_t kFull = 65536;
+    auto b = wasm_header(1);
+    b.reserve(8 + kFull * 18 + 8);
+    const std::string name(15, 'a');
+    for (std::size_t i = 0; i < kFull; ++i) {
+        append_section(b, 0, {0x0F, 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a'});
+    }
+    append_section(b, 0, {0x01, 'Z'});
+    append_section(b, 1, {});
+    const auto listed = list_wasm_sections(b, true);
+    REQUIRE(listed.sections.size() == kFull + 2);
+    REQUIRE(listed.sections[kFull - 1].name);
+    CHECK(listed.sections[kFull - 1].name->size() == 15);
+    CHECK(listed.sections[kFull].id == 0);
+    CHECK(listed.sections[kFull].has_name);
+    CHECK_FALSE(listed.sections[kFull].name);
+    CHECK(listed.sections[kFull].offset == 8 + kFull * 18);
+    CHECK(listed.sections[kFull + 1].id == 1);
+    CHECK(listed.sections[kFull + 1].offset == 8 + kFull * 18 + 4);
+    CHECK_FALSE(listed.sections[kFull + 1].has_name);
+
+    constexpr std::size_t kAlmost = 65535;
+    auto mid = wasm_header(1);
+    mid.reserve(8 + kAlmost * 18 + 32);
+    for (std::size_t i = 0; i < kAlmost; ++i) {
+        append_section(mid, 0, {0x0F, 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a', 'a'});
+    }
+    std::vector<unsigned char> long_name = {0x14};
+    long_name.resize(21, 'c');
+    const auto failed_at = mid.size();
+    append_section(mid, 0, long_name);
+    const auto next_at = mid.size();
+    append_section(mid, 7, {0x01});
+    const auto partial = list_wasm_sections(mid, true);
+    REQUIRE(partial.sections.size() == kAlmost + 2);
+    CHECK_FALSE(partial.sections[kAlmost].name);
+    CHECK(partial.sections[kAlmost].offset == failed_at);
+    CHECK(partial.sections[kAlmost].size == 21);
+    CHECK(partial.sections[kAlmost + 1].id == 7);
+    CHECK(partial.sections[kAlmost + 1].offset == next_at);
+    (void)name;
+}
+
+TEST_CASE("可 seek 大 payload 只把名称字节计入 bytes_read") {
+    constexpr std::uint32_t kPayload = 70000;
+    auto b = wasm_header(1);
+    b.push_back(1);
+    b.insert(b.end(), {0xF0, 0xA2, 0x04});
+    b.resize(b.size() + kPayload, 0x5A);
+    append_section(b, 0, {0x01, 'A', 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A, 0x5A});
+    append_section(b, 1, {});
+    REQUIRE(b.size() == 70028);
+
+    auto direct = as_stream(b);
+    const auto listed = list_wasm_sections(direct, b.size(), kPrefixLimit, true);
+    REQUIRE(listed.sections.size() == 3);
+    CHECK(listed.sections[0].id == 1);
+    CHECK_FALSE(listed.sections[0].has_name);
+    CHECK(listed.sections[1].id == 0);
+    CHECK(listed.sections[1].offset == 70012);
+    REQUIRE(listed.sections[1].name);
+    CHECK(*listed.sections[1].name == "A");
+    CHECK(listed.sections[2].id == 1);
+    CHECK(listed.sections[2].offset == 70026);
+    CHECK_FALSE(listed.sections[2].has_name);
+    CHECK(listed.extra_bytes_read == 6);
+
+    auto in = as_stream(b);
+    headx::core::InspectFlags flags;
+    flags.list_wasm_sections = true;
+    flags.wasm_custom_names = true;
+    const auto report = inspect_stream(in, "named.wasm", b.size(), std::nullopt, true, flags);
+    REQUIRE(report.bytes_read);
+    CHECK(*report.bytes_read == static_cast<std::uint64_t>(kPrefixLimit) + 6);
+    CHECK(*report.bytes_read < kPayload);
+}
+
+TEST_CASE("stdin 前缀内的自定义节名称可读，跨出前缀的节不列入") {
+    std::vector<unsigned char> prefix(kPrefixLimit, 0);
+    prefix[0] = 0x00;
+    prefix[1] = 0x61;
+    prefix[2] = 0x73;
+    prefix[3] = 0x6d;
+    prefix[4] = 1;
+    prefix[8] = 0;
+    prefix[9] = 0xF4;
+    prefix[10] = 0xFF;
+    prefix[11] = 0x03;
+    prefix[12] = 0x01;
+    prefix[13] = 'Z';
+    const auto fit = list_wasm_sections(prefix, true);
+    REQUIRE(fit.sections.size() == 1);
+    CHECK(fit.sections[0].id == 0);
+    CHECK(fit.sections[0].offset == 8);
+    CHECK(fit.sections[0].size == 65524);
+    REQUIRE(fit.sections[0].name);
+    CHECK(*fit.sections[0].name == "Z");
+
+    auto short_one = prefix;
+    short_one.pop_back();
+    CHECK(list_wasm_sections(short_one, true).sections.empty());
+
+    std::vector<unsigned char> longer = prefix;
+    longer.push_back(1);
+    longer.push_back(0);
+    auto in = as_stream(longer);
+    headx::core::InspectFlags flags;
+    flags.list_wasm_sections = true;
+    flags.wasm_custom_names = true;
+    const auto report = inspect_stream(in, "-", std::nullopt, std::nullopt, false, flags);
+    REQUIRE(report.wasm);
+    REQUIRE(report.wasm->sections);
+    REQUIRE(report.wasm->sections->size() == 1);
+    REQUIRE(report.wasm->sections->front().name);
+    CHECK(*report.wasm->sections->front().name == "Z");
+    CHECK(report.bytes_read == static_cast<std::uint64_t>(kPrefixLimit));
+}
+
+TEST_CASE("非 wasm 与非 version=1 在开启名称时不新增字段") {
+    const std::vector<unsigned char> text{'h', 'i'};
+    auto text_in = as_stream(text);
+    headx::core::InspectFlags flags;
+    flags.list_wasm_sections = true;
+    flags.wasm_custom_names = true;
+    const auto text_report = inspect_stream(text_in, "a.txt", text.size(), std::nullopt, true, flags);
+    CHECK(text_report.kind == "text");
+    CHECK_FALSE(text_report.wasm);
+
+    auto v2 = wasm_header(2);
+    append_section(v2, 0, {0x01, 'A'});
+    auto v2_in = as_stream(v2);
+    const auto v2_report = inspect_stream(v2_in, "v2.wasm", v2.size(), std::nullopt, true, flags);
+    REQUIRE(v2_report.wasm);
+    REQUIRE(v2_report.wasm->sections);
+    CHECK(v2_report.wasm->sections->empty());
 }

@@ -39,6 +39,11 @@ output::FileReport inspect_stdin(core::InspectFlags flags) {
 
 output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<std::string>& paths) {
     output::InspectReport report;
+    if (opts.custom_names && !opts.sections) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "--custom-names 必须与 --sections 同时使用"};
+        return report;
+    }
     if (paths.empty()) {
         report.exit_code = core::kExitUsage;
         report.error = output::ErrorInfo{"usage_error", "缺少路径参数（stdin 请显式使用 -）"};
@@ -50,6 +55,7 @@ output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<
     flags.list_png_chunks = opts.chunks;
     flags.list_pe_deep = opts.pe;
     flags.list_wasm_sections = opts.sections;
+    flags.wasm_custom_names = opts.custom_names;
     flags.list_macho_load_commands = opts.load_commands;
 
     for (const auto& p : paths) {

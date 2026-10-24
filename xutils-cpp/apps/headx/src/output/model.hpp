@@ -53,6 +53,9 @@ struct WasmSection {
     std::uint32_t id = 0;
     std::uint64_t offset = 0;
     std::uint32_t size = 0;
+    // has_name 为真时输出 name：有字符串（可为空）或 JSON null。未开启或不适用时为假，省略该键。
+    bool has_name = false;
+    std::optional<std::string> name;
 };
 
 struct WasmDetail {

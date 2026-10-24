@@ -143,7 +143,15 @@ nlohmann::json file_json(const FileReport& f) {
         if (f.wasm->sections) {
             nlohmann::json arr = nlohmann::json::array();
             for (const auto& s : *f.wasm->sections) {
-                arr.push_back({{"id", s.id}, {"offset", s.offset}, {"size", s.size}});
+                nlohmann::json item = {{"id", s.id}, {"offset", s.offset}, {"size", s.size}};
+                if (s.has_name) {
+                    if (s.name) {
+                        item["name"] = *s.name;
+                    } else {
+                        item["name"] = nullptr;
+                    }
+                }
+                arr.push_back(std::move(item));
             }
             w["sections"] = std::move(arr);
         }
@@ -219,6 +227,43 @@ nlohmann::json file_json(const FileReport& f) {
         j["text"] = nullptr;
     }
     return j;
+}
+
+std::string escape_wasm_name(std::string_view name) {
+    static constexpr char kHex[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(name.size() + 2);
+    out.push_back('"');
+    for (unsigned char c : name) {
+        switch (c) {
+            case '\\':
+                out += "\\\\";
+                break;
+            case '"':
+                out += "\\\"";
+                break;
+            case '\n':
+                out += "\\n";
+                break;
+            case '\r':
+                out += "\\r";
+                break;
+            case '\t':
+                out += "\\t";
+                break;
+            default:
+                if (c < 0x20 || c == 0x7F) {
+                    out += "\\x";
+                    out.push_back(kHex[c >> 4]);
+                    out.push_back(kHex[c & 0x0F]);
+                } else {
+                    out.push_back(static_cast<char>(c));
+                }
+                break;
+        }
+    }
+    out.push_back('"');
+    return out;
 }
 
 std::string human_size(std::uint64_t n) {
@@ -324,7 +369,11 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
         if (f.wasm->sections) {
             kv(out, "Sections", std::to_string(f.wasm->sections->size()));
             for (const auto& s : *f.wasm->sections) {
-                out << "  " << s.id << ' ' << s.offset << ' ' << s.size << '\n';
+                out << "  " << s.id << ' ' << s.offset << ' ' << s.size;
+                if (s.has_name) {
+                    out << ' ' << (s.name ? escape_wasm_name(*s.name) : "null");
+                }
+                out << '\n';
             }
         }
     }

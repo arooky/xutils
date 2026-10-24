@@ -20,6 +20,7 @@ struct InspectFlags {
     bool list_png_chunks = false;
     bool list_pe_deep = false;
     bool list_wasm_sections = false;
+    bool wasm_custom_names = false;
     bool list_macho_load_commands = false;
 };
 

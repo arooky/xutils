@@ -4329,7 +4329,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.10\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.11\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -4576,6 +4576,64 @@ if ($needHeadx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.result.files[0].kind -eq 'text' -and $null -eq $o.result.files[0].wasm
+        }
+
+    Invoke-Case -Name '--custom-names 缺少 --sections 读取前退出 2' -Exe $Headx -Expect 2 `
+        -CliArgs @('--custom-names', 'headx-missing-custom-names.bin') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) [string]::IsNullOrEmpty($r.StdOut) -and $r.StdErr -match '必须与 --sections' }
+
+    Invoke-Case -Name '--sections --custom-names 忽略非 wasm' -Exe $Headx -Expect 0 `
+        -CliArgs @('--sections', '--custom-names', '--json', $headxReadme) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].kind -eq 'text' -and $null -eq $o.result.files[0].wasm
+        }
+
+    # 自定义节：空名、中文「节」、非法 UTF-8（name=null）以及随后的 type 节。
+    $headxWasmNames = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v011-smoke-wasm-names.bin'
+    $wasmNameBytes = [byte[]]@(
+        0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x01, 0x00,
+        0x00, 0x04, 0x03, 0xE8, 0x8A, 0x82,
+        0x00, 0x02, 0x01, 0xFF,
+        0x01, 0x00
+    )
+    [System.IO.File]::WriteAllBytes($headxWasmNames, $wasmNameBytes)
+    Invoke-Case -Name '--custom-names 空名、中文与坏名后续节' -Exe $Headx -Expect 0 `
+        -CliArgs @('--sections', '--custom-names', '--json', $headxWasmNames) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $secs = @($o.result.files[0].wasm.sections)
+            $o.ok -eq $true -and $secs.Count -eq 4 -and
+                $secs[0].name -eq '' -and $secs[1].name -eq '节' -and
+                $null -eq $secs[2].name -and
+                $secs[3].id -eq 1 -and $secs[3].offset -eq 21 -and $secs[3].size -eq 0 -and
+                -not ($secs[3].PSObject.Properties.Name -contains 'name')
+        }
+
+    Invoke-Case -Name '--sections 默认省略 name' -Exe $Headx -Expect 0 `
+        -CliArgs @('--sections', '--json', $headxWasmNames) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $secs = @($o.result.files[0].wasm.sections)
+            $secs.Count -eq 4 -and -not ($secs[1].PSObject.Properties.Name -contains 'name')
+        }
+
+    $headxWasmCtrl = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v011-smoke-wasm-ctrl.bin'
+    $wasmCtrl = [byte[]]@(
+        0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
+        0x00, 0x03, 0x02, 0x1B, 0x0A
+    )
+    [System.IO.File]::WriteAllBytes($headxWasmCtrl, $wasmCtrl)
+    Invoke-Case -Name '--custom-names 人类轨转义控制字符' -Exe $Headx -Expect 0 `
+        -CliArgs @('--sections', '--custom-names', $headxWasmCtrl) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $r.StdOut -match '\\x1b\\n' -and -not $r.StdOut.Contains([char]0x1B)
         }
 
     # 最小 VP8X WebP：RIFF + WEBP + VP8X canvas 10x20

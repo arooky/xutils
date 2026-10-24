@@ -917,7 +917,7 @@ void attach_pe_deep(output::FileReport& report, std::istream& in, std::span<cons
 }
 
 void attach_wasm_sections(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
-                          std::optional<std::uint64_t> file_size, bool can_seek) {
+                          std::optional<std::uint64_t> file_size, bool can_seek, bool custom_names) {
     if (!report.kind || *report.kind != "wasm" || !report.wasm) {
         return;
     }
@@ -927,7 +927,7 @@ void attach_wasm_sections(output::FileReport& report, std::istream& in, std::spa
     }
     WasmSectionList listed;
     if (file_size && *file_size <= prefix.size()) {
-        listed = list_wasm_sections(prefix);
+        listed = list_wasm_sections(prefix, custom_names);
     } else if (can_seek) {
         std::uint64_t sz = file_size.value_or(0);
         if (!file_size) {
@@ -938,9 +938,9 @@ void attach_wasm_sections(output::FileReport& report, std::istream& in, std::spa
                 sz = static_cast<std::uint64_t>(end);
             }
         }
-        listed = list_wasm_sections(in, sz, prefix.size());
+        listed = list_wasm_sections(in, sz, prefix.size(), custom_names);
     } else {
-        listed = list_wasm_sections(prefix);
+        listed = list_wasm_sections(prefix, custom_names);
     }
     report.wasm->sections = std::move(listed.sections);
     if (listed.extra_bytes_read > 0 && report.bytes_read) {
@@ -992,7 +992,7 @@ void attach_optional_lists(output::FileReport& report, std::istream& in, std::sp
         attach_pe_deep(report, in, prefix, file_size, can_seek);
     }
     if (flags.list_wasm_sections) {
-        attach_wasm_sections(report, in, prefix, file_size, can_seek);
+        attach_wasm_sections(report, in, prefix, file_size, can_seek, flags.wasm_custom_names);
     }
     if (flags.list_macho_load_commands) {
         attach_macho_load_commands(report, in, prefix, file_size, can_seek);
