@@ -4982,7 +4982,7 @@ if ($needWatchfile) {
     Invoke-Case -Name '-V 输出版本' -Exe $Watchfile -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason `
-        -Validate { param($r) $r.StdOut -match 'watchfile 0\.6\.2' }
+        -Validate { param($r) $r.StdOut -match 'watchfile 0\.7\.0' }
 
     Invoke-Case -Name '缺失路径退出 4' -Exe $Watchfile -Expect 4 `
         -CliArgs @('no-such-watchfile-path') `
@@ -5118,6 +5118,162 @@ if ($needWatchfile) {
                 try { $p.Kill() } catch { }
             }
             Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    Invoke-Case -Name '--ext 空闲退出 124' -Exe $Watchfile -Expect 124 `
+        -CliArgs @($watchfileReadme, '--ext', 'txt', '--once', '--timeout', '200ms') `
+        -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
+
+    $extName = '--ext txt 丢掉 noise.log 后看到 keep.txt'
+    $extCmd = 'watchfile <tmp> --ext txt --once --timeout 8s --debounce 0 --json'
+    if (-not $Watchfile -or -not (Test-Path -LiteralPath $Watchfile)) {
+        $script:Results.Add([pscustomobject]@{
+            Name = $extName; Command = $extCmd; Expected = '0'
+            Actual = '-'; Status = 'SKIP'; Summary = ''
+            Note = $WatchfileSkipReason; StdOut = ''; StdErr = ''
+        })
+    }
+    else {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('watchfile-smoke-ext-' + [guid]::NewGuid().ToString('N'))
+        $outFile = Join-Path $tmp 'stdout.txt'
+        $errFile = Join-Path $tmp 'stderr.txt'
+        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+        try {
+            $p = Start-Process -FilePath $Watchfile -ArgumentList @(
+                $tmp, '--ext', 'txt', '--once', '--timeout', '8s', '--debounce', '0', '--json'
+            ) -WorkingDirectory $tmp -RedirectStandardOutput $outFile -RedirectStandardError $errFile -NoNewWindow -PassThru
+            Start-Sleep -Milliseconds 500
+            Set-Content -LiteralPath (Join-Path $tmp 'noise.log') -Value 'log' -Encoding utf8NoBOM
+            Start-Sleep -Milliseconds 500
+            if ($p.HasExited) {
+                $actual = $p.ExitCode
+                $stdout = if (Test-Path -LiteralPath $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+                $stderr = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+                $script:Results.Add([pscustomobject]@{
+                    Name = $extName; Command = $extCmd; Expected = '0'
+                    Actual = [string]$actual; Status = 'FAIL'
+                    Summary = if ($stdout) { ($stdout -split "`r?`n" | Select-Object -First 1) } else { '(无输出)' }
+                    Note = '写 noise.log 后进程已退出，后缀过滤未生效'; StdOut = $stdout; StdErr = $stderr
+                })
+            }
+            else {
+                Set-Content -LiteralPath (Join-Path $tmp 'keep.txt') -Value 'keep' -Encoding utf8NoBOM
+                $exited = $p.WaitForExit(8000)
+                if (-not $exited) {
+                    try { $p.Kill() } catch { }
+                    $p.WaitForExit(2000)
+                }
+                $actual = $p.ExitCode
+                $stdout = if (Test-Path -LiteralPath $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+                $stderr = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+                $status = 'FAIL'
+                $note = ''
+                if ($actual -eq 0) {
+                    try {
+                        $o = $stdout | ConvertFrom-Json
+                        $pathText = [string]$o.result.path
+                        if ($o.ok -eq $true -and $pathText -match 'keep\.txt' -and $pathText -notmatch 'noise\.log') {
+                            $status = 'PASS'
+                        }
+                        else { $note = '退出码 0 但 JSON path 不是 keep.txt' }
+                    }
+                    catch { $note = "输出校验异常：$($_.Exception.Message)" }
+                }
+                $script:Results.Add([pscustomobject]@{
+                    Name = $extName; Command = $extCmd; Expected = '0'
+                    Actual = [string]$actual; Status = $status
+                    Summary = if ($stdout) { ($stdout -split "`r?`n" | Select-Object -First 1) } else { '(无输出)' }
+                    Note = $note; StdOut = $stdout; StdErr = $stderr
+                })
+            }
+        }
+        finally {
+            if ($p -and -not $p.HasExited) {
+                try { $p.Kill() } catch { }
+            }
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $extDirName = '--ext 无后缀目录创建移入改名后仍看到 keep.txt'
+    $extDirCmd = 'watchfile <tmp> --recursive --ext txt --once --timeout 8s --debounce 0 --json'
+    if (-not $Watchfile -or -not (Test-Path -LiteralPath $Watchfile)) {
+        $script:Results.Add([pscustomobject]@{
+            Name = $extDirName; Command = $extDirCmd; Expected = '0'
+            Actual = '-'; Status = 'SKIP'; Summary = ''
+            Note = $WatchfileSkipReason; StdOut = ''; StdErr = ''
+        })
+    }
+    else {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('watchfile-smoke-extdir-' + [guid]::NewGuid().ToString('N'))
+        $outside = Join-Path ([System.IO.Path]::GetTempPath()) ('watchfile-smoke-extdir-out-' + [guid]::NewGuid().ToString('N'))
+        $outFile = Join-Path $tmp 'stdout.txt'
+        $errFile = Join-Path $tmp 'stderr.txt'
+        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+        New-Item -ItemType Directory -Path $outside -Force | Out-Null
+        try {
+            $p = Start-Process -FilePath $Watchfile -ArgumentList @(
+                $tmp, '--recursive', '--ext', 'txt', '--once', '--timeout', '8s', '--debounce', '0', '--json'
+            ) -WorkingDirectory $tmp -RedirectStandardOutput $outFile -RedirectStandardError $errFile -NoNewWindow -PassThru
+            Start-Sleep -Milliseconds 500
+            New-Item -ItemType Directory -Path (Join-Path $tmp 'stage') -Force | Out-Null
+            Start-Sleep -Milliseconds 400
+            New-Item -ItemType Directory -Path (Join-Path $outside 'incoming') -Force | Out-Null
+            Move-Item -LiteralPath (Join-Path $outside 'incoming') -Destination (Join-Path $tmp 'stage\incoming')
+            Start-Sleep -Milliseconds 400
+            Rename-Item -LiteralPath (Join-Path $tmp 'stage\incoming') -NewName 'final'
+            Start-Sleep -Milliseconds 400
+            Set-Content -LiteralPath (Join-Path $tmp 'stage\final\noise.log') -Value 'log' -Encoding utf8NoBOM
+            Start-Sleep -Milliseconds 500
+            if ($p.HasExited) {
+                $actual = $p.ExitCode
+                $stdout = if (Test-Path -LiteralPath $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+                $stderr = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+                $script:Results.Add([pscustomobject]@{
+                    Name = $extDirName; Command = $extDirCmd; Expected = '0'
+                    Actual = [string]$actual; Status = 'FAIL'
+                    Summary = if ($stdout) { ($stdout -split "`r?`n" | Select-Object -First 1) } else { '(无输出)' }
+                    Note = '无后缀目录操作或 noise.log 让进程提前退出'; StdOut = $stdout; StdErr = $stderr
+                })
+            }
+            else {
+                Set-Content -LiteralPath (Join-Path $tmp 'stage\final\keep.txt') -Value 'keep' -Encoding utf8NoBOM
+                $exited = $p.WaitForExit(8000)
+                if (-not $exited) {
+                    try { $p.Kill() } catch { }
+                    $p.WaitForExit(2000)
+                }
+                $actual = $p.ExitCode
+                $stdout = if (Test-Path -LiteralPath $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+                $stderr = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+                $status = 'FAIL'
+                $note = ''
+                if ($actual -eq 0) {
+                    try {
+                        $o = $stdout | ConvertFrom-Json
+                        $pathText = [string]$o.result.path
+                        if ($o.ok -eq $true -and $pathText -match 'final' -and $pathText -match 'keep\.txt' -and $pathText -notmatch 'noise\.log') {
+                            $status = 'PASS'
+                        }
+                        else { $note = '退出码 0 但 JSON path 未含 final/keep.txt' }
+                    }
+                    catch { $note = "输出校验异常：$($_.Exception.Message)" }
+                }
+                $script:Results.Add([pscustomobject]@{
+                    Name = $extDirName; Command = $extDirCmd; Expected = '0'
+                    Actual = [string]$actual; Status = $status
+                    Summary = if ($stdout) { ($stdout -split "`r?`n" | Select-Object -First 1) } else { '(无输出)' }
+                    Note = $note; StdOut = $stdout; StdErr = $stderr
+                })
+            }
+        }
+        finally {
+            if ($p -and -not $p.HasExited) {
+                try { $p.Kill() } catch { }
+            }
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+            Remove-Item -LiteralPath $outside -Recurse -Force -ErrorAction SilentlyContinue
         }
     }
 

@@ -4,6 +4,7 @@
 #include "core/content_hash.hpp"
 #include "core/debounce.hpp"
 #include "core/exit_codes.hpp"
+#include "core/ext.hpp"
 #include "core/fsx.hpp"
 #include "core/glob.hpp"
 #include "core/spawn.hpp"
@@ -199,7 +200,8 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     if (opts.verbose > 1 && !opts.quiet) {
         std::cerr << "watchfile: root=" << core::path_to_utf8(cfg.watch_dir)
                   << " debounce=" << opts.debounce.count() << "ms recursive=" << (cfg.recursive ? "1" : "0")
-                  << " exclude=" << opts.exclude.size() << " hash=" << (opts.hash ? "1" : "0")
+                  << " exclude=" << opts.exclude.size() << " ext=" << opts.ext.size()
+                  << " hash=" << (opts.hash ? "1" : "0")
                   << " diff=" << (opts.diff ? "1" : "0") << '\n';
     }
 
@@ -299,8 +301,14 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
 
         const auto recv = clock::now();
         for (const auto& e : wr.events) {
+            // exclude 任一侧命中先丢掉。ext 只做词法后缀过滤，不进入 hash / diff / debounce。
+            // overflow 两者都不走；watch_gone 在本循环之外。
             if (e.kind != core::EventKind::Overflow &&
                 core::event_excluded(e.path, e.old_path, opts.exclude)) {
+                continue;
+            }
+            if (e.kind != core::EventKind::Overflow &&
+                !core::event_ext_allowed(e.path, e.old_path, opts.ext)) {
                 continue;
             }
             std::optional<std::string> hex;

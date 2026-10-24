@@ -23,6 +23,7 @@ struct GlobalOptions {
     std::chrono::milliseconds debounce{300};
     std::optional<std::chrono::milliseconds> timeout;
     std::vector<std::string> exclude;
+    std::vector<std::string> ext;
     std::vector<std::string> then_cmd;
 };
 

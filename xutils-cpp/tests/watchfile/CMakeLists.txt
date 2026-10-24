@@ -8,6 +8,7 @@ add_executable(watchfile_tests
   test_duration.cpp
   test_debounce.cpp
   test_glob.cpp
+  test_ext.cpp
   test_hash.cpp
   test_diff.cpp
   test_cli.cpp
@@ -18,7 +19,7 @@ file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." WATCHFILE_REPO_ROOT)
 target_compile_definitions(watchfile_tests PRIVATE
   WATCHFILE_EXECUTABLE="$<TARGET_FILE:watchfile>"
   WATCHFILE_ARGV_ECHO="$<TARGET_FILE:watchfile_argv_echo>"
-  WATCHFILE_VERSION="0.6.2"
+  WATCHFILE_VERSION="0.7.0"
   WATCHFILE_REPO_ROOT="${WATCHFILE_REPO_ROOT}"
 )
 add_dependencies(watchfile_tests watchfile watchfile_argv_echo)

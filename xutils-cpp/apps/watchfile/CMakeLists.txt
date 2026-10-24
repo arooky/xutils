@@ -1,10 +1,11 @@
 # watchfile 可执行文件 + 可单测的 core/output 静态库。
-set(WATCHFILE_VERSION_VALUE "0.6.2")
+set(WATCHFILE_VERSION_VALUE "0.7.0")
 
 set(WATCHFILE_CORE_SRCS
   src/core/duration.cpp
   src/core/debounce.cpp
   src/core/glob.cpp
+  src/core/ext.cpp
   src/core/fsx.cpp
   src/core/content_hash.cpp
   src/core/content_diff.cpp
