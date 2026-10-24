@@ -980,6 +980,15 @@ void attach_macho_load_commands(output::FileReport& report, std::istream& in, st
     }
 }
 
+// 只编码调用方已经持有的原始前缀。不读取、不 seek，也不改 bytes_read。
+void attach_hex_prefix(output::FileReport& report, std::span<const unsigned char> original, const InspectFlags& flags) {
+    if (!flags.hex_bytes || !report.ok) {
+        return;
+    }
+    const auto n = std::min<std::size_t>(*flags.hex_bytes, original.size());
+    report.hex = to_hex(original.first(n), n);
+}
+
 void attach_optional_lists(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
                            std::optional<std::uint64_t> file_size, bool can_seek, InspectFlags flags) {
     if (flags.list_zip_entries) {
@@ -1002,7 +1011,9 @@ void attach_optional_lists(output::FileReport& report, std::istream& in, std::sp
 output::FileReport inspect_stream(std::istream& in, std::string_view path, std::optional<std::uint64_t> file_size,
                                   std::optional<std::string> modified, bool can_seek, InspectFlags flags) {
     if (file_size && *file_size == 0) {
-        return sniff_prefix(path, {}, file_size, std::move(modified));
+        auto report = sniff_prefix(path, {}, file_size, std::move(modified));
+        attach_hex_prefix(report, {}, flags);
+        return report;
     }
 
     std::vector<unsigned char> buf(kPrefixLimit);
@@ -1013,7 +1024,9 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
     buf.resize(static_cast<std::size_t>(in.gcount()));
 
     if (buf.empty()) {
-        return sniff_prefix(path, {}, file_size.value_or(0), std::move(modified));
+        auto report = sniff_prefix(path, {}, file_size.value_or(0), std::move(modified));
+        attach_hex_prefix(report, {}, flags);
+        return report;
     }
 
     // 可 seek 且 MZ：e_lfanew 超出已读窗口时，先校验文件大小与 streamoff，再 seek 读取 PE 头。
@@ -1048,6 +1061,8 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
                         if (report.kind && *report.kind == "pe") {
                             report.bytes_read = static_cast<std::uint64_t>(buf.size()) + static_cast<std::uint64_t>(got);
                             attach_optional_lists(report, in, compact, file_size, can_seek, flags);
+                            // hex 用 seek 之前的原始缓冲，不用改写 e_lfanew 后的 compact。
+                            attach_hex_prefix(report, buf, flags);
                             return report;
                         }
                     }
@@ -1058,6 +1073,7 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
 
     auto report = sniff_prefix(path, buf, file_size, std::move(modified));
     attach_optional_lists(report, in, buf, file_size, can_seek, flags);
+    attach_hex_prefix(report, buf, flags);
     return report;
 }
 

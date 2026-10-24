@@ -4416,7 +4416,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.11\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.12\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -4784,6 +4784,136 @@ if ($needHeadx) {
             $o.ok -eq $true -and $o.result.files[0].kind -eq 'tiff' -and
                 $o.result.files[0].tiff.byte_order -eq 'little' -and
                 $o.result.files[0].tiff.bigtiff -eq $true
+        }
+
+    Invoke-Case -Name '--hex 缺值在读取前退出 2' -Exe $Headx -Expect 2 `
+        -CliArgs @('--hex', 'headx-missing-hex.bin') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) [string]::IsNullOrEmpty($r.StdOut) -and $r.StdErr -notmatch '不存在' }
+
+    Invoke-Case -Name '--hex 0 越界退出 2' -Exe $Headx -Expect 2 `
+        -CliArgs @('--hex', '0', 'headx-missing-hex.bin') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) [string]::IsNullOrEmpty($r.StdOut) -and $r.StdErr -notmatch '不存在' }
+
+    Invoke-Case -Name '--hex 4097 越界退出 2' -Exe $Headx -Expect 2 `
+        -CliArgs @('--hex', '4097', 'headx-missing-hex.bin') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) [string]::IsNullOrEmpty($r.StdOut) }
+
+    Invoke-Case -Name '--hex 重复退出 2' -Exe $Headx -Expect 2 `
+        -CliArgs @('--hex', '16', '--hex', '32', 'headx-missing-hex.bin') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) [string]::IsNullOrEmpty($r.StdOut) -and $r.StdErr -notmatch '不存在' }
+
+    $headxHex = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v012-smoke-hex.bin'
+    $hexBytes = New-Object byte[] 17
+    $hexBytes[0] = 0xEF
+    $hexBytes[1] = 0xBB
+    $hexBytes[2] = 0xBF
+    $hexBytes[3] = 0x00
+    $hexBytes[4] = 0xFF
+    for ($i = 5; $i -lt 17; $i++) { $hexBytes[$i] = 0x41 }
+    [System.IO.File]::WriteAllBytes($headxHex, $hexBytes)
+    Invoke-Case -Name '--hex BOM/NUL/高位字节' -Exe $Headx -Expect 0 `
+        -CliArgs @('--hex', '17', '--json', $headxHex) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].hex -eq 'efbbbf00ff414141414141414141414141' -and
+                $o.result.files[0].bytes_read -eq 17
+        }
+
+    Invoke-Case -Name '--hex 人类轨每行 16 字节' -Exe $Headx -Expect 0 `
+        -CliArgs @('--hex', '17', $headxHex) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $text = $r.StdOut -replace "`r", ''
+            $text.Contains("Hex:`n  efbbbf00ff4141414141414141414141`n  41")
+        }
+
+    Invoke-Case -Name '-q --hex 仍只输出 kind' -Exe $Headx -Expect 0 `
+        -CliArgs @('-q', '--hex', '17', $headxHex) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'text' -and $r.StdOut -notmatch 'Hex:' -and $r.StdOut -notmatch 'efbb' }
+
+    $headxHexEmpty = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v012-smoke-empty.bin'
+    [System.IO.File]::WriteAllBytes($headxHexEmpty, [byte[]]@())
+    Invoke-Case -Name '--hex 空文件为 empty' -Exe $Headx -Expect 0 `
+        -CliArgs @('--hex', '1', '--json', $headxHexEmpty) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.result.files[0].kind -eq 'empty' -and $o.result.files[0].hex -eq '' -and
+                $o.result.files[0].bytes_read -eq 0
+        }
+
+    Invoke-Case -Name '默认 JSON 省略 hex' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxHex) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not ($o.result.files[0].PSObject.Properties.Name -contains 'hex')
+        }
+
+    $headxHexLimit = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v012-smoke-4096.bin'
+    $limitBytes = New-Object byte[] 4097
+    for ($i = 0; $i -lt 4096; $i++) { $limitBytes[$i] = 0x7F }
+    $limitBytes[4096] = 0x80
+    [System.IO.File]::WriteAllBytes($headxHexLimit, $limitBytes)
+    Invoke-Case -Name '--hex 4096 不含下一字节' -Exe $Headx -Expect 0 `
+        -CliArgs @('--hex', '4096', '--json', $headxHexLimit) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $hex = [string]$o.result.files[0].hex
+            $plain = & $Headx --json $headxHexLimit | ConvertFrom-Json
+            $hex.Length -eq 8192 -and $hex -eq ('7f' * 4096) -and $hex.EndsWith('7f') -and
+                $o.result.files[0].bytes_read -eq 4097 -and
+                $plain.result.files[0].bytes_read -eq 4097
+        }
+
+    Invoke-Case -Name '--sections --hex 不改变 section' -Exe $Headx -Expect 0 `
+        -CliArgs @('--sections', '--hex', '8', '--json', $headxWasmSections) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $secs = @($o.result.files[0].wasm.sections)
+            $o.result.files[0].hex -eq '0061736d01000000' -and $secs.Count -eq 3 -and
+                $secs[0].id -eq 1 -and $secs[0].offset -eq 8 -and $secs[0].size -eq 0 -and
+                $o.result.files[0].bytes_read -eq (Get-Item -LiteralPath $headxWasmSections).Length
+        }
+
+    $headxFar = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v012-smoke-far-pe.bin'
+    $lfanew = 0x20000
+    $far = New-Object byte[] ($lfanew + 94)
+    $far[0] = 0x4D
+    $far[1] = 0x5A
+    $far[0x3C] = 0x00
+    $far[0x3D] = 0x00
+    $far[0x3E] = 0x02
+    $far[0x3F] = 0x00
+    $far[$lfanew] = 0x50
+    $far[$lfanew + 1] = 0x45
+    $far[$lfanew + 4] = 0x64
+    $far[$lfanew + 5] = 0x86
+    $far[$lfanew + 20] = 0x46
+    $far[$lfanew + 24] = 0x0B
+    $far[$lfanew + 25] = 0x02
+    $far[$lfanew + 24 + 0x44] = 3
+    [System.IO.File]::WriteAllBytes($headxFar, $far)
+    Invoke-Case -Name '--hex 远偏移 PE 保留原始 e_lfanew' -Exe $Headx -Expect 0 `
+        -CliArgs @('--hex', '64', '--json', $headxFar) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $hex = [string]$o.result.files[0].hex
+            $plain = & $Headx --json $headxFar | ConvertFrom-Json
+            $o.result.files[0].kind -eq 'pe' -and $hex.Length -eq 128 -and
+                $hex.Substring(0, 4) -eq '4d5a' -and $hex.Substring(120, 8) -eq '00000200' -and
+                $o.result.files[0].bytes_read -eq 65630 -and
+                $plain.result.files[0].bytes_read -eq 65630 -and
+                -not ($plain.result.files[0].PSObject.Properties.Name -contains 'hex')
         }
 }
 

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,6 +18,8 @@ struct GlobalOptions {
     bool custom_names = false;
     bool load_commands = false;
     int verbose = 0;
+    // 1–4096；未设置表示不预览原始前缀。
+    std::optional<std::uint32_t> hex_bytes;
 };
 
 #ifdef _WIN32

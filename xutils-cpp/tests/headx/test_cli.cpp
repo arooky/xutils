@@ -514,10 +514,10 @@ std::filesystem::path write_temp_pe(std::string_view name, const std::vector<uns
 
 }  // namespace
 
-TEST_CASE("headx -V 输出 headx 0.11.0") {
+TEST_CASE("headx -V 输出 headx 0.12.0") {
     const auto r = run_headx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("headx 0.11.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("headx 0.12.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.6 示例与退出码") {
@@ -531,6 +531,7 @@ TEST_CASE("--help 含 §2.6 示例与退出码") {
     CHECK(r.out.find(std::string(headx::cli::kExampleSections)) != std::string::npos);
     CHECK(r.out.find(std::string(headx::cli::kExampleLoadCommands)) != std::string::npos);
     CHECK(r.out.find(std::string(headx::cli::kExampleCustomNames)) != std::string::npos);
+    CHECK(r.out.find(std::string(headx::cli::kExampleHex)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -552,7 +553,7 @@ TEST_CASE("--json 无路径 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["command"] == "headx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -575,7 +576,7 @@ TEST_CASE("§2.6 示例 2：main.cpp --json kind=text") {
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "headx");
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["command"] == "headx");
     REQUIRE(j["result"]["files"].is_array());
     CHECK(j["result"]["files"][0]["kind"] == "text");
@@ -797,6 +798,18 @@ TEST_CASE("大 lfanew 只读 94 字节 PE 头") {
     CHECK(j["result"]["files"][0]["bytes_read"] != kLfanew + 94);
     CHECK_FALSE(j["result"]["files"][0]["pe"].contains("sections"));
     CHECK_FALSE(j["result"]["files"][0]["pe"].contains("imports"));
+    CHECK_FALSE(j["result"]["files"][0].contains("hex"));
+
+    const auto hexed = run_headx({"--hex", "64", "--json", tmp.string()});
+    CHECK(hexed.exit_code == 0);
+    const auto jh = nlohmann::json::parse(strip_cr(hexed.out));
+    CHECK(jh["result"]["files"][0]["kind"] == "pe");
+    CHECK(jh["result"]["files"][0]["bytes_read"] == j["result"]["files"][0]["bytes_read"]);
+    const auto hx = jh["result"]["files"][0]["hex"].get<std::string>();
+    CHECK(hx.size() == 128);
+    CHECK(hx.substr(0, 4) == "4d5a");
+    CHECK(hx.substr(0x3c * 2, 8) == "00000200");
+    CHECK(hx.substr(0x3c * 2, 8) != "40000000");
     std::error_code ec;
     std::filesystem::remove(tmp, ec);
 }
@@ -821,7 +834,7 @@ TEST_CASE("临时 zip 默认无 entries 键；--entries 列出文件名") {
     const auto listed = run_headx({"--entries", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.11.0");
+    CHECK(jl["version"] == "0.12.0");
     CHECK(jl["result"]["files"][0]["kind"] == "zip");
     REQUIRE(jl["result"]["files"][0]["zip"]["entries"].is_array());
     CHECK(jl["result"]["files"][0]["zip"]["entries"].size() == 2);
@@ -899,7 +912,7 @@ TEST_CASE("临时 png 默认无 chunks 键；--chunks 列出 IHDR 之后") {
     const auto listed = run_headx({"--chunks", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.11.0");
+    CHECK(jl["version"] == "0.12.0");
     CHECK(jl["result"]["files"][0]["kind"] == "png");
     REQUIRE(jl["result"]["files"][0]["png"]["chunks"].is_array());
     CHECK(jl["result"]["files"][0]["png"]["chunks"].size() == 2);
@@ -948,7 +961,7 @@ TEST_CASE("§2.6 示例 5：--pe 用于非 PE → 退出码 3") {
     CHECK(js.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(js.out));
     CHECK(j["ok"] == false);
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["result"]["files"][0]["ok"] == false);
     CHECK(j["result"]["files"][0]["kind"].is_null());
     CHECK(j["result"]["files"][0]["error"]["code"] == "invalid_input");
@@ -971,7 +984,7 @@ TEST_CASE("默认嗅探 PE 无 sections/imports；--pe 列出节表") {
     const auto listed = run_headx({"--pe", "--json", tmp.string()});
     CHECK(listed.exit_code == 0);
     const auto jl = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(jl["version"] == "0.11.0");
+    CHECK(jl["version"] == "0.12.0");
     CHECK(jl["result"]["files"][0]["kind"] == "pe");
     REQUIRE(jl["result"]["files"][0]["pe"]["sections"].is_array());
     CHECK_FALSE(jl["result"]["files"][0]["pe"]["sections"].empty());
@@ -1062,7 +1075,7 @@ TEST_CASE("合成 Mach-O --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["result"]["files"][0]["kind"] == "macho");
     CHECK(j["result"]["files"][0]["macho"]["fat"] == false);
     CHECK(j["result"]["files"][0]["macho"]["bits"] == "64");
@@ -1131,7 +1144,7 @@ TEST_CASE("合成 WASM 8 字节 --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["result"]["files"][0]["kind"] == "wasm");
     CHECK(j["result"]["files"][0]["wasm"]["version"] == 1);
     CHECK_FALSE(j["result"]["files"][0]["wasm"].contains("sections"));
@@ -1195,7 +1208,7 @@ TEST_CASE("--sections 多段自定义段与零长度，双轨同源") {
     const auto listed = run_headx({"--sections", "--json", path.string()});
     CHECK(listed.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.12.0");
     const auto& secs = j["result"]["files"][0]["wasm"]["sections"];
     REQUIRE(secs.is_array());
     REQUIRE(secs.size() == 3);
@@ -1432,7 +1445,7 @@ TEST_CASE("--load-commands 四种 thin 双轨同源与 quiet") {
         const auto jrun = run_headx({"--load-commands", "--json", path.string()});
         CHECK(jrun.exit_code == 0);
         const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-        CHECK(j["version"] == "0.11.0");
+        CHECK(j["version"] == "0.12.0");
         const auto& f = j["result"]["files"][0];
         CHECK(f["kind"] == "macho");
         CHECK(f["macho"]["bits"] == (v.bits64 ? "64" : "32"));
@@ -1626,7 +1639,7 @@ TEST_CASE("合成 WebP --json / -q") {
     const auto jrun = run_headx({"--json", path.string()});
     CHECK(jrun.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["result"]["files"][0]["kind"] == "webp");
     CHECK(j["result"]["files"][0]["webp"]["width"] == 10);
     CHECK(j["result"]["files"][0]["webp"]["height"] == 20);
@@ -1672,7 +1685,7 @@ TEST_CASE("合成 BMP 人类轨 JSON 与 quiet") {
     const auto json_run = run_headx({"--json", path.string()});
     CHECK(json_run.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(json_run.out));
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["result"]["files"][0]["kind"] == "bmp");
     CHECK(j["result"]["files"][0]["bmp"]["width"] == 640);
     CHECK(j["result"]["files"][0]["bmp"]["height"] == 480);
@@ -1939,7 +1952,7 @@ TEST_CASE("--custom-names 缺少 --sections 时读取前退出 2") {
     CHECK(json.exit_code == 2);
     const auto j = nlohmann::json::parse(strip_cr(json.out));
     CHECK(j["ok"] == false);
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
 }
@@ -1952,7 +1965,7 @@ TEST_CASE("--custom-names 空名、中文、控制字符与坏名后续节") {
     const auto listed = run_headx({"--sections", "--custom-names", "--json", path.string()});
     CHECK(listed.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(listed.out));
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.12.0");
     const auto& secs = j["result"]["files"][0]["wasm"]["sections"];
     REQUIRE(secs.size() == 5);
     CHECK(secs[0]["id"] == 0);
@@ -2023,6 +2036,249 @@ TEST_CASE("--sections --custom-names 不改变旧 Mach-O load command") {
     REQUIRE(j["result"]["files"][0]["macho"]["load_commands"].size() == 1);
     CHECK(j["result"]["files"][0]["macho"]["load_commands"][0]["cmd"] == 0x19);
     CHECK(j["result"]["files"][0]["macho"]["load_commands"][0]["size"] == 8);
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+namespace {
+
+std::string bytes_to_hex(std::string_view bytes) {
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string out(bytes.size() * 2, '\0');
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        const auto b = static_cast<unsigned char>(bytes[i]);
+        out[i * 2] = kDigits[b >> 4];
+        out[i * 2 + 1] = kDigits[b & 0x0f];
+    }
+    return out;
+}
+
+std::string human_hex_block(std::string_view hex) {
+    std::string out = "Hex:\n";
+    for (std::size_t i = 0; i < hex.size(); i += 32) {
+        out.append("  ");
+        out.append(hex.substr(i, std::min<std::size_t>(32, hex.size() - i)));
+        out.push_back('\n');
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("--hex 非法参数在 I/O 前退出 2") {
+    const std::string missing = "headx-missing-hex-usage.bin";
+    const std::vector<std::vector<std::string>> cases = {
+        {"--hex", missing},
+        {"--hex", "0", missing},
+        {"--hex", "4097", missing},
+        {"--hex", "abc", missing},
+        {"--hex", "0x10", missing},
+        {"--hex", "1.5", missing},
+        {"--hex", "01", missing},
+        {"--hex", "+8", missing},
+        {"--hex", "-1", missing},
+        {"--hex", "", missing},
+        {"--hex", "8", "--hex", "16", missing},
+        {"--hex"},
+    };
+    for (const auto& args : cases) {
+        const auto r = run_headx(args);
+        CHECK(r.exit_code == 2);
+        CHECK(strip_cr(r.out).find("Kind:") == std::string::npos);
+    }
+
+    REQUIRE(fixture_exists(kTreeRel));
+    const auto dir = run_headx({"--json", "--hex", "0", kTreeRel});
+    CHECK(dir.exit_code == 2);
+    const auto jd = nlohmann::json::parse(strip_cr(dir.out));
+    CHECK(jd["error"]["code"] == "usage_error");
+    CHECK(jd["result"].is_null());
+
+    const auto json = run_headx({"--json", "--hex", "4097", missing});
+    CHECK(json.exit_code == 2);
+    const auto j = nlohmann::json::parse(strip_cr(json.out));
+    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["result"].is_null());
+    CHECK(json.out.find("not_found") == std::string::npos);
+}
+
+TEST_CASE("§2.6 示例 9：--hex 16 预览文本前缀") {
+    REQUIRE(fixture_exists(kReadmeRel));
+    std::ifstream in(repo_path(kReadmeRel), std::ios::binary);
+    REQUIRE(in.good());
+    std::string bytes(16, '\0');
+    in.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    bytes.resize(static_cast<std::size_t>(in.gcount()));
+    REQUIRE(bytes.size() == 16);
+    const auto hex = bytes_to_hex(bytes);
+
+    const auto human = run_headx({"--hex", "16", kReadmeRel});
+    CHECK(human.exit_code == 0);
+    const auto out = strip_cr(human.out);
+    CHECK(out.find("Kind:") != std::string::npos);
+    CHECK(out.find("text") != std::string::npos);
+    CHECK(out.find(human_hex_block(hex)) != std::string::npos);
+
+    const auto plain = run_headx({kReadmeRel});
+    CHECK(strip_cr(plain.out).find("Hex:") == std::string::npos);
+
+    const auto quiet = run_headx({"-q", "--hex", "16", kReadmeRel});
+    CHECK(quiet.exit_code == 0);
+    CHECK(strip_cr(quiet.out) == "text\n");
+
+    const auto json = run_headx({"--json", "--hex", "16", kReadmeRel});
+    CHECK(json.exit_code == 0);
+    CHECK(json.out.find("Hex:") == std::string::npos);
+    const auto j = nlohmann::json::parse(strip_cr(json.out));
+    CHECK(j["version"] == "0.12.0");
+    CHECK(j["result"]["files"][0]["kind"] == "text");
+    CHECK(j["result"]["files"][0]["hex"] == hex);
+    const auto base = nlohmann::json::parse(strip_cr(run_headx({"--json", kReadmeRel}).out));
+    CHECK(j["result"]["files"][0]["bytes_read"] == base["result"]["files"][0]["bytes_read"]);
+    CHECK_FALSE(base["result"]["files"][0].contains("hex"));
+}
+
+TEST_CASE("--hex 空文件、短输入、4096 边界与 BOM/NUL/高位字节") {
+    const auto empty_path = write_temp_png("headx-v012-empty.bin", {});
+    const auto empty = run_headx({"--hex", "1", "--json", empty_path.string()});
+    CHECK(empty.exit_code == 0);
+    const auto je = nlohmann::json::parse(strip_cr(empty.out));
+    CHECK(je["result"]["files"][0]["kind"] == "empty");
+    CHECK(je["result"]["files"][0]["hex"] == "");
+    CHECK(je["result"]["files"][0]["bytes_read"] == 0);
+    const auto empty_human = run_headx({"--hex", "8", empty_path.string()});
+    const auto empty_out = strip_cr(empty_human.out);
+    CHECK(empty_out.find("Hex:\n") != std::string::npos);
+    CHECK(empty_out.find("Hex:\n  ") == std::string::npos);
+
+    const std::vector<unsigned char> mixed = {0xEF, 0xBB, 0xBF, 0x00, 0xFF, 0x41};
+    const auto mixed_path = write_temp_png("headx-v012-mixed.bin", mixed);
+    const std::string mixed_bytes(reinterpret_cast<const char*>(mixed.data()), mixed.size());
+    const auto mixed_hex = bytes_to_hex(mixed_bytes);
+    const auto short_json = run_headx({"--hex", "16", "--json", mixed_path.string()});
+    CHECK(short_json.exit_code == 0);
+    const auto jm = nlohmann::json::parse(strip_cr(short_json.out));
+    CHECK(jm["result"]["files"][0]["hex"] == mixed_hex);
+    CHECK(jm["result"]["files"][0]["bytes_read"] == mixed.size());
+    const auto short_human = run_headx({"--hex", "4096", mixed_path.string()});
+    CHECK(strip_cr(short_human.out).find(human_hex_block(mixed_hex)) != std::string::npos);
+
+    std::vector<unsigned char> rows(17, 0x41);
+    rows[0] = 0xEF;
+    rows[1] = 0xBB;
+    rows[2] = 0xBF;
+    const auto rows_path = write_temp_png("headx-v012-rows.bin", rows);
+    const auto rows_hex = bytes_to_hex(std::string(reinterpret_cast<const char*>(rows.data()), rows.size()));
+    const auto rows_human = run_headx({"--hex", "17", rows_path.string()});
+    CHECK(rows_human.exit_code == 0);
+    const auto rows_block = human_hex_block(rows_hex);
+    CHECK(rows_block.find('\n') != rows_block.rfind('\n'));
+    CHECK(strip_cr(rows_human.out).find(rows_block) != std::string::npos);
+    const auto short_base = run_headx({"--json", mixed_path.string()});
+    CHECK(nlohmann::json::parse(strip_cr(short_base.out))["result"]["files"][0]["bytes_read"] == mixed.size());
+
+    std::vector<unsigned char> boundary(4097, 0x7F);
+    boundary.back() = 0x80;
+    const auto boundary_path = write_temp_png("headx-v012-boundary.bin", boundary);
+    const auto at_limit = run_headx({"--hex", "4096", "--json", boundary_path.string()});
+    CHECK(at_limit.exit_code == 0);
+    const auto jb = nlohmann::json::parse(strip_cr(at_limit.out));
+    const auto got = jb["result"]["files"][0]["hex"].get<std::string>();
+    CHECK(got.size() == 8192);
+    CHECK(got.find("80") == std::string::npos);
+    CHECK(got == bytes_to_hex(std::string(4096, '\x7f')));
+    CHECK(jb["result"]["files"][0]["bytes_read"] == 4097);
+    const auto no_hex = run_headx({"--json", boundary_path.string()});
+    const auto jn = nlohmann::json::parse(strip_cr(no_hex.out));
+    CHECK(jn["result"]["files"][0]["bytes_read"] == 4097);
+    CHECK_FALSE(jn["result"]["files"][0].contains("hex"));
+
+    std::error_code ec;
+    std::filesystem::remove(empty_path, ec);
+    std::filesystem::remove(mixed_path, ec);
+    std::filesystem::remove(rows_path, ec);
+    std::filesystem::remove(boundary_path, ec);
+}
+
+TEST_CASE("--hex 二进制 stdin 不增加读取，quiet 仍只输出 kind") {
+    const std::string payload("\xef\xbb\xbf\x00\xff\x41", 6);
+    const auto json = run_headx({"--hex", "8", "--json", "-"}, payload);
+    CHECK(json.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(json.out));
+    CHECK(j["result"]["files"][0]["hex"] == "efbbbf00ff41");
+    CHECK(j["result"]["files"][0]["bytes_read"] == 6);
+    CHECK(j["result"]["files"][0]["size"].is_null());
+    CHECK(j["result"]["files"][0]["modified"].is_null());
+    CHECK(json.out.find("Hex:") == std::string::npos);
+
+    const auto quiet = run_headx({"-q", "--hex", "8", "-"}, payload);
+    CHECK(quiet.exit_code == 0);
+    CHECK(quiet.out.find("Hex:") == std::string::npos);
+    CHECK(strip_cr(quiet.out).find('\n') != std::string::npos);
+    CHECK(strip_cr(quiet.out).find("efbb") == std::string::npos);
+
+    const auto empty = run_headx({"--hex", "4", "--json", "-"}, {});
+    CHECK(empty.exit_code == 0);
+    const auto je = nlohmann::json::parse(strip_cr(empty.out));
+    CHECK(je["result"]["files"][0]["kind"] == "empty");
+    CHECK(je["result"]["files"][0]["hex"] == "");
+    CHECK(je["result"]["files"][0]["bytes_read"] == 0);
+
+    std::string big(64 * 1024 + 128, '\x7f');
+    big.replace(0, 4, "\x00\x61\x73\x6d");
+    const auto capped = run_headx({"--hex", "4096", "--json", "-"}, big);
+    const auto plain = run_headx({"--json", "-"}, big);
+    CHECK(capped.exit_code == 0);
+    CHECK(plain.exit_code == 0);
+    const auto jc = nlohmann::json::parse(strip_cr(capped.out));
+    const auto jp = nlohmann::json::parse(strip_cr(plain.out));
+    CHECK(jc["result"]["files"][0]["bytes_read"] == 65536);
+    CHECK(jp["result"]["files"][0]["bytes_read"] == 65536);
+    CHECK(jc["result"]["files"][0]["hex"].get<std::string>() == bytes_to_hex(big.substr(0, 4096)));
+    CHECK_FALSE(jp["result"]["files"][0].contains("hex"));
+}
+
+TEST_CASE("--hex 与 --sections 组合且失败条目省略 hex") {
+    const std::vector<unsigned char> wasm = {0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00};
+    const auto path = write_temp_png("headx-v012-wasm-hex.bin", wasm);
+    const auto listed = run_headx({"--sections", "--custom-names", "--hex", "8", "--json", path.string()});
+    const auto base = run_headx({"--sections", "--custom-names", "--json", path.string()});
+    CHECK(listed.exit_code == 0);
+    CHECK(base.exit_code == 0);
+    const auto jl = nlohmann::json::parse(strip_cr(listed.out));
+    const auto jb = nlohmann::json::parse(strip_cr(base.out));
+    CHECK(jl["result"]["files"][0]["hex"] == "0061736d01000000");
+    CHECK(jl["result"]["files"][0]["bytes_read"] == jb["result"]["files"][0]["bytes_read"]);
+    CHECK(jl["result"]["files"][0]["wasm"]["sections"] == jb["result"]["files"][0]["wasm"]["sections"]);
+    REQUIRE(jl["result"]["files"][0]["wasm"]["sections"].size() == 1);
+    CHECK(jl["result"]["files"][0]["wasm"]["sections"][0]["name"] == "");
+    const auto quiet = run_headx({"-q", "--sections", "--hex", "8", path.string()});
+    CHECK(strip_cr(quiet.out) == "wasm\n");
+
+    const auto human = run_headx({"--sections", "--hex", "11", path.string()});
+    const auto human_out = strip_cr(human.out);
+    CHECK(human_out.find("Sections:") != std::string::npos);
+    CHECK(human_out.find(human_hex_block(bytes_to_hex(std::string(reinterpret_cast<const char*>(wasm.data()), wasm.size())))) !=
+          std::string::npos);
+
+    const auto missing = run_headx({"--hex", "4", "--json", "headx-missing-hex.bin"});
+    CHECK(missing.exit_code == 4);
+    const auto jm = nlohmann::json::parse(strip_cr(missing.out));
+    CHECK(jm["error"]["code"] == "not_found");
+    CHECK_FALSE(jm["result"]["files"][0].contains("hex"));
+
+    const auto not_pe = run_headx({"--pe", "--hex", "4", "--json", path.string()});
+    CHECK(not_pe.exit_code == 3);
+    const auto jp = nlohmann::json::parse(strip_cr(not_pe.out));
+    CHECK(jp["error"]["code"] == "invalid_input");
+    CHECK_FALSE(jp["result"]["files"][0].contains("hex"));
+
+    const auto partial = run_headx({"--hex", "4", "--json", path.string(), "headx-missing-hex-partial.bin"});
+    CHECK(partial.exit_code == 4);
+    const auto jpart = nlohmann::json::parse(strip_cr(partial.out));
+    CHECK(jpart["result"]["files"][0]["hex"] == "0061736d");
+    CHECK_FALSE(jpart["result"]["files"][1].contains("hex"));
+
     std::error_code ec;
     std::filesystem::remove(path, ec);
 }

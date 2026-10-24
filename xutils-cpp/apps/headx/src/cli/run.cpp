@@ -10,6 +10,7 @@
 
 #include <CLI/CLI.hpp>
 
+#include <cstdint>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -26,6 +27,23 @@
 
 namespace headx::cli {
 namespace {
+
+std::string hex_count_error(std::string& input) {
+    if (input.empty() || input.size() > 4 || input[0] < '1' || input[0] > '9') {
+        return "--hex 的 N 必须是 1–4096 的十进制整数";
+    }
+    unsigned value = 0;
+    for (unsigned char c : input) {
+        if (c < '0' || c > '9') {
+            return "--hex 的 N 必须是 1–4096 的十进制整数";
+        }
+        value = value * 10u + static_cast<unsigned>(c - '0');
+    }
+    if (value < 1u || value > 4096u) {
+        return "--hex 的 N 必须是 1–4096 的十进制整数";
+    }
+    return {};
+}
 
 void configure_stdio_utf8() {
 #ifdef _WIN32
@@ -92,6 +110,13 @@ int run(int argc, char** argv) {
     app.add_flag("--load-commands", opts.load_commands,
                  "列出 thin Mach-O load command 的 cmd、偏移与 cmdsize（只读，fat 为空）");
 
+    std::string hex_text;
+    CLI::Validator hex_count{hex_count_error, "1–4096 的十进制整数", "HEX_N"};
+    auto* hex_opt = app.add_option("--hex", hex_text, "预览偏移 0 起的已读原始前缀，N 为十进制整数 1–4096")
+                        ->type_name("N")
+                        ->multi_option_policy(CLI::MultiOptionPolicy::Throw)
+                        ->check(hex_count);
+
     std::vector<std::string> paths;
     app.add_option("paths", paths, "文件路径")->expected(-1);
 
@@ -118,6 +143,14 @@ int run(int argc, char** argv) {
             std::cerr << "headx: " << e.what() << '\n';
         }
         return core::kExitUsage;
+    }
+
+    if (hex_opt->count() > 0) {
+        std::uint32_t value = 0;
+        for (unsigned char c : hex_text) {
+            value = value * 10u + static_cast<std::uint32_t>(c - '0');
+        }
+        opts.hex_bytes = value;
     }
 
     auto report = exec_inspect(opts, paths);

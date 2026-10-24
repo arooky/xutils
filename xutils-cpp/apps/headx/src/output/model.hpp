@@ -129,6 +129,8 @@ struct FileReport {
     std::optional<std::string> modified;
     std::optional<std::string> magic;
     std::optional<std::uint64_t> bytes_read;
+    // 仅 --hex 且条目成功时有值。空前缀为 ""。未开启或失败时省略，JSON 不写 null。
+    std::optional<std::string> hex;
     std::optional<ErrorInfo> error;
     std::optional<PeDetail> pe;
     std::optional<ElfDetail> elf;

@@ -178,6 +178,26 @@ TEST_CASE("可 seek 大 payload 跳读且 bytes_read 不含 payload") {
     REQUIRE(report.bytes_read);
     CHECK(*report.bytes_read == static_cast<std::uint64_t>(kPrefixLimit) + 2);
     CHECK(*report.bytes_read < kPayload);
+
+    auto plain_in = as_stream(b);
+    const auto plain = inspect_stream(plain_in, "big.wasm", b.size(), std::nullopt, true, flags);
+    REQUIRE(plain.wasm);
+    REQUIRE(plain.wasm->sections);
+    headx::core::InspectFlags hex_flags = flags;
+    hex_flags.hex_bytes = 4096;
+    auto hex_in = as_stream(b);
+    const auto hexed = inspect_stream(hex_in, "big.wasm", b.size(), std::nullopt, true, hex_flags);
+    CHECK(hexed.bytes_read == plain.bytes_read);
+    REQUIRE(hexed.wasm);
+    REQUIRE(hexed.wasm->sections);
+    CHECK(hexed.wasm->sections->size() == plain.wasm->sections->size());
+    CHECK(hexed.wasm->sections->at(0).id == plain.wasm->sections->at(0).id);
+    CHECK(hexed.wasm->sections->at(0).offset == plain.wasm->sections->at(0).offset);
+    CHECK(hexed.wasm->sections->at(0).size == plain.wasm->sections->at(0).size);
+    REQUIRE(hexed.hex);
+    CHECK(hexed.hex->substr(0, 16) == "0061736d01000000");
+    CHECK(hexed.hex->size() == 8192);
+    CHECK_FALSE(plain.hex.has_value());
 }
 
 TEST_CASE("stdin 前缀边界只保留完整 section") {

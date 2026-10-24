@@ -329,6 +329,49 @@ TEST_CASE("合法远 e_lfanew 只 seek 并读取 PE 头") {
     CHECK(in.copied() == kPrefix + pe.size());
 }
 
+TEST_CASE("--hex 远偏移 PE 展示原始缓冲且不增加读取") {
+    constexpr std::uint32_t kLfanew = 0x20000;
+    constexpr std::size_t kPrefix = 64 * 1024;
+    auto dos = std::vector<unsigned char>(0x40, 0);
+    dos[0] = 'M';
+    dos[1] = 'Z';
+    put_le32(dos, 0x3c, kLfanew);
+    const auto pe = pe_header_x64();
+
+    FarPeIn plain_in(kLfanew, dos, pe);
+    const auto plain = inspect_stream(plain_in, "far-pe.bin", plain_in.size(), std::nullopt, true);
+    headx::core::InspectFlags hex_only;
+    hex_only.hex_bytes = 128;
+    FarPeIn hex_in(kLfanew, dos, pe);
+    const auto hexed = inspect_stream(hex_in, "far-pe.bin", hex_in.size(), std::nullopt, true, hex_only);
+    CHECK(plain.kind == "pe");
+    CHECK(hexed.kind == plain.kind);
+    CHECK(hexed.bytes_read == plain.bytes_read);
+    CHECK(*plain.bytes_read == static_cast<std::uint64_t>(kPrefix) + pe.size());
+    CHECK(hex_in.copied() == plain_in.copied());
+    CHECK(plain_in.copied() == kPrefix + pe.size());
+    CHECK_FALSE(plain.hex.has_value());
+    REQUIRE(hexed.hex);
+    CHECK(hexed.hex->size() == 256);
+    CHECK(hexed.hex->substr(0, 4) == "4d5a");
+    CHECK(hexed.hex->substr(0x3c * 2, 8) == "00000200");
+    CHECK(hexed.hex->substr(0x3c * 2, 8) != "40000000");
+
+    headx::core::InspectFlags deep;
+    deep.list_pe_deep = true;
+    FarPeIn deep_in(kLfanew, dos, pe);
+    const auto deep_base = inspect_stream(deep_in, "far-pe.bin", deep_in.size(), std::nullopt, true, deep);
+    headx::core::InspectFlags deep_hex = deep;
+    deep_hex.hex_bytes = 64;
+    FarPeIn deep_hex_in(kLfanew, dos, pe);
+    const auto deep_hexed = inspect_stream(deep_hex_in, "far-pe.bin", deep_hex_in.size(), std::nullopt, true, deep_hex);
+    CHECK(deep_hexed.kind == deep_base.kind);
+    CHECK(deep_hexed.bytes_read == deep_base.bytes_read);
+    CHECK(deep_hex_in.copied() == deep_in.copied());
+    REQUIRE(deep_hexed.hex);
+    CHECK(deep_hexed.hex->substr(0x3c * 2, 8) == "00000200");
+}
+
 TEST_CASE("RVA 上界落在会回绕的节区间内仍能映射 DLL 名") {
     const auto bytes = make_pe32_rva_upper();
     const auto listed = list_pe_deep(bytes);

@@ -22,6 +22,8 @@ struct InspectFlags {
     bool list_wasm_sections = false;
     bool wasm_custom_names = false;
     bool list_macho_load_commands = false;
+    // 1–4096；未设置表示不预览原始前缀。不触发额外读取。
+    std::optional<std::uint32_t> hex_bytes;
 };
 
 // 仅依据已读前缀判定（PE 若 e_lfanew 超出缓冲则不会报 pe）。

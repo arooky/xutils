@@ -93,6 +93,9 @@ nlohmann::json file_json(const FileReport& f) {
     j["modified"] = opt_str(f.modified);
     j["magic"] = opt_str(f.magic);
     j["bytes_read"] = opt_u64(f.bytes_read);
+    if (f.hex) {
+        j["hex"] = *f.hex;
+    }
     j["error"] = f.error ? error_json(*f.error) : nlohmann::json(nullptr);
     if (f.pe) {
         nlohmann::json p = {{"machine", f.pe->machine},
@@ -439,6 +442,14 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
     if (f.text) {
         kv(out, "Encoding", f.text->encoding);
         kv(out, "Preview", f.text->preview);
+    }
+    if (f.hex) {
+        out << "Hex:\n";
+        constexpr std::size_t kBytesPerLine = 16;
+        constexpr std::size_t kCharsPerLine = kBytesPerLine * 2;
+        for (std::size_t i = 0; i < f.hex->size(); i += kCharsPerLine) {
+            out << "  " << f.hex->substr(i, kCharsPerLine) << '\n';
+        }
     }
 }
 
