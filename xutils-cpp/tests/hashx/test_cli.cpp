@@ -533,12 +533,12 @@ struct WinListingLock {
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.11.0") {
+TEST_CASE("hashx -V 输出 hashx 0.11.1") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.11.0") != std::string::npos);
+    CHECK(out.find("hashx 0.11.1") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -565,6 +565,7 @@ TEST_CASE("--help 含 §2.7 示例与退出码") {
     CHECK(r.out.find(std::string(hashx::cli::kExampleHashFilesFromStdin)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleHashFiles0From)) != std::string::npos);
     CHECK(r.out.find(std::string(hashx::cli::kExampleHashFiles0FromStdin)) != std::string::npos);
+    CHECK(r.out.find(std::string(hashx::cli::kHelpUsageCommand)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -591,7 +592,8 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.11.1");
+    CHECK(j["command"] == "hashx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
@@ -1210,7 +1212,7 @@ TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "duplicates");
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.11.1");
     CHECK(j["result"]["groups"].is_array());
     CHECK(j["result"]["groups"].empty());
     CHECK(j["result"]["group_count"].get<int>() == 0);
@@ -1294,7 +1296,7 @@ TEST_CASE("§2.9 示例 11：diff 夹具 tree 对自身无差异") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "diff");
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.11.1");
     CHECK(j["result"]["added"].is_array());
     CHECK(j["result"]["added"].empty());
     CHECK(j["result"]["removed"].empty());
@@ -1381,7 +1383,7 @@ TEST_CASE("§2.9 示例 13：hash --algorithm blake3 夹具 main.cpp") {
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.11.1");
     CHECK(j["result"]["algorithm"] == "blake3");
     CHECK(j["result"]["files"][0]["hash"] == kMainBlake3);
 
@@ -1928,7 +1930,7 @@ TEST_CASE("§2.9 示例 14：manifest --exclude docs 剪枝") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.11.1");
     CHECK(j["result"]["schema"] == "hashx/manifest/v1");
     CHECK_FALSE(j["result"].contains("exclude"));
     CHECK(contains_path(j["result"]["files"], "src/main.cpp"));
@@ -2288,7 +2290,7 @@ TEST_CASE("§2.9 示例 18：verify - 同时检查生产者与消费者退出码
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.11.0");
+    CHECK(j["version"] == "0.11.1");
     CHECK(j["result"]["manifest"] == "-");
     CHECK(j["result"]["matched"].get<int>() > 0);
 
@@ -3327,3 +3329,124 @@ TEST_CASE("v0.11 POSIX：CR/LF 文件名，可访问链接指向不可搜索目�
     expect_list_rejected({"--files0-from", path_to_utf8(tree.root / "dangling0")}, {}, cwd, 4, "not_found");
 }
 #endif
+
+TEST_CASE("v0.11.1 用法错误 JSON command 取 CLI11 已识别子命令") {
+    const auto expect = [](const std::vector<std::string>& args, const char* command,
+                           std::string_view stdin_data = {}) {
+        CAPTURE(args);
+        const auto r = run_hashx(args, stdin_data);
+        CAPTURE(r.out);
+        CAPTURE(r.err);
+        CHECK(r.exit_code == 2);
+        CHECK(r.err.empty());
+        const auto j = nlohmann::json::parse(r.out);
+        CHECK(j["tool"] == "hashx");
+        CHECK(j["version"] == HASHX_VERSION);
+        CHECK(j["command"] == command);
+        CHECK(j["ok"] == false);
+        CHECK(j["result"].is_null());
+        CHECK(j["error"]["code"] == "usage_error");
+        CHECK(j["error"]["message"].is_string());
+        CHECK_FALSE(j["error"]["message"].get<std::string>().empty());
+    };
+
+    // 已复现：--files0-from 缺值时解析失败，不能把 command 留空。--json 在子命令前后都一样。
+    expect({"hash", "--json", "--files0-from"}, "hash");
+    expect({"--json", "hash", "--files0-from"}, "hash");
+    expect({"hash", "--json", "--files-from"}, "hash");
+    expect({"--json", "hash", "--files-from"}, "hash");
+
+    // 根上没有识别出子命令：缺子命令、未知命令、工具名本身、清单 flag 出现在子命令之前。
+    expect({"--json"}, "hashx");
+    expect({"--json", "not-a-subcommand"}, "hashx");
+    expect({"not-a-subcommand", "--json"}, "hashx");
+    expect({"--json", "hashx"}, "hashx");
+    expect({"--json", "--files0-from"}, "hashx");
+    expect({"--files-from", "--json"}, "hashx");
+
+    // 六个子命令：缺必需参数，以及未知 flag。位置参数即使刚好是别的子命令名，也不改 command。
+    expect({"hash", "--json"}, "hash");
+    expect({"hash", "--json", "--not-a-real-flag"}, "hash");
+    expect({"hash", "--json", "--not-a-real-flag", "compare"}, "hash");
+    expect({"compare", "--json"}, "compare");
+    expect({"compare", "--json", "hash"}, "compare");
+    expect({"compare", "--json", "--not-a-real-flag", "hash", "diff"}, "compare");
+    expect({"manifest", "--json"}, "manifest");
+    expect({"manifest", "--json", "--not-a-real-flag", "duplicates"}, "manifest");
+    expect({"verify", "--json"}, "verify");
+    expect({"verify", "--json", "--not-a-real-flag", "hash"}, "verify");
+    expect({"duplicates", "--json"}, "duplicates");
+    expect({"duplicates", "--json", "--not-a-real-flag", "compare"}, "duplicates");
+    expect({"diff", "--json"}, "diff");
+    expect({"diff", "--json", "compare"}, "diff");
+    expect({"diff", "--json", "--not-a-real-flag", "hash", "verify"}, "diff");
+
+    // 清单 flag：缺值、重复、互斥。选项值恰似子命令名时仍是值。
+    expect({"hash", "--json", "--files-from", "a", "--files-from", "b"}, "hash");
+    expect({"hash", "--json", "--files0-from", "a", "--files0-from", "b"}, "hash");
+    expect({"hash", "--json", "--files-from", "compare", "--files0-from", "diff"}, "hash");
+    expect({"hash", "--json", "--files0-from", "compare", "--files-from"}, "hash");
+    expect({"hash", "--json", "--files-from", "diff", "--files0-from"}, "hash");
+    expect({"--json", "hash", "--files0-from", "manifest", "--not-a-real-flag"}, "hash");
+    expect({"hash", "--algorithm", "compare", "--json", "x"}, "hash");
+    expect({"compare", "--json", "--files-from", "hash", "a", "b"}, "compare");
+    expect({"compare", "--json", "--files0-from", "hash", "a", "b"}, "compare");
+    expect({"manifest", "--json", "--files-from", "diff", "."}, "manifest");
+    expect({"manifest", "--json", "--files0-from", "diff", "."}, "manifest");
+    expect({"verify", "--json", "--files0-from", "hash", "a"}, "verify");
+    expect({"duplicates", "--json", "--files-from", "compare", "."}, "duplicates");
+    expect({"diff", "--json", "--files0-from", "verify", "a", "b"}, "diff");
+
+    // 参数已经齐、只是路径名字恰似子命令：解析成功，command 仍是真正的子命令，不把路径当成命令。
+    {
+        const auto named = run_hashx({"compare", "--json", "hash", "diff"});
+        CHECK(named.exit_code == 4);
+        const auto j = nlohmann::json::parse(named.out);
+        CHECK(j["command"] == "compare");
+        CHECK(j["result"].is_null());
+        CHECK(j["error"]["code"] == "not_found");
+    }
+
+    // --json 紧跟在缺值 flag 后面时，它是路径值，不是机器轨开关的另一种摆法；解析能完成，走清单不存在。
+    {
+        const auto as_path = run_hashx({"hash", "--files0-from", "--json"});
+        CHECK(as_path.exit_code == 4);
+        const auto j = nlohmann::json::parse(as_path.out);
+        CHECK(j["command"] == "hash");
+        CHECK(j["result"].is_null());
+        CHECK(j["error"]["code"] == "not_found");
+    }
+
+    const auto human = run_hashx({"hash", "--files0-from"});
+    CHECK(human.exit_code == 2);
+    CHECK(human.out.empty());
+    CHECK_FALSE(human.err.empty());
+
+    // 成功路径的 command 与摘要不变。
+    REQUIRE(fixture_exists(kMainRel));
+    const auto ok = run_hashx({"hash", "--json", kMainRel});
+    CHECK(ok.exit_code == 0);
+    const auto oj = nlohmann::json::parse(ok.out);
+    CHECK(oj["command"] == "hash");
+    CHECK(oj["ok"] == true);
+    CHECK(oj["result"]["files"][0]["hash"] == kMainSha256);
+
+    // stdin 保持打开：用法错误必须马上退出。单独的 --files0-from - 是合法清单，仍会阻塞，由既有对照用例覆盖。
+    const std::vector<std::pair<std::vector<std::string>, const char*>> held{
+        {{"hash", "--json", "--files0-from"}, "hash"},
+        {{"--json", "hash", "--files-from"}, "hash"},
+        {{"hash", "--json", "--files0-from", "-", "--files-from", "-"}, "hash"},
+        {{"hash", "--json", "--files0-from", "-", "--not-a-real-flag"}, "hash"},
+        {{"compare", "--json", "hash", "--files0-from", "-"}, "compare"},
+    };
+    for (const auto& [args, command] : held) {
+        CAPTURE(args);
+        const auto r = run_hashx_stdin_held(args, 8000);
+        CHECK(r.exit_code == 2);
+        CHECK(r.err.find("超时已终止子进程") == std::string::npos);
+        const auto j = nlohmann::json::parse(r.out);
+        CHECK(j["command"] == command);
+        CHECK(j["result"].is_null());
+        CHECK(j["error"]["code"] == "usage_error");
+    }
+}

@@ -62,6 +62,9 @@ inline constexpr std::string_view kExampleHashFiles0From = "hashx hash --files0-
 inline constexpr std::string_view kExampleHashFiles0FromStdin =
     "printf '%s\\0' samples/fixtures/tree/src/main.cpp | hashx hash --files0-from -";
 
+inline constexpr std::string_view kHelpUsageCommand =
+    "用法错误且 --json：command 为已识别的子命令；尚未识别子命令时为 hashx。result 为 null，不读取文件。";
+
 inline constexpr std::string_view kHelpFooter = R"(
 示例：
   hashx hash samples/fixtures/tree/src/main.cpp
@@ -87,6 +90,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   echo samples/fixtures/tree/src/main.cpp | hashx hash --files-from -
   hashx hash --files0-from paths0.txt
   printf '%s\0' samples/fixtures/tree/src/main.cpp | hashx hash --files0-from -
+
+用法错误且 --json：command 为已识别的子命令；尚未识别子命令时为 hashx。result 为 null，不读取文件。
 
 退出码：
   0 成功

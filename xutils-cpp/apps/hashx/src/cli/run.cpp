@@ -43,6 +43,23 @@ output::RenderOptions render_opts(const GlobalOptions& opts) {
     return r;
 }
 
+// 用法错误在子命令回调之前抛出，回调里给 command 赋值不会执行。
+// 只认 CLI11 已经写入 parsed_subcommands_ 的唯一子命令。
+// 没有、多于一个，或名字不是六个子命令之一时，用工具名 hashx。
+// 不扫描 argv：选项值和路径即使与子命令同名，也不是 command。
+std::string recognized_command(const CLI::App& app) {
+    const std::vector<CLI::App*> parsed = app.get_subcommands();
+    if (parsed.size() != 1 || parsed[0] == nullptr) {
+        return "hashx";
+    }
+    const std::string& name = parsed[0]->get_name();
+    if (name == "hash" || name == "compare" || name == "manifest" || name == "verify" || name == "duplicates" ||
+        name == "diff") {
+        return name;
+    }
+    return "hashx";
+}
+
 }  // namespace
 
 int run(int argc, char** argv) {
@@ -50,7 +67,6 @@ int run(int argc, char** argv) {
 
     GlobalOptions opts;
     int exit_code = core::kExitOk;
-    std::string command;
 
 #ifdef _WIN32
     (void)argc;
@@ -109,7 +125,6 @@ int run(int argc, char** argv) {
     hash_paths_opt->excludes(files0_from_opt);
     files_from_opt->excludes(files0_from_opt);
     hash->callback([&]() {
-        command = "hash";
         output::HashReport report;
         if (files0_from_opt->count() > 0) {
             report = exec_hash_files0_from(opts, hash_files0_from);
@@ -134,7 +149,6 @@ int run(int argc, char** argv) {
     compare->add_option("path-b", compare_right, "右侧文件")->required();
     compare->add_flag("--fast", compare_fast, "size 不同则不再哈希");
     compare->callback([&]() {
-        command = "compare";
         auto report = exec_compare(opts, compare_left, compare_right, compare_fast);
         output::write_compare(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
@@ -150,7 +164,6 @@ int run(int argc, char** argv) {
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     manifest->callback([&]() {
-        command = "manifest";
         auto report = exec_manifest(opts, manifest_root, manifest_follow, manifest_exclude);
         output::write_manifest(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
@@ -168,7 +181,6 @@ int run(int argc, char** argv) {
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     verify->callback([&]() {
-        command = "verify";
         auto report =
             exec_verify(opts, verify_file, verify_root, root_opt->count() > 0, verify_strict, verify_exclude);
         output::write_verify(std::cout, std::cerr, report, render_opts(opts));
@@ -185,7 +197,6 @@ int run(int argc, char** argv) {
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     duplicates->callback([&]() {
-        command = "duplicates";
         auto report = exec_duplicates(opts, duplicates_root, duplicates_quick, duplicates_exclude);
         output::write_duplicates(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
@@ -201,7 +212,6 @@ int run(int argc, char** argv) {
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     diff->callback([&]() {
-        command = "diff";
         auto report = exec_diff(opts, diff_left, diff_right, diff_exclude);
         output::write_diff(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
@@ -225,7 +235,7 @@ int run(int argc, char** argv) {
         return core::kExitOk;
     } catch (const CLI::ParseError& e) {
         if (opts.json) {
-            output::write_error_envelope(std::cout, command, "usage_error", e.what());
+            output::write_error_envelope(std::cout, recognized_command(app), "usage_error", e.what());
         } else {
             std::cerr << "hashx: " << e.what() << '\n';
         }

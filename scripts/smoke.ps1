@@ -3935,7 +3935,32 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.11\.0' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.11\.1' }
+
+    Invoke-Case -Name 'hash --json --files0-from 缺值 command=hash' -Exe $Hashx -Expect 2 `
+        -CliArgs @('hash', '--json', '--files0-from') `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.command -eq 'hash' -and $null -eq $o.result -and $o.error.code -eq 'usage_error' -and
+                [string]::IsNullOrEmpty($r.StdErr)
+        }
+
+    Invoke-Case -Name '--json 在子命令前且 --files0-from 缺值 command=hash' -Exe $Hashx -Expect 2 `
+        -CliArgs @('--json', 'hash', '--files0-from') `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.command -eq 'hash' -and $null -eq $o.result -and $o.error.code -eq 'usage_error'
+        }
+
+    Invoke-Case -Name '--json 未知命令 command=hashx' -Exe $Hashx -Expect 2 `
+        -CliArgs @('--json', 'not-a-subcommand') `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.command -eq 'hashx' -and $null -eq $o.result -and $o.error.code -eq 'usage_error'
+        }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `
         -CliArgs @('hash', $hashxMain) `
