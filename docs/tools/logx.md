@@ -1,9 +1,9 @@
 # logx — 文本日志事件抽取器
 
-> 状态：v0.8.0 定稿 · 技术栈：Go · 版本目标：0.8.0
+> 状态：v0.8.1 定稿 · 技术栈：Go · 版本目标：0.8.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 负责人：xutils-go 线 · 日期：2026-10-23
-> logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；v0.2 升格多文件按时间戳合并；v0.3 升格相对时间窗；v0.4 升格 `--follow` / `-f`；v0.5 升格 `--json` 与 `-f` 同用时为 JSONL；v0.6 升格目录递归：位置参数若是目录，递归普通文件（不跟随目录链接），可重复 `--exclude`。缺省文件路径行为与 v0.5 兼容。无 `-f` 的 `--json` 仍是单个 envelope。v0.6.1 不新增 flag，只稳定分块解码与 follow 停止。v0.6.2 不新增 flag，只让 `--follow` 在路径指向另一个文件时丢掉未完成片段并从字节 0 重读，并把版本串对齐到 0.6.2。**v0.7 新增 `--contains <literal>`**：按已提取 `message` 做区分大小写的字面子串过滤，不做搜索索引或多行事件重构。**v0.8 新增 `--regex <pattern>`**：用 Go 标准库 `regexp`（RE2 语法）对已提取 `message` 做搜索匹配，每次运行只编译一次；仍只做单事件消息过滤，不加专用 parser、上下文行、索引或 ELK。
+> 负责人：xutils-go 线 · 日期：2026-10-24
+> logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；v0.2 升格多文件按时间戳合并；v0.3 升格相对时间窗；v0.4 升格 `--follow` / `-f`；v0.5 升格 `--json` 与 `-f` 同用时为 JSONL；v0.6 升格目录递归：位置参数若是目录，递归普通文件（不跟随目录链接），可重复 `--exclude`。缺省文件路径行为与 v0.5 兼容。无 `-f` 的 `--json` 仍是单个 envelope。v0.6.1 不新增 flag，只稳定分块解码与 follow 停止。v0.6.2 不新增 flag，只让 `--follow` 在路径指向另一个文件时丢掉未完成片段并从字节 0 重读，并把版本串对齐到 0.6.2。**v0.7 新增 `--contains <literal>`**：按已提取 `message` 做区分大小写的字面子串过滤，不做搜索索引或多行事件重构。**v0.8 新增 `--regex <pattern>`**：用 Go 标准库 `regexp`（RE2 语法）对已提取 `message` 做搜索匹配，每次运行只编译一次；仍只做单事件消息过滤，不加专用 parser、上下文行、索引或 ELK。**v0.8.1 不新增 flag**：续行 `message` 在去掉行终止符后原样保留（含缩进、尾部空格、tab 与 Unicode 空白）。普通非续行两端修剪、空行、继承范围、`raw` 与排序不变。
 
 ## 1. 一句话定位
 
@@ -69,10 +69,11 @@ logx [选项] <file>...
 | v0.6.1（已发布） | 无新 flag。跨 Read 的 CRLF、BOM 与半个 UTF-8 不再被误切或整文件拒绝；Stop 后不再把 stdin 读协程堵在发送上 | 已发布 `logx-v0.6.1`（本版不覆盖） |
 | v0.6.2（已发布） | 无新 flag。`--follow` 按路径跟随时记住打开时的文件身份；路径换成另一个文件（同尺寸或更大替换）时丢弃旧文件未完成片段，偏移与 Extractor 归零，从新文件字节 0 读取。同一文件追加、原文件截断、固定文件列表、不重新扫描目录保持不变 | 已发布 `logx-v0.6.2`（本版不覆盖） |
 | v0.7（已发布） | `--contains <literal>`：对已提取 `Event.Message` 做区分大小写的字面子串过滤（`strings.Contains`）。与 `--level` / `--since` / `--until` 取 AND。未传时行为与 JSON 字段集合不变；传入时 `result.contains` 为该字面量 | 已发布 `logx-v0.7.0`（本版不覆盖） |
-| **v0.8（本版）** | `--regex <pattern>`：用 Go 标准库 `regexp` 对已提取 `Event.Message` 做搜索匹配（`Regexp.MatchString`），每次运行编译一次。与 `--level` / `--since` / `--until` / `--contains` 取 AND。未传时行为与 JSON 字段集合不变；传入时 `result.regex` 为原始模式 | 附注标签 `logx-v0.8.0`。不改解析方言、监听策略、`go.mod` |
+| v0.8（已发布） | `--regex <pattern>`：用 Go 标准库 `regexp` 对已提取 `Event.Message` 做搜索匹配（`Regexp.MatchString`），每次运行编译一次。与 `--level` / `--since` / `--until` / `--contains` 取 AND。未传时行为与 JSON 字段集合不变；传入时 `result.regex` 为原始模式 | 已发布 `logx-v0.8.0`（本版不覆盖）。不改解析方言、监听策略、`go.mod` |
+| **v0.8.1（本版）** | 无新 flag。续行 `message` 改为去掉行终止符后的原行，保留缩进、尾部空格、tab 与 Unicode 空白，不再从右侧修剪。普通非续行 message 两端修剪、空行规则、同一文件继承、`raw` 与排序不变。`--regex` / `--contains` 仍只匹配这条保留后的 `message` | 附注标签 `logx-v0.8.1`（不覆盖 `logx-v0.8.0`）。不改命令面、正则语义、`go.mod` |
 | v0.9+（仅记录不实现） | 专用 parser、ELK、索引、`-A/-B` 上下文 | 见 §6 |
 
-v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤规则、人类轨布局与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`；JSON 新增 `exclude`，未指定为 `null`）。无 `-f` 的 `--json` **不得**悄悄变成 JSONL。目录递归是新增能力，不改变「给出一个普通文件」的字段形状（`path` / `paths` / `events[].path` 仍是该文件）。v0.6.1 兼容：命令面与 JSON 字段形状与 v0.6.0 相同，仅 envelope `version` 升为 `0.6.1`。v0.6.2 兼容：命令面与 JSON 字段形状与 v0.6.1 相同，仅 envelope `version` 升为 `0.6.2`；修正的是路径轮转漏读新文件前缀，不新增字段。v0.7 兼容：不传 `--contains` 时，其余命令面、过滤规则、人类轨布局与 JSON 字段集合与 v0.6.2 相同，仅 envelope `version` 升为 `0.7.0`。传入 `--contains` 时 `result` 多一个字符串字段 `contains`（调用方字面量，不 Trim）；未传时该字段不出现，也不是 `null`。v0.8 兼容：不传 `--regex` 时，其余命令面、过滤规则、人类轨布局与 JSON 字段集合与 v0.7.0 相同，仅 envelope `version` 升为 `0.8.0`。传入 `--regex` 时 `result` 多一个字符串字段 `regex`（调用方原始模式，不 Trim、不规范化）；未传时该字段不出现，也不是 `null`。后续扩展**不得**把 logx 做成 ELK 或 linex。
+v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤规则、人类轨布局与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`；JSON 新增 `exclude`，未指定为 `null`）。无 `-f` 的 `--json` **不得**悄悄变成 JSONL。目录递归是新增能力，不改变「给出一个普通文件」的字段形状（`path` / `paths` / `events[].path` 仍是该文件）。v0.6.1 兼容：命令面与 JSON 字段形状与 v0.6.0 相同，仅 envelope `version` 升为 `0.6.1`。v0.6.2 兼容：命令面与 JSON 字段形状与 v0.6.1 相同，仅 envelope `version` 升为 `0.6.2`；修正的是路径轮转漏读新文件前缀，不新增字段。v0.7 兼容：不传 `--contains` 时，其余命令面、过滤规则、人类轨布局与 JSON 字段集合与 v0.6.2 相同，仅 envelope `version` 升为 `0.7.0`。传入 `--contains` 时 `result` 多一个字符串字段 `contains`（调用方字面量，不 Trim）；未传时该字段不出现，也不是 `null`。v0.8 兼容：不传 `--regex` 时，其余命令面、过滤规则、人类轨布局与 JSON 字段集合与 v0.7.0 相同，仅 envelope `version` 升为 `0.8.0`。传入 `--regex` 时 `result` 多一个字符串字段 `regex`（调用方原始模式，不 Trim、不规范化）；未传时该字段不出现，也不是 `null`。v0.8.1 兼容：不新增 flag、不改 JSON 字段集合，仅 envelope `version` 升为 `0.8.1`。续行 `message` 改为去掉行终止符后的原行（保留尾部空白）；普通非续行 message 的两端修剪与 v0.8.0 相同。后续扩展**不得**把 logx 做成 ELK 或 linex。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -85,7 +86,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `-v, --verbose` | 向 **stderr** 输出 `paths` / `scanned` / `matched` 摘要；`-vv` 追加过滤条件。未传 `--contains` / `--regex` 时该行仍只有 level/since/until；传入后依次追加 `contains=` / `regex=`。`-f` 时摘要在跟随**结束**后写一次（计入追加行）；`--json` 仍隐含 quiet |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5；本版 10 条） |
-| `-V, --version` | 版本，输出 `logx 0.8.0` |
+| `-V, --version` | 版本，输出 `logx 0.8.1` |
 
 **不提供 `--dry-run`**：logx 只读，不修改系统状态；`--dry-run` 无意义、不实现。
 
@@ -196,7 +197,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 2. 在去掉时间戳后的剩余文本中识别**第一个**级别词（大小写不敏感）：`TRACE`、`DEBUG`、`INFO`、`WARN`/`WARNING`、`ERR`/`ERROR`、`FATAL`、`CRITICAL`、`PANIC`。可带 `[]` 或紧跟 `:`。规范化为 `trace` / `debug` / `info` / `warn` / `error` / `fatal`。未识别则为 `unknown`。
 3. `message` 为去掉行首时间戳与该级别词（含包裹的 `[]` / 紧跟的 `:`）后的剩余文本，两端空白修剪。
 4. `raw` 为去掉换行后的原始行（保留行内空白）。
-5. **续行**：行首为空白（space / tab）且存在**同一文件**上一条事件时，继承上一条的时间戳与级别；`message` 为整行去掉换行后原样（保留缩进）。用于堆栈之类续行，不是完整 stack 解析器。
+5. **续行**：行首为空白（space / tab）且存在**同一文件**上一条事件时，继承上一条的时间戳与级别；`message` 为整行去掉行终止符（LF / CRLF / CR）后的原行，保留缩进、尾部空格、tab 与 Unicode 空白，不再从右侧修剪。没有上一条事件时按普通行处理（两端修剪）。空行不产生事件、不打断继承。用于堆栈之类续行，不是完整 stack 解析器。
 6. 无时间戳且非续行：`timestamp` 为 `null`，仍可识别级别。
 7. 每条事件带 `path`：该事件来源的普通文件路径，或 stdin 的 `"-"`。目录递归时为展开后的文件路径，不是目录 argv。
 
@@ -367,7 +368,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "logx",
   "ok": true,
   "result": {
@@ -407,7 +408,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -423,7 +424,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -437,7 +438,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f` JSONL 成功行（compact，一行一个对象；`events` 仅含本条新匹配事件；`scanned` / `matched` 为发出该行时的累计值）：
 
 ```json
-{"tool":"logx","version":"0.8.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
+{"tool":"logx","version":"0.8.1","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
 ```
 
 传入 `--contains` 时同一 envelope 在 `until` 与 `exclude` 之间多一个字符串字段（未传则整字段省略，不写 `null`）。无 `-f` 时仍是 pretty-print，例如 `result` 中：
@@ -485,7 +486,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `events[].line` | int | 否 | 1-based 物理行号（相对该文件） |
 | `events[].timestamp` | string | 无时间戳时 `null` | RFC3339Nano |
 | `events[].level` | string | 否 | 规范化级别或 `unknown` |
-| `events[].message` | string | 可空串 | 去掉时间戳与级别词后的文本 |
+| `events[].message` | string | 可空串 | 普通行：去掉时间戳与级别词后两端修剪。续行：去掉行终止符后的原行（保留缩进与尾部空白） |
 | `events[].raw` | string | 否 | 原始行（无换行） |
 
 ### 4.3 错误码（error.code）
@@ -566,10 +567,10 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | 文件 | v0.8 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag，`regexp` 为标准库 |
-| `scripts/smoke.ps1` | 改 logx 段 | 版本断言 `0.8.0`；增加 `--regex` 命中、非法表达式退出 3 与 `-f` 正则用例；保留目录 `--json`；`-f` 用例带 `--idle-timeout` 或 stdin EOF，必须能结束 |
+| `scripts/smoke.ps1` | 改 logx 段 | 版本断言 `0.8.1`；保留 v0.8 `--regex` 用例；追加续行尾部空白的静态 JSON 与可结束的 `-f` JSONL；`-f` 用例带 `--idle-timeout` 或 stdin EOF，必须能结束 |
 | `.github/workflows/release-go.yml` | 不改 | `logx-v*` 已覆盖 |
 | `samples/generate.ps1` | 不改 | 示例 7–10 复用已有 `samples/fixtures/logx` |
-| `README.md` | 改 logx 行 | 工具状态表 logx 行改为 v0.8.0，并写明 `--regex` |
+| `README.md` | 改 logx 行 | 工具状态表 logx 行改为 v0.8.1，写明续行 message 保留尾部空白 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/logx` |
 | linex / recentx / watchfile | 不改 | 不改行为与 golden |
@@ -589,8 +590,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 | `win-x64` | `logx.exe` |
 | `linux-x64` / `osx-arm64` | `logx` |
 
-- 版本 `0.8.0`，独立附注标签 `logx-v0.8.0`（不覆盖 `logx-v0.7.0` 及更早标签）。
-- `-V/--version` 输出 `logx 0.8.0`。
+- 版本 `0.8.1`，独立附注标签 `logx-v0.8.1`（不覆盖 `logx-v0.8.0` 及更早标签）。
+- `-V/--version` 输出 `logx 0.8.1`。
 - 项目位置：`xutils-go/cmd/logx/` + `xutils-go/internal/logx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -606,6 +607,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 - v0.6.2：`--follow` 按路径保存打开时的文件身份；路径换成另一个文件时丢弃未完成片段，偏移与 Extractor 归零并从字节 0 读取。同尺寸替换与更大替换的新文件前缀出现在结果中。同一文件追加不重排、同一文件缩小后行号与续行重置、目录 `-f` 不加入新文件的既有测试保持。
 - v0.7：`--contains` 只在 `Filter.Apply` 里用 `strings.Contains` 比较 `message`。覆盖 Unicode、大小写、正则字符按字面、首尾空白不 Trim、仅续行命中、Raw 命中但 Message 不命中、滤掉父行后仍继承、跨读块、末尾 Flush、静态多文件、stdin、follow 初始/追加/轮转、JSONL、0 命中成功，以及未传 flag 时 JSON 不出现 `contains`。静态、空结果、follow 与每条 JSONL 都从同一 `LogReport` 带出该字段。不改 Extractor 的 Push/Flush、轮转与排序。
 - v0.8：`--regex` 在 `WithRegex` 里编译一次并存入 `Filter`，`Filter.Apply` 用 `MatchString` 比较 `message`。覆盖锚点、交替、Unicode（含 `\p{Han}` 与 `.` 按 rune）、内联 `(?i)`、默认区分大小写、Raw/时间戳/级别命中但 Message 不命中、与 `--contains` / `--level` 取 AND、空串与非法表达式 3、缺值 2、重复 flag 最后生效、不 Trim、stdin 下非法模式不读取即失败、错误优先级（非法 `--level` 先于非法 `--regex`、非法 `--regex` 先于路径不存在）、零命中 0、仅续行命中且保留继承、跨读块、末尾 Flush、follow 初始/追加/轮转、人类轨、`-q`、静态 JSON、每条 JSONL 带 `regex`，以及未传 flag 时 JSON 不出现 `regex`。
+- v0.8.1：不新增 flag，不改普通行提取或正则语义。续行分支的 `Message` 使用已经去掉行终止符的原行，不再 `TrimRightFunc`。覆盖 LF/CRLF/CR、末行无换行、chunk 切分、全空白续行、上一事件不存在时仍两端修剪、跨文件不继承且排序不变、`--regex` / `--contains` 按保留后的 message 匹配。静态抽取、CLI 静态输入与 follow JSONL 走同一 `parseLine`。合成输入，不读真实日志。
 - 命令级：进程内 `cli.Run`（生产读一次墙钟后注入）；人类轨与 `--json` 双覆盖；缺失路径 4。相对窗命令级测试走 `RunAt`。跟随走 `RunWith` 注入 FollowCtl。
 - `--help` 十条示例均有对应测试。
 - 跨平台显式用例：CRLF、UTF-8 中文、Windows `/` 与 `\`、`--exclude` 分隔符归一。
@@ -613,4 +615,6 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 
 ## 10. v0.8 范围冻结
 
-v0.8 只交付 §2.0「v0.8（本版）」行：`--regex` 单事件消息正则过滤。Event Log、专用解析器、query 语言、AI explain、索引、`-A/-B` 上下文、匹配高亮、跟随时自动加入新文件不得以「顺便」名义进入本版。无 `-f` 的 `--json` 不得改为 JSONL。不改 `go.mod`、解析方言、监听策略、轮转与跨块解码、linex / recentx。未传 `--regex` 时不得新增 JSON 字段，`--contains` 行为不变。
+v0.8 只交付 §2.0「v0.8（已发布）」行：`--regex` 单事件消息正则过滤。Event Log、专用解析器、query 语言、AI explain、索引、`-A/-B` 上下文、匹配高亮、跟随时自动加入新文件不得以「顺便」名义进入。无 `-f` 的 `--json` 不得改为 JSONL。不改 `go.mod`、解析方言、监听策略、轮转与跨块解码、linex / recentx。未传 `--regex` 时不得新增 JSON 字段，`--contains` 行为不变。
+
+v0.8.1 只修正续行 `message` 丢掉尾部空白：保留缩进、尾部空格、tab 与 Unicode 空白。不新增 flag，不改普通行两端修剪、空行规则、继承范围、`raw`、排序或 `--regex` / `--contains` 的匹配语义。不覆盖 `logx-v0.8.0`。

@@ -183,7 +183,8 @@ func parseLine(line string, prev *Event, lineNo int) Event {
 		ev.Instant = prev.Instant
 		ev.HasTime = prev.HasTime
 		ev.Rank = prev.Rank
-		ev.Message = strings.TrimRightFunc(line, unicode.IsSpace)
+		// 行终止符已在切行时去掉。续行 message 原样保留缩进、尾部空格、tab 与 Unicode 空白。
+		ev.Message = line
 		return ev
 	}
 
