@@ -4,10 +4,12 @@
 
 #include <cstdint>
 #include <limits>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <vector>
 
+using headx::core::inspect_stream;
 using headx::core::sniff_prefix;
 using headx::output::FileReport;
 
@@ -31,6 +33,76 @@ TEST_CASE("空缓冲 → empty") {
     const auto r = sniff({});
     CHECK(r.kind == "empty");
     CHECK(r.magic == "");
+    REQUIRE(r.size);
+    CHECK(*r.size == 0);
+}
+
+TEST_CASE("空缓冲且大小未知仍是 empty，size 保持空") {
+    const auto unknown = sniff_prefix("-", {}, std::nullopt, std::nullopt);
+    CHECK(unknown.kind == "empty");
+    CHECK(unknown.magic == "");
+    CHECK_FALSE(unknown.size);
+    CHECK_FALSE(unknown.modified);
+    REQUIRE(unknown.bytes_read);
+    CHECK(*unknown.bytes_read == 0);
+
+    const auto known = sniff_prefix("empty.bin", {}, static_cast<std::uint64_t>(0), std::string("2020-01-01T00:00:00Z"));
+    CHECK(known.kind == "empty");
+    REQUIRE(known.size);
+    CHECK(*known.size == 0);
+    REQUIRE(known.modified);
+    CHECK(*known.modified == "2020-01-01T00:00:00Z");
+}
+
+TEST_CASE("inspect_stream 空 stdin 不把未知大小写成 0") {
+    headx::core::InspectFlags hex_flags;
+    hex_flags.hex_bytes = 4;
+
+    std::istringstream plain_in("", std::ios::binary);
+    const auto plain = inspect_stream(plain_in, "-", std::nullopt, std::nullopt, false);
+    CHECK(plain.ok);
+    CHECK(plain.exit_code == 0);
+    CHECK(plain.kind == "empty");
+    CHECK_FALSE(plain.size);
+    CHECK_FALSE(plain.modified);
+    CHECK_FALSE(plain.hex);
+    REQUIRE(plain.bytes_read);
+    CHECK(*plain.bytes_read == 0);
+
+    std::istringstream hex_in("", std::ios::binary);
+    const auto hexed = inspect_stream(hex_in, "-", std::nullopt, std::nullopt, false, hex_flags);
+    CHECK(hexed.kind == "empty");
+    CHECK_FALSE(hexed.size);
+    CHECK_FALSE(hexed.modified);
+    REQUIRE(hexed.hex);
+    CHECK(hexed.hex->empty());
+    REQUIRE(hexed.bytes_read);
+    CHECK(*hexed.bytes_read == 0);
+
+    std::istringstream file_in("", std::ios::binary);
+    const auto file = inspect_stream(file_in, "empty.bin", static_cast<std::uint64_t>(0),
+                                      std::string("2020-01-01T00:00:00Z"), true);
+    CHECK(file.kind == "empty");
+    REQUIRE(file.size);
+    CHECK(*file.size == 0);
+    REQUIRE(file.modified);
+
+    std::istringstream text_in("hi\n", std::ios::binary);
+    const auto text = inspect_stream(text_in, "-", std::nullopt, std::nullopt, false);
+    CHECK(text.kind == "text");
+    CHECK_FALSE(text.size);
+    CHECK_FALSE(text.modified);
+    REQUIRE(text.bytes_read);
+    CHECK(*text.bytes_read == 3);
+
+    std::istringstream text_hex_in("hi\n", std::ios::binary);
+    const auto text_hex = inspect_stream(text_hex_in, "-", std::nullopt, std::nullopt, false, hex_flags);
+    CHECK(text_hex.kind == "text");
+    CHECK_FALSE(text_hex.size);
+    REQUIRE(text_hex.hex);
+    CHECK(*text_hex.hex == "68690a");
+    REQUIRE(text_hex.bytes_read);
+    CHECK(*text_hex.bytes_read == *text.bytes_read);
 }
 
 TEST_CASE("PNG 签名 + IHDR 宽高") {

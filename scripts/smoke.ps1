@@ -4416,7 +4416,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.12\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.12\.1' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -4845,7 +4845,88 @@ if ($needHeadx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.result.files[0].kind -eq 'empty' -and $o.result.files[0].hex -eq '' -and
+                $o.result.files[0].bytes_read -eq 0 -and $o.result.files[0].size -eq 0
+        }
+
+    Invoke-Case -Name '空普通文件 size=0' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxHexEmpty) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.version -eq '0.12.1' -and
+                $o.result.files[0].kind -eq 'empty' -and $o.result.files[0].size -eq 0 -and
+                $null -ne $o.result.files[0].modified
+        }
+
+    Invoke-Case -Name '省略路径不把空 stdin 当空文件' -Exe $Headx -Expect 2 `
+        -CliArgs @() -UseArgumentList `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) [string]::IsNullOrEmpty($r.StdOut) -and $r.StdErr -match '缺少路径' }
+
+    Invoke-Case -Name '省略路径 --json 仍是用法错误' -Exe $Headx -Expect 2 `
+        -CliArgs @('--json') -UseArgumentList `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.error.code -eq 'usage_error' -and $null -eq $o.result
+        }
+
+    Invoke-Case -Name '空 stdin JSON size 未知' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', '-') -UseArgumentList `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.files[0].path -eq '-' -and
+                $o.result.files[0].kind -eq 'empty' -and
+                $null -eq $o.result.files[0].size -and $null -eq $o.result.files[0].modified -and
+                $o.result.files[0].bytes_read -eq 0 -and
+                -not ($o.result.files[0].PSObject.Properties.Name -contains 'hex')
+        }
+
+    Invoke-Case -Name '空 stdin --hex 仍为空前缀' -Exe $Headx -Expect 0 `
+        -CliArgs @('--hex', '4', '--json', '-') -UseArgumentList `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.result.files[0].kind -eq 'empty' -and $o.result.files[0].hex -eq '' -and
+                $null -eq $o.result.files[0].size -and $null -eq $o.result.files[0].modified -and
                 $o.result.files[0].bytes_read -eq 0
+        }
+
+    Invoke-Case -Name '空 stdin 人类轨 Size 未知' -Exe $Headx -Expect 0 `
+        -CliArgs @('-') -UseArgumentList `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $text = $r.StdOut -replace "`r", ''
+            $text -match 'Kind:\s+empty' -and $text -match 'Size:\s+-' -and $text -notmatch '0 B'
+        }
+
+    Invoke-Case -Name '空 stdin --hex 人类轨' -Exe $Headx -Expect 0 `
+        -CliArgs @('--hex', '8', '-') -UseArgumentList `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $text = $r.StdOut -replace "`r", ''
+            $text -match 'Size:\s+-' -and $text -match 'Hex:' -and $text -notmatch 'Hex:\s*\r?\n  ' -and
+                $text -notmatch '0 B'
+        }
+
+    Invoke-Case -Name '非空 stdin size 仍未知' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', '-') -StdIn @('hello') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.result.files[0].kind -eq 'text' -and
+                $null -eq $o.result.files[0].size -and $null -eq $o.result.files[0].modified
+        }
+
+    Invoke-Case -Name '非空 stdin --hex 不改大小' -Exe $Headx -Expect 0 `
+        -CliArgs @('--hex', '8', '--json', '-') -StdIn @('hello') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $hex = [string]$o.result.files[0].hex
+            $o.result.files[0].kind -eq 'text' -and $hex.StartsWith('68656c6c6f') -and
+                $null -eq $o.result.files[0].size -and $null -eq $o.result.files[0].modified
         }
 
     Invoke-Case -Name '默认 JSON 省略 hex' -Exe $Headx -Expect 0 `

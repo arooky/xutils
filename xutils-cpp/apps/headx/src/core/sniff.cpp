@@ -1024,7 +1024,9 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
     buf.resize(static_cast<std::size_t>(in.gcount()));
 
     if (buf.empty()) {
-        auto report = sniff_prefix(path, {}, file_size.value_or(0), std::move(modified));
+        // 保留调用方给出的大小。stdin 的 file_size 是 nullopt，不能改成 0；
+        // 已知大小为 0 的普通文件已在上方返回。
+        auto report = sniff_prefix(path, {}, file_size, std::move(modified));
         attach_hex_prefix(report, {}, flags);
         return report;
     }
