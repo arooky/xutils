@@ -120,8 +120,15 @@ int run(int argc, char** argv) {
     app.add_flag("--dry-run", opts.dry_run, "不执行 --then 命令");
     app.add_flag("--once", opts.once, "第一批事件后退出");
     app.add_flag("--recursive", opts.recursive, "目录目标监视子树（新建子目录补 watch）");
-    app.add_option("--exclude", opts.exclude, "排除匹配 glob 的事件（可重复）");
-    app.add_option("--ext", opts.ext, "只保留 basename 最后后缀命中的事件（可重复）");
+    // 向量选项默认会继续吞掉后面的非选项参数。每次恰好一个值，重复仍全部保留。
+    app.add_option("--exclude", opts.exclude, "排除匹配 glob 的事件（可重复）")
+        ->type_size(1)
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    app.add_option("--ext", opts.ext, "只保留 basename 最后后缀命中的事件（可重复）")
+        ->type_size(1)
+        ->allow_extra_args(false)
+        ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     app.add_flag("--initial", opts.initial, "进入监视循环前立刻执行一次 --then");
     app.add_flag("--hash", opts.hash, "普通文件附带 SHA-256；同哈希事件丢弃");
     app.add_flag("--diff", opts.diff, "普通文本附带有限 unified diff（4096 字节上限）");

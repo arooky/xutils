@@ -387,7 +387,7 @@ void expect_duration_rejected(const std::string& text) {
     const auto deb = run_watchfile({"--json", ".", "--debounce", text});
     REQUIRE(deb.exit_code == 3);
     const auto deb_json = nlohmann::json::parse(strip_cr(deb.out));
-    CHECK(deb_json["version"] == "0.7.0");
+    CHECK(deb_json["version"] == "0.7.1");
     CHECK(deb_json["ok"] == false);
     CHECK(deb_json["error"]["code"] == "invalid_input");
     CHECK(deb_json["result"].is_null());
@@ -395,7 +395,7 @@ void expect_duration_rejected(const std::string& text) {
     const auto timeout = run_watchfile({"--json", ".", "--once", "--timeout", text});
     REQUIRE(timeout.exit_code == 3);
     const auto timeout_json = nlohmann::json::parse(strip_cr(timeout.out));
-    CHECK(timeout_json["version"] == "0.7.0");
+    CHECK(timeout_json["version"] == "0.7.1");
     CHECK(timeout_json["ok"] == false);
     CHECK(timeout_json["error"]["code"] == "invalid_input");
     CHECK(timeout_json["result"].is_null());
@@ -406,7 +406,7 @@ void expect_duration_accepted(const std::string& text) {
     const auto deb = run_watchfile({"--json", "no-such-watchfile-duration-bound", "--debounce", text});
     REQUIRE(deb.exit_code == 4);
     const auto deb_json = nlohmann::json::parse(strip_cr(deb.out));
-    CHECK(deb_json["version"] == "0.7.0");
+    CHECK(deb_json["version"] == "0.7.1");
     CHECK(deb_json["ok"] == false);
     CHECK(deb_json["error"]["code"] == "not_found");
     CHECK(deb_json["result"].is_null());
@@ -414,7 +414,7 @@ void expect_duration_accepted(const std::string& text) {
     const auto timeout = run_watchfile({"--json", "no-such-watchfile-duration-bound", "--once", "--timeout", text});
     REQUIRE(timeout.exit_code == 4);
     const auto timeout_json = nlohmann::json::parse(strip_cr(timeout.out));
-    CHECK(timeout_json["version"] == "0.7.0");
+    CHECK(timeout_json["version"] == "0.7.1");
     CHECK(timeout_json["ok"] == false);
     CHECK(timeout_json["error"]["code"] == "not_found");
     CHECK(timeout_json["result"].is_null());
@@ -544,7 +544,7 @@ TEST_CASE("示例 2：JSON 超时 envelope") {
     REQUIRE(r.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
     CHECK(j["command"] == "watchfile");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -613,7 +613,7 @@ TEST_CASE("示例 9：--ext 空闲超时退出 124") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_watchfile({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("watchfile 0.7.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("watchfile 0.7.1") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -672,6 +672,64 @@ TEST_CASE("合法 --ext 不在监视前拒绝") {
     const auto j = nlohmann::json::parse(strip_cr(js.out));
     CHECK(j["error"]["code"] == "not_found");
     CHECK(j["result"].is_null());
+}
+
+void expect_not_found_json(const std::vector<std::string>& args) {
+    const auto r = run_watchfile(args);
+    INFO(r.out);
+    INFO(r.err);
+    REQUIRE(r.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["version"] == "0.7.1");
+    CHECK(j["error"]["code"] == "not_found");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("--ext 不吞位置路径：等号、重复、选项在路径前后") {
+    const char* missing = "no-such-watchfile-ext-path";
+    expect_not_found_json({"--ext", "txt", missing, "--json"});
+    expect_not_found_json({"--ext=txt", missing, "--json"});
+    expect_not_found_json({missing, "--ext", "txt", "--json"});
+    expect_not_found_json({missing, "--ext=txt", "--json"});
+    expect_not_found_json({"--ext", "txt", "--ext", "md", missing, "--json"});
+    expect_not_found_json({"--ext", "txt", missing, "--ext", ".md", "--json"});
+    expect_not_found_json({"--ext", "txt", "--ext", ".txt", missing, "--json"});
+    expect_not_found_json({"--json", "--ext", "TXT", missing, "--ext", "log-file"});
+}
+
+TEST_CASE("--ext 缺 path 与未知后缀不因吞参改变退出码") {
+    const auto missing_path = run_watchfile({"--ext", "txt", "--json"});
+    REQUIRE(missing_path.exit_code == 2);
+    const auto missing_json = nlohmann::json::parse(strip_cr(missing_path.out));
+    CHECK(missing_json["ok"] == false);
+    CHECK(missing_json["error"]["code"] == "usage_error");
+    CHECK(missing_json["result"].is_null());
+    const auto missing_human = run_watchfile({"--ext=txt"});
+    CHECK(missing_human.exit_code == 2);
+    CHECK(strip_cr(missing_human.out).empty());
+
+    const auto missing_value = run_watchfile({"--json", "--ext"});
+    REQUIRE(missing_value.exit_code == 2);
+    const auto value_json = nlohmann::json::parse(strip_cr(missing_value.out));
+    CHECK(value_json["error"]["code"] == "usage_error");
+    CHECK(value_json["result"].is_null());
+
+    const auto unknown = run_watchfile({"--ext", "*.txt", "no-such-watchfile-path", "--json"});
+    REQUIRE(unknown.exit_code == 3);
+    const auto unknown_json = nlohmann::json::parse(strip_cr(unknown.out));
+    CHECK(unknown_json["ok"] == false);
+    CHECK(unknown_json["error"]["code"] == "invalid_input");
+    CHECK(unknown_json["result"].is_null());
+    const auto csv = run_watchfile({"--ext=txt,md", "no-such-watchfile-path", "--json"});
+    REQUIRE(csv.exit_code == 3);
+    CHECK(nlohmann::json::parse(strip_cr(csv.out))["error"]["code"] == "invalid_input");
+}
+
+TEST_CASE("--exclude 在路径前不吞位置参数") {
+    expect_not_found_json({"--exclude", "*.tmp", "no-such-watchfile-exclude-path", "--json"});
+    expect_not_found_json({"--exclude=*.log", "no-such-watchfile-exclude-path", "--json"});
+    expect_not_found_json({"no-such-watchfile-exclude-path", "--exclude", "*.tmp", "--exclude", "*.log", "--json"});
 }
 
 TEST_CASE("空 --exclude 与非法 glob 退出 3") {
@@ -741,7 +799,7 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
 #ifdef _WIN32
     CHECK(j["result"]["backend"] == "read_directory_changes");
 #else
@@ -835,7 +893,34 @@ TEST_CASE("--exclude *.tmp 丢掉噪声后看到 keep.txt") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
+    const auto p = j["result"].value("path", std::string{});
+    CHECK(p.find("keep.txt") != std::string::npos);
+    CHECK(p.find(".tmp") == std::string::npos);
+}
+
+TEST_CASE("--exclude 写在路径前仍丢掉 *.tmp") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile(
+        {"--exclude", "*.tmp", dir_s, "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "noise.tmp");
+        f << "tmp\n";
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    REQUIRE(process_alive(proc));
+    {
+        std::ofstream f(dir / "keep.txt");
+        f << "keep\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["ok"] == true);
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("keep.txt") != std::string::npos);
     CHECK(p.find(".tmp") == std::string::npos);
@@ -856,7 +941,7 @@ TEST_CASE("--hash --json 写入普通文件带 64 hex") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
     REQUIRE(j["result"].contains("hash"));
     const auto hex = j["result"]["hash"].get<std::string>();
     CHECK(hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -946,7 +1031,7 @@ TEST_CASE("--diff --json 预置文本改一行含该行") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
     REQUIRE(j["result"].contains("diff"));
     REQUIRE(j["result"].contains("truncated"));
     const auto diff = j["result"]["diff"].get<std::string>();
@@ -1240,13 +1325,55 @@ TEST_CASE("--ext txt 丢掉 noise.log 后看到 keep.txt") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.0");
+    CHECK(j["version"] == "0.7.1");
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("keep.txt") != std::string::npos);
     CHECK(p.find("noise.log") == std::string::npos);
     CHECK_FALSE(j["result"].contains("ext"));
     CHECK_FALSE(j["result"].contains("hash"));
     CHECK_FALSE(j["result"].contains("diff"));
+}
+
+TEST_CASE("--ext 重复并集保留 txt 与 md，大小写和其它后缀仍丢掉") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    Running md;
+    REQUIRE(start_watchfile(
+        {"--ext=txt", dir_s, "--ext", "md", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, md));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    write_text(dir / "noise.log", "log\n");
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    REQUIRE(process_alive(md));
+    write_text(dir / "notes.TXT", "upper\n");
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    REQUIRE(process_alive(md));
+    write_text(dir / "keep.md", "md\n");
+    CmdResult md_result;
+    close_running(md, md_result, 8000);
+    REQUIRE(md_result.exit_code == 0);
+    const auto md_json = nlohmann::json::parse(strip_cr(md_result.out));
+    CHECK(md_json["version"] == "0.7.1");
+    const auto md_path = md_json["result"].value("path", std::string{});
+    CHECK(md_path.find("keep.md") != std::string::npos);
+    CHECK(md_path.find("noise.log") == std::string::npos);
+    CHECK(md_path.find("notes.TXT") == std::string::npos);
+
+    Running txt;
+    REQUIRE(start_watchfile(
+        {dir_s, "--ext", "txt", "--ext=md", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, txt));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    write_text(dir / "other.TXT", "upper\n");
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    REQUIRE(process_alive(txt));
+    write_text(dir / "keep.txt", "txt\n");
+    CmdResult txt_result;
+    close_running(txt, txt_result, 8000);
+    REQUIRE(txt_result.exit_code == 0);
+    const auto txt_json = nlohmann::json::parse(strip_cr(txt_result.out));
+    const auto txt_path = txt_json["result"].value("path", std::string{});
+    CHECK(txt_path.find("keep.txt") != std::string::npos);
+    CHECK(txt_path.find("other.TXT") == std::string::npos);
+    CHECK(txt_path.find("keep.md") == std::string::npos);
 }
 
 TEST_CASE("--ext 人类轨只打印命中路径") {

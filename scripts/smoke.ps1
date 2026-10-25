@@ -5218,7 +5218,7 @@ if ($needWatchfile) {
     Invoke-Case -Name '-V 输出版本' -Exe $Watchfile -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason `
-        -Validate { param($r) $r.StdOut -match 'watchfile 0\.7\.0' }
+        -Validate { param($r) $r.StdOut -match 'watchfile 0\.7\.1' }
 
     Invoke-Case -Name '缺失路径退出 4' -Exe $Watchfile -Expect 4 `
         -CliArgs @('no-such-watchfile-path') `
@@ -5513,8 +5513,14 @@ if ($needWatchfile) {
         }
     }
 
+    $watchfileIdleThen = if ($IsWindows) {
+        @('cmd.exe', '/c', 'exit', '0')
+    }
+    else {
+        @('sh', '-c', 'exit 0')
+    }
     Invoke-Case -Name '--initial --then 启动即跑后空闲 124' -Exe $Watchfile -Expect 124 `
-        -CliArgs @($watchfileReadme, '--once', '--timeout', '200ms', '--initial', '--then', '--', 'cmd.exe', '/c', 'exit', '0') `
+        -CliArgs (@($watchfileReadme, '--once', '--timeout', '200ms', '--initial', '--then', '--') + $watchfileIdleThen) `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
 
     $hashName = '--hash --once 写入后带 hex 可结束'
