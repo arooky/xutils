@@ -254,6 +254,193 @@ bool lookup_process(std::uint32_t pid, std::string& name, bool& snap_ok) {
     return false;
 }
 
+enum class TableStatus { Ok, Denied, Unsupported, Io };
+
+struct TableBytes {
+    TableStatus status = TableStatus::Io;
+    std::vector<unsigned char> bytes;
+};
+
+TableStatus classify_table_error(DWORD code, ULONG family) {
+    if (code == ERROR_ACCESS_DENIED) {
+        return TableStatus::Denied;
+    }
+    if (family == AF_INET6 && code == ERROR_NOT_SUPPORTED) {
+        return TableStatus::Unsupported;
+    }
+    return TableStatus::Io;
+}
+
+TableBytes read_extended_tcp(ULONG family, TCP_TABLE_CLASS cls) {
+    TableBytes out;
+    DWORD size = 0;
+    DWORD ret = GetExtendedTcpTable(nullptr, &size, FALSE, family, cls, 0);
+    if (ret != ERROR_INSUFFICIENT_BUFFER && ret != NO_ERROR) {
+        out.status = classify_table_error(ret, family);
+        return out;
+    }
+    std::vector<unsigned char> buf(size == 0 ? 1 : size);
+    for (;;) {
+        ret = GetExtendedTcpTable(buf.data(), &size, FALSE, family, cls, 0);
+        if (ret == NO_ERROR) {
+            if (size > buf.size()) {
+                buf.resize(size);
+                continue;
+            }
+            buf.resize(size);
+            out.status = TableStatus::Ok;
+            out.bytes = std::move(buf);
+            return out;
+        }
+        if (ret == ERROR_INSUFFICIENT_BUFFER) {
+            buf.resize(size == 0 ? 1 : size);
+            continue;
+        }
+        out.status = classify_table_error(ret, family);
+        return out;
+    }
+}
+
+TableBytes read_extended_udp(ULONG family) {
+    TableBytes out;
+    DWORD size = 0;
+    DWORD ret = GetExtendedUdpTable(nullptr, &size, FALSE, family, UDP_TABLE_OWNER_PID, 0);
+    if (ret != ERROR_INSUFFICIENT_BUFFER && ret != NO_ERROR) {
+        out.status = classify_table_error(ret, family);
+        return out;
+    }
+    std::vector<unsigned char> buf(size == 0 ? 1 : size);
+    for (;;) {
+        ret = GetExtendedUdpTable(buf.data(), &size, FALSE, family, UDP_TABLE_OWNER_PID, 0);
+        if (ret == NO_ERROR) {
+            if (size > buf.size()) {
+                buf.resize(size);
+                continue;
+            }
+            buf.resize(size);
+            out.status = TableStatus::Ok;
+            out.bytes = std::move(buf);
+            return out;
+        }
+        if (ret == ERROR_INSUFFICIENT_BUFFER) {
+            buf.resize(size == 0 ? 1 : size);
+            continue;
+        }
+        out.status = classify_table_error(ret, family);
+        return out;
+    }
+}
+
+std::uint16_t owner_port(DWORD raw) {
+    return ntohs(static_cast<u_short>(raw));
+}
+
+void append_tcp_rows(ULONG family, std::uint32_t pid, const std::vector<unsigned char>& bytes,
+                     std::vector<SocketRecord>& out) {
+    if (bytes.empty()) {
+        return;
+    }
+    if (family == AF_INET) {
+        const auto* table = reinterpret_cast<const MIB_TCPTABLE_OWNER_PID*>(bytes.data());
+        for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+            const auto& row = table->table[i];
+            if (row.dwOwningPid != pid) {
+                continue;
+            }
+            SocketRecord rec;
+            rec.proto = "tcp";
+            rec.family = "ipv4";
+            rec.local.address = ipv4_text(row.dwLocalAddr);
+            rec.local.port = owner_port(row.dwLocalPort);
+            rec.state = tcp_state_name(TcpStatePlatform::Windows, row.dwState);
+            if (!tcp_state_is_listen(TcpStatePlatform::Windows, row.dwState)) {
+                Endpoint remote;
+                remote.address = ipv4_text(row.dwRemoteAddr);
+                remote.port = owner_port(row.dwRemotePort);
+                rec.remote = std::move(remote);
+            }
+            out.push_back(std::move(rec));
+        }
+        return;
+    }
+    const auto* table = reinterpret_cast<const MIB_TCP6TABLE_OWNER_PID*>(bytes.data());
+    for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+        const auto& row = table->table[i];
+        if (row.dwOwningPid != pid) {
+            continue;
+        }
+        SocketRecord rec;
+        rec.proto = "tcp";
+        rec.family = "ipv6";
+        rec.local.address = ipv6_text(row.ucLocalAddr);
+        rec.local.port = owner_port(row.dwLocalPort);
+        rec.local.scope_id = static_cast<std::uint32_t>(row.dwLocalScopeId);
+        rec.state = tcp_state_name(TcpStatePlatform::Windows, row.dwState);
+        if (!tcp_state_is_listen(TcpStatePlatform::Windows, row.dwState)) {
+            Endpoint remote;
+            remote.address = ipv6_text(row.ucRemoteAddr);
+            remote.port = owner_port(row.dwRemotePort);
+            remote.scope_id = static_cast<std::uint32_t>(row.dwRemoteScopeId);
+            rec.remote = std::move(remote);
+        }
+        out.push_back(std::move(rec));
+    }
+}
+
+void append_udp_rows(ULONG family, std::uint32_t pid, const std::vector<unsigned char>& bytes,
+                     std::vector<SocketRecord>& out) {
+    if (bytes.empty()) {
+        return;
+    }
+    if (family == AF_INET) {
+        const auto* table = reinterpret_cast<const MIB_UDPTABLE_OWNER_PID*>(bytes.data());
+        for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+            const auto& row = table->table[i];
+            if (row.dwOwningPid != pid) {
+                continue;
+            }
+            SocketRecord rec;
+            rec.proto = "udp";
+            rec.family = "ipv4";
+            rec.local.address = ipv4_text(row.dwLocalAddr);
+            rec.local.port = owner_port(row.dwLocalPort);
+            out.push_back(std::move(rec));
+        }
+        return;
+    }
+    const auto* table = reinterpret_cast<const MIB_UDP6TABLE_OWNER_PID*>(bytes.data());
+    for (DWORD i = 0; i < table->dwNumEntries; ++i) {
+        const auto& row = table->table[i];
+        if (row.dwOwningPid != pid) {
+            continue;
+        }
+        SocketRecord rec;
+        rec.proto = "udp";
+        rec.family = "ipv6";
+        rec.local.address = ipv6_text(row.ucLocalAddr);
+        rec.local.port = owner_port(row.dwLocalPort);
+        rec.local.scope_id = static_cast<std::uint32_t>(row.dwLocalScopeId);
+        out.push_back(std::move(rec));
+    }
+}
+
+bool accept_table(SocketSnapshot& s, TableStatus status) {
+    if (status == TableStatus::Ok || status == TableStatus::Unsupported) {
+        return true;
+    }
+    s.sockets.clear();
+    if (status == TableStatus::Denied) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取该进程的套接字信息";
+        s.exit_code = kExitPermission;
+        return false;
+    }
+    s.error_code = "io_error";
+    s.error_message = "读取该进程的套接字信息失败";
+    s.exit_code = kExitNo;
+    return false;
+}
+
 }  // namespace
 
 Snapshot take_snapshot(std::uint16_t port) {
@@ -672,6 +859,75 @@ UdpSnapshot take_udp_snapshot(std::uint16_t port) {
 
     WSACleanup();
     sort_and_unique_udp_holders(s.holders);
+    s.ok = true;
+    return s;
+}
+
+SocketSnapshot take_socket_snapshot(std::uint32_t pid) {
+    SocketSnapshot s;
+    s.platform = "windows";
+    s.pid = pid;
+
+    bool snap_ok = false;
+    std::string name;
+    const bool found = lookup_process(pid, name, snap_ok);
+    if (!snap_ok) {
+        s.error_code = "permission_denied";
+        s.error_message = "无法读取该进程的套接字信息";
+        s.exit_code = kExitPermission;
+        return s;
+    }
+    if (!found) {
+        s.error_code = "not_found";
+        s.error_message = "找不到进程 " + std::to_string(pid);
+        s.exit_code = kExitNotFound;
+        return s;
+    }
+    s.name = std::move(name);
+
+    WSADATA wsa{};
+    if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) {
+        s.error_code = "io_error";
+        s.error_message = "读取该进程的套接字信息失败";
+        s.exit_code = kExitNo;
+        return s;
+    }
+
+    const TableBytes tcp4 = read_extended_tcp(AF_INET, TCP_TABLE_OWNER_PID_ALL);
+    if (!accept_table(s, tcp4.status)) {
+        WSACleanup();
+        return s;
+    }
+    const TableBytes tcp6 = read_extended_tcp(AF_INET6, TCP_TABLE_OWNER_PID_ALL);
+    if (!accept_table(s, tcp6.status)) {
+        WSACleanup();
+        return s;
+    }
+    const TableBytes udp4 = read_extended_udp(AF_INET);
+    if (!accept_table(s, udp4.status)) {
+        WSACleanup();
+        return s;
+    }
+    const TableBytes udp6 = read_extended_udp(AF_INET6);
+    if (!accept_table(s, udp6.status)) {
+        WSACleanup();
+        return s;
+    }
+
+    if (tcp4.status == TableStatus::Ok) {
+        append_tcp_rows(AF_INET, pid, tcp4.bytes, s.sockets);
+    }
+    if (tcp6.status == TableStatus::Ok) {
+        append_tcp_rows(AF_INET6, pid, tcp6.bytes, s.sockets);
+    }
+    if (udp4.status == TableStatus::Ok) {
+        append_udp_rows(AF_INET, pid, udp4.bytes, s.sockets);
+    }
+    if (udp6.status == TableStatus::Ok) {
+        append_udp_rows(AF_INET6, pid, udp6.bytes, s.sockets);
+    }
+    WSACleanup();
+    sort_and_unique_sockets(s.sockets);
     s.ok = true;
     return s;
 }

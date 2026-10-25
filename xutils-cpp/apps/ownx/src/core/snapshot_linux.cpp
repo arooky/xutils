@@ -11,11 +11,13 @@
 #include <sstream>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #ifndef _WIN32
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -198,6 +200,168 @@ InodePidMap inode_to_pid() {
     }
     closedir(proc);
     return map;
+}
+
+bool process_exists(std::uint32_t pid) {
+    struct stat st {};
+    return ::stat(("/proc/" + std::to_string(pid)).c_str(), &st) == 0;
+}
+
+bool net_dir_exists(std::uint32_t pid) {
+    struct stat st {};
+    return ::stat(("/proc/" + std::to_string(pid) + "/net").c_str(), &st) == 0 && S_ISDIR(st.st_mode);
+}
+
+void fail_socket(SocketSnapshot& s, const char* code, const std::string& message, int exit_code) {
+    s.ok = false;
+    s.sockets.clear();
+    s.error_code = code;
+    s.error_message = message;
+    s.exit_code = exit_code;
+}
+
+LoadedTable load_target_table(std::uint32_t pid, std::string_view leaf, bool ipv6) {
+    LoadedTable loaded;
+    const std::string path = socket_table_path(pid, leaf);
+    const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        const int err = errno;
+        ProcTableOpenInput fact;
+        fact.ipv6 = ipv6;
+        fact.process_exists = process_exists(pid);
+        fact.net_dir_exists = net_dir_exists(pid);
+        if (err == EACCES || err == EPERM) {
+            fact.open = ProcTableOpen::Denied;
+        } else if (err == ENOENT) {
+            fact.open = ProcTableOpen::NoEntry;
+        } else {
+            fact.open = ProcTableOpen::Other;
+        }
+        loaded.decision = decide_proc_table(fact);
+        return loaded;
+    }
+
+    std::string data;
+    bool stream_bad = false;
+    char buf[4096];
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n == 0) {
+            break;
+        }
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            stream_bad = true;
+            break;
+        }
+        data.append(buf, static_cast<std::size_t>(n));
+    }
+    ::close(fd);
+    if (stream_bad) {
+        loaded.decision = ProcTableDecision::IoError;
+        return loaded;
+    }
+    std::istringstream in(data);
+    return finish_table_read(parse_proc_net_table(in, ipv6), false);
+}
+
+FdDecision collect_target_socket_inodes(std::uint32_t pid, std::unordered_set<unsigned long long>& inodes) {
+    const std::string fd_dir = "/proc/" + std::to_string(pid) + "/fd";
+    DIR* fds = ::opendir(fd_dir.c_str());
+    if (fds == nullptr) {
+        const int err = errno;
+        FdObservationInput fact;
+        fact.process_exists = process_exists(pid);
+        if (err == EACCES || err == EPERM) {
+            fact.observation = FdObservation::DirDenied;
+        } else if (err == ENOENT || err == ESRCH) {
+            fact.observation = FdObservation::DirGone;
+        } else {
+            fact.observation = FdObservation::DirOther;
+        }
+        return decide_fd_observation(fact);
+    }
+
+    for (;;) {
+        errno = 0;
+        dirent* fdent = ::readdir(fds);
+        if (fdent == nullptr) {
+            const int readdir_err = errno;
+            ::closedir(fds);
+            if (readdir_err != 0) {
+                FdObservationInput fact;
+                fact.process_exists = process_exists(pid);
+                fact.observation = FdObservation::ReaddirError;
+                return decide_fd_observation(fact);
+            }
+            return FdDecision::Continue;
+        }
+        if (fdent->d_name[0] == '.') {
+            continue;
+        }
+        const std::string linkpath = fd_dir + "/" + fdent->d_name;
+        char target[256]{};
+        const ssize_t n = ::readlink(linkpath.c_str(), target, sizeof(target) - 1);
+        if (n < 0) {
+            const int err = errno;
+            FdObservationInput fact;
+            fact.process_exists = process_exists(pid);
+            if (err == ENOENT) {
+                fact.observation = FdObservation::EntryGone;
+            } else if (err == EACCES || err == EPERM) {
+                fact.observation = FdObservation::EntryDenied;
+            } else {
+                fact.observation = FdObservation::EntryOther;
+            }
+            const auto decision = decide_fd_observation(fact);
+            if (decision == FdDecision::SkipEntry) {
+                continue;
+            }
+            ::closedir(fds);
+            return decision;
+        }
+        if (n >= static_cast<ssize_t>(sizeof(target) - 1)) {
+            ::closedir(fds);
+            FdObservationInput fact;
+            fact.process_exists = process_exists(pid);
+            fact.observation = FdObservation::EntryOther;
+            return decide_fd_observation(fact);
+        }
+        target[n] = '\0';
+        unsigned long long inode = 0;
+        if (std::sscanf(target, "socket:[%llu]", &inode) != 1 || inode == 0) {
+            continue;
+        }
+        inodes.insert(inode);
+    }
+}
+
+bool apply_table_decision(SocketSnapshot& snap, ProcTableDecision decision) {
+    if (decision == ProcTableDecision::Read || decision == ProcTableDecision::EmptyUnsupported) {
+        return true;
+    }
+    if (decision == ProcTableDecision::NotFound) {
+        fail_socket(snap, "not_found", "找不到进程 " + std::to_string(snap.pid), kExitNotFound);
+        return false;
+    }
+    if (decision == ProcTableDecision::Permission) {
+        fail_socket(snap, "permission_denied", "无法读取该进程的套接字信息", kExitPermission);
+        return false;
+    }
+    fail_socket(snap, "io_error", "读取该进程的套接字信息失败", kExitNo);
+    return false;
+}
+
+void append_owned_rows(std::vector<SocketRecord>& out, const std::vector<ProcTcpRow>& rows, bool udp,
+                       const std::unordered_set<unsigned long long>& inodes) {
+    for (const auto& row : rows) {
+        if (row.inode == 0 || inodes.find(row.inode) == inodes.end()) {
+            continue;
+        }
+        out.push_back(socket_record_from_proc(row, udp));
+    }
 }
 
 #endif
@@ -555,10 +719,15 @@ UdpSnapshot take_udp_snapshot(std::uint16_t port) {
         rec.address = row.address;
         rec.family = row.family;
         const auto it = inodes.find(row.inode);
-        // UDP 不展开多 PID：仍只用扫描顺序中的第一个，与旧 emplace 语义一致。
+        // 同一 inode 展开全部可见且去重后的持有 PID。同一 PID 的重复 fd 不另起一行。
         if (it != inodes.end() && !it->second.empty()) {
-            rec.pid = it->second.front();
-            rec.name = read_comm(rec.pid);
+            for (const auto pid : it->second) {
+                UdpHolderRecord held = rec;
+                held.pid = pid;
+                held.name = read_comm(pid);
+                s.holders.push_back(std::move(held));
+            }
+            continue;
         }
         s.holders.push_back(std::move(rec));
     }
@@ -570,6 +739,76 @@ UdpSnapshot take_udp_snapshot(std::uint16_t port) {
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
     s.error_message = "ownx v0.6 仅支持 Windows 与 Linux";
+    s.exit_code = kExitInvalid;
+    return s;
+#endif
+}
+
+SocketSnapshot take_socket_snapshot(std::uint32_t pid) {
+    SocketSnapshot s;
+    s.pid = pid;
+#if defined(__linux__)
+    s.platform = "linux";
+    const std::string proc_path = "/proc/" + std::to_string(pid);
+    struct stat st {};
+    if (::stat(proc_path.c_str(), &st) != 0) {
+        if (errno == ENOENT || errno == ESRCH) {
+            fail_socket(s, "not_found", "找不到进程 " + std::to_string(pid), kExitNotFound);
+            return s;
+        }
+        if (errno == EACCES || errno == EPERM) {
+            fail_socket(s, "permission_denied", "无法读取该进程的套接字信息", kExitPermission);
+            return s;
+        }
+        fail_socket(s, "io_error", "读取该进程的套接字信息失败", kExitNo);
+        return s;
+    }
+
+    // 这些表属于目标进程当前网络命名空间。不切换命名空间，不猜无 inode 归属的行。
+    const LoadedTable tcp = load_target_table(pid, "tcp", false);
+    if (!apply_table_decision(s, tcp.decision)) {
+        return s;
+    }
+    const LoadedTable tcp6 = load_target_table(pid, "tcp6", true);
+    if (!apply_table_decision(s, tcp6.decision)) {
+        return s;
+    }
+    const LoadedTable udp = load_target_table(pid, "udp", false);
+    if (!apply_table_decision(s, udp.decision)) {
+        return s;
+    }
+    const LoadedTable udp6 = load_target_table(pid, "udp6", true);
+    if (!apply_table_decision(s, udp6.decision)) {
+        return s;
+    }
+
+    std::unordered_set<unsigned long long> inodes;
+    const auto fd_status = collect_target_socket_inodes(pid, inodes);
+    if (fd_status == FdDecision::NotFound) {
+        fail_socket(s, "not_found", "找不到进程 " + std::to_string(pid), kExitNotFound);
+        return s;
+    }
+    if (fd_status == FdDecision::Permission) {
+        fail_socket(s, "permission_denied", "无法读取该进程的套接字信息", kExitPermission);
+        return s;
+    }
+    if (fd_status == FdDecision::IoError) {
+        fail_socket(s, "io_error", "读取该进程的套接字信息失败", kExitNo);
+        return s;
+    }
+
+    append_owned_rows(s.sockets, tcp.rows, false, inodes);
+    append_owned_rows(s.sockets, tcp6.rows, false, inodes);
+    append_owned_rows(s.sockets, udp.rows, true, inodes);
+    append_owned_rows(s.sockets, udp6.rows, true, inodes);
+    sort_and_unique_sockets(s.sockets);
+    s.name = read_comm(pid);
+    s.ok = true;
+    return s;
+#else
+    s.platform = "unknown";
+    s.error_code = "unsupported_platform";
+    s.error_message = "ownx socket 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif

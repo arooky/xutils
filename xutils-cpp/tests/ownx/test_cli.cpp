@@ -145,6 +145,108 @@ CmdResult run_ownx(const std::vector<std::string>& args) {
     return r;
 }
 
+void drain_available(HANDLE pipe, std::string& acc) {
+    for (;;) {
+        DWORD avail = 0;
+        if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &avail, nullptr) || avail == 0) {
+            return;
+        }
+        std::array<char, 4096> buf{};
+        const DWORD chunk = avail > buf.size() ? static_cast<DWORD>(buf.size()) : avail;
+        DWORD n = 0;
+        if (!ReadFile(pipe, buf.data(), chunk, &n, nullptr) || n == 0) {
+            return;
+        }
+        acc.append(buf.data(), buf.data() + n);
+    }
+}
+
+// 查询最多 5 秒。超时则结束本用例创建的 ownx 进程。
+CmdResult run_ownx_bounded(const std::vector<std::string>& args) {
+    CmdResult r;
+    const std::filesystem::path exe{OWNX_EXECUTABLE};
+    std::string cmdline = quote_win(exe.string());
+    for (const auto& a : args) {
+        cmdline.push_back(' ');
+        cmdline += quote_win(a);
+    }
+    const std::wstring wcmd = utf8_to_wide(cmdline);
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+    HANDLE out_r = nullptr;
+    HANDLE out_w = nullptr;
+    HANDLE err_r = nullptr;
+    HANDLE err_w = nullptr;
+    HANDLE in_r = nullptr;
+    HANDLE in_w = nullptr;
+    if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0) ||
+        !CreatePipe(&in_r, &in_w, &sa, 0)) {
+        r.err = "CreatePipe failed";
+        r.exit_code = -1;
+        return r;
+    }
+    SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdOutput = out_w;
+    si.hStdError = err_w;
+    si.hStdInput = in_r;
+    PROCESS_INFORMATION pi{};
+    std::wstring mutable_cmd = wcmd;
+    const std::wstring workdir = utf8_to_wide(OWNX_REPO_ROOT);
+    const BOOL ok = CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE, 0, nullptr,
+                                   workdir.empty() ? nullptr : workdir.c_str(), &si, &pi);
+    CloseHandle(out_w);
+    CloseHandle(err_w);
+    CloseHandle(in_r);
+    CloseHandle(in_w);
+    if (!ok) {
+        CloseHandle(out_r);
+        CloseHandle(err_r);
+        r.err = "CreateProcessW failed";
+        r.exit_code = -1;
+        return r;
+    }
+
+    const ULONGLONG deadline = GetTickCount64() + 5000;
+    bool timed_out = false;
+    for (;;) {
+        drain_available(out_r, r.out);
+        drain_available(err_r, r.err);
+        const DWORD wait = WaitForSingleObject(pi.hProcess, 50);
+        if (wait == WAIT_OBJECT_0) {
+            break;
+        }
+        if (GetTickCount64() >= deadline) {
+            timed_out = true;
+            TerminateProcess(pi.hProcess, 1);
+            WaitForSingleObject(pi.hProcess, 2000);
+            break;
+        }
+    }
+    drain_available(out_r, r.out);
+    drain_available(err_r, r.err);
+    CloseHandle(out_r);
+    CloseHandle(err_r);
+    if (timed_out) {
+        r.exit_code = -1;
+        r.err += "查询超过 5000ms 确定期限";
+    } else {
+        DWORD code = 1;
+        GetExitCodeProcess(pi.hProcess, &code);
+        r.exit_code = static_cast<int>(code);
+    }
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return r;
+}
+
 struct LoopbackListen {
     SOCKET sock = INVALID_SOCKET;
     std::uint16_t port = 0;
@@ -484,7 +586,7 @@ std::string find_stopped_service() {
 
 }  // namespace
 
-TEST_CASE("--help 含十二条示例与退出码表") {
+TEST_CASE("--help 含十四条示例与退出码表") {
     const auto r = run_ownx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -500,6 +602,8 @@ TEST_CASE("--help 含十二条示例与退出码表") {
     CHECK(out.find(std::string(ownx::cli::kExampleServiceJson)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExampleUdp)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExampleUdpJson)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleSocket)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleSocketJson)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
     CHECK(out.find("portcheck") != std::string::npos);
 }
@@ -519,7 +623,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
     const auto r = run_ownx({"--json", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "ownx");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -535,7 +639,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_ownx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("ownx 0.6.2") != std::string::npos);
+    CHECK(strip_cr(r.out).find("ownx 0.7.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -908,6 +1012,344 @@ TEST_CASE("Linux fork 后共享监听 socket 的父子 PID 都出现且同 PID �
     CHECK(parent_rows == 1);
     CHECK(child_rows == 1);
 }
+
+TEST_CASE("Linux fork 后共享 UDP socket 的父子 PID 都出现且同 PID 不重复") {
+    auto holder = bind_loopback_udp();
+    REQUIRE(holder.ok);
+    pid_t child = -1;
+    int dup_fd = -1;
+    pid_t query = -1;
+    struct Cleanup {
+        LoopbackListen* holder = nullptr;
+        pid_t* child = nullptr;
+        int* dup_fd = nullptr;
+        pid_t* query = nullptr;
+        ~Cleanup() {
+            if (query != nullptr) {
+                reap_created_pid(*query);
+            }
+            if (child != nullptr) {
+                reap_created_pid(*child);
+            }
+            if (dup_fd != nullptr && *dup_fd >= 0) {
+                ::close(*dup_fd);
+            }
+            if (holder != nullptr) {
+                close_loopback(*holder);
+            }
+        }
+    } cleanup{&holder, &child, &dup_fd, &query};
+
+    dup_fd = ::dup(holder.sock);
+    REQUIRE(dup_fd >= 0);
+    const pid_t saved_parent = ::getpid();
+    child = ::fork();
+    if (child == 0) {
+        arm_parent_death_signal(saved_parent);
+        for (;;) {
+            ::pause();
+        }
+    }
+    REQUIRE(child > 0);
+    auto read_fd_target = [](const std::string& path) {
+        char buf[256]{};
+        const ssize_t n = ::readlink(path.c_str(), buf, sizeof(buf) - 1);
+        if (n <= 0) {
+            return std::string{};
+        }
+        buf[n] = '\0';
+        return std::string(buf);
+    };
+    const auto parent_target = read_fd_target("/proc/self/fd/" + std::to_string(holder.sock));
+    const auto child_target = read_fd_target("/proc/" + std::to_string(child) + "/fd/" + std::to_string(holder.sock));
+    REQUIRE(parent_target == child_target);
+    REQUIRE(parent_target.rfind("socket:[", 0) == 0);
+    REQUIRE(::fcntl(holder.sock, F_SETFD, FD_CLOEXEC) == 0);
+    REQUIRE(::fcntl(dup_fd, F_SETFD, FD_CLOEXEC) == 0);
+
+    const auto r = run_ownx_deadline({"--json", "udp", std::to_string(holder.port)}, query);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "udp");
+    int parent_rows = 0;
+    int child_rows = 0;
+    for (const auto& item : j["result"]["holders"]) {
+        const auto pid = item["pid"].get<std::uint32_t>();
+        if (pid == current_pid()) {
+            ++parent_rows;
+        }
+        if (pid == static_cast<std::uint32_t>(child)) {
+            ++child_rows;
+        }
+    }
+    CHECK(parent_rows == 1);
+    CHECK(child_rows == 1);
+}
+
+TEST_CASE("Linux socket 列出 loopback LISTEN、ESTABLISHED 与 UDP") {
+    LoopbackListen tcp = bind_loopback();
+    LoopbackListen udp = bind_loopback_udp();
+    int v6 = -1;
+    int client = -1;
+    int accepted = -1;
+    int duped = -1;
+    pid_t query = -1;
+    std::uint16_t v6_port = 0;
+    struct Cleanup {
+        LoopbackListen* tcp = nullptr;
+        LoopbackListen* udp = nullptr;
+        int* v6 = nullptr;
+        int* client = nullptr;
+        int* accepted = nullptr;
+        int* duped = nullptr;
+        pid_t* query = nullptr;
+        ~Cleanup() {
+            if (query != nullptr) {
+                reap_created_pid(*query);
+            }
+            if (duped != nullptr && *duped >= 0) {
+                ::close(*duped);
+            }
+            if (accepted != nullptr && *accepted >= 0) {
+                ::close(*accepted);
+            }
+            if (client != nullptr && *client >= 0) {
+                ::close(*client);
+            }
+            if (v6 != nullptr && *v6 >= 0) {
+                ::close(*v6);
+            }
+            if (tcp != nullptr) {
+                close_loopback(*tcp);
+            }
+            if (udp != nullptr) {
+                close_loopback(*udp);
+            }
+        }
+    } cleanup{&tcp, &udp, &v6, &client, &accepted, &duped, &query};
+    REQUIRE(tcp.ok);
+    REQUIRE(udp.ok);
+
+    v6 = ::socket(AF_INET6, SOCK_STREAM, 0);
+    REQUIRE(v6 >= 0);
+    const int v6only = 1;
+    REQUIRE(::setsockopt(v6, IPPROTO_IPV6, IPV6_V6ONLY, &v6only, sizeof(v6only)) == 0);
+    sockaddr_in6 addr6{};
+    addr6.sin6_family = AF_INET6;
+    addr6.sin6_addr = in6addr_loopback;
+    addr6.sin6_port = 0;
+    REQUIRE(::bind(v6, reinterpret_cast<sockaddr*>(&addr6), sizeof(addr6)) == 0);
+    REQUIRE(::listen(v6, 1) == 0);
+    socklen_t len6 = sizeof(addr6);
+    REQUIRE(::getsockname(v6, reinterpret_cast<sockaddr*>(&addr6), &len6) == 0);
+    v6_port = ntohs(addr6.sin6_port);
+    REQUIRE(v6_port != 0);
+
+    client = ::socket(AF_INET, SOCK_STREAM, 0);
+    REQUIRE(client >= 0);
+    const int flags = ::fcntl(client, F_GETFL);
+    REQUIRE(flags >= 0);
+    REQUIRE(::fcntl(client, F_SETFL, flags | O_NONBLOCK) == 0);
+    sockaddr_in dst{};
+    dst.sin_family = AF_INET;
+    dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    dst.sin_port = htons(tcp.port);
+    const int connected = ::connect(client, reinterpret_cast<sockaddr*>(&dst), sizeof(dst));
+    const int connect_errno = errno;
+    const bool connect_ok = connected == 0 || connect_errno == EINPROGRESS;
+    REQUIRE(connect_ok);
+    pollfd listen_wait{};
+    listen_wait.fd = tcp.sock;
+    listen_wait.events = POLLIN;
+    REQUIRE(::poll(&listen_wait, 1, 2000) > 0);
+    accepted = ::accept(tcp.sock, nullptr, nullptr);
+    REQUIRE(accepted >= 0);
+    pollfd client_wait{};
+    client_wait.fd = client;
+    client_wait.events = POLLOUT;
+    REQUIRE(::poll(&client_wait, 1, 2000) > 0);
+    duped = ::dup(tcp.sock);
+    REQUIRE(duped >= 0);
+
+    const auto pid = std::to_string(current_pid());
+    const auto r = run_ownx_deadline({"--json", "socket", pid}, query);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "socket");
+    CHECK(j["version"] == "0.7.0");
+    CHECK(j["ok"] == true);
+    CHECK(j["result"]["pid"].get<std::uint32_t>() == current_pid());
+    CHECK(j["result"]["socket_count"].get<int>() == static_cast<int>(j["result"]["sockets"].size()));
+    int listen_rows = 0;
+    int established_rows = 0;
+    int udp_rows = 0;
+    int v6_rows = 0;
+    for (const auto& item : j["result"]["sockets"]) {
+        CHECK(item.contains("proto"));
+        CHECK(item.contains("family"));
+        CHECK(item.contains("local"));
+        CHECK(item.contains("remote"));
+        CHECK(item.contains("state"));
+        if (item["proto"] == "tcp" && item["family"] == "ipv4" && item["state"] == "LISTEN" &&
+            item["local"]["port"].get<int>() == tcp.port) {
+            ++listen_rows;
+            CHECK(item["remote"].is_null());
+            CHECK(item["local"]["scope_id"].is_null());
+            CHECK(item["local"]["address"] == "127.0.0.1");
+        }
+        if (item["proto"] == "tcp" && item["family"] == "ipv4" && item["state"] == "ESTABLISHED" &&
+            item["remote"].is_object()) {
+            const int local_port = item["local"]["port"].get<int>();
+            const int remote_port = item["remote"]["port"].get<int>();
+            if (local_port == tcp.port || remote_port == tcp.port) {
+                ++established_rows;
+                CHECK(item["remote"]["address"] == "127.0.0.1");
+                CHECK(item["local"]["scope_id"].is_null());
+                CHECK(item["remote"]["scope_id"].is_null());
+            }
+        }
+        if (item["proto"] == "udp" && item["local"]["port"].get<int>() == udp.port) {
+            ++udp_rows;
+            CHECK(item["remote"].is_null());
+            CHECK(item["state"].is_null());
+            CHECK(item["family"] == "ipv4");
+            CHECK(item["local"]["scope_id"].is_null());
+        }
+        if (item["proto"] == "tcp" && item["family"] == "ipv6" && item["state"] == "LISTEN" &&
+            item["local"]["port"].get<int>() == v6_port) {
+            ++v6_rows;
+            CHECK(item["remote"].is_null());
+            CHECK(item["local"]["scope_id"].is_null());
+        }
+    }
+    CHECK(listen_rows == 1);
+    CHECK(established_rows >= 1);
+    CHECK(udp_rows == 1);
+    CHECK(v6_rows == 1);
+
+    query = -1;
+    const auto quiet = run_ownx_deadline({"-q", "--no-color", "socket", pid}, query);
+    REQUIRE(quiet.exit_code == 0);
+    CHECK(strip_cr(quiet.out).find("tcp\t127.0.0.1:" + std::to_string(tcp.port) + "\n") != std::string::npos);
+    CHECK(strip_cr(quiet.out).find("\t-\t") == std::string::npos);
+
+    query = -1;
+    const auto verbose = run_ownx_deadline({"-v", "--no-color", "socket", pid}, query);
+    REQUIRE(verbose.exit_code == 0);
+    const auto verbose_out = strip_cr(verbose.out);
+    CHECK(verbose_out.find("tcp\t127.0.0.1:" + std::to_string(tcp.port) + "\t-\tLISTEN\tipv4\n") != std::string::npos);
+    CHECK(verbose_out.find("udp\t127.0.0.1:" + std::to_string(udp.port) + "\t-\t-\tipv4\n") != std::string::npos);
+
+    query = -1;
+    const auto very = run_ownx_deadline({"-vv", "--no-color", "socket", pid}, query);
+    REQUIRE(very.exit_code == 0);
+    CHECK(strip_cr(very.err).find("pid=" + pid) != std::string::npos);
+    CHECK(strip_cr(very.err).find("platform=linux") != std::string::npos);
+    CHECK(strip_cr(very.err).find("socket_count=") != std::string::npos);
+
+    query = -1;
+    const auto json_verbose = run_ownx_deadline({"--json", "-vv", "socket", pid}, query);
+    REQUIRE(json_verbose.exit_code == 0);
+    CHECK(strip_cr(json_verbose.err).find("socket_count=") == std::string::npos);
+}
+
+TEST_CASE("Linux 关闭继承 socket 的子进程查询为空") {
+    int ready[2]{-1, -1};
+    REQUIRE(::pipe(ready) == 0);
+    const pid_t saved_parent = ::getpid();
+    pid_t child = ::fork();
+    if (child == 0) {
+        arm_parent_death_signal(saved_parent);
+        ::close(ready[0]);
+        for (int fd = 0; fd < 256; ++fd) {
+            if (fd == ready[1]) {
+                continue;
+            }
+            char buf[80]{};
+            const std::string path = "/proc/self/fd/" + std::to_string(fd);
+            const ssize_t n = ::readlink(path.c_str(), buf, sizeof(buf) - 1);
+            if (n <= 0) {
+                continue;
+            }
+            buf[n] = '\0';
+            if (std::string(buf).rfind("socket:[", 0) == 0) {
+                ::close(fd);
+            }
+        }
+        const char mark = '1';
+        if (::write(ready[1], &mark, 1) != 1) {
+            _exit(127);
+        }
+        ::close(ready[1]);
+        for (;;) {
+            ::pause();
+        }
+    }
+    REQUIRE(child > 0);
+    ::close(ready[1]);
+    ready[1] = -1;
+    pid_t query = -1;
+    struct Cleanup {
+        pid_t* child = nullptr;
+        pid_t* query = nullptr;
+        int* ready_rd = nullptr;
+        ~Cleanup() {
+            if (query != nullptr) {
+                reap_created_pid(*query);
+            }
+            if (child != nullptr) {
+                reap_created_pid(*child);
+            }
+            if (ready_rd != nullptr && *ready_rd >= 0) {
+                ::close(*ready_rd);
+            }
+        }
+    } cleanup{&child, &query, &ready[0]};
+    pollfd wait_ready{};
+    wait_ready.fd = ready[0];
+    wait_ready.events = POLLIN;
+    REQUIRE(::poll(&wait_ready, 1, 2000) > 0);
+    char mark = 0;
+    REQUIRE(::read(ready[0], &mark, 1) == 1);
+
+    const auto r = run_ownx_deadline({"--json", "socket", std::to_string(child)}, query);
+    REQUIRE(r.exit_code == 1);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "socket");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "no_socket");
+    CHECK(j["result"].is_object());
+    CHECK(j["result"]["socket_count"] == 0);
+    CHECK(j["result"]["sockets"].empty());
+    CHECK(j["result"]["pid"].get<std::uint32_t>() == static_cast<std::uint32_t>(child));
+}
+
+TEST_CASE("Linux 已退出进程 socket 查询为 not_found") {
+    const pid_t child = ::fork();
+    if (child == 0) {
+        _exit(0);
+    }
+    REQUIRE(child > 0);
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    bool reaped = false;
+    while (std::chrono::steady_clock::now() < deadline) {
+        int status = 0;
+        const pid_t got = ::waitpid(child, &status, WNOHANG);
+        if (got == child) {
+            reaped = true;
+            break;
+        }
+        ::poll(nullptr, 0, 20);
+    }
+    REQUIRE(reaped);
+    REQUIRE_FALSE(pid_in_snapshot(static_cast<std::uint32_t>(child)));
+    const auto r = run_ownx({"--json", "socket", std::to_string(child)});
+    REQUIRE(r.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "socket");
+    CHECK(j["error"]["code"] == "not_found");
+    CHECK(j["result"].is_null());
+}
 #endif
 
 TEST_CASE("示例 3：ownx port 1") {
@@ -933,7 +1375,7 @@ TEST_CASE("ownx --json file 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "file");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -1044,7 +1486,7 @@ TEST_CASE("示例 6：ownx --json dll 无人加载 envelope") {
     REQUIRE(r.exit_code == 1);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "dll");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "no_holder");
@@ -1114,7 +1556,7 @@ TEST_CASE("示例 8：ownx --json pid 0 envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "pid");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
@@ -1158,7 +1600,7 @@ TEST_CASE("本机 bind 后 ownx pid 自身退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "pid");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.7.0");
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -1232,7 +1674,7 @@ TEST_CASE("示例 10：ownx --json service 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -1251,7 +1693,7 @@ TEST_CASE("ownx service 本机常见服务退出 0") {
         const auto j = nlohmann::json::parse(strip_cr(r.out));
         CHECK(j["ok"] == true);
         CHECK(j["command"] == "service");
-        CHECK(j["version"] == "0.6.2");
+        CHECK(j["version"] == "0.7.0");
         CHECK(j["result"]["platform"] == "windows");
         CHECK(j["result"]["service"] == name);
         CHECK(j["result"]["pid"].get<std::uint32_t>() != 0);
@@ -1296,7 +1738,7 @@ TEST_CASE("示例 10：Linux ownx --json service envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "unsupported_platform");
@@ -1328,7 +1770,7 @@ TEST_CASE("示例 12：ownx --json udp 1 envelope") {
     const auto r = run_ownx({"--json", "udp", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.7.0");
     CHECK(j["command"] == "udp");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -1383,7 +1825,7 @@ TEST_CASE("本机 UDP bind 后找到占用者退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "udp");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.7.0");
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -1416,3 +1858,268 @@ TEST_CASE("权限不足退出 5 无法构造则 skip" * doctest::skip(true)) {
     // GetExtendedUdpTable 与 SCM 对本机管理员会话通常成功，无法稳定把查询打成退出码 5。
     CHECK(false);
 }
+
+TEST_CASE("示例 13：ownx socket 0") {
+    const auto r = run_ownx({"socket", "0"});
+    REQUIRE(r.exit_code == 3);
+    CHECK(strip_cr(r.out).empty());
+    CHECK(strip_cr(r.err).find("PID 必须是 1–4294967295 的十进制整数") != std::string::npos);
+}
+
+TEST_CASE("示例 14：ownx --json socket 0") {
+    const auto r = run_ownx({"--json", "socket", "0"});
+    REQUIRE(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "socket");
+    CHECK(j["version"] == "0.7.0");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_input");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx socket --json 0 后置 json 仍是 socket") {
+    const auto r = run_ownx({"socket", "--json", "0"});
+    REQUIRE(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "socket");
+    CHECK(j["error"]["code"] == "invalid_input");
+}
+
+TEST_CASE("已识别 socket 后缺参与未知选项 command=socket") {
+    const auto missing_front = run_ownx({"--json", "socket"});
+    REQUIRE(missing_front.exit_code == 2);
+    const auto front = nlohmann::json::parse(strip_cr(missing_front.out));
+    CHECK(front["command"] == "socket");
+    CHECK(front["error"]["code"] == "usage_error");
+    CHECK(front["result"].is_null());
+
+    const auto missing_back = run_ownx({"socket", "--json"});
+    REQUIRE(missing_back.exit_code == 2);
+    const auto back = nlohmann::json::parse(strip_cr(missing_back.out));
+    CHECK(back["command"] == "socket");
+    CHECK(back["error"]["code"] == "usage_error");
+
+    const auto extra = run_ownx({"--json", "socket", "1", "2"});
+    REQUIRE(extra.exit_code == 2);
+    CHECK(nlohmann::json::parse(strip_cr(extra.out))["command"] == "socket");
+
+    const auto unknown = run_ownx({"socket", "--json", "--nope"});
+    REQUIRE(unknown.exit_code == 2);
+    CHECK(nlohmann::json::parse(strip_cr(unknown.out))["command"] == "socket");
+}
+
+TEST_CASE("ownx socket 非数字退出 3") {
+    const auto r = run_ownx({"socket", "abc"});
+    REQUIRE(r.exit_code == 3);
+    CHECK(nlohmann::json::parse(strip_cr(run_ownx({"--json", "socket", "abc"}).out))["error"]["code"] ==
+          "invalid_input");
+}
+
+TEST_CASE("ownx socket 不在快照退出 4") {
+    const auto pid = std::to_string(unused_pid());
+    const auto r = run_ownx({"--json", "socket", pid});
+    REQUIRE(r.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "socket");
+    CHECK(j["error"]["code"] == "not_found");
+    CHECK(j["result"].is_null());
+}
+
+#ifdef _WIN32
+void hide_socket_handle(SOCKET sock) {
+    if (sock != INVALID_SOCKET) {
+        SetHandleInformation(reinterpret_cast<HANDLE>(sock), HANDLE_FLAG_INHERIT, 0);
+    }
+}
+
+TEST_CASE("Windows socket 列出 loopback LISTEN、ESTABLISHED 与 UDP") {
+    LoopbackListen tcp = bind_loopback();
+    LoopbackListen udp = bind_loopback_udp();
+    SOCKET v6 = INVALID_SOCKET;
+    SOCKET client = INVALID_SOCKET;
+    SOCKET accepted = INVALID_SOCKET;
+    std::uint16_t v6_port = 0;
+    struct Cleanup {
+        LoopbackListen* tcp = nullptr;
+        LoopbackListen* udp = nullptr;
+        SOCKET* v6 = nullptr;
+        SOCKET* client = nullptr;
+        SOCKET* accepted = nullptr;
+        ~Cleanup() {
+            if (accepted != nullptr && *accepted != INVALID_SOCKET) {
+                closesocket(*accepted);
+            }
+            if (client != nullptr && *client != INVALID_SOCKET) {
+                closesocket(*client);
+            }
+            if (v6 != nullptr && *v6 != INVALID_SOCKET) {
+                closesocket(*v6);
+            }
+            if (tcp != nullptr) {
+                close_loopback(*tcp);
+            }
+            if (udp != nullptr) {
+                close_loopback(*udp);
+            }
+        }
+    } cleanup{&tcp, &udp, &v6, &client, &accepted};
+    REQUIRE(tcp.ok);
+    REQUIRE(udp.ok);
+    hide_socket_handle(tcp.sock);
+    hide_socket_handle(udp.sock);
+
+    v6 = socket(AF_INET6, SOCK_STREAM, IPPROTO_TCP);
+    REQUIRE(v6 != INVALID_SOCKET);
+    const int v6only = 1;
+    REQUIRE(setsockopt(v6, IPPROTO_IPV6, IPV6_V6ONLY, reinterpret_cast<const char*>(&v6only), sizeof(v6only)) == 0);
+    sockaddr_in6 addr6{};
+    addr6.sin6_family = AF_INET6;
+    addr6.sin6_addr = in6addr_loopback;
+    addr6.sin6_port = 0;
+    REQUIRE(bind(v6, reinterpret_cast<sockaddr*>(&addr6), sizeof(addr6)) == 0);
+    REQUIRE(listen(v6, 1) == 0);
+    int len6 = sizeof(addr6);
+    REQUIRE(getsockname(v6, reinterpret_cast<sockaddr*>(&addr6), &len6) == 0);
+    v6_port = ntohs(addr6.sin6_port);
+    REQUIRE(v6_port != 0);
+    hide_socket_handle(v6);
+
+    client = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    REQUIRE(client != INVALID_SOCKET);
+    u_long nb = 1;
+    REQUIRE(ioctlsocket(client, FIONBIO, &nb) == 0);
+    sockaddr_in dst{};
+    dst.sin_family = AF_INET;
+    dst.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    dst.sin_port = htons(tcp.port);
+    const int connected = connect(client, reinterpret_cast<sockaddr*>(&dst), sizeof(dst));
+    const int connect_error = WSAGetLastError();
+    const bool connect_ok = connected == 0 || connect_error == WSAEWOULDBLOCK;
+    REQUIRE(connect_ok);
+    fd_set listen_set;
+    FD_ZERO(&listen_set);
+    FD_SET(tcp.sock, &listen_set);
+    timeval wait{2, 0};
+    REQUIRE(select(0, &listen_set, nullptr, nullptr, &wait) > 0);
+    accepted = accept(tcp.sock, nullptr, nullptr);
+    REQUIRE(accepted != INVALID_SOCKET);
+    fd_set client_set;
+    FD_ZERO(&client_set);
+    FD_SET(client, &client_set);
+    timeval client_wait{2, 0};
+    REQUIRE(select(0, nullptr, &client_set, nullptr, &client_wait) > 0);
+    hide_socket_handle(client);
+    hide_socket_handle(accepted);
+
+    const auto pid = std::to_string(current_pid());
+    const auto r = run_ownx_bounded({"--json", "socket", pid});
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "socket");
+    CHECK(j["version"] == "0.7.0");
+    CHECK(j["result"]["platform"] == "windows");
+    CHECK(j["result"]["socket_count"].get<int>() == static_cast<int>(j["result"]["sockets"].size()));
+    int listen_rows = 0;
+    int established_rows = 0;
+    int udp_rows = 0;
+    int v6_rows = 0;
+    for (const auto& item : j["result"]["sockets"]) {
+        if (item["proto"] == "tcp" && item["family"] == "ipv4" && item["state"] == "LISTEN" &&
+            item["local"]["port"].get<int>() == tcp.port) {
+            ++listen_rows;
+            CHECK(item["remote"].is_null());
+            CHECK(item["local"]["scope_id"].is_null());
+        }
+        if (item["proto"] == "tcp" && item["family"] == "ipv4" && item["state"] == "ESTABLISHED" &&
+            item["remote"].is_object()) {
+            const int local_port = item["local"]["port"].get<int>();
+            const int remote_port = item["remote"]["port"].get<int>();
+            if (local_port == tcp.port || remote_port == tcp.port) {
+                ++established_rows;
+            }
+        }
+        if (item["proto"] == "udp" && item["local"]["port"].get<int>() == udp.port) {
+            ++udp_rows;
+            CHECK(item["remote"].is_null());
+            CHECK(item["state"].is_null());
+            CHECK(item["local"]["scope_id"].is_null());
+        }
+        if (item["proto"] == "tcp" && item["family"] == "ipv6" && item["state"] == "LISTEN" &&
+            item["local"]["port"].get<int>() == v6_port) {
+            ++v6_rows;
+            CHECK(item["remote"].is_null());
+            CHECK(item["local"]["scope_id"].is_number());
+        }
+    }
+    CHECK(listen_rows == 1);
+    CHECK(established_rows >= 1);
+    CHECK(udp_rows == 1);
+    CHECK(v6_rows == 1);
+
+    const auto quiet = run_ownx_bounded({"-q", "--no-color", "socket", pid});
+    REQUIRE(quiet.exit_code == 0);
+    CHECK(strip_cr(quiet.out).find("tcp\t127.0.0.1:" + std::to_string(tcp.port) + "\n") != std::string::npos);
+
+    const auto verbose = run_ownx_bounded({"-v", "--no-color", "socket", pid});
+    REQUIRE(verbose.exit_code == 0);
+    CHECK(strip_cr(verbose.out).find("tcp\t127.0.0.1:" + std::to_string(tcp.port) + "\t-\tLISTEN\tipv4\n") !=
+          std::string::npos);
+
+    const auto very = run_ownx_bounded({"-vv", "--no-color", "socket", pid});
+    REQUIRE(very.exit_code == 0);
+    CHECK(strip_cr(very.err).find("pid=" + pid) != std::string::npos);
+    CHECK(strip_cr(very.err).find("platform=windows") != std::string::npos);
+    CHECK(strip_cr(very.err).find("socket_count=") != std::string::npos);
+
+    const auto json_verbose = run_ownx_bounded({"--json", "-vv", "socket", pid});
+    REQUIRE(json_verbose.exit_code == 0);
+    CHECK(strip_cr(json_verbose.err).find("socket_count=") == std::string::npos);
+}
+
+TEST_CASE("Windows 挂起进程无端点，退出后为 not_found") {
+    wchar_t sys[MAX_PATH]{};
+    REQUIRE(GetSystemDirectoryW(sys, MAX_PATH) > 0);
+    std::wstring image = std::wstring(sys) + L"\\cmd.exe";
+    std::wstring cmdline = L"\"" + image + L"\"";
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    PROCESS_INFORMATION pi{};
+    REQUIRE(CreateProcessW(image.c_str(), cmdline.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr,
+                           &si, &pi) != 0);
+    struct Cleanup {
+        PROCESS_INFORMATION* pi = nullptr;
+        ~Cleanup() {
+            if (pi == nullptr || pi->hProcess == nullptr) {
+                return;
+            }
+            TerminateProcess(pi->hProcess, 1);
+            WaitForSingleObject(pi->hProcess, 2000);
+            CloseHandle(pi->hThread);
+            CloseHandle(pi->hProcess);
+            pi->hProcess = nullptr;
+        }
+    } cleanup{&pi};
+
+    const auto pid = std::to_string(pi.dwProcessId);
+    const auto alive = run_ownx_bounded({"--json", "socket", pid});
+    REQUIRE(alive.exit_code == 1);
+    const auto alive_json = nlohmann::json::parse(strip_cr(alive.out));
+    CHECK(alive_json["command"] == "socket");
+    CHECK(alive_json["error"]["code"] == "no_socket");
+    CHECK(alive_json["result"]["socket_count"] == 0);
+    CHECK(alive_json["result"]["sockets"].empty());
+
+    REQUIRE(TerminateProcess(pi.hProcess, 1) != 0);
+    REQUIRE(WaitForSingleObject(pi.hProcess, 2000) == WAIT_OBJECT_0);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    pi.hProcess = nullptr;
+    pi.hThread = nullptr;
+    REQUIRE_FALSE(pid_in_snapshot(static_cast<std::uint32_t>(std::stoul(pid))));
+    const auto gone = run_ownx_bounded({"--json", "socket", pid});
+    REQUIRE(gone.exit_code == 4);
+    const auto gone_json = nlohmann::json::parse(strip_cr(gone.out));
+    CHECK(gone_json["error"]["code"] == "not_found");
+    CHECK(gone_json["result"].is_null());
+}
+#endif

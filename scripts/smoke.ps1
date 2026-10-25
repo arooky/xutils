@@ -5740,7 +5740,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.6\.2' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.7\.0' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -5984,6 +5984,56 @@ if ($needOwnx) {
         Invoke-Case -Name 'udp 未占用高位端口退出 1' -Exe $Ownx -Expect 1 `
             -CliArgs @('--json', 'udp', '1') `
             -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+    }
+
+    Invoke-Case -Name 'socket 非法 PID 退出 3' -Exe $Ownx -Expect 3 `
+        -CliArgs @('socket', '0') `
+        -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+
+    Invoke-Case -Name 'socket JSON 非法 PID command=socket' -Exe $Ownx -Expect 3 `
+        -CliArgs @('--json', 'socket', '0') `
+        -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.command -eq 'socket' -and $o.error.code -eq 'invalid_input' -and $null -eq $o.result
+        }
+
+    Invoke-Case -Name 'socket JSON 后置仍是 socket' -Exe $Ownx -Expect 3 `
+        -CliArgs @('socket', '--json', '0') `
+        -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.command -eq 'socket' -and $o.error.code -eq 'invalid_input'
+        }
+
+    if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
+        $ownxSockListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $ownxSockUdp = New-Object System.Net.Sockets.UdpClient(0)
+        $ownxSockListener.Start()
+        try {
+            $ownxSockPort = $ownxSockListener.LocalEndpoint.Port
+            $ownxSockUdpPort = ([System.Net.IPEndPoint]$ownxSockUdp.Client.LocalEndPoint).Port
+            Invoke-Case -Name 'socket 查自身 LISTEN 与 UDP 退出 0' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--json', 'socket', "$PID") `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $true -and $o.command -eq 'socket' -and $o.result.pid -eq $PID -and
+                        $o.result.socket_count -ge 1 -and
+                        (@($o.result.sockets) | Where-Object {
+                            $_.proto -eq 'tcp' -and $_.state -eq 'LISTEN' -and $_.local.port -eq $ownxSockPort -and
+                                $null -eq $_.remote
+                        }).Count -ge 1 -and
+                        (@($o.result.sockets) | Where-Object {
+                            $_.proto -eq 'udp' -and $_.local.port -eq $ownxSockUdpPort -and
+                                $null -eq $_.remote -and $null -eq $_.state
+                        }).Count -ge 1
+                }
+        }
+        finally {
+            $ownxSockUdp.Close()
+            $ownxSockListener.Stop()
+        }
     }
 }
 

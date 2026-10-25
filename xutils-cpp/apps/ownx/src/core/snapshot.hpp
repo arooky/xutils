@@ -69,6 +69,17 @@ struct UdpSnapshot {
     int exit_code = 0;
 };
 
+struct SocketSnapshot {
+    bool ok = false;
+    std::string platform;
+    std::uint32_t pid = 0;
+    std::string name;
+    std::vector<SocketRecord> sockets;
+    std::string error_code;
+    std::string error_message;
+    int exit_code = 0;
+};
+
 // 读本机 TCP 监听表（I/O）。listeners 仅为该 port 的 LISTEN 行。
 Snapshot take_snapshot(std::uint16_t port);
 
@@ -86,5 +97,8 @@ ServiceSnapshot take_service_snapshot(std::string_view service_name);
 
 // 读本机 UDP 占用表（I/O）。holders 仅为该 port 的 UDP 行。禁止 connect 探测。
 UdpSnapshot take_udp_snapshot(std::uint16_t port);
+
+// 读该 PID 当前可见的 TCP/UDP 端点（I/O）。Linux 读目标 netns 的 proc 表并与其 fd inode 求交。
+SocketSnapshot take_socket_snapshot(std::uint32_t pid);
 
 }  // namespace ownx::core

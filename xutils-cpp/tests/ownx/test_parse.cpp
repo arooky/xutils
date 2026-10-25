@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -207,4 +208,254 @@ TEST_CASE("sort_and_unique_pid_listeners 按 port family address") {
     CHECK(rows[1].port == 22);
     CHECK(rows[1].family == "ipv6");
     CHECK(rows[2].port == 80);
+}
+
+using ownx::core::decide_fd_observation;
+using ownx::core::decide_proc_table;
+using ownx::core::Endpoint;
+using ownx::core::FdDecision;
+using ownx::core::FdObservation;
+using ownx::core::FdObservationInput;
+using ownx::core::finish_table_read;
+using ownx::core::format_socket_endpoint;
+using ownx::core::parse_proc_net_table;
+using ownx::core::ProcTableDecision;
+using ownx::core::ProcTableOpen;
+using ownx::core::ProcTableOpenInput;
+using ownx::core::socket_record_from_proc;
+using ownx::core::socket_table_path;
+using ownx::core::SocketRecord;
+using ownx::core::sort_and_unique_sockets;
+using ownx::core::tcp_state_is_listen;
+using ownx::core::tcp_state_name;
+using ownx::core::TcpStatePlatform;
+
+TEST_CASE("tcp 状态按平台官方表映射且不混用") {
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 1) == "CLOSED");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 2) == "LISTEN");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 3) == "SYN_SENT");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 4) == "SYN_RECV");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 5) == "ESTABLISHED");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 6) == "FIN_WAIT_1");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 7) == "FIN_WAIT_2");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 8) == "CLOSE_WAIT");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 9) == "CLOSING");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 10) == "LAST_ACK");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 11) == "TIME_WAIT");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 12) == "DELETE_TCB");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 0) == "UNKNOWN_0");
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 13) == "UNKNOWN_13");
+
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 1) == "ESTABLISHED");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 2) == "SYN_SENT");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 3) == "SYN_RECV");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 4) == "FIN_WAIT_1");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 5) == "FIN_WAIT_2");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 6) == "TIME_WAIT");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 7) == "CLOSED");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 8) == "CLOSE_WAIT");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 9) == "LAST_ACK");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 10) == "LISTEN");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 11) == "CLOSING");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 12) == "NEW_SYN_RECV");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 0) == "UNKNOWN_0");
+    CHECK(tcp_state_name(TcpStatePlatform::Linux, 13) == "UNKNOWN_13");
+
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 4) != tcp_state_name(TcpStatePlatform::Linux, 4));
+    CHECK(tcp_state_name(TcpStatePlatform::Windows, 12) != tcp_state_name(TcpStatePlatform::Linux, 12));
+    CHECK(tcp_state_is_listen(TcpStatePlatform::Windows, 2));
+    CHECK_FALSE(tcp_state_is_listen(TcpStatePlatform::Windows, 10));
+    CHECK(tcp_state_is_listen(TcpStatePlatform::Linux, 10));
+    CHECK_FALSE(tcp_state_is_listen(TcpStatePlatform::Linux, 2));
+}
+
+TEST_CASE("proc 行解析双栈远端与未知状态") {
+    const auto established = parse_proc_net_tcp_line(
+        "   1: 0100007F:1F90 0100007F:0050 01 00000000:00000000 00:00000000 00000000     0        0 42 1 0000000000000000 20 4 30 10 -1",
+        false);
+    REQUIRE(established);
+    CHECK(established->local_port == 8080);
+    CHECK(established->address == "127.0.0.1");
+    CHECK(established->remote_port == 80);
+    CHECK(established->remote_address == "127.0.0.1");
+    CHECK(established->state == 1);
+    CHECK_FALSE(established->listen);
+    const auto tcp = socket_record_from_proc(*established, false);
+    CHECK(tcp.proto == "tcp");
+    CHECK(tcp.state == "ESTABLISHED");
+    REQUIRE(tcp.remote);
+    CHECK(tcp.remote->port == 80);
+    CHECK_FALSE(tcp.local.scope_id);
+    CHECK_FALSE(tcp.remote->scope_id);
+
+    const auto listen = parse_proc_net_tcp_line(
+        "   0: 00000000:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 7 1 0000000000000000 100 0 0 10 0",
+        false);
+    REQUIRE(listen);
+    const auto listen_rec = socket_record_from_proc(*listen, false);
+    CHECK(listen_rec.state == "LISTEN");
+    CHECK_FALSE(listen_rec.remote);
+
+    const auto udp = socket_record_from_proc(*listen, true);
+    CHECK(udp.proto == "udp");
+    CHECK_FALSE(udp.remote);
+    CHECK_FALSE(udp.state);
+
+    const std::string zeros(32, '0');
+    const std::string ones(32, '0');
+    const auto v6 = parse_proc_net_tcp_line(
+        "   2: " + zeros + ":0050 " + ones + ":0000 0C 00000000:00000000 00:00000000 00000000     0        0 9 1 0000000000000000 20 4 1 10 -1",
+        true);
+    REQUIRE(v6);
+    CHECK(v6->family == "ipv6");
+    CHECK(v6->local_port == 80);
+    CHECK(v6->state == 12);
+    const auto v6_rec = socket_record_from_proc(*v6, false);
+    CHECK(v6_rec.state == "NEW_SYN_RECV");
+    REQUIRE(v6_rec.remote);
+    CHECK_FALSE(v6_rec.local.scope_id);
+
+    const auto unknown = parse_proc_net_tcp_line(
+        "   3: 0100007F:0009 0200007F:0010 0D 00000000:00000000 00:00000000 00000000     0        0 3 1 0000000000000000 20 4 1 10 -1",
+        false);
+    REQUIRE(unknown);
+    CHECK(socket_record_from_proc(*unknown, false).state == "UNKNOWN_13");
+    CHECK(unknown->local_port == 9);
+    CHECK(unknown->remote_port == 16);
+}
+
+TEST_CASE("socket 记录按可见字段排序去重且端口按数值") {
+    Endpoint local_null{"10.0.0.1", 80, std::nullopt};
+    Endpoint local_scope0{"10.0.0.1", 80, std::optional<std::uint32_t>{0}};
+    Endpoint local_scope1{"10.0.0.1", 80, std::optional<std::uint32_t>{1}};
+    Endpoint local_port9{"10.0.0.1", 9, std::nullopt};
+    Endpoint local_later{"2.0.0.1", 1, std::nullopt};
+    Endpoint remote{"127.0.0.1", 443, std::nullopt};
+    std::vector<SocketRecord> rows{
+        {"udp", "ipv4", local_null, std::nullopt, std::nullopt},
+        {"tcp", "ipv6", local_null, remote, std::string("ESTABLISHED")},
+        {"tcp", "ipv4", local_scope1, std::nullopt, std::string("LISTEN")},
+        {"tcp", "ipv4", local_scope0, std::nullopt, std::string("LISTEN")},
+        {"tcp", "ipv4", local_null, remote, std::string("ESTABLISHED")},
+        {"tcp", "ipv4", local_null, std::nullopt, std::string("LISTEN")},
+        {"tcp", "ipv4", local_null, std::nullopt, std::string("LISTEN")},
+        {"tcp", "ipv4", local_port9, std::nullopt, std::string("LISTEN")},
+        {"tcp", "ipv4", local_later, std::nullopt, std::string("LISTEN")},
+        {"tcp", "ipv4", local_null, std::nullopt, std::nullopt},
+    };
+    sort_and_unique_sockets(rows);
+    REQUIRE(rows.size() == 9);
+    CHECK(rows[0].local.address == "10.0.0.1");
+    CHECK(rows[0].local.port == 9);
+    CHECK(rows[1].local.port == 80);
+    CHECK_FALSE(rows[1].state);
+    CHECK_FALSE(rows[1].remote);
+    CHECK_FALSE(rows[1].local.scope_id);
+    CHECK(rows[2].state == "LISTEN");
+    CHECK_FALSE(rows[2].remote);
+    CHECK(rows[3].remote);
+    CHECK(rows[3].remote->port == 443);
+    CHECK(rows[3].state == "ESTABLISHED");
+    CHECK(rows[4].local.scope_id == 0);
+    CHECK(rows[5].local.scope_id == 1);
+    CHECK(rows[6].local.address == "2.0.0.1");
+    CHECK(rows[7].family == "ipv6");
+    CHECK(rows[8].proto == "udp");
+}
+
+TEST_CASE("端点显示方括号与非零 scope") {
+    CHECK(format_socket_endpoint(Endpoint{"127.0.0.1", 80, std::nullopt}, false) == "127.0.0.1:80");
+    CHECK(format_socket_endpoint(Endpoint{"::1", 80, std::nullopt}, true) == "[::1]:80");
+    CHECK(format_socket_endpoint(Endpoint{"fe80::1", 80, 0}, true) == "[fe80::1]:80");
+    CHECK(format_socket_endpoint(Endpoint{"fe80::1", 443, 12}, true) == "[fe80::1%12]:443");
+}
+
+TEST_CASE("socket 表路径属于目标进程网络命名空间") {
+    CHECK(socket_table_path(42, "tcp") == "/proc/42/net/tcp");
+    CHECK(socket_table_path(42, "tcp6") == "/proc/42/net/tcp6");
+    CHECK(socket_table_path(42, "udp") == "/proc/42/net/udp");
+    CHECK(socket_table_path(42, "udp6") == "/proc/42/net/udp6");
+    CHECK(socket_table_path(42, "tcp") != "/proc/net/tcp");
+}
+
+TEST_CASE("proc 表打开与读取失败分类") {
+    ProcTableOpenInput gone;
+    gone.open = ProcTableOpen::NoEntry;
+    gone.process_exists = false;
+    CHECK(decide_proc_table(gone) == ProcTableDecision::NotFound);
+
+    ProcTableOpenInput denied;
+    denied.open = ProcTableOpen::Denied;
+    denied.process_exists = true;
+    CHECK(decide_proc_table(denied) == ProcTableDecision::Permission);
+
+    ProcTableOpenInput ipv6_missing;
+    ipv6_missing.open = ProcTableOpen::NoEntry;
+    ipv6_missing.ipv6 = true;
+    ipv6_missing.process_exists = true;
+    ipv6_missing.net_dir_exists = true;
+    CHECK(decide_proc_table(ipv6_missing) == ProcTableDecision::EmptyUnsupported);
+
+    ProcTableOpenInput ipv4_missing;
+    ipv4_missing.open = ProcTableOpen::NoEntry;
+    ipv4_missing.ipv6 = false;
+    ipv4_missing.process_exists = true;
+    ipv4_missing.net_dir_exists = true;
+    CHECK(decide_proc_table(ipv4_missing) == ProcTableDecision::IoError);
+
+    ProcTableOpenInput ipv6_without_net;
+    ipv6_without_net.open = ProcTableOpen::NoEntry;
+    ipv6_without_net.ipv6 = true;
+    ipv6_without_net.process_exists = true;
+    ipv6_without_net.net_dir_exists = false;
+    CHECK(decide_proc_table(ipv6_without_net) == ProcTableDecision::IoError);
+
+    std::stringstream good(
+        "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+        "   0: 0100007F:0050 00000000:0000 0A 00000000:00000000 00:00000000 00000000     0        0 7 1 0000000000000000 100 0 0 10 0\n");
+    const auto parsed = parse_proc_net_table(good, false);
+    CHECK(parsed.ok);
+    CHECK_FALSE(parsed.io_error);
+    REQUIRE(parsed.rows.size() == 1);
+
+    std::stringstream bad("   0: not-a-row\n");
+    const auto bad_parsed = parse_proc_net_table(bad, false);
+    CHECK(bad_parsed.io_error);
+    CHECK(bad_parsed.rows.empty());
+
+    ownx::core::ProcTableParseResult partial;
+    partial.ok = true;
+    partial.rows.push_back(parsed.rows.front());
+    const auto dropped = finish_table_read(partial, true);
+    CHECK(dropped.decision == ProcTableDecision::IoError);
+    CHECK(dropped.rows.empty());
+}
+
+TEST_CASE("fd 观察分类跳过单个消失项") {
+    FdObservationInput gone_entry;
+    gone_entry.observation = FdObservation::EntryGone;
+    CHECK(decide_fd_observation(gone_entry) == FdDecision::SkipEntry);
+
+    FdObservationInput denied;
+    denied.observation = FdObservation::DirDenied;
+    CHECK(decide_fd_observation(denied) == FdDecision::Permission);
+
+    FdObservationInput entry_denied;
+    entry_denied.observation = FdObservation::EntryDenied;
+    CHECK(decide_fd_observation(entry_denied) == FdDecision::Permission);
+
+    FdObservationInput dir_gone;
+    dir_gone.observation = FdObservation::DirGone;
+    dir_gone.process_exists = false;
+    CHECK(decide_fd_observation(dir_gone) == FdDecision::NotFound);
+
+    FdObservationInput dir_gone_alive;
+    dir_gone_alive.observation = FdObservation::DirGone;
+    dir_gone_alive.process_exists = true;
+    CHECK(decide_fd_observation(dir_gone_alive) == FdDecision::IoError);
+
+    FdObservationInput readdir_fail;
+    readdir_fail.observation = FdObservation::ReaddirError;
+    readdir_fail.process_exists = true;
+    CHECK(decide_fd_observation(readdir_fail) == FdDecision::IoError);
 }

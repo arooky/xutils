@@ -79,7 +79,22 @@ const char* json_command_cstr(std::string_view command) {
     if (command == "udp") {
         return "udp";
     }
+    if (command == "socket") {
+        return "socket";
+    }
     return "ownx";
+}
+
+nlohmann::json endpoint_json(const core::Endpoint& ep) {
+    nlohmann::json body;
+    body["address"] = ep.address;
+    body["port"] = ep.port;
+    if (ep.scope_id) {
+        body["scope_id"] = *ep.scope_id;
+    } else {
+        body["scope_id"] = nullptr;
+    }
+    return body;
 }
 
 nlohmann::json holders_json(const std::vector<core::HolderRecord>& holders) {
@@ -136,6 +151,33 @@ nlohmann::json result_json(const QueryResult& report) {
             {"name", report.process_name},
         };
     }
+    if (report.kind == QueryKind::Socket) {
+        nlohmann::json sockets = nlohmann::json::array();
+        for (const auto& rec : report.sockets) {
+            nlohmann::json item;
+            item["proto"] = rec.proto;
+            item["family"] = rec.family;
+            item["local"] = endpoint_json(rec.local);
+            if (rec.remote) {
+                item["remote"] = endpoint_json(*rec.remote);
+            } else {
+                item["remote"] = nullptr;
+            }
+            if (rec.state) {
+                item["state"] = *rec.state;
+            } else {
+                item["state"] = nullptr;
+            }
+            sockets.push_back(std::move(item));
+        }
+        return nlohmann::json{
+            {"platform", report.platform},
+            {"pid", report.pid},
+            {"name", report.process_name},
+            {"socket_count", report.socket_count},
+            {"sockets", std::move(sockets)},
+        };
+    }
     if (report.kind == QueryKind::Udp) {
         nlohmann::json holders = nlohmann::json::array();
         for (const auto& h : report.udp_holders) {
@@ -182,12 +224,14 @@ void write_error_envelope(std::ostream& out, std::string_view command, std::stri
 
 void write_query(std::ostream& out, std::ostream& err, const QueryResult& report, const RenderOptions& opts) {
     const char* cmd = json_command_cstr(report.command);
+    const bool keep_empty_sockets =
+        report.kind == QueryKind::Socket && report.error && report.error->code == "no_socket";
     if (opts.json) {
-        if (report.exit_code != 0) {
+        if (report.exit_code != 0 && !keep_empty_sockets) {
             dump(out, envelope(cmd, false, nullptr, report.error));
             return;
         }
-        dump(out, envelope(cmd, true, result_json(report), std::nullopt));
+        dump(out, envelope(cmd, report.exit_code == 0, result_json(report), report.error));
         return;
     }
 
@@ -204,9 +248,41 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
             err << "holder_count=" << report.holder_count << " platform=" << report.platform << '\n';
         } else if (report.kind == QueryKind::Service) {
             err << "pid=" << report.pid << " platform=" << report.platform << '\n';
+        } else if (report.kind == QueryKind::Socket) {
+            err << "pid=" << report.pid << " platform=" << report.platform
+                << " socket_count=" << report.socket_count << '\n';
         } else {
             err << "listener_count=" << report.listener_count << " platform=" << report.platform << '\n';
         }
+    }
+
+    if (report.kind == QueryKind::Socket) {
+        const bool with_peer = !opts.quiet;
+        const bool with_family = with_peer && opts.verbose > 0;
+        const bool color = with_peer && color_on(opts);
+        for (const auto& rec : report.sockets) {
+            if (color) {
+                out << "\x1b[32m" << rec.proto << "\x1b[0m";
+            } else {
+                out << rec.proto;
+            }
+            const bool ipv6 = rec.family == "ipv6";
+            out << '\t' << core::format_socket_endpoint(rec.local, ipv6);
+            if (with_peer) {
+                out << '\t';
+                if (rec.remote) {
+                    out << core::format_socket_endpoint(*rec.remote, ipv6);
+                } else {
+                    out << '-';
+                }
+                out << '\t' << (rec.state ? *rec.state : "-");
+                if (with_family) {
+                    out << '\t' << rec.family;
+                }
+            }
+            out << '\n';
+        }
+        return;
     }
 
     if (report.kind == QueryKind::Pid) {

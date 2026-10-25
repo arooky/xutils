@@ -286,7 +286,50 @@ output::QueryResult exec_udp(const GlobalOptions& opts) {
     return report;
 }
 
+output::QueryResult exec_socket(const GlobalOptions& opts) {
+    output::QueryResult report;
+    report.kind = output::QueryKind::Socket;
+    report.command = "socket";
+
+    if (opts.pid_text.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少 PID"};
+        return report;
+    }
+
+    const auto parsed = core::parse_pid(opts.pid_text);
+    if (!parsed.ok) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
+        return report;
+    }
+    report.pid = parsed.pid;
+
+    const auto snap = core::take_socket_snapshot(parsed.pid);
+    report.platform = snap.platform;
+    report.process_name = snap.name;
+    if (!snap.ok) {
+        report.exit_code = snap.exit_code;
+        report.error = output::ErrorInfo{snap.error_code, snap.error_message};
+        return report;
+    }
+
+    report.sockets = snap.sockets;
+    report.socket_count = static_cast<int>(report.sockets.size());
+    if (report.sockets.empty()) {
+        report.exit_code = core::kExitNo;
+        report.error = output::ErrorInfo{"no_socket",
+                                         "进程 " + std::to_string(parsed.pid) + " 没有可见的 TCP/UDP 端点"};
+        return report;
+    }
+    report.exit_code = core::kExitOk;
+    return report;
+}
+
 output::QueryResult exec_query(const GlobalOptions& opts) {
+    if (opts.mode == QueryMode::Socket) {
+        return exec_socket(opts);
+    }
     if (opts.mode == QueryMode::File) {
         return exec_file(opts);
     }

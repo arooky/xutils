@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <istream>
 #include <string>
 #include <vector>
 
@@ -218,31 +219,341 @@ std::optional<ProcTcpRow> parse_proc_net_tcp_line(std::string_view line, bool ip
         return std::nullopt;
     }
 
+    const auto remote = tokens[2];
+    const auto remote_colon = remote.rfind(':');
+    if (remote_colon == std::string_view::npos || remote_colon == 0 || remote_colon + 1 >= remote.size()) {
+        return std::nullopt;
+    }
+    const auto remote_addr_hex = remote.substr(0, remote_colon);
+    const auto remote_port_hex = remote.substr(remote_colon + 1);
+    unsigned int remote_port_raw = 0;
+    if (!parse_hex_u32(remote_port_hex, remote_port_raw) || remote_port_raw > 65535) {
+        return std::nullopt;
+    }
+
     ProcTcpRow row;
     row.local_port = static_cast<std::uint16_t>(port_raw);
+    row.remote_port = static_cast<std::uint16_t>(remote_port_raw);
     row.inode = inode;
+    row.state = state_raw;
     row.listen = (state_raw == 0x0A);
     if (ipv6) {
         if (addr_hex.size() != 32) {
             return std::nullopt;
         }
+        if (remote_addr_hex.size() != 32) {
+            return std::nullopt;
+        }
         row.family = "ipv6";
         row.address = ipv6_from_hex32(addr_hex);
-        if (row.address.empty()) {
+        row.remote_address = ipv6_from_hex32(remote_addr_hex);
+        if (row.address.empty() || row.remote_address.empty()) {
             return std::nullopt;
         }
     } else {
-        if (addr_hex.size() != 8) {
+        if (addr_hex.size() != 8 || remote_addr_hex.size() != 8) {
             return std::nullopt;
         }
         unsigned int ip_raw = 0;
-        if (!parse_hex_u32(addr_hex, ip_raw)) {
+        unsigned int remote_ip_raw = 0;
+        if (!parse_hex_u32(addr_hex, ip_raw) || !parse_hex_u32(remote_addr_hex, remote_ip_raw)) {
             return std::nullopt;
         }
         row.family = "ipv4";
         row.address = ipv4_from_le_hex(ip_raw);
+        row.remote_address = ipv4_from_le_hex(remote_ip_raw);
     }
     return row;
+}
+
+namespace {
+
+int cmp_scope(const std::optional<std::uint32_t>& a, const std::optional<std::uint32_t>& b) {
+    if (!a && !b) {
+        return 0;
+    }
+    if (!a) {
+        return -1;
+    }
+    if (!b) {
+        return 1;
+    }
+    if (*a < *b) {
+        return -1;
+    }
+    if (*a > *b) {
+        return 1;
+    }
+    return 0;
+}
+
+int cmp_endpoint(const Endpoint& a, const Endpoint& b) {
+    if (a.address != b.address) {
+        return a.address < b.address ? -1 : 1;
+    }
+    if (a.port != b.port) {
+        return a.port < b.port ? -1 : 1;
+    }
+    return cmp_scope(a.scope_id, b.scope_id);
+}
+
+int cmp_optional_endpoint(const std::optional<Endpoint>& a, const std::optional<Endpoint>& b) {
+    if (!a && !b) {
+        return 0;
+    }
+    if (!a) {
+        return -1;
+    }
+    if (!b) {
+        return 1;
+    }
+    return cmp_endpoint(*a, *b);
+}
+
+int cmp_state(const std::optional<std::string>& a, const std::optional<std::string>& b) {
+    if (!a && !b) {
+        return 0;
+    }
+    if (!a) {
+        return -1;
+    }
+    if (!b) {
+        return 1;
+    }
+    if (*a == *b) {
+        return 0;
+    }
+    return *a < *b ? -1 : 1;
+}
+
+int proto_rank(const std::string& proto) {
+    if (proto == "tcp") {
+        return 0;
+    }
+    if (proto == "udp") {
+        return 1;
+    }
+    return 2;
+}
+
+int family_rank(const std::string& family) {
+    if (family == "ipv4") {
+        return 0;
+    }
+    if (family == "ipv6") {
+        return 1;
+    }
+    return 2;
+}
+
+bool socket_less(const SocketRecord& a, const SocketRecord& b) {
+    const int pr = proto_rank(a.proto) - proto_rank(b.proto);
+    if (pr != 0) {
+        return pr < 0;
+    }
+    if (a.proto != b.proto) {
+        return a.proto < b.proto;
+    }
+    const int fr = family_rank(a.family) - family_rank(b.family);
+    if (fr != 0) {
+        return fr < 0;
+    }
+    if (a.family != b.family) {
+        return a.family < b.family;
+    }
+    if (const int c = cmp_endpoint(a.local, b.local); c != 0) {
+        return c < 0;
+    }
+    if (const int c = cmp_optional_endpoint(a.remote, b.remote); c != 0) {
+        return c < 0;
+    }
+    return cmp_state(a.state, b.state) < 0;
+}
+
+bool socket_same(const SocketRecord& a, const SocketRecord& b) {
+    return !socket_less(a, b) && !socket_less(b, a);
+}
+
+bool line_blank(std::string_view line) {
+    return line.find_first_not_of(" \t\r") == std::string_view::npos;
+}
+
+}  // namespace
+
+std::string tcp_state_name(TcpStatePlatform platform, unsigned raw) {
+    if (platform == TcpStatePlatform::Windows) {
+        switch (raw) {
+        case 1:
+            return "CLOSED";
+        case 2:
+            return "LISTEN";
+        case 3:
+            return "SYN_SENT";
+        case 4:
+            return "SYN_RECV";
+        case 5:
+            return "ESTABLISHED";
+        case 6:
+            return "FIN_WAIT_1";
+        case 7:
+            return "FIN_WAIT_2";
+        case 8:
+            return "CLOSE_WAIT";
+        case 9:
+            return "CLOSING";
+        case 10:
+            return "LAST_ACK";
+        case 11:
+            return "TIME_WAIT";
+        case 12:
+            return "DELETE_TCB";
+        default:
+            return "UNKNOWN_" + std::to_string(raw);
+        }
+    }
+    switch (raw) {
+    case 1:
+        return "ESTABLISHED";
+    case 2:
+        return "SYN_SENT";
+    case 3:
+        return "SYN_RECV";
+    case 4:
+        return "FIN_WAIT_1";
+    case 5:
+        return "FIN_WAIT_2";
+    case 6:
+        return "TIME_WAIT";
+    case 7:
+        return "CLOSED";
+    case 8:
+        return "CLOSE_WAIT";
+    case 9:
+        return "LAST_ACK";
+    case 10:
+        return "LISTEN";
+    case 11:
+        return "CLOSING";
+    case 12:
+        return "NEW_SYN_RECV";
+    default:
+        return "UNKNOWN_" + std::to_string(raw);
+    }
+}
+
+bool tcp_state_is_listen(TcpStatePlatform platform, unsigned raw) {
+    return tcp_state_name(platform, raw) == "LISTEN";
+}
+
+SocketRecord socket_record_from_proc(const ProcTcpRow& row, bool udp) {
+    SocketRecord rec;
+    rec.proto = udp ? "udp" : "tcp";
+    rec.family = row.family;
+    rec.local.address = row.address;
+    rec.local.port = row.local_port;
+    if (udp) {
+        return rec;
+    }
+    rec.state = tcp_state_name(TcpStatePlatform::Linux, row.state);
+    if (tcp_state_is_listen(TcpStatePlatform::Linux, row.state)) {
+        return rec;
+    }
+    Endpoint remote;
+    remote.address = row.remote_address;
+    remote.port = row.remote_port;
+    rec.remote = std::move(remote);
+    return rec;
+}
+
+std::string socket_table_path(std::uint32_t pid, std::string_view leaf) {
+    return "/proc/" + std::to_string(pid) + "/net/" + std::string(leaf);
+}
+
+ProcTableDecision decide_proc_table(const ProcTableOpenInput& in) {
+    if (in.open == ProcTableOpen::Opened) {
+        return ProcTableDecision::Read;
+    }
+    if (!in.process_exists) {
+        return ProcTableDecision::NotFound;
+    }
+    if (in.open == ProcTableOpen::Denied) {
+        return ProcTableDecision::Permission;
+    }
+    if (in.open == ProcTableOpen::NoEntry && in.ipv6 && in.net_dir_exists) {
+        return ProcTableDecision::EmptyUnsupported;
+    }
+    return ProcTableDecision::IoError;
+}
+
+ProcTableParseResult parse_proc_net_table(std::istream& in, bool ipv6) {
+    ProcTableParseResult result;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line_blank(line) || line.find("local_address") != std::string::npos) {
+            continue;
+        }
+        auto parsed = parse_proc_net_tcp_line(line, ipv6);
+        if (!parsed) {
+            result.io_error = true;
+            result.rows.clear();
+            return result;
+        }
+        result.rows.push_back(std::move(*parsed));
+    }
+    if (in.bad()) {
+        result.io_error = true;
+        result.rows.clear();
+        return result;
+    }
+    result.ok = true;
+    return result;
+}
+
+LoadedTable finish_table_read(ProcTableParseResult parsed, bool stream_bad) {
+    LoadedTable loaded;
+    if (stream_bad || parsed.io_error || !parsed.ok) {
+        loaded.decision = ProcTableDecision::IoError;
+        return loaded;
+    }
+    loaded.decision = ProcTableDecision::Read;
+    loaded.rows = std::move(parsed.rows);
+    return loaded;
+}
+
+FdDecision decide_fd_observation(const FdObservationInput& in) {
+    switch (in.observation) {
+    case FdObservation::Opened:
+        return FdDecision::Continue;
+    case FdObservation::EntryGone:
+        return FdDecision::SkipEntry;
+    case FdObservation::DirDenied:
+    case FdObservation::EntryDenied:
+        return FdDecision::Permission;
+    case FdObservation::DirGone:
+    case FdObservation::DirOther:
+    case FdObservation::ReaddirError:
+    case FdObservation::EntryOther:
+        if (!in.process_exists && (in.observation == FdObservation::DirGone ||
+                                   in.observation == FdObservation::DirOther ||
+                                   in.observation == FdObservation::ReaddirError)) {
+            return FdDecision::NotFound;
+        }
+        return FdDecision::IoError;
+    }
+    return FdDecision::IoError;
+}
+
+std::string format_socket_endpoint(const Endpoint& ep, bool ipv6) {
+    const std::string port = std::to_string(ep.port);
+    if (!ipv6) {
+        return ep.address + ":" + port;
+    }
+    std::string body = ep.address;
+    if (ep.scope_id && *ep.scope_id != 0) {
+        body.push_back('%');
+        body += std::to_string(*ep.scope_id);
+    }
+    return "[" + body + "]:" + port;
 }
 
 void sort_and_unique(std::vector<ListenerRecord>& listeners) {
@@ -306,6 +617,11 @@ void sort_and_unique_udp_holders(std::vector<UdpHolderRecord>& holders) {
                                   return a.pid == b.pid && a.family == b.family && a.address == b.address;
                               }),
                   holders.end());
+}
+
+void sort_and_unique_sockets(std::vector<SocketRecord>& sockets) {
+    std::sort(sockets.begin(), sockets.end(), socket_less);
+    sockets.erase(std::unique(sockets.begin(), sockets.end(), socket_same), sockets.end());
 }
 
 }  // namespace ownx::core

@@ -14,7 +14,7 @@ struct ErrorInfo {
     std::string message;
 };
 
-enum class QueryKind { Port, File, Dll, Pid, Service, Udp };
+enum class QueryKind { Port, File, Dll, Pid, Service, Udp, Socket };
 
 struct QueryResult {
     QueryKind kind = QueryKind::Port;
@@ -32,6 +32,8 @@ struct QueryResult {
     std::vector<core::HolderRecord> holders;
     std::vector<core::PidListenerRecord> pid_listeners;
     std::vector<core::UdpHolderRecord> udp_holders;
+    int socket_count = 0;
+    std::vector<core::SocketRecord> sockets;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
 };

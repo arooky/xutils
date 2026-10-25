@@ -65,13 +65,29 @@ int run(int argc, char** argv) {
         argv_u8.emplace_back(argv[i] != nullptr ? argv[i] : "");
     }
 #endif
-    for (std::size_t i = 1; i < argv_u8.size(); ++i) {
-        if (argv_u8[i] == "--") {
-            break;
+    std::vector<std::string> parse_args;
+    parse_args.reserve(argv_u8.size());
+    bool end_opts = false;
+    bool saw_command = false;
+    for (std::size_t i = 0; i < argv_u8.size(); ++i) {
+        const std::string& arg = argv_u8[i];
+        if (i > 0 && !end_opts && arg == "--") {
+            end_opts = true;
+            parse_args.push_back(arg);
+            continue;
         }
-        if (argv_u8[i] == "--json") {
+        if (i > 0 && !end_opts && arg == "--json") {
             opts.json = true;
+            continue;
         }
+        if (i > 0 && !end_opts && !saw_command && !arg.empty() && arg[0] != '-') {
+            saw_command = true;
+            if (arg == "socket") {
+                opts.mode = QueryMode::Socket;
+                opts.command = "socket";
+            }
+        }
+        parse_args.push_back(arg);
     }
 
     CLI::App app{std::string(kHelpDescription)};
@@ -121,6 +137,13 @@ int run(int argc, char** argv) {
         opts.command = "pid";
     });
 
+    auto* socket_cmd = app.add_subcommand("socket", "查询指定进程的 TCP/UDP 端点与 TCP 状态");
+    socket_cmd->add_option("pid", opts.pid_text, "进程 PID")->required();
+    socket_cmd->callback([&]() {
+        opts.mode = QueryMode::Socket;
+        opts.command = "socket";
+    });
+
     auto* service_cmd = app.add_subcommand("service", "查询指定服务对应的进程");
     service_cmd->add_option("name", opts.service_text, "服务名")->required();
     service_cmd->callback([&]() {
@@ -130,8 +153,8 @@ int run(int argc, char** argv) {
 
     try {
         std::vector<char*> argv_ptr;
-        argv_ptr.reserve(argv_u8.size());
-        for (auto& s : argv_u8) {
+        argv_ptr.reserve(parse_args.size());
+        for (auto& s : parse_args) {
             argv_ptr.push_back(s.data());
         }
         app.parse(static_cast<int>(argv_ptr.size()), argv_ptr.data());

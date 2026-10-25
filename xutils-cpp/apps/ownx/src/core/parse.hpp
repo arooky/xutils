@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <iosfwd>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -34,6 +35,24 @@ struct UdpHolderRecord {
     std::string address;
     std::string family;
 };
+
+// 端点。scope_id 无值表示 JSON null：IPv4 恒为 null；Linux procfs 未提供时为 null。
+struct Endpoint {
+    std::string address;
+    std::uint16_t port = 0;
+    std::optional<std::uint32_t> scope_id;
+};
+
+// 一条可见的 TCP/UDP 记录。UDP 的 remote 与 state 保持无值。TCP LISTEN 的 remote 无值。
+struct SocketRecord {
+    std::string proto;
+    std::string family;
+    Endpoint local;
+    std::optional<Endpoint> remote;
+    std::optional<std::string> state;
+};
+
+enum class TcpStatePlatform { Windows, Linux };
 
 struct ParsePortResult {
     bool ok = false;
@@ -70,6 +89,49 @@ struct ProcTcpRow {
     std::string family;
     unsigned long long inode = 0;
     bool listen = false;
+    std::uint16_t remote_port = 0;
+    std::string remote_address;
+    unsigned state = 0;
+};
+
+enum class ProcTableOpen { Opened, Denied, NoEntry, Other };
+
+struct ProcTableOpenInput {
+    ProcTableOpen open = ProcTableOpen::Opened;
+    bool ipv6 = false;
+    bool process_exists = true;
+    bool net_dir_exists = true;
+};
+
+enum class ProcTableDecision { Read, EmptyUnsupported, NotFound, Permission, IoError };
+
+enum class FdObservation {
+    Opened,
+    DirDenied,
+    DirGone,
+    DirOther,
+    EntryGone,
+    EntryDenied,
+    EntryOther,
+    ReaddirError
+};
+
+struct FdObservationInput {
+    FdObservation observation = FdObservation::Opened;
+    bool process_exists = true;
+};
+
+enum class FdDecision { Continue, SkipEntry, NotFound, Permission, IoError };
+
+struct ProcTableParseResult {
+    bool ok = false;
+    bool io_error = false;
+    std::vector<ProcTcpRow> rows;
+};
+
+struct LoadedTable {
+    ProcTableDecision decision = ProcTableDecision::IoError;
+    std::vector<ProcTcpRow> rows;
 };
 
 ParsePortResult parse_port(std::string_view text);
@@ -87,7 +149,31 @@ ParseModuleResult parse_module_name(std::string_view text);
 ParseServiceResult parse_service_name(std::string_view text);
 
 // 解析 /proc/net/tcp 或 tcp6 的数据行（跳过表头）。纯函数，无 I/O。
+// 同时解析远端与原始状态值；调用方按平台状态表解释，不得混用。
 std::optional<ProcTcpRow> parse_proc_net_tcp_line(std::string_view line, bool ipv6);
+
+// 按平台官方数值表映射大写状态名。未知值为 UNKNOWN_<十进制>。
+std::string tcp_state_name(TcpStatePlatform platform, unsigned raw);
+bool tcp_state_is_listen(TcpStatePlatform platform, unsigned raw);
+
+// 由 proc 行生成可见记录。UDP 不填远端与状态；TCP LISTEN 不填远端。scope 保持 null。
+SocketRecord socket_record_from_proc(const ProcTcpRow& row, bool udp);
+
+// 目标进程当前网络命名空间里的表路径，不是调用方的 /proc/net。
+std::string socket_table_path(std::uint32_t pid, std::string_view leaf);
+
+// 打开失败的分类。IPv6 表缺失只在进程仍在且 net 目录仍在时视为该协议不支持。
+ProcTableDecision decide_proc_table(const ProcTableOpenInput& in);
+
+// 流读完且解析成功才保留行。中途失败或异常数据行丢弃已读行。
+ProcTableParseResult parse_proc_net_table(std::istream& in, bool ipv6);
+LoadedTable finish_table_read(ProcTableParseResult parsed, bool stream_bad);
+
+// fd 观察分类。单个 fd 消失可跳过；目录消失、拒绝和 readdir 失败不得变成空结果。
+FdDecision decide_fd_observation(const FdObservationInput& in);
+
+// IPv6 带方括号；非零 scope 才附加 %scope。无端点时由调用方显示 '-'。
+std::string format_socket_endpoint(const Endpoint& ep, bool ipv6);
 
 // 按 pid 升序、family（ipv4 先于 ipv6）、address 字典序；同 pid+family+address 去重。
 void sort_and_unique(std::vector<ListenerRecord>& listeners);
@@ -100,5 +186,9 @@ void sort_and_unique_pid_listeners(std::vector<PidListenerRecord>& listeners);
 
 // 按 pid 升序、family（ipv4 先于 ipv6）、address 字典序；同 pid+family+address 去重。
 void sort_and_unique_udp_holders(std::vector<UdpHolderRecord>& holders);
+
+// tcp 先于 udp，ipv4 先于 ipv6；端点按地址 Ordinal、数值端口、scope（null 在前）；再按 state（null 在前）。
+// 按这些可见字段去重。条数是输出记录数，不是内核 socket 对象数。
+void sort_and_unique_sockets(std::vector<SocketRecord>& sockets);
 
 }  // namespace ownx::core
