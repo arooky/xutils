@@ -112,6 +112,9 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 
 	if len(rest) == 1 && rest[0] == "-" {
 		if opts.RepeatPresent || opts.CompareSystem {
+			// 这条预校验失败在进入 runBatch 之前就写错误。写出期间接管 SIGPIPE，返回前恢复。
+			stopPipe := armPipeSignals()
+			defer stopPipe()
 			return emitFatal(stdout, stderr, opts, &core.Error{
 				Code:    core.CodeUsageError,
 				Message: "stdin 批量不能与显式 --repeat 或 --compare-system 同用",
@@ -152,6 +155,7 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 }
 
 // runBatch 在参数已经校验通过之后读取全部名字，再逐名查询。
+// 读取或名字预校验失败时，错误输出与后面的查询输出一样，只在本次写出期间接管 SIGPIPE，返回前恢复默认处置。
 func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, types []string, timeout time.Duration, server string, stderrIsTTY bool, lookups core.Lookups, base context.Context) int {
 	names, errObj := core.ReadNames(stdin)
 	if errObj != nil {
@@ -159,6 +163,8 @@ func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, types []s
 		if errObj.Code == core.CodeIOError {
 			code = core.ExitNo
 		}
+		stopPipe := armPipeSignals()
+		defer stopPipe()
 		return emitFatal(stdout, stderr, opts, errObj, code, true)
 	}
 

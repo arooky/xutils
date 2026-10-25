@@ -4,6 +4,8 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -14,7 +16,9 @@ import (
 
 	"github.com/miekg/dns"
 
+	"github.com/xutils/xutils-go/internal/dnsx/core"
 	"github.com/xutils/xutils-go/internal/dnsx/dnstest"
+	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
 func TestExec_SigTermDuringLastUDPRead(t *testing.T) {
@@ -165,7 +169,7 @@ func TestExec_BrokenStdoutBeforeStart(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatal(err)
 	}
-	waitErr := cmd.Wait()
+	waitErr := waitOwnProcess(t, cmd)
 	ee, ok := waitErr.(*exec.ExitError)
 	if !ok || ee.ExitCode() != 1 {
 		t.Fatalf("断管应退出 1，得到 %v stderr=%q", waitErr, errb.String())
@@ -180,5 +184,251 @@ func TestExec_BrokenStdoutBeforeStart(t *testing.T) {
 	defer queries.Unlock()
 	if n != 1 {
 		t.Fatalf("写失败后不得查询第二项，queries=%d", n)
+	}
+}
+
+const pipeWaitLimit = 3 * time.Second
+
+// waitOwnProcess 等待本次启动的子进程。超时只杀掉这个进程，不碰同机其它进程。
+func waitOwnProcess(t *testing.T, cmd *exec.Cmd) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.Wait()
+	}()
+	timer := time.NewTimer(pipeWaitLimit)
+	defer timer.Stop()
+	select {
+	case err := <-done:
+		return err
+	case <-timer.C:
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		<-done
+		t.Fatalf("自建子进程超过 %s 未退出", pipeWaitLimit)
+		return nil
+	}
+}
+
+func assertChildStatus(t *testing.T, cmd *exec.Cmd, waitErr error, want int) {
+	t.Helper()
+	if cmd.ProcessState == nil {
+		t.Fatalf("子进程没有 ProcessState，wait=%v", waitErr)
+	}
+	status, ok := cmd.ProcessState.Sys().(syscall.WaitStatus)
+	if !ok {
+		t.Fatalf("缺少 WaitStatus，wait=%v", waitErr)
+	}
+	if status.Signaled() {
+		sig := status.Signal()
+		t.Fatalf("子进程被信号 %s 杀死（shell 常把它记成 %d，不能把包装脚本的退出码当成结果）；wait=%v", sig, 128+int(sig), waitErr)
+	}
+	if !status.Exited() || status.ExitStatus() != want {
+		t.Fatalf("退出状态=%d，期望 %d；wait=%v", status.ExitStatus(), want, waitErr)
+	}
+}
+
+// runBatchPipe 用真实匿名管道跑批处理。断管时父端先关读端，启动后再释放自己的写端。
+// 直接 exec 子进程，不用 shell 管道，避免包装命令把 141 或 0 当成 dnsx 的结果。
+func runBatchPipe(t *testing.T, bin, addr string, stdin io.Reader, jsonMode, broken bool, extra []string) (stdout, stderr string, cmd *exec.Cmd, waitErr error) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--type", "A", "--timeout", "1s", "--server", addr}
+	if jsonMode {
+		args = append(args, "--json")
+	}
+	args = append(args, extra...)
+	args = append(args, "-")
+	cmd = exec.Command(bin, args...)
+	cmd.Stdin = stdin
+	var errb bytes.Buffer
+	cmd.Stderr = &errb
+	if broken {
+		if err := r.Close(); err != nil {
+			_ = w.Close()
+			t.Fatal(err)
+		}
+		r = nil
+	}
+	cmd.Stdout = w
+	if err := cmd.Start(); err != nil {
+		if r != nil {
+			_ = r.Close()
+		}
+		_ = w.Close()
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		if r != nil {
+			_ = r.Close()
+		}
+		if cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
+		t.Fatal(err)
+	}
+	waitErr = waitOwnProcess(t, cmd)
+	if r != nil {
+		var buf bytes.Buffer
+		if _, rerr := buf.ReadFrom(r); rerr != nil {
+			_ = r.Close()
+			t.Fatal(rerr)
+		}
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+		stdout = buf.String()
+	}
+	stderr = errb.String()
+	return stdout, stderr, cmd, waitErr
+}
+
+func TestExec_BatchPrecheckPipes(t *testing.T) {
+	bin := buildDnsx(t)
+	var mu sync.Mutex
+	var queries int
+	h := func(w dns.ResponseWriter, r *dns.Msg) {
+		mu.Lock()
+		queries++
+		mu.Unlock()
+		dnstest.Handler(w, r)
+	}
+	addr, stop, err := dnstest.Listen(h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+
+	dirStdin := func(t *testing.T) io.Reader {
+		t.Helper()
+		f, err := os.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = f.Close() })
+		return f
+	}
+	text := func(s string) func(*testing.T) io.Reader {
+		return func(*testing.T) io.Reader { return strings.NewReader(s) }
+	}
+
+	cases := []struct {
+		name    string
+		json    bool
+		broken  bool
+		extra   []string
+		stdin   func(*testing.T) io.Reader
+		want    int
+		queries int
+		has     []string
+		lacks   []string
+		code    string
+	}{
+		{
+			name: "json empty closed", json: true, broken: true,
+			stdin: text(""), want: 1, queries: 0,
+			has: []string{"没有有效主机名", "输出错误（io_error）"},
+		},
+		{
+			name: "json nbsp closed", json: true, broken: true,
+			stdin: text("ok.test\nbad\u00a0name\n"), want: 1, queries: 0,
+			has: []string{"含空白", "输出错误（io_error）"},
+		},
+		{
+			name: "json empty open", json: true, broken: false,
+			stdin: text(""), want: core.ExitInvalidInput, queries: 0,
+			has: []string{"没有有效主机名"}, lacks: []string{"输出错误"},
+			code: core.CodeInvalidInput,
+		},
+		{
+			name: "json nbsp open", json: true, broken: false,
+			stdin: text("ok.test\nbad\u00a0name\n"), want: core.ExitInvalidInput, queries: 0,
+			has: []string{"含空白"}, lacks: []string{"输出错误"},
+			code: core.CodeInvalidInput,
+		},
+		{
+			name: "human empty closed", json: false, broken: true,
+			stdin: text(""), want: core.ExitInvalidInput, queries: 0,
+			has: []string{"没有有效主机名"}, lacks: []string{"输出错误"},
+		},
+		{
+			name: "human nbsp closed", json: false, broken: true,
+			stdin: text("ok.test\nbad\u00a0name\n"), want: core.ExitInvalidInput, queries: 0,
+			has: []string{"含空白"}, lacks: []string{"输出错误"},
+		},
+		{
+			name: "json read error open", json: true, broken: false,
+			stdin: dirStdin, want: core.ExitNo, queries: 0,
+			has: []string{"读取 stdin 失败"}, lacks: []string{"输出错误"},
+			code: core.CodeIOError,
+		},
+		{
+			name: "json read error closed", json: true, broken: true,
+			stdin: dirStdin, want: core.ExitNo, queries: 0,
+			has: []string{"读取 stdin 失败", "输出错误（io_error）"},
+		},
+		{
+			name: "human read error closed", json: false, broken: true,
+			stdin: dirStdin, want: core.ExitNo, queries: 0,
+			has: []string{"读取 stdin 失败"}, lacks: []string{"输出错误"},
+		},
+		{
+			name: "json repeat closed", json: true, broken: true,
+			extra: []string{"--repeat", "2"}, stdin: text("dnsx-stub.test\n"),
+			want: core.ExitNo, queries: 0,
+			has: []string{"不能与", "输出错误（io_error）"},
+		},
+		{
+			name: "json repeat open", json: true, broken: false,
+			extra: []string{"--repeat", "2"}, stdin: text("dnsx-stub.test\n"),
+			want: core.ExitUsage, queries: 0,
+			has: []string{"不能与"}, lacks: []string{"输出错误"},
+			code: core.CodeUsageError,
+		},
+		{
+			name: "human valid closed", json: false, broken: true,
+			stdin: text("dnsx-stub.test\ndnsx-stub.test\n"),
+			want:  core.ExitNo, queries: 1,
+			has: []string{"输出错误（io_error）"},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			mu.Lock()
+			queries = 0
+			mu.Unlock()
+			stdout, stderr, cmd, waitErr := runBatchPipe(t, bin, addr, c.stdin(t), c.json, c.broken, c.extra)
+			assertChildStatus(t, cmd, waitErr, c.want)
+			for _, frag := range c.has {
+				if !strings.Contains(stderr, frag) {
+					t.Fatalf("stderr 缺少 %q：%q\nstdout=%q", frag, stderr, stdout)
+				}
+			}
+			for _, frag := range c.lacks {
+				if strings.Contains(stderr, frag) {
+					t.Fatalf("stderr 不应含 %q：%q", frag, stderr)
+				}
+			}
+			if c.code != "" {
+				var env output.Envelope
+				if err := json.Unmarshal([]byte(stdout), &env); err != nil {
+					t.Fatalf("json: %v\n%s", err, stdout)
+				}
+				if env.Version != core.Version || env.OK || env.Result != nil || env.Error == nil || env.Error.Code != c.code {
+					t.Fatalf("env=%+v", env)
+				}
+			}
+			mu.Lock()
+			got := queries
+			mu.Unlock()
+			if got != c.queries {
+				t.Fatalf("stub 请求数=%d，期望 %d；stderr=%q", got, c.queries, stderr)
+			}
+		})
 	}
 }

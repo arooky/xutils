@@ -359,7 +359,7 @@ func TestSingleNameStaysIndentedJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.10.1" || !env.OK {
+	if env.Version != "0.10.2" || !env.OK {
 		t.Fatalf("%+v", env)
 	}
 
@@ -373,6 +373,58 @@ func TestSingleNameStaysIndentedJSON(t *testing.T) {
 	}}, " - ")
 	if dashExit != core.ExitOK || calls != 1 {
 		t.Fatalf("trim 后的 - 不是批量开关：exit=%d calls=%d", dashExit, calls)
+	}
+}
+
+func TestBatchReadErrorStdoutFailureKeepsInputClass(t *testing.T) {
+	for _, jsonMode := range []bool{false, true} {
+		var calls int
+		args := []string{"--type", "A", "-"}
+		if jsonMode {
+			args = []string{"--json", "--type", "A", "-"}
+		}
+		var errb bytes.Buffer
+		exit := run(args, failWriter{}, &errb, &scriptedReader{ops: []readOp{
+			{data: "ok.test\n"},
+			{err: errors.New("stdin exploded")},
+		}}, false, core.Lookups{IP: func(context.Context, string, string) ([]net.IP, error) {
+			calls++
+			return nil, nil
+		}}, nil)
+		if calls != 0 {
+			t.Fatalf("json=%v 读取错误不得查询，调用了 %d 次", jsonMode, calls)
+		}
+		if exit != core.ExitNo {
+			t.Fatalf("json=%v exit=%d err=%q", jsonMode, exit, errb.String())
+		}
+		if !strings.Contains(errb.String(), "读取 stdin 失败") {
+			t.Fatalf("json=%v 应保留读取错误分类：%q", jsonMode, errb.String())
+		}
+		if strings.Contains(errb.String(), "invalid_input") {
+			t.Fatalf("json=%v 不得改写成输入无效：%q", jsonMode, errb.String())
+		}
+		hasOutput := strings.Contains(errb.String(), "输出错误（io_error）")
+		if jsonMode != hasOutput {
+			t.Fatalf("json=%v 输出错误出现=%v stderr=%q", jsonMode, hasOutput, errb.String())
+		}
+	}
+}
+
+func TestBatchPrecheckWriteFailureIsOutputError(t *testing.T) {
+	var calls int
+	var errb bytes.Buffer
+	exit := run([]string{"--json", "-"}, failWriter{}, &errb, strings.NewReader(""), false, core.Lookups{IP: func(context.Context, string, string) ([]net.IP, error) {
+		calls++
+		return nil, nil
+	}}, nil)
+	if calls != 0 {
+		t.Fatalf("预校验失败不得查询，调用了 %d 次", calls)
+	}
+	if exit != core.ExitNo {
+		t.Fatalf("stdout 写失败应盖过输入错误，exit=%d err=%q", exit, errb.String())
+	}
+	if !strings.Contains(errb.String(), "没有有效主机名") || !strings.Contains(errb.String(), "输出错误（io_error）") {
+		t.Fatalf("stderr=%q", errb.String())
 	}
 }
 

@@ -26,7 +26,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.10.1","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.10.2","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
@@ -106,5 +106,6 @@ const helpExamples = `示例：
   130 收到 SIGINT，停止查找（批量不再查询后续名字）
   143 收到 SIGTERM，停止查找（批量不再查询后续名字）
   stdout 断管走写失败（退出码 1，stderr 说明 io_error），不用信号 141 结束；已开始的批量不再查询后续名字
+  批量读取或预校验失败后的错误写出同样如此，返回前恢复默认处置；此时不发 DNS。stdout 正常时全空或坏行仍是 3，读取失败仍是 1
 
 `
