@@ -136,8 +136,10 @@ function Format-CommandLine {
 <# 依次尝试 Debug / Release 输出目录，返回首个存在的可执行文件 #>
 function Resolve-ToolPath {
     param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Executable)
+    # Windows 产物带 .exe；Linux/macOS 的 Native 与普通构建都没有这个后缀。
+    $fileName = $IsWindows ? "$Executable.exe" : $Executable
     foreach ($configuration in 'Debug', 'Release') {
-        $candidate = Join-Path $DotnetRoot "src\$Project\bin\$configuration\net10.0\$Executable.exe"
+        $candidate = Join-Path $DotnetRoot "src/$Project/bin/$configuration/net10.0/$fileName"
         if (Test-Path -LiteralPath $candidate) { return $candidate }
     }
     return $null
@@ -1116,7 +1118,7 @@ if ($needJsoncheck) {
 
     Invoke-Case -Name '--version 输出' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.6.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.6.1' }
 
     Invoke-Case -Name '合法对象文件' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @($jsonObject) `
@@ -1128,7 +1130,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.6.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.6.1' -and
                 $o.command -eq 'jsoncheck' -and $null -eq $o.error -and
                 $o.result.valid -eq $true -and $o.result.root_kind -eq 'object'
         }
@@ -1194,12 +1196,35 @@ if ($needJsoncheck) {
         -StdIn @('{"a":{"b":1}}') `
         -Validate { param($r) $r.StdOut.TrimEnd() -eq '1' }
 
+    Invoke-Case -Name '--get 引用重复成员失败' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('--json', '--get', '/a', $jsonDup) `
+        -RequiresPath $jsonDup `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $names = @($o.result.PSObject.Properties.Name)
+            $o.ok -eq $false -and $o.version -eq '0.6.1' -and $o.error.code -eq 'ambiguous_pointer' -and
+                $o.result.valid -eq $false -and $null -eq $o.result.line -and $null -eq $o.result.column -and
+                $names -notcontains 'get' -and $o.result.message -match 'not unique' -and
+                $o.result.message -notmatch '"a":'
+        }
+
+    Invoke-Case -Name '--get 未引用的重复键仍成功' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--get', '/ok', '-') `
+        -StdIn @('{"a":1,"a":2,"ok":3}') `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq '3' }
+
+    Invoke-Case -Name '--get 空 pointer 不拒绝内部重复键' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--get', '', $jsonDup) `
+        -RequiresPath $jsonDup `
+        -UseArgumentList `
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq '{"a":1,"a":2}' }
+
     Invoke-Case -Name '--expect-type 根类型相符' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @('--expect-type', 'object', '--json', $jsonObject) `
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.6.0' -and $o.result.valid -eq $true -and
+            $o.ok -eq $true -and $o.version -eq '0.6.1' -and $o.result.valid -eq $true -and
                 $o.result.root_kind -eq 'object' -and $o.result.expected_type -eq 'object' -and
                 $null -eq $o.error
         }
@@ -1223,7 +1248,7 @@ if ($needJsoncheck) {
         -StdIn @('{"b":1,"a":[{"y":1,"x":2},2,1],"b":3}') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.6.0' -and $o.result.pretty -ceq $sortedPretty
+            $o.ok -eq $true -and $o.version -eq '0.6.1' -and $o.result.pretty -ceq $sortedPretty
         }
 
     Invoke-Case -Name '--sort-keys 缺 --pretty（用法错误）' -Exe $Jsoncheck -Expect 2 `

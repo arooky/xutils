@@ -1,30 +1,20 @@
 # jsoncheck — JSON 语法与基本结构校验器
 
-> 状态：v0.6.0 已合入 master，已有本地附注标签 jsoncheck-v0.6.0 · 技术栈：C#/.NET · 版本目标：0.6.0
+> 状态：v0.6.1 JSON Pointer 非唯一成员求值失败 · 技术栈：C#/.NET · 版本目标：0.6.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 状态核对：2026-10-24；标签指向合并提交 343edbc。本次为文档与实现核对，未重跑产品门禁，未核验远端 Release。
 
 ## 1. 一句话定位
 
-jsoncheck 校验一份或多份 JSON 文档的语法与基本结构（文件或 stdin），并在失败时报告错误位置；可选断言**原文档根类型**、只读美化打印（可按键名排序）、重复对象键报告，以及按 RFC 6901 JSON Pointer **只读取**节点。**只校验/只读取出、不写回、不是 jq**；不做任意查询语言，本版不提供 JSON Schema 校验。
+jsoncheck 校验一份或多份 JSON 文档的语法与基本结构（文件或 stdin），并在失败时报告错误位置；可选断言**原文档根类型**、只读美化打印（可按键名排序）、重复对象键报告，以及按 RFC 6901 JSON Pointer **只读取**节点。引用当前对象中不唯一的成员时求值失败，不返回最后值。**只校验/只读取出、不写回、不是 jq**；不做任意查询语言，也不做 schema 生态全家桶。JSON 语法仍由官方 `System.Text.Json` 解析。
 
 ### 1.1 标准与实现边界
 
 - **JSON 语法采用 RFC 8259**，由 .NET 10 官方 `System.Text.Json.JsonDocument` 解析；不是手写简化 JSON 语法。美化用 `Utf8JsonWriter`，重复键扫描用 `Utf8JsonReader`
 - JSON Schema 是描述属性、类型、范围等约束的另一套规范，不是 JSON 的小版本。未实现 Schema 不等于 JSON 语法被裁剪；将来若批准 Schema 能力，须明确草案版本并评估成熟、AOT 兼容的实现，不自造关键词子集冒称完整支持
-- JSON Pointer 以 RFC 6901 为依据，当前 `JsonPointer` 是基于 `JsonElement` 的自有解析/求值适配；结构计数、排序和错误编排也是项目代码。这与重新实现 JSON 解析器不同。**已知协议偏差**：v0.6.0 引用重复对象成员时沿用 `TryGetProperty` 取最后值，而 [RFC 6901 §4](https://www.rfc-editor.org/rfc/rfc6901.html#section-4) 要求引用非唯一成员时求值失败；不能将当前行为宣称为完全符合该规范，修复范围见 §1.2
+- JSON Pointer 以 RFC 6901 为依据，当前 `JsonPointer` 是基于 `JsonElement` 的自有解析/求值适配；结构计数、排序和错误编排也是项目代码。这与重新实现 JSON 解析器不同。引用当前对象中不唯一的成员时按 [RFC 6901 §4](https://www.rfc-editor.org/rfc/rfc6901.html#section-4) 求值失败（`ambiguous_pointer` / 1）；v0.6.0 沿用 `TryGetProperty` 取最后值的偏差已由 v0.6.1 修正
 - 当前严格 UTF-8，接受前导 UTF-8 BOM，禁注释与尾逗号；64 层解析深度及整份读入内存是**实现限制**，不是 JSON 标准的新语法。依赖官方库并不等于已经完成所有标准符合性认证
 - 多文件 `--json` 的 **JSONL 是输出形式**；当前不支持 JSONL/NDJSON 输入。JSONC 是扩展方言，JSONL 是记录组织形式，都不能作为含糊的“JSON 小版本”默认混入严格模式
-- v0.6 已有明确交付边界；Schema、其他输入方言等是下版候选，不是认定 v0.6 未完成的依据。新增能力按完整功能包另行批准；已确认的标准偏差按缺陷处理，不借“未来候选”回避
-
-### 1.2 下一修复包：v0.6.1 JSON Pointer 标准一致性（待实现）
-
-- 保留官方 `System.Text.Json` 解析器；按 RFC 6901 修正定位适配，不新增 Schema、JSONL 输入或方言开关。动工先用 `{"a":1,"a":2}` 与 `--get /a` 复现当前最后值行为，替换相关旧期望；本轮只有源码与规范核对，尚未运行该回归。
-- 仅在逐 token 求值时，当前对象中被引用的解码成员名出现多次才失败。退出 **1**、`error.code=ambiguous_pointer`；`result.valid=false`，保留源、真实结构统计及已有 expected_type 字段，省略 `get`，line/column 为 null；不伪装成 `not_found` 或指针语法错误。机器与人类轨来自同一失败结果，quiet 为 `invalid`，默认摘要解释成员不唯一，不输出任一候选节点。
-- 文档其它位置有重复键不必失败；空 pointer 返回整份文档，也不主动扫描拒绝其内部重复键。`--duplicate-keys` 仍是显式的全篇重复键检查；默认 JSON 语法接受重复成员不变。
-- 保持优先级：JSON 语法 → 显式重复键检查 → 根类型断言 → pointer 语法 → 逐段求值。保留 `~0`/`~1`、空成员名、Unicode 精确匹配、数组索引、找不到路径、JSON null 与空指针的既有规范行为。
-- 核心与命令级双轨回归须覆盖根/嵌套重复成员、转义后同名（包括 JSON `\u` 转义）、无关重复键、空指针、失败优先级和输入文件不变。完成 .NET 全量测试、本工具 smoke、Windows 与 WSL/Linux Release Native AOT 的 version/help/关键用例；IL2xxx/IL3xxx 为零。
-- 该修复会使原来对歧义路径返回最后值的脚本改为失败，必须显式记录兼容性影响；不覆盖旧标签。完成此包即收束标准偏差，不借机扩展任意查询语言。
+- v0.6.1 交付后即完成并进入维护；Schema、其他输入方言等是下版候选，不是认定 v0.6 未完成的依据。新增能力按完整功能包另行批准；已确认的标准偏差按缺陷处理，不借“未来候选”回避
 
 ## 2. 命令面
 
@@ -45,9 +35,9 @@ jsoncheck [options] [file...]
 | v0.4.1（已发布） | 无新 flag。空路径与 stdin 非法字节回到契约退出码；当前平台非法路径与 Windows 设备冒号别名为 `invalid_path` / **3** | 已发布 `jsoncheck-v0.4.1`（本补丁不覆盖） |
 | v0.4.2（已发布） | 无新 flag。目录、FIFO、socket、设备等非普通文件，以及指向它们的符号链接，在可能阻塞的打开之前拒绝为 `not_a_file` / **3** | 已发布 `jsoncheck-v0.4.2`（本版不覆盖） |
 | v0.5（已发布） | `--expect-type <type>`：断言**原文档根**类型，只接受 `object` \| `array` \| `string` \| `number` \| `boolean` \| `null` | 已发布 `jsoncheck-v0.5.0`（本版不覆盖） |
-| **v0.6（已合入、已有本地标签）** | `--sort-keys`：仅与 `--pretty` 同用，递归按解码后键名 Ordinal **稳定**排序对象成员后美化打印；数组不重排 | 只读，不写回；不是规范化签名（不是 JCS / RFC 8785） |
-| v0.6.1（修复包，待实现） | JSON Pointer 引用非唯一成员时报求值失败，不再取最后值 | 标准偏差纠正与兼容影响见 §1.2；正文其余行为仍记录当前 v0.6.0 |
-| 后续候选（未批准） | `--set` / `--diff`、JSON Schema、写回、规范化签名 | 本版不实现，不计入 v0.6 完成条件；见 §1.1、§6 |
+| v0.6（已发布） | `--sort-keys`：仅与 `--pretty` 同用，递归按解码后键名 Ordinal **稳定**排序对象成员后美化打印；数组不重排 | 已发布 `jsoncheck-v0.6.0`。该版 `--get` 对重复成员取最后值，是已知标准偏差，由 v0.6.1 纠正 |
+| **v0.6.1（本版）** | 无新 flag。`--get` 逐段求值时，当前对象里被引用的解码成员名不唯一则失败（`ambiguous_pointer` / **1**），不再返回最后值 | 兼容性影响见下文；不新增 Schema 或其它能力 |
+| 后续候选（未批准） | `--set` / `--diff`、JSON Schema、写回、规范化签名 | 明确非目标，见 §6 |
 
 v0.4 兼容：不传 `--get` 时，单文件、stdin、多文件、`--pretty`、`--duplicate-keys` 的行为与 v0.3 一致（除 envelope / `--version` 的 `version` 升为 `0.4.0`）。重复键**不报告、不当失败**，除非显式 `--duplicate-keys`。`properties` / `property_count` 计唯一键。`--pretty` 与 `--get` 均仅作用于**单文档**。
 
@@ -59,7 +49,9 @@ v0.4 兼容：不传 `--get` 时，单文件、stdin、多文件、`--pretty`、
 
 **v0.6 按键排序**：新增 `--sort-keys`，只修饰 `--pretty` 的输出。不传该 flag 时，除 envelope / `-V` 的 `version` 升为 `0.6.0` 外，全部行为与 v0.5 一致。`--sort-keys` 必须与 `--pretty` 同用，仍仅单文档；缺 `--pretty`、与 ≥2 个路径同现、与 `--get` 同现 → 退出 **2**，读取前拒绝。排序只改变 `pretty` 文本里对象成员的写出顺序，不改变校验结果、结构计数、错误优先级与退出码；不写回、不新增 envelope 字段。
 
-**破坏性**：相对 v0.5 **无**行为破坏（仅版本号字段）。相对 v0.4.2 **无**行为破坏（仅版本号字段，以及上述“无行列时不印空 `line=` / `column=`”；现有失败路径都有行列）。相对 v0.3 **无**行为破坏（仅版本号字段）。v0.2 把多余位置参数视为用法错误（退出 **2**）；自 v0.3 起 ≥2 个路径视为多文件汇总。单路径后若再跟未知 flag，仍是用法错误。
+**v0.6.1 JSON Pointer 非唯一成员**：无新 flag，不替换 JSON 解析器，也不把“文档里出现重复键”改成默认语法失败。v0.6.0 及更早的 `JsonPointer` 对对象直接调用 `JsonElement.TryGetProperty`，`{"a":1,"a":2}` 配 `--get /a` 成功并返回 **2**。这不符合 [RFC 6901 §4](https://www.rfc-editor.org/rfc/rfc6901.html#section-4)：被引用的成员名在当前对象中不唯一时，求值失败。本修复只在逐 token 下钻时统计**当前对象里被引用的那个解码名**（Ordinal，含 JSON `\u` 解码与 `~0`/`~1` 解码之后）。出现多次则退出 **1**、`error.code="ambiguous_pointer"`；`result.valid=false`，保留 `source`、真实结构统计和已经设置的 `expected_type`，省略 `get`，`line` / `column` 为 null。人类轨与机器轨共用这条失败结果：默认摘要说明成员不唯一，`-q` 只有 `invalid`，不输出任一候选值，也不写成 `not_found` 或 `invalid_pointer`。路径没经过的重复键不影响求值；空 pointer 返回整份文档，不主动拒绝其中的重复键。`--duplicate-keys` 仍是显式的全篇检查。优先级不变：JSON 语法 → 显式重复键检查 → 根类型断言 → pointer 语法 → 逐段求值。空成员名、`~0`/`~1`、Unicode 精确匹配、数组索引、缺失路径、JSON null 与空 pointer 的其它行为保持不变。envelope / `-V` 为 `0.6.1`。不覆盖 `jsoncheck-v0.6.0`。
+
+**破坏性**：相对 v0.6.0 **有**一处行为变化。依赖歧义路径“最后值”的脚本现在失败：例如 `{"a":1,"a":2}` 与 `--get /a` 从退出 **0**、取到 `2`，变为退出 **1**、`ambiguous_pointer`，且不返回 `1` 或 `2`。这不是无行为变化的补丁。不传 `--get` 时，单文件、stdin、多文件、`--pretty`、`--sort-keys`、`--duplicate-keys`、`--expect-type` 与 v0.6.0 一致（除 envelope / `-V` 的 `version` 升为 `0.6.1`）。未打开 `--duplicate-keys` 时，重复键本身仍然是合法 JSON。相对 v0.5，除上述 Pointer 求值与版本号外无其它行为变化。相对 v0.4.2，另有“无行列时不印空 `line=` / `column=`”。相对 v0.3 仅版本号与自 v0.4 起的 `--get` 行为不同。v0.2 把多余位置参数视为用法错误（退出 **2**）；自 v0.3 起 ≥2 个路径视为多文件汇总。单路径后若再跟未知 flag，仍是用法错误。
 
 后续扩展**不得**把 jsoncheck 做成 jq 替代品。`--get` 只做 JSON Pointer 取值，不是查询语言。改写若将来出现，必须保持只读默认、修改操作带 `--dry-run`。本版**不做写回**。
 
@@ -82,7 +74,7 @@ v0.4 兼容：不传 `--get` 时，单文件、stdin、多文件、`--pretty`、
 | `--pretty` | 关 | **仅单文档**。语法通过后把**重序列化**的美化 JSON 打到 stdout（2 空格缩进、LF、末尾换行）。不改文件。`--json` 时写入 `result.pretty`，stdout 仍是 envelope。与 ≥2 个路径同现 → 退出 **2**。与 `--get` 同现 → 退出 **2**（fail-fast，不读文件、不校验、不 get） |
 | `--sort-keys` | 关 | **必须与 `--pretty` 同用**，仍仅单文档。美化输出前递归按**解码后键名** Ordinal 稳定排序对象成员；同名键保持原文先后且全部保留；数组元素不重排（数组内的对象照样排序）；标量不变。人类轨与 `result.pretty` 同源。缺 `--pretty`、与 ≥2 个路径同现、与 `--get` 同现 → 退出 **2**，读取前拒绝。只读，不写回，不是规范化签名 |
 | `--duplicate-keys` | 关 | 在语法通过后再扫描重复对象键；发现则该文件退出 **1**（`error.code="duplicate_keys"`）。未开本 flag 时不报告、不当失败。多文件时对每份分别扫描。与 `--get` 可同时用于单文档：重复键失败则不 get |
-| `--get <pointer>` | 关 | **仅单文档**。语法（及可选重复键、可选根类型断言）通过后，按 RFC 6901 JSON Pointer 取出节点。人类轨打印该节点的**紧凑 JSON**（重序列化、无缩进、末尾 LF）；`--json` 时 `result.get` 为同源 JSON 值（不是字符串）。与 ≥2 个路径同现 → 退出 **2**。stdin / 单文件均可。缺省参数值（只写 `--get` 不给 pointer）→ 退出 **2** |
+| `--get <pointer>` | 关 | **仅单文档**。语法（及可选重复键、可选根类型断言）通过后，按 RFC 6901 JSON Pointer 取出节点。当前对象中被引用的解码成员名出现多次 → 退出 **1**（`ambiguous_pointer`），不返回任一候选值。人类轨在命中时打印该节点的**紧凑 JSON**（重序列化、无缩进、末尾 LF）；`--json` 时 `result.get` 为同源 JSON 值（不是字符串）。与 ≥2 个路径同现 → 退出 **2**。stdin / 单文件均可。缺省参数值（只写 `--get` 不给 pointer）→ 退出 **2** |
 | `--expect-type <type>` | 关 | 断言**原文档根**类型。只接受小写 `object`、`array`、`string`、`number`、`boolean`、`null`。JSON `true` 与 `false` 都是 `boolean`。缺值、非法值（含大小写不符、`true`/`false` 当作类型名）、重复指定 → 退出 **2**，**读取前拒绝**。参数字符串 `null` 是合法类型，与未传本 flag 不同。可与单文档 `--pretty` 或 `--get` **分别**组合；不放宽 `--pretty`/`--get` 互斥，也不放宽二者的单文档限制。多文件逐份断言 |
 
 `--pretty` 与 `--duplicate-keys` 可在**单文档**同时使用：语法失败时两者都不产出；重复键失败时人类轨输出重复键报告（不打印美化 JSON），机器轨可同时带 `duplicates` 与 `pretty`（`pretty` 按 JsonDocument 枚举，**保留**重复键）。多文件禁止 `--pretty`，但允许 `--duplicate-keys`。`--get` 禁止与 `--pretty` 同现，禁止与多文件同现。`--expect-type` 允许与多文件同现，也允许与单文档 `--pretty` 或 `--get` 分别同现。`--sort-keys` 只在单文档 `--pretty` 下合法，可再叠加 `--duplicate-keys` 与 `--expect-type`，规则与 `--pretty` 相同。
@@ -162,6 +154,7 @@ message    ...
 - `--duplicate-keys` 发现重复对象键 → `error.code="duplicate_keys"`，退出码 **1**（语法已通过；`result` 仍含根类型等结构字段）
 - `--expect-type` 与真实根类型不符 → `error.code="type_mismatch"`，退出码 **1**（语法已通过；若开了 `--duplicate-keys` 则重复键也已通过）。保留真实 `root_kind`、`property_count` / `element_count`、`depth`、`bytes`。`line` / `column` 为 null，**不编造**位置。不写入 `result.get`。人类轨不输出 pretty 正文
 - `--get` 指针语法合法但路径不存在 → `error.code="not_found"`，退出码 **1**（语法、可选重复键、可选根类型断言都已通过；不写入 `result.get`）
+- `--get` 逐段求值时，当前对象里被引用的解码成员名不唯一 → `error.code="ambiguous_pointer"`，退出码 **1**。保留结构统计与已设置的 `expected_type`，省略 `get`，`line` / `column` 为 null。不输出候选值
 - `--get` 指针非法（RFC 6901 语法） → `error.code="invalid_pointer"`，退出码 **3**（仅当语法、可选重复键、可选根类型断言都已通过）
 - 非法 UTF-8 字节 → `error.code="invalid_encoding"`，退出码 **3**
 - 路径存在但是目录或其他非普通文件（FIFO、socket、字符/块设备，以及指向这些目标的符号链接）→ `error.code="not_a_file"`，退出码 **3**。类型在可能阻塞的打开之前判定。指向普通文件的符号链接仍按普通文件读取
@@ -176,9 +169,10 @@ message    ...
 1. 严格 UTF-8 解码与 RFC 8259 语法检查
 2. 既有 `--duplicate-keys` 重复键检查
 3. `--expect-type` 对**原文档根**做类型断言（不是对 `--get` 取出的节点）
-4. 既有 `--get` 求值
+4. `--get` 的 pointer 语法
+5. `--get` 逐段求值（路径不存在，或引用非唯一成员）
 
-因此 `jsoncheck --expect-type array --get not-a-pointer bad.json` 若 `bad.json` 语法非法，退出 **1** / `invalid_json`，而不是类型或指针错误。语法通过但重复键失败时，退出 **1** / `duplicate_keys`，不做类型断言、不 get。语法与重复键都通过但根类型不符时，退出 **1** / `type_mismatch`，**不解析、不求值指针**（即使指针本身非法）。只有类型也匹配（或未传 `--expect-type`）之后，才进入指针语法（**3** / `invalid_pointer`）或路径不存在（**1** / `not_found`）。
+因此 `jsoncheck --expect-type array --get not-a-pointer bad.json` 若 `bad.json` 语法非法，退出 **1** / `invalid_json`，而不是类型或指针错误。语法通过但重复键失败时，退出 **1** / `duplicate_keys`，不做类型断言、不 get。语法与重复键都通过但根类型不符时，退出 **1** / `type_mismatch`，**不解析、不求值指针**（即使指针本身非法，即使路径会碰到重复成员）。只有类型也匹配（或未传 `--expect-type`）之后，才进入指针语法（**3** / `invalid_pointer`）、路径不存在（**1** / `not_found`）或成员不唯一（**1** / `ambiguous_pointer`）。
 
 #### 多文件
 
@@ -294,9 +288,9 @@ occurrence 2
 
 多文件时人类轨只打一行 `invalid  dup.json  line=…  column=…  duplicate object key '…'`；完整命中列表在 `--json` 的 `result.duplicates`。
 
-语法失败时不扫描重复键（先报告 `invalid_json`）。与 `--get` 同现时：重复键失败则不 get（与语法失败相同，走原校验失败）。与 `--expect-type` 同现时：重复键失败则不做类型断言。未开 `--duplicate-keys` 时重复键仍合法；**当前 v0.6.0 的已知偏差**是 `--get` 引用重复成员会沿用 `JsonElement.TryGetProperty` 取最后值；RFC 6901 要求该求值失败，下一修复包见 §1.2。文档中存在未被引用的重复成员与本次求值歧义不是同一条件。
+语法失败时不扫描重复键（先报告 `invalid_json`）。与 `--get` 同现时：重复键失败则不 get（与语法失败相同，走原校验失败）。与 `--expect-type` 同现时：重复键失败则不做类型断言。未开 `--duplicate-keys` 时重复键仍合法，文档不会因此被整篇拒绝。`--get` 是否失败只取决于**被引用的那一段**是否不唯一，与 `TryGetProperty` 的最后值无关；未被引用的重复键留在文档里，不改变本次求值。
 
-#### `--get <pointer>` — JSON Pointer 只读取出（标准偏差见 §1.2）
+#### `--get <pointer>` — JSON Pointer 只读取出（非唯一成员失败见 §1.1）
 
 **仅单文档**（恰好 0 或 1 个路径参数，含省略参数 / 单独 `-` 的 stdin）。不是 jq、不是 JSONPath、不写回。
 
@@ -306,15 +300,18 @@ occurrence 2
 2. 若开了 `--duplicate-keys` 且发现重复 → 原 `duplicate_keys` 路径，**不 get**
 3. 若开了 `--expect-type` 且根类型不符 → 原 `type_mismatch` 路径，**不 get**（也不检查指针语法）
 4. 解析 pointer 语法：非法 → 退出 **3**，`error.code="invalid_pointer"`（人类轨写 stderr；`--json` 为 `FailEnvelope`，`result` 为 `null`）
-5. 语法合法但路径不存在 → 退出 **1**，`error.code="not_found"`（写死此码，与文件不存在的码相同、退出码不同：文件缺失是 **4**）
-6. 命中 → 退出 **0**；人类轨打印该节点的紧凑 JSON；`--json` 写入 `result.get`
+5. 逐段求值。当前值是对象时，用解码后的 token 做 Ordinal 精确匹配并计数：0 次 → 路径不存在；1 次 → 进入该成员；≥2 次 → 成员不唯一，立即失败，不下钻，不保留第一次或最后一次的值。数组下标、标量不能下钻仍按路径不存在处理。空 pointer 没有 token，返回整份文档，不扫描内部重复键
+6. 语法合法但路径不存在 → 退出 **1**，`error.code="not_found"`（写死此码，与文件不存在的码相同、退出码不同：文件缺失是 **4**）
+7. 引用了不唯一的对象成员 → 退出 **1**，`error.code="ambiguous_pointer"`
+8. 命中唯一节点 → 退出 **0**；人类轨打印该节点的紧凑 JSON；`--json` 写入 `result.get`
 
 指针语法（RFC 6901 ABNF）：
 
 - 空字符串 `""` 指向**整份文档**
 - 非空必须以 `/` 开头；不以 `/` 开头 → 非法语法（**3**）
 - `~0` 解码为 `~`，`~1` 解码为 `/`；`~` 后不是 `0`/`1`（含末尾悬空 `~`）→ 非法语法（**3**）
-- 求值时对象成员名 **Ordinal** 精确匹配；数组下标为无前导零的十进制非负整数（`0` 或 `[1-9][0-9]*`）
+- 求值时对象成员名 **Ordinal** 精确匹配（JSON 字符串先解码，Pointer 的 `~0`/`~1` 先解码）；数组下标为无前导零的十进制非负整数（`0` 或 `[1-9][0-9]*`）
+- 当前对象里该解码名出现多次：求值失败（**1** / `ambiguous_pointer`），不是路径不存在，也不是指针语法错误
 - 数组上的 `-`、带前导零的下标、非数字 token、对标量继续下钻、缺失成员、下标越界：均为**路径不存在**（**1** / `not_found`），不是语法错误
 
 人类轨（取出成功）：stdout **只有**该节点的紧凑 JSON（`Utf8JsonWriter` 非缩进重序列化）加末尾 LF。标量也走同一规则：`1`、`true`、`null`、`"hi"`（带 JSON 字符串引号），不另打印原文/裸字符串。不再打印 `valid` 摘要块。`-q` 成功时同样打印该紧凑 JSON。
@@ -330,6 +327,10 @@ message    JSON Pointer '/a/x' not found
 ```
 
 不输出 `line` / `column`（不是语法定位）。`-q` 仅 `invalid`。`--json`：`ok=false`，`valid=false`，`error.code="not_found"`，`result.message` 同上，省略 `get`；`root_kind` 等结构字段仍在。
+
+成员不唯一时人类轨（单文档，无 `--json`）同样是失败摘要，message 为 `JSON Pointer '<pointer>' is ambiguous; object member '<name>' is not unique`。`<name>` 是解码后的成员名，不是候选节点。不打印 `line` / `column`，不打印任一候选节点。`-q` 仅 `invalid`。`-v` 因为没有行列，不追加摘录、不打印 `^`。`--json`：`ok=false`，`valid=false`，`error.code="ambiguous_pointer"`，`error.message` 与 `result.message` 同源，省略 `get`，`line` / `column` 为 null；`source`、`root_kind`、`property_count` / `element_count`、`depth`、`bytes` 以及已设置的 `expected_type` 仍在。
+
+例如 `{"a":1,"a":2}` 与 `--get /a` 失败；`{"a":{"b":1},"a":{"b":2}}` 与 `--get /a/b` 在成员 `a` 上失败，不返回 `2`；`{"a":{"b":1,"b":2}}` 与 `--get /a` 成功（`a` 唯一，值内部的重复键不在本段被引用），与 `--get /a/b` 则在成员 `b` 上失败。`{"a":1,"\u0061":2}` 与 `--get /a` 失败，因为解码后都是 `a`。`{"a/b":1,"a/b":2}` 与 `--get /a~1b` 失败；`{"a/b":1,"a~1b":2}` 与 `--get /a~1b` 命中 `1`。`{"ok":1,"a":1,"a":2}` 与 `--get /ok` 命中 `1`。`{"a":1,"a":2}` 与 `--get ''` 成功并返回整份文档。`{"a":null}` 与 `--get /a` 仍返回 JSON null；`{"a":null,"a":1}` 与 `--get /a` 失败。输入文件字节不变。
 
 `--get` 与 `--pretty` 同现 → **2**，不读文件。`--get` 与 ≥2 个路径同现 → **2**。`--expect-type` 不改变这两条互斥。
 
@@ -387,7 +388,7 @@ message    JSON Pointer '/a/x' not found
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | 文档是合法 JSON；若开了 `--duplicate-keys` 则同时无重复键；若开了 `--expect-type` 则根类型相符；若开了 `--get` 则指针命中。多文件时表示**全部**文件成功 |
-| 1 | 一般性失败 / 结果为否 | 语法或基本结构校验不通过（含超深度、尾随内容、空输入）；或 `--duplicate-keys` 发现重复键；或 `--expect-type` 根类型不符；或 `--get` 路径不存在。多文件时若最大值为此码 |
+| 1 | 一般性失败 / 结果为否 | 语法或基本结构校验不通过（含超深度、尾随内容、空输入）；或 `--duplicate-keys` 发现重复键；或 `--expect-type` 根类型不符；或 `--get` 路径不存在；或 `--get` 引用了不唯一的对象成员。多文件时若最大值为此码 |
 | 2 | 用法错误 | 未知 flag、`--pretty` 与多文件同现、`--pretty` 与 `--get` 同现、`--get` 与多文件同现、`--get` 缺 pointer、`--expect-type` 缺值 / 非法值 / 重复指定、`--sort-keys` 缺 `--pretty`、`-` 与其它路径混用 |
 | 3 | 输入无效 | 非法 UTF-8、空路径、当前平台的非法路径、路径不是普通文件、`--get` 指针非法语法（仅当该文档已通过语法、重复键与根类型断言） |
 | 4 | 资源不存在 | 文件不存在 |
@@ -397,7 +398,7 @@ message    JSON Pointer '/a/x' not found
 
 多文件：各文件独立贡献上表中的 0/1/3/4/5，进程退出码取**最大值**。用法错误（2）fail-fast，不读文件。`--get` 仅单文档，不进入多文件循环。`--expect-type` 进入多文件循环，逐份断言。
 
-v0.6 实际可能出现的退出码：0、1、2、3、4、5。
+v0.6.1 实际可能出现的退出码：0、1、2、3、4、5。没有为 `ambiguous_pointer` 占用 10–63。
 
 ## 4. JSON 输出
 
@@ -408,7 +409,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5。
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "jsoncheck",
   "ok": true,
   "result": {
@@ -434,7 +435,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5。
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -461,7 +462,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5。
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -497,7 +498,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5。
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -519,12 +520,39 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5。
 }
 ```
 
+`--get` 引用非唯一成员（语法已通过；省略 `get`；`line` / `column` 为 null；未传 `--expect-type` 时没有 `expected_type`）：
+
+```json
+{
+  "tool": "jsoncheck",
+  "version": "0.6.1",
+  "command": "jsoncheck",
+  "ok": false,
+  "result": {
+    "source": "-",
+    "valid": false,
+    "root_kind": "object",
+    "property_count": 1,
+    "element_count": null,
+    "depth": 2,
+    "bytes": 13,
+    "line": null,
+    "column": null,
+    "message": "JSON Pointer '/a' is ambiguous; object member 'a' is not unique"
+  },
+  "error": {
+    "code": "ambiguous_pointer",
+    "message": "JSON Pointer '/a' is ambiguous; object member 'a' is not unique"
+  }
+}
+```
+
 根类型不符（语法已通过；`line` / `column` 为 null；`expected_type` 为字符串 `"array"`，不是 JSON null）：
 
 ```json
 {
   "tool": "jsoncheck",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "jsoncheck",
   "ok": false,
   "result": {
@@ -556,15 +584,15 @@ I/O 类失败与非法 pointer 语法（未形成检查结果，或指针语法�
 | 字段 | 可空性 | 说明 |
 |------|--------|------|
 | `source` | 否 | 文件路径或 `"-"` |
-| `valid` | 否 | 是否通过本轮校验（语法 + 可选重复键 + 可选根类型 + 可选 `--get` 命中） |
-| `root_kind` | 语法失败时 `null` | `object` / `array` / `string` / `number` / `boolean` / `null`；重复键失败或 Pointer 不存在时仍给出 |
+| `valid` | 否 | 是否通过本轮校验（语法 + 可选重复键 + 可选根类型 + 可选 `--get` 命中唯一节点） |
+| `root_kind` | 语法失败时 `null` | `object` / `array` / `string` / `number` / `boolean` / `null`；重复键失败、Pointer 不存在或成员不唯一时仍给出 |
 | `property_count` | 根非 object 或语法失败时 `null` | 根对象直接属性的唯一键个数 |
 | `element_count` | 根非 array 或语法失败时 `null` | 根数组直接元素个数 |
 | `depth` | 语法失败时 `null` | 最大嵌套深度（§2.2） |
 | `bytes` | 否 | 去 BOM 后的 UTF-8 字节数（语法失败时仍给出已读长度） |
-| `line` | 成功或 Pointer 不存在时 `null` | 1-based 行号 |
-| `column` | 成功或 Pointer 不存在时 `null` | 1-based 行内 UTF-8 字节列 |
-| `message` | 成功时 `null` | 解析器诊断原文、重复键文案，或 Pointer 不存在文案 |
+| `line` | 成功、Pointer 不存在或成员不唯一时 `null` | 1-based 行号 |
+| `column` | 成功、Pointer 不存在或成员不唯一时 `null` | 1-based 行内 UTF-8 字节列 |
+| `message` | 成功时 `null` | 解析器诊断原文、重复键文案、Pointer 不存在文案，或成员不唯一文案 |
 | `pretty` | 未开 `--pretty` 时省略 | 美化 JSON 文本（含末尾换行）；开 `--sort-keys` 时为排序后文本，与人类轨同源，不另设字段 |
 | `duplicates` | 未开 `--duplicate-keys` 时省略 | 重复键命中数组；已检查且通过则为 `[]` |
 | `get` | 未开 `--get` 或未成功取出时省略 | 命中节点的 JSON 值（同源 `JsonElement`） |
@@ -576,13 +604,13 @@ I/O 类失败与非法 pointer 语法（未形成检查结果，或指针语法�
 
 ### 4.3 错误码（error.code）
 
-`invalid_json` · `duplicate_keys` · `type_mismatch` · `invalid_encoding` · `invalid_path` · `invalid_pointer` · `not_a_file` · `not_found` · `permission_denied` · `usage`
+`invalid_json` · `duplicate_keys` · `type_mismatch` · `ambiguous_pointer` · `invalid_encoding` · `invalid_path` · `invalid_pointer` · `not_a_file` · `not_found` · `permission_denied` · `usage`
 
-`not_found` 同时用于文件不存在（退出 **4**，`result=null`）与 `--get` 路径不存在（退出 **1**，`result` 含结构字段）。以退出码区分。
+`not_found` 同时用于文件不存在（退出 **4**，`result=null`）与 `--get` 路径不存在（退出 **1**，`result` 含结构字段）。以退出码区分。`ambiguous_pointer` 只用于 `--get` 引用了当前对象中不唯一的成员（退出 **1**，`result` 含结构字段且省略 `get`）。它不是全篇重复键检查：那仍是显式 `--duplicate-keys` 的 `duplicate_keys`。
 
 ### 4.4 多文件 JSONL
 
-≥2 个路径且 `--json`：stdout 为 JSONL，每文件一行完整 compact envelope，字段与 §4.1 相同（`version` 为 `0.6.0`）。传了 `--expect-type` 时，每个已形成 `CheckResult` 的行都带 `expected_type`；I/O 失败行的 `result` 仍为 `null`。
+≥2 个路径且 `--json`：stdout 为 JSONL，每文件一行完整 compact envelope，字段与 §4.1 相同（`version` 为 `0.6.1`）。传了 `--expect-type` 时，每个已形成 `CheckResult` 的行都带 `expected_type`；I/O 失败行的 `result` 仍为 `null`。
 
 - 校验完成：该行即 `JsonOut.Envelope(CheckResult)`（`ok` 跟随该文件 `valid`）
 - I/O 失败：该行即 `JsonOut.FailEnvelope`（`result=null`，`error.code` 为该文件的码）
@@ -626,7 +654,7 @@ I/O 类失败与非法 pointer 语法（未形成检查结果，或指针语法�
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
 | System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/whichx/timex 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
-| System.Text.Json | JSON 解析、美化（`Utf8JsonWriter`）、节点表示（`JsonElement`）与 envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 官方解析器；`JsonSerializerContext` 源生成；`JsonDocument`/`JsonException` 提供行列；重复键扫描用 `Utf8JsonReader`；`--get` 的 RFC 6901 适配由项目 `JsonPointer` 实现，不是该库自带 Pointer 引擎 | ✅ |
+| System.Text.Json | JSON 语法解析、美化（`Utf8JsonWriter`）、节点表示（`JsonElement`）与 envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 官方解析器负责 RFC 8259；`JsonSerializerContext` 源生成；`JsonDocument`/`JsonException` 提供行列；重复键扫描用 `Utf8JsonReader`。`--get` 的 RFC 6901 适配在 `JsonPointer`，枚举对象成员并在同名不唯一时失败，不用 `TryGetProperty` 的最后值 | ✅ |
 
 当前无第三方 JSON 库，因为官方实现已承担 JSON 语法解析；这不是后续不得引入成熟依赖的限制。新增标准能力时按 conventions §10 重新评估覆盖、许可、维护、AOT 与体积。测试依赖（xunit 等）不入发布物。不改 kvx。
 
@@ -639,7 +667,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `jsoncheck.exe` |
 | `linux-x64` / `osx-arm64` | `jsoncheck` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.1`。
 
 ## 9. 实现与测试要点
 
@@ -650,14 +678,19 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测跨平台用例：CRLF 文档仍合法；UTF-8 中文键值合法；错误列按字节；Windows 路径 `/` 与 `\`；`--pretty` 输出 LF；无 `--duplicate-keys` 时 `{"a":1,"a":2}` 仍 valid
 - 多文件必测：两份合法 → 0、一行一个摘要；一份非法 → 1 且两行都写出；缺失文件 → 该条 4 并继续；`--json` 为 JSONL 而非数组；`--pretty` 与两路径 → 2；`-` 与路径混用 → 2
 - `--get` 必测：命中标量/对象/数组；空 pointer 整份文档；`~0`/`~1` 转义；非法语法 → 3；路径不存在 → 1 / `not_found`；语法失败不 get；与 `--pretty` → 2；与两路径 → 2；stdin 与单文件均可；`--json` 的 `result.get` 为 JSON 值而非字符串
+- `--get` 非唯一成员必测：根与嵌套重复、路径中间节点歧义、JSON `\u` 解码后同名、Pointer 转义后的同名、无关重复仍成功、空 pointer 不拒绝内部重复、缺失路径仍是 `not_found`、语法 / `--duplicate-keys` / 根类型 / 指针语法优先于 `ambiguous_pointer`；人类轨与 `--json` 同源，`-q` 为 `invalid`，不输出候选值；输入文件字节不变。替换 v0.6.0 “取最后值并成功”的旧期望，不删掉这组输入来让测试变绿
 - `--expect-type` 必测：六种根类型命中与失配；`true` 与 `false` 都是 `boolean`；JSON `null` 命中 `null`，字符串 `"null"` 对 `null` 失配、对 `string` 命中；未传 flag 的结果不含 `expected_type`；语法 / 重复键 / 类型 / 指针的优先级；类型失败不 get、不印人类 pretty，但 `--json` 保留 `pretty`；多文件混合失败继续且取最大退出码；无行列摘要不印空 `line=` / `column=`；stdin、BOM、坏 UTF-8；缺值、非法值、重复指定在读取前退出 2；人类 / `-q` / `-v` / `--json`
 - `--sort-keys` 必测：嵌套对象递归排序；数组不重排但内部对象排序；Unicode 与转义键按解码名 Ordinal；同名键稳定且全保留；标量与空容器同普通 `--pretty`；幂等；不传时 `--pretty` 保持原文顺序；人类轨与 `result.pretty` 同源；`-q` / `--json` 优先级；语法 → 重复键 → 根类型的优先级（失败时 `--json` 保留排序后 pretty）；缺 `--pretty`、多文件、与 `--get` 同现在读取前退出 2（真实子进程 stdin 保持打开也立即退出）
 - 非普通文件：Unix FIFO 与指向 FIFO 的符号链接，人类轨与 `--json` 均为 `not_a_file` / **3**，stdout 无检查结果，且在时限内返回；普通 JSON 文件与普通文件链接仍成功。夹具限时，超时杀掉子进程。Windows 命名管道同样在打开前拒绝。不在本机实跑的 Unix 用例不能算验收通过
-- 交叉点（最小）：`scripts/smoke.ps1` 的 jsoncheck 版本期望升到 `0.6.0`，并加 `--pretty --sort-keys` 双轨与非法组合用例；`README.md` jsoncheck 行。`samples/generate.ps1` 已有夹具，本版不改。`release-dotnet.yml` 的 `jsoncheck-v*` 已覆盖，不改。不改 kvx，不改全局规范、技能与 CI
+- 交叉点（最小）：`scripts/smoke.ps1` 的 jsoncheck 版本期望为 `0.6.1`，并覆盖歧义 `--get` 失败、未引用的重复键仍成功、空 pointer。同一脚本里 C# 产物定位只在 Windows 追加 `.exe`，否则 Linux 找不到 `jsoncheck`。`README.md` 只改 jsoncheck 行。`samples/generate.ps1` 已有夹具，本版不改。`release-dotnet.yml` 的 `jsoncheck-v*` 已覆盖，不改。不改 kvx，不改全局规范、技能与 CI
 
-## 10. v0.6 范围冻结
+## 10. v0.6.1 范围冻结
 
-v0.6 只交付 `--sort-keys`：仅与单文档 `--pretty` 同用，递归按解码后键名 Ordinal 稳定排序对象成员，数组不重排，重复键全保留，人类轨与 `result.pretty` 同源；缺 `--pretty`、多文件、与 `--get` 同现在读取前退出 **2**。v0.5 的 `--expect-type` 及更早能力保持不变。`--set`、`--diff`、JSON Schema、写回、规范化签名、man/completion 均不进入本标签。不覆盖 `jsoncheck-v0.5.0`。
+v0.6.1 只纠正 JSON Pointer 对非唯一对象成员的求值：引用当前对象中重复的解码成员名时退出 **1** / `ambiguous_pointer`，不再返回最后值。依赖该最后值的脚本会失败，这是明确的兼容性影响。不新增 flag，不把重复键变成默认语法错误，不替换 `System.Text.Json`，不做 Schema、JSONC、JSONL 输入、写回或任意查询语言。完成此修复包后 jsoncheck 进入维护，不把后续小选项自动升成下一版。不覆盖 `jsoncheck-v0.6.0`。
+
+### v0.6 范围（已发布）
+
+v0.6 只交付 `--sort-keys`：仅与单文档 `--pretty` 同用，递归按解码后键名 Ordinal 稳定排序对象成员，数组不重排，重复键全保留，人类轨与 `result.pretty` 同源；缺 `--pretty`、多文件、与 `--get` 同现在读取前退出 **2**。v0.5 的 `--expect-type` 及更早能力保持不变。该版 Pointer 取最后值的偏差由 v0.6.1 纠正，不在 `jsoncheck-v0.6.0` 上改写。`--set`、`--diff`、JSON Schema、写回、规范化签名、man/completion 均不进入本标签。不覆盖 `jsoncheck-v0.5.0`。
 
 ### v0.5 范围（已发布）
 

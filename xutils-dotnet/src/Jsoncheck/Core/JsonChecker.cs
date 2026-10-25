@@ -47,9 +47,10 @@ internal static class JsonChecker
     /// <summary>
     /// 校验一份 JSON 文档。非法 UTF-8 抛 <see cref="JsoncheckException"/>（退出码 3）；
     /// 语法失败返回 <c>valid=false</c> 的结果（由调用方映射退出码 1），不抛。
-    /// 顺序固定：严格解码与语法 → 重复键 → 原文档根类型断言 → JSON Pointer。
+    /// 顺序固定：严格解码与语法 → 显式重复键检查 → 原文档根类型断言 → Pointer 语法 → 逐段求值。
     /// 类型断言使用同一次 <see cref="JsonDocument"/> 的根，不第二次解析，也不改成断言取出的节点。
     /// <paramref name="jsonPointer"/> 非空时仅在语法、重复键与根类型都通过后求值；非法指针语法抛退出码 3。
+    /// 被引用的对象成员不唯一时返回 <c>ambiguous_pointer</c>，不选取任一候选值。
     /// </summary>
     internal static CheckResult Check(
         ReadOnlySpan<byte> utf8,
@@ -118,20 +119,33 @@ internal static class JsonChecker
                     throw JsoncheckException.InvalidPointer(pointerError ?? "invalid JSON Pointer");
                 }
 
-                if (!JsonPointer.TryEvaluate(root, tokens, out JsonElement found))
+                switch (JsonPointer.Evaluate(root, tokens, out JsonElement found, out string? ambiguousMember))
                 {
-                    return CheckResult.PointerNotFound(
-                        source,
-                        kind,
-                        propertyCount,
-                        elementCount,
-                        depth,
-                        bytes,
-                        jsonPointer,
-                        expectedType);
+                    case PointerEvaluation.Missing:
+                        return CheckResult.PointerNotFound(
+                            source,
+                            kind,
+                            propertyCount,
+                            elementCount,
+                            depth,
+                            bytes,
+                            jsonPointer,
+                            expectedType);
+                    case PointerEvaluation.Ambiguous:
+                        return CheckResult.AmbiguousPointer(
+                            source,
+                            kind,
+                            propertyCount,
+                            elementCount,
+                            depth,
+                            bytes,
+                            jsonPointer,
+                            ambiguousMember ?? "",
+                            expectedType);
+                    default:
+                        getValue = found.Clone();
+                        break;
                 }
-
-                getValue = found.Clone();
             }
 
             return CheckResult.Ok(

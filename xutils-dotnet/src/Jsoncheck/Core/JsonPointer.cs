@@ -4,8 +4,22 @@ using System.Text.Json;
 
 namespace Jsoncheck;
 
+/// <summary>逐段求值的结果。Ambiguous 不携带任一候选节点。</summary>
+internal enum PointerEvaluation
+{
+    /// <summary>命中唯一节点。</summary>
+    Found,
+
+    /// <summary>路径不存在，或当前值不能按该 token 下钻。</summary>
+    Missing,
+
+    /// <summary>当前对象里被引用的解码成员名出现多次（RFC 6901 §4）。</summary>
+    Ambiguous,
+}
+
 /// <summary>
 /// RFC 6901 JSON Pointer：解析与只读求值（设计文档 §2.2 --get）。纯函数，零 I/O。
+/// 对象成员按解码后的名字做 Ordinal 精确匹配；同一名字出现多次则求值失败，不取最后值。
 /// </summary>
 internal static class JsonPointer
 {
@@ -50,37 +64,84 @@ internal static class JsonPointer
         return true;
     }
 
-    /// <summary>按 token 下钻。找不到或不能下钻返回 false（调用方映射 not_found）。</summary>
-    internal static bool TryEvaluate(JsonElement root, ReadOnlySpan<string> tokens, out JsonElement value)
+    /// <summary>
+    /// 按 token 下钻。空 token 序列返回整份文档，不扫描其中的重复键。
+    /// 只在当前对象上统计被引用的那个解码成员名；其它键重复不影响本段。
+    /// </summary>
+    internal static PointerEvaluation Evaluate(
+        JsonElement root,
+        ReadOnlySpan<string> tokens,
+        out JsonElement value,
+        out string? ambiguousMember)
     {
+        value = root;
+        ambiguousMember = null;
         JsonElement current = root;
         foreach (string token in tokens)
         {
             switch (current.ValueKind)
             {
                 case JsonValueKind.Object:
-                    if (!current.TryGetProperty(token, out current))
+                    PointerEvaluation member = MatchObjectMember(current, token, out JsonElement child, out ambiguousMember);
+                    if (member != PointerEvaluation.Found)
                     {
                         value = default;
-                        return false;
+                        return member;
                     }
+
+                    current = child;
                     break;
                 case JsonValueKind.Array:
                     if (!TryArrayIndex(token, out int index) || index >= current.GetArrayLength())
                     {
                         value = default;
-                        return false;
+                        return PointerEvaluation.Missing;
                     }
+
                     current = current[index];
                     break;
                 default:
                     value = default;
-                    return false;
+                    return PointerEvaluation.Missing;
             }
         }
 
         value = current;
-        return true;
+        return PointerEvaluation.Found;
+    }
+
+    /// <summary>
+    /// 枚举当前对象的全部成员。名字相等用 Ordinal，与 JSON 字符串解码后的码元一致，不做规范化。
+    /// 第二次命中即失败，不保留第一次或最后一次的值。
+    /// </summary>
+    private static PointerEvaluation MatchObjectMember(
+        JsonElement obj,
+        string name,
+        out JsonElement value,
+        out string? ambiguousMember)
+    {
+        value = default;
+        ambiguousMember = null;
+        bool found = false;
+        foreach (JsonProperty property in obj.EnumerateObject())
+        {
+            if (!string.Equals(property.Name, name, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (found)
+            {
+                value = default;
+                ambiguousMember = name;
+                return PointerEvaluation.Ambiguous;
+            }
+
+            found = true;
+            value = property.Value;
+        }
+
+        return found ? PointerEvaluation.Found : PointerEvaluation.Missing;
     }
 
     private static bool TryUnescape(ReadOnlySpan<char> escaped, out string token, out string? error)

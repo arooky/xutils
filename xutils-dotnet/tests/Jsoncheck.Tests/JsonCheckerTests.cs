@@ -436,11 +436,95 @@ public class JsonCheckerTests
     }
 
     [Fact]
-    public void Get_DuplicateKeyWithoutFlag_UsesLastValue()
+    public void Get_DuplicateMember_IsAmbiguousPointer()
     {
-        CheckResult r = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":1,"a":2}"""), "in", jsonPointer: "/a");
-        Assert.True(r.Valid);
-        Assert.Equal(2, r.Get!.Value.GetInt32());
+        byte[] utf8 = Encoding.UTF8.GetBytes("""{"a":1,"a":2}""");
+        CheckResult r = JsonChecker.Check(utf8, "dup.json", jsonPointer: "/a", expectedType: "object");
+        Assert.False(r.Valid);
+        Assert.Equal("ambiguous_pointer", r.ErrorCode);
+        Assert.Equal("JSON Pointer '/a' is ambiguous; object member 'a' is not unique", r.Message);
+        Assert.Equal("dup.json", r.Source);
+        Assert.Equal("object", r.RootKind);
+        Assert.Equal(1, r.PropertyCount);
+        Assert.Null(r.ElementCount);
+        Assert.Equal(2, r.Depth);
+        Assert.Equal(utf8.Length, r.Bytes);
+        Assert.Equal("object", r.ExpectedType);
+        Assert.Null(r.Line);
+        Assert.Null(r.Column);
+        Assert.Null(r.Get);
+        Assert.Null(r.Duplicates);
+
+        string human = r.ToHumanBlock(color: false);
+        Assert.Contains("invalid", human);
+        Assert.Contains("not unique", human);
+        Assert.DoesNotContain("line", human);
+        Assert.Equal("invalid", r.ToQuietLine());
+        using JsonDocument env = JsonDocument.Parse(JsonOut.Envelope(r));
+        JsonElement result = env.RootElement.GetProperty("result");
+        Assert.False(result.GetProperty("valid").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("line").ValueKind);
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("column").ValueKind);
+        Assert.False(result.TryGetProperty("get", out _));
+        Assert.Equal("ambiguous_pointer", env.RootElement.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal("object", result.GetProperty("expected_type").GetString());
+    }
+
+    [Fact]
+    public void Get_DuplicateMember_PriorityAndUnrelatedAndEmptyPointer()
+    {
+        byte[] dup = Encoding.UTF8.GetBytes("""{"a":1,"a":2}""");
+
+        CheckResult syntax = JsonChecker.Check(Encoding.UTF8.GetBytes("""{"a":1,"a":2,}"""), "in", jsonPointer: "/a");
+        Assert.Null(syntax.ErrorCode);
+        Assert.Null(syntax.Get);
+        Assert.NotNull(syntax.Line);
+
+        CheckResult flagged = JsonChecker.Check(dup, "in", duplicateKeys: true, jsonPointer: "/a");
+        Assert.Null(flagged.ErrorCode);
+        Assert.Contains("duplicate object key", flagged.Message);
+        Assert.Null(flagged.Get);
+
+        CheckResult type = JsonChecker.Check(dup, "in", jsonPointer: "/a", expectedType: "array");
+        Assert.Equal("type_mismatch", type.ErrorCode);
+        Assert.Null(type.Get);
+        Assert.DoesNotContain("ambiguous", type.Message);
+
+        JsoncheckException pointer = Assert.Throws<JsoncheckException>(
+            () => JsonChecker.Check(dup, "in", jsonPointer: "not-a-pointer"));
+        Assert.Equal("invalid_pointer", pointer.Code);
+
+        CheckResult missing = JsonChecker.Check(dup, "in", jsonPointer: "/b");
+        Assert.Equal("not_found", missing.ErrorCode);
+        Assert.Null(missing.Get);
+
+        CheckResult unrelated = JsonChecker.Check(
+            Encoding.UTF8.GetBytes("""{"ok":4,"a":1,"a":2}"""),
+            "in",
+            jsonPointer: "/ok");
+        Assert.True(unrelated.Valid);
+        Assert.Equal(4, unrelated.Get!.Value.GetInt32());
+
+        CheckResult whole = JsonChecker.Check(dup, "in", jsonPointer: "");
+        Assert.True(whole.Valid);
+        Assert.Null(whole.ErrorCode);
+        Assert.Equal(JsonValueKind.Object, whole.Get!.Value.ValueKind);
+        Assert.Equal(2, whole.Get.Value.EnumerateObject().Count());
+
+        CheckResult nested = JsonChecker.Check(
+            Encoding.UTF8.GetBytes("""{"a":{"b":1},"a":{"b":2}}"""),
+            "in",
+            jsonPointer: "/a/b");
+        Assert.Equal("ambiguous_pointer", nested.ErrorCode);
+        Assert.Contains("member 'a' is not unique", nested.Message);
+        Assert.Null(nested.Get);
+
+        CheckResult escaped = JsonChecker.Check(
+            Encoding.UTF8.GetBytes("""{"a":1,"\u0061":2}"""),
+            "in",
+            jsonPointer: "/a");
+        Assert.Equal("ambiguous_pointer", escaped.ErrorCode);
+        Assert.Null(escaped.Get);
     }
 
     [Fact]

@@ -105,7 +105,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.ResultNo, json.Exit);
         JsonElement env = Envelope(json.StdOut);
         Assert.False(env.GetProperty("ok").GetBoolean());
-        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.1", env.GetProperty("version").GetString());
         Assert.Equal("type_mismatch", env.GetProperty("error").GetProperty("code").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.False(result.GetProperty("valid").GetBoolean());

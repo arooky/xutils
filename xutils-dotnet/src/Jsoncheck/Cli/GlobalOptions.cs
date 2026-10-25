@@ -51,7 +51,7 @@ internal sealed record GlobalOptions(
         };
         var getOption = new Option<string?>("--get")
         {
-            Description = "按 RFC 6901 JSON Pointer 取出节点（仅单文档，只读取、不写回）",
+            Description = "按 RFC 6901 JSON Pointer 取出节点；引用的对象成员不唯一时求值失败，不返回候选值（仅单文档，只读取、不写回）",
             Arity = ArgumentArity.ExactlyOne,
         };
         var expectTypeOption = new Option<string>("--expect-type")

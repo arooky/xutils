@@ -162,6 +162,33 @@ internal sealed record CheckResult(
             ExpectedType: expectedType,
             ErrorCode: "not_found");
 
+    /// <summary>
+    /// 引用了当前对象中不唯一的成员（RFC 6901 §4）。保留结构统计，不编造行列，不写入任一候选值。
+    /// </summary>
+    internal static CheckResult AmbiguousPointer(
+        string source,
+        string rootKind,
+        int? propertyCount,
+        int? elementCount,
+        int depth,
+        int bytes,
+        string pointer,
+        string member,
+        string? expectedType = null)
+        => new(
+            source,
+            Valid: false,
+            rootKind,
+            propertyCount,
+            elementCount,
+            depth,
+            bytes,
+            Line: null,
+            Column: null,
+            Message: $"JSON Pointer '{pointer}' is ambiguous; object member '{member}' is not unique",
+            ExpectedType: expectedType,
+            ErrorCode: "ambiguous_pointer");
+
     /// <summary>-q 人类轨：仅 valid / invalid 一词。</summary>
     internal string ToQuietLine() => Valid ? "valid" : "invalid";
 
