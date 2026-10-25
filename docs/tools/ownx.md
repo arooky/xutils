@@ -12,7 +12,9 @@
 
 ownx 查询**谁在监听**用户指定的 TCP 端口、**谁占用**用户指定的 UDP 端口、**谁占用**用户指定的文件、**哪些进程加载了**用户指定的模块、**某进程正在 LISTEN 的 TCP 端口**，或**某 Windows 服务对应的进程**；**只读，不杀进程、不释放句柄、不发起连接、不停服务**。
 
-核心边界（防止功能膨胀）：
+阶段判断（2026-10-24）：v0.6.2 已合入 master，本地附注标签 `ownx-v0.6.2` 指向合并提交 `1bc1356`。这是当前六类查询的交付基线，不因尚无全部资源诊断而被认定为没有可用版本；此处不代表重新验证远端 Release。更完整的资源查询与占用诊断仍是长期方向，按完整用户任务推进，下一包见 §10.1。只读查询与未来可能的释放操作须分别设计、分别授权，不能从长期愿景推导出杀进程、关句柄或启停服务的权限。
+
+当前版本边界：
 
 - 只做「读本机 TCP 监听表 / 读本机 UDP 占用表 / 读文件占用者 / 读已加载模块 / 按 PID 过滤 TCP LISTEN 行 / 只读查询 SCM 服务状态 + 解析进程」，不做 kill / 关闭句柄 / 启停服务 / TCP connect / UDP connect / 端口扫描 / 列出该 pid 打开的全部文件。
 - 网络表、进程表、文件句柄、模块列表、SCM 是 **I/O**，不是纯函数。
@@ -44,8 +46,9 @@ ownx service <name> [options]
 | v0.5（已发布） | `ownx service <name>`：查出该服务对应的进程（`pid` + `name`）；Windows SCM 只读；Linux 退出 3 | 已实现、合入 master 并以 `ownx-v0.5.0` 打标签发布（本版不覆盖） |
 | v0.6（已发布） | `ownx udp <port>`：列出占用该 UDP 端口的进程（`pid` + `name` + `proto=udp`）；只读本机表 | 已实现、合入 master 并以 `ownx-v0.6.0` 打标签发布（本版不覆盖） |
 | v0.6.1（已发布） | 无新 flag | 只修复 Windows `ownx dll` 超时后延迟完成的进程 HANDLE 回收；已合入并以 `ownx-v0.6.1` 打标签（本版不覆盖、不回退） |
-| **v0.6.2（本版）** | 无新 flag | Linux TCP 端口查询对共享监听 socket 的每个持有进程各出一条记录；envelope `version` 升为 `0.6.2` |
-| v0.7+（扩展，仅记录不实现） | explain / release、列出该 pid 打开的全部文件、Linux systemd 真实现、macOS 真实现、ESTABLISHED TCP | 见 §10 |
+| **v0.6.2（当前交付）** | 无新 flag | Linux TCP 端口查询对共享监听 socket 的每个持有进程各出一条记录；envelope `version` 为 `0.6.2` |
+| v0.7.0（下一功能包，待实现） | `socket <pid>` 的 TCP/UDP 端点与 TCP 状态；Linux UDP 共享 socket 的全部可见持有者 | 范围与验收见 §10.1，不是 v0.6.2 的完成条件 |
+| 后续候选（未批准） | explain / release、列出该 pid 打开的全部文件、Linux systemd 真实现、macOS 真实现 | 见 §10.2 |
 
 v0.6 兼容：不加 `udp` 时，`ownx <port>` / `ownx port` / `ownx file` / `ownx dll` / `ownx pid` / `ownx service` 的人类轨、JSON `command`（端口仍为 `ownx`，file 为 `file`，dll 为 `dll`，pid 为 `pid`，service 为 `service`）、result schema 与退出码语义与 v0.5 一致（除当时 envelope `version` 升为 `0.6.0`）。保留 v0.1 / v0.2 / v0.3 / v0.4 / v0.5 测试。
 
@@ -977,13 +980,58 @@ xutils-cpp/
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、既有 C++ 工具源码 | 不碰 |
 
-## 10. 未来演进（先记录，不实现）
+## 10. 下一功能包与长期方向
+
+### 10.1 v0.7.0：按进程查看 TCP/UDP 端点（待实现）
+
+用户任务：知道目标进程有哪些本地 TCP/UDP 端点、TCP 连向哪里以及连接状态，同时从 UDP 端口查到共享 socket 的全部可见持有进程。Windows 与 Linux 是本包运行目标；不是全功能 lsof，也不取消后续资源诊断方向。以下是下一版本契约，§2–§9 仍描述当前 v0.6.2；实施时须同步晋升正文、版本、帮助与测试，不能只在未来章节声明已完成。
+
+**命令与兼容**
+
+- 新增 `ownx socket <pid> [options]`，继承现有全局 flag，不增加协议/状态过滤选项。旧 `pid <pid>` 继续只查 TCP LISTEN，原 schema、退出码及端口查询别名不变。
+- PID 为纯十进制 `1–4294967295`；缺参、多参、未知选项为 2 / `usage_error`，非法 PID 为 3 / `invalid_input`，先校验再读取系统。识别到 `socket` 后的 JSON 用法错误也必须有 `command=socket`，包括 `--json` 后置的情况。
+- Linux `udp <port>` 从每 inode 只取首个 PID 扩展为全部可见、去重后的持有 PID，沿用现有排序和 schema。这是对 v0.6.2 明确限制的功能扩展，不追认旧版违约；同一 PID 的多个 fd 不重复输出。
+
+**双轨模型**
+
+- JSON 沿用 envelope，`command=socket`；`result` 含 `platform`、`pid`、`name`、`socket_count`、`sockets`。`name` 沿用现有进程查询口径，`socket_count` 是输出的去重记录数，不保证等于内核 socket 对象数。
+- 每条记录固定含 `proto`（`tcp`/`udp`）、`family`（`ipv4`/`ipv6`）、`local`、`remote`、`state`。端点对象固定含 `address`、数值 `port`、`scope_id`；IPv4 scope 为 null，Windows IPv6 保存系统给出的 scope（含 0），Linux procfs 未提供则为 null，不猜测。
+- TCP 非 LISTEN 行保留系统返回的远端；TCP LISTEN 的 `remote=null`。UDP 的 `remote=null`、`state=null`，包含已绑定的 UDP，不承诺跨平台查询 UDP 对端；未知字段不填伪造端点。
+- TCP 状态按平台官方定义映射为大写名称：`CLOSED`、`LISTEN`、`SYN_SENT`、`SYN_RECV`、`ESTABLISHED`、`FIN_WAIT_1`、`FIN_WAIT_2`、`CLOSE_WAIT`、`CLOSING`、`LAST_ACK`、`TIME_WAIT`，保留平台特有的 `DELETE_TCB` / `NEW_SYN_RECV`；未知原始状态保留为 `UNKNOWN_<十进制值>`，不得按另一平台的数值表解释。
+- 按 proto（tcp 先）、family（ipv4 先）、local、remote、state 排序；端点按 address 的 Ordinal 字符串、数值 port、数值 scope 排序，null 在前。按这些可见字段完全相同去重，不按 inode 去重后再声称输出物理 socket 数。
+- 默认无表头 TSV：`proto<TAB>local<TAB>remote<TAB>state`；`-v` 追加 family，`-vv` 在 stderr 输出 pid/platform/socket_count。`-q` 优先，stdout 仅 `proto<TAB>local`；`--json` 优先于 `-q`，stderr 不夹带正常诊断。端点显示为 IPv4 `address:port`、IPv6 `[address%scope]:port`（scope 不可用或 0 时省略 `%scope`）；null 显示 `-`。颜色遵循全局优先级。
+
+**结果与失败**
+
+| 情况 | 退出码 / error.code | result |
+|------|-------------------|--------|
+| 至少一条记录 | 0 / null | 完整查询模型 |
+| 进程存在，必要表和 fd 查询成功且无记录 | 1 / `no_socket` | 模型保留，`socket_count=0`、`sockets=[]` |
+| 目标进程不存在或查询中确认消失 | 4 / `not_found` | null |
+| 必要读取被拒绝 | 5 / `permission_denied` | null |
+| 其它必要表读取、枚举或解析失败 | 1 / `io_error` | null，不伪装成 `no_socket` 或完整的部分结果 |
+| macOS / 其它未实现平台 | 3 / `unsupported_platform` | null |
+
+**系统接口与可见性**
+
+- Windows：`GetExtendedTcpTable` 的 `TCP_TABLE_OWNER_PID_ALL`，IPv4/IPv6 分别读取；UDP 使用 `GetExtendedUdpTable` 的 `UDP_TABLE_OWNER_PID`。按 owning PID 过滤，保留表增长时的重新分配重试。scope 与状态直接来自官方结构，不抓包、不调用外部 netstat、不为查询发起连接。
+- Linux：读取 `/proc/<pid>/net/{tcp,tcp6,udp,udp6}`，再与目标 `/proc/<pid>/fd` 的 socket inode 求交；net 表属于目标进程**当前网络命名空间**，并不是该进程独占的 socket 列表。范围是当前 procfs 可见的 PID 及目标当前 netns 中可归属的 TCP/UDP；不切换/遍历命名空间，不承诺枚举跨命名空间传递或进程切换前保留的 socket，无可归属 inode 的 TIME_WAIT 不猜 PID。
+- 非原子快照：单个 fd 在 readlink 前消失可以跳过；目录/进程消失须重新判定目标，拒绝访问、readdir 中断和表中途读取失败不得悄悄变成空结果。IPv6 表缺失只在确认为协议不受支持时按该族为空，其它失败照表报告。
+- 使用既有官方系统 API 与内核接口可完成本包，不需要为“正规”强加新库，也不设未来禁止依赖的规则。解析适配须按接口格式、字节序与状态定义测试；许可证、安全维护、平台和发布成本仍按 conventions §10 评估。
+
+**验收与完成**
+
+- 纯解析/模型回归覆盖双栈端点、远端、scope、全部已知及未知状态、UDP null、数值端口排序、去重和异常表行；可控 I/O 故障覆盖权限拒绝、中途失败和消失分类。
+- Windows 与普通用户 WSL/Linux 均用自建进程、loopback 临时端口实测 TCP LISTEN、已建立连接、UDP、存在但无 socket、进程退出；测试进程握手同步、限定期限并仅回收自建资源。Linux 增加 UDP fork/dup 共享所有者回归。系统命名空间可见性限制要有隔离解析/路径选择测试，不要求提权修改用户网络环境。
+- 覆盖全部参数错误、双轨、quiet/verbose、两个新增 help 示例；保留旧 pid、TCP 共享监听和模块超时 HANDLE 回收回归。完整 CTest、ownx smoke、两平台 Release 产物的 version/help/核心命令均须通过；macOS 仍显式 unsupported，不冒充已支持。
+- 上述包通过后即可完成 v0.7.0 开发并进入维护，集成、本地标签和远端发布分别核验；不继续追加所有打开文件、systemd 或 release 才肯收束。
+
+### 10.2 后续候选（未批准，不计入本包完成条件）
 
 | 演进项 | 说明 | 归属 |
 |--------|------|------|
-| Linux systemd `ownx service` | 真查询 unit → PID；v0.5 仅退出 3 | 按需 |
-| `ownx explain` / `release` | 删不掉原因 / 释放（须 `--dry-run`） | 按需 |
-| 列出该 pid 打开的全部文件 | 完整功能范围；v0.4 的 `pid` 只做 TCP LISTEN | 按需 |
-| ESTABLISHED TCP / 非 LISTEN 连接 | 完整功能范围；v0.6 的 `udp` 只查本机占用表 | 按需 |
+| Linux systemd `ownx service` | 真查询 unit → PID；当前仅退出 3 | 按需 |
+| `ownx explain` / `release` | 先区分只读诊断与修改状态；释放须另行批准并设计确认、权限与 `--dry-run` | 按需 |
+| 列出该 pid 打开的全部文件 | 独立的资源查看任务；不把 socket 包扩成全资源枚举 | 按需 |
 | macOS `libproc` | 真运行支持 | 按需 |
-| man / completion | 对齐 pathx | 按需 |
+| man / completion | 按用户需要形成配套体验包 | 按需 |

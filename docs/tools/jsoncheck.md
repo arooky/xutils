@@ -1,11 +1,30 @@
 # jsoncheck — JSON 语法与基本结构校验器
 
-> 状态：v0.6.0 开发中 · 技术栈：C#/.NET · 版本目标：0.6.0
+> 状态：v0.6.0 已合入 master，已有本地附注标签 jsoncheck-v0.6.0 · 技术栈：C#/.NET · 版本目标：0.6.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+> 状态核对：2026-10-24；标签指向合并提交 343edbc。本次为文档与实现核对，未重跑产品门禁，未核验远端 Release。
 
 ## 1. 一句话定位
 
-jsoncheck 校验一份或多份 JSON 文档的语法与基本结构（文件或 stdin），并在失败时报告错误位置；可选断言**原文档根类型**、只读美化打印（可按键名排序）、重复对象键报告，以及按 RFC 6901 JSON Pointer **只读取**节点。**只校验/只读取出、不写回、不是 jq**；不做任意查询语言，也不做 schema 生态全家桶。
+jsoncheck 校验一份或多份 JSON 文档的语法与基本结构（文件或 stdin），并在失败时报告错误位置；可选断言**原文档根类型**、只读美化打印（可按键名排序）、重复对象键报告，以及按 RFC 6901 JSON Pointer **只读取**节点。**只校验/只读取出、不写回、不是 jq**；不做任意查询语言，本版不提供 JSON Schema 校验。
+
+### 1.1 标准与实现边界
+
+- **JSON 语法采用 RFC 8259**，由 .NET 10 官方 `System.Text.Json.JsonDocument` 解析；不是手写简化 JSON 语法。美化用 `Utf8JsonWriter`，重复键扫描用 `Utf8JsonReader`
+- JSON Schema 是描述属性、类型、范围等约束的另一套规范，不是 JSON 的小版本。未实现 Schema 不等于 JSON 语法被裁剪；将来若批准 Schema 能力，须明确草案版本并评估成熟、AOT 兼容的实现，不自造关键词子集冒称完整支持
+- JSON Pointer 以 RFC 6901 为依据，当前 `JsonPointer` 是基于 `JsonElement` 的自有解析/求值适配；结构计数、排序和错误编排也是项目代码。这与重新实现 JSON 解析器不同。**已知协议偏差**：v0.6.0 引用重复对象成员时沿用 `TryGetProperty` 取最后值，而 [RFC 6901 §4](https://www.rfc-editor.org/rfc/rfc6901.html#section-4) 要求引用非唯一成员时求值失败；不能将当前行为宣称为完全符合该规范，修复范围见 §1.2
+- 当前严格 UTF-8，接受前导 UTF-8 BOM，禁注释与尾逗号；64 层解析深度及整份读入内存是**实现限制**，不是 JSON 标准的新语法。依赖官方库并不等于已经完成所有标准符合性认证
+- 多文件 `--json` 的 **JSONL 是输出形式**；当前不支持 JSONL/NDJSON 输入。JSONC 是扩展方言，JSONL 是记录组织形式，都不能作为含糊的“JSON 小版本”默认混入严格模式
+- v0.6 已有明确交付边界；Schema、其他输入方言等是下版候选，不是认定 v0.6 未完成的依据。新增能力按完整功能包另行批准；已确认的标准偏差按缺陷处理，不借“未来候选”回避
+
+### 1.2 下一修复包：v0.6.1 JSON Pointer 标准一致性（待实现）
+
+- 保留官方 `System.Text.Json` 解析器；按 RFC 6901 修正定位适配，不新增 Schema、JSONL 输入或方言开关。动工先用 `{"a":1,"a":2}` 与 `--get /a` 复现当前最后值行为，替换相关旧期望；本轮只有源码与规范核对，尚未运行该回归。
+- 仅在逐 token 求值时，当前对象中被引用的解码成员名出现多次才失败。退出 **1**、`error.code=ambiguous_pointer`；`result.valid=false`，保留源、真实结构统计及已有 expected_type 字段，省略 `get`，line/column 为 null；不伪装成 `not_found` 或指针语法错误。机器与人类轨来自同一失败结果，quiet 为 `invalid`，默认摘要解释成员不唯一，不输出任一候选节点。
+- 文档其它位置有重复键不必失败；空 pointer 返回整份文档，也不主动扫描拒绝其内部重复键。`--duplicate-keys` 仍是显式的全篇重复键检查；默认 JSON 语法接受重复成员不变。
+- 保持优先级：JSON 语法 → 显式重复键检查 → 根类型断言 → pointer 语法 → 逐段求值。保留 `~0`/`~1`、空成员名、Unicode 精确匹配、数组索引、找不到路径、JSON null 与空指针的既有规范行为。
+- 核心与命令级双轨回归须覆盖根/嵌套重复成员、转义后同名（包括 JSON `\u` 转义）、无关重复键、空指针、失败优先级和输入文件不变。完成 .NET 全量测试、本工具 smoke、Windows 与 WSL/Linux Release Native AOT 的 version/help/关键用例；IL2xxx/IL3xxx 为零。
+- 该修复会使原来对歧义路径返回最后值的脚本改为失败，必须显式记录兼容性影响；不覆盖旧标签。完成此包即收束标准偏差，不借机扩展任意查询语言。
 
 ## 2. 命令面
 
@@ -26,8 +45,9 @@ jsoncheck [options] [file...]
 | v0.4.1（已发布） | 无新 flag。空路径与 stdin 非法字节回到契约退出码；当前平台非法路径与 Windows 设备冒号别名为 `invalid_path` / **3** | 已发布 `jsoncheck-v0.4.1`（本补丁不覆盖） |
 | v0.4.2（已发布） | 无新 flag。目录、FIFO、socket、设备等非普通文件，以及指向它们的符号链接，在可能阻塞的打开之前拒绝为 `not_a_file` / **3** | 已发布 `jsoncheck-v0.4.2`（本版不覆盖） |
 | v0.5（已发布） | `--expect-type <type>`：断言**原文档根**类型，只接受 `object` \| `array` \| `string` \| `number` \| `boolean` \| `null` | 已发布 `jsoncheck-v0.5.0`（本版不覆盖） |
-| **v0.6（本版）** | `--sort-keys`：仅与 `--pretty` 同用，递归按解码后键名 Ordinal **稳定**排序对象成员后美化打印；数组不重排 | 只读，不写回；不是规范化签名（不是 JCS / RFC 8785） |
-| v0.7+（仅记录不实现） | `--set` / `--diff`、JSON Schema、写回、规范化签名 | 明确非目标，见 §6 |
+| **v0.6（已合入、已有本地标签）** | `--sort-keys`：仅与 `--pretty` 同用，递归按解码后键名 Ordinal **稳定**排序对象成员后美化打印；数组不重排 | 只读，不写回；不是规范化签名（不是 JCS / RFC 8785） |
+| v0.6.1（修复包，待实现） | JSON Pointer 引用非唯一成员时报求值失败，不再取最后值 | 标准偏差纠正与兼容影响见 §1.2；正文其余行为仍记录当前 v0.6.0 |
+| 后续候选（未批准） | `--set` / `--diff`、JSON Schema、写回、规范化签名 | 本版不实现，不计入 v0.6 完成条件；见 §1.1、§6 |
 
 v0.4 兼容：不传 `--get` 时，单文件、stdin、多文件、`--pretty`、`--duplicate-keys` 的行为与 v0.3 一致（除 envelope / `--version` 的 `version` 升为 `0.4.0`）。重复键**不报告、不当失败**，除非显式 `--duplicate-keys`。`properties` / `property_count` 计唯一键。`--pretty` 与 `--get` 均仅作用于**单文档**。
 
@@ -274,9 +294,9 @@ occurrence 2
 
 多文件时人类轨只打一行 `invalid  dup.json  line=…  column=…  duplicate object key '…'`；完整命中列表在 `--json` 的 `result.duplicates`。
 
-语法失败时不扫描重复键（先报告 `invalid_json`）。与 `--get` 同现时：重复键失败则不 get（与语法失败相同，走原校验失败）。与 `--expect-type` 同现时：重复键失败则不做类型断言。未开 `--duplicate-keys` 时重复键仍合法；`--get` 命中该键时，取值与 `JsonElement.TryGetProperty` 相同，即该键**最后一次**出现的值。
+语法失败时不扫描重复键（先报告 `invalid_json`）。与 `--get` 同现时：重复键失败则不 get（与语法失败相同，走原校验失败）。与 `--expect-type` 同现时：重复键失败则不做类型断言。未开 `--duplicate-keys` 时重复键仍合法；**当前 v0.6.0 的已知偏差**是 `--get` 引用重复成员会沿用 `JsonElement.TryGetProperty` 取最后值；RFC 6901 要求该求值失败，下一修复包见 §1.2。文档中存在未被引用的重复成员与本次求值歧义不是同一条件。
 
-#### `--get <pointer>` — RFC 6901 JSON Pointer 只读取出
+#### `--get <pointer>` — JSON Pointer 只读取出（标准偏差见 §1.2）
 
 **仅单文档**（恰好 0 或 1 个路径参数，含省略参数 / 单独 `-` 的 stdin）。不是 jq、不是 JSONPath、不写回。
 
@@ -606,9 +626,9 @@ I/O 类失败与非法 pointer 语法（未形成检查结果，或指针语法�
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
 | System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/whichx/timex 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
-| System.Text.Json | 解析、美化（`Utf8JsonWriter`）、JSON Pointer 求值（`JsonElement`）与 envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成；`JsonDocument`/`JsonException` 提供行列；重复键扫描用 `Utf8JsonReader` 读原始字节；`--get` 自实现 RFC 6901（无第三方 Pointer 库） | ✅ |
+| System.Text.Json | JSON 解析、美化（`Utf8JsonWriter`）、节点表示（`JsonElement`）与 envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 官方解析器；`JsonSerializerContext` 源生成；`JsonDocument`/`JsonException` 提供行列；重复键扫描用 `Utf8JsonReader`；`--get` 的 RFC 6901 适配由项目 `JsonPointer` 实现，不是该库自带 Pointer 引擎 | ✅ |
 
-无第三方 JSON 库。测试依赖（xunit 等）不入发布物。不改 kvx。
+当前无第三方 JSON 库，因为官方实现已承担 JSON 语法解析；这不是后续不得引入成熟依赖的限制。新增标准能力时按 conventions §10 重新评估覆盖、许可、维护、AOT 与体积。测试依赖（xunit 等）不入发布物。不改 kvx。
 
 ## 8. AOT 发布配置（C# 线）
 

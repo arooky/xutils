@@ -531,6 +531,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 ## 6. 非目标
 
+logx 的产品目标是帮助用户处理日志信息的 CLI，而非服务端日志平台。v0.8.1 的完成按本文已定的读取、事件抽取、过滤、时间线与跟随契约验收；缺少索引服务或平台 UI 不是未完成理由。专用格式、多行事件等若有真实需求，按完整日志处理功能包另行设计，不自动成为本版欠交项。
+
 - ❌ 不做 Windows Event Log / ETW ingest。
 - ❌ 不做 SQL Server ERRORLOG、Nginx、Tomcat 专用解析。
 - ❌ 不做 `query` 语言、`correlate`、`explain`（含任何 AI 解释）。
