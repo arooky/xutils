@@ -9,7 +9,7 @@ namespace Newerx.Tests;
 /// Console 重定向为进程级共享状态，全部用例经全局锁串行执行。
 /// 文件系统时间是 I/O：确定性用例实建临时文件并 SetLastWriteTimeUtc。
 /// </summary>
-public class CliTests
+public partial class CliTests
 {
     private static readonly Lock Gate = new();
     private static readonly TimeSpan MtimeGap = TimeSpan.FromSeconds(2);
@@ -70,9 +70,90 @@ public class CliTests
 
         public void Dispose()
         {
-            try { Directory.Delete(Root, recursive: true); }
+            try { DeleteWithoutFollowing(Root); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+
+        /// <summary>只删除重解析点自身，不跟随 junction / symlink 进入目标。</summary>
+        private static void DeleteWithoutFollowing(string root)
+        {
+            if (!Directory.Exists(root))
+            {
+                return;
+            }
+
+            var pending = new Stack<string>();
+            var dirs = new Stack<string>();
+            pending.Push(root);
+            while (pending.Count > 0)
+            {
+                string dir = pending.Pop();
+                dirs.Push(dir);
+                IEnumerable<string> children;
+                try
+                {
+                    children = Directory.EnumerateFileSystemEntries(dir).ToList();
+                }
+                catch (IOException)
+                {
+                    continue;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    continue;
+                }
+
+                foreach (string child in children)
+                {
+                    FileAttributes attr;
+                    try
+                    {
+                        attr = File.GetAttributes(child);
+                    }
+                    catch (IOException)
+                    {
+                        continue;
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        continue;
+                    }
+
+                    if ((attr & FileAttributes.ReparsePoint) != 0)
+                    {
+                        if ((attr & FileAttributes.Directory) != 0)
+                        {
+                            Directory.Delete(child, recursive: false);
+                        }
+                        else
+                        {
+                            File.Delete(child);
+                        }
+
+                        continue;
+                    }
+
+                    if ((attr & FileAttributes.Directory) != 0)
+                    {
+                        pending.Push(child);
+                    }
+                    else
+                    {
+                        try { File.SetAttributes(child, FileAttributes.Normal); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                        File.Delete(child);
+                    }
+                }
+            }
+
+            while (dirs.Count > 0)
+            {
+                try { Directory.Delete(dirs.Pop(), recursive: false); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
     }
 
@@ -95,7 +176,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("newerx 0.3.1\n", r.StdOut);
+        Assert.Equal("newerx 0.4.0\n", r.StdOut);
     }
 
     [Theory]
@@ -103,6 +184,7 @@ public class CliTests
     [InlineData("newerx --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md")]
     [InlineData("newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
     [InlineData("newerx samples/fixtures/tree/src samples/fixtures/tree/docs")]
+    [InlineData("newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -121,7 +203,7 @@ public class CliTests
         Assert.Contains("0    第一参数 mtime 超出容差且新于第二", r.StdOut);
         Assert.Contains("1    第一参数更旧，或两路径 mtime 相同 / 落入容差", r.StdOut);
         Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("3    输入无效（空路径 / 非普通文件或目录 / 重解析点 / 非法 duration）", r.StdOut);
+        Assert.Contains("3    输入无效（空路径 / 非普通文件或目录 / 重解析点 / 非法 duration / --recursive 不是两个目录）", r.StdOut);
         Assert.Contains("4    资源不存在", r.StdOut);
     }
 
@@ -151,7 +233,7 @@ public class CliTests
         Assert.True(r.Exit is ExitCodes.Ok or ExitCodes.ResultNo);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("newerx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
         Assert.Equal("newerx", env.GetProperty("command").GetString());
         JsonElement result = env.GetProperty("result");
         string? newer = result.GetProperty("newer").GetString();
@@ -347,6 +429,8 @@ public class CliTests
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("second", env.GetProperty("result").GetProperty("newer").GetString());
         Assert.Equal("not_newer", env.GetProperty("error").GetProperty("code").GetString());
+        Assert.False(env.GetProperty("result").TryGetProperty("first_evidence_path", out _));
+        Assert.False(env.GetProperty("result").TryGetProperty("second_evidence_path", out _));
     }
 
     [Fact]
@@ -444,7 +528,7 @@ public class CliTests
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("equal", env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("equal", env.GetProperty("result").GetProperty("newer").GetString());
-        Assert.Equal("0.3.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
     }
 
     [Fact]

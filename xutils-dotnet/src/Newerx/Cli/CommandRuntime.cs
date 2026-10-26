@@ -15,7 +15,8 @@ internal static class CommandRuntime
         GlobalOptions globals,
         Argument<string> firstArgument,
         Argument<string> secondArgument,
-        Option<string?> toleranceOption)
+        Option<string?> toleranceOption,
+        Option<bool> recursiveOption)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
@@ -29,16 +30,16 @@ internal static class CommandRuntime
 
             string? toleranceText = parseResult.GetValue(toleranceOption);
             TimeSpan tolerance = toleranceText is null ? TimeSpan.Zero : DurationParser.Parse(toleranceText);
+            bool recursive = parseResult.GetValue(recursiveOption);
 
             ValidatePathToken(first);
             ValidatePathToken(second);
 
-            DateTime firstMtime = ReadMtimeUtc(first);
-            DateTime secondMtime = ReadMtimeUtc(second);
-            NewerSide newer = NewerCompare.Compare(firstMtime, secondMtime, tolerance);
-            var report = new NewerReport(first, second, firstMtime, secondMtime, newer);
+            NewerReport report = recursive
+                ? CompareTrees(first, second, tolerance)
+                : CompareNodes(first, second, tolerance);
             WriteResult(ctx, report);
-            return newer == NewerSide.First ? ExitCodes.Ok : ExitCodes.ResultNo;
+            return report.Newer == NewerSide.First ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
         catch (NewerxException e)
         {
@@ -57,6 +58,35 @@ internal static class CommandRuntime
         {
             throw NewerxException.InvalidPath("path is empty");
         }
+    }
+
+    /// <summary>缺省路径：只读两个节点自身。不进入树扫描。</summary>
+    private static NewerReport CompareNodes(string first, string second, TimeSpan tolerance)
+    {
+        DateTime firstMtime = ReadMtimeUtc(first);
+        DateTime secondMtime = ReadMtimeUtc(second);
+        NewerSide newer = NewerCompare.Compare(firstMtime, secondMtime, tolerance);
+        return new NewerReport(first, second, firstMtime, secondMtime, newer);
+    }
+
+    /// <summary>
+    /// 先确认两侧都是非重解析点目录，再分别扫描。任一侧失败则整次比较失败，不宣布赢家。
+    /// </summary>
+    private static NewerReport CompareTrees(string first, string second, TimeSpan tolerance)
+    {
+        TreeMtime.EnsureRecursiveRoot(first);
+        TreeMtime.EnsureRecursiveRoot(second);
+        EffectiveMtime firstNode = TreeMtime.ReadEffective(first);
+        EffectiveMtime secondNode = TreeMtime.ReadEffective(second);
+        NewerSide newer = NewerCompare.Compare(firstNode.MtimeUtc, secondNode.MtimeUtc, tolerance);
+        return new NewerReport(
+            first,
+            second,
+            firstNode.MtimeUtc,
+            secondNode.MtimeUtc,
+            newer,
+            firstNode.EvidencePath,
+            secondNode.EvidencePath);
     }
 
     /// <summary>

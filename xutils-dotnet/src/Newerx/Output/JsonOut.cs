@@ -18,6 +18,25 @@ internal sealed record NewerResultDto(
     string SecondMtime,
     string Newer);
 
+/// <summary>仅 --recursive 成功时的 result。证据路径是额外字段，缺省 DTO 不含这些键。</summary>
+internal sealed record RecursiveNewerResultDto(
+    string First,
+    string Second,
+    string FirstMtime,
+    string SecondMtime,
+    string Newer,
+    string FirstEvidencePath,
+    string SecondEvidencePath);
+
+/// <summary>递归成功时的 envelope。键集合与 <see cref="EnvelopeDto"/> 相同，result 带证据路径。</summary>
+internal sealed record RecursiveEnvelopeDto(
+    string Tool,
+    string Version,
+    string Command,
+    bool Ok,
+    RecursiveNewerResultDto? Result,
+    ErrorDto? Error);
+
 /// <summary>
 /// JSON envelope（conventions §3.2）：tool / version / command / ok / result / error。
 /// newerx 为平坦设计，command 恒为工具名本身。
@@ -38,7 +57,9 @@ internal sealed record EnvelopeDto(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(EnvelopeDto))]
+[JsonSerializable(typeof(RecursiveEnvelopeDto))]
 [JsonSerializable(typeof(NewerResultDto))]
+[JsonSerializable(typeof(RecursiveNewerResultDto))]
 [JsonSerializable(typeof(ErrorDto))]
 internal sealed partial class NewerxJsonContext : JsonSerializerContext;
 
@@ -46,7 +67,7 @@ internal sealed partial class NewerxJsonContext : JsonSerializerContext;
 internal static class JsonOut
 {
     internal const string ToolName = "newerx";
-    internal const string ToolVersion = "0.3.1";
+    internal const string ToolVersion = "0.4.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(NewerxJsonContext.Default.Options)
@@ -57,12 +78,6 @@ internal static class JsonOut
     /// <summary>比较完成：ok 仅在第一参数严格更新时为 true；否则 result 与 error 同时非空。</summary>
     internal static string Envelope(NewerReport result)
     {
-        var dto = new NewerResultDto(
-            result.First,
-            result.Second,
-            NewerReport.FormatMtime(result.FirstMtime),
-            NewerReport.FormatMtime(result.SecondMtime),
-            NewerReport.SideName(result.Newer));
         bool ok = result.Newer == NewerSide.First;
         ErrorDto? error = result.Newer switch
         {
@@ -70,6 +85,25 @@ internal static class JsonOut
             NewerSide.Second => new ErrorDto("not_newer", "first is not newer"),
             _ => new ErrorDto("equal", "mtime is equal"),
         };
+        if (result.FirstEvidencePath is not null && result.SecondEvidencePath is not null)
+        {
+            var recursive = new RecursiveNewerResultDto(
+                result.First,
+                result.Second,
+                NewerReport.FormatMtime(result.FirstMtime),
+                NewerReport.FormatMtime(result.SecondMtime),
+                NewerReport.SideName(result.Newer),
+                result.FirstEvidencePath,
+                result.SecondEvidencePath);
+            return Serialize(new RecursiveEnvelopeDto(ToolName, ToolVersion, ToolName, Ok: ok, recursive, error));
+        }
+
+        var dto = new NewerResultDto(
+            result.First,
+            result.Second,
+            NewerReport.FormatMtime(result.FirstMtime),
+            NewerReport.FormatMtime(result.SecondMtime),
+            NewerReport.SideName(result.Newer));
         return Serialize(new EnvelopeDto(ToolName, ToolVersion, ToolName, Ok: ok, dto, error));
     }
 
@@ -80,4 +114,9 @@ internal static class JsonOut
 
     private static string Serialize(EnvelopeDto envelope)
         => JsonSerializer.Serialize(envelope, (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto)));
+
+    private static string Serialize(RecursiveEnvelopeDto envelope)
+        => JsonSerializer.Serialize(
+            envelope,
+            (JsonTypeInfo<RecursiveEnvelopeDto>)Options.GetTypeInfo(typeof(RecursiveEnvelopeDto)));
 }

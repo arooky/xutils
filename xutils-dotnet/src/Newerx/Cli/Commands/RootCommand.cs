@@ -18,6 +18,7 @@ internal static class RootCommand
           newerx --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
           newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
           newerx samples/fixtures/tree/src samples/fixtures/tree/docs
+          newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
         """;
 
     /// <summary>
@@ -27,7 +28,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "newerx — 比较两个现有文件或目录谁更新（mtime）；目录只比节点自身；不是 make")
+            "newerx — 比较两个现有文件或目录谁更新（mtime）；目录缺省只比节点自身，--recursive 比树内最新；不是 make")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -50,7 +51,13 @@ internal static class RootCommand
             Description = "mtime 容差（如 500ms / 1s / 1.5s）；缺省 0，|Δt|≤容差视为相同",
             HelpName = "duration",
         };
+        var recursiveOption = new Option<bool>("--recursive")
+        {
+            Description = "目录对目录：有效 mtime 取根及普通后代的最新 LastWriteTimeUtc，并给出证据路径",
+            DefaultValueFactory = _ => false,
+        };
         root.Options.Add(toleranceOption);
+        root.Options.Add(recursiveOption);
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {
@@ -65,7 +72,7 @@ internal static class RootCommand
         helpOption.Action = new NewerxHelpAction((HelpAction)helpOption.Action!);
 
         root.SetAction(parseResult => CommandRuntime.Execute(
-            parseResult, attached, firstArgument, secondArgument, toleranceOption));
+            parseResult, attached, firstArgument, secondArgument, toleranceOption, recursiveOption));
         return root;
     }
 }
