@@ -47,6 +47,7 @@ func WriteProgress(w io.Writer, line string, kind Kind, color bool) {
 }
 
 // FormatEvent 单条人类轨事件（-f 流式追加与 FormatResult 同源）。
+// 启用上下文时 role 列插在时间戳之前；-q 仍只输出 message。未写 role 时布局不变。
 func FormatEvent(ev core.Event, multiPath, quiet bool) string {
 	if quiet {
 		return ev.Message
@@ -54,6 +55,10 @@ func FormatEvent(ev core.Event, multiPath, quiet bool) string {
 	var b strings.Builder
 	if multiPath {
 		b.WriteString(ev.Path)
+		b.WriteByte('\t')
+	}
+	if ev.Role != "" {
+		b.WriteString(ev.Role)
 		b.WriteByte('\t')
 	}
 	ts := "-"
@@ -127,6 +132,12 @@ func FormatFilter(report *core.LogReport) string {
 	}
 	if report != nil && report.Regex != nil {
 		line += " regex=" + *report.Regex
+	}
+	if report != nil && report.BeforeContext != nil {
+		line += fmt.Sprintf(" before_context=%d", *report.BeforeContext)
+	}
+	if report != nil && report.AfterContext != nil {
+		line += fmt.Sprintf(" after_context=%d", *report.AfterContext)
 	}
 	return line
 }

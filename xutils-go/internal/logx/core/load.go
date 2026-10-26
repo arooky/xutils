@@ -95,8 +95,14 @@ func Scan(paths []string, stdin io.Reader, filter Filter) Outcome {
 	return ScanExclude(paths, stdin, filter, nil)
 }
 
-// ScanExclude 与 Scan 相同，并应用 --exclude。
+// ScanExclude 与 Scan 相同，并应用 --exclude。不启用上下文。
 func ScanExclude(paths []string, stdin io.Reader, filter Filter, exclude []string) Outcome {
+	return ScanWithContext(paths, stdin, filter, exclude, Context{})
+}
+
+// ScanWithContext 在每个文件 Extract 之后、多文件 sortMatched 之前做上下文选择。
+// follow 不走这里。ctx 为零值时与 ScanExclude 的事件集合相同，且不写 role。
+func ScanWithContext(paths []string, stdin io.Reader, filter Filter, exclude []string, ctx Context) Outcome {
 	if len(paths) == 0 {
 		return Outcome{
 			ExitCode: ExitUsage,
@@ -107,18 +113,19 @@ func ScanExclude(paths []string, stdin io.Reader, filter Filter, exclude []strin
 	if errObj != nil {
 		return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 	}
-	return scanFiles(paths, files, stdin, filter, exclude)
+	return scanFiles(paths, files, stdin, filter, exclude, ctx)
 }
 
-func scanFiles(userPaths, files []string, stdin io.Reader, filter Filter, exclude []string) Outcome {
+func scanFiles(userPaths, files []string, stdin io.Reader, filter Filter, exclude []string, ctx Context) Outcome {
 	if len(files) == 0 {
 		return Outcome{
 			ExitCode: ExitOK,
-			Report:   emptyReport(userPaths, filter, exclude),
+			Report:   emptyReport(userPaths, filter, exclude, ctx),
 		}
 	}
 	scanned := 0
-	matched := []Event{}
+	direct := 0
+	chosen := []Event{}
 	for i, path := range files {
 		content, display, errObj := Load(path, stdin)
 		if errObj != nil {
@@ -130,30 +137,31 @@ func scanFiles(userPaths, files []string, stdin io.Reader, filter Filter, exclud
 			events[j].FileIndex = i
 		}
 		scanned += len(events)
-		matched = append(matched, Apply(events, filter)...)
-	}
-	if matched == nil {
-		matched = []Event{}
+		// 窗口只覆盖这一次读取的事件，不跨文件、不跨重复 argv。
+		part, n := SelectContext(events, filter, ctx)
+		direct += n
+		chosen = append(chosen, part...)
 	}
 	if len(files) > 1 {
-		sortMatched(matched)
+		sortMatched(chosen)
 	}
 	rep := &LogReport{
 		Path:    userPaths[0],
 		Paths:   append([]string(nil), userPaths...),
 		Scanned: scanned,
-		Matched: len(matched),
+		Matched: direct,
 		Exclude: excludeOrNil(exclude),
-		Events:  matched,
+		Events:  chosen,
 	}
 	filter.Stamp(rep)
+	ctx.Stamp(rep)
 	return Outcome{
 		ExitCode: ExitOK,
 		Report:   rep,
 	}
 }
 
-func emptyReport(userPaths []string, filter Filter, exclude []string) *LogReport {
+func emptyReport(userPaths []string, filter Filter, exclude []string, ctx Context) *LogReport {
 	path := ""
 	if len(userPaths) > 0 {
 		path = userPaths[0]
@@ -167,6 +175,7 @@ func emptyReport(userPaths []string, filter Filter, exclude []string) *LogReport
 		Events:  []Event{},
 	}
 	filter.Stamp(rep)
+	ctx.Stamp(rep)
 	return rep
 }
 

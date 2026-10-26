@@ -1,17 +1,17 @@
 # logx — 文本日志事件抽取器
 
-> 状态：v0.8.1 定稿 · 技术栈：Go · 版本目标：0.8.1
+> 状态：v0.9.0 定稿 · 技术栈：Go · 版本目标：0.9.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-10-24
-> logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；v0.2 升格多文件按时间戳合并；v0.3 升格相对时间窗；v0.4 升格 `--follow` / `-f`；v0.5 升格 `--json` 与 `-f` 同用时为 JSONL；v0.6 升格目录递归：位置参数若是目录，递归普通文件（不跟随目录链接），可重复 `--exclude`。缺省文件路径行为与 v0.5 兼容。无 `-f` 的 `--json` 仍是单个 envelope。v0.6.1 不新增 flag，只稳定分块解码与 follow 停止。v0.6.2 不新增 flag，只让 `--follow` 在路径指向另一个文件时丢掉未完成片段并从字节 0 重读，并把版本串对齐到 0.6.2。**v0.7 新增 `--contains <literal>`**：按已提取 `message` 做区分大小写的字面子串过滤，不做搜索索引或多行事件重构。**v0.8 新增 `--regex <pattern>`**：用 Go 标准库 `regexp`（RE2 语法）对已提取 `message` 做搜索匹配，每次运行只编译一次；仍只做单事件消息过滤，不加专用 parser、上下文行、索引或 ELK。**v0.8.1 不新增 flag**：续行 `message` 在去掉行终止符后原样保留（含缩进、尾部空格、tab 与 Unicode 空白）。普通非续行两端修剪、空行、继承范围、`raw` 与排序不变。
+> logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；v0.2 升格多文件按时间戳合并；v0.3 升格相对时间窗；v0.4 升格 `--follow` / `-f`；v0.5 升格 `--json` 与 `-f` 同用时为 JSONL；v0.6 升格目录递归：位置参数若是目录，递归普通文件（不跟随目录链接），可重复 `--exclude`。缺省文件路径行为与 v0.5 兼容。无 `-f` 的 `--json` 仍是单个 envelope。v0.6.1 不新增 flag，只稳定分块解码与 follow 停止。v0.6.2 不新增 flag，只让 `--follow` 在路径指向另一个文件时丢掉未完成片段并从字节 0 重读，并把版本串对齐到 0.6.2。**v0.7 新增 `--contains <literal>`**：按已提取 `message` 做区分大小写的字面子串过滤，不做搜索索引或多行事件重构。**v0.8 新增 `--regex <pattern>`**：用 Go 标准库 `regexp`（RE2 语法）对已提取 `message` 做搜索匹配，每次运行只编译一次；仍只做单事件消息过滤，不加专用 parser、索引或 ELK。**v0.8.1 不新增 flag**：续行 `message` 在去掉行终止符后原样保留（含缩进、尾部空格、tab 与 Unicode 空白）。普通非续行两端修剪、空行、继承范围、`raw` 与排序不变。**v0.9 新增 `-A/--after-context`、`-B/--before-context`、`-C/--context`**：静态扫描在每个文件抽完事件后，用既有 `Filter.Apply` 标出直接命中，再按事件下标取前后窗口的并集，最后才做多文件时间线合并。不传这些 flag 时，事件集合、人类轨与 JSON 字段集合除 `version` 外与 v0.8.1 相同。不与 `-f` 同用，不做流式上下文。
 
 ## 1. 一句话定位
 
-logx 读 **≥1 份**文本日志（普通文件或目录），抽出带时间戳与级别的事件，可按最低级别、时间窗（绝对时刻或相对「现在」的 duration）、已提取 message 的字面量子串或 Go 正则过滤后打**一条**时间线；多文件按时间戳合并。目录递归普通文件，不跟随目录链接。可选 `--follow` / `-f` 在打出当前命中后继续跟随文件增长。`--json` 与 `-f` 同用时按 JSONL 流式写出（每条新匹配事件一行完整 envelope）；缺省不加 `-f` 时 `--json` 仍是单个 envelope。**不是 ELK**，不做 Windows Event Log ingest、不做 SQL/Nginx 专用解析、不做 AI explain。
+logx 读 **≥1 份**文本日志（普通文件或目录），抽出带时间戳与级别的事件，可按最低级别、时间窗（绝对时刻或相对「现在」的 duration）、已提取 message 的字面量子串或 Go 正则过滤后打**一条**时间线；多文件按时间戳合并。静态扫描可用 `-A` / `-B` / `-C` 在直接命中前后按**事件**补上下文。目录递归普通文件，不跟随目录链接。可选 `--follow` / `-f` 在打出当前命中后继续跟随文件增长。`--json` 与 `-f` 同用时按 JSONL 流式写出（每条新匹配事件一行完整 envelope）；缺省不加 `-f` 时 `--json` 仍是单个 envelope。**不是 ELK**，不做 Windows Event Log ingest、不做 SQL/Nginx 专用解析、不做 AI explain。
 
 核心边界（防止功能膨胀）：
 
-- 只做「读这些文本 → 抽事件 → 过滤 → 一条时间线」，可选跟随增长；不建索引、不跨文件关联（除按时间戳合并）、不写回。`--contains` / `--regex` 只看单条已提取 `message`，不把多行拼成一个事件。
+- 只做「读这些文本 → 抽事件 → 过滤 →（可选）按事件窗口补上下文 → 一条时间线」，可选跟随增长；不建索引、不跨文件关联（除按时间戳合并）、不写回。`--contains` / `--regex` 只看单条已提取 `message`，不把多行拼成一个事件。上下文窗口也不把多行拼成一条再匹配。
 - 通用启发式解析（行首时间戳 + 级别词），不是某种日志格式的完整 parser。
 - 读文件是 I/O，不得把文件系统当成纯函数。墙钟也是 I/O：相对窗以一次运行开始时冻结的 now 计算；跟随的空闲/总时限同样注入时钟与休眠，禁止把 `time.Now` / `time.Sleep` 当纯函数。解析与过滤在给定 now 后是纯函数。
 - 输入必须由用户显式给出 ≥1 个路径（或单独 `-` 表示 stdin）。路径可以是普通文件或目录；目录递归收集普通文件。缺省不加 `-f`，与 v0.5 一次性读完兼容。
@@ -32,13 +32,14 @@ logx 读 **≥1 份**文本日志（普通文件或目录），抽出带时间�
 | 工具 | 核心能力 | logx 采纳 | logx 不采纳 |
 |------|----------|-----------|-------------|
 | 早期方案 `logx ingest/query/correlate/explain` | 多来源统一事件 | 抽事件 + 级别/时间窗 + 多文件按时间戳合并成一条时间线 | Event Log / SQL / Nginx ingest、query 语言、correlate、AI explain |
-| `grep -F` | 按字面量子串过滤 | v0.7 `--contains`：对已提取 `message` 做区分大小写的 `strings.Contains` | 搜索索引、跨事件拼接、上下文 `-A/-B` |
-| `grep -E` / `rg` | 按正则过滤行 | v0.8 `--regex`：Go `regexp`（RE2）对已提取 `message` 做搜索匹配；可用内联标志 `(?i)` | PCRE 反向引用/环视、`-i` 等专用开关、匹配高亮、`-o` 抽取、上下文 `-A/-B`、跨事件拼接 |
+| `grep -F` | 按字面量子串过滤 | v0.7 `--contains`：对已提取 `message` 做区分大小写的 `strings.Contains` | 搜索索引、跨事件拼接 |
+| `grep -E` / `rg` | 按正则过滤行 | v0.8 `--regex`：Go `regexp`（RE2）对已提取 `message` 做搜索匹配；可用内联标志 `(?i)` | PCRE 反向引用/环视、`-i` 等专用开关、匹配高亮、`-o` 抽取、跨事件拼接 |
+| `grep -A/-B/-C` | 命中前后的上下文 | v0.9 静态扫描按**事件下标**取窗口并集；只有中心事件过过滤，邻居可不过滤 | 按物理行计数、空行占额度、与 `-f` 同用的流式上下文、跨文件窗口 |
 | `tail -f` | 先读现有再跟随增长 | `--follow` / `-f` 先输出当前已匹配事件，再解析追加的新行 | 多文件 header 分隔、`--pid`、inotify 专用；跟随时自动发现新文件 |
 | ELK / Loki | 索引与检索 | 无 | 服务端、索引、仪表盘 |
 | emptyx `--exclude` | glob 排除 | 分隔符归一 `/`、相对路径 + 裸名、可重复 OR、根自身不参与 | 不复制 emptyx 源码、不抽共享包 |
 
-入口形态（conventions §1.1）：只有一个核心动作——「抽这些日志的事件并打一条时间线」，故 **平坦式**（无子命令）。`<file>...` 是名词参数，`--level` / `--since` / `--until` / `--contains` / `--regex` / `--follow` / `--exclude` 只修饰过滤或读取范围。
+入口形态（conventions §1.1）：只有一个核心动作——「抽这些日志的事件并打一条时间线」，故 **平坦式**（无子命令）。`<file>...` 是名词参数，`--level` / `--since` / `--until` / `--contains` / `--regex` / `-A` / `-B` / `-C` / `--follow` / `--exclude` 只修饰过滤、上下文或读取范围。
 
 ## 2. 命令面
 
@@ -70,10 +71,11 @@ logx [选项] <file>...
 | v0.6.2（已发布） | 无新 flag。`--follow` 按路径跟随时记住打开时的文件身份；路径换成另一个文件（同尺寸或更大替换）时丢弃旧文件未完成片段，偏移与 Extractor 归零，从新文件字节 0 读取。同一文件追加、原文件截断、固定文件列表、不重新扫描目录保持不变 | 已发布 `logx-v0.6.2`（本版不覆盖） |
 | v0.7（已发布） | `--contains <literal>`：对已提取 `Event.Message` 做区分大小写的字面子串过滤（`strings.Contains`）。与 `--level` / `--since` / `--until` 取 AND。未传时行为与 JSON 字段集合不变；传入时 `result.contains` 为该字面量 | 已发布 `logx-v0.7.0`（本版不覆盖） |
 | v0.8（已发布） | `--regex <pattern>`：用 Go 标准库 `regexp` 对已提取 `Event.Message` 做搜索匹配（`Regexp.MatchString`），每次运行编译一次。与 `--level` / `--since` / `--until` / `--contains` 取 AND。未传时行为与 JSON 字段集合不变；传入时 `result.regex` 为原始模式 | 已发布 `logx-v0.8.0`（本版不覆盖）。不改解析方言、监听策略、`go.mod` |
-| **v0.8.1（本版）** | 无新 flag。续行 `message` 改为去掉行终止符后的原行，保留缩进、尾部空格、tab 与 Unicode 空白，不再从右侧修剪。普通非续行 message 两端修剪、空行规则、同一文件继承、`raw` 与排序不变。`--regex` / `--contains` 仍只匹配这条保留后的 `message` | 附注标签 `logx-v0.8.1`（不覆盖 `logx-v0.8.0`）。不改命令面、正则语义、`go.mod` |
-| v0.9+（仅记录不实现） | 专用 parser、ELK、索引、`-A/-B` 上下文 | 见 §6 |
+| v0.8.1（已发布） | 无新 flag。续行 `message` 改为去掉行终止符后的原行，保留缩进、尾部空格、tab 与 Unicode 空白，不再从右侧修剪。普通非续行 message 两端修剪、空行规则、同一文件继承、`raw` 与排序不变。`--regex` / `--contains` 仍只匹配这条保留后的 `message` | 已发布 `logx-v0.8.1`（不覆盖 `logx-v0.8.0`）。不改命令面、正则语义、`go.mod` |
+| **v0.9.0（本版）** | `-A/--after-context <n>`、`-B/--before-context <n>`、`-C/--context <n>`。静态扫描在每个文件 `Extract` 之后、`sortMatched` 之前，用 `Filter.Apply` 确定直接命中，再按事件下标取 `[i-B, i+A]` 的并集。`matched` 只计直接命中；`events` 是并集。未指定时不输出 `role` / `before_context` / `after_context` | 附注标签 `logx-v0.9.0`。不与 `-f` 同用。不改 Extractor、继承、尾部空白、`Filter.Apply` 谓词、follow 逐事件路径、`go.mod` |
+| v0.10+（仅记录不实现） | 专用 parser、ELK、索引、与 `-f` 同用的流式上下文 | 见 §6 |
 
-v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤规则、人类轨布局与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`；JSON 新增 `exclude`，未指定为 `null`）。无 `-f` 的 `--json` **不得**悄悄变成 JSONL。目录递归是新增能力，不改变「给出一个普通文件」的字段形状（`path` / `paths` / `events[].path` 仍是该文件）。v0.6.1 兼容：命令面与 JSON 字段形状与 v0.6.0 相同，仅 envelope `version` 升为 `0.6.1`。v0.6.2 兼容：命令面与 JSON 字段形状与 v0.6.1 相同，仅 envelope `version` 升为 `0.6.2`；修正的是路径轮转漏读新文件前缀，不新增字段。v0.7 兼容：不传 `--contains` 时，其余命令面、过滤规则、人类轨布局与 JSON 字段集合与 v0.6.2 相同，仅 envelope `version` 升为 `0.7.0`。传入 `--contains` 时 `result` 多一个字符串字段 `contains`（调用方字面量，不 Trim）；未传时该字段不出现，也不是 `null`。v0.8 兼容：不传 `--regex` 时，其余命令面、过滤规则、人类轨布局与 JSON 字段集合与 v0.7.0 相同，仅 envelope `version` 升为 `0.8.0`。传入 `--regex` 时 `result` 多一个字符串字段 `regex`（调用方原始模式，不 Trim、不规范化）；未传时该字段不出现，也不是 `null`。v0.8.1 兼容：不新增 flag、不改 JSON 字段集合，仅 envelope `version` 升为 `0.8.1`。续行 `message` 改为去掉行终止符后的原行（保留尾部空白）；普通非续行 message 的两端修剪与 v0.8.0 相同。后续扩展**不得**把 logx 做成 ELK 或 linex。
+v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤规则、人类轨布局与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`；JSON 新增 `exclude`，未指定为 `null`）。无 `-f` 的 `--json` **不得**悄悄变成 JSONL。目录递归是新增能力，不改变「给出一个普通文件」的字段形状（`path` / `paths` / `events[].path` 仍是该文件）。v0.6.1 兼容：命令面与 JSON 字段形状与 v0.6.0 相同，仅 envelope `version` 升为 `0.6.1`。v0.6.2 兼容：命令面与 JSON 字段形状与 v0.6.1 相同，仅 envelope `version` 升为 `0.6.2`；修正的是路径轮转漏读新文件前缀，不新增字段。v0.7 兼容：不传 `--contains` 时，其余命令面、过滤规则、人类轨布局与 JSON 字段集合与 v0.6.2 相同，仅 envelope `version` 升为 `0.7.0`。传入 `--contains` 时 `result` 多一个字符串字段 `contains`（调用方字面量，不 Trim）；未传时该字段不出现，也不是 `null`。v0.8 兼容：不传 `--regex` 时，其余命令面、过滤规则、人类轨布局与 JSON 字段集合与 v0.7.0 相同，仅 envelope `version` 升为 `0.8.0`。传入 `--regex` 时 `result` 多一个字符串字段 `regex`（调用方原始模式，不 Trim、不规范化）；未传时该字段不出现，也不是 `null`。v0.8.1 兼容：不新增 flag、不改 JSON 字段集合，仅 envelope `version` 升为 `0.8.1`。续行 `message` 改为去掉行终止符后的原行（保留尾部空白）；普通非续行 message 的两端修剪与 v0.8.0 相同。v0.9 兼容：不传 `-A` / `-B` / `-C` 时，事件集合、人类轨布局与 JSON 字段集合与 v0.8.1 相同，仅 envelope `version` 升为 `0.9.0`。传入任一上下文 flag（含显式 0）时，`result` 回显已指定方向的 `before_context` / `after_context`，`events[].role` 为 `match` 或 `context`；`matched` 只计直接命中，因此可以小于 `events.length`。后续扩展**不得**把 logx 做成 ELK 或 linex。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -83,10 +85,10 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `LogReport`。无 `-f` 时仍是**单个** envelope。与 `-f` 同用时为 **JSONL**：每条新匹配事件一行完整 envelope（同一字段，禁止第二套 schema）；跟随结束不再另写汇总 envelope |
 | `-q, --quiet` | 只输出结果本身：每行一条事件的 `message`；**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 向 **stderr** 输出 `paths` / `scanned` / `matched` 摘要；`-vv` 追加过滤条件。未传 `--contains` / `--regex` 时该行仍只有 level/since/until；传入后依次追加 `contains=` / `regex=`。`-f` 时摘要在跟随**结束**后写一次（计入追加行）；`--json` 仍隐含 quiet |
+| `-v, --verbose` | 向 **stderr** 输出 `paths` / `scanned` / `matched` 摘要；`-vv` 追加过滤条件。未传 `--contains` / `--regex` 时该行仍只有 level/since/until；传入后依次追加 `contains=` / `regex=`。已指定上下文方向时再追加 `before_context=` / `after_context=`（含显式 0）；未指定不追加。`-f` 时摘要在跟随**结束**后写一次（计入追加行）；`--json` 仍隐含 quiet |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
-| `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5；本版 10 条） |
-| `-V, --version` | 版本，输出 `logx 0.8.1` |
+| `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5；本版 11 条） |
+| `-V, --version` | 版本，输出 `logx 0.9.0` |
 
 **不提供 `--dry-run`**：logx 只读，不修改系统状态；`--dry-run` 无意义、不实现。
 
@@ -99,14 +101,17 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `--until <time>` | 时间窗上界（含）。绝对时刻或相对 duration。见 §2.3。未给出则无上界。 |
 | `--contains <literal>` | 对已提取 `message` 做区分大小写的字面子串过滤（§2.2.2）。未给出则不过滤正文。与 `--level` / `--since` / `--until` 取 AND。 |
 | `--regex <pattern>` | 用 Go `regexp` 对已提取 `message` 做搜索匹配（§2.2.3）。未给出则不按正则过滤。与 `--level` / `--since` / `--until` / `--contains` 取 AND。 |
-| `-f, --follow` | 先输出当前已匹配事件，再跟随文件（或 stdin）增长并解析新行。缺省关闭（与 v0.5 一次性读完兼容）。对目录：只跟随**本次扫描到的**普通文件，见 §2.3.1。 |
+| `-A, --after-context <n>` | 静态扫描：每条直接命中后再纳入其后 n 条事件（§2.2.4）。n 为非负整数。未给出则该方向窗口为 0，且 JSON 不出现 `after_context`。 |
+| `-B, --before-context <n>` | 静态扫描：每条直接命中再纳入其前 n 条事件。未给出则该方向窗口为 0，且 JSON 不出现 `before_context`。 |
+| `-C, --context <n>` | 同时把前后窗口设为 n。与 `-A` / `-B` 混用时按 argv 顺序，后赋值覆盖同方向旧值。 |
+| `-f, --follow` | 先输出当前已匹配事件，再跟随文件（或 stdin）增长并解析新行。缺省关闭（与 v0.5 一次性读完兼容）。对目录：只跟随**本次扫描到的**普通文件，见 §2.3.1。与任一上下文 flag 同现则用法错误（本版不做流式上下文）。 |
 | `--idle-timeout <duration>` | **仅与 `-f` 联用**。到达当前 EOF 后若持续无新字节超过该 duration，结束跟随并成功退出 **0**。Go `time.ParseDuration`，必须 **> 0**。测试与 smoke **必须**带此 flag（或走 stdin EOF），禁止无限 follow。 |
 | `--timeout <duration>` | **仅与 `-f` 联用**。进入跟随后的总墙钟；到期退出 **124**（`error.code="timeout"`）。Go `time.ParseDuration`，必须 **> 0**。与 `--idle-timeout` 同现时，谁先到谁生效。 |
 | `--exclude <glob>` | 排除匹配 glob 的路径，可重复（§2.2.1）。只作用于目录递归的子项；用户显式给出的顶层路径（含单独一个普通文件）不参与 glob。 |
 
-非法 `--level` / `--since` / `--until` / `--idle-timeout` / `--timeout` / `--exclude`，显式空 `--contains` / `--regex`，非法 `--regex` 表达式，或 `--since` 晚于 `--until` → `error.code="invalid_input"`，退出码 **3**。
+非法 `--level` / `--since` / `--until` / `--idle-timeout` / `--timeout` / `--exclude`，显式空 `--contains` / `--regex`，非法 `--regex` 表达式，上下文 flag 的空值、负数（含 `-0`）、非整数或溢出，或 `--since` 晚于 `--until` → `error.code="invalid_input"`，退出码 **3**。
 
-`--idle-timeout` 或 `--timeout` 在未给 `-f` 时出现 → `error.code="usage_error"`，退出码 **2**。`--exclude`、`--contains` 或 `--regex` 缺值（flag 未带参数）→ 退出码 **2**。校验顺序：`-f` 配套 flag → 级别/时间窗 → `--exclude` → `--contains` → `--regex`，全部在目录展开和读输入之前；多个参数同时非法时报告最先校验到的那个。
+`--idle-timeout` 或 `--timeout` 在未给 `-f` 时出现 → `error.code="usage_error"`，退出码 **2**。任一 `-A` / `-B` / `-C`（含显式 0、空值、非法取值、stdin 与 `--json -f`）与 `-f` / `--follow` 同现 → `usage_error` / **2**。`--exclude`、`--contains`、`--regex` 或上下文 flag 缺值（flag 未带参数）→ 退出码 **2**。校验顺序：`-f` 配套 flag 是否单独出现 → 上下文与 `-f` 互斥 → 级别/时间窗 → `--exclude` → `--contains` → `--regex` → 上下文取值。全部在目录展开、路径 `Stat` 和 stdin 读取之前；多个问题同时存在时报告最先校验到的那个。因此与 `-f` 同现时不再单独报告上下文取值错误；未与 `-f` 同现时，非法上下文取值先于路径不存在。上下文取值是十进制整数，允许前导 `+`，不 Trim；前导减号视为负数。
 
 #### 2.2.1 `--exclude`（v0.6）
 
@@ -125,7 +130,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 
 - **匹配对象**：`Event.Message`。不匹配 `Raw`，不把时间戳或级别词算进针。
 - **比较**：`strings.Contains`，区分大小写。`.`、`*`、`[` 等字符按字面量，不编译正则。
-- **不跨事件**：不把相邻行或续行拼成一条再搜。续行仍是独立事件，继承上一条的时间戳与级别；父行未命中**不**清除这份继承，也**不**把父行当作上下文补进结果。
+- **不跨事件**：不把相邻行或续行拼成一条再搜。续行仍是独立事件，继承上一条的时间戳与级别；父行未命中**不**清除这份继承。未指定上下文 flag 时，父行也不会被补进结果；指定 `-A` / `-B` / `-C` 后，父行只在落入该命中的事件窗口时作为 `context` 出现（§2.2.4），过滤谓词本身仍不把父行算作命中。
 - **组合**：与 `--level` / `--since` / `--until` 同时给出时取 AND。`scanned` 仍是提取出的事件数（含未命中）；`matched` 才是过滤后的命中数。
 - **缺省**：未传 flag 时行为与 JSON 字段集合不变（不出现 `contains`）。
 - **取值**：缺参数（flag 未带值）→ `usage_error` / **2**。显式空串（`--contains ""` 或 `--contains=`）→ `invalid_input` / **3**。非空空白原样保留，不 `Trim`。重复指定时最后一个生效。
@@ -141,12 +146,26 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 - **比较**：`Regexp.MatchString`，即**搜索**匹配（命中 message 任意位置即可），不是整串匹配；需要整串时自己写 `^...$`。默认区分大小写；可用 `regexp` 自带的内联标志，如 `(?i)`、`(?s)`。`^` / `$` 锚定 message 的首尾（message 不含换行）。
 - **编译**：每次运行在参数校验阶段编译**一次**，静态扫描、stdin、`--follow` 共用这一份编译结果，不按事件重新编译。
 - **组合**：与 `--level` / `--since` / `--until` / `--contains` 同时给出时取 AND。`scanned` 仍为提取出的事件数；`matched` 为过滤后命中数。零命中仍退出 **0**。
-- **继承**：父行未命中不清除续行已继承的时间戳与级别，也不把父行当作上下文补进结果。
+- **继承**：父行未命中不清除续行已继承的时间戳与级别。未指定上下文 flag 时不把父行补进结果；指定后是否出现由 §2.2.4 的事件窗口决定，不改变本谓词。
 - **取值**：缺参数 → `usage_error` / **2**。显式空串（`--regex ""` 或 `--regex=`）→ `invalid_input` / **3**。编译失败 → `invalid_input` / **3**，`error.message` 带 `regexp` 的原因。模式原样使用，**不 Trim**（非空空白也是合法模式）。重复指定时最后一个生效。
 - **时机**：`--contains` 校验之后、目录展开和读文件 / stdin 之前。因此 stdin 输入时非法模式不读取 stdin 即失败。
 - **缺省**：未传 flag 时行为与 JSON 字段集合不变（不出现 `regex`）。
 - **JSON**：仅当传入 flag 时 `result.regex` 为调用方原始模式字符串。静态单个 envelope、空结果、follow 的每条 JSONL 都经 `Filter.Stamp` 从同一份 `LogReport` 传递。不追加 follow 结束汇总行。
 - **follow**：只在 `Filter.Apply` 层生效；既有轮转、半行、CRLF/BOM/UTF-8 跨块处理不改。
+
+#### 2.2.4 上下文窗口（v0.9）
+
+只作用于**静态扫描**（无 `-f`）。位置在每个文件 `Extract` 完成之后、多文件 `sortMatched` 之前。不改 Extractor、续行继承、尾部空白，也不改 `Filter.Apply` 的谓词。
+
+- **直接命中**：对该文件的原始 `[]Event` 调用现有 `Filter.Apply`。无级别、时间窗、`--contains`、`--regex` 时，全部事件都是直接命中。
+- **窗口**：对每个直接命中下标 `i` 取 `[i-B, i+A]`，再求并集。`B` / `A` 未指定的方向按 0。下标按**事件**，不按物理行号：空行不产生事件，因此不占额度。续行是独立事件，可以是命中或上下文。越界截断到该次数组的首尾。
+- **角色**：直接命中即使落在另一条命中的窗口里，`role` 仍是 `match`。其余被并进来的邻居是 `context`，它们可以没通过 level / since / until / contains / regex。重叠下标只保留一条。
+- **不跨边界**：窗口不跨文件、不跨目录展开项、不跨同一路径被 argv 重复给出时的两次读取。
+- **计数**：`scanned` 仍是全部抽取事件数。`matched` 只计直接命中。`events` 是直接命中与上下文的并集，启用上下文时可以长于 `matched`。零直接命中时 `events=[]`，退出 **0**，不借邻居凑结果。
+- **输出**：只有指定了任一上下文 flag（含显式 0）时，事件才带 `role`（`match` 或 `context`），`result` 才回显已指定方向的 `before_context` / `after_context`。未指定的方向不出现，显式 0 出现为 `0`。人类轨在时间戳列前增加角色列；`-q` 仍只输出 `message`。
+- **与 `-f` 互斥**：任何上下文 flag 与 `-f` / `--follow` 同现退出 **2**，包括显式 0、stdin follow 和 `--json -f`。本版不在 follow 逐事件路径上做流式 after-context。
+- **取值**：缺参数 → **2**。空串、负数（含 `-0`）、非整数、溢出 → **3**。重复与 `-A`/`-B`/`-C` 混合按 argv 顺序覆盖同方向。`-C n` 同时写两个方向。
+- **合并**：每个文件选完之后，才执行既有多文件时间线排序。单文件（展开后 N=1）仍不重排。
 
 ### 2.3 解析与过滤规则
 
@@ -247,8 +266,8 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 
 失败场景：
 
-- 未知 flag / 缺参数 / `-` 与路径混用或多个 `-` / `--idle-timeout` 或 `--timeout` 未配 `-f` / `--exclude`、`--contains` 或 `--regex` 缺值 → 退出码 **2**（解析期；`--json` 未成功进入命令动作时仍尽量给 envelope）
-- `--level` / `--since` / `--until` / `--idle-timeout` / `--timeout` / `--exclude` 非法、显式空 `--contains` / `--regex`、非法 `--regex` 表达式，或时间窗倒置 → `invalid_input`，退出码 **3**
+- 未知 flag / 缺参数 / `-` 与路径混用或多个 `-` / `--idle-timeout` 或 `--timeout` 未配 `-f` / 上下文 flag 与 `-f` 同现 / `--exclude`、`--contains`、`--regex` 或上下文 flag 缺值 → 退出码 **2**（解析期；`--json` 未成功进入命令动作时仍尽量给 envelope）
+- `--level` / `--since` / `--until` / `--idle-timeout` / `--timeout` / `--exclude` 非法、显式空 `--contains` / `--regex`、非法 `--regex` 表达式、上下文取值非法，或时间窗倒置 → `invalid_input`，退出码 **3**
 
 ### 2.4 stdin
 
@@ -338,6 +357,14 @@ logx --regex "^connection (refused|reset)" --json samples/fixtures/logx/app.log
 # → 退出码: 0
 ```
 
+示例 11 — 静态扫描命中前后各 1 条事件：
+
+```bash
+logx -C 1 --contains "connection refused" --json samples/fixtures/logx/app.log
+# → stdout: 单个 JSON envelope；before_context 与 after_context 为 1；matched 只计直接命中；events 含前后各 1 条事件且带 role
+# → 退出码: 0
+```
+
 `recent.log` 由 `samples/generate.ps1` 按「现在」写入近期时间戳。命令级测试注入时钟，不把墙钟当纯函数。CRLF、无时区时间戳按 UTC、非法 UTF-8、缺失路径、`-` 混用、非法相对窗、文件增长追加、`--timeout` 124、无 `-f` 的 `--json` 仍是单个 envelope、空目录 0 事件、目录 `-f` 不自动加新文件、`--contains` 的大小写/字面量/空白/续行/跨块、`--regex` 的锚点/交替/Unicode/内联标志/非法表达式/续行/跨块用单测覆盖，不写入 `--help`。
 
 ## 3. 退出码表
@@ -348,14 +375,14 @@ logx --regex "^connection (refused|reset)" --json samples/fixtures/logx/app.log
 |--------|------|----------|
 | 0 | 成功 | 读完并输出时间线（含 0 条命中、空目录）；`-f` 因 EOF / `--idle-timeout` / 信号结束 |
 | 1 | 一般性失败 / 结果为否 | 打开或读取时发生非 4/5 的 I/O 错误 |
-| 2 | 用法错误 | 未知 flag、缺参数、`-` 与路径混用、多个 `-`、`--idle-timeout`/`--timeout` 未配 `-f`、`--exclude` 缺值、`--contains` 缺值、`--regex` 缺值 |
-| 3 | 输入无效 | 空路径、非普通文件（非目录）、非法 UTF-8、含 NUL、非法 `--level`/`--since`/`--until`/`--idle-timeout`/`--timeout`/`--exclude`、显式空 `--contains`/`--regex`、非法 `--regex` 表达式、时间窗倒置 |
+| 2 | 用法错误 | 未知 flag、缺参数、`-` 与路径混用、多个 `-`、`--idle-timeout`/`--timeout` 未配 `-f`、上下文 flag 与 `-f` 同现、`--exclude` 缺值、`--contains` 缺值、`--regex` 缺值、`-A`/`-B`/`-C` 缺值 |
+| 3 | 输入无效 | 空路径、非普通文件（非目录）、非法 UTF-8、含 NUL、非法 `--level`/`--since`/`--until`/`--idle-timeout`/`--timeout`/`--exclude`、显式空 `--contains`/`--regex`、非法 `--regex` 表达式、上下文取值非法（空、负数、非整数、溢出）、时间窗倒置 |
 | 4 | 资源不存在 | 文件/目录不存在（多路径 fail-fast：第一个不存在的路径） |
 | 5 | 权限不足 | 无权读取该文件或目录 |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | `-f --timeout` 总墙钟到期 |
 
-v0.8 实际可能出现的退出码：**0、1、2、3、4、5、124**。不传 `-f` 时 124 不出现。空目录与 `--exclude` 后零文件是成功 **0**，不是错误。
+v0.9 实际可能出现的退出码：**0、1、2、3、4、5、124**。不传 `-f` 时 124 不出现。空目录、`--exclude` 后零文件、以及上下文窗口下的零直接命中都是成功 **0**，不是错误。
 
 ## 4. JSON 输出
 
@@ -368,7 +395,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "command": "logx",
   "ok": true,
   "result": {
@@ -408,7 +435,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -424,7 +451,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.8.1",
+  "version": "0.9.0",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -438,7 +465,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f` JSONL 成功行（compact，一行一个对象；`events` 仅含本条新匹配事件；`scanned` / `matched` 为发出该行时的累计值）：
 
 ```json
-{"tool":"logx","version":"0.8.1","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
+{"tool":"logx","version":"0.9.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
 ```
 
 传入 `--contains` 时同一 envelope 在 `until` 与 `exclude` 之间多一个字符串字段（未传则整字段省略，不写 `null`）。无 `-f` 时仍是 pretty-print，例如 `result` 中：
@@ -463,7 +490,16 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 用法错误：`result` 为 `null`，`error.code` 为 `usage_error`。
 
-未给出 `--level` 时 `result.level` 为 `null`；未给出 `--since` / `--until` 时对应字段为 `null`；未给出 `--exclude` 时 `exclude` 为 `null`；未给出 `--contains` 时不出现 `contains`；未给出 `--regex` 时不出现 `regex`。无 `-f` 时 `events` 永不缺省，无命中为 `[]`。`paths` 永不缺省，长度 ≥1。不新增 `follow` 字段，不新增第二套事件字段。不传 `-f` 时 JSON 不是 JSONL。
+未给出 `--level` 时 `result.level` 为 `null`；未给出 `--since` / `--until` 时对应字段为 `null`；未给出 `--exclude` 时 `exclude` 为 `null`；未给出 `--contains` 时不出现 `contains`；未给出 `--regex` 时不出现 `regex`。未指定上下文 flag 时不出现 `before_context`、`after_context` 与 `events[].role`。指定后，已指定方向以数字回显（显式 0 是 `0`，不是省略），每条 `events[]` 带 `role`。无 `-f` 时 `events` 永不缺省，无直接命中为 `[]`。`paths` 永不缺省，长度 ≥1。不新增 `follow` 字段，不新增第二套事件字段。不传 `-f` 时 JSON 不是 JSONL。follow JSONL 不增加上下文字段。
+
+指定 `-C 1` 且直接命中带有邻居时，`result` 中多出（未指定的方向不出现）：
+
+```json
+"before_context": 1,
+"after_context": 1
+```
+
+对应事件多一个 `role`，值为 `match` 或 `context`。只指定 `-A 0` 时出现 `"after_context": 0`，不出现 `before_context`。
 
 ### 4.2 result schema
 
@@ -474,20 +510,23 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `path` | string | 非空 | 第一个用户给出的路径，或 stdin 的 `"-"`（v0.1 兼容）。目录递归时仍是该目录 argv，不是展开后的第一个文件 |
 | `paths` | string[] | 非空数组 | 用户给出的全部路径（argv 顺序；stdin 为 `["-"]`） |
 | `scanned` | int | 否 | 抽取出的事件数（过滤前，不含空行；全输入合计，含 `-f` 追加）。JSONL 行为发出该行时的累计值 |
-| `matched` | int | 否 | 过滤后事件数。无 `-f` 的单个 envelope：等于 `events.length`。`--json -f` JSONL：发出该行时的累计命中数（`events` 仅含本条，故不必等于 `events.length`） |
+| `matched` | int | 否 | 直接命中数（`Filter.Apply` 留下的事件）。未启用上下文且无 `-f` 时等于 `events.length`。启用上下文时只计直接命中，`events.length` 可以更大。`--json -f` JSONL：发出该行时的累计命中数（`events` 仅含本条，故不必等于 `events.length`）；follow 路径不产生上下文 |
 | `level` | string | 未指定时 `null` | 规范化后的最低级别 |
 | `since` | string | 未指定时 `null` | 规范化后的 RFC3339Nano 下界（相对窗已折算成绝对时刻） |
 | `until` | string | 未指定时 `null` | 规范化后的 RFC3339Nano 上界（相对窗已折算成绝对时刻） |
 | `contains` | string | 未传 flag 时省略 | 仅当指定 `--contains` 时出现，值为调用方字面量（不 Trim）。未传时字段不存在，不是 `null` |
 | `regex` | string | 未传 flag 时省略 | 仅当指定 `--regex` 时出现，值为调用方原始模式（不 Trim、不规范化）。未传时字段不存在，不是 `null` |
+| `before_context` | int | 未指定 `-B` 或 `-C` 时省略 | 已指定的前窗口。显式 0 输出 `0`，与省略区分。只指定 `-A` 时不出现 |
+| `after_context` | int | 未指定 `-A` 或 `-C` 时省略 | 已指定的后窗口。显式 0 输出 `0`。只指定 `-B` 时不出现 |
 | `exclude` | string[] \| null | 可空 | 未指定 `--exclude` 时为 `null`；指定时为调用方给出的 pattern 数组 |
-| `events` | object[] | 非空数组（可空元素） | 无 `-f`：整份过滤后时间线（单文件：文件顺序；多文件：按时间戳合并）。`--json -f` JSONL：仅含本条新匹配事件（length=1）；无命中则不写行 |
+| `events` | object[] | 非空数组（可空元素） | 无 `-f`：直接命中；若启用上下文则为直接命中与邻居的并集（单文件：文件顺序；多文件：先按文件选窗口，再按时间戳合并）。`--json -f` JSONL：仅含本条新匹配事件（length=1）；无命中则不写行 |
 | `events[].path` | string | 非空 | 该事件来源的普通文件路径或 `"-"`（目录递归时为展开后的文件，不是目录 argv） |
 | `events[].line` | int | 否 | 1-based 物理行号（相对该文件） |
 | `events[].timestamp` | string | 无时间戳时 `null` | RFC3339Nano |
 | `events[].level` | string | 否 | 规范化级别或 `unknown` |
 | `events[].message` | string | 可空串 | 普通行：去掉时间戳与级别词后两端修剪。续行：去掉行终止符后的原行（保留缩进与尾部空白） |
 | `events[].raw` | string | 否 | 原始行（无换行） |
+| `events[].role` | string | 未启用上下文时省略 | 仅当指定了上下文 flag 时出现：直接命中为 `match`，窗口邻居为 `context`。未指定时字段不存在，不是空串 |
 
 ### 4.3 错误码（error.code）
 
@@ -495,8 +534,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 | error.code | 退出码 | 触发场景 |
 |------------|--------|----------|
-| `usage_error` | 2 | 未知 flag / 缺参数 / `-` 与路径混用 / 多个 `-` / `--idle-timeout` 或 `--timeout` 未配 `-f` / `--exclude` 缺值 / `--contains` 缺值 / `--regex` 缺值 |
-| `invalid_input` | 3 | 空路径、非法 `--level`/`--since`/`--until`/`--idle-timeout`/`--timeout`/`--exclude`、显式空 `--contains`/`--regex`、非法 `--regex` 表达式、时间窗倒置 |
+| `usage_error` | 2 | 未知 flag / 缺参数 / `-` 与路径混用 / 多个 `-` / `--idle-timeout` 或 `--timeout` 未配 `-f` / 上下文 flag 与 `-f` 同现 / `--exclude` 缺值 / `--contains` 缺值 / `--regex` 缺值 / `-A`/`-B`/`-C` 缺值 |
+| `invalid_input` | 3 | 空路径、非法 `--level`/`--since`/`--until`/`--idle-timeout`/`--timeout`/`--exclude`、显式空 `--contains`/`--regex`、非法 `--regex` 表达式、上下文取值非法、时间窗倒置 |
 | `invalid_encoding` | 3 | 非法 UTF-8 |
 | `binary_file` | 3 | 含 `NUL` |
 | `not_a_file` | 3 | 顶层路径既不是普通文件也不是目录 |
@@ -509,7 +548,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 | 模式 | stdout | stderr |
 |------|--------|--------|
-| 人类轨 | 单文件：每行 `timestamp<TAB>level<TAB>message`。多文件（argv ≥2 **或** 展开后多个 `events[].path`）：每行 `path<TAB>timestamp<TAB>level<TAB>message`。无时间戳或 `unknown` 级别处写 `-`；`-q` 时每行仅 `message`。`-f` 时每条命中立即写一行 | `-v`/`-vv` 摘要（`-f` 在结束后写）；用法/输入错误 |
+| 人类轨 | 单文件：每行 `timestamp<TAB>level<TAB>message`。多文件（argv ≥2 **或** 展开后多个 `events[].path`）：每行 `path<TAB>timestamp<TAB>level<TAB>message`。启用上下文时在时间戳列前增加 `match`/`context`：单文件 `role<TAB>timestamp<TAB>level<TAB>message`，多文件 `path<TAB>role<TAB>timestamp<TAB>level<TAB>message`。无时间戳或 `unknown` 级别处写 `-`；`-q` 时每行仅 `message`（不输出角色列）。`-f` 时每条命中立即写一行，且无角色列 | `-v`/`-vv` 摘要（`-f` 在结束后写）。`-vv` 在已传入时追加 `before_context=` / `after_context=`（含显式 0）；未指定不追加。用法/输入错误 |
 | `--json`（无 `-f`） | **单个** envelope（pretty-print） | 无进度（`--json` 隐含 quiet）；错误细节在 envelope 内 |
 | `--json -f` | **JSONL**：每条新匹配事件一行完整 compact envelope；成功结束不另写汇总行；失败再追加一行 `ok=false` envelope | 无进度；人类可读错误仍可写 stderr，机器细节在最后一行 envelope 内 |
 
@@ -531,16 +570,16 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 
 ## 6. 非目标
 
-logx 的产品目标是帮助用户处理日志信息的 CLI，而非服务端日志平台。v0.8.1 的完成按本文已定的读取、事件抽取、过滤、时间线与跟随契约验收；缺少索引服务或平台 UI 不是未完成理由。专用格式、多行事件等若有真实需求，按完整日志处理功能包另行设计，不自动成为本版欠交项。
+logx 的产品目标是帮助用户处理日志信息的 CLI，而非服务端日志平台。v0.9.0 的完成按本文已定的读取、事件抽取、过滤、静态上下文、时间线与跟随契约验收；缺少索引服务或平台 UI 不是未完成理由。专用格式、多行事件等若有真实需求，按完整日志处理功能包另行设计，不自动成为本版欠交项。
 
 - ❌ 不做 Windows Event Log / ETW ingest。
 - ❌ 不做 SQL Server ERRORLOG、Nginx、Tomcat 专用解析。
 - ❌ 不做 `query` 语言、`correlate`、`explain`（含任何 AI 解释）。
 - ❌ 不做索引、服务端。
 - ❌ 不做行统计（那是 linex）、不做编码探测或转码（那是 encx）。
-- ❌ 不做搜索索引，也不把多行拼成一个事件后再匹配。`--contains` / `--regex` 只对单条已提取 `message` 比较。
+- ❌ 不做搜索索引，也不把多行拼成一个事件后再匹配。`--contains` / `--regex` 只对单条已提取 `message` 比较。上下文窗口不改变这条谓词。
 - ❌ `--regex` 不引入 PCRE 或第三方正则库，不做反向引用/环视，不加 `-i` 等专用开关（用内联 `(?i)`），不做匹配高亮或 `-o` 抽取，不用正则做专用格式 parser。
-- ❌ 不做 `-A/-B` 上下文（父行未命中时不把父行补回）。
+- ❌ 不做与 `-f` 同用的流式上下文（含显式 0）。未指定 `-A`/`-B`/`-C` 时，过滤仍不把未命中邻居补回。
 - ❌ 不把无 `-f` 的 `--json` 改成 JSONL。
 - ❌ 不在 core 里直接调用 `time.Now` / `time.Sleep`（相对窗 now、跟随时钟与休眠由 CLI / FollowCtl 注入）。
 - ❌ 不做从 stdin 逐行读路径列表、配置文件、man 页、shell 补全（本版仅 `--help`）。
@@ -566,13 +605,13 @@ logx 的产品目标是帮助用户处理日志信息的 CLI，而非服务端�
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.8 | 说明 |
+| 文件 | v0.9 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag，`regexp` 为标准库 |
-| `scripts/smoke.ps1` | 改 logx 段 | 版本断言 `0.8.1`；保留 v0.8 `--regex` 用例；追加续行尾部空白的静态 JSON 与可结束的 `-f` JSONL；`-f` 用例带 `--idle-timeout` 或 stdin EOF，必须能结束 |
+| `scripts/smoke.ps1` | 改 logx 段 | 版本断言 `0.9.0`；保留既有用例；追加 `-C 1` 静态上下文与 `-f` 组合错误；`-f` 用例带 `--idle-timeout` 或 stdin EOF，必须能结束 |
 | `.github/workflows/release-go.yml` | 不改 | `logx-v*` 已覆盖 |
-| `samples/generate.ps1` | 不改 | 示例 7–10 复用已有 `samples/fixtures/logx` |
-| `README.md` | 改 logx 行 | 工具状态表 logx 行改为 v0.8.1，写明续行 message 保留尾部空白 |
+| `samples/generate.ps1` | 不改 | 示例 7–11 复用已有 `samples/fixtures/logx` |
+| `README.md` | 改 logx 行 | 工具状态表 logx 行改为 v0.9.0，写明静态 `-A`/`-B`/`-C` |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/logx` |
 | linex / recentx / watchfile | 不改 | 不改行为与 golden |
@@ -592,8 +631,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 | `win-x64` | `logx.exe` |
 | `linux-x64` / `osx-arm64` | `logx` |
 
-- 版本 `0.8.1`，独立附注标签 `logx-v0.8.1`（不覆盖 `logx-v0.8.0` 及更早标签）。
-- `-V/--version` 输出 `logx 0.8.1`。
+- 版本 `0.9.0`，独立附注标签 `logx-v0.9.0`（不覆盖 `logx-v0.8.1` 及更早标签）。
+- `-V/--version` 输出 `logx 0.9.0`。
 - 项目位置：`xutils-go/cmd/logx/` + `xutils-go/internal/logx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -611,12 +650,13 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 - v0.8：`--regex` 在 `WithRegex` 里编译一次并存入 `Filter`，`Filter.Apply` 用 `MatchString` 比较 `message`。覆盖锚点、交替、Unicode（含 `\p{Han}` 与 `.` 按 rune）、内联 `(?i)`、默认区分大小写、Raw/时间戳/级别命中但 Message 不命中、与 `--contains` / `--level` 取 AND、空串与非法表达式 3、缺值 2、重复 flag 最后生效、不 Trim、stdin 下非法模式不读取即失败、错误优先级（非法 `--level` 先于非法 `--regex`、非法 `--regex` 先于路径不存在）、零命中 0、仅续行命中且保留继承、跨读块、末尾 Flush、follow 初始/追加/轮转、人类轨、`-q`、静态 JSON、每条 JSONL 带 `regex`，以及未传 flag 时 JSON 不出现 `regex`。
 - v0.8.1：不新增 flag，不改普通行提取或正则语义。续行分支的 `Message` 使用已经去掉行终止符的原行，不再 `TrimRightFunc`。覆盖 LF/CRLF/CR、末行无换行、chunk 切分、全空白续行、上一事件不存在时仍两端修剪、跨文件不继承且排序不变、`--regex` / `--contains` 按保留后的 message 匹配。静态抽取、CLI 静态输入与 follow JSONL 走同一 `parseLine`。合成输入，不读真实日志。
 - 命令级：进程内 `cli.Run`（生产读一次墙钟后注入）；人类轨与 `--json` 双覆盖；缺失路径 4。相对窗命令级测试走 `RunAt`。跟随走 `RunWith` 注入 FollowCtl。
-- `--help` 十条示例均有对应测试。
+- `--help` 十一条示例均有对应测试。
+- v0.9：`-A`/`-B`/`-C`、显式 0、首尾截断、大窗口、空输入、零命中与全部命中；窗口重叠/相接、命中角色优先、`scanned`/`matched`/`events` 计数；空行不占额度、续行命中与续行上下文、继承与尾部空白；上下文可补入未通过 level/time/contains/regex 的邻居；多文件、乱序时间戳、无时间戳、重复路径、目录递归、exclude、stdin 均不串窗口，且先选择再合并；参数顺序与非法值先于路径错误且不读 stdin；全部 follow 组合为用法错误；人类轨/JSON/quiet/verbose；缺省无 `role` 与上下文字段；follow JSONL 字段集合除 `version` 外不变。
 - 跨平台显式用例：CRLF、UTF-8 中文、Windows `/` 与 `\`、`--exclude` 分隔符归一。
 - I/O 测试用临时文件 / 注入 reader / 注入时钟与休眠，不把文件系统或墙钟当纯函数。
 
-## 10. v0.8 范围冻结
+## 10. v0.9 范围冻结
 
-v0.8 只交付 §2.0「v0.8（已发布）」行：`--regex` 单事件消息正则过滤。Event Log、专用解析器、query 语言、AI explain、索引、`-A/-B` 上下文、匹配高亮、跟随时自动加入新文件不得以「顺便」名义进入。无 `-f` 的 `--json` 不得改为 JSONL。不改 `go.mod`、解析方言、监听策略、轮转与跨块解码、linex / recentx。未传 `--regex` 时不得新增 JSON 字段，`--contains` 行为不变。
+v0.9 只交付 §2.0「v0.9.0（本版）」行：静态扫描的事件上下文窗口。不与 `-f` 同用，不改 follow 逐事件路径，不把无 `-f` 的 `--json` 改成 JSONL。不改 Extractor、继承、尾部空白、`Filter.Apply` 谓词、`go.mod`、解析方言、监听策略、轮转与跨块解码。未传上下文 flag 时不得新增 JSON 字段，事件集合与人类轨除 `version` 外与 v0.8.1 相同。Event Log、专用解析器、query 语言、AI explain、索引、匹配高亮、跟随时自动加入新文件、流式 after-context 不得以「顺便」名义进入。
 
-v0.8.1 只修正续行 `message` 丢掉尾部空白：保留缩进、尾部空格、tab 与 Unicode 空白。不新增 flag，不改普通行两端修剪、空行规则、继承范围、`raw`、排序或 `--regex` / `--contains` 的匹配语义。不覆盖 `logx-v0.8.0`。
+v0.8 已交付 `--regex` 单事件消息正则过滤。v0.8.1 已修正续行 `message` 丢掉尾部空白。本版不覆盖 `logx-v0.8.1` 及更早标签。

@@ -39,6 +39,7 @@ type Options struct {
 	ContainsSet bool
 	Regex       string
 	RegexSet    bool
+	ContextOps  []core.ContextOp
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -84,6 +85,12 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 			Message: "--idle-timeout / --timeout 只能与 -f / --follow 联用",
 		}, core.ExitUsage)
 	}
+	if opts.Follow && len(opts.ContextOps) > 0 {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "-A/--after-context、-B/--before-context、-C/--context 不能与 -f/--follow 同用",
+		}, core.ExitUsage)
+	}
 	if opts.IdleTimeout != "" {
 		d, errObj := core.ParsePositiveDuration(opts.IdleTimeout, "--idle-timeout")
 		if errObj != nil {
@@ -113,6 +120,10 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
 	filter, errObj = core.WithRegex(filter, opts.Regex, opts.RegexSet)
+	if errObj != nil {
+		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+	}
+	window, errObj := core.ResolveContext(opts.ContextOps)
 	if errObj != nil {
 		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
@@ -146,7 +157,7 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 			outcome = core.FollowFiles(rest, files, filter, ctl, opts.Exclude)
 		}
 	} else {
-		outcome = core.ScanExclude(rest, stdin, filter, opts.Exclude)
+		outcome = core.ScanWithContext(rest, stdin, filter, opts.Exclude, window)
 	}
 	if outcome.ExitCode != core.ExitOK {
 		return emitFatal(stdout, stderr, opts, outcome.Err, outcome.ExitCode)
@@ -180,6 +191,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.StringVar(&opts.Until, "until", "", "时间窗上界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
 	fs.StringVar(&opts.Contains, "contains", "", "按已提取 message 做区分大小写的字面子串过滤")
 	fs.StringVar(&opts.Regex, "regex", "", "按已提取 message 做 Go 正则（RE2）搜索匹配；可用 (?i) 等内联标志")
+	fs.VarP(newContextFlag(core.ContextAfter, &opts.ContextOps), "after-context", "A", "静态扫描：每条直接命中后再带上其后 n 条事件（非负整数；不与 -f 同用）")
+	fs.VarP(newContextFlag(core.ContextBefore, &opts.ContextOps), "before-context", "B", "静态扫描：每条直接命中再带上其前 n 条事件（非负整数；不与 -f 同用）")
+	fs.VarP(newContextFlag(core.ContextBoth, &opts.ContextOps), "context", "C", "静态扫描：同时设置前后各 n 条事件（非负整数；不与 -f 同用）")
 	fs.BoolVarP(&opts.Follow, "follow", "f", false, "先输出当前已匹配事件，再跟随文件增长")
 	fs.StringVar(&opts.IdleTimeout, "idle-timeout", "", "仅与 -f 联用：EOF 后空闲该 duration 则成功结束")
 	fs.StringVar(&opts.Timeout, "timeout", "", "仅与 -f 联用：总墙钟到期退出 124")
@@ -285,6 +299,23 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 		}
 	}
 	return outcome.ExitCode
+}
+
+// contextFlag 把 -A/-B/-C 按 argv 顺序追加到同一切片。非法取值留到 ResolveContext，避免 pflag 把它们当成用法错误。
+type contextFlag struct {
+	kind string
+	ops  *[]core.ContextOp
+}
+
+func newContextFlag(kind string, ops *[]core.ContextOp) *contextFlag {
+	return &contextFlag{kind: kind, ops: ops}
+}
+
+func (c *contextFlag) String() string { return "" }
+func (c *contextFlag) Type() string   { return "n" }
+func (c *contextFlag) Set(raw string) error {
+	*c.ops = append(*c.ops, core.ContextOp{Kind: c.kind, Raw: raw})
+	return nil
 }
 
 func containsArg(args []string, want string) bool {

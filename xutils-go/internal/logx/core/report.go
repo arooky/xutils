@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "logx"
-	Version     = "0.8.1"
+	Version     = "0.9.0"
 	CommandName = "logx"
 )
 
@@ -51,6 +51,7 @@ type Event struct {
 	Level     string    `json:"level"`
 	Message   string    `json:"message"`
 	Raw       string    `json:"raw"`
+	Role      string    `json:"role,omitempty"`
 	Instant   time.Time `json:"-"`
 	HasTime   bool      `json:"-"`
 	Rank      int       `json:"-"`
@@ -59,17 +60,19 @@ type Event struct {
 
 // LogReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type LogReport struct {
-	Path     string   `json:"path"`
-	Paths    []string `json:"paths"`
-	Scanned  int      `json:"scanned"`
-	Matched  int      `json:"matched"`
-	Level    *string  `json:"level"`
-	Since    *string  `json:"since"`
-	Until    *string  `json:"until"`
-	Contains *string  `json:"contains,omitempty"`
-	Regex    *string  `json:"regex,omitempty"`
-	Exclude  []string `json:"exclude"`
-	Events   []Event  `json:"events"`
+	Path          string   `json:"path"`
+	Paths         []string `json:"paths"`
+	Scanned       int      `json:"scanned"`
+	Matched       int      `json:"matched"`
+	Level         *string  `json:"level"`
+	Since         *string  `json:"since"`
+	Until         *string  `json:"until"`
+	Contains      *string  `json:"contains,omitempty"`
+	Regex         *string  `json:"regex,omitempty"`
+	BeforeContext *int     `json:"before_context,omitempty"`
+	AfterContext  *int     `json:"after_context,omitempty"`
+	Exclude       []string `json:"exclude"`
+	Events        []Event  `json:"events"`
 }
 
 // Error 是 logx 自身的结构化错误。

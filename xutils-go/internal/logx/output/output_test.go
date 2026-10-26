@@ -77,8 +77,39 @@ func TestFormatSummaryAndFilter(t *testing.T) {
 	}
 	pattern := "^connection (refused|reset)"
 	rep.Regex = &pattern
-	if got := FormatFilter(rep); !strings.HasSuffix(got, "contains=connection refused regex=^connection (refused|reset)") {
+	got := FormatFilter(rep)
+	if !strings.HasSuffix(got, "contains=connection refused regex=^connection (refused|reset)") {
 		t.Fatalf("%q", got)
+	}
+	if strings.Contains(got, "before_context=") || strings.Contains(got, "after_context=") {
+		t.Fatalf("未传上下文时 -vv 不得出现窗口：%q", got)
+	}
+	zero := 0
+	one := 1
+	rep.AfterContext = &zero
+	rep.BeforeContext = &one
+	got = FormatFilter(rep)
+	if !strings.Contains(got, "before_context=1") || !strings.Contains(got, "after_context=0") {
+		t.Fatalf("显式 0 应回显：%q", got)
+	}
+}
+
+func TestFormatEventContextRoleColumn(t *testing.T) {
+	ts := "2026-07-27T17:10:00+08:00"
+	ev := core.Event{Path: "a.log", Timestamp: &ts, Level: core.LevelError, Message: "hit", Role: core.RoleMatch}
+	if got := FormatEvent(ev, false, false); got != core.RoleMatch+"\t"+ts+"\terror\thit" {
+		t.Fatalf("单文件角色列：%q", got)
+	}
+	if got := FormatEvent(ev, true, false); got != "a.log\t"+core.RoleMatch+"\t"+ts+"\terror\thit" {
+		t.Fatalf("多文件角色列：%q", got)
+	}
+	if got := FormatEvent(ev, true, true); got != "hit" {
+		t.Fatalf("quiet 仍只输出 message：%q", got)
+	}
+	plain := ev
+	plain.Role = ""
+	if got := FormatEvent(plain, false, false); got != ts+"\terror\thit" {
+		t.Fatalf("未启用上下文时不得多一列：%q", got)
 	}
 }
 
@@ -102,8 +133,8 @@ func TestWriteJSONLineIsCompactEnvelope(t *testing.T) {
 	if !strings.Contains(s, `"matched":1`) || !strings.Contains(s, `"message":"started"`) {
 		t.Fatalf("%s", s)
 	}
-	if strings.Contains(s, `"contains"`) || strings.Contains(s, `"regex"`) {
-		t.Fatalf("未传 contains/regex 时 JSONL 不得出现该字段：%s", s)
+	if strings.Contains(s, `"contains"`) || strings.Contains(s, `"regex"`) || strings.Contains(s, `"role"`) || strings.Contains(s, `before_context`) || strings.Contains(s, `after_context`) {
+		t.Fatalf("未传 contains/regex/上下文时 JSONL 不得出现这些字段：%s", s)
 	}
 
 	var with strings.Builder

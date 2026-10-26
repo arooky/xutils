@@ -5,7 +5,7 @@ package cli
 const helpHeader = `logx — 文本日志抽事件与时间线
 
 读一份或多份文本日志（普通文件或目录），抽出带时间戳与级别的事件，可按最低级别、时间窗（绝对时刻或相对现在的 duration）、已提取 message 的字面量子串或 Go 正则过滤并打一条时间线。
-目录递归普通文件，不跟随目录链接。多文件按时间戳合并。可选 -f/--follow 先输出当前已匹配事件再跟随增长（目录只跟随本次扫描到的文件）。--json 与 -f 同用时每条新匹配事件一行完整 envelope（JSONL）。不是 ELK；不做 Event Log ingest、SQL/Nginx 专用解析或 AI explain。与 linex 分界：linex 数行，logx 抽事件。
+静态扫描可用 -A/-B/-C 在直接命中前后按事件（不是物理行）补上下文；这些选项不能与 -f 同用。目录递归普通文件，不跟随目录链接。多文件按时间戳合并。可选 -f/--follow 先输出当前已匹配事件再跟随增长（目录只跟随本次扫描到的文件）。--json 与 -f 同用时每条新匹配事件一行完整 envelope（JSONL）。不是 ELK；不做 Event Log ingest、SQL/Nginx 专用解析或 AI explain。与 linex 分界：linex 数行，logx 抽事件。
 
 用法：
   logx [选项] <file>...
@@ -19,7 +19,7 @@ const helpExamples = `示例：
 
   # 按最低级别过滤并输出 JSON
   logx --level error --json samples/fixtures/logx/app.log
-  #   {"tool":"logx","version":"0.8.1","command":"logx","ok":true,...}
+  #   {"tool":"logx","version":"0.9.0","command":"logx","ok":true,...}
 
   # 多文件按时间戳合并
   logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log
@@ -53,11 +53,15 @@ const helpExamples = `示例：
   logx --regex "^connection (refused|reset)" --json samples/fixtures/logx/app.log
   #   result.regex 为原始模式；只保留 message 匹配该正则的事件            退出码 0
 
+  # 静态扫描：命中前后各 1 条事件（按事件计，不与 -f 同用）
+  logx -C 1 --contains "connection refused" --json samples/fixtures/logx/app.log
+  #   before_context/after_context 为 1；matched 只计直接命中；events 含上下文且带 role  退出码 0
+
 退出码：
   0 成功抽出时间线（含 0 条命中、空目录；-f 因 EOF / --idle-timeout / 信号结束）
   1 读文件/stdin 的其他 I/O 错误
-  2 用法错误（未知 flag、缺参数、- 与路径混用、多个 -、--idle-timeout/--timeout 未配 -f、--exclude/--contains/--regex 缺值）
-  3 输入无效（空路径、非普通文件、非法 UTF-8、含 NUL、非法 --level/--since/--until/--idle-timeout/--timeout/--exclude、显式空 --contains/--regex、非法 --regex 表达式）
+  2 用法错误（未知 flag、缺参数、- 与路径混用、多个 -、--idle-timeout/--timeout 未配 -f、上下文与 -f 同现、--exclude/--contains/--regex/-A/-B/-C 缺值）
+  3 输入无效（空路径、非普通文件、非法 UTF-8、含 NUL、非法 --level/--since/--until/--idle-timeout/--timeout/--exclude、显式空 --contains/--regex、非法 --regex 表达式、上下文取值非法）
   4 路径不存在
   5 权限不足
   124 -f --timeout 总墙钟到期

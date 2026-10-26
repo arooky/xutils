@@ -47,7 +47,7 @@ func fixtureLogxDir(t *testing.T) string {
 	return filepath.Dir(p)
 }
 
-// TestExampleContract 覆盖 --help 十条示例（设计文档 §2.5 / conventions §6）。
+// TestExampleContract 覆盖 --help 十一条示例（设计文档 §2.5 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	logPath := fixtureAppLog(t)
 	workerPath := fixtureWorkerLog(t)
@@ -74,7 +74,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.8.1" || !env.OK {
+		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.9.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -103,7 +103,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.8.1" {
+		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Matched != 9 {
@@ -148,7 +148,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.8.1" {
+		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Matched != 1 || env.Result.Events[0].Message != "recent-in-window" {
@@ -180,7 +180,7 @@ func TestExampleContract(t *testing.T) {
 			t.Fatalf("JSONL 至少两行 envelope，得到 %d\n%s", len(envs), out)
 		}
 		for i, env := range envs {
-			if !env.OK || env.Version != "0.8.1" || env.Result == nil || len(env.Result.Events) != 1 {
+			if !env.OK || env.Version != "0.9.0" || env.Result == nil || len(env.Result.Events) != 1 {
 				t.Fatalf("行 %d %+v", i, env)
 			}
 		}
@@ -199,7 +199,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.8.1" {
+		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Path != dir || len(env.Result.Paths) != 1 || env.Result.Paths[0] != dir {
@@ -255,7 +255,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.8.1" {
+		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Contains == nil || *env.Result.Contains != "connection refused" {
@@ -281,7 +281,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.8.1" {
+		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Regex == nil || *env.Result.Regex != "^connection (refused|reset)" {
@@ -295,6 +295,36 @@ func TestExampleContract(t *testing.T) {
 		}
 		if len(env.Result.Events) != 1 || env.Result.Events[0].Message != "connection refused" {
 			t.Fatalf("%+v", env.Result.Events)
+		}
+	})
+
+	t.Run("example11_context", func(t *testing.T) {
+		out, errb, exit := runCLI("-C", "1", "--contains", "connection refused", "--json", logPath)
+		if exit != core.ExitOK {
+			t.Fatalf("退出码 = %d out=%q err=%q", exit, out, errb)
+		}
+		var env output.Envelope
+		if err := json.Unmarshal([]byte(out), &env); err != nil {
+			t.Fatal(err)
+		}
+		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
+			t.Fatalf("%+v", env)
+		}
+		if env.Result.BeforeContext == nil || *env.Result.BeforeContext != 1 || env.Result.AfterContext == nil || *env.Result.AfterContext != 1 {
+			t.Fatalf("context=%v %v", env.Result.BeforeContext, env.Result.AfterContext)
+		}
+		if env.Result.Scanned != 6 || env.Result.Matched != 1 || len(env.Result.Events) != 3 {
+			t.Fatalf("scanned/matched/events=%d/%d/%d", env.Result.Scanned, env.Result.Matched, len(env.Result.Events))
+		}
+		wantMsg := []string{"connecting to db", "connection refused", "    at Worker.Run line 42"}
+		wantRole := []string{core.RoleContext, core.RoleMatch, core.RoleContext}
+		for i, ev := range env.Result.Events {
+			if ev.Message != wantMsg[i] || ev.Role != wantRole[i] {
+				t.Fatalf("events[%d]=%+v", i, ev)
+			}
+		}
+		if strings.Contains(out, `"role":""`) {
+			t.Fatal("role 不应为空串")
 		}
 	})
 }
