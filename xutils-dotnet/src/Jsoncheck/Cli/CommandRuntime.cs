@@ -21,6 +21,15 @@ internal static class StdinCapture
     internal static void Capture() => Initial = Console.In;
 }
 
+/// <summary>在测试替换 <see cref="Console.Out"/> 之前记住进程最初的标准输出。</summary>
+internal static class StdoutCapture
+{
+    internal static TextWriter Initial { get; private set; } = TextWriter.Null;
+
+    [ModuleInitializer]
+    internal static void Capture() => Initial = Console.Out;
+}
+
 internal static partial class CommandRuntime
 {
     /// <summary>执行一次或多次校验并写出人类轨或 envelope/JSONL；返回进程退出码。</summary>
@@ -29,6 +38,7 @@ internal static partial class CommandRuntime
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
+            ctx = ctx with { InputFormat = RunContext.ReadInputFormat(parseResult, globals.InputFormat) };
             string[] files = parseResult.GetValue(fileArgument) ?? [];
             if (files.Length == 0)
             {
@@ -46,6 +56,32 @@ internal static partial class CommandRuntime
                 {
                     throw JsoncheckException.Usage($"unknown option '{file}'");
                 }
+            }
+
+            if (ctx.ExpectType is not null && !JsonChecker.IsRootTypeName(ctx.ExpectType))
+            {
+                throw JsoncheckException.Usage(
+                    "--expect-type must be one of: object, array, string, number, boolean, null");
+            }
+
+            if (ctx.InputFormat == "jsonl")
+            {
+                if (ctx.Pretty)
+                {
+                    throw JsoncheckException.Usage("--pretty cannot be combined with --input-format jsonl");
+                }
+
+                if (ctx.SortKeys)
+                {
+                    throw JsoncheckException.Usage("--sort-keys cannot be combined with --input-format jsonl");
+                }
+
+                if (ctx.Get is not null && !JsonPointer.TryParse(ctx.Get, out _, out string? pointerError))
+                {
+                    throw JsoncheckException.InvalidPointer(pointerError ?? "invalid JSON Pointer");
+                }
+
+                return ExecuteJsonl(ctx, files);
             }
 
             if (ctx.SortKeys && !ctx.Pretty)
@@ -69,12 +105,6 @@ internal static partial class CommandRuntime
                 throw JsoncheckException.Usage("--pretty cannot be combined with --get");
             }
 
-            if (ctx.ExpectType is not null && !JsonChecker.IsRootTypeName(ctx.ExpectType))
-            {
-                throw JsoncheckException.Usage(
-                    "--expect-type must be one of: object, array, string, number, boolean, null");
-            }
-
             int exit = ExitCodes.Ok;
             foreach (string file in files)
             {
@@ -85,6 +115,11 @@ internal static partial class CommandRuntime
                 }
             }
             return exit;
+        }
+        catch (StdoutWriteException)
+        {
+            NoteStdoutFailure(ctx);
+            return ExitCodes.ResultNo;
         }
         catch (JsoncheckException e)
         {
@@ -135,37 +170,32 @@ internal static partial class CommandRuntime
     {
         if (ctx.Json)
         {
-            Console.WriteLine(JsonOut.Envelope(result));
+            WriteStdoutLine(JsonOut.Envelope(result));
         }
         else if (result.Valid && result.Get is JsonElement node)
         {
-            Console.Write(JsonChecker.FormatCompact(node));
+            WriteStdout(JsonChecker.FormatCompact(node));
         }
         else if (ctx.Quiet)
         {
-            Console.Write(result.ToQuietLine() + "\n");
+            WriteStdout(result.ToQuietLine() + "\n");
         }
         else if (multi)
         {
-            Console.Write(result.ToHumanLine(ctx.Color));
+            WriteStdout(result.ToHumanLine(ctx.Color));
         }
         else if (ctx.Pretty && result.Valid && result.Pretty is not null)
         {
-            Console.Write(result.Pretty);
+            WriteStdout(result.Pretty);
         }
         else
         {
-            Console.Write(result.ToHumanBlock(ctx.Color));
+            WriteStdout(result.ToHumanBlock(ctx.Color));
         }
 
         if (!result.Valid && ctx.Verbose >= 1 && !ctx.Quiet && result.Line is int line && result.Column is int column)
         {
-            string excerpt = JsonChecker.ErrorLine(utf8, line);
-            string hint = result.Duplicates is { Length: > 0 } ? "duplicate object key" : "invalid JSON";
-            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {hint}");
-            Console.Error.WriteLine($"  {excerpt}");
-            int caret = Math.Max(1, column);
-            Console.Error.WriteLine($"  {new string(' ', caret - 1)}^");
+            WriteExcerpt(ctx, utf8, line, column, result.Duplicates is { Length: > 0 });
         }
     }
 
@@ -173,30 +203,134 @@ internal static partial class CommandRuntime
     {
         if (ctx.Json)
         {
-            Console.WriteLine(JsonOut.FailEnvelope(error));
+            WriteStdoutLine(JsonOut.FailEnvelope(error));
             return;
         }
 
         if (ctx.Quiet)
         {
-            Console.Write("error\n");
+            WriteStdout("error\n");
             return;
         }
 
-        Console.Write(CheckResult.ToIoErrorLine(source, error.Code, ctx.Color));
+        WriteStdout(CheckResult.ToIoErrorLine(source, error.Code, ctx.Color));
     }
 
     private static int Fail(RunContext ctx, JsoncheckException e)
     {
-        if (ctx.Json)
+        try
         {
-            Console.WriteLine(JsonOut.FailEnvelope(e));
+            if (ctx.Json)
+            {
+                WriteStdoutLine(JsonOut.FailEnvelope(e));
+            }
+            else
+            {
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            }
         }
-        else
+        catch (StdoutWriteException)
         {
-            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            NoteStdoutFailure(ctx);
+            return ExitCodes.ResultNo;
         }
+
         return e.ExitCode;
+    }
+
+    /// <summary>
+    /// stdout 一旦写失败就停止。控制台流会吞掉断管错误，重定向到管道时改为直接写句柄，才能看见失败并退出。
+    /// 测试替换了 <see cref="Console.Out"/> 时仍走替换后的写入器。
+    /// </summary>
+    private static void WriteStdout(string text)
+    {
+        try
+        {
+            if (!ReferenceEquals(Console.Out, StdoutCapture.Initial) || !Console.IsOutputRedirected)
+            {
+                Console.Out.Write(text);
+                Console.Out.Flush();
+                return;
+            }
+
+            if (!TryWriteRawStdout(Console.OutputEncoding.GetBytes(text)))
+            {
+                throw new StdoutWriteException();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+            throw new StdoutWriteException();
+        }
+    }
+
+    private static bool TryWriteRawStdout(byte[] bytes)
+    {
+        int offset = 0;
+        while (offset < bytes.Length)
+        {
+            byte[] rest = offset == 0 ? bytes : bytes[offset..];
+            if (OperatingSystem.IsWindows())
+            {
+                int ok = NativeProbe.WriteFile(NativeProbe.GetStdHandle(-11), rest, rest.Length, out int written, IntPtr.Zero);
+                if (ok == 0 || written <= 0)
+                {
+                    return false;
+                }
+
+                offset += written;
+                continue;
+            }
+
+            int n = NativeProbe.WriteFd(1, rest, (nuint)rest.Length);
+            if (n < 0)
+            {
+                // EINTR：信号打断，重试同一段。
+                if (Marshal.GetLastPInvokeError() == 4)
+                {
+                    continue;
+                }
+
+                return false;
+            }
+
+            if (n == 0)
+            {
+                return false;
+            }
+
+            offset += n;
+        }
+
+        return true;
+    }
+
+    private static void WriteStdoutLine(string text) => WriteStdout(text + Environment.NewLine);
+
+    private static void NoteStdoutFailure(RunContext ctx)
+    {
+        try
+        {
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} io_error: failed to write stdout");
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private static void WriteExcerpt(RunContext ctx, ReadOnlySpan<byte> utf8, int line, int column, bool duplicateKey)
+    {
+        string hint = duplicateKey ? "duplicate object key" : "invalid JSON";
+        Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {hint}");
+        if (!JsonChecker.TryGetErrorLine(utf8, line, out string excerpt))
+        {
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} error excerpt omitted because the record is not valid UTF-8");
+            return;
+        }
+
+        Console.Error.WriteLine($"  {excerpt}");
+        int caret = Math.Max(1, column);
+        Console.Error.WriteLine($"  {new string(' ', caret - 1)}^");
     }
 
     private static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
@@ -228,6 +362,22 @@ internal static partial class CommandRuntime
     }
 
     private static byte[] ReadFile(string path)
+        => WithFileAccess(path, () =>
+        {
+            // 目录位不够：FIFO / 管道的属性同样不是目录，接着 ReadAllBytes 会阻塞。
+            // 先做非阻塞类型探测，直接路径和符号链接目标都要是普通文件。
+            EnsureRegularFile(path);
+            return File.ReadAllBytes(path);
+        });
+
+    private static FileStream OpenJsonlFile(string path)
+        => WithFileAccess(path, () =>
+        {
+            EnsureRegularFile(path);
+            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
+        });
+
+    private static T WithFileAccess<T>(string path, Func<T> read)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -241,10 +391,7 @@ internal static partial class CommandRuntime
 
         try
         {
-            // 目录位不够：FIFO / 管道的属性同样不是目录，接着 ReadAllBytes 会阻塞。
-            // 先做非阻塞类型探测，直接路径和符号链接目标都要是普通文件。
-            EnsureRegularFile(path);
-            return File.ReadAllBytes(path);
+            return read();
         }
         catch (JsoncheckException)
         {
@@ -591,6 +738,20 @@ internal static partial class CommandRuntime
     /// <summary>源生成 P/Invoke。只查询类型，不读文件内容。</summary>
     private static partial class NativeProbe
     {
+        [LibraryImport("kernel32.dll", EntryPoint = "GetStdHandle", SetLastError = true)]
+        internal static partial IntPtr GetStdHandle(int stdHandle);
+
+        [LibraryImport("kernel32.dll", EntryPoint = "WriteFile", SetLastError = true)]
+        internal static partial int WriteFile(
+            IntPtr file,
+            byte[] buffer,
+            int numberOfBytesToWrite,
+            out int numberOfBytesWritten,
+            IntPtr overlapped);
+
+        [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
+        internal static partial int WriteFd(int fd, byte[] buffer, nuint count);
+
         [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true,
             StringMarshalling = StringMarshalling.Utf16)]
         internal static partial SafeFileHandle CreateFileW(

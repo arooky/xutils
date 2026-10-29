@@ -59,18 +59,28 @@ internal static class JsonChecker
         bool duplicateKeys = false,
         string? jsonPointer = null,
         string? expectedType = null,
-        bool sortKeys = false)
+        bool sortKeys = false,
+        bool allowLeadingBom = true)
     {
+        // jsonl 记录不允许前导 BOM。非法 UTF-8 先于 BOM 拒绝，避免把坏字节交给剥 BOM 路径。
+        if (!allowLeadingBom)
+        {
+            EnsureUtf8(utf8, source);
+            if (HasBom(utf8))
+            {
+                return CheckResult.Invalid(
+                    source,
+                    utf8.Length,
+                    line: 1,
+                    column: 1,
+                    message: "UTF-8 BOM is not allowed in a JSONL record",
+                    expectedType);
+            }
+        }
+
         ReadOnlySpan<byte> payload = StripBom(utf8);
         int bytes = payload.Length;
-        try
-        {
-            _ = Utf8Strict.GetCharCount(payload);
-        }
-        catch (DecoderFallbackException)
-        {
-            throw JsoncheckException.InvalidEncoding(source);
-        }
+        EnsureUtf8(payload, source);
 
         try
         {
@@ -166,6 +176,23 @@ internal static class JsonChecker
             int column = ToOneBased(ex.BytePositionInLine);
             string message = ex.Message;
             return CheckResult.Invalid(source, bytes, line, column, message, expectedType);
+        }
+    }
+
+    /// <summary>
+    /// 取出出错行。非法 UTF-8 返回 false，不把原始字节送进会抛错的严格解码后再冒泡。
+    /// </summary>
+    internal static bool TryGetErrorLine(ReadOnlySpan<byte> utf8, int line1Based, out string line)
+    {
+        try
+        {
+            line = ErrorLine(utf8, line1Based);
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            line = "";
+            return false;
         }
     }
 
@@ -399,10 +426,23 @@ internal static class JsonChecker
         internal string? PendingProperty { get; set; }
     }
 
+    private static void EnsureUtf8(ReadOnlySpan<byte> utf8, string source)
+    {
+        try
+        {
+            _ = Utf8Strict.GetCharCount(utf8);
+        }
+        catch (DecoderFallbackException)
+        {
+            throw JsoncheckException.InvalidEncoding(source);
+        }
+    }
+
+    private static bool HasBom(ReadOnlySpan<byte> utf8)
+        => utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF;
+
     private static ReadOnlySpan<byte> StripBom(ReadOnlySpan<byte> utf8)
-        => utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF
-            ? utf8[3..]
-            : utf8;
+        => HasBom(utf8) ? utf8[3..] : utf8;
 
     private static int ToOneBased(long? zeroBased)
         => (int)Math.Max(0, zeroBased ?? 0) + 1;

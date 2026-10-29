@@ -16,7 +16,8 @@ internal sealed record GlobalOptions(
     Option<bool> DuplicateKeys,
     Option<string?> Get,
     Option<string> ExpectType,
-    Option<bool> SortKeys)
+    Option<bool> SortKeys,
+    Option<string> InputFormat)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -67,6 +68,13 @@ internal sealed record GlobalOptions(
         {
             Description = "配合 --pretty：递归按键名（Ordinal）稳定排序对象成员；数组顺序不变，只读不写回",
         };
+        var inputFormatOption = new Option<string>("--input-format")
+        {
+            Description = "输入格式：json（默认，整份文档）或 jsonl（按 LF 分帧）。不按扩展名或内容猜测",
+            HelpName = "format",
+            Arity = ArgumentArity.ExactlyOne,
+            CustomParser = result => result.Tokens.Count == 0 ? "" : result.Tokens[0].Value,
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
@@ -77,9 +85,10 @@ internal sealed record GlobalOptions(
         root.Options.Add(duplicateKeysOption);
         root.Options.Add(getOption);
         root.Options.Add(expectTypeOption);
+        root.Options.Add(inputFormatOption);
 
         return new GlobalOptions(
             jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption,
-            expectTypeOption, sortKeysOption);
+            expectTypeOption, sortKeysOption, inputFormatOption);
     }
 }

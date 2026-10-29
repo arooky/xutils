@@ -9,7 +9,7 @@ namespace Jsoncheck;
 /// </summary>
 internal sealed record RunContext(
     bool Json, bool Quiet, int Verbose, bool Color, bool ErrorColor, bool Pretty, bool DuplicateKeys, string? Get,
-    string? ExpectType, bool SortKeys)
+    string? ExpectType, bool SortKeys, string InputFormat)
 {
     /// <summary>从 ParseResult 提取运行上下文（颜色顺序：--no-color > NO_COLOR > 非 TTY，conventions §3.3）。</summary>
     internal static RunContext From(ParseResult parseResult, GlobalOptions globals)
@@ -25,7 +25,32 @@ internal sealed record RunContext(
             DuplicateKeys: parseResult.GetValue(globals.DuplicateKeys),
             Get: parseResult.GetValue(globals.Get),
             ExpectType: ReadExpectType(parseResult, globals.ExpectType),
-            SortKeys: parseResult.GetValue(globals.SortKeys));
+            SortKeys: parseResult.GetValue(globals.SortKeys),
+            InputFormat: "json");
+    }
+
+    /// <summary>
+    /// 读取 --input-format。未出现时为 json。缺值由解析器拒绝；未知值与重复指定在这里拒绝，且不读输入。
+    /// </summary>
+    internal static string ReadInputFormat(ParseResult parseResult, Option<string> option)
+    {
+        if (parseResult.GetResult(option) is not OptionResult result || result.Implicit || result.IdentifierTokenCount == 0)
+        {
+            return "json";
+        }
+
+        if (result.IdentifierTokenCount != 1 || result.Tokens.Count != 1)
+        {
+            throw JsoncheckException.Usage("--input-format must be specified once");
+        }
+
+        string value = result.Tokens[0].Value;
+        if (value is not ("json" or "jsonl"))
+        {
+            throw JsoncheckException.Usage("--input-format must be one of: json, jsonl");
+        }
+
+        return value;
     }
 
     /// <summary>

@@ -12,13 +12,13 @@ internal static class HelpText
     /// <summary>退出码表（conventions §2；jsoncheck 无自定义码段）。</summary>
     internal const string ExitCodeTable = """
         退出码:
-          0    成功（合法 JSON；多文件则全部成功）
-          1    校验不通过（非法 JSON / 重复键 / 根类型不符 / Pointer 不存在或成员不唯一）
-          2    用法错误（含 --expect-type 缺值、非法值或重复指定；--sort-keys 缺 --pretty）
+          0    成功（合法 JSON；多文件或 JSONL 则全部成功；空 JSONL 也是成功）
+          1    校验不通过（非法 JSON / 重复键 / 根类型不符 / Pointer 不存在或成员不唯一 / stdout 写失败）
+          2    用法错误（含 --expect-type 缺值、非法值或重复指定；--sort-keys 缺 --pretty；--input-format 缺值、非法值或重复指定；jsonl 不能与 --pretty / --sort-keys 同用）
           3    输入无效（非法 UTF-8 / 空路径 / 非法路径 / 非普通文件 / 非法 Pointer）
           4    资源不存在
           5    权限不足
-          多文件最终退出码取各文件最大值
+          多文件与 JSONL 最终退出码取各结果最大值
         """;
 
     /// <summary>"示例 + 退出码表"附加段。</summary>

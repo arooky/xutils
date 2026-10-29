@@ -35,6 +35,9 @@ internal sealed record CheckResult(
     /// <summary>所要求的根类型。未传 --expect-type 时为 null，序列化时省略；字符串 "null" 表示期望 JSON null。</summary>
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? ExpectedType = null,
+    /// <summary>jsonl 记录在该路径实例内的物理行号（从 1 开始，64 位）。json 模式为 null，序列化时省略。</summary>
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    long? RecordLine = null,
     [property: JsonIgnore]
     string? ErrorCode = null)
 {
@@ -189,6 +192,24 @@ internal sealed record CheckResult(
             ExpectedType: expectedType,
             ErrorCode: "ambiguous_pointer");
 
+    /// <summary>
+    /// jsonl 记录不是严格 UTF-8。保留 source、行号和原始内容长度，不编造结构或行列。
+    /// </summary>
+    internal static CheckResult InvalidEncoding(string source, int bytes, long recordLine)
+        => new(
+            source,
+            Valid: false,
+            RootKind: null,
+            PropertyCount: null,
+            ElementCount: null,
+            Depth: null,
+            bytes,
+            Line: null,
+            Column: null,
+            Message: $"invalid UTF-8 encoding: '{source}'",
+            RecordLine: recordLine,
+            ErrorCode: "invalid_encoding");
+
     /// <summary>-q 人类轨：仅 valid / invalid 一词。</summary>
     internal string ToQuietLine() => Valid ? "valid" : "invalid";
 
@@ -236,6 +257,40 @@ internal sealed record CheckResult(
             sb.Append("  ");
             sb.Append(OneLine(Message));
         }
+        sb.Append('\n');
+        return sb.ToString();
+    }
+
+    /// <summary>
+    /// jsonl 人类轨：每条记录一行。成功只有状态、source 和 record_line；
+    /// 失败再附记录内行列（若有）和消息，不印空的 line= / column=。
+    /// </summary>
+    internal string ToJsonlLine(bool color)
+    {
+        var sb = new StringBuilder();
+        sb.Append(Valid ? Status("valid", color, ok: true) : Status("invalid", color, ok: false));
+        sb.Append("  ");
+        sb.Append(Source);
+        sb.Append("  record_line=");
+        sb.Append(RecordLine);
+        if (!Valid)
+        {
+            if (Line is int line)
+            {
+                sb.Append("  line=");
+                sb.Append(line);
+            }
+
+            if (Column is int column)
+            {
+                sb.Append("  column=");
+                sb.Append(column);
+            }
+
+            sb.Append("  ");
+            sb.Append(OneLine(Message));
+        }
+
         sb.Append('\n');
         return sb.ToString();
     }

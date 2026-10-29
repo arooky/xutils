@@ -1118,7 +1118,7 @@ if ($needJsoncheck) {
 
     Invoke-Case -Name '--version 输出' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.6.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.7.0' }
 
     Invoke-Case -Name '合法对象文件' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @($jsonObject) `
@@ -1130,7 +1130,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.6.1' -and
+            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.7.0' -and
                 $o.command -eq 'jsoncheck' -and $null -eq $o.error -and
                 $o.result.valid -eq $true -and $o.result.root_kind -eq 'object'
         }
@@ -1202,7 +1202,7 @@ if ($needJsoncheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $names = @($o.result.PSObject.Properties.Name)
-            $o.ok -eq $false -and $o.version -eq '0.6.1' -and $o.error.code -eq 'ambiguous_pointer' -and
+            $o.ok -eq $false -and $o.version -eq '0.7.0' -and $o.error.code -eq 'ambiguous_pointer' -and
                 $o.result.valid -eq $false -and $null -eq $o.result.line -and $null -eq $o.result.column -and
                 $names -notcontains 'get' -and $o.result.message -match 'not unique' -and
                 $o.result.message -notmatch '"a":'
@@ -1224,7 +1224,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.6.1' -and $o.result.valid -eq $true -and
+            $o.ok -eq $true -and $o.version -eq '0.7.0' -and $o.result.valid -eq $true -and
                 $o.result.root_kind -eq 'object' -and $o.result.expected_type -eq 'object' -and
                 $null -eq $o.error
         }
@@ -1248,7 +1248,7 @@ if ($needJsoncheck) {
         -StdIn @('{"b":1,"a":[{"y":1,"x":2},2,1],"b":3}') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.6.1' -and $o.result.pretty -ceq $sortedPretty
+            $o.ok -eq $true -and $o.version -eq '0.7.0' -and $o.result.pretty -ceq $sortedPretty
         }
 
     Invoke-Case -Name '--sort-keys 缺 --pretty（用法错误）' -Exe $Jsoncheck -Expect 2 `
@@ -1259,6 +1259,28 @@ if ($needJsoncheck) {
         -CliArgs @('--pretty', '--sort-keys', $jsonObject, $jsonUnicode) `
         -RequiresPath $jsonObject `
         -Validate { param($r) $r.StdOut -eq '' }
+
+    Invoke-Case -Name '--input-format jsonl 好坏记录' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('--input-format', 'jsonl', '--json', '-') `
+        -StdIn @('{"ok":true}', '{]') `
+        -Validate { param($r)
+            $rows = @($r.StdOut -split "`n" | Where-Object { $_.Trim() -ne '' })
+            $rows.Count -eq 2 -and
+                (($rows[0] | ConvertFrom-Json).result.record_line -eq 1) -and
+                (($rows[0] | ConvertFrom-Json).result.valid -eq $true) -and
+                (($rows[1] | ConvertFrom-Json).ok -eq $false) -and
+                (($rows[1] | ConvertFrom-Json).error.code -eq 'invalid_json') -and
+                (($rows[1] | ConvertFrom-Json).result.record_line -eq 2)
+        }
+
+    Invoke-Case -Name '--input-format jsonl --get' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--input-format', 'jsonl', '--get', '/ok', '-') `
+        -StdIn @('{"ok":1}', '{"ok":2}') `
+        -Validate { param($r) ($r.StdOut -replace "`r", '').TrimEnd("`n") -eq "1`n2" }
+
+    Invoke-Case -Name '--input-format jsonl 与 --pretty（用法错误）' -Exe $Jsoncheck -Expect 2 `
+        -CliArgs @('--input-format', 'jsonl', '--pretty', 'no-such-jsoncheck-file.json') `
+        -Validate { param($r) $r.StdErr -match 'jsonl' -and $r.StdOut -eq '' }
 }
 
 # ---------------------------------------------------------------- gitrecent 用例
