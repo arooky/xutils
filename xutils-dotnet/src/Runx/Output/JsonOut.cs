@@ -29,6 +29,7 @@ internal sealed record EnvelopeDto(
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(RunReport))]
+[JsonSerializable(typeof(TailSegment))]
 [JsonSerializable(typeof(ErrorDto))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 internal sealed partial class RunxJsonContext : JsonSerializerContext;
@@ -37,7 +38,7 @@ internal sealed partial class RunxJsonContext : JsonSerializerContext;
 internal static class JsonOut
 {
     internal const string ToolName = "runx";
-    internal const string ToolVersion = "0.3.1";
+    internal const string ToolVersion = "0.4.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(RunxJsonContext.Default.Options)

@@ -67,6 +67,12 @@ internal sealed class TeeStream : Stream
         Forward(buffer.Span, flushDecoder: false);
     }
 
+    /// <summary>
+    /// 从内层捕获句柄读取末尾字节。不重新打开路径。
+    /// 调用方须已完成写入、转发收尾与 flush。
+    /// </summary>
+    internal byte[] ReadTail(int maxBytes) => TailCapture.Read(_capture, maxBytes);
+
     /// <summary>拷贝结束后冲刷 Decoder 残留字节。</summary>
     internal void CompleteForward()
     {

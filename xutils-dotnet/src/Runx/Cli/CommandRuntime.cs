@@ -31,6 +31,8 @@ internal static class CommandRuntime
                 throw RunxException.Usage("缺少要执行的命令；用法：runx [options] -- COMMAND [ARGS...]");
             }
 
+            // 尾段上限在创建捕获文件或 spawn 之前校验。缺值/重复为用法错误，非法值为输入无效。
+            int? tailBytes = TailBytes.Read(parseResult, tools.TailBytes);
             string? timeoutText = parseResult.GetValue(tools.Timeout);
             TimeSpan? timeout = timeoutText is null ? null : DurationParser.Parse(timeoutText);
             string? outDir = parseResult.GetValue(tools.OutDir);
@@ -47,7 +49,7 @@ internal static class CommandRuntime
                     ValidateOutPath(outDir);
                 }
 
-                return WriteCompleted(ctx, CommandRunner.DryRun(explicitCommand, outDir, timeout, snapshotEnv));
+                return WriteCompleted(ctx, CommandRunner.DryRun(explicitCommand, outDir, timeout, snapshotEnv, tailBytes));
             }
 
             if (outDir is not null)
@@ -81,7 +83,7 @@ internal static class CommandRuntime
             try
             {
                 RunReport report = await CommandRunner.ExecuteAsync(
-                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee, snapshotEnv);
+                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee, snapshotEnv, tailBytes);
                 return WriteCompleted(ctx, report);
             }
             finally

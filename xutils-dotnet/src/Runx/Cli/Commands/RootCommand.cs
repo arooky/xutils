@@ -4,8 +4,13 @@ using System.CommandLine.Parsing;
 
 namespace Runx;
 
-/// <summary>工具选项（--timeout / --out / --tee / --env）。</summary>
-internal sealed record ToolOptions(Option<string?> Timeout, Option<string?> OutDir, Option<bool> Tee, Option<bool> Env);
+/// <summary>工具选项（--timeout / --out / --tee / --env / --tail-bytes）。</summary>
+internal sealed record ToolOptions(
+    Option<string?> Timeout,
+    Option<string?> OutDir,
+    Option<bool> Tee,
+    Option<bool> Env,
+    Option<string?> TailBytes);
 
 /// <summary>
 /// runx 根命令装配（平坦设计，无子命令，conventions §1.1）：全局选项 + 工具选项 +
@@ -22,6 +27,10 @@ internal static class RootCommand
           runx --json -- dotnet --version
           runx --tee -- dotnet --version
           runx --env --json -- dotnet --version
+          runx --tail-bytes 256 --json -- dotnet --version
+          runx --tail-bytes 256 -- dotnet --version
+
+        --tail-bytes 是显式开启：尾段可能含秘密，base64 不是脱敏。
         """;
 
     /// <summary>
@@ -35,7 +44,7 @@ internal static class RootCommand
         out ToolOptions tools)
     {
         var root = new System.CommandLine.RootCommand(
-            "runx — 跑一条命令并报告退出码、墙钟耗时与 stdout/stderr 字节数；不是 timex，不是飞行记录器")
+            "runx — 跑一条命令并报告退出码、墙钟耗时与 stdout/stderr 字节数；可选有界尾段；不是 timex，不是飞行记录器")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -60,11 +69,18 @@ internal static class RootCommand
         {
             Description = "把子进程将继承的环境块快照进 result（人类轨默认不打印；-v 打键数量；--json 才出键值）",
         };
+        var tailOption = new Option<string?>("--tail-bytes")
+        {
+            Description = "显式开启：每一路报告末尾至多 N 个原始字节（十进制 1..1048576）。可能含秘密，base64 不是脱敏；不限制完整捕获，也不是执行时限",
+            HelpName = "N",
+            Arity = ArgumentArity.ExactlyOne,
+        };
         root.Options.Add(timeoutOption);
         root.Options.Add(outOption);
         root.Options.Add(teeOption);
         root.Options.Add(envOption);
-        ToolOptions attachedTools = new(timeoutOption, outOption, teeOption, envOption);
+        root.Options.Add(tailOption);
+        ToolOptions attachedTools = new(timeoutOption, outOption, teeOption, envOption, tailOption);
         tools = attachedTools;
 
         for (int i = root.Options.Count - 1; i >= 0; i--)

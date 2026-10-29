@@ -25,6 +25,18 @@ internal sealed record RunReport(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Dictionary<string, string>? Env { get; init; }
 
+    /// <summary>显式 --tail-bytes 的 N。未传时为 null，JSON 省略。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? TailBytes { get; init; }
+
+    /// <summary>stdout 尾段。未传 --tail-bytes 或 --dry-run 时为 null，JSON 省略。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TailSegment? StdoutTail { get; init; }
+
+    /// <summary>stderr 尾段。未传 --tail-bytes 或 --dry-run 时为 null，JSON 省略。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TailSegment? StderrTail { get; init; }
+
     /// <summary>-q 人类轨：仅一行子进程退出码；无正常退出码时为空。</summary>
     internal string ToQuietText() => ExitCode is int c ? c.ToString() + "\n" : "";
 
@@ -50,6 +62,21 @@ internal sealed record RunReport(
         sb.Append($"{Label("duration", color)} {FormatDuration()}\n");
         sb.Append($"{Label("stdout", color)} {StdoutBytes}\n");
         sb.Append($"{Label("stderr", color)} {StderrBytes}\n");
+        if (TailBytes is int limit)
+        {
+            sb.Append($"{Label("tail_bytes", color, 12)} {limit}\n");
+        }
+
+        if (StdoutTail is not null)
+        {
+            sb.Append($"{Label("stdout_tail", color, 12)} {StdoutTail.ToPreview()}\n");
+        }
+
+        if (StderrTail is not null)
+        {
+            sb.Append($"{Label("stderr_tail", color, 12)} {StderrTail.ToPreview()}\n");
+        }
+
         return sb.ToString();
     }
 
@@ -58,9 +85,9 @@ internal sealed record RunReport(
     private string FormatDuration()
         => DurationMs is double ms ? $"{ms.ToString("0.000")} ms" : "-";
 
-    private static string Label(string name, bool color)
+    private static string Label(string name, bool color, int width = 10)
     {
-        string padded = name.PadRight(10);
+        string padded = name.PadRight(width);
         return color ? $"\e[36m{padded}\e[0m" : padded;
     }
 }

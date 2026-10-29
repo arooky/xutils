@@ -36,6 +36,7 @@ internal static class CommandRunner
     /// 运行 argv[0] 及其参数。stdout/stderr 以原始字节写入 <paramref name="stdoutFile"/> / <paramref name="stderrFile"/>。
     /// <paramref name="tee"/> 为真时同时实时转发到 <see cref="Console.Error"/>（不加前缀，两路加锁）。
     /// <paramref name="snapshotEnv"/> 为真时把当前进程环境块（子进程将继承）挂到报告。
+    /// <paramref name="tailBytes"/> 非空时，在 drain/flush 之后从捕获句柄读取每一路末尾至多 N 字节。
     /// 超时或取消时终止整个进程树；<c>exit_code</c> 为 null。
     /// 拷贝任务不跟超时 token：进程被杀后管道 EOF，拷贝自然结束，避免截断字节计数。
     /// </summary>
@@ -47,7 +48,8 @@ internal static class CommandRunner
         TimeSpan? timeout,
         CancellationToken ct,
         bool tee = false,
-        bool snapshotEnv = false)
+        bool snapshotEnv = false,
+        int? tailBytes = null)
     {
         string fileName = argv[0];
         string[] args = argv.Length > 1 ? argv[1..] : [];
@@ -121,21 +123,7 @@ internal static class CommandRunner
             await stdout.FlushAsync(CancellationToken.None);
             await stderr.FlushAsync(CancellationToken.None);
             bool cancelled = ct.IsCancellationRequested;
-            return new RunReport(
-                command,
-                argv,
-                ExitCode: null,
-                DurationMs: Math.Round(stopwatch.Elapsed.TotalMilliseconds, 3),
-                StdoutBytes: stdout.Length,
-                StderrBytes: stderr.Length,
-                outDir,
-                timeoutMs,
-                TimedOut: !cancelled,
-                Cancelled: cancelled,
-                DryRun: false)
-            {
-                Env = env,
-            };
+            return Finish(null, timedOut: !cancelled, cancelled);
         }
 
         await DrainCopiesAsync(copyOut, copyErr);
@@ -143,21 +131,39 @@ internal static class CommandRunner
         stopwatch.Stop();
         await stdout.FlushAsync(CancellationToken.None);
         await stderr.FlushAsync(CancellationToken.None);
-        return new RunReport(
-            command,
-            argv,
-            process.ExitCode,
-            Math.Round(stopwatch.Elapsed.TotalMilliseconds, 3),
-            stdout.Length,
-            stderr.Length,
-            outDir,
-            timeoutMs,
-            TimedOut: false,
-            Cancelled: false,
-            DryRun: false)
+        return Finish(process.ExitCode, timedOut: false, cancelled: false);
+
+        RunReport Finish(int? exitCode, bool timedOut, bool cancelled)
         {
-            Env = env,
-        };
+            TailSegment? stdoutTail = null;
+            TailSegment? stderrTail = null;
+            if (tailBytes is int limit)
+            {
+                long stdoutLength = stdout.Length;
+                long stderrLength = stderr.Length;
+                stdoutTail = TailSegment.From(ReadCaptureTail(stdout, limit), stdoutLength, limit);
+                stderrTail = TailSegment.From(ReadCaptureTail(stderr, limit), stderrLength, limit);
+            }
+
+            return new RunReport(
+                command,
+                argv,
+                exitCode,
+                Math.Round(stopwatch.Elapsed.TotalMilliseconds, 3),
+                stdout.Length,
+                stderr.Length,
+                outDir,
+                timeoutMs,
+                timedOut,
+                cancelled,
+                DryRun: false)
+            {
+                Env = env,
+                TailBytes = tailBytes,
+                StdoutTail = stdoutTail,
+                StderrTail = stderrTail,
+            };
+        }
     }
 
     private static Stream OpenCapture(string path, bool tee, object? liveLock)
@@ -184,7 +190,12 @@ internal static class CommandRunner
         }
     }
 
-    internal static RunReport DryRun(string[] argv, string? outDir, TimeSpan? timeout, bool snapshotEnv = false)
+    internal static RunReport DryRun(
+        string[] argv,
+        string? outDir,
+        TimeSpan? timeout,
+        bool snapshotEnv = false,
+        int? tailBytes = null)
     {
         double? timeoutMs = timeout is TimeSpan t ? Math.Round(t.TotalMilliseconds, 3) : null;
         return new RunReport(
@@ -201,8 +212,13 @@ internal static class CommandRunner
             DryRun: true)
         {
             Env = snapshotEnv ? EnvironmentSnapshot.Capture() : null,
+            TailBytes = tailBytes,
         };
     }
+
+    /// <summary>解开 TeeStream 后读内层捕获句柄，避免按路径再打开文件。</summary>
+    private static byte[] ReadCaptureTail(Stream stream, int limit)
+        => stream is TeeStream tee ? tee.ReadTail(limit) : TailCapture.Read(stream, limit);
 
     private static async Task DrainCopiesAsync(Task copyOut, Task copyErr)
     {

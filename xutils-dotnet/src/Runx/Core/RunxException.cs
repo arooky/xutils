@@ -18,6 +18,12 @@ internal sealed class RunxException(string code, string message, int exitCode) :
     public static RunxException InvalidOut(string path)
         => new("invalid_out", $"invalid --out path '{path}'", ExitCodes.InvalidInput);
 
+    public static RunxException InvalidTailBytes(string input)
+        => new(
+            "invalid_tail_bytes",
+            $"invalid --tail-bytes '{ShowToken(input)}': expected a decimal integer from 1 to 1048576",
+            ExitCodes.InvalidInput);
+
     public static RunxException CommandNotFound(string cmd)
         => new("command_not_found", $"command '{cmd}' not found or not executable", ExitCodes.NotFound);
 
@@ -41,4 +47,8 @@ internal sealed class RunxException(string code, string message, int exitCode) :
         => duration.TotalSeconds < 1
             ? $"{duration.TotalMilliseconds:0.###}ms"
             : $"{duration.TotalSeconds:0.###}s";
+
+    /// <summary>错误信息里回显 token 时截断过长输入，避免把整段垃圾参数写进 stderr。</summary>
+    private static string ShowToken(string input)
+        => input.Length <= 64 ? input : input[..64] + "...";
 }

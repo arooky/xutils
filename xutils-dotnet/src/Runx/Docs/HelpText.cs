@@ -15,7 +15,7 @@ internal static class HelpText
           0    成功（子进程退出码 0，或 --dry-run）
           1    子进程非 0（不透传真实码）或 Ctrl+C 取消
           2    用法错误
-          3    输入无效（--timeout / --out）
+          3    输入无效（--timeout / --out / --tail-bytes）
           4    可执行文件不存在
           5    权限不足
           124  超时
