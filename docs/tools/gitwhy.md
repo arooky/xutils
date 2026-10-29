@@ -1,11 +1,11 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 状态：v0.4.2 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.2
+> 状态：v0.5.0 历史行区间归属 · 技术栈：C#/.NET · 版本目标：0.5.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
 
-gitwhy 解释**一个路径最近一次**是谁在哪个提交里改的（commit / author / date / message，可选 +/- 行数）；加上 **`--line <N>`** 时改为对该文件**第 N 行**做只读 blame；加上 **`--history [<n>]`** 时改为列出该路径（或该行）最近 n 次提交。**只读，spawn 本机 git，不是 gitk，不做任何写操作**。
+gitwhy 解释**一个路径最近一次**是谁在哪个提交里改的（commit / author / date / message，可选 +/- 行数）；加上 **`--line <N>`** 时改为对该文件**第 N 行**做只读 blame；加上 **`--history [<n>]`** 时改为列出该路径（或该行）最近 n 次提交；加上 **`--lines START:END`** 时改为查询**某一个历史快照**里该闭区间每一行的归属。**只读，spawn 本机 git，不是 gitk，不做任何写操作**。
 
 核心边界（防止功能膨胀）：
 
@@ -15,6 +15,7 @@ gitwhy 解释**一个路径最近一次**是谁在哪个提交里改的（commit
 - v0.2 只增加可选 `--follow`；缺省不加，与 v0.1 兼容。
 - v0.3 只增加可选 `--line <N>`；缺省不加，与 v0.2 兼容。
 - v0.4 只增加可选 `--history [<n>]`；缺省不加，与 v0.3 兼容。
+- v0.5 增加 `--revision` 与 `--lines START:END`。不传这两个 flag 时，旧命令（含旧 `--line` 的工作区语义）与旧 JSON 字段保持不变。
 
 ### 1.1 与 gitrecent 的分界
 
@@ -33,12 +34,13 @@ gitwhy 解释**一个路径最近一次**是谁在哪个提交里改的（commit
 |------|----------|-------------|---------------|
 | `git log -1 -- path` | 路径最后一次提交 | 默认动作；pretty + numstat | 自定义 pretty 模板、pager |
 | `git log --follow` | 跨重命名追踪 | v0.2 `--follow` → `git log --follow -1`（`--history` 时改为 `-n`） | 自定义 pretty |
-| `git blame -L` | 按行归责 | v0.3 `--line <N>` → `git blame -L N,N --porcelain` | 整文件 blame、`-C`/`-M`、源码行回显 |
+| `git blame -L` | 按行归责 | v0.3 `--line <N>` → `git blame -L N,N --porcelain`；v0.5 `--lines START:END` → 一次 `git blame --line-porcelain -L START,END <OID>` | 整文件 blame、`-C`/`-M`、源码行回显 |
+| `git rev-parse --verify <rev>^{commit}` | 把修订固定成提交 OID | v0.5 `--revision` / `--lines` 默认 HEAD | 范围修订、`--all`、写操作 |
 | `git log -n -- path` | 路径最近 n 次 | v0.4 `--history [<n>]` | 整仓 log、作者排行 |
 | `git log -L n,n:file` | 一行的变更历史 | v0.4 `--history` + `--line` | patch 回显、`-L` 与 `--follow` 同用（git 做不到） |
 | gitk | 交互浏览 | 无 | TUI |
 
-入口形态（conventions §1.1）：只有一个核心动作——「解释路径（或其中一行）最后一次变更，可选列出最近 n 次」，故 **平坦式**（无子命令）。`<path>` 是名词参数；`--stat` / `--follow` / `--line` / `--history` 是修饰。
+入口形态（conventions §1.1）：只有一个核心动作——「解释路径（或其中一行、或历史快照中的一个行区间）的归属」，故 **平坦式**（无子命令）。`<path>` 是名词参数；`--stat` / `--follow` / `--line` / `--history` / `--revision` / `--lines` 是修饰。
 
 ## 2. 命令面
 
@@ -62,14 +64,17 @@ gitwhy [options] <path>
 | v0.3（已发布） | `--line <N>`：对该文件第 N 行做只读 blame（spawn `git blame -L N,N --porcelain`） | 缺省不加 `--line`，与 v0.2 兼容；标签 `gitwhy-v0.3.0`（本版不覆盖） |
 | v0.4（已发布） | `--history [<n>]`：对该路径列出最近 n 次提交（缺省 n=10）；可与 `--follow` 同用；与 `--line` 同用时为该行的 `git log -L` 历史 | 缺省不加 `--history`，与 v0.3 兼容；标签 `gitwhy-v0.4.0`（本版不覆盖） |
 | v0.4.1（已发布） | `--` 之后的路径不再被当成未知选项 | 不新增 flag；标签 `gitwhy-v0.4.1`（本版不覆盖） |
-| **v0.4.2（本版补丁）** | `git log` / `git blame` 显式覆盖 `i18n.logOutputEncoding=utf-8`。仓库把 log 输出改成非 UTF-8 时，作者与主题不再被按 UTF-8 解码成 U+FFFD | 不新增 flag、不升 minor；envelope 与 `-V` 为 `0.4.2` |
-| 更后 | gitk / TUI、写操作、裸仓、作者汇总 | 明确非目标，见 §6 |
+| v0.4.2（已发布） | `git log` / `git blame` 显式覆盖 `i18n.logOutputEncoding=utf-8`。仓库把 log 输出改成非 UTF-8 时，作者与主题不再被按 UTF-8 解码成 U+FFFD | 不新增 flag；标签 `gitwhy-v0.4.2`（本版不覆盖） |
+| **v0.5.0（本版）** | `--revision REV`：把现有最后变更、`--history`、`--line` 固定到该提交。`--lines START:END`：查询目标快照中闭区间每一行的归属。`--lines` 默认固定 `HEAD`，可与 `--revision` 同用 | 与 `--line` / `--history` / `--follow` 互斥；不读未提交内容；envelope 与 `-V` 为 `0.5.0` |
+| 更后 | gitk / TUI、写操作、裸仓、作者汇总、整文件 blame | 明确非目标，见 §6 |
 
 v0.4 兼容：不传 `--history` 时，spawn 仍为 `git log -1` 或 `git blame`（可加 `--follow` / `--line`）；人类轨布局与 v0.3 相同。`--json` 的 `version` 在 v0.4 升为 `0.4.0`，并**追加**默认字段 `history=null`、`commits=null`。`follow` / `line` 字段含义不变。顶层 `sha` / `author_*` / `subject` 等仍表示**最近一次**变更。
 
 v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出现在 `--` 之前才判为用法错误。
 
-v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。envelope `version` 与 `-V/--version` 为 `0.4.2`。
+v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。
+
+v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 为 `0.5.0`。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -81,7 +86,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.4.2`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.5.0`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -92,9 +97,13 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `--stat` | 关 | 人类轨追加 `insertions` / `deletions`。JSON **始终**带这两个字段（与是否传 `--stat` 无关）。`--line` 模式下无 numstat，两字段为 `null`，人类轨打 `-` |
 | `--follow` | 关 | 传给 `git log --follow`：跨重命名追踪该路径。缺省关闭（与 v0.1 / 默认 `git log -1` 一致）。git 限制：仅对**单个文件**有效；目录 pathspec 时 git 忽略 `--follow`，本工具不额外拦截或改退出码。与 `--line` **互斥**（退出码 **2**）。可与 `--history` 同用（`git log --follow -n`） |
 | `--line <N>` | 关 | 对该文件第 **N** 行做只读 blame（1-based 正整数）。缺省关闭。`--porcelain` 仅作解析格式，等同 log 的 pretty format。与 `--history` 同用时改为该行的 blame 历史（见 §2.1.2） |
-| `--history [<n>]` | 关 | 列出该路径最近 **n** 次提交。缺省关闭。n 省略为 **10**。可与 `--follow` 同用；可与 `--line` 同用（该行历史） |
+| `--history [<n>]` | 关 | 列出该路径最近 **n** 次提交。缺省关闭。n 省略为 **10**。可与 `--follow` 同用；可与 `--line` 同用（该行历史）。与 `--lines` **互斥** |
+| `--revision <REV>` | 关 | 用 `git rev-parse --verify --end-of-options "<REV>^{commit}"` 把修订固定成提交 OID。可用于最后变更、`--history`、`--line`，也可与 `--lines` 同用。后续 git 命令只使用该 OID，不经 shell |
+| `--lines <START:END>` | 关 | 查询目标快照中闭区间每一行的归属。默认固定 `HEAD`。与 `--line`、`--history`、`--follow` **互斥** |
 
 `--line` 与 `--follow` 同现 → 退出码 **2**（用法错误）。blame / `git log -L` 都不吃 `--follow`（git 报 `--follow requires exactly one pathspec`），本工具也不偷偷改成 `-C`/`-M`。因此 `--history --line --follow` 同样退出码 **2**。
+
+`--lines` 与 `--line` 或 `--history` 或 `--follow` 同现 → 退出码 **2**。`--lines` / `--revision` 缺参数 → 退出码 **2**。
 
 #### 2.1.1 `--line <N>`（v0.3）
 
@@ -104,7 +113,7 @@ N 必须是十进制正整数（≥ 1）。校验在 spawn git **之前**：
 - `--line` 出现但缺参数 → System.CommandLine 用法错误，退出码 **2**
 - git 报该文件 `has only N lines`（行号越界，含空文件）→ `error.code="invalid_line"`，退出码 **3**
 - `--line` 打目录 → `error.code="invalid_path"`，退出码 **3**（blame 只对文件）
-- porcelain 空输出，或 sha 为全 0（工作区未提交行）→ `error.code="no_history"`，退出码 **4**
+- porcelain 空输出，或 sha 为全 0（工作区未提交行；SHA-1 为 40 个 0，SHA-256 为 64 个 0，不写死长度）→ `error.code="no_history"`，退出码 **4**
 
 `--line` 不回显被归责的源码行正文。`insertions` / `deletions` 在 blame 模式下为 `null`。
 
@@ -141,13 +150,83 @@ ab49223  2026-09-17  Rooky  feat(gitwhy): 实现 --line
 - `--line` 时人类轨仍不回显源码；JSON `line` 为 N，`insertions` / `deletions` 为 `null`
 - 颜色只装饰短 sha（无色时信息不丢失）；人类轨**不**回显 `--history` 的 n（查询条件在 JSON 的 `history`）
 
-JSON：`history` 为请求的 n；`commits` 为与人类轨同源的数组（最近的在前，与 `git log` 默认顺序一致）。顶层 `sha` / `subject` 等与 `commits[0]` 相同。不传 `--history` 时 `history` 与 `commits` 均为 `null`。
+JSON：`history` 为请求的 n；`commits` 为与人类轨同源的数组（最近的在前，与 `git log` 默认顺序一致）。顶层 `sha` / `subject` 等与 `commits[0]` 相同。不传 `--history` 时 `history` 与 `commits` 均为 `null`。显式 `--revision` 时，非 `-q` 人类轨在提交列表前多一行 `revision   <完整 OID>`，JSON 追加 `revision`；`-q` 仍是一行一个短 sha。
+
+#### 2.1.3 `--revision <REV>`（v0.5）
+
+`REV` 是 Git 修订表达式（提交、分支、轻量或附注标签等）。解析只做一次：
+
+```text
+git rev-parse --verify --end-of-options <REV>^{commit}
+```
+
+参数经 `ArgumentList` 传递，不经 shell。成功时 stdout 的一整行必须是 40（SHA-1）或 64（SHA-256）位十六进制 OID；此后 `log` / `blame` / `ls-tree` 只把这个 OID 当作修订，不再读取符号名 `HEAD`，因此处理途中 `HEAD` 移动不会改变结果。
+
+- 缺参数 → 退出码 **2**
+- 空修订、解析失败、剥不到提交、输出不是单个 OID → `error.code="invalid_revision"`，退出码 **3**
+- 仓库尚无任何提交 → 仍是 `no_history`，退出码 **4**（与 v0.4 相同，不把空仓说成非法修订）
+
+未传 `--revision` 时，最后变更与 `--history` 的 spawn 参数与 v0.4.2 相同。`--line` 在未传 `--revision` 时仍 blame **当前工作区**（未提交行 → `no_history`）。
+
+显式 `--revision` 之后：
+
+- 最后变更：`git --literal-pathspecs log <OID> -1 … -- <path>`
+- `--history`：同一形式，`-n` 替换 `-1`；可保留 `--follow`
+- `--history` + `--line`：`git --literal-pathspecs log <OID> -L N,N:<path> -n … -s`
+- `--line`：`git --literal-pathspecs blame -L N,N --porcelain <OID> -- <path>`，并且先用目标树对象判断路径，**不用**工作区里该路径当前是不是目录
+
+路径按**目标树当时的名称**解析：工作区里已经删除、或已经改成目录，仍可查询该 OID 上的历史名称。最后变更 / `--history` 不要求路径在该快照里仍是文件（删除提交本身可以是最后一次变更）。`--line` 与 `--lines` 要求它在该 OID 上是可 blame 的普通文件。
+
+结果携带快照标识：JSON 追加 `revision`（完整 OID）。人类轨在非 `-q` 时增加 `revision` 行；`-q` 仍只输出原有短 sha。未传 `--revision` 时不出现该字段、不出现该行。
+
+#### 2.1.4 `--lines <START:END>`（v0.5）
+
+闭区间，`START` 与 `END` 都是十进制正整数，`START<=END`，行数 `END-START+1` 最多 **10000**。校验在 spawn blame **之前**：
+
+- 缺参数、与 `--line` / `--history` / `--follow` 同现 → 退出码 **2**
+- 非 `START:END`、含空白、`0`、负数、非整数、`START>END`、跨度超过 10000 → `error.code="invalid_lines"`，退出码 **3**
+- 起点越过文件末行，或 git 只返回了比请求更少的行（`git blame -L 1,5` 在短文件上会成功但只吐出已有行）→ `invalid_lines`，退出码 **3**，**不**返回一条看起来完整的短列表
+- 目标快照没有该路径 → `no_history`，退出码 **4**
+- 路径在目标树上是目录、符号链接、子模块或其他非普通文件 → `invalid_path`，退出码 **3**（明确说明不是可 blame 的文件）
+- stdout 与 stderr 合计超过 **64MiB** → `output_limit`，退出码 **3**；丢弃已读字节，不解析、不返回部分 `lines[]`
+
+默认修订是 `HEAD^{commit}`。与 `--revision` 同用时用该 OID。两种情况都先固定 OID，再 `ls-tree` / `blame`，不读取未提交工作区，也不在中途重新解析 `HEAD`。
+
+存在性以目标树对象为准（`git --literal-pathspecs ls-tree -z <OID> -- <path>`），不用当前磁盘上的文件或目录代替。普通文件指 mode `100644` / `100755` 且类型 `blob`。
+
+路径是**一个字面文件名**，不是 pathspec magic：上述命令带 `--literal-pathspecs`，路径放在 `--` 之后，经 `ArgumentList` 原样传递。前导 `-`、`:`、空格、Unicode 按字面处理；仅 Windows 把 `\` 当作分隔符，Unix 上 `\` 留在文件名里。
+
+只 spawn **一次**：
+
+```text
+git blame --line-porcelain -L START,END <OID> -- <path>
+```
+
+（其前仍有 `-C`、两个 `-c` 与 `--literal-pathspecs`。）`--line-porcelain` 让每一行都带完整元数据。解析器按记录切分，**不**按提交号缓存作者，因此相邻行即使 SHA 重复也各留各的作者、日期、主题、原始行号与原始路径。支持 SHA-1 与 SHA-256。`boundary`（根提交）只是记录头，不把 SHA 换成空白。未提交占位是「全 0 且长度为 40 或 64」，不写死 40 个 0；`--lines` 若见到该占位则整次失败（`no_history`），因为本查询不能读未提交内容。
+
+以制表符开头的源码正文行读过后立即丢弃，不进入结果、日志或错误摘录。
+
+人类轨（非 `-q`）是归属表，与 JSON 同一 `LineRangeReport`：
+
+```text
+path       notes.txt
+revision   <完整快照 OID>
+lines      1:2
+1  <短 sha>  <日历日>  <作者>  <subject>  <原始路径>
+2  <短 sha>  <日历日>  <作者>  <subject>  <原始路径>
+```
+
+- `-v`：完整 SHA、完整时间、`Name <email>`
+- `-q`：每行 `目标行号<TAB>短 sha`，没有别的列
+- 不打印源码，不为多行结果发明顶层唯一作者或提交
+- `--stat` 不追加 +/-（区间查询没有 numstat）
+- 颜色只装饰 sha；无色时信息不丢失
 
 ### 2.2 参数与行为
 
 #### `<path>` — 待查询的 git 路径
 
-必须恰好一个路径参数。缺省查询的是该路径在当前工作树历史中**最后一次**被触及的提交；加上 `--follow` 时，按 git 的重命名检测沿该文件的前身继续找；加上 `--line <N>` 时，查询的是该文件第 N 行最后一次被改到的提交；加上 `--history [<n>]` 时，改为列出最近 n 次（`--line` 时为该行的 n 次）。
+必须恰好一个路径参数。缺省查询的是该路径在当前工作树历史中**最后一次**被触及的提交；加上 `--follow` 时，按 git 的重命名检测沿该文件的前身继续找；加上 `--line <N>` 时，查询的是该文件第 N 行最后一次被改到的提交；加上 `--history [<n>]` 时，改为列出最近 n 次（`--line` 时为该行的 n 次）；加上 `--lines START:END` 时，改为目标快照中该闭区间每一行的归属。
 
 ```bash
 gitwhy README.md
@@ -155,6 +234,8 @@ gitwhy --json README.md
 gitwhy --follow README.md
 gitwhy --line 1 README.md
 gitwhy --history 2 README.md
+gitwhy --lines 1:2 README.md
+gitwhy --revision HEAD --line 1 README.md
 ```
 
 输入来源：
@@ -164,8 +245,8 @@ gitwhy --history 2 README.md
 - 单独 `-` 按字面路径处理（通常无历史 → 退出码 4）；**不**把 `-` 当作 stdin
 - 缺少参数、多余参数 → 退出码 **2**
 - 空路径字符串 → 退出码 **3**
-- **不要求**工作区里该路径当前仍存在：已删除但仍有历史的路径可以查到最后一次变更（**不提供 `--deleted` 旗标**）。`--line` 需要 git blame 能读到该文件；已删除路径通常无 blame 记录 → 退出码 **4**
-- 目录按 git pathspec：该树最后一次触及。`--line` 打目录 → 退出码 **3**
+- **不要求**工作区里该路径当前仍存在：已删除但仍有历史的路径可以查到最后一次变更（**不提供 `--deleted` 旗标**）。未带 `--revision` 的 `--line` 需要 git blame 能读到工作区里的该文件；已删除路径通常无 blame 记录 → 退出码 **4**。`--lines` 与带 `--revision` 的 `--line` 看目标树，不看磁盘
+- 目录按 git pathspec：该树最后一次触及。未带 `--revision` 的 `--line` 打到磁盘上的目录 → 退出码 **3**。`--lines` 打到目标树上的目录 → 退出码 **3**（不是可 blame 的文件），即使工作区里它已经是文件
 
 仓库发现与 Git 调用（I/O，不是纯函数）：
 
@@ -179,9 +260,10 @@ gitwhy --history 2 README.md
 - 子进程超时 **30s** → 退出码 **124**
 - 缺省日志：`git log -1 --pretty=format:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
 - `--follow`：`git log --follow -1 --pretty=format:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
-- `--line <N>`：`git blame -L <N>,<N> --porcelain -- <pathspec>`
+- `--line <N>`（无 `--revision`）：`git blame -L <N>,<N> --porcelain -- <pathspec>`
 - `--history [<n>]`：`git log [-c --follow] -n <n> --pretty=tformat:%H%x1f%an%x1f%ae%x1f%aI%x1f%s --numstat -- <pathspec>`
 - `--history` + `--line <N>`：`git log -L <N>,<N>:<pathspec> -n <n> --pretty=tformat:%H%x1f%an%x1f%ae%x1f%aI%x1f%s -s`
+- `--revision` / `--lines`：先 `rev-parse --verify --end-of-options`，再只把 OID 传给后续命令，并加 `--literal-pathspecs`（见 §2.1.3、§2.1.4）
 - 无 `-m` / `--first-parent` / `--since` / `--author`；`--line` 不加 `-C` / `-M`
 - 尚无任何提交的仓库、未跟踪路径、从未提交过的路径：退出码 **4**，`error.code="no_history"`
 
@@ -227,6 +309,9 @@ message  chore: 纳入 Cursor 技能与规则镜像，并忽略评审 diff 残�
 - 空路径 → `error.code="invalid_path"`，退出码 **3**
 - `--line` 打目录 → `error.code="invalid_path"`，退出码 **3**
 - 非法 N / 行号越界 → `error.code="invalid_line"`，退出码 **3**
+- 非法或越界的 `--lines`、blame 行数不足 → `error.code="invalid_lines"`，退出码 **3**
+- 非法 `--revision` → `error.code="invalid_revision"`，退出码 **3**
+- `--lines` 的 git 输出超过 64MiB → `error.code="output_limit"`，退出码 **3**
 - 非法 `--history` n → `error.code="invalid_history"`，退出码 **3**
 - 目录存在但不是 git 工作树（含裸仓）→ `error.code="not_a_repo"`，退出码 **4**
 - 路径无历史（未跟踪 / 从未提交 / 空仓 / 未提交行 / 空 blame / `--history` 零条）→ `error.code="no_history"`，退出码 **4**
@@ -285,32 +370,50 @@ gitwhy --history 2 README.md
 # → 退出码: 0（该路径有历史时）
 ```
 
-「无历史=4 / 非仓=4 / `--stat` +/- / 临时仓 rename 与 `--follow` 差异 / 非法 N=3 / `--line` 与 `--follow` 互斥=2 / 非法 history n=3 / `--history` 默认 n=10 / `--history`+`--line` 行历史」用临时真实 git 仓库覆盖，不写入 `--help`。
+示例 6 — 历史快照中的行区间：
+
+```bash
+gitwhy --lines 1:2 README.md
+# → stdout: path / revision / lines，然后按目标行号各一行归属（无源码正文）
+# → 退出码: 0（该快照中该文件有这两行时）
+```
+
+示例 7 — 把单行 blame 固定到某个修订：
+
+```bash
+gitwhy --revision HEAD --line 1 README.md
+# → stdout: 与示例 4 相同布局，并多一行 revision（完整快照 OID）
+# → 退出码: 0（该修订中该行有历史时）
+```
+
+「无历史=4 / 非仓=4 / `--stat` +/- / 临时仓 rename 与 `--follow` 差异 / 非法 N=3 / `--line` 与 `--follow` 互斥=2 / 非法 history n=3 / `--history` 默认 n=10 / `--history`+`--line` 行历史 / 标签与分叉合并 / 删除与改名 / 文件类型变化 / dirty tree / 多作者相邻行 / 根提交 / SHA-256 / 区间上下界 / 特殊文件名 / LF 与 CRLF」用临时真实 git 仓库覆盖，不写入 `--help`。示例不读取本仓库源码正文。
 
 ## 3. 退出码表
 
 退出码语义严格继承 conventions §2，本表只填触发场景，不改写 0–5 / 124 的含义。
 
-**查找语义（写死）**：缺省查找「这个路径的最后一次变更记录」；`--line` 时查找「这一行的最后一次变更记录」；`--history` 时查找「这个路径（或该行）最近 n 次变更记录」。
+**查找语义（写死）**：缺省查找「这个路径的最后一次变更记录」；`--line` 时查找「这一行的最后一次变更记录」；`--history` 时查找「这个路径（或该行）最近 n 次变更记录」；`--lines` 时查找「目标快照中该闭区间每一行的归属」。
 
-- **查到至少一次提交 → 0**。
+- **查到至少一次提交，或区间内每一行都有归属 → 0**。
 - **非 git 工作树 → 4**（`not_a_repo`）。
-- **路径无历史 → 4**（`no_history`）。查找类：记录不存在，**不用退出码 1**。
+- **路径无历史，或目标快照没有该路径 → 4**（`no_history`）。查找类：记录不存在，**不用退出码 1**。
 - **N 非法或越界 → 3**（`invalid_line`）。输入无效，**不用退出码 1**。
-- **history n 非法 → 3**（`invalid_history`）。输入无效，**不用退出码 1**。
+- **history n 非法 → 3**（`invalid_history`）。
+- **行区间非法、越界或 blame 输出被截断 → 3**（`invalid_lines` / `output_limit`）。
+- **修订非法 → 3**（`invalid_revision`）。
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | 已定位该路径（或该行）最后一次变更提交；`--history` 时已列出至少一条 |
-| 1 | 一般性失败 / 结果为否 | git 子进程失败（非「不是仓库」、非「无历史 / 尚无提交」、非「行号越界」） |
-| 2 | 用法错误 | 未知 flag、缺少或多余路径参数、`--line` 缺参数、`--line` 与 `--follow` 同现 |
-| 3 | 输入无效 | 空路径、`--line` 打目录、非法或越界的 N、非法 `--history` n |
-| 4 | 资源不存在 | 不是 git 工作树、路径/该行无历史、git 不在 PATH |
+| 0 | 成功 | 已定位该路径（或该行）最后一次变更提交；`--history` 时已列出至少一条；`--lines` 时已给出请求的每一行 |
+| 1 | 一般性失败 / 结果为否 | git 子进程失败（非「不是仓库」、非「无历史 / 尚无提交」、非「行号越界」、非「修订非法」） |
+| 2 | 用法错误 | 未知 flag、缺少或多余路径参数、`--line` / `--lines` / `--revision` 缺参数、`--line` 与 `--follow` 同现、`--lines` 与 `--line` / `--history` / `--follow` 同现 |
+| 3 | 输入无效 | 空路径、`--line` 打目录、目标不是可 blame 的文件、非法或越界的 N、非法 `--history` n、非法或越界的行区间、非法修订、blame 输出超过 64MiB |
+| 4 | 资源不存在 | 不是 git 工作树、路径/该行无历史、目标快照缺路径、git 不在 PATH |
 | 5 | 权限不足 | 无权读该目录或执行 git |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | git 子进程超过 30s |
 
-v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3 相同；`--history` 不新增退出码编号）。
+v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新增编号；新场景仍落在 2 / 3 / 4）。
 
 ## 4. JSON 输出
 
@@ -321,7 +424,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -344,16 +447,50 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 }
 ```
 
-成功（`--line 1`）：`line` 为 `1`，`follow` 为 `false`，`insertions` / `deletions` 为 `null`，`history` / `commits` 为 `null`。
+成功（`--line 1`）：`line` 为 `1`，`follow` 为 `false`，`insertions` / `deletions` 为 `null`，`history` / `commits` 为 `null`。未传 `--revision` 时**没有** `revision` 字段。
 
-成功（`--history 2`）：`history` 为 `2`，`commits` 为数组（最近的在前，长度 1–2），顶层 `sha` / `subject` 等与 `commits[0]` 相同。`--history` + `--line 1` 时 `line` 为 `1`，各条 `insertions` / `deletions` 为 `null`。
+成功（`--history 2`）：`history` 为 `2`，`commits` 为数组（最近的在前，长度 1–2），顶层 `sha` / `subject` 等与 `commits[0]` 相同。`--history` + `--line 1` 时 `line` 为 `1`，各条 `insertions` / `deletions` 为 `null`。显式 `--revision` 时同一对象追加 `revision`（完整快照 OID）；它是查询钉住的提交，可以不同于顶层 `sha`（后者仍是路径上最近一次变更）。
+
+成功（`--lines 1:2`，另一结果模型，无顶层作者 / 提交）：
+
+```json
+{
+  "tool": "gitwhy",
+  "version": "0.5.0",
+  "command": "gitwhy",
+  "ok": true,
+  "result": {
+    "path": "notes.txt",
+    "repo": "C:/tmp/sample",
+    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "start_line": 1,
+    "end_line": 2,
+    "lines": [
+      {
+        "line": 1,
+        "original_line": 1,
+        "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "short_sha": "aaaaaaa",
+        "author_name": "Alice",
+        "author_email": "a@example.com",
+        "committed_at": "2020-01-01T00:00:00+00:00",
+        "subject": "add notes",
+        "original_path": "notes.txt"
+      }
+    ]
+  },
+  "error": null
+}
+```
+
+`lines[]` 按目标行号升序，长度等于 `end_line-start_line+1`。上面只画出第一项。没有任何字段回显源码正文。
 
 无历史 / 非仓等查找失败（`ok=false`，`result` 为 `null`）：
 
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -384,12 +521,26 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 | `line` | 未传 `--line` 为 `null` | 1-based 行号；JSON **始终**带此字段 |
 | `history` | 未传 `--history` 为 `null` | 请求的 n；JSON **始终**带此字段 |
 | `commits` | 未传 `--history` 为 `null` | 与人类轨同源的提交数组；每项含 `sha` / `short_sha` / `author_name` / `author_email` / `committed_at` / `subject` / `insertions` / `deletions` |
+| `revision` | 未传 `--revision` 时**省略** | 显式 `--revision` 时的完整快照 OID。省略而不是 `null`，避免改动旧 schema |
 
-人类轨与 `--json` 轨共用 `WhyReport`（conventions §3.1）。JSON 始终包含 `insertions` / `deletions`，不因省略 `--stat` 而缺失。JSON 始终包含 `follow`，不因省略 `--follow` 而缺失。JSON 始终包含 `line`，不因省略 `--line` 而缺失。JSON 始终包含 `history` / `commits`，不因省略 `--history` 而缺失。
+人类轨与 `--json` 轨共用 `WhyReport`（conventions §3.1）。JSON 始终包含 `insertions` / `deletions`，不因省略 `--stat` 而缺失。JSON 始终包含 `follow`，不因省略 `--follow` 而缺失。JSON 始终包含 `line`，不因省略 `--line` 而缺失。JSON 始终包含 `history` / `commits`，不因省略 `--history` 而缺失。`revision` 只在显式传入时出现。
+
+`--lines` 的 `result` 是 `LineRangeReport`，与上表不是同一组字段：
+
+| 字段 | 可空性 | 说明 |
+|------|--------|------|
+| `path` | 否 | 调用方给出的路径原样 |
+| `repo` | 否 | `show-toplevel` 路径 |
+| `revision` | 否 | 本次钉住的完整快照 OID（默认 `HEAD^{commit}`，或 `--revision`） |
+| `start_line` | 否 | 闭区间起点 |
+| `end_line` | 否 | 闭区间终点 |
+| `lines` | 否 | 按目标行号升序；每项含 `line` / `original_line` / `sha` / `short_sha` / `author_name` / `author_email` / `committed_at` / `subject` / `original_path` |
+
+`lines[]` 不包含源码正文，也没有顶层 `sha` / `author_name` / `subject`。人类轨与 `--json` 共用这一模型。
 
 ### 4.3 错误码（error.code）
 
-`usage` · `invalid_path` · `invalid_line` · `invalid_history` · `not_a_repo` · `no_history` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
+`usage` · `invalid_path` · `invalid_line` · `invalid_history` · `invalid_lines` · `invalid_revision` · `output_limit` · `not_a_repo` · `no_history` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
 
 ## 5. 平台与编码规则
 
@@ -413,8 +564,9 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 - ❌ 不做仓库近期摘要、作者汇总、heatmap、整仓 `--since`（那是 gitrecent）
 - ❌ 不做 man / completion（本版不交付；对齐 gitrecent 首发范围）
 - ❌ 不做整文件 blame、blame `-C`/`-M`、回显源码行
+- ❌ 不做 Git GUI、交互式 blame、把多行区间收成一个“代表提交”
 
-`--follow` 已在 v0.2 交付，`--line` 已在 v0.3 交付，`--history` 已在 v0.4 交付，不再列为非目标。不得借 `--history` 做成 gitrecent 或 gitk。
+`--follow` 已在 v0.2 交付，`--line` 已在 v0.3 交付，`--history` 已在 v0.4 交付，`--revision` 与 `--lines` 在 v0.5 交付，不再列为非目标。不得借 `--history` 或 `--lines` 做成 gitrecent 或 gitk。
 
 ## 7. 依赖评估
 
@@ -433,8 +585,8 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5、124**（与 v0.3
 | 文件 | v0.4 | 说明 |
 |------|------|------|
 | `xutils-dotnet/src/Gitwhy` 与 `tests/Gitwhy.Tests` | 改 | 本版实现与测试 |
-| `scripts/smoke.ps1` | 改 | `-V` 期望与 envelope `version` 对齐 `0.4.2`（不改其他工具用例） |
-| `README.md` | 改 | gitwhy 行升到 v0.4.2 |
+| `scripts/smoke.ps1` | 改 | 只改 gitwhy 段：`-V` 与 envelope `version` 对齐 `0.5.0`；用临时仓库而不是本仓库源码（不改其他工具用例） |
+| `README.md` | 改 | gitwhy 行升到 v0.5.0 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `gitwhy-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -450,7 +602,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` / `osx-arm64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.2`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。
 
 ## 9. 实现与测试要点
 
@@ -461,13 +613,20 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - `--follow` 必须在临时仓里 `git mv` 造重命名，再对照本机 `git log --follow -1` 的 sha / subject
 - `--line` 必须对照本机 `git blame -L N,N --porcelain` 的 sha / author / summary；同一文件不同行可归到不同提交
 - `--history` 必须在临时仓造多次提交，对照本机 `git log -n` 的 sha 列表；`--history` + `--line` 对照 `git log -L`
-- 缺省不加 `--line` / `--follow` / `--history` 的兼容性用例必须保留
+- 缺省不加 `--line` / `--follow` / `--history` / `--revision` / `--lines` 的兼容性用例必须保留；未传 `--revision` 时 JSON 不得出现 `revision`
 - 非法 N（`0` / `-1` / `foo`）→ 3；`--line` 缺参数 → 2；`--line` + `--follow` → 2；越界行 → 3
 - 非法 history n（`0` / `--history=-1` / `--history=foo`）→ 3；`--history` 省略 n → 10
+- `--revision` 覆盖最后变更、`--history`、`--line`；附注标签要剥到提交 OID。未传时旧 `--line` 仍看工作区（脏行 → `no_history`）
+- `--lines` 覆盖多作者相邻行、重复 SHA 仍逐行保留元数据、根提交 `boundary`、SHA-256、区间上下界、超过 10000 行、短文件上 `1:5` 不得返回残缺列表、删除 / 改名 / 文件改成目录、dirty tree 不影响已固定的 OID
+- 字面路径：前导 `-`、冒号、空格、Unicode、glob 字符；Unix 反斜杠只在非 Windows 上作为文件名
+- `--lines` 的 stdout 不得含源码正文。blame 输出超过上限 → 3 / `output_limit`，且不给出部分 `lines[]`
+- 测试夹具隔离用户 Git 环境：`HOME`、全局/系统 config、template、hooks、`GIT_DIR` / `GIT_WORK_TREE` 及同类变量；作者与日期固定。不改用户环境，不用本仓库当测试仓
 - 必测跨平台用例：Windows 路径 `/` 与 `\`；UTF-8 中文文件名；解析器吞 CRLF；二进制 numstat → `null`
 - 临时 Git 仓库只写本地 `i18n.logOutputEncoding=GBK`（不写全局配置、不用业务仓库），提交非 ASCII 作者与主题。缺省 `git log`、`--line` 的 `git blame`、`--history`、`--history --line` 的人类轨与 `--json` 原文都不得出现 U+FFFD，作者与主题与提交时一致
 - 交叉点（最小）：见 §7.2
 
-## 10. v0.4 范围冻结
+## 10. v0.5 范围冻结
 
-v0.4 只交付 `--history`。v0.4.1 不扩命令面：只把 `--` 之后的路径从未知选项里放开。v0.4.2 不扩命令面：只让 `git log` / `git blame` 的输出编码固定为 UTF-8，版本号升到 `0.4.2`。不覆盖 `gitwhy-v0.4.1`。`--deleted` 旗标、裸仓、man/completion、整文件 blame、gitrecent 式作者汇总均不进入本标签。
+v0.4 只交付 `--history`。v0.4.1 不扩命令面：只把 `--` 之后的路径从未知选项里放开。v0.4.2 不扩命令面：只让 `git log` / `git blame` 的输出编码固定为 UTF-8。v0.5 交付 `--revision` 与 `--lines`：历史快照上的行区间归属，以及让已有最后变更 / history / 单行查询能钉住修订。不覆盖 `gitwhy-v0.4.2`。
+
+不进入本标签：`--deleted` 旗标、裸仓、man/completion、整文件 blame、`-C`/`-M`、源码回显、写操作、Git GUI、gitrecent 式作者汇总。未在对应平台实跑的 RID 必须在交付报告里单列。

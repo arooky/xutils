@@ -2,6 +2,17 @@ using System.Globalization;
 
 namespace Gitwhy;
 
+/// <summary><c>--line-porcelain</c> 的一行归属。不含源码正文。</summary>
+internal sealed record BlameLineRecord(
+    int Line,
+    int OriginalLine,
+    string Sha,
+    string AuthorName,
+    string AuthorEmail,
+    string AuthorDate,
+    string Subject,
+    string OriginalPath);
+
 /// <summary>
 /// git blame --porcelain 文本解析（conventions §6：纯函数，零 I/O）。
 /// 字段约定与 <see cref="GitProcess.Blame"/> 实际传入的 --porcelain 一致。
@@ -44,7 +55,7 @@ internal static class GitBlameParser
             {
                 int space = line.IndexOf(' ', StringComparison.Ordinal);
                 string token = space < 0 ? line : line[..space];
-                if (token.Length == 40)
+                if (IsOid(token))
                 {
                     sha = token;
                 }
@@ -96,10 +107,12 @@ internal static class GitBlameParser
             Deletions: null);
     }
 
-    /// <summary>工作区未提交行：porcelain sha 为 40 个 0。</summary>
+    /// <summary>
+    /// 工作区未提交行：porcelain sha 为全 0。SHA-1 长 40，SHA-256 长 64，不写死其中一种。
+    /// </summary>
     internal static bool IsUncommitted(string sha)
     {
-        if (sha.Length != 40)
+        if (!IsOid(sha))
         {
             return false;
         }
@@ -113,6 +126,228 @@ internal static class GitBlameParser
         }
 
         return true;
+    }
+
+    /// <summary>完整提交 OID：小写十六进制，长度 40 或 64。</summary>
+    internal static bool IsOid(string token)
+    {
+        if (token.Length is not (40 or 64))
+        {
+            return false;
+        }
+
+        foreach (char c in token)
+        {
+            if (c is < '0' or > '9' and < 'a' or > 'f')
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>--lines 闭区间最多覆盖的行数。</summary>
+    internal const int MaxLineSpan = 10_000;
+
+    /// <summary>闭区间 <c>START:END</c>。正整数，<c>START&lt;=END</c>，跨度不超过 <see cref="MaxLineSpan"/>。</summary>
+    internal readonly record struct LineSpan(int Start, int End);
+
+    /// <summary>
+    /// 解析 <c>--lines START:END</c>。两端都不接受空白、符号或前导加号。
+    /// </summary>
+    internal static bool TryParseLineSpan(string? raw, out LineSpan span)
+    {
+        span = default;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        string text = raw.Trim();
+        int colon = text.IndexOf(':');
+        if (colon <= 0 || colon != text.LastIndexOf(':'))
+        {
+            return false;
+        }
+
+        if (!TryParseStrictPositive(text[..colon], out int start)
+            || !TryParseStrictPositive(text[(colon + 1)..], out int end)
+            || start > end
+            || (long)end - start + 1 > MaxLineSpan)
+        {
+            return false;
+        }
+
+        span = new LineSpan(start, end);
+        return true;
+    }
+
+    /// <summary>
+    /// 解析 <c>git blame --line-porcelain</c>。每个源码行一条记录，不按 SHA 合并作者。
+    /// 制表符开头的正文只用于分界，不进入记录。
+    /// </summary>
+    internal static IReadOnlyList<BlameLineRecord> ParseLines(string porcelain)
+    {
+        if (string.IsNullOrEmpty(porcelain))
+        {
+            return [];
+        }
+
+        string text = porcelain.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var results = new List<BlameLineRecord>();
+        string? sha = null;
+        int originalLine = 0;
+        int finalLine = 0;
+        string name = "";
+        string email = "";
+        string subject = "";
+        string filename = "";
+        long? authorTime = null;
+        string? authorTz = null;
+
+        void ResetMeta()
+        {
+            name = "";
+            email = "";
+            subject = "";
+            filename = "";
+            authorTime = null;
+            authorTz = null;
+        }
+
+        foreach (string line in text.Split('\n'))
+        {
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            if (line[0] == '\t')
+            {
+                if (sha is not null)
+                {
+                    results.Add(new BlameLineRecord(
+                        finalLine,
+                        originalLine,
+                        sha,
+                        name,
+                        email,
+                        FormatAuthorDate(authorTime, authorTz),
+                        subject,
+                        filename));
+                    sha = null;
+                }
+
+                continue;
+            }
+
+            if (TryParseHeader(line, out string headerSha, out int orig, out int final))
+            {
+                sha = headerSha;
+                originalLine = orig;
+                finalLine = final;
+                ResetMeta();
+                continue;
+            }
+
+            if (sha is null)
+            {
+                continue;
+            }
+
+            if (line.StartsWith(AuthorMailPrefix, StringComparison.Ordinal))
+            {
+                email = StripMail(line[AuthorMailPrefix.Length..]);
+            }
+            else if (line.StartsWith(AuthorTimePrefix, StringComparison.Ordinal))
+            {
+                if (long.TryParse(
+                    line[AuthorTimePrefix.Length..],
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out long unix))
+                {
+                    authorTime = unix;
+                }
+            }
+            else if (line.StartsWith(AuthorTzPrefix, StringComparison.Ordinal))
+            {
+                authorTz = line[AuthorTzPrefix.Length..].Trim();
+            }
+            else if (line.StartsWith(AuthorPrefix, StringComparison.Ordinal))
+            {
+                name = line[AuthorPrefix.Length..];
+            }
+            else if (line.StartsWith(SummaryPrefix, StringComparison.Ordinal))
+            {
+                subject = line[SummaryPrefix.Length..];
+            }
+            else if (line.StartsWith("filename ", StringComparison.Ordinal))
+            {
+                filename = line["filename ".Length..];
+            }
+        }
+
+        results.Sort(static (a, b) =>
+        {
+            int byLine = a.Line.CompareTo(b.Line);
+            return byLine != 0 ? byLine : a.OriginalLine.CompareTo(b.OriginalLine);
+        });
+        return results;
+    }
+
+    private static bool TryParseHeader(string line, out string sha, out int originalLine, out int finalLine)
+    {
+        sha = "";
+        originalLine = 0;
+        finalLine = 0;
+        int space = line.IndexOf(' ');
+        if (space <= 0)
+        {
+            return false;
+        }
+
+        string token = line[..space];
+        if (!IsOid(token))
+        {
+            return false;
+        }
+
+        string rest = line[(space + 1)..];
+        int first = rest.IndexOf(' ');
+        if (first <= 0)
+        {
+            return false;
+        }
+
+        int second = rest.IndexOf(' ', first + 1);
+        string origToken = rest[..first];
+        string finalToken = second < 0 ? rest[(first + 1)..] : rest[(first + 1)..second];
+        if (!int.TryParse(origToken, NumberStyles.None, CultureInfo.InvariantCulture, out originalLine)
+            || !int.TryParse(finalToken, NumberStyles.None, CultureInfo.InvariantCulture, out finalLine))
+        {
+            return false;
+        }
+
+        sha = token;
+        return true;
+    }
+
+    private static bool TryParseStrictPositive(string raw, out int value)
+    {
+        value = 0;
+        if (raw.Length == 0)
+        {
+            return false;
+        }
+
+        if (!int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out value))
+        {
+            return false;
+        }
+
+        return value >= 1;
     }
 
     /// <summary>

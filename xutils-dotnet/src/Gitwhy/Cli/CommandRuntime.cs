@@ -48,15 +48,22 @@ internal static class CommandRuntime
             }
 
             bool follow = parseResult.GetValue(globals.Follow);
+            int? history = ReadHistory(parseResult, globals);
+            GitBlameParser.LineSpan? lines = ReadLines(parseResult, globals);
+            string? revisionArg = ReadRevision(parseResult, globals);
+            if (lines is not null && (line is not null || history is not null || follow))
+            {
+                throw GitwhyException.Usage("--lines cannot be combined with --line, --history, or --follow");
+            }
+
             if (line is not null && follow)
             {
                 throw GitwhyException.Usage("--line cannot be combined with --follow");
             }
 
-            int? history = ReadHistory(parseResult, globals);
-
             string full = ResolveFullPath(raw);
-            if (line is not null && Directory.Exists(full))
+            // 未钉修订的 --line 仍按工作区判断目录。--lines / --revision 改看目标树对象。
+            if (lines is null && revisionArg is null && line is not null && Directory.Exists(full))
             {
                 throw GitwhyException.InvalidPath(raw);
             }
@@ -68,13 +75,30 @@ internal static class CommandRuntime
                 throw GitwhyException.NoHistory(raw);
             }
 
-            string pathspec = ToPathspec(identity.TopLevel, full);
+            bool literal = lines is not null || revisionArg is not null;
+            string pathspec = ToPathspec(identity.TopLevel, full, literal);
+            if (lines is GitBlameParser.LineSpan span)
+            {
+                string oid = GitProcess.ResolveCommit(identity.TopLevel, revisionArg ?? "HEAD");
+                EnsureBlameable(identity.TopLevel, oid, pathspec, raw);
+                WriteResult(ctx, QueryLines(raw, identity.TopLevel, oid, pathspec, span));
+                return ExitCodes.Ok;
+            }
+
+            string? revision = revisionArg is null
+                ? null
+                : GitProcess.ResolveCommit(identity.TopLevel, revisionArg);
+            if (revision is not null && line is not null)
+            {
+                EnsureBlameable(identity.TopLevel, revision, pathspec, raw);
+            }
+
             WhyReport report;
             if (history is int historyCount)
             {
                 string logText = line is int historyLine
-                    ? GitProcess.LogLineHistory(identity.TopLevel, pathspec, historyLine, historyCount)
-                    : GitProcess.Log(identity.TopLevel, pathspec, follow, historyCount);
+                    ? GitProcess.LogLineHistory(identity.TopLevel, pathspec, historyLine, historyCount, revision)
+                    : GitProcess.Log(identity.TopLevel, pathspec, follow, historyCount, revision);
                 IReadOnlyList<ParsedChange> parsedAll = GitLogParser.ParseAll(logText);
                 if (parsedAll.Count == 0)
                 {
@@ -88,29 +112,36 @@ internal static class CommandRuntime
                     follow,
                     line,
                     historyCount,
-                    parsedAll);
+                    parsedAll,
+                    revision);
             }
             else if (line is int lineNumber)
             {
-                string blameText = GitProcess.Blame(identity.TopLevel, pathspec, lineNumber);
+                string blameText = GitProcess.Blame(identity.TopLevel, pathspec, lineNumber, revision);
                 ParsedChange? blamed = GitBlameParser.Parse(blameText);
                 if (blamed is null || GitBlameParser.IsUncommitted(blamed.Sha))
                 {
                     throw GitwhyException.NoHistory(raw);
                 }
 
-                report = GitLogParser.ToReport(raw, identity.TopLevel, blamed, follow: false, line: lineNumber);
+                report = GitLogParser.ToReport(
+                    raw,
+                    identity.TopLevel,
+                    blamed,
+                    follow: false,
+                    line: lineNumber,
+                    revision: revision);
             }
             else
             {
-                string logText = GitProcess.Log(identity.TopLevel, pathspec, follow);
+                string logText = GitProcess.Log(identity.TopLevel, pathspec, follow, revision: revision);
                 ParsedChange? parsed = GitLogParser.Parse(logText);
                 if (parsed is null)
                 {
                     throw GitwhyException.NoHistory(raw);
                 }
 
-                report = GitLogParser.ToReport(raw, identity.TopLevel, parsed, follow);
+                report = GitLogParser.ToReport(raw, identity.TopLevel, parsed, follow, revision: revision);
             }
 
             WriteResult(ctx, report);
@@ -207,8 +238,11 @@ internal static class CommandRuntime
         return Environment.CurrentDirectory;
     }
 
-    /// <summary>相对工作树根的 git pathspec（一律 /）。</summary>
-    private static string ToPathspec(string topLevel, string fullPath)
+    /// <summary>
+    /// 相对工作树根的 git 路径。Windows 上 <c>\</c> 是分隔符；Unix 上保留反斜杠，它是文件名的一部分。
+    /// 未钉修订的旧查询仍把反斜杠换成 <c>/</c>，与 v0.4.2 一致。
+    /// </summary>
+    private static string ToPathspec(string topLevel, string fullPath, bool literalName)
     {
         string relative;
         try
@@ -217,7 +251,7 @@ internal static class CommandRuntime
         }
         catch (ArgumentException)
         {
-            return fullPath.Replace('\\', '/');
+            relative = fullPath;
         }
 
         if (string.IsNullOrEmpty(relative) || relative == ".")
@@ -225,22 +259,117 @@ internal static class CommandRuntime
             return ".";
         }
 
-        return relative.Replace('\\', '/');
+        if (!literalName || OperatingSystem.IsWindows())
+        {
+            return relative.Replace('\\', '/');
+        }
+
+        return relative;
     }
 
-    private static void WriteResult(RunContext ctx, WhyReport report)
+    /// <summary>目标快照里的路径必须是普通文件。缺路径与「不是文件」分开报。</summary>
+    private static void EnsureBlameable(string repo, string oid, string pathspec, string displayPath)
+    {
+        string listing = GitProcess.ListTree(repo, oid, pathspec);
+        IReadOnlyList<TreeEntry> entries = GitTreeParser.Parse(listing);
+        TreeEntry? exact = null;
+        foreach (TreeEntry entry in entries)
+        {
+            if (string.Equals(entry.Path, pathspec, StringComparison.Ordinal))
+            {
+                exact = entry;
+                break;
+            }
+        }
+
+        if (exact is null)
+        {
+            if (entries.Count == 0)
+            {
+                throw GitwhyException.NotInSnapshot(displayPath);
+            }
+
+            throw GitwhyException.NotBlameable(displayPath);
+        }
+
+        if (!GitTreeParser.IsBlameableFile(exact.Value.Mode, exact.Value.Type))
+        {
+            throw GitwhyException.NotBlameable(displayPath);
+        }
+    }
+
+    /// <summary>
+    /// 解析区间 blame。行数必须与请求闭区间一致，否则视为输入无效，不返回残缺列表。
+    /// </summary>
+    private static LineRangeReport QueryLines(
+        string displayPath,
+        string repo,
+        string oid,
+        string pathspec,
+        GitBlameParser.LineSpan span)
+    {
+        string porcelain = GitProcess.BlameRange(repo, oid, span.Start, span.End, pathspec);
+        IReadOnlyList<BlameLineRecord> records = GitBlameParser.ParseLines(porcelain);
+        int expected = span.End - span.Start + 1;
+        if (records.Count != expected)
+        {
+            throw GitwhyException.InvalidLines(span.Start + ":" + span.End);
+        }
+
+        var lines = new LineAttribution[expected];
+        for (int i = 0; i < expected; i++)
+        {
+            BlameLineRecord record = records[i];
+            if (record.Line != span.Start + i)
+            {
+                throw GitwhyException.InvalidLines(span.Start + ":" + span.End);
+            }
+
+            if (GitBlameParser.IsUncommitted(record.Sha))
+            {
+                throw GitwhyException.NoHistory(displayPath);
+            }
+
+            lines[i] = new LineAttribution(
+                record.Line,
+                record.OriginalLine,
+                record.Sha,
+                GitLogParser.ToShortSha(record.Sha),
+                record.AuthorName,
+                record.AuthorEmail,
+                record.AuthorDate,
+                record.Subject,
+                record.OriginalPath);
+        }
+
+        return new LineRangeReport(displayPath, repo, oid, span.Start, span.End, lines);
+    }
+
+    private static void WriteResult(RunContext ctx, WhyResult result)
     {
         if (ctx.Json)
         {
-            Console.WriteLine(JsonOut.Envelope(report));
+            Console.WriteLine(JsonOut.Envelope(result));
             return;
         }
 
-        Console.Write(ctx.Quiet
-            ? report.ToQuietText()
-            : report.History is not null
-                ? report.ToHistoryText(ctx.Color, verbose: ctx.Verbose >= 1, showStat: ctx.Stat)
-                : report.ToHumanBlock(ctx.Color, verbose: ctx.Verbose >= 1, showStat: ctx.Stat));
+        switch (result)
+        {
+            case LineRangeReport range:
+                Console.Write(ctx.Quiet
+                    ? range.ToQuietText()
+                    : range.ToHumanText(ctx.Color, verbose: ctx.Verbose >= 1));
+                break;
+            case WhyReport report:
+                Console.Write(ctx.Quiet
+                    ? report.ToQuietText()
+                    : report.History is not null
+                        ? report.ToHistoryText(ctx.Color, verbose: ctx.Verbose >= 1, showStat: ctx.Stat)
+                        : report.ToHumanBlock(ctx.Color, verbose: ctx.Verbose >= 1, showStat: ctx.Stat));
+                break;
+            default:
+                throw new InvalidOperationException("unsupported gitwhy result");
+        }
     }
 
     /// <summary>
@@ -267,6 +396,42 @@ internal static class CommandRuntime
         }
 
         return count;
+    }
+
+    /// <summary>读取 <c>--lines START:END</c>。未出现返回 null；出现但格式非法则退出码 3。</summary>
+    private static GitBlameParser.LineSpan? ReadLines(ParseResult parseResult, GlobalOptions globals)
+    {
+        if (parseResult.GetResult(globals.Lines) is not OptionResult optionResult
+            || optionResult.IdentifierTokenCount == 0)
+        {
+            return null;
+        }
+
+        string? raw = parseResult.GetValue(globals.Lines);
+        if (!GitBlameParser.TryParseLineSpan(raw, out GitBlameParser.LineSpan span))
+        {
+            throw GitwhyException.InvalidLines(raw ?? "");
+        }
+
+        return span;
+    }
+
+    /// <summary>读取 <c>--revision</c>。未出现返回 null；空字符串是非法修订。</summary>
+    private static string? ReadRevision(ParseResult parseResult, GlobalOptions globals)
+    {
+        if (parseResult.GetResult(globals.Revision) is not OptionResult optionResult
+            || optionResult.IdentifierTokenCount == 0)
+        {
+            return null;
+        }
+
+        string? raw = parseResult.GetValue(globals.Revision);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            throw GitwhyException.InvalidRevision(raw ?? "");
+        }
+
+        return raw.Trim();
     }
 
     /// <summary>

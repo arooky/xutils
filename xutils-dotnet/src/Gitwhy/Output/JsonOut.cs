@@ -17,7 +17,7 @@ internal sealed record EnvelopeDto(
     string Version,
     string Command,
     bool Ok,
-    WhyReport? Result,
+    WhyResult? Result,
     ErrorDto? Error);
 
 /// <summary>
@@ -28,17 +28,45 @@ internal sealed record EnvelopeDto(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(EnvelopeDto))]
+[JsonSerializable(typeof(WhyResult))]
 [JsonSerializable(typeof(WhyReport))]
 [JsonSerializable(typeof(WhyCommit))]
 [JsonSerializable(typeof(WhyCommit[]))]
+[JsonSerializable(typeof(LineRangeReport))]
+[JsonSerializable(typeof(LineAttribution))]
+[JsonSerializable(typeof(LineAttribution[]))]
 [JsonSerializable(typeof(ErrorDto))]
 internal sealed partial class GitwhyJsonContext : JsonSerializerContext;
+
+/// <summary>
+/// 按运行时形状写出 <see cref="WhyReport"/> 或 <see cref="LineRangeReport"/>，不加类型判别字段。
+/// </summary>
+internal sealed class WhyResultJsonConverter : JsonConverter<WhyResult>
+{
+    public override WhyResult? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => throw new NotSupportedException();
+
+    public override void Write(Utf8JsonWriter writer, WhyResult value, JsonSerializerOptions options)
+    {
+        switch (value)
+        {
+            case WhyReport report:
+                JsonSerializer.Serialize(writer, report, GitwhyJsonContext.Default.WhyReport);
+                break;
+            case LineRangeReport range:
+                JsonSerializer.Serialize(writer, range, GitwhyJsonContext.Default.LineRangeReport);
+                break;
+            default:
+                throw new InvalidOperationException("unsupported gitwhy result");
+        }
+    }
+}
 
 /// <summary>JSON 轨输出（conventions §3.2；平坦设计仅需 envelope 形态）。</summary>
 internal static class JsonOut
 {
     internal const string ToolName = "gitwhy";
-    internal const string ToolVersion = "0.4.2";
+    internal const string ToolVersion = "0.5.0";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(GitwhyJsonContext.Default.Options)
@@ -46,8 +74,8 @@ internal static class JsonOut
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    /// <summary>查询完成：ok=true，result 为 WhyReport。</summary>
-    internal static string Envelope(WhyReport result)
+    /// <summary>查询完成：ok=true，result 与人类轨同一模型。</summary>
+    internal static string Envelope(WhyResult result)
         => Serialize(new EnvelopeDto(ToolName, ToolVersion, ToolName, Ok: true, result, Error: null));
 
     /// <summary>I/O / 用法失败：ok=false、result=null。</summary>

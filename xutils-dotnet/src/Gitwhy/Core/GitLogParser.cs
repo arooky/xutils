@@ -173,7 +173,8 @@ internal static class GitLogParser
         bool follow,
         int? line = null,
         int? history = null,
-        IReadOnlyList<ParsedChange>? all = null)
+        IReadOnlyList<ParsedChange>? all = null,
+        string? revision = null)
     {
         WhyCommit[]? commits = null;
         if (history is not null)
@@ -200,7 +201,8 @@ internal static class GitLogParser
             follow,
             line,
             history,
-            commits);
+            commits,
+            revision);
     }
 
     internal static WhyCommit ToCommit(ParsedChange parsed)

@@ -14,23 +14,34 @@ public class CliTests
 {
     private static readonly Lock Gate = new();
 
-    private sealed record CliResult(int Exit, string StdOut, string StdErr);
+    internal sealed record CliResult(int Exit, string StdOut, string StdErr);
 
-    private static CliResult Run(params string[] args) => RunCore(null, args);
+    internal static CliResult Run(params string[] args) => RunCore(null, args, outputLimit: null);
 
-    private static CliResult RunInCwd(string cwd, params string[] args) => RunCore(cwd, args);
+    internal static CliResult RunInCwd(string cwd, params string[] args) => RunCore(cwd, args, outputLimit: null);
 
-    private static CliResult RunCore(string? cwd, string[] args)
+    internal static CliResult RunInCwdLimited(string cwd, long outputLimit, params string[] args)
+        => RunCore(cwd, args, outputLimit);
+
+    private static CliResult RunCore(string? cwd, string[] args, long? outputLimit)
     {
         lock (Gate)
         {
             string? oldCwd = cwd is null ? null : Environment.CurrentDirectory;
             TextWriter oldOut = Console.Out;
             TextWriter oldErr = Console.Error;
+            Action<ProcessStartInfo>? oldHook = GitProcess.TestEnvironmentHook;
+            long oldLimit = GitProcess.CombinedOutputLimit;
             using var outWriter = new StringWriter();
             using var errWriter = new StringWriter();
             try
             {
+                GitProcess.TestEnvironmentHook = GitTestIsolation.ApplyQuery;
+                if (outputLimit is long limit)
+                {
+                    GitProcess.CombinedOutputLimit = limit;
+                }
+
                 if (cwd is not null) Environment.CurrentDirectory = cwd;
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
@@ -42,6 +53,8 @@ public class CliTests
             }
             finally
             {
+                GitProcess.TestEnvironmentHook = oldHook;
+                GitProcess.CombinedOutputLimit = oldLimit;
                 Console.SetOut(oldOut);
                 Console.SetError(oldErr);
                 if (oldCwd is not null) Environment.CurrentDirectory = oldCwd;
@@ -55,16 +68,39 @@ public class CliTests
         return doc.RootElement.Clone();
     }
 
-    private sealed class TempRepo : IDisposable
+    internal sealed class TempRepo : IDisposable
     {
         public string Root { get; } = Directory.CreateTempSubdirectory("gitwhy-test-").FullName;
 
-        public TempRepo()
+        private readonly string _home;
+        private readonly string _template;
+        private readonly string _hooks;
+
+        public TempRepo(string? objectFormat = null)
         {
-            Git("init", "-b", "master");
-            Git("config", "user.name", "Tester");
-            Git("config", "user.email", "tester@example.com");
+            _home = Path.Combine(Root, ".home");
+            _template = Path.Combine(Root, ".template");
+            _hooks = Path.Combine(Root, ".hooks");
+            Directory.CreateDirectory(_home);
+            Directory.CreateDirectory(_template);
+            Directory.CreateDirectory(_hooks);
+            if (objectFormat is null)
+            {
+                Git("init", "-b", "master");
+            }
+            else
+            {
+                Git("init", "--object-format=" + objectFormat, "-b", "master");
+            }
+
+            Git("config", "user.name", GitTestIsolation.AuthorName);
+            Git("config", "user.email", GitTestIsolation.AuthorEmail);
             Git("config", "commit.gpgsign", "false");
+            Git("config", "tag.gpgsign", "false");
+            Git("config", "core.autocrlf", "false");
+            Git("config", "core.safecrlf", "false");
+            Git("config", "core.hooksPath", _hooks);
+            Git("config", "advice.detachedHead", "false");
         }
 
         public void Write(string relative, string content)
@@ -104,25 +140,26 @@ public class CliTests
         }
 
         public void CommitStaged(string message, string? name, string? email)
+            => RunGit(["commit", "-m", message], stdin: null, name, email);
+
+        /// <summary>把内容直接写入索引。用于当前文件系统存不下的字面路径（如冒号）。</summary>
+        public void CommitBlob(string gitPath, string content, string message, string? name = null, string? email = null, string mode = "100644")
         {
-            var args = new List<string>();
-            if (name is not null)
-            {
-                args.Add("-c");
-                args.Add("user.name=" + name);
-            }
-            if (email is not null)
-            {
-                args.Add("-c");
-                args.Add("user.email=" + email);
-            }
-            args.Add("commit");
-            args.Add("-m");
-            args.Add(message);
-            Git([.. args]);
+            string oid = RunGit(["hash-object", "-w", "--stdin"], content, name, email).Trim();
+            RunGit(
+                ["-c", "core.protectNTFS=false", "-c", "core.protectHFS=false", "update-index", "--add", "--cacheinfo", mode + "," + oid + "," + gitPath],
+                stdin: null,
+                name,
+                email);
+            CommitStaged(message, name, email);
         }
 
-        public string Git(params string[] args)
+        public string RevParse(string revision)
+            => RunGit(["rev-parse", "--verify", "--end-of-options", revision], stdin: null, name: null, email: null).Trim();
+
+        public string Git(params string[] args) => RunGit(args, stdin: null, name: null, email: null);
+
+        private string RunGit(IReadOnlyList<string> args, string? stdin, string? name, string? email)
         {
             var psi = new ProcessStartInfo("git")
             {
@@ -134,12 +171,20 @@ public class CliTests
                 StandardOutputEncoding = new UTF8Encoding(false),
                 StandardErrorEncoding = new UTF8Encoding(false),
             };
+            GitTestIsolation.Apply(
+                psi,
+                _home,
+                _template,
+                name ?? GitTestIsolation.AuthorName,
+                email ?? GitTestIsolation.AuthorEmail,
+                GitTestIsolation.When);
             psi.ArgumentList.Add("-C");
             psi.ArgumentList.Add(Root);
             foreach (string arg in args)
             {
                 psi.ArgumentList.Add(arg);
             }
+
             using var process = new Process { StartInfo = psi };
             try
             {
@@ -149,13 +194,20 @@ public class CliTests
             {
                 throw new InvalidOperationException("git executable not found; gitwhy tests require git on PATH", e);
             }
+
+            if (stdin is not null)
+            {
+                process.StandardInput.Write(stdin);
+            }
+
             process.StandardInput.Close();
             string stdout = process.StandardOutput.ReadToEnd();
             string stderr = process.StandardError.ReadToEnd();
             process.WaitForExit();
             if (process.ExitCode != 0)
             {
-                throw new InvalidOperationException($"git {string.Join(' ', args)} failed ({process.ExitCode}): {stderr}");
+                throw new InvalidOperationException(
+                    $"git {string.Join(' ', args)} failed ({process.ExitCode}): {stderr} {stdout}");
             }
 
             return stdout;
@@ -225,7 +277,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitwhy 0.4.2\n", r.StdOut);
+        Assert.Equal("gitwhy 0.5.0\n", r.StdOut);
     }
 
     [Theory]
@@ -234,6 +286,8 @@ public class CliTests
     [InlineData("gitwhy --follow README.md")]
     [InlineData("gitwhy --line 1 README.md")]
     [InlineData("gitwhy --history 2 README.md")]
+    [InlineData("gitwhy --lines 1:2 README.md")]
+    [InlineData("gitwhy --revision HEAD --line 1 README.md")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -268,6 +322,7 @@ public class CliTests
         Assert.Contains("init readme", r.StdOut);
         Assert.Contains("commit", r.StdOut);
         Assert.DoesNotContain("insertions", r.StdOut);
+        Assert.DoesNotContain("revision", r.StdOut);
         Assert.Empty(r.StdErr);
     }
 
@@ -281,7 +336,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitwhy", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.Equal("gitwhy", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -296,6 +351,7 @@ public class CliTests
         Assert.Equal(JsonValueKind.Null, result.GetProperty("line").ValueKind);
         Assert.Equal(JsonValueKind.Null, result.GetProperty("history").ValueKind);
         Assert.Equal(JsonValueKind.Null, result.GetProperty("commits").ValueKind);
+        Assert.False(result.TryGetProperty("revision", out _));
     }
 
     /// <summary>示例即契约：gitwhy --follow README.md</summary>
@@ -564,7 +620,7 @@ public class CliTests
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            DeleteTempDir(dir);
         }
     }
 
@@ -615,7 +671,7 @@ public class CliTests
         }
         finally
         {
-            Directory.Delete(dir, recursive: true);
+            DeleteTempDir(dir);
         }
     }
 
@@ -1215,6 +1271,35 @@ public class CliTests
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal("no_history", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
         Assert.DoesNotContain("unknown option", r.StdOut);
+    }
+
+    private static void DeleteTempDir(string dir)
+    {
+        if (string.Equals(Environment.CurrentDirectory, dir, StringComparison.OrdinalIgnoreCase))
+        {
+            Environment.CurrentDirectory = Path.GetTempPath();
+        }
+
+        for (int i = 0; i < 8; i++)
+        {
+            try
+            {
+                if (Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, recursive: true);
+                }
+
+                return;
+            }
+            catch (IOException) when (i < 7)
+            {
+                Thread.Sleep(50 * (i + 1));
+            }
+            catch (UnauthorizedAccessException) when (i < 7)
+            {
+                Thread.Sleep(50 * (i + 1));
+            }
+        }
     }
 
     private static void AssertNoSecret(CliResult result, string secret)

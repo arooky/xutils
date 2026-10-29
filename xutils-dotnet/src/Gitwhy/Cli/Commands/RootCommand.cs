@@ -19,6 +19,8 @@ internal static class RootCommand
           gitwhy --follow README.md
           gitwhy --line 1 README.md
           gitwhy --history 2 README.md
+          gitwhy --lines 1:2 README.md
+          gitwhy --revision HEAD --line 1 README.md
         """;
 
     /// <summary>
@@ -28,7 +30,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "gitwhy — 解释一个路径最近一次是谁在哪个提交里改的；只读，不是 gitk")
+            "gitwhy — 解释路径最近一次变更，或历史快照中某一行区间的归属；只读，不是 gitk")
         {
             TreatUnmatchedTokensAsErrors = true,
         };

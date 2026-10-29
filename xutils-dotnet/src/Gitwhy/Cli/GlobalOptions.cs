@@ -15,7 +15,9 @@ internal sealed record GlobalOptions(
     Option<bool> Stat,
     Option<bool> Follow,
     Option<string?> Line,
-    Option<string?> History)
+    Option<string?> History,
+    Option<string?> Lines,
+    Option<string?> Revision)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -58,6 +60,16 @@ internal sealed record GlobalOptions(
             Description = "列出该路径最近 n 次提交（缺省 n=10）",
             Arity = ArgumentArity.ZeroOrOne,
         };
+        var linesOption = new Option<string?>("--lines")
+        {
+            Description = "查询历史快照中闭区间 START:END 每一行的归属（默认 HEAD）",
+            Arity = ArgumentArity.ExactlyOne,
+        };
+        var revisionOption = new Option<string?>("--revision")
+        {
+            Description = "把查询固定到该 Git 修订（剥成提交 OID）",
+            Arity = ArgumentArity.ExactlyOne,
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
@@ -67,8 +79,19 @@ internal sealed record GlobalOptions(
         root.Options.Add(followOption);
         root.Options.Add(lineOption);
         root.Options.Add(historyOption);
+        root.Options.Add(linesOption);
+        root.Options.Add(revisionOption);
 
         return new GlobalOptions(
-            jsonOption, quietOption, verboseOption, noColorOption, statOption, followOption, lineOption, historyOption);
+            jsonOption,
+            quietOption,
+            verboseOption,
+            noColorOption,
+            statOption,
+            followOption,
+            lineOption,
+            historyOption,
+            linesOption,
+            revisionOption);
     }
 }
