@@ -51,6 +51,16 @@ func TestFormatDiffQuietAndColorless(t *testing.T) {
 	if FormatDiff(&core.DiffReport{Identical: true}, true) != "" {
 		t.Fatal("无差异 quiet 应为空")
 	}
+	check := FormatCheck(&core.CheckReport{
+		Baseline: "env.json",
+		Diff:     r,
+	}, false)
+	if !strings.Contains(check, "baseline   env.json") || !strings.Contains(check, "current    current") || !strings.Contains(check, "identical  false") || !strings.Contains(check, "- C:\\Old") {
+		t.Fatalf("check=%q", check)
+	}
+	if FormatCheck(&core.CheckReport{Baseline: "env.json", Diff: &core.DiffReport{Identical: true}}, true) != "" {
+		t.Fatal("check 无差异 quiet 应为空")
+	}
 	if Colorize("x", KindFatal, false) != "x" {
 		t.Fatal("无色不得丢信息")
 	}

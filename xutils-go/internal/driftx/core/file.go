@@ -97,7 +97,7 @@ func resolveSnapshotDest(path string) (snapshotDest, error) {
 	cur := path
 	seen := make(map[string]struct{})
 	for hop := 0; hop <= maxSnapshotSymlinks; hop++ {
-		fi, err := os.Lstat(cur)
+		fi, err := lstatPath(cur)
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) && hop == 0 {
 				return snapshotDest{path: path, mode: snapshotCreateMode}, nil
@@ -206,11 +206,16 @@ func splitRawLinkTarget(target string) (dirPart, file string) {
 // errNotRegularFile 表示目标已存在但不是普通文件。不得打开它，调用方映射为 not_a_file。
 var errNotRegularFile = errors.New("不是普通文件")
 
+// statPath / lstatPath 默认就是 os.Stat / os.Lstat。
+// 测试可替换它们，注入普通用户无法创建的字符设备元数据；生产路径不替换。
+var statPath = os.Stat
+var lstatPath = os.Lstat
+
 // ensureWritableFile 在替换前确认已解析的普通文件可写，避免只读文件被换掉。
 // 路径不存在则交给创建临时文件。目录由调用方先行拒绝，此处不再删除。
 // 已存在的非普通文件（含指向 FIFO 的链接）在任何 OpenFile 之前拒绝，避免在 FIFO 上阻塞。
 func ensureWritableFile(path string) error {
-	fi, err := os.Lstat(path)
+	fi, err := lstatPath(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return nil
@@ -222,7 +227,7 @@ func ensureWritableFile(path string) error {
 	}
 	followed := fi
 	if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
-		followed, err = os.Stat(path)
+		followed, err = statPath(path)
 		if err != nil {
 			return err
 		}
@@ -350,7 +355,7 @@ func classifyCollection(key string, fields map[string]json.RawMessage) *Error {
 // rejectDir 在打开前拒绝目录与其他非普通文件。os.Stat 跟随链接。
 // Stat 失败则交给后续打开与 mapFSError，权限映射不变。
 func rejectDir(path string) *Error {
-	fi, err := os.Stat(path)
+	fi, err := statPath(path)
 	if err != nil {
 		return nil
 	}

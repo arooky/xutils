@@ -14,8 +14,12 @@ import (
 )
 
 func runCLI(args ...string) (stdout, stderr string, exit int) {
+	return runCLIWith(syntheticProbe(), args...)
+}
+
+func runCLIWith(probe core.Probe, args ...string) (stdout, stderr string, exit int) {
 	var out, errb bytes.Buffer
-	exit = Run(args, &out, &errb, false)
+	exit = RunWith(args, &out, &errb, false, probe)
 	return out.String(), errb.String(), exit
 }
 
@@ -31,6 +35,11 @@ func TestHelpAndVersion(t *testing.T) {
 		"driftx diff --scope path before.json after.json",
 		"driftx snapshot --scope tools --probe-version env.json",
 		"driftx snapshot --scope tools --tools-file extra.txt env.json",
+		"driftx check env.json",
+		"driftx check --scope path env.json",
+		"driftx check --scope tools --probe-version --tools-file extra.txt env.json",
+		"部分基线必须使用采集时匹配的",
+		"不会从空数组猜测",
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -38,7 +47,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "driftx 0.4.4" {
+	if exit != 0 || strings.TrimSpace(out) != "driftx 0.5.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -91,7 +100,7 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.4.4" {
+	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.5.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -340,7 +349,7 @@ func strCLI(s string) *string { return &s }
 func TestProbeVersionCLI(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "env.json")
-	probe := core.DefaultProbe()
+	probe := syntheticProbe()
 	var spawned []string
 	probe.LookPath = func(name string) (string, error) {
 		if name == "git" {
@@ -440,7 +449,7 @@ func TestDryRunPreservesExistingBytes(t *testing.T) {
 
 func TestProbeWarningSuppressedByQuietAndJSON(t *testing.T) {
 	dir := t.TempDir()
-	probe := core.DefaultProbe()
+	probe := syntheticProbe()
 	probe.LookPath = func(name string) (string, error) {
 		if name == "git" {
 			return `C:\fake\git.exe`, nil
@@ -468,7 +477,7 @@ func TestProbeWarningSuppressedByQuietAndJSON(t *testing.T) {
 func TestProbeVersionWarningOnStderr(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "env.json")
-	probe := core.DefaultProbe()
+	probe := syntheticProbe()
 	probe.LookPath = func(name string) (string, error) {
 		if name == "git" {
 			return `C:\hang\git.exe`, nil
@@ -512,7 +521,7 @@ func TestToolsFileCLI(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := filepath.Join(dir, "env.json")
-	probe := core.DefaultProbe()
+	probe := syntheticProbe()
 	var looked []string
 	probe.LookPath = func(name string) (string, error) {
 		looked = append(looked, name)
@@ -531,7 +540,7 @@ func TestToolsFileCLI(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.4.4" {
+	if env.Version != "0.5.0" {
 		t.Fatalf("version=%s", env.Version)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -609,7 +618,7 @@ func TestToolsFileUTF8AndScopeSkip(t *testing.T) {
 	if err := os.WriteFile(okf, body, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	probe := core.DefaultProbe()
+	probe := syntheticProbe()
 	probe.LookPath = func(name string) (string, error) {
 		t.Fatalf("scope 不含 tools 不得 LookPath：%s", name)
 		return "", os.ErrNotExist

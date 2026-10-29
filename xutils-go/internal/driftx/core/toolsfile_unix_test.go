@@ -16,8 +16,12 @@ func TestReadToolsFileRejectsFifo(t *testing.T) {
 	assertNoDriftxTemp(t, dir)
 }
 
-func TestReadToolsFileRejectsDevNull(t *testing.T) {
+func TestReadToolsFileRejectsSocket(t *testing.T) {
+	dir := t.TempDir()
+	sock := mkSocket(t, dir, "tools.sock")
 	var e *Error
-	mustFinish(t, func() { _, e = ReadToolsFile("/dev/null") })
+	mustFinish(t, func() { _, e = ReadToolsFile(sock) })
 	assertNotRegular(t, e)
+	assertSocket(t, sock)
+	assertNoDriftxTemp(t, dir)
 }

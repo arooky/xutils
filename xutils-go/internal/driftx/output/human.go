@@ -92,6 +92,34 @@ func FormatDiff(r *core.DiffReport, quiet bool) string {
 		return b.String()
 	}
 	b.WriteString("false")
+	appendDiffBody(&b, r)
+	return b.String()
+}
+
+// FormatCheck 人类轨 check 结果。差异段与 diff 同一投影；左右明确为基线与 current。
+func FormatCheck(r *core.CheckReport, quiet bool) string {
+	if r == nil || r.Diff == nil {
+		return ""
+	}
+	if quiet {
+		return formatDiffQuiet(r.Diff)
+	}
+	var b strings.Builder
+	b.WriteString("baseline   ")
+	b.WriteString(r.Baseline)
+	b.WriteString("\ncurrent    ")
+	b.WriteString(core.CurrentSide)
+	b.WriteString("\nidentical  ")
+	if r.Diff.Identical {
+		b.WriteString("true")
+		return b.String()
+	}
+	b.WriteString("false")
+	appendDiffBody(&b, r.Diff)
+	return b.String()
+}
+
+func appendDiffBody(b *strings.Builder, r *core.DiffReport) {
 	if r.OSChanged {
 		b.WriteString("\nos         changed")
 	}
@@ -130,7 +158,6 @@ func FormatDiff(r *core.DiffReport, quiet bool) string {
 			b.WriteString(c.Change)
 		}
 	}
-	return b.String()
 }
 
 func formatDiffQuiet(r *core.DiffReport) string {
@@ -173,6 +200,15 @@ func FormatSnapshotVerbose(r *core.SnapshotReport) string {
 		return "driftx: snapshot"
 	}
 	return fmt.Sprintf("driftx: captured_at=%s hostname=%s", r.Snapshot.CapturedAt, r.Snapshot.Hostname)
+}
+
+// FormatCheckVerbose check -v 写 stderr：基线、current、本次采集时间，以及 diff 的左右值。
+func FormatCheckVerbose(r *core.CheckReport) string {
+	if r == nil || r.Diff == nil {
+		return "driftx: check"
+	}
+	head := fmt.Sprintf("driftx: baseline=%s current=%s captured_at=%s", r.Baseline, core.CurrentSide, r.CapturedAt)
+	return head + "\n" + FormatDiffVerbose(r.Diff)
 }
 
 // FormatDiffVerbose diff -v 写 stderr：变更项的左右值。

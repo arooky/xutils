@@ -5,8 +5,11 @@ package core
 
 const (
 	ToolName = "driftx"
-	Version  = "0.4.4"
+	Version  = "0.5.0"
 )
+
+// CurrentSide 是 check 比较里右侧的逻辑标识，不是磁盘路径。
+const CurrentSide = "current"
 
 const SnapshotSchema = "driftx.snapshot.v1"
 
@@ -115,17 +118,32 @@ type DiffReport struct {
 	Env         []FieldChange `json:"env"`
 }
 
+// CheckReport 是 check 子命令的 envelope.result。
+// Diff.Right 为 CurrentSide，不把内存采集伪装成文件路径。
+type CheckReport struct {
+	Baseline     string      `json:"baseline"`
+	Scope        []string    `json:"scope"`
+	ProbeVersion bool        `json:"probe_version"`
+	CapturedAt   string      `json:"captured_at"`
+	Diff         *DiffReport `json:"diff"`
+	Warnings     []string    `json:"-"`
+}
+
 // Outcome 是一次命令的退出码、报告与顶层错误。
 type Outcome struct {
 	ExitCode int
 	Command  string
 	Snapshot *SnapshotReport
 	Diff     *DiffReport
+	Check    *CheckReport
 	Err      *Error
 }
 
 // Result 返回写入 envelope.result 的对象。
 func (o Outcome) Result() any {
+	if o.Check != nil {
+		return o.Check
+	}
 	if o.Snapshot != nil {
 		return o.Snapshot
 	}

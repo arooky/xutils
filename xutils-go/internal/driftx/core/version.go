@@ -13,6 +13,17 @@ import (
 // DefaultVersionTimeout 是单工具版本探测上限，避免拖垮 smoke。
 const DefaultVersionTimeout = time.Second
 
+// versionCommandEnv 非 nil 时，版本探测子进程只使用返回的环境块，不继承调用方环境。
+var versionCommandEnv func() []string
+
+// SetVersionCommandEnv 替换版本探测子进程环境。fn 为 nil 时恢复继承。返回恢复函数。
+// 仅测试用来清空真实环境；生产 DefaultProbe 不调用。
+func SetVersionCommandEnv(fn func() []string) func() {
+	prev := versionCommandEnv
+	versionCommandEnv = fn
+	return func() { versionCommandEnv = prev }
+}
+
 // maxVersionCapture 限制单次探测保留的 stdout/stderr，超出部分丢弃但仍排空管道。
 const maxVersionCapture = 64 << 10
 
@@ -37,6 +48,10 @@ func ProbeToolVersion(path string, args []string, timeout time.Duration) Version
 	cmd.Path = path
 	cmd.Args = append([]string{path}, args...)
 	applyNoWindow(cmd)
+	// 生产保持 nil：子进程继承当前环境（既有语义）。测试可换成白名单，避免夹具读到真实环境。
+	if versionCommandEnv != nil {
+		cmd.Env = versionCommandEnv()
+	}
 	stdout := &limitedWriter{max: maxVersionCapture}
 	stderr := &limitedWriter{max: maxVersionCapture}
 	cmd.Stdout = stdout

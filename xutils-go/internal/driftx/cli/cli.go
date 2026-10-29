@@ -62,11 +62,13 @@ func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, probe co
 		outcome = runSnapshot(opts, rest, probe)
 	case "diff":
 		outcome = runDiff(opts, rest)
+	case "check":
+		outcome = runCheck(opts, rest, probe)
 	default:
 		outcome = core.Outcome{
 			Command:  core.ToolName,
 			ExitCode: core.ExitUsage,
-			Err:      &core.Error{Code: core.CodeUsageError, Message: "需要子命令 snapshot 或 diff"},
+			Err:      &core.Error{Code: core.CodeUsageError, Message: "需要子命令 snapshot、diff 或 check"},
 		}
 	}
 
@@ -75,11 +77,18 @@ func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, probe co
 			fmt.Fprintf(stderr, "driftx: %s\n", w)
 		}
 	}
+	if !quiet && outcome.Check != nil {
+		for _, w := range outcome.Check.Warnings {
+			fmt.Fprintf(stderr, "driftx: %s\n", w)
+		}
+	}
 
 	if !quiet && opts.Verbose >= 1 {
 		switch {
 		case outcome.Snapshot != nil:
 			output.WriteProgress(stderr, output.FormatSnapshotVerbose(outcome.Snapshot), output.KindInfo, color)
+		case outcome.Check != nil:
+			output.WriteProgress(stderr, output.FormatCheckVerbose(outcome.Check), output.KindInfo, color)
 		case outcome.Diff != nil:
 			output.WriteProgress(stderr, output.FormatDiffVerbose(outcome.Diff), output.KindInfo, color)
 		}
@@ -169,6 +178,66 @@ func runDiff(opts Options, rest []string) core.Outcome {
 	return out
 }
 
+// runCheck 先校验参数并完整验证基线，再读显式工具表，然后恰好一次内存采集。
+// 不调用 WriteDocument，不写第二份快照，不修改基线。版本探测只用本次 LookPath 路径。
+func runCheck(opts Options, rest []string, probe core.Probe) core.Outcome {
+	out := core.Outcome{Command: "check"}
+	if len(rest) == 0 {
+		out.ExitCode = core.ExitUsage
+		out.Err = &core.Error{Code: core.CodeUsageError, Message: "check 需要 <baseline>（例如：driftx check env.json）"}
+		return out
+	}
+	if len(rest) > 1 {
+		out.ExitCode = core.ExitUsage
+		out.Err = &core.Error{Code: core.CodeUsageError, Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " "))}
+		return out
+	}
+	baseline := rest[0]
+	if e := core.CheckUserPath(baseline); e != nil {
+		out.ExitCode = core.ExitCodeFor(e)
+		out.Err = e
+		return out
+	}
+	doc, e := core.ReadDocument(baseline)
+	if e != nil {
+		out.ExitCode = core.ExitCodeFor(e)
+		out.Err = e
+		return out
+	}
+	var extra []string
+	if opts.ToolsFile != "" {
+		names, te := core.ReadToolsFile(opts.ToolsFile)
+		if te != nil {
+			out.ExitCode = core.ExitCodeFor(te)
+			out.Err = te
+			return out
+		}
+		extra = names
+	}
+	current, warns := core.CaptureEx(probe, core.CaptureConfig{
+		Scope:        opts.Scope,
+		ProbeVersion: opts.ProbeVersion,
+		ExtraTools:   extra,
+	})
+	diff := core.DiffDocumentsWithScope(baseline, core.CurrentSide, doc, current, opts.Scope)
+	rep := &core.CheckReport{
+		Baseline:     baseline,
+		Scope:        opts.Scope.Names(),
+		ProbeVersion: opts.ProbeVersion,
+		CapturedAt:   current.CapturedAt,
+		Diff:         diff,
+		Warnings:     warns,
+	}
+	out.Check = rep
+	if diff.Identical {
+		out.ExitCode = core.ExitOK
+		return out
+	}
+	out.ExitCode = core.ExitDiffer
+	out.Err = &core.Error{Code: core.CodeNotIdentical, Message: "snapshots differ"}
+	return out
+}
+
 func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, rest []string, code int, handled bool) {
 	cmd, passthrough := extractCommand(args)
 
@@ -179,10 +248,10 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
-	fs.BoolVar(&opts.DryRun, "dry-run", false, "snapshot 采集但不写文件；diff 上忽略")
+	fs.BoolVar(&opts.DryRun, "dry-run", false, "snapshot 采集但不写文件；diff 与 check 上忽略")
 	fs.StringArrayVar(&opts.ScopeRaw, "scope", nil, "采集/比较范围：path / tools / env（可重复或逗号分隔；缺省全开）")
-	fs.BoolVar(&opts.ProbeVersion, "probe-version", false, "snapshot 对已找到的工具只读探测版本（缺省关；diff 上忽略）")
-	fs.StringVar(&opts.ToolsFile, "tools-file", "", "snapshot 额外工具名清单（一行一个；缺省不加；diff 上忽略）")
+	fs.BoolVar(&opts.ProbeVersion, "probe-version", false, "snapshot 与 check 对已找到的工具只读探测版本（缺省关；diff 上忽略）")
+	fs.StringVar(&opts.ToolsFile, "tools-file", "", "snapshot 与 check 的额外工具名清单（一行一个；缺省不加；diff 上忽略）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 	fs.Usage = func() {}
@@ -223,9 +292,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 
 	rest = fs.Args()
 	if cmd == "" {
-		msg := "需要子命令 snapshot 或 diff"
+		msg := "需要子命令 snapshot、diff 或 check"
 		if len(rest) > 0 {
-			msg = fmt.Sprintf("未知子命令 %q（需要 snapshot 或 diff）", rest[0])
+			msg = fmt.Sprintf("未知子命令 %q（需要 snapshot、diff 或 check）", rest[0])
 		}
 		return opts, core.ToolName, nil, emitFatal(stdout, stderr, opts, core.ToolName, &core.Error{
 			Code:    core.CodeUsageError,
@@ -243,7 +312,7 @@ func extractCommand(args []string) (cmd string, rest []string) {
 			rest = append(rest, args[i:]...)
 			break
 		}
-		if cmd == "" && (a == "snapshot" || a == "diff") {
+		if cmd == "" && (a == "snapshot" || a == "diff" || a == "check") {
 			cmd = a
 			continue
 		}
@@ -282,6 +351,12 @@ func emit(stdout, stderr io.Writer, opts Options, outcome core.Outcome) int {
 	}
 	if outcome.Snapshot != nil {
 		if s := output.FormatSnapshot(outcome.Snapshot, opts.Quiet); s != "" {
+			fmt.Fprintln(stdout, s)
+		}
+		return outcome.ExitCode
+	}
+	if outcome.Check != nil {
+		if s := output.FormatCheck(outcome.Check, opts.Quiet); s != "" {
 			fmt.Fprintln(stdout, s)
 		}
 		return outcome.ExitCode

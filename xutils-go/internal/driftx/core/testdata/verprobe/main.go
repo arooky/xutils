@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -43,6 +44,29 @@ func main() {
 				return
 			}
 		}
+	case "-assert-clean":
+		allow := map[string]struct{}{
+			"DRIFTX_FIXTURE": {},
+			"PATH":           {},
+			"PATHEXT":        {},
+			"SYSTEMROOT":     {},
+			"WINDIR":         {},
+			"SYSTEMDRIVE":    {},
+		}
+		for _, kv := range os.Environ() {
+			k, _, _ := strings.Cut(kv, "=")
+			up := strings.ToUpper(k)
+			switch up {
+			case "HOME", "USERPROFILE", "USER", "USERNAME", "TEMP", "TMP":
+				fmt.Fprintf(os.Stderr, "leaked %s\n", k)
+				os.Exit(3)
+			}
+			if _, ok := allow[up]; !ok {
+				fmt.Fprintf(os.Stderr, "unexpected %s\n", k)
+				os.Exit(4)
+			}
+		}
+		fmt.Println("clean")
 	case "--version", "version":
 		fmt.Println("fixture 1.2.3")
 	default:

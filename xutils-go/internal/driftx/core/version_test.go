@@ -12,6 +12,26 @@ import (
 	"time"
 )
 
+func TestMain(m *testing.M) {
+	versionCommandEnv = cleanSubprocessEnv
+	os.Exit(m.Run())
+}
+
+// cleanSubprocessEnv 只保留启动夹具所需的系统键和合成标记，不继承 HOME 等真实环境。
+func cleanSubprocessEnv() []string {
+	env := []string{"DRIFTX_FIXTURE=1"}
+	if runtime.GOOS == "windows" {
+		env = append(env, `PATH=C:\driftx-empty-stub`, "PATHEXT=.EXE")
+		for _, key := range []string{"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE"} {
+			if v := os.Getenv(key); v != "" {
+				env = append(env, key+"="+v)
+			}
+		}
+		return env
+	}
+	return append(env, "PATH=/driftx-empty-stub")
+}
+
 func TestVersionArgsFrozen(t *testing.T) {
 	if got := VersionArgs("go"); len(got) != 1 || got[0] != "version" {
 		t.Fatalf("go → version，得到 %v", got)
@@ -52,6 +72,11 @@ func buildVerprobe(t *testing.T) string {
 
 func TestProbeToolVersionFixtureIO(t *testing.T) {
 	bin := buildVerprobe(t)
+
+	clean := ProbeToolVersion(bin, []string{"-assert-clean"}, time.Second)
+	if clean.Line != "clean" || clean.NonZero || clean.StartErr != "" || clean.TimedOut {
+		t.Fatalf("子进程环境应只有白名单：%+v", clean)
+	}
 
 	ok := ProbeToolVersion(bin, []string{"--version"}, time.Second)
 	if ok.TimedOut || ok.NonZero || ok.StartErr != "" || ok.Line != "fixture 1.2.3" {

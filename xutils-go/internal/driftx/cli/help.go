@@ -4,12 +4,13 @@ package cli
 
 const helpHeader = `driftx — 本机环境快照与差异
 
-把本机一小撮环境（PATH、常见工具 which、一组环境变量）写成 JSON 快照，并比较两份快照。
-不是 apply/plan；不是 envx（envx 查一个变量）。
+把本机一小撮环境（PATH、常见工具 which、一组环境变量）写成 JSON 快照，比较两份快照，或用当前采集范围对照一份基线。
+不是 apply/plan；不是 envx（envx 查一个变量）。check 不写第二份快照，也不修改基线。
 
 用法：
   driftx snapshot [选项] <file>
   driftx diff [选项] <left> <right>
+  driftx check [选项] <baseline>
 
 `
 
@@ -38,11 +39,24 @@ const helpExamples = `示例：
   driftx snapshot --scope tools --tools-file extra.txt env.json
   #   空行与 # 注释跳过；文件不存在退出 4                  退出码 0
 
+  # 用当前采集范围对照基线（不写第二份快照；相同 0，有差异 1）
+  driftx check env.json
+  #   baseline / current / identical；右侧是逻辑 current，不是文件路径
+
+  # 部分基线必须使用采集时匹配的 --scope、--tools-file 与 --probe-version。
+  # v1 快照不记录 scope，不会从空数组猜测，也不会升级基线 schema。
+  driftx check --scope path env.json
+  #   只比较 PATH 与 os/arch                                          退出码 0 或 1
+
+  # 对照时若要比较版本，须显式 --probe-version，并与基线的工具表一致
+  driftx check --scope tools --probe-version --tools-file extra.txt env.json
+  #   未探测的 version=null 不冒充已知版本；不执行基线里的路径
+
 退出码：
-  0 成功 / 快照已采集 / 两份快照无差异
-  1 有差异（仅 diff）
+  0 成功 / 快照已采集 / 比较范围内无差异
+  1 有差异（diff 与 check；仍输出完整结果）
   2 用法错误（未知子命令、未知 flag、缺参数、多余参数、非法 --scope）
-  3 输入无效（空路径、目录、非法 JSON、错误 schema）
+  3 输入无效（空路径、非普通文件、非法 JSON、错误 schema）
   4 文件或父目录不存在（含 --tools-file）
   5 权限不足
 

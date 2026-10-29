@@ -5,12 +5,11 @@ package core
 import (
 	"bytes"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"syscall"
 	"testing"
-	"time"
 )
 
 func TestOverwriteKeeps0600(t *testing.T) {
@@ -183,8 +182,6 @@ func TestWriteDotDotThroughIntermediateSymlinkPOSIX(t *testing.T) {
 	}
 }
 
-const nonRegularLimit = 2 * time.Second
-
 func TestDiffSidesRejectFifo(t *testing.T) {
 	dir := t.TempDir()
 	fifo := mkFifo(t, dir, "f")
@@ -248,33 +245,26 @@ func TestSymlinkToFifoRejected(t *testing.T) {
 	assertNoDriftxTemp(t, dir)
 }
 
-func TestDevNullRejected(t *testing.T) {
-	const devNull = "/dev/null"
-	before := driftxTempNames(t, "/dev")
-	t.Cleanup(func() { removeNewDriftxTemps(t, "/dev", before) })
+func TestSocketRejected(t *testing.T) {
+	dir := t.TempDir()
+	sock := mkSocket(t, dir, "snap.sock")
 
 	var readErr *Error
-	mustFinish(t, func() { _, readErr = ReadDocument(devNull) })
+	mustFinish(t, func() { _, readErr = ReadDocument(sock) })
 	assertNotRegular(t, readErr)
 	var writeErr *Error
-	mustFinish(t, func() { writeErr = WriteDocument(devNull, Capture(testProbe())) })
+	mustFinish(t, func() { writeErr = WriteDocument(sock, Capture(testProbe())) })
 	assertNotRegular(t, writeErr)
+	var toolErr *Error
+	mustFinish(t, func() { _, toolErr = ReadToolsFile(sock) })
+	assertNotRegular(t, toolErr)
 	var werr error
-	mustFinish(t, func() { werr = writeSnapshotBytes(devNull, []byte("NEW-SNAPSHOT\n")) })
+	mustFinish(t, func() { werr = writeSnapshotBytes(sock, []byte("NEW-SNAPSHOT\n")) })
 	if !errors.Is(werr, errNotRegularFile) {
 		t.Fatalf("writeSnapshotBytes: %v", werr)
 	}
-	fi, err := os.Lstat(devNull)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if fi.Mode().IsRegular() {
-		t.Fatalf("/dev/null 变成普通文件：%v", fi.Mode())
-	}
-	after := driftxTempNames(t, "/dev")
-	if len(after) != len(before) {
-		t.Fatalf("/dev 出现临时文件：before=%v after=%v", before, after)
-	}
+	assertSocket(t, sock)
+	assertNoDriftxTemp(t, dir)
 }
 
 func mkFifo(t *testing.T, dir, name string) string {
@@ -286,25 +276,15 @@ func mkFifo(t *testing.T, dir, name string) string {
 	return path
 }
 
-func mustFinish(t *testing.T, fn func()) {
+func mkSocket(t *testing.T, dir, name string) string {
 	t.Helper()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		fn()
-	}()
-	select {
-	case <-done:
-	case <-time.After(nonRegularLimit):
-		t.Fatalf("超过 %s 仍未返回，疑似阻塞在非普通文件上", nonRegularLimit)
+	path := filepath.Join(dir, name)
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatalf("listen unix %s：%v", path, err)
 	}
-}
-
-func assertNotRegular(t *testing.T, e *Error) {
-	t.Helper()
-	if e == nil || e.Code != CodeNotAFile || ExitCodeFor(e) != ExitInvalidInput {
-		t.Fatalf("want not_a_file 3，got %#v", e)
-	}
+	t.Cleanup(func() { _ = ln.Close() })
+	return path
 }
 
 func assertFifo(t *testing.T, path string) {
@@ -318,32 +298,13 @@ func assertFifo(t *testing.T, path string) {
 	}
 }
 
-func driftxTempNames(t *testing.T, dir string) []string {
+func assertSocket(t *testing.T, path string) {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
+	fi, err := os.Lstat(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for _, ent := range entries {
-		name := ent.Name()
-		if strings.Contains(name, ".driftx-") && strings.HasSuffix(name, ".tmp") {
-			names = append(names, name)
-		}
-	}
-	return names
-}
-
-func removeNewDriftxTemps(t *testing.T, dir string, before []string) {
-	t.Helper()
-	keep := map[string]struct{}{}
-	for _, name := range before {
-		keep[name] = struct{}{}
-	}
-	for _, name := range driftxTempNames(t, dir) {
-		if _, ok := keep[name]; ok {
-			continue
-		}
-		_ = os.Remove(filepath.Join(dir, name))
+	if fi.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("%s 不再是套接字：%v", path, fi.Mode())
 	}
 }
