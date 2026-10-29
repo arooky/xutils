@@ -22,6 +22,7 @@ struct InspectFlags {
     bool list_wasm_sections = false;
     bool wasm_custom_names = false;
     bool list_macho_load_commands = false;
+    bool list_macho_links = false;
     // 1–4096；未设置表示不预览原始前缀。不触发额外读取。
     std::optional<std::uint32_t> hex_bytes;
 };

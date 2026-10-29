@@ -949,17 +949,23 @@ void attach_wasm_sections(output::FileReport& report, std::istream& in, std::spa
 }
 
 void attach_macho_load_commands(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
-                                std::optional<std::uint64_t> file_size, bool can_seek) {
+                                std::optional<std::uint64_t> file_size, bool can_seek, bool want_commands,
+                                bool want_links) {
     if (!report.kind || *report.kind != "macho" || !report.macho) {
         return;
     }
     if (report.macho->fat) {
-        report.macho->load_commands = std::vector<output::MachoLoadCommand>{};
+        if (want_commands) {
+            report.macho->load_commands = std::vector<output::MachoLoadCommand>{};
+        }
+        if (want_links) {
+            report.macho->links = std::vector<output::MachoLink>{};
+        }
         return;
     }
     MachoLoadCommandList listed;
     if (file_size && *file_size <= prefix.size()) {
-        listed = list_macho_load_commands(prefix);
+        listed = list_macho_load_commands(prefix, want_links);
     } else if (can_seek) {
         std::uint64_t sz = file_size.value_or(0);
         if (!file_size) {
@@ -970,11 +976,16 @@ void attach_macho_load_commands(output::FileReport& report, std::istream& in, st
                 sz = static_cast<std::uint64_t>(end);
             }
         }
-        listed = list_macho_load_commands(in, prefix, sz, prefix.size());
+        listed = list_macho_load_commands(in, prefix, sz, prefix.size(), want_links);
     } else {
-        listed = list_macho_load_commands(prefix);
+        listed = list_macho_load_commands(prefix, want_links);
     }
-    report.macho->load_commands = std::move(listed.commands);
+    if (want_commands) {
+        report.macho->load_commands = std::move(listed.commands);
+    }
+    if (want_links) {
+        report.macho->links = std::move(listed.links);
+    }
     if (listed.extra_bytes_read > 0 && report.bytes_read) {
         *report.bytes_read += listed.extra_bytes_read;
     }
@@ -1003,8 +1014,9 @@ void attach_optional_lists(output::FileReport& report, std::istream& in, std::sp
     if (flags.list_wasm_sections) {
         attach_wasm_sections(report, in, prefix, file_size, can_seek, flags.wasm_custom_names);
     }
-    if (flags.list_macho_load_commands) {
-        attach_macho_load_commands(report, in, prefix, file_size, can_seek);
+    if (flags.list_macho_load_commands || flags.list_macho_links) {
+        attach_macho_load_commands(report, in, prefix, file_size, can_seek, flags.list_macho_load_commands,
+                                   flags.list_macho_links);
     }
 }
 

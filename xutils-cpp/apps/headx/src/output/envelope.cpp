@@ -137,6 +137,20 @@ nlohmann::json file_json(const FileReport& f) {
             }
             m["load_commands"] = std::move(arr);
         }
+        if (f.macho->links) {
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& c : *f.macho->links) {
+                arr.push_back({{"cmd", c.cmd},
+                                {"offset", c.offset},
+                                {"size", c.size},
+                                {"kind", c.kind},
+                                {"name", opt_str(c.name)},
+                                {"timestamp", opt_u32(c.timestamp)},
+                                {"current_version", opt_u32(c.current_version)},
+                                {"compatibility_version", opt_u32(c.compatibility_version)}});
+            }
+            m["links"] = std::move(arr);
+        }
         j["macho"] = std::move(m);
     } else {
         j["macho"] = nullptr;
@@ -230,6 +244,18 @@ nlohmann::json file_json(const FileReport& f) {
         j["text"] = nullptr;
     }
     return j;
+}
+
+std::string macho_version_text(std::uint32_t v) {
+    return std::to_string(v >> 16) + "." + std::to_string((v >> 8) & 0xffu) + "." + std::to_string(v & 0xffu);
+}
+
+std::string opt_macho_version(const std::optional<std::uint32_t>& v) {
+    return v ? macho_version_text(*v) : "null";
+}
+
+std::string opt_u32_text(const std::optional<std::uint32_t>& v) {
+    return v ? std::to_string(*v) : "null";
 }
 
 std::string escape_wasm_name(std::string_view name) {
@@ -364,6 +390,15 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
             kv(out, "Load cmds", std::to_string(f.macho->load_commands->size()));
             for (const auto& c : *f.macho->load_commands) {
                 out << "  " << c.cmd << ' ' << c.offset << ' ' << c.size << '\n';
+            }
+        }
+        if (f.macho->links) {
+            kv(out, "Links", std::to_string(f.macho->links->size()));
+            for (const auto& c : *f.macho->links) {
+                out << "  " << c.kind << ' ' << c.cmd << ' ' << c.offset << ' ' << c.size << ' '
+                    << (c.name ? escape_wasm_name(*c.name) : "null") << ' ' << opt_u32_text(c.timestamp) << ' '
+                    << opt_macho_version(c.current_version) << ' ' << opt_macho_version(c.compatibility_version)
+                    << '\n';
             }
         }
     }

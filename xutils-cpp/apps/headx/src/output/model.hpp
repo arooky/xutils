@@ -39,6 +39,19 @@ struct MachoLoadCommand {
     std::uint32_t size = 0;
 };
 
+// kind 为 load/id/weak/reexport/lazy/upward/rpath。
+// 版本与 timestamp 保留原始 uint32；rpath 或读不到时为 null。name 读不到时为 null。
+struct MachoLink {
+    std::uint32_t cmd = 0;
+    std::uint64_t offset = 0;
+    std::uint32_t size = 0;
+    std::string kind;
+    std::optional<std::string> name;
+    std::optional<std::uint32_t> timestamp;
+    std::optional<std::uint32_t> current_version;
+    std::optional<std::uint32_t> compatibility_version;
+};
+
 struct MachoDetail {
     bool fat = false;
     std::optional<std::string> bits;
@@ -47,6 +60,7 @@ struct MachoDetail {
     std::optional<std::string> filetype;
     std::optional<std::uint32_t> nfat_arch;
     std::optional<std::vector<MachoLoadCommand>> load_commands;
+    std::optional<std::vector<MachoLink>> links;
 };
 
 struct WasmSection {

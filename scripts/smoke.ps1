@@ -4962,13 +4962,15 @@ if ($needHashx) {
 if ($needHeadx) {
     Write-Section 'headx'
 
+    $headxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("headx-v013-" + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Force -Path $headxTmp | Out-Null
     $headxReadme = Join-Path $Tree 'docs\README.md'
     $headxMain = Join-Path $Tree 'src\main.cpp'
 
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.12\.1' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.13\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -4984,11 +4986,10 @@ if ($needHeadx) {
                 $o.result.files[0].kind -eq 'text' -and $o.result.files[0].size -eq 25
         }
 
-    $headxZipDir = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v02-smoke'
-    $headxZip = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v02-smoke.zip'
+    $headxZipDir = Join-Path $headxTmp 'headx-v02-smoke'
+    $headxZip = Join-Path $headxTmp 'headx-v02-smoke.zip'
     New-Item -ItemType Directory -Force -Path $headxZipDir | Out-Null
     Set-Content -LiteralPath (Join-Path $headxZipDir 'hello.txt') -Value 'hi' -NoNewline
-    if (Test-Path -LiteralPath $headxZip) { Remove-Item -LiteralPath $headxZip -Force }
     Compress-Archive -LiteralPath (Join-Path $headxZipDir 'hello.txt') -DestinationPath $headxZip
     Invoke-Case -Name '--entries 列出 zip 中央目录' -Exe $Headx -Expect 0 `
         -CliArgs @('--entries', '--json', $headxZip) `
@@ -5000,7 +5001,7 @@ if ($needHeadx) {
         }
 
     # 最小 PNG：签名 + IHDR + IDAT(4) + IEND，CRC 填 0（--chunks 不校验）
-    $headxPng = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v03-smoke.png'
+    $headxPng = Join-Path $headxTmp 'headx-v03-smoke.png'
     $pngBytes = [byte[]]@(
         0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
         0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
@@ -5049,7 +5050,7 @@ if ($needHeadx) {
         -RequiresPath $Headx -SkipReason $HeadxSkipReason
 
     # 最小 thin Mach-O 64 LE：magic + arm64 cputype + filetype=execute
-    $headxMacho = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v05-smoke-macho.bin'
+    $headxMacho = Join-Path $headxTmp 'headx-v05-smoke-macho.bin'
     $machoBytes = [byte[]]@(
         0xCF, 0xFA, 0xED, 0xFE,
         0x0C, 0x00, 0x00, 0x01,
@@ -5069,7 +5070,7 @@ if ($needHeadx) {
         }
 
     # thin 64 LE：ncmds=2、sizeofcmds=40；cmd 0x19/24 字节 + 高位 cmd 0x80000022/16 字节
-    $headxLc64 = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v010-smoke-lc64le.bin'
+    $headxLc64 = Join-Path $headxTmp 'headx-v010-smoke-lc64le.bin'
     $lc64Bytes = [byte[]](
         @(0xCF, 0xFA, 0xED, 0xFE, 0x0C, 0x00, 0x00, 0x01,
           0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
@@ -5111,7 +5112,7 @@ if ($needHeadx) {
         -Validate { param($r) $r.StdOut.Trim() -eq 'macho' }
 
     # 截断：第二条命令声明 16 字节但文件只剩 8 字节，保留第一条
-    $headxLcTrunc = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v010-smoke-lc-trunc.bin'
+    $headxLcTrunc = Join-Path $headxTmp 'headx-v010-smoke-lc-trunc.bin'
     [System.IO.File]::WriteAllBytes($headxLcTrunc, $lc64Bytes[0..63])
     Invoke-Case -Name '--load-commands 截断保留已收集项' -Exe $Headx -Expect 0 `
         -CliArgs @('--load-commands', '--json', $headxLcTrunc) `
@@ -5123,7 +5124,7 @@ if ($needHeadx) {
         }
 
     # thin 32 BE：ncmds=1、sizeofcmds=12；cmd=1、cmdsize=12
-    $headxLc32 = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v010-smoke-lc32be.bin'
+    $headxLc32 = Join-Path $headxTmp 'headx-v010-smoke-lc32be.bin'
     $lc32Bytes = [byte[]]@(
         0xFE, 0xED, 0xFA, 0xCE, 0x00, 0x00, 0x00, 0x07,
         0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x02,
@@ -5143,7 +5144,7 @@ if ($needHeadx) {
                 $lc[0].cmd -eq 1 -and $lc[0].offset -eq 28 -and $lc[0].size -eq 12
         }
 
-    $headxLcFat = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v010-smoke-lc-fat.bin'
+    $headxLcFat = Join-Path $headxTmp 'headx-v010-smoke-lc-fat.bin'
     [System.IO.File]::WriteAllBytes($headxLcFat, [byte[]]@(0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 0x02))
     Invoke-Case -Name '--load-commands fat 输出空数组' -Exe $Headx -Expect 0 `
         -CliArgs @('--load-commands', '--json', $headxLcFat) `
@@ -5164,7 +5165,7 @@ if ($needHeadx) {
         }
 
     # 最小 WASM：\0asm + little-endian version=1（8 字节）
-    $headxWasm = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v06-smoke-wasm.bin'
+    $headxWasm = Join-Path $headxTmp 'headx-v06-smoke-wasm.bin'
     $wasmBytes = [byte[]]@(0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00)
     [System.IO.File]::WriteAllBytes($headxWasm, $wasmBytes)
     Invoke-Case -Name '合成 WASM kind=wasm' -Exe $Headx -Expect 0 `
@@ -5188,7 +5189,7 @@ if ($needHeadx) {
         }
 
     # version=1：零长度段、自定义段、普通段。offset 指向 section id。
-    $headxWasmSections = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v09-smoke-wasm-sections.bin'
+    $headxWasmSections = Join-Path $headxTmp 'headx-v09-smoke-wasm-sections.bin'
     $wasmSec = [byte[]]@(
         0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
         0x01, 0x00,
@@ -5231,7 +5232,7 @@ if ($needHeadx) {
         }
 
     # 自定义节：空名、中文「节」、非法 UTF-8（name=null）以及随后的 type 节。
-    $headxWasmNames = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v011-smoke-wasm-names.bin'
+    $headxWasmNames = Join-Path $headxTmp 'headx-v011-smoke-wasm-names.bin'
     $wasmNameBytes = [byte[]]@(
         0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
         0x00, 0x01, 0x00,
@@ -5262,7 +5263,7 @@ if ($needHeadx) {
             $secs.Count -eq 4 -and -not ($secs[1].PSObject.Properties.Name -contains 'name')
         }
 
-    $headxWasmCtrl = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v011-smoke-wasm-ctrl.bin'
+    $headxWasmCtrl = Join-Path $headxTmp 'headx-v011-smoke-wasm-ctrl.bin'
     $wasmCtrl = [byte[]]@(
         0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00,
         0x00, 0x03, 0x02, 0x1B, 0x0A
@@ -5276,7 +5277,7 @@ if ($needHeadx) {
         }
 
     # 最小 VP8X WebP：RIFF + WEBP + VP8X canvas 10x20
-    $headxWebp = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v07-smoke-webp.bin'
+    $headxWebp = Join-Path $headxTmp 'headx-v07-smoke-webp.bin'
     $webpBytes = [byte[]]@(
         0x52, 0x49, 0x46, 0x46, 0x16, 0x00, 0x00, 0x00,
         0x57, 0x45, 0x42, 0x50,
@@ -5295,7 +5296,7 @@ if ($needHeadx) {
         }
 
     # BITMAPINFOHEADER：10x-20、24 bpp
-    $headxBmp = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v08-smoke-bmp.bin'
+    $headxBmp = Join-Path $headxTmp 'headx-v08-smoke-bmp.bin'
     $bmpBytes = [byte[]]@(
         0x42, 0x4D, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
         0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -5316,7 +5317,7 @@ if ($needHeadx) {
                 $o.result.files[0].bmp.bits_per_pixel -eq 24
         }
 
-    $headxBmpTruncated = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v08-smoke-bmp-truncated.bin'
+    $headxBmpTruncated = Join-Path $headxTmp 'headx-v08-smoke-bmp-truncated.bin'
     [System.IO.File]::WriteAllBytes($headxBmpTruncated, $bmpBytes[0..24])
     Invoke-Case -Name '截断 BMP 不误判' -Exe $Headx -Expect 0 `
         -CliArgs @('--json', $headxBmpTruncated) `
@@ -5326,7 +5327,7 @@ if ($needHeadx) {
             $o.ok -eq $true -and $o.result.files[0].kind -ne 'bmp' -and $null -eq $o.result.files[0].bmp
         }
 
-    $headxTiff = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v08-smoke-bigtiff.bin'
+    $headxTiff = Join-Path $headxTmp 'headx-v08-smoke-bigtiff.bin'
     [System.IO.File]::WriteAllBytes($headxTiff, [byte[]]@(0x49, 0x49, 0x2B, 0x00))
     Invoke-Case -Name '合成 BigTIFF kind=tiff' -Exe $Headx -Expect 0 `
         -CliArgs @('--json', $headxTiff) `
@@ -5358,7 +5359,7 @@ if ($needHeadx) {
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
         -Validate { param($r) [string]::IsNullOrEmpty($r.StdOut) -and $r.StdErr -notmatch '不存在' }
 
-    $headxHex = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v012-smoke-hex.bin'
+    $headxHex = Join-Path $headxTmp 'headx-v012-smoke-hex.bin'
     $hexBytes = New-Object byte[] 17
     $hexBytes[0] = 0xEF
     $hexBytes[1] = 0xBB
@@ -5389,7 +5390,7 @@ if ($needHeadx) {
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
         -Validate { param($r) $r.StdOut.Trim() -eq 'text' -and $r.StdOut -notmatch 'Hex:' -and $r.StdOut -notmatch 'efbb' }
 
-    $headxHexEmpty = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v012-smoke-empty.bin'
+    $headxHexEmpty = Join-Path $headxTmp 'headx-v012-smoke-empty.bin'
     [System.IO.File]::WriteAllBytes($headxHexEmpty, [byte[]]@())
     Invoke-Case -Name '--hex 空文件为 empty' -Exe $Headx -Expect 0 `
         -CliArgs @('--hex', '1', '--json', $headxHexEmpty) `
@@ -5405,7 +5406,7 @@ if ($needHeadx) {
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.12.1' -and
+            $o.ok -eq $true -and $o.version -eq '0.13.0' -and
                 $o.result.files[0].kind -eq 'empty' -and $o.result.files[0].size -eq 0 -and
                 $null -ne $o.result.files[0].modified
         }
@@ -5489,7 +5490,7 @@ if ($needHeadx) {
             -not ($o.result.files[0].PSObject.Properties.Name -contains 'hex')
         }
 
-    $headxHexLimit = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v012-smoke-4096.bin'
+    $headxHexLimit = Join-Path $headxTmp 'headx-v012-smoke-4096.bin'
     $limitBytes = New-Object byte[] 4097
     for ($i = 0; $i -lt 4096; $i++) { $limitBytes[$i] = 0x7F }
     $limitBytes[4096] = 0x80
@@ -5517,7 +5518,7 @@ if ($needHeadx) {
                 $o.result.files[0].bytes_read -eq (Get-Item -LiteralPath $headxWasmSections).Length
         }
 
-    $headxFar = Join-Path ([System.IO.Path]::GetTempPath()) 'headx-v012-smoke-far-pe.bin'
+    $headxFar = Join-Path $headxTmp 'headx-v012-smoke-far-pe.bin'
     $lfanew = 0x20000
     $far = New-Object byte[] ($lfanew + 94)
     $far[0] = 0x4D
@@ -5548,6 +5549,84 @@ if ($needHeadx) {
                 $plain.result.files[0].bytes_read -eq 65630 -and
                 -not ($plain.result.files[0].PSObject.Properties.Name -contains 'hex')
         }
+
+    $headxLink = Join-Path $headxTmp 'headx-v013-smoke-links.bin'
+    $linkHex = 'cffaedfe0c000001000000000200000002000000380000000000000000000000' +
+        '0c00000020000000180000000700000003020100000001006c69626100000000' +
+        '1c000080180000000c000000407270617468000000000000'
+    $linkBytes = New-Object byte[] ($linkHex.Length / 2)
+    for ($i = 0; $i -lt $linkBytes.Length; $i++) {
+        $linkBytes[$i] = [Convert]::ToByte($linkHex.Substring($i * 2, 2), 16)
+    }
+    [System.IO.File]::WriteAllBytes($headxLink, $linkBytes)
+    Invoke-Case -Name '--macho-links 列出依赖与 rpath' -Exe $Headx -Expect 0 `
+        -CliArgs @('--macho-links', '--json', $headxLink) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $f = $o.result.files[0]
+            $links = @($f.macho.links)
+            $f.kind -eq 'macho' -and $links.Count -eq 2 -and
+                $links[0].kind -eq 'load' -and $links[0].name -eq 'liba' -and
+                $links[0].timestamp -eq 7 -and $links[0].current_version -eq 66051 -and
+                $links[0].compatibility_version -eq 65536 -and
+                $links[1].kind -eq 'rpath' -and $links[1].name -eq '@rpath' -and
+                $null -eq $links[1].timestamp -and $null -eq $links[1].current_version
+        }
+    Invoke-Case -Name '--macho-links 人类轨与 quiet' -Exe $Headx -Expect 0 `
+        -CliArgs @('--macho-links', $headxLink) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'Links:' -and $r.StdOut -match 'liba' -and $r.StdOut -match '1\.2\.3' }
+    Invoke-Case -Name '-q --macho-links 只输出 kind' -Exe $Headx -Expect 0 `
+        -CliArgs @('-q', '--macho-links', $headxLink) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'macho' }
+    Invoke-Case -Name '不开 --macho-links 则无 links' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxLink) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not ($o.result.files[0].macho.PSObject.Properties.Name -contains 'links')
+        }
+    Invoke-Case -Name '--macho-links 与 --load-commands 同用' -Exe $Headx -Expect 0 `
+        -CliArgs @('--macho-links', '--load-commands', '--json', $headxLink) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $f = $o.result.files[0]
+            @($f.macho.load_commands).Count -eq 2 -and @($f.macho.links).Count -eq 2 -and
+                $f.macho.load_commands[0].cmd -eq 12 -and $f.macho.links[1].cmd -eq 2147483676
+        }
+
+    $headxLinkFat = Join-Path $headxTmp 'headx-v013-smoke-links-fat.bin'
+    [System.IO.File]::WriteAllBytes($headxLinkFat, [byte[]](0xCA, 0xFE, 0xBA, 0xBE, 0x00, 0x00, 0x00, 0x01))
+    Invoke-Case -Name '--macho-links fat 为空数组' -Exe $Headx -Expect 0 `
+        -CliArgs @('--macho-links', '--json', $headxLinkFat) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $f = $o.result.files[0]
+            $f.kind -eq 'macho' -and $f.macho.fat -eq $true -and @($f.macho.links).Count -eq 0
+        }
+    Invoke-Case -Name '--macho-links 非 Mach-O 忽略' -Exe $Headx -Expect 0 `
+        -CliArgs @('--macho-links', $headxReadme) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'Kind:' -and $r.StdOut -match 'text' -and $r.StdOut -notmatch 'Links:' }
+
+    Invoke-Case -Name 'completion bash 含新选项' -Exe $Headx -Expect 0 `
+        -CliArgs @('completion', 'bash') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut.Contains('--macho-links') -and -not $r.StdOut.Contains("`r") }
+    Invoke-Case -Name 'completion 拒绝 --json' -Exe $Headx -Expect 2 `
+        -CliArgs @('completion', 'bash', '--json') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim() -eq '' }
+    Invoke-Case -Name 'man 含新选项' -Exe $Headx -Expect 0 `
+        -CliArgs @('man') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut.Contains('macho\-links') -and -not $r.StdOut.Contains("`r") }
+
+    Remove-Item -LiteralPath $headxTmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # ---------------------------------------------------------------- encx 用例

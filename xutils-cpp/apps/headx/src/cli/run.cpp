@@ -5,6 +5,8 @@
 #include "options.hpp"
 
 #include "core/exit_codes.hpp"
+#include "docs/completion.hpp"
+#include "docs/man_page.hpp"
 #include "output/envelope.hpp"
 #include "version.hpp"
 
@@ -12,7 +14,9 @@
 
 #include <cstdint>
 #include <iostream>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifdef _WIN32
@@ -22,7 +26,12 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <fcntl.h>
+#include <io.h>
+#include <stdio.h>
 #include <windows.h>
+#else
+#include <cstdio>
 #endif
 
 namespace headx::cli {
@@ -50,6 +59,127 @@ void configure_stdio_utf8() {
     SetConsoleOutputCP(CP_UTF8);
     SetConsoleCP(CP_UTF8);
 #endif
+}
+
+bool is_help_or_version(const std::string& arg) {
+    return arg == "-h" || arg == "--help" || arg == "-V" || arg == "--version";
+}
+
+bool is_quiet_verbose_color(const std::string& arg) {
+    if (arg == "-q" || arg == "--quiet" || arg == "--no-color" || arg == "-v" || arg == "--verbose") {
+        return true;
+    }
+    return arg.size() >= 2 && arg[0] == '-' && arg[1] == 'v' && arg.find_first_not_of('v', 1) == std::string::npos;
+}
+
+bool is_data_flag(const std::string& arg) {
+    return arg == "--json" || arg == "--entries" || arg == "--chunks" || arg == "--pe" || arg == "--sections" ||
+           arg == "--custom-names" || arg == "--load-commands" || arg == "--macho-links" || arg == "--hex";
+}
+
+void write_artifact_stdout(std::string_view bytes) {
+#ifdef _WIN32
+    std::cout.flush();
+    _setmode(_fileno(stdout), _O_BINARY);
+    if (!bytes.empty()) {
+        std::fwrite(bytes.data(), 1, bytes.size(), stdout);
+    }
+    std::fflush(stdout);
+#else
+    std::cout.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    std::cout.flush();
+#endif
+}
+
+// 第一个位置参数是 completion / man 时走工件命令。`--` 出现在它之前则仍是路径。
+// 含 -h/-V 时交给普通解析，保持帮助和版本。成功时返回退出码；不是工件命令时返回 nullopt。
+std::optional<int> try_artifact(const std::vector<std::string>& argv) {
+    bool saw_data = false;
+    bool saw_json = false;
+    bool saw_unknown = false;
+    std::size_t i = 1;
+    for (; i < argv.size(); ++i) {
+        const std::string& arg = argv[i];
+        if (arg == "--" || is_help_or_version(arg)) {
+            return std::nullopt;
+        }
+        if (is_quiet_verbose_color(arg)) {
+            continue;
+        }
+        if (is_data_flag(arg)) {
+            saw_data = true;
+            if (arg == "--json") {
+                saw_json = true;
+            }
+            if (arg == "--hex" && i + 1 < argv.size() && (argv[i + 1].empty() || argv[i + 1][0] != '-')) {
+                ++i;
+            }
+            continue;
+        }
+        if (!arg.empty() && arg[0] == '-') {
+            saw_unknown = true;
+            continue;
+        }
+        break;
+    }
+    if (i >= argv.size() || (argv[i] != "man" && argv[i] != "completion")) {
+        return std::nullopt;
+    }
+    const bool is_man = argv[i] == "man";
+    std::vector<std::string> rest;
+    for (std::size_t j = i + 1; j < argv.size(); ++j) {
+        const std::string& arg = argv[j];
+        if (arg == "--") {
+            for (std::size_t k = j + 1; k < argv.size(); ++k) {
+                rest.push_back(argv[k]);
+            }
+            break;
+        }
+        if (is_help_or_version(arg)) {
+            return std::nullopt;
+        }
+        if (is_quiet_verbose_color(arg)) {
+            continue;
+        }
+        if (arg == "--json") {
+            saw_json = true;
+            saw_data = true;
+            continue;
+        }
+        if (is_data_flag(arg) || (!arg.empty() && arg[0] == '-')) {
+            saw_data = true;
+            if (arg == "--hex" && j + 1 < argv.size() && (argv[j + 1].empty() || argv[j + 1][0] != '-')) {
+                ++j;
+            }
+            continue;
+        }
+        rest.push_back(arg);
+    }
+    auto fail = [](const char* message) -> std::optional<int> {
+        std::cerr << "headx: " << message << '\n';
+        return core::kExitUsage;
+    };
+    if (saw_json) {
+        return fail("工件命令不接受 --json");
+    }
+    if (saw_unknown) {
+        return fail("工件命令不接受该选项");
+    }
+    if (saw_data) {
+        return fail("工件命令不接受数据选项");
+    }
+    if (is_man) {
+        if (!rest.empty()) {
+            return fail("man 不接受额外参数");
+        }
+        write_artifact_stdout(docs::man_page());
+        return core::kExitOk;
+    }
+    if (rest.size() != 1 || (rest[0] != "bash" && rest[0] != "zsh" && rest[0] != "pwsh")) {
+        return fail("completion 只接受 bash、zsh 或 pwsh");
+    }
+    write_artifact_stdout(docs::completion_script(rest[0]));
+    return core::kExitOk;
 }
 
 output::RenderOptions render_opts(const GlobalOptions& opts) {
@@ -83,6 +213,9 @@ int run(int argc, char** argv) {
         argv_u8.emplace_back(argv[i] != nullptr ? argv[i] : "");
     }
 #endif
+    if (const auto artifact = try_artifact(argv_u8)) {
+        return *artifact;
+    }
     for (size_t i = 1; i < argv_u8.size(); ++i) {
         if (argv_u8[i] == "--") {
             break;
@@ -109,6 +242,8 @@ int run(int argc, char** argv) {
                  "读取 wasm 自定义节名称（必须与 --sections 同用；只读名称）");
     app.add_flag("--load-commands", opts.load_commands,
                  "列出 thin Mach-O load command 的 cmd、偏移与 cmdsize（只读，fat 为空）");
+    app.add_flag("--macho-links", opts.macho_links,
+                 "列出 thin Mach-O 的依赖库、install name 与 rpath（只读，fat 为空，不进 slice）");
 
     std::string hex_text;
     CLI::Validator hex_count{hex_count_error, "1–4096 的十进制整数", "HEX_N"};

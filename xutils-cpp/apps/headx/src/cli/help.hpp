@@ -21,6 +21,12 @@ inline constexpr std::string_view kExampleSections = "headx --sections samples/f
 
 inline constexpr std::string_view kExampleLoadCommands = "headx --load-commands samples/fixtures/tree/docs/README.md";
 
+inline constexpr std::string_view kExampleMachoLinks = "headx --macho-links samples/fixtures/tree/docs/README.md";
+
+inline constexpr std::string_view kExampleCompletionBash = "headx completion bash";
+
+inline constexpr std::string_view kExampleMan = "headx man";
+
 inline constexpr std::string_view kExampleCustomNames =
     "headx --sections --custom-names samples/fixtures/tree/docs/README.md";
 
@@ -35,8 +41,11 @@ inline constexpr std::string_view kHelpFooter = R"(
   headx --pe samples/fixtures/tree/docs/README.md
   headx --sections samples/fixtures/tree/docs/README.md
   headx --load-commands samples/fixtures/tree/docs/README.md
+  headx --macho-links samples/fixtures/tree/docs/README.md
   headx --sections --custom-names samples/fixtures/tree/docs/README.md
   headx --hex 16 samples/fixtures/tree/docs/README.md
+  headx completion bash
+  headx man
 
 退出码：
   0 成功（含 unknown：已读头但未匹配已知格式）
