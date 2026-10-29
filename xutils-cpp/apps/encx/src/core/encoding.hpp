@@ -17,6 +17,9 @@ enum class Encoding {
     Utf16Be,
     Gbk,
     Gb18030,
+    // 仅 convert 显式 --from/--to。detect / auto 不会产出这两项。
+    Iso88591,
+    ShiftJis,
     Binary,
     Unknown,
 };
@@ -34,9 +37,14 @@ std::string encoding_human(Encoding enc);
 std::string newline_name(Newline nl);
 std::string newline_human(Newline nl);
 
-// 非法名返回 nullopt。auto 不是 Encoding。
+// 检测白名单。非法名返回 nullopt。auto 不是 Encoding。不含 iso-8859-1 / shift-jis。
 std::optional<Encoding> parse_encoding(std::string_view name);
+// 仅 convert 的 --from/--to。在检测白名单之外接受 iso-8859-1 与 shift-jis 及其别名。
+std::optional<Encoding> parse_convert_encoding(std::string_view name);
 std::optional<Newline> parse_newline(std::string_view name);
+
+// 链接到的 iconv 实现标识。映射边界以该后端实测为准。
+const char* linked_iconv_backend();
 
 bool is_text_encoding(Encoding enc);
 

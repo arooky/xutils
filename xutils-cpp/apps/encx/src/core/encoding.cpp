@@ -3,6 +3,7 @@
 #include <iconv.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstring>
 
 namespace encx::core {
@@ -184,32 +185,58 @@ void encode_utf16(std::string_view utf8, bool le, bool emit_bom, std::vector<std
     }
 }
 
-bool iconv_convert(const char* from, const char* to, std::string_view in, std::string& out) {
+// exact：拒绝 iconv 报告的非可逆次数，并要求反向转换得到原字节。
+// GNU libiconv 与 glibc 都会在成功返回值仍为 0 时丢掉 Unicode 标签字符；
+// glibc 的 SHIFT_JIS 还会把 U+005C / U+007E 收成 0x5C / 0x7E，解码却得到日元与上划线。
+bool iconv_convert(const char* from, const char* to, std::string_view in, std::string& out, bool exact) {
     iconv_t cd = iconv_open(to, from);
     if (cd == reinterpret_cast<iconv_t>(-1)) {
         return false;
     }
     std::string in_buf(in);
-    char* in_ptr = in_buf.data();
+    char empty_in = 0;
+    char* in_ptr = in_buf.empty() ? &empty_in : in_buf.data();
     std::size_t in_left = in_buf.size();
-    std::string buf;
-    buf.resize(in_buf.size() * 4 + 16);
+    const std::size_t limit = std::max<std::size_t>(in_buf.size() * 8 + 64, 64);
+    std::string buf(std::max<std::size_t>(in_buf.size() * 4 + 16, 32), '\0');
     char* out_ptr = buf.data();
     std::size_t out_left = buf.size();
+    std::size_t irreversible = 0;
     while (in_left > 0) {
+        errno = 0;
         const std::size_t n = iconv(cd, &in_ptr, &in_left, &out_ptr, &out_left);
         if (n == static_cast<std::size_t>(-1)) {
+            if (errno == E2BIG && buf.size() < limit) {
+                const std::size_t produced = buf.size() - out_left;
+                buf.resize(std::min(buf.size() * 2, limit));
+                out_ptr = buf.data() + produced;
+                out_left = buf.size() - produced;
+                continue;
+            }
             iconv_close(cd);
             return false;
         }
+        irreversible += n;
     }
-    // flush
-    if (iconv(cd, nullptr, nullptr, &out_ptr, &out_left) == static_cast<std::size_t>(-1)) {
+    errno = 0;
+    const std::size_t flushed = iconv(cd, nullptr, nullptr, &out_ptr, &out_left);
+    if (flushed == static_cast<std::size_t>(-1)) {
         iconv_close(cd);
         return false;
     }
+    irreversible += flushed;
     iconv_close(cd);
-    out.assign(buf.data(), buf.size() - out_left);
+    if (exact && irreversible != 0) {
+        return false;
+    }
+    std::string produced(buf.data(), buf.size() - out_left);
+    if (exact) {
+        std::string back;
+        if (!iconv_convert(to, from, produced, back, false) || back != in) {
+            return false;
+        }
+    }
+    out = std::move(produced);
     return true;
 }
 
@@ -257,6 +284,10 @@ std::string encoding_name(Encoding enc) {
             return "gbk";
         case Encoding::Gb18030:
             return "gb18030";
+        case Encoding::Iso88591:
+            return "iso-8859-1";
+        case Encoding::ShiftJis:
+            return "shift-jis";
         case Encoding::Binary:
             return "binary";
         case Encoding::Unknown:
@@ -279,6 +310,10 @@ std::string encoding_human(Encoding enc) {
             return "GBK";
         case Encoding::Gb18030:
             return "GB18030";
+        case Encoding::Iso88591:
+            return "ISO-8859-1";
+        case Encoding::ShiftJis:
+            return "Shift_JIS";
         case Encoding::Binary:
             return "binary";
         case Encoding::Unknown:
@@ -340,6 +375,31 @@ std::optional<Encoding> parse_encoding(std::string_view name) {
         return Encoding::Gb18030;
     }
     return std::nullopt;
+}
+
+std::optional<Encoding> parse_convert_encoding(std::string_view name) {
+    if (const auto base = parse_encoding(name)) {
+        return base;
+    }
+    const auto n = to_lower_ascii(name);
+    if (n == "iso-8859-1" || n == "latin-1" || n == "latin1") {
+        return Encoding::Iso88591;
+    }
+    if (n == "shift-jis" || n == "shift_jis" || n == "sjis") {
+        return Encoding::ShiftJis;
+    }
+    return std::nullopt;
+}
+
+const char* linked_iconv_backend() {
+#ifdef _LIBICONV_VERSION
+    if (_LIBICONV_VERSION == 0x0112) {
+        return "gnu-libiconv-1.18";
+    }
+    return "gnu-libiconv-other";
+#else
+    return "glibc";
+#endif
 }
 
 std::optional<Newline> parse_newline(std::string_view name) {
@@ -518,7 +578,7 @@ CodecResult decode_to_utf8(std::span<const std::byte> bytes, Encoding enc) {
         }
         case Encoding::Gbk: {
             std::string in(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            if (!iconv_convert("GBK", "UTF-8", in, r.utf8)) {
+            if (!iconv_convert("GBK", "UTF-8", in, r.utf8, false)) {
                 r.error = "不是合法 GBK";
                 r.utf8.clear();
                 return r;
@@ -528,8 +588,28 @@ CodecResult decode_to_utf8(std::span<const std::byte> bytes, Encoding enc) {
         }
         case Encoding::Gb18030: {
             std::string in(reinterpret_cast<const char*>(bytes.data()), bytes.size());
-            if (!iconv_convert("GB18030", "UTF-8", in, r.utf8)) {
+            if (!iconv_convert("GB18030", "UTF-8", in, r.utf8, false)) {
                 r.error = "不是合法 GB18030";
+                r.utf8.clear();
+                return r;
+            }
+            r.ok = true;
+            return r;
+        }
+        case Encoding::Iso88591: {
+            std::string in(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            if (!iconv_convert("ISO-8859-1", "UTF-8", in, r.utf8, true)) {
+                r.error = "不是合法 ISO-8859-1";
+                r.utf8.clear();
+                return r;
+            }
+            r.ok = true;
+            return r;
+        }
+        case Encoding::ShiftJis: {
+            std::string in(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            if (!iconv_convert("SHIFT_JIS", "UTF-8", in, r.utf8, true)) {
+                r.error = "不是合法 Shift_JIS";
                 r.utf8.clear();
                 return r;
             }
@@ -570,7 +650,7 @@ std::optional<std::vector<std::byte>> encode_from_utf8(std::string_view utf8, En
             return out;
         case Encoding::Gbk: {
             std::string gbk;
-            if (!iconv_convert("UTF-8", "GBK", utf8, gbk)) {
+            if (!iconv_convert("UTF-8", "GBK", utf8, gbk, false)) {
                 return std::nullopt;
             }
             out.resize(gbk.size());
@@ -581,12 +661,34 @@ std::optional<std::vector<std::byte>> encode_from_utf8(std::string_view utf8, En
         }
         case Encoding::Gb18030: {
             std::string gb;
-            if (!iconv_convert("UTF-8", "GB18030", utf8, gb)) {
+            if (!iconv_convert("UTF-8", "GB18030", utf8, gb, false)) {
                 return std::nullopt;
             }
             out.resize(gb.size());
             if (!gb.empty()) {
                 std::memcpy(out.data(), gb.data(), gb.size());
+            }
+            return out;
+        }
+        case Encoding::Iso88591: {
+            std::string latin1;
+            if (!iconv_convert("UTF-8", "ISO-8859-1", utf8, latin1, true)) {
+                return std::nullopt;
+            }
+            out.resize(latin1.size());
+            if (!latin1.empty()) {
+                std::memcpy(out.data(), latin1.data(), latin1.size());
+            }
+            return out;
+        }
+        case Encoding::ShiftJis: {
+            std::string sjis;
+            if (!iconv_convert("UTF-8", "SHIFT_JIS", utf8, sjis, true)) {
+                return std::nullopt;
+            }
+            out.resize(sjis.size());
+            if (!sjis.empty()) {
+                std::memcpy(out.data(), sjis.data(), sjis.size());
             }
             return out;
         }

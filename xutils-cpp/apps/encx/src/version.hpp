@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef ENCX_VERSION
-#define ENCX_VERSION "0.9.1"
+#define ENCX_VERSION "0.10.0"
 #endif
 
 namespace encx {

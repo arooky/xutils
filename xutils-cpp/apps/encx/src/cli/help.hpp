@@ -40,6 +40,12 @@ inline constexpr std::string_view kExampleConvertGb18030 =
 inline constexpr std::string_view kExampleConvertBackupDry =
     "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --backup --dry-run";
 
+inline constexpr std::string_view kExampleConvertIso88591 =
+    "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to iso-8859-1 --dry-run";
+
+inline constexpr std::string_view kExampleConvertLatin1 =
+    "encx convert samples/fixtures/tree/src/main.cpp --from latin-1 --to utf-8 --dry-run";
+
 inline constexpr std::string_view kExampleCompletionBash = "encx completion bash";
 
 inline constexpr std::string_view kExampleMan = "encx man";
@@ -58,6 +64,8 @@ inline constexpr std::string_view kHelpFooter = R"(
   encx convert - --to utf-8-bom --dry-run
   encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to gb18030 --dry-run
   encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --backup --dry-run
+  encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to iso-8859-1 --dry-run
+  encx convert samples/fixtures/tree/src/main.cpp --from latin-1 --to utf-8 --dry-run
   encx completion bash
   encx man
 

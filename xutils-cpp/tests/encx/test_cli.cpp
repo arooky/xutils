@@ -244,6 +244,20 @@ std::vector<std::byte> read_file_bytes(const std::filesystem::path& p) {
     return b;
 }
 
+void write_bytes(const std::filesystem::path& p, std::initializer_list<unsigned char> bytes) {
+    std::ofstream out(p, std::ios::binary | std::ios::trunc);
+    for (unsigned char c : bytes) {
+        out.put(static_cast<char>(c));
+    }
+}
+
+std::filesystem::path make_temp_dir(const char* prefix) {
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    auto dir = std::filesystem::temp_directory_path() / (std::string(prefix) + "-" + std::to_string(stamp));
+    std::filesystem::create_directories(dir);
+    return dir;
+}
+
 constexpr const char* kMainRel = "samples/fixtures/tree/src/main.cpp";
 
 #ifndef _WIN32
@@ -314,10 +328,10 @@ bool require_unprivileged() {
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.9.1") {
+TEST_CASE("encx -V 输出 encx 0.10.0") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.9.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.10.0") != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.9 示例与退出码") {
@@ -337,6 +351,8 @@ TEST_CASE("--help 含 §2.9 示例与退出码") {
     CHECK(r.out.find(std::string(encx::cli::kExampleFindNotGbk)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleCompletionBash)) != std::string::npos);
     CHECK(r.out.find(std::string(encx::cli::kExampleMan)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleConvertIso88591)) != std::string::npos);
+    CHECK(r.out.find(std::string(encx::cli::kExampleConvertLatin1)) != std::string::npos);
     CHECK(r.out.find("2 用法错误") != std::string::npos);
 }
 
@@ -412,7 +428,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.9.1");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -545,7 +561,7 @@ TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.9.1");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "find");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["not"] == "utf-8");
@@ -736,7 +752,7 @@ TEST_CASE("inspect --control-characters --json 夹具无控制字符") {
     const auto r = run_encx({"inspect", "--json", "--control-characters", kMainRel});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.9.1");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["result"]["files"][0]["has_control_characters"] == false);
     CHECK(j["result"]["files"][0]["control_character_count"] == 0);
 }
@@ -997,7 +1013,7 @@ TEST_CASE("inspect - --json path 为 -") {
     const auto r = run_encx({"inspect", "--json", "-"}, "hello\n");
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.9.1");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["result"]["files"][0]["path"] == "-");
     CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
     CHECK(j["result"]["files"][0]["newline"] == "lf");
@@ -1089,7 +1105,7 @@ TEST_CASE("inspect 四字节 GB18030") {
     const auto r = run_encx({"inspect", "--json", tmp.string()});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.9.1");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["result"]["files"][0]["encoding"] == "gb18030");
     CHECK(j["result"]["files"][0]["binary"] == false);
     std::error_code ec;
@@ -1157,7 +1173,7 @@ TEST_CASE("v0.8 find --not 白名单严格比较") {
         const auto r = run_not(enc, file);
         CHECK(r.exit_code == 0);
         const auto j = nlohmann::json::parse(strip_cr(r.out));
-        CHECK(j["version"] == "0.9.1");
+        CHECK(j["version"] == "0.10.0");
         CHECK(j["ok"] == true);
         CHECK(j["result"]["not"] == canonical);
         CHECK(j["result"]["match_count"] == 0);
@@ -1240,12 +1256,13 @@ TEST_CASE("v0.8 find --not 白名单严格比较") {
     std::filesystem::remove_all(dir, ec);
 }
 
-TEST_CASE("convert --to latin-1 → 退出码 2") {
+TEST_CASE("convert --to latin-1 接受别名并规范为 iso-8859-1") {
     REQUIRE(fixture_exists(kMainRel));
-    const auto r = run_encx({"convert", kMainRel, "--to", "latin-1", "--json"});
-    CHECK(r.exit_code == 2);
+    const auto r = run_encx({"convert", kMainRel, "--to", "latin-1", "--dry-run", "--json"});
+    CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["error"]["code"] == "usage_error");
+    CHECK(j["result"]["files"][0]["encoding_to"] == "iso-8859-1");
+    CHECK(j["result"]["files"][0]["changed"] == false);
 }
 
 TEST_CASE("convert --from/--to gb18030 别名合法") {
@@ -1292,7 +1309,7 @@ TEST_CASE("convert --backup 实写：.bak 字节与原文相同") {
     const auto r = run_encx({"convert", tmp.string(), "--from", "utf-8", "--to", "utf-8-bom", "--backup", "--json"});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.9.1");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["files"][0]["changed"] == true);
     CHECK(!j["result"].contains("backup"));
@@ -1445,7 +1462,7 @@ void expect_top_permission(const std::vector<std::string>& args) {
     const auto jrun = run_encx(json_args);
     REQUIRE(jrun.exit_code == 5);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.9.1");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "permission_denied");
     REQUIRE(j["result"]["files"].is_array());
@@ -1785,9 +1802,9 @@ TEST_CASE("示例 14：man 原始字节与版本") {
     CHECK(r.err.empty());
     CHECK(artifact_bytes(r.out));
     CHECK(r.out == encx::docs::man_page());
-    CHECK(has_text(r.out, ".TH ENCX 1 \"2026-10-22\" \""));
+    CHECK(has_text(r.out, ".TH ENCX 1 \"2026-10-29\" \""));
     CHECK(has_text(r.out, version));
-    CHECK(version == "encx 0.9.1");
+    CHECK(version == "encx 0.10.0");
 }
 
 TEST_CASE("completion zsh 与 pwsh 原始字节") {
@@ -1832,11 +1849,11 @@ TEST_CASE("completion/man 的 help 与 version 仍是帮助和版本") {
     CHECK_FALSE(has_text(man_help.out, ".TH ENCX"));
     const auto ver = run_encx({"completion", "bash", "-V"});
     CHECK(ver.exit_code == 0);
-    CHECK(has_text(strip_cr(ver.out), "encx 0.9.1"));
+    CHECK(has_text(strip_cr(ver.out), "encx 0.10.0"));
     CHECK_FALSE(has_text(ver.out, "_encx_complete"));
     const auto man_ver = run_encx({"man", "--version"});
     CHECK(man_ver.exit_code == 0);
-    CHECK(has_text(strip_cr(man_ver.out), "encx 0.9.1"));
+    CHECK(has_text(strip_cr(man_ver.out), "encx 0.10.0"));
     CHECK_FALSE(has_text(man_ver.out, ".TH ENCX"));
 }
 
@@ -1929,7 +1946,7 @@ TEST_CASE("数据命令 JSON 错误 envelope 保持原样") {
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
-    CHECK(j["version"] == "0.9.1");
+    CHECK(j["version"] == "0.10.0");
     const auto bad_flag = run_encx({"inspect", "--backup", "--json", kMainRel});
     CHECK(bad_flag.exit_code == 2);
     const auto b = nlohmann::json::parse(strip_cr(bad_flag.out));
@@ -1958,7 +1975,8 @@ TEST_CASE("补全与 man 模板覆盖命令面") {
                            "--dry-run",  "--backup"};
     const char* enums[] = {"auto",     "utf-8",      "utf8",       "utf-8-bom", "utf8-bom", "utf-16le",
                            "utf-16-le", "utf16le",    "utf-16be",   "utf-16-be", "utf16be",  "gbk",
-                           "gb18030",   "gb-18030",   "lf",         "crlf",      "cr",       "none",
+                           "gb18030",   "gb-18030",   "iso-8859-1", "latin-1",   "latin1",   "shift-jis",
+                           "shift_jis", "sjis",       "lf",         "crlf",      "cr",       "none",
                            "bash",      "zsh",        "pwsh"};
     for (const char* s : subs) {
         CHECK(has_text(bash, s));
@@ -2010,6 +2028,41 @@ TEST_CASE("补全与 man 模板覆盖命令面") {
     CHECK(has_text(bash, "marker newline-to=lf crlf cr"));
     CHECK(has_text(zsh, "marker newline-to=lf crlf cr"));
     CHECK(has_text(pwsh, "marker expect-newline=lf crlf cr none"));
+    auto first_line = [](std::string_view text, std::string_view needle) {
+        std::size_t pos = 0;
+        while (pos < text.size()) {
+            const auto end = text.find('\n', pos);
+            const auto stop = end == std::string_view::npos ? text.size() : end;
+            const auto line = text.substr(pos, stop - pos);
+            if (line.find(needle) != std::string_view::npos) {
+                return std::string(line);
+            }
+            if (end == std::string_view::npos) {
+                break;
+            }
+            pos = end + 1;
+        }
+        return std::string{};
+    };
+    const auto bash_detect = first_line(bash, "local -a encodings=");
+    const auto bash_convert = first_line(bash, "local -a convert_encodings=");
+    const auto bash_nl_from = first_line(bash, "local -a from_vals=");
+    const auto bash_cv_from = first_line(bash, "local -a convert_from=");
+    CHECK(bash_detect.find("iso-8859-1") == std::string::npos);
+    CHECK(bash_detect.find("shift-jis") == std::string::npos);
+    CHECK(bash_convert.find("iso-8859-1") != std::string::npos);
+    CHECK(bash_convert.find("shift_jis") != std::string::npos);
+    CHECK(bash_nl_from.find("latin-1") == std::string::npos);
+    CHECK(bash_cv_from.find("sjis") != std::string::npos);
+    CHECK(first_line(zsh, "    encodings=").find("iso-8859-1") == std::string::npos);
+    CHECK(first_line(zsh, "    convert_encodings=").find("latin1") != std::string::npos);
+    CHECK(first_line(zsh, "    from_vals=").find("shift-jis") == std::string::npos);
+    CHECK(first_line(pwsh, "    $encodings =").find("iso-8859-1") == std::string::npos);
+    CHECK(first_line(pwsh, "    $convertEncodings =").find("shift-jis") != std::string::npos);
+    CHECK(first_line(pwsh, "    $fromVals =").find("sjis") == std::string::npos);
+    CHECK(first_line(pwsh, "    $convertFrom =").find("latin-1") != std::string::npos);
+    CHECK(has_text(man, "不含 iso-8859-1"));
+    CHECK(has_text(man, "另接受 iso-8859-1"));
     std::string plain;
     for (std::size_t i = 0; i < man.size(); ++i) {
         if (man[i] == '\\' && i + 1 < man.size() && man[i + 1] == '-') {
@@ -2019,4 +2072,226 @@ TEST_CASE("补全与 man 模板覆盖命令面") {
         plain.push_back(man[i]);
     }
     CHECK(plain.find("--") == std::string::npos);
+}
+
+TEST_CASE("示例 15：convert --to iso-8859-1 --dry-run 不改夹具") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto src = repo_path(kMainRel);
+    const auto before = read_file_bytes(src);
+    const auto r = run_encx({"convert", kMainRel, "--from", "utf-8", "--to", "iso-8859-1", "--dry-run"});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).find("unchanged") != std::string::npos);
+    CHECK(strip_cr(r.out).find("iso-8859-1") != std::string::npos);
+    CHECK(read_file_bytes(src) == before);
+}
+
+TEST_CASE("示例 16：convert --from latin-1 --dry-run 不改夹具") {
+    REQUIRE(fixture_exists(kMainRel));
+    const auto src = repo_path(kMainRel);
+    const auto before = read_file_bytes(src);
+    const auto r = run_encx({"convert", kMainRel, "--from", "latin-1", "--to", "utf-8", "--dry-run"});
+    CHECK(r.exit_code == 0);
+    CHECK(strip_cr(r.out).find("unchanged") != std::string::npos);
+    CHECK(strip_cr(r.out).find("utf-8") != std::string::npos);
+    const auto json = run_encx({"convert", kMainRel, "--from", "latin-1", "--to", "utf-8", "--dry-run", "--json"});
+    CHECK(json.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(json.out));
+    CHECK(j["result"]["files"][0]["encoding_from"] == "iso-8859-1");
+    CHECK(j["result"]["files"][0]["encoding_to"] == "utf-8");
+    CHECK(j["result"]["files"][0]["changed"] == false);
+    CHECK(read_file_bytes(src) == before);
+}
+
+TEST_CASE("新编码名只在 convert 合法，其它命令进入 I/O 前退出 2") {
+    const auto missing = (std::filesystem::temp_directory_path() / "encx-v010-missing-no-such.txt").string();
+    std::error_code ec;
+    std::filesystem::remove(missing, ec);
+    const auto expect = run_encx({"inspect", "--expect-encoding", "shift-jis", "--json", missing});
+    CHECK(expect.exit_code == 2);
+    CHECK(nlohmann::json::parse(strip_cr(expect.out))["error"]["code"] == "usage_error");
+    CHECK_FALSE(std::filesystem::exists(missing, ec));
+    const auto nl = run_encx({"newline", "--from", "iso-8859-1", "--to", "lf", "--json", missing});
+    CHECK(nl.exit_code == 2);
+    CHECK(nlohmann::json::parse(strip_cr(nl.out))["error"]["code"] == "usage_error");
+    const auto cp = run_encx({"convert", "--to", "cp932", "--json", missing});
+    CHECK(cp.exit_code == 2);
+    const auto win = run_encx({"convert", "--from", "windows-1252", "--to", "utf-8", "--json", missing});
+    CHECK(win.exit_code == 2);
+    CHECK_FALSE(std::filesystem::exists(missing, ec));
+}
+
+TEST_CASE("ISO-8859-1 显式转换覆盖检测，C1 与形似 BOM 都是内容") {
+    const auto dir = make_temp_dir("encx-v010-latin1");
+    const auto bom = dir / "bom.bin";
+    const auto c1 = dir / "c1.bin";
+    const auto nul = dir / "nul.bin";
+    write_bytes(bom, {0xef, 0xbb, 0xbf});
+    write_bytes(c1, {0x80});
+    write_bytes(nul, {0x00, 0x41});
+    const auto detected = run_encx({"inspect", "--json", bom.string()});
+    CHECK(detected.exit_code == 0);
+    CHECK(nlohmann::json::parse(strip_cr(detected.out))["result"]["files"][0]["encoding"] == "utf-8-bom");
+    const auto converted = run_encx(
+        {"convert", bom.string(), "--from", "LATIN1", "--to", "utf-8", "--json"});
+    CHECK(converted.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(converted.out));
+    CHECK(j["version"] == "0.10.0");
+    CHECK(j["result"]["files"][0]["encoding_from"] == "iso-8859-1");
+    CHECK(j["result"]["files"][0]["encoding_to"] == "utf-8");
+    CHECK(j["result"]["files"][0]["changed"] == true);
+    CHECK_FALSE(j["result"]["files"][0].contains("backup"));
+    const auto after = read_file_bytes(bom);
+    CHECK(after.size() == 6);
+    CHECK(static_cast<unsigned char>(after[0]) == 0xc3);
+    CHECK(static_cast<unsigned char>(after[1]) == 0xaf);
+    const auto c1r = run_encx({"convert", c1.string(), "--from", "iso-8859-1", "--to", "utf-8"});
+    CHECK(c1r.exit_code == 0);
+    const auto c1b = read_file_bytes(c1);
+    CHECK(c1b.size() == 2);
+    CHECK(static_cast<unsigned char>(c1b[0]) == 0xc2);
+    CHECK(static_cast<unsigned char>(c1b[1]) == 0x80);
+    const auto nulr = run_encx({"convert", nul.string(), "--from", "iso-8859-1", "--to", "utf-8", "--json"});
+    CHECK(nulr.exit_code == 0);
+    CHECK(read_file_bytes(nul) == std::vector<std::byte>{std::byte{0x00}, std::byte{0x41}});
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Shift_JIS 实写、不可表示字符失败且不改原件与已有备份") {
+    const auto dir = make_temp_dir("encx-v010-sjis");
+    const auto ok = dir / "a.bin";
+    const auto bad = dir / "euro.txt";
+    const auto bak = std::filesystem::path(bad.string() + ".bak");
+    write_bytes(ok, {0x82, 0xa0});
+    {
+        std::ofstream out(bad, std::ios::binary);
+        const std::string euro = "\u20AC";
+        out.write(euro.data(), static_cast<std::streamsize>(euro.size()));
+    }
+    write_bytes(bak, {'K', 'E', 'E', 'P'});
+    const auto before_bad = read_file_bytes(bad);
+    const auto before_bak = read_file_bytes(bak);
+    const auto good = run_encx({"convert", ok.string(), "--from", "sjis", "--to", "utf-8", "--backup", "--json"});
+    CHECK(good.exit_code == 0);
+    const auto gj = nlohmann::json::parse(strip_cr(good.out));
+    CHECK(gj["result"]["files"][0]["encoding_from"] == "shift-jis");
+    CHECK(gj["result"]["files"][0]["encoding_to"] == "utf-8");
+    const auto written = read_file_bytes(ok);
+    CHECK(written.size() == 3);
+    CHECK(static_cast<unsigned char>(written[0]) == 0xe3);
+    CHECK(static_cast<unsigned char>(written[1]) == 0x81);
+    CHECK(static_cast<unsigned char>(written[2]) == 0x82);
+    const auto ok_bak = read_file_bytes(std::filesystem::path(ok.string() + ".bak"));
+    CHECK(ok_bak.size() == 2);
+    CHECK(static_cast<unsigned char>(ok_bak[0]) == 0x82);
+    CHECK(static_cast<unsigned char>(ok_bak[1]) == 0xa0);
+    const auto failed = run_encx(
+        {"convert", bad.string(), "--from", "utf-8", "--to", "shift-jis", "--backup", "--json"});
+    CHECK(failed.exit_code == 3);
+    const auto fj = nlohmann::json::parse(strip_cr(failed.out));
+    CHECK(fj["error"]["code"] == "decode_error");
+    CHECK(fj["result"]["files"][0]["ok"] == false);
+    CHECK(read_file_bytes(bad) == before_bad);
+    CHECK(read_file_bytes(bak) == before_bak);
+    std::error_code ec;
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(bad.string() + ".encx.tmp"), ec));
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("stdin 转换失败不吐部分结果，dry-run 与 JSON 不吐转换体") {
+    const std::string euro = "\u20AC";
+    const auto failed = run_encx({"convert", "-", "--from", "utf-8", "--to", "iso-8859-1"}, euro);
+    CHECK(failed.exit_code == 3);
+    CHECK(failed.out.empty());
+    CHECK(failed.err.find('?') == std::string::npos);
+    const auto json = run_encx({"convert", "-", "--from", "utf-8", "--to", "shift-jis", "--json"}, euro);
+    CHECK(json.exit_code == 3);
+    CHECK(nlohmann::json::parse(strip_cr(json.out))["error"]["code"] == "decode_error");
+    CHECK(json.out.find('?') == std::string::npos);
+    const std::string body(1, static_cast<char>(0xe9));
+    const auto dry = run_encx({"convert", "-", "--from", "latin-1", "--to", "utf-8", "--dry-run"}, body);
+    CHECK(dry.exit_code == 0);
+    CHECK(strip_cr(dry.out).find("would convert -") != std::string::npos);
+    CHECK(dry.out.find(static_cast<char>(0xc3)) == std::string::npos);
+    const auto filtered = run_encx({"convert", "-", "--from", "iso-8859-1", "--to", "utf-8", "-q"}, body);
+    CHECK(filtered.exit_code == 0);
+    CHECK(filtered.out.size() == 2);
+    CHECK(static_cast<unsigned char>(filtered.out[0]) == 0xc3);
+    CHECK(static_cast<unsigned char>(filtered.out[1]) == 0xa9);
+    const auto verbose = run_encx({"convert", "-", "--from", "iso-8859-1", "--to", "utf-8", "-v"}, body);
+    CHECK(verbose.exit_code == 0);
+    CHECK(verbose.out == filtered.out);
+    CHECK(verbose.err.find("iso-8859-1") != std::string::npos);
+}
+
+TEST_CASE("dry-run 与无变化不改字节和 mtime，目录部分失败保留坏文件") {
+    const auto dir = make_temp_dir("encx-v010-io");
+    const auto same = dir / "same.txt";
+    const auto dry = dir / "dry.bin";
+    const auto good = dir / "good.bin";
+    const auto bad = dir / "bad.bin";
+    const auto skip = dir / "skip.bin";
+    {
+        std::ofstream out(same, std::ios::binary);
+        out << "hi\n";
+    }
+    write_bytes(dry, {0x82, 0xa0});
+    write_bytes(good, {0x82, 0xa0});
+    write_bytes(bad, {0x82});
+    write_bytes(skip, {0x82, 0xa0});
+    const auto old = std::filesystem::file_time_type::clock::now() - std::chrono::hours(48);
+    std::filesystem::last_write_time(same, old);
+    std::filesystem::last_write_time(dry, old);
+    const auto same_before = read_file_bytes(same);
+    const auto dry_before = read_file_bytes(dry);
+    const auto same_mtime = std::filesystem::last_write_time(same);
+    const auto dry_mtime = std::filesystem::last_write_time(dry);
+    const auto unchanged = run_encx(
+        {"convert", same.string(), "--from", "iso-8859-1", "--to", "utf-8", "--backup", "-q"});
+    CHECK(unchanged.exit_code == 0);
+    CHECK(strip_cr(unchanged.out).empty());
+    CHECK(read_file_bytes(same) == same_before);
+    CHECK(std::filesystem::last_write_time(same) == same_mtime);
+    std::error_code ec;
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(same.string() + ".bak"), ec));
+    const auto dry_run = run_encx(
+        {"convert", dry.string(), "--from", "shift-jis", "--to", "utf-8", "--dry-run", "--backup", "-v"});
+    CHECK(dry_run.exit_code == 0);
+    CHECK(strip_cr(dry_run.out).find("would convert") != std::string::npos);
+    CHECK(read_file_bytes(dry) == dry_before);
+    CHECK(std::filesystem::last_write_time(dry) == dry_mtime);
+    CHECK_FALSE(std::filesystem::exists(std::filesystem::path(dry.string() + ".bak"), ec));
+    const auto partial = run_encx({"convert", dir.string(), "--from", "shift-jis", "--to", "utf-8", "--exclude",
+                                   "skip.bin", "--json"});
+    CHECK(partial.exit_code == 3);
+    const auto pj = nlohmann::json::parse(strip_cr(partial.out));
+    CHECK(pj["error"]["code"] == "partial_failure");
+    CHECK(read_file_bytes(bad) == std::vector<std::byte>{std::byte{0x82}});
+    CHECK(read_file_bytes(skip) == (std::vector<std::byte>{std::byte{0x82}, std::byte{0xa0}}));
+    const auto good_after = read_file_bytes(good);
+    CHECK(good_after.size() == 3);
+    CHECK(static_cast<unsigned char>(good_after[0]) == 0xe3);
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("空文件显式 Shift_JIS 无变化，人类轨 quiet 仍沿用既有句子") {
+    const auto dir = make_temp_dir("encx-v010-empty");
+    const auto empty = dir / "empty.bin";
+    const auto text = dir / "text.bin";
+    {
+        std::ofstream out(empty, std::ios::binary);
+    }
+    write_bytes(text, {0xe9});
+    const auto r = run_encx({"convert", empty.string(), "--from", "shift-jis", "--to", "utf-8", "--json"});
+    CHECK(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["files"][0]["changed"] == false);
+    CHECK(j["result"]["files"][0]["encoding_from"] == "shift-jis");
+    CHECK(read_file_bytes(empty).empty());
+    const auto quiet = run_encx({"convert", text.string(), "--from", "latin1", "--to", "utf-8", "-q"});
+    CHECK(quiet.exit_code == 0);
+    CHECK(strip_cr(quiet.out).find("converted ") != std::string::npos);
+    CHECK(strip_cr(quiet.out).find("iso-8859-1") != std::string::npos);
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
 }

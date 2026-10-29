@@ -37,7 +37,8 @@ encx \- 文本编码与换行检查/转换
 \fBconvert\fR / \fBnewline\fR 对真实路径就地改写，对单独 \fB\-\fR 把结果写到 stdout。
 \fBcompletion\fR / \fBman\fR 只向 stdout 输出静态脚本或 roff，不读取业务文件，不转换，不改写换行，不安装 profile。
 .PP
-编码白名单：utf-8、utf8、utf-8-bom、utf8-bom、utf-16le、utf-16-le、utf16le、utf-16be、utf-16-be、utf16be、gbk、gb18030、gb-18030。
+检测白名单（inspect 的 \fB\-\-expect\-encoding\fR、find 的 \fB\-\-not\fR、newline 的 \fB\-\-from\fR）：utf-8、utf8、utf-8-bom、utf8-bom、utf-16le、utf-16-le、utf16le、utf-16be、utf-16-be、utf16be、gbk、gb18030、gb-18030。不含 iso-8859-1、latin-1、latin1、shift-jis、shift_jis、sjis。
+convert 的 \fB\-\-from\fR / \fB\-\-to\fR 在上述名称之外另接受 iso-8859-1（别名 latin-1、latin1）与 shift-jis（别名 shift_jis、sjis）。
 \fBauto\fR 只用于 convert / newline 的 \fB\-\-from\fR。
 newline 的 \fB\-\-to\fR 只有 lf、crlf、cr。
 inspect 的 \fB\-\-expect\-newline\fR 为 lf、crlf、cr、none。
@@ -50,7 +51,7 @@ inspect 的 \fB\-\-expect\-newline\fR 为 lf、crlf、cr、none。
 列出 canonical 编码不等于 \fB\-\-not\fR 的文件。缺省 utf-8。可带 \fB\-\-exclude\fR。
 .TP
 \fBconvert\fR \fIpath\fR...
-白名单转码。\fB\-\-from\fR 默认 auto。\fB\-\-to\fR 必填且不含 auto。可带 \fB\-\-dry\-run\fR、\fB\-\-backup\fR、\fB\-\-exclude\fR。
+白名单转码，并显式接受 iso-8859-1 与 shift-jis。\fB\-\-from\fR 默认 auto。\fB\-\-to\fR 必填且不含 auto。可带 \fB\-\-dry\-run\fR、\fB\-\-backup\fR、\fB\-\-exclude\fR。
 .TP
 \fBnewline\fR \fIpath\fR...
 统一换行。\fB\-\-to\fR 只接受 lf、crlf、cr。\fB\-\-from\fR 默认 auto。可带 \fB\-\-dry\-run\fR、\fB\-\-backup\fR、\fB\-\-exclude\fR。
@@ -88,16 +89,16 @@ inspect 的 \fB\-\-expect\-newline\fR 为 lf、crlf、cr、none。
 可重复。递归时排除相对路径。空模式或非法 glob 退出码 3。
 .TP
 \fB\-\-from\fR \fIauto|encoding\fR
-仅 convert / newline。auto 只出现在这里。
+仅 convert / newline。auto 只出现在这里。convert 另接受 iso-8859-1 与 shift-jis；newline 不接受。
 .TP
 \fB\-\-to\fR \fIvalue\fR
-convert 为目标编码（不含 auto）。newline 只为 lf、crlf、cr。
+convert 为目标编码（不含 auto，另含 iso-8859-1 与 shift-jis）。newline 只为 lf、crlf、cr。
 .TP
 \fB\-\-not\fR \fIencoding\fR
-仅 find。白名单编码，不含 auto。
+仅 find。检测白名单编码，不含 auto、iso-8859-1、shift-jis。
 .TP
 \fB\-\-expect\-encoding\fR \fIencoding\fR
-仅 inspect。不含 auto。
+仅 inspect。检测白名单，不含 auto、iso-8859-1、shift-jis。
 .TP
 \fB\-\-expect\-newline\fR \fIlf|crlf|cr|none\fR
 仅 inspect。
@@ -140,7 +141,7 @@ iconv(1), dos2unix(1)
 )ENCX";
 
 inline std::string man_page() {
-    std::string text = ".TH ENCX 1 \"2026-10-22\" \"encx ";
+    std::string text = ".TH ENCX 1 \"2026-10-29\" \"encx ";
     text += encx::kToolVersion;
     text += "\" \"xutils\"\n";
     text.reserve(text.size() + kManBody.size());

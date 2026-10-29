@@ -372,14 +372,14 @@ output::Report exec_convert(const GlobalOptions& opts, const std::vector<std::st
     }
     std::optional<Encoding> from_enc;
     if (from != "auto") {
-        from_enc = core::parse_encoding(from);
+        from_enc = core::parse_convert_encoding(from);
         if (!from_enc) {
             report.exit_code = core::kExitUsage;
             report.error = output::ErrorInfo{"usage_error", "非法编码名：" + from};
             return report;
         }
     }
-    const auto to_enc = core::parse_encoding(to);
+    const auto to_enc = core::parse_convert_encoding(to);
     if (!to_enc) {
         report.exit_code = core::kExitUsage;
         report.error = output::ErrorInfo{"usage_error", "非法编码名：" + to};

@@ -118,7 +118,9 @@ _encx_complete() {
     done
 
     local -a encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030)
+    local -a convert_encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis)
     local -a from_vals=(auto utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030)
+    local -a convert_from=(auto utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis)
     local -a newline_to=(lf crlf cr)
     local -a expect_nl=(lf crlf cr none)
     local -a shells=(bash zsh pwsh)
@@ -143,7 +145,9 @@ _encx_complete() {
     }
 
     if [[ "$previous" == "--from" ]]; then
-        if [[ "$subcmd" == "convert" || "$subcmd" == "newline" ]]; then
+        if [[ "$subcmd" == "convert" ]]; then
+            _encx_offer "$current" "${convert_from[@]}"
+        elif [[ "$subcmd" == "newline" ]]; then
             _encx_offer "$current" "${from_vals[@]}"
         else
             COMPREPLY=()
@@ -154,7 +158,7 @@ _encx_complete() {
         if [[ "$subcmd" == "newline" ]]; then
             _encx_offer "$current" "${newline_to[@]}"
         elif [[ "$subcmd" == "convert" ]]; then
-            _encx_offer "$current" "${encodings[@]}"
+            _encx_offer "$current" "${convert_encodings[@]}"
         else
             COMPREPLY=()
         fi
@@ -233,10 +237,12 @@ inline constexpr std::string_view kZsh = R"ENCX(# encx zsh 补全脚本（由 `e
 # marker expect-newline=lf crlf cr none
 _encx() {
     emulate -L zsh
-    local -a encodings from_vals newline_to expect_nl shells subcmds
+    local -a encodings convert_encodings from_vals convert_from newline_to expect_nl shells subcmds
     local -a global_opts artifact_opts inspect_opts find_opts convert_opts newline_opts
     encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030)
+    convert_encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis)
     from_vals=(auto utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030)
+    convert_from=(auto utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis)
     newline_to=(lf crlf cr)
     expect_nl=(lf crlf cr none)
     shells=(bash zsh pwsh)
@@ -269,14 +275,16 @@ _encx() {
 
     local -a chosen=()
     if [[ "$prev" == "--from" ]]; then
-        if [[ "$subcmd" == "convert" || "$subcmd" == "newline" ]]; then
+        if [[ "$subcmd" == "convert" ]]; then
+            chosen=("${convert_from[@]}")
+        elif [[ "$subcmd" == "newline" ]]; then
             chosen=("${from_vals[@]}")
         fi
     elif [[ "$prev" == "--to" ]]; then
         if [[ "$subcmd" == "newline" ]]; then
             chosen=("${newline_to[@]}")
         elif [[ "$subcmd" == "convert" ]]; then
-            chosen=("${encodings[@]}")
+            chosen=("${convert_encodings[@]}")
         fi
     elif [[ "$prev" == "--not" && "$subcmd" == "find" ]]; then
         chosen=("${encodings[@]}")
@@ -344,7 +352,9 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
 
     $encodings = @('utf-8','utf8','utf-8-bom','utf8-bom','utf-16le','utf-16-le','utf16le','utf-16be','utf-16-be','utf16be','gbk','gb18030','gb-18030')
+    $convertEncodings = @('utf-8','utf8','utf-8-bom','utf8-bom','utf-16le','utf-16-le','utf16le','utf-16be','utf-16-be','utf16be','gbk','gb18030','gb-18030','iso-8859-1','latin-1','latin1','shift-jis','shift_jis','sjis')
     $fromVals = @('auto','utf-8','utf8','utf-8-bom','utf8-bom','utf-16le','utf-16-le','utf16le','utf-16be','utf-16-be','utf16be','gbk','gb18030','gb-18030')
+    $convertFrom = @('auto','utf-8','utf8','utf-8-bom','utf8-bom','utf-16le','utf-16-le','utf16le','utf-16be','utf-16-be','utf16be','gbk','gb18030','gb-18030','iso-8859-1','latin-1','latin1','shift-jis','shift_jis','sjis')
     $newlineTo = @('lf','crlf','cr')
     $expectNl = @('lf','crlf','cr','none')
     $shells = @('bash','zsh','pwsh')
@@ -419,11 +429,13 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
     $fileMode = $false
     $suppressFiles = $false
     if ($prev -eq '--from') {
-        if ($sub -eq 'convert' -or $sub -eq 'newline') { $cands = $fromVals } else { $cands = @() }
+        if ($sub -eq 'convert') { $cands = $convertFrom }
+        elseif ($sub -eq 'newline') { $cands = $fromVals }
+        else { $cands = @() }
     }
     elseif ($prev -eq '--to') {
         if ($sub -eq 'newline') { $cands = $newlineTo }
-        elseif ($sub -eq 'convert') { $cands = $encodings }
+        elseif ($sub -eq 'convert') { $cands = $convertEncodings }
         else { $cands = @() }
     }
     elseif ($prev -eq '--not' -and $sub -eq 'find') { $cands = $encodings }

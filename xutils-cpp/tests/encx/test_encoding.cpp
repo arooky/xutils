@@ -10,6 +10,7 @@ using encx::core::encode_from_utf8;
 using encx::core::decode_to_utf8;
 using encx::core::Encoding;
 using encx::core::Newline;
+using encx::core::parse_convert_encoding;
 using encx::core::parse_encoding;
 using encx::core::rewrite_newlines;
 
@@ -183,4 +184,158 @@ TEST_CASE("count_control_characters UTF-8 续字节不当 C1") {
     CHECK(encx::core::count_control_characters(c1, Encoding::Utf8) == 1);
     std::vector<std::byte> nul{std::byte{'h'}, std::byte{'i'}, std::byte{0}, std::byte{0x1b}, std::byte{'z'}};
     CHECK(encx::core::count_control_characters(nul, Encoding::Binary) >= 2);
+}
+
+std::vector<std::byte> raw_bytes(std::initializer_list<unsigned char> bytes) {
+    std::vector<std::byte> out;
+    out.reserve(bytes.size());
+    for (unsigned char c : bytes) {
+        out.push_back(std::byte{c});
+    }
+    return out;
+}
+
+bool same_bytes(const std::vector<std::byte>& got, std::initializer_list<unsigned char> expect) {
+    return got == raw_bytes(expect);
+}
+
+TEST_CASE("parse_convert_encoding 只在转换入口接受新名称") {
+    CHECK(parse_convert_encoding("ISO-8859-1") == Encoding::Iso88591);
+    CHECK(parse_convert_encoding("Latin-1") == Encoding::Iso88591);
+    CHECK(parse_convert_encoding("LATIN1") == Encoding::Iso88591);
+    CHECK(parse_convert_encoding("shift-jis") == Encoding::ShiftJis);
+    CHECK(parse_convert_encoding("SHIFT_JIS") == Encoding::ShiftJis);
+    CHECK(parse_convert_encoding("SJIS") == Encoding::ShiftJis);
+    CHECK(parse_convert_encoding("utf-8") == Encoding::Utf8);
+    CHECK_FALSE(parse_encoding("iso-8859-1").has_value());
+    CHECK_FALSE(parse_encoding("shift_jis").has_value());
+    CHECK_FALSE(parse_encoding("sjis").has_value());
+    CHECK_FALSE(parse_convert_encoding("cp932").has_value());
+    CHECK_FALSE(parse_convert_encoding("windows-1252").has_value());
+    CHECK_FALSE(parse_convert_encoding("cp1252").has_value());
+    CHECK_FALSE(parse_convert_encoding("shiftjis").has_value());
+    CHECK_FALSE(parse_convert_encoding("iso8859-1").has_value());
+    CHECK(encx::core::encoding_name(Encoding::Iso88591) == "iso-8859-1");
+    CHECK(encx::core::encoding_name(Encoding::ShiftJis) == "shift-jis");
+    const std::string backend = encx::core::linked_iconv_backend();
+    CHECK((backend == "gnu-libiconv-1.18" || backend == "glibc"));
+}
+
+TEST_CASE("ISO-8859-1 全部 256 字节往返，C1 不是 Windows-1252") {
+    std::vector<std::byte> all(256);
+    for (int i = 0; i < 256; ++i) {
+        all[static_cast<std::size_t>(i)] = std::byte{static_cast<unsigned char>(i)};
+    }
+    const auto decoded = decode_to_utf8(all, Encoding::Iso88591);
+    REQUIRE(decoded.ok);
+    CHECK(static_cast<unsigned char>(decoded.utf8[0]) == 0x00);
+    CHECK(static_cast<unsigned char>(decoded.utf8[0x80]) == 0xc2);
+    CHECK(static_cast<unsigned char>(decoded.utf8[0x81]) == 0x80);
+    CHECK(decoded.utf8.find("\u20AC") == std::string::npos);
+    const auto back = encode_from_utf8(decoded.utf8, Encoding::Iso88591);
+    REQUIRE(back);
+    CHECK(*back == all);
+    CHECK_FALSE(encode_from_utf8("\u20AC", Encoding::Iso88591));
+    CHECK_FALSE(encode_from_utf8("\U0001F600", Encoding::Iso88591));
+    CHECK_FALSE(encode_from_utf8("\U000E0001", Encoding::Iso88591));
+    const auto y = encode_from_utf8("\u00FF", Encoding::Iso88591);
+    REQUIRE(y);
+    CHECK(y->size() == 1);
+    CHECK((*y)[0] == std::byte{0xff});
+}
+
+TEST_CASE("ISO-8859-1 把 NUL 与形似 BOM 的字节当内容") {
+    const auto nul = raw_bytes({0x00, 0x41});
+    CHECK(detect(nul).encoding == Encoding::Binary);
+    const auto decoded_nul = decode_to_utf8(nul, Encoding::Iso88591);
+    REQUIRE(decoded_nul.ok);
+    CHECK(decoded_nul.utf8.size() == 2);
+    CHECK(decoded_nul.utf8[0] == '\0');
+    CHECK(decoded_nul.utf8[1] == 'A');
+    const auto bom = raw_bytes({0xef, 0xbb, 0xbf});
+    CHECK(detect(bom).encoding == Encoding::Utf8Bom);
+    const auto decoded_bom = decode_to_utf8(bom, Encoding::Iso88591);
+    REQUIRE(decoded_bom.ok);
+    CHECK(decoded_bom.utf8 == "\u00EF\u00BB\u00BF");
+    const auto back = encode_from_utf8(decoded_bom.utf8, Encoding::Iso88591);
+    REQUIRE(back);
+    CHECK(*back == bom);
+    const auto as_utf8 = encode_from_utf8(decoded_bom.utf8, Encoding::Utf8);
+    REQUIRE(as_utf8);
+    CHECK(same_bytes(*as_utf8, {0xc3, 0xaf, 0xc2, 0xbb, 0xc2, 0xbf}));
+}
+
+TEST_CASE("显式 Shift_JIS 不改变自动检测") {
+    const auto kana = raw_bytes({0x82, 0xa0});
+    CHECK(detect(kana).encoding == Encoding::Gbk);
+    CHECK(detect(raw_bytes({0x80})).encoding == Encoding::Unknown);
+    CHECK(detect(raw_bytes({0xff})).encoding == Encoding::Unknown);
+    CHECK_FALSE(encx::core::is_text_encoding(Encoding::Iso88591));
+    CHECK_FALSE(encx::core::is_text_encoding(Encoding::ShiftJis));
+}
+
+TEST_CASE("Shift_JIS 日文、半角假名与非法序列") {
+    const auto a = encode_from_utf8("\u3042", Encoding::ShiftJis);
+    REQUIRE(a);
+    CHECK(same_bytes(*a, {0x82, 0xa0}));
+    const auto kata = encode_from_utf8("\u30A2", Encoding::ShiftJis);
+    REQUIRE(kata);
+    CHECK(same_bytes(*kata, {0x83, 0x41}));
+    const auto kanji = encode_from_utf8("\u4E9C", Encoding::ShiftJis);
+    REQUIRE(kanji);
+    CHECK(same_bytes(*kanji, {0x88, 0x9f}));
+    const auto hi = encode_from_utf8("\u65E5", Encoding::ShiftJis);
+    REQUIRE(hi);
+    CHECK(same_bytes(*hi, {0x93, 0xfa}));
+    const auto half = encode_from_utf8("\uFF71", Encoding::ShiftJis);
+    REQUIRE(half);
+    CHECK(same_bytes(*half, {0xb1}));
+    CHECK(half->size() == 1);
+    CHECK_FALSE(decode_to_utf8(raw_bytes({0x82}), Encoding::ShiftJis).ok);
+    CHECK_FALSE(decode_to_utf8(raw_bytes({0x82, 0x00}), Encoding::ShiftJis).ok);
+    CHECK_FALSE(decode_to_utf8(raw_bytes({0x82, 0x7f}), Encoding::ShiftJis).ok);
+    CHECK_FALSE(decode_to_utf8(raw_bytes({0x87, 0x40}), Encoding::ShiftJis).ok);
+    CHECK_FALSE(decode_to_utf8(raw_bytes({0xed, 0x40}), Encoding::ShiftJis).ok);
+    CHECK_FALSE(decode_to_utf8(raw_bytes({0xfa, 0x40}), Encoding::ShiftJis).ok);
+    CHECK_FALSE(encode_from_utf8("\U0001F600", Encoding::ShiftJis));
+    CHECK_FALSE(encode_from_utf8("\u20AC", Encoding::ShiftJis));
+    CHECK_FALSE(encode_from_utf8("\U000E0001", Encoding::ShiftJis));
+    CHECK_FALSE(encode_from_utf8("\uFFFD", Encoding::ShiftJis));
+}
+
+TEST_CASE("Shift_JIS 反斜杠日元、上划线与波浪号按链接后端可逆") {
+    const auto yen = encode_from_utf8("\u00A5", Encoding::ShiftJis);
+    REQUIRE(yen);
+    CHECK(same_bytes(*yen, {0x5c}));
+    const auto yen_back = decode_to_utf8(*yen, Encoding::ShiftJis);
+    REQUIRE(yen_back.ok);
+    CHECK(yen_back.utf8 == "\u00A5");
+    const auto over = encode_from_utf8("\u203E", Encoding::ShiftJis);
+    REQUIRE(over);
+    CHECK(same_bytes(*over, {0x7e}));
+    CHECK(decode_to_utf8(raw_bytes({0x5c}), Encoding::ShiftJis).utf8 == "\u00A5");
+    CHECK(decode_to_utf8(raw_bytes({0x7e}), Encoding::ShiftJis).utf8 == "\u203E");
+    CHECK_FALSE(encode_from_utf8("\\", Encoding::ShiftJis));
+    CHECK_FALSE(encode_from_utf8("~", Encoding::ShiftJis));
+    const auto wave = encode_from_utf8("\u301C", Encoding::ShiftJis);
+    REQUIRE(wave);
+    CHECK(same_bytes(*wave, {0x81, 0x60}));
+    const auto bar = encode_from_utf8("\u2015", Encoding::ShiftJis);
+    REQUIRE(bar);
+    CHECK(same_bytes(*bar, {0x81, 0x5c}));
+    CHECK_FALSE(encode_from_utf8("\uFF5E", Encoding::ShiftJis));
+    CHECK_FALSE(encode_from_utf8("\u2014", Encoding::ShiftJis));
+    const std::string backend = encx::core::linked_iconv_backend();
+    const auto ud = raw_bytes({0xf0, 0x40});
+    const auto ud_dec = decode_to_utf8(ud, Encoding::ShiftJis);
+    if (backend == "gnu-libiconv-1.18") {
+        REQUIRE(ud_dec.ok);
+        CHECK(ud_dec.utf8 == "\uE000");
+        const auto ud_enc = encode_from_utf8(ud_dec.utf8, Encoding::ShiftJis);
+        REQUIRE(ud_enc);
+        CHECK(*ud_enc == ud);
+    } else {
+        CHECK(backend == "glibc");
+        CHECK_FALSE(ud_dec.ok);
+    }
 }
