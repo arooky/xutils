@@ -1,9 +1,27 @@
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Timex;
 
 /// <summary>单轮计时结果（JSON schema：run, duration_ms, exit_code, resources）。run 为 1 起的轮次序号；resources 为可空资源快照（未开 --resources 或平台不支持采集时为 null）。</summary>
 internal sealed record RunTiming(int Run, double DurationMs, int ExitCode, ResourceSnapshot? Resources = null);
+
+/// <summary>
+/// 单轮测量的内部结果。<see cref="RunTiming.DurationMs"/> 已按输出契约保留三位小数；
+/// <see cref="UnroundedMilliseconds"/> 只用于自动采样的累计预算，不进入 JSON。
+/// </summary>
+internal readonly record struct MeasuredRun(RunTiming Timing, double UnroundedMilliseconds);
+
+/// <summary>
+/// 自动采样摘要（JSON：min_time_ms, max_runs, elapsed_ms, target_met, stop_reason）。
+/// 未开启时不出现在结果里。elapsed 是未舍入累计再保留三位小数，不是 statistics.total_ms。
+/// </summary>
+internal sealed record SamplingSummary(
+    double MinTimeMs,
+    int MaxRuns,
+    double ElapsedMs,
+    bool TargetMet,
+    string StopReason);
 
 /// <summary>
 /// 计时轮次的统计摘要（JSON schema：count, min_ms, max_ms, avg_ms, median_ms, stddev_ms, total_ms, p95_ms, p99_ms）。
@@ -16,16 +34,18 @@ internal sealed record TimingStatistics(
     double? P95Ms = null, double? P99Ms = null, int NonzeroRuns = 0);
 
 /// <summary>
-/// timex 的 result（JSON schema：command, runs, warmup_runs, timings[], statistics, resources, environment）。
+/// timex 的 result（JSON schema：command, runs, warmup_runs, timings[], statistics, resources, environment，以及可选 sampling）。
 /// 人类轨与机器轨共用该数据模型（conventions §3.1：禁止两套逻辑）。
 /// resources 为顶层可空聚合（CPU 取各轮平均、峰值类取各轮最大；未开 --resources 或平台不支持采集时为 null）。
 /// environment 为环境快照（JSON 轨恒定输出；由 Cli 层采集注入，Core 不读环境）。
+/// sampling 仅自动采样时非 null；序列化时省略 null，避免未开启的成功 JSON 多出一个键。
 /// </summary>
 internal sealed record TimexResult(
     string Command, int Runs, int WarmupRuns,
     IReadOnlyList<RunTiming> Timings, TimingStatistics Statistics,
     ResourceSnapshot? Resources = null,
-    EnvironmentDto? Environment = null)
+    EnvironmentDto? Environment = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] SamplingSummary? Sampling = null)
 {
     /// <summary>
     /// 人类轨报告：单轮时为紧凑三行（命令 / 耗时 / 退出码），多轮时为逐轮表格 + 统计摘要。
@@ -80,12 +100,33 @@ internal sealed record TimexResult(
                 sb.Append($"  {row.Name.PadRight(8)}{rendered.PadLeft(width)} {unit}\n");
             }
         }
+        AppendSampling(sb, color);
         AppendResources(sb, color, resourcesRequested);
         if (showEnvironment && Environment is not null)
         {
             AppendEnvironment(sb, color);
         }
         return sb.ToString().TrimEnd('\n');
+    }
+
+    /// <summary>
+    /// 自动采样段：目标、实际累计、是否达标、停止原因。与 <see cref="Sampling"/> 同源；未开启时不输出。
+    /// 毫秒展示保留一位小数，与人类轨其他耗时列一致。
+    /// </summary>
+    private void AppendSampling(StringBuilder sb, bool color)
+    {
+        if (Sampling is null)
+        {
+            return;
+        }
+
+        SamplingSummary sampling = Sampling;
+        int width = Math.Max(FormatMs(sampling.MinTimeMs).Length, FormatMs(sampling.ElapsedMs).Length);
+        sb.Append($"\n{Label("Sampling:", color)}\n");
+        sb.Append($"  {"target".PadRight(8)}{FormatMs(sampling.MinTimeMs).PadLeft(width)} ms\n");
+        sb.Append($"  {"elapsed".PadRight(8)}{FormatMs(sampling.ElapsedMs).PadLeft(width)} ms\n");
+        sb.Append($"  {"met".PadRight(8)}{(sampling.TargetMet ? "yes" : "no")}\n");
+        sb.Append($"  {"stop".PadRight(8)}{sampling.StopReason}\n");
     }
 
     /// <summary>

@@ -67,7 +67,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Success, r.Exit);
-        Assert.Equal("timex 0.4.1\n", r.StdOut);
+        Assert.Equal("timex 0.5.0\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
@@ -80,6 +80,7 @@ public class CliTests
     [InlineData("timex --runs 10 --resources -- dotnet build")]
     [InlineData("timex --runs 30 --json -- dotnet test")]
     [InlineData("timex --runs 5 --exclude-failures -- flaky-cmd")]
+    [InlineData("timex --min-time 2s --max-runs 20 -- dotnet build")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -108,6 +109,8 @@ public class CliTests
         Assert.Contains("--timeout", r.StdOut);
         Assert.Contains("--json", r.StdOut);
         Assert.Contains("--exclude-failures", r.StdOut);
+        Assert.Contains("--min-time", r.StdOut);
+        Assert.Contains("--max-runs", r.StdOut);
     }
 
     // ---- 单轮计时：人类轨紧凑三行 ----
@@ -144,7 +147,7 @@ public class CliTests
 
         JsonElement root = Envelope(r.StdOut);
         Assert.Equal("timex", root.GetProperty("tool").GetString());
-        Assert.Equal("0.4.1", root.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", root.GetProperty("version").GetString());
         Assert.Equal("timex", root.GetProperty("command").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("error").ValueKind);
@@ -158,6 +161,7 @@ public class CliTests
         Assert.Equal(0, timings[0].GetProperty("exit_code").GetInt32());
         Assert.True(timings[0].GetProperty("duration_ms").GetDouble() > 0);
         Assert.Equal(1, result.GetProperty("statistics").GetProperty("count").GetInt32());
+        Assert.False(result.TryGetProperty("sampling", out _), "未开启自动采样时不得写出 sampling");
     }
 
     [Fact]
@@ -627,7 +631,8 @@ public class CliTests
     [Fact]
     public void VeryVerbose_Resources_PrintsPerRunDiagnostic()
     {
-        CliResult r = Run(WithEcho("-vv", "--no-color", "--resources"));
+        // Brief 而非 echo：Linux 的 VmHWM 要在进程仍存活时采到；瞬间命令会漏采，诊断变成「未创新高」且不含 MiB。
+        CliResult r = Run(WithCommand(Fixtures.Brief, "-vv", "--no-color", "--resources"));
         Assert.Equal(ExitCodes.Success, r.Exit);
         if (!ResourceSnapshot.PlatformSupported)
         {
@@ -900,6 +905,131 @@ public class CliTests
         Assert.Equal(ExitCodes.Success, r.Exit);
         Assert.Contains("nonzero", r.StdOut);
         Assert.Contains("5 轮以非 0 退出", r.StdErr);
+    }
+
+    // ---- v0.5 自动采样：选项校验（启动子进程前失败）与双轨形状 ----
+
+    [Fact]
+    public void Sampling_MissingPair_Exit2_DoesNotStart()
+    {
+        CliResult r = Run(["--min-time", "1s", "--no-color", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Equal("", r.StdOut);
+        Assert.Contains("必须同时指定", r.StdErr);
+    }
+
+    [Fact]
+    public void Sampling_OnlyMaxRuns_Exit2()
+    {
+        CliResult r = Run(["--max-runs", "3", "--no-color", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("必须同时指定", r.StdErr);
+    }
+
+    [Fact]
+    public void Sampling_DuplicateMinTime_Exit2()
+    {
+        CliResult r = Run(["--min-time", "1s", "--min-time", "2s", "--max-runs", "3", "--no-color", "--", .. Fixtures.Echo.Tokens()]);
+        // 重复选项由解析器在进入动作前拒绝，退出码仍是 2，且不会启动命令。
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Equal("", r.StdOut);
+        Assert.Contains("--min-time", r.StdErr);
+    }
+
+    [Fact]
+    public void Sampling_ConflictsWithExplicitRuns_Exit2()
+    {
+        CliResult r = Run(["--runs", "2", "--min-time", "1s", "--max-runs", "3", "--no-color", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Contains("互斥", r.StdErr);
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("0s")]
+    [InlineData("abc")]
+    public void Sampling_InvalidMinTime_Exit3(string duration)
+    {
+        CliResult r = Run(["--json", "--min-time", duration, "--max-runs", "3", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        Assert.Equal("invalid_duration", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
+    }
+
+    [Theory]
+    [InlineData("0")]
+    [InlineData("100001")]
+    [InlineData("abc")]
+    [InlineData("-1")]
+    [InlineData("1.5")]
+    public void Sampling_InvalidMaxRuns_Exit3(string runs)
+    {
+        CliResult r = Run(["--json", "--min-time", "1s", "--max-runs", runs, "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.InvalidInput, r.Exit);
+        JsonElement error = Envelope(r.StdOut).GetProperty("error");
+        Assert.Equal("invalid_max_runs", error.GetProperty("code").GetString());
+        Assert.Contains(runs, error.GetProperty("message").GetString());
+    }
+
+    [Fact]
+    public void Sampling_HelpExampleShape_StopsOnMaxRuns_HumanAndQuiet()
+    {
+        // §2.3 示例即契约：形态与 `--min-time 2s --max-runs 20` 相同。echo 远短于 60m，故停在上限。
+        CliResult human = Run(["--no-color", "--min-time", "60m", "--max-runs", "2", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Success, human.Exit);
+        Assert.Contains("Sampling:", human.StdOut);
+        Assert.Contains("target", human.StdOut);
+        Assert.Contains("elapsed", human.StdOut);
+        Assert.Contains("met", human.StdOut);
+        Assert.Contains("no", human.StdOut);
+        Assert.Contains("max_runs", human.StdOut);
+        Assert.Contains("Runs: 2", human.StdOut);
+
+        CliResult quiet = Run(["-q", "--min-time", "60m", "--max-runs", "2", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Success, quiet.Exit);
+        string line = Assert.Single(quiet.StdOut.TrimEnd('\n').Split('\n'));
+        Assert.True(double.TryParse(line, out _), $"quiet 应只剩平均毫秒数，实际 '{line}'");
+        Assert.DoesNotContain("Sampling:", quiet.StdOut);
+        Assert.DoesNotContain("max_runs", quiet.StdOut);
+    }
+
+    [Fact]
+    public void Sampling_Json_ReportsBudgetAndOmitsNothingInsideSampling()
+    {
+        CliResult r = Run(["--json", "--min-time", "60m", "--max-runs", "2", "--warmup", "1", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(2, result.GetProperty("runs").GetInt32());
+        Assert.Equal(1, result.GetProperty("warmup_runs").GetInt32());
+        Assert.Equal(2, result.GetProperty("timings").GetArrayLength());
+        JsonElement sampling = result.GetProperty("sampling");
+        Assert.Equal(3_600_000, sampling.GetProperty("min_time_ms").GetDouble());
+        Assert.Equal(2, sampling.GetProperty("max_runs").GetInt32());
+        Assert.False(sampling.GetProperty("target_met").GetBoolean());
+        Assert.Equal("max_runs", sampling.GetProperty("stop_reason").GetString());
+        Assert.True(sampling.GetProperty("elapsed_ms").GetDouble() > 0);
+    }
+
+    [Fact]
+    public void Sampling_Verbose_NamesTargetInsteadOfFixedRuns()
+    {
+        CliResult r = Run(["-v", "--no-color", "--min-time", "2s", "--max-runs", "20", "--", .. Fixtures.Echo.Tokens()]);
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        Assert.Contains("自动采样 目标 2s，最多 20 轮", r.StdErr);
+        Assert.DoesNotContain("计时 1 轮", r.StdErr);
+    }
+
+    [Fact]
+    public void Sampling_ExcludeFailures_DoesNotAddSuccessfulRuns()
+    {
+        CliResult r = Run(["--json", "--min-time", "60m", "--max-runs", "3", "--exclude-failures", "--", .. Fixtures.ExitThree.Tokens()]);
+        Assert.Equal(ExitCodes.Success, r.Exit);
+        JsonElement result = Envelope(r.StdOut).GetProperty("result");
+        Assert.Equal(3, result.GetProperty("runs").GetInt32());
+        Assert.Equal(3, result.GetProperty("timings").GetArrayLength());
+        Assert.Equal(0, result.GetProperty("statistics").GetProperty("count").GetInt32());
+        Assert.Equal(3, result.GetProperty("statistics").GetProperty("nonzero_runs").GetInt32());
+        Assert.Equal("max_runs", result.GetProperty("sampling").GetProperty("stop_reason").GetString());
+        Assert.False(result.GetProperty("sampling").GetProperty("target_met").GetBoolean());
     }
 }
 

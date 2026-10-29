@@ -1,5 +1,8 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
 
 namespace Timex;
 
@@ -10,6 +13,55 @@ namespace Timex;
 /// </summary>
 internal static class CommandTimer
 {
+    /// <summary>当前正在等待的被计时进程。关闭控制台等无法继续跑托管代码的信号仍同步终止它。</summary>
+    private static Process? _liveChild;
+
+    private static readonly object _liveChildGate = new();
+
+    /// <summary>Ctrl+C / Ctrl+Break。由计时线程观察后走既有终止路径，避免在控制台线程里 Kill 卡住。</summary>
+    private static readonly CancellationTokenSource _consoleCancel = new();
+
+    static CommandTimer()
+    {
+        // 吞掉 Ctrl+C 时必须同时取消令牌，否则进程会停在等待里。
+        Console.CancelKeyPress += static (_, e) =>
+        {
+            e.Cancel = true;
+            _consoleCancel.Cancel();
+        };
+        // Native AOT 上托管事件可能来不及跑。Windows 对 Ctrl+C/Break 返回已处理，让计时线程清理后以 1 退出。
+        if (OperatingSystem.IsWindows())
+        {
+            InstallWindowsCtrlHandler();
+        }
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static void InstallWindowsCtrlHandler() => WindowsCtrl.Install();
+
+    [SupportedOSPlatform("windows")]
+    private static class WindowsCtrl
+    {
+        internal static unsafe void Install() => SetConsoleCtrlHandler(&OnConsoleCtrl, true);
+
+        [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+        private static int OnConsoleCtrl(uint ctrlType)
+        {
+            _consoleCancel.Cancel();
+            // 0 = CTRL_C_EVENT，1 = CTRL_BREAK_EVENT。返回已处理，避免运行时先拆掉本进程。
+            if (ctrlType is 0 or 1)
+            {
+                return 1;
+            }
+
+            KillLiveChild();
+            return 0;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static unsafe extern bool SetConsoleCtrlHandler(delegate* unmanaged[Stdcall]<uint, int> handler, [MarshalAs(UnmanagedType.Bool)] bool add);
+    }
+
     /// <summary>
     /// 资源采集轮询间隔上限（毫秒）：仅 --resources 且 Windows 时生效。轮询从 1ms 起指数退避至此上限：
     /// 早期密集采样以捕获短命命令的存活期峰值，后期退避以降低长命命令的采样开销
@@ -21,10 +73,24 @@ internal static class CommandTimer
     /// 执行单轮并计时：Stopwatch 包裹 Process.Start() 与 WaitForExitAsync()，
     /// 因此耗时含进程创建开销（与用户在 shell 中感知的时间一致）。
     /// 超时（--timeout）触发时终止整个进程树并抛 <see cref="TimexException.Timeout"/>（退出码 124）。
+    /// 返回值的 <see cref="RunTiming.DurationMs"/> 已保留三位小数。
     /// </summary>
     /// <param name="runIndex">轮次序号（1 起）；预热轮次传 0，其结果不纳入统计。</param>
     /// <param name="collectResources">是否采集资源快照（Windows/Linux/macOS 生效，其余平台为 null）。</param>
     internal static async Task<RunTiming> ExecuteOnceAsync(
+        string fileName, string[] args, TimeSpan? timeout, int runIndex, CancellationToken ct,
+        bool collectResources = false)
+    {
+        MeasuredRun measured = await ExecuteOnceMeasuredAsync(
+            fileName, args, timeout, runIndex, ct, collectResources);
+        return measured.Timing;
+    }
+
+    /// <summary>
+    /// 与 <see cref="ExecuteOnceAsync"/> 相同的单轮执行，额外保留未舍入毫秒供自动采样累计。
+    /// 输出契约仍只使用已舍入的 <see cref="RunTiming.DurationMs"/>。
+    /// </summary>
+    internal static async Task<MeasuredRun> ExecuteOnceMeasuredAsync(
         string fileName, string[] args, TimeSpan? timeout, int runIndex, CancellationToken ct,
         bool collectResources = false)
     {
@@ -35,12 +101,13 @@ internal static class CommandTimer
         }
 
         using var process = new Process { StartInfo = startInfo };
-        // 超时轮：与外部取消令牌联动，两者任一触发都走同一终止路径
-        using CancellationTokenSource? timeoutSource = timeout is null
-            ? null
-            : CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeoutSource?.CancelAfter(timeout!.Value);
-        CancellationToken effective = timeoutSource?.Token ?? ct;
+        // 超时、调用方取消、控制台取消共用这一轮的等待令牌。控制台取消不算超时。
+        using var activity = CancellationTokenSource.CreateLinkedTokenSource(ct, _consoleCancel.Token);
+        if (timeout is not null)
+        {
+            activity.CancelAfter(timeout.Value);
+        }
+        CancellationToken effective = activity.Token;
 
         // 资源采集平台闸门（三路分派）：Windows 需在进程存活期轮询采样峰值内存（退出后 .NET 关闭查询句柄不可读，见 ResourceSnapshot）；
         // Linux/macOS 走 getrusage(RUSAGE_CHILDREN) 差值法（POSIX 保证 wait 返回前 rusage 已折入，无需轮询，仍走普通 WaitForExitAsync）；
@@ -81,7 +148,9 @@ internal static class CommandTimer
             throw TimexException.CommandFailed(fileName, e.Message);
         }
 
-        // 等待退出：Windows/Linux 资源采集走轮询分支（峰值只能在存活期读出），其余情形走 WaitForExitAsync
+        // 等待退出：Windows/Linux 资源采集走轮询分支（峰值只能在存活期读出），其余情形走 WaitForExitAsync。
+        // 控制台取消处理函数与下面的 catch 共用同一终止方法；处理函数返回后进程仍会退出。
+        Track(process);
         try
         {
             if (windowsPolling || linuxPolling)
@@ -118,9 +187,17 @@ internal static class CommandTimer
         catch (OperationCanceledException)
         {
             KillProcessTree(process);
-            // 外部取消（Ctrl+C）交由上层处理；否则为超时
-            ct.ThrowIfCancellationRequested();
-            throw TimexException.Timeout(fileName, timeout!.Value);
+            // 调用方或控制台取消交由上层返回 1；只有到点的 --timeout 才是 124
+            if (timeout is not null && !ct.IsCancellationRequested && !_consoleCancel.IsCancellationRequested)
+            {
+                throw TimexException.Timeout(fileName, timeout.Value);
+            }
+
+            throw;
+        }
+        finally
+        {
+            Untrack(process);
         }
         stopwatch.Stop();
         // Unix 后快照：WaitForExitAsync 返回即子进程已被收割，其 rusage 已折入 RUSAGE_CHILDREN。
@@ -141,37 +218,90 @@ internal static class CommandTimer
         {
             resources = resources with { MaxRssBytes = linuxPeakRss };
         }
-        // 毫秒保留三位小数：避免机器轨输出十余位无意义精度
-        return new RunTiming(runIndex, Math.Round(stopwatch.Elapsed.TotalMilliseconds, 3), process.ExitCode, resources);
+        // 对外耗时保留三位小数；自动采样预算使用未舍入值，避免把已舍入的 duration_ms 再累加。
+        double unroundedMs = stopwatch.Elapsed.TotalMilliseconds;
+        return new MeasuredRun(
+            new RunTiming(runIndex, Math.Round(unroundedMs, 3), process.ExitCode, resources),
+            unroundedMs);
     }
+
+    /// <summary>
+    /// 可替换的单轮执行器（测试注入确定性耗时）。生产路径为 <see cref="ExecuteOnceMeasuredAsync"/>。
+    /// 参数：轮次序号、是否采集资源、取消令牌。
+    /// </summary>
+    internal delegate Task<MeasuredRun> RunInvoker(int runIndex, bool collectResources, CancellationToken cancellationToken);
 
     /// <summary>
     /// 执行“预热轮 + 计时轮”：预热轮照常执行（含超时约束）但不纳入 Timings，也不采集资源
     /// （其结果本就被丢弃，省去被丢弃的存活期轮询开销，也不影响计时轮的采集），
     /// 计时轮按序收集后交 <see cref="ComputeStatistics"/> 汇总。
+    /// <paramref name="sampling"/> 非 null 时忽略 <paramref name="runs"/>，按未舍入累计或轮次上限停止。
     /// </summary>
     internal static async Task<TimexResult> ExecuteAsync(
         string fileName, string[] args, int runs, int warmup,
         TimeSpan? timeout, CancellationToken ct, bool collectResources = false,
         Action<RunTiming>? onRunCompleted = null,
         EnvironmentDto? environment = null,
-        bool excludeFailures = false)
+        bool excludeFailures = false,
+        SamplingBudget? sampling = null,
+        RunInvoker? run = null)
     {
+        Task<MeasuredRun> Invoke(int runIndex, bool collect, CancellationToken token)
+            => run is null
+                ? ExecuteOnceMeasuredAsync(fileName, args, timeout, runIndex, token, collect)
+                : run(runIndex, collect, token);
+
         for (int i = 0; i < warmup; i++)
         {
-            await ExecuteOnceAsync(fileName, args, timeout, runIndex: 0, ct, collectResources: false);
+            // 取消落在两轮之间时不再启动下一轮（含预热之后的第一轮测量）
+            ct.ThrowIfCancellationRequested();
+            await Invoke(0, collect: false, ct);
         }
-        var timings = new List<RunTiming>(runs);
-        for (int i = 0; i < runs; i++)
+
+        int capacity = sampling?.MaxRuns ?? runs;
+        var timings = new List<RunTiming>(capacity);
+        double elapsedUnrounded = 0;
+        SamplingSummary? samplingSummary = null;
+        if (sampling is null)
         {
-            RunTiming timing = await ExecuteOnceAsync(fileName, args, timeout, runIndex: i + 1, ct, collectResources);
-            timings.Add(timing);
-            // 每轮结束回调（供 -vv 实时资源诊断等）：Core 不做 I/O，仅将本轮结果回传给调用方
-            onRunCompleted?.Invoke(timing);
+            for (int i = 0; i < runs; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                MeasuredRun measured = await Invoke(i + 1, collectResources, ct);
+                timings.Add(measured.Timing);
+                onRunCompleted?.Invoke(measured.Timing);
+            }
         }
+        else
+        {
+            string? stopReason = null;
+            for (int i = 0; i < sampling.MaxRuns; i++)
+            {
+                ct.ThrowIfCancellationRequested();
+                MeasuredRun measured = await Invoke(i + 1, collectResources, ct);
+                timings.Add(measured.Timing);
+                onRunCompleted?.Invoke(measured.Timing);
+                // 预算只加未舍入毫秒，不用已经保留三位小数的 DurationMs
+                elapsedUnrounded += measured.UnroundedMilliseconds;
+                SamplingDecision decision = SamplingPolicy.Decide(
+                    elapsedUnrounded, timings.Count, sampling.MinTimeMs, sampling.MaxRuns);
+                if (decision.Stop)
+                {
+                    stopReason = decision.Reason;
+                    break;
+                }
+            }
+
+            samplingSummary = SamplingPolicy.Summarize(
+                sampling, elapsedUnrounded, stopReason ?? SamplingPolicy.StopMaxRuns);
+        }
+
         // 顶层资源聚合（peak 取 max、CPU 取 avg）；未采集或全为 null 时聚合为 null（schema 形状稳定）
         ResourceSnapshot? aggregate = ResourceSnapshot.Aggregate(timings.Select(t => t.Resources));
-        return new TimexResult(FormatCommand(fileName, args), runs, warmup, timings, ComputeStatistics(timings, excludeFailures), aggregate, environment);
+        int reportedRuns = sampling is null ? runs : timings.Count;
+        return new TimexResult(
+            FormatCommand(fileName, args), reportedRuns, warmup, timings,
+            ComputeStatistics(timings, excludeFailures), aggregate, environment, samplingSummary);
     }
 
     /// <summary>
@@ -243,6 +373,40 @@ internal static class CommandTimer
     /// 超时终止：连带子进程一并杀死（被计时命令常为 shell/构建器，只杀父进程会留下孤儿）。
     /// 进程已退出或句柄失效属于竞态常态，忽略即可。
     /// </summary>
+    private static void Track(Process process)
+    {
+        lock (_liveChildGate)
+        {
+            _liveChild = process;
+        }
+    }
+
+    private static void Untrack(Process process)
+    {
+        lock (_liveChildGate)
+        {
+            if (ReferenceEquals(_liveChild, process))
+            {
+                _liveChild = null;
+            }
+        }
+    }
+
+    /// <summary>控制台取消线程调用：不持锁等待，避免和计时线程互相卡住。</summary>
+    private static void KillLiveChild()
+    {
+        Process? process;
+        lock (_liveChildGate)
+        {
+            process = _liveChild;
+        }
+
+        if (process is not null)
+        {
+            KillProcessTree(process);
+        }
+    }
+
     private static void KillProcessTree(Process process)
     {
         try

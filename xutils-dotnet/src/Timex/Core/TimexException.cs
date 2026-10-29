@@ -17,11 +17,15 @@ internal sealed class TimexException(string code, string message, int exitCode) 
     internal static TimexException CommandFailed(string cmd, string reason)
         => new("command_failed", $"failed to start command '{cmd}': {reason}", ExitCodes.Failure);
 
-    /// <summary>--timeout 时长格式非法，或单段/累计超出 TimeSpan → 退出码 3。</summary>
+    /// <summary>--timeout / --min-time 时长格式非法，或单段/累计超出 TimeSpan → 退出码 3。</summary>
     internal static TimexException InvalidDuration(string input)
         => new("invalid_duration", $"invalid duration '{input}': expected forms like 500ms, 5s, 1.5s, 1m, 1m30s", ExitCodes.InvalidInput);
 
-    /// <summary>用法错误（缺少命令、--runs / --warmup 取值非法）→ 退出码 2。</summary>
+    /// <summary>--max-runs 不是 1..100000 的整数 → 退出码 3。</summary>
+    internal static TimexException InvalidMaxRuns(string input)
+        => new("invalid_max_runs", $"invalid --max-runs '{input}': expected an integer from 1 to 100000", ExitCodes.InvalidInput);
+
+    /// <summary>用法错误（缺少命令、--runs / --warmup 取值非法、采样选项缺项或冲突）→ 退出码 2。</summary>
     internal static TimexException UsageError(string message)
         => new("usage_error", message, ExitCodes.Usage);
 

@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <AssemblyName>timex-sampling-helper</AssemblyName>
+    <RootNamespace>TimexSamplingHelper</RootNamespace>
+    <!-- 不进入 XUtils.slnx；由 Timex 测试按需构建到临时目录。 -->
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+
+</Project>

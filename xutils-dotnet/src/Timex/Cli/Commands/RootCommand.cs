@@ -23,6 +23,7 @@ internal static class RootCommand
           timex --runs 10 --resources -- dotnet build  10 轮统计 + 资源用量（Windows/Linux/macOS）
           timex --runs 30 --json -- dotnet test        30 轮统计含 p95/p99 百分位与环境快照
           timex --runs 5 --exclude-failures -- flaky-cmd  非 0 轮不进入统计
+          timex --min-time 2s --max-runs 20 -- dotnet build  累计测量到 2s 或 20 轮即停
         """;
 
     /// <summary>
@@ -70,6 +71,16 @@ internal static class RootCommand
             Description = "非 0 退出轮次仍记录在 timings 中，但不进入统计（timex 仍返回 0）",
             DefaultValueFactory = _ => false,
         };
+        var minTimeOption = new Option<string>("--min-time")
+        {
+            Description = "自动采样的累计测量目标（如 500ms / 2s）；必须与 --max-runs 同时给出，且与显式 --runs 互斥",
+            HelpName = "duration",
+        };
+        var maxRunsOption = new Option<string>("--max-runs")
+        {
+            Description = "自动采样的测量轮次上限（1..100000）；达到目标或上限即停",
+            HelpName = "N",
+        };
         // 被计时命令及其参数：未用 -- 分隔时由该参数收集（timex 不解释其内容）
         var commandArgument = new Argument<string[]>("command")
         {
@@ -81,8 +92,12 @@ internal static class RootCommand
         root.Options.Add(timeoutOption);
         root.Options.Add(resourcesOption);
         root.Options.Add(excludeFailuresOption);
+        root.Options.Add(minTimeOption);
+        root.Options.Add(maxRunsOption);
         root.Arguments.Add(commandArgument);
-        var tools = new ToolOptions(runsOption, warmupOption, timeoutOption, resourcesOption, excludeFailuresOption, commandArgument);
+        var tools = new ToolOptions(
+            runsOption, warmupOption, timeoutOption, resourcesOption, excludeFailuresOption,
+            minTimeOption, maxRunsOption, commandArgument);
 
         // -V/--version：输出 "timex <semver>"（conventions §1.2）
         for (int i = root.Options.Count - 1; i >= 0; i--)

@@ -3,13 +3,15 @@ using System.CommandLine.Parsing;
 
 namespace Timex;
 
-/// <summary>工具选项集合（--runs / --warmup / --timeout / --resources 与被计时命令参数），供运行骨架统一读值。</summary>
+/// <summary>工具选项集合（--runs / --warmup / --timeout / --resources / 自动采样 与被计时命令参数），供运行骨架统一读值。</summary>
 internal sealed record ToolOptions(
     Option<int> Runs,
     Option<int> Warmup,
     Option<string> Timeout,
     Option<bool> Resources,
     Option<bool> ExcludeFailures,
+    Option<string> MinTime,
+    Option<string> MaxRuns,
     Argument<string[]> Command);
 
 /// <summary>
@@ -48,9 +50,11 @@ internal static class CommandRuntime
                 throw TimexException.UsageError($"未知选项 '{tokens[0]}'；若它是要计时的命令，请用 -- 分隔：timex [options] -- {tokens[0]} ...");
             }
 
+            // 采样选项在启动子进程之前校验：缺项/重复/冲突为 2，非法时长或轮次上限为 3
+            SamplingBinding.Selection? sampling = SamplingBinding.Read(parseResult, tools);
             int runs = parseResult.GetValue(tools.Runs);
             int warmup = parseResult.GetValue(tools.Warmup);
-            if (runs < 1)
+            if (sampling is null && runs < 1)
             {
                 throw TimexException.UsageError($"--runs 必须为正整数，收到 {runs}");
             }
@@ -63,7 +67,7 @@ internal static class CommandRuntime
             bool collectResources = parseResult.GetValue(tools.Resources);
             bool excludeFailures = parseResult.GetValue(tools.ExcludeFailures);
 
-            ConfigNote(ctx, runs, warmup, timeoutText, collectResources, excludeFailures);
+            ConfigNote(ctx, runs, warmup, timeoutText, collectResources, excludeFailures, sampling);
             // -vv（Verbose≥2）且非 -q 时，每轮结束实时打印资源诊断（Core 仅回调，I/O 在此）
             Action<RunTiming>? onRunCompleted = ctx.Verbose >= 2 && !ctx.Quiet
                 ? timing => ResourceRunNote(ctx, timing)
@@ -71,7 +75,8 @@ internal static class CommandRuntime
             // 环境快照采集（Cli 层副作用）：每次调用尽力捕获一次（异常降级为 null），注入 Core 供 JSON 轨 result.environment 输出
             EnvironmentDto? env = EnvironmentProbe.TryCapture();
             TimexResult result = await CommandTimer.ExecuteAsync(
-                tokens[0], tokens[1..], runs, warmup, timeout, ct, collectResources, onRunCompleted, env, excludeFailures);
+                tokens[0], tokens[1..], runs, warmup, timeout, ct, collectResources, onRunCompleted, env, excludeFailures,
+                sampling?.Budget);
 
             Console.WriteLine(ctx.Json
                 ? JsonOut.Envelope(result)
@@ -121,15 +126,20 @@ internal static class CommandRuntime
     }
 
     /// <summary>详细模式：执行前把计时配置写 stderr（-q 时抑制，conventions §3.1）。</summary>
-    internal static void ConfigNote(RunContext ctx, int runs, int warmup, string? timeoutText, bool collectResources, bool excludeFailures = false)
+    internal static void ConfigNote(
+        RunContext ctx, int runs, int warmup, string? timeoutText, bool collectResources, bool excludeFailures = false,
+        SamplingBinding.Selection? sampling = null)
     {
         if (ctx.Verbose == 0 || ctx.Quiet)
         {
             return;
         }
         string timeoutNote = timeoutText is null ? "无超时" : $"单轮超时 {timeoutText}";
+        string plan = sampling is null
+            ? $"计时 {runs} 轮"
+            : $"自动采样 目标 {sampling.Value.MinTimeText}，最多 {sampling.Value.Budget.MaxRuns} 轮";
         Console.Error.WriteLine(
-            $"{JsonOut.ToolName}: 计时 {runs} 轮，预热 {warmup} 轮，{timeoutNote}，资源采集 {(collectResources ? "开" : "关")}，排除失败轮 {(excludeFailures ? "开" : "关")}");
+            $"{JsonOut.ToolName}: {plan}，预热 {warmup} 轮，{timeoutNote}，资源采集 {(collectResources ? "开" : "关")}，排除失败轮 {(excludeFailures ? "开" : "关")}");
         // 平台不支持资源采集：已请求时显式提示，避免用户误以为字段丢失（Windows/Linux/macOS 均支持，名单见 ResourceSnapshot.PlatformSupported）
         if (collectResources && !ResourceSnapshot.PlatformSupported)
         {

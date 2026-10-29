@@ -1,12 +1,12 @@
 # timex — 命令计时器
 
-> 状态：v0.4.1 稳定化补丁 · 技术栈：C#/.NET · 版本目标：0.4.1 · 修订：2026-10-05
+> 状态：v0.5.0 已实现 · 技术栈：C#/.NET · 版本目标：0.5.0 · 修订：2026-10-29
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> v0.4.1 不新增 flag、不升 minor、不改资源采集与统计语义：单段或累计后无法落入 `TimeSpan` 的 `--timeout` 收成 `invalid_duration` / 退出码 3；`0s` / `0ms` 仍非法。
+> v0.5.0 新增成对选项 `--min-time D --max-runs N`：按未舍入的累计测量时长或测量轮次上限停止。不改单轮 `--timeout`、资源定义、统计公式与子进程输出继承。v0.4.1 的超大 `--timeout` 收口保持有效。
 
 ## 1. 一句话定位
 
-timex 测量任意命令的执行时间，支持多轮重复计时、预热与超时控制，输出 min/max/avg/median/stddev/p95/p99 统计；**不修改系统状态**。
+timex 测量任意命令的执行时间，支持固定轮次、按累计测量时长自动采样、预热与超时控制，输出 min/max/avg/median/stddev/p95/p99 统计；**不修改系统状态**。
 
 ## 2. 命令面
 
@@ -24,9 +24,12 @@ timex [options] -- <command> [arguments...]
 | **v0.2（已发布）** | conventions §14 四层分层（行为零变化）、统计新增 `stddev_ms`、`--resources` Windows 资源报告 | 分层 + 统计扩展 + Windows 资源采集 |
 | **v0.3（已发布）** | ① 百分位数 `p95_ms`/`p99_ms`（`count < 20` → null）；② 环境快照 `result.environment`（`--json` 轨恒定输出，人类轨 `-v` 显示）；③ 跨平台资源采集（Linux/macOS 走 `getrusage(RUSAGE_CHILDREN)` 差值法） | 统计深化 + 复现性上下文 + 资源采集跨平台 |
 | v0.4（已发布） | ① Unix 峰值内存诚实化：`ru_maxrss` 不可做差，逐轮仅在创新高时给出，否则 `null`；Linux 存活期读 `/proc/<pid>/status` 的 `VmHWM` 作为该轮直接子进程高水位下界；② 失败轮次默认仍记录且 timex 仍返回 0，但人类轨 stderr 提示、`statistics.nonzero_runs` 计数，`--exclude-failures` 使非 0 轮不进入 min/max/avg/p95 | 已实现并以 `timex-v0.4.0` 打标签；当时 envelope `version` 为 `0.4.0` |
-| **v0.4.1（本版补丁）** | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--timeout` 视为非法时长（`invalid_duration` / 退出码 3）；`0s` / `0ms` 仍非法 | 不扩命令面、不升 minor、不改资源采集与统计语义；envelope 与 `-V` 为 `0.4.1`；不覆盖 `timex-v0.4.0` |
+| v0.4.1（已发布） | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--timeout` 视为非法时长（`invalid_duration` / 退出码 3）；`0s` / `0ms` 仍非法 | 不扩命令面、不升 minor、不改资源采集与统计语义；已发布 `timex-v0.4.1`（本版不覆盖） |
+| **v0.5.0（本版）** | 成对选项 `--min-time D --max-runs N`：累计未舍入测量时长达到 D，或完成 N 轮测量后停止 | 与显式 `--runs` 互斥；预热不计入预算；未开启时 JSON 不写 `sampling`。envelope 与 `-V` 为 `0.5.0`；不覆盖 `timex-v0.4.1` |
 
 v0.4.1 兼容：命令面、退出码、资源字段与统计语义与 v0.4.0 相同，仅 envelope `version` 为 `0.4.1`；超大 `--timeout` 不再漏出未捕获异常。超时仍必须大于 0。
+
+v0.5.0 兼容：不传 `--min-time` / `--max-runs` 时，命令面、退出码、资源字段、统计公式和 JSON 形状与 v0.4.1 相同；唯一允许的字节差异是 envelope `version` 与 `-V` 变为 `0.5.0`。开启自动采样后 `result.runs` 为实际测量轮数，并额外写出 `result.sampling`。
 
 `compare` 子命令已从路线图移出：违反 conventions §1.1 平坦设计裁决，shell 组合 `--json` 输出已覆盖对比需求（见 §6 非目标）。
 
@@ -36,7 +39,7 @@ v0.4.1 兼容：命令面、退出码、资源字段与统计语义与 v0.4.0 �
 |------|------|
 | `--json` | 机器轨输出（见 §4） |
 | `-q, --quiet` | 只输出平均值 |
-| `-v, --verbose` | 详细模式（可叠加，说明一律写 stderr）：`-v` 输出计时配置（轮数/预热/超时/资源采集/排除失败轮开关）与逐轮非 0 退出标注，并在人类轨结果块末尾追加 `Environment:` 段（os/arch、cpus、memory、cwd；环境快照属结果数据，随人类轨走 stdout），`-vv` 每轮结束追加资源诊断行（仅 `--resources`，字段集按平台分派：Windows 报峰值内存、Linux 报该轮 `VmHWM` 下界、macOS 仅在该轮创新高时报 `ru_maxrss`），`-q` 时全部抑制；被计时命令自身的 stdout/stderr 从不被捕获或重定向，而是由子进程直接继承 timex 的句柄。**v0.4**：非 0 退出的摘要提示在人类轨默认写出（不必 `-v`）；`--json` 轨只把计数放进 `statistics.nonzero_runs`，不额外写 stderr |
+| `-v, --verbose` | 详细模式（可叠加，说明一律写 stderr）：`-v` 输出计时配置（固定轮数或自动采样目标与上限/预热/超时/资源采集/排除失败轮开关）与逐轮非 0 退出标注，并在人类轨结果块末尾追加 `Environment:` 段（os/arch、cpus、memory、cwd；环境快照属结果数据，随人类轨走 stdout），`-vv` 每轮结束追加资源诊断行（仅 `--resources`，字段集按平台分派：Windows 报峰值内存、Linux 报该轮 `VmHWM` 下界、macOS 仅在该轮创新高时报 `ru_maxrss`），`-q` 时全部抑制；被计时命令自身的 stdout/stderr 从不被捕获或重定向，而是由子进程直接继承 timex 的句柄。**v0.4**：非 0 退出的摘要提示在人类轨默认写出（不必 `-v`）；`--json` 轨只把计数放进 `statistics.nonzero_runs`，不额外写 stderr |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本 |
 
@@ -50,11 +53,27 @@ v0.4.1 兼容：命令面、退出码、资源字段与统计语义与 v0.4.0 �
 | `--warmup <N>` | 0 | 预热轮数（不计入统计） |
 | `--timeout <duration>` | 无 | 单轮超时（格式：`500ms`, `5s`, `1.5s`, `1m`, `1m30s`）。必须大于 0。单段或累计后不是有限值，或超出 `TimeSpan`，为 `invalid_duration` / 退出码 3 |
 | `--resources` | false | 采集被计时命令的资源用量（Windows/Linux/macOS **全平台支持，字段集因平台而异**：Windows 报峰值工作集/分页内存 + CPU 三分量，Linux/macOS 报最大常驻集 + CPU 三分量 + 缺页/上下文切换四计数；其余平台字段为 null，`-v` 时 stderr 提示不支持）。Windows 峰值内存为尽力而为的下界估计；Unix `max_rss_bytes` **不是**可做差的累计 CPU，见 §4.2 |
-| `--exclude-failures` | false | **v0.4**：非 0 退出轮次仍写入 `timings[]` 且 timex 仍返回 0，但不进入 `statistics` 的 min/max/avg/median/stddev/total/p95/p99；`statistics.nonzero_runs` 仍计全部非 0 轮。默认关闭（失败轮进入统计，与 v0.3 兼容） |
+| `--exclude-failures` | false | **v0.4**：非 0 退出轮次仍写入 `timings[]` 且 timex 仍返回 0，但不进入 `statistics` 的 min/max/avg/median/stddev/total/p95/p99；`statistics.nonzero_runs` 仍计全部非 0 轮。默认关闭（失败轮进入统计，与 v0.3 兼容）。**v0.5**：只影响上述时间统计，不追加补成功轮次，也不改变资源聚合与采样预算 |
+| `--min-time <duration>` | 无 | **v0.5**：自动采样的累计测量目标。时长语法与 `--timeout` 相同，必须为正且可落入 `TimeSpan`。必须与 `--max-runs` 同时出现 |
+| `--max-runs <N>` | 无 | **v0.5**：自动采样的测量轮次上限，整数闭区间 `1..100000`。必须与 `--min-time` 同时出现 |
 
 #### 2.2.1 `--timeout`（v0.1 起，v0.4.1 收口）
 
 时长格式：`500ms`、`5s`、`1.5s`、`1m`、`1m30s`；单位 ∈ `ms|s|m`；可多段相加；允许前后空白。必须 **大于 0**：`0s` / `0ms`、负值、缺单位、未知单位均为非法。单段或累计后不是有限值，或超出 `TimeSpan` 可表示范围，同样是 `error.code="invalid_duration"`，退出码 **3**（不把 `OverflowException` 漏出进程；只在 `DurationParser` 接这一处，入口不做 catch-all）。
+
+#### 2.2.2 `--min-time` / `--max-runs`（v0.5）
+
+两项必须同时出现，并与**显式** `--runs` 互斥。只写其中一项、同一选项重复出现，或与命令行上写出的 `--runs` 同时出现，都在启动子进程前返回退出码 **2**（`usage_error`）。未写出的 `--runs` 仍取默认 1，不构成冲突。
+
+`D` 走 §2.2.1 的时长语法。非正、无法解析，或单段/累计后无法落入 `TimeSpan`，为 `invalid_duration` / 退出码 **3**。`N` 必须是 `1..100000` 的整数；空值、非整数或越界为 `invalid_max_runs` / 退出码 **3**。缺 token（flag 在但没有值）仍是用法错误 **2**。
+
+开启后忽略默认 `--runs`。先按既有规则跑完 `--warmup`（含单轮 `--timeout`），再开始测量预算。预热轮不计累计时间、不计 `result.runs`、不采集资源，也不进入 `timings[]`。
+
+测量轮顺序执行。每一轮把**未舍入**的实际测量时长加入累计；停止比较用这份累计，不能把已经保留三位小数的 `duration_ms` 再加总。达到 `D`（累计 ≥ 目标）或完成 `N` 轮即停止，先发生者为准。同一轮两项都满足时 `stop_reason` 为 `min_time`。非 0 退出的测量轮同样消耗时间和轮次；`--exclude-failures` 只把这些轮排除出既有时间统计，不补跑成功轮。资源聚合仍对 `timings[]` 里已有的快照按 v0.4 规则计算。
+
+`D` 是累计测量目标，不是墙钟硬截止。当前轮仍只受既有单轮 `--timeout` 与取消控制。超时仍是 **124**，取消仍是 `cancelled` / **1**，都不会改成“采样未完成”的新退出码，也不输出半份成功 envelope。达到 `N` 但累计未达到 `D` 是正常完成：退出码 **0**，`target_met` 为 false。
+
+`result.runs` 为实际完成的测量轮数（1..N），不是请求的上限。未开启自动采样时不写 `result.sampling`，成功 JSON 除 `version` 外与 v0.4.1 相同。`-q` 仍只输出平均毫秒数。人类轨在非 quiet 时显示目标、实际累计、是否达标和停止原因，与 `sampling` 同源。
 
 ### 2.3 示例（即契约）
 
@@ -66,6 +85,7 @@ timex --json --runs 3 -- echo hello            # JSON 机器轨输出
 timex --runs 10 --resources -- dotnet build    # 10 轮统计 + 资源报告（Windows/Linux/macOS）
 timex --runs 30 --json -- dotnet test          # 30 轮统计含 p95/p99 百分位与环境快照
 timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进入统计
+timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 轮即停
 ```
 
 ### 2.4 stdin 批处理
@@ -78,12 +98,12 @@ timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进�
 |--------|------|----------|
 | 0 | 成功 | 所有轮次执行完成（被测命令可能非 0，timex 仍报告成功） |
 | 1 | 命令失败 | 被计时命令无法启动（找不到可执行文件或权限不足） |
-| 2 | 用法错误 | 缺少命令参数、非法 flag、`--runs 0` |
-| 3 | 输入无效 | `--timeout` 格式非法、非正（含 `0s` / `0ms`），或单段/累计超出 `TimeSpan` |
+| 2 | 用法错误 | 缺少命令参数、非法 flag、`--runs 0`；`--min-time` / `--max-runs` 缺项、重复，或与显式 `--runs` 冲突 |
+| 3 | 输入无效 | `--timeout` 或 `--min-time` 格式非法、非正（含 `0s` / `0ms`），或单段/累计超出 `TimeSpan`；`--max-runs` 不是 `1..100000` 的整数 |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | `--timeout` 到期，子进程被终止（对齐 GNU timeout） |
 
-截至 v0.4.1 实际可能出现的退出码：0、1、2、3、124。超大 `--timeout` 仍是 3，不是未捕获异常。`--exclude-failures` 不改变退出码。
+截至 v0.5.0 实际可能出现的退出码：0、1、2、3、124。超大 `--timeout` / `--min-time` 仍是 3，不是未捕获异常。`--exclude-failures` 不改变退出码。自动采样达到轮次上限但未达到目标仍是 0。
 
 **退出码透传语义（红线）**：timex 的职责是"给命令计时"，计时这件事只要完成就返回 0。被计时命令自身的非 0 退出码**不透传为 timex 的退出码**，只体现在结果数据的 `timings[].exit_code` 中（`-v` 时额外在 stderr 标注该轮次）。只有 timex 自身的错误（命令无法启动=1、用法错误=2、输入无效=3、超时=124）才改变退出码。
 
@@ -96,7 +116,7 @@ timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进�
 ```json
 {
   "tool": "timex",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "command": "timex",
   "ok": true,
   "result": {
@@ -176,7 +196,7 @@ timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进�
 }
 ```
 
-> 上例为 `timex --runs 5 --warmup 1 --resources -- dotnet build` 在 Windows 上的输出（`timings` 仅列出前 2 轮，其余 3 轮同形）。逐轮 `resources` 与顶层聚合 `resources` 形状完全相同；顶层聚合中 peak 取各轮最大值（故 `104857600` 即第 1 轮）、CPU 取各轮平均值（5 轮平均后为 `320.5`/`88.25`/`408.75`）。
+> 上例为 `timex --runs 5 --warmup 1 --resources -- dotnet build` 在 Windows 上的输出（`timings` 仅列出前 2 轮，其余 3 轮同形）。未开启自动采样，故对象里**没有** `sampling` 键。逐轮 `resources` 与顶层聚合 `resources` 形状完全相同；顶层聚合中 peak 取各轮最大值（故 `104857600` 即第 1 轮）、CPU 取各轮平均值（5 轮平均后为 `320.5`/`88.25`/`408.75`）。
 >
 > `timings[]` 每项含可空 `resources`；`result` 含顶层可空 `resources` 聚合对象。未开 `--resources` 或平台不支持时，两处 `resources` 字段仍存在但值为 `null`（schema 形状稳定，消费方无需判空），逐轮项形如 `{ "run": 1, "duration_ms": 1234.5, "exit_code": 0, "resources": null }`。
 >
@@ -208,7 +228,7 @@ timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进�
 ```json
 {
   "tool": "timex",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "command": "timex",
   "ok": false,
   "result": null,
@@ -224,7 +244,7 @@ timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进�
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `command` | string | 被计时的完整命令 |
-| `runs` | int | 统计轮数 |
+| `runs` | int | 测量轮数。固定 `--runs` 时等于请求轮数；自动采样时等于实际完成的测量轮数（不含预热） |
 | `warmup_runs` | int | 预热轮数 |
 | `timings` | array | 每轮结果 `{ run, duration_ms, exit_code, resources }`；`resources` 为可空对象（未开 `--resources` 或平台不支持时为 null） |
 | `statistics` | object | `{ count, min_ms, max_ms, avg_ms, median_ms, stddev_ms, total_ms, p95_ms, p99_ms, nonzero_runs }` |
@@ -242,8 +262,26 @@ timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进�
 | `environment.processor_count` | int | `Environment.ProcessorCount`（受 cgroup CPU 配额/Job Object 亲和性影响，不等于物理核心数） |
 | `environment.total_memory_bytes` | long | `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`：**GC 可见总可用内存**（近似物理内存，受 cgroup/Job Object 限制影响，**不是精确物理内存**） |
 | `environment.cwd` | string | 调用时的工作目录（原样输出不归一；Windows 为反斜杠形式，JSON 中 `\\` 转义） |
+| `sampling` | object? | **v0.5**：仅自动采样时出现；未开启时**省略该键**（不是 `null`）。人类轨 `Sampling:` 与之同源；`-q` 不打印 |
+| `sampling.min_time_ms` | double | 目标时长的毫秒数，保留 3 位小数 |
+| `sampling.max_runs` | int | 测量轮次上限 `N` |
+| `sampling.elapsed_ms` | double | 各测量轮未舍入时长之和，再保留 3 位小数。不是 `statistics.total_ms`（后者仍是已舍入 `duration_ms` 之和，可在 0.001 ms 边界与 `elapsed_ms` 不同） |
+| `sampling.target_met` | bool | 未舍入累计是否 ≥ 目标。达到 `N` 但未达标时为 false，进程仍退出 0 |
+| `sampling.stop_reason` | string | `min_time` 或 `max_runs`。同一轮两项都满足时为 `min_time` |
 
-时间字段单位为毫秒（double）。**精度校准**：JSON 轨的逐轮耗时与全部统计字段（含 `stddev_ms`、`p95_ms`、`p99_ms`）保留 3 位小数；人类轨表格 ms 列、`Summary:` 各行与 `-q` 输出保留 1 位小数。`stddev_ms` 为样本标准差（N-1 无偏估计），`count < 2` 时为 0；`p95_ms`/`p99_ms` 在 `count < 20` 时为 null。两者阈值行为**刻意不一致**：0 对标准差是合理占位（单样本无离散度），但对百分位是错误陈述（会被误读为“p95 就是 0 ms”），故宁可置 null。人类轨与机器轨来自同一数据模型（conventions §3.1）。
+时间字段单位为毫秒（double）。**精度校准**：JSON 轨的逐轮耗时、全部统计字段（含 `stddev_ms`、`p95_ms`、`p99_ms`）以及 `sampling.min_time_ms` / `sampling.elapsed_ms` 保留 3 位小数；人类轨表格 ms 列、`Summary:`、`Sampling:` 的目标/实际与 `-q` 输出保留 1 位小数。停止判定使用未舍入累计，不用这三位小数。自动采样成功示例（字段顺序同一次序列化；此处只列 `sampling`）：
+
+```json
+"sampling": {
+  "min_time_ms": 2000.0,
+  "max_runs": 20,
+  "elapsed_ms": 2001.25,
+  "target_met": true,
+  "stop_reason": "min_time"
+}
+```
+
+达到上限但未达标时 `target_met` 为 false、`stop_reason` 为 `max_runs`，`ok` 仍为 true。`stddev_ms` 为样本标准差（N-1 无偏估计），`count < 2` 时为 0；`p95_ms`/`p99_ms` 在 `count < 20` 时为 null。两者阈值行为**刻意不一致**：0 对标准差是合理占位（单样本无离散度），但对百分位是错误陈述（会被误读为“p95 就是 0 ms”），故宁可置 null。人类轨与机器轨来自同一数据模型（conventions §3.1）。
 
 **资源字段语义**：
 
@@ -254,7 +292,9 @@ timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进�
 
 ### 4.3 错误码（error.code）
 
-`command_not_found` · `command_failed` · `invalid_duration` · `usage_error` · `timeout` · `cancelled`（Ctrl+C 中断计时，退出码 1）
+`command_not_found` · `command_failed` · `invalid_duration` · `invalid_max_runs` · `usage_error` · `timeout` · `cancelled`（Ctrl+C 中断计时，退出码 1）
+
+`invalid_max_runs`（v0.5）：`--max-runs` 的 token 不是 `1..100000` 的整数。退出码 **3**。缺项、重复和与显式 `--runs` 的冲突仍是 `usage_error` / **2**，不占用这个码。
 
 ## 5. 平台与编码规则
 
@@ -279,6 +319,8 @@ timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进�
 - ❌ 截至 v0.4 不做 stdin 批处理
 - ❌ 不把 Unix 峰值宣传为进程树同时占用或精确每轮 RSS；不做 `wait4` 替换 .NET wait 路径（v0.3 非目标仍有效）
 - ❌ 不做 hyperfine 式默认中止、离群检测、markdown/csv 导出（已有 `--json`）
+- ❌ v0.5 不做 `compare`、prepare/cleanup、失败重试、命令重放、离群剔除或环境隔离。自动采样只按累计测量时长和轮次上限停止，不改上述非目标
+- ❌ 不把 `--min-time` 做成墙钟硬截止，也不为它新增捕获子进程 stdout/stderr 的模式；子进程输出继续继承 timex 句柄
 
 ## 7. 依赖评估
 
@@ -316,7 +358,8 @@ v0.3 起 csproj 额外开启 `AllowUnsafeBlocks=true`：`[LibraryImport]` 源生
 - **百分位数（v0.3）**：`CommandTimer.Percentile(sorted, p)` 在已为 median 维护的排序副本上以**线性插值**求得（`rank = p*(n-1)`，`lower = floor(rank)`，按 `frac` 在相邻两值间插值），与 numpy/hyperfine 默认一致，无需额外排序开销；阈值 `count < 20 → null`（统计意义不足），与 `stddev_ms` 的 `count < 2 → 0` 形成**刻意的不一致**：0 对 stddev 是合理占位（单样本无离散度），对百分位却是错误陈述。人类轨 `Summary:` 以可空元组数组驱动渲染，null 行直接跳过（不留空行），因此 p95/p99 无需为人类轨单独分支
 - **Unix 资源采集（v0.3 差值 + v0.4 峰值诚实化）**：CPU/缺页/上下文切换仍用 `getrusage(RUSAGE_CHILDREN)` 差值法，不替换 .NET wait 路径。`ru_maxrss` **禁止做差**：`TryBuildDelta` 仅当 after > before 时写入 `max_rss_bytes`，相等则为 null（未知）。Linux `--resources` 时与 Windows 同走存活期轮询，读 `/proc/<pid>/status` 的 `VmHWM`（KB→字节）覆盖逐轮 `max_rss_bytes`（直接子进程下界；`/proc` 解析为纯函数 `ParseVmHwm` 便于单测）。macOS 无 `/proc`，仍走 `WaitForExitAsync` + 创新高才报告。合理性校验改为差值非负、`ru_maxrss >= 0`（不再因 maxrss==0 整块丢弃）。前快照在停表之前、后快照在停表之后；预热轮不采集，但其 wait 已折入前快照，故未创新高的计时轮不会再把预热峰值写成「该轮峰值」。`IsUnix` 以 `MinorPageFaults is not null` 为准。
 - **失败轮次（v0.4）**：`ComputeStatistics` 增加 `nonzero_runs`；`--exclude-failures` 时只对 `exit_code == 0` 的轮次算 min/max/avg 等，`timings[]` 仍含失败轮。人类轨非 `-q` 时默认 stderr 提示非 0 轮次数；`--json` 不额外写 stderr。不默认中止、不改 timex 退出码。
-- **超大超时（v0.4.1）**：`DurationParser` 在单段换算或累计后不是有限值，或 `TimeSpan.FromMilliseconds` 抛 `OverflowException` 时，抛 `InvalidDuration`（退出码 3，`error.code=invalid_duration`）。只接这一处，入口不做 catch-all。`milliseconds <= 0`（含 `0s` / `0ms`）的拒绝保持不变。
+- **超大超时（v0.4.1）**：`DurationParser` 在单段换算或累计后不是有限值，或 `TimeSpan.FromMilliseconds` 抛 `OverflowException` 时，抛 `InvalidDuration`（退出码 3，`error.code=invalid_duration`）。只接这一处，入口不做 catch-all。`milliseconds <= 0`（含 `0s` / `0ms`）的拒绝保持不变。`--min-time` 复用同一解析器。
+- **自动采样（v0.5）**：停止判定是纯函数（未舍入累计、已完成测量轮数、目标、上限 → 是否停止及原因）。真实测量在 `ExecuteOnce` 内保留 `Stopwatch` 未舍入毫秒，输出的 `duration_ms` 仍先 `Math.Round(_, 3)`。预热、资源采集、每轮回调和 `ComputeStatistics` 沿用现有路径；不重写进程树终止、Unix wait 或资源定义。控制台取消不在控制台线程里终止进程。Windows 原生处理函数对 Ctrl+C/Ctrl+Break 返回已处理，并取消计时令牌；计时线程再用既有 `Kill(entireProcessTree: true)` 清理后以取消（退出码 1）返回。关闭控制台等无法继续执行的信号仍在处理函数里同步终止当前子进程树。`sampling` 用 `WhenWritingNull` 省略，避免未开启时写出 `null` 破坏旧形状。
 - **环境快照（v0.3）**：采集逻辑归 Cli 层（`EnvironmentProbe.Capture()`，对齐 `Whichx/Cli/ToolEnvironment.cs` 先例），Core 仅透传不可变对象（`CommandTimer.ExecuteAsync` 的 `environment` 参数）。`total_memory_bytes` 取 `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`（**零 P/Invoke**），语义为 GC 可见总可用内存（近似物理内存，受 cgroup/Job Object 影响）；`os_arch` 统一转小写。每次调用**捕获一次**（不逐轮重读：一次计时内环境不变，逐轮重读只会引入噪声与开销），同一快照同时供给 `--json` 轨（恒定输出）与人类轨 `-v` 段（双轨同源）
 - **Windows 资源采集为两阶段**（零 P/Invoke，全部读取包 try/catch 降级，非 Windows 首行短路返回 null；Linux/macOS 走上方 `UnixRUsage` 差值法路径）：
   - 阶段一 `ResourceSnapshot.SamplePeak(Process, ref peakWorkingSet, ref peakPaged)`——**进程存活期轮询采样峰值内存**。`CommandTimer.ExecuteOnceAsync` 在 `--resources` 且 Windows 时不走 `WaitForExitAsync`，改走 `WaitForExit(pollInterval)` 指数退避轮询（1ms 起、逐次倍增、上限 50ms），每次醒来 `Refresh()` 后读 `PeakWorkingSet64` / `PeakPagedMemorySize64` 并与已累计值取较大者。**设计缘由**：.NET 在进程退出后关闭内存查询句柄，届时读 `PeakWorkingSet64` 抛 `InvalidOperationException`，峰值只能在存活期取得；OS 内部维护真实峰值，轮询只负责“读出来”，故早期密集采样以覆盖短命命令、后期退避以降低长命命令的采样开销（每次仅 `Refresh` + 两次属性读，微秒级）。`WaitForExit(interval)` 在进程退出时立即返回，轮询本身不损计时精度。
@@ -341,9 +384,15 @@ v0.3 起 csproj 额外开启 `AllowUnsafeBlocks=true`：`[LibraryImport]` 源生
   - **峰值诚实化（v0.4）**：`TryBuildDelta` 合成用例——after==before 时 `max_rss_bytes` 为 null 且 `IsUnix` 仍为 true；after>before 时取 after 归一化值；`ParseVmHwm` 解析典型 `/proc` 文本。Linux 实跑：`--resources` 逐轮 `max_rss_bytes` 为正（`VmHWM`）。多轮聚合只对非 null 取 max。
   - **失败轮次（v0.4）**：默认人类轨 stderr 含非 0 提示、JSON `nonzero_runs` 与 `timings[].exit_code` 同源；`--exclude-failures` 时统计 count 不含失败轮、`timings[]` 仍保留；timex 退出码仍为 0。统计用合成 `RunTiming` 确定性单测，进程夹具用 `Fixtures.ExitThree`。
   - **超大超时（v0.4.1）**：parser 单段超大与累计溢出 → `invalid_duration` / 退出码 3；CLI `--json` 仍有 envelope（`result` 为 null）；smoke 同两条。`0s` / `0ms` 仍非法。
+  - **自动采样（v0.5）**：纯函数覆盖恰好达标、同一轮同时达到两条件（原因 `min_time`）、零时长与极短未舍入累计（不得用已舍入 `duration_ms` 做判断）。执行循环覆盖全失败、`--exclude-failures` 不补成功轮、预热不计入预算且不采集资源、取消后不再启动下一轮。真实进程用自建 helper 记录启动次数：正常停止、超时/取消后无自建子进程残留、`--resources` 与参数转发。进程内 Console 重定向不代替真实 stdout。帮助示例有对应可运行测试。smoke 只追加本工具用例。
 
-### v0.4.1 交付状态（本版补丁）
+### v0.4.1 交付状态（已发布补丁）
 
-- 无新 flag、无新退出码、无新 error.code、不改依赖、不改资源采集与统计语义。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.4.1`。`-V/--version` 输出 `timex 0.4.1`。
-- `--timeout` 单段超大，或各段合法但累计超出 `TimeSpan`，均为 `invalid_duration`，退出码 **3**；`--json` 仍给出 envelope（`result` 为 `null`）。超时仍必须大于 0。
-- 独立附注标签 `timex-v0.4.1`。不覆盖 `timex-v0.4.0`。
+- 无新 flag、无新退出码、无新 error.code、不改依赖、不改资源采集与统计语义。已发布标签 `timex-v0.4.1`。本版不覆盖该标签。
+
+### v0.5.0 交付状态（本版）
+
+- 新增 `--min-time` 与 `--max-runs`。新错误码仅 `invalid_max_runs`（退出码 3）。退出码表仍是 0、1、2、3、124。
+- csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.5.0`。`-V/--version` 输出 `timex 0.5.0`。
+- 未开启自动采样时成功 JSON 不包含 `sampling`。统计、资源与子进程输出继承保持 v0.4.1 语义。
+- 独立附注标签 `timex-v0.5.0`。不覆盖 `timex-v0.4.1`。不做 compare、prepare/cleanup、重试、命令重放、离群剔除或环境隔离。

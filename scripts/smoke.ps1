@@ -1112,6 +1112,7 @@ if ($needSizex) {
 # Windows 上 echo 是 cmd 内建，UseShellExecute=false 找不到 echo.exe；与 Timex.Tests Fixtures.Echo 同构。
 # 被计时命令 stdout 继承 timex 句柄，故 --json 从首个 '{' 起解析 envelope。
 # v0.4.1：单段超大与累计溢出的 --timeout 在启动命令前失败，stdout 即 envelope。
+# v0.5.0：--min-time/--max-runs 成对自动采样；未开启时 JSON 不写 sampling。
 
 if ($needTimex) {
     Write-Section 'timex'
@@ -1120,7 +1121,7 @@ if ($needTimex) {
 
     Invoke-Case -Name '--version 输出' -Exe $Timex -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.4.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.5.0' }
 
     Invoke-Case -Name '单次 -- echo' -Exe $Timex -Expect 0 `
         -CliArgs $timexEcho `
@@ -1132,9 +1133,35 @@ if ($needTimex) {
             $start = $r.StdOut.IndexOf('{')
             if ($start -lt 0) { return $false }
             $o = $r.StdOut.Substring($start) | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.4.1' -and
+            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.5.0' -and
                 $o.command -eq 'timex' -and $null -eq $o.error -and
-                $o.result.runs -eq 1 -and @($o.result.timings).Count -eq 1
+                $o.result.runs -eq 1 -and @($o.result.timings).Count -eq 1 -and
+                ($o.result.PSObject.Properties.Name -notcontains 'sampling')
+        }
+
+    Invoke-Case -Name '自动采样达到轮次上限' -Exe $Timex -Expect 0 `
+        -CliArgs (@('--json', '--min-time', '30m', '--max-runs', '2') + $timexEcho) `
+        -Validate { param($r)
+            $start = $r.StdOut.IndexOf('{')
+            if ($start -lt 0) { return $false }
+            $o = $r.StdOut.Substring($start) | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.runs -eq 2 -and
+                $o.result.sampling.max_runs -eq 2 -and
+                $o.result.sampling.stop_reason -eq 'max_runs' -and
+                $o.result.sampling.target_met -eq $false
+        }
+
+    Invoke-Case -Name '采样选项缺项' -Exe $Timex -Expect 2 `
+        -CliArgs (@('--min-time', '1s') + $timexEcho) `
+        -Validate { param($r) $r.StdErr -match '必须同时指定' }
+
+    Invoke-Case -Name '非法 --max-runs' -Exe $Timex -Expect 3 `
+        -CliArgs (@('--json', '--min-time', '1s', '--max-runs', '0') + $timexEcho) `
+        -Validate { param($r)
+            $start = $r.StdOut.IndexOf('{')
+            if ($start -lt 0) { return $false }
+            $o = $r.StdOut.Substring($start) | ConvertFrom-Json
+            $o.ok -eq $false -and $o.error.code -eq 'invalid_max_runs' -and $null -eq $o.result
         }
 
     Invoke-Case -Name '单段超大 duration' -Exe $Timex -Expect 3 `
