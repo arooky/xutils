@@ -6,7 +6,7 @@ namespace Linex;
 /// <summary>
 /// 全局选项集合（conventions §1.2 保留 flag；只读统计，无 --dry-run）。
 /// --json / -q / -v / --no-color 对 completion 与 man 递归可见。
-/// --extensions / --longer-than / --histogram 只属于统计。
+/// --extensions / --longer-than / --histogram / --text-metrics 只属于统计。
 /// </summary>
 internal sealed record GlobalOptions(
     Option<bool> Json,
@@ -15,7 +15,8 @@ internal sealed record GlobalOptions(
     Option<bool> NoColor,
     Option<string[]> Extensions,
     Option<int?> LongerThan,
-    Option<bool> Histogram)
+    Option<bool> Histogram,
+    Option<bool> TextMetrics)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -27,12 +28,12 @@ internal sealed record GlobalOptions(
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：默认一行 lines empty nonempty longest；--longer-than 时每行路径:行号；--histogram 时一行四个桶计数",
+            Description = "只输出结果本身：默认一行 lines empty nonempty longest；--text-metrics 时在其后追加 bytes scalars words；--longer-than 时每行路径:行号；--histogram 时一行四个桶计数",
             Recursive = true,
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "详细模式：摘要前输出每个计入文件的一行明细",
+            Description = "详细模式：摘要前输出每个计入文件的一行明细；--text-metrics 时该行包含逐文件量度",
             Recursive = true,
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
@@ -75,6 +76,10 @@ internal sealed record GlobalOptions(
         {
             Description = "按 rune 长度固定四桶计数（0-40 / 41-80 / 81-120 / 121+；含空行）",
         };
+        var textMetricsOption = new Option<bool>("--text-metrics")
+        {
+            Description = "附加成功解码输入的 UTF-8 字节数、Unicode 标量数和空白分词数（不是 wc，也不是自然语言分词）",
+        };
 
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
@@ -83,8 +88,9 @@ internal sealed record GlobalOptions(
         root.Options.Add(extensionsOption);
         root.Options.Add(longerThanOption);
         root.Options.Add(histogramOption);
+        root.Options.Add(textMetricsOption);
 
         return new GlobalOptions(
-            jsonOption, quietOption, verboseOption, noColorOption, extensionsOption, longerThanOption, histogramOption);
+            jsonOption, quietOption, verboseOption, noColorOption, extensionsOption, longerThanOption, histogramOption, textMetricsOption);
     }
 }

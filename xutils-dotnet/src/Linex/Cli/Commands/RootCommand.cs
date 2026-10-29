@@ -19,6 +19,8 @@ internal static class RootCommand
           linex --extensions md --json samples/fixtures/tree  目录展开并按扩展名过滤
           linex --longer-than 10 samples/fixtures/tree/src/main.cpp  列出超过 10 个 rune 的行
           linex --histogram samples/fixtures/tree/src/main.cpp  按固定四桶输出行长分布
+          linex --text-metrics samples/fixtures/tree/src/main.cpp  附加字节、标量与空白分词
+          linex -q --text-metrics samples/fixtures/tree/src/main.cpp  安静模式在四列后追加三项
           linex completion bash                                 输出 Bash 补全脚本
           linex man                                             输出 roff 手册页
         """;
@@ -30,7 +32,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals, bool includeArtifacts = true)
     {
         var root = new System.CommandLine.RootCommand(
-            "linex — 统计文本行（总行、空行、非空、最长行）；可扫目录、列超长行、输出行长四桶；不是 cloc")
+            "linex — 统计文本行（总行、空行、非空、最长行）；可附加字节、标量与空白分词；可扫目录、列超长行、输出行长四桶；不是 cloc，也不是 wc")
         {
             TreatUnmatchedTokensAsErrors = true,
         };

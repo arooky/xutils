@@ -68,6 +68,10 @@ public partial class CliTests
     [Theory]
     [InlineData("--histogram", "man")]
     [InlineData("man", "--histogram")]
+    [InlineData("--text-metrics", "man")]
+    [InlineData("man", "--text-metrics")]
+    [InlineData("--text-metrics", "completion", "bash")]
+    [InlineData("completion", "bash", "--text-metrics")]
     [InlineData("--extensions", "cs", "completion", "bash")]
     [InlineData("completion", "--extensions", "cs", "bash")]
     [InlineData("-e", "cs", "man")]
@@ -108,11 +112,11 @@ public partial class CliTests
 
         CliResult version = Run("man", "-V");
         Assert.Equal(ExitCodes.Ok, version.Exit);
-        Assert.Equal("linex 0.4.0\n", version.StdOut);
+        Assert.Equal("linex 0.5.0\n", version.StdOut);
 
         CliResult rootVersion = Run("--version", "completion", "bash");
         Assert.Equal(ExitCodes.Ok, rootVersion.Exit);
-        Assert.Equal("linex 0.4.0\n", rootVersion.StdOut);
+        Assert.Equal("linex 0.5.0\n", rootVersion.StdOut);
     }
 
     [Fact]

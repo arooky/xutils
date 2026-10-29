@@ -13,7 +13,9 @@ internal sealed record FileStat(
     [property: JsonIgnore] int Bucket0To40 = 0,
     [property: JsonIgnore] int Bucket41To80 = 0,
     [property: JsonIgnore] int Bucket81To120 = 0,
-    [property: JsonIgnore] int Bucket121Plus = 0);
+    [property: JsonIgnore] int Bucket121Plus = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    TextMetrics? Metrics = null);
 
 /// <summary>
 /// 固定四桶行长分布（设计文档 §2.2 / §4.2）。键名即桶界。
@@ -50,12 +52,22 @@ internal sealed record LineReport(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     LongLineHit[]? Hits = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    HistogramCounts? Histogram = null)
+    HistogramCounts? Histogram = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    TextMetrics? Metrics = null)
 {
     internal bool Ok => Errors.Length == 0;
 
-    /// <summary>-q 人类轨：四个整数。</summary>
-    internal string ToQuietLine() => $"{Lines} {Empty} {Nonempty} {Longest}";
+    /// <summary>-q 人类轨：四个整数；启用文本量度时在其后追加 bytes scalars words。</summary>
+    internal string ToQuietLine()
+    {
+        if (Metrics is TextMetrics metrics)
+        {
+            return $"{Lines} {Empty} {Nonempty} {Longest} {metrics.Bytes} {metrics.Scalars} {metrics.Words}";
+        }
+
+        return $"{Lines} {Empty} {Nonempty} {Longest}";
+    }
 
     /// <summary>默认人类轨摘要块（设计文档 §2.2）。</summary>
     internal string ToHumanBlock(bool color, bool verbose)
@@ -72,6 +84,16 @@ internal sealed record LineReport(
                 sb.Append(Pad(item.Nonempty));
                 sb.Append(' ');
                 sb.Append(Pad(item.Longest));
+                if (item.Metrics is TextMetrics fileMetrics)
+                {
+                    sb.Append(' ');
+                    sb.Append(Pad(fileMetrics.Bytes));
+                    sb.Append(' ');
+                    sb.Append(Pad(fileMetrics.Scalars));
+                    sb.Append(' ');
+                    sb.Append(Pad(fileMetrics.Words));
+                }
+
                 sb.Append(' ');
                 sb.Append(item.Path);
                 sb.Append('\n');
@@ -86,6 +108,13 @@ internal sealed record LineReport(
         if (LongestPath is not null)
         {
             sb.Append($"{Label("longest_in", color)} {LongestPath}\n");
+        }
+
+        if (Metrics is TextMetrics metrics)
+        {
+            sb.Append($"{Label("bytes", color)} {metrics.Bytes}\n");
+            sb.Append($"{Label("scalars", color)} {metrics.Scalars}\n");
+            sb.Append($"{Label("words", color)} {metrics.Words}\n");
         }
 
         return sb.ToString();
@@ -152,7 +181,7 @@ internal sealed record LineReport(
         return $"{h.Bucket0To40} {h.Bucket41To80} {h.Bucket81To120} {h.Bucket121Plus}";
     }
 
-    private static string Pad(int value) => value.ToString().PadLeft(7);
+    private static string Pad(long value) => value.ToString().PadLeft(7);
 
     private static string Label(string name, bool color)
     {

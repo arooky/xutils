@@ -83,8 +83,11 @@ public class ReportAggregateTests
 
         using JsonDocument doc = JsonDocument.Parse(JsonOut.Envelope(report));
         JsonElement root = doc.RootElement;
-        Assert.Equal("0.4.0", root.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", root.GetProperty("version").GetString());
+        Assert.DoesNotContain("bytes", human, StringComparison.Ordinal);
         JsonElement result = root.GetProperty("result");
+        Assert.False(result.TryGetProperty("metrics", out _));
+        Assert.False(result.GetProperty("items")[0].TryGetProperty("metrics", out _));
         Assert.Equal(JsonValueKind.Number, result.GetProperty("lines").ValueKind);
         Assert.Equal(JsonValueKind.Number, result.GetProperty("empty").ValueKind);
         Assert.Equal(JsonValueKind.Number, result.GetProperty("nonempty").ValueKind);
@@ -112,5 +115,46 @@ public class ReportAggregateTests
         Assert.Equal(int.MaxValue, result.GetProperty("items")[0].GetProperty("lines").GetInt32());
         Assert.Equal(JsonValueKind.Number, result.GetProperty("items")[0].GetProperty("lines").ValueKind);
         Assert.False(result.GetProperty("items")[0].TryGetProperty("0-40", out _));
+    }
+
+    [Fact]
+    public void Aggregate_TextMetrics_Int64Boundary_DoesNotWrap()
+    {
+        var exact = new List<FileStat>
+        {
+            Stat("a.txt", new TextMetrics(long.MaxValue - 5, 10, 20)),
+            Stat("b.txt", new TextMetrics(5, long.MaxValue - 10, long.MaxValue - 20)),
+        };
+        LineReport report = CommandRuntime.BuildReport(
+            exact, [], longerThan: null, hits: null, histogram: false, textMetrics: true);
+        Assert.Equal(long.MaxValue, report.Metrics!.Bytes);
+        Assert.Equal(long.MaxValue, report.Metrics.Scalars);
+        Assert.Equal(long.MaxValue, report.Metrics.Words);
+        Assert.Equal(2, report.Files);
+        Assert.Equal(0, report.Lines);
+        Assert.Contains("bytes      9223372036854775807\n", report.ToHumanBlock(color: false, verbose: false));
+        Assert.Equal("0 0 0 0 9223372036854775807 9223372036854775807 9223372036854775807", report.ToQuietLine());
+
+        using JsonDocument doc = JsonDocument.Parse(JsonOut.Envelope(report));
+        JsonElement metrics = doc.RootElement.GetProperty("result").GetProperty("metrics");
+        Assert.Equal(long.MaxValue, metrics.GetProperty("bytes").GetInt64());
+        Assert.Equal(long.MaxValue, metrics.GetProperty("scalars").GetInt64());
+        Assert.Equal(long.MaxValue, metrics.GetProperty("words").GetInt64());
+
+        AssertOverflow(new TextMetrics(long.MaxValue, 0, 0), new TextMetrics(1, 0, 0));
+        AssertOverflow(new TextMetrics(0, long.MaxValue, 0), new TextMetrics(0, 1, 0));
+        AssertOverflow(new TextMetrics(0, 0, long.MaxValue), new TextMetrics(0, 0, 1));
+    }
+
+    private static FileStat Stat(string path, TextMetrics metrics)
+        => new(path, Lines: 0, Empty: 0, Nonempty: 0, Longest: 0, Metrics: metrics);
+
+    private static void AssertOverflow(TextMetrics left, TextMetrics right)
+    {
+        var items = new List<FileStat> { Stat("a.txt", left), Stat("b.txt", right) };
+        LinexException ex = Assert.Throws<LinexException>(() =>
+            CommandRuntime.BuildReport(items, [], longerThan: null, hits: null, histogram: false, textMetrics: true));
+        Assert.Equal("metrics_overflow", ex.Code);
+        Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
     }
 }

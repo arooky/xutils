@@ -24,7 +24,8 @@ internal static class ManPage
         .SH DESCRIPTION
         .B linex
         统计文本的总行、空行、非空行和最长行，并可按扩展名过滤目录、列出超长行或输出固定四桶直方图。
-        它不是 cloc，不做语言识别。
+        \fB\-\-text\-metrics\fR 在同一次读取上附加 UTF\-8 字节数、Unicode 标量数和空白分词数。
+        它不是 cloc，不做语言识别，也不宣称兼容 POSIX/GNU wc。
         .PP
         默认入口仍是
         .B linex
@@ -56,11 +57,18 @@ internal static class ManPage
         出现在 completion / man 之前或之后都以退出码 2 拒绝。
         .TP
         \fB\-\-longer\-than\fR \fIN\fR
-        列出 rune 个数大于 N 的行。N 为非负整数。与 \fB\-\-histogram\fR 互斥。
+        列出 rune 个数大于 N 的行。N 为非负整数。与 \fB\-\-histogram\fR、\fB\-\-text\-metrics\fR 互斥。
         出现在 completion / man 之前或之后都以退出码 2 拒绝。
         .TP
         .B \-\-histogram
         按 rune 长度输出固定四桶：0\-40、41\-80、81\-120、121+。含空行。
+        与 \fB\-\-text\-metrics\fR 互斥。出现在 completion / man 之前或之后都以退出码 2 拒绝。
+        .TP
+        .B \-\-text\-metrics
+        附加成功解码输入的 UTF\-8 字节数（含前导 BOM 与换行）、去掉唯一前导 BOM 后的 Unicode 标量数，
+        以及按 Unicode 空白划分的词数。CRLF 计两个标量。连续中文是一个词；组合字符与 ZWJ 不另起一词。
+        这是空白分词，不是自然语言分词，也不统计磁盘分配或任意二进制大小。
+        与 \fB\-\-histogram\fR、\fB\-\-longer\-than\fR 互斥，读取输入前退出码 2。
         出现在 completion / man 之前或之后都以退出码 2 拒绝。
         .TP
         \fB\-h\fR, \fB\-\-help\fR
@@ -78,10 +86,10 @@ internal static class ManPage
         .TP
         .B 2
         用法错误。包括未知 flag、非法组合、工件命令的非法 shell 或多余参数，
-        以及工件命令上的 \fB\-\-json\fR、\fB\-\-extensions\fR、\fB\-\-longer\-than\fR、\fB\-\-histogram\fR。
+        以及工件命令上的 \fB\-\-json\fR、\fB\-\-extensions\fR、\fB\-\-longer\-than\fR、\fB\-\-histogram\fR、\fB\-\-text\-metrics\fR。
         .TP
         .B 3
-        输入无效：非法 UTF\-8、空路径、非普通文件、非法扩展名，或负的 \fB\-\-longer\-than\fR。
+        输入无效：非法 UTF\-8、空路径、非普通文件、非法扩展名、负的 \fB\-\-longer\-than\fR，或文本量度汇总超出 Int64（metrics_overflow）。
         .TP
         .B 4
         顶层路径不存在。
@@ -98,6 +106,8 @@ internal static class ManPage
         .nf
         linex samples/fixtures/tree/src/main.cpp
         linex \-\-histogram samples/fixtures/tree/src/main.cpp
+        linex \-\-text\-metrics samples/fixtures/tree/src/main.cpp
+        linex \-q \-\-text\-metrics samples/fixtures/tree/src/main.cpp
         linex completion bash
         linex man
         .fi

@@ -1,12 +1,12 @@
 # linex — 文本行统计器
 
-> 状态：v0.4.0 静态工件 · 技术栈：C#/.NET · 版本目标：0.4.0
+> 状态：v0.5.0 文本量度 · 技术栈：C#/.NET · 版本目标：0.5.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 已发布显式非普通文件拒绝（`linex-v0.3.3`，本版不覆盖）。v0.4 只补静态 `completion` / `man`，不改行统计，不新增扫描 flag。不做语言识别、注释分类、cloc 报表、`--exclude` 或 `.gitignore`。
+> 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 已发布显式非普通文件拒绝（`linex-v0.3.3`，本版不覆盖）。v0.4 已发布静态 `completion` / `man`（`linex-v0.4.0`，本版不覆盖）。v0.5 一次交付 `--text-metrics`（bytes、scalars、words），不拆成三个版本。不做语言识别、注释分类、cloc 报表、`--exclude` 或 `.gitignore`，不宣称 POSIX/GNU wc，不做磁盘分配或编码探测。
 
 ## 1. 一句话定位
 
-linex 统计一份文本或一棵目录里的行数（总行、空行、非空、最长行），可用扩展名过滤目录展开，可列出超过给定 rune 长度的行，也可按固定四桶输出行长直方图；v0.4 起可把 bash/zsh/pwsh 补全脚本和 man 手册页写到 stdout。**只读行统计，不是 cloc/scc，不做语言识别或注释分类**。
+linex 统计一份文本或一棵目录里的行数（总行、空行、非空、最长行），可用扩展名过滤目录展开，可列出超过给定 rune 长度的行，也可按固定四桶输出行长直方图；可用 `--text-metrics` 在同一次读取上附加成功解码输入的 UTF-8 字节数、Unicode 标量数和空白分词数；v0.4 起可把 bash/zsh/pwsh 补全脚本和 man 手册页写到 stdout。**只读行统计，不是 cloc/scc，不做语言识别或注释分类，也不是 wc / sizex / encx**。
 
 ## 2. 命令面
 
@@ -16,7 +16,7 @@ linex completion <bash|zsh|pwsh>
 linex man
 ```
 
-入口形态论证（conventions §1.1）：linex 的核心动作仍是"统计文本行"。`path` 是名词参数，选项只修饰扫描范围与输出形态。`--longer-than` 与 `--histogram` 都是同一动作上的投影，不是另一套动词；二者互斥。v0.4 在这个平坦入口旁边只增加 `completion` 与 `man` 两个工件命令，**不**把统计改名为 `scan`，已有 `linex [options] [path...]` 调用不用改写。
+入口形态论证（conventions §1.1）：linex 的核心动作仍是"统计文本行"。`path` 是名词参数，选项只修饰扫描范围与输出形态。`--longer-than` 与 `--histogram` 都是同一动作上的投影，不是另一套动词；二者互斥。`--text-metrics` 仍是这个动作上的附加量度，不是另一个动词，并与上述两种投影互斥。v0.4 在这个平坦入口旁边只增加 `completion` 与 `man` 两个工件命令，**不**把统计改名为 `scan`，已有 `linex [options] [path...]` 调用不用改写。
 
 ### 2.0 版本分期
 
@@ -28,10 +28,11 @@ linex man
 | v0.3.1（已发布） | 无新 flag。收紧行统计边界；按平台创建目录重解析点；子目录拒绝访问仍保留成功项 | 已发布 `linex-v0.3.1`（本版不覆盖） |
 | v0.3.2（已发布） | 无新 flag。多文件汇总 `lines` / `empty` / `nonempty` 与直方图四桶按 64 位整数表示，合计超过 32 位不再回绕 | 已发布 `linex-v0.3.2`（本版不覆盖） |
 | v0.3.3（已发布） | 无新 flag。显式非普通文件在读取前拒绝，退出码 **3**（`not_a_file`）。目录展开中的非普通项静默跳过，不写入 `errors` | 已发布 `linex-v0.3.3`（本版不覆盖） |
-| **v0.4（本版）** | `completion bash\|zsh\|pwsh` 与 `man` | 静态补全脚本与 roff。不改行统计、不新增扫描 flag、不安装 profile |
-| v0.4+（仅记录不实现） | 语言识别、注释/空白分类、cloc 兼容报表 | 明确非目标，见 §6 |
+| v0.4（已发布） | `completion bash\|zsh\|pwsh` 与 `man` | 已发布 `linex-v0.4.0`（本版不覆盖）。静态补全脚本与 roff。不改行统计、不安装 profile |
+| **v0.5（本版）** | `--text-metrics`：一次启用 bytes、scalars、words | 与 `--histogram`、`--longer-than` 互斥。未启用时不出现 `metrics`。不拆成三个版本 |
+| v0.5+（仅记录不实现） | 语言识别、注释/空白分类、cloc 兼容报表、POSIX/GNU wc 兼容 | 明确非目标，见 §6 |
 
-v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--longer-than` 行为、退出码与 `--json` 字段（除 `version`）与 v0.2 一致。v0.3.3 不新增 flag、不改 result 字段名、JSON number 类型、排序与退出码；符号链接、stdin `-`、`--extensions` 与双轨输出形状不变。显式 FIFO、socket、字符设备与块设备在打开前退出码 **3**。目录内同类项不计入 `items`，也不写入 `errors`。汇总计数仍按 64 位整数表示。单文件 `items[]` 计数仍为 32 位整数。v0.4 不改变上述统计规则与 result 字段；`-V` 与 envelope `version` 为 `0.4.0`。不调用 `completion` / `man` 时，stdout 仍只是统计结果。
+v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--longer-than` 行为、退出码与 `--json` 字段（除 `version`）与 v0.2 一致。v0.3.3 不新增 flag、不改 result 字段名、JSON number 类型、排序与退出码；符号链接、stdin `-`、`--extensions` 与双轨输出形状不变。显式 FIFO、socket、字符设备与块设备在打开前退出码 **3**。目录内同类项不计入 `items`，也不写入 `errors`。汇总计数仍按 64 位整数表示。单文件 `items[]` 计数仍为 32 位整数。v0.4 不改变上述统计规则与 result 字段。v0.5 不改变行统计、末尾换行、BOM 剥离、目录 NUL 跳过、排序、去重与部分失败语义。不传 `--text-metrics` 时，人类轨与 `--json` 字段集合与 v0.4 相同，`metrics` 键不出现；唯一允许的版本字节变化是 `-V` 与 envelope `version` 为 `0.5.0`。不调用 `completion` / `man` 时，stdout 仍只是统计结果。
 
 后续扩展**不得**把 linex 做成代码统计平台。
 
@@ -40,10 +41,10 @@ v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--lon
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4） |
-| `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
-| `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
+| `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--text-metrics` 时在其后追加 `bytes scalars words`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
+| `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细；`--text-metrics` 时该行带逐文件量度。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.4.0`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.5.0`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -53,7 +54,8 @@ v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--lon
 |------|------|------|
 | `--extensions, -e` | 不过滤 | 目录展开时按扩展名过滤（逗号分隔，如 `cs,md`）；可重复。不作用于显式文件与 stdin |
 | `--longer-than <N>` | 关 | 列出 Unicode 标量个数 **大于** N 的行。N 为非负十进制整数。缺省值 / 非整数 → **2**。负数 → **3**（`invalid_longer_than`；须写成 `--longer-than=-1`，否则 `-1` 会被当成未知 flag）。无配对 `--no-longer-than` |
-| `--histogram` | 关 | 按 rune 长度固定四桶计数。布尔开关，无取值。无配对 `--no-histogram`。与 `--longer-than` 同现 → **2** |
+| `--histogram` | 关 | 按 rune 长度固定四桶计数。布尔开关，无取值。无配对 `--no-histogram`。与 `--longer-than` 或 `--text-metrics` 同现 → **2** |
+| `--text-metrics` | 关 | 一次启用 bytes、scalars、words。布尔开关，无取值。无配对 `--no-text-metrics`。与 `--histogram` 或 `--longer-than` 同现 → **2**（读取输入前）。可与 `--extensions`、路径、stdin、`--json`、`-q`、`-v`、`--no-color` 组合 |
 
 ### 2.2 参数与行为
 
@@ -66,6 +68,8 @@ linex samples/fixtures/tree/src/main.cpp          # 统计单个文件
 linex --extensions md --json samples/fixtures/tree  # 目录展开并按扩展名过滤，输出 envelope
 linex --longer-than 10 samples/fixtures/tree/src/main.cpp  # 列出超过 10 个 rune 的行
 linex --histogram samples/fixtures/tree/src/main.cpp  # 按固定四桶输出行长分布
+linex --text-metrics samples/fixtures/tree/src/main.cpp  # 附加字节、标量与空白分词
+linex -q --text-metrics samples/fixtures/tree/src/main.cpp  # 安静模式在四列后追加三项
 linex completion bash                                 # 输出 Bash 补全脚本
 linex man                                             # 输出 roff 手册页
 ```
@@ -178,6 +182,45 @@ src/foo.cs:42
 
 `--histogram` 与 `--longer-than` 同现 → 退出码 **2**（`error.code="usage"`；两个投影互斥）。人类轨写 stderr；若 `--json` 已进入命令动作则输出 envelope。
 
+#### `--text-metrics` — 字节、标量、空白分词（v0.5）
+
+一次启用三项，不拆成三个版本。与 `--histogram`、`--longer-than` 互斥：任一组合在**读取输入之前**返回退出码 **2**（`error.code="usage"`）。可与其余现有输入和遍历选项组合，包括 `--extensions`、多路径、目录、stdin `-`、`--json`、`-q`、`-v`、`--no-color`。
+
+复用一次严格 UTF-8 解码和现有行统计，不第二次读取文件。现有 `lines` / `empty` / `nonempty` / `longest`、末尾换行、BOM 剥离、目录前 8 KiB NUL 跳过、路径排序与去重、部分失败语义全部保留。
+
+| 字段 | 含义 |
+|------|------|
+| `bytes` | 成功解码输入的原始 UTF-8 字节数，包含前导 BOM 和换行 |
+| `scalars` | 去掉**唯一**前导 UTF-8 BOM 之后的全部 Unicode 标量数。换行计入；CRLF 计两个。补充平面字符计 1。中间再次出现的 U+FEFF 计入 |
+| `words` | 以 `Rune.IsWhiteSpace` 划分的最长非空白序列数量。连续中文是一个词。组合字符与 ZWJ 不另行分词。U+00A0 是空白，U+200B 不是。这是空白分词，不是自然语言分词 |
+
+规则：
+
+- 非法 UTF-8 在解码失败时退出，不给出量度。显式文件与 stdin 为退出码 **3**（`invalid_encoding`）；目录内个别文件仍进入 `errors`，已成功文件的量度照常汇总，退出码 **1**
+- 三个数在逐文件与汇总上都是非负 Int64。单文件来自一次已解码缓冲区，汇总用 checked 加法。任一字段合计超出 Int64 → 退出码 **3**（`error.code="metrics_overflow"`），`result` 为 `null`，不回绕，也不改交一份部分报告
+- 未启用时 `FileStat` 与 `LineReport` 都不带 `metrics`，旧人类轨与 JSON 字段集合不变
+- 不宣称完全兼容 POSIX/GNU `wc`。不做磁盘分配统计、任意二进制大小或编码探测；那些分别是 sizex、encx 的职责。目录内被跳过的二进制文件不进入 `bytes`
+
+启用时默认人类轨在原摘要后追加三行（标签宽度仍为 10）：
+
+```
+bytes      25
+scalars    25
+words      6
+```
+
+`-q` 时在原四列后追加三项，顺序固定：
+
+```
+1 0 1 24 25 25 6
+```
+
+即 `lines empty nonempty longest bytes scalars words`。
+
+`-v` 且非 `-q` 时，每个计入文件的明细在原四列后、路径前追加该文件的 `bytes scalars words`。
+
+`--json` 时 `result.metrics` 与每个 `items[]` 的 `metrics` 为同一对象形状 `{ "bytes", "scalars", "words" }`，三个数都出现。不传该 flag 时这些键都不出现。
+
 失败场景：
 
 - 顶层路径不存在 → `error.code="not_found"`，退出码 **4**
@@ -188,6 +231,8 @@ src/foo.cs:42
 - `--longer-than` 为负数 → `error.code="invalid_longer_than"`，退出码 **3**
 - `--longer-than` 缺省值或无法解析为整数 → 退出码 **2**
 - `--histogram` 与 `--longer-than` 同现 → `error.code="usage"`，退出码 **2**
+- `--text-metrics` 与 `--histogram` 或 `--longer-than` 同现 → `error.code="usage"`，退出码 **2**（尚未读取输入）
+- 文本量度汇总超出 Int64 → `error.code="metrics_overflow"`，退出码 **3**，`result` 为 `null`
 - 目录展开中个别文件读失败 / 非法 UTF-8 / 二进制跳过 / 子目录无权列出 → 汇总仍输出已统计文件，`errors` 非空，退出码 **1**，`error.code="partial_failure"`。无权列出的子目录记 `errors[].code="permission_denied"`，不丢掉同层已成功的文件
 - 未知 flag → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
 
@@ -197,18 +242,20 @@ v0.3 **不做**逐行路径批处理。`-` 表示把 stdin **整份**当作一�
 
 ### 2.4 示例即契约
 
-以下六条写入 `--help`，每条都有对应测试：
+以下八条写入 `--help`，每条都有对应测试：
 
 ```bash
 linex samples/fixtures/tree/src/main.cpp
 linex --extensions md --json samples/fixtures/tree
 linex --longer-than 10 samples/fixtures/tree/src/main.cpp
 linex --histogram samples/fixtures/tree/src/main.cpp
+linex --text-metrics samples/fixtures/tree/src/main.cpp
+linex -q --text-metrics samples/fixtures/tree/src/main.cpp
 linex completion bash
 linex man
 ```
 
-夹具由 `samples/generate.ps1` 幂等生成。契约是命令行、字段形状与退出码；`main.cpp` 夹具内容为一行 C++ 占位，断言 `lines=1`；第三条断言该行 rune 长度大于 10 且人类轨含 `main.cpp:1`；第四条断言该行（24 个 rune）落入 `0-40` 桶。另用合成短/长行文件断言四桶边界与计数。第五条断言 stdout 为 Bash 补全脚本且退出码 0；第六条断言 stdout 为 roff 且含 USAGE。
+夹具由 `samples/generate.ps1` 幂等生成。契约是命令行、字段形状与退出码；`main.cpp` 夹具内容为一行 C++ 占位，断言 `lines=1`；第三条断言该行 rune 长度大于 10 且人类轨含 `main.cpp:1`；第四条断言该行（24 个 rune）落入 `0-40` 桶。另用合成短/长行文件断言四桶边界与计数。第五条断言该文件（`int main() { return 0; }\n`，25 字节）的行统计仍是 `lines=1`、`longest=24`，且 `bytes=25`、`scalars=25`、`words=6`。第六条断言安静模式为 `1 0 1 24 25 25 6`。第七条断言 stdout 为 Bash 补全脚本且退出码 0；第八条断言 stdout 为 roff 且含 USAGE。
 
 ### 2.5 `completion` 与 `man` — 静态工件（v0.4）
 
@@ -238,7 +285,7 @@ linex --longer-than 10 ./man
 | `man` | 静态 roff（含 USAGE、真实选项、退出码、至少两条可运行示例） |
 | 缺少 shell、shell 不是上述三者（含 `fish`、`cmd`、`powershell` 与大小写变体）、多余位置参数 | 退出码 **2**，stdout 空 |
 | `--json` 出现在工件命令之前或之后 | 退出码 **2**，stdout 空，诊断在 stderr。不输出 envelope，不新增 JSON 模型 |
-| `--extensions` / `-e` / `--longer-than` / `--histogram` 出现在工件命令之前或之后 | 退出码 **2**。不得静默忽略 |
+| `--extensions` / `-e` / `--longer-than` / `--histogram` / `--text-metrics` 出现在工件命令之前或之后 | 退出码 **2**。不得静默忽略 |
 | `-q` / `--quiet`、`-v` / `--verbose`、`--no-color` | 接受，不改变工件字节 |
 | `-h` / `--help`、`-V` / `--version` | 与统计入口相同，优先于工件输出和解析错误 |
 
@@ -250,27 +297,27 @@ linex --longer-than 10 ./man
 |--------|------|----------|
 | 0 | 成功 | 统计/列出/直方图完成且无跳过项（含 `--longer-than` 零命中、空直方图）；或 `completion` / `man` 工件已写出 |
 | 1 | 一般性失败 / 结果为否 | 目录展开部分文件跳过或读失败（仍给出可统计部分） |
-| 2 | 用法错误 | 未知 flag、非法选项组合、`--longer-than` 缺值或非整数、`--histogram` 与 `--longer-than` 同现；工件命令缺少 shell、shell 非法、多余参数；工件命令上出现 `--json`、`--extensions` / `-e`、`--longer-than` 或 `--histogram` |
-| 3 | 输入无效 | 非法 UTF-8（显式文件/stdin）、空路径、非普通文件、非法 `--extensions`、负的 `--longer-than` |
+| 2 | 用法错误 | 未知 flag、非法选项组合、`--longer-than` 缺值或非整数、`--histogram` 与 `--longer-than` 同现、`--text-metrics` 与 `--histogram` 或 `--longer-than` 同现；工件命令缺少 shell、shell 非法、多余参数；工件命令上出现 `--json`、`--extensions` / `-e`、`--longer-than`、`--histogram` 或 `--text-metrics` |
+| 3 | 输入无效 | 非法 UTF-8（显式文件/stdin）、空路径、非普通文件、非法 `--extensions`、负的 `--longer-than`、文本量度汇总超出 Int64 |
 | 4 | 资源不存在 | 顶层路径不存在 |
 | 5 | 权限不足 | 无权读取顶层路径 |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | 预留（v0.3 无超时控制，不会出现） |
 
-v0.3 与 v0.4 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` 零命中不是退出码 1。`--histogram` 四桶全 0 不是退出码 1。工件命令的失败只使用退出码 2，不新增 10–63 码，也不产生 JSON envelope。
+v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`--longer-than` 零命中不是退出码 1。`--histogram` 四桶全 0 不是退出码 1。`--text-metrics` 不新增 10–63 码。量度汇总溢出是退出码 3，不是 1。工件命令的失败只使用退出码 2，也不产生 JSON envelope。
 
 ## 4. JSON 输出
 
 ### 4.1 Envelope
 
-成功（无 `--longer-than`、无 `--histogram`；字段与 v0.2 相同，仅 `version` 为 `0.4.0`）：
+成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；字段与 v0.2 相同，仅 `version` 为 `0.5.0`）：
 
 `completion` / `man` 没有机器轨。`--json` 与二者同现时退出码为 **2**，stdout 为空，诊断写 stderr。不为工件增加 DTO 或 `JsonSerializable`。
 
 ```json
 {
   "tool": "linex",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -300,7 +347,7 @@ v0.3 与 v0.4 实际可能出现的退出码：0、1、2、3、4、5。`--longer
 ```json
 {
   "tool": "linex",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -340,7 +387,7 @@ v0.3 与 v0.4 实际可能出现的退出码：0、1、2、3、4、5。`--longer
 ```json
 {
   "tool": "linex",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -373,12 +420,54 @@ v0.3 与 v0.4 实际可能出现的退出码：0、1、2、3、4、5。`--longer
 
 不传 `--histogram` 时 **不出现** `histogram` 键。四键始终同时出现；空文件四值均为 0。`histogram` 四桶之和等于 `lines`。
 
+`--text-metrics` 成功时，在 v0.1 汇总字段上**追加** `metrics`（不删原字段；不出现 `longer_than` / `hits` / `histogram`）。`items[]` 同步追加逐文件 `metrics`：
+
+```json
+{
+  "tool": "linex",
+  "version": "0.5.0",
+  "command": "linex",
+  "ok": true,
+  "result": {
+    "files": 1,
+    "lines": 1,
+    "empty": 0,
+    "nonempty": 1,
+    "longest": 24,
+    "longest_path": "samples/fixtures/tree/src/main.cpp",
+    "items": [
+      {
+        "path": "samples/fixtures/tree/src/main.cpp",
+        "lines": 1,
+        "empty": 0,
+        "nonempty": 1,
+        "longest": 24,
+        "metrics": {
+          "bytes": 25,
+          "scalars": 25,
+          "words": 6
+        }
+      }
+    ],
+    "errors": [],
+    "metrics": {
+      "bytes": 25,
+      "scalars": 25,
+      "words": 6
+    }
+  },
+  "error": null
+}
+```
+
+不传 `--text-metrics` 时 **不出现** `metrics` 键。三个数同时出现，均为 JSON number（Int64，不回绕）。汇总溢出时不输出上述 result，改为 `ok=false`、`result=null`、`error.code="metrics_overflow"`。
+
 部分失败（`ok=false` 且 `result` 仍给出已统计部分；`error.code="partial_failure"`）：
 
 ```json
 {
   "tool": "linex",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "linex",
   "ok": false,
   "result": {
@@ -429,8 +518,9 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 | `longer_than` | 仅 `--longer-than` 时出现 | 阈值 N |
 | `hits` | 仅 `--longer-than` 时出现 | 超长行命中；零命中为 `[]` |
 | `histogram` | 仅 `--histogram` 时出现 | 四桶对象；键为 `0-40` / `41-80` / `81-120` / `121+`。汇总值为 64 位非负整数，JSON 仍为 number |
+| `metrics` | 仅 `--text-metrics` 时出现 | `{ bytes, scalars, words }`，三个数都不可空，均为非负 Int64，JSON 仍为 number |
 
-`items[]`：`path`, `lines`, `empty`, `nonempty`, `longest`（均不可空，单文件计数仍为 32 位整数）。不含 per-file 直方图。多文件合计的 `lines` / `empty` / `nonempty` 与 `histogram` 四桶按 64 位整数表示，可以超过 2^31−1，不得回绕。
+`items[]`：`path`, `lines`, `empty`, `nonempty`, `longest`（均不可空，单文件计数仍为 32 位整数）。不含 per-file 直方图。仅 `--text-metrics` 时追加 `metrics`（三个 Int64）。多文件合计的 `lines` / `empty` / `nonempty` 与 `histogram` 四桶按 64 位整数表示，可以超过 2^31−1，不得回绕。`metrics` 合计用 checked Int64，超出则退出码 **3**，不回绕。
 
 `hits[]`：`path`, `line`（1-based）, `length`（rune 数）；均不可空。不包含行文本。
 
@@ -440,7 +530,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 
 ### 4.3 错误码（error.code）
 
-`partial_failure` · `invalid_encoding` · `invalid_path` · `invalid_extensions` · `invalid_longer_than` · `not_a_file` · `not_found` · `permission_denied` · `binary_file` · `usage`
+`partial_failure` · `invalid_encoding` · `invalid_path` · `invalid_extensions` · `invalid_longer_than` · `metrics_overflow` · `not_a_file` · `not_found` · `permission_denied` · `binary_file` · `usage`
 
 `binary_file` 只出现在 `result.errors[]`（目录展开跳过），不单独作为进程级失败码。
 
@@ -462,7 +552,8 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 - ❌ 不做注释 vs 代码 vs 空白的分类全家桶
 - ❌ 不做可配置桶宽、可配置桶数、按字节/显示列分桶
 - ❌ 不做编码探测或转码（那是 encx）
-- ❌ 不做体积统计（那是 sizex）
+- ❌ 不做体积统计、磁盘分配或任意二进制大小（那是 sizex）。`--text-metrics` 的 `bytes` 只计成功解码的 UTF-8 原文，不是文件分配块
+- ❌ 不宣称完全兼容 POSIX/GNU `wc`，也不做自然语言分词
 - ❌ 不做空文件/空目录检查与删除（那是 emptyx）
 - ❌ 不做从 stdin 逐行读路径列表
 - ❌ 不做 `--exclude` glob、尊重 `.gitignore`、跳过 `node_modules` 默认黑名单
@@ -490,20 +581,21 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` / `osx-arm64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.0`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。工件文本是编译期常量，不新增序列化类型。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Linex/` + `xutils-dotnet/tests/Linex.Tests/`，已挂入 `XUtils.slnx`（本版不改 slnx）
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Core/` + `Output/` + `Docs/`；目录不映射命名空间
-- `LineCounter.Count` 纯函数，零 I/O；超长行命中、四桶直方图与摘要在同一次切分中收集；文件/目录/stdin 读取在 `CommandRuntime`
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 四条示例均有对应测试（§2.4）；合成短/长行文件断言桶计数与边界（40/41、80/81、120/121）
-- 汇总溢出：用合成 `FileStat` 覆盖多文件合计超过 32 位。断言总行数不回绕、`lines = empty + nonempty`、四桶之和等于 `lines`，且人类轨与 JSON 轨都写出大于 32 位的正确整数。单文件模型保持 32 位整数
+- `LineCounter.Count` 纯函数，零 I/O；超长行命中、四桶直方图与摘要在同一次切分中收集。`--text-metrics` 在同一次严格解码之后用同一份文本计算量度，Core 不依赖 CLI 解析类型；文件/目录/stdin 读取仍在 `CommandRuntime`，不第二次读文件
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 八条示例均有对应测试（§2.4）；合成短/长行文件断言桶计数与边界（40/41、80/81、120/121）
+- 汇总溢出：用合成 `FileStat` 覆盖多文件合计超过 32 位。断言总行数不回绕、`lines = empty + nonempty`、四桶之和等于 `lines`，且人类轨与 JSON 轨都写出大于 32 位的正确整数。单文件行计数模型保持 32 位整数。文本量度另用合成 `TextMetrics` 覆盖 Int64 边界，不生成巨型文件；溢出为 `metrics_overflow` / 退出码 3
 - 必测跨平台用例：CRLF 与 LF 行数/行号/分桶一致；混合换行；UTF-8 BOM；非法 UTF-8（显式文件与重定向 stdin 退出 3，目录内个别文件进入 `errors` 且成功项仍输出）；UTF-8 中文、非 BMP、组合字符按 rune 而非 UTF-16/显示列；Unicode 空白空行；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；`--longer-than` 严格大于且零命中退出 0；负阈值退出 3；`--histogram` 含空行、固定桶界，与 `--longer-than` 同现退出 2；目录前 8 KiB 含 NUL 才跳过二进制，显式含 NUL 文件按文本；目录内不跟随重解析点（Windows 为真实 junction，Unix 为真实目录符号链接，覆盖越界与循环），显式重解析点退出 3；子目录无权列出时其余文件仍计入。文件符号链接无法创建时用 xUnit `Fact.Skip` 报告跳过，不能当成通过
+- v0.5 必测：空文件、仅 BOM、纯换行、混合 CR/LF/CRLF、末行无换行、ASCII、补充平面、组合字、ZWJ、NBSP、零宽空格、连续中文与含空白中文、非法 UTF-8、stdin 原始字节、多文件汇总、目录 NUL/重解析点跳过、部分失败。断言 `bytes` / `scalars` / `words` 的准确值，且旧行统计不变。未启用时 JSON 无 `metrics`。与 `--histogram` / `--longer-than` 同现时在读取前退出 2。工件命令拒绝 `--text-metrics`
 - Linux 进程级：显式 FIFO 与存在的 `/dev/null` 退出 3（`not_a_file`）；含 FIFO 的目录退出 0，FIFO 不在 `items`，`errors` 为空。用例带超时，超时则终止进程树。FIFO 只建在临时目录并删除
 - 工件：`Docs/CompletionScripts` 与 `Docs/ManPage` 为静态模板。命令面守护测试枚举真实 flag、shell 枚举，并断言 man 含 USAGE、选项、退出码与至少两条可运行示例。补全在临时 shell 里实际加载，检查路径候选的引用和 `--longer-than` / `--extensions` 值位置不补路径；不修改 profile。roff 只用本机已有的 groff / nroff / mandoc，缺失则跳过并报告，不把未验证的检查接进 CI
-- 交叉点（最小）：`scripts/smoke.ps1` 的 linex 版本串改为 `0.4.0`，并只加 linex 的工件冒烟；`README.md` linex 行。不改 workflow、不改依赖、不改 encx。
+- 交叉点（最小）：`scripts/smoke.ps1` 的 linex 版本串改为 `0.5.0`，并只加 linex 的 `--text-metrics` 冒烟；`README.md` linex 行。不改 workflow、不改依赖、不改 encx。
 
-## 10. v0.4 范围冻结
+## 10. v0.5 范围冻结
 
-v0.3 只交付 `--histogram`。v0.3.1 不新增 flag，只收束已有行统计边界。v0.3.2 不新增 flag、不升 minor，只把多文件汇总计数改为 64 位整数，避免合法大文件合计回绕。v0.3.3 不新增 flag、不升 minor、不改依赖，只让显式非普通文件在打开前退出 3，并让目录中的非普通项静默跳过。v0.4 只交付静态 `completion` 与 `man`。语言识别、注释分类、cloc 报表、可配置桶宽、`--exclude` 与 `.gitignore` 不得以“顺便”名义进入本版。
+v0.3 只交付 `--histogram`。v0.3.1 不新增 flag，只收束已有行统计边界。v0.3.2 不新增 flag、不升 minor，只把多文件汇总计数改为 64 位整数，避免合法大文件合计回绕。v0.3.3 不新增 flag、不升 minor、不改依赖，只让显式非普通文件在打开前退出 3，并让目录中的非普通项静默跳过。v0.4 只交付静态 `completion` 与 `man`。v0.5 只交付 `--text-metrics` 这一次的 bytes、scalars、words。语言识别、注释分类、cloc 报表、可配置桶宽、`--exclude`、`.gitignore`、流式大文件重构、并行扫描、自然语言分词、wc 兼容、磁盘分配与编码探测不得以“顺便”名义进入本版。

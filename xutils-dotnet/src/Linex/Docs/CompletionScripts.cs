@@ -54,7 +54,7 @@ internal static class CompletionScripts
 
             local -a scan_flags=(
                 --json --quiet -q --verbose -v --no-color --help -h --version -V
-                --extensions -e --longer-than --histogram
+                --extensions -e --longer-than --histogram --text-metrics
             )
             local -a artifact_flags=(
                 --quiet -q --verbose -v --no-color --help -h --version -V
@@ -185,7 +185,7 @@ internal static class CompletionScripts
             local -a scan_flags artifact_flags shells
             scan_flags=(
                 --json --quiet -q --verbose -v --no-color --help -h --version -V
-                --extensions -e --longer-than --histogram
+                --extensions -e --longer-than --histogram --text-metrics
             )
             artifact_flags=(--quiet -q --verbose -v --no-color --help -h --version -V)
             shells=(bash zsh pwsh)
@@ -321,7 +321,7 @@ internal static class CompletionScripts
             # 回调里不能再定义 function 或嵌套脚本块，否则 PowerShell 丢掉结果并退回路径补全。
             $scanFlags = @(
                 '--json','--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V',
-                '--extensions','-e','--longer-than','--histogram'
+                '--extensions','-e','--longer-than','--histogram','--text-metrics'
             )
             $artifactFlags = @('--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V')
             $shells = @('bash','zsh','pwsh')

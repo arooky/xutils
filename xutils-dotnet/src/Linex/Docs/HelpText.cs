@@ -15,7 +15,7 @@ internal static class HelpText
           0    成功
           1    部分文件跳过或读失败
           2    用法错误
-          3    输入无效（非法 UTF-8 / 非普通文件 / 非法扩展名 / 负的 --longer-than）
+          3    输入无效（非法 UTF-8 / 非普通文件 / 非法扩展名 / 负的 --longer-than / 量度汇总溢出）
           4    资源不存在
           5    权限不足
         """;

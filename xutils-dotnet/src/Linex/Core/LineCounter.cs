@@ -13,6 +13,9 @@ internal readonly record struct LineStats(
     int Bucket81To120 = 0,
     int Bucket121Plus = 0);
 
+/// <summary>一次调用的行统计与可选文本量度。量度只在显式要求时计算。</summary>
+internal readonly record struct Utf8Count(LineStats Stats, TextMetrics? Metrics);
+
 /// <summary>
 /// 按换行切分行并统计空行 / 非空 / 最长行。输入为已解码文本（BOM 已剥离）。
 /// </summary>
@@ -88,6 +91,17 @@ internal static class LineCounter
         string source,
         int? longerThan,
         List<LongLineHit>? hits)
+        => CountUtf8(utf8, source, longerThan, hits, textMetrics: false).Stats;
+
+    /// <summary>
+    /// 一次严格解码，同时走现有行统计。textMetrics 为真时，用同一份解码结果计算量度，不再读第二遍字节。
+    /// </summary>
+    internal static Utf8Count CountUtf8(
+        ReadOnlySpan<byte> utf8,
+        string source,
+        int? longerThan,
+        List<LongLineHit>? hits,
+        bool textMetrics)
     {
         ReadOnlySpan<byte> payload = StripBom(utf8);
         string text;
@@ -100,7 +114,40 @@ internal static class LineCounter
             throw LinexException.InvalidEncoding(source);
         }
 
-        return Count(text, source, longerThan, hits);
+        LineStats stats = Count(text, source, longerThan, hits);
+        TextMetrics? metrics = textMetrics ? Measure(utf8, text) : null;
+        return new Utf8Count(stats, metrics);
+    }
+
+    /// <summary>
+    /// bytes 为成功解码前的原始 UTF-8 长度（含唯一前导 BOM 与换行）。
+    /// scalars 为去掉该 BOM 后的全部 Unicode 标量，换行计入，CRLF 计两个。
+    /// words 为 <see cref="Rune.IsWhiteSpace"/> 划分的最长非空白序列数。
+    /// 组合字符与 ZWJ 不另起一词；这是空白分词，不是自然语言分词。
+    /// </summary>
+    internal static TextMetrics Measure(ReadOnlySpan<byte> rawUtf8, ReadOnlySpan<char> decodedWithoutLeadingBom)
+    {
+        long scalars = 0;
+        long words = 0;
+        bool inWord = false;
+        foreach (Rune rune in decodedWithoutLeadingBom.EnumerateRunes())
+        {
+            scalars = checked(scalars + 1);
+            if (Rune.IsWhiteSpace(rune))
+            {
+                inWord = false;
+                continue;
+            }
+
+            if (!inWord)
+            {
+                words = checked(words + 1);
+                inWord = true;
+            }
+        }
+
+        long bytes = checked((long)rawUtf8.Length);
+        return new TextMetrics(bytes, scalars, words);
     }
 
     /// <summary>前 8 KiB 是否含 NUL（目录展开时视为二进制）。</summary>

@@ -46,6 +46,9 @@ public class ManGuardTests
         Assert.Contains("linex completion bash", Plain, StringComparison.Ordinal);
         Assert.Contains("linex man", Plain, StringComparison.Ordinal);
         Assert.Contains("linex --histogram samples/fixtures/tree/src/main.cpp", Plain, StringComparison.Ordinal);
+        Assert.Contains("linex --text-metrics samples/fixtures/tree/src/main.cpp", Plain, StringComparison.Ordinal);
+        Assert.Contains("linex -q --text-metrics samples/fixtures/tree/src/main.cpp", Plain, StringComparison.Ordinal);
+        Assert.Contains("metrics_overflow", ManPage.Text, StringComparison.Ordinal);
     }
 
     [ToolFact("groff", "nroff", "mandoc")]
@@ -85,9 +88,19 @@ public class ManGuardTests
             }
 
             using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 roff 工具");
-            string stdout = process.StandardOutput.ReadToEnd();
-            string stderr = process.StandardError.ReadToEnd();
-            Assert.True(process.WaitForExit(20_000));
+            // groff -ww 会把每个非 ASCII 字节写成警告。先只读一路会把管道写满，roff 停住，测试也停住。
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+            bool exited = process.WaitForExit(20_000);
+            if (!exited)
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit(5_000);
+            }
+
+            string stdout = stdoutTask.GetAwaiter().GetResult();
+            string stderr = stderrTask.GetAwaiter().GetResult();
+            Assert.True(exited, $"{file} 在 20 秒内没有结束");
             Assert.True(process.ExitCode == 0, $"{file} 退出 {process.ExitCode}\n{stdout}\n{stderr}");
         }
         finally

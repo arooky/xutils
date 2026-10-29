@@ -310,4 +310,110 @@ public class LineCounterTests
         Assert.Equal("invalid_encoding", ex.Code);
         Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
     }
+
+    [Fact]
+    public void TextMetrics_Disabled_DoesNotAttach()
+    {
+        Utf8Count counted = LineCounter.CountUtf8("ab\n"u8.ToArray(), "off", longerThan: null, hits: null, textMetrics: false);
+        Assert.Null(counted.Metrics);
+        Assert.Equal(1, counted.Stats.Lines);
+        Assert.Equal(2, counted.Stats.Longest);
+    }
+
+    [Fact]
+    public void TextMetrics_EmptyAndBomOnly()
+    {
+        AssertMetrics([], 0, 0, 0, 0, 0, 0, 0);
+        AssertMetrics([0xEF, 0xBB, 0xBF], 0, 0, 0, 0, 3, 0, 0);
+    }
+
+    [Fact]
+    public void TextMetrics_Newlines_CountScalarsNotExtraWords()
+    {
+        AssertMetrics("\n"u8.ToArray(), 1, 1, 0, 0, 1, 1, 0);
+        AssertMetrics("\r"u8.ToArray(), 1, 1, 0, 0, 1, 1, 0);
+        AssertMetrics("\r\n"u8.ToArray(), 1, 1, 0, 0, 2, 2, 0);
+        AssertMetrics("\n\r"u8.ToArray(), 2, 2, 0, 0, 2, 2, 0);
+        AssertMetrics("a\nb\r\nc\rd"u8.ToArray(), 4, 0, 4, 1, 8, 8, 4);
+    }
+
+    [Fact]
+    public void TextMetrics_TrailingNewline_ChangesScalarsNotLineCount()
+    {
+        AssertMetrics("hello"u8.ToArray(), 1, 0, 1, 5, 5, 5, 1);
+        AssertMetrics("hello\n"u8.ToArray(), 1, 0, 1, 5, 6, 6, 1);
+        AssertMetrics("hello world"u8.ToArray(), 1, 0, 1, 11, 11, 11, 2);
+    }
+
+    [Fact]
+    public void TextMetrics_BomIsBytesOnly_SecondBomIsScalar()
+    {
+        AssertMetrics([0xEF, 0xBB, 0xBF, (byte)'a', (byte)'\n'], 1, 0, 1, 1, 5, 2, 1);
+        AssertMetrics([0xEF, 0xBB, 0xBF, 0xEF, 0xBB, 0xBF, (byte)'a'], 1, 0, 1, 2, 7, 2, 1);
+    }
+
+    [Fact]
+    public void TextMetrics_SupplementaryCombiningZwj()
+    {
+        AssertMetrics([0xF0, 0x9F, 0x98, 0x80], 1, 0, 1, 1, 4, 1, 1);
+        AssertMetrics([0x65, 0xCC, 0x81], 1, 0, 1, 2, 3, 2, 1);
+        AssertMetrics(
+            [0xF0, 0x9F, 0x91, 0xA8, 0xE2, 0x80, 0x8D, 0xF0, 0x9F, 0x91, 0xA9],
+            1, 0, 1, 3, 11, 3, 1);
+    }
+
+    [Fact]
+    public void TextMetrics_NbspSplits_ZwspDoesNot()
+    {
+        AssertMetrics([0x61, 0xC2, 0xA0, 0x62], 1, 0, 1, 3, 4, 3, 2);
+        AssertMetrics([0xC2, 0xA0], 1, 1, 0, 1, 2, 1, 0);
+        AssertMetrics([0x61, 0xE2, 0x80, 0x8B, 0x62], 1, 0, 1, 3, 5, 3, 1);
+        AssertMetrics([0xE2, 0x80, 0x8B], 1, 0, 1, 1, 3, 1, 1);
+    }
+
+    [Fact]
+    public void TextMetrics_ChineseIsWhitespaceDelimited()
+    {
+        AssertMetrics([0xE4, 0xBD, 0xA0, 0xE5, 0xA5, 0xBD, 0xE4, 0xB8, 0x96, 0xE7, 0x95, 0x8C], 1, 0, 1, 4, 12, 4, 1);
+        AssertMetrics(
+            [0xE4, 0xBD, 0xA0, 0xE5, 0xA5, 0xBD, 0x20, 0xE4, 0xB8, 0x96, 0xE7, 0x95, 0x8C],
+            1, 0, 1, 5, 13, 5, 2);
+    }
+
+    [Fact]
+    public void TextMetrics_NulInsideExplicitText_IsOneWord()
+    {
+        AssertMetrics([0x61, 0x00, 0x62, 0x0A], 1, 0, 1, 3, 4, 4, 1);
+    }
+
+    [Fact]
+    public void TextMetrics_InvalidUtf8_ThrowsBeforeMetrics()
+    {
+        LinexException ex = Assert.Throws<LinexException>(() =>
+            LineCounter.CountUtf8([0xFF], "bad", longerThan: null, hits: null, textMetrics: true));
+        Assert.Equal("invalid_encoding", ex.Code);
+        Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
+    }
+
+    private static void AssertMetrics(
+        byte[] raw,
+        int lines,
+        int empty,
+        int nonempty,
+        int longest,
+        long bytes,
+        long scalars,
+        long words)
+    {
+        Utf8Count counted = LineCounter.CountUtf8(raw, "mem", longerThan: null, hits: null, textMetrics: true);
+        Assert.Equal(lines, counted.Stats.Lines);
+        Assert.Equal(empty, counted.Stats.Empty);
+        Assert.Equal(nonempty, counted.Stats.Nonempty);
+        Assert.Equal(longest, counted.Stats.Longest);
+        Assert.Equal(lines, counted.Stats.Empty + counted.Stats.Nonempty);
+        TextMetrics metrics = Assert.IsType<TextMetrics>(counted.Metrics);
+        Assert.Equal(bytes, metrics.Bytes);
+        Assert.Equal(scalars, metrics.Scalars);
+        Assert.Equal(words, metrics.Words);
+    }
 }

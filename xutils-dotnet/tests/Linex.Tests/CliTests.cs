@@ -180,7 +180,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("linex 0.4.0\n", r.StdOut);
+        Assert.Equal("linex 0.5.0\n", r.StdOut);
     }
 
     [Theory]
@@ -188,6 +188,8 @@ public partial class CliTests
     [InlineData("linex --extensions md --json samples/fixtures/tree")]
     [InlineData("linex --longer-than 10 samples/fixtures/tree/src/main.cpp")]
     [InlineData("linex --histogram samples/fixtures/tree/src/main.cpp")]
+    [InlineData("linex --text-metrics samples/fixtures/tree/src/main.cpp")]
+    [InlineData("linex -q --text-metrics samples/fixtures/tree/src/main.cpp")]
     [InlineData("linex completion bash")]
     [InlineData("linex man")]
     public void Help_ContainsExamples(string expectedExample)
@@ -239,7 +241,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("linex", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.Equal("linex", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -436,7 +438,7 @@ public partial class CliTests
         CliResult withFlag = Run("--json", "--longer-than", "3", path);
         Assert.Equal(ExitCodes.Ok, withFlag.Exit);
         JsonElement env = Envelope(withFlag.StdOut);
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(3, result.GetProperty("longer_than").GetInt32());
         Assert.Equal(1, result.GetProperty("hits").GetArrayLength());
@@ -566,7 +568,7 @@ public partial class CliTests
         CliResult json = Run("--json", "--histogram", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(7, result.GetProperty("lines").GetInt32());
         JsonElement hist = result.GetProperty("histogram");

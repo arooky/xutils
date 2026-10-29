@@ -41,6 +41,13 @@ internal static class ArtifactGate
             return ExitCodes.Usage;
         }
 
+        if (Specified(parseResult, globals.TextMetrics))
+        {
+            Console.Error.WriteLine(
+                $"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {commandName}: 不接受 --text-metrics（工件命令不扫描）");
+            return ExitCodes.Usage;
+        }
+
         return null;
     }
 

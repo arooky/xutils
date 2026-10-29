@@ -23,6 +23,12 @@ internal static partial class CommandRuntime
             HashSet<string>? extensions = ParseExtensions(parseResult.GetValue(globals.Extensions));
             int? longerThan = parseResult.GetValue(globals.LongerThan);
             bool histogram = parseResult.GetValue(globals.Histogram);
+            bool textMetrics = parseResult.GetValue(globals.TextMetrics);
+            if (textMetrics && (histogram || longerThan is not null))
+            {
+                throw LinexException.Usage("cannot combine --text-metrics with --histogram or --longer-than");
+            }
+
             if (histogram && longerThan is not null)
             {
                 throw LinexException.Usage("cannot combine --histogram with --longer-than");
@@ -33,7 +39,7 @@ internal static partial class CommandRuntime
                 throw LinexException.InvalidLongerThan(n);
             }
 
-            LineReport report = Collect(paths, extensions, longerThan, histogram);
+            LineReport report = Collect(paths, extensions, longerThan, histogram, textMetrics);
             WriteResult(ctx, report);
             return report.Ok ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
@@ -78,7 +84,12 @@ internal static partial class CommandRuntime
         return set;
     }
 
-    private static LineReport Collect(string[] paths, HashSet<string>? extensions, int? longerThan, bool histogram)
+    private static LineReport Collect(
+        string[] paths,
+        HashSet<string>? extensions,
+        int? longerThan,
+        bool histogram,
+        bool textMetrics)
     {
         string[] inputs = paths.Length == 0 ? ["."] : paths;
         var items = new List<FileStat>();
@@ -105,14 +116,14 @@ internal static partial class CommandRuntime
                     continue;
                 }
 
-                items.Add(CountStdin(longerThan, hits));
+                items.Add(CountStdin(longerThan, hits, textMetrics));
                 continue;
             }
 
-            AddPath(raw, extensions, items, errors, seen, topLevel: true, longerThan, hits);
+            AddPath(raw, extensions, items, errors, seen, topLevel: true, longerThan, hits, textMetrics);
         }
 
-        return BuildReport(items, errors, longerThan, hits, histogram);
+        return BuildReport(items, errors, longerThan, hits, histogram, textMetrics);
     }
 
     private static void AddPath(
@@ -123,7 +134,8 @@ internal static partial class CommandRuntime
         HashSet<string> seen,
         bool topLevel,
         int? longerThan,
-        List<LongLineHit>? hits)
+        List<LongLineHit>? hits,
+        bool textMetrics)
     {
         FileAttributes attr;
         try
@@ -176,7 +188,7 @@ internal static partial class CommandRuntime
 
         if (isDir)
         {
-            WalkDirectory(raw, extensions, items, errors, seen, longerThan, hits);
+            WalkDirectory(raw, extensions, items, errors, seen, longerThan, hits, textMetrics);
             return;
         }
 
@@ -191,7 +203,7 @@ internal static partial class CommandRuntime
             return;
         }
 
-        CountFile(raw, extensions, applyFilter: false, items, errors, seen, topLevel, longerThan, hits);
+        CountFile(raw, extensions, applyFilter: false, items, errors, seen, topLevel, longerThan, hits, textMetrics);
     }
 
     /// <summary>
@@ -207,7 +219,8 @@ internal static partial class CommandRuntime
         List<SkipError> errors,
         HashSet<string> seen,
         int? longerThan,
-        List<LongLineHit>? hits)
+        List<LongLineHit>? hits,
+        bool textMetrics)
     {
         var files = new List<string>();
         var pending = new Stack<string>();
@@ -299,7 +312,7 @@ internal static partial class CommandRuntime
         files.Sort(StringComparer.Ordinal);
         foreach (string file in files)
         {
-            CountFile(file, extensions, applyFilter: true, items, errors, seen, topLevel: false, longerThan, hits);
+            CountFile(file, extensions, applyFilter: true, items, errors, seen, topLevel: false, longerThan, hits, textMetrics);
         }
     }
 
@@ -312,7 +325,8 @@ internal static partial class CommandRuntime
         HashSet<string> seen,
         bool topLevel,
         int? longerThan,
-        List<LongLineHit>? hits)
+        List<LongLineHit>? hits,
+        bool textMetrics)
     {
         if (applyFilter && extensions is not null && !ExtensionMatches(path, extensions))
         {
@@ -372,10 +386,12 @@ internal static partial class CommandRuntime
 
         try
         {
-            LineStats stats = LineCounter.CountUtf8(bytes, path, longerThan, hits);
+            Utf8Count counted = LineCounter.CountUtf8(bytes, path, longerThan, hits, textMetrics);
+            LineStats stats = counted.Stats;
             items.Add(new FileStat(
                 path, stats.Lines, stats.Empty, stats.Nonempty, stats.Longest,
-                stats.Bucket0To40, stats.Bucket41To80, stats.Bucket81To120, stats.Bucket121Plus));
+                stats.Bucket0To40, stats.Bucket41To80, stats.Bucket81To120, stats.Bucket121Plus,
+                counted.Metrics));
         }
         catch (LinexException e) when (e.Code == "invalid_encoding")
         {
@@ -384,13 +400,15 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static FileStat CountStdin(int? longerThan, List<LongLineHit>? hits)
+    private static FileStat CountStdin(int? longerThan, List<LongLineHit>? hits, bool textMetrics)
     {
         byte[] utf8 = ReadStdinBytes();
-        LineStats stats = LineCounter.CountUtf8(utf8, "-", longerThan, hits);
+        Utf8Count counted = LineCounter.CountUtf8(utf8, "-", longerThan, hits, textMetrics);
+        LineStats stats = counted.Stats;
         return new FileStat(
             "-", stats.Lines, stats.Empty, stats.Nonempty, stats.Longest,
-            stats.Bucket0To40, stats.Bucket41To80, stats.Bucket81To120, stats.Bucket121Plus);
+            stats.Bucket0To40, stats.Bucket41To80, stats.Bucket81To120, stats.Bucket121Plus,
+            counted.Metrics);
     }
 
     /// <summary>启动时的标准输入。测试在 <see cref="Console.SetIn"/> 之前触发捕获，以便和注入的 reader 区分。</summary>
@@ -442,7 +460,8 @@ internal static partial class CommandRuntime
         List<SkipError> errors,
         int? longerThan,
         List<LongLineHit>? hits,
-        bool histogram)
+        bool histogram,
+        bool textMetrics = false)
     {
         items.Sort((a, b) => string.CompareOrdinal(a.Path, b.Path));
         if (hits is not null)
@@ -478,10 +497,41 @@ internal static partial class CommandRuntime
         HistogramCounts? hist = histogram
             ? new HistogramCounts(b040, b4180, b81120, b121)
             : null;
+        TextMetrics? metrics = textMetrics ? SumMetrics(items) : null;
 
         return new LineReport(
             files, lines, empty, nonempty, longest, longestPath,
-            [.. items], [.. errors], longerThan, hits is null ? null : [.. hits], hist);
+            [.. items], [.. errors], longerThan, hits is null ? null : [.. hits], hist, metrics);
+    }
+
+    /// <summary>
+    /// 三个量度按 checked Int64 相加。溢出是输入无效，不回绕，也不交出一份部分报告。
+    /// </summary>
+    private static TextMetrics SumMetrics(List<FileStat> items)
+    {
+        long bytes = 0;
+        long scalars = 0;
+        long words = 0;
+        foreach (FileStat item in items)
+        {
+            TextMetrics metrics = item.Metrics
+                ?? throw new InvalidOperationException("启用 --text-metrics 时缺少逐文件量度");
+            try
+            {
+                checked
+                {
+                    bytes += metrics.Bytes;
+                    scalars += metrics.Scalars;
+                    words += metrics.Words;
+                }
+            }
+            catch (OverflowException)
+            {
+                throw LinexException.MetricsOverflow();
+            }
+        }
+
+        return new TextMetrics(bytes, scalars, words);
     }
 
     private static StringComparer PathComparer =>

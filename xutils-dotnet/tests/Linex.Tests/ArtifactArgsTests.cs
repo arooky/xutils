@@ -10,6 +10,8 @@ public class ArtifactArgsTests
     [InlineData(new[] { "man" }, true)]
     [InlineData(new[] { "-q", "completion", "zsh" }, true)]
     [InlineData(new[] { "--histogram", "man" }, true)]
+    [InlineData(new[] { "--text-metrics", "man" }, true)]
+    [InlineData(new[] { "--text-metrics", "./man" }, false)]
     [InlineData(new[] { "--longer-than", "10", "completion", "bash" }, true)]
     [InlineData(new[] { "--extensions", "cs", "man" }, true)]
     [InlineData(new[] { "-e", "cs", "man" }, true)]
