@@ -24,12 +24,29 @@ internal static class CommandRuntime
 
             string repo = ResolveRepo(parseResult.GetValue(query.Repo));
             GitIdentity identity = GitProcess.Identify(repo);
-            string logText = identity.Head is null
+            ResolvedRange? resolved = null;
+            if (logQuery.Endpoints is RangeEndpoints endpoints)
+            {
+                string fromSha = GitProcess.ResolveCommit(identity.TopLevel, endpoints.From);
+                string toSha = GitProcess.ResolveCommit(identity.TopLevel, endpoints.To);
+                resolved = new ResolvedRange(endpoints.Expression, fromSha, toSha);
+            }
+
+            string logText = identity.Head is null && resolved is null
                 ? ""
-                : GitProcess.Log(identity.TopLevel, logQuery);
+                : GitProcess.Log(identity.TopLevel, logQuery, resolved);
             ParsedCommit[] parsed = GitLogParser.Parse(logText);
+            RangeInfo? rangeInfo = null;
+            if (resolved is not null)
+            {
+                (ParsedCommit[] selected, bool truncated) = GitLogParser.TakeCandidates(
+                    parsed, logQuery.Limit, GitLogParser.MaxRangeCommits);
+                parsed = selected;
+                rangeInfo = new RangeInfo(resolved.Expression, resolved.FromSha, resolved.ToSha, truncated);
+            }
+
             RecentSummary summary = GitLogParser.ToSummary(
-                identity.TopLevel, identity.Branch, identity.Head, logQuery, parsed);
+                identity.TopLevel, identity.Branch, identity.Head, logQuery, parsed, rangeInfo);
             WriteResult(ctx, summary);
             return ExitCodes.Ok;
         }
@@ -41,7 +58,6 @@ internal static class CommandRuntime
 
     private static LogQuery ReadQuery(ParseResult parseResult, QueryOptions query, string[] dashPaths)
     {
-        int limit = parseResult.GetValue(query.Limit);
         int? days = parseResult.GetValue(query.Days);
         string? since = parseResult.GetValue(query.Since);
         string? author = parseResult.GetValue(query.Author);
@@ -50,6 +66,23 @@ internal static class CommandRuntime
         // 扩展名在 spawn git 之前规范化；非法值在这里抛，不会进入 Identify / Log。
         string[]? extensions = GitLogParser.NormalizeExtensions(parseResult.GetValue(query.Extensions));
         bool heatmap = parseResult.GetValue(query.Heatmap);
+        string[] ranges = parseResult.GetValue(query.Range) ?? [];
+        RangeEndpoints? endpoints = null;
+        if (ranges.Length > 1)
+        {
+            throw GitrecentException.InvalidRangeSyntax();
+        }
+        if (ranges.Length == 1)
+        {
+            endpoints = GitLogParser.ParseRangeExpression(ranges[0]);
+        }
+
+        bool limitExplicit = parseResult.GetResult(query.Limit) is OptionResult limitResult
+            && !limitResult.Implicit
+            && limitResult.IdentifierTokenCount > 0;
+        int? limit = limitExplicit
+            ? parseResult.GetValue(query.Limit)
+            : endpoints is null ? GitLogParser.DefaultLimit : null;
         string[] positional = parseResult.GetValue(query.Paths) ?? [];
         foreach (string path in positional)
         {
@@ -60,7 +93,7 @@ internal static class CommandRuntime
             }
         }
         string[] paths = ConcatPaths(positional, dashPaths);
-        return new LogQuery(limit, days, since, author, firstParent, paths, group, extensions, heatmap);
+        return new LogQuery(limit, days, since, author, firstParent, paths, group, extensions, heatmap, endpoints);
     }
 
     private static string[] ConcatPaths(string[] positional, string[] dashPaths)

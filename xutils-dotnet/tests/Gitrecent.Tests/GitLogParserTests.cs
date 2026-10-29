@@ -493,7 +493,8 @@ public class GitLogParserTests
         string absent = JsonOut.Envelope(GitLogParser.ToSummary(
             "r", "main", parsed[0].Sha, new LogQuery(10, null, null, null, false, []), parsed));
         using JsonDocument without = JsonDocument.Parse(absent);
-        Assert.Equal("0.5.0", without.RootElement.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", without.RootElement.GetProperty("version").GetString());
+        Assert.False(without.RootElement.GetProperty("result").TryGetProperty("range", out _));
         Assert.False(without.RootElement.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(without.RootElement.GetProperty("result").TryGetProperty("extensions", out _));
         Assert.Equal(1, without.RootElement.GetProperty("result").GetProperty("commit_count").GetInt32());
@@ -589,5 +590,105 @@ public class GitLogParserTests
         Assert.Contains("2026-01-03  1\n", text);
         Assert.Equal("1\tREADME.md\n1\tdocs/b.md\n1\tsrc/a.cs\n", summary.ToQuietText());
         Assert.DoesNotContain("heatmap", summary.ToQuietText());
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("..")]
+    [InlineData("A..")]
+    [InlineData("..B")]
+    [InlineData("A...B")]
+    [InlineData("A..B..C")]
+    [InlineData("A..B C..D")]
+    [InlineData("only-one")]
+    public void ParseRangeExpression_RejectsMalformed(string? expression)
+    {
+        GitrecentException e = Assert.Throws<GitrecentException>(() => GitLogParser.ParseRangeExpression(expression));
+        Assert.Equal("invalid_range", e.Code);
+        Assert.Equal(ExitCodes.InvalidInput, e.ExitCode);
+    }
+
+    [Fact]
+    public void ParseRangeExpression_SplitsOneTwoDotRange()
+    {
+        RangeEndpoints range = GitLogParser.ParseRangeExpression("  base .. HEAD^{/fix bug}  ");
+        Assert.Equal("base .. HEAD^{/fix bug}", range.Expression);
+        Assert.Equal("base", range.From);
+        Assert.Equal("HEAD^{/fix bug}", range.To);
+    }
+
+    [Fact]
+    public void TakeCandidates_ExplicitLimitSetsTruncatedBeforeALaterFilter()
+    {
+        ParsedCommit[] parsed = Many(5);
+        (ParsedCommit[] kept, bool truncated) = GitLogParser.TakeCandidates(parsed, 2, completeCap: 100);
+        Assert.True(truncated);
+        Assert.Equal(2, kept.Length);
+        Assert.Equal("c0", kept[0].Subject);
+        Assert.Equal("c1", kept[1].Subject);
+
+        (ParsedCommit[] exact, bool full) = GitLogParser.TakeCandidates(parsed, 5, completeCap: 1);
+        Assert.False(full);
+        Assert.Equal(5, exact.Length);
+    }
+
+    [Fact]
+    public void TakeCandidates_CompleteModeRejectsOverCapWithoutPartial()
+    {
+        GitrecentException e = Assert.Throws<GitrecentException>(
+            () => GitLogParser.TakeCandidates(Many(3), limit: null, completeCap: 2));
+        Assert.Equal("range_too_large", e.Code);
+        Assert.Equal(ExitCodes.InvalidInput, e.ExitCode);
+
+        (ParsedCommit[] kept, bool truncated) = GitLogParser.TakeCandidates(Many(2), limit: null, completeCap: 2);
+        Assert.False(truncated);
+        Assert.Equal(2, kept.Length);
+    }
+
+    [Fact]
+    public void ToSummary_RangeNullLimitAndOmittedWhenAbsent()
+    {
+        ParsedCommit[] parsed = Many(1);
+        var query = new LogQuery(null, null, null, null, false, []);
+        var range = new RangeInfo("base..topic", new string('a', 40), new string('b', 40), Truncated: true);
+        RecentSummary summary = GitLogParser.ToSummary("/repo", "topic", new string('c', 40), query, parsed, range);
+        Assert.Null(summary.Limit);
+        Assert.NotNull(summary.Range);
+        Assert.True(summary.Range.Truncated);
+        Assert.Equal("base..topic", summary.Range.Expression);
+        string text = summary.ToHumanBlock(color: false, verbose: false);
+        Assert.Contains("range      base..topic\n", text);
+        Assert.Contains("status     truncated\n", text);
+        Assert.DoesNotContain("range", summary.ToQuietText());
+        Assert.Contains("branch     topic", text);
+        Assert.Contains(new string('c', 7), text);
+
+        string json = JsonOut.Envelope(summary);
+        using JsonDocument doc = JsonDocument.Parse(json);
+        JsonElement result = doc.RootElement.GetProperty("result");
+        Assert.Equal(JsonValueKind.Null, result.GetProperty("limit").ValueKind);
+        Assert.Equal("base..topic", result.GetProperty("range").GetProperty("expression").GetString());
+        Assert.True(result.GetProperty("range").GetProperty("truncated").GetBoolean());
+        Assert.NotEqual(
+            result.GetProperty("head").GetString(),
+            result.GetProperty("range").GetProperty("to_sha").GetString());
+    }
+
+    private static ParsedCommit[] Many(int count)
+    {
+        var parsed = new ParsedCommit[count];
+        for (int i = 0; i < count; i++)
+        {
+            parsed[i] = new ParsedCommit(
+                new string((char)('a' + (i % 6)), 40),
+                "A",
+                "a@x",
+                "2026-01-01T00:00:00Z",
+                "c" + i.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                ["a.txt"]);
+        }
+        return parsed;
     }
 }

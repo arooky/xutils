@@ -25,14 +25,27 @@ internal sealed record GroupItem(string Name, int Files, int Commits);
 /// <summary>按日计数的一桶（设计文档 §2.2；仅 --heatmap）。date 是作者日期的原偏移日历日。</summary>
 internal sealed record HeatmapDay(string Date, int Commits);
 
+/// <summary>两点范围的原文端点。只做 <c>A..B</c> 切分，不解释修订语法。</summary>
+internal sealed record RangeEndpoints(string Expression, string From, string To);
+
+/// <summary>rev-parse 确认后的提交 OID。随后的 git log 只携带这两个值。</summary>
+internal sealed record ResolvedRange(string Expression, string FromSha, string ToSha);
+
+/// <summary>
+/// 机器轨 <c>range</c> 对象。未使用 <c>--range</c> 时整个字段缺省。
+/// <see cref="Truncated"/> 在扩展名过滤之前判定。
+/// </summary>
+internal sealed record RangeInfo(string Expression, string FromSha, string ToSha, bool Truncated);
+
 /// <summary>
 /// 一次 git log 查询条件（设计文档 §2.2）。spawn 与摘要共用，避免两套参数列表。
 /// Group 为 null 表示不分组；为 <see cref="GitLogParser.GroupDirectory"/> 时对已选出的 files 聚合。
 /// Extensions 为 null 表示不过滤；非 null 时是已经规范化的 <c>.ext</c> 列表，汇总前先过滤文件。
 /// Heatmap 为 true 时对过滤后的提交按作者日历日计数；不增加 git 参数。
+/// Limit 为 null 只出现在 <c>--range</c> 且用户没写 <c>--limit</c> 时，表示完整范围。
 /// </summary>
 internal sealed record LogQuery(
-    int Limit,
+    int? Limit,
     int? Days,
     string? Since,
     string? Author,
@@ -40,7 +53,8 @@ internal sealed record LogQuery(
     string[] Paths,
     string? Group = null,
     string[]? Extensions = null,
-    bool Heatmap = false);
+    bool Heatmap = false,
+    RangeEndpoints? Endpoints = null);
 
 /// <summary>
 /// 一次查询的摘要（设计文档 §4.2）。人类轨与机器轨共用此模型（conventions §3.1）。
@@ -49,7 +63,7 @@ internal sealed record RecentSummary(
     string Repo,
     string Branch,
     string? Head,
-    int Limit,
+    int? Limit,
     int? Days,
     string? Since,
     string? Author,
@@ -66,7 +80,9 @@ internal sealed record RecentSummary(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string[]? Extensions = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    HeatmapDay[]? Heatmap = null)
+    HeatmapDay[]? Heatmap = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    RangeInfo? Range = null)
 {
     /// <summary>-q 人类轨：仅文件排行 count + TAB + path。</summary>
     internal string ToQuietText()
@@ -93,6 +109,11 @@ internal sealed record RecentSummary(
         sb.Append($"{Label("repo", color)} {Repo}\n");
         sb.Append($"{Label("branch", color)} {Branch}\n");
         sb.Append($"{Label("head", color)} {HeadDisplay()}\n");
+        if (Range is not null)
+        {
+            sb.Append($"{Label("range", color)} {Range.Expression}\n");
+            sb.Append($"{Label("status", color)} {(Range.Truncated ? "truncated" : "complete")}\n");
+        }
         sb.Append($"{Label("commits", color)} {CommitCount}\n");
         sb.Append($"{Label("authors", color)} {AuthorCount}\n");
         sb.Append($"{Label("files", color)} {FileCount}\n");

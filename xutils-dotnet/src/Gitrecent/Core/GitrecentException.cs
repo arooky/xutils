@@ -27,6 +27,15 @@ internal sealed class GitrecentException(string code, string message, int exitCo
     public static GitrecentException InvalidExtensions()
         => new("invalid_extensions", "invalid --extensions (expected comma-separated extensions like cs,.md)", ExitCodes.InvalidInput);
 
+    public static GitrecentException InvalidRangeSyntax()
+        => new("invalid_range", "invalid --range (expected one A..B with two non-empty endpoints)", ExitCodes.InvalidInput);
+
+    public static GitrecentException InvalidRangeEndpoint()
+        => new("invalid_range", "invalid --range (endpoint did not resolve to a commit)", ExitCodes.InvalidInput);
+
+    public static GitrecentException RangeTooLarge()
+        => new("range_too_large", "range exceeds 100000 commits or 64MiB of git output", ExitCodes.InvalidInput);
+
     public static GitrecentException DaysAndSince()
         => new("usage", "--days and --since cannot be used together", ExitCodes.Usage);
 

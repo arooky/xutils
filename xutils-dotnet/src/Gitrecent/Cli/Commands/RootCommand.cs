@@ -5,7 +5,7 @@ using System.CommandLine.Parsing;
 namespace Gitrecent;
 
 /// <summary>
-/// 查询选项（--limit / --days / --since / --author / --first-parent / --group / --extensions / --heatmap 与 repo / pathspec）。
+/// 查询选项（--limit / --days / --since / --author / --first-parent / --group / --extensions / --heatmap / --range 与 repo / pathspec）。
 /// 装配由 RootCommand 负责，运行骨架按本记录读值。
 /// </summary>
 internal sealed record QueryOptions(
@@ -17,6 +17,7 @@ internal sealed record QueryOptions(
     Option<string?> Group,
     Option<string?> Extensions,
     Option<bool> Heatmap,
+    Option<string[]> Range,
     Argument<string?> Repo,
     Argument<string[]> Paths);
 
@@ -39,6 +40,7 @@ internal static class RootCommand
           gitrecent --group directory --limit 5    按顶层目录聚合触及文件
           gitrecent --extensions cs,md             只保留这些扩展名的文件变更
           gitrecent --heatmap --json               已选提交按作者日期的日历日计数
+          gitrecent --range base..topic --json     两个修订之间的提交摘要
         """;
 
     /// <summary>
@@ -60,7 +62,7 @@ internal static class RootCommand
 
         var limitOption = new Option<int>("--limit")
         {
-            Description = "最多取 N 条提交（默认 10，范围 1-1000）",
+            Description = "最多取 N 条提交（默认 10，范围 1-1000；--range 未写本项时不套用默认）",
             DefaultValueFactory = _ => GitLogParser.DefaultLimit,
         };
         var daysOption = new Option<int?>("--days")
@@ -91,6 +93,27 @@ internal static class RootCommand
         {
             Description = "按已选提交的作者日期日历日计数（不补窗口、不再查一次 git）",
         };
+        var rangeOption = new Option<string[]>("--range")
+        {
+            Description = "两个修订 A..B：reachable(B) 减去 reachable(A)。未写 --limit 时取完整范围",
+            Arity = ArgumentArity.ZeroOrMore,
+            CustomParser = result =>
+            {
+                var values = new string[result.Tokens.Count];
+                for (int i = 0; i < result.Tokens.Count; i++)
+                {
+                    values[i] = result.Tokens[i].Value;
+                }
+                return values;
+            },
+        };
+        rangeOption.Validators.Add(result =>
+        {
+            if (result.Tokens.Count == 0)
+            {
+                result.AddError("Required argument missing for option: '--range'.");
+            }
+        });
         root.Options.Add(limitOption);
         root.Options.Add(daysOption);
         root.Options.Add(sinceOption);
@@ -99,6 +122,7 @@ internal static class RootCommand
         root.Options.Add(groupOption);
         root.Options.Add(extensionsOption);
         root.Options.Add(heatmapOption);
+        root.Options.Add(rangeOption);
 
         var repoArgument = new Argument<string?>("repo")
         {
@@ -114,7 +138,7 @@ internal static class RootCommand
         root.Arguments.Add(pathsArgument);
 
         query = new QueryOptions(
-            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, heatmapOption, repoArgument, pathsArgument);
+            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, heatmapOption, rangeOption, repoArgument, pathsArgument);
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {

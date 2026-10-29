@@ -21,7 +21,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, json.Exit);
         Assert.Equal("", json.StdErr);
         JsonElement result = Envelope(json.StdOut).GetProperty("result");
-        Assert.Equal("0.5.0", Envelope(json.StdOut).GetProperty("version").GetString());
+        Assert.Equal("0.6.0", Envelope(json.StdOut).GetProperty("version").GetString());
         Assert.Equal(3, result.GetProperty("commit_count").GetInt32());
         AssertHeatmap(result, ("2024-01-01", 2), ("2024-01-03", 1));
         Assert.Equal("2024-01-03T08:00:00+08:00", result.GetProperty("commits")[0].GetProperty("committed_at").GetString());

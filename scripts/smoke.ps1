@@ -1296,11 +1296,15 @@ if ($needGitrecent) {
     $gitrecentHooks = Join-Path $gitrecentRepo '.empty-hooks'
     $gitrecentTemplate = Join-Path ([System.IO.Path]::GetTempPath()) ('gitrecent-smoke-template-' + [guid]::NewGuid().ToString('N'))
     $gitrecentConfig = Join-Path ([System.IO.Path]::GetTempPath()) ('gitrecent-smoke-gitconfig-' + [guid]::NewGuid().ToString('N'))
+    $gitrecentHome = Join-Path ([System.IO.Path]::GetTempPath()) ('gitrecent-smoke-home-' + [guid]::NewGuid().ToString('N'))
     $gitrecentEnvNames = @(
         'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_SYSTEM',
         'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_NAMESPACE', 'GIT_CONFIG_COUNT',
         'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_DATE',
-        'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_DATE'
+        'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_DATE',
+        'GIT_TEMPLATE_DIR', 'GIT_COMMON_DIR', 'GIT_OBJECT_DIRECTORY',
+        'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_CEILING_DIRECTORIES',
+        'HOME', 'XDG_CONFIG_HOME'
     )
     $gitrecentSavedEnv = @{}
     foreach ($name in $gitrecentEnvNames) {
@@ -1309,6 +1313,7 @@ if ($needGitrecent) {
     try {
         New-Item -ItemType Directory -Path $gitrecentHooks -Force | Out-Null
         New-Item -ItemType Directory -Path $gitrecentTemplate -Force | Out-Null
+        New-Item -ItemType Directory -Path $gitrecentHome -Force | Out-Null
         [System.IO.File]::WriteAllText($gitrecentConfig, '')
         foreach ($name in $gitrecentEnvNames) {
             Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
@@ -1316,6 +1321,8 @@ if ($needGitrecent) {
         $env:GIT_CONFIG_GLOBAL = $gitrecentConfig
         $env:GIT_CONFIG_NOSYSTEM = '1'
         $env:GIT_CONFIG_SYSTEM = $gitrecentConfig
+        $env:HOME = $gitrecentHome
+        $env:XDG_CONFIG_HOME = $gitrecentHome
         $gitrecentUtf8 = [System.Text.UTF8Encoding]::new($false)
 
         function Invoke-GitRecentGit {
@@ -1362,10 +1369,11 @@ if ($needGitrecent) {
         Add-GitRecentCommit -Relative 'README.md' -Content "hello`n" -Message 'init readme' -Date '2024-01-01T10:00:00+08:00'
         Add-GitRecentCommit -Relative 'src/App.cs' -Content "class App {}`n" -Message 'add source' -Date '2024-01-01T23:00:00+08:00'
         Add-GitRecentCommit -Relative 'docs/guide.md' -Content "guide`n" -Message 'add guide' -Date '2024-01-03T08:00:00+08:00'
+        Invoke-GitRecentGit @('branch', 'base', 'HEAD~2')
 
         Invoke-Case -Name '--version 输出' -Exe $Gitrecent -Expect 0 `
             -CliArgs @('--version') `
-            -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.5.0' }
+            -Validate { param($r) $r.StdOut.TrimEnd() -eq 'gitrecent 0.6.0' }
 
         Invoke-Case -Name '仓库根摘要' -Exe $Gitrecent -Expect 0 `
             -CliArgs @($gitrecentRepo) `
@@ -1375,11 +1383,12 @@ if ($needGitrecent) {
             -CliArgs @('--json', $gitrecentRepo) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.5.0' -and
+                $o.ok -eq $true -and $o.tool -eq 'gitrecent' -and $o.version -eq '0.6.0' -and
                     $o.command -eq 'gitrecent' -and $null -eq $o.error -and
-                    $o.result.commit_count -ge 1 -and
+                    $o.result.commit_count -ge 1 -and [int]$o.result.limit -eq 10 -and
                     $null -eq $o.result.PSObject.Properties['extensions'] -and
-                    $null -eq $o.result.PSObject.Properties['heatmap']
+                    $null -eq $o.result.PSObject.Properties['heatmap'] -and
+                    $null -eq $o.result.PSObject.Properties['range']
             }
 
         Invoke-Case -Name '路径不存在' -Exe $Gitrecent -Expect 4 `
@@ -1406,7 +1415,7 @@ if ($needGitrecent) {
             -CliArgs @('--group', 'directory', '--limit', '5', '--json', $gitrecentRepo) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.5.0' -and
+                $o.ok -eq $true -and $o.version -eq '0.6.0' -and
                     $o.result.group -eq 'directory' -and
                     $null -ne $o.result.groups -and $o.result.groups.Count -ge 1 -and
                     $o.result.groups[0].name -and $o.result.groups[0].files -ge 1 -and
@@ -1420,7 +1429,7 @@ if ($needGitrecent) {
                 $o = $r.StdOut | ConvertFrom-Json
                 $files = @($o.result.files)
                 @($o.result.extensions) -join ',' -eq '.cs' -and
-                    $o.ok -eq $true -and $o.version -eq '0.5.0' -and
+                    $o.ok -eq $true -and $o.version -eq '0.6.0' -and
                     $o.result.commit_count -eq 1 -and
                     $files.Count -eq 1 -and $files[0].path -eq 'src/App.cs' -and
                     $o.result.commits[0].subject -eq 'add source'
@@ -1443,7 +1452,7 @@ if ($needGitrecent) {
                 $days = @($o.result.heatmap)
                 $sum = 0
                 foreach ($d in $days) { $sum += [int]$d.commits }
-                $r.Exit -eq 0 -and $o.ok -eq $true -and $o.version -eq '0.5.0' -and
+                $r.Exit -eq 0 -and $o.ok -eq $true -and $o.version -eq '0.6.0' -and
                     $days.Count -eq 2 -and
                     $days[0].date -eq '2024-01-01' -and [int]$days[0].commits -eq 2 -and
                     $days[1].date -eq '2024-01-03' -and [int]$days[1].commits -eq 1 -and
@@ -1471,6 +1480,38 @@ if ($needGitrecent) {
                 $o = $r.StdOut | ConvertFrom-Json
                 $r.Exit -eq 3 -and $o.ok -eq $false -and $o.error.code -eq 'invalid_group'
             }
+
+        Invoke-Case -Name '--range base..master 完整范围' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--json', '--range', 'base..master', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.Exit -eq 0 -and $o.ok -eq $true -and $null -eq $o.result.limit -and
+                    [int]$o.result.commit_count -eq 2 -and
+                    $o.result.range.expression -eq 'base..master' -and
+                    $o.result.range.truncated -eq $false -and
+                    $o.result.range.from_sha -and $o.result.range.to_sha -and
+                    $o.result.head -ne $o.result.range.from_sha
+            }
+
+        Invoke-Case -Name '--range 同端点为空' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--json', '--range', 'base..base', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.Exit -eq 0 -and $o.ok -eq $true -and [int]$o.result.commit_count -eq 0
+            }
+
+        Invoke-Case -Name '--range 三点非法' -Exe $Gitrecent -Expect 3 `
+            -CliArgs @('--json', '--range', 'base...master', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.Exit -eq 3 -and $o.ok -eq $false -and $o.error.code -eq 'invalid_range'
+            }
+
+        Invoke-Case -Name '--range quiet 仍只列文件' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('-q', '--range', 'base..master', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.Exit -eq 0 -and $r.StdOut -match 'src/App.cs' -and $r.StdOut -notmatch 'status'
+            }
     }
     finally {
         foreach ($name in $gitrecentEnvNames) {
@@ -1482,7 +1523,7 @@ if ($needGitrecent) {
                 Set-Item -LiteralPath "Env:$name" -Value $value
             }
         }
-        foreach ($path in @($gitrecentRepo, $gitrecentTemplate)) {
+        foreach ($path in @($gitrecentRepo, $gitrecentTemplate, $gitrecentHome)) {
             if (Test-Path -LiteralPath $path) {
                 Get-ChildItem -LiteralPath $path -Recurse -Force -ErrorAction SilentlyContinue |
                     ForEach-Object { $_.Attributes = 'Normal' }

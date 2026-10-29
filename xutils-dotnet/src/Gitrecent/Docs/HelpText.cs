@@ -15,7 +15,7 @@ internal static class HelpText
           0    成功（含无匹配提交）
           1    git 子进程失败
           2    用法错误
-          3    输入无效（limit/days 越界、since 空白、group 或 extensions 非法，或路径不是目录）
+          3    输入无效（limit/days 越界、since 空白、group/extensions/range 非法、范围过大，或路径不是目录）
           4    资源不存在（路径/仓库/git）
           5    权限不足
           124  超时

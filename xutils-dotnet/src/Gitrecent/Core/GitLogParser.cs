@@ -25,6 +25,10 @@ internal static class GitLogParser
     internal const int MaxLimit = 1000;
     internal const int MinDays = 1;
     internal const int MaxDays = 36500;
+    /// <summary>完整范围最多接受的候选提交数。多一条用于判定超限，不进入摘要。</summary>
+    internal const int DefaultMaxRangeCommits = 100_000;
+    /// <summary>产品上限。测试可临时改小，结束后必须还原。</summary>
+    internal static int MaxRangeCommits = DefaultMaxRangeCommits;
     internal const int ShortShaLength = 7;
     /// <summary>--group 唯一合法值（设计文档 §2.2）。</summary>
     internal const string GroupDirectory = "directory";
@@ -37,9 +41,16 @@ internal static class GitLogParser
     /// <summary>校验 --limit / --days / --since；越界或空白 since 抛 <see cref="GitrecentException"/>。</summary>
     internal static void ValidateQuery(LogQuery query)
     {
-        if (query.Limit < MinLimit || query.Limit > MaxLimit)
+        if (query.Endpoints is null)
         {
-            throw GitrecentException.InvalidLimit(query.Limit);
+            if (query.Limit is not int limit || limit < MinLimit || limit > MaxLimit)
+            {
+                throw GitrecentException.InvalidLimit(query.Limit ?? 0);
+            }
+        }
+        else if (query.Limit is int ranged && (ranged < MinLimit || ranged > MaxLimit))
+        {
+            throw GitrecentException.InvalidLimit(ranged);
         }
         if (query.Days is int d && (d < MinDays || d > MaxDays))
         {
@@ -58,6 +69,67 @@ internal static class GitLogParser
         {
             throw GitrecentException.InvalidGroup(query.Group);
         }
+    }
+
+    /// <summary>
+    /// 只接受一个两点范围。三点、空端点、多组 <c>..</c> 都是 <c>invalid_range</c>。
+    /// 不解释端点本身；调用方把两端交给 git rev-parse。
+    /// </summary>
+    internal static RangeEndpoints ParseRangeExpression(string? expression)
+    {
+        if (string.IsNullOrWhiteSpace(expression) || expression.Contains("...", StringComparison.Ordinal))
+        {
+            throw GitrecentException.InvalidRangeSyntax();
+        }
+
+        int first = expression.IndexOf("..", StringComparison.Ordinal);
+        if (first < 0)
+        {
+            throw GitrecentException.InvalidRangeSyntax();
+        }
+
+        if (expression.IndexOf("..", first + 2, StringComparison.Ordinal) >= 0)
+        {
+            throw GitrecentException.InvalidRangeSyntax();
+        }
+
+        string from = expression[..first].Trim();
+        string to = expression[(first + 2)..].Trim();
+        if (from.Length == 0 || to.Length == 0)
+        {
+            throw GitrecentException.InvalidRangeSyntax();
+        }
+
+        return new RangeEndpoints(expression.Trim(), from, to);
+    }
+
+    /// <summary>
+    /// 显式 limit 时多取的那一条只用来置 <c>truncated</c>，然后丢掉，再交给扩展名过滤。
+    /// 完整范围超过 <paramref name="completeCap"/> 时不返回半截摘要。
+    /// </summary>
+    internal static (ParsedCommit[] Commits, bool Truncated) TakeCandidates(
+        ParsedCommit[] parsed,
+        int? limit,
+        int completeCap)
+    {
+        if (limit is int n)
+        {
+            if (parsed.Length > n)
+            {
+                var kept = new ParsedCommit[n];
+                Array.Copy(parsed, kept, n);
+                return (kept, true);
+            }
+
+            return (parsed, false);
+        }
+
+        if (parsed.Length > completeCap)
+        {
+            throw GitrecentException.RangeTooLarge();
+        }
+
+        return (parsed, false);
     }
 
     /// <summary>
@@ -202,7 +274,8 @@ internal static class GitLogParser
         string branch,
         string? head,
         LogQuery query,
-        ParsedCommit[] parsed)
+        ParsedCommit[] parsed,
+        RangeInfo? range = null)
     {
         ParsedCommit[] selected = FilterCommits(parsed, query.Extensions);
         var authorCounts = new Dictionary<(string Name, string Email), int>();
@@ -241,7 +314,7 @@ internal static class GitLogParser
         return new RecentSummary(
             repo, branch, head, query.Limit, query.Days, query.Since, query.Author, query.FirstParent, query.Paths,
             commits.Length, authors.Length, files.Length,
-            commits, authors, files, query.Group, groups, query.Extensions, heatmap);
+            commits, authors, files, query.Group, groups, query.Extensions, heatmap, range);
     }
 
     /// <summary>

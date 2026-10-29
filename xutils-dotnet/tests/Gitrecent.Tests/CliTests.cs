@@ -23,6 +23,7 @@ public partial class CliTests
     {
         private static readonly string EmptyConfig = CreateEmptyConfig();
         private readonly (string Name, string? Value)[] _saved;
+        private readonly string _home = Directory.CreateTempSubdirectory("gitrecent-run-home-").FullName;
 
         private static readonly string[] Names =
         [
@@ -35,6 +36,13 @@ public partial class CliTests
             "GIT_NAMESPACE",
             "GIT_CONFIG_COUNT",
             "GIT_CONFIG_PARAMETERS",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_CEILING_DIRECTORIES",
+            "GIT_TEMPLATE_DIR",
+            "HOME",
+            "XDG_CONFIG_HOME",
         ];
 
         internal GitEnvScope()
@@ -43,8 +51,14 @@ public partial class CliTests
             Environment.SetEnvironmentVariable("GIT_CONFIG_GLOBAL", EmptyConfig);
             Environment.SetEnvironmentVariable("GIT_CONFIG_NOSYSTEM", "1");
             Environment.SetEnvironmentVariable("GIT_CONFIG_SYSTEM", EmptyConfig);
+            Environment.SetEnvironmentVariable("HOME", _home);
+            Environment.SetEnvironmentVariable("XDG_CONFIG_HOME", _home);
             for (int i = 3; i < Names.Length; i++)
             {
+                if (Names[i] is "HOME" or "XDG_CONFIG_HOME")
+                {
+                    continue;
+                }
                 Environment.SetEnvironmentVariable(Names[i], null);
             }
         }
@@ -55,6 +69,9 @@ public partial class CliTests
             {
                 Environment.SetEnvironmentVariable(name, value);
             }
+            try { Directory.Delete(_home, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
         private static string CreateEmptyConfig()
@@ -113,6 +130,7 @@ public partial class CliTests
         private readonly string _emptyConfig;
         private readonly string _emptyTemplate;
         private readonly string _emptyHooks;
+        private readonly string _emptyHome;
 
         private static readonly string[] ScrubbedGitEnv =
         [
@@ -128,15 +146,28 @@ public partial class CliTests
             "GIT_COMMITTER_NAME",
             "GIT_COMMITTER_EMAIL",
             "GIT_COMMITTER_DATE",
+            "GIT_COMMON_DIR",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_CEILING_DIRECTORIES",
+            "GIT_TEMPLATE_DIR",
         ];
 
-        public TempRepo()
+        public TempRepo(bool sha256 = false)
         {
             _emptyConfig = Path.Combine(Path.GetTempPath(), "gitrecent-repo-gitconfig-" + Guid.NewGuid().ToString("N"));
             File.WriteAllText(_emptyConfig, "");
             _emptyTemplate = Directory.CreateTempSubdirectory("gitrecent-template-").FullName;
             _emptyHooks = Directory.CreateTempSubdirectory("gitrecent-hooks-").FullName;
-            Git("init", "-b", "master", "--template=" + _emptyTemplate);
+            _emptyHome = Directory.CreateTempSubdirectory("gitrecent-repo-home-").FullName;
+            if (sha256)
+            {
+                Git("init", "--object-format=sha256", "-b", "master", "--template=" + _emptyTemplate);
+            }
+            else
+            {
+                Git("init", "-b", "master", "--template=" + _emptyTemplate);
+            }
             Git("config", "user.name", "Tester");
             Git("config", "user.email", "tester@example.com");
             Git("config", "commit.gpgsign", "false");
@@ -258,6 +289,8 @@ public partial class CliTests
             psi.Environment["GIT_CONFIG_GLOBAL"] = _emptyConfig;
             psi.Environment["GIT_CONFIG_NOSYSTEM"] = "1";
             psi.Environment["GIT_CONFIG_SYSTEM"] = _emptyConfig;
+            psi.Environment["HOME"] = _emptyHome;
+            psi.Environment["XDG_CONFIG_HOME"] = _emptyHome;
             foreach (string arg in args)
             {
                 psi.ArgumentList.Add(arg);
@@ -315,6 +348,9 @@ public partial class CliTests
             try { File.Delete(_emptyConfig); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+            try { Directory.Delete(_emptyHome, recursive: true); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
     }
 
@@ -325,7 +361,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.5.0\n", r.StdOut);
+        Assert.Equal("gitrecent 0.6.0\n", r.StdOut);
     }
 
     [Theory]
@@ -337,6 +373,7 @@ public partial class CliTests
     [InlineData("gitrecent --group directory --limit 5    按顶层目录聚合触及文件")]
     [InlineData("gitrecent --extensions cs,md             只保留这些扩展名的文件变更")]
     [InlineData("gitrecent --heatmap --json               已选提交按作者日期的日历日计数")]
+    [InlineData("gitrecent --range base..topic --json     两个修订之间的提交摘要")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -371,6 +408,7 @@ public partial class CliTests
         Assert.Contains("files      1", r.StdOut);
         Assert.Contains("README.md", r.StdOut);
         Assert.Contains("init", r.StdOut);
+        Assert.DoesNotContain("range      ", r.StdOut);
         Assert.Empty(r.StdErr);
     }
 
@@ -384,7 +422,8 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
+        Assert.False(env.GetProperty("result").TryGetProperty("range", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("extensions", out _));
         Assert.Equal("gitrecent", env.GetProperty("command").GetString());

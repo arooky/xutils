@@ -16,6 +16,11 @@ internal static class GitProcess
     /// <summary>子进程超时毫秒。产品默认 30 秒；测试可临时改小后必须还原。</summary>
     internal static int TimeoutMs = 30_000;
 
+    /// <summary>范围查询 stdout 与 stderr 合计字节上限。测试可临时改小后必须还原。</summary>
+    internal const int DefaultMaxRangeOutputBytes = 64 * 1024 * 1024;
+
+    internal static int MaxRangeOutputBytes = DefaultMaxRangeOutputBytes;
+
     internal static GitIdentity Identify(string repoPath)
     {
         string topLevel = RunRequired(repoPath, ["rev-parse", "--show-toplevel"]).Trim();
@@ -50,15 +55,55 @@ internal static class GitProcess
         return new GitIdentity(topLevel, string.IsNullOrEmpty(branch) ? "HEAD" : branch, sha);
     }
 
-    internal static string Log(string repoPath, LogQuery query)
+    /// <summary>
+    /// 把端点解析成提交 OID。<c>^{commit}</c> 会剥开附注标签。
+    /// 语法正确但 git 不认为是提交时返回 invalid_range，不把原始修订传给 log。
+    /// </summary>
+    internal static string ResolveCommit(string repoPath, string endpoint)
     {
+        GitRun result = RunRaw(
+            repoPath,
+            ["rev-parse", "--verify", "--end-of-options", endpoint + "^{commit}"],
+            boundOutput: true);
+        if (result.Exit == 0)
+        {
+            string sha = result.Stdout.Trim();
+            if (IsFullOid(sha))
+            {
+                return sha;
+            }
+        }
+        else
+        {
+            string detail = string.IsNullOrWhiteSpace(result.Stderr) ? result.Stdout : result.Stderr;
+            if (IsNotAWorkTree(detail))
+            {
+                throw GitrecentException.NotARepo(repoPath);
+            }
+
+            if (IsPermission(detail))
+            {
+                throw GitrecentException.PermissionDenied(repoPath);
+            }
+        }
+
+        throw GitrecentException.InvalidRangeEndpoint();
+    }
+
+    internal static string Log(string repoPath, LogQuery query, ResolvedRange? range)
+    {
+        int fetch = range is null
+            ? query.Limit ?? GitLogParser.DefaultLimit
+            : query.Limit is int limit
+                ? limit + 1
+                : GitLogParser.MaxRangeCommits + 1;
         var args = new List<string>
         {
             "log",
             "--pretty=format:" + GitLogParser.PrettyFormat,
             "--name-only",
             "-n",
-            GitLogParser.FormatLimit(query.Limit),
+            GitLogParser.FormatLimit(fetch),
         };
         if (query.Days is int d)
         {
@@ -76,6 +121,12 @@ internal static class GitProcess
         {
             args.Add("--first-parent");
         }
+        if (range is not null)
+        {
+            args.Add(range.ToSha);
+            args.Add("--not");
+            args.Add(range.FromSha);
+        }
         if (query.Paths.Length > 0)
         {
             args.Add("--");
@@ -84,12 +135,35 @@ internal static class GitProcess
                 args.Add(path);
             }
         }
-        return RunRequired(repoPath, args);
+        return range is null ? RunRequired(repoPath, args) : RunBoundedRequired(repoPath, args);
+    }
+
+    private static bool IsFullOid(string value)
+    {
+        if (value.Length is not (40 or 64))
+        {
+            return false;
+        }
+
+        foreach (char c in value)
+        {
+            if (c is not ((>= '0' and <= '9') or (>= 'a' and <= 'f') or (>= 'A' and <= 'F')))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static string RunRequired(string repoPath, IReadOnlyList<string> gitArgs)
+        => Finish(repoPath, RunRaw(repoPath, gitArgs, boundOutput: false));
+
+    private static string RunBoundedRequired(string repoPath, IReadOnlyList<string> gitArgs)
+        => Finish(repoPath, RunRaw(repoPath, gitArgs, boundOutput: true));
+
+    private static string Finish(string repoPath, GitRun result)
     {
-        GitRun result = RunRaw(repoPath, gitArgs);
         if (result.Exit == 0)
         {
             return result.Stdout;
@@ -162,7 +236,23 @@ internal static class GitProcess
         => detail.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
             || detail.Contains("Access is denied", StringComparison.OrdinalIgnoreCase);
 
-    private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs)
+    private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs, bool boundOutput = false)
+    {
+        using Process process = StartGit(repoPath, gitArgs);
+        try
+        {
+            return boundOutput ? ReadCapped(process, MaxRangeOutputBytes) : ReadAll(process);
+        }
+        finally
+        {
+            if (!process.HasExited)
+            {
+                KillOurProcess(process);
+            }
+        }
+    }
+
+    private static Process StartGit(string repoPath, IReadOnlyList<string> gitArgs)
     {
         var psi = new ProcessStartInfo
         {
@@ -190,26 +280,32 @@ internal static class GitProcess
         psi.Environment["GIT_OPTIONAL_LOCKS"] = "0";
         psi.Environment["GCM_INTERACTIVE"] = "Never";
 
-        using var process = new Process { StartInfo = psi };
+        var process = new Process { StartInfo = psi };
         try
         {
             process.Start();
         }
         catch (Win32Exception e) when (e.NativeErrorCode is 2 or 3)
         {
+            process.Dispose();
             throw GitrecentException.GitNotFound();
         }
         catch (FileNotFoundException)
         {
+            process.Dispose();
             throw GitrecentException.GitNotFound();
         }
         catch (Win32Exception e) when (e.NativeErrorCode is 5)
         {
+            process.Dispose();
             throw GitrecentException.PermissionDenied(repoPath);
         }
+        catch
+        {
+            process.Dispose();
+            throw;
+        }
 
-        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
-        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
         try
         {
             process.StandardInput.Close();
@@ -219,25 +315,130 @@ internal static class GitProcess
             // 忽略：部分 git 在关闭 stdin 时已退出
         }
 
+        return process;
+    }
+
+    /// <summary>非范围查询仍整段读取。范围查询走 <see cref="ReadCapped"/>。</summary>
+    private static GitRun ReadAll(Process process)
+    {
+        Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+        Task<string> stderrTask = process.StandardError.ReadToEndAsync();
         if (!process.WaitForExit(TimeoutMs))
         {
-            try
-            {
-                process.Kill(entireProcessTree: true);
-            }
-            catch (InvalidOperationException)
-            {
-            }
-            catch (Win32Exception)
-            {
-            }
-            _ = process.WaitForExit(1000);
+            KillOurProcess(process);
             throw GitrecentException.Timeout();
         }
 
         string stdout = stdoutTask.GetAwaiter().GetResult();
         string stderr = stderrTask.GetAwaiter().GetResult();
         return new GitRun(process.ExitCode, stdout, stderr);
+    }
+
+    /// <summary>
+    /// 按块累计 stdout 与 stderr。超过上限立刻终止本次 git，不把已读内容当成完整摘要。
+    /// </summary>
+    private static GitRun ReadCapped(Process process, int cap)
+    {
+        Stream stdout = process.StandardOutput.BaseStream;
+        Stream stderr = process.StandardError.BaseStream;
+        var stdoutBytes = new MemoryStream();
+        var stderrBytes = new MemoryStream();
+        int total = 0;
+        int overflow = 0;
+
+        async Task Pump(Stream source, MemoryStream dest)
+        {
+            byte[] buffer = new byte[8192];
+            try
+            {
+                while (true)
+                {
+                    int n = await source.ReadAsync(buffer).ConfigureAwait(false);
+                    if (n == 0)
+                    {
+                        return;
+                    }
+
+                    if (Interlocked.Add(ref total, n) > cap)
+                    {
+                        Interlocked.Exchange(ref overflow, 1);
+                        KillOurProcess(process);
+                        return;
+                    }
+
+                    dest.Write(buffer, 0, n);
+                }
+            }
+            catch (IOException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+        }
+
+        Task stdoutTask = Pump(stdout, stdoutBytes);
+        Task stderrTask = Pump(stderr, stderrBytes);
+        if (!process.WaitForExit(TimeoutMs))
+        {
+            KillOurProcess(process);
+            try
+            {
+                _ = Task.WhenAll(stdoutTask, stderrTask).Wait(1000);
+            }
+            catch (AggregateException)
+            {
+            }
+            throw GitrecentException.Timeout();
+        }
+
+        bool finished;
+        try
+        {
+            finished = Task.WhenAll(stdoutTask, stderrTask).Wait(5000);
+        }
+        catch (AggregateException)
+        {
+            if (Volatile.Read(ref overflow) == 1)
+            {
+                throw GitrecentException.RangeTooLarge();
+            }
+            throw;
+        }
+
+        if (Volatile.Read(ref overflow) == 1)
+        {
+            throw GitrecentException.RangeTooLarge();
+        }
+
+        if (!finished)
+        {
+            KillOurProcess(process);
+            throw GitrecentException.GitFailed("git output was not fully read");
+        }
+
+        process.WaitForExit();
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        return new GitRun(
+            process.ExitCode,
+            utf8.GetString(stdoutBytes.ToArray()),
+            utf8.GetString(stderrBytes.ToArray()));
+    }
+
+    /// <summary>只结束本次启动的 git 及其子进程，不碰用户另开的 git。</summary>
+    private static void KillOurProcess(Process process)
+    {
+        try
+        {
+            process.Kill(entireProcessTree: true);
+            _ = process.WaitForExit(1000);
+        }
+        catch (InvalidOperationException)
+        {
+        }
+        catch (Win32Exception)
+        {
+        }
     }
 
     private readonly record struct GitRun(int Exit, string Stdout, string Stderr);
