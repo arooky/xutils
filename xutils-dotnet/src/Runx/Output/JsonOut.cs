@@ -28,6 +28,9 @@ internal sealed record EnvelopeDto(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(EnvelopeDto))]
+[JsonSerializable(typeof(RunRecordDto))]
+[JsonSerializable(typeof(RunRecordFileDto))]
+[JsonSerializable(typeof(RunRecordResultDto))]
 [JsonSerializable(typeof(RunReport))]
 [JsonSerializable(typeof(TailSegment))]
 [JsonSerializable(typeof(ErrorDto))]
@@ -38,7 +41,8 @@ internal sealed partial class RunxJsonContext : JsonSerializerContext;
 internal static class JsonOut
 {
     internal const string ToolName = "runx";
-    internal const string ToolVersion = "0.4.0";
+    internal const string ToolVersion = "0.5.0";
+    internal const string ShowCommandName = "show";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(RunxJsonContext.Default.Options)
@@ -47,20 +51,37 @@ internal static class JsonOut
     };
 
     /// <summary>运行完成：ok 由是否带 error 决定；非 0/超时/取消时仍携带 result。</summary>
-    internal static string Envelope(RunReport result, RunxException? error = null)
+    internal static string Envelope(RunReport result, RunxException? error = null, string? command = null)
         => Serialize(new EnvelopeDto(
             ToolName,
             ToolVersion,
+            command ?? ToolName,
+            Ok: error is null,
+            result,
+            error is null ? null : new ErrorDto(error.Code, error.Message)));
+
+    /// <summary>
+    /// 写入 run.json 的 envelope。与 <see cref="Envelope"/> 同一模型，并带 record_version。
+    /// 调用方必须已去掉 env 与尾段。
+    /// </summary>
+    internal static string Record(RunReport result, RunxException? error)
+        => SerializeRecord(new RunRecordDto(
             ToolName,
+            ToolVersion,
+            ToolName,
+            RunRecord.FormatVersion,
             Ok: error is null,
             result,
             error is null ? null : new ErrorDto(error.Code, error.Message)));
 
     /// <summary>未能启动或用法/输入失败：ok=false、result=null。</summary>
-    internal static string FailEnvelope(RunxException error)
+    internal static string FailEnvelope(RunxException error, string? command = null)
         => Serialize(new EnvelopeDto(
-            ToolName, ToolVersion, ToolName, Ok: false, Result: null, new ErrorDto(error.Code, error.Message)));
+            ToolName, ToolVersion, command ?? ToolName, Ok: false, Result: null, new ErrorDto(error.Code, error.Message)));
 
     private static string Serialize(EnvelopeDto envelope)
         => JsonSerializer.Serialize(envelope, (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto)));
+
+    private static string SerializeRecord(RunRecordDto record)
+        => JsonSerializer.Serialize(record, (JsonTypeInfo<RunRecordDto>)Options.GetTypeInfo(typeof(RunRecordDto)));
 }

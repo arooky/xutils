@@ -1,16 +1,16 @@
 # runx — 跑一条命令并报告退出码、耗时与输出体积
 
-> 状态：v0.4.0 定稿 · 技术栈：C#/.NET · 版本目标：0.4.0 · 修订：2026-10-29
+> 状态：v0.5.0 定稿 · 技术栈：C#/.NET · 版本目标：0.5.0 · 修订：2026-11-01
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.2 已发布（`--tee`）。v0.3 已发布（`--env`）。v0.3.1 已发布（超大 `--timeout` 收成 `invalid_duration`）。**v0.4.0 只做单次执行的有界输出诊断**：显式 `--tail-bytes N` 时，从已经捕获的 stdout/stderr 取每一路末尾至多 N 个原始字节，放进同一次 `RunReport`。用户执行命令后可以直接从报告取得尾段，不必为了看末尾再跑一次。这不是重跑器、不是日志归档器、也不是完整飞行记录器。N 只限制报告尾段，不限制完整捕获文件，也不是执行或 drain 时限。缺省不传该选项时，除版本号外保持 v0.3.1 的字段集合与输出行为。不改 timex / retryx / envx。
+> 分期依据：v0.2 已发布（`--tee`）。v0.3 已发布（`--env`）。v0.3.1 已发布（超大 `--timeout` 收成 `invalid_duration`）。v0.4.0 已发布（显式 `--tail-bytes` 把已捕获末尾原字节放进同一次 `RunReport`）。**v0.5.0 只做「这一次执行」的落盘记录与离线查看**：使用 `--out <dir>` 且子进程已经启动、进入报告阶段时，在 stdout/stderr 刷盘之后再写 `<dir>/run.json`；`runx show <dir>` 从该目录还原同一份 `RunReport`，可选 `--tail-bytes` 从已存文件有界读取尾段。show 不启动进程，不是 replay，也不是重跑。不传 `--out` 时，除版本号外执行路径与 v0.4.0 相同。不改 timex / retryx / envx。
 
 ## 1. 一句话定位
 
-runx 运行用户给出的**一条**命令（`--` 后 argv），报告子进程退出码、墙钟耗时、stdout/stderr **字节数**；可选把捕获的输出落到 `--out` 目录；可选 `--tee` 在捕获的同时把子进程输出实时转发到 runx 的 stderr；可选 `--env` 把子进程将继承的环境块快照进同一结果；可选 `--tail-bytes` 把每一路捕获的**末尾原字节**放进同一结果。**不是 timex**（timex 专注多轮计时统计），**不是 envx / driftx**（不查询/列举环境、不写快照文件、不 diff），**不是重跑器或日志归档器**，**不是完整飞行记录器**：不做 replay、不做 pack zip、不做进程树/网络溯源。子进程、捕获文件与环境块是 I/O。
+runx 运行用户给出的**一条**命令（`--` 后 argv），报告子进程退出码、墙钟耗时、stdout/stderr **字节数**；可选把捕获的输出落到 `--out` 目录，并在同一目录写入一份执行记录 `run.json`；可选 `--tee` 在捕获的同时把子进程输出实时转发到 runx 的 stderr；可选 `--env` 把子进程将继承的环境块快照进**这一次报告**（不写入 `run.json`）；可选 `--tail-bytes` 把每一路捕获的**末尾原字节**放进这一次报告（不写入 `run.json`）。`runx show <dir>` 只读还原该记录。**不是 timex**（timex 专注多轮计时统计），**不是 envx / driftx**（不查询/列举环境、不写环境快照文件、不 diff），**不是重跑器或日志归档器**，**不是完整飞行记录器**：不做 replay、不按记录重跑、不做 pack zip、不做可检索历史、不做进程树/网络溯源。子进程、捕获文件与环境块是 I/O。
 
 ### 阶段目标与长期方向
 
-2026-10-24 明确：上述收缩是当时版本边界，不是永久放弃执行记录工具的长期目标。完整运行记录、离线查看/输出回放、可控重跑、打包与脱敏、进一步资源观测可以分别作为后续完整阶段设计。查看历史输出与重新执行命令是两种不同操作，后者会产生真实副作用，须另行授权与设计输入信任、环境/秘密保护及平台边界，不能承诺任意命令的确定性重现或等同容器隔离。v0.4.0 只增加**这一次执行**的有界尾段，不实现回放、重跑、打包或脱敏；不改变 timex / retryx / envx 的职责。
+2026-10-24 明确：上述收缩是当时版本边界，不是永久放弃执行记录工具的长期目标。完整运行记录、离线查看/输出回放、可控重跑、打包与脱敏、进一步资源观测可以分别作为后续完整阶段设计。查看历史输出与重新执行命令是两种不同操作，后者会产生真实副作用，须另行授权与设计输入信任、环境/秘密保护及平台边界，不能承诺任意命令的确定性重现或等同容器隔离。v0.4.0 只增加**这一次执行**的有界尾段。v0.5.0 只增加**这一次** `--out` 目录上的 `run.json` 与只读 `show`；不实现回放、重跑、打包、脱敏或历史索引；不改变 timex / retryx / envx 的职责。
 
 核心边界（当前版本）：
 
@@ -20,6 +20,7 @@ runx 运行用户给出的**一条**命令（`--` 后 argv），报告子进程�
 - 子进程 stdout/stderr **始终捕获**以便计字节；人类轨 stdout **只放 runx 报告**，不混入子进程输出。要保留原始输出请用 `--out`；要看实时输出请用 `--tee`（转发到 runx stderr，不污染 stdout）。
 - `--env` 只快照**当前进程环境块**（子进程默认继承此块）；不写文件、不 diff、不改环境、不读 `.env`。
 - `--tail-bytes` 只从**这一次**已经捕获的字节里取尾段。它不截断 `--out` 文件，不改变 `--tee` 转发，不缩短执行，也不代替完整捕获。
+- `--out` 的 `run.json` 是这一次报告的落盘副本，不是环境快照，也不是尾段副本。`show` 只读这份副本和已经落下的 stdout/stderr 文件。
 
 ### 1.1 与 timex / retryx 的分界
 
@@ -45,13 +46,21 @@ runx 运行用户给出的**一条**命令（`--` 后 argv），报告子进程�
 
 ### 1.3 入口形态
 
-只有一个核心动作——「运行一条命令并报告」，故 **平坦式**（无子命令，conventions §1.1）。被执行命令及其参数一律置于 `--` 之后（conventions §1.1：传递外部命令一律使用 `--`）。JSON `command` 字段恒等于工具名 `runx`。
+执行仍是核心动作——「运行一条命令并报告」。被执行命令及其参数一律置于 `--` 之后（conventions §1.1：传递外部命令一律使用 `--`）。因此执行路径保持平坦：
 
 ```
 runx [options] -- <command> [arguments...]
 ```
 
-`--` **强制**：缺少 `--`、或 `--` 后没有命令 → 用法错误（退出码 **2**）。
+`--` **强制**：缺少 `--`、或 `--` 后没有命令 → 用法错误（退出码 **2**）。执行路径的 JSON `command` 恒等于工具名 `runx`。
+
+离线查看是另一个独立操作：它的参数是记录目录（名词），动作是查看（动词），不启动进程，也不接受 `--` 后的外部命令。按 conventions §1.1，第二个独立操作使用子命令，而不是再加一个与执行互斥的动作型 flag：
+
+```
+runx show <dir> [--tail-bytes N] [--json] [-q] [-v] [--no-color]
+```
+
+`runx show <dir>` 不会走进执行路径，因为执行必须带 `--`。`runx -- show` 仍然执行名为 `show` 的程序。show 的 JSON `command` 为 `show`。
 
 ## 2. 命令面
 
@@ -63,10 +72,11 @@ runx [options] -- <command> [arguments...]
 | v0.2（已发布） | `--tee`：捕获并计数（及可选 `--out`）的同时，把子进程 stdout/stderr 实时转发到 runx stderr | 已发布 `runx-v0.2.0`（本版不覆盖） |
 | v0.3（已发布） | `--env`：把子进程将继承的进程环境块快照进同一 result（键值字典，键 Ordinal 升序）；缺省不加则 JSON 形状与 v0.2 兼容 | 已发布 `runx-v0.3.0`（本版不覆盖）；当时 envelope `version` 为 `0.3.0` |
 | v0.3.1（已发布） | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--timeout` 视为非法时长（`invalid_duration` / 退出码 3） | 已发布 `runx-v0.3.1`（本版不覆盖）；正时长规则不变 |
-| **v0.4.0（本版）** | `--tail-bytes N`：显式把每一路捕获的末尾至多 N 个原始字节放进同一报告 | 见 §2.1 / §2.2 / §4。envelope 与 `-V` 为 `0.4.0`。不覆盖 `runx-v0.3.1` |
-| 后续（仅记录不实现） | 进程树/资源、replay / pack zip / 网络溯源、日志归档、按记录重跑 | 见 §6 |
+| v0.4.0（已发布） | `--tail-bytes N`：显式把每一路捕获的末尾至多 N 个原始字节放进同一报告 | 已发布 `runx-v0.4.0`。不覆盖 `runx-v0.3.1` |
+| **v0.5.0（本版）** | `--out` 额外写 `run.json`；只读子命令 `show` 离线还原同一份 `RunReport` | 见 §2.1 / §2.5 / §4。执行路径的退出码与输出形状不变，仅 envelope 与 `-V` 为 `0.5.0`。不覆盖 `runx-v0.4.0` |
+| 后续（仅记录不实现） | 进程树/资源、replay / pack zip / 网络溯源、日志归档、按记录重跑、历史索引 | 见 §6 |
 
-v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` 行为与 v0.2 相同（v0.3.0 的 envelope `version` 为 `0.3.0`）。`--json` 无 `--env` 时 **省略** `result.env`。v0.3.1 兼容：命令面、退出码与 `result` 字段与 v0.3.0 相同，仅 envelope `version` 为 `0.3.1`。v0.4.0 兼容：不传 `--tail-bytes` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` / `--env` 行为与 v0.3.1 相同，仅 envelope `version` 与 `-V` 为 `0.4.0`；`--json` **省略** `result.tail_bytes`、`result.stdout_tail`、`result.stderr_tail`。本阶段不把 runx 做成 timex、envx、driftx、重跑器或飞行记录器。`--env` **不是**环境查询工具，也不是快照文件。`--tail-bytes` **不是**捕获上限，也不是脱敏。
+v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` 行为与 v0.2 相同（v0.3.0 的 envelope `version` 为 `0.3.0`）。`--json` 无 `--env` 时 **省略** `result.env`。v0.3.1 兼容：命令面、退出码与 `result` 字段与 v0.3.0 相同，仅 envelope `version` 为 `0.3.1`。v0.4.0 兼容：不传 `--tail-bytes` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` / `--env` 行为与 v0.3.1 相同，仅 envelope `version` 与 `-V` 为 `0.4.0`；`--json` **省略** `result.tail_bytes`、`result.stdout_tail`、`result.stderr_tail`。v0.5.0 兼容：不传 `--out` 时，执行路径与 v0.4.0 相同，仅版本号为 `0.5.0`。传 `--out` 时，stdout/stderr 文件规则不变，并额外写 `run.json`；终端上的人类轨 / `--json` **不**因此多出 `record_version`，也 **不**因落盘而删掉本次 `--env` / `--tail-bytes` 字段。本阶段不把 runx 做成 timex、envx、driftx、重跑器或飞行记录器。`--env` **不是**环境查询工具，也不是快照文件。`--tail-bytes` **不是**捕获上限，也不是脱敏。`show` **不是** replay。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -76,8 +86,8 @@ v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--time
 | `-q, --quiet` | 只输出结果本身：一行子进程退出码（十进制）。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨追加 `command` / `argv` 原文，以及 `--out` 路径（若有）；若同时 `--env`，再追加环境块**键数量**（不打印键名或值）。说明性提示写 stderr |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.4.0`） |
-| `--dry-run` | 不 spawn、不写 `--out`；报告将要执行的命令后退出 **0**（无 `--tee` 可转发的流）。与 `--env` 组合时仍快照将继承的环境块 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.5.0`） |
+| `--dry-run` | 不 spawn、不写 `--out`（因此也不写 `run.json`）；报告将要执行的命令后退出 **0**（无 `--tee` 可转发的流）。与 `--env` 组合时仍快照将继承的环境块 |
 
 runx 会启动任意用户命令（子进程可改系统状态），且 `--out` 写文件系统，故提供 `--dry-run`。
 
@@ -86,7 +96,7 @@ runx 会启动任意用户命令（子进程可改系统状态），且 `--out` 
 | Flag | 默认 | 说明 |
 |------|------|------|
 | `--timeout <duration>` | 无 | 超时后终止**整个进程树**并返回 **124**。格式与 timex 相同：`500ms`、`5s`、`1.5s`、`1m`、`1m30s`（正数，多段相加）。单段或累计后不是有限值，或超出 `TimeSpan`，仍是非法时长 |
-| `--out <dir>` | 无 | 把捕获的子进程 stdout/stderr **原样字节**分别写入 `<dir>/stdout` 与 `<dir>/stderr`（无扩展名）。目录不存在则递归创建；已有文件则覆盖 |
+| `--out <dir>` | 无 | 把捕获的子进程 stdout/stderr **原样字节**分别写入 `<dir>/stdout` 与 `<dir>/stderr`（无扩展名）。目录不存在则递归创建；已有文件则覆盖。子进程已启动且进入报告阶段时，在这两份文件刷盘之后再写 `<dir>/run.json`（见 §2.5） |
 | `--tee` | 关 | 在仍捕获并计数（及可选 `--out`）的同时，把子进程 stdout/stderr **实时**转发到 **runx 的 stderr**。runx 报告仍独占 stdout。`--json` 时子进程流仍走 stderr，envelope 仍在 stdout。`--tee` 是流选项，**不**进入 JSON `result` |
 | `--env` | 关 | 把**子进程将继承的**当前进程环境块快照进同一 `RunReport`。人类轨默认不打印整表（避免刷屏与泄密）；`-v` 只打键数量；**只有 `--json` 才输出 `result.env` 键值字典**（键按 Ordinal 升序）。`--env` 可能含秘密，不要把 JSON 提交到日志；测试与 smoke **不断言具体密钥值** |
 | `--tail-bytes <N>` | 关 | **显式开启**才把每一路捕获的末尾至多 N 个原始字节放进报告。N 只接受十进制整数 **1..1048576**（仅 ASCII 数字，允许前导零；数值必须落在闭区间内）。缺值或重复指定 → 退出码 **2**。空值、非十进制整数（含符号、小数、空白、进制前缀）或越界 → 退出码 **3**（`invalid_tail_bytes`）。校验在创建捕获文件或启动子进程之前完成。尾段可能含秘密；**base64 不是脱敏** |
@@ -128,9 +138,10 @@ stderr    0
 - `--tail-bytes` 空值、非法或越界 → `error.code="invalid_tail_bytes"`，退出码 **3**（`result` 为 null；尚未创建捕获文件、尚未 spawn）
 - `--timeout` 格式非法、非正、或单段/累计后不是有限值或超出 `TimeSpan` → `error.code="invalid_duration"`，退出码 **3**（不把 `OverflowException` 漏出进程；入口不做 catch-all）
 - `--out` 为空、或路径已存在且不是目录 → `error.code="invalid_out"`，退出码 **3**
-- 可执行文件找不到 → `error.code="command_not_found"`，退出码 **4**（`result` 为 null，无 `env`）
-- 无权启动进程或无权创建/写入 `--out` → `error.code="permission_denied"`，退出码 **5**
-- `--timeout` 到期、进程树被终止 → `error.code="timeout"`，退出码 **124**（报告仍含已捕获字节与耗时；若 `--env` 则仍带环境快照；若 `--tail-bytes` 则尾段来自已捕获字节）
+- 可执行文件找不到 → `error.code="command_not_found"`，退出码 **4**（`result` 为 null，无 `env`；**不写** `run.json`，因为子进程没有启动）
+- 无权启动进程或无权创建/写入 `--out`（含 `run.json`）→ `error.code="permission_denied"`，退出码 **5**
+- `run.json` 写入失败但不是权限问题 → `error.code="invalid_out"`，退出码 **3**。此时不把本次运行当成成功落盘：终端不输出成功报告，`--json` 的 `result` 为 null。已经刷盘的 stdout/stderr 文件可能留下，临时文件不残留
+- `--timeout` 到期、进程树被终止 → `error.code="timeout"`，退出码 **124**（报告仍含已捕获字节与耗时；若 `--env` 则终端报告仍带环境快照；若 `--tail-bytes` 则终端尾段来自已捕获字节；若 `--out` 则此时仍写 `run.json`）
 - Ctrl+C：转发给子进程（终止整个进程树），`error.code="cancelled"`，退出码 **1**（若 `--tail-bytes`，尾段同样来自已捕获字节）
 - 子进程正常结束且退出码为 0 → runx 退出 **0**（`ok=true`）
 - 子进程正常结束且退出码非 0 → runx 退出 **1**（`ok=false`，`error.code="nonzero_exit"`；**真实码只在 result.exit_code**；尾段不改变该含义）
@@ -144,11 +155,11 @@ Ctrl+C：runx 捕获 `CancelKeyPress`（`e.Cancel = true` 以免自身先退）�
 
 `--tail-bytes`：drain 与 flush 完成之后，用**已经打开的捕获句柄**（`--tee` 时先解开 `TeeStream`，仍读内层捕获流）有界读取每一路末尾至多 N 字节。不按路径重新打开，也不把整个捕获读入内存；额外内存 O(N)。`truncated` 当且仅当该路捕获总字节数大于 N。`base64` 是这段原字节的保真表示；`bytes` 是实际保留量；`text` 用 UTF-8 替换解码同一段字节（可截在字符或行中间，不表示字符完整）。空流为 `bytes=0`、`base64=""`、`text=""`、`truncated=false`。正常成功、子进程非零、超时和取消都走这条路径。`--out` 文件仍是完整原始输出。`--tee` 转发行为不变。stdin 继续继承。N 不是执行时限，也不新增 drain 超时。`--dry-run` 校验 N 并回显 `tail_bytes`，省略 `stdout_tail` / `stderr_tail`，不 spawn、不创建文件。
 
-`--env` 快照：读取 `Environment.GetEnvironmentVariables()`（当前进程块，即 `ProcessStartInfo` 默认继承块；**不**读 user/machine 注册表）。在 spawn / `--dry-run` / 超时 / 取消的报告路径挂上同一字典；键按 **Ordinal** 升序；值为 null 时记为 `""`。环境块是 I/O，不是纯函数。
+`--env` 快照：读取 `Environment.GetEnvironmentVariables()`（当前进程块，即 `ProcessStartInfo` 默认继承块；**不**读 user/machine 注册表）。在 spawn / `--dry-run` / 超时 / 取消的报告路径挂上同一字典；键按 **Ordinal** 升序；值为 null 时记为 `""`。环境块是 I/O，不是纯函数。终端报告可以带 `env`；`run.json` **不**写这些键值。
 
 ### 2.3 stdin 批处理
 
-截至 v0.3 **不做** stdin / JSONL 批处理。runx 不把 `-` 当成命令列表；子进程继承调用方 stdin。
+截至 v0.5 **不做** stdin / JSONL 批处理。runx 不把 `-` 当成命令列表；子进程继承调用方 stdin。`show` 不读 stdin。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
@@ -206,7 +217,84 @@ runx --tail-bytes 256 -- dotnet --version
 # → 退出码: 0（dotnet --version 成功时）
 ```
 
-超时 / 非 0 / `--out` 落盘 / 二进制尾段用测试夹具覆盖，不写入 `--help`（`--help` 示例必须原样可运行）。
+示例 7 — 把这一次执行记到目录（含 `run.json`）：
+
+```bash
+runx --out runx-out -- dotnet --version
+# → stdout: 仍是 exit / duration / stdout / stderr 报告
+# → runx-out/stdout、runx-out/stderr 为原始捕获；runx-out/run.json 为记录
+# → 退出码: 0（dotnet --version 成功时）
+# → argv 原样写入记录，可能含秘密；记录不含环境变量值，也不含尾段
+```
+
+示例 8 — 离线查看刚才的记录（不启动进程）：
+
+```bash
+runx show runx-out --json
+# → stdout: 单个 JSON envelope；command=show；result 与记录中的 RunReport 相同
+# → 退出码: 0（记录有效即 0；被记录的子进程退出码只在 result.exit_code）
+# → 不 spawn，不重跑，不回放完整 stdout
+```
+
+超时 / 非 0 / 二进制尾段 / 记录损坏用测试夹具覆盖，不写入 `--help`（`--help` 示例必须原样可运行）。
+
+### 2.5 执行记录与 `show`
+
+#### `run.json`
+
+只在同时满足下列条件时写入 `<dir>/run.json`：
+
+1. 调用方传了 `--out <dir>`；
+2. 子进程已经启动（`command_not_found` / 启动期 `permission_denied` 不写）；
+3. runx 进入报告阶段，包括子进程退出码 0、非 0、`--timeout` 导致的 124、以及取消。
+
+写入发生在 `<dir>/stdout` 与 `<dir>/stderr` 刷盘并关闭之后。`--dry-run` 不创建目录、不写任何文件。不传 `--out` 时不写记录，执行行为与 v0.4.0 相同（仅版本号为 `0.5.0`）。
+
+文件内容是与本次 `--json` **同一模型**的 envelope，并增加记录格式版本：
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `tool` | string | 恒为 `runx` |
+| `version` | string | 写入时的工具版本（本版 `0.5.0`） |
+| `command` | string | 恒为 `runx`（这是执行记录，不是 show 的输出） |
+| `record_version` | int | 记录格式版本，本版恒为 **1** |
+| `ok` | bool | 与当时 `--json` 相同：成功为 true；非 0、超时、取消为 false |
+| `result` | object | 当时的 `RunReport`，但 **省略** `env`、`tail_bytes`、`stdout_tail`、`stderr_tail` |
+| `error` | object \| null | 与当时 `--json` 相同；成功为 null |
+
+`argv` 按 `--` 后的原始 token 记录，不做脱敏。`--help` 必须提示 argv 可能含秘密。环境变量键值与尾段可能含秘密，**不**写入记录；终端上的 `--json` 仍按 v0.4 规则输出它们。`run.json` 不超过 1 MiB；argv 受操作系统命令行长度限制，正常记录远小于该上限。
+
+写法：在同一目录创建临时文件，写完并刷盘后原子 rename 为 `run.json`（覆盖同名旧文件）。成功或失败后临时文件都不残留。写入因权限失败 → 退出码 **5**（`permission_denied`）。其余写入失败沿用 `invalid_out` / 退出码 **3**。记录写失败时，进程退出码改为 5 或 3，不再沿用 0 / 1 / 124。
+
+#### `runx show <dir>`
+
+只读。打开记录目录、读取 `run.json`、按记录中的字节数核对 `<dir>/stdout` 与 `<dir>/stderr`，再按需有界读取尾段。**不**调用进程创建，**不**重跑 `argv`，**不**修改记录目录。
+
+接受的选项只有 `--tail-bytes`、`--json`、`-q` / `--quiet`、`-v` / `--verbose`、`--no-color`（可出现在 `show` 前或后）。拒绝执行类选项 `--timeout`、`--tee`、`--env`、`--out`、`--dry-run`，以及 `--`。拒绝时退出码 **2**，不读记录，不启动进程。
+
+校验：
+
+- `tool` 必须为 `runx`，envelope `command` 必须为 `runx`，`record_version` 必须为整数 1。
+- 字段类型必须符合上表与 §4.2。`result` 必须存在，且 `dry_run` 为 false。`result` 中若出现非空 `env` 或任一尾段字段 → `invalid_record`（错误信息不得回显这些值）。
+- `stdout` / `stderr` 文件必须存在，且长度（字节）分别等于 `stdout_bytes` / `stderr_bytes`。缺文件或大小不符都是记录损坏，不是「目录不存在」。
+- JSON 用 System.Text.Json 源生成反序列化。解析异常一律视为损坏，异常文本不得进入错误信息（避免把 argv 或其它秘密打到 stderr）。
+
+`--tail-bytes N` 复用 v0.4 的取值规则（十进制整数 1..1048576；缺值或重复为 **2**，空值 / 非法 / 越界为 **3** / `invalid_tail_bytes`）和尾段对象 schema。从已存文件有界 seek 读取，不把整文件读入内存。未传时 show 的结果 **省略** 尾段字段。
+
+输出使用同一个 `RunReport` 与同一套人类轨 / JSON 轨渲染。JSON envelope 的 `command` 为 `show`，`version` 为**当前** runx 版本。记录有效时 `ok=true`、`error=null`。被记录的子进程退出码、超时和取消只出现在 `result` 里，**不**变成 show 的 `error`，也 **不**透传为 show 的进程退出码。因此查看一份 124 超时记录时，show 仍退出 **0**，`result.timed_out` 为 true，`result.exit_code` 为 null。`-q` 仍只打印记录中的子进程退出码行（超时 / 取消为空行），进程退出码仍是 0。`-v` 可打印记录中的 command 与 out 路径；没有 `env` 就不打印键数量。show **不**把完整 stdout/stderr 回放到自己的 stdout。
+
+show 自身退出码：
+
+| 退出码 | error.code | 触发场景 |
+|--------|------------|----------|
+| 0 | — | 记录有效（与被记录的子进程是否成功无关） |
+| 2 | `usage` | 缺少 `<dir>`、未知 flag、执行类选项、出现 `--`、`--tail-bytes` 缺值或重复 |
+| 3 | `invalid_record` | JSON 损坏、不是 runx 记录、`record_version` 缺失或不为 1、字段类型不符、含 env/尾段、大小不符或捕获文件缺失、记录超过 1 MiB、路径非法 |
+| 3 | `invalid_tail_bytes` | `--tail-bytes` 空值、非法或越界（尚未读记录） |
+| 4 | `record_not_found` | `<dir>` 不存在，或目录存在但 `run.json` 不存在 |
+| 5 | `permission_denied` | 无权读目录、`run.json` 或捕获文件 |
+
+路径在 Windows 上同时接受 `/` 与 `\`。捕获文件按原始字节核对，不把 CRLF 规范化成 LF。
 
 ## 3. 退出码表
 
@@ -214,18 +302,18 @@ runx --tail-bytes 256 -- dotnet --version
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 | 子进程正常结束且退出码为 0；或 `--dry-run` 完成 |
-| 1 | 一般性失败 / 结果为否 | 子进程正常结束且退出码非 0；Ctrl+C 取消 |
-| 2 | 用法错误 | 缺少 `--`、缺少命令、未知 flag、`--tail-bytes` 缺值或重复指定 |
-| 3 | 输入无效 | `--timeout` 无法解析、非正，或单段/累计超出 `TimeSpan`；`--out` 路径非法；`--tail-bytes` 空值、非法或越界 |
-| 4 | 资源不存在 | 可执行文件找不到 |
-| 5 | 权限不足 | 无权启动进程或无权写 `--out` |
+| 0 | 成功 | 子进程正常结束且退出码为 0；或 `--dry-run` 完成；或 `show` 读到有效记录 |
+| 1 | 一般性失败 / 结果为否 | 子进程正常结束且退出码非 0；Ctrl+C 取消。`show` 不使用 1 |
+| 2 | 用法错误 | 执行路径：缺少 `--`、缺少命令、未知 flag、`--tail-bytes` 缺值或重复。`show`：缺少目录、未知 flag、执行类选项、出现 `--`、`--tail-bytes` 缺值或重复 |
+| 3 | 输入无效 | `--timeout` 无法解析、非正，或单段/累计超出 `TimeSpan`；`--out` 路径非法或 `run.json` 非权限写入失败；`--tail-bytes` 空值、非法或越界；`show` 的 `invalid_record` |
+| 4 | 资源不存在 | 可执行文件找不到；或 `show` 的目录 / `run.json` 不存在 |
+| 5 | 权限不足 | 无权启动进程，或无权写 / 读 `--out` 与 `run.json` |
 | 10-63 | 暂无占用 | 预留 |
-| 124 | 超时 | `--timeout` 到期，子进程树被终止 |
+| 124 | 超时 | `--timeout` 到期，子进程树被终止。`show` 不使用 124 |
 
-v0.3 / v0.3.1 / v0.4.0 实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 / v0.2 相同）。`--env` 与 `--tail-bytes` 不新增退出码。v0.4.0 新增 error.code `invalid_tail_bytes`（仍是退出码 3）。成功、非零、超时、取消的退出码含义不变。
+v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0、1、2、3、4、5、124（与 v0.1 / v0.2 相同）。`--env` 与 `--tail-bytes` 不新增退出码。v0.4.0 新增 error.code `invalid_tail_bytes`（仍是退出码 3）。v0.5.0 新增 `invalid_record`（退出码 3）与 `record_not_found`（退出码 4），只用于 `show` 与记录校验。执行路径成功、非零、超时、取消的退出码含义不变。记录写失败时，本次执行的退出码改为 5 或 3。
 
-**不透传**：子进程自己的退出码出现在结果数据里，不成为 runx 进程退出码（0/1 映射除外：子进程 0 → 0，子进程非 0 → 1）。
+**不透传**：执行路径上，子进程自己的退出码出现在结果数据里，不成为 runx 进程退出码（0/1 映射除外：子进程 0 → 0，子进程非 0 → 1）。`show` 更进一步：记录有效时进程退出码恒为 0，被记录的退出码只在 `result.exit_code`。
 
 ## 4. JSON 输出
 
@@ -236,7 +324,7 @@ v0.3 / v0.3.1 / v0.4.0 实际可能出现的退出码：0、1、2、3、4、5、
 ```json
 {
   "tool": "runx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -261,7 +349,7 @@ v0.3 / v0.3.1 / v0.4.0 实际可能出现的退出码：0、1、2、3、4、5、
 ```json
 {
   "tool": "runx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -290,7 +378,7 @@ v0.3 / v0.3.1 / v0.4.0 实际可能出现的退出码：0、1、2、3、4、5、
 ```json
 {
   "tool": "runx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "runx",
   "ok": false,
   "result": {
@@ -318,7 +406,7 @@ v0.3 / v0.3.1 / v0.4.0 实际可能出现的退出码：0、1、2、3、4、5、
 ```json
 {
   "tool": "runx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "runx",
   "ok": false,
   "result": null,
@@ -334,7 +422,7 @@ v0.3 / v0.3.1 / v0.4.0 实际可能出现的退出码：0、1、2、3、4、5、
 ```json
 {
   "tool": "runx",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -367,11 +455,39 @@ v0.3 / v0.3.1 / v0.4.0 实际可能出现的退出码：0、1、2、3、4、5、
 }
 ```
 
-未传 `--tail-bytes` 时省略 `tail_bytes`、`stdout_tail`、`stderr_tail`（不是 `null`）。`--dry-run --tail-bytes` 写入 `tail_bytes`，省略两个尾段对象。`--json` 仍独占 stdout。
+未传 `--tail-bytes` 时省略 `tail_bytes`、`stdout_tail`、`stderr_tail`（不是 `null`）。`--dry-run --tail-bytes` 写入 `tail_bytes`，省略两个尾段对象。`--json` 仍独占 stdout。执行路径的 envelope **没有** `record_version`；该字段只出现在 `run.json`。
 
-`--json --tee`：envelope 仍在 stdout（无 `tee` 字段）；子进程流在 stderr，不得污染 envelope。尾段对象在 envelope 内，不替代 `--tee`。
+`run.json`（成功、无 env、无尾段；`record_version` 为 1）：
 
-`--env` 可能含秘密：不要在日志、测试 golden、smoke 里断言具体密钥值；smoke 只断言 `env` 为对象且含 PATH 类键。
+```json
+{
+  "tool": "runx",
+  "version": "0.5.0",
+  "command": "runx",
+  "record_version": 1,
+  "ok": true,
+  "result": {
+    "command": "dotnet --version",
+    "argv": ["dotnet", "--version"],
+    "exit_code": 0,
+    "duration_ms": 45.125,
+    "stdout_bytes": 14,
+    "stderr_bytes": 0,
+    "out_dir": "runx-out",
+    "timeout_ms": null,
+    "timed_out": false,
+    "cancelled": false,
+    "dry_run": false
+  },
+  "error": null
+}
+```
+
+`runx show runx-out --json` 使用同一 `result`，但 envelope 的 `command` 为 `show`，且不带 `record_version`。记录里的超时或非 0 只留在 `result`；show 自身 `ok=true`、`error=null`。
+
+`--json --tee`：envelope 仍在 stdout（无 `tee` 字段）；子进程流在 stderr，不得污染 envelope。尾段对象在终端 envelope 内，不替代 `--tee`，也不写入 `run.json`。
+
+`--env` 可能含秘密：不要在日志、测试 golden、smoke 里断言具体密钥值；smoke 只断言终端 `env` 为对象且含 PATH 类键。`run.json` 与 `show` 输出不得含这些值。
 
 ### 4.2 result schema
 
@@ -406,7 +522,7 @@ v0.3 / v0.3.1 / v0.4.0 实际可能出现的退出码：0、1、2、3、4、5、
 
 ### 4.3 错误码（error.code）
 
-`usage` · `invalid_duration` · `invalid_out` · `invalid_tail_bytes` · `command_not_found` · `command_failed` · `permission_denied` · `nonzero_exit` · `timeout` · `cancelled`
+`usage` · `invalid_duration` · `invalid_out` · `invalid_tail_bytes` · `invalid_record` · `command_not_found` · `record_not_found` · `command_failed` · `permission_denied` · `nonzero_exit` · `timeout` · `cancelled`
 
 ## 5. 平台与编码规则
 
@@ -429,17 +545,18 @@ v0.3 / v0.3.1 / v0.4.0 实际可能出现的退出码：0、1、2、3、4、5、
 - ❌ 不做环境查询/列出/`--target user|machine`（那是 **envx**）；不改 envx
 - ❌ 不写快照文件、不 diff 两份环境（那是 **driftx**）
 - ❌ 不加载 `.env`、不 set/unset、不清理 env 再跑、不做环境隔离 / 沙箱
-- ❌ 不做 replay / 按记录重跑
-- ❌ 不做 pack zip / 红acted 打包
+- ❌ 不做 replay / 按记录重跑。`show` 只还原报告，不重新执行 argv
+- ❌ 不做 pack zip / 红acted 打包 / `--redact`
 - ❌ 不做进程树、文件触及、网络溯源（完整飞行记录器；后续再议）
-- ❌ `--tail-bytes` 不是全量日志归档，不保留可检索历史，也不做安全擦除
-- ❌ 不把尾段 base64 当作脱敏；不新增 `--redact`
+- ❌ 不写可检索历史，不做记录列表或索引；一次只查看调用方给出的一个 `--out` 目录
+- ❌ `--tail-bytes` 不是全量日志归档，也不做安全擦除
+- ❌ 不把尾段 base64 当作脱敏
 - ❌ 不因 N 截断 `--out` 或临时捕获文件，不加 drain 超时，不重写进程树终止
 - ❌ 不加 `--cwd`、replay、pack 或环境注入
 - ❌ 不做 shell 解析（不走 `cmd /c` 或 `sh -c` 包裹，除非用户把它们写在 `--` 之后）
-- ❌ 不做默认把子进程输出回放到 runx **stdout**（会破坏报告与 `--json`）；`--tee` 只转发到 **stderr**
-- ❌ 人类轨默认不打印环境整表（避免刷屏与泄密）
-- ❌ 截至 v0.4 不做 stdin 命令批处理、不做 JSONL
+- ❌ 不做默认把子进程输出回放到 runx **stdout**（会破坏报告与 `--json`）；`--tee` 只转发到 **stderr**。`show` 也不回放完整捕获
+- ❌ 人类轨默认不打印环境整表（避免刷屏与泄密）。`run.json` 不写环境键值
+- ❌ 截至 v0.5 不做 stdin 命令批处理、不做 JSONL
 - ❌ 不改 timex / retryx / envx 的行为或文档契约
 
 ## 7. 依赖评估
@@ -465,15 +582,15 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `runx.exe` |
 | `linux-x64` / `osx-arm64` | `runx` |
 
-体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.0`。不覆盖 `runx-v0.3.1`。JSON 继续源生成，尾段类型纳入 `RunxJsonContext`。
+体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Runx/` + `tests/Runx.Tests/`
 - 分层（conventions §14）：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/` + `Core/` + `Output/` + `Docs/`；`namespace Runx;`；目录不映射命名空间
 - `DurationParser`、`RunReport` 格式化为纯函数；`CommandRunner` 与 `EnvironmentSnapshot` 是 I/O（文件系统 + 进程 + 时钟 + 环境块），测试必须真 spawn / 真读环境
-- 命令级覆盖人类轨与 `--json`；`--help` 六条示例各有对应测试
-- 必测（保留 v0.1 / v0.2）：
+- 命令级覆盖人类轨与 `--json`；`--help` 八条示例各有对应测试
+- 必测（保留 v0.1 / v0.2 / v0.3 / v0.4）：
   - Windows vs Unix 启动夹具（`cmd /c` vs `/bin/sh -c`）
   - `--out` 同时接受 `/` 与 `\`（Windows）
   - 捕获字节与落盘文件长度一致；换行计入字节（不把 CRLF 规范化后再计数）
@@ -496,16 +613,34 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
   - stdin 仍继承；`--out` / `--tee` / `--json` / `-q` / `--dry-run` 组合符合本节
   - 未传选项时 JSON 不含 `tail_bytes` / `stdout_tail` / `stderr_tail`；`--dry-run` 只有 `tail_bytes`
   - `--env` 组合只用白名单合成变量做断言，不打印当前真实环境
-- 交叉点（最小）：`scripts/smoke.ps1` 的 runx 段把版本断言升到 `0.4.0`，并追加一条 `--tail-bytes` 用例；`README.md` 只改 runx 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `runx-v*` 已覆盖，不改。不改 timex / retryx / envx，不改公共框架。
+- v0.5.0 必测：
+  - `--out` 后目录含 `stdout`、`stderr`、`run.json`；`run.json` 的 `record_version` 为 1，`result` 与当时报告一致，且没有 `env` 与尾段。终端 `--json` 仍无 `record_version`
+  - 执行后 `show` 的人类轨与该次报告相同；`show --json` 的 `command` 为 `show`，`result` 与记录相同，进程退出码 0
+  - 超时记录（执行退出码 124）可被 `show` 还原：`result.timed_out=true`，show 退出码 0
+  - `--env` 时终端 JSON 仍有夹具键；`run.json` 文本不含夹具值
+  - 篡改捕获大小、删除 stderr、损坏 JSON、`tool` 不对、`record_version` 不为 1 → 3 / `invalid_record`；目录或 `run.json` 不存在 → 4 / `record_not_found`
+  - `show` 加 `--timeout` / `--tee` / `--env` / `--out` / `--dry-run` / `--` → 2，且不启动进程
+  - `show --tail-bytes` 的尾段字节与同一次执行时的 v0.4 尾段一致；未传则省略
+  - 原子写：成功或失败后目录里都没有临时文件。启动失败不写 `run.json`
+  - Windows 上 `show` 的目录同时接受 `/` 与 `\`。捕获含 CRLF 与 LF 时按原始字节计数，show 报告同一字节数
+  - `runx -- show` 仍按执行路径找名为 show 的程序，不进入子命令
+- 交叉点（最小）：`scripts/smoke.ps1` 的 runx 段把版本断言升到 `0.5.0`，保留原有用例，并追加 `show` 往返以及退出码 4 与 3 的错误路径；`README.md` 只改 runx 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `runx-v*` 已覆盖，不改。不改 timex / retryx / envx，不改公共框架。
 
-## 10. v0.4.0 交付状态（本版）
+## 10. v0.5.0 交付状态（本版）
+
+- `--out` 在报告阶段额外写 `run.json`（`record_version` 1）。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.5.0`。`-V/--version` 输出 `runx 0.5.0`。
+- 新增只读子命令 `show`。执行路径 `runx [options] -- COMMAND` 的语义、退出码和输出形状不变，只升版本号。
+- 不重跑、不 replay、不做历史索引、不 pack、不脱敏。不把完整 stdout 回放到 runx stdout。
+- 独立附注标签 `runx-v0.5.0`。不覆盖 `runx-v0.4.0`。
+
+## 11. v0.4.0 交付记录（已发布，本版不覆盖）
 
 - 新增 `--tail-bytes`。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.4.0`。`-V/--version` 输出 `runx 0.4.0`。
 - 显式开启才增加 `tail_bytes`、`stdout_tail`、`stderr_tail`。尾段在 drain/flush 之后从现有捕获句柄有界读取。
 - 不改变 0/1/2/3/4/5/124 的含义。新增 `invalid_tail_bytes`。不新增依赖，不重写树杀，不宣称临时文件安全擦除。
 - 独立附注标签 `runx-v0.4.0`。不覆盖 `runx-v0.3.1`。
 
-## 11. v0.3.1 交付记录（已发布，本版不覆盖）
+## 12. v0.3.1 交付记录（已发布，本版不覆盖）
 
 - 无新 flag、无新退出码、无新 error.code、不改依赖、不升 minor。标签 `runx-v0.3.1`。
 - `--timeout` 单段超大，或各段合法但累计超出 `TimeSpan`，均为 `invalid_duration`，退出码 **3**。

@@ -6,8 +6,9 @@ namespace Runx;
 
 /// <summary>
 /// runx 入口（conventions §14）：纯装配调度层——只做 -- 分隔解析、根命令构建、
-/// help/version 短路与解析错误输出。命令装配见 Cli/Commands/RootCommand，执行编排见 Cli/CommandRuntime。
-/// 被执行命令一律以 -- 分隔传入，runx 不解释其内容、不经 shell 转发（conventions §1.1）。
+/// help/version 短路与解析错误输出。命令装配见 Cli/Commands/RootCommand，
+/// 执行编排见 Cli/CommandRuntime，离线查看见 Cli/ShowRuntime。
+/// 被执行命令一律以 -- 分隔传入。show 不使用 --，因此不会走进执行路径。
 /// </summary>
 public static class Program
 {

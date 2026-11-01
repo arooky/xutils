@@ -13,15 +13,16 @@ internal sealed record ToolOptions(
     Option<string?> TailBytes);
 
 /// <summary>
-/// runx 根命令装配（平坦设计，无子命令，conventions §1.1）：全局选项 + 工具选项 +
-/// -V/--version + --help + 执行动作一次性装配完整。入口 Program 只负责 -- 分隔解析、
+/// runx 根命令装配：平坦执行路径 + 只读 show 子命令（conventions §1.1）。
+/// 全局选项 + 工具选项 + -V/--version + --help 一次装配。入口 Program 只负责 -- 分隔解析、
 /// help/version 短路与解析错误输出。
 /// 注意：本类名与 System.CommandLine.RootCommand 同名，故对后者的引用一律全限定。
 /// </summary>
 internal static class RootCommand
 {
-    /// <summary>示例段（平坦设计：runx [options] -- COMMAND [ARGS...]）。示例即契约，就近维护于命令装配处。</summary>
-    public const string Examples = """
+    /// <summary>示例段。show 两行来自 <see cref="ShowCommand.Examples"/>。示例即契约。</summary>
+    public const string Examples =
+        """
         示例:
           runx -- dotnet --version
           runx --json -- dotnet --version
@@ -29,8 +30,13 @@ internal static class RootCommand
           runx --env --json -- dotnet --version
           runx --tail-bytes 256 --json -- dotnet --version
           runx --tail-bytes 256 -- dotnet --version
+        """
+        + ShowCommand.Examples
+        + """
 
+        --out 会写入 run.json。argv 原样记录，可能含秘密；记录不含环境变量值，也不含尾段。
         --tail-bytes 是显式开启：尾段可能含秘密，base64 不是脱敏。
+        show 只读查看记录，不启动进程，也不是重跑。
         """;
 
     /// <summary>
@@ -44,7 +50,7 @@ internal static class RootCommand
         out ToolOptions tools)
     {
         var root = new System.CommandLine.RootCommand(
-            "runx — 跑一条命令并报告退出码、墙钟耗时与 stdout/stderr 字节数；可选有界尾段；不是 timex，不是飞行记录器")
+            "runx — 跑一条命令并报告退出码、墙钟耗时与 stdout/stderr 字节数；可用 show 离线查看 --out 记录；不是 timex，不是重跑器")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -58,7 +64,7 @@ internal static class RootCommand
         };
         var outOption = new Option<string?>("--out")
         {
-            Description = "把捕获的 stdout/stderr 原样写入该目录下的 stdout 与 stderr 文件",
+            Description = "把捕获的 stdout/stderr 原样写入该目录，并在报告阶段写入 run.json（argv 可能含秘密；不含环境变量值与尾段）",
             HelpName = "dir",
         };
         var teeOption = new Option<bool>("--tee")
@@ -71,9 +77,10 @@ internal static class RootCommand
         };
         var tailOption = new Option<string?>("--tail-bytes")
         {
-            Description = "显式开启：每一路报告末尾至多 N 个原始字节（十进制 1..1048576）。可能含秘密，base64 不是脱敏；不限制完整捕获，也不是执行时限",
+            Description = "显式开启：每一路报告末尾至多 N 个原始字节（十进制 1..1048576）。执行时取自本次捕获；show 时从已存文件有界读取。可能含秘密，base64 不是脱敏；不写入 run.json",
             HelpName = "N",
             Arity = ArgumentArity.ExactlyOne,
+            Recursive = true,
         };
         root.Options.Add(timeoutOption);
         root.Options.Add(outOption);
@@ -82,6 +89,7 @@ internal static class RootCommand
         root.Options.Add(tailOption);
         ToolOptions attachedTools = new(timeoutOption, outOption, teeOption, envOption, tailOption);
         tools = attachedTools;
+        root.Subcommands.Add(ShowCommand.Build(attached, attachedTools, hadSeparator));
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {

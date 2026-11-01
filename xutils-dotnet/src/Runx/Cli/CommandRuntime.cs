@@ -41,6 +41,7 @@ internal static class CommandRuntime
             string? stdoutFile = null;
             string? stderrFile = null;
             bool persistOut = false;
+            string? recordDir = null;
 
             if (ctx.DryRun)
             {
@@ -55,9 +56,9 @@ internal static class CommandRuntime
             if (outDir is not null)
             {
                 persistOut = true;
-                string full = PrepareOutDirectory(outDir);
-                stdoutFile = Path.Combine(full, "stdout");
-                stderrFile = Path.Combine(full, "stderr");
+                recordDir = PrepareOutDirectory(outDir);
+                stdoutFile = Path.Combine(recordDir, "stdout");
+                stderrFile = Path.Combine(recordDir, "stderr");
             }
             else
             {
@@ -84,6 +85,12 @@ internal static class CommandRuntime
             {
                 RunReport report = await CommandRunner.ExecuteAsync(
                     explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee, snapshotEnv, tailBytes);
+                if (persistOut)
+                {
+                    // 捕获文件已在 CommandRunner 内刷盘并关闭。记录写失败改为 5 或 3，不再沿用本次运行的退出码。
+                    RunRecordStore.Write(recordDir!, report, Classify(report));
+                }
+
                 return WriteCompleted(ctx, report);
             }
             finally
@@ -166,30 +173,8 @@ internal static class CommandRuntime
 
     private static int WriteCompleted(RunContext ctx, RunReport report)
     {
-        RunxException? error = null;
-        int exit = ExitCodes.Ok;
-        if (report.DryRun)
-        {
-            exit = ExitCodes.Ok;
-        }
-        else if (report.TimedOut)
-        {
-            TimeSpan duration = report.TimeoutMs is double ms
-                ? TimeSpan.FromMilliseconds(ms)
-                : TimeSpan.Zero;
-            error = RunxException.Timeout(report.Argv.Length > 0 ? report.Argv[0] : report.Command, duration);
-            exit = ExitCodes.Timeout;
-        }
-        else if (report.Cancelled)
-        {
-            error = RunxException.Cancelled();
-            exit = ExitCodes.ResultNo;
-        }
-        else if (report.ExitCode is int child && child != 0)
-        {
-            error = RunxException.Nonzero(child);
-            exit = ExitCodes.ResultNo;
-        }
+        RunxException? error = Classify(report);
+        int exit = error?.ExitCode ?? ExitCodes.Ok;
 
         if (ctx.Json)
         {
@@ -214,6 +199,35 @@ internal static class CommandRuntime
         }
 
         return exit;
+    }
+
+    /// <summary>与终端 --json 使用同一套成功 / 非 0 / 超时 / 取消判定，供 run.json 复用。</summary>
+    private static RunxException? Classify(RunReport report)
+    {
+        if (report.DryRun)
+        {
+            return null;
+        }
+
+        if (report.TimedOut)
+        {
+            TimeSpan duration = report.TimeoutMs is double ms
+                ? TimeSpan.FromMilliseconds(ms)
+                : TimeSpan.Zero;
+            return RunxException.Timeout(report.Argv.Length > 0 ? report.Argv[0] : report.Command, duration);
+        }
+
+        if (report.Cancelled)
+        {
+            return RunxException.Cancelled();
+        }
+
+        if (report.ExitCode is int child && child != 0)
+        {
+            return RunxException.Nonzero(child);
+        }
+
+        return null;
     }
 
     private static int Fail(RunContext ctx, RunxException e)

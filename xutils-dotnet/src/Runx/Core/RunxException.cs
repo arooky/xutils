@@ -18,6 +18,12 @@ internal sealed class RunxException(string code, string message, int exitCode) :
     public static RunxException InvalidOut(string path)
         => new("invalid_out", $"invalid --out path '{path}'", ExitCodes.InvalidInput);
 
+    public static RunxException InvalidRecord(string message)
+        => new("invalid_record", message, ExitCodes.InvalidInput);
+
+    public static RunxException RecordNotFound(string path)
+        => new("record_not_found", $"record not found: '{path}'", ExitCodes.NotFound);
+
     public static RunxException InvalidTailBytes(string input)
         => new(
             "invalid_tail_bytes",
