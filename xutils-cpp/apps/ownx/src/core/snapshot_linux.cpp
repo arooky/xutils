@@ -4,6 +4,7 @@
 #include "parse.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +21,15 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
+
+#if defined(__linux__)
+#include <poll.h>
+#include <signal.h>
+#include <spawn.h>
+#include <sys/wait.h>
+
+extern char** environ;
 #endif
 
 namespace ownx::core {
@@ -364,6 +374,285 @@ void append_owned_rows(std::vector<SocketRecord>& out, const std::vector<ProcTcp
     }
 }
 
+// systemctl show 的有界捕获。不经 shell。超时与超限都不当成未运行。
+struct OwnedFd {
+    int fd = -1;
+    explicit OwnedFd(int f = -1) : fd(f) {}
+    ~OwnedFd() { reset(); }
+    OwnedFd(const OwnedFd&) = delete;
+    OwnedFd& operator=(const OwnedFd&) = delete;
+    void reset(int next = -1) {
+        if (fd >= 0) {
+            ::close(fd);
+        }
+        fd = next;
+    }
+    int get() const { return fd; }
+};
+
+struct SpawnActions {
+    posix_spawn_file_actions_t actions{};
+    bool live = false;
+    SpawnActions() = default;
+    SpawnActions(const SpawnActions&) = delete;
+    SpawnActions& operator=(const SpawnActions&) = delete;
+    ~SpawnActions() {
+        if (live) {
+            posix_spawn_file_actions_destroy(&actions);
+        }
+    }
+    int init() {
+        const int rc = ::posix_spawn_file_actions_init(&actions);
+        live = rc == 0;
+        return rc;
+    }
+};
+
+enum class SystemctlRunStatus { Exited, NotFound, NotExecutable, Failed, TimedOut, Truncated };
+
+struct SystemctlRun {
+    SystemctlRunStatus status = SystemctlRunStatus::Failed;
+    int exit_code = -1;
+    std::string out;
+    std::string err;
+};
+
+constexpr std::size_t kSystemctlCaptureCap = 64 * 1024;
+constexpr int kSystemctlTimeoutMs = 5000;
+
+bool set_cloexec(int fd) { return ::fcntl(fd, F_SETFD, FD_CLOEXEC) == 0; }
+
+// 返回 true 表示管道仍开着。EOF 或硬错误返回 false，硬错误同时置 failed。
+bool drain_pipe(int fd, std::string& acc, bool& truncated, bool& failed) {
+    char buf[4096];
+    for (;;) {
+        const ssize_t n = ::read(fd, buf, sizeof(buf));
+        if (n == 0) {
+            return false;
+        }
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                return true;
+            }
+            failed = true;
+            return false;
+        }
+        const auto count = static_cast<std::size_t>(n);
+        if (acc.size() >= kSystemctlCaptureCap) {
+            truncated = true;
+            continue;
+        }
+        const auto room = kSystemctlCaptureCap - acc.size();
+        if (count > room) {
+            acc.append(buf, room);
+            truncated = true;
+        } else {
+            acc.append(buf, count);
+        }
+    }
+}
+
+SystemctlRun run_systemctl_show(const std::string& unit) {
+    SystemctlRun result;
+    int out_raw[2]{-1, -1};
+    if (::pipe(out_raw) != 0) {
+        return result;
+    }
+    OwnedFd out_rd(out_raw[0]);
+    OwnedFd out_wr(out_raw[1]);
+    int err_raw[2]{-1, -1};
+    if (::pipe(err_raw) != 0) {
+        return result;
+    }
+    OwnedFd err_rd(err_raw[0]);
+    OwnedFd err_wr(err_raw[1]);
+    if (!set_cloexec(out_rd.get()) || !set_cloexec(out_wr.get()) || !set_cloexec(err_rd.get()) ||
+        !set_cloexec(err_wr.get())) {
+        return result;
+    }
+    int flags = ::fcntl(out_rd.get(), F_GETFL, 0);
+    if (flags < 0 || ::fcntl(out_rd.get(), F_SETFL, flags | O_NONBLOCK) != 0) {
+        return result;
+    }
+    flags = ::fcntl(err_rd.get(), F_GETFL, 0);
+    if (flags < 0 || ::fcntl(err_rd.get(), F_SETFL, flags | O_NONBLOCK) != 0) {
+        return result;
+    }
+
+    SpawnActions actions;
+    if (actions.init() != 0 ||
+        ::posix_spawn_file_actions_addopen(&actions.actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0) != 0 ||
+        ::posix_spawn_file_actions_adddup2(&actions.actions, out_wr.get(), STDOUT_FILENO) != 0 ||
+        ::posix_spawn_file_actions_adddup2(&actions.actions, err_wr.get(), STDERR_FILENO) != 0 ||
+        ::posix_spawn_file_actions_addclose(&actions.actions, out_rd.get()) != 0 ||
+        ::posix_spawn_file_actions_addclose(&actions.actions, out_wr.get()) != 0 ||
+        ::posix_spawn_file_actions_addclose(&actions.actions, err_rd.get()) != 0 ||
+        ::posix_spawn_file_actions_addclose(&actions.actions, err_wr.get()) != 0) {
+        return result;
+    }
+
+    std::vector<std::string> env_storage;
+    if (environ != nullptr) {
+        for (char** item = environ; *item != nullptr; ++item) {
+            const std::string_view text(*item);
+            if (text.starts_with("LC_ALL=") || text.starts_with("LANGUAGE=")) {
+                continue;
+            }
+            env_storage.emplace_back(*item);
+        }
+    }
+    env_storage.emplace_back("LC_ALL=C");
+    env_storage.emplace_back("LANGUAGE=C");
+    std::vector<char*> envp;
+    envp.reserve(env_storage.size() + 1);
+    for (auto& item : env_storage) {
+        envp.push_back(item.data());
+    }
+    envp.push_back(nullptr);
+
+    char* argv[] = {
+        const_cast<char*>("systemctl"),
+        const_cast<char*>("show"),
+        const_cast<char*>("--no-pager"),
+        const_cast<char*>("--property=LoadState,ActiveState,SubState,MainPID"),
+        const_cast<char*>("--"),
+        const_cast<char*>(unit.c_str()),
+        nullptr,
+    };
+
+    pid_t child = -1;
+    const int spawned = ::posix_spawnp(&child, "systemctl", &actions.actions, nullptr, argv, envp.data());
+    out_wr.reset();
+    err_wr.reset();
+    if (spawned != 0) {
+        if (spawned == ENOENT) {
+            result.status = SystemctlRunStatus::NotFound;
+        } else if (spawned == EACCES) {
+            result.status = SystemctlRunStatus::NotExecutable;
+        }
+        return result;
+    }
+
+    bool out_open = true;
+    bool err_open = true;
+    bool truncated = false;
+    bool failed = false;
+    bool timed_out = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(kSystemctlTimeoutMs);
+    auto remaining_ms = [&]() {
+        const auto left =
+            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - std::chrono::steady_clock::now());
+        if (left.count() <= 0) {
+            return 0;
+        }
+        if (left.count() > kSystemctlTimeoutMs) {
+            return kSystemctlTimeoutMs;
+        }
+        return static_cast<int>(left.count());
+    };
+
+    while (out_open || err_open) {
+        const int remain = remaining_ms();
+        if (remain <= 0) {
+            timed_out = true;
+            break;
+        }
+        pollfd pfds[2]{};
+        nfds_t nfd = 0;
+        int out_index = -1;
+        int err_index = -1;
+        if (out_open) {
+            out_index = static_cast<int>(nfd);
+            pfds[nfd].fd = out_rd.get();
+            pfds[nfd].events = POLLIN;
+            ++nfd;
+        }
+        if (err_open) {
+            err_index = static_cast<int>(nfd);
+            pfds[nfd].fd = err_rd.get();
+            pfds[nfd].events = POLLIN;
+            ++nfd;
+        }
+        const int polled = ::poll(pfds, nfd, remain);
+        if (polled == 0) {
+            timed_out = true;
+            break;
+        }
+        if (polled < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            failed = true;
+            break;
+        }
+        if (out_index >= 0 && (pfds[out_index].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
+            const bool still = drain_pipe(out_rd.get(), result.out, truncated, failed);
+            if (!still || (pfds[out_index].revents & (POLLHUP | POLLERR)) != 0) {
+                out_open = false;
+            }
+        } else if (out_index >= 0 && pfds[out_index].revents != 0) {
+            out_open = false;
+            failed = true;
+        }
+        if (err_index >= 0 && (pfds[err_index].revents & (POLLIN | POLLHUP | POLLERR)) != 0) {
+            const bool still = drain_pipe(err_rd.get(), result.err, truncated, failed);
+            if (!still || (pfds[err_index].revents & (POLLHUP | POLLERR)) != 0) {
+                err_open = false;
+            }
+        } else if (err_index >= 0 && pfds[err_index].revents != 0) {
+            err_open = false;
+            failed = true;
+        }
+    }
+
+    int status = 0;
+    bool reaped = false;
+    while (!reaped) {
+        const pid_t waited = ::waitpid(child, &status, WNOHANG);
+        if (waited == child) {
+            reaped = true;
+            break;
+        }
+        if (waited < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            break;
+        }
+        const int remain = remaining_ms();
+        if (remain <= 0) {
+            timed_out = true;
+            break;
+        }
+        ::poll(nullptr, 0, std::min(50, remain));
+    }
+    if (!reaped) {
+        ::kill(child, SIGKILL);
+        while (::waitpid(child, &status, 0) < 0 && errno == EINTR) {
+        }
+    }
+    if (timed_out) {
+        result.status = SystemctlRunStatus::TimedOut;
+        return result;
+    }
+    if (failed) {
+        return result;
+    }
+    if (truncated) {
+        result.status = SystemctlRunStatus::Truncated;
+        return result;
+    }
+    if (!reaped || !WIFEXITED(status)) {
+        return result;
+    }
+    result.status = SystemctlRunStatus::Exited;
+    result.exit_code = WEXITSTATUS(status);
+    return result;
+}
+
 #endif
 
 }  // namespace
@@ -687,14 +976,95 @@ ServiceSnapshot take_service_snapshot(std::string_view service_name) {
     s.service = std::string(service_name);
 #if defined(__linux__)
     s.platform = "linux";
+    const auto unit = normalize_systemd_unit(service_name);
+    if (!unit.ok) {
+        s.error_code = unit.error_code;
+        s.error_message = unit.error_message;
+        s.exit_code = kExitInvalid;
+        return s;
+    }
+    if (::access("/run/systemd/system", F_OK) != 0) {
+        if (errno == ENOENT) {
+            s.error_code = "unsupported_platform";
+            s.error_message = "未检测到 systemd";
+            s.exit_code = kExitInvalid;
+            return s;
+        }
+        if (errno == EACCES || errno == EPERM) {
+            s.error_code = "permission_denied";
+            s.error_message = "无法读取服务信息";
+            s.exit_code = kExitPermission;
+            return s;
+        }
+        s.error_code = "io_error";
+        s.error_message = "读取服务信息失败";
+        s.exit_code = kExitNo;
+        return s;
+    }
+
+    const auto run = run_systemctl_show(unit.unit);
+    if (run.status == SystemctlRunStatus::NotFound || run.status == SystemctlRunStatus::NotExecutable) {
+        s.error_code = "unsupported_platform";
+        s.error_message = "找不到可执行的 systemctl";
+        s.exit_code = kExitInvalid;
+        return s;
+    }
+    if (run.status != SystemctlRunStatus::Exited) {
+        s.error_code = "io_error";
+        s.error_message = "读取服务信息失败";
+        s.exit_code = kExitNo;
+        return s;
+    }
+    if (run.exit_code != 0) {
+        const auto failure = classify_systemctl_stderr(run.err);
+        if (failure == SystemctlFailureKind::Unsupported) {
+            s.error_code = "unsupported_platform";
+            s.error_message = "systemd 总线不可用";
+            s.exit_code = kExitInvalid;
+            return s;
+        }
+        if (failure == SystemctlFailureKind::Permission) {
+            s.error_code = "permission_denied";
+            s.error_message = "无法读取服务信息";
+            s.exit_code = kExitPermission;
+            return s;
+        }
+        s.error_code = "io_error";
+        s.error_message = "读取服务信息失败";
+        s.exit_code = kExitNo;
+        return s;
+    }
+
+    const auto show = parse_systemctl_show(run.out);
+    if (show.kind == SystemdShowKind::NotFound) {
+        s.error_code = "not_found";
+        s.error_message = "找不到服务 " + s.service;
+        s.exit_code = kExitNotFound;
+        return s;
+    }
+    if (show.kind == SystemdShowKind::NotRunning) {
+        s.error_code = "not_running";
+        s.error_message = "服务 " + s.service + " 未运行";
+        s.exit_code = kExitNo;
+        return s;
+    }
+    if (show.kind != SystemdShowKind::Success) {
+        s.error_code = "io_error";
+        s.error_message = "读取服务信息失败";
+        s.exit_code = kExitNo;
+        return s;
+    }
+    s.pid = show.pid;
+    s.name = read_comm(show.pid);
+    s.ok = true;
+    return s;
 #else
     s.platform = "unknown";
-#endif
-    // 本版不做 systemd / launchd：不读 /proc，不调用 systemctl。
     s.error_code = "unsupported_platform";
-    s.error_message = "ownx service 仅支持 Windows";
+    s.error_message = "ownx service 在此平台不受支持";
     s.exit_code = kExitInvalid;
     return s;
+#endif
 }
 
 UdpSnapshot take_udp_snapshot(std::uint16_t port) {

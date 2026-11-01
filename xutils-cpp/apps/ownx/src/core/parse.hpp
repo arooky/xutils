@@ -146,7 +146,38 @@ std::string_view module_basename(std::string_view path);
 ParseModuleResult parse_module_name(std::string_view text);
 
 // 空串/仅空白 → 非法。原样保留服务名。纯函数，无 I/O。
+// Windows 只使用本函数；systemd 后缀规则见 normalize_systemd_unit。
 ParseServiceResult parse_service_name(std::string_view text);
+
+// Linux systemd 单元名。foo 与 foo.service 规范为同一个 service 单元。
+// 其它单元后缀、'/'、空、控制字符 → invalid_input。original 是用户原文。纯函数，无 I/O。
+struct SystemdUnitName {
+    bool ok = false;
+    std::string original;
+    std::string unit;
+    std::string error_code;
+    std::string error_message;
+};
+
+SystemdUnitName normalize_systemd_unit(std::string_view text);
+
+enum class SystemdShowKind { Success, NotFound, NotRunning, IoError };
+
+// 解析 systemctl show 的 key=value 文本并映射。
+// LoadState=not-found 优先于未运行。ActiveState 不是 active 或 MainPID=0 → NotRunning。
+// 缺 LoadState/ActiveState/SubState/MainPID、空值、非 key=value、MainPID 非法 → IoError。
+// SubState 必须出现，但不参与成功/未运行分支。纯函数，无 I/O。
+struct SystemdShowResult {
+    SystemdShowKind kind = SystemdShowKind::IoError;
+    std::uint32_t pid = 0;
+};
+
+SystemdShowResult parse_systemctl_show(std::string_view text);
+
+enum class SystemctlFailureKind { None, Unsupported, Permission };
+
+// 只看 systemctl 的英文 stderr。总线不可用优先于其中的 Permission denied。纯函数，无 I/O。
+SystemctlFailureKind classify_systemctl_stderr(std::string_view text);
 
 // 解析 /proc/net/tcp 或 tcp6 的数据行（跳过表头）。纯函数，无 I/O。
 // 同时解析远端与原始状态值；调用方按平台状态表解释，不得混用。

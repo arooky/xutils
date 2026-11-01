@@ -140,6 +140,163 @@ ParseServiceResult parse_service_name(std::string_view text) {
     return r;
 }
 
+namespace {
+
+bool has_control_char(std::string_view text) {
+    for (char ch : text) {
+        const auto c = static_cast<unsigned char>(ch);
+        if (c < 0x20 || c == 0x7F) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_other_unit_type(std::string_view type) {
+    static constexpr std::string_view kTypes[] = {
+        "socket", "device", "mount", "automount", "swap", "target", "path", "timer", "slice", "scope",
+    };
+    for (const auto item : kTypes) {
+        if (type == item) {
+            return true;
+        }
+    }
+    return false;
+}
+
+SystemdUnitName reject_unit(std::string original, std::string message) {
+    SystemdUnitName r;
+    r.original = std::move(original);
+    r.error_code = "invalid_input";
+    r.error_message = std::move(message);
+    return r;
+}
+
+bool parse_decimal_u32(std::string_view text, std::uint32_t& out) {
+    if (!is_all_digits(text)) {
+        return false;
+    }
+    const auto conv = std::from_chars(text.data(), text.data() + text.size(), out, 10);
+    return conv.ec == std::errc{} && conv.ptr == text.data() + text.size();
+}
+
+}  // namespace
+
+SystemdUnitName normalize_systemd_unit(std::string_view text) {
+    SystemdUnitName r;
+    r.original = std::string(text);
+    if (is_blank(text)) {
+        return reject_unit(r.original, "服务名不能为空");
+    }
+    if (text.find('/') != std::string_view::npos) {
+        return reject_unit(r.original, "服务名不能包含 /");
+    }
+    if (has_control_char(text)) {
+        return reject_unit(r.original, "服务名不能包含控制字符");
+    }
+
+    const auto dot = text.rfind('.');
+    if (dot == std::string_view::npos) {
+        r.ok = true;
+        r.unit = r.original + ".service";
+        return r;
+    }
+    const auto type = text.substr(dot + 1);
+    if (type == "service") {
+        if (dot == 0) {
+            return reject_unit(r.original, "服务名不能为空");
+        }
+        r.ok = true;
+        r.unit = r.original;
+        return r;
+    }
+    if (is_other_unit_type(type)) {
+        return reject_unit(r.original, "服务名必须是 service 单元");
+    }
+    r.ok = true;
+    r.unit = r.original + ".service";
+    return r;
+}
+
+SystemdShowResult parse_systemctl_show(std::string_view text) {
+    SystemdShowResult result;
+    bool has_load = false;
+    bool has_active = false;
+    bool has_sub = false;
+    bool has_pid = false;
+    std::string load;
+    std::string active;
+    std::string sub;
+    std::uint32_t pid = 0;
+
+    std::size_t i = 0;
+    while (i < text.size()) {
+        auto end = text.find('\n', i);
+        if (end == std::string_view::npos) {
+            end = text.size();
+        }
+        auto line = text.substr(i, end - i);
+        i = end < text.size() ? end + 1 : text.size();
+        if (!line.empty() && line.back() == '\r') {
+            line.remove_suffix(1);
+        }
+        if (line.empty()) {
+            continue;
+        }
+        const auto eq = line.find('=');
+        if (eq == std::string_view::npos || eq == 0) {
+            return result;
+        }
+        const auto key = line.substr(0, eq);
+        const auto value = line.substr(eq + 1);
+        if (key == "LoadState") {
+            has_load = true;
+            load = std::string(value);
+        } else if (key == "ActiveState") {
+            has_active = true;
+            active = std::string(value);
+        } else if (key == "SubState") {
+            has_sub = true;
+            sub = std::string(value);
+        } else if (key == "MainPID") {
+            if (!parse_decimal_u32(value, pid)) {
+                return result;
+            }
+            has_pid = true;
+        }
+    }
+
+    if (!has_load || !has_active || !has_sub || !has_pid || load.empty() || active.empty() || sub.empty()) {
+        return result;
+    }
+    if (load == "not-found") {
+        result.kind = SystemdShowKind::NotFound;
+        return result;
+    }
+    if (active != "active" || pid == 0) {
+        result.kind = SystemdShowKind::NotRunning;
+        return result;
+    }
+    result.kind = SystemdShowKind::Success;
+    result.pid = pid;
+    return result;
+}
+
+SystemctlFailureKind classify_systemctl_stderr(std::string_view text) {
+    if (text.find("Failed to connect to bus") != std::string_view::npos ||
+        text.find("not been booted with systemd") != std::string_view::npos) {
+        return SystemctlFailureKind::Unsupported;
+    }
+    if (text.find("Access denied") != std::string_view::npos ||
+        text.find("Permission denied") != std::string_view::npos ||
+        text.find("AccessDenied") != std::string_view::npos ||
+        text.find("Interactive authentication required") != std::string_view::npos ||
+        text.find("Authentication required") != std::string_view::npos) {
+        return SystemctlFailureKind::Permission;
+    }
+    return SystemctlFailureKind::None;
+}
+
 ParsePidResult parse_pid(std::string_view text) {
     ParsePidResult r;
     if (!is_all_digits(text)) {

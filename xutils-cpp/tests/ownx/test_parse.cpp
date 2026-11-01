@@ -10,11 +10,16 @@ using ownx::core::HolderRecord;
 using ownx::core::ListenerRecord;
 using ownx::core::module_basename;
 using ownx::core::PidListenerRecord;
+using ownx::core::classify_systemctl_stderr;
+using ownx::core::normalize_systemd_unit;
 using ownx::core::parse_module_name;
 using ownx::core::parse_pid;
 using ownx::core::parse_port;
 using ownx::core::parse_proc_net_tcp_line;
 using ownx::core::parse_service_name;
+using ownx::core::parse_systemctl_show;
+using ownx::core::SystemctlFailureKind;
+using ownx::core::SystemdShowKind;
 using ownx::core::sort_and_unique;
 using ownx::core::sort_and_unique_holders;
 using ownx::core::sort_and_unique_pid_listeners;
@@ -162,6 +167,103 @@ TEST_CASE("parse_service_name 合法与空名") {
     CHECK_FALSE(parse_service_name("   ").ok);
     CHECK(parse_service_name("").error_code == "invalid_input");
     CHECK(parse_service_name("   ").error_code == "invalid_input");
+    CHECK(parse_service_name("foo.socket").ok);
+}
+
+TEST_CASE("normalize_systemd_unit 归一化与拒绝") {
+    const auto plain = normalize_systemd_unit("foo");
+    CHECK(plain.ok);
+    CHECK(plain.original == "foo");
+    CHECK(plain.unit == "foo.service");
+
+    const auto suffixed = normalize_systemd_unit("foo.service");
+    CHECK(suffixed.ok);
+    CHECK(suffixed.original == "foo.service");
+    CHECK(suffixed.unit == "foo.service");
+
+    const auto dotted = normalize_systemd_unit("foo.bar");
+    CHECK(dotted.ok);
+    CHECK(dotted.unit == "foo.bar.service");
+
+    const auto instance = normalize_systemd_unit("getty@tty1");
+    CHECK(instance.ok);
+    CHECK(instance.unit == "getty@tty1.service");
+    CHECK(normalize_systemd_unit("getty@tty1.service").unit == "getty@tty1.service");
+    CHECK(normalize_systemd_unit("foo.socket.service").unit == "foo.socket.service");
+    CHECK(normalize_systemd_unit("foo.SERVICE").unit == "foo.SERVICE.service");
+
+    CHECK_FALSE(normalize_systemd_unit("").ok);
+    CHECK(normalize_systemd_unit("").error_code == "invalid_input");
+    CHECK_FALSE(normalize_systemd_unit("   ").ok);
+    CHECK_FALSE(normalize_systemd_unit(".service").ok);
+    for (const char* name : {"foo.socket", "foo.timer", "foo.mount", "foo.automount", "foo.swap", "foo.target",
+                             "foo.path", "foo.slice", "foo.scope", "dev-sda.device"}) {
+        const auto rejected = normalize_systemd_unit(name);
+        CHECK_FALSE(rejected.ok);
+        CHECK(rejected.error_code == "invalid_input");
+        CHECK(rejected.original == name);
+    }
+    CHECK_FALSE(normalize_systemd_unit("a/b").ok);
+    CHECK_FALSE(normalize_systemd_unit("a/b.service").ok);
+    CHECK_FALSE(normalize_systemd_unit("foo\nbar").ok);
+    std::string del = "a";
+    del.push_back('\x7f');
+    del.push_back('b');
+    CHECK_FALSE(normalize_systemd_unit(del).ok);
+    CHECK(normalize_systemd_unit("foo.socket").error_message.find("service") != std::string::npos);
+}
+
+TEST_CASE("parse_systemctl_show 映射") {
+    const auto missing = parse_systemctl_show(
+        "LoadState=not-found\r\nActiveState=inactive\r\nSubState=dead\r\nMainPID=0\r\n");
+    CHECK(missing.kind == SystemdShowKind::NotFound);
+    CHECK(missing.pid == 0);
+
+    const auto inactive = parse_systemctl_show(
+        "MainPID=0\nSubState=dead\nActiveState=inactive\nLoadState=loaded\n");
+    CHECK(inactive.kind == SystemdShowKind::NotRunning);
+
+    const auto zero = parse_systemctl_show(
+        "LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=0\n");
+    CHECK(zero.kind == SystemdShowKind::NotRunning);
+
+    const auto running = parse_systemctl_show(
+        "LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=4242\nId=ignored.service\n");
+    CHECK(running.kind == SystemdShowKind::Success);
+    CHECK(running.pid == 4242);
+
+    const auto stopping = parse_systemctl_show(
+        "LoadState=loaded\nActiveState=deactivating\nSubState=stop-sigterm\nMainPID=9\n");
+    CHECK(stopping.kind == SystemdShowKind::NotRunning);
+
+    CHECK(parse_systemctl_show("LoadState=loaded\nActiveState=active\nMainPID=4242\n").kind ==
+          SystemdShowKind::IoError);
+    CHECK(parse_systemctl_show("LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=abc\n").kind ==
+          SystemdShowKind::IoError);
+    CHECK(parse_systemctl_show("LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=\n").kind ==
+          SystemdShowKind::IoError);
+    CHECK(parse_systemctl_show("LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=4294967296\n").kind ==
+          SystemdShowKind::IoError);
+    CHECK(parse_systemctl_show("LoadState=loaded\nActiveState=active\nSubState=running\nMainPID=-1\n").kind ==
+          SystemdShowKind::IoError);
+    CHECK(parse_systemctl_show("not a property\nLoadState=loaded\nActiveState=active\nSubState=running\nMainPID=1\n")
+              .kind == SystemdShowKind::IoError);
+    CHECK(parse_systemctl_show("LoadState=\nActiveState=active\nSubState=running\nMainPID=1\n").kind ==
+          SystemdShowKind::IoError);
+}
+
+TEST_CASE("classify_systemctl_stderr 总线优先于权限") {
+    CHECK(classify_systemctl_stderr("Failed to connect to bus: Permission denied") ==
+          SystemctlFailureKind::Unsupported);
+    CHECK(classify_systemctl_stderr(
+              "System has not been booted with systemd as init system (PID 1). Can't operate.") ==
+          SystemctlFailureKind::Unsupported);
+    CHECK(classify_systemctl_stderr("Failed to get properties: Access denied") == SystemctlFailureKind::Permission);
+    CHECK(classify_systemctl_stderr("Failed to get properties: Interactive authentication required.") ==
+          SystemctlFailureKind::Permission);
+    CHECK(classify_systemctl_stderr("Failed to get properties: org.freedesktop.DBus.Error.AccessDenied") ==
+          SystemctlFailureKind::Permission);
+    CHECK(classify_systemctl_stderr("") == SystemctlFailureKind::None);
 }
 
 TEST_CASE("parse_proc_net_tcp_line UDP 行 st=07 非 LISTEN 仍解析端口") {

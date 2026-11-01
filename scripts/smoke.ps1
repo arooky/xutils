@@ -6440,7 +6440,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.7\.0' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.8\.0' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -6643,25 +6643,83 @@ if ($needOwnx) {
         }
     }
     else {
-        Invoke-Case -Name 'service 不存在退出 4' -Exe $Ownx -Expect 3 `
-            -CliArgs @('service', '__ownx_no_such_service__') `
-            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+        $ownxSystemd = Test-Path -LiteralPath '/run/systemd/system'
+        if (-not $ownxSystemd) {
+            Invoke-Case -Name 'service 未检测到 systemd 退出 3' -Exe $Ownx -Expect 3 `
+                -CliArgs @('service', '__ownx_no_such_service__') `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r) $r.StdErr -match '未检测到 systemd' }
 
-        Invoke-Case -Name 'service JSON 不存在' -Exe $Ownx -Expect 3 `
-            -CliArgs @('--json', 'service', '__ownx_no_such_service__') `
-            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-            -Validate { param($r)
-                $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.command -eq 'service' -and $o.error.code -eq 'unsupported_platform'
-            }
+            Invoke-Case -Name 'service JSON 未检测到 systemd' -Exe $Ownx -Expect 3 `
+                -CliArgs @('--json', 'service', '__ownx_no_such_service__') `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $false -and $o.command -eq 'service' -and $o.error.code -eq 'unsupported_platform' -and
+                        $o.error.message -match '未检测到 systemd'
+                }
 
-        Invoke-Case -Name 'service 本机常见服务退出 0' -Exe $Ownx -Expect 3 `
-            -CliArgs @('--json', 'service', 'EventLog') `
-            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-            -Validate { param($r)
-                $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.command -eq 'service' -and $o.error.code -eq 'unsupported_platform'
+            Invoke-Case -Name 'service 本机常见服务退出 0' -Exe $Ownx -Expect 3 `
+                -CliArgs @('--json', 'service', 'EventLog') `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $false -and $o.command -eq 'service' -and $o.error.code -eq 'unsupported_platform'
+                }
+        }
+        else {
+            Invoke-Case -Name 'service 不存在退出 4' -Exe $Ownx -Expect 4 `
+                -CliArgs @('service', '__ownx_no_such_service__') `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+
+            Invoke-Case -Name 'service JSON 不存在' -Exe $Ownx -Expect 4 `
+                -CliArgs @('--json', 'service', '__ownx_no_such_service__') `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $false -and $o.command -eq 'service' -and $o.error.code -eq 'not_found'
+                }
+
+            $ownxUnit = $null
+            if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
+                $ownxListed = & systemctl list-units --type=service --state=running --no-legend --plain
+                if ($LASTEXITCODE -eq 0) {
+                    foreach ($ownxLine in @($ownxListed)) {
+                        if ($ownxLine -match '^\s*(\S+)') {
+                            $ownxUnit = $Matches[1]
+                            break
+                        }
+                    }
+                }
             }
+            if (-not $Ownx -or -not (Test-Path -LiteralPath $Ownx)) {
+                Invoke-Case -Name 'service 运行中单元退出 0' -Exe $Ownx -Expect 0 `
+                    -CliArgs @('--json', 'service', 'systemd-journald') `
+                    -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+            }
+            elseif (-not $ownxUnit) {
+                throw 'systemd 已启动，但 systemctl list-units 没有 running service'
+            }
+            else {
+                Invoke-Case -Name 'service 运行中单元退出 0' -Exe $Ownx -Expect 0 `
+                    -CliArgs @('--json', 'service', $ownxUnit) `
+                    -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                    -Validate { param($r)
+                        $o = $r.StdOut | ConvertFrom-Json
+                        $svcPid = [uint32]$o.result.pid
+                        $commPath = "/proc/$svcPid/comm"
+                        $commOk = $false
+                        if (Test-Path -LiteralPath $commPath) {
+                            $comm = (Get-Content -LiteralPath $commPath -Raw).Trim()
+                            $commOk = $o.result.name -eq $comm
+                        }
+                        $o.ok -eq $true -and $o.command -eq 'service' -and $o.result.service -eq $ownxUnit -and
+                            $svcPid -ne 0 -and $commOk -and
+                            ($null -eq $o.result.PSObject.Properties['holders']) -and
+                            ($null -eq $o.result.PSObject.Properties['listeners'])
+                    }
+            }
+        }
     }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {

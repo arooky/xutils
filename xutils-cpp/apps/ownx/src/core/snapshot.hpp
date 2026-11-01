@@ -92,7 +92,7 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
 // 读该 PID 的 TCP LISTEN 行（I/O）。进程不在快照 → exit 4；快照失败 / 读表失败 → 5。
 PidSnapshot take_pid_snapshot(std::uint32_t pid);
 
-// 读该服务的宿主 PID（I/O）。Windows SCM 只读；Linux / 其它平台 → exit 3。
+// 读该服务的主进程（I/O）。Windows 为 SCM；Linux 为 systemd MainPID；其它平台 → exit 3。
 ServiceSnapshot take_service_snapshot(std::string_view service_name);
 
 // 读本机 UDP 占用表（I/O）。holders 仅为该 port 的 UDP 行。禁止 connect 探测。
