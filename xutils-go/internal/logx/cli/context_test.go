@@ -72,7 +72,7 @@ func TestContextArgvOrderExplicitZeroAndTracks(t *testing.T) {
 		t.Fatalf("缺省 JSON 不得出现上下文字段：%s", defRaw)
 	}
 	def := decodeEnvelope(t, defRaw)
-	if def.Version != "0.9.0" || def.Result.Matched != len(def.Result.Events) || def.Result.Matched != 3 {
+	if def.Version != "0.10.0" || def.Result.Matched != len(def.Result.Events) || def.Result.Matched != 3 {
 		t.Fatalf("缺省集合：%+v", def.Result)
 	}
 	humanDef, _, exit := runCLI(p)
@@ -85,7 +85,7 @@ func TestContextArgvOrderExplicitZeroAndTracks(t *testing.T) {
 	}
 }
 
-func TestContextInvalidBeforeIOAndFollowRejected(t *testing.T) {
+func TestContextInvalidBeforeIOAndFollowAccepted(t *testing.T) {
 	missing := "no-such-logx-context.log"
 	cases := []struct {
 		name string
@@ -153,7 +153,8 @@ func TestContextInvalidBeforeIOAndFollowRejected(t *testing.T) {
 		}
 	}
 
-	follow := [][]string{
+	// v0.10：上下文 flag 与 -f 同现不再是用法错误；合法取值走到路径检查（4），非法取值仍为 3 且先于路径。
+	followOK := [][]string{
 		{"-f", "-A", "1", missing},
 		{"-f", "-B", "0", missing},
 		{"-f", "-C", "0", missing},
@@ -163,35 +164,48 @@ func TestContextInvalidBeforeIOAndFollowRejected(t *testing.T) {
 		{"--context", "0", "-f", missing},
 		{"-B", "1", "--json", "-f", missing},
 		{"-f", "--before-context=0", missing},
-		{"-f", "-A", "-1", missing},
-		{"-f", "-A", "1", "--level", "nope", missing},
-		{"--json", "-f", "--context=", missing},
 	}
-	for _, args := range follow {
+	for _, args := range followOK {
 		out, errb, exit := runCLI(args...)
-		if exit != core.ExitUsage || strings.Contains(errb, "路径不存在") {
+		if exit != core.ExitNotFound || strings.Contains(errb, "同用") || strings.Contains(out, "usage_error") {
 			t.Fatalf("%v exit=%d err=%q out=%q", args, exit, errb, out)
 		}
-		if !strings.Contains(errb, "不能与 -f/--follow 同用") {
-			t.Fatalf("%v err=%q", args, errb)
+	}
+	followBad := []struct {
+		args []string
+		snip string
+	}{
+		{[]string{"-f", "-A", "-1", missing}, "非负整数"},
+		{[]string{"-f", "-A", "1", "--level", "nope", missing}, "级别"},
+		{[]string{"--json", "-f", "--context=", missing}, "不能为空"},
+		{[]string{"-f", "-C", "1.5", "--idle-timeout", "10ms", missing}, "非负整数"},
+	}
+	for _, tc := range followBad {
+		out, errb, exit := runCLI(tc.args...)
+		if exit != core.ExitInvalidInput || strings.Contains(errb, "路径不存在") || strings.Contains(out, "路径不存在") {
+			t.Fatalf("%v exit=%d err=%q out=%q", tc.args, exit, errb, out)
+		}
+		if !strings.Contains(errb+out, tc.snip) {
+			t.Fatalf("%v err=%q out=%q", tc.args, errb, out)
 		}
 	}
 
 	in := &countingReader{}
 	var stdout, stderr bytes.Buffer
-	exit = RunWith([]string{"-f", "-C", "0", "-"}, &stdout, &stderr, in, false, time.Now(), core.FollowCtl{})
-	if exit != core.ExitUsage || in.reads != 0 {
+	exit = RunWith([]string{"-f", "-C", "-1", "-"}, &stdout, &stderr, in, false, time.Now(), core.FollowCtl{})
+	if exit != core.ExitInvalidInput || in.reads != 0 {
 		t.Fatalf("stdin follow exit=%d reads=%d err=%q", exit, in.reads, stderr.String())
 	}
-	exit = RunWith([]string{"--json", "-f", "-A", "1", "-"}, &stdout, &stderr, in, false, time.Now(), core.FollowCtl{})
-	if exit != core.ExitUsage || in.reads != 0 {
+	stdout.Reset()
+	exit = RunWith([]string{"--json", "-f", "-A", "x", "-"}, &stdout, &stderr, in, false, time.Now(), core.FollowCtl{})
+	if exit != core.ExitInvalidInput || in.reads != 0 {
 		t.Fatalf("json follow exit=%d reads=%d out=%q", exit, in.reads, stdout.String())
 	}
 	var envFollow output.Envelope
 	if err := json.Unmarshal(stdout.Bytes(), &envFollow); err != nil {
 		t.Fatal(err)
 	}
-	if envFollow.OK || envFollow.Error == nil || envFollow.Error.Code != core.CodeUsageError {
+	if envFollow.OK || envFollow.Error == nil || envFollow.Error.Code != core.CodeInvalidInput {
 		t.Fatalf("%+v", envFollow)
 	}
 
@@ -202,7 +216,7 @@ func TestContextInvalidBeforeIOAndFollowRejected(t *testing.T) {
 	}
 }
 
-func TestContextDoesNotCrossFilesAndFollowJSONLUnchanged(t *testing.T) {
+func TestContextDoesNotCrossFilesAndFollowWithoutContextUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	a := filepath.Join(dir, "a.log")
 	b := filepath.Join(dir, "b.log")
@@ -239,7 +253,7 @@ func TestContextDoesNotCrossFilesAndFollowJSONLUnchanged(t *testing.T) {
 	if strings.Contains(stream, `"role"`) || strings.Contains(stream, "before_context") || strings.Contains(stream, "after_context") {
 		t.Fatalf("follow JSONL 不得出现上下文字段：%s", stream)
 	}
-	if !strings.Contains(stream, `"version":"0.9.0"`) || !strings.Contains(stream, `"message":"started"`) {
+	if !strings.Contains(stream, `"version":"0.10.0"`) || !strings.Contains(stream, `"message":"started"`) {
 		t.Fatalf("follow JSONL：%s", stream)
 	}
 }

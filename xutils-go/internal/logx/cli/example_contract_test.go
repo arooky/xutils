@@ -47,7 +47,7 @@ func fixtureLogxDir(t *testing.T) string {
 	return filepath.Dir(p)
 }
 
-// TestExampleContract 覆盖 --help 十一条示例（设计文档 §2.5 / conventions §6）。
+// TestExampleContract 覆盖 --help 十二条示例（设计文档 §2.5 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	logPath := fixtureAppLog(t)
 	workerPath := fixtureWorkerLog(t)
@@ -74,7 +74,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.9.0" || !env.OK {
+		if env.Tool != "logx" || env.Command != "logx" || env.Version != "0.10.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -103,7 +103,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.10.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Matched != 9 {
@@ -148,7 +148,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.10.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Matched != 1 || env.Result.Events[0].Message != "recent-in-window" {
@@ -180,7 +180,7 @@ func TestExampleContract(t *testing.T) {
 			t.Fatalf("JSONL 至少两行 envelope，得到 %d\n%s", len(envs), out)
 		}
 		for i, env := range envs {
-			if !env.OK || env.Version != "0.9.0" || env.Result == nil || len(env.Result.Events) != 1 {
+			if !env.OK || env.Version != "0.10.0" || env.Result == nil || len(env.Result.Events) != 1 {
 				t.Fatalf("行 %d %+v", i, env)
 			}
 		}
@@ -199,7 +199,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.10.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Path != dir || len(env.Result.Paths) != 1 || env.Result.Paths[0] != dir {
@@ -255,7 +255,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.10.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Contains == nil || *env.Result.Contains != "connection refused" {
@@ -281,7 +281,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.10.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Regex == nil || *env.Result.Regex != "^connection (refused|reset)" {
@@ -307,7 +307,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Result == nil || env.Version != "0.9.0" {
+		if !env.OK || env.Result == nil || env.Version != "0.10.0" {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.BeforeContext == nil || *env.Result.BeforeContext != 1 || env.Result.AfterContext == nil || *env.Result.AfterContext != 1 {
@@ -325,6 +325,28 @@ func TestExampleContract(t *testing.T) {
 		}
 		if strings.Contains(out, `"role":""`) {
 			t.Fatal("role 不应为空串")
+		}
+	})
+
+	t.Run("example12_follow_context", func(t *testing.T) {
+		out, errb, exit := runCLIWith(time.Now(), steppedCtl(), nil, "-f", "-C", "1", "--contains", "connection refused", "--idle-timeout", "500ms", logPath)
+		if exit != core.ExitOK || errb != "" {
+			t.Fatalf("退出码 = %d out=%q err=%q", exit, out, errb)
+		}
+		lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+		want := [][2]string{
+			{core.RoleContext, "connecting to db"},
+			{core.RoleMatch, "connection refused"},
+			{core.RoleContext, "    at Worker.Run line 42"},
+		}
+		if len(lines) != len(want) {
+			t.Fatalf("stdout=%q", out)
+		}
+		for i, line := range lines {
+			cols := strings.Split(line, "\t")
+			if len(cols) != 4 || cols[0] != want[i][0] || cols[3] != want[i][1] {
+				t.Fatalf("[%d] 应为 role<TAB>timestamp<TAB>level<TAB>message：%q", i, line)
+			}
 		}
 	})
 }

@@ -1,0 +1,6 @@
+logs/a.log	context	2026-11-03T08:00:00Z	info	a1
+logs/a.log	match	2026-11-03T08:00:01Z	error	a-hit
+logs/a.log	context	2026-11-03T08:00:02Z	info	a3
+logs/b.log	context	2026-11-03T08:00:04Z	info	b2
+logs/b.log	match	2026-11-03T08:00:06Z	error	b-hit
+logs/b.log	context	2026-11-03T08:00:07Z	info	b4

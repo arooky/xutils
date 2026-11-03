@@ -1,0 +1,6 @@
+context	2026-11-03T08:00:01Z	debug	connecting to db
+match	2026-11-03T08:00:02Z	error	connection refused
+context	2026-11-03T08:00:02Z	error	    at Worker.Run line 42
+context	2026-11-03T08:00:05Z	warn	pool low
+match	2026-11-03T08:00:06Z	error	connection refused again
+context	2026-11-03T08:00:07Z	info	recovered

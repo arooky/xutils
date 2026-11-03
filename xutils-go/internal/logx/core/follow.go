@@ -57,27 +57,50 @@ func (c FollowCtl) stopped() bool {
 type followAcc struct {
 	displays []string
 	scanned  int
-	matched  []Event
-	filter   Filter
-	exclude  []string
-	onEvent  func(ev Event, scanned, matched int)
+	// matched 是已输出事件：未启用上下文时只有直接命中，启用时含 context。
+	matched []Event
+	direct  int
+	filter  Filter
+	ctx     Context
+	exclude []string
+	onEvent func(ev Event, scanned, matched int)
 }
 
-func (a *followAcc) addRaw(events []Event, display string, fileIndex int) *Error {
+// addRaw 喂入一个流新抽出的事件。win 为 nil 表示未启用上下文。
+func (a *followAcc) addRaw(events []Event, display string, fileIndex int, win *StreamWindow) *Error {
 	for i := range events {
 		events[i].Path = display
 		events[i].FileIndex = fileIndex
 		a.scanned++
-		got := Apply([]Event{events[i]}, a.filter)
-		if len(got) == 0 {
+		hit := a.filter.Match(events[i])
+		if win == nil {
+			if hit {
+				a.emit(events[i])
+			}
 			continue
 		}
-		a.matched = append(a.matched, got[0])
-		if a.onEvent != nil {
-			a.onEvent(got[0], a.scanned, len(a.matched))
+		for _, ev := range win.Push(events[i], hit) {
+			a.emit(ev)
 		}
 	}
 	return nil
+}
+
+func (a *followAcc) emit(ev Event) {
+	if ev.Role != RoleContext {
+		a.direct++
+	}
+	a.matched = append(a.matched, ev)
+	if a.onEvent != nil {
+		a.onEvent(ev, a.scanned, a.direct)
+	}
+}
+
+func (a *followAcc) newWindow() *StreamWindow {
+	if !a.ctx.Enabled() {
+		return nil
+	}
+	return NewStreamWindow(a.ctx)
 }
 
 func (a *followAcc) report() *LogReport {
@@ -92,11 +115,12 @@ func (a *followAcc) report() *LogReport {
 		Path:    path,
 		Paths:   append([]string(nil), a.displays...),
 		Scanned: a.scanned,
-		Matched: len(a.matched),
+		Matched: a.direct,
 		Exclude: excludeOrNil(a.exclude),
 		Events:  a.matched,
 	}
 	a.filter.Stamp(rep)
+	a.ctx.Stamp(rep)
 	return rep
 }
 
@@ -109,11 +133,11 @@ func followOutcome(acc *followAcc, code int, errObj *Error) Outcome {
 
 // ScanFollow 先抽当前已匹配事件，再跟随增长。停止条件：EOF / idle / timeout / Stop。
 func ScanFollow(paths []string, stdin io.Reader, filter Filter, ctl FollowCtl) Outcome {
-	return ScanFollowExclude(paths, stdin, filter, ctl, nil)
+	return ScanFollowExclude(paths, stdin, filter, ctl, nil, Context{})
 }
 
-// ScanFollowExclude 与 ScanFollow 相同，并应用 --exclude。目录只 Expand 一次。
-func ScanFollowExclude(paths []string, stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string) Outcome {
+// ScanFollowExclude 与 ScanFollow 相同，并应用 --exclude 与上下文窗口。目录只 Expand 一次。
+func ScanFollowExclude(paths []string, stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string, ctx Context) Outcome {
 	if len(paths) == 0 {
 		return Outcome{
 			ExitCode: ExitUsage,
@@ -121,18 +145,19 @@ func ScanFollowExclude(paths []string, stdin io.Reader, filter Filter, ctl Follo
 		}
 	}
 	if len(paths) == 1 && paths[0] == "-" {
-		return followStdin(stdin, filter, ctl, exclude)
+		return followStdin(stdin, filter, ctl, exclude, ctx)
 	}
 	files, errObj := Expand(paths, exclude)
 	if errObj != nil {
 		return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 	}
-	return FollowFiles(paths, files, filter, ctl, exclude)
+	return FollowFiles(paths, files, filter, ctl, exclude, ctx)
 }
 
 // FollowFiles 跟随已经 Expand 过的普通文件列表。跟随时不重新扫目录、不加新文件。
-func FollowFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclude []string) Outcome {
-	return followFiles(userPaths, files, filter, ctl, exclude)
+// 每个文件各有一个上下文状态机，窗口不跨文件。
+func FollowFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclude []string, ctx Context) Outcome {
+	return followFiles(userPaths, files, filter, ctl, exclude, ctx)
 }
 
 type fileTail struct {
@@ -144,12 +169,22 @@ type fileTail struct {
 	// ident 是打开句柄上的文件身份（f.Stat），不是事后按路径再解析的结果。
 	// Windows 的 os.Stat 会把文件索引留到 SameFile 时才按路径打开；轮转后那次打开会看到新文件。
 	ident os.FileInfo
+	win   *StreamWindow
 }
 
-func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclude []string) Outcome {
+func (t *fileTail) resetStream() {
+	t.ext = Extractor{}
+	t.offset = 0
+	if t.win != nil {
+		t.win.Reset()
+	}
+}
+
+func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclude []string, ctx Context) Outcome {
 	acc := &followAcc{
 		displays: append([]string(nil), userPaths...),
 		filter:   filter,
+		ctx:      ctx,
 		exclude:  exclude,
 		onEvent:  nil,
 		matched:  []Event{},
@@ -162,6 +197,7 @@ func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclud
 		if errObj != nil {
 			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 		}
+		t.win = acc.newWindow()
 		tails = append(tails, t)
 		for j := range events {
 			events[j].Path = t.display
@@ -170,11 +206,19 @@ func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclud
 		initial[i] = events
 	}
 
+	// 初始阶段沿用静态算法：每个文件先选窗口再多文件合并；随后静默重放建立跟随起点。
 	var snap []Event
 	scanned := 0
-	for _, events := range initial {
+	for i, events := range initial {
 		scanned += len(events)
-		snap = append(snap, Apply(events, filter)...)
+		chosen, direct := SelectContext(events, filter, ctx)
+		snap = append(snap, chosen...)
+		acc.direct += direct
+		if w := tails[i].win; w != nil {
+			for _, ev := range events {
+				w.Push(ev, filter.Match(ev))
+			}
+		}
 	}
 	if snap == nil {
 		snap = []Event{}
@@ -186,8 +230,12 @@ func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclud
 	acc.matched = snap
 	acc.onEvent = ctl.OnEvent
 	if ctl.OnEvent != nil {
-		for i, ev := range snap {
-			ctl.OnEvent(ev, acc.scanned, i+1)
+		hits := 0
+		for _, ev := range snap {
+			if ev.Role != RoleContext {
+				hits++
+			}
+			ctl.OnEvent(ev, acc.scanned, hits)
 		}
 	}
 
@@ -217,7 +265,7 @@ func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclud
 			}
 			if n > 0 {
 				grew = true
-				if errObj := acc.addRaw(events, t.display, t.index); errObj != nil {
+				if errObj := acc.addRaw(events, t.display, t.index, t.win); errObj != nil {
 					return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 				}
 			}
@@ -305,14 +353,12 @@ func (t *fileTail) readNew() (events []Event, errObj *Error, n int64) {
 		return nil, classifyStat(t.path, err), 0
 	}
 	if t.ident == nil || !os.SameFile(t.ident, opened) {
-		// 路径已指向另一个文件：丢掉旧文件未完成片段，从字节 0 重读。
-		t.ext = Extractor{}
-		t.offset = 0
+		// 路径已指向另一个文件：丢掉旧文件未完成片段与上下文状态，从字节 0 重读。
+		t.resetStream()
 		t.ident = opened
 	} else if opened.Size() < t.offset {
 		// 仍是原文件，但被截断。
-		t.ext = Extractor{}
-		t.offset = 0
+		t.resetStream()
 	}
 	size := opened.Size()
 	if size == t.offset {
@@ -353,14 +399,14 @@ func flushTails(tails []*fileTail, acc *followAcc) *Error {
 			}
 			return errObj
 		}
-		if errObj := acc.addRaw(events, t.display, t.index); errObj != nil {
+		if errObj := acc.addRaw(events, t.display, t.index, t.win); errObj != nil {
 			return errObj
 		}
 	}
 	return nil
 }
 
-func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string) Outcome {
+func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string, ctx Context) Outcome {
 	if stdin == nil {
 		stdin = os.Stdin
 	}
@@ -368,9 +414,11 @@ func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string
 		displays: []string{"-"},
 		matched:  []Event{},
 		filter:   filter,
+		ctx:      ctx,
 		exclude:  exclude,
 		onEvent:  ctl.OnEvent,
 	}
+	win := acc.newWindow()
 	// stdin 由调用方拥有：这里只读，不 Close。Stop/超时后读协程在下一次 Read 返回时退出，避免堵在发送上。
 	chunks := make(chan stdinChunk, 4)
 	go readStdinChunks(stdin, chunks, ctl.Stop)
@@ -379,14 +427,14 @@ func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string
 	start := ctl.now()
 	for {
 		if ctl.stopped() {
-			if errObj := flushStdin(&ext, acc); errObj != nil {
+			if errObj := flushStdin(&ext, acc, win); errObj != nil {
 				return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 			}
 			return followOutcome(acc, ExitOK, nil)
 		}
 		now := ctl.now()
 		if ctl.Timeout > 0 && !start.IsZero() && now.Sub(start) >= ctl.Timeout {
-			_ = flushStdin(&ext, acc)
+			_ = flushStdin(&ext, acc, win)
 			return Outcome{
 				ExitCode: ExitTimeout,
 				Err:      &Error{Code: CodeTimeout, Message: "跟随超时"},
@@ -395,7 +443,7 @@ func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string
 		select {
 		case c, ok := <-chunks:
 			if !ok {
-				if errObj := flushStdin(&ext, acc); errObj != nil {
+				if errObj := flushStdin(&ext, acc, win); errObj != nil {
 					return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 				}
 				return followOutcome(acc, ExitOK, nil)
@@ -420,10 +468,10 @@ func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string
 					}
 					return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 				}
-				_ = acc.addRaw(events, "-", 0)
+				_ = acc.addRaw(events, "-", 0, win)
 			}
 			if c.err == io.EOF {
-				if errObj := flushStdin(&ext, acc); errObj != nil {
+				if errObj := flushStdin(&ext, acc, win); errObj != nil {
 					return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 				}
 				return followOutcome(acc, ExitOK, nil)
@@ -481,7 +529,7 @@ func stopClosed(stop <-chan struct{}) bool {
 	}
 }
 
-func flushStdin(ext *Extractor, acc *followAcc) *Error {
+func flushStdin(ext *Extractor, acc *followAcc, win *StreamWindow) *Error {
 	events, errObj := ext.Flush()
 	if errObj != nil {
 		if errObj.Code == CodeBinaryFile {
@@ -491,5 +539,5 @@ func flushStdin(ext *Extractor, acc *followAcc) *Error {
 		}
 		return errObj
 	}
-	return acc.addRaw(events, "-", 0)
+	return acc.addRaw(events, "-", 0, win)
 }

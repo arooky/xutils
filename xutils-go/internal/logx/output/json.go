@@ -33,8 +33,8 @@ func WriteJSONLine(w io.Writer, report *core.LogReport, ok bool, errObj *core.Er
 	return enc.Encode(envelope(report, ok, errObj))
 }
 
-// StreamEventReport 用同一 LogReport 字段描述一条新匹配事件（禁止第二套 schema）。
-func StreamEventReport(paths []string, filter core.Filter, ev core.Event, scanned, matched int, exclude []string) *core.LogReport {
+// StreamEventReport 用同一 LogReport 字段描述一条新输出事件（命中或上下文；禁止第二套 schema）。
+func StreamEventReport(paths []string, filter core.Filter, ctx core.Context, ev core.Event, scanned, matched int, exclude []string) *core.LogReport {
 	path := "-"
 	if len(paths) > 0 {
 		path = paths[0]
@@ -52,5 +52,6 @@ func StreamEventReport(paths []string, filter core.Filter, ev core.Event, scanne
 		Events:  []core.Event{ev},
 	}
 	filter.Stamp(rep)
+	ctx.Stamp(rep)
 	return rep
 }

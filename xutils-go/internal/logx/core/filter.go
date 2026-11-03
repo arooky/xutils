@@ -141,31 +141,36 @@ func ParseTimeLiteral(s string, dateOnlyAsEnd bool) (time.Time, *Error) {
 func Apply(events []Event, f Filter) []Event {
 	out := make([]Event, 0, len(events))
 	for _, ev := range events {
-		if f.HasLevel {
-			if ev.Rank < f.MinRank {
-				continue
-			}
+		if f.Match(ev) {
+			out = append(out, ev)
 		}
-		if f.Since != nil || f.Until != nil {
-			if !ev.HasTime {
-				continue
-			}
-			if f.Since != nil && ev.Instant.Before(*f.Since) {
-				continue
-			}
-			if f.Until != nil && ev.Instant.After(*f.Until) {
-				continue
-			}
-		}
-		if f.HasContains && !strings.Contains(ev.Message, f.Contains) {
-			continue
-		}
-		if f.re != nil && !f.re.MatchString(ev.Message) {
-			continue
-		}
-		out = append(out, ev)
 	}
 	return out
+}
+
+// Match 报告单条事件是否直接命中。Apply 与流式上下文共用同一谓词。
+func (f Filter) Match(ev Event) bool {
+	if f.HasLevel && ev.Rank < f.MinRank {
+		return false
+	}
+	if f.Since != nil || f.Until != nil {
+		if !ev.HasTime {
+			return false
+		}
+		if f.Since != nil && ev.Instant.Before(*f.Since) {
+			return false
+		}
+		if f.Until != nil && ev.Instant.After(*f.Until) {
+			return false
+		}
+	}
+	if f.HasContains && !strings.Contains(ev.Message, f.Contains) {
+		return false
+	}
+	if f.re != nil && !f.re.MatchString(ev.Message) {
+		return false
+	}
+	return true
 }
 
 func (f Filter) LevelJSON() *string {

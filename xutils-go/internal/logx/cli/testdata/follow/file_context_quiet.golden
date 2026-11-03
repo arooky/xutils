@@ -1,0 +1,6 @@
+connecting to db
+connection refused
+    at Worker.Run line 42
+pool low
+connection refused again
+recovered

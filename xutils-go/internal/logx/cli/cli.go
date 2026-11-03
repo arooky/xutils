@@ -85,12 +85,6 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 			Message: "--idle-timeout / --timeout 只能与 -f / --follow 联用",
 		}, core.ExitUsage)
 	}
-	if opts.Follow && len(opts.ContextOps) > 0 {
-		return emitFatal(stdout, stderr, opts, &core.Error{
-			Code:    core.CodeUsageError,
-			Message: "-A/--after-context、-B/--before-context、-C/--context 不能与 -f/--follow 同用",
-		}, core.ExitUsage)
-	}
 	if opts.IdleTimeout != "" {
 		d, errObj := core.ParsePositiveDuration(opts.IdleTimeout, "--idle-timeout")
 		if errObj != nil {
@@ -141,7 +135,7 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 		multi := len(files) > 1
 		if opts.JSON {
 			ctl.OnEvent = func(ev core.Event, scanned, matched int) {
-				rep := output.StreamEventReport(rest, filter, ev, scanned, matched, opts.Exclude)
+				rep := output.StreamEventReport(rest, filter, window, ev, scanned, matched, opts.Exclude)
 				if werr := output.WriteJSONLine(stdout, rep, true, nil); werr != nil {
 					fmt.Fprintf(stderr, "logx: 输出错误：%v\n", werr)
 				}
@@ -152,9 +146,9 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 			}
 		}
 		if len(rest) == 1 && rest[0] == "-" {
-			outcome = core.ScanFollowExclude(rest, stdin, filter, ctl, opts.Exclude)
+			outcome = core.ScanFollowExclude(rest, stdin, filter, ctl, opts.Exclude, window)
 		} else {
-			outcome = core.FollowFiles(rest, files, filter, ctl, opts.Exclude)
+			outcome = core.FollowFiles(rest, files, filter, ctl, opts.Exclude, window)
 		}
 	} else {
 		outcome = core.ScanWithContext(rest, stdin, filter, opts.Exclude, window)
@@ -191,9 +185,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.StringVar(&opts.Until, "until", "", "时间窗上界（含），RFC3339 / YYYY-MM-DD 或相对窗 10m / 1h30m / 500ms")
 	fs.StringVar(&opts.Contains, "contains", "", "按已提取 message 做区分大小写的字面子串过滤")
 	fs.StringVar(&opts.Regex, "regex", "", "按已提取 message 做 Go 正则（RE2）搜索匹配；可用 (?i) 等内联标志")
-	fs.VarP(newContextFlag(core.ContextAfter, &opts.ContextOps), "after-context", "A", "静态扫描：每条直接命中后再带上其后 n 条事件（非负整数；不与 -f 同用）")
-	fs.VarP(newContextFlag(core.ContextBefore, &opts.ContextOps), "before-context", "B", "静态扫描：每条直接命中再带上其前 n 条事件（非负整数；不与 -f 同用）")
-	fs.VarP(newContextFlag(core.ContextBoth, &opts.ContextOps), "context", "C", "静态扫描：同时设置前后各 n 条事件（非负整数；不与 -f 同用）")
+	fs.VarP(newContextFlag(core.ContextAfter, &opts.ContextOps), "after-context", "A", "每条直接命中后再带上其后 n 条事件（非负整数；可与 -f 同用）")
+	fs.VarP(newContextFlag(core.ContextBefore, &opts.ContextOps), "before-context", "B", "每条直接命中前再带上其前 n 条事件（非负整数；可与 -f 同用）")
+	fs.VarP(newContextFlag(core.ContextBoth, &opts.ContextOps), "context", "C", "同时设置前后各 n 条事件（非负整数；可与 -f 同用）")
 	fs.BoolVarP(&opts.Follow, "follow", "f", false, "先输出当前已匹配事件，再跟随文件增长")
 	fs.StringVar(&opts.IdleTimeout, "idle-timeout", "", "仅与 -f 联用：EOF 后空闲该 duration 则成功结束")
 	fs.StringVar(&opts.Timeout, "timeout", "", "仅与 -f 联用：总墙钟到期退出 124")

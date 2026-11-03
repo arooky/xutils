@@ -118,6 +118,7 @@ func TestWriteJSONLineIsCompactEnvelope(t *testing.T) {
 	rep := StreamEventReport(
 		[]string{"app.log"},
 		core.Filter{},
+		core.Context{},
 		core.Event{Path: "app.log", Line: 1, Level: core.LevelInfo, Message: "started", Raw: "INFO started"},
 		1,
 		1,
@@ -149,6 +150,7 @@ func TestWriteJSONLineIsCompactEnvelope(t *testing.T) {
 	rep = StreamEventReport(
 		[]string{"app.log"},
 		f,
+		core.Context{},
 		core.Event{Path: "app.log", Line: 1, Level: core.LevelInfo, Message: "started", Raw: "INFO started"},
 		1,
 		1,
@@ -159,5 +161,17 @@ func TestWriteJSONLineIsCompactEnvelope(t *testing.T) {
 	}
 	if !strings.Contains(with.String(), `"contains":"started","regex":"^start","exclude":null`) {
 		t.Fatalf("JSONL 应带 contains 与 regex：%s", with.String())
+	}
+
+	var ctxLine strings.Builder
+	one, zero := 1, 0
+	ev := core.Event{Path: "app.log", Line: 2, Level: core.LevelInfo, Message: "near", Raw: "INFO near", Role: core.RoleContext}
+	rep = StreamEventReport([]string{"app.log"}, core.Filter{}, core.Context{Before: &one, After: &zero}, ev, 2, 0, nil)
+	if err := WriteJSONLine(&ctxLine, rep, true, nil); err != nil {
+		t.Fatal(err)
+	}
+	cs := ctxLine.String()
+	if !strings.Contains(cs, `"before_context":1,"after_context":0`) || !strings.Contains(cs, `"role":"context"`) || !strings.Contains(cs, `"matched":0`) {
+		t.Fatalf("流式上下文 JSONL 应回显窗口并带 role：%s", cs)
 	}
 }
