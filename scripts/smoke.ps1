@@ -5971,7 +5971,7 @@ if ($needWatchfile) {
     Invoke-Case -Name '-V 输出版本' -Exe $Watchfile -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason `
-        -Validate { param($r) $r.StdOut -match 'watchfile 0\.7\.1' }
+        -Validate { param($r) $r.StdOut -match 'watchfile 0\.8\.0' }
 
     Invoke-Case -Name '缺失路径退出 4' -Exe $Watchfile -Expect 4 `
         -CliArgs @('no-such-watchfile-path') `
@@ -5979,6 +5979,10 @@ if ($needWatchfile) {
 
     Invoke-Case -Name '--once --timeout 空闲退出 124' -Exe $Watchfile -Expect 124 `
         -CliArgs @($watchfileReadme, '--once', '--timeout', '200ms') `
+        -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
+
+    Invoke-Case -Name '--poll 空闲退出 124' -Exe $Watchfile -Expect 124 `
+        -CliArgs @($watchfileReadme, '--poll', '100ms', '--once', '--timeout', '200ms') `
         -RequiresPath $Watchfile -SkipReason $WatchfileSkipReason
 
     Invoke-Case -Name '--recursive 空闲退出 124' -Exe $Watchfile -Expect 124 `
@@ -6378,6 +6382,62 @@ if ($needWatchfile) {
             }
             $script:Results.Add([pscustomobject]@{
                 Name = $diffName; Command = $diffCmd; Expected = '0'
+                Actual = [string]$actual; Status = $status
+                Summary = if ($stdout) { ($stdout -split "`r?`n" | Select-Object -First 1) } else { '(无输出)' }
+                Note = $note; StdOut = $stdout; StdErr = $stderr
+            })
+        }
+        finally {
+            if ($p -and -not $p.HasExited) {
+                try { $p.Kill() } catch { }
+            }
+            Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $pollName = '--poll 写入后看到事件'
+    $pollCmd = 'watchfile <tmp> --poll 100ms --once --timeout 8s --debounce 0 --json'
+    if (-not $Watchfile -or -not (Test-Path -LiteralPath $Watchfile)) {
+        $script:Results.Add([pscustomobject]@{
+            Name = $pollName; Command = $pollCmd; Expected = '0'
+            Actual = '-'; Status = 'SKIP'; Summary = ''
+            Note = $WatchfileSkipReason; StdOut = ''; StdErr = ''
+        })
+    }
+    else {
+        $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('watchfile-smoke-poll-' + [guid]::NewGuid().ToString('N'))
+        $outFile = Join-Path $tmp 'stdout.txt'
+        $errFile = Join-Path $tmp 'stderr.txt'
+        New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+        try {
+            $p = Start-Process -FilePath $Watchfile -ArgumentList @(
+                $tmp, '--poll', '100ms', '--once', '--timeout', '8s', '--debounce', '0', '--json'
+            ) -WorkingDirectory $tmp -RedirectStandardOutput $outFile -RedirectStandardError $errFile -NoNewWindow -PassThru
+            Start-Sleep -Milliseconds 400
+            Set-Content -LiteralPath (Join-Path $tmp 'probe.txt') -Value 'hi' -Encoding utf8NoBOM
+            $exited = $p.WaitForExit(8000)
+            if (-not $exited) {
+                try { $p.Kill() } catch { }
+                $p.WaitForExit(2000)
+            }
+            $actual = $p.ExitCode
+            $stdout = if (Test-Path -LiteralPath $outFile) { [System.IO.File]::ReadAllText($outFile) } else { '' }
+            $stderr = if (Test-Path -LiteralPath $errFile) { [System.IO.File]::ReadAllText($errFile) } else { '' }
+            $status = 'FAIL'
+            $note = ''
+            if ($actual -eq 0) {
+                try {
+                    $o = $stdout | ConvertFrom-Json
+                    $pathText = [string]$o.result.path
+                    if ($o.ok -eq $true -and $o.result.backend -eq 'poll' -and $pathText -match 'probe\.txt' -and $pathText -notmatch '\\') {
+                        $status = 'PASS'
+                    }
+                    else { $note = '退出码 0 但 JSON 不是 poll 的 probe.txt' }
+                }
+                catch { $note = "输出校验异常：$($_.Exception.Message)" }
+            }
+            $script:Results.Add([pscustomobject]@{
+                Name = $pollName; Command = $pollCmd; Expected = '0'
                 Actual = [string]$actual; Status = $status
                 Summary = if ($stdout) { ($stdout -split "`r?`n" | Select-Object -First 1) } else { '(无输出)' }
                 Note = $note; StdOut = $stdout; StdErr = $stderr

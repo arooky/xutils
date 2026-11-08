@@ -387,7 +387,7 @@ void expect_duration_rejected(const std::string& text) {
     const auto deb = run_watchfile({"--json", ".", "--debounce", text});
     REQUIRE(deb.exit_code == 3);
     const auto deb_json = nlohmann::json::parse(strip_cr(deb.out));
-    CHECK(deb_json["version"] == "0.7.1");
+    CHECK(deb_json["version"] == "0.8.0");
     CHECK(deb_json["ok"] == false);
     CHECK(deb_json["error"]["code"] == "invalid_input");
     CHECK(deb_json["result"].is_null());
@@ -395,7 +395,7 @@ void expect_duration_rejected(const std::string& text) {
     const auto timeout = run_watchfile({"--json", ".", "--once", "--timeout", text});
     REQUIRE(timeout.exit_code == 3);
     const auto timeout_json = nlohmann::json::parse(strip_cr(timeout.out));
-    CHECK(timeout_json["version"] == "0.7.1");
+    CHECK(timeout_json["version"] == "0.8.0");
     CHECK(timeout_json["ok"] == false);
     CHECK(timeout_json["error"]["code"] == "invalid_input");
     CHECK(timeout_json["result"].is_null());
@@ -406,7 +406,7 @@ void expect_duration_accepted(const std::string& text) {
     const auto deb = run_watchfile({"--json", "no-such-watchfile-duration-bound", "--debounce", text});
     REQUIRE(deb.exit_code == 4);
     const auto deb_json = nlohmann::json::parse(strip_cr(deb.out));
-    CHECK(deb_json["version"] == "0.7.1");
+    CHECK(deb_json["version"] == "0.8.0");
     CHECK(deb_json["ok"] == false);
     CHECK(deb_json["error"]["code"] == "not_found");
     CHECK(deb_json["result"].is_null());
@@ -414,7 +414,7 @@ void expect_duration_accepted(const std::string& text) {
     const auto timeout = run_watchfile({"--json", "no-such-watchfile-duration-bound", "--once", "--timeout", text});
     REQUIRE(timeout.exit_code == 4);
     const auto timeout_json = nlohmann::json::parse(strip_cr(timeout.out));
-    CHECK(timeout_json["version"] == "0.7.1");
+    CHECK(timeout_json["version"] == "0.8.0");
     CHECK(timeout_json["ok"] == false);
     CHECK(timeout_json["error"]["code"] == "not_found");
     CHECK(timeout_json["result"].is_null());
@@ -515,7 +515,7 @@ bool process_alive(const Running& p) {
 
 }  // namespace
 
-TEST_CASE("--help 含九条示例与退出码表") {
+TEST_CASE("--help 含十条示例与退出码表") {
     const auto r = run_watchfile({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -528,6 +528,7 @@ TEST_CASE("--help 含九条示例与退出码表") {
     CHECK(out.find(std::string(watchfile::cli::kExampleHash)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleDiff)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleExt)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExamplePoll)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
 }
 
@@ -544,7 +545,7 @@ TEST_CASE("示例 2：JSON 超时 envelope") {
     REQUIRE(r.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["command"] == "watchfile");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -610,10 +611,43 @@ TEST_CASE("示例 9：--ext 空闲超时退出 124") {
     CHECK(strip_cr(r.out).empty());
 }
 
+TEST_CASE("示例 10：--poll 空闲超时退出 124") {
+    const auto dir = make_temp_dir();
+    const auto r = run_watchfile({".", "--poll", "100ms", "--once", "--timeout", "200ms"}, dir);
+    CHECK(r.exit_code == 124);
+    CHECK(strip_cr(r.out).empty());
+    const auto js = run_watchfile({".", "--json", "--poll", "100ms", "--once", "--timeout", "200ms"}, dir);
+    REQUIRE(js.exit_code == 124);
+    const auto j = nlohmann::json::parse(strip_cr(js.out));
+    CHECK(j["ok"] == false);
+    CHECK(j["version"] == "0.8.0");
+    CHECK(j["error"]["code"] == "timeout");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("--poll 缺值、0 与低于 50ms 无效，50ms 可接受") {
+    const auto missing = run_watchfile({".", "--poll"});
+    CHECK(missing.exit_code == 2);
+    for (const char* bad : {"0", "0ms", "0s", "49ms", "1ms"}) {
+        const auto r = run_watchfile({"--json", ".", "--poll", bad});
+        REQUIRE(r.exit_code == 3);
+        const auto j = nlohmann::json::parse(strip_cr(r.out));
+        CHECK(j["ok"] == false);
+        CHECK(j["error"]["code"] == "invalid_input");
+        CHECK(j["result"].is_null());
+        CHECK(j["version"] == "0.8.0");
+    }
+    const auto accepted = run_watchfile({"--json", "no-such-watchfile-poll-path", "--poll", "50ms"});
+    REQUIRE(accepted.exit_code == 4);
+    const auto aj = nlohmann::json::parse(strip_cr(accepted.out));
+    CHECK(aj["error"]["code"] == "not_found");
+    CHECK(aj["version"] == "0.8.0");
+}
+
 TEST_CASE("-V 输出版本") {
     const auto r = run_watchfile({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("watchfile 0.7.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("watchfile 0.8.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -681,7 +715,7 @@ void expect_not_found_json(const std::vector<std::string>& args) {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == false);
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.8.0");
     CHECK(j["error"]["code"] == "not_found");
     CHECK(j["result"].is_null());
 }
@@ -799,7 +833,7 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.8.0");
 #ifdef _WIN32
     CHECK(j["result"]["backend"] == "read_directory_changes");
 #else
@@ -893,7 +927,7 @@ TEST_CASE("--exclude *.tmp 丢掉噪声后看到 keep.txt") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.8.0");
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("keep.txt") != std::string::npos);
     CHECK(p.find(".tmp") == std::string::npos);
@@ -941,7 +975,7 @@ TEST_CASE("--hash --json 写入普通文件带 64 hex") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.8.0");
     REQUIRE(j["result"].contains("hash"));
     const auto hex = j["result"]["hash"].get<std::string>();
     CHECK(hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -1031,7 +1065,7 @@ TEST_CASE("--diff --json 预置文本改一行含该行") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.8.0");
     REQUIRE(j["result"].contains("diff"));
     REQUIRE(j["result"].contains("truncated"));
     const auto diff = j["result"]["diff"].get<std::string>();
@@ -1325,7 +1359,7 @@ TEST_CASE("--ext txt 丢掉 noise.log 后看到 keep.txt") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.7.1");
+    CHECK(j["version"] == "0.8.0");
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("keep.txt") != std::string::npos);
     CHECK(p.find("noise.log") == std::string::npos);
@@ -1352,7 +1386,7 @@ TEST_CASE("--ext 重复并集保留 txt 与 md，大小写和其它后缀仍丢�
     close_running(md, md_result, 8000);
     REQUIRE(md_result.exit_code == 0);
     const auto md_json = nlohmann::json::parse(strip_cr(md_result.out));
-    CHECK(md_json["version"] == "0.7.1");
+    CHECK(md_json["version"] == "0.8.0");
     const auto md_path = md_json["result"].value("path", std::string{});
     CHECK(md_path.find("keep.md") != std::string::npos);
     CHECK(md_path.find("noise.log") == std::string::npos);
@@ -1648,6 +1682,125 @@ TEST_CASE("--ext 无后缀目录创建、移入、改名后仍监视匹配文件
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("noise.log") == std::string::npos);
+}
+
+void expect_poll_kind(const std::filesystem::path& dir, const char* kind, bool human) {
+    const std::string dir_s = path_utf8(dir);
+    std::vector<std::string> args = {dir_s, "--poll", "100ms", "--once", "--timeout", "8s", "--debounce", "0"};
+    if (!human) {
+        args.push_back("--json");
+    } else {
+        args.push_back("-v");
+    }
+    Running proc;
+    REQUIRE(start_watchfile(args, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    if (std::string(kind) == "created") {
+        std::ofstream f(dir / "probe.txt");
+        f << "created\n";
+    } else if (std::string(kind) == "modified") {
+        REQUIRE(overwrite_file(dir / "probe.txt", "modified-body\n"));
+    } else {
+        std::filesystem::remove(dir / "probe.txt");
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto out = strip_cr(r.out);
+    CHECK(out.find('\\') == std::string::npos);
+    if (human) {
+        CHECK(out.find(kind) != std::string::npos);
+        CHECK(out.find("probe.txt") != std::string::npos);
+        CHECK(out.find("backend=poll") != std::string::npos);
+        return;
+    }
+    const auto j = nlohmann::json::parse(out);
+    CHECK(j["ok"] == true);
+    CHECK(j["version"] == "0.8.0");
+    CHECK(j["result"]["kind"] == kind);
+    CHECK(j["result"]["path"] == "probe.txt");
+    CHECK(j["result"]["backend"] == "poll");
+    CHECK(j["result"]["old_path"].is_null());
+    CHECK_FALSE(j["result"].contains("hash"));
+    CHECK_FALSE(j["result"].contains("diff"));
+    CHECK_FALSE(j["result"].contains("truncated"));
+}
+
+TEST_CASE("--poll 创建、修改、删除：人类轨与 JSON") {
+    {
+        const auto dir = make_temp_dir();
+        expect_poll_kind(dir, "created", true);
+    }
+    {
+        const auto dir = make_temp_dir();
+        expect_poll_kind(dir, "created", false);
+    }
+    {
+        const auto dir = make_temp_dir();
+        write_text(dir / "probe.txt", "old\n");
+        expect_poll_kind(dir, "modified", true);
+    }
+    {
+        const auto dir = make_temp_dir();
+        write_text(dir / "probe.txt", "old\n");
+        expect_poll_kind(dir, "modified", false);
+    }
+    {
+        const auto dir = make_temp_dir();
+        write_text(dir / "probe.txt", "gone\n");
+        expect_poll_kind(dir, "deleted", true);
+    }
+    {
+        const auto dir = make_temp_dir();
+        write_text(dir / "probe.txt", "gone\n");
+        expect_poll_kind(dir, "deleted", false);
+    }
+}
+
+TEST_CASE("--poll --recursive 子目录路径使用 /") {
+    const auto dir = make_temp_dir();
+    std::filesystem::create_directories(dir / "nested");
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile(
+        {dir_s, "--poll", "100ms", "--recursive", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    {
+        std::ofstream f(dir / "nested" / "probe.txt");
+        f << "nested\n";
+    }
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["backend"] == "poll");
+    CHECK(j["result"]["kind"] == "created");
+    CHECK(j["result"]["path"] == "nested/probe.txt");
+    CHECK(j["result"]["path"].get<std::string>().find('\\') == std::string::npos);
+}
+
+TEST_CASE("--poll 组合 --ext 与 --exclude") {
+    const auto dir = make_temp_dir();
+    const std::string dir_s = path_utf8(dir);
+    Running proc;
+    REQUIRE(start_watchfile({dir_s, "--poll", "100ms", "--ext", "txt", "--exclude", "*.log", "--once", "--timeout", "8s",
+                             "--debounce", "0", "--json"},
+                            proc));
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    write_text(dir / "noise.log", "log\n");
+    write_text(dir / "noise.tmp", "tmp\n");
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+    REQUIRE(process_alive(proc));
+    write_text(dir / "keep.txt", "keep\n");
+    CmdResult r;
+    close_running(proc, r, 8000);
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["backend"] == "poll");
+    const auto path = j["result"].value("path", std::string{});
+    CHECK(path.find("keep.txt") != std::string::npos);
+    CHECK(path.find("noise") == std::string::npos);
+    CHECK(path.find('\\') == std::string::npos);
 }
 
 TEST_CASE("--initial 不受 --ext 影响，空闲仍 124") {

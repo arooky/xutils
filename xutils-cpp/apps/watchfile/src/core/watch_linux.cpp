@@ -375,6 +375,9 @@ private:
 }  // namespace
 
 OpenWatch open_watch(const WatchConfig& cfg) {
+    if (cfg.poll_interval) {
+        return open_poll_watch(cfg);
+    }
     OpenWatch out;
     const int fd = inotify_init1(IN_CLOEXEC | IN_NONBLOCK);
     if (fd < 0) {

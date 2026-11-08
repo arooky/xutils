@@ -5,6 +5,7 @@
 #include "options.hpp"
 
 #include "core/duration.hpp"
+#include "core/snapshot.hpp"
 #include "core/exit_codes.hpp"
 #include "core/ext.hpp"
 #include "core/glob.hpp"
@@ -136,8 +137,10 @@ int run(int argc, char** argv) {
 
     std::string debounce_s = "300ms";
     std::string timeout_s;
+    std::string poll_s;
     auto* debounce_opt = app.add_option("--debounce", debounce_s, "尾部防抖（默认 300ms）");
     auto* timeout_opt = app.add_option("--timeout", timeout_s, "仅与 --once 联用的等待上限");
+    auto* poll_opt = app.add_option("--poll", poll_s, "轮询间隔（显式启用轮询后端，至少 50ms）");
     app.add_option("path", opts.path, "要监视的文件或目录")->required();
     (void)debounce_opt;
 
@@ -194,6 +197,19 @@ int run(int argc, char** argv) {
             return core::kExitInvalid;
         }
         opts.timeout = *to.value;
+    }
+
+    if (poll_opt->count() > 0) {
+        const auto parsed = core::parse_duration(poll_s);
+        if (!parsed.value) {
+            fail_invalid(opts.json, parsed.error);
+            return core::kExitInvalid;
+        }
+        if (*parsed.value < core::kMinPollInterval) {
+            fail_invalid(opts.json, "轮询间隔必须大于等于 50ms");
+            return core::kExitInvalid;
+        }
+        opts.poll = *parsed.value;
     }
 
     if (opts.path.empty()) {

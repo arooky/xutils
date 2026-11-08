@@ -186,6 +186,9 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
         cfg.filter_utf8 = core::path_to_utf8(root.filename());
         cfg.recursive = false;
     }
+    cfg.poll_interval = opts.poll;
+    cfg.exclude = opts.exclude;
+    cfg.verbose = render.verbose;
 
     auto opened = core::open_watch(cfg);
     if (!opened.watcher) {
@@ -202,7 +205,11 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
                   << " debounce=" << opts.debounce.count() << "ms recursive=" << (cfg.recursive ? "1" : "0")
                   << " exclude=" << opts.exclude.size() << " ext=" << opts.ext.size()
                   << " hash=" << (opts.hash ? "1" : "0")
-                  << " diff=" << (opts.diff ? "1" : "0") << '\n';
+                  << " diff=" << (opts.diff ? "1" : "0");
+        if (opts.poll) {
+            std::cerr << " poll=" << opts.poll->count() << "ms";
+        }
+        std::cerr << '\n';
     }
 
     using clock = std::chrono::steady_clock;
@@ -290,6 +297,12 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
             (void)flush_group(pending, opts, render, backend);
             g_watcher.store(nullptr);
             return core::kExitOk;
+        }
+        if (wr.permission_denied) {
+            emit_fail(render, "permission_denied",
+                      wr.gone_message.empty() ? "权限不足，无法读取监视根" : wr.gone_message);
+            g_watcher.store(nullptr);
+            return core::kExitPermission;
         }
         if (wr.watch_gone) {
             pending.push_back(core::TimedEvent{0, core::EventKind::Deleted, opts.path, std::nullopt});

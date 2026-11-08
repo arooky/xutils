@@ -1,5 +1,5 @@
 # watchfile 可执行文件 + 可单测的 core/output 静态库。
-set(WATCHFILE_VERSION_VALUE "0.7.1")
+set(WATCHFILE_VERSION_VALUE "0.8.0")
 
 set(WATCHFILE_CORE_SRCS
   src/core/duration.cpp
@@ -7,13 +7,14 @@ set(WATCHFILE_CORE_SRCS
   src/core/glob.cpp
   src/core/ext.cpp
   src/core/fsx.cpp
+  src/core/snapshot.cpp
   src/core/content_hash.cpp
   src/core/content_diff.cpp
 )
 if(WIN32)
-  list(APPEND WATCHFILE_CORE_SRCS src/core/watch_win.cpp src/core/spawn_win.cpp)
+  list(APPEND WATCHFILE_CORE_SRCS src/core/watch_win.cpp src/core/watch_poll.cpp src/core/spawn_win.cpp)
 elseif(UNIX AND NOT APPLE)
-  list(APPEND WATCHFILE_CORE_SRCS src/core/watch_linux.cpp src/core/spawn_posix.cpp)
+  list(APPEND WATCHFILE_CORE_SRCS src/core/watch_linux.cpp src/core/watch_poll.cpp src/core/spawn_posix.cpp)
 else()
   list(APPEND WATCHFILE_CORE_SRCS src/core/watch_stub.cpp src/core/spawn_stub.cpp)
 endif()

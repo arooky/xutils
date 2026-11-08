@@ -2,6 +2,7 @@
 
 #include "content_hash.hpp"
 #include "fsx.hpp"
+#include "glob.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -313,12 +314,18 @@ std::string rel_key(const std::filesystem::path& watch_dir, const std::filesyste
     return path_to_utf8(rel);
 }
 
-void seed_file(DiffStore& store, const std::filesystem::path& watch_dir, const std::filesystem::path& full) {
+void seed_file(DiffStore& store, const std::filesystem::path& watch_dir, const std::filesystem::path& full,
+               bool slash_keys) {
     auto text = read_utf8_text(full);
     if (!text) {
         return;
     }
-    store.last[rel_key(watch_dir, full)] = std::move(*text);
+    auto key = rel_key(watch_dir, full);
+    // 轮询事件的 path 固定为 /。不传 --poll 时保持平台分隔符，与 v0.7.1 相同。
+    if (slash_keys) {
+        key = norm_sep(key);
+    }
+    store.last[std::move(key)] = std::move(*text);
 }
 
 }  // namespace
@@ -377,9 +384,10 @@ DiffText unified_diff(std::string_view old_text, std::string_view new_text, std:
 void DiffStore::seed(const WatchConfig& cfg) {
     last.clear();
     std::error_code ec;
+    const bool slash_keys = cfg.poll_interval.has_value();
     if (cfg.filter_utf8) {
         const auto full = event_full_path(cfg.watch_dir, *cfg.filter_utf8);
-        seed_file(*this, cfg.watch_dir, full);
+        seed_file(*this, cfg.watch_dir, full, slash_keys);
         return;
     }
     if (!std::filesystem::is_directory(cfg.watch_dir, ec) || ec) {
@@ -399,7 +407,7 @@ void DiffStore::seed(const WatchConfig& cfg) {
                 continue;
             }
             if (it->is_regular_file(sec) && !sec) {
-                seed_file(*this, cfg.watch_dir, it->path());
+                seed_file(*this, cfg.watch_dir, it->path(), slash_keys);
             }
         }
         return;
@@ -412,7 +420,7 @@ void DiffStore::seed(const WatchConfig& cfg) {
         }
         std::error_code sec;
         if (it->is_regular_file(sec) && !sec) {
-            seed_file(*this, cfg.watch_dir, it->path());
+            seed_file(*this, cfg.watch_dir, it->path(), slash_keys);
         }
     }
 }

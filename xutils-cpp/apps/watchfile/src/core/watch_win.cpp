@@ -236,6 +236,9 @@ private:
 }  // namespace
 
 OpenWatch open_watch(const WatchConfig& cfg) {
+    if (cfg.poll_interval) {
+        return open_poll_watch(cfg);
+    }
     OpenWatch out;
     const auto wdir = cfg.watch_dir.wstring();
     HANDLE dir = CreateFileW(wdir.c_str(), FILE_LIST_DIRECTORY,
