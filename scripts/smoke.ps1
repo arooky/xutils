@@ -6493,7 +6493,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.8\.0' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.9\.0' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -6845,6 +6845,46 @@ if ($needOwnx) {
             $ownxSockUdp.Close()
             $ownxSockListener.Stop()
         }
+    }
+
+    Invoke-Case -Name 'files 非法 PID 退出 3' -Exe $Ownx -Expect 3 `
+        -CliArgs @('files', '0') `
+        -RequiresPath $Ownx -SkipReason $OwnxSkipReason
+
+    Invoke-Case -Name 'files JSON 非法 PID command=files' -Exe $Ownx -Expect 3 `
+        -CliArgs @('--json', 'files', '0') `
+        -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $o.command -eq 'files' -and $o.error.code -eq 'invalid_input' -and $null -eq $o.result
+        }
+
+    if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
+        $ownxFilesPath = Join-Path ([System.IO.Path]::GetTempPath()) ("ownx-smoke-files-{0}.tmp" -f [guid]::NewGuid().ToString('N'))
+        $ownxFilesName = [System.IO.Path]::GetFileName($ownxFilesPath)
+        $ownxFilesStream = $null
+        try {
+            $ownxFilesStream = [System.IO.File]::Open($ownxFilesPath, 'Create', 'ReadWrite', 'ReadWrite')
+            Invoke-Case -Name 'files 持有临时文件退出 0' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--json', 'files', "$PID") `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $hit = @($o.result.files) | Where-Object {
+                        $_.kind -eq 'file' -and ([string]$_.path).EndsWith($ownxFilesName)
+                    }
+                    $o.ok -eq $true -and $o.command -eq 'files' -and $o.result.pid -eq $PID -and @($hit).Count -ge 1
+                }
+        }
+        finally {
+            if ($ownxFilesStream) { $ownxFilesStream.Dispose() }
+            Remove-Item -LiteralPath $ownxFilesPath -ErrorAction SilentlyContinue
+        }
+    }
+    else {
+        Invoke-Case -Name 'files 持有临时文件退出 0' -Exe $Ownx -Expect 0 `
+            -CliArgs @('--json', 'files', '1') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason
     }
 }
 

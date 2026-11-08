@@ -326,7 +326,50 @@ output::QueryResult exec_socket(const GlobalOptions& opts) {
     return report;
 }
 
+output::QueryResult exec_files(const GlobalOptions& opts) {
+    output::QueryResult report;
+    report.kind = output::QueryKind::Files;
+    report.command = "files";
+
+    if (opts.pid_text.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少 PID"};
+        return report;
+    }
+
+    const auto parsed = core::parse_pid(opts.pid_text);
+    if (!parsed.ok) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
+        return report;
+    }
+    report.pid = parsed.pid;
+
+    const auto snap = core::take_files_snapshot(parsed.pid);
+    report.platform = snap.platform;
+    report.process_name = snap.name;
+    if (!snap.ok) {
+        report.exit_code = snap.exit_code;
+        report.error = output::ErrorInfo{snap.error_code, snap.error_message};
+        report.files.clear();
+        return report;
+    }
+
+    report.files = snap.files;
+    if (report.files.empty()) {
+        report.exit_code = core::kExitNo;
+        report.error = output::ErrorInfo{"no_file",
+                                         "进程 " + std::to_string(parsed.pid) + " 没有可列出的文件或目录"};
+        return report;
+    }
+    report.exit_code = core::kExitOk;
+    return report;
+}
+
 output::QueryResult exec_query(const GlobalOptions& opts) {
+    if (opts.mode == QueryMode::Files) {
+        return exec_files(opts);
+    }
     if (opts.mode == QueryMode::Socket) {
         return exec_socket(opts);
     }

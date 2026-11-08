@@ -18,6 +18,11 @@ using ownx::core::parse_port;
 using ownx::core::parse_proc_net_tcp_line;
 using ownx::core::parse_service_name;
 using ownx::core::parse_systemctl_show;
+using ownx::core::classify_proc_fd_target;
+using ownx::core::format_file_handle;
+using ownx::core::sort_open_files;
+using ownx::core::OpenFileRecord;
+using ownx::core::ProcFdTargetKind;
 using ownx::core::SystemctlFailureKind;
 using ownx::core::SystemdShowKind;
 using ownx::core::sort_and_unique;
@@ -560,4 +565,59 @@ TEST_CASE("fd 观察分类跳过单个消失项") {
     readdir_fail.observation = FdObservation::ReaddirError;
     readdir_fail.process_exists = true;
     CHECK(decide_fd_observation(readdir_fail) == FdDecision::IoError);
+}
+
+TEST_CASE("proc fd readlink 只保留绝对路径并去掉 deleted 后缀") {
+    const auto file = classify_proc_fd_target("/tmp/ownx-files.txt");
+    CHECK(file.kind == ProcFdTargetKind::Keep);
+    CHECK(file.path == "/tmp/ownx-files.txt");
+    CHECK_FALSE(file.deleted);
+
+    const auto dir = classify_proc_fd_target("/tmp/ownx-files-dir");
+    CHECK(dir.kind == ProcFdTargetKind::Keep);
+    CHECK(dir.path == "/tmp/ownx-files-dir");
+
+    const auto gone = classify_proc_fd_target("/tmp/gone.txt (deleted)");
+    CHECK(gone.kind == ProcFdTargetKind::Keep);
+    CHECK(gone.path == "/tmp/gone.txt");
+    CHECK(gone.deleted);
+
+    CHECK(classify_proc_fd_target("socket:[12345]").kind == ProcFdTargetKind::Skip);
+    CHECK(classify_proc_fd_target("pipe:[678]").kind == ProcFdTargetKind::Skip);
+    CHECK(classify_proc_fd_target("anon_inode:[eventfd]").kind == ProcFdTargetKind::Skip);
+    CHECK(classify_proc_fd_target("socket:[1] (deleted)").kind == ProcFdTargetKind::Skip);
+    CHECK(classify_proc_fd_target(" (deleted)").kind == ProcFdTargetKind::Skip);
+    CHECK(classify_proc_fd_target("relative.txt").kind == ProcFdTargetKind::Skip);
+}
+
+TEST_CASE("打开的文件按 path 再按 fd 或 handle 数值排序且同路径不去重") {
+    std::vector<OpenFileRecord> files(4);
+    files[0].path = "/tmp/b";
+    files[0].fd = 4;
+    files[1].path = "/tmp/a";
+    files[1].fd = 9;
+    files[2].path = "/tmp/a";
+    files[2].fd = 3;
+    files[3].path = "/tmp/a";
+    files[3].handle = "0x10";
+    files[3].handle_value = 0x10;
+    OpenFileRecord later;
+    later.path = "/tmp/a";
+    later.handle = "0x2";
+    later.handle_value = 0x2;
+    files.push_back(later);
+
+    sort_open_files(files);
+    REQUIRE(files.size() == 5);
+    CHECK(files[0].path == "/tmp/a");
+    CHECK(files[0].fd == 3);
+    CHECK(files[1].path == "/tmp/a");
+    CHECK(files[1].fd == 9);
+    CHECK(files[2].path == "/tmp/a");
+    CHECK(files[2].handle_value == 0x2);
+    CHECK(files[3].path == "/tmp/a");
+    CHECK(files[3].handle_value == 0x10);
+    CHECK(files[4].path == "/tmp/b");
+    CHECK(format_file_handle(0) == "0x0");
+    CHECK(format_file_handle(0x1a4) == "0x1a4");
 }

@@ -222,4 +222,33 @@ void sort_and_unique_udp_holders(std::vector<UdpHolderRecord>& holders);
 // 按这些可见字段去重。条数是输出记录数，不是内核 socket 对象数。
 void sort_and_unique_sockets(std::vector<SocketRecord>& sockets);
 
+// 一条打开的文件或目录。fd 只在 Linux 有值，handle 只在 Windows 有值。
+// deleted 为真时 JSON 才输出该字段。handle_value 只用于排序，不进入 JSON。
+struct OpenFileRecord {
+    std::string path;
+    std::string kind;
+    std::optional<std::uint32_t> fd;
+    std::optional<std::string> handle;
+    std::uint64_t handle_value = 0;
+    bool deleted = false;
+};
+
+enum class ProcFdTargetKind { Skip, Keep };
+
+// readlink 文本分类。纯函数，无 I/O。socket:/pipe:/anon_inode: 丢弃。
+// 末尾 " (deleted)" 去掉并标记 deleted；剩下必须以 / 开头。
+struct ProcFdTarget {
+    ProcFdTargetKind kind = ProcFdTargetKind::Skip;
+    std::string path;
+    bool deleted = false;
+};
+
+ProcFdTarget classify_proc_fd_target(std::string_view target);
+
+// 小写 0x 十六进制，不补前导零。0 显示为 0x0。
+std::string format_file_handle(std::uint64_t value);
+
+// 先 path 字节序，再 fd 或 handle 的数值。同一路径的多个 fd/handle 都保留。
+void sort_open_files(std::vector<OpenFileRecord>& files);
+
 }  // namespace ownx::core

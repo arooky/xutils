@@ -19,6 +19,7 @@
 #include <winsvc.h>
 
 #include <chrono>
+#include <cstdint>
 #include <cstring>
 #include <string>
 #include <string_view>
@@ -335,6 +336,15 @@ std::uint16_t owner_port(DWORD raw) {
     return ntohs(static_cast<u_short>(raw));
 }
 
+// 这份 Windows 的 GetExtendedTcpTable 把 LISTEN 的 dwState 报成 0，远端端口也是 0。
+// 官方 MIB_TCP_STATE 里 LISTEN 仍是 2。只在这个形态上改回 2，其它状态原样交给状态表。
+unsigned normalize_windows_tcp_state(DWORD raw_state, DWORD remote_port) {
+    if (raw_state == 0 && owner_port(remote_port) == 0) {
+        return 2;
+    }
+    return raw_state;
+}
+
 void append_tcp_rows(ULONG family, std::uint32_t pid, const std::vector<unsigned char>& bytes,
                      std::vector<SocketRecord>& out) {
     if (bytes.empty()) {
@@ -352,8 +362,9 @@ void append_tcp_rows(ULONG family, std::uint32_t pid, const std::vector<unsigned
             rec.family = "ipv4";
             rec.local.address = ipv4_text(row.dwLocalAddr);
             rec.local.port = owner_port(row.dwLocalPort);
-            rec.state = tcp_state_name(TcpStatePlatform::Windows, row.dwState);
-            if (!tcp_state_is_listen(TcpStatePlatform::Windows, row.dwState)) {
+            const unsigned state = normalize_windows_tcp_state(row.dwState, row.dwRemotePort);
+            rec.state = tcp_state_name(TcpStatePlatform::Windows, state);
+            if (!tcp_state_is_listen(TcpStatePlatform::Windows, state)) {
                 Endpoint remote;
                 remote.address = ipv4_text(row.dwRemoteAddr);
                 remote.port = owner_port(row.dwRemotePort);
@@ -375,8 +386,9 @@ void append_tcp_rows(ULONG family, std::uint32_t pid, const std::vector<unsigned
         rec.local.address = ipv6_text(row.ucLocalAddr);
         rec.local.port = owner_port(row.dwLocalPort);
         rec.local.scope_id = static_cast<std::uint32_t>(row.dwLocalScopeId);
-        rec.state = tcp_state_name(TcpStatePlatform::Windows, row.dwState);
-        if (!tcp_state_is_listen(TcpStatePlatform::Windows, row.dwState)) {
+        const unsigned state = normalize_windows_tcp_state(row.dwState, row.dwRemotePort);
+        rec.state = tcp_state_name(TcpStatePlatform::Windows, state);
+        if (!tcp_state_is_listen(TcpStatePlatform::Windows, state)) {
             Endpoint remote;
             remote.address = ipv6_text(row.ucRemoteAddr);
             remote.port = owner_port(row.dwRemotePort);
@@ -928,6 +940,266 @@ SocketSnapshot take_socket_snapshot(std::uint32_t pid) {
     }
     WSACleanup();
     sort_and_unique_sockets(s.sockets);
+    s.ok = true;
+    return s;
+}
+
+namespace {
+
+struct WinHandle {
+    HANDLE h = nullptr;
+    explicit WinHandle(HANDLE handle) : h(handle) {}
+    WinHandle(const WinHandle&) = delete;
+    WinHandle& operator=(const WinHandle&) = delete;
+    ~WinHandle() {
+        if (h != nullptr && h != INVALID_HANDLE_VALUE) {
+            CloseHandle(h);
+        }
+    }
+};
+
+// ProcessHandleInformation = 51。官方 SDK 的 PROCESSINFOCLASS 没有这一项。
+// 布局对齐 phnt 的 PROCESS_HANDLE_TABLE_ENTRY_INFO / PROCESS_HANDLE_SNAPSHOT_INFORMATION。
+struct ProcessHandleEntry {
+    HANDLE HandleValue;
+    ULONG_PTR HandleCount;
+    ULONG_PTR PointerCount;
+    ULONG GrantedAccess;
+    ULONG ObjectTypeIndex;
+    ULONG HandleAttributes;
+    ULONG Reserved;
+};
+
+#if defined(_WIN64)
+static_assert(sizeof(ProcessHandleEntry) == 40, "句柄表项布局必须与 phnt 的 x64 定义一致");
+#else
+static_assert(sizeof(ProcessHandleEntry) == 28, "句柄表项布局必须与 phnt 的 x86 定义一致");
+#endif
+
+struct UnicodeStringView {
+    USHORT Length;
+    USHORT MaximumLength;
+    PWSTR Buffer;
+};
+
+using NtQueryInformationProcessFn = LONG(WINAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+using NtQueryObjectFn = LONG(WINAPI*)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+
+constexpr ULONG kProcessHandleInformation = 51;
+constexpr ULONG kObjectTypeInformation = 2;
+constexpr LONG kStatusInfoLengthMismatch = static_cast<LONG>(0xC0000004L);
+constexpr LONG kStatusBufferTooSmall = static_cast<LONG>(0xC0000023L);
+constexpr LONG kStatusBufferOverflow = static_cast<LONG>(0x80000005L);
+constexpr LONG kStatusAccessDenied = static_cast<LONG>(0xC0000022L);
+
+bool nt_needs_larger_buffer(LONG status) {
+    return status == kStatusInfoLengthMismatch || status == kStatusBufferTooSmall ||
+           status == kStatusBufferOverflow;
+}
+
+void fail_files(FilesSnapshot& s, const char* code, const std::string& message, int exit_code) {
+    s.ok = false;
+    s.files.clear();
+    s.error_code = code;
+    s.error_message = message;
+    s.exit_code = exit_code;
+}
+
+bool type_name_is_file(const std::vector<unsigned char>& buf) {
+    if (buf.size() < sizeof(UnicodeStringView)) {
+        return false;
+    }
+    const auto* us = reinterpret_cast<const UnicodeStringView*>(buf.data());
+    constexpr USHORT kFileBytes = 8;  // L"File"
+    if (us->Length != kFileBytes || us->Buffer == nullptr) {
+        return false;
+    }
+    const auto* start = buf.data();
+    const auto* end = start + buf.size();
+    const auto* name = reinterpret_cast<const unsigned char*>(us->Buffer);
+    if (name < start || name + us->Length > end) {
+        const auto offset = reinterpret_cast<std::uintptr_t>(us->Buffer);
+        if (offset > buf.size() || offset + us->Length > buf.size()) {
+            return false;
+        }
+        name = start + offset;
+    }
+    return std::memcmp(name, L"File", kFileBytes) == 0;
+}
+
+std::wstring dos_final_path(const std::wstring& raw) {
+    constexpr std::wstring_view kUnc = L"\\\\?\\UNC\\";
+    constexpr std::wstring_view kDos = L"\\\\?\\";
+    if (raw.rfind(kUnc, 0) == 0) {
+        return L"\\\\" + raw.substr(kUnc.size());
+    }
+    if (raw.rfind(kDos, 0) == 0) {
+        return raw.substr(kDos.size());
+    }
+    return raw;
+}
+
+}  // namespace
+
+FilesSnapshot take_files_snapshot(std::uint32_t pid) {
+    FilesSnapshot s;
+    s.platform = "windows";
+    s.pid = pid;
+
+    // ProcessHandleInformation 对 PROCESS_QUERY_LIMITED_INFORMATION 返回 STATUS_ACCESS_DENIED。
+    // 必须带 PROCESS_QUERY_INFORMATION。PROCESS_DUP_HANDLE 用于随后的 DuplicateHandle。
+    const HANDLE opened =
+        OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_INFORMATION, FALSE, pid);
+    if (opened == nullptr) {
+        const DWORD err = GetLastError();
+        if (err == ERROR_ACCESS_DENIED || err == ERROR_PRIVILEGE_NOT_HELD) {
+            fail_files(s, "permission_denied", "无法读取该进程打开的文件", kExitPermission);
+            return s;
+        }
+        if (err == ERROR_INVALID_PARAMETER || err == ERROR_NOT_FOUND) {
+            fail_files(s, "not_found", "找不到进程 " + std::to_string(pid), kExitNotFound);
+            return s;
+        }
+        fail_files(s, "io_error", "读取该进程打开的文件失败", kExitNo);
+        return s;
+    }
+    WinHandle proc(opened);
+
+    const auto names = process_names();
+    const auto name_it = names.find(pid);
+    if (name_it != names.end()) {
+        s.name = name_it->second;
+    }
+
+    const HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+    const auto nt_query_process = ntdll == nullptr
+                                      ? nullptr
+                                      : reinterpret_cast<NtQueryInformationProcessFn>(
+                                            GetProcAddress(ntdll, "NtQueryInformationProcess"));
+    const auto nt_query_object =
+        ntdll == nullptr ? nullptr
+                         : reinterpret_cast<NtQueryObjectFn>(GetProcAddress(ntdll, "NtQueryObject"));
+    if (nt_query_process == nullptr || nt_query_object == nullptr) {
+        fail_files(s, "io_error", "读取该进程打开的文件失败", kExitNo);
+        return s;
+    }
+
+    std::vector<unsigned char> buf(64 * 1024);
+    LONG status = kStatusInfoLengthMismatch;
+    for (int attempt = 0; attempt < 8; ++attempt) {
+        ULONG returned = 0;
+        status = nt_query_process(proc.h, kProcessHandleInformation, buf.data(),
+                                  static_cast<ULONG>(buf.size()), &returned);
+        if (status == 0) {
+            break;
+        }
+        if (status == kStatusAccessDenied) {
+            fail_files(s, "permission_denied", "无法读取该进程打开的文件", kExitPermission);
+            return s;
+        }
+        if (!nt_needs_larger_buffer(status)) {
+            fail_files(s, "io_error", "读取该进程打开的文件失败", kExitNo);
+            return s;
+        }
+        const std::size_t next = returned > buf.size() ? static_cast<std::size_t>(returned) + 4096
+                                                       : buf.size() * 2;
+        if (next > buf.size() && next <= (32u << 20)) {
+            buf.resize(next);
+            continue;
+        }
+        fail_files(s, "io_error", "读取该进程打开的文件失败", kExitNo);
+        return s;
+    }
+    if (status != 0) {
+        fail_files(s, "io_error", "读取该进程打开的文件失败", kExitNo);
+        return s;
+    }
+
+    if (buf.size() < sizeof(ULONG_PTR) * 2) {
+        fail_files(s, "io_error", "读取该进程打开的文件失败", kExitNo);
+        return s;
+    }
+    const auto count = *reinterpret_cast<const ULONG_PTR*>(buf.data());
+    const std::size_t need = sizeof(ULONG_PTR) * 2 + static_cast<std::size_t>(count) * sizeof(ProcessHandleEntry);
+    if (count > 0 && need > buf.size()) {
+        fail_files(s, "io_error", "读取该进程打开的文件失败", kExitNo);
+        return s;
+    }
+    const auto* entries =
+        reinterpret_cast<const ProcessHandleEntry*>(buf.data() + sizeof(ULONG_PTR) * 2);
+
+    for (ULONG_PTR i = 0; i < count; ++i) {
+        HANDLE duplicated = nullptr;
+        if (!DuplicateHandle(proc.h, entries[i].HandleValue, GetCurrentProcess(), &duplicated, 0, FALSE,
+                             DUPLICATE_SAME_ACCESS) ||
+            duplicated == nullptr) {
+            continue;
+        }
+        WinHandle local(duplicated);
+
+        std::vector<unsigned char> type_buf(1024);
+        ULONG type_returned = 0;
+        LONG type_status = nt_query_object(local.h, kObjectTypeInformation, type_buf.data(),
+                                           static_cast<ULONG>(type_buf.size()), &type_returned);
+        if (nt_needs_larger_buffer(type_status) && type_returned > type_buf.size() && type_returned <= 65536) {
+            type_buf.resize(type_returned);
+            type_status = nt_query_object(local.h, kObjectTypeInformation, type_buf.data(),
+                                          static_cast<ULONG>(type_buf.size()), &type_returned);
+        }
+        if (type_status != 0 || !type_name_is_file(type_buf)) {
+            continue;
+        }
+
+        const DWORD file_type = GetFileType(local.h);
+        if ((file_type & ~static_cast<DWORD>(FILE_TYPE_REMOTE)) != FILE_TYPE_DISK) {
+            continue;
+        }
+
+        std::string kind = "file";
+        FILE_ATTRIBUTE_TAG_INFO tag{};
+        if (GetFileInformationByHandleEx(local.h, FileAttributeTagInfo, &tag, sizeof(tag))) {
+            if ((tag.FileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                kind = "directory";
+            }
+        } else {
+            BY_HANDLE_FILE_INFORMATION info{};
+            if (GetFileInformationByHandle(local.h, &info) &&
+                (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                kind = "directory";
+            }
+        }
+
+        const DWORD chars = GetFinalPathNameByHandleW(local.h, nullptr, 0, VOLUME_NAME_DOS);
+        if (chars == 0) {
+            continue;
+        }
+        std::wstring raw(static_cast<std::size_t>(chars), L'\0');
+        const DWORD written =
+            GetFinalPathNameByHandleW(local.h, raw.data(), chars, VOLUME_NAME_DOS);
+        if (written == 0 || written >= chars) {
+            continue;
+        }
+        raw.resize(written);
+
+        const std::wstring normalized = dos_final_path(raw);
+        const DWORD path_attrs = GetFileAttributesW(normalized.c_str());
+        if (path_attrs != INVALID_FILE_ATTRIBUTES) {
+            kind = (path_attrs & FILE_ATTRIBUTE_DIRECTORY) != 0 ? "directory" : "file";
+        }
+
+        OpenFileRecord rec;
+        rec.path = wide_to_utf8(normalized);
+        if (rec.path.empty()) {
+            continue;
+        }
+        rec.kind = std::move(kind);
+        const auto handle_value = static_cast<std::uint64_t>(reinterpret_cast<std::uintptr_t>(entries[i].HandleValue));
+        rec.handle = format_file_handle(handle_value);
+        rec.handle_value = handle_value;
+        s.files.push_back(std::move(rec));
+    }
+
+    sort_open_files(s.files);
     s.ok = true;
     return s;
 }

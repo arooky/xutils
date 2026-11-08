@@ -85,6 +85,9 @@ int run(int argc, char** argv) {
             if (arg == "socket") {
                 opts.mode = QueryMode::Socket;
                 opts.command = "socket";
+            } else if (arg == "files") {
+                opts.mode = QueryMode::Files;
+                opts.command = "files";
             }
         }
         parse_args.push_back(arg);
@@ -142,6 +145,13 @@ int run(int argc, char** argv) {
     socket_cmd->callback([&]() {
         opts.mode = QueryMode::Socket;
         opts.command = "socket";
+    });
+
+    auto* files_cmd = app.add_subcommand("files", "查询指定进程当前打开的文件和目录");
+    files_cmd->add_option("pid", opts.pid_text, "进程 PID")->required();
+    files_cmd->callback([&]() {
+        opts.mode = QueryMode::Files;
+        opts.command = "files";
     });
 
     auto* service_cmd = app.add_subcommand("service", "查询指定服务对应的进程");

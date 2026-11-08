@@ -503,6 +503,27 @@ std::string strip_cr(std::string s) {
     return s;
 }
 
+bool same_open_path(const std::string& got, const std::filesystem::path& expect) {
+    std::string text = got;
+#ifdef _WIN32
+    if (text.rfind("\\\\?\\UNC\\", 0) == 0) {
+        text = "\\\\" + text.substr(8);
+    } else if (text.rfind("\\\\?\\", 0) == 0) {
+        text = text.substr(4);
+    }
+#endif
+    std::error_code ec;
+    const std::filesystem::path parsed(text);
+    if (std::filesystem::equivalent(parsed, expect, ec)) {
+        return true;
+    }
+    ec.clear();
+    const auto left = std::filesystem::weakly_canonical(parsed, ec);
+    ec.clear();
+    const auto right = std::filesystem::weakly_canonical(expect, ec);
+    return !left.empty() && left == right;
+}
+
 std::string unused_port_text() {
     auto l = bind_loopback();
     if (!l.ok) {
@@ -588,7 +609,7 @@ std::string find_stopped_service() {
 
 }  // namespace
 
-TEST_CASE("--help 含十四条示例与退出码表") {
+TEST_CASE("--help 含十六条示例与退出码表") {
     const auto r = run_ownx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -606,6 +627,8 @@ TEST_CASE("--help 含十四条示例与退出码表") {
     CHECK(out.find(std::string(ownx::cli::kExampleUdpJson)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExampleSocket)) != std::string::npos);
     CHECK(out.find(std::string(ownx::cli::kExampleSocketJson)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleFiles)) != std::string::npos);
+    CHECK(out.find(std::string(ownx::cli::kExampleFilesJson)) != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
     CHECK(out.find("portcheck") != std::string::npos);
 }
@@ -625,7 +648,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
     const auto r = run_ownx({"--json", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "ownx");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -641,7 +664,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_ownx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("ownx 0.8.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("ownx 0.9.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -1178,7 +1201,7 @@ TEST_CASE("Linux socket 列出 loopback LISTEN、ESTABLISHED 与 UDP") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "socket");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["pid"].get<std::uint32_t>() == current_pid());
     CHECK(j["result"]["socket_count"].get<int>() == static_cast<int>(j["result"]["sockets"].size()));
@@ -1377,7 +1400,7 @@ TEST_CASE("ownx --json file 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "file");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -1488,7 +1511,7 @@ TEST_CASE("示例 6：ownx --json dll 无人加载 envelope") {
     REQUIRE(r.exit_code == 1);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "dll");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "no_holder");
@@ -1558,7 +1581,7 @@ TEST_CASE("示例 8：ownx --json pid 0 envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "pid");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
@@ -1602,7 +1625,7 @@ TEST_CASE("本机 bind 后 ownx pid 自身退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "pid");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -1676,7 +1699,7 @@ TEST_CASE("示例 10：ownx --json service 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -1695,7 +1718,7 @@ TEST_CASE("ownx service 本机常见服务退出 0") {
         const auto j = nlohmann::json::parse(strip_cr(r.out));
         CHECK(j["ok"] == true);
         CHECK(j["command"] == "service");
-        CHECK(j["version"] == "0.8.0");
+        CHECK(j["version"] == "0.9.0");
         CHECK(j["result"]["platform"] == "windows");
         CHECK(j["result"]["service"] == name);
         CHECK(j["result"]["pid"].get<std::uint32_t>() != 0);
@@ -1926,7 +1949,7 @@ TEST_CASE("示例 9/10：Linux ownx service") {
         REQUIRE(r.exit_code == 3);
         const auto j = nlohmann::json::parse(strip_cr(r.out));
         CHECK(j["tool"] == "ownx");
-        CHECK(j["version"] == "0.8.0");
+        CHECK(j["version"] == "0.9.0");
         CHECK(j["command"] == "service");
         CHECK(j["ok"] == false);
         CHECK(j["error"]["code"] == "unsupported_platform");
@@ -1943,7 +1966,7 @@ TEST_CASE("示例 9/10：Linux ownx service") {
     REQUIRE(missing_json.exit_code == 4);
     const auto missing_body = nlohmann::json::parse(strip_cr(missing_json.out));
     CHECK(missing_body["tool"] == "ownx");
-    CHECK(missing_body["version"] == "0.8.0");
+    CHECK(missing_body["version"] == "0.9.0");
     CHECK(missing_body["command"] == "service");
     CHECK(missing_body["ok"] == false);
     CHECK(missing_body["error"]["code"] == "not_found");
@@ -1982,7 +2005,7 @@ TEST_CASE("示例 9/10：Linux ownx service") {
     REQUIRE(hit.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(hit.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["platform"] == "linux");
@@ -2038,7 +2061,7 @@ TEST_CASE("示例 10：macOS ownx --json service envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "unsupported_platform");
@@ -2062,7 +2085,7 @@ TEST_CASE("示例 12：ownx --json udp 1 envelope") {
     const auto r = run_ownx({"--json", "udp", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["command"] == "udp");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -2117,7 +2140,7 @@ TEST_CASE("本机 UDP bind 后找到占用者退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "udp");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -2163,7 +2186,7 @@ TEST_CASE("示例 14：ownx --json socket 0") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "socket");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
     CHECK(j["result"].is_null());
@@ -2308,7 +2331,7 @@ TEST_CASE("Windows socket 列出 loopback LISTEN、ESTABLISHED 与 UDP") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "socket");
-    CHECK(j["version"] == "0.8.0");
+    CHECK(j["version"] == "0.9.0");
     CHECK(j["result"]["platform"] == "windows");
     CHECK(j["result"]["socket_count"].get<int>() == static_cast<int>(j["result"]["sockets"].size()));
     int listen_rows = 0;
@@ -2415,3 +2438,155 @@ TEST_CASE("Windows 挂起进程无端点，退出后为 not_found") {
     CHECK(gone_json["result"].is_null());
 }
 #endif
+
+TEST_CASE("示例 15：ownx files 0") {
+    const auto r = run_ownx({"files", "0"});
+    REQUIRE(r.exit_code == 3);
+    CHECK(strip_cr(r.out).empty());
+    CHECK(strip_cr(r.err).find("PID 必须是 1–4294967295 的十进制整数") != std::string::npos);
+}
+
+TEST_CASE("示例 16：ownx --json files 0") {
+    const auto r = run_ownx({"--json", "files", "0"});
+    REQUIRE(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["tool"] == "ownx");
+    CHECK(j["version"] == "0.9.0");
+    CHECK(j["command"] == "files");
+    CHECK(j["ok"] == false);
+    CHECK(j["error"]["code"] == "invalid_input");
+    CHECK(j["error"]["code"] != "no_holder");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("ownx files --json 0 后置 json 仍是 files") {
+    const auto r = run_ownx({"files", "--json", "0"});
+    REQUIRE(r.exit_code == 3);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "files");
+    CHECK(j["error"]["code"] == "invalid_input");
+}
+
+TEST_CASE("已识别 files 后缺参与未知选项 command=files") {
+    const auto missing = run_ownx({"--json", "files"});
+    REQUIRE(missing.exit_code == 2);
+    const auto missing_json = nlohmann::json::parse(strip_cr(missing.out));
+    CHECK(missing_json["command"] == "files");
+    CHECK(missing_json["error"]["code"] == "usage_error");
+
+    const auto extra = run_ownx({"--json", "files", "1", "2"});
+    REQUIRE(extra.exit_code == 2);
+    const auto extra_json = nlohmann::json::parse(strip_cr(extra.out));
+    CHECK(extra_json["command"] == "files");
+}
+
+TEST_CASE("ownx files 不存在的 PID 退出 4") {
+    const auto pid = std::to_string(unused_pid());
+    const auto r = run_ownx({"--json", "files", pid});
+    REQUIRE(r.exit_code == 4);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "files");
+    CHECK(j["error"]["code"] == "not_found");
+    CHECK(j["result"].is_null());
+}
+
+TEST_CASE("自身打开的临时文件和目录出现在 files") {
+    const auto root = std::filesystem::temp_directory_path() /
+                      ("ownx-files-" + std::to_string(current_pid()));
+    const auto dir = root / "dir";
+    const auto file = root / "held.txt";
+    std::filesystem::create_directories(dir);
+    {
+        std::ofstream out(file, std::ios::binary);
+        REQUIRE(out.good());
+        out << "ownx";
+    }
+
+#ifdef _WIN32
+    const HANDLE file_handle =
+        CreateFileW(file.wstring().c_str(), GENERIC_READ | GENERIC_WRITE,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(file_handle != INVALID_HANDLE_VALUE);
+    const HANDLE dir_handle =
+        CreateFileW(dir.wstring().c_str(), FILE_LIST_DIRECTORY,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                    FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    REQUIRE(dir_handle != INVALID_HANDLE_VALUE);
+    HANDLE pipe_read = nullptr;
+    HANDLE pipe_write = nullptr;
+    REQUIRE(CreatePipe(&pipe_read, &pipe_write, nullptr, 0) != 0);
+    const auto r = run_ownx_bounded({"--json", "files", std::to_string(current_pid())});
+    const auto quiet = run_ownx_bounded({"-q", "files", std::to_string(current_pid())});
+    CloseHandle(pipe_read);
+    CloseHandle(pipe_write);
+    CloseHandle(dir_handle);
+    CloseHandle(file_handle);
+#else
+    const int file_fd = ::open(file.string().c_str(), O_RDWR);
+    REQUIRE(file_fd >= 0);
+    const int dir_fd = ::open(dir.string().c_str(), O_RDONLY | O_DIRECTORY);
+    REQUIRE(dir_fd >= 0);
+    const auto r = run_ownx({"--json", "files", std::to_string(current_pid())});
+    const auto quiet = run_ownx({"-q", "files", std::to_string(current_pid())});
+    ::close(dir_fd);
+    ::close(file_fd);
+#endif
+
+    REQUIRE(r.exit_code == 0);
+    const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["command"] == "files");
+    CHECK(j["ok"] == true);
+    CHECK(j["version"] == "0.9.0");
+    CHECK(j["result"]["pid"].get<std::uint32_t>() == current_pid());
+    CHECK_FALSE(j["result"].contains("holders"));
+    CHECK_FALSE(j["result"].contains("file_count"));
+    bool saw_file = false;
+    bool saw_dir = false;
+    std::string previous;
+    bool first = true;
+    for (const auto& item : j["result"]["files"]) {
+        const auto path = item["path"].get<std::string>();
+        if (!first) {
+            CHECK(previous <= path);
+        }
+        previous = path;
+        first = false;
+        CHECK((item["kind"] == "file" || item["kind"] == "directory"));
+#ifdef _WIN32
+        CHECK(item.contains("handle"));
+        CHECK_FALSE(item.contains("fd"));
+        CHECK(item["handle"].get<std::string>().rfind("0x", 0) == 0);
+        const auto lowered = path;
+        CHECK(lowered.find("\\\\.\\pipe") == std::string::npos);
+#else
+        CHECK(item.contains("fd"));
+        CHECK_FALSE(item.contains("handle"));
+#endif
+        if (same_open_path(path, file)) {
+            saw_file = true;
+            CHECK(item["kind"] == "file");
+            CHECK_FALSE(item.contains("deleted"));
+        }
+        if (same_open_path(path, dir)) {
+            saw_dir = true;
+            CHECK(item["kind"] == "directory");
+        }
+    }
+    CHECK(saw_file);
+    CHECK(saw_dir);
+
+    REQUIRE(quiet.exit_code == 0);
+    bool quiet_saw_file = false;
+    std::stringstream lines(strip_cr(quiet.out));
+    std::string line;
+    while (std::getline(lines, line)) {
+        CHECK(line.find('\t') == std::string::npos);
+        if (same_open_path(line, file)) {
+            quiet_saw_file = true;
+        }
+    }
+    CHECK(quiet_saw_file);
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+}

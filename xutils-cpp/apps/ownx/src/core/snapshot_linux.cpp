@@ -1184,4 +1184,147 @@ SocketSnapshot take_socket_snapshot(std::uint32_t pid) {
 #endif
 }
 
+FilesSnapshot take_files_snapshot(std::uint32_t pid) {
+    FilesSnapshot s;
+#if defined(__linux__)
+    s.platform = "linux";
+    s.pid = pid;
+    const std::string proc = "/proc/" + std::to_string(pid);
+    struct stat proc_st {};
+    if (stat(proc.c_str(), &proc_st) != 0) {
+        if (errno == ENOENT || errno == ENOTDIR) {
+            s.error_code = "not_found";
+            s.error_message = "找不到进程 " + std::to_string(pid);
+            s.exit_code = kExitNotFound;
+            return s;
+        }
+        if (errno == EACCES || errno == EPERM) {
+            s.error_code = "permission_denied";
+            s.error_message = "无法读取该进程打开的文件";
+            s.exit_code = kExitPermission;
+            return s;
+        }
+        s.error_code = "io_error";
+        s.error_message = "读取该进程打开的文件失败";
+        s.exit_code = kExitNo;
+        return s;
+    }
+    s.name = read_comm(pid);
+
+    const std::string fd_dir = proc + "/fd";
+    DIR* dir = opendir(fd_dir.c_str());
+    if (dir == nullptr) {
+        if (errno == EACCES || errno == EPERM) {
+            s.files.clear();
+            s.error_code = "permission_denied";
+            s.error_message = "无法读取该进程打开的文件";
+            s.exit_code = kExitPermission;
+            return s;
+        }
+        struct stat again {};
+        if (errno == ENOENT && stat(proc.c_str(), &again) != 0 &&
+            (errno == ENOENT || errno == ENOTDIR)) {
+            s.error_code = "not_found";
+            s.error_message = "找不到进程 " + std::to_string(pid);
+            s.exit_code = kExitNotFound;
+            return s;
+        }
+        s.files.clear();
+        s.error_code = "io_error";
+        s.error_message = "读取该进程打开的文件失败";
+        s.exit_code = kExitNo;
+        return s;
+    }
+
+    auto fail_open = [&](const char* code, int exit_code) {
+        closedir(dir);
+        s.files.clear();
+        s.ok = false;
+        s.error_code = code;
+        s.error_message = std::string(code) == "permission_denied" ? "无法读取该进程打开的文件"
+                                                                   : "读取该进程打开的文件失败";
+        s.exit_code = exit_code;
+    };
+
+    for (;;) {
+        errno = 0;
+        dirent* ent = readdir(dir);
+        if (ent == nullptr) {
+            if (errno != 0) {
+                fail_open("io_error", kExitNo);
+                return s;
+            }
+            break;
+        }
+        if (ent->d_name[0] == '.') {
+            continue;
+        }
+        char* end = nullptr;
+        errno = 0;
+        const unsigned long fd_value = std::strtoul(ent->d_name, &end, 10);
+        if (end == ent->d_name || *end != '\0' || errno != 0 || fd_value > 0xFFFFFFFFul) {
+            continue;
+        }
+        const std::string link = fd_dir + "/" + ent->d_name;
+        std::string target;
+        std::string buf(256, '\0');
+        bool got_link = false;
+        bool skip_entry = false;
+        for (;;) {
+            const ssize_t n = ::readlink(link.c_str(), buf.data(), buf.size());
+            if (n < 0) {
+                if (errno == ENOENT) {
+                    skip_entry = true;
+                    break;
+                }
+                if (errno == EACCES || errno == EPERM) {
+                    fail_open("permission_denied", kExitPermission);
+                    return s;
+                }
+                fail_open("io_error", kExitNo);
+                return s;
+            }
+            if (static_cast<std::size_t>(n) < buf.size()) {
+                target.assign(buf.data(), static_cast<std::size_t>(n));
+                got_link = true;
+                break;
+            }
+            if (buf.size() >= (1u << 20)) {
+                fail_open("io_error", kExitNo);
+                return s;
+            }
+            buf.resize(buf.size() * 2);
+        }
+        if (skip_entry || !got_link) {
+            continue;
+        }
+        const ProcFdTarget classified = classify_proc_fd_target(target);
+        if (classified.kind != ProcFdTargetKind::Keep) {
+            continue;
+        }
+        OpenFileRecord rec;
+        rec.path = classified.path;
+        rec.deleted = classified.deleted;
+        rec.fd = static_cast<std::uint32_t>(fd_value);
+        rec.kind = "file";
+        struct stat lst {};
+        if (lstat(classified.path.c_str(), &lst) == 0 && S_ISDIR(lst.st_mode)) {
+            rec.kind = "directory";
+        }
+        s.files.push_back(std::move(rec));
+    }
+    closedir(dir);
+    sort_open_files(s.files);
+    s.ok = true;
+    return s;
+#else
+    (void)pid;
+    s.platform = "unknown";
+    s.error_code = "unsupported_platform";
+    s.error_message = "ownx files 仅支持 Windows 与 Linux";
+    s.exit_code = kExitInvalid;
+    return s;
+#endif
+}
+
 }  // namespace ownx::core

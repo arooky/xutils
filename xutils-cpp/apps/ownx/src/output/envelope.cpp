@@ -82,6 +82,9 @@ const char* json_command_cstr(std::string_view command) {
     if (command == "socket") {
         return "socket";
     }
+    if (command == "files") {
+        return "files";
+    }
     return "ownx";
 }
 
@@ -149,6 +152,30 @@ nlohmann::json result_json(const QueryResult& report) {
             {"service", report.service},
             {"pid", report.pid},
             {"name", report.process_name},
+        };
+    }
+    if (report.kind == QueryKind::Files) {
+        nlohmann::json files = nlohmann::json::array();
+        for (const auto& rec : report.files) {
+            nlohmann::json item;
+            item["path"] = rec.path;
+            item["kind"] = rec.kind;
+            if (rec.fd) {
+                item["fd"] = *rec.fd;
+            }
+            if (rec.handle) {
+                item["handle"] = *rec.handle;
+            }
+            if (rec.deleted) {
+                item["deleted"] = true;
+            }
+            files.push_back(std::move(item));
+        }
+        return nlohmann::json{
+            {"platform", report.platform},
+            {"pid", report.pid},
+            {"name", report.process_name},
+            {"files", std::move(files)},
         };
     }
     if (report.kind == QueryKind::Socket) {
@@ -224,10 +251,11 @@ void write_error_envelope(std::ostream& out, std::string_view command, std::stri
 
 void write_query(std::ostream& out, std::ostream& err, const QueryResult& report, const RenderOptions& opts) {
     const char* cmd = json_command_cstr(report.command);
-    const bool keep_empty_sockets =
-        report.kind == QueryKind::Socket && report.error && report.error->code == "no_socket";
+    const bool keep_empty_model =
+        (report.kind == QueryKind::Socket && report.error && report.error->code == "no_socket") ||
+        (report.kind == QueryKind::Files && report.error && report.error->code == "no_file");
     if (opts.json) {
-        if (report.exit_code != 0 && !keep_empty_sockets) {
+        if (report.exit_code != 0 && !keep_empty_model) {
             dump(out, envelope(cmd, false, nullptr, report.error));
             return;
         }
@@ -251,9 +279,38 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         } else if (report.kind == QueryKind::Socket) {
             err << "pid=" << report.pid << " platform=" << report.platform
                 << " socket_count=" << report.socket_count << '\n';
+        } else if (report.kind == QueryKind::Files) {
+            err << "pid=" << report.pid << " platform=" << report.platform
+                << " file_count=" << report.files.size() << '\n';
         } else {
             err << "listener_count=" << report.listener_count << " platform=" << report.platform << '\n';
         }
+    }
+
+    if (report.kind == QueryKind::Files) {
+        const bool with_kind = !opts.quiet;
+        const bool with_id = with_kind && opts.verbose > 0;
+        const bool color = with_kind && color_on(opts);
+        for (const auto& rec : report.files) {
+            out << rec.path;
+            if (with_kind) {
+                out << '\t';
+                if (color) {
+                    out << "\x1b[32m" << rec.kind << "\x1b[0m";
+                } else {
+                    out << rec.kind;
+                }
+            }
+            if (with_id) {
+                if (rec.fd) {
+                    out << '\t' << *rec.fd;
+                } else if (rec.handle) {
+                    out << '\t' << *rec.handle;
+                }
+            }
+            out << '\n';
+        }
+        return;
     }
 
     if (report.kind == QueryKind::Socket) {

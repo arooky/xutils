@@ -781,4 +781,54 @@ void sort_and_unique_sockets(std::vector<SocketRecord>& sockets) {
     sockets.erase(std::unique(sockets.begin(), sockets.end(), socket_same), sockets.end());
 }
 
+namespace {
+
+bool starts_with(std::string_view text, std::string_view prefix) {
+    return text.size() >= prefix.size() && text.substr(0, prefix.size()) == prefix;
+}
+
+}  // namespace
+
+ProcFdTarget classify_proc_fd_target(std::string_view target) {
+    ProcFdTarget out;
+    if (starts_with(target, "socket:") || starts_with(target, "pipe:") ||
+        starts_with(target, "anon_inode:")) {
+        return out;
+    }
+    constexpr std::string_view kDeleted = " (deleted)";
+    std::string_view path = target;
+    if (path.size() >= kDeleted.size() && path.substr(path.size() - kDeleted.size()) == kDeleted) {
+        path.remove_suffix(kDeleted.size());
+        out.deleted = true;
+    }
+    if (path.empty() || path.front() != '/') {
+        out.deleted = false;
+        return out;
+    }
+    out.kind = ProcFdTargetKind::Keep;
+    out.path.assign(path);
+    return out;
+}
+
+std::string format_file_handle(std::uint64_t value) {
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "0x%llx", static_cast<unsigned long long>(value));
+    return buf;
+}
+
+void sort_open_files(std::vector<OpenFileRecord>& files) {
+    std::stable_sort(files.begin(), files.end(), [](const OpenFileRecord& a, const OpenFileRecord& b) {
+        if (a.path != b.path) {
+            return a.path < b.path;
+        }
+        if (a.fd && b.fd && *a.fd != *b.fd) {
+            return *a.fd < *b.fd;
+        }
+        if (a.handle && b.handle && a.handle_value != b.handle_value) {
+            return a.handle_value < b.handle_value;
+        }
+        return false;
+    });
+}
+
 }  // namespace ownx::core
