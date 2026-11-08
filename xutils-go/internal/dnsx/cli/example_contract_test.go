@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/xutils/xutils-go/internal/dnsx/core"
@@ -12,7 +13,7 @@ import (
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
 
-// TestExampleContract 覆盖 --help 十九条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 二十条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。localhost 的 A/AAAA 是确定的本机场景。
 // .invalid、.test、MX、CNAME、PTR、SOA 与比较的系统侧用注入或 127.0.0.1 桩，不访问系统解析器。
 func TestExampleContract(t *testing.T) {
@@ -41,7 +42,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.10.2" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.11.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {
@@ -517,6 +518,27 @@ func TestExampleContract(t *testing.T) {
 		}
 		if !strings.Contains(errb, "stdin 批量") {
 			t.Fatalf("stderr=%q", errb)
+		}
+	})
+
+	t.Run("example20_jobs", func(t *testing.T) {
+		var hosts []string
+		var mu sync.Mutex
+		lookups := core.Lookups{IP: func(_ context.Context, _, host string) ([]net.IP, error) {
+			mu.Lock()
+			hosts = append(hosts, host)
+			mu.Unlock()
+			return []net.IP{net.ParseIP("127.0.0.1")}, nil
+		}}
+		out, errb, exit := runBatchCLI(strings.NewReader("localhost\nlocalhost\n"), nil, lookups, "--jobs", "4", "--type", "A", "-")
+		if exit != core.ExitOK {
+			t.Fatalf("exit=%d err=%q out=%q", exit, errb, out)
+		}
+		if strings.Join(hosts, ",") != "localhost,localhost" {
+			t.Fatalf("hosts=%v", hosts)
+		}
+		if !strings.Contains(out, "localhost\nA:\n") || !strings.Contains(out, "\n\nlocalhost\n") {
+			t.Fatalf("应按输入顺序分块：%q", out)
 		}
 	})
 }

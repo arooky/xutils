@@ -19,6 +19,10 @@ const (
 	NodataName = "nodata.dnsx-stub.test."
 	// SlowName 是桩上延迟应答的夹具名（用于超时）。
 	SlowName = "slow.dnsx-stub.test."
+	// DelayName 是人为延迟后再按成功夹具回答 A 的名字，供 --jobs 耗时对比。
+	DelayName = "delay.dnsx-stub.test."
+	// StubDelay 是 DelayName 写出应答前的等待。测试只断言并发明显短于串行。
+	StubDelay = 200 * time.Millisecond
 	// AliasName 是 1 跳 CNAME 夹具（CNAME → StubName）。
 	AliasName = "alias.dnsx-stub.test."
 	// StubTTL 是夹具 RR 的已知 TTL 秒（--ttl 契约用，不是缓存百科）。
@@ -133,6 +137,14 @@ func Handler(w dns.ResponseWriter, r *dns.Msg) {
 		// NOERROR 空 Answer
 	case SlowName:
 		return
+	case DelayName:
+		time.Sleep(StubDelay)
+		if q.Qtype == dns.TypeA {
+			m.Answer = append(m.Answer, &dns.A{
+				Hdr: dns.RR_Header{Name: DelayName, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: StubTTL},
+				A:   AValue,
+			})
+		}
 	case dns.Fqdn(PtrIPv4Arpa):
 		if q.Qtype == dns.TypePTR {
 			m.Answer = append(m.Answer, &dns.PTR{

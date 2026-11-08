@@ -30,6 +30,8 @@ type Options struct {
 	Repeat        string
 	RepeatPresent bool
 	ShowTTL       bool
+	Jobs          string
+	JobsPresent   bool
 	JSON          bool
 	Quiet         bool
 	Verbose       int
@@ -110,6 +112,20 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 		}
 	}
 
+	jobs := 1
+	if opts.JobsPresent {
+		jobs, errObj = core.ParseJobs(opts.Jobs)
+		if errObj != nil {
+			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput, false)
+		}
+		if len(rest) != 1 || rest[0] != "-" {
+			return emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeUsageError,
+				Message: "--jobs 只能与 stdin 批量（位置参数 -）同用",
+			}, core.ExitUsage, false)
+		}
+	}
+
 	if len(rest) == 1 && rest[0] == "-" {
 		if opts.RepeatPresent || opts.CompareSystem {
 			// 这条预校验失败在进入 runBatch 之前就写错误。写出期间接管 SIGPIPE，返回前恢复。
@@ -120,7 +136,7 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 				Message: "stdin 批量不能与显式 --repeat 或 --compare-system 同用",
 			}, core.ExitUsage, true)
 		}
-		return runBatch(stdout, stderr, stdin, opts, types, timeout, server, stderrIsTTY, lookups, base)
+		return runBatch(stdout, stderr, stdin, opts, types, timeout, server, jobs, stderrIsTTY, lookups, base)
 	}
 
 	name, errObj := core.ParseName(rest[0])
@@ -156,7 +172,7 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 
 // runBatch 在参数已经校验通过之后读取全部名字，再逐名查询。
 // 读取或名字预校验失败时，错误输出与后面的查询输出一样，只在本次写出期间接管 SIGPIPE，返回前恢复默认处置。
-func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, types []string, timeout time.Duration, server string, stderrIsTTY bool, lookups core.Lookups, base context.Context) int {
+func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, types []string, timeout time.Duration, server string, jobs int, stderrIsTTY bool, lookups core.Lookups, base context.Context) int {
 	names, errObj := core.ReadNames(stdin)
 	if errObj != nil {
 		code := core.ExitInvalidInput
@@ -166,6 +182,11 @@ func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, types []s
 		stopPipe := armPipeSignals()
 		defer stopPipe()
 		return emitFatal(stdout, stderr, opts, errObj, code, true)
+	}
+
+	// --jobs 1 与省略走同一条串行循环，输出字节与 v0.10.2 相同（版本号另计）。
+	if jobs > 1 {
+		return runBatchJobs(stdout, stderr, opts, names, types, timeout, server, jobs, stderrIsTTY, lookups, base)
 	}
 
 	color := colorFrom(opts.NoColor, stderrIsTTY)
@@ -219,6 +240,7 @@ func lookupOptions(name string, types []string, timeout time.Duration, server st
 		ShowCNAME:   opts.ShowCNAME,
 		Repeat:      repeat,
 		ShowTTL:     opts.ShowTTL,
+		Now:         lookups.Now,
 		Lookup:      lookups.IP,
 		LookupMX:    lookups.MX,
 		LookupTXT:   lookups.TXT,
@@ -270,6 +292,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVar(&opts.ShowCNAME, "cname", false, "查询 A/AAAA 时列出 --server Answer 中的 CNAME 链（缺省关）")
 	fs.StringVar(&opts.Repeat, "repeat", "", "连续查询次数并比较 RDATA（≥2；缺省不加）")
 	fs.BoolVar(&opts.ShowTTL, "ttl", false, "在 --server 通道把每条 RR 的 TTL（秒）写入输出（缺省不加）")
+	fs.StringVar(&opts.Jobs, "jobs", "", "stdin 批量同时查询的名字数（1–64，默认 1）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个记录值）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
@@ -296,6 +319,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	opts.ServerPresent = fs.Changed("server")
 	opts.RepeatPresent = fs.Changed("repeat")
+	opts.JobsPresent = fs.Changed("jobs")
 
 	if opts.Help {
 		printHelp(stdout, fs)

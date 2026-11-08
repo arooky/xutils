@@ -43,6 +43,8 @@ type Lookups struct {
 	Addr     LookupAddrFunc
 	SOA      LookupSOAFunc
 	Exchange ExchangeFunc
+	// Now 可注入时钟；nil 时用 time.Now。生产路径不设置，测试用来锁死 elapsed。
+	Now func() time.Time
 }
 
 // Options 是一次查找的输入。

@@ -296,6 +296,25 @@ func ParseRepeat(raw string) (int, *Error) {
 	return n, nil
 }
 
+// ParseJobs 解析 --jobs：十进制整数且在 1–64。空串非法（调用方仅在 flag 出现后调用）。
+func ParseJobs(raw string) (int, *Error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return 0, &Error{
+			Code:    CodeInvalidInput,
+			Message: "--jobs 不能为空",
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > 64 {
+		return 0, &Error{
+			Code:    CodeInvalidInput,
+			Message: fmt.Sprintf("--jobs 必须是 1–64 的整数，得到 %s", raw),
+		}
+	}
+	return n, nil
+}
+
 // LookupKind 是 -v 查找摘要里的查询族：ip / ip4 / ip6 / mx / txt / ns / cname / ptr / soa。
 func LookupKind(types []string) string {
 	if len(types) == 1 {

@@ -56,7 +56,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.10.2" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.11.0" {
 		t.Errorf("--version = %q", got)
 	}
 }

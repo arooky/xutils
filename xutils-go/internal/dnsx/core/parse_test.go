@@ -318,3 +318,21 @@ func TestPtrQueryNameAndArpaToIP(t *testing.T) {
 		t.Fatalf("arpa LookupAddr：%q", PtrLookupAddr("1.0.0.127.in-addr.arpa."))
 	}
 }
+
+func TestParseJobs(t *testing.T) {
+	t.Parallel()
+	for _, raw := range []string{"1", "64", "04", " 8 "} {
+		n, err := ParseJobs(raw)
+		if err != nil {
+			t.Fatalf("%q → %v", raw, err)
+		}
+		if raw == "1" && n != 1 || raw == "64" && n != 64 || raw == "04" && n != 4 || raw == " 8 " && n != 8 {
+			t.Fatalf("%q → %d", raw, n)
+		}
+	}
+	for _, raw := range []string{"", "0", "65", "abc", "-3", "1.5", "+"} {
+		if _, err := ParseJobs(raw); err == nil || err.Code != CodeInvalidInput {
+			t.Fatalf("%q 应 invalid_input，得到 %v", raw, err)
+		}
+	}
+}

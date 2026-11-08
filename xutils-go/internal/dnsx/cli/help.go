@@ -10,7 +10,7 @@ const helpHeader = `dnsx — 一次 DNS 解析解释器
 --cname 缺省关：A/AAAA 且 --server 时列出 Answer 中的 CNAME 链。
 --repeat <n> 缺省不加：连续查 n 次（n≥2）并比较各次 RDATA 是否一致。
 --ttl 缺省不加：--server 通道把每条所求类型 RR 的 TTL 秒写入输出；无 --server 则用法错误。
-位置参数恰好为 - 时，从 stdin 逐行读取显式名字并串行查询。
+位置参数恰好为 - 时，从 stdin 逐行读取显式名字并查询。默认串行；--jobs <n> 最多 n 个名字同时查询，输出仍按输入顺序。
 不是 dig/nslookup 全家桶；立刻查询并给出退出码。
 
 用法：
@@ -26,7 +26,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.10.2","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.11.0","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost
@@ -96,16 +96,20 @@ const helpExamples = `示例：
   dnsx --repeat 2 -
   #   与显式 --repeat 或 --compare-system 互斥，退出码 2；不读 stdin
 
+  # stdin 批量有界并发（缺省 1，即串行；输出仍按输入顺序）
+  dnsx --jobs 4 --type A -
+  #   最多 4 个名字同时查询；不传 --jobs 或 --jobs 1 时与串行字节相同
+
 退出码：
   0 至少一条所求类型记录；比较 / --repeat 时集合相同；批量时每个名字都成功
   1 无记录或查找失败；比较 / --repeat 时集合不同；批量聚合时 1 盖过 4；stdin/stdout I/O 错误（io_error）
-  2 用法错误（未知 flag、缺参数、--timeout ≤ 0、无 --server 却 --compare-system、无 --server 却 --ttl、--repeat 与 --compare-system 同用、批量与显式 --repeat 或 --compare-system 同用）
-  3 输入无效（duration / --type / 主机名 / --server / --repeat 无法解析；主机名含 Unicode 空白；stdin 全空或坏行）
+  2 用法错误（未知 flag、缺参数、--timeout ≤ 0、无 --server 却 --compare-system、无 --server 却 --ttl、--repeat 与 --compare-system 同用、批量与显式 --repeat 或 --compare-system 同用、单名字查询却显式 --jobs）
+  3 输入无效（duration / --type / 主机名 / --server / --repeat / --jobs 无法解析或 --jobs 不在 1–64；主机名含 Unicode 空白；stdin 全空或坏行）
   4 NXDOMAIN（名字不存在；比较 / --repeat 不因 NXDOMAIN 返回 4；批量时没有 1 或 124 才取 4）
-  124 查找撞上 --timeout 墙钟（批量任一名字超时则总退出码 124）。取消进行中的查询不改记为 124
-  130 收到 SIGINT，停止查找（批量不再查询后续名字）
-  143 收到 SIGTERM，停止查找（批量不再查询后续名字）
-  stdout 断管走写失败（退出码 1，stderr 说明 io_error），不用信号 141 结束；已开始的批量不再查询后续名字
+  124 查找撞上 --timeout 墙钟（批量任一名字超时则总退出码 124；每个名字从自己开始查询时计时）。取消进行中的查询不改记为 124
+  130 收到 SIGINT，停止查找（批量停止派发，取消在途查询，只保留已写出的连续前缀）
+  143 收到 SIGTERM，停止查找（批量停止派发，取消在途查询，只保留已写出的连续前缀）
+  stdout 断管走写失败（退出码 1，stderr 说明 io_error），不用信号 141 结束；已开始的批量取消剩余查询
   批量读取或预校验失败后的错误写出同样如此，返回前恢复默认处置；此时不发 DNS。stdout 正常时全空或坏行仍是 3，读取失败仍是 1
 
 `
