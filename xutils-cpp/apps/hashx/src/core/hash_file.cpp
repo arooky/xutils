@@ -40,8 +40,8 @@ FileHash fail(std::string_view path, int exit_code, std::string_view code, std::
     return h;
 }
 
-FileHash from_stream(std::istream& in, std::string_view path, Algorithm algorithm) {
-    auto d = digest_stream(in, algorithm);
+FileHash from_stream(std::istream& in, std::string_view path, Algorithm algorithm, const ByteProgress& progress) {
+    auto d = digest_stream(in, algorithm, progress);
     if (!d.ok) {
         return fail(path, kExitNo, "io_error", d.error_message);
     }
@@ -56,7 +56,7 @@ FileHash from_stream(std::istream& in, std::string_view path, Algorithm algorith
 
 }  // namespace
 
-FileHash hash_file_path(std::string_view utf8_path, Algorithm algorithm) {
+FileHash hash_file_path(std::string_view utf8_path, Algorithm algorithm, const ByteProgress& progress) {
     const auto info = inspect_path(utf8_path);
     if (info.kind == PathKind::Empty || info.kind == PathKind::NotRegular) {
         return fail(utf8_path, kExitInvalid, "invalid_input", info.message);
@@ -80,14 +80,14 @@ FileHash hash_file_path(std::string_view utf8_path, Algorithm algorithm) {
     if (!in) {
         return fail(utf8_path, kExitPermission, "permission_denied", "无法读取：" + std::string(utf8_path));
     }
-    return from_stream(in, utf8_path, algorithm);
+    return from_stream(in, utf8_path, algorithm, progress);
 }
 
-FileHash hash_stdin(Algorithm algorithm) {
+FileHash hash_stdin(Algorithm algorithm, const ByteProgress& progress) {
 #ifdef _WIN32
     _setmode(_fileno(stdin), _O_BINARY);
 #endif
-    return from_stream(std::cin, "-", algorithm);
+    return from_stream(std::cin, "-", algorithm, progress);
 }
 
 }  // namespace hashx::core

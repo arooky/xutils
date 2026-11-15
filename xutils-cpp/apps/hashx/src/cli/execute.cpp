@@ -71,21 +71,37 @@ output::FileEntry to_entry(const core::FileHash& h) {
     return e;
 }
 
+std::string progress_path(const std::string& path) {
+    auto native = core::utf8_to_path(path);
+    if (native.is_absolute()) {
+        std::error_code ec;
+        const auto cwd = std::filesystem::current_path(ec);
+        auto relative = ec ? std::filesystem::path{} : native.lexically_relative(cwd);
+        native = relative.empty() ? native.filename() : std::move(relative);
+    }
+    const auto bytes = native.generic_u8string();
+    return {reinterpret_cast<const char*>(bytes.data()), bytes.size()};
+}
+
 void maybe_verbose_file(const GlobalOptions& opts, const core::FileHash& h,
                         std::chrono::steady_clock::duration elapsed) {
     if (opts.quiet || opts.verbose <= 0 || opts.json) {
         return;
     }
+    if (opts.clear_progress) {
+        opts.clear_progress();
+    }
+    auto& err = opts.diagnostics ? *opts.diagnostics : std::cerr;
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count();
-    std::cerr << "hashx: " << h.path;
+    err << "hashx: " << h.path;
     if (h.size) {
-        std::cerr << " size=" << *h.size;
+        err << " size=" << *h.size;
     }
-    std::cerr << " " << ms << "ms";
+    err << " " << ms << "ms";
     if (opts.verbose >= 2 && h.size) {
-        std::cerr << " hashed=" << *h.size << "B";
+        err << " hashed=" << *h.size << "B";
     }
-    std::cerr << '\n';
+    err << '\n';
 }
 
 }  // namespace
@@ -95,9 +111,20 @@ output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::s
     report.algorithm = canon_algo(opts.algorithm);
     const auto algo = require_algo(opts.algorithm);
     int max_exit = core::kExitOk;
+    std::optional<std::uint64_t> total = 0;
+    if (opts.progress_callback) {
+        for (const auto& p : paths) {
+            core::add_total(total, p == "-" ? std::nullopt
+                : core::regular_file_size(core::utf8_to_path(p)));
+        }
+    }
+    core::ProgressTracker progress(opts.progress_callback, paths.size(), total);
     for (const auto& p : paths) {
         const auto t0 = std::chrono::steady_clock::now();
-        core::FileHash hashed = (p == "-") ? core::hash_stdin(algo) : core::hash_file_path(p, algo);
+        const auto callback = progress.begin(opts.progress_callback ? progress_path(p) : p);
+        core::FileHash hashed = (p == "-") ? core::hash_stdin(algo, callback)
+                                           : core::hash_file_path(p, algo, callback);
+        progress.finish();
         maybe_verbose_file(opts, hashed, std::chrono::steady_clock::now() - t0);
         max_exit = std::max(max_exit, hashed.exit_code);
         report.files.push_back(to_entry(hashed));
@@ -171,8 +198,19 @@ output::CompareReport exec_compare(const GlobalOptions& opts, const std::string&
         return report;
     };
 
+    std::optional<std::uint64_t> total = 0;
+    if (opts.progress_callback) {
+        for (const auto& p : {left, right}) {
+            core::add_total(total, p == "-" ? std::nullopt
+                : core::regular_file_size(core::utf8_to_path(p)));
+        }
+    }
+    core::ProgressTracker progress(opts.progress_callback, 2, total);
     auto hash_side = [&](const std::string& p) {
-        return (p == "-") ? core::hash_stdin(algo) : core::hash_file_path(p, algo);
+        const auto callback = progress.begin(opts.progress_callback ? progress_path(p) : p);
+        auto hashed = (p == "-") ? core::hash_stdin(algo, callback) : core::hash_file_path(p, algo, callback);
+        progress.finish();
+        return hashed;
     };
 
     auto inspect_fail = [&](const std::string& p, const core::PathInfo& info) {
@@ -242,7 +280,7 @@ output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::strin
         report.error = output::ErrorInfo{"invalid_exclude", *bad};
         return report;
     }
-    const auto walked = core::walk_manifest(root, require_algo(opts.algorithm), follow, exclude);
+    const auto walked = core::walk_manifest(root, require_algo(opts.algorithm), follow, exclude, opts.progress_callback);
     report.exit_code = walked.exit_code;
     report.root = walked.root;
     for (const auto& f : walked.files) {
@@ -381,6 +419,14 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
     namespace fs = std::filesystem;
     const auto root_path = core::utf8_to_path(report.root);
 
+    std::optional<std::uint64_t> total = manifest_file == "-" ? std::nullopt
+                                                           : std::optional<std::uint64_t>(0);
+    if (opts.progress_callback && total) {
+        for (const auto& item : parsed.report.files) {
+            core::add_total(total, core::regular_file_size(root_path / core::utf8_to_path(item.path)));
+        }
+    }
+    core::ProgressTracker progress(opts.progress_callback, parsed.report.files.size(), total);
     for (const auto& item : parsed.report.files) {
         output::VerifyFileJson row;
         row.path = item.path;
@@ -394,7 +440,8 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
 #else
         const std::string open_utf8 = actual_path.string();
 #endif
-        const auto hashed = core::hash_file_path(open_utf8, algo);
+        const auto hashed = core::hash_file_path(open_utf8, algo, progress.begin(item.path));
+        progress.finish();
         if (!hashed.ok) {
             if (hashed.exit_code == core::kExitNotFound) {
                 row.status = "missing";
@@ -456,7 +503,7 @@ output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::s
         report.error = output::ErrorInfo{"invalid_exclude", *bad};
         return report;
     }
-    const auto walked = core::find_duplicates(root, require_algo(opts.algorithm), quick, exclude);
+    const auto walked = core::find_duplicates(root, require_algo(opts.algorithm), quick, exclude, opts.progress_callback);
     report.exit_code = walked.exit_code;
     report.root = walked.root;
     report.quick = walked.quick;
@@ -487,7 +534,7 @@ output::DiffReport exec_diff(const GlobalOptions& opts, const std::string& left,
         report.error = output::ErrorInfo{"invalid_exclude", *bad};
         return report;
     }
-    const auto walked = core::diff_trees(left, right, require_algo(opts.algorithm), exclude);
+    const auto walked = core::diff_trees(left, right, require_algo(opts.algorithm), exclude, opts.progress_callback);
     report.exit_code = walked.exit_code;
     report.left = walked.left;
     report.right = walked.right;

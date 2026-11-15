@@ -62,6 +62,11 @@ inline constexpr std::string_view kExampleHashFiles0From = "hashx hash --files0-
 inline constexpr std::string_view kExampleHashFiles0FromStdin =
     "printf '%s\\0' samples/fixtures/tree/src/main.cpp | hashx hash --files0-from -";
 
+inline constexpr std::string_view kExampleCompletion = "hashx completion bash";
+inline constexpr std::string_view kExampleMan = "hashx man";
+inline constexpr std::string_view kExampleProgress =
+    "hashx hash --progress samples/fixtures/tree/src/main.cpp";
+
 inline constexpr std::string_view kHelpUsageCommand =
     "用法错误且 --json：command 为已识别的子命令；尚未识别子命令时为 hashx。result 为 null，不读取文件。";
 
@@ -90,6 +95,12 @@ inline constexpr std::string_view kHelpFooter = R"(
   echo samples/fixtures/tree/src/main.cpp | hashx hash --files-from -
   hashx hash --files0-from paths0.txt
   printf '%s\0' samples/fixtures/tree/src/main.cpp | hashx hash --files0-from -
+  hashx completion bash
+  hashx man
+  hashx hash --progress samples/fixtures/tree/src/main.cpp
+
+--progress：仅六个数据命令；stderr 为 TTY 且非 quiet 时单行显示，至多 10Hz；可与 --json 同用。
+stdin 总量未知时仅显示已读字节；结束及其他诊断前清行。completion/man 只输出静态 LF 文本，不支持 --json。
 
 用法错误且 --json：command 为已识别的子命令；尚未识别子命令时为 hashx。result 为 null，不读取文件。
 

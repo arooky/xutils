@@ -533,12 +533,43 @@ struct WinListingLock {
 
 }  // namespace
 
-TEST_CASE("hashx -V 输出 hashx 0.11.1") {
+TEST_CASE("静态工件进程 stdout 为 LF，stderr 为空") {
+    for (const auto& shell : {"bash", "zsh", "pwsh"}) {
+        const auto r = run_hashx({"completion", shell});
+        REQUIRE(r.exit_code == 0);
+        REQUIRE_FALSE(r.out.empty());
+        CHECK(r.out.back() == '\n');
+        CHECK(r.out.find('\r') == std::string::npos);
+        CHECK(r.err.empty());
+    }
+    const auto man = run_hashx({"man"});
+    REQUIRE(man.exit_code == 0);
+    CHECK(man.out.starts_with(".TH HASHX 1"));
+    CHECK(man.out.find(HASHX_VERSION) != std::string::npos);
+    CHECK(man.out.find('\r') == std::string::npos);
+    CHECK(man.err.empty());
+    CHECK(run_hashx({"completion", "fish"}).exit_code == 2);
+}
+
+TEST_CASE("新增 help 示例都实际执行") {
+    const auto help = run_hashx({"--help"});
+    for (auto example : {hashx::cli::kExampleCompletion, hashx::cli::kExampleMan, hashx::cli::kExampleProgress}) {
+        CHECK(help.out.find(example) != std::string::npos);
+    }
+    CHECK(run_hashx({"completion", "bash"}).exit_code == 0);
+    CHECK(run_hashx({"man"}).exit_code == 0);
+    const auto result = run_hashx({"hash", "--progress", "samples/fixtures/tree/src/main.cpp"});
+    REQUIRE(result.exit_code == 0);
+    CHECK(result.err.empty());
+    CHECK(result.out == run_hashx({"hash", "samples/fixtures/tree/src/main.cpp"}).out);
+}
+
+TEST_CASE("hashx -V 输出当前版本") {
     const auto r = run_hashx({"-V"});
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx 0.11.1") != std::string::npos);
+    CHECK(out.find("hashx " HASHX_VERSION) != std::string::npos);
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {
@@ -592,7 +623,7 @@ TEST_CASE("--json 无子命令 → usage_error envelope") {
     REQUIRE_FALSE(r.out.empty());
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "hashx");
-    CHECK(j["version"] == "0.11.1");
+    CHECK(j["version"] == HASHX_VERSION);
     CHECK(j["command"] == "hashx");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -1212,7 +1243,7 @@ TEST_CASE("§2.8 示例 9：duplicates 夹具无重复组") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "duplicates");
-    CHECK(j["version"] == "0.11.1");
+    CHECK(j["version"] == HASHX_VERSION);
     CHECK(j["result"]["groups"].is_array());
     CHECK(j["result"]["groups"].empty());
     CHECK(j["result"]["group_count"].get<int>() == 0);
@@ -1296,7 +1327,7 @@ TEST_CASE("§2.9 示例 11：diff 夹具 tree 对自身无差异") {
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
     CHECK(j["command"] == "diff");
-    CHECK(j["version"] == "0.11.1");
+    CHECK(j["version"] == HASHX_VERSION);
     CHECK(j["result"]["added"].is_array());
     CHECK(j["result"]["added"].empty());
     CHECK(j["result"]["removed"].empty());
@@ -1383,7 +1414,7 @@ TEST_CASE("§2.9 示例 13：hash --algorithm blake3 夹具 main.cpp") {
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.11.1");
+    CHECK(j["version"] == HASHX_VERSION);
     CHECK(j["result"]["algorithm"] == "blake3");
     CHECK(j["result"]["files"][0]["hash"] == kMainBlake3);
 
@@ -1930,7 +1961,7 @@ TEST_CASE("§2.9 示例 14：manifest --exclude docs 剪枝") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.11.1");
+    CHECK(j["version"] == HASHX_VERSION);
     CHECK(j["result"]["schema"] == "hashx/manifest/v1");
     CHECK_FALSE(j["result"].contains("exclude"));
     CHECK(contains_path(j["result"]["files"], "src/main.cpp"));
@@ -2290,7 +2321,7 @@ TEST_CASE("§2.9 示例 18：verify - 同时检查生产者与消费者退出码
     CHECK(json.exit_code == 0);
     const auto j = nlohmann::json::parse(json.out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.11.1");
+    CHECK(j["version"] == HASHX_VERSION);
     CHECK(j["result"]["manifest"] == "-");
     CHECK(j["result"]["matched"].get<int>() > 0);
 

@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 
 #include <blake3.h>
@@ -39,7 +40,7 @@ std::string to_hex_lower(const unsigned char* data, unsigned int len) {
 
 }  // namespace
 
-Digest digest_stream(std::istream& in, Algorithm algorithm) {
+Digest digest_stream(std::istream& in, Algorithm algorithm, const ByteProgress& progress) {
     Digest result;
     std::array<char, 64 * 1024> buf{};
 
@@ -52,6 +53,9 @@ Digest digest_stream(std::istream& in, Algorithm algorithm) {
             if (n > 0) {
                 result.bytes += static_cast<std::uint64_t>(n);
                 blake3_hasher_update(&hasher, buf.data(), static_cast<size_t>(n));
+                if (progress) {
+                    progress(result.bytes);
+                }
             }
         }
         if (in.bad()) {
@@ -66,13 +70,12 @@ Digest digest_stream(std::istream& in, Algorithm algorithm) {
     }
 
     const EVP_MD* md = evp_for(algorithm);
-    EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     if (ctx == nullptr) {
         result.error_message = "无法创建哈希上下文";
         return result;
     }
-    if (EVP_DigestInit_ex(ctx, md, nullptr) != 1) {
-        EVP_MD_CTX_free(ctx);
+    if (EVP_DigestInit_ex(ctx.get(), md, nullptr) != 1) {
         result.error_message = "无法初始化哈希算法";
         return result;
     }
@@ -82,27 +85,26 @@ Digest digest_stream(std::istream& in, Algorithm algorithm) {
         const auto n = in.gcount();
         if (n > 0) {
             result.bytes += static_cast<std::uint64_t>(n);
-            if (EVP_DigestUpdate(ctx, buf.data(), static_cast<size_t>(n)) != 1) {
-                EVP_MD_CTX_free(ctx);
+            if (progress) {
+                progress(result.bytes);
+            }
+            if (EVP_DigestUpdate(ctx.get(), buf.data(), static_cast<size_t>(n)) != 1) {
                 result.error_message = "哈希更新失败";
                 return result;
             }
         }
     }
     if (in.bad()) {
-        EVP_MD_CTX_free(ctx);
         result.error_message = "读取输入失败";
         return result;
     }
 
     std::array<unsigned char, EVP_MAX_MD_SIZE> out{};
     unsigned int out_len = 0;
-    if (EVP_DigestFinal_ex(ctx, out.data(), &out_len) != 1) {
-        EVP_MD_CTX_free(ctx);
+    if (EVP_DigestFinal_ex(ctx.get(), out.data(), &out_len) != 1) {
         result.error_message = "哈希结束失败";
         return result;
     }
-    EVP_MD_CTX_free(ctx);
 
     result.ok = true;
     result.hex = to_hex_lower(out.data(), out_len);

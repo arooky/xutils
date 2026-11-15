@@ -33,6 +33,6 @@ void sort_duplicate_groups(std::vector<DuplicateGroup>& groups);
 // quick：先拒绝指向非普通文件的符号链接，再按 size 分桶，同 size 才哈希。读文件是 I/O。
 // exclude 命中的文件不参与分桶和哈希；命中的目录整棵剪枝。
 DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, bool quick,
-                               std::span<const std::string> exclude = {});
+                               std::span<const std::string> exclude = {}, const ProgressCallback& progress = {});
 
 }  // namespace hashx::core

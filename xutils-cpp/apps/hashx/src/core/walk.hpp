@@ -2,6 +2,7 @@
 
 #include "algorithm.hpp"
 #include "exit_codes.hpp"
+#include "progress.hpp"
 
 #include <cstdint>
 #include <span>
@@ -50,8 +51,23 @@ struct ListedFiles {
 ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow = false,
                                   std::span<const std::string> exclude = {});
 
+struct ManifestInput {
+    std::string path;
+    std::string open_path;
+};
+
+struct ManifestPlan {
+    ManifestWalk report;
+    std::vector<ManifestInput> inputs;
+    std::optional<std::uint64_t> total_bytes;
+};
+
+ManifestPlan prepare_manifest(std::string_view root_utf8, bool follow, std::span<const std::string> exclude,
+                              bool measure);
+ManifestWalk hash_manifest(ManifestPlan plan, Algorithm algorithm, ProgressTracker& progress);
+
 // 单文件 root 是扫描根，不参与 exclude。
 ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool follow = false,
-                           std::span<const std::string> exclude = {});
+                           std::span<const std::string> exclude = {}, const ProgressCallback& progress = {});
 
 }  // namespace hashx::core

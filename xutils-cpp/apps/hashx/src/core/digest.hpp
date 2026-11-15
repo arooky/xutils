@@ -1,6 +1,7 @@
 #pragma once
 
 #include "algorithm.hpp"
+#include "progress.hpp"
 
 #include <cstdint>
 #include <istream>
@@ -16,6 +17,6 @@ struct Digest {
 };
 
 // 流式读取 in（二进制语义），按块喂给 OpenSSL EVP（md5/sha*）或 blake3_hasher。调用方负责把文件以 binary 打开。
-Digest digest_stream(std::istream& in, Algorithm algorithm);
+Digest digest_stream(std::istream& in, Algorithm algorithm, const ByteProgress& progress = {});
 
 }  // namespace hashx::core

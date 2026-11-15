@@ -2,6 +2,7 @@
 
 #include "algorithm.hpp"
 #include "exit_codes.hpp"
+#include "progress.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -20,8 +21,8 @@ struct FileHash {
     int exit_code = kExitOk;
 };
 
-FileHash hash_file_path(std::string_view utf8_path, Algorithm algorithm);
-FileHash hash_stdin(Algorithm algorithm);
+FileHash hash_file_path(std::string_view utf8_path, Algorithm algorithm, const ByteProgress& progress = {});
+FileHash hash_stdin(Algorithm algorithm, const ByteProgress& progress = {});
 
 const char* kind_error_code(int exit_code) noexcept;
 

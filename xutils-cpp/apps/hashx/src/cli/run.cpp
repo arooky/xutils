@@ -7,6 +7,15 @@
 #include "core/exit_codes.hpp"
 #include "output/envelope.hpp"
 #include "version.hpp"
+#include "docs/artifacts.hpp"
+#include "output/progress.hpp"
+
+#include <cstdio>
+#include <utility>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 #include <CLI/CLI.hpp>
 
@@ -64,10 +73,6 @@ std::string recognized_command(const CLI::App& app) {
 
 int run(int argc, char** argv) {
     configure_stdio_utf8();
-
-    GlobalOptions opts;
-    int exit_code = core::kExitOk;
-
 #ifdef _WIN32
     (void)argc;
     (void)argv;
@@ -83,6 +88,24 @@ int run(int argc, char** argv) {
         argv_u8.emplace_back(argv[i] != nullptr ? argv[i] : "");
     }
 #endif
+    return run_arguments(std::move(argv_u8), std::cout, std::cerr,
+                         output::stderr_is_tty(), output::stderr_columns());
+}
+
+int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostream& err,
+                  bool tty, std::size_t columns, output::ProgressDisplay::Now now,
+                  const std::function<void(const CLI::App&)>& inspect) {
+    GlobalOptions opts;
+    opts.diagnostics = &err;
+    int exit_code = core::kExitOk;
+    output::ProgressDisplay progress(err, tty, columns, std::move(now));
+    auto start_progress = [&]() {
+        progress.enable(opts.progress, opts.quiet);
+        if (opts.progress && tty && !opts.quiet) {
+            opts.progress_callback = [&](const core::ProgressEvent& event) { progress.update(event); };
+            opts.clear_progress = [&] { progress.clear(); };
+        }
+    };
     for (size_t i = 1; i < argv_u8.size(); ++i) {
         if (argv_u8[i] == "--") {
             break;
@@ -124,7 +147,9 @@ int run(int argc, char** argv) {
     hash_paths_opt->excludes(files_from_opt);
     hash_paths_opt->excludes(files0_from_opt);
     files_from_opt->excludes(files0_from_opt);
+    hash->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
     hash->callback([&]() {
+        start_progress();
         output::HashReport report;
         if (files0_from_opt->count() > 0) {
             report = exec_hash_files0_from(opts, hash_files0_from);
@@ -137,7 +162,8 @@ int run(int argc, char** argv) {
         } else {
             report = exec_hash(opts, hash_paths);
         }
-        output::write_hash(std::cout, std::cerr, report, render_opts(opts));
+        progress.clear();
+        output::write_hash(out, err, report, render_opts(opts));
         exit_code = report.exit_code;
     });
 
@@ -148,9 +174,12 @@ int run(int argc, char** argv) {
     compare->add_option("path-a", compare_left, "左侧文件")->required();
     compare->add_option("path-b", compare_right, "右侧文件")->required();
     compare->add_flag("--fast", compare_fast, "size 不同则不再哈希");
+    compare->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
     compare->callback([&]() {
+        start_progress();
         auto report = exec_compare(opts, compare_left, compare_right, compare_fast);
-        output::write_compare(std::cout, std::cerr, report, render_opts(opts));
+        progress.clear();
+        output::write_compare(out, err, report, render_opts(opts));
         exit_code = report.exit_code;
     });
 
@@ -163,9 +192,12 @@ int run(int argc, char** argv) {
     manifest->add_option("--exclude", manifest_exclude, "排除匹配 glob 的相对路径（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    manifest->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
     manifest->callback([&]() {
+        start_progress();
         auto report = exec_manifest(opts, manifest_root, manifest_follow, manifest_exclude);
-        output::write_manifest(std::cout, std::cerr, report, render_opts(opts));
+        progress.clear();
+        output::write_manifest(out, err, report, render_opts(opts));
         exit_code = report.exit_code;
     });
 
@@ -180,10 +212,13 @@ int run(int argc, char** argv) {
     verify->add_option("--exclude", verify_exclude, "与 --strict 同用，过滤多余文件扫描（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    verify->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
     verify->callback([&]() {
+        start_progress();
         auto report =
             exec_verify(opts, verify_file, verify_root, root_opt->count() > 0, verify_strict, verify_exclude);
-        output::write_verify(std::cout, std::cerr, report, render_opts(opts));
+        progress.clear();
+        output::write_verify(out, err, report, render_opts(opts));
         exit_code = report.exit_code;
     });
 
@@ -196,9 +231,12 @@ int run(int argc, char** argv) {
     duplicates->add_option("--exclude", duplicates_exclude, "排除匹配 glob 的相对路径（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    duplicates->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
     duplicates->callback([&]() {
+        start_progress();
         auto report = exec_duplicates(opts, duplicates_root, duplicates_quick, duplicates_exclude);
-        output::write_duplicates(std::cout, std::cerr, report, render_opts(opts));
+        progress.clear();
+        output::write_duplicates(out, err, report, render_opts(opts));
         exit_code = report.exit_code;
     });
 
@@ -211,12 +249,37 @@ int run(int argc, char** argv) {
     diff->add_option("--exclude", diff_exclude, "两侧按同一组 glob 排除（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
+    diff->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
     diff->callback([&]() {
+        start_progress();
         auto report = exec_diff(opts, diff_left, diff_right, diff_exclude);
-        output::write_diff(std::cout, std::cerr, report, render_opts(opts));
+        progress.clear();
+        output::write_diff(out, err, report, render_opts(opts));
         exit_code = report.exit_code;
     });
 
+    auto write_artifact = [&](const std::string& text) {
+        if (opts.json || opts.algorithm_explicit) {
+            throw CLI::ValidationError("completion/man", "不支持 --json 或 --algorithm");
+        }
+#ifdef _WIN32
+        if (&out == &std::cout) {
+            _setmode(_fileno(stdout), _O_BINARY);
+        }
+#endif
+        out << text;
+    };
+    std::string shell;
+    auto* completion = app.add_subcommand("completion", "输出内嵌 shell 补全脚本（LF）");
+    completion->add_option("shell", shell, "bash | zsh | pwsh")
+        ->required()->check(CLI::IsMember({"bash", "zsh", "pwsh"}));
+    completion->callback([&] { write_artifact(docs::completion_script(shell)); });
+    auto* man = app.add_subcommand("man", "输出内嵌 roff 手册页（LF）");
+    man->callback([&] { write_artifact(docs::man_page()); });
+
+    if (inspect) {
+        inspect(app);
+    }
     try {
         std::vector<char*> argv_ptr;
         argv_ptr.reserve(argv_u8.size());
@@ -225,19 +288,20 @@ int run(int argc, char** argv) {
         }
         app.parse(static_cast<int>(argv_ptr.size()), argv_ptr.data());
     } catch (const CLI::CallForHelp&) {
-        std::cout << app.help() << kHelpFooter;
+        out << app.help() << kHelpFooter;
         return core::kExitOk;
     } catch (const CLI::CallForAllHelp&) {
-        std::cout << app.help() << kHelpFooter;
+        out << app.help() << kHelpFooter;
         return core::kExitOk;
     } catch (const CLI::CallForVersion&) {
-        std::cout << "hashx " << hashx::kToolVersion << '\n';
+        out << "hashx " << hashx::kToolVersion << '\n';
         return core::kExitOk;
     } catch (const CLI::ParseError& e) {
-        if (opts.json) {
-            output::write_error_envelope(std::cout, recognized_command(app), "usage_error", e.what());
+        progress.clear();
+        if (opts.json && !completion->parsed() && !man->parsed()) {
+            output::write_error_envelope(out, recognized_command(app), "usage_error", e.what());
         } else {
-            std::cerr << "hashx: " << e.what() << '\n';
+            err << "hashx: " << e.what() << '\n';
         }
         return core::kExitUsage;
     }

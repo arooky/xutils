@@ -41,7 +41,7 @@ void sort_duplicate_groups(std::vector<DuplicateGroup>& groups) {
 }
 
 DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, bool quick,
-                               std::span<const std::string> exclude) {
+                               std::span<const std::string> exclude, const ProgressCallback& callback) {
     DuplicatesWalk out;
     out.root = std::string(root_utf8);
     out.quick = quick;
@@ -84,6 +84,18 @@ DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, 
         by_size[*sz].push_back(rel);
     }
 
+    std::uint64_t total_files = 0;
+    std::optional<std::uint64_t> total_bytes = 0;
+    for (const auto& [size, paths] : by_size) {
+        if (quick && paths.size() < 2) {
+            continue;
+        }
+        total_files += paths.size();
+        for (std::size_t i = 0; i < paths.size(); ++i) {
+            add_total(total_bytes, size);
+        }
+    }
+    ProgressTracker progress(callback, total_files, total_bytes);
     std::map<std::string, std::vector<std::string>> by_hash;
     for (const auto& [size, paths] : by_size) {
         if (quick && paths.size() < 2) {
@@ -91,7 +103,8 @@ DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, 
         }
         for (const auto& rel : paths) {
             const auto native = root_path / utf8_to_path(rel);
-            const auto hashed = hash_file_path(path_to_utf8(native), algorithm);
+            const auto hashed = hash_file_path(path_to_utf8(native), algorithm, progress.begin(rel));
+            progress.finish();
             if (!hashed.ok) {
                 const auto code = hashed.error_code.empty() ? std::string("io_error") : hashed.error_code;
                 out.errors.push_back(ManifestSkip{rel, code, hashed.error_message});

@@ -31,7 +31,7 @@ void sort_tree_diff(TreeDiff& diff) {
 }
 
 TreeDiff diff_trees(std::string_view left_utf8, std::string_view right_utf8, Algorithm algorithm,
-                    std::span<const std::string> exclude) {
+                    std::span<const std::string> exclude, const ProgressCallback& callback) {
     TreeDiff out;
     out.left = std::string(left_utf8);
     out.right = std::string(right_utf8);
@@ -43,7 +43,27 @@ TreeDiff diff_trees(std::string_view left_utf8, std::string_view right_utf8, Alg
         return out;
     }
 
-    const auto left_walk = walk_manifest(left_utf8, algorithm, false, exclude);
+    ManifestWalk left_walk;
+    ManifestWalk right_walk;
+    if (callback) {
+        auto left_plan = prepare_manifest(left_utf8, false, exclude, true);
+        if (is_fail_fast(left_plan.report.exit_code)) {
+            out.exit_code = left_plan.report.exit_code;
+            out.top_code = left_plan.report.top_code;
+            out.top_message = left_plan.report.top_message;
+            return out;
+        }
+        auto right_plan = prepare_manifest(right_utf8, false, exclude, true);
+        auto total = left_plan.total_bytes;
+        add_total(total, right_plan.total_bytes);
+        ProgressTracker progress(callback, left_plan.inputs.size() + right_plan.inputs.size(), total);
+        left_walk = hash_manifest(std::move(left_plan), algorithm, progress);
+        if (!is_fail_fast(left_walk.exit_code)) {
+            right_walk = hash_manifest(std::move(right_plan), algorithm, progress);
+        }
+    } else {
+        left_walk = walk_manifest(left_utf8, algorithm, false, exclude);
+    }
     if (is_fail_fast(left_walk.exit_code)) {
         out.exit_code = left_walk.exit_code;
         out.top_code = left_walk.top_code;
@@ -51,7 +71,9 @@ TreeDiff diff_trees(std::string_view left_utf8, std::string_view right_utf8, Alg
         return out;
     }
 
-    const auto right_walk = walk_manifest(right_utf8, algorithm, false, exclude);
+    if (!callback) {
+        right_walk = walk_manifest(right_utf8, algorithm, false, exclude);
+    }
     if (is_fail_fast(right_walk.exit_code)) {
         out.exit_code = right_walk.exit_code;
         out.top_code = right_walk.top_code;

@@ -4644,7 +4644,29 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.11\.1' }
+        -Validate { param($r) $r.StdOut -match 'hashx 0\.12\.0' }
+
+    foreach ($shell in @('bash', 'zsh', 'pwsh')) {
+        Invoke-Case -Name "completion $shell 静态工件" -Exe $Hashx -Expect 0 `
+            -CliArgs @('completion', $shell) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r) $r.StdOut -match 'hashx' -and $r.StdOut -match 'blake3' -and [string]::IsNullOrEmpty($r.StdErr) }
+    }
+    Invoke-Case -Name 'man 静态 roff' -Exe $Hashx -Expect 0 `
+        -CliArgs @('man') -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) $r.StdOut -match '\.TH HASHX' -and $r.StdOut -match '0\.12\.0' -and $r.StdOut -match 'EXIT STATUS' -and [string]::IsNullOrEmpty($r.StdErr) }
+    Invoke-Case -Name 'completion 未知 shell' -Exe $Hashx -Expect 2 `
+        -CliArgs @('completion', 'fish') -RequiresPath $Hashx -SkipReason $HashxSkipReason
+    Invoke-Case -Name 'man 不支持 JSON' -Exe $Hashx -Expect 2 `
+        -CliArgs @('man', '--json') -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) [string]::IsNullOrEmpty($r.StdOut) }
+    Invoke-Case -Name 'progress 重定向静默且 JSON 摘要不变' -Exe $Hashx -Expect 0 `
+        -CliArgs @('hash', '--progress', '--json', $hashxMain) `
+        -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) ($r.StdOut | ConvertFrom-Json).result.files[0].hash -eq $hashxHex -and [string]::IsNullOrEmpty($r.StdErr) }
+    Invoke-Case -Name 'help 含交互功能示例' -Exe $Hashx -Expect 0 `
+        -CliArgs @('--help') -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'hashx completion bash' -and $r.StdOut -match 'hashx man' -and $r.StdOut -match 'hashx hash --progress' }
 
     Invoke-Case -Name 'hash --json --files0-from 缺值 command=hash' -Exe $Hashx -Expect 2 `
         -CliArgs @('hash', '--json', '--files0-from') `

@@ -1,5 +1,5 @@
 # hashx 可执行文件 + 可单测的 core/output 静态库。
-set(HASHX_VERSION_VALUE "0.11.1")
+set(HASHX_VERSION_VALUE "0.12.0")
 
 find_package(blake3 CONFIG REQUIRED)
 
@@ -25,17 +25,20 @@ endif()
 
 add_library(hashx_output STATIC
   src/output/envelope.cpp
+  src/output/progress.cpp
 )
 target_include_directories(hashx_output PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(hashx_output PUBLIC nlohmann_json::nlohmann_json hashx_core)
 
-add_executable(hashx
-  src/main.cpp
+add_library(hashx_cli STATIC
   src/cli/run.cpp
   src/cli/utf8.cpp
   src/cli/execute.cpp
+  src/docs/artifacts.cpp
 )
-target_link_libraries(hashx PRIVATE hashx_core hashx_output CLI11::CLI11)
+target_link_libraries(hashx_cli PUBLIC hashx_core hashx_output CLI11::CLI11)
 if(WIN32)
-  target_link_libraries(hashx PRIVATE shell32)
+  target_link_libraries(hashx_cli PUBLIC shell32)
 endif()
+add_executable(hashx src/main.cpp)
+target_link_libraries(hashx PRIVATE hashx_cli)

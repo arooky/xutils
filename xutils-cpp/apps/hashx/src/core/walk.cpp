@@ -29,8 +29,10 @@ void sort_rel_paths(std::vector<std::string>& paths) {
 
 namespace {
 
-void add_file(ManifestWalk& out, std::string_view display_rel, std::string_view open_path, Algorithm algorithm) {
-    auto hashed = hash_file_path(open_path, algorithm);
+void add_file(ManifestWalk& out, std::string_view display_rel, std::string_view open_path, Algorithm algorithm,
+              ProgressTracker& progress) {
+    auto hashed = hash_file_path(open_path, algorithm, progress.begin(std::string(display_rel)));
+    progress.finish();
     if (!hashed.ok) {
         if (hashed.exit_code == kExitPermission || hashed.exit_code == kExitNo) {
             out.errors.push_back(ManifestSkip{std::string(display_rel), hashed.error_code, hashed.error_message});
@@ -177,15 +179,16 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
     return out;
 }
 
-ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool follow,
-                           std::span<const std::string> exclude) {
-    ManifestWalk out;
+ManifestPlan prepare_manifest(std::string_view root_utf8, bool follow,
+                              std::span<const std::string> exclude, bool measure) {
+    ManifestPlan plan;
+    auto& out = plan.report;
     out.root = std::string(root_utf8);
     if (root_utf8.empty()) {
         out.exit_code = kExitInvalid;
         out.top_code = "invalid_input";
         out.top_message = "路径为空";
-        return out;
+        return plan;
     }
 
     const auto root_path = utf8_to_path(root_utf8);
@@ -196,7 +199,7 @@ ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool
         out.exit_code = perm ? kExitPermission : kExitNotFound;
         out.top_code = perm ? "permission_denied" : "not_found";
         out.top_message = perm ? ("权限不足：" + out.root) : ("路径不存在：" + out.root);
-        return out;
+        return plan;
     }
 
     if (!std::filesystem::is_directory(lst) && !is_directory_link(root_path)) {
@@ -205,50 +208,55 @@ ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool
             out.exit_code = kExitInvalid;
             out.top_code = "invalid_input";
             out.top_message = probed.message;
-            return out;
+            return plan;
         }
-        // 单文件：root 设为父目录，verify 拼接 root/filename 才正确
         auto parent = root_path.parent_path();
         if (parent.empty()) {
             out.root = ".";
         } else {
-#ifdef _WIN32
             auto u8 = parent.u8string();
             out.root = std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
-#else
-            out.root = parent.string();
-#endif
         }
-        const auto name = [&] {
-            auto u8 = root_path.filename().generic_u8string();
-            return std::string(reinterpret_cast<const char*>(u8.data()), u8.size());
-        }();
-        // 单文件是扫描根，不因 --exclude 丢掉用户明确给出的路径。
-        add_file(out, name, root_utf8, algorithm);
-        sort_manifest_files(out.files);
-        return out;
+        auto name = root_path.filename().generic_u8string();
+        plan.inputs.push_back({std::string(reinterpret_cast<const char*>(name.data()), name.size()),
+                               std::string(root_utf8)});
+    } else {
+        const auto listed = list_regular_relpaths(root_utf8, follow, exclude);
+        out.exit_code = listed.exit_code;
+        out.top_code = listed.top_code;
+        out.top_message = listed.top_message;
+        out.errors = listed.errors;
+        for (const auto& rel : listed.paths) {
+            auto u8 = (root_path / utf8_to_path(rel)).u8string();
+            plan.inputs.push_back({rel, std::string(reinterpret_cast<const char*>(u8.data()), u8.size())});
+        }
     }
+    if (measure) {
+        plan.total_bytes = 0;
+        for (const auto& input : plan.inputs) {
+            add_total(plan.total_bytes, regular_file_size(utf8_to_path(input.open_path)));
+        }
+    }
+    return plan;
+}
 
-    const auto listed = list_regular_relpaths(root_utf8, follow, exclude);
-    out.exit_code = listed.exit_code;
-    out.top_code = listed.top_code;
-    out.top_message = listed.top_message;
-    out.errors = listed.errors;
-    for (const auto& rel : listed.paths) {
-        const auto native = root_path / utf8_to_path(rel);
-#ifdef _WIN32
-        auto u8 = native.u8string();
-        const std::string open_utf8(reinterpret_cast<const char*>(u8.data()), u8.size());
-#else
-        const std::string open_utf8 = native.string();
-#endif
-        add_file(out, rel, open_utf8, algorithm);
+ManifestWalk hash_manifest(ManifestPlan plan, Algorithm algorithm, ProgressTracker& progress) {
+    auto& out = plan.report;
+    for (const auto& input : plan.inputs) {
+        add_file(out, input.path, input.open_path, algorithm, progress);
     }
     sort_manifest_files(out.files);
     if (!out.errors.empty() && out.exit_code == kExitOk) {
         out.exit_code = kExitNo;
     }
-    return out;
+    return std::move(out);
+}
+
+ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool follow,
+                           std::span<const std::string> exclude, const ProgressCallback& callback) {
+    auto plan = prepare_manifest(root_utf8, follow, exclude, static_cast<bool>(callback));
+    ProgressTracker progress(callback, plan.inputs.size(), plan.total_bytes);
+    return hash_manifest(std::move(plan), algorithm, progress);
 }
 
 }  // namespace hashx::core

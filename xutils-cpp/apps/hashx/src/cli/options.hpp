@@ -1,5 +1,8 @@
 #pragma once
 
+#include "core/progress.hpp"
+
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -12,6 +15,10 @@ struct GlobalOptions {
     int verbose = 0;
     std::string algorithm = "sha256";
     bool algorithm_explicit = false;
+    bool progress = false;
+    core::ProgressCallback progress_callback;
+    std::function<void()> clear_progress;
+    std::ostream* diagnostics = nullptr;
 };
 
 #ifdef _WIN32
