@@ -11,7 +11,7 @@ _headx_complete() {
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
     prev="${COMP_WORDS[COMP_CWORD-1]}"
-    local flags="--json -q --quiet -v --verbose --no-color --entries --chunks --pe --sections --custom-names --load-commands --macho-links --hex -h --help -V --version"
+    local flags="--json -q --quiet -v --verbose --no-color --entries --chunks --pe --sections --custom-names --load-commands --macho-links --pe-links --hex -h --help -V --version"
     local i cmd=""
     for ((i = 1; i < COMP_CWORD; i++)); do
         case "${COMP_WORDS[i]}" in
@@ -58,6 +58,7 @@ _headx() {
         '--custom-names[读取 wasm 自定义节名称]'
         '--load-commands[列出 thin Mach-O load command]'
         '--macho-links[列出依赖库、install name 与 rpath]'
+        '--pe-links[列出 PE delay-load DLL 与导出摘要、名称]'
         '--hex[预览已读原始前缀]:N:(16 32 64 256 4096)'
         '(-h --help)'{-h,--help}'[帮助]'
         '(-V --version)'{-V,--version}'[版本]'
@@ -85,7 +86,7 @@ Register-ArgumentCompleter -Native -CommandName headx -ScriptBlock {
     $flags = @(
         '--json','-q','--quiet','-v','--verbose','--no-color',
         '--entries','--chunks','--pe','--sections','--custom-names',
-        '--load-commands','--macho-links','--hex','-h','--help','-V','--version'
+        '--load-commands','--macho-links','--pe-links','--hex','-h','--help','-V','--version'
     )
     $texts = @($commandAst.CommandElements | ForEach-Object { $_.Extent.Text } | Select-Object -Skip 1)
     $sub = $null

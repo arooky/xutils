@@ -916,6 +916,26 @@ void attach_pe_deep(output::FileReport& report, std::istream& in, std::span<cons
     }
 }
 
+void attach_pe_links(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
+                     std::optional<std::uint64_t> file_size, bool can_seek, bool want_links) {
+    if (!want_links || !report.pe || !report.kind || *report.kind != "pe") {
+        return;
+    }
+    PeLinksList listed;
+    if (can_seek) {
+        if (const auto size = resolve_stream_size(in, file_size)) {
+            listed = list_pe_links(in, prefix, *size);
+        }
+    } else {
+        listed = list_pe_links(prefix);
+    }
+    report.pe->delay_imports = std::move(listed.delay_imports);
+    report.pe->exports = std::move(listed.exports);
+    if (report.bytes_read) {
+        *report.bytes_read += listed.extra_bytes_read;
+    }
+}
+
 void attach_wasm_sections(output::FileReport& report, std::istream& in, std::span<const unsigned char> prefix,
                           std::optional<std::uint64_t> file_size, bool can_seek, bool custom_names) {
     if (!report.kind || *report.kind != "wasm" || !report.wasm) {
@@ -1075,6 +1095,7 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
                         if (report.kind && *report.kind == "pe") {
                             report.bytes_read = static_cast<std::uint64_t>(buf.size()) + static_cast<std::uint64_t>(got);
                             attach_optional_lists(report, in, compact, file_size, can_seek, flags);
+                            attach_pe_links(report, in, buf, file_size, can_seek, flags.list_pe_links);
                             // hex 用 seek 之前的原始缓冲，不用改写 e_lfanew 后的 compact。
                             attach_hex_prefix(report, buf, flags);
                             return report;
@@ -1087,6 +1108,7 @@ output::FileReport inspect_stream(std::istream& in, std::string_view path, std::
 
     auto report = sniff_prefix(path, buf, file_size, std::move(modified));
     attach_optional_lists(report, in, buf, file_size, can_seek, flags);
+    attach_pe_links(report, in, buf, file_size, can_seek, flags.list_pe_links);
     attach_hex_prefix(report, buf, flags);
     return report;
 }

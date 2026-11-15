@@ -63,6 +63,14 @@ JSON 保留 timestamp 与版本的原始 uint32；人类轨把版本格式化成
 .B \-\-macho\-links
 列出 thin Mach-O 依赖库、install name 与 rpath。fat 的 links 为空数组。非 Mach-O 忽略。
 .TP
+.B \-\-pe\-links
+列出 PE delay-load DLL 与导出表摘要、导出名。非 PE 忽略，可单用或与 \-\-pe 同用。
+不解析导入符号、bound import、forwarder 目标、地址或序号表。
+名称至多扫描 4097 字节（含 NUL），正文严格 UTF-8，单文件名称扫描预算 1 MiB，失败扫描也计入。
+至多 100000 个 delay 描述符与 100000 个导出名，截断或名称失败保留已解析部分，取不到为 null，退出码仍为 0。
+stdin 只用已有 64 KiB 前缀；文件仅有界 seek 必要字段，跨度不计入 bytes_read。不传时不加 delay_imports / exports 键。
+人类轨输出 Delay imports 与 Exports 两段，quiet 仍只有 kind。
+.TP
 \fB\-\-hex\fR \fIN\fR
 预览已读原始前缀。N 为 1–4096 的十进制整数。
 .TP
@@ -74,7 +82,7 @@ JSON 保留 timestamp 与版本的原始 uint32；人类轨把版本格式化成
 .SH EXIT STATUS
 .TP
 .B 0
-成功。含 macho、macho 链接检视、completion 与 man。
+成功。含 macho、macho 与 PE 链接检视、completion 与 man。
 .TP
 .B 1
 一般性失败或结果为否。
@@ -93,12 +101,15 @@ JSON 保留 timestamp 与版本的原始 uint32；人类轨把版本格式化成
 .TP
 .B 124
 超时。预留，当前不会出现。
+.SH EXAMPLES
+.B headx \-\-pe\-links samples/fixtures/tree/docs/README.md
+非 PE 忽略该选项，输出与默认相同。
 .SH SEE ALSO
 file(1)
 )HEADX";
 
 inline std::string man_page() {
-    std::string text = ".TH HEADX 1 \"2026-10-29\" \"headx ";
+    std::string text = ".TH HEADX 1 \"2026-11-15\" \"headx ";
     text += headx::kToolVersion;
     text += "\" \"xutils\"\n";
     text.reserve(text.size() + kManBody.size() + 1);

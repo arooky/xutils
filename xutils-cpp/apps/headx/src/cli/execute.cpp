@@ -58,6 +58,7 @@ output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<
     flags.wasm_custom_names = opts.custom_names;
     flags.list_macho_load_commands = opts.load_commands;
     flags.list_macho_links = opts.macho_links;
+    flags.list_pe_links = opts.pe_links;
     flags.hex_bytes = opts.hex_bytes;
 
     for (const auto& p : paths) {

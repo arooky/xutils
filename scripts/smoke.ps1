@@ -5063,7 +5063,7 @@ if ($needHashx) {
 if ($needHeadx) {
     Write-Section 'headx'
 
-    $headxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("headx-v013-" + [guid]::NewGuid().ToString('N'))
+    $headxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("headx-v014-" + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Force -Path $headxTmp | Out-Null
     $headxReadme = Join-Path $Tree 'docs\README.md'
     $headxMain = Join-Path $Tree 'src\main.cpp'
@@ -5071,7 +5071,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.13\.0' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.14\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -5507,7 +5507,7 @@ if ($needHeadx) {
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.13.0' -and
+            $o.ok -eq $true -and $o.version -eq '0.14.0' -and
                 $o.result.files[0].kind -eq 'empty' -and $o.result.files[0].size -eq 0 -and
                 $null -ne $o.result.files[0].modified
         }
@@ -5714,18 +5714,97 @@ if ($needHeadx) {
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
         -Validate { param($r) $r.StdOut -match 'Kind:' -and $r.StdOut -match 'text' -and $r.StdOut -notmatch 'Links:' }
 
+    $headxPeLink = Join-Path $headxTmp 'headx-v014-pe-links.bin'
+    $peLinkBytes = [byte[]]::new(0x2000)
+    $peLinkBytes[0] = 0x4d; $peLinkBytes[1] = 0x5a
+    $peLinkBytes[0x40] = 0x50; $peLinkBytes[0x41] = 0x45
+    $peLinkBytes[0x44] = 0x4c; $peLinkBytes[0x45] = 1; $peLinkBytes[0x46] = 1
+    $peLinkBytes[0x54] = 0xe0; $peLinkBytes[0x58] = 0x0b; $peLinkBytes[0x59] = 1
+    $peFields = @{
+        0x3c = 0x40; 0x74 = 0x400000; 0xb4 = 16; 0xb8 = 0x1100; 0xbc = 40
+        0x120 = 0x1000; 0x124 = 96; 0x140 = 0x2000; 0x144 = 0x1000
+        0x148 = 0x2000; 0x14c = 0x200; 0x200 = 1; 0x204 = 0x1200
+        0x224 = 0x401200; 0x30c = 0x1240; 0x310 = 1; 0x314 = 3; 0x318 = 2
+        0x320 = 0x1180; 0x380 = 0x1220; 0x384 = 0xffff
+    }
+    foreach ($entry in $peFields.GetEnumerator()) {
+        [BitConverter]::GetBytes([uint32]$entry.Value).CopyTo($peLinkBytes, [int]$entry.Key)
+    }
+    [Text.Encoding]::UTF8.GetBytes("DELAY.dll`0").CopyTo($peLinkBytes, 0x400)
+    [Text.Encoding]::UTF8.GetBytes("Alpha`0").CopyTo($peLinkBytes, 0x420)
+    [Text.Encoding]::UTF8.GetBytes("sample.dll`0").CopyTo($peLinkBytes, 0x440)
+    [IO.File]::WriteAllBytes($headxPeLink, $peLinkBytes)
+    Invoke-Case -Name '--pe-links 合成 PE32 的 delay 与 exports' -Exe $Headx -Expect 0 `
+        -CliArgs @('--pe-links', '--json', $headxPeLink) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $p = $o.result.files[0].pe
+            @($p.delay_imports).Count -eq 2 -and $p.delay_imports[0] -eq 'DELAY.dll' -and
+                $p.delay_imports[1] -eq 'DELAY.dll' -and $p.exports.name -eq 'sample.dll' -and
+                $p.exports.ordinal_base -eq 1 -and $p.exports.function_count -eq 3 -and
+                $p.exports.name_count -eq 2 -and @($p.exports.names).Count -eq 2 -and
+                $p.exports.names[0] -eq 'Alpha' -and $null -eq $p.exports.names[1]
+        }
+    Invoke-Case -Name '--pe-links 人类轨完整列表' -Exe $Headx -Expect 0 `
+        -CliArgs @('--pe-links', $headxPeLink) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $r.StdOut -match 'Delay imports: 2' -and $r.StdOut -match 'Exports:\s+"sample.dll" 1 3 2' -and
+                $r.StdOut -match '"Alpha"' -and $r.StdOut -match '  null'
+        }
+    Invoke-Case -Name '-q --pe-links 仍只有 kind' -Exe $Headx -Expect 0 `
+        -CliArgs @('-q', '--pe-links', $headxPeLink) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim() -eq 'pe' }
+    Invoke-Case -Name '--pe-links 与 --pe 共存' -Exe $Headx -Expect 0 `
+        -CliArgs @('--pe-links', '--pe', '--json', $headxPeLink) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $p = ($r.StdOut | ConvertFrom-Json).result.files[0].pe
+            @($p.sections).Count -eq 1 -and $p.exports.name -eq 'sample.dll' -and
+                $p.PSObject.Properties.Name -contains 'imports'
+        }
+    Invoke-Case -Name '不开 --pe-links 则不加字段' -Exe $Headx -Expect 0 `
+        -CliArgs @('--json', $headxPeLink) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r)
+            $f = ($r.StdOut | ConvertFrom-Json).result.files[0]
+            $p = $f.pe
+            $f.kind -eq 'pe' -and $null -ne $p -and
+                -not ($p.PSObject.Properties.Name -contains 'delay_imports') -and
+                -not ($p.PSObject.Properties.Name -contains 'exports')
+        }
+    Invoke-Case -Name '--pe-links 非 PE 忽略' -Exe $Headx -Expect 0 `
+        -CliArgs @('--pe-links', $headxReadme) `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'Kind:\s+text' -and $r.StdOut -notmatch 'Delay imports:|Exports:' }
+    if ($IsWindows -and (Test-Path -LiteralPath $Headx)) {
+        Write-Host '探索（非断言门禁）：只读 kernel32.dll --pe-links --json'
+        & $Headx --pe-links --json 'C:\Windows\System32\kernel32.dll'
+        Write-Host "探索退出码：$LASTEXITCODE"
+    }
+
     Invoke-Case -Name 'completion bash 含新选项' -Exe $Headx -Expect 0 `
         -CliArgs @('completion', 'bash') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut.Contains('--macho-links') -and -not $r.StdOut.Contains("`r") }
+        -Validate { param($r) $r.StdOut.Contains('--macho-links') -and $r.StdOut.Contains('--pe-links') -and -not $r.StdOut.Contains("`r") }
     Invoke-Case -Name 'completion 拒绝 --json' -Exe $Headx -Expect 2 `
         -CliArgs @('completion', 'bash', '--json') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim() -eq '' }
+    Invoke-Case -Name 'completion pwsh 含 --pe-links' -Exe $Headx -Expect 0 `
+        -CliArgs @('completion', 'pwsh') `
+        -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+        -Validate { param($r) $r.StdOut.Contains('--pe-links') -and -not $r.StdOut.Contains("`r") }
+    Invoke-Case -Name 'man 拒绝 --pe-links' -Exe $Headx -Expect 2 `
+        -CliArgs @('man', '--pe-links') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
         -Validate { param($r) $r.StdOut.Trim() -eq '' }
     Invoke-Case -Name 'man 含新选项' -Exe $Headx -Expect 0 `
         -CliArgs @('man') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut.Contains('macho\-links') -and -not $r.StdOut.Contains("`r") }
+        -Validate { param($r) $r.StdOut.Contains('macho\-links') -and $r.StdOut.Contains('pe\-links') -and -not $r.StdOut.Contains("`r") }
 
     Remove-Item -LiteralPath $headxTmp -Recurse -Force -ErrorAction SilentlyContinue
 }

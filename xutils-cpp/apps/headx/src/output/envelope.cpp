@@ -111,6 +111,24 @@ nlohmann::json file_json(const FileReport& f) {
         if (f.pe->imports) {
             p["imports"] = *f.pe->imports;
         }
+        if (f.pe->delay_imports) {
+            nlohmann::json arr = nlohmann::json::array();
+            for (const auto& name : *f.pe->delay_imports) {
+                arr.push_back(opt_str(name));
+            }
+            p["delay_imports"] = std::move(arr);
+            p["exports"] = nullptr;
+            if (f.pe->exports) {
+                const auto& e = *f.pe->exports;
+                nlohmann::json names = nlohmann::json::array();
+                for (const auto& name : e.names) {
+                    names.push_back(opt_str(name));
+                }
+                p["exports"] = {{"name", opt_str(e.name)}, {"ordinal_base", opt_u32(e.ordinal_base)},
+                                {"function_count", opt_u32(e.function_count)}, {"name_count", opt_u32(e.name_count)},
+                                {"names", std::move(names)}};
+            }
+        }
         j["pe"] = std::move(p);
     } else {
         j["pe"] = nullptr;
@@ -359,6 +377,22 @@ void write_human_file(std::ostream& out, const FileReport& f, bool color) {
             for (const auto& name : *f.pe->imports) {
                 out << "  " << name << '\n';
             }
+        }
+    }
+    if (f.pe && f.pe->delay_imports) {
+        out << "Delay imports: " << f.pe->delay_imports->size() << '\n';
+        for (const auto& name : *f.pe->delay_imports) {
+            out << "  " << (name ? escape_wasm_name(*name) : "null") << '\n';
+        }
+        if (f.pe->exports) {
+            const auto& e = *f.pe->exports;
+            kv(out, "Exports", (e.name ? escape_wasm_name(*e.name) : "null") + " " +
+                opt_u32_text(e.ordinal_base) + " " + opt_u32_text(e.function_count) + " " + opt_u32_text(e.name_count));
+            for (const auto& name : e.names) {
+                out << "  " << (name ? escape_wasm_name(*name) : "null") << '\n';
+            }
+        } else {
+            kv(out, "Exports", "null");
         }
     }
     if (f.elf) {

@@ -1,8 +1,10 @@
 #include "core/pe_deep.hpp"
 #include "core/sniff.hpp"
+#include "output/envelope.hpp"
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -387,4 +389,280 @@ TEST_CASE("回绕后的低地址 RVA 不算进高位节") {
     const auto listed = list_pe_deep(bytes);
     CHECK(listed.sections.size() == 2);
     CHECK(listed.imports.empty());
+}
+
+namespace {
+
+std::vector<unsigned char> pe_link_fixture(bool plus = false) {
+    std::vector<unsigned char> b(0x2000, 0);
+    b[0] = 'M'; b[1] = 'Z';
+    put_le32(b, 0x3c, 0x40);
+    b[0x40] = 'P'; b[0x41] = 'E';
+    put_le16(b, 0x44, plus ? 0x8664 : 0x14c);
+    put_le16(b, 0x46, 1);
+    put_le16(b, 0x54, plus ? 0xf0 : 0xe0);
+    put_le16(b, 0x58, plus ? 0x20b : 0x10b);
+    put_le32(b, 0x58 + (plus ? 24 : 28), 0x400000);
+    const auto dd = 0x58 + (plus ? 112 : 96);
+    put_le32(b, dd - 4, 16);
+    put_le32(b, dd, 0x1100); put_le32(b, dd + 4, 40);
+    put_le32(b, dd + 13 * 8, 0x1000); put_le32(b, dd + 13 * 8 + 4, 96);
+    const auto sec = 0x58 + (plus ? 0xf0 : 0xe0);
+    put_le32(b, sec + 8, 0x1000000); put_le32(b, sec + 12, 0x1000);
+    put_le32(b, sec + 16, 0x1000000); put_le32(b, sec + 20, 0x200);
+    put_le32(b, 0x200, 1); put_le32(b, 0x204, 0x1200);
+    put_le32(b, 0x224, 0x401200);
+    put_le32(b, 0x30c, 0x1240); put_le32(b, 0x310, 1);
+    put_le32(b, 0x314, 3); put_le32(b, 0x318, 2); put_le32(b, 0x320, 0x1180);
+    put_le32(b, 0x380, 0x1220); put_le32(b, 0x384, 0xffffffffu);
+    const std::string_view delay = "DELAY.dll", alpha = "Alpha", module = "sample.dll";
+    std::copy(delay.begin(), delay.end(), b.begin() + 0x400);
+    std::copy(alpha.begin(), alpha.end(), b.begin() + 0x420);
+    std::copy(module.begin(), module.end(), b.begin() + 0x440);
+    return b;
+}
+
+std::string pe_payload(const std::vector<unsigned char>& b) {
+    return std::string(reinterpret_cast<const char*>(b.data()), b.size());
+}
+
+}  // namespace
+
+TEST_CASE("PE links PE32 与 PE32+ 的 RVA/VA、摘要及名称表顺序") {
+    for (const bool plus : {false, true}) {
+        auto b = pe_link_fixture(plus);
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.delay_imports.size() == 2);
+        CHECK(r.delay_imports[0] == "DELAY.dll");
+        CHECK(r.delay_imports[1] == "DELAY.dll");
+        REQUIRE(r.exports);
+        CHECK(r.exports->name == "sample.dll");
+        CHECK(r.exports->ordinal_base == 1);
+        CHECK(r.exports->function_count == 3);
+        CHECK(r.exports->name_count == 2);
+        REQUIRE(r.exports->names.size() == 2);
+        CHECK(r.exports->names[0] == "Alpha");
+        CHECK_FALSE(r.exports->names[1]);
+        CHECK(r.extra_bytes_read == 0);
+        std::istringstream in(pe_payload(b), std::ios::binary);
+        const auto seeked = headx::core::list_pe_links(in, b, b.size());
+        CHECK(seeked.delay_imports == r.delay_imports);
+        CHECK(seeked.exports->names == r.exports->names);
+    }
+}
+
+TEST_CASE("PE links VA 下溢与 PE32+ 高 ImageBase 不丢描述符") {
+    for (const bool plus : {false, true}) {
+        auto b = pe_link_fixture(plus);
+        put_le32(b, 0x224, 1);
+        if (plus) { put_le32(b, 0x58 + 28, 1); }
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.delay_imports.size() == 2);
+        CHECK_FALSE(r.delay_imports[1]);
+    }
+}
+
+TEST_CASE("PE links 缺目录、零 size、零 DllName 与目录内截断") {
+    auto b = pe_link_fixture();
+    SUBCASE("缺少目录") {
+        put_le32(b, 0x58 + 92, 0);
+        const auto r = headx::core::list_pe_links(b);
+        CHECK(r.delay_imports.empty()); CHECK_FALSE(r.exports);
+    }
+    SUBCASE("NumberOfRvaAndSizes 小于 14") {
+        put_le32(b, 0x58 + 92, 13);
+        CHECK(headx::core::list_pe_links(b).delay_imports.empty());
+    }
+    SUBCASE("零 size") {
+        put_le32(b, 0x58 + 96 + 13 * 8 + 4, 0);
+        put_le32(b, 0x58 + 96 + 4, 0);
+        const auto r = headx::core::list_pe_links(b);
+        CHECK(r.delay_imports.empty()); CHECK_FALSE(r.exports);
+    }
+    SUBCASE("第二个描述符仅 Name 为零") {
+        put_le32(b, 0x220, 1); put_le32(b, 0x224, 0);
+        CHECK(headx::core::list_pe_links(b).delay_imports.size() == 1);
+    }
+    SUBCASE("目录只能容纳一个完整描述符") {
+        put_le32(b, 0x58 + 96 + 13 * 8 + 4, 63);
+        CHECK(headx::core::list_pe_links(b).delay_imports.size() == 1);
+    }
+    SUBCASE("文件截断") {
+        b.resize(0x23f);
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.delay_imports.size() == 1);
+        CHECK_FALSE(r.delay_imports[0]);
+        REQUIRE(r.exports); CHECK_FALSE(r.exports->name_count);
+    }
+}
+
+TEST_CASE("PE links 部分导出摘要、不可映射与截断名称表") {
+    auto b = pe_link_fixture();
+    SUBCASE("目录声明只有 23 字节") {
+        put_le32(b, 0x58 + 96 + 4, 23);
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.exports);
+        CHECK(r.exports->name == "sample.dll"); CHECK(r.exports->ordinal_base == 1);
+        CHECK_FALSE(r.exports->function_count); CHECK_FALSE(r.exports->name_count);
+        CHECK(r.exports->names.empty());
+    }
+    SUBCASE("仅 delay 目录") {
+        put_le32(b, 0x58 + 96 + 4, 0);
+        const auto r = headx::core::list_pe_links(b);
+        CHECK(r.delay_imports.size() == 2); CHECK_FALSE(r.exports);
+    }
+    SUBCASE("仅导出目录") {
+        put_le32(b, 0x58 + 96 + 13 * 8 + 4, 0);
+        const auto r = headx::core::list_pe_links(b);
+        CHECK(r.delay_imports.empty()); REQUIRE(r.exports); CHECK(r.exports->names.size() == 2);
+    }
+    SUBCASE("不跟随函数地址或名称序号表") {
+        put_le32(b, 0x31c, 0xffffffffu); put_le32(b, 0x324, 0xffffffffu);
+        put_le32(b, 0x58 + 96 + 4, 0xffffffffu);
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.exports); CHECK(r.exports->names[0] == "Alpha"); CHECK(r.extra_bytes_read == 0);
+    }
+    SUBCASE("导出目录不可映射") {
+        put_le32(b, 0x58 + 96, 0xffffffffu);
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.exports); CHECK_FALSE(r.exports->ordinal_base); CHECK(r.exports->names.empty());
+    }
+    SUBCASE("仅序号导出") {
+        put_le32(b, 0x318, 0);
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.exports); CHECK(r.exports->function_count == 3); CHECK(r.exports->names.empty());
+    }
+    SUBCASE("只保留完整名称 RVA") {
+        b.resize(0x386);
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.exports); REQUIRE(r.exports->names.size() == 1); CHECK_FALSE(r.exports->names[0]);
+        CHECK(r.exports->name_count == 2);
+    }
+}
+
+TEST_CASE("PE links 名称严格 UTF-8 与 4096 字节 NUL 边界") {
+    const std::vector<std::string> invalid = {std::string("\xc0\xaf", 2), std::string("\xed\xa0\x80", 3),
+        std::string("\xf4\x90\x80\x80", 4), std::string("\xe2\x82", 2), std::string("\x80", 1)};
+    for (const auto& text : invalid) {
+        auto b = pe_link_fixture();
+        std::fill(b.begin() + 0x400, b.end(), 0);
+        std::copy(text.begin(), text.end(), b.begin() + 0x400);
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.delay_imports.size() == 2); CHECK_FALSE(r.delay_imports[0]);
+    }
+    for (const std::size_t length : {0u, 4096u, 4097u}) {
+        auto b = pe_link_fixture();
+        std::fill(b.begin() + 0x400, b.end(), 0);
+        std::fill_n(b.begin() + 0x400, length, 'A');
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.delay_imports.size() == 2);
+        if (length <= 4096) { REQUIRE(r.delay_imports[0]); CHECK(r.delay_imports[0]->size() == length); }
+        else { CHECK_FALSE(r.delay_imports[0]); }
+    }
+    auto b = pe_link_fixture();
+    const std::string valid = "\xe4\xb8\xad\xf0\x9f\x98\x80";
+    std::fill(b.begin() + 0x400, b.begin() + 0x420, 0);
+    std::copy(valid.begin(), valid.end(), b.begin() + 0x400);
+    CHECK(headx::core::list_pe_links(b).delay_imports[0] == valid);
+}
+
+TEST_CASE("PE links 失败扫描共享 1 MiB 预算并计入实际读取") {
+    auto b = pe_link_fixture(); b.resize(0x23000, 0);
+    put_le32(b, 0x58 + 96 + 13 * 8, 0x1300);
+    put_le32(b, 0x58 + 96 + 13 * 8 + 4, 260 * 32);
+    for (std::size_t i = 0; i < 260; ++i) {
+        put_le32(b, 0x500 + i * 32, 1); put_le32(b, 0x504 + i * 32, 0x20e00);
+    }
+    std::fill_n(b.begin() + 0x20000, 4097, 'A');
+    std::istringstream in(pe_payload(b), std::ios::binary);
+    const auto r = headx::core::list_pe_links(in, std::span(b).first(65536), b.size());
+    REQUIRE(r.delay_imports.size() == 260);
+    CHECK(std::all_of(r.delay_imports.begin(), r.delay_imports.end(), [](const auto& n) { return !n; }));
+    REQUIRE(r.exports); CHECK_FALSE(r.exports->name); CHECK_FALSE(r.exports->names[0]);
+    CHECK(r.extra_bytes_read == headx::core::kPeLinkNameBudget);
+}
+
+TEST_CASE("PE links 100000 描述符与导出名称上限") {
+    auto b = pe_link_fixture(); b.resize(0x400000, 0);
+    SUBCASE("delay") {
+        put_le32(b, 0x58 + 96 + 13 * 8 + 4, 100001 * 32);
+        for (std::size_t i = 0; i < 100001; ++i) {
+            put_le32(b, 0x200 + i * 32, 1); put_le32(b, 0x204 + i * 32, 0xffffffffu);
+        }
+        CHECK(headx::core::list_pe_links(b).delay_imports.size() == 100000);
+    }
+    SUBCASE("exports") {
+        put_le32(b, 0x318, 100001); put_le32(b, 0x320, 0x2000);
+        const auto r = headx::core::list_pe_links(b);
+        REQUIRE(r.exports); CHECK(r.exports->name_count == 100001); CHECK(r.exports->names.size() == 100000);
+    }
+}
+
+TEST_CASE("PE links stdin 不读取 64 KiB 前缀外名称，文件只 seek 名称") {
+    auto b = pe_link_fixture(); b.resize(0x12000, 0);
+    put_le32(b, 0x204, 0x10e00);
+    std::copy_n("OUT.dll", 8, b.begin() + 0x10000);
+    headx::core::InspectFlags flags; flags.list_pe_links = true;
+    std::istringstream input(pe_payload(b), std::ios::binary);
+    const auto stdin_report = inspect_stream(input, "-", std::nullopt, std::nullopt, false, flags);
+    CHECK(stdin_report.ok); REQUIRE(stdin_report.pe); REQUIRE(stdin_report.pe->delay_imports);
+    CHECK_FALSE((*stdin_report.pe->delay_imports)[0]); CHECK(stdin_report.bytes_read == 65536);
+    CHECK(input.tellg() == std::streampos(65536));
+    std::istringstream file(pe_payload(b), std::ios::binary);
+    const auto file_report = inspect_stream(file, "synthetic", b.size(), std::nullopt, true, flags);
+    REQUIRE(file_report.pe); CHECK((*file_report.pe->delay_imports)[0] == "OUT.dll");
+    CHECK(file_report.bytes_read == 65536 + 4097);
+}
+
+TEST_CASE("PE links 人类轨不截断 100000 名且转义控制字节") {
+    headx::output::FileReport f;
+    f.ok = true; f.path = "synthetic"; f.kind = "pe";
+    f.pe.emplace(); f.pe->machine = "i386"; f.pe->pe_format = "pe32";
+    f.pe->delay_imports.emplace(); f.pe->delay_imports->push_back(std::string("A\n\x1b\"\\"));
+    f.pe->exports.emplace(); f.pe->exports->name_count = 100000;
+    f.pe->exports->names.assign(100000, std::string("entry"));
+    f.pe->exports->names.back() = "last";
+    headx::output::InspectReport report; report.files.push_back(std::move(f));
+    headx::output::RenderOptions opts; opts.no_color = true;
+    std::ostringstream out, err;
+    headx::output::write_inspect(out, err, report, opts);
+    const auto text = out.str();
+    CHECK(text.find("  \"A\\n\\x1b\\\"\\\\\"\n") != std::string::npos);
+    CHECK(text.find("  \"last\"\n") != std::string::npos);
+    CHECK(static_cast<std::size_t>(std::count(text.begin(), text.end(), '\n')) >= 100000);
+    CHECK(err.str().empty());
+}
+
+TEST_CASE("PE links 失败的部分名称读取计入 bytes_read") {
+    auto b = pe_link_fixture(); b.resize(0x403);
+    b[0x400] = 'A'; b[0x401] = 'B'; b[0x402] = 'C';
+    std::istringstream in(pe_payload(b), std::ios::binary);
+    const auto r = headx::core::list_pe_links(in, std::span(b).first(0x400), 0x2000);
+    REQUIRE(r.delay_imports.size() == 2);
+    CHECK_FALSE(r.delay_imports[0]); CHECK_FALSE(r.delay_imports[1]);
+    CHECK(r.extra_bytes_read == 6);
+}
+
+TEST_CASE("PE links 高位 RVA 不回绕与远 PE 头不使用 compact 前缀") {
+    auto b = pe_link_fixture();
+    put_le16(b, 0x46, 2);
+    const std::size_t sec = 0x160;
+    put_le32(b, sec + 8, 32); put_le32(b, sec + 12, 0xfffffff0u);
+    put_le32(b, sec + 16, 32); put_le32(b, sec + 20, 0x500);
+    put_le32(b, 0x204, 0xffffffffu); b[0x50f] = 'X';
+    CHECK(headx::core::list_pe_links(b).delay_imports[0] == "X");
+    put_le32(b, 0x204, 0x10);
+    CHECK_FALSE(headx::core::list_pe_links(b).delay_imports[0]);
+    b = pe_link_fixture();
+    const std::uint32_t far = 0xffffff00u;
+    auto dos = b;
+    put_le32(dos, 0x3c, far);
+    std::vector<unsigned char> hdr(b.begin() + 0x40, b.begin() + 0x200);
+    FarPeIn in(far, dos, hdr);
+    headx::core::InspectFlags flags; flags.list_pe_links = true; flags.hex_bytes = 64;
+    const auto r = inspect_stream(in, "far", in.size(), std::nullopt, true, flags);
+    CHECK(r.ok); REQUIRE(r.pe); REQUIRE(r.pe->exports);
+    CHECK(r.pe->exports->name == "sample.dll");
+    CHECK(r.bytes_read == in.copied());
+    CHECK(*r.bytes_read < 100000); CHECK(r.hex->substr(120, 8) == "00ffffff");
 }

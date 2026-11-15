@@ -18,12 +18,22 @@ struct PeSection {
     std::uint32_t raw_size = 0;
 };
 
+struct PeExports {
+    std::optional<std::string> name;
+    std::optional<std::uint32_t> ordinal_base;
+    std::optional<std::uint32_t> function_count;
+    std::optional<std::uint32_t> name_count;
+    std::vector<std::optional<std::string>> names;
+};
+
 struct PeDetail {
     std::string machine;
     std::string pe_format;
     std::optional<int> subsystem;
     std::optional<std::vector<PeSection>> sections;
     std::optional<std::vector<std::string>> imports;
+    std::optional<std::vector<std::optional<std::string>>> delay_imports;
+    std::optional<PeExports> exports;
 };
 
 struct ElfDetail {

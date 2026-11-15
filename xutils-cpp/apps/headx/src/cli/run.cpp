@@ -74,7 +74,7 @@ bool is_quiet_verbose_color(const std::string& arg) {
 
 bool is_data_flag(const std::string& arg) {
     return arg == "--json" || arg == "--entries" || arg == "--chunks" || arg == "--pe" || arg == "--sections" ||
-           arg == "--custom-names" || arg == "--load-commands" || arg == "--macho-links" || arg == "--hex";
+           arg == "--custom-names" || arg == "--load-commands" || arg == "--macho-links" || arg == "--pe-links" || arg == "--hex";
 }
 
 void write_artifact_stdout(std::string_view bytes) {
@@ -244,6 +244,8 @@ int run(int argc, char** argv) {
                  "列出 thin Mach-O load command 的 cmd、偏移与 cmdsize（只读，fat 为空）");
     app.add_flag("--macho-links", opts.macho_links,
                  "列出 thin Mach-O 的依赖库、install name 与 rpath（只读，fat 为空，不进 slice）");
+
+    app.add_flag("--pe-links", opts.pe_links, "列出 PE delay-load DLL 与导出表摘要、导出名（只读；非 PE 忽略）");
 
     std::string hex_text;
     CLI::Validator hex_count{hex_count_error, "1–4096 的十进制整数", "HEX_N"};

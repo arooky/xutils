@@ -27,6 +27,8 @@ inline constexpr std::string_view kExampleCompletionBash = "headx completion bas
 
 inline constexpr std::string_view kExampleMan = "headx man";
 
+inline constexpr std::string_view kExamplePeLinks = "headx --pe-links samples/fixtures/tree/docs/README.md";
+
 inline constexpr std::string_view kExampleCustomNames =
     "headx --sections --custom-names samples/fixtures/tree/docs/README.md";
 
@@ -42,6 +44,7 @@ inline constexpr std::string_view kHelpFooter = R"(
   headx --sections samples/fixtures/tree/docs/README.md
   headx --load-commands samples/fixtures/tree/docs/README.md
   headx --macho-links samples/fixtures/tree/docs/README.md
+  headx --pe-links samples/fixtures/tree/docs/README.md
   headx --sections --custom-names samples/fixtures/tree/docs/README.md
   headx --hex 16 samples/fixtures/tree/docs/README.md
   headx completion bash
