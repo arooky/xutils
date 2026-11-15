@@ -30,13 +30,15 @@ func TestHelpAndVersion(t *testing.T) {
 		"portcheck --ipv4 127.0.0.1:1",
 		"portcheck --ipv6 [::1]:1",
 		"portcheck --udp 127.0.0.1:1",
+		`printf '127.0.0.1:1\n[::1]:1\n' | portcheck -q -`,
+		"portcheck [选项] -",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "portcheck 0.3.1" {
+	if exit != 0 || strings.TrimSpace(out) != "portcheck 0.4.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -107,7 +109,7 @@ func TestJSONUnreachableClosedPort(t *testing.T) {
 	if env.Result == nil || env.Result.Reachable || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
 		t.Fatalf("result=%+v", env.Result)
 	}
-	if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.3.1" {
+	if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.4.0" {
 		t.Fatalf("header=%+v", env)
 	}
 }

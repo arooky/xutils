@@ -11,7 +11,7 @@ import (
 	"github.com/xutils/xutils-go/internal/portcheck/udptest"
 )
 
-// TestExampleContract 覆盖 --help 七条示例（设计文档 §2.4 / conventions §6）。
+// TestExampleContract 覆盖 --help 八条示例（设计文档 §2.4 / conventions §6）。
 // 计时不锁死毫秒。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_closed_hostport", func(t *testing.T) {
@@ -44,7 +44,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.3.1" || env.OK {
+		if env.Tool != "portcheck" || env.Command != "portcheck" || env.Version != "0.4.0" || env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error == nil || env.Result == nil || env.Result.Reachable {
@@ -82,6 +82,16 @@ func TestExampleContract(t *testing.T) {
 		}
 		if !strings.HasPrefix(strings.TrimRight(out, "\r\n"), "[::1]:1  closed  ") {
 			t.Errorf("人类轨：%q", out)
+		}
+	})
+
+	t.Run("example8_stdin_batch", func(t *testing.T) {
+		out, _, exit := runCLIStdin("127.0.0.1:1\n[::1]:1\n", "-q", "-")
+		if exit != core.ExitUnreachable {
+			t.Fatalf("批处理任一不通应 1，得到 %d out=%q", exit, out)
+		}
+		if out != "closed\nclosed\n" {
+			t.Errorf("stdout=%q", out)
 		}
 	})
 
@@ -180,7 +190,7 @@ func TestJSONResultHasNoFamilyField(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.3.1" || env.Result == nil || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
+	if env.Version != "0.4.0" || env.Result == nil || env.Result.Host != "127.0.0.1" || env.Result.Port != 1 {
 		t.Fatalf("result 形状应与 v0.1 兼容：%+v", env)
 	}
 }

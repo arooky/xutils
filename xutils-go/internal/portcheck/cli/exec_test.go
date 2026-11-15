@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,7 +45,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "portcheck 0.3.1" {
+	if got := strings.TrimSpace(out.String()); got != "portcheck 0.4.0" {
 		t.Errorf("--version = %q", got)
 	}
 }
@@ -65,6 +66,84 @@ func TestExec_ClosedPort(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "closed") {
 		t.Errorf("stdout=%q", out.String())
+	}
+}
+
+func TestExec_StdinBatchLocalhost(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	closed, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	closedAddr := closed.Addr().String()
+	_ = closed.Close()
+
+	bin := buildPortcheck(t)
+	cmd := exec.Command(bin, "-q", "-")
+	cmd.Stdin = strings.NewReader(ln.Addr().String() + "\r\n" + closedAddr + "\r\n")
+	var out, errb bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &errb
+	err = cmd.Run()
+	ex, ok := err.(*exec.ExitError)
+	if !ok || ex.ExitCode() != 1 {
+		t.Fatalf("混合批处理应 1：%v out=%q err=%q", err, out.String(), errb.String())
+	}
+	if got := strings.ReplaceAll(out.String(), "\r\n", "\n"); got != "open\nclosed\n" {
+		t.Fatalf("stdout=%q", out.String())
+	}
+}
+
+// TestExec_StdinBatchBrokenPipe：stdout 读端在启动前就关闭，批处理以 io_error / 1 结束。
+func TestExec_StdinBatchBrokenPipe(t *testing.T) {
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = r.Close()
+	defer w.Close()
+
+	bin := buildPortcheck(t)
+	addr := ln.Addr().String()
+	for _, c := range []struct {
+		name  string
+		args  []string
+		stdin string
+	}{
+		{"results", []string{"--json", "-"}, addr + "\n" + addr + "\n"},
+		{"bad line", []string{"--json", "-"}, "bad\n"},
+		{"empty", []string{"--json", "-"}, ""},
+		{"long line", []string{"--json", "-"}, strings.Repeat("a", 1024*1024+1)},
+		{"family conflict", []string{"--json", "--ipv4", "--ipv6", "-"}, ""},
+		{"unknown flag", []string{"--json", "--unknown", "-"}, ""},
+		{"missing flag value", []string{"--json", "-", "--timeout"}, ""},
+		{"extra argument", []string{"--json", "-", "80"}, ""},
+		{"invalid timeout", []string{"--json", "--timeout", "soon", "-"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cmd := exec.Command(bin, c.args...)
+			cmd.Stdin = strings.NewReader(c.stdin)
+			cmd.Stdout = w
+			var errb bytes.Buffer
+			cmd.Stderr = &errb
+			err := cmd.Run()
+			ex, ok := err.(*exec.ExitError)
+			if !ok || ex.ExitCode() != 1 {
+				t.Fatalf("断管应退出 1：%v err=%q", err, errb.String())
+			}
+			if !strings.Contains(errb.String(), "portcheck: 输出错误（io_error）") {
+				t.Fatalf("stderr=%q", errb.String())
+			}
+		})
 	}
 }
 

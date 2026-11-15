@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "portcheck"
-	Version     = "0.3.1"
+	Version     = "0.4.0"
 	CommandName = "portcheck"
 )
 
@@ -27,6 +27,7 @@ const (
 	CodeUnreachable  = "unreachable"
 	CodeUsageError   = "usage_error"
 	CodeInvalidInput = "invalid_input"
+	CodeIOError      = "io_error"
 )
 
 const DefaultTimeout = 3 * time.Second

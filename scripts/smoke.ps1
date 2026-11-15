@@ -3026,12 +3026,12 @@ if ($needPortcheck) {
     Invoke-Case -Name '--version 输出' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.3.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.4.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'portcheck 127\.0\.0\.1:1' -and $r.StdOut -match 'portcheck --udp 127\.0\.0\.1:1' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'portcheck 127\.0\.0\.1:1' -and $r.StdOut -match 'portcheck --udp 127\.0\.0\.1:1' -and $r.StdOut -match '\| portcheck -q -' }
 
     Invoke-Case -Name '关闭端口 host:port' -Exe $Portcheck -Expect 1 `
         -CliArgs @('127.0.0.1:1') `
@@ -3049,7 +3049,7 @@ if ($needPortcheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $false -and $o.tool -eq 'portcheck' -and $o.command -eq 'portcheck' -and
-                $o.version -eq '0.3.1' -and
+                $o.version -eq '0.4.0' -and
                 $o.result.reachable -eq $false -and $o.error.code -eq 'unreachable'
         }
 
@@ -3062,6 +3062,62 @@ if ($needPortcheck) {
         -CliArgs @('--udp', '127.0.0.1:1') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
         -Validate { param($r) $r.StdOut -match 'closed' }
+
+    # v0.4 stdin 批处理：本机监听器（通）+ 先监听再关闭的端口（不通），只用 localhost。
+    $pcOpen = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+    $pcOpen.Start()
+    try {
+        $pcOpenAddr = "127.0.0.1:$($pcOpen.LocalEndpoint.Port)"
+        $pcGone = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $pcGone.Start()
+        $pcClosedAddr = "127.0.0.1:$($pcGone.LocalEndpoint.Port)"
+        $pcGone.Stop()
+
+        Invoke-Case -Name 'stdin 批处理 -q 监听器 + 关闭端口' -Exe $Portcheck -Expect 1 `
+            -CliArgs @('-q', '-') -StdIn @($pcOpenAddr, $pcClosedAddr, $pcOpenAddr) `
+            -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+            -Validate { param($r) $r.StdOut -ceq "open`nclosed`nopen" }
+
+        Invoke-Case -Name 'stdin 批处理 --json JSONL' -Exe $Portcheck -Expect 1 `
+            -CliArgs @('--json', '-') -StdIn @($pcOpenAddr, $pcClosedAddr) `
+            -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+            -Validate { param($r)
+                $lines = @($r.StdOut -split "`n" | Where-Object { $_ })
+                $o = @($lines | ForEach-Object { $_ | ConvertFrom-Json })
+                $lines.Count -eq 2 -and $o[0].version -eq '0.4.0' -and $o[0].ok -eq $true -and
+                    $o[1].ok -eq $false -and $o[1].error.code -eq 'unreachable' -and
+                    $o[1].result.target -eq $pcClosedAddr
+            }
+
+        Invoke-Case -Name 'stdin 批处理全通退出 0' -Exe $Portcheck -Expect 0 `
+            -CliArgs @('--no-color', '-') -StdIn @($pcOpenAddr, $pcOpenAddr) `
+            -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+            -Validate { param($r) @($r.StdOut -split "`n" | Where-Object { $_ -match '  open  ' }).Count -eq 2 }
+
+        $pcBad = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
+        $pcBad.Start()
+        try {
+            $pcBadAddr = "127.0.0.1:$($pcBad.LocalEndpoint.Port)"
+            Invoke-Case -Name 'stdin 批处理坏行零探测退出 3' -Exe $Portcheck -Expect 3 `
+                -CliArgs @('--json', '-') -StdIn @($pcBadAddr, '127.0.0.1 80') `
+                -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $null -eq $o.result -and $o.error.code -eq 'invalid_input' -and
+                        $o.error.message -match '第 2 行' -and -not $pcBad.Pending()
+                }
+        }
+        finally {
+            $pcBad.Stop()
+        }
+    }
+    finally {
+        $pcOpen.Stop()
+    }
+
+    Invoke-Case -Name '- 与其它位置参数同用退出 2' -Exe $Portcheck -Expect 2 `
+        -CliArgs @('-', '80') `
+        -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason
 
     $udpStubName = if ($IsWindows) { 'portcheck-udp-stub.exe' } else { 'portcheck-udp-stub' }
     $udpStubBin = Join-Path $GoRoot "dist/$udpStubName"

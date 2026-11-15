@@ -3,7 +3,9 @@ package output
 import (
 	"fmt"
 	"io"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/xutils/xutils-go/internal/portcheck/core"
 )
@@ -63,6 +65,41 @@ func FormatResult(report *core.CheckReport, quiet bool) string {
 		return fmt.Sprintf("%s  %s  %s", report.Target, state, elapsed.Round(100*time.Microsecond))
 	}
 	return fmt.Sprintf("%s  %s  %s  %s", report.Target, state, elapsed.Round(100*time.Microsecond), report.LastMessage)
+}
+
+// TargetWidth 返回批处理 target 列宽：本批最长规范化目标的码点数。
+func TargetWidth(targets []core.Target) int {
+	w := 0
+	for _, t := range targets {
+		if n := utf8.RuneCountInString(t.Address()); n > w {
+			w = n
+		}
+	}
+	return w
+}
+
+// FormatBatchResult 批处理人类轨一行：target 列左对齐到 width，state 列宽 6；行尾无多余空白。
+func FormatBatchResult(report *core.CheckReport, width int, quiet bool) string {
+	if report == nil {
+		return ""
+	}
+	state := "closed"
+	if report.Reachable {
+		state = "open"
+	}
+	if quiet {
+		return state
+	}
+	pad := width - utf8.RuneCountInString(report.Target)
+	if pad < 0 {
+		pad = 0
+	}
+	elapsed := time.Duration(report.ElapsedMs * float64(time.Millisecond)).Round(100 * time.Microsecond)
+	line := fmt.Sprintf("%s%s  %-6s  %s", report.Target, strings.Repeat(" ", pad), state, elapsed)
+	if !report.Reachable {
+		line += "  " + report.LastMessage
+	}
+	return line
 }
 
 // FormatError 带 portcheck: 前缀的错误行。

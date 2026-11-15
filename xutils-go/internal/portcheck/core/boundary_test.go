@@ -403,6 +403,9 @@ func TestResolveFailureIsUnreachable(t *testing.T) {
 		Target:  Target{Host: "no-such-host.invalid", Port: 1},
 		Timeout: 2 * time.Second,
 		Network: "tcp4",
+		Dial: func(context.Context, string, string) (net.Conn, error) {
+			return nil, &net.DNSError{Err: "no such host", Name: "no-such-host.invalid", IsNotFound: true}
+		},
 	})
 	if out.ExitCode != 1 {
 		t.Fatalf("解析失败退出码=%d，期望 1", out.ExitCode)

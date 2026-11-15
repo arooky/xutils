@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/spf13/pflag"
 
@@ -42,22 +43,49 @@ func StderrIsTTY() bool {
 	return fi.Mode()&os.ModeCharDevice != 0
 }
 
-// Run 装配 flag、校验、调度一次探测，返回进程退出码。
+// deps 是 CLI 的可注入 I/O：拨号、时钟、信号源。零值即生产行为。
+type deps struct {
+	dial core.DialFunc
+	now  func() time.Time
+	// signals 非 nil 时代替 signal.Notify，测试用它模拟 SIGINT / SIGTERM。
+	signals <-chan os.Signal
+}
+
+// Run 装配 flag、校验、调度探测，返回进程退出码。
+// 唯一位置参数恰好为 - 时从 os.Stdin 逐行读取目标（设计文档 §2.5）。
 func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
+	return run(args, stdout, stderr, os.Stdin, stderrIsTTY, deps{})
+}
+
+func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool, d deps) int {
+	if containsDash(args) {
+		stopPipe := armPipeSignals()
+		defer stopPipe()
+	}
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
 	}
 
+	batch := len(rest) == 1 && rest[0] == "-"
+	fatal := emitFatal
+	if batch {
+		fatal = emitBatchFatal
+	}
+
 	timeout, errObj := core.ParseDuration("--timeout", opts.Timeout)
 	if errObj != nil {
-		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+		return fatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
 	if timeout <= 0 {
-		return emitFatal(stdout, stderr, opts, &core.Error{
+		return fatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: fmt.Sprintf("--timeout 必须 > 0，得到 %s", opts.Timeout),
 		}, core.ExitUsage)
+	}
+
+	if batch {
+		return runBatch(stdout, stderr, stdin, opts, timeout, stderrIsTTY, d)
 	}
 
 	target, errObj := core.ParseArgs(rest)
@@ -74,24 +102,8 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, core.InterruptSignals()...)
-	defer signal.Stop(sigCh)
-	var sigMu sync.Mutex
-	var gotSig os.Signal
-	go func() {
-		select {
-		case sig := <-sigCh:
-			sigMu.Lock()
-			gotSig = sig
-			sigMu.Unlock()
-			if !quiet {
-				output.WriteProgress(stderr, output.FormatError("interrupted"), output.KindFatal, color)
-			}
-			cancel()
-		case <-ctx.Done():
-		}
-	}()
+	stop, taken := armSignals(ctx, cancel, d.signals)
+	defer stop()
 
 	network := dialNetwork(opts.IPv4, opts.IPv6, opts.UDP)
 	if !quiet && opts.Verbose >= 1 {
@@ -102,21 +114,124 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		Target:  target,
 		Timeout: timeout,
 		Network: network,
+		Dial:    d.dial,
+		Now:     d.now,
 	})
+	if ctx.Err() != nil && !quiet {
+		output.WriteProgress(stderr, output.FormatError("interrupted"), output.KindFatal, color)
+	}
 	if outcome.ExitCode == core.ExitInterrupted {
-		sigMu.Lock()
-		sig := gotSig
-		sigMu.Unlock()
-		if sig == nil {
-			sig = os.Interrupt
-		}
-		return core.ExitCodeForSignal(sig)
+		return core.ExitCodeForSignal(taken())
 	}
 	if !quiet && opts.Verbose >= 2 && outcome.Report != nil {
 		fmt.Fprintf(stderr, "portcheck: %s elapsed_ms=%.3f\n", outcome.Report.LastMessage, outcome.Report.ElapsedMs)
 	}
-	_ = color
 	return emitOutcome(stdout, stderr, opts, outcome)
+}
+
+// runBatch 读完并校验全部目标后才逐个串行探测（设计文档 §2.5）。
+// 调用方已在批处理期间接管 SIGPIPE。
+func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, timeout time.Duration, stderrIsTTY bool, d deps) int {
+	targets, errObj := core.ReadTargets(stdin)
+	if errObj != nil {
+		code := core.ExitInvalidInput
+		if errObj.Code == core.CodeIOError {
+			code = core.ExitUnreachable
+		}
+		return emitBatchFatal(stdout, stderr, opts, errObj, code)
+	}
+
+	color := colorFrom(opts.NoColor, stderrIsTTY)
+	quiet := opts.Quiet || opts.JSON
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stop, taken := armSignals(ctx, cancel, d.signals)
+	defer stop()
+	defer func() {
+		if ctx.Err() != nil && !quiet {
+			output.WriteProgress(stderr, output.FormatError("interrupted"), output.KindFatal, color)
+		}
+	}()
+
+	network := dialNetwork(opts.IPv4, opts.IPv6, opts.UDP)
+	width := output.TargetWidth(targets)
+	agg := core.ExitOK
+	for _, target := range targets {
+		if ctx.Err() != nil {
+			return core.ExitCodeForSignal(taken())
+		}
+		if !quiet && opts.Verbose >= 1 {
+			output.WriteProgress(stderr, output.FormatDial(network, target.Address()), output.KindInfo, color)
+		}
+		outcome := core.Check(ctx, core.Options{
+			Target:  target,
+			Timeout: timeout,
+			Network: network,
+			Dial:    d.dial,
+			Now:     d.now,
+		})
+		// 探测返回时已取消（含探测被打断）：该目标不写，后项不再探测。
+		if outcome.ExitCode == core.ExitInterrupted || ctx.Err() != nil {
+			return core.ExitCodeForSignal(taken())
+		}
+		if werr := emitBatchLine(stdout, opts, outcome, width); werr != nil {
+			fmt.Fprintf(stderr, "portcheck: 输出错误（io_error）：%v\n", werr)
+			return core.ExitUnreachable
+		}
+		if !quiet && opts.Verbose >= 2 && outcome.Report != nil {
+			fmt.Fprintf(stderr, "portcheck: %s elapsed_ms=%.3f\n", outcome.Report.LastMessage, outcome.Report.ElapsedMs)
+		}
+		if outcome.ExitCode != core.ExitOK {
+			agg = core.ExitUnreachable
+		}
+	}
+	if ctx.Err() != nil {
+		return core.ExitCodeForSignal(taken())
+	}
+	return agg
+}
+
+func emitBatchLine(stdout io.Writer, opts Options, outcome core.Outcome, width int) error {
+	ok := outcome.ExitCode == core.ExitOK
+	if opts.JSON {
+		return output.WriteJSONCompact(stdout, outcome.Report, ok, outcome.Err)
+	}
+	_, err := fmt.Fprintln(stdout, output.FormatBatchResult(outcome.Report, width, opts.Quiet))
+	return err
+}
+
+// armSignals 监听中断并取消 ctx。taken 返回已收到的信号；未收到时回退为 os.Interrupt（130）。
+func armSignals(ctx context.Context, cancel context.CancelFunc, injected <-chan os.Signal) (stop func(), taken func() os.Signal) {
+	src := injected
+	stop = func() {}
+	if src == nil {
+		ch := make(chan os.Signal, 1)
+		signal.Notify(ch, core.InterruptSignals()...)
+		src = ch
+		stop = func() { signal.Stop(ch) }
+	}
+	var mu sync.Mutex
+	var got os.Signal
+	go func() {
+		select {
+		case sig := <-src:
+			mu.Lock()
+			got = sig
+			mu.Unlock()
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	taken = func() os.Signal {
+		mu.Lock()
+		defer mu.Unlock()
+		if got == nil {
+			return os.Interrupt
+		}
+		return got
+	}
+	return stop, taken
 }
 
 func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string, code int, handled bool) {
@@ -136,6 +251,10 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 
 	fs.Usage = func() {}
+	fatal := emitFatal
+	if containsDash(args) {
+		fatal = emitBatchFatal
+	}
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
@@ -147,7 +266,11 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		fmt.Fprintf(stderr, "portcheck: %s\n", msg)
 		fmt.Fprintf(stderr, "运行 'portcheck --help' 查看用法。\n")
 		if wantJSON {
-			_ = output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
+			werr := output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
+			if werr != nil && containsDash(args) {
+				fmt.Fprintf(stderr, "portcheck: 输出错误（io_error）：%v\n", werr)
+				return opts, nil, core.ExitUnreachable, true
+			}
 		}
 		return opts, nil, core.ExitUsage, true
 	}
@@ -162,7 +285,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	}
 
 	if opts.IPv4 && opts.IPv6 {
-		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
+		return opts, nil, fatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "不能同时指定 --ipv4 与 --ipv6",
 		}, core.ExitUsage), true
@@ -170,13 +293,19 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	rest = fs.Args()
 	if len(rest) == 0 {
-		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
+		return opts, nil, fatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "需要 <host:port> 或 <host> <port>（例如：portcheck 127.0.0.1:1）",
 		}, core.ExitUsage), true
 	}
+	if len(rest) > 1 && containsDash(rest) {
+		return opts, nil, fatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "- 只能作为唯一位置参数（从 stdin 逐行读取目标）",
+		}, core.ExitUsage), true
+	}
 	if len(rest) > 2 {
-		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
+		return opts, nil, fatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[2:], " ")),
 		}, core.ExitUsage), true
@@ -199,6 +328,28 @@ func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) 
 		}
 	}
 	return code
+}
+
+// emitBatchFatal 是批处理模式下尚未探测就出错的输出：与单目标相同的缩进错误 envelope。
+// 需要写入 stdout 而 stdout 已断开时改为 io_error / 退出码 1；人类轨只写 stderr，不改退出码。
+func emitBatchFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) int {
+	fmt.Fprintf(stderr, "portcheck: 错误：%s\n", e.Message)
+	if opts.JSON {
+		if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
+			fmt.Fprintf(stderr, "portcheck: 输出错误（io_error）：%v\n", werr)
+			return core.ExitUnreachable
+		}
+	}
+	return code
+}
+
+func containsDash(rest []string) bool {
+	for _, a := range rest {
+		if a == "-" {
+			return true
+		}
+	}
+	return false
 }
 
 func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) int {
