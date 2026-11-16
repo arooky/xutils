@@ -164,11 +164,12 @@ internal sealed record DiffResult(
         var onlyLeft = new List<string>();
         var onlyRight = new List<string>();
         var different = new List<DiffChange>();
+        var leftByKey = left.Entries.ToDictionary(e => e.Key, StringComparer.Ordinal);
+        var rightByKey = right.Entries.ToDictionary(e => e.Key, StringComparer.Ordinal);
 
         foreach (KvAssignment e in left.Entries)
         {
-            KvAssignment? other = right.Find(e.Key);
-            if (other is null)
+            if (!rightByKey.TryGetValue(e.Key, out KvAssignment? other))
             {
                 onlyLeft.Add(e.Key);
             }
@@ -180,7 +181,7 @@ internal sealed record DiffResult(
 
         foreach (KvAssignment e in right.Entries)
         {
-            if (left.Find(e.Key) is null)
+            if (!leftByKey.ContainsKey(e.Key))
             {
                 onlyRight.Add(e.Key);
             }

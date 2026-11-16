@@ -5,6 +5,7 @@ internal enum KvDialect
 {
     EnvIni,
     Toml,
+    Yaml,
 }
 
 /// <summary>
@@ -14,6 +15,7 @@ internal enum KvDialect
 internal static class InputFormat
 {
     internal const string Toml = "toml";
+    internal const string Yaml = "yaml";
     internal const string Auto = "auto";
 
     internal static bool IsAuto(string? flag) => string.Equals(flag, Auto, StringComparison.Ordinal);
@@ -32,6 +34,11 @@ internal static class InputFormat
         if (string.Equals(flag, Toml, StringComparison.Ordinal))
         {
             return KvDialect.Toml;
+        }
+
+        if (string.Equals(flag, Yaml, StringComparison.Ordinal))
+        {
+            return KvDialect.Yaml;
         }
 
         if (IsAuto(flag))
@@ -60,6 +67,12 @@ internal static class InputFormat
         if (extension.Equals(".toml", StringComparison.OrdinalIgnoreCase))
         {
             return KvDialect.Toml;
+        }
+
+        if (extension.Equals(".yaml", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".yml", StringComparison.OrdinalIgnoreCase))
+        {
+            return KvDialect.Yaml;
         }
 
         if (extension.Equals(".env", StringComparison.OrdinalIgnoreCase)

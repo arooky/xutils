@@ -1,12 +1,29 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 状态：v0.6 规格已定稿 · 技术栈：C#/.NET · 版本目标：0.6.0
+> 状态：v0.7 实现及 Windows/Linux 验收完成 · 技术栈：C#/.NET · 版本：0.7.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。v0.3.1 不新增 flag，只收已有稳定化修复，不覆盖 `kvx-v0.3.0`。v0.3.2 不新增 flag、不改依赖：打开路径前确认是普通文件，FIFO / socket / 设备及指向它们的符号链接不再进入读内容。不覆盖 `kvx-v0.3.1`。v0.4 不新增数据 flag、不改依赖：补齐 `completion` / `man` 与 conventions §14.1 `Docs/` 三件套。不覆盖 `kvx-v0.3.2`。v0.5 不新增方言、不写配置、不合并：`diff` 最多一侧用精确 `-` 从 stdin 读取整份文档。不覆盖 `kvx-v0.4.0`。v0.6 只加显式 `--format auto`：按文件名后缀白名单（`.toml` / `.env` / `.ini`）选既有两种方言，不嗅探内容、不回退、不读 stdin；缺省仍是 env/INI。不覆盖 `kvx-v0.5.0`。
 
+## v0.7 已批准契约（优先于下文历史分期限制）
+
+本版目标 `0.7.0`：同一份有限 YAML 配置投影接入 inspect/get/diff，保留 v0.6 全部旧方言、stdin、文件安全及输出契约。不是完整 YAML 验证器或编辑器。
+
+- `--format toml|auto|yaml`（取值 ordinal 小写）。缺省仍 env/INI；显式 `yaml` 无视后缀、支持 `-`。只有显式 auto 新增 `.yaml` / `.yml`（OrdinalIgnoreCase）；auto stdin 和跨方言 diff 仍在读取前拒绝，不嗅探、不回退。
+- 使用锁定的 YamlDotNet `18.1.0` 低层 `Core.Parser` 事件 API，仅在 Kvx csproj 加依赖；不用对象反序列化、反射、RepresentationModel 或自写 YAML 语法解析器。NuGet 注册实查发布于 2026-06-26，MIT 许可，成熟且持续维护；正式包元数据与实际 Release Native AOT 是本版选型证据，不据名字猜最新版。先证明 win-x64 Release AOT 可用，失败则保留工作停下，不关闭警告或走反射兜底。
+- 单个文档，根必须映射；允许 block/flow 嵌套映射和标量叶子，空映射无叶子；空流或省略根值不是映射，拒绝。引号、转义、注释、literal/folded 块标量由解析器解出。所有值保存解出的 scalar 文本，不转换数字/布尔类型；plain 空值、`~`、`null`/`Null`/`NULL` 拒绝，引用的 `"null"` 与 `""` 有效。
+- 键段须为 `[A-Za-z_][A-Za-z0-9_-]*`，段内点禁止；嵌套限定名为父路径加点加本地键，`section` 为完整父路径，根叶子为空串。quoted key 解出后按同一模式验证。键的 parser Mark 行号按实际 API 一基输出。
+- 标量重复限定名保留首次顺序、最后值、最后键行号、全部 occurrences。重复映射键（包括空映射）与标量/映射形状冲突拒绝，不合并。限制映射深度 64（根为 1）及最多 100000 次叶子赋值（重复也占预算）；100000 个唯一叶子亦允许，超界退出 3。
+- 拒绝序列、复杂键、anchor/alias、merge key `<<`（包括引用形式）、所有显式类型 tag（包括标准 tag、自定义 tag 和裸 `!`）、多文档。语法/结构/资源错误沿用 `invalid_line` / 3，诊断只给一基行号和固定原因，不回显第三方异常消息、键名、配置值或原文。整份校验成功后才输出结果，不部分输出。
+- get 接受完整限定键，YAML `--section` 为一个或多个合法键段组成的点分父路径；旧 env/INI/TOML 验证规则不改。diff 最多一侧 `-`、左右同方言、严格左侧先读取解码解析，不预读右侧。
+- 继续用 KvDocument/KvAssignment/InspectResult/GetResult/DiffResult；JSON 原值、人类默认无值/verbose 脱敏、reveal 和 get 显式取值语义不改，不新增 schema 字段或退出码。
+- 更新本工具设计、help 示例、静态 completion/man、版本、README kvx 行及 smoke kvx 段；不改全局规范、NuGet 源、共享构建配置、CI、其他工具、用户环境。
+- 验收：纯解析与 inspect/get/diff 人类/JSON 命令级、真实 stdin、结构拒绝、资源边界、顺序/重复/行号、null/空串、Unicode/CRLF/BOM/非法 UTF-8、section、脱敏、旧方言和静态工件回归；所有新增 help 示例对应外部进程测试。Windows/普通用户 Linux 全量 Release tests、各平台实际 Native AOT 并实跑 YAML inspect/get/diff，FIFO/socket/权限及链接目标打开前拒绝，零 IL2xxx/IL3xxx；smoke 辅助，不替代断言。macOS 未运行单列。必需门禁不齐不集成。
+
+依赖评估：YamlDotNet `18.1.0` 用途仅词法/语法事件；替选为其他成熟 YAML 库，但本版已批准此库且禁止自造语法。完整 YAML 解析能力不等于投影支持完整 YAML；AOT 可达面限定 Core 事件 API，反射对象绑定不进入可达调用链；体积随最终发布实测。许可、包元数据与平台证据见 §8.1。
+
 ## 1. 一句话定位
 
-kvx **只读检查**简单配置文件（`.env` / `.properties` / 带 `[section]` 的 INI 子集；加 `--format toml` 时为 TOML 标量子集；加 `--format auto` 时按文件名后缀在两者间选择）：**inspect 列出键、get 取一键、diff 只读比较两份文件**。不是 jq，不是完整 INI/TOML/YAML 全家桶，禁止 set / 写回。
+kvx **只读检查**简单配置文件（`.env` / `.properties` / 带 `[section]` 的 INI 子集；加 `--format toml` 时为 TOML 标量子集；加 `--format yaml` 时为有限 YAML 映射投影；加 `--format auto` 时按文件名后缀在这三种方言间选择）：**inspect 列出键、get 取一键、diff 只读比较两份文件**。不是 jq，不是完整 INI/TOML/YAML 全家桶，禁止 set / 写回。
 
 核心边界（防止功能膨胀）：
 
@@ -41,9 +58,9 @@ kvx **只读检查**简单配置文件（`.env` / `.properties` / 带 `[section]
 ## 2. 命令面
 
 ```
-kvx inspect [--format toml|auto] [options] <file>
-kvx get [--format toml|auto] [--section <name>] [options] <file> <key>
-kvx diff [--format toml|auto] [options] <left> <right>
+kvx inspect [--format toml|auto|yaml] [options] <file>
+kvx get [--format toml|auto|yaml] [--section <name>] [options] <file> <key>
+kvx diff [--format toml|auto|yaml] [options] <left> <right>
 kvx completion <bash|zsh|pwsh>
 kvx man
 ```
@@ -61,8 +78,9 @@ kvx man
 | v0.3.2（已发布） | 不新增 flag。直接路径与符号链接目标都必须是普通文件，否则 `not_a_file` / **3**，且不打开。FIFO、socket、字符设备、块设备（含指向它们的符号链接）不再读内容。指向普通文件的符号链接仍跟随。目录、缺失、权限、非法路径分类不变。显式 `-` 仍读 stdin 管道 | 已发布 `kvx-v0.3.2`（本版不覆盖） |
 | v0.4（已发布） | `completion` · `man` · Docs 三件套 · 命令面守护测试。不新增数据 flag、不改依赖 | 已发布 `kvx-v0.4.0`（本版不覆盖）。inspect/get/diff 结果字节除版本号外与 v0.3.2 相同 |
 | v0.5（已发布） | `diff` 最多一侧为精确 `-` 时从 stdin 读取整份文档。两侧都是 `-` 在读取前为用法错误。不新增方言、不写配置、不合并 | 已发布 `kvx-v0.5.0`（本版不覆盖）。先校验两侧参数 token，再严格左→右 Load / 解码 / 解析。不预读右侧 |
-| **v0.6（本版）** | 显式 `--format auto`：按文件名后缀白名单推断既有方言（`.toml` → TOML 子集；`.env` / `.ini` → env/INI）。其他后缀 `unsupported_format` / **3**；遇到 stdin `-` 在读取前 **2**；diff 两侧推断不同在读取前 **2** | 只看文件名，不嗅探内容、不回退。缺省与显式 `toml` 行为不变。见 §2.4.2 |
-| v0.7+（仅记录不实现） | YAML、按内容嗅探方言、完整 TOML 全家桶 | 见 §6 |
+| v0.6（已交付） | 显式 `--format auto`：按文件名后缀白名单推断既有方言（`.toml` → TOML 子集；`.env` / `.ini` → env/INI）。其他后缀 `unsupported_format` / **3**；遇到 stdin `-` 在读取前 **2**；diff 两侧推断不同在读取前 **2** | 只看文件名，不嗅探内容、不回退。缺省与显式 `toml` 行为不变。见 §2.4.2 |
+| **v0.7（本版）** | `--format yaml`：嵌套映射投影为限定键；auto 新增 `.yaml` / `.yml`；所有叶子为字符串；重复标量后写覆盖；形状与资源边界严格拒绝 | YamlDotNet 18.1.0 低层事件解析，保留旧方言、只读、安全文件和双轨 schema。见本版批准契约 |
+| 后续候选 | 不自动授权扩大方言或写回 | 内容嗅探、完整 TOML/YAML 仍为非目标 |
 | 更后 | `set` / 写回 / 原地编辑 | **明确非目标**，见 §6 |
 
 v0.3 兼容：不传 `--format` 时解析、人类轨、查找、退出码与 v0.2 相同。不按扩展名探测方言（v0.6 起仍如此：只有显式 `--format auto` 才看后缀）。
@@ -87,7 +105,7 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v / `--reveal` 同现时 -q 优先** |
 | `-v, --verbose` | inspect/diff 人类轨打印截断或脱敏后的值 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.6.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.7.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -96,8 +114,8 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | Flag | 说明 |
 |------|------|
 | `--reveal` | 人类轨打印完整值（含敏感键）；默认 false。不成对 `--no-reveal`。不影响 `--json`（机器轨始终给原文） |
-| `--section <name>` | **仅 get**：节名，与 `<key>` 组成限定名 `section.key`。不成对 `--no-section`。inspect / diff 不提供。env/INI、`--format toml` 与 `--format auto` 均可用；auto 时按推断出的真实方言校验节名 |
-| `--format toml\|auto` | 输入方言。仅允许 `toml` 与 `auto`（ordinal 小写；`TOML` / `Auto` / `detect` 等 → **2**）。缺省（不加本 flag）走 v0.2 env/INI，不看文件名。`toml` 无视后缀。`auto` 只按文件名后缀白名单推断（§2.4.2）。未知取值 / 缺值 → 退出码 **2**。不成对 `--no-format` |
+| `--section <name>` | **仅 get**：节名，与 `<key>` 组成限定名 `section.key`。不成对 `--no-section`。inspect / diff 不提供。env/INI、`--format toml`、`--format yaml` 与 `--format auto` 均可用；YAML 为点分父路径；auto 时按推断出的真实方言校验节名 |
+| `--format toml\|auto\|yaml` | 输入方言。仅允许 `toml`、`auto` 与 `yaml`（ordinal 小写；`TOML` / `Auto` / `YAML` / `detect` 等 → **2**）。缺省（不加本 flag）走 v0.2 env/INI，不看文件名。`toml` 无视后缀。`auto` 只按文件名后缀白名单推断（§2.4.2）。未知取值 / 缺值 → 退出码 **2**。不成对 `--no-format` |
 
 `--format` 与 `--reveal` 挂在根命令，并同时挂在 inspect / get / diff 上（不 Recursive 下推到全部子命令）。因此 `kvx --format toml inspect app.toml` 与 `kvx inspect --format toml app.toml` 仍然等价；`--reveal` 同理。diff 两侧共用同一方言，不做「左 TOML 右 INI」混解（`--format auto` 推断出两种不同方言时在读取前拒绝，退出码 **2**）。completion / man 不注册 `--format`、`--reveal`、`--section`：写在子命令名之后由解析层拒绝（退出码 **2**）；写在子命令名之前虽能被根命令解析，工件命令仍以退出码 **2** 拒绝。`--json` / `-q` / `-v` / `--no-color` 仍是 Recursive 全局选项。
 
@@ -147,7 +165,7 @@ database.port
 - `-v`：在键右侧打印值的人类轨投影（截断 / 脱敏，见 §2.5）
 - `--reveal`：人类轨打印完整值（`-q` 仍只列键）
 
-空文件或仅注释/空行：`count 0`，退出码 **0**。
+env/INI 与 TOML 空文件或仅注释/空行：`count 0`，退出码 **0**。YAML 根必须映射；空流与省略根无效，`{}` 则为零叶子。
 
 失败场景：
 
@@ -231,7 +249,7 @@ kvx diff left.env -
 - 映射相同（同一组限定名、每个键 ordinal 值相等）→ 退出码 **0**。比较模型仍是唯一的 `DiffResult`
 - 有仅左侧 / 仅右侧 / 同限定名不同值 → 退出码 **1**（`error.code="not_identical"`，`result` 仍给出报告）
 - 缺失键与空字符串值不同：一侧没有该限定名是 `only_left` / `only_right`；两侧都有且值都是空串则该键相同；一侧空串、另一侧非空才进入 `different`
-- 任一侧路径不存在 → 退出码 **4**；解析/编码/非文件错误同 inspect。显式 `-` 不是文件系统路径，不走 `not_a_file`，也可以是管道。空 stdin（零字节，或只有注释/空行）是空文档：`count` 意义上没有键，退出码仍按比较结果，不是用法错误
+- 任一侧路径不存在 → 退出码 **4**；解析/编码/非文件错误同 inspect。显式 `-` 不是文件系统路径，不走 `not_a_file`，也可以是管道。env/INI 与 TOML 的空 stdin（零字节，或只有注释/空行）是有效空文档，退出码仍按比较结果；YAML 空流为 `invalid_line` / **3**，`{}` 才是有效空映射
 
 人类轨（默认；**只列限定名，不打印值**）：
 
@@ -305,20 +323,22 @@ diff 两侧都是精确 `-` 时在读取前拒绝（退出码 2，`result` 为 `
 
 ### 2.4.2 方言选择（`--format auto`，v0.6）
 
-决策在 `InputFormat.Resolve(flag, token)`：**纯函数、零 I/O**，只看 flag 与参数字符串，在任何打开 / 读取之前完成。它只在既有两种方言之间选择，不新增方言，也不改 `KvParser` / `TomlParser`。
+决策在 `InputFormat.Resolve(flag, token)`：**纯函数、零 I/O**，只看 flag 与参数字符串，在任何打开 / 读取之前完成。它在 env/INI、TOML 子集与有限 YAML 投影之间选择，不改 `KvParser` / `TomlParser`。
 
 | `--format` | 参数 token | 方言 |
 |------------|-----------|------|
 | 缺省 | 任意（含 `-`） | env/INI（§2.4），**不看文件名** |
 | `toml` | 任意（含 `-`） | TOML 子集（§2.4.1），**无视后缀** |
+| `yaml` | 任意（含 `-`） | 有限 YAML 投影（本版批准契约），**无视后缀** |
 | `auto` | 精确 `-` | `usage` / **2**（无文件名可推断；不读 stdin） |
 | `auto` | 文件名后缀 `.toml` | TOML 子集 |
 | `auto` | 文件名后缀 `.env` / `.ini` | env/INI |
+| `auto` | 文件名后缀 `.yaml` / `.yml` | 有限 YAML 投影 |
 | `auto` | 其他 | `unsupported_format` / **3** |
 
 - 后缀取自路径最后一段文件名的最后一个扩展名（`Path.GetFileName` 后 `Path.GetExtension`），按 **OrdinalIgnoreCase** 比较：`APP.TOML`、`App.Ini`、`.ENV` 均命中
 - 文件名恰为 `.env` 视为后缀 `.env`，按 env/INI 解析
-- 不支持（`unsupported_format` / 3，不猜测、不回退到缺省方言）：`.env.local`、`app.toml.bak` 等多段后缀、无后缀（`config`）、空后缀（`app.`）、以分隔符结尾的路径、`.yaml` / `.json` / `.properties` 等其他后缀
+- 不支持（`unsupported_format` / 3，不猜测、不回退到缺省方言）：`.env.local`、`app.toml.bak` 等多段后缀、无后缀（`config`）、空后缀（`app.`）、以分隔符结尾的路径、`.xml` / `.json` / `.properties` 等其他后缀
 - 目录名中的点不参与判断（`dir.toml/app.ini` → env/INI）。Windows 上 `\` 与 `/` 都是分隔符
 - `./-` 是路径而非 stdin；其文件名 `-` 无后缀，auto 下为 `unsupported_format` / 3
 - 后缀裁决先于读取：文件不存在但后缀不支持时报 `unsupported_format`，不报 `not_found`
@@ -326,6 +346,21 @@ diff 两侧都是精确 `-` 时在读取前拒绝（退出码 2，`result` 为 `
 - diff：两侧各自推断，必须得到同一方言，否则读取前 `usage` / 2（见 §2.2 diff）
 - get `--section`：按推断出的方言校验节名（见 §2.2 get）
 - 诊断：`unsupported_format` 的消息为 `--format auto cannot infer a dialect from file name: '<token>'`，回显的是调用方给的路径，不含文件内容；stdin 拒绝消息为 `--format auto cannot infer a dialect from stdin '-'`
+
+### 2.4.3 YAML 投影（v0.7）
+
+完整允许、拒绝与资源约束见本版批准契约。示例：
+
+```yaml
+root: 01
+database:
+  connection:
+    host: localhost
+    enabled: TRUE
+    empty: ""
+```
+
+投影依次为 `root`、`database.connection.host`、`database.connection.enabled`、`database.connection.empty`；值为字符串 `01`、`localhost`、`TRUE`、空串，父路径分别为空、`database.connection`。`get --section database.connection app.yaml host` 与完整限定名取值同源。quoted key 解码后仍验证键段；所有显式 tag（包括裸 `!`）拒绝。根映射深度为 1；重复赋值也计入 100000 的叶子事件预算。
 
 ### 2.5 敏感值（人类轨默认）
 
@@ -395,9 +430,9 @@ kvx man | man -l -
 
 脚本输出到 stdout，行尾固定 LF（源文件为 CRLF 时在 `For` 中 `ReplaceLineEndings`，避免 bash/zsh 出现 `$'\r'`）。不读 stdin。
 
-- `bash`：`complete -F _kvx_complete -o default kvx`。子命令探测遍历已输入词，跳过 `-*`；`--format` 与 `--section` 还要跳过紧随的值，使 `kvx --format toml inspect <Tab>` 不会把 `toml` 当成子命令。`--format` 的补全值是 `toml` 与 `auto`（v0.6；子命令为 completion / man 时不给这两个值）。位置参数的路径交给 `-o default`，不用未加引号的 `compgen -f`，避免 IFS 拆开含空格的文件名。
-- `zsh`：`compdef _kvx kvx`，补全范围与 bash 一致，同样跳过带值选项的下一个词；`--format` 的值用 `(toml auto)`。
-- `pwsh`：`Register-ArgumentCompleter -Native -CommandName kvx`（面向 PowerShell 7+）。用 `$skipNext` 跳过 `--format` / `--section` 的值。上一个词是 `--format` 时只给 `toml` / `auto`（工件命令不给），是 `--section` 时不给候选。不保留未使用的 `$prev`。
+- `bash`：`complete -F _kvx_complete -o default kvx`。子命令探测遍历已输入词，跳过 `-*`；`--format` 与 `--section` 还要跳过紧随的值，使 `kvx --format toml inspect <Tab>` 不会把 `toml` 当成子命令。`--format` 的补全值是 `toml`、`auto` 与 `yaml`（子命令为 completion / man 时不给这些值）。位置参数的路径交给 `-o default`，不用未加引号的 `compgen -f`，避免 IFS 拆开含空格的文件名。
+- `zsh`：`compdef _kvx kvx`，补全范围与 bash 一致，同样跳过带值选项的下一个词；`--format` 的值用 `(toml auto yaml)`。
+- `pwsh`：`Register-ArgumentCompleter -Native -CommandName kvx`（面向 PowerShell 7+）。用 `$skipNext` 跳过 `--format` / `--section` 的值。上一个词是 `--format` 时只给 `toml` / `auto` / `yaml`（工件命令不给），是 `--section` 时不给候选。不保留未使用的 `$prev`。
 
 工件命令的补全候选不含 `--json`、`--format`、`--reveal`、`--section`。`completion` 的位置参数只提供 `bash` / `zsh` / `pwsh`。
 
@@ -477,7 +512,7 @@ inspect 成功（无节文件；加法字段 `section` 为空串）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -500,7 +535,7 @@ inspect 带节（INI 或 `--format toml`；`key` 为限定名）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -522,7 +557,7 @@ get 键不存在（`ok=false` 且 `result` 仍给出报告）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "command": "get",
   "ok": false,
   "result": {
@@ -545,7 +580,7 @@ diff 有差异（`ok=false` 且 `result` 仍给出报告；无节时 `key` 与 v
 ```json
 {
   "tool": "kvx",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "command": "diff",
   "ok": false,
   "result": {
@@ -600,12 +635,12 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 - ❌ 不做把 `.env` 加载进进程环境（那会变成 envx 的写侧）
 - ❌ 不做完整 INI 全家桶（嵌套、同行赋值、引号节名、`[]` 回到无节）；v0.2 只识别 `[section]` 与限定名
 - ❌ 不做完整 TOML 全家桶：`[[array of tables]]`、inline table、数组、日期、点分键、多行字符串、quoted key
-- ❌ 不做 YAML、JSON（JSON 是 jsoncheck）
-- ❌ 不做按内容嗅探方言；不做缺省自动探测（不加 `--format` 永远是 env/INI）。`--format auto` 只认 `.toml` / `.env` / `.ini` 后缀白名单，不扩展到 `.env.local`、`.properties`、`.cfg`、`.conf` 等，不回退
+- 不做完整 YAML、序列、复杂键、anchor/alias、merge key、显式 tag、多文档；只提供批准的有限映射投影。不做 JSON（JSON 是 jsoncheck）
+- ❌ 不做按内容嗅探方言；不做缺省自动探测（不加 `--format` 永远是 env/INI）。`--format auto` 只认 `.toml` / `.env` / `.ini` / `.yaml` / `.yml` 后缀白名单，不扩展到 `.env.local`、`.properties`、`.cfg`、`.conf` 等，不回退
 - ❌ 不做 diff 混合方言（一侧 TOML、一侧 env/INI）
 - ❌ 不做 jq / JSONPath / 嵌套查询
 - ❌ 不做 `${VAR}` / `%VAR%` 插值、`\` 续行（env/INI）；TOML 基本串只允许 §2.4.1 列出的转义
-- ❌ 不做行内注释
+- env/INI 不做行内注释；YAML 注释由库按语法解析
 - ❌ 不做逐行文本 diff（那是 diffline）
 - ❌ 不做 diff 两侧同时读 stdin，也不把 `-` 当成路径列表或逐行记录
 - ❌ 不做配置合并或三方合并
@@ -619,21 +654,22 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/jsoncheck/envx 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable；`--format` 用 `AcceptOnlyFromAmong("toml", "auto")` 把未知取值映射为退出码 2 | ✅ |
+| System.CommandLine | CLI 解析 | 2.0.10 | ConsoleAppFramework | 与 pathx/jsoncheck/envx 同一官方库；Microsoft Learn 确认 trim-friendly / AOT-capable；`--format` 用 `AcceptOnlyFromAmong("toml", "auto", "yaml")` 把未知取值映射为退出码 2 | ✅ |
 | System.Text.Json | envelope 源生成序列化 | 运行时自带（.NET 10） | Newtonsoft.Json | 禁反射序列化；`JsonSerializerContext` 源生成 | ✅ |
+| YamlDotNet | YAML 词法/语法事件 | 18.1.0 | 其他成熟 YAML 库（本版已批准此库）；不自造语法 | NuGet 与 nuspec 实查 MIT；正式包发布 2026-06-26，net10.0 无传递依赖；持续维护；投影范围与库完整 YAML 能力分离 | 已通过 SDK 10.0.404 / ILCompiler 10.0.15 首次 win-x64 Release Native AOT；最终平台证据见验收 |
 | （不引入）Tomlyn 等 TOML 库 | 完整 TOML | — | 自写子集 `TomlParser` | 本版只要 `#` / `[table]` / 标量；拉全家桶会把数组、日期、inline table 带进发布物与 AOT 裁剪面。子集自行实现，测试覆盖拒绝形 | — |
 
-无第三方配置解析库。测试依赖（xunit 等）不入发布物。不抽取 envx / jsoncheck 代码（尚未出现「相同且会因同一原因一起变化」的代码，conventions §5）。不改 envx / jsoncheck。
+YAML 唯一配置解析依赖为 YamlDotNet，限定 Core 事件 API；不调用对象反序列化或反射绑定。测试依赖（xunit 等）不入发布物。不抽取 envx / jsoncheck 代码（尚未出现「相同且会因同一原因一起变化」的代码，conventions §5）。不改 envx / jsoncheck。
 
 ### 7.2 交叉点文件（本版最小范围）
 
-| 文件 | v0.6 | 说明 |
+| 文件 | v0.7 | 说明 |
 |------|------|------|
 | `xutils-dotnet/src/Kvx` 与 `tests/Kvx.Tests` | 改 | 本工具实现与测试 |
 | `docs/tools/kvx.md` | 改 | 本设计文档 |
-| `scripts/smoke.ps1` | 改 | 只改 kvx 段：版本串升到 `0.6.0`，并加 `--format auto` 冒烟（推断、stdin 拒绝、不支持后缀）；不改其他工具 |
+| `scripts/smoke.ps1` | 改 | 只改 kvx 段：版本串升到 `0.7.0`，并加 YAML 映射、auto 后缀、stdin 与结构拒绝冒烟；不改其他工具 |
 | `samples/generate.ps1` | 不改 | 夹具已够用；缺夹具时才重新生成 |
-| `README.md` | 改 | 只改 kvx 行，升到 v0.6.0 |
+| `README.md` | 改 | 只改 kvx 行，升到 v0.7.0 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `kvx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -649,14 +685,16 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `kvx.exe` |
 | `linux-x64` / `osx-arm64` | `kvx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.0`。不覆盖 `kvx-v0.5.0`。v0.6 零新增 NuGet 依赖。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.0`。不覆盖任何既有标签；本版只新增 Kvx 的 YamlDotNet 18.1.0。
+
+SDK 10.0.402 隐式选择 ILCompiler 10.0.13，因 GHSA-p3jp-9v83-76w9 / CVE-2026-111497 触发 NU1903；最低修复为 ILCompiler 10.0.14（SDK 10.0.403）。本次获授权临时隔离 SDK 10.0.404（ILCompiler/runtime 10.0.15），下载官方发行元数据中的工件并校验 SHA-512，显式调用，不改全局 PATH、NuGet 源或审计。本版各平台实编译运行证据见下表，升级版本不替代门禁。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Kvx/` + `xutils-dotnet/tests/Kvx.Tests/`，挂入 `XUtils.slnx`
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/`（Inspect/Get/Diff/Completion/Man）+ `Core/` + `Output/` + `Docs/`（HelpText、CompletionScripts、ManPage）；目录不映射命名空间
 - completion / man 的模板是编译期常量；行尾在取出时归一为 LF。守护测试遍历 `BuildRootCommand()` 的真实命令树
-- `KvParser.Parse`、`TomlParser.Parse`、`InputFormat.Resolve` 与 `KvRedact` 为纯函数，零 I/O；`File.ReadAllBytes` / stdin 在 `CommandRuntime`
+- `KvParser.Parse`、`TomlParser.Parse`、`YamlParser.Parse`、`InputFormat.Resolve` 与 `KvRedact` 为纯函数，零 I/O；`File.ReadAllBytes` / stdin 在 `CommandRuntime`
 - 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 每条示例均有对应测试（§2.6），对临时 `app.env` / `app.ini` / `app.toml` 发起 I/O
 - 必测跨平台用例：CRLF 文件；UTF-8 中文值；Windows 路径 `/` 与 `\`；重复键后写覆盖；敏感键人类轨不默认打印全文；get 缺键=1；diff 差异=1
 - 必测节：合法 `[section]`；跨节同名本地键是两条；`--section` 与 `section.key` 同源；无节文件 JSON `section` 为空串且键名不变；非法节头仍 `invalid_line`
@@ -665,8 +703,10 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 读路径：`File.GetAttributes` 只用于保留目录 / 缺失 / 权限 / 非法路径分类（它不打开 FIFO）。随后确认普通文件，确认之后才 `ReadAllBytes`。Windows 用 `CreateFileW`（仅 `FILE_READ_ATTRIBUTES`、共享全开、`FILE_FLAG_BACKUP_SEMANTICS`）加 `GetFileType` / `GetFileInformationByHandle`；长路径失败时用 `\\?\` 再试一次。不用 `FindFirstFile`，以免父目录拒绝列目录（RD）而文件本身可读时被记成权限不足。命名管道与 `NUL`/`CON` 不是磁盘文件，目录看句柄属性，均 `not_a_file`。Linux 只做一次跟随链接的 `statx`（失败再 `stat`），不再先 `lstat`；FIFO 与指向 FIFO 的链接都得到非普通类型。macOS 仍用 `lstat`/`stat`。指向普通文件的符号链接继续跟随。探测用 `LibraryImport`（AOT 源生成，无新依赖）；csproj 因此打开 `AllowUnsafeBlocks`
 - POSIX：临时 FIFO、指向该 FIFO 的符号链接、指向普通文件的符号链接交给**外部** kvx 进程。FIFO 与 FIFO 链接的人类轨和 `--json` 均为退出码 3 / `not_a_file`；普通文件链接仍读到内容。测试有时限，超时则杀掉进程树；`finally` 只删除本用例创建的临时目录。非 POSIX 不执行该用例，缺平台时不得把跳过当成已实跑
 - diff stdin：左右两侧各有外部进程用例，stdin 写入原始字节（含 BOM 与非法 UTF-8），不能只替换 `Console.In`。两侧都是 `-` 时保持 stdin 打开并在时限内退出 2，`--json` 的 `result` 为 `null`。另覆盖空流与空值、`only_left` / `only_right` 方向、`different`、缺省 env/INI 与 `--format toml`、`./-`、左侧解析错误优先于右侧缺失、默认 / `-q` / `-v` / `--reveal` / `--json`，以及全部 `--help` 示例。比较仍只用 `DiffResult`；人类轨默认与 `-q` 不打印值
+- 必测 YAML：`YamlParserTests` 覆盖映射/flow/块标量/解码文本/键段/重复顺序与次数/一基行号/null/所有不支持形状，以及 64/65 深度、100000/100001 赋值（含重复）。`YamlCliTests` 覆盖双轨同源 schema、get、diff、auto、section、脱敏与完整原值，三动作资源失败无部分结果。`YamlProcessTests` 覆盖真实 UTF-8/BOM/CRLF/stdin、左右读取优先级与保持 stdin 打开、帮助示例、普通链接、FIFO/socket/目标链接与普通用户权限拒绝；缺平台明确跳过。
+- v0.7 三条新增帮助示例各有外部进程相对路径夹具测试：`inspect --format yaml app.yaml`、`get --format yaml --section database.connection app.yaml host`、`diff --format yaml left.yaml right.yml`。守护测试保留原有未知后缀/格式拒绝，改用仍不支持的 XML；真实补全候选为 {toml, auto, yaml}。
 - 交叉点（最小）：见 §7.2
 
 ## 10. 范围冻结
 
-v0.3 只交付 `--format toml` 子集。v0.3.1 不新增 flag、不做 YAML。v0.3.2 不新增 flag、不改依赖，只补上「非普通文件不打开」这条已有契约。v0.4 只交付 `completion` / `man` 与 Docs 三件套：不新增数据 flag、不改依赖、不改 release workflow、不改其他工具。v0.5 只让 diff 最多一侧从 stdin 读取整份配置文档：不新增方言、不写配置、不合并、不改依赖、不改 release workflow、不改其他工具、不改全局规范。v0.6 只交付显式 `--format auto` 的后缀白名单推断：不嗅探内容、不改缺省方言、不重写解析器或普通文件探测、不新增依赖、不改 release workflow、不改其他工具、不改全局规范或技能。YAML、内容嗅探、扩大后缀白名单、混合方言 diff、完整 TOML 全家桶、set/写回、jq 式查询、完整 INI 全家桶、插值、配置合并、两侧同时读 stdin、运行时生成补全/man、安装 shell profile，不得以“顺便”名义进入本版。
+历史版本能力见 §2.0。本版 v0.7 只新增批准的有限 YAML 只读投影与 `.yaml` / `.yml` 显式 auto 后缀，使用 YamlDotNet 18.1.0 低层事件 API，更新本工具测试、help、completion/man、版本、README kvx 行与 smoke kvx 段。保留旧 env/INI/TOML、stdin、文件安全和同源输出模型；不改全局规范、共享构建配置、NuGet 源、CI、其他工具或技能。完整 YAML、序列、anchor/alias、merge key、显式 tag、多文档、内容嗅探、混合方言 diff、set/写回、jq 式查询、配置合并和 shell profile 安装均不进入本版。

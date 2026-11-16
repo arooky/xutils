@@ -14,6 +14,7 @@ internal static class HelpText
           kvx get app.ini database.host
           kvx inspect --format toml app.toml
           kvx inspect --format auto app.toml
+          kvx inspect --format yaml app.yaml
           kvx completion bash
           kvx man
         """;

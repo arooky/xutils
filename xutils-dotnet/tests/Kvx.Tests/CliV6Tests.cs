@@ -28,7 +28,7 @@ public class InputFormatTests
     [InlineData("app.env.local")]
     [InlineData("config")]
     [InlineData("app.")]
-    [InlineData("app.yaml")]
+    [InlineData("app.xml")]
     [InlineData("app.json")]
     [InlineData("app.properties")]
     [InlineData("app.toml.bak")]
@@ -123,7 +123,7 @@ public class FormatAutoCliTests
     [Theory]
     [InlineData(".env.local")]
     [InlineData("config")]
-    [InlineData("app.yaml")]
+    [InlineData("app.xml")]
     [InlineData("app.properties")]
     public void AutoUnsupported_Exit3_NoFallback(string name)
     {
@@ -146,12 +146,12 @@ public class FormatAutoCliTests
         Assert.Equal(ExitCodes.Ok, plain.Exit);
     }
 
-    /// <summary>后缀在读取前裁决：不存在的 .yaml 也是 unsupported_format，不是 not_found。</summary>
+    /// <summary>后缀在读取前裁决：不存在的 .xml 也是 unsupported_format，不是 not_found。</summary>
     [Fact]
     public void AutoUnsupported_DecidedBeforeRead()
     {
         using var tmp = new TempDir();
-        string missing = Path.Combine(tmp.Root, "missing.yaml");
+        string missing = Path.Combine(tmp.Root, "missing.xml");
         CliResult r = KvxCli.Run("--json", "--format", "auto", "inspect", missing);
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal("unsupported_format", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
@@ -289,8 +289,8 @@ public class FormatAutoCliTests
     public void AutoDiff_SuffixesResolvedLeftToRight_BeforeRead()
     {
         using var tmp = new TempDir();
-        string yamlLeft = Path.Combine(tmp.Root, "left.yaml");
-        string yamlRight = Path.Combine(tmp.Root, "right.yaml");
+        string yamlLeft = Path.Combine(tmp.Root, "left.xml");
+        string yamlRight = Path.Combine(tmp.Root, "right.xml");
         string missingEnv = Path.Combine(tmp.Root, "missing.env");
 
         CliResult leftBad = KvxCli.Run("--json", "--format", "auto", "diff", yamlLeft, yamlRight);
@@ -481,7 +481,7 @@ public class FormatAutoProcessTests
     [InlineData("diff", "-", "right.env")]
     [InlineData("diff", "left.env", "-")]
     [InlineData("diff", "-", "-")]
-    [InlineData("diff", "left.yaml", "-")]
+    [InlineData("diff", "left.xml", "-")]
     public void AutoStdin_RejectedWhileStdinStaysOpen(params string[] tail)
     {
         using var tmp = new FormatAutoCliTests.TempDir();
@@ -559,12 +559,12 @@ public class FormatAutoGuardTests
         RootCommand root = Program.BuildRootCommand();
         Option format = root.Options.Single(o => o.Name == "--format");
         string[] labels = [.. format.GetCompletions(CompletionContext.Empty).Select(item => item.Label)];
-        Assert.Equal(["auto", "toml"], labels.Order());
+        Assert.Equal(["auto", "toml", "yaml"], labels.Order());
 
-        Assert.Contains("compgen -W \"toml auto\"", CompletionScripts.Bash, StringComparison.Ordinal);
-        Assert.Contains("'--format[输入方言]:dialect:(toml auto)'", CompletionScripts.Zsh, StringComparison.Ordinal);
-        Assert.Contains("@('toml', 'auto')", CompletionScripts.Pwsh, StringComparison.Ordinal);
-        Assert.Contains(@"\fItoml|auto\fR", ManPage.Text, StringComparison.Ordinal);
+        Assert.Contains("compgen -W \"toml auto yaml\"", CompletionScripts.Bash, StringComparison.Ordinal);
+        Assert.Contains("'--format[输入方言]:dialect:(toml auto yaml)'", CompletionScripts.Zsh, StringComparison.Ordinal);
+        Assert.Contains("@('toml', 'auto', 'yaml')", CompletionScripts.Pwsh, StringComparison.Ordinal);
+        Assert.Contains(@"\fItoml|auto|yaml\fR", ManPage.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -572,7 +572,7 @@ public class FormatAutoGuardTests
     {
         Assert.Contains("completion|man) ;;", CompletionScripts.Bash, StringComparison.Ordinal);
         Assert.Contains(
-            "if ($subcommand -eq 'completion' -or $subcommand -eq 'man') { @() } else { @('toml', 'auto') }",
+            "if ($subcommand -eq 'completion' -or $subcommand -eq 'man') { @() } else { @('toml', 'auto', 'yaml') }",
             CompletionScripts.Pwsh,
             StringComparison.Ordinal);
         int manBranch = CompletionScripts.Zsh.IndexOf("man_opts=(", StringComparison.Ordinal);

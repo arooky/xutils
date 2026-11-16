@@ -11,6 +11,7 @@ internal static class DiffCommand
           kvx --json diff dev.env prod.env
           kvx diff --format toml left.toml right.toml
           kvx diff --format auto left.toml right.toml
+          kvx diff --format yaml left.yaml right.yml
           kvx diff - right.env
           kvx diff left.env -
         """;

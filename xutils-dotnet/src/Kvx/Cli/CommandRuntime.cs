@@ -72,10 +72,12 @@ internal static partial class CommandRuntime
             else
             {
                 string section = sectionFlag.Trim();
-                // 节名模式随解析后的真实方言（auto 已按后缀落定）：env/INI 可含点；TOML 表名不含点。
-                bool sectionOk = dialect == KvDialect.Toml
-                    ? TomlParser.IsValidName(section)
-                    : KvParser.IsValidKey(section);
+                bool sectionOk = dialect switch
+                {
+                    KvDialect.Toml => TomlParser.IsValidName(section),
+                    KvDialect.Yaml => YamlParser.IsValidSection(section),
+                    _ => KvParser.IsValidKey(section),
+                };
                 if (section.Length == 0 || !sectionOk)
                 {
                     throw KvxException.InvalidSection(
@@ -207,7 +209,12 @@ internal static partial class CommandRuntime
             throw KvxException.InvalidEncoding(source);
         }
 
-        return dialect == KvDialect.Toml ? TomlParser.Parse(text) : KvParser.Parse(text);
+        return dialect switch
+        {
+            KvDialect.Toml => TomlParser.Parse(text),
+            KvDialect.Yaml => YamlParser.Parse(text),
+            _ => KvParser.Parse(text),
+        };
     }
 
     private static void WriteInspect(RunContext ctx, InspectResult result)

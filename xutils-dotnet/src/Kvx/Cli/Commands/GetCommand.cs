@@ -13,6 +13,7 @@ internal static class GetCommand
           kvx get --section database app.ini host
           kvx get --format toml app.toml database.host
           kvx get --format auto --section database app.ini host
+          kvx get --format yaml --section database.connection app.yaml host
         """;
 
     public static Command Build(GlobalOptions globals)
@@ -27,7 +28,7 @@ internal static class GetCommand
         };
         var sectionOption = new Option<string?>("--section")
         {
-            Description = "节名；与 <key> 组成限定名 section.key。env/INI 可含点，TOML 表名不含点",
+            Description = "节名；与 <key> 组成限定名 section.key。env/INI 可含点，TOML 表名不含点，YAML 为点分父路径",
             HelpName = "name",
         };
         var command = new Command("get", "读取简单 key=value 文件中的一个键");

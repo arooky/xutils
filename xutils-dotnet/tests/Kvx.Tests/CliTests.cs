@@ -134,7 +134,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("kvx 0.6.0\n", r.StdOut);
+        Assert.Equal("kvx 0.7.0\n", r.StdOut);
     }
 
     [Theory]
@@ -301,7 +301,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("kvx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
         Assert.Equal("inspect", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -724,7 +724,7 @@ public class CliTests
         CliResult r = RunInCwd(tmp.Root, "--json", "get", "app.ini", "database.host");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
         Assert.Equal("database.host", env.GetProperty("result").GetProperty("key").GetString());
         Assert.Equal("database", env.GetProperty("result").GetProperty("section").GetString());
         Assert.Equal("localhost", env.GetProperty("result").GetProperty("value").GetString());
@@ -815,7 +815,7 @@ public class CliTests
         CliResult json = Run("--json", "--format", "toml", "inspect", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("localhost", FindEntry(result, "database.host").GetProperty("value").GetString());
         Assert.Equal("1433", FindEntry(result, "database.port").GetProperty("value").GetString());
@@ -848,12 +848,12 @@ public class CliTests
     {
         using var tmp = new TempDir();
         string path = tmp.Write("app.toml", "A = 1\n");
-        CliResult yaml = Run("--no-color", "inspect", "--format", "yaml", path);
-        Assert.Equal(ExitCodes.Usage, yaml.Exit);
-        Assert.Contains("kvx:", yaml.StdErr);
+        CliResult xml = Run("--no-color", "inspect", "--format", "xml", path);
+        Assert.Equal(ExitCodes.Usage, xml.Exit);
+        Assert.Contains("kvx:", xml.StdErr);
 
-        CliResult yamlRoot = Run("--no-color", "--format", "yaml", "inspect", path);
-        Assert.Equal(ExitCodes.Usage, yamlRoot.Exit);
+        CliResult xmlRoot = Run("--no-color", "--format", "xml", "inspect", path);
+        Assert.Equal(ExitCodes.Usage, xmlRoot.Exit);
     }
 
     /// <summary>扩展名不是方言。.toml 不加 --format 仍走 env/INI（冒号、! 注释、不展开 \n）。</summary>

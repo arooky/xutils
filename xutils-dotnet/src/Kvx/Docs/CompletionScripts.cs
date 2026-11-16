@@ -39,14 +39,14 @@ internal static class CompletionScripts
                 esac
             done
 
-            # --format 的取值只有 toml / auto，且只给数据命令；工件命令不注册 --format。
+            # --format 的取值只有 toml / auto / yaml，且只给数据命令；工件命令不注册 --format。
             # --section 是自由节名，不按文件名补全。
             # 位置参数的路径交给 complete -o default，避免 IFS 把含空格的文件名再拆开。
             case "$prev" in
                 --format)
                     case "$subcmd" in
                         completion|man) ;;
-                        *) COMPREPLY=( $(compgen -W "toml auto" -- "$cur") ) ;;
+                        *) COMPREPLY=( $(compgen -W "toml auto yaml" -- "$cur") ) ;;
                     esac
                     return
                     ;;
@@ -103,7 +103,7 @@ internal static class CompletionScripts
                 '(-v --verbose)'{-v,--verbose}'[详细模式]'
                 '--no-color[禁用颜色]'
                 '--reveal[人类轨打印完整值]'
-                '--format[输入方言]:dialect:(toml auto)'
+                '--format[输入方言]:dialect:(toml auto yaml)'
                 '(-h --help)'{-h,--help}'[帮助]'
                 '(-V --version)'{-V,--version}'[版本]'
             )
@@ -185,11 +185,11 @@ internal static class CompletionScripts
 
             $artifactOptions = @('--quiet', '-q', '--verbose', '-v', '--no-color', '--help', '-h', '--version', '-V')
             $lastToken = if ($tokens.Count -gt 0) { $tokens[-1] } else { $null }
-            # --format 的取值只有 toml / auto，且只给数据命令；--section 是自由节名，不给候选。
+            # --format 的取值只有 toml / auto / yaml，且只给数据命令；--section 是自由节名，不给候选。
             $candidates =
                 if ($lastToken -eq '--section') { @() }
                 elseif ($lastToken -eq '--format') {
-                    if ($subcommand -eq 'completion' -or $subcommand -eq 'man') { @() } else { @('toml', 'auto') }
+                    if ($subcommand -eq 'completion' -or $subcommand -eq 'man') { @() } else { @('toml', 'auto', 'yaml') }
                 }
                 elseif ($subcommand -eq 'completion') { @('bash', 'zsh', 'pwsh') }
                 elseif ($subcommand -eq 'man') { $artifactOptions }

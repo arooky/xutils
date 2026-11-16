@@ -11,6 +11,7 @@ internal static class InspectCommand
           kvx inspect --json app.env
           kvx inspect --format toml app.toml
           kvx inspect --format auto app.toml
+          kvx inspect --format yaml app.yaml
         """;
 
     public static Command Build(GlobalOptions globals)

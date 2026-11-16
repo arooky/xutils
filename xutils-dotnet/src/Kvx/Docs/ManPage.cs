@@ -12,7 +12,7 @@ internal static class ManPage
     /// （拼接而非硬编码，与 --version 一致）。
     /// </summary>
     public static readonly string Text =
-        ($".TH KVX 1 \"2026-10-23\" \"kvx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+        ($".TH KVX 1 \"2026-11-16\" \"kvx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
             .ReplaceLineEndings("\n");
 
     private const string Body = """
@@ -24,13 +24,13 @@ internal static class ManPage
         [\fIargs\fR] [\fIflags\fR]
         .br
         .B kvx inspect
-        [\fB\-\-format\fR \fItoml|auto\fR] \fIfile\fR
+        [\fB\-\-format\fR \fItoml|auto|yaml\fR] \fIfile\fR
         .br
         .B kvx get
-        [\fB\-\-format\fR \fItoml|auto\fR] [\fB\-\-section\fR \fIname\fR] \fIfile\fR \fIkey\fR
+        [\fB\-\-format\fR \fItoml|auto|yaml\fR] [\fB\-\-section\fR \fIname\fR] \fIfile\fR \fIkey\fR
         .br
         .B kvx diff
-        [\fB\-\-format\fR \fItoml|auto\fR] \fIleft\fR \fIright\fR
+        [\fB\-\-format\fR \fItoml|auto|yaml\fR] \fIleft\fR \fIright\fR
         .br
         .B kvx completion
         .I bash|zsh|pwsh
@@ -84,9 +84,13 @@ internal static class ManPage
         .B \-\-reveal
         人类轨打印完整值（含敏感键）。不影响 \fB\-\-json\fR。completion / man 不注册本选项。
         .TP
-        \fB\-\-format\fR \fItoml|auto\fR
-        输入方言。仅允许小写 toml 或 auto。缺省走 env/INI，不看文件名。toml 不看后缀。
-        auto 只按文件名后缀推断，不嗅探内容：.toml → TOML 子集；.env / .ini → env/INI（大小写不敏感，
+        \fB\-\-format\fR \fItoml|auto|yaml\fR
+        输入方言。仅允许小写 toml、auto 或 yaml。缺省走 env/INI，不看文件名。toml 与 yaml 不看后缀。
+        yaml 只接受单文档根映射、嵌套映射和字符串叶子；键段不含点，父路径投影为 section.key。
+        拒绝序列、复杂键、anchor/alias、merge key、显式 tag、plain null 与省略值、多文档。
+        深度最多 64（根为 1）、叶子赋值最多 100000（含重复）；无部分结果，结构错误退出码 3。
+        标量保留解码文本；重复标量首次顺序、最后值与行号、总次数；重复映射及形状冲突拒绝。
+        auto 只按文件名后缀推断，不嗅探内容：.yaml / .yml → 有限 YAML；.toml → TOML 子集；.env / .ini → env/INI（大小写不敏感，
         含文件名恰为 .env）。.env.local、无后缀与其他后缀 → unsupported_format（退出码 3），不回退。
         auto 遇到精确 \fB\-\fR（含 diff 任一侧）在读取前退出码 2；diff 两侧推断方言不同也在读取前退出码 2。
         get 的 \fB\-\-section\fR 按推断后的方言校验。未知取值 → 退出码 2。
@@ -100,7 +104,8 @@ internal static class ManPage
         .SS get 专属选项
         .TP
         \fB\-\-section\fR \fIname\fR
-        节名，与 \fIkey\fR 组成限定名 section.key。仅 get。inspect / diff / completion / man 不注册。
+        节名，与 \fIkey\fR 组成限定名 section.key。YAML 为合法键段组成的点分父路径，TOML 表名不含点。
+        仅 get。inspect / diff / completion / man 不注册。
         .SH EXIT STATUS
         .TP
         .B 0
@@ -135,6 +140,9 @@ internal static class ManPage
         kvx get app.env DB_HOST
         kvx inspect \-\-format toml app.toml
         kvx inspect \-\-format auto app.toml
+        kvx inspect \-\-format yaml app.yaml
+        kvx get \-\-format yaml \-\-section database.connection app.yaml host
+        kvx diff \-\-format yaml left.yaml right.yml
         kvx diff dev.env prod.env
         kvx diff \- right.env
         kvx diff left.env \-

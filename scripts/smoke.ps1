@@ -2310,7 +2310,7 @@ if ($needKvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Kvx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.6.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.7.0' }
 
     Invoke-Case -Name 'inspect 列键且不打印值' -Exe $Kvx -Expect 0 `
         -CliArgs @('--no-color', 'inspect', $appEnv) `
@@ -2327,7 +2327,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'inspect', $appEnv) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'kvx' -and $o.version -eq '0.6.0' -and
+            $o.tool -eq 'kvx' -and $o.version -eq '0.7.0' -and
                 $o.command -eq 'inspect' -and $o.ok -eq $true -and
                 $null -eq $o.error -and $o.result.count -ge 1
         }
@@ -2386,7 +2386,7 @@ if ($needKvx) {
     Invoke-Case -Name 'man 含版本且无 CR' -Exe $Kvx -Expect 0 `
         -CliArgs @('man') `
         -Validate { param($r)
-            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.6.0' -and
+            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.7.0' -and
                 $r.StdOut -notmatch "`r"
         }
 
@@ -2402,7 +2402,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'get', '--format', 'auto', '--section', 'database', $appIni, 'host') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.version -eq '0.6.0' -and $o.ok -eq $true -and
+            $o.version -eq '0.7.0' -and $o.ok -eq $true -and
                 $o.result.key -eq 'database.host' -and $o.result.value -eq 'localhost'
         }
 
@@ -2427,11 +2427,62 @@ if ($needKvx) {
 
     # 后缀先于读取裁决：不建该文件，也应报 unsupported_format 而非 not_found。
     Invoke-Case -Name 'inspect --format auto 不支持的后缀' -Exe $Kvx -Expect 3 `
-        -CliArgs @('--json', 'inspect', '--format', 'auto', (Join-Path $KvDir 'no-such-kvx.yaml')) `
+        -CliArgs @('--json', 'inspect', '--format', 'auto', (Join-Path $KvDir 'no-such-kvx.xml')) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $null -eq $o.result -and $o.error.code -eq 'unsupported_format'
         }
+
+    $yamlRoot = [System.IO.Directory]::CreateTempSubdirectory('kvx-smoke-yaml-').FullName
+    $yamlFile = Join-Path $yamlRoot 'app.YML'
+    $yamlBad = Join-Path $yamlRoot 'bad.yaml'
+    try {
+        [System.IO.File]::WriteAllText($yamlFile, "database:`n  connection:`n    host: localhost`n    password: synthetic-yaml-secret`n")
+        [System.IO.File]::WriteAllText($yamlBad, "password: synthetic-yaml-secret`nbad: [unsupported]`n")
+
+        Invoke-Case -Name 'YAML inspect 不泄漏默认值' -Exe $Kvx -Expect 0 `
+            -CliArgs @('--no-color', 'inspect', '--format', 'yaml', $yamlFile) `
+            -Validate { param($r)
+                $r.StdOut -match 'database.connection.host' -and
+                    $r.StdOut -notmatch 'localhost|synthetic-yaml-secret'
+            }
+
+        Invoke-Case -Name 'YAML auto 推断 YML 与嵌套 section' -Exe $Kvx -Expect 0 `
+            -CliArgs @('--json', 'get', '--format', 'auto', '--section', 'database.connection', $yamlFile, 'host') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.version -eq '0.7.0' -and $o.result.key -eq 'database.connection.host' -and
+                    $o.result.section -eq 'database.connection' -and $o.result.value -eq 'localhost'
+            }
+
+        Invoke-Case -Name 'YAML diff 左侧 stdin 同映射' -Exe $Kvx -Expect 0 `
+            -CliArgs @('--json', 'diff', '--format', 'yaml', '-', $yamlFile) `
+            -StdIn @('database: { connection: { host: localhost, password: synthetic-yaml-secret } }') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.identical -eq $true
+            }
+
+        Invoke-Case -Name 'YAML JSON 原值' -Exe $Kvx -Expect 0 `
+            -CliArgs @('--json', 'inspect', '--format', 'yaml', $yamlFile) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.result.entries[1].value -eq 'synthetic-yaml-secret' -and $o.result.count -eq 2
+            }
+
+        Invoke-Case -Name 'YAML 结构拒绝无部分结果与秘密' -Exe $Kvx -Expect 3 `
+            -CliArgs @('--json', 'inspect', '--format', 'yaml', $yamlBad) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $null -eq $o.result -and $o.error.code -eq 'invalid_line' -and
+                    $r.StdOut -notmatch 'synthetic-yaml-secret'
+            }
+    }
+    finally {
+        [System.IO.File]::Delete($yamlFile)
+        [System.IO.File]::Delete($yamlBad)
+        [System.IO.Directory]::Delete($yamlRoot)
+    }
 }
 
 # ---------------------------------------------------------------- gitwhy 用例
