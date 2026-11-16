@@ -288,6 +288,10 @@ std::string encoding_name(Encoding enc) {
             return "iso-8859-1";
         case Encoding::ShiftJis:
             return "shift-jis";
+        case Encoding::Cp932:
+            return "cp932";
+        case Encoding::Windows1252:
+            return "windows-1252";
         case Encoding::Binary:
             return "binary";
         case Encoding::Unknown:
@@ -314,6 +318,10 @@ std::string encoding_human(Encoding enc) {
             return "ISO-8859-1";
         case Encoding::ShiftJis:
             return "Shift_JIS";
+        case Encoding::Cp932:
+            return "CP932";
+        case Encoding::Windows1252:
+            return "Windows-1252";
         case Encoding::Binary:
             return "binary";
         case Encoding::Unknown:
@@ -387,6 +395,12 @@ std::optional<Encoding> parse_convert_encoding(std::string_view name) {
     }
     if (n == "shift-jis" || n == "shift_jis" || n == "sjis") {
         return Encoding::ShiftJis;
+    }
+    if (n == "cp932" || n == "ms932") {
+        return Encoding::Cp932;
+    }
+    if (n == "windows-1252" || n == "cp1252") {
+        return Encoding::Windows1252;
     }
     return std::nullopt;
 }
@@ -616,6 +630,19 @@ CodecResult decode_to_utf8(std::span<const std::byte> bytes, Encoding enc) {
             r.ok = true;
             return r;
         }
+        case Encoding::Cp932:
+        case Encoding::Windows1252: {
+            const char* name = enc == Encoding::Cp932 ? "CP932" : "WINDOWS-1252";
+            std::string in(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+            if ((enc == Encoding::Windows1252 && in.find_first_of("\x81\x8d\x8f\x90\x9d") != std::string::npos) ||
+                !iconv_convert(name, "UTF-8", in, r.utf8, true)) {
+                r.error = std::string("不是合法或可精确往返的 ") + name;
+                r.utf8.clear();
+                return r;
+            }
+            r.ok = true;
+            return r;
+        }
         default:
             r.error = "无法解码该编码";
             return r;
@@ -689,6 +716,20 @@ std::optional<std::vector<std::byte>> encode_from_utf8(std::string_view utf8, En
             out.resize(sjis.size());
             if (!sjis.empty()) {
                 std::memcpy(out.data(), sjis.data(), sjis.size());
+            }
+            return out;
+        }
+        case Encoding::Cp932:
+        case Encoding::Windows1252: {
+            const char* name = enc == Encoding::Cp932 ? "CP932" : "WINDOWS-1252";
+            std::string encoded;
+            if (!iconv_convert("UTF-8", name, utf8, encoded, true) ||
+                (enc == Encoding::Windows1252 && encoded.find_first_of("\x81\x8d\x8f\x90\x9d") != std::string::npos)) {
+                return std::nullopt;
+            }
+            out.resize(encoded.size());
+            if (!encoded.empty()) {
+                std::memcpy(out.data(), encoded.data(), encoded.size());
             }
             return out;
         }

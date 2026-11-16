@@ -5897,7 +5897,7 @@ if ($needEncx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Encx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'encx 0\.10\.0' }
+        -Validate { param($r) $r.StdOut -match 'encx 0\.11\.0' }
 
     Invoke-Case -Name 'inspect 夹具 main.cpp' -Exe $Encx -Expect 0 `
         -CliArgs @('inspect', $encxMain) `
@@ -5963,7 +5963,7 @@ if ($needEncx) {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $f = $o.result.files[0]
-                $o.ok -eq $true -and $o.version -eq '0.10.0' -and $f.encoding -eq 'gb18030'
+                $o.ok -eq $true -and $o.version -eq '0.11.0' -and $f.encoding -eq 'gb18030'
             }
     }
     finally {
@@ -6010,7 +6010,7 @@ if ($needEncx) {
                 $o = $r.StdOut | ConvertFrom-Json
                 $f = $o.result.files[0]
                 $after = [System.IO.File]::ReadAllBytes($encxSjisTmp)
-                $o.ok -eq $true -and $o.version -eq '0.10.0' -and
+                $o.ok -eq $true -and $o.version -eq '0.11.0' -and
                     $f.encoding_from -eq 'shift-jis' -and $f.encoding_to -eq 'utf-8' -and
                     $after.Length -eq 3 -and $after[0] -eq 0xE3 -and $after[1] -eq 0x81 -and $after[2] -eq 0x82
             }
@@ -6018,6 +6018,62 @@ if ($needEncx) {
     finally {
         if (Test-Path -LiteralPath $encxSjisTmp) {
             Remove-Item -LiteralPath $encxSjisTmp -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    foreach ($codec in @(
+        @{ Name = 'cp932'; Alias = 'mS932'; Bytes = [byte[]](0x87, 0x40); Text = [string][char]0x2460 },
+        @{ Name = 'windows-1252'; Alias = 'Cp1252'; Bytes = [byte[]](0x80, 0x91, 0x92, 0x93, 0x94); Text = -join ([char[]](0x20AC, 0x2018, 0x2019, 0x201C, 0x201D)) }
+    )) {
+        $encxCodecTmp = Join-Path ([System.IO.Path]::GetTempPath()) ('encx-smoke-codec-' + [guid]::NewGuid().ToString('N') + '.bin')
+        $encxCodecBak = $encxCodecTmp + '.bak'
+        try {
+            [System.IO.File]::WriteAllBytes($encxCodecTmp, $codec.Bytes)
+            Invoke-Case -Name ($codec.Name + ' 解码与别名 backup') -Exe $Encx -Expect 0 `
+                -CliArgs @('convert', $encxCodecTmp, '--from', $codec.Alias, '--to', 'utf-8', '--backup', '--json') `
+                -RequiresPath $Encx -SkipReason $EncxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $f = $o.result.files[0]
+                    $o.ok -eq $true -and $o.version -eq '0.11.0' -and
+                        $f.encoding_from -eq $codec.Name -and $f.encoding_to -eq 'utf-8' -and
+                        [System.IO.File]::ReadAllText($encxCodecTmp) -ceq $codec.Text -and
+                        [Convert]::ToHexString([System.IO.File]::ReadAllBytes($encxCodecBak)) -eq [Convert]::ToHexString($codec.Bytes)
+                }
+            Invoke-Case -Name ($codec.Name + ' 反向编码') -Exe $Encx -Expect 0 `
+                -CliArgs @('convert', $encxCodecTmp, '--from', 'utf-8', '--to', $codec.Alias, '--json') `
+                -RequiresPath $Encx -SkipReason $EncxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $o.ok -eq $true -and $o.result.files[0].encoding_to -eq $codec.Name -and
+                        [Convert]::ToHexString([System.IO.File]::ReadAllBytes($encxCodecTmp)) -eq [Convert]::ToHexString($codec.Bytes)
+                }
+        }
+        finally {
+            foreach ($file in @($encxCodecTmp, $encxCodecBak)) {
+                if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+            }
+        }
+    }
+
+    $encxUndefinedTmp = Join-Path ([System.IO.Path]::GetTempPath()) ('encx-smoke-undefined-' + [guid]::NewGuid().ToString('N') + '.bin')
+    $encxUndefinedBak = $encxUndefinedTmp + '.bak'
+    try {
+        [System.IO.File]::WriteAllBytes($encxUndefinedTmp, [byte[]](0x41, 0x81))
+        [System.IO.File]::WriteAllBytes($encxUndefinedBak, [byte[]](0x4B))
+        Invoke-Case -Name 'windows-1252 未分配字节保留原件和 bak' -Exe $Encx -Expect 3 `
+            -CliArgs @('convert', $encxUndefinedTmp, '--from', 'cp1252', '--to', 'utf-8', '--backup', '--json') `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.result.files[0].error.code -eq 'decode_error' -and
+                    [Convert]::ToHexString([System.IO.File]::ReadAllBytes($encxUndefinedTmp)) -eq '4181' -and
+                    [Convert]::ToHexString([System.IO.File]::ReadAllBytes($encxUndefinedBak)) -eq '4B'
+            }
+    }
+    finally {
+        foreach ($file in @($encxUndefinedTmp, $encxUndefinedBak)) {
+            if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
         }
     }
 
@@ -6044,7 +6100,7 @@ if ($needEncx) {
     Invoke-Case -Name 'man roff' -Exe $Encx -Expect 0 `
         -CliArgs @('man') `
         -RequiresPath $Encx -SkipReason $EncxSkipReason `
-        -Validate { param($r) $r.StdOut -match '\.TH' -and $r.StdOut -match 'encx 0\.10\.0' }
+        -Validate { param($r) $r.StdOut -match '\.TH' -and $r.StdOut -match 'encx 0\.11\.0' }
 
     Invoke-Case -Name 'man 多余参数' -Exe $Encx -Expect 2 `
         -CliArgs @('man', 'extra') `

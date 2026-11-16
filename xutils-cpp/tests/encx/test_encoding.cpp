@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <ostream>
 #include <string>
 #include <vector>
 
@@ -210,9 +211,23 @@ TEST_CASE("parse_convert_encoding 只在转换入口接受新名称") {
     CHECK_FALSE(parse_encoding("iso-8859-1").has_value());
     CHECK_FALSE(parse_encoding("shift_jis").has_value());
     CHECK_FALSE(parse_encoding("sjis").has_value());
-    CHECK_FALSE(parse_convert_encoding("cp932").has_value());
-    CHECK_FALSE(parse_convert_encoding("windows-1252").has_value());
-    CHECK_FALSE(parse_convert_encoding("cp1252").has_value());
+    CHECK(parse_convert_encoding("CP932") == Encoding::Cp932);
+    CHECK(parse_convert_encoding("mS932") == Encoding::Cp932);
+    CHECK(parse_convert_encoding("WINDOWS-1252") == Encoding::Windows1252);
+    CHECK(parse_convert_encoding("Cp1252") == Encoding::Windows1252);
+    for (const auto name : {"cp932", "ms932", "windows-1252", "cp1252"}) {
+        CHECK_FALSE(parse_encoding(name));
+    }
+    for (const auto name : {"cp-932", "windows1252", "windows-31j", "MS_Kanji", "CP932//IGNORE",
+                            "WINDOWS-1252//TRANSLIT", "сp932"}) {
+        CHECK_FALSE(parse_convert_encoding(name));
+    }
+    CHECK(encx::core::encoding_name(Encoding::Cp932) == "cp932");
+    CHECK(encx::core::encoding_name(Encoding::Windows1252) == "windows-1252");
+    CHECK(encx::core::encoding_human(Encoding::Cp932) == "CP932");
+    CHECK(encx::core::encoding_human(Encoding::Windows1252) == "Windows-1252");
+    CHECK_FALSE(encx::core::is_text_encoding(Encoding::Cp932));
+    CHECK_FALSE(encx::core::is_text_encoding(Encoding::Windows1252));
     CHECK_FALSE(parse_convert_encoding("shiftjis").has_value());
     CHECK_FALSE(parse_convert_encoding("iso8859-1").has_value());
     CHECK(encx::core::encoding_name(Encoding::Iso88591) == "iso-8859-1");
@@ -337,5 +352,86 @@ TEST_CASE("Shift_JIS 反斜杠日元、上划线与波浪号按链接后端可�
     } else {
         CHECK(backend == "glibc");
         CHECK_FALSE(ud_dec.ok);
+    }
+}
+
+TEST_CASE("CP932 后端映射、扩展与精确往返拒绝") {
+    const bool gnu = std::string(encx::core::linked_iconv_backend()) == "gnu-libiconv-1.18";
+    INFO(encx::core::linked_iconv_backend());
+    const auto check_roundtrip = [](std::initializer_list<unsigned char> raw, std::string_view utf8) {
+        const auto bytes = raw_bytes(raw);
+        const auto decoded = decode_to_utf8(bytes, Encoding::Cp932);
+        REQUIRE(decoded.ok);
+        CHECK(decoded.utf8 == utf8);
+        const auto encoded = encode_from_utf8(utf8, Encoding::Cp932);
+        REQUIRE(encoded);
+        CHECK(*encoded == bytes);
+    };
+    check_roundtrip({0x5c}, "\\");
+    check_roundtrip({0x7e}, "~");
+    check_roundtrip({0x81, 0x60}, gnu ? "\u301C" : "\uFF5E");
+    check_roundtrip({0x87, 0x40}, "\u2460");
+    check_roundtrip({0xfa, 0x40}, "\u2170");
+    check_roundtrip({0xfa, 0x5c}, "\u7E8A");
+    check_roundtrip({0x81, 0xe0}, "\u2252");
+    check_roundtrip({0xf0, 0x40}, "\uE000");
+    if (gnu) {
+        check_roundtrip({0xfa, 0x4a}, "\u2160");
+        check_roundtrip({0xfa, 0x54}, "\uFFE2");
+        CHECK_FALSE(decode_to_utf8(raw_bytes({0x87, 0x54}), Encoding::Cp932).ok);
+    } else {
+        check_roundtrip({0x87, 0x54}, "\u2160");
+        check_roundtrip({0x81, 0xca}, "\uFFE2");
+        CHECK_FALSE(decode_to_utf8(raw_bytes({0xfa, 0x4a}), Encoding::Cp932).ok);
+        CHECK_FALSE(decode_to_utf8(raw_bytes({0xfa, 0x54}), Encoding::Cp932).ok);
+    }
+    for (const auto raw : {raw_bytes({0xed, 0x40}), raw_bytes({0xee, 0xf9}), raw_bytes({0x87, 0x90}),
+                           raw_bytes({0x82}), raw_bytes({0x82, 0x7f}), raw_bytes({0x82, 0x00})}) {
+        const auto decoded = decode_to_utf8(raw, Encoding::Cp932);
+        CHECK_FALSE(decoded.ok);
+        CHECK(decoded.utf8.empty());
+    }
+    CHECK_FALSE(encode_from_utf8(gnu ? "\uFF5E" : "\u301C", Encoding::Cp932));
+    for (const auto utf8 : {"\u00A5", "\u203E", "\U0001F600", "\u20AC", "\U000E0001"}) {
+        CHECK_FALSE(encode_from_utf8(utf8, Encoding::Cp932));
+    }
+    CHECK_FALSE(encode_from_utf8("\xc0\x80", Encoding::Cp932));
+    CHECK(detect(raw_bytes({0x87, 0x40})).encoding == Encoding::Gbk);
+    CHECK(detect(raw_bytes({0x5c, 0x7e})).encoding == Encoding::Utf8);
+}
+
+TEST_CASE("Windows-1252 所有已分配字节往返并拒绝五个未分配字节") {
+    INFO(encx::core::linked_iconv_backend());
+    for (unsigned int i = 0; i < 256; ++i) {
+        const auto bytes = raw_bytes({static_cast<unsigned char>(i)});
+        const auto decoded = decode_to_utf8(bytes, Encoding::Windows1252);
+        if (i == 0x81 || i == 0x8d || i == 0x8f || i == 0x90 || i == 0x9d) {
+            CHECK_FALSE(decoded.ok);
+            CHECK(decoded.utf8.empty());
+        } else {
+            REQUIRE(decoded.ok);
+            const auto encoded = encode_from_utf8(decoded.utf8, Encoding::Windows1252);
+            REQUIRE(encoded);
+            CHECK(*encoded == bytes);
+        }
+    }
+    const auto punctuation = raw_bytes({0x80, 0x91, 0x92, 0x93, 0x94});
+    const auto decoded = decode_to_utf8(punctuation, Encoding::Windows1252);
+    REQUIRE(decoded.ok);
+    CHECK(decoded.utf8 == "\u20AC\u2018\u2019\u201C\u201D");
+    CHECK(decode_to_utf8(raw_bytes({0x80}), Encoding::Iso88591).utf8 == "\u0080");
+    for (const auto utf8 : {"\u0081", "\u008D", "\u008F", "\u0090", "\u009D", "\u0080", "\u4E2D",
+                            "\U0001F600", "\U000E0001"}) {
+        CHECK_FALSE(encode_from_utf8(utf8, Encoding::Windows1252));
+    }
+    CHECK_FALSE(encode_from_utf8("\xc0\x80", Encoding::Windows1252));
+    CHECK(detect(raw_bytes({0x80})).encoding == Encoding::Unknown);
+    const auto bom = raw_bytes({0xef, 0xbb, 0xbf});
+    CHECK(detect(bom).encoding == Encoding::Utf8Bom);
+    CHECK(decode_to_utf8(bom, Encoding::Windows1252).utf8 == "\u00EF\u00BB\u00BF");
+    for (const auto enc : {Encoding::Cp932, Encoding::Windows1252}) {
+        const auto empty = encode_from_utf8({}, enc);
+        REQUIRE(empty);
+        CHECK(empty->empty());
     }
 }

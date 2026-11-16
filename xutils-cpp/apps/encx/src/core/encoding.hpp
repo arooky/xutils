@@ -17,9 +17,11 @@ enum class Encoding {
     Utf16Be,
     Gbk,
     Gb18030,
-    // 仅 convert 显式 --from/--to。detect / auto 不会产出这两项。
+    // 显式转换编码不会由 detect / auto 产出。
     Iso88591,
     ShiftJis,
+    Cp932,
+    Windows1252,
     Binary,
     Unknown,
 };
@@ -37,9 +39,9 @@ std::string encoding_human(Encoding enc);
 std::string newline_name(Newline nl);
 std::string newline_human(Newline nl);
 
-// 检测白名单。非法名返回 nullopt。auto 不是 Encoding。不含 iso-8859-1 / shift-jis。
+// 检测白名单不含显式转换编码与 auto。
 std::optional<Encoding> parse_encoding(std::string_view name);
-// 仅 convert 的 --from/--to。在检测白名单之外接受 iso-8859-1 与 shift-jis 及其别名。
+// 仅 convert 接受显式遗留编码及其固定别名。
 std::optional<Encoding> parse_convert_encoding(std::string_view name);
 std::optional<Newline> parse_newline(std::string_view name);
 

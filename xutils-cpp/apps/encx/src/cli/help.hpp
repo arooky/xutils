@@ -46,6 +46,12 @@ inline constexpr std::string_view kExampleConvertIso88591 =
 inline constexpr std::string_view kExampleConvertLatin1 =
     "encx convert samples/fixtures/tree/src/main.cpp --from latin-1 --to utf-8 --dry-run";
 
+inline constexpr std::string_view kExampleConvertCp932 =
+    "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to cp932 --dry-run";
+
+inline constexpr std::string_view kExampleConvertWindows1252 =
+    "encx convert samples/fixtures/tree/src/main.cpp --from cp1252 --to utf-8 --dry-run";
+
 inline constexpr std::string_view kExampleCompletionBash = "encx completion bash";
 
 inline constexpr std::string_view kExampleMan = "encx man";
@@ -66,8 +72,17 @@ inline constexpr std::string_view kHelpFooter = R"(
   encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --backup --dry-run
   encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to iso-8859-1 --dry-run
   encx convert samples/fixtures/tree/src/main.cpp --from latin-1 --to utf-8 --dry-run
+  encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to cp932 --dry-run
+  encx convert samples/fixtures/tree/src/main.cpp --from cp1252 --to utf-8 --dry-run
   encx completion bash
   encx man
+
+显式转换：
+  convert 另接受 iso-8859-1、shift-jis、cp932（ms932）、windows-1252（cp1252）。
+  ASCII 大小写不敏感；检测 / auto / find / expect / newline 白名单不变。
+  CP932 不等于 Shift_JIS，Windows-1252 不等于 ISO-8859-1；映射由链接的 iconv 后端决定。
+  非法字节、不可逆或非精确往返退出 3；Windows-1252 的 81/8D/8F/90/9D 明确拒绝。
+  整份编解码成功才输出或写回，不接受任意 iconv 名、不保证全部 Windows 有效字节。
 
 退出码：
   0 成功

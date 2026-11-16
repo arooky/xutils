@@ -118,9 +118,9 @@ _encx_complete() {
     done
 
     local -a encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030)
-    local -a convert_encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis)
+    local -a convert_encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis cp932 ms932 windows-1252 cp1252)
     local -a from_vals=(auto utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030)
-    local -a convert_from=(auto utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis)
+    local -a convert_from=(auto utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis cp932 ms932 windows-1252 cp1252)
     local -a newline_to=(lf crlf cr)
     local -a expect_nl=(lf crlf cr none)
     local -a shells=(bash zsh pwsh)
@@ -240,9 +240,9 @@ _encx() {
     local -a encodings convert_encodings from_vals convert_from newline_to expect_nl shells subcmds
     local -a global_opts artifact_opts inspect_opts find_opts convert_opts newline_opts
     encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030)
-    convert_encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis)
+    convert_encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis cp932 ms932 windows-1252 cp1252)
     from_vals=(auto utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030)
-    convert_from=(auto utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis)
+    convert_from=(auto utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030 iso-8859-1 latin-1 latin1 shift-jis shift_jis sjis cp932 ms932 windows-1252 cp1252)
     newline_to=(lf crlf cr)
     expect_nl=(lf crlf cr none)
     shells=(bash zsh pwsh)
@@ -352,9 +352,9 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
     param($wordToComplete, $commandAst, $cursorPosition)
 
     $encodings = @('utf-8','utf8','utf-8-bom','utf8-bom','utf-16le','utf-16-le','utf16le','utf-16be','utf-16-be','utf16be','gbk','gb18030','gb-18030')
-    $convertEncodings = @('utf-8','utf8','utf-8-bom','utf8-bom','utf-16le','utf-16-le','utf16le','utf-16be','utf-16-be','utf16be','gbk','gb18030','gb-18030','iso-8859-1','latin-1','latin1','shift-jis','shift_jis','sjis')
+    $convertEncodings = @('utf-8','utf8','utf-8-bom','utf8-bom','utf-16le','utf-16-le','utf16le','utf-16be','utf-16-be','utf16be','gbk','gb18030','gb-18030','iso-8859-1','latin-1','latin1','shift-jis','shift_jis','sjis','cp932','ms932','windows-1252','cp1252')
     $fromVals = @('auto','utf-8','utf8','utf-8-bom','utf8-bom','utf-16le','utf-16-le','utf16le','utf-16be','utf-16-be','utf16be','gbk','gb18030','gb-18030')
-    $convertFrom = @('auto','utf-8','utf8','utf-8-bom','utf8-bom','utf-16le','utf-16-le','utf16le','utf-16be','utf-16-be','utf16be','gbk','gb18030','gb-18030','iso-8859-1','latin-1','latin1','shift-jis','shift_jis','sjis')
+    $convertFrom = @('auto','utf-8','utf8','utf-8-bom','utf8-bom','utf-16le','utf-16-le','utf16le','utf-16be','utf-16-be','utf16be','gbk','gb18030','gb-18030','iso-8859-1','latin-1','latin1','shift-jis','shift_jis','sjis','cp932','ms932','windows-1252','cp1252')
     $newlineTo = @('lf','crlf','cr')
     $expectNl = @('lf','crlf','cr','none')
     $shells = @('bash','zsh','pwsh')

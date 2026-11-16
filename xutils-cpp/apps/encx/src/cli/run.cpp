@@ -193,8 +193,8 @@ int run(int argc, char** argv) {
     bool convert_backup = false;
     auto* convert = app.add_subcommand("convert", "白名单编码转换（文件就地写回；- 写 stdout）");
     convert->add_option("paths", convert_paths, "文件或目录路径");
-    convert->add_option("--from", convert_from, "源编码（默认 auto；另含 iso-8859-1、shift-jis）");
-    convert->add_option("--to", convert_to, "目标编码（另含 iso-8859-1、shift-jis）")->required();
+    convert->add_option("--from", convert_from, "源编码（默认 auto；另含 iso-8859-1、shift-jis、cp932、windows-1252）");
+    convert->add_option("--to", convert_to, "目标编码（另含 iso-8859-1、shift-jis、cp932、windows-1252）")->required();
     convert->add_flag("--dry-run", convert_dry, "只报告，不写盘");
     convert->add_flag("--backup", convert_backup, "写回前把原文复制为同目录 .bak");
     convert->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
