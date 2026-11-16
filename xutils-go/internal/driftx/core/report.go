@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName = "driftx"
-	Version  = "0.5.0"
+	Version  = "0.6.0"
 )
 
 // CurrentSide 是 check 比较里右侧的逻辑标识，不是磁盘路径。

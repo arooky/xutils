@@ -11,6 +11,7 @@ type CaptureConfig struct {
 	Scope        Scope
 	ProbeVersion bool
 	ExtraTools   []string // --tools-file 解析后的额外名；读盘是 I/O，本切片已是结果
+	ExtraVars    []string
 }
 
 // Capture 读取探针所见的一小撮环境，产出快照文档。LookPath / 环境块 / 时钟都是 I/O。
@@ -88,8 +89,9 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 		}
 	}
 	if scope.Env {
-		doc.Env = make([]EnvEntry, 0, len(EnvCatalog))
-		for _, name := range EnvCatalog {
+		names := MergeToolNames(EnvCatalog, cfg.ExtraVars)
+		doc.Env = make([]EnvEntry, 0, len(names))
+		for _, name := range names {
 			val, ok := p.LookupEnv(name)
 			if !ok {
 				doc.Env = append(doc.Env, EnvEntry{Name: name, Set: false, Value: nil})
