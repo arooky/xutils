@@ -1,0 +1,3 @@
+/scripts/agent-workflow.ps1 text eol=lf
+/scripts/tests/agent-workflow.Tests.ps1 text eol=lf
+/docs/workflow/** text=auto eol=lf
