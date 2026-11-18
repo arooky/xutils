@@ -1,6 +1,6 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.14.0 定稿 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.14.0 · 日期：2026-11-15
+> 状态：v0.14.1 补全修复 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.14.1 · 日期：2026-11-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别升格为定稿。v0.7.1 修复 PE 远偏移与 RVA 回绕，v0.7.2 在打开前拒绝非普通文件。v0.8 新增 BMP 与 TIFF/BigTIFF 只读头识别：BMP 仅接受 `BM`、受支持 DIB 长度和至少 26 字节前缀，输出宽、高、位深；TIFF 仅识别大小端与 classic/BigTIFF 魔数。不遍历 TIFF IFD，不解码像素。v0.9 新增 `--sections`：仅对 `kind=wasm` 且 `version=1` 做有边界的 section 索引（`id` / `offset` / `size`）。不解析 custom name、export、function 或 code，不做完整模块校验。v0.10 新增 `--load-commands`：仅对 thin Mach-O（32/64 位、两种字节序）做有边界的 load command 索引（`cmd` / `offset` / `size`）。fat 输出空数组，不进入 slice；不解析 segment、符号、rpath 或 dylib 名，不做完整格式校验。v0.11 新增 `--custom-names`：必须与 `--sections` 同用，只对 WASM v1 的自定义节（`id=0`）读取 payload 开头的 u32 LEB 名称长度与严格 UTF-8 名称。不解析 name 节内部、export、function、code 或其他 payload。v0.12 新增 `--hex N`：只把已经读入的原始前缀预览成小写 hex，不做完整 hexdump、偏移选择、反向转换或 WASM export。v0.12.1 修复空 stdin：已读 0 字节仍为 `kind=empty`、退出码 0，但 `size` 与 `modified` 保持 null；已知大小为 0 的普通文件仍报告 `size=0`。不新增 flag，不实现 WASM export。v0.13 新增 `--macho-links`：对 thin Mach-O 在同一次 load command 遍历里读取 LC_LOAD_DYLIB、LC_ID_DYLIB、LC_LOAD_WEAK_DYLIB、LC_REEXPORT_DYLIB、LC_LAZY_LOAD_DYLIB、LC_LOAD_UPWARD_DYLIB 与 LC_RPATH 的名称与版本字段。不进入 fat slice，不展开 `@rpath`，不解析依赖图，不执行输入文件。并提供 `completion bash|zsh|pwsh` 与 `man` 静态工件。
 > CMake 根与 `.github/workflows/release-cpp.yml` 的 `headx-v*` 已覆盖。不新增 vcpkg 依赖。平坦式 `headx [options] <path>...` 已按本文契约实现。
@@ -50,7 +50,8 @@ JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex
 | v0.12（已发布） | `--hex N`：预览已读原始前缀 | N 为十进制整数 1–4096。只编码已有前缀的前 `min(N, 前缀长度)` 字节。见 §2.18。已发布 `headx-v0.12.0`（本版不覆盖） |
 | v0.12.1（已发布） | 无新格式、无新 flag | 空 stdin 已读 0 字节时仍是 `empty`、退出码 0，`size` 与 `modified` 保持 null。已发布 `headx-v0.12.1`（本版不覆盖） |
 | v0.13.0（已发布） | `--macho-links`；`completion` / `man` | thin Mach-O 的依赖库、install name 与 rpath。见 §2.19。工件命令只输出静态脚本或 roff |
-| **v0.14.0（本版）** | `--pe-links` | PE delay-load DLL 与导出表摘要、导出名。见 §2.20；帮助、补全、man 与测试同轮交付 |
+| v0.14.0（已交付） | `--pe-links` | PE delay-load DLL 与导出表摘要、导出名。见 §2.20；帮助、补全、man 与测试同轮交付 |
+| **v0.14.1（本版）** | shell 补全修复 | 数值参数、参数结束、特殊路径和光标上下文；真实 shell 回归及版本来源收口，见 §2.21 |
 | v0.15+（扩展，仅记录不实现） | `--guess` 置信度、完整 hexdump、依赖图与 `@rpath` 展开 | 见 §10 |
 
 v0.7.2 兼容：目录仍 `is_directory` / **3**，缺失仍 **4**，权限仍 **5**。普通文件与指向普通文件的符号链接继续打开并跟随。直接路径或符号链接目标若不是普通文件，该条目退出码 **3**（`invalid_input`），在 `file_size` 与打开之前返回，不因 FIFO 阻塞。显式 `-` 的 stdin 仍按管道读取前缀。多路径仍不 fail-fast：最终退出码取各条目最大值；成功与失败并存时 envelope `error.code="partial_failure"`。保留 v0.7.1 的 PE 远偏移与 RVA 区间修复。
@@ -88,7 +89,7 @@ v0.14.0 兼容：不开 `--pe-links` 时输出字节与 v0.13.0 相同，只升 
 | `--macho-links` | 对判定为 `macho` 的文件，列出 thin 动态链接元数据（§2.19）；fat 输出空数组。非 macho 忽略。可单独使用 |
 | `--pe-links` | 对判定为 `pe` 的文件，列出 delay-load DLL 与导出摘要和名称（§2.20）。非 pe 忽略。可单用或与 `--pe` 同用 |
 | `--hex N` | 预览偏移 0 起、已经读入的原始前缀，N 为十进制整数 1–4096（§2.18）。缺值、重复、非法或越界在 I/O 前退出码 **2**。不改变 `bytes_read` |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.14.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.14.1` |
 | `completion bash\|zsh\|pwsh` | 向 stdout 输出静态补全脚本。恰好一个 shell 名。不接受 `--json` 与数据选项 |
 | `man` | 向 stdout 输出 roff 手册页。不接受额外参数、`--json` 与数据选项 |
 
@@ -638,6 +639,20 @@ Exports:    "sample.dll" 1 3 2
 
 门禁：Windows default configure/build/完整 ctest 与 headx smoke 无 SKIP；独立唯一 Ninja Release 目录实跑版本/帮助/completion pwsh/man 与只读 kernel32.dll。WSL 普通用户从提交分支克隆到 mktemp 新目录，记录并比对 HEAD，生成 samples，再 default configure/build/完整 ctest；独立 Release 实跑版本与合成 PE。日志在仓库外，管道 pipefail；git diff --check 干净。缺门禁则保留分支，不集成。本机 kernel32.dll 仅探索，不作断言门禁，不执行被检视文件。
 
+### 2.21 shell 补全上下文修复（v0.14.1）
+
+本补丁保持文件读取、解析、JSON schema、退出码和命令面不变；只修复已有静态补全工件，envelope 版本升为 `0.14.1`。
+
+- PowerShell / Bash 只根据光标之前的已完成参数决定上下文，不受光标后已有参数干扰。`--hex N` 与 `--hex=N` 只给合法数值建议，值不误认成位置参数。
+- 第一个位置参数之前才可建议 `completion` / `man`；已有数据选项或文件路径时不建议工件命令。`completion` 的一个 shell 参数完成后不重复建议 shell。
+- `--` 结束选项解析，后续仅按路径补全；其后的 `--hex`、`completion` 等名字均为路径。已进入工件命令的 `completion -- <shell>` 仍补全 shell。
+- 路径补全保留空格、单引号、美元符等文件名，不将一条路径拆成多个参数；PowerShell 使用自带文件补全 API，Bash 使用带引号的文件名数组并声明 filenames 模式，`~/` 使用 HOME，而 `~user/` 从本机账户数据库解析（getent 或 /etc/passwd），不将 HOME 覆盖值当作命名用户的家目录，也不执行用户输入。zsh 同步上下文规则并用原生 `_files`。
+- 版本唯一由本工具 CMake 配置提供，测试继承相同编译定义；移除静默返回旧版本的 fallback，不新增构建入口。
+
+回归纳入 CTest：PowerShell 实际 `CommandCompletion.CompleteInput`、Bash 实际补全函数，覆盖数值、等号形式、参数结束、特殊路径、路径后不荐子命令及中间光标。zsh 若本机已有则运行语法和补全上下文检查，缺失单列未实跑，不安装依赖。
+
+本版必需门禁：Windows 全量 default CTest、独立 Release 构建与完整 CTest、PowerShell 补全、本次产物 version/help/关键 CLI 和零 SKIP smoke；WSL 普通用户在指定提交的新 clone 内运行全量 Debug/独立 Release CTest、Bash 补全、本次产物 version/help/关键 CLI 和 smoke。实际日志与结果归档到对应批次，不以本文门禁要求冒充已通过。
+
 ## 3. 退出码表
 
 退出码语义严格继承 conventions §2，本表只填 headx 触发场景，不改写 0–5/124 的含义。
@@ -1165,7 +1180,7 @@ xutils-cpp/
 
 - 发布形态：`headx.exe` / `headx`。
 - 目标：`win-x64` 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `headx 0.14.0`。独立**附注**标签 `headx-v0.14.0`。不覆盖已有 `headx-v*` 标签。
+- `-V/--version` 输出 `headx 0.14.1`。独立**附注**标签 `headx-v0.14.1`。不覆盖已有 `headx-v*` 标签。
 - 语言标准：C++20。MSVC 19.4x（VS 2022）/ GCC 13+ / Clang 17+。
 
 | 目标 | 产物命名 |
@@ -1185,8 +1200,8 @@ xutils-cpp/
 | `xutils-cpp/vcpkg.json` | **不追加依赖**；本机 toolchain 用 scoop vcpkg |
 | `xutils-cpp/apps/headx` · `xutils-cpp/tests/headx` | 本版实现与测试 |
 | `.github/workflows/release-cpp.yml` | **不改**（`headx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | 只改 headx 段：`-V` 期望 `0.14.0`；追加合成 `--pe-links` 双轨、组合、忽略与只读 kernel32.dll 探索 |
-| `README.md` | 只改 headx 行：v0.14.0 与 `--pe-links` |
+| `scripts/smoke.ps1` | 只改 headx 段：版本期望 `0.14.1`，保留既有 68 条用例 |
+| `README.md` | 只改 headx 行：v0.14.1 与补全修复说明 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | `xutils-dotnet/**`、`xutils-go/**`、hashx/encx 源码 | 不碰 |

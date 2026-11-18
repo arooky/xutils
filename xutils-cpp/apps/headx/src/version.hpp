@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef HEADX_VERSION
-#define HEADX_VERSION "0.14.0"
+#error "HEADX_VERSION 必须由 headx 的 CMake 配置提供"
 #endif
 
 namespace headx {
