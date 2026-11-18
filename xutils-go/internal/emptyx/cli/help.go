@@ -19,7 +19,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   emptyx --json samples/fixtures/tree
-  #   {"tool":"emptyx","version":"0.4.1","command":"emptyx","ok":true,...}
+  #   {"tool":"emptyx","version":"0.4.2","command":"emptyx","ok":true,...}
 
   # 只列零字节文件
   emptyx --kind file samples/fixtures/tree

@@ -34,7 +34,7 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 	for _, root := range req.Roots {
 		info, err := os.Lstat(root)
 		if err != nil {
-			return topLevelStatError(root, err)
+			return topLevelAccessError(root, err)
 		}
 		_ = info
 	}
@@ -50,11 +50,8 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 				return interruptOutcome()
 			}
-			return Outcome{
-				ExitCode: ExitPartial,
-				Report:   report,
-				Err:      &Error{Code: CodeIOError, Message: err.Error()},
-			}
+			// 根目录访问失败不属于深层部分失败，也不泄露先前根的部分报告。
+			return topLevelAccessError(root, err)
 		}
 	}
 
@@ -91,7 +88,7 @@ func interruptOutcome() Outcome {
 	}
 }
 
-func topLevelStatError(root string, err error) Outcome {
+func topLevelAccessError(root string, err error) Outcome {
 	if os.IsNotExist(err) {
 		return Outcome{
 			ExitCode: ExitNotFound,
@@ -220,6 +217,9 @@ func enterDir(ctx context.Context, root, path, display string, report *EmptyRepo
 	report.VisitedDirs++
 	entries, readErr := os.ReadDir(path)
 	if readErr != nil {
+		if path == root {
+			return readErr
+		}
 		appendDeepError(report, display, readErr)
 		return nil
 	}

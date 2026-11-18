@@ -3636,7 +3636,7 @@ if ($needEmptyx) {
     Invoke-Case -Name '--version 输出' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.4.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.4.2' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--help') `
@@ -3654,7 +3654,7 @@ if ($needEmptyx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'emptyx' -and $o.command -eq 'emptyx' -and
-                $o.version -eq '0.4.1' -and $null -eq $o.error -and
+                $o.version -eq '0.4.2' -and $null -eq $o.error -and
                 $o.result.empty_files -eq 0 -and $o.result.empty_dirs -eq 0 -and
                 @($o.result.items).Count -eq 0
         }
@@ -3715,7 +3715,8 @@ if ($needEmptyx) {
         [System.IO.File]::WriteAllBytes((Join-Path $emptyxFollowReal 'z.txt'), @())
         $linkOk = $false
         try {
-            [void](New-Item -ItemType Junction -Path $emptyxFollowLink -Target $emptyxFollowReal)
+            $linkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+            [void](New-Item -ItemType $linkType -Path $emptyxFollowLink -Target $emptyxFollowReal)
             $linkOk = Test-Path -LiteralPath $emptyxFollowLink
         } catch {
             $linkOk = $false
@@ -3724,10 +3725,10 @@ if ($needEmptyx) {
         $followSkip = $EmptyxSkipReason
         if ($Emptyx -and -not $linkOk) {
             $followReq = Join-Path $emptyxFollowTmp '__no_junction__'
-            $followSkip = 'Windows 无法创建 junction/symlink，emptyx -L 用例跳过'
+            $followSkip = '无法创建目录链接，emptyx -L 用例跳过'
         }
 
-        Invoke-Case -Name '-L --json 进入 junction' -Exe $Emptyx -Expect 0 `
+        Invoke-Case -Name '-L --json 进入目录链接' -Exe $Emptyx -Expect 0 `
             -CliArgs @('--json', '-L', $emptyxFollowTree) `
             -RequiresPath $followReq -SkipReason $followSkip `
             -Validate { param($r)
@@ -3737,7 +3738,7 @@ if ($needEmptyx) {
                     @($bases | Where-Object { $_ -match 'via-link/z\.txt$' }).Count -ge 1
             }
 
-        Invoke-Case -Name '缺省不进入 junction' -Exe $Emptyx -Expect 0 `
+        Invoke-Case -Name '缺省不进入目录链接' -Exe $Emptyx -Expect 0 `
             -CliArgs @('--json', $emptyxFollowTree) `
             -RequiresPath $followReq -SkipReason $followSkip `
             -Validate { param($r)
@@ -3748,10 +3749,19 @@ if ($needEmptyx) {
             }
     }
     finally {
-        if (Test-Path -LiteralPath $emptyxFollowLink) {
-            cmd.exe /c "rmdir `"$emptyxFollowLink`"" | Out-Null
+        $linkItem = Get-Item -LiteralPath $emptyxFollowLink -Force -ErrorAction SilentlyContinue
+        if ($linkItem) {
+            if (-not ($linkItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "emptyx 临时链接被替换为普通路径，保留现场：$emptyxFollowLink"
+            }
+            Remove-Item -LiteralPath $emptyxFollowLink -Force
         }
         if (Test-Path -LiteralPath $emptyxFollowTmp) {
+            $resolvedTmp = (Resolve-Path -LiteralPath $emptyxFollowTmp).Path
+            if ($resolvedTmp -ne [IO.Path]::GetFullPath($emptyxFollowTmp) -or
+                ((Get-Item -LiteralPath $resolvedTmp -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                throw "emptyx 临时根路径归属变化，保留现场：$emptyxFollowTmp"
+            }
             Remove-Item -LiteralPath $emptyxFollowTmp -Recurse -Force -ErrorAction SilentlyContinue
         }
     }

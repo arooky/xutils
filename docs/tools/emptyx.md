@@ -1,6 +1,6 @@
 # emptyx — 空文件与空目录检查器
 
-> 状态：v0.4.1 稳定化补丁 · 技术栈：Go · 版本目标：0.4.1 · 日期：2026-10-05
+> 状态：v0.4.2 顶层权限契约修复 · 技术栈：Go · 版本目标：0.4.2 · 日期：2026-11-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.3 已发布 `--max-depth` / `--exclude`。v0.4 只做 **`-L/--follow`**：跟随目录符号链接与 Windows junction 进入目标，祖先链判环。缺省不跟随，列出行为与 v0.3 兼容。不做 `--remove`（即便带 `--dry-run` 也不做）。
 > emptyx 是 Go 项目（`xutils-go/`）的第六个工具，与 waitx / retryx / sizex / portcheck / dnsx 同线。落地路径：`cmd/emptyx` + `internal/emptyx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `emptyx-v*` 已覆盖。
@@ -60,12 +60,15 @@ emptyx [选项] [路径...]
 | v0.2（已发布） | `--kind file\|dir`：可重复或逗号分隔；缺省等于两者都列出 | 已实现、合入 master 并以 `emptyx-v0.2.0` 打标签发布 |
 | v0.3（已发布） | `--max-depth <N>`（0=仅顶层，缺省不限制）；`--exclude <glob>` 可重复 | 已实现、合入 master 并以 `emptyx-v0.3.0` 打标签发布 |
 | v0.4（已发布） | `-L/--follow`：跟随目录符号链接与 Windows junction 进入目标；祖先链判环 | 已发布 `emptyx-v0.4.0`（本补丁不覆盖）。不传 `-L` 时列出行为与 v0.3 相同（当时 envelope `version` 为 `0.4.0`） |
-| **v0.4.1（本版补丁）** | 无新 flag。用真实目录树锁住空文件、空目录、过滤计数、跟随判环和字面路径的现有契约 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `emptyx-v0.4.0` |
+| v0.4.1（已交付补丁） | 无新 flag。用真实目录树锁住空文件、空目录、过滤计数、跟随判环和字面路径的现有契约 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `emptyx-v0.4.0` |
+| **v0.4.2（本版补丁）** | 修复扫描根能 `Lstat` 但不能 `ReadDir` 时错误归为深层部分失败的问题 | 普通根、多根中的拒绝根及 `-L` 根目录链接均返回 `5 / permission_denied`、`result=null`；深层错误仍保留部分结果；无新 flag |
 | v0.5+（扩展，仅记录不实现） | `--remove`（必须 `--dry-run` 可测） | 见 §6 |
 
 v0.4 兼容说明：不传 `-L/--follow` 时，扫描范围、`--kind` 过滤、人类轨 `kind<TAB>path`、`-q` 仅路径、`--max-depth` / `--exclude` 与 v0.3 相同。JSON `result` 增加 `follow`（bool，缺省 `false`）。不新增 `kinds` 字段。后续扩展**不得**把 `--remove` 做成无 `--dry-run` 的删除。
 
 v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag，不改变扫描语义。只把已进 master 的只读扫描边界回归收进本标签。envelope `version` 与 `-V` 为 `0.4.1`。
+
+v0.4.2 兼容：恢复已有顶层权限错误契约；此前误报 `1 / partial_failure` 的根目录枚举失败改为退出 5，JSON 不返回先前根的部分结果。默认不跟随链接、深层目录部分失败与祖先链判环不变。envelope `version` 与 `-V` 为 `0.4.2`。不引入依赖、删除能力或新输出字段。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -82,7 +85,7 @@ v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag，不改变扫描语
 | `--exclude <glob>` | 排除匹配 glob 的路径，可重复（§2.2.2） |
 | `-L, --follow` | 跟随目录符号链接与 Windows junction 进入目标（§2.2.3）；缺省不跟随 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `emptyx 0.4.1` |
+| `-V, --version` | 版本，输出 `emptyx 0.4.2` |
 
 **不提供 `--dry-run`**：emptyx 默认不修改系统状态，扫描是只读遍历；`--dry-run` 无意义、不实现。本版也不做 `--remove`，因此没有「先 dry-run 再删」的路径。
 
@@ -125,6 +128,7 @@ v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag，不改变扫描语
 - 设备文件、socket 等非普通文件、非目录：跳过，不报为空项。
 - 多路径：分别扫描后合并；按展示路径 **Ordinal** 稳定排序；同一规范化绝对路径只保留首次（Windows 比较时忽略大小写）。去重键用 `filepath.Abs`，**不** `EvalSymlinks`（否则兄弟 DAG 会被去重吞掉）。
 - 先对全部顶层路径做 `Lstat`：任一不存在 → 退出码 **4**（不遍历）；任一顶层无权限 → 退出码 **5**（不遍历）。
+- 顶层目录的 `Lstat` 成功不保证可枚举；实际进入扫描根的 `ReadDir` 若因权限失败，同样返回 **5**、`permission_denied`、`result=null`，人类轨 stdout 为空。即使先前扫描根已发现空项，也不输出该部分报告。`-L` 跟随的顶层目录链接适用相同规则，错误展示保留输入的链接路径；不传 `-L` 时仍只跳过链接。
 - 深层遍历出错（子项无权限等）：跳过该子树，记入 `result.errors`，继续，退出码 **1**。
 - 遍历中先应用 `--exclude`，再应用 `--max-depth`（排除判断先于深度截断；被排除项不占用深度层级）。`--kind` 在写入 `items` 时过滤。跟随发生在排除与深度判断之后：被排除的链接不进入；深度截断的子树不进入。
 
@@ -261,7 +265,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "emptyx",
   "ok": true,
   "result": {
@@ -288,7 +292,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "emptyx",
   "ok": false,
   "result": null,
@@ -422,8 +426,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 | `win-x64` | `emptyx.exe` |
 | `linux-x64` / `osx-arm64` | `emptyx` |
 
-- 版本 `0.4.1`，独立附注标签 `emptyx-v0.4.1`。不覆盖 `emptyx-v0.4.0`。
-- `-V/--version` 输出 `emptyx 0.4.1`。
+- 版本 `0.4.2`，独立附注标签 `emptyx-v0.4.2`。不覆盖已有标签。
+- `-V/--version` 输出 `emptyx 0.4.2`。
 - 项目位置：`xutils-go/cmd/emptyx/` + `xutils-go/internal/emptyx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -437,3 +441,10 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 - 不把遍历写成无 I/O 的假纯函数。不复制 sizex / recentx / hashx 源码。
 
 v0.4 只交付 §2.0「v0.4」行：`-L/--follow`。`--remove` 不得以「顺便」名义进入。v0.4.1 不新增 flag，只把已进 master 的只读扫描边界回归收进本标签。
+
+### 9.1 v0.4.2 验收范围
+
+- Windows 用自建临时目录 ACL、Linux 用非 root 用户 chmod 构造“`Lstat` 成功、`ReadDir` 返回权限错误”的真实场景；只恢复自建目录权限。普通根、多根拒绝根、`-L` 根链接以及深层目录均覆盖核心结果与 CLI 人类/JSON 双轨。
+- 顶层失败不得泄露半成功报告；深层失败保留成功空项、`result.errors` 与退出码 1；默认不跟随和现有环检测继续回归。
+- 两平台在同一已提交代码上运行全 module `go test ./...`、`go vet ./...`、优化单文件构建、version/help、关键 CLI 和 emptyx smoke。权限用例或 smoke 的跳过不算本次验收通过；平台实跑、提交和日志由本批记录归档。
+- emptyx smoke 的目录链接夹具按平台使用 Windows junction 或 Unix symlink；清理先移除已核实的链接本身，再检查自建根目录归属，避免依赖 Windows `cmd.exe` 或跟随链接删除目标。
