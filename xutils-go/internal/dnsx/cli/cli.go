@@ -63,44 +63,44 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 
 	timeout, errObj := core.ParseDuration("--timeout", opts.Timeout)
 	if errObj != nil {
-		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput, false)
+		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
 	if timeout <= 0 {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: fmt.Sprintf("--timeout 必须 > 0，得到 %s", opts.Timeout),
-		}, core.ExitUsage, false)
+		}, core.ExitUsage)
 	}
 
 	types, errObj := core.ParseTypes(opts.Type)
 	if errObj != nil {
-		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput, false)
+		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
 
 	if opts.CompareSystem && !opts.ServerPresent {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "--compare-system 需要同时给出 --server",
-		}, core.ExitUsage, false)
+		}, core.ExitUsage)
 	}
 	if opts.ShowTTL && !opts.ServerPresent {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "--ttl 需要同时给出 --server",
-		}, core.ExitUsage, false)
+		}, core.ExitUsage)
 	}
 	if opts.RepeatPresent && opts.CompareSystem {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "--repeat 不能与 --compare-system 同用",
-		}, core.ExitUsage, false)
+		}, core.ExitUsage)
 	}
 
 	repeat := 0
 	if opts.RepeatPresent {
 		repeat, errObj = core.ParseRepeat(opts.Repeat)
 		if errObj != nil {
-			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput, false)
+			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 		}
 	}
 
@@ -108,7 +108,7 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 	if opts.ServerPresent {
 		server, errObj = core.ParseServer(opts.Server)
 		if errObj != nil {
-			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput, false)
+			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 		}
 	}
 
@@ -116,32 +116,29 @@ func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY b
 	if opts.JobsPresent {
 		jobs, errObj = core.ParseJobs(opts.Jobs)
 		if errObj != nil {
-			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput, false)
+			return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 		}
 		if len(rest) != 1 || rest[0] != "-" {
 			return emitFatal(stdout, stderr, opts, &core.Error{
 				Code:    core.CodeUsageError,
 				Message: "--jobs 只能与 stdin 批量（位置参数 -）同用",
-			}, core.ExitUsage, false)
+			}, core.ExitUsage)
 		}
 	}
 
 	if len(rest) == 1 && rest[0] == "-" {
 		if opts.RepeatPresent || opts.CompareSystem {
-			// 这条预校验失败在进入 runBatch 之前就写错误。写出期间接管 SIGPIPE，返回前恢复。
-			stopPipe := armPipeSignals()
-			defer stopPipe()
 			return emitFatal(stdout, stderr, opts, &core.Error{
 				Code:    core.CodeUsageError,
 				Message: "stdin 批量不能与显式 --repeat 或 --compare-system 同用",
-			}, core.ExitUsage, true)
+			}, core.ExitUsage)
 		}
 		return runBatch(stdout, stderr, stdin, opts, types, timeout, server, jobs, stderrIsTTY, lookups, base)
 	}
 
 	name, errObj := core.ParseName(rest[0])
 	if errObj != nil {
-		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput, false)
+		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
 
 	color := colorFrom(opts.NoColor, stderrIsTTY)
@@ -179,9 +176,7 @@ func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, types []s
 		if errObj.Code == core.CodeIOError {
 			code = core.ExitNo
 		}
-		stopPipe := armPipeSignals()
-		defer stopPipe()
-		return emitFatal(stdout, stderr, opts, errObj, code, true)
+		return emitFatal(stdout, stderr, opts, errObj, code)
 	}
 
 	// --jobs 1 与省略走同一条串行循环，输出字节与 v0.10.2 相同（版本号另计）。
@@ -312,7 +307,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		fmt.Fprintf(stderr, "dnsx: %s\n", msg)
 		fmt.Fprintf(stderr, "运行 'dnsx --help' 查看用法。\n")
 		if wantJSON {
-			_ = output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
+			return opts, nil, emitErrorJSON(stdout, stderr, &core.Error{Code: core.CodeUsageError, Message: msg}, core.ExitUsage), true
 		}
 		return opts, nil, core.ExitUsage, true
 	}
@@ -335,13 +330,13 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: "需要 <name>（例如：dnsx localhost）",
-		}, core.ExitUsage, false), true
+		}, core.ExitUsage), true
 	}
 	if len(rest) > 1 {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: fmt.Sprintf("多余参数：%s", strings.Join(rest[1:], " ")),
-		}, core.ExitUsage, false), true
+		}, core.ExitUsage), true
 	}
 	return opts, rest, 0, false
 }
@@ -353,16 +348,21 @@ func printHelp(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprint(w, "\n"+helpExamples)
 }
 
-func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int, strictIO bool) int {
+func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) int {
 	fmt.Fprintf(stderr, "dnsx: 错误：%s\n", e.Message)
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
-			if strictIO {
-				fmt.Fprintf(stderr, "dnsx: 输出错误（io_error）：%v\n", werr)
-				return core.ExitNo
-			}
-			fmt.Fprintf(stderr, "dnsx: 输出错误：%v\n", werr)
-		}
+		return emitErrorJSON(stdout, stderr, e, code)
+	}
+	return code
+}
+
+// 首次 JSON 写前保护 SIGPIPE，返回前恢复原处置，调用方不再重复接管。
+func emitErrorJSON(stdout, stderr io.Writer, e *core.Error, code int) int {
+	stopPipe := armPipeSignals()
+	defer stopPipe()
+	if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
+		fmt.Fprintf(stderr, "dnsx: 输出错误（io_error）：%v\n", werr)
+		return core.ExitNo
 	}
 	return code
 }

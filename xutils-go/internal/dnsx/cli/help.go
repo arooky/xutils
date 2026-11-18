@@ -26,7 +26,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   dnsx --json localhost
-  #   {"tool":"dnsx","version":"0.11.0","command":"dnsx","ok":true,...}
+  #   {"tool":"dnsx","version":"0.11.1","command":"dnsx","ok":true,...}
 
   # 仅查询 A
   dnsx --type A localhost

@@ -42,7 +42,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.11.0" || !env.OK {
+		if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.11.1" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil || len(env.Result.Records) == 0 {

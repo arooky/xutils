@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"net"
 	"strings"
 	"testing"
+
+	"github.com/miekg/dns"
 
 	"github.com/xutils/xutils-go/internal/dnsx/core"
 	"github.com/xutils/xutils-go/internal/dnsx/dnstest"
@@ -63,7 +66,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.11.0" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.11.1" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -119,6 +122,134 @@ func TestUsageErrors(t *testing.T) {
 	}
 }
 
+// precheckCases 同时供 writer 与真实子进程管道回归使用，固定首个错误的优先级。
+func precheckCases() []struct {
+	name string
+	args []string
+	code int
+	frag string
+} {
+	return []struct {
+		name string
+		args []string
+		code int
+		frag string
+	}{
+		{"unknown", []string{"--nope", "-"}, 2, "unknown flag"},
+		{"missing value", []string{"--server"}, 2, "needs an argument"},
+		{"missing jobs value", []string{"--jobs"}, 2, "needs an argument"},
+		{"bad bool", []string{"--ttl=bad", "-"}, 2, "invalid argument"},
+		{"missing name", nil, 2, "需要 <name>"},
+		{"extra name", []string{"-", "extra"}, 2, "多余参数"},
+		{"duration", []string{"--timeout", "xyz", "-"}, 3, "duration"},
+		{"zero timeout", []string{"--timeout", "0s", "-"}, 2, "--timeout"},
+		{"negative timeout", []string{"--timeout", "-1s", "-"}, 2, "--timeout"},
+		{"type", []string{"--type", "ANY", "-"}, 3, "ANY"},
+		{"type combination", []string{"--type", "A,SOA", "-"}, 3, "--type"},
+		{"server", []string{"--server", "bad server", "-"}, 3, "--server"},
+		{"repeat", []string{"--repeat", "1", "-"}, 3, "--repeat"},
+		{"jobs zero", []string{"--jobs", "0", "-"}, 3, "--jobs"},
+		{"jobs above", []string{"--jobs", "65", "-"}, 3, "--jobs"},
+		{"jobs text", []string{"--jobs", "abc", "-"}, 3, "--jobs"},
+		{"jobs empty", []string{"--jobs=", "-"}, 3, "--jobs"},
+		{"jobs negative", []string{"--jobs=-1", "-"}, 3, "--jobs"},
+		{"jobs single", []string{"--jobs", "1", "localhost"}, 2, "--jobs 只能"},
+		{"jobs single two", []string{"--jobs", "2", "example.invalid"}, 2, "--jobs 只能"},
+		{"compare", []string{"--compare-system", "-"}, 2, "需要同时给出 --server"},
+		{"ttl", []string{"--ttl", "-"}, 2, "需要同时给出 --server"},
+		{"repeat compare", []string{"--server", "127.0.0.1", "--repeat", "2", "--compare-system", "-"}, 2, "不能与 --compare-system"},
+		{"batch repeat", []string{"--repeat", "2", "-"}, 2, "stdin 批量不能"},
+		{"batch compare", []string{"--server", "127.0.0.1", "--compare-system", "-"}, 2, "stdin 批量不能"},
+		{"name", []string{"bad\u00a0name"}, 3, "含空白"},
+		{"duration before type", []string{"--timeout", "xyz", "--type", "ANY", "-"}, 3, "duration"},
+		{"type before combo", []string{"--type", "ANY", "--compare-system", "-"}, 3, "ANY"},
+		{"combo before repeat", []string{"--server", "127.0.0.1", "--compare-system", "--repeat", "bad", "-"}, 2, "不能与 --compare-system"},
+		{"repeat before server", []string{"--repeat", "bad", "--server", "bad server", "-"}, 3, "--repeat"},
+		{"server before jobs", []string{"--server", "bad server", "--jobs", "bad", "-"}, 3, "--server"},
+		{"jobs before batch combo", []string{"--jobs", "bad", "--repeat", "2", "-"}, 3, "--jobs"},
+		{"jobs value before single", []string{"--jobs", "bad", "localhost"}, 3, "--jobs"},
+		{"arity before duration", []string{"--timeout", "bad"}, 2, "需要 <name>"},
+	}
+}
+
+// 记录真实写次数：JSON 只尝试一次；人类错误绝不能探测或写 stdout。
+type precheckWriter struct {
+	writes int
+	fail   bool
+	bytes.Buffer
+}
+
+func (w *precheckWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.fail {
+		return 0, io.ErrClosedPipe
+	}
+	return w.Buffer.Write(p)
+}
+
+func TestPrecheckWriterMatrix(t *testing.T) {
+	for _, c := range precheckCases() {
+		modes := []string{"json", "json failed", "human", "human failed"}
+		if c.name == "unknown" {
+			modes = append(modes, "json after unknown", "json after unknown failed")
+		}
+		for _, mode := range modes {
+			t.Run(c.name+"/"+mode, func(t *testing.T) {
+				jsonMode := strings.HasPrefix(mode, "json")
+				args := append([]string(nil), c.args...)
+				if strings.HasPrefix(mode, "json after unknown") {
+					// 检查解析中断后的 --json 检测，含写失败。
+					args = append(args, "--json")
+				} else if jsonMode {
+					args = append([]string{"--json"}, args...)
+				}
+				w := &precheckWriter{fail: strings.Contains(mode, "failed")}
+				r := &countReader{r: strings.NewReader("localhost\n")}
+				var errb bytes.Buffer
+				calls := 0
+				lookups := core.Lookups{
+					IP:       func(context.Context, string, string) ([]net.IP, error) { calls++; return nil, nil },
+					Exchange: func(context.Context, string, string, uint16) ([]dns.RR, error) { calls++; return nil, nil },
+				}
+				exit := run(args, w, &errb, r, false, lookups, nil)
+				if r.n != 0 || calls != 0 {
+					t.Fatalf("前置错误有 I/O：reads=%d queries=%d", r.n, calls)
+				}
+				want, writes := c.code, 0
+				if jsonMode {
+					writes = 1
+					if w.fail {
+						want = 1
+					}
+				}
+				if exit != want || w.writes != writes || !strings.Contains(errb.String(), c.frag) {
+					t.Fatalf("exit=%d want=%d writes=%d want=%d stderr=%q", exit, want, w.writes, writes, errb.String())
+				}
+				if strings.Contains(errb.String(), "io_error") != (jsonMode && w.fail) {
+					t.Fatalf("stderr=%q", errb.String())
+				}
+				if jsonMode && !w.fail {
+					env := mustOneEnvelope(t, w.String())
+					code := core.CodeUsageError
+					if c.code == 3 {
+						code = core.CodeInvalidInput
+					}
+					if env.OK || env.Result != nil || env.Error == nil || env.Error.Code != code || !strings.Contains(env.Error.Message, c.frag) {
+						t.Fatalf("env=%+v", env)
+					}
+					var expected bytes.Buffer
+					if err := output.WriteJSON(&expected, nil, false, &core.Error{Code: env.Error.Code, Message: env.Error.Message}); err != nil {
+						t.Fatal(err)
+					}
+					if w.String() != expected.String() {
+						t.Fatalf("错误 envelope 形状改变：%q", w.String())
+					}
+				}
+			})
+		}
+	}
+}
+
 func TestQuietIPsOnly(t *testing.T) {
 	out, errb, exit := runInjected(func(_ context.Context, _, _ string) ([]net.IP, error) {
 		return []net.IP{net.ParseIP("127.0.0.1")}, nil
@@ -151,7 +282,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.11.0" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.11.1" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -264,7 +395,7 @@ func TestCompareJSONMatchAndMismatch(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
-	if env.Version != "0.11.0" || env.Result.Server != addr {
+	if env.Version != "0.11.1" || env.Result.Server != addr {
 		t.Fatalf("header/server=%+v", env)
 	}
 
@@ -398,7 +529,7 @@ func TestRepeatJSONMatchAndMismatch(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Version != "0.11.0" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+	if !env.OK || env.Version != "0.11.1" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
 	if len(env.Result.Attempts) != 2 {
@@ -524,7 +655,7 @@ func TestJSONSOAStub(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.11.0" || env.Result == nil || len(env.Result.Records) != 1 {
+	if env.Version != "0.11.1" || env.Result == nil || len(env.Result.Records) != 1 {
 		t.Fatalf("%+v", env)
 	}
 	rec := env.Result.Records[0]

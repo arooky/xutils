@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -18,6 +19,12 @@ import (
 
 func buildDnsx(t *testing.T) string {
 	t.Helper()
+	if bin := os.Getenv("DNSX_TEST_BINARY"); bin != "" {
+		if _, err := os.Stat(bin); err != nil {
+			t.Fatal(err)
+		}
+		return bin
+	}
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skipf("PATH 中无 go：%v", err)
@@ -48,6 +55,105 @@ func buildDnsx(t *testing.T) string {
 	return binPath
 }
 
+func TestExec_PrecheckPipes(t *testing.T) {
+	bin := buildDnsx(t)
+	var queries atomic.Int32
+	addr, stop, err := dnstest.Listen(func(w dns.ResponseWriter, r *dns.Msg) {
+		queries.Add(1)
+		dnstest.Handler(w, r)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	for _, c := range precheckCases() {
+		for _, jsonMode := range []bool{false, true} {
+			for _, broken := range []bool{false, true} {
+				mode := "human"
+				if jsonMode {
+					mode = "json"
+				}
+				if broken {
+					mode += " closed"
+				} else {
+					mode += " open"
+				}
+				t.Run(c.name+"/"+mode, func(t *testing.T) {
+					args := append([]string(nil), c.args...)
+					// 保留缺 --server 的校验；其余可用服务器全部指向本次桩。
+					hasServer := false
+					for i, a := range args {
+						if a == "--server" {
+							hasServer = true
+						}
+						if a == "127.0.0.1" {
+							args[i] = addr
+						}
+					}
+					if !hasServer && c.name != "compare" && c.name != "ttl" {
+						args = append([]string{"--server", addr}, args...)
+					}
+					if jsonMode {
+						args = append([]string{"--json"}, args...)
+					}
+					ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+					defer cancel()
+					cmd := exec.CommandContext(ctx, bin, args...)
+					// 不写入也不关闭 stdin 的写端，误读 stdin 会触发期限而不是静默通过。
+					inR, inW, err := os.Pipe()
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer inR.Close()
+					defer inW.Close()
+					cmd.Stdin = inR
+					var out, errb bytes.Buffer
+					cmd.Stdout = &out
+					cmd.Stderr = &errb
+					if broken {
+						r, w, err := os.Pipe()
+						if err != nil {
+							t.Fatal(err)
+						}
+						if err := r.Close(); err != nil {
+							t.Fatal(err)
+						}
+						defer w.Close()
+						cmd.Stdout = w
+					}
+					err = cmd.Run()
+					t.Logf("args=%q exit=%d stdout=%q stderr=%q", args, cmd.ProcessState.ExitCode(), out.String(), errb.String())
+					if ctx.Err() != nil {
+						t.Fatalf("前置错误不应读取 stdin：%v", ctx.Err())
+					}
+					want := c.code
+					if jsonMode && broken {
+						want = 1
+					}
+					ee, ok := err.(*exec.ExitError)
+					if !ok || ee.ExitCode() != want {
+						t.Fatalf("exit=%v want=%d stdout=%q stderr=%q", err, want, out.String(), errb.String())
+					}
+					if !strings.Contains(errb.String(), c.frag) || strings.Contains(errb.String(), "io_error") != (jsonMode && broken) {
+						t.Fatalf("stderr=%q", errb.String())
+					}
+					if jsonMode && !broken {
+						env := mustOneEnvelope(t, out.String())
+						if env.OK || env.Result != nil || env.Error == nil {
+							t.Fatalf("env=%+v", env)
+						}
+					} else if out.Len() != 0 {
+						t.Fatalf("stdout=%q", out.String())
+					}
+					if queries.Load() != 0 {
+						t.Fatalf("前置错误发出了 DNS：%d", queries.Load())
+					}
+				})
+			}
+		}
+	}
+}
+
 func TestExec_Version(t *testing.T) {
 	bin := buildDnsx(t)
 	cmd := exec.Command(bin, "--version")
@@ -56,7 +162,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.11.0" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.11.1" {
 		t.Errorf("--version = %q", got)
 	}
 }

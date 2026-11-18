@@ -1,8 +1,8 @@
 # dnsx — 一次 DNS 解析解释器
 
-> 状态：v0.11.0 定稿 · 技术栈：Go · 版本目标：0.11.0
+> 状态：v0.11.1 定稿 · 技术栈：Go · 版本目标：0.11.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 负责人：xutils-go 线 · 日期：2026-11-08
+> 负责人：xutils-go 线 · 日期：2026-11-18
 > 分期依据：v0.8 已发布 `--type PTR`。v0.9 只做 **`--type SOA`**：权威记录。JSON `records[]` 含 `mname` / `rname` / `serial` / `refresh` / `retry` / `expire` / `minimum`（同源人类轨一行）。系统通道与 `--server` 通道都生效。缺省仍 A+AAAA，与 v0.8 兼容。SOA 不可与 A/AAAA/MX/TXT/NS/CNAME/PTR 组合。不做 ANY、TTL 百科。不改 portcheck。**v0.9.1 不新增 flag**：`--server` 每次报文交换使用剩余墙钟，比较与 `--repeat` 的后续轮次不再重新拿到库默认 2 秒读写上限。不改 `go.mod`。**v0.10 只做 stdin 串行批量**：唯一位置参数 `-` 逐行读取显式名字，每名复用一次 `Lookup`。不做扫描、域名发现，也不与显式 `--repeat` / `--compare-system` 同用。**v0.11 只给这份显式清单加 opt-in `--jobs`**：默认仍串行；输出顺序与 v0.10 一致。不做 ANY、TTL 百科、缓存转储、域名发现、网段扫描。
 > dnsx 是 Go 项目（`xutils-go/`）的第五个工具，与 waitx / retryx / sizex / portcheck 同线。落地路径：`cmd/dnsx` + `internal/dnsx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。命令名是 **dnsx**（不是早期方案档里的 dnsx-lite）。`docs/conventions.md` §5 示例目录已写 `cmd/dnsx`，与本裁决一致。
 
@@ -76,7 +76,8 @@ IP 字面量（如 `127.0.0.1`、`::1`）在缺省 A/AAAA（及 `--type A` / `--
 | v0.10（已发布） | 唯一位置参数 `-`：stdin 逐行显式名字，串行复用 `Lookup`。每名独立超时。查询退出码 **124 > 1 > 4 > 0**。`--json` 每名一行紧凑 envelope。与显式 `--repeat` / `--compare-system` 互斥 | 已发布 `dnsx-v0.10.0`（本版不覆盖） |
 | v0.10.1（已发布） | 无新 flag。进行中的 `--server` UDP/TCP 读在取消时只关闭本次连接并立刻返回 **130 / 143**，不再把剩余墙钟耗尽记成 **124**。stdout 断管走 `io_error` / **1**，不因 SIGPIPE 退出。`ParseName` 的内部空白与 `TrimSpace` 使用同一套 Unicode 空白 | 已发布 `dnsx-v0.10.1`（本版不覆盖） |
 | v0.10.2（已发布） | 无新 flag，不新增查询。批处理读取、名字预校验，以及批量与 `--repeat` / `--compare-system` 互斥失败后的错误输出，纳入与查询输出相同的 SIGPIPE→EPIPE 保护，返回前恢复默认处置。Unix 上这次写出遇到已断开的 stdout 时退出 **1** / `io_error`，不再被 SIGPIPE 记成 141；不发 DNS。stdout 仍打开时，输入错误分类不变 | 已发布 `dnsx-v0.10.2`（本版不覆盖） |
-| **v0.11.0（本版）** | `--jobs <n>`：stdin 批量 opt-in 并发。十进制整数 **1–64**，默认 **1**。只有位置参数恰好是 `-` 时有效；单名字查询显式给出 → **2**（不查询）。非整数或越界 → **3**（不读 stdin、不查询）。最多 n 个名字同时 `Lookup`；`--timeout` 从该名字开始查询时计时。输出严格按输入顺序（只写已完成的连续前缀）。不传 `--jobs` 或 `--jobs 1` 时，输出字节与 v0.10.2 相同，仅版本号变为 `0.11.0` | 只用标准库 `sync` / `context`；不改 `go.mod`；附注标签 `dnsx-v0.11.0` |
+| **v0.11.0（已发布）** | `--jobs <n>`：stdin 批量 opt-in 并发。十进制整数 **1–64**，默认 **1**。只有位置参数恰好是 `-` 时有效；单名字查询显式给出 → **2**（不查询）。非整数或越界 → **3**（不读 stdin、不查询）。最多 n 个名字同时 `Lookup`；`--timeout` 从该名字开始查询时计时。输出严格按输入顺序（只写已完成的连续前缀）。不传 `--jobs` 或 `--jobs 1` 时，输出字节与 v0.10.2 相同，仅版本号变为 `0.11.0` | 只用标准库 `sync` / `context`；不改 `go.mod`；附注标签 `dnsx-v0.11.0` |
+| **v0.11.1（本版）** | 解析与全部参数预校验错误 JSON 的写失败统一为 **1 / io_error**；Unix 首次写前保护 SIGPIPE、返回前恢复。正常 stdout 的分类/优先级与人类仅 stderr 的错误码不变；不读 stdin、不发 DNS | 兼容修复，不新增 flag；两平台门禁见下文 |
 | v0.11+（仅记录不实现） | TTL 百科与缓存转储、ANY、域名发现、网段扫描 | 见 §6 |
 
 v0.9 兼容说明：不传 `--type SOA` 时查询通道、人类轨分组、JSON `records` / `server` / `system` / `match` / `cname` / `attempts` / `ttl` 与 v0.8 相同（当时 envelope `version` 为 `0.9.0`）。不传 `--type PTR` 时不自动做反向解析。不传 `--ttl` 时仍无 `ttl` 字段。不传 `--repeat` 时仍是单次查询。不传 `--server` 时仍走系统解析器。不传 `--type` 时仍是 A+AAAA。不传 `--cname` 时仍省略 `cname`。IP 字面量在默认 A/AAAA 通道**不**自动做 PTR。后续扩展**不得**把 dnsx 做成 dig。
@@ -91,6 +92,14 @@ v0.10.2 兼容说明（不新增 flag，envelope `version` 为 `0.10.2`）：命
 
 v0.11.0 兼容说明：不传 `--jobs`，或显式 `--jobs 1`，批量仍逐名串行。人类轨、`-q` 与 `--json` JSONL 的字节与 v0.10.2 相同，仅 envelope `version` 与 `-V` 升为 `0.11.0`。`--jobs` 不引入新的结果字段，每名仍是一个 `LookupReport`。单名字查询显式给出 `--jobs` 是用法错误 **2**，不查询。`--jobs` 非整数或不在 1–64 是输入无效 **3**，不读 stdin、不查询。与显式 `--repeat` / `--compare-system` 的互斥规则不变，且仍先于读 stdin。不改 `go.mod`。
 
+### v0.11.1 兼容修复：解析与参数错误的输出失败
+
+本版不新增 flag。统一所有解析/参数预校验错误 JSON 的写失败：退出 **1**，stderr 含 `io_error`，不重试写出。覆盖未知 flag、缺 flag 值、缺少/多余位置参数、timeout/type/server/repeat/jobs、组合互斥与单名字预校验。Unix 在首次错误 JSON 写出前通过现有 `signal.Notify(SIGPIPE)` 保护，将断管转为 EPIPE，返回前 `signal.Stop` 恢复；若 SIGPIPE 原本已忽略，则不建立 Notify、不改变忽略状态。既有其他 Notify 订阅不移除。每条路径至多建立一次保护，不改全局配置或永久忽略信号。
+
+stdout 正常时仍为原 **2 / 3**、原 `usage_error` / `invalid_input`、单个缩进 envelope 且 `result=null`；解析错误的原 stderr 文本保留。校验优先级按 §2.5 不变。参数前置错误零 stdin 读取、零 DNS；批量读取/坏行失败仍按既有读取规则且零 DNS。人类轨只写 stderr 的错误不因 stdout 已关闭而改码。
+
+非目标：帮助/版本的写失败处理、DNS 算法、并发调度、取消语义、依赖和其他工具。目标平台 `win-x64` / `linux-x64`；macOS 未实跑不算本版验收。完成门禁为两平台全模块 `go test ./...` / `go vet ./...`，表驱动失败 writer 与正常 writer/人类轨控制，真实启动前断管、Unix SIGPIPE 恢复（默认、既有 ignore 与 Notify）、已有取消/保序回归，以及 `CGO_ENABLED=0 go build -trimpath -ldflags "-s -w"` 优化产物的 version/help/错误路径和 dnsx smoke（零 SKIP）。证据必须绑定实际提交与平台。
+
 ### 2.1 全局 flag（继承全局契约）
 
 保留 flag 语义严格遵循 conventions §1.2，长 flag 一律 kebab-case，不改义。
@@ -102,7 +111,7 @@ v0.11.0 兼容说明：不传 `--jobs`，或显式 `--jobs 1`，批量仍逐名�
 | `-v, --verbose` | 向 **stderr** 输出查找摘要（名字、查询族、超时预算；有 `--server` 时附带服务器地址）；`-vv` 追加错误原文 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `dnsx 0.11.0` |
+| `-V, --version` | 版本，输出 `dnsx 0.11.1` |
 
 **不提供 `--dry-run`**：dnsx 默认不修改系统状态，查找是只读 DNS 查询；`--dry-run` 无意义、不实现。
 
@@ -331,7 +340,7 @@ dnsx --jobs 4 --type A -
 
 ### 2.5 stdin 批处理（v0.10 起；v0.11 可选 `--jobs`）
 
-唯一位置参数**字节级恰好**是 `-` 时，从 stdin 逐行读取显式主机名并查询。未传 `--jobs` 或 `--jobs 1` 时**串行**，输出字节与 v0.10.2 相同，只是版本号为 `0.11.0`。v0.1–v0.9.1 不读 stdin。`" - "` 这种 trim 之后才像 `-` 的参数不是批量开关，仍走单名字 `ParseName`。
+唯一位置参数**字节级恰好**是 `-` 时，从 stdin 逐行读取显式主机名并查询。未传 `--jobs` 或 `--jobs 1` 时**串行**，输出字节与 v0.10.2 相同，只是当前版本号为 `0.11.1`。v0.1–v0.9.1 不读 stdin。`" - "` 这种 trim 之后才像 `-` 的参数不是批量开关，仍走单名字 `ParseName`。
 
 校验顺序（前者失败则不进入后者，不查询）：
 
@@ -400,12 +409,12 @@ v0.11 实际可能出现的退出码：**0、1、2、3、4、124、130、143**�
 
 envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦式：`command` 恒为 `"dnsx"`。
 
-成功（`dnsx --json localhost`，地址随本机 hosts 而变）。未开 `--cname`、未开 `--repeat`、未开 `--ttl` 时**省略** `cname` / `attempts` / `records[].ttl`（字段形状与 v0.10.2 相同，仅 `version` 升为 `0.11.0`）。`--jobs` 不增加字段。单名字仍是**一个缩进** envelope：
+成功（`dnsx --json localhost`，地址随本机 hosts 而变）。未开 `--cname`、未开 `--repeat`、未开 `--ttl` 时**省略** `cname` / `attempts` / `records[].ttl`（字段形状与 v0.11.0 相同，仅 `version` 升为 `0.11.1`）。`--jobs` 不增加字段。单名字仍是**一个缩进** envelope：
 
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -427,7 +436,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -449,7 +458,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -471,7 +480,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -494,7 +503,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -515,7 +524,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -537,7 +546,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -559,7 +568,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -591,7 +600,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -613,7 +622,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -639,7 +648,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -668,7 +677,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -695,7 +704,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.11.0",
+  "version": "0.11.1",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -725,8 +734,8 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 stdin 批量查询开始之后，`--json` 改为 JSONL：每个名字一行紧凑 envelope（`SetEscapeHTML(false)`，无缩进），例如两个名字：
 
 ```json
-{"tool":"dnsx","version":"0.11.0","command":"dnsx","ok":true,"result":{"name":"one.test","types":["A"],"records":[{"type":"A","value":"192.0.2.1"}],"elapsed_ms":1.2,"timeout_ms":5000},"error":null}
-{"tool":"dnsx","version":"0.11.0","command":"dnsx","ok":false,"result":{"name":"nx.test","types":["A"],"records":[],"elapsed_ms":1.2,"timeout_ms":5000},"error":{"code":"not_found","message":"nx.test: NXDOMAIN"}}
+{"tool":"dnsx","version":"0.11.1","command":"dnsx","ok":true,"result":{"name":"one.test","types":["A"],"records":[{"type":"A","value":"192.0.2.1"}],"elapsed_ms":1.2,"timeout_ms":5000},"error":null}
+{"tool":"dnsx","version":"0.11.1","command":"dnsx","ok":false,"result":{"name":"nx.test","types":["A"],"records":[],"elapsed_ms":1.2,"timeout_ms":5000},"error":{"code":"not_found","message":"nx.test: NXDOMAIN"}}
 ```
 
 没有外包数组，没有末尾汇总对象。某一名字失败仍输出该名字的完整 envelope，然后继续下一个名字，直到中断或输出失败。
@@ -771,9 +780,9 @@ stdin 批量查询开始之后，`--json` 改为 JSONL：每个名字一行紧�
 | `lookup_failed` | 1 | SERVFAIL、网络错误等（比较任一侧 / `--repeat` 任一次失败亦用此码，且 `match=false`） |
 | `mismatch` | 1 | `--compare-system` 两侧或 `--repeat` 各次 RDATA 集合不同 |
 | `timeout` | 124 | 查找撞上 `--timeout`（比较任一侧 / `--repeat` 任一次超时） |
-| `usage_error` | 2 | flag / 参数个数 / `--timeout` ≤ 0 / 无 `--server` 却传 `--compare-system` / 无 `--server` 却传 `--ttl` / `--repeat` 与 `--compare-system` 同用 / **stdin 批量与显式 `--repeat` 或 `--compare-system` 同用** |
-| `invalid_input` | 3 | duration / `--type` / 主机名 / **`--server`** / **`--repeat`** 无法解析；**stdin 全空或首个坏行**（含行号） |
-| `io_error` | 1 | 读 stdin 失败（含单行超过 1 MiB）或批量 stdout 写失败。立即停止，不继续查询 |
+| `usage_error` | 2 | flag / 参数个数 / `--timeout` ≤ 0 / 无 `--server` 却传 `--compare-system` / 无 `--server` 却传 `--ttl` / `--repeat` 与 `--compare-system` 同用 / **stdin 批量与显式 `--repeat` 或 `--compare-system` 同用** / **单名字查询显式给出 `--jobs`** |
+| `invalid_input` | 3 | duration / `--type` / 主机名 / **`--server`** / **`--repeat`** / **`--jobs`** 无法解析；**stdin 全空或首个坏行**（含行号） |
+| `io_error` | 1 | 读 stdin 失败（含单行超过 1 MiB）或 stdout 写失败（含单名字/批量结果及全部解析、参数预校验错误 JSON）。立即停止，不继续查询；stdout 无法写出时仅 stderr 诊断 |
 
 ### 4.4 双轨输出
 
@@ -923,12 +932,12 @@ elapsed: 12ms
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.11 | 说明 |
+| 文件 | v0.11.1 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 不新增依赖；并发只用标准库 `sync` / `context` |
-| `scripts/smoke.ps1` | 改 dnsx 段 | `--version` 期望改为 `dnsx 0.11.0`；dnsx 用例的 JSON `version` 升为 `0.11.0`；帮助检查含 `--jobs`；桩上增加一次 `--jobs 4` 批量。不改其他工具段。|
+| `scripts/smoke.ps1` | 改 dnsx 段 | `--version` 与 JSON `version` 升为 `0.11.1`；增加参数错误分类控制；保留帮助、`--jobs` 桩与既有 smoke。不改其他工具段 |
 | `.github/workflows/release-go.yml` | 不改 | 标签白名单已覆盖 `dnsx-v*` |
-| `README.md` | 改 dnsx 行 | 工具状态表 dnsx 行升到 v0.11.0 |
+| `README.md` | 改 dnsx 行 | 工具状态表 dnsx 行升到 v0.11.1 |
 | `docs/conventions.md` | 不改 | §5 已列举 `cmd/dnsx` |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 批量逻辑留在 `internal/dnsx` |
 
@@ -949,8 +958,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/dnsx     ./cmd/dnsx
 | `win-x64` | `dnsx.exe` |
 | `linux-x64` / `osx-arm64` | `dnsx` |
 
-- 版本 `0.11.0`，独立附注标签 `dnsx-v0.11.0`。不覆盖 `dnsx-v0.10.2`。
-- `-V/--version` 输出 `dnsx 0.11.0`。
+- 版本 `0.11.1`，独立附注标签 `dnsx-v0.11.1`。不覆盖 `dnsx-v0.11.0`。
+- `-V/--version` 输出 `dnsx 0.11.1`。
 - 项目位置：`xutils-go/cmd/dnsx/` + `xutils-go/internal/dnsx/{cli,core,output}`；测试桩 `internal/dnsx/dnstest`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

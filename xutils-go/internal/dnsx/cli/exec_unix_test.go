@@ -4,10 +4,14 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,6 +24,136 @@ import (
 	"github.com/xutils/xutils-go/internal/dnsx/dnstest"
 	"github.com/xutils/xutils-go/internal/dnsx/output"
 )
+
+// 用独立子进程验证返回后默认 SIGPIPE 处置确实恢复，不能只检查 signal.Ignored。
+func TestExec_PrecheckRestoresSIGPIPE(t *testing.T) {
+	if mode := os.Getenv("DNSX_TEST_RESTORE_PIPE"); mode != "" {
+		var args []string
+		if err := json.Unmarshal([]byte(os.Getenv("DNSX_TEST_RESTORE_ARGS")), &args); err != nil {
+			t.Fatal(err)
+		}
+		var w io.Writer = io.Discard
+		if mode == "closed" {
+			w = os.Stdout
+		}
+		code := run(args, w, os.Stderr, strings.NewReader(""), false, core.Lookups{}, nil)
+		fmt.Fprintf(os.Stderr, "returned=%d\n", code)
+		// 此时再写断开的 fd 1，必须由默认 SIGPIPE 终止，而非仍被 Notify 吞掉。
+		_, _ = os.Stdout.Write([]byte("after return\n"))
+		os.Exit(99)
+	}
+	cases := [][]string{
+		{"--nope", "--json", "-"},
+		{"--json", "--jobs", "0", "-"},
+		{"--json", "--repeat", "2", "-"},
+		{"--json", "-"},
+	}
+	for i, args := range cases {
+		for _, mode := range []string{"open", "closed"} {
+			t.Run(fmt.Sprintf("%d/%s", i, mode), func(t *testing.T) {
+				encoded, err := json.Marshal(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestExec_PrecheckRestoresSIGPIPE$")
+				cmd.Env = append(os.Environ(), "DNSX_TEST_RESTORE_PIPE="+mode, "DNSX_TEST_RESTORE_ARGS="+string(encoded))
+				r, w, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer w.Close()
+				if err := r.Close(); err != nil {
+					t.Fatal(err)
+				}
+				cmd.Stdout = w
+				var errb bytes.Buffer
+				cmd.Stderr = &errb
+				err = cmd.Run()
+				if ctx.Err() != nil || cmd.ProcessState == nil {
+					t.Fatalf("子进程未完成：%v %v", ctx.Err(), err)
+				}
+				status := cmd.ProcessState.Sys().(syscall.WaitStatus)
+				want := 2
+				if i == 1 || i == 3 {
+					want = 3
+				}
+				if mode == "closed" {
+					want = 1
+				}
+				if !status.Signaled() || status.Signal() != syscall.SIGPIPE || !strings.Contains(errb.String(), fmt.Sprintf("returned=%d\n", want)) {
+					t.Fatalf("SIGPIPE 未恢复或返回码错误：status=%v err=%v stderr=%q", status, err, errb.String())
+				}
+				t.Logf("args=%q mode=%s signal=%s stderr=%q", args, mode, status.Signal(), errb.String())
+			})
+		}
+	}
+}
+
+func TestExec_PrecheckPreservesSIGPIPE(t *testing.T) {
+	if mode := os.Getenv("DNSX_TEST_EXISTING_PIPE"); mode != "" {
+		var args []string
+		if err := json.Unmarshal([]byte(os.Getenv("DNSX_TEST_RESTORE_ARGS")), &args); err != nil {
+			t.Fatal(err)
+		}
+		ch := make(chan os.Signal, 1)
+		if mode == "ignored" {
+			signal.Ignore(syscall.SIGPIPE)
+		} else {
+			signal.Notify(ch, syscall.SIGPIPE)
+			defer signal.Stop(ch)
+		}
+		if code := run(args, os.Stdout, os.Stderr, strings.NewReader(""), false, core.Lookups{}, nil); code != 1 {
+			t.Fatalf("closed stdout exit=%d", code)
+		}
+		if mode == "ignored" && !signal.Ignored(syscall.SIGPIPE) {
+			t.Fatal("原 SIGPIPE ignore 被改变")
+		}
+		if _, err := os.Stdout.Write([]byte("after return\n")); !errors.Is(err, syscall.EPIPE) {
+			t.Fatalf("after return write=%v", err)
+		}
+		if mode == "notified" {
+			select {
+			case <-ch:
+			case <-time.After(time.Second):
+				t.Fatal("原 SIGPIPE Notify 未保留")
+			}
+		}
+		fmt.Fprintln(os.Stderr, "preserved="+mode)
+		// 不让测试框架在恢复信号处置后向断管 stdout 写 PASS。
+		os.Exit(0)
+	}
+	for _, mode := range []string{"ignored", "notified"} {
+		for i, args := range [][]string{{"--nope", "--json", "-"}, {"--json", "--jobs", "0", "-"}, {"--json", "-"}} {
+			t.Run(fmt.Sprintf("%s/%d", mode, i), func(t *testing.T) {
+				encoded, err := json.Marshal(args)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestExec_PrecheckPreservesSIGPIPE$")
+				cmd.Env = append(os.Environ(), "DNSX_TEST_EXISTING_PIPE="+mode, "DNSX_TEST_RESTORE_ARGS="+string(encoded))
+				r, w, err := os.Pipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer w.Close()
+				if err := r.Close(); err != nil {
+					t.Fatal(err)
+				}
+				cmd.Stdout = w
+				var errb bytes.Buffer
+				cmd.Stderr = &errb
+				if err := cmd.Run(); err != nil || ctx.Err() != nil || !strings.Contains(errb.String(), "preserved="+mode) {
+					t.Fatalf("原处理未保留：err=%v deadline=%v stderr=%q", err, ctx.Err(), errb.String())
+				}
+				t.Logf("args=%q mode=%s exit=%d stderr=%q", args, mode, cmd.ProcessState.ExitCode(), errb.String())
+			})
+		}
+	}
+}
 
 func TestExec_SigTermDuringLastUDPRead(t *testing.T) {
 	testExecSignalDuringHold(t, "udp", syscall.SIGTERM, 143)
@@ -118,6 +252,7 @@ signaled:
 		t.Fatal(err)
 	}
 	waitErr := cmd.Wait()
+	t.Logf("args=%q signal=%s exit=%d stdout=%q stderr=%q", args, sig, cmd.ProcessState.ExitCode(), out.String(), errb.String())
 	elapsed := time.Since(start)
 	ee, ok := waitErr.(*exec.ExitError)
 	if !ok || ee.ExitCode() != want {
