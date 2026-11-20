@@ -33,7 +33,9 @@ type WalkOptions struct {
 	MaxVisited int
 	// Jobs 是 --jobs 并行度（文档 §5.11）。n≥1；0 或未设时按 1（串行，与 v0.5 兼容）。
 	// 同一套累加算法的并发执行，不是换算法；children 仍按 ReadDir 序合并。
-	Jobs int
+	Jobs     int
+	TopFiles int    // 每个顶层的文件榜上限，0 禁用
+	TopBy    string // bytes（默认）或 allocated；只影响文件榜
 	// DedupeHardlinks 是 --dedupe-hardlinks 开关（文档 §5.4）。
 	// 开启后同一 (dev,inode) / Windows (卷序列号, FileIndex) 的普通文件只计一次 apparent 与 allocated。
 	DedupeHardlinks bool
@@ -69,7 +71,8 @@ type walkState struct {
 	jobs               int   // 归一后的并行度（至少 1）
 	// tokens 是额外 worker 令牌（容量 jobs-1）。当前 goroutine 占用第 1 个名额，
 	// 子目录仅在 tryWorker 成功时另起 goroutine，避免持锁等待子任务死锁。
-	tokens chan struct{}
+	tokens  chan struct{}
+	ranking *topFilesCollector // 本顶层唯一榜单，串行/并行共用
 }
 
 // CheckTopPath 在遍历开始前校验单个顶层路径的存在性与可访问性（fail-fast，文档 §3）。
@@ -101,6 +104,7 @@ func CheckTopPath(path string, follow bool) *Error {
 // StatPath 统计单个顶层路径，返回其 SizeReport（含递归 children 与深层 errors）。
 // 顶层不存在/无权限属致命错误，返回 (nil, *Error)；深层子项失败只收集进 Errors 并继续。
 func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
+	ranking := newTopFilesCollector(opts.TopFiles, opts.TopBy)
 	if opts.DedupeHardlinks && opts.SeenInodes == nil {
 		opts.SeenInodes = map[string]struct{}{}
 	}
@@ -116,6 +120,7 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 	if isLink(info, path) && !opts.Follow {
 		opts.trace("不跟随符号链接：%s", path)
 		rep := newReport(path, TypeSymlink, info.Size(), allocatedSize(path, info), 0, 0)
+		rep.TopFiles = ranking.report()
 		finalize(rep)
 		return rep, nil
 	}
@@ -139,7 +144,7 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 		}
 
 		// 初始化遍历共享状态。
-		st := &walkState{topPath: path}
+		st := &walkState{topPath: path, ranking: ranking}
 		st.jobs = opts.Jobs
 		if st.jobs < 1 {
 			st.jobs = 1
@@ -179,6 +184,7 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 				Message: fmt.Sprintf("另有 %d 个目录因 --max-visited %d 超限被跳过", st.maxVisitedSkipped-1, opts.MaxVisited),
 			})
 		}
+		rep.TopFiles = ranking.report()
 		finalize(rep)
 		return rep, nil
 	}
@@ -191,6 +197,10 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 		rep.HardlinksDeduped = 1
 		opts.trace("跳过硬链接重复（已计过同一 inode）：%s", path)
 	}
+	if info.Mode().IsRegular() && rep.HardlinksDeduped == 0 {
+		ranking.add(FileEntry{Path: path, Bytes: rep.Bytes, AllocatedBytes: rep.AllocatedBytes})
+	}
+	rep.TopFiles = ranking.report()
 	finalize(rep)
 	return rep, nil
 }
@@ -362,8 +372,10 @@ func accumulateSerial(rep *SizeReport, dirPath string, entries []fs.DirEntry, cu
 				break
 			}
 			n := targetInfo.Size()
+			allocated := allocatedSize(childPath, targetInfo)
 			rep.Bytes += n
-			rep.AllocatedBytes += allocatedSize(childPath, targetInfo)
+			rep.AllocatedBytes += allocated
+			st.ranking.add(FileEntry{Path: childPath, Bytes: n, AllocatedBytes: allocated})
 			rep.Files++
 			st.files++
 			st.bytes += n

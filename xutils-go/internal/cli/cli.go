@@ -13,6 +13,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +38,8 @@ type Options struct {
 	Allocated  bool     // --allocated / --disk-usage（人类轨打印磁盘占用；canonical 为 --allocated）
 	DedupeHL   bool     // --dedupe-hardlinks（同一 inode 体积只计一次；缺省仍各自累计）
 	Jobs       int      // --jobs（并行遍历 goroutine 数，缺省 1）
+	TopFiles   int      // 文件榜上限，0 禁用
+	TopBy      string   // 文件榜排序指标
 	Read0      bool     // --read0（stdin 以 NUL 为记录终止符；仅单独 - 时合法）
 	JSON       bool     // --json（机器轨）
 	Quiet      bool     // -q, --quiet（只输出顶层汇总）
@@ -163,6 +167,8 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsT
 		OneFileSystem:   opts.OneFS,
 		MaxVisited:      opts.MaxVisited,
 		Jobs:            opts.Jobs,
+		TopFiles:        opts.TopFiles,
+		TopBy:           opts.TopBy,
 		DedupeHardlinks: opts.DedupeHL,
 	}
 	if opts.DedupeHL {
@@ -320,8 +326,11 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 	fs.BoolVar(&opts.DedupeHL, "dedupe-hardlinks", false, "同一硬链接只计一次体积（缺省各自累计，与 v0.3 兼容）")
 	fs.IntVar(&opts.Jobs, "jobs", 1, "并行遍历的工作 goroutine 数（≥1，缺省 1 与串行兼容）")
 	fs.BoolVar(&opts.Read0, "read0", false, "stdin 以 NUL 为记录终止符（仅与单独 - 同用）")
+	var rawTopFiles string
+	fs.StringVar(&rawTopFiles, "top-files", "", "每个输入路径列出最多 N 个普通文件（整数 1..10000）")
+	fs.StringVar(&opts.TopBy, "top-by", "bytes", "文件榜排序指标：bytes 或 allocated（需 --top-files）")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
-	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出顶层汇总行，抑制子目录明细")
+	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出顶层汇总行，抑制子目录明细及文件榜单")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
@@ -334,6 +343,10 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 		// --help 的正常路径由下方 opts.Help 分支统一输出；此处仅处理 pflag 内部触发的 ErrHelp。
 		if errors.Is(err, pflag.ErrHelp) {
 			return opts, nil, core.ExitOK, true
+		}
+		if strings.Contains(err.Error(), "--top-files") || strings.Contains(err.Error(), "--top-by") {
+			code := emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: err.Error()})
+			return opts, nil, code, true
 		}
 		// 未知 flag / 缺参数值 / flag 组合错误 → 用法错误（退出码 2，文档 §3）。
 		fmt.Fprintf(stderr, "sizex: %v\n", err)
@@ -348,6 +361,29 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 	if opts.Version {
 		fmt.Fprintf(stdout, "%s %s\n", core.ToolName, core.Version)
 		return opts, nil, core.ExitOK, true
+	}
+
+	// 新参数在读取 stdin、校验路径和遍历之前完成预检。
+	topFilesSet := fs.Changed("top-files")
+	if fs.Changed("top-by") && !topFilesSet {
+		code := emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--top-by 必须与 --top-files 同用"})
+		return opts, nil, code, true
+	}
+	if topFilesSet {
+		n, err := strconv.ParseInt(rawTopFiles, 10, 64)
+		if err != nil && !errors.Is(err, strconv.ErrRange) {
+			code := emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--top-files 必须为整数"})
+			return opts, nil, code, true
+		}
+		if err != nil || n < 1 || n > 10000 {
+			code := emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeInvalidInput, Message: "--top-files 必须在 1..10000 范围内"})
+			return opts, nil, code, true
+		}
+		opts.TopFiles = int(n)
+	}
+	if opts.TopBy != "bytes" && opts.TopBy != "allocated" {
+		code := emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeInvalidInput, Message: "--top-by 必须为 bytes 或 allocated"})
+		return opts, nil, code, true
 	}
 
 	paths = fs.Args()

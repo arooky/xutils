@@ -10,6 +10,8 @@ const helpHeader = `sizex — 目录/文件体积统计器（du -sh 的现代、
 加 --allocated（或别名 --disk-usage）则人类轨改为磁盘占用；JSON 始终同时给出 bytes 与 allocated_bytes。
 加 --dedupe-hardlinks 则同一硬链接只计一次体积（缺省仍各自累计）；JSON 始终含 hardlinks_deduped。
 加 --jobs n（n≥1，缺省 1）并行遍历目录，结果与串行一致。
+加 --top-files N 在同一次扫描中定位最大的普通文件；--top-by bytes|allocated 指定榜单排序指标。
+榜单遍历不受 --max-depth 展示深度限制，--sort 与 --allocated 不改变其排序指标。
 只读，不修改任何系统状态；stdout 只放结果数据，警告/进度写 stderr。
 
 用法：
@@ -63,6 +65,12 @@ const helpExamples = `示例：
 
   # NUL 记录（--read0 仅与单独 - 同用；末尾有没有 NUL 都算一条记录）
   printf 'samples/fixtures/tree\0' | sizex --read0 -
+
+  # 定位逻辑大小最大的十个普通文件（同次统计，不受目录展示深度限制）
+  sizex --top-files 10 samples/fixtures/tree
+
+  # 按磁盘占用列出前五个文件，输出两种精确大小的 JSON
+  sizex --top-files 5 --top-by allocated --json samples/fixtures/tree
 
   （以上 <...> 为示意：实际大小随夹具内容、平台行尾与文件系统簇大小而变，精确值以真实运行为准。）
 

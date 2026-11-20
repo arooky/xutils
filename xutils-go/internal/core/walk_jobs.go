@@ -140,6 +140,7 @@ func accumulateParallel(rep *SizeReport, dirPath string, entries []fs.DirEntry, 
 			out.bytes = nBytes
 			out.allocated = alloc
 			out.files = 1
+			st.ranking.add(FileEntry{Path: childPath, Bytes: nBytes, AllocatedBytes: alloc})
 			st.addProgress(1, 0, nBytes)
 			opts.progress(st)
 			outcomes[i] = out
@@ -229,6 +230,10 @@ func settleHardlinks(rep *SizeReport, steps []visitStep, opts *WalkOptions, st *
 			opts.trace("跳过硬链接重复（已计过同一 inode）：%s", step.path)
 			opts.progress(st)
 			continue
+		}
+		// 确定首次归属后才入榜，跨根去重不会吞掉需要递补的候选。
+		if step.isFile {
+			st.ranking.add(FileEntry{Path: step.path, Bytes: step.bytes, AllocatedBytes: step.allocated})
 		}
 		rep.Bytes += step.bytes
 		rep.AllocatedBytes += step.allocated

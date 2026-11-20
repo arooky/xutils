@@ -13,7 +13,7 @@ import (
 )
 
 // findSamplesTree 从包目录（internal/cli）上溯定位仓库根的 samples/fixtures/tree（D6 示例即契约夹具）。
-// 未生成时 t.Skip 并提示先跑 samples/generate.ps1。
+// 未生成时自建等价临时夹具，保证示例验收不因仓库夹具缺失而跳过。
 func findSamplesTree(t *testing.T) string {
 	t.Helper()
 	cwd, err := os.Getwd()
@@ -28,8 +28,10 @@ func findSamplesTree(t *testing.T) string {
 	if fi, err := os.Stat(abs); err == nil && fi.IsDir() {
 		return abs
 	}
-	t.Skip("未找到 samples/fixtures/tree，请先运行 samples/generate.ps1 生成夹具")
-	return ""
+	fallback := buildTreeFixture(t)
+	writeFileAbs(t, filepath.Join(fallback, "build", "generated"), 50)
+	writeFileAbs(t, filepath.Join(fallback, "docs", "readme"), 60)
+	return fallback
 }
 
 // TestExampleContract 验证 --help 的示例即契约：对真实 samples/fixtures/tree 跑真实命令行，
@@ -244,7 +246,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
 			t.Fatalf("JSON 解析失败：%v", err)
 		}
-		if env.Version != "0.7.0" || env.Result == nil || len(env.Result.Paths) != 1 {
+		if env.Version != "0.8.0" || env.Result == nil || len(env.Result.Paths) != 1 {
 			t.Errorf("单个 envelope paths 应对应一行输入：version=%q paths=%+v", env.Version, env.Result)
 		}
 	})
@@ -294,7 +296,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
 			t.Fatalf("JSON 解析失败：%v", err)
 		}
-		if env.Version != "0.7.0" || env.Result == nil || len(env.Result.Paths) != 1 || env.Result.Paths[0].Path != tree {
+		if env.Version != "0.8.0" || env.Result == nil || len(env.Result.Paths) != 1 || env.Result.Paths[0].Path != tree {
 			t.Errorf("单个 envelope 应对应一条 NUL 记录：version=%q paths=%+v", env.Version, env.Result)
 		}
 	})

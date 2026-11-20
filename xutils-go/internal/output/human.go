@@ -34,6 +34,11 @@ func WriteHuman(w io.Writer, reports []*core.SizeReport, opts HumanOptions) erro
 		if err := writeHumanReport(w, r, opts); err != nil {
 			return err
 		}
+		if !opts.Quiet && r.TopFiles != nil {
+			if err := writeTopFiles(w, r.TopFiles, opts); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
