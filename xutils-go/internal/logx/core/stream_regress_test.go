@@ -510,6 +510,26 @@ func TestFollowStdinStopReleasesReaderGoroutine(t *testing.T) {
 		t.Fatal("Stop 未返回")
 	}
 	t.Cleanup(func() { close(block) })
+	waitStdinReaderExit(t)
+}
+
+func TestJSONLBadRecordReleasesReader(t *testing.T) {
+	r := io.MultiReader(strings.NewReader("null\n"), repeatRecordReader{})
+	ctl := FollowCtl{Input: Input{Format: "jsonl", MessageField: "msg"}, Poll: time.Millisecond, Sleep: time.Sleep}
+	got := ScanFollow([]string{"-"}, r, Filter{}, ctl)
+	if got.ExitCode != ExitInvalidInput {
+		t.Fatal(got)
+	}
+	waitStdinReaderExit(t)
+}
+
+// 持续提供合成输入，使未被停止的协程在填满发送队列后稳定复现阻塞。
+type repeatRecordReader struct{}
+
+func (repeatRecordReader) Read(p []byte) (int, error) { return copy(p, "{}\n"), nil }
+
+func waitStdinReaderExit(t *testing.T) {
+	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		buf := make([]byte, 1<<20)

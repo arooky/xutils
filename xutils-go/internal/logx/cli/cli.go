@@ -22,6 +22,7 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
+	Input       core.Input
 	JSON        bool
 	Quiet       bool
 	Verbose     int
@@ -132,6 +133,7 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 
 	var outcome core.Outcome
 	if opts.Follow {
+		ctl.Input = opts.Input
 		multi := len(files) > 1
 		if opts.JSON {
 			ctl.OnEvent = func(ev core.Event, scanned, matched int) {
@@ -151,7 +153,7 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 			outcome = core.FollowFiles(rest, files, filter, ctl, opts.Exclude, window)
 		}
 	} else {
-		outcome = core.ScanWithContext(rest, stdin, filter, opts.Exclude, window)
+		outcome = core.ScanFiles(rest, files, stdin, filter, opts.Exclude, window, opts.Input)
 	}
 	if outcome.ExitCode != core.ExitOK {
 		return emitFatal(stdout, stderr, opts, outcome.Err, outcome.ExitCode)
@@ -176,6 +178,10 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
 
+	fs.StringVar(&opts.Input.Format, "input-format", "text", "输入格式 text 或 jsonl；--json 独立选择输出格式")
+	fs.StringVar(&opts.Input.TimeField, "time-field", "time", "JSONL 时间字段的顶层字面键")
+	fs.StringVar(&opts.Input.LevelField, "level-field", "level", "JSONL 级别字段的顶层字面键")
+	fs.StringVar(&opts.Input.MessageField, "message-field", "msg", "JSONL 消息字段的顶层字面键")
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（无 -f 为单个 envelope；与 -f 同用为 JSONL）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一条 message）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
@@ -224,6 +230,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		return opts, nil, core.ExitOK, true
 	}
 
+	if errObj := opts.Input.Validate(fs.Changed("time-field") || fs.Changed("level-field") || fs.Changed("message-field")); errObj != nil {
+		return opts, nil, emitFatal(stdout, stderr, opts, errObj, core.ExitFor(errObj)), true
+	}
 	rest = fs.Args()
 	if len(rest) == 0 {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{
@@ -288,7 +297,7 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {
-		if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
+		if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" || (opts.Input.Format == "jsonl" && len(outcome.Report.Events) > 0) {
 			fmt.Fprintln(stdout, s)
 		}
 	}

@@ -57,19 +57,34 @@ var levelRank = map[string]int{
 // Extractor 按块增量抽事件（跟随增长用）。零 I/O。
 // 调用方保留输入字节的所有权；Extractor 只复制进 pending，不关闭任何 Reader。
 type Extractor struct {
-	pending  string
-	lineNo   int
-	prev     *Event
-	bomDone  bool
+	input   Input
+	pending string
+	lineNo  int
+	prev    *Event
+	bomDone bool
 }
 
 // Extract 把整份文本切成事件。纯函数，零 I/O。
 func Extract(text string) []Event {
-	text = strings.TrimPrefix(text, utf8BOM)
-	var x Extractor
-	out, _ := x.Push(text)
-	fl, _ := x.Flush()
-	return append(out, fl...)
+	events, _ := (Input{}).extractLoaded(text)
+	return events
+}
+
+// extractLoaded 接收已通过 Load 编码检查的内容。JSONL 首 BOM 在 Load 中只移除一次。
+func (in Input) extractLoaded(text string) ([]Event, *Error) {
+	ext := Extractor{input: in, bomDone: in.Format == "jsonl"}
+	if in.Format != "jsonl" {
+		text = strings.TrimPrefix(text, utf8BOM)
+	}
+	events, err := ext.Push(text)
+	if err != nil {
+		return nil, err
+	}
+	tail, err := ext.Flush()
+	if err != nil {
+		return nil, err
+	}
+	return append(events, tail...), nil
 }
 
 // Push 吃下一块文本，返回其中已凑齐换行的事件。未完成行留在缓冲。
@@ -159,6 +174,9 @@ func (x *Extractor) emitLine(line string) (Event, bool, *Error) {
 	x.lineNo++
 	if !utf8.ValidString(line) {
 		return Event{}, false, &Error{Code: CodeInvalidEncoding, Message: "非法 UTF-8"}
+	}
+	if x.input.Format == "jsonl" {
+		return x.input.record(line, x.lineNo)
 	}
 	if line == "" {
 		return Event{}, false, nil

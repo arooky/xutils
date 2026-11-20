@@ -12,6 +12,7 @@ const defaultFollowPoll = 50 * time.Millisecond
 
 // FollowCtl 控制 -f 的停止条件与时钟。墙钟和休眠都是 I/O，由调用方注入。
 type FollowCtl struct {
+	Input   Input
 	Idle    time.Duration
 	Timeout time.Duration
 	Poll    time.Duration
@@ -173,7 +174,7 @@ type fileTail struct {
 }
 
 func (t *fileTail) resetStream() {
-	t.ext = Extractor{}
+	t.ext = Extractor{input: t.ext.input}
 	t.offset = 0
 	if t.win != nil {
 		t.win.Reset()
@@ -193,7 +194,7 @@ func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclud
 	initial := make([][]Event, len(files))
 
 	for i, path := range files {
-		t, events, errObj := openTail(path, i)
+		t, events, errObj := openTail(path, i, ctl.Input)
 		if errObj != nil {
 			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 		}
@@ -261,6 +262,9 @@ func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclud
 		for _, t := range tails {
 			events, errObj, n := t.readNew()
 			if errObj != nil {
+				if ctl.Input.Format == "jsonl" {
+					acc.addRaw(events, t.display, t.index, t.win)
+				}
 				return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 			}
 			if n > 0 {
@@ -282,7 +286,7 @@ func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclud
 	}
 }
 
-func openTail(path string, index int) (*fileTail, []Event, *Error) {
+func openTail(path string, index int, input Input) (*fileTail, []Event, *Error) {
 	if strings.TrimSpace(path) == "" {
 		return nil, nil, &Error{Code: CodeInvalidInput, Message: "路径为空"}
 	}
@@ -316,6 +320,7 @@ func openTail(path string, index int) (*fileTail, []Event, *Error) {
 	// 完整行里的非法/截断序列仍在切行时拒绝，不替换成 U+FFFD。
 	// ident 取已打开句柄，保证身份与读到的字节是同一文件。
 	t := &fileTail{
+		ext:     Extractor{input: input},
 		path:    path,
 		display: path,
 		index:   index,
@@ -383,7 +388,7 @@ func (t *fileTail) readNew() (events []Event, errObj *Error, n int64) {
 		} else if errObj.Code == CodeInvalidEncoding {
 			errObj.Message = fmt.Sprintf("非法 UTF-8：'%s'", t.path)
 		}
-		return nil, errObj, n
+		return events, errObj, n
 	}
 	return events, nil, n
 }
@@ -421,9 +426,13 @@ func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string
 	win := acc.newWindow()
 	// stdin 由调用方拥有：这里只读，不 Close。Stop/超时后读协程在下一次 Read 返回时退出，避免堵在发送上。
 	chunks := make(chan stdinChunk, 4)
-	go readStdinChunks(stdin, chunks, ctl.Stop)
+	done := make(chan struct{})
+	defer close(done)
+	if !ctl.stopped() {
+		go readStdinChunks(stdin, chunks, done)
+	}
 
-	var ext Extractor
+	ext := Extractor{input: ctl.Input}
 	start := ctl.now()
 	for {
 		if ctl.stopped() {
@@ -461,6 +470,9 @@ func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string
 				}
 				events, errObj := ext.Push(string(c.b))
 				if errObj != nil {
+					if ctl.Input.Format == "jsonl" {
+						acc.addRaw(events, "-", 0, win)
+					}
 					if errObj.Code == CodeBinaryFile {
 						errObj.Message = "二进制文件（含 NUL）：'-'"
 					} else if errObj.Code == CodeInvalidEncoding {

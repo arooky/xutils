@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "logx"
-	Version     = "0.10.0"
+	Version     = "0.11.0"
 	CommandName = "logx"
 )
 
@@ -23,6 +23,7 @@ const (
 
 const (
 	CodeUsageError       = "usage_error"
+	CodeInvalidRecord    = "invalid_record"
 	CodeInvalidInput     = "invalid_input"
 	CodeInvalidEncoding  = "invalid_encoding"
 	CodeBinaryFile       = "binary_file"
@@ -45,17 +46,18 @@ const (
 
 // Event 是一条日志事件（设计文档 §4.2）。
 type Event struct {
-	Path      string    `json:"path"`
-	Line      int       `json:"line"`
-	Timestamp *string   `json:"timestamp"`
-	Level     string    `json:"level"`
-	Message   string    `json:"message"`
-	Raw       string    `json:"raw"`
-	Role      string    `json:"role,omitempty"`
-	Instant   time.Time `json:"-"`
-	HasTime   bool      `json:"-"`
-	Rank      int       `json:"-"`
-	FileIndex int       `json:"-"`
+	Structured bool      `json:"-"`
+	Path       string    `json:"path"`
+	Line       int       `json:"line"`
+	Timestamp  *string   `json:"timestamp"`
+	Level      string    `json:"level"`
+	Message    string    `json:"message"`
+	Raw        string    `json:"raw"`
+	Role       string    `json:"role,omitempty"`
+	Instant    time.Time `json:"-"`
+	HasTime    bool      `json:"-"`
+	Rank       int       `json:"-"`
+	FileIndex  int       `json:"-"`
 }
 
 // LogReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。

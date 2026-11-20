@@ -539,6 +539,9 @@ function New-LogxFixture {
     [void](New-FixtureFile (Join-Path $dir 'crlf.log') ($appLf -replace "`n", "`r`n") -KeepEol)
     [void](New-FixtureFile (Join-Path $dir 'worker.log') $worker)
     [void](New-FixtureFile (Join-Path $dir 'recent.log') $recent)
+    $structured = New-FixtureDirectory (Join-FixturePath $script:Root 'logx-jsonl')
+    [void](New-FixtureFile (Join-Path $structured 'app.jsonl') '{"time":"2026-11-20T00:00:00Z","level":"WARN","msg":"重试"}')
+    [void](New-FixtureFile (Join-Path $structured 'custom.jsonl') '{"body":"完成"}')
     Add-Summary 'logx' 'app.log / crlf.log / worker.log / recent.log（相对生成时刻）' '已生成'
 }
 
@@ -832,7 +835,7 @@ $Registry = [ordered]@{
     json   = @{ Paths = @('json'); Tools = @('jsoncheck'); Purpose = '合法/非法 JSON'; Builder = { New-JsonFixture } }
     kv     = @{ Paths = @('kv'); Tools = @('kvx'); Purpose = '.env / INI / TOML 子集'; Builder = { New-KvFixture } }
     envx   = @{ Paths = @('envx'); Tools = @('envx'); Purpose = 'envx --file 样例'; Builder = { New-EnvxFixture } }
-    logx   = @{ Paths = @('logx'); Tools = @('logx'); Purpose = '文本日志与相对时间窗'; Builder = { New-LogxFixture } }
+    logx   = @{ Paths = @('logx','logx-jsonl'); Tools = @('logx'); Purpose = '文本日志与相对时间窗'; Builder = { New-LogxFixture } }
     text   = @{ Paths = @('text'); Tools = @('encx', 'linex', 'diffline', 'headx', 'hashx'); Purpose = '编码、换行与 diff 对'; Builder = { New-TextFixture } }
     binary = @{ Paths = @('binary'); Tools = @('headx', 'hashx'); Purpose = '文件头与二进制样本'; Builder = { New-BinaryFixture } }
     empty  = @{ Paths = @('empty'); Tools = @('emptyx', 'sizex'); Purpose = '空文件与空目录'; Builder = { New-EmptyFixture } }

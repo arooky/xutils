@@ -3,6 +3,7 @@ package output
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"github.com/xutils/xutils-go/internal/logx/core"
@@ -49,6 +50,12 @@ func WriteProgress(w io.Writer, line string, kind Kind, color bool) {
 // FormatEvent 单条人类轨事件（-f 流式追加与 FormatResult 同源）。
 // 启用上下文时 role 列插在时间戳之前；-q 仍只输出 message。未写 role 时布局不变。
 func FormatEvent(ev core.Event, multiPath, quiet bool) string {
+	if ev.Structured {
+		quoted := strconv.Quote(ev.Message)
+		ev.Message = quoted[1 : len(quoted)-1]
+		quoted = strconv.Quote(ev.Path)
+		ev.Path = quoted[1 : len(quoted)-1]
+	}
 	if quiet {
 		return ev.Message
 	}

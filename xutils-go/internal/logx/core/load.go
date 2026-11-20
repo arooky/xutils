@@ -78,7 +78,7 @@ func exitFor(err *Error) int {
 	switch err.Code {
 	case CodeUsageError:
 		return ExitUsage
-	case CodeInvalidInput, CodeInvalidEncoding, CodeBinaryFile, CodeNotAFile:
+	case CodeInvalidRecord, CodeInvalidInput, CodeInvalidEncoding, CodeBinaryFile, CodeNotAFile:
 		return ExitInvalidInput
 	case CodeNotFound:
 		return ExitNotFound
@@ -113,10 +113,10 @@ func ScanWithContext(paths []string, stdin io.Reader, filter Filter, exclude []s
 	if errObj != nil {
 		return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 	}
-	return scanFiles(paths, files, stdin, filter, exclude, ctx)
+	return ScanFiles(paths, files, stdin, filter, exclude, ctx, Input{})
 }
 
-func scanFiles(userPaths, files []string, stdin io.Reader, filter Filter, exclude []string, ctx Context) Outcome {
+func ScanFiles(userPaths, files []string, stdin io.Reader, filter Filter, exclude []string, ctx Context, input Input) Outcome {
 	if len(files) == 0 {
 		return Outcome{
 			ExitCode: ExitOK,
@@ -131,7 +131,10 @@ func scanFiles(userPaths, files []string, stdin io.Reader, filter Filter, exclud
 		if errObj != nil {
 			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 		}
-		events := Extract(content)
+		events, errObj := input.extractLoaded(content)
+		if errObj != nil {
+			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
+		}
 		for j := range events {
 			events[j].Path = display
 			events[j].FileIndex = i
