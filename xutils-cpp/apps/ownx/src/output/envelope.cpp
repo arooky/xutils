@@ -82,6 +82,9 @@ const char* json_command_cstr(std::string_view command) {
     if (command == "socket") {
         return "socket";
     }
+    if (command == "maps") {
+        return "maps";
+    }
     if (command == "files") {
         return "files";
     }
@@ -153,6 +156,18 @@ nlohmann::json result_json(const QueryResult& report) {
             {"pid", report.pid},
             {"name", report.process_name},
         };
+    }
+    if (report.kind == QueryKind::Maps) {
+        nlohmann::json maps = nlohmann::json::array();
+        for (const auto& rec : report.maps) {
+            nlohmann::json item{{"path", rec.path}, {"start_address", core::mapping_address(rec.start)},
+                                {"end_address", core::mapping_address(rec.end)},
+                                {"mapped_bytes", rec.end - rec.start}};
+            if (rec.deleted) item["deleted"] = true;
+            maps.push_back(std::move(item));
+        }
+        return nlohmann::json{{"platform", report.platform}, {"pid", report.pid},
+                              {"name", report.process_name}, {"maps", std::move(maps)}};
     }
     if (report.kind == QueryKind::Files) {
         nlohmann::json files = nlohmann::json::array();
@@ -253,7 +268,15 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     const char* cmd = json_command_cstr(report.command);
     const bool keep_empty_model =
         (report.kind == QueryKind::Socket && report.error && report.error->code == "no_socket") ||
-        (report.kind == QueryKind::Files && report.error && report.error->code == "no_file");
+        (report.kind == QueryKind::Files && report.error && report.error->code == "no_file") ||
+        (report.kind == QueryKind::Maps && report.error && report.error->code == "no_mapping");
+    if (report.kind == QueryKind::Maps && !opts.quiet && opts.verbose > 0 &&
+        (report.exit_code == 0 || keep_empty_model)) {
+        err << "pid=" << report.pid << " platform=" << report.platform
+            << " map_count=" << report.maps.size();
+        if (opts.verbose > 1) err << " snapshot=non-atomic";
+        err << '\n';
+    }
     if (opts.json) {
         if (report.exit_code != 0 && !keep_empty_model) {
             dump(out, envelope(cmd, false, nullptr, report.error));
@@ -270,7 +293,7 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         return;
     }
 
-    if (!opts.quiet && opts.verbose > 1) {
+    if (report.kind != QueryKind::Maps && !opts.quiet && opts.verbose > 1) {
         if (report.kind == QueryKind::File || report.kind == QueryKind::Dll ||
             report.kind == QueryKind::Udp) {
             err << "holder_count=" << report.holder_count << " platform=" << report.platform << '\n';
@@ -285,6 +308,22 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         } else {
             err << "listener_count=" << report.listener_count << " platform=" << report.platform << '\n';
         }
+    }
+
+    if (report.kind == QueryKind::Maps) {
+        const bool color = !opts.quiet && std::getenv("NO_COLOR") == nullptr && color_on(opts);
+        for (const auto& rec : report.maps) {
+            out << core::escape_mapping_text(rec.path);
+            if (!opts.quiet) {
+                out << '\t';
+                if (color) out << "\x1b[32m";
+                out << core::mapping_address(rec.start) << '-' << core::mapping_address(rec.end);
+                if (color) out << "\x1b[0m";
+                out << '\t' << rec.end - rec.start;
+            }
+            out << '\n';
+        }
+        return;
     }
 
     if (report.kind == QueryKind::Files) {

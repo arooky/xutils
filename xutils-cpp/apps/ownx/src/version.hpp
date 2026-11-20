@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef OWNX_VERSION
-#define OWNX_VERSION "0.9.0"
+#define OWNX_VERSION "0.10.0"
 #endif
 
 namespace ownx {

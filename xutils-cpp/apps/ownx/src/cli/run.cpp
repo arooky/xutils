@@ -81,10 +81,14 @@ int run(int argc, char** argv) {
             continue;
         }
         if (i > 0 && !end_opts && !saw_command && !arg.empty() && arg[0] != '-') {
-            saw_command = true;
+            saw_command = arg == "port" || arg == "udp" || arg == "file" || arg == "dll" ||
+                          arg == "pid" || arg == "socket" || arg == "files" || arg == "maps" || arg == "service";
             if (arg == "socket") {
                 opts.mode = QueryMode::Socket;
                 opts.command = "socket";
+            } else if (arg == "maps") {
+                opts.mode = QueryMode::Maps;
+                opts.command = "maps";
             } else if (arg == "files") {
                 opts.mode = QueryMode::Files;
                 opts.command = "files";
@@ -154,6 +158,13 @@ int run(int argc, char** argv) {
         opts.command = "files";
     });
 
+    auto* maps_cmd = app.add_subcommand("maps", "查询指定进程的文件映射、虚拟地址区间和区域字节数");
+    maps_cmd->add_option("pid", opts.pid_text, "进程 PID")->required();
+    maps_cmd->callback([&]() {
+        opts.mode = QueryMode::Maps;
+        opts.command = "maps";
+    });
+
     auto* service_cmd = app.add_subcommand("service", "查询指定服务对应的进程");
     service_cmd->add_option("name", opts.service_text, "服务名")->required();
     service_cmd->callback([&]() {
@@ -183,6 +194,16 @@ int run(int argc, char** argv) {
             output::write_error_envelope(std::cout, cmd, "usage_error", e.what());
         } else {
             std::cerr << "ownx: " << e.what() << '\n';
+        }
+        return core::kExitUsage;
+    }
+
+    // count 区分没有根参数与显式空字符串；二者不能都用 empty() 判断。
+    if (opts.mode == QueryMode::Maps && app.get_option("port")->count() != 0) {
+        if (opts.json) {
+            output::write_error_envelope(std::cout, "maps", "usage_error", "maps 不接受额外位置参数");
+        } else {
+            std::cerr << "ownx: maps 不接受额外位置参数\n";
         }
         return core::kExitUsage;
     }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/parse.hpp"
+#include "core/maps.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -14,7 +15,7 @@ struct ErrorInfo {
     std::string message;
 };
 
-enum class QueryKind { Port, File, Dll, Pid, Service, Udp, Socket, Files };
+enum class QueryKind { Port, File, Dll, Pid, Service, Udp, Socket, Files, Maps };
 
 struct QueryResult {
     QueryKind kind = QueryKind::Port;
@@ -35,6 +36,7 @@ struct QueryResult {
     int socket_count = 0;
     std::vector<core::SocketRecord> sockets;
     std::vector<core::OpenFileRecord> files;
+    std::vector<core::MappingRecord> maps;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
 };

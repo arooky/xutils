@@ -366,7 +366,47 @@ output::QueryResult exec_files(const GlobalOptions& opts) {
     return report;
 }
 
+output::QueryResult exec_maps(const GlobalOptions& opts, core::MapsSnapshot (*query)(std::uint32_t)) {
+    output::QueryResult report;
+    report.kind = output::QueryKind::Maps;
+    report.command = "maps";
+    if (!opts.port_text.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "maps 不接受额外位置参数"};
+        return report;
+    }
+    if (opts.pid_text.empty()) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "缺少 PID"};
+        return report;
+    }
+    const auto parsed = core::parse_pid(opts.pid_text);
+    if (!parsed.ok) {
+        report.exit_code = core::kExitInvalid;
+        report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
+        return report;
+    }
+    report.pid = parsed.pid;
+    auto snapshot = query(parsed.pid);
+    report.platform = snapshot.platform;
+    report.process_name = snapshot.name;
+    if (!snapshot.ok) {
+        report.exit_code = snapshot.exit_code;
+        report.error = output::ErrorInfo{snapshot.error_code, snapshot.error_message};
+        return report;
+    }
+    report.maps = std::move(snapshot.maps);
+    if (report.maps.empty()) {
+        report.exit_code = core::kExitNo;
+        report.error = output::ErrorInfo{"no_mapping", "该进程没有符合条件的文件映射"};
+    }
+    return report;
+}
+
 output::QueryResult exec_query(const GlobalOptions& opts) {
+    if (opts.mode == QueryMode::Maps) {
+        return exec_maps(opts);
+    }
     if (opts.mode == QueryMode::Files) {
         return exec_files(opts);
     }

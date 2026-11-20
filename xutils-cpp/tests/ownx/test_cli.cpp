@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -34,6 +35,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 #include <sys/stat.h>
+#include <poll.h>
 #endif
 
 namespace {
@@ -648,7 +650,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
     const auto r = run_ownx({"--json", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "ownx");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -664,7 +666,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_ownx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("ownx 0.9.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("ownx 0.10.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -1201,7 +1203,7 @@ TEST_CASE("Linux socket 列出 loopback LISTEN、ESTABLISHED 与 UDP") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "socket");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["pid"].get<std::uint32_t>() == current_pid());
     CHECK(j["result"]["socket_count"].get<int>() == static_cast<int>(j["result"]["sockets"].size()));
@@ -1400,7 +1402,7 @@ TEST_CASE("ownx --json file 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "file");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -1511,7 +1513,7 @@ TEST_CASE("示例 6：ownx --json dll 无人加载 envelope") {
     REQUIRE(r.exit_code == 1);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "dll");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "no_holder");
@@ -1581,7 +1583,7 @@ TEST_CASE("示例 8：ownx --json pid 0 envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "pid");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
@@ -1625,7 +1627,7 @@ TEST_CASE("本机 bind 后 ownx pid 自身退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "pid");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -1699,7 +1701,7 @@ TEST_CASE("示例 10：ownx --json service 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -1718,7 +1720,7 @@ TEST_CASE("ownx service 本机常见服务退出 0") {
         const auto j = nlohmann::json::parse(strip_cr(r.out));
         CHECK(j["ok"] == true);
         CHECK(j["command"] == "service");
-        CHECK(j["version"] == "0.9.0");
+        CHECK(j["version"] == "0.10.0");
         CHECK(j["result"]["platform"] == "windows");
         CHECK(j["result"]["service"] == name);
         CHECK(j["result"]["pid"].get<std::uint32_t>() != 0);
@@ -1949,7 +1951,7 @@ TEST_CASE("示例 9/10：Linux ownx service") {
         REQUIRE(r.exit_code == 3);
         const auto j = nlohmann::json::parse(strip_cr(r.out));
         CHECK(j["tool"] == "ownx");
-        CHECK(j["version"] == "0.9.0");
+        CHECK(j["version"] == "0.10.0");
         CHECK(j["command"] == "service");
         CHECK(j["ok"] == false);
         CHECK(j["error"]["code"] == "unsupported_platform");
@@ -1966,7 +1968,7 @@ TEST_CASE("示例 9/10：Linux ownx service") {
     REQUIRE(missing_json.exit_code == 4);
     const auto missing_body = nlohmann::json::parse(strip_cr(missing_json.out));
     CHECK(missing_body["tool"] == "ownx");
-    CHECK(missing_body["version"] == "0.9.0");
+    CHECK(missing_body["version"] == "0.10.0");
     CHECK(missing_body["command"] == "service");
     CHECK(missing_body["ok"] == false);
     CHECK(missing_body["error"]["code"] == "not_found");
@@ -2005,7 +2007,7 @@ TEST_CASE("示例 9/10：Linux ownx service") {
     REQUIRE(hit.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(hit.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["platform"] == "linux");
@@ -2061,7 +2063,7 @@ TEST_CASE("示例 10：macOS ownx --json service envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "unsupported_platform");
@@ -2085,7 +2087,7 @@ TEST_CASE("示例 12：ownx --json udp 1 envelope") {
     const auto r = run_ownx({"--json", "udp", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "udp");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -2140,7 +2142,7 @@ TEST_CASE("本机 UDP bind 后找到占用者退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "udp");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -2186,7 +2188,7 @@ TEST_CASE("示例 14：ownx --json socket 0") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "socket");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
     CHECK(j["result"].is_null());
@@ -2331,7 +2333,7 @@ TEST_CASE("Windows socket 列出 loopback LISTEN、ESTABLISHED 与 UDP") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "socket");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["result"]["platform"] == "windows");
     CHECK(j["result"]["socket_count"].get<int>() == static_cast<int>(j["result"]["sockets"].size()));
     int listen_rows = 0;
@@ -2451,7 +2453,7 @@ TEST_CASE("示例 16：ownx --json files 0") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["command"] == "files");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
@@ -2537,7 +2539,7 @@ TEST_CASE("自身打开的临时文件和目录出现在 files") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "files");
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.9.0");
+    CHECK(j["version"] == "0.10.0");
     CHECK(j["result"]["pid"].get<std::uint32_t>() == current_pid());
     CHECK_FALSE(j["result"].contains("holders"));
     CHECK_FALSE(j["result"].contains("file_count"));
@@ -2590,3 +2592,248 @@ TEST_CASE("自身打开的临时文件和目录出现在 files") {
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
 }
+
+
+namespace {
+CmdResult maps_run(const std::vector<std::string>& args) {
+#ifdef _WIN32
+    return run_ownx_bounded(args);
+#else
+    return run_ownx(args);
+#endif
+}
+
+// 只控制本测试启动的辅助进程；不访问或终止其它进程。
+struct MapsFixture {
+#ifdef _WIN32
+    HANDLE process = nullptr, input = nullptr, output = nullptr;
+#else
+    pid_t process = -1;
+    int input = -1, output = -1;
+#endif
+    bool started = false;
+    std::uint32_t pid = 0;
+    MapsFixture() {
+#ifdef _WIN32
+        SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        HANDLE in_read = nullptr, out_write = nullptr;
+        if (!CreatePipe(&in_read, &input, &security, 0)) return;
+        if (!CreatePipe(&output, &out_write, &security, 0)) { CloseHandle(in_read); return; }
+        SetHandleInformation(input, HANDLE_FLAG_INHERIT, 0);
+        SetHandleInformation(output, HANDLE_FLAG_INHERIT, 0);
+        STARTUPINFOW startup{}; startup.cb = sizeof(startup); startup.dwFlags = STARTF_USESTDHANDLES;
+        startup.hStdInput = in_read; startup.hStdOutput = out_write; startup.hStdError = out_write;
+        PROCESS_INFORMATION child{};
+        auto command = utf8_to_wide(quote_win(OWNX_MAPS_FIXTURE));
+        const auto created = CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE,
+                                            CREATE_NO_WINDOW, nullptr, nullptr, &startup, &child);
+        CloseHandle(in_read); CloseHandle(out_write);
+        if (!created) return;
+        CloseHandle(child.hThread); process = child.hProcess; pid = child.dwProcessId;
+#else
+        int in_pipe[2], out_pipe[2];
+        if (pipe(in_pipe) != 0) return;
+        if (pipe(out_pipe) != 0) {close(in_pipe[0]); close(in_pipe[1]); return;}
+        process = fork();
+        if (process == 0) {
+            dup2(in_pipe[0], STDIN_FILENO); dup2(out_pipe[1], STDOUT_FILENO);
+            close(in_pipe[0]); close(in_pipe[1]); close(out_pipe[0]); close(out_pipe[1]);
+            execl(OWNX_MAPS_FIXTURE, OWNX_MAPS_FIXTURE, nullptr); _exit(127);
+        }
+        close(in_pipe[0]); close(out_pipe[1]); input = in_pipe[1]; output = out_pipe[0];
+        if (process < 0) return;
+        pid = static_cast<std::uint32_t>(process);
+#endif
+        started = true;
+    }
+    std::string line() {
+        std::string value;
+        // 辅助进程的每次响应均为短单行；总等待上限 5 秒。
+        for (int step = 0; step < 500; ++step) {
+#ifdef _WIN32
+            DWORD available = 0;
+            if (!PeekNamedPipe(output, nullptr, 0, nullptr, &available, nullptr)) return value;
+            if (!available) { Sleep(10); continue; }
+            char c = 0; DWORD count = 0;
+            if (!ReadFile(output, &c, 1, &count, nullptr) || count != 1) return value;
+#else
+            pollfd fd{output, POLLIN, 0};
+            if (poll(&fd, 1, 10) <= 0) continue;
+            char c = 0;
+            if (read(output, &c, 1) != 1) return value;
+#endif
+            if (c == '\n') return value;
+            if (c != '\r') value += c;
+            --step; // 响应字节不消耗等待预算。
+        }
+        return value;
+    }
+    void send(const char* text) {
+#ifdef _WIN32
+        DWORD count = 0;
+        WriteFile(input, text, static_cast<DWORD>(std::strlen(text)), &count, nullptr);
+#else
+        (void)write(input, text, std::strlen(text));
+#endif
+    }
+    void stop() {
+        if (!started) return;
+        send("quit\n");
+#ifdef _WIN32
+        if (WaitForSingleObject(process, 5000) == WAIT_TIMEOUT) {
+            TerminateProcess(process, 1); WaitForSingleObject(process, 2000);
+        }
+        CloseHandle(process); process = nullptr;
+#else
+        int status = 0;
+        bool done = false;
+        for (int i = 0; i < 500; ++i) {
+            if (waitpid(process, &status, WNOHANG) == process) {done = true; break;}
+            usleep(10000);
+        }
+        if (!done) { kill(process, SIGKILL); waitpid(process, &status, 0); }
+        process = -1;
+#endif
+        started = false;
+    }
+    ~MapsFixture() {
+        stop();
+#ifdef _WIN32
+        if (input) CloseHandle(input);
+        if (output) CloseHandle(output);
+#else
+        if (input >= 0) close(input);
+        if (output >= 0) close(output);
+#endif
+    }
+};
+}
+
+TEST_CASE("maps 参数错误在访问进程前发现且 command 保持 maps") {
+    for (const auto& args : std::vector<std::vector<std::string>>{
+            {"--json", "maps"}, {"maps", "--json"}, {"maps", "1", "2", "--json"},
+            {"maps", "--json", "--nope"}, {"--json", "maps", "0", "--nope"},
+            {"--json", "1", "maps", "0"}, {"--json", "1", "maps", "--nope"},
+            {"1", "maps", std::to_string(current_pid()), "--json"},
+            {"", "maps", std::to_string(current_pid()), "--json"}, {"--json", "", "maps", "0"}}) {
+        const auto result = maps_run(args);
+        REQUIRE(result.exit_code == 2);
+        const auto json = nlohmann::json::parse(result.out);
+        CHECK(json["command"] == "maps"); CHECK(json["error"]["code"] == "usage_error");
+        CHECK(json["result"].is_null()); CHECK(result.err.empty());
+    }
+    for (const auto* pid : {"0", "-1", "abc", "4294967296", "18446744073709551616"}) {
+        for (bool front : {true, false}) {
+            const auto result = maps_run(front ? std::vector<std::string>{"--json", "maps", pid} :
+                                                  std::vector<std::string>{"maps", pid, "--json"});
+            REQUIRE(result.exit_code == 3);
+            const auto json = nlohmann::json::parse(result.out);
+            CHECK(json["command"] == "maps"); CHECK(json["error"]["code"] == "invalid_input");
+        }
+    }
+    // 非法输入先验证；帮助中的动态 PID 示例在下方用自建进程展开。
+    CHECK(maps_run({"maps", "0"}).exit_code == 3);
+    CHECK(maps_run({"--json", "maps", "0"}).exit_code == 3);
+    for (const auto args : {std::vector<std::string>{"--help"}, std::vector<std::string>{"maps", "--help"}}) {
+        const auto help = maps_run(args);
+        REQUIRE(help.exit_code == 0);
+        CHECK(help.out.find("ownx maps $PID") != std::string::npos);
+        CHECK(help.out.find("ownx --json maps $$") != std::string::npos);
+        CHECK(help.out.find("RSS") != std::string::npos);
+        CHECK(help.out.find("no_mapping") != std::string::npos);
+    }
+}
+
+#if defined(_WIN32) || defined(__linux__)
+TEST_CASE("maps 真辅助进程：关闭句柄、多映射、映像、匿名、释放、权限与退出") {
+    // 帮助示例展开为本测试进程；两个平台都运行人类轨和 JSON 轨。
+    REQUIRE(maps_run({"maps", std::to_string(current_pid())}).exit_code == 0);
+    REQUIRE(maps_run({"--json", "maps", std::to_string(current_pid())}).exit_code == 0);
+    MapsFixture fixture;
+    REQUIRE(fixture.started);
+    const auto ready_text = fixture.line();
+    INFO(ready_text);
+    REQUIRE_FALSE(ready_text.empty());
+    const auto ready = nlohmann::json::parse(ready_text);
+    const auto pid = std::to_string(fixture.pid);
+    const auto first = ready["first"].get<std::uint64_t>();
+    const auto second = ready["second"].get<std::uint64_t>();
+    const auto anonymous = ready["anonymous"].get<std::uint64_t>();
+    REQUIRE(first != 0); REQUIRE(second != 0); REQUIRE(anonymous != 0);
+    REQUIRE(ready["handles_closed"] == true);
+    const auto result = maps_run({"--json", "maps", pid});
+    INFO(result.err);
+    REQUIRE(result.exit_code == 0);
+    CHECK(result.err.empty());
+    const auto json = nlohmann::json::parse(result.out);
+    CHECK(json["command"] == "maps"); CHECK(json["version"] == "0.10.0");
+    REQUIRE(json["result"]["maps"].size() > 2);
+    std::uint64_t last = 0;
+    bool found_first = false, found_second = false, image = false, deleted = false;
+    for (const auto& item : json["result"]["maps"]) {
+        const auto start = std::stoull(item["start_address"].get<std::string>(), nullptr, 16);
+        const auto end = std::stoull(item["end_address"].get<std::string>(), nullptr, 16);
+        CHECK(start >= last); CHECK(end > start); CHECK(item["mapped_bytes"].get<std::uint64_t>() == end - start);
+        CHECK_FALSE((start <= anonymous && anonymous < end));
+        const auto unnamed = ready["unnamed"].get<std::uint64_t>();
+        CHECK_FALSE((unnamed != 0 && start <= unnamed && unnamed < end));
+        last = start;
+        const auto path = item["path"].get<std::string>();
+        if (start == first) {found_first = true; CHECK(path.find("中文 maps #.tmp") != std::string::npos);}
+        if (start == second) {found_second = true; CHECK(path.find("中文 maps #.tmp") != std::string::npos);}
+        if (path.find("ownx_maps_fixture") != std::string::npos) image = true;
+        if (item.value("deleted", false)) {
+            if (path.find("已删除") != std::string::npos) {deleted = true; CHECK(path.ends_with("尾空格  ")); CHECK(path.find("\\012") != std::string::npos);}
+        }
+    }
+    CHECK(found_first); CHECK(found_second); CHECK(image);
+#ifdef __linux__
+    CHECK(deleted);
+#endif
+    const auto human = maps_run({"--no-color", "maps", pid});
+    const auto verbose = maps_run({"-v", "--no-color", "maps", pid});
+    const auto very = maps_run({"-vv", "--no-color", "maps", pid});
+    REQUIRE(human.exit_code == 0); CHECK(human.out == verbose.out); CHECK(human.out == very.out);
+    CHECK(human.err.empty()); CHECK(verbose.err.find("map_count=") != std::string::npos);
+    CHECK(human.out.find('\x1b') == std::string::npos);
+    const char* prior_color = std::getenv("NO_COLOR");
+    const bool had_color = prior_color != nullptr;
+    const std::string saved_color = had_color ? prior_color : "";
+#ifdef _WIN32
+    _putenv_s("NO_COLOR", "1");
+#else
+    setenv("NO_COLOR", "1", 1);
+#endif
+    const auto no_color = maps_run({"maps", pid});
+#ifdef _WIN32
+    _putenv_s("NO_COLOR", had_color ? saved_color.c_str() : "");
+#else
+    if (had_color) setenv("NO_COLOR", saved_color.c_str(), 1); else unsetenv("NO_COLOR");
+#endif
+    CHECK(no_color.out == human.out); CHECK(no_color.out.find('\x1b') == std::string::npos);
+    const auto quiet_json = maps_run({"--json", "-q", "-vv", "maps", pid});
+    CHECK(quiet_json.err.empty()); CHECK(nlohmann::json::parse(quiet_json.out)["ok"] == true);
+    const auto quiet = maps_run({"-q", "-vv", "maps", pid});
+    CHECK(quiet.err.empty()); CHECK(quiet.out.find('\t') == std::string::npos);
+    const auto json_verbose = maps_run({"--json", "-vv", "maps", pid});
+    CHECK(json_verbose.err.find("map_count=") != std::string::npos);
+    CHECK(nlohmann::json::parse(json_verbose.out)["command"] == "maps");
+    fixture.send("unmap\n"); REQUIRE(fixture.line() == "ok");
+    const auto released = maps_run({"maps", pid, "--json"});
+    REQUIRE(released.exit_code == 0);
+    const auto released_json = nlohmann::json::parse(released.out);
+    for (const auto& item : released_json["result"]["maps"]) {
+        CHECK(std::stoull(item["start_address"].get<std::string>(), nullptr, 16) != first);
+    }
+    fixture.send("deny\n"); REQUIRE(fixture.line() == "ok");
+    const auto denied = maps_run({"--json", "maps", pid});
+    REQUIRE(denied.exit_code == 5);
+    const auto denied_json = nlohmann::json::parse(denied.out);
+    CHECK(denied_json["error"]["code"] == "permission_denied"); CHECK(denied_json["result"].is_null());
+    fixture.send("allow\n"); REQUIRE(fixture.line() == "ok");
+    fixture.stop();
+    const auto gone = maps_run({"--json", "maps", pid});
+    REQUIRE(gone.exit_code == 4);
+    CHECK(nlohmann::json::parse(gone.out)["error"]["code"] == "not_found");
+}
+#endif

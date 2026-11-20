@@ -1204,4 +1204,135 @@ FilesSnapshot take_files_snapshot(std::uint32_t pid) {
     return s;
 }
 
+
+namespace {
+std::wstring mapped_dos_path(const std::wstring& raw) {
+    // 仅查询本机设备映射；未知设备、网络设备等保留可解释的原生路径。
+    for (wchar_t drive = L'A'; drive <= L'Z'; ++drive) {
+        const wchar_t name[] = {drive, L':', L'\0'};
+        std::vector<wchar_t> target(32768);
+        const DWORD count = QueryDosDeviceW(name, target.data(), static_cast<DWORD>(target.size()));
+        if (count == 0) continue;
+        for (const wchar_t* value = target.data(); *value != L'\0'; value += wcslen(value) + 1) {
+            const std::wstring_view device(value);
+            if (raw.size() >= device.size() &&
+                CompareStringOrdinal(raw.data(), static_cast<int>(device.size()), device.data(),
+                                     static_cast<int>(device.size()), TRUE) == CSTR_EQUAL &&
+                (raw.size() == device.size() || raw[device.size()] == L'\\')) {
+                return std::wstring(name) + raw.substr(device.size());
+            }
+        }
+    }
+    return raw;
+}
+}
+
+MapsSnapshot take_maps_snapshot(std::uint32_t pid) {
+    MapsSnapshot snapshot;
+    snapshot.platform = "windows";
+    snapshot.pid = pid;
+    auto fail = [&](MapsStatus status) {
+        snapshot.ok = false;
+        snapshot.maps.clear();
+        snapshot.error_code = status == MapsStatus::Denied ? "permission_denied" :
+                              status == MapsStatus::Exited ? "not_found" : "io_error";
+        snapshot.exit_code = status == MapsStatus::Denied ? kExitPermission :
+                             status == MapsStatus::Exited ? kExitNotFound : kExitNo;
+        snapshot.error_message = status == MapsStatus::Exited ? "找不到进程 " + std::to_string(pid) :
+                                 status == MapsStatus::Denied ? "无法读取该进程的文件映射" :
+                                 "读取该进程的文件映射失败";
+        return snapshot;
+    };
+    WinHandle process(OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE, FALSE, pid));
+    if (!process.h) {
+        const auto error = GetLastError();
+        return fail(error == ERROR_ACCESS_DENIED || error == ERROR_PRIVILEGE_NOT_HELD ? MapsStatus::Denied :
+                    error == ERROR_INVALID_PARAMETER || error == ERROR_NOT_FOUND ? MapsStatus::Exited :
+                    MapsStatus::IoError);
+    }
+    auto alive = [&]() {
+        const auto wait = WaitForSingleObject(process.h, 0);
+        return wait == WAIT_TIMEOUT ? MapsStatus::Ok :
+               wait == WAIT_OBJECT_0 ? MapsStatus::Exited : MapsStatus::IoError;
+    };
+    auto state = alive();
+    if (state != MapsStatus::Ok) return fail(state);
+    std::wstring image(32768, L'\0');
+    DWORD length = static_cast<DWORD>(image.size());
+    if (!QueryFullProcessImageNameW(process.h, 0, image.data(), &length)) {
+        const auto error = GetLastError();
+        state = alive();
+        return fail(state != MapsStatus::Ok ? state :
+                    error == ERROR_ACCESS_DENIED ? MapsStatus::Denied : MapsStatus::IoError);
+    }
+    image.resize(length);
+    snapshot.name = wide_to_utf8(image.substr(image.find_last_of(L"\\/") + 1));
+    SYSTEM_INFO info{};
+    GetNativeSystemInfo(&info);
+    std::uint64_t limit = reinterpret_cast<std::uintptr_t>(info.lpMaximumApplicationAddress) + std::uint64_t{1};
+    BOOL wow64 = FALSE;
+    if (!IsWow64Process(process.h, &wow64)) return fail(MapsStatus::IoError);
+    if (wow64) limit = 0x100000000ULL;
+    MEMORY_BASIC_INFORMATION observed{};
+    const auto scan = scan_mapping_regions(limit,
+        [&](std::uint64_t address, MappingRegion& region) {
+            const auto count = VirtualQueryEx(process.h, reinterpret_cast<LPCVOID>(static_cast<std::uintptr_t>(address)),
+                                               &observed, sizeof(observed));
+            if (count != sizeof(observed)) {
+                const auto error = GetLastError();
+                const auto live = alive();
+                if (live == MapsStatus::Exited) return RegionStatus::Exited;
+                if (live != MapsStatus::Ok) return RegionStatus::IoError;
+                if (error == ERROR_ACCESS_DENIED) return RegionStatus::Denied;
+                // ERROR_INVALID_PARAMETER 仅表示超过目标上限时正常结束，不能吞掉区间内的 API 错误。
+                if (error == ERROR_INVALID_PARAMETER && address >= limit) return RegionStatus::End;
+                return RegionStatus::IoError;
+            }
+            region.start = reinterpret_cast<std::uintptr_t>(observed.BaseAddress);
+            region.size = observed.RegionSize;
+            region.file_candidate = observed.State == MEM_COMMIT &&
+                                    (observed.Type == MEM_MAPPED || observed.Type == MEM_IMAGE);
+            return RegionStatus::Region;
+        },
+        [&](const MappingRegion& region, std::string& path) {
+            std::vector<wchar_t> buffer(512);
+            for (;;) {
+                SetLastError(ERROR_SUCCESS);
+                const auto count = GetMappedFileNameW(process.h,
+                    reinterpret_cast<LPVOID>(static_cast<std::uintptr_t>(region.start)),
+                    buffer.data(), static_cast<DWORD>(buffer.size()));
+                if (count != 0 && count < buffer.size() - 1) {
+                    path = wide_to_utf8(mapped_dos_path(std::wstring(buffer.data(), count)));
+                    return path.empty() ? NameStatus::IoError : NameStatus::Named;
+                }
+                if (count != 0) {
+                    if (buffer.size() >= 32768) return NameStatus::IoError;
+                    buffer.resize(buffer.size() * 2);
+                    continue;
+                }
+                const auto error = GetLastError();
+                const auto live = alive();
+                if (live == MapsStatus::Exited) return NameStatus::Exited;
+                if (live != MapsStatus::Ok) return NameStatus::IoError;
+                if (error == ERROR_ACCESS_DENIED) return NameStatus::Denied;
+                MEMORY_BASIC_INFORMATION again{};
+                const auto got = VirtualQueryEx(process.h,
+                    reinterpret_cast<LPCVOID>(static_cast<std::uintptr_t>(region.start)), &again, sizeof(again));
+                if (got != sizeof(again)) return GetLastError() == ERROR_ACCESS_DENIED ? NameStatus::Denied : NameStatus::IoError;
+                if (again.State != MEM_COMMIT || again.Type != observed.Type ||
+                    again.BaseAddress != observed.BaseAddress || again.AllocationBase != observed.AllocationBase ||
+                    again.RegionSize != observed.RegionSize) return NameStatus::Vanished;
+                // 页文件支持的 section 没有文件名；这不是枚举失败。其它错误严格失败。
+                if (error == ERROR_FILE_INVALID) return NameStatus::Unnamed;
+                return NameStatus::IoError;
+            }
+        });
+    if (scan.status != MapsStatus::Ok) return fail(scan.status);
+    state = alive();
+    if (state != MapsStatus::Ok) return fail(state);
+    snapshot.maps = scan.maps;
+    snapshot.ok = true;
+    return snapshot;
+}
+
 }  // namespace ownx::core

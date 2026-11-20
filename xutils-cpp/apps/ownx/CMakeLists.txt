@@ -1,11 +1,11 @@
 # ownx 可执行文件 + 可单测的 core/output 静态库。
-set(OWNX_VERSION_VALUE "0.9.0")
+set(OWNX_VERSION_VALUE "0.10.0")
 
-set(OWNX_CORE_SRCS src/core/parse.cpp)
+set(OWNX_CORE_SRCS src/core/parse.cpp src/core/maps.cpp)
 if(WIN32)
   list(APPEND OWNX_CORE_SRCS src/core/snapshot_win.cpp)
 else()
-  list(APPEND OWNX_CORE_SRCS src/core/snapshot_linux.cpp)
+  list(APPEND OWNX_CORE_SRCS src/core/snapshot_linux.cpp src/core/maps_linux.cpp)
 endif()
 
 add_library(ownx_core STATIC ${OWNX_CORE_SRCS})

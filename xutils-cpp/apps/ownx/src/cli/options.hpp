@@ -5,7 +5,7 @@
 
 namespace ownx::cli {
 
-enum class QueryMode { Port, File, Dll, Pid, Service, Udp, Socket, Files };
+enum class QueryMode { Port, File, Dll, Pid, Service, Udp, Socket, Files, Maps };
 
 struct GlobalOptions {
     bool json = false;

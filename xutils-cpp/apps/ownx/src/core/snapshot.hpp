@@ -1,6 +1,7 @@
 #pragma once
 
 #include "parse.hpp"
+#include "maps.hpp"
 
 #include <cstdint>
 #include <string>
@@ -90,6 +91,23 @@ struct FilesSnapshot {
     std::string error_message;
     int exit_code = 0;
 };
+
+struct MapsSnapshot {
+    bool ok = false;
+    std::string platform;
+    std::uint32_t pid = 0;
+    std::string name;
+    std::vector<MappingRecord> maps;
+    std::string error_code;
+    std::string error_message;
+    int exit_code = 0;
+};
+
+MapsSnapshot take_maps_snapshot(std::uint32_t pid);
+#if defined(__linux__)
+// 可控 proc 读取缝；生产入口始终使用 /proc，不能由 CLI 或环境变量覆盖。
+MapsSnapshot take_maps_snapshot_at(std::uint32_t pid, const std::string& proc_root);
+#endif
 
 // 读本机 TCP 监听表（I/O）。listeners 仅为该 port 的 LISTEN 行。
 Snapshot take_snapshot(std::uint16_t port);

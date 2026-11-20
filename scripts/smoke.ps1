@@ -7045,7 +7045,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.9\.0' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.10\.0' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -7438,6 +7438,47 @@ if ($needOwnx) {
             -CliArgs @('--json', 'files', '1') `
             -RequiresPath $Ownx -SkipReason $OwnxSkipReason
     }
+
+    Invoke-Case -Name 'maps 缺参 command=maps' -Exe $Ownx -Expect 2 `
+        -CliArgs @('--json', 'maps') -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+        -Validate { param($r) $s = $r.StdOut; $o = $s | ConvertFrom-Json; $o.command -eq 'maps' -and $o.error.code -eq 'usage_error' -and $null -eq $o.result }
+    Invoke-Case -Name 'maps JSON 后置非法 PID' -Exe $Ownx -Expect 3 `
+        -CliArgs @('maps', '0', '--json') -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+        -Validate { param($r) $s = $r.StdOut; $o = $s | ConvertFrom-Json; $o.command -eq 'maps' -and $o.error.code -eq 'invalid_input' }
+    Invoke-Case -Name 'maps help 说明区间与两条示例' -Exe $Ownx -Expect 0 `
+        -CliArgs @('maps', '--help') -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+        -Validate { param($r) $s = $r.StdOut; $s.Contains('RSS') -and $s.Contains('ownx maps $PID') -and $s.Contains('ownx --json maps $$') }
+    if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
+        $ownxMapsPath = Join-Path ([System.IO.Path]::GetTempPath()) ("ownx-中文 maps-{0}.tmp" -f [guid]::NewGuid().ToString('N'))
+        $ownxMapsName = [System.IO.Path]::GetFileName($ownxMapsPath)
+        $ownxMapsView = $null
+        try {
+            $ownxMapsFile = [System.IO.File]::Open($ownxMapsPath, 'Create', 'ReadWrite', 'ReadWrite')
+            $ownxMapsFile.SetLength(8192)
+            try {
+                $ownxMapsObject = [System.IO.MemoryMappedFiles.MemoryMappedFile]::CreateFromFile($ownxMapsFile, [NullString]::Value, 8192,
+                    [System.IO.MemoryMappedFiles.MemoryMappedFileAccess]::ReadWrite,
+                    [System.IO.HandleInheritability]::None, $true)
+                try { $ownxMapsView = $ownxMapsObject.CreateViewAccessor() }
+                finally { $ownxMapsObject.Dispose() }
+            }
+            finally { $ownxMapsFile.Dispose() }
+            Invoke-Case -Name 'maps 原文件句柄关闭仍可见' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--json', 'maps', "$PID") -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate {
+                    param($r)
+                    $s = $r.StdOut
+                    $o = $s | ConvertFrom-Json
+                    $hit = @($o.result.maps | Where-Object { ([string]$_.path).EndsWith($ownxMapsName) -and $_.mapped_bytes -ge 8192 -and $_.start_address -match '^0x[0-9a-f]+$' })
+                    $o.ok -eq $true -and $o.command -eq 'maps' -and $o.result.pid -eq $PID -and $hit.Count -ge 1
+                }
+        }
+        finally {
+            if ($ownxMapsView) { $ownxMapsView.Dispose() }
+            Remove-Item -LiteralPath $ownxMapsPath -ErrorAction SilentlyContinue
+        }
+    }
+
 }
 
 # ---------------------------------------------------------------- 汇总

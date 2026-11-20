@@ -5,7 +5,7 @@
 namespace ownx::cli {
 
 inline constexpr std::string_view kHelpDescription =
-    "ownx — 查询谁在监听指定 TCP 端口、谁占用指定 UDP 端口、谁占用指定文件、哪些进程加载了指定模块、某进程正在 LISTEN 的 TCP 端口、某进程的 TCP/UDP 端点、某进程打开的文件和目录，或某服务对应的进程。只读，不杀进程、不释放句柄、不停服务。";
+    "ownx — 查询谁在监听指定 TCP 端口、谁占用指定 UDP 端口、谁占用指定文件、哪些进程加载了指定模块、某进程正在 LISTEN 的 TCP 端口、某进程的 TCP/UDP 端点、某进程打开的文件和目录、某进程的文件映射，或某服务对应的进程。只读，不杀进程、不释放句柄、不停服务。";
 
 inline constexpr std::string_view kExampleIdle = "ownx 1";
 
@@ -57,8 +57,18 @@ inline constexpr std::string_view kHelpFooter = R"(
   ownx --json socket 0
   ownx files 0
   ownx --json files 0
+  ownx maps $PID          # PowerShell 当前进程
+  ownx --json maps $$     # Linux shell 当前进程
 
 注意：
+  ownx maps <pid> 独立枚举文件映射，包括映像；原 fd/handle 已关闭仍可查询。Windows x64/Linux x64；macOS unsupported_platform。
+  默认每区域 path<TAB>start_address-end_address<TAB>mapped_bytes，end 为开区间；按地址数值排序，不去重、不合并。
+  mapped_bytes 是虚拟地址范围大小，不是 RSS、实际驻留页、文件大小或磁盘占用。不是原子快照。
+  maps 的 -q 每区域只印路径；-v/-vv 只向 stderr 增加诊断，quiet 优先。新路径输出安全转义控制字符。
+  maps 无符合条件的映射退出 1（no_mapping，保留 maps=[] 与身份）；其它错误 result=null。
+  maps 缺参/未知选项/多余参数退出 2；非法 PID 退出 3；不存在/已退出 4；权限不足 5；其它读取/解析失败 1（io_error）。
+  Linux maps 保留路径尾部空格与 proc 的字面 \012；它与原文件名的字面序列有歧义，尾部 (deleted) 也可能本来属于文件名。
+  匿名、堆栈、共享内存伪名、管道、套接字不列入 maps。不读取内存内容、不 dump、不解除映射。
   ownx <port> / ownx port / ownx pid 只列出 TCP LISTEN（不含已建立连接）。同一端口号同时查询 IPv4 与 IPv6。
   ownx socket <pid> 列出该进程可见的 TCP/UDP 端点与 TCP 状态。UDP 不提供远端和状态。
   默认一行 proto<TAB>local<TAB>remote<TAB>state；-q 只印 proto<TAB>local；-v 再附 family。null 显示为 -。

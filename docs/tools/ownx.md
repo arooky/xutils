@@ -1,6 +1,6 @@
-# ownx — 查询谁占用指定 TCP/UDP 端口、文件、已加载模块、某进程的 TCP/UDP 端点、某进程打开的文件和目录，或某服务对应哪个进程
+# ownx — 查询谁占用指定 TCP/UDP 端口、文件、已加载模块、某进程的 TCP/UDP 端点、某进程打开的文件和目录、文件映射区域，或某服务对应哪个进程
 
-> 状态：v0.9.0 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第七个工具）· 版本目标：0.9.0 · 日期：2026-11-08
+> 状态：v0.10.0 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第七个工具）· 版本目标：0.10.0 · 日期：2026-11-20
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.1 已发布平坦式 `ownx <port>` 查 TCP LISTEN。v0.2 已发布 `ownx port` 别名与 `ownx file`。v0.3 已发布 `ownx dll`。v0.4 已发布 `ownx pid`。v0.5 已发布 `ownx service`。v0.6 把 `ownx udp <port>` 从 §10 升格为本版定稿：列出占用该 UDP 端口的进程（`pid` + `name` + `proto=udp`）。JSON `command=udp`。只查本机谁在听该 UDP 端口，不是扫描器。无人占用 → 退出码 **1**（`error.code` 写死 `no_holder`，**禁止**复用 `no_listener`）。非法 port → **3**。Windows：`GetExtendedUdpTable`（`UDP_TABLE_OWNER_PID`）。Linux：`/proc/net/udp` + `udp6` inode 反查。**禁止** UDP connect 探测（那是 portcheck `--udp`）。保持 `ownx <port>` / `ownx port` 仍只查 TCP LISTEN，与 v0.5 兼容。只读，不杀进程、不关句柄、不停服务。不做 explain / release / ESTABLISHED TCP / 杀进程 / Linux systemd / macOS 真实现。不改 pidofx / proctree / portcheck。
 > v0.6.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。只修复 Windows `ownx dll` 在单 PID 模块枚举超时后、后台线程稍后结束时进程 HANDLE 无人关闭的问题。调用 `process_loaded_module_bounded` 后句柄所有权交给 worker；worker 在枚举返回后、发布完成状态前恰好 `CloseHandle` 一次。调用方无论 Hit / Miss / Timeout 都不再关闭。永久阻塞的枚举继续持有有效 HANDLE，不提前关闭。每 PID 约 200ms 超时、跳过语义、退出码与输出不变（envelope `version` 升为 `0.6.1`）。
@@ -13,13 +13,15 @@
 
 ## 1. 一句话定位
 
-ownx 查询**谁在监听**用户指定的 TCP 端口、**谁占用**用户指定的 UDP 端口、**谁占用**用户指定的文件、**哪些进程加载了**用户指定的模块、**某进程正在 LISTEN 的 TCP 端口**、**某进程可见的 TCP/UDP 端点与 TCP 状态**、**某进程当前打开的文件和目录**，或**某服务对应的主进程**（Windows SCM，或 Linux systemd 的 MainPID）；**只读，不杀进程、不释放句柄、不发起连接、不停服务**。
+ownx 查询**谁在监听**用户指定的 TCP 端口、**谁占用**用户指定的 UDP 端口、**谁占用**用户指定的文件、**哪些进程加载了**用户指定的模块、**某进程正在 LISTEN 的 TCP 端口**、**某进程可见的 TCP/UDP 端点与 TCP 状态**、**某进程当前打开的文件和目录**、**某进程的文件映射区域**，或**某服务对应的主进程**（Windows SCM，或 Linux systemd 的 MainPID）；**只读，不杀进程、不释放句柄、不发起连接、不停服务**。
 
-阶段判断（2026-11-08）：v0.9.0 在 v0.8.0 基线上增加 `ownx files <pid>`，只读列出该进程当前打开的文件和目录。这是「完整资源查询」里的一步，不是释放、不是杀进程。合入 master 并以本地附注标签 `ownx-v0.9.0` 标记后即完成本版；此处不代表重新验证远端 Release。只读查询与未来可能的释放操作须分别设计、分别授权，不能从长期愿景推导出杀进程、关句柄或启停服务的权限。
+历史阶段判断（2026-11-08）：v0.9.0 在 v0.8.0 基线上增加 `ownx files <pid>`，只读列出该进程当前打开的文件和目录。这是「完整资源查询」里的一步，不是释放、不是杀进程。合入 master 并以本地附注标签 `ownx-v0.9.0` 标记后即完成本版；此处不代表重新验证远端 Release。只读查询与未来可能的释放操作须分别设计、分别授权，不能从长期愿景推导出杀进程、关句柄或启停服务的权限。
+
+当前版本为 v0.10.0：在既有查询上新增 `maps <pid>`，完整命令、模型、错误与平台边界见 §11。下述 v0.9.0 分期记录保留为历史；本版不改变旧命令的定义。
 
 当前版本边界：
 
-- 只做「读本机 TCP 监听表 / 读本机 UDP 占用表 / 读文件占用者 / 读已加载模块 / 按 PID 过滤 TCP LISTEN 行 / 按 PID 读取其可见 TCP/UDP 端点 / 按 PID 列出其当前打开的文件和目录 / 只读查询 Windows SCM 或 Linux systemd 服务的主进程」，不做 kill / 关闭其它进程的句柄 / 启停服务 / 写 cgroup / 展开 cgroup 内全部进程 / TCP connect / UDP connect / 端口扫描。`files` 复制到本进程的句柄只在本进程关闭。
+- 只做「读本机 TCP 监听表 / 读本机 UDP 占用表 / 读文件占用者 / 读已加载模块 / 按 PID 过滤 TCP LISTEN 行 / 按 PID 读取其可见 TCP/UDP 端点 / 按 PID 列出其当前打开的文件和目录 / 按 PID 查询文件映射区域 / 只读查询 Windows SCM 或 Linux systemd 服务的主进程」，不做 kill / 关闭其它进程的句柄 / 启停服务 / 写 cgroup / 展开 cgroup 内全部进程 / TCP connect / UDP connect / 端口扫描。`files` 复制到本进程的句柄只在本进程关闭。
 - 网络表、进程表、文件句柄、模块列表、SCM 是 **I/O**，不是纯函数。
 - 与 portcheck 分工：portcheck 探「现在通不通」；ownx 答「谁在听 / 这进程在听什么 / 这服务落在哪个进程」。UDP 可连接性是 portcheck `--udp`；ownx `udp` 只读本机表。
 - 与 pidofx 分工：pidofx 按名列出 PID；ownx 按端口、文件、模块或服务反查占用者，或按 PID 列出其 LISTEN 端口。禁止把 `--port` 塞进 pidofx。不改 pidofx / proctree / portcheck。
@@ -35,10 +37,11 @@ ownx dll <name> [options]
 ownx pid <pid> [options]
 ownx socket <pid> [options]
 ownx files <pid> [options]
+ownx maps <pid> [options]
 ownx service <name> [options]
 ```
 
-入口形态论证（conventions §1.1）：v0.1 只有一个核心动作，故采用平坦式 `ownx <port>`。v0.2 增加文件占用查询；v0.3 再增加模块加载查询；v0.4 增加按 PID 反查监听端口；v0.5 增加按服务名反查宿主进程；v0.6 增加按 UDP 端口反查占用进程；v0.7 增加按 PID 查看 TCP/UDP 端点；v0.9 增加按 PID 列出打开的文件和目录。为保持兼容：平坦式 `ownx <port>` **继续可用且只查 TCP LISTEN**；`ownx port <port>` 是同一动作的别名，JSON `command` 仍为 `ownx`，result schema 不变。`ownx udp <port>` JSON `command` 为 `udp`。`ownx file <path>` JSON `command` 为 `file`。`ownx dll <name>` JSON `command` 为 `dll`。`ownx pid <pid>` JSON `command` 为 `pid`。`ownx socket <pid>` JSON `command` 为 `socket`。`ownx files <pid>` JSON `command` 为 `files`。`ownx service <name>` JSON `command` 为 `service`。不提供 `--port` flag，也不为 `socket` 或 `files` 增加过滤 flag。
+入口形态论证（conventions §1.1）：v0.1 只有一个核心动作，故采用平坦式 `ownx <port>`。v0.2 增加文件占用查询；v0.3 再增加模块加载查询；v0.4 增加按 PID 反查监听端口；v0.5 增加按服务名反查宿主进程；v0.6 增加按 UDP 端口反查占用进程；v0.7 增加按 PID 查看 TCP/UDP 端点；v0.9 增加按 PID 列出打开的文件和目录；v0.10 增加按 PID 查询文件映射区域。为保持兼容：平坦式 `ownx <port>` **继续可用且只查 TCP LISTEN**；`ownx port <port>` 是同一动作的别名，JSON `command` 仍为 `ownx`，result schema 不变。`ownx udp <port>` JSON `command` 为 `udp`。`ownx file <path>` JSON `command` 为 `file`。`ownx dll <name>` JSON `command` 为 `dll`。`ownx pid <pid>` JSON `command` 为 `pid`。`ownx socket <pid>` JSON `command` 为 `socket`。`ownx files <pid>` JSON `command` 为 `files`。`ownx maps <pid>` JSON `command` 为 `maps`。`ownx service <name>` JSON `command` 为 `service`。不提供 `--port` flag，也不为 `socket` 或 `files` 增加过滤 flag。
 
 `file` 与 `files` 的区别：`ownx file <path>` 从路径出发，找出占用它的进程；路径不存在是 **4**，存在但无人占用是 **1** `no_holder`。`ownx files <pid>` 从进程出发，列出它当前打开的文件和目录；PID 非法（含 `0`）是 **3** `invalid_input`，进程不存在是 **4** `not_found`，进程存在但没有可列出的文件是 **1** `no_file`。把 PID 传给 `file`，或把路径传给 `files`，都不会互相解释：`files` 只接受与 `pid` / `socket` 相同的 PID 文法。误把 `files` 的参数写成路径（含非数字）→ **3**；缺少 PID 或多余参数 → **2**。
 
@@ -56,8 +59,9 @@ ownx service <name> [options]
 | v0.6.2（已发布） | 无新 flag | Linux TCP 端口查询对共享监听 socket 的每个持有进程各出一条记录；envelope `version` 为 `0.6.2` |
 | v0.7.0（已发布） | `socket <pid>` | 按进程查看 TCP/UDP 端点与 TCP 状态；Linux UDP 端口查询展开共享 socket 的全部可见持有 PID。已合入并以 `ownx-v0.7.0` 打标签（本版不覆盖） |
 | v0.8.0（已发布） | Linux `ownx service` | systemd service 单元的 MainPID 与 `/proc/<pid>/comm`。Windows SCM 不变。未检测到 systemd 或 macOS 仍为退出码 3。envelope `version` 为 `0.8.0` |
-| **v0.9.0（本版）** | `files <pid>` | 列出该进程当前打开的文件和目录（路径 + `file`/`directory`）。Linux 另带 `fd`，Windows 另带十六进制 `handle`。不加过滤 flag。envelope `version` 为 `0.9.0` |
-| 后续候选（未批准） | explain / release、macOS 真实现 | 见 §10 |
+| v0.9.0（已发布） | `files <pid>` | 列出该进程当前打开的文件和目录（路径 + `file`/`directory`）。Linux 另带 `fd`，Windows 另带十六进制 `handle`。不加过滤 flag。envelope `version` 为 `0.9.0` |
+| **v0.10.0（本版）** | `maps <pid>` | 独立查询文件映射路径、虚拟地址区间与区域字节数；原文件句柄关闭后仍可见；完整契约见 §11，envelope `version` 为 `0.10.0` |
+| 后续候选（未批准） | explain / release、macOS 真实现 | 见 §10；其中 maps 已由 §11 升格交付 |
 
 v0.6 兼容：不加 `udp` 时，`ownx <port>` / `ownx port` / `ownx file` / `ownx dll` / `ownx pid` / `ownx service` 的人类轨、JSON `command`（端口仍为 `ownx`，file 为 `file`，dll 为 `dll`，pid 为 `pid`，service 为 `service`）、result schema 与退出码语义与 v0.5 一致（除当时 envelope `version` 升为 `0.6.0`）。保留 v0.1 / v0.2 / v0.3 / v0.4 / v0.5 测试。
 
@@ -76,10 +80,12 @@ v0.9.0 兼容：既有 `ownx <port>` / `port` / `udp` / `file` / `dll` / `pid` /
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `QueryResult` |
-| `-q, --quiet` | 只输出结果本身：TCP 端口 / UDP / file / dll / service 人类轨一行一个 PID；`pid` 查询一行一个端口号；`socket` 查询为 `proto<TAB>local`；`files` 查询一行一个路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
+| `-q, --quiet` | 只输出结果本身：TCP 端口 / UDP / file / dll / service 人类轨一行一个 PID；`pid` 查询一行一个端口号；`socket` 查询为 `proto<TAB>local`；`files` 与 `maps` 查询每区域/记录一行一个路径，`maps` 允许重复。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：TCP 端口与 UDP 查询人类轨每行 `pid<TAB>name<TAB>address`。`pid` 查询每行 `port<TAB>tcp<TAB>address`。`socket` 查询在默认行尾加 `family`（见 §2.11）。`files` 查询在默认行尾加 `fd` 或 `handle`（见 §2.12）。文件 / dll / service 查询无 bind 地址，`-v` 行仍为 `pid<TAB>name`。可叠加 `-vv`：stderr 追加 `listener_count=<n> platform=<...>`、`holder_count=<n> platform=<...>`（file / dll / udp）、`pid=<n> platform=<...>`（service）、`socket` 的 `pid=<n> platform=<...> socket_count=<n>`，或 `files` 的 `pid=<n> platform=<...> file_count=<n>`。stdout 结果轨不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀默认/`-v` 行的 `name`，`pid` / `socket` 查询的 `proto`，或 `files` 查询的 `kind`，无色时仍打印该字段，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `ownx 0.9.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `ownx 0.10.0` |
+
+`maps` 的 `-v/-vv` 仅向 stderr 追加诊断，quiet 优先；人类轨可为地址区间点缀颜色，且新路径文本安全转义。其余命令沿用上表口径。
 
 **不提供 `--dry-run`**：ownx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -1330,3 +1336,40 @@ v0.9.0 交付 `ownx files <pid>` 的只读文件与目录列表。下面不是�
 | 没有句柄的内存映射 / 当前目录与 maps | `files` 只列打开的文件句柄。映像与 cwd 若要单独列出，另作一版 | 按需 |
 | macOS `libproc` / `launchd` | 真运行支持。v0.9 的 macOS 查询仍是 `unsupported_platform` | 按需 |
 | man / completion | 按用户需要形成配套体验包 | 按需 |
+
+## 11. v0.10.0：进程文件映射诊断（本版定稿）
+
+本版用户任务：已知 PID，查询该进程映射的文件、虚拟地址区间与区域大小，即使原 fd/handle 已关闭。新增独立 `ownx maps <pid> [--json] [-q|--quiet] [-v|--verbose] [--no-color]`。前述 v0.9.0 等分期说明属于历史；本节是本版新增能力的完整契约。原 file/files/dll/socket/pid/service 定义及 result 形状不变，envelope version 统一为 0.10.0。
+
+### 11.1 结果、命令与错误
+
+每个区域一条记录，不按路径去重，不合并邻接区域；按 start_address 数值升序。模型保存 uint64 地址；JSON 用 `0x` 前缀小写十六进制字符串输出 start_address/end_address，end 为开区间。mapped_bytes 为精确无符号整数 end-start，表示虚拟地址范围大小，不代表 RSS、实际驻留页、文件大小或磁盘占用。每条都有 path，Linux 明确观察到尾部 ` (deleted)` 标记时加 deleted=true，其余省略。
+
+JSON 沿用 envelope，command="maps"；result 为 `{platform,pid,name,maps:[{path,start_address,end_address,mapped_bytes,deleted?}]}`。成功 ok=true/error=null。人类轨默认每行 `path<TAB>start_address-end_address<TAB>mapped_bytes`；quiet 每区域只印路径，允许重复。新输出安全转义反斜杠、C0、DEL、Unicode C1 和行分隔控制字符，JSON 保留模型原字符串。maps 的 -v/-vv 额外诊断仅写 stderr（JSON 亦可）；quiet 优先。maps 不依赖颜色表示信息；统一尊重 --no-color > NO_COLOR > 非 TTY。
+
+- 缺参数、未知选项、多余参数：2/usage_error，在进程访问前发现。
+- PID 沿用既有解析：非十进制、0、超过 4294967295：3/invalid_input。
+- 目标不存在或确认已退出：4/not_found。
+- 整次查询权限不足：5/permission_denied。
+- 存在但无符合条件映射：1/no_mapping，ok=false，保留身份与 maps=[]。
+- 其它枚举、解析、读取失败：1/io_error，清空部分列表，不伪装完整结果。
+- 除 no_mapping 外，失败 result=null。--json 位于子命令前后均有效，参数错误 command 也为 maps。
+- macOS 继续 3/unsupported_platform。
+
+帮助提供两条实际可运行示例（先启动任意自建夹具并取得 PID）：PowerShell `ownx maps $PID` 与 Linux shell `ownx --json maps $$`，测试以自建测试进程 PID 展开验证，且核对帮助中的示例文本。
+
+### 11.2 平台、标准及边界
+
+Windows x64 使用 OpenProcess 固定一个进程对象、VirtualQueryEx 逐区域遍历、GetMappedFileNameW 查询 MEM_MAPPED/MEM_IMAGE 文件名。复用本工具 RAII 与 UTF-8 转换；身份取同一进程 HANDLE，不再按 PID 重开。设备路径只根据 QueryDosDeviceW 的本机映射转盘符，无法转换时保留原生路径，不打开映射文件、不猜测路径。页文件支持的无文件名映射跳过；查询文件名期间区域消失时重查确认再跳过，其余 API 失败终止。地址必须严格推进并检查溢出；仅到达目标地址上限属于正常结束，不能把其它失败当 EOF。进程存活检查使用同一 HANDLE。
+
+Linux x64 按 Linux proc_pid_maps(5) 解析五个固定字段（地址、权限、偏移、设备、inode）后保留完整绝对路径及尾部空格，不复用旧 DLL 的 trim 助手。用已打开的 /proc/<pid> 目录与 openat 读取 stat、comm 和 maps，避免 PID 复用混入新进程；前后检查同一目录中的进程状态，僵尸/已退出归 not_found。匿名、堆、栈、共享内存伪名、pipe/socket 不列出。路径文本保持 proc 原文：换行显示为字面 `\012`，无法区分原名中的换行与该字面序列；` (deleted)` 也可能本来就是文件名后缀。deleted 只表达观察到标记，路径不是无歧义的文件身份。不反解 proc 转义，不读 map_files 或文件内容。
+
+活进程映射可能变化，输出不是原子快照。默认只读，无 dump、注入、调试附加、提权、关闭远端句柄、解除映射、kill、服务操作、自动 explain/release、全进程扫描、cwd、分析器、持续监控或 macOS 后端。
+
+标准依据：[VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex)、[GetMappedFileNameW](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew)、[proc_pid_maps(5)](https://man7.org/linux/man-pages/man5/proc_pid_maps.5.html)。使用既有系统 API、C++20 标准库、CLI11/nlohmann_json/doctest，不新增依赖。
+
+### 11.3 本版验收
+
+四项必需门禁：windows-release-ctest、windows-release-smoke、linux-release-ctest、linux-release-smoke。两平台 Release 构建全部 C++ 测试并完整 CTest；实产物 version、root/maps help、全部 ownx smoke 及新增功能验收。Linux 以最终已提交 SHA 的唯一克隆、普通用户实跑。
+
+新增纯解析/模型/可控 I/O/API 失败测试及真实辅助进程：关闭原句柄后仍可见、同文件多区域、映像、匿名排除、中文/空格/特殊路径、Linux unlink、尾部空格、数值排序与精度、参数/错误 envelope、权限/退出/空结果/I/O 失败、动态解除映射、流分离、quiet/verbose、颜色及旧命令回归。失败测试缝不能替代两平台真进程核心验收。证据绑定最终 SHA、主干基线、平台、命令、cwd、退出码、stdout/stderr、产物哈希与统计。缺少必需的验证时不创建版本标签。
