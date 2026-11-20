@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef HASHX_VERSION
-#define HASHX_VERSION "0.12.0"
+#error "HASHX_VERSION must be provided by apps/hashx/CMakeLists.txt"
 #endif
 
 namespace hashx {

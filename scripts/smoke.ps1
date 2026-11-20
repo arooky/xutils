@@ -4755,9 +4755,9 @@ if ($needHashx) {
     $hashxHex = 'deac66ccb79f6d31c0fa7d358de48e083c15c02ff50ec1ebd4b64314b9e6e196'
 
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
-        -CliArgs @('-V') `
+        -CliArgs @('-V') -UseArgumentList `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx 0\.12\.0' }
+        -Validate { param($r) $r.StdOut -match '^hashx 0\.12\.1\r?\n$' }
 
     foreach ($shell in @('bash', 'zsh', 'pwsh')) {
         Invoke-Case -Name "completion $shell 静态工件" -Exe $Hashx -Expect 0 `
@@ -4767,7 +4767,7 @@ if ($needHashx) {
     }
     Invoke-Case -Name 'man 静态 roff' -Exe $Hashx -Expect 0 `
         -CliArgs @('man') -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match '\.TH HASHX' -and $r.StdOut -match '0\.12\.0' -and $r.StdOut -match 'EXIT STATUS' -and [string]::IsNullOrEmpty($r.StdErr) }
+        -Validate { param($r) $r.StdOut -match '\.TH HASHX' -and $r.StdOut -match '0\.12\.1' -and $r.StdOut -match 'EXIT STATUS' -and [string]::IsNullOrEmpty($r.StdErr) }
     Invoke-Case -Name 'completion 未知 shell' -Exe $Hashx -Expect 2 `
         -CliArgs @('completion', 'fish') -RequiresPath $Hashx -SkipReason $HashxSkipReason
     Invoke-Case -Name 'man 不支持 JSON' -Exe $Hashx -Expect 2 `
@@ -4867,8 +4867,9 @@ if ($needHashx) {
             -Validate { param($r) $r.StdOut -match 'OK' }
     }
     finally {
-        if (Test-Path -LiteralPath $hashxGnuTmp) {
-            Remove-Item -LiteralPath $hashxGnuTmp -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($name in @('sums.txt', 'sums-star.txt')) { [IO.File]::Delete((Join-Path $hashxGnuTmp $name)) }
+        if (-not [IO.Directory]::EnumerateFileSystemEntries($hashxGnuTmp).GetEnumerator().MoveNext()) {
+            [IO.Directory]::Delete($hashxGnuTmp, $false)
         }
     }
 
@@ -4943,8 +4944,9 @@ if ($needHashx) {
             -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
     }
     finally {
-        if (Test-Path -LiteralPath $hashxListTmp) {
-            Remove-Item -LiteralPath $hashxListTmp -Recurse -Force -ErrorAction SilentlyContinue
+        [IO.File]::Delete((Join-Path $hashxListTmp 'paths.txt'))
+        if (-not [IO.Directory]::EnumerateFileSystemEntries($hashxListTmp).GetEnumerator().MoveNext()) {
+            [IO.Directory]::Delete($hashxListTmp, $false)
         }
     }
 
@@ -5017,8 +5019,9 @@ if ($needHashx) {
             -Validate { param($r) [string]::IsNullOrWhiteSpace($r.StdOut) }
     }
     finally {
-        if (Test-Path -LiteralPath $hashxZeroTmp) {
-            Remove-Item -LiteralPath $hashxZeroTmp -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($name in @('paths0.bin', 'no-nul.bin')) { [IO.File]::Delete((Join-Path $hashxZeroTmp $name)) }
+        if (-not [IO.Directory]::EnumerateFileSystemEntries($hashxZeroTmp).GetEnumerator().MoveNext()) {
+            [IO.Directory]::Delete($hashxZeroTmp, $false)
         }
     }
 
@@ -5125,8 +5128,12 @@ if ($needHashx) {
             }
     }
     finally {
-        if (Test-Path -LiteralPath $hashxStrictTmp) {
-            Remove-Item -LiteralPath $hashxStrictTmp -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($name in @('keep.txt', 'extra.bin')) { [IO.File]::Delete((Join-Path $hashxStrictTree $name)) }
+        [IO.File]::Delete((Join-Path $hashxStrictTmp 'tree.hashes.json'))
+        foreach ($directory in @($hashxStrictTree, $hashxStrictTmp)) {
+            if (-not [IO.Directory]::EnumerateFileSystemEntries($directory).GetEnumerator().MoveNext()) {
+                [IO.Directory]::Delete($directory, $false)
+            }
         }
     }
 
@@ -5140,7 +5147,11 @@ if ($needHashx) {
         [System.IO.File]::WriteAllText((Join-Path $hashxFollowReal 'payload.txt'), "follow-payload`n", $utf8)
         $linkOk = $false
         try {
-            [void](New-Item -ItemType Junction -Path $hashxFollowLink -Target $hashxFollowReal)
+            if ($IsWindows) {
+                [void](New-Item -ItemType Junction -Path $hashxFollowLink -Target $hashxFollowReal)
+            } else {
+                [void][IO.Directory]::CreateSymbolicLink($hashxFollowLink, 'real')
+            }
             $linkOk = Test-Path -LiteralPath $hashxFollowLink
         } catch {
             $linkOk = $false
@@ -5149,7 +5160,7 @@ if ($needHashx) {
         $followSkip = $HashxSkipReason
         if ($Hashx -and -not $linkOk) {
             $followReq = Join-Path $hashxFollowTmp '__no_junction__'
-            $followSkip = 'Windows 无法创建 junction/symlink，manifest --follow 用例跳过'
+            $followSkip = '无法创建隔离 junction/symlink，manifest --follow 用例跳过'
         }
 
         Invoke-Case -Name 'manifest --follow 进入 junction' -Exe $Hashx -Expect 0 `
@@ -5172,11 +5183,17 @@ if ($needHashx) {
             }
     }
     finally {
-        if (Test-Path -LiteralPath $hashxFollowLink) {
-            cmd.exe /c "rmdir `"$hashxFollowLink`"" | Out-Null
+        $link = Get-Item -LiteralPath $hashxFollowLink -Force -ErrorAction SilentlyContinue
+        if ($link) {
+            if (-not ($link.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+                $link.ResolveLinkTarget($true).FullName -ne $hashxFollowReal) { throw 'hashx 夹具链接或目标发生变化，保留现场' }
+            [IO.Directory]::Delete($hashxFollowLink, $false)
         }
-        if (Test-Path -LiteralPath $hashxFollowTmp) {
-            Remove-Item -LiteralPath $hashxFollowTmp -Recurse -Force -ErrorAction SilentlyContinue
+        [IO.File]::Delete((Join-Path $hashxFollowReal 'payload.txt'))
+        foreach ($directory in @($hashxFollowReal, $hashxFollowTree, $hashxFollowTmp)) {
+            if (-not [IO.Directory]::EnumerateFileSystemEntries($directory).GetEnumerator().MoveNext()) {
+                [IO.Directory]::Delete($directory, $false)
+            }
         }
     }
 
@@ -5209,8 +5226,9 @@ if ($needHashx) {
             }
     }
     finally {
-        if (Test-Path -LiteralPath $hashxDupTmp) {
-            Remove-Item -LiteralPath $hashxDupTmp -Recurse -Force -ErrorAction SilentlyContinue
+        foreach ($name in @('a.txt', 'b.txt', 'unique.bin')) { [IO.File]::Delete((Join-Path $hashxDupTmp $name)) }
+        if (-not [IO.Directory]::EnumerateFileSystemEntries($hashxDupTmp).GetEnumerator().MoveNext()) {
+            [IO.Directory]::Delete($hashxDupTmp, $false)
         }
     }
 
@@ -5243,8 +5261,12 @@ if ($needHashx) {
             }
     }
     finally {
-        if (Test-Path -LiteralPath $hashxDiffTmp) {
-            Remove-Item -LiteralPath $hashxDiffTmp -Recurse -Force -ErrorAction SilentlyContinue
+        [IO.File]::Delete((Join-Path $hashxDiffLeft 'keep.txt'))
+        foreach ($name in @('keep.txt', 'extra.txt')) { [IO.File]::Delete((Join-Path $hashxDiffRight $name)) }
+        foreach ($directory in @($hashxDiffLeft, $hashxDiffRight, $hashxDiffTmp)) {
+            if (-not [IO.Directory]::EnumerateFileSystemEntries($directory).GetEnumerator().MoveNext()) {
+                [IO.Directory]::Delete($directory, $false)
+            }
         }
     }
 }

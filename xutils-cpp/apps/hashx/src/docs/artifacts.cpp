@@ -4,94 +4,230 @@
 namespace hashx::docs {
 namespace {
 constexpr std::string_view kBash = R"BASH(_hashx() {
-  local cur="${COMP_WORDS[COMP_CWORD]}" prev="${COMP_WORDS[COMP_CWORD-1]}"
-  local cmd='' word skip=0 ended=0 i
+  # Bash 传入的第二参数只到光标；COMP_WORDS 仍可能含光标后的文本。
+  local cur="${2-${COMP_WORDS[COMP_CWORD]}}"
+  local cmd='' word pending='' equals=0 ended=0 shell_seen=0 i
+  local replaced='' line start=0 quote='' char next raw split_equals=1
+  local -a history=("${COMP_WORDS[@]:0:COMP_CWORD}")
+  if [[ -n "${COMP_LINE+x}" && -n "${COMP_POINT+x}" ]]; then
+    local LC_ALL=C
+    history=(); split_equals=0
+    line="${COMP_LINE:0:COMP_POINT}"
+    for ((i=0; i<${#line}; ++i)); do
+      char="${line:i:1}"
+      if [[ "$quote" == "'" ]]; then
+        [[ "$char" != "'" ]] || quote=''
+      elif [[ "$char" == '\' ]]; then
+        i=$((i+1))
+      elif [[ "$char" == '"' ]]; then
+        if [[ "$quote" == '"' ]]; then quote=''; else quote='"'; fi
+      elif [[ "$char" == "'" && -z "$quote" ]]; then quote="'"
+      elif [[ -z "$quote" && "$char" == [$' \t\n'] ]]; then
+        ((i == start)) || history+=("${line:start:i-start}")
+        start=$((i+1))
+      fi
+    done
+    raw="${line:start}"
+    if [[ "$raw" == *"$cur" ]]; then
+      replaced="${raw:0:${#raw}-${#cur}}"
+      cur="$raw"
+    fi
+  fi
+  local raw_cur="$cur" search='' text count=${#history[@]}
+  local -a decoded=()
+  # 有限词法去引用，不执行变量、命令替换或算术展开。
+  for text in "${history[@]}" "$cur" "$replaced"; do
+    search=''; quote=''
+    for ((i=0; i<${#text}; ++i)); do
+      char="${text:i:1}"
+      if [[ "$quote" == "'" ]]; then
+        if [[ "$char" == "'" ]]; then quote=''; else search+="$char"; fi
+      elif [[ "$char" == "\\" && "$quote" != "'" ]]; then
+        next="${text:i+1:1}"
+        if [[ -z "$quote" || "$next" == [\$\`\"\\] ]]; then
+          search+="$next"; i=$((i+1))
+        else search+="$char"; fi
+      elif [[ "$char" == '"' ]]; then
+        if [[ "$quote" == '"' ]]; then quote=''; else quote='"'; fi
+      elif [[ "$char" == "'" && -z "$quote" ]]; then quote="'"
+      else search+="$char"; fi
+    done
+    decoded+=("$search")
+  done
+  history=("${decoded[@]:0:count}")
+  cur="${decoded[count]}"; replaced="${decoded[count+1]}"
   local common='-h --help -V --version -q --quiet -v --verbose --no-color'
   COMPREPLY=()
-  for ((i=1; i<COMP_CWORD; ++i)); do
-    word="${COMP_WORDS[i]}"
-    if ((skip)); then skip=0; continue; fi
-    if [[ "$word" == -- ]]; then ended=1; break; fi
+  for ((i=1; i<${#history[@]}; ++i)); do
+    word="${history[i]}"
+    # 待消费值优先，包括像命令或 -- 的值；等号分词不能丢失所属选项。
+    if [[ -n "$pending" ]]; then
+      if [[ "$word" == = ]] && ((split_equals && !equals)); then equals=1; continue; fi
+      pending=''; equals=0; continue
+    fi
+    if ((ended)); then shell_seen=1; continue; fi
+    if [[ "$word" == -- ]]; then ended=1; continue; fi
     case "$word" in
-      -a|--algorithm|--files-from|--files0-from|--root|--exclude) skip=1 ;;
-      hash|compare|manifest|verify|duplicates|diff|completion|man)
-        if [[ -z "$cmd" ]]; then cmd="$word"; fi ;;
+      -a|--algorithm|--files-from|--files0-from|--root|--exclude) pending="$word" ;;
+      --*=*|-a?*|-*) ;;
+      *) if [[ -z "$cmd" ]]; then cmd="$word"; else shell_seen=1; fi ;;
     esac
   done
-  if ((!ended)); then
-    local value="$cur" attached=''
+  local value="$cur" attached='' choices='' paths=0
+  if ((!ended)) && { [[ -z "$pending" ]] || [[ "$cur" == "$pending="* ]]; }; then
     case "$cur" in
-      --algorithm=*) attached='--algorithm='; value="${cur#--algorithm=}" ;;
-      -a?*) attached='-a'; value="${cur#-a}" ;;
+      --algorithm=*|--files-from=*|--files0-from=*|--root=*|--exclude=*)
+        pending="${cur%%=*}"; attached="$pending="; value="${cur#*=}" ;;
+      -a?*) pending=-a; attached=-a; value="${cur#-a}" ;;
     esac
-    if [[ -n "$attached" || "$prev" == -a || "$prev" == --algorithm || "$prev" == = ]]; then
-      mapfile -t COMPREPLY < <(compgen -W 'md5 sha1 sha256 sha512 blake3' -- "$value")
-      if [[ -n "$attached" ]]; then
-        for i in "${!COMPREPLY[@]}"; do COMPREPLY[i]="$attached${COMPREPLY[i]}"; done
-      fi
-      return
+  elif [[ -n "$pending" ]] && ((!equals)); then
+    case "$cur" in
+      =) value='' ;;
+      =*) attached='='; value="${cur#=}" ;;
+    esac
+  fi
+  if [[ -n "$pending" ]]; then
+    [[ "$cmd" == completion || "$cmd" == man ]] && return 0
+    case "$pending" in
+      -a|--algorithm) choices='md5 sha1 sha256 sha512 blake3' ;;
+      --root|--files-from|--files0-from) paths=1 ;;
+      --exclude) return 0 ;;
+    esac
+  elif ((!ended)) && [[ "$cur" == -* ]]; then
+    choices="$common"
+    [[ "$cmd" != completion && "$cmd" != man ]] && choices+=' --json -a --algorithm'
+    [[ -n "$cmd" && "$cmd" != completion && "$cmd" != man ]] && choices+=' --progress'
+    case "$cmd" in
+      hash) choices+=' --files-from --files0-from' ;;
+      compare) choices+=' --fast' ;;
+      manifest) choices+=' -L --follow --exclude' ;;
+      verify) choices+=' --root --strict --exclude' ;;
+      duplicates) choices+=' --quick --exclude' ;;
+      diff) choices+=' --exclude' ;;
+    esac
+  elif [[ "$cmd" == completion ]]; then
+    ((shell_seen)) && return 0
+    choices='bash zsh pwsh'
+  elif [[ "$cmd" == man ]]; then
+    return 0
+  elif [[ -z "$cmd" ]] && ((!ended)); then
+    choices='hash compare manifest verify duplicates diff completion man'
+  else
+    paths=1
+  fi
+  if ((!paths)); then
+    # 只对静态候选做前缀比较；枚举无匹配时不能回退到文件补全。
+    local -a candidates
+    local candidate prefix="$value"
+    [[ "$pending" != -a && "$pending" != --algorithm ]] || prefix="${value,,}"
+    read -r -a candidates <<< "$choices"
+    for word in "${candidates[@]}"; do
+      candidate="$attached$word"
+      [[ "$word" == "$prefix"* ]] && COMPREPLY+=("${candidate#"$replaced"}")
+    done
+    return 0
+  fi
+  search="$value"
+  local original_search="$search" raw_value="$raw_cur"
+  [[ -z "$attached" ]] || raw_value="${raw_value#"$attached"}"
+  # 只展开未引用的家目录前缀，账户数据库查询不能用 HOME 猜测 ~user。
+  if [[ "$raw_value" == '~/'* ]]; then
+    search="$HOME/${search:2}"
+  elif [[ "$raw_value" == '~'*/* ]]; then
+    local account="${search%%/*}" home='' entry name rest
+    account="${account:1}"
+    if [[ "$account" == + ]]; then home="$PWD"
+    elif [[ "$account" == - ]]; then home="${OLDPWD:-}"
+    elif command -v getent >/dev/null 2>&1; then
+      entry=$(getent passwd "$account") || true
+      IFS=: read -r name rest rest rest rest home rest <<< "$entry"
+      [[ "$name" == "$account" ]] || home=''
+    elif [[ -r /etc/passwd ]]; then
+      while IFS=: read -r name rest rest rest rest entry rest; do
+        if [[ "$name" == "$account" ]]; then home="$entry"; break; fi
+      done < /etc/passwd
     fi
-    if [[ "$cmd" == completion ]]; then
-      mapfile -t COMPREPLY < <(compgen -W "bash zsh pwsh $common" -- "$cur"); return
-    fi
-    if [[ "$cur" == -* ]]; then
-      local flags="$common"
-      [[ "$cmd" != completion && "$cmd" != man ]] && flags+=" --json -a --algorithm"
-      [[ -n "$cmd" && "$cmd" != completion && "$cmd" != man ]] && flags+=' --progress'
-      case "$cmd" in
-        hash) flags+=' --files-from --files0-from' ;;
-        compare) flags+=' --fast' ;;
-        manifest) flags+=' -L --follow --exclude' ;;
-        verify) flags+=' --root --strict --exclude' ;;
-        duplicates) flags+=' --quick --exclude' ;;
-        diff) flags+=' --exclude' ;;
-      esac
-      mapfile -t COMPREPLY < <(compgen -W "$flags" -- "$cur"); return
-    fi
-    if [[ -z "$cmd" && "$prev" != --files-from && "$prev" != --files0-from && "$prev" != --root && "$prev" != --exclude ]]; then
-      mapfile -t COMPREPLY < <(compgen -W 'hash compare manifest verify duplicates diff completion man' -- "$cur"); return
-    fi
-    [[ "$cmd" == man ]] && return
+    [[ -n "$home" ]] && search="$home/${search#*/}"
+  fi
+  if [[ "$search" != "$original_search" && "$replaced" == "$attached${original_search%%/*}/"* ]]; then
+    replaced="$attached${search%"${original_search#*/}"}${replaced#"$attached${original_search%%/*}/"}"
   fi
   local had_dotglob=0 had_nullglob=0 candidate
   shopt -q dotglob && had_dotglob=1
   shopt -q nullglob && had_nullglob=1
   shopt -s dotglob nullglob
-  for candidate in "$cur"*; do
+  for candidate in "$search"*; do
     [[ -d "$candidate" ]] && candidate+='/'
-    COMPREPLY+=("$candidate")
+    candidate="$attached$candidate"
+    COMPREPLY+=("${candidate#"$replaced"}")
   done
   ((had_dotglob)) || shopt -u dotglob
   ((had_nullglob)) || shopt -u nullglob
   compopt -o filenames 2>/dev/null || true
+  return 0
 }
 complete -F _hashx hashx
 )BASH";
 
 constexpr std::string_view kZsh = R"ZSH(#compdef hashx
 _hashx() {
-  local context state state_descr line
-  typeset -A opt_args
-  local -a common data
-  common=('-h[Help]' '--help[Help]' '-V[Version]' '--version[Version]'
-          '-q[Quiet]' '--quiet[Quiet]' '*-v[Verbose]' '*--verbose[Verbose]' '--no-color[No color]')
-  data=('--json[JSON output]' '-a[Algorithm]:algorithm:(md5 sha1 sha256 sha512 blake3)'
-        '--algorithm[Algorithm]:algorithm:(md5 sha1 sha256 sha512 blake3)' '--progress[TTY stderr progress]')
-  _arguments -C "${common[@]}" "${data[1,3]}" '1:command:->command' '*::argument:->argument'
-  case $state in
-    command) _values 'command' hash compare manifest verify duplicates diff completion man ;;
-    argument)
-      case $line[1] in
-        completion) _arguments "${common[@]}" '1:shell:(bash zsh pwsh)' ;;
-        man) _arguments "${common[@]}" ;;
-        hash) _arguments "${common[@]}" "${data[@]}" '--files-from[Path list]:list:_files' '--files0-from[NUL path list]:list:_files' '*:file:_files' ;;
-        compare) _arguments "${common[@]}" "${data[@]}" '--fast[Size precheck]' '1:left:_files' '2:right:_files' ;;
-        manifest) _arguments "${common[@]}" "${data[@]}" '-L[Follow directory links]' '--follow[Follow directory links]' '*--exclude[Exclude glob]:glob:' '1:root:_files' ;;
-        verify) _arguments "${common[@]}" "${data[@]}" '--root[Override root]:root:_files' '--strict[Reject extras]' '*--exclude[Exclude glob]:glob:' '1:manifest:_files' ;;
-        duplicates) _arguments "${common[@]}" "${data[@]}" '--quick[Size buckets]' '*--exclude[Exclude glob]:glob:' '1:root:_files' ;;
-        diff) _arguments "${common[@]}" "${data[@]}" '*--exclude[Exclude glob]:glob:' '1:left:_files' '2:right:_files' ;;
-      esac ;;
-  esac
+  local cmd='' pending='' word cur="$PREFIX" ended=0 shell_seen=0 i
+  local -a flags algorithms commands shells
+  flags=(-h --help -V --version -q --quiet -v --verbose --no-color)
+  algorithms=(md5 sha1 sha256 sha512 blake3)
+  commands=(hash compare manifest verify duplicates diff completion man)
+  shells=(bash zsh pwsh)
+  # zsh 不按等号分词；Q 仅去引用，不执行用户内容。
+  for ((i=2; i<CURRENT; ++i)); do
+    word="${(Q)words[i]}"
+    if [[ -n "$pending" ]]; then pending=''; continue; fi
+    if ((ended)); then shell_seen=1; continue; fi
+    if [[ "$word" == -- ]]; then ended=1; continue; fi
+    case "$word" in
+      -a|--algorithm|--files-from|--files0-from|--root|--exclude) pending="$word" ;;
+      -*) ;;
+      *) if [[ -z "$cmd" ]]; then cmd="$word"; else shell_seen=1; fi ;;
+    esac
+  done
+  if ((!ended)) && [[ -z "$pending" ]]; then
+    case "$cur" in
+      --algorithm=*|--files-from=*|--files0-from=*|--root=*|--exclude=*)
+        pending="${cur%%=*}"; compset -P "${pending}=" ;;
+      -a?*) pending=-a; compset -P '-a' ;;
+    esac
+  fi
+  if [[ -n "$pending" ]]; then
+    [[ "$cmd" == completion || "$cmd" == man ]] && return
+    case "$pending" in
+      -a|--algorithm) compadd -M 'm:{A-Z}={a-z}' -a algorithms ;;
+      --root|--files-from|--files0-from) _files ;;
+      --exclude) return ;;
+    esac
+    return
+  fi
+  if ((!ended)) && [[ "$cur" == -* ]]; then
+    [[ "$cmd" != completion && "$cmd" != man ]] && flags+=(--json -a --algorithm)
+    case "$cmd" in
+      hash|compare|manifest|verify|duplicates|diff) flags+=(--progress) ;;
+    esac
+    case "$cmd" in
+      hash) flags+=(--files-from --files0-from) ;;
+      compare) flags+=(--fast) ;;
+      manifest) flags+=(-L --follow --exclude) ;;
+      verify) flags+=(--root --strict --exclude) ;;
+      duplicates) flags+=(--quick --exclude) ;;
+      diff) flags+=(--exclude) ;;
+    esac
+    compadd -a flags
+  elif [[ "$cmd" == completion ]]; then
+    ((shell_seen)) || compadd -a shells
+  elif [[ "$cmd" == man ]]; then
+    return
+  elif [[ -z "$cmd" ]] && ((!ended)); then
+    compadd -a commands
+  else
+    _files
+  fi
 }
 _hashx "$@"
 )ZSH";
@@ -100,58 +236,100 @@ constexpr std::string_view kPwsh = R"PWSH(Register-ArgumentCompleter -Native -Co
   param($wordToComplete, $commandAst, $cursorPosition)
   $commands = @('hash','compare','manifest','verify','duplicates','diff','completion','man')
   $common = @('-h','--help','-V','--version','-q','--quiet','-v','--verbose','--no-color')
-  $data = @('--json','-a','--algorithm','--progress')
-  $before = @($commandAst.CommandElements | Where-Object { $_.Extent.EndOffset -lt $cursorPosition - $wordToComplete.Length })
-  $words = @($before | ForEach-Object { $_.Extent.Text.Trim("'", '"') })
-  $cmd = $null; $skip = $false; $ended = $false
-  for ($i = 1; $i -lt $words.Count; $i++) {
-    $w = $words[$i]
-    if ($skip) { $skip = $false; continue }
-    if ($w -eq '--') { $ended = $true; break }
-    if ($w -in @('-a','--algorithm','--files-from','--files0-from','--root','--exclude')) { $skip = $true; continue }
-    if (-not $cmd -and $w -in $commands) { $cmd = $w }
+  $valueOptions = @('-a','--algorithm','--files-from','--files0-from','--root','--exclude')
+  # 以 AST 的实际范围定位当前词，不能用完整词长度推算行中光标。
+  $elements = @($commandAst.CommandElements | Select-Object -Skip 1)
+  $current = $elements | Where-Object { $_.Extent.StartOffset -lt $cursorPosition -and $_.Extent.EndOffset -ge $cursorPosition } | Select-Object -First 1
+  $start = $cursorPosition
+  if ($current) {
+    $start = $current.Extent.StartOffset
+    $wordToComplete = $current.Extent.Text.Substring(0, $cursorPosition - $start)
   }
-  $prev = if ($words.Count) { $words[-1] } else { '' }
-  $choices = @(); $attached = ''; $value = $wordToComplete
-  if (-not $ended) {
-    if ($wordToComplete -match '^(--algorithm=|-a)(.+)$') {
-      $attached = $Matches[1]; $value = $Matches[2]
-      $choices = @('md5','sha1','sha256','sha512','blake3')
+  $words = @($elements | Where-Object { $_.Extent.EndOffset -le $start } | ForEach-Object {
+    if ($_ -is [Management.Automation.Language.StringConstantExpressionAst]) { $_.Value } else { $_.Extent.Text }
+  })
+  $cmd = ''; $pending = ''; $ended = $false; $shellSeen = $false
+  foreach ($w in $words) {
+    if ($pending) { $pending = ''; continue }
+    if ($ended) { $shellSeen = $true; continue }
+    if ($w -ceq '--') { $ended = $true; continue }
+    if ($w -cin $valueOptions) { $pending = $w; continue }
+    if ($w.StartsWith('-')) { continue }
+    if (-not $cmd) { $cmd = $w } else { $shellSeen = $true }
+  }
+  $choices = @(); $attached = ''; $value = $wordToComplete; $paths = $false
+  $tokens = $null; $errors = $null
+  $parsed = [Management.Automation.Language.Parser]::ParseInput('hashx ' + $value, [ref]$tokens, [ref]$errors)
+  $literalCommand = $parsed.Find({ param($node) $node -is [Management.Automation.Language.CommandAst] }, $true)
+  if ($literalCommand -and $literalCommand.CommandElements.Count -eq 2) {
+    $literal = $literalCommand.CommandElements[1]
+    if ($literal -is [Management.Automation.Language.StringConstantExpressionAst] -or
+        $literal -is [Management.Automation.Language.ExpandableStringExpressionAst]) { $value = $literal.Value }
+  }
+  if (-not $ended -and -not $pending) {
+    if ($value -cmatch '(?s)^(--algorithm|--files-from|--files0-from|--root|--exclude)=(.*)$') {
+      $pending = $Matches[1]; $attached = $pending + '='; $value = $Matches[2]
+    } elseif ($value -cmatch '^-a(.+)$') {
+      $pending = '-a'; $attached = '-a'; $value = $Matches[1]
     }
-    elseif ($prev -in @('-a','--algorithm')) { $choices = @('md5','sha1','sha256','sha512','blake3') }
-    elseif ($cmd -eq 'completion') { $choices = @('bash','zsh','pwsh') + $common }
-    elseif ($wordToComplete.StartsWith('-')) {
-      $choices = $common
-      if ($cmd -notin @('completion','man')) { $choices += $data[0..2] }
-      if ($cmd -and $cmd -notin @('completion','man')) { $choices += '--progress' }
-      switch ($cmd) {
-        hash { $choices += @('--files-from','--files0-from') }
-        compare { $choices += '--fast' }
-        manifest { $choices += @('-L','--follow','--exclude') }
-        verify { $choices += @('--root','--strict','--exclude') }
-        duplicates { $choices += @('--quick','--exclude') }
-        diff { $choices += '--exclude' }
+  }
+  if ($pending) {
+    if ($cmd -cnotin @('completion','man')) {
+      switch -CaseSensitive ($pending) {
+        { $_ -cin @('-a','--algorithm') } { $choices = @('md5','sha1','sha256','sha512','blake3') }
+        { $_ -cin @('--root','--files-from','--files0-from') } { $paths = $true }
       }
     }
-    elseif (-not $cmd -and $prev -notin @('--files-from','--files0-from','--root','--exclude')) { $choices = $commands }
-    elseif ($cmd -eq 'man') { return }
-  }
-  if ($choices.Count -gt 0) {
-    $choices | Where-Object { $_.StartsWith($value, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {
-      [System.Management.Automation.CompletionResult]::new($attached + $_, $_, 'ParameterValue', $_)
+  } elseif (-not $ended -and $value.StartsWith('-')) {
+    $choices = $common
+    if ($cmd -cnotin @('completion','man')) { $choices += @('--json','-a','--algorithm') }
+    if ($cmd -cin @('hash','compare','manifest','verify','duplicates','diff')) { $choices += '--progress' }
+    switch -CaseSensitive ($cmd) {
+      hash { $choices += @('--files-from','--files0-from') }
+      compare { $choices += '--fast' }
+      manifest { $choices += @('-L','--follow','--exclude') }
+      verify { $choices += @('--root','--strict','--exclude') }
+      duplicates { $choices += @('--quick','--exclude') }
+      diff { $choices += '--exclude' }
     }
-    return
-  }
-  $prefix = $wordToComplete.Trim("'", '"')
-  $parent = if ($prefix) { Split-Path -Path $prefix -Parent } else { '.' }
-  if (-not $parent) { $parent = '.' }
-  $leaf = if ($prefix) { Split-Path -Path $prefix -Leaf } else { '' }
-  Get-ChildItem -LiteralPath $parent -ErrorAction SilentlyContinue | Where-Object { $_.Name.StartsWith($leaf, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object {
-    $path = if ($parent -eq '.') { $_.Name } else { Join-Path $parent $_.Name }
-    if ($_.PSIsContainer) { $path += [IO.Path]::DirectorySeparatorChar }
-    $quoted = "'" + $path.Replace("'", "''") + "'"
-    [System.Management.Automation.CompletionResult]::new($quoted, $_.Name, 'ProviderItem', $path)
-  }
+  } elseif ($cmd -ceq 'completion') {
+    if (-not $shellSeen) { $choices = @('bash','zsh','pwsh') }
+  } elseif ($cmd -ceq 'man') {
+    $choices = @()
+  } elseif (-not $cmd -and -not $ended) {
+    $choices = $commands
+  } else { $paths = $true }
+  $results = @(
+    $comparison = if ($pending -cin @('-a','--algorithm')) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    foreach ($choice in $choices) {
+      if ($choice.StartsWith($value, $comparison)) {
+        [Management.Automation.CompletionResult]::new($attached + $choice, $choice, 'ParameterValue', $choice)
+      }
+    }
+    if ($paths) {
+      $prefix = $value
+      # 仅 ~/ 或 ~\ 前缀使用家目录；其余内容按文件系统字面值处理。
+      if ($prefix -eq '~') { $prefix = $HOME + [IO.Path]::DirectorySeparatorChar }
+      elseif ($prefix.StartsWith('~/') -or $prefix.StartsWith('~\')) { $prefix = $HOME + $prefix.Substring(1) }
+      $separator = $prefix.LastIndexOf('/')
+      if ([IO.Path]::DirectorySeparatorChar -eq '\') { $separator = [Math]::Max($separator, $prefix.LastIndexOf('\')) }
+      $parent = if ($separator -ge 0) { $prefix.Substring(0, $separator + 1) } else { '.' }
+      $leaf = $prefix.Substring($separator + 1)
+      $comparison = if ([IO.Path]::DirectorySeparatorChar -eq '\') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+      Get-ChildItem -LiteralPath $parent -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name.StartsWith($leaf, $comparison) } | ForEach-Object {
+        $path = if ($separator -ge 0) { $parent + $_.Name } else { $_.Name }
+        if ($_.PSIsContainer) { $path += [IO.Path]::DirectorySeparatorChar }
+        # 整个参数单引号包裹，等号附着值也不执行插值，嵌入单引号加倍。
+        $quoted = "'" + ($attached + $path).Replace("'", "''") + "'"
+        [Management.Automation.CompletionResult]::new($quoted, $_.Name, 'ProviderItem', $path)
+      }
+    }
+  )
+  if ($results.Count) { $results; return }
+  # 原生 completer 零输出会触发 PowerShell 的文件兜底；用字面原词作无操作占位。
+  # 空词用空白（不插入新参数），非空词只改变引用，不改变参数字节。
+  $unchanged = if ($wordToComplete.Length) { "'" + ($attached + $value).Replace("'", "''") + "'" } else { ' ' }
+  [Management.Automation.CompletionResult]::new($unchanged, '(no matches)', 'Text', 'No matching hashx completion')
 })PWSH";
 
 constexpr std::string_view kMan = R"MAN(.SH NAME

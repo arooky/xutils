@@ -1,4 +1,6 @@
 #include "cli/help.hpp"
+#include "docs/artifacts.hpp"
+#include "version.hpp"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -538,12 +540,14 @@ TEST_CASE("静态工件进程 stdout 为 LF，stderr 为空") {
         const auto r = run_hashx({"completion", shell});
         REQUIRE(r.exit_code == 0);
         REQUIRE_FALSE(r.out.empty());
+        CHECK(r.out == hashx::docs::completion_script(shell));
         CHECK(r.out.back() == '\n');
         CHECK(r.out.find('\r') == std::string::npos);
         CHECK(r.err.empty());
     }
     const auto man = run_hashx({"man"});
     REQUIRE(man.exit_code == 0);
+    CHECK(man.out == hashx::docs::man_page());
     CHECK(man.out.starts_with(".TH HASHX 1"));
     CHECK(man.out.find(HASHX_VERSION) != std::string::npos);
     CHECK(man.out.find('\r') == std::string::npos);
@@ -569,7 +573,8 @@ TEST_CASE("hashx -V 输出当前版本") {
     CHECK(r.exit_code == 0);
     std::string out = r.out;
     out.erase(std::remove(out.begin(), out.end(), '\r'), out.end());
-    CHECK(out.find("hashx " HASHX_VERSION) != std::string::npos);
+    CHECK(out == std::string(hashx::kToolName) + " " + hashx::kToolVersion + "\n");
+    CHECK(r.err.empty());
 }
 
 TEST_CASE("--help 含 §2.7 示例与退出码") {

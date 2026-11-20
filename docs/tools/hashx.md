@@ -1,6 +1,6 @@
 # hashx — 文件哈希与目录清单工具
 
-> 状态：v0.12.0 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线首个工具）· 版本目标：0.12.0 · 日期：2026-11-16
+> 状态：v0.12.1 设计定稿（实现与验收中） · 技术栈：C++（CMake + vcpkg，C++ 线首个工具）· 版本目标：0.12.1 · 日期：2026-11-18
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版 file/compare，第二阶段 manifest/verify。v0.1 将两阶段合成最小可用集——**哈希与清单，只读**。v0.2 把 GNU 校验和 `verify` 与 `compare --fast` 升格为定稿。v0.3 把 `verify --strict` 升格为定稿。v0.4 把 `manifest --follow`/`-L` 从 §10 升格为本版定稿。v0.5 把 `duplicates` 从 §10 升格为本版定稿：按内容哈希聚合重复普通文件；可选 `--quick` 先按 size 分桶。v0.6 把 `diff` 从 §10 升格为本版定稿：按相对路径 + 内容哈希比较两棵目录树，报告 added / removed / changed。v0.7 把 `--algorithm blake3` 从 §10 升格为本版定稿：六子命令同一套算法旗标接受规范名 `blake3`；缺省仍 `sha256`。v0.7.1 是补丁：不新增 flag、不升 minor、不改依赖。JSON `hashx/manifest/v1` 的错误字段类型稳定返回退出码 3 / `invalid_manifest`，不让 nlohmann::json 异常穿透；`files[].path` 必须是非空相对路径，拒绝绝对路径与任何 `..` 分量。GNU 校验和清单仍允许绝对路径。v0.7.2 是补丁：不新增 flag、不升 minor、不改依赖。`inspect_path` 不再把 FIFO、socket、字符设备、块设备等非普通文件当成普通文件；直接路径与符号链接目标都必须是普通文件，否则 `hash`/`compare` 立即退出码 **3** / `invalid_input`，不打开。目录、普通文件、指向普通文件的符号链接行为不变。v0.7.3 是补丁：不新增 flag、不升 minor、不改依赖。`duplicates` 在按 size 分桶之前拒绝目录内指向非普通文件的符号链接（普通模式与 `--quick` 都记 `invalid_input`，退出码 **1**，不打开、不漏报）。无法列出目录时，顶层为 `permission_denied` / **5**，深层记入 `errors` 并退出码 **1**，不能成功返回空清单。不做写盘 `-o`、SHA-3/CRC/XOF、删除/硬链接去重写盘、把一侧同步到另一侧。不把 `--follow` 接到 `diff`/`duplicates`/`hash`/`compare`/`verify`。v0.8 把 `--exclude` / glob 从 §10 升格为定稿：只新增可重复 `--exclude <glob>`，匹配语义对齐 encx v0.4（复制实现，不抽共享库）。`manifest` / `duplicates` / `diff` 用它过滤遍历；`verify` 只能与 `--strict` 同用，且只过滤多余文件扫描。不改清单格式 `hashx/manifest/v1`，不做写盘 `-o`、`--files-from`。v0.9 把 `verify -` 升格为定稿：只有清单参数精确为 `-` 时，从 stdin 读取原始字节到 EOF，再走与文件相同的 JSON/GNU 解析和核对。v0.10 把路径列表升格为定稿：只给 `hash` 新增 `--files-from <list-file|->`，从严格 UTF-8 文本逐行读取要哈希的路径，整份读完并校验后才开始哈希，复用 `hash` 的逐条处理与退出码取最大值。v0.11 只给 `hash` 新增 `--files0-from <file|->`：同一套打开与逐条哈希，清单改为严格 UTF-8、NUL 分隔且必须以 NUL 结尾；不剥 BOM，CR/LF 与开头 U+FEFF 属于路径内容。跟随可访问符号链接读取清单时，目标目录不可搜索（EACCES）记为权限不足 **5**，不再误报 **4**。v0.11.1 是补丁：不新增 flag、不升 minor、不改依赖、不重做 NUL 清单。用法错误的 JSON `command` 取 CLI11 已识别的唯一子命令；尚未识别时为 `hashx`。不扫描 argv。退出码仍是 **2**，`result=null`，不进入业务回调、不读取文件。
 > CMake 根与 vcpkg.json 已落地（§7.1 / §9.3）；`scripts/smoke.ps1` 已纳入 hashx。`.github/workflows/release-cpp.yml` 以 `hashx-v*` 触发 win-x64 编译与 `--version`/`--help` 冒烟。六个数据子命令 `hash` / `compare` / `manifest` / `verify` / `duplicates` / `diff`，加上静态工件 `completion` / `man`，共八个子命令。
@@ -46,7 +46,8 @@ hashx <subcommand> [options] [args]
 | v0.10.0（已发布） | `hash --files-from <list-file\|->` | 路径清单每行一个路径（严格 UTF-8，可选 BOM，LF/CRLF），保序保重复，不 trim、不去引号、不展开。整份读完并校验后才哈希；清单级失败 `result=null`、人类轨只写 stderr。值精确为 `-` 时 stdin 是路径清单。与位置路径互斥、只能出现一次。只属于 `hash`。已发布 `hashx-v0.10.0`（本版不覆盖） |
 | v0.11.0（已发布） | `hash --files0-from <file\|->` | NUL 分隔的严格 UTF-8 路径清单，必须以 NUL 结尾。不 trim、不去 BOM；CR/LF 与开头 U+FEFF 属于路径内容。整份校验后才哈希；清单级失败 `result=null`。与位置路径、`--files-from` 互斥，只能出现一次，只属于 `hash`。可访问符号链接指向不可搜索目录中的清单时，两种清单入口都是 **5**。已发布 `hashx-v0.11.0`（本版不覆盖） |
 | v0.11.1（已发布） | 无新 flag | 用法错误（退出码 **2** / `usage_error`）的 JSON `command` 取 CLI11 已记入解析状态的唯一子命令；尚未识别子命令时为 `hashx`。不扫描 argv。`result=null`，不进入业务回调，不读取文件 |
-| **v0.12.0（本版）** | `completion bash\|zsh\|pwsh`、`man`；六个数据子命令 `--progress` | 静态工件 stdout 二进制 LF；进度仅 stderr TTY 且非 quiet，最多 10 Hz；不安装，不改结果字节（仅版本升级） |
+| v0.12.0（已交付） | `completion bash\|zsh\|pwsh`、`man`；六个数据子命令 `--progress` | 静态工件 stdout 二进制 LF；进度仅 stderr TTY 且非 quiet，最多 10 Hz；不安装，不改结果字节（仅版本升级） |
+| **v0.12.1（本版补丁）** | 无新命令或选项 | 补全区分选项值、命令、`--` 与光标位置，保持特殊路径字面安全；版本唯一源为 hashx 的 CMake 定义，缺定义拒绝编译；数据命令与 progress 不变 |
 | 后续（仅记录不实现） | 写盘 `-o`、空目录条目 | 见 §10 |
 
 v0.7 兼容：不传 `--algorithm blake3` 时，六子命令行为与 v0.6 一致（除 envelope `version` 升为 `0.7.0`）。`--follow` 仍仅 `manifest`，不接到 `diff`/`duplicates`/`hash`/`compare`/`verify`。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 测试。
@@ -69,6 +70,8 @@ v0.11.1 兼容：不新增 flag，不改 NUL 清单的解析、哈希、人类�
 
 v0.12 兼容：六个数据子命令的 stdout、JSON schema、错误语义、哈希与遍历顺序与 v0.11.1 一致，仅 envelope `version` 升为 `0.12.0`。`--progress` 仅改变 TTY stderr；非 TTY 或 `-q` 的 stderr 与不加时逐字节相同，既有 `-v`/`-vv` 语义不变。不新增依赖，不改根 CMake、workflow 或其它工具。
 
+v0.12.1 兼容：只修复静态补全上下文与过期版本 fallback，不改变六个数据命令、退出码、JSON 形状或 progress 契约，仅 envelope `version` 升为 `0.12.1`。原 v0.12.0 CMake 产物版本正确；旧 `version.hpp` 的 `0.11.1` fallback 不再保留，缺少 `HASHX_VERSION` 必须报编译错误，由 `apps/hashx/CMakeLists.txt` 唯一提供版本。
+
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
@@ -78,7 +81,7 @@ v0.12 兼容：六个数据子命令的 stdout、JSON schema、错误语义、�
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件大小与耗时；可叠加 `-vv` 追加已读字节（既有非动画诊断）。stdout 不受影响；与进度同用时先清行再写诊断 |
 | `--progress` | 六个数据子命令接受；opt-in 单行进度，仅 stderr TTY 且非 `-q`。可与 `--json` 同用，只影响 stderr；非 TTY 静默忽略 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅用于 `verify` 人类轨的 OK/FAILED 标签，无色时改为纯文本 `OK`/`FAILED`，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `hashx 0.12.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `hashx 0.12.1` |
 | `-a, --algorithm <name>` | 哈希算法：`md5` · `sha1` · `sha256`（默认）· `sha512` · `blake3`。大小写不敏感，只接受这些规范名（拒绝 `sha-256` / `blake-3` / `b3`）。JSON 与人类轨一律输出小写规范名。非法取值 → 退出码 **2**。`verify` 读 **JSON** 清单时以清单内 `algorithm` 为准；若同时传入本 flag 且与清单字面不一致 → 退出码 **2**。GNU 64 hex 与 `blake3` 的消歧见 §2.5 |
 
 **不提供 `--dry-run`**：hashx 是只读工具，无任何修改系统状态的操作（清单不写盘），故 `--dry-run` 无意义、不实现。
@@ -313,6 +316,10 @@ hashx diff samples/fixtures/tree samples/fixtures/tree
 - stdout 使用二进制模式，统一 LF、无 CR；不读业务文件、不写盘、不安装 shell profile 或 man-db。
 - 工件拒绝 `--json`、算法和数据选项（含 `--progress`）→ **2**；quiet/verbose/no-color 不改变静态文本。
 - 补全按命令覆盖全部八子命令及短/长 flag；算法值 `md5 sha1 sha256 sha512 blake3`，shell 值 `bash zsh pwsh`。文件名不能因空格或引号拆开。man 包含全部命令面、退出码表和示例。
+- v0.12.1：仅消费光标前的上下文；选项值优先于命令识别，即使值为 `completion` / `man` / `hash` 或以 `-` 开头，也不改变命令。已识别命令后的路径不重新识别为命令；`completion` 仅补一个 shell 参数，`man` 不补路径；未知枚举不回退文件候选。
+- `-a` / `--algorithm` 接受空前缀、分离值、`-ash`、`--algorithm=sh`；Bash 还处理默认 `COMP_WORDBREAKS` 将 `=` 分为独立词或值前缀的形态，只能由其所属选项决定值类型。`--root` / `--files-from` / `--files0-from` 为路径值，支持分离与等号附着；`--exclude` 为字面 glob 输入，不误荐命令、算法或路径。
+- 参数结束符 `--` 后不再解释选项（正在等待选项值时的 `--` 仍是该值）；数据命令补字面路径，工件命令仍按位置参数个数补全。通用展示选项只在未结束的选项上下文提供；工件命令不推荐数据选项。
+- 路径保留空格、单引号、换行、Unicode、`$`、反引号及通配符等字节；Bash 用带引号 glob 与数组保留候选，PowerShell 用字面路径枚举和单引号转义插入，不执行表达式、变量展开或命令替换。家目录只安全展开 `~/`（Bash 另支持账户数据库中的 `~user/`、`~+/`、`~-/`），不使用 eval，不读取 profile、不自动安装。zsh 采用原生补全接口处理引用和文件路径，审查相同的值/命令/结束符语义，未实跑时明确标注。
 
 ### 2.7.2 `--progress` — 只读哈希进度
 
@@ -575,7 +582,7 @@ hashx hash --progress samples/fixtures/tree/src/main.cpp
 | 10-63 | 工具自定义 | 暂无占用（v0.1 不占用自定义段） |
 | 124 | 超时 | 预留（v0.1 无超时控制，此码不会出现） |
 
-v0.12.0 实际可能出现的退出码：**0、1、2、3、4、5**（10–63 与 124 不出现）。命中 `--exclude` 本身不产生新退出码。`verify -`、`hash --files-from` 与 `hash --files0-from` 不新增退出码。用法错误的 JSON `command` 见 §4.1，不改变本表。
+v0.12.1 实际可能出现的退出码：**0、1、2、3、4、5**（10–63 与 124 不出现）。命中 `--exclude` 本身不产生新退出码。`verify -`、`hash --files-from` 与 `hash --files0-from` 不新增退出码。用法错误的 JSON `command` 见 §4.1，不改变本表。
 
 报错策略：
 
@@ -595,7 +602,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。成功�
 ```json
 {
   "tool": "hashx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "hash",
   "ok": true,
   "result": {
@@ -619,7 +626,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。成功�
 ```json
 {
   "tool": "hashx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "hash",
   "ok": false,
   "result": {
@@ -643,7 +650,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。成功�
 ```json
 {
   "tool": "hashx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "compare",
   "ok": false,
   "result": {
@@ -915,6 +922,13 @@ xutils-cpp/
 - 提交后 WSL 普通用户在 mktemp 新目录克隆本分支并比对 HEAD；生成 samples，以 `$HOME/vcpkg` 与 mise 构建 default、完整 ctest；Release 实跑 bash 工件（bash -n）、man（man/groff 可用则渲染，否则记录 skip）与终端临时文件进度。pipefail 开启，日志在仓库外。
 - diff --check 干净；任一必需门禁缺失则保留工作、停止集成。缺依赖不安装、不改环境；本次临时大文件用完删除。
 
+### 8.2.2 v0.12.1 补全维护回归与门禁
+
+- 真实 Bash / PowerShell：算法分离值、空值、短选项附着值、长选项等号值；Bash 的 `--root = sh` / `--files-from = sh` / `--files0-from = sh` 不得返回 sha 系列；错误枚举即使有同名前缀文件也不兜底。选项值恰好像命令、`--` 后负号路径、光标中间与后方文本、第二个 shell 位置参数、工件旗标隔离均有正反断言。
+- 自建路径夹具覆盖空格、单引号、换行、Unicode、美元符号、反引号、方括号、负号与等号；安全插入后仍为一个字面参数，不执行插值或命令替换。家目录/账户查询用隔离夹具，不访问真实秘密。Windows 不支持的换行文件名在真实 Linux shell 门禁补验。
+- 实现阶段允许从源码提取静态脚本轻量运行全部上下文用例；该结果不等同实际二进制验收。Windows / Linux 均需新 Debug 完整构建与 CTest、独立 Release 完整构建与 CTest、实际产物 version/help/man/三份补全逐字对照与 hashx smoke（零 SKIP）。Linux 用指定提交的唯一 clone、普通用户；zsh 无环境则只做静态与导出对照，明确未运行，不安装依赖。
+- MSVC 使用独立短路径缓存，核实 showIncludes 前缀、非空头依赖与实际导出字节，不复用失效旧 Debug 工件。日志绑定提交、平台、命令、退出码与产物 SHA256。
+
 ### 8.3 跨平台显式用例
 
 - Windows `/` 与 `\` 都能打开同一文件，摘要相同。
@@ -951,7 +965,7 @@ xutils-cpp/
 - 目标：`win-x64` 优先，其次 `linux-x64`，`osx-arm64` 按需（conventions §7）。
 - **C++ 不交叉编译作为发布手段**：须在对应平台编译。交叉编译成功 ≠ 该平台运行验证通过（AGENTS 铁律）。
 - .NET Native AOT 规则（§9）不适用；无 IL 警告、无源生成 JSON。
-- `-V/--version` 输出 `hashx 0.12.0`。独立附注标签 `hashx-v0.12.0`；不覆盖 `hashx-v0.11.1`。不覆盖已有标签 `hashx-v0.1.1` / `hashx-v0.2.0` / `hashx-v0.3.0` / `hashx-v0.4.0` / `hashx-v0.5.0` / `hashx-v0.6.0` / `hashx-v0.7.0` / `hashx-v0.7.1` / `hashx-v0.7.2` / `hashx-v0.7.3` / `hashx-v0.8.0` / `hashx-v0.9.0` / `hashx-v0.10.0` / `hashx-v0.11.0`。
+- `-V/--version` 输出 `hashx 0.12.1`。目标独立附注标签 `hashx-v0.12.1`，仅在必需检查通过后创建；不覆盖 `hashx-v0.12.0` / `hashx-v0.11.1`。不覆盖已有标签 `hashx-v0.1.1` / `hashx-v0.2.0` / `hashx-v0.3.0` / `hashx-v0.4.0` / `hashx-v0.5.0` / `hashx-v0.6.0` / `hashx-v0.7.0` / `hashx-v0.7.1` / `hashx-v0.7.2` / `hashx-v0.7.3` / `hashx-v0.8.0` / `hashx-v0.9.0` / `hashx-v0.10.0` / `hashx-v0.11.0`。
 
 | 目标 | 产物命名 |
 |------|----------|
