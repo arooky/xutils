@@ -47,7 +47,7 @@ internal static class ShowRuntime
         }
     }
 
-    private static bool ExecutionOptionSpecified(ParseResult parseResult, GlobalOptions globals, ToolOptions tools)
+    internal static bool ExecutionOptionSpecified(ParseResult parseResult, GlobalOptions globals, ToolOptions tools)
         => Specified(parseResult, tools.Timeout)
            || Specified(parseResult, tools.OutDir)
            || Specified(parseResult, tools.Tee)

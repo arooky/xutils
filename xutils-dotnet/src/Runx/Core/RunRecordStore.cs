@@ -60,122 +60,109 @@ internal static class RunRecordStore
     /// <summary>读取记录目录并还原报告。可选尾段从已存文件有界 seek，不把整文件读入内存。</summary>
     internal static RunReport Load(string dir, int? tailBytes)
     {
-        string full = ResolveDirectory(dir);
-        string recordPath = Path.Combine(full, RunRecord.FileName);
-        if (!File.Exists(recordPath))
-        {
-            throw Directory.Exists(recordPath)
-                ? RunxException.InvalidRecord("run.json 不是合法的 runx 记录")
-                : RunxException.RecordNotFound(recordPath);
-        }
-
-        RunReport report = RunRecord.Parse(ReadText(recordPath));
-        EnsureSize(Path.Combine(full, "stdout"), report.StdoutBytes, "stdout");
-        EnsureSize(Path.Combine(full, "stderr"), report.StderrBytes, "stderr");
         if (tailBytes is not int limit)
         {
+            string full = ResolvePath(dir);
+            RunReport report = ReadRecord(Path.Combine(full, RunRecord.FileName));
+            CheckSize(CaptureLength(full, "stdout"), report.StdoutBytes);
+            CheckSize(CaptureLength(full, "stderr"), report.StderrBytes);
             return report;
         }
-
-        return report with
-        {
-            TailBytes = limit,
-            StdoutTail = ReadTail(Path.Combine(full, "stdout"), report.StdoutBytes, limit),
-            StderrTail = ReadTail(Path.Combine(full, "stderr"), report.StderrBytes, limit),
-        };
+        return WithCaptures(dir, strict: false, (_, report, stdout, stderr) => report with
+            {
+                TailBytes = limit,
+                StdoutTail = TailSegment.From(TailCapture.Read(stdout, limit), report.StdoutBytes, limit),
+                StderrTail = TailSegment.From(TailCapture.Read(stderr, limit), report.StderrBytes, limit),
+            });
     }
 
-    private static string ResolveDirectory(string dir)
+    internal static T WithCaptures<T>(string dir, bool strict, Func<string, RunReport, Stream, Stream, T> read)
     {
-        string full;
+        string full = ResolvePath(dir);
         try
         {
-            full = Path.GetFullPath(dir);
+            RunReport report = ReadRecord(Path.Combine(full, RunRecord.FileName), strict);
+            using var stdout = OpenCapture(full, "stdout", strict);
+            using var stderr = OpenCapture(full, "stderr", strict);
+            void Validate()
+            {
+                CheckSize(stdout.Length, report.StdoutBytes);
+                CheckSize(stderr.Length, report.StderrBytes);
+            }
+            Validate();
+            T result = read(full, report, stdout, stderr);
+            Validate();
+            return result;
+        }
+        catch (EndOfStreamException)
+        {
+            throw RunxException.InvalidRecord("记录读取期间被截断");
+        }
+        catch (UnauthorizedAccessException)
+        {
+            throw RunxException.PermissionDenied(full);
+        }
+    }
+
+    private static string ResolvePath(string dir)
+    {
+        try
+        {
+            string full = Path.GetFullPath(dir);
+            if (File.Exists(full)) throw RunxException.InvalidRecord("记录路径不是目录");
+            return full;
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
         {
-            throw RunxException.InvalidRecord("invalid record path");
-        }
-
-        if (Directory.Exists(full))
-        {
-            return full;
-        }
-
-        throw File.Exists(full)
-            ? RunxException.InvalidRecord("record path is not a directory")
-            : RunxException.RecordNotFound(dir);
-    }
-
-    private static string ReadText(string path)
-    {
-        try
-        {
-            var info = new FileInfo(path);
-            if (info.Length > RunRecord.MaxBytes)
-            {
-                throw RunxException.InvalidRecord("run.json 不是合法的 runx 记录");
-            }
-
-            return File.ReadAllText(path, Encoding.UTF8);
-        }
-        catch (RunxException)
-        {
-            throw;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            throw RunxException.PermissionDenied(path);
-        }
-        catch (IOException)
-        {
-            throw RunxException.PermissionDenied(path);
+            throw RunxException.InvalidRecord("记录目录路径无效");
         }
     }
 
-    private static void EnsureSize(string path, long expected, string name)
+    private static void CheckSize(long actual, long expected)
     {
-        try
+        if (actual != expected) throw RunxException.InvalidRecord("捕获文件长度与记录不符");
+    }
+
+    private static long CaptureLength(string full, string name)
+    {
+        try { return new FileInfo(Path.Combine(full, name)).Length; }
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            var info = new FileInfo(path);
-            if (!info.Exists || info.Length != expected)
-            {
-                throw RunxException.InvalidRecord($"record {name} is missing or its size does not match run.json");
-            }
-        }
-        catch (RunxException)
-        {
-            throw;
-        }
-        catch (UnauthorizedAccessException)
-        {
-            throw RunxException.PermissionDenied(path);
-        }
-        catch (IOException)
-        {
-            throw RunxException.PermissionDenied(path);
+            throw RunxException.InvalidRecord("缺少捕获文件");
         }
     }
 
-    private static TailSegment ReadTail(string path, long totalBytes, int limit)
+    private static RunReport ReadRecord(string path, bool strict = false)
     {
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            byte[] tail = TailCapture.Read(stream, limit);
-            return TailSegment.From(tail, totalBytes, limit);
+            if (Directory.Exists(path)) throw RunxException.InvalidRecord("run.json 必须为文件");
+            using var stream = RecordInput.Open(path, strict);
+            long length = stream.Length;
+            if (length > RunRecord.MaxBytes) throw RunxException.InvalidRecord("run.json 超过记录大小限制");
+            byte[] bytes = new byte[(int)length];
+            stream.ReadExactly(bytes);
+            if (stream.Length != length) throw RunxException.InvalidRecord("run.json 长度发生变化");
+            using var reader = new StreamReader(new MemoryStream(bytes), Encoding.UTF8, true);
+            return RunRecord.Parse(reader.ReadToEnd());
         }
-        catch (FileNotFoundException)
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            throw RunxException.InvalidRecord("record stdout/stderr size does not match run.json");
+            throw RunxException.RecordNotFound(path);
         }
-        catch (UnauthorizedAccessException)
+    }
+
+    private static FileStream OpenCapture(string full, string name, bool strict)
+    {
+        string path = Path.Combine(full, name);
+        try
         {
-            throw RunxException.PermissionDenied(path);
+            if (Directory.Exists(path)) throw RunxException.InvalidRecord("捕获路径必须为文件");
+            return RecordInput.Open(path, strict);
         }
-        catch (IOException)
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
-            throw RunxException.PermissionDenied(path);
+            throw RunxException.InvalidRecord("缺少捕获文件");
         }
     }
 

@@ -31,7 +31,7 @@ internal static class RootCommand
           runx --tail-bytes 256 --json -- dotnet --version
           runx --tail-bytes 256 -- dotnet --version
         """
-        + ShowCommand.Examples
+        + "\n" + ShowCommand.Examples + OutputCommand.Examples
         + """
 
         --out 会写入 run.json。argv 原样记录，可能含秘密；记录不含环境变量值，也不含尾段。
@@ -90,6 +90,8 @@ internal static class RootCommand
         ToolOptions attachedTools = new(timeoutOption, outOption, teeOption, envOption, tailOption);
         tools = attachedTools;
         root.Subcommands.Add(ShowCommand.Build(attached, attachedTools, hadSeparator));
+
+        root.Subcommands.Add(OutputCommand.Build(attached, attachedTools, hadSeparator));
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {

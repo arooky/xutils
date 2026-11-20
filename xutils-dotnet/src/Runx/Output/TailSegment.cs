@@ -25,15 +25,15 @@ internal sealed record TailSegment(string Base64, int Bytes, bool Truncated, str
     /// </summary>
     internal string ToPreview()
     {
-        var sb = new StringBuilder(Text.Length + (Truncated ? 12 : 0));
-        foreach (Rune rune in Text.EnumerateRunes())
+        return Escape(Text) + (Truncated ? " [truncated]" : "");
+    }
+
+    internal static string Escape(string text)
+    {
+        var sb = new StringBuilder(text.Length);
+        foreach (Rune rune in text.EnumerateRunes())
         {
             AppendEscaped(sb, rune);
-        }
-
-        if (Truncated)
-        {
-            sb.Append(" [truncated]");
         }
 
         return sb.ToString();

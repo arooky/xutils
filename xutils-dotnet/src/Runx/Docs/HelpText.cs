@@ -12,11 +12,11 @@ internal static class HelpText
     /// <summary>退出码表（conventions §2；runx 无自定义码段）。</summary>
         internal const string ExitCodeTable = """
         退出码:
-          0    成功（子进程退出码 0，或 --dry-run；show 记录有效也是 0）
-          1    子进程非 0（不透传真实码）或 Ctrl+C 取消
+          0    成功（子进程退出码 0，或 --dry-run；show / output 读取成功也是 0）
+          1    子进程非 0（不透传真实码）、Ctrl+C 取消或输出 I/O 失败
           2    用法错误
-          3    输入无效（--timeout / --out / --tail-bytes / 记录损坏）
-          4    可执行文件不存在，或 show 的目录 / run.json 不存在
+          3    输入无效（--timeout / --out / --tail-bytes / 输出流或范围 / 记录损坏）
+          4    可执行文件不存在，或记录目录 / run.json 不存在
           5    权限不足
           124  超时（show 不透传 124）
         """;

@@ -30,6 +30,16 @@ public static class Program
         }
         if (parseResult.Errors.Count > 0)
         {
+            if (parseResult.CommandResult.Command.Name == "output")
+            {
+                var usage = RunxException.Usage("output 参数有误，请查看 runx output --help");
+                bool binary = runxArgs.Any(arg => arg == "--raw" || arg.StartsWith("--raw=", StringComparison.Ordinal));
+                if (!binary && parseResult.GetValue(globals.Json))
+                    return RawStdout.WriteText(JsonOut.FailEnvelope(usage, "output") + "\n", usage.ExitCode);
+                else
+                    Console.Error.WriteLine(usage.Message);
+                return usage.ExitCode;
+            }
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
             foreach (ParseError error in parseResult.Errors)
             {

@@ -20,6 +20,13 @@ internal sealed class RunxHelpAction(HelpAction inner) : SynchronousCommandLineA
 {
     public override int Invoke(ParseResult parseResult)
     {
+        if (parseResult.CommandResult.Command.Name == "output")
+        {
+            Console.WriteLine(OutputCommand.Help);
+            Console.WriteLine(OutputCommand.Examples);
+            Console.WriteLine(HelpText.ExitCodeTable);
+            return ExitCodes.Ok;
+        }
         inner.Invoke(parseResult);
         Console.WriteLine(HelpText.Extra);
         return ExitCodes.Ok;

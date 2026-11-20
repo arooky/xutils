@@ -27,6 +27,7 @@ internal sealed record EnvelopeDto(
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
+[JsonSerializable(typeof(OutputEnvelope))]
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(RunRecordDto))]
 [JsonSerializable(typeof(RunRecordFileDto))]
@@ -41,7 +42,7 @@ internal sealed partial class RunxJsonContext : JsonSerializerContext;
 internal static class JsonOut
 {
     internal const string ToolName = "runx";
-    internal const string ToolVersion = "0.5.0";
+    internal const string ToolVersion = "0.6.0";
     internal const string ShowCommandName = "show";
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
@@ -78,6 +79,10 @@ internal static class JsonOut
     internal static string FailEnvelope(RunxException error, string? command = null)
         => Serialize(new EnvelopeDto(
             ToolName, ToolVersion, command ?? ToolName, Ok: false, Result: null, new ErrorDto(error.Code, error.Message)));
+
+    internal static string Output(OutputSlice result)
+        => JsonSerializer.Serialize(new OutputEnvelope(ToolName, ToolVersion, "output", true, result, null),
+            (JsonTypeInfo<OutputEnvelope>)Options.GetTypeInfo(typeof(OutputEnvelope)));
 
     private static string Serialize(EnvelopeDto envelope)
         => JsonSerializer.Serialize(envelope, (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto)));

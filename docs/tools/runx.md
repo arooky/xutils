@@ -1,7 +1,21 @@
 # runx — 跑一条命令并报告退出码、耗时与输出体积
 
-> 状态：v0.5.0 定稿 · 技术栈：C#/.NET · 版本目标：0.5.0 · 修订：2026-11-01
+> 状态：v0.6.0 设计定稿 · 技术栈：C#/.NET · 版本目标：0.6.0 · 修订：2026-11-20
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+## v0.6.0 历史输出
+
+`runx output <dir> [--stream stdout|stderr] [--offset N] [--limit N] [--raw] [--json] [-q] [-v] [--no-color]`
+
+只读指定目录内的 v1 run.json、stdout 和 stderr，沿用记录解析与两路长度校验。历史失败、超时或取消均可成功读取，返回 0。记录中的命令、路径与环境不作为操作指令。默认选 stdout，两路的结果都写到本工具 stdout。offset 默认 0，允许 0..Int64.MaxValue。预览 limit 默认 4096，显式 limit 限 1..1048576。数值仅接受 ASCII 十进制，无效或溢出返回 invalid_range/3。空文件、偏移等于或超过 EOF 均成功返回空范围。未知流返回 invalid_stream/3。
+
+人类轨与 JSON 共用范围结果。标准 envelope 的 command 为 output，result 包含 record_dir（实际目录绝对路径）、stream、total_bytes、offset（请求值）、bytes（实际数）、truncated（返回范围之后还有字节）、base64 与 text。按字节截取后以 UTF-8 替换解码，人类轨转义控制字符和反斜杠，quiet 仅显示安全文本，verbose 可显示读取元数据。argv、捕获内容和 base64 均可能含秘密。
+
+raw 仅可输出到管道或重定向，省略 limit 时从 offset 流式导出至 EOF。保留所有原始字节，无 BOM、换行或 envelope。raw 与 JSON 或终端 stdout 冲突，退出 2。中途失败仅在 stderr 诊断，已输出字节无法回滚。预览内存随 limit 有界，raw 使用固定缓冲。output 拒绝链接子项。长度校验无法保证原子快照或认证内容完整性。
+
+缺参数、重复单值选项、未知选项、执行分隔符及 --timeout、--tee、--env、--out、--dry-run、--tail-bytes 返回 2，在访问记录前检查。根命令 -- 之后仍按执行 argv 处理。缺记录 record_not_found/4，记录损坏、版本不支持或捕获缺失、长度变化 invalid_record/3，权限不足 permission_denied/5，其他输出 I/O 失败 output_io/1。保留旧执行、show 与 tail 契约。不重跑，不修改或迁移记录，不还原双流交错顺序，不新增索引、打包、脱敏或资源观测。
+
+先用 `runx --out runx-out -- dotnet --version` 创建记录，再使用 `runx output runx-out --stream stdout --offset 0 --limit 4 --json` 或 `runx output runx-out --stream stderr -q`。
+
 > 分期依据：v0.2 已发布（`--tee`）。v0.3 已发布（`--env`）。v0.3.1 已发布（超大 `--timeout` 收成 `invalid_duration`）。v0.4.0 已发布（显式 `--tail-bytes` 把已捕获末尾原字节放进同一次 `RunReport`）。**v0.5.0 只做「这一次执行」的落盘记录与离线查看**：使用 `--out <dir>` 且子进程已经启动、进入报告阶段时，在 stdout/stderr 刷盘之后再写 `<dir>/run.json`；`runx show <dir>` 从该目录还原同一份 `RunReport`，可选 `--tail-bytes` 从已存文件有界读取尾段。show 不启动进程，不是 replay，也不是重跑。不传 `--out` 时，除版本号外执行路径与 v0.4.0 相同。不改 timex / retryx / envx。
 
 ## 1. 一句话定位
@@ -73,7 +87,7 @@ runx show <dir> [--tail-bytes N] [--json] [-q] [-v] [--no-color]
 | v0.3（已发布） | `--env`：把子进程将继承的进程环境块快照进同一 result（键值字典，键 Ordinal 升序）；缺省不加则 JSON 形状与 v0.2 兼容 | 已发布 `runx-v0.3.0`（本版不覆盖）；当时 envelope `version` 为 `0.3.0` |
 | v0.3.1（已发布） | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--timeout` 视为非法时长（`invalid_duration` / 退出码 3） | 已发布 `runx-v0.3.1`（本版不覆盖）；正时长规则不变 |
 | v0.4.0（已发布） | `--tail-bytes N`：显式把每一路捕获的末尾至多 N 个原始字节放进同一报告 | 已发布 `runx-v0.4.0`。不覆盖 `runx-v0.3.1` |
-| **v0.5.0（本版）** | `--out` 额外写 `run.json`；只读子命令 `show` 离线还原同一份 `RunReport` | 见 §2.1 / §2.5 / §4。执行路径的退出码与输出形状不变，仅 envelope 与 `-V` 为 `0.5.0`。不覆盖 `runx-v0.4.0` |
+| **v0.5.0（历史版本）** | `--out` 额外写 `run.json`；只读子命令 `show` 离线还原同一份 `RunReport` | 见 §2.1 / §2.5 / §4。执行路径的退出码与输出形状不变，仅 envelope 与 `-V` 为 `0.5.0`。不覆盖 `runx-v0.4.0` |
 | 后续（仅记录不实现） | 进程树/资源、replay / pack zip / 网络溯源、日志归档、按记录重跑、历史索引 | 见 §6 |
 
 v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` 行为与 v0.2 相同（v0.3.0 的 envelope `version` 为 `0.3.0`）。`--json` 无 `--env` 时 **省略** `result.env`。v0.3.1 兼容：命令面、退出码与 `result` 字段与 v0.3.0 相同，仅 envelope `version` 为 `0.3.1`。v0.4.0 兼容：不传 `--tail-bytes` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` / `--env` 行为与 v0.3.1 相同，仅 envelope `version` 与 `-V` 为 `0.4.0`；`--json` **省略** `result.tail_bytes`、`result.stdout_tail`、`result.stderr_tail`。v0.5.0 兼容：不传 `--out` 时，执行路径与 v0.4.0 相同，仅版本号为 `0.5.0`。传 `--out` 时，stdout/stderr 文件规则不变，并额外写 `run.json`；终端上的人类轨 / `--json` **不**因此多出 `record_version`，也 **不**因落盘而删掉本次 `--env` / `--tail-bytes` 字段。本阶段不把 runx 做成 timex、envx、driftx、重跑器或飞行记录器。`--env` **不是**环境查询工具，也不是快照文件。`--tail-bytes` **不是**捕获上限，也不是脱敏。`show` **不是** replay。
@@ -86,7 +100,7 @@ v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--time
 | `-q, --quiet` | 只输出结果本身：一行子进程退出码（十进制）。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨追加 `command` / `argv` 原文，以及 `--out` 路径（若有）；若同时 `--env`，再追加环境块**键数量**（不打印键名或值）。说明性提示写 stderr |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.5.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.6.0`） |
 | `--dry-run` | 不 spawn、不写 `--out`（因此也不写 `run.json`）；报告将要执行的命令后退出 **0**（无 `--tee` 可转发的流）。与 `--env` 组合时仍快照将继承的环境块 |
 
 runx 会启动任意用户命令（子进程可改系统状态），且 `--out` 写文件系统，故提供 `--dry-run`。
@@ -248,14 +262,14 @@ runx show runx-out --json
 2. 子进程已经启动（`command_not_found` / 启动期 `permission_denied` 不写）；
 3. runx 进入报告阶段，包括子进程退出码 0、非 0、`--timeout` 导致的 124、以及取消。
 
-写入发生在 `<dir>/stdout` 与 `<dir>/stderr` 刷盘并关闭之后。`--dry-run` 不创建目录、不写任何文件。不传 `--out` 时不写记录，执行行为与 v0.4.0 相同（仅版本号为 `0.5.0`）。
+写入发生在 `<dir>/stdout` 与 `<dir>/stderr` 刷盘并关闭之后。`--dry-run` 不创建目录、不写任何文件。不传 `--out` 时不写记录，执行行为与 v0.4.0 相同（当前版本号为 `0.6.0`）。
 
 文件内容是与本次 `--json` **同一模型**的 envelope，并增加记录格式版本：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `tool` | string | 恒为 `runx` |
-| `version` | string | 写入时的工具版本（本版 `0.5.0`） |
+| `version` | string | 写入时的工具版本（本版 `0.6.0`） |
 | `command` | string | 恒为 `runx`（这是执行记录，不是 show 的输出） |
 | `record_version` | int | 记录格式版本，本版恒为 **1** |
 | `ok` | bool | 与当时 `--json` 相同：成功为 true；非 0、超时、取消为 false |
@@ -324,7 +338,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -349,7 +363,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -378,7 +392,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "runx",
   "ok": false,
   "result": {
@@ -406,7 +420,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "runx",
   "ok": false,
   "result": null,
@@ -422,7 +436,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "runx",
   "ok": true,
   "result": {
@@ -462,7 +476,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "command": "runx",
   "record_version": 1,
   "ok": true,
@@ -582,7 +596,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `runx.exe` |
 | `linux-x64` / `osx-arm64` | `runx` |
 
-体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
+体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.0`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
 
 ## 9. 实现与测试要点
 
@@ -626,7 +640,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
   - `runx -- show` 仍按执行路径找名为 show 的程序，不进入子命令
 - 交叉点（最小）：`scripts/smoke.ps1` 的 runx 段把版本断言升到 `0.5.0`，保留原有用例，并追加 `show` 往返以及退出码 4 与 3 的错误路径；`README.md` 只改 runx 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `runx-v*` 已覆盖，不改。不改 timex / retryx / envx，不改公共框架。
 
-## 10. v0.5.0 交付状态（本版）
+## 10. v0.5.0 历史交付状态
 
 - `--out` 在报告阶段额外写 `run.json`（`record_version` 1）。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.5.0`。`-V/--version` 输出 `runx 0.5.0`。
 - 新增只读子命令 `show`。执行路径 `runx [options] -- COMMAND` 的语义、退出码和输出形状不变，只升版本号。
