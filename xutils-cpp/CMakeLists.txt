@@ -1,7 +1,9 @@
 # xutils-cpp 孵化仓库根。hashx / headx / encx / proctree / watchfile / pidofx / ownx 已落地。
 # 交叉点：后合并者 rebase（docs/conventions.md §13.3）。
 cmake_minimum_required(VERSION 3.25)
+include(cmake/MsvcIncludes.cmake)
 project(xutils-cpp LANGUAGES CXX)
+xutils_configure_msvc_includes()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
