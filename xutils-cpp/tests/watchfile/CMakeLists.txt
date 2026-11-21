@@ -20,7 +20,7 @@ file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." WATCHFILE_REPO_ROOT)
 target_compile_definitions(watchfile_tests PRIVATE
   WATCHFILE_EXECUTABLE="$<TARGET_FILE:watchfile>"
   WATCHFILE_ARGV_ECHO="$<TARGET_FILE:watchfile_argv_echo>"
-  WATCHFILE_VERSION="0.8.0"
+  WATCHFILE_VERSION="0.8.1"
   WATCHFILE_REPO_ROOT="${WATCHFILE_REPO_ROOT}"
 )
 add_dependencies(watchfile_tests watchfile watchfile_argv_echo)

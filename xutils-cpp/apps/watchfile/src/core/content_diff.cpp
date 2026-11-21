@@ -340,11 +340,10 @@ std::optional<std::string> read_utf8_text(const std::filesystem::path& native) {
         return std::nullopt;
     }
 
-    std::ifstream in;
 #ifdef _WIN32
-    in.open(native.wstring(), std::ios::binary);
+    auto in = open_shared_binary_read(native);
 #else
-    in.open(native, std::ios::binary);
+    std::ifstream in(native, std::ios::binary);
 #endif
     if (!in) {
         return std::nullopt;
@@ -352,10 +351,16 @@ std::optional<std::string> read_utf8_text(const std::filesystem::path& native) {
     std::string buf;
     buf.resize(static_cast<std::size_t>(sz));
     if (sz > 0) {
+#ifdef _WIN32
+        if (std::fread(buf.data(), 1, buf.size(), in.get()) != buf.size() || std::ferror(in.get())) {
+            return std::nullopt;
+        }
+#else
         in.read(buf.data(), static_cast<std::streamsize>(sz));
         if (!in || in.gcount() != static_cast<std::streamsize>(sz)) {
             return std::nullopt;
         }
+#endif
     }
     if (!valid_utf8_text(buf)) {
         return std::nullopt;

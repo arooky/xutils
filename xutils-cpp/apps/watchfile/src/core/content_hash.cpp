@@ -37,11 +37,10 @@ std::optional<std::string> sha256_file(const std::filesystem::path& native) {
         return std::nullopt;
     }
 
-    std::ifstream in;
 #ifdef _WIN32
-    in.open(native.wstring(), std::ios::binary);
+    auto in = open_shared_binary_read(native);
 #else
-    in.open(native, std::ios::binary);
+    std::ifstream in(native, std::ios::binary);
 #endif
     if (!in) {
         return std::nullopt;
@@ -57,9 +56,17 @@ std::optional<std::string> sha256_file(const std::filesystem::path& native) {
     }
 
     std::array<char, 64 * 1024> buf{};
+#ifdef _WIN32
+    while (true) {
+        const auto n = std::fread(buf.data(), 1, buf.size(), in.get());
+        if (n == 0) {
+            break;
+        }
+#else
     while (in) {
         in.read(buf.data(), static_cast<std::streamsize>(buf.size()));
         const auto n = in.gcount();
+#endif
         if (n > 0) {
             if (EVP_DigestUpdate(ctx, buf.data(), static_cast<size_t>(n)) != 1) {
                 EVP_MD_CTX_free(ctx);
@@ -67,7 +74,11 @@ std::optional<std::string> sha256_file(const std::filesystem::path& native) {
             }
         }
     }
+#ifdef _WIN32
+    if (std::ferror(in.get())) {
+#else
     if (in.bad()) {
+#endif
         EVP_MD_CTX_free(ctx);
         return std::nullopt;
     }

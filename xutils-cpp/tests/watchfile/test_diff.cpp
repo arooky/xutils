@@ -1,4 +1,5 @@
 #include "core/content_diff.hpp"
+#include "core/content_hash.hpp"
 #include "core/event.hpp"
 #include "core/watch.hpp"
 
@@ -8,6 +9,17 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <memory>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace {
 
@@ -34,6 +46,89 @@ using watchfile::core::WatchConfig;
 using watchfile::core::kDiffOutputLimit;
 using watchfile::core::read_utf8_text;
 using watchfile::core::unified_diff;
+
+#ifdef _WIN32
+TEST_CASE("Windows DELETE-sharing rename keeps startup diff and hash") {
+    const auto dir = make_temp_dir();
+    const auto old_path = dir / "notes.log";
+    const auto new_path = dir / "notes.txt";
+    write_bin(old_path, "OLDLOG\n");
+    WatchConfig cfg;
+    cfg.watch_dir = dir;
+    DiffStore store;
+    store.seed(cfg);
+    REQUIRE(store.last.at("notes.log") == "OLDLOG\n");
+    write_bin(old_path, "NEWLOG\n");
+    const auto expected_hash = watchfile::core::sha256_file(old_path);
+    REQUIRE(expected_hash);
+    const HANDLE handle = CreateFileW(old_path.c_str(), DELETE,
+                                     FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(handle != INVALID_HANDLE_VALUE);
+    const std::unique_ptr<void, decltype(&CloseHandle)> hold(handle, CloseHandle);
+    std::error_code ec;
+    std::filesystem::rename(old_path, new_path, ec);
+    REQUIRE_FALSE(ec);
+    SUBCASE("UTF-8 reading") {
+        const auto text = read_utf8_text(new_path);
+        REQUIRE(text);
+        CHECK(*text == "NEWLOG\n");
+    }
+    SUBCASE("SHA-256 reading") {
+        const auto hash = watchfile::core::sha256_file(new_path);
+        REQUIRE(hash);
+        CHECK(hash == expected_hash);
+    }
+    SUBCASE("rename migrates startup snapshot") {
+        RawEvent event;
+        event.kind = EventKind::Renamed;
+        event.path = "notes.txt";
+        event.old_path = "notes.log";
+        const auto diff = store.capture(event, dir);
+        REQUIRE(diff);
+        CHECK(diff->text.find("-OLDLOG") != std::string::npos);
+        CHECK(diff->text.find("+NEWLOG") != std::string::npos);
+        CHECK_FALSE(store.last.contains("notes.log"));
+        CHECK(store.last.at("notes.txt") == "NEWLOG\n");
+    }
+}
+
+TEST_CASE("Windows exclusive handle still denies diff and hash reading") {
+    const auto dir = make_temp_dir();
+    const auto path = dir / "locked.txt";
+    write_bin(path, "private\n");
+    const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING,
+                                     FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(handle != INVALID_HANDLE_VALUE);
+    const std::unique_ptr<void, decltype(&CloseHandle)> hold(handle, CloseHandle);
+    CHECK_FALSE(read_utf8_text(path));
+    CHECK_FALSE(watchfile::core::sha256_file(path));
+}
+#endif
+
+TEST_CASE("binary reading preserves UTF-8 CRLF and source limits") {
+    const auto dir = make_temp_dir();
+    const auto path = dir / "text.txt";
+    const std::string text = "中文\r\nlast\n";
+    write_bin(path, text);
+    REQUIRE(read_utf8_text(path) == text);
+    write_bin(path, std::string{"\xf0\x28\x8c\x28", 4});
+    CHECK_FALSE(read_utf8_text(path));
+    const std::string limit(watchfile::core::kDiffSourceLimit, 'a');
+    write_bin(path, limit);
+    REQUIRE(read_utf8_text(path) == limit);
+    write_bin(path, limit + "a");
+    CHECK_FALSE(read_utf8_text(path));
+}
+
+TEST_CASE("SHA-256 reading crosses the 64 KiB buffer boundary") {
+    const auto dir = make_temp_dir();
+    const auto path = dir / "blocks.bin";
+    write_bin(path, std::string(65537, 'a'));
+    const auto hash = watchfile::core::sha256_file(path);
+    REQUIRE(hash);
+    CHECK(*hash == "008ffc88d3c96a9f307524eb361e47c5222a887fc45fa0c1fb8d429c5c23b430");
+}
 
 TEST_CASE("unified_diff 单行替换含 --- +++ @@") {
     const auto d = unified_diff("line1\nold\nline3\n", "line1\nCHANGED_LINE\nline3\n", "keep.txt");

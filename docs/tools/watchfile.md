@@ -1,6 +1,6 @@
 # watchfile — 监视本地文件/目录变化
 
-> 状态：v0.8.0 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.8.0 · 日期：2026-11-08
+> 状态：v0.8.1 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.8.1 · 日期：2026-11-21
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.5 已发布 `--hash`。v0.6 只做 **`--diff`**：对普通文本文件记住上一拍 UTF-8 正文，本拍输出有限 unified diff（`result.diff`，与人类轨同源一块）。输出硬上限 **4096 字节**，超出截断并设 `truncated=true`。二进制 / 无法当 UTF-8 解码 → **无 `diff` 字段**（不塞 hex）。目录事件、新建无旧内容、删除无新内容：**省略** `diff` / `truncated`（不写空对象、不写 null）。缺省不加 `--diff`，与 v0.5 兼容。可与 `--hash` / `--once` / `--timeout` 组合。不做完整 `.gitignore`、轮询降级、macOS FSEvents、git diff 全家桶、把整文件正文无上限打到 stdout。不改 encx / diffline / hashx。v0.6.1 不新增 flag、不升 minor、不改依赖：`--debounce` / `--timeout` 在 `std::stoull` 成功后若无法安全落入 `std::chrono::milliseconds::rep`（含 `ms` / `s` / `m` 换算），收成 `invalid_input` / 退出码 3。`0` / `0ms` / `0s` / `0m` 仍合法。v0.6.2 仍不新增 flag、不升 minor、不改依赖：Windows 按 CommandLineToArgvW 规则转义引号前与结束引号前的反斜杠，子进程 argv 与传入字节一致；Linux 用 CLOEXEC 管道上的 exec errno 区分启动失败与真实退出码，`waitpid` 遇 `EINTR` 重试，只在拿到该子进程状态后解码。成功启动后自行退出 126/127 仍保留 `then_exit_code`。保留 v0.6.1 的 duration 上限。不改 Ctrl+C 策略、timeout 范围、事件流，也不改 Windows 上成功 `CreateProcessW` 之后的退出码解释。v0.7.0 只新增可重复 **`--ext`**：按 basename 最后后缀做大小写敏感白名单，只过滤事件。`txt` 与 `.txt` 等价并精确去重。在 `--exclude` 之后、`--hash` / `--diff` / debounce 之前丢弃未命中事件；被滤事件不计 `count`、不触发 `--then` / `--once`、不延长防抖。`renamed` 任一侧命中即保留，但 `--exclude` 任一侧命中仍先排除。`overflow` / `watch_gone` 与 `--initial` 不受过滤。不新增 JSON 字段。不按后缀裁剪内核目录注册和目录 rename 维护；`--diff` 启动预读不变，`--ext` 不是读取隔离。不做完整 `.gitignore`、SkipDir、轮询降级、macOS FSEvents。v0.7.1 不新增 flag、不升 minor、不改依赖：`--ext` 与 `--exclude` 用 CLI11 `type_size(1)`、`allow_extra_args(false)` 与 `TakeAll`，每次恰好一个值且可重复；位置路径不再被向量选项吞掉。后缀白名单与 glob 语义不变。smoke 的 `--initial --then` 空闲命令在 Windows 用 `cmd.exe /c exit 0`，在 POSIX 用 `sh -c "exit 0"`，仍断言退出码 124。
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已接入 watchfile（§9.2）。不新增 vcpkg 依赖。平坦式 `watchfile [options] <path>` 已按本文契约实现。v0.8.0 新增显式 opt-in **`--poll <interval>`**（下限 **50ms**）：用 `std::filesystem` 快照对比作为监视后端，产出与原生后端相同的事件模型，并复用同一条过滤、防抖、`--hash`、`--diff`、`--then` 流水线。不传 `--poll` 时原生后端与事件流不变（envelope `version` 升为 `0.8.0`）。不自动降级。轮询不识别重命名（`deleted` + `created`），路径分隔符固定为 `/`。不做完整 `.gitignore`、macOS FSEvents。
@@ -50,7 +50,8 @@ JSON envelope 的 `command` 字段恒为工具名 `watchfile`（对齐 sizex / t
 | v0.6.2（已发布） | 无新 flag。Windows `--then` argv 按 CommandLineToArgvW 转义反斜杠；Linux 以 exec 失败通知区分启动失败与真实退出码，`EINTR` 只重试等待。成功启动后的 126/127 保留 `then_exit_code` | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.6.2`；保留 v0.6.1 duration 行为；不覆盖 `watchfile-v0.6.1` |
 | v0.7.0（已发布） | 可重复 `--ext <suffix>`：basename 最后后缀白名单，只过滤事件 | 缺省不加则与 v0.6.2 兼容（除 envelope `version`）；`txt` 与 `.txt` 精确去重；不做完整 `.gitignore` / SkipDir / 轮询 / macOS；标签 `watchfile-v0.7.0` |
 | v0.7.1（已发布） | 无新 flag。每次 `--ext` / `--exclude` 恰好一个值，重复仍追加；位置路径不再被吞掉。smoke 的 `--initial --then` 空闲命令按平台选择 | 不改后缀与 glob 语义；envelope 与 `-V` 为 `0.7.1`；标签 `watchfile-v0.7.1`；不覆盖 `watchfile-v0.7.0` |
-| **v0.8.0（本版）** | 显式 opt-in `--poll <interval>`：`std::filesystem` 快照对比后端，下限 50ms。`backend=poll`。重命名表现为 `deleted` + `created`。事件路径分隔符固定 `/` | 不传 `--poll` 时原生后端与 JSON 字段集合与 v0.7.1 相同（除 envelope `version`）；不自动降级；不做完整 `.gitignore` / macOS FSEvents；标签 `watchfile-v0.8.0`；不覆盖 `watchfile-v0.7.1` |
+| v0.8.0（已发布） | 显式 opt-in `--poll <interval>`：`std::filesystem` 快照对比后端，下限 50ms。`backend=poll`。重命名表现为 `deleted` + `created`。事件路径分隔符固定 `/` | 不传 `--poll` 时原生后端与 JSON 字段集合与 v0.7.1 相同（除 envelope `version`）；不自动降级；不做完整 `.gitignore` / macOS FSEvents；标签 `watchfile-v0.8.0`；不覆盖 `watchfile-v0.7.1` |
+| **v0.8.1（本版）** | Windows diff/hash 读取允许 READ/WRITE/DELETE 共享，避免 rename 通知到达时仍存续的 DELETE 句柄导致误拒读 | 不新增 flag；真实拒读仍省略 diff、hash 为 null；Linux 读取和 native/poll 语义不变；标签 `watchfile-v0.8.1`，不覆盖 `watchfile-v0.8.0` |
 | v0.9+（扩展，仅记录不实现） | 完整 `.gitignore`、macOS FSEvents | 见 §10 |
 
 v0.6 兼容说明：不传 `--diff` 时，监视范围、防抖、`--exclude`、`--initial`、`--then`、`--hash`、人类轨与 JSON `result` 字段与 v0.5 相同（envelope `version` 升为 `0.6.0`；`result` **不出现** `diff` / `truncated`）。后续扩展**不得**把 watchfile 做成 nodemon。
@@ -65,6 +66,8 @@ v0.7.1 兼容：命令面与 JSON 形状与 v0.7.0 一致（除 envelope `versio
 
 v0.8.0 兼容：不传 `--poll` 时，Windows 仍是 `read_directory_changes`、Linux 仍是 `inotify`，事件 kind、防抖、`--exclude` / `--ext` / `--hash` / `--diff` / `--initial` / `--then` 与 JSON `result` 字段集合与 v0.7.1 相同（envelope `version` 升为 `0.8.0`）。`--poll` 不新增 JSON 字段；使用它时 `backend` 为 `poll`。轮询路径分隔符固定 `/`，且不产出 `renamed`。不自动降级。保留 v0.7.1 测试。
 
+v0.8.1 兼容：仅 Windows `--diff` / `--hash` 文件打开改用允许 `FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE` 的原生句柄，交给 CRT 二进制流管理生命周期。rename 通知可能先于持有 DELETE 访问的句柄关闭；旧 `ifstream` 不共享删除会把允许读取的普通文件误判打开失败。命令面、退出码、JSON 字段集合（除 `version=0.8.1`）、过滤顺序、真正拒读/非文本的省略行为、256 KiB 源上限和4096字节输出上限均不变。Linux 文件读取、原生 rename 与显式 poll 的 deleted+created 均不变；不增加等待、重试或自动降级。确定性回归持有可共享 DELETE 句柄完成 rename 后分别检查正文、SHA-256 与相对启动快照的 diff，并用独占句柄验证真正拒读仍被保留；原 `--ext/--diff/rename` CLI 断言不放宽。
+
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
@@ -74,7 +77,7 @@ v0.8.0 兼容：不传 `--poll` 时，Windows 仍是 `read_directory_changes`、
 | `-v, --verbose` | 人类轨在行尾追加 `backend=<name> count=<n>`。可叠加 `-vv`：stderr 再写监视根、debounce、`recursive=0\|1`、`exclude=<n>`、`ext=<n>`、`hash=0\|1` 与 `diff=0\|1`；使用 `--poll` 时再追加 `poll=<ms>ms`。不传 `--poll` 时该行与 v0.7.1 相同。stdout 结果轨结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `kind` 词，无色时仍打印 kind 文本 |
 | `--dry-run` | 有 `--then` 时：仍监视并打印事件，stderr 写 `watchfile: would run: <argv>`，**不 spawn**。`--initial --dry-run` 同样只写 would-run，再进循环。无 `--then` 时为 no-op（监视本身只读） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.8.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `watchfile 0.8.1` |
 
 提供 `--dry-run` 的理由：`--then` 会启动用户命令、修改系统状态（conventions §1.2 / §12）。
 
@@ -341,7 +344,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "watchfile",
   "ok": true,
   "result": {
@@ -362,7 +365,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "watchfile",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "watchfile",
   "ok": false,
   "result": null,

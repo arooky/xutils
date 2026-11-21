@@ -8,11 +8,33 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <cstdint>
+#include <fcntl.h>
+#include <io.h>
 #endif
 
 namespace watchfile::core {
 
 #ifdef _WIN32
+std::unique_ptr<std::FILE, decltype(&std::fclose)> open_shared_binary_read(const std::filesystem::path& path) {
+    // rename 通知可早于 DELETE 句柄关闭；CRT ifstream 未共享删除，会误拒绝可读文件。
+    const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                                     nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) {
+        return {nullptr, std::fclose};
+    }
+    const int fd = _open_osfhandle(reinterpret_cast<std::intptr_t>(handle), _O_RDONLY | _O_BINARY);
+    if (fd < 0) {
+        CloseHandle(handle);
+        return {nullptr, std::fclose};
+    }
+    std::FILE* file = _fdopen(fd, "rb");
+    if (file == nullptr) {
+        _close(fd);
+    }
+    return {file, std::fclose};
+}
+
 std::wstring utf8_to_wide(std::string_view s) {
     if (s.empty()) {
         return {};
