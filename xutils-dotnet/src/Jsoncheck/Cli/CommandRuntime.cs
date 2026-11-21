@@ -253,7 +253,7 @@ internal static partial class CommandRuntime
                 return;
             }
 
-            if (!TryWriteRawStdout(Console.OutputEncoding.GetBytes(text)))
+            if (!TryWriteRawStdout(Encoding.UTF8.GetBytes(text)))
             {
                 throw new StdoutWriteException();
             }

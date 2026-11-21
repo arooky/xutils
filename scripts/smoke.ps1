@@ -1334,7 +1334,7 @@ if ($needJsoncheck) {
 
     Invoke-Case -Name '--version 输出' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.7.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.7.1' }
 
     Invoke-Case -Name '合法对象文件' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @($jsonObject) `
@@ -1346,7 +1346,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.7.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.7.1' -and
                 $o.command -eq 'jsoncheck' -and $null -eq $o.error -and
                 $o.result.valid -eq $true -and $o.result.root_kind -eq 'object'
         }
@@ -1418,7 +1418,7 @@ if ($needJsoncheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $names = @($o.result.PSObject.Properties.Name)
-            $o.ok -eq $false -and $o.version -eq '0.7.0' -and $o.error.code -eq 'ambiguous_pointer' -and
+            $o.ok -eq $false -and $o.version -eq '0.7.1' -and $o.error.code -eq 'ambiguous_pointer' -and
                 $o.result.valid -eq $false -and $null -eq $o.result.line -and $null -eq $o.result.column -and
                 $names -notcontains 'get' -and $o.result.message -match 'not unique' -and
                 $o.result.message -notmatch '"a":'
@@ -1440,7 +1440,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.7.0' -and $o.result.valid -eq $true -and
+            $o.ok -eq $true -and $o.version -eq '0.7.1' -and $o.result.valid -eq $true -and
                 $o.result.root_kind -eq 'object' -and $o.result.expected_type -eq 'object' -and
                 $null -eq $o.error
         }
@@ -1464,7 +1464,7 @@ if ($needJsoncheck) {
         -StdIn @('{"b":1,"a":[{"y":1,"x":2},2,1],"b":3}') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.7.0' -and $o.result.pretty -ceq $sortedPretty
+            $o.ok -eq $true -and $o.version -eq '0.7.1' -and $o.result.pretty -ceq $sortedPretty
         }
 
     Invoke-Case -Name '--sort-keys 缺 --pretty（用法错误）' -Exe $Jsoncheck -Expect 2 `

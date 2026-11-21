@@ -36,7 +36,7 @@ public partial class CliTests
         CliResult json = RunWithStdin(UnsortedDoc, "--json", "--pretty", "--sort-keys", "-");
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.1", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(SortedPretty, result.GetProperty("pretty").GetString());

@@ -162,7 +162,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("jsoncheck 0.7.0\n", r.StdOut);
+        Assert.Equal("jsoncheck 0.7.1\n", r.StdOut);
     }
 
     [Theory]
@@ -219,7 +219,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("jsoncheck", env.GetProperty("tool").GetString());
-        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.1", env.GetProperty("version").GetString());
         Assert.Equal("jsoncheck", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -433,7 +433,7 @@ public partial class CliTests
         Assert.False(result.TryGetProperty("pretty", out _));
         Assert.False(result.TryGetProperty("duplicates", out _));
         Assert.False(result.TryGetProperty("expected_type", out _));
-        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.1", env.GetProperty("version").GetString());
     }
 
     [Fact]
@@ -523,7 +523,7 @@ public partial class CliTests
         Assert.False(r.StdOut.TrimStart().StartsWith('['));
         JsonElement[] rows = Jsonl(r.StdOut);
         Assert.Equal(2, rows.Length);
-        Assert.Equal("0.7.0", rows[0].GetProperty("version").GetString());
+        Assert.Equal("0.7.1", rows[0].GetProperty("version").GetString());
         Assert.True(rows[0].GetProperty("ok").GetBoolean());
         Assert.Equal("object", rows[0].GetProperty("result").GetProperty("root_kind").GetString());
         Assert.True(rows[1].GetProperty("ok").GetBoolean());
@@ -611,7 +611,7 @@ public partial class CliTests
         CliResult r = RunWithStdin("""{"a":{"b":1}}""", "--json", "--get", "/a/b");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.1", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("valid").GetBoolean());
@@ -829,6 +829,26 @@ public partial class CliTests
         CliResult bom = RunProcess([0xEF, 0xBB, 0xBF, (byte)'{', (byte)'}'], "--json", "-");
         Assert.Equal(ExitCodes.Ok, bom.Exit);
         Assert.Equal(2, Envelope(bom.StdOut).GetProperty("result").GetProperty("bytes").GetInt32());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ProcessStdin_UnicodeValuesPreservedInBothTracks(bool jsonl)
+    {
+        const string value = "العربية \U00020000";
+        byte[] input = Encoding.UTF8.GetBytes("{\"a\":\"" + value + "\"}" + (jsonl ? "\n" : ""));
+        string[] mode = jsonl ? ["--input-format", "jsonl"] : [];
+        CliResult human = RunProcess(input, [.. mode, "--get", "/a", "-"]);
+        Assert.Equal(ExitCodes.Ok, human.Exit);
+        Assert.Equal(value, JsonDocument.Parse(human.StdOut).RootElement.GetString());
+        Assert.Contains("العربية", human.StdOut);
+        Assert.EndsWith("\n", human.StdOut);
+        Assert.Empty(human.StdErr);
+        CliResult json = RunProcess(input, [.. mode, "--json", "--get", "/a", "-"]);
+        Assert.Equal(ExitCodes.Ok, json.Exit);
+        Assert.Equal(value, Envelope(json.StdOut).GetProperty("result").GetProperty("get").GetString());
+        Assert.Empty(json.StdErr);
     }
 
     [Fact]
@@ -1172,7 +1192,7 @@ public partial class CliTests
         CliResult json = RunWithStdin("""{"a":1,"a":2}""", "--json", "--expect-type", "object", "--get", "/a");
         Assert.Equal(ExitCodes.ResultNo, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.1", env.GetProperty("version").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("ambiguous_pointer", env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal(message, env.GetProperty("error").GetProperty("message").GetString());
