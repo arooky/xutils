@@ -6415,7 +6415,7 @@ if ($needProctree) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'proctree' -and $o.command -eq 'proctree' -and
-                $o.result.platform -eq 'windows' -and $o.result.process_count -ge 1
+                $o.result.platform -eq $(if ($IsWindows) { 'windows' } else { 'linux' }) -and $o.result.process_count -ge 1
         }
 
     Invoke-Case -Name '--name proctree --ancestors 退出 0' -Exe $Proctree -Expect 0 `
@@ -6972,7 +6972,7 @@ if ($needPidofx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'pidofx' -and $o.command -eq 'pidofx' -and
-                $o.result.platform -eq 'windows' -and $o.result.match_count -ge 1 -and
+                $o.result.platform -eq $(if ($IsWindows) { 'windows' } else { 'linux' }) -and $o.result.match_count -ge 1 -and
                 -not ($o.result.processes[0].PSObject.Properties.Name -contains 'command_line') -and
                 -not ($o.result.processes[0].PSObject.Properties.Name -contains 'ppid') -and
                 -not ($o.result.processes[0].PSObject.Properties.Name -contains 'exe_path') -and
