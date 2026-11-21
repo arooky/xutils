@@ -152,11 +152,11 @@ func Wait(ctx context.Context, opts Options) Outcome {
 			}
 		}
 
-		if last.OK {
-			return finish(ExitOK, nil, last, attempts)
-		}
 		if sig := takeSig(); sig != nil {
 			return finish(ExitCodeForSignal(sig), nil, last, attempts)
+		}
+		if last.OK {
+			return finish(ExitOK, nil, last, attempts)
 		}
 		if opts.Once {
 			if last.PermError {

@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "waitx"
-	Version     = "0.9.1"
+	Version     = "0.9.2"
 	CommandName = "waitx"
 )
 

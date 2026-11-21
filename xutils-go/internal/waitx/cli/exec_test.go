@@ -12,6 +12,15 @@ import (
 
 func buildWaitx(t *testing.T) string {
 	t.Helper()
+	if bin := os.Getenv("WAITX_TEST_BINARY"); bin != "" {
+		if !filepath.IsAbs(bin) {
+			t.Fatal("WAITX_TEST_BINARY 必须为绝对路径")
+		}
+		if _, err := os.Stat(bin); err != nil {
+			t.Fatal(err)
+		}
+		return bin
+	}
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skipf("PATH 中无 go：%v", err)
@@ -42,7 +51,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "waitx 0.9.1" {
+	if got := strings.TrimSpace(out.String()); got != "waitx 0.9.2" {
 		t.Errorf("--version = %q", got)
 	}
 }

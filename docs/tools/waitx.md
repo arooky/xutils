@@ -1,6 +1,6 @@
 # waitx — 等到条件成立
 
-> 状态：v0.9.1 补丁定稿 · 技术栈：Go · 版本目标：0.9.1 · 日期：2026-10-05
+> 状态：v0.9.2 兼容补丁定稿 · 技术栈：Go · 版本目标：0.9.2 · 日期：2026-11-22
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线
 > 分期依据：v0.8 已发布 udp。v0.9 只给 http 探测加 `--user <name:password>`：发出 `Authorization: Basic <base64>`，不要请求体、不要 POST。缺 `:` 或空用户 → 3；其它探测种类传 `--user` → 2。可与 `--method GET|HEAD`、可重复 `--header`、`--once` / `--invert` / `--` 组合。JSON / 人类轨 / `-v` 不得打印明文密码（可打 username）。缺省不加 `--user` 与 v0.8 兼容。HTTP 是 I/O。不改 portcheck。
@@ -68,12 +68,15 @@ waitx [选项] <kind> <target> -- 命令 [命令参数...]
 | v0.7（已发布） | 探测种类 `name`：等到至少有一个匹配进程存在；匹配对齐 pidofx v0.1；`--invert` 等到该名都不在；缺省 `file`/`tcp`/`http`/`pid`/`unix` 与 v0.6 完全一致；可与 `--once` / `--invert` / `--` 组合 | 已实现、合入 master 并以 `waitx-v0.7.0` 打标签发布 |
 | v0.8（已发布） | 探测种类 `udp`：发一次空 UDP 数据报并等到应答（对齐 portcheck v0.3）；`host:port` 或 `host port`；超时 / ICMP 拒绝均不满足；可与 `--once` / `--invert` / `--` 组合；不加 `--ipv4`/`--ipv6`（DualStack `udp`）；缺省 `file`/`tcp`/`http`/`pid`/`unix`/`name` 与 v0.7 完全一致 | 已实现、合入 master 并以 `waitx-v0.8.0` 打标签发布 |
 | v0.9（已发布） | http 探测：`--user <name:password>` 发出 `Authorization: Basic <base64>`；仅 GET/HEAD，无请求体；缺 `:` 或空用户 → **3**；其它 kind → **2**；可与 `--method` / `--header` / `--once` / `--invert` / `--` 组合；缺省不加则与 v0.8 完全一致 | 已实现、合入 master 并以 `waitx-v0.9.0` 打标签发布 |
-| **v0.9.1（本版）** | 无新 flag | 只修 UDP 取消时阻塞 Read 立即返回，以及每次 HTTP Clone Transport 在所有返回路径关闭空闲连接；envelope `version` 升为 `0.9.1` |
+| v0.9.1（已合入） | 无新 flag | 只修 UDP 取消时阻塞 Read 立即返回，以及每次 HTTP Clone Transport 在所有返回路径关闭空闲连接；envelope `version` 为 `0.9.1` |
+| **v0.9.2（本版）** | 无新 flag | 修复 `--user` 无冒号错误回显输入值，保持退出码 3；修复信号取消后被 invert 判为成功并执行后续命令，保持信号码 130/143；补齐两平台资源/错误/信号/优化产物验收，不覆盖旧标签 |
 | v1.0+（仅记录不实现） | 事件驱动文件监视、请求体 / 非 GET/HEAD、多目标并行、杀进程、按 PID 复用消歧、地址族旗标 | 见 §6 |
 
 v0.9 兼容说明：不传 `--user` 时命令行、探测规则、人类轨 ready 行、`--` exec 与 v0.8 相同（当时 envelope `version` 升为 `0.9.0`）；http 缺省仍发 **GET**、不加 Authorization。`--user` / `--method` / `--header` 仅修饰 `http` kind。JSON / 人类轨 / `-v` **不得**打印明文密码（可打 username）。后续扩展**不得**把 waitx 做成 retryx、pidofx、portcheck 或 GNU `timeout`，也不得抽与 portcheck / pidofx 的公共库（conventions §5：现在没有相同且会一起变的代码）。不加请求体、非 GET/HEAD、`--ipv4`/`--ipv6`。
 
 v0.9.1 兼容：命令面、退出码、探测是否满足的规则与 JSON 字段形状与 v0.9.0 相同（envelope `version` 升为 `0.9.1`）。补丁只改变两件事：context 取消后 UDP Read 不再堵到最初 deadline；每次 http 探测结束时回收该次 Clone 的空闲连接。不覆盖 `waitx-v0.9.0`。不新增 flag，不改 `go.mod`、依赖或 workflow。
+
+v0.9.2 兼容：缺冒号的 `--user` 错误只提示格式，不回显可能含密码的输入；空用户名仍退出 3，非 HTTP 仍退出 2。无新 flag、JSON 字段、依赖或 CI 变化；envelope `version` 为 `0.9.2`。保留 v0.9.1 的 UDP 取消和 HTTP 空闲连接回收能力，并补齐 Windows/Linux 完整验收。信号结果优先于就绪/反向探测结果，不允许在取消后启动 `--` 命令；后续子进程不受等待 timeout 约束。macOS 未在本批实跑，原发布承诺不变。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -86,7 +89,7 @@ v0.9.1 兼容：命令面、退出码、探测是否满足的规则与 JSON 字�
 | `-v, --verbose` | 向 **stderr** 输出每次探测摘要；`-vv` 追加拨号地址、HTTP 状态行、文件大小 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `waitx 0.9.1` |
+| `-V, --version` | 版本，输出 `waitx 0.9.2` |
 
 **不提供 `--dry-run`**：探测是只读的；`--` 子进程的副作用由命令自身负责（对齐 retryx）。`--dry-run` 对调度器无意义、不实现。HTTP GET/HEAD 若被服务端做成写操作，属服务端契约问题，不在 waitx 边界内。
 
@@ -461,7 +464,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -485,7 +488,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -513,7 +516,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -540,7 +543,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -567,7 +570,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -600,7 +603,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -624,7 +627,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -648,7 +651,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -677,7 +680,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -704,7 +707,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -730,7 +733,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 
 ### 4.2 result schema
 
-人类轨与 `--json` 同源，均渲染同一 `WaitReport`。`--timeout 0` 时 `timeout_ms` 为 `null`。无 `--` 时不输出 `exec`（`omitempty`）。v0.3 增加 `invert`（缺省 `false`）。v0.4 的 `kind` 增加 `"pid"`。v0.5 不新增 result 字段：`--method` / `--header` 与 `--expect-status` 一样折叠进 `satisfied` + `last_message`。v0.6 的 `kind` 增加 `"unix"`。v0.7 的 `kind` 增加 `"name"`。v0.8 的 `kind` 增加 `"udp"`。v0.9 不新增 result 字段：`--user` 同样折叠进 `satisfied` + `last_message`，**不得**把密码写入 result。v0.9.1 也不新增 result 字段。不传 `--user` 时其余字段语义与 v0.8 相同（`version` 为 `0.9.1`）。
+人类轨与 `--json` 同源，均渲染同一 `WaitReport`。`--timeout 0` 时 `timeout_ms` 为 `null`。无 `--` 时不输出 `exec`（`omitempty`）。v0.3 增加 `invert`（缺省 `false`）。v0.4 的 `kind` 增加 `"pid"`。v0.5 不新增 result 字段：`--method` / `--header` 与 `--expect-status` 一样折叠进 `satisfied` + `last_message`。v0.6 的 `kind` 增加 `"unix"`。v0.7 的 `kind` 增加 `"name"`。v0.8 的 `kind` 增加 `"udp"`。v0.9 不新增 result 字段：`--user` 同样折叠进 `satisfied` + `last_message`，**不得**把密码写入 result。v0.9.1 也不新增 result 字段。不传 `--user` 时其余字段语义与 v0.8 相同（当前 `version` 为 `0.9.2`）。
 
 | 字段 | 类型 | 可空 | 说明 |
 |------|------|------|------|
@@ -828,7 +831,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 
 不引入 fsnotify、Cobra、表达式引擎、重试库。不改 `go.mod`。UDP 应答桩用标准库 `net.ListenPacket`，不依赖 portcheck 的 `udptest` 包。
 
-### 7.2 交叉点文件（v0.9.1 最小范围）
+### 7.2 历史交叉点文件（v0.9.1 最小范围）
 
 | 文件 | v0.9.1 | 说明 |
 |------|--------|------|
@@ -856,7 +859,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waitx     ./cmd/waitx
 | `win-x64` | `waitx.exe` |
 | `linux-x64` / `osx-arm64` | `waitx` |
 
-- 版本 `0.9.1`，独立附注标签 `waitx-v0.9.1`。禁止覆盖 `waitx-v0.9.0` 及更早的 `waitx-v*`。
-- `-V/--version` 输出 `waitx 0.9.1`。
+- 版本 `0.9.2`，独立附注标签 `waitx-v0.9.2`。保留已合入的 `waitx-v0.9.1`，禁止覆盖任何旧 `waitx-v*` 标签。
+- `-V/--version` 输出 `waitx 0.9.2`。
 - 项目位置：`xutils-go/cmd/waitx/` + `xutils-go/internal/waitx/{cli,core,output}`（对齐 retryx 的工具内分层，避开 sizex 已占用的 `internal/{cli,core,output}`）。**不是** conventions §5 示例中的 `src/Waitx`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file `--invert` 空约定、`--once pid` 对不存在 PID 与自身 PID、http `--method HEAD` / `--header` / `--user` 用 `httptest`（桩要求 Basic：有 `--user` 退出 0，无则 `--once` 退出 1）、`--once unix` 对不存在路径（无 AF_UNIX 则 skip）、`--once name` 对不存在名（退出 1）与对本进程名、`--once udp` 对关闭端口（退出 1）与本机应答桩（`last_message=replied`）、`udp host port` 双参数。v0.9.1 追加：`net.Pipe` 上 context 取消必须在最初 deadline 之前返回（`last_message=timeout`）；`httptest` localhost 上成功与未满足路径都必须看到连接关闭。禁止公网。未在某平台实跑不得声称该平台运行通过。

@@ -2,6 +2,8 @@ package core
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"os"
 	"testing"
 	"time"
@@ -212,6 +214,36 @@ func TestApplyInvert(t *testing.T) {
 	got = applyInvert(Options{Kind: KindFile}, ProbeResult{OK: true, Message: "exists", Empty: true})
 	if !got.OK || got.Message != "exists" {
 		t.Fatalf("无 invert 时空文件仍是正向存在：%+v", got)
+	}
+}
+
+func TestWaitSignalDuringProbeDoesNotSpawn(t *testing.T) {
+	for _, sig := range InterruptSignals() {
+		for _, invert := range []bool{false, true} {
+			for _, once := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s/invert=%v/once=%v", sig, invert, once), func(t *testing.T) {
+					signals := make(chan os.Signal, 1)
+					out := Wait(context.Background(), Options{
+						Kind: KindUDP, Target: "127.0.0.1:1", Timeout: 15 * time.Second,
+						Interval: 10 * time.Second, Once: once, Invert: invert, Signals: signals,
+						Probe: func(ctx context.Context) ProbeResult {
+							signals <- sig
+							select {
+							case <-ctx.Done():
+							case <-time.After(2 * time.Second):
+								t.Fatal("信号没有取消探测")
+							}
+							return ProbeResult{Message: "timeout"}
+						},
+					})
+					ran := false
+					out = ExecAfterWait(context.Background(), out, []string{"synthetic-command"}, fakeRunner{ran: &ran}, nil, io.Discard, io.Discard)
+					if out.ExitCode != ExitCodeForSignal(sig) || out.Signal != sig || out.Report.Satisfied || ran {
+						t.Fatalf("取消后不得成功或 spawn：exit=%d signal=%v report=%+v ran=%v", out.ExitCode, out.Signal, out.Report, ran)
+					}
+				})
+			}
+		}
 	}
 }
 

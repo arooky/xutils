@@ -519,6 +519,11 @@ func TestProbeHTTPClosesIdleConnections(t *testing.T) {
 	var mu sync.Mutex
 	closed := 0
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/read-error" {
+			w.Header().Set("Content-Length", "100")
+			_, _ = w.Write([]byte("short"))
+			return
+		}
 		if r.URL.Path == "/bad" {
 			w.WriteHeader(http.StatusInternalServerError)
 		} else {
@@ -579,4 +584,21 @@ func TestProbeHTTPClosesIdleConnections(t *testing.T) {
 		t.Fatalf("缺子串路径：%+v", r)
 	}
 	awaitClosed(before)
+
+	before = snap()
+	r = probeHTTP(ctx, srv.URL+"/read-error", "", nil, false, "", nil)
+	if r.OK || r.Message != "unexpected EOF" {
+		t.Fatalf("读响应失败路径：%+v", r)
+	}
+	awaitClosed(before)
+
+	srv.Close()
+	r = probeHTTP(ctx, srv.URL+"/", "", nil, false, "", nil)
+	if r.OK || r.Message == "" {
+		t.Fatalf("拨号错误路径：%+v", r)
+	}
+	r = probeHTTP(ctx, "://invalid", "", nil, false, "", nil)
+	if r.OK || r.Message == "" {
+		t.Fatalf("请求构造错误路径：%+v", r)
+	}
 }

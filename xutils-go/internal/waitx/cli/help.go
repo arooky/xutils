@@ -42,7 +42,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   waitx --json --once file .
-  #   {"tool":"waitx","version":"0.9.1","command":"waitx","ok":true,...}
+  #   {"tool":"waitx","version":"0.9.2","command":"waitx","ok":true,...}
 
   # 就绪后执行命令
   waitx --once file . -- hostname
@@ -107,6 +107,8 @@ const helpExitCodes = `退出码：
   124 等待超过 --timeout
   126 探测成功后命令找到但无法启动
   127 探测成功后命令未找到
+  130 等待阶段 Ctrl+C / SIGINT（包括 --invert，不执行后续命令）
+  143 等待阶段 SIGTERM（仅 Unix，不执行后续命令）
   透传 探测成功后命令的非 0 退出码
 
 `

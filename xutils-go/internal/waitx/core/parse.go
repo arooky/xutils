@@ -222,7 +222,7 @@ func ParseHTTPUser(s string) (user, pass string, err *Error) {
 	if i < 0 {
 		return "", "", &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("--user 格式须为 name:password：%s", s),
+			Message: "--user 格式须为 name:password",
 		}
 	}
 	user = strings.TrimSpace(s[:i])
