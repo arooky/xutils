@@ -564,3 +564,11 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/exitx     ./cmd/exitx
 - 查表仍是纯函数；不把 `--domain` 过滤写成 I/O。环境读取与子进程不要当成纯函数。
 
 v0.4 只交付动词 `exitx run --`。v0.4.1 不新增 flag、不升 minor，只把已合入的状态码边界、`last` 与 `run` 回归收成补丁。Unix 信号终止见 §2.1.4，仍不定义，不合成 128+signal。sqlite 域、HRESULT 百科、errno 全家桶不得以「顺便」名义进入本版。
+
+### 9.1 当前版本专属产物验收（2026-11-22）
+
+`TestReleaseArtifact` 必须以绝对路径显式指定 `EXITX_TEST_BINARY`（本平台优化dist）和 `EXITX_TEST_HELPER`（自建argsink）；不自行构建/回退exitx。完整module默认有意跳过该专属组，另指定dist运行时不得跳过。
+
+产物组覆盖数字极值/非法/未知码、完整小表与字面128+n、稳定域过滤组合、last显式隔离环境、run真实spawn与原样argv/stdin/双流、人类/quiet/JSON、查找失败4和启动失败1、七帮助例。Windows真实子码高位验证uint32原值与int32视图；Linux仅正常8位退出码，信号终止仍未定义。例6/7在Windows实跑cmd，在Linux使用自建helper exit 1等价验证；记录真实argv，不冒称执行cmd。smoke按平台实跑cmd或sh，沿用自身4/1错误分类，不套用retryx的127/126。
+
+两平台完整module verify/test/vet、指定dist构建与专属组、原smoke及其前后产物哈希绑定已提交SHA，原日志和条件skip逐项记录在本批任务归档；macOS未实跑。测试夹具只用合成数据，环境不读父shell内部状态。

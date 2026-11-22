@@ -4074,14 +4074,17 @@ if ($needExitx) {
         }
     }
 
-    Invoke-Case -Name 'run -- cmd /c exit 1 解释成功退出 0' -Exe $Exitx -Expect 0 `
-        -CliArgs @('--json', 'run', '--', 'cmd', '/c', 'exit', '1') `
+    # 使用真实平台命令；Linux 不把未执行的 Windows cmd 记成通过。
+    $exitxRunArgv = if ($IsWindows) { @('cmd', '/c', 'exit', '1') } else { @('sh', '-c', 'exit 1') }
+    $exitxRunText = $exitxRunArgv -join ' '
+    Invoke-Case -Name "run -- $exitxRunText 解释成功退出 0" -Exe $Exitx -Expect 0 `
+        -CliArgs (@('--json', 'run', '--') + $exitxRunArgv) `
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.command -eq 'run' -and $o.version -eq '0.4.1' -and
                 $null -eq $o.error -and $o.result.code -eq 1 -and $o.result.input -eq '1' -and
-                (@($o.result.argv) -join ' ') -eq 'cmd /c exit 1' -and
+                (@($o.result.argv) -join ' ') -eq $exitxRunText -and
                 (@($o.result.matches) | Where-Object { $_.name -eq 'general_error' }).Count -ge 1
         }
 }

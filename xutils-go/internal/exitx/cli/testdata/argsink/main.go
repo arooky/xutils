@@ -4,6 +4,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 )
@@ -21,6 +22,10 @@ func main() {
 		os.Exit(2)
 	}
 	switch os.Args[1] {
+	case "stdin":
+		if _, err := io.Copy(os.Stdout, os.Stdin); err != nil {
+			os.Exit(2)
+		}
 	case "dump":
 		writeDump(os.Args[2:])
 	case "flood":
