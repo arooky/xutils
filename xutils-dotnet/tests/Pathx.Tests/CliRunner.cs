@@ -50,7 +50,7 @@ internal static class CliRunner
                 {
                     Console.SetIn(new StringReader(stdin));
                 }
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),

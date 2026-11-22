@@ -11,6 +11,8 @@ internal static class QuoteCommand
           pathx quote "D:\Program Files\App" --shell powershell # → 'D:\Program Files\App'
           pathx quote "/tmp/a b's file" --shell bash           # → '/tmp/a b'\''s file'
           pathx quote "a b" --shell bash --raw                 # → a\ b
+        注意:
+          cmd 仅用于直接调用原生程序；含 %、!、双引号、NUL、CR/LF 时 unquotable/3；不适用于 CALL、二次解析或内建命令。
         """;
 
     public static Command Build(GlobalOptions globals)

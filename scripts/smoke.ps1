@@ -685,10 +685,12 @@ Write-Note "夹具  ：$Fixtures"
 
 if ($needPathx) {
     Write-Section 'pathx'
+    $pathxNativeStyle = if ($IsWindows) { 'windows' } else { 'unix' }
+    $pathxDirectoryLink = if ($IsWindows) { 'junction-to-target' } else { 'symlink-to-target' }
 
     Invoke-Case -Name '-V 输出版本' -Exe $Pathx -Expect 0 `
         -CliArgs @('-V') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'pathx 0.8.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'pathx 0.8.1' }
 
     Invoke-Case -Name 'normalize 折叠 . 与 ..' -Exe $Pathx -Expect 0 `
         -CliArgs @('normalize', (Join-Path $Tree 'src\..\docs\.\README.md')) `
@@ -702,14 +704,14 @@ if ($needPathx) {
         }
 
     Invoke-Case -Name 'absolute --base 拼接' -Exe $Pathx -Expect 0 `
-        -CliArgs @('absolute', 'src\main.cpp', '--base', $Tree) `
+        -CliArgs @('absolute', 'src/main.cpp', '--as', $pathxNativeStyle, '--base', $Tree) `
         -Validate { param($r)
             $out = $r.StdOut.TrimEnd()
-            $out.StartsWith($Tree) -and $out.EndsWith('src\main.cpp')
+            $out -eq (Join-Path $Tree 'src/main.cpp')
         }
 
     Invoke-Case -Name 'absolute --json envelope' -Exe $Pathx -Expect 0 `
-        -CliArgs @('absolute', 'src\main.cpp', '--base', $Tree, '--json') `
+        -CliArgs @('absolute', 'src/main.cpp', '--as', $pathxNativeStyle, '--base', $Tree, '--json') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.command -eq 'absolute' -and
@@ -751,16 +753,16 @@ if ($needPathx) {
         -CliArgs @('same', (Join-Path $Tree 'src\main.cpp'), (Join-Path $Tree 'docs\README.md')) `
         -Validate { param($r) $r.StdOut.Trim() -eq 'different' }
 
-    Invoke-Case -Name 'same --physical 穿透 junction' -Exe $Pathx -Expect 0 `
+    Invoke-Case -Name 'same --physical 穿透本平台目录链接' -Exe $Pathx -Expect 0 `
         -CliArgs @('same', '--physical',
-            (Join-Path $Links 'junction-to-target\payload.txt'),
+            (Join-Path $Links ($pathxDirectoryLink + '/payload.txt')),
             (Join-Path $Links 'real-target\payload.txt')) `
-        -RequiresPath (Join-Path $Links 'junction-to-target') `
+        -RequiresPath (Join-Path $Links $pathxDirectoryLink) `
         -Validate { param($r) $r.StdOut.Trim() -eq 'same' }
 
-    Invoke-Case -Name 'resolve 穿透 junction' -Exe $Pathx -Expect 0 `
-        -CliArgs @('resolve', (Join-Path $Links 'junction-to-target\payload.txt')) `
-        -RequiresPath (Join-Path $Links 'junction-to-target') `
+    Invoke-Case -Name 'resolve 穿透本平台目录链接' -Exe $Pathx -Expect 0 `
+        -CliArgs @('resolve', (Join-Path $Links ($pathxDirectoryLink + '/payload.txt'))) `
+        -RequiresPath (Join-Path $Links $pathxDirectoryLink) `
         -Validate { param($r) $r.StdOut.Trim() -eq (Join-Path $Links 'real-target\payload.txt') }
 
     Invoke-Case -Name 'resolve 穿透文件 symlink' -Exe $Pathx -Expect 0 `
@@ -768,9 +770,16 @@ if ($needPathx) {
         -RequiresPath (Join-Path $Links 'symlink-to-file.txt') `
         -Validate { param($r) $r.StdOut.Trim().EndsWith('payload.txt') }
 
-    Invoke-Case -Name 'resolve 还原真实大小写' -Exe $Pathx -Expect 0 `
+    Invoke-Case -Name 'resolve 本平台大小写规则' -Exe $Pathx -Expect $(if ($IsWindows) { 0 } else { 4 }) `
         -CliArgs @('resolve', (Join-Path $Names 'main.txt')) `
-        -Validate { param($r) $r.StdOut.Trim().EndsWith('Main.TXT') }
+        -Validate { param($r)
+            if ($IsWindows) { $r.StdOut.Trim().EndsWith('Main.TXT') -and -not $r.StdErr }
+            else { -not $r.StdOut -and $r.StdErr -match 'main.txt' }
+        }
+
+    Invoke-Case -Name 'resolve 精确大小写正例' -Exe $Pathx -Expect 0 `
+        -CliArgs @('resolve', (Join-Path $Names 'Main.TXT')) `
+        -Validate { param($r) $r.StdOut.Trim().EndsWith('Main.TXT') -and -not $r.StdErr }
 
     Invoke-Case -Name 'resolve 路径不存在' -Exe $Pathx -Expect 4 `
         -CliArgs @('resolve', (Join-Path $Fixtures 'no-such-dir\no-such-file.txt'))

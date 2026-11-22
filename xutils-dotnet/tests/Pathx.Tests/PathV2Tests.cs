@@ -363,10 +363,8 @@ public class PathQuoteTests
     [InlineData("a|b", PathQuote.PowerShell, true, "a`|b")]
     [InlineData("a<b>c", PathQuote.PowerShell, true, "a`<b`>c")]
     [InlineData("a*b?c", PathQuote.PowerShell, true, "a`*b`?c")]
-    // cmd：双引号包裹，" → ""，% → %%
-    [InlineData("%PATH%", PathQuote.Cmd, false, "\"%%PATH%%\"")]
-    // cmd：! 触发引用（评审修复：cmd /V:ON delayed expansion 下裸 !VAR! 会被展开）
-    [InlineData("!PATH!", PathQuote.Cmd, false, "\"!PATH!\"")]
+    // cmd：0.8.1 不再接受变量展开字符，拒绝边界见 PathV801Tests。
+    // cmd：保留普通路径/空值正例。
     [InlineData(@"D:\a b", PathQuote.Cmd, false, "\"D:\\a b\"")]
     [InlineData(@"D:\plain", PathQuote.Cmd, false, @"D:\plain")]
     [InlineData("", PathQuote.Cmd, false, "\"\"")]

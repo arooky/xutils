@@ -75,7 +75,8 @@ internal static class CliValidation
     {
         foreach (Token token in parseResult.Tokens)
         {
-            if (token.Value == "--as" || token.Value.StartsWith("--as=", StringComparison.Ordinal))
+            if (token.Type == TokenType.Option
+                && (token.Value == "--as" || token.Value.StartsWith("--as=", StringComparison.Ordinal)))
             {
                 return true;
             }

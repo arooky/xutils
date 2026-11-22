@@ -21,6 +21,11 @@ public static partial class PathPhysical
         {
             throw PathxException.InvalidPath("path is empty");
         }
+        // 默认行协议可携带 NUL，但本机文件系统路径不能包含它；在任何探测前按既定无效路径映射。
+        if (input.Contains('\0'))
+        {
+            throw PathxException.InvalidPath("path contains NUL");
+        }
         char sep = PathLexical.NativeSeparator;
         PathStyle style = PathLexical.NativeStyle;
         string cwd = Environment.CurrentDirectory;
@@ -169,7 +174,7 @@ public static partial class PathPhysical
     }
 
     private static string Combine(string current, string segment, char sep)
-        => PathLexical.IsSep(current[^1]) ? current + segment : current + sep + segment;
+        => current[^1] == sep ? current + segment : current + sep + segment;
 
     private static void Append(LinkedList<string> queue, string rest, bool posix)
     {

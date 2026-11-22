@@ -256,11 +256,11 @@ public static class CompletionScripts
     public const string ShellPwsh = "pwsh";
 
     /// <summary>按 shell 名取模板（取值已由解析层 AcceptOnlyFromAmong 约束）。</summary>
-    public static string For(string shell) => shell switch
+    public static string For(string shell) => (shell switch
     {
         ShellBash => Bash,
         ShellZsh => Zsh,
         ShellPwsh => Pwsh,
         _ => throw new ArgumentOutOfRangeException(nameof(shell), shell, "unsupported completion shell"),
-    };
+    }).ReplaceLineEndings("\n");
 }

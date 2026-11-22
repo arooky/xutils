@@ -101,13 +101,11 @@ public static class PathQuote
                 "bash raw mode cannot safely escape a newline (backslash-newline is a line continuation)");
         }
         var sb = new StringBuilder(input.Length);
-        foreach (char c in input)
+        // 每个 Unicode 标量只加一个反斜杠，不能在 UTF-16 代理对之间插入字符。
+        foreach (Rune rune in input.EnumerateRunes())
         {
-            if (!BashSafe(c))
-            {
-                sb.Append('\\');
-            }
-            sb.Append(c);
+            if (!rune.IsAscii || !BashSafe((char)rune.Value)) sb.Append('\\');
+            sb.Append(rune.ToString());
         }
         return sb.ToString();
     }
@@ -123,7 +121,7 @@ public static class PathQuote
         => c is ' ' or '\'' or '"' or '`' or '$' or '(' or ')' or '{' or '}'
             or ';' or ',' or '@' or '&' or '#' or '[' or ']'
             or '|' or '<' or '>' or '*' or '?'
-            || c < ' ';
+            || char.IsWhiteSpace(c) || c < ' ' || c is '\u2018' or '\u2019' or '\u201c' or '\u201d';
 
     /// <summary>PowerShell 默认：单引号包裹，内嵌 ' 双写；无需引用的路径原样输出；空输入 → ''。</summary>
     private static string PowerShellQuoted(string input)
@@ -132,7 +130,13 @@ public static class PathQuote
         {
             return input;
         }
-        return $"'{input.Replace("'", "''")}'";
+        var text = new StringBuilder(input.Length);
+        foreach (char c in input)
+        {
+            text.Append(c);
+            if (c is '\'' or '\u2018' or '\u2019') text.Append(c);
+        }
+        return $"'{text}'";
     }
 
     /// <summary>
@@ -150,9 +154,9 @@ public static class PathQuote
         var sb = new StringBuilder(input.Length);
         foreach (char c in input)
         {
-            if (PowerShellMeta(c) && c >= ' ')
+            if (PowerShellMeta(c) && (c >= ' ' || char.IsWhiteSpace(c)))
             {
-                sb.Append('`'); // 其余控制字符无法用反引号表达，raw 模式下原样保留
+                sb.Append('`'); // 制表符与 Unicode 空白同样必须转义，防止参数被拆分
             }
             sb.Append(c);
         }
@@ -161,24 +165,22 @@ public static class PathQuote
 
     // ---- cmd ----
 
-    /// <summary>
-    /// cmd 需要引号包裹的字符（§2.3 规则表备注）；! 针对 delayed expansion
-    /// （cmd /V:ON 下裸 !VAR! 会被展开，评审修复）。
-    /// </summary>
+    /// <summary>cmd 的分隔/元字符需要双引号；此路径仅用于直接调用原生程序。</summary>
     private static bool CmdNeedsQuoting(char c)
-        => c is ' ' or '"' or '%' or '&' or '|' or '<' or '>' or '^' or '!' || c < ' ';
+        => c is ' ' or '&' or '|' or '<' or '>' or '^' or '(' or ')' || c < ' ';
 
-    /// <summary>cmd 默认：双引号包裹，内嵌 " → ""，% → %%；含换行 → unquotable（退出码 3）。</summary>
+    /// <summary>0.8.1 用户批准的有限 cmd 支持；不支持变量展开字符、双引号、NUL、CR/LF。</summary>
     private static string CmdQuoted(string input)
     {
-        if (input.Contains('\n') || input.Contains('\r'))
+        if (input.IndexOfAny(['%', '!', '"', '\0', '\r', '\n']) >= 0)
         {
-            throw PathxException.Unquotable("cmd cannot safely represent a path containing a newline");
+            throw PathxException.Unquotable(
+                "cmd cannot safely represent %, !, quotes, NUL or a newline across invocation contexts");
         }
-        if (input.Length > 0 && !input.Any(CmdNeedsQuoting))
-        {
-            return input;
-        }
-        return $"\"{input.Replace("\"", "\"\"").Replace("%", "%%")}\"";
+        if (input.Length > 0 && !input.Any(CmdNeedsQuoting)) return input;
+        int trailing = 0;
+        for (int i = input.Length - 1; i >= 0 && input[i] == '\\'; i--) trailing++;
+        // Windows argv 规则：结束双引号前的反斜杠须加倍，否则会吞掉结束引号。
+        return "\"" + input + new string('\\', trailing) + "\"";
     }
 }

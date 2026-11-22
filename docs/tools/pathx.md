@@ -1,6 +1,6 @@
 # pathx — 路径解释与转换工具
 
-> 状态：v0.8.0 change-extension · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.8.0 · 修订：2026-10-23
+> 状态：v0.8.1 兼容修复 · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.8.1 · 修订：2026-11-22
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅 normalize / absolute / relative / split，其余为后续扩展
 > 变更记录：2026-07-30 依同类工具对标调研（realpath / cygpath / wslpath / PowerShell / Python pathlib / Node.js path / Go filepath）新增 split `extensions[]`（§2.2）、全局选项 `--as`（§2.1）、v0.2+ 候选清单（§2.3）
@@ -38,7 +38,8 @@ pathx <subcommand> [args] [flags]
 | **v0.6（已发布）** | `dirname` + `is-under` | §2.8 为定稿规格（含裁决记录）；`dirname` 对标 GNU coreutils/Node/Python 的父目录提取；`is-under` 对标 Python `PurePath.is_relative_to()` 的路径包含判定；已合入 master 并以 `pathx-v0.6.0` 打标签发布 |
 | **v0.7（已发布）** | `commonpath` + `is-under` 非安全边界声明 | §2.9 为定稿规格；`commonpath` 对标 Python `os.path.commonpath`（组件前缀）；本版不纳入 `with-name` / glob；已合入 master 并以 `pathx-v0.7.0` 打标签发布 |
 | **v0.7.1（已发布）** | 无新子命令 | POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）；不新增 flag；不覆盖 `pathx-v0.7.0` |
-| **v0.8（本版）** | `change-extension` | §2.10 为定稿规格；纯词法替换或删除最后一个扩展名，零文件系统 I/O，不做真实重命名；`with-suffix` 以此兑现 |
+| **v0.8（已发布）** | `change-extension` | §2.10 为定稿规格；纯词法替换或删除最后一个扩展名，零文件系统 I/O，不做真实重命名；`with-suffix` 以此兑现 |
+| **v0.8.1（本版）** | 无新子命令 | UTF-8 标准流、POSIX 物理拼接、字面选项与 shell 引用兼容修复；cmd 边界收窄（§2.3/末节） |
 
 v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选清单定稿去向》；v0.4 范围已定稿（§2.6），对标遗留项已全部终局裁决（§2.6《对标遗留项最终去向》）；v0.5 从遗留项中采纳 `join`（§2.7）；v0.6 从遗留项中采纳 `dirname`/`is-under`（§2.8）；v0.7 采纳 `commonpath`（§2.9）；v0.8 以 `change-extension` 兑现 `with-suffix`（§2.10）。无遗留待决候选。
 
@@ -475,10 +476,12 @@ pathx uri --decode "file:///D:/a%20b.txt"    # → D:\a b.txt
 |-------|----------------|--------------------|
 | `bash` | 单引号包裹；内嵌 `'` → `'\''`（POSIX 惯例） | 对 `\` `'` `"` \` `$` 空格及其他非 `[A-Za-z0-9_./:=@%+-]` 字符逐个前置 `\`（对齐 `printf %q` 惯例）；含换行/回车 → `unquotable`（见下） |
 | `powershell` | 单引号包裹；内嵌 `'` → `''`（单引号双写） | 对 PowerShell 元字符（空格 `'` `"` \` `$` `(` `)` `{` `}` `;` `,` `@` `&` `#` `[` `]` `|` `<` `>` `*` `?`）逐个前置 \`（反引号转义）；含换行/回车 → `unquotable`（见下） |
-| `cmd` | 双引号包裹；内嵌 `"` → `""`；`%` → `%%`（防变量展开） | **不支持**（退出码 2）：cmd 无通用逐字符转义机制（`^` 仅在非引号上下文生效且规则随解析阶段变化），提供伪"raw"形式会产生安全隐患，显式拒绝优于静默错误 |
+| `cmd` | 双引号包裹；引用时末尾反斜杠加倍。含 `%`、`!`、内嵌双引号、NUL、CR/LF → `unquotable` / 3（v0.8.1 适用边界） | **不支持**（退出码 2）：cmd 无通用逐字符转义机制（`^` 仅在非引号上下文生效且规则随解析阶段变化），提供伪"raw"形式会产生安全隐患，显式拒绝优于静默错误 |
 | `auto` | 探测后按上表对应 shell 处理 | 同左；探测结果为 cmd 时 `--raw` → 退出码 2 |
 
-- **无需引用的路径原样输出**：字符串非空且不含对应 shell 需转义/引用的任何字符（bash/powershell 按各自 `--raw` 转义集判定；cmd 按空格 `"` `%` `&` `|` `<` `>` `^` `!` 判定，`!` 防 cmd /V:ON delayed expansion 下 `!VAR!` 被展开）；`--raw` 下同理
+- **无需引用的路径原样输出**：字符串非空且不含对应 shell 需转义/引用的任何字符（bash/powershell 按各自 `--raw` 转义集判定；cmd 按空格/控制字符与 `&` `|` `<` `>` `^` `(` `)` 判定；含 `%`、`!`、双引号、NUL、CR/LF 先拒绝（3））；`--raw` 下同理
+- cmd 仅面向直接调用遵循 Windows 常规 argv 解析的原生程序，不适用于 CALL、二次解析、批处理参数传递或 cmd 内建命令。
+- PowerShell 的智能引号 U+2018/U+2019/U+201C/U+201D 与 Unicode 空白按解析器规则引用；单引号类含智能单引号双写，raw 空白与智能引号前置反引号（CR/LF 仍拒绝）。Bash raw 按 Unicode 标量转义，不拆代理对。
 - 空路径：输出对应 shell 的空引号（bash/powershell `''`、cmd `""`）——空字符串是合法可引用值，**不报错**（与其他命令的空路径语义差异已在本条显式记录：quote 的输入域是"任意待引用字符串"而非"路径结构"）；`--raw` 下空输入输出空行
 - 路径含换行符：bash 单引号可安全包裹；powershell 单引号同样安全；cmd 无法安全表达 → `error.code="unquotable"`，退出码 **3**；`--raw` 下 bash/powershell 同样无法安全表达换行/回车（`\` 与反引号前置换行分别是 bash 与 PowerShell 的续行符，换行会被吞掉）→ 同为 `unquotable`，退出码 **3**
 
@@ -505,7 +508,7 @@ pathx quote "/tmp/a b's file" --shell bash              # → '/tmp/a b'\''s fil
 pathx quote "a b" --shell bash --raw                    # → a\ b
 ```
 
-边界用例：无特殊字符 `/tmp/plain` → 原样；内嵌单引号（各 shell 见规则表）；powershell 下 `|` `<` `>` `*` `?` 触发引用（如 `C:\logs\error.txt|Get-Process` → `'C:\logs\error.txt|Get-Process'`，防管道/重定向/通配符注入）；cmd 下 `%PATH%` → `"%%PATH%%"`；cmd 下 `!PATH!` → `"!PATH!"`（`!` 触发引用，防 delayed expansion）；`--shell cmd --raw` → 退出码 2；含换行符 + cmd → 退出码 3；含换行符 + `--raw`（bash/powershell）→ 退出码 3；空字符串 → `''`；Unicode（中文/emoji）不转义不编码，仅按引号规则包裹；`--as` 显式传入 → 退出码 2。
+边界用例：无特殊字符 `/tmp/plain` → 原样；内嵌单引号（各 shell 见规则表）；powershell 下 `|` `<` `>` `*` `?` 触发引用（如 `C:\logs\error.txt|Get-Process` → `'C:\logs\error.txt|Get-Process'`，防管道/重定向/通配符注入）；cmd 下 `%PATH%` / `!PATH!` / 内嵌双引号 / NUL → `unquotable`（3）；cmd 下 `a b\` → `"a b\\"`（保留传给原生程序的末尾反斜杠）；`--shell cmd --raw` → 退出码 2；含换行符 + cmd → 退出码 3；含换行符 + `--raw`（bash/powershell）→ 退出码 3；空字符串 → `''`；Unicode（中文/emoji）不转义不编码，仅按引号规则包裹；`--as` 显式传入 → 退出码 2。
 
 #### stdin 批处理与 `--as` 适用矩阵（v0.2 全局决策）
 
@@ -1059,7 +1062,7 @@ printf 'a/b/c\na/b/d\n' | pathx commonpath -          # → a/b
 
 **命令面联动（维护约定触发）**：新增 `commonpath` 属命令面变更，`completion` 三份模板须同步加入 `commonpath`（无专属选项，与 `dirname`/`join` 同组）；`man` roff 模板须同步加入 `commonpath`；命令面守护测试的子命令断言数由 16 增为 17。
 
-### 2.10 子命令（v0.8 定稿，本版）
+### 2.10 子命令（v0.8 定稿，已交付）
 
 v0.8 不改变 v0.1–v0.7.1 任何已定稿命令的 result schema（机器轨兼容性红线，见 §10）。envelope `version` 升至 `0.8.0` 是允许的 golden 例外。新增一个子命令 `change-extension`，**纯词法**、**零文件系统 I/O**、**不做真实重命名**。它兑现对标遗留项 `with-suffix`（§2.6），命令名用 `change-extension`：动作是改扩展名字符串，不是 `with-name`，也不是写盘。
 
@@ -1143,7 +1146,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "normalize",
   "ok": true,
   "result": { "input": "./src/../src/main.cpp", "normalized": "src/main.cpp" },
@@ -1156,7 +1159,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "relative",
   "ok": false,
   "result": null,
@@ -1447,11 +1450,29 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 - 无新子命令、无新 flag。POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）；`pathx-v0.7.0` 不覆盖
 - envelope `version` 升至 `0.7.1`（允许的 golden 例外）。JSON schema、退出码与命令面不变
 
-### v0.8 交付状态（本版）
+### v0.8 交付状态（已发布）
 
 - 本文档 §2.10（`change-extension`）/ §2.6（18 命令全量适用矩阵、`with-suffix` 去向）为 v0.8 定稿规格
 - **机器轨兼容性红线**：v0.1–v0.7.1 已定命令的 result schema 不变。允许的 golden 例外是 envelope `version` 从 `0.7.1` 升至 `0.8.0`。v0.8 新增 `invalid_extension`（仅 `change-extension`）
 - 纯词法，零文件系统 I/O，不做真实重命名。不新增依赖，不改全局规范 / 技能 / CI
 - 实现阶段注意事项：`completion` 的 `change-extension --to` 不得复用 `convert --to` 枚举；`man` / `HelpText` / `Read0Applicable` / `ChangeExtensionResult` 六项联动；`--help` 示例逐条配测试
 
-> 仓库实现已对齐本文档 v0.1–v0.8.0；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。
+> 仓库实现已对齐本文档 v0.1–v0.8.1；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。
+
+### v0.8.1 补丁范围与验收（2026-11-22）
+
+- Windows 标准流固定 UTF-8 无 BOM，恢复既定 Unicode/stdin/stdout/stderr 契约，不修改宿主代码页；同一解析执行函数供进程内回归复用。
+- PowerShell 引用按实际解析器处理 U+2018/U+2019/U+201C/U+201D 智能引号与 Unicode 空白，raw 制表符须转义；保留字符内容和既有换行/回车 raw 拒绝。
+- **cmd 的适用边界**：含 `%`、`!`、内嵌双引号或 NUL 的字符串以既有 `unquotable` / 3 拒绝，不再生成不可跨上下文可靠消费的形式。其余仅面向 cmd 直接调用遵循 Windows 常规 argv 解析的原生程序；引用字符串末端反斜杠加倍以保留原值。空值仍 `""`；CR/LF 仍拒绝，`--raw` 仍为用法错误2。不适用于 CALL、嵌套/二次展开、批处理参数传递及 cmd 内建命令。§2.3 的规则表与边界用例已同步更新；旧版实际输出保留在本批证据中。
+- 四项必需门禁：Windows/普通用户 Linux 全 solution Release、对应平台 Native AOT（零 IL2xxx/IL3xxx，NuGet 审计开启）、指定产物全部帮助例/完整能力与负例/真实 shell argv、原 smoke 独立路径哈希及即时报告保全。macOS 与未实际消费 shell 单列，不改原平台承诺。
+- 不新增命令/flag/JSON字段/错误码/依赖，版本0.8.1，旧附注标签保留。所有默认词法命令不新增文件系统访问，change-extension 不重命名，is-under/commonpath 仍不是安全边界。
+
+- Linux 旧版已复现 `resolve` / `same --physical` 对以反斜杠结尾的真实目录错误拼接（not_found/4）；物理拼接改用本机分隔符，POSIX 反斜杠仍是普通字符。该项不改词法命令解释规则。
+
+- 已复现并修复 `--` 后字面 `--as` / `--as=unix` 被误认成全局选项；适用性仅检查解析器认定的选项 token，保留真正显式不适用选项的退出码2。
+
+- Linux 旧版真实 Bash argv 已复现 raw emoji 被拆开UTF-16代理对并变成两个替换字符；按Unicode标量逐个转义，恢复既定Unicode透明传递。PowerShell 解析规则依据 [官方引用规则](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_quoting_rules?view=powershell-7.5)，cmd 边界依据 [官方命令说明](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd)及本批实际消费。
+
+- 本批专属验收器位于 `tests/Pathx.Tests/aot_acceptance.py`，58 条实际帮助示例逐条映射，完整18命令输入/输出矩阵与关键负例，真实shell消费另保留本批工件消费者日志。普通 smoke 明确按本平台目录链接、大小写和原生分隔符断言；保留旧3FAIL/2SKIP，不把夹具/断言纠错误作产品缺陷。
+
+- 第二轮复核已用旧版归档产物复现：默认行协议 `resolve -` 收到含 NUL 的记录会抛出未捕获 ArgumentException/退出1。物理解析入口按已有无效路径契约返回 `invalid_path` / 3；批处理继续后续记录，未新增错误码或改变默认词法命令的透明字符语义。

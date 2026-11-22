@@ -17,7 +17,10 @@ namespace Pathx;
 /// </summary>
 public static class Program
 {
-    public static int Main(string[] args)
+    public static int Main(string[] args) => Utf8StandardStreams.Run(() => Run(args));
+
+    /// <summary>共用解析执行入口；进程内测试保留受控 Console，不重新打开真实标准流。</summary>
+    internal static int Run(string[] args)
     {
         RootCommand root = BuildRootCommand(out GlobalOptions globals);
 
