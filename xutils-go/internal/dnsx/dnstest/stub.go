@@ -170,18 +170,8 @@ func ListenBoth(h dns.HandlerFunc) (addr string, stop func(), err error) {
 	if h == nil {
 		h = Handler
 	}
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	ln, pc, err := listenBothSockets(net.Listen, net.ListenPacket)
 	if err != nil {
-		return "", nil, err
-	}
-	udpAddr, ok := pc.LocalAddr().(*net.UDPAddr)
-	if !ok {
-		_ = pc.Close()
-		return "", nil, fmt.Errorf("非 UDP 地址：%v", pc.LocalAddr())
-	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", udpAddr.Port))
-	if err != nil {
-		_ = pc.Close()
 		return "", nil, err
 	}
 	udpSrv := &dns.Server{PacketConn: pc, Handler: h, ReadTimeout: 8 * time.Second, WriteTimeout: 8 * time.Second}
@@ -202,7 +192,26 @@ func ListenBoth(h dns.HandlerFunc) (addr string, stop func(), err error) {
 		<-udpDone
 		<-tcpDone
 	}
-	return udpAddr.String(), stop, nil
+	return pc.LocalAddr().String(), stop, nil
+}
+
+// listenBothSockets 为本地测试桩取得同端口双协议监听；TCP和UDP端口占用互不保证。
+// 先由系统分配TCP端口，UDP冲突则关闭本次监听并有界重选，不放宽任何产品断言。
+func listenBothSockets(listen func(string, string) (net.Listener, error), packet func(string, string) (net.PacketConn, error)) (net.Listener, net.PacketConn, error) {
+	var lastErr error
+	for attempt := 0; attempt < 32; attempt++ {
+		ln, err := listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return nil, nil, err
+		}
+		pc, err := packet("udp", ln.Addr().String())
+		if err == nil {
+			return ln, pc, nil
+		}
+		_ = ln.Close()
+		lastErr = err
+	}
+	return nil, nil, fmt.Errorf("本地DNS测试桩无法取得同端口TCP/UDP监听：%w", lastErr)
 }
 
 // Listen 在 127.0.0.1 的随机 UDP 端口启动桩。调用方负责 stop。
