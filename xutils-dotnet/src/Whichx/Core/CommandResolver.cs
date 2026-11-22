@@ -356,11 +356,13 @@ internal sealed class SystemExecutableProbe : IExecutableProbe
         }
         try
         {
-            // Unix：候选必须对当前用户具执行权限位（设计文档 §5）
+            // Unix：先跟随链接确认普通文件，避免把有 x 位的 FIFO 等交给 trace/hash 阻塞读取。
+            if (!RegularFileProbe.IsRegularFile(fullPath)) return false;
+            // 候选必须具执行权限位（设计文档 §5）
             UnixFileMode mode = File.GetUnixFileMode(fullPath);
             return (mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return false;
         }

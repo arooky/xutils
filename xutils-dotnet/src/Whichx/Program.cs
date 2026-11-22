@@ -16,7 +16,9 @@ namespace Whichx;
 /// </summary>
 public static class Program
 {
-    public static int Main(string[] args)
+    public static int Main(string[] args) => Utf8StandardStreams.Run(() => Run(args));
+
+    internal static int Run(string[] args)
     {
         // ---- 进程启动时读取一次环境（设计文档 §9：不逐查询重读；核心纯函数由此注入） ----
         RootCommand root = BuildRootCommand(out GlobalOptions globals, ToolEnvironment.Capture());

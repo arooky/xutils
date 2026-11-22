@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.6.4 稳定化补丁 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.6.4 · 修订：2026-10-22
+> 状态：v0.6.5 稳定化补丁 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.6.5 · 修订：2026-11-22
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
 
@@ -33,7 +33,8 @@ whichx <subcommand> [args] [flags]
 | **v0.6.1（已发布）** | 无新 flag。相对 PATH 命中改为已捕获 cwd 下的词法绝对路径；Unix 反斜杠按文件名保留；环境变量观察与恢复在同一把锁内。ToolVersion 0.6.1 | 稳定化补丁；不扩命令面、不新增退出码。不覆盖 `whichx-v0.6.0` |
 | **v0.6.2（已发布）** | 无新 flag。`--env` 按 BOM 识别既有兼容编码并用严格解码器；畸形或截断的 UTF-8/UTF-16/UTF-32 为 `invalid_env_file`（退出码 3），不再替换为 U+FFFD。保留 PowerShell 重定向产生的带 BOM UTF-16 LE 快照。ToolVersion 0.6.2 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.1` |
 | **v0.6.3（已发布）** | 无新 flag。`--env` 在打开前跟随链接确认目标为普通文件；FIFO、设备、socket 及指向它们的链接返回 `invalid_env_file`（退出码 3），不再阻塞。ToolVersion 0.6.3 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.2` |
-| **v0.6.4（本版）** | 无新 flag。空 `--env` 与平台非法路径不再泄漏 `ArgumentException`，归一为既有 `env_file_not_found`（退出码 4）。保留 v0.6.3 的普通文件探测。ToolVersion 0.6.4 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.3` |
+| **v0.6.4（已发布）** | 无新 flag。空 `--env` 与平台非法路径不再泄漏 `ArgumentException`，归一为既有 `env_file_not_found`（退出码 4）。保留 v0.6.3 的普通文件探测。ToolVersion 0.6.4 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.3` |
+| **v0.6.5（本版）** | 无新 flag。标准流固定 UTF-8，修复 Windows 代码页损坏 Unicode；Unix 在执行权限位之前跟随链接确认普通候选文件，排除 FIFO/socket/设备。ToolVersion 0.6.5 | 恢复 §5 既定契约；不新增命令、字段、错误码或退出码；不覆盖旧标签 |
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -556,7 +557,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -576,7 +577,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -591,7 +592,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "command": "resolve",
   "ok": false,
   "result": null,
@@ -773,8 +774,15 @@ v0.4 不改变任何既有 JSON schema、字段、退出码或 error.code 枚举
 - `--env` 在打开前跟随链接确认最终目标为普通文件。FIFO、设备、socket 及指向它们的链接返回 `invalid_env_file`、退出码 3；不存在与目录保持 `env_file_not_found`、退出码 4；不可读文件、BOM 兼容、严格解码、resolve/path 输出与 enrichment 行为不变。
 - 独立附注标签 `whichx-v0.6.3`。不覆盖既有 whichx 标签。
 
-### v0.6.4 交付状态（本版）
+### v0.6.4 交付状态（已发布）
 
 - 无新 flag、无新退出码、无新 error.code。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.4`。`-V/--version` 输出 `whichx 0.6.4`，man 页版本同源。
 - `--env` 的空路径与平台非法路径在 `EnvSnapshot` 边界归一为 `env_file_not_found`、退出码 4，不再泄漏 `ArgumentException`。FIFO、设备、socket、指向它们的链接、不可读文件、BOM 兼容与严格解码保持 v0.6.3 / v0.6.2 契约。合法快照的 JSON 字段形状不变（envelope `version` `"0.6.3"` → `"0.6.4"`）。
 - 独立附注标签 `whichx-v0.6.4`。不覆盖既有 whichx 标签。
+
+### v0.6.5 交付范围与验收
+
+- 仅修复已复现的既定契约违约：Windows 非 UTF-8 控制台下重定向 stdout/stderr 与 UTF-8 stdin 不再误编码；Unix 具有 x 位的 FIFO/socket/设备及指向它们的链接不能成为可执行候选，不进入 trace/hash 读取。普通文件及普通文件链接保持原有次序和权限位规则。文件类型探测复用原有系统 API，不新增解析后端。
+- 入口统一标准流 UTF-8 无 BOM，不改控制台代码页。进程内测试走相同解析执行函数，真实标准流由进程黑盒覆盖；JSON源生成、LF工件、NUL记录和原有换行语义保持。`--probe-version` 仍只读 PE 元数据，绝不运行候选。
+- Windows/Linux 全 solution Release、对应平台 Native AOT、指定产物全部帮助示例及32种 enrichment 组合、CP936 Unicode、快照 BOM/坏编码、类型/权限/链接、JSONL/NUL及原 smoke 为本批必需门禁；原始日志绑定 SHA、实际路径/哈希。专属验收器见 tests/Whichx.Tests/aot_acceptance.py；不持久安装补全，不执行真实业务工具。macOS及未实跑 shell 单列，不改变承诺。
+- 无新 CLI/JSON 字段/退出码/error.code/NuGet 依赖。兼容补丁目标 0.6.5；附注标签在通过门禁后的合并提交上创建，旧标签不动。

@@ -277,7 +277,7 @@ internal static class CliRunner
                 {
                     Console.SetIn(new StringReader(stdin));
                 }
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 if (seedName is not null)
                 {
                     Environment.SetEnvironmentVariable(seedName, seedValue);

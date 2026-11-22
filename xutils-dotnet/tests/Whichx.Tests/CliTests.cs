@@ -7,7 +7,7 @@ namespace Whichx.Tests;
 /// v0.1 命令级测试（conventions §6：golden 断言覆盖人类轨与 --json 轨；--help 每条示例即契约）：
 /// resolve 基本命中/未命中、path 基本报告、stdin 批处理、退出码验证、-V/--version、--help、
 /// 平台特异语义、环境变量占位符展开、Unicode 路径与 -v/-q 交互。
-/// 通过 Console 重定向 + 进程环境变量替换在进程内调用 Program.Main；所有用例经全局锁串行执行。
+/// 通过 Console 重定向 + 进程环境变量替换在进程内调用 Program.Run（与进程入口同一解析执行路径）；所有用例经全局锁串行执行。
 /// 全部用例以临时目录构造假 PATH 环境，不依赖真实系统 PATH 内容。
 /// 共享骨架（CliResult / Run / TempPath / 夹具辅助 / 平台条件属性）见 CliRunner.cs；
 /// v0.2 扩展用例见 CliV2Tests.cs，v0.3 呈现层用例见 CliV3Tests.cs。
@@ -23,7 +23,7 @@ public class CliTests
     {
         CliResult r = Run(null, null, null, flag);
         Assert.Equal(0, r.Exit);
-        Assert.Equal("whichx 0.6.4\n", r.StdOut);
+        Assert.Equal("whichx 0.6.5\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
@@ -84,7 +84,7 @@ public class CliTests
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "git", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.6.4","command":"resolve","ok":true,"result":{"command":"git","selected":"{{J(p1)}}","candidates":[{"path":"{{J(p1)}}","directory":"{{J(d1)}}","path_index":1}]},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.6.5","command":"resolve","ok":true,"result":{"command":"git","selected":"{{J(p1)}}","candidates":[{"path":"{{J(p1)}}","directory":"{{J(d1)}}","path_index":1}]},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -110,7 +110,7 @@ public class CliTests
             "resolve", "nosuchtool", "--json");
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         Assert.Equal(
-            """{"tool":"whichx","version":"0.6.4","command":"resolve","ok":false,"result":{"command":"nosuchtool","selected":null,"candidates":[]},"error":{"code":"not_found","message":"command 'nosuchtool' not found in PATH"}}""" + "\n",
+            """{"tool":"whichx","version":"0.6.5","command":"resolve","ok":false,"result":{"command":"nosuchtool","selected":null,"candidates":[]},"error":{"code":"not_found","message":"command 'nosuchtool' not found in PATH"}}""" + "\n",
             r.StdOut);
     }
 
@@ -123,7 +123,7 @@ public class CliTests
             "resolve", "bin/dotnet", "--json");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal(
-            """{"tool":"whichx","version":"0.6.4","command":"resolve","ok":false,"result":null,"error":{"code":"invalid_command_name","message":"command name must not contain path separators: 'bin/dotnet'"}}""" + "\n",
+            """{"tool":"whichx","version":"0.6.5","command":"resolve","ok":false,"result":null,"error":{"code":"invalid_command_name","message":"command name must not contain path separators: 'bin/dotnet'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -303,7 +303,7 @@ public class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         string sep = OperatingSystem.IsWindows() ? ";" : ":";
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.6.4","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.6.5","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -352,7 +352,7 @@ public class CliTests
         Assert.Equal(0, r.Exit);
         string sep = OperatingSystem.IsWindows() ? ";" : ":";
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.6.4","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[],"missing_count":0,"duplicate_count":0},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.6.5","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[],"missing_count":0,"duplicate_count":0},"error":null}""" + "\n",
             r.StdOut);
         Assert.Contains("PATH 未设置或为空", r.StdErr);
     }
