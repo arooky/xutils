@@ -170,7 +170,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("envx 0.5.0\n", r.StdOut);
+        Assert.Equal("envx 0.5.1\n", r.StdOut);
     }
 
     [Fact]
@@ -206,8 +206,8 @@ public class CliTests
     [Fact]
     public void Example_List_NoArgs()
     {
-        Assert.False(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATH")));
-        CliResult r = Run();
+        // PATH 由隔离子进程显式构造，不读取宿主环境。
+        CliResult r = RunExternal(null, true, null, false, 20_000, null, []);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Matches(@"(?im)^PATH=", r.StdOut);
         Assert.DoesNotMatch(@"name\s+PATH", r.StdOut);
@@ -217,8 +217,8 @@ public class CliTests
     [Fact]
     public void Example_Path_ExistsExit0()
     {
-        Assert.False(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATH")));
-        CliResult r = Run("--no-color", "PATH");
+        // PATH 使用显式合成环境块。
+        CliResult r = RunExternal(null, true, null, false, 20_000, null, ["--no-color", "PATH"]);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Matches(@"name\s+PATH", r.StdOut);
         Assert.Matches(@"exists\s+true", r.StdOut);
@@ -229,12 +229,12 @@ public class CliTests
     [Fact]
     public void Example_Path_JsonShape()
     {
-        Assert.False(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATH")));
-        CliResult r = Run("--json", "PATH");
+        // PATH 使用显式合成环境块。
+        CliResult r = RunExternal(null, true, null, false, 20_000, null, ["--json", "PATH"]);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("envx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         Assert.Equal("envx", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
@@ -447,7 +447,7 @@ public class CliTests
     public void List_NoArgs_IncludesSetVariable()
     {
         using var env = new EnvVar(UniqueName(), "list-me");
-        CliResult r = Run();
+        CliResult r = RunExternal(null, true, null, false, 20_000, new Dictionary<string, string> { [env.Name] = "list-me" }, []);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains(env.Name + "=list-me\n", r.StdOut);
     }
@@ -456,7 +456,7 @@ public class CliTests
     public void List_Quiet_NamesOnly()
     {
         using var env = new EnvVar(UniqueName(), "secret-value");
-        CliResult r = Run("-q");
+        CliResult r = RunExternal(null, true, null, false, 20_000, new Dictionary<string, string> { [env.Name] = "secret-value" }, ["-q"]);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains(env.Name + "\n", r.StdOut);
         Assert.DoesNotContain("secret-value", r.StdOut);
@@ -467,11 +467,11 @@ public class CliTests
     public void List_Json_ListedShape()
     {
         using var env = new EnvVar(UniqueName(), "json-list");
-        CliResult r = Run("--json");
+        CliResult r = RunExternal(null, true, null, false, 20_000, new Dictionary<string, string> { [env.Name] = "json-list" }, ["--json"]);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement envJson = Envelope(r.StdOut);
         Assert.Equal("envx", envJson.GetProperty("tool").GetString());
-        Assert.Equal("0.5.0", envJson.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", envJson.GetProperty("version").GetString());
         Assert.True(envJson.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, envJson.GetProperty("error").ValueKind);
         JsonElement result = envJson.GetProperty("result");
@@ -524,9 +524,9 @@ public class CliTests
     [Fact]
     public void Example_TargetProcess_Path()
     {
-        Assert.False(string.IsNullOrEmpty(Environment.GetEnvironmentVariable("PATH")));
-        CliResult def = Run("--no-color", "PATH");
-        CliResult tagged = Run("--no-color", "--target", "process", "PATH");
+        // PATH 使用显式合成环境块。
+        CliResult def = RunExternal(null, true, null, false, 20_000, null, ["--no-color", "PATH"]);
+        CliResult tagged = RunExternal(null, true, null, false, 20_000, null, ["--no-color", "--target", "process", "PATH"]);
         Assert.Equal(ExitCodes.Ok, tagged.Exit);
         Assert.Equal(def.StdOut, tagged.StdOut);
         Assert.Matches(@"name\s+PATH", tagged.StdOut);
@@ -635,7 +635,7 @@ public class CliTests
     public void List_TargetProcess_JsonTarget()
     {
         using var env = new EnvVar(UniqueName(), "listed-process");
-        CliResult r = Run("--json", "--target", "process");
+        CliResult r = RunExternal(null, true, null, false, 20_000, new Dictionary<string, string> { [env.Name] = "listed-process" }, ["--json", "--target", "process"]);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement result = Envelope(r.StdOut).GetProperty("result");
         Assert.Equal("process", result.GetProperty("target").GetString());
@@ -680,7 +680,7 @@ public class CliTests
         CliResult r = Run("--json", "--file", path, "FOO");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("file", result.GetProperty("target").GetString());
         Assert.Equal(path, result.GetProperty("file").GetString());
@@ -1639,7 +1639,7 @@ public class CliTests
         CliResult json = RunPipe(body, "--json", "--file", "-");
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("file", result.GetProperty("target").GetString());
         Assert.Equal("-", result.GetProperty("file").GetString());
@@ -1662,7 +1662,7 @@ public class CliTests
         CliResult json = RunPipe(body, "--json", "--file", "-", "FOO");
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement hit = Envelope(json.StdOut);
-        Assert.Equal("0.5.0", hit.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", hit.GetProperty("version").GetString());
         Assert.Equal("bar", hit.GetProperty("result").GetProperty("value").GetString());
         Assert.Equal("-", hit.GetProperty("result").GetProperty("file").GetString());
         Assert.Equal("file", hit.GetProperty("result").GetProperty("target").GetString());

@@ -111,7 +111,7 @@ internal static class EnvFileParser
     private static int SkipWs(ReadOnlySpan<char> s, int start)
     {
         int i = start;
-        while (i < s.Length && s[i] is ' ' or '\t')
+        while (i < s.Length && char.IsWhiteSpace(s[i]))
         {
             i++;
         }

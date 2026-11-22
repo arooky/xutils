@@ -2286,6 +2286,12 @@ function Invoke-EnvxIsolated {
     $start.Environment.Clear()
     $start.Environment['PATH'] = $stub
     $start.Environment['ENVX_SMOKE_PRESENT'] = 'synthetic-present'
+    # Linux 私有运行时的框架依赖 apphost 需要启动根；只传入明确的引导路径，不继承宿主环境块。
+    $runtimeRoot = $null
+    if (-not $IsWindows -and (Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($exeFull, '.dll'))) -and $env:DOTNET_ROOT) {
+        $runtimeRoot = $env:DOTNET_ROOT
+        $start.Environment['DOTNET_ROOT'] = $runtimeRoot
+    }
     foreach ($arg in @($CliArgs)) {
         $start.ArgumentList.Add([string]$arg)
     }
@@ -2297,11 +2303,16 @@ function Invoke-EnvxIsolated {
     $actual = 124
     $note = ''
     try {
-        if ($StdinBytes -and $StdinBytes.Length -gt 0) {
-            $process.StandardInput.BaseStream.Write($StdinBytes, 0, $StdinBytes.Length)
-            $process.StandardInput.BaseStream.Flush()
+        try {
+            if ($StdinBytes -and $StdinBytes.Length -gt 0) {
+                $process.StandardInput.BaseStream.Write($StdinBytes, 0, $StdinBytes.Length)
+                $process.StandardInput.BaseStream.Flush()
+            }
+            $process.StandardInput.Close()
         }
-        $process.StandardInput.Close()
+        catch [System.IO.IOException] {
+            # 启动器提前失败时保留退出码与stderr，让该例正常记FAIL，不能因断管丢掉整份报告。
+        }
         $stdoutTask = $process.StandardOutput.ReadToEndAsync()
         $stderrTask = $process.StandardError.ReadToEndAsync()
         $timeoutMs = 15000
@@ -2329,7 +2340,7 @@ function Invoke-EnvxIsolated {
     $stdout = $stdout -replace "`r`n", "`n"
     $status = if ($Expect -eq $actual) { 'PASS' } else { 'FAIL' }
     if ($status -eq 'PASS' -and $Validate) {
-        $context = [pscustomobject]@{ Exit = $actual; StdOut = $stdout; StdErr = $stderr; StubPath = $stub }
+        $context = [pscustomobject]@{ Exit = $actual; StdOut = $stdout; StdErr = $stderr; StubPath = $stub; RuntimeRoot = $runtimeRoot }
         $ok = $false
         try { $ok = [bool](& $Validate $context) }
         catch { $ok = $false; $note = "输出校验异常：$($_.Exception.Message)" }
@@ -2357,11 +2368,12 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Envx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.5.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.5.1' }
 
     Invoke-EnvxIsolated -Name '无参数列出' -Exe $Envx -Expect 0 -CliArgs @() -Validate {
         param($r)
         $expected = "ENVX_SMOKE_PRESENT=synthetic-present`nPATH=$($r.StubPath)`n"
+        if ($r.RuntimeRoot) { $expected = "DOTNET_ROOT=$($r.RuntimeRoot)`n" + $expected }
         $r.StdOut -eq $expected
     }
 
@@ -2375,7 +2387,7 @@ if ($needEnvx) {
     Invoke-EnvxIsolated -Name '--json PATH 形状' -Exe $Envx -Expect 0 -CliArgs @('--json', 'PATH') -Validate {
         param($r)
         $o = $r.StdOut | ConvertFrom-Json
-        $o.tool -eq 'envx' -and $o.version -eq '0.5.0' -and
+        $o.tool -eq 'envx' -and $o.version -eq '0.5.1' -and
             $o.command -eq 'envx' -and $o.ok -eq $true -and
             $o.result.exists -eq $true -and $o.result.value -eq $r.StubPath -and
             $o.result.target -eq 'process' -and $null -eq $o.result.file -and

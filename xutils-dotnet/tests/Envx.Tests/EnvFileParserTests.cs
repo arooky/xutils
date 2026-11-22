@@ -3,6 +3,19 @@ namespace Envx.Tests;
 /// <summary>KEY=VALUE 解析纯函数测试（零 I/O）。</summary>
 public class EnvFileParserTests
 {
+    // 契约按 trim 识别空行与整行注释；值仍须逐字符保留。
+    [Theory]
+    [InlineData("\u2003")]
+    [InlineData("\u00a0")]
+    [InlineData("\v\f")]
+    public void UnicodeWhitespace_BlankAndComment_PreserveValues(string whitespace)
+    {
+        var map = EnvFileParser.Parse(whitespace + "\n" + whitespace + "# comment\nFOO=" + whitespace + "value" + whitespace + "\n");
+        Assert.Single(map);
+        Assert.Equal(whitespace + "value" + whitespace, map["FOO"]);
+        Assert.Throws<EnvxException>(() => EnvFileParser.Parse(whitespace + "BAD-LINE\n"));
+    }
+
     [Fact]
     public void SkipsCommentsAndEmptyLines()
     {

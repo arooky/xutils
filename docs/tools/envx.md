@@ -1,6 +1,6 @@
 # envx — 环境变量只读查询
 
-> 状态：v0.5.0 · 技术栈：C#/.NET · 版本目标：0.5.0
+> 状态：v0.5.1 · 技术栈：C#/.NET · 版本目标：0.5.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.4.2 已发布。v0.5 不新增 flag，只让 **`--file` 的参数精确为 `-`** 时从原始标准输入读整份 KEY=VALUE 文本至 EOF。`./-` 仍是普通文件。不读真实秘密，不做环境注入或写入。不是 dotenv 注入器，不是 setx。不改 whichx。
 
@@ -67,7 +67,8 @@ envx [options] [name]
 | v0.4（已发布） | `--file <path>` 从 KEY=VALUE 文本只读解析 | 已合入并以 `envx-v0.4.0` 打标签 |
 | v0.4.1（已发布） | 不新增 flag。`--file` 收紧为严格 UTF-8；区分文件不存在与读失败；Windows 非法文件名映射为 `invalid_path` | 已合入并以 `envx-v0.4.1` 打标签。不覆盖 `envx-v0.4.0` |
 | v0.4.2（已发布） | 不新增 flag。`--file` 在打开前拒绝目录以外的非普通文件（FIFO、字符/块设备、socket，以及指向它们的链接），与目录一样返回 `not_found`（退出码 4） | 已合入并以 `envx-v0.4.2` 打标签。不覆盖 `envx-v0.4.1` |
-| **v0.5.0（本版）** | 不新增 flag。`--file` 参数精确为 `-` 时从原始标准输入读整份 KEY=VALUE 至 EOF；`./-` 仍是普通文件 | envelope `version` 与 `-V` 为 `0.5.0`。读取 stdin 失败为 `io_error`（退出码 1，`result` 为 null）。不覆盖 `envx-v0.4.2` |
+| v0.5.0（已发布） | 不新增 flag。`--file` 参数精确为 `-` 时从原始标准输入读整份 KEY=VALUE 至 EOF；`./-` 仍是普通文件 | envelope `version` 与 `-V` 为 `0.5.0`。读取 stdin 失败为 `io_error`（退出码 1，`result` 为 null）。不覆盖 `envx-v0.4.2` |
+| **v0.5.1（本版）** | 兼容修复 trim 规则：Unicode 空白行与其缩进的整行注释应跳过；值保持原样。双平台专属验收补齐 | 不新增 flag、字段或错误码，不覆盖旧标签 |
 | 更后 | set / unset / 持久化写入 / dotenv 注入 | 明确非目标，见 §6 |
 
 v0.4 兼容：不传 `--file` 时，查询/列出规则、人类轨摘要、`--target`、退出码与 v0.3 相同。JSON `result` 增加可空 `file`（缺省 `null`）；当时 envelope `version` 升为 `0.4.0`。`--file` 时 `target` 为 `"file"`，`file` 为调用方给出的路径原文。
@@ -88,7 +89,7 @@ v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 | `-q, --quiet` | 只输出结果本身：查单名、未拆分时 stdout 一行即值；`--split` 时每行一个条目原文；未设置时 stdout 为空。无参数列出时每行只印 `NAME`。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：查单名时人类轨追加 `source <target>` 与 `length`（原始值字符数；未设置时 length 为 0）。`--file` 时 `source` 为 `file`。列出时不额外打摘要行（保持 printenv 形态） |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.5.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.5.1` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -400,12 +401,12 @@ envx --file - FOO
 
 ### 4.1 Envelope
 
-已设置（查单名；相对 v0.3 增加 `file`，`version` 为 `0.5.0`）：
+已设置（查单名；相对 v0.3 增加 `file`，`version` 为 `0.5.1`）：
 
 ```json
 {
   "tool": "envx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "envx",
   "ok": true,
   "result": {
@@ -430,7 +431,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "envx",
   "ok": true,
   "result": {
@@ -455,7 +456,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "envx",
   "ok": false,
   "result": {
@@ -483,7 +484,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "envx",
   "ok": true,
   "result": {
@@ -512,7 +513,7 @@ envx --file - FOO
 ```json
 {
   "tool": "envx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "envx",
   "ok": true,
   "result": {
@@ -644,7 +645,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `envx.exe` |
 | `linux-x64` / `osx-arm64` | `envx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。文件类型探测用 `LibraryImport`（源生成 P/Invoke），csproj 因此打开 `AllowUnsafeBlocks`；不新增 NuGet 依赖。stdin 使用 BCL `Stream`，不新增依赖。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.1`。文件类型探测用 `LibraryImport`（源生成 P/Invoke），csproj 因此打开 `AllowUnsafeBlocks`；不新增 NuGet 依赖。stdin 使用 BCL `Stream`，不新增依赖。
 
 ## 9. 实现与测试要点
 
@@ -658,3 +659,9 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 ## 10. v0.4 范围冻结
 
 v0.4 只交付只读 `--file` KEY=VALUE 解析。v0.4.1 不新增 flag，只收紧已有 `--file` 的编码、缺文件与非法路径语义。v0.4.2 不新增 flag、不新增 `error.code`、不升 minor，只把非普通文件在打开前收成 `not_found`（退出码 4）。v0.5.0 不新增 flag，只把 `--file` 参数精确为 `-` 的输入改为原始 stdin 整份文本，并增加 `io_error`。普通文件行为与 v0.4.2 相同。set/unset、dotenv 注入、`export` 剥离、递归 include、从 stdin 读名称列表、写入 User/Machine、whichx 式命令解析不得以“顺便”名义进入本版。不覆盖 `envx-v0.4.2`。
+
+## 11. v0.5.1 兼容维护与验收
+
+2026-11-22 实测旧 v0.5.0：U+2003 空行及其缩进注释错误返回 invalid_line/3，违背 §2.2 的 trim 规则；U+00A0、垂直制表与换页同根因。修复行首空白判定为 BCL char.IsWhiteSpace，值不 trim，坏行仍拒绝。不是扩展 dotenv 方言，不改变 export 的空格/TAB 规则、CLI/JSON 字段、退出码和平台承诺。运行时与 JSON 版本为0.5.1。
+
+本版必须在 Windows win-x64 与 Linux linux-x64 普通用户完成全 solution Release、显式 Native AOT、version/help、全部七帮助例、严格 UTF-8/文件类型/权限/stdin/输出与合成敏感值黑盒及原 smoke。独立指定产物验收器：`python xutils-dotnet/tests/Envx.Tests/aot_acceptance.py <绝对AOT路径> --fixtures <私有目录> --report <报告路径>`。smoke 的普通构建与 AOT 分别记录实际路径和哈希；零 IL2xxx/IL3xxx、审计开启。旧红新绿、双平台日志和两轮同会话 self-review 见本批记录；macOS 未实跑如实保留。
