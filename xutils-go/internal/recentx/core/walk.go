@@ -21,7 +21,13 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 		now = time.Now()
 	}
 
-	info, err := os.Lstat(req.Root)
+	// 尾分隔符会使操作系统解析到链接目标；仅去尾分隔符检查节点自身，保留根路径。
+	statRoot := req.Root
+	minLen := len(filepath.VolumeName(statRoot)) + 1
+	for len(statRoot) > minLen && os.IsPathSeparator(statRoot[len(statRoot)-1]) {
+		statRoot = statRoot[:len(statRoot)-1]
+	}
+	info, err := os.Lstat(statRoot)
 	if err != nil {
 		return topLevelStatError(req.Root, err)
 	}

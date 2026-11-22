@@ -1,6 +1,6 @@
 # recentx — 按所选时间戳列出目录树里最近变化的文件
 
-> 状态：v0.5.0 扩展名分组 · 技术栈：Go · 版本目标：0.5.0 · 日期：2026-10-22
+> 状态：v0.5.1 兼容补丁与双平台验收 · 技术栈：Go · 版本目标：0.5.1 · 日期：2026-11-22
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.1 已发布按 mtime 列出最近文件（`--within` / `--top`）。v0.2 已发布 **`--max-depth <N>`** 与 **`--exclude <glob>`**。v0.3 已发布 **`--group`**。v0.4 只做 **`--time mtime|atime|ctime`**：排序与 `--within` 都改用所选时间戳。v0.4.1 是稳定化补丁。v0.5 新增 **`--group-by directory|extension`**，并完整保留布尔 `--group`。缺省仍不分组。不做 git、find 谓词。
 > recentx 是 Go 项目（`xutils-go/`）的第八个工具。落地路径：`cmd/recentx` + `internal/recentx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `recentx-v*` 已覆盖。
@@ -76,7 +76,7 @@ v0.5 兼容：单独 `--group`、或不传任何分组选项时，分组键、�
 | `-q, --quiet` | 只输出结果本身。未分组时每行一个完整路径。目录分组时每块仍含目录行，其下每行一个基名。扩展名分组时每块仍含组标题，其下每行一个完整路径。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 向 **stderr** 输出扫描摘要（访问文件数、命中数、跳过的链接）；`-vv` 追加每个跳过的链接路径；**stdout 结果轨不受 verbose 影响** |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`recentx 0.5.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`recentx 0.5.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -336,7 +336,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -368,7 +368,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -460,7 +460,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "recentx",
   "ok": false,
   "result": null,
@@ -578,8 +578,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/recentx     ./cmd/recen
 | `win-x64` | `recentx.exe` |
 | `linux-x64` / `osx-arm64` | `recentx` |
 
-- 版本 `0.5.0`，独立附注标签 `recentx-v0.5.0`。不覆盖 `recentx-v0.4.1`。
-- `-V/--version` 输出 `recentx 0.5.0`。
+- 当前版本 `0.5.1`，独立附注标签 `recentx-v0.5.1`。不覆盖 `recentx-v0.5.0` / `recentx-v0.4.1`。
+- `-V/--version` 输出 `recentx 0.5.1`。
 - 项目位置：`xutils-go/cmd/recentx/` + `xutils-go/internal/recentx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -595,3 +595,9 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/recentx     ./cmd/recen
 ## 10. v0.5 范围冻结
 
 本版只交付 §2.0「v0.5」行：`--group-by directory|extension`，并保留布尔 `--group`。git、find 谓词、stdin、其它分组键、btime、man/completion、时间采集、链接策略、排序契约、go.mod 与 CI 不得以「顺便」名义进入本版。
+
+## 11. v0.5.1 兼容补丁与专属验收冻结
+
+本补丁恢复既定契约，不新增选项或分组键。非整数或超出整数范围的 `--top` 与越界值统一为 `3 / invalid_top`，缺值仍是 `2 / usage_error`。禁止 NUL 的路径按输入无效 `3 / invalid_input` 处理，不进入遍历。顶层链接即便附尾分隔符也不得跟随（`3 / not_a_directory`）。真实 SIGTERM 中止扫描返回既定的143，SIGINT仍为130，保留收到的信号而非固定按SIGINT返回。旧 `--group` JSON 不增加 `group_by`；显式 `--group-by`、时间字段与遍历部分失败口径保持既定设计。补丁 envelope / --version / 帮助版本为 `0.5.1`，旧 `recentx-v0.5.0` 标签保留。
+
+验收：Windows 与普通用户 Linux/WSL 全 module mod verify、test -json ./... -count=1、vet；CGO_ENABLED=0、-trimpath、-ldflags '-s -w' 的明确 dist 产物实跑八帮助例、双轨/quiet/verbose/颜色、时间实际设置读回、权限/链接/非普通文件与完整矩阵、原 smoke。纯选择测试精确覆盖三时间字段边界/未来/路径同序/全局top；Unix ctime 与实际stat一致，不任意赋值、不sleep赌先后；条件skip须保留读回原因，不以未执行为通过。macOS未实跑如实保留。本批事实/完整SHA/日志见 本批记录。

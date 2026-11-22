@@ -14,7 +14,7 @@ func ParseRoot(args []string) (string, *Error) {
 	if len(args) == 0 {
 		return ".", nil
 	}
-	if strings.TrimSpace(args[0]) == "" {
+	if strings.TrimSpace(args[0]) == "" || strings.ContainsRune(args[0], 0) {
 		return "", &Error{Code: CodeInvalidInput, Message: FormatInvalidPath(args[0])}
 	}
 	return args[0], nil

@@ -4087,7 +4087,7 @@ if ($needRecentx) {
     Invoke-Case -Name '--version 输出' -Exe $Recentx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.5.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.5.1' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Recentx -Expect 0 `
         -CliArgs @('--help') `
@@ -4105,7 +4105,7 @@ if ($needRecentx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'recentx' -and $o.command -eq 'recentx' -and
-                $o.version -eq '0.5.0' -and $null -eq $o.error -and
+                $o.version -eq '0.5.1' -and $null -eq $o.error -and
                 $o.result.top -eq 3 -and @($o.result.files).Count -le 3 -and
                 $o.result.count -eq @($o.result.files).Count -and
                 $o.result.group -eq $false -and $null -eq $o.result.groups -and
@@ -4206,6 +4206,11 @@ if ($needRecentx) {
             $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -eq 'usage_error'
         }
 
+    Invoke-Case -Name '--top 非整数按输入无效退出 3' -Exe $Recentx -Expect 3 `
+        -CliArgs @('--json', '--top', 'abc', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) $o = $r.StdOut | ConvertFrom-Json; $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -eq 'invalid_top' }
+
     Invoke-Case -Name '缺失路径退出 4' -Exe $Recentx -Expect 4 `
         -CliArgs @('no-such-recentx-path') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason
@@ -4237,6 +4242,8 @@ if ($needRecentx) {
 
     $atimeDir = Join-Path ([System.IO.Path]::GetTempPath()) ('recentx-atime-' + [guid]::NewGuid().ToString('N'))
     $atimeReady = $false
+    $oldA = Join-Path $atimeDir 'old-atime.txt'
+    $newA = Join-Path $atimeDir 'new-atime.txt'
     try {
         New-Item -ItemType Directory -Path $atimeDir -Force | Out-Null
         $oldA = Join-Path $atimeDir 'old-atime.txt'
@@ -4267,13 +4274,21 @@ if ($needRecentx) {
             $atimeSkip = '无法造出可区分的 atime（LastAccessTime 可能被策略关闭），用例跳过'
         }
     }
-    Invoke-Case -Name '--time atime 按访问时间排序' -Exe $Recentx -Expect 0 `
-        -CliArgs @('--time', 'atime', $atimeDir) `
-        -RequiresPath $atimeRequire -SkipReason $atimeSkip `
-        -Validate { param($r)
-            $first = (($r.StdOut -split "`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
-            $first -match 'new-atime\.txt'
-        }
+    try {
+        Invoke-Case -Name '--time atime 按访问时间排序' -Exe $Recentx -Expect 0 `
+            -CliArgs @('--time', 'atime', $atimeDir) `
+            -RequiresPath $atimeRequire -SkipReason $atimeSkip `
+            -Validate { param($r)
+                $first = (($r.StdOut -split "`n") | Where-Object { $_.Trim() -ne '' } | Select-Object -First 1)
+                $first -match 'new-atime\.txt'
+            }
+    }
+    finally {
+        # 仅回收本段刚创建且不含链接的两个合成文件与目录。
+        if (Test-Path -LiteralPath $oldA) { Remove-Item -LiteralPath $oldA -Force }
+        if (Test-Path -LiteralPath $newA) { Remove-Item -LiteralPath $newA -Force }
+        if (Test-Path -LiteralPath $atimeDir) { Remove-Item -LiteralPath $atimeDir }
+    }
 }
 
 # ---------------------------------------------------------------- urlx 用例

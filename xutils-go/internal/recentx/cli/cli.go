@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strconv"
 
 	"github.com/spf13/pflag"
 
@@ -27,7 +28,7 @@ type Options struct {
 	Version     bool
 	Within      string
 	HasWithin   bool
-	Top         int
+	Top         topLiteral
 	HasTop      bool
 	MaxDepth    int
 	HasMaxDepth bool
@@ -40,6 +41,13 @@ type Options struct {
 	HasTime     bool
 }
 
+// topLiteral 延后数值校验，确保坏字面量走 invalid_top，同时保留 help 的 int 类型。
+type topLiteral string
+
+func (v *topLiteral) String() string     { return string(*v) }
+func (v *topLiteral) Set(s string) error { *v = topLiteral(s); return nil }
+func (*topLiteral) Type() string         { return "int" }
+
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
 func StderrIsTTY() bool {
 	fi, err := os.Stderr.Stat()
@@ -51,6 +59,11 @@ func StderrIsTTY() bool {
 
 // Run 装配 flag、校验、调度一次扫描，返回进程退出码。
 func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
+	return run(args, stdout, stderr, stderrIsTTY, core.Scan)
+}
+
+// run 允许信号回归在扫描已进入后发送真实信号，避免依赖大树或sleep碰时序。
+func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, scan func(context.Context, core.ScanRequest) core.Outcome) int {
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -82,10 +95,14 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		req.WithinDur = dur
 	}
 	if opts.HasTop {
-		if terr := core.ParseTop(opts.Top); terr != nil {
+		rawTop, parseErr := strconv.ParseInt(string(opts.Top), 0, strconv.IntSize)
+		if parseErr != nil {
+			return emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeInvalidTop, Message: "--top 须为 1–10000 之间的整数"}, core.ExitInvalidInput)
+		}
+		n := int(rawTop)
+		if terr := core.ParseTop(n); terr != nil {
 			return emitFatal(stdout, stderr, opts, terr, core.ExitInvalidInput)
 		}
-		n := opts.Top
 		req.Top = &n
 	}
 	if opts.HasMaxDepth {
@@ -135,6 +152,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	sigCh := make(chan os.Signal, 1)
+	caughtSignal := make(chan os.Signal, 1)
 	signal.Notify(sigCh, core.InterruptSignals()...)
 	defer signal.Stop(sigCh)
 	go func() {
@@ -143,15 +161,20 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 			if !quiet {
 				output.WriteProgress(stderr, output.FormatError("interrupted"), output.KindFatal, color)
 			}
-			_ = sig
+			caughtSignal <- sig
 			cancel()
 		case <-ctx.Done():
 		}
 	}()
 
-	outcome := core.Scan(ctx, req)
+	outcome := scan(ctx, req)
 	if outcome.ExitCode == core.ExitInterrupted {
-		return core.ExitCodeForSignal(os.Interrupt)
+		select {
+		case sig := <-caughtSignal:
+			return core.ExitCodeForSignal(sig)
+		default:
+			return core.ExitInterrupted
+		}
 	}
 
 	if !quiet && opts.Verbose >= 1 && outcome.Report != nil {
@@ -176,7 +199,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.StringVar(&opts.Within, "within", "", "只保留 now 与选用时间戳之差不超过此时长的文件（整数+s/m/h/d）")
-	fs.IntVar(&opts.Top, "top", 0, "排序后最多保留 N 条（1–10000）")
+	fs.Var(&opts.Top, "top", "排序后最多保留 N 条（1–10000）")
 	fs.IntVar(&opts.MaxDepth, "max-depth", 0, "最大相对深度（0=仅顶层文件；省略则不限制）")
 	fs.StringArrayVar(&opts.Exclude, "exclude", nil, "排除匹配 glob 的路径（可多次指定）")
 	fs.BoolVar(&opts.Group, "group", false, "按父目录聚合已选出的文件")

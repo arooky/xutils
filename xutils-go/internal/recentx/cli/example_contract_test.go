@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,23 +13,12 @@ import (
 
 func fixtureTree(t *testing.T) string {
 	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		t.Fatal(err)
+	// 每次自建完整示例树，缺外部 samples 不得造成帮助契约跳过。
+	root := filepath.Join(t.TempDir(), "samples", "fixtures", "tree")
+	for i, rel := range []string{"src/main.cpp", "src/util.hpp", "src/parser/parser.cpp", "src/parser/lexer/token.cpp", "docs/README.md", "build/release-notes.md", "build/Debug/obj/x64/artifacts/app.tar.gz"} {
+		writeAged(t, filepath.Join(root, filepath.FromSlash(rel)), time.Date(2026, 11, 22, 0, 0, 0, 0, time.UTC).Add(-time.Duration(i)*4*time.Second))
 	}
-	for i := 0; i < 8; i++ {
-		candidate := filepath.Join(dir, "samples", "fixtures", "tree")
-		if st, err := os.Stat(candidate); err == nil && st.IsDir() {
-			return candidate
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	t.Skip("缺少 samples/fixtures/tree，请先运行 pwsh samples/generate.ps1")
-	return ""
+	return root
 }
 
 func parseStamp(t *testing.T, s string) time.Time {
