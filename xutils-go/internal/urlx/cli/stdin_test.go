@@ -126,7 +126,7 @@ func TestStdinOneInvalidTakesMaxExit(t *testing.T) {
 	if envs[1].Result != nil || envs[1].Error == nil || envs[1].Error.Code != core.CodeInvalidInput {
 		t.Fatalf("失败行 envelope=%+v", envs[1])
 	}
-	if envs[0].Version != "0.9.1" || envs[1].Version != "0.9.1" {
+	if envs[0].Version != "0.9.2" || envs[1].Version != "0.9.2" {
 		t.Fatalf("version=%s %s", envs[0].Version, envs[1].Version)
 	}
 }

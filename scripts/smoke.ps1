@@ -4258,7 +4258,7 @@ if ($needUrlx) {
     Invoke-Case -Name '--version 输出' -Exe $Urlx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.9.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.9.2' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Urlx -Expect 0 `
         -CliArgs @('--help') `
@@ -4276,7 +4276,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.9.1' -and $null -eq $o.error -and
+                $o.version -eq '0.9.2' -and $null -eq $o.error -and
                 $o.result.host -eq 'example.com' -and $o.result.path -eq '/search' -and
                 $o.result.host_unicode -eq 'example.com'
         }
@@ -4292,7 +4292,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'decode' -and
-                $o.version -eq '0.9.1' -and $null -eq $o.error -and
+                $o.version -eq '0.9.2' -and $null -eq $o.error -and
                 $o.result.output -eq '中文'
         }
 
@@ -4317,7 +4317,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.9.1' -and $null -eq $o.error -and
+                $o.version -eq '0.9.2' -and $null -eq $o.error -and
                 $o.result.host -eq 'xn--fsqu00a.com' -and
                 $o.result.host_unicode -eq '例子.com' -and
                 $o.result.normalized -eq 'https://xn--fsqu00a.com/'

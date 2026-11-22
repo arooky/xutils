@@ -2,7 +2,7 @@ package core
 
 import (
 	"fmt"
-	"net"
+	"net/netip"
 	"net/url"
 	"strings"
 	"unicode"
@@ -38,7 +38,7 @@ func parseLiteral(raw string) (u *url.URL, input string, err *Error) {
 // applyIDNA 把非 ASCII 注册名写成 A-label。ASCII / punycode / IP 原样保留。纯函数，不查网。
 func applyIDNA(u *url.URL) *Error {
 	host := u.Hostname()
-	if host == "" || net.ParseIP(host) != nil || isASCII(host) {
+	if host == "" || isIPAddress(host) || isASCII(host) {
 		return nil
 	}
 	ascii, err := idna.Lookup.ToASCII(host)
@@ -48,12 +48,15 @@ func applyIDNA(u *url.URL) *Error {
 			Message: fmt.Sprintf("%s: 非法 IDNA 主机名", host),
 		}
 	}
-	if port := u.Port(); port != "" {
-		u.Host = ascii + ":" + port
-	} else {
-		u.Host = ascii
-	}
+	// 只替换注册名，保留 Host 的原后缀；Port() 无法区分无端口与显式空端口。
+	u.Host = ascii + strings.TrimPrefix(u.Host, host)
 	return nil
+}
+
+// isIPAddress 使用标准库识别 IP（含 IPv6 zone）；zone 不是 IDNA 注册名。
+func isIPAddress(host string) bool {
+	_, err := netip.ParseAddr(host)
+	return err == nil
 }
 
 func isASCII(s string) bool {
@@ -67,7 +70,7 @@ func isASCII(s string) bool {
 
 // hostUnicode 按 §2.2.2 产出 ToUnicode 展示值。ASCII 非 A-label 等于 host；失败返回 nil（JSON null，不改退出码）。
 func hostUnicode(host string) *string {
-	if host == "" || net.ParseIP(host) != nil {
+	if host == "" || isIPAddress(host) {
 		s := host
 		return &s
 	}
