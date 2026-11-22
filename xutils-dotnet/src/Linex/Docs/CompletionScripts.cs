@@ -441,7 +441,7 @@ internal static class CompletionScripts
                     $shown = $name
                     if ($name -eq 'man' -or $name -eq 'completion' -or $name.StartsWith('-')) { $shown = './' + $name }
                 }
-                $insert = "'" + ($shown.Replace("'", "''")) + "'"
+                $insert = "'" + ($shown.Replace("'", "''").Replace([string][char]0x2018, ([string][char]0x2018 + [char]0x2018)).Replace([string][char]0x2019, ([string][char]0x2019 + [char]0x2019))) + "'"
                 $results.Add([System.Management.Automation.CompletionResult]::new($insert, $shown, 'ParameterValue', $shown))
             }
             foreach ($item in $results) { Write-Output $item }

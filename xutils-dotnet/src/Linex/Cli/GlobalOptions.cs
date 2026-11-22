@@ -19,7 +19,7 @@ internal sealed record GlobalOptions(
     Option<bool> TextMetrics)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
-    internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
+    internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root, string[]? args = null)
     {
         var jsonOption = new Option<bool>("--json")
         {
@@ -48,24 +48,28 @@ internal sealed record GlobalOptions(
         var extensionsOption = new Option<string[]>("--extensions", "-e")
         {
             Description = "目录展开时按扩展名过滤（逗号分隔，如 cs,md）；可重复。不作用于显式文件与 stdin",
-            Arity = ArgumentArity.ExactlyOne,
+            Arity = ArgumentArity.OneOrMore,
+            AllowMultipleArgumentsPerToken = false,
             DefaultValueFactory = _ => [],
-            CustomParser = result =>
-            {
-                if (result.Tokens.Count == 0)
-                {
-                    return [];
-                }
-
-                var values = new string[result.Tokens.Count];
-                for (int i = 0; i < result.Tokens.Count; i++)
-                {
-                    values[i] = result.Tokens[i].Value;
-                }
-
-                return values;
-            },
         };
+        extensionsOption.Validators.Add(result =>
+        {
+            bool missing = result.Tokens.Count < result.IdentifierTokenCount;
+            if (args is not null)
+            {
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (args[i] == "--") break;
+                    if (args[i] is not ("--extensions" or "-e")) continue;
+                    if (++i == args.Length || args[i] == "--" || root.Options.Any(option => option.Name == args[i] || option.Aliases.Contains(args[i])))
+                    {
+                        missing = true;
+                        break;
+                    }
+                }
+            }
+            if (missing) result.AddError("--extensions requires one value per occurrence");
+        });
         var longerThanOption = new Option<int?>("--longer-than")
         {
             Description = "列出 Unicode 标量个数超过 N 的行（路径:行号 长度；-q 只印路径:行号）",

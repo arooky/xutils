@@ -83,7 +83,7 @@ public class ReportAggregateTests
 
         using JsonDocument doc = JsonDocument.Parse(JsonOut.Envelope(report));
         JsonElement root = doc.RootElement;
-        Assert.Equal("0.5.0", root.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", root.GetProperty("version").GetString());
         Assert.DoesNotContain("bytes", human, StringComparison.Ordinal);
         JsonElement result = root.GetProperty("result");
         Assert.False(result.TryGetProperty("metrics", out _));
@@ -115,6 +115,24 @@ public class ReportAggregateTests
         Assert.Equal(int.MaxValue, result.GetProperty("items")[0].GetProperty("lines").GetInt32());
         Assert.Equal(JsonValueKind.Number, result.GetProperty("items")[0].GetProperty("lines").ValueKind);
         Assert.False(result.GetProperty("items")[0].TryGetProperty("0-40", out _));
+    }
+
+    [Fact]
+    public void Aggregate_ZeroLongest_SelectsFirstOrdinalPath_AndEmptyInputStaysNull()
+    {
+        var items = new List<FileStat>
+        {
+            new("b.txt", Lines: 1, Empty: 1, Nonempty: 0, Longest: 0),
+            new("a.txt", Lines: 0, Empty: 0, Nonempty: 0, Longest: 0),
+        };
+        LineReport report = CommandRuntime.BuildReport(items, [], null, null, histogram: false);
+        Assert.Equal("a.txt", report.LongestPath);
+        Assert.Contains("longest_in a.txt\n", report.ToHumanBlock(color: false, verbose: false));
+        using JsonDocument json = JsonDocument.Parse(JsonOut.Envelope(report));
+        Assert.Equal("a.txt", json.RootElement.GetProperty("result").GetProperty("longest_path").GetString());
+        LineReport empty = CommandRuntime.BuildReport([], [], null, null, histogram: false);
+        Assert.Null(empty.LongestPath);
+        Assert.DoesNotContain("longest_in", empty.ToHumanBlock(color: false, verbose: false));
     }
 
     [Fact]

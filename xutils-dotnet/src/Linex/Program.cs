@@ -10,9 +10,11 @@ namespace Linex;
 /// </summary>
 public static class Program
 {
-    public static int Main(string[] args)
+    public static int Main(string[] args) => ConsoleMode.RunUtf8Output(() => Run(args));
+
+    internal static int Run(string[] args)
     {
-        System.CommandLine.RootCommand root = RootCommand.Build(out GlobalOptions globals, ArtifactArgs.IsArtifact(args));
+        System.CommandLine.RootCommand root = RootCommand.Build(out GlobalOptions globals, ArtifactArgs.IsArtifact(args), args);
 
         ParseResult parseResult = root.Parse(args);
         if (parseResult.Action is LinexHelpAction or VersionAction)

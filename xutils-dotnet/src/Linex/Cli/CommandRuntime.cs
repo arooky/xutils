@@ -487,7 +487,7 @@ internal static partial class CommandRuntime
             b4180 += item.Bucket41To80;
             b81120 += item.Bucket81To120;
             b121 += item.Bucket121Plus;
-            if (item.Longest > longest)
+            if (longestPath is null || item.Longest > longest)
             {
                 longest = item.Longest;
                 longestPath = item.Path;

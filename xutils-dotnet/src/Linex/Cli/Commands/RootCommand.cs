@@ -29,14 +29,14 @@ internal static class RootCommand
     /// 构建完整装配的根命令。<paramref name="globals"/> 经 out 回传，
     /// 供入口在解析错误路径读取 --no-color。
     /// </summary>
-    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals, bool includeArtifacts = true)
+    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals, bool includeArtifacts = true, string[]? args = null)
     {
         var root = new System.CommandLine.RootCommand(
             "linex — 统计文本行（总行、空行、非空、最长行）；可附加字节、标量与空白分词；可扫目录、列超长行、输出行长四桶；不是 cloc，也不是 wc")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
-        GlobalOptions attached = GlobalOptions.AttachTo(root);
+        GlobalOptions attached = GlobalOptions.AttachTo(root, args);
         globals = attached;
 
         var pathArgument = new Argument<string[]>("path")

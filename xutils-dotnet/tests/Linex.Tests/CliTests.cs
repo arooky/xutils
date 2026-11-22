@@ -40,7 +40,7 @@ public partial class CliTests
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
                 if (stdin is not null) Console.SetIn(new StringReader(stdin));
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),
@@ -180,7 +180,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("linex 0.5.0\n", r.StdOut);
+        Assert.Equal("linex 0.5.1\n", r.StdOut);
     }
 
     [Theory]
@@ -241,7 +241,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("linex", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         Assert.Equal("linex", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -375,6 +375,33 @@ public partial class CliTests
     }
 
     [Fact]
+    public void RepeatedExtensions_AccumulateWithoutConsumingPositionalPaths()
+    {
+        using var tmp = new TempDir();
+        tmp.Write("tree/a.TXT", "a\n");
+        tmp.Write("tree/deep/b.md", "b\n");
+        string explicitFile = tmp.Write("c.cs", "c\n");
+        string tree = Path.Combine(tmp.Root, "tree");
+        CliResult result = Run("--json", "-e", "txt", "--extensions", ".MD,TXT", tree, explicitFile);
+        Assert.Equal(ExitCodes.Ok, result.Exit);
+        Assert.Equal(3, Envelope(result.StdOut).GetProperty("result").GetProperty("files").GetInt32());
+        Assert.Equal("", result.StdErr);
+        foreach (string[] args in new[]
+        {
+            new[] { "-e" },
+            new[] { "-e", "txt", "--extensions" },
+            new[] { "-e", "--extensions", "txt" },
+            new[] { "-e", "txt", "--extensions", "--json" },
+        })
+        {
+            CliResult missing = Run(args);
+            Assert.True(missing.Exit == ExitCodes.Usage, $"{string.Join(' ', args)}: {missing.StdErr}");
+            Assert.Equal("", missing.StdOut);
+            Assert.NotEmpty(missing.StdErr);
+        }
+    }
+
+    [Fact]
     public void EmptyExtensions_Exit3()
     {
         using var tmp = new TempDir();
@@ -438,7 +465,7 @@ public partial class CliTests
         CliResult withFlag = Run("--json", "--longer-than", "3", path);
         Assert.Equal(ExitCodes.Ok, withFlag.Exit);
         JsonElement env = Envelope(withFlag.StdOut);
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(3, result.GetProperty("longer_than").GetInt32());
         Assert.Equal(1, result.GetProperty("hits").GetArrayLength());
@@ -568,7 +595,7 @@ public partial class CliTests
         CliResult json = Run("--json", "--histogram", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(7, result.GetProperty("lines").GetInt32());
         JsonElement hist = result.GetProperty("histogram");

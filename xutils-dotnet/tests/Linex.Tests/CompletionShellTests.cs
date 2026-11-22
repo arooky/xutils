@@ -19,6 +19,8 @@ public class CompletionShellTests
         "tick`x.txt",
         "par(en).txt",
         "quo'te.txt",
+        "smart\u2018left\u2019right.txt",
+        "中文-\U0001F680.txt",
     ];
 
     [ToolFact("pwsh")]
