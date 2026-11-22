@@ -844,7 +844,8 @@ public partial class CliTests
     public void ExplicitDirectoryReparse_IsNotAFile()
     {
         using var tmp = new TempDir();
-        tmp.Write("target/a.txt", "hi\n");
+        const string contentMarker = "LINEX-REPARSE-PRIVATE-CONTENT-7F2D";
+        tmp.Write("target/a.txt", contentMarker + "\n");
         string link = tmp.DirectoryReparse("link", Path.Combine(tmp.Root, "target"));
         CliResult human = Run(link);
         Assert.Equal(ExitCodes.InvalidInput, human.Exit);
@@ -856,7 +857,7 @@ public partial class CliTests
         JsonElement env = Envelope(json.StdOut);
         Assert.Equal("not_a_file", env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
-        Assert.DoesNotContain("hi", json.StdOut);
+        Assert.DoesNotContain(contentMarker, json.StdOut);
     }
 
     /// <summary>
