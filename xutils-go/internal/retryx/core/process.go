@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -50,7 +53,16 @@ type Runner interface {
 type RealRunner struct{}
 
 func (RealRunner) LookPath(file string) (string, error) {
-	return exec.LookPath(file)
+	path, err := exec.LookPath(file)
+	// Windows 的 LookPath 会把目录或没有可执行扩展名的文件也记为不存在。
+	// 只核实明确路径；不把 PATH 未命中或 ErrDot 改为执行当前目录对象。
+	if runtime.GOOS == "windows" && (errors.Is(err, fs.ErrNotExist) || errors.Is(err, exec.ErrNotFound)) &&
+		(filepath.VolumeName(file) != "" || strings.ContainsAny(file, `/\`)) {
+		if _, statErr := os.Stat(file); statErr == nil {
+			return file, nil // 由 Start 判定不可执行，126 参与正常重试。
+		}
+	}
+	return path, err
 }
 
 func (RealRunner) Run(ctx context.Context, req RunRequest) RunResult {

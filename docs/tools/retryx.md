@@ -1,7 +1,7 @@
 # retryx — 命令重试执行器
 
-> 状态：v0.3.0 · 技术栈：Go · 版本目标：0.3.0 · 关联规范：[docs/conventions.md](../conventions.md)
-> 负责人：xutils-go 线 · 日期：2026-10-24
+> 状态：v0.3.1 · 技术栈：Go · 版本目标：0.3.1 · 关联规范：[docs/conventions.md](../conventions.md)
+> 负责人：xutils-go 线 · 日期：2026-11-22
 > retryx 是 Go 项目（`xutils-go/`）的第二个工具，复用 sizex 已建立的 `cmd/<tool>` + `internal/{cli,core,output}` 分层布局与 `release-go.yml` CI。v0.1 与 v0.2.0、v0.2.1、v0.2.2、v0.2.3 已发布。v0.3.0 增加诊断选项 `--seed`：默认 jitter 仍随机；显式种子时每次运行使用独立的 `PCG(seed, 0)`，并且每个决定重试的间隔只抽样一次。同一种子的多个实例会削弱并发打散。不实现 stdin 重放、输出缓冲、条件引擎或进程树重构。
 
 ## 1. 一句话定位
@@ -47,7 +47,8 @@ retryx [选项] -- 命令 [命令参数...]
 | **v0.2.1（已发布）** | 无新 flag。单次 `--timeout` 在进程恢复执行后才起算；夹具原子发布 pidfile，测试在有界时间内区分未发布与进程树未回收 | `retryx-v0.2.1` |
 | **v0.2.2（已发布）** | 无新 flag。`--retry-on-stderr` 单行匹配上限 1 MiB：不超过上限的完整行仍按 Go RE2 匹配；超长行完整透传但不匹配，丢弃该行缓存后后续正常行继续匹配。不停止读 stderr，也不关闭读端 | `retryx-v0.2.2` |
 | **v0.2.3（已发布）** | 无新 flag。LookPath 仅 `exec.ErrNotFound`（PATH 未命中）与 `fs.ErrNotExist`（显式路径不存在）记 127 `command_not_found` 且不进入重试；`exec.ErrDot` 维持 127 且不重试。其余 LookPath 错误（Unix 上含分隔符路径不可执行或为目录）进入尝试循环，Start 失败得到 126 并进入重试判定。Windows 行为不变 | 稳定化补丁，不扩命令面 |
-| **v0.3.0（本版）** | `--seed <uint64>`：显式诊断种子，默认仍随机。必须与 `--jitter` 同用；缺值、重复、非法、溢出或未启用 jitter 在启动子进程前退出 2。每次运行独立 `PCG(seed, 0)`，不改全局随机状态。决定重试的间隔只抽样一次并缓存完整 `DelayBreakdown`，失败预告、sleep、verbose 与 `history.delay_before_ms` 同源。不新增 JSON 字段 | 同一种子多实例会削弱并发打散。不做 stdin 重放、缓冲、条件引擎、进程树重构 |
+| **v0.3.0（已发布）** | `--seed <uint64>`：显式诊断种子，默认仍随机。必须与 `--jitter` 同用；缺值、重复、非法、溢出或未启用 jitter 在启动子进程前退出 2。每次运行独立 `PCG(seed, 0)`，不改全局随机状态。决定重试的间隔只抽样一次并缓存完整 `DelayBreakdown`，失败预告、sleep、verbose 与 `history.delay_before_ms` 同源。不新增 JSON 字段 | 同一种子多实例会削弱并发打散。不做 stdin 重放、缓冲、条件引擎、进程树重构 |
+| **v0.3.1（兼容补丁）** | Windows 显式路径指向已存在目录或非可执行普通文件时，即使 LookPath 返回 ErrNotExist/ErrNotFound，仍由 Start 判定 126 并参与重试。仅对含路径分隔符或卷名的明确路径在原错误为不存在时核实对象；PATH 未命中、真正不存在与 ErrDot 保持 127。不增加 flag、JSON 字段或新进程后端。补齐指定优化产物的双平台专属验收 | 原始 v0.3.0 失败与旧附注标签保留；完整 module test/vet、发布黑盒/五帮助例/杀树/超长 stderr/smoke 及 Linux race 为必需门禁 |
 | v0.4+（仅记录不实现） | `--condition` 表达式、stdin 重放、输出缓冲、Fibonacci 退避 | 见 §10 |
 
 ### 3.1 全局 flag（继承全局契约）
@@ -61,7 +62,7 @@ retryx [选项] -- 命令 [命令参数...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每次尝试的计时、退避计算细节（基础延迟 × 因子 = 实际延迟，jitter 扰动值）；支持叠加 `-vv`，追加子进程 PID、环境变量注入详情 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§3.4，示例即契约） |
-| `-V, --version` | 版本，输出 `retryx 0.3.0`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `retryx 0.3.1`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：retryx 本身不修改系统状态（只调度命令执行），命令的副作用由命令自身负责；`--dry-run` 对调度器无意义、不实现。
 
@@ -174,7 +175,7 @@ retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh
 ```bash
 retryx --json --max-attempts 2 --delay 500ms -- false
 # → stdout（单个 JSON envelope）:
-# {"tool":"retryx","version":"0.3.0","command":"retryx","ok":false,
+# {"tool":"retryx","version":"0.3.1","command":"retryx","ok":false,
 #  "result":{"attempts_used":2,"attempts_max":2,"final_exit_code":1,
 #            "total_duration_ms":550.2,"backoff":"constant",
 #            "history":[{"attempt":1,"exit_code":1,"duration_ms":5.1,"delay_before_ms":0,"timed_out":false},
@@ -204,7 +205,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "retryx",
   "ok": true,
   "result": {
@@ -239,7 +240,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -263,7 +264,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -286,7 +287,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "command": "retryx",
   "ok": false,
   "result": null,
@@ -410,7 +411,7 @@ retryx 的 stdout/stderr 处理比纯计算工具复杂——存在**三方输�
 
 - 其余 LookPath 错误不记 127。Unix 上含分隔符的路径不可执行时为 `EACCES` 或 `fs.ErrPermission`，目录为 `EISDIR`。此时使用调用方给出的路径进入尝试循环。
 - `exec.Command.Start()` 返回错误（如权限不足、文件非可执行格式、目标是目录）→ 视为命令退出码 126（shell 惯例：found but not executable），进入重试判定。`--retry-on-exit 126` 会再次尝试。JSON 的 `error.code` 不得是 `command_not_found`。
-- Windows 上已存在的普通文件仍由 LookPath 成功返回，再因 Start 失败得到 126；本补丁不改变 Windows 行为。
+- v0.3.1：Windows 的 LookPath 对显式已存在目录或无可执行扩展名普通文件也可能返回 fs.ErrNotExist/exec.ErrNotFound。仅在明确路径（含分隔符或卷名）且原错误为不存在时用 os.Stat 核实；对象确实存在则交给 Start，得到 126 并进入重试。真正不存在、PATH 未命中与 exec.ErrDot 保持 127，不尝试执行当前目录的同名裸命令。
 
 ### 8.3 超时终止
 
@@ -560,16 +561,16 @@ xutils-go/
 | 2 | `--max-attempts 0` / 未知 flag / 缺少 `--` / `--seed` 缺值、重复、非法、溢出或未启用 `--jitter`（夹具不得启动） |
 | 3 | `--delay notaduration` / `--retry-on-stderr "[invalid"` |
 | 124 | `--timeout-total 1s` + 命令 `sleep 10` |
-| 126 | Unix：0644 普通文件或目录作为命令；`--retry-on-exit 126` 会重试。Windows：已存在的非可执行文件由 Start 失败得到 126 |
+| 126 | Unix：0644 普通文件或目录作为命令；`--retry-on-exit 126` 会重试。Windows：显式存在目录、无扩展名或其他非可执行文件由 Start 失败得到 126 |
 | 127 | `retryx -- nonexist-command-xyz` |
 
 ### 13.5 示例即契约（conventions §6 / AGENTS 铁律）
 
 §3.4 的**每一条 `--help` 示例都有对应测试**：逐条以确定性命令运行，断言 stdout/stderr 结构与退出码（未指定种子时计时数值以容差断言，不硬编码）。示例 5 用同一 `--seed` 跑两次，断言计划延迟一致，并确认非法 `--seed` 不会启动夹具。
 
-### 13.6 smoke 探索（第三层，不阻塞构建）
+### 13.6 smoke 探索（第三层，本补丁必需门禁）
 
-`scripts/smoke.ps1` 已纳入 retryx。v0.2 追加「子进程再 spawn 孙子、超时后孙子不得残留」用例（Windows 本机实跑；用测试夹具 `internal/retryx/testdata/helper -spawn-hang`）。v0.3 本工具段核对 `--version` 为 `retryx 0.3.0`，用固定 `--seed` 断言两次运行的计划延迟一致，并断言未启用 `--jitter` 的 `--seed` 退出码为 2。
+`scripts/smoke.ps1` 已纳入 retryx。v0.2 追加「子进程再 spawn 孙子、超时后孙子不得残留」用例（Windows 本机实跑；用测试夹具 `internal/retryx/testdata/helper -spawn-hang`）。v0.3 本工具段核对 `--version` 为 `retryx 0.3.1`，用固定 `--seed` 断言两次运行的计划延迟一致，并断言未启用 `--jitter` 的 `--seed` 退出码为 2。
 
 ## 14. 发布
 
@@ -594,8 +595,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 
 ### 14.2 版本与标签
 
-- 版本 `0.3.0`，独立附注标签 `retryx-v0.3.0`。不覆盖 `retryx-v0.2.3`。
-- `-V/--version` 输出 `retryx 0.3.0`。
+- 版本 `0.3.1`，独立附注标签 `retryx-v0.3.1`。保留旧 `retryx-v0.3.0` 与 `retryx-v0.2.3`，在新产品合并提交附注打标。
+- `-V/--version` 输出 `retryx 0.3.1`。
 - 复用已有 `.github/workflows/release-go.yml` 的 `retryx-v*` 白名单，本版不改 workflow。
 
 ## 15. 退出码表
@@ -616,3 +617,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 v0.2.3 起，126 由「找到但无法启动」产生并进入重试判定，耗尽后透传 126。实际可能出现的退出码：**0、2、3、124、126、127，以及命令退出码透传值**（透传值范围 1-255，取决于被重试命令）。相对 v0.2.2，不可执行的显式路径与目录不再误报为 127。v0.3.0 不新增退出码；`--seed` 的用法错误仍是 2，且发生在启动子进程之前。
 
 > **"透传"与固定退出码的关系**：retryx 的退出码空间分为两层——retryx 自身错误用固定码（2/3/124/127），命令执行结果用透传码。若命令最后一次退出码恰好为 2/3/124/127，调用方无法从退出码单独区分是 retryx 错误还是命令透传——这是**有意设计**（对齐 shell `timeout` 命令行为），`--json` 轨的 `error.code` 字段可消歧。
+
+### 15.1 v0.3.1 专属平台验收
+
+使用明确的 `RETRYX_TEST_BINARY` 绝对路径选择新构建的优化 dist 产物，既有命令级回归和 `TestArtifact_CompleteContract` 实跑该路径；纯函数、解析/颜色优先级单测仍直接调用待测函数。未设置时发布专属组明确 SKIP，不冒称已经验收产物。帮助五例保留全部 retryx 参数及默认值，仅以任务私有 helper 等价替换 curl/npm/脚本/false，验证同样的输出/退出语义，不访问真实业务服务，不声称执行原公网命令。Windows/Linux 全 module test/vet、CGO=0 优化构建与产物黑盒、真实信号/超时杀树、超长 stderr 及原 smoke 均须通过；Linux 另须 CGO=1 race。日志/真实执行与 macOS 未验限制见本批记录，不从交叉编译推定平台通过。

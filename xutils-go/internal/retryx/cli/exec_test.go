@@ -16,6 +16,16 @@ import (
 
 func buildRetryx(t *testing.T) string {
 	t.Helper()
+	if bin := os.Getenv("RETRYX_TEST_BINARY"); bin != "" {
+		if !filepath.IsAbs(bin) {
+			t.Fatal("RETRYX_TEST_BINARY 必须是优化产物绝对路径")
+		}
+		if info, err := os.Stat(bin); err != nil || info.IsDir() {
+			t.Fatalf("指定产物无效：%s (%v)", bin, err)
+		}
+		t.Logf("实跑指定产物：%s", bin)
+		return bin
+	}
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skipf("PATH 中无 go：%v", err)
@@ -46,7 +56,7 @@ func TestExec_VersionAndHelp(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version：%v", err)
 	}
-	if strings.TrimSpace(out.String()) != "retryx 0.3.0" {
+	if strings.TrimSpace(out.String()) != "retryx 0.3.1" {
 		t.Errorf("version=%q", out.String())
 	}
 

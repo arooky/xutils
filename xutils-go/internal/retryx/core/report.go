@@ -9,7 +9,7 @@ import "time"
 // 工具元信息：envelope 与 --version 同源，避免第二份字面量。
 const (
 	ToolName    = "retryx"
-	Version     = "0.3.0"
+	Version     = "0.3.1"
 	CommandName = "retryx"
 )
 

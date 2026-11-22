@@ -35,6 +35,12 @@ func buildHelper(t *testing.T) string {
 
 func runCLI(args []string) (stdout, stderr string, exit int) {
 	var out, errb bytes.Buffer
-	exit = Run(args, &out, &errb, false)
+	if bin := os.Getenv("RETRYX_TEST_BINARY"); bin != "" {
+		cmd := exec.Command(bin, args...)
+		cmd.Stdout, cmd.Stderr = &out, &errb
+		exit = exitCode(cmd.Run())
+	} else {
+		exit = Run(args, &out, &errb, false)
+	}
 	return out.String(), errb.String(), exit
 }

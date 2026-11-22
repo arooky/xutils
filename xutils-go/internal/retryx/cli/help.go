@@ -29,7 +29,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨（stdout 只放 envelope；命令 stdout 改走 stderr）
   retryx --json --max-attempts 2 --delay 500ms -- false
-  #   {"tool":"retryx","version":"0.3.0","command":"retryx","ok":false,...}
+  #   {"tool":"retryx","version":"0.3.1","command":"retryx","ok":false,...}
 
   # 诊断：固定 jitter 种子（必须与 --jitter 同用；同一种子多实例会削弱并发打散）
   retryx --jitter --seed 1 --max-attempts 3 --delay 200ms -- false

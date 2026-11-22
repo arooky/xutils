@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -169,4 +170,53 @@ func exitCode(err error) int {
 		return ee.ExitCode()
 	}
 	return -1
+}
+
+// 以已收到失败预告作为就绪握手，不靠延长sleep猜测调度阶段。
+func TestExec_CancelDuringDelay(t *testing.T) {
+	bin, h := buildRetryx(t), buildHelper(t)
+	cmd := exec.Command(bin, "-n", "3", "-d", "30s", "--", h, "-echo-env", "-exit", "1")
+	prepareCancelTarget(cmd)
+	progress := &retryProgressHandshake{ready: make(chan struct{})}
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, progress
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	t.Cleanup(func() { _ = cmd.Process.Kill() })
+	select {
+	case <-progress.ready:
+	case err := <-done:
+		t.Fatalf("预告前退出：%v", err)
+	case <-time.After(readyBound):
+		t.Fatal("未收到失败预告")
+	}
+	if err := interruptProcess(cmd.Process); err != nil {
+		t.Fatal(err)
+	}
+	if code := waitCmd(t, cmd, done, 5*time.Second); code != 130 {
+		t.Fatalf("延迟取消exit=%d", code)
+	}
+	if strings.Count(out.String(), "RETRYX_ATTEMPT=") != 1 || !strings.Contains(out.String(), "RETRYX_ATTEMPT=1") {
+		t.Fatalf("取消后又spawn：%s", out.String())
+	}
+}
+
+type retryProgressHandshake struct {
+	mu    sync.Mutex
+	data  bytes.Buffer
+	ready chan struct{}
+	once  sync.Once
+}
+
+func (w *retryProgressHandshake) Write(b []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n, err := w.data.Write(b)
+	if strings.Contains(w.data.String(), "retrying in") {
+		w.once.Do(func() { close(w.ready) })
+	}
+	return n, err
 }

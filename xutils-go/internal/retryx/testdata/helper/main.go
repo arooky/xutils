@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -13,6 +14,9 @@ import (
 
 // 测试夹具：由 retryx 测试 go build 到临时目录后作为被重试命令。
 func main() {
+	contextEcho := flag.Bool("echo-context", false, "输出合成环境与cwd")
+	touch := flag.String("touch", "", "写自建启动标记")
+	stdoutMsg := flag.String("stdout", "", "透传stdout测试文字")
 	exit := flag.Int("exit", 1, "退出码")
 	sleep := flag.Duration("sleep", 0, "退出前睡眠")
 	stderrMsg := flag.String("stderr", "", "写到 stderr 的一行")
@@ -27,6 +31,24 @@ func main() {
 	spawnHang := flag.Bool("spawn-hang", false, "再拉起一个 hang 子进程并等待（进程树测试）")
 	pidFile := flag.String("pidfile", "", "把 pid 写入文件（spawn-hang / hang）")
 	flag.Parse()
+	if *touch != "" {
+		if err := os.WriteFile(*touch, []byte("started"), 0600); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+	}
+	if *stdoutMsg != "" {
+		fmt.Fprint(os.Stdout, *stdoutMsg)
+	}
+	if *contextEcho {
+		cwd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{"cwd": cwd, "attempt": os.Getenv("RETRYX_ATTEMPT"), "max": os.Getenv("RETRYX_MAX_ATTEMPTS"), "synthetic": os.Getenv("RETRYX_TEST_SYNTHETIC")})
+		os.Exit(*exit)
+	}
 
 	// publishPIDs 在同目录原子改名。调用方只在改名成功后才认为进程树就绪。
 	publishPIDs := func(child int) error {

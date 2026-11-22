@@ -2970,7 +2970,7 @@ if ($needRetryx) {
     Invoke-Case -Name '--version 输出' -Exe $Retryx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Retryx -SkipReason $RetryxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.3.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'retryx 0.3.1' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Retryx -Expect 0 `
         -CliArgs @('--help') `
@@ -3028,7 +3028,7 @@ if ($needRetryx) {
         -Validate {
             param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            if ($o.version -ne '0.3.0' -or $null -eq $o.result) { return $false }
+            if ($o.version -ne '0.3.1' -or $null -eq $o.result) { return $false }
             if ($o.PSObject.Properties.Name -contains 'seed') { return $false }
             if ($o.result.PSObject.Properties.Name -contains 'seed') { return $false }
             $script:RetryxSeedDelays = @($o.result.history | ForEach-Object { [string]$_.delay_before_ms })
@@ -3046,6 +3046,7 @@ if ($needRetryx) {
         }
 
     $treePidFile = Join-Path ([System.IO.Path]::GetTempPath()) ("retryx-tree-" + [guid]::NewGuid().ToString('n') + '.txt')
+    try {
     Invoke-Case -Name '超时终止进程树（含孙子进程）' -Exe $Retryx -Expect 124 `
         -CliArgs @('-n', '1', '--timeout', '400ms', '--', $helperOut, '-spawn-hang', '-pidfile', $treePidFile) `
         -RequiresPath $helperOut -SkipReason $RetryxSkipReason `
@@ -3060,6 +3061,10 @@ if ($needRetryx) {
             $childAlive = $null -ne (Get-Process -Id ([int]$fields[1]) -ErrorAction SilentlyContinue)
             -not $parentAlive -and -not $childAlive
         }
+    } finally {
+        # 仅删除本例自建的原子 pidfile；不触碰其他进程或目录。
+        Remove-Item -LiteralPath $treePidFile -Force -ErrorAction SilentlyContinue
+    }
 }
 
 # ---------------------------------------------------------------- waitx 用例
