@@ -1,4 +1,4 @@
-#Requires -Version 7
+﻿#Requires -Version 7
 <#
 .SYNOPSIS
     xutils CLI 工具的端到端 smoke 测试（第三层测试：黑盒进程级抽查）。
@@ -690,7 +690,7 @@ if ($needPathx) {
 
     Invoke-Case -Name '-V 输出版本' -Exe $Pathx -Expect 0 `
         -CliArgs @('-V') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'pathx 0.8.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'pathx 0.8.2' }
 
     Invoke-Case -Name 'normalize 折叠 . 与 ..' -Exe $Pathx -Expect 0 `
         -CliArgs @('normalize', (Join-Path $Tree 'src\..\docs\.\README.md')) `

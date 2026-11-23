@@ -15,14 +15,14 @@ public static class ManPage
     /// <summary>
     /// 完整 roff 源文本。.TH 行版本串与 JsonOut.ToolVersion 同源
     /// （拼接而非硬编码，ManGuardTests 断言与 --version 一致，§2.6）；
-    /// .TH 日期为设计文档的修订日（docs/tools/pathx.md 顶部「修订」字段，v0.8 为 2026-11-22），
+    /// .TH 日期为设计文档的修订日（docs/tools/pathx.md 顶部「修订」字段，v0.8 为 2026-11-23），
     /// 发版时需随之更新（man 惯例：.TH 第三参为最后一次实质修订日期）。
     /// 行尾固定为 LF：原始字符串字面量会携带源文件的行尾（本仓库为 CRLF），
     /// 而 roff 源的消费端是 Linux 的 man-db/groff（CI 导出的 pathx.1 亦在 linux runner 上冒烟），
     /// CR 会产生 ^M 伪影；输出不随源文件行尾漂移。
     /// </summary>
     public static readonly string Text =
-        ($".TH PATHX 1 \"2026-11-22\" \"pathx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+        ($".TH PATHX 1 \"2026-11-23\" \"pathx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
             .ReplaceLineEndings("\n");
 
     /// <summary>.TH 之后的正文（静态常量；roff 中 `\-` 为字面连字符转义）。</summary>

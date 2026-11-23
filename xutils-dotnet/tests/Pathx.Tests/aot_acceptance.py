@@ -11,7 +11,7 @@ import subprocess
 import sys
 import time
 
-# 只在自建隐藏控制台设置代码页，产品与调用执行器的控制台均须保持原值。
+# 本脚本 CP936 场景只验管道字节；屏幕门禁在下方单独执行真实 ReadConsoleOutputW 检查。
 if len(sys.argv) > 1 and sys.argv[1] == '--cp936-child':
     request = json.load(sys.stdin)
     kernel = ctypes.windll.kernel32
@@ -28,7 +28,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('executable')
 parser.add_argument('--fixtures', required=True)
 parser.add_argument('--report', required=True)
-parser.add_argument('--version', default='0.8.1')
+parser.add_argument('--version', default='0.8.2')
 args = parser.parse_args()
 exe = Path(args.executable).resolve()
 root = Path(args.fixtures).resolve()
@@ -54,7 +54,7 @@ def save():
 
 
 def case(name, argv, expected=0, body=b'', check=lambda o, e: not e,
-         command=None, held=False, cp936=False):
+         command=None, held=False, cp936=False, timeout=20):
     row = dict(name=name, command=command or [str(exe), *argv], expected=expected,
                input=base64.b64encode(body).decode(), status='FAIL')
     records.append(row)
@@ -89,7 +89,7 @@ def case(name, argv, expected=0, body=b'', check=lambda o, e: not e,
             out, err = child.communicate()
         else:
             child = subprocess.run(row['command'], cwd=root, env=env, input=body,
-                capture_output=True, timeout=20,
+                capture_output=True, timeout=timeout,
                 creationflags=subprocess.CREATE_NO_WINDOW if win else 0)
             code, out, err = child.returncode, child.stdout, child.stderr
         row.update(actual=code, stdout_base64=base64.b64encode(out).decode(),
@@ -328,7 +328,7 @@ else:
       (['normalize','-','--json'],'العربية😀/测\n'.encode(),0,lambda o,e:json.loads(o)['input']=='العربية😀/测' and not e),
       (['--bad😀'],b'',2,lambda o,e:not o and '😀' in e),
       (['normalize','-'],'\n😀\n'.encode(),3,lambda o,e:o=='😀\n' and 'path is empty' in e)]:
-        case('CP936-'+repr(argv),argv,code,body,check,cp936=True)
+        case('CP936管道字节（非屏幕验收）-'+repr(argv),argv,code,body,check,cp936=True)
 case('物理NUL记录失败后继续', ['resolve', '-', '--json'], 3,
      body=b'a\0b\ntarget/file.txt\n',
      check=lambda o,e: json.loads(o)['input']=='target/file.txt' and 'path contains NUL' in e)
@@ -370,9 +370,16 @@ for shell in ['bash','zsh','pwsh']:
     row=case('补全工件-'+shell,['completion',shell],check=lambda o,e:all(x in o for x in commands) and all(x in o for x in ['--read0','--as','--to','--base','--or-self']) and not e)
     data=base64.b64decode(row['stdout_base64']);assert b'\r' not in data
     (report.parent/('completion.'+shell)).write_bytes(data)
-row=case('man发布工件',['man'],check=lambda o,e:o.startswith('.TH PATHX 1 "2026-11-22"') and 'pathx '+args.version in o and all(x in o.replace("\\-", "-") for x in commands) and 'EXIT STATUS' in o and not e)
+row=case('man发布工件',['man'],check=lambda o,e:o.startswith('.TH PATHX 1 "2026-11-23"') and 'pathx '+args.version in o and all(x in o.replace("\\-", "-") for x in commands) and 'EXIT STATUS' in o and not e)
 (report.parent/'pathx.1').write_bytes(base64.b64decode(row['stdout_base64']))
 assert b'\r' not in (report.parent/'pathx.1').read_bytes()
+# Windows 产品验收必须包含屏幕观察；捕获管道字节不能代替这一门禁。
+if win:
+    console_out=report.parent/(report.stem+'-console')
+    probe=repo/'scripts'/'tests'/'console-render-probe.py'
+    case('真实控制台显示门禁',[],command=[sys.executable,str(probe),'--executable',str(exe),
+         '--pwsh',shutil.which('pwsh'),'--out',str(console_out),'--acceptance'],timeout=180,
+         check=lambda o,e:json.loads(o)['controls_ok'] and not json.loads(o)['reproduced'] and not e)
 # 实际补全/roff消费者在独立脚本中执行；未安装zsh/macOS单列为未验，不冒称消费。
 save()
 print(json.dumps(dict(passed=sum(r['status']=='PASS' for r in records),failed=sum(r['status']=='FAIL' for r in records),help_examples=len(examples)),ensure_ascii=False))

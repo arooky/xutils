@@ -1,6 +1,6 @@
 # pathx — 路径解释与转换工具
 
-> 状态：v0.8.1 兼容修复 · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.8.1 · 修订：2026-11-22
+> 状态：v0.8.2 控制台兼容修复 · 技术栈：C#/.NET（dotnet 线首个工具）· 版本目标：0.8.2 · 修订：2026-11-23
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅 normalize / absolute / relative / split，其余为后续扩展
 > 变更记录：2026-07-30 依同类工具对标调研（realpath / cygpath / wslpath / PowerShell / Python pathlib / Node.js path / Go filepath）新增 split `extensions[]`（§2.2）、全局选项 `--as`（§2.1）、v0.2+ 候选清单（§2.3）
@@ -39,7 +39,8 @@ pathx <subcommand> [args] [flags]
 | **v0.7（已发布）** | `commonpath` + `is-under` 非安全边界声明 | §2.9 为定稿规格；`commonpath` 对标 Python `os.path.commonpath`（组件前缀）；本版不纳入 `with-name` / glob；已合入 master 并以 `pathx-v0.7.0` 打标签发布 |
 | **v0.7.1（已发布）** | 无新子命令 | POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）；不新增 flag；不覆盖 `pathx-v0.7.0` |
 | **v0.8（已发布）** | `change-extension` | §2.10 为定稿规格；纯词法替换或删除最后一个扩展名，零文件系统 I/O，不做真实重命名；`with-suffix` 以此兑现 |
-| **v0.8.1（本版）** | 无新子命令 | UTF-8 标准流、POSIX 物理拼接、字面选项与 shell 引用兼容修复；cmd 边界收窄（§2.3/末节） |
+| **v0.8.1（历史修复）** | 无新子命令 | UTF-8 标准流、POSIX 物理拼接、字面选项与 shell 引用兼容修复；cmd 边界收窄（§2.3/末节） |
+| **v0.8.2（本版）** | 无新子命令 | Windows 真控制台 Unicode 输出与严格屏幕门禁；管道/文件仍为无 BOM UTF-8，不改宿主代码页 |
 
 v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选清单定稿去向》；v0.4 范围已定稿（§2.6），对标遗留项已全部终局裁决（§2.6《对标遗留项最终去向》）；v0.5 从遗留项中采纳 `join`（§2.7）；v0.6 从遗留项中采纳 `dirname`/`is-under`（§2.8）；v0.7 采纳 `commonpath`（§2.9）；v0.8 以 `change-extension` 兑现 `with-suffix`（§2.10）。无遗留待决候选。
 
@@ -1146,7 +1147,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "command": "normalize",
   "ok": true,
   "result": { "input": "./src/../src/main.cpp", "normalized": "src/main.cpp" },
@@ -1159,7 +1160,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "command": "relative",
   "ok": false,
   "result": null,
@@ -1457,7 +1458,7 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 - 纯词法，零文件系统 I/O，不做真实重命名。不新增依赖，不改全局规范 / 技能 / CI
 - 实现阶段注意事项：`completion` 的 `change-extension --to` 不得复用 `convert --to` 枚举；`man` / `HelpText` / `Read0Applicable` / `ChangeExtensionResult` 六项联动；`--help` 示例逐条配测试
 
-> 仓库实现已对齐本文档 v0.1–v0.8.1；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。
+> 仓库实现已对齐本文档 v0.1–v0.8.2；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。
 
 ### v0.8.1 补丁范围与验收（2026-11-22）
 
@@ -1476,3 +1477,13 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 - 本批专属验收器位于 `tests/Pathx.Tests/aot_acceptance.py`，58 条实际帮助示例逐条映射，完整18命令输入/输出矩阵与关键负例，真实shell消费另保留本批工件消费者日志。普通 smoke 明确按本平台目录链接、大小写和原生分隔符断言；保留旧3FAIL/2SKIP，不把夹具/断言纠错误作产品缺陷。
 
 - 第二轮复核已用旧版归档产物复现：默认行协议 `resolve -` 收到含 NUL 的记录会抛出未捕获 ArgumentException/退出1。物理解析入口按已有无效路径契约返回 `invalid_path` / 3；批处理继续后续记录，未新增错误码或改变默认词法命令的透明字符语义。
+
+### v0.8.2 真控制台修复范围与验收（2026-11-23）
+
+- 修复 F02/F03：Windows stdout 与 stderr 各自以 GetConsoleMode 判断真实控制台。控制台使用 WriteConsoleW 输出 Unicode，管道/文件及非 Windows 输出继续使用无 BOM UTF-8；不修改输入/输出代码页、用户 profile 或持久终端设置。stdin 仍按既定 UTF-8 字节流契约读取。
+- 采用 [Microsoft WriteConsole 官方接口](https://learn.microsoft.com/en-us/windows/console/writeconsole)；该接口只用于真实控制台，重定向路径继续写流。分块写入处理部分成功与失败，不吞写入错误；Native AOT 使用 LibraryImport 源生成。
+- 旧 v0.8.1 CP936 验收仅捕获管道字节，不能证明屏幕显示正确，历史结论由本节纠正。真正屏幕门禁读取 ReadConsoleOutputW 字符单元，有 Unicode 正控制和 CP936 错误字节负控制；错误显示、控制失效、退出码错误、宿主设置变化均失败。
+- 同一个 Windows AOT 产物覆盖 CP936/65001、原生/pwsh、帮助/中文结果/中文 stderr、管道/文件/混合重定向、非 ASCII 可执行路径。Linux 保持原全量测试、Release AOT 与黑盒门禁；macOS 本轮未承诺实跑。
+- 无新增命令/flag/JSON schema/退出码/依赖，无默认行为取舍；补丁版本 0.8.2。其他 .NET 工具只读扩查，具体修复与独立交付另由总任务负责人记录。
+
+- 补充观察器边界：本机 ReadConsoleOutputW 对直接 WriteConsoleW 的非 BMP 正控制也返回 U+FFFD，不能据此宣称 glyph/字体排版正确。中文仍严格比对原文；含 emoji 的长文本在同一隐藏控制台与独立 Unicode API 参考屏幕逐内容比对。代理对跨 16 KiB 和逐字符写入由可捕获 UTF-16 后端断言，管道/文件精确保留非 BMP Unicode。原失败和正控制证据保留。
