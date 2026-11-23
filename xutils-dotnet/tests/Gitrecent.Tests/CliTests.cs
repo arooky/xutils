@@ -103,7 +103,7 @@ public partial class CliTests
                 if (cwd is not null) Environment.CurrentDirectory = cwd;
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),
@@ -361,7 +361,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.6.0\n", r.StdOut);
+        Assert.Equal("gitrecent 0.6.1\n", r.StdOut);
     }
 
     [Theory]
@@ -422,7 +422,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.1", env.GetProperty("version").GetString());
         Assert.False(env.GetProperty("result").TryGetProperty("range", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("extensions", out _));

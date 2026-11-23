@@ -11,7 +11,9 @@ namespace Gitrecent;
 /// </summary>
 public static class Program
 {
-    public static int Main(string[] args)
+    public static int Main(string[] args) => ConsoleMode.RunUtf8Output(() => Run(args));
+
+    internal static int Run(string[] args)
     {
         int separator = Array.IndexOf(args, "--");
         string[] cliArgs = separator >= 0 ? args[..separator] : args;

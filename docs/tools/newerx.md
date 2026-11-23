@@ -1,6 +1,6 @@
 # newerx — 两个现有文件或目录谁更新（mtime）
 
-> 状态：v0.4.0 定稿 · 技术栈：C#/.NET · 版本目标：0.4.0 · 日期：2026-09-18 · 修订：2026-10-26
+> 状态：v0.4.1 定稿 · 技术栈：C#/.NET · 版本目标：0.4.1 · 日期：2026-09-18 · 修订：2026-11-23
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.1 已发布两文件 mtime 比较（第一严格更新=0，否则=1）。v0.2 已发布 `--tolerance`。v0.3 已发布目录节点自身 mtime。v0.3.1 已发布超大 `--tolerance` 收成 `invalid_duration`。v0.4 只做 **显式 `--recursive`：比较两棵目录树谁包含更新节点**。缺省仍只比节点自身。不做 glob 多源、make、`--stale`、内容 diff、最近文件列表。
 > 落地路径：`xutils-dotnet/src/Newerx` + `tests/Newerx.Tests`。`release-dotnet.yml` 的 `newerx-v*` 已覆盖。
@@ -61,7 +61,7 @@ newerx [options] <first> <second>
 | v0.2（已发布） | `--tolerance <duration>`：`\|t1-t2\| ≤ tolerance` 视为相同（仍退出 1） | 已实现并以 `newerx-v0.2.0` 打标签；不传 `--tolerance` 时比较行为与 v0.1 相同 |
 | v0.3（已发布） | 两个参数都可以是普通文件或目录；目录只比该目录节点自身的 `LastWriteTimeUtc`，不递归子项 | 已实现并以 `newerx-v0.3.0` 打标签；保留 `--tolerance`；当时 envelope `version` 为 `0.3.0`，不新增 result 字段 |
 | v0.3.1（已发布） | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--tolerance` 视为非法时长（`invalid_duration` / 退出码 3） | 已实现并以 `newerx-v0.3.1` 打标签；不覆盖 `newerx-v0.3.0` |
-| **v0.4.0（本版）** | 显式 `--recursive`：两侧都是非重解析点目录时，有效 mtime 为根及普通后代 `LastWriteTimeUtc` 的最大值，并输出证据路径 | 缺省仍只比节点自身；不跟随重解析点；扫描失败不宣布赢家；envelope 与 `-V` 为 `0.4.0`；不覆盖 `newerx-v0.3.1` |
+| **v0.4.0（已发布）** | 显式 `--recursive`：两侧都是非重解析点目录时，有效 mtime 为根及普通后代 `LastWriteTimeUtc` 的最大值，并输出证据路径 | 缺省仍只比节点自身；不跟随重解析点；扫描失败不宣布赢家；envelope 与 `-V` 为 `0.4.0`；不覆盖 `newerx-v0.3.1` |
 
 v0.3 兼容说明：两个参数仍是普通文件、且不传 `--tolerance` 时，比较规则、人类轨字段、`-q` 一行、JSON `result` 字段集合与 v0.2 相同（v0.3.0 的 envelope `version` 为 `0.3.0`）。目录不再触发 `not_a_file`。v0.3.1 兼容：命令面、退出码与 `result` 字段与 v0.3.0 相同，仅 envelope `version` 为 `0.3.1`。
 
@@ -77,7 +77,7 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `--tolerance <duration>` | mtime 容差（§2.1.1）；缺省不传等于 0；比较的是节点 mtime 或有效 mtime |
 | `--recursive` | 目录对目录：有效 mtime 取根及普通后代的最新 `LastWriteTimeUtc`，并给出证据路径（§2.1.2） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `newerx 0.4.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `newerx 0.4.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -294,7 +294,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 
 ```json
 {
   "tool": "newerx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -313,7 +313,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 
 ```json
 {
   "tool": "newerx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -335,7 +335,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -357,7 +357,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -457,7 +457,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `newerx.exe` |
 | `linux-x64` / `osx-arm64` | `newerx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.0`。不覆盖 `newerx-v0.3.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.1`。不覆盖 `newerx-v0.3.1`。
 
 ## 9. 实现与测试要点
 
@@ -474,9 +474,13 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 
 本版只交付 §2.0 的 v0.4.0 行（显式递归比较两棵目录树的有效最新 mtime 与证据路径）。make、glob 多源、`--stale`、内容 diff、最近文件列表、跟随重解析点、整树快照、atime/ctime 不得以“顺便”名义进入本版。
 
-### v0.4.0 交付状态
+### v0.4.1 当前交付目标
 
 - `--recursive` 为唯一新 flag。无新退出码、无新 error.code、不新增包、不改 AOT 模板、不改 `NewerCompare` 与 `DurationParser`。
-- csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.4.0`。`-V/--version` 输出 `newerx 0.4.0`。
+- csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.4.1`。`-V/--version` 输出 `newerx 0.4.1`。
 - 缺省模式的 result 字段集合与人类轨五行（除版本号外）与 v0.3.1 兼容。
-- 独立附注标签 `newerx-v0.4.0`。不覆盖 `newerx-v0.3.1`。
+- 独立附注标签 `newerx-v0.4.1`；保留 `newerx-v0.4.0` 与 `newerx-v0.3.1`。
+
+### v0.4.1 兼容维护冻结（2026-11-23）
+
+本轮仅修复 Windows CP936 下标准双流未遵守 UTF-8 的实证兼容缺陷。旧版私有控制台五项红回归0/5，原字节/哈希保全。Main 装配无BOM UTF8 stdout/stderr writer，退出finally恢复旧writer，leaveOpen保留底层标准句柄；不切换控制台代码页，不改stdin与mtime算法、CLI/JSON字段、退出码或平台承诺。全部当前版本来源、README、smoke同步0.4.1；保留旧0.4.0附注标签，新补丁仅完整双平台验收后打独立附注标签。新增持久标准流及指定AOT专项回归，五帮助例逐条执行；两轮当前会话self-review，完整solution与本机双平台AOT必需。

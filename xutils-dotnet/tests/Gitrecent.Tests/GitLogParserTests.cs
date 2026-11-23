@@ -493,7 +493,7 @@ public class GitLogParserTests
         string absent = JsonOut.Envelope(GitLogParser.ToSummary(
             "r", "main", parsed[0].Sha, new LogQuery(10, null, null, null, false, []), parsed));
         using JsonDocument without = JsonDocument.Parse(absent);
-        Assert.Equal("0.6.0", without.RootElement.GetProperty("version").GetString());
+        Assert.Equal("0.6.1", without.RootElement.GetProperty("version").GetString());
         Assert.False(without.RootElement.GetProperty("result").TryGetProperty("range", out _));
         Assert.False(without.RootElement.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(without.RootElement.GetProperty("result").TryGetProperty("extensions", out _));

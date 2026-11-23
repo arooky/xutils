@@ -34,7 +34,7 @@ public partial class CliTests
                 if (cwd is not null) Environment.CurrentDirectory = cwd;
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),
@@ -176,7 +176,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("newerx 0.4.0\n", r.StdOut);
+        Assert.Equal("newerx 0.4.1\n", r.StdOut);
     }
 
     [Theory]
@@ -233,7 +233,7 @@ public partial class CliTests
         Assert.True(r.Exit is ExitCodes.Ok or ExitCodes.ResultNo);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("newerx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
         Assert.Equal("newerx", env.GetProperty("command").GetString());
         JsonElement result = env.GetProperty("result");
         string? newer = result.GetProperty("newer").GetString();
@@ -528,7 +528,7 @@ public partial class CliTests
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("equal", env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("equal", env.GetProperty("result").GetProperty("newer").GetString());
-        Assert.Equal("0.4.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
     }
 
     [Fact]

@@ -1,6 +1,6 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 状态：v0.6.0 · 技术栈：C#/.NET · 版本目标：0.6.0
+> 状态：v0.6.1 · 技术栈：C#/.NET · 版本目标：0.6.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -25,9 +25,11 @@ gitrecent [options] [repo] [--] [pathspec...]
 | v0.3.1（已发布） | 无新 flag。log 用 NUL 分隔并按字节反引用 C 引用；引号内原样 Unicode 与转义字节按严格 UTF-8 合并；无提交且 `for-each-ref` 没有引用诊断才算空仓，损坏引用是 `git_failed` | 已发布 `gitrecent-v0.3.1` |
 | v0.4（已发布） | `--extensions <csv>`：先按原有 limit/time/author/pathspec 做那一次 `git log`，再过滤各提交的文件；提交、作者、文件与 `--group directory` 都从过滤后的同一序列汇总 | 已发布 `gitrecent-v0.4.0`。不补抓提交凑 `--limit`；未指定时字段缺省，无文件提交仍保留 |
 | v0.5（已发布） | 布尔 `--heatmap`：对已经选出、并经过 `--extensions` 过滤的同一提交集合按作者日期的原偏移日历日计数 | 已发布 `gitrecent-v0.5.0`。每提交一次；不补窗口、不再查 git；未传 flag 时字段缺省 |
-| **v0.6（本版）** | `--range A..B`：`reachable(B)` 减去 `reachable(A)`。端点交给 `git rev-parse --verify --end-of-options <端点>^{commit}`，日志只带确认后的 OID。未写 `--limit` 时取完整范围且 `limit` 为 null；显式 limit 多取一条判断 `truncated` 后再截取，然后才做扩展名过滤。完整范围最多 100000 个候选提交，范围查询 stdout/stderr 合计最多 64MiB，超时仍为 30 秒。超限 `range_too_large` / 3，不输出半截摘要 | 不重做日期、作者、first-parent、pathspec、扩展名、目录分组和 heatmap；它们仍消费这一次 log 的同一候选集合 |
+| v0.6（已发布） | `--range A..B`：`reachable(B)` 减去 `reachable(A)`。端点交给 `git rev-parse --verify --end-of-options <端点>^{commit}`，日志只带确认后的 OID。未写 `--limit` 时取完整范围且 `limit` 为 null；显式 limit 多取一条判断 `truncated` 后再截取，然后才做扩展名过滤。完整范围最多 100000 个候选提交，范围查询 stdout/stderr 合计最多 64MiB，超时仍为 30 秒。超限 `range_too_large` / 3，不输出半截摘要 | 不重做日期、作者、first-parent、pathspec、扩展名、目录分组和 heatmap；它们仍消费这一次 log 的同一候选集合 |
 
-v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。`--json` 的 `version` 为 `0.6.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
+| **v0.6.1（本版）** | 无新 flag。标准 stdout/stderr 显式使用无 BOM UTF-8 writer，成功/错误/帮助与 Unicode 内容不受 Windows 控制台代码页影响 | 只修入口输出装配，结束恢复原 writer、保留底层句柄；不改变 stdin、控制台代码页、查询、JSON字段与退出码；旧0.6.0标签保持 |
+
+v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。`--json` 的 `version` 为 `0.6.1`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -262,7 +264,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5、124。`--range` �
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -307,7 +309,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -443,7 +445,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.1`。
 
 ## 9. 实现与测试要点
 
@@ -461,3 +463,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 ## 10. v0.6 范围冻结
 
 v0.6 交付两个修订之间的提交摘要：`--range A..B` 按 `reachable(B)` 减 `reachable(A)` 做一次有界 `git log`，再沿用现有扩展名、目录分组和按日计数。不覆盖 `gitrecent-v0.5.0`。三点范围、自写修订解释器、超限后的伪完整摘要、图形日历、裸仓、man/completion、写操作均不进入本标签。
+
+## 11. v0.6.1 维护冻结
+
+CP936 私有控制台实证0.6.0成功JSON/verbose、缺失路径人类/JSON和help输出非UTF8（五项0/5，退出码符合但内容损坏）。仅Main装配两个无BOM UTF8 writer，finally恢复、leaveOpen，不更改共享控制台编码或stdin。进程内命令测试调用内部Run；真实Main通过私有CP936子进程回归。既有完整契约在Windows/Linux完整solution、对应平台AOT专项矩阵、九help示例与原smoke重验；64MiB/100000/30秒默认边界另用受控helper实跑，明确区别真实Git。未引入新能力或依赖。

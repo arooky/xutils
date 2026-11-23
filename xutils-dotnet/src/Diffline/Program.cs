@@ -10,7 +10,9 @@ namespace Diffline;
 /// </summary>
 public static class Program
 {
-    public static int Main(string[] args)
+    public static int Main(string[] args) => ConsoleMode.RunUtf8Output(() => Run(args));
+
+    internal static int Run(string[] args)
     {
         System.CommandLine.RootCommand root = RootCommand.Build(out GlobalOptions globals);
 
