@@ -1,4 +1,5 @@
 #include "cli/help.hpp"
+#include "cli/default_command.hpp"
 #include "docs/completion.hpp"
 #include "docs/man_page.hpp"
 
@@ -328,32 +329,30 @@ bool require_unprivileged() {
 
 }  // namespace
 
-TEST_CASE("encx -V 输出 encx 0.11.2") {
+TEST_CASE("encx -V 输出 encx 0.12.0") {
     const auto r = run_encx({"-V"});
     CHECK(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("encx 0.11.2") != std::string::npos);
+    CHECK(strip_cr(r.out).find("encx 0.12.0") != std::string::npos);
 }
 
-TEST_CASE("--help 含 §2.9 示例与退出码") {
-    const auto r = run_encx({"--help"});
-    CHECK(r.exit_code == 0);
-    CHECK(r.out.find(std::string(encx::cli::kExampleInspect)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleNewline)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleConvert)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleFind)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleFindJson)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleInspectControls)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleFindExclude)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleInspectStdin)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleConvertStdinDry)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleConvertGb18030)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleConvertBackupDry)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleFindNotGbk)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleCompletionBash)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleMan)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleConvertIso88591)) != std::string::npos);
-    CHECK(r.out.find(std::string(encx::cli::kExampleConvertLatin1)) != std::string::npos);
-    CHECK(r.out.find("2 用法错误") != std::string::npos);
+TEST_CASE("[help-tasks] 根帮助介绍默认任务，细节随子命令提供") {
+    const auto root = run_encx({"--help"});
+    REQUIRE(root.exit_code == 0);
+    CHECK(root.out.find("encx README.txt") != std::string::npos);
+    CHECK(root.out.find("encx --expect-encoding utf-8 README.txt") != std::string::npos);
+    CHECK(root.out.find("samples/fixtures") == std::string::npos);
+    CHECK(root.out.find("退出码：") == std::string::npos);
+    CHECK(root.out.find("机器轨") == std::string::npos);
+    for (const auto* command : {"inspect", "find", "convert", "newline", "completion", "man"}) {
+        const auto help = run_encx({command, "--help"});
+        REQUIRE(help.exit_code == 0);
+        CHECK(help.out.find("示例") != std::string::npos);
+        CHECK(help.out.find("samples/fixtures") == std::string::npos);
+        const std::string prefix = std::string("  encx ") + command;
+        const auto first = help.out.find(prefix);
+        REQUIRE(first != std::string::npos);
+        CHECK(help.out.find(prefix, first + prefix.size()) != std::string::npos);
+    }
 }
 
 TEST_CASE("零路径 inspect → 退出码 2") {
@@ -428,7 +427,7 @@ TEST_CASE("§2.7 示例 3：convert --dry-run --json") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.11.2");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["command"] == "convert");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["dry_run"] == true);
@@ -561,7 +560,7 @@ TEST_CASE("§2.8 示例 5：find --json --not utf-8 单文件") {
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(r.out);
     CHECK(j["tool"] == "encx");
-    CHECK(j["version"] == "0.11.2");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["command"] == "find");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["not"] == "utf-8");
@@ -752,7 +751,7 @@ TEST_CASE("inspect --control-characters --json 夹具无控制字符") {
     const auto r = run_encx({"inspect", "--json", "--control-characters", kMainRel});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.11.2");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["result"]["files"][0]["has_control_characters"] == false);
     CHECK(j["result"]["files"][0]["control_character_count"] == 0);
 }
@@ -1013,7 +1012,7 @@ TEST_CASE("inspect - --json path 为 -") {
     const auto r = run_encx({"inspect", "--json", "-"}, "hello\n");
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.11.2");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["result"]["files"][0]["path"] == "-");
     CHECK(j["result"]["files"][0]["encoding"] == "utf-8");
     CHECK(j["result"]["files"][0]["newline"] == "lf");
@@ -1105,7 +1104,7 @@ TEST_CASE("inspect 四字节 GB18030") {
     const auto r = run_encx({"inspect", "--json", tmp.string()});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.11.2");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["result"]["files"][0]["encoding"] == "gb18030");
     CHECK(j["result"]["files"][0]["binary"] == false);
     std::error_code ec;
@@ -1173,7 +1172,7 @@ TEST_CASE("v0.8 find --not 白名单严格比较") {
         const auto r = run_not(enc, file);
         CHECK(r.exit_code == 0);
         const auto j = nlohmann::json::parse(strip_cr(r.out));
-        CHECK(j["version"] == "0.11.2");
+        CHECK(j["version"] == "0.12.0");
         CHECK(j["ok"] == true);
         CHECK(j["result"]["not"] == canonical);
         CHECK(j["result"]["match_count"] == 0);
@@ -1309,7 +1308,7 @@ TEST_CASE("convert --backup 实写：.bak 字节与原文相同") {
     const auto r = run_encx({"convert", tmp.string(), "--from", "utf-8", "--to", "utf-8-bom", "--backup", "--json"});
     CHECK(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
-    CHECK(j["version"] == "0.11.2");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["files"][0]["changed"] == true);
     CHECK(!j["result"].contains("backup"));
@@ -1462,7 +1461,7 @@ void expect_top_permission(const std::vector<std::string>& args) {
     const auto jrun = run_encx(json_args);
     REQUIRE(jrun.exit_code == 5);
     const auto j = nlohmann::json::parse(strip_cr(jrun.out));
-    CHECK(j["version"] == "0.11.2");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "permission_denied");
     REQUIRE(j["result"]["files"].is_array());
@@ -1802,9 +1801,9 @@ TEST_CASE("示例 14：man 原始字节与版本") {
     CHECK(r.err.empty());
     CHECK(artifact_bytes(r.out));
     CHECK(r.out == encx::docs::man_page());
-    CHECK(has_text(r.out, ".TH ENCX 1 \"2026-11-16\" \""));
+    CHECK(has_text(r.out, ".TH ENCX 1 \"2026-11-24\" \""));
     CHECK(has_text(r.out, version));
-    CHECK(version == "encx 0.11.2");
+    CHECK(version == "encx 0.12.0");
 }
 
 TEST_CASE("completion zsh 与 pwsh 原始字节") {
@@ -1840,7 +1839,7 @@ TEST_CASE("工件 -q -v --no-color 不改变字节") {
 TEST_CASE("completion/man 的 help 与 version 仍是帮助和版本") {
     const auto help = run_encx({"completion", "--help"});
     CHECK(help.exit_code == 0);
-    CHECK(has_text(help.out, "退出码"));
+    CHECK_FALSE(has_text(help.out, "退出码："));
     CHECK(has_text(help.out, std::string(encx::cli::kExampleCompletionBash)));
     CHECK_FALSE(has_text(help.out, "_encx_complete"));
     const auto man_help = run_encx({"man", "-h"});
@@ -1849,11 +1848,11 @@ TEST_CASE("completion/man 的 help 与 version 仍是帮助和版本") {
     CHECK_FALSE(has_text(man_help.out, ".TH ENCX"));
     const auto ver = run_encx({"completion", "bash", "-V"});
     CHECK(ver.exit_code == 0);
-    CHECK(has_text(strip_cr(ver.out), "encx 0.11.2"));
+    CHECK(has_text(strip_cr(ver.out), "encx 0.12.0"));
     CHECK_FALSE(has_text(ver.out, "_encx_complete"));
     const auto man_ver = run_encx({"man", "--version"});
     CHECK(man_ver.exit_code == 0);
-    CHECK(has_text(strip_cr(man_ver.out), "encx 0.11.2"));
+    CHECK(has_text(strip_cr(man_ver.out), "encx 0.12.0"));
     CHECK_FALSE(has_text(man_ver.out, ".TH ENCX"));
 }
 
@@ -1946,7 +1945,7 @@ TEST_CASE("数据命令 JSON 错误 envelope 保持原样") {
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
     CHECK(j["error"]["code"] == "usage_error");
-    CHECK(j["version"] == "0.11.2");
+    CHECK(j["version"] == "0.12.0");
     const auto bad_flag = run_encx({"inspect", "--backup", "--json", kMainRel});
     CHECK(bad_flag.exit_code == 2);
     const auto b = nlohmann::json::parse(strip_cr(bad_flag.out));
@@ -2148,7 +2147,7 @@ TEST_CASE("ISO-8859-1 显式转换覆盖检测，C1 与形似 BOM 都是内容")
         {"convert", bom.string(), "--from", "LATIN1", "--to", "utf-8", "--json"});
     CHECK(converted.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(converted.out));
-    CHECK(j["version"] == "0.11.2");
+    CHECK(j["version"] == "0.12.0");
     CHECK(j["result"]["files"][0]["encoding_from"] == "iso-8859-1");
     CHECK(j["result"]["files"][0]["encoding_to"] == "utf-8");
     CHECK(j["result"]["files"][0]["changed"] == true);
@@ -2314,8 +2313,9 @@ TEST_CASE("示例 17/18：显式 CP932 与 cp1252 dry-run 不改夹具") {
     const auto before = read_file_bytes(repo_path(kMainRel));
     const auto help = run_encx({"--help"});
     REQUIRE(help.exit_code == 0);
-    CHECK(help.out.find(encx::cli::kExampleConvertCp932) != std::string::npos);
-    CHECK(help.out.find(encx::cli::kExampleConvertWindows1252) != std::string::npos);
+    const auto conversion_help = run_encx({"convert", "--help"});
+    CHECK(conversion_help.out.find("cp932") != std::string::npos);
+    CHECK(conversion_help.out.find("windows-1252") != std::string::npos);
     for (const auto args : {std::vector<std::string>{"convert", kMainRel, "--from", "utf-8", "--to", "cp932", "--dry-run"},
                            std::vector<std::string>{"convert", kMainRel, "--from", "cp1252", "--to", "utf-8", "--dry-run"}}) {
         const auto r = run_encx(args);
@@ -2352,7 +2352,7 @@ TEST_CASE("CP932/Windows-1252 文件与 stdin 双向同源、别名、dry-run �
         const auto converted = run_encx({"convert", path.string(), "--from", s.alias, "--to", "utf-8", "--backup", "--json"});
         REQUIRE(converted.exit_code == 0);
         const auto cj = nlohmann::json::parse(converted.out);
-        CHECK(cj["version"] == "0.11.2");
+        CHECK(cj["version"] == "0.12.0");
         CHECK(cj["result"]["files"][0]["encoding_from"] == s.canonical);
         CHECK(cj["result"]["files"][0]["encoding_to"] == "utf-8");
         CHECK(read_file_bytes(bak) == original);
@@ -2518,4 +2518,54 @@ TEST_CASE("v0.11 backup 与临时写入失败保留原字节，目录 exclude �
         std::filesystem::remove(path, ec);
         std::filesystem::remove(dir, ec);
     }
+}
+
+TEST_CASE("[default-entry] 默认只读入口按位置与选项值选择，不执行同名选项值") {
+    using encx::cli::default_inspect_requested;
+    CHECK(default_inspect_requested({"encx", "readme.txt"}));
+    CHECK(default_inspect_requested({"encx", "--json", "-"}));
+    CHECK(default_inspect_requested({"encx", "--", "convert"}));
+    CHECK(default_inspect_requested({"encx", "--exclude", "convert", "readme.txt"}));
+    CHECK(default_inspect_requested({"encx", "--expect-encoding", "man"}));
+    CHECK(default_inspect_requested({"encx", "--expect-newline=lf", "readme.txt"}));
+    CHECK_FALSE(default_inspect_requested({"encx"}));
+    CHECK_FALSE(default_inspect_requested({"encx", "-h"}));
+    CHECK_FALSE(default_inspect_requested({"encx", "--json", "inspect", "readme.txt"}));
+    CHECK_FALSE(default_inspect_requested({"encx", "--exclude", "convert", "inspect", "readme.txt"}));
+    for (const auto* command : {"inspect", "find", "convert", "newline", "completion", "man"}) {
+        CHECK_FALSE(default_inspect_requested({"encx", command}));
+    }
+}
+
+TEST_CASE("[default-entry] 默认检查与显式inspect使用同一JSON结果且不写文件") {
+    const auto dir = make_temp_dir("encx-default-task");
+    const auto file = dir / "text file.txt";
+    write_bytes(file, {'h', 'i', '\r', '\n'});
+    const auto implicit = run_encx({"--json", file.string()});
+    const auto explicit_result = run_encx({"--json", "inspect", file.string()});
+    CHECK(implicit.exit_code == 0);
+    CHECK(explicit_result.exit_code == 0);
+    CHECK(implicit.out == explicit_result.out);
+    CHECK(implicit.err == explicit_result.err);
+    const auto filtered = run_encx({"--json", "--exclude", "convert", file.string()});
+    CHECK(filtered.exit_code == 0);
+    const auto filtered_explicit = run_encx({"--json", "inspect", "--exclude", "convert", file.string()});
+    CHECK(filtered_explicit.exit_code == 0);
+    CHECK(filtered.out == filtered_explicit.out);
+    CHECK(nlohmann::json::parse(filtered.out)["result"]["exclude"] == nlohmann::json::array({"convert"}));
+    std::ifstream original(file, std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(original)), {});
+    CHECK(bytes == "hi\r\n");
+    original.close();
+    std::filesystem::remove(file);
+    std::filesystem::remove(dir);
+}
+
+TEST_CASE("[default-entry] 默认stdin检查与显式检查同源，根元信息仍独立") {
+    const auto implicit = run_encx({"--json", "-"}, "hello\n");
+    const auto explicit_result = run_encx({"--json", "inspect", "-"}, "hello\n");
+    CHECK(implicit.exit_code == 0);
+    CHECK(implicit.out == explicit_result.out);
+    CHECK(run_encx({"-h"}).exit_code == 0);
+    CHECK(run_encx({}).exit_code == 2);
 }

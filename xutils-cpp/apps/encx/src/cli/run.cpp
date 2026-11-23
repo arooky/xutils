@@ -1,6 +1,7 @@
 #include "run.hpp"
 
 #include "execute.hpp"
+#include "default_command.hpp"
 #include "help.hpp"
 #include "options.hpp"
 
@@ -100,7 +101,7 @@ void write_artifact_stdout(std::string_view bytes) {
 
 }  // namespace
 
-int run(int argc, char** argv) {
+static int run_impl(int argc, char** argv) {
     configure_stdio_utf8();
 
     GlobalOptions opts;
@@ -122,6 +123,9 @@ int run(int argc, char** argv) {
         argv_u8.emplace_back(argv[i] != nullptr ? argv[i] : "");
     }
 #endif
+    if (default_inspect_requested(argv_u8)) {
+        argv_u8.insert(argv_u8.begin() + 1, "inspect");
+    }
     for (std::size_t i = 1; i < argv_u8.size(); ++i) {
         if (argv_u8[i] == "--") {
             break;
@@ -133,12 +137,13 @@ int run(int argc, char** argv) {
 
     CLI::App app{std::string(kHelpDescription)};
     app.name("encx");
+    app.usage("用法：encx [选项] 文件或目录...\n  encx <命令> [选项] [参数...]");
     app.require_subcommand(1);
     app.fallthrough();
     app.allow_windows_style_options(false);
-    app.set_help_flag("-h,--help", "帮助");
-    app.set_version_flag("-V,--version", std::string("encx ") + encx::kToolVersion);
-    app.add_flag("--json", opts.json, "机器轨 JSON 输出");
+    app.set_help_flag("-h,--help", "显示帮助");
+    app.set_version_flag("-V,--version", std::string("encx ") + encx::kToolVersion, "显示版本");
+    app.add_flag("--json", opts.json, "输出 JSON");
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
@@ -149,6 +154,7 @@ int run(int argc, char** argv) {
     std::string expect_newline;
     bool inspect_controls = false;
     auto* inspect = app.add_subcommand("inspect", "报告编码、BOM 与换行");
+    inspect->usage("用法：encx [选项] 文件或目录...\n  encx inspect [选项] 文件或目录...");
     inspect->add_option("paths", inspect_paths, "文件或目录路径");
     auto* expect_enc_opt = inspect->add_option("--expect-encoding", expect_encoding, "期望编码（检查）");
     auto* expect_nl_opt = inspect->add_option("--expect-newline", expect_newline, "期望换行（检查）");
@@ -174,6 +180,7 @@ int run(int argc, char** argv) {
     std::vector<std::string> find_paths;
     std::string find_not = "utf-8";
     auto* find = app.add_subcommand("find", "列出编码不等于 --not 的文件（缺省 utf-8）");
+    find->usage("用法：encx find [选项] 文件或目录...");
     find->add_option("paths", find_paths, "文件或目录路径");
     find->add_option("--not", find_not, "反选编码（白名单 canonical 或别名，缺省 utf-8）");
     find->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
@@ -191,10 +198,11 @@ int run(int argc, char** argv) {
     std::string convert_to;
     bool convert_dry = false;
     bool convert_backup = false;
-    auto* convert = app.add_subcommand("convert", "白名单编码转换（文件就地写回；- 写 stdout）");
+    auto* convert = app.add_subcommand("convert", "转换文本编码");
+    convert->usage("用法：encx convert [选项] 文件... --to 编码");
     convert->add_option("paths", convert_paths, "文件或目录路径");
-    convert->add_option("--from", convert_from, "源编码（默认 auto；另含 iso-8859-1、shift-jis、cp932、windows-1252）");
-    convert->add_option("--to", convert_to, "目标编码（另含 iso-8859-1、shift-jis、cp932、windows-1252）")->required();
+    convert->add_option("--from", convert_from, "源编码，默认自动检测");
+    convert->add_option("--to", convert_to, "目标编码")->required();
     convert->add_flag("--dry-run", convert_dry, "只报告，不写盘");
     convert->add_flag("--backup", convert_backup, "写回前把原文复制为同目录 .bak");
     convert->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
@@ -212,7 +220,8 @@ int run(int argc, char** argv) {
     std::string newline_to;
     bool newline_dry = false;
     bool newline_backup = false;
-    auto* newline = app.add_subcommand("newline", "统一换行（文件就地写回、编码感知；- 写 stdout）");
+    auto* newline = app.add_subcommand("newline", "统一文本换行");
+    newline->usage("用法：encx newline [选项] 文件... --to lf|crlf|cr");
     newline->add_option("paths", newline_paths, "文件或目录路径");
     newline->add_option("--from", newline_from, "源编码（默认 auto）");
     newline->add_option("--to", newline_to, "目标换行 lf|crlf|cr")->required();
@@ -230,6 +239,7 @@ int run(int argc, char** argv) {
 
     std::string completion_shell;
     auto* completion = app.add_subcommand("completion", "输出 bash、zsh 或 pwsh 补全脚本");
+    completion->usage("用法：encx completion bash|zsh|pwsh");
     completion->add_option("shell", completion_shell, "bash、zsh 或 pwsh")
         ->required()
         ->check(CLI::IsMember({"bash", "zsh", "pwsh"}));
@@ -250,7 +260,8 @@ int run(int argc, char** argv) {
         exit_code = core::kExitOk;
     });
 
-    auto* man_cmd = app.add_subcommand("man", "输出 roff 手册页");
+    auto* man_cmd = app.add_subcommand("man", "查看完整手册");
+    man_cmd->usage("用法：encx man");
     man_cmd->callback([&]() {
         command = "man";
         if (opts.json) {
@@ -270,10 +281,14 @@ int run(int argc, char** argv) {
         }
         app.parse(static_cast<int>(argv_ptr.size()), argv_ptr.data());
     } catch (const CLI::CallForHelp&) {
-        std::cout << app.help() << kHelpFooter;
+        const auto selected = app.get_subcommands();
+        const std::string help_command = selected.size() == 1 ? selected.front()->get_name() : "encx";
+        std::cout << app.help() << help_examples(help_command);
         return core::kExitOk;
     } catch (const CLI::CallForAllHelp&) {
-        std::cout << app.help() << kHelpFooter;
+        const auto selected = app.get_subcommands();
+        const std::string help_command = selected.size() == 1 ? selected.front()->get_name() : "encx";
+        std::cout << app.help() << help_examples(help_command);
         return core::kExitOk;
     } catch (const CLI::CallForVersion&) {
         std::cout << "encx " << encx::kToolVersion << '\n';
@@ -298,6 +313,19 @@ int run(int argc, char** argv) {
     }
 
     return exit_code;
+}
+
+// 覆盖帮助、版本、业务结果、原始转换字节和 C stdio 工件输出。
+int run(int argc, char** argv) {
+    const int result = run_impl(argc, argv);
+    std::cout.flush();
+    const bool stdout_failed = !std::cout || std::fflush(stdout) == EOF || std::ferror(stdout) != 0;
+    if (stdout_failed) {
+        std::cerr << "encx: 无法写入标准输出\n";
+    }
+    std::cerr.flush();
+    const bool stderr_failed = !std::cerr || std::fflush(stderr) == EOF || std::ferror(stderr) != 0;
+    return stdout_failed || stderr_failed ? core::kExitNo : result;
 }
 
 }  // namespace encx::cli

@@ -5,93 +5,81 @@
 namespace encx::cli {
 
 inline constexpr std::string_view kHelpDescription =
-    "encx — 文本编码与换行检查/转换。inspect / find 只读；convert / newline 对文件就地改写，单独 - 把结果写到 stdout；completion / man 只输出静态脚本或 roff。";
-
-inline constexpr std::string_view kExampleInspect = "encx inspect samples/fixtures/tree/src/main.cpp";
-
-inline constexpr std::string_view kExampleNewline =
-    "encx newline samples/fixtures/tree/src/main.cpp --to crlf --dry-run";
-
-inline constexpr std::string_view kExampleConvert =
-    "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --dry-run --json";
-
-inline constexpr std::string_view kExampleFind = "encx find samples/fixtures/tree";
-
-inline constexpr std::string_view kExampleFindJson =
-    "encx find --json --not utf-8 samples/fixtures/tree/src/main.cpp";
-
-inline constexpr std::string_view kExampleFindNotGbk =
-    "encx find --not gbk samples/fixtures/tree/src/main.cpp";
-
-inline constexpr std::string_view kExampleInspectControls =
-    "encx inspect --control-characters samples/fixtures/tree/src/main.cpp";
-
-inline constexpr std::string_view kExampleFindExclude =
-    "encx find --exclude \"*.bin\" samples/fixtures/tree";
-
-inline constexpr std::string_view kExampleInspectStdin = "encx inspect -";
-
-inline constexpr std::string_view kExampleConvertStdinDry =
-    "encx convert - --to utf-8-bom --dry-run";
-
-inline constexpr std::string_view kExampleConvertGb18030 =
-    "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to gb18030 --dry-run";
-
-inline constexpr std::string_view kExampleConvertBackupDry =
-    "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --backup --dry-run";
-
-inline constexpr std::string_view kExampleConvertIso88591 =
-    "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to iso-8859-1 --dry-run";
-
-inline constexpr std::string_view kExampleConvertLatin1 =
-    "encx convert samples/fixtures/tree/src/main.cpp --from latin-1 --to utf-8 --dry-run";
-
-inline constexpr std::string_view kExampleConvertCp932 =
-    "encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to cp932 --dry-run";
-
-inline constexpr std::string_view kExampleConvertWindows1252 =
-    "encx convert samples/fixtures/tree/src/main.cpp --from cp1252 --to utf-8 --dry-run";
+    "检查文本编码和换行，支持转换。";
 
 inline constexpr std::string_view kExampleCompletionBash = "encx completion bash";
 
 inline constexpr std::string_view kExampleMan = "encx man";
 
-inline constexpr std::string_view kHelpFooter = R"(
-示例：
-  encx inspect samples/fixtures/tree/src/main.cpp
-  encx newline samples/fixtures/tree/src/main.cpp --to crlf --dry-run
-  encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --dry-run --json
-  encx find samples/fixtures/tree
-  encx find --json --not utf-8 samples/fixtures/tree/src/main.cpp
-  encx find --not gbk samples/fixtures/tree/src/main.cpp
-  encx inspect --control-characters samples/fixtures/tree/src/main.cpp
-  encx find --exclude "*.bin" samples/fixtures/tree
+inline std::string_view help_examples(std::string_view command) {
+    if (command == "inspect") return R"(
+示例（README.txt 为待检查的文本文件）：
+  encx inspect README.txt
+  encx inspect --expect-encoding utf-8 README.txt
   encx inspect -
-  encx convert - --to utf-8-bom --dry-run
-  encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to gb18030 --dry-run
-  encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to utf-8-bom --backup --dry-run
-  encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to iso-8859-1 --dry-run
-  encx convert samples/fixtures/tree/src/main.cpp --from latin-1 --to utf-8 --dry-run
-  encx convert samples/fixtures/tree/src/main.cpp --from utf-8 --to cp932 --dry-run
-  encx convert samples/fixtures/tree/src/main.cpp --from cp1252 --to utf-8 --dry-run
-  encx completion bash
-  encx man
 
-显式转换：
-  convert 另接受 iso-8859-1、shift-jis、cp932（ms932）、windows-1252（cp1252）。
-  ASCII 大小写不敏感；检测 / auto / find / expect / newline 白名单不变。
-  CP932 不等于 Shift_JIS，Windows-1252 不等于 ISO-8859-1；映射由链接的 iconv 后端决定。
-  非法字节、不可逆或非精确往返退出 3；Windows-1252 的 81/8D/8F/90/9D 明确拒绝。
-  整份编解码成功才输出或写回，不接受任意 iconv 名、不保证全部 Windows 有效字节。
-
-退出码：
-  0 成功
-  1 一般性失败 / 结果为否（find 命中、expect 不匹配、部分失败）
-  2 用法错误
-  3 输入无效
-  4 资源不存在
-  5 权限不足
-  124 超时（预留）
+文件和目录只读检查；目录默认递归，单独 - 从标准输入读取。
+--expect-encoding / --expect-newline 不符合预期时退出 1。
+常用输出选项：--json 输出 JSON；-q 仅结果；-v 显示详细诊断。
 )";
+    if (command == "find") return R"(
+示例（src 为待检查的目录）：
+  encx find src
+  encx find --not utf-8 --exclude "*.bin" src
+
+默认列出非 UTF-8 文件；发现匹配文件退出 1，没有匹配退出 0。
+目录默认递归，不跟随目录链接。--json 输出完整检查结果。
+)";
+    if (command == "convert") return R"(
+示例（README.txt 为待转换的文本文件）：
+  encx convert README.txt --from utf-8 --to utf-8-bom --dry-run
+  encx convert README.txt --from utf-8 --to utf-8-bom --backup
+
+默认就地改写；先用 --dry-run 预览，--backup 在改写前保存原字节到 .bak。
+单独 - 从标准输入读取并把转换结果写到标准输出，不支持 --backup。
+显式编码另支持 iso-8859-1、shift-jis、cp932（ms932）、windows-1252（cp1252）。
+CP932 与 Shift_JIS、Windows-1252 与 ISO-8859-1 分别处理，不能混用。
+非法字节或不能精确往返的转换返回 3，转换失败不写回原文件。
+完整编码范围和限制见 encx man；--json 返回转换报告。
+)";
+    if (command == "newline") return R"(
+示例（README.txt 为待处理的文本文件）：
+  encx newline README.txt --to lf --dry-run
+  encx newline README.txt --to lf --backup
+
+默认就地改写；--dry-run 只预览，--backup 改写前保存原字节到 .bak。
+保持原编码，目标换行可选 lf、crlf 或 cr。单独 - 作为标准输入输出过滤器。
+--json 返回处理报告，不与标准输入过滤器的转换内容混合输出。
+)";
+    if (command == "completion") return R"(
+示例：
+  encx completion bash
+  encx completion pwsh
+
+生成补全脚本，支持 bash、zsh 和 pwsh。将输出保存后在对应 shell 中加载。
+)";
+    if (command == "man") return R"(
+示例：
+  encx man
+  encx man > encx.1
+
+输出完整手册。安装了 man 的系统可用 man ./encx.1 阅读保存的文件。
+)";
+    return R"(
+默认检查（只读）：
+  encx [选项] 文件或目录...
+  --expect-encoding 编码    检查编码是否符合预期
+  --expect-newline 换行     检查换行是否符合预期
+  --exclude 模式           排除匹配路径，可重复
+  --control-characters     报告控制字符
+
+示例（README.txt 为待检查的文本文件）：
+  encx README.txt
+  encx --expect-encoding utf-8 README.txt
+
+目录默认递归；单独 - 从标准输入读取。用 encx -- inspect 检查名为 inspect 的文件。
+转换和改写必须明确使用 convert 或 newline；详细用法见 encx <命令> -h。
+)";
+}
 
 }  // namespace encx::cli

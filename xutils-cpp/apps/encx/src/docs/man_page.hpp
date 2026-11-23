@@ -11,6 +11,9 @@ inline constexpr std::string_view kManBody = R"ENCX(.SH NAME
 encx \- 文本编码与换行检查/转换
 .SH SYNOPSIS
 .B encx
+[\fIoptions\fR] \fIpath\fR...
+.br
+.B encx
 .I subcommand
 [\fIoptions\fR]
 .br
@@ -31,14 +34,18 @@ encx \- 文本编码与换行检查/转换
 .br
 .B encx man
 .SH DESCRIPTION
+直接传入文件或目录时执行只读检查，与 inspect 使用同一结果模型。
+第一个位置参数与子命令同名时优先选择命令；检查同名文件请使用 encx \-\- inspect。
+单独 \- 从标准输入读取，默认入口不执行转换或写回。
+.PP
 .B encx
 检查文本的编码、BOM 与换行，并在白名单内做编码转换或换行统一。
 \fBinspect\fR / \fBfind\fR 只读。
 \fBconvert\fR / \fBnewline\fR 对真实路径就地改写，对单独 \fB\-\fR 把结果写到 stdout。
 \fBcompletion\fR / \fBman\fR 只向 stdout 输出静态脚本或 roff，不读取业务文件，不转换，不改写换行，不安装 profile。
 .PP
-检测白名单（inspect 的 \fB\-\-expect\-encoding\fR、find 的 \fB\-\-not\fR、newline 的 \fB\-\-from\fR）：utf-8、utf8、utf-8-bom、utf8-bom、utf-16le、utf-16-le、utf16le、utf-16be、utf-16-be、utf16be、gbk、gb18030、gb-18030。不含 iso-8859-1、latin-1、latin1、shift-jis、shift_jis、sjis、cp932、ms932、windows-1252、cp1252。
-convert 的 \fB\-\-from\fR / \fB\-\-to\fR 在上述名称之外另接受 iso-8859-1（别名 latin-1、latin1）、shift-jis（别名 shift_jis、sjis）、cp932（唯一别名 ms932）与 windows-1252（唯一别名 cp1252）。
+检测白名单（inspect 的 \fB\-\-expect\-encoding\fR、 find 的 \fB\-\-not\fR、 newline 的 \fB\-\-from\fR）：utf-8、 utf8、 utf-8-bom、 utf8-bom、 utf-16le、 utf-16-le、 utf16le、 utf-16be、 utf-16-be、 utf16be、 gbk、 gb18030、 gb-18030。不含 iso-8859-1、 latin-1、 latin1、 shift-jis、 shift_jis、 sjis、 cp932、 ms932、 windows-1252、 cp1252。
+convert 的 \fB\-\-from\fR / \fB\-\-to\fR 在上述名称之外另接受 iso-8859-1（别名 latin-1、 latin1）、 shift-jis（别名 shift_jis、 sjis）、 cp932（唯一别名 ms932）与 windows-1252（唯一别名 cp1252）。
 CP932 不等于 Shift_JIS，Windows-1252 不等于 ISO-8859-1。名称只折叠 ASCII 大小写，固定使用 iconv CP932 / WINDOWS-1252。
 映射依链接后端；CP932 的 8160 在 GNU libiconv 1.18 为 U+301C，在 glibc 为 U+FF5E，不声称接受全部 Windows 有效字节。
 非法输入、不可逆转换与反向字节不一致均退出 3；windows-1252 的 81/8D/8F/90/9D 明确拒绝。
@@ -145,7 +152,7 @@ iconv(1), dos2unix(1)
 )ENCX";
 
 inline std::string man_page() {
-    std::string text = ".TH ENCX 1 \"2026-11-16\" \"encx ";
+    std::string text = ".TH ENCX 1 \"2026-11-24\" \"encx ";
     text += encx::kToolVersion;
     text += "\" \"xutils\"\n";
     text.reserve(text.size() + kManBody.size());

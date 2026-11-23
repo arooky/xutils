@@ -357,7 +357,9 @@ ReadResult read_all_bytes(std::string_view open_utf8) {
         return fail_read("io_error", "无法读取：" + shown, kExitNo);
     }
     PosixFd file;
-    file.fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    // 非阻塞打开消除 stat 与 open 之间被替换为 FIFO 的等待窗口；
+    // 下方 fstat 校验并读取同一个句柄，普通文件读取不受 O_NONBLOCK 影响。
+    file.fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
     if (file.fd < 0) {
         const int err = errno;
         if (err == EACCES || err == EPERM) {

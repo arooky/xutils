@@ -81,24 +81,21 @@ def group(name, action):
 
 
 version = run("版本", ["--version"]).stdout.decode().strip().split()[-1]
-check(version in ("0.11.2",))
+check(version == "0.12.0")
 gnu = os.name == "nt"
 
 
 def examples():
-    help_text = run("完整帮助", ["--help"]).stdout.decode()
-    lines = [line.strip()[5:] for line in help_text.split("示例：", 1)[1].split("显式转换：", 1)[0].splitlines() if line.strip().startswith("encx ")]
-    check(len(lines) == 18, f"帮助例数 {len(lines)}")
-    original = repo / "samples/fixtures/tree/src/main.cpp"
-    before = (original.read_bytes(), original.stat().st_mtime_ns)
-    for i, line in enumerate(lines, 1):
-        argv = shlex.split(line)
-        expected = 1 if argv[:3] == ["find", "--not", "gbk"] else 0
-        run(f"帮助例{i}", argv, expected, b"hi\n" if "-" in argv else b"")
-    check(before == (original.read_bytes(), original.stat().st_mtime_ns))
-    check(not Path(str(original)+".bak").exists())
-    for command in ("inspect", "find", "convert", "newline", "completion", "man"):
-        run("子命令帮助-"+command, [command, "--help"])
+    # 当前帮助按根/操作分层；保留所有真实示例执行和写回/备份断言。
+    command = [sys.executable, str(repo / "xutils-cpp/tests/encx/help-tasks.py"),
+               "--exe", str(exe), "--out", str(logs / "help-examples")]
+    p = subprocess.run(command, capture_output=True, timeout=60)
+    records.append(dict(label="分层帮助真实示例", command=command, exit_code=p.returncode,
+                        stdout_base64=base64.b64encode(p.stdout).decode(),
+                        stderr_base64=base64.b64encode(p.stderr).decode()))
+    check(p.returncode == 0, repr(p.stdout + p.stderr))
+    report = json.loads((logs / "help-examples/summary.json").read_text(encoding="utf-8"))
+    check(report["failed"] == 0)
 
 
 def codec_matrix():

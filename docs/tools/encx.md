@@ -1,14 +1,22 @@
 # encx — 文本编码与换行检查/转换
 
-> 状态：v0.11.2 兼容维护定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第三个工具）· 版本目标：0.11.2 · 日期：2026-11-23
-> **v0.11 显式双向转换**：仅 `convert --from/--to` 增加 `cp932`（唯一别名 `ms932`）与 `windows-1252`（唯一别名 `cp1252`），ASCII 大小写不敏感，固定映射到 iconv `CP932` / `WINDOWS-1252`。CP932 不冒充 Shift_JIS，Windows-1252 不冒充 ISO-8859-1。检测、auto、find、expect 与 newline 白名单不扩张。沿用 exact 往返，非法输入、不可逆返回值或反向字节不一致均为 `decode_error` / 3。Windows-1252 未分配字节 `81/8D/8F/90/9D` 在编解码两端明确拒绝，不依赖后端宽松程度。整份编解码成功后才输出或进入 backup / atomic_write；失败不得输出部分结果，不改原件、已有 `.bak` 或符号链接。成功写回的链接契约与换行、dry-run 保持既有语义。不声称接受全部 Windows 有效字节，不私补码表，不开放任意 iconv 名。Windows GNU libiconv 与 Linux glibc 必须分别实测，macOS 未实跑；必需门禁缺失停止集成。
-> 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> v0.6 已发布 **gb18030**。v0.7 把 **`--backup`** 从 §10 升格为本版定稿：仅 `convert` / `newline` 对真实路径写回前，把已读原字节复制为同目录 `<文件名>.bak`（已存在则覆盖）。`changed=false` 不写 `.bak`。`--dry-run` 不写盘也不写 `.bak`。stdin `-` 过滤器不写 `.bak`；对 `-` 传 `--backup` → 2。`inspect` / `find` 传 `--backup` → 2。缺省不加 `--backup`，与 v0.6 兼容。utf-16 写回仍不写 BOM。不做 latin-1 / shift-jis、`find --not` 其它编码。不改 headx。v0.7.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow，不扩展 `--backup` 契约。`convert` / `newline` 写回仍先写同目录 `<目标>.encx.tmp` 再替换。POSIX 上 `rename` 失败后保留原目标、删除本次临时文件并返回失败，不得先删除目标再重试。Windows `MoveFileExW`（`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`）保持原语义。读/写文件是 I/O。v0.7.2 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。目录遍历不得使用会把 `EACCES` 清成空目录的 `skip_permission_denied`。顶层目录无法列出，或顶层显式文件打开被拒绝，为 `permission_denied` / **5**，不能成功返回空 `files`。深层目录无法列出，或目录遍历得到的文件打开被拒绝，必须可见且为部分失败 / **1**，已列出的可读兄弟继续处理。打开成功后的读取失败仍是 `io_error` / **1**。不因该分类改变转码结果、`--exclude` 或遍历顺序。保留 v0.7.1 替换失败不删目标与 `--backup` 语义。v0.7.3 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。POSIX 上非普通文件在打开前判定，io_error/1，不阻塞：`stat`（跟随链接）成功且既非普通文件也非目录时，inspect / find / convert / newline 直接返回，不调用 `open`。`stat` 失败仍走原打开路径，权限、找不到与读取中途失败的分类不变。目录内直接出现的 FIFO 仍跳过。Windows 读取分支不变。v0.8 把 **`find --not` 其它编码**从 §10 升格为本版定稿：`--not` 接受 §2.2 白名单全部 canonical 名及既有别名，按 inspect 判定出的 canonical 编码做严格比较，列出不等于给定值的文件。严格区分 `utf-8` 与 `utf-8-bom`，也严格区分 `gbk` 与 `gb18030`。纯 GBK 字节仍判 `gbk`，所以 `--not gb18030` 会列出它。纯 ASCII 按现有判定结果（`utf-8`）参与比较。白名单外的名称仍 → **2**。缺省仍是 `utf-8`。不新增 flag，不扩编码白名单，不做 latin-1 / shift-jis。`--exclude`、遍历顺序、v0.7.2 权限分类、v0.7.3 FIFO 不阻塞全部不变。JSON 形状不变，只是 envelope `version` 升为 `0.8.0`。
-> CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已覆盖 encx（§9.2）。vcpkg 已有 libiconv，本版不新加依赖。v0.9 补齐 `completion` 与 `man`：静态脚本和 roff，不读业务文件，不改编码白名单、转换、换行和写回，不安装 profile。数据命令 JSON 形状不变，只是 envelope `version` 升为 `0.9.0`。v0.9.1 是补丁：只修 pwsh 路径补全的引用边界。每个路径候选都作为单个字面参数插入：单引号包裹，内部单引号双写；显示文本与插入文本分开。已有引号前缀先剥掉再匹配，目录分隔符沿用用户已经输入的 `/` 或 `\`，不能再包一层把路径改掉，也不把文件名当表达式执行。不改编码白名单、转换、换行和写回，不重做 bash/zsh 补全与 man 正文，不安装 profile。
-> **v0.10 只做显式遗留编码转换**：`convert --from/--to` 增加 ISO-8859-1 与 Shift_JIS。不是自动检测扩展，不是完整 iconv。检测顺序与 `auto` 结果不变。`inspect --expect-encoding`、`find --not`、`newline --from` 仍不接受新名称。CP932、Windows-1252 不是别名。不开放任意 iconv 名、`//IGNORE`、`//TRANSLIT`。先完成整个文件的解码与编码，再进入既有 backup / atomic_write。非法或不可表示字符仍是 `decode_error` / **3**，不静默丢字节、不替换成问号。JSON 复用 `encoding_from` / `encoding_to`。不传新名称时，除 envelope `version` 升为 `0.10.0` 外与 v0.9.1 兼容。
+> 状态：v0.12.0 实现与本地验收通过，集成归档状态见本批记录 · 技术栈：C++（CMake + vcpkg）· 当前版本目标：0.12.0 · 日期：2026-11-24
+> 当前默认入口、帮助和验收要求见下方 v0.12.0 节；旧版本段落保留演进记录，不代表本版已经验收通过。
 
-> **v0.11.1 关闭失败兼容补丁**：先在 6ca2d903914dc4dd39105180fa06efb4b52ffe2c 的 Linux 普通用户原生产物复现：RLIMIT_FSIZE=1 时小缓冲关闭刷新失败，原件被截断内容替换且返回成功。红回归提交 429d409。修复仅在 atomic_write 替换前显式 close 并检查状态；失败返回既有 io_error/1、保留目标并清本次临时文件，write_backup 共用修复。成功转换、编码白名单/映射、默认语义与 JSON 形状不变，版本为 0.11.1。同包修复 Zsh emulate 关闭 extendedglob 后 _files 报诊断的问题，仅局部恢复标准补全选项，编码枚举/路径语义不变。新增真实 OS 限额回归与可重复专项验收器；原始失败及最终双平台证据见本批记录。历史 encx-v0.11.0（6754f1c40526f2c4d542aee72dcb0d9a89d1e755）保持不动。
-> **v0.11.2 文件保全补丁**：修复 F01 固定临时文件名碰撞。新临时文件同目录独占创建，现存文件与链接不会作为临时文件打开。完整写入、刷新、关闭成功后才替换；写入、刷新、关闭与替换失败均保留原目标。并发写入分别使用独占临时文件，最后成功替换的完整结果生效，不承诺更新互斥或合并。目标符号链接仍按既有语义替换链接本身，不改链接所指文件。POSIX 的 0700 私有目录隔离其它 UID 对 payload 的访问；同 UID 的恶意进程可调试/改写本进程和私有命名空间，不作为隔离边界。普通并发 encx 属于支持范围，各自独占目录且不互删。若攻击者可任意改写父目录，可能阻止目录清理；rmdir 只移除空目录，不递归删除。不是跨进程事务锁或沙箱。POSIX 替换保留既有普通目标的权限位，新建文件按 0666 与现有 umask 创建，不读取或修改全局 umask；不承诺保留所有者、ACL、时间戳。CMake 为唯一版本事实源，缺失 ENCX_VERSION 时编译失败。CLI、JSON 与退出码保持兼容。`write_backup` 同路修复。
+## v0.12.0：默认只读检查与日常帮助
+
+直接使用 `encx FILE...` 检查编码、BOM和换行，等价于 `encx inspect FILE...`，两种调用必须共用原模型和执行逻辑。目录递归、stdin `-`、expect和控制字符选项沿用inspect契约。默认入口不执行转换、换行改写或备份。
+
+显式 `inspect/find/convert/newline/completion/man` 继续有效。第一个未被选项占用的位置token恰好是这些名称时优先显式命令；要检查同名文件，使用 `encx -- inspect` 或 `encx inspect -- inspect`。`--`后的所有token仅是路径，不再识别子命令或选项。选项值不能被误认为命令。根`-h/--help`及`-V/--version`保持元信息用途，无参数保持既有用法错误与帮助行为。
+
+根帮助只介绍用途、默认检查、几个独立操作和最常用例子；完整编码列表、具体转换限制、JSON字段和通用退出码放在对应子帮助或手册。检查/查找特有0/1含义在相应帮助解释。根和各操作至少两条真实例逐条测试，不依赖仓库samples路径才能理解；测试自行准备示例文件。补全同时覆盖默认文件和显式操作，同名/减号名/引用路径不得被误执行。
+
+本版不新增编码或自动检测范围，不改变exact往返、转换写回及F01文件保全契约，不增加交互确认或统一总命令。旧版 0.11.2 的交付记录保留在历史附录；本版验收前不宣称已交付。
+
+本版安全补充：POSIX 文件读取采用 `O_NONBLOCK` 打开，并对同一打开句柄执行 `fstat` 后读取，消除预检查后路径被换成 FIFO 导致永久等待的窗口。普通文件的检测与转换结果不变，非普通文件仍按原 `io_error` / 1 拒绝；不承诺正在被其他进程写入的普通文件具有快照一致性。Linux 确定性链接包装回归在生产 `open` 前将普通文件换成 FIFO，必须及时返回失败；该测试不修改生产构建的系统调用。
+
+本版输出失败补充：所有命令返回前检查 C++ 与 C 标准输出/错误流的写入及刷新状态。Windows 断管等输出失败返回 1，stdout 失败尽可能向 stderr 写一条中文诊断；POSIX 保持系统 SIGPIPE 行为。输出报告失败不代表已完成的文件写回自动回滚，调用方不得因报告失败直接假定文件未变。真实 OS 无读端管道回归覆盖帮助、版本、补全、手册、检查、JSON错误、stdin转换和错误流。
+
 ## 1. 一句话定位
 
 encx 检查文本文件的编码、BOM 与换行，并在白名单内做编码转换或换行统一；**`inspect` / `find` 只读；`convert` / `newline` 对真实路径就地改写，对单独 `-` 把结果写到 stdout；必须支持 `--dry-run`**。
@@ -25,57 +33,15 @@ encx 检查文本文件的编码、BOM 与换行，并在白名单内做编码�
 ## 2. 命令面
 
 ```
+encx [options] <path>...
 encx <subcommand> [options] [--exclude <glob>]... <path>...
 encx completion bash|zsh|pwsh
 encx man
 ```
 
-入口形态论证（conventions §1.1）：encx 包含多个独立操作（检查、扫描非 utf-8、转码、统一换行），子命令是动词、参数是名词。若做成平坦式，必然出现 `--convert` / `--newline` / `--find` 等互斥动作型选项。故采用**子命令式**。
+入口规则：最常用的检查直接使用 `encx FILE...`。扫描、转换和换行改写保留明确动词，避免默认检查意外写回。`encx inspect FILE...` 作为兼容入口继续有效；命令同名文件用 `encx -- NAME` 检查。
 
-对标：GNU `iconv`、`dos2unix`/`unix2dos`、Notepad++「编码/换行」、PowerShell `Get-Content -Encoding`。xutils 侧把检查升格为 `inspect`，把「仓库里哪些文件不是 utf-8」升格为 `find`，把写回分成 `convert` 与 `newline`，并强制 `--dry-run`。
-
-JSON envelope 的 `command` 为子命令名（`inspect` / `find` / `convert` / `newline`）。
-
-### 2.0 版本分期
-
-| 阶段 | 子命令 / 能力 | 说明 |
-|------|--------------|------|
-| v0.1（已发布） | `inspect` `convert` `newline`；白名单五编码；`--dry-run`；目录递归；双轨输出 | 最小可用集 |
-| v0.1.1（已发布补丁） | `utf-16le`/`utf-16be` 写回无 BOM（BOM 仅作 detect 信号）；`convert`/`newline` 遇 `-` 在写盘前退出 2 | 不扩命令面；对齐已有标签 `encx-v0.1.1`（本版不覆盖） |
-| v0.2（已发布） | `find [--not utf-8]`：只读列出编码不是无 BOM `utf-8` 的文件；默认递归目录 | 已发布 `encx-v0.2.0`（本版不覆盖） |
-| v0.3（已发布） | `inspect --control-characters`：报告 C0/C1/DEL 控制字符（不含 TAB/LF/CR） | 已发布 `encx-v0.3.0`（本版不覆盖） |
-| v0.4（已发布） | 可重复 `--exclude <glob>`：inspect / find / convert / newline 递归时，相对顶层路径匹配则跳过 | 已发布 `encx-v0.4.0`（本版不覆盖） |
-| v0.5（已发布） | 单独 `-` = stdin：inspect / find 整份当一个文件（path `-`）；convert / newline 转换体写 stdout、不写盘；`--dry-run` 只报告不吐转换体；与真实路径混用 → 2 | 已发布 `encx-v0.5.0`（本版不覆盖） |
-| v0.6（已发布） | 白名单加入 `gb18030`：inspect 检测、convert `--from`/`--to` 经 libiconv `GB18030`；检测在合法 GBK 之后才报四字节 GB18030 | 已发布 `encx-v0.6.0`（本版不覆盖） |
-| v0.7（已发布） | `--backup`：仅 convert / newline 对真实路径写回前留同目录 `<文件名>.bak` | 已发布 `encx-v0.7.0`（本版不覆盖） |
-| v0.7.1（已发布） | 无新 flag、不升 minor | POSIX `rename` 失败时保留原目标，清理本次 `<目标>.encx.tmp` 并返回失败；Windows `MoveFileExW` 路径保持原语义。已发布 `encx-v0.7.1`（本版不覆盖） |
-| v0.7.2（已发布） | 无新 flag、不升 minor | 顶层无法列出的目录与顶层显式文件的打开拒绝为 `permission_denied` / **5**；深层目录与目录内文件的打开拒绝可见且为部分失败 / **1**；打开成功后的读取失败仍为 `io_error` / **1**。已发布 `encx-v0.7.2`（本版不覆盖） |
-| v0.7.3（已发布） | 无新 flag、不升 minor | POSIX 上非普通文件在打开前判定，io_error/1，不阻塞。`stat` 失败仍走原打开路径。目录内直接 FIFO 仍跳过。已发布 `encx-v0.7.3`（本版不覆盖） |
-| v0.8（已发布） | `find --not <encoding>` | `--not` 接受白名单全部 canonical 名及既有别名，按 inspect 的 canonical 严格比较。缺省仍 `utf-8`。不新增 flag，不扩白名单。已发布 `encx-v0.8.0`（本版不覆盖） |
-| v0.9（已发布） | `completion bash\|zsh\|pwsh` · `man` | 静态补全脚本与 roff。不改编码白名单、转换、换行、写回。不安装 profile。已发布 `encx-v0.9.0`（本版不覆盖） |
-| v0.9.1（已发布） | 无新子命令 | pwsh 路径补全把每个路径候选作为单个字面参数插入。已发布 `encx-v0.9.1`（本版不覆盖） |
-| v0.10.0（已交付） | `convert --from/--to` 的 `iso-8859-1`、`shift-jis` | 显式解码/编码，检测白名单不变 |
-| v0.11.0（已交付） | `convert --from/--to` 的 `cp932`、`windows-1252` | 完整显式双向转换，覆盖文件/stdin、别名、严格往返、未分配字节、输出与写回安全、帮助与测试；不扩检测 |
-
-| **v0.11.1（本版兼容补丁）** | 临时文件关闭失败安全 | 显式检查关闭刷新，失败保留原目标并清本次临时文件；backup 共用同一路径，无新命令/编码/依赖 |
-
-v0.11.1 兼容：JSON 形状、退出码、颜色和保留 flag 不变，envelope version 为 `0.11.1`。不传新编码名时结果与 v0.10.0 一致。保留 Shift_JIS / ISO-8859-1 / GBK / GB18030、检测与无新选项输出回归。本补丁关闭失败按上文纠正，其余成功路径保持兼容。新版本验收要求 Windows GNU libiconv 1.18 与 Linux 普通用户 glibc 在 Debug / Release 四个组合上各执行全量 CTest 和 encx smoke；隔离克隆必须生成忽略的 samples。必需门禁缺失或失败时停止集成；后端映射实测不代表全量门禁已通过。Release 可执行文件须实跑 version/help/新增示例并逐步核对退出码，不以 smoke 替代断言。
-
-v0.7 兼容：不加 `--backup` 时，inspect/find/convert/newline 的 JSON 形状、退出码与人类轨（除 envelope `version` 升为 `0.7.0`）与 v0.6 一致。JSON **不**新增 `backup` 键；人类轨也不打印 `.bak` 路径。纯 GBK 字节（如 `D6 D0`）仍报 `gbk`。`find --not` 仍仅 utf-8（`--not gbk` / `--not gb18030` / `--not utf-8-bom` → 2）。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 测试。`utf-16le`/`utf-16be` 写回仍不写 BOM（含 stdout）。
-
-v0.7.1 兼容：命令面、退出码与 JSON 形状与 v0.7.0 一致（除 envelope `version` 升为 `0.7.1`）。`--backup` 契约不变。写回替换失败仍是既有 `io_error`、退出码 **1**。以已有目录（含空目录）作为替换目标时必须失败，原目录保留，`.encx.tmp` 不残留。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 / v0.7 测试。
-
-v0.7.2 兼容：命令面与 JSON 形状与 v0.7.1 一致（除 envelope `version` 升为 `0.7.2`）。不新增 flag、不新增 `error.code`。可读文件的检测、转码、换行、`--exclude` 命中与遍历顺序不变。`--backup` 与替换失败不删目标的语义不变。原先被 `skip_permission_denied` 当成空目录成功返回的不可读顶层目录，现在退出码 **5**（`permission_denied`）。深层权限失败不再被吞掉：退出码 **1**（`partial_failure`），可读兄弟仍处理。顶层显式文件打开被拒绝从误记的 `io_error` / **1** 改为 `permission_denied` / **5**；读取中途失败仍是 `io_error` / **1**。保留 v0.7.1 测试。
-
-v0.7.3 兼容：命令面与 JSON 形状与 v0.7.2 一致（除 envelope `version` 升为 `0.7.3`）。不新增 flag、不新增 `error.code`、不改退出码。非普通文件在打开前判定，io_error/1，不阻塞。`stat`（跟随链接）成功且既非普通文件也非目录时，inspect / find / convert / newline 直接返回该失败，不调用 `open`。`stat` 失败则保持原打开路径，权限、找不到与读取中途失败的分类不变。目录遍历中指向 FIFO 的符号链接走同一判定；目录内直接出现的 FIFO 仍跳过。Windows 读取分支不变。保留 v0.7.2 测试。
-
-v0.8 兼容：不新增 flag、不新增 `error.code`、不改退出码、不扩编码白名单。JSON 形状与 v0.7.3 一致，只是 envelope `version` 升为 `0.8.0`。`find --not` 缺省仍是 `utf-8`；`--not utf-8`（含别名 `utf8` / `UTF-8`）的命中集合、人类轨与 JSON（除 `version`）与 v0.7.3 字节级一致，有命中时 `error.code` 仍为 `not_utf8`，消息仍为「发现 N 个非 utf-8 文件」。其它白名单名按同一比较列出不等于该 canonical 的文件。`--exclude`、遍历顺序、v0.7.2 权限分类、v0.7.3 非普通文件在打开前判定全部不变。保留 v0.7.3 测试。
-
-v0.9 兼容：新增 `completion` 与 `man`，不改 inspect / find / convert / newline 的编码白名单、转换、换行和写回。不加这些子命令时，JSON 形状与 v0.8 一致，只是 envelope `version` 升为 `0.9.0`。工件命令成功时 stdout 只有静态脚本或 roff（LF、无 BOM），不产生 JSON envelope。`-q` / `-v` / `--no-color` 不改变工件字节。`--json` 与数据命令专属选项在工件命令上退出码 **2**，stdout 为空，诊断在 stderr。错误按已经解析到的子命令路由：`encx inspect man` 与路径 `completion` 仍是数据命令。保留 v0.8 测试。
-
-v0.9.1 兼容：不新增 flag、不新增子命令、不新增退出码、不改 JSON 形状，只是 envelope `version` 升为 `0.9.1`。编码白名单、转换、换行和写回与 v0.9.0 相同。bash / zsh 补全脚本与 man 正文不改；man 的 `.TH` 版本随 `--version` 变为 `0.9.1`。pwsh 只改路径候选的引用：一律单引号字面插入。不安装 profile。保留 v0.9.0 测试。
-
-v0.10.0 兼容：不新增子命令、不新增 flag、不新增退出码、不新增 JSON 键。不传 `iso-8859-1` / `shift-jis` 及其别名时，inspect / find / convert / newline 的结果与 v0.9.1 相同，只是 envelope `version` 为 `0.10.0`。检测顺序、`auto`、`find --not`、`newline --from`、`--expect-encoding` 都不认识新名称。`convert` 的 `--from` / `--to` 才接受它们。帮助、man 与三套补全按命令区分枚举。保留 v0.9.1 测试；原先「`convert --to latin-1` 退出 2」改为正向用例，其它命令拒绝该名称的用例保留。
+JSON 的 `command` 记录实际操作（`inspect` / `find` / `convert` / `newline`）；默认检查仍为 `inspect`，与显式入口共用数据模型。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -85,7 +51,7 @@ v0.10.0 兼容：不新增子命令、不新增 flag、不新增退出码、不�
 | `-q, --quiet` | 只输出结果本身：`inspect` 每文件一行 `path encoding newline`；`find` 每命中一行路径；`convert`/`newline` 对**文件**只打印发生（或 dry-run 将发生）变更的路径。stdin 过滤器人类轨非 dry-run 时 stdout **只**放转换体，`-q` 不另印路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 size / 检测备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响。stdin 过滤器人类轨非 dry-run 时，`converted` / `rewrote newlines` 状态行仅 `-v` 写 stderr |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀人类轨 Encoding/Newline 标签，无色时键名与取值仍在 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.11.2` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.12.0` |
 | `--dry-run` | **仅 `convert` / `newline`**：报告将改哪些文件（或 stdin 将发生的变更），不写盘、**不吐转换体**、**不写 `.bak`**。`inspect` / `find` 只读，不提供本 flag |
 | `--backup` | **v0.7，仅 `convert` / `newline`**。对真实路径且即将写回（`changed=true`、非 `--dry-run`）时，写回前把已读原字节复制为同目录 `<文件名>.bak`（如 `main.cpp.bak`；已存在则覆盖）。`changed=false` 不写 `.bak`。stdin `-` 不写 `.bak`；对 `-` 传本 flag → **2**。`inspect` / `find` 不提供本 flag（传入 → **2**）。缺省不加，与 v0.6 兼容。无短 flag |
 | `--exclude <glob>` | **v0.4**。可重复。inspect / find / convert / newline 递归时排除匹配 glob 的子路径（§2.8）。缺省不排除。空模式或非法 glob → **3**。缺值 → **2**。无短 flag。单独 `-` 的 stdin 不走 glob |
@@ -327,7 +293,7 @@ v0.9.1 的 pwsh 路径候选全部作为单个字面参数插入。`CompletionTe
 
 成功时 stdout 只输出静态 roff，LF、无 BOM。`.TH` 里的版本与 `encx --version` 相同。不读取业务文件，不安装到系统 man 目录。选项、错误路由和 Windows 二进制 stdout 与 `completion` 相同。
 
-### 2.12 示例即契约（`--help` 内嵌，每条都有对应测试）
+### 2.12 完整功能回归示例（按任务分配到帮助，非根帮助全文）
 
 路径使用仓库夹具 `samples/fixtures/tree`（`samples/generate.ps1` 幂等生成）。`src/main.cpp` 为 UTF-8 无 BOM、LF。**convert / newline 针对夹具的示例必须带 `--dry-run`**，不改夹具。stdin 示例如 `inspect -` / `convert - --dry-run` 不碰夹具。编码往返、「命中非 utf-8」、含 NUL/ESC 的控制字符、四字节 GB18030、实写 `--backup` 核对 `.bak` 用例用测试/smoke 临时文件，**不改** `samples/generate.ps1`（NUL 与四字节 GB18030 不得进入 `tree/`，否则破坏 find 夹具全 utf-8）。
 
@@ -511,7 +477,7 @@ Windows 本机若无法稳定构造顶层无权限（退出码 5），测试 SKI
 ```json
 {
   "tool": "encx",
-  "version": "0.11.2",
+  "version": "0.12.0",
   "command": "inspect",
   "ok": true,
   "result": { "files": [] },
@@ -722,18 +688,18 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 - convert `--dry-run --exclude` 不列出被跳过文件
 - 未指定 `--exclude` 时 JSON 无 `exclude` 键；指定时为 pattern 数组
 - 文件系统、stdin/stdout 是 I/O：排除用例用临时目录实建树；过滤器用例经真实管道喂字节
-- POSIX 临时目录 `mkfifo`：`read_all_bytes` 快速返回 `io_error` / **1**、字节为空；含 FIFO 的目录 `list_targets` 不列出该 FIFO。指向 FIFO 的符号链接同样在打开前返回。不访问真实秘密，用例结束清理临时目录。Windows 不构造 FIFO
+- POSIX 临时目录 `mkfifo`：`read_all_bytes` 快速返回 `io_error` / **1**、字节为空；含 FIFO 的目录 `list_targets` 不列出该 FIFO。指向 FIFO 的符号链接同样及时拒绝；预检查后被替换的路径须由非阻塞打开和同句柄校验拒绝。不访问真实秘密，用例结束清理临时目录。Windows 不构造 FIFO
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；本版检查要求：`-V` 期望 0.11.2、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030` 且 `version=0.11.2`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同、临时 `0x82 0xA0` 以 `--from shift-jis` 转成 UTF-8「あ」、新增 CP932 / Windows-1252 显式双向转换与别名、Windows-1252 未分配字节拒绝、以及 `completion bash|zsh|pwsh`、缺 shell、`man` 与多余参数。原始字节与 pwsh 引用回归由命令级测试检查，smoke 不替代 exact 往返与输出/写回安全断言。Windows / Linux 的 Debug / Release 各自都必须执行全量 CTest 与 encx smoke；此处描述验收要求，不代表最终验证通过。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。权限用例与 FIFO 用例依赖 POSIX，不放进 Windows smoke。
+`scripts/smoke.ps1`：`ValidateSet` 含 `encx`；本版检查要求：`-V` 期望 0.12.0、inspect 夹具、`newline --dry-run`、`find` 夹具树、临时 NUL/ESC 文件 `inspect --control-characters`、临时树 `find --exclude "*.bin"` 跳过该扩展名、`encx inspect -` 喂一小段 utf-8、临时四字节 GB18030 文件 `inspect --json` 断言 `encoding=gb18030` 且 `version=0.12.0`、临时文件 `convert --to utf-8-bom --backup` 再核对 `.bak` 与原文相同、临时 `0x82 0xA0` 以 `--from shift-jis` 转成 UTF-8「あ」、新增 CP932 / Windows-1252 显式双向转换与别名、Windows-1252 未分配字节拒绝、以及 `completion bash|zsh|pwsh`、缺 shell、`man` 与多余参数。原始字节与 pwsh 引用回归由命令级测试检查，smoke 不替代 exact 往返与输出/写回安全断言。Windows / Linux 的 Debug / Release 各自都必须执行全量 CTest 与 encx smoke；此处描述验收要求，不代表最终验证通过。CI `release-cpp.yml` 的 `encx-v*` 已覆盖，本版不改 workflow。权限用例与 FIFO 用例依赖 POSIX，不放进 Windows smoke。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`encx.exe` / `encx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `encx 0.11.2`。目标独立附注标签 `encx-v0.11.2`（不覆盖 `encx-v0.10.0` 及更早标签，另保留 encx-v0.11.0）；Windows / Linux 的 Debug / Release 全量 CTest 与 encx smoke 门禁缺失或失败时，不得集成或发版。macOS 未实跑，不声明运行验证通过。
+- `-V/--version` 输出 `encx 0.12.0`。目标独立附注标签 `encx-v0.12.0`（不覆盖 `encx-v0.10.0` 及更早标签，另保留 encx-v0.11.0）；Windows / Linux 的 Debug / Release 全量 CTest 与 encx smoke 门禁缺失或失败时，不得集成或发版。macOS 未实跑，不声明运行验证通过。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -745,12 +711,12 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | convert 显式 CP932 / Windows-1252 及别名、固定 iconv 名、exact 往返与未分配字节守卫、输出/写回安全、帮助、man、三套补全与回归；版本 0.11.1。保留 ISO-8859-1 / Shift_JIS 与其它既有回归，不扩检测或其它命令白名单 |
+| `xutils-cpp/apps/encx/**`、`xutils-cpp/tests/encx/**` | convert 显式 CP932 / Windows-1252 及别名、固定 iconv 名、exact 往返与未分配字节守卫、输出/写回安全、帮助、man、三套补全与回归；版本 0.12.0。保留 ISO-8859-1 / Shift_JIS 与其它既有回归，不扩检测或其它命令白名单 |
 | `xutils-cpp/CMakeLists.txt` | 不改（v0.1 已 add_subdirectory） |
 | `xutils-cpp/vcpkg.json` | 不改（已有 libiconv） |
 | `.github/workflows/release-cpp.yml` | 不改（`encx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | 只改 encx 段：版本期望 0.11.2，并覆盖 CP932 / Windows-1252 显式转换、别名与未分配字节拒绝，保留 Shift_JIS 及既有检查。不改其它工具 |
-| `README.md` | 目录表 encx 行升到 v0.11.1 |
+| `scripts/smoke.ps1` | 只改 encx 段：版本期望 0.12.0，并覆盖 CP932 / Windows-1252 显式转换、别名与未分配字节拒绝，保留 Shift_JIS 及既有检查。不改其它工具 |
+| `README.md` | 目录表 encx 行更新至本版实际验收状态 |
 | `docs/tools/encx.md` | 同步 v0.11 显式转换范围、后端限制、版本、示例、测试与发布门禁；保留 v0.10 历史记录 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
@@ -761,3 +727,56 @@ scripts/tests/encx-consumers.py --artifacts <专项证据目录> --logs <新的�
 | 演进项 | 说明 | 归属 |
 |--------|------|------|
 | 更多遗留编码 | CP932 与 Windows-1252 已在 v0.11 批准；其它编码仍需单独批准，不做完整 iconv | 按需 |
+
+## 附录：历史版本演进（不作为当前用法或验收状态）
+
+以下保留历史说明；与当前 v0.12.0 规则冲突时，以当前规则为准。
+
+> **v0.11 显式双向转换**：仅 `convert --from/--to` 增加 `cp932`（唯一别名 `ms932`）与 `windows-1252`（唯一别名 `cp1252`），ASCII 大小写不敏感，固定映射到 iconv `CP932` / `WINDOWS-1252`。CP932 不冒充 Shift_JIS，Windows-1252 不冒充 ISO-8859-1。检测、auto、find、expect 与 newline 白名单不扩张。沿用 exact 往返，非法输入、不可逆返回值或反向字节不一致均为 `decode_error` / 3。Windows-1252 未分配字节 `81/8D/8F/90/9D` 在编解码两端明确拒绝，不依赖后端宽松程度。整份编解码成功后才输出或进入 backup / atomic_write；失败不得输出部分结果，不改原件、已有 `.bak` 或符号链接。成功写回的链接契约与换行、dry-run 保持既有语义。不声称接受全部 Windows 有效字节，不私补码表，不开放任意 iconv 名。Windows GNU libiconv 与 Linux glibc 必须分别实测，macOS 未实跑；必需门禁缺失停止集成。
+> 遵循 [docs/conventions.md](../conventions.md) 全局契约
+> v0.6 已发布 **gb18030**。v0.7 把 **`--backup`** 从 §10 升格为本版定稿：仅 `convert` / `newline` 对真实路径写回前，把已读原字节复制为同目录 `<文件名>.bak`（已存在则覆盖）。`changed=false` 不写 `.bak`。`--dry-run` 不写盘也不写 `.bak`。stdin `-` 过滤器不写 `.bak`；对 `-` 传 `--backup` → 2。`inspect` / `find` 传 `--backup` → 2。缺省不加 `--backup`，与 v0.6 兼容。utf-16 写回仍不写 BOM。不做 latin-1 / shift-jis、`find --not` 其它编码。不改 headx。v0.7.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow，不扩展 `--backup` 契约。`convert` / `newline` 写回仍先写同目录 `<目标>.encx.tmp` 再替换。POSIX 上 `rename` 失败后保留原目标、删除本次临时文件并返回失败，不得先删除目标再重试。Windows `MoveFileExW`（`MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`）保持原语义。读/写文件是 I/O。v0.7.2 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。目录遍历不得使用会把 `EACCES` 清成空目录的 `skip_permission_denied`。顶层目录无法列出，或顶层显式文件打开被拒绝，为 `permission_denied` / **5**，不能成功返回空 `files`。深层目录无法列出，或目录遍历得到的文件打开被拒绝，必须可见且为部分失败 / **1**，已列出的可读兄弟继续处理。打开成功后的读取失败仍是 `io_error` / **1**。不因该分类改变转码结果、`--exclude` 或遍历顺序。保留 v0.7.1 替换失败不删目标与 `--backup` 语义。v0.7.3 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。POSIX 上非普通文件在打开前判定，io_error/1，不阻塞：`stat`（跟随链接）成功且既非普通文件也非目录时，inspect / find / convert / newline 直接返回，不调用 `open`。`stat` 失败仍走原打开路径，权限、找不到与读取中途失败的分类不变。目录内直接出现的 FIFO 仍跳过。Windows 读取分支不变。v0.8 把 **`find --not` 其它编码**从 §10 升格为本版定稿：`--not` 接受 §2.2 白名单全部 canonical 名及既有别名，按 inspect 判定出的 canonical 编码做严格比较，列出不等于给定值的文件。严格区分 `utf-8` 与 `utf-8-bom`，也严格区分 `gbk` 与 `gb18030`。纯 GBK 字节仍判 `gbk`，所以 `--not gb18030` 会列出它。纯 ASCII 按现有判定结果（`utf-8`）参与比较。白名单外的名称仍 → **2**。缺省仍是 `utf-8`。不新增 flag，不扩编码白名单，不做 latin-1 / shift-jis。`--exclude`、遍历顺序、v0.7.2 权限分类、v0.7.3 FIFO 不阻塞全部不变。JSON 形状不变，只是 envelope `version` 升为 `0.8.0`。
+> CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已覆盖 encx（§9.2）。vcpkg 已有 libiconv，本版不新加依赖。v0.9 补齐 `completion` 与 `man`：静态脚本和 roff，不读业务文件，不改编码白名单、转换、换行和写回，不安装 profile。数据命令 JSON 形状不变，只是 envelope `version` 升为 `0.9.0`。v0.9.1 是补丁：只修 pwsh 路径补全的引用边界。每个路径候选都作为单个字面参数插入：单引号包裹，内部单引号双写；显示文本与插入文本分开。已有引号前缀先剥掉再匹配，目录分隔符沿用用户已经输入的 `/` 或 `\`，不能再包一层把路径改掉，也不把文件名当表达式执行。不改编码白名单、转换、换行和写回，不重做 bash/zsh 补全与 man 正文，不安装 profile。
+> **v0.10 只做显式遗留编码转换**：`convert --from/--to` 增加 ISO-8859-1 与 Shift_JIS。不是自动检测扩展，不是完整 iconv。检测顺序与 `auto` 结果不变。`inspect --expect-encoding`、`find --not`、`newline --from` 仍不接受新名称。CP932、Windows-1252 不是别名。不开放任意 iconv 名、`//IGNORE`、`//TRANSLIT`。先完成整个文件的解码与编码，再进入既有 backup / atomic_write。非法或不可表示字符仍是 `decode_error` / **3**，不静默丢字节、不替换成问号。JSON 复用 `encoding_from` / `encoding_to`。不传新名称时，除 envelope `version` 升为 `0.10.0` 外与 v0.9.1 兼容。
+
+> **v0.11.1 关闭失败兼容补丁**：先在 6ca2d903914dc4dd39105180fa06efb4b52ffe2c 的 Linux 普通用户原生产物复现：RLIMIT_FSIZE=1 时小缓冲关闭刷新失败，原件被截断内容替换且返回成功。红回归提交 429d409。修复仅在 atomic_write 替换前显式 close 并检查状态；失败返回既有 io_error/1、保留目标并清本次临时文件，write_backup 共用修复。成功转换、编码白名单/映射、默认语义与 JSON 形状不变，版本为 0.11.1。同包修复 Zsh emulate 关闭 extendedglob 后 _files 报诊断的问题，仅局部恢复标准补全选项，编码枚举/路径语义不变。新增真实 OS 限额回归与可重复专项验收器；原始失败及最终双平台证据见本批记录。历史 encx-v0.11.0（6754f1c40526f2c4d542aee72dcb0d9a89d1e755）保持不动。
+> **v0.11.2 文件保全补丁**：修复 F01 固定临时文件名碰撞。新临时文件同目录独占创建，现存文件与链接不会作为临时文件打开。完整写入、刷新、关闭成功后才替换；写入、刷新、关闭与替换失败均保留原目标。并发写入分别使用独占临时文件，最后成功替换的完整结果生效，不承诺更新互斥或合并。目标符号链接仍按既有语义替换链接本身，不改链接所指文件。POSIX 的 0700 私有目录隔离其它 UID 对 payload 的访问；同 UID 的恶意进程可调试/改写本进程和私有命名空间，不作为隔离边界。普通并发 encx 属于支持范围，各自独占目录且不互删。若攻击者可任意改写父目录，可能阻止目录清理；rmdir 只移除空目录，不递归删除。不是跨进程事务锁或沙箱。POSIX 替换保留既有普通目标的权限位，新建文件按 0666 与现有 umask 创建，不读取或修改全局 umask；不承诺保留所有者、ACL、时间戳。CMake 为唯一版本事实源，缺失 ENCX_VERSION 时编译失败。CLI、JSON 与退出码保持兼容。`write_backup` 同路修复。
+### 2.0 版本分期
+
+| 阶段 | 子命令 / 能力 | 说明 |
+|------|--------------|------|
+| v0.1（已发布） | `inspect` `convert` `newline`；白名单五编码；`--dry-run`；目录递归；双轨输出 | 最小可用集 |
+| v0.1.1（已发布补丁） | `utf-16le`/`utf-16be` 写回无 BOM（BOM 仅作 detect 信号）；`convert`/`newline` 遇 `-` 在写盘前退出 2 | 不扩命令面；对齐已有标签 `encx-v0.1.1`（本版不覆盖） |
+| v0.2（已发布） | `find [--not utf-8]`：只读列出编码不是无 BOM `utf-8` 的文件；默认递归目录 | 已发布 `encx-v0.2.0`（本版不覆盖） |
+| v0.3（已发布） | `inspect --control-characters`：报告 C0/C1/DEL 控制字符（不含 TAB/LF/CR） | 已发布 `encx-v0.3.0`（本版不覆盖） |
+| v0.4（已发布） | 可重复 `--exclude <glob>`：inspect / find / convert / newline 递归时，相对顶层路径匹配则跳过 | 已发布 `encx-v0.4.0`（本版不覆盖） |
+| v0.5（已发布） | 单独 `-` = stdin：inspect / find 整份当一个文件（path `-`）；convert / newline 转换体写 stdout、不写盘；`--dry-run` 只报告不吐转换体；与真实路径混用 → 2 | 已发布 `encx-v0.5.0`（本版不覆盖） |
+| v0.6（已发布） | 白名单加入 `gb18030`：inspect 检测、convert `--from`/`--to` 经 libiconv `GB18030`；检测在合法 GBK 之后才报四字节 GB18030 | 已发布 `encx-v0.6.0`（本版不覆盖） |
+| v0.7（已发布） | `--backup`：仅 convert / newline 对真实路径写回前留同目录 `<文件名>.bak` | 已发布 `encx-v0.7.0`（本版不覆盖） |
+| v0.7.1（已发布） | 无新 flag、不升 minor | POSIX `rename` 失败时保留原目标，清理本次 `<目标>.encx.tmp` 并返回失败；Windows `MoveFileExW` 路径保持原语义。已发布 `encx-v0.7.1`（本版不覆盖） |
+| v0.7.2（已发布） | 无新 flag、不升 minor | 顶层无法列出的目录与顶层显式文件的打开拒绝为 `permission_denied` / **5**；深层目录与目录内文件的打开拒绝可见且为部分失败 / **1**；打开成功后的读取失败仍为 `io_error` / **1**。已发布 `encx-v0.7.2`（本版不覆盖） |
+| v0.7.3（已发布） | 无新 flag、不升 minor | POSIX 上非普通文件在打开前判定，io_error/1，不阻塞。`stat` 失败仍走原打开路径。目录内直接 FIFO 仍跳过。已发布 `encx-v0.7.3`（本版不覆盖） |
+| v0.8（已发布） | `find --not <encoding>` | `--not` 接受白名单全部 canonical 名及既有别名，按 inspect 的 canonical 严格比较。缺省仍 `utf-8`。不新增 flag，不扩白名单。已发布 `encx-v0.8.0`（本版不覆盖） |
+| v0.9（已发布） | `completion bash\|zsh\|pwsh` · `man` | 静态补全脚本与 roff。不改编码白名单、转换、换行、写回。不安装 profile。已发布 `encx-v0.9.0`（本版不覆盖） |
+| v0.9.1（已发布） | 无新子命令 | pwsh 路径补全把每个路径候选作为单个字面参数插入。已发布 `encx-v0.9.1`（本版不覆盖） |
+| v0.10.0（已交付） | `convert --from/--to` 的 `iso-8859-1`、`shift-jis` | 显式解码/编码，检测白名单不变 |
+| v0.11.0（已交付） | `convert --from/--to` 的 `cp932`、`windows-1252` | 完整显式双向转换，覆盖文件/stdin、别名、严格往返、未分配字节、输出与写回安全、帮助与测试；不扩检测 |
+
+| **v0.11.1（本版兼容补丁）** | 临时文件关闭失败安全 | 显式检查关闭刷新，失败保留原目标并清本次临时文件；backup 共用同一路径，无新命令/编码/依赖 |
+
+v0.11.1 兼容：JSON 形状、退出码、颜色和保留 flag 不变，envelope version 为 `0.11.1`。不传新编码名时结果与 v0.10.0 一致。保留 Shift_JIS / ISO-8859-1 / GBK / GB18030、检测与无新选项输出回归。本补丁关闭失败按上文纠正，其余成功路径保持兼容。新版本验收要求 Windows GNU libiconv 1.18 与 Linux 普通用户 glibc 在 Debug / Release 四个组合上各执行全量 CTest 和 encx smoke；隔离克隆必须生成忽略的 samples。必需门禁缺失或失败时停止集成；后端映射实测不代表全量门禁已通过。Release 可执行文件须实跑 version/help/新增示例并逐步核对退出码，不以 smoke 替代断言。
+
+v0.7 兼容：不加 `--backup` 时，inspect/find/convert/newline 的 JSON 形状、退出码与人类轨（除 envelope `version` 升为 `0.7.0`）与 v0.6 一致。JSON **不**新增 `backup` 键；人类轨也不打印 `.bak` 路径。纯 GBK 字节（如 `D6 D0`）仍报 `gbk`。`find --not` 仍仅 utf-8（`--not gbk` / `--not gb18030` / `--not utf-8-bom` → 2）。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 测试。`utf-16le`/`utf-16be` 写回仍不写 BOM（含 stdout）。
+
+v0.7.1 兼容：命令面、退出码与 JSON 形状与 v0.7.0 一致（除 envelope `version` 升为 `0.7.1`）。`--backup` 契约不变。写回替换失败仍是既有 `io_error`、退出码 **1**。以已有目录（含空目录）作为替换目标时必须失败，原目录保留，`.encx.tmp` 不残留。保留 v0.1 / v0.1.1 / v0.2 / v0.3 / v0.4 / v0.5 / v0.6 / v0.7 测试。
+
+v0.7.2 兼容：命令面与 JSON 形状与 v0.7.1 一致（除 envelope `version` 升为 `0.7.2`）。不新增 flag、不新增 `error.code`。可读文件的检测、转码、换行、`--exclude` 命中与遍历顺序不变。`--backup` 与替换失败不删目标的语义不变。原先被 `skip_permission_denied` 当成空目录成功返回的不可读顶层目录，现在退出码 **5**（`permission_denied`）。深层权限失败不再被吞掉：退出码 **1**（`partial_failure`），可读兄弟仍处理。顶层显式文件打开被拒绝从误记的 `io_error` / **1** 改为 `permission_denied` / **5**；读取中途失败仍是 `io_error` / **1**。保留 v0.7.1 测试。
+
+v0.7.3 兼容：命令面与 JSON 形状与 v0.7.2 一致（除 envelope `version` 升为 `0.7.3`）。不新增 flag、不新增 `error.code`、不改退出码。非普通文件在打开前判定，io_error/1，不阻塞。`stat`（跟随链接）成功且既非普通文件也非目录时，inspect / find / convert / newline 直接返回该失败，不调用 `open`。`stat` 失败则保持原打开路径，权限、找不到与读取中途失败的分类不变。目录遍历中指向 FIFO 的符号链接走同一判定；目录内直接出现的 FIFO 仍跳过。Windows 读取分支不变。保留 v0.7.2 测试。
+
+v0.8 兼容：不新增 flag、不新增 `error.code`、不改退出码、不扩编码白名单。JSON 形状与 v0.7.3 一致，只是 envelope `version` 升为 `0.8.0`。`find --not` 缺省仍是 `utf-8`；`--not utf-8`（含别名 `utf8` / `UTF-8`）的命中集合、人类轨与 JSON（除 `version`）与 v0.7.3 字节级一致，有命中时 `error.code` 仍为 `not_utf8`，消息仍为「发现 N 个非 utf-8 文件」。其它白名单名按同一比较列出不等于该 canonical 的文件。`--exclude`、遍历顺序、v0.7.2 权限分类、v0.7.3 非普通文件在打开前判定全部不变。保留 v0.7.3 测试。
+
+v0.9 兼容：新增 `completion` 与 `man`，不改 inspect / find / convert / newline 的编码白名单、转换、换行和写回。不加这些子命令时，JSON 形状与 v0.8 一致，只是 envelope `version` 升为 `0.9.0`。工件命令成功时 stdout 只有静态脚本或 roff（LF、无 BOM），不产生 JSON envelope。`-q` / `-v` / `--no-color` 不改变工件字节。`--json` 与数据命令专属选项在工件命令上退出码 **2**，stdout 为空，诊断在 stderr。错误按已经解析到的子命令路由：`encx inspect man` 与路径 `completion` 仍是数据命令。保留 v0.8 测试。
+
+v0.9.1 兼容：不新增 flag、不新增子命令、不新增退出码、不改 JSON 形状，只是 envelope `version` 升为 `0.9.1`。编码白名单、转换、换行和写回与 v0.9.0 相同。bash / zsh 补全脚本与 man 正文不改；man 的 `.TH` 版本随 `--version` 变为 `0.9.1`。pwsh 只改路径候选的引用：一律单引号字面插入。不安装 profile。保留 v0.9.0 测试。
+
+v0.10.0 兼容：不新增子命令、不新增 flag、不新增退出码、不新增 JSON 键。不传 `iso-8859-1` / `shift-jis` 及其别名时，inspect / find / convert / newline 的结果与 v0.9.1 相同，只是 envelope `version` 为 `0.10.0`。检测顺序、`auto`、`find --not`、`newline --from`、`--expect-encoding` 都不认识新名称。`convert` 的 `--from` / `--to` 才接受它们。帮助、man 与三套补全按命令区分枚举。保留 v0.9.1 测试；原先「`convert --to latin-1` 退出 2」改为正向用例，其它命令拒绝该名称的用例保留。

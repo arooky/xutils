@@ -94,7 +94,7 @@ _encx_complete() {
     fi
 
     local subcmd="" token=""
-    local -i k=1 skip=0 last=0
+    local -i k=1 skip=0 last=0 literal=0
     last=$(( ${#words[@]} - 1 ))
     while (( k < last )); do
         if (( skip )); then
@@ -104,14 +104,20 @@ _encx_complete() {
         fi
         token="${words[k]}"
         case "$token" in
+            --) literal=1; subcmd="${subcmd:-inspect}"; break ;;
             --from|--to|--not|--exclude|--expect-encoding|--expect-newline)
                 skip=1
                 ;;
+            -) subcmd="${subcmd:-inspect}" ;;
             -*)
                 ;;
             *)
-                subcmd="$token"
-                break
+                if [[ -z "$subcmd" ]]; then
+                    case "$token" in
+                        inspect|find|convert|newline|completion|man) subcmd="$token" ;;
+                        *) subcmd=inspect ;;
+                    esac
+                fi
                 ;;
         esac
         k=$((k + 1))
@@ -144,6 +150,20 @@ _encx_complete() {
         done
     }
 
+    _encx_files() {
+        local fname
+        while IFS= read -r fname; do
+            [[ -n "$fname" ]] && COMPREPLY+=("$fname")
+        done < <(compgen -f -- "$current")
+        compopt -o filenames 2>/dev/null || true
+        return 0
+    }
+    if (( literal )); then
+        COMPREPLY=()
+        [[ "$subcmd" == man || "$subcmd" == completion ]] || _encx_files
+        return 0
+    fi
+
     if [[ "$previous" == "--from" ]]; then
         if [[ "$subcmd" == "convert" ]]; then
             _encx_offer "$current" "${convert_from[@]}"
@@ -168,11 +188,11 @@ _encx_complete() {
         _encx_offer "$current" "${encodings[@]}"
         return 0
     fi
-    if [[ "$previous" == "--expect-encoding" && "$subcmd" == "inspect" ]]; then
+    if [[ "$previous" == "--expect-encoding" && ( "$subcmd" == "inspect" || -z "$subcmd" ) ]]; then
         _encx_offer "$current" "${encodings[@]}"
         return 0
     fi
-    if [[ "$previous" == "--expect-newline" && "$subcmd" == "inspect" ]]; then
+    if [[ "$previous" == "--expect-newline" && ( "$subcmd" == "inspect" || -z "$subcmd" ) ]]; then
         _encx_offer "$current" "${expect_nl[@]}"
         return 0
     fi
@@ -199,9 +219,10 @@ _encx_complete() {
     fi
     if [[ -z "$subcmd" ]]; then
         if [[ "$current" == -* ]]; then
-            _encx_offer "$current" "${global_opts[@]}"
+            _encx_offer "$current" "${inspect_opts[@]}"
         else
             _encx_offer "$current" "${subcmds[@]}"
+            _encx_files
         fi
         return 0
     fi
@@ -260,7 +281,7 @@ _encx() {
     if (( CURRENT >= 2 )); then
         prev="${words[CURRENT - 1]}"
     fi
-    local -i i=2 skip=0
+    local -i i=2 skip=0 literal=0
     local w=""
     for (( i = 2; i < CURRENT; i++ )); do
         if (( skip )); then
@@ -269,12 +290,25 @@ _encx() {
         fi
         w="${words[i]}"
         case "$w" in
+            --) literal=1; subcmd="${subcmd:-inspect}"; break ;;
+            -) subcmd="${subcmd:-inspect}" ;;
             --from|--to|--not|--exclude|--expect-encoding|--expect-newline) skip=1 ;;
             -*) ;;
-            *) subcmd="$w"; break ;;
+            *)
+                if [[ -z "$subcmd" ]]; then
+                    case "$w" in
+                        inspect|find|convert|newline|completion|man) subcmd="$w" ;;
+                        *) subcmd=inspect ;;
+                    esac
+                fi ;;
+
         esac
     done
 
+    if (( literal )); then
+        [[ "$subcmd" == man || "$subcmd" == completion ]] || _files
+        return 0
+    fi
     local -a chosen=()
     if [[ "$prev" == "--from" ]]; then
         if [[ "$subcmd" == "convert" ]]; then
@@ -290,9 +324,9 @@ _encx() {
         fi
     elif [[ "$prev" == "--not" && "$subcmd" == "find" ]]; then
         chosen=("${encodings[@]}")
-    elif [[ "$prev" == "--expect-encoding" && "$subcmd" == "inspect" ]]; then
+    elif [[ "$prev" == "--expect-encoding" && ( "$subcmd" == "inspect" || -z "$subcmd" ) ]]; then
         chosen=("${encodings[@]}")
-    elif [[ "$prev" == "--expect-newline" && "$subcmd" == "inspect" ]]; then
+    elif [[ "$prev" == "--expect-newline" && ( "$subcmd" == "inspect" || -z "$subcmd" ) ]]; then
         chosen=("${expect_nl[@]}")
     elif [[ "$prev" == "--exclude" ]]; then
         return 0
@@ -310,9 +344,10 @@ _encx() {
         fi
     elif [[ -z "$subcmd" ]]; then
         if [[ "$cur" == -* ]]; then
-            chosen=("${global_opts[@]}")
+            chosen=("${inspect_opts[@]}")
         else
             chosen=("${subcmds[@]}")
+            _files
         fi
     elif [[ "$cur" == -* ]]; then
         case "$subcmd" in
@@ -414,14 +449,16 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
     }
 
     $sub = $null
+    $literal = $false
     $skip = $false
     foreach ($token in $texts) {
         $raw = Unquote-Encx ([string]$token)
         if ($skip) { $skip = $false; continue }
+        if ($raw -eq '--') { $literal = $true; if (-not $sub) { $sub = 'inspect' }; break }
+        if ($raw -eq '-') { if (-not $sub) { $sub = 'inspect' }; continue }
         if ($valueOpts -contains $raw) { $skip = $true; continue }
         if ($raw.StartsWith('-')) { continue }
-        $sub = $raw
-        break
+        if (-not $sub) { $sub = if ($subcommands -contains $raw) { $raw } else { 'inspect' } }
     }
 
     $prev = $null
@@ -430,7 +467,8 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
     $cands = $null
     $fileMode = $false
     $suppressFiles = $false
-    if ($prev -eq '--from') {
+    if ($literal) { $fileMode = $sub -notin @('completion','man'); $cands = @() }
+    elseif ($prev -eq '--from') {
         if ($sub -eq 'convert') { $cands = $convertFrom }
         elseif ($sub -eq 'newline') { $cands = $fromVals }
         else { $cands = @() }
@@ -441,8 +479,8 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
         else { $cands = @() }
     }
     elseif ($prev -eq '--not' -and $sub -eq 'find') { $cands = $encodings }
-    elseif ($prev -eq '--expect-encoding' -and $sub -eq 'inspect') { $cands = $encodings }
-    elseif ($prev -eq '--expect-newline' -and $sub -eq 'inspect') { $cands = $expectNl }
+    elseif ($prev -eq '--expect-encoding' -and ($sub -eq 'inspect' -or -not $sub)) { $cands = $encodings }
+    elseif ($prev -eq '--expect-newline' -and ($sub -eq 'inspect' -or -not $sub)) { $cands = $expectNl }
     elseif ($prev -eq '--exclude') { $cands = @() }
     elseif ($sub -eq 'completion') {
         if ($current.StartsWith('-')) { $cands = $artifactOpts } else { $cands = $shells }
@@ -453,7 +491,7 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
         $suppressFiles = $true
     }
     elseif (-not $sub) {
-        if ($current.StartsWith('-')) { $cands = $globalOpts } else { $cands = $subcommands }
+        if ($current.StartsWith('-')) { $cands = $inspectOpts } else { $cands = $subcommands; $fileMode = $true }
     }
     elseif ($current.StartsWith('-')) {
         if ($sub -eq 'inspect') { $cands = $inspectOpts }
@@ -465,6 +503,11 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
     else { $fileMode = $true }
 
     if ($fileMode) {
+        foreach ($cand in @($cands)) {
+            if ($null -ne $cand -and $cand.StartsWith($current, [System.StringComparison]::Ordinal)) {
+                [System.Management.Automation.CompletionResult]::new($cand, $cand, 'ParameterValue', $cand)
+            }
+        }
         # 引号前缀不属于路径。剥掉后再切目录，插入时只包一层单引号。
         $prefix = PathPrefix-Encx ([string]$wordToComplete)
         $dir = '.'

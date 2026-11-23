@@ -20,3 +20,12 @@ set_tests_properties(encx_tests PROPERTIES WORKING_DIRECTORY "$<TARGET_FILE_DIR:
 add_executable(encx_atomic_failure_tests test_main.cpp test_atomic_failures.cpp)
 target_link_libraries(encx_atomic_failure_tests PRIVATE encx_core doctest::doctest)
 add_test(NAME encx_atomic_failure_tests COMMAND encx_atomic_failure_tests)
+
+# --wrap 仅用于 Linux 回归，在实际 open 前确定性替换为 FIFO。
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(encx_read_race_tests test_read_race.cpp)
+  target_link_libraries(encx_read_race_tests PRIVATE encx_core)
+  target_link_options(encx_read_race_tests PRIVATE "-Wl,--wrap=open")
+  add_test(NAME encx_read_race_tests COMMAND encx_read_race_tests)
+  set_tests_properties(encx_read_race_tests PROPERTIES TIMEOUT 10)
+endif()
