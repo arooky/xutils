@@ -24,6 +24,9 @@
 #include <csignal>
 #include <cstdio>
 #include <sys/wait.h>
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
 #include <unistd.h>
 #endif
 
@@ -317,7 +320,7 @@ TEST_CASE("示例 2：proctree --json envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.5.1");
+    CHECK(j["version"] == "0.5.2");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -399,7 +402,7 @@ TEST_CASE("示例 8：proctree --json --watch --once JSONL 一行") {
     CHECK(j.is_object());
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.5.1");
+    CHECK(j["version"] == "0.5.2");
     CHECK(j["result"]["query"]["watch"] == true);
     CHECK(j["result"]["query"]["once"] == true);
     CHECK(j["result"]["query"]["interval"] == "1s");
@@ -454,7 +457,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto ij = nlohmann::json::parse(interval_out);
         CHECK(ij["ok"] == false);
         CHECK(ij["tool"] == "proctree");
-        CHECK(ij["version"] == "0.5.1");
+        CHECK(ij["version"] == "0.5.2");
         CHECK(ij["error"]["code"] == "invalid_input");
         CHECK(ij["result"].is_null());
 
@@ -471,7 +474,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto tj = nlohmann::json::parse(timeout_out);
         CHECK(tj["ok"] == false);
         CHECK(tj["tool"] == "proctree");
-        CHECK(tj["version"] == "0.5.1");
+        CHECK(tj["version"] == "0.5.2");
         CHECK(tj["error"]["code"] == "invalid_input");
         CHECK(tj["result"].is_null());
     }
@@ -511,7 +514,7 @@ TEST_CASE("未知 --format 退出 2") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.5.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.5.2") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -721,3 +724,53 @@ TEST_CASE("退出码 5 快照失败无法构造则 skip" * doctest::skip(true)) 
     // Windows CreateToolhelp32Snapshot 在本机常规权限下不会失败；Linux 无法在不破坏 /proc 的情况下构造。
     // 禁止把退出 5 写成 Windows 必过用例。
 }
+
+#if defined(__linux__)
+TEST_CASE("Linux真实comm精确保留名称自身CR和LF") {
+    // 只设置本测试进程，作用域结束恢复；查询拉起真正CLI并读取真实/proc。
+    struct CommGuard {
+        char original[16]{};
+        CommGuard() { REQUIRE(prctl(PR_GET_NAME, original) == 0); }
+        ~CommGuard() { prctl(PR_SET_NAME, original); }
+    } guard;
+    const auto self = static_cast<std::uint32_t>(getpid());
+    for (const std::string name : {std::string("ptcr123\r"), std::string("ptlf123\n"),
+                                  std::string("ptrepeat\n\n"), std::string("ptmix\r\n"),
+                                  std::string("pt123456789012\r"), std::string("pt123456789012\n"),
+                                  std::string("进程pt1234567")}) {
+        CAPTURE(name);
+        REQUIRE(name.size() <= 15);
+        REQUIRE(prctl(PR_SET_NAME, name.c_str()) == 0);
+        const auto r = run_proctree({"--json", "--name", name, "--depth", "0"});
+        REQUIRE(r.exit_code == 0);
+        REQUIRE(r.err.empty());
+        const auto j = nlohmann::json::parse(r.out);
+        REQUIRE(j["ok"] == true);
+        bool found = false;
+        for (const auto& node : j["result"]["roots"]) {
+            CHECK(node["name"] == name);
+            if (node["pid"] == self) { found = true; }
+        }
+        CHECK(found);
+        const auto by_pid = run_proctree({"--json", "--pid", std::to_string(self), "--depth", "0"});
+        REQUIRE(by_pid.exit_code == 0);
+        CHECK(nlohmann::json::parse(by_pid.out)["result"]["roots"][0]["name"] == name);
+        const auto human = run_proctree({"--name", name, "--depth", "0", "--no-color"});
+        CHECK(human.exit_code == 0);
+        CHECK(human.out == name + " [" + std::to_string(self) + "]\n");
+        CHECK(human.err.empty());
+        const auto quiet = run_proctree({"--name", name, "--depth", "0", "-q", "-vv"});
+        CHECK(quiet.exit_code == 0);
+        CHECK(quiet.out == std::to_string(self) + "\n");
+        CHECK(quiet.err.empty());
+        for (const auto& wrong : {name.substr(0, name.size() - 1), name + "x"}) {
+            const auto miss = run_proctree({"--json", "--name", wrong});
+            CHECK(miss.exit_code == 1);
+            const auto error = nlohmann::json::parse(miss.out);
+            CHECK(error["ok"] == false);
+            CHECK(error["error"]["code"] == "no_match");
+            CHECK(miss.err.empty());
+        }
+    }
+}
+#endif

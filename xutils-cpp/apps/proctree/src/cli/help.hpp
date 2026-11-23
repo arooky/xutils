@@ -36,7 +36,7 @@ inline constexpr std::string_view kHelpFooter = R"(
 
 注意：
   Linux 内核将进程名（comm）限制为 15 字节（TASK_COMM_LEN=16 含 '\0'），
-  超过 15 字符的名字会被截断，--name 匹配时须注意。
+  超过 15 字节的名字会被截断，--name 匹配时须注意。
 
 退出码：
   0 成功（含 --watch --once 第一拍成功；长跑 Ctrl+C 优雅停止）

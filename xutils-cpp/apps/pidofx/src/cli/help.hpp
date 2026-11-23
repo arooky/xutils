@@ -48,7 +48,7 @@ inline constexpr std::string_view kHelpFooter = R"(
 
 注意：
   Linux 内核将进程名（comm）限制为 15 字节（TASK_COMM_LEN=16 含 '\0'），
-  超过 15 字符的名字会被截断，按名匹配时须注意。
+  超过 15 字节的名字会被截断，按名匹配时须注意；名称自身的 CR/LF 保留。
   --command-line 按 cmdline 子串匹配（Windows 不区分 ASCII 大小写；Linux 区分），
   并在 -v 下附加一列命令行。Windows 用 WMI 只读 CommandLine，读不到则为空。
   --parent 在每个命中旁附带 ppid（Windows Toolhelp；Linux /proc/<pid>/stat），不组树。

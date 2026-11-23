@@ -1,9 +1,15 @@
 # proctree — 只读进程树查询
 
-> 状态：v0.5.1 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第四个工具）· 版本目标：0.5.1 · 日期：2026-10-05
+> 状态：v0.5.2 兼容补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第四个工具）· 版本目标：0.5.2 · 日期：2026-11-23
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.4 已发布 `--format dot`。v0.5 把 **`--watch`** 从 §10 升格为本版定稿：按 `--interval`（缺省 `1s`）轮询同一套枚举，每拍输出一棵与无 `--watch` 时相同的树。TTY 人类轨可清屏重画；非 TTY 每拍完整打一遍，**禁止因非 TTY 拒绝**。`--json` 为 JSONL，每拍一个完整 envelope，禁止包成数组。`--once` 只打一拍后退出 0。`--timeout` 仅与 `--once` 联用。缺省不加 `--watch`，与 v0.4 兼容。Windows 用 Toolhelp，Linux 用 `/proc`。不杀进程。不做交互 TUI、macOS `libproc`。
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已接入 proctree（§9.2）。不新增 vcpkg 依赖。平坦式 `proctree [options]` 已按本文契约实现。v0.5.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。Linux RSS 驻留页 × 页大小超过 `uint64_t` 时 `memory` 为 `null`，禁止无符号回绕。`parse_duration` 对超出 `std::chrono::milliseconds` 可表示范围的 `ms` / `s` / `m` 视为非法 duration（`invalid_input` / 退出码 3），禁止有符号转换或单位换算回绕。`0` / `0ms`、`--interval` 必须大于 0、`--timeout` 允许 `0` / `0ms` 的语义不变。
+
+## 0. v0.5.2 冻结范围与实证
+
+2026-11-23 在基线 `797963fa1f418d62d03b7f29429517121795fc23` 的 Linux 普通用户真实有界 helper 上复现：末尾 CR、LF、重复 LF、精确15字节末尾 CR/LF 的合法 comm，精确查询应退出0而实际退出1；裁剪后错误名称反而退出0。`/proc/<pid>/comm` 原始字节是名称自身字节再追加一个分隔 LF。Unicode与截断对照正常。证据见本批 `20261123-proctree-next`，不能据此否认历史全量验收。
+
+本补丁只将 Linux `read_comm` 改为移除内核追加的**一个 LF**，完整保留名称自身 CR/LF，包括重复换行与15字节边界。名字精确匹配、双轨同源、JSON字段形状、退出码、watch默认行为均不变；无新flag、依赖、后端或危险操作。补充真实命令级正反回归：精确名字命中并原样输出，裁剪/加字节名字不命中，PID读取、quiet与人类轨一致。旧0.5.1附注标签不动，0.5.2只在全部门禁满足后创建新附注到产品合并提交。历史RSS/duration能力和有效负例保持。
 
 ## 1. 一句话定位
 
@@ -47,7 +53,8 @@ JSON envelope 的 `command` 字段恒为工具名 `proctree`（对齐 sizex / ti
 | v0.3（已发布） | `--show path,memory,user`：人类轨按请求追加列；JSON 始终含 `memory`/`user`（及既有 `exe_path`/`exe`） | 已实现、合入 master 并以 `proctree-v0.3.0` 打标签发布（本版不覆盖） |
 | v0.4（已发布） | `--format dot`：人类轨输出 Graphviz `digraph`；JSON 同一棵展示树外加 `result.dot` | 已实现、合入 master 并以 `proctree-v0.4.0` 打标签发布（本版不覆盖） |
 | v0.5（已发布） | `--watch`：按 `--interval` 轮询同一套枚举；`--once` / `--timeout`；TTY 清屏；非 TTY 每拍完整输出；`--json` 为 JSONL | 已实现、合入 master 并以 `proctree-v0.5.0` 打标签发布（本版不覆盖） |
-| **v0.5.1（本版）** | 无新 flag | `rss_pages_to_bytes`：驻留页 × 页大小超过 `uint64_t` 返回空；`parse_duration` 超出 `chrono::milliseconds` 的 `ms` / `s` / `m` 为 `invalid_input` / 退出码 3；envelope `version` 升为 `0.5.1` |
+| v0.5.1（已发布） | 无新 flag | `rss_pages_to_bytes`：驻留页 × 页大小超过 `uint64_t` 返回空；`parse_duration` 超出 `chrono::milliseconds` 的 `ms` / `s` / `m` 为 `invalid_input` / 退出码 3；envelope `version` 升为 `0.5.1` |
+| **v0.5.2（本版）** | 无新 flag | Linux comm只去除内核追加的一个LF，保留名称自身CR/LF；精确匹配与两轨名字不丢字节 |
 | v0.6+（扩展，仅记录不实现） | macOS `sysctl`/`libproc` | 见 §10 |
 
 v0.5 兼容：不加 `--watch` 时，人类轨与 v0.4 相同（树或 `--format dot`；含 `--show` / `-v`）。JSON envelope `version` 当时升为 `0.5.0`；`query.watch` / `query.once` / `query.interval` 为加性字段（未传 `--watch` 时分别为 `false` / `false` / `null`）。保留 v0.1 / v0.2 / v0.3 / v0.4 测试。
@@ -62,7 +69,7 @@ v0.5.1 兼容：命令面、退出码表与 JSON 字段形状与 v0.5.0 相同�
 | `-q, --quiet` | 只输出结果本身：人类轨打印展示树内每个 PID，一行一个（深度优先）。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨在树行右侧追加本平台路径字段（Windows `exe_path` / Linux `exe`；无路径则省略该后缀）。可叠加 `-vv`：stderr 追加 `process_count=<n> platform=<...>`。stdout 结果轨的树结构不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀过滤目标的 `name`，无色时仍打印 `name [pid]`，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `proctree 0.5.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `proctree 0.5.2` |
 
 **不提供 `--dry-run`**：proctree 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -270,7 +277,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "command": "proctree",
   "ok": true,
   "result": {
@@ -307,7 +314,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "command": "proctree",
   "ok": false,
   "result": null,
@@ -320,7 +327,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "proctree",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "command": "proctree",
   "ok": false,
   "result": null,
@@ -353,7 +360,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 |------|------|---------|-------|
 | `pid` | uint32 | 非 null | 非 null |
 | `ppid` | uint32 | 非 null | 非 null |
-| `name` | string | `szExeFile` | `/proc/<pid>/comm`（去尾部换行） |
+| `name` | string | `szExeFile` | `/proc/<pid>/comm`（仅去掉内核追加的一个LF，保留名称自身CR/LF） |
 | `exe_path` | string\|null | `QueryFullProcessImageNameW`，拒绝则 `null` | **恒 `null`** |
 | `session_id` | integer\|null | `ProcessIdToSessionId`，失败则 `null` | **恒 `null`** |
 | `thread_count` | integer\|null | Toolhelp `cntThreads` | **恒 `null`** |
@@ -399,7 +406,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 
 - 枚举：读 `/proc` 下纯数字目录。某 PID 在读 `stat` 前消失则跳过。
 - `ppid`/`state`：解析 `/proc/<pid>/stat`（`comm` 在括号内，可含空格）。
-- `comm`：`/proc/<pid>/comm`，去掉末尾换行。匹配键最长 15 字节（内核截断）。
+- `comm`：`/proc/<pid>/comm`，仅去掉内核追加的一个LF，保留名称自身CR/LF。匹配键最长 15 字节（内核截断）。
 - `cmdline`：二进制读，`\0` → 空格。
 - `exe`：`readlink`，无权限或内核线程 → `null`。
 - `memory`：读 `/proc/<pid>/statm` 第二字段（驻留页）× `sysconf(_SC_PAGESIZE)`。页大小非正或乘积超过 `uint64_t` 则为 `null`，禁止无符号回绕。换算是可注入纯函数 `rss_pages_to_bytes`；`/proc` 与 `sysconf` 仍是 I/O。
@@ -494,7 +501,7 @@ xutils-cpp/
 - §2.5 八条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`）。示例 6 断言 stdout 含 `digraph`。示例 7 `--watch --once` 能结束。示例 8 `--json --watch --once` 为一行 JSON 且非数组。
 - `--help` 文本含这八条示例字符串。
 - `--help` 含 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
-- `-V` → `proctree 0.5.1`。
+- `-V` → `proctree 0.5.2`。
 - 未知 flag → 2；`--pid`+`--name` → 2；单独 `--ancestors` → 2；非法 `--depth` → 2；非法 `--show` 列名 → 2；未知 `--format` → 2；`--once` 或 `--interval` 无 `--watch` → 2；`--timeout` 无 `--once` → 2。
 - `--name` 空 → 3；非法 `--interval` / 非正 interval → 3。超出 `chrono::milliseconds` 的 `--interval` / `--timeout`（`ms` / `s` / `m`）→ 3，`--json` envelope 为 `invalid_input` 且 `result` 为 null。`--timeout 0` / `0ms` 仍为 124。
 - `--pid` 极大且不存在（如 `4294967294`）→ 4。
@@ -507,14 +514,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke.ps1`：保留 `-V`、无参数、`--json`、`--ancestors`、`--show path`、`--format dot`、`--watch --once` 与 `--json --watch --once`。本版只把 `-V` 期望改为 `0.5.1`。CI `release-cpp.yml` 的 `proctree-v*` 已覆盖，不改。smoke 禁止因非 TTY 挂死。
+`scripts/smoke.ps1`：保留 `-V`、无参数、`--json`、`--ancestors`、`--show path`、`--format dot`、`--watch --once` 与 `--json --watch --once`。本版只把 `-V` 期望改为 `0.5.2`。CI `release-cpp.yml` 的 `proctree-v*` 已覆盖，不改。smoke 禁止因非 TTY 挂死。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`proctree.exe` / `proctree`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `proctree 0.5.1`。独立附注标签 `proctree-v0.5.1`。不覆盖 `proctree-v0.5.0`。
+- `-V/--version` 输出 `proctree 0.5.2`。独立附注标签 `proctree-v0.5.2`。不覆盖既有 `proctree-v0.5.1` / `proctree-v0.5.0`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -526,13 +533,13 @@ xutils-cpp/
 
 | 路径 | 本版改动 |
 |------|----------|
-| `xutils-cpp/apps/proctree/**` | 版本 0.5.1；`rss_pages_to_bytes`；`parse_duration` 拒绝超出 `chrono::milliseconds` 的值 |
-| `xutils-cpp/tests/proctree/**` | RSS 换算单测；duration 边界与超界；JSON CLI envelope；版本断言 0.5.1 |
+| `xutils-cpp/apps/proctree/**` | 版本0.5.2；Linux comm只去除一个内核追加LF；帮助字节边界表述 |
+| `xutils-cpp/tests/proctree/**` | 保留原RSS/duration回归；新增真实comm CR/LF/重复换行/15字节/Unicode及命令级正反例；版本0.5.2 |
 | `xutils-cpp/CMakeLists.txt` | **不改**（v0.1 已接入） |
 | `xutils-cpp/vcpkg.json` | **不改** |
 | `.github/workflows/release-cpp.yml` | **不改**（`proctree-v*` 已覆盖） |
-| `scripts/smoke.ps1` | 仅版本串 `0.5.1` |
-| `README.md` | 目录表 proctree 行升到 v0.5.1 |
+| `scripts/smoke.ps1` | 仅本工具版本串 `0.5.2` |
+| `README.md` | proctree行0.5.2本地交付及comm保真说明，不宣称远端发布 |
 | `samples/generate.ps1` | 不改 |
 | `docs/conventions.md` | 不改 |
 | 其它 C++ 工具源码 | 不碰 |

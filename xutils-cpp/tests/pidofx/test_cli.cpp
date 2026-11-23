@@ -23,6 +23,10 @@
 #include <windows.h>
 #endif
 
+#if defined(__linux__)
+#include <sys/prctl.h>
+#endif
+
 namespace {
 
 struct CmdResult {
@@ -233,7 +237,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["command"] == "pidofx");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -259,7 +263,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_pidofx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("pidofx 0.6.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("pidofx 0.6.2") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -303,7 +307,7 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -449,7 +453,7 @@ TEST_CASE("示例 6：pidofx --json --parent pidofx 含 ppid") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -520,7 +524,7 @@ TEST_CASE("示例 8：pidofx --json --paths pidofx 含 exe_path") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -610,7 +614,7 @@ TEST_CASE("示例 10：pidofx --json --started pidofx 含 started_at") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -721,7 +725,7 @@ TEST_CASE("示例 12：pidofx --json --memory pidofx 含 rss_bytes") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -777,3 +781,34 @@ TEST_CASE("退出码 5 快照失败无法构造则 skip" * doctest::skip(true)) 
     // Windows CreateToolhelp32Snapshot 在本机常规权限下不会失败；Linux 无法在不破坏 /proc 的情况下构造。
     // 禁止把退出 5 写成 Windows 必过用例。单 PID 路径读失败也不得写成退出 5。
 }
+
+#if defined(__linux__)
+TEST_CASE("Linux comm精确15字节保留末尾CR和LF及Unicode") {
+    // 只修改本测试进程的comm，退出作用域自动恢复，不启动或操作无关进程。
+    struct CommGuard {
+        char original[16]{};
+        CommGuard() { REQUIRE(prctl(PR_GET_NAME, original) == 0); }
+        ~CommGuard() { prctl(PR_SET_NAME, original); }
+    } guard;
+    for (const std::string name : {std::string("r5comm12345678\r"),
+                                  std::string("r5comm12345678\n"),
+                                  std::string("进程r5abcdefg")}) {
+        REQUIRE(name.size() == 15);
+        REQUIRE(prctl(PR_SET_NAME, name.c_str()) == 0);
+        const auto result = run_pidofx({"--json", name});
+        REQUIRE(result.exit_code == 0);
+        REQUIRE(result.err.empty());
+        const auto body = nlohmann::json::parse(result.out);
+        bool found = false;
+        for (const auto& row : body["result"]["processes"]) {
+            if (row["pid"] == static_cast<std::uint32_t>(getpid())) {
+                CHECK(row["name"] == name);
+                found = true;
+            }
+        }
+        CHECK(found);
+        const auto partial = run_pidofx({"--json", name.substr(0, name.size() - 1)});
+        CHECK(partial.exit_code == 1);
+    }
+}
+#endif

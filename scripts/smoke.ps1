@@ -6474,7 +6474,7 @@ if ($needProctree) {
     Invoke-Case -Name '-V 输出版本' -Exe $Proctree -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
-        -Validate { param($r) $r.StdOut -match 'proctree 0\.5\.1' }
+        -Validate { param($r) $r.StdOut -match 'proctree 0\.5\.2' }
 
     Invoke-Case -Name '无参数退出 0' -Exe $Proctree -Expect 0 `
         -CliArgs @() `
@@ -7031,7 +7031,7 @@ if ($needPidofx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'pidofx 0\.6\.1' }
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.6\.2' }
 
     Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
         -CliArgs @('pidofx') `

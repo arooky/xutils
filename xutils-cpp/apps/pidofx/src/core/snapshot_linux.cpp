@@ -46,7 +46,8 @@ std::string read_all(const std::string& path, bool binary) {
 
 std::string read_comm(std::uint32_t pid) {
     std::string s = read_all("/proc/" + std::to_string(pid) + "/comm", false);
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) {
+    // 内核只追加一个LF；comm本身也可含CR/LF，必须保留这些匹配字节。
+    if (!s.empty() && s.back() == '\n') {
         s.pop_back();
     }
     return s;

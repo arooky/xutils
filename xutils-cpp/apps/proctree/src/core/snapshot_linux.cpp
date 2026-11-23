@@ -45,7 +45,8 @@ std::string read_all(const std::string& path, bool binary) {
 
 std::string read_comm(std::uint32_t pid) {
     std::string s = read_all("/proc/" + std::to_string(pid) + "/comm", false);
-    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) {
+    // /proc追加一个分隔LF；名称自身的CR/LF是精确匹配键的一部分。
+    if (!s.empty() && s.back() == '\n') {
         s.pop_back();
     }
     return s;
