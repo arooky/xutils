@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
 	"strings"
 	"time"
@@ -27,6 +28,9 @@ func SetVersionCommandEnv(fn func() []string) func() {
 // maxVersionCapture 限制单次探测保留的 stdout/stderr，超出部分丢弃但仍排空管道。
 const maxVersionCapture = 64 << 10
 
+// 测试可注入隔离建立失败；失败时必须在恢复目标进程前结束并回收它。
+var attachVersionTree = attachVersionProcess
+
 // VersionProbeResult 是一次版本 spawn 的结果。超时/非零/启动失败时 Line 不采用。
 type VersionProbeResult struct {
 	Line     string
@@ -37,26 +41,76 @@ type VersionProbeResult struct {
 
 // ProbeToolVersion 只读 spawn path+args，捕获首行。这是 I/O，测试须用夹具或短超时。
 func ProbeToolVersion(path string, args []string, timeout time.Duration) VersionProbeResult {
+	return ProbeToolVersionContext(context.Background(), path, args, timeout)
+}
+
+func ProbeToolVersionContext(parent context.Context, path string, args []string, timeout time.Duration) VersionProbeResult {
 	if timeout <= 0 {
 		timeout = DefaultVersionTimeout
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	// 使用调用方给出的路径，避免 Command 对无分隔符的名字再次 LookPath。
-	cmd := exec.CommandContext(ctx, path, args...)
+	cmd := exec.Command(path, args...)
 	cmd.Err = nil
 	cmd.Path = path
 	cmd.Args = append([]string{path}, args...)
-	applyNoWindow(cmd)
+	prepareVersionProcess(cmd)
 	// 生产保持 nil：子进程继承当前环境（既有语义）。测试可换成白名单，避免夹具读到真实环境。
 	if versionCommandEnv != nil {
 		cmd.Env = versionCommandEnv()
 	}
 	stdout := &limitedWriter{max: maxVersionCapture}
 	stderr := &limitedWriter{max: maxVersionCapture}
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	err := cmd.Run()
+	// 自己持有管道读端：即使后代脱离进程组仍持有写端，也能在deadline关闭读端。
+	outPipe, err := cmd.StdoutPipe()
+	if err != nil {
+		return VersionProbeResult{StartErr: err.Error()}
+	}
+	errPipe, err := cmd.StderrPipe()
+	if err != nil {
+		_ = outPipe.Close()
+		return VersionProbeResult{StartErr: err.Error()}
+	}
+	if err = cmd.Start(); err != nil {
+		_ = outPipe.Close()
+		_ = errPipe.Close()
+		return VersionProbeResult{StartErr: err.Error()}
+	}
+	if err = attachVersionTree(cmd); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = outPipe.Close()
+		_ = errPipe.Close()
+		return VersionProbeResult{StartErr: err.Error()}
+	}
+	defer releaseVersionProcess(cmd)
+	drained := make(chan struct{}, 2)
+	go func() { _, _ = io.Copy(stdout, outPipe); drained <- struct{}{} }()
+	go func() { _, _ = io.Copy(stderr, errPipe); drained <- struct{}{} }()
+	// Wait会关闭StdoutPipe，必须先排空再Wait；deadline独立于直接进程是否已退出。
+	for n := 0; n < 2; n++ {
+		select {
+		case <-drained:
+		case <-ctx.Done():
+			killVersionProcess(cmd)
+			_ = outPipe.Close()
+			_ = errPipe.Close()
+			for ; n < 2; n++ {
+				<-drained
+			}
+			_ = cmd.Wait()
+			return VersionProbeResult{TimedOut: true}
+		}
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case err = <-done:
+	case <-ctx.Done():
+		killVersionProcess(cmd)
+		err = <-done
+	}
 	if ctx.Err() == context.DeadlineExceeded {
 		return VersionProbeResult{TimedOut: true}
 	}

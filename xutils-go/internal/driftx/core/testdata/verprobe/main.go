@@ -3,8 +3,11 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -13,7 +16,37 @@ func main() {
 	if len(os.Args) < 2 {
 		os.Exit(2)
 	}
+	if os.Args[1] == "--version" && os.Getenv("DRIFTX_PROBE_TREE_PIDFILE") != "" {
+		os.Args = []string{os.Args[0], "-descendant", os.Getenv("DRIFTX_PROBE_TREE_PIDFILE")}
+		if os.Getenv("DRIFTX_PROBE_TREE_MODE") == "quick" {
+			os.Args = append(os.Args, "quick")
+		}
+	}
 	switch os.Args[1] {
+	case "-descendant":
+		child := exec.Command(os.Args[0], "-hold", os.Args[2])
+		child.Stdout, child.Stderr = os.Stdout, os.Stderr
+		if err := child.Start(); err != nil {
+			panic(err)
+		}
+		deadline := time.Now().Add(time.Second)
+		for {
+			if _, err := os.Stat(os.Args[2]); err == nil {
+				break
+			}
+			if time.Now().After(deadline) {
+				os.Exit(3)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		if len(os.Args) > 3 && os.Args[3] == "quick" {
+			return
+		}
+		time.Sleep(5 * time.Second)
+	case "-hold":
+		signal.Ignore(os.Interrupt, syscall.SIGTERM)
+		_ = os.WriteFile(os.Args[2], []byte(strconv.Itoa(os.Getpid())), 0o600)
+		time.Sleep(5 * time.Second)
 	case "-hang":
 		if len(os.Args) >= 3 {
 			_ = os.WriteFile(os.Args[2], []byte(strconv.Itoa(os.Getpid())), 0o644)

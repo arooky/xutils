@@ -1,13 +1,28 @@
 # driftx — 本机环境快照与差异
 
-> 状态：v0.6.0 本地交付能力（不代表远端 Release） · 技术栈：Go · 版本目标：0.6.0
+> 状态：v0.7.0 实现及本地验收通过，集成归档状态见批次记录 · 技术栈：Go · 版本目标：0.7.0
+
+## 0.7 本次设计与完成条件
+
+两项常用任务：保存当前选定范围的环境快照；用 diff/check 判断两份快照或当前环境是否发生变化。保留原命令、位置参数、JSON 字段/顺序、变量原值和检查类0/1。新增独立管理选项 `--completion bash|zsh|pwsh`，只输出脚本；与业务/管理选项或位置参数冲突退出2。根帮助引导任务，snapshot/diff/check 各自提供相关选项、至少两条实跑示例及恢复提示。stdin 与多目标仍按原命令面。
+
+先复现安全违约：Windows覆盖受限快照，临时文件与最终文件不得扩大原目标DACL；创建临时文件时传入显式受保护的目标DACL，不能写完后补ACL。新文件仍系统默认DACL，Unix仍0644受umask影响。Unix使用非阻塞打开并对已打开句柄验证普通文件，防止stat后交换FIFO造成阻塞；保留原有指向普通文件的链接。
+
+版本探测总时限覆盖直接进程、子孙与管道排空。独立Unix进程组/Windows Job限定本次拥有的树；Windows挂起创建、先入Job再恢复，失败先终止尚未执行的子进程。超时终止拥有的树、关闭泄漏管道兜底，仍version=null并沿用警告与成功采集语义。辅助探测不能成为持久后台服务入口；取消细节依据实证和规范确定，不暗改其他工具正常结束契约。
+
+本工具stdout写失败返回1并只向stderr诊断，不输出第二份JSON；Unix保留SIGPIPE惯例。完整Windows/Linux全module test/vet、优化产物、任务/帮助例/三shell补全、权限/文件/进程/输出安全负例。原始失败及精确命令存20261124-driftx-ux运行目录。保留新文件默认与敏感原值契约，不新增SDK或改变全局规范。
+
+0.7 明确取消行为：Unix SIGINT退出130、SIGTERM退出143；Windows Ctrl+C/Ctrl+Break均映射Interrupt退出130。取消版本采集时先结束自身进程组/Job及管道，不写快照、不修改check基线、不发布部分业务JSON，只向stderr诊断。此为本版新增明确行为；普通单工具1秒超时仍仅version=null，采集整体成功。探测正常结束也清理隔离后代；Unix不能防御主动setsid脱离进程组的恶意程序，但deadline仍关闭自己持有的管道以保证返回。Windows无法安全入Job时在恢复前终止子进程并报告该工具启动失败，绝不先运行后补隔离。
+
+Windows实现保留ACE授权并保护暂存/目标DACL不新增目录继承ACE；可能将原本可继承更新的DACL标记为protected，以防重命名时注入较宽父目录ACE。AUTO_INHERITED控制位是系统继承处理记录，不作为授权变化；测试比较其余DACL/ACE。新文件仍默认DACL，不在本包增加私有新文件契约。
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-11-16
 > driftx 是 Go 项目（`xutils-go/`）的工具。落地路径：`cmd/driftx` + `internal/driftx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 resolve / verify / plan / apply、注册表 / VS 工作负载 / 证书 **本版不做**。
 
 ## 1. 一句话定位
 
-driftx 把本机**一小撮**环境（PATH 条目、若干常见工具的 which、一组显式环境变量名）写成 JSON 快照，比较两份快照，或用**当前选定采集范围**直接对照一份基线；**不是 apply/plan**，不是 envx。v0.3 可对已找到的工具只读 spawn 版本旗标。v0.4 可用 `--tools-file` 追加额外工具名并入 `LookPath`（及可选 `--probe-version`）。v0.5 的 `check` 在内存里采集一次再比较，不写第二份快照。v0.6 在 `snapshot` / `check` 上增加 `--vars-file`，只追加明确列出的变量名；`diff` 忽略该选项。
+driftx 把本机选定的环境（PATH 条目、若干常见工具的 which、一组显式环境变量名）写成 JSON 快照，比较两份快照，或用**当前选定采集范围**直接对照一份基线；**不是 apply/plan**，不是 envx。v0.3 可对已找到的工具只读 spawn 版本旗标。v0.4 可用 `--tools-file` 追加额外工具名并入 `LookPath`（及可选 `--probe-version`）。v0.5 的 `check` 在内存里采集一次再比较，不写第二份快照。v0.6 在 `snapshot` / `check` 上增加 `--vars-file`，只追加明确列出的变量名；`diff` 忽略该选项。
 
 核心边界（防止功能膨胀）：
 
@@ -50,35 +65,9 @@ driftx check [选项] <baseline>
 
 缺少子命令、未知子命令 → 退出码 **2**。全局 flag 可出现在子命令之前或之后（如 `driftx --json snapshot env.json` 与 `driftx snapshot --json env.json` 等价；`check` 同样）。
 
-### 2.0 版本分期
+### 2.0 当前能力
 
-| 阶段 | 子命令 / 能力 | 说明 |
-|------|--------------|------|
-| v0.1 | `snapshot` `diff`；冻结 PATH/工具/变量目录；双轨输出；无差异 0 / 有差异 1 | 已发布 |
-| v0.2 | `snapshot` / `diff` 增加 `--scope`：`path` / `tools` / `env`；可重复或逗号分隔；缺省三者全开（与 v0.1 快照形状兼容） | 已发布 |
-| v0.3 | `--probe-version`：对 `found=true` 的条目只读 spawn 版本旗标；`tools[].version`；缺省关（只 LookPath，`version=null`） | 已发布 |
-| v0.4（已发布） | `--tools-file <path>`：额外一行一个工具名，并入 LookPath（及可选 `--probe-version`）；缺省不加，冻结清单与 v0.3 快照形状兼容 | 已发布 `driftx-v0.4.0`（本补丁不覆盖） |
-| v0.4.1（已发布） | 无新 flag。读入时区分合法空数组与 `null`；版本探测只执行已解析路径与冻结 argv | 已发布 `driftx-v0.4.1`（本补丁不覆盖） |
-| v0.4.2（已发布） | 无新 flag。覆盖已有快照时先在同目录写临时文件，完整写入、Sync、关闭后再原子替换；此前失败或替换失败都保留原字节并清理临时文件 | 已发布 `driftx-v0.4.2`（本补丁不覆盖） |
-| v0.4.3（已发布） | 无新 flag。覆盖仍先完整写入、Sync、关闭再原子替换；文件符号链接跟随到最终普通文件，并在该文件所在目录替换，链接本身保留；已有目标权限不得放宽，临时文件在写入前使用不宽于目标的权限；新文件仍为 `0644`（受 umask 影响） | 已发布 `driftx-v0.4.3`（本补丁不覆盖） |
-| v0.4.4（已发布） | 无新 flag、无新 error.code。读快照、`--tools-file` 与覆盖目标在打开前必须是普通文件：FIFO、设备、指向它们的符号链接返回 `not_a_file`（退出码 3），不阻塞、不创建临时文件 | 已发布 `driftx-v0.4.4` |
-| v0.5.0（已完成） | `check <baseline>`：校验参数后完整读取基线，再读显式 `--tools-file`，然后恰好一次内存 `CaptureEx`，交给 `DiffDocumentsWithScope`。不写第二份快照，不修改基线。右侧标识为逻辑 `current` | snapshot / diff / check 已完成；历史范围见 §11，验收不依赖真实环境或真实系统目录 |
-| **v0.6.0（本版）** | `snapshot` / `check --vars-file <path>`：严格 UTF-8 变量名清单，冻结 16 项后按首次顺序精确去重追加；`diff` 忽略。check 按基线 → tools-file → vars-file → 唯一一次采集 → 现有 diff 执行 | 本地交付能力；v1 schema 不变，无新选项时结果字节不变（除 version）；门禁见 §8、§9，不等同远端 Release |
-| 本阶段非目标 | `resolve` / `verify` / `plan` / `apply`；注册表 / VS 工作负载 / 证书；环境枚举/修改 | 不属于 v0.6 的完成条件；若重启原始大型目标须另行设计、批准，不由未来清单自动授权 |
-
-v0.4 的 `--tools-file` 只追加工具名；v0.6 的 `--vars-file` 只追加变量名。两者均不改 PATH，不改冻结目录，不把 driftx 做成环境配置器、envx 或 whichx。
-
-v0.4.2 兼容：命令面、退出码与 JSON 形状与 v0.4.1 相同，envelope `version` 与 `-V` 为 `0.4.2`。不新增 flag。`snapshot` 覆盖已有普通文件时不再截断打开旧文件。`--dry-run` 仍不创建、不覆盖。
-
-v0.4.3 兼容：命令面、退出码与 JSON 形状与 v0.4.2 相同，envelope `version` 与 `-V` 为 `0.4.3`。不新增 flag。不改冻结 PATH/env 键表与采集范围。覆盖仍不截断打开旧文件；失败仍保留原字节并清理临时文件。文件链接跟随与权限规则见下文。
-
-v0.4.4 兼容：命令面、退出码表与 JSON 形状与 v0.4.3 相同，envelope `version` 与 `-V` 为 `0.4.4`。不新增 flag，不新增 error.code。目录仍是 `not_a_file`。非普通文件在打开前拒绝，避免在 FIFO 上阻塞；不存在的路径仍按新文件创建；链接跟随、权限映射与原子替换语义不变。
-
-v0.5.0（历史）：新增子命令 `check`。snapshot / diff 的行为与磁盘 schema `driftx.snapshot.v1` 不变。envelope `version` 与 `-V` 为 `0.5.0`。不新增 error.code。不从空数组推断历史 scope，不升级基线 schema。`--probe-version` 仍缺省关；check 上显式打开时，只探测本次 `LookPath` 得到的路径。
-
-v0.6.0：新增 `snapshot` / `check --vars-file`，`diff` 忽略且不读文件。envelope `version` 与 `-V` 为 `0.6.0`。无新选项时所有结果字节保持 v0.5 行为（除版本输出 / envelope `version`）。不新增 error.code，不新增磁盘或报告的 vars-file metadata，不新增磁盘 `scope` 字段；schema 保持 `driftx.snapshot.v1`。额外变量仍使用现有 `env[].{name,set,value}` 与 diff 规则。
-
-**`--probe-version` 缺省关（写死，不用 `--no-version`）**：conventions §1.2 规定布尔 flag 默认为 false，不成对 `--xxx` / `--no-xxx`（`--no-color` 除外）。因此本版不采用「缺省开探测 + `--no-version` 关掉」，也不另开豁免。未传 `--probe-version` 时行为与 v0.2 相同：只 `LookPath`，不 spawn；JSON 仍写出 `version` 字段且为 `null`（文档字段集相对 v0.2 多此键；缺省关探测时语义仍是「只 which」）。
+snapshot保存、diff比较、check对照当前环境。范围为path/tools/env，支持额外工具和变量清单、显式版本探测。0.7新增按动作帮助与独立shell补全，纠正既有DACL、FIFO打开、子孙探测时限和输出失败违约。磁盘schema不变。历史交付与范围从工作流记录和Git历史恢复，不以历史补丁说明代替当前使用说明。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -95,8 +84,9 @@ v0.6.0：新增 `snapshot` / `check --vars-file`，`diff` 忽略且不读文件�
 | `--probe-version` | **snapshot 与 check**：对 `found=true` 的工具（冻结清单 + `--tools-file` 额外名）只读 spawn 版本旗标（§2.1.2）。缺省 **关**。与 `diff` 同现时忽略（diff 只比较已写入的 `version`） |
 | `--tools-file <path>` | **snapshot 与 check**：额外工具名清单（§2.1.3）。缺省 **不加**。与 `diff` 同现时忽略。check 只在基线验证通过之后读取 |
 | `--vars-file <path>` | **snapshot 与 check**：显式额外变量名清单（§2.1.4）。缺省 **不加**；`env` 关闭仍读校验。与 `diff` 同现时忽略，不读文件。check 在完整基线、tools-file 校验后读取 |
-| `-h, --help` | 帮助，含 ≥2 条真实可运行示例，v0.6 新增示例 10、11（§2.4） |
-| `-V, --version` | 版本，输出 `driftx 0.6.0` |
+| `-h, --help` | 显示根或当前动作的帮助及真实示例（§2.4） |
+| `--completion <shell>` | 独立生成bash/zsh/pwsh补全，详见§2.4 |
+| `-V, --version` | 版本，输出 `driftx 0.7.0` |
 
 `--dry-run` 必须提供：snapshot 会写文件（conventions §1.2）。不成对 `--no-dry-run`。不成对 `--no-version`。
 
@@ -145,7 +135,7 @@ diff：只比较选中类。未选中类的差异**不计入** `identical`：`pa
 - 退出码 0 且首行非空 → `version` 为该行。
 - 超时、非零退出、启动失败、首行为空 → `version=null`，并向 **stderr** 写一行警告（`-q` / `--json` 抑制提示，JSON 里仍是 `null`）。snapshot **仍退出 0**（采集本身不因单个工具版本失败而失败）。
 - **单工具超时上限 1s**（`context` 取消）。不把 snapshot 变成退出码 124；124 仍预留、本版不出现。
-- 子进程是 I/O。测试注入可执行夹具或短超时；禁止把 spawn 当纯函数。只执行 LookPath 已经解析出的路径和冻结 argv，不再按工具名搜索 PATH。单次探测最多保留 64KiB 输出，超出部分丢弃并排空管道；超时后结束该子进程。
+- 子进程是 I/O。测试注入可执行夹具或短超时；禁止把 spawn 当纯函数。只执行 LookPath 已经解析出的路径和冻结 argv，不再按工具名搜索 PATH。单次探测最多保留 64KiB 输出，超出部分丢弃并排空管道；超时后结束本次隔离进程树，并关闭自己持有的读管道；辅助探测正常返回也清理隔离后代。
 - 额外工具名不在上表时，argv 仍为 `--version`（与表中非 `go` 行相同）。`go` 无论来自冻结清单还是文件去重后的唯一条目，仍用 `version`。
 
 #### 2.1.3 `--tools-file`
@@ -371,110 +361,17 @@ identical  true
 
 本版 **不支持** `-` 从 stdin 读快照或批处理。见 §6。
 
-### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
+### 2.4 帮助与示例即契约
 
-以下示例真实可运行。snapshot 会写文件（I/O）；测试在临时目录执行同名相对路径。
+根帮助给出保存快照、对照当前环境两项任务，并指向snapshot/diff/check动作帮助。动作已经带目标、全局flag位于动作前后时，--help仍路由到该动作。`--`之后的文本不抢作管理选项。diff帮助隐藏被兼容接受但忽略的采集flag，check隐藏dry-run；原参数解析语义不变。
 
-示例 1 — 采集本机一小撮环境：
+根帮助两例：`driftx snapshot env.json`、`driftx check env.json`。snapshot动作四例：`driftx snapshot --scope path env.json`、`driftx snapshot --scope tools --probe-version env.json`、`driftx snapshot --scope tools --tools-file extra.txt env.json`、`driftx snapshot --scope env --vars-file vars.txt env.json`。diff动作两例：`driftx diff before.json after.json`、`driftx diff --scope path before.json after.json`。check动作四例：`driftx check env.json`、`driftx check --scope path env.json`、`driftx check --scope tools --probe-version --tools-file extra.txt env.json`、`driftx check --scope env --vars-file vars.txt env.json`。
 
-```bash
-driftx snapshot env.json
-# → stdout: file / written true / os / path / tools / env 摘要
-# → 退出码: 0
-# → 写出 env.json（schema=driftx.snapshot.v1；未 --tools-file 则 tools 10 项、未 --vars-file 则 env 16 项；未 --probe-version 则 version=null）
-```
+extra.txt每行一个工具名，vars.txt每行一个变量名；帮助先说明此准备。比较前用snapshot创建before/after，check使用与基线采集时相同的scope、清单与探测设置。历史11条示例仍逐条实跑，不删除原功能负例。帮助路由、清单示例和优化产物任务矩阵分别有回归。
 
-示例 2 — 比较两份快照：
+补全由`driftx --completion bash|zsh|pwsh`生成。仅允许一次completion，不得混合任何动作、位置参数、--边界或其他flag；冲突和未知shell退出2、stdout为空。脚本加载后只补全动作、flag和固定枚举，不执行目标命令、AST或网络请求。Bash/Zsh可补文件路径；PowerShell文件位置沿用宿主默认补全。真实三shell消费与无执行哨兵由测试验证，不以脚本字符串包含关键字代替。
 
-```bash
-driftx diff before.json after.json
-# → 两份相同则 identical true，退出码 0；有差异则 identical false，退出码 1
-```
-
-示例 3 — 只采集 PATH：
-
-```bash
-driftx snapshot --scope path env.json
-# → stdout: path 有计数；tools 0/0 found；env 0/0 set
-# → 退出码: 0
-# → 文档 tools=[]、env=[]；path 仍为 PATH 非空条目
-```
-
-示例 4 — 只比较 PATH（忽略工具与环境变量差异）：
-
-```bash
-driftx diff --scope path before.json after.json
-# → 仅 PATH（及 os/arch）计入 identical；tools/env 差异不使退出码变为 1
-```
-
-示例 5 — 探测已找到工具的版本首行：
-
-```bash
-driftx snapshot --scope tools --probe-version env.json
-# → 退出码: 0
-# → found=true 的条目 version 为首行（失败则为 null）；未找到 version=null 且不 spawn
-```
-
-示例 6 — 从文件追加额外工具名（冻结 10 项仍在前；缺省不加）：
-
-```bash
-driftx snapshot --scope tools --tools-file extra.txt env.json
-# → 退出码: 0
-# → extra.txt 一行一个名字；空行与 # 注释跳过；与冻结清单重复则跳过，其余追加在 10 项之后
-# → 文件不存在 → 退出码 4
-```
-
-示例 7 — 用当前采集范围对照基线（不写第二份快照）：
-
-```bash
-driftx check env.json
-# → stdout: baseline / current / identical
-# → 相同退出码 0；有差异退出码 1，结果仍完整
-# → 基线字节不变；不出现名为 current 的文件
-```
-
-示例 8 — 部分基线必须带上匹配的 scope（v1 不记录 scope，空数组不会被猜成“当时没采”）：
-
-```bash
-driftx check --scope path env.json
-# → 只比较 PATH 与 os/arch
-# → 退出码: 0 或 1
-```
-
-示例 9 — 对照版本时显式打开探测，并使用采集时的工具表：
-
-```bash
-driftx check --scope tools --probe-version --tools-file extra.txt env.json
-# → 未探测的 version=null 不冒充已知版本
-# → 不执行基线文档里的路径
-# → 退出码: 0 或 1
-```
-
-示例 10 — 从显式清单追加环境变量名：
-
-前置：在当前目录预先创建严格 UTF-8 的 `vars.txt`，每行一个合成变量名，例如内容依次为 `DRIFTX_SYNTH_SET`、`DRIFTX_SYNTH_EMPTY`、`DRIFTX_SYNTH_UNSET`（最后一行可无换行）。测试使用合成 Probe 分别返回普通值、已设置空串和未设置；不读取真实秘密。
-
-```bash
-driftx snapshot --scope env --vars-file vars.txt env.json
-# → 退出码: 0；path=[]、tools=[]；env 为冻结 16 项加上述 3 项
-# → 额外名首次顺序保留；未设置 false/null 与已设置空串 true/"" 不同
-# → 写出 env.json，schema 仍为 driftx.snapshot.v1
-```
-
-示例 11 — 使用同一变量名清单对照环境基线：
-
-前置：`vars.txt` 为示例 10 的合成变量名清单，`env.json` 已由示例 10 创建。测试沿用相同合成值，并另覆盖改变一个合成值的差异分支。
-
-```bash
-driftx check --scope env --vars-file vars.txt env.json
-# → 相同退出码 0；有差异退出码 1，报告仍完整
-# → 完整验证基线后读 vars.txt，只采集一次；不按基线名字扩大查询
-# → 基线字节不变，不写第二份快照或 current 文件
-```
-
-`--json`、`--dry-run`、逗号分隔 `--scope path,tools`、非法 schema、缺文件、超时夹具、`--tools-file` 注释/去重/目录、`--vars-file` 格式/上限/路径/顺序、坏基线零采集用单测覆盖，不全部写入 `--help`。`--help` 至少包含示例 1、2、7，并在 v0.6 新增示例 **10、11**；每条内嵌示例必须有对应命令测试。
-
-### 2.5 冻结目录（v0.1 写死，v0.2–v0.6 不改名单；额外名只追加）
+### 2.5 冻结目录（v0.1 写死，v0.2–v0.7 不改名单；额外名只追加）
 
 工具名（`exec.LookPath`，冻结 10 个，顺序固定；仅 `--scope` 含 `tools` 时写入）。v0.4 `--tools-file` **追加**在这 10 项之后，不改本表：
 
@@ -497,7 +394,7 @@ PATH：`LookupEnv("PATH")` 后按 `os.PathListSeparator` 硬拆（Windows `;`，
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 / 结果为是 | snapshot 已采集（dry-run 未写盘也算成功；个别工具版本探测失败仍算成功）；diff / check 无差异 |
-| 1 | 一般性失败 / 结果为否 | diff 或 check 有差异（result 仍完整） |
+| 1 | 一般性失败 / 结果为否 | diff/check有差异（完整result）；本工具stdout输出失败（stderr诊断） |
 | 2 | 用法错误 | 未知子命令、未知 flag、缺参数、多余参数、非法 `--scope`、`--tools-file` / `--vars-file` 缺值 |
 | 3 | 输入无效 | 空路径（含显式空 vars-file）、`-`、非普通文件、非法 JSON、错误 schema；vars-file 编码/BOM/名称/PATH/上限无效或其他读取失败（§2.1.4） |
 | 4 | 资源不存在 | 快照或基线、父目录或不存在的 `--tools-file` / `--vars-file` |
@@ -505,7 +402,9 @@ PATH：`LookupEnv("PATH")` 后按 `os.PathListSeparator` 硬拆（Windows `;`，
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | 预留（单工具版本探测超时不提升为命令 124） |
 
-本版实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 预留不出现。
+信号取消退出130（SIGINT/Windows中断）或143（Unix SIGTERM）；不在业务JSON中伪装为超时。Unix stdout断管保留SIGPIPE，shell通常显示141。
+
+业务退出码：**0、1、2、3、4、5**。退出码 124 预留不出现。
 
 ## 4. JSON 输出
 
@@ -518,7 +417,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。子命�
 ```json
 {
   "tool": "driftx",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "command": "snapshot",
   "ok": true,
   "result": {
@@ -554,7 +453,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "command": "diff",
   "ok": false,
   "result": {
@@ -591,7 +490,7 @@ check 有差异（`diff.right` 是逻辑 `current`，不是路径）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "command": "check",
   "ok": false,
   "result": {
@@ -712,30 +611,11 @@ UTF-8 JSON，缩进 2 空格，`SetEscapeHTML(false)`。这是跨机器搬运的
 
 不引入 Cobra。不抽跨工具共享库。不依赖 envx/whichx 二进制。
 
-### 7.2 交叉点文件（实现阶段最小范围）
+### 7.2 本包文件边界
 
-以下记录 v0.6 实现功能包的交叉点；列出文件不代表已修改该文件或门禁已运行。
+Driftx源码/测试/设计、补全PTY测试及smoke中本工具版本/当前帮助断言。最小`internal/cliio.ResultWriter`来自Waitx/Retryx/Driftx第三处相同写失败事实：只追踪首次错误/短写并阻止重复写，退出码和诊断由调用方负责；外部Writer契约测试验证。不管理flag、进程或业务，不回写已交付工具。
 
-| 文件 | v0.6 | 说明 |
-|------|------|------|
-| `xutils-go/go.mod` / `go.sum` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 本工具段 | 版本期望 `0.6.0`；用临时 vars.txt 与仅作用于 driftx 子进程的合成变量覆盖 snapshot/check 示例 10、11、差异与 diff 忽略 vars-file；不改变其他工具用例 |
-| `.github/workflows/release-go.yml` | 不改 | `driftx-v*` 已覆盖；不修改发布工作流 |
-| `README.md` | 仅 driftx 行 | v0.6.0 本地交付能力，不能推断远端 Release |
-| `docs/tools/driftx.md` | 改 | 本版 vars-file 完整契约、历史范围、示例与门禁 |
-| `docs/conventions.md` | 不改 | 不扩写全局规范 |
-| `samples/generate.ps1` | 不改 | 快照是本机 I/O，使用临时合成夹具 |
-| `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/driftx`，ExtraVars 注入现有 CaptureConfig |
-
-不改 envx / whichx / urlx / sizex / logx / portcheck 行为与 golden。
-
-v0.4.3 交叉点只动两处版本对齐：`README.md` 的 driftx 行，`scripts/smoke.ps1` 里 driftx 用例的版本期望。不改 `go.mod`、`.github/workflows/*`、冻结 PATH/env 键表。
-
-v0.4.4 交叉点同样只动这两处版本对齐。不改 `go.mod` / `go.sum`、`.github/workflows/*`、冻结 PATH/env 键表，不改其他工具。
-
-v0.5.0 交叉点：`README.md` 的 driftx 行，`scripts/smoke.ps1` 里本工具段（版本期望、`check` 用例，以及只作用于 driftx 子进程的合成环境）。`Invoke-Case` 增加可选环境参数，缺省仍继承调用方环境，其他工具用例不传该参数。不改 `go.mod` / `go.sum`、`.github/workflows/*`、`docs/conventions.md`、冻结 PATH/env 键表。
-
-v0.6.0 交叉点：README 仅 driftx 行与 smoke 仅本工具段的版本/vars-file 合成用例。冻结 10 工具名、16 变量名与 PATH 规则不改；不改依赖、工作流、规范或其他工具。
+README、baseline和共享CI归父负责；不修改go.mod/go.sum、冻结目录、全局规范或其他工具。
 
 ## 8. 发布配置（Go 线）
 
@@ -752,28 +632,28 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o d
 | `win-x64` | `driftx.exe` |
 | `linux-x64` / `osx-arm64` | `driftx` |
 
-- 当前发布版本 `0.6.0`，独立附注标签名 `driftx-v0.6.0`；不覆盖历史 `driftx-v0.5.0` 或更早标签。本地交付、标签、远端 Release 分层记录；本文不宣称已经创建标签或发布远端 Release。
-- `-V/--version` 输出 `driftx 0.6.0`。
+- 本包目标版本 `0.7.0`，独立附注标签名 `driftx-v0.7.0`；不覆盖历史 `driftx-v0.5.0` 或更早标签。本地交付、标签、远端 Release 分层记录；本文不宣称已经创建标签或发布远端 Release。
+- `-V/--version` 输出 `driftx 0.7.0`。
 - 项目位置：`xutils-go/cmd/driftx/` + `xutils-go/internal/driftx/{cli,core,output}`。
 - 每条 `--help` 示例有对应测试，含新增 10、11；人类轨 / `--json` / quiet / verbose 双轨及投影覆盖。门禁必须全量执行，不以只测 driftx 或交叉编译代替。
 
-### 8.1 v0.6 验收门禁与证据口径
+### 8.1 v0.7 验收门禁与证据口径
 
 | 平台 | 必须运行的门禁 | 验证口径 |
 |------|----------------|----------|
-| Windows / PowerShell | 在授权 worktree 的 `xutils-go` 运行全量 `go test ./...`、`go vet ./...`，设置 `CGO_ENABLED=0` 后优化 `go build -trimpath -ldflags="-s -w"`；运行 `scripts/smoke.ps1`，含 driftx 合成环境与临时 vars.txt 的 snapshot/check、diff 忽略及版本 `0.6.0` 用例 | 记录命令、退出码与日志；不得用 Git Bash 局部测试替代 PowerShell 全量门禁 |
+| Windows / PowerShell | 在授权 worktree 的 `xutils-go` 运行全量 `go test ./...`、`go vet ./...`，设置 `CGO_ENABLED=0` 后优化 `go build -trimpath -ldflags="-s -w"`；运行 `scripts/smoke.ps1`，含 driftx 合成环境与临时 vars.txt 的 snapshot/check、diff 忽略及版本 `0.7.0` 用例 | 记录命令、退出码与日志；不得用 Git Bash 局部测试替代 PowerShell 全量门禁 |
 | Linux / 普通用户 | 在临时 clone（含待验收 v0.6 代码）运行全量 `go test ./...`、`go vet ./...`、`CGO_ENABLED=0` 优化 build 与实际 CLI 用例；临时目录实跑 FIFO/socket/符号链接打开前拒绝、读取权限 / 0600 保持、失败保留旧字节 / 清理临时文件与原子替换 | 必须普通用户，root 无法证明拒绝读取的权限用例；不触碰真实系统目录或真实秘密 |
 | macOS / arm64 | 目标交叉编译可记录，运行验证尚未完成 | **macOS 未验**；交叉编译成功不代表运行通过 |
 
 Windows / Linux 的实际通过结论须以全量运行日志确认；未附运行证据时不得写成已通过，不能从设计或“本地交付”字样推断。
 
-### 8.2 可恢复的优化产物专项验收
+### 8.2 历史0.6可恢复专项验收
 
 `internal/driftx/cli/binary_acceptance*_test.go` 补充进程级验收；普通全量测试独立构建待测程序，专项通过 `DRIFTX_ACCEPT_BINARY` 显式指定本次 `dist/driftx.exe`（Windows）或 `dist/driftx`（Linux）的绝对路径，再执行 `go test -count=1 -v ./internal/driftx/...`。该环境键仅由测试读取，不是产品选项。验收日志逐进程记录产物路径、参数、工作目录、期望与实际退出码，单个命令上限 5 秒；完整模块 test/vet 仍是独立必需门禁。
 
 所有产品子进程使用清空后的合成环境；假工具验证显式探测与冻结 argv。11 条帮助示例逐条执行，使用临时同名文件及匹配 scope 的前置快照。专项同时覆盖语法与原始字节/去重前行数上限、错误优先级、双轨与静默、schema/scope、Linux 普通用户的特殊文件拒绝和权限。可注入探针的既有测试负责证明唯一采集、精确查询顺序、失败零采集，以及 Sync/原子替换故障时旧字节与临时文件清理；进程测试验证实际产物行为，两者联合取证。
 
-2026-11-23 批次与证据索引见专项记录。本节只增加可恢复验收方法，默认维持 0.6.0，不修改历史标签或 v1 schema；通过状态以该记录绑定的实际 SHA 和日志为准。
+2026-11-23 批次与证据索引见专项记录。本节只增加可恢复验收方法，当时维持 0.6.0，不修改历史标签或 v1 schema；通过状态以该记录绑定的实际 SHA 和日志为准。
 
 ## 9. 实现与测试要点
 
@@ -800,8 +680,16 @@ v0.4 只交付 `--tools-file` 追加工具名并入 LookPath（及可选 `--prob
 
 v0.5 已完成 snapshot / diff / check；该版新增 `check`：基线快照直接对照当时冻结采集范围及显式工具表，并同包收口验收对真实环境与真实系统目录的依赖。不做 apply/plan，不升级 `driftx.snapshot.v1`，不从空数组推断 scope，不执行基线中的路径。不改冻结 PATH/env 键表，不覆盖 `driftx-v0.4.4`。v0.5 当时不交付 `--vars-file`；该历史范围保留，不以 v0.6 新能力倒改其完成条件。
 
-## 12. v0.6 范围冻结（当前）
+## 12. v0.6 范围冻结（历史）
 
-本版只新增 `snapshot` / `check --vars-file` 的完整用户任务包：严格有界的显式变量名清单、追加采集、现有差异比较、示例 10/11、合成测试与跨平台门禁。`diff` 接受但不读清单；冻结 16 项在前、额外首次顺序、Ordinal 精确身份；仅通过 CaptureConfig.ExtraVars 与 Probe.LookupEnv 查询，不枚举/修改环境。
+v0.6当时只新增 `snapshot` / `check --vars-file` 的完整用户任务包：严格有界的显式变量名清单、追加采集、现有差异比较、示例 10/11、合成测试与跨平台门禁。`diff` 接受但不读清单；冻结 16 项在前、额外首次顺序、Ordinal 精确身份；仅通过 CaptureConfig.ExtraVars 与 Probe.LookupEnv 查询，不枚举/修改环境。
 
 check 固定参数 → 完整基线 → tools-file → vars-file → 唯一一次 CaptureEx → 现有 diff；不按基线名字扩大采集，不执行基线工具路径，不写文件。无新选项时结果字节不变（除 version），保留 v1 schema、不新增 metadata / 磁盘 scope。快照 / JSON / verbose 可能含敏感原值，用户只列必要变量，默认人类 diff 名字与变化不变。门禁与未验平台按 §8.1 记录；本地交付不等同远端 Release，不覆盖历史标签。
+
+## 13. 0.7 安全实现依据与实证
+
+微软[文件安全](https://learn.microsoft.com/en-us/windows/win32/fileio/file-security-and-access-rights)说明默认新文件继承父目录DACL，[新对象安全描述符](https://learn.microsoft.com/en-us/windows/win32/secauthz/security-descriptors-for-new-objects)说明SE_DACL_PROTECTED阻止继承。本实现通过CreateFile的SecurityAttributes在创建时绑定目标DACL，避免数据落盘前存在宽松窗口。沿用MoveFileEx原子替换，不引入ReplaceFile的部分失败契约。
+
+Go[os/exec](https://pkg.go.dev/os/exec)说明非文件Writer的Wait会等待复制管道；因此本版持有并排空管道，独立deadline负责关闭读端并终止拥有的组/Job，不把直接进程退出当成探测结束。Unix非阻塞打开后验证句柄类型，普通文件链接、UTF-8与原子替换契约保持。
+
+Windows原始DACL扩大、双平台600ms探测拖到5秒、Linux四种FIFO交换阻塞的先红日志保存在20261124-driftx-ux。测试仅合成值、独占文件与进程；真实取消同时保留无关哨兵。最终完成状态以父独立验收及本批记录为准，不以本设计预称通过。

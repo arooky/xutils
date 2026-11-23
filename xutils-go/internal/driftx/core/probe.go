@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"runtime"
@@ -10,6 +11,7 @@ import (
 // Probe 把环境块 / which / 版本 spawn / 时钟 / 主机名从纯逻辑里拆出去（设计文档 §9）。
 // 测试注入假实现；生产用 DefaultProbe。子进程是 I/O，禁止把 spawn 当纯函数。
 type Probe struct {
+	Context        context.Context
 	LookupEnv      func(string) (string, bool)
 	LookPath       func(string) (string, error)
 	Now            func() time.Time

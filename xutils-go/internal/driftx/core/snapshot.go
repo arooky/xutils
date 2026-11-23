@@ -68,6 +68,9 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 		names := MergeToolNames(ToolCatalog, cfg.ExtraTools)
 		doc.Tools = make([]ToolEntry, 0, len(names))
 		for _, name := range names {
+			if p.Context != nil && p.Context.Err() != nil {
+				return nil, nil
+			}
 			resolved, err := p.LookPath(name)
 			if err != nil || strings.TrimSpace(resolved) == "" {
 				doc.Tools = append(doc.Tools, ToolEntry{Name: name, Found: false, Path: nil, Version: nil})
@@ -77,6 +80,9 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 			entry := ToolEntry{Name: name, Found: true, Path: &path, Version: nil}
 			if cfg.ProbeVersion {
 				res := p.VersionOf(path, VersionArgs(name), timeout)
+				if p.Context != nil && p.Context.Err() != nil {
+					return nil, nil
+				}
 				if w := versionWarning(name, VersionArgs(name), timeout, res); w != "" {
 					warnings = append(warnings, w)
 				}
@@ -89,6 +95,9 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 		}
 	}
 	if scope.Env {
+		if p.Context != nil && p.Context.Err() != nil {
+			return nil, nil
+		}
 		names := MergeToolNames(EnvCatalog, cfg.ExtraVars)
 		doc.Env = make([]EnvEntry, 0, len(names))
 		for _, name := range names {

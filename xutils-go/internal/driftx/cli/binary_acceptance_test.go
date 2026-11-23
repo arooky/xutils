@@ -144,6 +144,9 @@ func TestBinaryAcceptanceExamplesAndOutput(t *testing.T) {
 		t.Fatal(got)
 	}
 	help := h.run(0, "--help").out
+	for _, action := range []string{"snapshot", "diff", "check"} {
+		help += h.run(0, action, "--help").out
+	}
 	h.write("extra.txt", []byte("# 合成工具\ngit\nCustom\nCustom\n"))
 	h.write("vars.txt", []byte("DRIFTX_SYNTH_SET\nDRIFTX_SYNTH_EMPTY\nDRIFTX_SYNTH_UNSET\n"))
 	examples := [][]string{

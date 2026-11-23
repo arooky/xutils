@@ -62,7 +62,7 @@ func ReadVarsFile(path string) ([]string, *Error) {
 	if e := rejectDir(path); e != nil {
 		return nil, e
 	}
-	f, err := os.Open(path)
+	f, err := openRegularFile(path, os.O_RDONLY)
 	if err != nil {
 		return nil, mapFSError(path, err, false)
 	}

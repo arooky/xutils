@@ -112,7 +112,7 @@ func TestVarsCommandsHumanJSONQuietVerboseSameModel(t *testing.T) {
 				}
 				if mode.json {
 					env := decodeEnvelope(t, out)
-					if env.Command != command || env.Version != "0.6.0" || env.OK != (wantExit == 0) || env.Result == nil {
+					if env.Command != command || env.Version != "0.7.0" || env.OK != (wantExit == 0) || env.Result == nil {
 						t.Fatalf("envelope=%+v", env)
 					}
 					if wantExit == 1 && (env.Error == nil || env.Error.Code != core.CodeNotIdentical) {
@@ -259,6 +259,10 @@ func TestCheckVarsCaptureOnceAndNeverInfersBaselineNames(t *testing.T) {
 func TestVarsHelpExamples10And11Contract(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 	help, _, exit := runCLIWith(bombProbe(t), "--help")
+	for _, action := range []string{"snapshot", "check"} {
+		actionHelp, _, _ := runCLIWith(bombProbe(t), action, "--help")
+		help += actionHelp
+	}
 	if exit != 0 {
 		t.Fatal(exit)
 	}

@@ -2,7 +2,6 @@ package core
 
 import (
 	"bytes"
-	"os"
 	"strings"
 	"unicode/utf8"
 )
@@ -54,7 +53,7 @@ func ReadToolsFile(path string) ([]string, *Error) {
 	if e := rejectDir(path); e != nil {
 		return nil, e
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := readRegularFile(path)
 	if err != nil {
 		return nil, mapFSError(path, err, false)
 	}

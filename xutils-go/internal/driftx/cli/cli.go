@@ -4,13 +4,17 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"time"
 
 	"github.com/spf13/pflag"
+	"github.com/xutils/xutils-go/internal/cliio"
 
 	"github.com/xutils/xutils-go/internal/driftx/core"
 	"github.com/xutils/xutils-go/internal/driftx/output"
@@ -31,6 +35,7 @@ type Options struct {
 	ToolsFile    string
 	VarsFile     string
 	VarsFileSet  bool
+	Completion   string
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -44,11 +49,44 @@ func StderrIsTTY() bool {
 
 // Run 使用 DefaultProbe 执行一次命令。
 func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
-	return RunWith(args, stdout, stderr, stderrIsTTY, core.DefaultProbe())
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, interruptSignals()...)
+	defer signal.Stop(signals)
+	caught := make(chan os.Signal, 1)
+	go func() {
+		select {
+		case sig := <-signals:
+			caught <- sig
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	p := core.DefaultProbe()
+	p.Context = ctx
+	p.VersionOf = func(path string, args []string, timeout time.Duration) core.VersionProbeResult {
+		return core.ProbeToolVersionContext(ctx, path, args, timeout)
+	}
+	code := RunWith(args, stdout, stderr, stderrIsTTY, p)
+	select {
+	case sig := <-caught:
+		return exitForSignal(sig)
+	default:
+		return code
+	}
 }
 
 // RunWith 允许测试注入 Probe（环境块 / LookPath / 时钟是 I/O）。
-func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, probe core.Probe) int {
+func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, probe core.Probe) (code int) {
+	tracked := &cliio.ResultWriter{Writer: stdout}
+	stdout = tracked
+	defer func() {
+		if err := tracked.Err(); err != nil {
+			fmt.Fprintf(stderr, "driftx: 无法写入输出：%v\n", err)
+			code = 1
+		}
+	}()
 	opts, cmd, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -74,6 +112,10 @@ func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, probe co
 		}
 	}
 
+	if probe.Context != nil && probe.Context.Err() != nil {
+		fmt.Fprintln(stderr, "driftx: 已取消，未发布采集结果")
+		return 130
+	}
 	if !quiet && outcome.Snapshot != nil {
 		for _, w := range outcome.Snapshot.Warnings {
 			fmt.Fprintf(stderr, "driftx: %s\n", w)
@@ -138,6 +180,9 @@ func runSnapshot(opts Options, rest []string, probe core.Probe) core.Outcome {
 		extraVars = names
 	}
 	doc, warns := core.CaptureEx(probe, core.CaptureConfig{Scope: opts.Scope, ProbeVersion: opts.ProbeVersion, ExtraTools: extra, ExtraVars: extraVars})
+	if doc == nil || (probe.Context != nil && probe.Context.Err() != nil) {
+		return out
+	}
 	rep := core.NewSnapshotReport(file, opts.DryRun, doc, opts.Scope)
 	rep.Warnings = warns
 	if !opts.DryRun {
@@ -241,6 +286,9 @@ func runCheck(opts Options, rest []string, probe core.Probe) core.Outcome {
 		ExtraTools:   extra,
 		ExtraVars:    extraVars,
 	})
+	if current == nil || (probe.Context != nil && probe.Context.Err() != nil) {
+		return out
+	}
 	diff := core.DiffDocumentsWithScope(baseline, core.CurrentSide, doc, current, opts.Scope)
 	rep := &core.CheckReport{
 		Baseline:     baseline,
@@ -266,22 +314,23 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 	fs := pflag.NewFlagSet(core.ToolName, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
-	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
+	fs.BoolVar(&opts.JSON, "json", false, "输出 JSON 结果")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
-	fs.BoolVar(&opts.DryRun, "dry-run", false, "snapshot 采集但不写文件；diff 与 check 上忽略")
+	fs.BoolVar(&opts.DryRun, "dry-run", false, "只采集与预览，不写快照")
 	fs.StringArrayVar(&opts.ScopeRaw, "scope", nil, "采集/比较范围：path / tools / env（可重复或逗号分隔；缺省全开）")
-	fs.BoolVar(&opts.ProbeVersion, "probe-version", false, "snapshot 与 check 对已找到的工具只读探测版本（缺省关；diff 上忽略）")
-	fs.StringVar(&opts.ToolsFile, "tools-file", "", "snapshot 与 check 的额外工具名清单（一行一个；缺省不加；diff 上忽略）")
-	fs.StringVar(&opts.VarsFile, "vars-file", "", "snapshot 与 check 的额外变量名清单（一行一个；缺省不加；diff 上忽略）")
+	fs.BoolVar(&opts.ProbeVersion, "probe-version", false, "查询已找到工具的版本（每项最多1秒）")
+	fs.StringVar(&opts.ToolsFile, "tools-file", "", "追加工具名清单（UTF-8，每行一个）")
+	fs.StringVar(&opts.VarsFile, "vars-file", "", "追加变量名清单（UTF-8，每行一个）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
+	fs.StringVar(&opts.Completion, "completion", "", "生成 shell 补全：bash / zsh / pwsh（独立使用）")
 	fs.Usage = func() {}
 
 	if err := fs.Parse(passthrough); err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
-			printHelp(stdout, fs)
+			printHelp(stdout, fs, cmd)
 			return opts, cmd, nil, core.ExitOK, true
 		}
 		wantJSON := opts.JSON || containsArg(args, "--json")
@@ -298,8 +347,11 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 		return opts, cmd, nil, core.ExitUsage, true
 	}
 
+	if code, handled := handleCompletion(args, cmd, fs, opts.Completion, stdout, stderr); handled {
+		return opts, cmd, nil, code, true
+	}
 	if opts.Help {
-		printHelp(stdout, fs)
+		printHelp(stdout, fs, cmd)
 		return opts, cmd, nil, core.ExitOK, true
 	}
 	if opts.Version {
@@ -345,7 +397,7 @@ func extractCommand(args []string) (cmd string, rest []string) {
 			}
 		}
 		rest = append(rest, a)
-		if (a == "--scope" || a == "--tools-file" || a == "--vars-file") && i+1 < len(args) {
+		if (a == "--scope" || a == "--tools-file" || a == "--vars-file" || a == "--completion") && i+1 < len(args) {
 			i++
 			rest = append(rest, args[i])
 		}
@@ -353,11 +405,23 @@ func extractCommand(args []string) (cmd string, rest []string) {
 	return cmd, rest
 }
 
-func printHelp(w io.Writer, fs *pflag.FlagSet) {
-	fmt.Fprint(w, helpHeader)
+func printHelp(w io.Writer, fs *pflag.FlagSet, command string) {
+	header, examples := helpForCommand(command)
+	fmt.Fprint(w, header)
 	fmt.Fprint(w, "选项：\n")
-	fmt.Fprint(w, fs.FlagUsages())
-	fmt.Fprint(w, "\n"+helpExamples)
+	filtered := pflag.NewFlagSet("help", pflag.ContinueOnError)
+	filtered.SortFlags = false
+	fs.VisitAll(func(f *pflag.Flag) {
+		if command == "diff" && (f.Name == "dry-run" || f.Name == "probe-version" || f.Name == "tools-file" || f.Name == "vars-file") {
+			return
+		}
+		if command == "check" && f.Name == "dry-run" {
+			return
+		}
+		filtered.AddFlag(f)
+	})
+	fmt.Fprint(w, filtered.FlagUsages())
+	fmt.Fprint(w, "\n"+examples)
 }
 
 func emitFatal(stdout, stderr io.Writer, opts Options, command string, e *core.Error, code int) int {
@@ -366,9 +430,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, command string, e *core.E
 	}
 	fmt.Fprintf(stderr, "driftx: 错误：%s\n", e.Message)
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, command, nil, false, e); werr != nil {
-			fmt.Fprintf(stderr, "driftx: 输出错误：%v\n", werr)
-		}
+		_ = output.WriteJSON(stdout, command, nil, false, e)
 	}
 	return code
 }
@@ -376,9 +438,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, command string, e *core.E
 func emit(stdout, stderr io.Writer, opts Options, outcome core.Outcome) int {
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, outcome.Command, outcome.Result(), ok, outcome.Err); werr != nil {
-			fmt.Fprintf(stderr, "driftx: 输出错误：%v\n", werr)
-		}
+		_ = output.WriteJSON(stdout, outcome.Command, outcome.Result(), ok, outcome.Err)
 		return outcome.ExitCode
 	}
 	if outcome.Snapshot != nil {

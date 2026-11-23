@@ -73,7 +73,7 @@ func writeSnapshotBytes(path string, data []byte) error {
 	if err := ensureWritableFile(dest.path); err != nil {
 		return err
 	}
-	f, err := createSnapshotTemp(filepath.Dir(dest.path), dest.mode, dest.existing)
+	f, err := createSnapshotTemp(filepath.Dir(dest.path), dest.mode, dest.existing, dest.path)
 	if err != nil {
 		return err
 	}
@@ -238,7 +238,7 @@ func ensureWritableFile(path string) error {
 	if !followed.Mode().IsRegular() {
 		return errNotRegularFile
 	}
-	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	f, err := openRegularFile(path, os.O_WRONLY)
 	if err != nil {
 		return err
 	}
@@ -247,7 +247,7 @@ func ensureWritableFile(path string) error {
 
 // createSnapshotTemp 以 mode 独占创建临时文件。
 // restoreMode 为真时，在写入任何字节之前 chmod 到 mode，避免 umask 或默认 0644 放宽既有目标。
-func createSnapshotTemp(dir string, mode fs.FileMode, restoreMode bool) (*os.File, error) {
+func createSnapshotTemp(dir string, mode fs.FileMode, restoreMode bool, dest string) (*os.File, error) {
 	var last error
 	for i := 0; i < 32; i++ {
 		var rnd [8]byte
@@ -255,7 +255,7 @@ func createSnapshotTemp(dir string, mode fs.FileMode, restoreMode bool) (*os.Fil
 			return nil, err
 		}
 		name := filepath.Join(dir, ".driftx-"+hex.EncodeToString(rnd[:])+".tmp")
-		f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		f, err := createSnapshotFile(name, mode, restoreMode, dest)
 		if err == nil {
 			if restoreMode {
 				if cerr := f.Chmod(mode); cerr != nil {
@@ -298,7 +298,7 @@ func ReadDocument(path string) (*Document, *Error) {
 	if e := rejectDir(path); e != nil {
 		return nil, e
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := readRegularFile(path)
 	if err != nil {
 		return nil, mapFSError(path, err, false)
 	}
@@ -375,6 +375,9 @@ func validateDocument(doc *Document) *Error {
 func mapFSError(path string, err error, writing bool) *Error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, errNotRegularFile) {
+		return notAFile(path)
 	}
 	if errors.Is(err, os.ErrNotExist) || errors.Is(err, fs.ErrNotExist) {
 		return notFound(path)

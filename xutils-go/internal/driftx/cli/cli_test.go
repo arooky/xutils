@@ -30,16 +30,10 @@ func TestHelpAndVersion(t *testing.T) {
 	}
 	for _, s := range []string{
 		"driftx snapshot env.json",
-		"driftx diff before.json after.json",
-		"driftx snapshot --scope path env.json",
-		"driftx diff --scope path before.json after.json",
-		"driftx snapshot --scope tools --probe-version env.json",
-		"driftx snapshot --scope tools --tools-file extra.txt env.json",
 		"driftx check env.json",
-		"driftx check --scope path env.json",
-		"driftx check --scope tools --probe-version --tools-file extra.txt env.json",
-		"部分基线必须使用采集时匹配的",
-		"不会从空数组猜测",
+		"driftx snapshot --help",
+		"driftx diff --help",
+		"driftx check --help",
 		"退出码",
 	} {
 		if !strings.Contains(out, s) {
@@ -47,7 +41,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "driftx 0.6.0" {
+	if exit != 0 || strings.TrimSpace(out) != "driftx 0.7.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -100,7 +94,7 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.6.0" {
+	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.7.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -540,7 +534,7 @@ func TestToolsFileCLI(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.6.0" {
+	if env.Version != "0.7.0" {
 		t.Fatalf("version=%s", env.Version)
 	}
 	raw, _ := json.Marshal(env.Result)

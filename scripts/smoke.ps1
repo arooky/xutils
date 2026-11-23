@@ -1,4 +1,4 @@
-#Requires -Version 7
+﻿#Requires -Version 7
 <#
 .SYNOPSIS
     xutils CLI 工具的端到端 smoke 测试（第三层测试：黑盒进程级抽查）。
@@ -4771,12 +4771,23 @@ func main() {
 
         Invoke-Case @driftxCase -Name '--version 输出' -Expect 0 `
             -CliArgs @('--version') `
-            -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.6.0' }
+            -Validate { param($r) $r.StdOut.TrimEnd() -eq 'driftx 0.7.0' }
 
-        Invoke-Case @driftxCase -Name '--help 含示例' -Expect 0 `
+        Invoke-Case @driftxCase -Name '--help 含任务示例' -Expect 0 `
             -CliArgs @('--help') `
-            -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx diff before.json after.json' -and $r.StdOut -match 'driftx snapshot --scope path env.json' -and $r.StdOut -match 'driftx diff --scope path before.json after.json' -and $r.StdOut -match 'driftx snapshot --scope tools --probe-version env.json' -and $r.StdOut -match 'driftx snapshot --scope tools --tools-file extra.txt env.json' -and $r.StdOut -match 'driftx check env.json' -and $r.StdOut -match 'driftx check --scope path env.json' -and $r.StdOut -match '不会从空数组猜测' -and $r.StdOut -match 'driftx snapshot --scope env --vars-file vars.txt env.json' -and $r.StdOut -match 'driftx check --scope env --vars-file vars.txt env.json' -and $r.StdOut -match '敏感原值' }
+            -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'driftx snapshot env.json' -and $r.StdOut -match 'driftx check env.json' -and $r.StdOut -match 'driftx snapshot --help' -and $r.StdOut -match '变量原值' }
 
+        Invoke-Case @driftxCase -Name 'snapshot 帮助含采集示例' -Expect 0 `
+            -CliArgs @('snapshot', 'env.json', '--help') `
+            -Validate { param($r) $r.StdOut -match 'driftx snapshot --scope path env.json' -and $r.StdOut -match 'driftx snapshot --scope tools --probe-version env.json' -and $r.StdOut -match 'driftx snapshot --scope tools --tools-file extra.txt env.json' -and $r.StdOut -match 'driftx snapshot --scope env --vars-file vars.txt env.json' }
+
+        Invoke-Case @driftxCase -Name 'diff 帮助含比较示例' -Expect 0 `
+            -CliArgs @('diff', 'before.json', 'after.json', '--help') `
+            -Validate { param($r) $r.StdOut -match 'driftx diff before.json after.json' -and $r.StdOut -match 'driftx diff --scope path before.json after.json' -and $r.StdOut -notmatch '--probe-version' }
+
+        Invoke-Case @driftxCase -Name 'check 帮助含对照示例' -Expect 0 `
+            -CliArgs @('check', 'env.json', '--help') `
+            -Validate { param($r) $r.StdOut -match 'driftx check env.json' -and $r.StdOut -match 'driftx check --scope path env.json' -and $r.StdOut -match '不会从空数组猜测' -and $r.StdOut -match 'driftx check --scope env --vars-file vars.txt env.json' -and $r.StdOut -notmatch '--dry-run' }
         $captureCase = @{ Exe = $Driftx; RequiresPath = $Driftx; SkipReason = $DriftxSkipReason }
         if ($null -ne $driftxEnv) {
             $captureCase.Environment = $driftxEnv
@@ -4798,7 +4809,7 @@ func main() {
                 $user = @($o.result.snapshot.env) | Where-Object { $_.name -eq 'USERNAME' } | Select-Object -First 1
                 $git = @($o.result.snapshot.tools) | Where-Object { $_.name -eq 'git' } | Select-Object -First 1
                 $o.ok -eq $true -and $o.tool -eq 'driftx' -and $o.command -eq 'snapshot' -and
-                    $o.version -eq '0.6.0' -and $null -eq $o.error -and
+                    $o.version -eq '0.7.0' -and $null -eq $o.error -and
                     $o.result.written -eq $true -and $o.result.snapshot.schema -eq 'driftx.snapshot.v1' -and
                     (@($o.result.scope) -join ',') -eq 'path,tools,env' -and
                     @($o.result.snapshot.path).Count -eq 1 -and @($o.result.snapshot.path)[0] -eq $driftxStub -and
@@ -4820,7 +4831,7 @@ func main() {
             -CliArgs @('--json', 'snapshot', '--scope', 'path', $scoped) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.6.0' -and
+                $o.ok -eq $true -and $o.version -eq '0.7.0' -and
                     (@($o.result.scope) -join ',') -eq 'path' -and
                     @($o.result.snapshot.tools).Count -eq 0 -and
                     @($o.result.snapshot.env).Count -eq 0
@@ -4846,7 +4857,7 @@ func main() {
             -CliArgs @('--json', 'snapshot', '--scope', 'tools', '--probe-version', $probeSnap) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                if (-not ($o.ok -eq $true -and $o.version -eq '0.6.0' -and (@($o.result.scope) -join ',') -eq 'tools')) {
+                if (-not ($o.ok -eq $true -and $o.version -eq '0.7.0' -and (@($o.result.scope) -join ',') -eq 'tools')) {
                     return $false
                 }
                 $tools = @($o.result.snapshot.tools)
@@ -4864,7 +4875,7 @@ func main() {
             -CliArgs @('--json', 'snapshot', '--scope', 'tools', '--tools-file', $toolsFile, $toolsSnap) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                if (-not ($o.ok -eq $true -and $o.version -eq '0.6.0' -and (@($o.result.scope) -join ',') -eq 'tools')) {
+                if (-not ($o.ok -eq $true -and $o.version -eq '0.7.0' -and (@($o.result.scope) -join ',') -eq 'tools')) {
                     return $false
                 }
                 $tools = @($o.result.snapshot.tools)
@@ -4880,7 +4891,7 @@ func main() {
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $entries = @($o.result.snapshot.env)
-                $o.ok -eq $true -and $o.version -eq '0.6.0' -and $entries.Count -eq 19 -and
+                $o.ok -eq $true -and $o.version -eq '0.7.0' -and $entries.Count -eq 19 -and
                     $entries[16].name -eq 'DRIFTX_SMOKE_SYNTH' -and $entries[16].value -eq '1' -and
                     $entries[17].set -eq $true -and $entries[17].value -eq '' -and
                     $entries[18].set -eq $false -and $null -eq $entries[18].value
@@ -4914,7 +4925,7 @@ func main() {
             -CliArgs @('--json', 'check', $left) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.command -eq 'check' -and $o.version -eq '0.6.0' -and
+                $o.ok -eq $true -and $o.command -eq 'check' -and $o.version -eq '0.7.0' -and
                     $o.result.probe_version -eq $false -and $o.result.diff.right -eq 'current' -and
                     $o.result.diff.identical -eq $true -and $null -eq $o.error
             }
