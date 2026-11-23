@@ -485,3 +485,11 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/portcheck     ./cmd/por
 - 跨平台显式用例：IPv4 环回、两参数形式、关闭端口 1、本机 TCP 监听成功路径、`--ipv4` 本机回环、`--udp` 本机应答桩；IPv6 `::1` 在 Listen 失败时跳过。
 
 v0.3 已交付 §2.0「v0.3」行：`--udp`。v0.3.1 不新增命令面，只收束已写入的取消关闭与交错拒绝。v0.4.0 交付 §2.5 stdin 批处理，以此判定本版完成；`--watch`、占用查询、端口范围、banner、并发不得以「顺便」名义进入本版。
+
+### 9.1 0.4 完整包双平台专项维护验收
+
+2026-11-23 专项补充可重复的进程验收，不改变0.4.0能力、JSON、退出码及默认值。`PORTCHECK_TEST_BINARY` 指定绝对优化产物路径时，进程测试显式使用该产物；未设置仍按原测试构建。`PORTCHECK_EVIDENCE_DIR` 可保存每次专项进程参数、输入、双流、退出码及SHA；这是测试入口，不是产品flag或环境契约。
+
+`release_contract_test.go` 使用localhost TCP/UDP服务器记录实际探测次数、应用字节和时间，覆盖双地址族/两种参数、全部帮助例、stdin完整预检、物理行号/BOM/换行/TrimSpace/坏输入、恰好/超过1MiB、串行保序重复、独立timeout、双轨和流抑制、真实断管及首行保留。Linux实发INT/TERM，Windows在专有隐藏控制台实发Ctrl+C；当前目标被取消不输出、后项目标零探测。UDP连接关闭内部因果由注入连接测试证明，真实进程另验证及时退出和后项零探测；不混称远端可直接观察UDP Close。颜色TTY选择和任意Reader错误优先使用注入证据，实际优化产物覆盖非TTY、NO_COLOR、--no-color与双流。
+
+全module test/vet、优化构建、专项、Linux race、双平台13条smoke及go mod verify均按本批任务卡为必需门禁；IPv6必须真实回环成功，不以IPv4替代。历史H6已有Windows/WSL全量门禁、Release批处理、13条smoke及信号/断管/race声明继续保留。实际SHA、平台、失败分类和证据见本批记录，macOS未实跑不宣称通过。

@@ -15,6 +15,16 @@ import (
 
 func buildPortcheck(t *testing.T) string {
 	t.Helper()
+	// 专项验收可指定已构建的优化产物，所有进程测试复用同一工件，避免默认构建替代发布证据。
+	if bin := os.Getenv("PORTCHECK_TEST_BINARY"); bin != "" {
+		if !filepath.IsAbs(bin) {
+			t.Fatal("PORTCHECK_TEST_BINARY 必须为绝对路径")
+		}
+		if st, err := os.Stat(bin); err != nil || st.IsDir() {
+			t.Fatalf("优化产物不可用：%s，%v", bin, err)
+		}
+		return bin
+	}
 	goBin, err := exec.LookPath("go")
 	if err != nil {
 		t.Skipf("PATH 中无 go：%v", err)
