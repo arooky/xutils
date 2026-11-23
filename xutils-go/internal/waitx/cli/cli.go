@@ -37,6 +37,7 @@ type Options struct {
 	NoColor      bool
 	Help         bool
 	Version      bool
+	Completion   string
 	containsSet  bool
 	methodSet    bool
 	userSet      bool
@@ -254,20 +255,21 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	fs := pflag.NewFlagSet(core.ToolName, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
+	fs.StringVar(&opts.Completion, "completion", "", "生成bash、zsh或pwsh补全脚本（须独立使用）")
 
-	fs.StringVarP(&opts.Timeout, "timeout", "t", "30s", "总等待墙钟；0 表示不限时")
-	fs.StringVarP(&opts.Interval, "interval", "i", "1s", "失败探测之后的间隔（必须 > 0）")
+	fs.StringVarP(&opts.Timeout, "timeout", "t", "30s", "最长等待时间；0表示不限时")
+	fs.StringVarP(&opts.Interval, "interval", "i", "1s", "未就绪时的检查间隔（必须大于0）")
 	fs.BoolVar(&opts.Once, "once", false, "只探测一次，不等待")
-	fs.BoolVar(&opts.Invert, "invert", false, "等到条件为否（file 不存在或为空；tcp/unix 连不上；http 非期望状态；pid 存在；name 零匹配；udp 无应答）")
+	fs.BoolVar(&opts.Invert, "invert", false, "等待相反条件；各类型含义见类型帮助")
 	fs.StringVar(&opts.Contains, "contains", "", "file/http 内容须含该字面量子串")
 	fs.StringVar(&opts.ExpectStatus, "expect-status", "", "http 精确状态码（逗号分隔）；空=任意 2xx")
 	fs.BoolVarP(&opts.Insecure, "insecure", "k", false, "https 跳过 TLS 证书校验")
 	fs.StringVar(&opts.Method, "method", "GET", "http 方法：GET 或 HEAD（缺省 GET）")
 	fs.StringArrayVar(&opts.Headers, "header", nil, "http 自定义请求头 Name:Value（可重复）")
 	fs.StringVar(&opts.User, "user", "", "http Basic 认证 name:password")
-	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
+	fs.BoolVar(&opts.JSON, "json", false, "以JSON返回检查和命令结果")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身，抑制进度")
-	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
+	fs.CountVarP(&opts.Verbose, "verbose", "v", "显示进度；-vv显示每次检查")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
@@ -289,7 +291,16 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 		return opts, "", "", nil, core.ExitUsage, true
 	}
 
+	if result, done := handleCompletion(args, fs, opts.Completion, stdout, stderr); done {
+		return opts, "", "", nil, result, true
+	}
 	if opts.Help {
+		if len(fs.Args()) > 0 && fs.ArgsLenAtDash() != 0 {
+			if kind, ok := core.ParseKind(fs.Args()[0]); ok {
+				printTargetHelp(stdout, fs, kind)
+				return opts, "", "", nil, core.ExitOK, true
+			}
+		}
 		printHelp(stdout, fs)
 		return opts, "", "", nil, core.ExitOK, true
 	}
@@ -360,14 +371,46 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 
 func printHelp(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprint(w, helpHeader)
-	fmt.Fprint(w, "选项：\n")
-	fmt.Fprint(w, fs.FlagUsages())
+	printFlagGroup(w, fs, "等待与执行", []string{"timeout", "interval", "once", "invert"})
+	printFlagGroup(w, fs, "输出", []string{"json", "quiet", "verbose", "no-color"})
+	fmt.Fprintln(w, "内容与HTTP筛选：使用 waitx file --help 或 waitx http --help 查看。")
+	printFlagGroup(w, fs, "帮助与补全", []string{"help", "version", "completion"})
 	fmt.Fprint(w, "\n"+helpExamples)
-	self := os.Getpid()
-	fmt.Fprintf(w, "  # 一次检查：自身 PID 仍在（--once 立刻失败，不是 124）\n")
-	fmt.Fprintf(w, "  waitx --once pid %d\n", self)
-	fmt.Fprintf(w, "  #   waitx: pid %d not ready (alive)                             退出码 1\n\n", self)
-	fmt.Fprint(w, helpExitCodes)
+}
+
+func printFlagGroup(w io.Writer, fs *pflag.FlagSet, label string, names []string) {
+	selected := pflag.NewFlagSet(label, pflag.ContinueOnError)
+	selected.SortFlags = false
+	for _, name := range names {
+		selected.AddFlag(fs.Lookup(name))
+	}
+	fmt.Fprintf(w, "%s：\n%s\n", label, selected.FlagUsages())
+}
+
+func printTargetHelp(w io.Writer, fs *pflag.FlagSet, kind core.Kind) {
+	texts := map[core.Kind]string{
+		core.KindFile: "等待路径出现；--contains还要求普通文件内容含给定文本。",
+		core.KindTCP:  "等待TCP连接成功；目标写作主机:端口，IPv6地址用方括号。",
+		core.KindHTTP: "等待HTTP返回2xx；可指定方法、状态码、请求头和内容文本。",
+		core.KindPid:  "等待指定PID退出；--invert改为等待该PID出现。",
+		core.KindName: "等待至少一个同名进程出现；--invert等待该名进程全部退出。",
+		core.KindUnix: "等待本地流套接字可连接；路径由当前操作系统解释。",
+		core.KindUDP:  "发送一次空UDP数据报并等待应答；无应答不算就绪。",
+	}
+	fmt.Fprintf(w, "waitx %s — %s\n\n用法：waitx [选项] %s <目标> [-- 命令 [参数...]]\n\n", kind, texts[kind], kind)
+	printFlagGroup(w, fs, "等待与输出", []string{"timeout", "interval", "once", "invert", "json", "quiet", "verbose", "no-color"})
+	if kind == core.KindFile {
+		printFlagGroup(w, fs, "内容筛选", []string{"contains"})
+	}
+	if kind == core.KindHTTP {
+		printFlagGroup(w, fs, "HTTP筛选", []string{"contains", "expect-status", "method", "header", "user", "insecure"})
+		fmt.Fprintln(w, "账号密码仅用于请求，不写入结果；--insecure会跳过证书校验。")
+	}
+	fmt.Fprintln(w, "\n示例（--once只检查一次，不持续等待）：")
+	for _, example := range targetHelpExamples(kind) {
+		fmt.Fprintln(w, "  "+example)
+	}
+	fmt.Fprintln(w, "\n就绪为0；--once条件未满足为1。使用 waitx --help 查看执行命令与补全安装。")
 }
 
 func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) int {

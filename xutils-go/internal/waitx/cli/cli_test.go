@@ -36,31 +36,18 @@ func TestHelpAndVersion(t *testing.T) {
 		t.Fatalf("help exit=%d", exit)
 	}
 	for _, s := range []string{
-		"waitx --once file .",
 		"waitx --timeout 30s file ./ready.txt",
-		"waitx --once tcp 127.0.0.1:1",
-		"waitx --json --once file .",
 		"waitx --once file . -- hostname",
-		"waitx --invert --once file ./gone.txt",
-		"waitx --invert --once file .",
-		"waitx --once pid 999999",
-		fmt.Sprintf("waitx --once pid %d", os.Getpid()),
-		"waitx --once --method HEAD http http://127.0.0.1:1/",
-		"waitx --once --header X-Waitx:1 http http://127.0.0.1:1/",
-		"waitx --once unix ./no-such-waitx.sock",
-		"waitx --once name no-such-waitx-proc-xyz",
-		"waitx --invert --once name no-such-waitx-proc-xyz",
-		"waitx --once --timeout 2s udp 127.0.0.1:1",
-		"waitx --once --timeout 2s udp 127.0.0.1 1",
-		"waitx --invert --once --timeout 2s udp 127.0.0.1:1",
-		"waitx --once --user waitx:secret http http://127.0.0.1:1/",
+		"waitx --json --once file .",
+		"waitx file --help", "waitx http --help",
+		"--completion", "就绪为0", "条件未满足为1",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少示例 %q", s)
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "waitx 0.9.2" {
+	if exit != 0 || strings.TrimSpace(out) != "waitx 0.10.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -249,7 +236,7 @@ func TestExecAfterReady(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatalf("json: %v %s", err, out)
 		}
-		if !env.OK || env.Version != "0.9.2" || env.Result == nil || env.Result.Exec == nil {
+		if !env.OK || env.Version != "0.10.0" || env.Result == nil || env.Result.Exec == nil {
 			t.Fatalf("envelope=%+v", env)
 		}
 		if env.Result.Exec.ExitCode != 0 || len(env.Result.Exec.Argv) != 1 || env.Result.Exec.Argv[0] != "hostname" {
@@ -455,7 +442,7 @@ func TestHTTPMethodHeaderViaCLI(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Version != "0.9.2" || env.Result == nil || env.Result.Kind != "http" {
+		if !env.OK || env.Version != "0.10.0" || env.Result == nil || env.Result.Kind != "http" {
 			t.Fatalf("%+v", env)
 		}
 	})
@@ -540,7 +527,7 @@ func TestHTTPBasicAuthViaCLI(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Version != "0.9.2" || env.Result == nil || env.Result.Kind != "http" || !env.Result.Satisfied {
+		if !env.OK || env.Version != "0.10.0" || env.Result == nil || env.Result.Kind != "http" || !env.Result.Satisfied {
 			t.Fatalf("%+v", env)
 		}
 		assertNoPass(t, out, errb)
@@ -630,7 +617,7 @@ func TestNameKindOnce(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.OK || env.Version != "0.9.2" || env.Result == nil || env.Error == nil {
+		if env.OK || env.Version != "0.10.0" || env.Result == nil || env.Error == nil {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Kind != "name" || env.Result.Target != missing || env.Result.Satisfied || env.Result.LastMessage != "not found" {
@@ -720,7 +707,7 @@ func TestUDPKindOnce(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.OK || env.Version != "0.9.2" || env.Result == nil || env.Error == nil {
+		if env.OK || env.Version != "0.10.0" || env.Result == nil || env.Error == nil {
 			t.Fatalf("%+v", env)
 		}
 		if env.Result.Kind != "udp" || env.Result.Target != "127.0.0.1:1" || env.Result.Satisfied {

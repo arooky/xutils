@@ -317,6 +317,8 @@ func TestOptimizedBinaryAcceptance(t *testing.T) {
 		if !found {
 			t.Fatal("帮助缺示例段")
 		}
+		// shell重定向由TestCurrentHelpExamplesRun真实写文件验证，不能作为程序argv。
+		examples, _, _ = strings.Cut(examples, "补全：")
 		for _, line := range strings.Split(examples, "\n") {
 			if !strings.HasPrefix(line, "  waitx ") {
 				continue
@@ -352,7 +354,7 @@ func TestOptimizedBinaryAcceptance(t *testing.T) {
 			run(t, argv, want, jsonMode, child)
 			n++
 		}
-		if n != 18 {
+		if n != 3 {
 			t.Fatalf("帮助示例数量：%d", n)
 		}
 	})
