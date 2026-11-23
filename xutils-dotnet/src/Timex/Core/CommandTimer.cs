@@ -103,10 +103,8 @@ internal static class CommandTimer
         using var process = new Process { StartInfo = startInfo };
         // 超时、调用方取消、控制台取消共用这一轮的等待令牌。控制台取消不算超时。
         using var activity = CancellationTokenSource.CreateLinkedTokenSource(ct, _consoleCancel.Token);
-        if (timeout is not null)
-        {
-            activity.CancelAfter(timeout.Value);
-        }
+        using TimeoutScope? deadline = timeout is null ? null : new TimeoutScope(activity, timeout.Value);
+
         CancellationToken effective = activity.Token;
 
         // 资源采集平台闸门（三路分派）：Windows 需在进程存活期轮询采样峰值内存（退出后 .NET 关闭查询句柄不可读，见 ResourceSnapshot）；

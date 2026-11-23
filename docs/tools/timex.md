@@ -1,6 +1,6 @@
 # timex — 命令计时器
 
-> 状态：v0.5.0 已实现 · 技术栈：C#/.NET · 版本目标：0.5.0 · 修订：2026-10-29
+> 状态：v0.5.1 标准双流 UTF-8 兼容修复 · 技术栈：C#/.NET · 版本目标：0.5.1 · 修订：2026-11-23
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.5.0 新增成对选项 `--min-time D --max-runs N`：按未舍入的累计测量时长或测量轮次上限停止。不改单轮 `--timeout`、资源定义、统计公式与子进程输出继承。v0.4.1 的超大 `--timeout` 收口保持有效。
 
@@ -25,7 +25,7 @@ timex [options] -- <command> [arguments...]
 | **v0.3（已发布）** | ① 百分位数 `p95_ms`/`p99_ms`（`count < 20` → null）；② 环境快照 `result.environment`（`--json` 轨恒定输出，人类轨 `-v` 显示）；③ 跨平台资源采集（Linux/macOS 走 `getrusage(RUSAGE_CHILDREN)` 差值法） | 统计深化 + 复现性上下文 + 资源采集跨平台 |
 | v0.4（已发布） | ① Unix 峰值内存诚实化：`ru_maxrss` 不可做差，逐轮仅在创新高时给出，否则 `null`；Linux 存活期读 `/proc/<pid>/status` 的 `VmHWM` 作为该轮直接子进程高水位下界；② 失败轮次默认仍记录且 timex 仍返回 0，但人类轨 stderr 提示、`statistics.nonzero_runs` 计数，`--exclude-failures` 使非 0 轮不进入 min/max/avg/p95 | 已实现并以 `timex-v0.4.0` 打标签；当时 envelope `version` 为 `0.4.0` |
 | v0.4.1（已发布） | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--timeout` 视为非法时长（`invalid_duration` / 退出码 3）；`0s` / `0ms` 仍非法 | 不扩命令面、不升 minor、不改资源采集与统计语义；已发布 `timex-v0.4.1`（本版不覆盖） |
-| **v0.5.0（本版）** | 成对选项 `--min-time D --max-runs N`：累计未舍入测量时长达到 D，或完成 N 轮测量后停止 | 与显式 `--runs` 互斥；预热不计入预算；未开启时 JSON 不写 `sampling`。envelope 与 `-V` 为 `0.5.0`；不覆盖 `timex-v0.4.1` |
+| v0.5.0（已发布） | 成对选项 `--min-time D --max-runs N`：累计未舍入测量时长达到 D，或完成 N 轮测量后停止 | 与显式 `--runs` 互斥；预热不计入预算；未开启时 JSON 不写 `sampling`。envelope 与 `-V` 为 `0.5.0`；不覆盖 `timex-v0.4.1` |
 
 v0.4.1 兼容：命令面、退出码、资源字段与统计语义与 v0.4.0 相同，仅 envelope `version` 为 `0.4.1`；超大 `--timeout` 不再漏出未捕获异常。超时仍必须大于 0。
 
@@ -116,7 +116,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 ```json
 {
   "tool": "timex",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "timex",
   "ok": true,
   "result": {
@@ -228,7 +228,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 ```json
 {
   "tool": "timex",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "timex",
   "ok": false,
   "result": null,
@@ -390,9 +390,22 @@ v0.3 起 csproj 额外开启 `AllowUnsafeBlocks=true`：`[LibraryImport]` 源生
 
 - 无新 flag、无新退出码、无新 error.code、不改依赖、不改资源采集与统计语义。已发布标签 `timex-v0.4.1`。本版不覆盖该标签。
 
-### v0.5.0 交付状态（本版）
+### v0.5.0 交付状态（已发布）
 
 - 新增 `--min-time` 与 `--max-runs`。新错误码仅 `invalid_max_runs`（退出码 3）。退出码表仍是 0、1、2、3、124。
 - csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.5.0`。`-V/--version` 输出 `timex 0.5.0`。
 - 未开启自动采样时成功 JSON 不包含 `sampling`。统计、资源与子进程输出继承保持 v0.4.1 语义。
 - 独立附注标签 `timex-v0.5.0`。不覆盖 `timex-v0.4.1`。不做 compare、prepare/cleanup、重试、命令重放、离群剔除或环境隔离。
+
+### v0.5.1 修复设计冻结（2026-11-23）
+
+- Windows 控制台使用 CP936 时，将 Native AOT 程序的 `--help` 重定向到文件，按严格 UTF-8 解码。检查中文帮助、错误输出和 JSON，防止重定向受控制台代码页影响。
+- 只修 timex 自身标准双流编码：入口安装无 BOM UTF-8 writer，退出恢复 writer；不改控制台输入/输出代码页、不改 stdin、不捕获/重定向子进程句柄。帮助、成功 JSON/人类轨与错误/详细 stderr 都覆盖。子进程自身双流编码仍由子进程决定。
+- 无新 flag/字段/退出码/依赖，不改采样、资源、统计、超时/取消与继承语义；依据 conventions §7 兼容修复升 patch，版本输出/envelope 升 0.5.1，不覆盖 timex-v0.5.0。
+- 门禁：先独立 CP936 私有隐藏控制台红回归，断言标准双流严格无 BOM UTF-8、中文/补充平面字符无损、输入输出代码页仍 936；修复后完整 solution、双平台本机 AOT/八帮助例/专项/smoke与两轮 self-review。
+
+### v0.5.1 同范围补充冻结
+
+- 合法长时限红证据：7234f48 AOT `--json --timeout 100000m -- cmd /d /c exit 0` 在spawn前漏出CancellationTokenSource.CancelAfter的ArgumentOutOfRangeException。100000m可落入TimeSpan，按现有设计应正常计时，不得新增时长上限或改为3。对超出系统单次定时器上限的时长分段等待，按实际累计单调时间计算剩余；轮结束释放任务私有定时器，原单轮超时/取消分类保持，不新增用户调度能力。
+- 解析期JSON红证据：两平台重复 `--min-time` 返回2但stdout为空、stderr纯文本。按既有JSON契约应为usage_error envelope；人类轨、帮助短路和spawn前拒绝不变。修正解析期错误映射，不增error.code。
+- 增加确定性解析期envelope回归、真实短命进程带长合法timeout回归、分段定时到期/释放回归；AOT矩阵保留重复选项严格JSON和长合法时限成功，真实取消与超时分别核码并检查自建进程树。

@@ -1285,7 +1285,7 @@ if ($needSizex) {
 # Windows 上 echo 是 cmd 内建，UseShellExecute=false 找不到 echo.exe；与 Timex.Tests Fixtures.Echo 同构。
 # 被计时命令 stdout 继承 timex 句柄，故 --json 从首个 '{' 起解析 envelope。
 # v0.4.1：单段超大与累计溢出的 --timeout 在启动命令前失败，stdout 即 envelope。
-# v0.5.0：--min-time/--max-runs 成对自动采样；未开启时 JSON 不写 sampling。
+# v0.5.1：--min-time/--max-runs 成对自动采样；未开启时 JSON 不写 sampling。
 
 if ($needTimex) {
     Write-Section 'timex'
@@ -1294,7 +1294,7 @@ if ($needTimex) {
 
     Invoke-Case -Name '--version 输出' -Exe $Timex -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.5.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.5.1' }
 
     Invoke-Case -Name '单次 -- echo' -Exe $Timex -Expect 0 `
         -CliArgs $timexEcho `
@@ -1306,7 +1306,7 @@ if ($needTimex) {
             $start = $r.StdOut.IndexOf('{')
             if ($start -lt 0) { return $false }
             $o = $r.StdOut.Substring($start) | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.5.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.5.1' -and
                 $o.command -eq 'timex' -and $null -eq $o.error -and
                 $o.result.runs -eq 1 -and @($o.result.timings).Count -eq 1 -and
                 ($o.result.PSObject.Properties.Name -notcontains 'sampling')

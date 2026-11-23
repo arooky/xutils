@@ -11,7 +11,9 @@ namespace Timex;
 /// </summary>
 internal static class Program
 {
-    internal static int Main(string[] args) => RunAsync(args).GetAwaiter().GetResult();
+    internal static int Main(string[] args) => ConsoleMode.RunUtf8Output(() => Run(args));
+
+    internal static int Run(string[] args) => RunAsync(args).GetAwaiter().GetResult();
 
     private static async Task<int> RunAsync(string[] args)
     {
@@ -34,6 +36,11 @@ internal static class Program
         }
         if (parseResult.Errors.Count > 0)
         {
+            if (parseResult.GetValue(globals.Json))
+            {
+                return CommandRuntime.Fail(RunContext.From(parseResult, globals), "usage_error",
+                    string.Join(Environment.NewLine, parseResult.Errors.Select(error => error.Message)), ExitCodes.Usage);
+            }
             // 解析错误路径同样尊重 --no-color（颜色顺序：--no-color > NO_COLOR > 非 TTY，与运行期异常路径一致）
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
             foreach (ParseError error in parseResult.Errors)

@@ -5,7 +5,7 @@ namespace Timex.Tests;
 
 /// <summary>
 /// 命令级测试（conventions §6：覆盖人类轨与 --json 轨；--help 每条示例即契约）。
-/// 通过 Console 重定向在进程内调用 Program.Main；Console 为进程级共享状态，所有用例经全局锁串行执行。
+/// 通过 Console 重定向在进程内调用 Program.Run；Console 为进程级共享状态，所有用例经全局锁串行执行。
 /// 被计时命令一律用跨平台夹具（Windows cmd /c、Unix /bin/sh -c），
 /// 其自身 stdout 直接继承测试进程句柄（timex 不重定向子进程输出），故不参与断言。
 /// </summary>
@@ -29,7 +29,7 @@ public class CliTests
             {
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),
@@ -58,6 +58,20 @@ public class CliTests
         return doc.RootElement.Clone();
     }
 
+    [Theory]
+    [InlineData("--min-time", "1s", "--min-time", "2s", "--max-runs", "2")]
+    [InlineData("--min-time", "1s", "--max-runs")]
+    [InlineData("--runs", "not-an-integer")]
+    public void ParseErrors_WithJson_ProduceUsageEnvelope(params string[] options)
+    {
+        CliResult r = Run(WithEcho(["--json", .. options]));
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        JsonElement root = Envelope(r.StdOut);
+        Assert.False(root.GetProperty("ok").GetBoolean());
+        Assert.Equal("usage_error", root.GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, root.GetProperty("result").ValueKind);
+        Assert.Empty(r.StdErr);
+    }
     // ---- -V/--version（conventions §1.2：<tool> <semver>） ----
 
     [Theory]
@@ -67,7 +81,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Success, r.Exit);
-        Assert.Equal("timex 0.5.0\n", r.StdOut);
+        Assert.Equal("timex 0.5.1\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
@@ -147,7 +161,7 @@ public class CliTests
 
         JsonElement root = Envelope(r.StdOut);
         Assert.Equal("timex", root.GetProperty("tool").GetString());
-        Assert.Equal("0.5.0", root.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", root.GetProperty("version").GetString());
         Assert.Equal("timex", root.GetProperty("command").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("error").ValueKind);
