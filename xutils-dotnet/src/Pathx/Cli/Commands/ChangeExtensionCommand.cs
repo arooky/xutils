@@ -26,7 +26,7 @@ internal static class ChangeExtensionCommand
             HelpName = "extension",
             Required = true,
         };
-        var command = new Command("change-extension", "替换或删除最后一个扩展名（纯词法，不访问文件系统，不做真实重命名）");
+        var command = new Command("change-extension", "替换或删除扩展名");
         command.Arguments.Add(pathArgument);
         command.Options.Add(toOption);
 

@@ -314,12 +314,12 @@ public class IsUnderCliTests
     // ---- --help ----
 
     [Fact]
-    public void Help_ContainsExamplesAndExitTable()
+    public void Help_KeepsExamplesAndBusinessResult()
     {
         CliResult r = Run(null, "is-under", "--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("pathx is-under --base /usr /usr/local/bin", r.StdOut);
         Assert.Contains("不是文件系统安全边界", r.StdOut);
-        Assert.Contains("退出码:", r.StdOut);
+        Assert.DoesNotContain("退出码:", r.StdOut);
     }
 }

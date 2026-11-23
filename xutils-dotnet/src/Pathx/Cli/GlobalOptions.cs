@@ -20,27 +20,27 @@ internal sealed record GlobalOptions(
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "机器可读输出（envelope；stdin 批处理时为 JSONL）",
+            Description = "输出 JSON 结果",
             Recursive = true,
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身，抑制提示性信息",
+            Description = "只输出结果",
             Recursive = true,
         };
         var verboseOption = new Option<bool>("--verbose", "-v")
         {
-            Description = "详细模式（词法处理说明写 stderr）",
+            Description = "显示路径解释过程",
             Recursive = true,
         };
         var noColorOption = new Option<bool>("--no-color")
         {
-            Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
+            Description = "不使用颜色",
             Recursive = true,
         };
         var asOption = new Option<string>("--as")
         {
-            Description = "平台风格：输入解释规则 + 输出分隔符（auto=联合解析并跟随输入；windows=强制 \\；unix=POSIX 规则并强制 /）",
+            Description = "选择路径风格：自动识别、Windows 或 Unix",
             DefaultValueFactory = _ => "auto",
             HelpName = "auto|windows|unix",
             Recursive = true,
@@ -48,13 +48,13 @@ internal sealed record GlobalOptions(
         asOption.AcceptOnlyFromAmong("auto", "windows", "unix"); // 非法取值 → 解析错误 → 退出码 2（§2.1）
         var zeroOption = new Option<bool>("--zero", "-0")
         {
-            Description = "人类轨输出以 NUL（\\0）结尾代替换行（与 --json 互斥；含空格/换行的路径可安全喂给 xargs -0）",
+            Description = "用 NUL 分隔结果（不与 --json 同用）",
             Recursive = true,
         };
         var read0Option = new Option<bool>("--read0")
         {
             // 仅长名：低频脚本向 flag，不占用短字母空间；与输出侧 -0 构成对称命名对（§2.6）
-            Description = "stdin 批处理时以 NUL（\\0）为记录终止符读取（对接 find -print0；仅路径参数为 - 时可用）",
+            Description = "读取 NUL 分隔的输入路径（路径参数为 - 时）",
             Recursive = true,
         };
 

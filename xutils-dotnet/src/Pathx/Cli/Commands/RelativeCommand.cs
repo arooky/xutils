@@ -20,10 +20,10 @@ internal static class RelativeCommand
         var toArgument = new Argument<string>("to") { Description = "终点路径" };
         var baseOption = new Option<string?>("--base")
         {
-            Description = "相对化回退阈：仅当 to 位于该目录之下才输出相对路径，否则回退为 to 的绝对路径（§2.4）",
+            Description = "终点位于该目录下时输出相对路径，否则输出绝对路径",
             HelpName = "dir",
         };
-        var command = new Command("relative", "词法相对化：计算从 from 到 to 的相对路径（两参数先各自绝对化再比较）");
+        var command = new Command("relative", "计算两条路径之间的相对路径");
         command.Arguments.Add(fromArgument);
         command.Arguments.Add(toArgument);
         command.Options.Add(baseOption);

@@ -28,7 +28,8 @@ parser = argparse.ArgumentParser()
 parser.add_argument('executable')
 parser.add_argument('--fixtures', required=True)
 parser.add_argument('--report', required=True)
-parser.add_argument('--version', default='0.8.2')
+parser.add_argument('--version', default='0.8.3')
+parser.add_argument('--help-review', action='store_true', help='仅帮助/58条帮助例子/完整手册，用于文案返修；默认仍跑完整门禁')
 args = parser.parse_args()
 exe = Path(args.executable).resolve()
 root = Path(args.fixtures).resolve()
@@ -147,7 +148,7 @@ case('版本', ['--version'], check=human('pathx ' + args.version))
 helps = {}
 for command in ['', *commands]:
     row = case('帮助-' + (command or 'root'), ([command] if command else []) + ['--help'],
-               check=lambda o, e: '示例:' in o and '退出码:' in o and not e)
+               check=lambda o, e: '示例:' in o and '用法错误' not in o and '标准流读写失败' not in o and not e)
     helps[command] = row.get('stdout', '')
 
 # 每条实际帮助示例一一映射；管道/重定向使用自建数据与文件，不写 profile。
@@ -218,6 +219,13 @@ assert actual_example_count == len(examples), (actual_example_count, len(example
 for name, argv, code, text, body in examples:
     case('帮助示例-' + name, argv, code, body,
          check=human(text) if text is not None else (lambda o, e: bool(o) and not e))
+
+# 父明确要求文案返修只复验影响范围；完整模式的矩阵/负例/真屏幕门禁保持默认。
+if args.help_review:
+    case('完整手册错误契约', ['man'], check=lambda o,e: 'EXIT STATUS' in o and '用法错误' in o and '标准流读写失败' in o and not e)
+    save()
+    print(json.dumps(dict(passed=sum(r['status']=='PASS' for r in records), failed=sum(r['status']=='FAIL' for r in records),help_examples=len(examples),scope='帮助/例子/手册专项，非完整产品门禁'),ensure_ascii=False))
+    sys.exit(1 if any(r['status']=='FAIL' for r in records) else 0)
 
 # 完整18命令与全局选项矩阵。stdin均使用自建记录；拒绝组合保持输入管道开启以证明确实提前拒绝。
 matrix = {
@@ -370,7 +378,7 @@ for shell in ['bash','zsh','pwsh']:
     row=case('补全工件-'+shell,['completion',shell],check=lambda o,e:all(x in o for x in commands) and all(x in o for x in ['--read0','--as','--to','--base','--or-self']) and not e)
     data=base64.b64decode(row['stdout_base64']);assert b'\r' not in data
     (report.parent/('completion.'+shell)).write_bytes(data)
-row=case('man发布工件',['man'],check=lambda o,e:o.startswith('.TH PATHX 1 "2026-11-23"') and 'pathx '+args.version in o and all(x in o.replace("\\-", "-") for x in commands) and 'EXIT STATUS' in o and not e)
+row=case('man发布工件',['man'],check=lambda o,e:o.startswith('.TH PATHX 1 "2026-11-24"') and 'pathx '+args.version in o and all(x in o.replace("\\-", "-") for x in commands) and 'EXIT STATUS' in o and not e)
 (report.parent/'pathx.1').write_bytes(base64.b64decode(row['stdout_base64']))
 assert b'\r' not in (report.parent/'pathx.1').read_bytes()
 # Windows 产品验收必须包含屏幕观察；捕获管道字节不能代替这一门禁。

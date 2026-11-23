@@ -22,10 +22,10 @@ internal static class BasenameCommand
         };
         var stripOption = new Option<string?>("--strip")
         {
-            Description = "移除的尾部后缀（Ordinal 大小写敏感；整名相等或不匹配时原样返回，GNU basename -s 行为）",
+            Description = "移除匹配的末尾后缀（区分大小写；整名相等时保留）",
             HelpName = "suffix",
         };
-        var command = new Command("basename", "末组件提取：剥除尾部分隔符后取最后一个组件，可选移除后缀（纯词法，不做 .. 折叠）");
+        var command = new Command("basename", "提取文件名，可移除后缀");
         command.Arguments.Add(pathArgument);
         command.Options.Add(stripOption);
 

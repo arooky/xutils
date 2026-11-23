@@ -19,7 +19,7 @@ internal static class IsAbsCommand
         {
             Description = "要判定的路径；使用 - 从 stdin 逐行读入",
         };
-        var command = new Command("isabs", "绝对性判定：路径是否带根（纯词法；退出码 0=绝对，1=相对）");
+        var command = new Command("isabs", "判断是否为绝对路径");
         command.Arguments.Add(pathArgument);
 
         command.SetAction(parseResult =>

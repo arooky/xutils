@@ -23,7 +23,7 @@ internal static class UriCommand
         {
             Description = "反向：file URI → 路径（缺省为路径 → URI）",
         };
-        var command = new Command("uri", "file URI 互转（RFC 8089 + RFC 3986；方向由 --decode 显式指定）");
+        var command = new Command("uri", "在路径与 file URI 之间转换");
         command.Arguments.Add(inputArgument);
         command.Options.Add(decodeOption);
 

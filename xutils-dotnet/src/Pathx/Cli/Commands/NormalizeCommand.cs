@@ -20,7 +20,7 @@ internal static class NormalizeCommand
         {
             Description = "要规范化的路径；使用 - 从 stdin 逐行读入",
         };
-        var command = new Command("normalize", "词法规范化：折叠 . 与 ..、合并重复分隔符（不触碰文件系统）");
+        var command = new Command("normalize", "整理路径中的 .、.. 和重复分隔符");
         command.Arguments.Add(pathArgument);
 
         command.SetAction(parseResult =>

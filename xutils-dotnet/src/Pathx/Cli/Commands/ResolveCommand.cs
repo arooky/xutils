@@ -26,7 +26,7 @@ internal static class ResolveCommand
         {
             Description = "逻辑顺序：先词法折叠 ..，后对结果整体解析符号链接",
         };
-        var command = new Command("resolve", "物理解析：跟随符号链接与 junction，还原真实大小写并展开 8.3 短名（要求路径存在）");
+        var command = new Command("resolve", "找到路径实际指向的位置");
         command.Arguments.Add(pathArgument);
         command.Options.Add(physicalOption);
         command.Options.Add(logicalOption);

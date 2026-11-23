@@ -19,7 +19,7 @@ internal static class CliValidation
         if (parseResult.GetValue(globals.Zero) && parseResult.GetValue(globals.Json))
         {
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
-            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} -0/--zero 与 --json 互斥（NUL 结尾仅作用于人类轨输出）");
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} -0/--zero 与 --json 互斥；请选择一种输出方式。");
             return ExitCodes.Usage;
         }
         // --read0 仅批处理合法：非批处理或不适用命令传入 → 2，不静默忽略（§2.6，同上在解析层统一校验）

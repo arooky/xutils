@@ -97,8 +97,8 @@ public class ChangeExtensionCliTests
         Assert.Contains("pathx change-extension .gitignore --to bak", r.StdOut);
         Assert.Contains("pathx change-extension a.txt --to \"\"", r.StdOut);
         Assert.Contains("pathx change-extension - --to txt", r.StdOut);
-        Assert.Contains("change-extension 替换或删除扩展名成功", r.StdOut);
-        Assert.Contains("非法扩展名", r.StdOut);
+        Assert.Contains("只改变路径文字，不重命名文件", r.StdOut);
+        Assert.Contains("非空不得含", r.StdOut);
     }
 
     [Fact]
@@ -239,10 +239,10 @@ public class ChangeExtensionCliTests
     }
 
     [Fact]
-    public void RootHelp_ListsChangeExtension()
+    public void BareInvocation_ProvidesHelp()
     {
         CliResult r = Run(null);
         Assert.Equal(ExitCodes.Usage, r.Exit);
-        Assert.Contains("change-extension", r.StdErr);
+        Assert.Contains("--help", r.StdErr);
     }
 }

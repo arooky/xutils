@@ -359,9 +359,9 @@ public class JoinCliTests
         Assert.Contains("pathx join --as unix /a /b", HelpText.JoinExamples);
     }
 
-    /// <summary>join --help 四条示例逐字呈现，并带全局退出码表（示例即契约）。</summary>
+    /// <summary>join 帮助四条示例逐字呈现，不追加通用错误表。</summary>
     [Fact]
-    public void JoinHelp_ContainsFourExamplesAndExitTable()
+    public void JoinHelp_KeepsFourExamplesWithoutErrorTable()
     {
         CliResult r = Run(null, "join", "--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
@@ -369,27 +369,27 @@ public class JoinCliTests
         Assert.Contains("pathx join --as windows \"C:\\\" Users alice", r.StdOut);
         Assert.Contains("pathx join --as unix a b ../c", r.StdOut);
         Assert.Contains("pathx join --as unix /a /b", r.StdOut);
-        Assert.Contains("退出码:", r.StdOut);
+        Assert.DoesNotContain("退出码:", r.StdOut);
     }
 
-    /// <summary>root --help 的退出码表含 v0.5 join 新增场景（§3 退出码表联动）。</summary>
+    /// <summary>root 帮助用短句说明拼接任务，通用错误含义在手册。</summary>
     [Fact]
-    public void RootHelp_ExitCodeTableMentionsJoinScenarios()
+    public void RootHelp_ListsJoinWithoutErrorTable()
     {
         CliResult r = Run(null, "--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("join 拼接成功", r.StdOut);
-        Assert.Contains("join 少于 2 段", r.StdOut);
-        Assert.Contains("join 空段", r.StdOut);
+        Assert.Contains("把多段路径拼成一条", r.StdOut);
+        Assert.DoesNotContain("用法错误", r.StdOut);
+        Assert.DoesNotContain("输入无效", r.StdOut);
     }
 
     /// <summary>裸调用的子命令清单含 join（命令面联动，§2.7）。</summary>
     [Fact]
-    public void RootWithoutSubcommand_ListsJoin()
+    public void RootWithoutSubcommand_ProvidesHelp()
     {
         CliResult r = Run("");
         Assert.Equal(ExitCodes.Usage, r.Exit);
-        Assert.Contains("join", r.StdErr);
+        Assert.Contains("--help", r.StdErr);
         Assert.Contains("缺少子命令", r.StdErr);
     }
 

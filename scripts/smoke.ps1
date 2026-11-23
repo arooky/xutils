@@ -690,7 +690,7 @@ if ($needPathx) {
 
     Invoke-Case -Name '-V 输出版本' -Exe $Pathx -Expect 0 `
         -CliArgs @('-V') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'pathx 0.8.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'pathx 0.8.3' }
 
     Invoke-Case -Name 'normalize 折叠 . 与 ..' -Exe $Pathx -Expect 0 `
         -CliArgs @('normalize', (Join-Path $Tree 'src\..\docs\.\README.md')) `

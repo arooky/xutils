@@ -1,27 +1,34 @@
 namespace Pathx;
 
 /// <summary>
-/// --help 附加段落：示例与退出码表（conventions §1.3 / §2）。
+/// --help 附加段落：示例与必要的业务结果说明（conventions §1.3 / §2）。
 /// 每条示例都真实可运行且有对应测试（示例即契约，conventions §6）。
 /// </summary>
 public static class HelpText
 {
-    /// <summary>退出码表（设计文档 §3；4 / 5 仅由 resolve 与 same --physical 产生）。</summary>
-    public const string ExitCodeTable = """
-        退出码:
-          0   成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative --base 回退输出绝对路径、man 成功输出、--read0 空流 0 条记录、join 拼接成功、dirname 提取成功、is-under 判定为“是 under”、commonpath 计算出公共目录、change-extension 替换或删除扩展名成功）
-          1   结果为否（same 不同；isabs 相对；relative 跨根无相对路径，含 --base 下 from/to 跨根；is-under 不是 under；commonpath 无公共目录）
-          2   用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合含 -0 与 --json 并用、向不适用命令传 --as/-0/--json、--strip 空值或重复、非批处理或不适用命令传 --read0、man 多余参数、join 少于 2 段或 --as 非法值、dirname/is-under --as 非法值、is-under 缺少 --base、commonpath 少于 2 条、change-extension 缺少 --to）
-          3   输入无效（空路径或空 base、--read0 空记录、join 空段、dirname/is-under 空路径、commonpath 空路径或混用绝对/相对、change-extension 空路径或非法扩展名、不支持的转换组合、非 file URI、非法 URI 编码、符号链接循环、cmd 下不可引用）
-          4   资源不存在（resolve / same --physical 的路径含中间组件不存在）
-          5   权限不足（resolve / same --physical 遇到无权访问的中间目录）
-        """;
+    internal static bool OptionApplies(string command, string option)
+    {
+        if (command is "completion" or "man") return option == "--help";
+        if (option == "--as" && command is "resolve" or "convert" or "uri" or "quote") return false;
+        if (option == "--read0" && command is "relative" or "same" or "join") return false;
+        return true;
+    }
+
+    private static string BusinessResultFor(string command) => command switch
+    {
+        "same" => "结果：0 路径相同，1 路径不同。",
+        "isabs" => "结果：0 绝对路径，1 相对路径。",
+        "is-under" => "结果：0 位于基准目录内，1 不在目录内。",
+        "relative" => "结果：0 已生成路径，1 两条路径跨根且无法相对化。",
+        "commonpath" => "结果：0 找到公共目录，1 没有公共目录。",
+        _ => "",
+    };
 
     /// <summary>root 命令的示例段。</summary>
     public const string RootExamples = """
         示例:
           pathx normalize "./src/../src/main.cpp"              # → src/main.cpp
-          pathx split "D:\Project\src\main.cpp" --json         # 结构拆分的机器轨输出
+          pathx split "D:\Project\src\main.cpp" --json         # 输出 JSON 路径组件
         """;
 
     /// <summary>normalize 的示例段（转发 NormalizeCommand.Examples，就近维护于命令类）。</summary>
@@ -84,22 +91,22 @@ public static class HelpText
     /// </summary>
     public const string AsUnsupportedNote = """
         注意:
-          本命令不接受 --as（全局选项对所有子命令可见）：显式传入将以退出码 2 报用法错误。
+          本命令不接受 --as；直接按本任务的路径规则处理。
         """;
 
     /// <summary>completion 不接受任何输入/输出形态选项：输出是脚本工件而非路径数据（§2.4/§2.6 适用矩阵）。</summary>
     public const string CompletionUnsupportedNote = """
         注意:
-          本命令不接受 --json / --as / -0 / --read0（输出是脚本工件）：显式传入将以退出码 2 报用法错误。
+          将输出保存为脚本文件，再由对应 shell 加载。
         """;
 
     /// <summary>man 同 completion 同组同规则：输出是文档工件而非路径数据（§2.6 适用矩阵）。</summary>
     public const string ManUnsupportedNote = """
         注意:
-          本命令不接受 --json / --as / -0 / --read0（输出是文档工件）：显式传入将以退出码 2 报用法错误。
+          保存后可用 man -l pathx.1 阅读。
         """;
 
-    /// <summary>按命令名取"示例 + 退出码表"附加段。</summary>
+    /// <summary>按命令名取示例、明确限制与业务结果说明。</summary>
     public static string ExtraFor(string commandName)
     {
         string examples = commandName switch
@@ -128,11 +135,17 @@ public static class HelpText
         // completion / man 连 --json / -0 / --read0 也不接受（§2.4/§2.6 适用矩阵）
         string note = commandName switch
         {
-            "resolve" or "convert" or "uri" or "quote" => $"\n\n{AsUnsupportedNote}",
+            "convert" or "uri" or "quote" => $"\n\n{AsUnsupportedNote}",
             "completion" => $"\n\n{CompletionUnsupportedNote}",
             "man" => $"\n\n{ManUnsupportedNote}",
+            "normalize" or "absolute" => "\n\n只整理路径写法，不检查是否存在，也不解析符号链接。",
+            "same" => "\n\n默认比较路径写法；--physical 会访问文件系统并比较实际文件身份。",
+            "commonpath" => "\n\n只按路径写法查找公共目录，不解析符号链接，不能当安全边界。",
+            "resolve" => $"\n\n路径必须存在；会访问文件系统并跟随符号链接。\n{AsUnsupportedNote}",
+            "change-extension" => "\n\n只改变路径文字，不重命名文件。",
             _ => "",
         };
-        return $"{examples}{note}\n\n{ExitCodeTable}";
+        string result = BusinessResultFor(commandName);
+        return $"{examples}{note}" + (result.Length == 0 ? "" : $"\n\n{result}");
     }
 }

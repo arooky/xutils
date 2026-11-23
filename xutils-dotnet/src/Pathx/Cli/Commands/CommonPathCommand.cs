@@ -29,7 +29,7 @@ internal static class CommonPathCommand
         };
         var command = new Command(
             "commonpath",
-            "最长公共目录：按组件取多条路径的公共前缀（纯词法，不访问文件系统，不能当安全边界）");
+            "找出多条路径的公共目录");
         command.Arguments.Add(pathsArgument);
 
         command.SetAction(parseResult =>

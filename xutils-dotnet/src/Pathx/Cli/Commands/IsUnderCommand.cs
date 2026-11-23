@@ -30,9 +30,9 @@ internal static class IsUnderCommand
         };
         var orSelfOption = new Option<bool>("--or-self")
         {
-            Description = "含自身（默认严格子目录语义：自身不算 under）",
+            Description = "把基准目录自身也视为包含",
         };
-        var command = new Command("is-under", "路径包含判定：目标是否位于基准之下（纯词法，不是文件系统安全边界；退出码 0=是，1=否）");
+        var command = new Command("is-under", "判断路径是否位于指定目录下");
         command.Arguments.Add(targetArgument);
         command.Options.Add(baseOption);
         command.Options.Add(orSelfOption);

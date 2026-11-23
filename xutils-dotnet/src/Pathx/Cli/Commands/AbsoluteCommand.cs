@@ -23,7 +23,7 @@ internal static class AbsoluteCommand
             Description = "基准目录（默认当前工作目录）",
             HelpName = "dir",
         };
-        var command = new Command("absolute", "词法绝对化：以 --base（默认 cwd）为基准拼接并规范化，不解析符号链接");
+        var command = new Command("absolute", "把相对路径转为绝对路径");
         command.Arguments.Add(pathArgument);
         command.Options.Add(baseOption);
 

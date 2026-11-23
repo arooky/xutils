@@ -8,8 +8,8 @@ internal static class SplitCommand
     /// <summary>split 的示例段。</summary>
     public const string Examples = """
         示例:
-          pathx split "D:\Project\src\main.cpp"                # 人类轨：对齐的键值块
-          pathx split "archive.tar.gz" --json                  # extensions 为 ["tar","gz"]
+          pathx split "D:\Project\src\main.cpp"                # 按组件显示路径信息
+          pathx split "archive.tar.gz" --json                  # 查看多级扩展名
         """;
 
     public static Command Build(GlobalOptions globals)
@@ -18,7 +18,7 @@ internal static class SplitCommand
         {
             Description = "要拆分的路径；使用 - 从 stdin 逐行读入",
         };
-        var command = new Command("split", "结构拆分：kind / root / dir / components / file_name / stem / extension / extensions");
+        var command = new Command("split", "拆出目录、文件名和扩展名");
         command.Arguments.Add(pathArgument);
 
         command.SetAction(parseResult =>

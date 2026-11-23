@@ -16,6 +16,7 @@ public static class CompletionScripts
         # 用法：pathx completion bash >> ~/.bashrc（或 source 本文件）
         _pathx_complete()
         {
+            COMPREPLY=()
             local cur prev subcmd
             cur="${COMP_WORDS[COMP_CWORD]}"
             prev="${COMP_WORDS[COMP_CWORD-1]}"
@@ -69,6 +70,13 @@ public static class CompletionScripts
 
             local opts="$global_opts"
             case "$subcmd" in
+                resolve|convert|uri|quote) opts="${opts/--as /}" ;;
+            esac
+            case "$subcmd" in
+                relative|same|join) opts="${opts/--read0 /}" ;;
+                man) opts="--help -h" ;;
+            esac
+            case "$subcmd" in
                 absolute)   opts="$opts --base" ;;
                 relative)   opts="$opts --base" ;;
                 same)       opts="$opts --physical --ci" ;;
@@ -82,7 +90,11 @@ public static class CompletionScripts
                 commonpath) ;; # commonpath 无专属选项（可变路径参数）
                 change-extension) opts="$opts --to" ;;
                 completion)
-                    COMPREPLY=( $(compgen -W "bash zsh pwsh" -- "$cur") )
+                    if [[ "$cur" == -* ]] || (( COMP_CWORD > i + 1 )); then
+                        COMPREPLY=( $(compgen -W "--help -h" -- "$cur") )
+                    elif (( COMP_CWORD == i + 1 )); then
+                        COMPREPLY=( $(compgen -W "bash zsh pwsh" -- "$cur") )
+                    fi
                     return
                     ;;
                 # join（可变段参数）与 man（无参数）均无专属选项：候选仅全局选项（沿用 opts 默认值）
@@ -108,32 +120,32 @@ public static class CompletionScripts
         {
             local -a subcmds global_opts opts
             subcmds=(
-                'normalize:词法规范化（折叠 . 与 ..）'
-                'absolute:词法绝对化'
-                'relative:词法相对化（--base 回退阈）'
-                'split:结构拆分'
-                'isabs:绝对性判定'
-                'same:同一性判断'
-                'resolve:物理解析（要求路径存在）'
-                'convert:windows/unix/wsl 格式转换'
-                'uri:file URI 互转'
-                'quote:shell 引用'
-                'basename:末组件提取与后缀移除'
-                'join:词法拼接（至少 2 段）'
-                'dirname:父目录提取'
-                'is-under:路径包含判定'
-                'commonpath:最长公共目录'
-                'change-extension:替换或删除最后一个扩展名'
-                'completion:补全脚本生成'
-                'man:Man 手册页输出'
+                'normalize:整理路径中的 .、.. 和重复分隔符'
+                'absolute:把相对路径转为绝对路径'
+                'relative:计算两条路径之间的相对路径'
+                'split:拆出目录、文件名和扩展名'
+                'isabs:判断是否为绝对路径'
+                'same:比较两条路径是否相同'
+                'resolve:找到路径实际指向的位置'
+                'convert:转换 Windows、Unix 或 WSL 路径'
+                'uri:在路径与 file URI 之间转换'
+                'quote:为 shell 命令引用路径'
+                'basename:提取文件名，可移除后缀'
+                'join:把多段路径拼成一条'
+                'dirname:提取父目录'
+                'is-under:判断路径是否位于指定目录下'
+                'commonpath:找出多条路径的公共目录'
+                'change-extension:替换或删除扩展名'
+                'completion:生成 shell 补全脚本'
+                'man:查看完整手册'
             )
             global_opts=(
-                '--json[机器可读输出]'
+                '--json[输出 JSON]'
                 '(-q --quiet)'{-q,--quiet}'[只输出结果本身]'
                 '(-v --verbose)'{-v,--verbose}'[详细模式]'
                 '--no-color[禁用颜色]'
                 '--as[平台风格]:style:(auto windows unix)'
-                '(-0 --zero)'{-0,--zero}'[人类轨输出以 NUL 结尾]'
+                '(-0 --zero)'{-0,--zero}'[结果以 NUL 结尾]'
                 '--read0[stdin 批处理以 NUL 为记录终止符读取]'
                 '(-h --help)'{-h,--help}'[帮助]'
                 '(-V --version)'{-V,--version}'[版本]'
@@ -165,8 +177,14 @@ public static class CompletionScripts
 
             opts=($global_opts)
             case "$subcmd" in
+                resolve|convert|uri|quote) opts=("${(@)opts:#--as*}") ;;
+            esac
+            case "$subcmd" in
+                relative|same|join) opts=("${(@)opts:#--read0*}") ;;
+            esac
+            case "$subcmd" in
                 absolute)   opts+=('--base[基准目录]:dir:_files -/') ;;
-                relative)   opts+=('--base[相对化回退阈目录]:dir:_files -/') ;;
+                relative)   opts+=('--base[选择相对或绝对路径的基准目录]:dir:_files -/') ;;
                 same)       opts+=('--physical[物理模式]' '--ci[强制忽略大小写]') ;;
                 resolve)    opts+=('(-P --physical)'{-P,--physical}'[物理顺序]' '(-L --logical)'{-L,--logical}'[逻辑顺序]') ;;
                 convert)    opts+=('--to[目标风格]:style:(windows unix wsl)' '--preserve-case[保留盘符大小写]') ;;
@@ -178,8 +196,14 @@ public static class CompletionScripts
                 commonpath) ;; # commonpath 无专属选项
                 change-extension) opts+=('--to[新扩展名，不带点；空字符串表示删除]:ext:') ;;
                 # join 无专属选项：可变段位置参数由末行 '*:path:_files' 补全
-                completion) _values 'shell' bash zsh pwsh; return ;;
-                man)        _arguments $global_opts; return ;;
+                completion)
+                    if [[ "${words[CURRENT]}" == -* ]] || (( CURRENT > i + 1 )); then
+                        compadd -- --help -h
+                    elif (( CURRENT == i + 1 )); then
+                        _values 'shell' bash zsh pwsh
+                    fi
+                    return ;;
+                man)        compadd -- --help -h; return ;;
             esac
             _arguments $opts '*:path:_files'
         }
@@ -235,10 +259,17 @@ public static class CompletionScripts
                 break
             }
 
+            # 与帮助的适用矩阵一致：不建议会被本命令拒绝的全局选项。
+            $globalOptions = @($globalOptions | Where-Object {
+                -not ($_ -eq '--as' -and $subcommand -in @('resolve','convert','uri','quote')) -and
+                -not ($_ -eq '--read0' -and $subcommand -in @('relative','same','join'))
+            })
+            if ($subcommand -in @('completion','man')) { $globalOptions = @('--help','-h') }
+
             $candidates =
                 if ($prev -eq '--to' -and $subcommand -eq 'change-extension') { @() }
-                elseif ($prev -and $optionValues.ContainsKey($prev)) { $optionValues[$prev] }
-                elseif ($subcommand -eq 'completion') { @('bash', 'zsh', 'pwsh') }
+                elseif ($prev -and $optionValues.ContainsKey($prev) -and ($globalOptions -contains $prev -or $commandOptions[$subcommand] -contains $prev)) { $optionValues[$prev] }
+                elseif ($subcommand -eq 'completion') { if ($wordToComplete.StartsWith('-')) { $globalOptions } elseif ($tokens.Count -eq ([Array]::IndexOf($tokens, 'completion') + 1)) { @('bash', 'zsh', 'pwsh') } else { $globalOptions } }
                 elseif (-not $subcommand) { $subcommands + $globalOptions }
                 elseif ($commandOptions.ContainsKey($subcommand)) { $globalOptions + $commandOptions[$subcommand] }
                 else { $globalOptions }

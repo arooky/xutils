@@ -21,7 +21,7 @@ internal static class CompletionCommand
         // 非法 shell（cmd / fish / powershell 等）→ 解析错误 → 退出码 2（§2.4 completion）
         shellArgument.AcceptOnlyFromAmong(
             CompletionScripts.ShellBash, CompletionScripts.ShellZsh, CompletionScripts.ShellPwsh);
-        var command = new Command("completion", "补全脚本生成：输出静态补全模板到 stdout（source 或写入 shell profile 后生效）");
+        var command = new Command("completion", "生成 shell 补全脚本");
         command.Arguments.Add(shellArgument);
 
         command.SetAction(parseResult =>

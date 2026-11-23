@@ -19,13 +19,13 @@ internal static class SameCommand
         var bArgument = new Argument<string>("b") { Description = "路径 B" };
         var physicalOption = new Option<bool>("--physical")
         {
-            Description = "物理模式：触碰文件系统，比较文件真实身份（硬链接判相同）",
+            Description = "按实际文件身份比较，识别硬链接",
         };
         var ciOption = new Option<bool>("--ci")
         {
-            Description = "强制忽略大小写比较（仅词法模式有效；与 --physical 互斥）",
+            Description = "忽略大小写（不与 --physical 同用）",
         };
-        var command = new Command("same", "同一性判断：词法（默认）或 --physical 物理身份（退出码 0=相同，1=不同）");
+        var command = new Command("same", "比较两条路径是否相同");
         command.Arguments.Add(aArgument);
         command.Arguments.Add(bArgument);
         command.Options.Add(physicalOption);

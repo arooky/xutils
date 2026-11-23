@@ -344,8 +344,9 @@ public class ManCliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("pathx man > pathx.1", r.StdOut);
         Assert.Contains("pathx man | man -l -", r.StdOut);
-        Assert.Contains("不接受 --json / --as / -0 / --read0", r.StdOut);
-        Assert.Contains("退出码:", r.StdOut);
+        Assert.DoesNotContain("--json", r.StdOut);
+        Assert.Contains("--help", r.StdOut);
+        Assert.DoesNotContain("退出码:", r.StdOut);
     }
 
     /// <summary>示例即契约：`pathx man > pathx.1` 的输出即完整 roff 源（重定向内容非空且以 .TH 开头）。</summary>
@@ -361,22 +362,22 @@ public class ManCliTests
 
     /// <summary>裸调用的子命令清单含 man（命令面联动，§2.6）。</summary>
     [Fact]
-    public void RootWithoutSubcommand_ListsMan()
+    public void RootWithoutSubcommand_ProvidesHelp()
     {
         CliResult r = CliRunner.Run("");
         Assert.Equal(ExitCodes.Usage, r.Exit);
-        Assert.Contains("man", r.StdErr);
+        Assert.Contains("--help", r.StdErr);
         Assert.Contains("缺少子命令", r.StdErr);
     }
 
-    /// <summary>root --help 的退出码表含 v0.4 新增场景（man 成功输出、--read0 空流/空记录）。</summary>
+    /// <summary>root 帮助保留手册与NUL输入入口，不堆叠通用错误表。</summary>
     [Fact]
-    public void RootHelp_ExitCodeTableMentionsV4Scenarios()
+    public void RootHelp_ShowsDocumentationAndInputOptions()
     {
         CliResult r = Run("--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("man 成功输出", r.StdOut);
-        Assert.Contains("--read0 空流 0 条记录", r.StdOut);
-        Assert.Contains("--read0 空记录", r.StdOut);
+        Assert.Contains("查看完整手册", r.StdOut);
+        Assert.Contains("--read0", r.StdOut);
+        Assert.DoesNotContain("输入无效", r.StdOut);
     }
 }

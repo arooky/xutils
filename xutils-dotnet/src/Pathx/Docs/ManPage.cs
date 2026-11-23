@@ -15,14 +15,14 @@ public static class ManPage
     /// <summary>
     /// 完整 roff 源文本。.TH 行版本串与 JsonOut.ToolVersion 同源
     /// （拼接而非硬编码，ManGuardTests 断言与 --version 一致，§2.6）；
-    /// .TH 日期为设计文档的修订日（docs/tools/pathx.md 顶部「修订」字段，v0.8 为 2026-11-23），
+    /// .TH 日期为设计文档的修订日（docs/tools/pathx.md 顶部「修订」字段，v0.8 为 2026-11-24），
     /// 发版时需随之更新（man 惯例：.TH 第三参为最后一次实质修订日期）。
     /// 行尾固定为 LF：原始字符串字面量会携带源文件的行尾（本仓库为 CRLF），
     /// 而 roff 源的消费端是 Linux 的 man-db/groff（CI 导出的 pathx.1 亦在 linux runner 上冒烟），
     /// CR 会产生 ^M 伪影；输出不随源文件行尾漂移。
     /// </summary>
     public static readonly string Text =
-        ($".TH PATHX 1 \"2026-11-23\" \"pathx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+        ($".TH PATHX 1 \"2026-11-24\" \"pathx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
             .ReplaceLineEndings("\n");
 
     /// <summary>.TH 之后的正文（静态常量；roff 中 `\-` 为字面连字符转义）。</summary>
@@ -170,6 +170,7 @@ public static class ManPage
         .TP
         \fBchange\-extension\fR \fIpath\fR \fB\-\-to\fR \fIextension\fR
         替换或删除最后一个扩展名（纯词法，不访问文件系统，不做真实重命名；
+        .br
         扩展名不带点，空字符串表示删除，非空不得含 . / \e；
         只改末组件，保留前缀中的 . / .. 与重复分隔符；
         纯根与末组件 . / .. 不追加扩展；支持 stdin 批处理与 \fB\-\-read0\fR）。
@@ -219,7 +220,7 @@ public static class ManPage
         成功（含 same 判定为“相同”、isabs 判定为“绝对”、relative \-\-base 回退输出绝对路径、man 成功输出、\-\-read0 空流 0 条记录、join 拼接成功、dirname 提取成功、is\-under 判定为“是 under”、commonpath 计算出公共目录、change\-extension 替换或删除扩展名成功）。
         .TP
         .B 1
-        结果为否（same 不同；isabs 相对；relative 跨根无相对路径；is\-under 不是 under；commonpath 无公共目录）。
+        结果为否（same 不同；isabs 相对；relative 跨根无相对路径；is\-under 不是 under；commonpath 无公共目录），或标准流读写失败。
         .TP
         .B 2
         用法错误（未知子命令、缺少必需参数、非法 flag、互斥选项组合、向不适用命令传选项、非批处理传 \-\-read0、man 多余参数、join 少于 2 段或 \-\-as 非法值、dirname/is\-under \-\-as 非法值、is\-under 缺少 \-\-base、commonpath 少于 2 条、change\-extension 缺少 \-\-to）。

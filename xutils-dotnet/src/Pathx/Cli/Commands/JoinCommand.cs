@@ -30,7 +30,7 @@ internal static class JoinCommand
             Description = "要拼接的路径段（至少 2 段；根来自第一段，后段前导分隔符不重置整条路径）",
             Arity = ArgumentArity.OneOrMore,
         };
-        var command = new Command("join", "词法拼接：各段之间插入符合风格的单个分隔符后套用与 normalize 相同的规范化（不触碰文件系统）");
+        var command = new Command("join", "把多段路径拼成一条");
         command.Arguments.Add(segmentsArgument);
 
         command.SetAction(parseResult =>

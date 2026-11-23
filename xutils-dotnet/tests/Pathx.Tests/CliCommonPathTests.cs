@@ -300,7 +300,7 @@ public class CommonPathCliTests
     // ---- --help / 命令面联动 ----
 
     [Fact]
-    public void Help_ContainsExamplesAndExitTable()
+    public void Help_KeepsExamplesAndBusinessResult()
     {
         CliResult r = Run(null, "commonpath", "--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
@@ -308,26 +308,26 @@ public class CommonPathCliTests
         Assert.Contains("pathx commonpath --as windows", r.StdOut);
         Assert.Contains("pathx commonpath -", r.StdOut);
         Assert.Contains("不能当安全边界", r.StdOut);
-        Assert.Contains("退出码:", r.StdOut);
-        Assert.Contains("commonpath 计算出公共目录", r.StdOut);
-        Assert.Contains("commonpath 无公共目录", r.StdOut);
+        Assert.DoesNotContain("退出码:", r.StdOut);
+        Assert.Contains("公共目录", r.StdOut);
+        Assert.DoesNotContain("用法错误", r.StdOut);
     }
 
     [Fact]
-    public void RootHelp_ExitCodeTableMentionsCommonpath()
+    public void RootHelp_ListsCommonpathTask()
     {
         CliResult r = Run(null, "--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("commonpath 计算出公共目录", r.StdOut);
-        Assert.Contains("commonpath 无公共目录", r.StdOut);
+        Assert.Contains("公共目录", r.StdOut);
+        Assert.DoesNotContain("用法错误", r.StdOut);
     }
 
     [Fact]
-    public void RootWithoutSubcommand_ListsCommonpath()
+    public void RootWithoutSubcommand_ProvidesHelp()
     {
         CliResult r = Run("");
         Assert.Equal(ExitCodes.Usage, r.Exit);
-        Assert.Contains("commonpath", r.StdErr);
+        Assert.Contains("--help", r.StdErr);
         Assert.Contains("缺少子命令", r.StdErr);
     }
 

@@ -205,7 +205,7 @@ public class BasenameCliTests
         CliResult r = Run(null, "basename", "src/archive.tar.gz", "--strip", ".gz", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.2","command":"basename","ok":true,"result":{"input":"src/archive.tar.gz","basename":"archive.tar","suffix":".gz","stripped":true},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.3","command":"basename","ok":true,"result":{"input":"src/archive.tar.gz","basename":"archive.tar","suffix":".gz","stripped":true},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -216,7 +216,7 @@ public class BasenameCliTests
         CliResult r = Run(null, "basename", "a/b", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.2","command":"basename","ok":true,"result":{"input":"a/b","basename":"b","suffix":null,"stripped":null},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.3","command":"basename","ok":true,"result":{"input":"a/b","basename":"b","suffix":null,"stripped":null},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -227,7 +227,7 @@ public class BasenameCliTests
         CliResult r = Run(null, "basename", ".txt", "--strip", ".txt", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.2","command":"basename","ok":true,"result":{"input":".txt","basename":".txt","suffix":".txt","stripped":false},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.3","command":"basename","ok":true,"result":{"input":".txt","basename":".txt","suffix":".txt","stripped":false},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -237,7 +237,7 @@ public class BasenameCliTests
         CliResult r = Run(null, "basename", "", "--json");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.2","command":"basename","ok":false,"result":null,"error":{"code":"invalid_path","message":"path is empty"}}""" + "\n",
+            """{"tool":"pathx","version":"0.8.3","command":"basename","ok":false,"result":null,"error":{"code":"invalid_path","message":"path is empty"}}""" + "\n",
             r.StdOut);
     }
 
@@ -290,12 +290,12 @@ public class BasenameCliTests
     }
 
     [Fact]
-    public void Help_ContainsExamplesAndExitTable()
+    public void Help_KeepsExamplesAndBusinessResult()
     {
         CliResult r = Run(null, "basename", "--help");
         Assert.Equal(0, r.Exit);
         Assert.Contains("pathx basename \"src/archive.tar.gz\" --strip .gz", r.StdOut);
-        Assert.Contains("退出码:", r.StdOut);
+        Assert.DoesNotContain("退出码:", r.StdOut);
     }
 }
 
@@ -332,7 +332,7 @@ public class RelativeBaseCliTests
         CliResult r = Run(null, "relative", @"D:\proj\src", @"D:\other\lib", "--base", @"D:\proj", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.2","command":"relative","ok":true,"result":{"from":"D:\\proj\\src","to":"D:\\other\\lib","relative":"D:\\other\\lib","base":"D:\\proj","fell_back_to_absolute":true},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.3","command":"relative","ok":true,"result":{"from":"D:\\proj\\src","to":"D:\\other\\lib","relative":"D:\\other\\lib","base":"D:\\proj","fell_back_to_absolute":true},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -342,7 +342,7 @@ public class RelativeBaseCliTests
         CliResult r = Run(null, "relative", @"D:\proj\src", @"D:\proj\docs", "--base", @"D:\proj", "--json");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.2","command":"relative","ok":true,"result":{"from":"D:\\proj\\src","to":"D:\\proj\\docs","relative":"..\\docs","base":"D:\\proj","fell_back_to_absolute":false},"error":null}""" + "\n",
+            """{"tool":"pathx","version":"0.8.3","command":"relative","ok":true,"result":{"from":"D:\\proj\\src","to":"D:\\proj\\docs","relative":"..\\docs","base":"D:\\proj","fell_back_to_absolute":false},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -362,7 +362,7 @@ public class RelativeBaseCliTests
         CliResult r = Run(null, "relative", @"C:\a", @"C:\b", "--base", "", "--json");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         Assert.Equal(
-            """{"tool":"pathx","version":"0.8.2","command":"relative","ok":false,"result":null,"error":{"code":"invalid_path","message":"base path is empty"}}""" + "\n",
+            """{"tool":"pathx","version":"0.8.3","command":"relative","ok":false,"result":null,"error":{"code":"invalid_path","message":"base path is empty"}}""" + "\n",
             r.StdOut);
     }
 
@@ -506,16 +506,17 @@ public class CompletionCliTests
     {
         CliResult r = Run(null, "completion", "--help");
         Assert.Equal(0, r.Exit);
-        Assert.Contains("不接受 --json / --as / -0", r.StdOut);
+        Assert.DoesNotContain("--json", r.StdOut);
+        Assert.Contains("--help", r.StdOut);
     }
 
     /// <summary>裸调用错误消息包含 v0.3 新命令（提示清单与命令面同步）。</summary>
     [Fact]
-    public void BareInvocation_ListsNewSubcommands()
+    public void BareInvocation_ProvidesHelp()
     {
         CliResult r = Run(null);
         Assert.Equal(ExitCodes.Usage, r.Exit);
-        Assert.Contains("basename", r.StdErr);
-        Assert.Contains("completion", r.StdErr);
+        Assert.Contains("--help", r.StdErr);
+        Assert.Contains("--help", r.StdErr);
     }
 }

@@ -17,7 +17,36 @@ namespace Pathx;
 /// </summary>
 public static class Program
 {
-    public static int Main(string[] args) => Utf8StandardStreams.Run(() => Run(args));
+    public static int Main(string[] args)
+    {
+        try { return XUtils.Cli.StandardStreams.Run(() => Run(args), configureInput: true); }
+        catch (IOException)
+        {
+            // 已输出部分内容不能回滚；流失败是一般失败，不能冒称成功或输出半份JSON。
+            ReportFailure("pathx: 标准流读写失败。");
+            return ExitCodes.ResultNo;
+        }
+        catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException))
+        {
+            // 保持调用期一般失败的退出码；不把内部调用栈写入用户的结果或错误通道。
+            ReportFailure("pathx: 无法完成路径操作。");
+            return ExitCodes.ResultNo;
+        }
+    }
+
+    private static void ReportFailure(string message)
+    {
+        try
+        {
+            if (Console.IsErrorRedirected)
+            {
+                using Stream error = Console.OpenStandardError();
+                error.Write(System.Text.Encoding.UTF8.GetBytes(message + "\n"));
+            }
+            else Console.Error.WriteLine(message);
+        }
+        catch (IOException) { }
+    }
 
     /// <summary>共用解析执行入口；进程内测试保留受控 Console，不重新打开真实标准流。</summary>
     internal static int Run(string[] args)
@@ -39,6 +68,8 @@ public static class Program
             {
                 Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
             }
+            string command = parseResult.CommandResult.Command is RootCommand ? "" : parseResult.CommandResult.Command.Name + " ";
+            Console.Error.WriteLine($"用 pathx {command}--help 查看参数与例子。");
             return ExitCodes.Usage;
         }
         // 全局选项组合校验（-0×--json 互斥、--read0 仅批处理）统一在解析层完成（§2.1/§2.6）
@@ -46,7 +77,8 @@ public static class Program
         {
             return usageExit;
         }
-        return parseResult.Invoke();
+        // 流异常必须由最外层统一处理。默认处理器会先输出英文调用栈并继续释放时再次失败。
+        return parseResult.Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
     }
 
     /// <summary>装配完整命令树（供 Main 与命令面守护测试 CompletionGuardTests 共用）。</summary>
@@ -54,7 +86,7 @@ public static class Program
 
     private static RootCommand BuildRootCommand(out GlobalOptions globals)
     {
-        var root = new RootCommand("pathx — 对路径字符串做纯词法的解释、比较与转换（默认不触碰文件系统）");
+        var root = new RootCommand("整理路径、拆分文件名、比较或转换路径。默认不访问文件系统。");
         globals = GlobalOptions.AttachTo(root);
 
         // 新增子命令的维护约定（联动修改面，缺一项即出现行为、文档与守护测试不一致）：
@@ -93,17 +125,18 @@ public static class Program
                 root.Options.RemoveAt(i);
             }
         }
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description = "查看版本" });
 
-        // --help：默认帮助后追加示例与退出码表（conventions §1.3 / §2）
+        // --help：默认帮助后追加示例与必要的业务结果说明（conventions §1.3 / §2）
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Action = new PathxHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Description = "查看用法和示例";
+        helpOption.Action = new PathxHelpAction((HelpAction)helpOption.Action!, root);
 
         // 裸调用（无子命令）视为用法错误 → 2
         root.SetAction(parseResult =>
         {
             Console.Error.WriteLine(
-                "pathx: 缺少子命令（normalize / absolute / relative / split / isabs / same / resolve / convert / uri / quote / basename / join / dirname / is-under / commonpath / change-extension / completion / man），用 --help 查看用法");
+                "pathx: 缺少子命令；例如 pathx normalize ./a/../b；用 --help 按任务选择操作");
             return ExitCodes.Usage;
         });
 

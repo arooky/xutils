@@ -23,7 +23,7 @@ internal static class QuoteCommand
         };
         var shellOption = new Option<string>("--shell")
         {
-            Description = "目标 shell（默认 auto：按 PSModulePath / SHELL 环境线索探测，再按平台回退）",
+            Description = "目标 shell（默认自动识别）",
             DefaultValueFactory = _ => PathQuote.Auto,
             HelpName = "auto|bash|powershell|cmd",
         };
@@ -33,7 +33,7 @@ internal static class QuoteCommand
         {
             Description = "仅转义特殊字符、不加外层引号（bash / powershell 有效；cmd 下不支持）",
         };
-        var command = new Command("quote", "shell 引用：输出可安全粘贴到目标 shell 的引用/转义形式（不修改路径内容）");
+        var command = new Command("quote", "为 shell 命令引用路径");
         command.Arguments.Add(pathArgument);
         command.Options.Add(shellOption);
         command.Options.Add(rawOption);

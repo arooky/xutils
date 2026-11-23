@@ -20,7 +20,7 @@ internal static class DirnameCommand
         {
             Description = "要提取父目录的路径；使用 - 从 stdin 逐行读入",
         };
-        var command = new Command("dirname", "父目录提取：从路径中取最后一个组件之前的部分（纯词法，不访问文件系统）");
+        var command = new Command("dirname", "提取父目录");
         command.Arguments.Add(pathArgument);
 
         command.SetAction(parseResult =>

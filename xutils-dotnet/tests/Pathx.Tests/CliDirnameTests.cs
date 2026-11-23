@@ -287,11 +287,11 @@ public class DirnameCliTests
     // ---- --help ----
 
     [Fact]
-    public void Help_ContainsExamplesAndExitTable()
+    public void Help_KeepsExamplesAndBusinessResult()
     {
         CliResult r = Run(null, "dirname", "--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("pathx dirname a/b/c.txt", r.StdOut);
-        Assert.Contains("退出码:", r.StdOut);
+        Assert.DoesNotContain("退出码:", r.StdOut);
     }
 }

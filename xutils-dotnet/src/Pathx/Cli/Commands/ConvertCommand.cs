@@ -31,7 +31,7 @@ internal static class ConvertCommand
         {
             Description = "保留盘符原大小写（--to wsl 不转小写 / --to windows 不转大写；对 --to unix 无效果）",
         };
-        var command = new Command("convert", "格式转换：windows / unix / wsl 三种风格互转（纯词法，先规范化再转换）");
+        var command = new Command("convert", "转换 Windows、Unix 或 WSL 路径");
         command.Arguments.Add(pathArgument);
         command.Options.Add(toOption);
         command.Options.Add(preserveCaseOption);
