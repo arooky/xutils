@@ -1,4 +1,4 @@
-// 写入先落在 iostream 小缓冲，再由真实 OS 文件限额使 close 刷新失败。
+// 通过真实 OS 文件限额拒绝写入；刷新与关闭失败另由测试专属系统调用包装覆盖。
 // 仅限制 fork 子进程；父进程与当前用户环境不变。此处不是故障注入。
 #include "core/fsx.hpp"
 #include <doctest/doctest.h>
@@ -13,7 +13,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-TEST_CASE("atomic_write 和 backup 关闭刷新失败保留原目标并清理本次临时文件") {
+TEST_CASE("atomic_write 和 backup 真实文件限额写入失败保留原目标并清理本次临时文件") {
     const auto dir = std::filesystem::temp_directory_path() /
                      ("encx-close-" + std::to_string(::getpid()));
     REQUIRE(std::filesystem::create_directory(dir));

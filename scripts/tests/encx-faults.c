@@ -27,3 +27,10 @@ ssize_t read(int fd, void *buffer, size_t count) {
     ssize_t (*real_read)(int, void *, size_t) = dlsym(RTLD_NEXT, "read");
     return real_read(fd, buffer, count);
 }
+
+int renameat(int fromfd, const char *from, int tofd, const char *to) {
+    const char *target = getenv("ENCX_TEST_RENAME_DEST");
+    if (target && strcmp(target, to) == 0) { errno = EACCES; return -1; }
+    int (*real_renameat)(int, const char *, int, const char *) = dlsym(RTLD_NEXT, "renameat");
+    return real_renameat(fromfd, from, tofd, to);
+}

@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef ENCX_VERSION
-#define ENCX_VERSION "0.11.1"
+#error "ENCX_VERSION 必须由 CMake 构建版本注入"
 #endif
 
 namespace encx {

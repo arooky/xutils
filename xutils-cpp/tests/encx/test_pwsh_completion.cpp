@@ -238,7 +238,7 @@ TEST_CASE("pwsh 路径补全按单个字面参数插入") {
     CHECK(zsh.find("compdef _encx encx") != std::string::npos);
     CHECK(zsh.find("setopt extendedglob") != std::string::npos);
     CHECK(man.find("Quote-EncxLiteral") == std::string::npos);
-    CHECK(man.find("encx 0.11.1") != std::string::npos);
+    CHECK(man.find("encx 0.11.2") != std::string::npos);
     CHECK(man.find('\r') == std::string::npos);
 
     const std::filesystem::path script = std::filesystem::path(ENCX_REPO_ROOT) / "xutils-cpp" / "tests" / "encx" /

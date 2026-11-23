@@ -9,6 +9,7 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <bcrypt.h>
 #endif
 
 #include <algorithm>
@@ -432,48 +433,141 @@ ReadResult read_stdin_bytes() {
 
 bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, std::string& err) {
     const auto dest = utf8_to_path(dest_utf8);
-    auto tmp = dest;
-    tmp += ".encx.tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        if (!out) {
-            err = "无法写入临时文件：" + path_to_utf8(tmp);
-            return false;
-        }
-        if (!bytes.empty() &&
-            !out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
-            err = "写入失败：" + path_to_utf8(tmp);
-            out.close();
-            std::error_code ec;
-            std::filesystem::remove(tmp, ec);
-            return false;
-        }
-        // 小写入可能仍在缓冲中；close 的刷新失败也必须在替换目标前处理。
-        out.close();
-        if (!out) {
-            err = "关闭临时文件失败：" + path_to_utf8(tmp);
-            std::error_code ec;
-            std::filesystem::remove(tmp, ec);
-            return false;
-        }
-    }
+    auto parent = dest.parent_path();
+    if (parent.empty()) parent = ".";
+    std::filesystem::path tmp;
+    // 只在系统确认独占创建成功之后取得清理权；碰撞文件（包括链接）完全不打开。
+    // 不使用目标名称作前缀，避免合法长文件名因增加后缀而不可写。
 #ifdef _WIN32
-    if (!MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+    WinHandle file;
+    for (int attempt = 0; attempt < 128; ++attempt) {
+        unsigned char random[16];
+        if (BCryptGenRandom(nullptr, random, sizeof(random), BCRYPT_USE_SYSTEM_PREFERRED_RNG) < 0) break;
+        std::wstring name = L".encx.tmp.";
+        constexpr wchar_t hex[] = L"0123456789abcdef";
+        for (const auto c : random) { name += hex[c >> 4]; name += hex[c & 15]; }
+        tmp = parent / name;
+        file.handle = CreateFileW(tmp.c_str(), GENERIC_WRITE | DELETE,
+                                  0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (file.handle != INVALID_HANDLE_VALUE) break;
+        if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS) break;
+    }
+    if (file.handle == INVALID_HANDLE_VALUE) {
+        err = "无法独占创建临时文件：" + std::string(dest_utf8);
+        return false;
+    }
+    // 守护句柄继续固定本次创建的对象；关闭写句柄后也不再按临时路径重开。
+    WinHandle guard;
+    if (!DuplicateHandle(GetCurrentProcess(), file.handle, GetCurrentProcess(), &guard.handle,
+                         0, FALSE, DUPLICATE_SAME_ACCESS)) {
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        SetFileInformationByHandle(file.handle, FileDispositionInfo, &disposition, sizeof(disposition));
+        err = "无法固定临时文件句柄：" + std::string(dest_utf8);
+        return false;
+    }
+    auto cleanup = [&] {
+        FILE_DISPOSITION_INFO disposition{TRUE};
+        SetFileInformationByHandle(guard.handle, FileDispositionInfo, &disposition, sizeof(disposition));
+    };
+    bool written = true;
+    std::size_t offset = 0;
+    while (offset < bytes.size()) {
+        const auto count = static_cast<DWORD>(std::min<std::size_t>(bytes.size() - offset, 1u << 20));
+        DWORD actual = 0;
+        if (!WriteFile(file.handle, bytes.data() + offset, count, &actual, nullptr) || actual == 0) {
+            written = false; break;
+        }
+        offset += actual;
+    }
+    if (written && !FlushFileBuffers(file.handle)) written = false;
+    const HANDLE closing = file.handle;
+    file.handle = INVALID_HANDLE_VALUE;
+    const bool closed = CloseHandle(closing) != 0;
+    if (!written || !closed) {
+        err = !written ? "写入或刷新临时文件失败：" : "关闭临时文件失败：";
+        err += std::string(dest_utf8);
+        cleanup();
+        return false;
+    }
+    std::error_code absolute_error;
+    const auto target = std::filesystem::absolute(dest, absolute_error).wstring();
+    const auto name_bytes = target.size() * sizeof(wchar_t);
+    std::vector<std::byte> rename_storage(sizeof(FILE_RENAME_INFO) + name_bytes);
+    auto* rename_info = reinterpret_cast<FILE_RENAME_INFO*>(rename_storage.data());
+    rename_info->ReplaceIfExists = TRUE;
+    rename_info->RootDirectory = nullptr;
+    rename_info->FileNameLength = static_cast<DWORD>(name_bytes);
+    std::copy(target.begin(), target.end(), rename_info->FileName);
+    if (absolute_error || !SetFileInformationByHandle(guard.handle, FileRenameInfo, rename_info,
+                                                     static_cast<DWORD>(rename_storage.size()))) {
+        const auto system_error = absolute_error ? static_cast<DWORD>(absolute_error.value()) : GetLastError();
         err = "无法替换目标文件：" + std::string(dest_utf8);
-        std::error_code ec;
-        std::filesystem::remove(tmp, ec);
+        err += "（系统错误 " + std::to_string(system_error) + "）";
+        cleanup();
         return false;
     }
 #else
-    std::error_code ec;
-    std::filesystem::rename(tmp, dest, ec);
-    if (ec) {
-        // rename 失败必须保留原目标（含已有空目录）。不得先删除目标再重试。
-        err = "无法替换目标文件：" + std::string(dest_utf8);
-        std::error_code rm_ec;
-        std::filesystem::remove(tmp, rm_ec);
+    auto pattern = (parent / ".encx.tmp.XXXXXX").string();
+    // 私有目录阻止其它用户在关闭文件后替换 payload；提交和清理都通过固定的 dirfd。
+    if (::mkdtemp(pattern.data()) == nullptr) {
+        err = "无法独占创建临时目录：" + std::string(dest_utf8);
         return false;
     }
+    tmp = pattern;
+    PosixFd directory;
+    directory.fd = ::open(tmp.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+    if (directory.fd < 0) {
+        ::rmdir(tmp.c_str());
+        err = "无法打开临时目录：" + std::string(dest_utf8);
+        return false;
+    }
+    bool owns_payload = false;
+    auto cleanup = [&] {
+        if (owns_payload) ::unlinkat(directory.fd, "payload", 0);
+        ::rmdir(tmp.c_str());
+    };
+    PosixFd file;
+    file.fd = ::openat(directory.fd, "payload", O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0666);
+    if (file.fd < 0) {
+        cleanup();
+        err = "无法独占创建临时文件：" + std::string(dest_utf8);
+        return false;
+    }
+    owns_payload = true;
+    struct stat original{};
+    if (::stat(dest.c_str(), &original) == 0 && S_ISREG(original.st_mode) &&
+        ::fchmod(file.fd, original.st_mode & 0777) != 0) {
+        cleanup();
+        err = "无法保留目标权限：" + std::string(dest_utf8);
+        return false;
+    }
+    bool written = ::fcntl(file.fd, F_SETFD, FD_CLOEXEC) != -1;
+    std::size_t offset = 0;
+    while (written && offset < bytes.size()) {
+        const auto count = std::min<std::size_t>(bytes.size() - offset, 1u << 20);
+        const auto actual = ::write(file.fd, bytes.data() + offset, count);
+        if (actual < 0 && errno == EINTR) continue;
+        if (actual <= 0) { written = false; break; }
+        offset += static_cast<std::size_t>(actual);
+    }
+    if (written && ::fsync(file.fd) != 0) written = false;
+    const int closing = file.fd;
+    file.fd = -1;
+    // close 返回 EINTR 时也不重试：Linux 可能已释放 fd，重试可能关闭其它线程的新 fd。
+    const bool closed = ::close(closing) == 0;
+    if (!written || !closed) {
+        err = !written ? "写入或刷新临时文件失败：" : "关闭临时文件失败：";
+        err += std::string(dest_utf8);
+        cleanup();
+        return false;
+    }
+    if (::renameat(directory.fd, "payload", AT_FDCWD, dest.c_str()) != 0) {
+        // rename 失败必须保留原目标（含已有空目录）。不得先删除目标再重试。
+        err = "无法替换目标文件：" + std::string(dest_utf8);
+        cleanup();
+        return false;
+    }
+    ::rmdir(tmp.c_str());
 #endif
     return true;
 }

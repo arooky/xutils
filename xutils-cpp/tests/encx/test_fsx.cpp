@@ -2,6 +2,8 @@
 
 #include <doctest/doctest.h>
 
+#include <atomic>
+#include <thread>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -323,4 +325,84 @@ TEST_CASE("read_all_bytes 对 FIFO 在打开前返回 io_error，目录内 FIFO 
     CHECK(via_link.bytes.empty());
 }
 
+#endif
+
+TEST_CASE("固定旁侧文件和硬链接碰撞不截断，独占临时文件并发写入不混合") {
+    OwnedTempDir dir;
+    const auto dest = dir.path / "target.txt";
+    auto side = dest; side += ".encx.tmp";
+    { std::ofstream out(side); out << "KEEP-SIDECAR"; }
+    const auto protected_file = dir.path / "protected";
+    { std::ofstream out(protected_file); out << "KEEP-LINK-TARGET"; }
+    const auto linked_dest = dir.path / "linked.txt";
+    auto linked_side = linked_dest; linked_side += ".encx.tmp";
+    std::filesystem::create_hard_link(protected_file, linked_side);
+    std::string err;
+    CHECK(encx::core::atomic_write(encx::core::path_to_utf8(dest), bytes_of("NEW"), err));
+    CHECK(read_file_bytes(side) == bytes_of("KEEP-SIDECAR"));
+    CHECK(encx::core::atomic_write(encx::core::path_to_utf8(linked_dest), bytes_of("NEW"), err));
+    CHECK(read_file_bytes(protected_file) == bytes_of("KEEP-LINK-TARGET"));
+    CHECK(read_file_bytes(linked_side) == bytes_of("KEEP-LINK-TARGET"));
+    std::vector<std::thread> writers;
+    std::atomic<int> successes{0};
+    for (int i = 0; i < 12; ++i) {
+        writers.emplace_back([&, i] {
+            const std::vector<std::byte> body(128 * 1024, static_cast<std::byte>('A' + i));
+            std::string error;
+            if (encx::core::atomic_write(encx::core::path_to_utf8(dest), body, error)) ++successes;
+        });
+    }
+    for (auto& writer : writers) writer.join();
+    CHECK(successes > 0); // Windows 可能因目标并发替换的短暂共享冲突而返回失败。
+    const auto result = read_file_bytes(dest);
+    REQUIRE(result.size() == 128 * 1024);
+    for (const auto c : result) REQUIRE(c == result.front());
+    CHECK(read_file_bytes(side) == bytes_of("KEEP-SIDECAR"));
+    for (const auto& entry : std::filesystem::directory_iterator(dir.path))
+        CHECK_FALSE(entry.path().filename().string().starts_with(".encx.tmp."));
+}
+
+#ifndef _WIN32
+TEST_CASE("临时路径符号链接不跟随，目标链接只替换链接本身") {
+    OwnedTempDir dir;
+    const auto protected_file = dir.path / "protected";
+    { std::ofstream out(protected_file); out << "KEEP"; }
+    const auto dest = dir.path / "target";
+    auto side = dest; side += ".encx.tmp";
+    std::filesystem::create_symlink(protected_file, side);
+    std::filesystem::create_symlink(protected_file, dest);
+    std::string err;
+    CHECK(encx::core::atomic_write(encx::core::path_to_utf8(dest), bytes_of("NEW"), err));
+    CHECK(std::filesystem::is_symlink(side));
+    CHECK_FALSE(std::filesystem::is_symlink(dest));
+    CHECK(read_file_bytes(dest) == bytes_of("NEW"));
+    CHECK(read_file_bytes(protected_file) == bytes_of("KEEP"));
+}
+#endif
+
+#ifndef _WIN32
+TEST_CASE("替换保留目标权限位，新建采用普通文件默认权限且不修改全局umask") {
+    OwnedTempDir dir;
+    std::string error;
+    for (const mode_t mode : {0644, 0755, 0600}) {
+        const auto dest = dir.path / ("mode-" + std::to_string(mode));
+        { std::ofstream out(dest); out << "ORIGINAL"; }
+        REQUIRE(::chmod(dest.c_str(), mode) == 0);
+        REQUIRE(encx::core::atomic_write(encx::core::path_to_utf8(dest), bytes_of("NEW"), error));
+        struct stat result{};
+        REQUIRE(::stat(dest.c_str(), &result) == 0);
+        CHECK((result.st_mode & 0777) == mode);
+    }
+    // 以同一目录中普通 open 的权限为参照，不通过读取/改写 umask 制造线程竞态。
+    const auto reference = dir.path / "reference";
+    const int reference_fd = ::open(reference.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0666);
+    REQUIRE(reference_fd >= 0);
+    ::close(reference_fd);
+    const auto fresh = dir.path / "fresh";
+    REQUIRE(encx::core::atomic_write(encx::core::path_to_utf8(fresh), bytes_of("NEW"), error));
+    struct stat reference_stat{}, fresh_stat{};
+    REQUIRE(::stat(reference.c_str(), &reference_stat) == 0);
+    REQUIRE(::stat(fresh.c_str(), &fresh_stat) == 0);
+    CHECK((reference_stat.st_mode & 0777) == (fresh_stat.st_mode & 0777));
+}
 #endif
