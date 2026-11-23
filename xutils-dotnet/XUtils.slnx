@@ -1,4 +1,7 @@
 <Solution>
+  <Folder Name="/shared/">
+    <Project Path="shared/XUtils.Cli/XUtils.Cli.csproj" />
+  </Folder>
   <Folder Name="/src/">
     <Project Path="src/Pathx/Pathx.csproj" />
     <Project Path="src/Whichx/Whichx.csproj" />
@@ -26,5 +29,6 @@
     <Project Path="tests/Gitwhy.Tests/Gitwhy.Tests.csproj" />
     <Project Path="tests/Envx.Tests/Envx.Tests.csproj" />
     <Project Path="tests/Runx.Tests/Runx.Tests.csproj" />
+    <Project Path="tests/XUtils.Cli.Tests/XUtils.Cli.Tests.csproj" />
   </Folder>
 </Solution>

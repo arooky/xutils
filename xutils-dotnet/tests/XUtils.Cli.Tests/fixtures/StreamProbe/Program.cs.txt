@@ -1,0 +1,41 @@
+using XUtils.Cli;
+
+if(args.Contains("--version")) {Console.WriteLine("stream-probe workflow");return 0;}
+
+try
+{
+
+if(args.Contains("--restore-check"))
+{
+    var original=Console.Out;
+    using(StandardStreams.Open()) Console.WriteLine("中文结果😀");
+    if(!ReferenceEquals(original,Console.Out)) return 1;
+    Console.WriteLine("AFTER");return 0;
+}
+if(args.Contains("--async"))
+    return await StandardStreams.RunAsync(async ()=>
+    {await Task.Yield();Console.WriteLine("中文结果😀");return 0;},configureInput:true);
+return StandardStreams.Run(()=>
+{
+    if(args.Contains("--raw"))
+    {
+        using var stream=Console.OpenStandardOutput();stream.Write(new byte[]{0,255,13,10,0,128});return 0;
+    }
+    if(args.Contains("--echo"))
+    {
+        string? line;while((line=Console.In.ReadLine()) is not null) Console.WriteLine(line);return 0;
+    }
+    if(args.Contains("--read0"))
+    {
+        int value;while((value=Console.In.Read())!=-1) Console.Write((char)value);return 0;
+    }
+    if(args.Contains("--error")) {Console.Error.WriteLine("中文错误😀");return 2;}
+    Console.WriteLine("中文结果😀");return 0;
+},configureInput:true);
+
+}
+catch(IOException)
+{
+    byte[] error=System.Text.Encoding.UTF8.GetBytes("stream-error\n");
+    using var output=Console.OpenStandardError();output.Write(error);return 1;
+}

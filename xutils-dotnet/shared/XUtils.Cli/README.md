@@ -1,0 +1,15 @@
+# XUtils.Cli 标准文本流
+
+此目录只统一已重复的标准流行为，不提供命令框架、JSON模型、解析器或产品版本。
+
+`StandardStreams.Open(configureInput: false)` 返回可释放作用域；`Run` / `RunAsync` 在同步或异步操作期间维持该作用域。默认只替换输出，输入必须显式请求才替换。调用方继续负责自己的CLI错误映射和取消策略。
+
+- stdout/stderr 各自检测系统句柄：Windows真实控制台使用WriteConsoleW，不依赖代码页；其他文本输出使用无BOM UTF-8。
+- 重定向输出采用FileStream与非拥有SafeFileHandle，保留断管等真实I/O失败。释放包装不会关闭宿主标准句柄；原Console reader/writer在finally恢复，flush失败也恢复。
+- 显式输入模式：Windows真实控制台用ReadConsoleW；管道/文件/Unix按既有无BOM UTF-8字节输入读取。控制台行首Ctrl+Z为EOF，重定向中的Ctrl+Z/NUL/换行按内容保留。不调用SetConsoleCP、SetConsoleOutputCP、SetConsoleMode，不捕获或改写Ctrl+C。
+- Unicode writer保持跨Write(char)与主动16KiB分块的代理对，处理部分写入和无进展错误；系统若在代理对中间部分返回则显式失败，不把孤低代理项再次提交；异常不会变为成功/EOF。
+- 原始二进制必须继续绕过Console.Out，使用各工具已有字节通道。Runx原始导出及其断管语义不能机械替换成Unicode或文本转码。
+
+已冻结门禁包括真实ReadConsoleOutputW字符观察与正负控制、真实CONIN$键盘事件（关闭回显防假阳性）、EOF/Ctrl+C、混合重定向、UTF-8与raw字节、已关闭管道、句柄/Console恢复，以及Windows/Linux Native AOT合成Probe。屏幕API不能完整反映非BMP字体/glyph；UTF-16调用序列及字节流单独严格验证。
+
+系统API依据：[WriteConsole](https://learn.microsoft.com/en-us/windows/console/writeconsole)、[ReadConsole](https://learn.microsoft.com/en-us/windows/console/readconsole)、[GetConsoleMode](https://learn.microsoft.com/en-us/windows/console/getconsolemode)。WriteConsoleInputW只用于私有测试注入，不进入产品输入实现。
