@@ -43,6 +43,50 @@ void dump(std::ostream& out, const nlohmann::json& body) {
     out << body.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
 }
 
+// 逐项格式化同一报告模型，不再次创建与输入规模等大的JSON数组。
+std::string json_text(const nlohmann::json& value) {
+    return value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+template<class WriteArrays>
+void dump_result(std::ostream& out, std::string_view command, bool ok, const std::optional<ErrorInfo>& error,
+                 const nlohmann::json& metadata, WriteArrays write_arrays) {
+    const auto body = envelope(command, ok, nullptr, error);
+    out << '{';
+    bool field = false;
+    for (const auto& [name, value] : body.items()) {
+        if (field) out << ',';
+        field = true; out << json_text(name) << ':';
+        if (name != "result") { out << json_text(value); continue; }
+        out << '{';
+        bool property = false;
+        for (const auto& [key, scalar] : metadata.items()) {
+            if (property) out << ',';
+            property = true; out << json_text(key) << ':' << json_text(scalar);
+        }
+        if (property) out << ',';
+        write_arrays();
+        out << '}';
+    }
+    out << "}\n";
+}
+template<class Rows, class Encode>
+void json_array(std::ostream& out, std::string_view name, const Rows& rows, Encode encode) {
+    out << json_text(name) << ":[";
+    bool item = false;
+    for (const auto& row : rows) {
+        if (item) out << ',';
+        item = true; out << json_text(encode(row));
+    }
+    out << ']';
+}
+template<class Rows, class Encode>
+void dump_files(std::ostream& out, std::string_view command, bool ok, const std::optional<ErrorInfo>& error,
+                const nlohmann::json& metadata, const Rows& rows, Encode encode) {
+    dump_result(out, command, ok, error, metadata, [&] { json_array(out, "files", rows, encode); });
+}
+nlohmann::json skip_json(const ManifestSkipJson& error) {
+    return {{"path", error.path}, {"code", error.code}, {"message", error.message}};
+}
 bool stdout_tty() {
 #ifdef _WIN32
     return _isatty(_fileno(stdout)) != 0;
@@ -93,37 +137,22 @@ void write_error_envelope(std::ostream& out, std::string_view command, std::stri
 
 void write_hash(std::ostream& out, std::ostream& err, const HashReport& report, const RenderOptions& opts) {
     if (report.suppress_result) {
-        if (opts.json) {
-            dump(out, envelope("hash", false, nullptr, report.error));
-        } else if (report.error) {
-            err << "hashx: " << report.error->message << '\n';
-        }
+        if (opts.json) dump(out, envelope("hash", false, nullptr, report.error));
+        else if (report.error) err << "hashx: " << report.error->message << '\n';
         return;
     }
     if (opts.json) {
-        nlohmann::json result;
-        result["algorithm"] = report.algorithm;
-        result["files"] = nlohmann::json::array();
-        for (const auto& f : report.files) {
-            result["files"].push_back(file_entry_json(f));
-        }
-        dump(out, envelope("hash", report.exit_code == 0, result, report.error));
+        dump_files(out, "hash", report.exit_code == 0, report.error,
+                   nlohmann::json{{"algorithm", report.algorithm}}, report.files, file_entry_json);
         return;
     }
-    for (const auto& f : report.files) {
-        if (!f.ok) {
-            err << "hashx: " << (f.error ? f.error->message : "失败") << '\n';
-            continue;
-        }
-        if (opts.quiet) {
-            out << *f.hash << '\n';
-        } else {
-            out << *f.hash << "  " << f.path << '\n';
-        }
+    for (const auto& row : report.files) {
+        if (!row.ok) { err << "hashx: " << (row.error ? row.error->message : "读取失败") << '\n'; continue; }
+        out << *row.hash;
+        if (!opts.quiet) out << "  " << row.path;
+        out << '\n';
     }
-    (void)err;
 }
-
 void write_compare(std::ostream& out, std::ostream& err, const CompareReport& report, const RenderOptions& opts) {
     auto side_json = [](const CompareSide& s) {
         nlohmann::json j{{"path", s.path}, {"size", s.size}};
@@ -168,25 +197,16 @@ void write_compare(std::ostream& out, std::ostream& err, const CompareReport& re
 
 void write_manifest(std::ostream& out, std::ostream& err, const ManifestReport& report, const RenderOptions& opts) {
     if (opts.json) {
-        nlohmann::json result = nullptr;
-        if (report.exit_code != 2 && report.exit_code != 3 && report.exit_code != 4 && report.exit_code != 5) {
-            result = nlohmann::json{
-                {"schema", report.schema},
-                {"algorithm", report.algorithm},
-                {"root", report.root},
-                {"file_count", static_cast<int>(report.files.size())},
-                {"files", nlohmann::json::array()},
-                {"errors", nlohmann::json::array()},
-            };
-            for (const auto& f : report.files) {
-                result["files"].push_back({{"path", f.path}, {"size", f.size}, {"hash", f.hash}});
-            }
-            for (const auto& e : report.errors) {
-                result["errors"].push_back({{"path", e.path}, {"code", e.code}, {"message", e.message}});
-            }
+        if (report.exit_code == 2 || report.exit_code == 3 || report.exit_code == 4 || report.exit_code == 5) {
+            dump(out, envelope("manifest", false, nullptr, report.error)); return;
         }
-        dump(out, envelope("manifest", report.exit_code == 0, result, report.error));
-        return;
+        const nlohmann::json metadata{{"schema", report.schema}, {"algorithm", report.algorithm}, {"root", report.root},
+                                      {"file_count", report.files.size()}};
+        dump_result(out, "manifest", report.exit_code == 0, report.error, metadata, [&] {
+            json_array(out, "files", report.files, [](const ManifestFileJson& row) {
+                return nlohmann::json{{"path", row.path}, {"size", row.size}, {"hash", row.hash}}; });
+            out << ','; json_array(out, "errors", report.errors, skip_json);
+        });        return;
     }
     if (report.exit_code == 4 || report.exit_code == 5 || report.exit_code == 3 || report.exit_code == 2) {
         if (report.error) {
@@ -209,29 +229,17 @@ void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& repo
     const bool null_result = report.suppress_result || report.exit_code == 2 || report.exit_code == 3 ||
                              report.exit_code == 4 || report.exit_code == 5;
     if (opts.json) {
-        nlohmann::json result = nullptr;
-        if (!null_result) {
-            result = {
-                {"algorithm", report.algorithm},
-                {"manifest", report.manifest},
-                {"root", report.root},
-                {"checked", report.checked},
-                {"matched", report.matched},
-                {"mismatched", report.mismatched},
-                {"missing", report.missing},
-                {"errored", report.errored},
-                {"extra", report.extra},
-                {"files", nlohmann::json::array()},
-            };
-            for (const auto& f : report.files) {
-                nlohmann::json row{{"path", f.path}, {"status", f.status}};
-                row["expected"] = f.expected ? nlohmann::json(*f.expected) : nlohmann::json(nullptr);
-                row["actual"] = f.actual ? nlohmann::json(*f.actual) : nlohmann::json(nullptr);
-                row["error"] = f.error ? error_json(*f.error) : nlohmann::json(nullptr);
-                result["files"].push_back(std::move(row));
-            }
-        }
-        dump(out, envelope("verify", report.exit_code == 0, result, report.error));
+        if (null_result) { dump(out, envelope("verify", false, nullptr, report.error)); return; }
+        const nlohmann::json metadata{{"algorithm", report.algorithm}, {"manifest", report.manifest}, {"root", report.root},
+            {"checked", report.checked}, {"matched", report.matched}, {"mismatched", report.mismatched},
+            {"missing", report.missing}, {"errored", report.errored}, {"extra", report.extra}};
+        dump_files(out, "verify", report.exit_code == 0, report.error, metadata, report.files,
+                   [](const VerifyFileJson& row) {
+                       return nlohmann::json{{"path", row.path}, {"status", row.status},
+                           {"expected", row.expected ? nlohmann::json(*row.expected) : nlohmann::json(nullptr)},
+                           {"actual", row.actual ? nlohmann::json(*row.actual) : nlohmann::json(nullptr)},
+                           {"error", row.error ? error_json(*row.error) : nlohmann::json(nullptr)}};
+                   });
         return;
     }
     if (null_result) {
@@ -272,42 +280,36 @@ void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& repo
 
 void write_duplicates(std::ostream& out, std::ostream& err, const DuplicatesReport& report, const RenderOptions& opts) {
     if (opts.json) {
-        nlohmann::json result = nullptr;
-        if (report.exit_code != 2 && report.exit_code != 3 && report.exit_code != 4 && report.exit_code != 5) {
-            result = nlohmann::json{
-                {"algorithm", report.algorithm},
-                {"root", report.root},
-                {"quick", report.quick},
-                {"group_count", static_cast<int>(report.groups.size())},
-                {"groups", nlohmann::json::array()},
-                {"errors", nlohmann::json::array()},
-            };
-            for (const auto& g : report.groups) {
-                result["groups"].push_back({{"hash", g.hash}, {"paths", g.paths}});
-            }
-            for (const auto& e : report.errors) {
-                result["errors"].push_back({{"path", e.path}, {"code", e.code}, {"message", e.message}});
-            }
+        if (report.exit_code == 2 || report.exit_code == 3 || report.exit_code == 4 || report.exit_code == 5) {
+            dump(out, envelope("duplicates", false, nullptr, report.error)); return;
         }
-        dump(out, envelope("duplicates", report.exit_code == 0, result, report.error));
+        const nlohmann::json metadata{{"algorithm", report.algorithm}, {"root", report.root}, {"quick", report.quick},
+                                      {"group_count", report.groups.size()}};
+        dump_result(out, "duplicates", report.exit_code == 0, report.error, metadata, [&] {
+            out << "\"groups\":[";
+            bool emitted = false;
+            for (const auto& group : report.groups) {
+                if (emitted) out << ',';
+                emitted = true;
+                out << "{\"hash\":" << json_text(group.hash) << ',';
+                json_array(out, "paths", group.paths, [](const std::string& path) { return nlohmann::json(path); });
+                out << '}';
+            }
+            out << "],"; json_array(out, "errors", report.errors, skip_json);
+        });
         return;
-    }
-    if (report.exit_code == 4 || report.exit_code == 5 || report.exit_code == 3 || report.exit_code == 2) {
+    }    if (report.exit_code == 4 || report.exit_code == 5 || report.exit_code == 3 || report.exit_code == 2) {
         if (report.error) {
             err << "hashx: " << report.error->message << '\n';
         }
         return;
     }
-    for (std::size_t i = 0; i < report.groups.size(); ++i) {
-        if (i > 0) {
-            out << '\n';
-        }
-        out << report.groups[i].hash << '\n';
-        for (const auto& p : report.groups[i].paths) {
-            out << p << '\n';
-        }
-    }
-    for (const auto& e : report.errors) {
+    bool first = true;
+    for (const auto& group : report.groups) {
+        if (!first) out << '\n';
+        first = false; out << group.hash << '\n';
+        for (const auto& path : group.paths) out << path << '\n';
+    }    for (const auto& e : report.errors) {
         err << "hashx: " << e.message << '\n';
     }
     if (!opts.quiet && opts.verbose > 0) {
@@ -318,36 +320,27 @@ void write_duplicates(std::ostream& out, std::ostream& err, const DuplicatesRepo
 
 void write_diff(std::ostream& out, std::ostream& err, const DiffReport& report, const RenderOptions& opts) {
     if (opts.json) {
-        nlohmann::json result = nullptr;
-        if (report.exit_code != 2 && report.exit_code != 3 && report.exit_code != 4 && report.exit_code != 5) {
-            result = nlohmann::json{
-                {"algorithm", report.algorithm},
-                {"left", report.left},
-                {"right", report.right},
-                {"added", report.added},
-                {"removed", report.removed},
-                {"changed", nlohmann::json::array()},
-                {"errors", nlohmann::json::array()},
-            };
-            for (const auto& c : report.changed) {
-                result["changed"].push_back(
-                    {{"path", c.path}, {"left_hash", c.left_hash}, {"right_hash", c.right_hash}});
-            }
-            for (const auto& e : report.errors) {
-                result["errors"].push_back({{"path", e.path}, {"code", e.code}, {"message", e.message}});
-            }
+        if (report.exit_code == 2 || report.exit_code == 3 || report.exit_code == 4 || report.exit_code == 5) {
+            dump(out, envelope("diff", false, nullptr, report.error)); return;
         }
-        dump(out, envelope("diff", report.exit_code == 0, result, report.error));
+        const nlohmann::json metadata{{"algorithm", report.algorithm}, {"left", report.left}, {"right", report.right}};
+        dump_result(out, "diff", report.exit_code == 0, report.error, metadata, [&] {
+            const auto path = [](const std::string& value) { return nlohmann::json(value); };
+            json_array(out, "added", report.added, path); out << ',';
+            json_array(out, "removed", report.removed, path); out << ',';
+            json_array(out, "changed", report.changed, [](const ChangedFileJson& row) {
+                return nlohmann::json{{"path", row.path}, {"left_hash", row.left_hash}, {"right_hash", row.right_hash}}; });
+            out << ','; json_array(out, "errors", report.errors, skip_json);
+        });
         return;
-    }
-    if (report.exit_code == 4 || report.exit_code == 5 || report.exit_code == 3 || report.exit_code == 2) {
+    }    if (report.exit_code == 4 || report.exit_code == 5 || report.exit_code == 3 || report.exit_code == 2) {
         if (report.error) {
             err << "hashx: " << report.error->message << '\n';
         }
         return;
     }
     bool first_group = true;
-    const auto emit_group = [&](const char* name, const std::vector<std::string>& paths) {
+    const auto emit_group = [&](const char* name, const auto& paths) {
         if (paths.empty()) {
             return;
         }
@@ -362,7 +355,7 @@ void write_diff(std::ostream& out, std::ostream& err, const DiffReport& report, 
     };
     emit_group("added", report.added);
     emit_group("removed", report.removed);
-    std::vector<std::string> changed_paths;
+    core::DiskRows<std::string> changed_paths;
     changed_paths.reserve(report.changed.size());
     for (const auto& c : report.changed) {
         changed_paths.push_back(c.path);
@@ -389,16 +382,16 @@ ParsedManifest fail_manifest(std::string message) {
 
 ParsedManifest parse_manifest_object(const nlohmann::json& j) {
     if (!j.is_object()) {
-        return fail_manifest("清单不是 hashx manifest envelope");
+        return fail_manifest("清单不是 hashx 生成的 JSON 目录清单");
     }
     if (!j.contains("tool") || !j.contains("command")) {
-        return fail_manifest("清单不是 hashx manifest envelope");
+        return fail_manifest("清单不是 hashx 生成的 JSON 目录清单");
     }
     if (!j["tool"].is_string() || !j["command"].is_string()) {
         return fail_manifest("清单字段类型无效");
     }
     if (j["tool"].get<std::string>() != "hashx" || j["command"].get<std::string>() != "manifest") {
-        return fail_manifest("清单不是 hashx manifest envelope");
+        return fail_manifest("清单不是 hashx 生成的 JSON 目录清单");
     }
     if (!j.contains("result")) {
         return fail_manifest("清单缺少 result");

@@ -9,6 +9,7 @@
     "nlohmann-json",
     "doctest",
     "libiconv",
-    "blake3"
+    "blake3",
+    "sqlite3"
   ]
 }

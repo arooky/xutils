@@ -1,6 +1,7 @@
 #pragma once
 
 #include "stream_read.hpp"
+#include "disk_rows.hpp"
 
 #include <istream>
 #include <string>
@@ -11,7 +12,7 @@ namespace hashx::core {
 
 struct FilesFromParse {
     bool ok = false;
-    std::vector<std::string> paths;
+    DiskRows<std::string> paths;
     std::string message;
 };
 
@@ -25,7 +26,7 @@ FilesFromParse parse_files0_from(std::string_view bytes);
 
 struct FilesFromList {
     bool ok = false;
-    std::vector<std::string> paths;
+    DiskRows<std::string> paths;
     int exit_code = 0;
     std::string error_code;
     std::string error_message;

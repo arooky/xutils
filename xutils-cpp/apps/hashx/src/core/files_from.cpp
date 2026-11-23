@@ -2,6 +2,7 @@
 
 #include "exit_codes.hpp"
 #include "fsx.hpp"
+#include "file_input.hpp"
 
 #include <fstream>
 #include <utility>
@@ -170,6 +171,35 @@ namespace {
 
 enum class ListFormat { Lines, Nul };
 
+FilesFromList read_path_records(std::istream* stream, std::string_view label, ListFormat format) {
+    FilesFromList list;
+    std::size_t number = 0;
+    std::string message;
+    const auto consume = [&](std::string_view record, bool terminated) {
+        ++number;
+        if (format == ListFormat::Lines && number == 1) record = skip_bom(record);
+        if (format == ListFormat::Lines && terminated && !record.empty() && record.back() == '\r') record.remove_suffix(1);
+        if (format == ListFormat::Nul && !terminated) message = "路径清单不以 NUL 结尾";
+        else if (record.empty()) message = number == 1 && !terminated ? "路径清单为空" :
+            (format == ListFormat::Lines ? parse_fail(number, "为空记录").message : parse_fail_item(number, "为空记录").message);
+        else if (format == ListFormat::Lines && record.find('\r') != std::string_view::npos) message = parse_fail(number, "含裸 CR").message;
+        else if (format == ListFormat::Lines && record.find('\0') != std::string_view::npos) message = parse_fail(number, "含 NUL").message;
+        else if (!valid_utf8(record)) message = (format == ListFormat::Lines ? parse_fail(number, "不是合法 UTF-8") : parse_fail_item(number, "不是合法 UTF-8")).message;
+        else if (record == "-") message = (format == ListFormat::Lines ? parse_fail(number, "为 -：清单内不能引用标准输入（文件名为 - 请写 ./-）") :
+            parse_fail_item(number, "为 -：清单内不能引用标准输入（文件名为 - 请写 ./-）")).message;
+        if (!message.empty()) return false;
+        list.paths.emplace_back(record);
+        return true;
+    };
+    const char delimiter = format == ListFormat::Nul ? '\0' : '\n';
+    const bool read_ok = stream ? read_stream_records(*stream, delimiter, consume) : read_stdin_records(delimiter, consume);
+    if (!read_ok) return list_fail(kExitNo, "io_error", "读取路径清单失败：" + std::string(label));
+    if (!message.empty()) return list_fail(kExitInvalid, "invalid_input", std::move(message));
+    if (list.paths.empty()) return list_fail(kExitInvalid, "invalid_input", "路径清单为空");
+    list.ok = true;
+    return list;
+}
+
 FilesFromList interpret_list(const StreamRead& read, std::string_view label, ListFormat format) {
     if (!read.ok) {
         return list_fail(kExitNo, "io_error", "读取路径清单失败：" + std::string(label));
@@ -187,7 +217,7 @@ FilesFromList interpret_list(const StreamRead& read, std::string_view label, Lis
 
 FilesFromList open_list(std::string_view source, ListFormat format) {
     if (source == "-") {
-        return interpret_list(read_stdin_fully(), "标准输入", format);
+        return read_path_records(nullptr, "标准输入", format);
     }
     const auto info = inspect_path(source);
     switch (info.kind) {
@@ -207,16 +237,11 @@ FilesFromList open_list(std::string_view source, ListFormat format) {
             return list_fail(kExitInvalid, "invalid_input", "路径清单不是普通文件：" + std::string(source));
     }
 
-    std::ifstream in;
-#ifdef _WIN32
-    in.open(info.native.wstring(), std::ios::binary);
-#else
-    in.open(info.native, std::ios::binary);
-#endif
-    if (!in) {
-        return list_fail(kExitPermission, "permission_denied", "无法读取路径清单：" + std::string(source));
+    FileInput in(info.native);
+    if (!in.ok()) {
+        return list_fail(in.exit_code, in.error_code, "无法读取普通路径清单：" + std::string(source));
     }
-    return interpret_list(read_stream_fully(in), source, format);
+    return read_path_records(&in.stream(), source, format);
 }
 
 }  // namespace
@@ -226,7 +251,7 @@ FilesFromList files_from_read(const StreamRead& read, std::string_view label) {
 }
 
 FilesFromList load_files_from_stream(std::istream& in, std::string_view label) {
-    return files_from_read(read_stream_fully(in), label);
+    return read_path_records(&in, label, ListFormat::Lines);
 }
 
 FilesFromList load_files_from(std::string_view source) {

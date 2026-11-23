@@ -51,7 +51,7 @@ std::string u8(const std::filesystem::path& p) {
 std::vector<std::string> ok_paths(std::string_view bytes) {
     const auto r = parse_files_from(bytes);
     REQUIRE_MESSAGE(r.ok, r.message);
-    return r.paths;
+    return std::vector<std::string>(r.paths.begin(), r.paths.end());
 }
 
 void expect_reject(std::string_view bytes, std::string_view fragment) {
@@ -182,7 +182,7 @@ namespace {
 std::vector<std::string> ok_nul(std::string_view bytes) {
     const auto r = hashx::core::parse_files0_from(bytes);
     REQUIRE_MESSAGE(r.ok, r.message);
-    return r.paths;
+    return std::vector<std::string>(r.paths.begin(), r.paths.end());
 }
 
 void expect_nul_reject(std::string_view bytes, std::string_view fragment) {

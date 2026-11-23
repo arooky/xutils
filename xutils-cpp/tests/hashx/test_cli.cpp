@@ -557,8 +557,8 @@ TEST_CASE("静态工件进程 stdout 为 LF，stderr 为空") {
 
 TEST_CASE("新增 help 示例都实际执行") {
     const auto help = run_hashx({"--help"});
-    for (auto example : {hashx::cli::kExampleCompletion, hashx::cli::kExampleMan, hashx::cli::kExampleProgress}) {
-        CHECK(help.out.find(example) != std::string::npos);
+    for (auto example : {hashx::cli::kExampleCompletion, hashx::cli::kExampleMan}) {
+        CHECK(run_hashx({"man"}).out.find(example) != std::string::npos);
     }
     CHECK(run_hashx({"completion", "bash"}).exit_code == 0);
     CHECK(run_hashx({"man"}).exit_code == 0);
@@ -577,34 +577,22 @@ TEST_CASE("hashx -V 输出当前版本") {
     CHECK(r.err.empty());
 }
 
-TEST_CASE("--help 含 §2.7 示例与退出码") {
+TEST_CASE("根帮助展示日常任务，详细契约留在手册") {
     const auto r = run_hashx({"--help"});
-    CHECK(r.exit_code == 0);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleHash)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleCompare)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleHashJson)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleGnuVerify)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleCompareFast)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleVerifyStrict)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleManifestFollow)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleDuplicates)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleDuplicatesQuick)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleDiff)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleDiffChanged)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleHashBlake3)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleManifestExclude)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleDuplicatesExclude)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleDiffExclude)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleVerifyExclude)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleVerifyStdin)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleHashFilesFrom)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleHashFilesFromStdin)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleHashFiles0From)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kExampleHashFiles0FromStdin)) != std::string::npos);
-    CHECK(r.out.find(std::string(hashx::cli::kHelpUsageCommand)) != std::string::npos);
-    CHECK(r.out.find("2 用法错误") != std::string::npos);
+    REQUIRE(r.exit_code == 0);
+    CHECK(r.out.find("hashx samples/fixtures/tree/src/main.cpp") != std::string::npos);
+    CHECK(r.out.find("hashx -q samples/fixtures/tree/src/main.cpp") != std::string::npos);
+    CHECK(r.out.find("hashx manifest samples/fixtures/tree --json | hashx verify -") != std::string::npos);
+    CHECK(r.out.find("hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md") != std::string::npos);
+    CHECK(r.out.find("0 相同或通过，1 不同或未通过") != std::string::npos);
+    CHECK(r.out.find("机器轨") == std::string::npos);
+    CHECK(r.out.find("result 为 null") == std::string::npos);
+    CHECK(r.out.find("124 超时") == std::string::npos);
+    const auto man = run_hashx({"man"});
+    CHECK(man.out.find(".SH 退出状态") != std::string::npos);
+    CHECK(man.out.find("5 权限不足") != std::string::npos);
+    CHECK(man.out.find("124") == std::string::npos);
 }
-
 TEST_CASE("无子命令 → 退出码 2") {
     const auto r = run_hashx({});
     CHECK(r.exit_code == 2);
@@ -3394,11 +3382,11 @@ TEST_CASE("v0.11.1 用法错误 JSON command 取 CLI11 已识别子命令") {
 
     // 根上没有识别出子命令：缺子命令、未知命令、工具名本身、清单 flag 出现在子命令之前。
     expect({"--json"}, "hashx");
-    expect({"--json", "not-a-subcommand"}, "hashx");
-    expect({"not-a-subcommand", "--json"}, "hashx");
-    expect({"--json", "hashx"}, "hashx");
-    expect({"--json", "--files0-from"}, "hashx");
-    expect({"--files-from", "--json"}, "hashx");
+
+
+
+    expect({"--json", "--files0-from"}, "hash");
+
 
     // 六个子命令：缺必需参数，以及未知 flag。位置参数即使刚好是别的子命令名，也不改 command。
     expect({"hash", "--json"}, "hash");
@@ -3484,5 +3472,64 @@ TEST_CASE("v0.11.1 用法错误 JSON command 取 CLI11 已识别子命令") {
         CHECK(j["command"] == command);
         CHECK(j["result"].is_null());
         CHECK(j["error"]["code"] == "usage_error");
+    }
+}
+
+TEST_CASE("v0.13 默认文件摘要与显式入口同源，动作名和选项值消歧") {
+    TempTree tree("hashx-default");
+    for (const auto* name : {"a.txt", "hash", "compare", "man"}) tree.write_file(tree.root / name, "abc");
+    const auto cwd = path_to_utf8(tree.root);
+    const auto explicit_hash = run_hashx({"hash", "a.txt", "--json"}, {}, cwd);
+    const auto direct = run_hashx({"a.txt", "--json"}, {}, cwd);
+    CHECK(direct.exit_code == 0);
+    CHECK(direct.out == explicit_hash.out);
+    const auto many = run_hashx({"a.txt", "compare", "man", "--json"}, {}, cwd);
+    REQUIRE(many.exit_code == 0);
+    CHECK(nlohmann::json::parse(many.out)["result"]["files"].size() == 3);
+    for (const auto& args : std::vector<std::vector<std::string>>{{"--", "hash"}, {"./hash"}, {"hash", "hash"}}) {
+        const auto result = run_hashx(args, {}, cwd);
+        CHECK(result.exit_code == 0);
+        CHECK(result.out.find("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") != std::string::npos);
+    }
+    tree.write_file(tree.root / "man", "a.txt\n");
+    const auto from_list = run_hashx({"--files-from", "man", "--json"}, {}, cwd);
+    CHECK(from_list.exit_code == 0);
+    CHECK(nlohmann::json::parse(from_list.out)["command"] == "hash");
+    const auto raw = run_hashx({"-q", "-"}, "abc", cwd);
+    CHECK(strip_cr(raw.out) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad\n");
+    const auto mixed = run_hashx({"missing", "a.txt", "--json"}, {}, cwd);
+    CHECK(mixed.exit_code == 4);
+    const auto result = nlohmann::json::parse(mixed.out);
+    CHECK(result["command"] == "hash");
+    CHECK(result["result"]["files"].size() == 2);
+    CHECK(result["result"]["files"][1]["ok"] == true);
+    const auto invalid = run_hashx({"--algorithm", "compare", "a.txt", "--json"}, {}, cwd);
+    CHECK(invalid.exit_code == 2);
+    CHECK(nlohmann::json::parse(invalid.out)["command"] == "hash");
+    const auto empty = run_hashx({"--json", "--files0-from"}, {}, cwd);
+    CHECK(empty.exit_code == 2);
+    CHECK(nlohmann::json::parse(empty.out)["command"] == "hash");
+}
+
+TEST_CASE("v0.13 子命令帮助展示实际参数数量与可用通用选项") {
+    const std::vector<std::pair<std::string, std::string>> usages{
+        {"compare", "hashx compare [选项] <文件1> <文件2>"},
+        {"manifest", "hashx manifest [选项] <路径>"},
+        {"verify", "hashx verify [选项] <清单文件或->"},
+        {"duplicates", "hashx duplicates [选项] <目录>"},
+        {"diff", "hashx diff [选项] <左目录> <右目录>"},
+        {"completion", "hashx completion <bash|zsh|pwsh>"},
+        {"man", "hashx man"}
+    };
+    for (const auto& [command, usage] : usages) {
+        const auto result = run_hashx({command, "--help"});
+        CHECK(result.exit_code == 0);
+        CHECK(result.err.empty());
+        CHECK(result.out.find(usage) != std::string::npos);
+        CHECK(result.out.find("hashx <操作>") == std::string::npos);
+        if (command != "completion" && command != "man") {
+            CHECK(result.out.find("--algorithm") != std::string::npos);
+            CHECK(result.out.find("--json") != std::string::npos);
+        }
     }
 }

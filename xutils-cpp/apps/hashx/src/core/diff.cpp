@@ -25,9 +25,7 @@ bool is_fail_fast(int code) {
 void sort_tree_diff(TreeDiff& diff) {
     sort_rel_paths(diff.added);
     sort_rel_paths(diff.removed);
-    std::sort(diff.changed.begin(), diff.changed.end(), [](const ChangedFile& a, const ChangedFile& b) {
-        return utf8_less(a.path, b.path);
-    });
+    diff.changed.sort_by_path();
 }
 
 TreeDiff diff_trees(std::string_view left_utf8, std::string_view right_utf8, Algorithm algorithm,
@@ -84,44 +82,23 @@ TreeDiff diff_trees(std::string_view left_utf8, std::string_view right_utf8, Alg
     out.errors = left_walk.errors;
     out.errors.insert(out.errors.end(), right_walk.errors.begin(), right_walk.errors.end());
 
-    std::unordered_set<std::string> skipped;
-    skipped.reserve(out.errors.size());
-    for (const auto& e : out.errors) {
-        skipped.insert(e.path);
-    }
-
-    std::unordered_map<std::string, std::string> left_map;
-    left_map.reserve(left_walk.files.size());
-    for (const auto& f : left_walk.files) {
-        if (skipped.contains(f.path)) {
-            continue;
-        }
-        left_map.emplace(f.path, f.hash);
-    }
-
-    std::unordered_map<std::string, std::string> right_map;
-    right_map.reserve(right_walk.files.size());
-    for (const auto& f : right_walk.files) {
-        if (skipped.contains(f.path)) {
-            continue;
-        }
-        right_map.emplace(f.path, f.hash);
-    }
-
-    for (const auto& [path, hash] : left_map) {
-        const auto it = right_map.find(path);
-        if (it == right_map.end()) {
-            out.removed.push_back(path);
-        } else if (it->second != hash) {
-            out.changed.push_back(ChangedFile{path, hash, it->second});
+    DiskRows<std::string> skipped;
+    for (const auto& error : out.errors) skipped.push_back(error.path);
+    // 两侧已有稳定排序，归并只保留当前两项；不再建立整表内存哈希索引。
+    auto left = left_walk.files.begin(), right = right_walk.files.begin();
+    const auto end_left = left_walk.files.end(), end_right = right_walk.files.end();
+    while (left != end_left || right != end_right) {
+        if (left != end_left && skipped.contains(left->path)) { ++left; continue; }
+        if (right != end_right && skipped.contains(right->path)) { ++right; continue; }
+        if (right == end_right || (left != end_left && utf8_less(left->path, right->path))) {
+            out.removed.push_back(left->path); ++left;
+        } else if (left == end_left || utf8_less(right->path, left->path)) {
+            out.added.push_back(right->path); ++right;
+        } else {
+            if (left->hash != right->hash) out.changed.push_back({left->path, left->hash, right->hash});
+            ++left; ++right;
         }
     }
-    for (const auto& [path, hash] : right_map) {
-        if (!left_map.contains(path)) {
-            out.added.push_back(path);
-        }
-    }
-
     sort_tree_diff(out);
 
     const bool differ = !out.added.empty() || !out.removed.empty() || !out.changed.empty();

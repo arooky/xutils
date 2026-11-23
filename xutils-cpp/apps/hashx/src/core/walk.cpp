@@ -29,6 +29,12 @@ void sort_rel_paths(std::vector<std::string>& paths) {
 
 namespace {
 
+struct PendingDir {
+    std::string path;
+    std::unordered_set<std::string> ancestors;
+};
+auto row_fields(PendingDir& row) { return std::tie(row.path, row.ancestors); }
+
 void add_file(ManifestWalk& out, std::string_view display_rel, std::string_view open_path, Algorithm algorithm,
               ProgressTracker& progress) {
     auto hashed = hash_file_path(open_path, algorithm, progress.begin(std::string(display_rel)));
@@ -62,6 +68,7 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
     }
 
     const auto root_path = utf8_to_path(root_utf8);
+    if (is_private_workspace(root_path)) return out;
     std::error_code ec;
     const auto lst = std::filesystem::symlink_status(root_path, ec);
     if (ec || !std::filesystem::exists(lst)) {
@@ -77,14 +84,9 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
         return out;
     }
 
-    struct PendingDir {
-        std::filesystem::path dir;
-        std::unordered_set<std::string> ancestors;
-    };
-
-    std::vector<PendingDir> dirs;
+    DiskRows<PendingDir> dirs;
     PendingDir root_job;
-    root_job.dir = root_path;
+    root_job.path = std::string(root_utf8);
     if (follow) {
         if (const auto id = directory_id(root_path)) {
             root_job.ancestors.insert(*id);
@@ -109,13 +111,14 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
                 next_anc.insert(*id);
             }
         }
-        dirs.push_back(PendingDir{child, std::move(next_anc)});
+        const auto text = child.u8string();
+        dirs.push_back(PendingDir{std::string(reinterpret_cast<const char*>(text.data()), text.size()), std::move(next_anc)});
     };
 
-    while (!dirs.empty()) {
-        auto job = std::move(dirs.back());
-        dirs.pop_back();
-        const auto& dir = job.dir;
+    std::size_t next_directory = 0;
+    while (next_directory < dirs.size()) {
+        auto job = dirs[next_directory++];
+        const auto dir = utf8_to_path(job.path);
         std::error_code it_ec;
         auto it = std::filesystem::directory_iterator(dir, it_ec);
         if (it_ec) {
@@ -140,6 +143,7 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
                 continue;
             }
             const auto& p = it->path();
+            if (is_private_workspace(p)) continue;
             const auto rel = generic_relative_utf8(p, root_path);
             // 命中在分类之前：目录整棵剪枝，文件不收录，目录链接也不记部分失败。
             if (path_excluded(rel, exclude)) {

@@ -4980,7 +4980,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') -UseArgumentList `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match '^hashx 0\.12\.1\r?\n$' }
+        -Validate { param($r) $r.StdOut -match '^hashx 0\.13\.0\r?\n$' }
 
     foreach ($shell in @('bash', 'zsh', 'pwsh')) {
         Invoke-Case -Name "completion $shell 静态工件" -Exe $Hashx -Expect 0 `
@@ -4990,7 +4990,7 @@ if ($needHashx) {
     }
     Invoke-Case -Name 'man 静态 roff' -Exe $Hashx -Expect 0 `
         -CliArgs @('man') -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match '\.TH HASHX' -and $r.StdOut -match '0\.12\.1' -and $r.StdOut -match 'EXIT STATUS' -and [string]::IsNullOrEmpty($r.StdErr) }
+        -Validate { param($r) $r.StdOut -match '\.TH HASHX' -and $r.StdOut -match '0\.13\.0' -and $r.StdOut -match '\.SH 退出状态' -and [string]::IsNullOrEmpty($r.StdErr) }
     Invoke-Case -Name 'completion 未知 shell' -Exe $Hashx -Expect 2 `
         -CliArgs @('completion', 'fish') -RequiresPath $Hashx -SkipReason $HashxSkipReason
     Invoke-Case -Name 'man 不支持 JSON' -Exe $Hashx -Expect 2 `
@@ -5000,9 +5000,9 @@ if ($needHashx) {
         -CliArgs @('hash', '--progress', '--json', $hashxMain) `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
         -Validate { param($r) ($r.StdOut | ConvertFrom-Json).result.files[0].hash -eq $hashxHex -and [string]::IsNullOrEmpty($r.StdErr) }
-    Invoke-Case -Name 'help 含交互功能示例' -Exe $Hashx -Expect 0 `
+    Invoke-Case -Name 'help 含日常摘要与清单任务示例' -Exe $Hashx -Expect 0 `
         -CliArgs @('--help') -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'hashx completion bash' -and $r.StdOut -match 'hashx man' -and $r.StdOut -match 'hashx hash --progress' }
+        -Validate { param($r) $r.StdOut -match 'hashx samples/fixtures/tree/src/main.cpp' -and $r.StdOut -match 'hashx manifest' -and $r.StdOut -match 'hashx verify' }
 
     Invoke-Case -Name 'hash --json --files0-from 缺值 command=hash' -Exe $Hashx -Expect 2 `
         -CliArgs @('hash', '--json', '--files0-from') `
@@ -5021,12 +5021,12 @@ if ($needHashx) {
             $o.ok -eq $false -and $o.command -eq 'hash' -and $null -eq $o.result -and $o.error.code -eq 'usage_error'
         }
 
-    Invoke-Case -Name '--json 未知命令 command=hashx' -Exe $Hashx -Expect 2 `
+    Invoke-Case -Name '--json 缺失默认文件 command=hash' -Exe $Hashx -Expect 4 `
         -CliArgs @('--json', 'not-a-subcommand') `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.command -eq 'hashx' -and $null -eq $o.result -and $o.error.code -eq 'usage_error'
+            $o.ok -eq $false -and $o.command -eq 'hash' -and $o.result.files[0].path -eq 'not-a-subcommand' -and $o.error.code -eq 'not_found'
         }
 
     Invoke-Case -Name 'hash 夹具 main.cpp' -Exe $Hashx -Expect 0 `

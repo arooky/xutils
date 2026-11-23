@@ -16,14 +16,15 @@ struct ChangedFile {
     std::string left_hash;
     std::string right_hash;
 };
+inline auto row_fields(ChangedFile& row) { return std::tie(row.path, row.left_hash, row.right_hash); }
 
 struct TreeDiff {
     std::string left;
     std::string right;
-    std::vector<std::string> added;
-    std::vector<std::string> removed;
-    std::vector<ChangedFile> changed;
-    std::vector<ManifestSkip> errors;
+    DiskRows<std::string> added;
+    DiskRows<std::string> removed;
+    DiskRows<ChangedFile> changed;
+    DiskRows<ManifestSkip> errors;
     int exit_code = kExitOk;
     std::string top_code;
     std::string top_message;

@@ -3,6 +3,7 @@
 #include "algorithm.hpp"
 #include "exit_codes.hpp"
 #include "progress.hpp"
+#include "disk_rows.hpp"
 
 #include <cstdint>
 #include <span>
@@ -17,17 +18,19 @@ struct ManifestFile {
     std::uint64_t size = 0;
     std::string hash;
 };
+inline auto row_fields(ManifestFile& row) { return std::tie(row.path, row.size, row.hash); }
 
 struct ManifestSkip {
     std::string path;
     std::string code;
     std::string message;
 };
+inline auto row_fields(ManifestSkip& row) { return std::tie(row.path, row.code, row.message); }
 
 struct ManifestWalk {
     std::string root;
-    std::vector<ManifestFile> files;
-    std::vector<ManifestSkip> errors;
+    DiskRows<ManifestFile> files;
+    DiskRows<ManifestSkip> errors;
     int exit_code = kExitOk;
     std::string top_code;
     std::string top_message;
@@ -35,11 +38,13 @@ struct ManifestWalk {
 
 // 按 UTF-8 字节序排序（可单测）。
 void sort_manifest_files(std::vector<ManifestFile>& files);
+inline void sort_manifest_files(DiskRows<ManifestFile>& files) { files.sort_by_path(); }
 void sort_rel_paths(std::vector<std::string>& paths);
+inline void sort_rel_paths(DiskRows<std::string>& paths) { paths.sort_by_path(); }
 
 struct ListedFiles {
-    std::vector<std::string> paths;  // 相对 root、`/` 分隔，已排序
-    std::vector<ManifestSkip> errors;
+    DiskRows<std::string> paths;  // 相对 root、`/` 分隔，已排序
+    DiskRows<ManifestSkip> errors;
     int exit_code = kExitOk;
     std::string top_code;
     std::string top_message;
@@ -55,10 +60,11 @@ struct ManifestInput {
     std::string path;
     std::string open_path;
 };
+inline auto row_fields(ManifestInput& row) { return std::tie(row.path, row.open_path); }
 
 struct ManifestPlan {
     ManifestWalk report;
-    std::vector<ManifestInput> inputs;
+    DiskRows<ManifestInput> inputs;
     std::optional<std::uint64_t> total_bytes;
 };
 

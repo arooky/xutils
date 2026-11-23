@@ -19,7 +19,10 @@ public:
         in_.exceptions(std::ios_base::goodbit);
     }
 
-    ~ExceptionMaskGuard() { in_.exceptions(old_); }
+    ~ExceptionMaskGuard() noexcept {
+        // exceptions 会先恢复掩码，再因现存 eof/fail 状态抛出；保留状态和掩码，不能在析构时终止进程。
+        try { in_.exceptions(old_); } catch (const std::ios_base::failure&) { }
+    }
 
     ExceptionMaskGuard(const ExceptionMaskGuard&) = delete;
     ExceptionMaskGuard& operator=(const ExceptionMaskGuard&) = delete;
@@ -70,6 +73,39 @@ StreamRead read_stdin_fully() {
     }
 #endif
     return read_stream_fully(std::cin);
+}
+
+bool read_stream_records(std::istream& in, char delimiter,
+                         const std::function<bool(std::string_view, bool)>& consume) {
+    ExceptionMaskGuard guard(in);
+    try {
+        std::array<char, 8192> buffer{};
+        std::string record;
+        bool consuming = true;
+        for (;;) {
+            in.read(buffer.data(), static_cast<std::streamsize>(buffer.size()));
+            if (in.bad()) return false;
+            const auto count = in.gcount();
+            if (consuming) for (std::streamsize i = 0; i < count; ++i) {
+                if (buffer[static_cast<std::size_t>(i)] == delimiter) {
+                    consuming = consume(record, true); record.clear();
+                    if (!consuming) break;
+                } else record += buffer[static_cast<std::size_t>(i)];
+            }
+            if (in.eof()) {
+                if (consuming && !record.empty()) consume(record, false);
+                return true;
+            }
+            if (in.fail() || count == 0) return false;
+        }
+    } catch (const std::ios_base::failure&) { return false; }
+}
+
+bool read_stdin_records(char delimiter, const std::function<bool(std::string_view, bool)>& consume) {
+#ifdef _WIN32
+    if (_setmode(_fileno(stdin), _O_BINARY) == -1) return false;
+#endif
+    return read_stream_records(std::cin, delimiter, consume);
 }
 
 }  // namespace hashx::core

@@ -9,6 +9,7 @@ add_executable(hashx_tests
   test_walk.cpp
   test_manifest.cpp
   test_interaction.cpp
+  test_workspace.cpp
 )
 target_link_libraries(hashx_tests PRIVATE hashx_cli doctest::doctest)
 if(WIN32)

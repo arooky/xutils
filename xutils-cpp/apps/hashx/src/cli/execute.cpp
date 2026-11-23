@@ -5,6 +5,7 @@
 #include "core/duplicates.hpp"
 #include "core/exit_codes.hpp"
 #include "core/files_from.hpp"
+#include "core/file_input.hpp"
 #include "core/fsx.hpp"
 #include "core/glob.hpp"
 #include "core/gnu_checksum.hpp"
@@ -22,6 +23,10 @@
 #include <optional>
 #include <span>
 #include <unordered_set>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 namespace hashx::cli {
 namespace {
@@ -106,7 +111,7 @@ void maybe_verbose_file(const GlobalOptions& opts, const core::FileHash& h,
 
 }  // namespace
 
-output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::string>& paths) {
+template<class Paths> output::HashReport exec_hash_sequence(const GlobalOptions& opts, const Paths& paths) {
     output::HashReport report;
     report.algorithm = canon_algo(opts.algorithm);
     const auto algo = require_algo(opts.algorithm);
@@ -129,31 +134,35 @@ output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::s
         max_exit = std::max(max_exit, hashed.exit_code);
         report.files.push_back(to_entry(hashed));
     }
-    const output::FileEntry* first_fail = nullptr;
-    int ok_count = 0;
+    std::optional<output::ErrorInfo> first_fail;
+    std::uint64_t ok_count = 0;
     for (const auto& f : report.files) {
         if (f.ok) {
             ++ok_count;
-        } else if (first_fail == nullptr) {
-            first_fail = &f;
+        } else if (!first_fail && f.error) {
+            first_fail = f.error;
         }
     }
     report.exit_code = max_exit;
     if (max_exit == 0) {
         return report;
     }
-    if (report.files.size() == 1 && first_fail && first_fail->error) {
-        report.error = first_fail->error;
+    if (report.files.size() == 1 && first_fail) {
+        report.error = first_fail;
         return report;
     }
     if (ok_count > 0) {
         report.error = output::ErrorInfo{"partial_failure", "部分路径哈希失败"};
-    } else if (first_fail && first_fail->error) {
-        report.error = first_fail->error;
+    } else if (first_fail) {
+        report.error = first_fail;
     } else {
         report.error = output::ErrorInfo{"partial_failure", "哈希失败"};
     }
     return report;
+}
+
+output::HashReport exec_hash(const GlobalOptions& opts, const std::vector<std::string>& paths) {
+    return exec_hash_sequence(opts, paths);
 }
 
 output::HashReport exec_hash_from_list(const GlobalOptions& opts, const core::FilesFromList& list) {
@@ -165,7 +174,7 @@ output::HashReport exec_hash_from_list(const GlobalOptions& opts, const core::Fi
         report.error = output::ErrorInfo{list.error_code, list.error_message};
         return report;
     }
-    return exec_hash(opts, list.paths);
+    return exec_hash_sequence(opts, list.paths);
 }
 
 output::HashReport exec_hash_files_from(const GlobalOptions& opts, const std::string& source) {
@@ -320,86 +329,62 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
         return report;
     }
 
-    std::string body;
-    if (manifest_file == "-") {
-        // 只有精确的 "-" 读 stdin。./- 等路径仍走下面的文件入口。
-        const auto read = core::read_stdin_fully();
-        if (!read.ok) {
-            report.exit_code = core::kExitNo;
-            report.suppress_result = true;
-            report.error = output::ErrorInfo{"io_error", "读取标准输入上的清单失败"};
-            return report;
-        }
-        body = std::move(read.bytes);
-    } else {
-        const auto info = core::inspect_path(manifest_file);
-        if (info.kind == core::PathKind::Missing) {
-            report.exit_code = core::kExitNotFound;
-            report.error = output::ErrorInfo{"not_found", "路径不存在：" + manifest_file};
-            return report;
-        }
-        if (info.kind == core::PathKind::Permission) {
-            report.exit_code = core::kExitPermission;
-            report.error = output::ErrorInfo{"permission_denied", info.message};
-            return report;
-        }
-        if (info.kind == core::PathKind::Directory) {
-            report.exit_code = core::kExitInvalid;
-            report.error = output::ErrorInfo{"invalid_manifest", "清单路径是目录"};
-            return report;
-        }
-        if (info.kind == core::PathKind::NotRegular) {
-            report.exit_code = core::kExitInvalid;
-            report.error = output::ErrorInfo{"invalid_input", info.message};
-            return report;
-        }
-
-        std::ifstream in;
-#ifdef _WIN32
-        in.open(info.native.wstring(), std::ios::binary);
-#else
-        in.open(info.native, std::ios::binary);
-#endif
-        if (!in) {
-            report.exit_code = core::kExitPermission;
-            report.error = output::ErrorInfo{"permission_denied", "无法读取清单：" + manifest_file};
-            return report;
-        }
-        const auto read = core::read_stream_fully(in);
-        if (!read.ok) {
-            report.exit_code = core::kExitNo;
-            report.suppress_result = true;
-            report.error = output::ErrorInfo{"io_error", "读取清单失败：" + manifest_file};
-            return report;
-        }
-        body = std::move(read.bytes);
-    }
-
     output::ParsedManifest parsed;
     bool from_gnu = false;
-    if (core::looks_like_json_object(body)) {
-        parsed = output::parse_manifest_envelope(body);
-        if (!parsed.ok) {
-            report.exit_code = core::kExitInvalid;
-            report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
-            return report;
+    const auto parse_input = [&](std::istream& input) {
+        // 只缓冲单个字段/记录；格式探测无需保留任意长度的前导空白。
+        if (input.peek() == 0xEF) {
+            if (input.get() != 0xEF || input.get() != 0xBB || input.get() != 0xBF) {
+                return output::ParsedManifest{false, "invalid_manifest", "清单开头不是合法 UTF-8 BOM", {}};
+            }
         }
-    } else {
-        const auto gnu = core::parse_gnu_checksum(body);
-        if (!gnu.ok) {
-            report.exit_code = core::kExitInvalid;
-            report.error = output::ErrorInfo{gnu.error_code, gnu.error_message};
-            return report;
+        bool bad_gnu_prefix = false, cr = false;
+        while (input.peek() == ' ' || input.peek() == '\t' || input.peek() == '\r' || input.peek() == '\n') {
+            const int c = input.get();
+            if (c == ' ' || c == '\t' || (cr && c != '\n')) bad_gnu_prefix = true;
+            cr = c == '\r';
         }
+        if (input.peek() == '{') return output::parse_manifest_stream(input);
+        if (input.bad()) return output::ParsedManifest{false, "io_error", "读取清单失败", {}};
         from_gnu = true;
-        parsed.ok = true;
-        parsed.report.algorithm = gnu.file.algorithm;
-        parsed.report.root = ".";
-        for (const auto& f : gnu.file.files) {
-            parsed.report.files.push_back(output::ManifestFileJson{f.path, 0, f.hash});
+        if (bad_gnu_prefix || cr) return output::ParsedManifest{false, "invalid_manifest", "GNU 清单行不是合法校验和格式", {}};
+        auto gnu = core::parse_gnu_checksum_stream(input);
+        output::ParsedManifest result;
+        result.ok = gnu.ok; result.error_code = gnu.error_code; result.error_message = gnu.error_message;
+        result.report.algorithm = gnu.file.algorithm; result.report.root = ".";
+        if (gnu.ok) for (const auto& row : gnu.file.files) result.report.files.push_back({row.path, 0, row.hash});
+        return result;
+    };
+    if (manifest_file == "-") {
+#ifdef _WIN32
+        _setmode(_fileno(stdin), _O_BINARY);
+#endif
+        parsed = parse_input(std::cin);
+    } else {
+        const auto info = core::inspect_path(manifest_file);
+        if (info.kind != core::PathKind::RegularFile) {
+            report.exit_code = info.exit_code;
+            std::string code = "invalid_input";
+            if (info.kind == core::PathKind::Missing) code = "not_found";
+            else if (info.kind == core::PathKind::Permission) code = "permission_denied";
+            else if (info.kind == core::PathKind::Directory) code = "invalid_manifest";
+            report.error = output::ErrorInfo{code, info.message};
+            return report;
         }
+        core::FileInput input(info.native);
+        if (!input.ok()) {
+            report.exit_code = input.exit_code;
+            report.error = output::ErrorInfo{input.error_code, "无法读取普通清单文件：" + manifest_file};
+            return report;
+        }
+        parsed = parse_input(input.stream());
     }
-
+    if (!parsed.ok) {
+        report.exit_code = parsed.error_code == "io_error" ? core::kExitNo : core::kExitInvalid;
+        report.suppress_result = parsed.error_code == "io_error";
+        report.error = output::ErrorInfo{parsed.error_code, parsed.error_message};
+        return report;
+    }
     if (opts.algorithm_explicit && !ascii_ieq(opts.algorithm, parsed.report.algorithm)) {
         // GNU 64 hex 推导为 sha256；与 blake3 同长，显式 --algorithm blake3 以 flag 为准。
         const bool gnu_blake3_alias = from_gnu && ascii_ieq(parsed.report.algorithm, "sha256") &&
@@ -465,13 +450,8 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
 
     if (strict) {
         const auto listed = core::list_regular_relpaths(report.root, false, exclude);
-        std::unordered_set<std::string> known;
-        known.reserve(parsed.report.files.size());
-        for (const auto& item : parsed.report.files) {
-            known.insert(item.path);
-        }
         for (const auto& rel : listed.paths) {
-            if (known.contains(rel)) {
+            if (parsed.report.files.contains(rel)) {
                 continue;
             }
             output::VerifyFileJson row;
@@ -507,9 +487,7 @@ output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::s
     report.exit_code = walked.exit_code;
     report.root = walked.root;
     report.quick = walked.quick;
-    for (const auto& g : walked.groups) {
-        report.groups.push_back(output::DuplicateGroupJson{g.hash, g.paths});
-    }
+    report.groups = walked.groups;
     for (const auto& e : walked.errors) {
         report.errors.push_back(output::ManifestSkipJson{e.path, e.code, e.message});
     }

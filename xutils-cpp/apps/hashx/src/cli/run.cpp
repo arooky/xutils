@@ -9,8 +9,10 @@
 #include "version.hpp"
 #include "docs/artifacts.hpp"
 #include "output/progress.hpp"
+#include "output/staged_stream.hpp"
 
 #include <cstdio>
+#include <filesystem>
 #include <utility>
 #ifdef _WIN32
 #include <fcntl.h>
@@ -63,10 +65,44 @@ std::string recognized_command(const CLI::App& app) {
     }
     const std::string& name = parsed[0]->get_name();
     if (name == "hash" || name == "compare" || name == "manifest" || name == "verify" || name == "duplicates" ||
-        name == "diff") {
+        name == "diff" || name == "completion" || name == "man") {
         return name;
     }
     return "hashx";
+}
+
+// 这里只选择动作，不解析或重写选项；真正的参数校验仍由同一棵 CLI11 命令树完成。
+// 必须跳过有值选项，避免把算法或清单文件名误认成动作。
+bool default_hash_requested(const std::vector<std::string>& args) {
+    for (std::size_t i = 1; i < args.size(); ++i) {
+        const auto& word = args[i];
+        if (word == "--") return true;
+        if (word == "--files-from" || word == "--files0-from" ||
+            word.starts_with("--files-from=") || word.starts_with("--files0-from=")) return true;
+        if (word == "-a" || word == "--algorithm") { ++i; continue; }
+        if (word.starts_with("--algorithm=") || (word.starts_with("-a") && word.size() > 2)) continue;
+        if (word != "-" && word.starts_with('-')) continue;
+        return word != "hash" && word != "compare" && word != "manifest" && word != "verify" &&
+               word != "duplicates" && word != "diff" && word != "completion" && word != "man";
+    }
+    return false;
+}
+
+std::string usage_message(const CLI::ParseError& error) {
+    std::string message = error.what();
+    for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{
+             {"The following arguments were not expected: ", "无法识别这些参数："},
+             {"The following argument was not expected: ", "无法识别参数："},
+             {"A subcommand is required", "需要文件路径或操作名"},
+             {" is required", " 是必需参数"}, {" excludes ", " 不能与此选项同时使用："},
+             {" requires ", " 还需要："}, {" not in ", " 不在允许值中："},
+             {"At Most 1 required but received ", "最多允许一个值，实际收到："}}) {
+        std::size_t position = 0;
+        while ((position = message.find(from, position)) != std::string::npos) {
+            message.replace(position, from.size(), to); position += to.size();
+        }
+    }
+    return message + "。运行 hashx --help 查看用法，或 hashx <操作> --help 查看该操作。";
 }
 
 }  // namespace
@@ -92,9 +128,10 @@ int run(int argc, char** argv) {
                          output::stderr_is_tty(), output::stderr_columns());
 }
 
-int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostream& err,
+int run_arguments_impl(std::vector<std::string> argv_u8, std::ostream& out, std::ostream& err,
                   bool tty, std::size_t columns, output::ProgressDisplay::Now now,
-                  const std::function<void(const CLI::App&)>& inspect) {
+                  const std::function<void(const CLI::App&)>& inspect, std::string& resource_command) {
+    if (default_hash_requested(argv_u8)) argv_u8.insert(argv_u8.begin() + 1, "hash");
     GlobalOptions opts;
     opts.diagnostics = &err;
     int exit_code = core::kExitOk;
@@ -117,13 +154,14 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
 
     CLI::App app{std::string(kHelpDescription)};
     app.name("hashx");
+    app.usage("用法：hashx [选项] <文件>...\n  hashx <操作> [选项] <对象>...");
     // 示例与退出码表不走 CLI11 footer：其按列宽折行会拆开 §2.7 整行示例。
     app.require_subcommand(1);
     app.fallthrough();
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "帮助");
-    app.set_version_flag("-V,--version", std::string("hashx ") + hashx::kToolVersion);
-    app.add_flag("--json", opts.json, "机器轨 JSON 输出");
+    app.set_version_flag("-V,--version", std::string("hashx ") + hashx::kToolVersion, "显示版本");
+    app.add_flag("--json", opts.json, "输出 JSON，便于脚本处理");
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
@@ -136,6 +174,7 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
     std::string hash_files_from;
     std::string hash_files0_from;
     auto* hash = app.add_subcommand("hash", "计算文件内容哈希");
+    hash->usage("用法：hashx [选项] <文件>...\n  hashx hash [选项] <文件>...");
     auto* hash_paths_opt = hash->add_option("paths", hash_paths, "文件路径；精确的 - 表示哈希标准输入内容");
     auto* files_from_opt =
         hash->add_option("--files-from", hash_files_from, "从清单文件逐行读取路径；精确的 - 表示从标准输入读清单")
@@ -147,8 +186,9 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
     hash_paths_opt->excludes(files_from_opt);
     hash_paths_opt->excludes(files0_from_opt);
     files_from_opt->excludes(files0_from_opt);
-    hash->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
+    hash->add_flag("--progress", opts.progress, "在终端显示读取进度；quiet 时隐藏");
     hash->callback([&]() {
+        resource_command = "hash";
         start_progress();
         output::HashReport report;
         if (files0_from_opt->count() > 0) {
@@ -158,7 +198,7 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
         } else if (hash_paths.empty()) {
             report.exit_code = core::kExitUsage;
             report.suppress_result = true;
-            report.error = output::ErrorInfo{"usage_error", "hash 需要路径参数、--files-from 或 --files0-from"};
+            report.error = output::ErrorInfo{"usage_error", "请提供文件路径，或用 --files-from/--files0-from 指定路径清单；用 - 读取标准输入内容"};
         } else {
             report = exec_hash(opts, hash_paths);
         }
@@ -171,11 +211,13 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
     std::string compare_right;
     bool compare_fast = false;
     auto* compare = app.add_subcommand("compare", "按内容比较两个文件");
+    compare->usage("用法：hashx compare [选项] <文件1> <文件2>");
     compare->add_option("path-a", compare_left, "左侧文件")->required();
     compare->add_option("path-b", compare_right, "右侧文件")->required();
-    compare->add_flag("--fast", compare_fast, "size 不同则不再哈希");
-    compare->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
+    compare->add_flag("--fast", compare_fast, "大小不同时直接判为不同");
+    compare->add_flag("--progress", opts.progress, "在终端显示读取进度；quiet 时隐藏");
     compare->callback([&]() {
+        resource_command = "compare";
         start_progress();
         auto report = exec_compare(opts, compare_left, compare_right, compare_fast);
         progress.clear();
@@ -187,13 +229,15 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
     bool manifest_follow = false;
     std::vector<std::string> manifest_exclude;
     auto* manifest = app.add_subcommand("manifest", "为目录（或单文件）生成清单");
+    manifest->usage("用法：hashx manifest [选项] <路径>");
     manifest->add_option("root", manifest_root, "根路径")->required();
     manifest->add_flag("-L,--follow", manifest_follow, "跟随目录符号链接与 Windows junction");
     manifest->add_option("--exclude", manifest_exclude, "排除匹配 glob 的相对路径（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
-    manifest->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
+    manifest->add_flag("--progress", opts.progress, "在终端显示读取进度；quiet 时隐藏");
     manifest->callback([&]() {
+        resource_command = "manifest";
         start_progress();
         auto report = exec_manifest(opts, manifest_root, manifest_follow, manifest_exclude);
         progress.clear();
@@ -206,14 +250,16 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
     bool verify_strict = false;
     std::vector<std::string> verify_exclude;
     auto* verify = app.add_subcommand("verify", "按清单核对当前文件");
+    verify->usage("用法：hashx verify [选项] <清单文件或->");
     verify->add_option("manifest-file", verify_file, "清单文件；精确的 - 表示从标准输入读取")->required();
     auto* root_opt = verify->add_option("--root", verify_root, "覆盖清单内 root");
     verify->add_flag("--strict", verify_strict, "根下清单未收录的普通文件也失败");
     verify->add_option("--exclude", verify_exclude, "与 --strict 同用，过滤多余文件扫描（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
-    verify->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
+    verify->add_flag("--progress", opts.progress, "在终端显示读取进度；quiet 时隐藏");
     verify->callback([&]() {
+        resource_command = "verify";
         start_progress();
         auto report =
             exec_verify(opts, verify_file, verify_root, root_opt->count() > 0, verify_strict, verify_exclude);
@@ -226,13 +272,15 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
     bool duplicates_quick = false;
     std::vector<std::string> duplicates_exclude;
     auto* duplicates = app.add_subcommand("duplicates", "按内容哈希聚合重复普通文件");
+    duplicates->usage("用法：hashx duplicates [选项] <目录>");
     duplicates->add_option("root", duplicates_root, "根路径")->required();
-    duplicates->add_flag("--quick", duplicates_quick, "先按 size 分桶，同 size 才哈希");
+    duplicates->add_flag("--quick", duplicates_quick, "先按文件大小分组，跳过大小不同的文件");
     duplicates->add_option("--exclude", duplicates_exclude, "排除匹配 glob 的相对路径（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
-    duplicates->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
+    duplicates->add_flag("--progress", opts.progress, "在终端显示读取进度；quiet 时隐藏");
     duplicates->callback([&]() {
+        resource_command = "duplicates";
         start_progress();
         auto report = exec_duplicates(opts, duplicates_root, duplicates_quick, duplicates_exclude);
         progress.clear();
@@ -244,13 +292,15 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
     std::string diff_right;
     std::vector<std::string> diff_exclude;
     auto* diff = app.add_subcommand("diff", "按相对路径与内容哈希比较两棵目录树");
+    diff->usage("用法：hashx diff [选项] <左目录> <右目录>");
     diff->add_option("root-a", diff_left, "左侧根路径")->required();
     diff->add_option("root-b", diff_right, "右侧根路径")->required();
     diff->add_option("--exclude", diff_exclude, "两侧按同一组 glob 排除（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
-    diff->add_flag("--progress", opts.progress, "TTY stderr 单行进度（至多 10Hz，quiet 禁用）");
+    diff->add_flag("--progress", opts.progress, "在终端显示读取进度；quiet 时隐藏");
     diff->callback([&]() {
+        resource_command = "diff";
         start_progress();
         auto report = exec_diff(opts, diff_left, diff_right, diff_exclude);
         progress.clear();
@@ -270,12 +320,14 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
         out << text;
     };
     std::string shell;
-    auto* completion = app.add_subcommand("completion", "输出内嵌 shell 补全脚本（LF）");
+    auto* completion = app.add_subcommand("completion", "生成 shell 补全脚本");
+    completion->usage("用法：hashx completion <bash|zsh|pwsh>");
     completion->add_option("shell", shell, "bash | zsh | pwsh")
         ->required()->check(CLI::IsMember({"bash", "zsh", "pwsh"}));
-    completion->callback([&] { write_artifact(docs::completion_script(shell)); });
-    auto* man = app.add_subcommand("man", "输出内嵌 roff 手册页（LF）");
-    man->callback([&] { write_artifact(docs::man_page()); });
+    completion->callback([&] { resource_command = "completion"; write_artifact(docs::completion_script(shell)); });
+    auto* man = app.add_subcommand("man", "查看完整手册");
+    man->usage("用法：hashx man");
+    man->callback([&] { resource_command = "man"; write_artifact(docs::man_page()); });
 
     if (inspect) {
         inspect(app);
@@ -288,10 +340,20 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
         }
         app.parse(static_cast<int>(argv_ptr.size()), argv_ptr.data());
     } catch (const CLI::CallForHelp&) {
-        out << app.help() << kHelpFooter;
+        const auto command = recognized_command(app);
+        out << app.help();
+        if (command != "hashx" && command != "completion" && command != "man")
+            out << "\n通用选项：--json 输出 JSON；-q 仅结果；-v 详细诊断；--no-color 禁用颜色。\n"
+                   "算法：-a/--algorithm md5|sha1|sha256|sha512|blake3（默认 sha256）。\n";
+        out << help_examples(command);
         return core::kExitOk;
     } catch (const CLI::CallForAllHelp&) {
-        out << app.help() << kHelpFooter;
+        const auto command = recognized_command(app);
+        out << app.help();
+        if (command != "hashx" && command != "completion" && command != "man")
+            out << "\n通用选项：--json 输出 JSON；-q 仅结果；-v 详细诊断；--no-color 禁用颜色。\n"
+                   "算法：-a/--algorithm md5|sha1|sha256|sha512|blake3（默认 sha256）。\n";
+        out << help_examples(command);
         return core::kExitOk;
     } catch (const CLI::CallForVersion&) {
         out << "hashx " << hashx::kToolVersion << '\n';
@@ -299,14 +361,44 @@ int run_arguments(std::vector<std::string> argv_u8, std::ostream& out, std::ostr
     } catch (const CLI::ParseError& e) {
         progress.clear();
         if (opts.json && !completion->parsed() && !man->parsed()) {
-            output::write_error_envelope(out, recognized_command(app), "usage_error", e.what());
+            output::write_error_envelope(out, recognized_command(app), "usage_error", usage_message(e));
         } else {
-            err << "hashx: " << e.what() << '\n';
+            err << "hashx: " << usage_message(e) << '\n';
         }
         return core::kExitUsage;
     }
 
     return exit_code;
+}
+
+int run_arguments(std::vector<std::string> args, std::ostream& out, std::ostream& err,
+                  bool tty, std::size_t columns, output::ProgressDisplay::Now now,
+                  const std::function<void(const CLI::App&)>& inspect) {
+    bool json = false;
+    for (std::size_t i = 1; i < args.size() && args[i] != "--"; ++i) if (args[i] == "--json") json = true;
+    std::string command = "hashx";
+    try {
+        output::StagedBuffer buffer;
+        std::ostream staged(&buffer);
+        staged.exceptions(std::ios::badbit | std::ios::failbit);
+        const auto result = run_arguments_impl(std::move(args), staged, err, tty, columns, std::move(now), inspect, command);
+        staged.flush();
+#ifdef _WIN32
+        if (&out == &std::cout && (command == "completion" || command == "man")) _setmode(_fileno(stdout), _O_BINARY);
+#endif
+        buffer.copy_to(out);
+        return result;
+    } catch (const core::WorkspaceError& error) {
+        if (json) output::write_error_envelope(out, command, "io_error", error.what());
+        else err << "hashx: " << error.what() << "；请检查临时目录可写且磁盘空间充足。\n";
+    } catch (const std::filesystem::filesystem_error& error) {
+        if (json) output::write_error_envelope(out, command, "io_error", std::string("无法准备临时工作区：") + error.what());
+        else err << "hashx: 无法准备临时工作区；请检查临时目录。\n";
+    } catch (const std::bad_alloc&) {
+        if (json) output::write_error_envelope(out, command, "io_error", "内存不足，无法完成本次查询");
+        else err << "hashx: 内存不足，无法完成本次查询。\n";
+    }
+    return core::kExitNo;
 }
 
 }  // namespace hashx::cli

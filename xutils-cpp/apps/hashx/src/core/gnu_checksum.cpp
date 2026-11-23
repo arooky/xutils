@@ -1,6 +1,8 @@
 #include "gnu_checksum.hpp"
 
 #include "algorithm.hpp"
+#include "stream_read.hpp"
+#include <sstream>
 
 #include <cctype>
 #include <optional>
@@ -54,61 +56,38 @@ bool looks_like_json_object(std::string_view text) {
     return !text.empty() && text[0] == '{';
 }
 
-ParseGnuResult parse_gnu_checksum(std::string_view text) {
-    text = skip_bom(text);
-    std::optional<Algorithm> algo;
+ParseGnuResult parse_gnu_checksum_stream(std::istream& input) {
     ParseGnuResult parsed;
-    bool any = false;
-
-    std::size_t i = 0;
-    while (i < text.size()) {
-        const auto nl = text.find('\n', i);
-        auto line = text.substr(i, nl == std::string_view::npos ? text.size() - i : nl - i);
-        i = nl == std::string_view::npos ? text.size() : nl + 1;
-        if (!line.empty() && line.back() == '\r') {
-            line.remove_suffix(1);
-        }
-        if (line.empty()) {
-            continue;
-        }
-
-        std::size_t hex_len = 0;
-        while (hex_len < line.size() && is_hex_char(static_cast<unsigned char>(line[hex_len]))) {
-            ++hex_len;
-        }
-        const auto derived = algorithm_from_hex_length(hex_len);
-        if (!derived) {
-            return fail_gnu("GNU 清单行不是合法校验和格式");
-        }
-        if (hex_len >= line.size() || line[hex_len] != ' ' || hex_len + 1 >= line.size()) {
-            return fail_gnu("GNU 清单行不是合法校验和格式");
-        }
-        const char mark = line[hex_len + 1];
-        if (mark != ' ' && mark != '*') {
-            return fail_gnu("GNU 清单行不是合法校验和格式");
-        }
-        const auto path = line.substr(hex_len + 2);
-        if (path.empty()) {
-            return fail_gnu("GNU 清单行缺少路径");
-        }
-        if (algo && *algo != *derived) {
-            return fail_gnu("GNU 清单含多种摘要长度");
-        }
-        algo = derived;
-
-        GnuChecksumLine row;
-        row.hash = to_lower_ascii(line.substr(0, hex_len));
-        row.path = std::string(path);
-        parsed.file.files.push_back(std::move(row));
-        any = true;
-    }
-
-    if (!any || !algo) {
-        return fail_gnu("GNU 清单没有有效校验和行");
-    }
-    parsed.file.algorithm = algorithm_name(*algo);
+    std::optional<Algorithm> algorithm;
+    std::string failure;
+    bool first = true;
+    const bool read_ok = read_stream_records(input, '\n', [&](std::string_view line, bool) {
+        if (first) { line = skip_bom(line); first = false; }
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.empty()) return true;
+        std::size_t length = 0;
+        while (length < line.size() && is_hex_char(static_cast<unsigned char>(line[length]))) ++length;
+        const auto derived = algorithm_from_hex_length(length);
+        if (!derived || length + 1 >= line.size() || line[length] != ' ' ||
+            (line[length + 1] != ' ' && line[length + 1] != '*')) failure = "GNU 清单行不是合法校验和格式";
+        else if (length + 2 == line.size()) failure = "GNU 清单行缺少路径";
+        else if (algorithm && *algorithm != *derived) failure = "GNU 清单含多种摘要长度";
+        if (!failure.empty()) return false;
+        algorithm = derived;
+        parsed.file.files.push_back({to_lower_ascii(line.substr(0, length)), std::string(line.substr(length + 2))});
+        return true;
+    });
+    if (!read_ok) { parsed.error_code = "io_error"; parsed.error_message = "读取清单失败"; return parsed; }
+    if (!failure.empty()) return fail_gnu(failure);
+    if (!algorithm) return fail_gnu("GNU 清单没有有效校验和行");
+    parsed.file.algorithm = algorithm_name(*algorithm);
     parsed.ok = true;
     return parsed;
+}
+
+ParseGnuResult parse_gnu_checksum(std::string_view text) {
+    std::istringstream input{std::string(text)};
+    return parse_gnu_checksum_stream(input);
 }
 
 }  // namespace hashx::core

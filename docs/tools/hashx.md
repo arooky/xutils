@@ -1,13 +1,44 @@
 # hashx — 文件哈希与目录清单工具
 
-> 状态：v0.12.1 设计定稿（实现与验收中） · 技术栈：C++（CMake + vcpkg，C++ 线首个工具）· 版本目标：0.12.1 · 日期：2026-11-18
+> 状态：v0.13.0 本地验收完成，集成状态见交付基线 · 技术栈：C++（CMake + vcpkg）· 日期：2026-11-24
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 第一版 file/compare，第二阶段 manifest/verify。v0.1 将两阶段合成最小可用集——**哈希与清单，只读**。v0.2 把 GNU 校验和 `verify` 与 `compare --fast` 升格为定稿。v0.3 把 `verify --strict` 升格为定稿。v0.4 把 `manifest --follow`/`-L` 从 §10 升格为本版定稿。v0.5 把 `duplicates` 从 §10 升格为本版定稿：按内容哈希聚合重复普通文件；可选 `--quick` 先按 size 分桶。v0.6 把 `diff` 从 §10 升格为本版定稿：按相对路径 + 内容哈希比较两棵目录树，报告 added / removed / changed。v0.7 把 `--algorithm blake3` 从 §10 升格为本版定稿：六子命令同一套算法旗标接受规范名 `blake3`；缺省仍 `sha256`。v0.7.1 是补丁：不新增 flag、不升 minor、不改依赖。JSON `hashx/manifest/v1` 的错误字段类型稳定返回退出码 3 / `invalid_manifest`，不让 nlohmann::json 异常穿透；`files[].path` 必须是非空相对路径，拒绝绝对路径与任何 `..` 分量。GNU 校验和清单仍允许绝对路径。v0.7.2 是补丁：不新增 flag、不升 minor、不改依赖。`inspect_path` 不再把 FIFO、socket、字符设备、块设备等非普通文件当成普通文件；直接路径与符号链接目标都必须是普通文件，否则 `hash`/`compare` 立即退出码 **3** / `invalid_input`，不打开。目录、普通文件、指向普通文件的符号链接行为不变。v0.7.3 是补丁：不新增 flag、不升 minor、不改依赖。`duplicates` 在按 size 分桶之前拒绝目录内指向非普通文件的符号链接（普通模式与 `--quick` 都记 `invalid_input`，退出码 **1**，不打开、不漏报）。无法列出目录时，顶层为 `permission_denied` / **5**，深层记入 `errors` 并退出码 **1**，不能成功返回空清单。不做写盘 `-o`、SHA-3/CRC/XOF、删除/硬链接去重写盘、把一侧同步到另一侧。不把 `--follow` 接到 `diff`/`duplicates`/`hash`/`compare`/`verify`。v0.8 把 `--exclude` / glob 从 §10 升格为定稿：只新增可重复 `--exclude <glob>`，匹配语义对齐 encx v0.4（复制实现，不抽共享库）。`manifest` / `duplicates` / `diff` 用它过滤遍历；`verify` 只能与 `--strict` 同用，且只过滤多余文件扫描。不改清单格式 `hashx/manifest/v1`，不做写盘 `-o`、`--files-from`。v0.9 把 `verify -` 升格为定稿：只有清单参数精确为 `-` 时，从 stdin 读取原始字节到 EOF，再走与文件相同的 JSON/GNU 解析和核对。v0.10 把路径列表升格为定稿：只给 `hash` 新增 `--files-from <list-file|->`，从严格 UTF-8 文本逐行读取要哈希的路径，整份读完并校验后才开始哈希，复用 `hash` 的逐条处理与退出码取最大值。v0.11 只给 `hash` 新增 `--files0-from <file|->`：同一套打开与逐条哈希，清单改为严格 UTF-8、NUL 分隔且必须以 NUL 结尾；不剥 BOM，CR/LF 与开头 U+FEFF 属于路径内容。跟随可访问符号链接读取清单时，目标目录不可搜索（EACCES）记为权限不足 **5**，不再误报 **4**。v0.11.1 是补丁：不新增 flag、不升 minor、不改依赖、不重做 NUL 清单。用法错误的 JSON `command` 取 CLI11 已识别的唯一子命令；尚未识别时为 `hashx`。不扫描 argv。退出码仍是 **2**，`result=null`，不进入业务回调、不读取文件。
+> 当前能力：直接计算文件摘要，比较内容，生成和核验清单，查重复文件及目录差异。本版默认入口、资源边界和验收见v0.13.0章节；旧版演进移至文末。
 > CMake 根与 vcpkg.json 已落地（§7.1 / §9.3）；`scripts/smoke.ps1` 已纳入 hashx。`.github/workflows/release-cpp.yml` 以 `hashx-v*` 触发 win-x64 编译与 `--version`/`--help` 冒烟。六个数据子命令 `hash` / `compare` / `manifest` / `verify` / `duplicates` / `diff`，加上静态工件 `completion` / `man`，共八个子命令。
+
+## v0.13 日常任务与停止条件
+
+本版解决两项任务：（一）直接得到一至多个文件或stdin内容的摘要；（二）生成目录清单、筛选后核对内容及额外文件。默认`hashx [选项] <文件>...`与显式`hashx hash ...`完全同源，缺省sha256，默认GNU校验和行，`-q`只输出摘要，JSON仍为command=hash及现有模型。全部原子命令保留，目录仍显式manifest，转换/删除/写盘不在本工具中。
+
+动作消歧按选项和值的结构判断首个对象：八个既有命令名仍选择显式动作；同名文件用`hashx -- hash`或`hashx ./hash`。第一个对象选中默认摘要后，后续文件名即使叫compare/man也作为文件。--algorithm/-a和路径清单的值不当成动作。默认入口支持--files-from/--files0-from、--progress与既有互斥；缺对象仍用法错误，不隐式读取stdin。显式`-`才读取内容。解析错误必须在I/O之前返回；默认入口合法路径不存在为4，不再把普通路径误报未知子命令。
+
+根帮助只保留定位、两种调用、常用选项、4条真实例子与进一步帮助；每个子帮助至少2条可运行例子。退出码详表、完整边界与算法注意事项放man；比较/核对的0成功与1不一致仍就近解释。错误指出对象/原因及可用的帮助入口，JSON结构不变。bash/zsh/pwsh首层同时补全文件与显式命令，已选默认文件后的补全只补文件；--后不再补动作。
+
+任务矩阵：默认摘要支持多文件、显式stdin、路径清单、算法选择、JSON和quiet，单文件失败后继续处理其余文件；筛选由目录manifest/verify--strict的--exclude提供，文件组本身直接由调用方选择。清单核对支持JSON/GNU清单文件或stdin、--root、--strict及筛选，不把stdin既当清单又当内容。自动修复/删除不属于只读核对任务。两任务均须实跑中文/空格/动作同名路径、缺失混合、双轨、文件补全与不执行输入内容。
+
+安全复核包含普通文件/文件链接/目录链接/特殊文件拒绝、损坏/越界清单、解析失败前不读stdin、算法流式读取、命令行与进度对控制字符的展示，以及不读取未选业务秘密。本版发现的可复现缺陷须连同负例修复，未证实推断与已测边界分别记录。
+
+停止条件：两任务矩阵与全部根/子帮助示例通过；新能力为兼容minor0.13.0，不按flag拆版本；没有新证据不持续增选项。macOS未实跑单列。
+### v0.13 文件打开竞态修复
+
+所有文件输入统一通过FileInput持有原生句柄：POSIX以O_NONBLOCK|O_CLOEXEC打开后fstat实际对象，只接受普通文件；Windows以CreateFileW打开后GetFileType/GetFileInformationByHandle检查，后续读取不再按路径重开。保持合法文件链接跟随、原字节摘要、权限/不存在分类，拒绝特殊文件且不挂起。只读句柄在失败/异常路径由RAII关闭。文件内容并发变化仍不承诺一致性快照；本修复针对类型切换后阻塞，不扩展写盘能力。修复产物必须用同一探针--require-safe覆盖三类任务且零挂起。
+
+### v0.13 流式输入与私有工作区补充设计
+
+目录遍历的待处理队列、跳过项、目录计划和结果列表均使用相同分页序列；去重按大小和摘要的磁盘索引逐组读取，单个重复组不建立路径数组；两树比较按排序清单归并，strict按参数化索引精确查找。组与路径仍保持既有稳定字节序，不以近似集合代替。临时目录位于被扫描树中时，按目录身份排除本进程的私有根，避免内部数据库进入业务结果；其他进程或用户目录不按名称前缀排除。
+
+为保持既有清单输入范围，不新增字节或条数硬上限。路径清单按块分隔、逐条校验，JSON目录清单使用nlohmann SAX，GNU校验和逐行解析；先完整读取和校验再访问业务文件。清单记录、目录计划、摘要/核对结果使用同一结果模型的有界内存序列，超过256KiB或1024项时溢写到SQLite私有临时数据库。strict精确成员查询使用参数化磁盘索引；顺序按原记录id，目录排序按UTF-8字节序键和id。JSON逐项格式化，输出先暂存到同样有界的块序列，避免资源错误后泄露半份JSON。小型日常任务与help/version无需可写临时目录。
+
+SQLite每连接cache_size固定4MiB、mmap关闭、temp_store=FILE，超过缓存的实际分页由平台VFS处理；不使用:memory:。单条字段和解析嵌套栈仍随最大单条输入增长；整体记录数和输出体积不进入内存数组。业务文件只读，允许自动清理的内部临时工作区。Windows进程私有根由CSPRNG和独占CreateDirectory建立，受保护DACL仅当前用户/SYSTEM；POSIX mkdtemp根0700，SQLite临时文件0600。首次连接前只设置本进程SQLite临时目录，不修改用户/系统环境。SQLite空文件名数据库使用DELETEONCLOSE，句柄关闭自动删除，根仅尝试空目录删除，不递归删除未知文件。强制杀进程可能留下空根，不能以清理为由删除未知内容。
+
+工作区是可丢弃的查询中间数据，不需要崩溃持久化；仅此私有数据库关闭journal/synchronous，不影响项目安全审计或用户数据库。临时目录不可用、磁盘满、分配失败均为真实io_error/1、result=null，不谎称输入无效，不通过缩小合法输入范围放行。已有异常掩码恢复导致terminate的核心辅助函数红回归保留，修复后同时覆盖成功及I/O失败。
+
+依赖：vcpkg sqlite3，当前基线解析3.51.2，CMake unofficial::sqlite3::sqlite3。采用成熟分页、B树、参数化SQL与VFS临时文件，避免自造磁盘索引。Windows动态triplet增加sqlite3.dll，发布包必须记录它；x64-windows-static配静态CRT不应依赖该DLL，需实际构建运行。Linux x64-linux静态库链接形态实测。
+
+依据：[SQLite连接与空文件名私有临时数据库](https://www.sqlite.org/c3ref/open.html)、[临时文件](https://www.sqlite.org/tempfiles.html)、[页缓存设置](https://www.sqlite.org/pragma.html#pragma_cache_size)。这些资料只用于实现边界，不替代Windows/Linux实际权限、落盘、顺序、SQL注入负例、磁盘满及资源测量门禁。
 
 ## 1. 一句话定位
 
-hashx 计算文件内容哈希、比较两个文件是否同内容、为目录生成确定性清单并按清单核对、按内容哈希列举重复普通文件、按相对路径与内容哈希比较两棵目录树；**只读，不创建、不覆盖、不删除任何文件**。
+hashx 计算文件内容哈希、比较两个文件是否同内容、为目录生成确定性清单并按清单核对、按内容哈希列举重复普通文件、按相对路径与内容哈希比较两棵目录树；**业务文件只读，不覆盖或删除；大型清单可使用自动清理的私有临时工作区**。
 
 核心边界（防止功能膨胀）：
 
@@ -999,3 +1030,7 @@ OpenSSL 静态链接会显著大于「纯 SHA-256 实现」。v0.1 不设硬性 
 | 空目录条目 | 清单记录目录结构 | 按需 |
 
 TTY 进度与 man / completion 已升格为 v0.12.0 完整功能包，不再列为未来候选。
+
+## 历史设计演进
+
+第一版 file/compare，第二阶段 manifest/verify。v0.1 将两阶段合成最小可用集——**哈希与清单，只读**。v0.2 把 GNU 校验和 `verify` 与 `compare --fast` 升格为定稿。v0.3 把 `verify --strict` 升格为定稿。v0.4 把 `manifest --follow`/`-L` 从 §10 升格为本版定稿。v0.5 把 `duplicates` 从 §10 升格为本版定稿：按内容哈希聚合重复普通文件；可选 `--quick` 先按 size 分桶。v0.6 把 `diff` 从 §10 升格为本版定稿：按相对路径 + 内容哈希比较两棵目录树，报告 added / removed / changed。v0.7 把 `--algorithm blake3` 从 §10 升格为本版定稿：六子命令同一套算法旗标接受规范名 `blake3`；缺省仍 `sha256`。v0.7.1 是补丁：不新增 flag、不升 minor、不改依赖。JSON `hashx/manifest/v1` 的错误字段类型稳定返回退出码 3 / `invalid_manifest`，不让 nlohmann::json 异常穿透；`files[].path` 必须是非空相对路径，拒绝绝对路径与任何 `..` 分量。GNU 校验和清单仍允许绝对路径。v0.7.2 是补丁：不新增 flag、不升 minor、不改依赖。`inspect_path` 不再把 FIFO、socket、字符设备、块设备等非普通文件当成普通文件；直接路径与符号链接目标都必须是普通文件，否则 `hash`/`compare` 立即退出码 **3** / `invalid_input`，不打开。目录、普通文件、指向普通文件的符号链接行为不变。v0.7.3 是补丁：不新增 flag、不升 minor、不改依赖。`duplicates` 在按 size 分桶之前拒绝目录内指向非普通文件的符号链接（普通模式与 `--quick` 都记 `invalid_input`，退出码 **1**，不打开、不漏报）。无法列出目录时，顶层为 `permission_denied` / **5**，深层记入 `errors` 并退出码 **1**，不能成功返回空清单。不做写盘 `-o`、SHA-3/CRC/XOF、删除/硬链接去重写盘、把一侧同步到另一侧。不把 `--follow` 接到 `diff`/`duplicates`/`hash`/`compare`/`verify`。v0.8 把 `--exclude` / glob 从 §10 升格为定稿：只新增可重复 `--exclude <glob>`，匹配语义对齐 encx v0.4（复制实现，不抽共享库）。`manifest` / `duplicates` / `diff` 用它过滤遍历；`verify` 只能与 `--strict` 同用，且只过滤多余文件扫描。不改清单格式 `hashx/manifest/v1`，不做写盘 `-o`、`--files-from`。v0.9 把 `verify -` 升格为定稿：只有清单参数精确为 `-` 时，从 stdin 读取原始字节到 EOF，再走与文件相同的 JSON/GNU 解析和核对。v0.10 把路径列表升格为定稿：只给 `hash` 新增 `--files-from <list-file|->`，从严格 UTF-8 文本逐行读取要哈希的路径，整份读完并校验后才开始哈希，复用 `hash` 的逐条处理与退出码取最大值。v0.11 只给 `hash` 新增 `--files0-from <file|->`：同一套打开与逐条哈希，清单改为严格 UTF-8、NUL 分隔且必须以 NUL 结尾；不剥 BOM，CR/LF 与开头 U+FEFF 属于路径内容。跟随可访问符号链接读取清单时，目标目录不可搜索（EACCES）记为权限不足 **5**，不再误报 **4**。v0.11.1 是补丁：不新增 flag、不升 minor、不改依赖、不重做 NUL 清单。用法错误的 JSON `command` 取 CLI11 已识别的唯一子命令；尚未识别时为 `hashx`。不扫描 argv。退出码仍是 **2**，`result=null`，不进入业务回调、不读取文件。

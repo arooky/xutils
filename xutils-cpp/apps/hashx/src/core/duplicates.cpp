@@ -7,6 +7,8 @@
 #include <cstdint>
 #include <filesystem>
 #include <map>
+#include <iomanip>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -63,7 +65,7 @@ DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, 
     }
 
     const auto root_path = utf8_to_path(root_utf8);
-    std::map<std::uint64_t, std::vector<std::string>> by_size;
+    GroupedPaths by_size(quick ? 2 : 1);
     for (const auto& rel : listed.paths) {
         const auto native = root_path / utf8_to_path(rel);
         // 先判定类型再按 size 分桶。FIFO 等非普通文件的 file_size 会失败，
@@ -81,27 +83,20 @@ DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, 
             out.exit_code = std::max(out.exit_code, kExitNo);
             continue;
         }
-        by_size[*sz].push_back(rel);
+        std::ostringstream key; key << std::setw(20) << std::setfill('0') << *sz;
+        by_size.append(key.str(), rel);
     }
 
     std::uint64_t total_files = 0;
     std::optional<std::uint64_t> total_bytes = 0;
-    for (const auto& [size, paths] : by_size) {
-        if (quick && paths.size() < 2) {
-            continue;
-        }
-        total_files += paths.size();
-        for (std::size_t i = 0; i < paths.size(); ++i) {
-            add_total(total_bytes, size);
-        }
+    for (const auto& group : by_size) {
+        const auto size = std::stoull(group.hash);
+        total_files += group.paths.size();
+        for (std::uint64_t i = 0; i < group.paths.size(); ++i) add_total(total_bytes, size);
     }
     ProgressTracker progress(callback, total_files, total_bytes);
-    std::map<std::string, std::vector<std::string>> by_hash;
-    for (const auto& [size, paths] : by_size) {
-        if (quick && paths.size() < 2) {
-            continue;
-        }
-        for (const auto& rel : paths) {
+    for (const auto& group : by_size) {
+        for (const auto& rel : group.paths) {
             const auto native = root_path / utf8_to_path(rel);
             const auto hashed = hash_file_path(path_to_utf8(native), algorithm, progress.begin(rel));
             progress.finish();
@@ -111,21 +106,9 @@ DuplicatesWalk find_duplicates(std::string_view root_utf8, Algorithm algorithm, 
                 out.exit_code = std::max(out.exit_code, kExitNo);
                 continue;
             }
-            by_hash[hashed.hash.value_or("")].push_back(rel);
+            out.groups.append(hashed.hash.value_or(""), rel);
         }
-    }
-
-    for (auto& [hash, paths] : by_hash) {
-        if (paths.size() < 2) {
-            continue;
-        }
-        DuplicateGroup g;
-        g.hash = hash;
-        g.paths = std::move(paths);
-        out.groups.push_back(std::move(g));
-    }
-    sort_duplicate_groups(out.groups);
-    if (!out.errors.empty() && out.exit_code == kExitOk) {
+    }    if (!out.errors.empty() && out.exit_code == kExitOk) {
         out.exit_code = kExitNo;
     }
     return out;

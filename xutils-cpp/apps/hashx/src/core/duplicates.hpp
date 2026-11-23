@@ -3,6 +3,7 @@
 #include "algorithm.hpp"
 #include "exit_codes.hpp"
 #include "walk.hpp"
+#include "disk_groups.hpp"
 
 #include <span>
 #include <string>
@@ -19,8 +20,8 @@ struct DuplicateGroup {
 struct DuplicatesWalk {
     std::string root;
     bool quick = false;
-    std::vector<DuplicateGroup> groups;
-    std::vector<ManifestSkip> errors;
+    GroupedPaths groups;
+    DiskRows<ManifestSkip> errors;
     int exit_code = kExitOk;
     std::string top_code;
     std::string top_message;

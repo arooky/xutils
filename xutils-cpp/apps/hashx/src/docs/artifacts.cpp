@@ -6,7 +6,7 @@ namespace {
 constexpr std::string_view kBash = R"BASH(_hashx() {
   # Bash 传入的第二参数只到光标；COMP_WORDS 仍可能含光标后的文本。
   local cur="${2-${COMP_WORDS[COMP_CWORD]}}"
-  local cmd='' word pending='' equals=0 ended=0 shell_seen=0 i
+  local cmd='' word pending='' equals=0 ended=0 shell_seen=0 offer_commands=0 i
   local replaced='' line start=0 quote='' char next raw split_equals=1
   local -a history=("${COMP_WORDS[@]:0:COMP_CWORD}")
   if [[ -n "${COMP_LINE+x}" && -n "${COMP_POINT+x}" ]]; then
@@ -70,7 +70,9 @@ constexpr std::string_view kBash = R"BASH(_hashx() {
     case "$word" in
       -a|--algorithm|--files-from|--files0-from|--root|--exclude) pending="$word" ;;
       --*=*|-a?*|-*) ;;
-      *) if [[ -z "$cmd" ]]; then cmd="$word"; else shell_seen=1; fi ;;
+      *) if [[ -z "$cmd" ]]; then
+           case "$word" in hash|compare|manifest|verify|duplicates|diff|completion|man) cmd="$word" ;; *) cmd=hash ;; esac
+         else shell_seen=1; fi ;;
     esac
   done
   local value="$cur" attached='' choices='' paths=0
@@ -96,9 +98,9 @@ constexpr std::string_view kBash = R"BASH(_hashx() {
   elif ((!ended)) && [[ "$cur" == -* ]]; then
     choices="$common"
     [[ "$cmd" != completion && "$cmd" != man ]] && choices+=' --json -a --algorithm'
-    [[ -n "$cmd" && "$cmd" != completion && "$cmd" != man ]] && choices+=' --progress'
+    [[ "$cmd" != completion && "$cmd" != man ]] && choices+=' --progress'
     case "$cmd" in
-      hash) choices+=' --files-from --files0-from' ;;
+      ''|hash) choices+=' --files-from --files0-from' ;;
       compare) choices+=' --fast' ;;
       manifest) choices+=' -L --follow --exclude' ;;
       verify) choices+=' --root --strict --exclude' ;;
@@ -112,6 +114,7 @@ constexpr std::string_view kBash = R"BASH(_hashx() {
     return 0
   elif [[ -z "$cmd" ]] && ((!ended)); then
     choices='hash compare manifest verify duplicates diff completion man'
+    offer_commands=1; paths=1
   else
     paths=1
   fi
@@ -163,6 +166,9 @@ constexpr std::string_view kBash = R"BASH(_hashx() {
   done
   ((had_dotglob)) || shopt -u dotglob
   ((had_nullglob)) || shopt -u nullglob
+  if ((offer_commands)); then
+    for word in $choices; do [[ "$word" != "$value"* ]] || COMPREPLY+=("$word"); done
+  fi
   compopt -o filenames 2>/dev/null || true
   return 0
 }
@@ -186,7 +192,9 @@ _hashx() {
     case "$word" in
       -a|--algorithm|--files-from|--files0-from|--root|--exclude) pending="$word" ;;
       -*) ;;
-      *) if [[ -z "$cmd" ]]; then cmd="$word"; else shell_seen=1; fi ;;
+      *) if [[ -z "$cmd" ]]; then
+           case "$word" in hash|compare|manifest|verify|duplicates|diff|completion|man) cmd="$word" ;; *) cmd=hash ;; esac
+         else shell_seen=1; fi ;;
     esac
   done
   if ((!ended)) && [[ -z "$pending" ]]; then
@@ -208,10 +216,10 @@ _hashx() {
   if ((!ended)) && [[ "$cur" == -* ]]; then
     [[ "$cmd" != completion && "$cmd" != man ]] && flags+=(--json -a --algorithm)
     case "$cmd" in
-      hash|compare|manifest|verify|duplicates|diff) flags+=(--progress) ;;
+      ''|hash|compare|manifest|verify|duplicates|diff) flags+=(--progress) ;;
     esac
     case "$cmd" in
-      hash) flags+=(--files-from --files0-from) ;;
+      ''|hash) flags+=(--files-from --files0-from) ;;
       compare) flags+=(--fast) ;;
       manifest) flags+=(-L --follow --exclude) ;;
       verify) flags+=(--root --strict --exclude) ;;
@@ -225,6 +233,7 @@ _hashx() {
     return
   elif [[ -z "$cmd" ]] && ((!ended)); then
     compadd -a commands
+    _files
   else
     _files
   fi
@@ -255,7 +264,7 @@ constexpr std::string_view kPwsh = R"PWSH(Register-ArgumentCompleter -Native -Co
     if ($w -ceq '--') { $ended = $true; continue }
     if ($w -cin $valueOptions) { $pending = $w; continue }
     if ($w.StartsWith('-')) { continue }
-    if (-not $cmd) { $cmd = $w } else { $shellSeen = $true }
+    if (-not $cmd) { $cmd = if ($w -cin $commands) { $w } else { 'hash' } } else { $shellSeen = $true }
   }
   $choices = @(); $attached = ''; $value = $wordToComplete; $paths = $false
   $tokens = $null; $errors = $null
@@ -283,7 +292,8 @@ constexpr std::string_view kPwsh = R"PWSH(Register-ArgumentCompleter -Native -Co
   } elseif (-not $ended -and $value.StartsWith('-')) {
     $choices = $common
     if ($cmd -cnotin @('completion','man')) { $choices += @('--json','-a','--algorithm') }
-    if ($cmd -cin @('hash','compare','manifest','verify','duplicates','diff')) { $choices += '--progress' }
+    if ($cmd -cin @('','hash','compare','manifest','verify','duplicates','diff')) { $choices += '--progress' }
+    if (-not $cmd) { $choices += @('--files-from','--files0-from') }
     switch -CaseSensitive ($cmd) {
       hash { $choices += @('--files-from','--files0-from') }
       compare { $choices += '--fast' }
@@ -298,6 +308,7 @@ constexpr std::string_view kPwsh = R"PWSH(Register-ArgumentCompleter -Native -Co
     $choices = @()
   } elseif (-not $cmd -and -not $ended) {
     $choices = $commands
+    $paths = $true
   } else { $paths = $true }
   $results = @(
     $comparison = if ($pending -cin @('-a','--algorithm')) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
@@ -332,111 +343,96 @@ constexpr std::string_view kPwsh = R"PWSH(Register-ArgumentCompleter -Native -Co
   [Management.Automation.CompletionResult]::new($unchanged, '(no matches)', 'Text', 'No matching hashx completion')
 })PWSH";
 
-constexpr std::string_view kMan = R"MAN(.SH NAME
-hashx \- read-only file hashes and directory manifests
-.SH SYNOPSIS
-.B hashx
-[global options] command [command options] [paths]
-.SH COMMANDS
+constexpr std::string_view kMan = R"MAN(.SH 名称
+hashx \- 计算文件摘要，比较内容，生成并核对目录清单
+.SH 用法
+.nf
+hashx [选项] 文件...
+hashx 操作 [选项] 对象...
+.fi
+.SH 常用任务
+直接传入一个或多个文件计算SHA-256。用 - 读取标准输入内容，用 -q 只输出摘要。
+第一个对象与操作同名时使用 -- 或 ./ 前缀，例如 hashx -- hash。
+用 manifest 生成目录清单，用 verify 核对；结果写标准输出，可重定向保存。
+.SH 操作
 .TP
-.B hash paths... | hash --files-from list | hash --files0-from list
-Hash files; exact - reads stdin content or a path list respectively.
+.B hash 文件... | hash --files-from 清单 | hash --files0-from 清单
+与默认摘要入口相同。路径清单逐行或按NUL分隔，精确的 - 从标准输入读取清单。
+文件列表、--files-from、--files0-from互斥。列表先完整校验再读取文件；多个文件读取失败后仍处理其余文件。
 .TP
-.B compare [--fast] path-a path-b
-Compare content. --fast skips hashing when file sizes differ.
+.B compare [--fast] 文件甲 文件乙
+比较文件内容；0表示相同，1表示不同。--fast 在大小不同时直接判为不同。
 .TP
-.B manifest [-L|--follow] [--exclude glob] root
-Generate a sorted manifest. Follow directory symlinks/junctions only with --follow.
+.B manifest [-L|--follow] [--exclude 模式] 目录
+生成按路径排序的清单。默认不进入目录链接，--follow进入并检测循环。
 .TP
-.B verify [--root directory] [--strict] [--exclude glob] manifest-file
-Verify JSON or GNU checksums. Exact - reads stdin. --strict also rejects extra regular files.
+.B verify [--root 目录] [--strict] [--exclude 模式] 清单
+接受JSON目录清单或GNU校验和行；精确的 - 从标准输入读取。
+0表示全部通过，1表示不一致或部分失败。--strict 还报告未收录文件；--exclude仅筛选额外文件扫描。
 .TP
-.B duplicates [--quick] [--exclude glob] root
-Group identical regular files. --quick hashes only non-singleton size buckets.
+.B duplicates [--quick] [--exclude 模式] 目录
+列出内容相同的普通文件，不删除文件。--quick先按大小分组。
 .TP
-.B diff [--exclude glob] root-a root-b
-Compare relative paths and content hashes in two trees.
+.B diff [--exclude 模式] 目录甲 目录乙
+按相对路径和内容比较，报告新增、删除和变化；0表示相同，1表示不同。
 .TP
 .B completion bash|zsh|pwsh
-Print an embedded shell completion script with LF endings. No installation and no --json.
+输出对应shell的补全脚本，不修改配置。文件候选按字面值引用，不执行文件名中的内容。
 .TP
 .B man
-Print this embedded roff page with LF endings. No installation and no --json.
-.SH OPTIONS
+输出本手册，可保存为hashx.1后用man阅读。
+.SH 选项
 .TP
 .B -h, --help
-Show help and runnable examples.
+显示当前操作的用法及例子。
 .TP
 .B -V, --version
-Show the current version.
+显示版本。
 .TP
 .B --json
-Structured output for the six data commands only; diagnostics remain on stderr.
+输出JSON结果；提示、错误诊断和进度仍写标准错误。六个数据操作采用同一结果模型。
 .TP
 .B -q, --quiet
-Result-only output; disables progress.
+只输出结果，关闭进度。
 .TP
 .B -v, --verbose
-Detailed diagnostics; repeat for more detail.
+增加诊断，可重复使用。
 .TP
 .B --no-color
-Disable color, taking precedence over NO_COLOR and non-TTY detection.
+禁用颜色，优先于NO_COLOR；非终端自动无色。
 .TP
 .B -a, --algorithm md5|sha1|sha256|sha512|blake3
-Hash algorithm (default sha256); not accepted by completion or man.
+选择算法，默认sha256。MD5和SHA-1仅用于兼容已有清单，不应用于抵御恶意篡改。
 .TP
 .B --progress
-Opt-in for hash, compare, manifest, verify, duplicates and diff only.
-TTY stderr displays one carriage-return line at most 10 times per second;
-quiet or redirected stderr silently disables it. Compatible with --json.
-Known totals display [completed/total] read/total bytes (percent) current path.
-Unknown totals (stdin, including verify -) display read bytes only.
-Progress is cleared before other diagnostics and on completion.
+显示终端读取进度，仅用于数据操作。标准错误不是终端或启用quiet时隐藏；与JSON兼容。
+读取总量未知时显示已读字节；结束及其他诊断前清除进度。
 .TP
-.B --exclude glob
-Repeatable relative-path filter for manifest, strict verify, duplicates and diff.
+.B --exclude 模式
+可重复的相对路径过滤，适用于manifest、strict verify、duplicates和diff。
 .TP
-.B --files-from list, --files0-from list
-Hash paths from a newline or NUL-delimited list; mutually exclusive with positional paths.
+.B --files-from 清单, --files0-from 清单
+逐行或按NUL分隔读取UTF-8路径。NUL列表必须以NUL结尾；路径中的换行保留。
 .TP
-.B --fast, -L, --follow, --root directory, --strict, --quick
-Command-specific switches described above; not global options.
-.SH EXIT STATUS
-.TP
-.B 0
-Success (including static artifacts).
-.TP
-.B 1
-Unequal content, verification failure, partial scan failure or general negative result.
-.TP
-.B 2
-Usage error, including unknown completion shell and --json on static artifacts.
-.TP
-.B 3
-Invalid input.
-.TP
-.B 4
-Resource not found.
-.TP
-.B 5
-Permission denied.
-.TP
-.B 10-63
-Reserved tool-specific codes; none currently assigned.
-.TP
-.B 124
-Timeout (reserved).
-.SH EXAMPLES
+.B --fast, -L, --follow, --root 目录, --strict, --quick
+对应操作的专属选项，含义见上。
+.SH 退出状态
+0 成功；1 比较不同、核对失败或部分失败；2 用法错误；3 输入无效；4 资源不存在；5 权限不足。
+.SH 示例
 .nf
-hashx hash samples/fixtures/tree/src/main.cpp
-hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-hashx manifest samples/fixtures/tree --json
+hashx samples/fixtures/tree/src/main.cpp
+hashx -q samples/fixtures/tree/src/main.cpp
 hashx hash --progress samples/fixtures/tree/src/main.cpp
+hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
+hashx manifest samples/fixtures/tree --json | hashx verify -
 hashx completion bash
 hashx man
 .fi
-.SH LIMITATIONS
-Read-only; no file output, new algorithms or empty-directory manifest entries.
+.SH 安全与边界
+业务文件只读，不覆盖、删除或自动修复。大型清单使用自动清理的私有临时工作区，需要可用磁盘空间。
+特殊文件拒绝，目录使用manifest。
+文件摘要按原始字节流式读取，不修改编码和换行；目录快照不能阻止扫描期间文件变化。
+JSON清单拒绝绝对文件路径和..分量；GNU清单允许绝对路径，核对前应检查来源是否可信。
 )MAN";
 
 std::string lf_text(std::string_view text) {

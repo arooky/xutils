@@ -2,6 +2,7 @@
 
 #include "digest.hpp"
 #include "fsx.hpp"
+#include "file_input.hpp"
 
 #include <fstream>
 #include <iostream>
@@ -43,7 +44,7 @@ FileHash fail(std::string_view path, int exit_code, std::string_view code, std::
 FileHash from_stream(std::istream& in, std::string_view path, Algorithm algorithm, const ByteProgress& progress) {
     auto d = digest_stream(in, algorithm, progress);
     if (!d.ok) {
-        return fail(path, kExitNo, "io_error", d.error_message);
+        return fail(path, kExitNo, "io_error", "无法计算摘要：" + std::string(path) + "（" + d.error_message + "）");
     }
     FileHash h;
     h.path = std::string(path);
@@ -71,16 +72,11 @@ FileHash hash_file_path(std::string_view utf8_path, Algorithm algorithm, const B
         return fail(utf8_path, kExitPermission, "permission_denied", info.message);
     }
 
-    std::ifstream in;
-#ifdef _WIN32
-    in.open(info.native.wstring(), std::ios::binary);
-#else
-    in.open(info.native, std::ios::binary);
-#endif
-    if (!in) {
-        return fail(utf8_path, kExitPermission, "permission_denied", "无法读取：" + std::string(utf8_path));
+    FileInput in(info.native);
+    if (!in.ok()) {
+        return fail(utf8_path, in.exit_code, in.error_code, "无法读取普通文件：" + std::string(utf8_path));
     }
-    return from_stream(in, utf8_path, algorithm, progress);
+    return from_stream(in.stream(), utf8_path, algorithm, progress);
 }
 
 FileHash hash_stdin(Algorithm algorithm, const ByteProgress& progress) {

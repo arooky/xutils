@@ -247,4 +247,9 @@ COMP_CWORD=6
 _hashx hashx --s --
 contains --strict
 unset COMP_LINE COMP_POINT
+check normal.txt no
+check normal.txt normal.txt no
+check normal.txt -- no
+check normal.txt --files-from no
+check --files-from --files
 popd > /dev/null

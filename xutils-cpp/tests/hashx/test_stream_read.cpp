@@ -65,3 +65,26 @@ TEST_CASE("读到一半失败时丢弃已能解析的前缀") {
     CHECK_FALSE(read.ok);
     CHECK(read.bytes.empty());
 }
+
+TEST_CASE("security-stream-mask 异常掩码开启时完整读取仍返回结果，不在恢复掩码时终止进程") {
+    std::istringstream in("complete");
+    const auto mask = std::ios::failbit | std::ios::badbit;
+    in.exceptions(mask);
+    const auto result = hashx::core::read_stream_fully(in);
+    CHECK(result.ok);
+    CHECK(result.bytes == "complete");
+    CHECK(in.exceptions() == mask);
+    CHECK(in.eof());
+}
+
+TEST_CASE("security-stream-mask 读取失败恢复异常掩码且丢弃前缀") {
+    FailAfterPrefix buf(kLegalEmpty);
+    std::istream in(&buf);
+    const auto mask = std::ios::failbit | std::ios::badbit;
+    in.exceptions(mask);
+    const auto result = hashx::core::read_stream_fully(in);
+    CHECK_FALSE(result.ok);
+    CHECK(result.bytes.empty());
+    CHECK(in.exceptions() == mask);
+    CHECK(in.bad());
+}

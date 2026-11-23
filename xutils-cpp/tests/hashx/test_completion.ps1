@@ -109,6 +109,11 @@ try {
         Assert-NoCompletion 'hashx manifest --exclude=sp'
         Assert-Completion 'hashx verify --strict --exclude completion n' "'normal.txt'"
         Assert-Completion 'hashx --files-from completion hash n' "'normal.txt'"
+        Assert-Completion 'hashx no' "'normal.txt'"
+        Assert-Completion 'hashx normal.txt no' "'normal.txt'"
+        Assert-Completion 'hashx -- no' "'normal.txt'"
+        Assert-Completion 'hashx --files-from no' "'normal.txt'"
+        Assert-Completion 'hashx --files' '--files-from'
         Assert-Completion 'hashx completion p' 'pwsh'
         Assert-Completion 'hashx -q completion -- p' 'pwsh'
         Assert-Completion 'hashx completion --h' '--help'

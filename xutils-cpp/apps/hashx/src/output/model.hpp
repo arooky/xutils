@@ -1,4 +1,6 @@
 #pragma once
+#include "core/disk_rows.hpp"
+#include "core/disk_groups.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -11,6 +13,7 @@ struct ErrorInfo {
     std::string code;
     std::string message;
 };
+inline auto row_fields(ErrorInfo& row) { return std::tie(row.code, row.message); }
 
 struct FileEntry {
     std::string path;
@@ -19,10 +22,11 @@ struct FileEntry {
     bool ok = true;
     std::optional<ErrorInfo> error;
 };
+inline auto row_fields(FileEntry& row) { return std::tie(row.path, row.size, row.hash, row.ok, row.error); }
 
 struct HashReport {
     std::string algorithm;
-    std::vector<FileEntry> files;
+    core::DiskRows<FileEntry> files;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
     // 路径清单整体失败：JSON result 为 null，人类轨只写 stderr。
@@ -49,19 +53,21 @@ struct ManifestFileJson {
     std::uint64_t size = 0;
     std::string hash;
 };
+inline auto row_fields(ManifestFileJson& row) { return std::tie(row.path, row.size, row.hash); }
 
 struct ManifestSkipJson {
     std::string path;
     std::string code;
     std::string message;
 };
+inline auto row_fields(ManifestSkipJson& row) { return std::tie(row.path, row.code, row.message); }
 
 struct ManifestReport {
     std::string schema = "hashx/manifest/v1";
     std::string algorithm;
     std::string root;
-    std::vector<ManifestFileJson> files;
-    std::vector<ManifestSkipJson> errors;
+    core::DiskRows<ManifestFileJson> files;
+    core::DiskRows<ManifestSkipJson> errors;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
 };
@@ -73,35 +79,33 @@ struct VerifyFileJson {
     std::optional<std::string> actual;
     std::optional<ErrorInfo> error;
 };
+inline auto row_fields(VerifyFileJson& row) { return std::tie(row.path, row.status, row.expected, row.actual, row.error); }
 
 struct VerifyReport {
     std::string algorithm;
     std::string manifest;
     std::string root;
-    int checked = 0;
-    int matched = 0;
-    int mismatched = 0;
-    int missing = 0;
-    int errored = 0;
-    int extra = 0;
-    std::vector<VerifyFileJson> files;
+    std::uint64_t checked = 0;
+    std::uint64_t matched = 0;
+    std::uint64_t mismatched = 0;
+    std::uint64_t missing = 0;
+    std::uint64_t errored = 0;
+    std::uint64_t extra = 0;
+    core::DiskRows<VerifyFileJson> files;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
     // 清单读取失败时退出码仍是 1，但 JSON result 必须为 null。
     bool suppress_result = false;
 };
 
-struct DuplicateGroupJson {
-    std::string hash;
-    std::vector<std::string> paths;
-};
+using DuplicateGroupJson = core::PathGroupView;
 
 struct DuplicatesReport {
     std::string algorithm;
     std::string root;
     bool quick = false;
-    std::vector<DuplicateGroupJson> groups;
-    std::vector<ManifestSkipJson> errors;
+    core::GroupedPaths groups;
+    core::DiskRows<ManifestSkipJson> errors;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
 };
@@ -111,15 +115,16 @@ struct ChangedFileJson {
     std::string left_hash;
     std::string right_hash;
 };
+inline auto row_fields(ChangedFileJson& row) { return std::tie(row.path, row.left_hash, row.right_hash); }
 
 struct DiffReport {
     std::string algorithm;
     std::string left;
     std::string right;
-    std::vector<std::string> added;
-    std::vector<std::string> removed;
-    std::vector<ChangedFileJson> changed;
-    std::vector<ManifestSkipJson> errors;
+    core::DiskRows<std::string> added;
+    core::DiskRows<std::string> removed;
+    core::DiskRows<ChangedFileJson> changed;
+    core::DiskRows<ManifestSkipJson> errors;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
 };
