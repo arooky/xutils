@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
@@ -66,6 +67,19 @@ func (RealRunner) LookPath(file string) (string, error) {
 }
 
 func (RealRunner) Run(ctx context.Context, req RunRequest) RunResult {
+	return runWithProcessTree(ctx, req, attachProcessTree)
+}
+
+// 隔离创建可注入错误，确保Windows不能恢复未受管理的挂起进程。
+func runWithProcessTree(ctx context.Context, req RunRequest, attach func(*exec.Cmd) error) RunResult {
+	if ctx.Err() != nil {
+		return RunResult{ExitCode: ExitTimeout, TimedOut: true}
+	}
+	select {
+	case sig := <-req.Signals:
+		return RunResult{ExitCode: ExitCodeForSignal(sig), Signaled: true, Signal: sig}
+	default:
+	}
 	cmd := exec.Command(req.Path, req.Args...)
 	cmd.Env = req.Env
 	cmd.Stdin = req.Stdin
@@ -102,9 +116,24 @@ func (RealRunner) Run(ctx context.Context, req RunRequest) RunResult {
 			_ = pipeW.Close()
 			<-scanDone
 		}
+		if req.Stderr != nil {
+			fmt.Fprintf(req.Stderr, "retryx: 无法启动命令：%v\n", err)
+		}
 		return RunResult{ExitCode: ExitStartFailed, StartErr: err}
 	}
-	attachProcessTree(cmd)
+	if err := attach(cmd); err != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if pipeW != nil {
+			_ = pipeW.Close()
+			<-scanDone
+		}
+		failure := fmt.Errorf("无法安全启动命令（进程隔离失败）：%w", err)
+		if req.Stderr != nil {
+			fmt.Fprintf(req.Stderr, "retryx: %v\n", failure)
+		}
+		return RunResult{ExitCode: ExitStartFailed, StartErr: failure, PID: cmd.Process.Pid}
+	}
 	defer releaseProcessTree(cmd)
 
 	// 挂起加入进程树的时间不计入单次超时；计时从进程已恢复执行开始。
@@ -133,7 +162,21 @@ func (RealRunner) Run(ctx context.Context, req RunRequest) RunResult {
 		signaled = true
 		gotSig = sig
 		ForwardSignal(cmd, sig)
-		runErr = <-waitErr
+		timer := time.NewTimer(time.Second)
+		finished := false
+		select {
+		case runErr = <-waitErr:
+			finished = true
+		case <-timer.C:
+		case <-runCtx.Done():
+		case <-req.Signals:
+		}
+		timer.Stop()
+		// 父已退出也必须清理组/Job中其余后代。
+		killProcessTree(cmd)
+		if !finished {
+			runErr = <-waitErr
+		}
 	}
 
 	if pipeW != nil {

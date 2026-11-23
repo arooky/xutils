@@ -3,6 +3,7 @@
 package core
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"sync"
@@ -12,138 +13,97 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// jobByCmd 把 Job 句柄绑到 *exec.Cmd，避免 PID 复用。
-var jobByCmd sync.Map // *exec.Cmd -> windows.Handle
+var jobByCmd sync.Map
 
 func prepareSysProcAttr(cmd *exec.Cmd) {
-	// 挂起启动：先 Assign 再恢复，避免孙子在入 Job 之前出生（设计文档 §9）。
-	cmd.SysProcAttr = &syscall.SysProcAttr{
-		CreationFlags: windows.CREATE_SUSPENDED,
-	}
+	// 独立控制台进程组避免终端信号先让快速父进程退出，抢在waitx收到取消之前。
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NEW_PROCESS_GROUP}
 }
-
-func attachProcessTree(cmd *exec.Cmd) {
-	if cmd.Process == nil {
-		return
-	}
-	pid := uint32(cmd.Process.Pid)
-	defer resumeProcess(pid)
-
+func attachProcessTree(cmd *exec.Cmd) error {
 	job, err := windows.CreateJobObject(nil, nil)
 	if err != nil {
-		return
+		return err
 	}
+	// 保留retryx既有正常结束语义：关闭Job时终止仍在Job内的后代。
 	var info windows.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
 	info.BasicLimitInformation.LimitFlags = windows.JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-	if _, err := windows.SetInformationJobObject(
-		job,
-		windows.JobObjectExtendedLimitInformation,
-		uintptr(unsafe.Pointer(&info)),
-		uint32(unsafe.Sizeof(info)),
-	); err != nil {
+	if _, err := windows.SetInformationJobObject(job, windows.JobObjectExtendedLimitInformation, uintptr(unsafe.Pointer(&info)), uint32(unsafe.Sizeof(info))); err != nil {
 		_ = windows.CloseHandle(job)
-		return
+		return err
 	}
-	if err := assignPIDToJob(job, pid); err != nil {
+	handle, err := windows.OpenProcess(windows.PROCESS_SET_QUOTA|windows.PROCESS_TERMINATE, false, uint32(cmd.Process.Pid))
+	if err != nil {
 		_ = windows.CloseHandle(job)
-		return
+		return err
+	}
+	defer windows.CloseHandle(handle)
+	if err := windows.AssignProcessToJobObject(job, handle); err != nil {
+		_ = windows.CloseHandle(job)
+		return err
+	}
+	if err := resumeOwnedProcess(uint32(cmd.Process.Pid)); err != nil {
+		_ = windows.TerminateJobObject(job, 1)
+		_ = windows.CloseHandle(job)
+		return err
 	}
 	jobByCmd.Store(cmd, job)
-}
-
-func assignPIDToJob(job windows.Handle, pid uint32) error {
-	access := uint32(windows.PROCESS_SET_QUOTA | windows.PROCESS_TERMINATE)
-	h, err := windows.OpenProcess(access, false, pid)
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(h)
-	return windows.AssignProcessToJobObject(job, h)
-}
-
-// processSuspendResume 是 PROCESS_SUSPEND_RESUME。用一次 NtResumeProcess 恢复挂起进程，
-// 避免枚举全系统线程把单次超时预算吃掉。
-const processSuspendResume = 0x0800
-
-var ntResumeProcess = windows.NewLazySystemDLL("ntdll.dll").NewProc("NtResumeProcess")
-
-func resumeProcess(pid uint32) {
-	if ntResume(pid) == nil {
-		return
-	}
-	resumeProcessByThreads(pid)
-}
-
-func ntResume(pid uint32) error {
-	h, err := windows.OpenProcess(processSuspendResume, false, pid)
-	if err != nil {
-		return err
-	}
-	defer windows.CloseHandle(h)
-	status, _, callErr := ntResumeProcess.Call(uintptr(h))
-	if status != 0 {
-		if callErr != nil && callErr != windows.ERROR_SUCCESS {
-			return callErr
-		}
-		return syscall.Errno(status)
-	}
 	return nil
 }
 
-func resumeProcessByThreads(pid uint32) {
-	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+func resumeOwnedProcess(pid uint32) error {
+	// 只用官方线程API恢复本次挂起进程拥有的线程。
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
 	if err != nil {
-		return
+		return err
 	}
-	defer windows.CloseHandle(snap)
-	var te windows.ThreadEntry32
-	te.Size = uint32(unsafe.Sizeof(te))
-	if err := windows.Thread32First(snap, &te); err != nil {
-		return
+	defer windows.CloseHandle(snapshot)
+	var entry windows.ThreadEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	if err := windows.Thread32First(snapshot, &entry); err != nil {
+		return err
 	}
+	resumed := false
 	for {
-		if te.OwnerProcessID == pid {
-			th, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, te.ThreadID)
-			if err == nil {
-				_, _ = windows.ResumeThread(th)
-				_ = windows.CloseHandle(th)
+		if entry.OwnerProcessID == pid {
+			thread, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, entry.ThreadID)
+			if err != nil {
+				return err
 			}
+			_, err = windows.ResumeThread(thread)
+			_ = windows.CloseHandle(thread)
+			if err != nil {
+				return err
+			}
+			resumed = true
 		}
-		if err := windows.Thread32Next(snap, &te); err != nil {
+		if err := windows.Thread32Next(snapshot, &entry); err != nil {
+			if err != windows.ERROR_NO_MORE_FILES {
+				return err
+			}
 			break
 		}
 	}
-}
-
-func killProcessTree(cmd *exec.Cmd) {
-	if v, ok := jobByCmd.Load(cmd); ok {
-		_ = windows.TerminateJobObject(v.(windows.Handle), 1)
-		return
+	if !resumed {
+		return fmt.Errorf("未找到新进程的挂起线程")
 	}
-	if cmd.Process != nil {
+	return nil
+}
+func releaseProcessTree(cmd *exec.Cmd) {
+	if value, ok := jobByCmd.LoadAndDelete(cmd); ok {
+		_ = windows.CloseHandle(value.(windows.Handle))
+	}
+}
+func killProcessTree(cmd *exec.Cmd) {
+	if value, ok := jobByCmd.Load(cmd); ok {
+		_ = windows.TerminateJobObject(value.(windows.Handle), 1)
+	} else if cmd.Process != nil {
 		_ = cmd.Process.Kill()
 	}
 }
+func ForwardSignal(cmd *exec.Cmd, _ os.Signal) { killProcessTree(cmd) }
 
-func releaseProcessTree(cmd *exec.Cmd) {
-	if v, ok := jobByCmd.LoadAndDelete(cmd); ok {
-		_ = windows.CloseHandle(v.(windows.Handle))
-	}
-}
+// InterruptSignals Windows仅监听Ctrl+C。
+func InterruptSignals() []os.Signal { return []os.Signal{os.Interrupt} }
 
-// ForwardSignal 在 Windows 上用 Job Object 终止整树（os.Process.Signal 不可靠）。
-func ForwardSignal(cmd *exec.Cmd, sig os.Signal) {
-	_ = sig
-	killProcessTree(cmd)
-}
-
-// InterruptSignals Windows 仅监听 Ctrl+C。
-func InterruptSignals() []os.Signal {
-	return []os.Signal{os.Interrupt}
-}
-
-// ExitCodeForSignal Windows 中断统一 130。
-func ExitCodeForSignal(sig os.Signal) int {
-	_ = sig
-	return ExitInterrupted
-}
+// ExitCodeForSignal Windows中断沿用130。
+func ExitCodeForSignal(_ os.Signal) int { return ExitInterrupted }

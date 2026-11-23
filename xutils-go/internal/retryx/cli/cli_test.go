@@ -19,7 +19,7 @@ func TestRun_Version(t *testing.T) {
 	if exit != 0 {
 		t.Fatalf("exit=%d stderr=%s", exit, errb)
 	}
-	if strings.TrimSpace(out) != "retryx 0.3.1" {
+	if strings.TrimSpace(out) != "retryx 0.4.0" {
 		t.Errorf("--version = %q", out)
 	}
 	if errb != "" {
@@ -35,13 +35,12 @@ func TestRun_Help(t *testing.T) {
 	for _, needle := range []string{
 		"retryx —",
 		"用法：",
-		"retryx -- curl -sf https://example.com/health",
-		"retryx --max-attempts 5 --delay 2s --backoff exponential --jitter --timeout 30s -- npm run build",
-		"retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh",
-		"retryx --json --max-attempts 2 --delay 500ms -- false",
-		"retryx --jitter --seed 1 --max-attempts 3 --delay 200ms -- false",
+		"retryx -- hostname",
+		"retryx --retry-on-exit 1 --timeout-total 10s -- hostname",
+		"retryx --json --max-attempts 2 --delay 500ms -- hostname",
+		"retryx --jitter --seed 1 --max-attempts 3 --delay 200ms -- " + failureExampleCommand(),
 		"--seed",
-		"退出码：",
+		"结果：", "--completion",
 	} {
 		if !strings.Contains(out, needle) {
 			t.Errorf("help 缺少 %q", needle)

@@ -12,7 +12,7 @@ func prepareSysProcAttr(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
-func attachProcessTree(_ *exec.Cmd) {}
+func attachProcessTree(_ *exec.Cmd) error { return nil }
 
 func releaseProcessTree(_ *exec.Cmd) {}
 

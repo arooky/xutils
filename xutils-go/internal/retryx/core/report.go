@@ -9,7 +9,7 @@ import "time"
 // 工具元信息：envelope 与 --version 同源，避免第二份字面量。
 const (
 	ToolName    = "retryx"
-	Version     = "0.3.1"
+	Version     = "0.4.0"
 	CommandName = "retryx"
 )
 
@@ -33,6 +33,7 @@ const (
 	CodeUsageError       = "usage_error"
 	CodeInvalidInput     = "invalid_input"
 	CodeFailOnTriggered  = "fail_on_triggered"
+	CodeResourceError    = "resource_error"
 )
 
 // Strategy 是退避策略名。
@@ -71,6 +72,7 @@ type RetryReport struct {
 	TotalDurationMs float64         `json:"total_duration_ms"`
 	Backoff         string          `json:"backoff"`
 	History         []AttemptRecord `json:"history"`
+	history         *historyStore
 }
 
 // Error 是 retryx 自身的结构化错误（非命令透传）。

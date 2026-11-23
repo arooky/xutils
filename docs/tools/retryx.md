@@ -1,12 +1,14 @@
 # retryx — 命令重试执行器
 
-> 状态：v0.3.1 · 技术栈：Go · 版本目标：0.3.1 · 关联规范：[docs/conventions.md](../conventions.md)
-> 负责人：xutils-go 线 · 日期：2026-11-22
-> retryx 是 Go 项目（`xutils-go/`）的第二个工具，复用 sizex 已建立的 `cmd/<tool>` + `internal/{cli,core,output}` 分层布局与 `release-go.yml` CI。v0.1 与 v0.2.0、v0.2.1、v0.2.2、v0.2.3 已发布。v0.3.0 增加诊断选项 `--seed`：默认 jitter 仍随机；显式种子时每次运行使用独立的 `PCG(seed, 0)`，并且每个决定重试的间隔只抽样一次。同一种子的多个实例会削弱并发打散。不实现 stdin 重放、输出缓冲、条件引擎或进程树重构。
+> 状态：v0.4.0 命令体验与安全修复 · 技术栈：Go · 版本目标：0.4.0 · 关联规范：[docs/conventions.md](../conventions.md)
+> 负责人：xutils-go 线 · 日期：2026-11-24
+> retryx 位于Go单module，当前v0.4.0完整包包含任务帮助、三shell补全、进程取消/隔离与历史资源边界修复；保留三退避策略、选择重试、双超时、种子、输出及stdin一次性语义。
 
 ## 1. 一句话定位
 
-retryx 以可配置的退避策略重复执行外部命令直至成功或耗尽尝试次数，是 `until cmd; do sleep N; done` shell 循环的现代、干净、可观测替代：**只负责调度与重试逻辑，命令本身的 stdout/stderr 透传，不修改任何系统状态**。
+命令失败时按指定间隔重试，成功、达到次数上限或超时后结束。支持固定、线性和指数退避，以及按退出码或错误输出决定是否重试。默认直接显示命令输出；`--json` 将命令输出送到 stderr，并在 stdout 返回重试结果。
+
+本文面向维护者，记录命令行为、限制和验收要求。日常用法见 `retryx -h`。被执行命令可能修改文件或产生其他副作用；retryx 不撤销这些操作，重复执行前应确认命令适合重试。
 
 核心边界（防止功能膨胀）：
 
@@ -49,7 +51,7 @@ retryx [选项] -- 命令 [命令参数...]
 | **v0.2.3（已发布）** | 无新 flag。LookPath 仅 `exec.ErrNotFound`（PATH 未命中）与 `fs.ErrNotExist`（显式路径不存在）记 127 `command_not_found` 且不进入重试；`exec.ErrDot` 维持 127 且不重试。其余 LookPath 错误（Unix 上含分隔符路径不可执行或为目录）进入尝试循环，Start 失败得到 126 并进入重试判定。Windows 行为不变 | 稳定化补丁，不扩命令面 |
 | **v0.3.0（已发布）** | `--seed <uint64>`：显式诊断种子，默认仍随机。必须与 `--jitter` 同用；缺值、重复、非法、溢出或未启用 jitter 在启动子进程前退出 2。每次运行独立 `PCG(seed, 0)`，不改全局随机状态。决定重试的间隔只抽样一次并缓存完整 `DelayBreakdown`，失败预告、sleep、verbose 与 `history.delay_before_ms` 同源。不新增 JSON 字段 | 同一种子多实例会削弱并发打散。不做 stdin 重放、缓冲、条件引擎、进程树重构 |
 | **v0.3.1（兼容补丁）** | Windows 显式路径指向已存在目录或非可执行普通文件时，即使 LookPath 返回 ErrNotExist/ErrNotFound，仍由 Start 判定 126 并参与重试。仅对含路径分隔符或卷名的明确路径在原错误为不存在时核实对象；PATH 未命中、真正不存在与 ErrDot 保持 127。不增加 flag、JSON 字段或新进程后端。补齐指定优化产物的双平台专属验收 | 原始 v0.3.0 失败与旧附注标签保留；完整 module test/vet、发布黑盒/五帮助例/杀树/超长 stderr/smoke 及 Linux race 为必需门禁 |
-| v0.4+（仅记录不实现） | `--condition` 表达式、stdin 重放、输出缓冲、Fibonacci 退避 | 见 §10 |
+| 未来候选（无版本承诺） | `--condition` 表达式、stdin 重放、输出缓冲、Fibonacci 退避 | 见 §10 |
 
 ### 3.1 全局 flag（继承全局契约）
 
@@ -62,7 +64,7 @@ retryx [选项] -- 命令 [命令参数...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每次尝试的计时、退避计算细节（基础延迟 × 因子 = 实际延迟，jitter 扰动值）；支持叠加 `-vv`，追加子进程 PID、环境变量注入详情 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§3.4，示例即契约） |
-| `-V, --version` | 版本，输出 `retryx 0.3.1`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `retryx 0.4.0`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：retryx 本身不修改系统状态（只调度命令执行），命令的副作用由命令自身负责；`--dry-run` 对调度器无意义、不实现。
 
@@ -138,7 +140,7 @@ jitter_offset（--jitter 关闭时）: 0
 
 jitter 的产品目的仍是打散并发重试。多个实例如果共用同一个 `--seed`，会走出同一条抖动序列，打散效果变弱。诊断时再显式传入；生产并发不要共享种子。
 
-### 3.4 示例即契约（`--help` 内嵌示例，每条都有对应测试）
+### 3.4 历史五例契约（保留回归；当前帮助见v0.4任务设计）
 
 以下五条示例真实可运行。**契约是命令行、输出结构与退出码**——未指定 `--seed` 时计时数值为示意值，测试断言结构与退出码而非精确毫秒。指定 `--seed` 的示例保证计划延迟可复现，测试比较同一重试前缀的两次运行，不把墙钟写死。
 
@@ -175,7 +177,7 @@ retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh
 ```bash
 retryx --json --max-attempts 2 --delay 500ms -- false
 # → stdout（单个 JSON envelope）:
-# {"tool":"retryx","version":"0.3.1","command":"retryx","ok":false,
+# {"tool":"retryx","version":"0.4.0","command":"retryx","ok":false,
 #  "result":{"attempts_used":2,"attempts_max":2,"final_exit_code":1,
 #            "total_duration_ms":550.2,"backoff":"constant",
 #            "history":[{"attempt":1,"exit_code":1,"duration_ms":5.1,"delay_before_ms":0,"timed_out":false},
@@ -205,7 +207,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "command": "retryx",
   "ok": true,
   "result": {
@@ -240,7 +242,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -264,7 +266,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -287,7 +289,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "command": "retryx",
   "ok": false,
   "result": null,
@@ -334,6 +336,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 | `usage_error` | 2 | flag 解析失败、非法选项组合、`--max-attempts < 1`、`--seed` 缺值/重复/非法/溢出或未与 `--jitter` 同用 |
 | `invalid_input` | 3 | duration 格式非法、正则表达式编译失败 |
 | `fail_on_triggered` | 透传该次命令退出码 | `--fail-on-exit` 黑名单命中，立即终止 |
+| `resource_error` | 1 | 历史或完整JSON私有存储创建/写入/读取失败，停止后续尝试，不输出截断业务报告 |
 
 ## 5. 双轨输出规则
 
@@ -441,9 +444,9 @@ retryx 的 stdout/stderr 处理比纯计算工具复杂——存在**三方输�
 |------|----------|---------|
 | Linux | 创建新进程组（`Setpgid`），kill 整个进程组 | `syscall.SysProcAttr{Setpgid: true}` + `syscall.Kill(-pgid, SIGKILL)` |
 | macOS | 同 Linux（POSIX 进程组） | 同上 |
-| Windows | 创建 Job Object，进程以 `CREATE_SUSPENDED` 启动后立刻 `AssignProcessToJobObject`，再恢复挂起进程；超时/信号时 `TerminateJobObject` | `golang.org/x/sys/windows`：`CreateJobObject` + `SetInformationJobObject(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)` + `AssignProcessToJobObject` + `NtResumeProcess`（失败才回退枚举线程）+ `TerminateJobObject` |
+| Windows | 创建 Job Object，进程以 `CREATE_SUSPENDED` 启动后立刻 `AssignProcessToJobObject`，再恢复挂起进程；超时/信号时 `TerminateJobObject` | `golang.org/x/sys/windows`：`CreateJobObject` + `SetInformationJobObject(JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)` + `AssignProcessToJobObject` + `Toolhelp32` + `ResumeThread`+ `TerminateJobObject` |
 
-**v0.2 Windows 裁决**：必须引入 `golang.org/x/sys/windows`（标准库 `syscall` 无 Job Object 封装）。用 Job Object 杀整树，不再使用仅杀直接子进程的 `os.Process.Kill()` 作为主路径；若创建/加入 Job 失败则回退到 `Kill()` 直接子进程（已知降级）。挂起启动再加入 Job，是为了避免子进程在 Assign 之前就 spawn 孙子、导致孙子不在 Job 内。恢复执行优先 `NtResumeProcess`（一次系统调用）；只有它失败时才回退全系统线程枚举。单次超时在恢复之后才起算，见 §8.3。
+**v0.4 Windows裁决**：保留成熟x/sys/windows Job后端；挂起启动后加入私有Job，随后以官方Toolhelp32/ResumeThread恢复自己创建的进程。隔离/恢复失败终止尚未运行或已关联Job的进程并报告126，不再静默降级。单次超时从恢复后计时；正常结束仍关闭KILL_ON_JOB_CLOSE Job。
 
 平台差异通过构建标签文件拆分（`process_unix.go` / `process_windows.go`），由 `core` 暴露统一接口。不改 waitx / runx / timex。
 
@@ -566,7 +569,7 @@ xutils-go/
 
 ### 13.5 示例即契约（conventions §6 / AGENTS 铁律）
 
-§3.4 的**每一条 `--help` 示例都有对应测试**：逐条以确定性命令运行，断言 stdout/stderr 结构与退出码（未指定种子时计时数值以容差断言，不硬编码）。示例 5 用同一 `--seed` 跑两次，断言计划延迟一致，并确认非法 `--seed` 不会启动夹具。
+§3.4 的历史五例均保留功能回归；当前根帮助四条业务例及三条补全例另由真实产物逐条运行：逐条以确定性命令运行，断言 stdout/stderr 结构与退出码（未指定种子时计时数值以容差断言，不硬编码）。示例 5 用同一 `--seed` 跑两次，断言计划延迟一致，并确认非法 `--seed` 不会启动夹具。
 
 ### 13.6 smoke 探索（第三层，本补丁必需门禁）
 
@@ -595,8 +598,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 
 ### 14.2 版本与标签
 
-- 版本 `0.3.1`，独立附注标签 `retryx-v0.3.1`。保留旧 `retryx-v0.3.0` 与 `retryx-v0.2.3`，在新产品合并提交附注打标。
-- `-V/--version` 输出 `retryx 0.3.1`。
+- 版本 `0.4.0`，独立附注标签 `retryx-v0.4.0`。保留旧 `retryx-v0.3.1` 与 `retryx-v0.3.0`，在新产品合并提交附注打标。
+- `-V/--version` 输出 `retryx 0.4.0`。
 - 复用已有 `.github/workflows/release-go.yml` 的 `retryx-v*` 白名单，本版不改 workflow。
 
 ## 15. 退出码表
@@ -606,6 +609,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 | 退出码 | 含义 | retryx 触发场景 |
 |--------|------|----------------|
 | 0 | 成功 | 任一次尝试命令退出码 0（且不触发 `--retry-on-stderr`） |
+| 1 | 一般失败 | 本工具历史/结果暂存资源故障、输出失败或临时文件清理失败；也可能由命令透传 |
 | 透传 | 最后一次命令退出码 | 重试耗尽（全部失败），透传最后一次命令退出码（可能是 1、2、或任意非0值） |
 | 2 | 用法错误 | 未知 flag、缺少 `--`、`--max-attempts < 1`、`--backoff` 非法值、`--backoff-factor < 1`、`--fail-on-exit` 与 `--retry-on-exit` 格式非法、`--seed` 缺值、重复、非十进制 uint64、溢出，或给出 `--seed` 但未启用 `--jitter` |
 | 3 | 输入无效 | `--delay`/`--timeout`/`--timeout-total`/`--max-delay` duration 格式非法、`--retry-on-stderr` 正则编译失败 |
@@ -621,3 +625,23 @@ v0.2.3 起，126 由「找到但无法启动」产生并进入重试判定，耗
 ### 15.1 v0.3.1 专属平台验收
 
 使用明确的 `RETRYX_TEST_BINARY` 绝对路径选择新构建的优化 dist 产物，既有命令级回归和 `TestArtifact_CompleteContract` 实跑该路径；纯函数、解析/颜色优先级单测仍直接调用待测函数。未设置时发布专属组明确 SKIP，不冒称已经验收产物。帮助五例保留全部 retryx 参数及默认值，仅以任务私有 helper 等价替换 curl/npm/脚本/false，验证同样的输出/退出语义，不访问真实业务服务，不声称执行原公网命令。Windows/Linux 全 module test/vet、CGO=0 优化构建与产物黑盒、真实信号/超时杀树、超长 stderr 及原 smoke 均须通过；Linux 另须 CGO=1 race。日志/真实执行与 macOS 未验限制见本批记录，不从交叉编译推定平台通过。
+
+## v0.4.0 用户任务与资源安全设计（2026-11-24冻结）
+
+两常见任务是临时失败后有限重试至成功，以及按退出码/错误文本选重试并限制单次与总时长。默认3次、间隔1秒、单外部命令；`--`强制分隔，argv不经shell解释，stdin是一次性流，后续尝试只读取尚未消费部分，不做重放或多命令列表。帮助按任务/等待/筛选/输出分组，当前示例逐条真实二进制验证，旧五例功能回归保留。新增独立管理选项`--completion bash|zsh|pwsh`，混合任何执行选项/位置/外部argv报2；`--`后的同名参数原样交给命令。脚本只补选项/固定枚举，不执行目标、不联网。
+
+取消沿用130/143，超时124；Unix向本次组转发信号，最多1秒宽限后终止整组，包括快速父退出后余下后代；Windows挂起创建独立控制台组、入私有Job后仅用官方线程API恢复，任一步隔离失败必须终止尚未恢复的进程并返回启动失败126，禁止静默降级。单次超时仍从恢复执行后起算。按父明确裁决保留正常结束差异：Windows正常关闭既有KILL_ON_JOB_CLOSE Job会清理其后台后代，Unix正常结束不额外杀后台；取消/超时两平台均清理仍在组/Job内的子孙，不影响无关进程。主动脱离隔离边界不在保证范围。
+
+历史资源：禁止按用户max-attempts巨大预分配。内存最多保留1024条AttemptRecord，小初始容量64；每条仅包含两个int、两个float64和bool，不含stderr/命令文本，运行时结构40字节左右且实际按平台Sizeof验证。超过阈值后把既有和后续记录顺序写入私有文件，定长33字节（四个64位字段和一个bool）；用标准encoding/binary和math转换，不累计段索引。AttemptsUsed/FinalExitCode独立计数/缓存，完整JSON history仍同序逐条输出，不截断也不重新还原大slice。内存/溢写路径报告字段完全一致，资源一般失败为退出1/resource_error，不属于输入无效。
+
+最终JSON必须有界：溢写报告先流式写完整JSON到私有结果暂存文件，检查写入、Sync和可读取性后再发布stdout；失败时stdout尚未发布业务报告，可输出小型result=null/resource_error失败对象并返回1。stdout断管/写入失败只报告输出错误并返回1，不能冒称成功，也不能在已部分输出后再拼第二个JSON。输出仍来自同一RetryReport模型，字段、顺序、缩进和数组完整性保留。私有文件在全部成功/失败/取消/读写故障路径关闭删除，首次溢写/追加失败立即停止后续尝试。
+
+临时文件安全：Unix任务私有目录0700、文件0600/O_EXCL；Windows先建立空随机目录，设置受保护DACL，仅当前用户SID与SYSTEM完全控制，再创建任何内容文件，ACL失败即一般资源失败并清理空目录；不得把0600误称WindowsACL。不使用用户业务路径，不修改系统环境或防病毒排除。
+
+非有限backoff-factor在启动命令前拒绝为用法错误2，避免NaN/Inf进入duration计算。完整验收包含Windows/Linux全Go module test/vet、优化产物版号/全部帮助例/两个真实任务/原smoke、Bash/Zsh/PowerShell真实消费、真实取消/忽略信号子孙/快速父退出/隔离与spawn失败/无关哨兵、Linux race，以及大量历史强制溢写的内存/文件/句柄/等价输出、写失败/读损坏/磁盘满模拟/权限/清理/断管负例。macOS未实际运行不得称通过；不改变既有外部JSON schema。
+
+v0.4补充边界：历史阶段私有文件/句柄各1，JSON暂存发布阶段峰值各2（历史+结果），不含继承stdin/stdout/stderr与Go运行时。该阈值约束历史工作区，不声称约束整个进程或用户输出。实际50000条逐条解码完整JSON验证记录完整；GC前后差值仅表示保留内存，不作为过程峰值证据。峰值由独立子进程Windows内核PeakWorkingSetSize/PeakPagefileUsage和Linux wait4 ru_maxrss的规模增长对照验证。巨大有限指数因子导致pow/Duration溢出时，计算与实际延迟饱和为Duration最大正值，零基础延迟仍为零，jitter及max-delay仍生效；不是让溢出产生负等待或CPU忙循环。NaN/Inf因子在执行前拒绝2。Windows隔离失败的最终错误包含安全启动原因。
+
+本版JSON输出失败契约：Windows写失败必须退出1并仅向stderr诊断，不能记录错误后返回0；Unix在目标命令已结束后的JSON发布阶段临时监听SIGPIPE，使EPIPE可被处理，关闭删除私有历史与结果暂存后退出1。此处目的为保证溢写清理和错误可观察，不改变子程序的信号设置；真实shell SIGPIPE trap回归验证原样生效。发布前的资源故障允许输出一份小型result=null/resource_error失败对象；发布后的stdout断管不追加第二份JSON。其他工具的Unix SIGPIPE/141属于已有独立约定，本包不回写已发布工具。
+
+标准流分支补充：retryx自身help/version/completion及JSON成功/用法错误/输入错误/解析错误报告，Windows真实stdout断管均必须非0（1）并向stderr解释；Unix元信息输出保留既有SIGPIPE/shell141，JSON因私有溢写清理需求按前述发布阶段处理为1。外部命令仍使用原stdout/stderr继承，不为错误记录器添加额外管道，不重解释第三方程序自己的输出错误退出状态。已补全真实OS断管分支矩阵，不以假Writer或仅成功路径替代。

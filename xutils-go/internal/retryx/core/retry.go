@@ -26,28 +26,30 @@ type SleepFunc func(ctx context.Context, d time.Duration, sigs <-chan os.Signal)
 
 // Options 是重试循环的输入。Argv 至少含命令名。
 type Options struct {
-	MaxAttempts   int
-	Delay         time.Duration
-	Backoff       Strategy
-	BackoffFactor float64
-	MaxDelay      time.Duration
-	Jitter        bool
-	Timeout       time.Duration
-	TimeoutTotal  time.Duration
-	RetryOnExit   []int
-	FailOnExit    []int
-	RetryOnStderr *regexp.Regexp
-	Argv          []string
-	Stdin         io.Reader
-	Stdout        io.Writer
-	Stderr        io.Writer
-	Environ       []string
-	Observer      Observer
-	Runner        Runner
-	Sleep         SleepFunc
-	RandFloat     func() float64 // nil 时 jitter 走全局随机；--seed 传入 NewJitterSource，不碰全局状态
-	Now           func() time.Time
-	Signals       <-chan os.Signal
+	MaxAttempts        int
+	Delay              time.Duration
+	Backoff            Strategy
+	BackoffFactor      float64
+	MaxDelay           time.Duration
+	Jitter             bool
+	Timeout            time.Duration
+	TimeoutTotal       time.Duration
+	RetryOnExit        []int
+	FailOnExit         []int
+	RetryOnStderr      *regexp.Regexp
+	Argv               []string
+	Stdin              io.Reader
+	Stdout             io.Writer
+	Stderr             io.Writer
+	Environ            []string
+	Observer           Observer
+	Runner             Runner
+	Sleep              SleepFunc
+	RandFloat          func() float64 // nil 时 jitter 走全局随机；--seed 传入 NewJitterSource，不碰全局状态
+	Now                func() time.Time
+	Signals            <-chan os.Signal
+	HistoryMemoryLimit int    // 仅I/O测试注入；0使用固定生产阈值1024。
+	TempRoot           string // 仅任务私有临时文件根；空使用系统临时目录。
 }
 
 // Outcome 是一次 retryx 调度的结果（双轨同源数据 + 进程退出码）。
@@ -77,11 +79,7 @@ func Retry(ctx context.Context, opts Options) Outcome {
 	}
 
 	start := now()
-	report := &RetryReport{
-		AttemptsMax: opts.MaxAttempts,
-		Backoff:     string(opts.Backoff),
-		History:     make([]AttemptRecord, 0, opts.MaxAttempts),
-	}
+	report := NewRetryReport(opts.MaxAttempts, string(opts.Backoff), opts.HistoryMemoryLimit, opts.TempRoot)
 
 	workCtx := ctx
 	var cancelTotal context.CancelFunc
@@ -124,14 +122,15 @@ func Retry(ctx context.Context, opts Options) Outcome {
 	var hasQueued bool
 
 	finish := func(code int, e *Error) Outcome {
-		report.AttemptsUsed = len(report.History)
-		if len(report.History) > 0 {
-			report.FinalExitCode = report.History[len(report.History)-1].ExitCode
-		} else {
+		if report.AttemptsUsed == 0 {
 			report.FinalExitCode = code
 		}
 		report.TotalDurationMs = DurationMs(now().Sub(start))
 		return Outcome{Report: report, Err: e, ExitCode: code}
+	}
+	resourceFailure := func(err error) Outcome {
+		_ = report.Close()
+		return Outcome{ExitCode: 1, Err: &Error{Code: CodeResourceError, Message: fmt.Sprintf("无法完整保存重试历史，已停止后续尝试：%v", err)}}
 	}
 
 	for attempt := 1; attempt <= opts.MaxAttempts; attempt++ {
@@ -152,9 +151,9 @@ func Retry(ctx context.Context, opts Options) Outcome {
 					return finish(ExitInterrupted, nil)
 				}
 				if opts.Observer != nil {
-					opts.Observer.Info(fmt.Sprintf("total timeout exceeded after %d attempts", len(report.History)))
+					opts.Observer.Info(fmt.Sprintf("total timeout exceeded after %d attempts", report.AttemptsUsed))
 				}
-				return finish(ExitTimeout, timeoutErr(opts.TimeoutTotal, len(report.History)))
+				return finish(ExitTimeout, timeoutErr(opts.TimeoutTotal, report.AttemptsUsed))
 			}
 		}
 
@@ -163,9 +162,9 @@ func Retry(ctx context.Context, opts Options) Outcome {
 				return finish(ExitInterrupted, nil)
 			}
 			if opts.Observer != nil {
-				opts.Observer.Info(fmt.Sprintf("total timeout exceeded after %d attempts", len(report.History)))
+				opts.Observer.Info(fmt.Sprintf("total timeout exceeded after %d attempts", report.AttemptsUsed))
 			}
-			return finish(ExitTimeout, timeoutErr(opts.TimeoutTotal, len(report.History)))
+			return finish(ExitTimeout, timeoutErr(opts.TimeoutTotal, report.AttemptsUsed))
 		}
 
 		attemptCtx, attemptCancel := context.WithCancel(workCtx)
@@ -198,7 +197,9 @@ func Retry(ctx context.Context, opts Options) Outcome {
 				DelayBeforeMs: DurationMs(delayBefore),
 				TimedOut:      false,
 			}
-			report.History = append(report.History, rec)
+			if err := report.AppendAttempt(rec); err != nil {
+				return resourceFailure(err)
+			}
 			return finish(res.ExitCode, nil)
 		}
 
@@ -215,7 +216,9 @@ func Retry(ctx context.Context, opts Options) Outcome {
 			DelayBeforeMs: DurationMs(delayBefore),
 			TimedOut:      timedOut,
 		}
-		report.History = append(report.History, rec)
+		if err := report.AppendAttempt(rec); err != nil {
+			return resourceFailure(err)
+		}
 
 		// 全局超时：无论本次成功与否都结束（设计文档 §3.2）。
 		if workCtx.Err() != nil && ctx.Err() == nil {
@@ -225,9 +228,9 @@ func Retry(ctx context.Context, opts Options) Outcome {
 				} else {
 					opts.Observer.AttemptFailed(attempt, opts.MaxAttempts, exitCode, timedOut, false, 0)
 				}
-				opts.Observer.Info(fmt.Sprintf("total timeout exceeded after %d attempts", len(report.History)))
+				opts.Observer.Info(fmt.Sprintf("total timeout exceeded after %d attempts", report.AttemptsUsed))
 			}
-			return finish(ExitTimeout, timeoutErr(opts.TimeoutTotal, len(report.History)))
+			return finish(ExitTimeout, timeoutErr(opts.TimeoutTotal, report.AttemptsUsed))
 		}
 		if ctx.Err() != nil {
 			return finish(ExitInterrupted, nil)
@@ -264,16 +267,20 @@ func Retry(ctx context.Context, opts Options) Outcome {
 			return finish(exitCode, nil)
 		}
 		if attempt == opts.MaxAttempts {
+			message := fmt.Sprintf("%d attempts exhausted, last exit code: %d", opts.MaxAttempts, exitCode)
+			if res.StartErr != nil {
+				message += "；" + res.StartErr.Error()
+			}
 			return finish(exitCode, &Error{
 				Code:    CodeRetriesExhausted,
-				Message: fmt.Sprintf("%d attempts exhausted, last exit code: %d", opts.MaxAttempts, exitCode),
+				Message: message,
 			})
 		}
 	}
 
 	last := 1
-	if len(report.History) > 0 {
-		last = report.History[len(report.History)-1].ExitCode
+	if report.AttemptsUsed > 0 {
+		last = report.FinalExitCode
 	}
 	return finish(last, &Error{
 		Code:    CodeRetriesExhausted,

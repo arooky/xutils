@@ -49,10 +49,13 @@ func ComputeDelay(n int, cfg DelayConfig) DelayBreakdown {
 	if cfg.MaxDelay > 0 && computed > float64(cfg.MaxDelay) {
 		computed = float64(cfg.MaxDelay)
 	}
-	if computed < 0 {
+	if computed < 0 || math.IsNaN(computed) {
 		computed = 0
 	}
-	out.Computed = time.Duration(computed)
+	if computed > float64(math.MaxInt64) {
+		computed = float64(math.MaxInt64)
+	}
+	out.Computed = boundedDuration(computed)
 
 	actual := computed
 	if cfg.Jitter {
@@ -72,8 +75,19 @@ func ComputeDelay(n int, cfg DelayConfig) DelayBreakdown {
 	if cfg.MaxDelay > 0 && actual > float64(cfg.MaxDelay) {
 		actual = float64(cfg.MaxDelay)
 	}
-	out.Actual = time.Duration(actual)
+	out.Actual = boundedDuration(actual)
 	return out
+}
+
+// 浮点2^63不能直接转为Duration，否则变负数并意外跳过整个退避。
+func boundedDuration(value float64) time.Duration {
+	if math.IsNaN(value) || value <= 0 {
+		return 0
+	}
+	if value >= float64(math.MaxInt64) {
+		return time.Duration(math.MaxInt64)
+	}
+	return time.Duration(value)
 }
 
 func delayFactor(n int, strategy Strategy, backoffFactor float64) float64 {

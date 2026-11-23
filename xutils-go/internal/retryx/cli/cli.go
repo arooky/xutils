@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/signal"
 	"regexp"
@@ -42,6 +43,7 @@ type Options struct {
 	Version       bool
 	Seed          uint64
 	SeedSet       bool
+	Completion    string
 }
 
 // seedValue 只接受十进制 uint64。0 有效。重复指定直接失败，避免静默采用最后一次。
@@ -89,7 +91,18 @@ func StderrIsTTY() bool {
 }
 
 // Run 装配 flag、校验、调度重试，返回进程退出码。
-func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
+func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) (exitCode int) {
+	commandStdout := stdout
+	tracked := &resultWriter{Writer: stdout}
+	stdout = tracked
+	defer func() {
+		if tracked.err != nil {
+			if !tracked.reported {
+				fmt.Fprintf(stderr, "retryx: 输出错误：%v\n", tracked.err)
+			}
+			exitCode = 1
+		}
+	}()
 	opts, argv, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -131,10 +144,10 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 			Message: fmt.Sprintf("--backoff 非法：%s（允许 constant / linear / exponential）", opts.Backoff),
 		}, core.ExitUsage)
 	}
-	if opts.BackoffFactor < 1.0 {
+	if opts.BackoffFactor < 1.0 || math.IsNaN(opts.BackoffFactor) || math.IsInf(opts.BackoffFactor, 0) {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
-			Message: fmt.Sprintf("--backoff-factor 必须 ≥ 1.0，得到 %g", opts.BackoffFactor),
+			Message: fmt.Sprintf("--backoff-factor 必须是 ≥ 1.0 的有限数值，得到 %g", opts.BackoffFactor),
 		}, core.ExitUsage)
 	}
 
@@ -159,7 +172,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 		stderrRe = re
 	}
 
-	cmdStdout := stdout
+	cmdStdout := commandStdout
 	if opts.JSON {
 		cmdStdout = stderr
 	}
@@ -204,10 +217,21 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	okRun := outcome.Err == nil && outcome.ExitCode == 0
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, outcome.Report, okRun, outcome.Err); werr != nil {
+			_ = outcome.Report.Close()
+			markOutputError(stdout)
 			fmt.Fprintf(stderr, "retryx: 输出错误：%v\n", werr)
+			var preparation *output.PreparationError
+			if errors.As(werr, &preparation) {
+				_ = output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeResourceError, Message: preparation.Error()})
+			}
+			return 1
 		}
 	} else if outcome.Err != nil && outcome.Report == nil {
 		fmt.Fprintf(stderr, "retryx: 错误：%s\n", outcome.Err.Message)
+	}
+	if err := outcome.Report.Close(); err != nil {
+		fmt.Fprintf(stderr, "retryx: 清理临时历史失败：%v\n", err)
+		return 1
 	}
 	return outcome.ExitCode
 }
@@ -216,6 +240,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 	fs := pflag.NewFlagSet(core.ToolName, pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.SortFlags = false
+	fs.StringVar(&opts.Completion, "completion", "", "生成bash、zsh或pwsh补全脚本（须独立使用）")
 
 	fs.IntVarP(&opts.MaxAttempts, "max-attempts", "n", 3, "最大尝试次数（含首次执行）")
 	fs.StringVarP(&opts.Delay, "delay", "d", "1s", "基础延迟（Go duration，如 500ms、2s）")
@@ -230,7 +255,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 	fs.StringVar(&opts.RetryOnExit, "retry-on-exit", "", "仅这些退出码触发重试（逗号分隔）；空=非 0 全重试")
 	fs.StringVar(&opts.FailOnExit, "fail-on-exit", "", "这些退出码立即终止、不再重试（逗号分隔）")
 	fs.StringVar(&opts.RetryOnStderr, "retry-on-stderr", "", "不超过 1 MiB 的 stderr 完整行匹配该 RE2 正则时触发重试")
-	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
+	fs.BoolVar(&opts.JSON, "json", false, "以JSON返回重试结果；命令输出改走stderr")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "抑制 retryx: 进度；命令自身输出仍透传")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
@@ -254,6 +279,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 		return opts, nil, core.ExitUsage, true
 	}
 
+	if result, done := handleCompletion(args, fs, opts.Completion, stdout, stderr); done {
+		return opts, nil, result, true
+	}
 	if opts.Help {
 		printHelp(stdout, fs)
 		return opts, nil, core.ExitOK, true
@@ -283,15 +311,27 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 
 func printHelp(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprint(w, helpHeader)
-	fmt.Fprint(w, "选项：\n")
-	fmt.Fprint(w, fs.FlagUsages())
-	fmt.Fprint(w, "\n"+helpExamples)
+	printFlagGroup(w, fs, "尝试次数与间隔", []string{"max-attempts", "delay", "backoff", "backoff-factor", "max-delay", "jitter", "seed"})
+	printFlagGroup(w, fs, "超时与重试条件", []string{"timeout", "timeout-total", "retry-on-exit", "fail-on-exit", "retry-on-stderr"})
+	printFlagGroup(w, fs, "输出", []string{"json", "quiet", "verbose", "no-color"})
+	printFlagGroup(w, fs, "帮助与补全", []string{"help", "version", "completion"})
+	fmt.Fprint(w, "\n"+helpExamples())
+}
+
+func printFlagGroup(w io.Writer, fs *pflag.FlagSet, label string, names []string) {
+	selected := pflag.NewFlagSet(label, pflag.ContinueOnError)
+	selected.SortFlags = false
+	for _, name := range names {
+		selected.AddFlag(fs.Lookup(name))
+	}
+	fmt.Fprintf(w, "%s：\n%s\n", label, selected.FlagUsages())
 }
 
 func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) int {
 	fmt.Fprintf(stderr, "retryx: 错误：%s\n", e.Message)
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
+			markOutputError(stdout)
 			fmt.Fprintf(stderr, "retryx: 输出错误：%v\n", werr)
 		}
 	}
