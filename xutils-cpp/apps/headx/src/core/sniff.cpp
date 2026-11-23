@@ -1,4 +1,5 @@
 #include "sniff.hpp"
+#include "file_input.hpp"
 
 #include "fsx.hpp"
 #include "pe_deep.hpp"
@@ -614,17 +615,6 @@ std::optional<output::TiffDetail> try_tiff_from_prefix(std::span<const unsigned 
     return std::nullopt;
 }
 
-std::string format_mtime(const std::filesystem::path& path) {
-    std::error_code ec;
-    const auto ft = std::filesystem::last_write_time(path, ec);
-    if (ec) {
-        return {};
-    }
-    const auto sys = std::chrono::clock_cast<std::chrono::system_clock>(ft);
-    const auto secs = std::chrono::time_point_cast<std::chrono::seconds>(sys);
-    return std::format("{:%Y-%m-%dT%H:%M:%S}Z", secs);
-}
-
 output::FileReport fail_report(std::string_view path, int exit_code, std::string_view code, std::string_view message) {
     output::FileReport r;
     r.path = std::string(path);
@@ -1128,42 +1118,13 @@ output::FileReport inspect_path_file(std::string_view utf8_path, InspectFlags fl
         return fail_report(utf8_path, kExitPermission, "permission_denied", info.message);
     }
 
-    // 打开前再确认跟随目标仍是普通文件。FIFO 上 file_size 会失败，失败后不得继续 ifstream。
-    {
-        std::error_code type_ec;
-        const auto followed = std::filesystem::status(info.native, type_ec);
-        if (!type_ec && !std::filesystem::is_regular_file(followed)) {
-            if (std::filesystem::is_directory(followed)) {
-                return fail_report(utf8_path, kExitInvalid, "is_directory",
-                                   "是目录，headx 不递归：" + std::string(utf8_path));
-            }
-            return fail_report(utf8_path, kExitInvalid, "invalid_input",
-                               "不是普通文件：" + std::string(utf8_path));
-        }
+    FileInput input(info.native);
+    if (input.exit_code != kExitOk) {
+        const auto message = input.error_code == "is_directory" ? "是目录，headx 不递归：" :
+            input.error_code == "invalid_input" ? "不是普通文件：" : "无法打开或检查文件：";
+        return fail_report(utf8_path, input.exit_code, input.error_code, message + std::string(utf8_path));
     }
-
-    std::error_code ec;
-    const auto sz = std::filesystem::file_size(info.native, ec);
-    std::optional<std::uint64_t> file_size;
-    if (!ec) {
-        file_size = sz;
-    }
-    std::optional<std::string> modified;
-    auto mt = format_mtime(info.native);
-    if (!mt.empty()) {
-        modified = std::move(mt);
-    }
-
-    std::ifstream in;
-#ifdef _WIN32
-    in.open(info.native.wstring(), std::ios::binary);
-#else
-    in.open(info.native, std::ios::binary);
-#endif
-    if (!in) {
-        return fail_report(utf8_path, kExitPermission, "permission_denied", "无法打开：" + std::string(utf8_path));
-    }
-    return inspect_stream(in, utf8_path, file_size, std::move(modified), true, flags);
+    return inspect_stream(input.stream(), utf8_path, input.size, std::move(input.modified), true, flags);
 }
 
 }  // namespace headx::core

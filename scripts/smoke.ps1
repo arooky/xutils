@@ -5507,7 +5507,7 @@ if ($needHeadx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.14\.1' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.14\.2' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -5943,7 +5943,7 @@ if ($needHeadx) {
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.14.1' -and
+            $o.ok -eq $true -and $o.version -eq '0.14.2' -and
                 $o.result.files[0].kind -eq 'empty' -and $o.result.files[0].size -eq 0 -and
                 $null -ne $o.result.files[0].modified
         }

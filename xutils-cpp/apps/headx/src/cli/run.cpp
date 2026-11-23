@@ -135,8 +135,13 @@ std::optional<int> try_artifact(const std::vector<std::string>& argv) {
             }
             break;
         }
-        if (is_help_or_version(arg)) {
-            return std::nullopt;
+        if (arg == "-h" || arg == "--help") {
+            std::cout << (is_man ? kManHelp : kCompletionHelp);
+            return core::kExitOk;
+        }
+        if (arg == "-V" || arg == "--version") {
+            std::cout << "headx " << headx::kToolVersion << '\n';
+            return core::kExitOk;
         }
         if (is_quiet_verbose_color(arg)) {
             continue;
@@ -156,17 +161,17 @@ std::optional<int> try_artifact(const std::vector<std::string>& argv) {
         rest.push_back(arg);
     }
     auto fail = [](const char* message) -> std::optional<int> {
-        std::cerr << "headx: " << message << '\n';
+        std::cerr << "headx: " << message << "；用 headx completion --help 或 headx man --help 查看用法。\n";
         return core::kExitUsage;
     };
     if (saw_json) {
-        return fail("工件命令不接受 --json");
+        return fail("补全脚本和手册不支持 --json");
     }
     if (saw_unknown) {
-        return fail("工件命令不接受该选项");
+        return fail("生成补全脚本或手册时不支持该选项");
     }
     if (saw_data) {
-        return fail("工件命令不接受数据选项");
+        return fail("查看文件的选项不能用于生成补全脚本或手册");
     }
     if (is_man) {
         if (!rest.empty()) {
@@ -193,7 +198,7 @@ output::RenderOptions render_opts(const GlobalOptions& opts) {
 
 }  // namespace
 
-int run(int argc, char** argv) {
+static int run_impl(int argc, char** argv) {
     configure_stdio_utf8();
 
     GlobalOptions opts;
@@ -229,27 +234,27 @@ int run(int argc, char** argv) {
     app.name("headx");
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "帮助");
-    app.set_version_flag("-V,--version", std::string("headx ") + headx::kToolVersion);
-    app.add_flag("--json", opts.json, "机器轨 JSON 输出");
-    app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
+    app.set_version_flag("-V,--version", std::string("headx ") + headx::kToolVersion, "显示版本");
+    app.add_flag("--json", opts.json, "输出 JSON，便于脚本读取");
+    app.add_flag("-q,--quiet", opts.quiet, "只输出文件类型");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
-    app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
-    app.add_flag("--entries", opts.entries, "列出 zip 中央目录文件名（只读，不解压）");
-    app.add_flag("--chunks", opts.chunks, "列出 png 在 IHDR 之后的 chunk 类型与长度（只读）");
-    app.add_flag("--pe", opts.pe, "列出 PE 节表与导入 DLL 名（只读摘要）");
-    app.add_flag("--sections", opts.sections, "列出 wasm section 的 id、偏移与 payload 长度（只读）");
+    app.add_flag("-v,--verbose", opts.verbose, "显示详细诊断，可叠加 -vv");
+    app.add_flag("--entries", opts.entries, "列出 ZIP 内的文件名，不解压");
+    app.add_flag("--chunks", opts.chunks, "列出 PNG 头部之后的数据块类型和长度");
+    app.add_flag("--pe", opts.pe, "列出 PE 文件的节和导入 DLL");
+    app.add_flag("--sections", opts.sections, "列出 WASM 节的编号、位置和长度");
     app.add_flag("--custom-names", opts.custom_names,
-                 "读取 wasm 自定义节名称（必须与 --sections 同用；只读名称）");
+                 "显示 WASM 自定义节名称，需配合 --sections");
     app.add_flag("--load-commands", opts.load_commands,
-                 "列出 thin Mach-O load command 的 cmd、偏移与 cmdsize（只读，fat 为空）");
+                 "列出单架构 Mach-O 的加载命令；多架构文件返回空列表");
     app.add_flag("--macho-links", opts.macho_links,
-                 "列出 thin Mach-O 的依赖库、install name 与 rpath（只读，fat 为空，不进 slice）");
+                 "列出单架构 Mach-O 的依赖库和搜索路径；多架构文件返回空列表");
 
-    app.add_flag("--pe-links", opts.pe_links, "列出 PE delay-load DLL 与导出表摘要、导出名（只读；非 PE 忽略）");
+    app.add_flag("--pe-links", opts.pe_links, "列出 PE 延迟加载的 DLL 和导出信息；其他格式忽略");
 
     std::string hex_text;
-    CLI::Validator hex_count{hex_count_error, "1–4096 的十进制整数", "HEX_N"};
-    auto* hex_opt = app.add_option("--hex", hex_text, "预览偏移 0 起的已读原始前缀，N 为十进制整数 1–4096")
+    CLI::Validator hex_count{hex_count_error, "1..4096", "HEX_N"};
+    auto* hex_opt = app.add_option("--hex", hex_text, "以十六进制预览文件开头 N 字节，N 为 1–4096")
                         ->type_name("N")
                         ->multi_option_policy(CLI::MultiOptionPolicy::Throw)
                         ->check(hex_count);
@@ -275,9 +280,9 @@ int run(int argc, char** argv) {
         return core::kExitOk;
     } catch (const CLI::ParseError& e) {
         if (opts.json) {
-            output::write_error_envelope(std::cout, "usage_error", e.what());
+            output::write_error_envelope(std::cout, "usage_error", std::string(e.what()) + "；用 headx --help 查看参数和示例。");
         } else {
-            std::cerr << "headx: " << e.what() << '\n';
+            std::cerr << "headx: " << e.what() << "；用 headx --help 查看参数和示例。\n";
         }
         return core::kExitUsage;
     }
@@ -298,6 +303,19 @@ int run(int argc, char** argv) {
     }
     output::write_inspect(std::cout, std::cerr, report, render_opts(opts));
     return report.exit_code;
+}
+
+// 在最外层统一检查所有命令的输出，包括帮助、版本和C stdio工件写入。
+int run(int argc, char** argv) {
+    const int result = run_impl(argc, argv);
+    std::cout.flush();
+    const bool stdout_failed = !std::cout || std::fflush(stdout) == EOF || std::ferror(stdout) != 0;
+    if (stdout_failed) {
+        std::cerr << "headx: 无法写入标准输出\n";
+    }
+    std::cerr.flush();
+    const bool stderr_failed = !std::cerr || std::fflush(stderr) == EOF || std::ferror(stderr) != 0;
+    return stdout_failed || stderr_failed ? core::kExitNo : result;
 }
 
 }  // namespace headx::cli

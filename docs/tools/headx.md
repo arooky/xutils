@@ -1,9 +1,27 @@
 # headx — 面向结构的文件头查看器
 
-> 状态：v0.14.1 补全修复 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.14.1 · 日期：2026-11-18
+> 状态：v0.14.2 实现与双平台验收完成，待集成交付 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.14.2 · 日期：2026-11-24
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别升格为定稿。v0.7.1 修复 PE 远偏移与 RVA 回绕，v0.7.2 在打开前拒绝非普通文件。v0.8 新增 BMP 与 TIFF/BigTIFF 只读头识别：BMP 仅接受 `BM`、受支持 DIB 长度和至少 26 字节前缀，输出宽、高、位深；TIFF 仅识别大小端与 classic/BigTIFF 魔数。不遍历 TIFF IFD，不解码像素。v0.9 新增 `--sections`：仅对 `kind=wasm` 且 `version=1` 做有边界的 section 索引（`id` / `offset` / `size`）。不解析 custom name、export、function 或 code，不做完整模块校验。v0.10 新增 `--load-commands`：仅对 thin Mach-O（32/64 位、两种字节序）做有边界的 load command 索引（`cmd` / `offset` / `size`）。fat 输出空数组，不进入 slice；不解析 segment、符号、rpath 或 dylib 名，不做完整格式校验。v0.11 新增 `--custom-names`：必须与 `--sections` 同用，只对 WASM v1 的自定义节（`id=0`）读取 payload 开头的 u32 LEB 名称长度与严格 UTF-8 名称。不解析 name 节内部、export、function、code 或其他 payload。v0.12 新增 `--hex N`：只把已经读入的原始前缀预览成小写 hex，不做完整 hexdump、偏移选择、反向转换或 WASM export。v0.12.1 修复空 stdin：已读 0 字节仍为 `kind=empty`、退出码 0，但 `size` 与 `modified` 保持 null；已知大小为 0 的普通文件仍报告 `size=0`。不新增 flag，不实现 WASM export。v0.13 新增 `--macho-links`：对 thin Mach-O 在同一次 load command 遍历里读取 LC_LOAD_DYLIB、LC_ID_DYLIB、LC_LOAD_WEAK_DYLIB、LC_REEXPORT_DYLIB、LC_LAZY_LOAD_DYLIB、LC_LOAD_UPWARD_DYLIB 与 LC_RPATH 的名称与版本字段。不进入 fat slice，不展开 `@rpath`，不解析依赖图，不执行输入文件。并提供 `completion bash|zsh|pwsh` 与 `man` 静态工件。
 > CMake 根与 `.github/workflows/release-cpp.yml` 的 `headx-v*` 已覆盖。不新增 vcpkg 依赖。平坦式 `headx [options] <path>...` 已按本文契约实现。
+
+本文面向维护者，记录命令契约、格式边界和验收依据。日常使用先看 `headx --help`；直接传文件路径即可查看类型，用 `--entries` 查看 ZIP 文件名，用 `--hex N` 预览文件开头。
+
+## v0.14.2 任务、缺口与停止条件
+
+保留平坦式查看入口、显式stdin、多文件继续、quiet/JSON及所有格式和既有结构读取预算，不新增操作或格式。本包为兼容补丁，改正误导帮助与实际文件打开竞态；必要支撑和同根因回归随包交付。
+
+| 用户任务 | 默认/stdin/多输入 | 筛选与输出 | 恢复与补全 | 本版补齐 |
+|---|---|---|---|---|
+| 判断未知文件类型并预览有限头部 | 直接路径、显式-及多路径已支持 | -q只类型、--hex有限预览、--json；按调用者给出的路径查看，不引入目录扫描或结果过滤新动作 | 缺失项继续，三shell路径补全 | 根帮助真实例、任务化错误、同句柄类型和元数据检查 |
+| 查看已识别容器或可执行文件的结构 | 相同入口，stdin限已读前缀，文件可seek必要字段 | ZIP entries、PNG chunks、PE/PE-links、WASM sections/custom-names、Mach-O load-commands/links，保持原预算和格式差异 | 多格式不适用选项按既有契约；明确--pe的非PE错误，补全原flag | 用真实ZIP/PNG/WASM例展示能力；子帮助/手册两条以上可执行例并逐例验证 |
+
+根帮助回答用途、最短命令和常用选项，不堆补丁历史、机器轨/envelope术语或完整保留退出码。completion/man独立帮助；解析错误补可执行的纠错入口。三shell生成与实际消费均验收，不用长手册代替任务成功。
+
+安全重点：路径与链接按实际打开的句柄验证普通文件并读取；POSIX非阻塞打开后fstat，Windows检查磁盘类型/目录属性，元数据也取同一对象。保留链接跟随、空文件/空stdin区别以及随机访问格式的远偏移预算。旧检查后重开窗口先实测FIFO替换红再修，不把推断写成已复现。格式尺寸/偏移/稀疏文件、异常关闭、只读保全及秘密不额外暴露使用自建夹具验证。业务文件变化不承诺不可变快照。
+
+主README、tool-status/baseline和CI由父统一维护；macOS未实跑单列。
+
+本版补充已复现的输出错误：Windows 已安装产物的帮助、版本、补全、手册及业务输出在读端关闭后未返回输出失败。所有命令在返回前检查 C++ 标准流与工件使用的 C stdio 刷新状态；输出失败返回 1，诊断写 stderr。Unix 保留系统 SIGPIPE 行为。修复前证据与最终产物断管回归分别保留，不把用法错误原有退出码当作输出成功。
 
 ## 1. 一句话定位
 
@@ -51,7 +69,8 @@ JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex
 | v0.12.1（已发布） | 无新格式、无新 flag | 空 stdin 已读 0 字节时仍是 `empty`、退出码 0，`size` 与 `modified` 保持 null。已发布 `headx-v0.12.1`（本版不覆盖） |
 | v0.13.0（已发布） | `--macho-links`；`completion` / `man` | thin Mach-O 的依赖库、install name 与 rpath。见 §2.19。工件命令只输出静态脚本或 roff |
 | v0.14.0（已交付） | `--pe-links` | PE delay-load DLL 与导出表摘要、导出名。见 §2.20；帮助、补全、man 与测试同轮交付 |
-| **v0.14.1（本版）** | shell 补全修复 | 数值参数、参数结束、特殊路径和光标上下文；真实 shell 回归及版本来源收口，见 §2.21 |
+| v0.14.1（已交付） | shell 补全修复 | 数值参数、参数结束、特殊路径和光标上下文；真实 shell 回归及版本来源收口，见 §2.21 |
+| **v0.14.2（本版）** | 真实常用任务帮助与文件打开安全 | 根/子帮助真实格式示例、任务语言和同句柄文件检查，保留既有格式及输入范围 |
 | v0.15+（扩展，仅记录不实现） | `--guess` 置信度、完整 hexdump、依赖图与 `@rpath` 展开 | 见 §10 |
 
 v0.7.2 兼容：目录仍 `is_directory` / **3**，缺失仍 **4**，权限仍 **5**。普通文件与指向普通文件的符号链接继续打开并跟随。直接路径或符号链接目标若不是普通文件，该条目退出码 **3**（`invalid_input`），在 `file_size` 与打开之前返回，不因 FIFO 阻塞。显式 `-` 的 stdin 仍按管道读取前缀。多路径仍不 fail-fast：最终退出码取各条目最大值；成功与失败并存时 envelope `error.code="partial_failure"`。保留 v0.7.1 的 PE 远偏移与 RVA 区间修复。
@@ -1216,3 +1235,18 @@ xutils-cpp/
 | PE 导入符号 / bound import / forwarder 目标 / 地址与序号表 | PE 更深字段 | v0.14 只读 delay-load DLL 与导出摘要、名称；这些不实现 |
 | `--guess` | 多候选与置信度 | 按需 |
 | 把 completion / man 安装进 shell 或 man-db | 非目标。v0.13 只把静态文本写到 stdout |
+
+## v0.14.2 验收记录与剩余交付步骤
+
+实现提交5af058c完成文件句柄与输出错误修复；cfa8167仅统一Zsh提示文案并补实际用户任务验收。后续观察器修正固定私有Zsh键位和KEYTIMEOUT，保留原PTY失败记录，不修改补全业务逻辑。
+
+- 两项用户任务：Windows/Linux实际产物各25次调用，覆盖直接路径、Unicode/空格路径、quiet、有限hex、显式stdin、空文件与空stdin区别、缺失项继续、错误恢复、ZIP/PNG/WASM结构及全部根/completion/man帮助例；输入文件哈希保持不变。
+- 完整Release CTest：Windows/Linux各12/12；文案增量后的Headx专项各3/3。PowerShell/Bash在两平台实际消费生成脚本，Zsh在Linux私有PTY实际TAB覆盖六项候选和边界，不执行待补全命令。
+- Linux文件替换竞态：0.14.1实际归档产物三类调用均出现阻塞；修复版240次无阻塞。Windows/Linux真实OS断管各8/8；Unix保留SIGPIPE，Windows诊断写stderr并返回1。
+- 固定产物严格冒烟：首轮修复产物两平台各68/68、零跳过；最终Zsh文案产物须绑定其专属哈希与定向复验，不将旧执行记录改标为新哈希。
+
+证据归属：本仓库运行记录20261124-headx-ux；父验收记录和原红日志一并保留。测试不能证明所有格式不存在漏洞，也不承诺读取期间文件不被外部改变。macOS未实跑。尚需交付check绑定、版本索引/基线、ready/集成/标签/归档及本任务验证目录清理；不得据本节称已发布或F01—F15总体完成。
+
+## 早期版本演进记录（历史）
+
+> 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别升格为定稿。v0.7.1 修复 PE 远偏移与 RVA 回绕，v0.7.2 在打开前拒绝非普通文件。v0.8 新增 BMP 与 TIFF/BigTIFF 只读头识别：BMP 仅接受 `BM`、受支持 DIB 长度和至少 26 字节前缀，输出宽、高、位深；TIFF 仅识别大小端与 classic/BigTIFF 魔数。不遍历 TIFF IFD，不解码像素。v0.9 新增 `--sections`：仅对 `kind=wasm` 且 `version=1` 做有边界的 section 索引（`id` / `offset` / `size`）。不解析 custom name、export、function 或 code，不做完整模块校验。v0.10 新增 `--load-commands`：仅对 thin Mach-O（32/64 位、两种字节序）做有边界的 load command 索引（`cmd` / `offset` / `size`）。fat 输出空数组，不进入 slice；不解析 segment、符号、rpath 或 dylib 名，不做完整格式校验。v0.11 新增 `--custom-names`：必须与 `--sections` 同用，只对 WASM v1 的自定义节（`id=0`）读取 payload 开头的 u32 LEB 名称长度与严格 UTF-8 名称。不解析 name 节内部、export、function、code 或其他 payload。v0.12 新增 `--hex N`：只把已经读入的原始前缀预览成小写 hex，不做完整 hexdump、偏移选择、反向转换或 WASM export。v0.12.1 修复空 stdin：已读 0 字节仍为 `kind=empty`、退出码 0，但 `size` 与 `modified` 保持 null；已知大小为 0 的普通文件仍报告 `size=0`。不新增 flag，不实现 WASM export。v0.13 新增 `--macho-links`：对 thin Mach-O 在同一次 load command 遍历里读取 LC_LOAD_DYLIB、LC_ID_DYLIB、LC_LOAD_WEAK_DYLIB、LC_REEXPORT_DYLIB、LC_LAZY_LOAD_DYLIB、LC_LOAD_UPWARD_DYLIB 与 LC_RPATH 的名称与版本字段。不进入 fat slice，不展开 `@rpath`，不解析依赖图，不执行输入文件。并提供 `completion bash|zsh|pwsh` 与 `man` 静态工件。

@@ -1,4 +1,7 @@
 #include "core/sniff.hpp"
+#include "core/file_input.hpp"
+#include <fstream>
+#include <iterator>
 
 #include <doctest/doctest.h>
 
@@ -601,4 +604,46 @@ TEST_CASE("TIFF 截断与版本不匹配不命中") {
     CHECK(sniff(bytes({0x49, 0x49, 0x2a})).kind != "tiff");
     CHECK(sniff(bytes({0x49, 0x49, 0x2c, 0x00})).kind != "tiff");
     CHECK(sniff(bytes({0x4d, 0x4d, 0x2a, 0x00})).kind != "tiff");
+}
+
+TEST_CASE("文件句柄缓冲跨边界读取与随机定位保持一致") {
+    const auto path = std::filesystem::path(HEADX_REPO_ROOT) / "xutils-cpp/tests/headx/test_cli.cpp";
+    std::ifstream reference(path, std::ios::binary);
+    REQUIRE(reference.good());
+    const std::string expected{std::istreambuf_iterator<char>(reference), std::istreambuf_iterator<char>()};
+    REQUIRE(expected.size() > 65536);
+    headx::core::FileInput file(path);
+    REQUIRE(file.exit_code == 0);
+    REQUIRE(file.size);
+    CHECK(*file.size == expected.size());
+    REQUIRE(file.modified);
+    auto& input = file.stream();
+    CHECK(input.get() == static_cast<unsigned char>(expected[0]));
+    CHECK(input.tellg() == std::streampos(1));
+    input.seekg(65534, std::ios::beg);
+    char boundary[5]{};
+    input.read(boundary, 5);
+    REQUIRE(input.gcount() == 5);
+    CHECK(std::string(boundary, 5) == expected.substr(65534, 5));
+    input.seekg(-3, std::ios::cur);
+    CHECK(input.tellg() == std::streampos(65536));
+    CHECK(input.get() == static_cast<unsigned char>(expected[65536]));
+    input.seekg(-1, std::ios::end);
+    CHECK(input.get() == static_cast<unsigned char>(expected.back()));
+    CHECK(input.get() == std::char_traits<char>::eof());
+    input.clear();
+    input.seekg(0);
+    const std::string actual{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    CHECK(actual == expected);
+}
+
+TEST_CASE("文件句柄拒绝目录并明确报告不存在的路径") {
+    const auto root = std::filesystem::path(HEADX_REPO_ROOT);
+    headx::core::FileInput directory(root);
+    CHECK(directory.exit_code == 3);
+    CHECK(directory.error_code == "is_directory");
+    const auto path = root / "xutils-cpp/tests/headx/test_cli.cpp" / "missing-child";
+    headx::core::FileInput missing(path);
+    CHECK(missing.exit_code == 4);
+    CHECK(missing.error_code == "not_found");
 }
