@@ -1,9 +1,9 @@
 # waitx — 等到条件成立
 
-> 状态：v0.10.0 任务帮助、补全与执行取消 · 技术栈：Go · 版本目标：0.10.0 · 日期：2026-11-24
+> 状态：v0.10.1 Windows输出失败修复 · 技术栈：Go · 版本目标：0.10.1 · 日期：2026-11-24
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线
-> 当前实现：`xutils-go/cmd/waitx/` 与 `xutils-go/internal/waitx/{cli,core,output}`。历史版本变更见§2.0；本版范围与验收见文末v0.10.0章节。
+> 当前实现：`xutils-go/cmd/waitx/` 与 `xutils-go/internal/waitx/{cli,core,output}`。历史版本变更见§2.0；能力范围见v0.10.0章节，本补丁输出失败契约与验收见v0.10.1章节。
 
 ## 1. 一句话定位
 
@@ -88,7 +88,7 @@ v0.9.2 兼容：缺冒号的 `--user` 错误只提示格式，不回显可能含
 | `-v, --verbose` | 向 **stderr** 输出每次探测摘要；`-vv` 追加拨号地址、HTTP 状态行、文件大小 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `waitx 0.10.0` |
+| `-V, --version` | 版本，输出 `waitx 0.10.1` |
 
 **不提供 `--dry-run`**：探测是只读的；`--` 子进程的副作用由命令自身负责（对齐 retryx）。`--dry-run` 对调度器无意义、不实现。HTTP GET/HEAD 若被服务端做成写操作，属服务端契约问题，不在 waitx 边界内。
 
@@ -463,7 +463,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -487,7 +487,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -515,7 +515,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -542,7 +542,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -569,7 +569,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -602,7 +602,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -626,7 +626,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -650,7 +650,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -679,7 +679,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -706,7 +706,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -732,7 +732,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 
 ### 4.2 result schema
 
-人类轨与 `--json` 同源，均渲染同一 `WaitReport`。`--timeout 0` 时 `timeout_ms` 为 `null`。无 `--` 时不输出 `exec`（`omitempty`）。v0.3 增加 `invert`（缺省 `false`）。v0.4 的 `kind` 增加 `"pid"`。v0.5 不新增 result 字段：`--method` / `--header` 与 `--expect-status` 一样折叠进 `satisfied` + `last_message`。v0.6 的 `kind` 增加 `"unix"`。v0.7 的 `kind` 增加 `"name"`。v0.8 的 `kind` 增加 `"udp"`。v0.9 不新增 result 字段：`--user` 同样折叠进 `satisfied` + `last_message`，**不得**把密码写入 result。v0.9.1 也不新增 result 字段。不传 `--user` 时其余字段语义与 v0.8 相同（当前 `version` 为 `0.10.0`）。
+人类轨与 `--json` 同源，均渲染同一 `WaitReport`。`--timeout 0` 时 `timeout_ms` 为 `null`。无 `--` 时不输出 `exec`（`omitempty`）。v0.3 增加 `invert`（缺省 `false`）。v0.4 的 `kind` 增加 `"pid"`。v0.5 不新增 result 字段：`--method` / `--header` 与 `--expect-status` 一样折叠进 `satisfied` + `last_message`。v0.6 的 `kind` 增加 `"unix"`。v0.7 的 `kind` 增加 `"name"`。v0.8 的 `kind` 增加 `"udp"`。v0.9 不新增 result 字段：`--user` 同样折叠进 `satisfied` + `last_message`，**不得**把密码写入 result。v0.9.1 也不新增 result 字段。不传 `--user` 时其余字段语义与 v0.8 相同（当前 `version` 为 `0.10.1`）。
 
 | 字段 | 类型 | 可空 | 说明 |
 |------|------|------|------|
@@ -858,8 +858,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waitx     ./cmd/waitx
 | `win-x64` | `waitx.exe` |
 | `linux-x64` / `osx-arm64` | `waitx` |
 
-- 版本 `0.10.0`，独立附注标签 `waitx-v0.10.0`。保留已合入的 `waitx-v0.9.2`，禁止覆盖任何旧 `waitx-v*` 标签。
-- `-V/--version` 输出 `waitx 0.10.0`。
+- 版本 `0.10.1`，独立附注标签 `waitx-v0.10.1`。保留已合入的 `waitx-v0.10.0`，禁止覆盖任何旧 `waitx-v*` 标签。
+- `-V/--version` 输出 `waitx 0.10.1`。
 - 项目位置：`xutils-go/cmd/waitx/` + `xutils-go/internal/waitx/{cli,core,output}`（对齐 retryx 的工具内分层，避开 sizex 已占用的 `internal/{cli,core,output}`）。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file `--invert` 空约定、`--once pid` 对不存在 PID 与自身 PID、http `--method HEAD` / `--header` / `--user` 用 `httptest`（桩要求 Basic：有 `--user` 退出 0，无则 `--once` 退出 1）、`--once unix` 对不存在路径（无 AF_UNIX 则 skip）、`--once name` 对不存在名（退出 1）与对本进程名、`--once udp` 对关闭端口（退出 1）与本机应答桩（`last_message=replied`）、`udp host port` 双参数。v0.9.1 追加：`net.Pipe` 上 context 取消必须在最初 deadline 之前返回（`last_message=timeout`）；`httptest` localhost 上成功与未满足路径都必须看到连接关闭。禁止公网。未在某平台实跑不得声称该平台运行通过。
 
@@ -880,3 +880,11 @@ URL中`http://name:password@host/`的认证密码原先出现在ready行和JSON�
 当前根帮助3条业务示例、3条补全输出示例，七类帮助各2条，均由真实二进制运行；UDP负例显式限制200ms，避免平台对关闭端口的不同处理导致演示长时间等待。历史十八例不再堆在根帮助，原有功能回归全部保留。无参数/多目标仍报可修正的用法错误，单目标是既有定位；stdin供后续程序原样使用，不隐式读作目标列表。
 
 实现依据为[Go os/exec契约](https://pkg.go.dev/os/exec)、[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)、[AssignProcessToJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-assignprocesstojobobject)与[Zsh官方补全系统](https://zsh.sourceforge.io/Doc/Release/Completion-System.html)。不通过shell解释外部argv，Windows仅用官方Toolhelp/ResumeThread API恢复自己创建的挂起进程；测试注入隔离失败后验证从未恢复且无挂起残留。Unix保证进程组内后代，Windows保证私有Job内后代；主动脱离隔离边界的程序不在保证范围。
+
+## v0.10.1 Windows标准输出失败修复（2026-11-24设计）
+
+已发布0.10.0真实OS负例：Windows JSON在stdout读端关闭后已打印“输出错误”却返回0，人读也返回0且没有输出错误诊断。0.10.1把waitx自身的stdout写错误统一记录，Windows两轨、quiet、help/version/类型帮助/补全及错误报告写失败返回1并仅向可用stderr解释；不能在已开始的JSON后追加第二份JSON。普通检查/超时/取消/子命令透传退出码仍遵循已有契约，结果无法交付时优先返回输出失败1。
+
+记录器只用于waitx自身结果，不包裹外部命令的原stdout，不添加额外管道，不改变stdin、后台任务、参数与信号。Unix保留已有SIGPIPE/shell141惯例；本工具无私有历史spool，不为统一数字而修改SIGPIPE处理。保持0.10.0所有能力、帮助例、HTTP隐私、三shell补全与取消保证，不扩命令面或JSON schema，旧0.10.0标签/产物永久保留。
+
+验收使用真实os.Pipe关闭读端，覆盖Windows JSON成功/未就绪/用法/输入/解析/人读/quiet/版本/根与类型帮助/补全等分支，逐项验证非0及stderr错误诊断；Unix同矩阵验证SIGPIPE，不以假Writer替代OS行为。保留原样argv/stdin、正常后台、真实取消、HTTP密码、全部当前帮助例与三shell消费回归，两平台完整Go module test/vet、优化产物smoke与结果核对。

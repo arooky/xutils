@@ -30,6 +30,7 @@ func handleCompletion(args []string, fs *pflag.FlagSet, shell string, stdout, st
 		return 2, true
 	}
 	if _, err := io.WriteString(stdout, script); err != nil {
+		markOutputError(stdout)
 		fmt.Fprintf(stderr, "waitx: 无法写入补全脚本：%v\n", err)
 		return 1, true
 	}

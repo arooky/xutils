@@ -53,7 +53,18 @@ func StderrIsTTY() bool {
 }
 
 // Run 装配 flag、校验、调度等待，返回进程退出码。
-func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
+func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) (exitCode int) {
+	commandStdout := stdout
+	tracked := &resultWriter{Writer: stdout}
+	stdout = tracked
+	defer func() {
+		if tracked.err != nil {
+			if !tracked.reported {
+				fmt.Fprintf(stderr, "waitx: 输出错误：%v\n", tracked.err)
+			}
+			exitCode = 1
+		}
+	}()
 	opts, kindStr, target, argv, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -239,7 +250,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	})
 
 	if outcome.ExitCode == core.ExitOK && len(argv) > 0 {
-		cmdStdout := stdout
+		cmdStdout := commandStdout
 		if opts.JSON {
 			cmdStdout = stderr
 		}
@@ -417,6 +428,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) 
 	fmt.Fprintf(stderr, "waitx: 错误：%s\n", e.Message)
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
+			markOutputError(stdout)
 			fmt.Fprintf(stderr, "waitx: 输出错误：%v\n", werr)
 		}
 	}
@@ -427,6 +439,7 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, color bool, outcome cor
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, outcome.Report, ok, outcome.Err); werr != nil {
+			markOutputError(stdout)
 			fmt.Fprintf(stderr, "waitx: 输出错误：%v\n", werr)
 		}
 		return outcome.ExitCode
