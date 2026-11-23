@@ -52,7 +52,7 @@ func sampleOK() Outcome {
 
 func TestExecAfterWait_SkipWhenProbeFailed(t *testing.T) {
 	ran := false
-	out := ExecAfterWait(context.Background(), Outcome{ExitCode: ExitNotReady, Report: &WaitReport{Satisfied: false}}, []string{"hostname"}, fakeRunner{ran: &ran}, nil, io.Discard, io.Discard)
+	out := ExecAfterWait(context.Background(), nil, Outcome{ExitCode: ExitNotReady, Report: &WaitReport{Satisfied: false}}, []string{"hostname"}, fakeRunner{ran: &ran}, nil, io.Discard, io.Discard)
 	if ran {
 		t.Fatal("探测失败不应 spawn")
 	}
@@ -66,7 +66,7 @@ func TestExecAfterWait_SkipWhenProbeFailed(t *testing.T) {
 
 func TestExecAfterWait_SkipWhenNoArgv(t *testing.T) {
 	ran := false
-	out := ExecAfterWait(context.Background(), sampleOK(), nil, fakeRunner{ran: &ran}, nil, io.Discard, io.Discard)
+	out := ExecAfterWait(context.Background(), nil, sampleOK(), nil, fakeRunner{ran: &ran}, nil, io.Discard, io.Discard)
 	if ran {
 		t.Fatal("无 argv 不应 spawn")
 	}
@@ -77,7 +77,7 @@ func TestExecAfterWait_SkipWhenNoArgv(t *testing.T) {
 
 func TestExecAfterWait_NotFound(t *testing.T) {
 	ran := false
-	out := ExecAfterWait(context.Background(), sampleOK(), []string{"no-such-waitx-bin"}, fakeRunner{lookErr: errors.New("not found"), ran: &ran}, nil, io.Discard, io.Discard)
+	out := ExecAfterWait(context.Background(), nil, sampleOK(), []string{"no-such-waitx-bin"}, fakeRunner{lookErr: errors.New("not found"), ran: &ran}, nil, io.Discard, io.Discard)
 	if ran {
 		t.Fatal("LookPath 失败不应 Run")
 	}
@@ -93,7 +93,7 @@ func TestExecAfterWait_NotFound(t *testing.T) {
 }
 
 func TestExecAfterWait_StartFailed(t *testing.T) {
-	out := ExecAfterWait(context.Background(), sampleOK(), []string{"badbin"}, fakeRunner{startErr: errors.New("perm")}, nil, io.Discard, io.Discard)
+	out := ExecAfterWait(context.Background(), nil, sampleOK(), []string{"badbin"}, fakeRunner{startErr: errors.New("perm")}, nil, io.Discard, io.Discard)
 	if out.ExitCode != ExitStartFailed || out.Err == nil || out.Err.Code != CodeCommandFailed {
 		t.Fatalf("期望 126/command_failed，得到 exit=%d err=%v", out.ExitCode, out.Err)
 	}
@@ -103,7 +103,7 @@ func TestExecAfterWait_StartFailed(t *testing.T) {
 }
 
 func TestExecAfterWait_Passthrough(t *testing.T) {
-	out := ExecAfterWait(context.Background(), sampleOK(), []string{"tool", "-x"}, fakeRunner{exit: 7}, nil, io.Discard, io.Discard)
+	out := ExecAfterWait(context.Background(), nil, sampleOK(), []string{"tool", "-x"}, fakeRunner{exit: 7}, nil, io.Discard, io.Discard)
 	if out.ExitCode != 7 || out.Err == nil || out.Err.Code != CodeCommandFailed {
 		t.Fatalf("期望透传 7，得到 exit=%d err=%v", out.ExitCode, out.Err)
 	}
@@ -114,7 +114,7 @@ func TestExecAfterWait_Passthrough(t *testing.T) {
 
 func TestExecAfterWait_Success(t *testing.T) {
 	var buf bytes.Buffer
-	out := ExecAfterWait(context.Background(), sampleOK(), []string{"hostname"}, fakeRunner{exit: 0}, nil, &buf, io.Discard)
+	out := ExecAfterWait(context.Background(), nil, sampleOK(), []string{"hostname"}, fakeRunner{exit: 0}, nil, &buf, io.Discard)
 	if out.ExitCode != 0 || out.Err != nil {
 		t.Fatalf("期望 0，得到 exit=%d err=%v", out.ExitCode, out.Err)
 	}

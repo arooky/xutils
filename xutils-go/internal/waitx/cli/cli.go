@@ -243,7 +243,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 			cmdStdout = stderr
 		}
 		// 子进程不受探测 --timeout 约束（设计文档 §2.6）。
-		outcome = core.ExecAfterWait(context.Background(), outcome, argv, core.RealRunner{}, os.Stdin, cmdStdout, stderr)
+		outcome = core.ExecAfterWait(context.Background(), sigCh, outcome, argv, core.RealRunner{}, os.Stdin, cmdStdout, stderr)
 	}
 
 	_ = quiet

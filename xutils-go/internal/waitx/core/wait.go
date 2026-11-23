@@ -51,7 +51,7 @@ type Outcome struct {
 }
 
 // Wait 执行探测循环（设计文档 §2.2）。
-func Wait(ctx context.Context, opts Options) Outcome {
+func Wait(ctx context.Context, opts Options) (result Outcome) {
 	now := opts.Now
 	if now == nil {
 		now = time.Now
@@ -89,9 +89,11 @@ func Wait(ctx context.Context, opts Options) Outcome {
 	var mu sync.Mutex
 	var gotSig os.Signal
 	sigCtx, cancelSig := context.WithCancel(base)
-	defer cancelSig()
+	var signalDone chan struct{}
 	if opts.Signals != nil {
+		signalDone = make(chan struct{})
 		go func() {
+			defer close(signalDone)
 			select {
 			case sig := <-opts.Signals:
 				mu.Lock()
@@ -107,6 +109,21 @@ func Wait(ctx context.Context, opts Options) Outcome {
 		defer mu.Unlock()
 		return gotSig
 	}
+	// 阶段切换前等待旧监听器结束，避免它抢走执行阶段的第一次取消。
+	defer func() {
+		cancelSig()
+		if signalDone != nil {
+			<-signalDone
+		}
+		if sig := takeSig(); sig != nil && result.ExitCode == ExitOK {
+			result.Signal = sig
+			result.ExitCode = ExitCodeForSignal(sig)
+			result.Err = nil
+			if result.Report != nil {
+				result.Report.Satisfied = false
+			}
+		}
+	}()
 
 	if opts.Observer != nil && !opts.Once {
 		opts.Observer.Waiting(string(opts.Kind), displayTarget, opts.Timeout, opts.Interval)

@@ -237,7 +237,7 @@ func TestWaitSignalDuringProbeDoesNotSpawn(t *testing.T) {
 						},
 					})
 					ran := false
-					out = ExecAfterWait(context.Background(), out, []string{"synthetic-command"}, fakeRunner{ran: &ran}, nil, io.Discard, io.Discard)
+					out = ExecAfterWait(context.Background(), nil, out, []string{"synthetic-command"}, fakeRunner{ran: &ran}, nil, io.Discard, io.Discard)
 					if out.ExitCode != ExitCodeForSignal(sig) || out.Signal != sig || out.Report.Satisfied || ran {
 						t.Fatalf("取消后不得成功或 spawn：exit=%d signal=%v report=%+v ran=%v", out.ExitCode, out.Signal, out.Report, ran)
 					}

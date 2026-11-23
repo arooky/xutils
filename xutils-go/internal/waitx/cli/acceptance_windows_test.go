@@ -18,6 +18,8 @@ func prepareWaitxSignalConsole() error {
 	if ok == 0 {
 		return fmt.Errorf("创建测试辅助进程私有控制台：%w", err)
 	}
+	window, _, _ := kernel.NewProc("GetConsoleWindow").Call()
+	_, _, _ = windows.NewLazySystemDLL("user32.dll").NewProc("ShowWindow").Call(window, 0)
 	return nil
 }
 
