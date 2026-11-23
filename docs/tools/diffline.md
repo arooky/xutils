@@ -1,6 +1,6 @@
 # diffline — 两个文本文件的行级差异摘要
 
-> 状态：v0.5.2 UTF-8 双流兼容维护 · 技术栈：C#/.NET · 版本目标：0.5.2 · 日期：2026-11-23
+> 状态：v0.5.3 受控空间回溯维护 · 技术栈：C#/.NET · 版本目标：0.5.3 · 日期：2026-11-23
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.4.3 已发布非普通文件在打开前拒绝（`diffline-v0.4.3`，本版不覆盖）。v0.5 只允许 **左右两个输入里最多一个精确的 `-`** 表示从 stdin 读取文本字节。不改 Myers、不改 trim / collapse / ignore-case 顺序、不扩展完整 diff 或递归比较。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。不改 linex。v0.5.1 只修复 v0.5.0 延后解码造成的错误优先级和 stdin 等待退化，不重做已完成的单侧 stdin，不新增 flag。
 
@@ -29,7 +29,8 @@ diffline [options] <left> <right>
 | v0.4.3（已发布） | 无新 flag、无新 error.code。两个参数在打开前必须是普通文件：FIFO、字符设备（如 `/dev/null`）、指向 FIFO 的符号链接返回 `not_a_file`（退出码 3），不阻塞 | 不扩命令面、不升 minor、不改依赖；envelope 与 `-V` 为 `0.4.3`；不覆盖 `diffline-v0.4.2`。Windows 保留设备名仍是 `invalid_path` |
 | v0.5.0（已发布） | 无新 flag、无新 error.code、不改 JSON `result` 字段。左右参数仍必须显式给出两个；其中最多一个精确的 `-` 表示从 stdin 读文本字节到 EOF。两个 `-` 在任何读取前返回用法错误 2 | 标签 `diffline-v0.5.0`（不覆盖 `diffline-v0.4.3`）；envelope 与 `-V` 为 `0.5.0`。`./-` 仍是普通文件。比较算法与相同/不同退出码不变 |
 | v0.5.1（已发布） | 无新 flag、无新 error.code、不改 JSON `result` 字段，不重做一侧 stdin。两个普通文件恢复左 `ReadFile`+`DecodeUtf8`、再右 `ReadFile`+`DecodeUtf8`。一侧为 `-` 时，先完整读取并解码普通文件，成功后才读取并解码 stdin | 标签 `diffline-v0.5.1`（本版不覆盖 `diffline-v0.5.0`）；envelope 与 `-V` 为 `0.5.1`。双 `-` 仍在读取前返回用法错误 2。比较算法、正常输入输出与路径错误分类不变 |
-| **v0.5.2（本版）** | 无新 flag、error.code 或 result 字段。修复 Windows 非 UTF-8 控制台代码页下的重定向 stdout/stderr 编码违约，入口固定无 BOM UTF-8 writer；不切换代码页，保留原始字节 stdin 与按侧解码 | 新附注标签 `diffline-v0.5.2`，不覆盖旧标签；envelope 与 `-V` 为 `0.5.2`。比较、预处理、路径分类、双轨布局和退出码不变 |
+| v0.5.2（已发布） | 无新 flag、error.code 或 result 字段。修复 Windows 非 UTF-8 控制台代码页下的重定向 stdout/stderr 编码违约，入口固定无 BOM UTF-8 writer；不切换代码页，保留原始字节 stdin 与按侧解码 | 新附注标签 `diffline-v0.5.2`，不覆盖旧标签；envelope 与 `-V` 为 `0.5.2`。比较、预处理、路径分类、双轨布局和退出码不变 |
+| **v0.5.3（本版）** | 无新flag；精确检查点重放回溯、64MiB算法工作区预算、Ctrl+C取消读取/比较；新增resource_limit/cancelled，退出1 | 结果schema与原tie-break保持；详见§11 |
 | 更后（仅记录不实现） | `--mode json` / `--mode properties` 结构化比较 | 见 §6 |
 | 更后 | 目录递归 diff、统一 diff 正文、三路合并、补丁应用 | 明确非目标，见 §6 |
 
@@ -56,7 +57,7 @@ v0.5.2 兼容：私有 Windows CP936 子进程已实证成功 JSON、人类摘�
 | `--ignore-space` | 比较前去掉每行首尾空白（§2.2.1）；缺省关闭 |
 | `--ignore-case` | 行比较改 OrdinalIgnoreCase（§2.2.2）；缺省关闭 |
 | `--collapse-space` | 比较前把行内连续空格/TAB 折成单个空格（§2.2.3）；缺省关闭 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.5.2`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.5.3`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -218,7 +219,7 @@ diffline samples/fixtures/tree/docs/README.md -
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | 预留（v0.4 无超时控制，不会出现） |
 
-v0.5.1 实际可能出现的退出码：0、1、2、3、4、5。与 v0.5.0 / v0.4.3 / v0.3 / v0.2 / v0.1 相同，无新增自定义码。错误优先级变化不新增退出码：左侧非法 UTF-8 配右侧缺失从 **4** 改回 **3**。
+v0.5.3 实际可能出现的退出码：0、1、2、3、4、5。资源不足/取消为一般性失败1，不增加自定义退出码。v0.5.1原有退出码也是0、1、2、3、4、5。与 v0.5.0 / v0.4.3 / v0.3 / v0.2 / v0.1 相同，无新增自定义码。错误优先级变化不新增退出码：左侧非法 UTF-8 配右侧缺失从 **4** 改回 **3**。
 
 ## 4. JSON 输出
 
@@ -229,7 +230,7 @@ v0.5.1 实际可能出现的退出码：0、1、2、3、4、5。与 v0.5.0 / v0.
 ```json
 {
   "tool": "diffline",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "diffline",
   "ok": true,
   "result": {
@@ -251,7 +252,7 @@ v0.5.1 实际可能出现的退出码：0、1、2、3、4、5。与 v0.5.0 / v0.
 ```json
 {
   "tool": "diffline",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "diffline",
   "ok": false,
   "result": {
@@ -300,7 +301,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 
 ### 4.3 错误码（error.code）
 
-`different` · `invalid_encoding` · `invalid_path` · `not_a_file` · `not_found` · `permission_denied` · `usage`
+`different` · `resource_limit` · `cancelled` · `invalid_encoding` · `invalid_path` · `not_a_file` · `not_found` · `permission_denied` · `usage`
 
 `different` 只在比较成功且有差异时与 `result` 一同出现。
 
@@ -347,7 +348,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `diffline.exe` |
 | `linux-x64` / `osx-arm64` | `diffline` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.2`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.3`。
 
 ## 9. 实现与测试要点
 
@@ -357,7 +358,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - `--ignore-space` 在切分之后、Myers 之前调用 `TrimEnds`；缺省路径不得 trim
 - `--collapse-space` 在可选 Trim 之后、Myers 之前调用 `CollapseSpace`；缺省路径不得折叠；只折叠空格与 TAB
 - `--ignore-case` 把 Myers 行相等改为 `StringComparison.OrdinalIgnoreCase`；缺省仍为 Ordinal；三 flag 同用时先 Trim，再折叠，再忽略大小写
-- 单侧行序列为空时直接给出唯一增块或删块，不分配 Myers 的整幅 V 快照。两侧都非空时仍用原来的 Myers 与同样的 tie-break。编辑距离接近两侧行数之和时，trace 仍保存每一轮的整幅 V，内存是平方级；v0.4 不因此改算法，也不加限制 flag
+- 单侧行序列为空时直接给出唯一增块或删块，不分配 Myers 的整幅 V 快照。v0.5.3 两侧非空时使用相同 Myers 与 tie-break 的检查点重放，算法工作区和取消见 §11
 - JSON `hunks[].kind` 与人类轨 `-v` 使用同一组小写词：`add` / `delete` / `change`
 - 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 七条示例均有对应测试（§2.4）
 - `scripts/tests/diffline-aot.Tests.ps1` 显式指定可执行产物，以原始 stdin 字节、持续打开 stdin、完整 schema 与七条原样相对路径示例覆盖契约；原始双流和真实退出码逐条保全
@@ -378,3 +379,20 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 ## 10. v0.5.2 范围冻结
 
 v0.5.0 已交付一侧 stdin，v0.5.1 已修复按侧解码顺序。本版只固定 stdout/stderr 的无 BOM UTF-8 writer，不改变控制台代码页、stdin、比较算法、预处理、JSON schema、路径错误分类或退出码。完整 diff 正文、目录递归、`--mode json/properties`、路径列表批处理、man / completion 子命令不得以“顺便”名义进入本版。
+
+## 11. v0.5.3 资源修复范围（F04）
+
+保留原 Myers forward、删除优先 tie-break、最短编辑脚本及连续编辑收块规则，不用近似差异或输入大小拒绝替代优化。先以较短侧的Ordinal/OrdinalIgnoreCase HashSet判断是否无共同规范化行，无交集时直接形成唯一整段改块；索引按64×较短侧行数+256字节保守纳入预算，预算不足跳过索引而不拒绝。存在交集时采用按编辑距离区间二分的检查点重放回溯：首次搜索只保留一幅 V；回溯复用每层一幅 V，精确重放原前沿并按原规则反向取步。N 为两侧行数之和，D 为最短编辑距离，前沿活跃空间 O(N log(D+1))，不再 O(ND)；重算最坏时间 O(ND log(D+1))。这是保留已有 tie-break 的检查点方案，不冒称 Myers 原论文的线性空间 middle-snake 实现。
+
+算法工作区预算为 64 MiB，计无交集索引的保守占用，或同时活跃的 int 前沿数组及最多 N 个编辑操作，输入文本/行、返回 hunks 和运行时开销另计，不代表进程总内存上限。首次前沿与脚本预算先检查；D 已知后按所需层数核算，未超预算才分配回溯层；相同/少差异输入不按最坏 D 预拒绝。超出预算返回退出 1、error.code=resource_limit、result=null，诊断含所需/预算字节及建议分段比较。它属于操作资源失败，不把内容判成非法输入；正常差异仍退出 1 且 result 非空、code=different。不新增 flag，不限制文件字节大小。
+
+Ctrl+C 取消读取/比较：退出 1、error.code=cancelled、result=null；人读消息 stderr、JSON 完整 envelope。前沿每轮/每64条对角线、相等扫描每1024行检查 token；文件和 stdin 分块读取支持取消。测试可向纯核心注入 token 和更小工作区预算，不引入用户侧隐藏环境开关。
+
+版本来源、帮助和 JSON 为0.5.3；完整既有契约、七帮助示例、双平台 Release 全 solution/AOT/原 smoke 必须通过。新增旧算法穷举/随机重复行差分、相同/少差异/高差异规模与分配预算、工作区边界、取消与较大高差异产物内存/耗时样本。引用：[Myers 原论文](https://neil.fraser.name/writing/diff/myers.pdf) 的最短路径/重算空间思想；[GNU diffutils 官方说明](https://www.gnu.org/s/diffutils/manual/html_node/Overview.html) 说明近似启发式可改变最短性，本版不用该取舍。无新依赖，维持 AOT 兼容。
+
+### 11.1 真实验收与限制
+
+
+真实Windows Ctrl+C曾暴露同步stdin管道不响应CancellationToken，原失败保留；用可取消等待修复后计算中和stdin保持打开均在2秒内返回完整cancelled envelope。同步stdin底层读取可能仍在后台等待，进程退出终止后台线程；仅取消本命令等待，不改变控制台代码页。
+
+系统SDK10.0.402默认ILCompiler10.0.13触发NU1903（GHSA-p3jp-9v83-76w9），未关审计；正式产物复用官方SDK10.0.404/runtime10.0.15私有工具链，下载及SHA512证据由本批任务卡引用。MacOS本轮未实跑。

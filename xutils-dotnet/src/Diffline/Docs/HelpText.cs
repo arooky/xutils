@@ -13,7 +13,7 @@ internal static class HelpText
     internal const string ExitCodeTable = """
         退出码:
           0    两文件相同
-          1    两文件有差异
+          1    两文件有差异 / 比较资源不足 / 用户取消
           2    用法错误
           3    输入无效（空路径 / 非法路径 / 非普通文件 / 非法 UTF-8）
           4    资源不存在

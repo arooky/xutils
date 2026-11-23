@@ -20,6 +20,10 @@ internal static partial class CommandRuntime
         Argument<string> rightArgument)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
+        using var cancellation = new CancellationTokenSource();
+        ConsoleCancelEventHandler onCancel = (_, e) => { e.Cancel = true; cancellation.Cancel(); };
+        Console.CancelKeyPress += onCancel;
+        CancellationToken token = cancellation.Token;
         try
         {
             string? left = parseResult.GetValue(leftArgument);
@@ -44,18 +48,18 @@ internal static partial class CommandRuntime
             string rightText;
             if (left == "-")
             {
-                rightText = ReadAndDecodeFile(right);
-                leftText = ReadAndDecodeStdin();
+                rightText = ReadAndDecodeFile(right, token);
+                leftText = ReadAndDecodeStdin(token);
             }
             else if (right == "-")
             {
-                leftText = ReadAndDecodeFile(left);
-                rightText = ReadAndDecodeStdin();
+                leftText = ReadAndDecodeFile(left, token);
+                rightText = ReadAndDecodeStdin(token);
             }
             else
             {
-                leftText = ReadAndDecodeFile(left);
-                rightText = ReadAndDecodeFile(right);
+                leftText = ReadAndDecodeFile(left, token);
+                rightText = ReadAndDecodeFile(right, token);
             }
             string[] leftLines = LineSplitter.Split(leftText);
             string[] rightLines = LineSplitter.Split(rightText);
@@ -74,7 +78,7 @@ internal static partial class CommandRuntime
             StringComparison comparison = ctx.IgnoreCase
                 ? StringComparison.OrdinalIgnoreCase
                 : StringComparison.Ordinal;
-            LineDiff diff = LineDiffer.Compare(leftLines, rightLines, comparison);
+            LineDiff diff = LineDiffer.Compare(leftLines, rightLines, comparison, token);
             var report = new DiffReport(
                 left, right, diff.Identical, diff.Added, diff.Deleted, diff.Changed, diff.FirstLine, diff.Hunks);
             WriteResult(ctx, report);
@@ -83,6 +87,14 @@ internal static partial class CommandRuntime
         catch (DifflineException e)
         {
             return Fail(ctx, e);
+        }
+        catch (OperationCanceledException)
+        {
+            return Fail(ctx, DifflineException.Cancelled());
+        }
+        finally
+        {
+            Console.CancelKeyPress -= onCancel;
         }
     }
 
@@ -100,25 +112,27 @@ internal static partial class CommandRuntime
     }
 
     /// <summary>读取普通文件并立刻严格解码。解码失败时调用方尚未碰下一侧。</summary>
-    private static string ReadAndDecodeFile(string path)
-        => LineSplitter.DecodeUtf8(ReadFile(path), path);
+    private static string ReadAndDecodeFile(string path, CancellationToken token)
+        => LineSplitter.DecodeUtf8(ReadFile(path, token), path);
 
     /// <summary>读取 stdin 原始字节并立刻严格解码。来源名保持调用方写下的 <c>-</c>。</summary>
-    private static string ReadAndDecodeStdin()
-        => LineSplitter.DecodeUtf8(ReadStdin(), "-");
+    private static string ReadAndDecodeStdin(CancellationToken token)
+        => LineSplitter.DecodeUtf8(ReadStdin(token), "-");
 
     /// <summary>
     /// 从 stdin 读到 EOF 的原始字节。必须用 <see cref="Console.OpenStandardInput"/>，
     /// 不能用 <see cref="Console.In"/>：文本解码会把非法 UTF-8 换成 U+FFFD，退出码 3 不再发生。
     /// 调用方已排除两个参数都是 "-"，并且另一侧普通文件已经读取并解码成功。
     /// </summary>
-    private static byte[] ReadStdin()
+    private static byte[] ReadStdin(CancellationToken token)
     {
         try
         {
             Stream input = Console.OpenStandardInput();
             using var buffer = new MemoryStream();
-            input.CopyTo(buffer);
+            // 标准输入可能是非 overlapped 的同步管道；取消等待，不依赖其底层 Read 可中断。
+            // 尚未完成的读取仅留在线程池后台，入口随后退出；不继续消费任何结果。
+            input.CopyToAsync(buffer, token).WaitAsync(token).GetAwaiter().GetResult();
             return buffer.ToArray();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -127,7 +141,7 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static byte[] ReadFile(string path)
+    private static byte[] ReadFile(string path, CancellationToken token)
     {
         FileAttributes attr;
         try
@@ -180,7 +194,10 @@ internal static partial class CommandRuntime
 
         try
         {
-            return File.ReadAllBytes(path);
+            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var buffer = new MemoryStream();
+            input.CopyToAsync(buffer, token).GetAwaiter().GetResult();
+            return buffer.ToArray();
         }
         catch (ArgumentException)
         {

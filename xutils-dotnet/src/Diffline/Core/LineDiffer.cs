@@ -49,8 +49,11 @@ internal static class LineDiffer
     internal static LineDiff Compare(
         IReadOnlyList<string> left,
         IReadOnlyList<string> right,
-        StringComparison comparison = StringComparison.Ordinal)
+        StringComparison comparison = StringComparison.Ordinal,
+        CancellationToken cancellationToken = default,
+        long workspaceBudget = DefaultWorkspaceBudget)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         // 单侧为空时编辑脚本只有一种：整段插入或整段删除。
         // 若仍走 Myers，会为每一轮 d 复制整幅 V（长度 2*(n+m)+1），空对 N 行约是 O(N^2)。
         // 两侧都空仍是相同，不制造块。这里不改变两侧都非空时的 tie-break。
@@ -69,123 +72,128 @@ internal static class LineDiffer
             return new LineDiff(false, 0, 1, 0, 1, [new DiffHunk(HunkKind.Delete, 1, left.Count, 1, 0)]);
         }
 
-        List<Op> script = Myers(left, right, comparison);
+        // 无公共规范化行时，任何最短脚本都只能是一个完整改块，无需搜索编辑图。
+        // 索引选较短一侧；预算不足以安全建索引时继续精确Myers，不按尺寸拒绝输入。
+        if (Disjoint(left, right, comparison, cancellationToken, workspaceBudget))
+            return new LineDiff(false, 0, 0, 1, 1,
+                [new DiffHunk(HunkKind.Change, 1, left.Count, 1, right.Count)]);
+
+        List<Op> script = Myers(left, right, comparison, cancellationToken, workspaceBudget);
         return Coalesce(script);
     }
 
-    private static List<Op> Myers(IReadOnlyList<string> a, IReadOnlyList<string> b, StringComparison comparison)
+    internal const long DefaultWorkspaceBudget = 64L * 1024 * 1024;
+
+    private static bool Disjoint(IReadOnlyList<string> left, IReadOnlyList<string> right,
+        StringComparison comparison, CancellationToken token, long budget)
     {
-        int n = a.Count;
-        int m = b.Count;
-        if (n == 0 && m == 0)
+        if (comparison is not (StringComparison.Ordinal or StringComparison.OrdinalIgnoreCase)) return false;
+        IReadOnlyList<string> smaller = left.Count <= right.Count ? left : right;
+        IReadOnlyList<string> larger = left.Count <= right.Count ? right : left;
+        // HashSet的桶、entry、容量取整及对象头的保守上界；字符串只引用，不复制。
+        if (64L * smaller.Count + 256 > budget) return false;
+        var index = new HashSet<string>(smaller.Count,
+            comparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < smaller.Count; i++)
         {
-            return [];
+            if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
+            index.Add(smaller[i]);
         }
-
-        int max = n + m;
-        var v = new int[2 * max + 1];
-        v[max + 1] = 0;
-        // 每一轮保存整幅 V，回溯才能还原同一条脚本。d 接近 n+m 时分配是平方级。
-        // v0.4 不改这条路径的算法，也不加限制 flag；单侧空输入已在 Compare 里避开。
-        var trace = new List<int[]>(max + 1);
-
-        for (int d = 0; d <= max; d++)
+        for (int i = 0; i < larger.Count; i++)
         {
-            var snapshot = new int[v.Length];
-            Array.Copy(v, snapshot, v.Length);
-            trace.Add(snapshot);
-
-            for (int k = -d; k <= d; k += 2)
-            {
-                int x;
-                if (k == -d || (k != d && v[k - 1 + max] < v[k + 1 + max]))
-                {
-                    x = v[k + 1 + max];
-                }
-                else
-                {
-                    x = v[k - 1 + max] + 1;
-                }
-
-                int y = x - k;
-                while (x < n && y < m && string.Equals(a[x], b[y], comparison))
-                {
-                    x++;
-                    y++;
-                }
-
-                v[k + max] = x;
-                if (x >= n && y >= m)
-                {
-                    return Backtrack(trace, n, m, max);
-                }
-            }
+            if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
+            if (index.Contains(larger[i])) return false;
         }
-
-        throw new InvalidOperationException("Myers 未找到编辑脚本");
+        return true;
     }
 
-    private static List<Op> Backtrack(List<int[]> trace, int n, int m, int max)
+    private static List<Op> Myers(IReadOnlyList<string> a, IReadOnlyList<string> b,
+        StringComparison comparison, CancellationToken token, long budget)
     {
-        var ops = new List<Op>();
-        int x = n;
-        int y = m;
-
-        for (int d = trace.Count - 1; d >= 0; d--)
+        int n = a.Count, m = b.Count;
+        long total = (long)n + m;
+        long width = 2 * total + 1;
+        CheckBudget(width * sizeof(int) + total * sizeof(int), budget);
+        int max = checked((int)total);
+        int[] frontier = new int[checked((int)width)];
+        frontier[max + 1] = 0;
+        int distance = 0;
+        for (; distance <= max; distance++)
         {
-            int[] snapshot = trace[d];
-            int k = x - y;
-            int prevK;
-            if (k == -d || (k != d && snapshot[k - 1 + max] < snapshot[k + 1 + max]))
-            {
-                prevK = k + 1;
-            }
-            else
-            {
-                prevK = k - 1;
-            }
-
-            int prevX = snapshot[prevK + max];
-            int prevY = prevX - prevK;
-
-            while (x > prevX && y > prevY)
-            {
-                ops.Add(Op.Equal);
-                x--;
-                y--;
-            }
-
-            if (d == 0)
-            {
-                break;
-            }
-
-            ops.Add(x == prevX ? Op.Insert : Op.Delete);
-            x = prevX;
-            y = prevY;
+            if (Advance(frontier, distance, a, b, comparison, token)) break;
         }
 
-        while (x > 0 && y > 0)
-        {
-            ops.Add(Op.Equal);
-            x--;
-            y--;
-        }
-
-        while (x > 0)
-        {
-            ops.Add(Op.Delete);
-            x--;
-        }
-
-        while (y > 0)
-        {
-            ops.Add(Op.Insert);
-            y--;
-        }
-
+        // 同一层缓冲区在两个子区间间复用；活跃数组数为1+ceil(log2(D+1))。
+        int levels = 1;
+        for (int span = distance; span > 0; span /= 2) levels++;
+        CheckBudget(width * sizeof(int) * levels + total * sizeof(int), budget);
+        int[][] buffers = new int[levels][];
+        buffers[0] = frontier;
+        Array.Clear(frontier);
+        frontier[max + 1] = 0;
+        for (int level = 1; level < levels; level++) buffers[level] = new int[frontier.Length];
+        var ops = new List<Op>(max);
+        int x = n, y = m;
+        Replay(0, distance, 0);
         ops.Reverse();
         return ops;
+
+        void Replay(int first, int last, int depth)
+        {
+            token.ThrowIfCancellationRequested();
+            int[] start = buffers[depth];
+            if (first != last)
+            {
+                int mid = first + (last - first + 1) / 2;
+                int[] checkpoint = buffers[depth + 1];
+                Array.Copy(start, checkpoint, start.Length);
+                for (int d = first; d < mid; d++) Advance(checkpoint, d, a, b, comparison, token);
+                Replay(mid, last, depth + 1);
+                Replay(first, mid - 1, depth);
+                return;
+            }
+
+            int k = x - y;
+            int prevK = k == -first || (k != first && start[k - 1 + max] < start[k + 1 + max])
+                ? k + 1 : k - 1;
+            int prevX = start[prevK + max], prevY = prevX - prevK;
+            while (x > prevX && y > prevY)
+            {
+                if ((x & 1023) == 0) token.ThrowIfCancellationRequested();
+                ops.Add(Op.Equal); x--; y--;
+            }
+            if (first == 0) return;
+            ops.Add(x == prevX ? Op.Insert : Op.Delete);
+            x = prevX; y = prevY;
+        }
+    }
+
+    private static bool Advance(int[] v, int d, IReadOnlyList<string> a, IReadOnlyList<string> b,
+        StringComparison comparison, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        int max = a.Count + b.Count;
+        for (int k = -d; k <= d; k += 2)
+        {
+            if (((k + d) & 127) == 0) token.ThrowIfCancellationRequested();
+            int x = k == -d || (k != d && v[k - 1 + max] < v[k + 1 + max])
+                ? v[k + 1 + max] : v[k - 1 + max] + 1;
+            int y = x - k;
+            while (x < a.Count && y < b.Count && string.Equals(a[x], b[y], comparison))
+            {
+                if ((x & 1023) == 0) token.ThrowIfCancellationRequested();
+                x++; y++;
+            }
+            v[k + max] = x;
+            if (x >= a.Count && y >= b.Count) return true;
+        }
+        return false;
+    }
+
+    private static void CheckBudget(long required, long budget)
+    {
+        if (required > budget || required > int.MaxValue)
+            throw DifflineException.ResourceLimit(required, budget);
     }
 
     private static LineDiff Coalesce(List<Op> ops)
