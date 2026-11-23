@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace Gitwhy;
 
@@ -164,7 +165,7 @@ internal static class GitBlameParser
             return false;
         }
 
-        string text = raw.Trim();
+        string text = raw;
         int colon = text.IndexOf(':');
         if (colon <= 0 || colon != text.LastIndexOf(':'))
         {
@@ -285,7 +286,7 @@ internal static class GitBlameParser
             }
             else if (line.StartsWith("filename ", StringComparison.Ordinal))
             {
-                filename = line["filename ".Length..];
+                filename = UnquoteGitPath(line["filename ".Length..]);
             }
         }
 
@@ -414,4 +415,131 @@ internal static class GitBlameParser
         int sign = signChar == '-' ? -1 : 1;
         return new TimeSpan(sign * hours, sign * minutes, 0);
     }
+    private static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    /// <summary>
+    /// Git <c>quote_c_style</c> 反引用。未以引号开头的行原样返回（已由进程按 UTF-8 解码）。
+    /// 引号内的八进制转义是原始字节，不是 Latin-1 码位。
+    /// </summary>
+    private static string UnquoteGitPath(string line)
+    {
+        if (line.Length == 0 || line[0] != '"')
+        {
+            return line;
+        }
+
+        var bytes = new List<byte>(line.Length);
+        int i = 1;
+        while (i < line.Length)
+        {
+            char c = line[i];
+            if (c == '"')
+            {
+                if (i != line.Length - 1)
+                {
+                    throw BadPathQuote();
+                }
+                return DecodeQuotedPath(bytes);
+            }
+            if (c != '\\')
+            {
+                if (char.IsHighSurrogate(c))
+                {
+                    if (i + 1 >= line.Length || !char.IsLowSurrogate(line[i + 1]))
+                    {
+                        throw BadPathQuote();
+                    }
+                    AppendUtf8(bytes, line.AsSpan(i, 2));
+                    i += 2;
+                    continue;
+                }
+                if (char.IsLowSurrogate(c))
+                {
+                    throw BadPathQuote();
+                }
+                if (c <= 0x7F)
+                {
+                    bytes.Add((byte)c);
+                }
+                else
+                {
+                    AppendUtf8(bytes, line.AsSpan(i, 1));
+                }
+                i++;
+                continue;
+            }
+            if (i + 1 >= line.Length)
+            {
+                throw BadPathQuote();
+            }
+            i++;
+            char escaped = line[i];
+            if (escaped is >= '0' and <= '7')
+            {
+                int value = 0;
+                int digits = 0;
+                while (digits < 3 && i < line.Length && line[i] is >= '0' and <= '7')
+                {
+                    value = (value << 3) + (line[i] - '0');
+                    digits++;
+                    i++;
+                }
+                if (value > 255)
+                {
+                    throw BadPathQuote();
+                }
+                bytes.Add((byte)value);
+                continue;
+            }
+            byte simple = escaped switch
+            {
+                'a' => 0x07,
+                'b' => 0x08,
+                't' => 0x09,
+                'n' => 0x0A,
+                'v' => 0x0B,
+                'f' => 0x0C,
+                'r' => 0x0D,
+                '\\' => (byte)'\\',
+                '"' => (byte)'"',
+                _ => throw BadPathQuote(),
+            };
+            bytes.Add(simple);
+            i++;
+        }
+        throw BadPathQuote();
+    }
+
+    /// <summary>引号内未转义的 Unicode 按严格 UTF-8 并入字节流，不替换非法序列。</summary>
+    private static void AppendUtf8(List<byte> bytes, ReadOnlySpan<char> chars)
+    {
+        try
+        {
+            int count = Utf8Strict.GetByteCount(chars);
+            byte[] encoded = new byte[count];
+            Utf8Strict.GetBytes(chars, encoded);
+            bytes.AddRange(encoded);
+        }
+        catch (ArgumentException)
+        {
+            throw BadPathQuote();
+        }
+    }
+
+    private static string DecodeQuotedPath(List<byte> bytes)
+    {
+        try
+        {
+            return Utf8Strict.GetString(bytes.ToArray());
+        }
+        catch (DecoderFallbackException)
+        {
+            throw BadPathQuote();
+        }
+    }
+
+    /// <summary>不把原始路径写进错误正文，避免控制字符或意外内容进入 stderr。</summary>
+    private static GitwhyException BadPathQuote()
+        => GitwhyException.GitFailed("unreadable git path quoting");
+
 }

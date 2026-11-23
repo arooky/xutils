@@ -45,7 +45,7 @@ public class CliTests
                 if (cwd is not null) Environment.CurrentDirectory = cwd;
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),
@@ -277,7 +277,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitwhy 0.5.0\n", r.StdOut);
+        Assert.Equal("gitwhy 0.5.1\n", r.StdOut);
     }
 
     [Theory]
@@ -336,7 +336,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitwhy", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
         Assert.Equal("gitwhy", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);

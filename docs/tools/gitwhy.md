@@ -1,6 +1,6 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 状态：v0.5.0 历史行区间归属 · 技术栈：C#/.NET · 版本目标：0.5.0
+> 状态：v0.5.1 标准双流 UTF-8 兼容修复 · 技术栈：C#/.NET · 版本目标：0.5.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
@@ -65,7 +65,8 @@ gitwhy [options] <path>
 | v0.4（已发布） | `--history [<n>]`：对该路径列出最近 n 次提交（缺省 n=10）；可与 `--follow` 同用；与 `--line` 同用时为该行的 `git log -L` 历史 | 缺省不加 `--history`，与 v0.3 兼容；标签 `gitwhy-v0.4.0`（本版不覆盖） |
 | v0.4.1（已发布） | `--` 之后的路径不再被当成未知选项 | 不新增 flag；标签 `gitwhy-v0.4.1`（本版不覆盖） |
 | v0.4.2（已发布） | `git log` / `git blame` 显式覆盖 `i18n.logOutputEncoding=utf-8`。仓库把 log 输出改成非 UTF-8 时，作者与主题不再被按 UTF-8 解码成 U+FFFD | 不新增 flag；标签 `gitwhy-v0.4.2`（本版不覆盖） |
-| **v0.5.0（本版）** | `--revision REV`：把现有最后变更、`--history`、`--line` 固定到该提交。`--lines START:END`：查询目标快照中闭区间每一行的归属。`--lines` 默认固定 `HEAD`，可与 `--revision` 同用 | 与 `--line` / `--history` / `--follow` 互斥；不读未提交内容；envelope 与 `-V` 为 `0.5.0` |
+| v0.5.0（已发布） | `--revision REV`：把现有最后变更、`--history`、`--line` 固定到该提交。`--lines START:END`：查询目标快照中闭区间每一行的归属。`--lines` 默认固定 `HEAD`，可与 `--revision` 同用 | 与 `--line` / `--history` / `--follow` 互斥；不读未提交内容；envelope 与 `-V` 为 `0.5.0` |
+| **v0.5.1（本版）** | Windows CP936 等控制台环境下，stdout/stderr 均显式写无 BOM UTF-8；Unicode 作者、主题、路径、帮助与错误保持完整 | 不改 stdin、控制台代码页、CLI/JSON 字段、退出码及查询语义；旧标签不动，版本为 0.5.1 |
 | 更后 | gitk / TUI、写操作、裸仓、作者汇总、整文件 blame | 明确非目标，见 §6 |
 
 v0.4 兼容：不传 `--history` 时，spawn 仍为 `git log -1` 或 `git blame`（可加 `--follow` / `--line`）；人类轨布局与 v0.3 相同。`--json` 的 `version` 在 v0.4 升为 `0.4.0`，并**追加**默认字段 `history=null`、`commits=null`。`follow` / `line` 字段含义不变。顶层 `sha` / `author_*` / `subject` 等仍表示**最近一次**变更。
@@ -74,7 +75,7 @@ v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出�
 
 v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。
 
-v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 为 `0.5.0`。
+v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前补丁为 `0.5.1`）。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -86,7 +87,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.5.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.5.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -424,7 +425,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -456,7 +457,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -490,7 +491,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -585,8 +586,8 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 | 文件 | v0.4 | 说明 |
 |------|------|------|
 | `xutils-dotnet/src/Gitwhy` 与 `tests/Gitwhy.Tests` | 改 | 本版实现与测试 |
-| `scripts/smoke.ps1` | 改 | 只改 gitwhy 段：`-V` 与 envelope `version` 对齐 `0.5.0`；用临时仓库而不是本仓库源码（不改其他工具用例） |
-| `README.md` | 改 | gitwhy 行升到 v0.5.0 |
+| `scripts/smoke.ps1` | 改 | 只改 gitwhy 段：`-V` 与 envelope `version` 对齐 `0.5.1`；用临时仓库而不是本仓库源码（不改其他工具用例） |
+| `README.md` | 改 | gitwhy 行升到 v0.5.1 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `gitwhy-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -602,14 +603,14 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` / `osx-arm64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.1`。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Gitwhy/` + `xutils-dotnet/tests/Gitwhy.Tests/`，挂入 `XUtils.slnx`
 - 分层对齐 conventions §14：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/RootCommand.cs` + `Cli/GitProcess.cs`（I/O）+ `Core/GitLogParser.cs` + `Core/GitBlameParser.cs`（纯函数）+ `Output/` + `Docs/`；目录不映射命名空间
 - Git 是 I/O：spawn 与编码在 `GitProcess`；log 解析在 `GitLogParser`，blame porcelain 解析在 `GitBlameParser`；禁止把 `git log` / `git blame` 当成纯函数去 mock 掉真实进程路径
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 五条示例均有对应测试（§2.4）；命令级用例在**临时真实 git 仓库**上跑
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 七条示例均有对应测试（§2.4）；命令级用例在**临时真实 git 仓库**上跑
 - `--follow` 必须在临时仓里 `git mv` 造重命名，再对照本机 `git log --follow -1` 的 sha / subject
 - `--line` 必须对照本机 `git blame -L N,N --porcelain` 的 sha / author / summary；同一文件不同行可归到不同提交
 - `--history` 必须在临时仓造多次提交，对照本机 `git log -n` 的 sha 列表；`--history` + `--line` 对照 `git log -L`
@@ -630,3 +631,15 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 v0.4 只交付 `--history`。v0.4.1 不扩命令面：只把 `--` 之后的路径从未知选项里放开。v0.4.2 不扩命令面：只让 `git log` / `git blame` 的输出编码固定为 UTF-8。v0.5 交付 `--revision` 与 `--lines`：历史快照上的行区间归属，以及让已有最后变更 / history / 单行查询能钉住修订。不覆盖 `gitwhy-v0.4.2`。
 
 不进入本标签：`--deleted` 旗标、裸仓、man/completion、整文件 blame、`-C`/`-M`、源码回显、写操作、Git GUI、gitrecent 式作者汇总。未在对应平台实跑的 RID 必须在交付报告里单列。
+
+### 2026-11-23 v0.5.1 兼容补丁冻结
+
+第3轮专项验收在原0.5.0真实Main子进程与私有CP936控制台复现：成功JSON/verbose、缺失路径人类/JSON、help五项标准双流严格UTF8检查0/5；原退出码与控制台页936正确，Unicode字节损坏。红回归和原始双流保全于本批运行证据。
+本补丁仅在Main装配无BOM UTF8 stdout/stderr writer，finally恢复原writer并leaveOpen，不改变控制台代码页或stdin；进程内命令测试调用内部Run，实际入口由独立CP936子进程回归覆盖。版本/JSON envelope为0.5.1，原0.5.0标签保持。七条帮助示例与原能力全部复验，双平台完整solution、对应本机AOT、专项矩阵/原smoke为必需验收条件。未发现其他缺陷前不扩展能力。
+### v0.5.1 附带既定区间契约修复（先红后修）
+
+专项检查同时实证 `--lines` 外围空格或TAB被Trim接受，随后进入Git查询；设计§2.1.4已明确含空白应为invalid_lines/3，StrictRangeTests三条红回归实际得到4而非预期3。0.5.1一并去除区间外围Trim，使含空白的区间在Git之前严格拒绝；保留合法1:2、内部空白和跨度负例。不新增语法或改变已承诺能力。原失败日志range-whitespace-red.log保全。
+
+### v0.5.1 附带原始路径解码修复（先红后修）
+
+quoted-path-red.log五条严格回归确认porcelain的filename被原样放入original_path，导致引号、反斜杠、TAB、LF和八进制UTF8文件名带Git转义，违背原始路径字段语义。依据[Git core.quotePath官方说明](https://git-scm.com/docs/git-config#Documentation/git-config.txt-corequotePath)，false仍转义双引号、反斜杠和控制字符；[blame porcelain](https://git-scm.com/docs/git-blame#_the_porcelain_format)提供归属提交中的文件名。0.5.1增加有限C风格路径解码，与本仓gitrecent已验证适配保持一致，不改变输入路径或源码正文处理；真实Unix特殊路径和纯解析回归同时验收。Git仍负责查询/协议生成，不自行实现Git。

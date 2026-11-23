@@ -424,6 +424,7 @@ public class CliLinesTests
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement result = Envelope(json.StdOut).GetProperty("result");
         Assert.Equal("slash-subject", result.GetProperty("lines")[0].GetProperty("subject").GetString());
+        Assert.Equal("a\\b.txt", result.GetProperty("lines")[0].GetProperty("original_path").GetString());
         Assert.DoesNotContain("slash\n", json.StdOut);
     }
 
