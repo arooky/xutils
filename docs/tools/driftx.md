@@ -767,6 +767,14 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o d
 
 Windows / Linux 的实际通过结论须以全量运行日志确认；未附运行证据时不得写成已通过，不能从设计或“本地交付”字样推断。
 
+### 8.2 可恢复的优化产物专项验收
+
+`internal/driftx/cli/binary_acceptance*_test.go` 补充进程级验收；普通全量测试独立构建待测程序，专项通过 `DRIFTX_ACCEPT_BINARY` 显式指定本次 `dist/driftx.exe`（Windows）或 `dist/driftx`（Linux）的绝对路径，再执行 `go test -count=1 -v ./internal/driftx/...`。该环境键仅由测试读取，不是产品选项。验收日志逐进程记录产物路径、参数、工作目录、期望与实际退出码，单个命令上限 5 秒；完整模块 test/vet 仍是独立必需门禁。
+
+所有产品子进程使用清空后的合成环境；假工具验证显式探测与冻结 argv。11 条帮助示例逐条执行，使用临时同名文件及匹配 scope 的前置快照。专项同时覆盖语法与原始字节/去重前行数上限、错误优先级、双轨与静默、schema/scope、Linux 普通用户的特殊文件拒绝和权限。可注入探针的既有测试负责证明唯一采集、精确查询顺序、失败零采集，以及 Sync/原子替换故障时旧字节与临时文件清理；进程测试验证实际产物行为，两者联合取证。
+
+2026-11-23 批次与证据索引见专项记录。本节只增加可恢复验收方法，默认维持 0.6.0，不修改历史标签或 v1 schema；通过状态以该记录绑定的实际 SHA 和日志为准。
+
 ## 9. 实现与测试要点
 
 - 分层对齐 urlx：`cli` 装配 pflag / 颜色 / 调度；`core` 产出 `SnapshotReport` / `DiffReport` / `CheckReport`；`output` 只渲染。采集通过可注入 `Probe`（LookupEnv / LookPath / VersionOf / Now / Hostname / GOOS / 分隔符）；v0.6 只向现有 `CaptureConfig` 注入 `ExtraVars`，不枚举/修改环境，不按基线名字扩大查询。
