@@ -14,13 +14,13 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：envx [options] [name]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
-          envx
           envx PATH
-          envx --target process PATH
-          envx --file .env
+          envx --split PATH
           envx --file .env FOO
-          envx --file -
           envx --file - FOO
+          envx -q
+          envx --completion bash > envx-completion.bash
+          envx --man > envx.1
         """;
 
     /// <summary>
@@ -30,7 +30,7 @@ internal static class RootCommand
     internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "envx — 查看指定目标或 KEY=VALUE 文本中的变量是否存在及其值，或列出全部变量；--file - 读原始 stdin；可选拆分 PATH 类变量")
+            "查询变量、从配置文本取值或检查 PATH。省略名称会列出全部变量值。")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -39,7 +39,7 @@ internal static class RootCommand
 
         var nameArgument = new Argument<string?>("name")
         {
-            Description = "环境变量名；省略则列出指定目标环境块全部变量",
+            Description = "要查询的变量名；省略则列出全部变量值",
             Arity = ArgumentArity.ZeroOrOne,
         };
         root.Arguments.Add(nameArgument);
@@ -51,12 +51,14 @@ internal static class RootCommand
                 root.Options.RemoveAt(i);
             }
         }
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description = "查看版本" });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
+        helpOption.Description = "查看用法和示例";
         helpOption.Action = new EnvxHelpAction((HelpAction)helpOption.Action!);
 
-        root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, nameArgument));
+        root.SetAction(parseResult => DocumentationMode.TryExecute(parseResult, attached, nameArgument)
+            ?? CommandRuntime.Execute(parseResult, attached, nameArgument));
         return root;
     }
 }

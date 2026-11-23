@@ -14,22 +14,24 @@ internal sealed record GlobalOptions(
     Option<bool> NoColor,
     Option<bool> Split,
     Option<string> Target,
-    Option<string?> File)
+    Option<string?> File,
+    Option<string?> Completion,
+    Option<bool> Man)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "机器可读输出（envelope）",
+            Description = "输出 JSON 结果",
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：查单名时一行值；无参数时每行一个变量名",
+            Description = "只显示结果；列出时只显示名称",
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "详细模式：摘要后输出 source / length",
+            Description = "显示来源与长度",
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount
@@ -37,25 +39,34 @@ internal sealed record GlobalOptions(
         };
         var noColorOption = new Option<bool>("--no-color")
         {
-            Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
+            Description = "不使用颜色",
         };
         var splitOption = new Option<bool>("--split")
         {
-            Description = "按平台 PATH 分隔符拆开并标注 missing / duplicate",
+            Description = "拆分 PATH 类变量并标注缺失和重复目录",
         };
         var targetOption = new Option<string>("--target")
         {
-            Description = "读取目标：process（缺省）、user、machine；只读；与 --file 互斥",
+            Description = "读取目标（不与 --file 同用）",
             HelpName = "process|user|machine",
             DefaultValueFactory = static _ => EnvTarget.Process,
         };
         var fileOption = new Option<string?>("--file")
         {
-            Description = "从 KEY=VALUE 文本只读解析；参数精确为 - 时读原始 stdin 至 EOF（不读进程环境；与 --target 互斥）",
+            Description = "从 KEY=VALUE 配置查询；- 表示读取输入（不与 --target 同用）",
             HelpName = "path",
             Arity = ArgumentArity.ExactlyOne,
         };
 
+        var completionOption = new Option<string?>("--completion")
+        {
+            Description = "生成 shell 补全脚本（单独使用）",
+            HelpName = "shell", Arity = ArgumentArity.ExactlyOne,
+        };
+        completionOption.AcceptOnlyFromAmong("bash", "zsh", "pwsh");
+        var manOption = new Option<bool>("--man") { Description = "查看完整手册（单独使用）" };
+        root.Options.Add(completionOption);
+        root.Options.Add(manOption);
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
@@ -64,6 +75,6 @@ internal sealed record GlobalOptions(
         root.Options.Add(targetOption);
         root.Options.Add(fileOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, targetOption, fileOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, targetOption, fileOption, completionOption, manOption);
     }
 }

@@ -1,0 +1,100 @@
+namespace Envx;
+
+/// <summary>完整离线手册，与工具版本同源，文本由标准UTF8输出路径写出。</summary>
+internal static class ManPage
+{
+    internal static string Text => ($".TH ENVX 1 \"2026-11-24\" \"envx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body).ReplaceLineEndings("\n");
+    private const string Body = """
+        .SH NAME
+        envx \- 查询变量、读取配置和检查PATH
+        .SH SYNOPSIS
+        .B envx
+        [options] [name]
+        .br
+        .B envx \-\-completion
+        bash|zsh|pwsh
+        .br
+        .B envx \-\-man
+        .SH DESCRIPTION
+        指定名称时查询一个变量；不传名称时列出目标的全部变量值。
+        .br
+        只读查询，不设置环境变量，也不把配置注入进程环境。
+        .TP
+        .B \-\-file path
+        从KEY=VALUE文本查询；path精确为 \- 时读标准输入至EOF。
+        .br
+        文件和重定向输入严格按UTF8解码，可有UTF8 BOM，不替换坏字节。
+        .br
+        Windows真实控制台使用Unicode输入；Ctrl+Z后回车结束，Ctrl+C取消。
+        .TP
+        .B \-\-target process|user|machine
+        默认process；与 \-\-file 互斥。系统不支持的目标会明确拒绝。
+        .TP
+        .B \-\-split
+        把指定变量按当前平台PATH分隔符拆开，标注缺失和重复目录。
+        .br
+        目录检查不代表可执行文件查找顺序；本工具不执行其中任何内容。
+        .TP
+        .B \-q, \-\-quiet
+        单名只输出值；列出时每行一个名称；拆分时每行一个目录。
+        .TP
+        .B \-v, \-\-verbose
+        显示来源与长度等信息。
+        .TP
+        .B \-\-json
+        输出JSON；结果与默认文本来自同一模型。
+        .br
+        单名包含name、exists、value、target、file、split和entries。
+        .br
+        整表结果包含target、file及variables；每项包含name和value。
+        .TP
+        .B \-\-no\-color
+        不使用颜色；也支持NO_COLOR，重定向时自动不使用颜色。
+        .TP
+        .B \-\-completion bash|zsh|pwsh
+        生成对应shell补全；单独使用，不查询环境或配置。
+        .TP
+        .B \-\-man
+        输出本手册。可保存为envx.1后用man读取。
+        .TP
+        .B \-h, \-\-help; \-V, \-\-version
+        显示帮助或版本。
+        .SH CONFIGURATION
+        空行和以#开头的注释忽略，每条非空配置必须为KEY=VALUE。
+        .br
+        名称按Ordinal区分大小写；重复键以后出现者覆盖。
+        .br
+        不接受export前缀；引号按原文保留，不插值、不递归包含其他文件。
+        .br
+        配置中的值按原文保存；它们不会被当成命令执行。
+        .SH EXIT STATUS
+        .TP
+        .B 0
+        已设置（包括空值），或整表列出/文档输出完成。
+        .TP
+        .B 1
+        未设置，或标准流读写失败。输入失败不返回部分配置。
+        .TP
+        .B 2
+        用法错误或选项组合不适用。
+        .TP
+        .B 3
+        无效名称、目标、配置行或编码。
+        .TP
+        .B 4
+        文件不存在或不是普通文件。
+        .TP
+        .B 5
+        无权读取文件。
+        .SH EXAMPLES
+        .nf
+        envx PATH
+        envx --file .env FOO
+        envx --file - FOO
+        envx --split PATH
+        envx -q
+        envx --completion bash > envx-completion.bash
+        envx --man > envx.1
+        .fi
+        """;
+}

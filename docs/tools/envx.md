@@ -1,12 +1,14 @@
 # envx — 环境变量只读查询
 
-> 状态：v0.5.1 · 技术栈：C#/.NET · 版本目标：0.5.1
+> 状态：v0.6.0 终端与文件读取修复 · 技术栈：C#/.NET · 版本目标：0.6.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.4.2 已发布。v0.5 不新增 flag，只让 **`--file` 的参数精确为 `-`** 时从原始标准输入读整份 KEY=VALUE 文本至 EOF。`./-` 仍是普通文件。不读真实秘密，不做环境注入或写入。不是 dotenv 注入器，不是 setx。不改 whichx。
+> 本版：保留只读查询与严格配置方言，修复真实Windows终端输入输出并提供任务帮助、静态补全和手册。v0.6.0范围及验收在文末；此前分期记录用于说明兼容来源。`./-`仍是普通文件，不做环境注入或写入。
 
 ## 1. 一句话定位
 
-envx 查看指定目标里一个变量是否存在及其值，或在无名称参数时列出该目标的全部变量；可选把 PATH 类值按平台分隔符拆开并标注 missing / duplicate。缺省目标是当前进程；加 `--file` 时目标换成一份 KEY=VALUE 文本；`--file` 的参数精确为 `-` 时，这份文本来自原始标准输入。**只读查询，不是 set/unset，不是 dotenv 注入器，不是 whichx，不是 setx。**
+查询环境变量、从 KEY=VALUE 配置文本取值，或拆分 PATH 并标注缺失及重复目录。默认读取当前进程环境；省略变量名会列出全部变量及其值。`--file -` 从标准输入读取配置，`./-` 仍表示名为 `-` 的文件。所有查询均只读。
+
+本文面向维护者，记录命令契约和验收要求。日常使用见 `envx -h`，完整参考见 `envx --man`。
 
 核心边界（防止功能膨胀）：
 
@@ -68,7 +70,8 @@ envx [options] [name]
 | v0.4.1（已发布） | 不新增 flag。`--file` 收紧为严格 UTF-8；区分文件不存在与读失败；Windows 非法文件名映射为 `invalid_path` | 已合入并以 `envx-v0.4.1` 打标签。不覆盖 `envx-v0.4.0` |
 | v0.4.2（已发布） | 不新增 flag。`--file` 在打开前拒绝目录以外的非普通文件（FIFO、字符/块设备、socket，以及指向它们的链接），与目录一样返回 `not_found`（退出码 4） | 已合入并以 `envx-v0.4.2` 打标签。不覆盖 `envx-v0.4.1` |
 | v0.5.0（已发布） | 不新增 flag。`--file` 参数精确为 `-` 时从原始标准输入读整份 KEY=VALUE 至 EOF；`./-` 仍是普通文件 | envelope `version` 与 `-V` 为 `0.5.0`。读取 stdin 失败为 `io_error`（退出码 1，`result` 为 null）。不覆盖 `envx-v0.4.2` |
-| **v0.5.1（本版）** | 兼容修复 trim 规则：Unicode 空白行与其缩进的整行注释应跳过；值保持原样。双平台专属验收补齐 | 不新增 flag、字段或错误码，不覆盖旧标签 |
+| v0.5.1（已发布） | 兼容修复 trim 规则：Unicode 空白行与其缩进的整行注释应跳过；值保持原样。双平台专属验收补齐 | 不新增 flag、字段或错误码，不覆盖旧标签 |
+| **v0.6.0（本版）** | 真实Windows终端Unicode输入输出、任务帮助、`--completion`及`--man`；修复`--`后的减号名称查询 | 严格UTF8重定向、既有JSON字段及业务0/1保留；详细范围见文末 |
 | 更后 | set / unset / 持久化写入 / dotenv 注入 | 明确非目标，见 §6 |
 
 v0.4 兼容：不传 `--file` 时，查询/列出规则、人类轨摘要、`--target`、退出码与 v0.3 相同。JSON `result` 增加可空 `file`（缺省 `null`）；当时 envelope `version` 升为 `0.4.0`。`--file` 时 `target` 为 `"file"`，`file` 为调用方给出的路径原文。
@@ -89,7 +92,7 @@ v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 | `-q, --quiet` | 只输出结果本身：查单名、未拆分时 stdout 一行即值；`--split` 时每行一个条目原文；未设置时 stdout 为空。无参数列出时每行只印 `NAME`。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：查单名时人类轨追加 `source <target>` 与 `length`（原始值字符数；未设置时 length 为 0）。`--file` 时 `source` 为 `file`。列出时不额外打摘要行（保持 printenv 形态） |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.5.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.6.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -100,6 +103,8 @@ v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 | `--split` | 若变量存在，按平台 PATH 分隔符拆开条目并标注 missing / duplicate。未设置时仍按「不存在」处理，不拆。**无 `<name>` 时为用法错误（退出码 2）** |
 | `--target <store>` | 读取目标：`process`（缺省）、`user`、`machine`。取值大小写敏感，仅接受这三个小写词。与 `--file` 同现 → 退出码 **2** |
 | `--file <path>` | 从该路径的 KEY=VALUE 文本只读解析，不读进程环境。参数精确为 `-` 时改为读原始 stdin 至 EOF。缺省不加 |
+| `--completion <shell>` | 单独生成bash、zsh或pwsh补全；不查询配置/环境，不占用位置名 |
+| `--man` | 单独输出完整手册 |
 
 ### 2.2 参数与行为
 
@@ -310,7 +315,7 @@ duplicates  1
 
 `--file` 参数精确为 `-` 时，读的是整份 KEY=VALUE 文本，不是名称列表。一次调用只读到 EOF 一次。位置参数里的单独 `-` 仍是非法名称（退出码 **3**）；只有 `--file` 的值精确为 `-` 才表示 stdin。
 
-### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
+### 2.4 常用任务示例（帮助选取其中常用项，每条都有对应测试）
 
 以下示例真实可运行。缺省与 `--target process` 读取**当前进程**环境块（环境块是 I/O）；默认开发机上 `PATH` 已设置。`--file` 示例在含 `.env` 的目录下运行（测试用临时文件）。
 
@@ -665,3 +670,35 @@ v0.4 只交付只读 `--file` KEY=VALUE 解析。v0.4.1 不新增 flag，只收�
 2026-11-22 实测旧 v0.5.0：U+2003 空行及其缩进注释错误返回 invalid_line/3，违背 §2.2 的 trim 规则；U+00A0、垂直制表与换页同根因。修复行首空白判定为 BCL char.IsWhiteSpace，值不 trim，坏行仍拒绝。不是扩展 dotenv 方言，不改变 export 的空格/TAB 规则、CLI/JSON 字段、退出码和平台承诺。运行时与 JSON 版本为0.5.1。
 
 本版必须在 Windows win-x64 与 Linux linux-x64 普通用户完成全 solution Release、显式 Native AOT、version/help、全部七帮助例、严格 UTF-8/文件类型/权限/stdin/输出与合成敏感值黑盒及原 smoke。独立指定产物验收器：`python xutils-dotnet/tests/Envx.Tests/aot_acceptance.py <绝对AOT路径> --fixtures <私有目录> --report <报告路径>`。smoke 的普通构建与 AOT 分别记录实际路径和哈希；零 IL2xxx/IL3xxx、审计开启。旧红新绿、双平台日志和两轮同会话 self-review 见本批记录；macOS 未实跑如实保留。
+
+## v0.6.0 定稿：任务帮助、终端与脚本接入
+
+两项日常任务：一、限定查询一个进程变量，区分已设置（包括空字符串）0和未设置1，或明确无名称时列出目标全部变量值；二、从一份KEY=VALUE文件或--file -读取表并查询/列出/拆分PATH类变量，显示missing/duplicate。保持单一目标/单名称、文件键大小写Ordinal、重复键后写覆盖及既有JSON字段/错误码；不写环境，不注入，不合并多个文件。命令参数多输入仍按既有配置整表多记录处理；额外位置名拒绝2并指向正确用法，不改成另一种未定义协议。
+
+### 标准流与输入安全
+
+入口使用父已验收XUtils.Cli.StandardStreams，在命令最外层独占Console生命周期；不调用Console.InputEncoding/OutputEncoding或SetConsoleCP/Mode。stdout/stderr各自按句柄：真实Windows控制台Unicode，重定向/Unix文本无BOM UTF8。默认输入配置仅在真实Windows控制台使用Unicode读取；管道/文件的--file -继续从Console.OpenStandardInput读取原始字节，严格UTF8，坏字节不能先经替换解码而变成合法文本。真实CONIN$通过共享ReadConsoleW读至EOF后走同一个EnvFileParser，不依赖CP936/65001；EOF/Ctrl+C和原代码页/模式保留。普通文件读取仍保持原资源类型/权限/编码/路径校验。
+
+CLI使用成熟System.CommandLine；解析错误给当前任务和--help入口，已知EnvxException/退出码映射保留。标准流失败一般失败1与简洁中文诊断，不把内部调用栈或半份JSON当正常结果。stderr重定向诊断同样UTF8；非致命未预期调用故障保持1，取消不改成功。
+
+配置资源补充：2026-11-24自建普通文件/FIFO链接原子切换，第4次调用证实先探测路径再File.ReadAllBytes重新打开会阻塞。修复保留既有打开前探测以维持资源/错误优先级，再只打开一次实际读取句柄并核定其类型；Unix以O_NONBLOCK打开，按该fd的statx/fstat拒绝FIFO等资源，再用同一SafeFileHandle读取。Windows以GENERIC_READ打开并用同一句柄的GetFileType/GetFileInformationByHandle核定，不按路径重新打开。普通文件及指向普通文件的链接继续支持；静态特殊资源仍4，权限/共享读取失败仍5。反复替换文件的内容快照不作新增保证，但不能因路径换成FIFO而阻塞等写端。
+
+兼容读取共享语义：Windows读取句柄禁止写共享，允许读与删除/重命名共享；Unix维持.NET FileShare.Read的非阻塞共享建议锁，已被FileShare.None独占的配置继续5且不回显正文，不因改用原生open而绕过既有锁。按.NET规则，仅EWOULDBLOCK锁冲突失败，文件系统不支持建议锁等错误不使原可读普通文件失败；尊重System.IO.DisableFileLocking及对应环境配置。实现依据：[.NET SafeFileHandle.Unix](https://github.com/dotnet/runtime/blob/v10.0.0/src/libraries/System.Private.CoreLib/src/Microsoft/Win32/SafeHandles/SafeFileHandle.Unix.cs)、[Linux open](https://man7.org/linux/man-pages/man2/open.2.html)、[statx](https://man7.org/linux/man-pages/man2/statx.2.html)、[Windows CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)与[GetFileType](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfiletype)。本轮实际交付平台为Windows/Linux x64，macOS兼容分支不冒称本轮实跑。
+
+### 帮助与静态工件
+
+平坦入口仍envx [options] [name]。新增--completion <bash|zsh|pwsh>与--man，避免占用既有变量名completion/man；以减号开头变量名通过--传递。工件模式独立于查询：不能带名称、--file/--target/--split或--json等查询选项；非法组合2在读配置/环境之前拒绝。--help/--version仍优先生效。--completion输出静态脚本，--man输出内嵌UTF8 roff；均离线，不执行Envx/候选、不写profile。
+
+根帮助围绕查询、整表、配置输入、PATH拆分、补全/手册，至少两条真实可运行例子且逐条有测试；不显示envelope/机器轨/历史补丁表。根帮助只保留0已设置/1未设置的业务结果，不堆叠通用错误码。完整方言/JSON/错误退出码在本设计与man，不把根帮助当开发历史。
+
+三shell使用成熟补全API：root适用参数、--target枚举、--file路径、--completion枚举；一般变量位置可只补导出的变量名，不读取变量值；文件配置模式不误建议当前进程变量。已有completion/man变量名仍按查询，不通过位置分派偷换。root/帮助/静态模板和枚举守护并实际加载消费，包含空格/中文/分号路径与参数边界，不eval候选。
+
+补全逐项消费选项值，`--file=--man`里的`--man`仍是路径值，`--target user`不会退回进程变量名；互斥的file/target、查询模式的文档选项和第二个变量名不建议。`--`之后只按名称处理。Bash用Readline文件引用、zsh用_files、PowerShell用CompletionCompleters.CompleteFilename处理文件候选，三者都不执行候选或加载文件正文。
+
+根帮助七条例子固定为`envx PATH`、`envx --split PATH`、`envx --file .env FOO`、`envx --file - FOO`、`envx -q`、生成bash补全及生成man文件。单元测试和指定产物任务验收使用合成环境/配置逐条覆盖，完整手册仍保留其他有效调用方式。已知业务错误保留原机器码与诊断，附中文恢复提示；解析器错误指向根帮助。
+
+### 验收和边界
+
+Windows/Linux全.NET Release、原生AOT、原工具smoke、帮助例子、两任务/负例、三shell真实消费；Windows CP936/65001×native/pwsh stdout/stderr独立/混合重定向/UTF8精确字节与宿主保护，真实CONIN键盘事件、EOF/Ctrl+C。私有环境只传合成变量/必要系统启动变量，不读取或记录宿主秘密，不操作User/Machine；输入坏UTF8、BOM、空值、重复键、含NUL/换行数据和资源类型负例明确按既有方言验证。单一配置整表内存随实际输入/映射增长，本版不凭空设新大小阈值或承诺不受内存限制。
+
+非BMP屏幕观察器glyph限制继续明确，以UTF16后端和精确UTF8字节另证。共享SDK/私有zsh由父统一回收；父独立严格产物smoke入口dc9e2f7对齐版本后终验，本产品不混入未集成共享workflow。

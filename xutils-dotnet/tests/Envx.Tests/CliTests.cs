@@ -11,7 +11,7 @@ namespace Envx.Tests;
 /// Console 重定向与进程环境块均为 I/O，全部用例经全局锁串行执行；
 /// 测试变量用 SetEnvironmentVariable 实写，禁止把查找当成纯计算。
 /// </summary>
-public class CliTests
+public partial class CliTests
 {
     private static readonly Lock Gate = new();
 
@@ -29,7 +29,7 @@ public class CliTests
             {
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),
@@ -57,7 +57,7 @@ public class CliTests
                 Directory.SetCurrentDirectory(cwd);
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),
@@ -170,7 +170,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("envx 0.5.1\n", r.StdOut);
+        Assert.Equal("envx 0.6.0\n", r.StdOut);
     }
 
     [Fact]
@@ -179,27 +179,28 @@ public class CliTests
         CliResult r = Run("--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("示例:", r.StdOut);
-        Assert.Matches(@"(?m)^\s+envx\s*$", r.StdOut);
         Assert.Contains("envx PATH", r.StdOut);
-        Assert.Contains("envx --target process PATH", r.StdOut);
-        Assert.Contains("envx --file .env", r.StdOut);
+        Assert.Contains("envx --split PATH", r.StdOut);
         Assert.Contains("envx --file .env FOO", r.StdOut);
-        Assert.Matches(@"(?m)^\s+envx --file -\s*$", r.StdOut);
         Assert.Contains("envx --file - FOO", r.StdOut);
+        Assert.Contains("envx -q", r.StdOut);
+        Assert.Contains("envx --completion bash > envx-completion.bash", r.StdOut);
+        Assert.Contains("envx --man > envx.1", r.StdOut);
     }
 
     [Fact]
-    public void Help_ContainsExitCodeTable()
+    public void Help_KeepsBusinessResultAndMovesErrorsToManual()
     {
         CliResult r = Run("--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("退出码:", r.StdOut);
-        Assert.Contains("0    变量已设置（含空值）；无参数时列出完成", r.StdOut);
-        Assert.Contains("1    变量未设置；读取 stdin 失败", r.StdOut);
-        Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("3    输入无效（空名称 / 含 '=' / 未知或不受支持的 --target / 非法文件行 / 非法 UTF-8）", r.StdOut);
-        Assert.Contains("4    --file 指定的文件不存在", r.StdOut);
-        Assert.Contains("5    --file 无权读取", r.StdOut);
+        Assert.Contains("0 已设置（含空值），1 未设置", r.StdOut);
+        foreach (string term in new[] { "退出码:", "用法错误", "输入无效", "权限不足", "envelope", "机器轨", "原始 stdin", "Show help", "Show version" })
+            Assert.DoesNotContain(term, r.StdOut);
+        Assert.Contains("查看用法和示例", r.StdOut);
+        Assert.Contains("查看版本", r.StdOut);
+        CliResult manual = Run("--man");
+        Assert.Equal(0, manual.Exit);
+        foreach (string value in new[] { ".B 0", ".B 1", ".B 2", ".B 3", ".B 4", ".B 5", "用法错误", "标准流读写失败" }) Assert.Contains(value, manual.StdOut);
     }
 
     /// <summary>示例即契约：envx（无参数列出；环境块是 I/O）。</summary>
@@ -234,7 +235,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("envx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         Assert.Equal("envx", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
@@ -471,7 +472,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement envJson = Envelope(r.StdOut);
         Assert.Equal("envx", envJson.GetProperty("tool").GetString());
-        Assert.Equal("0.5.1", envJson.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", envJson.GetProperty("version").GetString());
         Assert.True(envJson.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, envJson.GetProperty("error").ValueKind);
         JsonElement result = envJson.GetProperty("result");
@@ -680,7 +681,7 @@ public class CliTests
         CliResult r = Run("--json", "--file", path, "FOO");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("file", result.GetProperty("target").GetString());
         Assert.Equal(path, result.GetProperty("file").GetString());
@@ -1639,7 +1640,7 @@ public class CliTests
         CliResult json = RunPipe(body, "--json", "--file", "-");
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("file", result.GetProperty("target").GetString());
         Assert.Equal("-", result.GetProperty("file").GetString());
@@ -1662,7 +1663,7 @@ public class CliTests
         CliResult json = RunPipe(body, "--json", "--file", "-", "FOO");
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement hit = Envelope(json.StdOut);
-        Assert.Equal("0.5.1", hit.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", hit.GetProperty("version").GetString());
         Assert.Equal("bar", hit.GetProperty("result").GetProperty("value").GetString());
         Assert.Equal("-", hit.GetProperty("result").GetProperty("file").GetString());
         Assert.Equal("file", hit.GetProperty("result").GetProperty("target").GetString());

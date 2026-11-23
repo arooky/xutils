@@ -23,6 +23,7 @@ internal static partial class CommandRuntime
         Argument<string?> nameArgument)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
+        bool literalName = parseResult.Tokens.Any(token => token.Type == TokenType.DoubleDash);
         try
         {
             if (ctx.FilePath is not null && ctx.TargetSpecified)
@@ -35,7 +36,7 @@ internal static partial class CommandRuntime
             bool stdin = string.Equals(ctx.FilePath, "-", StringComparison.Ordinal);
             if (stdin)
             {
-                ValidateQuery(ctx, name);
+                ValidateQuery(ctx, name, literalName);
             }
 
             Dictionary<string, string>? fileMap = null;
@@ -67,7 +68,7 @@ internal static partial class CommandRuntime
 
             if (!stdin)
             {
-                ValidateQuery(ctx, name);
+                ValidateQuery(ctx, name, literalName);
             }
 
             if (name is null)
@@ -103,7 +104,7 @@ internal static partial class CommandRuntime
     /// 校验名称与 <c>--split</c>。stdin 必须在读取前调用，避免打开的管道卡住用法错误。
     /// 普通文件与环境块仍在打开之后调用，缺文件等既有错误优先于名称错误。
     /// </summary>
-    private static void ValidateQuery(RunContext ctx, string? name)
+    private static void ValidateQuery(RunContext ctx, string? name, bool literalName)
     {
         if (name is null)
         {
@@ -115,7 +116,7 @@ internal static partial class CommandRuntime
             return;
         }
 
-        if (name != "-" && name.StartsWith('-'))
+        if (!literalName && name != "-" && name.StartsWith('-'))
         {
             throw EnvxException.Usage($"unknown option '{name}'");
         }
@@ -128,14 +129,24 @@ internal static partial class CommandRuntime
     }
 
     /// <summary>
-    /// 从原始标准输入读至 EOF 再解析。不用 <see cref="Console.In"/>，避免文本重编码把坏字节换成 U+FFFD。
+    /// 从标准输入读至 EOF 再解析。重定向保留原始字节，真实Windows控制台按Unicode读取。
     /// 流失败为 <c>io_error</c>，不解析已读到的部分字节。
     /// </summary>
     private static Dictionary<string, string> ReadStdin()
     {
         try
         {
+            if (OperatingSystem.IsWindows() && !Console.IsInputRedirected)
+            {
+                // 真实CONIN$没有UTF8字节协议：先按Unicode读取；严格编码后复用同一BOM/UTF8/行解析流程。
+                using var bytes = new MemoryStream(Utf8Strict.GetBytes(Console.In.ReadToEnd()), writable: false);
+                return ParseStdin(bytes);
+            }
             return ParseStdin(Console.OpenStandardInput());
+        }
+        catch (EncoderFallbackException)
+        {
+            throw EnvxException.InvalidEncoding("invalid Unicode input");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
         {
@@ -220,7 +231,7 @@ internal static partial class CommandRuntime
 
     /// <summary>
     /// 打开并读取 KEY=VALUE 文本。读文件是 I/O；解析是纯函数。
-    /// 目录、FIFO、设备、socket 及指向它们的链接在 <see cref="File.ReadAllBytes"/> 之前拒绝，避免在 FIFO 上阻塞。
+    /// 目录、FIFO、设备、socket 及指向它们的链接在读取正文之前拒绝；实际读取句柄再次核定类型。
     /// </summary>
     private static Dictionary<string, string> ReadFile(string path)
     {
@@ -233,7 +244,11 @@ internal static partial class CommandRuntime
                 throw EnvxException.NotFound($"file not found: {path}");
             }
 
-            bytes = File.ReadAllBytes(path);
+            // 路径探测只维持既有错误优先级；实际读取句柄必须再次核定类型且不能重新按路径打开。
+            using Stream input = OpenRegularReadStream(path);
+            using var buffer = new MemoryStream();
+            input.CopyTo(buffer);
+            bytes = buffer.ToArray();
         }
         catch (EnvxException)
         {
@@ -381,6 +396,18 @@ internal static partial class CommandRuntime
         else
         {
             Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            Console.Error.WriteLine(e.Code switch
+            {
+                "usage" => "用 envx --help 检查变量名及 --file、--target、--split 的组合。",
+                "invalid_name" => "请提供一个不含 = 或 NUL 的非空变量名；减号名称放在 -- 之后。",
+                "invalid_target" or "unsupported_target" => "--target 只接受 process、user、machine；后两项仅 Windows 可用。",
+                "invalid_line" => "请检查指定行的 KEY=VALUE 格式；不支持 export 前缀。",
+                "invalid_encoding" => "请使用 UTF-8 配置；不接受 UTF-16、坏字节或截断序列。",
+                "invalid_path" or "not_found" => "请确认 --file 指向普通配置文件；从输入读取可使用 --file -。",
+                "permission_denied" => "请检查配置文件的读取权限与共享占用。",
+                "io_error" => "请确认输入来源可继续读取；未返回部分配置。",
+                _ => "用 envx --help 查看查询用法。",
+            });
         }
 
         return e.ExitCode;
@@ -408,11 +435,16 @@ internal static partial class CommandRuntime
 
     /// <summary>
     /// CreateFileW 只请求 FILE_READ_ATTRIBUTES。命名管道、NUL/CON 等由 GetFileType 拒绝。
-    /// 目录仍是 disk 类型，靠句柄属性拒绝。确认之后才 ReadAllBytes。
+    /// 目录仍是 disk 类型，靠句柄属性拒绝。
     /// </summary>
     private static bool IsWindowsRegularFile(string path)
     {
         using SafeFileHandle handle = OpenWindowsAttributes(path);
+        return IsWindowsRegularHandle(handle);
+    }
+
+    private static bool IsWindowsRegularHandle(SafeFileHandle handle)
+    {
         uint kind = GetFileType(handle) & ~FileTypeRemote;
         if (kind != FileTypeDisk)
         {
@@ -428,17 +460,19 @@ internal static partial class CommandRuntime
         return (attributes & FileAttributeDirectory) == 0 && (attributes & FileAttributeDevice) == 0;
     }
 
-    private static SafeFileHandle OpenWindowsAttributes(string path)
+    private static SafeFileHandle OpenWindowsAttributes(string path) => OpenWindowsFile(path, FileReadAttributes);
+
+    private static SafeFileHandle OpenWindowsFile(string path, uint desiredAccess)
     {
         string full = Path.GetFullPath(path);
-        if (TryCreateAttributesHandle(full, out SafeFileHandle? handle, out int error))
+        if (TryCreateFileHandle(full, desiredAccess, out SafeFileHandle? handle, out int error))
         {
             return handle!;
         }
 
         string extended = ToExtendedWin32Path(full);
         if (!string.Equals(extended, full, StringComparison.Ordinal)
-            && TryCreateAttributesHandle(extended, out handle, out error))
+            && TryCreateFileHandle(extended, desiredAccess, out handle, out error))
         {
             return handle!;
         }
@@ -452,12 +486,12 @@ internal static partial class CommandRuntime
         throw Win32ToIoException(error);
     }
 
-    private static bool TryCreateAttributesHandle(string path, out SafeFileHandle? handle, out int error)
+    private static bool TryCreateFileHandle(string path, uint desiredAccess, out SafeFileHandle? handle, out int error)
     {
         SafeFileHandle opened = CreateFileW(
             path,
-            FileReadAttributes,
-            FileShareAll,
+            desiredAccess,
+            desiredAccess == GenericRead ? FileShareReadDelete : FileShareAll,
             IntPtr.Zero,
             OpenExisting,
             FileFlagBackupSemantics,
@@ -488,6 +522,81 @@ internal static partial class CommandRuntime
         }
 
         return @"\\?\" + path;
+    }
+
+    /// <summary>先核定所打开句柄的类型，再交给FileStream；Unix打开FIFO不会等待写端。</summary>
+    internal static Stream OpenRegularReadStream(string path)
+    {
+        if (path.Contains('\0')) throw new ArgumentException("invalid path");
+        SafeFileHandle handle;
+        if (OperatingSystem.IsWindows())
+        {
+            handle = OpenWindowsFile(path, GenericRead);
+        }
+        else
+        {
+            // Linux/macOS常量来自各自fcntl.h；只读普通文件不受O_NONBLOCK影响。
+            int flags = OperatingSystem.IsMacOS() ? 0x4 | 0x1000000 : 0x800 | 0x80000;
+            int fd;
+            do { fd = UnixOpen(path, flags); } while (fd < 0 && Marshal.GetLastPInvokeError() == 4);
+            if (fd < 0) throw ErrnoToIoException(Marshal.GetLastPInvokeError());
+            handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+        }
+
+        try
+        {
+            bool regular = OperatingSystem.IsWindows()
+                ? IsWindowsRegularHandle(handle)
+                : UnixHandleFileTypeOrThrow(handle) == UnixRegular;
+            if (!regular) throw EnvxException.NotFound($"file not found: {path}");
+            if (!OperatingSystem.IsWindows()) LockUnixReadHandle(handle);
+            return new FileStream(handle, FileAccess.Read);
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>保持.NET FileShare.Read在Unix上的共享建议锁：只把锁冲突视为失败。</summary>
+    private static void LockUnixReadHandle(SafeFileHandle handle)
+    {
+        bool disabled = AppContext.TryGetSwitch("System.IO.DisableFileLocking", out bool setting)
+            ? setting
+            : Environment.GetEnvironmentVariable("DOTNET_SYSTEM_IO_DISABLEFILELOCKING") is string value
+                && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
+        if (disabled) return;
+        int rc;
+        do { rc = FLock(handle.DangerousGetHandle().ToInt32(), 1 | 4); }
+        while (rc < 0 && Marshal.GetLastPInvokeError() == 4);
+        int wouldBlock = OperatingSystem.IsMacOS() ? 35 : 11;
+        if (rc < 0 && Marshal.GetLastPInvokeError() == wouldBlock) throw new IOException("file is locked");
+        // 与.NET一致：文件系统不支持建议锁等其他错误，不降低普通文件的可读性。
+    }
+
+    private static uint UnixHandleFileTypeOrThrow(SafeFileHandle handle)
+    {
+        int fd = handle.DangerousGetHandle().ToInt32();
+        if (OperatingSystem.IsLinux())
+        {
+            try
+            {
+                if (TryStatx(string.Empty, follow: true, out uint type, out int errno, fd, AtEmptyPath)) return type;
+                if (errno != UnixEnosys) throw ErrnoToIoException(errno);
+            }
+            catch (EntryPointNotFoundException) { }
+        }
+
+        (int offset, int width) = UnixModeField();
+        IntPtr buffer = Marshal.AllocHGlobal(StatBufferBytes);
+        try
+        {
+            if (FStat(fd, buffer) != 0) throw ErrnoToIoException(Marshal.GetLastPInvokeError());
+            uint mode = width == 2 ? unchecked((ushort)Marshal.ReadInt16(buffer, offset)) : unchecked((uint)Marshal.ReadInt32(buffer, offset));
+            return mode & UnixTypeMask;
+        }
+        finally { Marshal.FreeHGlobal(buffer); }
     }
 
     private static Exception Win32ToIoException(int error) => error switch
@@ -535,15 +644,15 @@ internal static partial class CommandRuntime
     /// <summary>
     /// Linux statx 的 stx_mode 在 UAPI 偏移 28（各架构相同）。只读这一字段，缓冲区留足内核写入。
     /// </summary>
-    private static bool TryStatx(string path, bool follow, out uint type, out int errno)
+    private static bool TryStatx(string path, bool follow, out uint type, out int errno, int directoryFd = AtFdcwd, int extraFlags = 0)
     {
         type = 0;
         errno = 0;
         IntPtr buffer = Marshal.AllocHGlobal(StatBufferBytes);
         try
         {
-            int flags = follow ? 0 : AtSymlinkNofollow;
-            int rc = Statx(AtFdcwd, path, flags, StatxType, buffer);
+            int flags = (follow ? 0 : AtSymlinkNofollow) | extraFlags;
+            int rc = Statx(directoryFd, path, flags, StatxType, buffer);
             if (rc != 0)
             {
                 errno = Marshal.GetLastPInvokeError();
@@ -637,13 +746,16 @@ internal static partial class CommandRuntime
 
     private const int StatBufferBytes = 1024;
     private const uint FileReadAttributes = 0x80;
+    private const uint GenericRead = 0x80000000;
     private const uint FileShareAll = 0x00000007;
+    private const uint FileShareReadDelete = 0x00000005;
     private const uint OpenExisting = 3;
     private const uint FileFlagBackupSemantics = 0x02000000;
     private const uint FileTypeDisk = 0x0001;
     private const uint FileTypeRemote = 0x8000;
     private const int AtFdcwd = -100;
     private const int AtSymlinkNofollow = 0x100;
+    private const int AtEmptyPath = 0x1000;
     private const uint StatxType = 0x1;
     private const int UnixEnosys = 38;
     private const uint UnixTypeMask = 0xF000;
@@ -702,4 +814,13 @@ internal static partial class CommandRuntime
 
     [LibraryImport("libc", EntryPoint = "lstat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int LStat(string path, IntPtr buffer);
+
+    [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int UnixOpen(string path, int flags);
+
+    [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
+    private static partial int FStat(int fd, IntPtr buffer);
+
+    [LibraryImport("libc", EntryPoint = "flock", SetLastError = true)]
+    private static partial int FLock(int fd, int operation);
 }

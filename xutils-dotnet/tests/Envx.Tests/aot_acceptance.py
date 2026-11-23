@@ -26,7 +26,7 @@ p = argparse.ArgumentParser()
 p.add_argument('executable')
 p.add_argument('--fixtures', required=True)
 p.add_argument('--report', required=True)
-p.add_argument('--version', default='0.5.1')
+p.add_argument('--version', default='0.6.0')
 a = p.parse_args()
 exe = pathlib.Path(a.executable).resolve()
 root = pathlib.Path(a.fixtures).resolve()
@@ -118,7 +118,15 @@ path_value=str(directory)+sep+str(directory)+sep+str(root/'missing')
 write('path.env', 'PATH_LIKE='+path_value+'\n')
 
 case('版本', ['--version'], check=lambda o,e:o=='envx '+a.version+'\n' and not e)
-case('帮助', ['--help'], check=lambda o,e:all(x in o for x in ['envx PATH','envx --file - FOO','退出码']) and not e)
+case('帮助', ['--help'], check=lambda o,e:all(x in o for x in ['envx PATH','envx --file - FOO','查询结果：0 已设置']) and '退出码:' not in o and not e)
+case('文档组合在读取stdin前拒绝', ['--man','--file','-'], expected=2, held=True,
+     check=lambda o,e:not o and '请单独使用' in e)
+case('补全组合在读取stdin前拒绝', ['--completion','bash','--file','-'], expected=2, held=True,
+     check=lambda o,e:not o and '请单独使用' in e)
+case('关闭文档选项不会意外查询环境', ['--man=false'], expected=2,
+     check=lambda o,e:not o and '请单独使用' in e)
+case('关闭文档选项在读取stdin前拒绝', ['--man=false','--file','-'], expected=2, held=True,
+     check=lambda o,e:not o and '请单独使用' in e)
 case('示例1-合成环境列出', [], check=lambda o,e:'FOO=synthetic-process\n' in o and not e)
 case('示例2-PATH', ['PATH'], check=lambda o,e:'X:/synthetic' in o if win else '/synthetic' in o)
 case('示例3-process', ['--target','process','PATH'])

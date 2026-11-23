@@ -11,12 +11,36 @@ namespace Envx;
 /// </summary>
 public static class Program
 {
-    /// <summary>无 BOM 的 UTF-8。控制台代码页不得改写变量值里的中文。</summary>
-    private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
-
     public static int Main(string[] args)
     {
-        UseUtf8Console();
+        try
+        {
+            // 管道/文件仍由运行层读取原始字节；只为真实Windows控制台显式配置Unicode文本输入。
+            return XUtils.Cli.StandardStreams.Run(() => Run(args),
+                configureInput: OperatingSystem.IsWindows() && !Console.IsInputRedirected);
+        }
+        catch (IOException) { ReportFailure("envx: 标准流读写失败。"); return ExitCodes.ResultNo; }
+        catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException))
+        { ReportFailure("envx: 无法完成环境查询。"); return ExitCodes.ResultNo; }
+    }
+
+    private static void ReportFailure(string message)
+    {
+        try
+        {
+            if (Console.IsErrorRedirected)
+            {
+                using Stream error = Console.OpenStandardError();
+                error.Write(Encoding.UTF8.GetBytes(message + "\n"));
+            }
+            else Console.Error.WriteLine(message);
+        }
+        catch (IOException) { }
+    }
+
+    // 进程内测试保留受控Console；只有真实CLI入口装配系统标准流。
+    internal static int Run(string[] args)
+    {
         System.CommandLine.RootCommand root = RootCommand.Build(out GlobalOptions globals);
 
         ParseResult parseResult = root.Parse(args);
@@ -31,21 +55,10 @@ public static class Program
             {
                 Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
             }
+            Console.Error.WriteLine("用 envx --help 查看查询、配置输入和PATH拆分用法。");
             return ExitCodes.Usage;
         }
-        return parseResult.Invoke();
+        return parseResult.Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
     }
 
-    /// <summary>标准流按 UTF-8 写出。个别重定向句柄拒绝切换时保持宿主编码，不因此失败。</summary>
-    private static void UseUtf8Console()
-    {
-        try
-        {
-            Console.InputEncoding = Utf8NoBom;
-            Console.OutputEncoding = Utf8NoBom;
-        }
-        catch (IOException)
-        {
-        }
-    }
 }
