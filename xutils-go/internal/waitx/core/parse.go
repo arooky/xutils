@@ -145,7 +145,7 @@ func ParseHTTPTarget(target string) (*url.URL, *Error) {
 	if err != nil || u.Scheme == "" || u.Host == "" {
 		return nil, &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("http 目标必须是带 scheme 的 URL（http:// 或 https://）：%s", target),
+			Message: "HTTP目标须为完整的http://或https://地址；请检查主机、端口和转义字符",
 		}
 	}
 	scheme := strings.ToLower(u.Scheme)
@@ -201,7 +201,7 @@ func ParseHTTPHeader(s string) (name, value string, err *Error) {
 	if i < 0 {
 		return "", "", &Error{
 			Code:    CodeInvalidInput,
-			Message: fmt.Sprintf("--header 格式须为 Name:Value：%s", s),
+			Message: "--header 须写成 Name:Value，例如 X-Trace:1（不回显请求头值）",
 		}
 	}
 	name = strings.TrimSpace(s[:i])

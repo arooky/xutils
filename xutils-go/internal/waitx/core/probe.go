@@ -157,7 +157,7 @@ func probeHTTPAuth(ctx context.Context, rawURL, contains string, expect []int, i
 	}
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, nil)
 	if err != nil {
-		return ProbeResult{OK: false, Message: err.Error()}
+		return ProbeResult{OK: false, Message: redactHTTPText(err.Error())}
 	}
 	for _, h := range headers {
 		req.Header.Add(h.Name, h.Value)
@@ -179,8 +179,8 @@ func probeHTTPAuth(ctx context.Context, rawURL, contains string, expect []int, i
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		msg := shortenNetErr(err)
-		return ProbeResult{OK: false, Message: msg, Verbose: msg, Detail: err.Error()}
+		msg := redactHTTPText(shortenNetErr(err))
+		return ProbeResult{OK: false, Message: msg, Verbose: msg, Detail: redactHTTPText(err.Error())}
 	}
 	defer resp.Body.Close()
 	window, readErr := readContentWindow(resp.Body)

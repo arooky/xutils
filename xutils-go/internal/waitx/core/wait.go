@@ -65,10 +65,14 @@ func Wait(ctx context.Context, opts Options) Outcome {
 		probe = realProbe(opts)
 	}
 
+	displayTarget := opts.Target
+	if opts.Kind == KindHTTP {
+		displayTarget = redactHTTPText(displayTarget)
+	}
 	start := now()
 	report := &WaitReport{
 		Kind:       string(opts.Kind),
-		Target:     opts.Target,
+		Target:     displayTarget,
 		Once:       opts.Once,
 		Invert:     opts.Invert,
 		IntervalMs: DurationMs(opts.Interval),
@@ -105,7 +109,7 @@ func Wait(ctx context.Context, opts Options) Outcome {
 	}
 
 	if opts.Observer != nil && !opts.Once {
-		opts.Observer.Waiting(string(opts.Kind), opts.Target, opts.Timeout, opts.Interval)
+		opts.Observer.Waiting(string(opts.Kind), displayTarget, opts.Timeout, opts.Interval)
 	}
 
 	finish := func(code int, e *Error, last ProbeResult, attempts int) Outcome {
@@ -125,7 +129,7 @@ func Wait(ctx context.Context, opts Options) Outcome {
 			return finish(ExitCodeForSignal(sig), nil, last, attempts)
 		}
 		if !opts.Once && opts.Timeout > 0 && now().Sub(start) >= opts.Timeout {
-			msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, opts.Target)
+			msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)
 			last.Message = nonempty(last.Message, "not ready")
 			return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: msg}, last, attempts)
 		}
@@ -143,7 +147,7 @@ func Wait(ctx context.Context, opts Options) Outcome {
 		cancelProbe()
 		attempts++
 		if opts.Observer != nil {
-			opts.Observer.Probe(attempts, string(opts.Kind), opts.Target, last.Message, last.OK)
+			opts.Observer.Probe(attempts, string(opts.Kind), displayTarget, last.Message, last.OK)
 			if opts.Verbose >= 1 && last.Verbose != "" {
 				opts.Observer.Verbose(last.Verbose)
 			}
@@ -162,25 +166,25 @@ func Wait(ctx context.Context, opts Options) Outcome {
 			if last.PermError {
 				return finish(ExitPermission, &Error{
 					Code:    CodePermissionDenied,
-					Message: fmt.Sprintf("%s %s permission denied", opts.Kind, opts.Target),
+					Message: fmt.Sprintf("%s %s permission denied", opts.Kind, displayTarget),
 				}, last, attempts)
 			}
 			return finish(ExitNotReady, &Error{
 				Code:    CodeNotReady,
-				Message: fmt.Sprintf("%s %s not ready (%s)", opts.Kind, opts.Target, last.Message),
+				Message: fmt.Sprintf("%s %s not ready (%s)", opts.Kind, displayTarget, last.Message),
 			}, last, attempts)
 		}
 
 		elapsed := now().Sub(start)
 		if opts.Timeout > 0 && elapsed >= opts.Timeout {
-			msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, opts.Target)
+			msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)
 			return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: msg}, last, attempts)
 		}
 		sleepDur := opts.Interval
 		if opts.Timeout > 0 {
 			remain := opts.Timeout - elapsed
 			if remain <= 0 {
-				msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, opts.Target)
+				msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)
 				return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: msg}, last, attempts)
 			}
 			if remain < sleepDur {
@@ -199,7 +203,7 @@ func Wait(ctx context.Context, opts Options) Outcome {
 				return finish(ExitInterrupted, nil, last, attempts)
 			}
 			if opts.Timeout > 0 {
-				msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, opts.Target)
+				msg := fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)
 				return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: msg}, last, attempts)
 			}
 		}
