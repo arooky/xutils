@@ -1,4 +1,4 @@
-﻿#Requires -Version 7
+#Requires -Version 7
 <#
 .SYNOPSIS
     xutils CLI 工具的端到端 smoke 测试（第三层测试：黑盒进程级抽查）。
@@ -904,7 +904,7 @@ if ($needWhichx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Whichx -Environment $whichxEnvironment -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'whichx 0.6.5' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'whichx 0.7.0' }
 
     Invoke-Case -Name 'resolve pwsh 命中' -Exe $Whichx -Environment $whichxEnvironment -Expect 0 `
         -CliArgs @('resolve', 'pwsh') `

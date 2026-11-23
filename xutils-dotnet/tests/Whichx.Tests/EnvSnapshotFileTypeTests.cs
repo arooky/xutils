@@ -28,8 +28,8 @@ public class EnvSnapshotFileTypeTests
             File.CreateSymbolicLink(fifoLink, fifo);
             File.CreateSymbolicLink(regularLink, regular);
 
-            Assert.Equal(ExitCodes.Ok, RunBounded(bin, "resolve", "tool", "--env", regularLink, "--json").Exit);
-            Assert.Equal(ExitCodes.Ok, RunBounded(bin, "path", "--env", regularLink, "--json").Exit);
+            AssertProcessExit(ExitCodes.Ok, RunBounded(bin, "resolve", "tool", "--env", regularLink, "--json"));
+            AssertProcessExit(ExitCodes.Ok, RunBounded(bin, "path", "--env", regularLink, "--json"));
 
             foreach (string target in new[] { fifo, fifoLink, "/dev/null" })
             {
@@ -128,12 +128,16 @@ public class EnvSnapshotFileTypeTests
         }
     }
 
+    private static void AssertProcessExit(int expected, CliResult result)
+        => Assert.True(result.Exit == expected,
+            $"期望退出 {expected}，实际 {result.Exit}\nstdout:\n{result.StdOut}\nstderr:\n{result.StdErr}");
+
     private static void AssertInvalidEnvFile(CliResult result)
         => AssertEnvError(result, ExitCodes.InvalidInput, "invalid_env_file");
 
     private static void AssertEnvError(CliResult result, int exit, string code)
     {
-        Assert.Equal(exit, result.Exit);
+        AssertProcessExit(exit, result);
         Assert.Equal("", result.StdErr);
         using JsonDocument document = JsonDocument.Parse(result.StdOut);
         JsonElement root = document.RootElement;
@@ -144,7 +148,7 @@ public class EnvSnapshotFileTypeTests
 
     private static void AssertNoProbeLeak(CliResult result, bool json, string command)
     {
-        Assert.Equal(ExitCodes.NotFound, result.Exit);
+        AssertProcessExit(ExitCodes.NotFound, result);
         string combined = result.StdOut + result.StdErr;
         Assert.DoesNotContain("ArgumentException", combined, StringComparison.Ordinal);
         Assert.DoesNotContain("PathTooLongException", combined, StringComparison.Ordinal);
@@ -157,7 +161,7 @@ public class EnvSnapshotFileTypeTests
             using JsonDocument document = JsonDocument.Parse(result.StdOut);
             JsonElement root = document.RootElement;
             Assert.Equal("whichx", root.GetProperty("tool").GetString());
-            Assert.Equal("0.6.5", root.GetProperty("version").GetString());
+            Assert.Equal("0.7.0", root.GetProperty("version").GetString());
             Assert.Equal(command, root.GetProperty("command").GetString());
             Assert.False(root.GetProperty("ok").GetBoolean());
             Assert.Equal("env_file_not_found", root.GetProperty("error").GetProperty("code").GetString());

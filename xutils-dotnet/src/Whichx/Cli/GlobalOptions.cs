@@ -19,18 +19,18 @@ internal sealed record GlobalOptions(
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "机器可读输出（envelope；stdin 批处理时为 JSONL）",
+            Description = "输出 JSON；多名称或 stdin 每条一行",
             Recursive = true,
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：resolve 仅打印 Selected 单行；path 仅打印目录路径本身",
+            Description = "只输出路径，抑制额外说明",
             Recursive = true,
         };
         // -v 可叠加（-vv）：计数型选项，级别 = 出现次数（设计文档 §2.1）
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "详细模式（说明写 stderr），可叠加 -vv：级别 1 输出 PATH/PATHEXT 统计与提示，级别 ≥2 追加 resolve 逐目录探测说明",
+            Description = "说明写到 stderr，可叠加 -vv 查看逐目录查找",
             Recursive = true,
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
@@ -44,7 +44,7 @@ internal sealed record GlobalOptions(
         };
         var zeroOption = new Option<bool>("--zero", "-0")
         {
-            Description = "人类轨输出以 NUL 结尾（对接 xargs -0）；与 --json 互斥",
+            Description = "输出路径以 NUL 结尾；与 --json 互斥",
             Recursive = true,
         };
 

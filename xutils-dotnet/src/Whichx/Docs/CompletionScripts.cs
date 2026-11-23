@@ -16,11 +16,12 @@ public static class CompletionScripts
         # 用法：whichx completion bash >> ~/.bashrc（或 source 本文件）
         _whichx_complete()
         {
-            local cur prev subcmd
+            local cur prev subcmd skip_next end_options
             cur="${COMP_WORDS[COMP_CWORD]}"
             prev="${COMP_WORDS[COMP_CWORD-1]}"
 
             local subcmds="resolve path completion man"
+            local query_opts="--env --trace --probe-version --all -a --stat --hash --relative --why --read0"
             local global_opts="--json --quiet -q --verbose -v --no-color --zero -0 --help -h --version -V"
 
             # 带值选项：上一个词为 --env 时回退文件名补全；
@@ -35,24 +36,32 @@ public static class CompletionScripts
             # 探测子命令：遍历已输入词，跳过前置全局选项（-* 开头），取首个非选项词，
             # 支持 `whichx --json resolve <Tab>` 等前置全局选项写法；
             # whichx 全局选项均为布尔 flag（无带值全局选项），无需 skip_next
-            subcmd=""
+            subcmd=""; skip_next=0; end_options=0
             local i
             for ((i = 1; i < COMP_CWORD; i++)); do
+                if ((skip_next)); then skip_next=0; continue; fi
                 case "${COMP_WORDS[i]}" in
+                    --env) skip_next=1 ;;
+                    --) end_options=1; subcmd=resolve; break ;;
                     -*)   ;;
-                    *)    subcmd="${COMP_WORDS[i]}"; break ;;
+                    resolve|path|completion|man) subcmd="${COMP_WORDS[i]}"; break ;;
+                    *)    subcmd=resolve; break ;;
                 esac
             done
+            if ((end_options)); then
+                mapfile -t COMPREPLY < <(compgen -c -- "$cur")
+                return
+            fi
 
             # 尚无子命令：候选为子命令名 + 全局选项
             if [ -z "$subcmd" ]; then
-                COMPREPLY=( $(compgen -W "$subcmds $global_opts" -- "$cur") )
+                COMPREPLY=( $(compgen -W "$subcmds $global_opts $query_opts" -- "$cur") )
                 return
             fi
 
             local opts="$global_opts"
             case "$subcmd" in
-                resolve)    opts="$opts --env --trace --probe-version --all -a --stat --hash --relative --why" ;;
+                resolve)    opts="$opts $query_opts" ;;
                 path)       opts="$opts --missing --duplicates --env" ;;
                 completion)
                     COMPREPLY=( $(compgen -W "bash zsh pwsh" -- "$cur") )
@@ -68,7 +77,8 @@ public static class CompletionScripts
                     return
                     ;;
             esac
-            # 命令名位置回退默认文件名补全（complete -o default）
+            # 查询名称补全不运行任何候选。
+            if [[ "$subcmd" == resolve ]]; then mapfile -t COMPREPLY < <(compgen -c -- "$cur"); fi
         }
         complete -F _whichx_complete -o default whichx
 
@@ -99,26 +109,30 @@ public static class CompletionScripts
 
             # 探测子命令：遍历已输入词，跳过前置全局选项（-* 开头），取首个非选项词；
             # whichx 全局选项均为布尔 flag（无带值全局选项），无需 skip_next
-            local subcmd='' w
+            local subcmd='' w skip_next=0 end_options=0
             integer i
             for (( i = 2; i < CURRENT; i++ )); do
                 w="${words[i]}"
+                if (( skip_next )); then skip_next=0; continue; fi
                 case "$w" in
+                    --env) skip_next=1 ;;
+                    --) end_options=1; subcmd=resolve; break ;;
                     -*)   ;;
-                    *)    subcmd="$w"; break ;;
+                    resolve|path|completion|man) subcmd="$w"; break ;;
+                    *)    subcmd=resolve; break ;;
                 esac
             done
+            if (( end_options )); then _command_names; return; fi
 
-            # 尚无子命令：候选为子命令名 + 全局选项
+            # 默认查询也接受全部查询选项；空位置同时展示管理动作。
             if [[ -z "$subcmd" ]]; then
                 _describe 'whichx subcommand' subcmds
-                _arguments $global_opts
-                return
+                subcmd=resolve
             fi
 
             opts=($global_opts)
             case "$subcmd" in
-                resolve)    opts+=('--env[环境快照文件]:file:_files' '--trace[只读类型判定与转发链]' '--probe-version[只读探测文件版本]' '(-a --all)'{-a,--all}'[展示全部命中]' '--stat[文件元数据]' '--hash[内容指纹]' '--relative[相对路径]' '--why[explain selection]') ;;
+                resolve)    opts+=('--env[环境快照文件]:file:_files' '--trace[只读类型判定与转发链]' '--probe-version[只读探测文件版本]' '(-a --all)'{-a,--all}'[展示全部命中]' '--stat[文件元数据]' '--hash[内容指纹]' '--relative[相对路径]' '--why[解释选中原因]' '--read0[按NUL读取stdin]') ;;
                 path)       opts+=('--missing[仅列不存在的目录]' '--duplicates[仅列重复目录]' '--env[环境快照文件]:file:_files') ;;
                 completion) _values 'shell' bash zsh pwsh; return ;;
                 # man 为工件命令，不适用 --json 与 -0/--zero：候选为全局选项去除这三个
@@ -134,7 +148,7 @@ public static class CompletionScripts
                     _arguments $man_opts; return
                     ;;
             esac
-            _arguments $opts '*:command:'
+            _arguments $opts '*:command:_command_names'
         }
         compdef _whichx whichx
 
@@ -150,7 +164,7 @@ public static class CompletionScripts
             $subcommands = @('resolve', 'path', 'completion', 'man')
             $globalOptions = @('--json', '--quiet', '-q', '--verbose', '-v', '--no-color', '--zero', '-0', '--help', '-h', '--version', '-V')
             $commandOptions = @{
-                'resolve' = @('--env', '--trace', '--probe-version', '--all', '-a', '--stat', '--hash', '--relative', '--why')
+                'resolve' = @('--env', '--trace', '--probe-version', '--all', '-a', '--stat', '--hash', '--relative', '--why', '--read0')
                 'path'    = @('--missing', '--duplicates', '--env')
             }
 
@@ -165,20 +179,29 @@ public static class CompletionScripts
             # 用 $skipNext 跳过其值 token，避免把 --env 的文件参数误判为子命令
             $subcommand = $null
             $skipNext = $false
+            $endOptions = $false
             foreach ($token in $tokens) {
                 if ($skipNext) { $skipNext = $false; continue }
                 if ($token -eq '--env') { $skipNext = $true; continue }
+                if ($token -eq '--') { $endOptions = $true; $subcommand = 'resolve'; break }
                 if ($token.StartsWith('-')) { continue }
                 if ($subcommands -contains $token) { $subcommand = $token }
+                else { $subcommand = 'resolve' }
                 break
             }
 
+            if (-not $endOptions -and $tokens.Count -gt 0 -and $tokens[-1] -eq '--env') {
+                [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete)
+                return
+            }
+            $names = @(Get-Command -CommandType Application -Name "$wordToComplete*" -ErrorAction Ignore | Select-Object -ExpandProperty Name -Unique)
             # man / completion 为工件命令，不适用 --json 与 -0/--zero：候选排除这三个
             $candidates =
-                if ($subcommand -eq 'completion') { @('bash', 'zsh', 'pwsh') }
+                if ($endOptions) { $names }
+                elseif ($subcommand -eq 'completion') { @('bash', 'zsh', 'pwsh') }
                 elseif ($subcommand -eq 'man') { $globalOptions | Where-Object { $_ -notin @('--json', '--zero', '-0') } }
-                elseif (-not $subcommand) { $subcommands + $globalOptions }
-                elseif ($commandOptions.ContainsKey($subcommand)) { $globalOptions + $commandOptions[$subcommand] }
+                elseif (-not $subcommand) { $subcommands + $globalOptions + $commandOptions['resolve'] + $names }
+                elseif ($commandOptions.ContainsKey($subcommand)) { $globalOptions + $commandOptions[$subcommand] + $(if ($subcommand -eq 'resolve') { $names }) }
                 else { $globalOptions }
 
             $candidates | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {

@@ -20,7 +20,7 @@ public static class ManPage
     /// CR 会产生 ^M 伪影；输出不随源文件行尾漂移。
     /// </summary>
     public static readonly string Text =
-        ($".TH WHICHX 1 \"2026-09-15\" \"whichx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+        ($".TH WHICHX 1 \"2026-11-24\" \"whichx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
             .ReplaceLineEndings("\n");
 
     /// <summary>.TH 之后的正文（静态常量；roff 中 `\-` 为字面连字符转义）。</summary>
@@ -29,8 +29,10 @@ public static class ManPage
         whichx \- 命令解析与 PATH 诊断工具
         .SH SYNOPSIS
         .B whichx
-        .I subcommand
-        [\fIargs\fR] [\fIflags\fR]
+        [\fIoptions\fR] \fIname\fR...
+        .br
+        .B whichx \-\-
+        \fIname\fR...
         .br
         .B whichx resolve
         .I command
@@ -55,6 +57,16 @@ public static class ManPage
         .PP
         \fBcompletion\fR 与 \fBman\fR 输出脚本/文档工件而非查询数据，
         不适用双轨输出原则（无机器轨）、不参与 stdin 批处理。
+        .SH DEFAULT QUERY
+        无管理动作时直接查询名称，默认每个名称只输出首个命中路径；
+        \fB\-a\fR/\fB\-\-all\fR 输出全部命中。多个名称按输入次序处理。
+        同名 resolve/path/completion/man 用 \fB\-\-\fR 消歧。
+        显式请求 trace/stat/hash/relative/why/probe-version 时显示详情，quiet 时仍只输出路径。
+        单名称 JSON 保持 resolve 对象；多名称与 stdin 按既有 JSONL 格式逐条输出。
+        .TP
+        .B \-\-read0
+        仅用于 stdin 名称 \fB\-\fR，按 NUL 分帧；保留记录原文，跳过空记录，末条无需 NUL。
+        \fB\-\fR 不得与其他名称混用；默认逐行输入跳过空白行。stdout 路径以 \fB\-0\fR 逐条 NUL 终止。
         .SH COMMANDS
         .TP
         \fBresolve\fR \fIcommand\fR [\fB\-\-env\fR \fIfile\fR] [\fB\-\-trace\fR] [\fB\-\-probe\-version\fR] [\fB\-\-all\fR|\fB\-a\fR] [\fB\-\-stat\fR] [\fB\-\-hash\fR] [\fB\-\-relative\fR] [\fB\-\-why\fR]
@@ -142,7 +154,7 @@ public static class ManPage
         结果为否（resolve 命令未命中；path 发现缺失或重复目录）。
         .TP
         .B 2
-        用法错误（未知子命令、缺少必需参数、非法 flag、向工件命令传 \-\-json）。
+        用法错误（管理动作的多余参数、缺少必需名称/参数、非法 flag、向工件命令传 \-\-json）。
         .TP
         .B 3
         输入无效（命令名含路径分隔符/盘符/非法字符或为空串；\-\-env 快照格式或编码非法）。
@@ -159,6 +171,11 @@ public static class ManPage
         .B 124
         超时（预留，当前无长耗时操作）。
         .SH EXAMPLES
+        .nf
+        whichx git
+        whichx \-a git
+        whichx \-\- path
+        .fi
         .nf
         whichx resolve dotnet                        # Selected / Candidates / PATH precedence 三段报告
         whichx resolve dotnet \-q                     # 仅输出命中路径（传统 which 形态）

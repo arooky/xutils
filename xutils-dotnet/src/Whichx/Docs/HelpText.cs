@@ -12,7 +12,7 @@ public static class HelpText
         退出码:
           0   成功（resolve 命中；path 检查未发现问题）
           1   结果为否（resolve 命令未命中；path 发现缺失或重复目录）
-          2   用法错误（未知子命令、缺少必需参数、非法 flag、互斥 flag 组合如 -0/--zero × --json）
+          2   用法错误（管理动作的多余参数、缺少必需名称/参数、非法 flag、互斥 flag 组合如 -0/--zero × --json）
           3   输入无效（命令名含路径分隔符/盘符/非法字符或为空串；--env 快照格式或编码非法）
           4   资源不存在（--env 快照文件不存在）
         """;
@@ -20,8 +20,59 @@ public static class HelpText
     /// <summary>root 命令的示例段。</summary>
     public const string RootExamples = """
         示例:
-          whichx resolve dotnet          # → Selected / Candidates / PATH precedence 三段报告
-          whichx path --missing          # 仅缺失目录；发现任意缺失 → 退出码 1
+          whichx git                   # 找到当前 PATH 中的 git
+          whichx -a git                # 查看全部 git 路径
+          whichx -- path               # 查询名为 path 的命令
+        """;
+
+    public const string RootHelp = """
+        whichx — 查找命令的完整路径，检查 PATH 中缺失或重复的目录。
+
+        用法:
+          whichx [选项] <名称>...
+          whichx resolve <名称>... [选项]
+          whichx path [--missing] [--duplicates]
+
+        常用选项:
+          -a, --all       列出全部命中，默认只给选中路径
+          --json          输出 JSON；多名称或 stdin 时每条一行
+          --why           解释选中原因；更多详情见 resolve --help
+          --env <file>    在指定环境快照中查询
+          -0, --zero      输出路径以 NUL 结尾
+          --read0         与 - 配合，按 NUL 读取 stdin 名称
+          -q, --quiet     只给路径，抑制说明
+          -v, --verbose   将查找说明写到 stderr，可叠加 -vv
+          --no-color      禁用颜色
+          -h, --help      查看帮助
+          -V, --version   查看版本
+
+        其他操作:
+          resolve         查看候选、优先次序及文件信息
+          path            检查 PATH；--missing / --duplicates 聚焦问题
+          completion      生成 bash、zsh 或 pwsh 补全脚本
+          man             输出完整手册
+
+        名称与上述操作同名时，使用 -- 消歧。只查询本进程 PATH，不执行候选。
+        """;
+
+    public const string CompletionHelp = """
+        为 Bash、Zsh 或 PowerShell 生成补全脚本。
+
+        用法:
+          whichx completion <bash|zsh|pwsh>
+
+        选项:
+          -h, --help  查看帮助
+        """;
+
+    public const string ManHelp = """
+        输出 Whichx 完整手册，可保存到文件或交给 man 阅读器。
+
+        用法:
+          whichx man
+
+        选项:
+          -h, --help  查看帮助
         """;
 
     /// <summary>resolve 的示例段（转发 ResolveCommand.Examples，就近维护于命令类；含 stdin 批处理与 v0.2 扩展）。</summary>
@@ -47,6 +98,9 @@ public static class HelpText
             "man" => ManExamples,
             _ => RootExamples,
         };
-        return $"{examples}\n\n{ExitCodeTable}";
+        string exit = commandName is "completion" or "man"
+            ? "退出码: 0 成功；2 参数错误。"
+            : "退出码: 0 成功；1 未命中或检查发现问题；2 参数错误。";
+        return $"{examples}\n\n{exit}\n完整选项、输入错误和退出码说明：whichx man";
     }
 }

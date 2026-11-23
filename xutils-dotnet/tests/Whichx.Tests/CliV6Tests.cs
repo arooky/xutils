@@ -240,7 +240,7 @@ public class CliV6Tests
 
         Assert.DoesNotContain("\"lookup\"", r.StdOut);
 
-        Assert.Contains("\"version\":\"0.6.5\"", r.StdOut);
+        Assert.Contains("\"version\":\"0.7.0\"", r.StdOut);
 
     }
 
@@ -349,7 +349,7 @@ public class CliV6Tests
 
         Assert.Equal(ExitCodes.Ok, r.Exit);
 
-        Assert.Contains("whichx resolve python --why", r.StdOut);
+        Assert.Contains("whichx resolve python --all --why", r.StdOut);
 
     }
 

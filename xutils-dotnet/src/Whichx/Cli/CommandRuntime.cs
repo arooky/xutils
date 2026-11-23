@@ -1,5 +1,6 @@
 using System.CommandLine;
 using System.Globalization;
+using System.Text;
 
 namespace Whichx;
 
@@ -110,7 +111,7 @@ internal static class CommandRuntime
     /// 单命令解析：人类轨三段报告 / -q 仅 Selected / JSON envelope（设计文档 §2.2）。
     /// --all（v0.3）：三段报告候选行标注 / -q 全部命中每行一个；JSON 输出不受影响（设计文档 §2.5）。
     /// </summary>
-    internal static int RunResolveSingle(RunContext ctx, ToolEnvironment env, string name, in EnrichmentFlags flags, bool all)
+    internal static int RunResolveSingle(RunContext ctx, ToolEnvironment env, string name, in EnrichmentFlags flags, bool all, bool pathsOnly = false)
     {
         try
         {
@@ -118,7 +119,7 @@ internal static class CommandRuntime
                 name, env.ResolvedPathEntries, env.PathExtensions, env.IsWindows, env.Probe, env.Cwd);
             // 仅在 JSON 轨或非 quiet 人类轨时执行 enrichment；-q 非 JSON 只输出路径，
             // enrichment 结果被丢弃（避免 --hash 等场景的无谓全文件读取）
-            object payload = (ctx.Json || !ctx.Quiet) ? Enrich(result, env, flags) : result;
+            object payload = (ctx.Json || (!ctx.Quiet && !pathsOnly)) ? Enrich(result, env, flags) : result;
             if (result.Selected is null)
             {
                 // 未命中：结果为否 → 退出码 1；JSON 形态保留 result（设计文档 §4.1 定稿决策）
@@ -137,7 +138,7 @@ internal static class CommandRuntime
             {
                 Console.WriteLine(JsonOut.Envelope("resolve", payload));
             }
-            else if (ctx.Quiet)
+            else if (ctx.Quiet || pathsOnly)
             {
                 // -q 人类轨：--all 逐记录输出（-0 时逐条 NUL 终止），否则仅 Selected 单值
                 if (all) WriteHumanRecords(ctx, result.Candidates.Select(c => c.Path));
@@ -162,14 +163,13 @@ internal static class CommandRuntime
     /// --trace / --probe-version 时仅 JSONL 行携带扩展字段，人类轨保持紧凑单行形态（扩展信息归机器轨）。
     /// --all（v0.3）：人类轨每个命中一行 / -q 全部命中每行一个；JSONL 不受影响（设计文档 §2.5）。
     /// </summary>
-    internal static int RunResolveBatch(RunContext ctx, ToolEnvironment env, in EnrichmentFlags flags, bool all)
+    internal static int RunResolveBatch(RunContext ctx, ToolEnvironment env, in EnrichmentFlags flags, bool all, IEnumerable<string>? names = null, bool pathsOnly = false, bool directQuery = false, bool read0 = false)
     {
         int worst = ExitCodes.Ok;
-        string? line;
-        while ((line = Console.In.ReadLine()) is not null)
+        foreach (string line in names ?? InputRecords(read0))
         {
             // 空行与全空白行跳过：不产生输出、不计入退出码（设计文档 §2.4）
-            if (string.IsNullOrWhiteSpace(line))
+            if (names is null && (read0 ? line.Length == 0 : string.IsNullOrWhiteSpace(line)))
             {
                 continue;
             }
@@ -197,11 +197,15 @@ internal static class CommandRuntime
                     {
                         Console.WriteLine(JsonOut.Line(Enrich(result, env, flags)));
                     }
-                    else if (ctx.Quiet)
+                    else if (ctx.Quiet || pathsOnly)
                     {
                         // -q 人类轨：--all 逐记录输出（-0 时逐条 NUL 终止），否则仅 Selected 单值
                         if (all) WriteHumanRecords(ctx, result.Candidates.Select(c => c.Path));
                         else WriteHuman(ctx, result.Selected);
+                    }
+                    else if (directQuery)
+                    {
+                        WriteHuman(ctx, HumanBlock(Enrich(result, env, flags), all));
                     }
                     else
                     {
@@ -227,6 +231,24 @@ internal static class CommandRuntime
             }
         }
         return worst;
+    }
+
+    private static IEnumerable<string> InputRecords(bool read0)
+    {
+        if (!read0)
+        {
+            string? line;
+            while ((line = Console.In.ReadLine()) is not null) yield return line;
+            yield break;
+        }
+        var record = new StringBuilder();
+        int value;
+        while ((value = Console.In.Read()) != -1)
+        {
+            if (value == 0) { yield return record.ToString(); record.Clear(); }
+            else record.Append((char)value);
+        }
+        if (record.Length > 0) yield return record.ToString();
     }
 
     /// <summary>

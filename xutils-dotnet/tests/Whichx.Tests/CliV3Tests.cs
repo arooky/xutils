@@ -73,7 +73,7 @@ public class CliV3Tests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         string sep = OperatingSystem.IsWindows() ? ";" : ":";
         Assert.Equal(
-            $$"""{"tool":"whichx","version":"0.6.5","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":1,"directory":"{{J(d1)}}","exists":true,"duplicate_of":null},{"index":2,"directory":"{{J(gone)}}","exists":false,"duplicate_of":null},{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
+            $$"""{"tool":"whichx","version":"0.7.0","command":"path","ok":true,"result":{"separator":"{{sep}}","entries":[{"index":1,"directory":"{{J(d1)}}","exists":true,"duplicate_of":null},{"index":2,"directory":"{{J(gone)}}","exists":false,"duplicate_of":null},{"index":3,"directory":"{{J(dup)}}","exists":true,"duplicate_of":1}],"missing_count":1,"duplicate_count":1},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -241,8 +241,8 @@ public class CliV3Tests
     }
 
     [Theory]
-    [InlineData("whichx resolve python --all           # → Candidates 每行标注 selected / shadowed by 1")]
-    [InlineData("whichx resolve python --all -q        # → 全部命中每行一个（GNU which -a 形态）")]
+    [InlineData("whichx resolve python --all --why")]
+    [InlineData("whichx resolve python --all -q")]
     public void Help_ContainsAllExample(string expectedExample)
     {
         // 示例即契约：--all 两条示例（conventions §1.3，设计文档 §2.5）

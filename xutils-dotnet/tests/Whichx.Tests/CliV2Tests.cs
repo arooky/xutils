@@ -71,7 +71,7 @@ public class CliV2Tests
         CliResult r = Run(null, null, TestPathExt, "resolve", "tool", "--json", "--env", missing);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.6.5","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.7.0","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -119,7 +119,7 @@ public class CliV2Tests
         CliResult r = Run(null, null, TestPathExt, "path", "--json", "--env", missing);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.6.5","command":"path","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.7.0","command":"path","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -140,8 +140,8 @@ public class CliV2Tests
         // 示例即契约：--env 示例与退出码 4 行（conventions §1.3 / §2）
         CliResult r = Run(null, null, null, "resolve", "--help");
         Assert.Contains("whichx resolve dotnet --env terminal-a.json", r.StdOut);
-        Assert.Contains("4   资源不存在（--env 快照文件不存在）", r.StdOut);
-        Assert.Contains("快照格式或编码非法", r.StdOut);
+        Assert.Contains("--env <file>", r.StdOut);
+        Assert.Contains("whichx man", r.StdOut);
     }
 
     [Fact]
@@ -274,7 +274,7 @@ public class CliV2Tests
         CliResult r = Run("alfa\nbravo\n", JoinPath(d1), TestPathExt, "resolve", "-", "--json", "--env", missing);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.6.5","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.7.0","command":"resolve","ok":false,"result":null,"error":{"code":"env_file_not_found","message":"env snapshot file not found: '{{{J(missing)}}}'"}}""" + "\n",
             r.StdOut);
     }
 
@@ -336,7 +336,7 @@ public class CliV2Tests
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--json", "--trace");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.6.5","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"trace":{"type":"binary","target":null,"chain":[]}}]},"error":null}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.7.0","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"trace":{"type":"binary","target":null,"chain":[]}}]},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -401,7 +401,7 @@ public class CliV2Tests
     {
         // 示例即契约：--trace 示例（conventions §1.3）
         CliResult r = Run(null, null, null, "resolve", "--help");
-        Assert.Contains("whichx resolve python --trace          # → 每个候选附类型与转发目标（shim / symlink / script）", r.StdOut);
+        Assert.Contains("whichx resolve python --trace", r.StdOut);
     }
 
     // ---- --probe-version 只读版本探测（设计文档 §2.3，v0.2） ----
@@ -416,7 +416,7 @@ public class CliV2Tests
         CliResult r = Run(null, JoinPath(d1), TestPathExt, "resolve", "tool", "--json", "--probe-version");
         Assert.Equal(0, r.Exit);
         Assert.Equal(
-            $$$"""{"tool":"whichx","version":"0.6.5","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"file_version":null}]},"error":null}""" + "\n",
+            $$$"""{"tool":"whichx","version":"0.7.0","command":"resolve","ok":true,"result":{"command":"tool","selected":"{{{J(p1)}}}","candidates":[{"path":"{{{J(p1)}}}","directory":"{{{J(d1)}}}","path_index":1,"file_version":null}]},"error":null}""" + "\n",
             r.StdOut);
     }
 
@@ -473,7 +473,7 @@ public class CliV2Tests
     {
         // 示例即契约：--probe-version 示例（conventions §1.3）
         CliResult r = Run(null, null, null, "resolve", "--help");
-        Assert.Contains("whichx resolve dotnet --probe-version          # → 每个候选附文件版本（只读探测，可为 null）", r.StdOut);
+        Assert.Contains("whichx resolve dotnet --probe-version", r.StdOut);
     }
 
     // ---- 批处理 JSONL 扩展字段形态（设计文档 §2.3 / §2.4：扩展字段仅 JSONL 行携带） ----

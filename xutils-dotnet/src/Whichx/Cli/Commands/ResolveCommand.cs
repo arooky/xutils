@@ -11,43 +11,40 @@ internal static class ResolveCommand
     /// <summary>resolve 的示例段（含 stdin 批处理与 v0.2 扩展，设计文档 §2.2 / §2.3 / §2.4）。</summary>
     public const string Examples = """
         示例:
-          whichx resolve dotnet          # → Selected / Candidates / PATH precedence 三段报告
-          whichx resolve dotnet -q       # → 仅输出 C:\Program Files\dotnet\dotnet.exe（传统 which 形态）
-          whichx resolve git --json      # → 标准 envelope（见设计文档 §4.1）
-          whichx resolve python --all           # → Candidates 每行标注 selected / shadowed by 1
-          whichx resolve python --all -q        # → 全部命中每行一个（GNU which -a 形态）
-          whichx resolve python --trace          # → 每个候选附类型与转发目标（shim / symlink / script）
-          whichx resolve dotnet --probe-version          # → 每个候选附文件版本（只读探测，可为 null）
-          whichx resolve dotnet --stat                   # → 每个候选附文件大小与修改时间（只读探测）
-          whichx resolve dotnet --hash                   # → 每个候选附内容指纹 SHA-256/64（只读计算）
-          whichx resolve dotnet --relative               # → 每个候选附相对于当前工作目录的路径
-          whichx resolve python --why                    # → 选中原因、遮蔽分类与查找范围（本进程 PATH，非父 shell）
-          whichx resolve python --all --why              # → --all 标注附带遮蔽原因
-          whichx resolve python --why --json             # → candidates[].shadow + selection + lookup
-          whichx resolve dotnet --env terminal-a.json     # 在快照环境下解析（对比 = 两次调用 + diff）
-          Get-Content tools.txt | whichx resolve -         # stdin 逐行批处理
-          cat tools.txt | whichx resolve - --json         # 每行一个 JSON 对象（JSONL）
+          whichx resolve dotnet                       # 查看选中路径与其他候选
+          whichx resolve dotnet -q                    # 只给路径
+          whichx resolve git --json                   # 便于脚本读取
+          whichx resolve python --all -q              # 每行一个候选路径
+          whichx resolve python --all --why           # 查找同名命令为何被遮蔽
+          whichx resolve python --trace               # 查看符号链接、shim 或脚本转发
+          whichx resolve dotnet --probe-version       # 读取文件版本，不运行候选
+          whichx resolve dotnet --stat                # 查看大小、修改时间
+          whichx resolve dotnet --hash                # 比对文件内容指纹
+          whichx resolve dotnet --relative            # 查看相对于当前目录的路径
+          whichx resolve dotnet --env terminal-a.json # 查询另一环境的 PATH
+          cat tools.txt | whichx resolve - --json     # 每条名称输出一行 JSON
         """;
 
-    public static Command Build(GlobalOptions globals, ToolEnvironment env)
+    public static Command Build(GlobalOptions globals, ToolEnvironment env, bool directQuery = false)
     {
-        var commandArgument = new Argument<string>("command")
+        var commandArgument = new Argument<string[]>("command")
         {
-            Description = "要解析的命令名；使用 - 从 stdin 逐行读入",
+            Description = "要查找的一个或多个命令名；- 从 stdin 读取",
+            Arity = ArgumentArity.OneOrMore,
         };
         var envOption = CommandRuntime.BuildEnvOption();
         var traceOption = new Option<bool>("--trace")
         {
-            Description = "对每个候选做只读类型判定（binary / symlink / shim / script / unknown）并展示转发链，绝不执行候选",
+            Description = "显示候选文件类型与符号链接、shim、脚本的转发链",
         };
         var probeVersionOption = new Option<bool>("--probe-version")
         {
-            Description = "只读探测每个候选的文件版本（Windows 读 PE VERSIONINFO 资源；无法获取 → null），绝不执行目标命令",
+            Description = "读取候选文件的版本信息；无法取得时为空，不运行候选",
         };
         // --all（v0.3，设计文档 §2.5）：仅改变人类轨呈现，JSON/JSONL 输出不变
         var allOption = new Option<bool>("--all", "-a")
         {
-            Description = "人类轨展示全部命中：候选行标注 selected / shadowed by 1；-q 时全部命中每行一个（GNU which -a 形态）",
+            Description = "列出全部命中；-q 时每行一个路径",
         };
         var statOption = new Option<bool>("--stat")
         {
@@ -63,9 +60,11 @@ internal static class ResolveCommand
         };
         var whyOption = new Option<bool>("--why")
         {
-            Description = "解释选中原因、候选遮蔽分类与查找范围（本进程 PATH，非父 shell 的 alias/function/builtin）",
+            Description = "解释选中原因与同名候选的优先次序；仅查询本进程 PATH",
         };
-        var command = new Command("resolve", "命令解析：执行与操作系统一致的 PATH 搜索，输出 Selected / Candidates / PATH precedence（只探测、不执行）");
+        var command = new Command("resolve", "查看命令的选中路径、其他候选与 PATH 优先次序");
+        var read0Option = new Option<bool>("--read0") { Description = "从 stdin 按 NUL 分隔读取名称（配合 -）" };
+        command.Options.Add(read0Option);
         command.Arguments.Add(commandArgument);
         command.Options.Add(envOption);
         command.Options.Add(traceOption);
@@ -78,7 +77,13 @@ internal static class ResolveCommand
 
         command.SetAction(parseResult =>
         {
-            string name = parseResult.GetRequiredValue(commandArgument);
+            string[] names = parseResult.GetRequiredValue(commandArgument);
+            bool read0 = parseResult.GetValue(read0Option);
+            if ((names.Contains("-") && names.Length != 1) || (read0 && !(names.Length == 1 && names[0] == "-")))
+            {
+                Console.Error.WriteLine("whichx: - 必须单独作为输入名称；--read0 仅适用于 stdin 查询 -。");
+                return ExitCodes.Usage;
+            }
             RunContext ctx = RunContext.From(parseResult, globals);
             bool trace = parseResult.GetValue(traceOption);
             bool probeVersion = parseResult.GetValue(probeVersionOption);
@@ -100,9 +105,11 @@ internal static class ResolveCommand
                 return CommandRuntime.FailEnvelope(ctx, "resolve", e);
             }
             CommandRuntime.VerboseNote(ctx, effective, resolveMode: true);
-            return name == "-"
-                ? CommandRuntime.RunResolveBatch(ctx, effective, flags, all)
-                : CommandRuntime.RunResolveSingle(ctx, effective, name, flags, all);
+            bool pathsOnly = directQuery && !(trace || probeVersion || stat || hash || relative || why);
+            return names.Length == 1 && names[0] != "-"
+                ? CommandRuntime.RunResolveSingle(ctx, effective, names[0], flags, all, pathsOnly)
+                : CommandRuntime.RunResolveBatch(ctx, effective, flags, all,
+                    names[0] == "-" ? null : names, pathsOnly, directQuery, read0);
         });
         return command;
     }

@@ -1,6 +1,6 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.6.5 稳定化补丁 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.6.5 · 修订：2026-11-22
+> 状态：v0.7.0 日常查询包 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.7.0 · 修订：2026-11-24
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
 
@@ -11,14 +11,11 @@
 ## 2. 命令面
 
 ```
-whichx <subcommand> [args] [flags]
+whichx [options] <name>...
+whichx <resolve|path|completion|man> [args] [options]
 ```
 
-入口形态论证（conventions §1.1）：whichx 包含两类相互独立的操作——**命令解析**（对命令名执行 PATH 搜索）与 **PATH 诊断**（对 PATH 本身做健康检查），属"多个独立操作/工作流"→ 子命令式。命令解析入口定稿为显式子命令 `whichx resolve <command>`，**不采用**早期方案的平坦默认入口 `whichx <command>`，理由：
-
-1. 平坦默认入口与 `path` 子命令共享同一词位：`whichx path` 将无法区分"解析名为 path 的命令"与"PATH 诊断"，歧义不可消解（`path` 恰是 Windows 上真实存在的 cmd 内建词，正是本工具的典型查询对象）；
-2. 按 §1.1 判断标准：`resolve` / `path` 是动词/名词单数的操作，命令名是名词参数（对什么执行），选项是修饰（怎样执行），形态自然；
-3. 与 pathx 的子命令面保持跨工具一致，学会一个等于学会全部。
+v0.7 默认日常查询采用 `whichx [options] <name>...`，成功只返回选中路径；`-a/--all` 逐条返回全部命中。`resolve/path/completion/man` 作为首个名称时保留管理/解释入口，查询同名命令用 `whichx -- path` 或 `whichx resolve path`。过去否决默认入口的理由由本版明确消歧规则替代；显式 resolve 的既有输出保持兼容。
 
 ### 2.0 版本分期
 
@@ -34,7 +31,8 @@ whichx <subcommand> [args] [flags]
 | **v0.6.2（已发布）** | 无新 flag。`--env` 按 BOM 识别既有兼容编码并用严格解码器；畸形或截断的 UTF-8/UTF-16/UTF-32 为 `invalid_env_file`（退出码 3），不再替换为 U+FFFD。保留 PowerShell 重定向产生的带 BOM UTF-16 LE 快照。ToolVersion 0.6.2 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.1` |
 | **v0.6.3（已发布）** | 无新 flag。`--env` 在打开前跟随链接确认目标为普通文件；FIFO、设备、socket 及指向它们的链接返回 `invalid_env_file`（退出码 3），不再阻塞。ToolVersion 0.6.3 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.2` |
 | **v0.6.4（已发布）** | 无新 flag。空 `--env` 与平台非法路径不再泄漏 `ArgumentException`，归一为既有 `env_file_not_found`（退出码 4）。保留 v0.6.3 的普通文件探测。ToolVersion 0.6.4 | 稳定化补丁；不扩命令面、不新增退出码、不新增 error.code。不覆盖 `whichx-v0.6.3` |
-| **v0.6.5（本版）** | 无新 flag。标准流固定 UTF-8，修复 Windows 代码页损坏 Unicode；Unix 在执行权限位之前跟随链接确认普通候选文件，排除 FIFO/socket/设备。ToolVersion 0.6.5 | 恢复 §5 既定契约；不新增命令、字段、错误码或退出码；不覆盖旧标签 |
+| **v0.7（本版）** | 默认查询、多名称、--read0、同名消歧、帮助/补全及真实终端修复 | 完整范围与验收见末节；显式resolve兼容保留 |
+| **v0.6.5（历史修复）** | 无新 flag。标准流固定 UTF-8，修复 Windows 代码页损坏 Unicode；Unix 在执行权限位之前跟随链接确认普通候选文件，排除 FIFO/socket/设备。ToolVersion 0.6.5 | 恢复 §5 既定契约；不新增命令、字段、错误码或退出码；不覆盖旧标签 |
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -287,7 +285,8 @@ whichx completion pwsh > whichx-complete.ps1   # 保存到文件
 |----|------|
 | `.TH WHICHX 1` | 日期、`whichx <version>`（与 `--version` 同源，守护测试断言）、`xutils` |
 | NAME | `whichx \- 命令解析与 PATH 诊断工具`（lexgrog 可解析形态） |
-| SYNOPSIS | `whichx <subcommand> [args] [flags]` 总形态 + 4 子命令逐条签名 |
+| SYNOPSIS | `whichx [options] <name>...
+whichx <resolve|path|completion|man> [args] [options]` 总形态 + 4 子命令逐条签名 |
 | DESCRIPTION | §1 一句话定位 + 只读边界（绝不修改 PATH、绝不执行目标命令） |
 | COMMANDS | 4 子命令逐条：签名、一行职责、专属选项 |
 | OPTIONS | 全局 flag 表（§2.1 全量，含工件命令的适用性例外提示） |
@@ -325,7 +324,7 @@ whichx man | man -l -           # 直接用 man 阅读器预览
 | 3 | `Output/` 结果类型 + `JsonSerializable` 注册 | **不适用**（工件命令不产生 JSON result，`--json` 直接拒绝） |
 | 4 | `Docs/` 三处工件同步 | `HelpText`（const 转发 Examples）· `CompletionScripts`（新增）· `ManPage`（新增）→ 三件套补齐 |
 | 5 | 守护测试 + 命令级 golden 测试 | `CompletionGuardTests` / `ManGuardTests` / `CliV4Tests` |
-| 6 | stdin 批处理选项白名单 | **不适用**（whichx 无 `--read0` 类全局输入选项；两命令不支持 stdin） |
+| 6 | stdin 批处理选项白名单 | **不适用**（v0.7 `--read0` 仅适用默认查询/resolve 的 stdin，path 与工件命令拒绝） |
 
 #### 机器轨兼容性
 
@@ -535,7 +534,7 @@ ExtendedResolveResult 顶层：command / selected / candidates / **selection** /
 |--------|------|----------|
 | 0 | 成功 | `resolve` 命中；`path` 检查未发现问题 |
 | 1 | 一般性失败 / 结果为否 | `resolve` 命令未命中（与传统 which 语义一致）；`path` 发现缺失或重复目录 |
-| 2 | 用法错误 | 未知子命令、缺少必需参数、非法 flag |
+| 2 | 用法错误 | 管理动作的多余参数、缺少必需名称/参数、非法 flag |
 | 3 | 输入无效 | 命令名含路径分隔符/盘符/非法字符或为空串；v0.2+ `--env` 快照格式非法；v0.6.2 起快照编码非法（畸形或截断的 UTF-8/UTF-16/UTF-32）；v0.6.3 起快照路径为 FIFO、设备、socket 或指向它们的链接 |
 | 4 | 资源不存在 | v0.2+ `--env` 快照文件不存在或路径是目录；v0.6.4 起空路径与平台非法路径同样归入此码，不新增错误码（**注意**：命令未命中不用 4——`resolve` 是检查型命令，"结果为否"归退出码 1） |
 | 5 | 权限不足 | （预留；v0.1 对无法读取的 PATH 目录按不存在处理并 `-v` 提示，不报 5） |
@@ -557,7 +556,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -577,7 +576,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -592,7 +591,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.6.5",
+  "version": "0.7.0",
   "command": "resolve",
   "ok": false,
   "result": null,
@@ -786,3 +785,14 @@ v0.4 不改变任何既有 JSON schema、字段、退出码或 error.code 枚举
 - 入口统一标准流 UTF-8 无 BOM，不改控制台代码页。进程内测试走相同解析执行函数，真实标准流由进程黑盒覆盖；JSON源生成、LF工件、NUL记录和原有换行语义保持。`--probe-version` 仍只读 PE 元数据，绝不运行候选。
 - Windows/Linux 全 solution Release、对应平台 Native AOT、指定产物全部帮助示例及32种 enrichment 组合、CP936 Unicode、快照 BOM/坏编码、类型/权限/链接、JSONL/NUL及原 smoke 为本批必需门禁；原始日志绑定 SHA、实际路径/哈希。专属验收器见 tests/Whichx.Tests/aot_acceptance.py；不持久安装补全，不执行真实业务工具。macOS及未实跑 shell 单列，不改变承诺。
 - 无新 CLI/JSON 字段/退出码/error.code/NuGet 依赖。兼容补丁目标 0.6.5；附注标签在通过门禁后的合并提交上创建，旧标签不动。
+
+## v0.7.0 完整范围与停止条件（2026-11-24）
+
+1. 日常查询：`whichx git` 单路径；`whichx -a git` 全部路径；支持多个名称按输入顺序查询。任一未命中不妨碍其他名称，最大退出码收敛为1/3；无名称或参数非法为2。所有首位管理名称保留，`--` 后的名称不再解释为管理动作/选项；未知普通名称是查询未命中1。
+2. 显式 `whichx resolve <name>...` 保留单查询详细报告、原stdin紧凑格式、quiet/all、全部富化选项；增加多名称。直接查询默认纯路径，显式 --trace/--probe-version/--stat/--hash/--relative/--why 时输出所请求详情；-q抑制详情。`-v`仍写stderr，不因默认简洁而失效。全部路径来自同一ResolveResult/ExtendedResolveResult。
+3. JSON：单名称继续 `command=resolve` envelope，多个名称与stdin继续既有JSONL（每条result，非法名称含error，未命中selected=null）；不新增字段或另建计算逻辑。--all不改JSON。-0/--zero逐人类路径NUL终止，仍与--json互斥2。
+4. 输入：`-`必须是唯一名称；--read0仅与-组合，否则2且不消费stdin。默认stdin逐行、跳过空白行、其余记录保留原文；--read0按NUL分帧，跳过空记录、保留空白/换行等原文，末条无NUL也处理。多名称不接受混入-，避免重复消费stdin。无新退出码/error.code。
+5. 帮助：根帮助回答用途、默认查询、常用选项、管理入口及真实例子；详情与完整退出表放man。子帮助按任务写例子，不堆版本记录/envelope等实现术语。三shell补全识别直接查询、选项值、--、同名消歧；仍是静态脚本，不执行候选。
+6. Windows stdout/stderr各自检测真实控制台并写Unicode；重定向继续无BOM UTF-8，不切代码页。复用已合入Pathx0.8.2的局部后端，不先抽大框架；stdin本版仍为UTF8字节契约。真控制台验收保留中文严格正负控制和非BMP观察器边界。
+7. F15历史134：原始TRX只证明普通Release子进程曾退出134，未保留子进程stderr，根因未知。补测试退出断言的stdout/stderr诊断；Linux普通Release与AOT在同条件（普通快照、链接、FIFO、设备及链接、无效编码）下串行/并发验证。成功仅表示当前未复现，不将其宣称已找到历史根因。
+8. 必需门禁：Windows/Linux全量.NET测试、原工具smoke、Release/AOT实物、所有帮助例子、新入口/多名称/stdin/NUL/富化组合/补全实际消费者、真实屏幕/管道/文件/混合重定向、Linux134专项。macOS、所有终端模拟器和真实CONIN$交互输入本轮未验证；不得冒称通过。

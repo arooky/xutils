@@ -230,8 +230,8 @@ public class RootHelpV4Tests
     {
         CliResult r = Run();
         Assert.Equal(ExitCodes.Usage, r.Exit);
-        Assert.Contains("缺少子命令", r.StdErr);
-        Assert.Contains("completion", r.StdErr);
-        Assert.Contains("man", r.StdErr);
+        Assert.Contains("缺少命令名称", r.StdErr);
+        Assert.Contains("whichx git", r.StdErr);
+        Assert.Contains("--help", r.StdErr);
     }
 }

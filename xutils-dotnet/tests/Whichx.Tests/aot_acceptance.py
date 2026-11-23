@@ -22,7 +22,7 @@ if len(sys.argv)>1 and sys.argv[1]=='--cp936-child':
     sys.exit(0)
 
 p=argparse.ArgumentParser()
-p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.6.5')
+p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.0')
 a=p.parse_args();exe=Path(a.executable).resolve();root=Path(a.fixtures).resolve();root.mkdir(parents=True,exist_ok=False)
 report=Path(a.report).resolve();win=os.name=='nt';sep=';' if win else ':';ext='.EXE' if win else '';cases=[]
 # 环境只包含测试所需的合成数据，框架依赖诊断产物沿用私有运行时引导。
@@ -79,7 +79,7 @@ def result(o):return json.loads(o)['result']
 
 b1=root/'bin one';b2=root/'目录 العربية 😀';b1.mkdir();b2.mkdir()
 selected=candidate(b1,'probe');second=candidate(b2,'probe')
-for name in ['dotnet','git','python']:candidate(b1,name)
+for name in ['dotnet','git','python','path']:candidate(b1,name)
 uc=candidate(b2,'工具😀')
 env['PATH']=str(b1)+sep+str(b2);env['PATHEXT']='.EXE;.CMD'
 snap=snapshot('terminal-a.json',env['PATH'],env['PATHEXT'])
@@ -88,7 +88,7 @@ case('版本',['--version'],check=lambda o,e:o=='whichx '+a.version+'\n' and not
 for command in [[],['resolve'],['path'],['completion'],['man']]:
     case('帮助-'+('/'.join(command) or 'root'),command+['--help'],check=lambda o,e:'示例:' in o and '退出码:' in o and not e)
 # 逐条帮助示例。管道的上游是私有tools.txt，man阅读器另外验证；不修改profile。
-examples=[['resolve','dotnet'],['path','--missing'],['resolve','dotnet','-q'],['resolve','git','--json'],['resolve','python','--all'],['resolve','python','--all','-q'],['resolve','python','--trace'],['resolve','dotnet','--probe-version'],['resolve','dotnet','--stat'],['resolve','dotnet','--hash'],['resolve','dotnet','--relative'],['resolve','python','--why'],['resolve','python','--all','--why'],['resolve','python','--why','--json'],['resolve','dotnet','--env','terminal-a.json'],['resolve','-'],['resolve','-','--json'],['path'],['path','--duplicates','--json'],['completion','bash'],['completion','pwsh'],['man'],['man']]
+examples=[['git'],['-a','git'],['--','path'],['resolve','dotnet'],['path','--missing'],['resolve','dotnet','-q'],['resolve','git','--json'],['resolve','python','--all'],['resolve','python','--all','-q'],['resolve','python','--trace'],['resolve','dotnet','--probe-version'],['resolve','dotnet','--stat'],['resolve','dotnet','--hash'],['resolve','dotnet','--relative'],['resolve','python','--why'],['resolve','python','--all','--why'],['resolve','python','--why','--json'],['resolve','dotnet','--env','terminal-a.json'],['resolve','-'],['resolve','-','--json'],['path'],['path','--duplicates','--json'],['completion','bash'],['completion','pwsh'],['man'],['man']]
 for i,args in enumerate(examples):case('帮助示例-'+str(i+1),args,body=(root/'tools.txt').read_bytes() if args[:2]==['resolve','-'] else b'')
 case('候选序与双轨模型',['resolve','probe','--json'],check=lambda o,e:result(o)['selected']==str(selected) and [c['path'] for c in result(o)['candidates']]==[str(selected),str(second)] and not e)
 case('quiet',['resolve','probe','-q'],check=lambda o,e:o==str(selected)+'\n' and not e)
@@ -135,7 +135,7 @@ write(root/'replacement.json',json.dumps(dict(path=str(b1),extra='�'),ensure_a
 case('合法替换字符',['resolve','probe','--env','replacement.json','--json'],check=lambda o,e:result(o)['selected']==str(selected) and not e)
 for path in ['',str(root/'missing.json'),str(b1),str(root/('env|snap.json' if win else 'a'*256))]:
     for cmd in [['path'],['resolve','-']]:case('缺失非法路径-'+repr(path)+'-'+cmd[0],[*cmd,'--env',path,'--json'],4,check=errcode('env_file_not_found'),held=cmd[0]=='resolve')
-for args in [[],['resolve'],['unknown'],['resolve','probe','--bogus'],['completion','fish'],['man','extra'],['man','--json'],['man','-0'],['completion','bash','--json'],['completion','bash','-0'],['resolve','probe','--json','-0']]+[[c,'--'+f] for c in ['path','man'] for f in ['stat','hash','relative','why','trace','probe-version']]:
+for args in [[],['resolve'],['--unknown-option'],['resolve','probe','--bogus'],['completion','fish'],['man','extra'],['man','--json'],['man','-0'],['completion','bash','--json'],['completion','bash','-0'],['resolve','probe','--json','-0']]+[[c,'--'+f] for c in ['path','man'] for f in ['stat','hash','relative','why','trace','probe-version']]:
     case('用法-'+repr(args),args,2,check=lambda o,e:not o and bool(e))
 # 工件LF与全命令面、版本、保留选项；不安装。
 for shell in ['bash','zsh','pwsh']:
@@ -156,7 +156,7 @@ if win:
     case('未知扩展精确优先',['resolve','tool.ext','--json'],check=lambda o,e:result(o)['selected']==str(b1/'tool.ext') and len(result(o)['candidates'])==2 and not e)
     env['PATHEXT']='.EXE;.CMD'
     for args,body,check in [(['resolve','工具😀','--json'],b'',lambda o,e:result(o)['selected']==str(uc) and not e),(['resolve','工具😀','-q'],b'',lambda o,e:o==str(uc)+'\n' and not e),(['resolve','-','--json'],'工具😀\n'.encode(),lambda o,e:json.loads(o)['selected']==str(uc) and not e),(['resolve','a/😀'],b'',lambda o,e:not o and '😀' in e)]:
-        case('CP936-'+repr(args),args,3 if 'a/😀' in args else 0,body=body,check=check,cp936=True)
+        case('CP936管道字节（非屏幕）-'+repr(args),args,3 if 'a/😀' in args else 0,body=body,check=check,cp936=True)
 else:
     noexec=write(b1/'noexec','data');noexec.chmod(0o644)
     case('无执行位',['resolve','noexec','--json'],1,check=errcode('not_found',True))
