@@ -448,6 +448,14 @@ bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, 
             std::filesystem::remove(tmp, ec);
             return false;
         }
+        // 小写入可能仍在缓冲中；close 的刷新失败也必须在替换目标前处理。
+        out.close();
+        if (!out) {
+            err = "关闭临时文件失败：" + path_to_utf8(tmp);
+            std::error_code ec;
+            std::filesystem::remove(tmp, ec);
+            return false;
+        }
     }
 #ifdef _WIN32
     if (!MoveFileExW(tmp.c_str(), dest.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {

@@ -237,6 +237,8 @@ inline constexpr std::string_view kZsh = R"ENCX(# encx zsh 补全脚本（由 `e
 # marker expect-newline=lf crlf cr none
 _encx() {
     emulate -L zsh
+    # 标准 _files 调用链需要扩展 glob；emulate 已把它恢复为关闭。
+    setopt extendedglob
     local -a encodings convert_encodings from_vals convert_from newline_to expect_nl shells subcmds
     local -a global_opts artifact_opts inspect_opts find_opts convert_opts newline_opts
     encodings=(utf-8 utf8 utf-8-bom utf8-bom utf-16le utf-16-le utf16le utf-16be utf-16-be utf16be gbk gb18030 gb-18030)
