@@ -117,51 +117,19 @@ func ScanWithContext(paths []string, stdin io.Reader, filter Filter, exclude []s
 }
 
 func ScanFiles(userPaths, files []string, stdin io.Reader, filter Filter, exclude []string, ctx Context, input Input) Outcome {
-	if len(files) == 0 {
-		return Outcome{
-			ExitCode: ExitOK,
-			Report:   emptyReport(userPaths, filter, exclude, ctx),
-		}
-	}
-	scanned := 0
-	direct := 0
 	chosen := []Event{}
-	for i, path := range files {
-		content, display, errObj := Load(path, stdin)
-		if errObj != nil {
-			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
-		}
-		events, errObj := input.extractLoaded(content)
-		if errObj != nil {
-			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
-		}
-		for j := range events {
-			events[j].Path = display
-			events[j].FileIndex = i
-		}
-		scanned += len(events)
-		// 窗口只覆盖这一次读取的事件，不跨文件、不跨重复 argv。
-		part, n := SelectContext(events, filter, ctx)
-		direct += n
-		chosen = append(chosen, part...)
+	out := ScanFilesTo(userPaths, files, stdin, filter, exclude, ctx, input, func(ev Event) *Error {
+		chosen = append(chosen, ev)
+		return nil
+	})
+	if out.Err != nil {
+		return out
 	}
 	if len(files) > 1 {
 		sortMatched(chosen)
 	}
-	rep := &LogReport{
-		Path:    userPaths[0],
-		Paths:   append([]string(nil), userPaths...),
-		Scanned: scanned,
-		Matched: direct,
-		Exclude: excludeOrNil(exclude),
-		Events:  chosen,
-	}
-	filter.Stamp(rep)
-	ctx.Stamp(rep)
-	return Outcome{
-		ExitCode: ExitOK,
-		Report:   rep,
-	}
+	out.Report.Events = chosen
+	return out
 }
 
 func emptyReport(userPaths []string, filter Filter, exclude []string, ctx Context) *LogReport {
@@ -183,17 +151,18 @@ func emptyReport(userPaths []string, filter Filter, exclude []string, ctx Contex
 }
 
 func sortMatched(matched []Event) {
-	sort.SliceStable(matched, func(i, j int) bool {
-		a, b := matched[i], matched[j]
-		if a.HasTime != b.HasTime {
-			return a.HasTime
-		}
-		if a.HasTime && b.HasTime && !a.Instant.Equal(b.Instant) {
-			return a.Instant.Before(b.Instant)
-		}
-		if a.FileIndex != b.FileIndex {
-			return a.FileIndex < b.FileIndex
-		}
-		return a.Line < b.Line
-	})
+	sort.SliceStable(matched, func(i, j int) bool { return eventLess(matched[i], matched[j]) })
+}
+
+func eventLess(a, b Event) bool {
+	if a.HasTime != b.HasTime {
+		return a.HasTime
+	}
+	if a.HasTime && !a.Instant.Equal(b.Instant) {
+		return a.Instant.Before(b.Instant)
+	}
+	if a.FileIndex != b.FileIndex {
+		return a.FileIndex < b.FileIndex
+	}
+	return a.Line < b.Line
 }

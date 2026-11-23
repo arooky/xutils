@@ -1,11 +1,67 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 
 	"github.com/xutils/xutils-go/internal/logx/core"
 )
+
+// WriteJSONEvents 从原Envelope/LogReport生成元数据，只把events数组逐事件回放。
+// 保持原pretty布局与同源schema；不复制第二套字段表或构造整份JSON字符串。
+func WriteJSONEvents(w io.Writer, report *core.LogReport, replay func(func(core.Event) error) error) error {
+	copy := *report
+	copy.Events = []core.Event{}
+	var header bytes.Buffer
+	if err := WriteJSON(&header, &copy, true, nil); err != nil {
+		return err
+	}
+	data := header.Bytes()
+	marker := []byte(`"events": []`)
+	at := bytes.Index(data, marker)
+	if at < 0 {
+		return fmt.Errorf("日志结果events数组不存在")
+	}
+	start := at + len(marker) - 2
+	if _, err := w.Write(data[:start+1]); err != nil {
+		return err
+	}
+	count := 0
+	err := replay(func(ev core.Event) error {
+		if count != 0 {
+			if _, err := io.WriteString(w, ","); err != nil {
+				return err
+			}
+		}
+		if _, err := io.WriteString(w, "\n      "); err != nil {
+			return err
+		}
+		var event bytes.Buffer
+		enc := json.NewEncoder(&event)
+		enc.SetEscapeHTML(false)
+		enc.SetIndent("      ", "  ")
+		if err := enc.Encode(ev); err != nil {
+			return err
+		}
+		if _, err := w.Write(bytes.TrimSuffix(event.Bytes(), []byte{'\n'})); err != nil {
+			return err
+		}
+		count++
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if count != 0 {
+		if _, err := io.WriteString(w, "\n    "); err != nil {
+			return err
+		}
+	}
+	_, err = w.Write(data[start+1:])
+	return err
+}
 
 func envelope(report *core.LogReport, ok bool, errObj *core.Error) Envelope {
 	return Envelope{

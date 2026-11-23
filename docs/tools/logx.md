@@ -1,7 +1,19 @@
 # logx — 文本与 JSONL 日志事件抽取器
 
-> 状态：v0.11.0 定稿 · 技术栈：Go · 版本目标：0.11.0
+> 状态：v0.11.1 有界静态扫描维护 · 技术栈：Go · 版本目标：0.11.1
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.11.1 资源修复（F05）
+
+静态扫描改为64KiB起始缓冲的物理行迭代（LF/CRLF/CR/末行），每条事件即按原解析器/Filter.Match处理；上下文复用已验证的StreamWindow，窗口按文件和重复参数隔离。普通文件与stdin不再ReadAll/ReadFile或全事件保留。无命中输入的活跃内存仅为读缓冲、最大物理行、解析前态及最多B条前上下文，不随总文件字节增长。允许任意长度记录和显式大B，因此上界含最大记录/窗口大小，不冒称固定总进程内存。沿用先完整检查NUL、再UTF-8、再JSONL记录错误的优先级；发现解析错误仍完成编码验证，失败前不输出静态结果。
+
+CLI选中的事件同源进入4MiB估算工作集的EventStore。单文件始终保源顺序；多文件无论输入自身有序或乱序，均按原比较器（有时间优先、瞬时值、FileIndex、物理行）稳定排序，不假定每份文件已排序。未超事件工作集预算时在内存排序。单文件溢写后只维护一个连续gob顺序流、一个encoder和一个写句柄，不积累段路径。多文件将有序段写入本任务新建的0700私有临时目录，使用标准库gob保留完整Event内部字段；扫描期间按32进制在线分层归并，每层最多31段，第32段立即归并后向更高层进位，不等EOF。R为已溢写原始段数，层数O(log32 R)，稳态段索引最多31×层数，进位中多一个段引用、结束归并下一层引用另计O(log R)；不会把全部历史段路径留到输入结束。扫描期间最多32读+1写共33个本实例文件同时打开；结束按原段先后收集剩余层段后受限路数归并，保留相同键的真正稳定顺序。磁盘耗尽/权限/溢写损坏沿用io_error/退出1，清理本任务独占临时目录。预算不含输入最大记录、上下文窗口与运行时；特大单事件可单独成段，不把文件大小或记录长度当新拒绝条件。
+
+人读与单JSON envelope从同一EventStore逐事件渲染；report的scanned/matched/过滤字段/事件结构不变，JSON仍pretty、非follow不改JSONL。所有文件验证与外部归并成功后才开始stdout；输出端失败可能留下部分结果并返回1，符合I/O失败语义。内部兼容ScanFiles接口收集选中事件以返回LogReport，空间随返回结果量增长；产品CLI使用有界回放，不把便利接口描述成固定内存。
+
+follow的增量读取、轮转、上下文与JSONL时序不改，需要完整回归；原有follow初始快照/返回报告保留的选中结果不宣称由静态修复一起变为有界。
+
+采用Go官方[Scanner分割接口](https://pkg.go.dev/bufio#Scanner)、[heap](https://pkg.go.dev/container/heap)及[GNU sort外部多路合并](https://www.gnu.org/software/coreutils/manual/html_node/sort-invocation.html)的成熟处理方式，不引入新module。验收包含旧解析/窗口差分、跨块字符/BOM/CRLF、无命中16/64MiB内存、强制多轮溢写/乱序稳定顺序/故障清理、完整follow回归、双平台全module test/vet与优化产物smoke。
 > 负责人：xutils-go 线 · 日期：2026-11-03
 > logx 是 Go 项目（`xutils-go/`）的第十个工具。落地路径：`cmd/logx` + `internal/logx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 ingest / Event Log / SQL / Nginx / AI explain 全部降为非目标；v0.1 读一份文本日志抽事件；v0.2 升格多文件按时间戳合并；v0.3 升格相对时间窗；v0.4 升格 `--follow` / `-f`；v0.5 升格 `--json` 与 `-f` 同用时为 JSONL；v0.6 升格目录递归：位置参数若是目录，递归普通文件（不跟随目录链接），可重复 `--exclude`。缺省文件路径行为与 v0.5 兼容。无 `-f` 的 `--json` 仍是单个 envelope。v0.6.1 不新增 flag，只稳定分块解码与 follow 停止。v0.6.2 不新增 flag，只让 `--follow` 在路径指向另一个文件时丢掉未完成片段并从字节 0 重读，并把版本串对齐到 0.6.2。**v0.7 新增 `--contains <literal>`**：按已提取 `message` 做区分大小写的字面子串过滤，不做搜索索引或多行事件重构。**v0.8 新增 `--regex <pattern>`**：用 Go 标准库 `regexp`（RE2 语法）对已提取 `message` 做搜索匹配，每次运行只编译一次；仍只做单事件消息过滤，不加专用 parser、索引或 ELK。**v0.8.1 不新增 flag**：续行 `message` 在去掉行终止符后原样保留（含缩进、尾部空格、tab 与 Unicode 空白）。普通非续行两端修剪、空行、继承范围、`raw` 与排序不变。**v0.9 新增 `-A/--after-context`、`-B/--before-context`、`-C/--context`**：静态扫描在每个文件抽完事件后，用既有 `Filter.Apply` 标出直接命中，再按事件下标取前后窗口的并集，最后才做多文件时间线合并。不传这些 flag 时，事件集合、人类轨与 JSON 字段集合除 `version` 外与 v0.8.1 相同。v0.9 时上下文不能与 `-f` 同用。**v0.10 让 `-A` / `-B` / `-C` 可与 `-f` 同用（流式上下文）**：初始阶段沿用 v0.9 静态窗口；跟随阶段按文件（stdin 为一个流）独立维护「最近 B 条未输出事件」缓冲与剩余 after 计数，已输出事件不重复，轮转或截断时清空。不传上下文 flag 时 follow 与静态扫描的行为、JSON 字段集合除 `version` 外与 v0.9.0 相同。
 
@@ -723,3 +735,11 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 v0.10 只交付 §2.0「v0.10.0」行：`-A`/`-B`/`-C` 与 `-f` 同用的流式上下文（§2.2.5）。静态上下文语义、无 `-f` 的单 envelope、JSONL 完整 envelope 形状（§4.5 不裁决）均不变。不改 Extractor、继承、尾部空白、`Filter.Apply` 谓词、`go.mod`、解析方言、监听策略、轮转判定与跨块解码。未传上下文 flag 时 follow 与静态扫描的事件集合、人类轨与 JSON 字段集合除 `version` 外与 v0.9.0 相同。Event Log、专用解析器、query 语言、AI explain、索引、匹配高亮、跟随时自动加入新文件、跨文件上下文、等待补齐 after 窗口不得以「顺便」名义进入。
 
 v0.9 已交付静态扫描事件上下文。本版不覆盖 `logx-v0.9.0` 及更早标签。
+
+## v0.11.1 实测与范围说明
+
+静态路径保留旧Load对NUL/UTF-8/记录的错误优先级和既有文本多首BOM兼容行为；便利Load/ScanFiles接口仍可用于测试与内部收集，CLI不再调用整份Load。无匹配内存随最大行与B窗口变化；匹配密集时通过私有临时磁盘换取有界选中事件内存。临时磁盘不可写/不足返回io_error；不新增文件字节阈值或flag。follow初始快照和累积报告的资源上界仍是既有行为。这些场景需要单独验证资源使用。
+
+### F05复核补修：扫描期段目录
+
+强制4097次原始溢写（每事件一段）跨越32/1024进位；逐步核实稳态层中少于32段、磁盘活动段数量、实际打开/关闭计数和峰值，并用相同排序键但不同消息证明跨层稳定性。补损坏段在第32次Add立即触发归并失败、顺序spool真实写入失败、所有句柄和本任务临时目录回收负例。既有逐字JSON/人读与follow回归、双平台全module test/vet/优化产物smoke仍须重新按最终提交验收，原日志保留。

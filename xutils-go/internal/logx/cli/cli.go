@@ -153,7 +153,7 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 			outcome = core.FollowFiles(rest, files, filter, ctl, opts.Exclude, window)
 		}
 	} else {
-		outcome = core.ScanFiles(rest, files, stdin, filter, opts.Exclude, window, opts.Input)
+		return runStatic(rest, files, stdin, stdout, stderr, opts, filter, window, color)
 	}
 	if outcome.ExitCode != core.ExitOK {
 		return emitFatal(stdout, stderr, opts, outcome.Err, outcome.ExitCode)
@@ -171,6 +171,59 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 		return outcome.ExitCode
 	}
 	return emitOutcome(stdout, stderr, opts, outcome)
+}
+
+func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer, opts Options, filter core.Filter, window core.Context, color bool) (code int) {
+	store := core.NewEventStore(len(files) > 1)
+	defer func() {
+		if err := store.Close(); err != nil {
+			fmt.Fprintf(stderr, "logx: 临时文件清理失败：%v\n", err)
+			code = core.ExitIOError
+		}
+	}()
+	out := core.ScanFilesTo(paths, files, stdin, filter, opts.Exclude, window, opts.Input, store.Add)
+	if out.Err != nil {
+		return emitFatal(stdout, stderr, opts, out.Err, out.ExitCode)
+	}
+	if err := store.Prepare(); err != nil {
+		return emitFatal(stdout, stderr, opts, err, core.ExitFor(err))
+	}
+	if !opts.JSON && !opts.Quiet && opts.Verbose >= 1 {
+		output.WriteProgress(stderr, output.FormatSummary(out.Report), output.KindInfo, color)
+	}
+	if !opts.JSON && !opts.Quiet && opts.Verbose >= 2 {
+		fmt.Fprintln(stderr, output.FormatFilter(out.Report))
+	}
+	var err error
+	if opts.JSON {
+		err = output.WriteJSONEvents(stdout, out.Report, store.Replay)
+	} else {
+		multi := len(paths) > 1 || store.MultiplePaths()
+		count, first := 0, ""
+		err = store.Replay(func(ev core.Event) error {
+			line := output.FormatEvent(ev, multi, opts.Quiet)
+			count++
+			if count == 1 {
+				first = line
+				return nil
+			}
+			if count == 2 {
+				if _, err := fmt.Fprintln(stdout, first); err != nil {
+					return err
+				}
+			}
+			_, err := fmt.Fprintln(stdout, line)
+			return err
+		})
+		if err == nil && count == 1 && (first != "" || opts.Input.Format == "jsonl") {
+			_, err = fmt.Fprintln(stdout, first)
+		}
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "logx: 输出或临时结果读取失败：%v\n", err)
+		return core.ExitIOError
+	}
+	return core.ExitOK
 }
 
 func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string, code int, handled bool) {
