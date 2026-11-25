@@ -32,15 +32,17 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：gitrecent [options] [repo] [--] [pathspec...]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
-          gitrecent                                当前目录所在仓库的近期摘要
-          gitrecent --days 7 --json                近 7 天变更的机器轨摘要
-          gitrecent --since "2 weeks ago" --json   用 git 能懂的时间串截断
-          gitrecent --first-parent                 只沿第一父提交走合并历史
-          gitrecent -- README.md                   只看触及该路径的提交
-          gitrecent --group directory --limit 5    按顶层目录聚合触及文件
-          gitrecent --extensions cs,md             只保留这些扩展名的文件变更
-          gitrecent --heatmap --json               已选提交按作者日期的日历日计数
-          gitrecent --range base..topic --json     两个修订之间的提交摘要
+          gitrecent
+          gitrecent --days 7 --json
+          gitrecent --since "2 weeks ago" --json
+          gitrecent --first-parent
+          gitrecent -- README.md
+          gitrecent --group directory --limit 5
+          gitrecent --extensions cs,md
+          gitrecent --heatmap --json
+          gitrecent --range base..topic --json
+          gitrecent --completion bash > gitrecent-completion.bash
+          gitrecent --man > gitrecent.1
         """;
 
     /// <summary>
@@ -53,7 +55,7 @@ internal static class RootCommand
         out QueryOptions query)
     {
         var root = new System.CommandLine.RootCommand(
-            "gitrecent — 列出仓库近期提交、作者与文件变更；只读，不是 gitk")
+            "查看近期提交、作者和文件变更，并按条件筛选。")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -62,40 +64,47 @@ internal static class RootCommand
 
         var limitOption = new Option<int>("--limit")
         {
-            Description = "最多取 N 条提交（默认 10，范围 1-1000；--range 未写本项时不套用默认）",
+            HelpName = "N",
+            Description = "最多取1–1000条提交；默认10，范围查询默认不限条数",
             DefaultValueFactory = _ => GitLogParser.DefaultLimit,
         };
         var daysOption = new Option<int?>("--days")
         {
-            Description = "只看最近 N 天（git log --since=N days ago）；与 --since 互斥",
+            HelpName = "N",
+            Description = "只看最近1–36500天；与 --since 互斥",
         };
         var sinceOption = new Option<string?>("--since")
         {
-            Description = "git 能懂的时间串（原样交给 git log --since）；与 --days 互斥",
+            HelpName = "time",
+            Description = "从指定时间起查看，如 \"2 weeks ago\"；与 --days 互斥",
         };
         var authorOption = new Option<string?>("--author")
         {
-            Description = "按作者过滤（交给 git log --author，无 me 别名）",
+            HelpName = "pattern",
+            Description = "按Git作者模式筛选，如姓名或邮箱",
         };
         var firstParentOption = new Option<bool>("--first-parent")
         {
-            Description = "只沿第一父提交（git log --first-parent）",
+            Description = "沿第一父提交查看合并历史",
         };
         var groupOption = new Option<string?>("--group")
         {
-            Description = "按顶层目录聚合触及文件（仅 directory）",
+            HelpName = "mode",
+            Description = "按顶层目录统计文件和提交（directory）",
         };
         var extensionsOption = new Option<string?>("--extensions")
         {
-            Description = "只保留这些扩展名的文件（逗号分隔，如 cs,.md）；在已选出的提交上过滤",
+            HelpName = "csv",
+            Description = "在已选提交中筛选扩展名，逗号分隔，如 cs,md",
         };
         var heatmapOption = new Option<bool>("--heatmap")
         {
-            Description = "按已选提交的作者日期日历日计数（不补窗口、不再查一次 git）",
+            Description = "按作者日期统计每天的提交数",
         };
         var rangeOption = new Option<string[]>("--range")
         {
-            Description = "两个修订 A..B：reachable(B) 减去 reachable(A)。未写 --limit 时取完整范围",
+            HelpName = "A..B",
+            Description = "查看B可达而A不可达的提交，如 base..topic",
             Arity = ArgumentArity.ZeroOrMore,
             CustomParser = result =>
             {
@@ -126,12 +135,12 @@ internal static class RootCommand
 
         var repoArgument = new Argument<string?>("repo")
         {
-            Description = "工作树路径；省略表示当前目录。单独一个位置参数仍是 repo，不是 pathspec",
+            Description = "仓库目录；省略时使用当前目录",
             Arity = ArgumentArity.ZeroOrOne,
         };
         var pathsArgument = new Argument<string[]>("pathspec")
         {
-            Description = "可选路径过滤；建议写在 -- 之后",
+            Description = "筛选触及这些路径的提交；建议写在 -- 后",
             Arity = ArgumentArity.ZeroOrMore,
         };
         root.Arguments.Add(repoArgument);
@@ -147,10 +156,11 @@ internal static class RootCommand
                 root.Options.RemoveAt(i);
             }
         }
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description = "查看版本" });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Action = new GitrecentHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Description = "查看用法和示例";
+        helpOption.Action = new GitrecentHelpAction();
 
         QueryOptions attachedQuery = query;
         root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, attachedQuery, dashPaths));

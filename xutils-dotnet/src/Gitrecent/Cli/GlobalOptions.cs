@@ -11,22 +11,24 @@ internal sealed record GlobalOptions(
     Option<bool> Json,
     Option<bool> Quiet,
     Option<int> Verbose,
-    Option<bool> NoColor)
+    Option<bool> NoColor,
+    Option<string?> Completion,
+    Option<bool> Man)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "机器可读输出（envelope）",
+            Description = "输出JSON摘要",
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：仅文件排行 count<TAB>path",
+            Description = "只列文件触及次数和路径",
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "详细模式：完整 sha / 时间 / 邮箱，并列出每条提交的文件",
+            Description = "列出完整提交编号、时间、作者邮箱和文件",
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount
@@ -34,7 +36,7 @@ internal sealed record GlobalOptions(
         };
         var noColorOption = new Option<bool>("--no-color")
         {
-            Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
+            Description = "不使用颜色",
         };
 
         root.Options.Add(jsonOption);
@@ -42,6 +44,12 @@ internal sealed record GlobalOptions(
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption);
+        var completion = new Option<string?>("--completion")
+        { Description = "生成shell补全脚本（单独使用）", HelpName = "shell", Arity = ArgumentArity.ExactlyOne };
+        completion.AcceptOnlyFromAmong("bash", "zsh", "pwsh");
+        var man = new Option<bool>("--man") { Description = "查看完整手册（单独使用）" };
+        root.Options.Add(completion);
+        root.Options.Add(man);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, completion, man);
     }
 }

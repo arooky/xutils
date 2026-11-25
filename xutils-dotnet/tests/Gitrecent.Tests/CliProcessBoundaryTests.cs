@@ -117,7 +117,7 @@ public partial class CliTests
             CliResult human = Run("--no-color", repo);
             Assert.Equal(124, human.Exit);
             Assert.Equal("", human.StdOut);
-            Assert.Equal("gitrecent: git command timed out after 30s\n", human.StdErr);
+            Assert.Equal("gitrecent: git command timed out after 30s\nGit查询超过30秒；请缩小提交范围或路径后重试。\n", human.StdErr);
             Assert.DoesNotContain(Sentinel, human.StdErr);
         }
         finally

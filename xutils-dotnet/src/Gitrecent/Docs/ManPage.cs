@@ -1,0 +1,126 @@
+namespace Gitrecent;
+
+internal static class ManPage
+{
+    internal static string Text => ($".mso zh.tmac\n.TH GITRECENT 1 \"2026-11-24\" \"gitrecent {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    private const string Body = """
+        .SH NAME
+        gitrecent \- 查看近期提交、作者和文件变更
+        .SH SYNOPSIS
+        .B gitrecent
+        [options] [repo] [\-\-] [pathspec...]
+        .br
+        .B gitrecent \-\-completion
+        bash|zsh|pwsh
+        .br
+        .B gitrecent \-\-man
+        .SH DESCRIPTION
+        只读查询一个Git工作树；省略repo时使用当前目录。也接受工作树子目录。
+        .br
+        单独一个位置参数是repo；当前仓库按文件筛选须写gitrecent \-\- README.md。
+        .br
+        repo之后的位置参数和物理 \-\- 后的参数按原序拼接，原样交给Git作pathspec。
+        路径相对工作树根目录；不自写Git路径通配语法。\-\- 后不再识别选项。
+        .br
+        减号开头的仓库目录请用 ./\-repo；\-\- 后的路径只作筛选，不作repo。
+        .br
+        不读取标准输入，不提供批处理。不抓取网络、不编辑历史，也不验证提交签名。
+        .br
+        repo名为gitrecent或gitrecent.exe时仍作目录，不当成程序名。
+        .br
+        @文件沿用官方逐行分词、引号、BOM及整行#注释；嵌套路径相对当前目录。
+        循环、缺失或非普通响应文件返回用法错误；合法文件链接可读。
+        物理 \-\- 后的@路径保持字面值，不展开响应文件。
+        .SH OPTIONS
+        .TP
+        .B \-\-limit N
+        默认最近10条；显式N为1至1000。范围查询未显式指定时不套用默认10。
+        .TP
+        .B \-\-days N / \-\-since time
+        days为最近1至36500天；与since互斥。since原样交给Git解释，例如"2 weeks ago"。
+        .TP
+        .B \-\-author pattern
+        使用Git作者匹配语义；不把me替换为当前用户。含空格的模式须加引号。
+        .TP
+        .B \-\-first\-parent
+        只沿第一父提交查看合并历史。
+        .TP
+        .B \-\-group directory
+        按文件的顶层目录聚合；顶层文件归入_，与同名目录允许碰撞。
+        .TP
+        .B \-\-extensions csv
+        在已选出的提交中筛选文件扩展名；逗号分隔，可带一个前导点，忽略大小写并去重。
+        .br
+        拒绝空项、多点、路径分隔符和通配字符。不为凑满limit补查提交。
+        去掉没有匹配文件的提交，再聚合作者、文件、目录和每天计数。
+        .TP
+        .B \-\-heatmap
+        按已选提交的作者日期原偏移日历日计数；每条提交计一次，不补空日期。
+        .TP
+        .B \-\-range A..B
+        查看B可达而A不可达的提交，不要求A为B的祖先，不是两棵树的净文件差异。
+        .br
+        只接受两端非空的两点范围，不接受三点范围。端点由Git解析为提交后再查询。
+        .br
+        未写limit时取完整范围，最多100000个候选提交；显式limit多取一条判定truncated。
+        先按limit截取，再按扩展名筛选；truncated表示候选截断，不表示筛选后是否凑满。
+        .TP
+        .B \-\-json
+        输出JSON报告；摘要来自默认输出的同一数据。version与程序版本一致。
+        .br
+        成功含tool、 version、 command、 ok、 result、 error。result包含repo、 branch、 head、
+        limit、 days、 since、 author、 first_parent、 paths、 提交/作者/文件计数及对应列表。
+        .br
+        group/groups未启用为null；extensions、heatmap、range未启用时省略。
+        范围不限条数时limit为null；range包含expression、from_sha、to_sha和truncated。
+        .br
+        失败时ok为false、result为null、error含code和message；无匹配提交仍成功。
+        .TP
+        .B \-q, \-\-quiet
+        只列文件触及次数和路径，以制表符分隔；不显示目录聚合段。
+        .TP
+        .B \-v, \-\-verbose
+        显示完整提交编号、时间、作者邮箱和每条提交触及的文件。
+        .TP
+        .B \-\-no\-color
+        禁用颜色；同时尊重NO_COLOR与非终端输出。
+        .TP
+        .B \-\-completion bash|zsh|pwsh / \-\-man
+        单独生成补全脚本或完整手册，不启动Git。不能与repo、pathspec或查询选项同用。
+        补全只枚举本地目录/文件与固定选项，不执行候选、不写profile。
+        首个位置补全仓库目录，之后从就近.git标记所在目录补全pathspec，不补全修订名。
+        .TP
+        .B \-h, \-\-help / \-V, \-\-version
+        查看用法或版本。
+        .SH PROCESS AND ENCODING
+        每个Git子进程的30秒预算覆盖进程退出及stdout、stderr全部读完，二者并发排空。
+        范围查询两流合计最多64MiB；超过提交数或字节预算返回range_too_large/3，不输出半截摘要。
+        .br
+        Git没有交互输入，stdin立即关闭；禁凭据提示和可选索引锁。
+        摘要明确禁用签名展示、外部diff和textconv，不执行配置的签名程序。
+        不全面禁止用户Git配置；继承Git环境仍按Git本身解释。
+        .br
+        Git输出严格按UTF8解码，非法字节返回git_failed/1；合法U+FFFD本身仍允许。
+        非UTF8文件名不以替代字符伪装成成功。Git诊断使用C语言环境。
+        .br
+        Windows真实控制台使用Unicode输出，重定向和Unix输出无BOM UTF8；独立判断两条输出通道。
+        不改变宿主代码页和控制台模式。标准流读写失败返回1，错误通道也不可写时不泄露异常栈。
+        .br
+        超时和CtrlC只清理当前启动的Git进程树，不按名称扫描用户进程；CtrlC保持系统信号退出类别。
+        已先退出而留有后台后代时不扫描或重建进程归属；关闭持有管道使写入方收到断管。
+        .SH EXAMPLES
+        .nf
+        gitrecent
+        gitrecent \-\-days 7 \-\-json
+        gitrecent \-\-since "2 weeks ago" \-\-json
+        gitrecent \-\-first\-parent
+        gitrecent \-\- README.md
+        gitrecent \-\-group directory \-\-limit 5
+        gitrecent \-\-extensions cs,md
+        gitrecent \-\-heatmap \-\-json
+        gitrecent \-\-range base..topic \-\-json
+        gitrecent \-\-completion bash > gitrecent-completion.bash
+        gitrecent \-\-man > gitrecent.1
+        .fi
+        """;
+}

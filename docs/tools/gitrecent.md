@@ -1,16 +1,18 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 状态：v0.6.1 · 技术栈：C#/.NET · 版本目标：0.6.1
+> 状态：v0.7.0 契约定稿（交付状态见工作流本批记录20261125-gitrecent-close） · 技术栈：C#/.NET · 版本：0.7.0 · 修订：2026-11-25
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## 1. 一句话定位
 
-gitrecent 列出仓库近期提交、作者与文件变更的只读摘要，也可摘要两个修订之间可达的提交；**不是 gitk，不做交互式 rebase，不做任何写操作**。
+查看近期提交、作者和文件变更，并按条件筛选。只读查询一个Git工作树，也支持两个修订之间的摘要。
 
 ## 2. 命令面
 
 ```
 gitrecent [options] [repo] [--] [pathspec...]
+gitrecent --completion <bash|zsh|pwsh>
+gitrecent --man
 ```
 
 入口形态论证（conventions §1.1）：gitrecent 只有一个核心动作——"给出近期变更摘要"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。`repo` 是名词参数；`pathspec` 是过滤范围；选项只修饰范围与输出形态。外部 pathspec 建议以 `--` 分隔，避免与 flag / `repo` 混淆（conventions §1.1）。
@@ -27,9 +29,9 @@ gitrecent [options] [repo] [--] [pathspec...]
 | v0.5（已发布） | 布尔 `--heatmap`：对已经选出、并经过 `--extensions` 过滤的同一提交集合按作者日期的原偏移日历日计数 | 已发布 `gitrecent-v0.5.0`。每提交一次；不补窗口、不再查 git；未传 flag 时字段缺省 |
 | v0.6（已发布） | `--range A..B`：`reachable(B)` 减去 `reachable(A)`。端点交给 `git rev-parse --verify --end-of-options <端点>^{commit}`，日志只带确认后的 OID。未写 `--limit` 时取完整范围且 `limit` 为 null；显式 limit 多取一条判断 `truncated` 后再截取，然后才做扩展名过滤。完整范围最多 100000 个候选提交，范围查询 stdout/stderr 合计最多 64MiB，超时仍为 30 秒。超限 `range_too_large` / 3，不输出半截摘要 | 不重做日期、作者、first-parent、pathspec、扩展名、目录分组和 heatmap；它们仍消费这一次 log 的同一候选集合 |
 
-| **v0.6.1（本版）** | 无新 flag。标准 stdout/stderr 显式使用无 BOM UTF-8 writer，成功/错误/帮助与 Unicode 内容不受 Windows 控制台代码页影响 | 只修入口输出装配，结束恢复原 writer、保留底层句柄；不改变 stdin、控制台代码页、查询、JSON字段与退出码；旧0.6.0标签保持 |
+| v0.6.1（历史版本） | 无新 flag。使用无BOM UTF8 writer；当时的捕获管道验证不能证明真实控制台。CP936屏幕问题由0.7修复 | 只修入口输出装配，结束恢复原 writer、保留底层句柄；不改变 stdin、控制台代码页、查询、JSON字段与退出码；旧0.6.0标签保持 |
 
-v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。`--json` 的 `version` 为 `0.6.1`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
+v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.7.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -42,6 +44,7 @@ v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` 
 | `-v, --verbose` | 详细模式：提交行用完整 sha、完整 ISO 时间、`Name <email>`，并在每条提交下列出文件 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本 |
+| `--completion <bash\|zsh\|pwsh>` / `--man` | 单独生成补全脚本 / 完整手册，不查询仓库 |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -264,7 +267,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5、124。`--range` �
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -309,7 +312,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -398,7 +401,7 @@ I/O / 用法失败（未形成摘要）：
 
 ### 4.3 错误码（error.code）
 
-`usage` · `invalid_limit` · `invalid_days` · `invalid_since` · `invalid_group` · `invalid_extensions` · `invalid_range` · `range_too_large` · `not_a_directory` · `not_found` · `not_a_repo` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
+`usage` · `invalid_limit` · `invalid_days` · `invalid_since` · `invalid_group` · `invalid_extensions` · `invalid_range` · `range_too_large` · `not_a_directory` · `invalid_path` · `not_found` · `not_a_repo` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
 
 ## 5. 平台与编码规则
 
@@ -422,7 +425,7 @@ I/O / 用法失败（未形成摘要）：
 - ❌ 不做三点范围、省略端点、多组范围，也不把范围当成日期窗口或两棵树的净 diff
 - ❌ 不自写 revision 语法解释器；端点只交给官方 `rev-parse --verify`
 - ❌ 超限不返回截断结果来冒充完整摘要；不为凑满 `--limit` 在扩展名过滤后再查一次 git
-- ❌ 不做 man / completion 子命令（本版仍不交付；`--help` 含示例与退出码表）
+- 不做 man / completion 子命令；0.7以平坦 `--man` / `--completion` 生成工件，`--help` 提供11例，完整退出码表在手册。
 
 ## 7. 依赖评估
 
@@ -445,7 +448,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.0`。
 
 ## 9. 实现与测试要点
 
@@ -467,3 +470,53 @@ v0.6 交付两个修订之间的提交摘要：`--range A..B` 按 `reachable(B)`
 ## 11. v0.6.1 维护冻结
 
 CP936 私有控制台实证0.6.0成功JSON/verbose、缺失路径人类/JSON和help输出非UTF8（五项0/5，退出码符合但内容损坏）。仅Main装配两个无BOM UTF8 writer，finally恢复、leaveOpen，不更改共享控制台编码或stdin。进程内命令测试调用内部Run；真实Main通过私有CP936子进程回归。既有完整契约在Windows/Linux完整solution、对应平台AOT专项矩阵、九help示例与原smoke重验；64MiB/100000/30秒默认边界另用受控helper实跑，明确区别真实Git。未引入新能力或依赖。
+
+## v0.7.0 日常查询、帮助与终端契约
+
+本包两任务为查看近期提交/作者/文件摘要，以及按时间、作者、路径、扩展名或两点范围缩小查询并分组。保持默认10条、limit1..1000、days1..36500/since互斥、物理--后pathspec和repo归属、扩展名只过滤已选提交、原作者偏移日期heatmap、range完整范围100000候选/64MiB/30秒子进程及truncated规则。JSON字段/退出码语义延续，不增历史编辑/网络抓取/分支写入、签名验证或stdin批处理；版本0.7.0。
+
+### 终端和默认行为
+
+先使用旧0.6.1实际产物保留CP936/65001的真CONOUT与UTF8捕获/文件对照，不能以原管道测试证明屏幕。入口最外层独占使用已验收XUtils.Cli.StandardStreams，stdout/stderr分别按句柄判断：真Windows终端Unicode，其余无BOM UTF8；保留底层句柄与原Console，读写失败1/简洁中文恢复，不改变宿主CP/模式。不配置stdin，查询输入来自argv/仓库；子Git继续关闭stdin、非交互、无shell启动。
+
+默认repo当前目录，单一位置参数仍是repo，包括gitrecent、gitrecent.exe及其相对路径；解析时显式加入根标识，防止官方解析器把首repo误当程序名吞掉。后续位置参数和物理--后的token为原样pathspec，并保留顺序。不得为帮助或补全重写这些既有入口，也不把repo路径当批量stdin名称。
+
+响应文件沿用System.CommandLine官方逐行分词、引号、空白行与整行#注释规则，识别BOM；嵌套文件名相对进程cwd，不改成父文件目录。一次解析用显式栈与活动路径检测循环、缓存规范化路径内容，深层嵌套不消耗递归调用栈；自引用/互引用、缺失、目录或非普通文件返回usage/2，--json下同源错误报告。同一打开句柄核定普通文件，合法文件链接保留；Unix非阻塞打开后拒绝FIFO/设备/目录，保留共享读建议锁。物理--后不展开响应文件，响应文件内--保留官方解析语义。查询/参数错误的人类提示给出恢复方式，机器轨沿用同一错误模型；解析期--json错误也核验，不漏出异常栈。
+
+### Git与资源边界
+
+继续使用成熟Git CLI及ProcessStartInfo.ArgumentList，修订先经rev-parse --verify --end-of-options解析确认OID，路径只放git log的--后。保留NUL字段/文件C引用反解码、一次log同源聚合和原超时/范围预算。先用合成仓库实际核验Git配置对固定格式/非必要外部程序的影响、非法或不可读repo、UTF8路径/元数据、两个输出通道及进程退出后管道边界；已复现违背只读摘要或固定格式契约的缺陷按成熟Git选项/系统API修复，保留原失败，不自造Git协议或一概禁用所有用户配置。新的规范错误分类补充须写清触发与旧/新行为；不改变合法范围、路径、过滤或日期语义。
+
+所有测试仓库/作者/提交/路径/配置均合成并在私有目录，准备git commit时隔离全局/系统配置、hooks、templates与继承GIT_*注入；查询产品的既有Git语义不因测试隔离而擅自全面重写。替身Git只证明argv/环境/超时/输出边界，真实Git另覆盖路径与仓库语义。只结束自己创建的进程，不操作用户另开的Git。
+
+### 帮助与离线接入
+
+根定位“查看近期提交、作者和文件变更，并按条件筛选。”，短选项表、h/V中文及真实可跑例子，无envelope/历史/gitk对照/通用错误表重复。时间/路径/range适用限制在任务描述简明保留，完整错误/字段/标准/资源边界放man。原9条帮助功能流程保留测试，当前示例重新逐条消费。
+
+新增平坦--completion <bash|zsh|pwsh>/--man，单独生成不读仓库/调用Git/执行候选/写profile；普通repo目录completion/man不被抢。不能与repo/pathspec或显式查询选项/--json混用，重复/false工件2拒绝，帮助/版本短路保留。三shell只用成熟目录/文件/枚举API，repo目录和pathspec的文件提示与实际归属一致；不执行修订或Pointer样查询做补全。Bash4+、zsh标准compinit、PowerShell7实际消费，宿主零候选回退、未实跑macOS和屏幕非BMP glyph限制按事实披露，不使用异常/假候选绕过。
+
+### 验收固定
+
+双平台完整.NET Release、NativeAOT零警告、原工具smoke和实际AOT当前全部示例/两任务/旧范围/过滤/目录/heatmap/合法与负例；Windows CP936/65001×native/pwsh真屏幕正负控制/中文作者主题文件/帮助/错误/独立双流与混合文件/UTF8精确管道文件/宿主CP模式；Git argv/非交互stdin/配置与严格输出/超时预算/取消或断管有界处理和自身两流写失败；三shell实际消费/实际man。交付进度以工作流本批记录和实际运行态为准。原子任务停在validating是历史事实，不代表本轮完成。其他产品与共享协调树保持不动。
+### v0.7.0 原生基线与修复裁决
+
+旧0.6.1 Linux NativeAOT实证：仓库local log.showSignature=true和gpg.program让只读固定摘要实际启动了本任务合成原生程序；非法UTF8文件名及替身Git的普通/范围stdout被替换后仍0成功；Git父进程退出而后代持管时，36秒仍未受原30秒预算约束。原64MiB恰好成功/多1字节3、普通超时124原本正常并继续保留。SIGINT旧版立即以系统信号退出，但本任务Git父/子均存活；原始事件/镜像归属和清理记录保留。
+
+按只读固定日志契约，log显式使用--no-show-signature、--no-ext-diff、--no-textconv、--no-color，禁用与摘要无关的外部签名/转换或终端修饰；不一概关闭用户Git配置。依据[Git config](https://git-scm.com/docs/git-config)与[Git log](https://git-scm.com/docs/git-log)官方参数；不提供签名验证能力。只设子Git LC_ALL=C保持诊断分类，不改宿主locale。双pipe原始字节并行读取，严格UTF8，不用U+FFFD掩盖无效数据；保持合法U+FFFD字符本身可用。损坏输出沿用git_failed/1，不输出半份摘要。
+
+进程退出与双pipe共用原30秒CTS，范围原64MiB合计上限与100000候选上限不变，普通模式未新增字节阈值。到期关闭自己的pipe并结束自己启动的存活Git树；不按名称猜杀外部进程。Main仅为Ctrl+C注册当前Git清理，清理后仍沿用默认系统信号终止，不新增cancelled JSON/退出1语义。启动与登记用同一短锁防止CtrlC启动间隙漏掉新Git，最终输出前检查中断，不把被中断查询误报成功。
+
+Windows旧bad|repo、NUL等非法仓库路径误报not_found/4，按conventions输入无效纠正为invalid_path/3，新增该错误码；合法路径/目录/普通缺失/权限仍分别按既有语义处理。File.GetAttributes保留真实权限/语法异常而不以Path.Exists的false吞掉错误。带--json的缺值解析错误旧版只有stderr，改为既有usage错误报告/2。上述触发、旧新行为和原始红证据明确，不将纠错称为完全无行为变化。
+### 0.7 实施核实与边界（本版本事实）
+
+旧安装0.6.1在CP936真实控制台帮助与中文不存在仓库诊断乱码，CP65001正常；旧Linux实际AOT复现配置log.showSignature调用外部签名程序、非法UTF8文件名/输出替换后成功、父Git先退出但后代持有管道超过原30秒，以及SIGINT后本次Git树仍活跃。原红证据保留于任务run，修复产物另命名，不混写旧证据。
+
+0.7以StandardStreams独占整个Main的输出生命周期，不配置输入：本工具没有stdin查询能力。Git双输出流按原始字节并发读取，成功后严格UTF8解码；范围合计64MiB与每Git30秒预算保持，后者包含进程退出和双流EOF。退出父进程的后代不扫描重建归属；关闭本次管道使继续写管道的后代收到断管。CtrlC只清当前登记的Git树，并保留原系统信号退出类别，不新增cancelled报告。
+
+帮助实际展示11条例子，保留原9条功能例的真实仓库测试，并增加3种补全生成与手册测试。补全读取固定选项和目录项，沿目录向上寻找.git标记定位pathspec根；不读Git配置文件、不调用Git、不猜修订或作者值。PowerShell公开原生API在零候选时可能回退宿主文件名，验收单列，不用非法空CompletionResult或替换全局TabExpansion2掩盖。
+
+人类错误保留原始错误首行，增加一条对应恢复建议；JSON错误不附人类文本。解析缺值错误在--json下返回原usage/2报告，不启动Git。Windows非法字符与设备路径由4纠正为invalid_path/3，普通缺失4、权限5、非目录3保持。完整手册解释退出码、UTF8、Git配置边界与资源上限，-h不重复通用错误表。
+
+补全实现依据[zsh官方Completion System文档](https://zsh.sourceforge.io/Doc/Release/Completion-System.html)：首个repo位置调用只列目录的_path_files -/，避免_files按file-patterns继续回退all-files；pathspec位置仍用_files -W就近工作树根。PowerShell零候选的宿主文件回退单列精确路径，不能把./--man冒充--man选项。
+
+完整中文手册使用[GNU groff正式zh本地化宏](https://www.gnu.org/software/groff/manual/groff-man-pages.pdf)处理汉字换行，机器字段枚举加可断行空格；不改用户排版寄存器、不吞troff告警。验收使用Linux实际man -l默认排版，stderr必须为空；生成的roff依赖GNU groff的zh.tmac，Windows仅生成、不声称在Windows渲染。

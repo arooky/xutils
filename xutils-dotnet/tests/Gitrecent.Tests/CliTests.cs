@@ -361,38 +361,45 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.6.1\n", r.StdOut);
+        Assert.Equal("gitrecent 0.7.0\n", r.StdOut);
     }
 
     [Theory]
-    [InlineData("gitrecent                                当前目录所在仓库的近期摘要")]
-    [InlineData("gitrecent --days 7 --json                近 7 天变更的机器轨摘要")]
-    [InlineData("gitrecent --since \"2 weeks ago\" --json   用 git 能懂的时间串截断")]
-    [InlineData("gitrecent --first-parent                 只沿第一父提交走合并历史")]
-    [InlineData("gitrecent -- README.md                   只看触及该路径的提交")]
-    [InlineData("gitrecent --group directory --limit 5    按顶层目录聚合触及文件")]
-    [InlineData("gitrecent --extensions cs,md             只保留这些扩展名的文件变更")]
-    [InlineData("gitrecent --heatmap --json               已选提交按作者日期的日历日计数")]
-    [InlineData("gitrecent --range base..topic --json     两个修订之间的提交摘要")]
+    [InlineData("gitrecent --days 7 --json")]
+    [InlineData("gitrecent --since \"2 weeks ago\" --json")]
+    [InlineData("gitrecent --first-parent")]
+    [InlineData("gitrecent -- README.md")]
+    [InlineData("gitrecent --group directory --limit 5")]
+    [InlineData("gitrecent --extensions cs,md")]
+    [InlineData("gitrecent --heatmap --json")]
+    [InlineData("gitrecent --range base..topic --json")]
+    [InlineData("gitrecent --completion bash > gitrecent-completion.bash")]
+    [InlineData("gitrecent --man > gitrecent.1")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("gitrecent", r.StdOut);
-        Assert.Contains("示例:", r.StdOut);
         Assert.Contains(expectedExample, r.StdOut);
+        Assert.Empty(r.StdErr);
     }
 
     [Fact]
-    public void Help_ContainsExitCodeTable()
+    public void Help_ExplainsTasksAndPaths_ManualOwnsErrorReference()
     {
         CliResult r = Run("--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("退出码:", r.StdOut);
-        Assert.Contains("1    git 子进程失败", r.StdOut);
-        Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("4    资源不存在", r.StdOut);
-        Assert.Contains("124  超时", r.StdOut);
+        Assert.StartsWith("查看近期提交、作者和文件变更，并按条件筛选。", r.StdOut);
+        Assert.Contains("--days 互斥", r.StdOut);
+        Assert.Contains("单独一个位置参数是repo", r.StdOut);
+        Assert.Contains("查看版本", r.StdOut);
+        Assert.DoesNotContain("envelope", r.StdOut);
+        Assert.DoesNotContain("退出码:", r.StdOut);
+        Assert.DoesNotContain("Show help", r.StdOut);
+        CliResult man = Run("--man");
+        Assert.Equal(0, man.Exit);
+        Assert.Contains("1    git 子进程失败", man.StdOut);
+        Assert.Contains("124  超时", man.StdOut);
+        Assert.Contains("UTF8", man.StdOut);
     }
 
     /// <summary>示例即契约：gitrecent</summary>
@@ -422,7 +429,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.6.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
         Assert.False(env.GetProperty("result").TryGetProperty("range", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("extensions", out _));

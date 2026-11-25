@@ -42,6 +42,9 @@ internal sealed class GitrecentException(string code, string message, int exitCo
     public static GitrecentException NotADirectory(string path)
         => new("not_a_directory", $"not a directory: '{path}'", ExitCodes.InvalidInput);
 
+    public static GitrecentException InvalidPath(string path)
+        => new("invalid_path", $"invalid repository path: '{path}'", ExitCodes.InvalidInput);
+
     public static GitrecentException NotFound(string path)
         => new("not_found", $"path does not exist: '{path}'", ExitCodes.NotFound);
 

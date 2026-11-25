@@ -1,0 +1,97 @@
+"""实际发布产物的两项日常任务、帮助例子、恢复与标准流边界；只使用私有合成仓库。"""
+import argparse, base64, datetime, hashlib, json, os, subprocess, sys
+from pathlib import Path
+p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('executable',type=Path);p.add_argument('--fixtures',type=Path,required=True);p.add_argument('--report',type=Path,required=True)
+a=p.parse_args();exe=a.executable.resolve();root=a.fixtures.resolve();root.mkdir(parents=True,exist_ok=False)
+empty=root/'empty-config';empty.write_text('',encoding='utf-8');(root/'empty-template').mkdir();(root/'empty-hooks').mkdir()
+env={k:os.environ[k] for k in ['PATH','SystemRoot','WINDIR','TEMP','TMP'] if k in os.environ}
+env.update(HOME=str(root),USERPROFILE=str(root),XDG_CONFIG_HOME=str(root),NO_COLOR='1',GIT_CONFIG_GLOBAL=str(empty),GIT_CONFIG_SYSTEM=str(empty),GIT_CONFIG_NOSYSTEM='1',GIT_TEMPLATE_DIR=str(root/'empty-template'))
+rows=[];completed=False;unexpected=None
+
+def save():
+ a.report.write_text(json.dumps(dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),completed=completed,unexpected_failure=unexpected,records=rows,passed=sum(x['passed'] for x in rows),failed=sum(not x['passed'] for x in rows)),ensure_ascii=False,indent=2),encoding='utf-8')
+def fail(kind,error,trace):
+ global unexpected
+ unexpected=dict(type=kind.__name__,reason=str(error));save();sys.__excepthook__(kind,error,trace)
+sys.excepthook=fail
+repo=root/'中文 空格仓库';repo.mkdir()
+def git(*args, extra=None):
+ r=subprocess.run(['git','-C',str(repo),'-c','core.hooksPath='+str(root/'empty-hooks'),'-c','commit.gpgsign=false',*args],capture_output=True,env={**env,**(extra or {})},timeout=15)
+ assert r.returncode==0,(args,r.stdout,r.stderr)
+ return r.stdout.decode('utf-8','strict').strip()
+git('init','-q','-b','master');git('config','user.name','合成作者');git('config','user.email','probe@example.invalid')
+for i,(name,subject) in enumerate([('README.md','说明初始化'),('src/中文 文件.cs','新增中文功能😀'),('docs/说明.md','补充文档')]):
+ target=repo/name;target.parent.mkdir(parents=True,exist_ok=True);target.write_text('合成内容\n',encoding='utf-8')
+ git('add','--',name)
+ date=(datetime.datetime.now(datetime.timezone(datetime.timedelta(hours=8)))-datetime.timedelta(days=2-i)).replace(microsecond=0).isoformat()
+ git('commit','-q','-m',subject,extra={'GIT_AUTHOR_DATE':date,'GIT_COMMITTER_DATE':date})
+ if i==0:git('tag','base')
+git('tag','topic')
+
+def run(name,args,expected=0,check=None,data=None,cwd=repo,channel='stdout'):
+ r=subprocess.run([str(exe),*args],input=data,capture_output=True,cwd=cwd,env=env,timeout=15)
+ row=dict(name=name,args=args,exit=r.returncode,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=False)
+ rows.append(row)
+ try:
+  text=r.stdout.decode('utf-8','strict');error=r.stderr.decode('utf-8','strict')
+  value=json.loads(text) if '--json' in args else text
+  row['passed']=r.returncode==expected and not (r.stderr if channel=='stdout' else r.stdout) and not r.stdout.startswith(b'\xef\xbb\xbf') and not r.stderr.startswith(b'\xef\xbb\xbf') and (check(value,error) if check else True)
+ except (ValueError,UnicodeError,KeyError,TypeError) as e:row['reason']=str(e)
+ save();return r
+
+def count(n):return lambda v,e:v['ok'] and v['version']=='0.7.0' and v['result']['commit_count']==n
+help=run('帮助任务语言及11例',['-h'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' not in v and 'envelope' not in v and '查看版本' in v)
+run('例1当前仓库',[],check=lambda v,e:'commits    3' in v and '新增中文功能😀' in v)
+run('例2近7天JSON',['--days','7','--json'],check=count(3))
+run('例3原始时间串',['--since','2 weeks ago','--json'],check=count(3))
+run('例4第一父提交',['--first-parent'],check=lambda v,e:'commits    3' in v)
+run('例5路径筛选',['--','README.md'],check=lambda v,e:'commits    1' in v and '说明初始化' in v)
+run('例6目录统计',['--group','directory','--limit','5'],check=lambda v,e:'directories' in v and 'docs' in v and 'src' in v)
+run('例7扩展名筛选',['--extensions','cs,md'],check=lambda v,e:'commits    3' in v)
+run('例8每日计数',['--heatmap','--json'],check=lambda v,e:sum(x['commits'] for x in v['result']['heatmap'])==3)
+run('例9两点范围',['--range','base..topic','--json'],check=lambda v,e:v['result']['commit_count']==2 and v['result']['limit'] is None and not v['result']['range']['truncated'])
+run('例10补全文件',['--completion','bash'],check=lambda v,e:'complete -o filenames -F _gitrecent_complete gitrecent' in v)
+run('例11完整手册',['--man'],check=lambda v,e:'.TH GITRECENT 1' in v and '64MiB' in v and '退出码:' in v)
+for shell in ['zsh','pwsh']:run('补全生成-'+shell,['--completion',shell])
+run('筛选扩展名再聚合',['--json','--extensions','cs','--group','directory','--heatmap'],check=lambda v,e:v['result']['commit_count']==1 and v['result']['files'][0]['path']=='src/中文 文件.cs' and v['result']['groups'][0]['name']=='src')
+run('范围截取后扩展过滤',['--json','--range','base..topic','--limit','1','--extensions','cs'],check=lambda v,e:v['result']['commit_count']==0 and v['result']['range']['truncated'])
+run('中文作者和显式仓库',['--json','--author','合成作者',str(repo)],check=count(3),cwd=root)
+(repo/'src/subdir').mkdir()
+run('子目录查询pathspec仍相对根',['--json',str(repo/'src/subdir'),'--','README.md'],check=count(1),cwd=root)
+run('无匹配成功',['--json','--author','no-such-author'],check=count(0))
+run('只列文件排行',['-q'],check=lambda v,e:'\tREADME.md' in v and 'commits    ' not in v)
+run('详细列出Unicode文件',['-v'],check=lambda v,e:'probe@example.invalid' in v and 'src/中文 文件.cs' in v)
+run('stdin字节不作为查询输入',['--json'],data=b'\xff\x00\x1a\xef\xbb\xbf',check=count(3))
+for name in ['completion','man']:
+ (repo/name).mkdir();run('普通仓库目录-'+name,['--json',name],check=count(3))
+for name,args,code,error in [
+ ('缺值JSON',['--json','--limit'],2,'usage'),('时间冲突',['--json','--days','7','--since','yesterday'],2,'usage'),
+ ('非法范围',['--json','--range','a...b'],3,'invalid_range'),('不存在端点',['--json','--range','no-such..HEAD'],3,'invalid_range'),
+ ('非法数量',['--json','--limit','0'],3,'invalid_limit'),('缺失仓库',['--json',str(root/'不存在仓库')],4,'not_found'),
+ ('非法扩展名',['--json','--extensions','cs,,md'],3,'invalid_extensions'),('文档查询冲突',['--json','--man'],2,'usage'),
+]:run(name,args,code,check=lambda v,e,code=error:not v['ok'] and v['error']['code']==code)
+run('人类错误恢复',['--limit','0'],3,channel='stderr',check=lambda v,e:'gitrecent --man' in e)
+run('失败之后继续查询',['--json'],check=count(3))
+# 文件重定向必须逐字保留相同的UTF8输出，包括非BMP提交主题。
+normal=run('文件对照输出',['--json'])
+outfile=root/'结果文件.json';errfile=root/'错误文件.txt'
+with outfile.open('wb') as out,errfile.open('wb') as err:
+ result=subprocess.run([str(exe),'--json'],stdout=out,stderr=err,stdin=subprocess.DEVNULL,cwd=repo,env=env,timeout=15)
+rows.append(dict(name='真实文件重定向精确字节',passed=result.returncode==0 and outfile.read_bytes()==normal.stdout and errfile.read_bytes()==b''));save()
+human=run('人类管道严格UTF8非BMP',[],check=lambda v,e:'新增中文功能😀' in v)
+human_file=root/'人类摘要.txt'
+with human_file.open('wb') as out:
+ result=subprocess.run([str(exe)],stdout=out,stderr=subprocess.PIPE,stdin=subprocess.DEVNULL,cwd=repo,env=env,timeout=15)
+rows.append(dict(name='人类文件重定向精确保留非BMP字节',passed=result.returncode==0 and not result.stderr and human_file.read_bytes()==human.stdout and '😀'.encode('utf-8') in human_file.read_bytes()));save()
+for channel in ['stdout','stderr']:
+ read,write=os.pipe();os.close(read)
+ try:
+  kwargs={channel:write,('stderr' if channel=='stdout' else 'stdout'):subprocess.PIPE}
+  child=subprocess.Popen([str(exe),*(['--man'] if channel=='stdout' else ['--limit','0'])],stdin=subprocess.DEVNULL,cwd=repo,env=env,**kwargs)
+ finally:os.close(write)
+ out,err=child.communicate(timeout=15)
+ visible=(err if channel=='stdout' else out) or b''
+ rows.append(dict(name=channel+'断管',exit=child.returncode,visible_base64=base64.b64encode(visible).decode(),passed=child.returncode==1 and b'System.' not in visible and b'Unhandled' not in visible));save()
+completed=True;save();print(f'{sum(x["passed"] for x in rows)}通过，{sum(not x["passed"] for x in rows)}失败')
+raise SystemExit(int(any(not x['passed'] for x in rows)))

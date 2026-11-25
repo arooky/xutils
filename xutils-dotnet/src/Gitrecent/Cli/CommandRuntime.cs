@@ -19,6 +19,7 @@ internal static class CommandRuntime
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
+            if (DocumentationMode.TryExecute(parseResult, globals, query, dashPaths) is int code) return code;
             LogQuery logQuery = ReadQuery(parseResult, query, dashPaths);
             GitLogParser.ValidateQuery(logQuery);
 
@@ -127,19 +128,21 @@ internal static class CommandRuntime
         string full;
         try
         {
+            if (raw.IndexOfAny(Path.GetInvalidPathChars()) >= 0 || OperatingSystem.IsWindows() && ContainsWindowsDevice(raw)) throw GitrecentException.InvalidPath(raw);
             full = Path.GetFullPath(raw);
+            if (OperatingSystem.IsWindows() && ContainsWindowsDevice(full)) throw GitrecentException.InvalidPath(raw);
         }
         catch (ArgumentException)
         {
-            throw GitrecentException.NotFound(raw);
+            throw GitrecentException.InvalidPath(raw);
         }
         catch (NotSupportedException)
         {
-            throw GitrecentException.NotFound(raw);
+            throw GitrecentException.InvalidPath(raw);
         }
         catch (PathTooLongException)
         {
-            throw GitrecentException.NotFound(raw);
+            throw GitrecentException.InvalidPath(raw);
         }
         catch (UnauthorizedAccessException)
         {
@@ -148,11 +151,8 @@ internal static class CommandRuntime
 
         try
         {
-            if (!Path.Exists(full))
-            {
-                throw GitrecentException.NotFound(full);
-            }
-            if (!Directory.Exists(full))
+            FileAttributes attributes = File.GetAttributes(full);
+            if ((attributes & FileAttributes.Directory) == 0 || !Directory.Exists(full))
             {
                 throw GitrecentException.NotADirectory(full);
             }
@@ -165,6 +165,12 @@ internal static class CommandRuntime
         {
             throw GitrecentException.PermissionDenied(full);
         }
+        catch (FileNotFoundException) { throw GitrecentException.NotFound(full); }
+        catch (DirectoryNotFoundException) { throw GitrecentException.NotFound(full); }
+        catch (PathTooLongException) { throw GitrecentException.InvalidPath(raw); }
+        catch (ArgumentException) { throw GitrecentException.InvalidPath(raw); }
+        catch (IOException error) when (OperatingSystem.IsWindows() && (error.HResult & 0xFFFF) is 123 or 161 or 206)
+        { throw GitrecentException.InvalidPath(raw); }
         catch (IOException)
         {
             throw GitrecentException.PermissionDenied(full);
@@ -173,8 +179,34 @@ internal static class CommandRuntime
         return full;
     }
 
+    /// <summary>Win32保留设备不能作仓库目录；盘符/UNC根由Path API处理，不自造路径解析器。</summary>
+    private static bool ContainsWindowsDevice(string full)
+    {
+        string root = Path.GetPathRoot(full) ?? "";
+        // Path.GetFullPath("NUL")可返回根本身为\\.\NUL的设备路径；其设备名不能被根剥离吞掉。
+        string rest = full[root.Length..];
+        if (root.StartsWith(@"\\.\", StringComparison.Ordinal) || root.StartsWith(@"\\?\", StringComparison.Ordinal))
+        {
+            string device = root[4..].TrimEnd('\\', '/');
+            if (!device.Contains('\\') && !device.Contains('/')) rest = device + "/" + rest;
+        }
+        foreach (string segment in rest.Split(['\\', '/'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            string name = segment.TrimEnd(' ', '.');
+            int separator = name.IndexOfAny(['.', ':']);
+            if (separator >= 0) name = name[..separator];
+            if (name.Equals("CON", StringComparison.OrdinalIgnoreCase) || name.Equals("PRN", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("AUX", StringComparison.OrdinalIgnoreCase) || name.Equals("NUL", StringComparison.OrdinalIgnoreCase)
+                || name.Equals("CONIN$", StringComparison.OrdinalIgnoreCase) || name.Equals("CONOUT$", StringComparison.OrdinalIgnoreCase)) return true;
+            if (name.Length == 4 && (name.StartsWith("COM", StringComparison.OrdinalIgnoreCase) || name.StartsWith("LPT", StringComparison.OrdinalIgnoreCase))
+                && (name[3] is >= '1' and <= '9' or '¹' or '²' or '³')) return true;
+        }
+        return false;
+    }
+
     private static void WriteResult(RunContext ctx, RecentSummary summary)
     {
+        GitProcess.ThrowIfInterrupted();
         if (ctx.Json)
         {
             Console.WriteLine(JsonOut.Envelope(summary));
@@ -196,6 +228,15 @@ internal static class CommandRuntime
         else
         {
             Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            Console.Error.WriteLine(e.ExitCode switch
+            {
+                ExitCodes.Usage => "用 gitrecent --help 查看仓库、路径和时间筛选用法。",
+                ExitCodes.InvalidInput => "请检查范围、时间、数量和路径；用 gitrecent --man 查看限制。",
+                ExitCodes.NotFound => "请确认仓库目录存在，并且PATH中可找到git。",
+                ExitCodes.PermissionDenied => "请检查仓库目录和Git对象的读取权限。",
+                ExitCodes.Timeout => "Git查询超过30秒；请缩小提交范围或路径后重试。",
+                _ => "请确认仓库可读且Git可正常查询，再重试。",
+            });
         }
         return e.ExitCode;
     }

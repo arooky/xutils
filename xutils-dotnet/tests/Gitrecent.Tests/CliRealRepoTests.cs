@@ -324,7 +324,7 @@ public partial class CliTests
         CliResult dashFileHuman = Run("--no-color", repo.Root, "-dash.txt");
         Assert.Equal(2, dashFileHuman.Exit);
         Assert.Equal("", dashFileHuman.StdOut);
-        Assert.Equal("gitrecent: unknown option '-dash.txt'\n", dashFileHuman.StdErr);
+        Assert.Equal("gitrecent: unknown option '-dash.txt'\n用 gitrecent --help 查看仓库、路径和时间筛选用法。\n", dashFileHuman.StdErr);
 
         CliResult dashFile = RunInCwd(repo.Root, "--json", "--", "-dash.txt");
         Assert.Equal(0, dashFile.Exit);
@@ -364,7 +364,7 @@ public partial class CliTests
         CliResult badLimit = Run("--limit", "1001", "--no-color");
         Assert.Equal(3, badLimit.Exit);
         Assert.Equal("", badLimit.StdOut);
-        Assert.Equal("gitrecent: invalid --limit '1001' (expected 1-1000)\n", badLimit.StdErr);
+        Assert.Equal("gitrecent: invalid --limit '1001' (expected 1-1000)\n请检查范围、时间、数量和路径；用 gitrecent --man 查看限制。\n", badLimit.StdErr);
 
         CliResult badDays = Run("--json", "--days", "36501");
         Assert.Equal(3, badDays.Exit);
@@ -379,7 +379,7 @@ public partial class CliTests
         CliResult both = Run("--days", "7", "--since", "yesterday", "--no-color");
         Assert.Equal(2, both.Exit);
         Assert.Equal("", both.StdOut);
-        Assert.Equal("gitrecent: --days and --since cannot be used together\n", both.StdErr);
+        Assert.Equal("gitrecent: --days and --since cannot be used together\n用 gitrecent --help 查看仓库、路径和时间筛选用法。\n", both.StdErr);
     }
 
     [Fact]
@@ -671,7 +671,7 @@ public partial class CliTests
             CliResult human = Run("--extensions", "tar.gz", "--no-color", repo.Root);
             Assert.Equal(3, human.Exit);
             Assert.Equal("", human.StdOut);
-            Assert.Equal("gitrecent: invalid --extensions (expected comma-separated extensions like cs,.md)\n", human.StdErr);
+            Assert.Equal("gitrecent: invalid --extensions (expected comma-separated extensions like cs,.md)\n请检查范围、时间、数量和路径；用 gitrecent --man 查看限制。\n", human.StdErr);
             Assert.False(File.Exists(trace));
 
             CliResult missing = Run("--extensions");
@@ -682,7 +682,8 @@ public partial class CliTests
 
             CliResult missingJson = Run("--json", "--extensions");
             Assert.Equal(2, missingJson.Exit);
-            Assert.Equal("", missingJson.StdOut);
+            Assert.Equal("usage", Envelope(missingJson.StdOut).GetProperty("error").GetProperty("code").GetString());
+            Assert.Empty(missingJson.StdErr);
             Assert.False(File.Exists(trace));
         }
         finally
@@ -822,7 +823,7 @@ public partial class CliTests
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
         Assert.Equal(code, env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.6.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.0", env.GetProperty("version").GetString());
         Assert.DoesNotContain(Sentinel, r.StdOut);
         Assert.DoesNotContain(Sentinel, r.StdErr);
         Assert.Equal("", r.StdErr);
