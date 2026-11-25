@@ -1,0 +1,200 @@
+namespace Jsoncheck;
+
+/// <summary>离线选项/文件补全，不执行输入文件或候选，不写用户profile。</summary>
+internal static class CompletionScripts
+{
+    internal static string For(string shell) => (shell switch
+    {
+        "bash" => Bash, "zsh" => Zsh, "pwsh" => Pwsh,
+        _ => throw new ArgumentOutOfRangeException(nameof(shell)),
+    }).ReplaceLineEndings("\n");
+
+    private const string Bash = """
+        # jsoncheck bash补全；source此文件，仅注册当前会话。
+        _jsoncheck_complete() {
+            COMPREPLY=()
+            local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' after=0 artifact=0 business=0 pretty=0 get=0 jsonl=0 files=0
+            local flags='--json --quiet -q --verbose -v --no-color --pretty --sort-keys --duplicate-keys --get --expect-type --input-format --completion --man --help -h --version -V --'
+            for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
+                if (( after )); then ((files+=1)); continue; fi
+                if [[ -n "$pending" ]]; then
+                    [[ "$word" == = ]] && continue
+                    [[ "$pending" == --input-format && "$word" == jsonl ]] && jsonl=1
+                    pending=''; continue
+                fi
+                case "$word" in
+                    --) after=1 ;;
+                    --completion) artifact=1; pending=--completion ;;
+                    --completion=*|--man|--man=*) artifact=1 ;;
+                    --get) get=1; business=1; pending=--get ;;
+                    --get=*) get=1; business=1 ;;
+                    --expect-type|--input-format) business=1; pending="$word" ;;
+                    --input-format=jsonl) business=1; jsonl=1 ;;
+                    --input-format=*|--expect-type=*) business=1 ;;
+                    --pretty|--pretty=true) business=1; pretty=1 ;;
+                    --json|--json=*|--sort-keys|--duplicate-keys|--pretty=*) business=1 ;;
+                    -*) ;;
+                    *) ((files+=1)) ;;
+                esac
+            done
+            if (( ! after )); then
+                local values='' prefix='' value item flag
+                case "$pending" in
+                    --completion) values='bash zsh pwsh' ;;
+                    --expect-type) values='object array string number boolean null' ;;
+                    --input-format) values='json jsonl' ;;
+                    --get) return ;;
+                esac
+                case "$cur" in
+                    --completion=*) values='bash zsh pwsh';prefix='--completion=' ;;
+                    --expect-type=*) values='object array string number boolean null';prefix='--expect-type=' ;;
+                    --input-format=*) values='json jsonl';prefix='--input-format=' ;;
+                    --get=*) return ;;
+                esac
+                if [[ -n "$values" ]]; then
+                    value="${cur#"$prefix"}"
+                    while IFS= read -r item; do COMPREPLY+=("$prefix$item"); done < <(compgen -W "$values" -- "$value")
+                    return
+                fi
+                if (( artifact )); then COMPREPLY=( $(compgen -W '--help -h' -- "$cur") ); return; fi
+                if [[ "$cur" == -* ]]; then
+                    local -a available=()
+                    for flag in $flags; do
+                        (( get || jsonl || files > 1 )) && [[ "$flag" == --pretty ]] && continue
+                        (( ! pretty || jsonl )) && [[ "$flag" == --sort-keys ]] && continue
+                        (( pretty )) && [[ "$flag" == --get ]] && continue
+                        (( business || files )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
+                        available+=("$flag")
+                    done
+                    COMPREPLY=( $(compgen -W "${available[*]}" -- "$cur") ); return
+                fi
+            fi
+            mapfile -t COMPREPLY < <(compgen -f -- "$cur")
+        }
+        complete -o filenames -F _jsoncheck_complete jsoncheck
+        """;
+
+    private const string Zsh = """
+        # jsoncheck zsh补全；compinit后source此文件。
+        _jsoncheck() {
+            local cur="${words[CURRENT]}" word pending='' after=0 artifact=0 business=0 pretty=0 get=0 jsonl=0 files=0
+            local -a flags available
+            flags=(--json --quiet -q --verbose -v --no-color --pretty --sort-keys --duplicate-keys --get --expect-type --input-format --completion --man --help -h --version -V --)
+            for word in "${words[@]:1:$((CURRENT-2))}"; do
+                if (( after )); then ((files+=1)); continue; fi
+                if [[ -n "$pending" ]]; then
+                    [[ "$pending" == --input-format && "$word" == jsonl ]] && jsonl=1
+                    pending=''; continue
+                fi
+                case "$word" in
+                    --) after=1 ;;
+                    --completion) artifact=1; pending=--completion ;;
+                    --completion=*|--man|--man=*) artifact=1 ;;
+                    --get) get=1; business=1; pending=--get ;;
+                    --get=*) get=1; business=1 ;;
+                    --expect-type|--input-format) business=1; pending="$word" ;;
+                    --input-format=jsonl) business=1; jsonl=1 ;;
+                    --input-format=*|--expect-type=*) business=1 ;;
+                    --pretty|--pretty=true) business=1; pretty=1 ;;
+                    --json|--json=*|--sort-keys|--duplicate-keys|--pretty=*) business=1 ;;
+                    -*) ;;
+                    *) ((files+=1)) ;;
+                esac
+            done
+            if (( ! after )); then
+                case "$pending" in
+                    --completion) compadd -- bash zsh pwsh; return ;;
+                    --expect-type) compadd -- object array string number boolean null; return ;;
+                    --input-format) compadd -- json jsonl; return ;;
+                    --get) return ;;
+                esac
+                case "$cur" in
+                    --completion=*) compset -P '*='; compadd -- bash zsh pwsh; return ;;
+                    --expect-type=*) compset -P '*='; compadd -- object array string number boolean null; return ;;
+                    --input-format=*) compset -P '*='; compadd -- json jsonl; return ;;
+                    --get=*) return ;;
+                esac
+                if (( artifact )); then compadd -- --help -h; return; fi
+                if [[ "$cur" == -* ]]; then
+                    local flag
+                    for flag in $flags; do
+                        (( get || jsonl || files > 1 )) && [[ "$flag" == --pretty ]] && continue
+                        (( ! pretty || jsonl )) && [[ "$flag" == --sort-keys ]] && continue
+                        (( pretty )) && [[ "$flag" == --get ]] && continue
+                        (( business || files )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
+                        available+=("$flag")
+                    done
+                    compadd -- $available; return
+                fi
+            fi
+            _files
+        }
+        compdef _jsoncheck jsoncheck
+        """;
+
+    private const string Pwsh = """
+        # jsoncheck PowerShell补全；仅在当前会话点源，不写profile。
+        Register-ArgumentCompleter -Native -CommandName jsoncheck -ScriptBlock {
+            param($wordToComplete,$commandAst,$cursorPosition)
+            $elements=@($commandAst.CommandElements | Select-Object -Skip 1)
+            if($wordToComplete -and $elements.Count -gt 0 -and $elements[-1].Extent.EndOffset -eq $cursorPosition){$elements=@($elements|Select-Object -SkipLast 1)}
+            $tokens=@($elements|ForEach-Object{if($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]){$_.Value}else{$_.Extent.Text}})
+            $pending='';$after=$false;$artifact=$false;$business=$false;$pretty=$false;$get=$false;$jsonl=$false;$files=0
+            foreach($token in $tokens){
+                if($after){$files++;continue}
+                if($pending){if($pending -eq '--input-format' -and $token -eq 'jsonl'){$jsonl=$true};$pending='';continue}
+                switch -Wildcard ($token){
+                    '--' {$after=$true}
+                    '--completion' {$artifact=$true;$pending='--completion'}
+                    '--completion=*' {$artifact=$true}
+                    '--man' {$artifact=$true}
+                    '--man=*' {$artifact=$true}
+                    '--get' {$get=$true;$business=$true;$pending='--get'}
+                    '--get=*' {$get=$true;$business=$true}
+                    '--expect-type' {$business=$true;$pending='--expect-type'}
+                    '--expect-type=*' {$business=$true}
+                    '--input-format' {$business=$true;$pending='--input-format'}
+                    '--input-format=*' {$business=$true;$jsonl=$token -eq '--input-format=jsonl'}
+                    '--pretty' {$business=$true;$pretty=$true}
+                    '--pretty=*' {$business=$true;$pretty=$token -ne '--pretty=false'}
+                    '--json' {$business=$true}
+                    '--json=*' {$business=$true}
+                    '--sort-keys' {$business=$true}
+                    '--duplicate-keys' {$business=$true}
+                    default {if(!$token.StartsWith('-')){$files++}}
+                }
+            }
+            $flags=@('--json','--quiet','-q','--verbose','-v','--no-color','--pretty','--sort-keys','--duplicate-keys','--get','--expect-type','--input-format','--completion','--man','--help','-h','--version','-V','--')
+            $values=$null;$prefix=''
+            if(!$after){
+                switch($pending){
+                    '--completion' {$values=@('bash','zsh','pwsh')}
+                    '--expect-type' {$values=@('object','array','string','number','boolean','null')}
+                    '--input-format' {$values=@('json','jsonl')}
+                    '--get' {return}
+                }
+                if($wordToComplete -like '--completion=*'){$values=@('bash','zsh','pwsh');$prefix='--completion='}
+                elseif($wordToComplete -like '--expect-type=*'){$values=@('object','array','string','number','boolean','null');$prefix='--expect-type='}
+                elseif($wordToComplete -like '--input-format=*'){$values=@('json','jsonl');$prefix='--input-format='}
+                elseif($wordToComplete -like '--get=*'){return}
+                if($null -eq $values){
+                    if($artifact){$values=@('--help','-h')}
+                    elseif($wordToComplete.StartsWith('-')){
+                        $values=@($flags|Where-Object{
+                            !(($get -or $jsonl -or $files -gt 1) -and $_ -eq '--pretty') -and
+                            !((!$pretty -or $jsonl) -and $_ -eq '--sort-keys') -and !($pretty -and $_ -eq '--get') -and
+                            !(($business -or $files) -and $_ -in @('--completion','--man'))
+                        })
+                    }
+                }
+            }
+            if($null -ne $values){
+                foreach($value in $values){$candidate=$prefix+$value;if($candidate.StartsWith($wordToComplete,[StringComparison]::Ordinal)){
+                    [System.Management.Automation.CompletionResult]::new($candidate,$candidate,'ParameterValue',$candidate)
+                }}
+                return
+            }
+            [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete)
+        }
+        """;
+}

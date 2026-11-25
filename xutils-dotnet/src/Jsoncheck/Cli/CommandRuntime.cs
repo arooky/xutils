@@ -21,25 +21,22 @@ internal static class StdinCapture
     internal static void Capture() => Initial = Console.In;
 }
 
-/// <summary>在测试替换 <see cref="Console.Out"/> 之前记住进程最初的标准输出。</summary>
-internal static class StdoutCapture
-{
-    internal static TextWriter Initial { get; private set; } = TextWriter.Null;
-
-    [ModuleInitializer]
-    internal static void Capture() => Initial = Console.Out;
-}
-
 internal static partial class CommandRuntime
 {
     /// <summary>执行一次或多次校验并写出人类轨或 envelope/JSONL；返回进程退出码。</summary>
-    internal static int Execute(ParseResult parseResult, GlobalOptions globals, Argument<string[]> fileArgument)
+    internal static int Execute(ParseResult parseResult, GlobalOptions globals, Argument<string[]> fileArgument, string[] literalFiles)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
+            int? documentation = DocumentationMode.TryExecute(parseResult, globals, fileArgument, literalFiles);
+            if (documentation is not null) return documentation.Value;
             ctx = ctx with { InputFormat = RunContext.ReadInputFormat(parseResult, globals.InputFormat) };
-            string[] files = parseResult.GetValue(fileArgument) ?? [];
+            string[] parsedFiles = parseResult.GetValue(fileArgument) ?? [];
+            foreach (string file in parsedFiles)
+                if (file != "-" && file.StartsWith('-'))
+                    throw JsoncheckException.Usage($"unknown option '{file}'");
+            string[] files = [.. parsedFiles, .. literalFiles];
             if (files.Length == 0)
             {
                 files = ["-"];
@@ -48,14 +45,6 @@ internal static partial class CommandRuntime
             if (ContainsStdinMix(files))
             {
                 throw JsoncheckException.Usage("stdin '-' cannot be mixed with other paths");
-            }
-
-            foreach (string file in files)
-            {
-                if (file != "-" && file.StartsWith('-'))
-                {
-                    throw JsoncheckException.Usage($"unknown option '{file}'");
-                }
             }
 
             if (ctx.ExpectType is not null && !JsonChecker.IsRootTypeName(ctx.ExpectType))
@@ -227,6 +216,16 @@ internal static partial class CommandRuntime
             else
             {
                 Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+                Console.Error.WriteLine(e.Code switch
+                {
+                    "not_found" => "请检查文件路径，或用 - 从标准输入读取。",
+                    "not_a_file" => "请选择普通JSON文件；目录、管道和设备不能作为输入文件。",
+                    "permission_denied" => "请检查文件读取权限或占用情况。",
+                    "invalid_encoding" => "输入必须为UTF8；请检查来源编码后重新读取。",
+                    "invalid_path" => "请检查文件名；以减号开头的文件可放在 -- 后。",
+                    "invalid_pointer" => "JSON Pointer 应为空字符串或以 / 开头；~ 仅用 ~0 或 ~1 转义。",
+                    _ => "用 jsoncheck --help 检查用法与选项组合。",
+                });
             }
         }
         catch (StdoutWriteException)
@@ -238,71 +237,12 @@ internal static partial class CommandRuntime
         return e.ExitCode;
     }
 
-    /// <summary>
-    /// stdout 一旦写失败就停止。控制台流会吞掉断管错误，重定向到管道时改为直接写句柄，才能看见失败并退出。
-    /// 测试替换了 <see cref="Console.Out"/> 时仍走替换后的写入器。
-    /// </summary>
+    /// <summary>真实入口使用共享句柄后端；测试仍写入注入的TextWriter。失败立即停止后续记录。</summary>
     private static void WriteStdout(string text)
     {
-        try
-        {
-            if (!ReferenceEquals(Console.Out, StdoutCapture.Initial) || !Console.IsOutputRedirected)
-            {
-                Console.Out.Write(text);
-                Console.Out.Flush();
-                return;
-            }
-
-            if (!TryWriteRawStdout(Encoding.UTF8.GetBytes(text)))
-            {
-                throw new StdoutWriteException();
-            }
-        }
-        catch (Exception ex) when (ex is IOException or ObjectDisposedException)
-        {
-            throw new StdoutWriteException();
-        }
-    }
-
-    private static bool TryWriteRawStdout(byte[] bytes)
-    {
-        int offset = 0;
-        while (offset < bytes.Length)
-        {
-            byte[] rest = offset == 0 ? bytes : bytes[offset..];
-            if (OperatingSystem.IsWindows())
-            {
-                int ok = NativeProbe.WriteFile(NativeProbe.GetStdHandle(-11), rest, rest.Length, out int written, IntPtr.Zero);
-                if (ok == 0 || written <= 0)
-                {
-                    return false;
-                }
-
-                offset += written;
-                continue;
-            }
-
-            int n = NativeProbe.WriteFd(1, rest, (nuint)rest.Length);
-            if (n < 0)
-            {
-                // EINTR：信号打断，重试同一段。
-                if (Marshal.GetLastPInvokeError() == 4)
-                {
-                    continue;
-                }
-
-                return false;
-            }
-
-            if (n == 0)
-            {
-                return false;
-            }
-
-            offset += n;
-        }
-
-        return true;
+        try { Console.Out.Write(text); Console.Out.Flush(); }
+        catch (Exception error) when (error is IOException or ObjectDisposedException)
+        { throw new StdoutWriteException(); }
     }
 
     private static void WriteStdoutLine(string text) => WriteStdout(text + Environment.NewLine);
@@ -333,49 +273,97 @@ internal static partial class CommandRuntime
         Console.Error.WriteLine($"  {new string(' ', caret - 1)}^");
     }
 
-    private static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-
     private static byte[] ReadStdin()
     {
-        // 进程内测试会替换 Console.In。那种注入没有原始字节，按 Unicode 文本再编码成 UTF-8。
-        // 真实标准输入若仍用控制台编码 ReadToEnd，非法字节会被换成 U+FFFD，退出码不再是 3。
-        if (!ReferenceEquals(Console.In, StdinCapture.Initial))
-        {
-            return Encoding.UTF8.GetBytes(Console.In.ReadToEnd());
-        }
-
-        Encoding previous = Console.InputEncoding;
-        Console.InputEncoding = Utf8Strict;
+        Stream input = OpenJsonlStdin(out bool owns);
         try
         {
-            string text = Console.In.ReadToEnd();
-            return Encoding.UTF8.GetBytes(text);
+            using var bytes = new MemoryStream();
+            input.CopyTo(bytes);
+            return bytes.ToArray();
         }
-        catch (DecoderFallbackException)
-        {
-            throw JsoncheckException.InvalidEncoding("-");
-        }
-        finally
-        {
-            Console.InputEncoding = previous;
-        }
+        catch (EncoderFallbackException) { throw JsoncheckException.InvalidEncoding("-"); }
+        finally { if (owns) input.Dispose(); }
     }
 
     private static byte[] ReadFile(string path)
         => WithFileAccess(path, () =>
         {
-            // 目录位不够：FIFO / 管道的属性同样不是目录，接着 ReadAllBytes 会阻塞。
-            // 先做非阻塞类型探测，直接路径和符号链接目标都要是普通文件。
-            EnsureRegularFile(path);
-            return File.ReadAllBytes(path);
+            using FileStream input = OpenRegularFile(path);
+            using var bytes = new MemoryStream();
+            input.CopyTo(bytes);
+            return bytes.ToArray();
         });
 
     private static FileStream OpenJsonlFile(string path)
-        => WithFileAccess(path, () =>
+        => WithFileAccess(path, () => OpenRegularFile(path));
+
+    /// <summary>预探测保留原错误优先级；实际打开采用非阻塞并核定同一句柄，不信任两次打开之间的路径类型。</summary>
+    private static FileStream OpenRegularFile(string path)
+    {
+        EnsureRegularFile(path);
+        SafeFileHandle handle;
+        if (OperatingSystem.IsWindows())
         {
-            EnsureRegularFile(path);
-            return new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
-        });
+            handle = NativeProbe.CreateFileW(WindowsProbePath(path), 0x80000000, 0x1,
+                IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+            if (handle.IsInvalid)
+            {
+                int error = Marshal.GetLastPInvokeError();
+                handle.Dispose();
+                if (error == 231) throw JsoncheckException.NotAFile(path);
+                throw Win32OpenException(path, error);
+            }
+        }
+        else
+        {
+            int flags = OperatingSystem.IsMacOS() ? 0x4 | 0x1000000 : 0x800 | 0x80000;
+            int fd;
+            do { fd = NativeProbe.Open(path, flags); } while (fd < 0 && Marshal.GetLastPInvokeError() == 4);
+            if (fd < 0) ThrowErrno(path, Marshal.GetLastPInvokeError());
+            handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+        }
+
+        try
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                if (NativeProbe.GetFileType(handle) != 1) throw JsoncheckException.NotAFile(path);
+                if (!NativeProbe.GetFileInformationByHandle(handle, out NativeProbe.ByHandleFileInformation info))
+                    throw Win32OpenException(path, Marshal.GetLastPInvokeError());
+                if ((info.FileAttributes & (0x10 | 0x40)) != 0) throw JsoncheckException.NotAFile(path);
+            }
+            else
+            {
+                IntPtr buffer = Marshal.AllocHGlobal(512);
+                try
+                {
+                    if (NativeProbe.FStat(handle.DangerousGetHandle().ToInt32(), buffer) != 0)
+                        ThrowErrno(path, Marshal.GetLastPInvokeError());
+                    if ((ReadUnixMode(buffer) & 0xF000) != 0x8000) throw JsoncheckException.NotAFile(path);
+                }
+                finally { Marshal.FreeHGlobal(buffer); }
+                LockUnixReadHandle(handle);
+            }
+            return new FileStream(handle, FileAccess.Read);
+        }
+        catch { handle.Dispose(); throw; }
+    }
+
+    /// <summary>保持.NET FileShare.Read的Unix共享建议锁，仅锁冲突失败；不支持锁的文件系统不拒绝读取。</summary>
+    private static void LockUnixReadHandle(SafeFileHandle handle)
+    {
+        bool disabled = AppContext.TryGetSwitch("System.IO.DisableFileLocking", out bool setting)
+            ? setting
+            : Environment.GetEnvironmentVariable("DOTNET_SYSTEM_IO_DISABLEFILELOCKING") is string value
+                && (value == "1" || value.Equals("true", StringComparison.OrdinalIgnoreCase));
+        if (disabled) return;
+        int rc;
+        do { rc = NativeProbe.FLock(handle.DangerousGetHandle().ToInt32(), 1 | 4); }
+        while (rc < 0 && Marshal.GetLastPInvokeError() == 4);
+        if (rc < 0 && Marshal.GetLastPInvokeError() == (OperatingSystem.IsMacOS() ? 35 : 11))
+            throw new IOException("file is locked");
+    }
 
     private static T WithFileAccess<T>(string path, Func<T> read)
     {
@@ -738,19 +726,14 @@ internal static partial class CommandRuntime
     /// <summary>源生成 P/Invoke。只查询类型，不读文件内容。</summary>
     private static partial class NativeProbe
     {
-        [LibraryImport("kernel32.dll", EntryPoint = "GetStdHandle", SetLastError = true)]
-        internal static partial IntPtr GetStdHandle(int stdHandle);
+        [LibraryImport("libc", EntryPoint = "open", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
+        internal static partial int Open(string path, int flags);
 
-        [LibraryImport("kernel32.dll", EntryPoint = "WriteFile", SetLastError = true)]
-        internal static partial int WriteFile(
-            IntPtr file,
-            byte[] buffer,
-            int numberOfBytesToWrite,
-            out int numberOfBytesWritten,
-            IntPtr overlapped);
+        [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
+        internal static partial int FStat(int fd, IntPtr statBuffer);
 
-        [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
-        internal static partial int WriteFd(int fd, byte[] buffer, nuint count);
+        [LibraryImport("libc", EntryPoint = "flock", SetLastError = true)]
+        internal static partial int FLock(int fd, int operation);
 
         [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", SetLastError = true,
             StringMarshalling = StringMarshalling.Utf16)]

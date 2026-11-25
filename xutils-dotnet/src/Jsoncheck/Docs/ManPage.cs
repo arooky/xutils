@@ -1,0 +1,100 @@
+namespace Jsoncheck;
+
+/// <summary>完整手册与任务帮助分开，版本同源。</summary>
+internal static class ManPage
+{
+    internal static string Text => ($".TH JSONCHECK 1 \"2026-11-24\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    private const string Body = """
+        .SH NAME
+        jsoncheck \- 检查JSON配置和逐行记录
+        .SH SYNOPSIS
+        .B jsoncheck
+        [options] [file...]
+        .br
+        .B jsoncheck \-\-completion
+        bash|zsh|pwsh
+        .br
+        .B jsoncheck \-\-man
+        .SH DESCRIPTION
+        省略文件或单独 \- 读取标准输入；多个文件依次检查，错误后继续。
+        .br
+        以 \- 开头的文件名可放在 \-\- 后，或使用 ./\-file。
+        .br
+        只读取输入并输出结果，不写回文件。合法性检查采用RFC8259和System.Text.Json。
+        .SH OPTIONS
+        .TP
+        .B \-\-input\-format json|jsonl
+        默认json校验整份文档。jsonl按LF分记录，逐条输出并继续处理坏记录。
+        .br
+        接受CRLF和末行无LF，空流为零记录；空行非法，不按扩展名猜格式。
+        .TP
+        .B \-\-get pointer
+        按RFC6901读取节点，例如/name。空指针取整份值，~0表示~，~1表示/。
+        .br
+        路径不存在或引用的成员不唯一时校验未通过，不选取最后值。
+        .br
+        JSON仅用于单文档；JSONL可逐记录/跨文件取值。输出仍是JSON值。
+        .TP
+        .B \-\-expect\-type type
+        要求原文档根类型：object、array、string、number、boolean或null。
+        .br
+        类型断言在Pointer取值前执行，true/false都为boolean。
+        .TP
+        .B \-\-duplicate\-keys
+        显式检查全篇重复对象键，发现则校验未通过。默认允许重复键。
+        .TP
+        .B \-\-pretty
+        美化单份JSON，不修改输入；不能与get、多文件或JSONL同用。
+        .TP
+        .B \-\-sort\-keys
+        必须配合pretty。对象按解码键名Ordinal稳定排序；数组不重排。
+        .TP
+        .B \-\-json
+        输出JSON报告；多文件或JSONL每份/条一行完整报告，不包成数组。
+        .TP
+        .B \-q, \-\-quiet
+        每份/条只显示valid或invalid；资源读取失败显示error。
+        .TP
+        .B \-v, \-\-verbose
+        失败时在错误通道显示出错行摘录。
+        .TP
+        .B \-\-no\-color
+        不使用颜色；也尊重NO_COLOR和非终端输出。
+        .TP
+        .B \-\-completion bash|zsh|pwsh
+        单独生成补全脚本，不读输入、不执行候选、不写profile。
+        .TP
+        .B \-\-man
+        单独输出本手册。
+        .TP
+        .B \-h, \-\-help / \-V, \-\-version
+        查看用法或版本。
+        .SH INPUT AND LIMITS
+        重定向或文件输入严格UTF8，坏字节返回3，不用替代字符隐藏错误。
+        .br
+        JSON接受前导UTF8 BOM；JSONL每条记录拒绝BOM。禁注释和尾逗号。
+        .br
+        解析深度上限64；JSON整份读入，JSONL内存随当前记录增长。
+        .br
+        Windows真实控制台输入按Unicode读取，JSONL在EOF前逐条处理。
+        .br
+        输出终端Unicode，管道/文件无BOM UTF8，不改变宿主代码页或模式。
+        .br
+        目录、FIFO、设备及指向它们的链接不是普通输入文件；普通文件链接可用。
+        .br
+        不提供Schema、JSONC、查询语言或写回。
+        .br
+        PowerShell无候选时可能继续显示宿主文件补全；脚本不执行候选。
+        .SH EXAMPLES
+        .nf
+        jsoncheck config.json
+        jsoncheck a.json b.json
+        jsoncheck --json -
+        jsoncheck --pretty --sort-keys config.json
+        jsoncheck --get /name config.json
+        jsoncheck --input-format jsonl --get /ok events.jsonl
+        jsoncheck --completion bash > jsoncheck-completion.bash
+        jsoncheck --man > jsoncheck.1
+        .fi
+        """;
+}

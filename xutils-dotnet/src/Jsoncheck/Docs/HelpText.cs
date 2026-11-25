@@ -22,5 +22,5 @@ internal static class HelpText
         """;
 
     /// <summary>"示例 + 退出码表"附加段。</summary>
-    internal static string Extra => $"{Examples}\n\n{ExitCodeTable}";
+    internal static string Extra => $"{Examples}\n\n省略文件或单独 - 读取标准输入；- 不与文件混用，-- 后可写减号开头的文件名。\n--pretty 仅用于单份JSON，与 --get 互斥；JSONL不支持美化或排序。\n返回 0 表示全部通过，1 表示校验未通过；多文件/JSONL出错后继续处理。";
 }

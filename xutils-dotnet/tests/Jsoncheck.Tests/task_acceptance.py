@@ -1,0 +1,126 @@
+"""指定Jsoncheck AOT的当前帮助示例、恢复、严格输入和输出/文件句柄边界；仅自建数据。"""
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+p = argparse.ArgumentParser(description=__doc__)
+p.add_argument('executable', type=Path)
+p.add_argument('--fixtures', required=True, type=Path)
+p.add_argument('--report', required=True, type=Path)
+a = p.parse_args()
+exe, root = a.executable.resolve(), a.fixtures.resolve()
+root.mkdir(parents=True, exist_ok=False)
+original = '{"ok":true,"name":"中文😀","a":{"b":1}}'.encode('utf-8')
+(root / 'config.json').write_bytes(original)
+(root / 'a.json').write_text('{}', encoding='utf-8')
+(root / 'b.json').write_text('[]', encoding='utf-8')
+(root / 'bad.json').write_text('{"invalid":}', encoding='utf-8')
+(root / 'events.jsonl').write_text('{"ok":true}\n{"ok":false}\n', encoding='utf-8')
+for name in ['completion', 'man', '--pretty', '@literal']:
+    (root / name).write_text('{}', encoding='utf-8')
+rows, completed, unexpected = [], False, None
+env = {**os.environ, 'NO_COLOR': '1', 'DOTNET_SYSTEM_IO_DISABLEFILELOCKING': '0'}
+flags = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+
+def save():
+    a.report.write_text(json.dumps(dict(executable=str(exe), sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
+        completed=completed, unexpected_failure=unexpected, records=rows,
+        passed=sum(row['passed'] for row in rows), failed=sum(not row['passed'] for row in rows)),
+        ensure_ascii=False, indent=2), encoding='utf-8')
+
+def failed(kind, error, trace):
+    global unexpected
+    unexpected = dict(type=kind.__name__, reason=str(error)); save()
+    sys.__excepthook__(kind, error, trace)
+sys.excepthook = failed
+
+def call(name, args, code=0, data=b'', validate=lambda out, err: not err):
+    row = dict(name=name, args=args, expected=code, passed=False); rows.append(row)
+    r = subprocess.run([str(exe), *args], cwd=root, env=env, input=data,
+                       capture_output=True, creationflags=flags, timeout=12)
+    row.update(code=r.returncode, stdout_base64=base64.b64encode(r.stdout).decode(),
+               stderr_base64=base64.b64encode(r.stderr).decode())
+    save()
+    out, err = r.stdout.decode('utf-8', 'strict'), r.stderr.decode('utf-8', 'strict')
+    assert r.returncode == code and not r.stdout.startswith(b'\xef\xbb\xbf') and not r.stderr.startswith(b'\xef\xbb\xbf') and validate(out, err), row
+    row['passed'] = True; save()
+    return out
+
+help_text = call('根帮助', ['-h'])
+expected = ['jsoncheck config.json', 'jsoncheck a.json b.json', 'jsoncheck --json -',
+    'jsoncheck --pretty --sort-keys config.json', 'jsoncheck --get /name config.json',
+    'jsoncheck --input-format jsonl --get /ok events.jsonl',
+    'jsoncheck --completion bash > jsoncheck-completion.bash', 'jsoncheck --man > jsoncheck.1']
+assert [line.strip() for line in help_text.splitlines() if line.startswith('  jsoncheck ')][3:] == expected
+assert '查看版本' in help_text and '查看用法和示例' in help_text and 'envelope' not in help_text and '退出码:' not in help_text
+call('示例-校验文件', ['config.json'], validate=lambda out, err: out.startswith('valid\n') and not err)
+call('示例-多文件', ['a.json', 'b.json'], validate=lambda out, err: len(out.splitlines()) == 2 and not err)
+call('示例-标准输入JSON报告', ['--json', '-'], data=original, validate=lambda out, err: json.loads(out)['ok'] and not err)
+call('示例-美化排序', ['--pretty', '--sort-keys', 'config.json'], validate=lambda out, err: json.loads(out) == json.loads(original) and out.index('"a"') < out.index('"name"') < out.index('"ok"') and not err)
+call('示例-Pointer取值', ['--get', '/name', 'config.json'], validate=lambda out, err: json.loads(out) == '中文😀' and not err)
+call('示例-JSONL逐条取值', ['--input-format', 'jsonl', '--get', '/ok', 'events.jsonl'], validate=lambda out, err: out == 'true\nfalse\n' and not err)
+completion = call('示例-补全', ['--completion', 'bash'], validate=lambda out, err: out.startswith('# jsoncheck') and not err)
+(root / 'jsoncheck-completion.bash').write_text(completion, encoding='utf-8')
+manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.8.0' in out and not err)
+(root / 'jsoncheck.1').write_text(manual, encoding='utf-8')
+call('普通文件名不被工件抢占', ['completion', 'man'])
+call('显式分隔后文件逐字保留', ['--', '--pretty', '@literal'])
+call('未知选项仍用法错误', ['--not-an-option', '--', '--pretty'], 2, validate=lambda out, err: not out and bool(err))
+for args in [['--expect-type', 'true'], ['--get'], ['--unknown-option']]:
+    call('解析期JSON-' + args[0], ['--json', *args], 2,
+         validate=lambda out, err: json.loads(out)['error']['code'] == 'usage' and not err)
+for mode in ['json', 'jsonl']:
+    call('严格坏字节-' + mode, ['--json', '--input-format', mode, '-'], 3, b'\xff\n',
+         lambda out, err: json.loads(out)['error']['code'] == 'invalid_encoding' and not err)
+    call('NUL不当EOF-' + mode, ['--json', '--input-format', mode, '-'], 1, b'{}\x00\n',
+         lambda out, err: json.loads(out)['error']['code'] == 'invalid_json' and not err)
+    call('CtrlZ不当EOF-' + mode, ['--json', '--input-format', mode, '-'], 1, b'{}\x1a\n',
+         lambda out, err: json.loads(out)['error']['code'] == 'invalid_json' and not err)
+call('JSON接受BOM', ['--json', '-'], data=b'\xef\xbb\xbf{}', validate=lambda out, err: json.loads(out)['ok'] and json.loads(out)['result']['bytes'] == 2 and not err)
+call('JSONL拒绝BOM', ['--json', '--input-format', 'jsonl', '-'], 1, b'\xef\xbb\xbf{}\n', lambda out, err: json.loads(out)['error']['code'] == 'invalid_json' and not err)
+call('JSONL空流', ['--input-format', 'jsonl', '-'], validate=lambda out, err: not out and not err)
+call('坏记录后恢复', ['--json', '--input-format', 'jsonl', '-'], 3,
+     original + b'\n{bad}\n\xff\n{}\n', lambda out, err: [row['ok'] for row in map(json.loads, out.splitlines())] == [True, False, False, True] and not err)
+call('坏文件和缺文件后恢复', ['--json', 'config.json', 'bad.json', 'missing.json', 'a.json'], 4,
+     validate=lambda out, err: [row['ok'] for row in map(json.loads, out.splitlines())] == [True, False, False, True] and not err)
+for exclusive in [False, True]:
+    if os.name == 'nt':
+        import ctypes as c
+        from ctypes import wintypes as w
+        kernel = c.WinDLL('kernel32', use_last_error=True)
+        kernel.CreateFileW.argtypes = [w.LPCWSTR, w.DWORD, w.DWORD, c.c_void_p, w.DWORD, w.DWORD, w.HANDLE]
+        kernel.CreateFileW.restype = w.HANDLE
+        kernel.CloseHandle.argtypes = [w.HANDLE]
+        handle = kernel.CreateFileW(str(root / 'config.json'), 0x80000000, 0 if exclusive else 1, None, 3, 0, None)
+        assert handle != c.c_void_p(-1).value, c.get_last_error()
+        close = lambda: kernel.CloseHandle(handle)
+    else:
+        import fcntl
+        held = (root / 'config.json').open('rb')
+        fcntl.flock(held, (fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        close = held.close
+    try:
+        call('独占锁映射5' if exclusive else '共享读锁仍可读', ['--json', 'config.json'], 5 if exclusive else 0,
+             validate=lambda out, err: not err and (json.loads(out)['error']['code'] == 'permission_denied' if exclusive else json.loads(out)['ok']))
+    finally:
+        close()
+call('释放锁后可恢复读取', ['--json', 'config.json'], validate=lambda out, err: json.loads(out)['ok'] and not err)
+for name, args, channel in [('帮助断管', ['-h'], 'stdout'), ('错误通道断管', ['missing.json'], 'stderr')]:
+    child = subprocess.Popen([str(exe), *args], cwd=root, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.PIPE, creationflags=flags)
+    getattr(child, channel).close(); setattr(child, channel, None)
+    out, err = child.communicate(timeout=12)
+    out, err = out or b'', err or b''
+    rows.append(dict(name=name, code=child.returncode, stdout_base64=base64.b64encode(out).decode(),
+        stderr_base64=base64.b64encode(err).decode(), passed=child.returncode == 1 and
+        not out and ('Exception' not in err.decode('utf-8', 'strict')) and (bool(err) if channel == 'stdout' else not err)))
+    save()
+assert (root / 'config.json').read_bytes() == original
+completed = True; save()
+assert all(row['passed'] for row in rows)
+print(f'{len(rows)}项任务/输入输出边界通过')

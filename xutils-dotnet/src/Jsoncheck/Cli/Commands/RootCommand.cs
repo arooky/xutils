@@ -14,27 +14,24 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：jsoncheck [options] [file...]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
-          jsoncheck config.json          校验文件中的 JSON
-          jsoncheck --json -             从 stdin 读取并输出 envelope
-          jsoncheck --pretty config.json 只读美化打印到 stdout
-          jsoncheck --duplicate-keys dup.json  报告重复对象键
-          jsoncheck a.json b.json        逐份校验两份 JSON
-          jsoncheck good.json bad.json   一份非法则最终退出 1
-          jsoncheck --get /a/b           从 stdin 取出 /a/b（如 {"a":{"b":1}} → 1）
-          jsoncheck --expect-type object config.json  断言根类型为 object
-          jsoncheck --pretty --sort-keys config.json  按键名排序后美化打印
-          jsoncheck --input-format jsonl events.jsonl  逐条校验 JSON Lines
-          jsoncheck --input-format jsonl --get /ok -   从每条记录取出 /ok
+          jsoncheck config.json
+          jsoncheck a.json b.json
+          jsoncheck --json -
+          jsoncheck --pretty --sort-keys config.json
+          jsoncheck --get /name config.json
+          jsoncheck --input-format jsonl --get /ok events.jsonl
+          jsoncheck --completion bash > jsoncheck-completion.bash
+          jsoncheck --man > jsoncheck.1
         """;
 
     /// <summary>
     /// 构建完整装配的根命令。<paramref name="globals"/> 经 out 回传，
     /// 供入口在解析错误路径读取 --no-color。
     /// </summary>
-    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
+    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals, string[]? literalFiles = null)
     {
         var root = new System.CommandLine.RootCommand(
-            "jsoncheck — 校验 JSON 语法与基本结构（文件或 stdin，可多文件；可按 JSON Lines 逐条校验），可选根类型断言、美化打印（可按键排序）、重复键报告与 JSON Pointer 只读取出；只校验、不写回、不是 jq")
+            "检查JSON文件或标准输入，支持多文件和JSONL逐条校验。")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -43,7 +40,7 @@ internal static class RootCommand
 
         var fileArgument = new Argument<string[]>("file")
         {
-            Description = "JSON 文件路径；可多个；省略或单独 - 表示 stdin。默认整份文档；--input-format jsonl 时按行分帧",
+            Description = "JSON文件路径；省略或单独 - 读取标准输入",
             Arity = ArgumentArity.ZeroOrMore,
         };
         root.Arguments.Add(fileArgument);
@@ -55,12 +52,13 @@ internal static class RootCommand
                 root.Options.RemoveAt(i);
             }
         }
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description = "查看版本" });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Action = new JsoncheckHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Description = "查看用法和示例";
+        helpOption.Action = new JsoncheckHelpAction();
 
-        root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, fileArgument));
+        root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, fileArgument, literalFiles ?? []));
         return root;
     }
 }

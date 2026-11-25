@@ -90,6 +90,10 @@ internal static partial class CommandRuntime
             {
                 moved = frames.MoveNext();
             }
+            catch (EncoderFallbackException)
+            {
+                throw JsoncheckException.InvalidEncoding(source);
+            }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // 未读完的缓冲留在分帧器里，不会作为记录交出。
@@ -191,6 +195,6 @@ internal static partial class CommandRuntime
         }
 
         owns = true;
-        return new MemoryStream(Encoding.UTF8.GetBytes(Console.In.ReadToEnd()));
+        return new Utf8TextReaderStream(Console.In);
     }
 }

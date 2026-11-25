@@ -36,7 +36,7 @@ public partial class CliTests
         CliResult json = RunWithStdin(UnsortedDoc, "--json", "--pretty", "--sort-keys", "-");
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.7.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(SortedPretty, result.GetProperty("pretty").GetString());
@@ -184,7 +184,7 @@ public partial class CliTests
     {
         CliResult r = Run("--help");
         Assert.Contains("--sort-keys", r.StdOut);
-        Assert.Contains("--sort-keys 缺 --pretty", r.StdOut);
+        Assert.Contains("配合 --pretty 按键名排序", r.StdOut);
     }
 
     /// <summary>真实子进程：stdin 原始字节、双轨同文。输出只含 ASCII，人类轨不受控制台代码页影响。</summary>

@@ -37,6 +37,8 @@ fixtures = pathlib.Path(options.fixtures).resolve()
 fixtures.mkdir(parents=True, exist_ok=False)
 report = pathlib.Path(options.report).resolve()
 results = []
+completed = False
+unexpected_failure = None
 
 
 def write(name, data):
@@ -66,10 +68,18 @@ def save():
     report.write_text(json.dumps(dict(
         executable=str(exe), sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),
         platform='win-x64' if os.name == 'nt' else 'linux-x64',
-        cwd=str(fixtures), cases=results,
+        cwd=str(fixtures), cases=results, completed=completed, unexpected_failure=unexpected_failure,
         passed=sum(r['status'] == 'PASS' for r in results),
         failed=sum(r['status'] == 'FAIL' for r in results), skipped=0),
         ensure_ascii=False, indent=2), encoding='utf-8')
+
+
+def on_unexpected(error_type, error, trace):
+    global unexpected_failure
+    unexpected_failure = dict(type=error_type.__name__, reason=str(error))
+    save()
+    sys.__excepthook__(error_type, error, trace)
+sys.excepthook = on_unexpected
 
 
 def case(name, args, expected=0, stdin=b'', validate=lambda out, err: True, env=None,
@@ -101,7 +111,8 @@ def case(name, args, expected=0, stdin=b'', validate=lambda out, err: True, env=
         entry.update(actual=proc.returncode,
                      stdout_base64=base64.b64encode(proc.stdout).decode(),
                      stderr_base64=base64.b64encode(proc.stderr).decode())
-        entry.update(stdout_encoding=stdout_encoding, stderr_encoding='cp936' if cp936 else native_encoding)
+        entry.update(stdout_encoding=stdout_encoding, stderr_encoding='utf-8')
+        assert not proc.stdout.startswith(b'\xef\xbb\xbf') and not proc.stderr.startswith(b'\xef\xbb\xbf')
         out = proc.stdout.decode(stdout_encoding)
         err = proc.stderr.decode(entry['stderr_encoding'])
         entry.update(stdout=out, stderr=err)
@@ -127,9 +138,9 @@ def error_case(name, args, code, error, stdin=b'', record=False):
                  (envelope(out)['result'] is None)))
 
 
-help_text = case('帮助', ['--help'], stdout_encoding=native_encoding,
+help_text = case('帮助', ['--help'], stdout_encoding='utf-8',
                  validate=lambda out, err: not err and '示例:' in out)
-case('版本', ['--version'], validate=lambda out, err: not err and out.strip() == 'jsoncheck 0.7.1')
+case('版本', ['--version'], validate=lambda out, err: not err and out.strip() == 'jsoncheck 0.8.0')
 examples = [
     ['config.json'], ['--json', '-'], ['--pretty', 'config.json'],
     ['--duplicate-keys', 'dup.json'], ['a.json', 'b.json'], ['good.json', 'bad.json'],
@@ -155,8 +166,8 @@ validators = [
 for index, args in enumerate(examples):
     text = 'jsoncheck ' + ' '.join(args)
     stdin = b'{"a":{"b":1}}' if index == 6 else b'{"ok":1}\n{"ok":2}\n' if index == 10 else b'{"ok":true}'
-    case(f'帮助示例 {index+1}', args, 1 if index in (3, 5) else 0, stdin,
-         lambda out, err, i=index, text=text: text in help_text and validators[i](out, err))
+    case(f'保留功能示例 {index+1}', args, 1 if index in (3, 5) else 0, stdin,
+         lambda out, err, i=index, text=text: validators[i](out, err))
 
 unicode_value = 'العربية \U00020000'
 unicode_input = json.dumps({'a': unicode_value}, ensure_ascii=False).encode('utf-8')
@@ -324,7 +335,7 @@ def streaming(name, args, reject=False, broken=False):
             proc.stdin.close()
             proc.wait(timeout=5)
         error_output = proc.stderr.read()
-        entry.update(actual=proc.returncode, stdout=output.decode('utf-8'), stderr=error_output.decode(native_encoding))
+        entry.update(actual=proc.returncode, stdout=output.decode('utf-8'), stderr=error_output.decode('utf-8', 'strict'))
         assert proc.returncode == entry['expected']
         if broken:
             assert b'io_error' in error_output
@@ -354,6 +365,7 @@ def streaming(name, args, reject=False, broken=False):
 streaming('JSONL 首条不等 EOF', [*jsonl, '-'])
 streaming('非法组合不等 EOF', ['--input-format', 'jsonl', '--pretty', '-'], reject=True)
 streaming('stdout 破管有界退出', [*jsonl, '-'], broken=True)
+completed=True
 save()
 print(f"通过 {sum(r['status']=='PASS' for r in results)} / 失败 {sum(r['status']=='FAIL' for r in results)} / 跳过 0")
 raise SystemExit(1 if any(r['status'] != 'PASS' for r in results) else 0)

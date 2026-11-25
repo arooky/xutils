@@ -17,22 +17,24 @@ internal sealed record GlobalOptions(
     Option<string?> Get,
     Option<string> ExpectType,
     Option<bool> SortKeys,
-    Option<string> InputFormat)
+    Option<string> InputFormat,
+    Option<string?> Completion,
+    Option<bool> Man)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "机器可读输出：单文件为 envelope，多文件为 JSONL（每文件一行完整 envelope）",
+            Description = "输出JSON报告；多文件或JSONL逐条一行",
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：单文件一行 valid 或 invalid；多文件每文件一行",
+            Description = "每份文档只显示 valid 或 invalid",
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "详细模式（说明写 stderr）：校验失败时追加出错行摘录",
+            Description = "校验失败时显示出错行摘录",
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount
@@ -40,24 +42,25 @@ internal sealed record GlobalOptions(
         };
         var noColorOption = new Option<bool>("--no-color")
         {
-            Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
+            Description = "不使用颜色",
         };
         var prettyOption = new Option<bool>("--pretty")
         {
-            Description = "只读美化打印到 stdout（仅单文档，不改文件）",
+            Description = "美化打印一份JSON，不改文件",
         };
         var duplicateKeysOption = new Option<bool>("--duplicate-keys")
         {
-            Description = "报告重复对象键（未开启时不报告、不当失败）",
+            Description = "检查重复对象键；发现时校验未通过",
         };
         var getOption = new Option<string?>("--get")
         {
-            Description = "按 RFC 6901 JSON Pointer 取出节点；引用的对象成员不唯一时求值失败，不返回候选值（仅单文档，只读取、不写回）",
+            Description = "按JSON Pointer取值；JSON仅单文档，JSONL可逐条取值",
+            HelpName = "pointer",
             Arity = ArgumentArity.ExactlyOne,
         };
         var expectTypeOption = new Option<string>("--expect-type")
         {
-            Description = "断言原文档根类型：object、array、string、number、boolean 或 null（true/false 都是 boolean）",
+            Description = "要求原文档根类型：object/array/string/number/boolean/null",
             HelpName = "type",
             Arity = ArgumentArity.ExactlyOne,
             // 直接取 token 原文。不能把参数字符串 "null" 解析成未指定。
@@ -66,11 +69,11 @@ internal sealed record GlobalOptions(
         expectTypeOption.AcceptOnlyFromAmong("object", "array", "string", "number", "boolean", "null");
         var sortKeysOption = new Option<bool>("--sort-keys")
         {
-            Description = "配合 --pretty：递归按键名（Ordinal）稳定排序对象成员；数组顺序不变，只读不写回",
+            Description = "配合 --pretty 按键名排序；数组顺序不变",
         };
         var inputFormatOption = new Option<string>("--input-format")
         {
-            Description = "输入格式：json（默认，整份文档）或 jsonl（按 LF 分帧）。不按扩展名或内容猜测",
+            Description = "选择 json（默认）或 jsonl（逐行校验）",
             HelpName = "format",
             Arity = ArgumentArity.ExactlyOne,
             CustomParser = result => result.Tokens.Count == 0 ? "" : result.Tokens[0].Value,
@@ -86,9 +89,18 @@ internal sealed record GlobalOptions(
         root.Options.Add(getOption);
         root.Options.Add(expectTypeOption);
         root.Options.Add(inputFormatOption);
+        var completionOption = new Option<string?>("--completion")
+        {
+            Description = "生成shell补全脚本（单独使用）",
+            HelpName = "shell", Arity = ArgumentArity.ExactlyOne,
+        };
+        completionOption.AcceptOnlyFromAmong("bash", "zsh", "pwsh");
+        var manOption = new Option<bool>("--man") { Description = "查看完整手册（单独使用）" };
+        root.Options.Add(completionOption);
+        root.Options.Add(manOption);
 
         return new GlobalOptions(
             jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption,
-            expectTypeOption, sortKeysOption, inputFormatOption);
+            expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption);
     }
 }
