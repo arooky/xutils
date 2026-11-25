@@ -30,7 +30,7 @@ public partial class CliTests
         CliResult json = RunInCwd(tmp.Root, "--json", "--recursive", left, right);
         Assert.Equal(human.Exit, json.Exit);
         JsonElement result = Envelope(json.StdOut).GetProperty("result");
-        Assert.Equal("0.4.1", Envelope(json.StdOut).GetProperty("version").GetString());
+        Assert.Equal("0.5.0", Envelope(json.StdOut).GetProperty("version").GetString());
         string? firstEvidence = result.GetProperty("first_evidence_path").GetString();
         string? secondEvidence = result.GetProperty("second_evidence_path").GetString();
         Assert.True(Path.IsPathRooted(firstEvidence));
@@ -68,7 +68,7 @@ public partial class CliTests
         CliResult json = Run("--json", "--recursive", left, right);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("first", result.GetProperty("newer").GetString());
@@ -343,7 +343,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("invalid_path", env.GetProperty("error").GetProperty("code").GetString());
-        Assert.Contains("recursive compare requires a directory", env.GetProperty("error").GetProperty("message").GetString());
+        Assert.Contains("--recursive需要两个目录", env.GetProperty("error").GetProperty("message").GetString());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);
         string offending = leftKind == "file" ? left : right;
         Assert.Contains(offending, env.GetProperty("error").GetProperty("message").GetString());

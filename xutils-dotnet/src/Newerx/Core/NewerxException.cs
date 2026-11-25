@@ -16,17 +16,17 @@ internal sealed class NewerxException(string code, string message, int exitCode)
         => new("invalid_path", message, ExitCodes.InvalidInput);
 
     public static NewerxException RecursiveRequiresDirectory(string path)
-        => new("invalid_path", $"recursive compare requires a directory: '{path}'", ExitCodes.InvalidInput);
+        => new("invalid_path", $"--recursive需要两个目录：'{path}'", ExitCodes.InvalidInput);
 
     public static NewerxException InvalidDuration(string input)
-        => new("invalid_duration", $"invalid duration '{input}': expected forms like 500ms, 5s, 1.5s, 1m, 1m30s", ExitCodes.InvalidInput);
+        => new("invalid_duration", $"时长无效：'{input}'；可用500ms、1s、1.5s或1m30s", ExitCodes.InvalidInput);
 
     public static NewerxException NotAFile(string path)
-        => new("not_a_file", $"not a regular file or directory: '{path}'", ExitCodes.InvalidInput);
+        => new("not_a_file", $"不接受链接或重解析点：'{path}'", ExitCodes.InvalidInput);
 
     public static NewerxException NotFound(string path)
-        => new("not_found", $"path does not exist: '{path}'", ExitCodes.NotFound);
+        => new("not_found", $"路径不存在：'{path}'", ExitCodes.NotFound);
 
     public static NewerxException PermissionDenied(string path)
-        => new("permission_denied", $"permission denied: '{path}'", ExitCodes.PermissionDenied);
+        => new("permission_denied", $"无权读取路径元数据或目录项：'{path}'", ExitCodes.PermissionDenied);
 }

@@ -19,16 +19,18 @@ internal static class RootCommand
           newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
           newerx samples/fixtures/tree/src samples/fixtures/tree/docs
           newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
+          newerx --completion bash > newerx-completion.bash
+          newerx --man > newerx.1
         """;
 
     /// <summary>
     /// 构建完整装配的根命令。<paramref name="globals"/> 经 out 回传，
     /// 供入口在解析错误路径读取 --no-color。
     /// </summary>
-    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
+    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals, string[]? literalPaths = null)
     {
         var root = new System.CommandLine.RootCommand(
-            "newerx — 比较两个现有文件或目录谁更新（mtime）；目录缺省只比节点自身，--recursive 比树内最新；不是 make")
+            "比较两个路径谁更新；默认只看节点自身，加 --recursive 比较目录树。")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -37,23 +39,23 @@ internal static class RootCommand
 
         var firstArgument = new Argument<string>("first")
         {
-            Description = "第一路径（普通文件或目录）",
+            Description = "第一路径", Arity=ArgumentArity.ZeroOrOne,
         };
         var secondArgument = new Argument<string>("second")
         {
-            Description = "第二路径（普通文件或目录）",
+            Description = "第二路径", Arity=ArgumentArity.ZeroOrOne,
         };
         root.Arguments.Add(firstArgument);
         root.Arguments.Add(secondArgument);
 
         var toleranceOption = new Option<string?>("--tolerance")
         {
-            Description = "mtime 容差（如 500ms / 1s / 1.5s）；缺省 0，|Δt|≤容差视为相同",
+            Description = "把指定时间差以内视为相同，如 500ms、1s、1m30s",
             HelpName = "duration",
         };
         var recursiveOption = new Option<bool>("--recursive")
         {
-            Description = "目录对目录：有效 mtime 取根及普通后代的最新 LastWriteTimeUtc，并给出证据路径",
+            Description = "比较两棵目录树内最新节点，并列出证据路径",
             DefaultValueFactory = _ => false,
         };
         root.Options.Add(toleranceOption);
@@ -66,13 +68,14 @@ internal static class RootCommand
                 root.Options.RemoveAt(i);
             }
         }
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description="查看版本" });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Action = new NewerxHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Description="查看用法和示例";
+        helpOption.Action = new NewerxHelpAction(root);
 
         root.SetAction(parseResult => CommandRuntime.Execute(
-            parseResult, attached, firstArgument, secondArgument, toleranceOption, recursiveOption));
+            parseResult, attached, firstArgument, secondArgument, toleranceOption, recursiveOption, literalPaths ?? []));
         return root;
     }
 }

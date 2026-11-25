@@ -16,17 +16,18 @@ internal static class CommandRuntime
         Argument<string> firstArgument,
         Argument<string> secondArgument,
         Option<string?> toleranceOption,
-        Option<bool> recursiveOption)
+        Option<bool> recursiveOption,
+        string[] literalPaths)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
-            string? first = parseResult.GetValue(firstArgument);
-            string? second = parseResult.GetValue(secondArgument);
-            if (first is null || second is null)
-            {
-                throw NewerxException.Usage("expected exactly two paths");
-            }
+            int? documentation = DocumentationMode.TryExecute(parseResult, globals, firstArgument, secondArgument, toleranceOption, recursiveOption, literalPaths);
+            if (documentation is not null) return documentation.Value;
+            string[] paths = new[] {parseResult.GetValue(firstArgument), parseResult.GetValue(secondArgument)}
+                .Where(value=>value is not null).Select(value=>value!).Concat(literalPaths).ToArray();
+            if (paths.Length != 2) throw NewerxException.Usage("需要且只接受两个路径；例如 newerx source.txt build.txt。");
+            string first=paths[0], second=paths[1];
 
             string? toleranceText = parseResult.GetValue(toleranceOption);
             TimeSpan tolerance = toleranceText is null ? TimeSpan.Zero : DurationParser.Parse(toleranceText);
@@ -49,14 +50,9 @@ internal static class CommandRuntime
 
     private static void ValidatePathToken(string raw)
     {
-        if (raw is not null && raw != "-" && raw.StartsWith('-'))
-        {
-            throw NewerxException.Usage($"unknown option '{raw}'");
-        }
-
         if (string.IsNullOrWhiteSpace(raw))
         {
-            throw NewerxException.InvalidPath("path is empty");
+            throw NewerxException.InvalidPath("路径不能为空");
         }
     }
 
@@ -89,69 +85,12 @@ internal static class CommandRuntime
             secondNode.EvidencePath);
     }
 
-    /// <summary>
-    /// 先 GetAttributes 再 GetLastWriteTimeUtc。缺失文件上直接取 mtime 可能返回 1601 而不抛。
-    /// </summary>
+    /// <summary>属性与时间来自同一个元数据句柄；不读取内容，不跟最终重解析点。</summary>
     private static DateTime ReadMtimeUtc(string path)
     {
-        FileAttributes attr;
-        try
-        {
-            attr = File.GetAttributes(path);
-        }
-        catch (ArgumentException)
-        {
-            throw NewerxException.InvalidPath($"invalid path: '{path}'");
-        }
-        catch (NotSupportedException)
-        {
-            throw NewerxException.InvalidPath($"invalid path: '{path}'");
-        }
-        catch (FileNotFoundException)
-        {
-            throw NewerxException.NotFound(path);
-        }
-        catch (DirectoryNotFoundException)
-        {
-            throw NewerxException.NotFound(path);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            throw NewerxException.PermissionDenied(path);
-        }
-        catch (IOException)
-        {
-            throw NewerxException.PermissionDenied(path);
-        }
-
-        // 普通文件与普通目录都读节点自身 LastWriteTimeUtc；重解析点仍拒绝（设计文档 §2.2）。
-        bool isReparse = (attr & FileAttributes.ReparsePoint) != 0;
-        if (isReparse)
-        {
-            throw NewerxException.NotAFile(path);
-        }
-
-        try
-        {
-            DateTime mtime = File.GetLastWriteTimeUtc(path);
-            return DateTime.SpecifyKind(mtime, DateTimeKind.Utc);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            throw NewerxException.PermissionDenied(path);
-        }
-        catch (FileNotFoundException)
-        {
-            throw NewerxException.NotFound(path);
-        }
-        catch (DirectoryNotFoundException)
-        {
-            throw NewerxException.NotFound(path);
-        }
-        catch (IOException)
-        {
-            throw NewerxException.PermissionDenied(path);
-        }
+        using MetadataNode node = MetadataNode.Open(path);
+        if (node.IsLink) throw NewerxException.NotAFile(path);
+        return node.MtimeUtc;
     }
 
     private static void WriteResult(RunContext ctx, NewerReport report)

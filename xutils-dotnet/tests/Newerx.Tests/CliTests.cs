@@ -176,7 +176,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("newerx 0.4.1\n", r.StdOut);
+        Assert.Equal("newerx 0.5.0\n", r.StdOut);
     }
 
     [Theory]
@@ -195,19 +195,17 @@ public partial class CliTests
     }
 
     [Fact]
-    public void Help_ContainsExitCodeTable()
+    public void Help_ExplainsBusinessResult_LeavesFullErrorTableInManual()
     {
-        CliResult r = Run("--help");
-        Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("退出码:", r.StdOut);
-        Assert.Contains("0    第一参数 mtime 超出容差且新于第二", r.StdOut);
-        Assert.Contains("1    第一参数更旧，或两路径 mtime 相同 / 落入容差", r.StdOut);
-        Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("3    输入无效（空路径 / 非普通文件或目录 / 重解析点 / 非法 duration / --recursive 不是两个目录）", r.StdOut);
-        Assert.Contains("4    资源不存在", r.StdOut);
+        CliResult r=Run("-h");
+        Assert.Equal(0,r.Exit);
+        Assert.Contains("严格更新返回0",r.StdOut);
+        Assert.Contains("返回1",r.StdOut);
+        Assert.DoesNotContain("退出码:",r.StdOut);
+        Assert.DoesNotContain("envelope",r.StdOut);
+        Assert.Contains("权限",Run("--man").StdOut);
     }
 
-    /// <summary>示例即契约：newerx samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp</summary>
     [Fact]
     public void Example_SameMainCpp_IsEqualExit1()
     {
@@ -233,7 +231,7 @@ public partial class CliTests
         Assert.True(r.Exit is ExitCodes.Ok or ExitCodes.ResultNo);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("newerx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
         Assert.Equal("newerx", env.GetProperty("command").GetString());
         JsonElement result = env.GetProperty("result");
         string? newer = result.GetProperty("newer").GetString();
@@ -381,7 +379,7 @@ public partial class CliTests
         string missing = Path.Combine(tmp.Root, "no-such-newerx-file.txt");
         CliResult r = Run(first, missing);
         Assert.Equal(ExitCodes.NotFound, r.Exit);
-        Assert.Contains("does not exist", r.StdErr);
+        Assert.Contains("路径不存在", r.StdErr);
     }
 
     [Fact]
@@ -455,7 +453,7 @@ public partial class CliTests
         string first = tmp.Write("first.txt");
         CliResult r = Run(first, "   ");
         Assert.Equal(ExitCodes.InvalidInput, r.Exit);
-        Assert.Contains("path is empty", r.StdErr);
+        Assert.Contains("路径不能为空", r.StdErr);
     }
 
     [Fact]
@@ -528,7 +526,7 @@ public partial class CliTests
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("equal", env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("equal", env.GetProperty("result").GetProperty("newer").GetString());
-        Assert.Equal("0.4.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.0", env.GetProperty("version").GetString());
     }
 
     [Fact]

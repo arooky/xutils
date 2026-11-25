@@ -1,18 +1,33 @@
-# newerx — 两个现有文件或目录谁更新（mtime）
+# newerx — 比较两个路径谁更新
 
-> 状态：v0.4.1 定稿 · 技术栈：C#/.NET · 版本目标：0.4.1 · 日期：2026-09-18 · 修订：2026-11-23
-> 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 分期依据：v0.1 已发布两文件 mtime 比较（第一严格更新=0，否则=1）。v0.2 已发布 `--tolerance`。v0.3 已发布目录节点自身 mtime。v0.3.1 已发布超大 `--tolerance` 收成 `invalid_duration`。v0.4 只做 **显式 `--recursive`：比较两棵目录树谁包含更新节点**。缺省仍只比节点自身。不做 glob 多源、make、`--stale`、内容 diff、最近文件列表。
-> 落地路径：`xutils-dotnet/src/Newerx` + `tests/Newerx.Tests`。`release-dotnet.yml` 的 `newerx-v*` 已覆盖。
+> 版本：0.5.0 · 技术栈：C#/.NET 10 · 状态与验收证据见工作流记录
+
+## 本版任务与边界
+
+比较源文件与产物的修改时间，或加 `--recursive` 比较两棵目录树内最新节点。默认只看两个节点自身，第一路径严格更新返回0，否则返回1（第二更新、相同或落在容差内）。不读内容、不消费stdin、不写文件、不加文件锁，不承诺整树快照。单独 `-` 是字面路径。
+
+命令为 `newerx [options] <first> <second>`；原 `--tolerance <duration>` 文法、`--recursive`、`--json`、`-q/--quiet`、`-v/--verbose`、`--no-color` 保留。新增独立 `--completion <bash|zsh|powershell>` 和 `--man`，不抢普通路径名 man/completion；工件不得与比较输入或比较选项混用。h/V描述中文，根帮助只有任务、短选项表与可运行示例。完整退出码和JSON字段留在手册/下方契约。
+
+元数据读取要在同一个打开句柄上读取属性和UTC时间；最终链接/重解析点拒绝3，递归后代链接跳过。Windows只申请属性读取（枚举目录另需列目录权限），共享读/写/删除，不申请排他锁；Windows仍可能因系统的活动后代句柄约束暂时拒绝目录改名，扫描异常沿既有permission_denied/5整次失败，不承诺并发改名一定成功。Linux O_PATH只获取元数据，不读取FIFO/socket/设备内容，也不要求文件内容读权限。现有特殊节点只读mtime能力保留，不把原“普通”一词解读为删除FIFO回归。目录后代按已持有父目录句柄解析单段名称，防止原路径在枚举后被替换成外部链接；实际Win/Linux验证，其他平台保持原路径实现并披露未做竞态实跑。根/后代消失4、无权限5，任一扫描失败result=null不得宣布赢家。根优先与同时间相对路径Ordinal选证据规则不变。
+
+输入参数保留System.CommandLine响应文件文法和单次读取。已实证其默认读文件器内部递归会对循环引用栈溢出，因此改为BCL逐行读取并调用官方公开CommandLineParser.SplitCommandLine；保留逐行Trim、整行#注释、引号、BOM识别、相对进程cwd的嵌套路径和合法文件链接。显式栈与活动规范化路径检测循环，失败usage/2，每个规范化路径文本只读一次；按同一读取句柄核定普通文件，FIFO/socket不作为响应参数文件。比较路径的特殊节点metadata能力不受此限制。响应文件读取原文本属于配置读取，不是比较文件内容。实现依据[官方默认读文件器与公开分词调用](https://source.dot.net/System.CommandLine/Parsing/StringExtensions.cs.html)，只替换递归展开及资源读取，不自造引号文法。物理 `--` 后两个路径按argv原样归属，不按文本值去重。Main传入的用户argv与显式根标识分开交给解析器，第一路径名为newerx或其绝对路径时仍是输入，不被吞作根命令；同名路径及响应文件内同名路径均实际回归。非法布尔或无值选项附加文本不得落成路径；自由字符串 `--tolerance -1s` 仍是非法时长3。解析期JSON错误用usage/2，工件混合错误写stderr/2。
+
+输出最外层独占共享StandardStreams，仅处理本工具stdout/stderr；Windows真实控制台Unicode，管道/文件无BOM UTF8，各流独立，不改宿主代码页/模式，不配置输入。输出失败返回1，尽量在可用stderr给简洁诊断，不暴露运行时栈。
+
+双平台完整.NET Release/AOT及原脚本、原smoke-Build、全部示例、两任务、容差/错误恢复/响应文件/减号输入/不读stdin、真实WindowsCP936/65001双流与混合重定向、Unicode精确字节、资源原子切换、三shell实际消费与man为交付门禁。AOT必须零IL警告，原失败保留，不用管道假称真屏幕。
+
+参考：[.NET按句柄mtime](https://learn.microsoft.com/dotnet/api/system.io.file.getlastwritetimeutc)、[Linux O_PATH/openat](https://man7.org/linux/man-pages/man2/open.2.html)、[Windows相对RootDirectory](https://learn.microsoft.com/windows/win32/api/ntdef/ns-ntdef-_object_attributes)、[NtOpenFile](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntopenfile)、[按句柄枚举](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex)、[FILE_FULL_DIR_INFO](https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_full_dir_info)。
+
+## 验收证据与平台限制
 
 ## 1. 一句话定位
 
-newerx 比较**两个现有普通文件或目录**的最后写入时间（mtime），用退出码表达「第一参数是否严格更新」；**只读检查器，不是 make、不是 glob 多源、不是 `--stale` 依赖图**。缺省时目录只比该目录**节点自身**的 mtime。`--recursive` 时两侧都必须是非重解析点目录，有效 mtime 取根及普通后代的最新 `LastWriteTimeUtc`，并给出证据路径。v0.2 起可用 `--tolerance` 把文件系统时间抖动当成相同。
+newerx 比较**两个现有可读取元数据的非链接文件系统节点**的最后写入时间（mtime），用退出码表达「第一参数是否严格更新」；**只读检查器，不是 make、不是 glob 多源、不是 `--stale` 依赖图**。缺省时目录只比该目录**节点自身**的 mtime。`--recursive` 时两侧都必须是非重解析点目录，有效 mtime 取根及非链接后代节点的最新 `LastWriteTimeUtc`，并给出证据路径。v0.2 起可用 `--tolerance` 把文件系统时间抖动当成相同。
 
 核心边界（防止功能膨胀）：
 
 - 只比两个已存在路径的 `LastWriteTimeUtc`；不读内容、不统计体积、不找空。
-- 缺省不递归子项。`--recursive` 只读根与普通后代的属性和目录项，不打开文件内容，不跟随重解析点。
+- 缺省不递归子项。`--recursive` 只读根与非链接后代节点的属性和目录项，不打开文件内容，不跟随重解析点。
 - 恰好两个路径参数；不做多源、不做规则引擎。
 - 文件系统时间是 I/O，不是纯函数；测试用临时文件/目录实建并 `SetLastWriteTimeUtc`，禁止把 mtime 当成纯计算。
 
@@ -23,7 +38,7 @@ newerx 比较**两个现有普通文件或目录**的最后写入时间（mtime�
 | 动作 | 比较两个文件或目录谁更新 | 列出零字节文件与空目录 |
 | 读什么 | 缺省只读节点 mtime；`--recursive` 只读后代属性与目录项（不打开内容） | 只看 `Size()` / 目录项 |
 | 退出码语义 | 检查类：第一参数严格更新=0，否则=1 | 列出类：扫描完成=0（无论有无空项） |
-| 输入 | 恰好两个普通文件或目录；`--recursive` 时必须是两个非重解析点目录 | 零或多个路径（默认 `.`） |
+| 输入 | 恰好两个可读取元数据的非链接文件系统节点；`--recursive` 时必须是两个非重解析点目录 | 零或多个路径（默认 `.`） |
 
 脚本里「源文件是否比产物新」或「这个目录节点是否比那个新」用 newerx；要问「哪棵目录树里有更新的普通节点」时加 `--recursive`。「这里有哪些空文件/空目录」用 emptyx。递归列出树里最近变化的文件是 recentx，不是 newerx。
 
@@ -49,8 +64,8 @@ newerx [options] <first> <second>
 
 | 位置参数 | 约束 |
 |----------|------|
-| `<first>` | 必需；第一路径（普通文件或目录） |
-| `<second>` | 必需；第二路径（普通文件或目录） |
+| `<first>` | 必需；第一路径（可读取元数据的非链接文件系统节点） |
+| `<second>` | 必需；第二路径（可读取元数据的非链接文件系统节点） |
 | 空字符串 / 仅空白 | 输入无效（退出码 **3**），不发起比较 |
 
 ### 2.0 版本分期
@@ -59,9 +74,9 @@ newerx [options] <first> <second>
 |------|------|------|
 | v0.1（已发布） | 恰好两个普通文件的 mtime 比较；双轨输出；第一严格更新=0，否则=1（含相同） | 最小可用集；已实现、合入 master 并以 `newerx-v0.1.0` 打标签发布 |
 | v0.2（已发布） | `--tolerance <duration>`：`\|t1-t2\| ≤ tolerance` 视为相同（仍退出 1） | 已实现并以 `newerx-v0.2.0` 打标签；不传 `--tolerance` 时比较行为与 v0.1 相同 |
-| v0.3（已发布） | 两个参数都可以是普通文件或目录；目录只比该目录节点自身的 `LastWriteTimeUtc`，不递归子项 | 已实现并以 `newerx-v0.3.0` 打标签；保留 `--tolerance`；当时 envelope `version` 为 `0.3.0`，不新增 result 字段 |
+| v0.3（已发布） | 两个参数都可以是可读取元数据的非链接文件系统节点；目录只比该目录节点自身的 `LastWriteTimeUtc`，不递归子项 | 已实现并以 `newerx-v0.3.0` 打标签；保留 `--tolerance`；当时 envelope `version` 为 `0.3.0`，不新增 result 字段 |
 | v0.3.1（已发布） | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--tolerance` 视为非法时长（`invalid_duration` / 退出码 3） | 已实现并以 `newerx-v0.3.1` 打标签；不覆盖 `newerx-v0.3.0` |
-| **v0.4.0（已发布）** | 显式 `--recursive`：两侧都是非重解析点目录时，有效 mtime 为根及普通后代 `LastWriteTimeUtc` 的最大值，并输出证据路径 | 缺省仍只比节点自身；不跟随重解析点；扫描失败不宣布赢家；envelope 与 `-V` 为 `0.4.0`；不覆盖 `newerx-v0.3.1` |
+| **v0.4.0（已发布）** | 显式 `--recursive`：两侧都是非重解析点目录时，有效 mtime 为根及非链接后代节点 `LastWriteTimeUtc` 的最大值，并输出证据路径 | 缺省仍只比节点自身；不跟随重解析点；扫描失败不宣布赢家；envelope 与 `-V` 为 `0.4.0`；不覆盖 `newerx-v0.3.1` |
 
 v0.3 兼容说明：两个参数仍是普通文件、且不传 `--tolerance` 时，比较规则、人类轨字段、`-q` 一行、JSON `result` 字段集合与 v0.2 相同（v0.3.0 的 envelope `version` 为 `0.3.0`）。目录不再触发 `not_a_file`。v0.3.1 兼容：命令面、退出码与 `result` 字段与 v0.3.0 相同，仅 envelope `version` 为 `0.3.1`。
 
@@ -76,7 +91,7 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 | `-v, --verbose` | 详细模式：人类轨在摘要后追加 `first_ticks` / `second_ticks`（UTC ticks）。`--recursive` 时 ticks 属于有效 mtime |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `--tolerance <duration>` | mtime 容差（§2.1.1）；缺省不传等于 0；比较的是节点 mtime 或有效 mtime |
-| `--recursive` | 目录对目录：有效 mtime 取根及普通后代的最新 `LastWriteTimeUtc`，并给出证据路径（§2.1.2） |
+| `--recursive` | 目录对目录：有效 mtime 取根及非链接后代节点的最新 `LastWriteTimeUtc`，并给出证据路径（§2.1.2） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `newerx 0.4.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
@@ -130,7 +145,7 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 - 只读属性和目录项，不打开、不读取文件内容。隐藏项与系统项参与（它们仍是普通文件或普通目录）。
 - 不跟随符号链接、junction 或其他重解析点。嵌套重解析点自身及其子树都不参与，因此指向祖先的链接不会形成循环。
 - 用有界显式栈做遍历，深度不受调用栈限制。栈只压入普通目录，上界就是这棵树里的普通目录数。
-- 任一根或普通后代的属性读取失败，或普通目录枚举权限失败：整次比较 `permission_denied` / **5**，`result=null`。
+- 任一根或非链接后代节点的属性读取失败，或普通目录枚举权限失败：整次比较 `permission_denied` / **5**，`result=null`。
 - 扫描中路径消失：`not_found` / **4**，`result=null`。
 - 不得用部分扫描结果宣布赢家。
 - 观察到的是遍历当时的 mtime，不承诺整树快照。不加锁、不重试、不设取消协议、不算内容哈希。
@@ -139,7 +154,7 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 
 ### 2.2 参数与行为
 
-#### `<first> <second>` — 待比较的两个普通文件或目录
+#### `<first> <second>` — 待比较的两个可读取元数据的非链接文件系统节点
 
 必须恰好两个路径参数。比较的是 **UTC 最后写入时间**，不是内容、不是 atime/ctime。缺省时目录只读该目录节点自身的 mtime，不递归子项、不取子树最新。允许文件 vs 文件、目录 vs 目录、文件 vs 目录。`--recursive` 的额外约束见 §2.1.2。
 
@@ -153,8 +168,8 @@ newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
 
 输入来源：
 
-- 两个参数都必须是普通文件或普通目录（无重解析点）；Windows 上路径同时接受 `/` 与 `\`
-- 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实文件名以 `-` 开头时请写 `./-file`
+- 两个参数必须是可读取元数据的非链接文件系统节点；Windows 上路径同时接受 `/` 与 `\`
+- 以 `-` 开头且不是单独 `-` 的参数视为未知 flag；真实文件名以 `-` 开头时请写 `./-file`，或置于物理 `--` 之后
 - 单独 `-` 按字面路径处理（通常不存在 → 退出码 4）；**不**把 `-` 当作 stdin
 - 缺少参数、多余参数 → 退出码 **2**
 - 空路径字符串 → 退出码 **3**
@@ -201,7 +216,7 @@ second_ticks <int64>
 
 失败场景：
 
-- 缺参数 / 多余位置参数 / 未知 flag / `--tolerance` 缺参数 → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
+- 缺参数 / 多余位置参数 / 未知 flag / `--tolerance` 缺参数 → 退出码 **2**（解析期，人类轨写 stderr；`--json` 解析错误返回 usage envelope）
 - 空路径 → `error.code="invalid_path"`，退出码 **3**
 - `--recursive` 时任一侧不是目录（文件与目录混用或两个文件）→ `error.code="invalid_path"`，退出码 **3**
 - 非法 duration → `error.code="invalid_duration"`，退出码 **3**
@@ -274,16 +289,16 @@ newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 / 结果为是 | 第一参数 mtime 超出容差且新于第二 |
-| 1 | 一般性失败 / 结果为否 | 第一参数更旧，或两路径 mtime 相同 / 落入容差 |
+| 0 | 成功 / 结果为是 | 第一参数 mtime 超出容差且新于第二；帮助、版本、man、completion 成功 |
+| 1 | 一般性失败 / 结果为否 | 第一参数更旧，或两路径 mtime 相同 / 落入容差；标准输出或错误输出写入失败 |
 | 2 | 用法错误 | 未知 flag、缺少或多余路径参数、`--tolerance` 缺参数 |
-| 3 | 输入无效 | 空路径、非法路径、非普通文件或目录（重解析点）、非法 duration、`--recursive` 时任一侧不是目录 |
+| 3 | 输入无效 | 空路径、非法路径、链接或重解析点、非法 duration、`--recursive` 时任一侧不是目录 |
 | 4 | 资源不存在 | 第一或第二路径不存在；递归扫描中路径消失 |
 | 5 | 权限不足 | 无权读取属性 / mtime；递归扫描中无权读取后代属性或枚举目录 |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | 预留（本版无超时控制，不会出现） |
 
-v0.4 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 预留不出现。缺省仍禁止「文件 vs 不存在」走比较：不存在 → **4**，不是 1。递归扫描失败同样不走 0/1。
+本版实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 预留不出现。缺省仍禁止「文件 vs 不存在」走比较：不存在 → **4**，不是 1。递归扫描失败同样不走 0/1。
 
 ## 4. JSON 输出
 
@@ -294,7 +309,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 
 ```json
 {
   "tool": "newerx",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -313,7 +328,7 @@ v0.4 实际可能出现的退出码：**0、1、2、3、4、5**。退出码 124 
 ```json
 {
   "tool": "newerx",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -335,7 +350,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -357,7 +372,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -421,7 +436,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 - ❌ 不做空文件/空目录检查（那是 emptyx）
 - ❌ 不做行统计（那是 linex）、不做内容 diff（那是 diffline）、不做体积（那是 sizex）、不做树内最近变化列表（那是 recentx）
 - ❌ 不做从 stdin 读路径对或 `-` 表示 stdin
-- ❌ 不做 man / completion（本版不交付）
+- man 与 Bash/Zsh/PowerShell completion 按本版命令面交付。
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`
 
 ## 7. 依赖评估
@@ -457,7 +472,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `newerx.exe` |
 | `linux-x64` / `osx-arm64` | `newerx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.4.1`。不覆盖 `newerx-v0.3.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。不覆盖 `newerx-v0.3.1`。
 
 ## 9. 实现与测试要点
 
@@ -470,11 +485,11 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测：深层文件最新、根目录最新、空目录、空目录对非空目录、first/second/equal；容差内 equal 与容差外 first/second；缺省目录节点旧契约不变且 JSON 无证据键；同 mtime 根优先；相对路径 Ordinal 并列，且创建顺序与字典序相反（`/` 与 `\` 归一后 `a/b` 先于 `a0`）；`--recursive` 对 file/file、file/dir、dir/file 退出 3；嵌套 symlink/junction 不跟随、指向祖先不循环、显式链接根 `not_a_file`；无法创建链接时按平台跳过并写明原因；不可读子目录、扫描中消失、特殊文件不打开内容（权限与链接只碰自建临时目录）；深树显式栈；Windows `/` 与 `\`；JSON 证据路径、人类轨、quiet、verbose
 - 交叉点（最小）：见 §7.2
 
-## 10. v0.4 范围冻结
+## 10. 历史版本范围记录
 
-本版只交付 §2.0 的 v0.4.0 行（显式递归比较两棵目录树的有效最新 mtime 与证据路径）。make、glob 多源、`--stale`、内容 diff、最近文件列表、跟随重解析点、整树快照、atime/ctime 不得以“顺便”名义进入本版。
+v0.4 历史范围只交付 §2.0 的 v0.4.0 行（显式递归比较两棵目录树的有效最新 mtime 与证据路径）。make、glob 多源、`--stale`、内容 diff、最近文件列表、跟随重解析点、整树快照、atime/ctime 不得以“顺便”名义进入本版。
 
-### v0.4.1 当前交付目标
+### v0.4.1 历史交付目标
 
 - `--recursive` 为唯一新 flag。无新退出码、无新 error.code、不新增包、不改 AOT 模板、不改 `NewerCompare` 与 `DurationParser`。
 - csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.4.1`。`-V/--version` 输出 `newerx 0.4.1`。

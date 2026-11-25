@@ -26,16 +26,9 @@ internal static class TreeMtime
     /// </summary>
     internal static void EnsureRecursiveRoot(string path)
     {
-        FileAttributes attr = ReadAttributes(path);
-        if (IsReparse(attr))
-        {
-            throw NewerxException.NotAFile(path);
-        }
-
-        if (!IsDirectory(attr))
-        {
-            throw NewerxException.RecursiveRequiresDirectory(path);
-        }
+        using MetadataNode node = MetadataNode.Open(path);
+        if (node.IsLink) throw NewerxException.NotAFile(path);
+        if (!node.IsDirectory) throw NewerxException.RecursiveRequiresDirectory(path);
     }
 
     /// <summary>扫描一棵目录树。调用方应先对两侧 <see cref="EnsureRecursiveRoot"/>，以便非法组合在遍历前失败。</summary>
@@ -86,146 +79,48 @@ internal static class TreeMtime
         return new EffectiveMtime(bestTime, bestPath);
     }
 
-    private readonly record struct DirFrame(string FullPath, string RelativePath);
+    private sealed class DirFrame(MetadataNode node, string relative) : IDisposable
+    {
+        internal MetadataNode Node { get; } = node;
+        internal string Relative { get; } = relative;
+        internal List<string> Names { get; } = node.Names();
+        internal int Index { get; set; }
+        public void Dispose() => Node.Dispose();
+    }
 
     private static EffectiveMtime ReadEffectiveCore(string path)
     {
-        EnsureRecursiveRoot(path);
         string rootFull = Path.GetFullPath(path);
-        DateTime rootMtime = ReadMtimeUtc(path);
+        BeforeEnumerate?.Invoke(rootFull);
+        using MetadataNode root = MetadataNode.Open(rootFull, enumerate: true);
+        if (root.IsLink) throw NewerxException.NotAFile(path);
+        if (!root.IsDirectory) throw NewerxException.RecursiveRequiresDirectory(path);
         var descendants = new List<ObservedNode>();
         var stack = new Stack<DirFrame>();
-        stack.Push(new DirFrame(rootFull, ""));
-
-        while (stack.Count > 0)
+        stack.Push(new DirFrame(root, ""));
+        try
         {
-            DirFrame frame = stack.Pop();
-            BeforeEnumerate?.Invoke(frame.FullPath);
-            foreach (string child in EnumerateChildren(frame.FullPath))
+            while (stack.Count > 0)
             {
-                BeforeReadEntry?.Invoke(child);
-                FileAttributes attr = ReadAttributes(child);
-                if (IsReparse(attr))
-                {
-                    continue;
-                }
-
-                string name = Path.GetFileName(child);
-                string relative = frame.RelativePath.Length == 0 ? name : frame.RelativePath + "/" + name;
-                DateTime mtime = ReadMtimeUtc(child);
-                string full = Path.GetFullPath(child);
-                descendants.Add(new ObservedNode(mtime, full, relative));
-                if (IsDirectory(attr))
-                {
-                    stack.Push(new DirFrame(full, relative));
-                }
+                DirFrame frame = stack.Peek();
+                if (frame.Index == frame.Names.Count) { stack.Pop().Dispose(); continue; }
+                string name = frame.Names[frame.Index++];
+                string full = Path.Combine(frame.Node.FullPath, name);
+                BeforeReadEntry?.Invoke(full);
+                using MetadataNode child = MetadataNode.Open(full, parent: frame.Node, name: name);
+                if (child.IsLink) continue;
+                string relative = frame.Relative.Length == 0 ? name : frame.Relative + "/" + name;
+                descendants.Add(new ObservedNode(child.MtimeUtc, full, relative));
+                if (!child.IsDirectory) continue;
+                BeforeEnumerate?.Invoke(full);
+                MetadataNode directory = MetadataNode.Open(full, enumerate: true, parent: frame.Node, name: name);
+                if (directory.IsLink) { directory.Dispose(); continue; }
+                if (!directory.IsDirectory) { directory.Dispose(); throw NewerxException.RecursiveRequiresDirectory(full); }
+                try { stack.Push(new DirFrame(directory, relative)); }
+                catch { directory.Dispose(); throw; }
             }
         }
-
-        return SelectEvidence(rootMtime, rootFull, descendants);
-    }
-
-    private static List<string> EnumerateChildren(string dir)
-    {
-        try
-        {
-            return Directory.EnumerateFileSystemEntries(dir).ToList();
-        }
-        catch (UnauthorizedAccessException)
-        {
-            throw NewerxException.PermissionDenied(dir);
-        }
-        catch (FileNotFoundException)
-        {
-            throw NewerxException.NotFound(dir);
-        }
-        catch (DirectoryNotFoundException)
-        {
-            throw NewerxException.NotFound(dir);
-        }
-        catch (IOException ex) when (IsNotFound(ex))
-        {
-            throw NewerxException.NotFound(dir);
-        }
-        catch (IOException)
-        {
-            throw NewerxException.PermissionDenied(dir);
-        }
-    }
-
-    private static FileAttributes ReadAttributes(string path)
-    {
-        try
-        {
-            return File.GetAttributes(path);
-        }
-        catch (ArgumentException)
-        {
-            throw NewerxException.InvalidPath($"invalid path: '{path}'");
-        }
-        catch (NotSupportedException)
-        {
-            throw NewerxException.InvalidPath($"invalid path: '{path}'");
-        }
-        catch (FileNotFoundException)
-        {
-            throw NewerxException.NotFound(path);
-        }
-        catch (DirectoryNotFoundException)
-        {
-            throw NewerxException.NotFound(path);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            throw NewerxException.PermissionDenied(path);
-        }
-        catch (IOException ex) when (IsNotFound(ex))
-        {
-            throw NewerxException.NotFound(path);
-        }
-        catch (IOException)
-        {
-            throw NewerxException.PermissionDenied(path);
-        }
-    }
-
-    private static DateTime ReadMtimeUtc(string path)
-    {
-        try
-        {
-            return DateTime.SpecifyKind(File.GetLastWriteTimeUtc(path), DateTimeKind.Utc);
-        }
-        catch (UnauthorizedAccessException)
-        {
-            throw NewerxException.PermissionDenied(path);
-        }
-        catch (FileNotFoundException)
-        {
-            throw NewerxException.NotFound(path);
-        }
-        catch (DirectoryNotFoundException)
-        {
-            throw NewerxException.NotFound(path);
-        }
-        catch (IOException ex) when (IsNotFound(ex))
-        {
-            throw NewerxException.NotFound(path);
-        }
-        catch (IOException)
-        {
-            throw NewerxException.PermissionDenied(path);
-        }
-    }
-
-    private static bool IsReparse(FileAttributes attr) => (attr & FileAttributes.ReparsePoint) != 0;
-
-    private static bool IsDirectory(FileAttributes attr) => (attr & FileAttributes.Directory) != 0;
-
-    private static bool IsNotFound(IOException ex)
-    {
-        const int ErrorFileNotFound = 2;
-        const int ErrorPathNotFound = 3;
-        int code = ex.HResult & 0xFFFF;
-        return code is ErrorFileNotFound or ErrorPathNotFound;
+        finally { while (stack.Count > 0) stack.Pop().Dispose(); }
+        return SelectEvidence(root.MtimeUtc, rootFull, descendants);
     }
 }

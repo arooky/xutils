@@ -15,13 +15,22 @@ internal sealed class VersionAction : SynchronousCommandLineAction
     }
 }
 
-/// <summary>--help 动作：默认帮助后追加示例与退出码表（conventions §1.3：示例即契约）。</summary>
-internal sealed class NewerxHelpAction(HelpAction inner) : SynchronousCommandLineAction
+/// <summary>按真实任务呈现一份简短选项表；完整错误/字段说明放手册。</summary>
+internal sealed class NewerxHelpAction(System.CommandLine.RootCommand root) : SynchronousCommandLineAction
 {
-    public override int Invoke(ParseResult parseResult)
-    {
-        inner.Invoke(parseResult);
-        Console.WriteLine(HelpText.Extra);
-        return ExitCodes.Ok;
-    }
+ public override int Invoke(ParseResult parseResult)
+ {
+  Console.WriteLine(root.Description);Console.WriteLine("\n用法:");
+  Console.WriteLine("  newerx [options] <first> <second>\n  newerx --completion <bash|zsh|pwsh>\n  newerx --man");
+  Console.WriteLine("\n选项:");
+  var rows=root.Options.Where(option=>!option.Hidden).Select(option=>
+  {
+   string label=string.Join(", ",option.Aliases.Prepend(option.Name).OrderBy(name=>name.StartsWith("--",StringComparison.Ordinal)?1:0).ThenBy(name=>name,StringComparer.Ordinal));
+   if(option.Arity.MaximumNumberOfValues>0&&option is not Option<bool>)label+=$" <{option.HelpName??"value"}>";
+   return(Label:label,option.Description);
+  }).ToArray();
+  int width=rows.Max(row=>row.Label.Length);
+  foreach(var row in rows)Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
+  Console.WriteLine("\n"+HelpText.Extra);return ExitCodes.Ok;
+ }
 }

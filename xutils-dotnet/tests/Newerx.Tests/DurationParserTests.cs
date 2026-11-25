@@ -55,7 +55,7 @@ public class DurationParserTests
     public void Parse_InvalidDurationMessage_ListsExpectedForms()
     {
         NewerxException e = Assert.Throws<NewerxException>(() => DurationParser.Parse("5x"));
-        Assert.Contains("invalid duration '5x'", e.Message);
+        Assert.Contains("时长无效：'5x'", e.Message);
         Assert.Contains("500ms", e.Message);
         Assert.Contains("1m30s", e.Message);
     }
