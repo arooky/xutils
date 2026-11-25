@@ -52,7 +52,7 @@ func FormatResult(report *core.LookupReport, quiet bool) string {
 	if report == nil {
 		return ""
 	}
-	if report.Attempts != nil {
+	if report.HasAttempts() {
 		return formatRepeat(report, quiet)
 	}
 	if report.Match != nil {

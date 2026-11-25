@@ -3448,12 +3448,12 @@ if ($needDnsx) {
     Invoke-Case -Name '--version 输出' -Exe $Dnsx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'dnsx 0.11.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'dnsx 0.12.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Dnsx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'dnsx localhost' -and $r.StdOut -match '--type MX' -and $r.StdOut -match '--server 127.0.0.1' -and $r.StdOut -match '--compare-system' -and $r.StdOut -match '--cname' -and $r.StdOut -match '--type CNAME' -and $r.StdOut -match '--repeat 2' -and $r.StdOut -match '--ttl' -and $r.StdOut -match '--type PTR' -and $r.StdOut -match '--type SOA' -and $r.StdOut -match 'dnsx --type A -' -and $r.StdOut -match 'dnsx --repeat 2 -' -and $r.StdOut -match 'dnsx --jobs 4 --type A -' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'dnsx localhost' -and $r.StdOut -match 'dnsx --json localhost' -and $r.StdOut -match 'dnsx --type A localhost' -and $r.StdOut -match '--compare-system' -and $r.StdOut -match '--repeat 2' -and $r.StdOut -match '--ttl' -and $r.StdOut -match 'dnsx --jobs 4 --type A -' -and $r.StdOut -match '--completion' }
 
     Invoke-Case -Name 'localhost 解析' -Exe $Dnsx -Expect 0 `
         -CliArgs @('localhost') `
@@ -3500,7 +3500,7 @@ if ($needDnsx) {
         -RequiresPath $Dnsx -SkipReason $DnsxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.version -eq '0.11.1' -and $o.ok -eq $false -and $null -eq $o.result -and
+            $o.version -eq '0.12.0' -and $o.ok -eq $false -and $null -eq $o.result -and
                 $o.error.code -eq 'invalid_input' -and $r.StdErr -notmatch 'io_error'
         }
 
@@ -3700,7 +3700,7 @@ if ($needDnsx) {
                     -Note "桩 $addr" `
                     -Validate { param($r)
                         $o = $r.StdOut | ConvertFrom-Json
-                        $o.ok -eq $true -and $o.version -eq '0.11.1' -and
+                        $o.ok -eq $true -and $o.version -eq '0.12.0' -and
                             $o.result.server -eq $addr -and
                             @($o.result.records | ForEach-Object { $_.value }) -contains '192.0.2.1' -and
                             @($o.result.PSObject.Properties.Name) -notcontains 'cname' -and
@@ -3713,7 +3713,7 @@ if ($needDnsx) {
                     -Validate { param($r)
                         $o = $r.StdOut | ConvertFrom-Json
                         $sys = @($o.result.system | ForEach-Object { $_.value })
-                        $o.ok -eq $false -and $o.version -eq '0.11.1' -and
+                        $o.ok -eq $false -and $o.version -eq '0.12.0' -and
                             $o.error.code -eq 'mismatch' -and $o.result.match -eq $false -and
                             $o.result.server -eq $addr -and
                             $o.result.name -eq 'localhost' -and
@@ -3725,7 +3725,7 @@ if ($needDnsx) {
                     -Note "桩 $addr；CNAME 链 + records 仍为 A" `
                     -Validate { param($r)
                         $o = $r.StdOut | ConvertFrom-Json
-                        $o.ok -eq $true -and $o.version -eq '0.11.1' -and
+                        $o.ok -eq $true -and $o.version -eq '0.12.0' -and
                             $o.result.server -eq $addr -and
                             @($o.result.records | ForEach-Object { $_.type }) -contains 'A' -and
                             @($o.result.records | ForEach-Object { $_.value }) -contains '192.0.2.1' -and
@@ -3737,7 +3737,7 @@ if ($needDnsx) {
                     -Note "桩 $addr；--repeat 2 两次相同 match=true" `
                     -Validate { param($r)
                         $o = $r.StdOut | ConvertFrom-Json
-                        $o.ok -eq $true -and $o.version -eq '0.11.1' -and
+                        $o.ok -eq $true -and $o.version -eq '0.12.0' -and
                             $o.result.server -eq $addr -and
                             $o.result.match -eq $true -and
                             @($o.result.attempts).Count -eq 2 -and
@@ -3749,7 +3749,7 @@ if ($needDnsx) {
                     -Note "桩 $addr；--ttl 写入 records[].ttl=300" `
                     -Validate { param($r)
                         $o = $r.StdOut | ConvertFrom-Json
-                        $o.ok -eq $true -and $o.version -eq '0.11.1' -and
+                        $o.ok -eq $true -and $o.version -eq '0.12.0' -and
                             $o.result.server -eq $addr -and
                             @($o.result.records | ForEach-Object { $_.value }) -contains '192.0.2.1' -and
                             @($o.result.records | ForEach-Object { $_.ttl }) -contains 300
@@ -3760,7 +3760,7 @@ if ($needDnsx) {
                     -Note "桩 $addr；--type PTR 对 127.0.0.1 写成 arpa 再查" `
                     -Validate { param($r)
                         $o = $r.StdOut | ConvertFrom-Json
-                        $o.ok -eq $true -and $o.version -eq '0.11.1' -and
+                        $o.ok -eq $true -and $o.version -eq '0.12.0' -and
                             $o.result.server -eq $addr -and
                             $o.result.name -eq '127.0.0.1' -and
                             @($o.result.types) -contains 'PTR' -and
@@ -3774,7 +3774,7 @@ if ($needDnsx) {
                     -Validate { param($r)
                         $o = $r.StdOut | ConvertFrom-Json
                         $rec = @($o.result.records)[0]
-                        $o.ok -eq $true -and $o.version -eq '0.11.1' -and
+                        $o.ok -eq $true -and $o.version -eq '0.12.0' -and
                             $o.result.server -eq $addr -and
                             @($o.result.types) -contains 'SOA' -and
                             $rec.type -eq 'SOA' -and
@@ -3797,7 +3797,7 @@ if ($needDnsx) {
                         if ($lines.Count -ne 2) { return $false }
                         $ok = $lines[0] | ConvertFrom-Json
                         $nx = $lines[1] | ConvertFrom-Json
-                        $ok.ok -eq $true -and $ok.version -eq '0.11.1' -and $ok.result.name -eq 'dnsx-stub.test' -and
+                        $ok.ok -eq $true -and $ok.version -eq '0.12.0' -and $ok.result.name -eq 'dnsx-stub.test' -and
                             @($ok.result.records | ForEach-Object { $_.value }) -contains '192.0.2.1' -and
                             $nx.ok -eq $false -and $nx.error.code -eq 'not_found' -and $nx.result.name -eq 'nx.dnsx-stub.test'
                     }
@@ -3811,8 +3811,8 @@ if ($needDnsx) {
                         if ($lines.Count -ne 2) { return $false }
                         $first = $lines[0] | ConvertFrom-Json
                         $second = $lines[1] | ConvertFrom-Json
-                        $first.ok -eq $true -and $first.version -eq '0.11.1' -and $first.result.name -eq 'dnsx-stub.test' -and
-                            $second.ok -eq $true -and $second.version -eq '0.11.1' -and $second.result.name -eq 'dnsx-stub.test'
+                        $first.ok -eq $true -and $first.version -eq '0.12.0' -and $first.result.name -eq 'dnsx-stub.test' -and
+                            $second.ok -eq $true -and $second.version -eq '0.12.0' -and $second.result.name -eq 'dnsx-stub.test'
                     }
                 Invoke-Case -Name $mxNameCase -Exe $Dnsx -Expect 0 `
                     -CliArgs @('--json', '--type', 'MX', '--server', $addr, 'dnsx-stub.test') `
@@ -3820,7 +3820,7 @@ if ($needDnsx) {
                     -Note "桩 $addr；MX 不访问系统解析器" `
                     -Validate { param($r)
                         $o = $r.StdOut | ConvertFrom-Json
-                        $o.ok -eq $true -and $o.version -eq '0.11.1' -and
+                        $o.ok -eq $true -and $o.version -eq '0.12.0' -and
                             @($o.result.types) -contains 'MX' -and
                             @($o.result.records | ForEach-Object { $_.value }) -contains '10 mail.dnsx-stub.test.'
                     }
@@ -3831,7 +3831,7 @@ if ($needDnsx) {
                     -Note "桩 $addr；.test NXDOMAIN 不访问系统解析器" `
                     -Validate { param($r)
                         $o = $r.StdOut | ConvertFrom-Json
-                        $o.ok -eq $false -and $o.version -eq '0.11.1' -and
+                        $o.ok -eq $false -and $o.version -eq '0.12.0' -and
                             $o.error.code -eq 'not_found' -and $o.result.name -eq 'nx.dnsx-stub.test'
                     }
             }

@@ -49,22 +49,25 @@ type Lookups struct {
 
 // Options 是一次查找的输入。
 type Options struct {
-	Name        string
-	Types       []string
-	Timeout     time.Duration
-	Server      string // 规范化 host:port；空则走系统解析器
-	Compare     bool   // --compare-system：系统通道 vs Server 通道
-	ShowCNAME   bool   // --cname：从 --server A/AAAA Answer 抽链
-	Repeat      int    // --repeat：≥2 时连续查询 n 次并比较 RDATA；0 表示未开
-	ShowTTL     bool   // --ttl：把 --server Answer 所求类型 RR 的 TTL 秒写入 Record.TTL
-	Now         func() time.Time
-	Lookup      LookupFunc
-	LookupMX    LookupMXFunc
-	LookupTXT   LookupTXTFunc
-	LookupNS    LookupNSFunc
-	LookupCNAME LookupCNAMEFunc
-	LookupAddr  LookupAddrFunc
-	LookupSOA   LookupSOAFunc
+	historyContext     context.Context
+	HistoryMemoryBytes int    // 任务内I/O测试可缩小历史块；不是CLI选项。
+	TemporaryRoot      string // 私有存储根；空使用系统临时目录。
+	Name               string
+	Types              []string
+	Timeout            time.Duration
+	Server             string // 规范化 host:port；空则走系统解析器
+	Compare            bool   // --compare-system：系统通道 vs Server 通道
+	ShowCNAME          bool   // --cname：从 --server A/AAAA Answer 抽链
+	Repeat             int    // --repeat：≥2 时连续查询 n 次并比较 RDATA；0 表示未开
+	ShowTTL            bool   // --ttl：把 --server Answer 所求类型 RR 的 TTL 秒写入 Record.TTL
+	Now                func() time.Time
+	Lookup             LookupFunc
+	LookupMX           LookupMXFunc
+	LookupTXT          LookupTXTFunc
+	LookupNS           LookupNSFunc
+	LookupCNAME        LookupCNAMEFunc
+	LookupAddr         LookupAddrFunc
+	LookupSOA          LookupSOAFunc
 	// Exchange 可注入 --server 报文通道；nil 时用 miekg/dns。
 	Exchange ExchangeFunc
 }
@@ -128,6 +131,7 @@ func Lookup(ctx context.Context, opts Options) Outcome {
 	defer cancel()
 
 	if opts.Repeat >= 2 {
+		opts.historyContext = ctx
 		return lookupRepeat(lookupCtx, opts, report, now, start, types)
 	}
 	if opts.Compare {

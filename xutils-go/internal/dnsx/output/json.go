@@ -9,6 +9,9 @@ import (
 
 // WriteJSON 把同源 LookupReport 渲染为单个缩进 JSON envelope（单名字模式）。
 func WriteJSON(w io.Writer, report *core.LookupReport, ok bool, errObj *core.Error) error {
+	if report != nil && report.HistorySpilled() {
+		return stageAndPublish(w, report, func(stage io.Writer) error { return writeHistoryJSON(stage, report, ok, errObj) })
+	}
 	return writeJSON(w, report, ok, errObj, false)
 }
 

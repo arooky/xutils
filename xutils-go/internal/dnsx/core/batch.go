@@ -20,6 +20,16 @@ const maxNameLine = 1024 * 1024
 // 任一坏行或全空返回 invalid_input（坏行带首个物理行号），不返回已通过的前缀。
 // 读取失败（含单行超过 1 MiB）返回 io_error。stdin 是 I/O。
 func ReadNames(r io.Reader) ([]string, *Error) {
+	var names []string
+	err := ReadNamesTo(r, func(name string) error { names = append(names, name); return nil })
+	if err != nil {
+		return nil, err
+	}
+	return names, nil
+}
+
+// ReadNamesTo仅保存当前输入行；接收方决定将校验后的名字存入何处。
+func ReadNamesTo(r io.Reader, emit func(string) error) *Error {
 	if r == nil {
 		r = bytes.NewReader(nil)
 	}
@@ -27,7 +37,7 @@ func ReadNames(r io.Reader) ([]string, *Error) {
 	buf := make([]byte, 0, 64*1024)
 	sc.Buffer(buf, maxNameLine+len(utf8BOM)+2)
 
-	var names []string
+	count := 0
 	first := true
 	lineNo := 0
 	for sc.Scan() {
@@ -39,40 +49,43 @@ func ReadNames(r io.Reader) ([]string, *Error) {
 		}
 		line = strings.TrimSuffix(line, "\r")
 		if len(line) > maxNameLine {
-			return nil, &Error{Code: CodeIOError, Message: "读取 stdin 失败：单行超过 1 MiB"}
+			return &Error{Code: CodeIOError, Message: "读取 stdin 失败：单行超过 1 MiB"}
 		}
 		if !utf8.ValidString(line) {
-			return nil, lineInvalid(lineNo, "非法 UTF-8")
+			return lineInvalid(lineNo, "非法 UTF-8")
 		}
 		if strings.Contains(line, "\x00") {
-			return nil, lineInvalid(lineNo, "主机名含 NUL")
+			return lineInvalid(lineNo, "主机名含 NUL")
 		}
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			continue
 		}
 		if trimmed == "-" {
-			return nil, lineInvalid(lineNo, `清单内的 "-" 不是主机名`)
+			return lineInvalid(lineNo, `清单内的 "-" 不是主机名`)
 		}
 		name, errObj := ParseName(trimmed)
 		if errObj != nil {
-			return nil, &Error{
+			return &Error{
 				Code:    CodeInvalidInput,
 				Message: fmt.Sprintf("stdin 第 %d 行：%s", lineNo, errObj.Message),
 			}
 		}
-		names = append(names, name)
+		if err := emit(name); err != nil {
+			return &Error{Code: CodeIOError, Message: "无法保存stdin清单：" + err.Error()}
+		}
+		count++
 	}
 	if err := sc.Err(); err != nil {
 		if errors.Is(err, bufio.ErrTooLong) {
-			return nil, &Error{Code: CodeIOError, Message: "读取 stdin 失败：单行超过 1 MiB"}
+			return &Error{Code: CodeIOError, Message: "读取 stdin 失败：单行超过 1 MiB"}
 		}
-		return nil, &Error{Code: CodeIOError, Message: fmt.Sprintf("读取 stdin 失败：%v", err)}
+		return &Error{Code: CodeIOError, Message: fmt.Sprintf("读取 stdin 失败：%v", err)}
 	}
-	if len(names) == 0 {
-		return nil, &Error{Code: CodeInvalidInput, Message: "stdin 没有有效主机名"}
+	if count == 0 {
+		return &Error{Code: CodeInvalidInput, Message: "stdin 没有有效主机名"}
 	}
-	return names, nil
+	return nil
 }
 
 func lineInvalid(lineNo int, msg string) *Error {

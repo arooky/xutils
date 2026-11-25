@@ -8,7 +8,10 @@ import (
 
 func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now func() time.Time, start time.Time, types []string) Outcome {
 	n := opts.Repeat
-	attempts := make([]Attempt, 0, n)
+	report.Attempts = make([]Attempt, 0, min(n, 16))
+	report.history = newRecordStore(opts.historyContext, opts.HistoryMemoryBytes, opts.TemporaryRoot)
+	var firstRecords []Record
+	match := true
 	var firstChain []string
 	anyTimeout := false
 	anyFailed := false
@@ -25,10 +28,20 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 		} else {
 			recs = append([]Record(nil), recs...)
 		}
-		attempts = append(attempts, Attempt{Records: recs})
+		if err := report.appendAttempt(opts.historyContext, Attempt{Records: recs}); err != nil {
+			_ = report.CloseHistory()
+			if ctx.Err() == context.Canceled {
+				return Outcome{ExitCode: ExitInterrupted}
+			}
+			return Outcome{Err: &Error{Code: CodeIOError, Message: "无法保存重复查询历史：" + err.Error()}, ExitCode: ExitNo}
+		}
 		if i == 0 {
+			firstRecords = recs
 			firstChain = chain
 			report.Records = recs
+		}
+		if i > 0 && !RecordsEqual(firstRecords, recs) {
+			match = false
 		}
 		if exit == ExitInterrupted {
 			interrupted = true
@@ -36,6 +49,13 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 		}
 		if exit == ExitTimeout {
 			anyTimeout = true
+			if ctx.Err() == context.DeadlineExceeded {
+				if err := report.appendEmptyAttempts(opts.historyContext, n-i-1); err != nil {
+					_ = report.CloseHistory()
+					return Outcome{Err: &Error{Code: CodeIOError, Message: "无法保存超时历史：" + err.Error()}, ExitCode: ExitNo}
+				}
+				break
+			}
 			continue
 		}
 		if code == CodeLookupFailed {
@@ -48,7 +68,6 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 		elapsed = 0
 	}
 	report.ElapsedMs = DurationMs(elapsed)
-	report.Attempts = attempts
 	attachCNAME(report, opts, types, firstChain)
 
 	finish := func(code string, exit int, msg string) Outcome {
@@ -73,13 +92,6 @@ func lookupRepeat(ctx context.Context, opts Options, report *LookupReport, now f
 		return finish(CodeLookupFailed, ExitNo, fmt.Sprintf("%s: lookup failed", opts.Name))
 	}
 
-	match := true
-	for i := 1; i < len(attempts); i++ {
-		if !RecordsEqual(attempts[0].Records, attempts[i].Records) {
-			match = false
-			break
-		}
-	}
 	report.Match = &match
 	if match {
 		return Outcome{Report: report, ExitCode: ExitOK}

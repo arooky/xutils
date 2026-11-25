@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.11.1"
+	Version     = "0.12.0"
 	CommandName = "dnsx"
 )
 
@@ -71,6 +71,7 @@ type Attempt struct {
 
 // LookupReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type LookupReport struct {
+	history   *recordStore
 	Name      string    `json:"name"`
 	Types     []string  `json:"types"`
 	Records   []Record  `json:"records"`

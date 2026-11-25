@@ -1,0 +1,76 @@
+"""在私有PTY中让Zsh实际按TAB，不执行待补全命令。"""
+import argparse
+import os
+import pathlib
+import pty
+import re
+import select
+import shlex
+import signal
+import subprocess
+import tempfile
+import time
+
+
+parser=argparse.ArgumentParser()
+parser.add_argument('--zsh',required=True)
+parser.add_argument('--prefix',default='')
+parser.add_argument('--completion',required=True)
+args=parser.parse_args()
+ansi=re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
+
+with tempfile.TemporaryDirectory(prefix='dnsx-zsh-consumer-') as temporary:
+    root=pathlib.Path(temporary)
+    lines=[]
+    if args.prefix:
+        prefix=pathlib.Path(args.prefix)
+        modules=list((prefix/'usr/lib').glob('*/zsh/*'))
+        assert modules, '私有Zsh模块缺失'
+        directories=[p for p in (prefix/'usr/share/zsh/functions').rglob('*') if p.is_dir()]
+        lines+=['module_path=('+ ' '.join(shlex.quote(str(p)) for p in modules)+' $module_path)',
+                'fpath=('+ ' '.join(shlex.quote(str(p)) for p in directories)+' $fpath)']
+    lines+=['autoload -Uz compinit','compinit -D -i',
+            'source '+shlex.quote(args.completion),"PROMPT='DNSX_READY> '","RPROMPT=''",'unsetopt BEEP']
+    (root/'.zshrc').write_text('\n'.join(lines)+'\n',encoding='utf-8')
+    master,slave=pty.openpty()
+    env=dict(os.environ,ZDOTDIR=str(root),TERM='xterm')
+    process=subprocess.Popen([args.zsh,'-d','-i'],stdin=slave,stdout=slave,stderr=slave,env=env,start_new_session=True)
+    os.close(slave)
+    transcript=bytearray()
+
+    def collect(seconds):
+        data=bytearray()
+        until=time.monotonic()+seconds
+        while time.monotonic()<until:
+            ready,_,_=select.select([master],[],[],min(.1,max(0,until-time.monotonic())))
+            if ready:
+                chunk=os.read(master,65536)
+                if not chunk: break
+                data+=chunk
+        transcript.extend(data)
+        return ansi.sub(b'',bytes(data)).decode('utf-8','replace')
+
+    try:
+        initial=''
+        for _ in range(50):
+            initial+=collect(.1)
+            if 'DNSX_READY> ' in initial: break
+        assert 'DNSX_READY> ' in initial, initial
+        for query,required in [('dnsx --complet','--completion'),('dnsx --completion z','zsh'),('dnsx --type SO','SOA'),('dnsx --jobs 6','64')]:
+            os.write(master,query.encode()+b'\t')
+            rendered=collect(.3)
+            assert required in rendered, (query,rendered)
+            os.write(master,b'\x15')
+            collect(.1)
+        os.write(master,b'dnsx -- helper --complet\t')
+        rendered=collect(.3)
+        assert '--completion' not in rendered, rendered
+        os.write(master,b'\x15\x04')
+        process.wait(timeout=3)
+        assert process.returncode==0, process.returncode
+        print('Zsh真实TAB消费通过：选项、shell值、外部命令边界；未按Enter执行目标')
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid,signal.SIGKILL)
+            process.wait()
+        os.close(master)

@@ -193,3 +193,26 @@ func TestRepeatTimeout(t *testing.T) {
 		t.Fatalf("match 应为 false")
 	}
 }
+
+// 旧版lookupChannel先把无记录置空slice，再复制成nil；JSON必须保留records:null。
+func TestRepeatTimeoutPreservesLegacyNullRecords(t *testing.T) {
+	for _, limit := range []int{1, storeMemoryBytes} {
+		out := Lookup(context.Background(), Options{Name: "synthetic.test", Types: []string{"A"}, Repeat: 10, Timeout: time.Millisecond, HistoryMemoryBytes: limit, TemporaryRoot: t.TempDir(), Lookup: func(ctx context.Context, _, _ string) ([]net.IP, error) { <-ctx.Done(); return nil, ctx.Err() }})
+		if out.ExitCode != ExitTimeout || out.Report.AttemptCount() != 10 {
+			t.Fatalf("%+v", out)
+		}
+		count := 0
+		if err := out.Report.EachAttempt(func(_ int, a Attempt) error {
+			count++
+			if a.Records != nil {
+				t.Fatalf("超时历史必须保持nil记录，得到%#v", a.Records)
+			}
+			return nil
+		}); err != nil || count != 10 {
+			t.Fatal(count, err)
+		}
+		if err := out.Report.CloseHistory(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
