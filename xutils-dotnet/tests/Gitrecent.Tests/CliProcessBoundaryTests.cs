@@ -271,6 +271,10 @@ public partial class CliTests
             {
                 File.Delete(progress);
             }
+            if (File.Exists(progress + ".next"))
+            {
+                File.Delete(progress + ".next");
+            }
             try { Directory.Delete(repo, recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -508,7 +512,8 @@ public partial class CliTests
                                 written += chunk.Length;
                                 if (!string.IsNullOrEmpty(progress))
                                 {
-                                    File.WriteAllText(progress, written.ToString());
+                                    File.WriteAllText(progress + ".next", written.ToString());
+                                    File.Move(progress + ".next", progress, overwrite: true);
                                 }
                             }
                         }
@@ -516,7 +521,8 @@ public partial class CliTests
                         {
                             if (!string.IsNullOrEmpty(progress))
                             {
-                                File.WriteAllText(progress, written.ToString());
+                                File.WriteAllText(progress + ".next", written.ToString());
+                                File.Move(progress + ".next", progress, overwrite: true);
                             }
                         }
                         return 0;

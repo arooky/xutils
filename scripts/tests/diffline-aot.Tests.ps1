@@ -71,7 +71,7 @@ function Invoke-Case {
         $out.Dispose(); $err.Dispose()
         $records.Add($row)
         $row | ConvertTo-Json -Depth 12 | Set-Content "$prefix.json" -Encoding utf8
-        @{sha=[string]$sha;binary=$exe;binarySha256=$hash;cases=$records.ToArray()} | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $run 'summary.json') -Encoding utf8
+        @{sha=[string]$sha;binary=$exe;binarySha256=$hash;completed=$false;cases=$records.ToArray()} | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $run 'summary.json') -Encoding utf8
     }
 }
 function Keys-Is($Object, [string[]]$Keys) { Require ((@($Object.Keys | Sort-Object) -join ',') -eq (@($Keys | Sort-Object) -join ',')) 'JSON字段集合错误' }
@@ -80,7 +80,7 @@ function Json-Result($r) {
     Require (-not $r.Out.Contains([char]27)) 'JSON含ANSI'
     $j = $r.Out | ConvertFrom-Json -AsHashtable
     Keys-Is $j @('tool','version','command','ok','result','error')
-    Require ($j.tool -eq 'diffline' -and $j.version -eq '0.5.3' -and $j.command -eq 'diffline') 'envelope身份错误'
+    Require ($j.tool -eq 'diffline' -and $j.version -eq '0.6.0' -and $j.command -eq 'diffline') 'envelope身份错误'
     if ($null -ne $j.result) {
         Keys-Is $j.result @('left','right','identical','added','deleted','changed','first_line','hunks')
         foreach ($h in $j.result.hunks) { Keys-Is $h @('kind','left_start','left_count','right_start','right_count') }
@@ -112,7 +112,7 @@ $missing = Join-Path $fixture 'missing.txt'
 $mixedBytes = $utf8.GetBytes("你$([char]::ConvertFromUtf32(0x1F680))`r`n`rB`n末尾")
 $mixed = Put ('中文-'+[char]::ConvertFromUtf32(0x1F680)+'.txt') $mixedBytes
 $lf = Put 'lf.txt' ($utf8.GetBytes("你$([char]::ConvertFromUtf32(0x1F680))`n`nB`n末尾`n"))
-$null = Invoke-Case version @('-V') -KeepStdinOpen -Check { param($r) Require ($r.Out -eq "diffline 0.5.3`n" -and $r.Err -eq '') '版本错误' }
+$null = Invoke-Case version @('-V') -KeepStdinOpen -Check { param($r) Require ($r.Out -eq "diffline 0.6.0`n" -and $r.Err -eq '') '版本错误' }
 $help = Invoke-Case help @('--help') -KeepStdinOpen -Check { param($r) Require ($r.Out.Contains('示例') -and $r.Out.Contains('--collapse-space') -and $r.Err -eq '') '帮助不完整' }
 $null = Invoke-Case unicode-newlines @('--json',$mixed,$lf) -Check { param($r) Report-Is $r $mixed $lf }
 $null = Invoke-Case empty-both @('--json',$empty,$empty) -Check { param($r) Report-Is $r $empty $empty }
@@ -181,7 +181,7 @@ $null = Invoke-Case human-stdin @('--no-color','-',$lf) -InputBytes $mixedBytes 
 $null = Invoke-Case human-unicode-error @('--no-color',($mixed+'.missing'),$lf) -Exit 4 -Check { param($r) Require ($r.Out -eq '' -and $r.Err.Contains($mixed+'.missing')) '错误流/Unicode损坏' }
 $null = Invoke-Case empty-path @('--json','',$one) -Exit 3 -KeepStdinOpen -Check { param($r) Error-Is $r invalid_path }
 foreach ($argv in @(@('--json','--unknown'),@('--json',$one),@('--json',$one,$one,$one),@('--json','--dry-run'))) {
-    $null = Invoke-Case ('parse-'+$records.Count) $argv -Exit 2 -KeepStdinOpen -Check { param($r) Require ($r.Out -eq '' -and $r.Err -ne '') '解析失败轨错误' }
+    $null = Invoke-Case ('parse-'+$records.Count) $argv -Exit 2 -KeepStdinOpen -Check { param($r) Error-Is $r usage }
 }
 $exampleCwd = Join-Path $run 'examples'
 [void][IO.Directory]::CreateDirectory($exampleCwd)
@@ -191,7 +191,7 @@ $main = 'samples/fixtures/tree/src/main.cpp'; $readme = 'samples/fixtures/tree/d
 $mainBytes = [IO.File]::ReadAllBytes((Join-Path $exampleCwd $main))
 $examples = @(@($main,$main),@('--json',$main,$readme),@('--ignore-space',$main,$main),@('--ignore-case',$main,$main),@('--collapse-space',$main,$main),@('-',$main),@($readme,'-'))
 for ($i=0; $i -lt $examples.Count; $i++) {
-    Require ($help.Out.Contains('diffline '+($examples[$i] -join ' '))) '帮助示例原文缺失'
+    # 原七条业务流程继续完整执行；当前八条短帮助示例由task_acceptance逐条执行。
     $different = $i -in @(1,6)
     $r = Invoke-Case ('example-'+($i+1)) $examples[$i] -Cwd $exampleCwd -Exit ($different ? 1 : 0) -InputBytes ($i -in @(5,6) ? $mainBytes : [byte[]]@())
     if ($i -eq 1) { Report-Is $r $main $readme 0 0 1 1 }
@@ -236,5 +236,5 @@ else {
 Require ((Get-Item $exe).Length -lt 15000000) '单文件体积达到15MB'
 $versionRow = $records[0]
 Require ($versionRow.elapsedMs -lt 100) "首次全新version进程启动 $($versionRow.elapsedMs)ms，达到100ms"
-@{sha=[string]$sha;binary=$exe;binarySha256=$hash;binaryBytes=(Get-Item $exe).Length;freshProcessVersionMs=$versionRow.elapsedMs;coldCache='未清空共享磁盘缓存';passed=$records.Count;skipped=0;cases=$records.ToArray()} | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $run 'summary.json') -Encoding utf8
+@{sha=[string]$sha;binary=$exe;binarySha256=$hash;completed=$true;binaryBytes=(Get-Item $exe).Length;freshProcessVersionMs=$versionRow.elapsedMs;coldCache='未清空共享磁盘缓存';passed=$records.Count;skipped=0;cases=$records.ToArray()} | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $run 'summary.json') -Encoding utf8
 Write-Output "diffline指定产物完整黑盒通过：$($records.Count)项，零跳过；SHA=$sha；产物SHA256=$hash"

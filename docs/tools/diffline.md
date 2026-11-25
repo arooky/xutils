@@ -1,17 +1,19 @@
 # diffline — 两个文本文件的行级差异摘要
 
-> 状态：v0.5.3 受控空间回溯维护 · 技术栈：C#/.NET · 版本目标：0.5.3 · 日期：2026-11-23
+> 状态：v0.6.0 返修与本地收尾；最终门禁、标签及清理凭据见本轮工作流记录 · 技术栈：C#/.NET · 版本目标：0.6.0 · 日期：2026-11-25
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.4.3 已发布非普通文件在打开前拒绝（`diffline-v0.4.3`，本版不覆盖）。v0.5 只允许 **左右两个输入里最多一个精确的 `-`** 表示从 stdin 读取文本字节。不改 Myers、不改 trim / collapse / ignore-case 顺序、不扩展完整 diff 或递归比较。禁止 `--mode json` / `--mode properties`（会和 envelope 的 `--json` 搅在一起）。不做目录递归、统一 diff 正文、三路合并；不得做成 git diff。不改 linex。v0.5.1 只修复 v0.5.0 延后解码造成的错误优先级和 stdin 等待退化，不重做已完成的单侧 stdin，不新增 flag。
 
 ## 1. 一句话定位
 
-diffline 对**两个文本输入**做行级差异摘要（增/删/改块数、首处变更行号）；**只读，不是完整 diff / git diff，也不是合并工具**。两侧默认是普通文件；v0.5 起最多一侧可以是精确的 `-`，表示从 stdin 读取文本。v0.2 起可用 `--ignore-space` 在比较前去掉每行首尾空白；v0.3 起可用 `--ignore-case` 按 OrdinalIgnoreCase 比较行；v0.4 起可用 `--collapse-space` 把行内连续空格/TAB 折成单个空格。
+比较两个文本的行级变化，并汇总增、删、改块与首次变化位置。左右两个输入须明确给出，最多一侧可用标准输入；可组合首尾空白、行内空格/TAB和大小写规则。
 
 ## 2. 命令面
 
 ```
 diffline [options] <left> <right>
+diffline --completion <bash|zsh|pwsh>
+diffline --man
 ```
 
 入口形态论证（conventions §1.1）：diffline 只有一个核心动作——"比较两个文本输入并给出行级摘要"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。`left` / `right` 是名词参数，选项只修饰比较与输出形态。
@@ -30,7 +32,8 @@ diffline [options] <left> <right>
 | v0.5.0（已发布） | 无新 flag、无新 error.code、不改 JSON `result` 字段。左右参数仍必须显式给出两个；其中最多一个精确的 `-` 表示从 stdin 读文本字节到 EOF。两个 `-` 在任何读取前返回用法错误 2 | 标签 `diffline-v0.5.0`（不覆盖 `diffline-v0.4.3`）；envelope 与 `-V` 为 `0.5.0`。`./-` 仍是普通文件。比较算法与相同/不同退出码不变 |
 | v0.5.1（已发布） | 无新 flag、无新 error.code、不改 JSON `result` 字段，不重做一侧 stdin。两个普通文件恢复左 `ReadFile`+`DecodeUtf8`、再右 `ReadFile`+`DecodeUtf8`。一侧为 `-` 时，先完整读取并解码普通文件，成功后才读取并解码 stdin | 标签 `diffline-v0.5.1`（本版不覆盖 `diffline-v0.5.0`）；envelope 与 `-V` 为 `0.5.1`。双 `-` 仍在读取前返回用法错误 2。比较算法、正常输入输出与路径错误分类不变 |
 | v0.5.2（已发布） | 无新 flag、error.code 或 result 字段。修复 Windows 非 UTF-8 控制台代码页下的重定向 stdout/stderr 编码违约，入口固定无 BOM UTF-8 writer；不切换代码页，保留原始字节 stdin 与按侧解码 | 新附注标签 `diffline-v0.5.2`，不覆盖旧标签；envelope 与 `-V` 为 `0.5.2`。比较、预处理、路径分类、双轨布局和退出码不变 |
-| **v0.5.3（本版）** | 无新flag；精确检查点重放回溯、64MiB算法工作区预算、Ctrl+C取消读取/比较；新增resource_limit/cancelled，退出1 | 结果schema与原tie-break保持；详见§11 |
+| v0.5.3（已发布） | 无新flag；精确检查点重放回溯、64MiB算法工作区预算、Ctrl+C取消读取/比较；新增resource_limit/cancelled，退出1 | 结果schema与原tie-break保持；详见§11 |
+| **v0.6.0（本版）** | 真实终端输入输出、同句柄类型核定、参数身份/失败恢复、平坦补全手册和任务帮助 | 保留F04算法/预算/取消及正常结果；新增io_error/1，错误附加值明确usage/2 |
 | 更后（仅记录不实现） | `--mode json` / `--mode properties` 结构化比较 | 见 §6 |
 | 更后 | 目录递归 diff、统一 diff 正文、三路合并、补丁应用 | 明确非目标，见 §6 |
 
@@ -57,7 +60,9 @@ v0.5.2 兼容：私有 Windows CP936 子进程已实证成功 JSON、人类摘�
 | `--ignore-space` | 比较前去掉每行首尾空白（§2.2.1）；缺省关闭 |
 | `--ignore-case` | 行比较改 OrdinalIgnoreCase（§2.2.2）；缺省关闭 |
 | `--collapse-space` | 比较前把行内连续空格/TAB 折成单个空格（§2.2.3）；缺省关闭 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.5.3`） |
+| `--completion <shell>` | 独立生成bash/zsh/pwsh补全；不组合输入路径、比较选项、JSON或手册；不抢位置名completion/man |
+| `--man` | 独立输出完整手册；补全/手册可用quiet/verbose/no-color，内容不变 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`diffline 0.6.0`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -176,7 +181,7 @@ first      4
 
 失败场景：
 
-- 缺参数 / 多余位置参数 / 未知 flag → 退出码 **2**（解析期，人类轨写 stderr；`--json` 未成功进入命令动作时不保证 envelope）
+- 缺参数、多余位置参数、未知flag或非法选项附加值 → 退出码 **2**。比较入口指定`--json`时输出完整usage错误；人类错误写stderr并给恢复建议。文档生成组合错误仍独立写stderr/2
 - 两个参数都是精确的 `-` → 退出码 **2**（`error.code="usage"`）。在打开文件或读取 stdin 之前返回；stdin 不关闭也不等待。此时已进入命令动作，`--json` 给出 envelope
 - 空路径、当前平台拒绝的路径语法 → `error.code="invalid_path"`，退出码 **3**。Unix 上超长文件名或路径按不存在处理，退出码 **4**
 - 路径存在但不是普通文件（目录、重解析点、FIFO、字符设备等）→ `error.code="not_a_file"`，退出码 **3**。在打开前判定，FIFO 不会阻塞
@@ -192,28 +197,28 @@ v0.5 的 `-` **只**表示这一侧的文本内容，不是路径列表，也不
 
 ### 2.4 示例即契约
 
-以下七条写入 `--help`，每条都有对应测试：
+当前以下八条写入`--help`，由本工具task_acceptance.py在实际AOT逐条执行；原七条samples路径业务回归继续保留在C#及原AOT脚本。
 
 ```bash
-diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
-diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-diffline --ignore-case samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-diffline - samples/fixtures/tree/src/main.cpp
-diffline samples/fixtures/tree/docs/README.md -
+diffline before.txt before.txt
+diffline --json before.txt after.txt
+diffline --ignore-space --collapse-space --ignore-case before.txt normalized.txt
+diffline - after.txt
+diffline before.txt -
+diffline -v before.txt after.txt
+diffline --completion bash > diffline-completion.bash
+diffline --man > diffline.1
 ```
 
-夹具由 `samples/generate.ps1` 幂等生成。第一条：同一文件，退出码 0，`identical=true`。第二条：`main.cpp` 与 `README.md` 各一行且文本不同，退出码 1，`changed=1`，`first_line=1`。第三条：同一文件加 `--ignore-space`，退出码 0。第四条：同一文件加 `--ignore-case`，退出码 0。第五条：同一文件加 `--collapse-space`，退出码 0。第六条：stdin 与 `main.cpp` 字节相同，退出码 0，`left` 为 `-`。第七条：`README.md` 与 stdin 文本不同，退出码 1，`right` 为 `-`。首尾空白被忽略的行为由命令级测试用临时文件覆盖：左右仅首尾空白不同时，缺省退出 1，传 `--ignore-space` 退出 0。仅大小写不同时，缺省退出 1，传 `--ignore-case` 退出 0。行内连续空白不同时（`foo  bar` 与 `foo bar`），缺省退出 1，传 `--collapse-space` 退出 0。三 flag 同用时先 Trim，再折叠行内空白，再忽略大小写。这些比较开关对 stdin 一侧同样生效，顺序不变。
 
 ## 3. 退出码表
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | 两文件行序列相同（含 `--ignore-space` 去首尾空白后相同，或 `--ignore-case` 忽略大小写后相同，或 `--collapse-space` 折叠行内空白后相同） |
-| 1 | 一般性失败 / 结果为否 | 两文件有行级差异 |
+| 1 | 一般性失败 / 结果为否 | 两文件有差异、算法资源不足、用户取消或标准流失败 |
 | 2 | 用法错误 | 未知 flag、缺少或多余路径参数、两个参数都是 `-` |
-| 3 | 输入无效 | 空路径、当前平台拒绝的路径语法、非普通文件、非法 UTF-8（文件或 stdin）、stdin 读取失败 |
+| 3 | 输入无效 | 空路径、当前平台拒绝的路径语法、非普通文件、非法 UTF-8（文件或 stdin） |
 | 4 | 资源不存在 | 左或右路径不存在。Unix 上超长文件名或路径同样记为不存在 |
 | 5 | 权限不足 | 无权读取左或右文件 |
 | 10-63 | 暂无占用 | 预留 |
@@ -230,7 +235,7 @@ v0.5.3 实际可能出现的退出码：0、1、2、3、4、5。资源不足/取
 ```json
 {
   "tool": "diffline",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "command": "diffline",
   "ok": true,
   "result": {
@@ -252,7 +257,7 @@ v0.5.3 实际可能出现的退出码：0、1、2、3、4、5。资源不足/取
 ```json
 {
   "tool": "diffline",
-  "version": "0.5.3",
+  "version": "0.6.0",
   "command": "diffline",
   "ok": false,
   "result": {
@@ -301,7 +306,7 @@ I/O / 用法类、尚未形成报告时：`ok=false`，`result` 为 `null`，`er
 
 ### 4.3 错误码（error.code）
 
-`different` · `resource_limit` · `cancelled` · `invalid_encoding` · `invalid_path` · `not_a_file` · `not_found` · `permission_denied` · `usage`
+`different` · `resource_limit` · `cancelled` · `io_error` · `invalid_encoding` · `invalid_path` · `not_a_file` · `not_found` · `permission_denied` · `usage`
 
 `different` 只在比较成功且有差异时与 `result` 一同出现。
 
@@ -348,7 +353,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `diffline.exe` |
 | `linux-x64` / `osx-arm64` | `diffline` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.3`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为当前版本 `0.6.0`。
 
 ## 9. 实现与测试要点
 
@@ -360,7 +365,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - `--ignore-case` 把 Myers 行相等改为 `StringComparison.OrdinalIgnoreCase`；缺省仍为 Ordinal；三 flag 同用时先 Trim，再折叠，再忽略大小写
 - 单侧行序列为空时直接给出唯一增块或删块，不分配 Myers 的整幅 V 快照。v0.5.3 两侧非空时使用相同 Myers 与 tie-break 的检查点重放，算法工作区和取消见 §11
 - JSON `hunks[].kind` 与人类轨 `-v` 使用同一组小写词：`add` / `delete` / `change`
-- 命令级 golden：人类轨与 `--json` 轨双覆盖；`--help` 七条示例均有对应测试（§2.4）
+- 命令级 golden：人类轨与 `--json` 轨双覆盖；当前 `--help` 八条示例均由 `task_acceptance.py` 对实际 AOT 执行，原七条业务流程由原 AOT 驱动继续回归（§2.4）
 - `scripts/tests/diffline-aot.Tests.ps1` 显式指定可执行产物，以原始 stdin 字节、持续打开 stdin、完整 schema 与七条原样相对路径示例覆盖契约；原始双流和真实退出码逐条保全
 - `WindowsUtf8OutputTests.cs` 调用 `scripts/tests/diffline-utf8.Tests.ps1`，在独立 CP936 控制台验证 Unicode JSON、人类摘要、错误、帮助与 stdin，缺少 pwsh 在 Windows 不算跳过
 - 必测：左右仅首尾空白不同时缺省退出 1、`--ignore-space` 退出 0；`--ignore-space` 单独使用仍不折叠行内空白、仍区分大小写
@@ -368,13 +373,13 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测：`foo  bar` 与 `foo bar` 缺省退出 1、`--collapse-space` 退出 0；TAB 混合同样折叠；仅折叠不 trim；三开关同用时先 Trim 再折叠再忽略大小写；JSON 不出现 `collapse_space`
 - 必测跨平台用例：CRLF 与 LF 且行文本相同 → 退出码 0；UTF-8 中文行 Ordinal 比较；Windows 路径 `/` 与 `\`；末尾换行不产生额外空行；插入一行只计 1 个增块而不是整文件改块
 - 必测 Unix：300 字符的缺失文件名，以及总长超过 PATH_MAX 的缺失路径，都是退出码 4（`not_found`）。Windows 上超长组件仍是退出码 3
-- 打开前探测文件类型，通过后才 `ReadAllBytes`。Unix 跟随链接 `statx`/`stat`；Windows `CreateFileW(FILE_READ_ATTRIBUTES)` + `GetFileType`，非磁盘类型拒绝。目录、重解析点仍先按属性拒绝。Windows `NUL`/`CON` 等保留设备名仍是 `invalid_path`
-- 精确 `-` 不走路径探测。`Console.OpenStandardInput` 读到 EOF 后调用同一个 `DecodeUtf8` / `Split`。两个 `-` 在探测和读取之前抛 `usage`。两个普通文件按左 `ReadFile`+`DecodeUtf8`、再右 `ReadFile`+`DecodeUtf8`。只有一侧是 `-` 时，先完整读取并解码另一侧普通文件，成功后才读取并解码 stdin。stdin 的 `IOException` / `UnauthorizedAccessException` 映射为 `invalid_path`（消息 `failed to read stdin`，退出码 3），不泄漏未处理异常
+- 前置路径和类型检查后，业务文本以 NOFOLLOW/OPEN_REPARSE_POINT 打开并核定同一句柄为普通磁盘文件，之后读取；目录、重解析点仍拒绝。Windows `NUL`/`CON` 等保留设备名仍是 `invalid_path`
+- 精确 `-` 不走路径探测；Windows 真 CONIN 使用 Unicode 投影，重定向和 Unix stdin 借用实际句柄读取严格原始字节。两个 `-` 在探测和读取之前抛 `usage`。两个普通文件按左 `ReadFile`+`DecodeUtf8`、再右 `ReadFile`+`DecodeUtf8`。只有一侧是 `-` 时，先完整读取并解码另一侧普通文件，成功后才读取并解码 stdin。真正不可读句柄映射为 `io_error`/1，不泄漏未处理异常；启动前 fd0 历史不由当前句柄推断
 - `./-` 按普通文件读取。名为 `-` 的文件要用 `./-` 访问；参数 `-` 不会打开当前目录里的这个文件
 - 必测 Linux：FIFO 在左右两个参数位、`/dev/null`、指向 FIFO 的符号链接都是退出码 3（`not_a_file`），`--json` 的 `error.code` 正确。FIFO 用例有超时保护，夹具在临时目录里由测试自己 `mkfifo` 并清理。超时只终止测试自己启动的子进程
 - 必测 stdin：左右各一侧；空输入；UTF-8 BOM；非法 UTF-8；CR / LF / CRLF；无末尾换行；`--ignore-space` / `--ignore-case` / `--collapse-space`；人类轨与 `--json` 的 `left`/`right` 保留 `-`；两个 `-` 在 stdin 保持打开时迅速退出 2；`./-` 仍比较该文件且不消费用于制造差异的 stdin 字节
 - 必测解码顺序：左文件仅含非法 UTF-8、右文件不存在时，真实子进程退出码 3（`invalid_encoding`），不是 4。左右两种 stdin 位置在 stdin 保持打开时，坏 UTF-8 普通文件已经返回 3，且 `--json` envelope 完整。文件不存在、目录、非普通文件仍在读取 stdin 之前按原分类失败。左路径缺失配右侧坏 UTF-8 仍是 4
-- 交叉点（最小）：`scripts/smoke.ps1` 的 diffline 段把 `-V` 与 envelope `version` 期望改为 `0.5.2`，保留原始字节一侧 stdin 与双 `-`，并覆盖坏左文件配缺失右文件、以及 stdin 仍打开时的坏普通文件。`README.md` diffline 行同步为 v0.5.2。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。不改其他工具行为，不改 `samples/generate.ps1`，不改 linex，不改全局规范与依赖。本工具没有 completion / man 工件，不新造子命令
+- 交叉点（最小）：`scripts/smoke.ps1` 的 diffline 段期望当前 `0.6.0`，保留原始字节一侧 stdin 与双 `-`、坏左文件配缺失右文件、stdin 仍打开时的坏普通文件。本轮严格指定 AOT 验收使用可审计私有副本，不引入其他工具的脚本改动。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `diffline-v*` 已覆盖，不改。本工具通过平坦选项生成 completion/man，不新造子命令；不改其他工具行为、样本生成器或全局规范
 
 ## 10. v0.5.2 范围冻结
 
@@ -396,3 +401,44 @@ Ctrl+C 取消读取/比较：退出 1、error.code=cancelled、result=null；人
 真实Windows Ctrl+C曾暴露同步stdin管道不响应CancellationToken，原失败保留；用可取消等待修复后计算中和stdin保持打开均在2秒内返回完整cancelled envelope。同步stdin底层读取可能仍在后台等待，进程退出终止后台线程；仅取消本命令等待，不改变控制台代码页。
 
 系统SDK10.0.402默认ILCompiler10.0.13触发NU1903（GHSA-p3jp-9v83-76w9），未关审计；正式产物复用官方SDK10.0.404/runtime10.0.15私有工具链，下载及SHA512证据由本批任务卡引用。MacOS本轮未实跑。
+
+
+
+## 12. v0.6.0 日常任务、帮助与标准流完整包
+
+两任务为明确给出左右文本、检查相同0/差异1，以及组合首尾空白/连续空格TAB/大小写预处理后比较并取得摘要。默认仍要求两个输入，最多一个精确-；./-为实际文件；不新增路径列表/批次/目录/完整diff。原Myers精确hunk、tie-break、64MiB活跃工作区、resource_limit与cancelled一般失败1、预处理顺序、严格UTF8/BOM/分行/原JSON模型和左/右解码优先级保持，Core/LineDiffer不重写。
+
+新增独立平坦--completion <bash|zsh|pwsh>/--man，不抢名为completion/man的普通输入；组合路径/统计/--json/彼此时明确拒绝，帮助/版本正常短路。原物理--后的输入身份保留，包括@和减号路径，不按相同字符串集合猜归属；响应文件原有可用行为不凭依赖默认扩大宣传、不全面禁用。根帮助一句任务定位、单份短表、中文h/V和真实可运行例子；只简明说明0/1业务结果，通用错误码/字段/资源限制放完整man。三shell用成熟API，按两位置/单stdin/选项适用矩阵提出安全候选，不执行工具/候选或修改profile；实际原生shell消费验证。
+
+
+实际普通文件类型探测与再次FileStream打开存在窗口，先在AOT普通文件/FIFO、socket、链接原子交换保留红，再用同句柄非阻塞/NOFOLLOW类型核定读取，保留前置Windows路径检查、原错误优先级、共享读锁和取消等待；不以静态FIFO拒绝代替竞态。没有目录扫描，不引入祖先遍历框架。本工具内使用成熟系统API，不依赖Linex未集成分支或造CoreSDK。
+
+
+
+### 0.6 实物基线与首轮修复
+
+已验收F04 AOT14404766e49960baeb301f55d61f93ae71739e4d的生产与当前主干同源。Windows97项真实屏幕/输入74通过23失败：20项CP936中文屏幕损坏；短/1534/1535汉字末😀的CP936真实CONIN EOF返回invalid_encoding/3，CP65001正常，取消和宿主保护正常。Windows真实只写stdin旧返回invalid_path/3；stdout断管旧仍0，stderr断管旧仍4，合法中文/坏UTF8正负控制正常。观察器v1对result=null提前停止的原记录保留，v2只纠正该错误分类，不改期望。
+
+Linux左右两侧各普通文件/FIFO、socket、最终符号链接共六类原子切换均红：左FIFO首次/右FIFO第5次阻塞；左右socket误报permission_denied/5；左右链接分别第3次/首次读到合成不同目标并错误给出差异结果。仅本任务合成夹具，不读取真实用户文件，原红完整保留。修复在原前置路径/类型检查之后，用实际NOFOLLOW+NONBLOCK或Win OPEN_REPARSE_POINT打开并核定同一句柄，保留原FileShare.Read/Unix建议共享锁、取消和按侧解码。ENXIO明确非普通3，权限/缺失分类不放宽；不在此工具引入目录遍历框架。
+
+标准输出接主干成熟终端scope，原输出包装移除，不切换宿主CP/模式；IO失败必须报告1。stdin借用同一实际句柄，不以ConsoleStream静默EOF掩盖不可读错误；新增error.code=io_error、result=null、退出1，机器/人类轨仍走同一异常模型，不把读取失败宣称路径语法错误。输出断管在Main最外层映射1并给简洁恢复，禁默认框架打印CLR栈。F04算法、64MiB工作区、resource_limit/cancelled与正常差异1均不改。Windows本工具原167项163通过4Linux-only skip，算法核心没有差异。
+
+
+本包另实证SCL2.0.10的附加布尔值边界：`--json=wat right.txt`会把wat当左输入，若两个合成文件同文即返回0成功；公开ParseResult显示--json无值、wat绑定左位置。布尔flag本无任意字符串文件取值，这不是受支持的新输入格式。补一层基于真实Option<bool>名称/别名的附加值核验，仅允许true/false；保留SCL实际响应文件代理，不自己重读/分词，不改原有效独立true/false消费。物理--后的同名文件仍逐字保留；若原意是比较wat文件，用`--json wat right.txt`。已有响应文件合法调用和嵌套默认读取策略不变，错误用法在比较输入文件读取前返回usage/2。补全按实际布尔值绑定跳过独立true/false，不能误占左右文件位置；特殊同名文件可写./或--。
+
+
+
+Zsh观察器一版在ZLE捕获函数中调用外部base64，触发异步重绘插入输出，19项误报保留；改为原生printf NUL参数转储，私有PTY仅关闭输出OPOST以防换行路径被改写，宿主终端不变。相同AOT绿证明是观察器问题，非产品引用缺陷；不执行候选。Bash观察器对引用值base64编码，PowerShell用公开Parser，避免分行或手工去引号误判。三shell的两个输入槽位、独立true/false绑定、预处理可组合、文档独立、同名普通路径和特殊字符均实际消费。
+
+
+同根因再以原F04 AOT实证无值`--verbose=wat right.txt`及`-v=wat right.txt`也会读取wat并0成功；这两种附加用法并非已声明的verbose等级。护栏据真实Option元数据对无值选项拒绝附加取值，同时保留`-vv wat right.txt`和`--`后同名字面文件。原original-attached-option-baseline.json完整保留；不是仅修一个flag或按相同字符串集合猜位置。
+
+
+同根因覆盖短选项bundling：原F04 `-vv=wat`、`-vq=wat`、`-qwat`、`-vwat`配right.txt也全部错误读取wat并0成功，original-bundled-option-baseline.json保留。适配层用同一SCL公开ParseResult核对单个选项是否把附加内容下沉位置，不手写短选项分词；纯元数据探测明确关闭响应文件替换，不能额外读取配置。合法`-qfalse`、`-vq=false`、`-vqfalse`及`-vv`继续回归，物理--后的字面名称不做此核验。此后应重建并绑定新产物；e177全.NET/原AOT/资源/取消绿保留按影响范围复验，不能冒称新SHA运行旧产物。
+
+
+### 2026-11-25 返修范围与恢复入口
+
+冻结0.6 AOT已复现人类入口首个 `diffline` 被当根标识吞掉；`diffline.exe`、左右互换与 JSON 是正控制，不能用同内容夹具掩盖身份错误。Main 和纯元数据 probe 统一显式根标识，原物理 `--` 字面参数、短选项及布尔附加值护栏不删除。单测根名来自当前宿主；实际 AOT 独立驱动 `argument_acceptance.py` 使用固定工具名及不同内容，两种入口分别验收。
+
+原响应文件直接递归替换存在自环/互环崩溃或超时、目录异常返回一般失败，以及 Linux FIFO 阻塞。只修已证实边界：用 SCL 官方逐行分词保持引号、整行注释、BOM与 cwd 相对嵌套语义；每个规范化路径单次读取、显式活动栈拒绝循环；普通文件同句柄非阻塞核定，合法响应文件链接继续可用。业务文本仍拒绝最终链接，响应读取失败统一解析用法错误2，不更改设备 stdin 范围。共享读取/取消与 F04 核心算法不改变，新增缓存回读、循环、目录和实际特殊节点回归。

@@ -14,23 +14,24 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：diffline [options] &lt;left&gt; &lt;right&gt;）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
-          diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-          diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
-          diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-          diffline --ignore-case samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-          diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-          diffline - samples/fixtures/tree/src/main.cpp
-          diffline samples/fixtures/tree/docs/README.md -
+          diffline before.txt before.txt
+          diffline --json before.txt after.txt
+          diffline --ignore-space --collapse-space --ignore-case before.txt normalized.txt
+          diffline - after.txt
+          diffline before.txt -
+          diffline -v before.txt after.txt
+          diffline --completion bash > diffline-completion.bash
+          diffline --man > diffline.1
         """;
 
     /// <summary>
     /// 构建完整装配的根命令。<paramref name="globals"/> 经 out 回传，
     /// 供入口在解析错误路径读取 --no-color。
     /// </summary>
-    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
+    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals, string[]? literalPaths=null)
     {
         var root = new System.CommandLine.RootCommand(
-            "diffline — 两个文本输入的行级差异摘要（增/删/改块数、首处变更行号）；最多一侧为 stdin；不是完整 diff")
+            "比较两个文本的行级变化，并汇总增、删、改块与首次变化位置。")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -39,11 +40,11 @@ internal static class RootCommand
 
         var leftArgument = new Argument<string>("left")
         {
-            Description = "左侧文本文件；精确的 - 表示从 stdin 读取",
+            Description = "左侧文本文件；- 读取标准输入", Arity=ArgumentArity.ZeroOrOne,
         };
         var rightArgument = new Argument<string>("right")
         {
-            Description = "右侧文本文件；精确的 - 表示从 stdin 读取",
+            Description = "右侧文本文件；- 读取标准输入", Arity=ArgumentArity.ZeroOrOne,
         };
         root.Arguments.Add(leftArgument);
         root.Arguments.Add(rightArgument);
@@ -55,12 +56,13 @@ internal static class RootCommand
                 root.Options.RemoveAt(i);
             }
         }
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(),Description="查看版本" });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Action = new DifflineHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Description="查看用法和示例";
+        helpOption.Action = new DifflineHelpAction(root);
 
-        root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, leftArgument, rightArgument));
+        root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, leftArgument, rightArgument,literalPaths??[]));
         return root;
     }
 }

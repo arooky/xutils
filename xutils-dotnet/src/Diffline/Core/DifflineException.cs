@@ -15,6 +15,9 @@ internal sealed class DifflineException(string code, string message, int exitCod
     public static DifflineException Cancelled()
         => new("cancelled", "comparison cancelled", ExitCodes.ResultNo);
 
+    public static DifflineException IoFailure(string message)
+        => new("io_error", message, ExitCodes.ResultNo);
+
     public static DifflineException Usage(string message)
         => new("usage", message, ExitCodes.Usage);
 

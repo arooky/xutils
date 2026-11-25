@@ -26,7 +26,8 @@ public static class CancelConsole {
 [void][CancelConsole]::FreeConsole()
 if(-not [CancelConsole]::AllocConsole()){throw '私有控制台创建失败'}
 [void][CancelConsole]::ShowWindow([CancelConsole]::GetConsoleWindow(),0)
-[void][CancelConsole]::SetConsoleCtrlHandler([CancelConsole]::Ignore,$true)
+if(-not [CancelConsole]::SetConsoleCtrlHandler($null,$false)){throw '清除继承的Ctrl+C忽略标志失败'}
+if(-not [CancelConsole]::SetConsoleCtrlHandler([CancelConsole]::Ignore,$true)){throw '私有控制台处理器注册失败'}
 try {
  $utf8=[Text.UTF8Encoding]::new($false,$true)
  $left=Join-Path $Root 'left.txt';$right=Join-Path $Root 'right.txt'

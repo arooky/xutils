@@ -93,17 +93,18 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("diffline 0.5.3\n", r.StdOut);
+        Assert.Equal("diffline 0.6.0\n", r.StdOut);
     }
 
     [Theory]
-    [InlineData("diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
-    [InlineData("diffline --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md")]
-    [InlineData("diffline --ignore-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
-    [InlineData("diffline --ignore-case samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
-    [InlineData("diffline --collapse-space samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
-    [InlineData("diffline - samples/fixtures/tree/src/main.cpp")]
-    [InlineData("diffline samples/fixtures/tree/docs/README.md -")]
+    [InlineData("diffline before.txt before.txt" )]
+    [InlineData("diffline --json before.txt after.txt" )]
+    [InlineData("diffline --ignore-space --collapse-space --ignore-case before.txt normalized.txt" )]
+    [InlineData("diffline - after.txt" )]
+    [InlineData("diffline before.txt -" )]
+    [InlineData("diffline -v before.txt after.txt" )]
+    [InlineData("diffline --completion bash > diffline-completion.bash" )]
+    [InlineData("diffline --man > diffline.1" )]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -114,17 +115,13 @@ public partial class CliTests
     }
 
     [Fact]
-    public void Help_ContainsExitCodeTable()
+    public void Help_ExplainsBusinessResult_AndManualKeepsFullExitTable()
     {
-        CliResult r = Run("--help");
-        Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("退出码:", r.StdOut);
-        Assert.Contains("0    两文件相同", r.StdOut);
-        Assert.Contains("1    两文件有差异", r.StdOut);
-        Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("3    输入无效（空路径 / 非法路径 / 非普通文件 / 非法 UTF-8）", r.StdOut);
-        Assert.Contains("4    资源不存在", r.StdOut);
-        Assert.Contains("5    权限不足", r.StdOut);
+        CliResult help=Run("--help");
+        Assert.Equal(0,help.Exit);Assert.Contains("0表示相同，1表示有差异",help.StdOut);
+        Assert.Contains("查看版本",help.StdOut);Assert.DoesNotContain("envelope",help.StdOut);Assert.DoesNotContain("退出码:",help.StdOut);
+        CliResult man=Run("--man");Assert.Equal(0,man.Exit);Assert.Empty(man.StdErr);
+        Assert.Contains(".SH EXIT STATUS",man.StdOut);Assert.Contains("io_error",man.StdOut);Assert.Contains("cancelled",man.StdOut);
     }
 
     /// <summary>示例即契约：diffline samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp</summary>
@@ -157,7 +154,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.ResultNo, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("different", env.GetProperty("error").GetProperty("code").GetString());
@@ -207,7 +204,7 @@ public partial class CliTests
         CliResult r = Run("--json", "--ignore-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.5.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -273,7 +270,7 @@ public partial class CliTests
         CliResult r = Run("--json", "--ignore-case", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.5.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -355,7 +352,7 @@ public partial class CliTests
         CliResult r = Run("--json", "--collapse-space", left, right);
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.5.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.True(result.GetProperty("identical").GetBoolean());
@@ -1175,7 +1172,7 @@ public partial class CliTests
         CliResult r = RunPipe(payload, null, SideArgs(stdinIsLeft, file, "--json"));
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
-        Assert.Equal("0.5.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
         JsonElement result = env.GetProperty("result");
@@ -1698,7 +1695,10 @@ public partial class CliTests
     {
         Assert.Equal(exit, r.Exit);
         Assert.Equal("", r.StdOut);
-        Assert.Equal(stderr, r.StdErr);
+        Assert.StartsWith(stderr, r.StdErr);
+        string recovery=r.StdErr[stderr.Length..];
+        Assert.Single(recovery.Split('\n',StringSplitOptions.RemoveEmptyEntries));
+        Assert.Matches("[\u4e00-\u9fff]",recovery);Assert.DoesNotContain("System.",recovery);
     }
 
     private static void AssertJsonFailure(CliResult r, int exit, string code, string message)
@@ -1707,7 +1707,7 @@ public partial class CliTests
         Assert.Equal("", r.StdErr);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("diffline", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.3", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         Assert.Equal("diffline", env.GetProperty("command").GetString());
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("result").ValueKind);

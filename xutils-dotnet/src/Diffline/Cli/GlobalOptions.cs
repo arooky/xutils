@@ -14,22 +14,24 @@ internal sealed record GlobalOptions(
     Option<bool> NoColor,
     Option<bool> IgnoreSpace,
     Option<bool> IgnoreCase,
-    Option<bool> CollapseSpace)
+    Option<bool> CollapseSpace,
+    Option<string?> Completion,
+    Option<bool> Man)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "机器可读输出（envelope）",
+            Description = "输出JSON比较报告",
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：一行 added deleted changed first",
+            Description = "一行列出增、删、改块数和首次变化行号",
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "详细模式：摘要前输出每个差异块一行",
+            Description = "先列出各差异块的位置",
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount
@@ -37,19 +39,19 @@ internal sealed record GlobalOptions(
         };
         var noColorOption = new Option<bool>("--no-color")
         {
-            Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
+            Description = "不使用颜色",
         };
         var ignoreSpaceOption = new Option<bool>("--ignore-space")
         {
-            Description = "比较前去掉每行首尾空白（不折叠行内空白，仍区分大小写）",
+            Description = "忽略每行首尾空白",
         };
         var ignoreCaseOption = new Option<bool>("--ignore-case")
         {
-            Description = "行比较忽略大小写（OrdinalIgnoreCase；可与 --ignore-space 同用）",
+            Description = "忽略大小写，可与两种空白选项组合",
         };
         var collapseSpaceOption = new Option<bool>("--collapse-space")
         {
-            Description = "比较前把行内连续空格/TAB 折成单个空格（不去首尾）",
+            Description = "把连续空格和TAB视为一个空格",
         };
 
         root.Options.Add(jsonOption);
@@ -60,8 +62,12 @@ internal sealed record GlobalOptions(
         root.Options.Add(ignoreCaseOption);
         root.Options.Add(collapseSpaceOption);
 
+        var completion=new Option<string?>("--completion") { Description="生成shell补全脚本（单独使用）",HelpName="shell",Arity=ArgumentArity.ExactlyOne };
+        completion.AcceptOnlyFromAmong("bash","zsh","pwsh");
+        var man=new Option<bool>("--man") { Description="查看完整手册（单独使用）" };
+        root.Options.Add(completion);root.Options.Add(man);
         return new GlobalOptions(
             jsonOption, quietOption, verboseOption, noColorOption,
-            ignoreSpaceOption, ignoreCaseOption, collapseSpaceOption);
+            ignoreSpaceOption, ignoreCaseOption, collapseSpaceOption,completion,man);
     }
 }

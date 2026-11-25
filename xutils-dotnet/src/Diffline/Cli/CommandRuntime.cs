@@ -17,21 +17,23 @@ internal static partial class CommandRuntime
         ParseResult parseResult,
         GlobalOptions globals,
         Argument<string> leftArgument,
-        Argument<string> rightArgument)
+        Argument<string> rightArgument, string[] literalPaths)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
+        if (DocumentationMode.TryExecute(parseResult,globals,leftArgument,rightArgument,literalPaths) is int doc) return doc;
         using var cancellation = new CancellationTokenSource();
         ConsoleCancelEventHandler onCancel = (_, e) => { e.Cancel = true; cancellation.Cancel(); };
         Console.CancelKeyPress += onCancel;
         CancellationToken token = cancellation.Token;
         try
         {
-            string? left = parseResult.GetValue(leftArgument);
-            string? right = parseResult.GetValue(rightArgument);
-            if (left is null || right is null)
-            {
-                throw DifflineException.Usage("expected exactly two file paths");
-            }
+            string? parsedLeft=parseResult.GetValue(leftArgument);
+            string? parsedRight=parseResult.GetValue(rightArgument);
+            (string Path,bool Literal)[] inputs=new[] {parsedLeft,parsedRight}.Where(value=>value is not null)
+                .Select(value=>(value!,false)).Concat(literalPaths.Select(value=>(value,true))).ToArray();
+            if(inputs.Length!=2) throw DifflineException.Usage("expected exactly two text inputs; diffline before.txt after.txt");
+            (string left,bool literalLeft)=inputs[0];
+            (string right,bool literalRight)=inputs[1];
 
             // 两个精确 "-" 必须在打开文件或读取 stdin 之前返回。stdin 一直不关闭也不能先读再等 EOF。
             if (left == "-" && right == "-")
@@ -39,8 +41,8 @@ internal static partial class CommandRuntime
                 throw DifflineException.Usage("at most one input may be '-'");
             }
 
-            ValidatePathToken(left);
-            ValidatePathToken(right);
+            ValidatePathToken(left,literalLeft);
+            ValidatePathToken(right,literalRight);
 
             // 每一侧读完立刻解码。两个普通文件先左后右，左侧非法 UTF-8 不再被右侧缺失盖过。
             // 只有一侧是 "-" 时，先完整读取并解码普通文件；成功后才读取并解码 stdin。
@@ -98,9 +100,9 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static void ValidatePathToken(string raw)
+    private static void ValidatePathToken(string raw,bool literal)
     {
-        if (raw is not null && raw != "-" && raw.StartsWith('-'))
+        if (!literal && raw is not null && raw != "-" && raw.StartsWith('-'))
         {
             throw DifflineException.Usage($"unknown option '{raw}'");
         }
@@ -120,24 +122,34 @@ internal static partial class CommandRuntime
         => LineSplitter.DecodeUtf8(ReadStdin(token), "-");
 
     /// <summary>
-    /// 从 stdin 读到 EOF 的原始字节。必须用 <see cref="Console.OpenStandardInput"/>，
+    /// 从借用的stdin句柄读到EOF的原始字节；不使用会吞读失败的ConsoleStream。
     /// 不能用 <see cref="Console.In"/>：文本解码会把非法 UTF-8 换成 U+FFFD，退出码 3 不再发生。
     /// 调用方已排除两个参数都是 "-"，并且另一侧普通文件已经读取并解码成功。
     /// </summary>
+    [LibraryImport("kernel32.dll", EntryPoint="GetStdHandle")]
+    private static partial nint InputStandardHandle(int handle);
+
     private static byte[] ReadStdin(CancellationToken token)
     {
         try
         {
-            Stream input = Console.OpenStandardInput();
+            if (OperatingSystem.IsWindows() && !Console.IsInputRedirected)
+            {
+                // Console.In的同步包装可能在ReadToEndAsync返回Task前阻塞。独立等待保留F04取消协议。
+                TextReader reader=Console.In;
+                string text=Task.Run(reader.ReadToEnd,CancellationToken.None).WaitAsync(token).GetAwaiter().GetResult();
+                return System.Text.Encoding.UTF8.GetBytes(text);
+            }
+            using var input = new FileStream(new SafeFileHandle(OperatingSystem.IsWindows() ? InputStandardHandle(-10) : 0, ownsHandle: false), FileAccess.Read);
             using var buffer = new MemoryStream();
             // 标准输入可能是非 overlapped 的同步管道；取消等待，不依赖其底层 Read 可中断。
             // 尚未完成的读取仅留在线程池后台，入口随后退出；不继续消费任何结果。
             input.CopyToAsync(buffer, token).WaitAsync(token).GetAwaiter().GetResult();
             return buffer.ToArray();
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
         {
-            throw DifflineException.InvalidPath("failed to read stdin");
+            throw DifflineException.IoFailure("failed to read stdin; check the pipe or redirection");
         }
     }
 
@@ -194,10 +206,7 @@ internal static partial class CommandRuntime
 
         try
         {
-            using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-            using var buffer = new MemoryStream();
-            input.CopyToAsync(buffer, token).GetAwaiter().GetResult();
-            return buffer.ToArray();
+            return ReadRegularBytes(path, path, token);
         }
         catch (ArgumentException)
         {
@@ -276,6 +285,19 @@ internal static partial class CommandRuntime
         else
         {
             Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            Console.Error.WriteLine(e.Code switch
+            {
+                "usage"=>"请明确给出左右两个文本，最多一侧用 - 读取标准输入；用 diffline --help 查看用法。",
+                "invalid_encoding"=>"请确认文件或管道内容为UTF8后重试。",
+                "io_error"=>"请检查标准输入管道或重定向是否可读，然后重试。",
+                "invalid_path"=>"请检查文件名；减号或@开头的路径可放在 -- 后，或写成 ./名称。",
+                "not_a_file"=>"请指定普通UTF8文件；目录、链接和管道路径不作为文件读取。标准输入使用 -。",
+                "not_found"=>"请确认左右文件存在，或用 - 明确读取标准输入。",
+                "permission_denied"=>"请检查读取权限，并关闭占用输入文件的程序后重试。",
+                "resource_limit"=>"请将输入拆为较小片段再比较。",
+                "cancelled"=>"比较已取消；需要时可重新运行。",
+                _=>"用 diffline --help 查看比较用法。",
+            });
         }
 
         return e.ExitCode;
