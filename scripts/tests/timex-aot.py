@@ -7,6 +7,7 @@ import math
 import os
 from pathlib import Path
 import signal
+import shutil
 import statistics
 import subprocess
 import sys
@@ -15,21 +16,46 @@ import time
 p = argparse.ArgumentParser(description=__doc__)
 p.add_argument('--executable', required=True)
 p.add_argument('--run-directory', required=True)
+p.add_argument('--allow-dirty', action='store_true', help='仅诊断草稿，记录未提交状态；正式验收禁止使用')
 a = p.parse_args()
 exe = str(Path(a.executable).resolve())
 run = Path(a.run_directory).resolve()
 run.mkdir(exist_ok=False, parents=True)
 repo = Path.cwd()
 sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
+worktree_dirty = bool(subprocess.check_output(['git','status','--porcelain'],text=True).strip())
+assert not worktree_dirty or a.allow_dirty, '正式验收要求干净的已提交源码'
 cases = []
-env = dict(os.environ)
-env.pop('TIMEX_UNDER_TEST', None)
-env['DOTNET_GENERATE_ASPNET_CERTIFICATE'] = 'false'
+completed = False
+semantic_failure = None
+preparation_env = dict(os.environ)
+for key in list(preparation_env):
+    if key.startswith('GIT_') or key == 'TIMEX_UNDER_TEST': preparation_env.pop(key)
+home = run / 'home'; home.mkdir()
+temporary = home / 'tmp'; temporary.mkdir()
+global_git = home / 'gitconfig'; global_git.write_text('', encoding='utf-8')
+env = {key: os.environ[key] for key in ['PATH','DOTNET_ROOT','DOTNET_ROOT_X64','SystemRoot','WINDIR','COMSPEC',
+       'RestoreConfigFile','NUGET_PACKAGES'] if key in os.environ}
+env.update(HOME=str(home), USERPROFILE=str(home), NO_COLOR='1', GIT_CONFIG_NOSYSTEM='1',
+           GIT_CONFIG_GLOBAL=str(global_git), DOTNET_CLI_HOME=str(home),
+           DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_GENERATE_ASPNET_CERTIFICATE='false')
+env.update(TEMP=str(temporary), TMP=str(temporary), TMPDIR=str(temporary))
+env.setdefault('NUGET_PACKAGES', str(Path.home()/'.nuget/packages'))
+preparation_env.update(env)
 
 def save():
     (run / 'summary.json').write_text(json.dumps(dict(sha=sha, platform=sys.platform,
         executable=exe, executable_sha256=hashlib.sha256(Path(exe).read_bytes()).hexdigest(),
-        cases=cases), ensure_ascii=False, indent=2), encoding='utf-8')
+        worktree_dirty=worktree_dirty, diagnostic_allow_dirty=a.allow_dirty,
+        completed=completed, semantic_failure=semantic_failure, cases=cases), ensure_ascii=False, indent=2), encoding='utf-8')
+
+def record_uncaught(kind, error, trace):
+    global semantic_failure
+    semantic_failure = dict(type=kind.__name__, message=str(error), last_case=cases[-1]['name'] if cases else None)
+    save()
+    sys.__excepthook__(kind, error, trace)
+
+sys.excepthook = record_uncaught
 
 def call(name, argv, expected=0, cwd=None, stdin=None, preparation=False, timeout=90):
     row = dict(name=name, sha=sha, argv=list(map(str, argv)), cwd=str(cwd or repo),
@@ -37,8 +63,9 @@ def call(name, argv, expected=0, cwd=None, stdin=None, preparation=False, timeou
     prefix = run / name
     started = time.perf_counter()
     try:
-        r = subprocess.run(argv, cwd=cwd or repo, env=env, input=stdin,
-                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+        r = subprocess.run(argv, cwd=cwd or repo, env=preparation_env if preparation else env, input=stdin,
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+                           creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
         prefix.with_suffix('.stdout').write_bytes(r.stdout)
         prefix.with_suffix('.stderr').write_bytes(r.stderr)
         row.update(exit_code=r.returncode, elapsed_ms=(time.perf_counter()-started)*1000)
@@ -60,13 +87,14 @@ def body(r):
     text = r.stdout.decode('utf-8')
     start = text.index('{"tool":"timex"')
     o = json.loads(text[start:])
-    assert o['tool'] == 'timex' and o['version'] == '0.5.1' and o['command'] == 'timex'
+    assert o['tool'] == 'timex' and o['version'] == '0.6.0' and o['command'] == 'timex'
     assert o['ok'] and o['error'] is None
     assert '\x1b[' not in text
     return o['result']
 
 def failed(r, code):
     o = json.loads(r.stdout.decode('utf-8'))
+    assert o['tool']=='timex' and o['version']=='0.6.0' and o['command']=='timex'
     assert o['ok'] is False and o['result'] is None and o['error']['code'] == code
 
 def verify_stats(b, excluded=False):
@@ -96,15 +124,15 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
-Console.InputEncoding = new UTF8Encoding(false);
-Console.OutputEncoding = new UTF8Encoding(false);
+using var stdout = new StreamWriter(Console.OpenStandardOutput(),new UTF8Encoding(false),leaveOpen:true){AutoFlush=true};
+using var stderr = new StreamWriter(Console.OpenStandardError(),new UTF8Encoding(false),leaveOpen:true){AutoFlush=true};
 if (OperatingSystem.IsWindows()) SetConsoleCtrlHandler(Ignore, true);
 string? Get(string key) { int i=Array.IndexOf(args,key); return i<0 ? null : args[i+1]; }
 string? journal=Get("--journal");
 if(journal is not null) File.AppendAllText(journal,Environment.ProcessId+"\n");
 if(Get("--argv") is string argv) File.WriteAllText(argv,JsonSerializer.Serialize(args));
-if(args.Contains("--emit")) { Console.WriteLine("继承stdout-你好-🙂");Console.Error.WriteLine("继承stderr-你好-🙂"); }
-if(Get("--stdin") is string input) File.WriteAllText(input,Console.In.ReadToEnd());
+if(args.Contains("--emit")) { stdout.WriteLine("继承stdout-你好-🙂");stderr.WriteLine("继承stderr-你好-🙂"); }
+if(Get("--stdin") is string input) { using var reader=new StreamReader(Console.OpenStandardInput(),new UTF8Encoding(false,true),false); File.WriteAllText(input,reader.ReadToEnd()); }
 if(Get("--spawn") is string pidfile) {
     var start=new ProcessStartInfo(Environment.ProcessPath!){UseShellExecute=false};
     start.ArgumentList.Add("--block");start.ArgumentList.Add("--ready");start.ArgumentList.Add(pidfile+".ready");
@@ -126,38 +154,53 @@ delegate bool Handler(uint type);
 call('prepare-helper', ['dotnet','build',str(helper/'Helper.csproj'),'-c','Release','--nologo',
      '-p:NuGetAudit=true','-p:NuGetAuditMode=all','-p:UseSharedCompilation=false'], preparation=True)
 h = str(helper / 'bin/Release/net10.0' / ('timex-验收-helper.exe' if os.name=='nt' else 'timex-验收-helper'))
+alias_root=Path(h).parent
+for name in ['1s','man','completion','--man']:
+    shutil.copy2(h,alias_root/(name+('.exe' if os.name=='nt' else '')))
+env['PATH']=str(alias_root)+os.pathsep+env['PATH']
 
-r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.5.1' and not r.stderr
+r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.6.0' and not r.stderr
 helptext=product('help',['--help']).stdout.decode('utf-8')
-for example in ['timex -- dotnet build','timex --runs 5 --warmup 1 -- dotnet build',
- 'timex --timeout 10s -- long-running-app','timex --json --runs 3 -- echo hello',
- 'timex --runs 10 --resources -- dotnet build','timex --runs 30 --json -- dotnet test',
- 'timex --runs 5 --exclude-failures -- flaky-cmd','timex --min-time 2s --max-runs 20 -- dotnet build']:
+for example in ['timex -- git --version','timex --runs 5 --warmup 1 -- git --version',
+ 'timex --timeout 5s -- git --version','timex --min-time 500ms --max-runs 20 -- git --version',
+ 'timex --completion bash > timex-completion.bash','timex --man > timex.1']:
     assert example in helptext
+for index, options in enumerate([[], ['--runs','5','--warmup','1'], ['--timeout','5s'], ['--min-time','500ms','--max-runs','20']],1):
+    product('help-current-example-'+str(index),options,['git','--version'])
+completion=product('help-current-example-5',['--completion','bash']);assert completion.stdout.startswith(b'# timex') and not completion.stderr
+(run/'timex-completion.bash').write_bytes(completion.stdout)
+manual=product('help-current-example-6',['--man']);assert manual.stdout.startswith(b'.TH TIMEX 1') and not manual.stderr
+(run/'timex.1').write_bytes(manual.stdout)
+gitrepo=run/'gitrepo';gitrepo.mkdir();template=run/'git-template';template.mkdir()
+call('prepare-private-git',['git','init','--template='+str(template),str(gitrepo)],preparation=True)
+b=body(product('manual-quiet-json',['--json','--runs','3'],['git','diff','--quiet'],cwd=gitrepo));assert b['runs']==3
+verify_stats(b)
 
 # 不运行真实仓库build/test；最小自建测试项目中一个确定性测试。
 mini=run/'mini';mini.mkdir()
 (mini/'Mini.csproj').write_text('''<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework><IsTestProject>true</IsTestProject><IsPackable>false</IsPackable></PropertyGroup><ItemGroup><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1"/><PackageReference Include="xunit" Version="2.9.3"/><PackageReference Include="xunit.runner.visualstudio" Version="3.1.4"/></ItemGroup></Project>''',encoding='utf-8')
 (mini/'Check.cs').write_text('public class Check { [Xunit.Fact] public void One(){Xunit.Assert.Equal(2,1+1);} }',encoding='utf-8')
 call('prepare-mini',['dotnet','test',str(mini/'Mini.csproj'),'-p:NuGetAudit=true','-p:NuGetAuditMode=all','-p:UseSharedCompilation=false'],preparation=True)
-product('help-example-1',[],['dotnet','build'],cwd=mini)
-product('help-example-2',['--runs','5','--warmup','1'],['dotnet','build'],cwd=mini)
+product('retained-build-once',[],['dotnet','build','--no-restore'],cwd=mini)
+product('retained-build-warmup',['--runs','5','--warmup','1'],['dotnet','build','--no-restore'],cwd=mini)
 # long-running-app等价于本helper：无业务副作用、20秒有界、10秒仍存活，必须超时124。
-product('help-example-3',['--timeout','10s'],[h,'--block'],expected=124)
+product('retained-timeout',['--timeout','10s'],[h,'--block'],expected=124)
 echo=['cmd','/d','/c','echo','hello'] if os.name=='nt' else ['echo','hello']
-b=body(product('help-example-4',['--json','--runs','3'],echo));assert b['runs']==3
-product('help-example-5',['--runs','10','--resources'],['dotnet','build'],cwd=mini)
-b=body(product('help-example-6',['--runs','30','--json'],['dotnet','test'],cwd=mini,timeout=180));verify_stats(b)
+b=body(product('retained-nonquiet-child-json',['--json','--runs','3'],echo));assert b['runs']==3
+product('retained-resources-build',['--runs','10','--resources'],['dotnet','build','--no-restore'],cwd=mini)
+b=body(product('retained-30-run-percentiles',['--runs','30','--json'],['dotnet','test','--no-restore'],cwd=mini,timeout=180));verify_stats(b)
 # flaky-cmd等价于有界确定性非零helper；排除失败的核心判据是exit!=0，不依赖随机性。
-product('help-example-7',['--runs','5','--exclude-failures'],[h,'--exit','7'])
-product('help-example-8',['--min-time','2s','--max-runs','20'],['dotnet','build'],cwd=mini)
+product('retained-exclude-failures',['--runs','5','--exclude-failures'],[h,'--exit','7'])
+product('retained-auto-sampling',['--min-time','2s','--max-runs','20'],['dotnet','build','--no-restore'],cwd=mini)
 
 journal=run/'invalid-starts.txt'
 invalid=[(['--min-time','1s'],2,'usage_error'),(['--max-runs','2'],2,'usage_error'),
  (['--min-time','1s','--max-runs','2','--runs','1'],2,'usage_error'),
  (['--min-time','1s','--min-time','2s','--max-runs','2'],2,'usage_error'),
  (['--min-time','1s','--max-runs','2','--max-runs','3'],2,'usage_error'),
- (['--runs','0'],2,'usage_error'),(['--warmup','-1'],2,'usage_error')]
+ (['--runs','0'],2,'usage_error'),(['--warmup','-1'],2,'usage_error'),
+ (['--man'],2,'usage_error'),(['--man=false'],2,'usage_error'),
+ (['--completion','bash'],2,'usage_error'),(['--completion','fish'],2,'usage_error')]
 for flag in ['--min-time','--timeout']:
     for value in ['0s','0ms','-1s','abc','1h','9'*300+'s','600000000000s600000000000s']:
         opts=[flag,value]+(['--max-runs','2'] if flag=='--min-time' else [])
@@ -171,15 +214,43 @@ for i,opts in enumerate([['--min-time'],['--min-time','1s','--max-runs'],['--tim
     product(f'missing-token-{i}',opts,[h,'--journal',str(journal)],expected=2)
     assert not journal.exists()
 failed(product('missing-command',['--json'],expected=2),'usage_error')
+failed(product('empty-command',['--json'],[''],expected=2),'usage_error')
+failed(product('large-runs-first-timeout',['--json','--runs','2147483647','--timeout','1ms'],[h,'--block'],expected=124),'timeout')
 failed(product('spawn-missing',['--json'],[str(run/'nonexistent')],expected=1),'command_not_found')
 nonexe=run/'不可执行.txt';nonexe.write_text('not executable',encoding='utf-8')
 failed(product('spawn-invalid',['--json'],[str(nonexe)],expected=1),'command_failed')
 
 b=body(product('long-valid-timeout',['--json','--timeout','100000m'],[h]))
 assert b['runs']==1
-raw=product('raw-child-streams',['--json'],[sys.executable,'-c',"import os;os.write(1,b'\\xffRAW-OUT\\n');os.write(2,b'\\xfeRAW-ERR\\n')"])
-assert raw.stdout.startswith(b'\xffRAW-OUT\n') and raw.stderr==b'\xfeRAW-ERR\n'
-assert json.loads(raw.stdout[raw.stdout.index(b'{"tool":"timex"'):])['ok']
+raw_input=run/'raw-inherited-input.bin';raw_payload=bytes(range(256))*128
+raw_code="import os,sys,pathlib;b=sys.stdin.buffer.read();pathlib.Path(sys.argv[1]).write_bytes(b);os.write(1,b'\\xffRAW-OUT\\n'+b);os.write(2,b'\\xfeRAW-ERR\\n'+b[::-1])"
+raw=product('raw-child-streams',['--json'],[sys.executable,'-c',raw_code,str(raw_input)],stdin=raw_payload)
+raw_start=raw.stdout.index(b'{"tool":"timex"')
+assert raw.stdout[:raw_start]==b'\xffRAW-OUT\n'+raw_payload and raw.stderr==b'\xfeRAW-ERR\n'+raw_payload[::-1]
+assert raw_input.read_bytes()==raw_payload
+assert json.loads(raw.stdout[raw_start:])['ok']
+
+# 真实子argv：重复值/响应来源按绑定身份恢复，隐式双重归属按父确认的兼容契约保留。
+for label, options in [('separate',['--timeout','1s']),('equal',['--timeout=1s']),('colon',['--timeout:1s'])]:
+    argvfile=run/('binding-'+label+'.json');expected=['--argv',str(argvfile),'字面 空格','--child=value']
+    b=body(call('binding-'+label,[exe,'--json',*options,'1s',*expected]))
+    assert json.loads(argvfile.read_text(encoding='utf-8'))==expected and b['runs']==1
+argvfile=run/'legacy-implicit.json';j=run/'legacy-implicit.journal'
+expected=['--argv',str(argvfile),'--journal',str(j),'--runs','2']
+b=body(call('legacy-implicit-dual-ownership',[exe,'--json','1s',*expected]))
+assert b['runs']==2 and len(j.read_text().splitlines())==2 and json.loads(argvfile.read_text())==expected
+for mixed in [False,True]:
+    argvfile=run/('response-'+str(mixed)+'.json');rsp=run/('response-'+str(mixed)+'.rsp')
+    expected=['--argv',str(argvfile)]
+    rsp.write_text(('' if mixed else '--json\n--runs 2\n')+'1s\n--argv "'+str(argvfile)+'"\n',encoding='utf-8')
+    args=([exe,'--json','--timeout','1s'] if mixed else [exe])+['@'+str(rsp)]
+    b=body(call('response-'+str(mixed),args))
+    assert b['runs']==(1 if mixed else 2) and json.loads(argvfile.read_text())==expected
+for name in ['man','completion','--man']:
+    argvfile=run/('literal-'+name.strip('-')+('-flag' if name.startswith('-') else '')+'.json')
+    expected=['--argv',str(argvfile),'@must-remain-literal.rsp','--json=literal']
+    b=body(product('literal-command-'+name,['--json'],[name,*expected]))
+    assert b['runs']==1 and json.loads(argvfile.read_text())==expected
 for n in [1,2,19,20,21]:
     b=body(product(f'statistics-{n}',['--json','--runs',str(n)],[h]))
     assert b['runs']==n and 'sampling' not in b and b['resources'] is None
@@ -296,4 +367,6 @@ for cancel in [False,True]:
                 if os.name=='nt':subprocess.run(['taskkill','/PID',str(pid),'/T','/F'],capture_output=True)
                 else:os.kill(pid,signal.SIGKILL)
         cases.append(row);save()
-print(json.dumps(dict(sha=sha,total=len(cases),passed=sum(x['passed'] for x in cases)),ensure_ascii=False))
+completed=True
+save()
+print(json.dumps(dict(sha=sha,total=len(cases),passed=sum(x['passed'] for x in cases),completed=completed),ensure_ascii=False))

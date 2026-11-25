@@ -256,7 +256,8 @@ internal static class CommandTimer
             await Invoke(0, collect: false, ct);
         }
 
-        int capacity = sampling?.MaxRuns ?? runs;
+        // 按实际完成轮数增长；不能因很大的合法请求在首轮超时/取消前预分配整批数组。
+        int capacity = Math.Min(sampling?.MaxRuns ?? runs, 256);
         var timings = new List<RunTiming>(capacity);
         double elapsedUnrounded = 0;
         SamplingSummary? samplingSummary = null;

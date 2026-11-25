@@ -9,7 +9,7 @@ namespace Timex.Tests;
 /// 被计时命令一律用跨平台夹具（Windows cmd /c、Unix /bin/sh -c），
 /// 其自身 stdout 直接继承测试进程句柄（timex 不重定向子进程输出），故不参与断言。
 /// </summary>
-public class CliTests
+public partial class CliTests
 {
     /// <summary>Console 重定向为进程级共享状态，必须串行。</summary>
     private static readonly Lock Gate = new();
@@ -81,20 +81,18 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Success, r.Exit);
-        Assert.Equal("timex 0.5.1\n", r.StdOut);
+        Assert.Equal("timex 0.6.0\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
 
     [Theory]
-    [InlineData("timex -- dotnet build")]
-    [InlineData("timex --runs 5 --warmup 1 -- dotnet build")]
-    [InlineData("timex --timeout 10s -- long-running-app")]
-    [InlineData("timex --json --runs 3 -- echo hello")]
-    [InlineData("timex --runs 10 --resources -- dotnet build")]
-    [InlineData("timex --runs 30 --json -- dotnet test")]
-    [InlineData("timex --runs 5 --exclude-failures -- flaky-cmd")]
-    [InlineData("timex --min-time 2s --max-runs 20 -- dotnet build")]
+    [InlineData("timex -- git --version")]
+    [InlineData("timex --runs 5 --warmup 1 -- git --version")]
+    [InlineData("timex --timeout 5s -- git --version")]
+    [InlineData("timex --min-time 500ms --max-runs 20 -- git --version")]
+    [InlineData("timex --completion bash > timex-completion.bash")]
+    [InlineData("timex --man > timex.1")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
@@ -105,13 +103,19 @@ public class CliTests
     }
 
     [Fact]
-    public void Help_ContainsExitCodeTable()
+    public void Help_ExplainsTimingResultAndKeepsGenericErrorsInManual()
     {
         CliResult r = Run("--help");
         Assert.Equal(ExitCodes.Success, r.Exit);
-        Assert.Contains("退出码:", r.StdOut);
-        Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("124  超时", r.StdOut);
+        Assert.Contains("timex [options] -- COMMAND [ARGS...]", r.StdOut);
+        Assert.Contains("计时完成返回 0", r.StdOut);
+        foreach (string term in new[] { "退出码:", "envelope", "机器轨", "Show help", "Show version", "[<command>...]" })
+            Assert.DoesNotContain(term, r.StdOut);
+        Assert.Contains("查看用法和示例", r.StdOut);
+        Assert.Contains("查看版本", r.StdOut);
+        CliResult manual = Run("--man");
+        Assert.Equal(0, manual.Exit);
+        Assert.Contains(".SH EXIT STATUS", manual.StdOut);
     }
 
     [Fact]
@@ -161,7 +165,7 @@ public class CliTests
 
         JsonElement root = Envelope(r.StdOut);
         Assert.Equal("timex", root.GetProperty("tool").GetString());
-        Assert.Equal("0.5.1", root.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", root.GetProperty("version").GetString());
         Assert.Equal("timex", root.GetProperty("command").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("error").ValueKind);
@@ -787,6 +791,15 @@ public class CliTests
         CliResult r = Run("--no-color", "--");
         Assert.Equal(ExitCodes.Usage, r.Exit);
         Assert.Contains("缺少要计时的命令", r.StdErr);
+    }
+
+    [Fact]
+    public void EmptyCommand_IsUsageErrorWithoutFrameworkStack()
+    {
+        CliResult r = Run("--json", "--", "");
+        Assert.Equal(ExitCodes.Usage, r.Exit);
+        Assert.Empty(r.StdErr);
+        Assert.Equal("usage_error", Envelope(r.StdOut).GetProperty("error").GetProperty("code").GetString());
     }
 
     [Fact]

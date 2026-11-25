@@ -1,6 +1,7 @@
 using System.CommandLine;
 using System.CommandLine.Invocation;
 using System.CommandLine.Parsing;
+using System.Text;
 
 namespace Timex;
 
@@ -11,7 +12,27 @@ namespace Timex;
 /// </summary>
 internal static class Program
 {
-    internal static int Main(string[] args) => ConsoleMode.RunUtf8Output(() => Run(args));
+    internal static int Main(string[] args)
+    {
+        try { return XUtils.Cli.StandardStreams.Run(() => Run(args)); }
+        catch (IOException) { ReportFailure("timex: 标准流读写失败。"); return ExitCodes.Failure; }
+        catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException))
+        { ReportFailure("timex: 无法完成命令计时。"); return ExitCodes.Failure; }
+    }
+
+    private static void ReportFailure(string message)
+    {
+        try
+        {
+            if (Console.IsErrorRedirected)
+            {
+                using Stream error = Console.OpenStandardError();
+                error.Write(Encoding.UTF8.GetBytes(message + "\n"));
+            }
+            else Console.Error.WriteLine(message);
+        }
+        catch (IOException) { }
+    }
 
     internal static int Run(string[] args) => RunAsync(args).GetAwaiter().GetResult();
 
@@ -25,9 +46,11 @@ internal static class Program
         string[] explicitCommand = separator < 0 ? [] : args[(separator + 1)..];
 
         // 装配完整根命令（RootCommand 为本命名空间的装配器，与 System.CommandLine.RootCommand 同名）
-        var root = RootCommand.Build(args, explicitCommand, out GlobalOptions globals);
+        var responses = new ResponseFileCache();
+        var root = RootCommand.Build(args, explicitCommand, responses, out GlobalOptions globals);
 
-        ParseResult parseResult = root.Parse(timexArgs);
+        ParseResult parseResult = ParserInput.Parse(root, timexArgs, responses);
+        responses.Freeze();
         // --help / -V 即使伴随解析错误也应生效，与内置 HelpAction 的 ClearsParseErrors 语义一致
         // （该属性对自定义动作不可设置，故在此手动短路）
         if (parseResult.Action is TimexHelpAction or VersionAction)
@@ -47,8 +70,9 @@ internal static class Program
             {
                 Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
             }
+            Console.Error.WriteLine("用 timex --help 查看计时用法；被测命令及其参数请放在 -- 后。");
             return ExitCodes.Usage;
         }
-        return await parseResult.InvokeAsync();
+        return await parseResult.InvokeAsync(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
     }
 }

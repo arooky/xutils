@@ -30,6 +30,7 @@ internal static class CommandRuntime
         ToolOptions tools,
         string[] rawArgs,
         string[] explicitCommand,
+        ResponseFileCache responses,
         CancellationToken ct)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
@@ -38,8 +39,8 @@ internal static class CommandRuntime
             // -- 分隔优先；未用分隔符时从原始 args 还原命令 token 序列
             string[] tokens = explicitCommand.Length > 0
                 ? explicitCommand
-                : CommandTokens(rawArgs, parseResult.GetValue(tools.Command) ?? [], parseResult.UnmatchedTokens);
-            if (tokens.Length == 0)
+                : CommandBinding.Restore(rawArgs, parseResult, tools.Command, responses);
+            if (tokens.Length == 0 || tokens[0].Length == 0)
             {
                 throw TimexException.UsageError("缺少要计时的命令；用法：timex [options] -- COMMAND [ARGS...]");
             }
@@ -96,21 +97,6 @@ internal static class CommandRuntime
         }
     }
 
-    /// <summary>
-    /// 未用 -- 分隔符时的命令 token 还原（如 <c>timex --runs 3 dotnet build</c>）：
-    /// 以参数收集到的首个 token 在原始 args 中的位置为界，其后全部原样取用，
-    /// 避免 timex 不认识的 flag（未匹配 token）被重排到命令末尾。
-    /// </summary>
-    internal static string[] CommandTokens(string[] args, string[] argumentValues, IReadOnlyList<string> unmatched)
-    {
-        if (argumentValues.Length == 0)
-        {
-            return [.. unmatched];
-        }
-        int start = Array.IndexOf(args, argumentValues[0]);
-        return start >= 0 ? args[start..] : [.. argumentValues, .. unmatched];
-    }
-
     /// <summary>统一错误出口：JSON 轨输出 ok=false 的 envelope，人类轨写 stderr（conventions §3.2）。</summary>
     internal static int Fail(RunContext ctx, string code, string message, int exitCode)
     {
@@ -121,6 +107,15 @@ internal static class CommandRuntime
         else
         {
             Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {message}");
+            Console.Error.WriteLine(code switch
+            {
+                "command_not_found" or "command_failed" => "请确认命令是可直接执行的程序；shell 内建需通过其 shell 运行。",
+                "invalid_duration" => "请使用正时长，例如 500ms、5s 或 1m30s。",
+                "invalid_max_runs" => "--max-runs 请使用 1..100000 的整数，并同时提供 --min-time。",
+                "cancelled" => "已取消计时，未生成完整计时结果。",
+                "timeout" => "已达到单轮时限；可调整 --timeout 后重新测量。",
+                _ => "用 timex --help 检查用法；runner 选项放前，并用 -- 隔离被测命令及参数。",
+            });
         }
         return exitCode;
     }

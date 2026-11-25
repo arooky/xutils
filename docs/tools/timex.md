@@ -1,17 +1,19 @@
 # timex — 命令计时器
 
-> 状态：v0.5.1 标准双流 UTF-8 兼容修复 · 技术栈：C#/.NET · 版本目标：0.5.1 · 修订：2026-11-23
+> 版本：v0.6.0 · 技术栈：C#/.NET · 修订：2026-11-25；验收与交付状态见工作流记录。
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.5.0 新增成对选项 `--min-time D --max-runs N`：按未舍入的累计测量时长或测量轮次上限停止。不改单轮 `--timeout`、资源定义、统计公式与子进程输出继承。v0.4.1 的超大 `--timeout` 收口保持有效。
 
 ## 1. 一句话定位
 
-timex 测量任意命令的执行时间，支持固定轮次、按累计测量时长自动采样、预热与超时控制，输出 min/max/avg/median/stddev/p95/p99 统计；**不修改系统状态**。
+timex 测量任意命令的执行时间，支持固定轮次、按累计测量时长自动采样、预热与超时控制，输出 min/max/avg/median/stddev/p95/p99 统计；计时器不改变系统环境，被测命令按用户选择执行。
 
 ## 2. 命令面
 
 ```
 timex [options] -- <command> [arguments...]
+timex --completion <bash|zsh|pwsh>
+timex --man
 ```
 
 入口形态论证（conventions §1.1）：timex 只有一个核心动作——"给一条命令计时"，没有相互独立的操作或工作流，故采用**平坦式**（无子命令）。被计时的命令及其参数一律置于 `--` 之后，避免与 timex 自身选项混淆。
@@ -26,6 +28,8 @@ timex [options] -- <command> [arguments...]
 | v0.4（已发布） | ① Unix 峰值内存诚实化：`ru_maxrss` 不可做差，逐轮仅在创新高时给出，否则 `null`；Linux 存活期读 `/proc/<pid>/status` 的 `VmHWM` 作为该轮直接子进程高水位下界；② 失败轮次默认仍记录且 timex 仍返回 0，但人类轨 stderr 提示、`statistics.nonzero_runs` 计数，`--exclude-failures` 使非 0 轮不进入 min/max/avg/p95 | 已实现并以 `timex-v0.4.0` 打标签；当时 envelope `version` 为 `0.4.0` |
 | v0.4.1（已发布） | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--timeout` 视为非法时长（`invalid_duration` / 退出码 3）；`0s` / `0ms` 仍非法 | 不扩命令面、不升 minor、不改资源采集与统计语义；已发布 `timex-v0.4.1`（本版不覆盖） |
 | v0.5.0（已发布） | 成对选项 `--min-time D --max-runs N`：累计未舍入测量时长达到 D，或完成 N 轮测量后停止 | 与显式 `--runs` 互斥；预热不计入预算；未开启时 JSON 不写 `sampling`。envelope 与 `-V` 为 `0.5.0`；不覆盖 `timex-v0.4.1` |
+| v0.5.1（已发布） | 标准流 UTF8、长合法超时及解析期 JSON 错误修复 | 当时捕获流验收不能证明真实屏幕，0.6另补 CP936 真屏幕红绿对照 |
+| v0.6.0（本包） | 任务帮助、补全/手册、真实终端输出、命令绑定定位与按实际轮次分配 | 保留隐式双重归属与已有响应文件行为；子进程三流仍直接继承 |
 
 v0.4.1 兼容：命令面、退出码、资源字段与统计语义与 v0.4.0 相同，仅 envelope `version` 为 `0.4.1`；超大 `--timeout` 不再漏出未捕获异常。超时仍必须大于 0。
 
@@ -42,6 +46,8 @@ v0.5.0 兼容：不传 `--min-time` / `--max-runs` 时，命令面、退出码�
 | `-v, --verbose` | 详细模式（可叠加，说明一律写 stderr）：`-v` 输出计时配置（固定轮数或自动采样目标与上限/预热/超时/资源采集/排除失败轮开关）与逐轮非 0 退出标注，并在人类轨结果块末尾追加 `Environment:` 段（os/arch、cpus、memory、cwd；环境快照属结果数据，随人类轨走 stdout），`-vv` 每轮结束追加资源诊断行（仅 `--resources`，字段集按平台分派：Windows 报峰值内存、Linux 报该轮 `VmHWM` 下界、macOS 仅在该轮创新高时报 `ru_maxrss`），`-q` 时全部抑制；被计时命令自身的 stdout/stderr 从不被捕获或重定向，而是由子进程直接继承 timex 的句柄。**v0.4**：非 0 退出的摘要提示在人类轨默认写出（不必 `-v`）；`--json` 轨只把计数放进 `statistics.nonzero_runs`，不额外写 stderr |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本 |
+| `--completion <bash\|zsh\|pwsh>` | 单独生成当前会话可加载的补全脚本，不启动命令、不写 profile |
+| `--man` | 单独输出完整手册，不启动命令 |
 
 本工具无修改系统状态的操作，不提供 `--dry-run`。
 
@@ -59,7 +65,7 @@ v0.5.0 兼容：不传 `--min-time` / `--max-runs` 时，命令面、退出码�
 
 #### 2.2.1 `--timeout`（v0.1 起，v0.4.1 收口）
 
-时长格式：`500ms`、`5s`、`1.5s`、`1m`、`1m30s`；单位 ∈ `ms|s|m`；可多段相加；允许前后空白。必须 **大于 0**：`0s` / `0ms`、负值、缺单位、未知单位均为非法。单段或累计后不是有限值，或超出 `TimeSpan` 可表示范围，同样是 `error.code="invalid_duration"`，退出码 **3**（不把 `OverflowException` 漏出进程；只在 `DurationParser` 接这一处，入口不做 catch-all）。
+时长格式：`500ms`、`5s`、`1.5s`、`1m`、`1m30s`；单位 ∈ `ms|s|m`；可多段相加；允许前后空白。必须 **大于 0**：`0s` / `0ms`、负值、缺单位、未知单位均为非法。单段或累计后不是有限值，或超出 `TimeSpan` 可表示范围，同样是 `error.code="invalid_duration"`，退出码 **3**（`DurationParser` 将此处的 `OverflowException` 转为输入错误；入口另对标准流失败和非内存耗尽、非取消的异常提供失败兜底，不替代时长校验）。
 
 #### 2.2.2 `--min-time` / `--max-runs`（v0.5）
 
@@ -81,12 +87,14 @@ v0.5.0 兼容：不传 `--min-time` / `--max-runs` 时，命令面、退出码�
 timex -- dotnet build                          # 单次计时
 timex --runs 5 --warmup 1 -- dotnet build      # 1 轮预热 + 5 轮统计
 timex --timeout 10s -- long-running-app        # 超时 10s 后终止
-timex --json --runs 3 -- echo hello            # JSON 机器轨输出
+timex --json --runs 3 -- git diff --quiet     # Git工作区中的静默命令，得到完整JSON
 timex --runs 10 --resources -- dotnet build    # 10 轮统计 + 资源报告（Windows/Linux/macOS）
 timex --runs 30 --json -- dotnet test          # 30 轮统计含 p95/p99 百分位与环境快照
 timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进入统计
 timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 轮即停
 ```
+
+子进程输出与报告共享通道；上面的 dotnet build/test 会自行输出，带 --json 也不意味着整个 stdout 是单份 JSON。需要完整 JSON 时使用静默命令（如自建 Git 仓库中的 git diff --quiet），或显式选择 shell 安排子命令重定向。当前 -h 的六条 Git/补全/手册示例另逐条黑盒执行。
 
 ### 2.4 stdin 批处理
 
@@ -97,13 +105,15 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | 所有轮次执行完成（被测命令可能非 0，timex 仍报告成功） |
-| 1 | 命令失败 | 被计时命令无法启动（找不到可执行文件或权限不足） |
+| 1 | 一般性失败 | 被计时命令无法启动（找不到可执行文件或权限不足）、取消、标准流读写失败或入口兜底失败 |
 | 2 | 用法错误 | 缺少命令参数、非法 flag、`--runs 0`；`--min-time` / `--max-runs` 缺项、重复，或与显式 `--runs` 冲突 |
 | 3 | 输入无效 | `--timeout` 或 `--min-time` 格式非法、非正（含 `0s` / `0ms`），或单段/累计超出 `TimeSpan`；`--max-runs` 不是 `1..100000` 的整数 |
+| 4 | 资源不存在 | 全局保留；本工具不直接产生，命令启动失败沿用 1 |
+| 5 | 权限不足 | 全局保留；本工具不直接产生，命令启动权限不足沿用 1 |
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | `--timeout` 到期，子进程被终止（对齐 GNU timeout） |
 
-截至 v0.5.0 实际可能出现的退出码：0、1、2、3、124。超大 `--timeout` / `--min-time` 仍是 3，不是未捕获异常。`--exclude-failures` 不改变退出码。自动采样达到轮次上限但未达到目标仍是 0。
+截至 v0.6.0 实际可能出现的退出码：0、1、2、3、124；4、5 与 10-63 保留。超大 `--timeout` / `--min-time` 仍是 3，不是未捕获异常。`--exclude-failures` 不改变退出码。自动采样达到轮次上限但未达到目标仍是 0。
 
 **退出码透传语义（红线）**：timex 的职责是"给命令计时"，计时这件事只要完成就返回 0。被计时命令自身的非 0 退出码**不透传为 timex 的退出码**，只体现在结果数据的 `timings[].exit_code` 中（`-v` 时额外在 stderr 标注该轮次）。只有 timex 自身的错误（命令无法启动=1、用法错误=2、输入无效=3、超时=124）才改变退出码。
 
@@ -116,7 +126,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 ```json
 {
   "tool": "timex",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "command": "timex",
   "ok": true,
   "result": {
@@ -228,7 +238,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 ```json
 {
   "tool": "timex",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "command": "timex",
   "ok": false,
   "result": null,
@@ -358,7 +368,7 @@ v0.3 起 csproj 额外开启 `AllowUnsafeBlocks=true`：`[LibraryImport]` 源生
 - **百分位数（v0.3）**：`CommandTimer.Percentile(sorted, p)` 在已为 median 维护的排序副本上以**线性插值**求得（`rank = p*(n-1)`，`lower = floor(rank)`，按 `frac` 在相邻两值间插值），与 numpy/hyperfine 默认一致，无需额外排序开销；阈值 `count < 20 → null`（统计意义不足），与 `stddev_ms` 的 `count < 2 → 0` 形成**刻意的不一致**：0 对 stddev 是合理占位（单样本无离散度），对百分位却是错误陈述。人类轨 `Summary:` 以可空元组数组驱动渲染，null 行直接跳过（不留空行），因此 p95/p99 无需为人类轨单独分支
 - **Unix 资源采集（v0.3 差值 + v0.4 峰值诚实化）**：CPU/缺页/上下文切换仍用 `getrusage(RUSAGE_CHILDREN)` 差值法，不替换 .NET wait 路径。`ru_maxrss` **禁止做差**：`TryBuildDelta` 仅当 after > before 时写入 `max_rss_bytes`，相等则为 null（未知）。Linux `--resources` 时与 Windows 同走存活期轮询，读 `/proc/<pid>/status` 的 `VmHWM`（KB→字节）覆盖逐轮 `max_rss_bytes`（直接子进程下界；`/proc` 解析为纯函数 `ParseVmHwm` 便于单测）。macOS 无 `/proc`，仍走 `WaitForExitAsync` + 创新高才报告。合理性校验改为差值非负、`ru_maxrss >= 0`（不再因 maxrss==0 整块丢弃）。前快照在停表之前、后快照在停表之后；预热轮不采集，但其 wait 已折入前快照，故未创新高的计时轮不会再把预热峰值写成「该轮峰值」。`IsUnix` 以 `MinorPageFaults is not null` 为准。
 - **失败轮次（v0.4）**：`ComputeStatistics` 增加 `nonzero_runs`；`--exclude-failures` 时只对 `exit_code == 0` 的轮次算 min/max/avg 等，`timings[]` 仍含失败轮。人类轨非 `-q` 时默认 stderr 提示非 0 轮次数；`--json` 不额外写 stderr。不默认中止、不改 timex 退出码。
-- **超大超时（v0.4.1）**：`DurationParser` 在单段换算或累计后不是有限值，或 `TimeSpan.FromMilliseconds` 抛 `OverflowException` 时，抛 `InvalidDuration`（退出码 3，`error.code=invalid_duration`）。只接这一处，入口不做 catch-all。`milliseconds <= 0`（含 `0s` / `0ms`）的拒绝保持不变。`--min-time` 复用同一解析器。
+- **超大超时（v0.4.1）**：`DurationParser` 在单段换算或累计后不是有限值，或 `TimeSpan.FromMilliseconds` 抛 `OverflowException` 时，抛 `InvalidDuration`（退出码 3，`error.code=invalid_duration`）。仅在该处将溢出转换为输入错误；入口仍有标准流与非致命异常的失败兜底。`milliseconds <= 0`（含 `0s` / `0ms`）的拒绝保持不变。`--min-time` 复用同一解析器。
 - **自动采样（v0.5）**：停止判定是纯函数（未舍入累计、已完成测量轮数、目标、上限 → 是否停止及原因）。真实测量在 `ExecuteOnce` 内保留 `Stopwatch` 未舍入毫秒，输出的 `duration_ms` 仍先 `Math.Round(_, 3)`。预热、资源采集、每轮回调和 `ComputeStatistics` 沿用现有路径；不重写进程树终止、Unix wait 或资源定义。控制台取消不在控制台线程里终止进程。Windows 原生处理函数对 Ctrl+C/Ctrl+Break 返回已处理，并取消计时令牌；计时线程再用既有 `Kill(entireProcessTree: true)` 清理后以取消（退出码 1）返回。关闭控制台等无法继续执行的信号仍在处理函数里同步终止当前子进程树。`sampling` 用 `WhenWritingNull` 省略，避免未开启时写出 `null` 破坏旧形状。
 - **环境快照（v0.3）**：采集逻辑归 Cli 层（`EnvironmentProbe.Capture()`，对齐 `Whichx/Cli/ToolEnvironment.cs` 先例），Core 仅透传不可变对象（`CommandTimer.ExecuteAsync` 的 `environment` 参数）。`total_memory_bytes` 取 `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`（**零 P/Invoke**），语义为 GC 可见总可用内存（近似物理内存，受 cgroup/Job Object 影响）；`os_arch` 统一转小写。每次调用**捕获一次**（不逐轮重读：一次计时内环境不变，逐轮重读只会引入噪声与开销），同一快照同时供给 `--json` 轨（恒定输出）与人类轨 `-v` 段（双轨同源）
 - **Windows 资源采集为两阶段**（零 P/Invoke，全部读取包 try/catch 降级，非 Windows 首行短路返回 null；Linux/macOS 走上方 `UnixRUsage` 差值法路径）：
@@ -409,3 +419,43 @@ v0.3 起 csproj 额外开启 `AllowUnsafeBlocks=true`：`[LibraryImport]` 源生
 - 合法长时限红证据：7234f48 AOT `--json --timeout 100000m -- cmd /d /c exit 0` 在spawn前漏出CancellationTokenSource.CancelAfter的ArgumentOutOfRangeException。100000m可落入TimeSpan，按现有设计应正常计时，不得新增时长上限或改为3。对超出系统单次定时器上限的时长分段等待，按实际累计单调时间计算剩余；轮结束释放任务私有定时器，原单轮超时/取消分类保持，不新增用户调度能力。
 - 解析期JSON红证据：两平台重复 `--min-time` 返回2但stdout为空、stderr纯文本。按既有JSON契约应为usage_error envelope；人类轨、帮助短路和spawn前拒绝不变。修正解析期错误映射，不增error.code。
 - 增加确定性解析期envelope回归、真实短命进程带长合法timeout回归、分段定时到期/释放回归；AOT矩阵保留重复选项严格JSON和长合法时限成功，真实取消与超时分别核码并检查自建进程树。
+
+## v0.6.0 任务帮助、脚本接入与终端契约
+
+本包两项任务：单次测量一个外部命令，以及预热后多轮统计/既有累计时长采样。保留统计/资源/采样模型、非0子命令仅入结果而计时完成0、超时124和取消1；不增加compare、shell字符串执行、stdin批处理、输出捕获/重定向协议。版本为0.6.0，父独立验收与最终集成收口。
+
+### 终端与子进程
+
+仅timex自己的报告/诊断接入主干已验收XUtils.Cli.StandardStreams，Main最外层独占作用域，不设Console编码、不改变CP或控制台模式。真实Windows终端按Unicode API输出，重定向/Unix为无BOM UTF8，stdout/stderr独立判断；IO故障返回1并给简洁中文诊断，不把框架异常栈当用户提示。保持原输入与子进程标准句柄继承，不配置Unicode stdin、不捕获或重编码被计时进程的输出。原始字节、交互输入由子进程直接处理，不能因修timex报告就改变其协议。
+
+子进程输出与计时结果共用通道；需要完整可解析JSON时，被测命令应保持静默，或由用户显式选择的shell在命令内部重定向。timex不隐式调用shell，因此echo等shell内建不能一概作为跨平台外部命令例子。帮助选择真实git外部命令展示计时、预热、超时和采样；JSON的静默命令用法及平台资源定义放完整手册。所有例子在自建临时环境/仓库实跑，不读真实秘密或业务Git数据。
+
+### 帮助与离线工件
+
+根一句定位为给外部命令计时，支持预热、重复测量和自动采样。通过System.CommandLine公开Command/Option元数据定制Usage为timex [options] -- COMMAND [ARGS...]，不保留重复括号。选项描述尽量一行，-h/-V中文；不堆envelope/机器轨/补丁历史或通用退出码表，仅解释计时完成0不透传被测退出码。完整退出码表（含保留4/5/10-63）、采样/资源限制、shell区别和输出共享在man/本设计。
+
+新增平坦--completion <bash|zsh|pwsh>与--man，单独生成离线工件，不启动子进程；不占用外部命令completion/man的位置名。物理--后的同名参数始终是子命令argv。工件不能与计时命令或显式计时选项组合；显式--man=false不得退回执行命令。支持q/v/no-color呈现选项，不为生成工件读宿主命令环境值或配置内容。三shell只用成熟命令/文件补全API和离线选项集合，不执行候选，不写profile，不把runner选项补到--后的子命令参数位置。
+
+### 参数归属的现有事实与兼容核定
+
+2026-11-24使用自建NativeAOT journal子进程证实0.5.1：--timeout值1s与命令名1s重复时，子argv多出一个1s；未分隔的命令后--runs 2既传给子进程，又让timex执行2次。公开SCL Token是引用对象，ArgumentResult.Tokens绑定到ParseResult.Tokens中的具体对象；不得继续用值相等的Array.IndexOf猜来源。
+
+实际@文件行为已记录在run/argv-response-baseline.json：纯响应文件的runner前置选项+命令当前可用；前置重复值与响应中的命令混用会恢复成字面1s @rsp而失败。物理--之后的@名称和--json=literal逐字保真是必须保留的契约。SCL默认响应文件展开未在旧帮助/设计声明，本包不凭依赖默认宣传新功能，也不无证据全面禁用；保持可用响应文件与旧隐式归属，修复绑定定位及重复读取，具体事实和回归见本节末尾。不得为定位原参数再次读取响应文件，不改其他工具。
+
+### 验收
+
+Windows/Linux实际全.NET Release、原生AOT零IL/编译警告、原工具smoke与实际AOT两任务/示例/负例；Windows真屏幕CP936/65001×native/pwsh、双通道/混合文件/UTF8精确字节与原CP/模式；被测进程原始stdout/stderr/stdin、实际取消与超时子进程树；三shell真实补全/手册消费。现有WindowsUtf8OutputTests使用捕获管道，只证明字节/CP，不能再当屏幕显示通过；其有效负例保留并补真正屏幕观察器。全进程Console共享不能同进程并发装配，工具入口独占；macOS兼容代码不冒称本轮实际运行。HelpBuilder在2.0.10为internal（已由实际编译与[官方源码](https://github.com/dotnet/command-line-api/blob/v2.0.10/src/System.CommandLine/Help/HelpBuilder.cs)核实），不反射私有布局API；选项名称/别名/参数名/描述从实际命令元数据生成，保持帮助与解析同源。
+
+本版兼容范围：保留已可用响应文件行为与旧隐式双重归属，仅修复绑定定位及重复读文件。未写--时命令后的已知runner选项仍会影响timex，也可能继续转发给子命令；这是已知歧义，未宣称消除。准确用法为runner选项放前，用物理--隔离child参数；新归属将改变既有可用调用，留待用户明确选择。定位按ArgumentResult中的Token对象身份，在同一SCL解析器及冻结响应替换结果中查原始前缀，不按字符串值找位置。
+
+2026-11-25 返修：入口和原始前缀定位统一显式传入解析器根标识，用户 argv 的首项即使为 `timex` 也保留为被测命令。仍按绑定 Token 引用身份定位，响应替换缓存冻结后不重读，物理 `--` 后逐字转发；不改变合法隐式选项的双重归属。独立原生子程序与实际 AOT 红绿回归入口为 `scripts/tests/timex-command-name.py`。
+
+规模安全补充：旧0.5.1对--runs 2147483647在首轮之前按请求数预分配List，实际返回1并打印OutOfMemoryException调用栈，甚至未进入所选的1ms单轮超时。现改为按实际已完成轮数增长，不新增轮数阈值/拒绝值，首轮仍按原超时/取消执行。该合成负例与Whichx历史134根因未知事项无关，不作历史诊断替代。
+
+验收支撑同步：原AOT矩阵保留统计、资源、采样、取消与继承负例；原假定help八例改为保留功能矩阵，并另加当前六条实际git/工件例与手册静默JSON例。测量SDK构建前已单独审计恢复，测量时--no-restore避免业务夹具二次网络准备；准备与业务环境分开，业务采用白名单启动环境/私有HOME/TMP/Git配置，夹具不再通过Console编码setter改宿主CP。摘要只有所有语义断言完成才completed=true，未捕获断言保留全局失败，不能只按进程退出码计成功。
+
+补全最低环境为Bash4+、zsh标准compinit函数或PowerShell7；静态脚本不带外部补全框架，不运行候选。--后补外部应用及文件，不把别名/函数/shell内建误称直接可执行命令；Windows仅补可直接启动的.exe/.com。macOS未本轮实跑，不将系统Bash3.2称作已覆盖。
+
+PowerShell原生补全在数值/时长空值位置收到零候选后，会继续显示宿主文件候选；这是[官方实现](https://github.com/PowerShell/PowerShell/blob/v7.6.0/src/System.Management.Automation/engine/CommandCompletion/CompletionCompleters.cs)的回退行为。脚本不建议伪造数值、不输出会触发异常的空候选，也不替换全局TabExpansion2。实际消费者单列此限制，不能声称这些位置完全没有文件候选。
+
+空字符串命令与缺少命令同为用法错误2，JSON保持usage_error；旧空命令的框架InvalidOperation栈/退出1红证据保留，实际不可执行命令仍按既有1处理。

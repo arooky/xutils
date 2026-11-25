@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 // timex v0.5 真实进程夹具：把每次启动记到 journal，可选地再拉起一个会停留的子进程。
 // 不写 stdout，避免污染继承到 timex 标准输出上的结果。
@@ -18,6 +20,10 @@ int exitCode = 0;
 int spawnChildMs = 0;
 string? childPidPath = null;
 string? childJournal = null;
+string? rawStdout = null;
+string? rawStderr = null;
+string? stdinCopy = null;
+string? argvJson = null;
 
 try
 {
@@ -43,6 +49,10 @@ try
             case "--child-journal":
                 childJournal = Next(args, ref i);
                 break;
+            case "--raw-stdout": rawStdout = Next(args, ref i); break;
+            case "--raw-stderr": rawStderr = Next(args, ref i); break;
+            case "--stdin-copy": stdinCopy = Next(args, ref i); break;
+            case "--argv-json": argvJson = Next(args, ref i); break;
         }
     }
 }
@@ -59,6 +69,14 @@ if (string.IsNullOrEmpty(journal))
 }
 
 WriteJournal(journal, args);
+if (argvJson is not null) File.WriteAllText(argvJson, JsonSerializer.Serialize(args, HelperJsonContext.Default.StringArray));
+if (rawStdout is not null) Console.OpenStandardOutput().Write(File.ReadAllBytes(rawStdout));
+if (rawStderr is not null) Console.OpenStandardError().Write(File.ReadAllBytes(rawStderr));
+if (stdinCopy is not null)
+{
+    using Stream output = File.Open(stdinCopy, FileMode.CreateNew, FileAccess.Write);
+    Console.OpenStandardInput().CopyTo(output);
+}
 
 if (spawnChildMs > 0)
 {
@@ -134,3 +152,6 @@ static class WinIgnoreBreak
     [DllImport("kernel32.dll")]
     private static extern bool SetConsoleCtrlHandler(ConsoleCtrlDelegate handler, bool add);
 }
+
+[JsonSerializable(typeof(string[]))]
+internal partial class HelperJsonContext : JsonSerializerContext;

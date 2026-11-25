@@ -1294,7 +1294,7 @@ if ($needTimex) {
 
     Invoke-Case -Name '--version 输出' -Exe $Timex -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.5.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.6.0' }
 
     Invoke-Case -Name '单次 -- echo' -Exe $Timex -Expect 0 `
         -CliArgs $timexEcho `
@@ -1306,7 +1306,7 @@ if ($needTimex) {
             $start = $r.StdOut.IndexOf('{')
             if ($start -lt 0) { return $false }
             $o = $r.StdOut.Substring($start) | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.5.1' -and
+            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.6.0' -and
                 $o.command -eq 'timex' -and $null -eq $o.error -and
                 $o.result.runs -eq 1 -and @($o.result.timings).Count -eq 1 -and
                 ($o.result.PSObject.Properties.Name -notcontains 'sampling')

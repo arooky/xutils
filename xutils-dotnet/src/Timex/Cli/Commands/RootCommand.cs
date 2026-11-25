@@ -16,14 +16,12 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：timex [options] -- COMMAND [ARGS...]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
-          timex -- dotnet build                        单次计时
-          timex --runs 5 --warmup 1 -- dotnet build    1 轮预热 + 5 轮统计
-          timex --timeout 10s -- long-running-app      超时 10s 后终止
-          timex --json --runs 3 -- echo hello          JSON 机器轨输出
-          timex --runs 10 --resources -- dotnet build  10 轮统计 + 资源用量（Windows/Linux/macOS）
-          timex --runs 30 --json -- dotnet test        30 轮统计含 p95/p99 百分位与环境快照
-          timex --runs 5 --exclude-failures -- flaky-cmd  非 0 轮不进入统计
-          timex --min-time 2s --max-runs 20 -- dotnet build  累计测量到 2s 或 20 轮即停
+          timex -- git --version
+          timex --runs 5 --warmup 1 -- git --version
+          timex --timeout 5s -- git --version
+          timex --min-time 500ms --max-runs 20 -- git --version
+          timex --completion bash > timex-completion.bash
+          timex --man > timex.1
         """;
 
     /// <summary>
@@ -33,9 +31,9 @@ internal static class RootCommand
     /// <param name="rawArgs">原始命令行参数（含 -- 之后部分），供未分隔时还原命令 token。</param>
     /// <param name="explicitCommand">-- 之后显式传入的被计时命令 token 序列。</param>
     internal static System.CommandLine.RootCommand Build(
-        string[] rawArgs, string[] explicitCommand, out GlobalOptions globals)
+        string[] rawArgs, string[] explicitCommand, ResponseFileCache responses, out GlobalOptions globals)
     {
-        var root = new System.CommandLine.RootCommand("timex — 测量命令的挂钟耗时：单轮或多轮执行，输出逐轮耗时与统计摘要（绝不解释命令内容，不经 shell 转发）")
+        var root = new System.CommandLine.RootCommand("给外部命令计时，支持预热、重复测量和自动采样。")
         {
             // 未用 -- 分隔时，命令自带的 flag 对 timex 而言是未匹配 token，不得报错
             TreatUnmatchedTokensAsErrors = false,
@@ -46,45 +44,45 @@ internal static class RootCommand
         // ---- 工具选项 ----
         var runsOption = new Option<int>("--runs")
         {
-            Description = "计时轮次（默认 1）；≥2 时输出逐轮表格与统计摘要",
+            Description = "测量轮次（默认 1）",
             HelpName = "N",
             DefaultValueFactory = _ => 1,
         };
         var warmupOption = new Option<int>("--warmup")
         {
-            Description = "预热轮次（默认 0）：照常执行但不纳入统计",
+            Description = "先执行指定轮数，不计入统计",
             HelpName = "N",
             DefaultValueFactory = _ => 0,
         };
         var timeoutOption = new Option<string>("--timeout")
         {
-            Description = "单轮超时（如 500ms / 5s / 1m30s）：超时终止整个进程树并返回 124",
+            Description = "单轮时限（如 500ms、5s）；超时终止进程树并返回 124",
             HelpName = "duration",
         };
         var resourcesOption = new Option<bool>("--resources")
         {
-            Description = "采集被计时命令的资源用量（支持 Windows/Linux/macOS，字段集因平台而异；其余平台字段为 null）",
+            Description = "同时采集 CPU 和峰值内存用量",
             DefaultValueFactory = _ => false,
         };
         var excludeFailuresOption = new Option<bool>("--exclude-failures")
         {
-            Description = "非 0 退出轮次仍记录在 timings 中，但不进入统计（timex 仍返回 0）",
+            Description = "非 0 退出轮次仍记录，不计入耗时统计",
             DefaultValueFactory = _ => false,
         };
         var minTimeOption = new Option<string>("--min-time")
         {
-            Description = "自动采样的累计测量目标（如 500ms / 2s）；必须与 --max-runs 同时给出，且与显式 --runs 互斥",
+            Description = "累计测量目标；与 --max-runs 成对，不与 --runs 同用",
             HelpName = "duration",
         };
         var maxRunsOption = new Option<string>("--max-runs")
         {
-            Description = "自动采样的测量轮次上限（1..100000）；达到目标或上限即停",
+            Description = "自动采样最多轮数（1..100000）",
             HelpName = "N",
         };
         // 被计时命令及其参数：未用 -- 分隔时由该参数收集（timex 不解释其内容）
         var commandArgument = new Argument<string[]>("command")
         {
-            Description = "要计时的命令及其参数；建议以 -- 分隔，避免与 timex 自身选项混淆",
+            Description = "要计时的外部命令及其参数；请放在 -- 后",
             Arity = ArgumentArity.ZeroOrMore,
         };
         root.Options.Add(runsOption);
@@ -107,14 +105,19 @@ internal static class RootCommand
                 root.Options.RemoveAt(i);
             }
         }
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description = "查看版本" });
 
         // --help：默认帮助后追加示例与退出码表（conventions §1.3 / §2）
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Action = new TimexHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Description = "查看用法和示例";
+        helpOption.Action = new TimexHelpAction();
 
         root.SetAction((parseResult, ct) =>
-            CommandRuntime.ExecuteAsync(parseResult, attached, tools, rawArgs, explicitCommand, ct));
+        {
+            int? documentation = DocumentationMode.TryExecute(parseResult, attached, tools, explicitCommand);
+            return documentation is int exitCode ? Task.FromResult(exitCode)
+                : CommandRuntime.ExecuteAsync(parseResult, attached, tools, rawArgs, explicitCommand, responses, ct);
+        });
 
         return root;
     }

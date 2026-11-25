@@ -31,7 +31,7 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
         Assert.Contains("FORWARD-TOKEN", File.ReadAllText(work.Journal));
 
         JsonElement root = TimexProcess.Envelope(result.StdOut);
-        Assert.Equal("0.5.1", root.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", root.GetProperty("version").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         JsonElement body = root.GetProperty("result");
         Assert.Equal(1, body.GetProperty("runs").GetInt32());
@@ -248,44 +248,75 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
 
 public sealed class SamplingHelperFixture : IDisposable
 {
+    private readonly string _root;
     private readonly string _output;
     private readonly string _intermediate;
+    private readonly string _source;
 
     public SamplingHelperFixture()
     {
         string project = FindProject();
-        _output = Path.Combine(Path.GetTempPath(), "timex-helper-out-" + Guid.NewGuid().ToString("N"));
-        _intermediate = Path.Combine(Path.GetTempPath(), "timex-helper-obj-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_output);
-        Directory.CreateDirectory(_intermediate);
-        string intermediate = _intermediate.Replace('\\', '/').TrimEnd('/') + "/";
-        var start = new ProcessStartInfo("dotnet")
+        _root = Directory.CreateTempSubdirectory("timex-helper-fixture-").FullName;
+        _output = Path.Combine(_root, "out");
+        _intermediate = Path.Combine(_root, "obj");
+        _source = Path.Combine(_root, "source");
+        try
         {
-            UseShellExecute = false,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-        };
-        start.ArgumentList.Add("build");
-        start.ArgumentList.Add(project);
-        start.ArgumentList.Add("-c");
-        start.ArgumentList.Add("Release");
-        start.ArgumentList.Add("-o");
-        start.ArgumentList.Add(_output);
-        start.ArgumentList.Add($"-p:BaseIntermediateOutputPath={intermediate}");
-        start.ArgumentList.Add("--nologo");
-        using Process process = Process.Start(start) ?? throw new InvalidOperationException("dotnet 未能启动");
-        string stdout = process.StandardOutput.ReadToEnd();
-        string stderr = process.StandardError.ReadToEnd();
-        process.WaitForExit();
-        if (process.ExitCode != 0)
-        {
-            throw new InvalidOperationException($"helper 构建失败，退出码 {process.ExitCode}{Environment.NewLine}{stdout}{Environment.NewLine}{stderr}");
-        }
+            Directory.CreateDirectory(_output);
+            Directory.CreateDirectory(_intermediate);
+            // 在私有源码目录构建，避免切换BaseIntermediateOutputPath后把原项目已有obj源码再次编译。
+            string source = _source;
+            Directory.CreateDirectory(source);
+            string originalDirectory = Path.GetDirectoryName(project)!;
+            File.Copy(project, Path.Combine(source, Path.GetFileName(project)));
+            File.Copy(Path.Combine(originalDirectory, "Program.cs"), Path.Combine(source, "Program.cs"));
+            string dotnetRoot = Directory.GetParent(originalDirectory)!.Parent!.FullName;
+            File.Copy(Path.Combine(dotnetRoot, "Directory.Build.props"), Path.Combine(source, "Directory.Build.props"));
+            project = Path.Combine(source, Path.GetFileName(project));
+            string intermediate = _intermediate.Replace('\\', '/').TrimEnd('/') + "/";
+            var start = new ProcessStartInfo("dotnet")
+            {
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = new System.Text.UTF8Encoding(false),
+                StandardErrorEncoding = new System.Text.UTF8Encoding(false),
+            };
+            start.ArgumentList.Add("build");
+            start.ArgumentList.Add(project);
+            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("Release");
+            start.ArgumentList.Add("-o");
+            start.ArgumentList.Add(_output);
+            start.ArgumentList.Add($"-p:BaseIntermediateOutputPath={intermediate}");
+            start.ArgumentList.Add("-p:UseSharedCompilation=false");
+            start.ArgumentList.Add("--nologo");
+            using Process process = Process.Start(start) ?? throw new InvalidOperationException("dotnet 未能启动");
+            Task<string> stdoutTask = process.StandardOutput.ReadToEndAsync();
+            Task<string> stderrTask = process.StandardError.ReadToEndAsync();
+            if (!process.WaitForExit(120_000))
+            {
+                process.Kill(entireProcessTree: true);
+                process.WaitForExit();
+                throw new InvalidOperationException("helper构建超时。" + stdoutTask.GetAwaiter().GetResult() + stderrTask.GetAwaiter().GetResult());
+            }
+            string stdout = stdoutTask.GetAwaiter().GetResult();
+            string stderr = stderrTask.GetAwaiter().GetResult();
+            if (process.ExitCode != 0)
+            {
+                throw new InvalidOperationException($"helper 构建失败，退出码 {process.ExitCode}{Environment.NewLine}{stdout}{Environment.NewLine}{stderr}");
+            }
 
-        ExePath = Path.Combine(_output, OperatingSystem.IsWindows() ? "timex-sampling-helper.exe" : "timex-sampling-helper");
-        if (!File.Exists(ExePath))
+            ExePath = Path.Combine(_output, OperatingSystem.IsWindows() ? "timex-sampling-helper.exe" : "timex-sampling-helper");
+            if (!File.Exists(ExePath))
+            {
+                throw new FileNotFoundException("找不到 helper 可执行文件", ExePath);
+            }
+        }
+        catch
         {
-            throw new FileNotFoundException("找不到 helper 可执行文件", ExePath);
+            TryDelete(_root);
+            throw;
         }
     }
 
@@ -293,8 +324,7 @@ public sealed class SamplingHelperFixture : IDisposable
 
     public void Dispose()
     {
-        TryDelete(_output);
-        TryDelete(_intermediate);
+        TryDelete(_root);
     }
 
     private static string FindProject()
