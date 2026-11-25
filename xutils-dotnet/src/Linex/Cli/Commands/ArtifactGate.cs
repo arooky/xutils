@@ -13,6 +13,11 @@ internal static class ArtifactGate
     internal static int? Reject(ParseResult parseResult, GlobalOptions globals, string commandName, string artifactKind)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
+        if (DocumentationMode.HasOptions(parseResult, globals))
+        {
+            Console.Error.WriteLine("linex: 补全和手册入口请单独使用，例如 linex --completion bash 或 linex --man。");
+            return ExitCodes.Usage;
+        }
         if (Specified(parseResult, globals.Json))
         {
             Console.Error.WriteLine(
@@ -23,28 +28,28 @@ internal static class ArtifactGate
         if (Specified(parseResult, globals.Extensions))
         {
             Console.Error.WriteLine(
-                $"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {commandName}: 不接受 --extensions/-e（工件命令不扫描）");
+                $"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {commandName}: 不接受 --extensions/-e（补全和手册不统计输入）");
             return ExitCodes.Usage;
         }
 
         if (Specified(parseResult, globals.LongerThan))
         {
             Console.Error.WriteLine(
-                $"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {commandName}: 不接受 --longer-than（工件命令不扫描）");
+                $"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {commandName}: 不接受 --longer-than（补全和手册不统计输入）");
             return ExitCodes.Usage;
         }
 
         if (Specified(parseResult, globals.Histogram))
         {
             Console.Error.WriteLine(
-                $"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {commandName}: 不接受 --histogram（工件命令不扫描）");
+                $"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {commandName}: 不接受 --histogram（补全和手册不统计输入）");
             return ExitCodes.Usage;
         }
 
         if (Specified(parseResult, globals.TextMetrics))
         {
             Console.Error.WriteLine(
-                $"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {commandName}: 不接受 --text-metrics（工件命令不扫描）");
+                $"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {commandName}: 不接受 --text-metrics（补全和手册不统计输入）");
             return ExitCodes.Usage;
         }
 

@@ -21,5 +21,12 @@ internal static class HelpText
         """;
 
     /// <summary>"示例 + 退出码表"附加段。</summary>
-    internal static string Extra => $"{Examples}\n\n{ExitCodeTable}";
+    internal static string Extra => $"""
+        省略路径时统计当前目录；- 读取标准输入，多路径合并统计。
+        --text-metrics、--histogram、--longer-than 互斥；扩展名只筛目录。
+        减号开头或名为man/completion的文件用 ./名称，或放在 -- 后。
+        旧调用 linex completion <shell> / linex man 继续可用。
+
+        {Examples}
+        """;
 }

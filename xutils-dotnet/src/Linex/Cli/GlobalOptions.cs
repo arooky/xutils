@@ -16,24 +16,26 @@ internal sealed record GlobalOptions(
     Option<string[]> Extensions,
     Option<int?> LongerThan,
     Option<bool> Histogram,
-    Option<bool> TextMetrics)
+    Option<bool> TextMetrics,
+    Option<string?> Completion,
+    Option<bool> Man)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root, string[]? args = null)
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "机器可读输出（envelope）",
+            Description = "输出JSON统计报告",
             Recursive = true,
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：默认一行 lines empty nonempty longest；--text-metrics 时在其后追加 bytes scalars words；--longer-than 时每行路径:行号；--histogram 时一行四个桶计数",
+            Description = "只列汇总数字；超长行模式只列路径和行号",
             Recursive = true,
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "详细模式：摘要前输出每个计入文件的一行明细；--text-metrics 时该行包含逐文件量度",
+            Description = "逐文件列出统计明细",
             Recursive = true,
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
@@ -42,12 +44,13 @@ internal sealed record GlobalOptions(
         };
         var noColorOption = new Option<bool>("--no-color")
         {
-            Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
+            Description = "不使用颜色",
             Recursive = true,
         };
         var extensionsOption = new Option<string[]>("--extensions", "-e")
         {
-            Description = "目录展开时按扩展名过滤（逗号分隔，如 cs,md）；可重复。不作用于显式文件与 stdin",
+            HelpName = "csv",
+            Description = "仅筛选目录展开的扩展名，可重复，如 cs,md",
             Arity = ArgumentArity.OneOrMore,
             AllowMultipleArgumentsPerToken = false,
             DefaultValueFactory = _ => [],
@@ -72,17 +75,18 @@ internal sealed record GlobalOptions(
         });
         var longerThanOption = new Option<int?>("--longer-than")
         {
-            Description = "列出 Unicode 标量个数超过 N 的行（路径:行号 长度；-q 只印路径:行号）",
+            HelpName = "N",
+            Description = "列出长度大于N的行；按Unicode标量计",
             Arity = ArgumentArity.ExactlyOne,
             DefaultValueFactory = _ => null,
         };
         var histogramOption = new Option<bool>("--histogram")
         {
-            Description = "按 rune 长度固定四桶计数（0-40 / 41-80 / 81-120 / 121+；含空行）",
+            Description = "按行长统计0–40/41–80/81–120/121+四组",
         };
         var textMetricsOption = new Option<bool>("--text-metrics")
         {
-            Description = "附加成功解码输入的 UTF-8 字节数、Unicode 标量数和空白分词数（不是 wc，也不是自然语言分词）",
+            Description = "同时统计UTF8字节、Unicode标量和空白分词数",
         };
 
         root.Options.Add(jsonOption);
@@ -94,7 +98,12 @@ internal sealed record GlobalOptions(
         root.Options.Add(histogramOption);
         root.Options.Add(textMetricsOption);
 
+        var completion = new Option<string?>("--completion") { Description = "生成shell补全脚本（单独使用）", HelpName = "shell", Arity = ArgumentArity.ExactlyOne };
+        completion.AcceptOnlyFromAmong("bash", "zsh", "pwsh");
+        var man = new Option<bool>("--man") { Description = "查看完整手册（单独使用）" };
+        root.Options.Add(completion);
+        root.Options.Add(man);
         return new GlobalOptions(
-            jsonOption, quietOption, verboseOption, noColorOption, extensionsOption, longerThanOption, histogramOption, textMetricsOption);
+            jsonOption, quietOption, verboseOption, noColorOption, extensionsOption, longerThanOption, histogramOption, textMetricsOption, completion, man);
     }
 }

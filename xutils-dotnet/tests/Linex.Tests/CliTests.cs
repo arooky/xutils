@@ -180,36 +180,31 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("linex 0.5.1\n", r.StdOut);
+        Assert.Equal("linex 0.6.0\n", r.StdOut);
     }
 
     [Theory]
-    [InlineData("linex samples/fixtures/tree/src/main.cpp")]
-    [InlineData("linex --extensions md --json samples/fixtures/tree")]
-    [InlineData("linex --longer-than 10 samples/fixtures/tree/src/main.cpp")]
-    [InlineData("linex --histogram samples/fixtures/tree/src/main.cpp")]
-    [InlineData("linex --text-metrics samples/fixtures/tree/src/main.cpp")]
-    [InlineData("linex -q --text-metrics samples/fixtures/tree/src/main.cpp")]
-    [InlineData("linex completion bash")]
-    [InlineData("linex man")]
+    [InlineData("linex notes.txt")]
+    [InlineData("linex --json a.txt b.txt")]
+    [InlineData("linex --extensions cs,md src/")]
+    [InlineData("linex --longer-than 80 notes.txt")]
+    [InlineData("linex --histogram notes.txt")]
+    [InlineData("linex --text-metrics -")]
+    [InlineData("linex --completion bash > linex-completion.bash")]
+    [InlineData("linex --man > linex.1")]
     public void Help_ContainsExamples(string expectedExample)
     {
-        CliResult r = Run("--help");
-        Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("linex", r.StdOut);
-        Assert.Contains("示例:", r.StdOut);
-        Assert.Contains(expectedExample, r.StdOut);
+        CliResult result = Run("--help");
+        Assert.Equal(0, result.Exit);Assert.Contains(expectedExample,result.StdOut);Assert.Empty(result.StdErr);
     }
-
     [Fact]
-    public void Help_ContainsExitCodeTable()
+    public void Help_IsTaskFocused_ManualKeepsErrorReference()
     {
-        CliResult r = Run("--help");
-        Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("退出码:", r.StdOut);
-        Assert.Contains("1    部分文件跳过或读失败", r.StdOut);
-        Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("4    资源不存在", r.StdOut);
+        CliResult result = Run("--help");
+        Assert.StartsWith("统计文本行数、查找超长行，并汇总文件或目录。",result.StdOut);
+        Assert.Contains("互斥",result.StdOut);Assert.Contains("查看版本",result.StdOut);
+        Assert.DoesNotContain("envelope",result.StdOut);Assert.DoesNotContain("退出码:",result.StdOut);
+        Assert.Contains(".SH EXIT STATUS",Run("--man").StdOut);
     }
 
     /// <summary>示例即契约：linex samples/fixtures/tree/src/main.cpp</summary>
@@ -241,7 +236,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("linex", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         Assert.Equal("linex", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -465,7 +460,7 @@ public partial class CliTests
         CliResult withFlag = Run("--json", "--longer-than", "3", path);
         Assert.Equal(ExitCodes.Ok, withFlag.Exit);
         JsonElement env = Envelope(withFlag.StdOut);
-        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(3, result.GetProperty("longer_than").GetInt32());
         Assert.Equal(1, result.GetProperty("hits").GetArrayLength());
@@ -595,7 +590,7 @@ public partial class CliTests
         CliResult json = Run("--json", "--histogram", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(7, result.GetProperty("lines").GetInt32());
         JsonElement hist = result.GetProperty("histogram");
@@ -1086,6 +1081,10 @@ public partial class CliTests
             File.WriteAllText(keep, "yes\n");
             string fifo = Path.Combine(scan, "skip-me.fifo");
             CreateFifo(fifo);
+            string socketPath = Path.Combine(scan, "skip.sock");
+            using (var socket = new System.Net.Sockets.Socket(System.Net.Sockets.AddressFamily.Unix,
+                System.Net.Sockets.SocketType.Stream, System.Net.Sockets.ProtocolType.Unspecified))
+                socket.Bind(new System.Net.Sockets.UnixDomainSocketEndPoint(socketPath));
 
             CliResult explicitJson = RunBounded(FifoBoundMs, "--json", fifo);
             Assert.Equal(ExitCodes.InvalidInput, explicitJson.Exit);
@@ -1101,6 +1100,7 @@ public partial class CliTests
             Assert.Equal(1, result.GetProperty("items").GetArrayLength());
             Assert.Contains("keep.txt", result.GetProperty("items")[0].GetProperty("path").GetString());
             Assert.DoesNotContain("skip-me.fifo", result.GetProperty("items").ToString());
+            Assert.DoesNotContain("skip.sock", result.GetProperty("items").ToString());
             Assert.Equal(0, result.GetProperty("errors").GetArrayLength());
 
             if (File.Exists("/dev/null"))

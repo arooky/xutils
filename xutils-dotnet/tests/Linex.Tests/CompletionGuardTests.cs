@@ -72,7 +72,7 @@ public class CompletionGuardTests
 
         Assert.Contains(".Replace(\"'\", \"''\")", CompletionScripts.For("pwsh"), StringComparison.Ordinal);
         Assert.DoesNotContain(@"[\s']", CompletionScripts.For("pwsh"), StringComparison.Ordinal);
-        Assert.Contains("--longer-than|--extensions|-e)", CompletionScripts.For("bash"), StringComparison.Ordinal);
+        // 选项值位置由真实shell消费用例保护，不锁死模板内部case分支文本。
     }
 
     private static IEnumerable<string> Names(Option option)

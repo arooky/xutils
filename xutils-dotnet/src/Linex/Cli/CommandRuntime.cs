@@ -14,11 +14,12 @@ namespace Linex;
 internal static partial class CommandRuntime
 {
     /// <summary>执行一次统计并写出人类轨或 envelope；返回进程退出码。</summary>
-    internal static int Execute(ParseResult parseResult, GlobalOptions globals, Argument<string[]> pathArgument)
+    internal static int Execute(ParseResult parseResult, GlobalOptions globals, Argument<string[]> pathArgument, string[] literalPaths)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
+            if (DocumentationMode.TryExecute(parseResult, globals, pathArgument, literalPaths) is int doc) return doc;
             string[] paths = parseResult.GetValue(pathArgument) ?? [];
             HashSet<string>? extensions = ParseExtensions(parseResult.GetValue(globals.Extensions));
             int? longerThan = parseResult.GetValue(globals.LongerThan);
@@ -39,7 +40,7 @@ internal static partial class CommandRuntime
                 throw LinexException.InvalidLongerThan(n);
             }
 
-            LineReport report = Collect(paths, extensions, longerThan, histogram, textMetrics);
+            LineReport report = Collect(paths, extensions, longerThan, histogram, textMetrics, literalPaths);
             WriteResult(ctx, report);
             return report.Ok ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
@@ -89,17 +90,19 @@ internal static partial class CommandRuntime
         HashSet<string>? extensions,
         int? longerThan,
         bool histogram,
-        bool textMetrics)
+        bool textMetrics,
+        string[] literalPaths)
     {
-        string[] inputs = paths.Length == 0 ? ["."] : paths;
+        (string Path, bool Literal)[] inputs = paths.Length + literalPaths.Length == 0 ? [(".", false)]
+            : paths.Select(path => (path, false)).Concat(literalPaths.Select(path => (path, true))).ToArray();
         var items = new List<FileStat>();
         var errors = new List<SkipError>();
         var seen = new HashSet<string>(PathComparer);
         List<LongLineHit>? hits = longerThan is null ? null : [];
 
-        foreach (string raw in inputs)
+        foreach ((string raw, bool literal) in inputs)
         {
-            if (raw is not null && raw != "-" && raw.StartsWith('-'))
+            if (!literal && raw is not null && raw != "-" && raw.StartsWith('-'))
             {
                 throw LinexException.Usage($"unknown option '{raw}'");
             }
@@ -210,7 +213,7 @@ internal static partial class CommandRuntime
     /// 递归收集普通文件。每个目录项先看属性：重解析点不进入、不当文本、不记入 errors，
     /// 因此 junction / 目录符号链接不会成环，也不会把目标树算进来。
     /// Unix 上 FIFO 等非普通文件的属性同样是 Normal，读取前再探测；非普通项静默跳过。
-    /// Windows 目录遍历只看属性，不为每一项打开句柄。
+    /// 实际读取使用核定后的文件句柄；祖先目录句柄在深度栈中保持。
     /// </summary>
     private static void WalkDirectory(
         string dir,
@@ -222,98 +225,73 @@ internal static partial class CommandRuntime
         List<LongLineHit>? hits,
         bool textMetrics)
     {
-        var files = new List<string>();
-        var pending = new Stack<string>();
-        pending.Push(dir);
-        bool isRoot = true;
-        while (pending.Count > 0)
+        var stack = new Stack<(DirectoryPin Pin, List<(string Native, string Display)> Children, int Next)>();
+        var fileErrors = new List<SkipError>();
+        (DirectoryPin Pin, List<(string Native, string Display)> Children, int Next)? Prepare(string nativePath, string displayPath, bool root)
         {
-            string current = pending.Pop();
-            bool root = isRoot;
-            isRoot = false;
-
-            List<string> entries;
+            DirectoryPin? pin = null;
             try
             {
-                entries = Directory.EnumerateFileSystemEntries(current).ToList();
+                pin = new DirectoryPin(nativePath, displayPath);
+                var entries = Directory.EnumerateFileSystemEntries(pin.NativePath).Order(StringComparer.Ordinal).ToArray();
+                var children = new List<(string Native, string Display)>();
+                foreach (string entry in entries)
+                {
+                    string display = Path.Combine(displayPath, Path.GetFileName(entry));
+                    FileAttributes attr;
+                    try { attr = File.GetAttributes(entry); }
+                    catch (UnauthorizedAccessException) { errors.Add(new SkipError(display, "permission_denied", $"permission denied: '{display}'")); continue; }
+                    catch (FileNotFoundException) { errors.Add(new SkipError(display, "not_found", $"path does not exist: '{display}'")); continue; }
+                    catch (DirectoryNotFoundException) { errors.Add(new SkipError(display, "not_found", $"path does not exist: '{display}'")); continue; }
+                    catch (IOException) { errors.Add(new SkipError(display, "permission_denied", $"permission denied: '{display}'")); continue; }
+                    if ((attr & FileAttributes.ReparsePoint) != 0) continue;
+                    if ((attr & FileAttributes.Directory) != 0) children.Add((entry, display));
+                    else CountFile(display, extensions, applyFilter: true, items, fileErrors, seen,
+                        topLevel: false, longerThan, hits, textMetrics, resourcePath: entry);
+                }
+                var result = (pin, children, children.Count - 1);
+                pin = null;
+                return result;
             }
-            catch (UnauthorizedAccessException ex)
+            catch (LinexException error) when (error.Code == "not_a_file")
+            { if (root) throw; return null; }
+            catch (FileNotFoundException)
             {
-                if (root)
-                {
-                    throw LinexException.PermissionDenied(current);
-                }
-
-                errors.Add(new SkipError(current, "permission_denied", $"permission denied: '{ex.Message}'"));
-                continue;
+                if (root) throw LinexException.NotFound(displayPath);
+                errors.Add(new SkipError(displayPath, "not_found", $"path does not exist: '{displayPath}'")); return null;
             }
-            catch (IOException ex)
+            catch (DirectoryNotFoundException)
             {
-                if (root)
-                {
-                    throw LinexException.PermissionDenied(current);
-                }
-
-                errors.Add(new SkipError(current, "permission_denied", $"permission denied: '{ex.Message}'"));
-                continue;
+                if (root) throw LinexException.NotFound(displayPath);
+                errors.Add(new SkipError(displayPath, "not_found", $"path does not exist: '{displayPath}'")); return null;
             }
-
-            entries.Sort(StringComparer.Ordinal);
-            foreach (string entry in entries)
+            catch (UnauthorizedAccessException)
             {
-                FileAttributes attr;
-                try
-                {
-                    attr = File.GetAttributes(entry);
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    errors.Add(new SkipError(entry, "permission_denied", $"permission denied: '{entry}'"));
-                    continue;
-                }
-                catch (FileNotFoundException)
-                {
-                    errors.Add(new SkipError(entry, "not_found", $"path does not exist: '{entry}'"));
-                    continue;
-                }
-                catch (DirectoryNotFoundException)
-                {
-                    errors.Add(new SkipError(entry, "not_found", $"path does not exist: '{entry}'"));
-                    continue;
-                }
-                catch (IOException)
-                {
-                    errors.Add(new SkipError(entry, "permission_denied", $"permission denied: '{entry}'"));
-                    continue;
-                }
-
-                if ((attr & FileAttributes.ReparsePoint) != 0)
-                {
-                    continue;
-                }
-
-                if ((attr & FileAttributes.Directory) != 0)
-                {
-                    pending.Push(entry);
-                    continue;
-                }
-
-                // Windows：非目录、非重解析项按普通文件收集，不 CreateFile。
-                // Unix：FIFO 在这里仍像普通文件，必须 stat 之后才能决定是否读取。
-                if (!OperatingSystem.IsWindows() && !AcceptRegularFile(entry, topLevel: false, errors))
-                {
-                    continue;
-                }
-
-                files.Add(entry);
+                if (root) throw LinexException.PermissionDenied(displayPath);
+                errors.Add(new SkipError(displayPath, "permission_denied", $"permission denied: '{displayPath}'")); return null;
             }
+            catch (IOException)
+            {
+                if (root) throw LinexException.PermissionDenied(displayPath);
+                errors.Add(new SkipError(displayPath, "permission_denied", $"permission denied: '{displayPath}'")); return null;
+            }
+            finally { pin?.Dispose(); }
         }
-
-        files.Sort(StringComparer.Ordinal);
-        foreach (string file in files)
+        try
         {
-            CountFile(file, extensions, applyFilter: true, items, errors, seen, topLevel: false, longerThan, hits, textMetrics);
+            if (Prepare(dir, dir, root: true) is { } first) stack.Push(first);
+            while (stack.Count > 0)
+            {
+                var frame = stack.Pop();
+                if (frame.Next < 0) { frame.Pin.Dispose(); continue; }
+                var child = frame.Children[frame.Next];
+                stack.Push((frame.Pin, frame.Children, frame.Next - 1));
+                if (Prepare(child.Native, child.Display, root: false) is { } next) stack.Push(next);
+            }
+            // 仍先报遍历错误，再按原Ordinal文件顺序报告读取错误；核心最终统一排序items/hits。
+            errors.AddRange(fileErrors.OrderBy(error => error.Path, StringComparer.Ordinal));
         }
+        finally { while (stack.TryPop(out var frame)) frame.Pin.Dispose(); }
     }
 
     private static void CountFile(
@@ -326,7 +304,8 @@ internal static partial class CommandRuntime
         bool topLevel,
         int? longerThan,
         List<LongLineHit>? hits,
-        bool textMetrics)
+        bool textMetrics,
+        string? resourcePath = null)
     {
         if (applyFilter && extensions is not null && !ExtensionMatches(path, extensions))
         {
@@ -351,7 +330,12 @@ internal static partial class CommandRuntime
         byte[] bytes;
         try
         {
-            bytes = File.ReadAllBytes(path);
+            bytes = ReadRegularBytes(resourcePath ?? path, path);
+        }
+        catch (LinexException error) when (error.Code == "not_a_file")
+        {
+            if (topLevel) throw;
+            return;
         }
         catch (UnauthorizedAccessException)
         {
@@ -424,9 +408,15 @@ internal static partial class CommandRuntime
     /// </summary>
     private static byte[] ReadStdinBytes()
     {
-        if (Console.IsInputRedirected && ReferenceEquals(Console.In, InitialIn))
+        if (ReferenceEquals(Console.In, InitialIn) && (Console.IsInputRedirected || !OperatingSystem.IsWindows()))
         {
-            return ReadToEnd(Console.OpenStandardInput());
+            try
+            {
+                using var input = new FileStream(new SafeFileHandle(OperatingSystem.IsWindows() ? GetInputStandardHandle(-10) : 0, ownsHandle: false), FileAccess.Read);
+                return ReadToEnd(input);
+            }
+            catch (Exception error) when (error is ArgumentException or UnauthorizedAccessException)
+            { throw new IOException("standard input cannot be read", error); }
         }
 
         return Encoding.UTF8.GetBytes(Console.In.ReadToEnd());
@@ -545,6 +535,11 @@ internal static partial class CommandRuntime
             return;
         }
 
+        foreach (SkipError error in report.Errors)
+            Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {error.Message}");
+        if (report.Errors.Length > 0)
+            Console.Error.WriteLine("部分文件未统计；请检查路径、UTF8编码或读取权限后重试。");
+
         if (report.LongerThan is not null)
         {
             Console.Write(ctx.Quiet ? report.ToLongerThanQuiet() : report.ToLongerThanHuman());
@@ -573,6 +568,19 @@ internal static partial class CommandRuntime
         else
         {
             Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+            Console.Error.WriteLine(e.Code switch
+            {
+                "usage" => "用 linex --help 查看输入路径和选项组合。",
+                "invalid_encoding" => "请将文本保存为UTF8后重试。",
+                "invalid_longer_than" => "--longer-than需要非负整数，例如 linex --longer-than 80 notes.txt。",
+                "invalid_extensions" => "扩展名用逗号分隔，例如 --extensions cs,md；仅筛选目录。",
+                "not_a_file" => "请指定普通文件或目录；链接和管道不会作为文本读取。",
+                "invalid_path" => "请检查路径；特殊文件名可放在 -- 后，或写成 ./名称。",
+                "not_found" => "请确认文件或目录存在；- 用于读取标准输入。",
+                "permission_denied" => "请检查读取权限，关闭占用该输入的程序后重试。",
+                "metrics_overflow" => "统计量超过可表示范围，请分批统计输入。",
+                _ => "用 linex --help 查看统计用法。",
+            });
         }
 
         return e.ExitCode;
@@ -971,4 +979,7 @@ internal static partial class CommandRuntime
 
     [LibraryImport("libc", EntryPoint = "lstat", SetLastError = true, StringMarshalling = StringMarshalling.Utf8)]
     private static partial int LStat(string path, IntPtr buffer);
+    [LibraryImport("kernel32.dll", EntryPoint = "GetStdHandle", SetLastError = true)]
+    private static partial nint GetInputStandardHandle(int standardHandle);
+
 }

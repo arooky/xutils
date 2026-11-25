@@ -39,46 +39,44 @@ internal static class CompletionScripts
             fi
             if [ "${COMP_CWORD-0}" -gt 0 ]; then
                 prev="${COMP_WORDS[COMP_CWORD-1]-}"
+                if [[ "$prev" == = && "$COMP_CWORD" -gt 1 ]]; then prev="${COMP_WORDS[COMP_CWORD-2]-}"; fi
             fi
-
-            case "$cur" in
-                --longer-than=*|--extensions=*|-e=*)
-                    return 0
-                    ;;
-            esac
-            case "$prev" in
-                --longer-than|--extensions|-e)
-                    return 0
-                    ;;
-            esac
 
             local -a scan_flags=(
                 --json --quiet -q --verbose -v --no-color --help -h --version -V
-                --extensions -e --longer-than --histogram --text-metrics
+                --extensions -e --longer-than --histogram --text-metrics --completion --man
             )
             local -a artifact_flags=(
                 --quiet -q --verbose -v --no-color --help -h --version -V
             )
             local -a shells=(bash zsh pwsh)
-            local cmd="" after_dd=0 skip=0 shell_seen=0 i=0 word=""
+            local cmd="" after_dd=0 skip=0 shell_seen=0 i=0 word="" business=0 projection=""
 
             for ((i = 1; i < ${COMP_CWORD-0}; i++)); do
                 if [ "$skip" -eq 1 ]; then
-                    skip=0
+                    [[ "${COMP_WORDS[i]-}" == = ]] || skip=0
                     continue
                 fi
                 word="${COMP_WORDS[i]-}"
+                if (( after_dd )); then cmd="scan"; continue; fi
                 if [ "$word" = "--" ]; then
                     after_dd=1
                     cmd="scan"
                     continue
                 fi
                 case "$word" in
-                    --longer-than|--extensions|-e)
-                        skip=1
+                    --completion) cmd="completion" ;;
+                    --completion=*) cmd="completion"; shell_seen=1 ;;
+                    --man|--man=*) cmd="man" ;;
+                    --longer-than) business=1; projection="longer"; skip=1 ;;
+                    --extensions|-e)
+                        business=1; skip=1
                         ;;
-                    --longer-than=*|--extensions=*|-e=*)
-                        ;;
+                    --longer-than=*) business=1; projection="longer" ;;
+                    --extensions=*|-e=*|--json|--json=*) business=1 ;;
+                    --text-metrics|--text-metrics=true) business=1; projection="metrics" ;;
+                    --histogram|--histogram=true) business=1; projection="histogram" ;;
+                    --text-metrics=*|--histogram=*) business=1 ;;
                     -*)
                         ;;
                     *)
@@ -99,6 +97,25 @@ internal static class CompletionScripts
                 esac
             done
 
+            if (( ! after_dd )); then
+                case "$cur" in
+                    --completion=*)
+                        local v="${cur#--completion=}" candidate
+                        for candidate in bash zsh pwsh; do [[ "$candidate" == "$v"* ]] && COMPREPLY+=("--completion=$candidate"); done
+                        return 0 ;;
+                esac
+            case "$cur" in
+                --longer-than=*|--extensions=*|-e=*)
+                    return 0
+                    ;;
+            esac
+            case "$prev" in
+                --longer-than|--extensions|-e)
+                    return 0
+                    ;;
+            esac
+
+            fi
             local item quoted
             if [ "$cmd" = "completion" ]; then
                 if [[ "$cur" == -* ]]; then
@@ -126,8 +143,12 @@ internal static class CompletionScripts
                 fi
                 return 0
             fi
-            if [[ "$cur" == -* ]]; then
+            if [[ "$cur" == -* && "$after_dd" -eq 0 ]]; then
                 for item in "${scan_flags[@]}"; do
+                    [[ "$cmd" == scan || "$business" -eq 1 ]] && [[ "$item" == --completion || "$item" == --man ]] && continue
+                    [[ "$projection" == metrics ]] && [[ "$item" == --histogram || "$item" == --longer-than ]] && continue
+                    [[ "$projection" == histogram ]] && [[ "$item" == --text-metrics || "$item" == --longer-than ]] && continue
+                    [[ "$projection" == longer ]] && [[ "$item" == --text-metrics || "$item" == --histogram ]] && continue
                     if [[ "$item" == "$cur"* ]]; then
                         COMPREPLY+=("$item")
                     fi
@@ -163,7 +184,7 @@ internal static class CompletionScripts
     private const string Zsh = """
         # linex zsh 补全（由 `linex completion zsh` 生成；假定 linex 在 PATH 中）
         # 在 compinit 之后 source 本文件。本工具不修改 shell profile。
-        # _linex_collect 填充 reply；_linex 再交给 compadd。路径一律 ${(qq)} 单引号。
+        # _linex_collect保留单引号候选；真实ZLE由compadd按宿主locale安全引用原始参数。
         _linex_collect()
         {
             reply=()
@@ -175,22 +196,15 @@ internal static class CompletionScripts
                 prev="${words[CURRENT-1]-}"
             fi
 
-            case "$cur" in
-                (--longer-than=*|--extensions=*|-e=*) return 0 ;;
-            esac
-            case "$prev" in
-                (--longer-than|--extensions|-e) return 0 ;;
-            esac
-
             local -a scan_flags artifact_flags shells
             scan_flags=(
                 --json --quiet -q --verbose -v --no-color --help -h --version -V
-                --extensions -e --longer-than --histogram --text-metrics
+                --extensions -e --longer-than --histogram --text-metrics --completion --man
             )
             artifact_flags=(--quiet -q --verbose -v --no-color --help -h --version -V)
             shells=(bash zsh pwsh)
 
-            local cmd="" after_dd=0 skip=0 shell_seen=0 i=2 word=""
+            local cmd="" after_dd=0 skip=0 shell_seen=0 i=2 word="" business=0 projection=""
             while (( i < CURRENT )); do
                 if (( skip )); then
                     skip=0
@@ -198,6 +212,7 @@ internal static class CompletionScripts
                     continue
                 fi
                 word="${words[i]-}"
+                if (( after_dd )); then cmd="scan"; i=$(( i + 1 )); continue; fi
                 if [[ "$word" == "--" ]]; then
                     after_dd=1
                     cmd="scan"
@@ -205,8 +220,16 @@ internal static class CompletionScripts
                     continue
                 fi
                 case "$word" in
-                    (--longer-than|--extensions|-e) skip=1 ;;
-                    (--longer-than=*|--extensions=*|-e=*) ;;
+                    (--completion) cmd="completion" ;;
+                    (--completion=*) cmd="completion"; shell_seen=1 ;;
+                    (--man|--man=*) cmd="man" ;;
+                    (--longer-than) business=1; projection="longer"; skip=1 ;;
+                    (--extensions|-e) business=1; skip=1 ;;
+                    (--longer-than=*) business=1; projection="longer" ;;
+                    (--extensions=*|-e=*|--json|--json=*) business=1 ;;
+                    (--text-metrics|--text-metrics=true) business=1; projection="metrics" ;;
+                    (--histogram|--histogram=true) business=1; projection="histogram" ;;
+                    (--text-metrics=*|--histogram=*) business=1 ;;
                     (-*) ;;
                     (*)
                         if (( after_dd )); then
@@ -227,6 +250,21 @@ internal static class CompletionScripts
                 i=$(( i + 1 ))
             done
 
+            if (( ! after_dd )); then
+                case "$cur" in
+                    (--completion=*)
+                        local v="${cur#--completion=}" candidate
+                        for candidate in bash zsh pwsh; do [[ "$candidate" == "$v"* ]] && reply+=("--completion=$candidate"); done
+                        return 0 ;;
+                esac
+            case "$cur" in
+                (--longer-than=*|--extensions=*|-e=*) return 0 ;;
+            esac
+            case "$prev" in
+                (--longer-than|--extensions|-e) return 0 ;;
+            esac
+
+            fi
             local item
             if [[ "$cmd" == "completion" ]]; then
                 if [[ "$cur" == -* ]]; then
@@ -254,8 +292,12 @@ internal static class CompletionScripts
                 fi
                 return 0
             fi
-            if [[ "$cur" == -* ]]; then
+            if [[ "$cur" == -* && "$after_dd" -eq 0 ]]; then
                 for item in "${scan_flags[@]}"; do
+                    [[ "$cmd" == scan || "$business" -eq 1 ]] && [[ "$item" == --completion || "$item" == --man ]] && continue
+                    [[ "$projection" == metrics ]] && [[ "$item" == --histogram || "$item" == --longer-than ]] && continue
+                    [[ "$projection" == histogram ]] && [[ "$item" == --text-metrics || "$item" == --longer-than ]] && continue
+                    [[ "$projection" == longer ]] && [[ "$item" == --text-metrics || "$item" == --histogram ]] && continue
                     if [[ "$item" == "$cur"* ]]; then
                         reply+=("$item")
                     fi
@@ -304,7 +346,7 @@ internal static class CompletionScripts
             _linex_collect
             local item
             for item in "${reply[@]}"; do
-                compadd -Q -U -- "$item"
+                compadd -U -- "${(Q)item}"
             done
         }
         compdef _linex linex
@@ -321,7 +363,7 @@ internal static class CompletionScripts
             # 回调里不能再定义 function 或嵌套脚本块，否则 PowerShell 丢掉结果并退回路径补全。
             $scanFlags = @(
                 '--json','--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V',
-                '--extensions','-e','--longer-than','--histogram','--text-metrics'
+                '--extensions','-e','--longer-than','--histogram','--text-metrics','--completion','--man'
             )
             $artifactFlags = @('--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V')
             $shells = @('bash','zsh','pwsh')
@@ -346,6 +388,43 @@ internal static class CompletionScripts
                 }
             }
 
+            $cmd = ''
+            $afterDd = $false
+            $skip = $false
+            $shellSeen = $false
+            $business=$false;$projection=''
+            foreach ($token in $texts) {
+                $raw = [string]$token
+                if ($raw.Length -ge 2 -and (($raw.StartsWith("'") -and $raw.EndsWith("'")) -or ($raw.StartsWith('"') -and $raw.EndsWith('"')))) {
+                    $raw = $raw.Substring(1, $raw.Length - 2).Replace("''", "'")
+                }
+                if ($skip) { $skip = $false; continue }
+                if ($afterDd) {$cmd='scan';continue}
+                if ($raw -eq '--') { $afterDd = $true; $cmd = 'scan'; continue }
+                if($raw -eq '--completion'){$cmd='completion';continue}
+                if($raw -like '--completion=*'){$cmd='completion';$shellSeen=$true;continue}
+                if($raw -eq '--man' -or $raw -like '--man=*'){$cmd='man';continue}
+                if($raw -eq '--text-metrics' -or $raw -eq '--text-metrics=true'){$business=$true;$projection='metrics';continue}
+                if($raw -eq '--histogram' -or $raw -eq '--histogram=true'){$business=$true;$projection='histogram';continue}
+                if($raw -like '--text-metrics=*' -or $raw -like '--histogram=*' -or $raw -eq '--json' -or $raw -like '--json=*'){$business=$true;continue}
+                if ($raw -like '--longer-than=*') {$business=$true;$projection='longer';continue}
+                if ($raw -like '--extensions=*' -or $raw -like '-e=*') {$business=$true;continue}
+                if ($raw -eq '--longer-than' -or $raw -eq '--extensions' -or $raw -eq '-e') { $business=$true;if($raw -eq '--longer-than'){$projection='longer'};$skip = $true; continue }
+                if ($raw.StartsWith('-') -and $raw -ne '-') { continue }
+                if ($afterDd) { $cmd = 'scan' }
+                elseif ([string]::IsNullOrEmpty($cmd)) {
+                    if ($raw -eq 'completion' -or $raw -eq 'man') { $cmd = $raw } else { $cmd = 'scan' }
+                }
+                if ($cmd -eq 'completion' -and ($raw -eq 'bash' -or $raw -eq 'zsh' -or $raw -eq 'pwsh')) { $shellSeen = $true }
+            }
+
+            if(!$afterDd){
+                if($current -like '--completion=*'){
+                    foreach($shell in $shells){$candidate='--completion='+$shell;if($candidate.StartsWith($current,[StringComparison]::Ordinal)){
+                        [System.Management.Automation.CompletionResult]::new($candidate,$candidate,'ParameterValue',$candidate)
+                    }}
+                    return
+                }
             if ($current -like '--longer-than=*' -or $current -like '--extensions=*' -or $current -like '-e=*') { return }
             $prev = $null
             if ($texts.Count -gt 0) {
@@ -355,35 +434,10 @@ internal static class CompletionScripts
                 }
             }
             if ($prev -eq '--longer-than' -or $prev -eq '--extensions' -or $prev -eq '-e') {
-                # 空词且没有任何输出时，PowerShell 会退回路径补全。这里不给路径。
-                if ([string]::IsNullOrEmpty($current)) {
-                    Write-Output ([System.Management.Automation.CompletionResult]::new("''", 'value', 'ParameterValue', 'value'))
-                    Write-Output ([System.Management.Automation.CompletionResult]::new('""', 'value', 'ParameterValue', 'value'))
-                }
                 return
             }
 
-            $cmd = ''
-            $afterDd = $false
-            $skip = $false
-            $shellSeen = $false
-            foreach ($token in $texts) {
-                $raw = [string]$token
-                if ($raw.Length -ge 2 -and (($raw.StartsWith("'") -and $raw.EndsWith("'")) -or ($raw.StartsWith('"') -and $raw.EndsWith('"')))) {
-                    $raw = $raw.Substring(1, $raw.Length - 2).Replace("''", "'")
-                }
-                if ($skip) { $skip = $false; continue }
-                if ($raw -eq '--') { $afterDd = $true; $cmd = 'scan'; continue }
-                if ($raw -like '--longer-than=*' -or $raw -like '--extensions=*' -or $raw -like '-e=*') { continue }
-                if ($raw -eq '--longer-than' -or $raw -eq '--extensions' -or $raw -eq '-e') { $skip = $true; continue }
-                if ($raw.StartsWith('-') -and $raw -ne '-') { continue }
-                if ($afterDd) { $cmd = 'scan' }
-                elseif ([string]::IsNullOrEmpty($cmd)) {
-                    if ($raw -eq 'completion' -or $raw -eq 'man') { $cmd = $raw } else { $cmd = 'scan' }
-                }
-                if ($cmd -eq 'completion' -and ($raw -eq 'bash' -or $raw -eq 'zsh' -or $raw -eq 'pwsh')) { $shellSeen = $true }
             }
-
             if ($cmd -eq 'completion' -or $cmd -eq 'man') {
                 $flags = $null
                 if ($current.StartsWith('-')) { $flags = $artifactFlags }
@@ -395,17 +449,15 @@ internal static class CompletionScripts
                         }
                     }
                 }
-                if ($results.Count -eq 0 -and [string]::IsNullOrEmpty($current)) {
-                    Write-Output ([System.Management.Automation.CompletionResult]::new("''", 'value', 'ParameterValue', 'value'))
-                    Write-Output ([System.Management.Automation.CompletionResult]::new('""', 'value', 'ParameterValue', 'value'))
-                }
-                else {
-                    foreach ($item in $results) { Write-Output $item }
-                }
+                foreach ($item in $results) { Write-Output $item }
                 return
             }
-            if ($current.StartsWith('-')) {
+            if ($current.StartsWith('-') -and !$afterDd) {
                 foreach ($flag in $scanFlags) {
+                    if(($cmd -eq 'scan' -or $business) -and $flag -in '--completion','--man'){continue}
+                    if($projection -eq 'metrics' -and $flag -in '--histogram','--longer-than'){continue}
+                    if($projection -eq 'histogram' -and $flag -in '--text-metrics','--longer-than'){continue}
+                    if($projection -eq 'longer' -and $flag -in '--text-metrics','--histogram'){continue}
                     if ($flag.StartsWith($current, [System.StringComparison]::Ordinal)) {
                         $results.Add([System.Management.Automation.CompletionResult]::new($flag, $flag, 'ParameterValue', $flag))
                     }

@@ -15,24 +15,24 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：linex [options] [path...]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
-          linex samples/fixtures/tree/src/main.cpp          统计单个文件
-          linex --extensions md --json samples/fixtures/tree  目录展开并按扩展名过滤
-          linex --longer-than 10 samples/fixtures/tree/src/main.cpp  列出超过 10 个 rune 的行
-          linex --histogram samples/fixtures/tree/src/main.cpp  按固定四桶输出行长分布
-          linex --text-metrics samples/fixtures/tree/src/main.cpp  附加字节、标量与空白分词
-          linex -q --text-metrics samples/fixtures/tree/src/main.cpp  安静模式在四列后追加三项
-          linex completion bash                                 输出 Bash 补全脚本
-          linex man                                             输出 roff 手册页
+          linex notes.txt
+          linex --json a.txt b.txt
+          linex --extensions cs,md src/
+          linex --longer-than 80 notes.txt
+          linex --histogram notes.txt
+          linex --text-metrics -
+          linex --completion bash > linex-completion.bash
+          linex --man > linex.1
         """;
 
     /// <summary>
     /// 构建完整装配的根命令。<paramref name="globals"/> 经 out 回传，
     /// 供入口在解析错误路径读取 --no-color。
     /// </summary>
-    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals, bool includeArtifacts = true, string[]? args = null)
+    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals, bool includeArtifacts = true, string[]? args = null, string[]? literalPaths = null)
     {
         var root = new System.CommandLine.RootCommand(
-            "linex — 统计文本行（总行、空行、非空、最长行）；可附加字节、标量与空白分词；可扫目录、列超长行、输出行长四桶；不是 cloc，也不是 wc")
+            "统计文本行数、查找超长行，并汇总文件或目录。")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -41,7 +41,7 @@ internal static class RootCommand
 
         var pathArgument = new Argument<string[]>("path")
         {
-            Description = "文件或目录；省略则统计当前目录；- 表示从 stdin 读取整份文本",
+            Description = "文件或目录；省略时统计当前目录，- 读取标准输入",
             Arity = ArgumentArity.ZeroOrMore,
         };
         root.Arguments.Add(pathArgument);
@@ -56,19 +56,21 @@ internal static class RootCommand
         root.Options.Add(new VersionOption("--version", "-V")
         {
             Action = new VersionAction(),
+            Description = "查看版本",
             Recursive = true,
         });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Action = new LinexHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Description = "查看用法和示例";
+        helpOption.Action = new LinexHelpAction(root);
 
         if (includeArtifacts)
         {
-            root.Subcommands.Add(CompletionCommand.Build(attached));
-            root.Subcommands.Add(ManCommand.Build(attached));
+            root.Subcommands.Add(CompletionCommand.Build(attached, root));
+            root.Subcommands.Add(ManCommand.Build(attached, root));
         }
 
-        root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, pathArgument));
+        root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, pathArgument, literalPaths ?? []));
         return root;
     }
 }

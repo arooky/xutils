@@ -27,7 +27,7 @@ public class CompletionShellTests
     public void Pwsh_LoadsCandidatesAndBoundaries()
     {
         string output = RunShell(ToolLocator.Find("pwsh")!, CompletionScripts.For("pwsh"), "pwsh.ps1", PwshDriver, ["-NoProfile", "-NonInteractive", "-File"]);
-        AssertCases(output, quotedPaths: true);
+        AssertCases(output, quotedPaths: true, nativeFallback: true);
     }
 
     [ToolFact("bash")]
@@ -77,7 +77,7 @@ public class CompletionShellTests
         return stdout;
     }
 
-    private static void AssertCases(string output, bool quotedPaths)
+    private static void AssertCases(string output, bool quotedPaths, bool nativeFallback = false)
     {
         Dictionary<string, List<(string Raw, string Value)>> cases = Parse(output);
         List<(string Raw, string Value)> root = cases["root"];
@@ -98,15 +98,27 @@ public class CompletionShellTests
 
         foreach (string blocked in new[] { "longer", "ext", "extensions" })
         {
-            Assert.DoesNotContain(cases[blocked], item => Files.Contains(Bare(item.Value)) || Bare(item.Value) is "man" or "completion");
+            if (nativeFallback)
+            {
+                Assert.Empty(cases["callback-" + blocked]);
+                Assert.All(cases[blocked], item => Assert.True(item.Value.StartsWith("./", StringComparison.Ordinal) || item.Value.StartsWith(@".\", StringComparison.Ordinal), item.Raw));
+            }
+            else Assert.DoesNotContain(cases[blocked], item => Files.Contains(Bare(item.Value)) || Bare(item.Value) is "man" or "completion");
         }
 
         Assert.Contains(cases["after"], item => Bare(item.Value) == "plain.txt");
         Assert.Contains(cases["histogram"], item => Bare(item.Value) == "plain.txt");
         Assert.Equal(["bash", "pwsh", "zsh"], cases["shells"].Select(item => item.Value).Order(StringComparer.Ordinal).ToArray());
         Assert.Equal(["bash"], cases["shellprefix"].Select(item => item.Value).ToArray());
-        AssertNoPaths(cases["shelldone"]);
-        AssertNoPaths(cases["man"]);
+        foreach (string name in new[] { "shelldone", "man" })
+        {
+            if (nativeFallback)
+            {
+                Assert.Empty(cases["callback-" + name]);
+                Assert.All(cases[name], item => Assert.True(item.Value.StartsWith("./", StringComparison.Ordinal) || item.Value.StartsWith(@".\", StringComparison.Ordinal), item.Raw));
+            }
+            else AssertNoPaths(cases[name]);
+        }
     }
 
     private static void AssertNoPaths(List<(string Raw, string Value)> items)
@@ -261,11 +273,27 @@ public class CompletionShellTests
 
     private const string PwshDriver = """
         param([string]$ScriptPath)
+        # 私有spy仍调用真实公开注册cmdlet；同时保留实际callback，以区分零候选与宿主文件回退。
+        $script:RegistrationCmdlet=Get-Command Register-ArgumentCompleter -CommandType Cmdlet
+        function Register-ArgumentCompleter {
+            param([switch]$Native,[string[]]$CommandName,[scriptblock]$ScriptBlock)
+            $script:LinexCallback=$ScriptBlock
+            & $script:RegistrationCmdlet @PSBoundParameters
+        }
         . (Join-Path $PSScriptRoot $ScriptPath)
-        function Show-Case([string]$name, [string]$line) {
-            $result = [System.Management.Automation.CommandCompletion]::CompleteInput($line, $line.Length, $null)
+        Remove-Item Function:Register-ArgumentCompleter
+        function Show-Case([string]$name, [string]$line, [bool]$Direct=$false) {
+            if($Direct){
+                $tokens=$null;$errors=$null
+                $ast=[System.Management.Automation.Language.Parser]::ParseInput($line,[ref]$tokens,[ref]$errors)
+                $command=$ast.EndBlock.Statements[0].PipelineElements[0]
+                $matches=@(& $script:LinexCallback '' $command $line.Length)
+            }else{
+                $result = [System.Management.Automation.CommandCompletion]::CompleteInput($line, $line.Length, $null)
+                $matches=@($result.CompletionMatches)
+            }
             Write-Output "CASE $name"
-            foreach ($match in @($result.CompletionMatches)) {
+            foreach ($match in $matches) {
                 $text = [string]$match.CompletionText
                 $raw = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($text))
                 $valueText = ''
@@ -300,5 +328,10 @@ public class CompletionShellTests
         Show-Case 'shelldone' 'linex completion bash '
         Show-Case 'man' 'linex man '
         Show-Case 'histogram' 'linex --histogram '
+        Show-Case 'callback-longer' 'linex --longer-than ' $true
+        Show-Case 'callback-ext' 'linex -e ' $true
+        Show-Case 'callback-extensions' 'linex --extensions ' $true
+        Show-Case 'callback-shelldone' 'linex completion bash ' $true
+        Show-Case 'callback-man' 'linex man ' $true
         """;
 }

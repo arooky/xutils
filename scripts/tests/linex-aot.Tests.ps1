@@ -72,13 +72,13 @@ function Invoke-Case {
         $process.Dispose(); $out.Dispose(); $err.Dispose()
         $records.Add($row)
         $row | ConvertTo-Json -Depth 12 | Set-Content "$prefix.json" -Encoding utf8
-        @{ sha=[string]$sha; binary=$exe; binarySha256=$hash; cases=$records.ToArray() } | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $run 'summary.json') -Encoding utf8
+        @{ sha=[string]$sha; binary=$exe; binarySha256=$hash; completed=$false; cases=$records.ToArray() } | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $run 'summary.json') -Encoding utf8
     }
 }
 function Json-Result($r) {
     Require ($r.Err -eq '') 'JSON 轨 stderr 非空'
     $json = $r.Out | ConvertFrom-Json -AsHashtable
-    Require ($json.tool -eq 'linex' -and $json.version -eq '0.5.1' -and $json.command -eq 'linex') 'envelope 身份错误'
+    Require ($json.tool -eq 'linex' -and $json.version -eq '0.6.0' -and $json.command -eq 'linex') 'envelope 身份错误'
     return $json
 }
 function Count-Is($r, [long]$Files, [long]$Lines, [long]$Empty, [long]$Nonempty, [long]$Longest) {
@@ -108,7 +108,7 @@ $partialTree = Join-Path $fixture 'partial'
 $good = Put 'partial/good.txt' ($utf8.GetBytes("ok`n"))
 $partialBad = Put 'partial/bad.txt' ([byte[]]@(255))
 $partialNul = Put 'partial/nul.txt' ([byte[]]@(0))
-$null = Invoke-Case version @('--version') -Check { param($r) Require ($r.Out -eq "linex 0.5.1`n" -and $r.Err -eq '') '版本输出错误' }
+$null = Invoke-Case version @('--version') -Check { param($r) Require ($r.Out -eq "linex 0.6.0`n" -and $r.Err -eq '') '版本输出错误' }
 $help = Invoke-Case help @('--help') -Check { param($r) Require ($r.Out.Contains('示例') -and $r.Out.Contains('--text-metrics') -and $r.Err -eq '') '帮助缺失' }
 $null = Invoke-Case empty @('--json',$empty) -Check { param($r) Count-Is $r 1 0 0 0 0; Require ((Json-Result $r).result.longest_path -eq $empty) '空文件最长路径错误' }
 $null = Invoke-Case tie @('--json',$blank,$empty) -Check { param($r) Count-Is $r 2 1 1 0 0; Require ((Json-Result $r).result.longest_path -eq $empty) '零长度 Ordinal 并列错误' }
@@ -146,7 +146,8 @@ $samples = Join-Path $run 'samples'
 $pwsh = (Get-Command pwsh -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $null = Invoke-Case generate @('-NoProfile','-File',(Join-Path $repo 'samples/generate.ps1'),'-OutputRoot',$samples) -Program $pwsh -Seconds 60 -RawOutput
 $main = Join-Path $samples 'tree/src/main.cpp'
-foreach ($example in @( 'linex samples/fixtures/tree/src/main.cpp', 'linex --extensions md --json samples/fixtures/tree', 'linex --longer-than 10 samples/fixtures/tree/src/main.cpp', 'linex --histogram samples/fixtures/tree/src/main.cpp', 'linex --text-metrics samples/fixtures/tree/src/main.cpp', 'linex -q --text-metrics samples/fixtures/tree/src/main.cpp', 'linex completion bash', 'linex man')) { Require ($help.Out.Contains($example)) "真实帮助示例未找到：$example" }
+foreach ($example in @('linex notes.txt','linex --json a.txt b.txt','linex --extensions cs,md src/','linex --longer-than 80 notes.txt','linex --histogram notes.txt','linex --text-metrics -','linex --completion bash > linex-completion.bash','linex --man > linex.1')) { Require ($help.Out.Contains($example)) "当前帮助示例未找到：$example" }
+# 下方原8条功能例完整保留；新增当前8例在本工具task_acceptance.py逐条实跑。
 $null = Invoke-Case example-1 @($main) -Check { param($r) Require ($r.Out -match 'lines\s+1' -and $r.Out -match 'longest\s+24') '示例1错误' }
 $null = Invoke-Case example-2 @('--extensions','md','--json',(Join-Path $samples 'tree')) -Check { param($r) Require ((Json-Result $r).result.files -eq 3) '示例2错误' }
 $null = Invoke-Case example-3 @('--longer-than','10',$main) -Check { param($r) Require ($r.Out -eq "${main}:1 24`n") '示例3错误' }
@@ -167,7 +168,7 @@ foreach ($command in @(@('man'),@('completion','pwsh'))) {
     foreach ($flag in @('--json','--text-metrics','--histogram','--extensions=txt','--longer-than=0')) {
         $null = Invoke-Case ('artifact-reject-' + $records.Count) (@($flag) + $command) -Exit 2 -KeepStdinOpen -Check { param($r) Require ($r.Out -eq '' -and $r.Err.Contains('不接受')) '工件拒绝轨错误' }
     }
-    $null = Invoke-Case ('artifact-version-' + $records.Count) ($command + @('--version')) -KeepStdinOpen -Check { param($r) Require ($r.Out -eq "linex 0.5.1`n") '工件版本短路错误' }
+    $null = Invoke-Case ('artifact-version-' + $records.Count) ($command + @('--version')) -KeepStdinOpen -Check { param($r) Require ($r.Out -eq "linex 0.6.0`n") '工件版本短路错误' }
     $null = Invoke-Case ('artifact-help-' + $records.Count) ($command + @('--help')) -KeepStdinOpen -Check { param($r) Require ($r.Out.Contains('示例') -and $r.Err -eq '') '工件帮助短路错误' }
 }
 $literal = Put 'man' ($utf8.GetBytes("a`n"))
@@ -188,7 +189,16 @@ foreach ($shell in @('pwsh','bash','zsh')) {
     $rootLines = [regex]::Match($r.Out,'CASE root\n([\s\S]*?)END').Groups[1].Value -split "`n"
     $values = @($rootLines | Where-Object { $_.StartsWith('ITEM ') } | ForEach-Object { $parts=$_.Split(' '); if ($parts.Count -gt 2 -and $parts[2]) { $utf8.GetString([Convert]::FromBase64String($parts[2])).TrimStart('.','/','\') } })
     foreach ($expected in @('a b.txt',"quo'te.txt",('smart' + [char]0x2018 + 'left' + [char]0x2019 + 'right.txt'),'dol$lar.txt','tick`x.txt','semi;.txt','par(en).txt')) { Require ($values -contains $expected) "$shell 字面路径消费失败：$expected" }
-    foreach ($blocked in @('longer','ext','extensions','shelldone','man')) { $section=[regex]::Match($r.Out,'CASE '+$blocked+'\n([\s\S]*?)END').Groups[1].Value; Require (-not $section.Contains([Convert]::ToBase64String($utf8.GetBytes('plain.txt')))) "$shell 值位错误补路径" }
+    foreach ($blocked in @('longer','ext','extensions','shelldone','man')) {
+        if ($shell -eq 'pwsh') {
+            # 相同真实注册callback必须零候选；CompleteInput的宿主文件回退不冒称为工具建议。
+            $section=[regex]::Match($r.Out,'CASE callback-'+$blocked+'\n([\s\S]*?)END').Groups[1].Value
+            Require ($r.Out.Contains('CASE callback-'+$blocked+"`n") -and $section -notmatch 'ITEM ') "$shell callback值位不应产生候选"
+        } else {
+            $section=[regex]::Match($r.Out,'CASE '+$blocked+'\n([\s\S]*?)END').Groups[1].Value
+            Require (-not $section.Contains([Convert]::ToBase64String($utf8.GetBytes('plain.txt')))) "$shell 值位错误补路径"
+        }
+    }
 }
 if (-not $IsWindows) {
     $id = & id -u
@@ -208,8 +218,8 @@ if (-not $IsWindows) {
     try { $null = Invoke-Case permission @('--json',$denied) -Exit 5 -Check { param($r) Error-Is $r 'permission_denied' } }
     finally { $null = Invoke-Case chmod-restore @('600',$denied) -Program (Get-Command chmod -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source }
     $groff = (Get-Command groff -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-    $null = Invoke-Case roff @('-Tutf8','-man',(Join-Path $run 'example-8.stdout')) -Program $groff -Check { param($r) Require ($r.Out.Contains('linex') -and $r.Out.Contains('0.5.1')) 'roff 实际消费错误' }
+    $null = Invoke-Case roff @('-Tutf8','-man',(Join-Path $run 'example-8.stdout')) -Program $groff -Check { param($r) Require ($r.Out.Contains('linex') -and $r.Out.Contains('0.6.0')) 'roff 实际消费错误' }
 }
 $skips = @($records | Where-Object { $_.Contains('status') -and $_.status -eq 'skipped' })
-@{ sha=[string]$sha; binary=$exe; binarySha256=$hash; passed=@($records | Where-Object { $_.Contains('passed') -and $_.passed }).Count; skipped=$skips; cases=$records.ToArray() } | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $run 'summary.json') -Encoding utf8
+@{ sha=[string]$sha; binary=$exe; binarySha256=$hash; completed=$true; passed=@($records | Where-Object { $_.Contains('passed') -and $_.passed }).Count; skipped=$skips; cases=$records.ToArray() } | ConvertTo-Json -Depth 16 | Set-Content (Join-Path $run 'summary.json') -Encoding utf8
 Write-Output "linex 指定产物黑盒完成；$($records.Count) 项；条件跳过 $($skips.Count)；SHA=$sha；产物SHA256=$hash"

@@ -8,7 +8,7 @@ internal static class ManPage
 {
     /// <summary>.TH 版本与 <see cref="JsonOut.ToolVersion"/> 拼接，不单独硬编码。</summary>
     internal static readonly string Text = ArtifactText.Normalize(
-        $".TH LINEX 1 \"linex {JsonOut.ToolVersion}\" \"xutils\"\n" + Body);
+        $".TH LINEX 1 \"2026-11-24\" \"linex {JsonOut.ToolVersion}\" \"xutils\"\n.mso zh.tmac\n" + Body);
 
     private const string Body = """
         .SH NAME
@@ -16,6 +16,11 @@ internal static class ManPage
         .SH USAGE
         .B linex
         [\fIoptions\fR] [\fIpath\fR...]
+        .br
+        .B linex \-\-completion
+        .I bash|zsh|pwsh
+        .br
+        .B linex \-\-man
         .br
         .B linex completion
         .I bash|zsh|pwsh
@@ -39,6 +44,10 @@ internal static class ManPage
         名为 man 或 completion 的路径要写成 \fB./man\fR、\fB./completion\fR，或放在 \fB\-\-\fR 之后。
         \fB\-e\fR / \fB\-\-extensions\fR 与 \fB\-\-longer\-than\fR 的参数值不是命令。
         .SH OPTIONS
+        .TP
+        .B \-\-completion bash|zsh|pwsh / \-\-man
+        推荐的补全或完整手册生成入口，单独使用；不读stdin/统计路径，不与JSON或统计选项同用。
+        旧completion/man裸命令继续兼容，同名路径仍须./或物理 \-\- 消歧。
         .TP
         .B \-\-json
         统计结果的机器可读 envelope。与 completion / man 同现时退出码 2，不输出 JSON。
@@ -76,6 +85,16 @@ internal static class ManPage
         .TP
         \fB\-V\fR, \fB\-\-version\fR
         显示版本。优先于工件输出和解析错误。
+        .SH ENCODING AND RESOURCES
+        输入严格UTF8，唯一前导BOM接受并剥离计行，bytes量度仍含BOM和换行。
+        真实Windows控制台按Unicode读取，bytes按文字的UTF8投影计；重定向保留原始字节。
+        .br
+        真实Windows输出用Unicode，其余无BOM UTF8；两输出通道独立判断，不改宿主CP或模式。
+        标准流读写失败返回1，错误通道不可写时不输出异常栈。CtrlC保留系统信号退出类别。
+        .br
+        文件非阻塞且不跟随最终链接打开，核定同一句柄为普通文件后读取。
+        目录按深度持有祖先句柄；Windows读共享保护目录节点，Unix用自有fd别名枚举。
+        Linux需要/proc/self/fd可访问，不可用时不回退到可切换路径。macOS与ARM未实跑。
         .SH EXIT STATUS
         .TP
         .B 0
