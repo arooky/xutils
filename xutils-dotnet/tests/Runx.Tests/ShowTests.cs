@@ -30,7 +30,7 @@ public class ShowTests
         {
             Console.SetOut(outWriter);
             Console.SetError(errWriter);
-            int exit = Program.Main(args);
+            int exit = Program.Run(args);
             return new CliResult(
                 exit,
                 outWriter.ToString().ReplaceLineEndings("\n"),
@@ -100,7 +100,7 @@ public class ShowTests
             JsonElement o = Envelope(shown.StdOut);
             Assert.True(o.GetProperty("ok").GetBoolean());
             Assert.Equal("show", o.GetProperty("command").GetString());
-            Assert.Equal("0.6.0", o.GetProperty("version").GetString());
+            Assert.Equal("0.7.0", o.GetProperty("version").GetString());
             Assert.Equal(JsonValueKind.Null, o.GetProperty("error").ValueKind);
             Assert.False(o.TryGetProperty("record_version", out _));
             Assert.Equal(0, o.GetProperty("result").GetProperty("exit_code").GetInt32());

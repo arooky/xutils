@@ -28,7 +28,7 @@ public class TailCliTests
             {
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),
@@ -287,7 +287,7 @@ public class TailCliTests
                 Environment.SetEnvironmentVariable(FixtureKey, FixtureValue);
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
-                int exit = Program.Main(["--env", "--json", "--tail-bytes", "32", "--", .. Fixtures.Echo.Tokens()]);
+                int exit = Program.Run(["--env", "--json", "--tail-bytes", "32", "--", .. Fixtures.Echo.Tokens()]);
                 string stdout = outWriter.ToString();
                 Assert.Equal(ExitCodes.Ok, exit);
                 JsonElement result = Envelope(stdout).GetProperty("result");
@@ -401,7 +401,7 @@ public class TailCliTests
                 Environment.SetEnvironmentVariable(FixtureKey, FixtureValue);
                 Console.SetOut(outWriter);
                 Console.SetError(errWriter);
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),

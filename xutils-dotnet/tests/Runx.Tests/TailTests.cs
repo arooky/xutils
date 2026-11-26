@@ -6,6 +6,22 @@ namespace Runx.Tests;
 /// <summary>--tail-bytes 的纯函数与捕获句柄读取。多字节截断用真实子进程确认切片发生在字节上。</summary>
 public class TailTests
 {
+    [Fact]
+    public void TeeDispose_ClosesCapture_WhenForwardFlushFails()
+    {
+        var capture = new MemoryStream();
+        var tee = new TeeStream(capture, new FailingFlushWriter(), new object());
+
+        Assert.Throws<IOException>(() => tee.Dispose());
+        Assert.False(capture.CanWrite);
+        tee.Dispose();
+    }
+
+    private sealed class FailingFlushWriter : StringWriter
+    {
+        public override void Flush() => throw new IOException("合成转发失败");
+    }
+
     [Theory]
     [InlineData("1", 1)]
     [InlineData("1048576", 1_048_576)]

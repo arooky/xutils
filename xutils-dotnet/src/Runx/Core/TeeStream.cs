@@ -122,17 +122,30 @@ internal sealed class TeeStream : Stream
 
     protected override void Dispose(bool disposing)
     {
-        if (!_disposed)
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        try
         {
             if (disposing)
             {
-                CompleteForward();
-                _capture.Dispose();
+                try
+                {
+                    CompleteForward();
+                }
+                finally
+                {
+                    // 转发端关闭或 Flush 失败也必须释放本次捕获句柄。
+                    _capture.Dispose();
+                }
             }
-
-            _disposed = true;
         }
-
-        base.Dispose(disposing);
+        finally
+        {
+            base.Dispose(disposing);
+        }
     }
 }

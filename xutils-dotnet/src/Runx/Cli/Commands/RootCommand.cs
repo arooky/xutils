@@ -50,7 +50,7 @@ internal static class RootCommand
         out ToolOptions tools)
     {
         var root = new System.CommandLine.RootCommand(
-            "runx — 跑一条命令并报告退出码、墙钟耗时与 stdout/stderr 字节数；可用 show 离线查看 --out 记录；不是 timex，不是重跑器")
+            "运行命令并记录结果，查看或导出已捕获的输出。")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -89,6 +89,10 @@ internal static class RootCommand
         root.Options.Add(tailOption);
         ToolOptions attachedTools = new(timeoutOption, outOption, teeOption, envOption, tailOption);
         tools = attachedTools;
+        var completion = new Option<string?>("--completion") { Description = "生成shell补全脚本", HelpName = "bash|zsh|pwsh" };
+        completion.AcceptOnlyFromAmong("bash", "zsh", "pwsh");
+        var man = new Option<bool>("--man") { Description = "生成完整手册" };
+        root.Options.Add(completion); root.Options.Add(man);
         root.Subcommands.Add(ShowCommand.Build(attached, attachedTools, hadSeparator));
 
         root.Subcommands.Add(OutputCommand.Build(attached, attachedTools, hadSeparator));
@@ -100,13 +104,30 @@ internal static class RootCommand
                 root.Options.RemoveAt(i);
             }
         }
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description = "查看版本" });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Action = new RunxHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Description = "查看用法和示例";
+        helpOption.Action = new RunxHelpAction();
 
-        root.SetAction((parseResult, ct) =>
-            CommandRuntime.ExecuteAsync(parseResult, attached, attachedTools, explicitCommand, hadSeparator, ct));
+
+        root.SetAction(async (parseResult, ct) =>
+        {
+            if (parseResult.GetResult(completion) is { Implicit: false } || parseResult.GetResult(man) is { Implicit: false })
+            {
+                bool invalid = hadSeparator ||
+                    root.Options.Where(o => o != completion && o != man && o != attached.NoColor)
+                        .Any(o => parseResult.GetResult(o) is { Implicit: false }) ||
+                    parseResult.GetResult(completion) is OptionResult { IdentifierTokenCount: > 1 } ||
+                    parseResult.GetResult(man) is OptionResult { IdentifierTokenCount: > 1 } ||
+                    parseResult.GetResult(completion) is { Implicit: false } && parseResult.GetResult(man) is { Implicit: false } ||
+                    parseResult.GetResult(man) is { Implicit: false } && !parseResult.GetValue(man);
+                if (invalid) { Console.Error.WriteLine("补全和手册请单独使用，如 runx --man。"); return ExitCodes.Usage; }
+                Console.Write(parseResult.GetValue(completion) is string shell ? CompletionScripts.For(shell) : ManPage.Text);
+                return ExitCodes.Ok;
+            }
+            return await CommandRuntime.ExecuteAsync(parseResult, attached, attachedTools, explicitCommand, hadSeparator, ct);
+        });
         return root;
     }
 }

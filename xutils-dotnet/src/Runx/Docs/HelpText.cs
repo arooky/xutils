@@ -1,26 +1,105 @@
 namespace Runx;
 
-/// <summary>
-/// --help 附加段落：示例与退出码表（conventions §1.3 / §2）。
-/// 每条示例都是真实可运行形态且有对应测试（示例即契约，conventions §6）。
-/// </summary>
 internal static class HelpText
 {
-    /// <summary>示例段（转发 RootCommand.Examples，就近维护于命令装配处，conventions §14.2）。</summary>
-    internal const string Examples = RootCommand.Examples;
+    internal const string Root = """
+        运行命令并记录结果，查看或导出已捕获的输出。
 
-    /// <summary>退出码表（conventions §2；runx 无自定义码段）。</summary>
-        internal const string ExitCodeTable = """
-        退出码:
-          0    成功（子进程退出码 0，或 --dry-run；show / output 读取成功也是 0）
-          1    子进程非 0（不透传真实码）、Ctrl+C 取消或输出 I/O 失败
-          2    用法错误
-          3    输入无效（--timeout / --out / --tail-bytes / 输出流或范围 / 记录损坏）
-          4    可执行文件不存在，或记录目录 / run.json 不存在
-          5    权限不足
-          124  超时（show 不透传 124）
+        用法:
+          runx [选项] -- COMMAND [ARGS...]
+          runx show <dir> [选项]
+          runx output <dir> [选项]
+          runx --completion <bash|zsh|pwsh>
+          runx --man
+
+        执行选项:
+          --out <dir>        保存stdout、stderr和执行记录；已有文件会覆盖
+          --timeout <时长>   到期停止命令，如500ms、5s、1m30s
+          --tee              实时把两路输出作为UTF8文本显示到stderr
+          --env              显式把继承环境加入JSON报告，可能含秘密
+          --tail-bytes <N>    报告每一路最后N字节，1..1048576；可能含秘密
+          --dry-run          只报告将执行的命令，不启动、不写记录
+          --json             输出JSON报告
+          -q, --quiet        只输出子进程退出码
+          -v, --verbose      显示命令和记录路径
+          --no-color         禁用颜色
+          -h, --help         查看用法和示例
+          -V, --version      查看版本
+
+        示例:
+          runx -- dotnet --version
+          runx --json -- dotnet --version
+          runx --tee -- dotnet --version
+          runx --env --json -- dotnet --version
+          runx --tail-bytes 256 --json -- dotnet --version
+          runx --tail-bytes 256 -- dotnet --version
+          runx --out runx-out -- dotnet --version
+          runx show runx-out --json
+          runx output runx-out --stream stdout --offset 0 --limit 4 --json
+          runx output runx-out --stream stderr -q
+          runx --completion bash > runx-completion.bash
+          runx --man > runx.1
+
+        执行成功返回0，子进程失败或取消返回1，超时返回124；不透传子进程退出码。
+        --后的命令不经shell解释。stdout只放报告；原始字节用--out保存。
+        记录中的argv可能含秘密。show/output只读历史，不重新执行命令。
         """;
 
-    /// <summary>"示例 + 退出码表"附加段。</summary>
-    internal static string Extra => $"{Examples}\n\n{ExitCodeTable}";
+    internal const string Show = """
+        查看已有执行记录，可附带捕获输出的最后几个字节。
+
+        用法:
+          runx show <dir> [选项]
+
+        选项:
+          --tail-bytes <N>    读取每一路最后N字节，1..1048576；可能含秘密
+          --json             输出JSON报告
+          -q, --quiet        只输出记录中的子进程退出码
+          -v, --verbose      显示记录中的命令与路径
+          --no-color         禁用颜色
+          -h, --help         查看用法和示例
+
+        示例（先运行 runx --out runx-out -- dotnet --version）:
+          runx show runx-out --json
+          runx show runx-out --tail-bytes 256
+
+        只读记录，不启动命令。记录即使显示失败或超时，读取成功仍返回0。
+        """;
+
+    internal const string Output = """
+        预览或导出记录目录中的历史输出。
+
+        用法:
+          runx output <dir> [选项]
+
+        选项:
+          --stream <stdout|stderr>  选择捕获流，默认stdout
+          --offset <N>              起始字节偏移，默认0
+          --limit <N>               最多读取1..1048576字节，预览默认4096
+          --raw                     向管道或文件导出原字节；省略limit时到EOF
+          --json                    输出范围、base64和文本，与raw互斥
+          -q, --quiet               只显示转义后的预览文本
+          -v, --verbose             向stderr显示读取元数据
+          --no-color                禁用颜色
+          -h, --help                查看用法和示例
+
+        示例（先运行 runx --out runx-out -- dotnet --version）:
+          runx output runx-out --stream stdout --offset 0 --limit 4 --json
+          runx output runx-out --stream stderr -q
+          runx output runx-out --raw > captured.bin
+
+        raw不能直接写终端。读取成功返回0，不透传历史命令的退出码。
+        预览和base64可能含秘密；raw中途失败时已输出字节无法撤回。
+        """;
+
+    internal const string ExitCodeTable = """
+        退出码:
+          0    执行成功、dry-run或历史读取成功
+          1    子进程失败、取消或输出I/O失败
+          2    用法错误
+          3    输入或记录无效
+          4    命令或记录不存在
+          5    权限不足
+          124  超时
+        """;
 }

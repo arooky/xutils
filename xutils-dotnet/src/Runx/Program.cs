@@ -12,7 +12,42 @@ namespace Runx;
 /// </summary>
 public static class Program
 {
-    public static int Main(string[] args) => RunAsync(args).GetAwaiter().GetResult();
+    public static int Main(string[] args)
+    {
+        try
+        {
+            return XUtils.Cli.StandardStreams.RunAsync(() => RunAsync(args)).GetAwaiter().GetResult();
+        }
+        catch (IOException)
+        {
+            ReportFailure("runx: 标准流读写失败。");
+            return ExitCodes.ResultNo;
+        }
+        catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException))
+        {
+            ReportFailure("runx: 无法完成命令或记录处理。");
+            return ExitCodes.ResultNo;
+        }
+    }
+
+    internal static int Run(string[] args) => RunAsync(args).GetAwaiter().GetResult();
+
+    private static void ReportFailure(string message)
+    {
+        try
+        {
+            if (Console.IsErrorRedirected)
+            {
+                using Stream error = Console.OpenStandardError();
+                error.Write(System.Text.Encoding.UTF8.GetBytes(message + "\n"));
+            }
+            else
+            {
+                Console.Error.WriteLine(message);
+            }
+        }
+        catch (IOException) { }
+    }
 
     private static async Task<int> RunAsync(string[] args)
     {
@@ -23,21 +58,35 @@ public static class Program
 
         var root = RootCommand.Build(explicitCommand, hadSeparator, out GlobalOptions globals, out _);
 
-        ParseResult parseResult = root.Parse(runxArgs);
+        var responses = new ResponseFileCache();
+        ParseResult parseResult = root.Parse([root.Name, .. runxArgs], responses.Configuration);
         if (parseResult.Action is RunxHelpAction or VersionAction)
         {
             return ((SynchronousCommandLineAction)parseResult.Action).Invoke(parseResult);
+        }
+        if (parseResult.CommandResult.Command != root && root.Options
+            .Where(option => option.Name is "--completion" or "--man")
+            .Any(option => parseResult.GetResult(option) is { Implicit: false }))
+        {
+            Console.Error.WriteLine("补全和手册请单独使用，如 runx --man。");
+            return ExitCodes.Usage;
         }
         if (parseResult.Errors.Count > 0)
         {
             if (parseResult.CommandResult.Command.Name == "output")
             {
                 var usage = RunxException.Usage("output 参数有误，请查看 runx output --help");
-                bool binary = runxArgs.Any(arg => arg == "--raw" || arg.StartsWith("--raw=", StringComparison.Ordinal));
+                bool binary = parseResult.CommandResult.Command.Options
+                    .Where(option => option.Name == "--raw")
+                    .Any(option => parseResult.GetResult(option) is { Implicit: false });
                 if (!binary && parseResult.GetValue(globals.Json))
+                {
                     return RawStdout.WriteText(JsonOut.FailEnvelope(usage, "output") + "\n", usage.ExitCode);
+                }
                 else
+                {
                     Console.Error.WriteLine(usage.Message);
+                }
                 return usage.ExitCode;
             }
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
@@ -47,6 +96,6 @@ public static class Program
             }
             return ExitCodes.Usage;
         }
-        return await parseResult.InvokeAsync();
+        return await parseResult.InvokeAsync(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
     }
 }

@@ -1,0 +1,54 @@
+"""Runx真实产物任务与边界；每项保留argv、双流、退出码，不操作业务记录。"""
+import argparse,base64,hashlib,json,os,signal,subprocess,sys,time
+from pathlib import Path
+p=argparse.ArgumentParser();p.add_argument('executable',type=Path);p.add_argument('--fixtures',type=Path,required=True);p.add_argument('--report',type=Path,required=True);a=p.parse_args();exe=a.executable.resolve();root=a.fixtures.resolve();root.mkdir(parents=True,exist_ok=False);rows=[]
+env={k:v for k,v in os.environ.items() if k.upper() in ['PATH','SYSTEMROOT','WINDIR','TEMP','TMP','HOME','DOTNET_ROOT','PATHEXT']};env.update(NO_COLOR='1',RUNX_SYNTHETIC_SECRET='synthetic-secret-中文😀')
+def run(name,args,code=0,check=lambda r:True,data=None,timeout=12):
+ t=time.monotonic();r=subprocess.run([str(exe),*map(str,args)],cwd=root,env=env,input=data,capture_output=True,timeout=timeout)
+ ok=r.returncode==code and check(r);rows.append(dict(name=name,argv=list(map(str,args)),exit=r.returncode,expected=code,elapsed=time.monotonic()-t,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=bool(ok)));return r
+j=lambda r:json.loads(r.stdout)
+run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.0' and not r.stderr)
+for cmd in [[],['show'],['output']]:run('帮助-'+str(cmd),[*cmd,'-h'],check=lambda r:'示例' in r.stdout.decode() and not r.stderr)
+for shell,marker in [('bash',b'complete -F'),('zsh',b'compdef'),('pwsh',b'Register-ArgumentCompleter')]:run('补全-'+shell,['--completion',shell],check=lambda r:marker in r.stdout)
+run('手册',['--man'],check=lambda r:b'.TH RUNX' in r.stdout)
+for args in [['--man','--json'],['--man','show','absent'],['output','absent','--man'],['--completion','bash','--','bad'],['--man=false'],['runx','--dry-run','--','bad'],['--raw'],['--tee=show','absent'],['show'],['output']]:run('无效组合-'+str(args),args,2)
+(root/'cycle.rsp').write_text('@cycle.rsp');run('循环响应',['@cycle.rsp'],2,lambda r:'循环' in r.stderr.decode())
+(root/'args.rsp').write_text('--dry-run\n--json\n',encoding='utf-16');run('BOM响应',['@args.rsp','--','不存在 中文😀','--json','@literal'],check=lambda r:j(r)['result']['argv']==['不存在 中文😀','--json','@literal'])
+# 以安装的dotnet执行根帮助中的实际示例，环境不包含宿主秘密。
+for label,options in [('普通',[]),('json',['--json']),('tee',['--tee']),('env',['--env','--json']),('tail-json',['--tail-bytes','256','--json']),('tail',['--tail-bytes','256'])]:
+ run('帮助执行例-'+label,[*options,'--','dotnet','--version'],check=lambda r:bool(r.stdout))
+run('帮助记录例',['--out','runx-out','--','dotnet','--version'])
+for args in [['show','runx-out','--json'],['show','runx-out','--tail-bytes','256'],['output','runx-out','--stream','stdout','--offset','0','--limit','4','--json'],['output','runx-out','--stream','stderr','-q'],['output','runx-out','--raw']]:run('帮助历史例-'+str(args),args)
+payload=bytes(range(256))*280+b'\x00\xff\r\n'+ '中文😀'.encode();(root/'source').write_bytes(payload)
+code="import os,sys;os.write(1,open('source','rb').read());os.write(2,b'err\\x00\\xff');sys.exit(7)"
+run('非零记录',['--json','--out','record','--tail-bytes','13','--',sys.executable,'-c',code],1,lambda r:j(r)['result']['exit_code']==7 and not r.stderr)
+assert (root/'record/stdout').read_bytes()==payload and (root/'record/stderr').read_bytes()==b'err\x00\xff'
+record=(root/'record/run.json').read_bytes();assert b'RUNX_SYNTHETIC_SECRET' not in record and b'stdout_tail' not in record
+run('历史失败读取成功',['show','record','--json'],check=lambda r:j(r)['result']['exit_code']==7)
+for stream,data in [('stdout',payload),('stderr',b'err\0\xff')]:
+ run('raw-'+stream,['output','record','--stream',stream,'--raw'],check=lambda r:r.stdout==data and not r.stderr)
+ run('JSON范围-'+stream,['output','record','--stream',stream,'--offset','1','--limit','9','--json'],check=lambda r:base64.b64decode(j(r)['result']['base64'])==data[1:10])
+run('raw与json冲突',['output','record','--raw','--json'],2,lambda r:not r.stdout)
+run('输出读取缺记录',['output','missing','--json'],4,lambda r:j(r)['result'] is None)
+run('范围溢出',['output','record','--offset','9223372036854775808','--json'],3)
+run('短小tee文本保持替换解码',['--tee','--json','--',sys.executable,'-c',"import os;os.write(1,b'\\xff\\xe4\\xb8\\xad')"],check=lambda r:j(r)['ok'] and r.stderr.decode()=='�中')
+run('stdin原样继承',['--out','stdin-record','--',sys.executable,'-c','import sys;sys.stdout.buffer.write(sys.stdin.buffer.read())'],data=payload,check=lambda r:(root/'stdin-record/stdout').read_bytes()==payload)
+run('显式环境只在当前报告',['--env','--json','--out','env-record','--',sys.executable,'-c','pass'],check=lambda r:j(r)['result']['env']['RUNX_SYNTHETIC_SECRET']==env['RUNX_SYNTHETIC_SECRET'])
+assert b'synthetic-secret' not in (root/'env-record/run.json').read_bytes()
+run('子进程超时',['--timeout','100ms','--json','--',sys.executable,'-c','import time;time.sleep(5)'],124,lambda r:j(r)['result']['timed_out'])
+child="import subprocess,sys;subprocess.Popen([sys.executable,'-c','import time;time.sleep(2)'])"
+t=time.monotonic();run('父退出后持管道超时',['--timeout','100ms','--json','--',sys.executable,'-c',child],124,lambda r:j(r)['result']['timed_out'] and time.monotonic()-t<1.8)
+# stdout断管应返回1并有界结束，不能被Console吞掉。
+rd,wr=os.pipe();os.close(rd)
+try:
+ q=subprocess.run([str(exe),'--man'],stdout=wr,stderr=subprocess.PIPE,cwd=root,env=env,timeout=8);rows.append(dict(name='stdout断管',exit=q.returncode,passed=q.returncode==1,stderr_base64=base64.b64encode(q.stderr).decode()))
+finally:os.close(wr)
+# Ctrl+C在Windows使用独立控制台观察器；Unix此处发真实SIGINT，仅本次进程。
+if os.name!='nt':
+ q=subprocess.Popen([str(exe),'--out',str(root/'cancel-record'),'--json','--',sys.executable,'-c',"import pathlib,time,os;pathlib.Path('child.pid').write_text(str(os.getpid()));time.sleep(8)"],cwd=root,env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+ for _ in range(100):
+  if (root/'child.pid').exists():break
+  time.sleep(.02)
+ q.send_signal(signal.SIGINT);out,err=q.communicate(timeout=8);obj=json.loads(out);rows.append(dict(name='真实SIGINT取消',exit=q.returncode,passed=q.returncode==1 and obj['result']['cancelled'],stdout_base64=base64.b64encode(out).decode(),stderr_base64=base64.b64encode(err).decode()))
+run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.0')
+report=dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),records=rows,passed=sum(x['passed'] for x in rows),failed=sum(not x['passed'] for x in rows));a.report.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(dict(passed=report['passed'],failed=report['failed'])));sys.exit(int(bool(report['failed'])))

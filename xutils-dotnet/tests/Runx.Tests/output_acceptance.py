@@ -79,7 +79,7 @@ def check_permission(record):
 
 def suite(root):
     start = time.perf_counter()
-    assert run("--version").stdout.strip() == b"runx 0.6.0"
+    assert run("--version").stdout.strip() == b"runx 0.7.0"
     elapsed = (time.perf_counter() - start) * 1000
     print(f"首次 --version（含进程启动） {elapsed:.1f} ms，二进制 {BIN.stat().st_size} 字节", flush=True)
     for args in [("--help",), ("output", "--help")]:
@@ -193,9 +193,13 @@ def suite(root):
         assert BIN.stat().st_size < 15_000_000 and elapsed < 100, "AOT 预算"
 
 
-with tempfile.TemporaryDirectory(prefix="runx-accept-") as tmp:
-    previous = Path.cwd()
-    try:
-        suite(Path(tmp))
-    finally:
-        os.chdir(previous)
+if "--fixtures" in sys.argv:
+    tmp=Path(sys.argv[sys.argv.index("--fixtures")+1]).resolve();tmp.mkdir(parents=True,exist_ok=False)
+    previous=Path.cwd()
+    try:suite(tmp)
+    finally:os.chdir(previous)
+else:
+    with tempfile.TemporaryDirectory(prefix="runx-accept-") as tmp:
+        previous=Path.cwd()
+        try:suite(Path(tmp))
+        finally:os.chdir(previous)

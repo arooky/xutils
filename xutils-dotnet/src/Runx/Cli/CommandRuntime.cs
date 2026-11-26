@@ -122,9 +122,9 @@ internal static class CommandRuntime
         {
             return Fail(ctx, RunxException.PermissionDenied(e.Message));
         }
-        catch (IOException e)
+        catch (IOException)
         {
-            return Fail(ctx, RunxException.PermissionDenied(e.Message));
+            return Fail(ctx, new RunxException("output_io", "捕获或输出读写失败", ExitCodes.ResultNo));
         }
     }
 

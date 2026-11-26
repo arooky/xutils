@@ -38,7 +38,7 @@ internal static class CommandRunner
     /// <paramref name="snapshotEnv"/> 为真时把当前进程环境块（子进程将继承）挂到报告。
     /// <paramref name="tailBytes"/> 非空时，在 drain/flush 之后从捕获句柄读取每一路末尾至多 N 字节。
     /// 超时或取消时终止整个进程树；<c>exit_code</c> 为 null。
-    /// 拷贝任务不跟超时 token：进程被杀后管道 EOF，拷贝自然结束，避免截断字节计数。
+    /// 正常路径等待两路捕获排空；超时或取消时树杀并取消拷贝、关闭本次读端，避免后代持管道而无限等待。
     /// </summary>
     internal static async Task<RunReport> ExecuteAsync(
         string[] argv,
@@ -107,16 +107,27 @@ internal static class CommandRunner
             throw RunxException.CommandFailed(fileName, e.Message);
         }
 
-        Task copyOut = CopyCaptureAsync(process.StandardOutput.BaseStream, stdout);
-        Task copyErr = CopyCaptureAsync(process.StandardError.BaseStream, stderr);
+        using var copyCancellation = new CancellationTokenSource();
+        Task copyOut = CopyCaptureAsync(process.StandardOutput.BaseStream, stdout, copyCancellation.Token);
+        Task copyErr = CopyCaptureAsync(process.StandardError.BaseStream, stderr, copyCancellation.Token);
 
         try
         {
-            await process.WaitForExitAsync(effective);
+            // 报告必须等待两路捕获；父先退出、后代仍持管道时也受用户timeout/cancel约束。
+            Task drained = Task.WhenAll(copyOut, copyErr);
+            Task exited = process.WaitForExitAsync(effective);
+            Task first = await Task.WhenAny(exited, drained).WaitAsync(effective);
+            if (first == drained && drained.IsFaulted) await drained;
+            await exited;
+            await drained.WaitAsync(effective);
         }
         catch (OperationCanceledException)
         {
             KillProcessTree(process);
+            // 已退出父进程不能再可靠枚举其脱离后代；关闭本次读端，避免无期限等待持管道者。
+            copyCancellation.Cancel();
+            process.StandardOutput.Dispose();
+            process.StandardError.Dispose();
             await DrainCopiesAsync(copyOut, copyErr);
             CompleteTee(stdout, stderr);
             stopwatch.Stop();
@@ -125,8 +136,15 @@ internal static class CommandRunner
             bool cancelled = ct.IsCancellationRequested;
             return Finish(null, timedOut: !cancelled, cancelled);
         }
+        catch
+        {
+            KillProcessTree(process);
+            copyCancellation.Cancel();
+            process.StandardOutput.Dispose(); process.StandardError.Dispose();
+            await DrainCopiesAsync(copyOut, copyErr);
+            throw;
+        }
 
-        await DrainCopiesAsync(copyOut, copyErr);
         CompleteTee(stdout, stderr);
         stopwatch.Stop();
         await stdout.FlushAsync(CancellationToken.None);
@@ -172,10 +190,10 @@ internal static class CommandRunner
         return tee ? new TeeStream(file, Console.Error, liveLock!) : file;
     }
 
-    private static Task CopyCaptureAsync(Stream source, Stream dest)
+    private static Task CopyCaptureAsync(Stream source, Stream dest, CancellationToken cancellationToken)
         => dest is TeeStream
-            ? source.CopyToAsync(dest, TeeStream.CopyBufferSize, CancellationToken.None)
-            : source.CopyToAsync(dest, CancellationToken.None);
+            ? source.CopyToAsync(dest, TeeStream.CopyBufferSize, cancellationToken)
+            : source.CopyToAsync(dest, cancellationToken);
 
     private static void CompleteTee(Stream stdout, Stream stderr)
     {
@@ -226,9 +244,9 @@ internal static class CommandRunner
         {
             await Task.WhenAll(copyOut, copyErr);
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or ObjectDisposedException or OperationCanceledException)
         {
-            // 子进程被杀后管道关闭属于竞态常态
+            // 本次主动关闭读端后的管道任务收尾；正常路径的IO失败不能吞掉
         }
     }
 
