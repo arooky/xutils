@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -120,9 +121,28 @@ examples=[]
 for line in help_out.split('示例:',1)[1].split('退出码:',1)[0].split('\n'):
     m=re.match(r'\s+gitwhy (.+)$',line)
     if m:examples.append(m.group(1).split())
-assert len(examples)==7,examples
+assert examples == [
+    ['README.md'], ['--json', 'README.md'], ['--follow', 'README.md'],
+    ['--line', '1', 'README.md'], ['--history', '2', 'README.md'],
+    ['--lines', '1:2', 'README.md'], ['--revision', 'HEAD', '--line', '1', 'README.md'],
+    ['--completion', 'bash', '>', 'gitwhy-completion.bash'], ['--man', '>', 'gitwhy.1'],
+], examples
 for i,args in enumerate(examples):
-    out,err=call('help-example-'+str(i),args);assert not err and 'SOURCE-LINE-MUST-NOT-ECHO' not in out
+    if '>' in args:
+        split=args.index('>');argv=args[:split];target=args[split+1]
+        if os.name=='nt':
+            quote=lambda value: "'"+value.replace("'","''")+"'"
+            command='& '+ ' '.join(quote(value) for value in [str(exe),*argv])+' > '+quote(target)+'; exit $LASTEXITCODE'
+            out,err=call('help-example-'+str(i),['-NoProfile','-NonInteractive','-Command',command],program=shutil.which('pwsh'))
+        else:
+            command=shlex.join([str(exe),*argv])+' > '+shlex.quote(target)
+            out,err=call('help-example-'+str(i),['--noprofile','--norc','-c',command],program=shutil.which('bash'))
+        artifact=(repo/target).read_bytes()
+        assert not out and not err and not artifact.startswith(b'\xef\xbb\xbf')
+        artifact.decode('utf-8','strict')
+        assert (b'complete -o filenames' in artifact) if target.endswith('.bash') else (b'.TH GITWHY 1' in artifact)
+    else:
+        out,err=call('help-example-'+str(i),args);assert not err and 'SOURCE-LINE-MUST-NOT-ECHO' not in out
 for name,args in [('last',[]),('history',['--history','2']),('line',['--line','2']),('lines',['--lines','1:2'])]:
     v=query('dual-'+name,*args,'README.md')
     out,err=call('human-'+name,['--no-color',*args,'README.md']);assert not err and '修改第二行' in out

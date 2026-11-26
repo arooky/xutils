@@ -17,22 +17,24 @@ internal sealed record GlobalOptions(
     Option<string?> Line,
     Option<string?> History,
     Option<string?> Lines,
-    Option<string?> Revision)
+    Option<string?> Revision,
+    Option<string?> Completion,
+    Option<bool> Man)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "机器可读输出（envelope）",
+            Description = "输出JSON报告",
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身：缺省一行短 sha；--history 时一行一个短 sha",
+            Description = "只输出短提交号；历史查询每行一个",
         };
         var verboseOption = new Option<int>("--verbose", "-v")
         {
-            Description = "详细模式：完整 sha / 时间 / 邮箱，并打印 +/-",
+            Description = "显示完整提交号、时间、邮箱和增删行数",
             Arity = ArgumentArity.Zero,
             CustomParser = result => result.Parent is OptionResult optionResult
                 ? optionResult.IdentifierTokenCount
@@ -40,19 +42,19 @@ internal sealed record GlobalOptions(
         };
         var noColorOption = new Option<bool>("--no-color")
         {
-            Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
+            Description = "禁用颜色",
         };
         var statOption = new Option<bool>("--stat")
         {
-            Description = "人类轨追加 insertions / deletions",
+            Description = "显示新增和删除的行数",
         };
         var followOption = new Option<bool>("--follow")
         {
-            Description = "跨重命名追踪该路径（git log --follow）",
+            Description = "追踪文件重命名前的历史",
         };
         var lineOption = new Option<string?>("--line")
         {
-            Description = "对该文件第 N 行做只读 blame（1-based）；与 --history 同用时为该行历史",
+            Description = "查看第N行的归属；可搭配 --history",
             Arity = ArgumentArity.ExactlyOne,
         };
         var historyOption = new Option<string?>("--history")
@@ -67,10 +69,15 @@ internal sealed record GlobalOptions(
         };
         var revisionOption = new Option<string?>("--revision")
         {
-            Description = "把查询固定到该 Git 修订（剥成提交 OID）",
+            Description = "查询指定提交中的文件，忽略工作区修改",
             Arity = ArgumentArity.ExactlyOne,
         };
 
+        var completionOption = new Option<string?>("--completion") { Description = "生成shell补全脚本（bash、zsh、pwsh）", Arity = ArgumentArity.ExactlyOne };
+        completionOption.AcceptOnlyFromAmong("bash", "zsh", "pwsh");
+        var manOption = new Option<bool>("--man") { Description = "生成完整手册" };
+        root.Options.Add(completionOption);
+        root.Options.Add(manOption);
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
@@ -92,6 +99,8 @@ internal sealed record GlobalOptions(
             lineOption,
             historyOption,
             linesOption,
-            revisionOption);
+            revisionOption,
+            completionOption,
+            manOption);
     }
 }

@@ -15,12 +15,30 @@ internal sealed class VersionAction : SynchronousCommandLineAction
     }
 }
 
-/// <summary>--help 动作：默认帮助后追加示例与退出码表（conventions §1.3：示例即契约）。</summary>
-internal sealed class GitwhyHelpAction(HelpAction inner) : SynchronousCommandLineAction
+/// <summary>从实际公开选项元数据生成任务帮助；不访问框架内部布局API。</summary>
+internal sealed class GitwhyHelpAction : SynchronousCommandLineAction
 {
     public override int Invoke(ParseResult parseResult)
     {
-        inner.Invoke(parseResult);
+        Command command = parseResult.CommandResult.Command;
+        Console.WriteLine(command.Description);
+        Console.WriteLine("\n用法:");
+        Console.WriteLine("  gitwhy [options] <path>");
+        Console.WriteLine("  gitwhy --completion <bash|zsh|pwsh>");
+        Console.WriteLine("  gitwhy --man");
+        Console.WriteLine("\n选项:");
+        var rows = command.Options.Where(option => !option.Hidden).Select(option =>
+        {
+            string label = string.Join(", ", option.Aliases.Prepend(option.Name)
+                .OrderBy(name => name.StartsWith("--", StringComparison.Ordinal) ? 1 : 0)
+                .ThenBy(name => name, StringComparer.Ordinal));
+            if (option.Arity.MaximumNumberOfValues > 0 && option is not Option<bool>)
+                label += $" <{option.HelpName ?? "value"}>";
+            return (Label: label, option.Description);
+        }).ToArray();
+        int width = rows.Max(row => row.Label.Length);
+        foreach (var row in rows) Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
+        Console.WriteLine();
         Console.WriteLine(HelpText.Extra);
         return ExitCodes.Ok;
     }

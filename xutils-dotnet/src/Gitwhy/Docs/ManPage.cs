@@ -1,0 +1,88 @@
+namespace Gitwhy;
+
+internal static class ManPage
+{
+    internal static string Text => ($".mso zh.tmac\n.TH GITWHY 1 \"2026-11-26\" \"gitwhy {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXAMPLES\n.nf\n" + RootCommand.Examples + "\n.fi\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    private const string Body = """
+        .ad l
+        .SH NAME
+        .ad l
+        gitwhy \- 查看文件或行的提交归属
+        .SH SYNOPSIS
+        .ad l
+        .B gitwhy
+        .ad l
+        [options] <path>
+        .br
+        .B gitwhy \-\-completion
+        .ad l
+        bash|zsh|pwsh
+        .br
+        .B gitwhy \-\-man
+        .ad l
+        .SH DESCRIPTION
+        .ad l
+        查询一个路径最近一次变更；不写仓库、不联网、不读取标准输入。
+        文件或目录相对当前目录定位，查询Git工作树。无历史返回4。
+        .br
+        路径为gitwhy或gitwhy.exe仍是操作数。物理 \-\- 后路径逐字保留；减号或@开头的文件可用此方式消歧。
+        .br
+        响应文件保留官方逐行分词、引号、整行#注释、BOM和嵌套相对cwd；循环、缺失或非普通文件返回2。
+        .SH OPTIONS
+        .ad l
+        .TP
+        .B \-\-stat
+        .ad l
+        显示新增与删除行数；JSON始终保留对应字段。blame没有增删统计。
+        .TP
+        .B \-\-follow
+        .ad l
+        追踪文件重命名；可与history组合，与line和lines互斥。
+        .TP
+        .B \-\-line N
+        .ad l
+        查询工作区第N行归属；N为一基正整数。指定revision时改看历史快照。
+        .TP
+        .B \-\-history [N]
+        .ad l
+        查询路径最近N次提交，默认10。独立的下一token只有纯十进制数字才是N；其余作为路径。与line组合查询该行变更历史。
+        .TP
+        .B \-\-revision REV
+        .ad l
+        把查询固定到Git提交，附注标签剥为提交OID；不改变工作区、不检出文件。
+        .TP
+        .B \-\-lines START:END
+        .ad l
+        查询历史快照闭区间每行归属，默认HEAD。与 line / history / follow 互斥，不读取未提交内容。
+        .TP
+        .B \-\-json
+        .ad l
+        输出与人类轨同源的JSON；command恒为gitwhy。既有 WhyReport 与 LineRangeReport 模型保留。
+        .TP
+        .B \-q, \-\-quiet
+        .ad l
+        只输出短提交号；history每行一个。与verbose同时使用时quiet优先。
+        .TP
+        .B \-v, \-\-verbose
+        .ad l
+        完整提交号、时间、作者邮箱及增删行数。
+        .TP
+        .B \-\-no\-color
+        .ad l
+        禁用颜色；也尊重NO_COLOR，非TTY自动禁用。
+        .TP
+        .B \-h, \-\-help / \-V, \-\-version
+        .ad l
+        查看用法示例或版本，不访问Git。
+        .TP
+        .B \-\-completion SHELL / \-\-man
+        .ad l
+        独立生成静态补全或手册，不与路径/查询/JSON混用，不写profile，不执行候选。
+        .SH LIMITS
+        .ad l
+        每次Git调用及两路管道排空共用30秒期限；lines的stdout+stderr合计上限64MiB，超限为output_limit/3，无半截报告。
+        两路Git输出严格UTF8，非法字节为git_failed/1。取消只清本次登记Git树，不保证脱离daemon生命周期。
+        .br
+        只读单路径，不做仓库摘要、写操作、交互历史编辑或整文件blame。macOS和ARM未实跑；PowerShell零候选时宿主仍可能回退文件建议。
+        """;
+}

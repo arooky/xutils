@@ -21,16 +21,18 @@ internal static class RootCommand
           gitwhy --history 2 README.md
           gitwhy --lines 1:2 README.md
           gitwhy --revision HEAD --line 1 README.md
+          gitwhy --completion bash > gitwhy-completion.bash
+          gitwhy --man > gitwhy.1
         """;
 
     /// <summary>
     /// 构建完整装配的根命令。<paramref name="globals"/> 经 out 回传，
     /// 供入口在解析错误路径读取 --no-color。
     /// </summary>
-    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals)
+    internal static System.CommandLine.RootCommand Build(out GlobalOptions globals, string[]? literalPaths = null)
     {
         var root = new System.CommandLine.RootCommand(
-            "gitwhy — 解释路径最近一次变更，或历史快照中某一行区间的归属；只读，不是 gitk")
+            "查看文件最近由谁修改，或查询指定行与历史快照的归属。")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -39,7 +41,8 @@ internal static class RootCommand
 
         var pathArgument = new Argument<string>("path")
         {
-            Description = "要查询最后一次变更的路径（文件或目录）",
+            Description = "要查询的文件或目录路径",
+            Arity = ArgumentArity.ZeroOrOne,
         };
         root.Arguments.Add(pathArgument);
 
@@ -50,12 +53,13 @@ internal static class RootCommand
                 root.Options.RemoveAt(i);
             }
         }
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description = "查看版本" });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Action = new GitwhyHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Description = "查看用法和示例";
+        helpOption.Action = new GitwhyHelpAction();
 
-        root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, pathArgument));
+        root.SetAction(parseResult => CommandRuntime.Execute(parseResult, attached, pathArgument, literalPaths ?? []));
         return root;
     }
 }

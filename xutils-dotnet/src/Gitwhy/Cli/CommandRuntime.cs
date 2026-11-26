@@ -13,19 +13,24 @@ internal static class CommandRuntime
     internal static int Execute(
         ParseResult parseResult,
         GlobalOptions globals,
-        Argument<string> pathArgument)
+        Argument<string> pathArgument, string[] literalPaths)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         try
         {
-            string? raw = parseResult.GetValue(pathArgument);
+            int? artifact = DocumentationMode.TryExecute(parseResult, globals, pathArgument, literalPaths);
+            if (artifact is not null) return artifact.Value;
+            string? parsedPath = parseResult.GetValue(pathArgument);
+            if (literalPaths.Length + (parsedPath is null ? 0 : 1) != 1)
+                throw GitwhyException.Usage("请指定一个路径，用 gitwhy --help 查看示例。");
+            string? raw = literalPaths.Length == 1 ? literalPaths[0] : parsedPath;
             if (raw is null)
             {
                 throw GitwhyException.Usage("expected exactly one path");
             }
 
             // `--` 之后的 token 已是路径。没有 DoubleDash 时仍拒绝，避免把未知选项当成路径。
-            if (raw != "-" && raw.StartsWith('-') && !IsArgumentAfterDoubleDash(parseResult, raw))
+            if (raw != "-" && raw.StartsWith('-') && literalPaths.Length == 0 && !IsArgumentAfterDoubleDash(parseResult, raw))
             {
                 throw GitwhyException.Usage($"unknown option '{raw}'");
             }
@@ -455,6 +460,13 @@ internal static class CommandRuntime
             {
                 passthrough = true;
                 result.Add(arg);
+                continue;
+            }
+
+            if (arg is "--line" or "--lines" or "--revision" or "--completion")
+            {
+                result.Add(arg);
+                if (i + 1 < args.Length && args[i + 1] != "--") result.Add(args[++i]);
                 continue;
             }
 

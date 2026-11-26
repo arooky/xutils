@@ -22,5 +22,5 @@ internal static class HelpText
         """;
 
     /// <summary>"示例 + 退出码表"附加段。</summary>
-    internal static string Extra => $"{Examples}\n\n{ExitCodeTable}";
+    internal static string Extra => Examples;
 }

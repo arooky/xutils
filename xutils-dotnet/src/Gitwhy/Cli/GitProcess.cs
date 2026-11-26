@@ -13,7 +13,27 @@ internal sealed record GitIdentity(string TopLevel, bool HasHead);
 /// </summary>
 internal static class GitProcess
 {
-    internal const int TimeoutMs = 30_000;
+    internal static int TimeoutMs = 30_000;
+    private static Process? activeProcess;
+    private static readonly object startGate = new();
+    private static int interrupted;
+    internal static bool WasInterrupted => Volatile.Read(ref interrupted) != 0;
+    internal static void ResetInterruptState() => Volatile.Write(ref interrupted, 0);
+    internal static void ThrowIfInterrupted()
+    {
+        if (WasInterrupted) throw new OperationCanceledException();
+    }
+
+    /// <summary>Main独占生命周期中只清理当前启动的Git树；不取消默认信号、不按进程名扫描。</summary>
+    internal static void InterruptActive()
+    {
+        Volatile.Write(ref interrupted, 1);
+        Process? process;
+        lock (startGate) process = Volatile.Read(ref activeProcess);
+        if (process is not null) KillOurProcess(process);
+    }
+
+
 
     /// <summary><c>--lines</c> 的 stdout 与 stderr 合计上限（64MiB）。</summary>
     internal const long MaxCombinedOutputBytes = 64L * 1024 * 1024;
@@ -34,6 +54,12 @@ internal static class GitProcess
 
         GitRun head = RunRaw(topLevel, ["rev-parse", "--verify", "--quiet", "HEAD"]);
         bool hasHead = head.Exit == 0 && !string.IsNullOrWhiteSpace(head.Stdout);
+        if (!hasHead)
+        {
+            GitRun refs = RunRaw(topLevel, ["for-each-ref", "--format=%(objectname)"]);
+            if (refs.Exit != 0 || !string.IsNullOrWhiteSpace(refs.Stdout) || !string.IsNullOrWhiteSpace(refs.Stderr) || !string.IsNullOrWhiteSpace(head.Stderr))
+                throw GitwhyException.GitFailed("仓库引用无效");
+        }
         return new GitIdentity(topLevel, hasHead);
     }
 
@@ -50,6 +76,10 @@ internal static class GitProcess
         }
 
         args.Add("log");
+        args.Add("--no-show-signature");
+        args.Add("--no-ext-diff");
+        args.Add("--no-textconv");
+        args.Add("--no-color");
         if (revision is not null)
         {
             args.Add(revision);
@@ -83,6 +113,10 @@ internal static class GitProcess
         }
 
         args.Add("log");
+        args.Add("--no-show-signature");
+        args.Add("--no-ext-diff");
+        args.Add("--no-textconv");
+        args.Add("--no-color");
         if (revision is not null)
         {
             args.Add(revision);
@@ -308,6 +342,25 @@ internal static class GitProcess
 
     private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs, bool limitOutput = false)
     {
+        ThrowIfInterrupted();
+        using Process process = StartGit(repoPath, gitArgs);
+        try
+        {
+            ThrowIfInterrupted();
+            return ReadOutput(process, limitOutput ? CombinedOutputLimit : null);
+        }
+        finally
+        {
+            try
+            {
+                if (!process.HasExited) KillOurProcess(process);
+            }
+            finally { Interlocked.CompareExchange(ref activeProcess, null, process); }
+        }
+    }
+
+    private static Process StartGit(string repoPath, IReadOnlyList<string> gitArgs)
+    {
         var psi = new ProcessStartInfo
         {
             FileName = "git",
@@ -316,60 +369,56 @@ internal static class GitProcess
             RedirectStandardError = true,
             RedirectStandardInput = true,
             CreateNoWindow = true,
+            StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
+            StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true),
         };
-        if (!limitOutput)
-        {
-            psi.StandardOutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-            psi.StandardErrorEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-        }
         psi.ArgumentList.Add("-C");
         psi.ArgumentList.Add(repoPath);
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("core.quotepath=false");
-        // 命令行 -c 盖过仓库或用户的 i18n.logOutputEncoding，且必须在子命令之前。
-        // quotepath 仍在前；log / blame 参数顺序不改。只作用于本次进程，不写配置。
         psi.ArgumentList.Add("-c");
         psi.ArgumentList.Add("i18n.logOutputEncoding=utf-8");
         foreach (string arg in gitArgs)
         {
             psi.ArgumentList.Add(arg);
         }
+        // 只改子进程环境，不写用户配置。
         psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
-        TestEnvironmentHook?.Invoke(psi);
+        psi.Environment["GIT_OPTIONAL_LOCKS"] = "0";
+        psi.Environment["GCM_INTERACTIVE"] = "Never";
+        // 错误分类基于Git稳定的英文诊断；只约束子进程，不修改宿主locale或用户配置。
+        psi.Environment["LC_ALL"] = "C";
 
-        using var process = new Process { StartInfo = psi };
+        TestEnvironmentHook?.Invoke(psi);
+        var process = new Process { StartInfo = psi };
         try
         {
-            process.Start();
+            lock (startGate)
+            {
+                ThrowIfInterrupted();
+                process.Start();
+                Volatile.Write(ref activeProcess, process);
+            }
         }
         catch (Win32Exception e) when (e.NativeErrorCode is 2 or 3)
         {
+            process.Dispose();
             throw GitwhyException.GitNotFound();
         }
         catch (FileNotFoundException)
         {
+            process.Dispose();
             throw GitwhyException.GitNotFound();
         }
         catch (Win32Exception e) when (e.NativeErrorCode is 5)
         {
+            process.Dispose();
             throw GitwhyException.PermissionDenied(repoPath);
         }
-
-        OutputBudget? budget = null;
-        Task<string>? stdoutText = null;
-        Task<string>? stderrText = null;
-        Task<byte[]?>? stdoutBytes = null;
-        Task<byte[]?>? stderrBytes = null;
-        if (limitOutput)
+        catch
         {
-            budget = new OutputBudget(CombinedOutputLimit);
-            stdoutBytes = ReadCappedAsync(process.StandardOutput.BaseStream, budget, process);
-            stderrBytes = ReadCappedAsync(process.StandardError.BaseStream, budget, process);
-        }
-        else
-        {
-            stdoutText = process.StandardOutput.ReadToEndAsync();
-            stderrText = process.StandardError.ReadToEndAsync();
+            process.Dispose();
+            throw;
         }
 
         try
@@ -381,82 +430,81 @@ internal static class GitProcess
             // 忽略：部分 git 在关闭 stdin 时已退出
         }
 
-        if (!process.WaitForExit(TimeoutMs))
-        {
-            TryKill(process);
-            _ = process.WaitForExit(1000);
-            if (budget is { Exceeded: true })
-            {
-                throw GitwhyException.OutputLimit();
-            }
-
-            throw GitwhyException.Timeout();
-        }
-
-        if (budget is { Exceeded: true })
-        {
-            throw GitwhyException.OutputLimit();
-        }
-
-        if (limitOutput)
-        {
-            byte[]? stdoutRaw = stdoutBytes!.GetAwaiter().GetResult();
-            byte[]? stderrRaw = stderrBytes!.GetAwaiter().GetResult();
-            if (budget!.Exceeded || stdoutRaw is null || stderrRaw is null)
-            {
-                throw GitwhyException.OutputLimit();
-            }
-
-            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-            return new GitRun(process.ExitCode, utf8.GetString(stdoutRaw), utf8.GetString(stderrRaw));
-        }
-
-        string stdout = stdoutText!.GetAwaiter().GetResult();
-        string stderr = stderrText!.GetAwaiter().GetResult();
-        return new GitRun(process.ExitCode, stdout, stderr);
+        return process;
     }
 
-    private static async Task<byte[]?> ReadCappedAsync(Stream stream, OutputBudget budget, Process process)
+    /// <summary>进程退出和双管道读取共享原30秒预算；范围仍只限制原stdout+stderr合计上限。</summary>
+    private static GitRun ReadOutput(Process process, long? cap)
     {
-        using var buffer = new MemoryStream();
-        var chunk = new byte[16 * 1024];
-        try
+        using var stdout = new MemoryStream();
+        using var stderr = new MemoryStream();
+        using var deadline = new CancellationTokenSource(TimeoutMs);
+        long total = 0;
+        int overflow = 0;
+        Task? all = null;
+        async Task Pump(Stream source, MemoryStream target)
         {
+            byte[] buffer = new byte[8192];
             while (true)
             {
-                int read = await stream.ReadAsync(chunk).ConfigureAwait(false);
-                if (read == 0)
+                int count = await source.ReadAsync(buffer.AsMemory(), deadline.Token).ConfigureAwait(false);
+                if (count == 0) return;
+                deadline.Token.ThrowIfCancellationRequested();
+                if (cap is long maximum && Interlocked.Add(ref total, count) > maximum)
                 {
-                    return budget.Exceeded ? null : buffer.ToArray();
+                    Interlocked.Exchange(ref overflow, 1);
+                    deadline.Cancel();
+                    KillOurProcess(process);
+                    return;
                 }
-
-                if (!budget.TryAdd(read))
-                {
-                    TryKill(process);
-                    return null;
-                }
-
-                buffer.Write(chunk, 0, read);
+                target.Write(buffer, 0, count);
             }
         }
-        catch (IOException) when (budget.Exceeded)
+
+        try
         {
-            return null;
+            all = Task.WhenAll(Pump(process.StandardOutput.BaseStream, stdout),
+                Pump(process.StandardError.BaseStream, stderr), process.WaitForExitAsync(deadline.Token));
+            all.GetAwaiter().GetResult();
+            ThrowIfInterrupted();
+            if (Volatile.Read(ref overflow) != 0) throw GitwhyException.OutputLimit();
+            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+            return new GitRun(process.ExitCode,
+                utf8.GetString(stdout.GetBuffer().AsSpan(0, checked((int)stdout.Length))),
+                utf8.GetString(stderr.GetBuffer().AsSpan(0, checked((int)stderr.Length))));
         }
-        catch (ObjectDisposedException) when (budget.Exceeded)
+        catch (Exception error) when (error is OperationCanceledException or IOException or ObjectDisposedException)
         {
-            return null;
+            ThrowIfInterrupted();
+            if (Volatile.Read(ref overflow) != 0) throw GitwhyException.OutputLimit();
+            if (deadline.IsCancellationRequested) throw GitwhyException.Timeout();
+            throw GitwhyException.GitFailed("git output could not be read");
+        }
+        catch (DecoderFallbackException)
+        {
+            throw GitwhyException.GitFailed("git output is not valid UTF-8");
+        }
+        finally
+        {
+            deadline.Cancel();
+            // 父Git即使已退出也关闭本次管道；不等待持有管道的外部进程自然EOF。
+            process.StandardOutput.Dispose();
+            process.StandardError.Dispose();
+            if (all is not null && !all.IsCompleted)
+            {
+                try { _ = all.Wait(1000); }
+                catch (AggregateException) { }
+            }
         }
     }
 
-    private static void TryKill(Process process)
+    /// <summary>只结束本次启动的 git 及其子进程，不碰用户另开的 git。</summary>
+    private static void KillOurProcess(Process process)
     {
         try
         {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-            }
+            process.Kill(entireProcessTree: true);
+            _ = process.WaitForExit(1000);
         }
         catch (InvalidOperationException)
         {
@@ -464,26 +512,8 @@ internal static class GitProcess
         catch (Win32Exception)
         {
         }
-    }
-
-    /// <summary>stdout 与 stderr 共用的字节预算。超限后不再保留已读内容作为结果。</summary>
-    private sealed class OutputBudget(long limit)
-    {
-        private long _used;
-        private int _exceeded;
-
-        internal bool Exceeded => Volatile.Read(ref _exceeded) != 0;
-
-        internal bool TryAdd(int count)
+        catch (AggregateException)
         {
-            long now = Interlocked.Add(ref _used, count);
-            if (now > limit)
-            {
-                Interlocked.Exchange(ref _exceeded, 1);
-                return false;
-            }
-
-            return true;
         }
     }
 

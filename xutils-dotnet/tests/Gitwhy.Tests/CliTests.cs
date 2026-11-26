@@ -277,7 +277,7 @@ public class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitwhy 0.5.1\n", r.StdOut);
+        Assert.Equal("gitwhy 0.6.0\n", r.StdOut);
     }
 
     [Theory]
@@ -298,15 +298,15 @@ public class CliTests
     }
 
     [Fact]
-    public void Help_ContainsExitCodeTable()
+    public void Help_ContainsTaskOptions()
     {
         CliResult r = Run("--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Contains("退出码:", r.StdOut);
-        Assert.Contains("1    git 子进程失败", r.StdOut);
-        Assert.Contains("2    用法错误", r.StdOut);
-        Assert.Contains("4    资源不存在", r.StdOut);
-        Assert.Contains("124  超时", r.StdOut);
+        Assert.Contains("--completion", r.StdOut);
+        Assert.DoesNotContain("退出码:", r.StdOut);
+        CliResult man = Run("--man");
+        Assert.Equal(0, man.Exit);
+        Assert.Contains("124  超时", man.StdOut);
     }
 
     /// <summary>示例即契约：gitwhy README.md</summary>
@@ -336,7 +336,7 @@ public class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitwhy", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.0", env.GetProperty("version").GetString());
         Assert.Equal("gitwhy", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
