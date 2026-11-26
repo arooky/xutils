@@ -1,8 +1,19 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 状态：v0.7 实现及 Windows/Linux 验收完成 · 技术栈：C#/.NET · 版本：0.7.0
+> 状态：v0.8 实施与验收中 · 技术栈：C#/.NET · 版本：0.8.0
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。v0.3.1 不新增 flag，只收已有稳定化修复，不覆盖 `kvx-v0.3.0`。v0.3.2 不新增 flag、不改依赖：打开路径前确认是普通文件，FIFO / socket / 设备及指向它们的符号链接不再进入读内容。不覆盖 `kvx-v0.3.1`。v0.4 不新增数据 flag、不改依赖：补齐 `completion` / `man` 与 conventions §14.1 `Docs/` 三件套。不覆盖 `kvx-v0.3.2`。v0.5 不新增方言、不写配置、不合并：`diff` 最多一侧用精确 `-` 从 stdin 读取整份文档。不覆盖 `kvx-v0.4.0`。v0.6 只加显式 `--format auto`：按文件名后缀白名单（`.toml` / `.env` / `.ini`）选既有两种方言，不嗅探内容、不回退、不读 stdin；缺省仍是 env/INI。不覆盖 `kvx-v0.5.0`。
+
+## v0.8 终端、任务帮助与配置读取
+
+本版保留 inspect/get/diff/completion/man、env/INI/TOML与有限YAML的全部数据投影及既有错误优先级，不写回、不加载环境、不扩展方言。先完整校验，再由同一模型生成JSON和人类输出。
+
+- 真实Windows控制台通过Unicode API读写，重定向与UnixTTY保留严格UTF8原字节；仅剥离一次前导UTF8 BOM。宿主代码页/模式不改变；命令读取stdin的真实I/O失败映射`io_error`/1，非法编码仍`invalid_encoding`/3。标准流装配阶段尚未进入命令时失败，退出1并尽力向stderr输出固定诊断，不保证JSON envelope。标准输出失败退出1，尽力向stderr诊断，不输出运行时栈。
+- 按实际读取句柄确认普通文件，Unix非阻塞防止FIFO切换阻塞；普通文件链接、共享读锁及原路径/权限分类保留。diff仍严格左侧读取/解码/解析后才读右侧。
+- 显式区分Main用户argv与根标识，使用官方分词及公开Token身份校验，非法布尔附加值不能成为文件名；物理`--`后参数逐字使用。响应文件保留BOM、逐行注释/引号、相对进程cwd的嵌套规则；循环有界拒绝、非普通响应文件不阻塞。
+- 根及所有子帮助突出任务与可运行示例；完整字段/退出表/方言限制见手册。静态补全实际消费bash/pwsh/zsh，不读取配置内容或执行候选，不写profile。
+- 默认inspect/diff不输出值，verbose敏感值掩码，get/reveal/JSON显式取值语义保持。24个UTF16代码单元截断预算保持，但不能切断代理对产生坏Unicode；错误不得泄漏配置原文或第三方异常。
+- 必需验收为Windows/Linux完整.NET Release、本机AOT、指定产物严格smoke、全部帮助示例/两任务及恢复、真实终端与CONIN长短EOF/CtrlC、严格输入/双断管、文件原子切换、三shell/man、YAML原资源边界和合成秘密负例。历史证据与新SHA分别记录；macOS/ARM及非BMP屏幕字形不作本轮通过声明。
 
 ## v0.7 已批准契约（优先于下文历史分期限制）
 
@@ -105,7 +116,7 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v / `--reveal` 同现时 -q 优先** |
 | `-v, --verbose` | inspect/diff 人类轨打印截断或脱敏后的值 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.7.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.8.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -512,7 +523,7 @@ inspect 成功（无节文件；加法字段 `section` 为空串）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -535,7 +546,7 @@ inspect 带节（INI 或 `--format toml`；`key` 为限定名）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -557,7 +568,7 @@ get 键不存在（`ok=false` 且 `result` 仍给出报告）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "command": "get",
   "ok": false,
   "result": {
@@ -580,7 +591,7 @@ diff 有差异（`ok=false` 且 `result` 仍给出报告；无节时 `key` 与 v
 ```json
 {
   "tool": "kvx",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "command": "diff",
   "ok": false,
   "result": {
@@ -685,7 +696,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `kvx.exe` |
 | `linux-x64` / `osx-arm64` | `kvx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.0`。不覆盖任何既有标签；本版只新增 Kvx 的 YamlDotNet 18.1.0。
+体积与冷启动预算见 conventions §9.3。当前 `JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.0`。不覆盖任何既有标签；本版只新增 Kvx 的 YamlDotNet 18.1.0。
 
 SDK 10.0.402 隐式选择 ILCompiler 10.0.13，因 GHSA-p3jp-9v83-76w9 / CVE-2026-111497 触发 NU1903；最低修复为 ILCompiler 10.0.14（SDK 10.0.403）。本次获授权临时隔离 SDK 10.0.404（ILCompiler/runtime 10.0.15），下载官方发行元数据中的工件并校验 SHA-512，显式调用，不改全局 PATH、NuGet 源或审计。本版各平台实编译运行证据见下表，升级版本不替代门禁。
 

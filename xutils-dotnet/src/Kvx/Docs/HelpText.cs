@@ -47,6 +47,6 @@ internal static class HelpText
             "man" => ManExamples,
             _ => RootExamples,
         };
-        return $"{examples}\n\n{ExitCodeTable}";
+        return examples + (commandName == "get" ? "\n\n键存在返回0，不存在返回1。" : commandName == "diff" ? "\n\n映射相同返回0，有差异返回1。" : "");
     }
 }

@@ -12,10 +12,11 @@ internal static class ManPage
     /// （拼接而非硬编码，与 --version 一致）。
     /// </summary>
     public static readonly string Text =
-        ($".TH KVX 1 \"2026-11-16\" \"kvx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+        ($".TH KVX 1 \"2026-11-26\" \"kvx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
             .ReplaceLineEndings("\n");
 
     private const string Body = """
+        .mso zh.tmac
         .SH NAME
         kvx \- 简单 key=value 配置只读检查
         .SH SYNOPSIS
@@ -91,7 +92,11 @@ internal static class ManPage
         深度最多 64（根为 1）、叶子赋值最多 100000（含重复）；无部分结果，结构错误退出码 3。
         标量保留解码文本；重复标量首次顺序、最后值与行号、总次数；重复映射及形状冲突拒绝。
         auto 只按文件名后缀推断，不嗅探内容：.yaml / .yml → 有限 YAML；.toml → TOML 子集；.env / .ini → env/INI（大小写不敏感，
-        含文件名恰为 .env）。.env.local、无后缀与其他后缀 → unsupported_format（退出码 3），不回退。
+        含文件名恰为 .env）。
+        .br
+        \&.env.local、无后缀与其他后缀返回
+        .B unsupported_format
+        （退出码 3），不回退。
         auto 遇到精确 \fB\-\fR（含 diff 任一侧）在读取前退出码 2；diff 两侧推断方言不同也在读取前退出码 2。
         get 的 \fB\-\-section\fR 按推断后的方言校验。未知取值 → 退出码 2。
         可写在数据子命令前或后。completion / man 不注册本选项。

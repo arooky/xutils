@@ -91,32 +91,7 @@ public class CompletionGuardTests
         }
     }
 
-    /// <summary>
-    /// 子命令探测必须跳过前置选项，并跳过 --format / --section 的值。
-    /// kvx 有带值选项，不能假定子命令是第二个词。
-    /// </summary>
-    [Fact]
-    public void SubcommandDetection_SkipsLeadingOptionsAndValuedFlags()
-    {
-        Assert.Contains("for ((i = 1; i < COMP_CWORD; i++))", CompletionScripts.Bash, StringComparison.Ordinal);
-        Assert.Contains("-*)   ;;", CompletionScripts.Bash, StringComparison.Ordinal);
-        Assert.Contains("--format|--section", CompletionScripts.Bash, StringComparison.Ordinal);
-        Assert.Contains("skip_next", CompletionScripts.Bash, StringComparison.Ordinal);
-        Assert.DoesNotContain("COMP_WORDS[1]", CompletionScripts.Bash, StringComparison.Ordinal);
-        Assert.DoesNotContain("compgen -f", CompletionScripts.Bash, StringComparison.Ordinal);
-
-        Assert.Contains("for (( i = 2; i < CURRENT; i++ ))", CompletionScripts.Zsh, StringComparison.Ordinal);
-        Assert.Contains("--format|--section", CompletionScripts.Zsh, StringComparison.Ordinal);
-        Assert.Contains("skip_next", CompletionScripts.Zsh, StringComparison.Ordinal);
-        Assert.DoesNotContain("${words[2]}", CompletionScripts.Zsh, StringComparison.Ordinal);
-
-        Assert.Contains("foreach ($token in $tokens)", CompletionScripts.Pwsh, StringComparison.Ordinal);
-        Assert.Contains("if ($token.StartsWith('-')) { continue }", CompletionScripts.Pwsh, StringComparison.Ordinal);
-        Assert.Contains("$skipNext", CompletionScripts.Pwsh, StringComparison.Ordinal);
-        Assert.Contains("'--format'", CompletionScripts.Pwsh, StringComparison.Ordinal);
-        Assert.Contains("'--section'", CompletionScripts.Pwsh, StringComparison.Ordinal);
-        Assert.DoesNotContain("$prev", CompletionScripts.Pwsh, StringComparison.Ordinal);
-    }
+    // 实际命令/值/文件槽消费在completion_acceptance.py验证；不把模板变量名当用户契约。
 
     [Fact]
     public void CompletionShellEnumValues_PresentInCompletionsAndTemplates()

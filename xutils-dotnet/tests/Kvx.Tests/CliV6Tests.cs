@@ -561,22 +561,8 @@ public class FormatAutoGuardTests
         string[] labels = [.. format.GetCompletions(CompletionContext.Empty).Select(item => item.Label)];
         Assert.Equal(["auto", "toml", "yaml"], labels.Order());
 
-        Assert.Contains("compgen -W \"toml auto yaml\"", CompletionScripts.Bash, StringComparison.Ordinal);
-        Assert.Contains("'--format[输入方言]:dialect:(toml auto yaml)'", CompletionScripts.Zsh, StringComparison.Ordinal);
-        Assert.Contains("@('toml', 'auto', 'yaml')", CompletionScripts.Pwsh, StringComparison.Ordinal);
         Assert.Contains(@"\fItoml|auto|yaml\fR", ManPage.Text, StringComparison.Ordinal);
     }
+    // 三种shell的实际候选和文档分支由completion_acceptance.py消费验证。
 
-    [Fact]
-    public void ArtifactBranches_DoNotOfferFormatValues()
-    {
-        Assert.Contains("completion|man) ;;", CompletionScripts.Bash, StringComparison.Ordinal);
-        Assert.Contains(
-            "if ($subcommand -eq 'completion' -or $subcommand -eq 'man') { @() } else { @('toml', 'auto', 'yaml') }",
-            CompletionScripts.Pwsh,
-            StringComparison.Ordinal);
-        int manBranch = CompletionScripts.Zsh.IndexOf("man_opts=(", StringComparison.Ordinal);
-        int manEnd = CompletionScripts.Zsh.IndexOf("_arguments $man_opts", StringComparison.Ordinal);
-        Assert.DoesNotContain("auto", CompletionScripts.Zsh[manBranch..manEnd], StringComparison.Ordinal);
-    }
 }

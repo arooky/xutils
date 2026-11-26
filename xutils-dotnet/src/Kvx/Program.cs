@@ -14,39 +14,62 @@ public static class Program
 {
     public static int Main(string[] args)
     {
-        // JSON 交换编码是 UTF-8。仅在 stdout 被重定向时切换，避免改掉交互式控制台代码页。
-        if (Console.IsOutputRedirected)
+        try
         {
-            try
-            {
-                Console.OutputEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-            }
-            catch (IOException)
-            {
-                // 句柄拒绝修改编码时保持运行时默认值。
-            }
+            return XUtils.Cli.StandardStreams.Run(() => Run(args),
+                configureInput: OperatingSystem.IsWindows() && !Console.IsInputRedirected);
         }
+        catch (IOException) { ReportFailure(); return ExitCodes.ResultNo; }
+        catch (Exception error) when (error is not (OutOfMemoryException or OperationCanceledException))
+        { ReportFailure(); return ExitCodes.ResultNo; }
+    }
 
+    private static void ReportFailure()
+    {
+        try
+        {
+            const string message = "kvx: 标准流读写失败。\n";
+            if (Console.IsErrorRedirected)
+            {
+                using Stream error = Console.OpenStandardError();
+                error.Write(Encoding.UTF8.GetBytes(message));
+            }
+            else Console.Error.Write(message);
+        }
+        catch (IOException) { }
+    }
+
+    internal static int Run(string[] args)
+    {
         System.CommandLine.RootCommand root = BuildRootCommand(out GlobalOptions globals);
 
-        ParseResult parseResult = root.Parse(args);
+        var policy = new ParserInputPolicy(root, args);
+        ParseResult parseResult = root.Parse([root.Name, .. policy.Arguments], policy.Configuration);
         if (parseResult.Action is KvxHelpAction or VersionAction)
         {
             return ((SynchronousCommandLineAction)parseResult.Action).Invoke(parseResult);
         }
 
-        if (parseResult.Errors.Count > 0)
+        if (parseResult.Errors.Count > 0 || policy.Errors.Count > 0)
         {
+            if (parseResult.GetValue(globals.Json))
+            {
+                Console.WriteLine(JsonOut.Envelope(parseResult.CommandResult.Command.Name, result: null,
+                    KvxException.Usage(string.Join(Environment.NewLine, parseResult.Errors.Select(e => e.Message).Concat(policy.Errors)))));
+                return ExitCodes.Usage;
+            }
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));
             foreach (ParseError error in parseResult.Errors)
             {
                 Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
             }
 
+            foreach (string error in policy.Errors) Console.Error.WriteLine($"kvx: {error}");
+            Console.Error.WriteLine("用 kvx --help 查看读取、检查和比较配置的用法。");
             return ExitCodes.Usage;
         }
 
-        return parseResult.Invoke();
+        return parseResult.Invoke(new InvocationConfiguration { EnableDefaultExceptionHandler = false });
     }
 
     /// <summary>装配完整命令树（供 Main 与测试共用）。</summary>
@@ -55,7 +78,7 @@ public static class Program
     private static System.CommandLine.RootCommand BuildRootCommand(out GlobalOptions globals)
     {
         var root = new System.CommandLine.RootCommand(
-            "kvx — 只读检查简单 key=value 配置（.env / .properties / INI [section]；--format toml 为 TOML 子集，--format auto 按后缀推断）；不是 jq，禁止 set")
+            "读取、检查和比较配置文件，支持env、INI及有限TOML/YAML。")
         {
             TreatUnmatchedTokensAsErrors = true,
         };
@@ -82,10 +105,11 @@ public static class Program
             }
         }
 
-        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction() });
+        root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description = "查看版本" });
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
-        helpOption.Action = new KvxHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Description = "查看用法和示例";
+        helpOption.Action = new KvxHelpAction();
 
         root.SetAction(_ =>
         {

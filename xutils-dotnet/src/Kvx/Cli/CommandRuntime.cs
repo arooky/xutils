@@ -41,6 +41,7 @@ internal static partial class CommandRuntime
         {
             return Fail(ctx, "inspect", e);
         }
+        catch (IOException) { return Fail(ctx, "inspect", KvxException.IoError()); }
     }
 
     internal static int Get(
@@ -101,6 +102,7 @@ internal static partial class CommandRuntime
         {
             return Fail(ctx, "get", e);
         }
+        catch (IOException) { return Fail(ctx, "get", KvxException.IoError()); }
     }
 
     internal static int Diff(
@@ -148,6 +150,7 @@ internal static partial class CommandRuntime
         {
             return Fail(ctx, "diff", e);
         }
+        catch (IOException) { return Fail(ctx, "diff", KvxException.IoError()); }
     }
 
     /// <summary>
@@ -166,11 +169,6 @@ internal static partial class CommandRuntime
             throw KvxException.InvalidPath("path is empty");
         }
 
-        if (raw.StartsWith('-'))
-        {
-            throw KvxException.Usage($"unknown option '{raw}'");
-        }
-
         return raw;
     }
 
@@ -185,11 +183,6 @@ internal static partial class CommandRuntime
         if (file == "-")
         {
             return file;
-        }
-
-        if (file.StartsWith('-'))
-        {
-            throw KvxException.Usage($"unknown option '{file}'");
         }
 
         return file;
@@ -270,16 +263,20 @@ internal static partial class CommandRuntime
 
     private static byte[] ReadStdin()
     {
-        // 进程内测试用 Console.SetIn 注入的是 Unicode 文本，没有原始字节。
-        // 真实重定向的 stdin 必须读原始字节：控制台解码会把非法 UTF-8 换成 U+FFFD，退出码不再是 3。
-        if (Console.IsInputRedirected && ReferenceEquals(Console.In, StdinCapture.Initial))
+        Stream input = ReferenceEquals(Console.In, StdinCapture.Initial)
+            // Unix的Console.OpenStandardInput在TTY上经过Console文本读取器，
+            // 会替换非法UTF8并临时改终端模式；直接读同一fd保留字节与宿主模式。
+            ? OperatingSystem.IsWindows() ? Console.OpenStandardInput()
+                : new FileStream(new SafeFileHandle(IntPtr.Zero, ownsHandle: false), FileAccess.Read)
+            : new Utf8TextReaderStream(Console.In);
+        try
         {
             using var buffer = new MemoryStream();
-            Console.OpenStandardInput().CopyTo(buffer);
+            input.CopyTo(buffer);
             return buffer.ToArray();
         }
-
-        return Encoding.UTF8.GetBytes(Console.In.ReadToEnd());
+        catch (EncoderFallbackException) { throw KvxException.InvalidEncoding("-"); }
+        finally { input.Dispose(); }
     }
 
     private static byte[] ReadFile(string path)
@@ -347,7 +344,10 @@ internal static partial class CommandRuntime
                 throw metadataError;
             }
 
-            return File.ReadAllBytes(path);
+            using FileStream input = OpenVerifiedFile(path);
+            using var bytes = new MemoryStream();
+            input.CopyTo(bytes);
+            return bytes.ToArray();
         }
         catch (KvxException)
         {

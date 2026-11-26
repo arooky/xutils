@@ -20,31 +20,31 @@ internal sealed record GlobalOptions(
     {
         var jsonOption = new Option<bool>("--json")
         {
-            Description = "机器可读输出（envelope）",
+            Description = "输出JSON报告",
             Recursive = true,
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "只输出结果本身（inspect/diff 仅键；get 仅值）",
+            Description = "精简输出：inspect/diff仅键，get仅值",
             Recursive = true,
         };
         var verboseOption = new Option<bool>("--verbose", "-v")
         {
-            Description = "详细模式：inspect/diff 人类轨打印截断或脱敏后的值",
+            Description = "显示值摘要，敏感键保持掩码",
             Recursive = true,
         };
         var noColorOption = new Option<bool>("--no-color")
         {
-            Description = "禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）",
+            Description = "禁用颜色",
             Recursive = true,
         };
         var revealOption = new Option<bool>("--reveal")
         {
-            Description = "人类轨打印完整值（含敏感键）；不影响 --json",
+            Description = "显示完整值，包括敏感键；不影响JSON",
         };
         var formatOption = new Option<string?>("--format")
         {
-            Description = "输入方言：toml 为 TOML 子集；yaml 为有限映射投影；auto 按后缀推断（.toml/.env/.ini/.yaml/.yml，不读 stdin）；缺省仍为 env/INI",
+            Description = "输入格式：toml、yaml或按后缀auto；默认env/INI",
             HelpName = "toml|auto|yaml",
         };
         // 未知取值由解析层拒绝 → 退出码 2（设计文档 §2.1）。

@@ -62,6 +62,8 @@ internal static class KvRedact
             return value;
         }
 
-        return string.Concat(value.AsSpan(0, TruncateAt), "…");
+        int count = TruncateAt;
+        if (char.IsHighSurrogate(value[count - 1]) && char.IsLowSurrogate(value[count])) count--;
+        return string.Concat(value.AsSpan(0, count), "…");
     }
 }

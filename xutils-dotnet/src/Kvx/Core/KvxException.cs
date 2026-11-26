@@ -42,6 +42,8 @@ internal sealed class KvxException(string code, string message, int exitCode) : 
     public static KvxException MissingKey(string key)
         => new("missing_key", $"key is not set: '{key}'", ExitCodes.ResultNo);
 
+    public static KvxException IoError() => new("io_error", "标准流读写失败", ExitCodes.ResultNo);
+
     public static KvxException NotIdentical()
         => new("not_identical", "key-value maps differ", ExitCodes.ResultNo);
 }

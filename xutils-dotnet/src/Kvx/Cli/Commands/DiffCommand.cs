@@ -20,13 +20,13 @@ internal static class DiffCommand
     {
         var leftArgument = new Argument<string>("left")
         {
-            Description = "左侧 kv 文档；精确 - 表示从 stdin 读取整份文档",
+            Description = "左侧 配置；精确 - 表示从 stdin 读取整份文档",
         };
         var rightArgument = new Argument<string>("right")
         {
-            Description = "右侧 kv 文档；精确 - 表示从 stdin 读取整份文档",
+            Description = "右侧 配置；精确 - 表示从 stdin 读取整份文档",
         };
-        var command = new Command("diff", "只读比较两份简单 key=value 文档（最多一侧从 stdin 读取）");
+        var command = new Command("diff", "比较两份配置，列出新增、删除和变化的键");
         command.Arguments.Add(leftArgument);
         command.Arguments.Add(rightArgument);
         command.Options.Add(globals.Format);

@@ -20,7 +20,7 @@ internal static class GetCommand
     {
         var fileArgument = new Argument<string>("file")
         {
-            Description = "kv 文件路径；- 表示从 stdin 读取整个文档",
+            Description = "配置文件路径；-读取标准输入",
         };
         var keyArgument = new Argument<string>("key")
         {
@@ -31,7 +31,7 @@ internal static class GetCommand
             Description = "节名；与 <key> 组成限定名 section.key。env/INI 可含点，TOML 表名不含点，YAML 为点分父路径",
             HelpName = "name",
         };
-        var command = new Command("get", "读取简单 key=value 文件中的一个键");
+        var command = new Command("get", "读取配置中一个键的值");
         command.Arguments.Add(fileArgument);
         command.Arguments.Add(keyArgument);
         command.Options.Add(sectionOption);

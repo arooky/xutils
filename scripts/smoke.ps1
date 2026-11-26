@@ -2495,7 +2495,7 @@ if ($needKvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Kvx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.7.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.8.0' }
 
     Invoke-Case -Name 'inspect 列键且不打印值' -Exe $Kvx -Expect 0 `
         -CliArgs @('--no-color', 'inspect', $appEnv) `
@@ -2512,7 +2512,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'inspect', $appEnv) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'kvx' -and $o.version -eq '0.7.0' -and
+            $o.tool -eq 'kvx' -and $o.version -eq '0.8.0' -and
                 $o.command -eq 'inspect' -and $o.ok -eq $true -and
                 $null -eq $o.error -and $o.result.count -ge 1
         }
@@ -2571,7 +2571,7 @@ if ($needKvx) {
     Invoke-Case -Name 'man 含版本且无 CR' -Exe $Kvx -Expect 0 `
         -CliArgs @('man') `
         -Validate { param($r)
-            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.7.0' -and
+            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.8.0' -and
                 $r.StdOut -notmatch "`r"
         }
 
@@ -2587,7 +2587,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'get', '--format', 'auto', '--section', 'database', $appIni, 'host') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.version -eq '0.7.0' -and $o.ok -eq $true -and
+            $o.version -eq '0.8.0' -and $o.ok -eq $true -and
                 $o.result.key -eq 'database.host' -and $o.result.value -eq 'localhost'
         }
 
@@ -2636,7 +2636,7 @@ if ($needKvx) {
             -CliArgs @('--json', 'get', '--format', 'auto', '--section', 'database.connection', $yamlFile, 'host') `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.version -eq '0.7.0' -and $o.result.key -eq 'database.connection.host' -and
+                $o.version -eq '0.8.0' -and $o.result.key -eq 'database.connection.host' -and
                     $o.result.section -eq 'database.connection' -and $o.result.value -eq 'localhost'
             }
 

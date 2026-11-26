@@ -18,9 +18,9 @@ internal static class InspectCommand
     {
         var fileArgument = new Argument<string>("file")
         {
-            Description = "kv 文件路径；- 表示从 stdin 读取整个文档",
+            Description = "配置文件路径；-读取标准输入",
         };
-        var command = new Command("inspect", "列出简单 key=value 文件中的键（默认不打印值）");
+        var command = new Command("inspect", "检查配置并列出键，默认不显示值");
         command.Arguments.Add(fileArgument);
         // 与根命令共享同一选项实例，子命令前后两种写法都成立；不挂到 completion / man。
         command.Options.Add(globals.Format);

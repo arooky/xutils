@@ -14,7 +14,7 @@ internal static class ManCommand
     public static Command Build(GlobalOptions globals)
     {
         // 无参数。多余参数 → 解析错误 → 退出码 2（§2.7）
-        var command = new Command("man", "Man 手册页输出：输出内嵌 roff 模板到 stdout");
+        var command = new Command("man", "生成完整man手册");
 
         command.SetAction(parseResult =>
         {

@@ -27,7 +27,7 @@ internal static class KvxCli
                     Console.SetIn(new StringReader(stdin));
                 }
 
-                int exit = Program.Main(args);
+                int exit = Program.Run(args);
                 return new CliResult(
                     exit,
                     outWriter.ToString().ReplaceLineEndings("\n"),
@@ -155,7 +155,8 @@ public class CompletionCliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("kvx completion bash", r.StdOut);
         Assert.Contains("kvx completion pwsh", r.StdOut);
-        Assert.Contains("退出码:", r.StdOut);
+        Assert.Contains("用法:", r.StdOut);
+        Assert.DoesNotContain("退出码:", r.StdOut);
     }
 
     [Fact]
@@ -189,7 +190,7 @@ public class ManCliTests
         CliResult r = KvxCli.Run("man");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.StartsWith(".TH KVX", r.StdOut);
-        Assert.Contains("kvx 0.7.0", r.StdOut);
+        Assert.Contains("kvx 0.8.0", r.StdOut);
     }
 
     [Fact]
@@ -237,7 +238,8 @@ public class ManCliTests
         CliResult r = KvxCli.Run("man", "--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("kvx man", r.StdOut);
-        Assert.Contains("退出码:", r.StdOut);
+        Assert.Contains("用法:", r.StdOut);
+        Assert.DoesNotContain("退出码:", r.StdOut);
     }
 
     [Fact]
