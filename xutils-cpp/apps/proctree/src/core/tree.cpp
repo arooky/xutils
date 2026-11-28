@@ -1,7 +1,6 @@
 #include "tree.hpp"
 
 #include <algorithm>
-#include <functional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -30,23 +29,28 @@ std::string_view strip_exe_suffix(std::string_view s) {
 }
 
 int count_nodes(const TreeNode& n) {
-    int s = 1;
-    for (const auto& c : n.children) {
-        s += count_nodes(c);
+    int s = 0;
+    std::vector<const TreeNode*> pending{&n};
+    while (!pending.empty()) {
+        const auto* node = pending.back();
+        pending.pop_back();
+        ++s;
+        for (const auto& child : node->children) pending.push_back(&child);
     }
     return s;
 }
 
 void apply_depth(TreeNode& n, int remaining, bool& truncated) {
-    if (remaining <= 0) {
-        if (!n.children.empty()) {
-            truncated = true;
+    std::vector<std::pair<TreeNode*, int>> pending{{&n, remaining}};
+    while (!pending.empty()) {
+        const auto [node, depth] = pending.back();
+        pending.pop_back();
+        if (depth <= 0) {
+            if (!node->children.empty()) truncated = true;
+            node->children.clear();
+        } else {
+            for (auto& child : node->children) pending.emplace_back(&child, depth - 1);
         }
-        n.children.clear();
-        return;
-    }
-    for (auto& c : n.children) {
-        apply_depth(c, remaining - 1, truncated);
     }
 }
 
@@ -88,6 +92,45 @@ TreeNode wrap_ancestors(TreeNode target_tree,
 
 }  // namespace
 
+TreeNode::TreeNode(const TreeNode& other) : proc(other.proc) {
+    std::vector<std::pair<const TreeNode*, TreeNode*>> pending{{&other, this}};
+    while (!pending.empty()) {
+        const auto [source, destination] = pending.back();
+        pending.pop_back();
+        destination->children.resize(source->children.size());
+        for (std::size_t i = 0; i < source->children.size(); ++i) {
+            destination->children[i].proc = source->children[i].proc;
+            pending.emplace_back(&source->children[i], &destination->children[i]);
+        }
+    }
+}
+
+TreeNode& TreeNode::operator=(const TreeNode& other) {
+    if (this != &other) {
+        TreeNode copy(other);
+        *this = std::move(copy);
+    }
+    return *this;
+}
+
+TreeNode::~TreeNode() {
+    // 后序清空叶节点，避免 vector<TreeNode> 的默认递归析构。
+    // 临时父指针使用节点自身空间，释放过程不再申请工作内存。
+    TreeNode* node = this;
+    for (;;) {
+        if (!node->children.empty()) {
+            auto* child = &node->children.back();
+            child->destruction_parent_ = node;
+            node = child;
+        } else {
+            if (node == this) break;
+            auto* parent = node->destruction_parent_;
+            parent->children.pop_back();
+            node = parent;
+        }
+    }
+}
+
 bool name_matches(std::string_view process_name, std::string_view query, bool windows_names) {
     if (windows_names) {
         return ascii_lower(strip_exe_suffix(process_name)) == ascii_lower(strip_exe_suffix(query));
@@ -122,8 +165,7 @@ ForestResult build_forest(const std::vector<ProcessRecord>& records, const Query
 
     std::unordered_set<std::uint32_t> placed;
 
-    std::function<std::optional<TreeNode>(std::uint32_t, std::unordered_set<std::uint32_t>&)> walk;
-    walk = [&](std::uint32_t pid, std::unordered_set<std::uint32_t>& ancestors) -> std::optional<TreeNode> {
+    const auto walk = [&](std::uint32_t pid, std::unordered_set<std::uint32_t>& ancestors) -> std::optional<TreeNode> {
         const auto it = by_pid.find(pid);
         if (it == by_pid.end()) {
             return std::nullopt;
@@ -136,20 +178,28 @@ ForestResult build_forest(const std::vector<ProcessRecord>& records, const Query
         node.proc = *it->second;
         ancestors.insert(pid);
         placed.insert(pid);
-        const auto cit = children.find(pid);
-        if (cit != children.end()) {
-            for (std::uint32_t c : cit->second) {
-                if (ancestors.count(c) != 0) {
-                    out.warnings.push_back("检测到进程环，已将 pid=" + std::to_string(c) + " 升格为根");
-                    continue;
-                }
-                auto child = walk(c, ancestors);
-                if (child) {
-                    node.children.push_back(std::move(*child));
-                }
+        struct Frame { TreeNode* node; std::size_t next = 0; };
+        std::vector<Frame> stack{{&node}};
+        while (!stack.empty()) {
+            auto& frame = stack.back();
+            const auto current_pid = frame.node->proc.pid;
+            const auto cit = children.find(current_pid);
+            if (cit == children.end() || frame.next == cit->second.size()) {
+                ancestors.erase(current_pid);
+                stack.pop_back();
+                continue;
             }
+            const auto c = cit->second[frame.next++];
+            if (ancestors.count(c) != 0) {
+                out.warnings.push_back("检测到进程环，已将 pid=" + std::to_string(c) + " 升格为根");
+                continue;
+            }
+            auto& child = frame.node->children.emplace_back();
+            child.proc = *by_pid.at(c);
+            ancestors.insert(c);
+            placed.insert(c);
+            stack.push_back({&child});
         }
-        ancestors.erase(pid);
         return node;
     };
 

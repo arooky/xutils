@@ -61,7 +61,7 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     }
 
     const bool windows = snap.platform == "windows";
-    const auto forest = core::build_forest(snap.processes, q, windows);
+    auto forest = core::build_forest(snap.processes, q, windows);
     report.warnings = forest.warnings;
 
     if (q.kind == core::QueryKind::Pid && !forest.found) {
@@ -76,7 +76,7 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
         return report;
     }
 
-    report.roots = forest.roots;
+    report.roots = std::move(forest.roots);
     report.process_count = forest.process_count;
     report.truncated = forest.truncated;
     const bool verbose_path = opts.quiet ? false : opts.verbose > 0;

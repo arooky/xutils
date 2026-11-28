@@ -1,7 +1,9 @@
 #include "core/dot.hpp"
 #include "core/tree.hpp"
+#include "output/envelope.hpp"
 
 #include <doctest/doctest.h>
+#include <sstream>
 
 using proctree::core::OutputFormat;
 using proctree::core::ParseFormatResult;
@@ -28,6 +30,23 @@ TreeNode node(std::uint32_t pid, std::uint32_t ppid, std::string name) {
 }
 
 }  // namespace
+
+TEST_CASE("人类树前缀在深层返回后保持兄弟顺序与连接线") {
+    proctree::output::QueryResult report;
+    auto root = node(1, 0, "root");
+    auto branch = node(2, 1, "branch");
+    branch.children.push_back(node(3, 2, "leaf-a"));
+    branch.children.push_back(node(4, 2, "leaf-b"));
+    root.children.push_back(std::move(branch));
+    root.children.push_back(node(5, 1, "last"));
+    report.roots.push_back(std::move(root));
+    proctree::output::RenderOptions render;
+    render.no_color = true;
+    std::ostringstream out, err;
+    proctree::output::write_query(out, err, report, render);
+    CHECK(out.str() == "root [1]\n├── branch [2]\n│   ├── leaf-a [3]\n│   └── leaf-b [4]\n└── last [5]\n");
+    CHECK(err.str().empty());
+}
 
 TEST_CASE("parse_format 仅允许 dot") {
     const ParseFormatResult ok = parse_format("dot");

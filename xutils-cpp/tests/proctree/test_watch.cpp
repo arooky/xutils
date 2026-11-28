@@ -121,3 +121,30 @@ TEST_CASE("注入时钟：快照慢于 timeout 则 124 且不写出第一拍") {
     CHECK(queries == 1);
     CHECK(out.str().empty());
 }
+
+
+TEST_CASE("[watch-boundary] 最大毫秒超时不回绕") {
+    GlobalOptions opts; opts.watch = true; opts.once = true;
+    opts.timeout = std::chrono::milliseconds::max();
+    WatchDeps deps; int queries = 0;
+    deps.query = [&] { ++queries; return ok_report(); };
+    deps.now = [] { return std::chrono::steady_clock::time_point{}; };
+    deps.stdout_tty = [] { return false; };
+    std::ostringstream out, err; RenderOptions render;
+    CHECK(run_watch(opts, render, out, err, deps) == kExitOk);
+    CHECK(queries == 1);
+}
+
+TEST_CASE("[watch-boundary] 输出失败立即停止轮询") {
+    GlobalOptions opts; opts.watch = true; opts.once = false;
+    WatchDeps deps; int queries = 0; int sleeps = 0;
+    deps.query = [&] { ++queries; return ok_report(); };
+    deps.stopped = [&] { return queries >= 3; }; // 旧实现也有界结束，不能挂住测试。
+    deps.sleep = [&](std::chrono::milliseconds) { ++sleeps; };
+    deps.stdout_tty = [] { return false; };
+    std::ostringstream out, err; RenderOptions render;
+    out.setstate(std::ios::badbit);
+    CHECK(run_watch(opts, render, out, err, deps) == proctree::core::kExitNo);
+    CHECK(queries == 1);
+    CHECK(sleeps == 0);
+}

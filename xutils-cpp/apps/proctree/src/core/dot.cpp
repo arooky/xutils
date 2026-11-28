@@ -95,16 +95,29 @@ std::string node_label(const TreeNode& n, bool windows, const std::vector<ShowCo
 
 void emit_nodes(std::ostream& out, const TreeNode& n, bool windows, const std::vector<ShowColumn>& cols,
                 bool verbose) {
-    out << "  " << n.proc.pid << " [label=\"" << node_label(n, windows, cols, verbose) << "\"];\n";
-    for (const auto& c : n.children) {
-        emit_nodes(out, c, windows, cols, verbose);
+    std::vector<const TreeNode*> pending{&n};
+    while (!pending.empty() && out) {
+        const auto* node = pending.back();
+        pending.pop_back();
+        out << "  " << node->proc.pid << " [label=\"" << node_label(*node, windows, cols, verbose) << "\"];\n";
+        for (auto child = node->children.rbegin(); child != node->children.rend(); ++child) {
+            pending.push_back(&*child);
+        }
     }
 }
 
 void emit_edges(std::ostream& out, const TreeNode& n) {
-    for (const auto& c : n.children) {
-        out << "  " << n.proc.pid << " -> " << c.proc.pid << ";\n";
-        emit_edges(out, c);
+    struct Frame { const TreeNode* node; std::size_t next = 0; };
+    std::vector<Frame> stack{{&n}};
+    while (!stack.empty() && out) {
+        auto& frame = stack.back();
+        if (frame.next == frame.node->children.size()) {
+            stack.pop_back();
+            continue;
+        }
+        const auto& child = frame.node->children[frame.next++];
+        out << "  " << frame.node->proc.pid << " -> " << child.proc.pid << ";\n";
+        stack.push_back({&child});
     }
 }
 

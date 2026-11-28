@@ -55,10 +55,12 @@ int run_watch(const GlobalOptions& opts, const output::RenderOptions& render, st
     }
 
     const auto t0 = d.now();
-    std::optional<std::chrono::steady_clock::time_point> deadline;
-    if (opts.timeout) {
-        deadline = t0 + *opts.timeout;
-    }
+    // 比较已过去的毫秒，避免把最大合法毫秒值转换成时钟刻度时溢出。
+    const auto expired = [&]() {
+        return opts.timeout &&
+               std::chrono::duration_cast<std::chrono::milliseconds>(d.now() - t0) >=
+                   *opts.timeout;
+    };
 
     output::RenderOptions tick_render = render;
     tick_render.jsonl = opts.json && opts.watch;
@@ -78,12 +80,12 @@ int run_watch(const GlobalOptions& opts, const output::RenderOptions& render, st
         if (d.stopped && d.stopped()) {
             return core::kExitOk;
         }
-        if (deadline && d.now() >= *deadline && !emitted) {
+        if (!emitted && expired()) {
             return timed_out();
         }
 
         auto report = d.query();
-        if (deadline && d.now() >= *deadline && !emitted) {
+        if (!emitted && expired()) {
             return timed_out();
         }
 
@@ -93,6 +95,9 @@ int run_watch(const GlobalOptions& opts, const output::RenderOptions& render, st
         output::write_query(out, err, report, tick_render);
         out.flush();
         err.flush();
+        if (!out || !err) {
+            return core::kExitNo;
+        }
         emitted = true;
 
         if (opts.once) {

@@ -1,0 +1,138 @@
+#pragma once
+
+#include "version.hpp"
+#include <string>
+
+namespace proctree::cli {
+inline std::string manual() {
+    return std::string(".TH PROCTREE 1 \"2026-11-24\" \"proctree ") + kToolVersion + R"MAN(" "用户命令"
+.SH NAME
+proctree \- 查看进程之间的父子关系
+.SH SYNOPSIS
+.B proctree
+[options]
+.br
+.B proctree \-\-completion
+bash|zsh|pwsh
+.br
+.B proctree \-\-man
+.SH DESCRIPTION
+不带选项时显示当前进程森林。
+查询只读取快照，不终止进程、不调整优先级。
+进程可能在采集期间退出或改变；
+结果不保证是同一时刻的原子快照。
+.SH QUERY
+.TP
+.BI \-\-pid " PID"
+显示指定进程及其子进程。与按名称查询互斥。
+.TP
+.BI \-\-name " NAME"
+按名称匹配，每个命中进程各自成为一棵树；匹配树之间可有重复节点。
+Windows 忽略 ASCII 大小写及末尾 .exe；Linux 区分大小写，按内核 comm 匹配。
+.TP
+.B \-\-ancestors
+同时显示目标的父进程链。必须与 \-\-pid 或 \-\-name 一起使用。
+.TP
+.BI \-\-depth " N"
+限制从展示根开始的层数，0 只显示根。省略时不限制深度。
+.TP
+.BI \-\-show " path,memory,user"
+附加可执行路径、常驻内存字节数、用户信息，
+可选其中一项或多项。
+无权限或进程退出时，字段可能不可用；
+不要将缺失内存字段当成零。
+.TP
+.BI \-\-format " dot"
+输出 Graphviz DOT，缺省为文本树。可将结果交给 dot 渲染。
+.SH WATCH
+.TP
+.B \-\-watch
+重复采集。交互终端显示文本时清屏刷新；重定向时顺序输出。
+与 \-\-json 同用时输出 JSONL，每行一个快照。
+.TP
+.BI \-\-interval " DURATION"
+刷新间隔，默认 1s。支持非负整数及 ms、s、m 单位；间隔必须大于零。
+实际周期还包含采集和输出耗时。
+.TP
+.B \-\-once
+只采集一次后退出，必须与 \-\-watch 同用。
+.TP
+.BI \-\-timeout " DURATION"
+限制第一拍的采集等待时间，必须与 \-\-watch \-\-once 同用。
+0 表示立即超时；未指定时不设超时。
+不是持续监控的总运行时限。
+采集返回后也会检查超时，
+不能强制打断正在执行的系统快照调用。
+.SH OUTPUT
+.TP
+.B \-\-json
+输出结构化 JSON；监控时改为 JSONL。包含 tool、version、command、ok、result、error。
+.TP
+.B \-q, \-\-quiet
+文本输出仅保留 PID，每行一个；不改变 JSON 输出。
+.TP
+.B \-v, \-\-verbose
+文本树附加可执行路径；叠加到 \-vv 时另向标准错误输出进程数与平台。
+quiet 优先；不改变 JSON 数据模型。
+.TP
+.B \-\-no\-color
+禁用颜色。NO_COLOR 或非终端输出也禁用颜色。
+.TP
+.B \-h, \-\-help
+显示用法和常见任务。
+.TP
+.B \-V, \-\-version
+显示版本。
+.SH SHELL SUPPORT
+.B \-\-completion bash|zsh|pwsh
+输出当前 shell 的补全脚本；只生成文本，不修改配置。
+.PP
+.B \-\-man
+输出本 roff 手册，可保存为 proctree.1 后用 man 查看。
+这两个入口必须独立使用，不接受查询、输出或帮助选项。
+脚本和手册均为 UTF-8、LF、无 BOM。
+.SH EXAMPLES
+.nf
+proctree
+proctree --name proctree --ancestors
+proctree --name proctree --show path
+proctree --name proctree --format dot
+proctree --watch --interval 1s
+proctree --json --watch --once
+proctree --completion bash > proctree.bash
+proctree --man > proctree.1
+.fi
+.SH EXIT STATUS
+.TP
+.B 0
+查询成功；持续监控收到 Ctrl+C 后正常停止。
+.TP
+.B 1
+名称没有匹配，或本程序无法写入输出。
+.TP
+.B 2
+选项、参数或组合用法错误。
+.TP
+.B 3
+输入无效，包括空名称、无效时长、非正间隔和不支持的运行平台。
+.TP
+.B 4
+指定 PID 不在快照中。
+.TP
+.B 5
+无法取得进程快照。
+.TP
+.B 124
+一次监控在首个快照完成前超时。
+.PP
+Unix 输出管道关闭时保留 SIGPIPE 行为；不能将它解释成没有匹配进程。
+.SH LIMITATIONS
+支持 Windows 与 Linux。Linux 内核的 comm 名称最多 15 字节
+（TASK_COMM_LEN=16 含终止符），长名称会截断；
+换行等名称字节不作为分隔符丢弃。
+父进程缺失的节点成为根；
+检测到环时截断环并给出诊断。
+权限不足的附加字段不等于整个查询失败。
+)MAN";
+}
+}  // namespace proctree::cli

@@ -5,7 +5,7 @@
 namespace proctree::cli {
 
 inline constexpr std::string_view kHelpDescription =
-    "proctree — 只读进程树查询（pstree 现代版）。可选 --ancestors 从目标走到森林根；可选 --show 追加 path/memory/user；可选 --format dot 输出 Graphviz；可选 --watch 定时刷新快照。不杀进程、不改优先级。";
+    "proctree — 查看进程之间的父子关系。";
 
 inline constexpr std::string_view kExampleAll = "proctree";
 
@@ -24,28 +24,22 @@ inline constexpr std::string_view kExampleWatchOnce = "proctree --watch --once";
 inline constexpr std::string_view kExampleWatchJson = "proctree --json --watch --once";
 
 inline constexpr std::string_view kHelpFooter = R"(
-示例：
-  proctree
-  proctree --json
-  proctree --name proctree
-  proctree --name proctree --ancestors
-  proctree --name proctree --show path
-  proctree --name proctree --format dot
-  proctree --watch --once
-  proctree --json --watch --once
+查看进程关系：
+  proctree                                      查看全部进程树
+  proctree --name proctree                       按名称查看子树
+  proctree --name proctree --ancestors            查看父进程链
+  proctree --name proctree --show path            附带可执行文件路径
 
-注意：
-  Linux 内核将进程名（comm）限制为 15 字节（TASK_COMM_LEN=16 含 '\0'），
-  超过 15 字节的名字会被截断，--name 匹配时须注意。
+保存结果或观察变化：
+  proctree --json                                输出 JSON 快照
+  proctree --name proctree --format dot           输出 Graphviz 图
+  proctree --watch --once                        采集一次监控快照后退出
+  proctree --json --watch --once                  输出一行 JSON
 
-退出码：
-  0 成功（含 --watch --once 第一拍成功；长跑 Ctrl+C 优雅停止）
-  1 一般性失败 / 结果为否（--name 零匹配）
-  2 用法错误
-  3 输入无效（空名字、非目标平台、非法或超出可表示范围的 duration、非正 --interval）
-  4 资源不存在（--pid 不在快照）
-  5 权限不足（无法取得进程快照）
-  124 超时（--watch --once --timeout 到期未写出第一拍）
+持续观察用 --watch，按 Ctrl+C 停止；搭配 --json 时每次快照输出一行 JSON。
+按名称查询未匹配时返回 1，指定 PID 不存在时返回 4。
+Linux 按 comm 精确匹配，名称最长 15 字节（TASK_COMM_LEN=16 含终止符）。
+完整选项说明、平台限制和退出码：proctree --man
 )";
 
 }  // namespace proctree::cli

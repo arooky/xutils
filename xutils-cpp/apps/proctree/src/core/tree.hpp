@@ -27,6 +27,17 @@ struct ProcessRecord {
 struct TreeNode {
     ProcessRecord proc;
     std::vector<TreeNode> children;
+
+    TreeNode() = default;
+    TreeNode(const TreeNode& other);
+    TreeNode& operator=(const TreeNode& other);
+    TreeNode(TreeNode&&) noexcept = default;
+    TreeNode& operator=(TreeNode&&) noexcept = default;
+    ~TreeNode();
+
+private:
+    // 仅在销毁过程中串起当前下降路径，不参与查询或复制。
+    TreeNode* destruction_parent_ = nullptr;
 };
 
 enum class QueryKind { All, Pid, Name };

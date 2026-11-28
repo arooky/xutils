@@ -11,6 +11,7 @@
 #endif
 
 #include <cstdlib>
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -22,13 +23,13 @@ nlohmann::json error_json(const ErrorInfo& e) {
     return nlohmann::json{{"code", e.code}, {"message", e.message}};
 }
 
-nlohmann::json envelope(bool ok, const nlohmann::json& result, const std::optional<ErrorInfo>& err) {
+nlohmann::json envelope(bool ok, nlohmann::json result, const std::optional<ErrorInfo>& err) {
     nlohmann::json body;
     body["tool"] = proctree::kToolName;
     body["version"] = proctree::kToolVersion;
     body["command"] = "proctree";
     body["ok"] = ok;
-    body["result"] = result;
+    body["result"] = std::move(result);
     if (err) {
         body["error"] = error_json(*err);
     } else {
@@ -38,11 +39,60 @@ nlohmann::json envelope(bool ok, const nlohmann::json& result, const std::option
 }
 
 void dump(std::ostream& out, const nlohmann::json& body, bool compact) {
-    if (compact) {
-        out << body.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
-    } else {
-        out << body.dump(2, ' ', false, nlohmann::json::error_handler_t::replace) << '\n';
+    // 容器使用显式栈；标量转义和数字格式仍由 nlohmann::json 负责。
+    // 保持原 dump(2)/dump(-1) 的空容器、排序及缩进，不生成整份输出字符串。
+    using Json = nlohmann::json;
+    struct Frame {
+        const Json* value;
+        Json::const_iterator next;
+        std::size_t depth;
+        bool first = true;
+    };
+    const auto scalar = [&](const Json& value) {
+        out << value.dump(-1, ' ', false, Json::error_handler_t::replace);
+    };
+    const auto indent = [&](std::size_t depth) {
+        static constexpr std::string_view spaces = "                                                                ";
+        std::size_t remaining = depth * 2;
+        while (remaining && out) {
+            const auto count = std::min(remaining, spaces.size());
+            out.write(spaces.data(), static_cast<std::streamsize>(count));
+            remaining -= count;
+        }
+    };
+    std::vector<Frame> stack;
+    const Json* next = &body;
+    std::size_t depth = 0;
+    while (out) {
+        if (next) {
+            if (next->is_primitive() || next->empty()) {
+                scalar(*next);
+            } else {
+                out << (next->is_object() ? '{' : '[');
+                stack.push_back({next, next->cbegin(), depth});
+            }
+            next = nullptr;
+        }
+        if (stack.empty()) break;
+        auto& frame = stack.back();
+        if (frame.next == frame.value->cend()) {
+            if (!compact) { out << '\n'; indent(frame.depth); }
+            out << (frame.value->is_object() ? '}' : ']');
+            stack.pop_back();
+            continue;
+        }
+        if (!frame.first) out << ',';
+        if (!compact) { out << '\n'; indent(frame.depth + 1); }
+        frame.first = false;
+        if (frame.value->is_object()) {
+            scalar(Json(frame.next.key()));
+            out << (compact ? ":" : ": ");
+        }
+        next = &frame.next.value();
+        ++frame.next;
+        depth = frame.depth + 1;
     }
+    out << '\n';
 }
 
 bool stdout_tty() {
@@ -84,7 +134,7 @@ nlohmann::json opt_u64(const std::optional<std::uint64_t>& v) {
     return v ? nlohmann::json(*v) : nlohmann::json(nullptr);
 }
 
-nlohmann::json node_json(const core::TreeNode& n) {
+nlohmann::json node_fields(const core::TreeNode& n) {
     nlohmann::json j;
     j["pid"] = n.proc.pid;
     j["ppid"] = n.proc.ppid;
@@ -99,12 +149,24 @@ nlohmann::json node_json(const core::TreeNode& n) {
     j["exe"] = opt_str(n.proc.exe);
     j["memory"] = opt_u64(n.proc.memory);
     j["user"] = opt_str(n.proc.user);
-    nlohmann::json kids = nlohmann::json::array();
-    for (const auto& c : n.children) {
-        kids.push_back(node_json(c));
-    }
-    j["children"] = std::move(kids);
+    j["children"] = nlohmann::json::array();
     return j;
+}
+
+nlohmann::json node_json(const core::TreeNode& n) {
+    auto root = node_fields(n);
+    std::vector<std::pair<const core::TreeNode*, nlohmann::json*>> pending{{&n, &root}};
+    while (!pending.empty()) {
+        const auto [node, value] = pending.back();
+        pending.pop_back();
+        auto& children = (*value)["children"].get_ref<nlohmann::json::array_t&>();
+        children.reserve(node->children.size());
+        for (const auto& child : node->children) children.push_back(node_fields(child));
+        for (std::size_t i = 0; i < node->children.size(); ++i) {
+            pending.emplace_back(&node->children[i], &children[i]);
+        }
+    }
+    return root;
 }
 
 nlohmann::json result_json(const QueryResult& report) {
@@ -116,7 +178,7 @@ nlohmann::json result_json(const QueryResult& report) {
     for (const auto& col : report.query.show) {
         show.push_back(col);
     }
-    return nlohmann::json{
+    nlohmann::json result{
         {"platform", report.platform},
         {"query",
          {{"kind", report.query.kind},
@@ -131,14 +193,20 @@ nlohmann::json result_json(const QueryResult& report) {
         {"process_count", report.process_count},
         {"truncated", report.truncated},
         {"dot", report.dot},
-        {"roots", std::move(roots)},
     };
+    result["roots"] = std::move(roots);
+    return result;
 }
 
 void write_pids(std::ostream& out, const core::TreeNode& n) {
-    out << n.proc.pid << '\n';
-    for (const auto& c : n.children) {
-        write_pids(out, c);
+    std::vector<const core::TreeNode*> pending{&n};
+    while (!pending.empty() && out) {
+        const auto* node = pending.back();
+        pending.pop_back();
+        out << node->proc.pid << '\n';
+        for (auto child = node->children.rbegin(); child != node->children.rend(); ++child) {
+            pending.push_back(&*child);
+        }
     }
 }
 
@@ -182,35 +250,59 @@ void append_show_columns(std::ostream& out, const core::TreeNode& n, bool window
     }
 }
 
-void write_tree_line(std::ostream& out, const core::TreeNode& n, const std::string& prefix, bool last, bool is_root,
+void write_tree_line(std::ostream& out, const core::TreeNode& root, const std::string& root_prefix, bool root_last, bool root_is_root,
                      bool color, bool verbose, bool windows, const QuerySpec& query,
                      const std::vector<core::ShowColumn>& show) {
-    if (!is_root) {
-        out << prefix << (last ? "└── " : "├── ");
-    }
-    bool highlight = false;
-    if (color) {
-        if (query.kind == "all") {
-            highlight = is_root;
-        } else if (query.pid) {
-            highlight = n.proc.pid == *query.pid;
-        } else if (query.name) {
-            highlight = core::name_matches(n.proc.name, *query.name, windows);
+    // 只保存当前路径的缩进，避免深宽混合树把完整前缀复制到每个待访问兄弟。
+    struct Frame {
+        const core::TreeNode* node;
+        std::size_t prefix_size;
+        bool last;
+        bool is_root;
+        bool entered = false;
+        std::size_t next = 0;
+    };
+    std::string prefix = root_prefix;
+    std::vector<Frame> pending{{&root, prefix.size(), root_last, root_is_root}};
+    while (!pending.empty() && out) {
+        auto& frame = pending.back();
+        const auto& n = *frame.node;
+        if (frame.entered) {
+            if (frame.next == n.children.size()) {
+                prefix.resize(frame.prefix_size);
+                pending.pop_back();
+            } else {
+                const auto index = frame.next++;
+                pending.push_back({&n.children[index], prefix.size(), index + 1 == n.children.size(), false});
+            }
+            continue;
         }
-    }
-    if (highlight) {
-        out << "\x1b[32m" << n.proc.name << "\x1b[0m";
-    } else {
-        out << n.proc.name;
-    }
-    out << " [" << n.proc.pid << "]";
-    append_show_columns(out, n, windows, show, verbose);
-    out << '\n';
+        frame.entered = true;
+        const bool last = frame.last;
+        const bool is_root = frame.is_root;
+        if (!is_root) {
+            out << prefix << (last ? "└── " : "├── ");
+        }
+        bool highlight = false;
+        if (color) {
+            if (query.kind == "all") {
+                highlight = is_root;
+            } else if (query.pid) {
+                highlight = n.proc.pid == *query.pid;
+            } else if (query.name) {
+                highlight = core::name_matches(n.proc.name, *query.name, windows);
+            }
+        }
+        if (highlight) {
+            out << "\x1b[32m" << n.proc.name << "\x1b[0m";
+        } else {
+            out << n.proc.name;
+        }
+        out << " [" << n.proc.pid << "]";
+        append_show_columns(out, n, windows, show, verbose);
+        out << '\n';
 
-    const std::string child_prefix = is_root ? std::string() : prefix + (last ? "    " : "│   ");
-    for (std::size_t i = 0; i < n.children.size(); ++i) {
-        write_tree_line(out, n.children[i], child_prefix, i + 1 == n.children.size(), false, color, verbose, windows,
-                        query, show);
+        if (!is_root) prefix += last ? "    " : "│   ";
     }
 }
 

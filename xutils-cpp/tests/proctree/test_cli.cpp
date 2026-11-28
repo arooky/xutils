@@ -292,7 +292,7 @@ nlohmann::json* find_json_pid(nlohmann::json& node, std::uint32_t pid) {
 
 }  // namespace
 
-TEST_CASE("--help 含八条示例与退出码表") {
+TEST_CASE("--help 按任务介绍八条示例并指向完整手册") {
     const auto r = run_proctree({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -304,9 +304,59 @@ TEST_CASE("--help 含八条示例与退出码表") {
     CHECK(out.find(std::string(proctree::cli::kExampleDot)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleWatchOnce)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleWatchJson)) != std::string::npos);
-    CHECK(out.find("15 字节") != std::string::npos);
+    CHECK(out.find("查看进程关系") != std::string::npos);
+    CHECK(out.find("保存结果或观察变化") != std::string::npos);
+    CHECK(out.find("proctree --man") != std::string::npos);
     CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
-    CHECK(out.find("退出码：") != std::string::npos);
+    CHECK(out.find("15 字节") != std::string::npos);
+    CHECK(r.err.empty());
+}
+
+TEST_CASE("[artifacts] 手册和补全独立输出 UTF8 LF 文本") {
+    const auto man = run_proctree({"--man"});
+    REQUIRE(man.exit_code == 0);
+    CHECK(man.err.empty());
+    CHECK(man.out.starts_with(".TH PROCTREE 1"));
+    CHECK(man.out.find("15 字节") != std::string::npos);
+    CHECK(man.out.find("TASK_COMM_LEN") != std::string::npos);
+    CHECK(man.out.find(".SH EXIT STATUS") != std::string::npos);
+    CHECK(man.out.find('\r') == std::string::npos);
+    for (const std::string shell : {"bash", "zsh", "pwsh"}) {
+        CAPTURE(shell);
+        const auto script = run_proctree({"--completion", shell});
+        REQUIRE(script.exit_code == 0);
+        CHECK(script.err.empty());
+        CHECK(script.out.starts_with("#"));
+        CHECK(script.out.find('\r') == std::string::npos);
+        CHECK(script.out.find("--pid") != std::string::npos);
+        CHECK(script.out.find("--timeout") != std::string::npos);
+        const auto attached = run_proctree({"--completion=" + shell});
+        CHECK(attached.exit_code == 0);
+        CHECK(attached.err.empty());
+        CHECK(attached.out == script.out);
+    }
+}
+
+TEST_CASE("[artifacts] 混用和非法管理参数只向 stderr 报错") {
+    for (const auto& args : std::vector<std::vector<std::string>>{
+             {"--completion"}, {"--completion", "fish"}, {"--completion="},
+             {"--completion", "bash", "--json"}, {"--json", "--completion", "bash"},
+             {"--completion", "bash", "--help"}, {"--man", "--help"},
+             {"--man", "--pid", "1"}, {"--man", "--json"}, {"--quiet", "--man"},
+             {"--man=x"}, {"--man", "--man"}, {"--man", "--completion", "bash"}}) {
+        CAPTURE(args);
+        const auto result = run_proctree(args);
+        CHECK(result.exit_code == 2);
+        CHECK(result.out.empty());
+        CHECK_FALSE(result.err.empty());
+    }
+}
+
+TEST_CASE("[artifacts] 名称值与管理入口同名仍属于查询") {
+    const auto result = run_proctree({"--name=--man", "--json"});
+    CHECK(result.exit_code == 1);
+    CHECK_FALSE(result.out.starts_with(".TH"));
+    CHECK(nlohmann::json::parse(result.out).contains("result"));
 }
 
 TEST_CASE("示例 1：proctree 退出 0") {
@@ -318,9 +368,11 @@ TEST_CASE("示例 1：proctree 退出 0") {
 TEST_CASE("示例 2：proctree --json envelope") {
     const auto r = run_proctree({"--json"});
     REQUIRE(r.exit_code == 0);
+    const auto canonical = nlohmann::json::parse(r.out).dump(2) + "\n";
+    CHECK(strip_cr(r.out) == canonical);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.5.2");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -399,10 +451,11 @@ TEST_CASE("示例 8：proctree --json --watch --once JSONL 一行") {
     }
     CHECK(out.find('\n') == std::string::npos);
     const auto j = nlohmann::json::parse(out);
+    CHECK(out == j.dump());
     CHECK(j.is_object());
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.5.2");
+    CHECK(j["version"] == "0.6.0");
     CHECK(j["result"]["query"]["watch"] == true);
     CHECK(j["result"]["query"]["once"] == true);
     CHECK(j["result"]["query"]["interval"] == "1s");
@@ -457,7 +510,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto ij = nlohmann::json::parse(interval_out);
         CHECK(ij["ok"] == false);
         CHECK(ij["tool"] == "proctree");
-        CHECK(ij["version"] == "0.5.2");
+        CHECK(ij["version"] == "0.6.0");
         CHECK(ij["error"]["code"] == "invalid_input");
         CHECK(ij["result"].is_null());
 
@@ -474,7 +527,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto tj = nlohmann::json::parse(timeout_out);
         CHECK(tj["ok"] == false);
         CHECK(tj["tool"] == "proctree");
-        CHECK(tj["version"] == "0.5.2");
+        CHECK(tj["version"] == "0.6.0");
         CHECK(tj["error"]["code"] == "invalid_input");
         CHECK(tj["result"].is_null());
     }
@@ -514,7 +567,7 @@ TEST_CASE("未知 --format 退出 2") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.5.2") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.6.0") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
