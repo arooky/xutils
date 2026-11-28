@@ -1,0 +1,81 @@
+"""F09 仓库当前版本索引检查；读取指定 Git 提交，不写运行态、不构建产品。"""
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+TOOLS = frozenset('diffline dnsx driftx emptyx encx envx exitx gitrecent gitwhy hashx headx jsoncheck kvx linex logx newerx ownx pathx pidofx portcheck proctree recentx retryx runx sizex timex urlx waitx watchfile whichx'.split())
+
+
+def baseline_issues(text, rows):
+    """只检查明确命名的当前表；后面的历史版本不参与当前比较。"""
+    section = re.search(r'^## 版本与本地集成（当前交付索引）\s*\n(.*?)(?=^###? |\Z)', text, re.M | re.S)
+    if not section:
+        return ['缺少当前交付索引表']
+    lines = section[1].splitlines()
+    issues = []
+    for row in rows:
+        matches = [line for line in lines if re.match(r'^\|\s*' + re.escape(row['tool']) + r'\s*\|', line)]
+        if len(matches) != 1:
+            issues.append(f"{row['tool']}：当前索引行缺失或重复")
+            continue
+        cells = [x.strip() for x in matches[0].strip('|').split('|')]
+        if len(cells) != 8:
+            issues.append(f"{row['tool']}：当前索引列数无效")
+            continue
+        versions = [re.search(r'(?<!\d)(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)', cells[i]) for i in (2, 3, 4)]
+        if any(not v or v[1] != row['effectiveVersion'] for v in versions):
+            issues.append(f"{row['tool']}：当前索引版本缺失或漂移")
+        if cells[7] != ('是' if row.get('mergedIntoMaster') else '否'):
+            issues.append(f"{row['tool']}：当前索引合入状态不一致")
+        if cells[5].strip('`') != row['tag'] or cells[6].strip('`') != row['tagCommit']:
+            issues.append(f"{row['tool']}：当前索引标签或目标提交不一致")
+    table_names = [re.match(r'^\|\s*([a-z][a-z0-9]*)\s*\|', line)[1] for line in lines if re.match(r'^\|\s*([a-z][a-z0-9]*)\s*\|', line)]
+    if set(table_names) != {r['tool'] for r in rows}:
+        issues.append('当前索引工具集合不一致')
+    return issues
+
+
+def audit(repo, ref, pwsh):
+    script = Path(__file__).with_name('agent-workflow.ps1')
+    command = [pwsh, '-NoProfile', '-File', str(script), '-Action', 'Inspect', '-RepoRoot', str(repo), '-Ref', ref]
+    result = subprocess.run(command, capture_output=True, timeout=120)
+    if result.returncode:
+        raise RuntimeError(result.stderr.decode('utf-8', errors='replace'))
+    inventory = json.loads(result.stdout.decode('utf-8-sig'))
+    rows = inventory['tools']
+    issues = [f"{r['tool']}：{issue}" for r in rows for issue in r['issues']]
+    if len(rows) != len(TOOLS) or {r['tool'] for r in rows} != TOOLS:
+        issues.append('仓库必须恰好包含约定的30个工具')
+    baseline = subprocess.run(['git', '-C', str(repo), 'show', inventory['commit'] + ':docs/workflow/baseline.md'], capture_output=True, timeout=30)
+    if baseline.returncode:
+        issues.append('无法读取交付基线')
+    else:
+        issues += baseline_issues(baseline.stdout.decode('utf-8-sig'), rows)
+    return {'schemaVersion': 1, 'capturedAt': datetime.now(timezone.utc).isoformat(), 'commit': inventory['commit'],
+            'masterCommit': inventory['masterCommit'], 'command': command, 'tools': rows,
+            'issues': issues, 'ok': not issues,
+            'limitations': ['源码与当前交付索引核对不等于产品重验收', '标签存在不等于远端Release或安装来源已确认']}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--repo', type=Path, default=Path('.'))
+    p.add_argument('--ref', default='HEAD')
+    p.add_argument('--pwsh', default='pwsh')
+    p.add_argument('--output', type=Path, required=True)
+    a = p.parse_args()
+    report = audit(a.repo.resolve(), a.ref, a.pwsh)
+    a.output.parent.mkdir(parents=True, exist_ok=True)
+    with a.output.open('x', encoding='utf-8') as f:
+        json.dump(report, f, ensure_ascii=False, indent=2)
+    print(json.dumps({'ok': report['ok'], 'commit': report['commit'], 'tools': len(report['tools']), 'issues': report['issues']}, ensure_ascii=False))
+    return 0 if report['ok'] else 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())

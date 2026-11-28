@@ -1,0 +1,543 @@
+#requires -Version 7.0
+<#!
+.SYNOPSIS
+读取交付事实，或协调同一 Git 仓库内的任务认领和本地集成。
+.DESCRIPTION
+Inspect 只读取仓库状态。写操作需要显式传入请求参数。
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('Inspect', 'Claim', 'Update', 'Release', 'Integrate', 'Recover')]
+    [string]$Action = 'Inspect',
+    [string]$RepoRoot = '.',
+    [string]$Ref = 'master',
+    [string]$RequestPath,
+    [ValidateRange(0, 300)][int]$LockTimeoutSeconds = 30
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+$script:Utf8 = [Text.UTF8Encoding]::new($false)
+[Console]::OutputEncoding = $script:Utf8
+$OutputEncoding = $script:Utf8
+
+function Invoke-Git {
+    param([string[]]$Arguments, [string]$At = $script:Root, [switch]$AllowFailure)
+    $start = [Diagnostics.ProcessStartInfo]::new('git')
+    $start.WorkingDirectory = $At
+    $start.UseShellExecute = $false
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $start.StandardOutputEncoding = $script:Utf8
+    $start.StandardErrorEncoding = $script:Utf8
+    # 只读 status 不更新索引的 stat 缓存；不修改用户全局配置。
+    $start.Environment['GIT_OPTIONAL_LOCKS'] = '0'
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $process = [Diagnostics.Process]::Start($start)
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $process.WaitForExit()
+        $result = @{ code = $process.ExitCode; stdout = $stdout.GetAwaiter().GetResult(); stderr = $stderr.GetAwaiter().GetResult() }
+        if ($result.code -ne 0 -and -not $AllowFailure) {
+            throw "Git 失败（$($result.code)）：git $($Arguments -join ' ')`n$($result.stderr.Trim())"
+        }
+        return $result
+    } finally { $process.Dispose() }
+}
+
+function Git-Text { param([string[]]$Arguments, [string]$At = $script:Root)
+    return (Invoke-Git -Arguments $Arguments -At $At).stdout.TrimEnd("`r", "`n")
+}
+function Resolve-Commit { param([string]$Value)
+    if ([string]::IsNullOrWhiteSpace($Value) -or $Value.StartsWith('-')) { throw '提交引用为空或以 - 开头。' }
+    return Git-Text @('rev-parse', '--verify', '--end-of-options', "$Value`^{commit}")
+}
+function Full-Path { param([string]$Value)
+    if (-not [IO.Path]::IsPathFullyQualified($Value)) { throw "必须使用绝对路径：$Value" }
+    return [IO.Path]::GetFullPath($Value).TrimEnd([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+}
+function Same-Path { param([string]$Left, [string]$Right)
+    $comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    return [string]::Equals((Full-Path $Left), (Full-Path $Right), $comparison)
+}
+function Require-Text { param([System.Collections.IDictionary]$Object, [string]$Name)
+    if (-not $Object.Contains($Name) -or $Object[$Name] -isnot [string] -or [string]::IsNullOrWhiteSpace($Object[$Name])) { throw "缺少非空字符串：$Name" }
+    return [string]$Object[$Name]
+}
+function Require-Id { param([System.Collections.IDictionary]$Object, [string]$Name)
+    $value = Require-Text $Object $Name
+    if ($value -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$') { throw "$Name 只能使用字母、数字、点、下划线、连字符，长度不超过 100。" }
+    return $value
+}
+function Get-Worktrees {
+    $rows = [Collections.Generic.List[object]]::new()
+    $current = $null
+    foreach ($part in (Git-Text @('worktree', 'list', '--porcelain', '-z')).Split([char]0)) {
+        if ($part.StartsWith('worktree ')) {
+            if ($null -ne $current) { $rows.Add($current) }
+            $current = @{ path = $part.Substring(9); branch = $null; head = $null; locked = $false }
+        } elseif ($null -ne $current) {
+            if ($part.StartsWith('branch ')) { $current.branch = $part.Substring(7) }
+            elseif ($part.StartsWith('HEAD ')) { $current.head = $part.Substring(5) }
+            elseif ($part.StartsWith('locked')) { $current.locked = $true }
+        }
+    }
+    if ($null -ne $current) { $rows.Add($current) }
+    return $rows.ToArray()
+}
+function Get-RegisteredTree { param([string]$Path, [string]$Branch)
+    $wanted = Full-Path $Path
+    $found = @(Get-Worktrees | Where-Object { (Same-Path $_.path $wanted) -and $_.branch -ceq "refs/heads/$Branch" })
+    if ($found.Count -ne 1 -or -not (Test-Path -LiteralPath (Join-Path $wanted '.git'))) { throw "工作树未登记或分支不符：$wanted ($Branch)" }
+    $actual = Git-Text -Arguments @('rev-parse', '--show-toplevel') -At $wanted
+    if (-not (Same-Path $actual $wanted)) { throw "目录不是工作树根：$wanted" }
+    $common = Git-Text -Arguments @('rev-parse', '--path-format=absolute', '--git-common-dir') -At $wanted
+    if (-not (Same-Path $common $script:Common)) { throw '工作树属于另一 Git 仓库。' }
+    return $found[0]
+}
+function Assert-TaskRecord { param([string]$Record, [string]$Coordinator, [string]$BatchId)
+    $expected = Join-Path $Coordinator "docs/workflow/batches/$BatchId.md"
+    if (-not (Same-Path $Record $expected)) { throw 'taskRecord 必须是协调工作树内 docs/workflow/batches/<batchId>.md。' }
+    if (-not [IO.File]::Exists($Record)) { throw '必须先写入持久任务记录，再认领。' }
+    $item = Get-Item -LiteralPath $Record -Force
+    while ($null -ne $item) {
+        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) { throw '任务记录及其目录不能通过链接指向其他位置。' }
+        if (Same-Path $item.FullName $Coordinator) { return }
+        $item = if ($item -is [IO.FileInfo]) { $item.Directory } else { $item.Parent }
+    }
+    throw '无法确认任务记录的目录边界。'
+}
+function Get-MasterTree {
+    $found = @(Get-Worktrees | Where-Object { $_.branch -ceq 'refs/heads/master' })
+    if ($found.Count -ne 1) { throw '必须有且只有一个实际检出 master 的主工作树。' }
+    return Get-RegisteredTree $found[0].path 'master'
+}
+function Assert-Clean { param([string]$Path)
+    if (-not [string]::IsNullOrWhiteSpace((Git-Text -Arguments @('status', '--porcelain=v1', '--untracked-files=all') -At $Path))) { throw "工作树不干净，保留全部内容：$Path" }
+    foreach ($marker in @('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')) {
+        $markerPath = Git-Text -Arguments @('rev-parse', '--path-format=absolute', '--git-path', $marker) -At $Path
+        if (Test-Path -LiteralPath $markerPath) { throw "工作树有未完成 Git 操作：$marker" }
+    }
+}
+function Is-Ancestor { param([string]$Ancestor, [string]$Descendant)
+    $result = Invoke-Git -Arguments @('merge-base', '--is-ancestor', $Ancestor, $Descendant) -AllowFailure
+    if ($result.code -gt 1) { throw "无法核实祖先关系：$($result.stderr)" }
+    return $result.code -eq 0
+}
+function Read-Blob { param([string]$Commit, [string]$Path)
+    return (Invoke-Git -Arguments @('show', "$Commit`:$Path")).stdout
+}
+function Get-Inspection {
+    $commit = Resolve-Commit $Ref
+    $master = Resolve-Commit 'refs/heads/master'
+    $files = @((Git-Text @('ls-tree', '-r', '--name-only', $commit)).Split("`n") | ForEach-Object { $_.TrimEnd("`r") })
+    $readme = if ($files -ccontains 'README.md') { Read-Blob $commit 'README.md' } else { '' }
+    $readmeSection = [regex]::Match($readme, '(?ms)^## (?:工具状态|命令)[^\r\n]*\r?\n(.*?)(?=^## |\z)')
+    $readmeTable = if ($readmeSection.Success) { $readmeSection.Groups[1].Value } else { '' }
+    $tools = [Collections.Generic.List[object]]::new()
+    foreach ($design in @($files | Where-Object { $_ -cmatch '^docs/tools/[a-z0-9]+\.md$' } | Sort-Object)) {
+        $tool = [IO.Path]::GetFileNameWithoutExtension($design)
+        $sources = [Collections.Generic.List[object]]::new()
+        $issues = [Collections.Generic.List[string]]::new()
+        $designText = Read-Blob $commit $design
+        # 只读头部元数据行，不从历史分期/能力描述捞版本；状态与目标同时存在时都要一致。
+        $header = @($designText -split '\r?\n' | Select-Object -First 10 | Where-Object { $_ -match '^>[ \t]*(?:状态|版本|技术栈|设计版本|当前版本)' }) -join "`n"
+        $designMatches = [regex]::Matches($header, '(?:版本(?:目标)?|状态)[：:][ \t]*v?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)')
+        $designVersions = @($designMatches | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+        $designVersion = if ($designVersions.Count -eq 1) { $designVersions[0] } else { $null }
+        if ($designVersions.Count -eq 0) { $issues.Add('无法提取设计版本') }
+        elseif ($designVersions.Count -gt 1) { $issues.Add('设计头部状态与版本目标不一致') }
+        $project = @($files | Where-Object { $_ -match '^xutils-dotnet/src/[^/]+/[^/]+\.csproj$' -and [IO.Path]::GetFileNameWithoutExtension($_) -ieq $tool })
+        $goPath = if ($tool -ceq 'sizex') { 'xutils-go/internal/core/report.go' } else { "xutils-go/internal/$tool/core/report.go" }
+        $cmakePath = "xutils-cpp/apps/$tool/CMakeLists.txt"
+        $stack = $null; $effectiveVersion = $null; $effectiveSource = $null
+        if ($project.Count -eq 1) {
+            $stack = 'dotnet'; $effectiveSource = $project[0]
+            $sourceText = Read-Blob $commit $effectiveSource
+            $versionMatch = [regex]::Match($sourceText, '<Version>([^<]+)</Version>')
+            if ($versionMatch.Success) { $effectiveVersion = $versionMatch.Groups[1].Value.Trim() }
+            $sources.Add(@{ path = $effectiveSource; role = 'project'; version = $effectiveVersion })
+            $jsonPath = ($effectiveSource -replace '/[^/]+\.csproj$', '/Output/JsonOut.cs')
+            if ($files -ccontains $jsonPath) {
+                $jsonMatch = [regex]::Match((Read-Blob $commit $jsonPath), '\bToolVersion\s*=\s*"([^"]+)"')
+                $sources.Add(@{ path = $jsonPath; role = 'json'; version = $(if ($jsonMatch.Success) { $jsonMatch.Groups[1].Value } else { $null }) })
+            }
+        } elseif ($files -ccontains $goPath) {
+            $stack = 'go'; $effectiveSource = $goPath
+            $versionMatch = [regex]::Match((Read-Blob $commit $goPath), '(?m)^\s*Version\s*=\s*"([^"]+)"')
+            if ($versionMatch.Success) { $effectiveVersion = $versionMatch.Groups[1].Value }
+            $sources.Add(@{ path = $goPath; role = 'constant'; version = $effectiveVersion })
+        } elseif ($files -ccontains $cmakePath) {
+            $stack = 'cpp'; $cmake = Read-Blob $commit $cmakePath
+            $macro = $tool.ToUpperInvariant() + '_VERSION'
+            $versionMatch = [regex]::Match($cmake, 'set\(\s*' + $macro + '_VALUE\s+"([^"]+)"\s*\)')
+            $cmakeVersion = if ($versionMatch.Success) { $versionMatch.Groups[1].Value } else { $null }
+            $sources.Add(@{ path = $cmakePath; role = 'cmake'; version = $cmakeVersion })
+            if ($cmake -match ('target_compile_definitions\([^)]*' + $macro + '="\$\{' + $macro + '_VALUE\}"')) {
+                $effectiveVersion = $cmakeVersion; $effectiveSource = $cmakePath
+            } else { $issues.Add('未核实 CMake 版本宏的实际注入关系') }
+            $fallbackPath = "xutils-cpp/apps/$tool/src/version.hpp"
+            if ($files -ccontains $fallbackPath) {
+                $fallbackText = [regex]::Replace((Read-Blob $commit $fallbackPath), '(?s)/\*.*?\*/|(?m)//[^\r\n]*', ' ')
+                if ($fallbackText -match ('(?m)^[\t ]*#[\t ]*define[\t ]+' + $macro + '\b')) {
+                    $fallbackMatch = [regex]::Match($fallbackText, '(?m)^[\t ]*#[\t ]*define[\t ]+' + $macro + '[\t ]+"([^"]+)"')
+                    $sources.Add(@{ path = $fallbackPath; role = 'fallback'; version = $(if ($fallbackMatch.Success) { $fallbackMatch.Groups[1].Value } else { $null }) })
+                }
+            }
+        }
+        if ($null -eq $effectiveVersion) { $issues.Add('无法确定构建版本') }
+        foreach ($source in $sources) {
+            if ($null -eq $source.version) { $issues.Add("版本来源无法提取：$($source.path)") }
+            elseif ($null -ne $effectiveVersion -and $source.version -cne $effectiveVersion) { $issues.Add("版本来源不一致：$($source.role)=$($source.version)，构建版本=$effectiveVersion") }
+        }
+        if ($null -ne $effectiveVersion -and $null -ne $designVersion -and $effectiveVersion -cne $designVersion) { $issues.Add('构建版本与设计版本不一致') }
+        $readmeRows = [regex]::Matches($readmeTable, '(?m)^\|[ \t]*' + [regex]::Escape($tool) + '[ \t]*\|[^\r\n]*$')
+        if ($readmeRows.Count -gt 1) { $issues.Add('README 当前工具行重复') }
+        $readmeMatch = [regex]::Match($readmeTable, '(?m)^\|[ \t]*' + [regex]::Escape($tool) + '[ \t]*\|[^\r\n]*?\|[ \t]*v(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)')
+        $readmeVersion = if ($readmeMatch.Success) { $readmeMatch.Groups[1].Value } else { $null }
+        # 命令索引只链接到对应的设计文档。保留旧表格的版本漂移检查。
+        if ($null -eq $readmeVersion -and $readmeRows.Count -eq 1 -and
+            $readmeRows[0].Value -ceq "| $tool | [命令参考](docs/tools/$tool.md) |" -and
+            $files -ccontains "docs/tools/$tool.md") {
+            $readmeVersion = $designVersion
+        }
+        if ($null -eq $readmeVersion) { $issues.Add('无法提取 README 当前版本') }
+        elseif ($null -ne $effectiveVersion -and $readmeVersion -cne $effectiveVersion) { $issues.Add('构建版本与 README 当前版本不一致') }
+        $tag = if ($null -ne $effectiveVersion) { "$tool-v$effectiveVersion" } else { $null }
+        $tagType = $null; $tagCommit = $null; $merged = $null; $tagSourceVersion = $null
+        if ($null -ne $tag) {
+            $tagResult = Invoke-Git -Arguments @('cat-file', '-t', "refs/tags/$tag") -AllowFailure
+            if ($tagResult.code -eq 0) {
+                $tagType = $tagResult.stdout.Trim(); $tagCommit = Resolve-Commit "refs/tags/$tag"
+                $merged = Is-Ancestor $tagCommit $master
+                if ($tagType -cne 'tag') { $issues.Add('本地目标标签不是附注标签') }
+                if (-not $merged) { $issues.Add('本地目标标签未合入 master') }
+                $tagSource = Invoke-Git -Arguments @('show', "$tagCommit`:$effectiveSource") -AllowFailure
+                $tagSourceVersion = $null
+                if ($tagSource.code -eq 0) {
+                    $tagPattern = switch ($stack) {
+                        'dotnet' { '<Version>([^<]+)</Version>' }
+                        'go' { '(?m)^\s*Version\s*=\s*"([^"]+)"' }
+                        'cpp' { 'set\(\s*' + $macro + '_VALUE\s+"([^"]+)"\s*\)' }
+                    }
+                    $tagMatch = [regex]::Match($tagSource.stdout, $tagPattern)
+                    if ($tagMatch.Success) { $tagSourceVersion = $tagMatch.Groups[1].Value.Trim() }
+                }
+                if ($null -eq $tagSourceVersion) { $issues.Add('无法核实目标标签中的构建版本') }
+                elseif ($tagSourceVersion -cne $effectiveVersion) { $issues.Add('目标标签中的构建版本不一致') }
+            } else { $issues.Add('本地目标标签不存在或无法读取') }
+        }
+        $tools.Add(@{ tool = $tool; stack = $stack; designPath = $design; designVersion = $designVersion; readmeVersion = $readmeVersion; effectiveVersion = $effectiveVersion; effectiveSource = $effectiveSource; versionSources = $sources.ToArray(); tag = $tag; tagType = $tagType; tagCommit = $tagCommit; tagSourceVersion = $tagSourceVersion; mergedIntoMaster = $merged; verification = '未复验'; remoteRelease = '未验证'; issues = $issues.ToArray() })
+    }
+    $chains = @{}
+    foreach ($command in @('git', 'pwsh', 'dotnet', 'go', 'cmake', 'ctest', 'ninja', 'wsl')) {
+        $found = Get-Command $command -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        $chains[$command] = if ($null -ne $found) { $found.Source } else { $null }
+    }
+    $runtimeTasks = @(); $runtimeError = $null
+    if (Test-Path -LiteralPath $script:StatePath) {
+        try {
+            $runtimeState = Read-State
+            $runtimeTasks = @(foreach ($task in $runtimeState.tasks.Values) {
+                $summary = @{}
+                foreach ($key in @('taskId', 'batchId', 'tool', 'owner', 'stage', 'branch', 'worktree', 'coordinatorWorktree', 'taskRecord', 'acceptedSha', 'baseMaster', 'pending', 'mergeCommit')) {
+                    if ($task.Contains($key)) { $summary[$key] = $task[$key] }
+                }
+                $summary
+            })
+        } catch { $runtimeError = "运行态无法读取，保留原文件：$($_.Exception.Message)" }
+    }
+    return @{ ref = $Ref; commit = $commit; masterCommit = $master; repoRoot = $script:Root; commonDir = $script:Common; worktrees = @(Get-Worktrees); dirty = Git-Text @('status', '--porcelain=v1', '--untracked-files=all'); remotes = @((Git-Text @('remote')).Split("`n") | Where-Object { $_ }); toolchains = $chains; tools = $tools.ToArray(); runtimeExists = Test-Path -LiteralPath $script:StatePath; runtimeTasks = $runtimeTasks; runtimeError = $runtimeError }
+}
+
+function Acquire-Lock {
+    [IO.Directory]::CreateDirectory($script:Runtime) | Out-Null
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    do {
+        try { return [IO.File]::Open((Join-Path $script:Runtime 'coordination.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+        catch [IO.IOException] {
+            if ($watch.Elapsed.TotalSeconds -ge $LockTimeoutSeconds) { throw '协调锁正在被使用；未修改状态。' }
+            Start-Sleep -Milliseconds 100
+        }
+    } while ($true)
+}
+function Read-State {
+    if (-not (Test-Path -LiteralPath $script:StatePath)) { return @{ schemaVersion = 1; tasks = @{} } }
+    # Inspect 无锁读取完整旧/新快照；Windows 上共享 Delete，避免读句柄阻止原子替换。
+    $stream = [IO.File]::Open($script:StatePath, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+    $reader = [IO.StreamReader]::new($stream, $script:Utf8)
+    try { $state = $reader.ReadToEnd() | ConvertFrom-Json -AsHashtable }
+    finally { $reader.Dispose() }
+    if ($state.schemaVersion -ne 1 -or $state.tasks -isnot [System.Collections.IDictionary]) { throw '运行态格式不受支持；保留文件，不自动重建。' }
+    return $state
+}
+function Save-State {
+    $temporary = Join-Path $script:Runtime ('.state-' + [guid]::NewGuid().ToString('N') + '.tmp')
+    try {
+        [IO.File]::WriteAllText($temporary, ($script:State | ConvertTo-Json -Depth 30), $script:Utf8)
+        if ([IO.File]::Exists($script:StatePath)) {
+            # Windows 的 Move(overwrite) 在旧快照仍打开时会拒绝；Replace 保留旧句柄快照。
+            # PowerShell 的 $null 会绑定为空字符串，因此无备份参数显式传 NullString。
+            [IO.File]::Replace($temporary, $script:StatePath, [NullString]::Value)
+        } else { [IO.File]::Move($temporary, $script:StatePath) }
+    } finally { if ([IO.File]::Exists($temporary)) { [IO.File]::Delete($temporary) } }
+}
+function Authenticate-Task {
+    $taskId = Require-Id $script:Request 'taskId'
+    if (-not $script:State.tasks.Contains($taskId)) { throw "任务不存在：$taskId" }
+    $task = $script:State.tasks[$taskId]
+    if ((Require-Text $script:Request 'owner') -cne $task.owner -or (Require-Text $script:Request 'token') -cne $task.token) { throw '任务 owner/token 不匹配。' }
+    return $task
+}
+function Validate-RequiredChecks { param($Checks)
+    if ($Checks -isnot [array] -or $Checks.Count -eq 0) { throw 'requiredChecks 必须包含至少一项明确验收要求。' }
+    $seen = @{}
+    foreach ($check in $Checks) {
+        if ($check -isnot [System.Collections.IDictionary]) { throw 'requiredChecks 项必须为对象。' }
+        $id = Require-Id $check 'id'; $platform = Require-Text $check 'platform'
+        if ($seen.ContainsKey($id)) { throw "验收 ID 重复：$id" }; $seen[$id] = $platform
+    }
+}
+function Validate-Gates { param($Task)
+    foreach ($key in @('acceptedSha', 'baseMaster')) {
+        $sha = Require-Text $Task $key
+        if ($sha -cnotmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' -or (Resolve-Commit $sha) -cne $sha) { throw "$key 必须为实际完整提交 SHA。" }
+    }
+    if (-not (Is-Ancestor $Task.baseMaster $Task.acceptedSha)) { throw '验收提交未包含指定 master 基线。' }
+    if (-not $Task.Contains('review') -or $Task.review -isnot [System.Collections.IDictionary]) { throw '缺少复核证据。' }
+    if ((Require-Text $Task.review 'sha') -cne $Task.acceptedSha) { throw '复核 SHA 与验收提交不一致。' }
+    $reviewer = Require-Text $Task.review 'reviewer'; $mode = Require-Text $Task.review 'mode'
+    $null = Require-Text $Task.review 'summary'
+    if ($mode -cnotin @('independent', 'self-review')) { throw 'review.mode 必须为 independent 或 self-review。' }
+    if ($mode -ceq 'independent' -and $reviewer -ceq $Task.owner) { throw '独立复核者不能与执行 owner 相同。' }
+    if (-not $Task.Contains('checks') -or $Task.checks -isnot [array]) { throw '缺少 checks 数组。' }
+    foreach ($required in $Task.requiredChecks) {
+        $matches = @($Task.checks | Where-Object { $_.id -ceq $required.id })
+        if ($matches.Count -ne 1) { throw "缺少或重复验收：$($required.id)" }
+        $check = $matches[0]
+        if ($check.sha -cne $Task.acceptedSha -or $check.platform -cne $required.platform -or $check.status -cne 'passed' -or $check.exitCode -isnot [long] -and $check.exitCode -isnot [int] -or $check.exitCode -ne 0) { throw "验收未通过或基线/平台不符：$($required.id)" }
+        $null = Require-Text $check 'command'
+        $evidence = Full-Path (Require-Text $check 'evidencePath')
+        if (-not [IO.File]::Exists($evidence) -or ([IO.FileInfo]::new($evidence)).Length -eq 0) { throw "验收日志缺失或为空：$evidence" }
+    }
+    if ($Task.kind -ceq 'coordination') {
+        if ($Task.tool -cne 'coordination' -or $Task.branch -cnotmatch '^codex/xutils-workflow-[a-zA-Z0-9._-]+$' -or -not (Same-Path $Task.worktree $Task.coordinatorWorktree)) { throw 'coordination 只能使用本批专用协调工作树。' }
+        $allowed = @('docs/workflow/baseline.md', "docs/workflow/batches/$($Task.batchId).md")
+        $changed = @((Git-Text @('diff', '--name-only', '--no-renames', '-z', $Task.baseMaster, $Task.acceptedSha)).Split([char]0) | Where-Object { $_ })
+        if ($changed.Count -eq 0 -or @($changed | Where-Object { $_ -cnotin $allowed }).Count -gt 0) { throw 'coordination 仅能集成本批记录与交付基线，不能借此增加第三个实现任务。' }
+    }
+}
+function Assert-TaskTree { param($Task)
+    $tree = Get-RegisteredTree $Task.worktree $Task.branch
+    if ($tree.head -cne $Task.acceptedSha) { throw '工作树 HEAD 已偏离已验收提交。' }
+    if ((Resolve-Commit "refs/heads/$($Task.branch)") -cne $Task.acceptedSha) { throw '分支已偏离已验收提交。' }
+    Assert-Clean $Task.worktree
+}
+function Find-DeliveryMerge { param($Task)
+    if (-not $Task.Contains('baseMaster') -or -not $Task.Contains('acceptedSha')) { return $null }
+    $candidates = @((Git-Text @('rev-list', '--merges', '--first-parent', "$($Task.baseMaster)..refs/heads/master")).Split("`n") | Where-Object { $_ })
+    foreach ($candidate in $candidates) {
+        $parents = (Git-Text @('show', '-s', '--format=%P', $candidate)).Split(' ')
+        if ($parents.Count -eq 2 -and $parents[0] -ceq $Task.baseMaster -and $parents[1] -ceq $Task.acceptedSha) { return $candidate }
+    }
+    return $null
+}
+function Get-DeliveryState { param($Task)
+    $merge = Find-DeliveryMerge $Task
+    $tagTarget = $null; $tagType = $null
+    if ($Task.kind -ceq 'product') {
+        $tag = "$($Task.tool)-v$($Task.targetVersion)"
+        $result = Invoke-Git -Arguments @('cat-file', '-t', "refs/tags/$tag") -AllowFailure
+        if ($result.code -eq 0) {
+            $tagType = $result.stdout.Trim(); $tagTarget = Resolve-Commit "refs/tags/$tag"
+            if ($null -eq $merge -or $tagType -cne 'tag' -or $tagTarget -cne $merge) { throw "目标标签异常，保留且不覆盖：$tag" }
+        }
+    }
+    if ($null -eq $merge -and $Task.Contains('acceptedSha')) {
+        $master = Resolve-Commit 'refs/heads/master'
+        if (-not (Is-Ancestor $Task.baseMaster $master) -or (Is-Ancestor $Task.acceptedSha $master) -or ($Task.Contains('mergeCommit') -and $null -ne $Task.mergeCommit)) { throw '无法识别的合入状态，保留现场；不能视为未合并。' }
+        $cherry = Git-Text @('cherry', $master, $Task.acceptedSha, $Task.baseMaster)
+        if ($cherry -match '(?m)^- ') { throw 'master 已含等价提交，合入状态未知，保留现场。' }
+    }
+    return @{ mergeCommit = $merge; tagCommit = $tagTarget; tagType = $tagType; status = $(if ($null -eq $merge) { 'not-merged' } elseif ($Task.kind -cne 'product' -or $null -ne $tagTarget) { 'integrated' } else { 'merged-awaiting-tag' }) }
+}
+function Reset-Unmerged { param($Task, $Delivery, [string]$Reason)
+    if ($Task.stage -cne 'integrating' -or $Task.pending -isnot [System.Collections.IDictionary]) { throw '仅 integrating 且存在 pending 的未合并任务可以回退。' }
+    if ($Delivery.status -cne 'not-merged') { throw '已发生合并，不能回退；应沿原恢复路径继续。' }
+    if ((Require-Text $Task.pending 'operation') -cne 'merge-and-tag' -or (Require-Text $Task.pending 'baseMaster') -cne $Task.baseMaster -or (Require-Text $Task.pending 'acceptedSha') -cne $Task.acceptedSha) { throw 'pending 与验收基线不符，保留现场。' }
+    $masterTree = Get-MasterTree
+    Assert-Clean $masterTree.path
+    Assert-TaskTree $Task
+    $coordinator = @(Get-Worktrees | Where-Object { Same-Path $_.path $Task.coordinatorWorktree })
+    if ($coordinator.Count -ne 1 -or $null -eq $coordinator[0].branch) { throw '协调工作树无法核实，保留现场。' }
+    $null = Get-RegisteredTree $Task.coordinatorWorktree $coordinator[0].branch.Substring(11)
+    Assert-Clean $Task.coordinatorWorktree
+    $now = [DateTime]::UtcNow.ToString('o')
+    $history = @{ resetAt = $now; reason = $Reason; masterAtReset = (Resolve-Commit 'refs/heads/master'); delivery = $Delivery }
+    foreach ($key in @('stage', 'pending', 'baseMaster', 'acceptedSha', 'review', 'checks', 'reason', 'lastIntegrationFailure')) {
+        if ($Task.Contains($key)) { $history[$(if ($key -ceq 'reason') { 'previousReason' } else { $key })] = $Task[$key] }
+    }
+    $previous = if ($Task.Contains('recoveryHistory')) { @($Task.recoveryHistory) } else { @() }
+    $Task.recoveryHistory = @($previous) + @($history)
+    foreach ($key in @('baseMaster', 'acceptedSha', 'review', 'checks', 'mergeCommit', 'lastIntegrationFailure')) { $Task.Remove($key) }
+    $Task.stage = 'validating'; $Task.pending = $null; $Task.reason = $Reason; $Task.updatedAt = $now
+}
+function Invoke-Integration { param($Task)
+    if ($Task.stage -cnotin @('ready', 'integrating', 'integrated')) { throw '任务尚未达到 ready 阶段。' }
+    Validate-Gates $Task
+    $masterTree = Get-MasterTree
+    Assert-Clean $masterTree.path
+    $delivery = Get-DeliveryState $Task
+    if ($delivery.status -ceq 'not-merged') {
+        Assert-TaskTree $Task
+        if ((Resolve-Commit 'refs/heads/master') -cne $Task.baseMaster) { throw 'master 已前进；必须在工具工作树同步并重新验收、复核。' }
+        if ($Task.acceptedSha -ceq $Task.baseMaster) { throw '任务提交与 master 相同，没有需要集成的变更。' }
+        $Task.stage = 'integrating'
+        $Task.pending = @{ operation = 'merge-and-tag'; baseMaster = $Task.baseMaster; acceptedSha = $Task.acceptedSha; startedAt = [DateTime]::UtcNow.ToString('o') }
+        Save-State
+        try {
+            $null = Invoke-Git -At $masterTree.path -Arguments @('merge', '--no-ff', '-m', "merge($($Task.tool)): 集成任务 $($Task.taskId)", $Task.acceptedSha)
+        } catch {
+            $Task.lastIntegrationFailure = @{ phase = 'merge'; baseMaster = $Task.baseMaster; acceptedSha = $Task.acceptedSha; message = $_.Exception.Message; occurredAt = [DateTime]::UtcNow.ToString('o') }
+            Save-State
+            throw
+        }
+        $delivery = Get-DeliveryState $Task
+        if ($null -eq $delivery.mergeCommit) { throw '合并结果与预期双亲不符，保留现场。' }
+        $Task.mergeCommit = $delivery.mergeCommit
+        Save-State
+    }
+    if ($Task.kind -ceq 'product' -and $null -eq $delivery.tagCommit) {
+        $tag = "$($Task.tool)-v$($Task.targetVersion)"
+        $null = Invoke-Git -Arguments @('tag', '-a', $tag, $delivery.mergeCommit, '-m', "$tag：任务 $($Task.taskId) 本地交付")
+    }
+    $verified = Get-DeliveryState $Task
+    if ($verified.status -cne 'integrated') { throw '集成证据不完整。' }
+    $Task.stage = 'integrated'; $Task.mergeCommit = $verified.mergeCommit
+    $Task.pending = $null; $Task.updatedAt = [DateTime]::UtcNow.ToString('o')
+    Save-State
+    return @{ task = $Task; delivery = $verified }
+}
+
+try {
+    $script:Root = [IO.Path]::GetFullPath($RepoRoot)
+    $script:Root = Git-Text @('rev-parse', '--show-toplevel')
+    $script:Common = Git-Text @('rev-parse', '--path-format=absolute', '--git-common-dir')
+    $script:Runtime = Join-Path $script:Common 'xutils-workflow'
+    $script:StatePath = Join-Path $script:Runtime 'state.json'
+    if ($Action -ceq 'Inspect') {
+        Get-Inspection | ConvertTo-Json -Depth 30
+        exit 0
+    }
+    if ([string]::IsNullOrWhiteSpace($RequestPath)) { throw '变更/恢复操作必须传入 -RequestPath。' }
+    $script:Request = [IO.File]::ReadAllText([IO.Path]::GetFullPath($RequestPath), [Text.UTF8Encoding]::new($false, $true)) | ConvertFrom-Json -AsHashtable
+    if ($script:Request -isnot [System.Collections.IDictionary]) { throw '请求必须是 JSON 对象。' }
+    # Recover 的只读分支只在已有运行态中检查，不创建目录或锁文件。
+    if ($Action -ceq 'Recover' -and -not (Test-Path -LiteralPath $script:StatePath)) { throw '没有可恢复的运行态；未创建文件。' }
+    $lock = Acquire-Lock
+    try {
+        $script:State = Read-State
+        $result = $null
+        if ($Action -ceq 'Claim') {
+            $taskId = Require-Id $script:Request 'taskId'; $batchId = Require-Id $script:Request 'batchId'
+            $tool = Require-Id $script:Request 'tool'; $owner = Require-Text $script:Request 'owner'
+            $kind = Require-Text $script:Request 'kind'
+            if ($kind -cnotin @('product', 'workflow', 'coordination')) { throw 'kind 必须为 product、workflow 或 coordination。' }
+            $branch = Require-Text $script:Request 'branch'
+            $null = Invoke-Git -Arguments @('check-ref-format', '--branch', $branch)
+            if ($branch -ceq 'master' -or $branch.StartsWith('-')) { throw '任务不能占用 master。' }
+            $worktree = Full-Path (Require-Text $script:Request 'worktree')
+            $null = Get-RegisteredTree $worktree $branch
+            $coordinator = Full-Path (Require-Text $script:Request 'coordinatorWorktree')
+            $coordFound = @(Get-Worktrees | Where-Object { Same-Path $_.path $coordinator })
+            if ($coordFound.Count -ne 1 -or $null -eq $coordFound[0].branch -or $coordFound[0].branch -ceq 'refs/heads/master') { throw '协调记录必须在登记的非 master 工作树维护。' }
+            $null = Get-RegisteredTree $coordinator $coordFound[0].branch.Substring(11)
+            $record = Full-Path (Require-Text $script:Request 'taskRecord')
+            Assert-TaskRecord $record $coordinator $batchId
+            Validate-RequiredChecks $script:Request.requiredChecks
+            $version = if ($kind -ceq 'product') { Require-Text $script:Request 'targetVersion' } else { $null }
+            if ($kind -ceq 'product' -and ($tool -cnotmatch '^[a-z][a-z0-9]*$' -or $version -cnotmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$')) { throw '产品工具名或目标版本格式无效。' }
+            if ($script:State.tasks.Contains($taskId)) { throw '任务 ID 已存在；使用 Recover，不重复认领。' }
+            foreach ($existing in $script:State.tasks.Values) {
+                if ($existing.stage -cne 'released' -and ($existing.tool -ceq $tool -or (Same-Path $existing.worktree $worktree))) { throw '工具或工作树已被占用；不会按超时自动接管。' }
+            }
+            if ($kind -ceq 'coordination') {
+                if ($tool -cne 'coordination' -or $branch -cnotmatch '^codex/xutils-workflow-[a-zA-Z0-9._-]+$' -or -not (Same-Path $worktree $coordinator)) { throw 'coordination 必须绑定本批 codex/xutils-workflow-* 协调工作树，tool 固定为 coordination。' }
+                if (@($script:State.tasks.Values | Where-Object { $_.batchId -ceq $batchId -and $_.kind -ceq 'coordination' }).Count -ge 1) { throw '每批只能有一个协调收口任务。' }
+            }
+            $task = @{ taskId = $taskId; batchId = $batchId; tool = $tool; owner = $owner; token = [guid]::NewGuid().ToString('N'); kind = $kind; targetVersion = $version; branch = $branch; worktree = $worktree; coordinatorWorktree = $coordinator; taskRecord = $record; requiredChecks = $script:Request.requiredChecks; stage = 'claimed'; pending = $null; createdAt = [DateTime]::UtcNow.ToString('o') }
+            $script:State.tasks[$taskId] = $task; Save-State
+            $result = @{ task = $task }
+        } else {
+            $task = Authenticate-Task
+            switch ($Action) {
+                'Update' {
+                    if ($task.stage -cin @('integrating', 'integrated', 'released')) { throw '集成已开始或任务已释放，不能替换验收基线。' }
+                    $stage = Require-Text $script:Request 'stage'
+                    if ($stage -cnotin @('developing', 'validating', 'ready', 'blocked')) { throw 'Update 阶段无效。' }
+                    # 在副本上验证，失败不改变持久记录。
+                    $candidate = ($task | ConvertTo-Json -Depth 30 | ConvertFrom-Json -AsHashtable)
+                    foreach ($key in @('baseMaster', 'acceptedSha', 'review', 'checks', 'reason')) { if ($script:Request.Contains($key)) { $candidate[$key] = $script:Request[$key] } }
+                    $candidate.stage = $stage
+                    if ($stage -ceq 'ready') {
+                        if ($candidate.Contains('recoveryHistory') -and $candidate.recoveryHistory.Count -gt 0) {
+                            foreach ($key in @('baseMaster', 'acceptedSha', 'review', 'checks')) { if (-not $script:Request.Contains($key)) { throw '回退后必须显式提交新基线、新 SHA、复核和全部门禁。' } }
+                            if ($candidate.baseMaster -cne (Resolve-Commit 'refs/heads/master') -or @($candidate.recoveryHistory | Where-Object { $_.acceptedSha -ceq $candidate.acceptedSha }).Count -gt 0) { throw '回退后必须同步最新 master 并以新 SHA 重新验收。' }
+                        }
+                        Validate-Gates $candidate; Assert-TaskTree $candidate
+                    }
+                    $candidate.updatedAt = [DateTime]::UtcNow.ToString('o')
+                    $script:State.tasks[$task.taskId] = $candidate; Save-State
+                    $result = @{ task = $candidate }
+                }
+                'Integrate' { $result = Invoke-Integration $task }
+                'Recover' {
+                    foreach ($key in @('resume', 'resetUnmerged', 'previousOwnerStopped')) {
+                        if ($script:Request.Contains($key) -and $script:Request[$key] -isnot [bool]) { throw "$key 必须为 JSON 布尔值。" }
+                    }
+                    $resume = $script:Request.Contains('resume') -and $script:Request.resume
+                    $reset = $script:Request.Contains('resetUnmerged') -and $script:Request.resetUnmerged
+                    if ($resume -and $reset) { throw 'resetUnmerged=true 与 resume=true 互斥。' }
+                    $reason = if ($reset) { Require-Text $script:Request 'reason' } else { $null }
+                    $newOwner = if ($script:Request.Contains('newOwner')) {
+                        if (-not $script:Request.Contains('previousOwnerStopped') -or -not $script:Request.previousOwnerStopped) { throw '接管前必须显式确认原执行者已结束。' }
+                        if ($task.stage -ceq 'released') { throw '已释放任务不能接管。' }
+                        Require-Text $script:Request 'newOwner'
+                    } else { $null }
+                    $delivery = Get-DeliveryState $task
+                    $candidate = ($task | ConvertTo-Json -Depth 30 | ConvertFrom-Json -AsHashtable)
+                    if ($reset) { Reset-Unmerged $candidate $delivery $reason }
+                    if ($null -ne $newOwner) {
+                        $candidate.owner = $newOwner; $candidate.token = [guid]::NewGuid().ToString('N')
+                        $candidate.updatedAt = [DateTime]::UtcNow.ToString('o')
+                    }
+                    if ($reset -or $null -ne $newOwner) {
+                        $script:State.tasks[$task.taskId] = $candidate; Save-State
+                        $task = $candidate
+                    }
+                    if ($resume) { $result = Invoke-Integration $task }
+                    elseif ($reset) { $result = @{ task = $task; delivery = $delivery; note = '仅退回 validating，旧证据已归档；须同步最新 master 并重新验收新 SHA。Git 未修改。' } }
+                    else { $result = @{ task = $task; delivery = $delivery; note = '仅检查真实 Git；未执行集成。接管字段会显式更新 owner/token。' } }
+                }
+                'Release' {
+                    if ($task.stage -ceq 'released') { $result = @{ task = $task; note = '任务已经释放。' }; break }
+                    if ($task.stage -ceq 'integrated') {
+                        if ((Get-DeliveryState $task).status -cne 'integrated') { throw '实际 Git 交付状态不完整，不能释放。' }
+                    } else {
+                        if ($null -ne $task.pending) { throw '存在待恢复集成，先 Recover。' }
+                        if (-not $script:Request.Contains('abandon') -or $script:Request.abandon -isnot [bool] -or -not $script:Request.abandon) { throw '未集成任务只能显式放弃并说明原因；不会删除工作。' }
+                        $task.releaseReason = Require-Text $script:Request 'reason'
+                    }
+                    $task.stage = 'released'; $task.updatedAt = [DateTime]::UtcNow.ToString('o'); Save-State
+                    $result = @{ task = $task; note = '仅解除占用；分支、工作树及磁盘内容均保留。' }
+                }
+            }
+        }
+        $result | ConvertTo-Json -Depth 30
+    } finally { $lock.Dispose() }
+    exit 0
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
