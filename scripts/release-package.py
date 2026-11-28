@@ -1,0 +1,436 @@
+"""xutils 离线 ZIP 校验与显式私有目录事务安装；不执行载荷、不修改 PATH。"""
+import argparse
+from contextlib import contextmanager
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import sys
+import tempfile
+import zipfile
+
+LIMIT = 128 * 1024 * 1024
+PLATFORMS = {'win-x64', 'linux-x64'}
+FIXED = {'LICENSE', 'README.zh-CN.md', 'provenance.json', 'dependencies.json', 'third-party.json'}
+RELINK = {'relink/'+n for n in ('main.obj','run.obj','utf8.obj','execute.obj','encx_core.lib',
+         'encx_output.lib','CLI11.lib','iconv.lib','charset-debug.lib','relink.py',
+         'libiconv-source.tar.gz','project-source.tar.gz','port-recipe.zip','README.zh-CN.md')}
+SYSTEM = 'win-x64' if os.name == 'nt' else 'linux-x64'
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def unique_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError('JSON 重复键：'+key)
+        result[key] = value
+    return result
+
+
+def loads(data):
+    return json.loads(data, object_pairs_hook=unique_pairs)
+
+
+def encoded(value):
+    return json.dumps(value, ensure_ascii=False, indent=2).encode('utf-8')
+
+
+def safe_name(name):
+    if (not isinstance(name, str) or not name or len(name) > 200 or
+            any(c in name for c in '\\:<>"|?*') or
+            any(ord(c) < 32 for c in name) or
+            any(p in ('', '.', '..') or p.endswith((' ', '.')) or
+                p.split('.')[0].upper() in {'CON', 'PRN', 'AUX', 'NUL',
+                *(f'COM{i}' for i in range(10)), *(f'LPT{i}' for i in range(10))}
+                for p in name.split('/'))):
+        raise ValueError('非法相对路径：'+repr(name))
+    return name
+
+
+def metadata(meta):
+    if not isinstance(meta, dict) or meta.get('format') != 2:
+        raise ValueError('不支持的包格式')
+    if not re.fullmatch('[a-z][a-z0-9]{1,30}', str(meta.get('tool', ''))):
+        raise ValueError('无效工具名')
+    if not re.fullmatch(r'\d+\.\d+\.\d+', str(meta.get('version', ''))):
+        raise ValueError('版本须为三段式 SemVer')
+    if meta.get('platform') not in PLATFORMS:
+        raise ValueError('不支持的平台')
+    for key in ('sourceCommit', 'tagCommit'):
+        if not re.fullmatch('[0-9a-f]{40}', str(meta.get(key, ''))):
+            raise ValueError('无效提交：'+key)
+    if meta.get('tag') != meta['tool']+'-v'+meta['version']:
+        raise ValueError('标签与版本不符')
+    executable = meta['tool']+('.exe' if meta['platform'] == 'win-x64' else '')
+    if meta.get('executable') != executable:
+        raise ValueError('主程序与平台不符')
+    files = meta.get('files')
+    if not isinstance(files, dict) or not FIXED | {executable} <= files.keys():
+        raise ValueError('包缺少必要文件')
+    if meta['tool']=='watchfile' and meta['platform']=='win-x64' and 'libcrypto-3-x64.dll' not in files:
+        raise ValueError('Watchfile包缺少必要OpenSSL DLL')
+    if meta['tool']=='encx' and meta['platform']=='win-x64' and not RELINK <= files.keys():
+        raise ValueError('Encx包缺少完整重链材料')
+    for name, item in files.items():
+        safe_name(name)
+        allowed = name in FIXED | {executable} or bool(re.fullmatch(r'licenses/[a-zA-Z0-9._-]+\.txt', name))
+        # 仅 Watchfile 的既有动态 OpenSSL 载荷；不允许任意 DLL 注入。
+        allowed |= meta['tool'] == 'watchfile' and meta['platform'] == 'win-x64' and name == 'libcrypto-3-x64.dll'
+        allowed |= meta['tool'] == 'encx' and meta['platform'] == 'win-x64' and name in RELINK
+        if not allowed:
+            raise ValueError('不在显式有效载荷允许列表：'+name)
+        if (not isinstance(item, dict) or type(item.get('bytes')) is not int or
+                item['bytes'] < 0 or not re.fullmatch('[0-9a-f]{64}', str(item.get('sha256', '')))):
+            raise ValueError('无效文件记录')
+    if meta.get('artifactSha256') != files[executable]['sha256']:
+        raise ValueError('实物 hash 与文件清单不符')
+    return meta
+
+
+def verify_bytes(raw, *, expected_tool=None, expected_version=None, expected_platform=None, expected_hash=None):
+    if len(raw) > LIMIT or expected_hash is not None and sha(raw) != expected_hash:
+        raise ValueError('包大小或可信包 hash 不符')
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        infos = archive.infolist()
+        names = [safe_name(i.filename) for i in infos]
+        if len(names) > 80 or len(names) != len(set(n.casefold() for n in names)):
+            raise ValueError('文件过多、重复或大小写冲突')
+        if sum(i.file_size for i in infos) > LIMIT:
+            raise ValueError('解压大小超限')
+        for i in infos:
+            if (i.is_dir() or i.flag_bits & 1 or
+                    stat.S_IFMT(i.external_attr >> 16) not in (0, stat.S_IFREG)):
+                raise ValueError('拒绝目录、链接、特殊文件或加密成员')
+        if names.count('manifest.json') != 1 or archive.getinfo('manifest.json').file_size > 1024*1024:
+            raise ValueError('缺少或过大的清单')
+        meta = metadata(loads(archive.read('manifest.json')))
+        for key, expected in [('tool', expected_tool), ('version', expected_version), ('platform', expected_platform)]:
+            if expected is not None and meta[key] != expected:
+                raise ValueError('请求身份与包不符：'+key)
+        if set(names) != set(meta['files']) | {'manifest.json'}:
+            raise ValueError('实际文件与清单不符')
+        payload = {}
+        for name, record in meta['files'].items():
+            info = archive.getinfo(name)
+            if info.file_size != record['bytes']:
+                raise ValueError('文件大小不符：'+name)
+            data = archive.read(name)
+            if sha(data) != record['sha256']:
+                raise ValueError('文件 hash 不符：'+name)
+            if bool((info.external_attr >> 16) & 0o111) != (name == meta['executable']):
+                raise ValueError('可执行权限不符：'+name)
+            payload[name] = data
+        # 直接检查实物魔数/机器类型，拒绝把 ELF 标签改成 Windows 等身份欺骗。
+        binary = payload[meta['executable']]
+        import struct
+        if meta['platform'] == 'win-x64':
+            if binary[:2] != b'MZ' or len(binary) < 64:
+                raise ValueError('不是 PE 实物')
+            pe_at = struct.unpack_from('<I', binary, 60)[0]
+            if binary[pe_at:pe_at+6] != b'PE\0\0\x64\x86':
+                raise ValueError('不是 x64 PE')
+        elif binary[:6] != b'\x7fELF\x02\x01' or binary[18:20] != b'\x3e\0':
+            raise ValueError('不是 x64 ELF')
+        provenance = loads(payload['provenance.json'])
+        if any(provenance.get(k) != meta[k] for k in ('tool','version','platform','sourceCommit','tag','tagCommit','artifactSha256')):
+            raise ValueError('公开来源与包身份不符')
+        loads(payload['dependencies.json'])
+        third_party = loads(payload['third-party.json'])
+        if not isinstance(third_party, list) or any(not isinstance(x, dict) for x in third_party):
+            raise ValueError('第三方材料格式无效')
+        declared = {x['file'] for x in third_party}
+        if declared != {n for n in payload if n.startswith('licenses/')}:
+            raise ValueError('第三方许可文件与索引不符')
+        payload['manifest.json'] = archive.read('manifest.json')
+        return meta, payload
+
+
+def read_package(path, **expected):
+    path = Path(path)
+    no_links(path)
+    with path.open('rb') as stream:
+        raw = stream.read(LIMIT+1)
+    meta, payload = verify_bytes(raw, **expected)
+    # 同一校验快照保存在发布目录中，使后续状态检查不信任可被编辑的解包清单。
+    payload['.package.zip'] = raw
+    return meta, payload, sha(raw)
+
+
+def build(meta, payload, output):
+    meta = dict(meta)
+    meta['files'] = {n:dict(bytes=len(v), sha256=sha(v)) for n,v in payload.items()}
+    meta['artifactSha256'] = meta['files'][meta['executable']]['sha256']
+    stream = io.BytesIO()
+    with zipfile.ZipFile(stream, 'w') as archive:
+        for name, data in sorted({**payload, 'manifest.json':encoded(meta)}.items()):
+            info = zipfile.ZipInfo(name, (2026,1,1,0,0,0))
+            info.create_system = 3
+            info.external_attr = (stat.S_IFREG | (0o755 if name == meta['executable'] else 0o644)) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            archive.writestr(info, data)
+    raw = stream.getvalue()
+    verify_bytes(raw)
+    with Path(output).open('xb') as f:
+        f.write(raw)
+    return sha(raw)
+
+
+def no_links(path):
+    """拒绝现有整条父路径中的符号链接及 Windows junction/reparse。"""
+    path = Path(os.path.abspath(path))
+    for node in [*reversed(path.parents), path]:
+        try:
+            s = node.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISLNK(s.st_mode) or getattr(s, 'st_file_attributes', 0) & 0x400:
+            raise ValueError('路径链含链接或重解析点：'+str(node))
+    return path
+
+
+def root_check(root):
+    if not Path(root).is_absolute():
+        raise ValueError('安装根须显式绝对路径')
+    root = no_links(root)
+    marker = root / '.xutils-private-root.json'
+    no_links(marker)
+    if loads(marker.read_bytes()) != {'format':1,'purpose':'xutils-explicit-private-install'}:
+        raise ValueError('未初始化的私有安装根')
+    for name in ('releases', 'state'):
+        no_links(root / name)
+        if not (root / name).is_dir():
+            raise ValueError('私有根结构无效')
+    return root
+
+
+def initialize(root):
+    if not Path(root).is_absolute():
+        raise ValueError('私有根须绝对路径')
+    root = no_links(root)
+    # 只接受新建的空目录；防止误认领任意现有安装。
+    root.mkdir(parents=False, exist_ok=False)
+    (root/'releases').mkdir()
+    (root/'state').mkdir()
+    (root/'.xutils-private-root.json').write_bytes(encoded({'format':1,'purpose':'xutils-explicit-private-install'}))
+
+
+@contextmanager
+def lock(root):
+    target = root/'.install.lock'
+    no_links(target)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        yield
+    finally:
+        target.unlink()
+
+
+def state_read(root, tool):
+    if not re.fullmatch('[a-z][a-z0-9]{1,30}', tool):
+        raise ValueError('无效工具名')
+    no_links(root/'state'/f'{tool}.json')
+    path = root/'state'/f'{tool}.json'
+    if not path.exists():
+        return None
+    value = loads(path.read_bytes())
+    if set(value) != {'format','tool','current','previous'} or value['format'] != 1 or value['tool'] != tool:
+        raise ValueError('安装状态格式损坏')
+    for key in ('current','previous'):
+        if value[key] is not None and not re.fullmatch('[0-9a-f]{64}', str(value[key])):
+            raise ValueError('非法发布目录标识')
+    if value['current'] is None:
+        raise ValueError('缺少当前发布目录')
+    return value
+
+
+def installed_release(root, release, tool):
+    path = root/'releases'/release
+    no_links(path)
+    if not path.is_dir():
+        raise ValueError('缺少已安装发布目录')
+    no_links(path/'manifest.json')
+    meta = metadata(loads((path/'manifest.json').read_bytes()))
+    no_links(path/'.package.zip')
+    original_meta, _ = verify_bytes((path/'.package.zip').read_bytes(), expected_tool=tool,
+                                    expected_platform=SYSTEM, expected_hash=release)
+    if original_meta != meta:
+        raise ValueError('已安装清单与原包快照不符')
+    if meta['tool'] != tool or meta['platform'] != SYSTEM:
+        raise ValueError('已安装身份不符')
+    actual = set()
+    for directory, dirs, files in os.walk(path, followlinks=False):
+        for name in [*dirs, *files]:
+            no_links(Path(directory)/name)
+        for name in files:
+            actual.add((Path(directory)/name).relative_to(path).as_posix())
+    if actual != set(meta['files']) | {'manifest.json', '.package-sha256', '.package.zip'}:
+        raise ValueError('已安装文件列表被改动')
+    if (path/'.package-sha256').read_text() != release:
+        raise ValueError('发布目录 receipt 不符')
+    for name, record in meta['files'].items():
+        data = (path/name).read_bytes()
+        if len(data) != record['bytes'] or sha(data) != record['sha256']:
+            raise ValueError('已安装载荷被改动：'+name)
+    return meta, path
+
+
+def atomic_state(root, tool, value):
+    no_links(root/'state'/f'{tool}.json')
+    fd, name = tempfile.mkstemp(prefix='.state-', dir=root/'state')
+    try:
+        with os.fdopen(fd, 'wb') as stream:
+            stream.write(encoded(value))
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(name, root/'state'/f'{tool}.json')
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def preflight(meta, payload):
+    """只读系统库存在性/ELF ABI检查，不执行或加载包中代码；不是完整OS兼容认证。"""
+    dependencies=loads(payload['dependencies.json'])
+    if SYSTEM=='win-x64':
+        import ctypes
+        buffer=ctypes.create_unicode_buffer(32768)
+        if not ctypes.windll.kernel32.GetSystemDirectoryW(buffer,len(buffer)):
+            raise ValueError('无法核对Windows系统库目录')
+        system=Path(buffer.value)
+        for item in dependencies.get('imports',[]):
+            name=item['library']
+            if name.lower().startswith(('msvcp140','vcruntime140')) and not (system/name).is_file():
+                raise ValueError('缺少Microsoft VC++ x64运行库：'+name)
+            if name.lower()=='libcrypto-3-x64.dll' and name not in payload:
+                raise ValueError('缺少包内OpenSSL DLL')
+    else:
+        roots=[Path('/lib/x86_64-linux-gnu'),Path('/usr/lib/x86_64-linux-gnu'),Path('/lib64'),Path('/usr/lib64'),Path('/lib'),Path('/usr/lib')]
+        found={}
+        for name in dependencies.get('needed',[]):
+            if '/' in name:raise ValueError('非法系统动态库名称')
+            path=next((r/name for r in roots if (r/name).is_file()),None)
+            if path is None:raise ValueError('缺少必要系统动态库：'+name)
+            found[name]=path
+        versions=dependencies.get('symbolRequirements',{})
+        required=dependencies.get('symbolVersions',[])
+        if versions:required += [n+'_'+v for n,v in versions.items() if v]
+        for abi in required:
+            if abi.startswith(('GLIBCXX_','CXXABI_')):
+                lib=found.get('libstdc++.so.6')
+                if not lib or abi.encode()+b'\0' not in lib.read_bytes():raise ValueError('系统libstdc++缺少版本符号：'+abi)
+            elif abi.startswith('GLIBC_'):
+                actual=os.confstr('CS_GNU_LIBC_VERSION').split()[-1]
+                if tuple(map(int,actual.split('.'))) < tuple(map(int,abi[6:].split('.'))):
+                    raise ValueError('系统glibc低于ABI要求：'+abi)
+
+
+def install(package, root, *, tool, version, package_hash, fault=None):
+    # 验证读取后保留同一不可变 bytes 快照；不重新打开原 ZIP 提取。
+    meta, payload, release = read_package(package, expected_tool=tool, expected_version=version,
+                                         expected_platform=SYSTEM, expected_hash=package_hash)
+    preflight(meta,payload)
+    root = root_check(root)
+    with lock(root):
+        old = state_read(root, tool)
+        if old:
+            prior, _ = installed_release(root, old['current'], tool)
+            if old['current'] == release:
+                return old
+            if tuple(map(int, meta['version'].split('.'))) <= tuple(map(int, prior['version'].split('.'))):
+                raise ValueError('升级须严格增加版本；降版请用 rollback')
+        destination = root/'releases'/release
+        no_links(destination)
+        if destination.exists():
+            installed_release(root, release, tool)
+        else:
+            stage = Path(tempfile.mkdtemp(prefix='.stage-', dir=root/'releases'))
+            try:
+                for name, data in payload.items():
+                    target = stage/name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(data)
+                    target.chmod(0o755 if name == meta['executable'] else 0o644)
+                (stage/'.package-sha256').write_text(release)
+                if fault:
+                    fault('extracted')
+                os.rename(stage, destination)
+            finally:
+                if stage.exists():
+                    shutil.rmtree(stage)
+        installed_release(root, release, tool)
+        if fault:
+            fault('before-switch')
+        value = {'format':1,'tool':tool,'current':release,'previous':old['current'] if old else None}
+        atomic_state(root, tool, value)
+        return value
+
+
+def rollback(root, tool):
+    root = root_check(root)
+    with lock(root):
+        old = state_read(root, tool)
+        if not old or not old['previous']:
+            raise ValueError('没有可回退版本')
+        installed_release(root, old['previous'], tool)
+        value = dict(old, current=old['previous'], previous=old['current'])
+        atomic_state(root, tool, value)
+        return value
+
+
+def current(root, tool):
+    root = root_check(root)
+    value = state_read(root, tool)
+    if not value:
+        raise ValueError('工具未安装')
+    meta, path = installed_release(root, value['current'], tool)
+    return dict(value, version=meta['version'], executable=str(path/meta['executable']))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    sub = p.add_subparsers(dest='command', required=True)
+    init = sub.add_parser('init', help='创建显式的全新私有根；父目录必须已存在')
+    init.add_argument('--root', type=Path, required=True)
+    verify = sub.add_parser('verify', help='只校验，不执行')
+    verify.add_argument('package', type=Path)
+    install_p = sub.add_parser('install', help='校验后事务安装/升级，不运行载荷')
+    install_p.add_argument('package', type=Path)
+    for parser in (verify, install_p):
+        parser.add_argument('--tool', required=True)
+        parser.add_argument('--version', required=True)
+        parser.add_argument('--sha256', required=True)
+    install_p.add_argument('--root', type=Path, required=True)
+    for name in ('rollback','status'):
+        q = sub.add_parser(name)
+        q.add_argument('--root', type=Path, required=True)
+        q.add_argument('--tool', required=True)
+    a = p.parse_args()
+    try:
+        if a.command == 'init':
+            initialize(a.root)
+            result = {'initialized':True}
+        elif a.command == 'verify':
+            m, _, _ = read_package(a.package, expected_tool=a.tool, expected_version=a.version, expected_hash=a.sha256)
+            result = {k:m[k] for k in ('tool','version','platform','artifactSha256')}
+        elif a.command == 'install':
+            result = install(a.package, a.root, tool=a.tool, version=a.version, package_hash=a.sha256)
+        elif a.command == 'rollback':
+            result = rollback(a.root, a.tool)
+        else:
+            result = current(a.root, a.tool)
+    except (OSError, ValueError, KeyError, TypeError, zipfile.BadZipFile) as error:
+        p.exit(1, '分发包操作失败：'+str(error)+'\n')
+    print(json.dumps(result, ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()

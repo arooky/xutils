@@ -198,7 +198,7 @@ def safe_json_args(tool):
         'dnsx': ['bad domain', '--json'], 'portcheck': ['bad-target', '--json'],
         'driftx': ['diff', 'f09-missing-a.json', 'f09-missing-b.json', '--json'],
         'runx': ['show', 'f09-missing-record', '--json'], 'gitrecent': ['--json', '--days', 'invalid'],
-        'gitwhy': ['f09-missing-input', '--json'], 'sizex': ['f09-missing-input', '--json'],
+        'gitwhy': ['--json'], 'sizex': ['f09-missing-input', '--json'],
     }.get(tool, ['--json', '--f09-invalid-option'])
 
 

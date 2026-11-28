@@ -1,0 +1,61 @@
+# F11 离线分发包与隔离消费
+
+本轮交付 Windows x64、Linux x64 各 30 个独立 ZIP，以及统一索引、Python 标准库校验/私有安装器和中文入口。不包含 macOS，不扩展 CI/CD，不更新本机安装、持久 PATH 或产品版本，不推送远端。
+
+项目经用户明确授权采用 MIT，版权署名 `2026 xutils contributors`，标准法律文本保留英文。项目许可不替代第三方许可。第三方来源矩阵记录实际版本、原文 hash、正式来源及判据；系统与依赖矩阵逐 60 份实物记录链接形态、系统库、ABI 和有证支持范围。
+
+## 交付结构和身份
+
+分发目录含 `README.zh-CN.md`、`LICENSE`、`release-package.py`、`consume-distribution.py`、`index.json`、`SHA256SUMS`、`packages/` 和 `historical-upgrade-fixtures/`。后者仅有三栈六份真实旧版验收夹具，不与 60 个推荐当前包混算。
+
+每个包的 `manifest.json` 为 format=2，绑定工具、三段版本、目标平台、**实际构建提交**、产品标签及标签提交、原实物 hash、主程序名称和全有效载荷的大小/hash。全部原实物保留原字节；未把产品标签提交冒充构建提交。`provenance.json` 附前轮来源清单 hash、原始来源类型、必要原证据指纹和原等价规则；原始本机路径、token、详细日志不随包。校验和是完整性检查，不提供发布者签名认证，索引和校验器须来自可信渠道。
+
+每包另含项目 `LICENSE`、中文说明、`dependencies.json`、`third-party.json` 和所需许可原文。Windows Watchfile 附原发布归档中 hash 绑定的 OpenSSL DLL。Windows Encx 另附 LGPL 重链材料。
+
+## 支持基线与必要条件
+
+本批声明支持基线限定为实际验收环境：Windows 11 x64 build 26300；Ubuntu 26.04 x86_64、WSL2 Linux 6.18.58.1、glibc 2.43。不是宣称这些是程序理论最早可运行版本，也不声称所有更早或更晚系统通过。其他系统应在独立目录验证后再自行采用。
+
+逐实物的 PE 导入和 ELF NEEDED/版本符号取自真实文件。PE 的 OS/subsystem 标头不是所有动态 API 的最低 Windows 版本证明。Linux ELF 符号下限也不是旧发行版验收：本批 NativeAOT 为 GLIBC 2.34；C++ 为 GLIBC 2.38、CXXABI 1.3.15，GLIBCXX 多为 3.4.32、Headx 为 3.4.34。各包详情优先于此概述。
+
+Ownx、Pidofx、Watchfile 的 Windows 原件需要 MSVC v14 x64 动态运行库。本批已验收的前置版本为 `14.51.36247.0`，使用不低于该基线的官方运行库；本任务不安装系统组件、不从开发机复制系统 DLL。其余早期 C++ 原件主要静态 CRT，不能把此结论套到三个动态 CRT 工具。Windows UCRT/API-set 由系统提供。
+
+Go 依实物 `go version -m` 记录工具链、模块和 CGO。Logx Linux 为 CGO_ENABLED=1、动态依赖 libc/GLIBC 2.34，其余当前 Go Linux 实物为静态；不概括为全部 Go 零动态依赖。NativeAOT 不依赖托管 .NET 运行时，仍依赖所列系统库。安装器会只读检查关键 Windows 运行库存在性及 Linux 系统库/版本符号必要条件；该预检不代替操作系统兼容认证。
+
+## 许可闭包
+
+.NET 真实实物均内嵌 runtime `10.0.15+8e0f8ed2312954727f8919d7d1c2f78b483b4ee7`；分别携带 Windows/Linux 原 runtime pack 的 LICENSE 和 THIRD-PARTY-NOTICES。两平台文本规范化后相同，但原件行尾不同，未用 Windows 文件冒充 Linux 来源。System.CommandLine 2.0.10、Kvx 的 YamlDotNet 18.1.0 按实际 NuGet nuspec 对应源码提交取许可。
+
+Go 按各实物模块路径、版本和模块 hash 取已恢复模块缓存的 LICENSE，并按各原工具链取 Go 官方许可。C++ 按各实际构建提交的 vcpkg 清单与 builtin-baseline、官方 registry 的版本解析、原平台安装/configure 日志与实际链接 CMake 目标绑定。Ownx 特别核对原构建日志使用的共享缓存版本头。可复用同版本许可文本，但逐实物的依赖版本依据单独保留。
+
+Windows Encx 静态 GNU libiconv 1.18#3 按 LGPL 2.1，Linux Encx 原 CMake 明确使用系统 libc 内置 iconv。Windows 包 `relink/` 提供 libiconv 完整原源码、实际三个补丁与配方、实际构建提交的完整应用 C++ 源码、原对象/所需库、可替换 `--iconv` 和 `--charset` 的重链接入口，以及修改/逆向调试权利说明。原对象重链与真实 Shift-JIS 日文→UTF-8 字节转换已验证，重链产物独立存放，不替换分发原件，不声称重链字节可复现。未把独立 GPL iconv 程序作为可执行文件分发。
+
+原二进制与必要重链对象含编译器嵌入的工程/PDB/依赖源码诊断路径；这是已分类披露的原实物属性。本轮不改写其字节，不声称全包零构建路径。公开清单和说明不含开发机原始日志或凭据。
+
+## 安全校验与私有安装
+
+`release-package.py verify` 校验时不执行载荷，拒绝重复 JSON 键、缺件、大小/hash 不符、大小写冲突/重复路径、路径穿越/绝对路径/Windows ADS/保留设备名、链接/目录/特殊文件/加密成员、错误主程序平台魔数和身份。包内有效载荷采用显式允许列表；Watchfile 必需 DLL、Encx 完整重链材料不得缺失。ZIP 原始/解压大小和成员数量受限。
+
+安装必须显式指定绝对私有根，先 `init` 创建全新目录；不自动认领已有目录。路径链含符号链接或 Windows junction/reparse 时拒绝。验证保留同一 bytes 快照提取，避免验证后重新打开 ZIP 的替换窗口。每个发布目录保存原 ZIP 快照，并绑定目录内容地址，后续不信任可被编辑的解包清单。
+
+所有工具共用同一安装事务，没有按产品分支的升级实现。发布目录不可变，升级不覆盖旧 EXE；最后原子替换单工具状态文件。升级严格增加版本，同包重复安装幂等；回退验证 previous 完整后切换，允许当前载荷损坏时恢复。previous 损坏时拒绝且状态不变。用户文件位于私有根自有目录中，不放 releases/state。失败保留旧 current；切换前故障可能保留未激活的完整新发布目录，重试可复用。
+
+并发用排他文件锁立即拒绝，不按年龄抢占。异常进程退出可能留下 `.install.lock`；先核实锁内 PID 已结束且没有安装进程，再由使用者处理该私有锁。没有自动清理历史发布目录；仅记录最近两个激活状态，不能声称任意历史版本都可一键回退。并发恶意同用户改写安装根不在文件完整性工具可认证的威胁模型中；安装目录应由使用者控制。
+
+## 构建与复验入口
+
+
+本批材料生成按顺序使用 `prepare-distribution.py`、`finalize-distribution-inputs.py`、`collect-upgrade-fixtures.py`、`build-distribution.py`。参数见各脚本 `--help`；前两者明确接收前轮实物清单、NuGet/Go 缓存、实际 Linux runtime pack、原 C++ 依赖/重链保全证据和官方 vcpkg registry。它们是本批历史实物适配流程，不是宣称已完成新的远端 CI/CD。以后产生新版本时，须给对应新实物和依赖来源，不直接套用本批版本。
+
+完整性与消费均可只用分发目录运行，Python 3.11 以上、无需 pip：
+
+```text
+python release-package.py verify <包路径> --tool <工具> --version <版本> --sha256 <可信索引包hash>
+python release-package.py init --root <全新私有根绝对路径>
+python release-package.py install <包路径> --root <私有根绝对路径> --tool <工具> --version <版本> --sha256 <可信索引包hash>
+python release-package.py status --root <私有根绝对路径> --tool <工具>
+python release-package.py rollback --root <私有根绝对路径> --tool <工具>
+python consume-distribution.py --bundle <分发目录绝对路径> --work <全新验收目录绝对路径> --output <报告绝对路径>
+```
+
+Linux 通常用 `python3`。消费脚本复制完整分发目录到仓库外任务私有目录，所有程序按安装后的绝对路径执行，PATH 设为带陷阱的私有目录；version/help/固定 JSON 探针不执行业务网络或用户数据操作。Gitwhy 使用缺 path 的 `--json` 用法错误路径；“不存在文件”会先识别 Git 仓库，不能作为无外部命令探针，此根因已同时修正旧审计脚本。
