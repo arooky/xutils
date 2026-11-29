@@ -7,7 +7,7 @@
 - [pathx](../tools/pathx.md)：整理路径、切换路径形式或比较路径；多数命令只做词法处理。
 - [whichx](../tools/whichx.md)：知道命令文件在哪里、是否被另一份安装遮蔽。
 - [sizex](../tools/sizex.md)：统计文件或目录体积，找出占空间的大文件。
-- [emptyx](../tools/emptyx.md)：列出零字节文件和空目录，不删除。
+- [emptyx](../tools/emptyx.md)：列出零字节文件和空目录，不删除。首次试用可先按参考文档“准备演示目录”建一个含空文件、空目录和 `build/` 的临时目录，再用 `emptyx --kind file .`、`emptyx --kind dir --exclude build .` 实际寻找空项。
 - [recentx](../tools/recentx.md)：找出按文件系统时间最近变化的文件。
 - [newerx](../tools/newerx.md)：判断第一个文件或目录是否比第二个更新。
 - [hashx](../tools/hashx.md)：用哈希比较内容、生成或核对清单、查找重复文件。

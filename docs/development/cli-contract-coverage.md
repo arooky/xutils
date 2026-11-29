@@ -23,7 +23,7 @@
 | [waitx](../tools/waitx.md) | 等文件或服务就绪后执行命令 | 等指定进程退出 | 历史包：任务包、0.10.1 输出修复 |
 | [portcheck](../tools/portcheck.md) | 检查一个明确地址是否可连 | 从 stdin 清单逐个检查目标 | 补表：发布契约、`internal/portcheck/cli/release_contract_test.go`；0.4.1 输出矩阵及受控监听代表任务见 `output_failure_test.go`、`release_output*_test.go` 与返修批卡 |
 | [dnsx](../tools/dnsx.md) | 查询名字的指定 DNS 记录 | 重复查询或与系统解析对照 | 历史包：0.12 任务包；业务验证使用自建 DNS stub |
-| [emptyx](../tools/emptyx.md) | 找零字节文件 | 找空目录并排除构建目录 | 补表：已有交付、`internal/emptyx/cli/example_contract_test.go`；根例全部空结果，输出待证 |
+| [emptyx](../tools/emptyx.md) | 找零字节文件 | 找空目录并排除构建目录 | 补表：0.4.4 帮助与示例、`internal/emptyx/cli/example_contract_test.go`；根示例已在自建树实际命中（含 `build` 排除）；0.4.3 输出失败已注入/真实断管回归 |
 | [exitx](../tools/exitx.md) | 解释一个状态码 | 运行命令后解释结果，或显式传入 last 环境值 | 补表：原验收、`internal/exitx/cli/example_contract_test.go`；last 已明确环境传递，输出待证 |
 | [recentx](../tools/recentx.md) | 找目录中最近变化的文件 | 限时间或扩展名分组查看 | 补表：原验收、`internal/recentx/cli/example_contract_test.go`；输出待证 |
 | [urlx](../tools/urlx.md) | 解析 URL 或 stdin URL 清单 | 修改查询参数或接合相对引用 | 补表：0.9.2 验收、`internal/urlx/cli/example_contract_test.go`；query 修改已存在，输出待证 |
@@ -62,7 +62,7 @@ Go 路径以 `xutils-go/` 为根，C++ 路径以 `xutils-cpp/` 为根。上表�
 | waitx | 指定 kind 与一个目标 | 不读目标清单；子进程继承 | 单目标；不做 AND/OR | 类型条件、反向条件等 | 人读/JSON | 0.10.1 结果写失败修复；超时/执行边界沿设计 | 三 shell |
 | portcheck | 一次 TCP；UDP 显式选 | `-` 逐行目标，先全校验 | 批量来自 stdin，串行 | 地址族、协议、超时 | 人读/JSON；批量 JSONL | 0.4.1 首错/短写；单目标 Unix SIGPIPE 与批量退出1分验，非零/预检优先级保持 | 未提供；待决策 |
 | dnsx | 显式名字，默认 A/AAAA | 显式清单 | 有界保序查询/重复 | 类型、服务器/系统对照 | 人读/JSON/批量约定 | 取消、暂存及结果发布历史包 | 三 shell |
-| emptyx | 显式路径；省略按设计当前目录 | 不读路径清单 | 多路径 | kind、深度、exclude、跟随 | 路径/JSON | 部分失败沿原设计；成功结果写失败静态待证 | 未提供；待决策 |
+| emptyx | 显式路径；省略按设计当前目录 | 不读路径清单 | 多路径 | kind、深度、exclude、跟随 | 路径/JSON | 部分失败沿原设计；结果写失败由 0.4.3 首错/短写/真实断管回归；0.4.4 根示例改为自建树实际命中 | 未提供；待决策 |
 | exitx | 数值直入；另有 last/run | 不读码清单；run 子进程继承 | 一个码或一条命令 | domain | 解释人读/JSON/quiet | last 须环境变量；成功解释输出失败静态待证 | 未提供；待决策 |
 | recentx | 当前目录，默认修改时间 | 不读路径清单 | 单根目录，不是缺陷 | within/top/time/exclude/group | 列表/分组/JSON | 深层部分失败；成功结果写失败静态待证 | 未提供；待决策 |
 | urlx | URL 直入解析，不联网 | parse 独占 `-` 逐行 | stdin 批量；非任意多位置项 | normalize、query set 等动作 | 分量/URL/JSON/JSONL | 坏输入和脱敏已有回归；成功写失败静态待证 | 未提供；待决策 |
@@ -86,7 +86,7 @@ Go 路径以 `xutils-go/` 为根，C++ 路径以 `xutils-cpp/` 为根。上表�
 | gitwhy | 一个路径查最后变更 | 不读取 | 一路径/行范围；非路径清单 | line/history/revision/lines/follow | 摘要/归属/JSON/quiet | Git 参数、取消/双流历史包；P10 屏幕实物差异单列 | 三 shell |
 | runx | 默认执行一条 `-- argv` | 子进程继承，不读命令列表 | 一条命令；历史记录按命令查询 | show/output 等记录动作 | 报告/JSON；raw 原字节导出 | 历史0.7边界；本轮 F13 停止，不能据此全关安全审查 | 三 shell |
 
-Portcheck 0.4.1 已增加受控监听成功与混合批量的帮助示例和代表任务断言，原始双平台结果随返修批卡保全。具体补表优先级：Emptyx 应展示实际找到空项；Watchfile 应展示有界真实事件与触发。Logx/Sizex/Ownx 的根帮助仍较长，应按任务分层；Recentx/Pidofx 可将系统 API、schema 与非目标说明移到详细参考。Urlx 已有 query 修改、Exitx 已解释 last 环境传递，不能重复报成未实现。
+Portcheck 0.4.1 已增加受控监听成功与混合批量的帮助示例和代表任务断言，原始双平台结果随返修批卡保全；Emptyx 已由 0.4.4 展示实际找到空项（见 `20261130-emptyx-help`）；Watchfile 应展示有界真实事件与触发。Logx/Sizex/Ownx 的根帮助仍较长，应按任务分层；Recentx/Pidofx 可将系统 API、schema 与非目标说明移到详细参考。Urlx 已有 query 修改、Exitx 已解释 last 环境传递，不能重复报成未实现。
 
 ## 三栈组件的维护责任与复验影响
 

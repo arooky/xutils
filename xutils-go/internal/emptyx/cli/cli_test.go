@@ -26,13 +26,14 @@ func TestHelpAndVersion(t *testing.T) {
 		t.Fatalf("help exit=%d", exit)
 	}
 	for _, s := range []string{
-		"emptyx samples/fixtures/tree",
-		"emptyx --json samples/fixtures/tree",
-		"emptyx --kind file samples/fixtures/tree",
-		"emptyx --max-depth 0 samples/fixtures/tree",
-		"emptyx --exclude build samples/fixtures/tree",
-		"emptyx -L samples/fixtures/tree",
+		"emptyx --kind file .",
+		"emptyx --kind dir --exclude build .",
+		"emptyx --json --kind file .",
+		"emptyx --max-depth 0 .",
+		"emptyx -q --kind dir .",
+		"没有找到空项仍算成功",
 		"扫描成功（含 0 条空项）",
+		"docs/tools/emptyx.md",
 	} {
 		if !strings.Contains(out, s) {
 			t.Errorf("help 缺少 %q", s)
@@ -42,7 +43,7 @@ func TestHelpAndVersion(t *testing.T) {
 		t.Fatalf("帮助不应引入删除或 stdin：%s", out)
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.4.3" {
+	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.4.4" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -110,7 +111,7 @@ func TestJSONAndHumanFromTemp(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.4.3" {
+	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.4.4" {
 		t.Fatalf("header=%+v", env)
 	}
 	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 1 || len(env.Result.Items) != 2 {
@@ -253,7 +254,7 @@ func TestJSONMaxDepthAndExclude(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.4.3" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
+	if env.Version != "0.4.4" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
 		t.Fatalf("max_depth 回显：%+v", env)
 	}
 	if env.Result.Exclude != nil {
@@ -339,7 +340,7 @@ func TestJSONFollowFlag(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Result == nil || !env.Result.Follow || env.Version != "0.4.3" {
+	if env.Result == nil || !env.Result.Follow || env.Version != "0.4.4" {
 		t.Fatalf("-L follow 回显：%+v", env)
 	}
 
@@ -453,7 +454,7 @@ func TestFilterComboHumanAndJSONSameItems(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.4.3" || env.Result == nil || !env.OK {
+	if env.Version != "0.4.4" || env.Result == nil || !env.OK {
 		t.Fatalf("envelope=%+v", env)
 	}
 	if env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 || len(env.Result.Exclude) != 2 || env.Result.Follow {

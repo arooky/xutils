@@ -1,6 +1,6 @@
 # emptyx — 空文件与空目录检查器
 
-> 状态：v0.4.3 输出失败契约补丁 · 技术栈：Go · 版本目标：0.4.3
+> 状态：v0.4.4 帮助与代表任务示例补丁 · 技术栈：Go · 版本目标：0.4.4
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.3 已发布 `--max-depth` / `--exclude`。v0.4 只做 **`-L/--follow`**：跟随目录符号链接与 Windows junction 进入目标，祖先链判环。缺省不跟随，列出行为与 v0.3 兼容。不做 `--remove`（即便带 `--dry-run` 也不做）。
 > emptyx 是 Go 项目（`xutils-go/`）的第六个工具，与 waitx / retryx / sizex / portcheck / dnsx 同线。落地路径：`cmd/emptyx` + `internal/emptyx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `emptyx-v*` 已覆盖。
@@ -8,6 +8,17 @@
 ## v0.4.3 输出失败契约修复
 
 人读/quiet 与 JSON 结果在 stdout 写入失败时诊断到 stderr 并返回 1。已写出的部分字节无法撤回，不在损坏的 stdout 上追加错误 envelope。帮助、版本、业务结果与成功路径的诊断输出均检查首个写入错误；短写且未返回 error 按 io.ErrShortWrite 处理，失败后不再向同一底层流写入。退出码优先级：已有业务非零码保持；仅原成功（0）转换为 I/O 失败（1）。正常数据内容与 JSON 字段保持不变。回归通过真实 CLI 注入立即失败与部分写入后失败的 writer，保留旧红新绿证据；不新增 flag 或依赖。 Unix 原生 fd1/fd2 的真实无读端管道可能在错误返回给 CLI 前由 Go 默认 SIGPIPE 终止；本次 Linux 实测为信号 13（父进程 returncode=-13，shell 常呈现 141），不把该平台信号终止冒写成显式返回 1。上述退出码优先级适用于能够返回到 CLI 的 I/O 错误。
+
+## v0.4.4 帮助与代表任务示例
+
+0.4.3 已修复输出失败契约，本补丁不重做。旧根帮助示例只扫描 `samples/fixtures/tree`（该夹具无空项），能证明“空结果仍成功”，却教不会用户如何找到空文件或空目录。本版只改帮助文案、示例行为测试与相应文档/smoke 断言，不改扫描语义。
+
+- 根帮助说明：默认扫描省略路径时的当前目录并递归、只读不删除、默认不跟随目录链接（`-L` 才跟随）、无空项仍退出 0。
+- 主要示例改为“找零字节文件”（`--kind file`）与“找空目录并排除构建目录”（`--kind dir --exclude build`），另保留 `--json`、`--max-depth 0`、`-q` 三条常用示例；全部以用户自己的目录 `.` 运行，不依赖仓库夹具。
+- 帮助保留简短退出码层次，完整错误细节留在本设计与参考文档；不引入删除、stdin、补全或 man，不新增 flag，不改 JSON 字段与退出码语义。
+- 示例测试改为在 `t.TempDir()` 自建的树（零字节文件、非空文件、空目录、非空目录、`build/` 内含空项、嵌套子目录）中实际命中，断言命中集合、排序、`--exclude` 效果与人类/JSON 双轨一致；空结果成功、错误输入、深层部分失败、权限、链接与 0.4.3 输出故障测试全部保留。
+- 用户文档补充“准备演示目录”的 PowerShell 与 bash 步骤，两平台分别实跑验证。
+- 版本源 `core.Version`、README、smoke 断言与 envelope `version` 同步为 `0.4.4`；不覆盖既有标签。
 
 ## 1. 一句话定位
 
@@ -65,7 +76,9 @@ emptyx [选项] [路径...]
 | v0.3（已发布） | `--max-depth <N>`（0=仅顶层，缺省不限制）；`--exclude <glob>` 可重复 | 已实现、合入 master 并以 `emptyx-v0.3.0` 打标签发布 |
 | v0.4（已发布） | `-L/--follow`：跟随目录符号链接与 Windows junction 进入目标；祖先链判环 | 已发布 `emptyx-v0.4.0`（本补丁不覆盖）。不传 `-L` 时列出行为与 v0.3 相同（当时 envelope `version` 为 `0.4.0`） |
 | v0.4.1（已交付补丁） | 无新 flag。用真实目录树锁住空文件、空目录、过滤计数、跟随判环和字面路径的现有契约 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `emptyx-v0.4.0` |
-| **v0.4.2（本版补丁）** | 修复扫描根能 `Lstat` 但不能 `ReadDir` 时错误归为深层部分失败的问题 | 普通根、多根中的拒绝根及 `-L` 根目录链接均返回 `5 / permission_denied`、`result=null`；深层错误仍保留部分结果；无新 flag |
+| **v0.4.2（已交付补丁）** | 修复扫描根能 `Lstat` 但不能 `ReadDir` 时错误归为深层部分失败的问题 | 普通根、多根中的拒绝根及 `-L` 根目录链接均返回 `5 / permission_denied`、`result=null`；深层错误仍保留部分结果；无新 flag |
+| v0.4.3（已交付补丁） | 修复结果写入 stdout 失败被误报为成功 | 首错后不再写同一流，成功路径转退出码 1；已有业务非零码保留；不新增 flag |
+| **v0.4.4（本版补丁）** | 重写根帮助与代表任务示例，示例改为实际找到空项的行为测试 | 不改扫描语义、flag、JSON 字段或退出码；版本串同步 `0.4.4` |
 | v0.5+（扩展，仅记录不实现） | `--remove`（必须 `--dry-run` 可测） | 见 §6 |
 
 v0.4 兼容说明：不传 `-L/--follow` 时，扫描范围、`--kind` 过滤、人类轨 `kind<TAB>path`、`-q` 仅路径、`--max-depth` / `--exclude` 与 v0.3 相同。JSON `result` 增加 `follow`（bool，缺省 `false`）。不新增 `kinds` 字段。后续扩展**不得**把 `--remove` 做成无 `--dry-run` 的删除。
@@ -73,6 +86,8 @@ v0.4 兼容说明：不传 `-L/--follow` 时，扫描范围、`--kind` 过滤、
 v0.4.1 兼容：命令面与 v0.4.0 相同，不新增 flag，不改变扫描语义。只把已进 master 的只读扫描边界回归收进本标签。envelope `version` 与 `-V` 为 `0.4.1`。
 
 v0.4.2 兼容：恢复已有顶层权限错误契约；此前误报 `1 / partial_failure` 的根目录枚举失败改为退出 5，JSON 不返回先前根的部分结果。默认不跟随链接、深层目录部分失败与祖先链判环不变。envelope `version` 与 `-V` 为 `0.4.2`。不引入依赖、删除能力或新输出字段。
+
+v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3 相同，只改帮助文案、示例测试、用户演示步骤与版本串。envelope `version` 与 `-V` 为 `0.4.4`。
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -89,7 +104,7 @@ v0.4.2 兼容：恢复已有顶层权限错误契约；此前误报 `1 / partial
 | `--exclude <glob>` | 排除匹配 glob 的路径，可重复（§2.2.2） |
 | `-L, --follow` | 跟随目录符号链接与 Windows junction 进入目标（§2.2.3）；缺省不跟随 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `emptyx 0.4.2` |
+| `-V, --version` | 版本，输出 `emptyx 0.4.4` |
 
 **不提供 `--dry-run`**：emptyx 默认不修改系统状态，扫描是只读遍历；`--dry-run` 无意义、不实现。本版也不做 `--remove`，因此没有「先 dry-run 再删」的路径。
 
@@ -181,57 +196,67 @@ v0.4 **不支持** `-` 从 stdin 逐行读入路径。参数 `-` 按字面路径
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-以下示例真实可运行。夹具由 `samples/generate.ps1` 幂等生成。契约是命令行、输出结构与退出码——`samples/fixtures/tree` 当前没有零字节文件或空目录，故列出结果为空仍算成功。
+v0.4.4 起示例以用户自己的目录 `.` 运行，不再依赖仓库夹具，也不要求先理解 `samples/`。契约是命令行、输出结构与退出码；测试在 `t.TempDir()` 自建的树中运行同一命令并断言实际命中项。
 
-示例 1 — 扫描仓库夹具树（无空项）：
+根帮助内嵌示例（与 `cli/help.go` 逐字对应）：
 
-```bash
-emptyx samples/fixtures/tree
-# → stdout: (空)
-# → 退出码: 0
+```text
+示例：
+  # 找零字节文件：扫描当前目录及子目录（每行 file<TAB>路径）
+  emptyx --kind file .
+  #   没有零字节文件时 stdout 为空，退出码仍为 0
+
+  # 找空目录，并排除任意层级的构建目录
+  emptyx --kind dir --exclude build .
+  #   --exclude 可重复；被排除的目录不进入、也不列出
+
+  # 机器轨：同一结果以 JSON 输出
+  emptyx --json --kind file .
+  #   单个 JSON envelope，result.items 列出命中项
+
+  # 只看顶层
+  emptyx --max-depth 0 .
+
+  # 只输出路径（每行一个）
+  emptyx -q --kind dir .
 ```
 
-示例 2 — JSON 机器轨：
+| # | 示例命令 | 行为断言（测试树见 §2.4.1） |
+|---|----------|------------------------------|
+| 1 | `emptyx --kind file .` | 人类轨按路径升序输出 `file\tbuild/empty.txt`、`file\tsub/z.txt`、`file\tz.txt`；不含非空文件与非空目录 |
+| 2 | `emptyx --kind dir --exclude build .` | 输出 `dir\tempty`、`dir\tsub/deeper`；`build/` 下空目录与空文件都不出现（排除不进入） |
+| 3 | `emptyx --json --kind file .` | `ok=true`、`version="0.4.4"`，`result.items` 与示例 1 的命中集合一致，`empty_files=3`、`empty_dirs=0` |
+| 4 | `emptyx --max-depth 0 .` | 只输出深度 0 的 `dir\tempty` 与 `file\tz.txt`；`sub/`、`build/` 内项不出现 |
+| 5 | `emptyx -q --kind dir .` | stdout 每行仅路径：`build/empty-cache`、`empty`、`sub/deeper`；不带 `dir<TAB>` 前缀 |
 
-```bash
-emptyx --json samples/fixtures/tree
-# → stdout: 单个 JSON envelope，ok=true，result.items 为 []
-# → 退出码: 0
+发现空项与未发现空项**均为退出码 0**；`--exclude`/`--max-depth` 过滤本身不产生新退出码。零字节文件 / 空目录 /「目录含空文件不算空目录」/ 逗号与重复 `--kind` / 非法 token / 深度截断 / glob 排除 / `-L` 进入 junction / 兄弟 DAG / 祖先环等分类用例继续用 `t.TempDir()` 覆盖，不写入 `--help`。Windows 造不出 junction 则 Skip 并注明。
+
+#### 2.4.1 准备演示目录（用户文档步骤，两平台分别实跑）
+
+只想尝试示例时可先准备一个同时含零字节文件、非空文件、空目录、非空目录和 `build/` 的目录。PowerShell 7（Windows）：
+
+```powershell
+$demo = Join-Path $env:TEMP 'emptyx-demo'
+Remove-Item -Recurse -Force $demo -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Path $demo, "$demo\empty", "$demo\sub\deeper", "$demo\build\empty-cache" | Out-Null
+New-Item -ItemType File -Path "$demo\z.txt", "$demo\sub\z.txt", "$demo\build\empty.txt" | Out-Null
+Set-Content -Path "$demo\n.txt", "$demo\sub\n.txt" -Value 'x'
+Set-Location $demo
+emptyx --kind file .
 ```
 
-示例 3 — 只列零字节文件：
+bash（Linux/macOS）：
 
 ```bash
-emptyx --kind file samples/fixtures/tree
-# → stdout: (空)
-# → 退出码: 0
+demo="$(mktemp -d)"
+mkdir -p "$demo/empty" "$demo/sub/deeper" "$demo/build/empty-cache"
+: > "$demo/z.txt"; : > "$demo/sub/z.txt"; : > "$demo/build/empty.txt"
+printf 'x\n' > "$demo/n.txt"; printf 'x\n' > "$demo/sub/n.txt"
+cd "$demo"
+emptyx --kind file .
 ```
 
-示例 4 — 仅顶层（相对根深度 0）：
-
-```bash
-emptyx --max-depth 0 samples/fixtures/tree
-# → stdout: (空)
-# → 退出码: 0
-```
-
-示例 5 — 排除名为 `build` 的目录及其内容：
-
-```bash
-emptyx --exclude build samples/fixtures/tree
-# → stdout: (空)
-# → 退出码: 0
-```
-
-示例 6 — 跟随目录链接（夹具树无目录链接，stdout 仍空）：
-
-```bash
-emptyx -L samples/fixtures/tree
-# → stdout: (空)
-# → 退出码: 0
-```
-
-发现空项与未发现空项**均为退出码 0**。零字节文件 / 空目录 / 「目录含空文件不算空目录」/ `--kind dir` / 逗号与重复 `--kind` / 非法 token / 深度截断 / glob 排除 / `-L` 进入 junction / 兄弟 DAG / 祖先环等分类用例用 `t.TempDir()` 覆盖，不写入 `--help`。Windows 造不出 junction 则 Skip 并注明。
+两次运行都应列出 `file<TAB>build/empty.txt`、`file<TAB>sub/z.txt`、`file<TAB>z.txt`（Windows 路径分隔符显示为 `\`），退出码 0；示例 2 应排除 `build/` 下的两项，得到 `dir<TAB>empty` 与 `dir<TAB>sub/deeper`。演示目录是用户自建的临时输入，不属于仓库夹具；用完可自行删除。
 
 ## 3. 退出码表
 
@@ -269,7 +294,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "command": "emptyx",
   "ok": true,
   "result": {
@@ -296,7 +321,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.3",
+  "version": "0.4.4",
   "command": "emptyx",
   "ok": false,
   "result": null,
@@ -404,11 +429,11 @@ file	z.txt
 | 文件 | v0.4 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | 追加 `-L` 用例（夹具或临时 junction）；`--version` 期望改为 `0.4.0` |
+| `scripts/smoke.ps1` | 改 | emptyx 段版本与帮助示例断言随本版同步；代表任务用临时目录含空文件/空目录/`build` 排除 |
 | `.github/workflows/release-go.yml` | 不改 | `emptyx-v*` 已覆盖 |
-| `README.md` | 改 | 工具状态表 emptyx 行升到 v0.4.0 |
+| `README.md` | 改 | 工具状态表 emptyx 行升到 v0.4.4 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
-| `samples/generate.ps1` | 不改 | `--help` 示例仍用已有 `tree` 夹具；跟随用例用临时 junction |
+| `samples/generate.ps1` | 不改 | v0.4.4 起根示例改用用户自建演示目录（§2.4.1），不再扫描 `tree` 夹具；跟随用例用临时 junction |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/emptyx` |
 
 不改 sizex / linex / dnsx / waitx / retryx / portcheck / recentx / hashx 行为与 golden。
@@ -430,8 +455,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 | `win-x64` | `emptyx.exe` |
 | `linux-x64` / `osx-arm64` | `emptyx` |
 
-- 版本 `0.4.2`，独立附注标签 `emptyx-v0.4.2`。不覆盖已有标签。
-- `-V/--version` 输出 `emptyx 0.4.2`。
+- 版本 `0.4.4`，独立附注标签 `emptyx-v0.4.4`。不覆盖已有标签。
+- `-V/--version` 输出 `emptyx 0.4.4`。
 - 项目位置：`xutils-go/cmd/emptyx/` + `xutils-go/internal/emptyx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -441,7 +466,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 - `--kind` / `--exclude` / `--max-depth` 校验为纯函数并单测；遍历仍是 I/O：用 `t.TempDir()` 覆盖零字节文件、非空文件、空目录、含空文件的目录、`--kind file` / `--kind dir`、深度截断、glob 排除、缺路径=4、Windows `/` 与 `\`、`-L` 进入目录链接、兄弟 DAG、祖先环。
 - `-L` 遍历用递归 `ReadDir`（`filepath.WalkDir` 不进入符号链接目录），祖先栈随进入 push、离开 pop。
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
-- `--help` 六条示例均有对应测试（夹具缺失则 Skip 并提示 `pwsh samples/generate.ps1`）。逗号分隔、重复 `--kind`、非法 token、负 `--max-depth`、空/非法 `--exclude` 用单测覆盖。造不出目录链接则 Skip 并注明。
+- 根帮助五条示例均有对应行为测试：在 `t.TempDir()` 自建树中按帮助原样运行，断言人类轨行集合、JSON items/计数与 `-q` 路径；不再依赖仓库夹具或 Skip。逗号分隔、重复 `--kind`、非法 token、负 `--max-depth`、空/非法 `--exclude` 用单测覆盖。造不出目录链接则 Skip 并注明。
 - 不把遍历写成无 I/O 的假纯函数。不复制 sizex / recentx / hashx 源码。
 
 v0.4 只交付 §2.0「v0.4」行：`-L/--follow`。`--remove` 不得以「顺便」名义进入。v0.4.1 不新增 flag，只把已进 master 的只读扫描边界回归收进本标签。
@@ -452,3 +477,13 @@ v0.4 只交付 §2.0「v0.4」行：`-L/--follow`。`--remove` 不得以「顺�
 - 顶层失败不得泄露半成功报告；深层失败保留成功空项、`result.errors` 与退出码 1；默认不跟随和现有环检测继续回归。
 - 两平台在同一已提交代码上运行全 module `go test ./...`、`go vet ./...`、优化单文件构建、version/help、关键 CLI 和 emptyx smoke。权限用例或 smoke 的跳过不算本次验收通过；平台实跑、提交和日志由本批记录归档。
 - emptyx smoke 的目录链接夹具按平台使用 Windows junction 或 Unix symlink；清理先移除已核实的链接本身，再检查自建根目录归属，避免依赖 Windows `cmd.exe` 或跟随链接删除目标。
+
+### 9.2 v0.4.4 验收范围
+
+- 自建目录同时含零字节文件、非空文件、空目录、非空目录、`build/`（内含零字节文件与空目录）与嵌套子目录；五条 `--help` 示例在原样命令下分别断言命中集合、排序与排除效果，必须实际找到空项，不能只断言退出 0；人类轨、JSON 与 `-q` 同源。
+- 每条根帮助示例都有对应测试；§2.4.1 的 PowerShell 与 bash 准备步骤分别在两平台实跑并核对输出。
+- 保留并继续通过：空结果仍成功、空路径/非法 `--max-depth`/非法 `--exclude` 用法与输入错误、深层部分失败（祖先环）与权限用例、链接默认跳过与 `-L` 跟随，以及 0.4.3 输出故障（立即失败与短写）测试。
+- Windows 与 Linux 分别在同一提交上运行 `go test ./...`、`go vet ./...`；各平台 `go build -trimpath -ldflags="-s -w" -o dist/emptyx(.exe) ./cmd/emptyx`。
+- 各工作树根运行 `pwsh scripts/smoke.ps1 -Tool emptyx -BinariesRoot xutils-go/dist -Generate -Json`；归档真实产物的 `-h`、`-V`、代表任务输出、smoke JSON 与产物 SHA256。
+- 人工通读完整 `-h`：定位、用法、常用选项、示例、简短退出码层次清晰；不以字符串存在代替文案判断。
+- 先保留旧帮助在新断言下的红例（帮助内容断言失败）与新帮助的绿例；门禁失败按契约修复，不跳过、不删除有效断言。
