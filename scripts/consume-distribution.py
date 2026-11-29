@@ -28,7 +28,7 @@ def main():
     bundle=a.work/'distribution';shutil.copytree(a.bundle,bundle)
     spec=importlib.util.spec_from_file_location('package',bundle/'release-package.py')
     p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
-    index=p.loads((bundle/'index.json').read_bytes())
+    index=p.verify_bundle(bundle)
     if p.sha((bundle/'release-package.py').read_bytes())!=index['verifierSha256']:raise ValueError('随包校验器hash不符')
     report=dict(system=platform.platform(),machine=platform.machine(),platform=p.SYSTEM,sourceBundle=str(a.bundle),
                 privateWork=str(a.work),indexSha256=p.sha((bundle/'index.json').read_bytes()),verified=[],installed=[],upgrades=[],probes=[],ok=False)

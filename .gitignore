@@ -1,4 +1,7 @@
 # Rust
+.ci-local/
+.ci-cache/
+__pycache__/
 target/
 # 注：二进制项目的 Cargo.lock 应提交，不要忽略
 

@@ -376,8 +376,11 @@ public class DiffStdinProcessTests
         // 子进程按 UTF-8 写管道。不能用 StandardOutput 的文本读取器，它会按控制台代码页解码，把省略号弄丢。
         using var stdoutBytes = new MemoryStream();
         using var stderrBytes = new MemoryStream();
-        Task copyOut = process.StandardOutput.BaseStream.CopyToAsync(stdoutBytes);
-        Task copyErr = process.StandardError.BaseStream.CopyToAsync(stderrBytes);
+        // 同步测试会等待进程/排空任务；匿名管道读取使用专属线程，不依赖受限runner的线程池调度。
+        Task copyOut = Task.Factory.StartNew(() => process.StandardOutput.BaseStream.CopyTo(stdoutBytes),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Task copyErr = Task.Factory.StartNew(() => process.StandardError.BaseStream.CopyTo(stderrBytes),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         bool exited = false;
         try
         {
@@ -434,6 +437,20 @@ public class DiffStdinProcessTests
                 }
 
                 process.WaitForExit(timeoutMs);
+            }
+            if (!copyOut.IsCompleted || !copyErr.IsCompleted)
+            {
+                process.StandardOutput.Close();
+                process.StandardError.Close();
+                try
+                {
+                    if (!Task.WaitAll([copyOut, copyErr], timeoutMs))
+                        throw new TimeoutException("kvx 管道读取线程未在清理期限内结束");
+                }
+                catch (AggregateException) when (copyOut.IsCompleted && copyErr.IsCompleted)
+                {
+                    // 主路径已报告原失败；关闭管道造成的读取异常仅在确认读线程结束后忽略。
+                }
             }
         }
     }

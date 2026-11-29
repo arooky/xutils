@@ -315,7 +315,7 @@ func TestFollowRegexStdinChunksAndEmptyDir(t *testing.T) {
 		[]byte("\x8C\xE6\x88\x90\r"),
 		[]byte("\n2026-01-02T00:00:01Z INFO other\n"),
 	}}
-	got := ScanFollow([]string{"-"}, in, mustRegex(t, `^connection \p{Han}{2}$`), boundedFollow(30*time.Millisecond, nil))
+	got := ScanFollow([]string{"-"}, in, mustRegex(t, `^connection \p{Han}{2}$`), finiteStdinFollow())
 	if got.ExitCode != ExitOK || got.Report == nil || got.Report.Scanned != 2 || got.Report.Matched != 1 {
 		t.Fatalf("stdin 跨块（BOM/半个 UTF-8/CRLF）：%+v", got)
 	}

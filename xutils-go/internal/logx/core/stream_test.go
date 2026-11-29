@@ -360,7 +360,7 @@ func TestFollowContextStdinChunksCRLFAndBOM(t *testing.T) {
 		for i, p := range parts {
 			bs[i] = []byte(p)
 		}
-		got := ScanFollowExclude([]string{"-"}, &chunkReader{parts: bs}, f, steppedFollow(30*time.Millisecond), nil, ctxOf(1, 1))
+		got := ScanFollowExclude([]string{"-"}, &chunkReader{parts: bs}, f, finiteStdinFollow(), nil, ctxOf(1, 1))
 		if got.ExitCode != ExitOK || got.Report == nil {
 			t.Fatalf("%+v", got)
 		}

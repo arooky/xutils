@@ -1524,8 +1524,12 @@ public partial class CliTests
             process.StandardInput.Close();
         }
 
-        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
-        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        using var stdoutBytes = new MemoryStream();
+        using var stderrBytes = new MemoryStream();
+        Task stdout = Task.Factory.StartNew(() => process.StandardOutput.BaseStream.CopyTo(stdoutBytes),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Task stderr = Task.Factory.StartNew(() => process.StandardError.BaseStream.CopyTo(stderrBytes),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         bool exited = false;
         try
         {
@@ -1550,10 +1554,7 @@ public partial class CliTests
                 throw new TimeoutException("diffline 在期限内未退出，已终止进程树");
             }
 
-            return new CliResult(
-                process.ExitCode,
-                stdout.Result.ReplaceLineEndings("\n"),
-                stderr.Result.ReplaceLineEndings("\n"));
+            return DecodeProcessResult(process.ExitCode, stdoutBytes, stderrBytes, args);
         }
         finally
         {
@@ -1583,6 +1584,7 @@ public partial class CliTests
 
                 process.WaitForExit(timeoutMs);
             }
+            FinishReaders(process, stdout, stderr, timeoutMs);
         }
     }
 
@@ -1604,8 +1606,12 @@ public partial class CliTests
 
         using Process process = Process.Start(start) ?? throw new InvalidOperationException("无法启动 diffline");
         process.StandardInput.Close();
-        Task<string> stdout = process.StandardOutput.ReadToEndAsync();
-        Task<string> stderr = process.StandardError.ReadToEndAsync();
+        using var stdoutBytes = new MemoryStream();
+        using var stderrBytes = new MemoryStream();
+        Task stdout = Task.Factory.StartNew(() => process.StandardOutput.BaseStream.CopyTo(stdoutBytes),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        Task stderr = Task.Factory.StartNew(() => process.StandardError.BaseStream.CopyTo(stderrBytes),
+            CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         bool exited = false;
         try
         {
@@ -1630,10 +1636,7 @@ public partial class CliTests
                 throw new TimeoutException("diffline 在期限内未退出，已终止进程树");
             }
 
-            return new CliResult(
-                process.ExitCode,
-                stdout.Result.ReplaceLineEndings("\n"),
-                stderr.Result.ReplaceLineEndings("\n"));
+            return DecodeProcessResult(process.ExitCode, stdoutBytes, stderrBytes, args);
         }
         finally
         {
@@ -1649,6 +1652,41 @@ public partial class CliTests
 
                 process.WaitForExit(timeoutMs);
             }
+            FinishReaders(process, stdout, stderr, timeoutMs);
+        }
+    }
+
+    private static CliResult DecodeProcessResult(int exitCode, MemoryStream stdout, MemoryStream stderr, string[] args)
+    {
+        byte[] rawOut = stdout.ToArray();
+        byte[] rawErr = stderr.ToArray();
+        string? evidence = Environment.GetEnvironmentVariable("XUTILS_TEST_EVIDENCE_ROOT");
+        if (!string.IsNullOrEmpty(evidence))
+        {
+            Directory.CreateDirectory(evidence);
+            string prefix = Path.Combine(evidence, "diffline-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllBytes(prefix + ".stdout", rawOut);
+            File.WriteAllBytes(prefix + ".stderr", rawErr);
+            File.WriteAllText(prefix + ".command.txt", string.Join("\n", args), new UTF8Encoding(false));
+        }
+        // 产品管道契约是UTF-8；测试按实际字节严格解码，不能依赖Windows控制台OEM代码页。
+        var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+        return new CliResult(exitCode, utf8.GetString(rawOut).ReplaceLineEndings("\n"), utf8.GetString(rawErr).ReplaceLineEndings("\n"));
+    }
+
+    private static void FinishReaders(Process process, Task stdout, Task stderr, int timeoutMs)
+    {
+        if (stdout.IsCompleted && stderr.IsCompleted) return;
+        process.StandardOutput.Close();
+        process.StandardError.Close();
+        try
+        {
+            if (!Task.WaitAll([stdout, stderr], timeoutMs))
+                throw new TimeoutException("diffline 管道读取线程未在清理期限内结束");
+        }
+        catch (AggregateException) when (stdout.IsCompleted && stderr.IsCompleted)
+        {
+            // 关闭管道可导致读取异常；只在确认任务全部结束后保留主路径原失败。
         }
     }
 

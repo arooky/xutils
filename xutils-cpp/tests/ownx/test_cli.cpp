@@ -2595,6 +2595,55 @@ TEST_CASE("自身打开的临时文件和目录出现在 files") {
 
 
 namespace {
+#ifdef _WIN32
+// elevated runner可能继承已启用的SeDebugPrivilege，OpenProcess会因此绕过夹具DACL。
+// 只在本测试进程的权限负例窄作用域禁用该特权，保存并恢复原状态；普通无此特权用户也正常验证。
+struct ScopedMapsDaclPrivilege {
+    HANDLE token = nullptr;
+    TOKEN_PRIVILEGES previous{};
+    PRIVILEGE_SET required{};
+    BOOL originally_enabled = FALSE;
+    bool ready = false;
+    ScopedMapsDaclPrivilege() {
+        if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY | TOKEN_ADJUST_PRIVILEGES, &token)) return;
+        required.PrivilegeCount = 1;
+        required.Control = PRIVILEGE_SET_ALL_NECESSARY;
+        if (!LookupPrivilegeValueW(nullptr, L"SeDebugPrivilege", &required.Privilege[0].Luid)) return;
+        required.Privilege[0].Attributes = SE_PRIVILEGE_ENABLED;
+        if (!PrivilegeCheck(token, &required, &originally_enabled)) return;
+        TOKEN_PRIVILEGES disabled{};
+        disabled.PrivilegeCount = 1;
+        disabled.Privileges[0].Luid = required.Privilege[0].Luid;
+        disabled.Privileges[0].Attributes = 0;
+        DWORD length = 0;
+        SetLastError(ERROR_SUCCESS);
+        if (!AdjustTokenPrivileges(token, FALSE, &disabled, sizeof(previous), &previous, &length)) return;
+        const auto error = GetLastError();
+        if (error != ERROR_SUCCESS && error != ERROR_NOT_ALL_ASSIGNED) return;
+        BOOL enabled = FALSE;
+        ready = PrivilegeCheck(token, &required, &enabled) && !enabled;
+    }
+    ScopedMapsDaclPrivilege(const ScopedMapsDaclPrivilege&) = delete;
+    ScopedMapsDaclPrivilege& operator=(const ScopedMapsDaclPrivilege&) = delete;
+    bool restore() {
+        if (!token) return false;
+        if (previous.PrivilegeCount != 0) {
+            SetLastError(ERROR_SUCCESS);
+            if (!AdjustTokenPrivileges(token, FALSE, &previous, 0, nullptr, nullptr) || GetLastError() != ERROR_SUCCESS) return false;
+            previous.PrivilegeCount = 0;
+        }
+        BOOL enabled = FALSE;
+        if (!PrivilegeCheck(token, &required, &enabled) || enabled != originally_enabled) return false;
+        CloseHandle(token); token = nullptr;
+        return true;
+    }
+    ~ScopedMapsDaclPrivilege() {
+        if (!token) return;
+        if (previous.PrivilegeCount != 0) AdjustTokenPrivileges(token, FALSE, &previous, 0, nullptr, nullptr);
+        CloseHandle(token);
+    }
+};
+#endif
 CmdResult maps_run(const std::vector<std::string>& args) {
 #ifdef _WIN32
     return run_ownx_bounded(args);
@@ -2826,7 +2875,22 @@ TEST_CASE("maps 真辅助进程：关闭句柄、多映射、映像、匿名、�
         CHECK(std::stoull(item["start_address"].get<std::string>(), nullptr, 16) != first);
     }
     fixture.send("deny\n"); REQUIRE(fixture.line() == "ok");
-    const auto denied = maps_run({"--json", "maps", pid});
+    CmdResult denied;
+#ifdef _WIN32
+    {
+        ScopedMapsDaclPrivilege privilege;
+        REQUIRE(privilege.ready);
+        const auto probe = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ | SYNCHRONIZE, FALSE, fixture.pid);
+        const auto error = GetLastError();
+        if (probe) CloseHandle(probe);
+        REQUIRE(probe == nullptr);
+        REQUIRE(error == ERROR_ACCESS_DENIED);
+        denied = maps_run({"--json", "maps", pid});
+        REQUIRE(privilege.restore());
+    }
+#else
+    denied = maps_run({"--json", "maps", pid});
+#endif
     REQUIRE(denied.exit_code == 5);
     const auto denied_json = nlohmann::json::parse(denied.out);
     CHECK(denied_json["error"]["code"] == "permission_denied"); CHECK(denied_json["result"].is_null());

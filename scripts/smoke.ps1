@@ -45,7 +45,9 @@ param(
     [switch] $Build,
     [switch] $Generate,
     [string] $FixturesRoot,
-    [switch] $Json
+    [switch] $Json,
+    # CI 显式指定本次 Release/AOT 实物，禁止自动回退到旧 Debug 或重新构建。
+    [string] $BinariesRoot
 )
 
 Set-StrictMode -Version 3.0
@@ -60,6 +62,18 @@ $SamplesRoot = Join-Path $RepoRoot 'samples'
 $Fixtures = if ($FixturesRoot) { [System.IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($FixturesRoot)) } else { Join-Path $SamplesRoot 'fixtures' }
 $GeneratorScript = Join-Path $SamplesRoot 'generate.ps1'
 $ReportPath = Join-Path $PSScriptRoot 'smoke-report.json'
+if ($BinariesRoot) {
+    if ($Build) { throw '-BinariesRoot 不能与 -Build 同时使用' }
+    $BinariesRoot = [System.IO.Path]::GetFullPath($BinariesRoot)
+}
+
+function Resolve-ExplicitBinary {
+    param([string] $Name)
+    $file = if ($IsWindows) { "$Name.exe" } else { $Name }
+    $path = Join-Path $BinariesRoot $file
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "本次显式产物缺失：$path" }
+    return $path
+}
 
 # 颜色：尊重 NO_COLOR 与非 TTY（与 conventions §3.3 的工具侧顺序保持一致）
 $script:UseColor = [string]::IsNullOrEmpty($env:NO_COLOR) -and -not [Console]::IsOutputRedirected
@@ -136,6 +150,7 @@ function Format-CommandLine {
 <# 依次尝试 Debug / Release 输出目录，返回首个存在的可执行文件 #>
 function Resolve-ToolPath {
     param([Parameter(Mandatory)][string] $Project, [Parameter(Mandatory)][string] $Executable)
+    if ($BinariesRoot) { return Resolve-ExplicitBinary $Executable }
     # Windows 产物带 .exe；Linux/macOS 的 Native 与普通构建都没有这个后缀。
     $fileName = $IsWindows ? "$Executable.exe" : $Executable
     foreach ($configuration in 'Debug', 'Release') {
@@ -166,6 +181,7 @@ function Resolve-GoToolPath {
         [Parameter(Mandatory)][string] $Name,
         [switch] $ForceBuild
     )
+    if ($BinariesRoot) { return Resolve-ExplicitBinary $Name }
     $exeName = $IsWindows ? "$Name.exe" : $Name
     $dist = Join-Path $GoRoot "dist/$exeName"
     if (-not $ForceBuild -and (Test-Path -LiteralPath $dist)) { return $dist }
@@ -227,6 +243,7 @@ function Resolve-CppToolPath {
         [Parameter(Mandatory)][string] $Name,
         [switch] $ForceBuild
     )
+    if ($BinariesRoot) { return Resolve-ExplicitBinary $Name }
     $exeName = $IsWindows ? "$Name.exe" : $Name
     $cppRoot = Join-Path $RepoRoot 'xutils-cpp'
     $candidate = Join-Path $cppRoot "build/apps/$Name/$exeName"
@@ -2857,9 +2874,13 @@ if ($needGitwhy) {
     }
     finally {
         foreach ($name in $gitwhyLeaks) {
-            $value = $null
-            if ($gitwhySaved.ContainsKey($name)) { $value = $gitwhySaved[$name] }
-            Set-GitwhySmokeEnv -Name $name -Value $value
+            # 空值与不存在不同：GIT_CONFIG_VALUE_n允许空值，删除后恢复COUNT会让后续git报错。
+            if ($gitwhySaved.ContainsKey($name)) {
+                Set-Item -LiteralPath "Env:$name" -Value $gitwhySaved[$name]
+            }
+            else {
+                Remove-Item -LiteralPath "Env:$name" -ErrorAction SilentlyContinue
+            }
         }
         if (Test-Path -LiteralPath $gitwhyRepo) {
             Remove-Item -LiteralPath $gitwhyRepo -Recurse -Force -ErrorAction SilentlyContinue
@@ -3155,12 +3176,18 @@ if ($needWaitx) {
         -CliArgs @('--timeout', '50ms', '--interval', '10ms', 'file', $missing) `
         -RequiresPath $Waitx -SkipReason $WaitxSkipReason
 
-    $ready = Join-Path $env:TEMP 'waitx-v02-ready.txt'
-    Set-Content -LiteralPath $ready -Value 'ok' -Encoding utf8
-    Invoke-Case -Name '文件出现后执行命令' -Exe $Waitx -Expect 0 `
-        -CliArgs @('--timeout', '5s', 'file', $ready, '--', 'hostname') `
-        -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
-        -Validate { param($r) -not [string]::IsNullOrWhiteSpace($r.StdOut) }
+    # Linux不保证设置TEMP；使用平台API和唯一名称，避免并行smoke共享文件。
+    $ready = Join-Path ([System.IO.Path]::GetTempPath()) ("waitx-ready-" + [guid]::NewGuid().ToString('n') + '.txt')
+    try {
+        Set-Content -LiteralPath $ready -Value 'ok' -Encoding utf8
+        Invoke-Case -Name '文件出现后执行命令' -Exe $Waitx -Expect 0 `
+            -CliArgs @('--timeout', '5s', 'file', $ready, '--', 'hostname') `
+            -RequiresPath $Waitx -SkipReason $WaitxSkipReason `
+            -Validate { param($r) -not [string]::IsNullOrWhiteSpace($r.StdOut) }
+    }
+    finally {
+        Remove-Item -LiteralPath $ready -Force -ErrorAction SilentlyContinue
+    }
 
     Invoke-Case -Name '--invert --once 文件不存在' -Exe $Waitx -Expect 0 `
         -CliArgs @('--invert', '--once', 'file', $missing) `

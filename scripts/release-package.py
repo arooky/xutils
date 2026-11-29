@@ -20,6 +20,7 @@ RELINK = {'relink/'+n for n in ('main.obj','run.obj','utf8.obj','execute.obj','e
          'encx_output.lib','CLI11.lib','iconv.lib','charset-debug.lib','relink.py',
          'libiconv-source.tar.gz','project-source.tar.gz','port-recipe.zip','README.zh-CN.md')}
 SYSTEM = 'win-x64' if os.name == 'nt' else 'linux-x64'
+SEMVER = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
 
 
 def sha(data):
@@ -60,15 +61,22 @@ def metadata(meta):
         raise ValueError('不支持的包格式')
     if not re.fullmatch('[a-z][a-z0-9]{1,30}', str(meta.get('tool', ''))):
         raise ValueError('无效工具名')
-    if not re.fullmatch(r'\d+\.\d+\.\d+', str(meta.get('version', ''))):
+    if not re.fullmatch(SEMVER, str(meta.get('version', ''))):
         raise ValueError('版本须为三段式 SemVer')
+    if 'releaseKind' in meta and meta['releaseKind'] not in ('candidate', 'release'):
+        raise ValueError('未知发布身份')
     if meta.get('platform') not in PLATFORMS:
         raise ValueError('不支持的平台')
     for key in ('sourceCommit', 'tagCommit'):
+        # CI 候选没有已发布标签；空值明确表达未解析，禁止把buildSHA伪称标签SHA。
+        if key == 'tagCommit' and meta.get('releaseKind') == 'candidate' and meta.get(key) is None:
+            continue
         if not re.fullmatch('[0-9a-f]{40}', str(meta.get(key, ''))):
             raise ValueError('无效提交：'+key)
     if meta.get('tag') != meta['tool']+'-v'+meta['version']:
         raise ValueError('标签与版本不符')
+    if meta.get('releaseKind') == 'release' and meta['tagCommit'] != meta['sourceCommit']:
+        raise ValueError('正式发布标签目标与buildSHA不符')
     executable = meta['tool']+('.exe' if meta['platform'] == 'win-x64' else '')
     if meta.get('executable') != executable:
         raise ValueError('主程序与平台不符')
@@ -149,6 +157,8 @@ def verify_bytes(raw, *, expected_tool=None, expected_version=None, expected_pla
         declared = {x['file'] for x in third_party}
         if declared != {n for n in payload if n.startswith('licenses/')}:
             raise ValueError('第三方许可文件与索引不符')
+        if any(item.get('sha256') != sha(payload[item['file']]) for item in third_party):
+            raise ValueError('第三方许可原文hash不符')
         payload['manifest.json'] = archive.read('manifest.json')
         return meta, payload
 
@@ -162,6 +172,49 @@ def read_package(path, **expected):
     # 同一校验快照保存在发布目录中，使后续状态检查不信任可被编辑的解包清单。
     payload['.package.zip'] = raw
     return meta, payload, sha(raw)
+
+
+def verify_bundle(bundle, *, current=60, historical=6):
+    """可信artifact/离线目录内再核对索引、伴随文件、包与来源的一致性；不代替签名。"""
+    bundle = Path(bundle)
+    index = loads((bundle/'index.json').read_bytes())
+    if index.get('currentPackages') != current or index.get('historicalFixtures') != historical:
+        raise ValueError('索引包数声明不符')
+    sums = {}
+    for line in (bundle/'SHA256SUMS').read_text(encoding='utf-8').splitlines():
+        digest, name = line.split('  ', 1)
+        safe_name(name)
+        if name in sums or not re.fullmatch('[0-9a-f]{64}', digest):
+            raise ValueError('校验和列表重复或格式不符')
+        sums[name] = digest
+    if sums.get('index.json') != sha((bundle/'index.json').read_bytes()):
+        raise ValueError('索引hash不符')
+    for name, digest in index['companions'].items():
+        safe_name(name)
+        if sums.get(name) != digest or sha((bundle/name).read_bytes()) != digest:
+            raise ValueError('伴随文件hash不符')
+    if index['verifierSha256'] != index['companions'].get('release-package.py'):
+        raise ValueError('校验器身份不符')
+    rows = index['artifacts']
+    if any(type(x.get('historical')) is not bool for x in rows):
+        raise ValueError('历史身份须为布尔值')
+    if len(rows) != current+historical or sum(not x['historical'] for x in rows) != current:
+        raise ValueError('实际包数不符')
+    if len({(x['tool'], x['platform'], x['historical']) for x in rows}) != len(rows):
+        raise ValueError('重复工具身份')
+    paths = set()
+    for row in rows:
+        name = safe_name(row['package'])
+        if name in paths or sums.get(name) != row['sha256']:
+            raise ValueError('包路径重复或校验和不符')
+        paths.add(name)
+        meta, _, _ = read_package(bundle/name, expected_tool=row['tool'], expected_version=row['version'],
+                                  expected_platform=row['platform'], expected_hash=row['sha256'])
+        if any(row.get(k) != meta.get(k) for k in ('sourceCommit', 'tag', 'tagCommit', 'artifactSha256')):
+            raise ValueError('索引来源与包内来源不符')
+    if set(sums) != paths | set(index['companions']) | {'index.json'}:
+        raise ValueError('校验和集合不符')
+    return index
 
 
 def build(meta, payload, output):

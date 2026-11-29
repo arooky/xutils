@@ -269,6 +269,12 @@ func boundedFollow(idle time.Duration, onSleep func()) FollowCtl {
 	}
 }
 
+// 有限stdin由独立读协程提供，不能把Gosched次数当作已经过去的墙钟时间。
+// 保留5秒预算；跨块/EOF正例使用真实时钟，文件追加/轮转的假时钟与超时负例不变。
+func finiteStdinFollow() FollowCtl {
+	return FollowCtl{Timeout: 5 * time.Second, Poll: time.Millisecond, Now: time.Now, Sleep: time.Sleep}
+}
+
 func TestFollowContainsInitialAppendAndRotate(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "app.log")
@@ -336,7 +342,7 @@ func TestFollowContainsInitialAppendAndRotate(t *testing.T) {
 }
 
 func TestFollowContainsStdinChunksAndFlush(t *testing.T) {
-	ctl := boundedFollow(30*time.Millisecond, nil)
+	ctl := finiteStdinFollow()
 	in := &chunkReader{parts: [][]byte{
 		[]byte("2026-01-02T00:00:00Z INFO nee"),
 		[]byte("dle\n2026-01-02T00:00:01Z INFO other\n"),
@@ -352,7 +358,7 @@ func TestFollowContainsStdinChunksAndFlush(t *testing.T) {
 	flushIn := &chunkReader{parts: [][]byte{
 		[]byte("2026-01-02T00:00:00Z INFO flush-needle"),
 	}}
-	flushed := ScanFollow([]string{"-"}, flushIn, mustContains(t, "flush-needle"), boundedFollow(30*time.Millisecond, nil))
+	flushed := ScanFollow([]string{"-"}, flushIn, mustContains(t, "flush-needle"), finiteStdinFollow())
 	if flushed.ExitCode != ExitOK || flushed.Report == nil || flushed.Report.Matched != 1 {
 		t.Fatalf("stdin Flush：%+v", flushed)
 	}

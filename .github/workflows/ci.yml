@@ -1,0 +1,250 @@
+name: xutils-ci
+
+on:
+  push:
+    branches: ['**']
+    tags: ['*-v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      failure_control:
+        description: '安全负控制：none 正常，build 故意失败，package 篡改候选包'
+        type: choice
+        options: [none, build, package]
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xutils-ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+env:
+  DOTNET_NOLOGO: '1'
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  PYTHONUTF8: '1'
+  PYTHONIOENCODING: utf-8
+  NUGET_PACKAGES: ${{ github.workspace }}/.ci-cache/nuget
+  GOTOOLCHAIN: local
+  VCPKG_DISABLE_METRICS: '1'
+  # 首次任务分支可用受控push入口验证，不要求先把workflow合入默认分支。
+  FAILURE_CONTROL: ${{ inputs.failure_control || (github.ref == 'refs/heads/codex/f10-ci-negative-build' && 'build') || (github.ref == 'refs/heads/codex/f10-ci-negative-package' && 'package') || 'none' }}
+
+jobs:
+  contract:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      release: ${{ steps.route.outputs.release }}
+      tool: ${{ steps.route.outputs.tool }}
+      version: ${{ steps.route.outputs.version }}
+      tag: ${{ steps.route.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python scripts/tests/ci.Tests.py
+      - run: python scripts/tests/release-package.Tests.py
+      - id: route
+        run: python scripts/ci.py route
+
+  build:
+    needs: contract
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            rid: win-x64
+          - os: ubuntu-24.04
+            rid: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 180
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.115'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.4'
+          cache-dependency-path: xutils-go/go.sum
+      - name: 恢复 Linux 原生依赖和补全测试命令
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          sudo apt-get install -y build-essential clang zlib1g-dev ninja-build cmake pkg-config zip unzip autoconf automake libtool python3 zsh fish
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: 准备 MSVC x64 子进程环境
+        if: runner.os == 'Windows'
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $vs) { throw '没有合法可用的VS C++工具链' }
+          & "$vs/Common7/Tools/Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          Get-ChildItem Env: | Where-Object { $_.Name -in @('PATH','INCLUDE','LIB','LIBPATH','VCToolsInstallDir','WindowsSdkDir','WindowsSDKVersion','VSINSTALLDIR') } | ForEach-Object { "$($_.Name)=$($_.Value)" >> $env:GITHUB_ENV }
+      - name: 从官方固定 vcpkg 基线恢复
+        run: |
+          $baseline = (Get-Content -Raw xutils-cpp/vcpkg.json | ConvertFrom-Json).'builtin-baseline'
+          $root = Join-Path $env:RUNNER_TEMP 'xutils-vcpkg'
+          git clone --filter=blob:none https://github.com/microsoft/vcpkg.git $root
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          git -C $root checkout --detach $baseline
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ($IsWindows) { & "$root/bootstrap-vcpkg.bat" -disableMetrics } else { & "$root/bootstrap-vcpkg.sh" -disableMetrics }
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+      - name: 故意失败负控制
+        if: env.FAILURE_CONTROL == 'build'
+        run: throw 'F10安全负控制：必需构建失败，后续聚合/消费/发布必须阻断'
+      - name: 三栈完整测试、原生 Release/AOT、来源与独立打包
+        run: python scripts/ci.py build --output "${{ runner.temp }}/xutils-build"
+      - name: 上传平台当前包与历史源码夹具
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.rid }}
+          path: ${{ runner.temp }}/xutils-build/bundle/
+          if-no-files-found: error
+          retention-days: 14
+      - name: 保留成功与失败命令双流证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-evidence-${{ matrix.rid }}
+          path: |
+            ${{ runner.temp }}/xutils-build/evidence/
+            ${{ runner.temp }}/xutils-build/build.json
+            xutils-dotnet/tests/**/TestResults/*.trx
+          if-no-files-found: warn
+          retention-days: 14
+
+  packages:
+    needs: [contract, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-win-x64
+          path: inputs/win-x64/bundle
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-linux-x64
+          path: inputs/linux-x64/bundle
+      - name: 同轮真实包篡改阻断与干净输入复验
+        run: python scripts/ci.py tamper-check --inputs inputs --output tamper-evidence
+      - name: 保全真实坏包子进程双流与hash证据
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-tamper-evidence
+          path: tamper-evidence/
+          if-no-files-found: error
+          retention-days: 14
+      - name: 候选包篡改负控制
+        if: env.FAILURE_CONTROL == 'package'
+        run: python -c "from pathlib import Path; p=next(Path('inputs').rglob('*.zip')); p.write_bytes(p.read_bytes()+b'F10 tampered')"
+      - name: 核60当前包与6历史夹具、来源及hash
+        run: python scripts/ci.py aggregate --inputs inputs --output bundle
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distribution-candidate
+          path: bundle/
+          if-no-files-found: error
+          retention-days: 14
+
+  consumer:
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            rid: win-x64
+          - os: ubuntu-24.04
+            rid: linux-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      # 无checkout、无三栈setup、无构建缓存；只运行已下载分发材料。
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: distribution-candidate
+          path: ${{ runner.temp }}/bundle
+      - name: 脱源码消费、全工具运行及三栈真实升级回退
+        shell: pwsh
+        run: python "${{ runner.temp }}/bundle/consume-distribution.py" --bundle "${{ runner.temp }}/bundle" --work "${{ runner.temp }}/xutils-consumer" --output "${{ runner.temp }}/consumer.json"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: consumer-evidence-${{ matrix.rid }}
+          path: ${{ runner.temp }}/consumer.json
+          if-no-files-found: error
+          retention-days: 14
+
+  required:
+    needs: [contract, build, packages, consumer]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: 所有必需作业全部成功
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: python -c "import json,os; r=json.loads(os.environ['RESULTS']); assert all(v['result']=='success' for v in r.values()), r"
+
+  release:
+    needs: [contract, required]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/') && needs.contract.outputs.release == 'true'
+    permissions:
+      contents: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - uses: actions/download-artifact@v4
+        with:
+          name: distribution-candidate
+          path: bundle
+      - name: 单一发布入口，拒绝覆盖既有版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.contract.outputs.tag }}
+          TOOL: ${{ needs.contract.outputs.tool }}
+          VERSION: ${{ needs.contract.outputs.version }}
+        shell: pwsh
+        run: |
+          python bundle/release-gate.py --bundle bundle --repo $env:GH_REPO --tag $env:TAG --sha $env:GITHUB_SHA
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          gh release view $env:TAG
+          if ($LASTEXITCODE -eq 0) { throw '同版本Release已经存在，拒绝覆盖' }
+          $assets = @(Get-ChildItem "bundle/packages/$env:TOOL-$env:VERSION-*.zip")
+          if ($assets.Count -ne 2) { throw '发布必须恰好两个平台已验收独立包' }
+          gh release create $env:TAG @($assets.FullName) --verify-tag --target $env:GITHUB_SHA --title $env:TAG --notes '通过双平台三栈完整测试、原生Release/AOT及独立消费门禁。版本功能、退出码及兼容性变化请查该版本工具设计与提交记录；本自动说明不代替版本变更记录。来源、系统要求和许可随包。'
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
