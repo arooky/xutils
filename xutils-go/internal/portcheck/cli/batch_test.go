@@ -134,10 +134,10 @@ func TestBatchGoldenQuiet(t *testing.T) {
 func TestBatchGoldenJSONL(t *testing.T) {
 	_, d := goldenDeps()
 	out, errb, exit := runWith(strings.NewReader(goldenInput), d, "--json", "-q", "-")
-	open := `{"tool":"portcheck","version":"0.4.0","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":8080,"target":"127.0.0.1:8080","reachable":true,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connected"},"error":null}` + "\n"
+	open := `{"tool":"portcheck","version":"0.4.1","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":8080,"target":"127.0.0.1:8080","reachable":true,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connected"},"error":null}` + "\n"
 	want := open +
-		`{"tool":"portcheck","version":"0.4.0","command":"portcheck","ok":false,"result":{"host":"::1","port":1,"target":"[::1]:1","reachable":false,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"[::1]:1 closed (connection refused)"}}` + "\n" +
-		`{"tool":"portcheck","version":"0.4.0","command":"portcheck","ok":false,"result":{"host":"localhost","port":65535,"target":"localhost:65535","reachable":false,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"localhost:65535 closed (connection refused)"}}` + "\n" +
+		`{"tool":"portcheck","version":"0.4.1","command":"portcheck","ok":false,"result":{"host":"::1","port":1,"target":"[::1]:1","reachable":false,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"[::1]:1 closed (connection refused)"}}` + "\n" +
+		`{"tool":"portcheck","version":"0.4.1","command":"portcheck","ok":false,"result":{"host":"localhost","port":65535,"target":"localhost:65535","reachable":false,"elapsed_ms":1.2,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"localhost:65535 closed (connection refused)"}}` + "\n" +
 		open
 	if out != want {
 		t.Fatalf("JSONL 字节不符：\n得到 %s\n期望 %s", out, want)

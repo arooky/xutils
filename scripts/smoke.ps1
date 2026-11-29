@@ -3302,12 +3302,12 @@ if ($needPortcheck) {
     Invoke-Case -Name '--version 输出' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.4.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'portcheck 0.4.1' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Portcheck -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'portcheck 127\.0\.0\.1:1' -and $r.StdOut -match 'portcheck --udp 127\.0\.0\.1:1' -and $r.StdOut -match '\| portcheck -q -' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'portcheck 127\.0\.0\.1:1' -and $r.StdOut -match 'portcheck --udp 127\.0\.0\.1:1' -and $r.StdOut -match '\| portcheck -q -' -and $r.StdOut -match 'portcheck 127\.0\.0\.1:8080' -and $r.StdOut -match '\| portcheck -\r?\n' }
 
     Invoke-Case -Name '关闭端口 host:port' -Exe $Portcheck -Expect 1 `
         -CliArgs @('127.0.0.1:1') `
@@ -3325,7 +3325,7 @@ if ($needPortcheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $false -and $o.tool -eq 'portcheck' -and $o.command -eq 'portcheck' -and
-                $o.version -eq '0.4.0' -and
+                $o.version -eq '0.4.1' -and
                 $o.result.reachable -eq $false -and $o.error.code -eq 'unreachable'
         }
 
@@ -3349,6 +3349,11 @@ if ($needPortcheck) {
         $pcClosedAddr = "127.0.0.1:$($pcGone.LocalEndpoint.Port)"
         $pcGone.Stop()
 
+        Invoke-Case -Name '单目标受控监听成功' -Exe $Portcheck -Expect 0 `
+            -CliArgs @($pcOpenAddr) `
+            -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
+            -Validate { param($r) $r.StdOut.StartsWith("$pcOpenAddr  open  ") -and $r.StdErr -eq '' }
+
         Invoke-Case -Name 'stdin 批处理 -q 监听器 + 关闭端口' -Exe $Portcheck -Expect 1 `
             -CliArgs @('-q', '-') -StdIn @($pcOpenAddr, $pcClosedAddr, $pcOpenAddr) `
             -RequiresPath $Portcheck -SkipReason $PortcheckSkipReason `
@@ -3360,7 +3365,7 @@ if ($needPortcheck) {
             -Validate { param($r)
                 $lines = @($r.StdOut -split "`n" | Where-Object { $_ })
                 $o = @($lines | ForEach-Object { $_ | ConvertFrom-Json })
-                $lines.Count -eq 2 -and $o[0].version -eq '0.4.0' -and $o[0].ok -eq $true -and
+                $lines.Count -eq 2 -and $o[0].version -eq '0.4.1' -and $o[0].ok -eq $true -and
                     $o[1].ok -eq $false -and $o[1].error.code -eq 'unreachable' -and
                     $o[1].result.target -eq $pcClosedAddr
             }

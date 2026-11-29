@@ -21,7 +21,7 @@
 | [timex](../tools/timex.md) | 单次外部命令计时 | 预热后重复测量并汇总 | 历史包：0.6 收尾，P04 |
 | [retryx](../tools/retryx.md) | 对临时失败做有限重试 | 按退出码或错误文本选择重试并限制总时长 | 历史包：0.4 任务与执行边界 |
 | [waitx](../tools/waitx.md) | 等文件或服务就绪后执行命令 | 等指定进程退出 | 历史包：任务包、0.10.1 输出修复 |
-| [portcheck](../tools/portcheck.md) | 检查一个明确地址是否可连 | 从 stdin 清单逐个检查目标 | 补表：发布契约、`internal/portcheck/cli/release_contract_test.go`；单目标输出待证 |
+| [portcheck](../tools/portcheck.md) | 检查一个明确地址是否可连 | 从 stdin 清单逐个检查目标 | 补表：发布契约、`internal/portcheck/cli/release_contract_test.go`；0.4.1 输出矩阵及受控监听代表任务见 `output_failure_test.go`、`release_output*_test.go` 与返修批卡 |
 | [dnsx](../tools/dnsx.md) | 查询名字的指定 DNS 记录 | 重复查询或与系统解析对照 | 历史包：0.12 任务包；业务验证使用自建 DNS stub |
 | [emptyx](../tools/emptyx.md) | 找零字节文件 | 找空目录并排除构建目录 | 补表：已有交付、`internal/emptyx/cli/example_contract_test.go`；根例全部空结果，输出待证 |
 | [exitx](../tools/exitx.md) | 解释一个状态码 | 运行命令后解释结果，或显式传入 last 环境值 | 补表：原验收、`internal/exitx/cli/example_contract_test.go`；last 已明确环境传递，输出待证 |
@@ -60,7 +60,7 @@ Go 路径以 `xutils-go/` 为根，C++ 路径以 `xutils-cpp/` 为根。上表�
 | timex | 单命令单次计时 | 直接继承给子进程 | 重复同一 argv；不读命令列表 | 预热、次数与时间预算 | 计时人读/JSON；子流借用 | 超时/取消及子树历史包；不转码子流 | 三 shell |
 | retryx | 单命令，默认三次/间隔一秒 | 一次性流；不重放 | 尝试同一命令；非命令清单 | 退出码/错误文本/退避 | 人读/JSON及约定子流 | 取消/隔离/历史记录资源、断管历史包 | 三 shell |
 | waitx | 指定 kind 与一个目标 | 不读目标清单；子进程继承 | 单目标；不做 AND/OR | 类型条件、反向条件等 | 人读/JSON | 0.10.1 结果写失败修复；超时/执行边界沿设计 | 三 shell |
-| portcheck | 一次 TCP；UDP 显式选 | `-` 逐行目标，先全校验 | 批量来自 stdin，串行 | 地址族、协议、超时 | 人读/JSON；批量 JSONL | 批量已有真断管；单目标 `emitOutcome` 静态待证 | 未提供；待决策 |
+| portcheck | 一次 TCP；UDP 显式选 | `-` 逐行目标，先全校验 | 批量来自 stdin，串行 | 地址族、协议、超时 | 人读/JSON；批量 JSONL | 0.4.1 首错/短写；单目标 Unix SIGPIPE 与批量退出1分验，非零/预检优先级保持 | 未提供；待决策 |
 | dnsx | 显式名字，默认 A/AAAA | 显式清单 | 有界保序查询/重复 | 类型、服务器/系统对照 | 人读/JSON/批量约定 | 取消、暂存及结果发布历史包 | 三 shell |
 | emptyx | 显式路径；省略按设计当前目录 | 不读路径清单 | 多路径 | kind、深度、exclude、跟随 | 路径/JSON | 部分失败沿原设计；成功结果写失败静态待证 | 未提供；待决策 |
 | exitx | 数值直入；另有 last/run | 不读码清单；run 子进程继承 | 一个码或一条命令 | domain | 解释人读/JSON/quiet | last 须环境变量；成功解释输出失败静态待证 | 未提供；待决策 |
@@ -86,7 +86,7 @@ Go 路径以 `xutils-go/` 为根，C++ 路径以 `xutils-cpp/` 为根。上表�
 | gitwhy | 一个路径查最后变更 | 不读取 | 一路径/行范围；非路径清单 | line/history/revision/lines/follow | 摘要/归属/JSON/quiet | Git 参数、取消/双流历史包；P10 屏幕实物差异单列 | 三 shell |
 | runx | 默认执行一条 `-- argv` | 子进程继承，不读命令列表 | 一条命令；历史记录按命令查询 | show/output 等记录动作 | 报告/JSON；raw 原字节导出 | 历史0.7边界；本轮 F13 停止，不能据此全关安全审查 | 三 shell |
 
-具体补表优先级：Portcheck 应展示受控监听成功与混合批量；Emptyx 应展示实际找到空项；Watchfile 应展示有界真实事件与触发。Logx/Sizex/Ownx 的根帮助仍较长，应按任务分层；Recentx/Pidofx 可将系统 API、schema 与非目标说明移到详细参考。Urlx 已有 query 修改、Exitx 已解释 last 环境传递，不能重复报成未实现。
+Portcheck 0.4.1 已增加受控监听成功与混合批量的帮助示例和代表任务断言，原始双平台结果随返修批卡保全。具体补表优先级：Emptyx 应展示实际找到空项；Watchfile 应展示有界真实事件与触发。Logx/Sizex/Ownx 的根帮助仍较长，应按任务分层；Recentx/Pidofx 可将系统 API、schema 与非目标说明移到详细参考。Urlx 已有 query 修改、Exitx 已解释 last 环境传递，不能重复报成未实现。
 
 ## 三栈组件的维护责任与复验影响
 
@@ -95,7 +95,7 @@ Go 路径以 `xutils-go/` 为根，C++ 路径以 `xutils-cpp/` 为根。上表�
 | 范围/当前组件 | 维护与调用者责任 | 改动影响及复验入口 |
 |---|---|---|
 | .NET `shared/XUtils.Cli` | C# 线维护标准流分流/恢复、短写和句柄所有权；产品负责显式输入选择、异常/退出码、取消、raw 通道。Whichx 仍独立维护自己的同类封装 | [组件说明](../../xutils-dotnet/shared/XUtils.Cli/README.md)、`tests/XUtils.Cli.Tests`；`scripts/tests/dotnet-terminal-contract.py`、`standard-streams-byte-contract.py` 与各产品 `console_acceptance.py`/`task_acceptance.py`。改共享流先完整 solution，再按所有实际引用者核真屏幕/字节/输入/输出失败；不据合成 Probe 放行产品 |
-| Go `internal/cliio/ResultWriter` | Go 线维护首错/短写小组件；目前 Driftx/Dnsx 使用，调用方仍负责诊断/退出码及生命周期。不能把子进程借用流机械包装为文本结果流 | `result_writer_test.go`、`internal/{driftx,dnsx}/cli` 的真实管道/取消/ux 回归；完整 module test/vet，实际受影响优化产物与 strict smoke。Waitx/Retryx/Portcheck/Sizex 的局部实现沿各自专项，不为统一形式重写 |
+| Go `internal/cliio/ResultWriter` | Go 线维护首错/短写小组件；Driftx/Dnsx 及 Portcheck0.4.1 使用，调用方仍负责诊断/退出码及生命周期。不能把子进程借用流机械包装为文本结果流 | `result_writer_test.go`、`internal/{driftx,dnsx}/cli` 的真实管道/取消/ux 回归；完整 module test/vet，实际受影响优化产物与 strict smoke。Portcheck 的单目标/批量退出码适配沿其 §2.6；Waitx/Retryx/Sizex 的局部实现沿各自专项，不为统一形式重写 |
 | C++ 工具局部 `cli`/`output` | C++ 线各工具负责人维护 CLI11 参数与 nlohmann JSON/系统流适配；`libs` 目前没有公共 CLI 库。维护责任已存在，不能把空 libs 当作必须造 SDK 的证据 | `tests/<tool>`、各工具 Release 外部进程/断管/任务脚本；完整 CTest 与实际 Release smoke。Hashx/Headx/Encx/Proctree 后继专项先参考；Pidofx/Ownx/Watchfile 的状态检查线索须先红例确认 |
 | 跨栈外部契约与脚本 | 当前横切变更负责人维护共同行为用例及适用矩阵；产品负责人维护退出码、字段和特有边界。共享脚本的结构与参数变动要记录受影响工具 | [规范 §1/§3](../conventions.md)、[CI 说明](../workflow/ci.md)、`scripts/smoke.ps1`、`scripts/ci.py`/`scripts/tests/ci.Tests.py`。smoke 只覆盖已列断言，不替代真实屏幕、标准流故障或业务安全；同提交同环境证据复用需保留原 SHA/hash/等价依据 |
 
@@ -107,6 +107,6 @@ Go 路径以 `xutils-go/` 为根，C++ 路径以 `xutils-cpp/` 为根。上表�
 
 这些工作已有并行负责人，不是无人处理：`20261129-go-output-record` 及 `20261129-{urlx,emptyx,exitx,recentx,logx}` 由 `/root/go_output_contract` 实施，原红例与修复验收跟踪 `RUNS/20261129-go-output/` 和其协调树中的 `docs/workflow/batches/20261129-go-output.md`；父已反馈动态红例，产品尚未合入本页基线。`20261129-cpp-output-{pidofx,ownx}` 由对应 C++ 负责人推进验收，记录在 `RUNS/20261129-cpp-output/` 及同名批卡；Watchfile 不在这两工具包范围，仍要处理同 F10 的实际重叠。尚未合入的批卡不作当前仓库有效链接，接手者由运行态 taskRecord 找实际路径，按最新日志判断阶段，不以这里的阶段快照代替 ready/合入/Release。
 
-Portcheck 的 `release_contract_test.go` 已有批量真实管道、信号和错误优先级回归，但单目标 `cli.go::emitOutcome` 在 WriteJSON 报错后仍返回业务退出码，人读 Fprintln 也未检查；它独立标为**静态待证**，不由另五工具包暗中扩项。Sizex 主结果 `WriteJSON`/`WriteHuman` 已检查错误并返回1，可作对照；help/version/诊断等其他路径仍按实际矩阵核验，不以一条绿色推全工具通过。Waitx0.10.1 旧 Windows 断管成功问题已修，不重复列为当前缺陷。
+Portcheck 的原静态线索已在 0.4.1 单独返修：基线 `5daddce7` 上新增受控 writer 与 Windows 优化产物真实断管实跑为红，证明单目标成功写失败仍返回0、help/version 忽略写错和短写遗漏。现入口分别闩锁双流并汇总首错，保留单目标已有非零码、批量 JSON 预检写失败→1、Unix 单目标默认 SIGPIPE 与批量接管的区别；测试和原始日志见返修批卡，不把它冒称为另五工具包成果。Sizex 主结果 `WriteJSON`/`WriteHuman` 已检查错误并返回1，可作对照；help/version/诊断等其他路径仍按实际矩阵核验，不以一条绿色推全工具通过。Waitx0.10.1 旧 Windows 断管成功问题已修，不重复列为当前缺陷。
 
 文档责任表和已覆盖用例可以先收口；F12 的产品输出路径必须在对应任务提供证据后才能关闭。没有依据要求跨语言 CoreSDK、C++ 公共 SDK 或强制全工具复用同一代码。

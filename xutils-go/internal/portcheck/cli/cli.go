@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/pflag"
 
+	"github.com/xutils/xutils-go/internal/cliio"
 	"github.com/xutils/xutils-go/internal/portcheck/core"
 	"github.com/xutils/xutils-go/internal/portcheck/output"
 )
@@ -57,11 +58,23 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 	return run(args, stdout, stderr, os.Stdin, stderrIsTTY, deps{})
 }
 
-func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool, d deps) int {
+func run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool, d deps) (code int) {
 	if containsDash(args) {
 		stopPipe := armPipeSignals()
 		defer stopPipe()
 	}
+	results := &cliio.ResultWriter{Writer: stdout}
+	diagnostics := &cliio.ResultWriter{Writer: stderr}
+	stdout, stderr = results, diagnostics
+	// 汇总首错必须先于批处理 SIGPIPE 恢复；已产生的非零码保留。
+	defer func() {
+		if err := results.Err(); err != nil {
+			fmt.Fprintf(stderr, "portcheck: 输出错误（io_error）：%v\n", err)
+		}
+		if code == core.ExitOK && (results.Err() != nil || diagnostics.Err() != nil) {
+			code = core.ExitUnreachable
+		}
+	}()
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -176,7 +189,6 @@ func runBatch(stdout, stderr io.Writer, stdin io.Reader, opts Options, timeout t
 			return core.ExitCodeForSignal(taken())
 		}
 		if werr := emitBatchLine(stdout, opts, outcome, width); werr != nil {
-			fmt.Fprintf(stderr, "portcheck: 输出错误（io_error）：%v\n", werr)
 			return core.ExitUnreachable
 		}
 		if !quiet && opts.Verbose >= 2 && outcome.Report != nil {
@@ -268,7 +280,6 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		if wantJSON {
 			werr := output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})
 			if werr != nil && containsDash(args) {
-				fmt.Fprintf(stderr, "portcheck: 输出错误（io_error）：%v\n", werr)
 				return opts, nil, core.ExitUnreachable, true
 			}
 		}
@@ -323,9 +334,7 @@ func printHelp(w io.Writer, fs *pflag.FlagSet) {
 func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) int {
 	fmt.Fprintf(stderr, "portcheck: 错误：%s\n", e.Message)
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
-			fmt.Fprintf(stderr, "portcheck: 输出错误：%v\n", werr)
-		}
+		_ = output.WriteJSON(stdout, nil, false, e)
 	}
 	return code
 }
@@ -336,7 +345,6 @@ func emitBatchFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code 
 	fmt.Fprintf(stderr, "portcheck: 错误：%s\n", e.Message)
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
-			fmt.Fprintf(stderr, "portcheck: 输出错误（io_error）：%v\n", werr)
 			return core.ExitUnreachable
 		}
 	}
@@ -355,9 +363,7 @@ func containsDash(rest []string) bool {
 func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) int {
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
-		if werr := output.WriteJSON(stdout, outcome.Report, ok, outcome.Err); werr != nil {
-			fmt.Fprintf(stderr, "portcheck: 输出错误：%v\n", werr)
-		}
+		_ = output.WriteJSON(stdout, outcome.Report, ok, outcome.Err)
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {

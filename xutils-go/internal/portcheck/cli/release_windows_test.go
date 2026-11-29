@@ -18,6 +18,11 @@ import (
 // 在本任务专有隐藏控制台实发CTRL_C_EVENT，绝不向宿主或其他控制台广播。
 func TestReleaseWindowsCtrlC(t *testing.T) {
 	if os.Getenv("PORTCHECK_CTRL_HELPER") == "1" {
+		// 新控制台仍可能继承忽略 Ctrl+C 的标志；只复位本夹具控制台及其子进程。
+		reset := windows.NewLazySystemDLL("kernel32.dll").NewProc("SetConsoleCtrlHandler")
+		if r, _, err := reset.Call(0, 0); r == 0 {
+			t.Fatalf("SetConsoleCtrlHandler: %v", err)
+		}
 		ch := make(chan os.Signal, 1)
 		signal.Notify(ch, os.Interrupt)
 		defer signal.Stop(ch)

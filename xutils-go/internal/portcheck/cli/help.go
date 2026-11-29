@@ -29,7 +29,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   portcheck --json 127.0.0.1:1
-  #   {"tool":"portcheck","version":"0.4.0","command":"portcheck","ok":false,...}
+  #   {"tool":"portcheck","version":"0.4.1","command":"portcheck","ok":false,...}
 
   # 缩短拨号超时
   portcheck --timeout 500ms 127.0.0.1:1
@@ -52,10 +52,22 @@ const helpExamples = `示例：
   #   closed
   #   closed                                                      退出码 1
 
+  # 检查自己正在监听的服务（把 8080 换成你的服务端口）
+  portcheck 127.0.0.1:8080
+  #   127.0.0.1:8080  open  <elapsed>                            退出码 0
+  #   没有监听时为 closed / 1
+
+  # 混合批量（8080 在监听、1 未监听；两行都写出）
+  printf '127.0.0.1:8080\n127.0.0.1:1\n' | portcheck -
+  #   127.0.0.1:8080  open    <elapsed>
+  #   127.0.0.1:1     closed  <elapsed>  <reason>                  退出码 1
+
 退出码：
-  0 TCP 可连接，或 UDP 收到应答；批量时全部目标都通
+  0 TCP 可连接，或 UDP 收到应答；批量时全部目标都通；输出必须成功写出
   1 本次探测不通（拒绝、超时、DNS 失败等；UDP 超时亦为 1）；批量时任一不通；
-    批量读 stdin 或写 stdout 失败（io_error）
+    批量读 stdin 或写 stdout 失败（io_error）；原成功遇到输出失败（含短写）
+    单目标用法/输入错误仍保留 2/3；批量 JSON 预检写失败为 1
+    Unix 单目标断管沿用 SIGPIPE；批量断管为 1；stderr 失败不重试
   2 用法错误（未知 flag、缺参数、--timeout ≤ 0、--ipv4 与 --ipv6 同现、- 与其它位置参数同用）
   3 输入无效（duration / host:port / 端口无法解析；批量 stdin 全空或含坏行，零探测）
   130 / 143 收到 SIGINT / SIGTERM（批量时不再探测后面的目标）
