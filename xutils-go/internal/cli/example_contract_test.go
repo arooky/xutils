@@ -3,12 +3,17 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/xutils/xutils-go/internal/core"
 	"github.com/xutils/xutils-go/internal/output"
 )
 
@@ -246,7 +251,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
 			t.Fatalf("JSON 解析失败：%v", err)
 		}
-		if env.Version != "0.8.0" || env.Result == nil || len(env.Result.Paths) != 1 {
+		if env.Version != "0.8.1" || env.Result == nil || len(env.Result.Paths) != 1 {
 			t.Errorf("单个 envelope paths 应对应一行输入：version=%q paths=%+v", env.Version, env.Result)
 		}
 	})
@@ -296,8 +301,176 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
 			t.Fatalf("JSON 解析失败：%v", err)
 		}
-		if env.Version != "0.8.0" || env.Result == nil || len(env.Result.Paths) != 1 || env.Result.Paths[0].Path != tree {
+		if env.Version != "0.8.1" || env.Result == nil || len(env.Result.Paths) != 1 || env.Result.Paths[0].Path != tree {
 			t.Errorf("单个 envelope 应对应一条 NUL 记录：version=%q paths=%+v", env.Version, env.Result)
 		}
 	})
+}
+
+func TestRootHelp_GroupsAndDefaults(t *testing.T) {
+	help, stderr, code := runCLI(t, "--help")
+	if code != 0 || stderr != "" {
+		t.Fatalf("帮助退出码=%d stderr=%q", code, stderr)
+	}
+	sections := []struct{ title, flags string }{
+		{"查看目录大小", "max-depth sort bytes"},
+		{"找最大文件", "top-files top-by"},
+		{"需要时调整统计方式", "allocated disk-usage dedupe-hardlinks exclude one-file-system follow no-follow max-visited jobs"},
+		{"输入与输出", "read0 json quiet verbose no-color no-progress"},
+		{"帮助与版本", "help version"},
+	}
+	row := regexp.MustCompile(`^\s+(?:-[A-Za-z],\s+)?--([a-z0-9-]+)\b`)
+	got := map[string][]string{}
+	group := ""
+	optionsText := help[strings.Index(help, "查看目录大小选项："):strings.Index(help, "统计口径与详细参考：")]
+	for _, line := range strings.Split(optionsText, "\n") {
+		if strings.HasSuffix(line, "选项：") {
+			group = strings.TrimSuffix(line, "选项：")
+		}
+		if m := row.FindStringSubmatch(line); m != nil {
+			got[group] = append(got[group], m[1])
+		}
+	}
+	if len(got) != len(sections) {
+		t.Fatalf("选项分组=%+v", got)
+	}
+	last := strings.Index(help, "常用任务示例：")
+	for _, section := range sections {
+		if !reflect.DeepEqual(got[section.title], strings.Fields(section.flags)) {
+			t.Errorf("%s 的选项缺失、重复或顺序错误：%v", section.title, got[section.title])
+		}
+		pos := strings.Index(help, section.title+"选项：")
+		if pos <= last {
+			t.Errorf("常用示例与分组层次错误：%s", section.title)
+		}
+		last = pos
+	}
+	for _, shorthand := range []string{"-d, --max-depth", "-s, --sort", "-b, --bytes", "-x, --one-file-system", "-L, --follow", "-q, --quiet", "-v, --verbose", "-h, --help", "-V, --version"} {
+		if strings.Count(help, shorthand) != 1 {
+			t.Errorf("短名缺失或重复：%s", shorthand)
+		}
+	}
+	if strings.Count(help, `(default "bytes")`) != 1 || strings.Count(help, "(default 1)") != 1 {
+		t.Error("非零默认值未从实际参数定义展示")
+	}
+	var out, errb bytes.Buffer
+	opts, paths, exit, handled := parse(nil, &out, &errb)
+	if len(opts.Exclude) != 0 {
+		t.Fatal("默认排除模式改变")
+	}
+	opts.Exclude = nil
+	if exit != 0 || handled || !reflect.DeepEqual(opts, Options{Jobs: 1, TopBy: "bytes"}) || !reflect.DeepEqual(paths, []string{"."}) {
+		t.Fatalf("默认选项/路径改变：%+v paths=%v exit=%d handled=%v", opts, paths, exit, handled)
+	}
+}
+
+func TestRootHelp_TaskExamples(t *testing.T) {
+	root := buildTreeFixture(t)
+	writeFileAbs(t, filepath.Join(root, "build", "generated.bin"), 100)
+	writeFileAbs(t, filepath.Join(root, "zero.bin"), 0)
+	t.Chdir(root)
+	base, stderr, code := runTopJSON(t, "", ".")
+	if code != 0 || stderr != "" || base.Result == nil || len(base.Result.Paths) != 1 {
+		t.Fatalf("基准汇总：code=%d stderr=%q env=%+v", code, stderr, base)
+	}
+	r := base.Result.Paths[0]
+	if r.Bytes != 4700 || r.Files != 7 || r.Dirs != 6 || r.Human != "4.6 KiB" || r.TopFiles != nil {
+		t.Fatalf("自建目录实际汇总错误：%+v", r)
+	}
+	files := []struct {
+		path  string
+		bytes int64
+	}{
+		{"other/e.txt", 2000}, {"sub/deep/d.txt", 800}, {"sub/c.txt", 700},
+		{"b.txt", 600}, {"a.txt", 500}, {"build/generated.bin", 100}, {"zero.bin", 0},
+	}
+	entries := make([]core.FileEntry, 0, len(files))
+	var allocated int64
+	for _, file := range files {
+		env, errout, exit := runTopJSON(t, "", filepath.FromSlash(file.path))
+		if exit != 0 || errout != "" || env.Result == nil || len(env.Result.Paths) != 1 {
+			t.Fatalf("普通文件实际统计失败：%s", file.path)
+		}
+		f := env.Result.Paths[0]
+		if f.Type != "file" || f.Bytes != file.bytes || f.AllocatedBytes < 0 {
+			t.Fatalf("普通文件字段：%+v", f)
+		}
+		allocated += f.AllocatedBytes
+		entries = append(entries, core.FileEntry{Path: filepath.FromSlash(file.path), Bytes: file.bytes, AllocatedBytes: f.AllocatedBytes})
+	}
+	if r.AllocatedBytes != allocated {
+		t.Fatalf("占用汇总=%d，实际普通文件合计=%d", r.AllocatedBytes, allocated)
+	}
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		human string
+	}{
+		{"directory", []string{"."}, "4.6 KiB\t.\n"},
+		{"directory_sorted", []string{"--max-depth", "1", "--sort", "."}, "4.6 KiB\t.\n2.0 KiB\tother\n1.5 KiB\tsub\n100 B\tbuild\n0 B\tempty\n"},
+		{"largest_files", []string{"--top-files", "10", "."}, ""},
+		{"allocated", []string{"--allocated", "--bytes", "."}, fmt.Sprintf("%d\t.\n", allocated)},
+		{"exclude", []string{"--exclude", "build", "."}, "4.5 KiB\t.\n"},
+		{"allocated_ranking_json", []string{"--top-files", "5", "--top-by", "allocated", "--json", "."}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stdout, errout, exit := runCLI(t, tc.args...)
+			if exit != 0 || errout != "" {
+				t.Fatalf("根帮助命令失败：%v exit=%d stderr=%q", tc.args, exit, errout)
+			}
+			if tc.human != "" && stdout != tc.human {
+				t.Fatalf("实际任务输出=%q want=%q", stdout, tc.human)
+			}
+			env, errout, exit := runTopJSON(t, "", tc.args...)
+			if exit != 0 || errout != "" || env.Result == nil || len(env.Result.Paths) != 1 {
+				t.Fatalf("同任务 JSON 失败：%+v stderr=%q exit=%d", env, errout, exit)
+			}
+			report := env.Result.Paths[0]
+			if tc.name == "exclude" {
+				if report.Bytes != 4600 || report.Files != 6 || report.Dirs != 5 {
+					t.Fatalf("排除目录的实际汇总：%+v", report)
+				}
+			} else if report.Bytes != r.Bytes || report.Files != r.Files || report.Dirs != r.Dirs || report.AllocatedBytes != allocated {
+				t.Fatalf("任务改变统计口径：%+v", report)
+			}
+			if tc.name == "directory_sorted" {
+				want := []struct {
+					path  string
+					bytes int64
+				}{{"other", 2000}, {"sub", 1500}, {"build", 100}, {"empty", 0}}
+				if len(report.Children) != len(want) {
+					t.Fatalf("目录小计：%+v", report.Children)
+				}
+				for i, child := range report.Children {
+					if normalizeSep(child.Path) != want[i].path || child.Bytes != want[i].bytes {
+						t.Fatalf("目录排序：%+v", child)
+					}
+				}
+			}
+			if tc.name == "largest_files" {
+				if len(report.Children) != 0 || report.TopFiles == nil || report.TopFiles.Limit != 10 || report.TopFiles.RankBy != "bytes" || !reflect.DeepEqual(report.TopFiles.Entries, entries) {
+					t.Fatalf("最大普通文件与深度边界：%+v", report.TopFiles)
+				}
+				want := "4.6 KiB\t.\n文件榜单（排序指标：bytes，最多 10 项）\nbytes\tallocated_bytes\tpath\n"
+				for _, entry := range entries {
+					want += fmt.Sprintf("%s\t%s\t%s\n", core.FormatBytes(entry.Bytes), core.FormatBytes(entry.AllocatedBytes), normalizeSep(entry.Path))
+				}
+				if stdout != want {
+					t.Fatalf("榜单双轨不同源：%q want=%q", stdout, want)
+				}
+			}
+			if tc.name == "allocated_ranking_json" {
+				want := append([]core.FileEntry(nil), entries...)
+				sort.Slice(want, func(i, j int) bool {
+					if want[i].AllocatedBytes != want[j].AllocatedBytes {
+						return want[i].AllocatedBytes > want[j].AllocatedBytes
+					}
+					return normalizeSep(want[i].Path) < normalizeSep(want[j].Path)
+				})
+				if report.TopFiles == nil || report.TopFiles.Limit != 5 || report.TopFiles.RankBy != "allocated" || !reflect.DeepEqual(report.TopFiles.Entries, want[:5]) {
+					t.Fatalf("实际占用排序及双指标字段：%+v want=%+v", report.TopFiles, want[:5])
+				}
+			}
+		})
+	}
 }

@@ -393,12 +393,26 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 	return opts, paths, 0, false
 }
 
-// printHelp 输出完整帮助：描述 + USAGE + flag 用法（pflag 自动生成）+ 示例即契约。
 func printHelp(w io.Writer, fs *pflag.FlagSet) {
-	fmt.Fprint(w, helpHeader)
-	fmt.Fprint(w, "选项：\n")
-	fmt.Fprint(w, fs.FlagUsages())
-	fmt.Fprint(w, "\n"+helpExamples)
+	fmt.Fprint(w, helpHeader, helpExamples)
+	for _, section := range []struct {
+		title string
+		flags []string
+	}{
+		{"查看目录大小", []string{"max-depth", "sort", "bytes"}},
+		{"找最大文件", []string{"top-files", "top-by"}},
+		{"需要时调整统计方式", []string{"allocated", "disk-usage", "dedupe-hardlinks", "exclude", "one-file-system", "follow", "no-follow", "max-visited", "jobs"}},
+		{"输入与输出", []string{"read0", "json", "quiet", "verbose", "no-color", "no-progress"}},
+		{"帮助与版本", []string{"help", "version"}},
+	} {
+		group := pflag.NewFlagSet(section.title, pflag.ContinueOnError)
+		group.SortFlags = false
+		for _, name := range section.flags {
+			group.AddFlag(fs.Lookup(name))
+		}
+		fmt.Fprintf(w, "%s选项：\n%s\n", section.title, group.FlagUsages())
+	}
+	fmt.Fprint(w, helpFooter)
 }
 
 // emitFatal 处理致命错误（退出码 1/2/3/4/5）：消息写 stderr；JSON 轨输出 result=null 的 envelope，

@@ -1,9 +1,19 @@
 # sizex — 目录/文件体积统计器
 
-> 状态：v0.8 定稿 · 技术栈：Go · 版本目标：0.8.0 · 关联规范：[docs/conventions.md](../conventions.md)
-> 负责人：xutils-go 线 · 日期：2026-11-20
+> 状态：v0.8.1 定稿 · 技术栈：Go · 版本目标：0.8.1 · 关联规范：[docs/conventions.md](../conventions.md)
+> 负责人：xutils-go 线 · 日期：2026-11-29
 > sizex 是 Go 项目（`xutils-go/`）的首个工具，也是 Go 线的锚点样例：文件系统 I/O 与纯计算排序分离、测试稳定，用于首次落地并记录 Go 线与 C# 线的分层差异（§7.2）。
-> 分期依据：v0.7 已交付 stdin NUL 记录。本版以“大文件定位与占用排序”为完整功能包：在同一次既有遍历中，按每个顶层输入独立选出普通文件 Top-N；`--top-by` 可选择逻辑字节或磁盘占用。设计、遍历、模型、双轨输出、错误、帮助及测试一次完成。未启用时保留旧输出、JSON 形状和统计行为，仅版本号更新。保持平坦 CLI，不新增扫描引擎、不改模块依赖或其他工具。
+> 分期依据：v0.8.0 的大文件定位与占用排序已完整交付（原记录）。v0.8.1 仅完善根帮助的信息层次与代表任务验收：先查看目录大小，再找最大普通文件，需要时调整统计方式；所有已有能力、参数/别名/默认值、输出格式和退出码不变，版本升 patch。保持平坦 CLI，不新增子命令、help 专用 flag、扫描引擎、SDK 或模块依赖，不改其他工具。
+
+### v0.8.1 帮助与任务入口设计
+
+根帮助按“一句话定位 → 用法与缺省当前目录 → 常用任务示例 → 按用途分组选项 → 统计口径与参考 → 退出码”排列。开场不列 JSON schema、API 或高级限制；默认逻辑大小、Top-N 不受展示深度限制、占用与逻辑大小可能不同、硬链接缺省重复计数保留简明说明，精确规则见 §2.2、§4、§5.2/§5.4/§5.12。
+
+六条根示例使用当前目录 `.`，无需安装仓库 samples：`sizex .`、`sizex --max-depth 1 --sort .`、`sizex --top-files 10 .`、`sizex --allocated --bytes .`、`sizex --exclude build .`、`sizex --top-files 5 --top-by allocated --json .`。例子各自说明查看目录、展开对比、找最大文件、查看占用、排除目录或机器消费。stdin/NUL、并行等全部选项仍可查，完整用户参考保留下文历史示例而不全部堆入根帮助。
+
+选项分组复用实际 pflag 定义，不复制参数默认值或维护第二套解析器：查看目录大小（深度、目录排序、精确字节）；找最大文件（Top-N/排名指标）；需要时调整统计方式（占用及别名、去重、排除、设备、跟随/不跟随、护栏、jobs）；输入与输出（read0、JSON、quiet、verbose、颜色、进度）；帮助与版本。分组守护测试保证每个实际 flag 恰好展示一次并冻结默认值/短名。
+
+代表任务在自建目录运行这六条真实 argv；统计任务断言汇总 bytes/files/dirs、精确字节与人类/JSON 同源、子目录排序；找文件任务断言具体普通文件路径和字节降序、深层文件不受默认展示深度限制、零字节与空目录边界。allocated 以同一真实文件系统返回字段验证人类值与排序，不写死跨平台相同占用。既有十三例测试及精确字节、多路径、stdin/NUL、exclude/depth/硬链接/jobs 回归全部保留。四项双平台必需门禁、实物帮助人工层次评审与本地收口见 §8.6。
 
 ## 1. 一句话定位
 
@@ -45,7 +55,8 @@ sizex [选项] [路径...]
 | v0.6（已发布） | `--jobs <n>` 并行遍历目录（n≥1，缺省 1）；结果与 `--jobs 1` 一致；硬链接去重跨 goroutine 加锁；非法 n → 3 | 已发布 `sizex-v0.6.0`（本版不覆盖） |
 | v0.6.1（已发布） | 无新 flag。并行硬链接去重按串行 DFS 序归属；同一夹具 `--jobs 1` 与 `--jobs 4` 的汇总一致 | 已发布 `sizex-v0.6.1`（本版不覆盖） |
 | **v0.7（已发布）** | `--read0`：单独 `-` 时 stdin 以 NUL 为记录终止符（切分对齐 pathx §2.6） | 只新增这一个 flag；无 `-` 时传入 → 退出码 2；附注标签 `sizex-v0.7.0` |
-| **v0.8（本版）** | 大文件定位与占用排序：`--top-files N` / `--top-by bytes\|allocated` | 同一次遍历、有界候选、确定性硬链接归属；未启用兼容旧输出（§5.12） |
+| **v0.8（已交付）** | 大文件定位与占用排序：`--top-files N` / `--top-by bytes\|allocated` | 已合入 master，附注标签 `sizex-v0.8.0`；同一次遍历、有界候选、确定性硬链接归属（§5.12） |
+| **v0.8.1（本版）** | 根帮助任务分层、用途分组选项、六条日常示例及强行为验收 | 只改帮助呈现与版本元信息，已有命令面、数据模型、输出格式和退出码不变 |
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -58,7 +69,7 @@ sizex [选项] [路径...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出遍历统计摘要（访问路径数/文件数/目录数/字节数/**耗时**）；**`--dedupe-hardlinks` 开启时摘要追加去重次数**；支持叠加 `-vv`，追加每个跳过项、符号链接处理决策与硬链接去重决策；**stdout 结果轨不受 verbose 影响**；与 `-q` 同现时本摘要被 -q 抑制（见上行） |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4，示例即契约） |
-| `-V, --version` | 版本，输出 `sizex 0.8.0`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `sizex 0.8.1`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：sizex 是只读工具，无任何修改系统状态的操作（对齐 timex.md §2.1 末行裁决），故 `--dry-run` 无意义、不实现。
 
@@ -138,7 +149,9 @@ sizex [选项] [路径...]
 
 **非目标**：把 `-` 当普通文件名（无 `./` 前缀时）。并行遍历已由 `--jobs` 提供（§5.11）；stdin 路径列表本身仍串行收齐后再统计。
 
-### 2.4 示例即契约（`--help` 内嵌示例，每条都有对应测试）
+### 2.4 示例即契约（根帮助六例与完整用户参考）
+
+本版根帮助采用文首 v0.8.1 设计中的六条当前目录命令，`TestRootHelp_TaskExamples` 逐条在自建目录执行，精确核对汇总、目录排序、最大普通文件路径及双轨字段；零字节与空目录也参与断言。下文保留历版十三例作为完整用户参考，原行为测试继续覆盖，不再把十三例全部放入根帮助。
 
 以下十三条示例真实可运行（路径使用仓库夹具 `samples/fixtures/tree`，由 `samples/generate.ps1` 幂等生成）。**契约是命令行、输出结构与退出码，而非具体字节数**——下列 `496`/`300`/`120`/`76 B`/`dirs:7`/`4096` 等数值均为**示意值**，实际大小随夹具占位文本内容、平台行尾（CRLF/LF）以及文件系统簇大小而变。**示例即契约的落实方式**：测试运行真实命令行于 `samples/fixtures/tree`，断言输出结构（列数、TAB 分隔、JSON 字段形状）与退出码，不写死精确字节（§8.5）。人类轨每行为 `<size><TAB><path>`，**分隔符是 TAB**（对齐 `du` 习惯、便于 `awk`/`cut` 消费，golden 测试已冻结 TAB）；下文示例中的列间隙均代表一个 TAB。JSON 轨实际输出为 2 空格缩进的多行文本（§4.1）。
 
@@ -180,7 +193,7 @@ sizex --max-depth 1 --sort samples/fixtures/tree
 ```bash
 sizex --json samples/fixtures/tree
 # → stdout（单个 JSON 对象，非 ASCII 不转义）:
-# {"tool":"sizex","version":"0.7.0","command":"sizex","ok":true,
+# {"tool":"sizex","version":"0.8.1","command":"sizex","ok":true,
 #  "result":{"paths":[{"path":"samples/fixtures/tree","bytes":496,"allocated_bytes":4096,"human":"496 B",
 #            "type":"dir","files":9,"dirs":7,"hardlinks_deduped":0,"children":[],"errors":[]}]},"error":null}
 # → stderr: (空)
@@ -334,7 +347,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "sizex",
   "ok": true,
   "result": {
@@ -366,7 +379,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "sizex",
   "ok": false,
   "result": null,
@@ -379,7 +392,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "sizex",
   "ok": false,
   "result": {
@@ -794,13 +807,15 @@ sizex 的 Go 分层对齐 conventions §14 的 C# 四层职责，映射如下：
 
 ### 8.5 示例即契约（conventions §6 / AGENTS 铁律）
 
-§2.4 的**每一条 `--help` 示例都有对应测试**：逐条以真实夹具运行，断言 stdout 结构与退出码（字节数值以夹具实际内容为准做结构断言，不硬编码示意数字）。
+根帮助六例由 `TestRootHelp_TaskExamples` 逐条运行真实 argv，精确断言已知夹具 bytes/files/dirs、普通文件排名和人类/JSON 同源。原十三例的结构与退出码回归继续保留；不把下文参考的示意字节当作真实夹具期望。allocated 只在同一平台文件系统比较真实字段，不写跨平台常数。
 
-### 8.6 v0.8 必需验收
+### 8.6 v0.8.1 必需验收
 
-本版本固定四项：`windows-tests`、`windows-release-smoke`、`linux-tests`、`linux-release-smoke`。两平台分别运行完整 module 的 `go -C xutils-go test -count=1 ./...` 与 `go -C xutils-go vet ./...`。Go 子进程固定 `GOTOOLCHAIN=local`、`GOPROXY=off`，仅用已装工具链和缓存依赖；不下载、不写全局配置。Release 子进程设置 `CGO_ENABLED=0`，运行 `go -C xutils-go build -trimpath -ldflags "-s -w" -o dist/sizex.exe ./cmd/sizex`（Linux 产物为 `dist/sizex`），在根运行 `pwsh scripts/smoke.ps1 -Tool sizex -Json`，不传 `-Build`。直接实跑新产物 version/help/完整新增能力，核对产物路径与 hash。Linux 必须使用最终已提交 SHA 的唯一临时克隆及普通用户，交叉编译不能替代实跑。重型验收按实际资源情况串行执行；当前完整负责人自行完成验收和本地收口。
+本版本固定四项：`windows-tests`、`windows-release-smoke`、`linux-tests`、`linux-release-smoke`。两平台分别在 `xutils-go` 运行完整 module 的 `go test ./...`（加 `-count=1` 强制实跑）与 `go vet ./...`。优先复用现有工具链和缓存，必要可信官方准备依 conventions §13.7 执行，保持审计；不替换本机工具、不改 PATH 或持久配置，不查询/操作云端 CI。Release 子进程设置 `CGO_ENABLED=0`，运行 `go build -trimpath -ldflags="-s -w" -o dist/sizex.exe ./cmd/sizex`（Linux 产物为 `dist/sizex`），在根运行 `pwsh scripts/smoke.ps1 -Tool sizex -BinariesRoot xutils-go/dist -Generate -Json`，不传 `-Build`。直接实跑新产物 version/help 与六条根帮助任务，核对实物 hash，人工评审帮助信息层次。Linux 使用最终已提交 SHA 的唯一临时克隆及普通用户，交叉编译不能替代实跑。重型验收按实际资源情况串行执行；当前完整负责人独立完成验收与本地收口。原 v0.8 的固定本机环境限制与验收证据保留在原批次记录，不作为本轮额外禁令。
 
-必需覆盖：旧输出兼容；N 边界/非法值/预检先于 stdin；空目录、单文件、多根、空流、行和 NUL；深层查找与 max-depth 正交；N 大于候选数、零字节、同值稳定比较；可控双指标不同排名；exclude、-x、follow、环、max-visited、权限与部分失败；同目录、跨子目录及跨根硬链接归属，特别是跨根前列去重后递补；jobs1/4 多轮完整结果和各级小计一致；sparse/allocated 平台差异、中文/空格/控制字符路径；human/JSON/quiet/verbose/颜色；启用空数组和未启用省略字段；有界缓存与单次遍历可检验断言。能力依赖分为真实夹具和适当测试缝，不能让新增必需断言全部 SKIP；历史条件跳过另列。十三条帮助示例均对应测试。
+必需覆盖：旧输出兼容；N 边界/非法值/预检先于 stdin；空目录、单文件、多根、空流、行和 NUL；深层查找与 max-depth 正交；N 大于候选数、零字节、同值稳定比较；可控双指标不同排名；exclude、-x、follow、环、max-visited、权限与部分失败；同目录、跨子目录及跨根硬链接归属，特别是跨根前列去重后递补；jobs1/4 多轮完整结果和各级小计一致；sparse/allocated 平台差异、中文/空格/控制字符路径；human/JSON/quiet/verbose/颜色；启用空数组和未启用省略字段；有界缓存与单次遍历可检验断言。能力依赖分为真实夹具和适当测试缝，不能让新增必需断言全部 SKIP；历史条件跳过另列。原十三条示例回归保留，新增六条根帮助任务强行为测试及选项分组/短名/默认值守护。
+
+指定产物时，旧版冒烟脚本在 `-Tool sizex` 时仍要求无关 .NET 产物；局部支撑修复使定位器先遵守工具选择，再校验选中产物，缺失的 Sizex 仍失败，不回退旧产物或构建。`all` 仍校验全部 .NET 产物；不改变任何工具的 CLI 或用例。Windows 信号门禁在任务专有验收进程中创建独立隐藏控制台并恢复 Ctrl+C 接收，不向宿主控制台发事件、不改其他工具测试或持久环境，原失败与定点复验保留在批次证据中。
 
 每项证据绑定 SHA、baseMaster、平台、完整命令、cwd、退出码、stdout/stderr、产物/hash 与统计，smoke 固定报告立即归档。审查绑定最终 SHA；修复后更新受影响门禁。缺必需门禁保留实现、停止集成。完整任务负责人在门禁与提交绑定的复核完成后，继续按统一流程同步主干、串行集成、创建附注标签、归档记录、安全清理并 Release；默认不 push。原交接阶段的证据与停止边界保留在批次历史中。
 
@@ -832,15 +847,15 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/sizex     ./cmd/sizex
 
 ### 9.2 版本与标签
 
-- 版本 `v0.8.0`，独立附注标签 `sizex-v0.8.0`（conventions §7、§11.2、AGENTS 铁律“独立版本标签”）。**不覆盖**已有 `sizex-v0.7.0`。
-- `-V/--version` 输出 `sizex 0.8.0`。
+- 本版版本 `v0.8.1`，独立附注标签 `sizex-v0.8.1`（conventions §7、§11.2）。保留已有 `sizex-v0.8.0` 及所有旧标签，不覆盖。
+- `-V/--version` 输出 `sizex 0.8.1`。
 
 ### 9.3 CI 与联动修改面
 
-- **CI（已落地）**：`.github/workflows/release-go.yml`（原工作流） 与现有 `release-dotnet.yml` 并列——push/PR 触发三平台 `go test` 门禁；`sizex-v*` 标签触发单 ubuntu runner 经 `GOOS`/`GOARCH` + `CGO_ENABLED=0` 交叉编译 win-x64/linux-x64/osx-arm64 三平台单二进制并发布 Release（Go 可交叉编译，发布 job 不必三平台矩阵，比 .NET AOT 简单）。标签白名单 `sizex-v*` 与 `pathx-v*`/`timex-v*` 不重叠，互不误触发。
+- **发布配置与证据边界**：发布/CI 配置不在本轮修改范围。原 v0.8 参考的 `release-go.yml` 当前已不存在，不作为有效入口；本轮本地验收入口为 [`scripts/smoke.ps1`](../../scripts/smoke.ps1)。只实跑 Windows/Linux 本地门禁，不 push、不查询/触发/重跑/等待云端 CI；本地附注标签不等于远端 Release，配置声明也不等于本轮已实测平台。
 - **联动修改面（仓库级共享文件，注意合并顺序）**：
-  - `README.md` sizex 行升到 v0.8.0。
-  - `.github/workflows/release-go.yml` 的 `sizex-v*` 白名单已覆盖本标签，本版不改 workflow。
+  - `README.md` sizex 行升到 v0.8.1；覆盖索引仅更新 Sizex 入口与示例测试证据。
+  - 本版不改 CI/workflow，不沿用历史失效入口或声明云端标签路由已验。
   - **不改** `go.mod` / `go.sum`，不改其他工具。
 
 ## 10. 未来演进
@@ -890,11 +905,11 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/sizex     ./cmd/sizex
 |--------|------|------|
 | `--read0` | 单独 `-` 时 stdin 以 NUL 为记录终止符；切分对齐 pathx §2.6；无 `-` 时退出码 2 | ✅ 已纳入 v0.7（§2.3） |
 
-### v0.8 已纳入（本版）
+### v0.8 已纳入（已交付）
 
 | 演进项 | 说明 | 状态 |
 |--------|------|------|
-| 大文件定位与占用排序 | `--top-files N` 按每根选取普通文件；`--top-by bytes\|allocated` 独立控制排序，复用现有遍历和硬链接归属 | 本版定稿（§5.12）；门禁证据另见批次记录 |
+| 大文件定位与占用排序 | `--top-files N` 按每根选取普通文件；`--top-by bytes\|allocated` 独立控制排序，复用现有遍历和硬链接归属 | 已合入并打附注标签 `sizex-v0.8.0`（§5.12）；门禁证据见原批次记录 |
 
 ### 后续演进（先记录，不实现）
 

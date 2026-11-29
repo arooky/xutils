@@ -30,7 +30,7 @@
 | [logx](../tools/logx.md) | 从静态日志筛选事件并合并时间线 | 跟随增长日志并带上下文输出事件 | 补表：0.11.1 资源包、`internal/logx/cli/example_contract_test.go`；静态输出已查错，follow 回调待证 |
 | [diffline](../tools/diffline.md) | 判断两份文本有哪些变化 | 按空白或大小写规则比较并读摘要 | 历史包：0.6 收尾，P08；不重开已交付 F04 |
 | [driftx](../tools/driftx.md) | 保存选定范围的环境快照 | 比较两快照或检查当前环境变化 | 历史包：0.7 任务与资源边界 |
-| [sizex](../tools/sizex.md) | 查看目录逻辑大小或占用大小 | 同次扫描定位最大普通文件 | 补表：0.8 完整能力包、`internal/cli/example_contract_test.go`；主结果写失败已查错 |
+| [sizex](../tools/sizex.md) | 查看目录逻辑大小或占用大小 | 同次扫描定位最大普通文件 | 0.8.1 根帮助任务优先、用途分组及六条强行为示例：`internal/cli/example_contract_test.go` 的 `TestRootHelp_TaskExamples`；原 0.8 完整能力包 回归保留；主结果写失败已查错 |
 | [proctree](../tools/proctree.md) | 按 PID/名称查看子树和祖先 | 持续观察同一查询并消费 JSONL | 历史包：0.6 任务包 |
 | [hashx](../tools/hashx.md) | 直接计算一个或多个文件摘要 | 生成或核对校验清单 | 历史包：0.13 默认摘要与资源 |
 | [headx](../tools/headx.md) | 判断文件类型并预览有限头部 | 查看支持格式的结构摘要 | 历史包：0.14.2 任务与读取安全 |
@@ -69,7 +69,7 @@ Go 路径以 `xutils-go/` 为根，C++ 路径以 `xutils-cpp/` 为根。上表�
 | logx | 明确日志文件/目录，默认静态扫描 | 独占 `-`，文本或 JSONL 记录 | 多文件/目录合并；follow 本次选定文件 | level/since/until/contains/regex/context/exclude | 时间线/JSON；follow JSONL | 静态 runStatic 已处理写失败；follow OnEvent 回调静态待证，F05 资源包保持 | 未提供；待决策 |
 | diffline | 明确给出左右输入 | 至多一侧 `-` | 一对文本，不作目录 diff | 空白/大小写预处理 | 变化摘要/JSON | 相同0/不同1、取消和输入故障历史包；保留 F04 预算 | 三 shell |
 | driftx | snapshot/diff/check | 不以 `-` 读取清单/快照 | 比较两快照；非批量目标 | scope、显式工具/变量名 | 人读/JSON/快照文件 | 原子写权限、子进程和首错历史包 | 三 shell |
-| sizex | 当前目录，默认逻辑大小 | 独占 `-`，逐行/NUL | 多路径 | exclude、挂载/深度、Top-N | 人读/精确字节/JSON | 深层部分失败；主结果写失败已返回1，非全路径证明 | 未提供；待决策 |
+| sizex | 当前目录，默认逻辑大小；0.8.1 六条日常任务例 | 独占 `-`，逐行/NUL | 多路径 | exclude、挂载/深度、Top-N | 人读/精确字节/JSON | 深层部分失败；主结果写失败已返回1，非全路径证明 | 未提供；非本批欠交 |
 | proctree | 无筛选查看进程树 | 不读 PID 清单 | 单个 PID/名称条件；名称可匹配多个根，watch 同一查询 | PID/名称/祖先/depth/字段 | 树/表/JSON，watch JSONL | 深树、断管、信号历史包；非原子进程快照 | 三 shell |
 | hashx | 文件直入摘要 | 显式内容 `-` 或 verify 清单 `-` | 多文件、路径清单、目录动作 | 算法；目录 exclude/strict | 摘要/清单/人读/JSON | 单文件失败继续、清单/临时资源/断管历史包 | 三 shell |
 | headx | 文件路径直入查看 | 显式 `-`，预算沿格式 | 多路径逐项处理 | 指定格式、有限结构/预览选项 | 类型/摘要/JSON | 缺失项继续、同句柄读取及断管历史包 | 三 shell |
