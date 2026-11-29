@@ -25,10 +25,14 @@
 #endif
 #include <windows.h>
 #else
+#include <cerrno>
 #include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -153,6 +157,76 @@ CmdResult run_headx(const std::vector<std::string>& args, std::string_view stdin
 
 #else
 
+// 只在fork之后的父写入线程屏蔽SIGPIPE，不改进程级disposition，不让子进程继承屏蔽。
+template <typename Write>
+int write_parent_stdin(int fd, std::string_view data,
+                       std::chrono::steady_clock::time_point deadline, Write write_bytes) {
+    sigset_t pipe_set{}, old_mask{}, pending{};
+    sigemptyset(&pipe_set);
+    sigaddset(&pipe_set, SIGPIPE);
+    const int blocked = pthread_sigmask(SIG_BLOCK, &pipe_set, &old_mask);
+    if (blocked != 0) return blocked;
+    struct RestoreMask {
+        const sigset_t* mask;
+        ~RestoreMask() {
+            // 不能默许恢复失败污染后续fork/exec；这是测试支撑硬失败，不是产品行为。
+            if (pthread_sigmask(SIG_SETMASK, mask, nullptr) != 0) std::abort();
+        }
+    } restore_mask{&old_mask};
+    if (sigpending(&pending) != 0) return errno;
+    const bool had_pending = sigismember(&pending, SIGPIPE) == 1;
+    const int flags = fcntl(fd, F_GETFL);
+    if (flags < 0) return errno;
+    if (fcntl(fd, F_SETFL, flags | O_NONBLOCK) < 0) return errno;
+    struct RestoreFlags {
+        int fd, flags;
+        ~RestoreFlags() {
+            if (fcntl(fd, F_SETFL, flags) < 0) std::abort();
+        }
+    } restore_flags{fd, flags};
+    int error = 0;
+    size_t offset = 0;
+    while (offset < data.size()) {
+        const auto remaining = deadline - std::chrono::steady_clock::now();
+        if (remaining <= std::chrono::steady_clock::duration::zero()) {
+            error = ETIMEDOUT;
+            break;
+        }
+        const size_t count = std::min<size_t>(data.size()-offset, 64*1024);
+        const ssize_t wrote = write_bytes(fd, data.data()+offset, count);
+        if (wrote > 0) {
+            offset += static_cast<size_t>(wrote);
+            continue;
+        }
+        if (wrote == 0) { error = EIO; break; }
+        if (errno == EINTR) continue;
+        if (errno != EAGAIN && errno != EWOULDBLOCK) { error = errno; break; }
+        pollfd ready{fd, POLLOUT, 0};
+        // 短轮询每次重查同一个deadline，EINTR/满管不能重置预算或造成无界write。
+        const auto millis = std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count();
+        const int polled = poll(&ready, 1, static_cast<int>(std::min<int64_t>(millis+1, 50)));
+        if (polled < 0 && errno != EINTR) { error = errno; break; }
+        if (polled > 0 && (ready.revents & POLLNVAL) != 0) { error = EBADF; break; }
+    }
+    if (error == EPIPE && !had_pending) {
+        if (sigpending(&pending) != 0) return errno;
+        if (sigismember(&pending, SIGPIPE) == 1) {
+            // write产生的是本线程的pending信号；仍屏蔽时只回收本次产生的一枚。
+            // 预先已有pending时绝不消费；SIG_IGN未产生pending时也绝不等待。
+            int received = 0;
+            const int waited = sigwait(&pipe_set, &received);
+            if (waited != 0) return waited;
+            if (received != SIGPIPE) return EIO;
+        }
+    }
+    return error;
+}
+
+int write_parent_stdin(int fd, std::string_view data, std::chrono::steady_clock::time_point deadline) {
+    return write_parent_stdin(fd, data, deadline,
+                             [](int target, const void* bytes, size_t count) { return write(target, bytes, count); });
+}
+
 CmdResult run_headx(const std::vector<std::string>& args, std::string_view stdin_data = {}) {
     CmdResult r;
     const std::string exe = HEADX_EXECUTABLE;
@@ -194,10 +268,17 @@ CmdResult run_headx(const std::vector<std::string>& args, std::string_view stdin
     close(out_pipe[1]);
     close(err_pipe[1]);
     close(in_pipe[0]);
-    if (!stdin_data.empty()) {
-        write(in_pipe[1], stdin_data.data(), stdin_data.size());
-    }
+    const int input_error = write_parent_stdin(in_pipe[1], stdin_data,
+        std::chrono::steady_clock::now() + std::chrono::seconds(5));
     close(in_pipe[1]);
+    if (input_error != 0 && input_error != EPIPE) {
+        kill(pid, SIGKILL);
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+        close(out_pipe[0]); close(err_pipe[0]);
+        r.err = "测试stdin写入失败：" + std::to_string(input_error);
+        return r;
+    }
     std::array<char, 4096> buf{};
     ssize_t n = 0;
     while ((n = read(out_pipe[0], buf.data(), buf.size())) > 0) {
@@ -264,13 +345,17 @@ CmdResult run_headx_bounded(const std::vector<std::string>& args, int timeout_ms
     close(out_pipe[1]);
     close(err_pipe[1]);
     close(in_pipe[0]);
-    if (!stdin_data.empty()) {
-        const auto wrote = write(in_pipe[1], stdin_data.data(), stdin_data.size());
-        if (wrote < 0) {
-            r.err = "stdin write failed";
-        }
-    }
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
+    const int input_error = write_parent_stdin(in_pipe[1], stdin_data, deadline);
     close(in_pipe[1]);
+    if (input_error != 0 && input_error != EPIPE && input_error != ETIMEDOUT) {
+        kill(-pid, SIGKILL); kill(pid, SIGKILL);
+        int status = 0;
+        while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+        close(out_pipe[0]); close(err_pipe[0]);
+        r.err = "测试stdin写入失败：" + std::to_string(input_error);
+        return r;
+    }
 
     pid_t live = pid;
     struct Reap {
@@ -289,7 +374,6 @@ CmdResult run_headx_bounded(const std::vector<std::string>& args, int timeout_ms
 
     int status = 0;
     bool done = false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (std::chrono::steady_clock::now() < deadline) {
         if (waitpid(pid, &status, WNOHANG) == pid) {
             done = true;
@@ -2718,3 +2802,191 @@ TEST_CASE("工件帮助的两条示例均可执行") {
     CHECK(plain.out == no_color.out);
     CHECK(plain.out.find(".TH HEADX") != std::string::npos);
 }
+
+#ifndef _WIN32
+// F10_STDIN_REPRO_BEGIN：旧源码仅附此段即可确定性复现两条父写入路径的SIGPIPE。
+namespace {
+template <typename Probe>
+int stdin_probe(Probe probe) {
+    const pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid == 0) {
+        // 仅隔离探针内恢复默认行为，避免任何失败信号杀掉整个doctest宿主。
+        struct sigaction action{};
+        action.sa_handler = SIG_DFL;
+        sigemptyset(&action.sa_mask);
+        if (sigaction(SIGPIPE, &action, nullptr) != 0) _exit(120);
+        sigset_t pipe_set{};
+        sigemptyset(&pipe_set); sigaddset(&pipe_set, SIGPIPE);
+        if (sigprocmask(SIG_UNBLOCK, &pipe_set, nullptr) != 0) _exit(121);
+        _exit(probe());
+    }
+    int status = 0;
+    const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+    while (std::chrono::steady_clock::now() < end) {
+        const pid_t result = waitpid(pid, &status, WNOHANG);
+        if (result == pid) return status;
+        if (result < 0 && errno != EINTR) return -1;
+        usleep(1000);
+    }
+    kill(pid, SIGKILL);
+    while (waitpid(pid, &status, 0) < 0 && errno == EINTR) { }
+    return -1;
+}
+}
+
+TEST_CASE("F10 stdin普通父写入在子提前关闭后存活") {
+    const int status = stdin_probe([] {
+        const auto result = run_headx({"--version"}, std::string(4*1024*1024, 'x'));
+        return result.exit_code == 0 && result.err.empty() && result.out == "headx " HEADX_VERSION "\n" ? 0 : 122;
+    });
+    INFO("隔离父探针wait状态：", status);
+    REQUIRE(status >= 0);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+}
+
+TEST_CASE("F10 stdin有界父写入在子提前关闭后存活") {
+    const int status = stdin_probe([] {
+        const auto result = run_headx_bounded({"--version"}, 2000, std::string(4*1024*1024, 'x'));
+        return result.exit_code == 0 && result.err.empty() && result.out == "headx " HEADX_VERSION "\n" ? 0 : 122;
+    });
+    INFO("隔离父探针wait状态：", status);
+    REQUIRE(status >= 0);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+}
+// F10_STDIN_REPRO_END
+
+TEST_CASE("F10 stdin自身EPIPE不残留mask或pending且后续exec仍默认SIGPIPE") {
+    const int status = stdin_probe([] {
+        sigset_t before{}, after{}, pending{};
+        if (pthread_sigmask(SIG_SETMASK, nullptr, &before) != 0) return 123;
+        int pipe_fd[2];
+        if (pipe(pipe_fd) != 0) return 124;
+        close(pipe_fd[0]);
+        const int error = write_parent_stdin(pipe_fd[1], "closed", std::chrono::steady_clock::now()+std::chrono::seconds(1));
+        close(pipe_fd[1]);
+        if (error != EPIPE || pthread_sigmask(SIG_SETMASK, nullptr, &after) != 0 || sigpending(&pending) != 0) return 125;
+        for (int signal = 1; signal < NSIG; ++signal)
+            if (sigismember(&before, signal) != sigismember(&after, signal)) return 126;
+        if (sigismember(&pending, SIGPIPE) != 0) return 127;
+        struct sigaction action{};
+        if (sigaction(SIGPIPE, nullptr, &action) != 0 || action.sa_handler != SIG_DFL) return 128;
+        const pid_t child = fork();
+        if (child < 0) return 129;
+        if (child == 0) {
+            execl("/bin/sh", "sh", "-c", "kill -PIPE $$; exit 99", static_cast<char*>(nullptr));
+            _exit(130);
+        }
+        int child_status = 0;
+        while (waitpid(child, &child_status, 0) < 0) if (errno != EINTR) return 131;
+        return WIFSIGNALED(child_status) && WTERMSIG(child_status) == SIGPIPE ? 0 : 132;
+    });
+    REQUIRE(status >= 0);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+}
+
+TEST_CASE("F10 stdin保留调用前已有pending与原屏蔽") {
+    const int status = stdin_probe([] {
+        sigset_t set{}, old{}, mask{}, pending{};
+        sigemptyset(&set); sigaddset(&set, SIGPIPE);
+        if (pthread_sigmask(SIG_BLOCK, &set, &old) != 0 || raise(SIGPIPE) != 0) return 133;
+        int pipe_fd[2];
+        if (pipe(pipe_fd) != 0) return 134;
+        close(pipe_fd[0]);
+        const int error = write_parent_stdin(pipe_fd[1], "closed", std::chrono::steady_clock::now()+std::chrono::seconds(1));
+        close(pipe_fd[1]);
+        if (error != EPIPE || sigpending(&pending) != 0 || sigismember(&pending, SIGPIPE) != 1 ||
+            pthread_sigmask(SIG_SETMASK, nullptr, &mask) != 0 || sigismember(&mask, SIGPIPE) != 1) return 135;
+        int received = 0;
+        if (sigwait(&set, &received) != 0 || received != SIGPIPE || pthread_sigmask(SIG_SETMASK, &old, nullptr) != 0) return 136;
+        return 0;
+    });
+    REQUIRE(status >= 0);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+}
+
+TEST_CASE("F10 stdin调用方已忽略SIGPIPE时不等待不存在的pending") {
+    const int status = stdin_probe([] {
+        // 仅这个即将退出的隔离探针验证调用方原状态，绝非宿主/产品的屏蔽策略。
+        struct sigaction ignored{};
+        ignored.sa_handler = SIG_IGN;
+        sigemptyset(&ignored.sa_mask);
+        if (sigaction(SIGPIPE, &ignored, nullptr) != 0) return 146;
+        int pipe_fd[2];
+        if (pipe(pipe_fd) != 0) return 147;
+        close(pipe_fd[0]);
+        const int error = write_parent_stdin(pipe_fd[1], "closed", std::chrono::steady_clock::now()+std::chrono::seconds(1));
+        close(pipe_fd[1]);
+        struct sigaction after{};
+        return error == EPIPE && sigaction(SIGPIPE, nullptr, &after) == 0 && after.sa_handler == SIG_IGN ? 0 : 148;
+    });
+    REQUIRE(status >= 0);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+}
+
+TEST_CASE("F10 stdin真实大管道在短写与注入EINTR后字节完整") {
+    const int status = stdin_probe([] {
+        int pipe_fd[2];
+        if (pipe(pipe_fd) != 0) return 137;
+        const size_t size = 2*1024*1024;
+        std::string data(size, '\0');
+        for (size_t i = 0; i < size; ++i) data[i] = static_cast<char>(i%251);
+        const pid_t reader = fork();
+        if (reader < 0) return 138;
+        if (reader == 0) {
+            close(pipe_fd[1]);
+            size_t offset = 0;
+            std::array<char, 1031> buffer{};
+            for (;;) {
+                const ssize_t count = read(pipe_fd[0], buffer.data(), buffer.size());
+                if (count < 0 && errno == EINTR) continue;
+                if (count < 0) _exit(139);
+                if (count == 0) break;
+                for (ssize_t i = 0; i < count; ++i)
+                    if (buffer[static_cast<size_t>(i)] != static_cast<char>((offset+static_cast<size_t>(i))%251)) _exit(140);
+                offset += static_cast<size_t>(count);
+            }
+            close(pipe_fd[0]);
+            _exit(offset == size ? 0 : 141);
+        }
+        close(pipe_fd[0]);
+        int calls = 0, short_writes = 0, interrupted = 0;
+        const int error = write_parent_stdin(pipe_fd[1], data, std::chrono::steady_clock::now()+std::chrono::seconds(2),
+            [&](int target, const void* bytes, size_t count) -> ssize_t {
+                if (++calls%7 == 1) { ++interrupted; errno = EINTR; return -1; }
+                const ssize_t result = write(target, bytes, std::min<size_t>(count, 511));
+                if (result > 0 && static_cast<size_t>(result) < count) ++short_writes;
+                return result;
+            });
+        close(pipe_fd[1]);
+        int child_status = 0;
+        while (waitpid(reader, &child_status, 0) < 0) if (errno != EINTR) return 142;
+        return error == 0 && short_writes > 0 && interrupted > 0 && WIFEXITED(child_status) && WEXITSTATUS(child_status) == 0 ? 0 : 143;
+    });
+    REQUIRE(status >= 0);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+}
+
+TEST_CASE("F10 stdin读端不消费时写入deadline不重置") {
+    const int status = stdin_probe([] {
+        int pipe_fd[2];
+        if (pipe(pipe_fd) != 0) return 144;
+        // 本探针持有读端但不读取，保证非阻塞管道写满，不能靠EPIPE提前结束。
+        const int flags = fcntl(pipe_fd[1], F_GETFL);
+        const int error = write_parent_stdin(pipe_fd[1], std::string(2*1024*1024, 'x'),
+                                            std::chrono::steady_clock::now()+std::chrono::milliseconds(50));
+        const int restored = fcntl(pipe_fd[1], F_GETFL);
+        close(pipe_fd[0]); close(pipe_fd[1]);
+        return error == ETIMEDOUT && restored == flags ? 0 : 145;
+    });
+    REQUIRE(status >= 0);
+    REQUIRE(WIFEXITED(status));
+    CHECK(WEXITSTATUS(status) == 0);
+}
+#endif
