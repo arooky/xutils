@@ -1,9 +1,13 @@
 # emptyx — 空文件与空目录检查器
 
-> 状态：v0.4.2 顶层权限契约修复 · 技术栈：Go · 版本目标：0.4.2 · 日期：2026-11-18
+> 状态：v0.4.3 输出失败契约补丁 · 技术栈：Go · 版本目标：0.4.3
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.3 已发布 `--max-depth` / `--exclude`。v0.4 只做 **`-L/--follow`**：跟随目录符号链接与 Windows junction 进入目标，祖先链判环。缺省不跟随，列出行为与 v0.3 兼容。不做 `--remove`（即便带 `--dry-run` 也不做）。
 > emptyx 是 Go 项目（`xutils-go/`）的第六个工具，与 waitx / retryx / sizex / portcheck / dnsx 同线。落地路径：`cmd/emptyx` + `internal/emptyx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `emptyx-v*` 已覆盖。
+
+## v0.4.3 输出失败契约修复
+
+人读/quiet 与 JSON 结果在 stdout 写入失败时诊断到 stderr 并返回 1。已写出的部分字节无法撤回，不在损坏的 stdout 上追加错误 envelope。帮助、版本、业务结果与成功路径的诊断输出均检查首个写入错误；短写且未返回 error 按 io.ErrShortWrite 处理，失败后不再向同一底层流写入。退出码优先级：已有业务非零码保持；仅原成功（0）转换为 I/O 失败（1）。正常数据内容与 JSON 字段保持不变。回归通过真实 CLI 注入立即失败与部分写入后失败的 writer，保留旧红新绿证据；不新增 flag 或依赖。 Unix 原生 fd1/fd2 的真实无读端管道可能在错误返回给 CLI 前由 Go 默认 SIGPIPE 终止；本次 Linux 实测为信号 13（父进程 returncode=-13，shell 常呈现 141），不把该平台信号终止冒写成显式返回 1。上述退出码优先级适用于能够返回到 CLI 的 I/O 错误。
 
 ## 1. 一句话定位
 
@@ -265,7 +269,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "emptyx",
   "ok": true,
   "result": {
@@ -292,7 +296,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "emptyx",
   "ok": false,
   "result": null,

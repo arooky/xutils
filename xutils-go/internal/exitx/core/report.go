@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName    = "exitx"
-	Version     = "0.4.1"
+	Version     = "0.4.2"
 	CommandName = "exitx"
 	CommandLast = "last"
 	CommandRun  = "run"

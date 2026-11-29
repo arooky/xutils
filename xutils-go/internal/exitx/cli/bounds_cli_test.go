@@ -18,7 +18,7 @@ func TestCLIBoundsExactBytes(t *testing.T) {
 	human42 := "值：\n  0x2A\n  42\n  42\n\n未收录的常见码。\n"
 	json42 := `{
   "tool": "exitx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "exitx",
   "ok": true,
   "result": {
@@ -35,7 +35,7 @@ func TestCLIBoundsExactBytes(t *testing.T) {
 `
 	jsonMin := `{
   "tool": "exitx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "exitx",
   "ok": true,
   "result": {
@@ -52,7 +52,7 @@ func TestCLIBoundsExactBytes(t *testing.T) {
 `
 	jsonEmpty := `{
   "tool": "exitx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "exitx",
   "ok": false,
   "result": null,

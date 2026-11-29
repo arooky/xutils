@@ -1,6 +1,6 @@
 # pidofx — 按进程名列出匹配 PID
 
-> 状态：v0.6.2 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.6.2 · 日期：2026-11-23
+> 状态：v0.6.3 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.6.3 · 日期：2026-11-29
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.5 已发布 **`--started`**。v0.6 把 **内存表** 从 §10 升格为本版定稿：可选 `--memory`，每个匹配进程附带内存字节。缺省不加该 flag 时人类轨与 JSON 进程对象形状与 v0.5 相同（仅 envelope `version` 升为 `0.6.0`）。JSON 字段名写死为 **`rss_bytes`**。Windows 用 `GetProcessMemoryInfo` 的 `WorkingSetSize`（`PROCESS_QUERY_LIMITED_INFORMATION`）；Toolhelp `PROCESSENTRY32` 无工作集字段，无第二来源。Linux 读 `/proc/<pid>/statm` 第二字段（驻留页）× `sysconf(_SC_PAGESIZE)` 换成字节；本版不读 `/proc/<pid>/status` 的 `VmRSS`。页大小与 `/proc` 都是 I/O：换算函数可注入测试。读不到则为 JSON `null`，**不**因此改成退出码 5。禁止假装同一 syscall。只读，不杀进程。不做 `--port`（那是 ownx 的领域）、macOS `libproc`、组树（归 proctree）。不改 proctree / waitx。v0.6.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。驻留页 × 页大小超过 `uint64_t` 时换算返回空（JSON `null`），禁止无符号回绕。
 > 与 proctree 分界：proctree 出树（已有 `--name` 出子树）；pidofx 出扁平 PID 列表，不复制成第二棵树。`--paths` 只附带路径字符串，`--started` 只附带启动时刻，`--memory` 只附带 RSS 字节，不组树。
@@ -41,7 +41,8 @@ JSON envelope 的 `command` 字段恒为工具名 `pidofx`（对齐 sizex / time
 | v0.5（已发布） | `--started`：每个匹配进程附带启动时刻（UTC RFC3339）；JSON 字段名写死 `started_at`；Windows `GetProcessTimes`；Linux `/proc/<pid>/stat` `starttime` 换墙钟 | 已实现、合入 master 并以 `pidofx-v0.5.0` 打标签发布（本版不覆盖） |
 | v0.6（已发布） | `--memory`：每个匹配进程附带 RSS 字节；JSON 字段名写死 `rss_bytes`；Windows `GetProcessMemoryInfo` `WorkingSetSize`；Linux `/proc/<pid>/statm` 驻留页 × 页大小 | 已实现、合入 master 并以 `pidofx-v0.6.0` 打标签发布（本版不覆盖）；无该 flag 时人类轨与 JSON 进程对象形状与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`） |
 | v0.6.1（已发布） | 无新 flag | `rss_pages_to_bytes`：`resident_pages × page_size` 超过 `uint64_t` 时返回空，禁止无符号回绕；envelope `version` 升为 `0.6.1` |
-| **v0.6.2（本版）** | 无新 flag | Linux读取comm时只移除内核追加的一个LF，保留名称自身末尾CR/LF；维持精确15字节匹配，envelope版本升为`0.6.2` |
+| v0.6.2（已发布） | 无新 flag | Linux读取comm时只移除内核追加的一个LF，保留名称自身末尾CR/LF；维持精确15字节匹配，envelope版本升为`0.6.2` |
+| **v0.6.3（本版）** | 无新 flag | 成功查询、帮助和版本在标准输出或诊断流写入/刷新失败时退出 1；既有非零业务退出码不变 |
 | v0.7+（扩展，仅记录不实现） | `--port`（归 ownx）、macOS `libproc`、杀进程、组树（归 proctree） | 见 §10 |
 
 v0.6 兼容说明：不传 `--memory` 时，名字匹配、人类默认一行 PID、`-v` 的 `pid<TAB>name`、JSON 进程对象仅 `pid`/`name`（无 `--command-line` 时不出现 `command_line` 键，无 `--parent` 时不出现 `ppid` 键，无 `--paths` 时不出现 `exe_path` 键，无 `--started` 时不出现 `started_at` 键，且**不出现 `rss_bytes` 键**）与 v0.5 相同。后续扩展**不得**把 `--port` 做成 pidofx 的领域，也不得把组树复制进本工具。
@@ -58,7 +59,7 @@ v0.6.1 兼容：命令面、退出码与 JSON 字段形状与 v0.6.0 相同（en
 | `-q, --quiet` | 只输出结果本身：人类轨一行一个 PID。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先**；有 `--parent` / `--paths` / `--started` / `--memory` 时也不打印 ppid / 路径 / 启动时刻 / RSS |
 | `-v, --verbose` | 详细模式：无 `--command-line` 时每行 `pid<TAB>name`；有 `--parent` / `--paths` / `--started` / `--memory` 时附加列紧挨 PID（见 §2.2.2–§2.2.5）。可叠加 `-vv`：stderr 追加 `match_count=<n> platform=<...>`。stdout 结果轨不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀 `-v` 行的 `name`，无色时仍打印 name，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `pidofx 0.6.2` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `pidofx 0.6.3` |
 
 **不提供 `--dry-run`**：pidofx 是只读工具，无任何修改系统状态的操作，故 `--dry-run` 无意义、不实现。
 
@@ -457,7 +458,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -477,7 +478,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -497,7 +498,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -517,7 +518,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -537,7 +538,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -557,7 +558,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "command": "pidofx",
   "ok": true,
   "result": {
@@ -577,7 +578,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "pidofx",
-  "version": "0.6.2",
+  "version": "0.6.3",
   "command": "pidofx",
   "ok": false,
   "result": null,
@@ -732,7 +733,7 @@ xutils-cpp/
 
 - §2.5 十二条 `--help` 示例各一条测试（退出码 0；JSON `tool`/`ok`/`platform`/`processes`）。
 - `--help` 文本含这十二条示例字符串，以及 Linux `comm` 15 字节 / `TASK_COMM_LEN` 说明。
-- `-V` → `pidofx 0.6.2`。
+- `-V` → `pidofx 0.6.3`。
 - 示例 2：进程对象**不得**含 `command_line` 键，也**不得**含 `ppid` / `exe_path` / `started_at` / `rss_bytes` 键。
 - 示例 4：每个 process 的 `command_line` 为 string，无 `ppid` / `exe_path` / `started_at` / `rss_bytes` 键。
 - 示例 5：人类轨每行两列十进制整数（`pid<TAB>ppid`）。
@@ -759,7 +760,7 @@ xutils-cpp/
 ### 9.1 单文件二进制
 
 - 产物：`pidofx.exe` / `pidofx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `pidofx 0.6.2`。独立附注标签 `pidofx-v0.6.2`。不覆盖 `pidofx-v0.6.0`。
+- `-V/--version` 输出 `pidofx 0.6.3`。独立附注标签 `pidofx-v0.6.2`。不覆盖 `pidofx-v0.6.0`。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |
@@ -790,3 +791,9 @@ xutils-cpp/
 | 杀进程 | 按名/PID 发信号 | 不做（本工具只读） |
 | macOS `libproc` | 真运行支持 | 按需 |
 | man / completion | 对齐 pathx | 按需 |
+
+## 输出失败补丁 0.6.3
+
+本补丁不新增命令或字段。成功查询、人读/JSON、quiet/verbose、帮助与版本输出在 C++ 流写入、短写或刷新失败，或底层 C 标准流刷新失败时返回 **1**。标准输出失败只向 stderr 尝试一次诊断，不向 stdout 追加第二份 JSON；stderr 自身失败不递归诊断。既有非零业务退出码（如用法 2、输入 3、资源 4、权限 5）保留原值，不因输出失败覆盖。Linux 默认 SIGPIPE 行为保持，信号终止不强制映射为 1。
+
+原红例为 Windows Release 成功查询（Pidofx 自查询；Ownx 自建 loopback 监听端口）及帮助/版本的真实无读端管道仍退出 0；受控失败、短写、抛错与仅刷新失败流同样复现。回归测试覆盖健康流、成功输出失败以及非零业务码保留；平台验收与证据见 本批记录。

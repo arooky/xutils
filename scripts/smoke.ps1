@@ -3883,7 +3883,7 @@ if ($needEmptyx) {
     Invoke-Case -Name '--version 输出' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.4.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.4.3' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--help') `
@@ -3901,7 +3901,7 @@ if ($needEmptyx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'emptyx' -and $o.command -eq 'emptyx' -and
-                $o.version -eq '0.4.2' -and $null -eq $o.error -and
+                $o.version -eq '0.4.3' -and $null -eq $o.error -and
                 $o.result.empty_files -eq 0 -and $o.result.empty_dirs -eq 0 -and
                 @($o.result.items).Count -eq 0
         }
@@ -4024,7 +4024,7 @@ if ($needExitx) {
     Invoke-Case -Name '--version 输出' -Exe $Exitx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'exitx 0.4.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'exitx 0.4.2' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Exitx -Expect 0 `
         -CliArgs @('--help') `
@@ -4042,7 +4042,7 @@ if ($needExitx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'exitx' -and $o.command -eq 'exitx' -and
-                $o.version -eq '0.4.1' -and $null -eq $o.error -and
+                $o.version -eq '0.4.2' -and $null -eq $o.error -and
                 $o.result.value.hex -eq '0xC0000005' -and
                 (@($o.result.matches) | Where-Object { $_.name -eq 'STATUS_ACCESS_VIOLATION' }).Count -ge 1
         }
@@ -4052,7 +4052,7 @@ if ($needExitx) {
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.4.1' -and $null -eq $o.error -and
+            $o.ok -eq $true -and $o.version -eq '0.4.2' -and $null -eq $o.error -and
                 (@($o.result.matches).Count -eq 1) -and
                 (@($o.result.matches)[0].domain -eq 'posix') -and
                 (@($o.result.matches)[0].name -eq 'general_error')
@@ -4070,7 +4070,7 @@ if ($needExitx) {
             -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.command -eq 'last' -and $o.version -eq '0.4.1' -and
+                $o.ok -eq $true -and $o.command -eq 'last' -and $o.version -eq '0.4.2' -and
                     $null -eq $o.error -and $o.result.input -eq '1' -and
                     (@($o.result.matches) | Where-Object { $_.name -eq 'general_error' }).Count -ge 1
             }
@@ -4109,7 +4109,7 @@ if ($needExitx) {
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.command -eq 'run' -and $o.version -eq '0.4.1' -and
+            $o.ok -eq $true -and $o.command -eq 'run' -and $o.version -eq '0.4.2' -and
                 $null -eq $o.error -and $o.result.code -eq 1 -and $o.result.input -eq '1' -and
                 (@($o.result.argv) -join ' ') -eq $exitxRunText -and
                 (@($o.result.matches) | Where-Object { $_.name -eq 'general_error' }).Count -ge 1
@@ -4126,7 +4126,7 @@ if ($needRecentx) {
     Invoke-Case -Name '--version 输出' -Exe $Recentx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.5.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.5.2' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Recentx -Expect 0 `
         -CliArgs @('--help') `
@@ -4144,7 +4144,7 @@ if ($needRecentx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'recentx' -and $o.command -eq 'recentx' -and
-                $o.version -eq '0.5.1' -and $null -eq $o.error -and
+                $o.version -eq '0.5.2' -and $null -eq $o.error -and
                 $o.result.top -eq 3 -and @($o.result.files).Count -le 3 -and
                 $o.result.count -eq @($o.result.files).Count -and
                 $o.result.group -eq $false -and $null -eq $o.result.groups -and
@@ -4340,7 +4340,7 @@ if ($needUrlx) {
     Invoke-Case -Name '--version 输出' -Exe $Urlx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.9.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.9.3' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Urlx -Expect 0 `
         -CliArgs @('--help') `
@@ -4358,7 +4358,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.9.2' -and $null -eq $o.error -and
+                $o.version -eq '0.9.3' -and $null -eq $o.error -and
                 $o.result.host -eq 'example.com' -and $o.result.path -eq '/search' -and
                 $o.result.host_unicode -eq 'example.com'
         }
@@ -4374,7 +4374,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'decode' -and
-                $o.version -eq '0.9.2' -and $null -eq $o.error -and
+                $o.version -eq '0.9.3' -and $null -eq $o.error -and
                 $o.result.output -eq '中文'
         }
 
@@ -4399,7 +4399,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.9.2' -and $null -eq $o.error -and
+                $o.version -eq '0.9.3' -and $null -eq $o.error -and
                 $o.result.host -eq 'xn--fsqu00a.com' -and
                 $o.result.host_unicode -eq '例子.com' -and
                 $o.result.normalized -eq 'https://xn--fsqu00a.com/'
@@ -4445,7 +4445,7 @@ if ($needLogx) {
     Invoke-Case -Name '--version 输出' -Exe $Logx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Logx -SkipReason $LogxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.11.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'logx 0.11.2' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Logx -Expect 0 `
         -CliArgs @('--help') `
@@ -4463,7 +4463,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'logx' -and $o.command -eq 'logx' -and
-                $o.version -eq '0.11.1' -and $null -eq $o.error -and
+                $o.version -eq '0.11.2' -and $null -eq $o.error -and
                 $o.result.matched -eq 2 -and @($o.result.events).Count -eq 2 -and
                 $r.StdOut -notmatch '"contains":' -and $r.StdOut -notmatch '"regex":' -and
                 $r.StdOut -notmatch '"role"' -and $r.StdOut -notmatch 'before_context' -and $r.StdOut -notmatch 'after_context'
@@ -4475,7 +4475,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
-            $o.ok -eq $true -and $o.version -eq '0.11.1' -and $o.result.contains -eq 'connection refused' -and
+            $o.ok -eq $true -and $o.version -eq '0.11.2' -and $o.result.contains -eq 'connection refused' -and
                 $o.result.scanned -eq 6 -and $o.result.matched -eq 1 -and
                 $msgs.Count -eq 1 -and $msgs[0] -eq 'connection refused'
         }
@@ -4486,7 +4486,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
-            $o.ok -eq $true -and $o.version -eq '0.11.1' -and $o.result.regex -eq '^connection (refused|reset)' -and
+            $o.ok -eq $true -and $o.version -eq '0.11.2' -and $o.result.regex -eq '^connection (refused|reset)' -and
                 $r.StdOut -notmatch '"contains":' -and
                 $o.result.scanned -eq 6 -and $o.result.matched -eq 1 -and
                 $msgs.Count -eq 1 -and $msgs[0] -eq 'connection refused'
@@ -4519,7 +4519,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $roles = @($o.result.events | ForEach-Object { $_.role })
-            $o.ok -eq $true -and $o.version -eq '0.11.1' -and
+            $o.ok -eq $true -and $o.version -eq '0.11.2' -and
                 $o.result.before_context -eq 1 -and $o.result.after_context -eq 1 -and
                 $o.result.scanned -eq 6 -and $o.result.matched -eq 1 -and
                 @($o.result.events).Count -eq 3 -and
@@ -4554,7 +4554,7 @@ if ($needLogx) {
             $o = @($lines | ForEach-Object { $_ | ConvertFrom-Json })
             $roles = @($o | ForEach-Object { @($_.result.events)[0].role })
             $matched = @($o | ForEach-Object { $_.result.matched })
-            @($o | Where-Object { -not $_.ok -or $_.version -ne '0.11.1' -or $_.result.before_context -ne 1 -or $_.result.after_context -ne 1 -or @($_.result.events).Count -ne 1 }).Count -eq 0 -and
+            @($o | Where-Object { -not $_.ok -or $_.version -ne '0.11.2' -or $_.result.before_context -ne 1 -or $_.result.after_context -ne 1 -or @($_.result.events).Count -ne 1 }).Count -eq 0 -and
                 $roles[0] -eq 'context' -and $roles[1] -eq 'match' -and $roles[2] -eq 'context' -and
                 $matched[0] -eq 0 -and $matched[1] -eq 1 -and $matched[2] -eq 1
         }
@@ -4575,7 +4575,7 @@ if ($needLogx) {
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
             $paths = @($o.result.events | ForEach-Object { $_.path })
-            $o.ok -eq $true -and $o.version -eq '0.11.1' -and $o.result.matched -eq 9 -and
+            $o.ok -eq $true -and $o.version -eq '0.11.2' -and $o.result.matched -eq 9 -and
                 $msgs[0] -eq 'started' -and $msgs[1] -eq 'worker up' -and
                 $msgs[-1] -eq 'worker done' -and
                 $paths[0] -eq $logxApp -and $paths[1] -eq $logxWorker
@@ -4598,7 +4598,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $msgs = @($o.result.events | ForEach-Object { $_.message })
-            $o.ok -eq $true -and $o.version -eq '0.11.1' -and $o.result.matched -eq 1 -and
+            $o.ok -eq $true -and $o.version -eq '0.11.2' -and $o.result.matched -eq 1 -and
                 $msgs[0] -eq 'recent-in-window'
         }
 
@@ -4616,8 +4616,8 @@ if ($needLogx) {
             $o1 = $lines[0] | ConvertFrom-Json
             $o2 = $lines[1] | ConvertFrom-Json
             $o1.ok -eq $true -and $o2.ok -eq $true -and
-                $o1.tool -eq 'logx' -and $o1.version -eq '0.11.1' -and
-                $o2.version -eq '0.11.1' -and
+                $o1.tool -eq 'logx' -and $o1.version -eq '0.11.2' -and
+                $o2.version -eq '0.11.2' -and
                 @($o1.result.events).Count -eq 1 -and @($o2.result.events).Count -eq 1
         }
 
@@ -4641,7 +4641,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $evPaths = @($o.result.events | ForEach-Object { $_.path })
-            $o.ok -eq $true -and $o.version -eq '0.11.1' -and $o.result.matched -gt 0 -and
+            $o.ok -eq $true -and $o.version -eq '0.11.2' -and $o.result.matched -gt 0 -and
                 ($evPaths | Where-Object { $_ -like '*app.log' }).Count -ge 1
         }
 
@@ -4664,7 +4664,7 @@ if ($needLogx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $child = @($o.result.events)[1]
-            $o.ok -eq $true -and $o.version -eq '0.11.1' -and
+            $o.ok -eq $true -and $o.version -eq '0.11.2' -and
                 @($o.result.events)[0].message -eq 'parent' -and
                 $child.message -eq '    child ' -and $child.raw -eq '    child ' -and
                 $child.message.EndsWith(' ')
@@ -4675,7 +4675,7 @@ if ($needLogx) {
         -RequiresPath $Logx -SkipReason $LogxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.11.1' -and $o.result.regex -eq ' $' -and
+            $o.ok -eq $true -and $o.version -eq '0.11.2' -and $o.result.regex -eq ' $' -and
                 $o.result.matched -eq 1 -and @($o.result.events).Count -eq 1 -and
                 @($o.result.events)[0].message -eq '    child '
         }
@@ -4687,7 +4687,7 @@ if ($needLogx) {
             $lines = @($r.StdOut -split "(`r`n|`n)" | Where-Object { $_.Trim() -ne '' })
             if ($lines.Count -ne 1) { return $false }
             $o = $lines[0] | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.11.1' -and
+            $o.ok -eq $true -and $o.version -eq '0.11.2' -and
                 $o.result.matched -eq 1 -and $o.result.regex -eq ' $' -and
                 @($o.result.events)[0].message -eq '    child '
         }
@@ -7069,7 +7069,7 @@ if ($needPidofx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'pidofx 0\.6\.2' }
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.6\.3' }
 
     Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
         -CliArgs @('pidofx') `
@@ -7162,7 +7162,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.10\.0' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.10\.1' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)

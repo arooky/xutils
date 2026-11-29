@@ -73,7 +73,7 @@ std::string read_pipe(HANDLE pipe) {
     return acc;
 }
 
-CmdResult run_pidofx(const std::vector<std::string>& args) {
+CmdResult run_pidofx(const std::vector<std::string>& args, bool broken_stdout = false) {
     CmdResult r;
     const std::filesystem::path exe{PIDOFX_EXECUTABLE};
     std::string cmdline = quote_win(exe.string());
@@ -109,6 +109,11 @@ CmdResult run_pidofx(const std::vector<std::string>& args) {
     si.hStdError = err_w;
     si.hStdInput = in_r;
 
+    // 在创建子进程前关闭唯一读端，确保不是竞态式“读一点再关”。
+    if (broken_stdout) {
+        CloseHandle(out_r);
+        out_r = nullptr;
+    }
     PROCESS_INFORMATION pi{};
     std::wstring mutable_cmd = wcmd;
     const std::wstring workdir = utf8_to_wide(PIDOFX_REPO_ROOT);
@@ -118,16 +123,20 @@ CmdResult run_pidofx(const std::vector<std::string>& args) {
     CloseHandle(err_w);
     CloseHandle(in_r);
     if (!ok) {
-        CloseHandle(out_r);
+        if (out_r != nullptr) CloseHandle(out_r);
         CloseHandle(err_r);
         CloseHandle(in_w);
         r.err = "CreateProcessW failed";
         return r;
     }
     CloseHandle(in_w);
-    r.out = read_pipe(out_r);
+    if (broken_stdout && WaitForSingleObject(pi.hProcess, 5000) != WAIT_OBJECT_0) {
+        TerminateProcess(pi.hProcess, 124);
+        WaitForSingleObject(pi.hProcess, 2000);
+    }
+    if (!broken_stdout) r.out = read_pipe(out_r);
     r.err = read_pipe(err_r);
-    CloseHandle(out_r);
+    if (out_r != nullptr) CloseHandle(out_r);
     CloseHandle(err_r);
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1;
@@ -237,7 +246,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == PIDOFX_VERSION);
     CHECK(j["command"] == "pidofx");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -263,7 +272,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_pidofx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("pidofx 0.6.2") != std::string::npos);
+    CHECK(strip_cr(r.out).find("pidofx " PIDOFX_VERSION) != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -307,7 +316,7 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == PIDOFX_VERSION);
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -453,7 +462,7 @@ TEST_CASE("示例 6：pidofx --json --parent pidofx 含 ppid") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == PIDOFX_VERSION);
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -524,7 +533,7 @@ TEST_CASE("示例 8：pidofx --json --paths pidofx 含 exe_path") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == PIDOFX_VERSION);
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -614,7 +623,7 @@ TEST_CASE("示例 10：pidofx --json --started pidofx 含 started_at") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == PIDOFX_VERSION);
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -725,7 +734,7 @@ TEST_CASE("示例 12：pidofx --json --memory pidofx 含 rss_bytes") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "pidofx");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == PIDOFX_VERSION);
     CHECK(j["ok"] == true);
     CHECK(j["result"]["match_count"].get<int>() >= 1);
     REQUIRE(j["result"]["processes"].is_array());
@@ -810,5 +819,20 @@ TEST_CASE("Linux comm精确15字节保留末尾CR和LF及Unicode") {
         const auto partial = run_pidofx({"--json", name.substr(0, name.size() - 1)});
         CHECK(partial.exit_code == 1);
     }
+}
+#endif
+
+#ifdef _WIN32
+TEST_CASE("Windows真实无读端stdout使成功路径退出1") {
+    const std::string query = "pidofx";
+    for (const auto& args : {std::vector<std::string>{query}, {"--json", query},
+                             {"-q", query}, {"-vv", query}, {"--help"}, {"--version"}}) {
+        const auto result = run_pidofx(args, true);
+        CHECK(result.exit_code == 1);
+        CHECK(result.out.empty());
+        CHECK(result.err.find("无法写入标准输出") != std::string::npos);
+        CHECK(result.err.find("\"tool\"") == std::string::npos);
+    }
+
 }
 #endif

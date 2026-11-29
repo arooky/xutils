@@ -1,9 +1,13 @@
 # urlx — URL/URI 分解器
 
-> 状态：v0.9.2 稳定化补丁 · 技术栈：Go · 版本目标：0.9.2
+> 状态：v0.9.3 输出失败契约补丁 · 技术栈：Go · 版本目标：0.9.3
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-11-22
 > urlx 是 Go 项目（`xutils-go/`）的第九个工具。落地路径：`cmd/urlx` + `internal/urlx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 `urlx parse` 在 v0.1 降为平坦入口；v0.2 把 encode/decode 升格为独立动词；v0.3 升格 join；v0.4 升格 set；v0.5 升格 IDNA；v0.6 升格 `--normalize`；v0.7 升格 ToUnicode 展示；v0.8 升格 stdin 批处理；**v0.9 升格可重复 `--set`**：默认 parse 入口可改 query，与动词 `set` 同一套覆盖逻辑。**v0.9.1 不新增 flag**：未改动的 query 段按原文保留；`--normalize` 剥端口时 IPv6（含 zone）保留方括号；诊断与 `-v` 遮蔽 userinfo 非空密码，多 URL 不再漏掉后一个。不改 `go.mod`。 **v0.9.2 修复 IDNA 适配边界**：映射注册名保留显式空端口；IPv6（含 Unicode / xn-- zone）不送入 IDNA。CLI / JSON 字段、退出语义与依赖保持。
+
+## v0.9.3 输出失败契约修复
+
+单次 parse / encode / decode / join / set 及 stdin 人读/JSONL 批处理在 stdout 写入失败时诊断到 stderr 并返回 1；批处理首错即停止，不继续写后续行。已写出的部分字节无法撤回，不在损坏的 stdout 上追加错误 envelope。帮助、版本、业务结果与成功路径的诊断输出均检查首个写入错误；短写且未返回 error 按 io.ErrShortWrite 处理，失败后不再向同一底层流写入。退出码优先级：已有业务非零码保持；仅原成功（0）转换为 I/O 失败（1）。正常数据内容与 JSON 字段保持不变。回归通过真实 CLI 注入立即失败与部分写入后失败的 writer，保留旧红新绿证据；不新增 flag 或依赖。 Unix 原生 fd1/fd2 的真实无读端管道可能在错误返回给 CLI 前由 Go 默认 SIGPIPE 终止；本次 Linux 实测为信号 13（父进程 returncode=-13，shell 常呈现 141），不把该平台信号终止冒写成显式返回 1。上述退出码优先级适用于能够返回到 CLI 的 I/O 错误。
 
 ## 1. 一句话定位
 
@@ -407,7 +411,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "command": "urlx",
   "ok": true,
   "result": {
@@ -435,7 +439,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "command": "urlx",
   "ok": false,
   "result": null,
@@ -451,7 +455,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "command": "encode",
   "ok": true,
   "result": {
@@ -467,7 +471,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "command": "join",
   "ok": true,
   "result": {
@@ -485,7 +489,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "command": "set",
   "ok": true,
   "result": {

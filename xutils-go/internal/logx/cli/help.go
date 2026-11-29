@@ -19,7 +19,7 @@ const helpExamples = `示例：
 
   # 按最低级别过滤并输出 JSON
   logx --level error --json samples/fixtures/logx/app.log
-  #   {"tool":"logx","version":"0.11.1","command":"logx","ok":true,...}
+  #   {"tool":"logx","version":"0.11.2","command":"logx","ok":true,...}
 
   # 多文件按时间戳合并
   logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log

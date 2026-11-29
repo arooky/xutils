@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+	"github.com/xutils/xutils-go/internal/cliio"
 
 	"github.com/xutils/xutils-go/internal/exitx/core"
 	"github.com/xutils/xutils-go/internal/exitx/output"
@@ -42,7 +43,13 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
 }
 
 // RunWith 允许测试注入 Runner（子进程是 I/O）。
-func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, runner Runner) int {
+func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, runner Runner) (exitCode int) {
+	childStderr := stderr
+	tracked := &resultOutput{ResultWriter: &cliio.ResultWriter{Writer: stdout}}
+	diagnostics := &cliio.ResultWriter{Writer: stderr}
+	stdout, stderr = tracked, diagnostics
+	defer tracked.finish(stderr, diagnostics, &exitCode)
+
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -78,7 +85,7 @@ func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, runner R
 		if len(argv) > 1 {
 			childArgs = argv[1:]
 		}
-		exitCode, startErr := runner.Run(resolved, childArgs, os.Stdin, stderr, stderr)
+		exitCode, startErr := runner.Run(resolved, childArgs, os.Stdin, childStderr, childStderr)
 		if startErr != nil {
 			return emitFatal(stdout, stderr, opts, core.CommandRun, &core.Error{
 				Code:    core.CodeSpawnFailed,
@@ -187,7 +194,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, command string, e *core.E
 	fmt.Fprintf(stderr, "exitx: 错误：%s\n", e.Message)
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, command, nil, false, e); werr != nil {
-			fmt.Fprintf(stderr, "exitx: 输出错误：%v\n", werr)
+			reportOutputError(stdout, stderr, werr)
 		}
 	}
 	return code
@@ -197,13 +204,17 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, outcome.Command, outcome.Report, ok, outcome.Err); werr != nil {
-			fmt.Fprintf(stderr, "exitx: 输出错误：%v\n", werr)
+			reportOutputError(stdout, stderr, werr)
+			return outputFailureCode(outcome.ExitCode)
 		}
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {
 		if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
-			fmt.Fprintln(stdout, s)
+			if _, werr := fmt.Fprintln(stdout, s); werr != nil {
+				reportOutputError(stdout, stderr, werr)
+				return outputFailureCode(outcome.ExitCode)
+			}
 		}
 	}
 	return outcome.ExitCode

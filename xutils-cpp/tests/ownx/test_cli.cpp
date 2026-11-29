@@ -84,7 +84,7 @@ std::string read_pipe(HANDLE pipe) {
     return acc;
 }
 
-CmdResult run_ownx(const std::vector<std::string>& args) {
+CmdResult run_ownx(const std::vector<std::string>& args, bool broken_stdout = false) {
     CmdResult r;
     const std::filesystem::path exe{OWNX_EXECUTABLE};
     std::string cmdline = quote_win(exe.string());
@@ -120,6 +120,11 @@ CmdResult run_ownx(const std::vector<std::string>& args) {
     si.hStdError = err_w;
     si.hStdInput = in_r;
 
+    // 在创建子进程前关闭唯一读端，确保不是竞态式“读一点再关”。
+    if (broken_stdout) {
+        CloseHandle(out_r);
+        out_r = nullptr;
+    }
     PROCESS_INFORMATION pi{};
     std::wstring mutable_cmd = wcmd;
     const std::wstring workdir = utf8_to_wide(OWNX_REPO_ROOT);
@@ -129,16 +134,20 @@ CmdResult run_ownx(const std::vector<std::string>& args) {
     CloseHandle(err_w);
     CloseHandle(in_r);
     if (!ok) {
-        CloseHandle(out_r);
+        if (out_r != nullptr) CloseHandle(out_r);
         CloseHandle(err_r);
         CloseHandle(in_w);
         r.err = "CreateProcessW failed";
         return r;
     }
     CloseHandle(in_w);
-    r.out = read_pipe(out_r);
+    if (broken_stdout && WaitForSingleObject(pi.hProcess, 5000) != WAIT_OBJECT_0) {
+        TerminateProcess(pi.hProcess, 124);
+        WaitForSingleObject(pi.hProcess, 2000);
+    }
+    if (!broken_stdout) r.out = read_pipe(out_r);
     r.err = read_pipe(err_r);
-    CloseHandle(out_r);
+    if (out_r != nullptr) CloseHandle(out_r);
     CloseHandle(err_r);
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1;
@@ -650,7 +659,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
     const auto r = run_ownx({"--json", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["command"] == "ownx");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -666,7 +675,7 @@ TEST_CASE("示例 2：ownx --json 1 envelope") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_ownx({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("ownx 0.10.0") != std::string::npos);
+    CHECK(strip_cr(r.out).find("ownx " OWNX_VERSION) != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -1203,7 +1212,7 @@ TEST_CASE("Linux socket 列出 loopback LISTEN、ESTABLISHED 与 UDP") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "socket");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["ok"] == true);
     CHECK(j["result"]["pid"].get<std::uint32_t>() == current_pid());
     CHECK(j["result"]["socket_count"].get<int>() == static_cast<int>(j["result"]["sockets"].size()));
@@ -1402,7 +1411,7 @@ TEST_CASE("ownx --json file 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["command"] == "file");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -1513,7 +1522,7 @@ TEST_CASE("示例 6：ownx --json dll 无人加载 envelope") {
     REQUIRE(r.exit_code == 1);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["command"] == "dll");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "no_holder");
@@ -1583,7 +1592,7 @@ TEST_CASE("示例 8：ownx --json pid 0 envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["command"] == "pid");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
@@ -1627,7 +1636,7 @@ TEST_CASE("本机 bind 后 ownx pid 自身退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "pid");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -1701,7 +1710,7 @@ TEST_CASE("示例 10：ownx --json service 不存在 envelope") {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "not_found");
@@ -1720,7 +1729,7 @@ TEST_CASE("ownx service 本机常见服务退出 0") {
         const auto j = nlohmann::json::parse(strip_cr(r.out));
         CHECK(j["ok"] == true);
         CHECK(j["command"] == "service");
-        CHECK(j["version"] == "0.10.0");
+        CHECK(j["version"] == OWNX_VERSION);
         CHECK(j["result"]["platform"] == "windows");
         CHECK(j["result"]["service"] == name);
         CHECK(j["result"]["pid"].get<std::uint32_t>() != 0);
@@ -1951,7 +1960,7 @@ TEST_CASE("示例 9/10：Linux ownx service") {
         REQUIRE(r.exit_code == 3);
         const auto j = nlohmann::json::parse(strip_cr(r.out));
         CHECK(j["tool"] == "ownx");
-        CHECK(j["version"] == "0.10.0");
+        CHECK(j["version"] == OWNX_VERSION);
         CHECK(j["command"] == "service");
         CHECK(j["ok"] == false);
         CHECK(j["error"]["code"] == "unsupported_platform");
@@ -1968,7 +1977,7 @@ TEST_CASE("示例 9/10：Linux ownx service") {
     REQUIRE(missing_json.exit_code == 4);
     const auto missing_body = nlohmann::json::parse(strip_cr(missing_json.out));
     CHECK(missing_body["tool"] == "ownx");
-    CHECK(missing_body["version"] == "0.10.0");
+    CHECK(missing_body["version"] == OWNX_VERSION);
     CHECK(missing_body["command"] == "service");
     CHECK(missing_body["ok"] == false);
     CHECK(missing_body["error"]["code"] == "not_found");
@@ -2007,7 +2016,7 @@ TEST_CASE("示例 9/10：Linux ownx service") {
     REQUIRE(hit.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(hit.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == true);
     CHECK(j["result"]["platform"] == "linux");
@@ -2063,7 +2072,7 @@ TEST_CASE("示例 10：macOS ownx --json service envelope") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["command"] == "service");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "unsupported_platform");
@@ -2087,7 +2096,7 @@ TEST_CASE("示例 12：ownx --json udp 1 envelope") {
     const auto r = run_ownx({"--json", "udp", "1"});
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["command"] == "udp");
     if (r.exit_code == 1) {
         CHECK(j["ok"] == false);
@@ -2142,7 +2151,7 @@ TEST_CASE("本机 UDP bind 后找到占用者退出 0") {
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "ownx");
     CHECK(j["command"] == "udp");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
 #ifdef _WIN32
     CHECK(j["result"]["platform"] == "windows");
 #elif defined(__linux__)
@@ -2188,7 +2197,7 @@ TEST_CASE("示例 14：ownx --json socket 0") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "socket");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
     CHECK(j["result"].is_null());
@@ -2333,7 +2342,7 @@ TEST_CASE("Windows socket 列出 loopback LISTEN、ESTABLISHED 与 UDP") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "socket");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["result"]["platform"] == "windows");
     CHECK(j["result"]["socket_count"].get<int>() == static_cast<int>(j["result"]["sockets"].size()));
     int listen_rows = 0;
@@ -2453,7 +2462,7 @@ TEST_CASE("示例 16：ownx --json files 0") {
     REQUIRE(r.exit_code == 3);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "ownx");
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["command"] == "files");
     CHECK(j["ok"] == false);
     CHECK(j["error"]["code"] == "invalid_input");
@@ -2539,7 +2548,7 @@ TEST_CASE("自身打开的临时文件和目录出现在 files") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["command"] == "files");
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.10.0");
+    CHECK(j["version"] == OWNX_VERSION);
     CHECK(j["result"]["pid"].get<std::uint32_t>() == current_pid());
     CHECK_FALSE(j["result"].contains("holders"));
     CHECK_FALSE(j["result"].contains("file_count"));
@@ -2815,7 +2824,7 @@ TEST_CASE("maps 真辅助进程：关闭句柄、多映射、映像、匿名、�
     REQUIRE(result.exit_code == 0);
     CHECK(result.err.empty());
     const auto json = nlohmann::json::parse(result.out);
-    CHECK(json["command"] == "maps"); CHECK(json["version"] == "0.10.0");
+    CHECK(json["command"] == "maps"); CHECK(json["version"] == OWNX_VERSION);
     REQUIRE(json["result"]["maps"].size() > 2);
     std::uint64_t last = 0;
     bool found_first = false, found_second = false, image = false, deleted = false;
@@ -2899,5 +2908,22 @@ TEST_CASE("maps 真辅助进程：关闭句柄、多映射、映像、匿名、�
     const auto gone = maps_run({"--json", "maps", pid});
     REQUIRE(gone.exit_code == 4);
     CHECK(nlohmann::json::parse(gone.out)["error"]["code"] == "not_found");
+}
+#endif
+
+#ifdef _WIN32
+TEST_CASE("Windows真实无读端stdout使成功路径退出1") {
+    auto listener = bind_loopback();
+    REQUIRE(listener.ok);
+    const auto query = std::to_string(listener.port);
+    for (const auto& args : {std::vector<std::string>{query}, {"--json", query},
+                             {"-q", query}, {"-vv", query}, {"--help"}, {"--version"}}) {
+        const auto result = run_ownx(args, true);
+        CHECK(result.exit_code == 1);
+        CHECK(result.out.empty());
+        CHECK(result.err.find("无法写入标准输出") != std::string::npos);
+        CHECK(result.err.find("\"tool\"") == std::string::npos);
+    }
+    close_loopback(listener);
 }
 #endif

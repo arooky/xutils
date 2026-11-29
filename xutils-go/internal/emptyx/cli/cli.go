@@ -12,6 +12,7 @@ import (
 	"os/signal"
 
 	"github.com/spf13/pflag"
+	"github.com/xutils/xutils-go/internal/cliio"
 
 	"github.com/xutils/xutils-go/internal/emptyx/core"
 	"github.com/xutils/xutils-go/internal/emptyx/output"
@@ -43,7 +44,12 @@ func StderrIsTTY() bool {
 }
 
 // Run 装配 flag、校验、调度一次扫描，返回进程退出码。
-func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) int {
+func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) (exitCode int) {
+	tracked := &resultOutput{ResultWriter: &cliio.ResultWriter{Writer: stdout}}
+	diagnostics := &cliio.ResultWriter{Writer: stderr}
+	stdout, stderr = tracked, diagnostics
+	defer tracked.finish(stderr, diagnostics, &exitCode)
+
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -170,7 +176,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) 
 	fmt.Fprintf(stderr, "emptyx: 错误：%s\n", e.Message)
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, nil, false, e); werr != nil {
-			fmt.Fprintf(stderr, "emptyx: 输出错误：%v\n", werr)
+			reportOutputError(stdout, stderr, werr)
 		}
 	}
 	return code
@@ -180,13 +186,17 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, outcome.Report, ok, outcome.Err); werr != nil {
-			fmt.Fprintf(stderr, "emptyx: 输出错误：%v\n", werr)
+			reportOutputError(stdout, stderr, werr)
+			return outputFailureCode(outcome.ExitCode)
 		}
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {
 		if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
-			fmt.Fprintln(stdout, s)
+			if _, werr := fmt.Fprintln(stdout, s); werr != nil {
+				reportOutputError(stdout, stderr, werr)
+				return outputFailureCode(outcome.ExitCode)
+			}
 		}
 	}
 	if !ok && outcome.Err != nil && outcome.Report == nil {

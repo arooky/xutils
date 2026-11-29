@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "logx"
-	Version     = "0.11.1"
+	Version     = "0.11.2"
 	CommandName = "logx"
 )
 

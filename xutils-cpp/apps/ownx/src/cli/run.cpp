@@ -10,6 +10,7 @@
 
 #include <CLI/CLI.hpp>
 
+#include <cstdio>
 #include <iostream>
 #include <string>
 #include <vector>
@@ -45,7 +46,7 @@ output::RenderOptions render_opts(const GlobalOptions& opts) {
 
 }  // namespace
 
-int run(int argc, char** argv) {
+static int run_impl(int argc, char** argv) {
     configure_stdio_utf8();
 
     GlobalOptions opts;
@@ -216,6 +217,21 @@ int run(int argc, char** argv) {
     }
     output::write_query(std::cout, std::cerr, report, render_opts(opts));
     return report.exit_code;
+}
+
+int run(int argc, char** argv) {
+    const int result = run_impl(argc, argv);
+    std::cout.flush();
+    const bool output_failed = !std::cout;
+    const bool stdout_failed = std::fflush(stdout) == EOF || std::ferror(stdout) != 0 || output_failed;
+    if (stdout_failed) {
+        std::cerr << "ownx: 无法写入标准输出\n";
+    }
+    std::cerr.flush();
+    const bool diagnostic_failed = !std::cerr;
+    const bool stderr_failed = std::fflush(stderr) == EOF || std::ferror(stderr) != 0 || diagnostic_failed;
+    // 既有业务错误保留；成功才由输出失败改为一般失败。不再向 stdout 补发 JSON。
+    return result == core::kExitOk && (stdout_failed || stderr_failed) ? core::kExitNo : result;
 }
 
 }  // namespace ownx::cli

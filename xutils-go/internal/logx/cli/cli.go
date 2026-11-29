@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/spf13/pflag"
+	"github.com/xutils/xutils-go/internal/cliio"
 
 	"github.com/xutils/xutils-go/internal/logx/core"
 	"github.com/xutils/xutils-go/internal/logx/output"
@@ -74,7 +75,12 @@ func RunAt(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY
 }
 
 // RunWith 注入跟随时钟与停止条件（测试 -f 禁止挂死）。
-func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool, now time.Time, ctl core.FollowCtl) int {
+func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool, now time.Time, ctl core.FollowCtl) (exitCode int) {
+	tracked := &resultOutput{ResultWriter: &cliio.ResultWriter{Writer: stdout}}
+	diagnostics := &cliio.ResultWriter{Writer: stderr}
+	stdout, stderr = tracked, diagnostics
+	defer tracked.finish(stderr, diagnostics, &exitCode)
+
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -132,19 +138,34 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 	}
 
 	var outcome core.Outcome
+	var outputErr error
 	if opts.Follow {
+		// 输出端关闭后停止跟随；独立停止源保留调用方原有取消语义。
+		outputStop := make(chan struct{})
+		ctl.Abort = outputStop
+		failed := func(err error) {
+			if err != nil && outputErr == nil {
+				outputErr = err
+				close(outputStop)
+			}
+		}
 		ctl.Input = opts.Input
 		multi := len(files) > 1
 		if opts.JSON {
 			ctl.OnEvent = func(ev core.Event, scanned, matched int) {
-				rep := output.StreamEventReport(rest, filter, window, ev, scanned, matched, opts.Exclude)
-				if werr := output.WriteJSONLine(stdout, rep, true, nil); werr != nil {
-					fmt.Fprintf(stderr, "logx: 输出错误：%v\n", werr)
+				if outputErr != nil {
+					return
 				}
+				rep := output.StreamEventReport(rest, filter, window, ev, scanned, matched, opts.Exclude)
+				failed(output.WriteJSONLine(stdout, rep, true, nil))
 			}
 		} else {
 			ctl.OnEvent = func(ev core.Event, _, _ int) {
-				fmt.Fprintln(stdout, output.FormatEvent(ev, multi, opts.Quiet))
+				if outputErr != nil {
+					return
+				}
+				_, err := fmt.Fprintln(stdout, output.FormatEvent(ev, multi, opts.Quiet))
+				failed(err)
 			}
 		}
 		if len(rest) == 1 && rest[0] == "-" {
@@ -154,6 +175,10 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 		}
 	} else {
 		return runStatic(rest, files, stdin, stdout, stderr, opts, filter, window, color)
+	}
+	if outputErr != nil {
+		reportOutputError(stdout, stderr, outputErr)
+		return outputFailureCode(outcome.ExitCode)
 	}
 	if outcome.ExitCode != core.ExitOK {
 		return emitFatal(stdout, stderr, opts, outcome.Err, outcome.ExitCode)
@@ -220,7 +245,11 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 		}
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "logx: 输出或临时结果读取失败：%v\n", err)
+		if w, ok := stdout.(*resultOutput); ok && w.Err() != nil {
+			reportOutputError(stdout, stderr, w.Err())
+		} else {
+			fmt.Fprintf(stderr, "logx: 输出或临时结果读取失败：%v\n", err)
+		}
 		return core.ExitIOError
 	}
 	return core.ExitOK
@@ -328,7 +357,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) 
 	fmt.Fprintf(stderr, "logx: 错误：%s\n", e.Message)
 	if opts.JSON {
 		if werr := writeEnvelope(stdout, opts, nil, false, e); werr != nil {
-			fmt.Fprintf(stderr, "logx: 输出错误：%v\n", werr)
+			reportOutputError(stdout, stderr, werr)
 		}
 	}
 	return code
@@ -345,7 +374,7 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
 		if werr := writeEnvelope(stdout, opts, outcome.Report, ok, outcome.Err); werr != nil {
-			fmt.Fprintf(stderr, "logx: 输出错误：%v\n", werr)
+			reportOutputError(stdout, stderr, werr)
 		}
 		return outcome.ExitCode
 	}

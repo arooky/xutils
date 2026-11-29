@@ -19,6 +19,8 @@ type FollowCtl struct {
 	Sleep   func(d time.Duration)
 	Now     func() time.Time
 	Stop    <-chan struct{}
+	// Abort 是调用方遇到不可恢复的输出错误时使用的额外停止源。
+	Abort <-chan struct{}
 	// OnEvent 每条新匹配事件回调一次。scanned / matched 为发出时的累计值。
 	OnEvent func(ev Event, scanned, matched int)
 }
@@ -44,15 +46,7 @@ func (c FollowCtl) sleep(d time.Duration) {
 }
 
 func (c FollowCtl) stopped() bool {
-	if c.Stop == nil {
-		return false
-	}
-	select {
-	case <-c.Stop:
-		return true
-	default:
-		return false
-	}
+	return stopClosed(c.Stop) || stopClosed(c.Abort)
 }
 
 type followAcc struct {

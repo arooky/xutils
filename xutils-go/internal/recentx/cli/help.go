@@ -19,7 +19,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨，最多 3 条
   recentx --json --top 3 samples/fixtures/tree
-  #   {"tool":"recentx","version":"0.5.1","command":"recentx","ok":true,...}
+  #   {"tool":"recentx","version":"0.5.2","command":"recentx","ok":true,...}
 
   # 只下到相对根深度 1
   recentx --max-depth 1 samples/fixtures/tree

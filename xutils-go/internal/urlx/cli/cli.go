@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/spf13/pflag"
+	"github.com/xutils/xutils-go/internal/cliio"
 
 	"github.com/xutils/xutils-go/internal/urlx/core"
 	"github.com/xutils/xutils-go/internal/urlx/output"
@@ -39,7 +40,12 @@ func StderrIsTTY() bool {
 
 // Run 装配 flag、校验、调度 parse（含 stdin 批处理）、encode/decode、join 或 set，返回进程退出码。
 // stdin 由调用方注入；main 传 os.Stdin，测试注入 Reader。读 stdin 是 I/O。
-func Run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool) int {
+func Run(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsTTY bool) (exitCode int) {
+	tracked := &resultOutput{ResultWriter: &cliio.ResultWriter{Writer: stdout}}
+	diagnostics := &cliio.ResultWriter{Writer: stderr}
+	stdout, stderr = tracked, diagnostics
+	defer tracked.finish(stderr, diagnostics, &exitCode)
+
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
@@ -139,7 +145,8 @@ func runStdinParse(stdout, stderr io.Writer, stdin io.Reader, opts Options, quie
 				outcome.Err.Message = core.RedactPassword(outcome.Err.Message)
 			}
 			if werr := output.WriteJSONL(stdout, outcome.Command, outcome.Result(), outcome.ExitCode == core.ExitOK, outcome.Err); werr != nil {
-				fmt.Fprintf(stderr, "urlx: 输出错误：%v\n", werr)
+				reportOutputError(stdout, stderr, werr)
+				return outputFailureCode(maxExit)
 			}
 			continue
 		}
@@ -162,16 +169,25 @@ func runStdinParse(stdout, stderr io.Writer, stdin io.Reader, opts Options, quie
 		}
 		if useSet {
 			if outcome.Set != nil {
-				fmt.Fprintln(stdout, outcome.Set.Href)
+				if _, werr := fmt.Fprintln(stdout, outcome.Set.Href); werr != nil {
+					reportOutputError(stdout, stderr, werr)
+					return outputFailureCode(maxExit)
+				}
 			}
 			continue
 		}
 		if !opts.Quiet && wroteHumanBlock {
-			fmt.Fprintln(stdout)
+			if _, werr := fmt.Fprintln(stdout); werr != nil {
+				reportOutputError(stdout, stderr, werr)
+				return outputFailureCode(maxExit)
+			}
 		}
 		if outcome.Report != nil {
 			if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
-				fmt.Fprintln(stdout, s)
+				if _, werr := fmt.Fprintln(stdout, s); werr != nil {
+					reportOutputError(stdout, stderr, werr)
+					return outputFailureCode(maxExit)
+				}
 			}
 		}
 		wroteHumanBlock = true
@@ -354,7 +370,7 @@ func emitFatal(stdout, stderr io.Writer, opts Options, command string, e *core.E
 	fmt.Fprintf(stderr, "urlx: 错误：%s\n", e.Message)
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, command, nil, false, e); werr != nil {
-			fmt.Fprintf(stderr, "urlx: 输出错误：%v\n", werr)
+			reportOutputError(stdout, stderr, werr)
 		}
 	}
 	return code
@@ -364,25 +380,38 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
 		if werr := output.WriteJSON(stdout, outcome.Command, outcome.Result(), ok, outcome.Err); werr != nil {
-			fmt.Fprintf(stderr, "urlx: 输出错误：%v\n", werr)
+			reportOutputError(stdout, stderr, werr)
+			return outputFailureCode(outcome.ExitCode)
 		}
 		return outcome.ExitCode
 	}
 	if outcome.Codec != nil {
-		fmt.Fprintln(stdout, outcome.Codec.Output)
+		if _, werr := fmt.Fprintln(stdout, outcome.Codec.Output); werr != nil {
+			reportOutputError(stdout, stderr, werr)
+			return outputFailureCode(outcome.ExitCode)
+		}
 		return outcome.ExitCode
 	}
 	if outcome.Join != nil {
-		fmt.Fprintln(stdout, outcome.Join.Resolved)
+		if _, werr := fmt.Fprintln(stdout, outcome.Join.Resolved); werr != nil {
+			reportOutputError(stdout, stderr, werr)
+			return outputFailureCode(outcome.ExitCode)
+		}
 		return outcome.ExitCode
 	}
 	if outcome.Set != nil {
-		fmt.Fprintln(stdout, outcome.Set.Href)
+		if _, werr := fmt.Fprintln(stdout, outcome.Set.Href); werr != nil {
+			reportOutputError(stdout, stderr, werr)
+			return outputFailureCode(outcome.ExitCode)
+		}
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {
 		if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
-			fmt.Fprintln(stdout, s)
+			if _, werr := fmt.Fprintln(stdout, s); werr != nil {
+				reportOutputError(stdout, stderr, werr)
+				return outputFailureCode(outcome.ExitCode)
+			}
 		}
 	}
 	return outcome.ExitCode
