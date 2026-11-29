@@ -1,0 +1,27 @@
+# 开发导航
+
+只想使用工具，请从[用户入口](../user/README.md)或[按任务找工具](../user/tasks.md)开始。此页服务构建、修改和维护工作，历史资料继续留在原目录。
+
+## 推荐阅读顺序
+
+1. [CLI 规范](../conventions.md)：唯一规范事实源，先理解命令、双流、退出码、JSON、版本与隔离规则。
+2. [工具设计入口](../user/tasks.md)：选择具体工具后打开它的设计文档，确认已批准范围、限制和验收条件；新工具使用[设计模板](../templates/tool-design-template.md)。
+3. 交付基线与[版本/安装审计](../workflow/version-index.md)：查当前提交、版本和验收事实，区分源码、包、安装。
+4. [CI/CD 说明](../workflow/ci.md)与[工作流](../workflow/README.md)：了解本地与远端门禁、证据、独立分支/工作树及任务交接；分发包维护另见[分发说明](../workflow/distribution.md)。
+
+已有工具继续做什么、何时停止，见[维护目标与停止条件](maintenance.md)：按完整能力包填写代表任务、默认输出与资源接受条件，区分修复、候选和交付阶段。
+
+## 从哪里改起
+
+- [.NET 工具源码](../../xutils-dotnet/src/)与[测试](../../xutils-dotnet/tests/)：工具分项目，发布形态为 Native AOT；JSON 使用源生成。
+- [Go 命令入口](../../xutils-go/cmd/)与[内部实现](../../xutils-go/internal/)：同一 module，按工具组织实现与测试。
+- [C++ 工具源码](../../xutils-cpp/apps/)、[测试](../../xutils-cpp/tests/)与[CMake 配置](../../xutils-cpp/CMakeLists.txt)：CMake/vcpkg 管理构建及依赖。
+- [辅助脚本](../../scripts/)与[样本生成器](../../samples/generate.ps1)：构建/验收入口和可重复夹具；不要把真实用户数据用于试验。
+
+构建测试应按具体工具设计、现有[CI 配置](../../.github/workflows/ci.yml)和[门禁说明](../workflow/ci.md)选择对应栈与平台。C++ 默认 preset 为 Debug，验收 Release 时要显式设置构建配置；.NET 发布检查须包含 AOT，交叉编译不能代替目标平台执行。当前权威命令放在这些原入口，本页不再复制一份会漂移的构建清单。
+
+## 开发流程与资料分层
+
+- **用户资料**：[使用入口](../user/README.md)、[任务导航](../user/tasks.md)、[安装更新](../user/install.md)。
+- **开发依据**：[规范](../conventions.md)、[工具设计](../user/tasks.md)、[设计模板](../templates/tool-design-template.md)；不在导航页另造契约。
+- **维护与历史**：[工作流索引](../workflow/README.md)、批次记录、阶段评估。历史判断不自动等于当前产品状态。
