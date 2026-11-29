@@ -1,6 +1,8 @@
 """F10路由、只读默认权限、候选来源与包/索引篡改的正负回归。"""
 import importlib.util
 import copy
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -72,6 +74,27 @@ class Contract(unittest.TestCase):
             self.assertEqual(build.commands[0]['stdoutSha256'], ci.p.sha(raw_out))
             self.assertGreater(build.last_seconds, 0)
             self.assertIn('wait返回立即止', build.commands[0]['timingMethod'])
+            record = ci.read(build.logs/'000.startup.json')
+            self.assertEqual(record, build.commands[0])
+            timing = record['startupTiming']
+            self.assertEqual(timing['errors'], [])
+            self.assertEqual(timing['totalSeconds'], record['seconds'])
+            self.assertAlmostEqual(timing['popenSeconds']+timing['waitSeconds'], record['seconds'], places=12)
+            clocks = timing['monotonicSeconds']
+            self.assertLessEqual(clocks['beforePopen'], clocks['afterPopen'])
+            self.assertLessEqual(clocks['afterPopen'], clocks['afterWait'])
+            self.assertGreaterEqual(timing['parentCpuSeconds'], 0)
+            if ci.WIN:
+                # 真短子进程、真Win32查询，不用mock替代Windows句柄有效性验证。
+                values = timing['windowsProcessTimes']
+                created, exited = int(values['creationFiletime100ns']), int(values['exitFiletime100ns'])
+                self.assertGreater(created, 0)
+                self.assertGreaterEqual(exited, created)
+                self.assertEqual(values['lifetimeSeconds'], (exited-created)/10_000_000)
+                self.assertGreaterEqual(values['kernelCpuSeconds'], 0)
+                self.assertGreaterEqual(values['userCpuSeconds'], 0)
+            else:
+                self.assertNotIn('windowsProcessTimes', timing)
 
     def test_nativeaot_build_dependencies_are_explicit(self):
         for rid in ('win-x64', 'linux-x64'):
@@ -169,6 +192,244 @@ class Contract(unittest.TestCase):
                 ci.p.metadata(invalid)
         finally:
             obj.doCleanups()
+
+
+class StartupDiagnostics(unittest.TestCase):
+    def build(self, directory):
+        build = ci.Build.__new__(ci.Build)
+        build.logs, build.commands = Path(directory), []
+        build.performance_mode, build.runner, build.performance_records, build.sha = 'strict', {}, [], 'a'*40
+        return build
+
+    def test_diagnostics_outside_window_and_over_budget_evidence_survives(self):
+        with tempfile.TemporaryDirectory() as temp:
+            build, trace = self.build(temp), []
+            times = iter([10.0, 10.002, 10.126])
+            def clock():
+                trace.append('clock')
+                return next(times)
+            def cpu():
+                trace.append('parent-cpu')
+                return 50
+            def windows(child):
+                self.assertIsNotNone(child.returncode)
+                trace.append('GetProcessTimes')
+                raise OSError('合成只读API失败')
+            with patch.object(ci, 'WIN', True), patch.object(ci.time, 'monotonic', side_effect=clock), \
+                 patch.object(ci.time, 'process_time_ns', side_effect=cpu), \
+                 patch.object(ci, 'windows_process_times', side_effect=windows):
+                build.run([sys.executable, '-c', "import os; os.write(1,b'version\\n'); os.write(2,b'raw-error\\n')"], process_only=True)
+            self.assertEqual(trace, ['parent-cpu', 'clock', 'clock', 'clock', 'parent-cpu', 'GetProcessTimes'])
+            record = ci.read(build.logs/'000.startup.json')
+            self.assertEqual(record['exitCode'], 0)
+            self.assertAlmostEqual(record['seconds'], .126)
+            self.assertEqual(record['startupTiming']['errors'][0]['source'], 'GetProcessTimes')
+            with self.assertRaisesRegex(ValueError, '超100ms预算'):
+                ci.check_startup_timing(record['seconds'], record['startupTiming'], native_aot=True)
+            self.assertEqual((build.logs/'000.stdout').read_bytes(), b'version\n')
+            self.assertEqual((build.logs/'000.stderr').read_bytes(), b'raw-error\n')
+            self.assertEqual(ci.read(build.logs/'commands.json')[0], record)
+
+    def test_budget_boundary_and_diagnostic_failure_never_pass(self):
+        good, bad = {'errors': []}, {'errors': [{'source': 'GetProcessTimes', 'message': '合成失败'}]}
+        ci.check_startup_timing(.099999, good, native_aot=True)
+        for seconds in (.1, .1268246):
+            for timing in (good, bad):
+                with self.subTest(seconds=seconds, timing=timing), self.assertRaisesRegex(ValueError, '超100ms预算'):
+                    ci.check_startup_timing(seconds, timing, native_aot=True)
+        with self.assertRaisesRegex(RuntimeError, '诊断失败'):
+            ci.check_startup_timing(.02, bad, native_aot=True)
+        with self.assertRaisesRegex(RuntimeError, '诊断失败'):
+            ci.check_startup_timing(.02, bad, native_aot=False)
+        # 其他技术栈没有借本诊断新增100ms产品预算。
+        ci.check_startup_timing(.2, good, native_aot=False)
+
+    def test_package_keeps_original_budget_failure_before_diagnostic_error(self):
+        with tempfile.TemporaryDirectory() as temp:
+            build = self.build(temp)
+            binary = Path(temp)/'whichx'
+            binary.write_bytes('仅测试包身份；不是真实产品'.encode())
+            build.last_seconds = .1268246
+            build.last_timing = dict(totalSeconds=.1268246, errors=[dict(source='GetProcessTimes', message='合成失败')])
+            build.commands.append(dict(seconds=build.last_seconds, startupTiming=build.last_timing,
+                                       stdoutSha256=ci.p.sha(b''), stderrSha256=ci.p.sha(b'')))
+            with patch.object(build, 'run', return_value='whichx 0.6.5'), \
+                 patch.object(build, 'net_licenses', return_value=([], {})), \
+                 patch.object(ci.d, 'pe' if ci.WIN else 'elf', return_value={}):
+                with self.assertRaisesRegex(ValueError, '超100ms预算'):
+                    build.package('whichx', binary, ci.HISTORY['whichx'][1], historic=True)
+
+    def test_original_process_failure_survives_diagnostic_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            build = self.build(temp)
+            with patch.object(ci, 'WIN', True), patch.object(ci, 'windows_process_times', side_effect=OSError('合成查询失败')):
+                with self.assertRaisesRegex(RuntimeError, '退出 7，期望 0'):
+                    build.run([sys.executable, '-c', "import os; os.write(2,b'original\\n'); raise SystemExit(7)"], process_only=True)
+            record = ci.read(build.logs/'000.startup.json')
+            self.assertEqual(record['exitCode'], 7)
+            self.assertEqual(record['startupTiming']['errors'][0]['source'], 'GetProcessTimes')
+            self.assertEqual((build.logs/'000.stderr').read_bytes(), b'original\n')
+
+    def test_non_windows_does_not_query_or_fabricate_windows_fields(self):
+        with tempfile.TemporaryDirectory() as temp:
+            build = self.build(temp)
+            with patch.object(ci, 'WIN', False), patch.object(ci, 'windows_process_times') as query:
+                build.run([sys.executable, '-c', 'pass'], process_only=True)
+            query.assert_not_called()
+            self.assertNotIn('windowsProcessTimes', build.last_timing)
+            self.assertEqual(build.last_timing['errors'], [])
+
+    def test_parent_cpu_diagnostic_failure_is_explicit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            build = self.build(temp)
+            with patch.object(ci.time, 'process_time_ns', side_effect=OSError('合成CPU采样失败')):
+                build.run([sys.executable, '-c', 'pass'], process_only=True)
+            self.assertEqual([item['source'] for item in build.last_timing['errors']], ['parent-cpu-before', 'parent-cpu-after'])
+            self.assertNotIn('parentCpuSeconds', build.last_timing)
+            with self.assertRaisesRegex(RuntimeError, '诊断失败'):
+                ci.check_startup_timing(.02, build.last_timing, native_aot=True)
+
+
+class PerformanceModes(unittest.TestCase):
+    def environment(self, summary):
+        return dict(GITHUB_ACTIONS='true', RUNNER_ENVIRONMENT='github-hosted', RUNNER_OS='Windows' if ci.WIN else 'Linux',
+                    RUNNER_ARCH='X64', RUNNER_NAME='synthetic-runner\n::error::untrusted', GITHUB_RUN_ID='1234',
+                    GITHUB_STEP_SUMMARY=str(summary), GITHUB_REF='refs/heads/synthetic-performance-test')
+
+    @contextlib.contextmanager
+    def hosted_environment(self, summary, overrides=None):
+        # Windows清空/重建整个os.environ会丢原生环境中的空Git配置值；只恢复本例实际改动的键。
+        values = {**self.environment(summary), **(overrides or {})}
+        saved = {key: os.environ.get(key) for key in values}
+        try:
+            os.environ.update(values)
+            yield
+        finally:
+            for key, value in saved.items():
+                if value is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = value
+
+    def prepare(self, base, mode, seconds, *, errors=None, process_error=False, oversize=False):
+        build = ci.Build(base/'build', **({'performance_mode': mode} if mode else {}))
+        binary = base/('synthetic'+ci.EXT)
+        binary.write_bytes(fixtures.binary(ci.RID))
+        if oversize:
+            with binary.open('r+b') as stream:
+                stream.truncate(15*1024*1024)
+        original_run = build.run
+        def run(command, **kwargs):
+            if '--version' in command:
+                if process_error:
+                    return original_run([sys.executable, '-c', 'raise SystemExit(7)'], process_only=True)
+                number = len(build.commands)
+                build.last_seconds = seconds
+                build.last_timing = dict(totalSeconds=seconds, popenSeconds=.001, waitSeconds=seconds-.001,
+                                         parentCpuSeconds=0, errors=errors or [])
+                raw = b'whichx 0.6.5\n'
+                build.commands.append(dict(command=[str(binary), '--version'], cwd=str(ROOT), exitCode=0,
+                                           seconds=seconds, startupTiming=build.last_timing,
+                                           stdoutSha256=ci.p.sha(raw), stderrSha256=ci.p.sha(b'')))
+                (build.logs/f'{number:03d}.stdout').write_bytes(raw)
+                (build.logs/f'{number:03d}.stderr').write_bytes(b'')
+                return raw.decode()
+            if '--help' in command:
+                return '合成帮助；本例只验证真实打包路径的性能路由'
+            return original_run(command, **kwargs)
+        build.run = run
+        return build, binary
+
+    def package(self, build, binary):
+        # 仅模拟外部依赖采集与执行；真实执行Build.package、p.build及包读取，不能绕过性能路由。
+        with patch.object(build, 'net_licenses', return_value=([], {})), \
+             patch.object(ci.d, 'pe' if ci.WIN else 'elf', return_value={}):
+            build.package('whichx', binary, ci.HISTORY['whichx'][1], historic=True)
+
+    def test_explicit_cli_mode_defaults_strict_and_workflow_opts_in(self):
+        with patch.object(ci, 'Build') as build:
+            ci.main(['build', '--output', 'synthetic-output'])
+        build.assert_called_once_with(Path('synthetic-output'), performance_mode='strict')
+        text = (ROOT/'.github/workflows/ci.yml').read_text()
+        self.assertEqual(text.count('--performance-mode hosted-report'), 1)
+
+    def test_hosted_mode_requires_actual_declared_hosted_environment(self):
+        with tempfile.TemporaryDirectory() as temp:
+            for key, value in [('GITHUB_ACTIONS', ''), ('RUNNER_ENVIRONMENT', 'self-hosted'),
+                               ('RUNNER_ARCH', 'ARM64'), ('RUNNER_OS', 'unknown'), ('RUNNER_NAME', ''),
+                               ('GITHUB_RUN_ID', 'not-a-run'), ('GITHUB_STEP_SUMMARY', '')]:
+                with self.subTest(key=key), self.hosted_environment(Path(temp)/'summary', {key:value}):
+                    with self.assertRaisesRegex(ValueError, '共享托管runner'):
+                        ci.Build(Path(temp)/'must-not-exist', performance_mode='hosted-report')
+                    self.assertFalse((Path(temp)/'must-not-exist').exists())
+
+    def test_report_exceeded_continues_real_package_with_warning_and_fields(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base, output = Path(temp), io.StringIO()
+            with self.hosted_environment(base/'summary'):
+                build, binary = self.prepare(base, 'hosted-report', .1848528)
+                with contextlib.redirect_stdout(output):
+                    self.package(build, binary)
+            self.assertEqual(len(build.rows), 1)
+            meta, payload, _ = ci.p.read_package(build.bundle/build.rows[0]['package'])
+            performance = ci.p.loads(payload['dependencies.json'])['startupPerformance']
+            self.assertEqual(performance['performanceStatus'], 'exceeded')
+            self.assertEqual(performance['performanceMode'], 'hosted-report')
+            self.assertEqual(performance['versionStartupMilliseconds'], 184.8528)
+            report = ci.read(build.logs/'performance.json')['measurements'][0]
+            self.assertEqual(report['performance'], performance)
+            self.assertEqual(performance['totalWallSeconds'], .1848528)
+            self.assertEqual(performance['certificationScope'], 'github-hosted-observation')
+            self.assertFalse(performance['fixedEnvironmentCertified'])
+            self.assertEqual(report['startupTiming']['totalSeconds'], .1848528)
+            self.assertEqual(performance['runner']['RUNNER_ENVIRONMENT'], 'github-hosted')
+            self.assertEqual(ci.read(build.logs/report['startupEvidence'])['performance'], performance)
+            self.assertEqual((build.logs/report['stdout']).read_bytes(), b'whichx 0.6.5\n')
+            self.assertEqual(output.getvalue().count('::warning '), 1)
+            self.assertIn('184.8528ms >= 100ms', output.getvalue())
+            self.assertNotIn('untrusted', output.getvalue())
+            summary = (base/'summary').read_text(encoding='utf-8')
+            self.assertIn('| hosted-report | 184.8528 | exceeded |', summary)
+            self.assertNotIn('untrusted', summary)
+
+    def test_report_passed_has_summary_without_warning(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base, output = Path(temp), io.StringIO()
+            with self.hosted_environment(base/'summary'):
+                build, binary = self.prepare(base, 'hosted-report', .025)
+                with contextlib.redirect_stdout(output):
+                    self.package(build, binary)
+            self.assertEqual(len(build.rows), 1)
+            self.assertNotIn('::warning', output.getvalue())
+            self.assertIn('| passed |', (base/'summary').read_text(encoding='utf-8'))
+
+    def test_no_explicit_mode_still_rejects_in_hosted_environment(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            with self.hosted_environment(base/'summary'):
+                build, binary = self.prepare(base, None, .1)
+                with self.assertRaisesRegex(ValueError, '超100ms预算'):
+                    self.package(build, binary)
+            self.assertEqual(build.rows, [])
+            report = ci.read(build.logs/'performance.json')['measurements'][0]
+            self.assertEqual(report['performance']['performanceMode'], 'strict')
+            self.assertEqual(report['performance']['performanceStatus'], 'exceeded')
+            self.assertFalse((base/'summary').exists())
+
+    def test_hosted_report_keeps_diagnostic_process_and_size_failures(self):
+        for failure in ('diagnostic', 'process', 'size'):
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as temp:
+                base, output = Path(temp), io.StringIO()
+                errors = [dict(source='GetProcessTimes', message='合成诊断失败')] if failure=='diagnostic' else []
+                with self.hosted_environment(base/'summary'):
+                    build, binary = self.prepare(base, 'hosted-report', .184,
+                                                 errors=errors, process_error=failure=='process', oversize=failure=='size')
+                    expected = {'diagnostic': '诊断失败', 'process': '退出 7', 'size': '体积超规范预算'}[failure]
+                    with contextlib.redirect_stdout(output), self.assertRaisesRegex((RuntimeError, ValueError), expected):
+                        self.package(build, binary)
+                self.assertEqual(build.rows, [])
+                self.assertFalse(list((build.bundle/'historical-upgrade-fixtures').glob('*.zip')))
+                self.assertNotIn('::warning', output.getvalue())
 
 
 class RemoteReleaseTagTests(unittest.TestCase):

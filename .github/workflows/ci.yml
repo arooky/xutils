@@ -112,7 +112,7 @@ jobs:
         if: env.FAILURE_CONTROL == 'build'
         run: throw 'F10安全负控制：必需构建失败，后续聚合/消费/发布必须阻断'
       - name: 三栈完整测试、原生 Release/AOT、来源与独立打包
-        run: python scripts/ci.py build --output "${{ runner.temp }}/xutils-build"
+        run: python scripts/ci.py build --output "${{ runner.temp }}/xutils-build" --performance-mode hosted-report
       - name: 上传平台当前包与历史源码夹具
         uses: actions/upload-artifact@v4
         with:

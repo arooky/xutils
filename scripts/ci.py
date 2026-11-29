@@ -53,6 +53,52 @@ def write(path, value):
     Path(path).write_bytes(p.encoded(value))
 
 
+def windows_process_times(child):
+    """退出后仍在Popen上下文内查询原句柄；仅Windows调用，不重新按PID打开进程。"""
+    import ctypes
+    from ctypes import wintypes
+
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    query = kernel32.GetProcessTimes
+    query.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    query.restype = wintypes.BOOL
+    values = [wintypes.FILETIME() for _ in range(4)]
+    # CPython私有句柄仅用于这项Windows诊断，调用必须早于Popen上下文结束。
+    if not query(int(child._handle), *(ctypes.byref(value) for value in values)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    created, exited, kernel, user = [value.dwLowDateTime | value.dwHighDateTime << 32 for value in values]
+    if not created or exited < created:
+        raise ValueError('GetProcessTimes未返回有效的已退出进程时间')
+    return dict(creationFiletime100ns=str(created), exitFiletime100ns=str(exited),
+                lifetimeSeconds=(exited-created)/10_000_000,
+                kernelCpuSeconds=kernel/10_000_000, userCpuSeconds=user/10_000_000,
+                clock='Windows FILETIME；100ns为表示单位，不承诺实际采样精度')
+
+
+def performance_context(mode):
+    if mode not in ('strict', 'hosted-report'):
+        raise ValueError('未知启动性能模式')
+    runner = {key: os.environ.get(key) for key in ('RUNNER_ENVIRONMENT', 'RUNNER_OS', 'RUNNER_ARCH',
+              'RUNNER_NAME', 'ImageOS', 'ImageVersion', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_JOB')}
+    if mode == 'hosted-report' and not (
+            os.environ.get('GITHUB_ACTIONS') == 'true' and runner['RUNNER_ENVIRONMENT'] == 'github-hosted'
+            and runner['RUNNER_OS'] in ('Windows', 'Linux') and runner['RUNNER_ARCH'] == 'X64'
+            and runner['RUNNER_NAME'] and (runner['GITHUB_RUN_ID'] or '').isdigit()
+            and os.environ.get('GITHUB_STEP_SUMMARY')):
+        raise ValueError('hosted-report仅允许显式GitHub共享托管runner及有效作业摘要')
+    return runner
+
+
+def check_startup_timing(seconds, timing, *, native_aot, performance_mode='strict'):
+    """默认严格预算；共享报告模式仍拒绝诊断异常。"""
+    if performance_mode not in ('strict', 'hosted-report'):
+        raise ValueError('未知启动性能模式')
+    if native_aot and seconds*1000 >= 100 and performance_mode == 'strict':
+        raise ValueError('NativeAOT首次进程启动超100ms预算：'+str(seconds*1000))
+    if timing['errors']:
+        raise RuntimeError('首次进程诊断失败：'+str(timing['errors']))
+
+
 def net_package_roles(actual, tool, rid):
     managed = {'System.CommandLine/2.0.10'} | ({'YamlDotNet/18.1.0'} if tool == 'kvx' else set())
     build = {'Microsoft.DotNet.ILCompiler/10.0.15', f'runtime.{rid}.Microsoft.DotNet.ILCompiler/10.0.15',
@@ -83,7 +129,10 @@ def installed_package(status, name, triplet):
 
 
 class Build:
-    def __init__(self, out):
+    def __init__(self, out, *, performance_mode='strict'):
+        self.performance_mode = performance_mode
+        self.runner = performance_context(performance_mode)
+        self.performance_records = []
         self.out = out.resolve()
         self.out.mkdir(parents=True, exist_ok=False)
         self.logs = self.out/'evidence'
@@ -111,15 +160,41 @@ class Build:
         print(f'[{number}] {command}', flush=True)
         if process_only:
             # 先打开原始日志句柄；计时只包住创建和wait，避免Windows communicate读管道线程开销。
+            timing = dict(format=1, scope='同一次首次进程；无预热/重复采样', errors=[])
+            def diagnostic_error(source, error):
+                timing['errors'].append(dict(source=source, errorType=type(error).__name__, message=str(error)))
             with (self.logs/f'{number:03d}.stdout').open('wb') as stdout_file, (self.logs/f'{number:03d}.stderr').open('wb') as stderr_file:
-                started = time.monotonic()
-                child = subprocess.Popen(command, cwd=cwd, env=env, stdout=stdout_file, stderr=stderr_file)
+                parent_cpu = None
                 try:
-                    code = child.wait(timeout=5400)
-                    elapsed = time.monotonic()-started
-                except BaseException:
-                    child.kill(); child.wait()
-                    raise
+                    parent_cpu = time.process_time_ns()
+                except Exception as error:
+                    diagnostic_error('parent-cpu-before', error)
+                started = time.monotonic()
+                with subprocess.Popen(command, cwd=cwd, env=env, stdout=stdout_file, stderr=stderr_file) as child:
+                    created = time.monotonic()
+                    try:
+                        code = child.wait(timeout=5400)
+                        stopped = time.monotonic()
+                        elapsed = stopped-started
+                    except BaseException:
+                        child.kill(); child.wait()
+                        raise
+                    # 所有CPU/API读取均在总墙钟停止后；只有中间的单调时钟读数位于计时窗。
+                    try:
+                        parent_cpu_after = time.process_time_ns()
+                        if parent_cpu is not None:
+                            timing['parentCpuSeconds'] = (parent_cpu_after-parent_cpu)/1_000_000_000
+                    except Exception as error:
+                        diagnostic_error('parent-cpu-after', error)
+                    timing.update(pid=child.pid,
+                                  monotonicSeconds=dict(beforePopen=started, afterPopen=created, afterWait=stopped),
+                                  popenSeconds=created-started, waitSeconds=stopped-created, totalSeconds=elapsed,
+                                  parentCpuScope='计时窗前后读取，略宽于总墙钟窗；不替代总时间')
+                    if WIN:
+                        try:
+                            timing['windowsProcessTimes'] = windows_process_times(child)
+                        except Exception as error:
+                            diagnostic_error('GetProcessTimes', error)
             r = subprocess.CompletedProcess(command, code, (self.logs/f'{number:03d}.stdout').read_bytes(),
                                             (self.logs/f'{number:03d}.stderr').read_bytes())
         else:
@@ -135,6 +210,9 @@ class Build:
                       stdoutSha256=p.sha(r.stdout), stderrSha256=p.sha(r.stderr), seconds=elapsed)
         if process_only:
             record['timingMethod'] = '原始日志句柄预先打开；Popen创建前起、wait返回立即止；读双流/解码在计时外'
+            record['startupTiming'] = timing
+            self.last_timing = timing
+            write(self.logs/f'{number:03d}.startup.json', record)
         self.commands.append(record)
         write(self.logs/'commands.json', self.commands)
         print(stdout[-12000:], end='', flush=True)
@@ -142,6 +220,38 @@ class Build:
         if r.returncode != expected:
             raise RuntimeError(f'命令 {number} 退出 {r.returncode}，期望 {expected}')
         return stdout
+
+    def report_startup(self, tool, number):
+        if tool not in DOTNET:
+            raise ValueError('启动性能报告仅接受已知NativeAOT工具')
+        record = self.commands[number]
+        seconds, timing = record['seconds'], record['startupTiming']
+        performance = dict(format=1, performanceMode=self.performance_mode,
+                           performanceStatus='exceeded' if seconds*1000 >= 100 else 'passed',
+                           totalWallSeconds=seconds, thresholdMilliseconds=100, versionStartupMilliseconds=seconds*1000,
+                           measurementScope='same-first-version-process', fixedEnvironmentCertified=False,
+                           certificationScope='github-hosted-observation' if self.performance_mode == 'hosted-report' else 'strict-budget-check',
+                           tool=tool, platform=RID, runner=self.runner)
+        record['performance'] = performance
+        # 先落盘，strict超预算或诊断失败仍能从同一artifact读到首测/分段/原双流指纹。
+        write(self.logs/f'{number:03d}.startup.json', record)
+        write(self.logs/'commands.json', self.commands)
+        self.performance_records.append(dict(performance=performance, sourceCommit=self.sha,
+                                            startupTiming=timing, startupEvidence=f'{number:03d}.startup.json',
+                                            stdout=f'{number:03d}.stdout', stderr=f'{number:03d}.stderr',
+                                            stdoutSha256=record['stdoutSha256'], stderrSha256=record['stderrSha256']))
+        write(self.logs/'performance.json', dict(format=1, measurements=self.performance_records))
+        check_startup_timing(seconds, timing, native_aot=True, performance_mode=self.performance_mode)
+        if self.performance_mode == 'hosted-report':
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary:
+                if len(self.performance_records) == 1:
+                    summary.write('## NativeAOT 首次启动性能\n\nGitHub共享runner：单次首次总墙钟，仅报告与告警；固定环境认证另行安排。\n\n'
+                                  '| 工具 | 平台 | 模式 | 首次总墙钟ms | 状态 |\n|---|---|---|---:|---|\n')
+                summary.write(f'| {tool} | {RID} | hosted-report | {seconds*1000:.4f} | {performance["performanceStatus"]} |\n')
+            if performance['performanceStatus'] == 'exceeded':
+                # 正文只含已知工具/平台、固定文本和计时数值，不拼外部runner名称/环境值。
+                print(f'::warning title=NativeAOT startup performance::{tool} {RID} 首次总墙钟 {seconds*1000:.4f}ms >= 100ms；共享runner仅报告，固定环境认证另行安排。', flush=True)
+        return performance
 
     def license(self, component, version, data, source):
         name = 'licenses/'+re.sub(r'[^a-zA-Z0-9._-]', '_', component+'-'+version)+'.txt'
@@ -225,7 +335,9 @@ class Build:
 
     def package(self, tool, binary, source, *, historic=False, installed=None, triplet=None, extras=None):
         version_line = self.run([binary, '--version'], process_only=True).strip()
+        startup_number = len(self.commands)-1
         first_start_ms = self.last_seconds*1000
+        startup_timing = self.last_timing
         match = re.fullmatch(re.escape(tool)+' ('+p.SEMVER+')', version_line)
         if not match:
             raise ValueError('工具版本输出非法：'+version_line)
@@ -251,10 +363,8 @@ class Build:
             dependencies.update(stack='dotnet-nativeaot', runtime='10.0.15', managedRuntimeRequired=False, **details)
             if binary.stat().st_size >= 15*1024*1024:
                 raise ValueError('NativeAOT体积超规范预算')
-            # 首次启动命令只包住subprocess.run，不含解码/日志写入/打印。
+            # 首次启动命令只包住Popen/wait，不含解码/日志写入/打印或诊断API读取。
             # 不清系统页缓存：这是新产物首次进程启动，并非操作系统冷缓存认证。
-            if first_start_ms >= 100:
-                raise ValueError('NativeAOT首次进程启动超100ms预算：'+str(first_start_ms))
             dependencies['versionStartupMilliseconds'] = first_start_ms
             dependencies['startupMeasurement'] = '新产物首次--version；日志文件句柄已打开后计Popen创建及wait，不含管道线程/读双流/解码/日志处理；未清OS页缓存'
         elif tool in CPP:
@@ -265,6 +375,10 @@ class Build:
         else:
             licenses, details = self.go_licenses(binary)
             dependencies.update(stack='go', **details)
+        if tool in DOTNET:
+            dependencies['startupPerformance'] = self.report_startup(tool, startup_number)
+        else:
+            check_startup_timing(startup_timing['totalSeconds'], startup_timing, native_aot=False)
         tag = tool+'-v'+version
         # 候选尚无新产品标签时，单独标记未解析；不虚造已经发布的标签。
         ref = subprocess.run(['git', 'rev-parse', tag+'^{commit}'], cwd=ROOT, capture_output=True, text=True)
@@ -622,16 +736,17 @@ def route(ref, sha):
     return dict(release=True, tool=tool, version=version, tag=tag, sha=sha)
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     build = sub.add_parser('build'); build.add_argument('--output', type=Path, required=True)
+    build.add_argument('--performance-mode', choices=('strict', 'hosted-report'), default='strict')
     agg = sub.add_parser('aggregate'); agg.add_argument('--inputs', type=Path, required=True); agg.add_argument('--output', type=Path, required=True)
     negative = sub.add_parser('tamper-check'); negative.add_argument('--inputs', type=Path, required=True); negative.add_argument('--output', type=Path, required=True)
     sub.add_parser('route')
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.command == 'build':
-        Build(args.output).execute()
+        Build(args.output, performance_mode=args.performance_mode).execute()
     elif args.command == 'aggregate':
         aggregate(args.inputs, args.output)
     elif args.command == 'tamper-check':
