@@ -1,0 +1,160 @@
+"""给明确的新实物准备差量许可/依赖材料；旧材料只读，来源SHA不改标。"""
+import argparse
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+sys.dont_write_bytecode = True
+
+def module(name):
+    spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name(name + '.py'))
+    value = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(value)
+    return value
+
+p = module('release-package')
+deps = module('binary-dependencies')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--repo', type=Path, required=True)
+    parser.add_argument('--manifest', type=Path, required=True)
+    parser.add_argument('--base-materials', type=Path, required=True)
+    parser.add_argument('--vcpkg', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    a = parser.parse_args()
+    def read(path):
+        return p.loads(Path(path).read_bytes().decode('utf-8-sig'))
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(a.repo), *args], encoding='utf-8').strip()
+    manifest = read(a.manifest)
+    inputs = copy.deepcopy(read(a.base_materials / 'inputs-with-history.json'))
+    a.output.mkdir(exist_ok=False)
+    shutil.copytree(a.base_materials / 'licenses', a.output / 'licenses')
+    sources = inputs['sources']
+    changed = []
+    private = a.output / 'inspection'
+    private.mkdir()
+    for entry in manifest['artifacts']:
+        tool, platform = entry['tool'], entry['platform']
+        source, accepted, tag = entry['sourceCommit'], entry['acceptedSha'], entry['tag']
+        assert git('cat-file', '-t', tag) == 'tag'
+        assert git('rev-parse', tag + '^{}') == entry['tagCommit']
+        original = next(x for x in inputs['artifacts'] if x['tool'] == tool and x['platform'] == platform)
+        assert tuple(map(int, original['version'].split('.'))) < tuple(map(int, entry['version'].split('.')))
+        path = Path(entry['path'])
+        data = path.read_bytes()
+        assert p.sha(data) == entry['sha256']
+        paths = entry['productionPaths']
+        for left, right in [(source, accepted), (accepted, entry['tagCommit'])]:
+            assert not git('diff', '--name-only', left, right, '--', *paths), (tool, left, right)
+        fingerprints = []
+        for evidence in entry['evidence']:
+            raw = Path(evidence['path']).read_bytes()
+            assert p.sha(raw) == evidence['sha256']
+            fingerprints.append({'id': Path(evidence['path']).name, 'sha256': evidence['sha256'], 'meaning': evidence['meaning']})
+        row = {k: entry[k] for k in ['tool', 'platform', 'version', 'sourceCommit', 'tag', 'tagCommit']}
+        row.update(binary=str(path), artifactSha256=p.sha(data), thirdParty=[])
+        row['sourceProof'] = {'artifactManifestSha256': p.sha(a.manifest.read_bytes()), 'bindingKind': '新版本原实物与原验收来源逐件核验', 'originalEvidenceFingerprints': fingerprints, 'acceptedSha': accepted, 'sourceEquivalence': {'productionPaths': paths, 'buildToAcceptedChanged': [], 'acceptedToTagChanged': []}, 'note': '公开字段只保留原指纹与限定等同性，详细路径和日志留私有材料；原件未重编译'}
+        if platform == 'win-x64':
+            dependency = deps.pe(path)
+            dependency['systemRequirements'] = ['x64 Windows，系统提供所列Windows API/UCRT；只承诺本轮实际验收Windows11 build26300，未认证旧系统']
+            if any(x['library'].lower().startswith(('msvcp140', 'vcruntime140')) for x in dependency['imports']):
+                dependency['systemRequirements'].append('预装Microsoft VC v14 x64 Runtime，实测基线14.51.36247.0；不从开发机复制或安装系统DLL')
+                dependency['redistributableSource'] = 'https://learn.microsoft.com/cpp/windows/latest-supported-vc-redist'
+            dependency['validatedSystem'] = 'Windows 11 x64 10.0.26300'
+        else:
+            # 实际ELF由现有Linux readelf读取；其命令和原输出仅保全于私有inspection。
+            script = subprocess.check_output(['wsl.exe', '--exec', 'wslpath', '-u', str(Path(__file__).with_name('binary-dependencies.py').resolve())], encoding='utf-8').strip()
+            binary = subprocess.check_output(['wsl.exe', '--exec', 'wslpath', '-u', str(path.resolve())], encoding='utf-8').strip()
+            raw = subprocess.check_output(['wsl.exe', '--exec', 'python3', script, binary])
+            inspected = p.loads(raw)
+            (private / (tool + '-' + platform + '-readelf.json')).write_bytes(raw)
+            dependency = {k: v for k, v in inspected.items() if k != 'commands'}
+            def highest(prefix):
+                values = [x[len(prefix) + 1:] for x in dependency['symbolVersions'] if x.startswith(prefix + '_')]
+                return max(values, key=lambda x: tuple(map(int, x.split('.')))) if values else None
+            dependency['symbolRequirements'] = {x: highest(x) for x in ['GLIBC', 'GLIBCXX', 'CXXABI']}
+            dependency['systemRequirements'] = ['x64 Linux加载器和所列NEEDED/符号版本；ABI仅必要下限，不是旧发行版验收']
+            dependency['validatedSystem'] = 'Ubuntu26.04/WSL2 x86_64，glibc2.43；原完整宿主与本轮消费另存私有证据'
+        if tool == 'runx':
+            runtime = re.search(rb'(10\.\d+\.\d+)\+([0-9a-f]{40})', data)
+            assert runtime, '新NativeAOT runtime标记缺失'
+            version, commit = runtime[1].decode(), runtime[2].decode()
+            dependency.update(stack='dotnet-nativeaot', runtime=version, runtimeCommit=commit, managedRuntimeRequired=False, invariantGlobalization=True)
+            # 对应相同实际runtime的原平台许可；不以另一平台文本冒充。
+            old_runtime = original['dependencies']
+            assert old_runtime['runtime'] == version and old_runtime['runtimeCommit'] == commit
+            row['thirdParty'] = copy.deepcopy(original['thirdParty'])
+            package_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-dotnet/src/Runx/Runx.csproj'])
+            package_text = package_raw.decode('utf-8-sig')
+            assert 'Version="2.0.10"' in package_text
+            dependency['packageVersionBasis'] = {'System.CommandLine': '2.0.10', 'sourceProjectSha256': p.sha(package_raw)}
+        elif tool in ['pidofx', 'ownx']:
+            dependency['stack'] = 'cpp'
+            source_manifest = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-cpp/vcpkg.json'])
+            lock = p.loads(source_manifest)
+            registry_raw = subprocess.check_output(['git', '-C', str(a.vcpkg), 'show', lock['builtin-baseline'] + ':versions/baseline.json'])
+            registry = p.loads(registry_raw)['default']
+            cmake_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-cpp/apps/' + tool + '/CMakeLists.txt'])
+            cmake = cmake_raw.decode('utf-8-sig')
+            assert 'CLI11::CLI11' in cmake and 'nlohmann_json::nlohmann_json' in cmake
+            row['thirdParty'] = copy.deepcopy(original['thirdParty'])
+            components = []
+            for item in row['thirdParty']:
+                name = item['component']
+                resolved = registry[name]['baseline'] + ('#' + str(registry[name]['port-version']) if registry[name]['port-version'] else '')
+                assert resolved == item['version']
+                components.append({'name': name, 'version': resolved})
+            # 必须另有原configure/cache、同一prefix已保全包status/版本头证据，不能只凭源码清单猜实物。
+            assert entry.get('cppDependencyEvidence')
+            dependency['components'] = components
+            dependency['versionBasis'] = {'actualBuildSha': source, 'artifactSha256': row['artifactSha256'], 'builtinBaseline': lock['builtin-baseline'], 'vcpkgManifestSha256': p.sha(source_manifest), 'registryBaselineSha256': p.sha(registry_raw), 'cmakeTargetSha256': p.sha(cmake_raw), 'actualBuildEvidence': entry['cppDependencyEvidence']}
+            dependency['systemLibraryLicenses'] = '系统libc/libstdc++/WindowsAPI/UCRT/VC运行库未随包复制，遵守目标系统各自许可'
+        else:
+            text = subprocess.check_output(['go', 'version', '-m', str(path)], encoding='utf-8')
+            (private / (tool + '-' + platform + '-go-buildinfo.txt')).write_text(text, encoding='utf-8')
+            version = re.search(r': (go[0-9.]+)', text)[1]
+            settings = dict(re.findall(r'^\s*build\s+(\S+?)=(.*)$', text, re.M))
+            modules = [dict(module=m, version=v, sum=s) for m, v, s in re.findall(r'^\s*dep\s+(\S+)\s+(\S+)\s+(\S+)', text, re.M)]
+            source_sums = git('show', source + ':xutils-go/go.sum')
+            assert all(m['module'] + ' ' + m['version'] + ' ' + m['sum'] in source_sums.splitlines() for m in modules)
+            assert settings.get('GOARCH') == 'amd64' and settings.get('GOOS') == ('windows' if platform == 'win-x64' else 'linux')
+            if 'vcs.revision' in settings:assert settings['vcs.revision'] == source
+            dependency.update(stack='go', toolchain=version, buildSettings=settings, modules=modules)
+            old_go = next((x for x in sources if x['component'] == 'go' and x['version'] == version), None)
+            if old_go is None:
+                url = 'https://raw.githubusercontent.com/golang/go/' + version + '/LICENSE'
+                with urllib.request.urlopen(url, timeout=60) as response:license_data = response.read()
+                name = 'licenses/go-' + version + '.txt'
+                (a.output / name).write_bytes(license_data)
+                old_go = dict(component='go', version=version, file=name, sha256=p.sha(license_data), source=url, basis='实际新实物go version -m工具链；官方对应tag许可原文，TLS下载保全hash')
+                sources.append(old_go)
+            row['thirdParty'].append(copy.deepcopy(old_go))
+            for item in modules:
+                match = next(x for x in sources if x['component'] == item['module'] and x['version'] == item['version'])
+                row['thirdParty'].append(copy.deepcopy(match))
+        row['dependencies'] = dependency
+        row['embeddedBuildPaths'] = {'count': len(re.findall(rb'(?:[A-Za-z]:[\\/](?:Projects|Users|Program Files)[ -~]{1,240}|/home/[ -~]{1,240})', data)), 'classification': '原二进制编译器PDB/工程/依赖源码诊断路径，保留原字节，不声称零路径'}
+        for item in row['thirdParty']:
+            assert p.sha((a.output / item['file']).read_bytes()) == item['sha256']
+        inputs['artifacts'][inputs['artifacts'].index(original)] = row
+        changed.append({'tool': tool, 'platform': platform, 'oldVersion': original['version'], 'newVersion': row['version'], 'artifactSha256': row['artifactSha256']})
+    assert len({(x['tool'], x['platform']) for x in changed}) == len(changed)
+    inputs['sources'] = sources
+    (a.output / 'inputs-with-history.json').write_bytes(p.encoded(inputs))
+    (a.output / 'delta-preparation.json').write_bytes(p.encoded({'snapshot': manifest['snapshot'], 'implementationSha': git('rev-parse', 'HEAD'), 'generatorSha256': p.sha(Path(__file__).read_bytes()), 'newArtifacts': changed, 'unchangedCurrent': len(inputs['artifacts']) - len(changed), 'manifestSha256': p.sha(a.manifest.read_bytes()), 'originalInputsSha256': p.sha((a.base_materials / 'inputs-with-history.json').read_bytes())}))
+    print(json.dumps({'newArtifacts': len(changed), 'unchangedCurrent': len(inputs['artifacts']) - len(changed), 'licenseSources': len(sources)}))
+
+
+if __name__ == '__main__':
+    main()

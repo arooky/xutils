@@ -21,7 +21,11 @@ def main():
     parser.add_argument('--materials',type=Path,required=True)
     parser.add_argument('--license',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--base-bundle',type=Path,help='复用已验证的旧bundle中身份完全相同的原包；差量旧包另保全供升级回退')
     a=parser.parse_args();inputs=read(a.inputs)
+    base=p.verify_bundle(a.base_bundle) if a.base_bundle else None
+    base_rows=base['artifacts'] if base else []
+    reused=[];rebuilt=[];upgrade_pairs=[]
     if len(inputs['artifacts'])!=60 or len({(r['tool'],r['platform']) for r in inputs['artifacts']})!=60:
         raise ValueError('必须恰好60份当前实物')
     a.output.mkdir(exist_ok=False)
@@ -29,6 +33,30 @@ def main():
     index=[]
     for historic,rows in ((False,inputs['artifacts']),(True,inputs.get('historical',[]))):
         for row in rows:
+            keys=('tool','version','platform','sourceCommit','tag','tagCommit','artifactSha256')
+            old=next((x for x in base_rows if x['historical']==historic and all(x[k]==row[k] for k in keys)),None)
+            if old:
+                # 身份与完整性已由verify_bundle核实，保留ZIP原字节，不调用build重建。
+                raw=(a.base_bundle/old['package']).read_bytes()
+                meta,payload=p.verify_bytes(raw,expected_hash=old['sha256'])
+                if p.sha(Path(row['binary']).read_bytes())!=row['artifactSha256']:
+                    raise ValueError('复用包对应原实物hash变化')
+                if p.loads(payload['third-party.json'])!=row['thirdParty']:
+                    raise ValueError('复用包第三方许可元数据变化')
+                for item in row['thirdParty']:
+                    if (a.materials/item['file']).read_bytes()!=payload[item['file']]:
+                        raise ValueError('复用包许可原文字节变化')
+                if payload['LICENSE']!=a.license.read_bytes():raise ValueError('复用包项目许可变化')
+                recorded=p.loads(payload['dependencies.json'])
+                for key in ('declaredSupportBaseline','vcRuntimeBaseline'):recorded.pop(key,None)
+                if recorded!=row['dependencies']:raise ValueError('复用包依赖声明变化')
+                proof=p.loads(payload['provenance.json'])
+                if proof.get('sourceProof')!=row.get('sourceProof') or proof['embeddedBuildPaths']!=row['embeddedBuildPaths']:
+                    raise ValueError('复用包来源声明变化')
+                for name,path in row.get('extraFiles',{}).items():
+                    if Path(path).read_bytes()!=payload.get(name):raise ValueError('复用包附加材料变化')
+                target=a.output/old['package'];target.parent.mkdir(parents=True,exist_ok=True)
+                target.write_bytes(raw);index.append(dict(old));reused.append(old['package']);continue
             binary=Path(row['binary']).read_bytes()
             if p.sha(binary)!=row['artifactSha256']:raise ValueError('原实物hash变化')
             meta={k:row[k] for k in ('tool','version','platform','sourceCommit','tag','tagCommit','artifactSha256')}
@@ -70,9 +98,21 @@ def main():
             directory='historical-upgrade-fixtures' if historic else 'packages'
             relative=f'{directory}/{row["tool"]}-{row["version"]}-{row["platform"]}.zip'
             digest=p.build(meta,payload,a.output/relative)
+            rebuilt.append(relative)
             index.append(dict(tool=row['tool'],version=row['version'],platform=row['platform'],
                               package=relative,sha256=digest,artifactSha256=row['artifactSha256'],
                               sourceCommit=row['sourceCommit'],tag=row['tag'],tagCommit=row['tagCommit'],historical=historic))
+            if base and not historic:
+                previous=next((x for x in base_rows if not x['historical'] and x['tool']==row['tool'] and x['platform']==row['platform']),None)
+                if previous:
+                    if tuple(map(int,previous['version'].split('.')))>=tuple(map(int,row['version'].split('.'))):
+                        raise ValueError('差量必须严格升级版本')
+                    previous=dict(previous)
+                    destination='previous-packages/'+Path(previous['package']).name
+                    (a.output/destination).parent.mkdir(exist_ok=True)
+                    shutil.copyfile(a.base_bundle/previous['package'],a.output/destination)
+                    previous['package']=destination
+                    upgrade_pairs.append(dict(tool=row['tool'],platform=row['platform'],previous=previous,current=relative))
     shutil.copyfile(Path(__file__).with_name('release-package.py'),a.output/'release-package.py')
     shutil.copyfile(a.license,a.output/'LICENSE')
     shutil.copyfile(Path(__file__).with_name('consume-distribution.py'),a.output/'consume-distribution.py')
@@ -94,14 +134,27 @@ python release-package.py rollback --root <私有目录绝对路径> --tool whic
 
 status返回已校验的实际executable路径，用户自行按绝对路径运行 --version / --help。首次安装没有previous，rollback会拒绝；升级须同工具更高版本，保留独立发布目录后原子切换状态；回退只切换已验证的previous。安装器不运行载荷、不改持久PATH、不修改系统组件。系统库存在性/ELF ABI预检只给出必要条件，不能认证所有旧系统。精确支持基线和动态依赖见各包 dependencies.json：本批只对Windows11 x64 build26300及Ubuntu26.04/WSL2 Linux6.18.58.1/glibc2.43实测环境承诺验收；VC依赖工具按14.51.36247.0基线预装，其他旧环境未认证。Encx Windows附LGPL源码/补丁和原对象重链材料。
 
-完整脱仓验收入口：`python consume-distribution.py --bundle <本目录绝对路径> --work <全新验收目录绝对路径> --output <报告绝对路径>`。它复制本目录到私有目录，验证66包，仅执行本平台30工具的version/help/固定安全JSON，三栈代表真实跨版升级/回退及失败保护。不会把30工具幂等/拒绝事务测试冒称30工具各自跨版。测试会保留私有安装与双流报告供核对。请只在任务私有位置使用；Windows与Linux分别运行。
+完整脱仓验收入口：`python consume-distribution.py --bundle <本目录绝对路径> --work <全新验收目录绝对路径> --output <报告绝对路径>`。它复制本目录到私有目录，验证当前包、既有历史夹具及有差量时全部前版包，执行本平台30工具的version/help/固定安全JSON；旧三栈代表与本批差量工具的真实跨版升级/回退及失败保护分别列出，不把30工具幂等/拒绝事务测试冒称全部30工具各自跨版。测试会保留私有安装与双流报告供核对。请只在任务私有位置使用；Windows与Linux分别运行。
 
 原实物与必要对象保留编译器嵌入工程诊断/PDB路径；公开文本没有本机详细日志或凭据，不声称二进制已去调试路径。许可证见项目LICENSE，各包第三方材料独立。
 ''',encoding='utf-8')
+    if base:
+        with (a.output/'README.zh-CN.md').open('a',encoding='utf-8') as guide:
+            guide.write('\n## 本批差量升级材料\n\n')
+            guide.write(f'本批仅更新{len(rebuilt)}个当前包，另{len(reused)}个当前或既有历史包保留原ZIP字节。current仍为30工具两平台60包；既有三栈历史夹具6包单列。\n\n')
+            guide.write(f'previous-packages/另保全{len(upgrade_pairs)}个真实前版包，身份和hash列于delta-upgrades.json并由统一索引覆盖；这些包用于本批逐工具升级回退验收，不是推荐安装版本。消费脚本验证全部当前/历史/差量前版包，并在本平台逐个执行差量工具的失败保护、旧EXE锁定（Windows）、升级、回退和用户文件保全。原三栈代表仍单独验证，不将这些范围冒称全部30工具逐工具跨版。\n')
     document=dict(format=1,artifacts=index,verifierSha256=p.sha((a.output/'release-package.py').read_bytes()),
                   authentication='校验和不是签名，请从可信渠道取得本索引与脚本',
                   currentPackages=60,historicalFixtures=len(inputs.get('historical',[])))
     document['companions']={n:p.sha((a.output/n).read_bytes()) for n in ('release-package.py','consume-distribution.py','README.zh-CN.md','LICENSE')}
+    if base:
+        delta=dict(format=1,baseIndexSha256=p.sha((a.base_bundle/'index.json').read_bytes()),
+                   rebuilt=rebuilt,reused=reused,upgrades=upgrade_pairs,
+                   scope='只重建差量，其他当前包和原历史夹具保持ZIP原字节；previous包仅用于真实跨版验收')
+        (a.output/'delta-upgrades.json').write_bytes(p.encoded(delta))
+        document['companions']['delta-upgrades.json']=p.sha((a.output/'delta-upgrades.json').read_bytes())
+        for pair in upgrade_pairs:document['companions'][pair['previous']['package']]=pair['previous']['sha256']
+        document['delta']=dict(rebuiltPackages=len(rebuilt),reusedPackages=len(reused),previousPackages=len(upgrade_pairs))
     (a.output/'index.json').write_bytes(p.encoded(document))
     (a.output/'SHA256SUMS').write_text('\n'.join([*(x['sha256']+'  '+x['package'] for x in index),
           *(value+'  '+name for name,value in document['companions'].items()),p.sha((a.output/'index.json').read_bytes())+'  index.json'])+'\n',encoding='utf-8')

@@ -1,12 +1,14 @@
 # F11 离线分发包与隔离消费
 
+当前交付入口为20261130差量候选：`RUNS/20261130-f11-delta-distribution/bundle-final-v2/`及`materials-final/`；固定30工具current索引、20新包、46复用原ZIP与20前版包。前轮20261128的bundle-v5仅作为历史基线，完整差量范围与hash见当前批卡。
+
 本轮交付 Windows x64、Linux x64 各 30 个独立 ZIP，以及统一索引、Python 标准库校验/私有安装器和中文入口。不包含 macOS，不扩展 CI/CD，不更新本机安装、持久 PATH 或产品版本，不推送远端。
 
 项目经用户明确授权采用 MIT，版权署名 `2026 xutils contributors`，标准法律文本保留英文。项目许可不替代第三方许可。第三方来源矩阵记录实际版本、原文 hash、正式来源及判据；系统与依赖矩阵逐 60 份实物记录链接形态、系统库、ABI 和有证支持范围。
 
 ## 交付结构和身份
 
-分发目录含 `README.zh-CN.md`、`LICENSE`、`release-package.py`、`consume-distribution.py`、`index.json`、`SHA256SUMS`、`packages/` 和 `historical-upgrade-fixtures/`。后者仅有三栈六份真实旧版验收夹具，不与 60 个推荐当前包混算。
+分发目录含 `README.zh-CN.md`、`LICENSE`、`release-package.py`、`consume-distribution.py`、`index.json`、`SHA256SUMS`、`packages/` 和`historical-upgrade-fixtures/`；20261130差量另有`delta-upgrades.json`与`previous-packages/`。历史夹具仅有三栈六份真实旧版，不与60个推荐current混算；20前版差量包同样单列。
 
 每个包的 `manifest.json` 为 format=2，绑定工具、三段版本、目标平台、**实际构建提交**、产品标签及标签提交、原实物 hash、主程序名称和全有效载荷的大小/hash。全部原实物保留原字节；未把产品标签提交冒充构建提交。`provenance.json` 附前轮来源清单 hash、原始来源类型、必要原证据指纹和原等价规则；原始本机路径、token、详细日志不随包。校验和是完整性检查，不提供发布者签名认证，索引和校验器须来自可信渠道。
 
@@ -20,7 +22,7 @@
 
 Ownx、Pidofx、Watchfile 的 Windows 原件需要 MSVC v14 x64 动态运行库。本批已验收的前置版本为 `14.51.36247.0`，使用不低于该基线的官方运行库；本任务不安装系统组件、不从开发机复制系统 DLL。其余早期 C++ 原件主要静态 CRT，不能把此结论套到三个动态 CRT 工具。Windows UCRT/API-set 由系统提供。
 
-Go 依实物 `go version -m` 记录工具链、模块和 CGO。Logx Linux 为 CGO_ENABLED=1、动态依赖 libc/GLIBC 2.34，其余当前 Go Linux 实物为静态；不概括为全部 Go 零动态依赖。NativeAOT 不依赖托管 .NET 运行时，仍依赖所列系统库。安装器会只读检查关键 Windows 运行库存在性及 Linux 系统库/版本符号必要条件；该预检不代替操作系统兼容认证。
+Go依每份实际实物`go version -m`记录工具链、模块与CGO。20261130当前Emptyx0.4.4 Linux为CGO_ENABLED=1、依赖libc/GLIBC2.34；Logx0.11.3 Linux为CGO_ENABLED=0且静态，其余当前Go Linux实物亦为静态。旧Logx0.11.1 CGO1仅属前轮包历史；不概括为全部 Go 零动态依赖。NativeAOT 不依赖托管 .NET 运行时，仍依赖所列系统库。安装器会只读检查关键 Windows 运行库存在性及 Linux 系统库/版本符号必要条件；该预检不代替操作系统兼容认证。
 
 ## 许可闭包
 
@@ -45,7 +47,8 @@ Windows Encx 静态 GNU libiconv 1.18#3 按 LGPL 2.1，Linux Encx 原 CMake 明�
 ## 构建与复验入口
 
 
-本批材料生成按顺序使用 `prepare-distribution.py`、`finalize-distribution-inputs.py`、`collect-upgrade-fixtures.py`、`build-distribution.py`。参数见各脚本 `--help`；前两者明确接收前轮实物清单、NuGet/Go 缓存、实际 Linux runtime pack、原 C++ 依赖/重链保全证据和官方 vcpkg registry。它们是本批历史实物适配流程，不是宣称已完成新的远端 CI/CD。以后产生新版本时，须给对应新实物和依赖来源，不直接套用本批版本。
+
+20261128历史基线材料生成按顺序使用 `prepare-distribution.py`、`finalize-distribution-inputs.py`、`collect-upgrade-fixtures.py`、`build-distribution.py`。参数见各脚本 `--help`；前两者明确接收前轮实物清单、NuGet/Go 缓存、实际 Linux runtime pack、原 C++ 依赖/重链保全证据和官方 vcpkg registry。它们是本批历史实物适配流程，不是宣称已完成新的远端 CI/CD。以后产生新版本时，须给对应新实物和依赖来源，不直接套用本批版本。
 
 完整性与消费均可只用分发目录运行，Python 3.11 以上、无需 pip：
 

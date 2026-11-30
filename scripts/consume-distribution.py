@@ -1,4 +1,4 @@
-"""从已复制离仓的完整分发目录验证66包、本平台30工具及三栈真实跨版事务。"""
+"""从已复制离仓的完整分发目录验证当前/历史/差量旧包、30工具及真实跨版事务。"""
 import argparse
 import hashlib
 import importlib.util
@@ -17,6 +17,13 @@ SAFE={'pathx':['normalize','.','--json'],'whichx':['resolve','f11-definitely-mis
       'driftx':['diff','f11-missing-a.json','f11-missing-b.json','--json'],
       'runx':['show','f11-missing-record','--json'],'gitrecent':['--json','--days','invalid'],
       'gitwhy':['--json'],'sizex':['f11-missing-input','--json']}
+
+
+def upgrade_plan(work, representative, delta_pairs):
+    """历史代表和本批差量各有独立安装根，同工具的不同旧版覆盖均保留。"""
+    for kind,pairs in [('historical',representative),('delta',delta_pairs)]:
+        for old,new in pairs:
+            yield dict(kind=kind,old=old,new=new,private=work/('upgrade-'+kind+'-'+new['tool']))
 
 
 def main():
@@ -70,6 +77,24 @@ def main():
             report['verified'].append(dict(package=entry['package'],sha256=entry['sha256'],ok=True));save()
         native=[x for x in index['artifacts'] if x['platform']==p.SYSTEM and not x['historical']]
         if len(native)!=30:raise ValueError('本平台必须30工具')
+        delta_pairs=[]
+        if 'delta-upgrades.json' in index['companions']:
+            delta=p.loads((bundle/'delta-upgrades.json').read_bytes())
+            if delta.get('format')!=1 or not isinstance(delta.get('upgrades'),list):raise ValueError('差量索引无效')
+            seen=set()
+            for pair in delta['upgrades']:
+                key=(pair['tool'],pair['platform'])
+                if key in seen:raise ValueError('差量升级身份重复')
+                seen.add(key)
+                old=pair['previous']
+                if old['tool']!=pair['tool'] or old['platform']!=pair['platform'] or old['package'] not in index['companions']:
+                    raise ValueError('差量旧包未被可信索引覆盖')
+                p.read_package(bundle/old['package'],expected_tool=old['tool'],expected_version=old['version'],
+                               expected_platform=old['platform'],expected_hash=old['sha256'])
+                new=next(x for x in index['artifacts'] if not x['historical'] and x['package']==pair['current'])
+                if new['tool']!=pair['tool'] or new['platform']!=pair['platform']:raise ValueError('差量新包身份不符')
+                report['verified'].append(dict(package=old['package'],sha256=old['sha256'],kind='差量旧包',ok=True))
+                if pair['platform']==p.SYSTEM:delta_pairs.append((old,new))
         root=a.work/'install';p.initialize(root)
         (root/'用户文件.txt').write_text('原用户内容',encoding='utf-8')
         for entry in native:
@@ -83,11 +108,15 @@ def main():
             except ValueError:pass
             else:raise ValueError('错版本未拒绝')
             if before!=snapshot(root):raise ValueError('拒绝后安装发生变化')
+        representative=[]
         for tool in ('whichx','retryx','proctree'):
             old=next(x for x in index['artifacts'] if x['tool']==tool and x['platform']==p.SYSTEM and x['historical'])
-            new=next(x for x in native if x['tool']==tool)
+            representative.append((old,next(x for x in native if x['tool']==tool)))
+        for plan in upgrade_plan(a.work,representative,delta_pairs):
+            old,new=plan['old'],plan['new']
+            tool=new['tool']
             if old['artifactSha256']==new['artifactSha256'] or old['version']==new['version']:raise ValueError('不是真实跨版')
-            private=a.work/('upgrade-'+tool);p.initialize(private)
+            private=plan['private'];p.initialize(private)
             user=private/'用户文件.txt';user.write_text('升级保留',encoding='utf-8')
             p.install(bundle/old['package'],private,tool=tool,version=old['version'],package_hash=old['sha256']);identity(private,old)
             if os.name=='nt':
@@ -106,7 +135,7 @@ def main():
             p.install(bundle/new['package'],private,tool=tool,version=new['version'],package_hash=new['sha256']);identity(private,new)
             p.rollback(private,tool);identity(private,old)
             if user.read_text(encoding='utf-8')!='升级保留':raise ValueError('用户文件丢失')
-            report['upgrades'].append(dict(tool=tool,oldVersion=old['version'],newVersion=new['version'],
+            report['upgrades'].append(dict(tool=tool,group=plan['kind'],oldVersion=old['version'],newVersion=new['version'],
                     oldHash=old['artifactSha256'],newHash=new['artifactSha256'],failedInstallUnchanged=True,rollback=True,userFilePreserved=True,
                     windowsOldExeWriteDeleteLocked=os.name=='nt'));save()
         if marker.exists():raise ValueError('意外执行污染PATH中的命令')
@@ -127,7 +156,8 @@ def main():
             if negative['exitCode']==0:raise ValueError('无效系统依赖未失败')
             report['dependencyFailure']=dict(kind='显式私有LD_LIBRARY_PATH注入无效libstdc++，不移除系统文件；原安装不变',exitCode=negative['exitCode'])
         report.update(ok=True,currentPackages=60,historicalPackages=6,nativeTools=30,
-                      transactionalApplicability='30工具同一无产品分支安装器：每工具真实包安装/完整性、幂等与错版本拒绝；三栈代表真实跨版本，不宣称30工具各自跨版',pathPoisonNotExecuted=True)
+                      deltaUpgradeTools=[new['tool'] for old,new in delta_pairs],
+                      transactionalApplicability='30工具同一无产品分支安装器；三栈历史代表与差量每工具真实旧包升级回退分别列出，不宣称全部30工具各自跨版',pathPoisonNotExecuted=True)
         save()
     except Exception as error:
         report['error']=repr(error);save();raise
