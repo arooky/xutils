@@ -7210,7 +7210,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'ownx 0\.10\.1' }
+        -Validate { param($r) $r.StdOut -match 'ownx 0\.10\.2' }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)

@@ -1,6 +1,6 @@
-# ownx — 查询谁占用指定 TCP/UDP 端口、文件、已加载模块、某进程的 TCP/UDP 端点、某进程打开的文件和目录、文件映射区域，或某服务对应哪个进程
+# ownx — 只读查询本机资源的持有者与进程资源
 
-> 状态：v0.10.1 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第七个工具）· 版本目标：0.10.1 · 日期：2026-11-29
+> 状态：v0.10.2 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第七个工具）· 版本目标：0.10.2 · 日期：2026-11-30
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.1 已发布平坦式 `ownx <port>` 查 TCP LISTEN。v0.2 已发布 `ownx port` 别名与 `ownx file`。v0.3 已发布 `ownx dll`。v0.4 已发布 `ownx pid`。v0.5 已发布 `ownx service`。v0.6 把 `ownx udp <port>` 从 §10 升格为本版定稿：列出占用该 UDP 端口的进程（`pid` + `name` + `proto=udp`）。JSON `command=udp`。只查本机谁在听该 UDP 端口，不是扫描器。无人占用 → 退出码 **1**（`error.code` 写死 `no_holder`，**禁止**复用 `no_listener`）。非法 port → **3**。Windows：`GetExtendedUdpTable`（`UDP_TABLE_OWNER_PID`）。Linux：`/proc/net/udp` + `udp6` inode 反查。**禁止** UDP connect 探测（那是 portcheck `--udp`）。保持 `ownx <port>` / `ownx port` 仍只查 TCP LISTEN，与 v0.5 兼容。只读，不杀进程、不关句柄、不停服务。不做 explain / release / ESTABLISHED TCP / 杀进程 / Linux systemd / macOS 真实现。不改 pidofx / proctree / portcheck。
 > v0.6.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。只修复 Windows `ownx dll` 在单 PID 模块枚举超时后、后台线程稍后结束时进程 HANDLE 无人关闭的问题。调用 `process_loaded_module_bounded` 后句柄所有权交给 worker；worker 在枚举返回后、发布完成状态前恰好 `CloseHandle` 一次。调用方无论 Hit / Miss / Timeout 都不再关闭。永久阻塞的枚举继续持有有效 HANDLE，不提前关闭。每 PID 约 200ms 超时、跳过语义、退出码与输出不变（envelope `version` 升为 `0.6.1`）。
@@ -17,7 +17,7 @@ ownx 查询**谁在监听**用户指定的 TCP 端口、**谁占用**用户指�
 
 历史阶段判断（2026-11-08）：v0.9.0 在 v0.8.0 基线上增加 `ownx files <pid>`，只读列出该进程当前打开的文件和目录。这是「完整资源查询」里的一步，不是释放、不是杀进程。合入 master 并以本地附注标签 `ownx-v0.9.0` 标记后即完成本版；此处不代表重新验证远端 Release。只读查询与未来可能的释放操作须分别设计、分别授权，不能从长期愿景推导出杀进程、关句柄或启停服务的权限。
 
-当前版本为 v0.10.1：兼容补丁修复输出失败被误报成功，maps 能力保持 v0.10.0 契约。v0.10.0：在既有查询上新增 `maps <pid>`，完整命令、模型、错误与平台边界见 §11。下述 v0.9.0 分期记录保留为历史；本版不改变旧命令的定义。
+当前版本为 v0.10.2：兼容补丁整理帮助层次和有效查询示例，保留 v0.10.1 输出失败修复；maps 能力保持 v0.10.0 契约。v0.10.0：在既有查询上新增 `maps <pid>`，完整命令、模型、错误与平台边界见 §11。下述 v0.9.0 分期记录保留为历史；本版不改变旧命令的定义。
 
 当前版本边界：
 
@@ -61,7 +61,8 @@ ownx service <name> [options]
 | v0.8.0（已发布） | Linux `ownx service` | systemd service 单元的 MainPID 与 `/proc/<pid>/comm`。Windows SCM 不变。未检测到 systemd 或 macOS 仍为退出码 3。envelope `version` 为 `0.8.0` |
 | v0.9.0（已发布） | `files <pid>` | 列出该进程当前打开的文件和目录（路径 + `file`/`directory`）。Linux 另带 `fd`，Windows 另带十六进制 `handle`。不加过滤 flag。envelope `version` 为 `0.9.0` |
 | v0.10.0（已发布） | `maps <pid>` | 独立查询文件映射路径、虚拟地址区间与区域字节数；原文件句柄关闭后仍可见；完整契约见 §11，envelope `version` 为 `0.10.0` |
-| **v0.10.1（本版）** | 无新 flag | 成功查询、帮助和版本在标准输出或诊断流写入/刷新失败时退出 1；既有非零业务退出码不变 |
+| v0.10.1（已发布） | 无新 flag | 成功查询、帮助和版本在标准输出或诊断流写入/刷新失败时退出 1；既有非零业务退出码不变 |
+| **v0.10.2（本版）** | 帮助与有效查询示例 | 按资源/进程分组，详细契约就近到已有子命令，根帮助提供自建监听与当前进程成功示例；命令与结果契约不变 |
 | 后续候选（未批准） | explain / release、macOS 真实现 | 见 §10；其中 maps 已由 §11 升格交付 |
 
 v0.6 兼容：不加 `udp` 时，`ownx <port>` / `ownx port` / `ownx file` / `ownx dll` / `ownx pid` / `ownx service` 的人类轨、JSON `command`（端口仍为 `ownx`，file 为 `file`，dll 为 `dll`，pid 为 `pid`，service 为 `service`）、result schema 与退出码语义与 v0.5 一致（除当时 envelope `version` 升为 `0.6.0`）。保留 v0.1 / v0.2 / v0.3 / v0.4 / v0.5 测试。
@@ -84,7 +85,7 @@ v0.9.0 兼容：既有 `ownx <port>` / `port` / `udp` / `file` / `dll` / `pid` /
 | `-q, --quiet` | 只输出结果本身：TCP 端口 / UDP / file / dll / service 人类轨一行一个 PID；`pid` 查询一行一个端口号；`socket` 查询为 `proto<TAB>local`；`files` 与 `maps` 查询每区域/记录一行一个路径，`maps` 允许重复。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：TCP 端口与 UDP 查询人类轨每行 `pid<TAB>name<TAB>address`。`pid` 查询每行 `port<TAB>tcp<TAB>address`。`socket` 查询在默认行尾加 `family`（见 §2.11）。`files` 查询在默认行尾加 `fd` 或 `handle`（见 §2.12）。文件 / dll / service 查询无 bind 地址，`-v` 行仍为 `pid<TAB>name`。可叠加 `-vv`：stderr 追加 `listener_count=<n> platform=<...>`、`holder_count=<n> platform=<...>`（file / dll / udp）、`pid=<n> platform=<...>`（service）、`socket` 的 `pid=<n> platform=<...> socket_count=<n>`，或 `files` 的 `pid=<n> platform=<...> file_count=<n>`。stdout 结果轨不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀默认/`-v` 行的 `name`，`pid` / `socket` 查询的 `proto`，或 `files` 查询的 `kind`，无色时仍打印该字段，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `ownx 0.10.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `ownx 0.10.2` |
 
 `maps` 的 `-v/-vv` 仅向 stderr 追加诊断，quiet 优先；人类轨可为地址区间点缀颜色，且新路径文本安全转义。其余命令沿用上表口径。
 
@@ -1380,3 +1381,13 @@ Linux x64 按 Linux proc_pid_maps(5) 解析五个固定字段（地址、权限�
 本补丁不新增命令或字段。成功查询、人读/JSON、quiet/verbose、帮助与版本输出在 C++ 流写入、短写或刷新失败，或底层 C 标准流刷新失败时返回 **1**。标准输出失败只向 stderr 尝试一次诊断，不向 stdout 追加第二份 JSON；stderr 自身失败不递归诊断。既有非零业务退出码（如用法 2、输入 3、资源 4、权限 5）保留原值，不因输出失败覆盖。Linux 默认 SIGPIPE 行为保持，信号终止不强制映射为 1。
 
 原红例为 Windows Release 成功查询（Pidofx 自查询；Ownx 自建 loopback 监听端口）及帮助/版本的真实无读端管道仍退出 0；受控失败、短写、抛错与仅刷新失败流同样复现。回归测试覆盖健康流、成功输出失败以及非零业务码保留；平台验收与证据见 本批记录。
+
+## 帮助与有效查询示例补丁 0.10.2
+
+根描述聚焦「资源持有者与进程资源」。命令表按「按资源查持有者」（port/udp/file/dll/service）与「按进程查资源」（pid/socket/files/maps）分组；平坦式 `ownx <port>` 原样保留。根 footer 仅保留用法导航、真实成功示例和精简退出码；输出列、错误 code、平台细节分别放到已有子命令的 `--help` 与本参考对应章节。全部旧命令、flag、schema 和退出码不变，envelope/version 统一为 0.10.2，0.10.1 流失败修复保持。
+
+根帮助 PowerShell 示例先创建本进程的临时 loopback TCP 监听（系统分配空闲端口），执行 `ownx $listener.LocalEndpoint.Port` 和 `ownx --json pid $PID`，最后在 finally 释放自身监听；两条查询必须退出 0 并命中自建监听。`$PID` 是 PowerShell 当前进程变量，不可照搬到 POSIX。POSIX 示例 `ownx maps $$`、`ownx --json maps $$` 查询当前 shell 映像映射；`$$` 是 POSIX shell 当前进程 PID，不可照搬到 PowerShell。maps 两轨均有真进程成功测试。
+
+`file/files` 帮助明确路径与 PID 的区别，并提供创建临时文件、保持打开、查询、关闭后删除的 PowerShell/POSIX 示例；只清理示例自行创建的资源。测试必须创建受控文件进程并验证目标路径及 PID，不能用不存在资源或 PID 0 冒充成功示例。已有不存在资源/PID 0 负例测试保留，但不再作为根帮助主示例。服务示例是有前提的查询（需已运行且可读的服务）；不自动启停服务。
+
+验收为 Windows/Linux 真实显式 Release 全 CTest、指定本次 BinariesRoot 的 Ownx smoke、新帮助示例及 0.10.1 输出失败回归；保留已有 skip 与所有失败证据。源码版本、fallback、测试、README/smoke 本工具片段同步，独立父复核后才本地集成与附注标签；不 push。详细证据见本批记录 `20261130-ownx-help`。

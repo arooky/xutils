@@ -620,28 +620,64 @@ std::string find_stopped_service() {
 
 }  // namespace
 
-TEST_CASE("--help 含十六条示例与退出码表") {
+TEST_CASE("根帮助按资源和进程分层，详细契约只在对应子命令") {
     const auto r = run_ownx({"--help"});
     REQUIRE(r.exit_code == 0);
-    const std::string out = strip_cr(r.out);
-    CHECK(out.find(std::string(ownx::cli::kExampleIdle)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleJson)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExamplePort)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleFile)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleDll)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleDllJson)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExamplePid)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExamplePidJson)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleService)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleServiceJson)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleUdp)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleUdpJson)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleSocket)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleSocketJson)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleFiles)) != std::string::npos);
-    CHECK(out.find(std::string(ownx::cli::kExampleFilesJson)) != std::string::npos);
+    REQUIRE(r.err.empty());
+    const auto out = strip_cr(r.out);
+    CHECK(out.find("按资源查持有者") != std::string::npos);
+    CHECK(out.find("按进程查资源") != std::string::npos);
+    CHECK(out.find("  $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)\n") != std::string::npos);
+    CHECK(out.find("    ownx $listener.LocalEndpoint.Port\n") != std::string::npos);
+    CHECK(out.find("ownx --json pid $PID") != std::string::npos);
+    CHECK(out.find("ownx maps $$") != std::string::npos);
+    CHECK(out.find("ownx --json maps $$") != std::string::npos);
+    CHECK(out.find("PowerShell") != std::string::npos);
+    CHECK(out.find("POSIX shell") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
-    CHECK(out.find("portcheck") != std::string::npos);
+    CHECK(out.find("__ownx_no_such") == std::string::npos);
+    CHECK(out.find("ownx pid 0") == std::string::npos);
+    CHECK(out.find("RSS") == std::string::npos);
+    CHECK(out.find("no_mapping") == std::string::npos);
+    CHECK(out.find("mapped_bytes") == std::string::npos);
+    CHECK(std::count(out.begin(), out.end(), '\n') < 65);
+    for (const auto* command : {"port", "udp", "file", "dll", "pid", "socket", "files", "maps", "service"}) {
+        const auto child = run_ownx({command, "--help"});
+        REQUIRE(child.exit_code == 0);
+        CHECK(child.err.empty());
+        CHECK(child.out.find("示例") != std::string::npos);
+        // 根的临时监听设置不再复制到每个子命令。
+        CHECK(child.out.find("$listener =") == std::string::npos);
+    }
+    const auto files = run_ownx({"files", "--help"});
+    CHECK(files.out.find("files <pid>") != std::string::npos);
+    CHECK(files.out.find("file <path>") != std::string::npos);
+    CHECK(files.out.find("exec 9<>") != std::string::npos);
+    CHECK(run_ownx({"udp", "--help"}).out.find("portcheck --udp") != std::string::npos);
+}
+
+TEST_CASE("根帮助临时监听示例展开后两条查询成功并命中自建资源") {
+    auto listener = bind_loopback();
+    REQUIRE(listener.ok);
+    const auto port = std::to_string(listener.port);
+    const auto self = std::to_string(current_pid());
+    // 对应 PowerShell 的 $listener.LocalEndpoint.Port 与 $PID。
+    const auto human = run_ownx({port});
+    const auto json = run_ownx({"--json", "pid", self});
+    close_loopback(listener);
+    REQUIRE(human.exit_code == 0);
+    CHECK(human.err.empty());
+    CHECK(human.out.find(self + "\t") != std::string::npos);
+    REQUIRE(json.exit_code == 0);
+    CHECK(json.err.empty());
+    const auto body = nlohmann::json::parse(json.out);
+    CHECK(body["command"] == "pid");
+    CHECK(body["result"]["pid"] == current_pid());
+    bool found = false;
+    for (const auto& item : body["result"]["listeners"]) {
+        if (item["port"] == listener.port) found = true;
+    }
+    CHECK(found);
 }
 
 TEST_CASE("示例 1：ownx 1") {
@@ -1508,6 +1544,51 @@ TEST_CASE("打开临时文件后找到占用者退出 0") {
         }
     }
     CHECK(found);
+}
+
+TEST_CASE("file与files帮助的自建文件示例两轨均命中本进程") {
+    const auto path = std::filesystem::temp_directory_path() /
+        ("ownx-help-" + std::to_string(current_pid()) + ".tmp");
+#ifdef _WIN32
+    HANDLE handle = CreateFileW(path.wstring().c_str(), GENERIC_READ | GENERIC_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    REQUIRE(handle != INVALID_HANDLE_VALUE);
+#else
+    const int handle = ::open(path.string().c_str(), O_RDWR | O_CREAT | O_TRUNC, 0600);
+    REQUIRE(handle >= 0);
+#endif
+    // 展开 PowerShell $path/$PID 与 POSIX "$path"/$$，打开的文件属于本测试进程。
+    const auto file_human = run_ownx({"file", path.string()});
+    const auto file_json = run_ownx({"--json", "file", path.string()});
+    const auto files_human = run_ownx({"files", std::to_string(current_pid())});
+    const auto files_json = run_ownx({"--json", "files", std::to_string(current_pid())});
+#ifdef _WIN32
+    CloseHandle(handle);
+#else
+    ::close(handle);
+#endif
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+    for (const auto* result : {&file_human, &file_json, &files_human, &files_json}) {
+        REQUIRE(result->exit_code == 0);
+        CHECK(result->err.empty());
+        CHECK_FALSE(result->out.empty());
+    }
+    CHECK(file_human.out.find(std::to_string(current_pid()) + "\t") != std::string::npos);
+    const auto holder = nlohmann::json::parse(file_json.out);
+    bool has_holder = false;
+    for (const auto& row : holder["result"]["holders"]) {
+        if (row["pid"] == current_pid()) has_holder = true;
+    }
+    CHECK(has_holder);
+    CHECK(files_human.out.find(path.filename().string()) != std::string::npos);
+    const auto files = nlohmann::json::parse(files_json.out);
+    CHECK(files["result"]["pid"] == current_pid());
+    bool has_file = false;
+    for (const auto& row : files["result"]["files"]) {
+        if (std::string(row["path"]).find(path.filename().string()) != std::string::npos) has_file = true;
+    }
+    CHECK(has_file);
 }
 
 TEST_CASE("示例 5：ownx dll 无人加载") {
@@ -2792,7 +2873,7 @@ TEST_CASE("maps 参数错误在访问进程前发现且 command 保持 maps") {
     // 非法输入先验证；帮助中的动态 PID 示例在下方用自建进程展开。
     CHECK(maps_run({"maps", "0"}).exit_code == 3);
     CHECK(maps_run({"--json", "maps", "0"}).exit_code == 3);
-    for (const auto args : {std::vector<std::string>{"--help"}, std::vector<std::string>{"maps", "--help"}}) {
+    for (const auto args : {std::vector<std::string>{"maps", "--help"}}) {
         const auto help = maps_run(args);
         REQUIRE(help.exit_code == 0);
         CHECK(help.out.find("ownx maps $PID") != std::string::npos);

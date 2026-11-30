@@ -12,6 +12,7 @@
 
 #include <cstdio>
 #include <iostream>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -100,6 +101,11 @@ static int run_impl(int argc, char** argv) {
 
     CLI::App app{std::string(kHelpDescription)};
     app.name("ownx");
+    // 示例包含 shell 代码；保留换行、缩进和引号，避免 CLI11 段落重排改变可执行文本。
+    auto formatter = std::make_shared<CLI::Formatter>();
+    formatter->enable_footer_formatting(false);
+    app.formatter(formatter);
+    app.footer(std::string(kHelpFooter));
     app.require_subcommand(0, 1);
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "帮助");
@@ -107,10 +113,12 @@ static int run_impl(int argc, char** argv) {
     app.add_flag("--json", opts.json, "机器轨 JSON 输出");
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
-    app.add_flag("-v,--verbose", opts.verbose, "详细模式：附 bind 地址（可叠加 -vv）");
+    app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv；字段见子命令帮助）");
     app.add_option("port", opts.port_text, "TCP 端口（1–65535）");
 
     auto* port_cmd = app.add_subcommand("port", "查询谁在监听指定 TCP 端口（ownx <port> 的别名）");
+    port_cmd->group("按资源查持有者");
+    port_cmd->footer(std::string(kPortHelp));
     port_cmd->add_option("port", opts.port_text, "TCP 端口（1–65535）")->required();
     port_cmd->callback([&]() {
         opts.mode = QueryMode::Port;
@@ -118,6 +126,8 @@ static int run_impl(int argc, char** argv) {
     });
 
     auto* udp_cmd = app.add_subcommand("udp", "查询谁占用指定 UDP 端口");
+    udp_cmd->group("按资源查持有者");
+    udp_cmd->footer(std::string(kUdpHelp));
     udp_cmd->add_option("port", opts.port_text, "UDP 端口（1–65535）")->required();
     udp_cmd->callback([&]() {
         opts.mode = QueryMode::Udp;
@@ -125,6 +135,8 @@ static int run_impl(int argc, char** argv) {
     });
 
     auto* file_cmd = app.add_subcommand("file", "查询谁占用指定文件");
+    file_cmd->group("按资源查持有者");
+    file_cmd->footer(std::string(kFileHelp));
     file_cmd->add_option("path", opts.path_text, "文件路径")->required();
     file_cmd->callback([&]() {
         opts.mode = QueryMode::File;
@@ -132,6 +144,8 @@ static int run_impl(int argc, char** argv) {
     });
 
     auto* dll_cmd = app.add_subcommand("dll", "查询哪些进程加载了指定模块");
+    dll_cmd->group("按资源查持有者");
+    dll_cmd->footer(std::string(kDllHelp));
     dll_cmd->add_option("name", opts.module_text, "模块文件名")->required();
     dll_cmd->callback([&]() {
         opts.mode = QueryMode::Dll;
@@ -139,6 +153,8 @@ static int run_impl(int argc, char** argv) {
     });
 
     auto* pid_cmd = app.add_subcommand("pid", "查询指定进程正在 LISTEN 的 TCP 端口");
+    pid_cmd->group("按进程查资源");
+    pid_cmd->footer(std::string(kPidHelp));
     pid_cmd->add_option("pid", opts.pid_text, "进程 PID")->required();
     pid_cmd->callback([&]() {
         opts.mode = QueryMode::Pid;
@@ -146,6 +162,8 @@ static int run_impl(int argc, char** argv) {
     });
 
     auto* socket_cmd = app.add_subcommand("socket", "查询指定进程的 TCP/UDP 端点与 TCP 状态");
+    socket_cmd->group("按进程查资源");
+    socket_cmd->footer(std::string(kSocketHelp));
     socket_cmd->add_option("pid", opts.pid_text, "进程 PID")->required();
     socket_cmd->callback([&]() {
         opts.mode = QueryMode::Socket;
@@ -153,6 +171,8 @@ static int run_impl(int argc, char** argv) {
     });
 
     auto* files_cmd = app.add_subcommand("files", "查询指定进程当前打开的文件和目录");
+    files_cmd->group("按进程查资源");
+    files_cmd->footer(std::string(kFilesHelp));
     files_cmd->add_option("pid", opts.pid_text, "进程 PID")->required();
     files_cmd->callback([&]() {
         opts.mode = QueryMode::Files;
@@ -160,6 +180,8 @@ static int run_impl(int argc, char** argv) {
     });
 
     auto* maps_cmd = app.add_subcommand("maps", "查询指定进程的文件映射、虚拟地址区间和区域字节数");
+    maps_cmd->group("按进程查资源");
+    maps_cmd->footer(std::string(kMapsHelp));
     maps_cmd->add_option("pid", opts.pid_text, "进程 PID")->required();
     maps_cmd->callback([&]() {
         opts.mode = QueryMode::Maps;
@@ -167,6 +189,8 @@ static int run_impl(int argc, char** argv) {
     });
 
     auto* service_cmd = app.add_subcommand("service", "查询指定服务对应的进程");
+    service_cmd->group("按资源查持有者");
+    service_cmd->footer(std::string(kServiceHelp));
     service_cmd->add_option("name", opts.service_text, "服务名")->required();
     service_cmd->callback([&]() {
         opts.mode = QueryMode::Service;
@@ -181,10 +205,10 @@ static int run_impl(int argc, char** argv) {
         }
         app.parse(static_cast<int>(argv_ptr.size()), argv_ptr.data());
     } catch (const CLI::CallForHelp&) {
-        std::cout << app.help() << kHelpFooter;
+        std::cout << app.help();
         return core::kExitOk;
     } catch (const CLI::CallForAllHelp&) {
-        std::cout << app.help() << kHelpFooter;
+        std::cout << app.help();
         return core::kExitOk;
     } catch (const CLI::CallForVersion&) {
         std::cout << "ownx " << ownx::kToolVersion << '\n';
