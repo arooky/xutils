@@ -1,7 +1,15 @@
 # logx — 文本与 JSONL 日志事件抽取器
 
-> 状态：v0.11.2 输出失败契约补丁 · 技术栈：Go · 版本目标：0.11.2
+> 状态：v0.11.3 帮助分层补丁 · 技术栈：Go · 版本目标：0.11.3
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.11.3 帮助分层与代表任务
+
+根帮助先给出一句话定位与路径/stdin 用法，再按「筛选已有日志」「跟随追加日志」展示代表任务；完整选项按输入、筛选与上下文、跟随、输出与通用分组。未指定 `-f` 时读完退出；默认文本输入、人类轨输出、无过滤、无上下文。保留每个选项及解析器默认值，不新增子命令、flag、格式或业务能力。根帮助用「一个 JSON 对象」「每条事件一行 JSON 对象」说明输出，字段契约仍见本文 §4。
+
+帮助示例采用仓库生成夹具，按任务分组；既有十四条示例均保留行为断言。时间过滤测试注入固定时刻和受控输入；跟随代表任务在临时普通文件真正追加日志，断言初始和追加事件及 JSONL 结构。帮助显示 stdin 必须单独 `-`、JSONL 输入须显式选择、目录不跟随子目录链接且跟随时不发现新文件，以及静态内存/临时磁盘与 follow 的真实资源边界。退出码保留完整数字清单与简短含义，详细触发条件仍由本文退出码表承载。
+
+兼容范围：事件解析、过滤、排序、F05 有界静态扫描、JSON 字段与 follow 时序不变，版本字段更新为 `0.11.3`。保留并加强 v0.11.2 输出失败测试：stdin 持续打开、未指定任何业务超时，首个写入错误仍及时取消；测试看门狗仅防挂死，不参与产品退出。双平台完整 Go module test/vet、原生优化产物及指定 BinariesRoot smoke 必需通过；macOS 本轮未实跑。
 
 ## v0.11.2 输出失败契约修复
 
@@ -131,7 +139,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `-v, --verbose` | 向 **stderr** 输出 `paths` / `scanned` / `matched` 摘要；`-vv` 追加过滤条件。未传 `--contains` / `--regex` 时该行仍只有 level/since/until；传入后依次追加 `contains=` / `regex=`。已指定上下文方向时再追加 `before_context=` / `after_context=`（含显式 0）；未指定不追加。`-f` 时摘要在跟随**结束**后写一次（计入追加行）；`--json` 仍隐含 quiet |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5；本版 14 条） |
-| `-V, --version` | 版本，输出 `logx 0.11.0` |
+| `-V, --version` | 版本，输出 `logx 0.11.3` |
 
 **不提供 `--dry-run`**：logx 只读，不修改系统状态；`--dry-run` 无意义、不实现。
 
@@ -333,11 +341,11 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 
 ### 2.4 stdin
 
-`-` 表示 stdin。无 `-f`：把 stdin **整份**当作一份日志。有 `-f`：按行跟随直到流 EOF（自然结束，不必再写 `--idle-timeout`，但写了也不报错：EOF 先到则 0）。规则：要么全是普通路径，要么单独一个 `-`。本版 **不做**逐行路径批处理。从 stdin 读路径列表见 §6。`--exclude` 对 stdin 无效果（根自身不参与）。
+`-` 表示 stdin。无 `-f`：把 stdin 作为一份独立日志扫描，读到 EOF 后输出结果并结束。有 `-f`：按行跟随直到流 EOF（自然结束，不必再写 `--idle-timeout`，但写了也不报错：EOF 先到则 0）。规则：要么全是普通路径，要么单独一个 `-`。本版 **不做**逐行路径批处理。从 stdin 读路径列表见 §6。`--exclude` 对 stdin 无效果（根自身不参与）。
 
 ### 2.5 示例即契约（`--help` 内嵌，每条都有对应测试）
 
-夹具由 `samples/generate.ps1` 幂等生成。契约是命令行、字段形状与退出码。
+夹具由 `samples/generate.ps1` 幂等生成。契约是命令行、字段形状与退出码。以下示例保留稳定编号，根帮助按任务重新排列；跟随示例使用空闲时限以便自动结束，实际使用可持续跟随。
 
 示例 1 — 人类轨时间线：
 
@@ -367,11 +375,11 @@ logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log
 
 ```bash
 logx --since 10m --json samples/fixtures/logx/recent.log
-# → stdout: 单个 JSON envelope；只保留冻结 now 往回 10 分钟内（含）的事件
+# → stdout: 单个 JSON 对象；保留不早于程序启动前 10 分钟的事件（含边界）
 # → 退出码: 0
 ```
 
-示例 5 — 跟随文件并在空闲后结束（可结束，禁止无限 follow）：
+示例 5 — 跟随文件并在空闲后结束：
 
 ```bash
 logx -f --idle-timeout 500ms samples/fixtures/logx/app.log
@@ -427,7 +435,7 @@ logx -C 1 --contains "connection refused" --json samples/fixtures/logx/app.log
 # → 退出码: 0
 ```
 
-示例 12 — 跟随时命中前后各 1 条事件（流式上下文；必须带 `--idle-timeout`，禁止无限 follow）：
+示例 12 — 跟随时命中前后各 1 条事件（流式上下文）：
 
 ```bash
 logx -f -C 1 --contains "connection refused" --idle-timeout 500ms samples/fixtures/logx/app.log
@@ -465,7 +473,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.11.0",
+  "version": "0.11.3",
   "command": "logx",
   "ok": true,
   "result": {
@@ -505,7 +513,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.11.0",
+  "version": "0.11.3",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -521,7 +529,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.11.0",
+  "version": "0.11.3",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -535,7 +543,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f` JSONL 成功行（compact，一行一个对象；`events` 仅含本条新匹配事件；`scanned` / `matched` 为发出该行时的累计值）：
 
 ```json
-{"tool":"logx","version":"0.11.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
+{"tool":"logx","version":"0.11.3","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
 ```
 
 传入 `--contains` 时同一 envelope 在 `until` 与 `exclude` 之间多一个字符串字段（未传则整字段省略，不写 `null`）。无 `-f` 时仍是 pretty-print，例如 `result` 中：
@@ -574,8 +582,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f -C 1` 的 JSONL（每行 compact；示意 app.log 初始阶段的前两行，`matched` 为发出该行时已输出的直接命中数，前文行先于命中，故第 1 行为 0）：
 
 ```json
-{"tool":"logx","version":"0.11.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":0,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":2,"timestamp":"2026-07-27T17:25:00+08:00","level":"debug","message":"connecting to db","raw":"2026-07-27T17:25:00+08:00 DEBUG connecting to db","role":"context"}]},"error":null}
-{"tool":"logx","version":"0.11.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":1,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":3,"timestamp":"2026-07-27T17:30:15.291+08:00","level":"error","message":"connection refused","raw":"2026-07-27T17:30:15.291+08:00 [ERROR] connection refused","role":"match"}]},"error":null}
+{"tool":"logx","version":"0.11.3","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":0,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":2,"timestamp":"2026-07-27T17:25:00+08:00","level":"debug","message":"connecting to db","raw":"2026-07-27T17:25:00+08:00 DEBUG connecting to db","role":"context"}]},"error":null}
+{"tool":"logx","version":"0.11.3","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":1,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":3,"timestamp":"2026-07-27T17:30:15.291+08:00","level":"error","message":"connection refused","raw":"2026-07-27T17:30:15.291+08:00 [ERROR] connection refused","role":"match"}]},"error":null}
 ```
 
 ### 4.2 result schema
@@ -709,8 +717,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 | `win-x64` | `logx.exe` |
 | `linux-x64` / `osx-arm64` | `logx` |
 
-- 版本 `0.11.0`，拟用独立附注标签 `logx-v0.11.0`（不覆盖 `logx-v0.9.0` 及更早标签）。
-- `-V/--version` 输出 `logx 0.11.0`。
+- 版本 `0.11.3`，拟用独立附注标签 `logx-v0.11.3`（不覆盖 `logx-v0.9.0` 及更早标签）。
+- `-V/--version` 输出 `logx 0.11.3`。
 - 项目位置：`xutils-go/cmd/logx/` + `xutils-go/internal/logx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

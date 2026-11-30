@@ -70,8 +70,12 @@ func TestOutputFailureStopsFileFollow(t *testing.T) {
 			}
 			now := time.Date(2026, 11, 3, 8, 0, 0, 0, time.UTC)
 			sleeps := 0
-			ctl := core.FollowCtl{Now: func() time.Time { return now }, Sleep: func(d time.Duration) { sleeps++; now = now.Add(d) }, Poll: time.Second}
-			args := []string{"-f", "--timeout", "2s", path}
+			stop := make(chan struct{})
+			// 仅防缺陷挂死的测试看门狗；成功路径必须在第一次 Sleep 前自行返回。
+			timer := time.AfterFunc(time.Second, func() { close(stop) })
+			defer timer.Stop()
+			ctl := core.FollowCtl{Now: func() time.Time { return now }, Sleep: func(d time.Duration) { sleeps++; now = now.Add(d) }, Poll: time.Second, Stop: stop}
+			args := []string{"-f", path}
 			if jsonMode {
 				args = append([]string{"--json"}, args...)
 			}
@@ -98,7 +102,7 @@ func fmtMode(jsonMode bool) string {
 func TestOutputFailureStopsOpenStdin(t *testing.T) {
 	for _, flags := range [][]string{{"--input-format", "jsonl"}, {"--input-format", "jsonl", "--json"}} {
 		reader, writer := io.Pipe()
-		args := append([]string{"-f", "--timeout", "200ms", "-"}, flags...)
+		args := append([]string{"-f", "-"}, flags...)
 		w := &outputFailureWriter{}
 		var stderr bytes.Buffer
 		done := make(chan int, 1)

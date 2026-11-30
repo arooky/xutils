@@ -1,77 +1,79 @@
 package cli
 
-// 帮助文本：一句话定位 + USAGE + 示例即契约 + 退出码表（conventions §1.3 / 设计文档 §2.5、§3）。
-
-const helpHeader = `logx — 文本与 JSONL 日志抽事件与时间线
-
-读一份或多份文本日志（普通文件或目录），抽出带时间戳与级别的事件，可按最低级别、时间窗（绝对时刻或相对现在的 duration）、已提取 message 的字面量子串或 Go 正则过滤并打一条时间线。
-可用 -A/-B/-C 在直接命中前后按事件（不是物理行）补上下文；静态扫描与 -f 跟随都可用，跟随时每个文件各自维护窗口。目录递归普通文件，不跟随目录链接。多文件按时间戳合并。可选 -f/--follow 先输出当前已匹配事件再跟随增长（目录只跟随本次扫描到的文件）。--json 与 -f 同用时每条新输出事件一行完整 envelope（JSONL）。不是 ELK；不做 Event Log ingest、SQL/Nginx 专用解析或 AI explain。与 linex 分界：linex 数行，logx 抽事件。
+// 帮助先展示用户任务，再列完整选项和边界；选项默认值从实际解析器生成。
+const helpHeader = `logx — 筛选、合并和跟随文本或 JSONL 日志事件
 
 用法：
-  logx [选项] <file>...
+  logx [选项] <path>...
+  logx [选项] -
+
+默认读完退出，按文本解析并输出人类可读时间线；无过滤、无上下文。
+path 可为普通文件或目录；目录递归普通文件，不进入子目录链接。
+单独的 - 从 stdin 读取，不能与路径混用。所有输入须为 UTF-8。
 
 `
 
-const helpExamples = `示例：
-  # 人类轨时间线
+const helpExamples = `示例：筛选已有日志
+  # 查看时间线；多文件时按时间戳合并，并标明来源
   logx samples/fixtures/logx/app.log
-  #   每行 timestamp<TAB>level<TAB>message                               退出码 0
-
-  # 按最低级别过滤并输出 JSON
-  logx --level error --json samples/fixtures/logx/app.log
-  #   {"tool":"logx","version":"0.11.2","command":"logx","ok":true,...}
-
-  # 多文件按时间戳合并
   logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log
-  #   events 按时间戳交错，每条 events[].path 标明来源                    退出码 0
 
-  # 相对时间窗（最近 10 分钟）
+  # 选出 error 及以上级别；或从 10 分钟前起筛选
+  logx --level error --json samples/fixtures/logx/app.log
   logx --since 10m --json samples/fixtures/logx/recent.log
-  #   只保留冻结 now 往回 10 分钟内的事件                               退出码 0
 
-  # 跟随文件，EOF 后空闲结束（禁止无限 follow）
-  logx -f --idle-timeout 500ms samples/fixtures/logx/app.log
-  #   先打出当前已匹配事件，空闲 500ms 后结束                             退出码 0
-
-  # --json -f：JSONL，每条匹配事件一行完整 envelope（禁止无限 follow）
-  logx --json -f --idle-timeout 500ms samples/fixtures/logx/app.log
-  #   每条新匹配事件一行 envelope；空闲结束不另写汇总                     退出码 0
-
-  # 目录递归普通文件
-  logx --json samples/fixtures/logx
-  #   递归目录下普通文件；events[].path 为实际文件；paths 仍是目录        退出码 0
-
-  # 目录递归并排除
-  logx --exclude worker.log --json samples/fixtures/logx
-  #   exclude 回显；不含 worker.log 中的事件                             退出码 0
-
-  # 按已提取 message 的字面量子串过滤
+  # 按消息筛选，或在命中前后各带 1 条事件
   logx --contains "connection refused" --json samples/fixtures/logx/app.log
-  #   result.contains 为该字面量；只保留 message 含该子串的事件           退出码 0
-
-  # 按已提取 message 的 Go 正则（RE2）过滤；搜索匹配，可用 (?i)
   logx --regex "^connection (refused|reset)" --json samples/fixtures/logx/app.log
-  #   result.regex 为原始模式；只保留 message 匹配该正则的事件            退出码 0
-
-  # 静态扫描：命中前后各 1 条事件（按事件计）
   logx -C 1 --contains "connection refused" --json samples/fixtures/logx/app.log
-  #   before_context/after_context 为 1；matched 只计直接命中；events 含上下文且带 role  退出码 0
 
-  # 跟随时带上下文：每条命中前后各 1 条事件（禁止无限 follow）
-  logx -f -C 1 --contains "connection refused" --idle-timeout 500ms samples/fixtures/logx/app.log
-  #   每行 role<TAB>timestamp<TAB>level<TAB>message；追加的命中同样带前后文      退出码 0
+  # 扫描目录；可排除路径（--exclude 可重复）
+  logx --json samples/fixtures/logx
+  logx --exclude worker.log --json samples/fixtures/logx
 
-  # 标准字段筛选，以及自定义消息字段
+  # JSONL 输入须显式选择；可映射顶层字段
   logx --input-format jsonl --level warn --json samples/fixtures/logx-jsonl/app.jsonl
   logx --input-format jsonl --message-field body -q samples/fixtures/logx-jsonl/custom.jsonl
 
-退出码：
-  0 成功抽出时间线（含 0 条命中、空目录；-f 因 EOF / --idle-timeout / 信号结束）
-  1 读文件/stdin 的其他 I/O 错误
-  2 用法错误（未知 flag、缺参数、- 与路径混用、多个 -、--idle-timeout/--timeout 未配 -f、--exclude/--contains/--regex/-A/-B/-C 缺值）
-  3 输入无效（空路径、非普通文件、非法 UTF-8、含 NUL、非法 --level/--since/--until/--idle-timeout/--timeout/--exclude、显式空 --contains/--regex、非法 --regex 表达式、上下文取值非法、输入格式或映射取值非法、JSONL 记录无效）
-  4 路径不存在
-  5 权限不足
-  124 -f --timeout 总墙钟到期
+示例：跟随追加日志
+  # 先输出已有事件，再输出新追加事件；空闲 500ms 后成功结束
+  logx -f --idle-timeout 500ms samples/fixtures/logx/app.log
+  logx --json -f --idle-timeout 500ms samples/fixtures/logx/app.log
+
+  # 追加的命中也带前后文；窗口按文件独立维护
+  logx -f -C 1 --contains "connection refused" --idle-timeout 500ms samples/fixtures/logx/app.log
 
 `
+
+const helpDetails = `输入与输出：
+  --input-format 默认 text，jsonl 每个非空行须为一个对象；与 --json 输出独立。
+  JSONL 默认字段为 time / level / msg；映射只接受顶层字面键。
+  时间窗包含上下界；相对时间从启动时刻计算，跟随期间不滚动。
+  --contains / --regex 只匹配提取后的消息；多个筛选条件同时满足才命中。
+  -A/-B/-C 按事件补上下文，不按物理行；0 命中仍成功。
+  --json：静态输出一个 JSON 对象；-f 时每条输出事件一行 JSON 对象（JSONL），
+  成功结束不加汇总行，失败追加错误对象。-q 每行只输出消息，--json 优先。
+  结果写 stdout，诊断写 stderr；人类轨默认每行时间戳、级别、消息，以 TAB 分隔。
+
+跟随与资源边界：
+  -f 默认持续等待；stdin 在 EOF 结束，文件可按信号或显式超时结束。
+  --idle-timeout 空闲结束为成功；--timeout 总时限到期为 124，两者仅用于 -f。
+  跟随目录只监视首次扫描到的文件，不发现新文件；轮转或截断重置上下文。
+  静态扫描需最大记录、前上下文窗口和选中事件工作集；结果较多时写入私有临时磁盘。
+  多文件还需文件列表与归并索引/缓冲。临时磁盘不可用返回 1；不限制文件或记录长度。
+  -f 的初始快照和累计结果可能随事件量增长，不保证固定内存。
+
+退出码：
+  0 成功（含无命中）  1 I/O 失败  2 用法错误  3 输入无效
+  4 路径不存在  5 权限不足  124 跟随总时限到期
+`
+
+var helpOptionGroups = []struct {
+	title string
+	names []string
+}{
+	{"输入选项", []string{"input-format", "time-field", "level-field", "message-field", "exclude"}},
+	{"筛选与上下文选项", []string{"level", "since", "until", "contains", "regex", "after-context", "before-context", "context"}},
+	{"跟随选项", []string{"follow", "idle-timeout", "timeout"}},
+	{"输出与通用选项", []string{"json", "quiet", "verbose", "no-color", "help", "version"}},
+}

@@ -264,7 +264,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.StringVar(&opts.Input.TimeField, "time-field", "time", "JSONL 时间字段的顶层字面键")
 	fs.StringVar(&opts.Input.LevelField, "level-field", "level", "JSONL 级别字段的顶层字面键")
 	fs.StringVar(&opts.Input.MessageField, "message-field", "msg", "JSONL 消息字段的顶层字面键")
-	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（无 -f 为单个 envelope；与 -f 同用为 JSONL）")
+	fs.BoolVar(&opts.JSON, "json", false, "输出 JSON（静态一个对象；-f 时每条事件一行对象）")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一条 message）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
@@ -345,9 +345,16 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 func printHelp(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprint(w, helpHeader)
-	fmt.Fprint(w, "选项：\n")
-	fmt.Fprint(w, fs.FlagUsages())
-	fmt.Fprint(w, "\n"+helpExamples)
+	fmt.Fprint(w, helpExamples)
+	for _, group := range helpOptionGroups {
+		flags := pflag.NewFlagSet(group.title, pflag.ContinueOnError)
+		flags.SortFlags = false
+		for _, name := range group.names {
+			flags.AddFlag(fs.Lookup(name))
+		}
+		fmt.Fprintf(w, "%s：\n%s\n", group.title, flags.FlagUsages())
+	}
+	fmt.Fprint(w, helpDetails)
 }
 
 func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error, code int) int {
