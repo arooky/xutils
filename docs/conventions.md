@@ -92,23 +92,25 @@
 组织原则：**产品独立、代码暂时并置、规范提前统一、实现延迟复用**。每个工具生成独立可执行文件（pathx.exe、whichx.exe …），不做统一 xutils 总命令。
 
 ```
-xutils-dotnet/           # C# 项目（XUtils.sln + Directory.Build.props）
+xutils-dotnet/           # C# 工具线（XUtils.slnx + Directory.Build.props）
 ├─ src/<Tool>/           #   如 src/Pathx、src/Whichx、src/Timex、src/Retryx、src/Waitx
-├─ shared/XUtils.Cli/    #   公共库，第三个工具完成后才提取（见下）
+├─ shared/XUtils.Cli/    #   已提取 StandardStreams；其他组件仍按下述条件评估
 └─ tests/<Tool>.Tests/
 xutils-cpp/              # C++ 项目（CMake + vcpkg）
 ├─ apps/<tool>/          #   如 apps/headx、apps/encx、apps/hashx、apps/proctree
-├─ libs/
+├─ libs/                #   预留公共库位置，当前未提取共享实现
 └─ tests/
 xutils-go/               # Go 项目（单 module）
 ├─ cmd/<tool>/           #   如 cmd/sizex、cmd/portcheck、cmd/dnsx
-└─ internal/cliout/
+└─ internal/            #   多数工具在 <tool>/{cli,core,output}
+                        #   sizex 沿用 cli/core/output；共享写出边界在 cliio/
 docs/tools/<tool>.md     # 设计文档：命令面、退出码、JSON schema、示例
 ```
 
 - 每个工具独立拥有：命令名、帮助文档、版本号、测试、发布包；同仓库内用**独立版本标签**（`pathx-v0.2.0`、`whichx-v0.1.0`），避免被共同版本号绑死
 - 先统一“规则”（本契约），不提前统一“代码”：不建统一扫描器/节点模型/命令生命周期/插件系统/DI 容器
-- 提取公共库的时机：**当三个工具出现相同代码，且这些代码会因同一个原因一起变化时**；C# 线提取物仅限 `XUtils.Cli`（ExitCodes / ConsoleMode / JsonOutput / DurationParser / CancellationHandler / DiagnosticWriter），不提取 BaseCommand、CommandApplication 等伪框架
+- 提取公共库的时机：**当三个工具出现相同代码，且这些代码会因同一个原因一起变化时**；先核对有意的行为差异，不凭文件同名提取。C# 公共组件放在 `shared/XUtils.Cli/`，目前已实现标准文本流 `StandardStreams`；原规划的 ExitCodes / ConsoleMode / JsonOutput / DurationParser / CancellationHandler / DiagnosticWriter 是允许评估的小组件范围，不是已实现清单。不提取 BaseCommand、CommandApplication 等伪框架，不统一产品业务模型
+- Go 已提取 `internal/cliio` 的结果写出边界；`internal/{cli,core,output}` 是 Sizex 的现有内部实现，不是所有工具的共享框架。其余工具各自使用 `internal/<tool>/`；本节记录现状，不授权目录迁移。C++ 的 `libs/` 仍为预留目录
 - Go 小工具用 `flag`/`pflag` 即可，不必 Cobra；C++ 用 CLI11（可只用其平坦选项能力）
 
 ## 6. 测试
@@ -118,6 +120,7 @@ docs/tools/<tool>.md     # 设计文档：命令面、退出码、JSON schema、
   - C#：xUnit；断言形态推荐 `Verify` snapshot 或手写 golden 字符串断言，两者均满足双轨契约要求（pathx 当前实践为手写 golden）
   - Go：`os/exec` + golden files（`testdata/`）
   - C++：`doctest` 或 `Catch2`
+- Go 线现有验证入口包括 `go test ./...` 与 `go vet ./...`；构建和测试须区分实际执行平台，交叉编译成功不能当作目标平台实跑。这里归纳既有技术栈验收，不新增云端活动
 - 每条 `--help` 示例都必须有对应测试（示例即契约）
 - 跨平台注意点（路径分隔符、换行、编码）必须有显式用例
 - 涉及 Console 重定向的进程内 CLI 测试必须串行执行（进程级锁，Console 为进程共享状态）；未来公共库阶段可抽公共 CliHarness；`InternalsVisibleTo` 仅允许授予测试程序集
@@ -137,8 +140,10 @@ docs/tools/<tool>.md     # 设计文档：命令面、退出码、JSON schema、
 ## 7. 版本与发布
 
 - SemVer；0.x 阶段允许破坏性变更但需在 CHANGELOG 标注。新增用户能力升 minor，兼容性修复升 patch；不以 flag 数量或批次决定版本号
-- 发布物为单文件二进制：Go/C++ 原生单文件；C# 线使用 **Native AOT 单文件（`PublishAot`）**（详见 §9）
-- 目标平台：优先 `win-x64`，其次 `linux-x64`，`osx-arm64` 按需
+- 每工具交付独立可执行程序：Go/C++ 为原生程序；C# 线使用 **Native AOT 单文件（`PublishAot`）**（详见 §9）。单个主程序不等于完整分发包只有一个文件；实际动态库、许可及需附的源码/重链材料必须随包保留，不能只复制 EXE。当前已验收包和依赖边界见[分发说明](workflow/distribution.md)
+- 目标平台优先 `win-x64`、其次 `linux-x64`；`osx-arm64` 仅按明确目标另行实施和验收，不因目录或设计中列出即承诺当前有包。当前 CI 配置为双平台，见 §11
+- 当前还没有统一 CHANGELOG 入口；历史变更分散于工具设计、附注标签和批次记录，不能声称这些已经构成完整用户变更记录。上述破坏性变更记录要求保持，集中整理另见维护阶段 T07，本次不调整版本政策
+- 以后产品交付沿 §13.4 使用附注标签。六个早期轻量标签作为历史例外保留：`pathx-v0.7.0`、`hashx-v0.1.1`、`headx-v0.1.1`、`encx-v0.1.1`、`proctree-v0.1.1`、`watchfile-v0.1.1`；不移动、覆盖或补造历史标签来消除差异
 
 ### 7.1 本版本完成与维护
 
@@ -189,7 +194,7 @@ C# 线所有工具以 Native AOT 单文件为唯一发布形态。
 - **AOT 平台编译要求**：各 RID 产物必须在对应平台上编译、实跑；开发验收可以使用本机或 WSL 对应平台环境，不要求只能在 CI 中完成。远端发布按 §11 的 CI 矩阵执行，交叉编译不能代替目标平台验收
 - 仓库已在 `Directory.Build.props` 全局开启 `InvariantGlobalization` 时，工具 csproj 可仅配置 `PublishAot`/`StripSymbols`，并可用 `Condition="'$(_IsPublishing)' == 'true'"` 限定在 publish 阶段生效，不影响普通 build/test 与测试项目引用（以 `Pathx.csproj` 为参考实践）
 
-### 9.3 预算（初估，待 pathx 首次 AOT 发布后用实测校准）
+### 9.3 现行预算与测量边界
 
 | 指标 | 预算 |
 |------|------|
@@ -204,7 +209,7 @@ C# 线所有工具以 Native AOT 单文件为唯一发布形态。
 
 ## 10. 依赖选型评估框架
 
-- 原则：**不建全局依赖清单**，每个工具独立评估；选型理由写入该工具设计文档。实现延迟复用限制的是仓库内公共抽象，不是禁止第三方依赖
+- 原则：每个工具独立评估，选型理由写入该工具设计文档；**不以一份全局选型表替代工具评估**。现有 Go module、vcpkg 清单和交付依赖矩阵承担实际解析/交付记录职责，不等于统一所有工具的依赖选型。实现延迟复用限制的是仓库内公共抽象，不是禁止第三方依赖
 - **标准优先，成熟实现优先**：协议、格式与平台行为按正式标准及官方文档设计，优先官方标准库/系统 API；不足时采用维护可靠的成熟库，不为“零依赖”重写解析器或发明私有规则
 - 写明标准名称、版本/方言、依赖版本、覆盖范围和限制。兼容模式显式选择，不把 JSONC、JSONL 或 JSON Schema 混称为 JSON 的“小版本”；资源上限是实现限制，不是新的协议语法
 - 小而精限制产品职责，不任意裁剪已承诺标准。确实只读部分元数据或只支持特定能力时如实声明，不能冒称完整验证器；已承诺部分的协议含义仍须正确。自行实现的有限适配也须有规范依据与边界回归，不强制为几行胶水引入新包
@@ -218,35 +223,22 @@ C# 线所有工具以 Native AOT 单文件为唯一发布形态。
 
 ## 11. CI 与发布流程
 
-### 11.1 GitHub Actions 三平台矩阵骨架（C# 线）
+### 11.1 现行入口与配置范围
 
-首阶段可只启用 `win-x64`，矩阵按需展开：
+当前工作流入口为 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml)，执行驱动为 [`scripts/ci.py`](../scripts/ci.py)。它配置 Windows `windows-2025` / `win-x64` 与 Linux `ubuntu-24.04` / `linux-x64`，各自原生构建 .NET、Go、C++；不包含 macOS 作业。路径、SDK 与 runner 等具体值以这两个受版本管理的文件为准，不在规范里另维护一份可执行 YAML 骨架。
 
-```yaml
-jobs:
-  publish:
-    strategy:
-      matrix:
-        include:
-          - os: windows-latest
-            rid: win-x64
-          - os: ubuntu-latest
-            rid: linux-x64
-          - os: macos-latest
-            rid: osx-arm64
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
-      - run: dotnet publish src/<Tool> -c Release -r ${{ matrix.rid }}
-```
+配置链为契约检查 → 双平台三栈测试及 Release/AOT → 包聚合/来源核对 → 脱源码隔离消费 → 必需作业汇总 → 符合标签路由的发布。配置存在不表示这些步骤已在远端通过，完整行为与证据边界见 [CI/CD 说明](workflow/ci.md)。本地验收仍可使用本机 Windows/WSL 等对应环境，不要求只能在 CI 中进行。
+
+F10 当前云端活动按用户要求停止，尚未完整收尾；此处描述受版本管理的配置，不授权恢复、查询或触发 Actions。恢复须有新的有效授权。离线交付按 F11 已验收包的独立记录判断，不与远端状态混算。
 
 ### 11.2 发布检查清单
 
-- [ ] AOT 发布零警告（IL2xxx/IL3xxx 全清）
-- [ ] `--version` / `--help` 冒烟通过
-- [ ] 二进制体积对照 §9.3 预算
-- [ ] 独立版本标签 `<tool>-v<semver>`（如 `pathx-v0.1.0`）推送后触发 Release
+- [ ] 对本次实际提交和目标平台完成所属栈的必需测试、Release 构建；C# Native AOT 零 IL2xxx/IL3xxx 警告
+- [ ] 实跑本次产物的 `--version`、`--help`、约定 smoke 和代表任务；未执行/跳过分列
+- [ ] C# 体积与首次启动对照 §9.3；共享 runner 的报告模式不当作固定环境性能认证
+- [ ] 包含来源绑定、hash、依赖、许可和实际系统要求；验证约定的隔离安装、升级与回退
+- [ ] 本地产品附注标签 `<tool>-v<semver>` 指向真实验收后合并提交；流程/文档不打产品标签
+- [ ] 仅有明确远端发布授权时才推送指定标签；当前配置还须通过路由及全部必需作业，不是“有标签即已发布”。F10 停止期间不执行此项
 
 ## 12. AI 增强层
 
@@ -310,23 +302,3 @@ src/<Tool>/
 4. `Docs/` 三处文档工件同步：`HelpText`、`CompletionScripts`、`ManPage`
 5. 命令面守护测试（completion / man）与命令级 golden 测试同步（§6）
 6. 若该命令支持 stdin 批处理，扩展批处理选项（如 `--read0`）的适用命令白名单
-
-## 14. 规范镜像链路
-
-本文件是**唯一规范事实源（SSOT）**，其余规范类文件都是它的镜像，各自承担不同粒度：
-
-```
-docs/conventions.md                     ← 唯一事实源（完整契约，13+ 章）
-  │    ├→ isolation.mdc                 ← alwaysApply：会话/worktree 操作协议（落地 §13，非新契约）
-  │    ├→ tool-design.mdc               ← glob `docs/tools/**`：设计文档先行
-  │    ├→ dotnet-stack.mdc              ← glob `xutils-dotnet/**`
-  │    ├→ go-stack.mdc                  ← glob `xutils-go/**`
-  │    └→ cpp-stack.mdc                 ← glob `xutils-cpp/**`
-       ├→ xutils-conventions.md         ← always_on：全仓库通用规范浓缩镜像
-       ├→ dotnet-stack.md               ← glob `xutils-dotnet/**`：C# 线技术栈提炼
-       ├→ go-stack.md                   ← glob `xutils-go/**`：Go 线技术栈提炼
-       └→ cpp-stack.md                  ← glob `xutils-cpp/**`：C++ 线技术栈提炼
-```
-
-- **单向依赖**：镜像文件引用本文件章节号，本文件不反向依赖任何镜像
-- **冲突裁决**：任何镜像与本文件不一致时，一律以本文件为准，并立即修正镜像

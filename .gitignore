@@ -1,7 +1,12 @@
-# Rust
+# 本仓库私有工作树（新克隆同样生效）
+/.worktrees/
+
+# 本地 CI 与 Python 缓存
 .ci-local/
 .ci-cache/
 __pycache__/
+
+# Rust
 target/
 # 注：二进制项目的 Cargo.lock 应提交，不要忽略
 
