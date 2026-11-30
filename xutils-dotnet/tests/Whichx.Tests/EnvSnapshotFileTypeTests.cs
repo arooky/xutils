@@ -128,6 +128,20 @@ public class EnvSnapshotFileTypeTests
         }
     }
 
+    [Fact]
+    public void Resolve_RelativePath_UsesStableChildDirectory()
+    {
+        using var temp = new TempPath();
+        string bin = temp.Dir("bin");
+        string executable = TempPath.Exe(bin, ExeName("tool"));
+        string relative = Path.GetRelativePath(AppContext.BaseDirectory, bin);
+        CliResult result = RunBounded(relative, "resolve", "tool", "--json");
+        AssertProcessExit(ExitCodes.Ok, result);
+        Assert.Empty(result.StdErr);
+        using JsonDocument document = JsonDocument.Parse(result.StdOut);
+        Assert.Equal(executable, document.RootElement.GetProperty("result").GetProperty("selected").GetString());
+    }
+
     private static void AssertProcessExit(int expected, CliResult result)
         => Assert.True(result.Exit == expected,
             $"期望退出 {expected}，实际 {result.Exit}\nstdout:\n{result.StdOut}\nstderr:\n{result.StdErr}");
@@ -181,6 +195,7 @@ public class EnvSnapshotFileTypeTests
         var start = new ProcessStartInfo(ResolveMkfifo())
         {
             UseShellExecute = false,
+            WorkingDirectory = AppContext.BaseDirectory,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
         };
@@ -226,6 +241,7 @@ public class EnvSnapshotFileTypeTests
         var start = new ProcessStartInfo(WhichxExe())
         {
             UseShellExecute = false,
+            WorkingDirectory = AppContext.BaseDirectory,
             CreateNoWindow = true,
             RedirectStandardInput = true,
             RedirectStandardOutput = true,

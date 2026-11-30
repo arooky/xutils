@@ -3,7 +3,7 @@ namespace Runx;
 internal static class ManPage
 {
     internal static string Text => """
-        .TH RUNX 1 "2026-11-26" "runx 0.7.0" "用户命令"
+        .TH RUNX 1 "2026-11-30" "runx 0.7.1" "用户命令"
         .mso zh.tmac
         .ad l
         .SH 名称
@@ -27,10 +27,10 @@ internal static class ManPage
         output读取已存stdout或stderr；--stream默认stdout，--offset默认0，--limit默认4096。数值只接受ASCII十进制，offset最大Int64.MaxValue，limit限1..1048576。超EOF返回空范围。--raw必须重定向且不能与JSON组合，未指定limit时固定缓冲导出到EOF，原字节不转码。预览转义控制字符。-v元数据写stderr。
         output拒绝最终链接和非普通记录子项，核对schema、记录版本和捕获长度；记录来自单独文件，不保证整体原子快照或内容认证。中途失败已导出的字节不能撤回。不执行记录中的命令，不迁移或修改记录。
         .SH 机器输出
-        envelope包含tool、version、command、ok、result、error；JSON使用源生成。执行与show共用RunReport，包含command、argv、exit_code、duration_ms、stdout_bytes、stderr_bytes、out_dir、timeout_ms、timed_out、cancelled、dry_run；env及tail字段仅显式启用。output包含record_dir、stream、total_bytes、offset、bytes、truncated、base64、text。记录格式保持v1。
+        envelope包含tool、 version、 command、 ok、 result、 error；JSON使用源生成。执行与show共用RunReport，包含command、 argv、 exit_code、 duration_ms、 stdout_bytes、 stderr_bytes、 out_dir、 timeout_ms、 timed_out、 cancelled、 dry_run；env及tail字段仅显式启用。output包含record_dir、 stream、 total_bytes、 offset、 bytes、 truncated、 base64、 text。记录格式保持v1。
         .SH 错误
         0成功；1子进程非零、取消或输出IO失败；2用法；3输入/记录无效；4命令/记录不存在；5权限；124超时。不透传子进程原始退出码。
-        常见error.code包括usage、invalid_duration、invalid_out、invalid_tail_bytes、invalid_stream、invalid_range、invalid_record、record_not_found、permission_denied、output_io；实际执行错误沿用命令启动、非零、取消和超时分类。
+        常见error.code包括usage、 invalid_duration、 invalid_out、 invalid_tail_bytes、 invalid_stream、 invalid_range、 invalid_record、 record_not_found、 permission_denied、 output_io；实际执行错误沿用命令启动、非零、取消和超时分类。
         .SH 补全
         --completion生成bash、zsh或pwsh脚本，由用户显式加载，不写profile、不执行候选。物理--之后只将第一个位置作为外部命令，其余交外部工具，不建议runx选项。手册与补全单独使用，不能混业务选项或输入。
         .SH 示例

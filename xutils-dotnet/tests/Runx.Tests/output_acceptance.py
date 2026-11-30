@@ -79,7 +79,7 @@ def check_permission(record):
 
 def suite(root):
     start = time.perf_counter()
-    assert run("--version").stdout.strip() == b"runx 0.7.0"
+    assert run("--version").stdout.strip() == b"runx 0.7.1"
     elapsed = (time.perf_counter() - start) * 1000
     print(f"首次 --version（含进程启动） {elapsed:.1f} ms，二进制 {BIN.stat().st_size} 字节", flush=True)
     for args in [("--help",), ("output", "--help")]:

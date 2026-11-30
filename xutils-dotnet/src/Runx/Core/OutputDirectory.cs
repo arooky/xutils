@@ -1,0 +1,154 @@
+using Microsoft.Win32.SafeHandles;
+using System.Runtime.InteropServices;
+
+namespace Runx;
+
+/// <summary>固定输出目录；用独占新文件替换目录项，不写入已有链接的目标。</summary>
+internal sealed partial class OutputDirectory : IDisposable
+{
+    private readonly List<SafeFileHandle> directories = [];
+    internal string FullName { get; }
+    private int DirectoryFd => directories[^1].DangerousGetHandle().ToInt32();
+
+    private OutputDirectory(string path) => FullName = Path.GetFullPath(path);
+
+    internal static OutputDirectory Open(string path, bool create = false)
+    {
+        var result = new OutputDirectory(path);
+        try
+        {
+            string root = Path.GetPathRoot(result.FullName)!;
+            result.OpenDirectory(root, create: false);
+            string current = root;
+            foreach (string part in result.FullName[root.Length..].Split(
+                [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries))
+            {
+                current = Path.Combine(current, part);
+                result.OpenDirectory(OperatingSystem.IsWindows() ? current : part, create);
+            }
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
+    }
+
+    private void OpenDirectory(string name, bool create)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            // 每个祖先都禁止共享删除；打开末段本身后从句柄确认非重解析目录。
+            SafeFileHandle handle = CreateFile(name, 1, 3, 0, 3, 0x02200000, 0);
+            if (handle.IsInvalid && Marshal.GetLastPInvokeError() is 2 or 3 && create)
+            {
+                handle.Dispose();
+                Directory.CreateDirectory(name);
+                handle = CreateFile(name, 1, 3, 0, 3, 0x02200000, 0);
+            }
+            if (handle.IsInvalid)
+            {
+                int error = Marshal.GetLastPInvokeError();
+                handle.Dispose();
+                throw Error(error);
+            }
+            directories.Add(handle);
+            FileAttributes attrs = File.GetAttributes(handle);
+            if ((attrs & FileAttributes.Directory) == 0 || (attrs & FileAttributes.ReparsePoint) != 0)
+                throw RunxException.InvalidOut(FullName);
+            return;
+        }
+
+        int parent = directories.Count == 0 ? -100 : DirectoryFd;
+        // Darwin 与 Linux 的 O_DIRECTORY/O_NOFOLLOW/O_CLOEXEC 不同。
+        int flags = OperatingSystem.IsMacOS() ? 0x100000 | 0x100 | 0x1000000 : 0x10000 | 0x20000 | 0x80000;
+        int fd = OpenAt(parent, name, flags, 0);
+        if (fd < 0 && Marshal.GetLastPInvokeError() == 2 && create)
+        {
+            if (MkdirAt(parent, name, 0x1ff) != 0 && Marshal.GetLastPInvokeError() != 17)
+                throw Error(Marshal.GetLastPInvokeError());
+            fd = OpenAt(parent, name, flags, 0);
+        }
+        if (fd < 0) throw Error(Marshal.GetLastPInvokeError());
+        directories.Add(new SafeFileHandle(fd, ownsHandle: true));
+    }
+
+    internal FileStream CreateCapture(string name)
+    {
+        string temp = TemporaryName();
+        FileStream? stream = null;
+        try
+        {
+            stream = CreateTemporary(temp);
+            Replace(temp, name);
+            return stream;
+        }
+        catch
+        {
+            stream?.Dispose();
+            throw;
+        }
+        finally { DeleteTemporary(temp); }
+    }
+
+    internal string TemporaryName() => ".runx-" + Guid.NewGuid().ToString("N") + ".tmp";
+
+    internal FileStream CreateTemporary(string name)
+    {
+        if (OperatingSystem.IsWindows())
+            return new FileStream(Path.Combine(FullName, name), FileMode.CreateNew, FileAccess.ReadWrite,
+                FileShare.Read | FileShare.Delete, 4096, FileOptions.None);
+        // O_RDWR|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC；0600 不向其他身份暴露捕获秘密。
+        int flags = OperatingSystem.IsMacOS() ? 2 | 0x200 | 0x800 | 0x100 | 0x1000000
+            : 2 | 0x40 | 0x80 | 0x20000 | 0x80000;
+        int fd = OpenAt(DirectoryFd, name, flags, 0x180);
+        if (fd < 0) throw Error(Marshal.GetLastPInvokeError());
+        var handle = new SafeFileHandle(fd, ownsHandle: true);
+        try { return new FileStream(handle, FileAccess.ReadWrite); }
+        catch { handle.Dispose(); throw; }
+    }
+
+    internal void Replace(string source, string target)
+    {
+        if (OperatingSystem.IsWindows())
+            File.Move(Path.Combine(FullName, source), Path.Combine(FullName, target), overwrite: true);
+        else if (RenameAt(DirectoryFd, source, DirectoryFd, target) != 0)
+            throw Error(Marshal.GetLastPInvokeError());
+    }
+
+    internal void DeleteTemporary(string name)
+    {
+        try
+        {
+            if (OperatingSystem.IsWindows()) File.Delete(Path.Combine(FullName, name));
+            else UnlinkAt(DirectoryFd, name, 0);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    private Exception Error(int error) => error switch
+    {
+        1 or 13 when !OperatingSystem.IsWindows() => new UnauthorizedAccessException(FullName),
+        5 when OperatingSystem.IsWindows() => new UnauthorizedAccessException(FullName),
+        20 or 40 or 62 when !OperatingSystem.IsWindows() => RunxException.InvalidOut(FullName),
+        _ => new IOException($"输出目录读写失败（系统错误 {error}）"),
+    };
+
+    public void Dispose()
+    {
+        for (int i = directories.Count - 1; i >= 0; i--) directories[i].Dispose();
+        directories.Clear();
+    }
+
+    [LibraryImport("kernel32.dll", EntryPoint = "CreateFileW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
+    private static partial SafeFileHandle CreateFile(string path, uint access, uint share, nint security, uint disposition, uint flags, nint template);
+    [LibraryImport("libc", EntryPoint = "openat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int OpenAt(int parent, string path, int flags, uint mode);
+    [LibraryImport("libc", EntryPoint = "mkdirat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int MkdirAt(int parent, string path, uint mode);
+    [LibraryImport("libc", EntryPoint = "renameat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int RenameAt(int oldParent, string source, int newParent, string target);
+    [LibraryImport("libc", EntryPoint = "unlinkat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
+    private static partial int UnlinkAt(int parent, string path, int flags);
+}

@@ -28,6 +28,18 @@ public class DocumentationTests
         Assert.Equal(0, result.Exit); Assert.Contains(marker, result.Out); Assert.Empty(result.Err);
     }
 
+    [Fact]
+    public void Man_FieldsAndErrorsHaveBreakableSeparators()
+    {
+        var result = Run("--man");
+        Assert.Equal(0, result.Exit);
+        Assert.Empty(result.Err);
+        Assert.Contains("stdout_bytes、 stderr_bytes、 out_dir", result.Out);
+        Assert.Contains("record_dir、 stream、 total_bytes", result.Out);
+        Assert.Contains("invalid_tail_bytes、 invalid_stream、 invalid_range", result.Out);
+        Assert.Contains("record_not_found、 permission_denied、 output_io", result.Out);
+    }
+
     [Theory]
     [InlineData("--man", "--dry-run")]
     [InlineData("--man", "--json")]

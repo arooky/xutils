@@ -49,7 +49,26 @@ internal static class CommandRunner
         CancellationToken ct,
         bool tee = false,
         bool snapshotEnv = false,
-        int? tailBytes = null)
+        int? tailBytes = null,
+        OutputDirectory? outputDirectory = null,
+        Func<string, Stream>? captureFactory = null)
+    {
+        try
+        {
+            return await ExecuteCoreAsync(argv, outDir, stdoutFile, stderrFile, timeout, ct,
+                tee, snapshotEnv, tailBytes, outputDirectory, captureFactory);
+        }
+        catch (ArgumentOutOfRangeException e) when (e.ParamName == "value")
+        {
+            // .NET 将 Unix EFBIG（含进程文件限额）映射成 value 越界，而非 IOException。
+            throw new IOException("捕获文件超出文件系统或进程大小限额", e);
+        }
+    }
+
+    private static async Task<RunReport> ExecuteCoreAsync(
+        string[] argv, string? outDir, string stdoutFile, string stderrFile,
+        TimeSpan? timeout, CancellationToken ct, bool tee, bool snapshotEnv,
+        int? tailBytes, OutputDirectory? outputDirectory, Func<string, Stream>? captureFactory)
     {
         string fileName = argv[0];
         string[] args = argv.Length > 1 ? argv[1..] : [];
@@ -77,8 +96,8 @@ internal static class CommandRunner
         double? timeoutMs = timeout is TimeSpan t ? Math.Round(t.TotalMilliseconds, 3) : null;
 
         object? liveLock = tee ? new object() : null;
-        await using Stream stdout = OpenCapture(stdoutFile, tee, liveLock);
-        await using Stream stderr = OpenCapture(stderrFile, tee, liveLock);
+        await using Stream stdout = OpenCapture(stdoutFile, tee, liveLock, outputDirectory, captureFactory);
+        await using Stream stderr = OpenCapture(stderrFile, tee, liveLock, outputDirectory, captureFactory);
 
         var stopwatch = Stopwatch.StartNew();
         try
@@ -114,12 +133,14 @@ internal static class CommandRunner
         try
         {
             // 报告必须等待两路捕获；父先退出、后代仍持管道时也受用户timeout/cancel约束。
-            Task drained = Task.WhenAll(copyOut, copyErr);
             Task exited = process.WaitForExitAsync(effective);
-            Task first = await Task.WhenAny(exited, drained).WaitAsync(effective);
-            if (first == drained && drained.IsFaulted) await drained;
-            await exited;
-            await drained.WaitAsync(effective);
+            var pending = new List<Task> { exited, copyOut, copyErr };
+            while (pending.Count > 0)
+            {
+                Task completed = await Task.WhenAny(pending).WaitAsync(effective);
+                await completed;
+                pending.Remove(completed);
+            }
         }
         catch (OperationCanceledException)
         {
@@ -184,9 +205,18 @@ internal static class CommandRunner
         }
     }
 
-    private static Stream OpenCapture(string path, bool tee, object? liveLock)
+    private static Stream OpenCapture(string path, bool tee, object? liveLock, OutputDirectory? directory,
+        Func<string, Stream>? captureFactory)
     {
-        FileStream file = File.Create(path);
+        // I/O 边界允许测试注入写入/刷盘/关闭失败，生产调用始终使用固定目录的新文件。
+        if (captureFactory is not null)
+        {
+            Stream capture = captureFactory(path);
+            return tee ? new TeeStream(capture, Console.Error, liveLock!) : capture;
+        }
+        using OutputDirectory? temporaryDirectory = directory is null
+            ? OutputDirectory.Open(Path.GetDirectoryName(Path.GetFullPath(path))!) : null;
+        FileStream file = (directory ?? temporaryDirectory!).CreateCapture(Path.GetFileName(path));
         return tee ? new TeeStream(file, Console.Error, liveLock!) : file;
     }
 

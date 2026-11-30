@@ -41,7 +41,6 @@ internal static class CommandRuntime
             string? stdoutFile = null;
             string? stderrFile = null;
             bool persistOut = false;
-            string? recordDir = null;
 
             if (ctx.DryRun)
             {
@@ -53,12 +52,12 @@ internal static class CommandRuntime
                 return WriteCompleted(ctx, CommandRunner.DryRun(explicitCommand, outDir, timeout, snapshotEnv, tailBytes));
             }
 
+            using OutputDirectory? outputDirectory = outDir is null ? null : PrepareOutDirectory(outDir);
             if (outDir is not null)
             {
                 persistOut = true;
-                recordDir = PrepareOutDirectory(outDir);
-                stdoutFile = Path.Combine(recordDir, "stdout");
-                stderrFile = Path.Combine(recordDir, "stderr");
+                stdoutFile = Path.Combine(outputDirectory!.FullName, "stdout");
+                stderrFile = Path.Combine(outputDirectory.FullName, "stderr");
             }
             else
             {
@@ -84,11 +83,11 @@ internal static class CommandRuntime
             try
             {
                 RunReport report = await CommandRunner.ExecuteAsync(
-                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee, snapshotEnv, tailBytes);
+                    explicitCommand, outDir, stdoutFile, stderrFile, timeout, linked.Token, tee, snapshotEnv, tailBytes, outputDirectory);
                 if (persistOut)
                 {
                     // 捕获文件已在 CommandRunner 内刷盘并关闭。记录写失败改为 5 或 3，不再沿用本次运行的退出码。
-                    RunRecordStore.Write(recordDir!, report, Classify(report));
+                    RunRecordStore.Write(outputDirectory!, report, Classify(report));
                 }
 
                 return WriteCompleted(ctx, report);
@@ -153,13 +152,12 @@ internal static class CommandRuntime
     }
 
     /// <summary>创建 --out 目录（已存在则复用）。</summary>
-    internal static string PrepareOutDirectory(string outDir)
+    internal static OutputDirectory PrepareOutDirectory(string outDir)
     {
         ValidateOutPath(outDir);
         try
         {
-            DirectoryInfo created = Directory.CreateDirectory(outDir);
-            return created.FullName;
+            return OutputDirectory.Open(outDir, create: true);
         }
         catch (UnauthorizedAccessException)
         {

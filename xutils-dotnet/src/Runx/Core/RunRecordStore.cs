@@ -10,6 +10,12 @@ internal static class RunRecordStore
 {
     internal static void Write(string directory, RunReport report, RunxException? error)
     {
+        using var outputDirectory = OutputDirectory.Open(directory);
+        Write(outputDirectory, report, error);
+    }
+
+    internal static void Write(OutputDirectory directory, RunReport report, RunxException? error)
+    {
         RunReport stored = report with
         {
             Env = null,
@@ -18,26 +24,19 @@ internal static class RunRecordStore
             StderrTail = null,
         };
         string json = JsonOut.Record(stored, error);
-        string finalPath = Path.Combine(directory, RunRecord.FileName);
-        string tempPath = Path.Combine(directory, RunRecord.FileName + "." + Guid.NewGuid().ToString("N") + ".tmp");
+        string finalPath = Path.Combine(directory.FullName, RunRecord.FileName);
+        string tempName = directory.TemporaryName();
         try
         {
             var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
-            using (var stream = new FileStream(
-                tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            using (var stream = directory.CreateTemporary(tempName))
             {
                 byte[] bytes = utf8.GetBytes(json + "\n");
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
 
-            // 目标若是目录，路径本身无效，不是权限问题。临时文件在 finally 删除。
-            if (Directory.Exists(finalPath))
-            {
-                throw RunxException.InvalidOut(directory);
-            }
-
-            File.Move(tempPath, finalPath, overwrite: true);
+            directory.Replace(tempName, RunRecord.FileName);
         }
         catch (RunxException)
         {
@@ -45,15 +44,21 @@ internal static class RunRecordStore
         }
         catch (UnauthorizedAccessException)
         {
+            if (Directory.Exists(finalPath)) throw RunxException.InvalidOut(directory.FullName);
             throw RunxException.PermissionDenied(finalPath);
         }
         catch (IOException)
         {
-            throw RunxException.InvalidOut(directory);
+            throw RunxException.InvalidOut(directory.FullName);
+        }
+        catch (ArgumentOutOfRangeException e) when (e.ParamName == "value")
+        {
+            // Unix 文件限额也可能在缓冲刷盘或 Dispose 时以 value 越界上报。
+            throw RunxException.InvalidOut(directory.FullName);
         }
         finally
         {
-            TryDelete(tempPath);
+            directory.DeleteTemporary(tempName);
         }
     }
 
