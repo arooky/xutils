@@ -141,6 +141,16 @@ class InspectTests(unittest.TestCase):
 
 
 class IndexAndInstallTests(unittest.TestCase):
+    def test_generated_current_table_keeps_eight_columns_and_history_separate(self):
+        row = {'tool': 'hashx', 'stack': 'cpp', 'effectiveVersion': '0.13.0',
+               'effectiveSource': 'xutils-cpp/apps/hashx/CMakeLists.txt', 'designVersion': '0.13.0',
+               'readmeVersion': '0.13.0', 'tag': 'hashx-v0.13.0', 'tagCommit': 'a' * 40,
+               'mergedIntoMaster': True}
+        table = vi.render_baseline([row])
+        self.assertFalse(vi.baseline_issues(table + '\n### 历史\n0.1.0\n', [row]))
+        self.assertEqual(len(table.splitlines()[-1].strip('|').split('|')), 8)
+        self.assertNotIn('验收通过', table)
+
     def test_baseline_missing_and_drift(self):
         row = {'tool': 'hashx', 'effectiveVersion': '0.13.0', 'tag': 'hashx-v0.13.0', 'tagCommit': 'a' * 40, 'mergedIntoMaster': True}
         table = '## 版本与本地集成（当前交付索引）\n\n| hashx | C++ | 0.13.0 | 0.13.0 | 0.13.0 | `hashx-v0.13.0` | `' + 'a' * 40 + '` | 是 |\n\n### 历史\n0.1.0\n'

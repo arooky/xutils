@@ -11,6 +11,22 @@ import sys
 TOOLS = frozenset('diffline dnsx driftx emptyx encx envx exitx gitrecent gitwhy hashx headx jsoncheck kvx linex logx newerx ownx pathx pidofx portcheck proctree recentx retryx runx sizex timex urlx waitx watchfile whichx'.split())
 
 
+def render_baseline(rows):
+    """生成兼容的八列当前表草稿；不改写 baseline 或历史，不提升验收等级。"""
+    lines = ['## 版本与本地集成（当前交付索引）', '',
+             '| 工具 | 技术栈 | 源码版本及来源 | 设计版本 | 首页引用版本 | 本地附注标签 | 目标提交 | 已合入基线 |',
+             '|---|---|---|---|---|---|---|---|']
+    stacks = {'dotnet': 'C#', 'go': 'Go', 'cpp': 'C++'}
+    for row in sorted(rows, key=lambda r: r['tool']):
+        source = f"[{row['effectiveVersion']}](../../{row['effectiveSource']})"
+        design = f"[{row['designVersion']}](../tools/{row['tool']}.md)"
+        cells = [row['tool'], stacks.get(row['stack'], row['stack']), source, design,
+                 row['readmeVersion'], f"`{row['tag']}`", f"`{row['tagCommit']}`",
+                 '是' if row.get('mergedIntoMaster') else '否']
+        lines.append('| ' + ' | '.join(str(cell) for cell in cells) + ' |')
+    return '\n'.join(lines) + '\n'
+
+
 def baseline_issues(text, rows):
     """只检查明确命名的当前表；后面的历史版本不参与当前比较。"""
     section = re.search(r'^## 版本与本地集成（当前交付索引）\s*\n(.*?)(?=^###? |\Z)', text, re.M | re.S)
@@ -68,11 +84,18 @@ def main():
     p.add_argument('--ref', default='HEAD')
     p.add_argument('--pwsh', default='pwsh')
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--render-baseline', type=Path, help='另存八列当前表草稿，不改写历史；输出必须不存在')
     a = p.parse_args()
     report = audit(a.repo.resolve(), a.ref, a.pwsh)
     a.output.parent.mkdir(parents=True, exist_ok=True)
     with a.output.open('x', encoding='utf-8') as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
+    if a.render_baseline:
+        if any(row['issues'] for row in report['tools']):
+            raise RuntimeError('源码/设计/标签未核实，拒绝生成当前表')
+        a.render_baseline.parent.mkdir(parents=True, exist_ok=True)
+        with a.render_baseline.open('x', encoding='utf-8') as f:
+            f.write(render_baseline(report['tools']))
     print(json.dumps({'ok': report['ok'], 'commit': report['commit'], 'tools': len(report['tools']), 'issues': report['issues']}, ensure_ascii=False))
     return 0 if report['ok'] else 1
 
