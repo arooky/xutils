@@ -39,8 +39,13 @@ python scripts/tests/script-catalog.Tests.py
 
 ## 根目录脚本
 
+日常本地检查从[持续回归说明](../docs/development/testing.md)选择 ID，原始命令、所需输入和输出范围见登记表。
+
 | 文件 | 用途 | 调用与副作用 |
 |---|---|---|
+| `regression.py` | 按 ID 预览、串行执行、复查本地回归 | 使用已登记 argv 和新证据目录，调用者显式选择检查 |
+| `regression-checks.json` | 本地持续集合与可选原生门禁登记 | 记录平台、前提、用途、触发建议、argv、超时和结果契约 |
+| `tests/regression.Tests.py` | 统一入口契约 | 普通用户使用临时 Git 仓库和真实子进程验证失败传播、清理与原件 |
 | `go-quality.py` | Go 双平台原生本地 test/vet/race 与漏洞门禁 | 人工调用；固定工具路径、官方依赖/漏洞服务、私有缓存/证据，生成夹具；不调用 CI |
 | `go-quality.json` | Go/扫描器版本、数据库、官方包 hash 与 race 适用范围 | go-quality.py 读取的策略数据；版本变化需复验 |
 | `tests/go-quality.Tests.py` | 解析/失败传播与真实 race、合成漏洞负控制 | 人工本地回归；显式五个路径参数才运行真实负控制，不替代产品门禁 |

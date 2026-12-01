@@ -19,6 +19,8 @@
 
 ## 从哪里改起
 
+运行版本、镜像、协议、分发包和准备器检查，或选择需要实物的三栈门禁，见[本地持续回归](testing.md)。
+
 - [.NET 工具源码](../../xutils-dotnet/src/)与[测试](../../xutils-dotnet/tests/)：工具分项目，发布形态为 Native AOT；JSON 使用源生成。
 - [Go 命令入口](../../xutils-go/cmd/)与[内部实现](../../xutils-go/internal/)：同一 module，按工具组织实现与测试。
 - [C++ 工具源码](../../xutils-cpp/apps/)、[测试](../../xutils-cpp/tests/)与[CMake 配置](../../xutils-cpp/CMakeLists.txt)：CMake/vcpkg 管理构建及依赖。

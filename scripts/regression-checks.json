@@ -1,0 +1,204 @@
+{
+  "schema": 1,
+  "checks": [
+    {
+      "id": "version-index",
+      "group": "仓库事实",
+      "purpose": "版本、标签或八列基线漂移",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "完整 Git 历史、master 和产品标签",
+      "tools": [
+        "git",
+        "pwsh"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/version-index.py",
+        "--repo",
+        ".",
+        "--ref",
+        "HEAD",
+        "--output",
+        "{evidence}/index.json"
+      ],
+      "timeout_seconds": 180,
+      "trigger": "版本、基线或版本提取逻辑变更",
+      "result": {
+        "path": "index.json",
+        "key": "ok",
+        "equals": true
+      }
+    },
+    {
+      "id": "script-catalog",
+      "group": "仓库事实",
+      "purpose": "脚本清单遗漏、重复及关键调用关系漂移",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "完整 Git 历史含 T04 冻结基线",
+      "tools": [
+        "git"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/script-catalog.Tests.py"
+      ],
+      "timeout_seconds": 60,
+      "trigger": "增删脚本或调整调用关系",
+      "result": null
+    },
+    {
+      "id": "workflow",
+      "group": "合成回归",
+      "purpose": "任务认领、并发与恢复协议退化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "可创建临时 Git 仓库的目录",
+      "tools": [
+        "git",
+        "pwsh"
+      ],
+      "inputs": {},
+      "argv": [
+        "pwsh",
+        "-NoProfile",
+        "-File",
+        "scripts/tests/agent-workflow.Tests.ps1"
+      ],
+      "timeout_seconds": 900,
+      "trigger": "修改工作流脚本或请求接口",
+      "result": null
+    },
+    {
+      "id": "workflow-closeout",
+      "group": "合成回归",
+      "purpose": "双阶段证据、记录边界与释放协议退化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "临时 Git 仓库、目录链接或 Windows 联接",
+      "tools": [
+        "git",
+        "pwsh"
+      ],
+      "inputs": {},
+      "argv": [
+        "pwsh",
+        "-NoProfile",
+        "-File",
+        "scripts/tests/agent-workflow-closeout.Tests.ps1"
+      ],
+      "timeout_seconds": 900,
+      "trigger": "修改收尾协议或证据摘要",
+      "result": null
+    },
+    {
+      "id": "release-package",
+      "group": "合成回归",
+      "purpose": "离线包校验与私有安装事务退化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "本地临时目录及目录链接或 Windows 联接",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/release-package.Tests.py"
+      ],
+      "timeout_seconds": 120,
+      "trigger": "包格式、安装或回滚逻辑变更",
+      "result": null
+    },
+    {
+      "id": "dotnet-preparation",
+      "group": "合成回归",
+      "purpose": "固定 SDK、审计、缓存修复与失败传播退化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3.12+、可创建目录链接的临时目录；使用本地模拟 SDK",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/dotnet-toolchain.Tests.py"
+      ],
+      "timeout_seconds": 120,
+      "trigger": "修改 .NET 准备策略或脚本",
+      "result": null
+    },
+    {
+      "id": "go-parser",
+      "group": "合成回归",
+      "purpose": "Go 测试事件、漏洞分级与退出码误判",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "使用合成事件，不需要 Go 或漏洞数据库",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/go-quality.Tests.py"
+      ],
+      "timeout_seconds": 90,
+      "trigger": "修改 Go 门禁或结果解析",
+      "result": null
+    },
+    {
+      "id": "go-native",
+      "group": "原生门禁",
+      "purpose": "Go 原生 test/vet/race 或可达漏洞检查失败",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "原生 x64、干净树、固定 Go/扫描器/C 编译器、任务缓存、官方服务；详见 Go 质量说明",
+      "tools": [
+        "pwsh",
+        "git"
+      ],
+      "inputs": {
+        "go": "executable",
+        "govulncheck": "executable",
+        "cc": "executable",
+        "cache": "directory"
+      },
+      "argv": [
+        "{python}",
+        "scripts/go-quality.py",
+        "--go",
+        "{go}",
+        "--govulncheck",
+        "{govulncheck}",
+        "--cc",
+        "{cc}",
+        "--cache",
+        "{cache}",
+        "--output",
+        "{evidence}/gate"
+      ],
+      "timeout_seconds": 7200,
+      "trigger": "修改 Go 源码、依赖或测试",
+      "result": {
+        "path": "gate/report.json",
+        "key": "status",
+        "equals": "passed"
+      }
+    }
+  ]
+}
