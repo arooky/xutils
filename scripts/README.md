@@ -6,6 +6,8 @@ CI 一栏仅说明配置关系：`.github/workflows/ci.yml` 直接运行 `ci.Tes
 
 ## smoke 维护约定
 
+Go 本地质量入口是 `go-quality.py`，固定策略 `go-quality.json`，详见 [适用范围、准备与恢复](../docs/development/go-quality.md)。只在相关 Go 改动时按双平台实跑，不自动接入停止中的 CI。`go-quality.Tests.py` 检查解析与真实负控制，不能代替产品全模块门禁。
+
 公开入口仍为 `pwsh scripts/smoke.ps1`，保留 `-Tool/-Build/-Generate/-FixturesRoot/-Json/-BinariesRoot`；默认 all，大小写不敏感，非法工具拒绝。`-Json` 固定写入口旁的 `scripts/smoke-report.json`，UTF-8 无 BOM；`ci.py` 使用 `summary.failed == 0` 且 `summary.passed > 0`。`smoke-selected-logx.py` 只调用入口/参数并消费固定报告，不解析原大文件。`samples/generate.ps1` 末尾只打印运行命令，不调用 smoke。
 
 新增或维护用例时，改 `smoke/cases/<tool>.ps1`；新增登记只改 `smoke/tools.ps1`。条目顺序控制旧定位/报告字段顺序，`CaseOrder` 控制旧用例顺序（sizex 仍第 3），`DotnetRequired` 保留原来前 8 个 .NET 工具缺产物退出 2 的边界，不能顺手统一行为。登记同时供参数校验/补全、构建筛选、路径绑定与报告使用。说明文字中的工具示例不承担可执行登记职责。
@@ -36,6 +38,12 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/dotnet-toolchain.Tests.py` | 目录身份、锁、归档安全、复用/恢复与退出传播合成回归 | Python 标准库；自建临时目录，不代替真实 AOT 验收 |
 
 ## 根目录脚本
+
+| 文件 | 用途 | 调用与副作用 |
+|---|---|---|
+| `go-quality.py` | Go 双平台原生本地 test/vet/race 与漏洞门禁 | 人工调用；固定工具路径、官方依赖/漏洞服务、私有缓存/证据，生成夹具；不调用 CI |
+| `go-quality.json` | Go/扫描器版本、数据库、官方包 hash 与 race 适用范围 | go-quality.py 读取的策略数据；版本变化需复验 |
+| `tests/go-quality.Tests.py` | 解析/失败传播与真实 race、合成漏洞负控制 | 人工本地回归；显式五个路径参数才运行真实负控制，不替代产品门禁 |
 
 路径相对本目录；各文件的参数块/argparse 是人工调用的准确接口，表中链接是维护/历史证据位置。每项未单列依赖的 Python 工具使用标准库。
 

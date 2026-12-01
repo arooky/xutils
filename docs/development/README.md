@@ -15,6 +15,8 @@
 
 修改 .NET 工具前先按[工具链与依赖准备](dotnet-toolchain.md)选择固定 SDK/runtime、保持漏洞审计并准备任务内缓存；准备失败和定点恢复也从此入口查。
 
+修改 Go 工具、依赖或测试前，按 [Go race 与漏洞检查](go-quality.md)准备固定工具，在 Windows/Linux x64 运行本地门禁；查看 race 覆盖边界、模块级公告和实际 SKIP，不把本地通过写成 F10 云端通过。
+
 ## 从哪里改起
 
 - [.NET 工具源码](../../xutils-dotnet/src/)与[测试](../../xutils-dotnet/tests/)：工具分项目，发布形态为 Native AOT；JSON 使用源生成。

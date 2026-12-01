@@ -1,0 +1,12 @@
+{
+  "goVersion": "go1.27.4",
+  "govulncheckVersion": "v1.10.0",
+  "database": "https://vuln.go.dev",
+  "platforms": ["windows/amd64", "linux/amd64"],
+  "raceExcludedTest": "TestLargeNoMatchStreamingKeepsLiveHeapBounded",
+  "goDownloads": {
+    "windows/amd64": {"url": "https://go.dev/dl/go1.27.4.windows-amd64.zip", "sha256": "178ab98950ac69ab25069307dc6ade79f3816e414cce95b4da166a115cde1e7e"},
+    "linux/amd64": {"url": "https://go.dev/dl/go1.27.4.linux-amd64.tar.gz", "sha256": "7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840"}
+  },
+  "windowsCompiler": {"url": "https://github.com/skeeto/w64devkit/releases/download/v2.11.0/w64devkit-x64-2.11.0.7z.exe", "sha256": "54c2bb9962e8a30c8270e34c5efc3d5fee579f53087fa7d435b95fbba2af7b2b"}
+}

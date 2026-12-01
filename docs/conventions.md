@@ -120,7 +120,7 @@ docs/tools/<tool>.md     # 设计文档：命令面、退出码、JSON schema、
   - C#：xUnit；断言形态推荐 `Verify` snapshot 或手写 golden 字符串断言，两者均满足双轨契约要求（pathx 当前实践为手写 golden）
   - Go：`os/exec` + golden files（`testdata/`）
   - C++：`doctest` 或 `Catch2`
-- Go 线现有验证入口包括 `go test ./...` 与 `go vet ./...`；构建和测试须区分实际执行平台，交叉编译成功不能当作目标平台实跑。这里归纳既有技术栈验收，不新增云端活动
+- Go 源码、依赖、共享测试/夹具和门禁改动须按 [Go 本地质量门禁](development/go-quality.md)在 Windows/Linux x64 实跑：固定工具链、普通全模块 test/vet、适用 race 与产品/测试可达漏洞检查。唯一 race 排除的 Logx 堆预算仍须在普通测试按原阈值通过；普通子程序不算插桩覆盖，模块/包级漏洞与 SKIP 另行披露。纯文档只做文档检查；交叉编译不能当作目标平台实跑
 - 每条 `--help` 示例都必须有对应测试（示例即契约）
 - 跨平台注意点（路径分隔符、换行、编码）必须有显式用例
 - 涉及 Console 重定向的进程内 CLI 测试必须串行执行（进程级锁，Console 为进程共享状态）；未来公共库阶段可抽公共 CliHarness；`InternalsVisibleTo` 仅允许授予测试程序集
