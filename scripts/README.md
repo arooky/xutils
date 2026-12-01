@@ -98,6 +98,7 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/proctree-completion.ps1` | 专项验收 | 未发现自动调用；人工-Completion<补全文件> | PowerShell/指定工件；临时注册补全并TabExpansion2 |
 | `tests/proctree-output-boundaries.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；输出断管/最大超时，仅查询自建进程 |
 | `tests/proctree-tasks.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；自建进程，帮助示例/两项任务/错误后恢复 |
+| `tests/response-input.Tests.py` | 专项验收 | XUtils.Cli README与T05批次给出参数入口；指定六工具旧/新Native AOT差分及Probe边界 | Python/本平台AOT；全新私有夹具、链接、FIFO与受控持有进程 |
 | `tests/release-package.Tests.py` | CI配置调用/持续回归 | ci.yml直接调用，ci.py build调用，ci.Tests.py导入 | Python标准库；合成攻击包/私有事务，非产品跨版验收 |
 | `tests/retryx-completion.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Linux/Python/PTY/Zsh；真实Tab，不执行命令 |
 | `tests/retryx-history-peak.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；自建子进程，Windows内核峰值/Linux wait4峰值 |

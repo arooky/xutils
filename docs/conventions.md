@@ -94,7 +94,7 @@
 ```
 xutils-dotnet/           # C# 工具线（XUtils.slnx + Directory.Build.props）
 ├─ src/<Tool>/           #   如 src/Pathx、src/Whichx、src/Timex、src/Retryx、src/Waitx
-├─ shared/XUtils.Cli/    #   已提取 StandardStreams；其他组件仍按下述条件评估
+├─ shared/XUtils.Cli/    #   已提取 StandardStreams / ResponseFileInput；其他组件仍按下述条件评估
 └─ tests/<Tool>.Tests/
 xutils-cpp/              # C++ 项目（CMake + vcpkg）
 ├─ apps/<tool>/          #   如 apps/headx、apps/encx、apps/hashx、apps/proctree
@@ -109,7 +109,7 @@ docs/tools/<tool>.md     # 设计文档：命令面、退出码、JSON schema、
 
 - 每个工具独立拥有：命令名、帮助文档、版本号、测试、发布包；同仓库内用**独立版本标签**（`pathx-v0.2.0`、`whichx-v0.1.0`），避免被共同版本号绑死
 - 先统一“规则”（本契约），不提前统一“代码”：不建统一扫描器/节点模型/命令生命周期/插件系统/DI 容器
-- 提取公共库的时机：**当三个工具出现相同代码，且这些代码会因同一个原因一起变化时**；先核对有意的行为差异，不凭文件同名提取。C# 公共组件放在 `shared/XUtils.Cli/`，目前已实现标准文本流 `StandardStreams`；原规划的 ExitCodes / ConsoleMode / JsonOutput / DurationParser / CancellationHandler / DiagnosticWriter 是允许评估的小组件范围，不是已实现清单。不提取 BaseCommand、CommandApplication 等伪框架，不统一产品业务模型
+- 提取公共库的时机：**当三个工具出现相同代码，且这些代码会因同一个原因一起变化时**；先核对有意的行为差异，不凭文件同名提取。C# 公共组件放在 `shared/XUtils.Cli/`，目前已实现标准文本流 `StandardStreams` 和响应文件底层打开器 `ResponseFileInput`；原规划的 ExitCodes / ConsoleMode / JsonOutput / DurationParser / CancellationHandler / DiagnosticWriter 是允许评估的小组件范围，不是已实现清单。不提取 BaseCommand、CommandApplication 等伪框架，不统一产品业务模型
 - Go 已提取 `internal/cliio` 的结果写出边界；`internal/{cli,core,output}` 是 Sizex 的现有内部实现，不是所有工具的共享框架。其余工具各自使用 `internal/<tool>/`；本节记录现状，不授权目录迁移。C++ 的 `libs/` 仍为预留目录
 - Go 小工具用 `flag`/`pflag` 即可，不必 Cobra；C++ 用 CLI11（可只用其平坦选项能力）
 

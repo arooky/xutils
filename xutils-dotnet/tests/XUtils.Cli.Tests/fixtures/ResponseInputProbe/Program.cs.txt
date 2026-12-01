@@ -1,0 +1,41 @@
+using System.Diagnostics;
+using XUtils.Cli;
+
+// 仅供独立进程验收：输出固定标记，避免把异常中文编码混入边界判定。
+try
+{
+    if (args[0] == "leaks")
+    {
+        int CountHandles() => OperatingSystem.IsWindows() ? Process.GetCurrentProcess().HandleCount : Directory.GetFiles("/proc/self/fd").Length;
+        void Attempt()
+        {
+            try { using Stream ignored = ResponseFileInput.Open(args[1], _ => throw new UsageFailure()); }
+            catch (UsageFailure) { return; }
+            throw new InvalidOperationException("非普通文件必须拒绝，不能用成功路径冒充失败释放验收");
+        }
+        for (int i = 0; i < 32; i++) Attempt();
+        int before = CountHandles();
+        for (int i = 0; i < 2048; i++) Attempt();
+        int after = CountHandles();
+        Console.WriteLine($"{before}:{after}");
+        return after <= before + 2 ? 0 : 1;
+    }
+    if (args[0] == "exclusive")
+    {
+        using var held = new FileStream(args[1], FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+        Console.WriteLine("READY");
+        Console.ReadLine();
+        return 0;
+    }
+    using Stream stream = ResponseFileInput.Open(args[1], _ => new UsageFailure());
+    if (args[0] == "hold") { Console.WriteLine("READY"); Console.ReadLine(); }
+    using var output = new MemoryStream();
+    stream.CopyTo(output);
+    Console.WriteLine(Convert.ToHexString(output.ToArray()));
+    return 0;
+}
+catch (UsageFailure) { Console.Error.WriteLine("USAGE"); return 2; }
+catch (UnauthorizedAccessException) { Console.Error.WriteLine("ACCESS"); return 5; }
+catch (IOException) { Console.Error.WriteLine("IO"); return 3; }
+
+sealed class UsageFailure : Exception;
