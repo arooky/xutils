@@ -2,6 +2,7 @@
 """质量入口的缺项、用法与子进程失败传播；可附 Linux 插桩夹具。"""
 import argparse
 import importlib.util
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -16,6 +17,25 @@ spec.loader.exec_module(quality)
 
 
 class GateTests(unittest.TestCase):
+    def test_report_directory_is_exclusive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report"
+            report.mkdir()
+            original = report / "report.json"
+            original.write_bytes(b"original evidence")
+            result = subprocess.run([sys.executable, DRIVER, "release", "--build-dir", directory,
+                                     "--report-dir", report], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(original.read_bytes(), b"original evidence")
+
+    def test_failure_report_does_not_claim_success(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "report"
+            result = subprocess.run([sys.executable, DRIVER, "quality-debug", "--smoke", "--build-dir", directory,
+                                     "--report-dir", report], capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(json.loads((report / "report.json").read_bytes())["passed"])
+
     def test_usage(self):
         for args in (["typo", "--build-dir", "."], ["release"]):
             result = subprocess.run([sys.executable, DRIVER, *args], capture_output=True)

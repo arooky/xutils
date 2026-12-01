@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """在当前 x64 平台构建并实跑 C++ 质量门禁。"""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import platform
+import re
 import shlex
 import shutil
 import subprocess
@@ -20,6 +22,45 @@ TOOLS = ("hashx", "headx", "encx", "proctree", "watchfile", "pidofx", "ownx")
 def run(args, **kwargs):
     print(shlex.join(list(map(str, args))), flush=True)
     return subprocess.run(args, cwd=SOURCE, check=True, **kwargs)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def release_smoke(build, report):
+    artifacts = []
+    for tool in TOOLS:
+        folder = build / "apps" / tool
+        binary = folder / (tool + (".exe" if os.name == "nt" else ""))
+        before = digest(binary)
+        for option in ("version", "help"):
+            with (report / f"{tool}-{option}.stdout").open("wb") as out, (report / f"{tool}-{option}.stderr").open("wb") as err:
+                run([binary, "--" + option], stdout=out, stderr=err)
+        match = re.search(r'set\(\w+_VERSION_VALUE "([^"]+)"', (SOURCE / "apps" / tool / "CMakeLists.txt").read_text(encoding="utf-8"))
+        if not match or (report / f"{tool}-version.stdout").read_text(encoding="utf-8").strip() != tool + " " + match[1]:
+            raise ValueError(f"{tool} 产物版本与构建来源不符")
+        if (report / f"{tool}-help.stdout").stat().st_size < 100:
+            raise ValueError(f"{tool} 帮助输出缺失")
+        original = ROOT / "scripts/smoke-report.json"
+        # 固定 smoke 报告每次覆盖，先清除本工作树旧报告，防止误读历史结果。
+        original.unlink(missing_ok=True)
+        with (report / f"{tool}-smoke.stdout").open("wb") as out, (report / f"{tool}-smoke.stderr").open("wb") as err:
+            try:
+                run(["pwsh", "-NoProfile", "-File", ROOT / "scripts/smoke.ps1", "-Tool", tool,
+                     "-Json", "-BinariesRoot", folder], stdout=out, stderr=err)
+            finally:
+                if original.is_file():
+                    shutil.copyfile(original, report / f"{tool}-smoke.json")
+        data = json.loads((report / f"{tool}-smoke.json").read_bytes())
+        counts = data["summary"]
+        if (data["tool"] != tool or Path(data[tool]).resolve() != binary or digest(binary) != before
+                or counts["failed"] != 0 or counts["skipped"] != 0 or counts["passed"] <= 0):
+            raise ValueError(f"{tool} smoke 来源、实跑或结果不符合要求")
+        artifacts.append(dict(tool=tool, version=match[1], sha256=before, summary=counts,
+                              dlls={path.name: digest(path) for path in folder.glob("*.dll")}))
+    (report / "artifacts.json").write_text(json.dumps(artifacts, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def check_suite(planned, actual, linux, sanitized):
@@ -67,13 +108,15 @@ def run_tests(build, config, report, linux, sanitized):
     check_suite(planned, ET.parse(report / "ctest.xml").getroot(), linux, sanitized)
 
 
-def gate(args):
+def gate(args, report=None):
     linux = sys.platform.startswith("linux")
     if (not linux and os.name != "nt") or platform.machine().lower() not in ("amd64", "x86_64"):
         raise ValueError("本门禁只支持原生 Windows/Linux x64")
     sanitized = args.profile == "linux-sanitizers"
     if sanitized and not linux:
         raise ValueError("ASan+UBSan 门禁要求 Linux")
+    if args.smoke and args.profile != "release":
+        raise ValueError("发布 smoke 只接受普通 Release 配置")
     build = args.build_dir.resolve()
     cache = args.deps_dir.resolve() if args.deps_dir else build / "deps"
     config = "Release" if args.profile == "release" else "Debug"
@@ -91,17 +134,26 @@ def gate(args):
     run(["pwsh", "-NoProfile", "-File", ROOT / "samples/generate.ps1"])
     run(configure)
     run(["cmake", "--build", build])
-    report = Path(tempfile.mkdtemp(prefix="quality-", dir=build))
+    report = report or Path(tempfile.mkdtemp(prefix="quality-", dir=build))
     print(f"本次报告目录 {report}", flush=True)
     if sanitized:
         commands = json.loads((build / "compile_commands.json").read_bytes())
         if not commands or any("-fsanitize=address,undefined" not in item["command"].split() for item in commands):
             raise ValueError("项目编译单元缺少 ASan+UBSan 插桩")
     run_tests(build, config, report, linux, sanitized)
+    for name in ("CMakeCache.txt", "compile_commands.json", "vcpkg-manifest-install.log"):
+        if (build / name).is_file():
+            shutil.copyfile(build / name, report / name)
+    if sanitized:
+        run([sys.executable, ROOT / "scripts/tests/cpp-quality.Tests.py", "--probe",
+             build / "tests/quality/xutils_sanitizer_control"])
     if config == "Release":
         exe = build / "apps/hashx" / ("hashx" if linux else "hashx.exe")
         run([sys.executable, "-E", ROOT / "xutils-cpp/tests/hashx/acceptance.py", "--executable", exe,
              "--repo", ROOT, "--out", report / "hashx", "--resource"])
+    if args.smoke:
+        release_smoke(build, report)
+    return report
 
 
 def main():
@@ -110,14 +162,32 @@ def main():
     parser.add_argument("--build-dir", type=Path, required=True, help="当前配置专属 Ninja 构建目录")
     parser.add_argument("--deps-dir", type=Path, help="同任务、同平台的私有 vcpkg 目录")
     parser.add_argument("--bash", type=Path, help="用于补全测试的本平台 Bash")
+    parser.add_argument("--report-dir", type=Path, help="全新证据目录，含可复查原件清单")
+    parser.add_argument("--smoke", action="store_true", help="普通 Release 追加七工具版本、帮助和严格 smoke")
+    args = parser.parse_args()
+    report = None
+    result = dict(schema=1, passed=False, profile=args.profile, platform=platform.system().lower())
+    code = 0
     try:
-        gate(parser.parse_args())
+        result["sha"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip()
+        if args.report_dir:
+            requested_report = args.report_dir.resolve()
+            requested_report.mkdir(parents=True, exist_ok=False)
+            report = requested_report
+        report = gate(args, report)
+        result["passed"] = True
     except subprocess.CalledProcessError as error:
-        return error.returncode if error.returncode > 0 else 1
-    except (ValueError, OSError, ET.ParseError) as error:
+        result["reason"] = str(error)
+        code = error.returncode if error.returncode > 0 else 1
+    except (ValueError, OSError, KeyError, TypeError, ET.ParseError) as error:
+        result["reason"] = str(error)
         print(str(error), file=sys.stderr)
-        return 1
-    return 0
+        code = 1
+    if report is not None and report.is_dir():
+        result["files"] = {path.relative_to(report).as_posix(): digest(path)
+                           for path in sorted(report.rglob("*")) if path.is_file() and path.name != "report.json"}
+        (report / "report.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return code
 
 
 if __name__ == "__main__":

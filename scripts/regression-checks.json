@@ -1,5 +1,5 @@
 {
-  "schema": 1,
+  "schema": 2,
   "checks": [
     {
       "id": "version-index",
@@ -199,6 +199,229 @@
         "key": "status",
         "equals": "passed"
       }
+    },
+    {
+      "id": "runner-contract",
+      "group": "合成回归",
+      "purpose": "统一入口或 C++ 驱动的失败传播与原件校验",
+      "trigger": "修改回归入口、登记策略或 C++ 驱动",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "tools": [
+        "git"
+      ],
+      "inputs": {},
+      "prerequisite": "Python、Git；C++ 驱动自检另需 CMake/CTest，不需要产品构建",
+      "argv": [
+        "{python}",
+        "scripts/tests/regression.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "cpp-contract",
+      "group": "合成回归",
+      "purpose": "统一入口或 C++ 驱动的失败传播与原件校验",
+      "trigger": "修改回归入口、登记策略或 C++ 驱动",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "tools": [
+        "cmake",
+        "ctest"
+      ],
+      "inputs": {},
+      "prerequisite": "Python、Git；C++ 驱动自检另需 CMake/CTest，不需要产品构建",
+      "argv": [
+        "{python}",
+        "scripts/tests/cpp-quality.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "result": null
+    },
+    {
+      "id": "cpp-debug",
+      "group": "原生门禁",
+      "purpose": "C++ 完整构建、CTest 与适用检测器，Release 另验资源和七工具 smoke",
+      "trigger": "修改 C++ 源码、依赖、测试或构建",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "tools": [
+        "cmake",
+        "ctest",
+        "ninja",
+        "pwsh",
+        "git"
+      ],
+      "inputs": {
+        "cpp-build": "directory",
+        "cpp-deps": "directory",
+        "bash": "executable"
+      },
+      "prerequisite": "原生 x64 编译器环境、VCPKG_ROOT、已核实 vcpkg、独占构建根与依赖目录；Windows 需 MSVC 开发环境",
+      "argv": [
+        "{python}",
+        "scripts/cpp-quality.py",
+        "quality-debug",
+        "--build-dir",
+        "{cpp-build}/quality-debug",
+        "--deps-dir",
+        "{cpp-deps}",
+        "--bash",
+        "{bash}",
+        "--report-dir",
+        "{evidence}/quality"
+      ],
+      "timeout_seconds": 7200,
+      "result": {
+        "path": "quality/report.json",
+        "key": "passed",
+        "equals": true,
+        "manifest": true
+      }
+    },
+    {
+      "id": "cpp-release",
+      "group": "原生门禁",
+      "purpose": "C++ 完整构建、CTest 与适用检测器，Release 另验资源和七工具 smoke",
+      "trigger": "修改 C++ 源码、依赖、测试或构建",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "tools": [
+        "cmake",
+        "ctest",
+        "ninja",
+        "pwsh",
+        "git"
+      ],
+      "inputs": {
+        "cpp-build": "directory",
+        "cpp-deps": "directory",
+        "bash": "executable"
+      },
+      "prerequisite": "原生 x64 编译器环境、VCPKG_ROOT、已核实 vcpkg、独占构建根与依赖目录；Windows 需 MSVC 开发环境",
+      "argv": [
+        "{python}",
+        "scripts/cpp-quality.py",
+        "release",
+        "--build-dir",
+        "{cpp-build}/release",
+        "--deps-dir",
+        "{cpp-deps}",
+        "--bash",
+        "{bash}",
+        "--report-dir",
+        "{evidence}/quality",
+        "--smoke"
+      ],
+      "timeout_seconds": 7200,
+      "result": {
+        "path": "quality/report.json",
+        "key": "passed",
+        "equals": true,
+        "manifest": true
+      }
+    },
+    {
+      "id": "cpp-sanitizers",
+      "group": "原生门禁",
+      "purpose": "C++ 完整构建、CTest 与适用检测器，Release 另验资源和七工具 smoke",
+      "trigger": "修改 C++ 源码、依赖、测试或构建",
+      "platforms": [
+        "linux"
+      ],
+      "tools": [
+        "cmake",
+        "ctest",
+        "ninja",
+        "pwsh",
+        "git"
+      ],
+      "inputs": {
+        "cpp-build": "directory",
+        "cpp-deps": "directory",
+        "bash": "executable"
+      },
+      "prerequisite": "原生 x64 编译器环境、VCPKG_ROOT、已核实 vcpkg、独占构建根与依赖目录；Windows 需 MSVC 开发环境",
+      "argv": [
+        "{python}",
+        "scripts/cpp-quality.py",
+        "linux-sanitizers",
+        "--build-dir",
+        "{cpp-build}/linux-sanitizers",
+        "--deps-dir",
+        "{cpp-deps}",
+        "--bash",
+        "{bash}",
+        "--report-dir",
+        "{evidence}/quality"
+      ],
+      "timeout_seconds": 7200,
+      "result": {
+        "path": "quality/report.json",
+        "key": "passed",
+        "equals": true,
+        "manifest": true
+      }
+    }
+  ],
+  "profiles": [
+    {
+      "id": "repository",
+      "purpose": "仓库事实与回归基础脚本",
+      "trigger": "修改仓库索引、回归登记/入口、工作流或基础脚本",
+      "checks": [
+        "version-index",
+        "script-catalog",
+        "workflow",
+        "workflow-closeout",
+        "release-package",
+        "dotnet-preparation",
+        "go-parser",
+        "runner-contract",
+        "cpp-contract"
+      ],
+      "limitations": [
+        "只认证上述仓库和脚本契约；不代替产品构建、原生漏洞扫描或发布验收。",
+        "纯文档变动可按具体内容选择单项，仍需人工核对链接、规范条款及规则镜像。"
+      ]
+    },
+    {
+      "id": "go",
+      "purpose": "Go 源码或依赖改动的本平台原生质量",
+      "trigger": "修改 Go 产品、依赖或共享测试，两个平台分别运行",
+      "checks": [
+        "go-parser",
+        "go-native"
+      ],
+      "limitations": [
+        "本次仅认证报告所在平台；Windows 与 Linux 必须各自实跑。",
+        "不代替受影响工具的优化产物、版本、smoke、终端、补全及安装消费专项。"
+      ]
+    },
+    {
+      "id": "cpp",
+      "purpose": "C++ 改动的本平台普通构建与检测配置",
+      "trigger": "修改 C++ 源码、依赖、测试、构建或质量驱动，两个平台分别运行",
+      "checks": [
+        "cpp-contract",
+        "cpp-debug",
+        "cpp-release",
+        "cpp-sanitizers"
+      ],
+      "limitations": [
+        "仅认证报告所在平台；Windows 全产品 sanitizer、Clang 组合与第三方库插桩未包含。",
+        "普通 Release 含七工具版本/帮助/smoke 和 Hashx 原预算；产品专属终端、编码和安装消费仍按变更影响另验。",
+        "测试体内部条件跳过以 CTest 原始日志为准，不因集合通过推断全部条件已覆盖。"
+      ]
     }
   ]
 }

@@ -4,10 +4,25 @@
 
 ```text
 python scripts/regression.py list
+python scripts/regression.py list --profiles
+python scripts/regression.py plan --profile cpp
+python scripts/regression.py run --profile repository --evidence .ci-local/repository-01
 python scripts/regression.py verify --evidence .ci-local/regression-01
 ```
 
 `list` 列出每项适用平台、输入、命令和触发建议。`plan` 展开所选 argv，允许预览尚未提供的输入。这两个操作只读登记文件。按改动选择一项或多项 ID，`run` 按参数顺序串行执行，遇子检查失败仍收集其余结果。每次使用新目录，已存在的目录会被拒绝。建议选择仓库外或已忽略的 `.ci-local` 目录，以便需要干净树的原生检查正常工作。
+
+## 应验集合与边界
+
+`--profile` 声明改动涉及的范围，可选多个集合。单独使用时按登记顺序运行本平台必需项；和 `--check` 合用时只运行显式 ID，适合诊断，但遗漏必需项时退出非零。`plan --profile` 返回展开命令与应验/遗漏/不适用清单，预览不表示已验收。未知/重复/空集合、集合没有本平台适用项均拒绝。不同集合引用同一检查时只运行一次。不自动猜测 Git 改动或忽略外部专项。
+
+| 集合 | 明确适用的改动 | 必需范围与额外责任 |
+|---|---|---|
+| repository | 仓库索引、回归登记/入口、工作流与基础脚本 | 版本、镜像、清单、旧/v2 协议、安装事务、.NET 准备、Go 解析、runner 与 C++ 驱动自检。只证明脚本契约；纯文档可按内容选 ID 并人工核对链接/条款 |
+| go | Go 源码、依赖、测试或质量门禁 | Go 解析与本平台原生 test/vet/race/漏洞扫描；两平台各跑。受影响产品的优化实物、smoke、终端、补全和分发另按产品契约验收 |
+| cpp | C++ 源码、依赖、测试、构建或质量驱动 | 驱动自检、普通 Debug/Release 完整 CTest；Release 的原 Hashx 预算与七工具严格 smoke；Linux 另含 ASan+UBSan 和吞错父进程负控制。Windows sanitizer 不计作已覆盖 |
+
+共享组件按实际调用者扩展验收：Go `cliio` 改动除全模块门禁，还检查实际引用产品的失败/取消/退出映射；C++ 构建/依赖影响七工具，按本集合全量构建，产品专项仍按各自设计；.NET 标准流/响应文件改动须完整 solution、适用 AOT 与所有实际调用方专项，本次没有将这些外部实物门禁登记为一个完整集合。发布仍按规范 §11.2 核对来源、许可、安装/升级/回退；任何集合通过都不自动完成发布。
 
 | 检查 ID | 何时选择 | 实际证据 |
 |---|---|---|
@@ -18,10 +33,14 @@ python scripts/regression.py verify --evidence .ci-local/regression-01
 | dotnet-preparation | 修改 SDK、审计或缓存准备策略 | 模拟 SDK、临时缓存与子进程。Windows 普通用户需要可创建测试目录链接的环境 |
 | go-parser | 修改 Go 测试事件或漏洞分级 | 合成事件与失败传播的解析检查 |
 | go-native | 修改 Go 源码、依赖或测试 | 选定原生平台上的完整质量门禁，需要显式输入及官方依赖/漏洞服务 |
+| runner-contract、cpp-contract | 修改统一入口/策略或 C++ 驱动 | 使用真实子进程及 CTest 合成仓库的契约检查，C++ 自检需要 CMake/CTest |
+| cpp-debug、cpp-release、cpp-sanitizers | 修改 C++ 源码、依赖、测试或构建 | 当前平台真实构建；最后一项仅 Linux。显式传入构建根、依赖目录和 Bash，见下方 |
 
 ## 结果与扩展
 
 `report.json` 记录开始前的 Git SHA、脏树状态、平台、执行顺序、每项实际 argv、原始退出码与六类计数。各 ID 子目录含 `stdout.bin`、`stderr.bin`；有登记子报告的通过项还记录结果文件和 SHA256。汇总 SHA256 另存 `report.sha256`。`verify` 读回汇总与已登记原件并重新计算哈希。保留失败轮次，复验另选新目录。
+
+schema 3 另保存原字节 `catalog.json` 及 hash、显式选择、profile、应验集合、不适用原因、遗漏项和覆盖状态。`complete` 只表示所声明集合在本次平台的必需项都通过；`incomplete` 包括遗漏/缺前提/失败；只按 ID 运行标为 `unscoped`。`verify` 从快照重新推导集合并核对整张结果表，不能删掉 required/selected/结果行来冒充完整。它同时重读子报告成功字段；声明原件清单的 C++ 报告还核对源码 SHA 和每个原件。hash 用于发现证据变动，不提供外部签名认证。schema 1/2 仍可复查，但明确标为 `legacy-selection-only`，不会获得新集合完整认证。
 
 | 状态 | 判据 |
 |---|---|
@@ -32,9 +51,9 @@ python scripts/regression.py verify --evidence .ci-local/regression-01
 | inapplicable | 选中检查不适用于本平台 |
 | not-run | 已登记但本次未选，单列计数 |
 
-运行与复查仅在所有选中项通过时返回 0；未知/空集合、配置、报告、哈希异常均返回非零。JSON 结果写 stdout，运行进度与错误写 stderr。子检查内部的 SKIP、Go 公告层级和产品边界以原始报告为准。T06 历史 Go 结果为每组 8 项模块级公告、0 项包级、0 项可达；仅运行 go-parser 不会刷新该结论。
+运行与复查仅在所有选中项通过且声明集合没有缺项时返回 0；集合预期不适用项单列，不伪造 passed；调用者显式选择不适用检查仍非零。未知/空集合、配置、报告、哈希异常均返回非零。JSON 结果写 stdout，运行进度与错误写 stderr。子检查内部的 SKIP、Go 公告层级和产品边界以原始报告为准；仅运行 go-parser 不会刷新真实扫描结论。
 
-新增可持续检查时，在[静态登记表](../../scripts/regression-checks.json)添加唯一 ID，填写用途、适用平台、前提、工具、输入类型、argv、触发建议、有界超时与结果契约。默认日志在每个 ID 的证据子目录。`{python}` 使用当前解释器，`{evidence}` 展开为该检查的独占目录，具名输入通过 `--input 名称=路径` 传入。`result` 可声明相对 JSON 文件、成功字段及预期标量。选择能用退出码和证据明确判断结果的现有脚本；保留其原有验收条件。修改入口后运行 `python scripts/tests/regression.Tests.py`，修改清单时另运行 `python scripts/tests/script-catalog.Tests.py`。
+新增可持续检查时，在[静态登记表](../../scripts/regression-checks.json)添加唯一 ID，填写用途、适用平台、前提、工具、输入类型、argv、触发建议、有界超时与结果契约，并明确哪些 profile 必须引用。默认日志在每个 ID 的证据子目录。`{python}` 使用当前解释器，`{evidence}` 展开为该检查的独占目录，具名输入通过 `--input 名称=路径` 传入，目录输入可附安全相对后缀。`result` 可声明相对 JSON 文件、成功字段及预期标量；`manifest: true` 要求子报告同时含本次源码 `sha` 和非空 `files` 相对原件/hash。选择能用退出码和证据明确判断结果的现有脚本；保留其原有验收条件。修改入口后运行 `python scripts/tests/regression.Tests.py`，修改清单时另运行 `python scripts/tests/script-catalog.Tests.py`。
 
 ## 实物与原生验收
 
@@ -42,6 +61,6 @@ python scripts/regression.py verify --evidence .ci-local/regression-01
 
 - **.NET 全栈和发布**。先运行 `python scripts/dotnet-toolchain.py --work <任务缓存> prepare`，再运行 `python scripts/dotnet-toolchain.py --work <任务缓存> run -- test xutils-dotnet/XUtils.slnx -c Release`。单工具另用同一入口执行 `run -- publish <项目.csproj> -c Release -r <本机RID> -p:PublishAot=true -o <产物目录>`。需要目标平台编译器、固定 SDK/runtime、官方依赖恢复与审计。[.NET 准备与恢复](dotnet-toolchain.md)
 - **Go 全模块**。选用与策略匹配的原生 Go、govulncheck、C 编译器，准备任务专属缓存目录，然后运行 `python scripts/regression.py run --check go-native --input go=<Go路径> --input govulncheck=<扫描器路径> --input cc=<编译器路径> --input cache=<任务缓存目录> --evidence <新目录>`。内层脚本执行全模块 test/vet、适用 race 与三组漏洞扫描；另行执行真实负控制时，向 `python scripts/tests/go-quality.Tests.py` 同时传入 `--go`、`--govulncheck`、`--cc`、`--cache`、`--output` 五个路径。[Go 原生门禁与覆盖边界](go-quality.md)
-- **C++ 全栈**。在 `xutils-cpp` 目录，使用本机编译器、Ninja、CMake 与固定基线的 vcpkg，将当前子进程的 `VCPKG_ROOT` 指向准备好的 vcpkg。运行 `cmake --preset default -B <新构建目录> -DCMAKE_BUILD_TYPE=Release`、`cmake --build <构建目录>`、`ctest --test-dir <构建目录> -C Release --output-on-failure --no-tests=error`。另一维护任务的检测接口待其独立验收后登记。[仓库 preset](../../xutils-cpp/CMakePresets.json)
+- **C++ 全栈**。按 [C++ 准备说明](cpp-quality.md)进入本机编译器环境，设置本子进程 `VCPKG_ROOT` 和私有缓存。预先建立独占构建根与依赖目录，执行 `python scripts/regression.py run --profile cpp --input cpp-build=<构建根> --input cpp-deps=<依赖目录> --input bash=<本平台Bash可执行文件> --evidence <新证据目录>`。各配置自动使用不同子目录；不跨平台或编译器复用构建树。Windows Bash 可来自 Git for Windows，Linux 使用原生 Bash。每项保存质量子报告、完整 CTest 和原件 hash，Release 追加七工具 smoke，Linux 追加完整检测构建。[仓库 preset](../../xutils-cpp/CMakePresets.json)
 - **发布产物 smoke**。对本平台完整产物目录及本次夹具运行 `pwsh scripts/smoke.ps1 -Tool all -BinariesRoot <产物根> -FixturesRoot <夹具目录> -Generate -Json`。归档固定写出的 smoke 报告并逐项检查 FAIL/SKIP。仅修改 smoke 结构时，兼容性差分另跑 `python scripts/tests/smoke-contract.Tests.py --run <新目录>`，需要 Git 历史、PowerShell 7 与 .NET 10 SDK。[smoke 参数与产物布局](../../scripts/README.md)
 - **产品专项与真实终端**。例如 `python scripts/tests/encx-acceptance.py --repo <仓库> --exe <本平台Encx> --logs <新日志目录>`；Linux 故障注入另传 `--fault-library <本次夹具库>`。Windows 经典控制台使用 `python scripts/tests/dotnet-terminal-contract.py --config <用例JSON> --pwsh <pwsh.exe> --out <新目录>`，配置需含 artifacts、实物 path/tool 与各 case 的 args/channel/contains/exit_code。使用普通用户本地控制台会话；诊断选项另作故障取证。各产品的 AOT、PTY、补全与资源验收按产品设计及清单选入口。[专项脚本清单](../../scripts/README.md)

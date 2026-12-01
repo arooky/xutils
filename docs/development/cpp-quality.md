@@ -24,6 +24,8 @@ python3 scripts/tests/cpp-quality.Tests.py --probe ../b-san/tests/quality/xutils
 
 驱动生成仓库测试夹具，使用 Ninja、固定 triplet、测试开启的 configure preset 和私有 vcpkg 安装目录，全构建并执行 `ctest --output-on-failure --no-tests=error`。默认开发 preset 仍是 Debug。严格模式要求补全测试的两种 shell。各次运行在构建目录下新建 `quality-*`，保存登记清单、CTest JUnit 和完整测试日志。退出非零时查对应命令的双流，以及 CTest 的 `Testing/Temporary/LastTest.log`。验收时同时保全 SHA、缓存配置和实际产物散列。`scripts/tests/cpp-quality.Tests.py` 可单独运行参数、空测试、漏项和失败传播回归。
 
+也可传 `--report-dir <全新目录>` 固定本次证据位置；已存在目录拒绝且不覆盖。报告包含真实源码 SHA、平台、配置、成功状态及原件 SHA256，失败保留原件并记录 `passed: false`。Linux 检测配置还自动运行上述吞错父进程负控制。普通 Release 可加 `--smoke`，自动核对七工具版本/帮助及严格 smoke、保存每个固定 smoke 报告和实物 hash；其他配置拒绝该选项。完整命令双流由调用者或[统一回归入口](testing.md)保存。统一入口的 `cpp` 集合已登记各配置及驱动自检，两平台必须分别实跑。
+
 ## 告警与检测覆盖
 
 - 普通构建保留既有默认选项。质量 preset 对项目库、CLI、测试和子进程助手单独应用编译选项。MSVC 使用 /W4、/permissive-；未使用参数、格式串类型、缺少返回值对应 C4100、C4477、C4715 升为错误。GCC/Clang 使用 -Wall、-Wextra、-Wpedantic；unused-parameter、format、return-type 升为错误。其他告警继续输出。vcpkg 依赖按其自身构建规则处理。

@@ -16,7 +16,7 @@ RUNNER = Path(__file__).resolve().parents[1] / "regression.py"
 BASE = dict(id="success", group="合成", purpose="运行真实子进程", trigger="契约变更",
             platforms=["windows", "linux"], prerequisite="Python、Git 与本地临时目录",
             tools=[], inputs={}, argv=["{python}", "probe.py", "success"], timeout_seconds=15, result=None)
-PROBE = """import os, subprocess, sys, time
+PROBE = """import os, subprocess, sys, time, json, hashlib
 from pathlib import Path
 mode = sys.argv[1]
 if mode == 'timer':
@@ -32,6 +32,10 @@ else:
     if mode == 'fail': sys.exit(17)
     if mode == 'broken': Path(sys.argv[2]).write_bytes(b'{')
     if mode == 'arg': assert sys.argv[2] == '中文 空格 & $()'
+    if mode in ('manifest', 'negative-result'):
+        report = Path(sys.argv[2])
+        (report.parent/'data.bin').write_bytes(b'child evidence')
+        report.write_text(json.dumps(dict(ok=mode=='manifest', sha=subprocess.check_output(['git','rev-parse','HEAD']).decode().strip(), files={'data.bin':hashlib.sha256(b'child evidence').hexdigest()})))
 """
 
 
@@ -51,6 +55,10 @@ def fixture(root):
         ("broken-result", dict(argv=["{python}", "probe.py", "broken", "{evidence}/result.json"],
                                result=dict(path="result.json", key="ok", equals=True))),
         ("argument", dict(argv=["{python}", "probe.py", "arg", "中文 空格 & $()"])),
+        ("manifest", dict(argv=["{python}", "probe.py", "manifest", "{evidence}/result.json"],
+                          result=dict(path="result.json", key="ok", equals=True, manifest=True))),
+        ("negative-result", dict(argv=["{python}", "probe.py", "negative-result", "{evidence}/result.json"],
+                                 result=dict(path="result.json", key="ok", equals=True))),
     ]:
         checks.append({**copy.deepcopy(BASE), **fields, "id": name})
     config = scripts / "regression-checks.json"
@@ -84,6 +92,18 @@ class RunnerContract(unittest.TestCase):
     def run_checks(self, expected, *names, extra=()):
         self.invoke(expected, "run", "--check", *names, "--evidence", self.out, *extra)
         return json.loads((self.out / "report.json").read_bytes())
+
+    def profiles(self):
+        data = json.loads(self.config.read_bytes())
+        data.update(schema=2, profiles=[dict(id="local", purpose="本平台必要集合", trigger="入口变化",
+                    checks=["success", "argument", "inapplicable"], limitations=["合成契约，不是产品验收"]),
+                    dict(id="foreign", purpose="另一平台", trigger="平台检查", checks=["inapplicable"], limitations=["平台限定"])])
+        self.config.write_text(json.dumps(data), encoding="utf-8")
+
+    def save_report(self, report):
+        path = self.out / "report.json"
+        path.write_text(json.dumps(report), encoding="utf-8")
+        (self.out / "report.sha256").write_text(hashlib.sha256(path.read_bytes()).hexdigest(), encoding="ascii")
 
     def test_list_plan_read_only(self):
         self.assertGreater(len(json.loads(self.invoke(0, "list").stdout)), 1)
@@ -160,10 +180,94 @@ class RunnerContract(unittest.TestCase):
         self.invoke(1, "verify", "--evidence", self.out)
 
     def test_missing_child_report_is_failure(self):
-        report = self.run_checks(1, "bad-result", "broken-result")
+        report = self.run_checks(1, "bad-result", "broken-result", "negative-result")
         for row in report["checks"]:
-            if row["id"] in ("bad-result", "broken-result"):
+            if row["id"] in ("bad-result", "broken-result", "negative-result"):
                 self.assertEqual((row["status"], row["exit_code"]), ("failed", 0))
+
+    def test_profile_plan_and_complete(self):
+        self.profiles()
+        self.assertEqual(len(json.loads(self.invoke(0, "list", "--profiles").stdout)), 2)
+        plan = json.loads(self.invoke(0, "plan", "--profile", "local").stdout)
+        self.assertEqual(plan["coverage"]["required"], ["success", "argument"])
+        self.assertEqual(plan["coverage"]["inapplicable"][0]["id"], "inapplicable")
+        self.assertFalse(self.out.exists())
+        self.invoke(0, "run", "--profile", "local", "--evidence", self.out)
+        report = json.loads((self.out / "report.json").read_bytes())
+        self.assertEqual(report["selected"], ["success", "argument"])
+        self.assertEqual(report["coverage"]["status"], "complete")
+        self.invoke(0, "verify", "--evidence", self.out)
+
+    def test_partial_profile_is_incomplete(self):
+        self.profiles()
+        report = self.run_checks(1, "success", extra=("--profile", "local"))
+        self.assertEqual(report["counts"]["passed"], 1)
+        self.assertEqual(report["coverage"]["omitted"], ["argument"])
+        self.assertEqual(report["coverage"]["status"], "incomplete")
+        self.invoke(1, "verify", "--evidence", self.out)
+
+    def test_unknown_empty_and_inapplicable_profiles(self):
+        self.profiles()
+        for names in (("unknown",), ("foreign",), ("local", "local"), ()):
+            self.assertNotEqual(cli(self.root, "run", "--profile", *names, "--evidence", self.out).returncode, 0)
+            self.assertFalse(self.out.exists())
+
+    def test_profile_report_cannot_drop_required_items(self):
+        self.profiles()
+        self.invoke(0, "run", "--profile", "local", "--evidence", self.out)
+        original = json.loads((self.out / "report.json").read_bytes())
+        for kind in ("required", "selected", "row", "platform"):
+            report = copy.deepcopy(original)
+            if kind == "required": report["coverage"]["required"].remove("argument")
+            if kind == "selected": report["selected"].remove("argument")
+            if kind == "row": report["checks"] = [row for row in report["checks"] if row["id"] != "argument"]
+            if kind == "platform": report["system"] = "unsupported"
+            self.save_report(report)
+            self.invoke(1, "verify", "--evidence", self.out)
+        self.save_report(original)
+        snapshot = self.out / "catalog.json"
+        snapshot.write_bytes(snapshot.read_bytes() + b' ')
+        self.invoke(1, "verify", "--evidence", self.out)
+
+    def test_manifest_and_child_success_rechecked(self):
+        report = self.run_checks(0, "manifest")
+        row = next(row for row in report["checks"] if row["id"] == "manifest")
+        self.assertIn("data.bin", row["files"])
+        child = self.out / "manifest/result.json"
+        data = json.loads(child.read_bytes())
+        data["ok"] = False
+        child.write_text(json.dumps(data), encoding="utf-8")
+        row["files"]["result.json"] = hashlib.sha256(child.read_bytes()).hexdigest()
+        self.save_report(report)
+        self.invoke(1, "verify", "--evidence", self.out)
+        data["ok"] = True
+        child.write_text(json.dumps(data), encoding="utf-8")
+        row["files"]["result.json"] = hashlib.sha256(child.read_bytes()).hexdigest()
+        self.save_report(report)
+        self.invoke(0, "verify", "--evidence", self.out)
+        valid = child.read_bytes()
+        data["sha"] = "0" * 40
+        child.write_text(json.dumps(data), encoding="utf-8")
+        row["files"]["result.json"] = hashlib.sha256(child.read_bytes()).hexdigest()
+        self.save_report(report)
+        self.invoke(1, "verify", "--evidence", self.out)
+        child.write_bytes(valid)
+        row["files"]["result.json"] = hashlib.sha256(valid).hexdigest()
+        self.save_report(report)
+        (self.out / "manifest/data.bin").unlink()
+        self.invoke(1, "verify", "--evidence", self.out)
+
+    def test_old_reports_do_not_certify_profiles(self):
+        report = self.run_checks(0, "success")
+        self.assertEqual(report["coverage"]["status"], "unscoped")
+        for schema in (2, 1):
+            legacy = copy.deepcopy(report)
+            legacy["schema"] = schema
+            if schema == 1:
+                for row in legacy["checks"]: row.pop("result_path")
+            self.save_report(legacy)
+            result = json.loads(self.invoke(0, "verify", "--evidence", self.out).stdout)
+            self.assertEqual(result["coverage"]["status"], "legacy-selection-only")
 
 
 def failure_probe(evidence):

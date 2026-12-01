@@ -63,9 +63,9 @@ def safe_file(base, relative):
     return path
 
 
-def catalog():
-    data = read_json(CATALOG)
-    require(type(data["schema"]) is int and data["schema"] == 1, "不支持的登记格式")
+def catalog(path=CATALOG):
+    data = read_json(path)
+    require(type(data["schema"]) is int and data["schema"] in (1, 2), "不支持的登记格式")
     checks = data["checks"]
     require(isinstance(checks, list) and checks, "检查表为空或损坏")
     ids = set()
@@ -89,7 +89,8 @@ def catalog():
             match = re.fullmatch(r"\{([a-z0-9-]+)\}(/[^{}]+)?", arg)
             if match:
                 key, suffix = match.groups()
-                require(key in {"python", "evidence", *inputs} and (not suffix or key == "evidence"), f"{name} 占位符错误")
+                require(key in {"python", "evidence", *inputs}
+                        and (not suffix or key == "evidence" or inputs.get(key) == "directory"), f"{name} 占位符错误")
                 if suffix:
                     check_relative(suffix[1:])
                 slots.add(key)
@@ -99,10 +100,73 @@ def catalog():
         require(type(item["timeout_seconds"]) is int and 1 <= item["timeout_seconds"] <= 86400, f"{name} 超时错误")
         result = item["result"]
         if result is not None:
-            require(isinstance(result, dict) and set(result) == {"path", "key", "equals"}
+            require(isinstance(result, dict) and set(result) in ({"path", "key", "equals"}, {"path", "key", "equals", "manifest"})
                     and isinstance(result["key"], str) and type(result["equals"]) in (bool, str), f"{name} 结果契约错误")
+            require("manifest" not in result or result["manifest"] is True, f"{name} 原件清单声明错误")
             check_relative(result["path"])
-    return checks
+    profiles = data.get("profiles", [])
+    require(isinstance(profiles, list) and (data["schema"] != 2 or profiles), "检查集合为空或损坏")
+    seen = set()
+    for profile in profiles:
+        require(isinstance(profile, dict) and set(profile) == {"id", "purpose", "trigger", "checks", "limitations"}, "集合字段错误")
+        name = profile["id"]
+        require(isinstance(name, str) and ID.fullmatch(name) and name not in seen, "集合 ID 重复或无效")
+        seen.add(name)
+        require(all(isinstance(profile[k], str) and profile[k].strip() for k in ("purpose", "trigger")), f"{name} 缺说明")
+        required = profile["checks"]
+        require(strings(required) and required and len(required) == len(set(required)) and set(required) <= ids, f"{name} 检查引用错误")
+        require(strings(profile["limitations"]) and profile["limitations"], f"{name} 缺覆盖边界")
+    return checks, profiles
+
+
+def selection(checks, profiles, requested, names, system):
+    items = {item["id"]: item for item in checks}
+    groups = {item["id"]: item for item in profiles}
+    require(strings(names) and len(names) == len(set(names)) and set(names) <= groups.keys(), "集合 ID 重复或未知")
+    require(requested is not None or names, "必须选择检查 ID 或集合")
+    if requested is not None:
+        require(strings(requested) and requested and len(requested) == len(set(requested))
+                and set(requested) <= items.keys(), "检查 ID 为空、重复或未知")
+    required, excluded, limits = [], [], []
+    for name in names:
+        applicable = [key for key in groups[name]["checks"] if system in items[key]["platforms"]]
+        require(applicable, f"集合 {name} 在 {system} 没有适用检查")
+        for key in groups[name]["checks"]:
+            if key in applicable:
+                if key not in required:
+                    required.append(key)
+            elif not any(row["id"] == key for row in excluded):
+                excluded.append(dict(id=key, reason=f"仅适用 {'/'.join(items[key]['platforms'])}，当前 {system}"))
+        limits.extend(text for text in groups[name]["limitations"] if text not in limits)
+    chosen = requested if requested is not None else required.copy()
+    return chosen, dict(profiles=names, required=required, inapplicable=excluded,
+                        omitted=[name for name in required if name not in chosen], limitations=limits)
+
+
+def coverage_result(coverage, rows):
+    statuses = {row["id"]: row["status"] for row in rows}
+    return dict(coverage, status=("unscoped" if not coverage["profiles"] else
+                "complete" if not coverage["omitted"] and all(statuses[key] == "passed" for key in coverage["required"])
+                else "incomplete"))
+
+
+def child_result(item, folder, source_sha):
+    result = item["result"]
+    if result is None:
+        return {}
+    path = safe_file(folder, result["path"])
+    report = read_json(path)
+    value = report[result["key"]]
+    require(type(value) is type(result["equals"]) and value == result["equals"], "子报告未通过")
+    files = {result["path"]: digest(path)}
+    if result.get("manifest"):
+        require(report["sha"] == source_sha, "子报告源码提交与本次回归不符")
+        require(isinstance(report["files"], dict) and report["files"], "子报告原件清单为空")
+        for relative, expected in report["files"].items():
+            nested = safe_file(path.parent, relative)
+            require(digest(nested) == expected, f"子报告原件哈希不符：{relative}")
+            files[nested.relative_to(folder).as_posix()] = expected
+    return files
 
 
 def git(*args):
@@ -186,7 +250,7 @@ def missing(item, inputs):
     return problems
 
 
-def check_one(item, row, folder, inputs):
+def check_one(item, row, folder, inputs, source_sha):
     folder.mkdir()
     row["argv"] = arguments(item, folder, inputs)
     if sys.platform not in ("win32", "linux") or platform.system().lower() not in item["platforms"]:
@@ -206,12 +270,8 @@ def check_one(item, row, folder, inputs):
                 env.update(TEMP=scratch, TMP=scratch, TMPDIR=scratch)
             with out.open("xb") as stdout, err.open("xb") as stderr:
                 row["status"], row["exit_code"] = execute(row["argv"], item["timeout_seconds"], stdout, stderr, env)
-        result = item["result"]
-        if result and row["status"] == "passed":
-            path = safe_file(folder, result["path"])
-            value = read_json(path)[result["key"]]
-            require(type(value) is type(result["equals"]) and value == result["equals"], "子报告未通过")
-            row["files"][result["path"]] = digest(path)
+        if row["status"] == "passed":
+            row["files"].update(child_result(item, folder, source_sha))
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
         row.update(status="failed", reason=str(exc))
     finally:
@@ -231,7 +291,7 @@ def verify(directory):
     report = read_json(path)
     rows = report["checks"]
     chosen = report["selected"]
-    require(type(report["schema"]) is int and report["schema"] in (1, 2) and strings(chosen)
+    require(type(report["schema"]) is int and report["schema"] in (1, 2, 3) and strings(chosen)
             and chosen and len(set(chosen)) == len(chosen) and isinstance(rows, list),
             "汇总格式或选中集合错误")
     require(re.fullmatch(r"(?:[a-f0-9]{40}|[a-f0-9]{64})", report["sha"])
@@ -241,6 +301,15 @@ def verify(directory):
             "汇总缺少来源或执行环境")
     names = [row["id"] for row in rows]
     require(len(set(names)) == len(names) and set(chosen) <= set(names), "汇总检查集合不完整")
+    items = None
+    if report["schema"] == 3:
+        snapshot = safe_file(directory, "catalog.json")
+        require(digest(snapshot) == report["catalog_sha256"], "登记快照哈希不符")
+        checks, profiles = catalog(snapshot)
+        items = {item["id"]: item for item in checks}
+        require(set(names) == items.keys(), "报告遗漏登记项")
+        selected, coverage = selection(checks, profiles, report["requested_checks"], report["profiles"], report["system"])
+        require(chosen == selected and report["coverage"] == coverage_result(coverage, rows), "集合完整性报告与策略不符")
     for row in rows:
         name, state = row["id"], row["status"]
         require(ID.fullmatch(name) and state in STATES and (state == "not-run") == (name not in chosen), "检查状态不符")
@@ -250,24 +319,33 @@ def verify(directory):
             require(row["exit_code"] is None and not row["files"], f"{name} 未执行却含运行结果")
         if state == "passed":
             expected = {"stdout.bin", "stderr.bin"}
-            if report["schema"] == 2 and row["result_path"] is not None:
+            if report["schema"] >= 2 and row["result_path"] is not None:
                 check_relative(row["result_path"])
                 expected.add(row["result_path"])
             require(type(row["exit_code"]) is int and row["exit_code"] == 0 and expected <= row["files"].keys(),
                     "通过项缺少退出码、双流或子报告")
+        if items is not None:
+            expected_path = items[name]["result"]["path"] if items[name]["result"] else None
+            require(row["result_path"] == expected_path, "子报告路径与登记快照不符")
+        if items is not None and state == "passed":
+            require(report["system"] in items[name]["platforms"], "不适用检查不能通过")
+            expected_files = child_result(items[name], directory / name, report["sha"])
+            require(all(row["files"].get(path) == sha for path, sha in expected_files.items()), "子报告原件未完整登记")
         for relative, expected in row["files"].items():
             require(digest(safe_file(directory, name + "/" + relative)) == expected, f"{name}/{relative} 哈希不符")
     require(totals(rows) == report["counts"], "汇总计数不符")
-    return all(row["status"] == "passed" for row in rows if row["id"] in chosen)
+    passed = all(row["status"] == "passed" for row in rows if row["id"] in chosen)
+    return passed and (report["schema"] != 3 or report["coverage"]["status"] != "incomplete")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
-    sub.add_parser("list", help="列出登记详情")
+    sub.add_parser("list", help="列出登记详情").add_argument("--profiles", action="store_true", help="列出检查集合及覆盖边界")
     for action in ("plan", "run"):
         cmd = sub.add_parser(action, help="预览命令" if action == "plan" else "执行选中的检查")
-        cmd.add_argument("--check", nargs="+", required=True, metavar="ID")
+        cmd.add_argument("--check", nargs="+", metavar="ID")
+        cmd.add_argument("--profile", nargs="+", default=[], metavar="ID", help="声明需要验收的检查集合；可与 --check 合用诊断子集")
         cmd.add_argument("--input", action="append", default=[], metavar="名称=路径")
         cmd.add_argument("--evidence", type=Path, required=action == "run")
     sub.add_parser("verify", help="复查已生成的汇总及哈希").add_argument("--evidence", type=Path, required=True)
@@ -275,13 +353,15 @@ def main():
     if args.action == "verify":
         directory = args.evidence.resolve()
         passed = verify(directory)
-        print(json.dumps({"report": str(directory / "report.json"), "passed": passed}, ensure_ascii=False))
+        report = read_json(directory / "report.json")
+        print(json.dumps({"report": str(directory / "report.json"), "passed": passed,
+                          "coverage": report["coverage"] if report["schema"] == 3 else {"status": "legacy-selection-only"}}, ensure_ascii=False))
         return 0 if passed else 1
-    checks = catalog()
+    checks, profiles = catalog()
     if args.action == "list":
-        print(json.dumps(checks, ensure_ascii=False, indent=2))
+        print(json.dumps(profiles if args.profiles else checks, ensure_ascii=False, indent=2))
         return 0
-    chosen = args.check
+    chosen, coverage = selection(checks, profiles, args.check, args.profile, platform.system().lower())
     items = {item["id"]: item for item in checks}
     require(len(set(chosen)) == len(chosen) and set(chosen) <= items.keys(), "检查 ID 重复或未知：" + " ".join(chosen))
     inputs = {}
@@ -292,26 +372,30 @@ def main():
         inputs[name] = str(Path(value).resolve())
     evidence = args.evidence.resolve() if args.evidence else Path("<新证据目录>")
     if args.action == "plan":
-        print(json.dumps([{"id": name, "argv": arguments(items[name], evidence / name, inputs),
+        plan = [{"id": name, "argv": arguments(items[name], evidence / name, inputs),
                            "prerequisite": items[name]["prerequisite"], "inputs": items[name]["inputs"],
-                           "result": str(evidence / name)} for name in chosen], ensure_ascii=False, indent=2))
+                           "result": str(evidence / name)} for name in chosen]
+        print(json.dumps(dict(checks=plan, coverage=coverage) if args.profile else plan, ensure_ascii=False, indent=2))
         return 0
     sha, status = git("rev-parse", "--verify", "HEAD"), git("status", "--porcelain=v1", "--untracked-files=all")
     evidence.mkdir(parents=True, exist_ok=False)
+    shutil.copyfile(CATALOG, evidence / "catalog.json")
     rows = {name: dict(id=name, status="not-run", argv=None, exit_code=None, files={},
                        result_path=item["result"]["path"] if item["result"] else None) for name, item in items.items()}
-    report = dict(schema=2, sha=sha, dirty=bool(status), git_status=status, cwd=str(ROOT),
+    report = dict(schema=3, sha=sha, dirty=bool(status), git_status=status, cwd=str(ROOT),
                   platform=platform.platform(), python=sys.version, catalog_sha256=digest(CATALOG),
+                  system=platform.system().lower(), profiles=args.profile, requested_checks=args.check,
                   started=datetime.now(timezone.utc).isoformat(), selected=chosen, checks=list(rows.values()))
     for name in chosen:
         print(f"运行 {name}", file=sys.stderr, flush=True)
-        check_one(items[name], rows[name], evidence / name, inputs)
+        check_one(items[name], rows[name], evidence / name, inputs, sha)
     report.update(counts=totals(rows.values()), finished=datetime.now(timezone.utc).isoformat())
+    report["coverage"] = coverage_result(coverage, rows.values())
     path = evidence / "report.json"
     save(path, report)
     (evidence / "report.sha256").write_text(digest(path) + "\n", encoding="ascii")
     passed = verify(evidence)
-    print(json.dumps({"report": str(path), "counts": report["counts"]}, ensure_ascii=False))
+    print(json.dumps({"report": str(path), "counts": report["counts"], "coverage": report["coverage"]}, ensure_ascii=False))
     return 0 if passed else 1
 
 
