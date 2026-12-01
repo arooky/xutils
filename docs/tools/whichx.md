@@ -551,6 +551,8 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 
 ## 4. JSON 输出
 
+现行结构的可执行契约为 [Whichx 输出 Schema](../schemas/whichx-output.schema.json)（JSON Schema 2020-12）；[试点说明](../development/whichx-json-contract.md)区分 envelope/JSONL、字段扩展、参数相关断言与验证边界。Schema 不改变以下产品约定。
+
 ### 4.1 Envelope
 
 ```json
@@ -682,7 +684,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 | System.CommandLine | CLI 解析 | 2.0.10（与 Pathx 同版本） | ConsoleAppFramework（暂无必要） | 官方库、自动帮助；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
 | System.Text.Json | JSON 轨 | 内置（源生成模式） | — | 内置零外部依赖；AOT 下强制 `JsonSerializerContext` 源生成 | ✅ |
 
-无其他外部依赖：PATH 搜索核心仅用 BCL 文件探测 API；测试沿用 xUnit + 手写 golden 字符串断言（对齐 pathx 现行实践，仅测试依赖、不入发布物）。v0.4 零新增依赖：completion 与 man 均为编译期常量字符串（conventions §14.3），不引入任何外部包。
+产品无其他外部依赖：PATH 搜索核心仅用 BCL 文件探测 API；测试沿用 xUnit + 手写 golden 字符串断言，并以仅测试依赖 JsonSchema.Net 9.7.0 执行输出结构契约（不进入产品或 AOT 发布物）。v0.4 零新增依赖：completion 与 man 均为编译期常量字符串（conventions §14.3），不引入任何外部包。
 
 v0.5 零新增 NuGet 依赖：`--hash` 使用 BCL 内置 `System.Security.Cryptography.SHA256`（已在框架引用中，无需额外包）；`--stat` 使用 `System.IO.FileInfo`；`--relative` 使用 `System.IO.Path.GetRelativePath`；`-0/--zero` 纯输出层逻辑。
 
