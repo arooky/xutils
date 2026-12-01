@@ -25,6 +25,16 @@ python scripts/tests/script-catalog.Tests.py
 
 `smoke-contract.Tests.py` 默认用稳定 Git 基线原件，也可 `--original <冻结旧入口>`。先逐字比较 29 工具段及公共执行器/夹具，watchfile 仅允许精确旧写入语句到新写法的白名单转换（仅统一 CRLF，并识别固定完成/维护尾注），再在自建隔离仓库用伪产物跑旧/新进程差分，并保全命令/退出码/双流/JSON。合成回归不等于 30 产品验收；真实 Windows/Linux 产物抽查由任务负责人独立记录。依赖恢复、SDK HOME、NuGet 与 TEMP/TMP 都限制在 `--run`；不清共享缓存，不替换本机工具。
 
+## .NET 工具链入口
+
+人工入口和故障恢复见[开发说明](../docs/development/dotnet-toolchain.md)，尚未接入停止中的 F10。以下文件也是本清单的一部分：
+
+| 路径 | 用途 | 依赖与副作用 |
+|---|---|---|
+| `dotnet-toolchain.py` | 固定 SDK 准备、完整性检查、隔离执行与精确缓存恢复 | Python 3.12+；官方 HTTPS、任务私有目录与仓库外 TEMP，不改全局安装 |
+| `dotnet-sdk.json` | 两平台 SDK 官方 URL/SHA512 与版本 | 数据清单；和 global.json/runtime 保持一致 |
+| `tests/dotnet-toolchain.Tests.py` | 目录身份、锁、归档安全、复用/恢复与退出传播合成回归 | Python 标准库；自建临时目录，不代替真实 AOT 验收 |
+
 ## 根目录脚本
 
 路径相对本目录；各文件的参数块/argparse 是人工调用的准确接口，表中链接是维护/历史证据位置。每项未单列依赖的 Python 工具使用标准库。

@@ -6,5 +6,15 @@
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- 固定SDK见根global.json；不随宿主默认SDK选择旧版AOT。 -->
+    <XutilsRuntimeVersion>10.0.15</XutilsRuntimeVersion>
+    <RuntimeFrameworkVersion>$(XutilsRuntimeVersion)</RuntimeFrameworkVersion>
+    <NuGetAudit>true</NuGetAudit>
+    <NuGetAuditMode>all</NuGetAuditMode>
+    <NuGetAuditLevel>low</NuGetAuditLevel>
+    <!-- 固定ILLink默认隐藏冗余抑制IL2121；显式开启，避免忽略列表与严格门禁冲突。 -->
+    <_TrimmerShowRedundantSuppressions>true</_TrimmerShowRedundantSuppressions>
+    <!-- 少量测试把此props复制到仓库外；此时保留运行入口传入的显式配置。 -->
+    <RestoreConfigFile Condition="Exists('$(MSBuildThisFileDirectory)nuget.config')">$(MSBuildThisFileDirectory)nuget.config</RestoreConfigFile>
   </PropertyGroup>
 </Project>

@@ -1,3 +1,9 @@
 /scripts/agent-workflow.ps1 text eol=lf
 /scripts/tests/agent-workflow.Tests.ps1 text eol=lf
 /docs/workflow/** text=auto eol=lf
+# 工具链策略按原字节绑定；只固定这些构建输入，不改产品源码/夹具行尾。
+/global.json text eol=lf
+/scripts/dotnet-sdk.json text eol=lf
+/xutils-dotnet/Directory.Build.props text eol=lf
+/xutils-dotnet/Directory.Build.targets text eol=lf
+/xutils-dotnet/nuget.config text eol=lf

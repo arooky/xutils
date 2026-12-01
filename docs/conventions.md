@@ -207,6 +207,13 @@ C# 线所有工具以 Native AOT 单文件为唯一发布形态。
 
 `InvariantGlobalization=true` 与 Unicode 路径处理**不冲突**：路径词法比较（如 pathx）使用 ordinal 语义，不依赖 ICU 文化敏感比较；该设置仅去除文化相关排序/格式化能力，不影响 UTF-8/Unicode 字符串本身的处理。此结论已核实，勿再反复争论。
 
+### 9.5 .NET 工具链与依赖准备
+
+- 根 `global.json` 固定 SDK，禁止滚动选择或预览；`xutils-dotnet/Directory.Build.props` 固定 runtime/AOT。可用版本、官方归档及 SHA512 记录在 `scripts/dotnet-sdk.json`，三处须一致，升级必须重新核实官方元数据并完成受影响 .NET 测试及本平台 AOT。
+- NuGet 审计保持 `true/all/low`，明确使用 nuget.org 的审计源；NU1900–NU1905、IL2xxx/IL3xxx 视为错误，不关闭审计、不压制告警、不临时降级 runtime。审计源不可用或发现漏洞即保留失败，不能把本地缓存命中当作最新漏洞数据库验收。
+- 缺固定 SDK 或缓存损坏时使用[任务内准备与恢复入口](development/dotnet-toolchain.md)：官方下载、校验、解包、私有 SDK/NuGet/CLI HOME、子进程环境及仓库外测试 TEMP；不改系统 SDK/PATH、不清共享缓存。恢复只隔离明确 SDK 或包的精确版本，保留失败和恢复回执。
+- 当前准备入口验证 Windows/Linux x64；macOS/其他架构另行准备与验收。准备成功不等于产品验收、分发来源认证或性能认证。与现有 CI 的版本保持兼容。
+
 ## 10. 依赖选型评估框架
 
 - 原则：每个工具独立评估，选型理由写入该工具设计文档；**不以一份全局选型表替代工具评估**。现有 Go module、vcpkg 清单和交付依赖矩阵承担实际解析/交付记录职责，不等于统一所有工具的依赖选型。实现延迟复用限制的是仓库内公共抽象，不是禁止第三方依赖

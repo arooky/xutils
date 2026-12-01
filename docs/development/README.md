@@ -13,6 +13,8 @@
 
 逐工具代表任务、七维能力边界、终端证据与三栈组件维护责任，见 [CLI 外部契约覆盖索引](cli-contract-coverage.md)；支持能力、历史验收与待证事项分别记录。
 
+修改 .NET 工具前先按[工具链与依赖准备](dotnet-toolchain.md)选择固定 SDK/runtime、保持漏洞审计并准备任务内缓存；准备失败和定点恢复也从此入口查。
+
 ## 从哪里改起
 
 - [.NET 工具源码](../../xutils-dotnet/src/)与[测试](../../xutils-dotnet/tests/)：工具分项目，发布形态为 Native AOT；JSON 使用源生成。

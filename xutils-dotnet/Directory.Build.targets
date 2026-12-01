@@ -1,0 +1,9 @@
+<Project>
+  <!-- 不把SDK/审计降级参数留到发布才发现；restore与build均检查。 -->
+  <Target Name="ValidateXutilsToolchainPolicy" BeforeTargets="CollectPackageReferences;PrepareForBuild">
+    <Error Code="XUTILS1001" Condition="'$(RuntimeFrameworkVersion)' != '$(XutilsRuntimeVersion)'" Text="runtime必须遵循Directory.Build.props；请先更新并验收工具链策略，不能临时降版。" />
+    <Error Code="XUTILS1002" Condition="'$(NuGetAudit)' != 'true' Or '$(NuGetAuditMode)' != 'all' Or '$(NuGetAuditLevel)' != 'low'" Text="NuGet审计必须为true/all/low；不能通过关闭或缩小审计范围恢复构建。" />
+    <Error Code="XUTILS1003" Condition="'$(TreatWarningsAsErrors)' != 'true'" Text="告警必须视为错误；不能为绕过审计或AOT告警降低此门禁。" />
+    <Error Code="XUTILS1004" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(NoWarn);$(WarningsNotAsErrors)', '(?i)(^|[;,\s])(NU190[0-5]|IL[23][0-9]{3})([;,\s]|$)')) Or '@(NuGetAuditSuppress)' != ''" Text="不得压制NuGet审计或IL2xxx/IL3xxx告警；保留失败，按工具链策略定点修复。" />
+  </Target>
+</Project>
