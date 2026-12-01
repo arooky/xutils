@@ -359,7 +359,7 @@ func TestSingleNameStaysIndentedJSON(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.12.0" || !env.OK {
+	if env.Version != "0.12.1" || !env.OK {
 		t.Fatalf("%+v", env)
 	}
 

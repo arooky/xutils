@@ -1,9 +1,15 @@
 # waitx — 等到条件成立
 
-> 状态：v0.10.1 Windows输出失败修复 · 技术栈：Go · 版本目标：0.10.1 · 日期：2026-11-24
+> 状态：v0.10.2 依赖维护补丁 · 技术栈：Go · 版本目标：0.10.2
+
+## v0.10.2 依赖维护范围
+
+沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖；双平台实际依赖与许可证随本次优化产物保存。版本变化用于区分新依赖构建，旧标签和旧实物保持。验收复用同源全模块门禁，并在本版本上重跑受影响包、帮助/版本、专属实物与 smoke。详情见依赖维护批卡。
+
+本工具 Windows/Linux 均实际链接 x/sys v0.49.0；x/net 与 x/text 只在共享模块图，不计为本工具运行依赖。
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线
-> 当前实现：`xutils-go/cmd/waitx/` 与 `xutils-go/internal/waitx/{cli,core,output}`。历史版本变更见§2.0；能力范围见v0.10.0章节，本补丁输出失败契约与验收见v0.10.1章节。
+> 当前实现：`xutils-go/cmd/waitx/` 与 `xutils-go/internal/waitx/{cli,core,output}`。历史版本变更见§2.0；能力范围见v0.10.0章节，既有输出失败契约与验收见v0.10.1章节，当前依赖维护补丁见文首v0.10.2章节。
 
 ## 1. 一句话定位
 
@@ -88,7 +94,7 @@ v0.9.2 兼容：缺冒号的 `--user` 错误只提示格式，不回显可能含
 | `-v, --verbose` | 向 **stderr** 输出每次探测摘要；`-vv` 追加拨号地址、HTTP 状态行、文件大小 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `waitx 0.10.1` |
+| `-V, --version` | 版本，输出 `waitx 0.10.2` |
 
 **不提供 `--dry-run`**：探测是只读的；`--` 子进程的副作用由命令自身负责（对齐 retryx）。`--dry-run` 对调度器无意义、不实现。HTTP GET/HEAD 若被服务端做成写操作，属服务端契约问题，不在 waitx 边界内。
 
@@ -463,7 +469,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -487,7 +493,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -515,7 +521,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -542,7 +548,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -569,7 +575,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -602,7 +608,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -626,7 +632,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -650,7 +656,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -679,7 +685,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -706,7 +712,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.1",
+  "version": "0.10.2",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -732,7 +738,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 
 ### 4.2 result schema
 
-人类轨与 `--json` 同源，均渲染同一 `WaitReport`。`--timeout 0` 时 `timeout_ms` 为 `null`。无 `--` 时不输出 `exec`（`omitempty`）。v0.3 增加 `invert`（缺省 `false`）。v0.4 的 `kind` 增加 `"pid"`。v0.5 不新增 result 字段：`--method` / `--header` 与 `--expect-status` 一样折叠进 `satisfied` + `last_message`。v0.6 的 `kind` 增加 `"unix"`。v0.7 的 `kind` 增加 `"name"`。v0.8 的 `kind` 增加 `"udp"`。v0.9 不新增 result 字段：`--user` 同样折叠进 `satisfied` + `last_message`，**不得**把密码写入 result。v0.9.1 也不新增 result 字段。不传 `--user` 时其余字段语义与 v0.8 相同（当前 `version` 为 `0.10.1`）。
+人类轨与 `--json` 同源，均渲染同一 `WaitReport`。`--timeout 0` 时 `timeout_ms` 为 `null`。无 `--` 时不输出 `exec`（`omitempty`）。v0.3 增加 `invert`（缺省 `false`）。v0.4 的 `kind` 增加 `"pid"`。v0.5 不新增 result 字段：`--method` / `--header` 与 `--expect-status` 一样折叠进 `satisfied` + `last_message`。v0.6 的 `kind` 增加 `"unix"`。v0.7 的 `kind` 增加 `"name"`。v0.8 的 `kind` 增加 `"udp"`。v0.9 不新增 result 字段：`--user` 同样折叠进 `satisfied` + `last_message`，**不得**把密码写入 result。v0.9.1 也不新增 result 字段。不传 `--user` 时其余字段语义与 v0.8 相同（当前 `version` 为 `0.10.2`）。
 
 | 字段 | 类型 | 可空 | 说明 |
 |------|------|------|------|
@@ -817,18 +823,18 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数、`--` 分隔） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx 同一解析器。**本阶段不改 go.mod**（无新 module） | N/A |
+| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数、`--` 分隔） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx 同一解析器。pflag 版本保持（无新 module） | N/A |
 | `net` | TCP / UDP / Unix 流套接字 dial | 标准库 | — | `Dialer` + 超时覆盖 tcp / unix / udp kind；UDP 发空数据报再 Read | N/A |
 | `net/http` + `crypto/tls` | HTTP(S) GET/HEAD、可选自定义头、可选 `--user` Basic、可选跳过校验 | 标准库 | 第三方 resty 等 | 探活不需要重型客户端；HEAD / Header / `SetBasicAuth` 标准库即可 | N/A |
 | `os` / `io` | 文件 stat / 限量读 | 标准库 | — | file kind | N/A |
-| `golang.org/x/sys` | Windows `OpenProcess` / Toolhelp；Unix `kill`；Windows AF_UNIX 能力探测；Darwin `sysctl` 进程表 | 已在 `xutils-go/go.mod` | 标准库 `syscall`（deprecated） | 与 retryx 同一依赖，**不改 go.mod** | N/A |
+| `golang.org/x/sys` | Windows `OpenProcess` / Toolhelp；Unix `kill`；Windows AF_UNIX 能力探测；Darwin `sysctl` 进程表 | v0.49.0 | 标准库 `syscall`（deprecated） | 继续使用成熟平台 API，本批按共享依赖下限维护版本 | N/A |
 | `os/exec` | 就绪后 LookPath + 启动用户命令 | 标准库 | 抽共享进程库；复制 retryx `process.go` | 无子进程超时、无 stderr 正则；复制口径不复制 retryx 文件 | N/A |
 | `time` | duration 解析、间隔、墙钟 | 标准库 | — | 与 retryx 同一 duration 方言；时钟经接口注入 | N/A |
 | `context` | 总超时与单次探测取消 | 标准库 | — | `WithTimeout` / `WithDeadline`；子进程用独立 Background，不被等待预算取消 | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 sizex | N/A |
 | `net/http/httptest` | 命令级 HTTP 夹具 | 标准库 | — | **仅测试，不入发布物** | N/A |
 
-不引入 fsnotify、Cobra、表达式引擎、重试库。不改 `go.mod`。UDP 应答桩用标准库 `net.ListenPacket`，不依赖 portcheck 的 `udptest` 包。
+不引入 fsnotify、Cobra、表达式引擎、重试库。本批共享依赖任务维护 `go.mod` / `go.sum`，实际链接范围见文首。UDP 应答桩用标准库 `net.ListenPacket`，不依赖 portcheck 的 `udptest` 包。
 
 ### 7.2 历史交叉点文件（v0.9.1 最小范围）
 
@@ -845,7 +851,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用已有 `release-go.yml` 的 `waitx-v*`（本版不改该文件）。
+C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。本轮仅完成 Windows/Linux 本地优化产物与验收，入口为 `scripts/smoke.ps1`；历史 `release-go.yml` 已不存在，不用它声明当前标签路由。未实跑 macOS，不 push 或查询/触发项目 Actions。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/waitx.exe ./cmd/waitx
@@ -858,8 +864,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waitx     ./cmd/waitx
 | `win-x64` | `waitx.exe` |
 | `linux-x64` / `osx-arm64` | `waitx` |
 
-- 版本 `0.10.1`，独立附注标签 `waitx-v0.10.1`。保留已合入的 `waitx-v0.10.0`，禁止覆盖任何旧 `waitx-v*` 标签。
-- `-V/--version` 输出 `waitx 0.10.1`。
+- 当前版本 `0.10.2`，独立附注标签 `waitx-v0.10.2`；保留 `waitx-v0.10.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `waitx 0.10.2`。
 - 项目位置：`xutils-go/cmd/waitx/` + `xutils-go/internal/waitx/{cli,core,output}`（对齐 retryx 的工具内分层，避开 sizex 已占用的 `internal/{cli,core,output}`）。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file `--invert` 空约定、`--once pid` 对不存在 PID 与自身 PID、http `--method HEAD` / `--header` / `--user` 用 `httptest`（桩要求 Basic：有 `--user` 退出 0，无则 `--once` 退出 1）、`--once unix` 对不存在路径（无 AF_UNIX 则 skip）、`--once name` 对不存在名（退出 1）与对本进程名、`--once udp` 对关闭端口（退出 1）与本机应答桩（`last_message=replied`）、`udp host port` 双参数。v0.9.1 追加：`net.Pipe` 上 context 取消必须在最初 deadline 之前返回（`last_message=timeout`）；`httptest` localhost 上成功与未满足路径都必须看到连接关闭。禁止公网。未在某平台实跑不得声称该平台运行通过。
 

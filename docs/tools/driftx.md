@@ -1,6 +1,12 @@
 # driftx — 本机环境快照与差异
 
-> 状态：v0.7.0 实现及本地验收通过，集成归档状态见批次记录 · 技术栈：Go · 版本目标：0.7.0
+> 状态：v0.7.1 依赖维护补丁 · 技术栈：Go · 版本目标：0.7.1
+
+## v0.7.1 依赖维护范围
+
+沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖；双平台实际依赖与许可证随本次优化产物保存。版本变化用于区分新依赖构建，旧标签和旧实物保持。验收复用同源全模块门禁，并在本版本上重跑受影响包、帮助/版本、专属实物与 smoke。详情见依赖维护批卡。
+
+本工具 Windows/Linux 均实际链接 x/sys v0.49.0；x/net 与 x/text 只在共享模块图，不计为本工具运行依赖。
 
 ## 0.7 本次设计与完成条件
 
@@ -86,7 +92,7 @@ snapshot保存、diff比较、check对照当前环境。范围为path/tools/env�
 | `--vars-file <path>` | **snapshot 与 check**：显式额外变量名清单（§2.1.4）。缺省 **不加**；`env` 关闭仍读校验。与 `diff` 同现时忽略，不读文件。check 在完整基线、tools-file 校验后读取 |
 | `-h, --help` | 显示根或当前动作的帮助及真实示例（§2.4） |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全，详见§2.4 |
-| `-V, --version` | 版本，输出 `driftx 0.7.0` |
+| `-V, --version` | 版本，输出 `driftx 0.7.1` |
 
 `--dry-run` 必须提供：snapshot 会写文件（conventions §1.2）。不成对 `--no-dry-run`。不成对 `--no-version`。
 
@@ -417,7 +423,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。子命�
 ```json
 {
   "tool": "driftx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "snapshot",
   "ok": true,
   "result": {
@@ -453,7 +459,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "diff",
   "ok": false,
   "result": {
@@ -490,7 +496,7 @@ check 有差异（`diff.right` 是逻辑 `current`，不是路径）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "check",
   "ok": false,
   "result": {
@@ -604,7 +610,7 @@ UTF-8 JSON，缩进 2 空格，`SetEscapeHTML(false)`。这是跨机器搬运的
 
 | 库 | 用途 | 版本 | 替选 | 选型理由 | AOT 兼容性 |
 |----|------|------|------|----------|-----------|
-| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数、`--scope` StringArray、`--tools-file`、`--vars-file` String 与 Changed） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 urlx / sizex 等同一解析器；Cobra 过重。Changed 区分未给与显式空 vars-file；**本阶段不改 go.mod** | N/A |
+| `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数、`--scope` StringArray、`--tools-file`、`--vars-file` String 与 Changed） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 urlx / sizex 等同一解析器；Cobra 过重。Changed 区分未给与显式空 vars-file；pflag 版本保持，变化依赖见文首 | N/A |
 | `os/exec.LookPath` | 常见工具 which | 标准库 | 自写 PATH 扫描；调用 whichx | 用户指定不改 whichx；LookPath 是 OS which | N/A |
 | `os/exec.CommandContext` | 只读 spawn 版本旗标 | 标准库 | 调 whichx；解析文件版本资源 | 子进程是 I/O；1s 超时；不引入新 module | N/A |
 | `encoding/json` | 快照文件与机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 urlx | N/A |
@@ -615,11 +621,9 @@ UTF-8 JSON，缩进 2 空格，`SetEscapeHTML(false)`。这是跨机器搬运的
 
 Driftx源码/测试/设计、补全PTY测试及smoke中本工具版本/当前帮助断言。最小`internal/cliio.ResultWriter`来自Waitx/Retryx/Driftx第三处相同写失败事实：只追踪首次错误/短写并阻止重复写，退出码和诊断由调用方负责；外部Writer契约测试验证。不管理flag、进程或业务，不回写已交付工具。
 
-README、baseline和共享CI归父负责；不修改go.mod/go.sum、冻结目录、全局规范或其他工具。
-
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（`driftx-v*` 已在白名单）。
+C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。本轮仅完成 Windows/Linux 本地优化产物与验收，入口为 `scripts/smoke.ps1`；历史 `release-go.yml` 已不存在，不用它声明当前标签路由。未实跑 macOS，不 push 或查询/触发项目 Actions。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o dist/driftx.exe ./cmd/driftx
@@ -632,8 +636,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o d
 | `win-x64` | `driftx.exe` |
 | `linux-x64` / `osx-arm64` | `driftx` |
 
-- 本包目标版本 `0.7.0`，独立附注标签名 `driftx-v0.7.0`；不覆盖历史 `driftx-v0.5.0` 或更早标签。本地交付、标签、远端 Release 分层记录；本文不宣称已经创建标签或发布远端 Release。
-- `-V/--version` 输出 `driftx 0.7.0`。
+- 当前版本 `0.7.1`，独立附注标签 `driftx-v0.7.1`；保留 `driftx-v0.7.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `driftx 0.7.1`。
 - 项目位置：`xutils-go/cmd/driftx/` + `xutils-go/internal/driftx/{cli,core,output}`。
 - 每条 `--help` 示例有对应测试，含新增 10、11；人类轨 / `--json` / quiet / verbose 双轨及投影覆盖。门禁必须全量执行，不以只测 driftx 或交叉编译代替。
 
@@ -641,8 +645,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o d
 
 | 平台 | 必须运行的门禁 | 验证口径 |
 |------|----------------|----------|
-| Windows / PowerShell | 在授权 worktree 的 `xutils-go` 运行全量 `go test ./...`、`go vet ./...`，设置 `CGO_ENABLED=0` 后优化 `go build -trimpath -ldflags="-s -w"`；运行 `scripts/smoke.ps1`，含 driftx 合成环境与临时 vars.txt 的 snapshot/check、diff 忽略及版本 `0.7.0` 用例 | 记录命令、退出码与日志；不得用 Git Bash 局部测试替代 PowerShell 全量门禁 |
-| Linux / 普通用户 | 在临时 clone（含待验收 v0.6 代码）运行全量 `go test ./...`、`go vet ./...`、`CGO_ENABLED=0` 优化 build 与实际 CLI 用例；临时目录实跑 FIFO/socket/符号链接打开前拒绝、读取权限 / 0600 保持、失败保留旧字节 / 清理临时文件与原子替换 | 必须普通用户，root 无法证明拒绝读取的权限用例；不触碰真实系统目录或真实秘密 |
+| Windows / PowerShell | 在授权 worktree 的 `xutils-go` 运行全量 `go test ./...`、`go vet ./...`，设置 `CGO_ENABLED=0` 后优化 `go build -trimpath -ldflags="-s -w"`；运行 `scripts/smoke.ps1`，含 driftx 合成环境与临时 vars.txt 的 snapshot/check、diff 忽略及版本 `0.7.1` 用例 | 记录命令、退出码与日志；不得用 Git Bash 局部测试替代 PowerShell 全量门禁 |
+| Linux / 普通用户 | 在临时 clone（含当前待验收提交）运行全量 `go test ./...`、`go vet ./...`、`CGO_ENABLED=0` 优化 build 与实际 CLI 用例；临时目录实跑 FIFO/socket/符号链接打开前拒绝、读取权限 / 0600 保持、失败保留旧字节 / 清理临时文件与原子替换 | 必须普通用户，root 无法证明拒绝读取的权限用例；不触碰真实系统目录或真实秘密 |
 | macOS / arm64 | 目标交叉编译可记录，运行验证尚未完成 | **macOS 未验**；交叉编译成功不代表运行通过 |
 
 Windows / Linux 的实际通过结论须以全量运行日志确认；未附运行证据时不得写成已通过，不能从设计或“本地交付”字样推断。

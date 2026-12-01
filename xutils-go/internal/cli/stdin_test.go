@@ -52,7 +52,7 @@ func TestRun_StdinDash_JSONSingleEnvelope(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
 		t.Fatalf("JSON 解析失败：%v\n%s", err, stdout)
 	}
-	if !env.OK || env.Version != "0.8.1" || env.Result == nil || len(env.Result.Paths) != 2 {
+	if !env.OK || env.Version != "0.8.2" || env.Result == nil || len(env.Result.Paths) != 2 {
 		t.Fatalf("单个 envelope 的 paths 应对应两行输入：%+v", env)
 	}
 	if env.Result.Paths[0].Path != "tree" || env.Result.Paths[1].Path != "small" {

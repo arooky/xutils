@@ -1,6 +1,12 @@
 # dnsx — 一次 DNS 解析解释器
 
-> 状态：v0.12.0 开发中 · 技术栈：Go · 版本目标：0.12.0
+> 状态：v0.12.1 依赖维护补丁 · 技术栈：Go · 版本目标：0.12.1
+
+## v0.12.1 依赖维护范围
+
+沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖；双平台实际依赖与许可证随本次优化产物保存。版本变化用于区分新依赖构建，旧标签和旧实物保持。验收复用同源全模块门禁，并在本版本上重跑受影响包、帮助/版本、专属实物与 smoke。详情见依赖维护批卡。
+
+本工具 Windows 实际链接 x/sys/windows v0.49.0；Linux 经 miekg/dns 链接 x/net v0.62.0 与 x/sys v0.49.0；x/text 只在共享模块图，不计为本工具运行依赖。
 
 ## 0.12 本次完整包设计
 
@@ -87,7 +93,7 @@ IP 字面量（如 `127.0.0.1`、`::1`）在缺省 A/AAAA（及 `--type A` / `--
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全，与任何执行参数冲突退出2 |
-| `-V, --version` | 版本，输出 `dnsx 0.12.0` |
+| `-V, --version` | 版本，输出 `dnsx 0.12.1` |
 
 **不提供 `--dry-run`**：dnsx 默认不修改系统状态，查找是只读 DNS 查询；`--dry-run` 无意义、不实现。
 
@@ -142,7 +148,7 @@ Duration 格式与 waitx / retryx / portcheck 相同：Go `time.ParseDuration`�
 
 ### 2.5 stdin 批处理
 
-唯一位置参数**字节级恰好**是 `-` 时，从 stdin 逐行读取显式主机名并查询。未传 `--jobs` 或 `--jobs 1` 时**串行**，输出字节与 v0.10.2 相同，只是当前版本号为 `0.11.1`。v0.1–v0.9.1 不读 stdin。`" - "` 这种 trim 之后才像 `-` 的参数不是批量开关，仍走单名字 `ParseName`。
+唯一位置参数**字节级恰好**是 `-` 时，从 stdin 逐行读取显式主机名并查询。未传 `--jobs` 或 `--jobs 1` 时**串行**，输出字节与 v0.10.2 相同，当前版本身份为 `0.12.1`。v0.1–v0.9.1 不读 stdin。`" - "` 这种 trim 之后才像 `-` 的参数不是批量开关，仍走单名字 `ParseName`。
 
 校验顺序（前者失败则不进入后者，不查询）：
 
@@ -213,12 +219,12 @@ v0.12 实际可能出现的退出码：**0、1、2、3、4、124、130、143**�
 
 envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦式：`command` 恒为 `"dnsx"`。
 
-成功（`dnsx --json localhost`，地址随本机 hosts 而变）。未开 `--cname`、未开 `--repeat`、未开 `--ttl` 时**省略** `cname` / `attempts` / `records[].ttl`（字段形状与 v0.11.0 相同，仅 `version` 升为 `0.11.1`）。`--jobs` 不增加字段。单名字仍是**一个缩进** envelope：
+成功（`dnsx --json localhost`，地址随本机 hosts 而变）。未开 `--cname`、未开 `--repeat`、未开 `--ttl` 时**省略** `cname` / `attempts` / `records[].ttl`（字段形状与 v0.11.0 相同，当前 `version` 为 `0.12.1`）。`--jobs` 不增加字段。单名字仍是**一个缩进** envelope：
 
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -240,7 +246,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -262,7 +268,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -284,7 +290,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -307,7 +313,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -328,7 +334,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -350,7 +356,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -372,7 +378,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -404,7 +410,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -426,7 +432,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -452,7 +458,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -481,7 +487,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -508,7 +514,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -538,8 +544,8 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 stdin 批量查询开始之后，`--json` 改为 JSONL：每个名字一行紧凑 envelope（`SetEscapeHTML(false)`，无缩进），例如两个名字：
 
 ```json
-{"tool":"dnsx","version":"0.12.0","command":"dnsx","ok":true,"result":{"name":"one.test","types":["A"],"records":[{"type":"A","value":"192.0.2.1"}],"elapsed_ms":1.2,"timeout_ms":5000},"error":null}
-{"tool":"dnsx","version":"0.12.0","command":"dnsx","ok":false,"result":{"name":"nx.test","types":["A"],"records":[],"elapsed_ms":1.2,"timeout_ms":5000},"error":{"code":"not_found","message":"nx.test: NXDOMAIN"}}
+{"tool":"dnsx","version":"0.12.1","command":"dnsx","ok":true,"result":{"name":"one.test","types":["A"],"records":[{"type":"A","value":"192.0.2.1"}],"elapsed_ms":1.2,"timeout_ms":5000},"error":null}
+{"tool":"dnsx","version":"0.12.1","command":"dnsx","ok":false,"result":{"name":"nx.test","types":["A"],"records":[],"elapsed_ms":1.2,"timeout_ms":5000},"error":{"code":"not_found","message":"nx.test: NXDOMAIN"}}
 ```
 
 没有外包数组，没有末尾汇总对象。某一名字失败仍输出该名字的完整 envelope，然后继续下一个名字，直到中断或输出失败。
@@ -725,22 +731,20 @@ elapsed: 12ms
 |----|------|------|------|----------|-----------|
 | `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck 同一解析器；Cobra 对平坦工具过重 | N/A |
 | `github.com/miekg/dns` | `--server` 最小 DNS 查询/应答报文（含 CNAME / PTR / SOA RR 与 RR TTL）；系统通道 SOA 默认亦用 TypeSOA | 已在 `go.mod` | 手写 RFC 1035；`net.Resolver`+自定义 Dial | 系统解析器无法指向任意服务器，也通常拿不到 TTL / SOA；v0.9 复用 TypeSOA，**不改 go.mod** | N/A |
-| `golang.org/x/sys` | Windows 读取适配器 DNS 列表（系统通道 SOA） | 已在 `go.mod` | 手写 iphlpapi | 已有依赖；Unix 读 resolv.conf。**不改 go.mod** | N/A |
+| `golang.org/x/sys` | Windows 读取适配器 DNS 列表（系统通道 SOA） | v0.49.0 | 手写 iphlpapi | 继续使用成熟平台 API；本批按共享模块下限维护版本 | N/A |
 | `net` | 系统 DNS 解析（`LookupIP` / `LookupMX` / `LookupTXT` / `LookupNS` / `LookupCNAME` / `LookupAddr`） | 标准库 | — | 缺省通道 A–PTR 与比较模式系统侧调用系统解析 API；SOA 无对应 Lookup | N/A |
 | `time` | duration 解析、墙钟 | 标准库 | — | 与 waitx / portcheck 同一 duration 方言 | N/A |
 | `context` | 单次查找取消与超时；`--jobs` 停止派发并取消在途查询 | 标准库 | — | `WithTimeout` 在该名字开始 `Lookup` 时建立，不从排队时算 | N/A |
 | `sync` | `--jobs` 的并发上限、重排缓冲与 stderr 整行互斥 | 标准库 | 第三方工作池 | 只用标准库，不改 `go.mod` | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 waitx / portcheck | N/A |
 
-不引入 Cobra、pcap。不把 miekg/dns 抽到跨工具 `internal/`。本版**不改** `go.mod`。
+不引入 Cobra、pcap。不把 miekg/dns 抽到跨工具 `internal/`。本批 `go.mod` / `go.sum` 由共享依赖任务升级；实际链接范围见文首。
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-本包修改Dnsx源码/测试/设计、本工具smoke版本及当前帮助断言、新补全PTY脚本，消费主干最小cliio.Writer契约；不回写其他工具，不修改依赖、主README、baseline或共享CI。完整交接由父负责独立验收/集成/归档/清理。
-
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（`dnsx-v*` 已接入，本版不改 workflow）。
+C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。本轮仅完成 Windows/Linux 本地优化产物与验收，入口为 `scripts/smoke.ps1`；历史 `release-go.yml` 已不存在，不用它声明当前标签路由。未实跑 macOS，不 push 或查询/触发项目 Actions。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/dnsx.exe ./cmd/dnsx
@@ -753,8 +757,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/dnsx     ./cmd/dnsx
 | `win-x64` | `dnsx.exe` |
 | `linux-x64` / `osx-arm64` | `dnsx` |
 
-- 本包目标版本 `0.12.0`，独立附注标签 `dnsx-v0.12.0`。不覆盖 `dnsx-v0.11.0`。
-- `-V/--version` 输出 `dnsx 0.12.0`。
+- 当前版本 `0.12.1`，独立附注标签 `dnsx-v0.12.1`；保留 `dnsx-v0.12.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `dnsx 0.12.1`。
 - 项目位置：`xutils-go/cmd/dnsx/` + `xutils-go/internal/dnsx/{cli,core,output}`；测试桩 `internal/dnsx/dnstest`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

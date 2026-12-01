@@ -1,8 +1,14 @@
 # retryx — 命令重试执行器
 
-> 状态：v0.4.0 命令体验与安全修复 · 技术栈：Go · 版本目标：0.4.0 · 关联规范：[docs/conventions.md](../conventions.md)
+> 状态：v0.4.1 依赖维护补丁 · 技术栈：Go · 版本目标：0.4.1
+
+## v0.4.1 依赖维护范围
+
+沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖；双平台实际依赖与许可证随本次优化产物保存。版本变化用于区分新依赖构建，旧标签和旧实物保持。验收复用同源全模块门禁，并在本版本上重跑受影响包、帮助/版本、专属实物与 smoke。详情见依赖维护批卡。
+
+本工具 Windows 实际链接 x/sys/windows v0.49.0；Linux 不链接这三项变化模块。共享模块图不等于产品运行依赖。
 > 负责人：xutils-go 线 · 日期：2026-11-24
-> retryx 位于Go单module，当前v0.4.0完整包包含任务帮助、三shell补全、进程取消/隔离与历史资源边界修复；保留三退避策略、选择重试、双超时、种子、输出及stdin一次性语义。
+> retryx 位于Go单module，当前v0.4.1完整包包含任务帮助、三shell补全、进程取消/隔离与历史资源边界修复；保留三退避策略、选择重试、双超时、种子、输出及stdin一次性语义。
 
 ## 1. 一句话定位
 
@@ -64,7 +70,7 @@ retryx [选项] -- 命令 [命令参数...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每次尝试的计时、退避计算细节（基础延迟 × 因子 = 实际延迟，jitter 扰动值）；支持叠加 `-vv`，追加子进程 PID、环境变量注入详情 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§3.4，示例即契约） |
-| `-V, --version` | 版本，输出 `retryx 0.4.0`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `retryx 0.4.1`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：retryx 本身不修改系统状态（只调度命令执行），命令的副作用由命令自身负责；`--dry-run` 对调度器无意义、不实现。
 
@@ -177,7 +183,7 @@ retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh
 ```bash
 retryx --json --max-attempts 2 --delay 500ms -- false
 # → stdout（单个 JSON envelope）:
-# {"tool":"retryx","version":"0.4.0","command":"retryx","ok":false,
+# {"tool":"retryx","version":"0.4.1","command":"retryx","ok":false,
 #  "result":{"attempts_used":2,"attempts_max":2,"final_exit_code":1,
 #            "total_duration_ms":550.2,"backoff":"constant",
 #            "history":[{"attempt":1,"exit_code":1,"duration_ms":5.1,"delay_before_ms":0,"timed_out":false},
@@ -207,7 +213,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "retryx",
   "ok": true,
   "result": {
@@ -242,7 +248,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -266,7 +272,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -289,7 +295,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "command": "retryx",
   "ok": false,
   "result": null,
@@ -480,7 +486,7 @@ retryx 的 stdout/stderr 处理比纯计算工具复杂——存在**三方输�
 | `encoding/json` | JSON 机器轨序列化 | 标准库 | — | 配 `SetEscapeHTML(false)`，对齐 sizex 做法 | N/A |
 | `bufio` | stderr 有界逐行读取（`--retry-on-stderr`） | 标准库 | — | 持续读完 pipe；不超过 1 MiB 的完整行才做 RE2 匹配；超长行丢弃匹配缓存后继续读 | N/A |
 | `syscall` / `os` | 进程组管理（Unix）与信号处理 | 标准库 | — | Unix：`Setpgid`/`Kill(-pgid)` 终止进程树 | N/A |
-| `golang.org/x/sys/windows` | Windows Job Object 进程树 | v0.48.0（`xutils-go/go.mod`） | 手写 `kernel32` lazy syscall；仅 `os.Process.Kill()` | **必须引入**：标准库无 `CreateJobObject`/`AssignProcessToJobObject`/`TerminateJobObject` 封装；手写 syscall 易错且无类型。仅 `process_windows.go` 导入（`//go:build windows`），Unix 构建不链接。不引入重试库 | N/A |
+| `golang.org/x/sys/windows` | Windows Job Object 进程树 | v0.49.0（`xutils-go/go.mod`） | 手写 `kernel32` lazy syscall；仅 `os.Process.Kill()` | **必须引入**：标准库无 `CreateJobObject`/`AssignProcessToJobObject`/`TerminateJobObject` 封装；手写 syscall 易错且无类型。仅 `process_windows.go` 导入（`//go:build windows`），Unix 构建不链接。不引入重试库 | N/A |
 
 除 pflag 与（仅 Windows 源文件导入的）`golang.org/x/sys` 外全部为 Go 标准库，**无第三方重试库依赖**。pflag 已在 `go.mod` 中（sizex 共享）。v0.2 **最小**改动 `go.mod`：只增加 `golang.org/x/sys`。
 
@@ -581,7 +587,7 @@ xutils-go/
 
 - 发布形态：交叉编译单二进制，目标平台 `win-x64` / `linux-x64` / `osx-arm64`（conventions §7）。
 - 静态编译：`CGO_ENABLED=0`，产出无 C 运行时依赖的静态单文件。
-- 复用 `.github/workflows/release-go.yml`，标签白名单增加 `retryx-v*`。
+- 本轮仅完成 Windows/Linux 本地优化产物与验收，入口为 `scripts/smoke.ps1`；历史 `release-go.yml` 已不存在，不用它声明当前标签路由。未实跑 macOS，不 push 或查询/触发项目 Actions。
 
 构建示例：
 
@@ -598,9 +604,9 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 
 ### 14.2 版本与标签
 
-- 版本 `0.4.0`，独立附注标签 `retryx-v0.4.0`。保留旧 `retryx-v0.3.1` 与 `retryx-v0.3.0`，在新产品合并提交附注打标。
-- `-V/--version` 输出 `retryx 0.4.0`。
-- 复用已有 `.github/workflows/release-go.yml` 的 `retryx-v*` 白名单，本版不改 workflow。
+- 当前版本 `0.4.1`，独立附注标签 `retryx-v0.4.1`；保留 `retryx-v0.4.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `retryx 0.4.1`。
+- 本版不改 CI / workflow，本地标签不代表远端 Release。
 
 ## 15. 退出码表
 

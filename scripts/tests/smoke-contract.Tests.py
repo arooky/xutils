@@ -24,6 +24,15 @@ WATCHFILE_NEW_WRITE = """            # 打开已有文件并一次写入更长�
             }
             finally { $diffStream.Dispose() }
 """
+# 冻结入口之后已发布的版本断言。只允许指定版本和出现次数，其他字节仍逐字核对。
+VERSION_UPDATES = {
+    "dnsx": ("0.12.0", "0.12.1", 14),
+    "driftx": ("0.7.0", "0.7.1", 7),
+    "retryx": ("0.4.0", "0.4.1", 2),
+    "sizex": ("0.8.1", "0.8.2", 3),
+    "urlx": ("0.9.3", "0.9.4", 4),
+    "waitx": ("0.10.1", "0.10.2", 1),
+}
 REPORT_SCENARIOS = {
     "selected", "uppercase", "all", "default-all", "generate", "executor", "timeout",
     "development-debug", "development-release", "development-go-skip", "development-cpp-skip",
@@ -53,13 +62,19 @@ def verify_structure(original, run):
     actual = set(p.stem for p in (REPO / "scripts/smoke/cases").glob("*.ps1"))
     assert actual == set(chunks), (actual, set(chunks))
     hashes = {}
+    expected_hashes = {}
     for name, chunk in chunks.items():
         expected_chunk = chunk
+        if name in VERSION_UPDATES:
+            old, new, count = VERSION_UPDATES[name]
+            assert chunk.count(old) == count, name
+            expected_chunk = chunk.replace(old, new)
         if name == "watchfile":
             # 唯一允许的夹具修正：精确替换这一条写入，其他字节仍逐字严格比较。
             assert chunk.count(WATCHFILE_OLD_WRITE) == 1
-            expected_chunk = chunk.replace(WATCHFILE_OLD_WRITE, WATCHFILE_NEW_WRITE, 1)
+            expected_chunk = expected_chunk.replace(WATCHFILE_OLD_WRITE, WATCHFILE_NEW_WRITE, 1)
         assert read(REPO / f"scripts/smoke/cases/{name}.ps1") == expected_chunk + FOOTER, name
+        expected_hashes[name] = hashlib.sha256(expected_chunk.encode("utf-8")).hexdigest()
         hashes[name] = hashlib.sha256(chunk.encode("utf-8")).hexdigest()
     begin = original.index("function Resolve-ExplicitBinary")
     end = original.index("# ---------------------------------------------------------------- 前置准备")
@@ -73,10 +88,10 @@ def verify_structure(original, run):
         read(REPO / "scripts/smoke/report.ps1").index("        summary      = [ordered]@{"):]
     (run / "structure.json").write_text(json.dumps(dict(
         baseline=BASELINE, originalSha256=hashlib.sha256(original.encode()).hexdigest(),
-        caseOrder=list(chunks), caseSha256=hashes, runtime="逐字相同（统一换行）",
-        fixtures="逐字相同（统一换行）", caseFooter=FOOTER,
+        caseOrder=list(chunks), caseSha256=hashes, expectedCaseSha256=expected_hashes, runtime="逐字相同（统一换行）",
+        fixtures="逐字相同（统一换行）", caseFooter=FOOTER, allowedVersionUpdates=VERSION_UPDATES,
         allowedFixtureChange=dict(tool="watchfile", old=WATCHFILE_OLD_WRITE, new=WATCHFILE_NEW_WRITE,
-            expectedCaseSha256=hashlib.sha256(chunks["watchfile"].replace(WATCHFILE_OLD_WRITE, WATCHFILE_NEW_WRITE, 1).encode("utf-8")).hexdigest())), ensure_ascii=False, indent=2), encoding="utf-8")
+            expectedCaseSha256=expected_hashes["watchfile"])), ensure_ascii=False, indent=2), encoding="utf-8")
     return chunks
 
 
@@ -378,7 +393,7 @@ def main():
         findings.append(dict(name=scenario, expectedExit=expected, oldNewEquivalent=True))
         (run / "results.json").write_text(json.dumps(findings, ensure_ascii=False, indent=2), encoding="utf-8")
         print(scenario + "：旧/新进程差分通过", flush=True)
-    print(f"29 工具原段与公共执行器/夹具逐字保全，watchfile 仅允许精确夹具写入修正；{len(findings)} 组旧/新进程差分通过。")
+    print(f"30 工具仅允许所列版本和 watchfile 夹具写入修正，其余字节与冻结入口一致；{len(findings)} 组旧/新进程差分通过。")
 
 
 if __name__ == "__main__":

@@ -14,7 +14,7 @@ const (
 	// ToolName 是工具名，envelope 的 tool 字段与 --version 前缀。
 	ToolName = "sizex"
 	// Version 是当前版本，envelope 的 version 字段与 -V/--version 输出。
-	Version = "0.8.1"
+	Version = "0.8.2"
 	// CommandName 是 envelope 的 command 字段。sizex 为平坦式工具，command 恒等于工具名
 	// （对齐 timex 惯例，文档 §4.1）。
 	CommandName = "sizex"

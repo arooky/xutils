@@ -1,6 +1,12 @@
 # urlx — URL/URI 分解器
 
-> 状态：v0.9.3 输出失败契约补丁 · 技术栈：Go · 版本目标：0.9.3
+> 状态：v0.9.4 依赖维护补丁 · 技术栈：Go · 版本目标：0.9.4
+
+## v0.9.4 依赖维护范围
+
+沿用既有完整能力与 CLI、JSON 字段、退出码及默认行为。共享模块升级为 x/net v0.62.0、x/text v0.43.0、x/sys v0.49.0，本工具仅把实际链接的依赖计为运行依赖；双平台实际依赖与许可证随本次优化产物保存。版本变化用于区分新依赖构建，旧标签和旧实物保持。验收复用同源全模块门禁，并在本版本上重跑受影响包、帮助/版本、专属实物与 smoke。详情见依赖维护批卡。
+
+本工具 Windows/Linux 均实际链接 x/net/idna v0.62.0 与 x/text v0.43.0；x/sys 仅存在于共享模块图，不计为本工具运行依赖。
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 负责人：xutils-go 线 · 日期：2026-11-22
 > urlx 是 Go 项目（`xutils-go/`）的第九个工具。落地路径：`cmd/urlx` + `internal/urlx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。早期方案中的 `urlx parse` 在 v0.1 降为平坦入口；v0.2 把 encode/decode 升格为独立动词；v0.3 升格 join；v0.4 升格 set；v0.5 升格 IDNA；v0.6 升格 `--normalize`；v0.7 升格 ToUnicode 展示；v0.8 升格 stdin 批处理；**v0.9 升格可重复 `--set`**：默认 parse 入口可改 query，与动词 `set` 同一套覆盖逻辑。**v0.9.1 不新增 flag**：未改动的 query 段按原文保留；`--normalize` 剥端口时 IPv6（含 zone）保留方括号；诊断与 `-v` 遮蔽 userinfo 非空密码，多 URL 不再漏掉后一个。不改 `go.mod`。 **v0.9.2 修复 IDNA 适配边界**：映射注册名保留显式空端口；IPv6（含 Unicode / xn-- zone）不送入 IDNA。CLI / JSON 字段、退出语义与依赖保持。
@@ -93,7 +99,7 @@ JSON `command` 字段：
 | v0.8（已发布） | parse 单独 `-` 从 stdin 逐行读 URL 字面量（UTF-8，空行跳过）；`--json` 每行一个完整 envelope（JSONL，不包数组）；人类轨每条与单次 parse 相同的分量块，`-q` 仍一行 `normalized`；某行非法则该行失败，最终退出码取各行最大值；encode/decode/join/set 不支持 stdin（`-` 当字面量） | `urlx-v0.8.0`（本版不覆盖） |
 | v0.9（已发布） | 可重复 `--set <key>=<value>` 用在默认 parse 入口：`urlx <url> --set a=1 --set b=2` 等价于 `urlx set <url> a=1 b=2`（同一套 query 覆盖，人类轨一行 `href`，`--json` 为 SetReport 且 `command=set`）；stdin `-` 与 `--set` 同现时对每行 URL 做 set，JSONL 每行完整 envelope；encode / decode / join / 动词 `set` 传 `--set` → **2** | 已发布 `urlx-v0.9.0`（本版不覆盖） |
 | **v0.9.1（已发布）** | 无新 flag。未改动 query 按原文保留；IPv6（含 zone）剥默认端口时保留方括号；诊断与 `-v` 遮蔽 userinfo 非空密码，同一段诊断里的后一个 URL 不再漏掉密码。成功结果的 `input` / `password` 仍是原文 | 不扩命令面；附注标签 `urlx-v0.9.1` |
-| **v0.9.2（本版补丁）** | IDNA 注册名写回保留端口后缀（含显式空端口）；以标准库 net/netip 识别 IPv6 zone，ToASCII / ToUnicode 都跳过 IP 字面量 | 不扩命令面；附注标签 urlx-v0.9.2，旧标签不移动 |
+| **v0.9.2（历史补丁）** | IDNA 注册名写回保留端口后缀（含显式空端口）；以标准库 net/netip 识别 IPv6 zone，ToASCII / ToUnicode 都跳过 IP 字面量 | 不扩命令面；附注标签 urlx-v0.9.2，旧标签不移动 |
 
 v0.2 兼容说明：v0.1 把单独的字面量 `encode` / `decode` 当相对 URI 解析（退出 0）。v0.2 将其保留为动词，缺少 `<s>` 时退出 **2**。若要分解这两个字面量，写成非精确匹配的 token（如 `urlx ./encode`）。
 
@@ -126,7 +132,7 @@ v0.9.1 兼容说明（不新增 flag，envelope `version` 升为 `0.9.1`）：�
 | `-v, --verbose` | 向 **stderr** 输出摘要：parse 为 input/scheme/host；encode/decode 为动作与 input/output 长度；join 为 base/ref；set 为 input 与覆盖键；`-vv` 在 parse 上追加 query 项数 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.7） |
-| `-V, --version` | 版本，输出 `urlx 0.9.2` |
+| `-V, --version` | 版本，输出 `urlx 0.9.4` |
 | `--normalize` | parse / join / set：对输出 `normalized` / `resolved` / `href` 做额外规范化（§2.2）；缺省关。encode / decode 忽略 |
 | `--set <key>=<value>` | 可重复。仅默认 parse 入口（含 stdin `-`）：按 §2.5 覆盖 query，输出与动词 `set` 相同（一行 `href` / SetReport）。encode / decode / join / 动词 `set` 出现本旗标 → **2**。pflag `StringArray`，不按逗号拆 |
 
@@ -404,14 +410,14 @@ v0.9 实际可能出现的退出码：**0、1、2、3**。退出码 4 / 5 / 124 
 
 ### 4.1 Envelope
 
-envelope 结构固定（conventions §3.2），字段一律 snake_case。parse 的 `command` 为 `"urlx"`；encode/decode/join/set 分别为 `"encode"` / `"decode"` / `"join"` / `"set"`。parse 入口带 `--set` 时 `command` 为 `"set"`（与动词 set 同一 SetReport）。`version` 为 `"0.9.2"`。单次调用（非 stdin `-`）仍输出**一个** indented envelope。stdin 批处理见 §4.8。
+envelope 结构固定（conventions §3.2），字段一律 snake_case。parse 的 `command` 为 `"urlx"`；encode/decode/join/set 分别为 `"encode"` / `"decode"` / `"join"` / `"set"`。parse 入口带 `--set` 时 `command` 为 `"set"`（与动词 set 同一 SetReport）。`version` 为 `"0.9.4"`。单次调用（非 stdin `-`）仍输出**一个** indented envelope。stdin 批处理见 §4.8。
 
 成功 parse（`urlx --json "https://user@example.com:8443/api?a=1#result"`）：
 
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "command": "urlx",
   "ok": true,
   "result": {
@@ -439,7 +445,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "command": "urlx",
   "ok": false,
   "result": null,
@@ -455,7 +461,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "command": "encode",
   "ok": true,
   "result": {
@@ -471,7 +477,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "command": "join",
   "ok": true,
   "result": {
@@ -489,7 +495,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "command": "set",
   "ok": true,
   "result": {
@@ -628,13 +634,13 @@ https://example.com/search?q=xutils
 成功行（示意，实际一行）：
 
 ```json
-{"tool":"urlx","version":"0.9.2","command":"urlx","ok":true,"result":{"input":"https://example.com/","scheme":"https","user":"","password":"","host":"example.com","host_unicode":"example.com","port":"","host_port":"example.com","path":"/","opaque":"","raw_query":"","query":[],"fragment":"","normalized":"https://example.com/"},"error":null}
+{"tool":"urlx","version":"0.9.4","command":"urlx","ok":true,"result":{"input":"https://example.com/","scheme":"https","user":"","password":"","host":"example.com","host_unicode":"example.com","port":"","host_port":"example.com","path":"/","opaque":"","raw_query":"","query":[],"fragment":"","normalized":"https://example.com/"},"error":null}
 ```
 
 失败行（示意，实际一行）：
 
 ```json
-{"tool":"urlx","version":"0.9.2","command":"urlx","ok":false,"result":null,"error":{"code":"invalid_input","message":"http://[: 无法解析为 URL/URI"}}
+{"tool":"urlx","version":"0.9.4","command":"urlx","ok":false,"result":null,"error":{"code":"invalid_input","message":"http://[: 无法解析为 URL/URI"}}
 ```
 
 读 stdin 失败时**不是** JSONL 流：输出单个 indented envelope，`ok=false`，`error.code=io_error`。
@@ -670,7 +676,7 @@ https://example.com/search?q=xutils
 |----|------|------|------|----------|-----------|
 | `github.com/spf13/pflag` | CLI 解析（短/长 flag、`-vv` 计数） | 已在 `xutils-go/go.mod` 的 v1.0.x | 标准库 `flag`；Cobra | 与 sizex / retryx / waitx / portcheck / dnsx / emptyx / exitx / recentx 同一解析器；Cobra 对平坦工具过重 | N/A |
 | `net/url` | URI 词法解析、`String()` 重建、`PathEscape` / `PathUnescape`、`ResolveReference` | 标准库 | 自写 RFC 3986 | 用户指定优先标准库；join 以 `ResolveReference` 为 oracle；set 以 `PathEscape` 重建 query | N/A |
-| `golang.org/x/net/idna` | 注册名 host → A-label（ToASCII）与 `host_unicode`（ToUnicode） | 已在 `go.mod` 的 `golang.org/x/net` v0.57.x（v0.5 已升为 direct；本版不改） | 自写 punycode；`golang.org/x/net/idna` Registration 配置 | 标准库无 IDNA；Lookup 对齐浏览器查找；纯函数、不查网。禁止引入第二套 IDNA 库 | N/A |
+| `golang.org/x/net/idna` | 注册名 host → A-label（ToASCII）与 `host_unicode`（ToUnicode） | `golang.org/x/net` v0.62.0，传递使用 `golang.org/x/text` v0.43.0 | 自写 punycode；`golang.org/x/net/idna` Registration 配置 | 标准库无 IDNA；Lookup 对齐浏览器查找；纯函数、不查网。禁止引入第二套 IDNA 库 | N/A |
 | `encoding/json` | 机器轨 | 标准库 | — | `SetEscapeHTML(false)`，对齐 dnsx / exitx | N/A |
 
 不引入 Cobra。不发网络请求。不把解析抽成跨工具共享库。
@@ -679,10 +685,10 @@ https://example.com/search?q=xutils
 
 | 文件 | v0.9 | 说明 |
 |------|------|------|
-| `xutils-go/go.mod` | **不改** | IDNA 已在 v0.5 升为 direct；本版不新增依赖 |
-| `scripts/smoke.ps1` | 改 | `--version` 期望改为 `urlx 0.9.2`；既有 JSON `version` 升为 `0.9.2`。|
-| `.github/workflows/release-go.yml` | **不改** | `urlx-v*` 已是一条 glob，禁止再写重复项 |
-| `README.md` | 改 | 工具状态表 urlx 行升到 v0.9.2 |
+| `xutils-go/go.mod` / `go.sum` | 本批共享依赖维护更新 | 最小安全修复与模块下限见文首；不新增 IDNA 实现 |
+| `scripts/smoke.ps1` | 改 | `--version` 期望为 `urlx 0.9.4`；既有 JSON `version` 为 `0.9.4`。|
+| CI / 发布配置 | 不改 | 本轮仅本地验收；历史 `release-go.yml` 已不存在 |
+| `README.md` | 改 | 工具状态表 urlx 行升到 v0.9.4 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | 分解器 / 编解码 / join / set / IDNA / ToUnicode / normalize / stdin / `--set` 无夹具依赖 |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/urlx`；`--set` 不抽到 sizex 的 `internal/cli` |
@@ -691,7 +697,7 @@ https://example.com/search?q=xutils
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用已有 `release-go.yml` 的 `urlx-v*`（本版不改该文件）。
+C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。本轮仅完成 Windows/Linux 本地优化产物与验收，入口为 `scripts/smoke.ps1`；历史 `release-go.yml` 已不存在，不用它声明当前标签路由。未实跑 macOS，不 push 或查询/触发项目 Actions。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/urlx.exe ./cmd/urlx
@@ -704,8 +710,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/urlx     ./cmd/urlx
 | `win-x64` | `urlx.exe` |
 | `linux-x64` / `osx-arm64` | `urlx` |
 
-- 版本 `0.9.2`，独立附注标签 `urlx-v0.9.2`（不覆盖 `urlx-v0.9.0` / `urlx-v0.9.1`）。
-- `-V/--version` 输出 `urlx 0.9.2`。
+- 当前版本 `0.9.4`，独立附注标签 `urlx-v0.9.4`；保留 `urlx-v0.9.3` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `urlx 0.9.4`。
 - 项目位置：`xutils-go/cmd/urlx/` + `xutils-go/internal/urlx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试（含 parse `--set` 与动词 set 的 href 相同）；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -724,8 +730,10 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/urlx     ./cmd/urlx
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖；首 token 非 encode/decode/join/set 仍走 parse；单独字面量 `set` 不再当相对 URI。
 - `--help` 每条示例均有对应测试（parse + JSON + encode + join + set + 中文域名 + `--normalize` 剥 443 + `xn--` A-label 人类轨含汉字 + stdin 两条 URL + stdin `--json` JSONL + parse `--set` 与动词 set href 相同）。
 - 跨平台显式用例：含 `?`/`#` 的字面量、IPv6 方括号、UTF-8 查询、相对 URI、未编码空白、百分号 encode、join 相对路径、set 覆盖 query、parse `--set`、中文域名 IDNA、ToUnicode、`--normalize` 剥默认端口、stdin CRLF。
-- 保留 v0.1–v0.9 兼容性测试（`version` 升为 `0.9.2` 是允许的 golden 例外）。v0.9.2 不新增 flag：未改动 query 原文保留；IPv6 剥默认端口保留方括号；人类轨错误与 `-v` 不打印明文密码，多 URL 诊断不再漏掉后一个 userinfo 密码。
+- 保留 v0.1–v0.9 兼容性测试（本补丁仅将 `version` 身份同步为 `0.9.4`，其他 golden 数据保持）。v0.9.2 不新增 flag：未改动 query 原文保留；IPv6 剥默认端口保留方括号；人类轨错误与 `-v` 不打印明文密码，多 URL 诊断不再漏掉后一个 userinfo 密码。
 ## 10. v0.9.2 专属验收边界
+
+本节保留 v0.9.2 当时的依赖与验收记录；当前 v0.9.4 的依赖、补丁范围及证据见文首和本批记录。
 
 Go `net/url` 按 RFC 3986（含兼容偏差）及其 RFC 6874 zone 支持解析，`ResolveReference` 负责相对引用；不宣称 WHATWG 或完整标准认证。注册名继续采用 x/net v0.57.0 的 idna.Lookup（UTS #46 / IDNA2008），x/text v0.40.0；pflag v1.0.10，go.mod/go.sum 不改。URI 词法仍委托标准库，不自造解析器。
 
