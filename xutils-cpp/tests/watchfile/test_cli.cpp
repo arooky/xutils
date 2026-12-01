@@ -851,8 +851,9 @@ TEST_CASE("非递归看不见子目录文件") {
     const auto dir = make_temp_dir();
     std::filesystem::create_directories(dir / "nested");
     const std::string dir_s = path_utf8(dir);
+    // 创建文件也可能改变直接子目录的元数据；这对用例只观察 txt 文件事件。
     Running proc;
-    REQUIRE(start_watchfile({dir_s, "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    REQUIRE(start_watchfile({dir_s, "--ext", "txt", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     {
         std::ofstream f(dir / "nested" / "probe.txt");
@@ -860,7 +861,10 @@ TEST_CASE("非递归看不见子目录文件") {
     }
     CmdResult r;
     close_running(proc, r, 9000);
-    CHECK(r.exit_code == 124);
+    REQUIRE(r.exit_code == 124);
+    const auto timeout = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(timeout["ok"] == false);
+    CHECK(timeout["error"]["code"] == "timeout");
 }
 
 TEST_CASE("--recursive 已有子树能看到 nested/probe.txt") {
@@ -868,7 +872,7 @@ TEST_CASE("--recursive 已有子树能看到 nested/probe.txt") {
     std::filesystem::create_directories(dir / "nested");
     const std::string dir_s = path_utf8(dir);
     Running proc;
-    REQUIRE(start_watchfile({dir_s, "--recursive", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
+    REQUIRE(start_watchfile({dir_s, "--recursive", "--ext", "txt", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
     {
         std::ofstream f(dir / "nested" / "probe.txt");

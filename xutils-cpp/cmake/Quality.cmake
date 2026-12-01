@@ -1,0 +1,51 @@
+option(XUTILS_STRICT_WARNINGS "将项目目标的已选告警升级为错误" OFF)
+option(XUTILS_SANITIZERS "对项目目标启用 Linux ASan 和 UBSan" OFF)
+
+if((XUTILS_STRICT_WARNINGS OR XUTILS_SANITIZERS) AND
+   (CMAKE_CROSSCOMPILING OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8 OR
+    NOT CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$"))
+  message(FATAL_ERROR "质量门禁要求在原生 x64 目标平台运行")
+endif()
+if(XUTILS_SANITIZERS AND
+   (NOT CMAKE_SYSTEM_NAME STREQUAL "Linux" OR NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$"))
+  message(FATAL_ERROR "ASan+UBSan 门禁要求 Linux GCC 或 Clang")
+endif()
+if((XUTILS_STRICT_WARNINGS OR XUTILS_SANITIZERS) AND NOT XUTILS_BUILD_TESTS)
+  message(FATAL_ERROR "本地质量门禁要求构建测试")
+endif()
+
+if(XUTILS_STRICT_WARNINGS OR XUTILS_SANITIZERS)
+  set(xutils_required_shells REQUIRED)
+endif()
+
+# 每个目录只包含本仓库的目标。IMPORTED 依赖不在 BUILDSYSTEM_TARGETS 中。
+function(xutils_add_project_directory directory)
+  add_subdirectory("${directory}")
+  get_property(targets DIRECTORY "${directory}" PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(target IN LISTS targets)
+    if(MSVC)
+      target_compile_options(${target} PRIVATE /utf-8 /W4 /permissive-)
+      if(XUTILS_STRICT_WARNINGS)
+        target_compile_options(${target} PRIVATE /we4100 /we4477 /we4715)
+      endif()
+    elseif(XUTILS_STRICT_WARNINGS)
+      if(NOT CMAKE_CXX_COMPILER_ID MATCHES "^(GNU|Clang)$")
+        message(FATAL_ERROR "严格告警尚未支持 ${CMAKE_CXX_COMPILER_ID}")
+      endif()
+      target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic
+        -Werror=unused-parameter -Werror=format -Werror=return-type)
+    endif()
+    if(XUTILS_SANITIZERS)
+      target_compile_options(${target} PRIVATE -fsanitize=address,undefined
+        -fno-sanitize-recover=all -fno-omit-frame-pointer)
+      get_target_property(type ${target} TYPE)
+      if(type STREQUAL "EXECUTABLE")
+        target_sources(${target} PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/UbsanReport.cpp")
+        target_link_options(${target} PRIVATE "LINKER:--export-dynamic-symbol=__ubsan_on_report")
+      endif()
+      if(NOT type STREQUAL "STATIC_LIBRARY")
+        target_link_options(${target} PRIVATE -fsanitize=address,undefined)
+      endif()
+    endif()
+  endforeach()
+endfunction()

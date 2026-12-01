@@ -43,6 +43,8 @@ python scripts/tests/script-catalog.Tests.py
 
 | 文件 | 用途 | 调用与副作用 |
 |---|---|---|
+| `cpp-quality.py` | Windows/Linux 本地 C++ 质量入口 | 私有构建、完整 CTest、普通 Release 资源预算和 Linux 插桩；见 [开发说明](../docs/development/cpp-quality.md) |
+| `tests/cpp-quality.Tests.py` | C++ 质量入口参数、缺项和失败传播回归 | 显式传入本次 Linux 检测夹具可验证父进程吞错后的门禁失败 |
 | `regression.py` | 按 ID 预览、串行执行、复查本地回归 | 使用已登记 argv 和新证据目录，调用者显式选择检查 |
 | `regression-checks.json` | 本地持续集合与可选原生门禁登记 | 记录平台、前提、用途、触发建议、argv、超时和结果契约 |
 | `tests/regression.Tests.py` | 统一入口契约 | 普通用户使用临时 Git 仓库和真实子进程验证失败传播、清理与原件 |

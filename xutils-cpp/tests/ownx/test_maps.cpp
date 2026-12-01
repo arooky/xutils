@@ -75,7 +75,7 @@ TEST_CASE("maps Windows 推进、动态消失、正常结束与 API 错误测试
         CHECK(scan_mapping_regions(UINT64_MAX, [&](auto, auto& r) {r = region; return RegionStatus::Region;}, named).status == MapsStatus::IoError);
     }
     CHECK(scan_mapping_regions(10, [](auto, auto&) { return RegionStatus::End; }, named).status == MapsStatus::Ok);
-    const auto stalled = scan_mapping_regions(20, [](auto cursor, auto& r) {
+    const auto stalled = scan_mapping_regions(20, [](auto, auto& r) {
         r = {0, 10, false}; return RegionStatus::Region;
     }, named);
     CHECK(stalled.status == MapsStatus::IoError);

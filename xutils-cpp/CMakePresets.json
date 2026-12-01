@@ -16,12 +16,62 @@
         "CMAKE_BUILD_TYPE": "Debug",
         "XUTILS_BUILD_TESTS": "ON"
       }
+    },
+    {
+      "name": "quality-debug",
+      "inherits": "default",
+      "binaryDir": "${sourceDir}/out/quality-debug",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "XUTILS_STRICT_WARNINGS": "ON",
+        "XUTILS_SANITIZERS": "OFF",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "release",
+      "inherits": "default",
+      "binaryDir": "${sourceDir}/out/release",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "XUTILS_STRICT_WARNINGS": "ON",
+        "XUTILS_SANITIZERS": "OFF",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      }
+    },
+    {
+      "name": "linux-sanitizers",
+      "inherits": "default",
+      "binaryDir": "${sourceDir}/out/linux-sanitizers",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "XUTILS_STRICT_WARNINGS": "ON",
+        "XUTILS_SANITIZERS": "ON",
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+      },
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
     }
   ],
   "buildPresets": [
     {
       "name": "default",
       "configurePreset": "default"
+    },
+    {
+      "name": "quality-debug",
+      "configurePreset": "quality-debug"
+    },
+    {
+      "name": "release",
+      "configurePreset": "release"
+    },
+    {
+      "name": "linux-sanitizers",
+      "configurePreset": "linux-sanitizers"
     }
   ],
   "testPresets": [
@@ -30,6 +80,36 @@
       "configurePreset": "default",
       "output": {
         "outputOnFailure": true
+      }
+    },
+    {
+      "name": "quality-debug",
+      "configurePreset": "quality-debug",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "release",
+      "configurePreset": "release",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
+      }
+    },
+    {
+      "name": "linux-sanitizers",
+      "configurePreset": "linux-sanitizers",
+      "output": {
+        "outputOnFailure": true
+      },
+      "execution": {
+        "noTestsAction": "error"
       }
     }
   ]

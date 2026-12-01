@@ -26,6 +26,8 @@
 - [C++ 工具源码](../../xutils-cpp/apps/)、[测试](../../xutils-cpp/tests/)与[CMake 配置](../../xutils-cpp/CMakeLists.txt)：CMake/vcpkg 管理构建及依赖。
 - [辅助脚本](../../scripts/)与[样本生成器](../../samples/generate.ps1)：构建/验收入口和可重复夹具；不要把真实用户数据用于试验。
 
+C++ 本地构建、完整 CTest、检测器和发布冒烟命令见 [C++ 本地质量门禁](cpp-quality.md)。
+
 构建测试应按具体工具设计、现有[CI 配置](../../.github/workflows/ci.yml)和[门禁说明](../workflow/ci.md)选择对应栈与平台。C++ 默认 preset 为 Debug，验收 Release 时要显式设置构建配置；.NET 发布检查须包含 AOT，交叉编译不能代替目标平台执行。当前权威命令放在这些原入口，本页不再复制一份会漂移的构建清单。
 
 ## 开发流程与资料分层
