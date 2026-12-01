@@ -1,0 +1,385 @@
+"""smoke 拆分兼容回归：冻结原件结构保全 + 隔离进程差分；不是产品验收。"""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+
+
+REPO = Path(__file__).resolve().parents[2]
+BASELINE = "65874dfc5893b0f090286cf4ec021c953c9528dc"
+FOOTER = "# 将工具段的提前 exit 传回公开入口；用例断言与退出契约保持不变。\n$SmokeCaseCompleted = $true\n"
+MARKER = r"^# -+ ([a-z]+) 用例\n"
+WATCHFILE_OLD_WRITE = '            [System.IO.File]::WriteAllText($keep, "line1`nCHANGED_LINE`nline3`n")\n'
+WATCHFILE_NEW_WRITE = """            # 打开已有文件并一次写入更长内容，避免 Create 先截断触发空文件事件。
+            $diffBytes = [System.Text.UTF8Encoding]::new($false).GetBytes("line1`nCHANGED_LINE`nline3`n")
+            $diffStream = [System.IO.File]::Open($keep, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Write, [System.IO.FileShare]::ReadWrite)
+            try {
+                $diffStream.Write($diffBytes, 0, $diffBytes.Length)
+                $diffStream.Flush()
+            }
+            finally { $diffStream.Dispose() }
+"""
+REPORT_SCENARIOS = {
+    "selected", "uppercase", "all", "default-all", "generate", "executor", "timeout",
+    "development-debug", "development-release", "development-go-skip", "development-cpp-skip",
+    "build-dotnet", "build-go", "build-cpp", "build-cpp-configure-fail",
+}
+NO_REPORT_SCENARIOS = {
+    "invalid", "missing-fixtures", "missing-explicit", "build-conflict", "early-case-exit",
+    "real-retryx-helper-fail", "real-portcheck-helper-fail", "real-dnsx-helper-fail",
+    "development-dotnet-missing", "build-dotnet-fail", "build-go-fail",
+}
+
+
+def read(path):
+    return Path(path).read_text(encoding="utf-8-sig").replace("\r\n", "\n")
+
+
+def sections(original):
+    marks = list(re.finditer(MARKER, original, re.M))
+    end = original.index("# ---------------------------------------------------------------- 汇总")
+    return {m[1]: original[m.start():marks[i + 1].start() if i + 1 < len(marks) else end]
+            for i, m in enumerate(marks)}
+
+
+def verify_structure(original, run):
+    chunks = sections(original)
+    assert len(chunks) == 30
+    actual = set(p.stem for p in (REPO / "scripts/smoke/cases").glob("*.ps1"))
+    assert actual == set(chunks), (actual, set(chunks))
+    hashes = {}
+    for name, chunk in chunks.items():
+        expected_chunk = chunk
+        if name == "watchfile":
+            # 唯一允许的夹具修正：精确替换这一条写入，其他字节仍逐字严格比较。
+            assert chunk.count(WATCHFILE_OLD_WRITE) == 1
+            expected_chunk = chunk.replace(WATCHFILE_OLD_WRITE, WATCHFILE_NEW_WRITE, 1)
+        assert read(REPO / f"scripts/smoke/cases/{name}.ps1") == expected_chunk + FOOTER, name
+        hashes[name] = hashlib.sha256(chunk.encode("utf-8")).hexdigest()
+    begin = original.index("function Resolve-ExplicitBinary")
+    end = original.index("# ---------------------------------------------------------------- 前置准备")
+    assert read(REPO / "scripts/smoke/runtime.ps1") == original[begin:end] + "# 上述函数由入口 dot-source 后直接使用，不另建模块作用域。\n"
+    begin = original.index("# ---- 夹具路径 ----")
+    end = original.index('Write-Note "仓库根：')
+    assert read(REPO / "scripts/smoke/fixtures.ps1") == original[begin:end] + "# 以上绑定在入口作用域供各工具用例共享。\n"
+    # 连报告中每用例字段的次序/转换也逐字保留；工具路径登记由行为差分覆盖。
+    begin = original.index("        summary      = [ordered]@{")
+    assert original[begin:] == read(REPO / "scripts/smoke/report.ps1")[
+        read(REPO / "scripts/smoke/report.ps1").index("        summary      = [ordered]@{"):]
+    (run / "structure.json").write_text(json.dumps(dict(
+        baseline=BASELINE, originalSha256=hashlib.sha256(original.encode()).hexdigest(),
+        caseOrder=list(chunks), caseSha256=hashes, runtime="逐字相同（统一换行）",
+        fixtures="逐字相同（统一换行）", caseFooter=FOOTER,
+        allowedFixtureChange=dict(tool="watchfile", old=WATCHFILE_OLD_WRITE, new=WATCHFILE_NEW_WRITE,
+            expectedCaseSha256=hashlib.sha256(chunks["watchfile"].replace(WATCHFILE_OLD_WRITE, WATCHFILE_NEW_WRITE, 1).encode("utf-8")).hexdigest())), ensure_ascii=False, indent=2), encoding="utf-8")
+    return chunks
+
+
+def run_command(command, cwd, env, prefix, timeout=120):
+    result = subprocess.run([str(x) for x in command], cwd=cwd, env=env,
+                            capture_output=True, timeout=timeout)
+    prefix.with_suffix(".stdout").write_bytes(result.stdout)
+    prefix.with_suffix(".stderr").write_bytes(result.stderr)
+    prefix.with_suffix(".command.json").write_text(json.dumps(dict(
+        command=[str(x) for x in command], cwd=str(cwd), exitCode=result.returncode),
+        ensure_ascii=False, indent=2), encoding="utf-8")
+    return result
+
+
+def build_stub(run, env):
+    """本任务合成原生产物，避免依赖真实工具或安装；同时作为伪工具链。"""
+    source = run / "stub-source"
+    source.mkdir()
+    (source / "SmokeStub.csproj").write_text(
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>'
+        '<TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings>'
+        '</PropertyGroup></Project>', encoding="utf-8")
+    (source / "Program.cs").write_text(r'''
+using System.Text;
+Console.OutputEncoding = new UTF8Encoding(false);
+Console.InputEncoding = new UTF8Encoding(false);
+var name = Path.GetFileNameWithoutExtension(Environment.ProcessPath).ToLowerInvariant();
+if (new[] { "dotnet", "go", "cmake", "ninja", "vcpkg" }.Contains(name)) {
+    File.AppendAllText(Environment.GetEnvironmentVariable("SMOKE_BUILD_LOG"), name + " " + string.Join("|", args) + "\n");
+    return int.Parse(Environment.GetEnvironmentVariable("SMOKE_BUILD_EXIT") ?? "0");
+}
+switch (args.FirstOrDefault()) {
+    case "isolated-stdin":
+        if (Environment.GetEnvironmentVariable("SMOKE_SHOULD_NOT_INHERIT") != null) return 9;
+        goto case "stdin";
+    case "stdin": Console.Write(Console.In.ReadToEnd()); Console.Error.Write("诊断中文"); return 0;
+    case "sleep":
+        if (Environment.GetEnvironmentVariable("SMOKE_SHOULD_NOT_INHERIT") != null) return 9;
+        Thread.Sleep(30000); return 0;
+    case "arguments": Console.Write(string.Join("|", args.Skip(1))); return 0;
+    case "exit": return int.Parse(args[1]);
+    default: Console.WriteLine("输出中文"); Console.Error.Write("诊断中文"); return 0;
+}
+''', encoding="utf-8")
+    output = run / "stub-bin"
+    result = run_command([shutil.which("dotnet"), "build", source / "SmokeStub.csproj",
+                          "-c", "Release", "-o", output, "--nologo"], REPO, env, run / "build-stub")
+    assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
+    return output
+
+
+def install_stub(stub, destination, name):
+    destination.mkdir(parents=True, exist_ok=True)
+    for p in stub.iterdir():
+        if p.is_file():
+            shutil.copy2(p, destination / p.name)
+    target = destination / (name + (".exe" if os.name == "nt" else ""))
+    shutil.copy2(stub / ("SmokeStub.exe" if os.name == "nt" else "SmokeStub"), target)
+    return target
+
+
+def synthetic_case(name):
+    # 路径绑定/每工具分派通过原准备流程；有效断言的保全由 verify_structure 另行证明。
+    return f'''# ---------------------------------------------------------------- {name} 用例
+if ($need{name}) {{
+    Write-Section '{name}'
+    $bound = Get-Variable -Name '{name}' -ValueOnly
+    if (-not $bound) {{ $bound = Join-Path $RepoRoot 'missing-{name}' }}
+    if ($env:SMOKE_CASE_EXIT -eq '{name}') {{ exit 1 }}
+    $localMarker = '闭包-{name}'
+    function Get-SmokeLocalValue {{ return $localMarker }}
+    Invoke-Case -Name '{name} 路由与闭包' -Exe $bound -CliArgs @('pass') -Expect 0 -RequiresPath $bound `
+        -Validate {{ param($r) (Get-SmokeLocalValue) -eq '闭包-{name}' -and $Tree -eq (Join-Path $Fixtures 'tree') -and $r.StdOut -eq '输出中文' -and $r.StdErr.Trim() -eq '诊断中文' }}
+    if ($env:SMOKE_PROBE -and '{name}' -eq 'logx') {{
+        Invoke-Case -Name 'stdin 双流' -Exe $bound -CliArgs @('stdin') -StdIn @('输入中文', 'second') -Expect 0 `
+            -Validate {{ param($r) $r.StdOut -eq "输入中文`nsecond" -and $r.StdErr.Trim() -eq '诊断中文' }}
+        Invoke-Case -Name '隔离环境 stdin 双流' -Exe $bound -CliArgs @('isolated-stdin') -StdIn @('输入中文', 'second') -Expect 0 -Environment @{{ DOTNET_ROOT = $env:SMOKE_STUB_DOTNET_ROOT; DOTNET_ROOT_X64 = $env:SMOKE_STUB_DOTNET_ROOT }} `
+            -Validate {{ param($r) $r.StdOut.Replace("`r`n", "`n").TrimEnd("`n") -eq "输入中文`nsecond" -and $r.StdErr -eq '诊断中文' }}
+        Invoke-Case -Name '空参数' -Exe $bound -CliArgs @('arguments', '', 'a b') -UseArgumentList -Expect 0 `
+            -Validate {{ param($r) $r.StdOut -eq '|a b' }}
+        Invoke-Case -Name '不存在前置条件' -Exe $bound -CliArgs @('pass') -Expect 0 -RequiresPath (Join-Path $RepoRoot 'missing')
+        Invoke-Case -Name '退出码失败' -Exe $bound -CliArgs @('exit', '3') -Expect 0
+        Invoke-Case -Name '断言异常' -Exe $bound -CliArgs @('pass') -Expect 0 -Validate {{ throw '合成异常' }}
+        Invoke-Case -Name '断言不通过' -Exe $bound -CliArgs @('pass') -Expect 0 -Validate {{ return $false }}
+    }}
+    if ($env:SMOKE_TIMEOUT -and '{name}' -eq 'logx') {{
+        Invoke-Case -Name '20秒隔离环境超时' -Exe $bound -CliArgs @('sleep') -Expect 124 -Environment @{{ DOTNET_ROOT = $env:SMOKE_STUB_DOTNET_ROOT; DOTNET_ROOT_X64 = $env:SMOKE_STUB_DOTNET_ROOT }}
+    }}
+}}
+
+'''
+
+
+def create_repo(path, original, chunks, stub, modern):
+    scripts = path / "scripts"
+    scripts.mkdir(parents=True)
+    if modern:
+        shutil.copy2(REPO / "scripts/smoke.ps1", scripts / "smoke.ps1")
+        shutil.copytree(REPO / "scripts/smoke", scripts / "smoke")
+        for name in chunks:
+            (scripts / f"smoke/cases/{name}.ps1").write_text(synthetic_case(name) + FOOTER, encoding="utf-8")
+    else:
+        for name, chunk in chunks.items():
+            original = original.replace(chunk, synthetic_case(name))
+        (scripts / "smoke.ps1").write_text(original, encoding="utf-8")
+    samples = path / "samples"
+    samples.mkdir()
+    (samples / "fixtures").mkdir()
+    (samples / "fixtures/env-snapshot.json").write_text("{}", encoding="utf-8")
+    (samples / "generate.ps1").write_text(
+        'param([string]$OutputRoot)\nNew-Item -ItemType Directory -Force $OutputRoot | Out-Null\n'
+        '[IO.File]::WriteAllText((Join-Path $OutputRoot "env-snapshot.json"), "{}")\n', encoding="utf-8")
+    install_stub(stub, path / "only-logx", "logx")
+    for name in chunks:
+        install_stub(stub, path / "explicit", name)
+    # 旧定位/报告顺序从冻结原件提取，避免用新登记作为自身的测试 oracle。
+    for var, project, name in re.findall(r"\$(\w+) = Resolve-ToolPath -Project '(\w+)' -Executable '(\w+)'", original):
+        install_stub(stub, path / f"xutils-dotnet/src/{project}/bin/Debug/net10.0", name)
+        install_stub(stub, path / f"xutils-dotnet/src/{project}/bin/Release/net10.0", name)
+    for name in chunks:
+        if f"$need{name}".lower() not in original.lower():
+            raise AssertionError(name)
+    for name in re.findall(r"Resolve-GoToolPath -Name (\w+)", original):
+        install_stub(stub, path / "xutils-go/dist", name)
+    for name in re.findall(r"Resolve-CppToolPath -Name (\w+)", original):
+        install_stub(stub, path / f"xutils-cpp/build/apps/{name}", name)
+    (path / "away").mkdir()
+
+
+def normalize(value, repo):
+    if isinstance(value, dict):
+        return {k: normalize(v, repo) for k, v in value.items() if k != "generated_at"}
+    if isinstance(value, list):
+        return [normalize(v, repo) for v in value]
+    if isinstance(value, str):
+        return value.replace(str(repo), "<repo>").replace(str(repo).replace("\\", "/"), "<repo>")
+    return value
+
+
+def verify_report(report, names):
+    assert list(report) == ["generated_at", "tool", *names, "fixtures", "summary", "cases"]
+    assert isinstance(report["tool"], str) and isinstance(report["fixtures"], str)
+    assert isinstance(report["generated_at"], str)
+    for name in names:
+        assert report[name] is None or isinstance(report[name], str)
+    assert list(report["summary"]) == ["total", "passed", "failed", "skipped"]
+    assert all(type(v) is int for v in report["summary"].values())
+    assert type(report["cases"]) is list
+    for case in report["cases"]:
+        assert list(case) == ["name", "command", "expected", "actual", "status", "summary", "note", "stdout", "stderr"]
+        assert all(type(v) is str for v in case.values()), case
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", required=True, type=Path, help="全新私有证据目录，不覆盖旧失败")
+    parser.add_argument("--original", type=Path, help="冻结旧入口；默认从稳定 Git 基线读取")
+    args = parser.parse_args()
+    run = args.run.resolve()
+    run.mkdir(parents=True, exist_ok=False)
+    temp = run / "temp"
+    temp.mkdir()
+    env = dict(os.environ, TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
+               DOTNET_CLI_HOME=str(run / "dotnet-home"), DOTNET_NOLOGO="1",
+               DOTNET_SKIP_FIRST_TIME_EXPERIENCE="1", NUGET_PACKAGES=str(run / "nuget"))
+    original = read(args.original) if args.original else subprocess.check_output(
+        ["git", "show", BASELINE + ":scripts/smoke.ps1"], cwd=REPO).decode("utf-8").replace("\r\n", "\n")
+    (run / "original-smoke.ps1").write_text(original, encoding="utf-8")
+    chunks = verify_structure(original, run)
+    report_names = re.findall(r"^        ([a-z]+)\s+= \$[A-Z]", original[original.index("# ---------------------------------------------------------------- 汇总"):], re.M)
+    report_names = [n for n in report_names if n not in ("tool", "fixtures")]
+    # 从真实 SDK 的运行时清单定位根目录，兼容 mise/shim 与非全局安装。
+    # 仅显式提供合成 AppHost 的运行时位置，不把父环境带入隔离执行器。
+    runtime_result = run_command([shutil.which("dotnet"), "--list-runtimes"], REPO, env, run / "dotnet-runtimes")
+    assert runtime_result.returncode == 0
+    runtime_paths = re.findall(r"^Microsoft\.NETCore\.App 10\.[^ ]+ \[(.+)\]$", runtime_result.stdout.decode("utf-8-sig").replace("\r", ""), re.M)
+    assert runtime_paths, runtime_result.stdout.decode("utf-8", "replace")
+    runtime_root = Path(runtime_paths[-1]).resolve().parents[1]
+    assert (runtime_root / "shared/Microsoft.NETCore.App").is_dir(), runtime_root
+    env["SMOKE_STUB_DOTNET_ROOT"] = str(runtime_root)
+    env["SMOKE_SHOULD_NOT_INHERIT"] = "父环境隔离负例"
+    stub = build_stub(run, env)
+    # 完整新文件集都必须能被原生 PowerShell 解析。
+    parse = "$bad=@(); Get-ChildItem -Recurse -Filter *.ps1 '" + str(REPO / "scripts/smoke") + "' | ForEach-Object { $e=$null; $t=$null; [Management.Automation.Language.Parser]::ParseFile($_.FullName,[ref]$t,[ref]$e)>$null; $bad += $e }; $bad; if($bad.Count){exit 1}"
+    assert run_command([shutil.which("pwsh"), "-NoProfile", "-Command", parse], REPO, env, run / "parse").returncode == 0
+    repos = [run / "old", run / "new"]
+    for repo, modern in zip(repos, [False, True]):
+        create_repo(repo, original, chunks, stub, modern)
+    # TabExpansion2 实际消费候选；覆盖 all、logx、大小写前缀和未知前缀。
+    for repo in repos:
+        for prefix in ("", "lo", "Lo", "a", "invalid"):
+            completion = "$line='& ''" + str(repo / 'scripts/smoke.ps1').replace("'", "''") + "'' -Tool " + prefix + "'; $matches=@((TabExpansion2 -inputScript $line -cursorColumn $line.Length).CompletionMatches | ForEach-Object CompletionText); ConvertTo-Json -InputObject $matches -Compress"
+            result = run_command([shutil.which("pwsh"), "-NoProfile", "-Command", completion], repo / "away", env, run / ("completion-" + (prefix or "all") + "-" + repo.name))
+            assert result.returncode == 0
+            expected = {n for n in set(chunks) | {"all"} if n.lower().startswith(prefix.lower())}
+            assert set(json.loads(result.stdout.decode("utf-8-sig"))) == expected, (repo.name, prefix, result.stdout)
+    # 受控 PATH 只放自建工具链；不继承本机 Go/CMake，缺失时不会意外补建产品。
+    toolchain = run / "toolchain"
+    for name in ("dotnet", "go", "cmake", "ninja", "vcpkg"):
+        install_stub(stub, toolchain, name)
+    (toolchain / "scripts/buildsystems").mkdir(parents=True)
+    (toolchain / "scripts/buildsystems/vcpkg.cmake").touch()
+    clean_path = str(run / "empty-path")
+    Path(clean_path).mkdir()
+    scenarios = [
+        ("selected", ["-Tool", "logx", "-BinariesRoot", "only-logx"], {}, 0),
+        ("uppercase", ["-Tool", "LoGx", "-BinariesRoot", "only-logx"], {}, 0),
+        ("all", ["-Tool", "all", "-BinariesRoot", "explicit"], {}, 0),
+        ("default-all", ["-BinariesRoot", "explicit"], {}, 0),
+        ("invalid", ["-Tool", "invalid"], {}, 1),
+        ("missing-fixtures", ["-Tool", "logx", "-FixturesRoot", "missing"], {}, 2),
+        ("generate", ["-Tool", "logx", "-Generate", "-FixturesRoot", "generated", "-BinariesRoot", "only-logx"], {}, 0),
+        ("missing-explicit", ["-Tool", "logx", "-BinariesRoot", "empty"], {}, 1),
+        ("build-conflict", ["-Tool", "logx", "-Build", "-BinariesRoot", "only-logx"], {}, 1),
+        ("executor", ["-Tool", "logx", "-BinariesRoot", "only-logx"], {"SMOKE_PROBE": "1"}, 1),
+        ("timeout", ["-Tool", "logx", "-BinariesRoot", "only-logx"], {"SMOKE_TIMEOUT": "1"}, 0),
+        ("early-case-exit", ["-Tool", "logx", "-BinariesRoot", "only-logx"], {"SMOKE_CASE_EXIT": "logx"}, 1),
+        ("real-retryx-helper-fail", ["-Tool", "retryx", "-BinariesRoot", "explicit"], {"PATH": str(toolchain), "SMOKE_BUILD_EXIT": "1"}, 1),
+        ("real-portcheck-helper-fail", ["-Tool", "portcheck", "-BinariesRoot", "explicit"], {"PATH": str(toolchain), "SMOKE_BUILD_EXIT": "1"}, 1),
+        ("real-dnsx-helper-fail", ["-Tool", "dnsx", "-BinariesRoot", "explicit"], {"PATH": str(toolchain), "SMOKE_BUILD_EXIT": "1"}, 1),
+        ("development-debug", ["-Tool", "pathx"], {}, 0),
+        ("development-release", ["-Tool", "pathx"], {}, 0),
+        ("development-dotnet-missing", ["-Tool", "pathx"], {}, 2),
+        ("development-go-skip", ["-Tool", "logx"], {}, 0),
+        ("development-cpp-skip", ["-Tool", "pidofx"], {}, 0),
+        ("build-dotnet", ["-Tool", "whichx", "-Build"], {"PATH": str(toolchain)}, 0),
+        ("build-dotnet-fail", ["-Tool", "whichx", "-Build"], {"PATH": str(toolchain), "SMOKE_BUILD_EXIT": "1"}, 1),
+        ("build-go", ["-Tool", "retryx", "-Build"], {"PATH": str(toolchain)}, 0),
+        ("build-go-fail", ["-Tool", "retryx", "-Build"], {"PATH": str(toolchain), "SMOKE_BUILD_EXIT": "1"}, 1),
+        ("build-cpp", ["-Tool", "ownx", "-Build"], {"PATH": str(toolchain)}, 0),
+        ("build-cpp-configure-fail", ["-Tool", "ownx", "-Build"], {"PATH": str(toolchain), "SMOKE_BUILD_EXIT": "1"}, 0),
+    ]
+    assert not REPORT_SCENARIOS & NO_REPORT_SCENARIOS
+    assert {item[0] for item in scenarios} == REPORT_SCENARIOS | NO_REPORT_SCENARIOS
+    findings = []
+    for scenario, flags, extra, expected in scenarios:
+        reports = []
+        for repo in repos:
+            original_entry = None
+            original_case = None
+            if scenario.startswith("real-"):
+                name = scenario.split("-")[1]
+                if repo.name == "old":
+                    original_entry = read(repo / "scripts/smoke.ps1")
+                    (repo / "scripts/smoke.ps1").write_text(original_entry.replace(synthetic_case(name), chunks[name]), encoding="utf-8")
+                else:
+                    original_case = read(repo / f"scripts/smoke/cases/{name}.ps1")
+                    (repo / f"scripts/smoke/cases/{name}.ps1").write_text(chunks[name] + FOOTER, encoding="utf-8")
+            # 只有本测试创建的精确叶文件会移除；保留整个失败目录供诊断。
+            if scenario.startswith("development-release"):
+                (repo / ("xutils-dotnet/src/Pathx/bin/Debug/net10.0/pathx" + (".exe" if os.name == "nt" else ""))).unlink()
+            if scenario == "development-dotnet-missing":
+                (repo / ("xutils-dotnet/src/Pathx/bin/Release/net10.0/pathx" + (".exe" if os.name == "nt" else ""))).unlink()
+            if scenario == "development-go-skip":
+                (repo / ("xutils-go/dist/logx" + (".exe" if os.name == "nt" else ""))).unlink()
+            if scenario == "development-cpp-skip":
+                (repo / ("xutils-cpp/build/apps/pidofx/pidofx" + (".exe" if os.name == "nt" else ""))).unlink()
+            report_path = repo / "scripts/smoke-report.json"
+            report_path.unlink(missing_ok=True)
+            current_env = dict(env, PATH=clean_path, VCPKG_ROOT=str(toolchain)) | extra
+            current_env["SMOKE_BUILD_LOG"] = str(run / f"{scenario}-{repo.name}.build-log")
+            absolute_flags = [str(repo / x) if x in ("only-logx", "explicit", "missing", "empty", "generated") else x for x in flags]
+            result = run_command([shutil.which("pwsh"), "-NoProfile", "-File", repo / "scripts/smoke.ps1",
+                                  *absolute_flags, "-Json"], repo / "away", current_env, run / f"{scenario}-{repo.name}")
+            assert result.returncode == expected, (scenario, repo.name, result.returncode, result.stderr.decode("utf-8", "replace"))
+            if original_entry is not None:
+                (repo / "scripts/smoke.ps1").write_text(original_entry, encoding="utf-8")
+            if original_case is not None:
+                (repo / f"scripts/smoke/cases/{name}.ps1").write_text(original_case, encoding="utf-8")
+            if scenario in REPORT_SCENARIOS:
+                assert report_path.is_file(), (scenario, repo.name, "预期完成汇总但报告缺失，不能以两侧都无报告视为通过")
+            else:
+                assert scenario in NO_REPORT_SCENARIOS
+                assert not report_path.exists(), (scenario, repo.name, "预期提前退出不能生成报告")
+            report = None
+            if report_path.exists():
+                data = report_path.read_bytes()
+                assert not data.startswith(b"\xef\xbb\xbf") and data.endswith(b"\n")
+                report = json.loads(data)
+                verify_report(report, report_names)
+                shutil.copy2(report_path, run / f"{scenario}-{repo.name}.report.json")
+                if scenario in ("all", "default-all"):
+                    assert [c["name"].split()[0] for c in report["cases"]] == list(chunks)
+                    assert report["summary"] == dict(total=30, passed=30, failed=0, skipped=0)
+                if scenario == "executor":
+                    assert [c["status"] for c in report["cases"]] == ["PASS"] * 4 + ["SKIP"] + ["FAIL"] * 3
+                    assert "合成异常" in report["cases"][-2]["note"]
+                if scenario == "timeout":
+                    assert report["cases"][-1]["actual"] == "124"
+                if scenario.endswith("skip"):
+                    assert report["summary"] == dict(total=1, passed=0, failed=0, skipped=1)
+                if scenario in ("selected", "uppercase"):
+                    assert report["summary"] == dict(total=1, passed=1, failed=0, skipped=0)
+                    assert all(report[n] is None for n in report_names if n != "logx")
+            if scenario == "missing-explicit":
+                assert "本次显式产物缺失" in result.stderr.decode("utf-8", "replace")
+            reports.append(normalize(report, repo))
+        assert reports[0] == reports[1], (scenario, reports)
+        findings.append(dict(name=scenario, expectedExit=expected, oldNewEquivalent=True))
+        (run / "results.json").write_text(json.dumps(findings, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(scenario + "：旧/新进程差分通过", flush=True)
+    print(f"29 工具原段与公共执行器/夹具逐字保全，watchfile 仅允许精确夹具写入修正；{len(findings)} 组旧/新进程差分通过。")
+
+
+if __name__ == "__main__":
+    main()

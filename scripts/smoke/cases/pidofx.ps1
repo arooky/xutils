@@ -1,0 +1,95 @@
+# ---------------------------------------------------------------- pidofx 用例
+
+if ($needPidofx) {
+    Write-Section 'pidofx'
+
+    Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('-V') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.6\.3' }
+
+    Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r) $r.StdOut.Trim().Length -gt 0 }
+
+    Invoke-Case -Name '--json envelope' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.tool -eq 'pidofx' -and $o.command -eq 'pidofx' -and
+                $o.result.platform -eq $(if ($IsWindows) { 'windows' } else { 'linux' }) -and $o.result.match_count -ge 1 -and
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'command_line') -and
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'ppid') -and
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'exe_path') -and
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'started_at') -and
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'rss_bytes')
+        }
+
+    Invoke-Case -Name '零匹配退出 1' -Exe $Pidofx -Expect 1 `
+        -CliArgs @('no-such-pidofx-name-xyz') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason
+
+    Invoke-Case -Name '--json --command-line envelope' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--command-line', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.match_count -ge 1 -and
+                $null -ne $o.result.processes[0].command_line
+        }
+
+    Invoke-Case -Name '--json --parent envelope' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--parent', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.match_count -ge 1 -and
+                $null -ne $o.result.processes[0].ppid
+        }
+
+    Invoke-Case -Name '--json --paths envelope' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--paths', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.match_count -ge 1 -and
+                ($o.result.processes[0].PSObject.Properties.Name -contains 'exe_path') -and
+                @($o.result.processes | Where-Object {
+                    $_.exe_path -is [string] -and $_.exe_path -match '(?i)pidofx'
+                }).Count -ge 1
+        }
+
+    Invoke-Case -Name '--json --started envelope' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--started', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.match_count -ge 1 -and
+                ($o.result.processes[0].PSObject.Properties.Name -contains 'started_at') -and
+                @($o.result.processes | Where-Object {
+                    $v = $_.started_at
+                    if ($null -eq $v) { return $false }
+                    # ConvertFrom-Json 会把 RFC3339 收成 DateTime，须同时认字符串与日期。
+                    if ($v -is [datetime]) { return $true }
+                    $v -is [string] -and $v -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$'
+                }).Count -ge 1
+        }
+
+    Invoke-Case -Name '--json --memory envelope' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--memory', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.result.match_count -ge 1 -and
+                ($o.result.processes[0].PSObject.Properties.Name -contains 'rss_bytes') -and
+                -not ($o.result.processes[0].PSObject.Properties.Name -contains 'started_at') -and
+                @($o.result.processes | Where-Object {
+                    $null -ne $_.rss_bytes -and [uint64]$_.rss_bytes -gt 0
+                }).Count -ge 1
+        }
+}
+
+# 将工具段的提前 exit 传回公开入口；用例断言与退出契约保持不变。
+$SmokeCaseCompleted = $true
