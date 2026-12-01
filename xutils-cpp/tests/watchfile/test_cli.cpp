@@ -38,6 +38,9 @@ namespace {
 
 struct CmdResult {
     int exit_code = -1;
+    int wait_result = -1;
+    int observed_exit = -1;
+    bool stopped_by_test = false;
     std::string out;
     std::string err;
 };
@@ -157,11 +160,13 @@ struct Running {
 
 void close_running(Running& p, CmdResult& r, DWORD wait_ms) {
     if (p.process != nullptr) {
-        WaitForSingleObject(p.process, wait_ms);
+        r.wait_result = static_cast<int>(WaitForSingleObject(p.process, wait_ms));
         DWORD code = 1;
         GetExitCodeProcess(p.process, &code);
+        r.observed_exit = static_cast<int>(code);
         r.exit_code = static_cast<int>(code);
         if (code == STILL_ACTIVE) {
+            r.stopped_by_test = true;
             TerminateProcess(p.process, 1);
             WaitForSingleObject(p.process, 2000);
             r.exit_code = 1;
@@ -346,6 +351,7 @@ void close_running(Running& p, CmdResult& r, int wait_ms) {
             const pid_t w = waitpid(p.pid, &status, WNOHANG);
             if (w > 0) {
                 r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+                r.observed_exit = r.exit_code;
                 p.pid = -1;
                 break;
             }
@@ -353,6 +359,7 @@ void close_running(Running& p, CmdResult& r, int wait_ms) {
             elapsed += 50;
         }
         if (p.pid > 0) {
+            r.stopped_by_test = true;
             kill(p.pid, SIGTERM);
             waitpid(p.pid, &status, 0);
             r.exit_code = WIFEXITED(status) ? WEXITSTATUS(status) : 1;
@@ -1163,6 +1170,8 @@ TEST_CASE("--diff 超限截断 truncated=true") {
     }
     CmdResult r;
     close_running(proc, r, 8000);
+    INFO("父等待结果=", r.wait_result, " 子进程终止前退出码=", r.observed_exit,
+         " 父强制停止=", r.stopped_by_test, " stdout=", r.out, " stderr=", r.err);
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
