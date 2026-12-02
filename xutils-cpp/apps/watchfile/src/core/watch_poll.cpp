@@ -1,4 +1,5 @@
 #include "watch.hpp"
+#include "diagnostics.hpp"
 
 #include "exit_codes.hpp"
 #include "fsx.hpp"
@@ -510,6 +511,7 @@ OpenWatch open_poll_watch(const WatchConfig& cfg) {
         return out;
     }
     out.watcher = std::move(watcher);
+    observe("watch-submitted");
     return out;
 }
 

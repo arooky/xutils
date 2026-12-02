@@ -1,5 +1,5 @@
 # watchfile 可执行文件 + 可单测的 core/output 静态库。
-set(WATCHFILE_VERSION_VALUE "0.8.1")
+set(WATCHFILE_VERSION_VALUE "0.8.2")
 
 set(WATCHFILE_CORE_SRCS
   src/core/duration.cpp
@@ -33,13 +33,14 @@ add_library(watchfile_output STATIC
 target_include_directories(watchfile_output PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_link_libraries(watchfile_output PUBLIC nlohmann_json::nlohmann_json watchfile_core)
 
-add_executable(watchfile
-  src/main.cpp
+add_library(watchfile_cli STATIC
   src/cli/run.cpp
   src/cli/utf8.cpp
   src/cli/execute.cpp
 )
-target_link_libraries(watchfile PRIVATE watchfile_core watchfile_output CLI11::CLI11)
+target_link_libraries(watchfile_cli PUBLIC watchfile_core watchfile_output CLI11::CLI11)
 if(WIN32)
-  target_link_libraries(watchfile PRIVATE shell32)
+  target_link_libraries(watchfile_cli PUBLIC shell32)
 endif()
+add_executable(watchfile src/main.cpp)
+target_link_libraries(watchfile PRIVATE watchfile_cli)

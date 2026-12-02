@@ -32,6 +32,7 @@ VERSION_UPDATES = {
     "sizex": ("0.8.1", "0.8.2", 3),
     "urlx": ("0.9.3", "0.9.4", 4),
     "waitx": ("0.10.1", "0.10.2", 1),
+    "watchfile": (r"0\.8\.1", r"0\.8\.2", 1),
 }
 REPORT_SCENARIOS = {
     "selected", "uppercase", "all", "default-all", "generate", "executor", "timeout",

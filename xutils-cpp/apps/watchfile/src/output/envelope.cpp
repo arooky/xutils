@@ -15,8 +15,10 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <cstdio>
 #include <ctime>
 #include <iomanip>
+#include <iostream>
 #include <sstream>
 
 namespace watchfile::output {
@@ -172,7 +174,7 @@ void write_human_error(std::ostream& err, std::string_view message) {
     err << "watchfile: " << message << '\n';
 }
 
-void write_event(std::ostream& out, std::ostream& err, const EventResult& ev, const RenderOptions& opts) {
+bool write_event(std::ostream& out, std::ostream& err, const EventResult& ev, const RenderOptions& opts) {
     (void)err;
     if (opts.json) {
         const bool then_failed = ev.then_exit_code.has_value() && *ev.then_exit_code != 0;
@@ -183,12 +185,12 @@ void write_event(std::ostream& out, std::ostream& err, const EventResult& ev, co
         }
         dump(out, envelope(!then_failed, result_json(ev), err_info));
         out.flush();
-        return;
+        return static_cast<bool>(out);
     }
     if (opts.quiet) {
         out << ev.path << '\n';
         out.flush();
-        return;
+        return static_cast<bool>(out);
     }
     out << format_human_time() << "  ";
     const bool color = color_on(opts);
@@ -220,6 +222,17 @@ void write_event(std::ostream& out, std::ostream& err, const EventResult& ev, co
         }
     }
     out.flush();
+    return static_cast<bool>(out);
+}
+
+bool flush_standard_streams() {
+    std::cout.flush();
+    const bool out_failed = !std::cout;
+    const bool stdout_failed = std::fflush(stdout) == EOF || std::ferror(stdout) != 0 || out_failed;
+    std::cerr.flush();
+    const bool err_failed = !std::cerr;
+    const bool stderr_failed = std::fflush(stderr) == EOF || std::ferror(stderr) != 0 || err_failed;
+    return !stdout_failed && !stderr_failed;
 }
 
 }  // namespace watchfile::output

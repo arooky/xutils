@@ -3,6 +3,7 @@
 #include "core/content_diff.hpp"
 #include "core/content_hash.hpp"
 #include "core/debounce.hpp"
+#include "core/diagnostics.hpp"
 #include "core/exit_codes.hpp"
 #include "core/ext.hpp"
 #include "core/fsx.hpp"
@@ -128,7 +129,9 @@ int flush_group(std::vector<core::TimedEvent>& pending, const GlobalOptions& opt
         }
         if (code) {
             ev.then_exit_code = *code;
-            output::write_event(std::cout, std::cerr, ev, render);
+            if (!output::write_event(std::cout, std::cerr, ev, render) || !output::flush_standard_streams()) {
+                return core::kExitNo;
+            }
             if (opts.once && *code != 0) {
                 return core::kExitNo;
             }
@@ -139,7 +142,9 @@ int flush_group(std::vector<core::TimedEvent>& pending, const GlobalOptions& opt
         }
     }
 
-    output::write_event(std::cout, std::cerr, ev, render);
+    if (!output::write_event(std::cout, std::cerr, ev, render) || !output::flush_standard_streams()) {
+        return core::kExitNo;
+    }
     if (opts.once) {
         return core::kExitOk;
     }
@@ -211,6 +216,10 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
         }
         std::cerr << '\n';
     }
+    if (!output::flush_standard_streams()) {
+        g_watcher.store(nullptr);
+        return core::kExitNo;
+    }
 
     using clock = std::chrono::steady_clock;
     const auto start = clock::now();
@@ -226,7 +235,9 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
     core::HashFilter hash_filter;
     core::DiffStore diff_store;
     if (opts.diff) {
+        core::observe("seed-begin");
         diff_store.seed(cfg);
+        core::observe("seed-end", 0, static_cast<std::int64_t>(diff_store.last.size()));
     }
 
     if (opts.initial) {
@@ -241,13 +252,17 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
             g_watcher.store(nullptr);
             return core::kExitNo;
         }
+        if (!output::flush_standard_streams()) {
+            g_watcher.store(nullptr);
+            return core::kExitNo;
+        }
     }
 
     while (true) {
         if (g_stop.load()) {
-            (void)flush_group(pending, opts, render, backend);
+            const int rc = flush_group(pending, opts, render, backend);
             g_watcher.store(nullptr);
-            return core::kExitOk;
+            return rc >= 0 ? rc : core::kExitOk;
         }
 
         const auto now = clock::now();
@@ -294,9 +309,9 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
 
         auto wr = opened.watcher->wait(wait);
         if (wr.stopped || g_stop.load()) {
-            (void)flush_group(pending, opts, render, backend);
+            const int rc = flush_group(pending, opts, render, backend);
             g_watcher.store(nullptr);
-            return core::kExitOk;
+            return rc >= 0 ? rc : core::kExitOk;
         }
         if (wr.permission_denied) {
             emit_fail(render, "permission_denied",
@@ -307,6 +322,10 @@ int exec_watch(const GlobalOptions& opts, const output::RenderOptions& render) {
         if (wr.watch_gone) {
             pending.push_back(core::TimedEvent{0, core::EventKind::Deleted, opts.path, std::nullopt});
             (void)flush_group(pending, opts, render, backend);
+            if (!output::flush_standard_streams()) {
+                g_watcher.store(nullptr);
+                return core::kExitNotFound;
+            }
             emit_fail(render, "watch_gone", wr.gone_message.empty() ? "监视目录已失效" : wr.gone_message);
             g_watcher.store(nullptr);
             return core::kExitNotFound;

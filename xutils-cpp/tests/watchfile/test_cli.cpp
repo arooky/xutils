@@ -41,6 +41,17 @@ struct CmdResult {
     int wait_result = -1;
     int observed_exit = -1;
     bool stopped_by_test = false;
+    bool exit_query_ok = false;
+    unsigned long exit_query_error = 0;
+    unsigned long wait_error = 0;
+    bool terminate_ok = false;
+    unsigned long terminate_error = 0;
+    int terminate_wait = -1;
+    unsigned long terminate_wait_error = 0;
+    bool final_exit_query_ok = false;
+    unsigned long final_exit_query_error = 0;
+    unsigned long stdout_pipe_error = 0;
+    unsigned long stderr_pipe_error = 0;
     std::string out;
     std::string err;
 };
@@ -158,18 +169,58 @@ struct Running {
     HANDLE err_r = nullptr;
 };
 
+// 只读取PeekNamedPipe已确认可用的字节。终止/API失败时也不等待EOF，避免有界父等待后再阻塞。
+std::string read_available_pipe(HANDLE pipe, unsigned long& api_error) {
+    std::string bytes;
+    std::array<char, 4096> buffer{};
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+    for (;;) {
+        if (std::chrono::steady_clock::now() >= deadline || bytes.size() >= 2 * 1024 * 1024) {
+            api_error = ERROR_TIMEOUT;
+            break;
+        }
+        DWORD available = 0;
+        if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &available, nullptr)) {
+            const DWORD error = GetLastError();
+            api_error = error == ERROR_BROKEN_PIPE ? 0 : error;
+            break;
+        }
+        if (available == 0) {
+            break;
+        }
+        DWORD read = 0;
+        if (!ReadFile(pipe, buffer.data(), std::min(available, static_cast<DWORD>(buffer.size())), &read, nullptr)) {
+            api_error = GetLastError();
+            break;
+        }
+        bytes.append(buffer.data(), read);
+        if (read == 0) {
+            break;
+        }
+    }
+    return bytes;
+}
+
 void close_running(Running& p, CmdResult& r, DWORD wait_ms) {
     if (p.process != nullptr) {
         r.wait_result = static_cast<int>(WaitForSingleObject(p.process, wait_ms));
+        r.wait_error = r.wait_result == static_cast<int>(WAIT_FAILED) ? GetLastError() : 0;
         DWORD code = 1;
-        GetExitCodeProcess(p.process, &code);
-        r.observed_exit = static_cast<int>(code);
-        r.exit_code = static_cast<int>(code);
-        if (code == STILL_ACTIVE) {
+        r.exit_query_ok = GetExitCodeProcess(p.process, &code) != FALSE;
+        r.exit_query_error = r.exit_query_ok ? 0 : GetLastError();
+        r.observed_exit = r.exit_query_ok ? static_cast<int>(code) : -1;
+        r.exit_code = r.observed_exit;
+        if ((!r.exit_query_ok && r.wait_result != WAIT_OBJECT_0) ||
+            (r.exit_query_ok && code == STILL_ACTIVE)) {
             r.stopped_by_test = true;
-            TerminateProcess(p.process, 1);
-            WaitForSingleObject(p.process, 2000);
-            r.exit_code = 1;
+            r.terminate_ok = TerminateProcess(p.process, 1) != FALSE;
+            r.terminate_error = r.terminate_ok ? 0 : GetLastError();
+            r.terminate_wait = static_cast<int>(WaitForSingleObject(p.process, 2000));
+            r.terminate_wait_error = r.terminate_wait == static_cast<int>(WAIT_FAILED) ? GetLastError() : 0;
+            DWORD final_code = STILL_ACTIVE;
+            r.final_exit_query_ok = GetExitCodeProcess(p.process, &final_code) != FALSE;
+            r.final_exit_query_error = r.final_exit_query_ok ? 0 : GetLastError();
+            r.exit_code = r.final_exit_query_ok && final_code != STILL_ACTIVE ? static_cast<int>(final_code) : -1;
         }
         CloseHandle(p.process);
         p.process = nullptr;
@@ -179,12 +230,12 @@ void close_running(Running& p, CmdResult& r, DWORD wait_ms) {
         p.thread = nullptr;
     }
     if (p.out_r != nullptr) {
-        r.out = read_pipe(p.out_r);
+        r.out = read_available_pipe(p.out_r, r.stdout_pipe_error);
         CloseHandle(p.out_r);
         p.out_r = nullptr;
     }
     if (p.err_r != nullptr) {
-        r.err = read_pipe(p.err_r);
+        r.err = read_available_pipe(p.err_r, r.stderr_pipe_error);
         CloseHandle(p.err_r);
         p.err_r = nullptr;
     }
@@ -394,7 +445,7 @@ void expect_duration_rejected(const std::string& text) {
     const auto deb = run_watchfile({"--json", ".", "--debounce", text});
     REQUIRE(deb.exit_code == 3);
     const auto deb_json = nlohmann::json::parse(strip_cr(deb.out));
-    CHECK(deb_json["version"] == "0.8.1");
+    CHECK(deb_json["version"] == "0.8.2");
     CHECK(deb_json["ok"] == false);
     CHECK(deb_json["error"]["code"] == "invalid_input");
     CHECK(deb_json["result"].is_null());
@@ -402,7 +453,7 @@ void expect_duration_rejected(const std::string& text) {
     const auto timeout = run_watchfile({"--json", ".", "--once", "--timeout", text});
     REQUIRE(timeout.exit_code == 3);
     const auto timeout_json = nlohmann::json::parse(strip_cr(timeout.out));
-    CHECK(timeout_json["version"] == "0.8.1");
+    CHECK(timeout_json["version"] == "0.8.2");
     CHECK(timeout_json["ok"] == false);
     CHECK(timeout_json["error"]["code"] == "invalid_input");
     CHECK(timeout_json["result"].is_null());
@@ -413,7 +464,7 @@ void expect_duration_accepted(const std::string& text) {
     const auto deb = run_watchfile({"--json", "no-such-watchfile-duration-bound", "--debounce", text});
     REQUIRE(deb.exit_code == 4);
     const auto deb_json = nlohmann::json::parse(strip_cr(deb.out));
-    CHECK(deb_json["version"] == "0.8.1");
+    CHECK(deb_json["version"] == "0.8.2");
     CHECK(deb_json["ok"] == false);
     CHECK(deb_json["error"]["code"] == "not_found");
     CHECK(deb_json["result"].is_null());
@@ -421,7 +472,7 @@ void expect_duration_accepted(const std::string& text) {
     const auto timeout = run_watchfile({"--json", "no-such-watchfile-duration-bound", "--once", "--timeout", text});
     REQUIRE(timeout.exit_code == 4);
     const auto timeout_json = nlohmann::json::parse(strip_cr(timeout.out));
-    CHECK(timeout_json["version"] == "0.8.1");
+    CHECK(timeout_json["version"] == "0.8.2");
     CHECK(timeout_json["ok"] == false);
     CHECK(timeout_json["error"]["code"] == "not_found");
     CHECK(timeout_json["result"].is_null());
@@ -439,6 +490,24 @@ std::filesystem::path make_temp_dir() {
 std::string path_utf8(const std::filesystem::path& p) {
     const auto u8 = p.u8string();
     return {u8.begin(), u8.end()};
+}
+
+// 固定hash夹具先在监视范围外完整写入并关闭，再同卷发布；不假设创建事件代表写端完成。
+void publish_complete_file(const std::filesystem::path& target, std::string_view bytes) {
+    const auto staging = make_temp_dir();
+    const auto file = staging / "complete.tmp";
+    {
+        std::ofstream out(file, std::ios::binary);
+        REQUIRE(out.is_open());
+        out.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        out.close();
+        REQUIRE_FALSE(out.fail());
+    }
+    std::error_code ec;
+    std::filesystem::rename(file, target, ec);
+    INFO(ec.message());
+    REQUIRE_FALSE(ec);
+    std::filesystem::remove(staging, ec);
 }
 
 // 不先截断。一次写完更长的正文，避免 --once 在空文件窗口里读到第一拍。
@@ -522,11 +591,41 @@ bool process_alive(const Running& p) {
 
 }  // namespace
 
-TEST_CASE("--help 含十条示例与退出码表") {
+#ifdef _WIN32
+TEST_CASE("父等待API失败时保留错误且不等待仍开着的管道EOF") {
+    Running proc;
+    HANDLE writer = nullptr;
+    REQUIRE(CreatePipe(&proc.out_r, &writer, nullptr, 0));
+    DWORD written = 0;
+    REQUIRE(WriteFile(writer, "pending", 7, &written, nullptr));
+    // 不用-1：Windows把它解释为本进程伪句柄。关闭一个真实事件后不再创建新句柄。
+    const HANDLE closed_event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    REQUIRE(closed_event != nullptr);
+    REQUIRE(CloseHandle(closed_event));
+    proc.process = closed_event;
+    CmdResult result;
+    const auto start = std::chrono::steady_clock::now();
+    close_running(proc, result, 0);
+    CloseHandle(writer);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(1));
+    CHECK(result.exit_code == -1);
+    CHECK_FALSE(result.exit_query_ok);
+    CHECK(result.exit_query_error != 0);
+    CHECK(result.wait_error != 0);
+    CHECK_FALSE(result.terminate_ok);
+    CHECK(result.terminate_error != 0);
+    CHECK(result.out == "pending");
+}
+#endif
+
+TEST_CASE("--help 含两个真实任务、十条负例与退出码表") {
     const auto r = run_watchfile({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
     CHECK(out.find(std::string(watchfile::cli::kExampleIdle)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExampleEvent)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExampleThenWindows)) != std::string::npos);
+    CHECK(out.find(std::string(watchfile::cli::kExampleThenPosix)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleJson)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleMissing)) != std::string::npos);
     CHECK(out.find(std::string(watchfile::cli::kExampleRecursive)) != std::string::npos);
@@ -552,7 +651,7 @@ TEST_CASE("示例 2：JSON 超时 envelope") {
     REQUIRE(r.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.8.1");
+    CHECK(j["version"] == "0.8.2");
     CHECK(j["command"] == "watchfile");
     CHECK(j["ok"] == false);
     CHECK(j["result"].is_null());
@@ -627,7 +726,7 @@ TEST_CASE("示例 10：--poll 空闲超时退出 124") {
     REQUIRE(js.exit_code == 124);
     const auto j = nlohmann::json::parse(strip_cr(js.out));
     CHECK(j["ok"] == false);
-    CHECK(j["version"] == "0.8.1");
+    CHECK(j["version"] == "0.8.2");
     CHECK(j["error"]["code"] == "timeout");
     CHECK(j["result"].is_null());
 }
@@ -642,19 +741,19 @@ TEST_CASE("--poll 缺值、0 与低于 50ms 无效，50ms 可接受") {
         CHECK(j["ok"] == false);
         CHECK(j["error"]["code"] == "invalid_input");
         CHECK(j["result"].is_null());
-        CHECK(j["version"] == "0.8.1");
+        CHECK(j["version"] == "0.8.2");
     }
     const auto accepted = run_watchfile({"--json", "no-such-watchfile-poll-path", "--poll", "50ms"});
     REQUIRE(accepted.exit_code == 4);
     const auto aj = nlohmann::json::parse(strip_cr(accepted.out));
     CHECK(aj["error"]["code"] == "not_found");
-    CHECK(aj["version"] == "0.8.1");
+    CHECK(aj["version"] == "0.8.2");
 }
 
 TEST_CASE("-V 输出版本") {
     const auto r = run_watchfile({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("watchfile 0.8.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("watchfile 0.8.2") != std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -722,7 +821,7 @@ void expect_not_found_json(const std::vector<std::string>& args) {
     REQUIRE(r.exit_code == 4);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == false);
-    CHECK(j["version"] == "0.8.1");
+    CHECK(j["version"] == "0.8.2");
     CHECK(j["error"]["code"] == "not_found");
     CHECK(j["result"].is_null());
 }
@@ -840,7 +939,7 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "watchfile");
-    CHECK(j["version"] == "0.8.1");
+    CHECK(j["version"] == "0.8.2");
 #ifdef _WIN32
     CHECK(j["result"]["backend"] == "read_directory_changes");
 #else
@@ -857,15 +956,14 @@ TEST_CASE("写入文件后 --once --json 看到事件") {
 TEST_CASE("非递归看不见子目录文件") {
     const auto dir = make_temp_dir();
     std::filesystem::create_directories(dir / "nested");
+    { std::ofstream file(dir / "nested" / "probe.txt", std::ios::binary); file << "old\n"; }
     const std::string dir_s = path_utf8(dir);
     // 创建文件也可能改变直接子目录的元数据；这对用例只观察 txt 文件事件。
     Running proc;
     REQUIRE(start_watchfile({dir_s, "--ext", "txt", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
-    {
-        std::ofstream f(dir / "nested" / "probe.txt");
-        f << "hi\n";
-    }
+    // 仅改已有子文件，避免创建条目合法改变直接子目录的元数据。
+    REQUIRE(overwrite_file(dir / "nested" / "probe.txt", "new\n"));
     CmdResult r;
     close_running(proc, r, 9000);
     REQUIRE(r.exit_code == 124);
@@ -938,7 +1036,7 @@ TEST_CASE("--exclude *.tmp 丢掉噪声后看到 keep.txt") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.8.1");
+    CHECK(j["version"] == "0.8.2");
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("keep.txt") != std::string::npos);
     CHECK(p.find(".tmp") == std::string::npos);
@@ -977,16 +1075,13 @@ TEST_CASE("--hash --json 写入普通文件带 64 hex") {
     Running proc;
     REQUIRE(start_watchfile({dir_s, "--hash", "--once", "--timeout", "8s", "--debounce", "0", "--json"}, proc));
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
-    {
-        std::ofstream f(dir / "probe.txt", std::ios::binary);
-        f << "abc";
-    }
+    publish_complete_file(dir / "probe.txt", "abc");
     CmdResult r;
     close_running(proc, r, 8000);
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.8.1");
+    CHECK(j["version"] == "0.8.2");
     REQUIRE(j["result"].contains("hash"));
     const auto hex = j["result"]["hash"].get<std::string>();
     CHECK(hex == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
@@ -998,10 +1093,7 @@ TEST_CASE("--hash 人类轨含同一 hex") {
     Running proc;
     REQUIRE(start_watchfile({dir_s, "--hash", "--once", "--timeout", "8s", "--debounce", "0"}, proc));
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
-    {
-        std::ofstream f(dir / "probe.txt", std::ios::binary);
-        f << "abc";
-    }
+    publish_complete_file(dir / "probe.txt", "abc");
     CmdResult r;
     close_running(proc, r, 8000);
     REQUIRE(r.exit_code == 0);
@@ -1016,20 +1108,14 @@ TEST_CASE("--hash 同内容 touch 丢弃后改内容才输出") {
     Running proc;
     REQUIRE(start_watchfile({dir_s, "--hash", "--debounce", "0", "--json"}, proc));
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
-    {
-        std::ofstream f(dir / "keep.txt", std::ios::binary);
-        f << "v1";
-    }
+    publish_complete_file(dir / "keep.txt", "v1");
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     REQUIRE(process_alive(proc));
     std::filesystem::last_write_time(
         dir / "keep.txt", std::filesystem::file_time_type::clock::now() + std::chrono::seconds(2));
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     REQUIRE(process_alive(proc));
-    {
-        std::ofstream f(dir / "keep.txt", std::ios::binary | std::ios::trunc);
-        f << "v2";
-    }
+    REQUIRE(overwrite_file(dir / "keep.txt", "v2"));
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     CmdResult r;
     close_running(proc, r, 2000);
@@ -1076,7 +1162,7 @@ TEST_CASE("--diff --json 预置文本改一行含该行") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.8.1");
+    CHECK(j["version"] == "0.8.2");
     REQUIRE(j["result"].contains("diff"));
     REQUIRE(j["result"].contains("truncated"));
     const auto diff = j["result"]["diff"].get<std::string>();
@@ -1171,6 +1257,12 @@ TEST_CASE("--diff 超限截断 truncated=true") {
     CmdResult r;
     close_running(proc, r, 8000);
     INFO("父等待结果=", r.wait_result, " 子进程终止前退出码=", r.observed_exit,
+         " GetExitCodeProcess成功=", r.exit_query_ok, " API错误=", r.exit_query_error,
+         " 等待API错误=", r.wait_error, " TerminateProcess成功=", r.terminate_ok,
+         " 终止API错误=", r.terminate_error, " 终止后等待=", r.terminate_wait,
+         " 终止后等待错误=", r.terminate_wait_error, " 最终退出查询成功=", r.final_exit_query_ok,
+         " 最终退出查询错误=", r.final_exit_query_error,
+         " stdout读取错误=", r.stdout_pipe_error, " stderr读取错误=", r.stderr_pipe_error,
          " 父强制停止=", r.stopped_by_test, " stdout=", r.out, " stderr=", r.err);
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
@@ -1372,7 +1464,7 @@ TEST_CASE("--ext txt 丢掉 noise.log 后看到 keep.txt") {
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.8.1");
+    CHECK(j["version"] == "0.8.2");
     const auto p = j["result"].value("path", std::string{});
     CHECK(p.find("keep.txt") != std::string::npos);
     CHECK(p.find("noise.log") == std::string::npos);
@@ -1399,7 +1491,7 @@ TEST_CASE("--ext 重复并集保留 txt 与 md，大小写和其它后缀仍丢�
     close_running(md, md_result, 8000);
     REQUIRE(md_result.exit_code == 0);
     const auto md_json = nlohmann::json::parse(strip_cr(md_result.out));
-    CHECK(md_json["version"] == "0.8.1");
+    CHECK(md_json["version"] == "0.8.2");
     const auto md_path = md_json["result"].value("path", std::string{});
     CHECK(md_path.find("keep.md") != std::string::npos);
     CHECK(md_path.find("noise.log") == std::string::npos);
@@ -1611,11 +1703,13 @@ TEST_CASE("--ext 与 --hash：噪声不结束，命中文件带 hex") {
     write_text(dir / "noise.log", "abc");
     std::this_thread::sleep_for(std::chrono::milliseconds(500));
     REQUIRE(process_alive(proc));
-    write_text(dir / "keep.txt", "abc");
+    require_rename(dir / "noise.log", dir / "keep.txt");
     CmdResult r;
     close_running(proc, r, 8000);
     REQUIRE(r.exit_code == 0);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
+    CHECK(j["result"]["kind"] == "renamed");
+    CHECK(j["result"].value("old_path", std::string{}).find("noise.log") != std::string::npos);
     CHECK(j["result"].value("path", std::string{}).find("keep.txt") != std::string::npos);
     CHECK(j["result"]["hash"] == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     CHECK_FALSE(j["result"].contains("diff"));
@@ -1729,7 +1823,7 @@ void expect_poll_kind(const std::filesystem::path& dir, const char* kind, bool h
     }
     const auto j = nlohmann::json::parse(out);
     CHECK(j["ok"] == true);
-    CHECK(j["version"] == "0.8.1");
+    CHECK(j["version"] == "0.8.2");
     CHECK(j["result"]["kind"] == kind);
     CHECK(j["result"]["path"] == "probe.txt");
     CHECK(j["result"]["backend"] == "poll");

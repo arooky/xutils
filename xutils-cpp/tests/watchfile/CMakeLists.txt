@@ -1,4 +1,6 @@
 add_executable(watchfile_argv_echo argv_echo.cpp)
+add_executable(watchfile_diagnostic_driver diagnostic_driver.cpp)
+target_link_libraries(watchfile_diagnostic_driver PRIVATE watchfile_cli)
 if(MSVC)
   target_compile_options(watchfile_argv_echo PRIVATE /EHsc)
 endif()
@@ -13,6 +15,7 @@ add_executable(watchfile_tests
   test_diff.cpp
   test_snapshot.cpp
   test_cli.cpp
+  test_output.cpp
   test_spawn.cpp
 )
 target_link_libraries(watchfile_tests PRIVATE watchfile_core watchfile_output doctest::doctest)
@@ -20,9 +23,16 @@ file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." WATCHFILE_REPO_ROOT)
 target_compile_definitions(watchfile_tests PRIVATE
   WATCHFILE_EXECUTABLE="$<TARGET_FILE:watchfile>"
   WATCHFILE_ARGV_ECHO="$<TARGET_FILE:watchfile_argv_echo>"
-  WATCHFILE_VERSION="0.8.1"
+  WATCHFILE_DIAGNOSTIC_DRIVER="$<TARGET_FILE:watchfile_diagnostic_driver>"
+  WATCHFILE_VERSION="0.8.2"
   WATCHFILE_REPO_ROOT="${WATCHFILE_REPO_ROOT}"
 )
-add_dependencies(watchfile_tests watchfile watchfile_argv_echo)
+add_dependencies(watchfile_tests watchfile watchfile_argv_echo watchfile_diagnostic_driver)
 add_test(NAME watchfile_tests COMMAND watchfile_tests)
 set_tests_properties(watchfile_tests PROPERTIES WORKING_DIRECTORY "$<TARGET_FILE_DIR:watchfile>")
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME watchfile_help_tasks COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/help_tasks.py" --executable "$<TARGET_FILE:watchfile>")
+add_test(NAME watchfile_prepared_diff COMMAND "${Python3_EXECUTABLE}"
+  "${CMAKE_CURRENT_SOURCE_DIR}/reliability_acceptance.py"
+  --executable "$<TARGET_FILE:watchfile>" --driver "$<TARGET_FILE:watchfile_diagnostic_driver>" --prepared-only)

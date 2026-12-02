@@ -2,6 +2,7 @@
 
 #include "exit_codes.hpp"
 #include "fsx.hpp"
+#include "diagnostics.hpp"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -94,6 +95,7 @@ public:
         }
         HANDLE waits[2] = {io_event_, stop_event_};
         const DWORD wr = WaitForMultipleObjects(2, waits, FALSE, to);
+        observe("wait-result", wr, to);
         if (wr == WAIT_TIMEOUT) {
             return out;
         }
@@ -110,6 +112,7 @@ public:
         DWORD transferred = 0;
         if (!GetOverlappedResult(dir_, &ov_, &transferred, FALSE)) {
             const DWORD err = GetLastError();
+            observe("overlapped-result", err, transferred);
             pending_ = false;
             if (err == ERROR_OPERATION_ABORTED && stop_.load()) {
                 out.stopped = true;
@@ -128,6 +131,7 @@ public:
             out.events.push_back(RawEvent{EventKind::Overflow, cfg_.user_path, std::nullopt});
             return out;
         }
+        observe("overlapped-result", 0, transferred);
         parse_buffer(transferred, out);
         return out;
     }
@@ -142,8 +146,10 @@ private:
         ResetEvent(io_event_);
         const BOOL ok = ReadDirectoryChangesW(dir_, buf_.data(), static_cast<DWORD>(buf_.size()),
                                               cfg_.recursive ? TRUE : FALSE, kNotifyFilter, nullptr, &ov_, nullptr);
+        const DWORD submit_error = ok ? ERROR_SUCCESS : GetLastError();
+        observe("read-directory-changes", submit_error, ok ? 1 : 0);
         if (!ok) {
-            const DWORD err = GetLastError();
+            const DWORD err = submit_error;
             if (err != ERROR_IO_PENDING) {
                 out.watch_gone = true;
                 out.gone_message = "ReadDirectoryChangesW 失败";
@@ -151,6 +157,7 @@ private:
             }
         }
         pending_ = true;
+        observe("watch-submitted", 0, cfg_.recursive ? 1 : 0);
         return true;
     }
 

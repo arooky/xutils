@@ -65,7 +65,7 @@ void fail_invalid(bool json, std::string_view message) {
 
 }  // namespace
 
-int run(int argc, char** argv) {
+int run_impl(int argc, char** argv) {
     configure_stdio_utf8();
 
     GlobalOptions opts;
@@ -234,6 +234,17 @@ int run(int argc, char** argv) {
     opts.ext = std::move(extensions);
 
     return exec_watch(opts, render_opts(opts));
+}
+
+int run(int argc, char** argv) {
+    const int result = run_impl(argc, argv);
+    if (output::flush_standard_streams()) {
+        return result;
+    }
+    // stdout 已失败时只尝试 stderr 诊断；不能追加第二个 JSON envelope。
+    std::cerr << "watchfile: 无法写入或刷新标准流\n";
+    std::cerr.flush();
+    return result == core::kExitOk ? core::kExitNo : result;
 }
 
 }  // namespace watchfile::cli

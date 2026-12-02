@@ -35,7 +35,7 @@
 | [hashx](../tools/hashx.md) | 直接计算一个或多个文件摘要 | 生成或核对校验清单 | 历史包：0.13 默认摘要与资源 |
 | [headx](../tools/headx.md) | 判断文件类型并预览有限头部 | 查看支持格式的结构摘要 | 历史包：0.14.2 任务与读取安全 |
 | [encx](../tools/encx.md) | 默认只读检查编码/BOM/换行 | 明确转换编码或换行并按需备份 | 历史包：0.12 任务包；F01 旧碰撞已修 |
-| [watchfile](../tools/watchfile.md) | 观察已有文件或目录变化 | 过滤事件后执行指定命令 | 0.8.1 重命名读取验收；根帮助有界事件示例待补证，事件输出失败待复现，恢复入口见下方 F12 |
+| [watchfile](../tools/watchfile.md) | 观察已有文件或目录变化 | 过滤事件后执行指定命令 | 0.8.1 重命名读取验收；0.8.2 两条真实帮助任务与输出故障专项，实物与门禁结论以本批记录为准 |
 | [pidofx](../tools/pidofx.md) | 按名称得到 PID | 加路径/内存等字段诊断匹配进程 | 0.6.2 名称 CR/LF 专项；0.6.3 输出与刷新失败 |
 | [ownx](../tools/ownx.md) | 查指定端口的持有者 | 查指定进程的文件、端点或映射 | 0.10 资源查询；0.10.1 输出与刷新失败；0.10.2 分层帮助与真实查询 |
 | [jsoncheck](../tools/jsoncheck.md) | 检查配置 JSON 或 JSONL | 读取 JSON Pointer 或只读美化 | 历史包：0.8 收尾，P05 |
@@ -74,7 +74,7 @@ Go 路径以 `xutils-go/` 为根，C++ 路径以 `xutils-cpp/` 为根。每行�
 | hashx | 文件直入摘要 | 显式内容 `-` 或 verify 清单 `-` | 多文件、路径清单、目录动作 | 算法；目录 exclude/strict | 摘要/清单/人读/JSON | 单文件失败继续、清单/临时资源/断管历史包 | 三 shell |
 | headx | 文件路径直入查看 | 显式 `-`，预算沿格式 | 多路径逐项处理 | 指定格式、有限结构/预览选项 | 类型/摘要/JSON | 缺失项继续、同句柄读取及断管历史包 | 三 shell |
 | encx | 文件直入只读 inspect | 单独 `-`，按动作内容流 | 多路径/目录递归 | expect/not/control/exclude | 报告/JSON；转换输出沿动作 | 原子写/备份/读取竞争/双流失败历史包 | 三 shell |
-| watchfile | 单个已有目标，默认非递归 | 不读路径清单 | 单根加 recursive；非多根 | ext/exclude/hash/debounce | 事件/JSONL/quiet | 原 rename 共享读取已修；flush 后未查状态静态待证 | 未提供；待决策 |
+| watchfile | 单个已有目标，默认非递归 | 不读路径清单 | 单根加 recursive；非多根 | ext/exclude/hash/debounce | 事件/JSONL/quiet | 原 rename 共享读取已修；0.8.2 实测断管/dev_full，首错停止且保留既有非零码 | 未提供；待决策 |
 | pidofx | 名称直入，一行 PID | 不读名称清单；`-` 是名称 | 多名并集/去重 | 精确名、命令行子串、字段 | PID/字段/JSON | 消失/权限字段沿设计；0.6.3 已验写入与刷新失败 | 未提供；待决策 |
 | ownx | 端口直入；另有资源动作 | 不读目标清单 | 各动作单资源/PID | 资源类型与 PID | 列表/JSON/quiet | 无结果/权限/部分失败按动作；0.10.1 已验写入与刷新失败 | 未提供；待决策 |
 | jsoncheck | 文件；按设计从 stdin 校验 | 显式 `-` 或无文件情形 | 多文件/JSONL | Pointer、根类型、重复键 | valid/invalid、JSON、只读 pretty | 严格编码、响应文件、断管与恢复历史包 | 三 shell |
