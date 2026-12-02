@@ -8,6 +8,8 @@
 
 仓库当前源码版本见[首页索引](../../README.md#工具状态30-个独立工具)，已交付版本与状态见交付基线；选择安装时以手中可信 `index.json` 的版本、平台和包 hash 为准。`historical-upgrade-fixtures/` 是历史升级测试夹具，不是推荐安装包。GitHub Actions 的候选 artifact 也不等于正式 Release；具体发布条件见[CI/CD 说明](../workflow/ci.md)。
 
+当前本地离线候选为20261202版本补齐批次，包含六个Go工具及Watchfile的新版；推荐安装仍只从60个current条目选择。另有6个历史夹具、14个本批前版和20个继承前版用于验包/升级回退证据，均不作为推荐current，不按目录中的任意ZIP猜最新版本。该候选不提供新的公开下载地址，也不会自动更新本机命令。
+
 ## 系统与包内材料
 
 当前离线包提供 Windows x64 与 Linux x64。已有实测环境是 Windows 11 x64 build 26300，以及 Ubuntu 26.04 x86_64 / WSL2 Linux 6.18.58.1 / glibc 2.43；这不是理论最低系统版本，也不表示其他系统都已通过。未提供 macOS 包或支持承诺。每个包的 `dependencies.json` 给出该实物的系统库与 ABI 前提，详见[支持基线](../workflow/distribution.md#支持基线与必要条件)。

@@ -174,6 +174,59 @@ def read_package(path, **expected):
     return meta, payload, sha(raw)
 
 
+def previous_packages(bundle, index):
+    """差量前版与继承前版都必须有完整身份，且恰好覆盖伴随 ZIP。"""
+    companions = index['companions']
+    if 'delta-upgrades.json' not in companions:
+        if any(name.endswith('.zip') for name in companions):
+            raise ValueError('伴随ZIP缺少前版身份清单')
+        return []
+    delta = loads((Path(bundle)/'delta-upgrades.json').read_bytes())
+    if delta.get('format') != 1 or not isinstance(delta.get('upgrades'), list):
+        raise ValueError('差量索引无效')
+    rows = []
+    pairs = set()
+    for pair in delta['upgrades']:
+        key = (pair['tool'], pair['platform'])
+        if key in pairs:
+            raise ValueError('差量升级身份重复')
+        pairs.add(key)
+        old = pair['previous']
+        new = next((x for x in index['artifacts'] if not x['historical'] and x['package'] == pair['current']), None)
+        if new is None or any(x['tool'] != pair['tool'] or x['platform'] != pair['platform'] for x in (old, new)):
+            raise ValueError('差量升级身份不符')
+        if tuple(map(int, old['version'].split('.'))) >= tuple(map(int, new['version'].split('.'))):
+            raise ValueError('差量必须严格升级版本')
+        rows.append(old)
+    retained = delta.get('retainedPrevious', [])
+    if not isinstance(retained, list):
+        raise ValueError('继承前版清单无效')
+    rows.extend(retained)
+    names = set()
+    identities = set()
+    for row in rows:
+        name = safe_name(row['package'])
+        key = (row['tool'], row['platform'], row['version'])
+        current = next((x for x in index['artifacts'] if not x['historical'] and
+                        x['tool'] == row['tool'] and x['platform'] == row['platform']), None)
+        if current is None or not re.fullmatch(SEMVER, str(row['version'])) or \
+                tuple(map(int, row['version'].split('.'))) >= tuple(map(int, current['version'].split('.'))):
+            raise ValueError('前版必须属于current工具平台且版本更早')
+        if name != f"previous-packages/{row['tool']}-{row['version']}-{row['platform']}.zip":
+            raise ValueError('前版包路径必须位于精确previous-packages身份位置')
+        if name in names or key in identities or companions.get(name) != row['sha256']:
+            raise ValueError('前版身份重复或未被可信索引覆盖')
+        names.add(name)
+        identities.add(key)
+        meta, _, _ = read_package(Path(bundle)/name, expected_tool=row['tool'], expected_version=row['version'],
+                                  expected_platform=row['platform'], expected_hash=row['sha256'])
+        if any(row.get(k) != meta.get(k) for k in ('sourceCommit', 'tag', 'tagCommit', 'artifactSha256')):
+            raise ValueError('前版来源与包内来源不符')
+    if names != {name for name in companions if name.endswith('.zip')}:
+        raise ValueError('前版清单未恰好覆盖伴随ZIP')
+    return rows
+
+
 def verify_bundle(bundle, *, current=60, historical=6):
     """可信artifact/离线目录内再核对索引、伴随文件、包与来源的一致性；不代替签名。"""
     bundle = Path(bundle)
@@ -214,6 +267,7 @@ def verify_bundle(bundle, *, current=60, historical=6):
             raise ValueError('索引来源与包内来源不符')
     if set(sums) != paths | set(index['companions']) | {'index.json'}:
         raise ValueError('校验和集合不符')
+    previous_packages(bundle, index)
     return index
 
 

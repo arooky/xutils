@@ -41,6 +41,22 @@ def main():
     a.output.mkdir(exist_ok=False)
     shutil.copytree(a.base_materials / 'licenses', a.output / 'licenses')
     sources = inputs['sources']
+    for supplied in manifest.get('licenseSources', []):
+        raw = Path(supplied['path']).read_bytes()
+        if p.sha(raw) != supplied['sha256']:
+            raise ValueError('新增许可原件hash变化')
+        name = 'licenses/' + re.sub('[^a-zA-Z0-9._-]', '_', supplied['component'] + '-' + supplied['version']) + '.txt'
+        existing = next((x for x in sources if x['component'] == supplied['component'] and x['version'] == supplied['version']), None)
+        if existing:
+            if existing['sha256'] != supplied['sha256']:
+                raise ValueError('同版本许可原件冲突')
+            continue
+        target = a.output / name
+        if target.exists() and target.read_bytes() != raw:
+            raise ValueError('许可文件名冲突')
+        target.write_bytes(raw)
+        sources.append(dict(component=supplied['component'], version=supplied['version'], file=name,
+                            sha256=supplied['sha256'], source=supplied['source'], basis=supplied['basis']))
     changed = []
     private = a.output / 'inspection'
     private.mkdir()
@@ -99,7 +115,7 @@ def main():
             package_text = package_raw.decode('utf-8-sig')
             assert 'Version="2.0.10"' in package_text
             dependency['packageVersionBasis'] = {'System.CommandLine': '2.0.10', 'sourceProjectSha256': p.sha(package_raw)}
-        elif tool in ['pidofx', 'ownx']:
+        elif tool in ['pidofx', 'ownx', 'watchfile']:
             dependency['stack'] = 'cpp'
             source_manifest = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-cpp/vcpkg.json'])
             lock = p.loads(source_manifest)
@@ -108,7 +124,15 @@ def main():
             cmake_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-cpp/apps/' + tool + '/CMakeLists.txt'])
             cmake = cmake_raw.decode('utf-8-sig')
             assert 'CLI11::CLI11' in cmake and 'nlohmann_json::nlohmann_json' in cmake
+            if tool == 'watchfile':assert 'OpenSSL::Crypto' in cmake
             row['thirdParty'] = copy.deepcopy(original['thirdParty'])
+            if tool == 'watchfile':
+                for item in row['thirdParty']:
+                    current_license = next((x for x in manifest.get('licenseSources', []) if
+                                            x['component'] == item['component'] and x['version'] == item['version']), None)
+                    if current_license is None or current_license['sha256'] != item['sha256']:
+                        raise ValueError('Watchfile必须绑定本次保全的同版本许可原文')
+                    item['basis'] = '本次锁定同版本依赖；复用版权原文且与本次dependency-source保全原文hash一致，实际平台链接及provider证据另列versionBasis'
             components = []
             for item in row['thirdParty']:
                 name = item['component']
@@ -120,6 +144,22 @@ def main():
             dependency['components'] = components
             dependency['versionBasis'] = {'actualBuildSha': source, 'artifactSha256': row['artifactSha256'], 'builtinBaseline': lock['builtin-baseline'], 'vcpkgManifestSha256': p.sha(source_manifest), 'registryBaselineSha256': p.sha(registry_raw), 'cmakeTargetSha256': p.sha(cmake_raw), 'actualBuildEvidence': entry['cppDependencyEvidence']}
             dependency['systemLibraryLicenses'] = '系统libc/libstdc++/WindowsAPI/UCRT/VC运行库未随包复制，遵守目标系统各自许可'
+            if tool == 'watchfile' and platform == 'win-x64':
+                bundled = entry.get('bundledRuntime', [])
+                imports = {x['library'].lower() for x in dependency['imports']}
+                if len(bundled) != 1 or {x['file'] for x in bundled} != {'libcrypto-3-x64.dll'} or 'libcrypto-3-x64.dll' not in imports:
+                    raise ValueError('Watchfile必须逐件绑定实际导入的OpenSSL Crypto DLL')
+                row['extraFiles'] = {}
+                dependency['bundledRuntime'] = []
+                for item in bundled:
+                    dll = Path(item['path'])
+                    if p.sha(dll.read_bytes()) != item['sha256']:
+                        raise ValueError('Watchfile附带DLL原件hash变化')
+                    inspected = deps.pe(dll)
+                    row['extraFiles'][item['file']] = str(dll)
+                    dependency['bundledRuntime'].append(dict(file=item['file'],sha256=item['sha256'],version=item['version'],
+                        source=item['source'],imports=inspected['imports'],
+                        caveat='本次实际构建依赖闭包的DLL；系统VC/UCRT依赖不随包复制'))
         else:
             text = subprocess.check_output(['go', 'version', '-m', str(path)], encoding='utf-8')
             (private / (tool + '-' + platform + '-go-buildinfo.txt')).write_text(text, encoding='utf-8')

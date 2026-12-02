@@ -95,6 +95,9 @@ def main():
                 if new['tool']!=pair['tool'] or new['platform']!=pair['platform']:raise ValueError('差量新包身份不符')
                 report['verified'].append(dict(package=old['package'],sha256=old['sha256'],kind='差量旧包',ok=True))
                 if pair['platform']==p.SYSTEM:delta_pairs.append((old,new))
+            for old in delta.get('retainedPrevious',[]):
+                # verify_bundle 已逐件核对这些包的完整身份与来源；报告仍明确覆盖全部继承包。
+                report['verified'].append(dict(package=old['package'],sha256=old['sha256'],kind='继承前版包',ok=True))
         root=a.work/'install';p.initialize(root)
         (root/'用户文件.txt').write_text('原用户内容',encoding='utf-8')
         for entry in native:

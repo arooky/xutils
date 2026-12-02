@@ -3,6 +3,7 @@ import copy
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -87,6 +88,100 @@ class DeltaPackaging(unittest.TestCase):
             p.read_package(output / old['package'], expected_tool='tool9', expected_version='0.2.0', expected_hash=old['sha256'])
             self.assertEqual((self.base / ('packages/' + Path(old['package']).name)).read_bytes(), (output / old['package']).read_bytes())
 
+    def second_generation(self):
+        rows = copy.deepcopy(self.rows)
+        for row in rows:
+            if row['tool'] == 'tool9':
+                row.update(version='0.3.0', tag='tool9-v0.3.0', sourceCommit='c' * 40, tagCommit='d' * 40)
+        self.input.write_bytes(p.encoded(dict(artifacts=rows, historical=self.history)))
+        output = self.root / 'second-generation'
+        self.run_build(output, base=self.base)
+        return rows, output
+
+    def test_next_delta_keeps_prior_companion_zip_bytes_and_separate_identity(self):
+        rows, base = self.second_generation()
+        for row in rows:
+            if row['tool'] == 'tool9':
+                row.update(version='0.4.0', tag='tool9-v0.4.0', sourceCommit='e' * 40, tagCommit='f' * 40)
+        self.input.write_bytes(p.encoded(dict(artifacts=rows, historical=self.history)))
+        output = self.root / 'third-generation'
+        self.run_build(output, base=base)
+        index = p.verify_bundle(output)
+        previous = p.previous_packages(output, index)
+        self.assertEqual(len(previous), 4)
+        self.assertEqual({x['version'] for x in previous}, {'0.2.0', '0.3.0'})
+        delta = p.loads((output / 'delta-upgrades.json').read_bytes())
+        self.assertEqual(len(delta['upgrades']), 2)
+        self.assertEqual(len(delta['retainedPrevious']), 2)
+        for old in delta['retainedPrevious']:
+            self.assertEqual((base / old['package']).read_bytes(), (output / old['package']).read_bytes())
+        self.assertEqual(sum(not x['historical'] for x in index['artifacts']), 60)
+
+    def rewrite_delta(self, bundle, change):
+        index = p.loads((bundle / 'index.json').read_bytes())
+        delta = p.loads((bundle / 'delta-upgrades.json').read_bytes())
+        change(delta)
+        (bundle / 'delta-upgrades.json').write_bytes(p.encoded(delta))
+        index['companions']['delta-upgrades.json'] = p.sha((bundle / 'delta-upgrades.json').read_bytes())
+        (bundle / 'index.json').write_bytes(p.encoded(index))
+        (bundle / 'SHA256SUMS').write_text('\n'.join([
+            *(x['sha256']+'  '+x['package'] for x in index['artifacts']),
+            *(digest+'  '+name for name, digest in index['companions'].items()),
+            p.sha((bundle / 'index.json').read_bytes())+'  index.json'])+'\n', encoding='utf-8')
+
+    def test_prior_companion_wrong_provenance_rejected_even_with_consistent_outer_hashes(self):
+        _, base = self.second_generation()
+        self.rewrite_delta(base, lambda d: d['upgrades'][0]['previous'].update(sourceCommit='e' * 40))
+        with self.assertRaisesRegex(ValueError, '前版来源'):
+            p.verify_bundle(base)
+        self.run_build(self.root / 'bad-prior-source', base=base, expected=1)
+
+    def test_prior_companion_wrong_platform_and_unlisted_zip_rejected(self):
+        _, base = self.second_generation()
+        self.rewrite_delta(base, lambda d: d['upgrades'][0]['previous'].update(platform='wrong-x64'))
+        with self.assertRaisesRegex(ValueError, '身份不符'):
+            p.verify_bundle(base)
+        self.rewrite_delta(base, lambda d: d.update(upgrades=[]))
+        with self.assertRaisesRegex(ValueError, '恰好覆盖'):
+            p.verify_bundle(base)
+
+    def add_valid_retained_package(self, bundle, tool, version, *, wrong_path=False):
+        index = p.loads((bundle / 'index.json').read_bytes())
+        original = next(x for x in index['artifacts'] if not x['historical'] and x['platform'] == p.SYSTEM)
+        meta, payload, _ = p.read_package(bundle / original['package'])
+        payload.pop('.package.zip')
+        payload.pop('manifest.json')
+        old_exe = meta['executable']
+        meta.update(tool=tool, version=version, tag=tool+'-v'+version,
+                    executable=tool+('.exe' if p.SYSTEM == 'win-x64' else ''))
+        payload[meta['executable']] = payload.pop(old_exe)
+        proof = p.loads(payload['provenance.json'])
+        proof.update({k: meta[k] for k in ('tool', 'version', 'tag')})
+        payload['provenance.json'] = p.encoded(proof)
+        name = ('other-packages/' if wrong_path else 'previous-packages/')+f'{tool}-{version}-{p.SYSTEM}.zip'
+        (bundle / name).parent.mkdir(exist_ok=True)
+        digest = p.build(meta, payload, bundle / name)
+        row = {k: meta[k] for k in ('tool', 'version', 'platform', 'sourceCommit', 'tag', 'tagCommit', 'artifactSha256')}
+        row.update(package=name, sha256=digest, historical=False)
+        # 此包自身合法且外层hash重新一致；拒绝依据应为继承前版的语义范围。
+        p.read_package(bundle / name, expected_hash=digest)
+        index['companions'][name] = digest
+        (bundle / 'index.json').write_bytes(p.encoded(index))
+        self.rewrite_delta(bundle, lambda d: d.update(retainedPrevious=[row]))
+
+    def test_retained_companion_rejects_other_tool_future_version_and_wrong_directory(self):
+        _, base = self.second_generation()
+        cases = [('tool99', '0.1.0', False, 'current工具平台'),
+                 ('tool0', '99.0.0', False, '版本更早'),
+                 ('tool0', '0.1.5', True, 'previous-packages')]
+        for i, (tool, version, wrong_path, error) in enumerate(cases):
+            with self.subTest(tool=tool, version=version, wrong_path=wrong_path):
+                copy = self.root / ('invalid-retained-'+str(i))
+                shutil.copytree(base, copy)
+                self.add_valid_retained_package(copy, tool, version, wrong_path=wrong_path)
+                with self.assertRaisesRegex(ValueError, error):
+                    p.verify_bundle(copy)
+
     def test_license_change_cannot_silently_reuse(self):
         self.license.write_bytes(b'changed\n')
         self.run_build(self.root / 'bad-license', base=self.base, expected=1)
@@ -133,6 +228,54 @@ class DeltaPackaging(unittest.TestCase):
             self.assertEqual(user.read_text(encoding='utf-8'), '两个不同旧版均须保留')
             completed.append((plan['kind'], old['version']))
         self.assertEqual(completed, [('historical', '0.1.0'), ('delta', '0.2.0')])
+
+
+class LicenseSources(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.repo = self.root / 'repo'
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True, capture_output=True)
+        subprocess.run(['git', '-C', str(self.repo), '-c', 'user.name=fixture',
+                        '-c', 'user.email=fixture@example.invalid', 'commit', '-q', '--allow-empty', '-m', '夹具'],
+                       check=True, capture_output=True)
+        self.base = self.root / 'materials'
+        (self.base / 'licenses').mkdir(parents=True)
+        self.inputs = dict(artifacts=[], sources=[])
+        self.original = self.root / '原许可.txt'
+        self.original.write_bytes(b'original license\r\n')
+        self.license = dict(component='fixture/module', version='v1.2.3', path=str(self.original),
+                            sha256=p.sha(self.original.read_bytes()), source='https://example.invalid/module.zip',
+                            basis='测试夹具原许可与hash')
+
+    def prepare(self, licenses, expected=0):
+        (self.base / 'inputs-with-history.json').write_bytes(p.encoded(self.inputs))
+        manifest = self.root / 'manifest.json'
+        manifest.write_bytes(p.encoded(dict(snapshot='a'*40, artifacts=[], licenseSources=licenses)))
+        output = self.root / 'output'
+        result = subprocess.run([sys.executable, '-B', str(SCRIPTS / 'prepare-delta-distribution.py'),
+                                 '--repo', str(self.repo), '--manifest', str(manifest), '--base-materials', str(self.base),
+                                 '--vcpkg', str(self.repo), '--output', str(output)], capture_output=True)
+        self.assertEqual(result.returncode, expected, result.stderr.decode('utf-8', 'replace'))
+        self.assertEqual(p.loads((self.base / 'inputs-with-history.json').read_bytes()), self.inputs)
+        return output
+
+    def test_preserved_license_bytes_source_and_hash_are_carried(self):
+        output = self.prepare([self.license])
+        source = p.loads((output / 'inputs-with-history.json').read_bytes())['sources'][0]
+        self.assertEqual(source['source'], self.license['source'])
+        self.assertEqual(source['sha256'], self.license['sha256'])
+        self.assertEqual((output / source['file']).read_bytes(), b'original license\r\n')
+
+    def test_changed_license_original_is_rejected(self):
+        self.original.write_bytes(b'changed license\n')
+        self.prepare([self.license], expected=1)
+
+    def test_same_version_different_license_hash_is_rejected(self):
+        self.inputs['sources'] = [dict(component=self.license['component'], version=self.license['version'],
+                                       sha256='0'*64, file='licenses/old.txt')]
+        self.prepare([self.license], expected=1)
 
 
 if __name__ == '__main__':

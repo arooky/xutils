@@ -1,6 +1,6 @@
 # F11 离线分发包与隔离消费
 
-当前交付入口为20261130差量候选：`RUNS/20261130-f11-delta-distribution/bundle-final-v2/`及`materials-final/`；固定30工具current索引、20新包、46复用原ZIP与20前版包。前轮20261128的bundle-v5仅作为历史基线，完整差量范围与hash见当前批卡。
+当前交付入口为20261202版本补齐候选：`RUNS/20261202-f11-current-delta/bundle-final/`及`materials-final/`；固定30工具两平台60个current，另有6个三栈历史夹具、14个本批真实前版及20个继承前版，共100包。只封装六Go与Watchfile的14份新原件，46未变current与6历史夹具直接复用原ZIP；继承前版同样保持原字节。完整范围、实际验收与收尾状态见当前批卡，前两轮bundle仅作历史基线。
 
 本轮交付 Windows x64、Linux x64 各 30 个独立 ZIP，以及统一索引、Python 标准库校验/私有安装器和中文入口。不包含 macOS，不扩展 CI/CD，不更新本机安装、持久 PATH 或产品版本，不推送远端。
 
@@ -8,7 +8,7 @@
 
 ## 交付结构和身份
 
-分发目录含 `README.zh-CN.md`、`LICENSE`、`release-package.py`、`consume-distribution.py`、`index.json`、`SHA256SUMS`、`packages/` 和`historical-upgrade-fixtures/`；20261130差量另有`delta-upgrades.json`与`previous-packages/`。历史夹具仅有三栈六份真实旧版，不与60个推荐current混算；20前版差量包同样单列。
+分发目录含 `README.zh-CN.md`、`LICENSE`、`release-package.py`、`consume-distribution.py`、`index.json`、`SHA256SUMS`、`packages/`、`historical-upgrade-fixtures/`、`delta-upgrades.json`与`previous-packages/`。历史夹具仅有三栈六份真实旧版，不与60个推荐current混算；本批14个前版与20个继承前版同样单列。继承前版必须属于current的同工具/平台且版本严格更早，路径精确匹配其身份，不能把任意额外工具或未来版包装成历史材料。
 
 每个包的 `manifest.json` 为 format=2，绑定工具、三段版本、目标平台、**实际构建提交**、产品标签及标签提交、原实物 hash、主程序名称和全有效载荷的大小/hash。全部原实物保留原字节；未把产品标签提交冒充构建提交。`provenance.json` 附前轮来源清单 hash、原始来源类型、必要原证据指纹和原等价规则；原始本机路径、token、详细日志不随包。校验和是完整性检查，不提供发布者签名认证，索引和校验器须来自可信渠道。
 
@@ -22,7 +22,7 @@
 
 Ownx、Pidofx、Watchfile 的 Windows 原件需要 MSVC v14 x64 动态运行库。本批已验收的前置版本为 `14.51.36247.0`，使用不低于该基线的官方运行库；本任务不安装系统组件、不从开发机复制系统 DLL。其余早期 C++ 原件主要静态 CRT，不能把此结论套到三个动态 CRT 工具。Windows UCRT/API-set 由系统提供。
 
-Go依每份实际实物`go version -m`记录工具链、模块与CGO。20261130当前Emptyx0.4.4 Linux为CGO_ENABLED=1、依赖libc/GLIBC2.34；Logx0.11.3 Linux为CGO_ENABLED=0且静态，其余当前Go Linux实物亦为静态。旧Logx0.11.1 CGO1仅属前轮包历史；不概括为全部 Go 零动态依赖。NativeAOT 不依赖托管 .NET 运行时，仍依赖所列系统库。安装器会只读检查关键 Windows 运行库存在性及 Linux 系统库/版本符号必要条件；该预检不代替操作系统兼容认证。
+Go依每份实际实物`go version -m`记录工具链、模块与CGO。当前Emptyx0.4.4 Linux为CGO_ENABLED=1、依赖libc/GLIBC2.34；Logx0.11.3及本批六个新Go Linux原件均为CGO_ENABLED=0且静态，其余当前Go Linux实物亦为静态。旧Logx0.11.1 CGO1仅属前轮包历史；不概括为全部 Go 零动态依赖。NativeAOT 不依赖托管 .NET 运行时，仍依赖所列系统库。安装器会只读检查关键 Windows 运行库存在性及 Linux 系统库/版本符号必要条件；该预检不代替操作系统兼容认证。
 
 ## 许可闭包
 

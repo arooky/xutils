@@ -25,7 +25,7 @@ def main():
     a=parser.parse_args();inputs=read(a.inputs)
     base=p.verify_bundle(a.base_bundle) if a.base_bundle else None
     base_rows=base['artifacts'] if base else []
-    reused=[];rebuilt=[];upgrade_pairs=[]
+    reused=[];rebuilt=[];upgrade_pairs=[];retained_previous=[]
     if len(inputs['artifacts'])!=60 or len({(r['tool'],r['platform']) for r in inputs['artifacts']})!=60:
         raise ValueError('必须恰好60份当前实物')
     a.output.mkdir(exist_ok=False)
@@ -113,6 +113,17 @@ def main():
                     shutil.copyfile(a.base_bundle/previous['package'],a.output/destination)
                     previous['package']=destination
                     upgrade_pairs.append(dict(tool=row['tool'],platform=row['platform'],previous=previous,current=relative))
+    if base:
+        # 前轮伴随旧包不是 current；逐件验证身份后保持原 ZIP 字节并继续纳入可信索引。
+        new_previous={x['previous']['package']:x['previous'] for x in upgrade_pairs}
+        for old in p.previous_packages(a.base_bundle,base):
+            name=old['package']
+            if name in new_previous:
+                if old!=new_previous[name]:raise ValueError('继承前版路径身份冲突')
+                continue
+            target=a.output/name;target.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(a.base_bundle/name,target)
+            retained_previous.append(dict(old))
     shutil.copyfile(Path(__file__).with_name('release-package.py'),a.output/'release-package.py')
     shutil.copyfile(a.license,a.output/'LICENSE')
     shutil.copyfile(Path(__file__).with_name('consume-distribution.py'),a.output/'consume-distribution.py')
@@ -142,7 +153,7 @@ status返回已校验的实际executable路径，用户自行按绝对路径运�
         with (a.output/'README.zh-CN.md').open('a',encoding='utf-8') as guide:
             guide.write('\n## 本批差量升级材料\n\n')
             guide.write(f'本批仅更新{len(rebuilt)}个当前包，另{len(reused)}个当前或既有历史包保留原ZIP字节。current仍为30工具两平台60包；既有三栈历史夹具6包单列。\n\n')
-            guide.write(f'previous-packages/另保全{len(upgrade_pairs)}个真实前版包，身份和hash列于delta-upgrades.json并由统一索引覆盖；这些包用于本批逐工具升级回退验收，不是推荐安装版本。消费脚本验证全部当前/历史/差量前版包，并在本平台逐个执行差量工具的失败保护、旧EXE锁定（Windows）、升级、回退和用户文件保全。原三栈代表仍单独验证，不将这些范围冒称全部30工具逐工具跨版。\n')
+            guide.write(f'previous-packages/另保全本批{len(upgrade_pairs)}个真实前版包及继承的{len(retained_previous)}个前轮伴随包，身份和hash列于delta-upgrades.json并由统一索引覆盖；这些包不是推荐安装版本。消费脚本校验全部当前/历史/前版包，在本平台逐个执行本批差量工具的失败保护、旧EXE锁定（Windows）、升级、回退和用户文件保全。继承前版仅做完整校验，不冒称本批再次实跑其升级；原三栈代表仍单独验证，不将这些范围冒称全部30工具逐工具跨版。\n')
     document=dict(format=1,artifacts=index,verifierSha256=p.sha((a.output/'release-package.py').read_bytes()),
                   authentication='校验和不是签名，请从可信渠道取得本索引与脚本',
                   currentPackages=60,historicalFixtures=len(inputs.get('historical',[])))
@@ -151,10 +162,13 @@ status返回已校验的实际executable路径，用户自行按绝对路径运�
         delta=dict(format=1,baseIndexSha256=p.sha((a.base_bundle/'index.json').read_bytes()),
                    rebuilt=rebuilt,reused=reused,upgrades=upgrade_pairs,
                    scope='只重建差量，其他当前包和原历史夹具保持ZIP原字节；previous包仅用于真实跨版验收')
+        if retained_previous:delta['retainedPrevious']=retained_previous
         (a.output/'delta-upgrades.json').write_bytes(p.encoded(delta))
         document['companions']['delta-upgrades.json']=p.sha((a.output/'delta-upgrades.json').read_bytes())
         for pair in upgrade_pairs:document['companions'][pair['previous']['package']]=pair['previous']['sha256']
+        for row in retained_previous:document['companions'][row['package']]=row['sha256']
         document['delta']=dict(rebuiltPackages=len(rebuilt),reusedPackages=len(reused),previousPackages=len(upgrade_pairs))
+        if retained_previous:document['delta']['retainedPreviousPackages']=len(retained_previous)
     (a.output/'index.json').write_bytes(p.encoded(document))
     (a.output/'SHA256SUMS').write_text('\n'.join([*(x['sha256']+'  '+x['package'] for x in index),
           *(value+'  '+name for name,value in document['companions'].items()),p.sha((a.output/'index.json').read_bytes())+'  index.json'])+'\n',encoding='utf-8')
