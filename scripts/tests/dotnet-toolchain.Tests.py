@@ -190,6 +190,7 @@ class StrategyTests(unittest.TestCase):
         self.assertEqual(dict(os.environ), before)
         self.assertEqual(env['NuGetAudit'], 'true')
         self.assertEqual(env['DOTNET_GENERATE_ASPNET_CERTIFICATE'], 'false')
+        self.assertEqual(env['DOTNET_ADD_GLOBAL_TOOLS_TO_PATH'], 'false')
         self.assertTrue(Path(env['NUGET_PACKAGES']).is_relative_to(self.ctx.root))
         self.assertFalse(Path(env['TEMP']).is_relative_to(ROOT))
 

@@ -32,7 +32,7 @@ Linux 用 `python3` 和 `linux-x64`。默认单次命令超时 900 秒，超时�
 
 准备流程为固定 HTTPS 下载 → SHA512 → 防越界解包 → SDK 文件清单 → 实际版本核验。重复 `prepare` 验证现有文件后复用，不重复下载；`verify` 只校验 SDK、不执行 SDK或联网，但仍取得本任务锁。策略文件改变后使用新目录，旧目录保留诊断，不能改身份标记伪装复用。
 
-`run` 只改变子进程环境：私有 SDK、NuGet 包/HTTP缓存、CLI HOME，关闭编译服务器复用；不改机器或用户环境。测试 TEMP 在宿主临时目录下独立创建，并拒绝位于任何 Git 仓库内部，防止测试误发现父仓库。路径记录在 `temporary-directory.json`，归属标记绑定 `--work`。
+`run` 只改变子进程环境：私有 SDK、NuGet 包/HTTP缓存、CLI HOME，关闭编译服务器复用；显式设置 `DOTNET_ADD_GLOBAL_TOOLS_TO_PATH=false`，禁止 SDK 首次使用将私有 CLI HOME 的 tools 路径追加到用户 PATH；该开关见 [Microsoft 环境变量说明](https://learn.microsoft.com/en-us/dotnet/core/tools/dotnet-environment-variables#dotnet_add_global_tools_to_path)。不改机器或用户环境。测试 TEMP 在宿主临时目录下独立创建，并拒绝位于任何 Git 仓库内部，防止测试误发现父仓库。路径记录在 `temporary-directory.json`，归属标记绑定 `--work`。
 
 每次执行在 `logs/` 保存实际命令、配置 hash、SDK/runtime、退出码、原始 stdout/stderr 及 hash；失败不会被改记为通过。输出保存或转发失败也返回失败。命令参数与输出可能包含调用者传入的敏感信息，不能直接将整个目录公开；正常构建无需向入口传入凭据。任务验收另外绑定实际源码提交、产物 hash 与平台，不以准备记录替代产品来源记录。
 

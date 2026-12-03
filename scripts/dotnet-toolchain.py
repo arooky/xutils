@@ -172,7 +172,8 @@ class Context:
         env.update(DOTNET_ROOT=str(self.sdk), DOTNET_HOST_PATH=str(self.exe), PATH=str(self.sdk)+os.pathsep+env.get('PATH', ''),
             DOTNET_CLI_HOME=str(self.root/'cli-home'), NUGET_PACKAGES=str(self.root/'packages'), NUGET_HTTP_CACHE_PATH=str(self.root/'http'),
             NUGET_PLUGINS_CACHE_PATH=str(self.root/'plugins'), TEMP=str(temp), TMP=str(temp), TMPDIR=str(temp),
-            DOTNET_GENERATE_ASPNET_CERTIFICATE='false', DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1',
+            DOTNET_GENERATE_ASPNET_CERTIFICATE='false', DOTNET_ADD_GLOBAL_TOOLS_TO_PATH='false',
+            DOTNET_CLI_TELEMETRY_OPTOUT='1', DOTNET_SKIP_FIRST_TIME_EXPERIENCE='1',
             DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE='1', DOTNET_CLI_UI_LANGUAGE='en', DOTNET_NOLOGO='1',
             MSBUILDDISABLENODEREUSE='1', DOTNET_CLI_USE_MSBUILD_SERVER='0', UseSharedCompilation='false',
             RestoreConfigFile=str(self.repo/'xutils-dotnet/nuget.config'), NuGetAudit='true', NuGetAuditMode='all', NuGetAuditLevel='low')
