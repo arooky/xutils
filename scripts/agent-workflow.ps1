@@ -326,6 +326,15 @@ function Validate-Gates { param($Task, [switch]$SkipEvidence)
         if ($sha -cnotmatch '^(?:[0-9a-f]{40}|[0-9a-f]{64})$' -or (Resolve-Commit $sha) -cne $sha) { throw "$key 必须为实际完整提交 SHA。" }
     }
     if (-not (Is-Ancestor $Task.baseMaster $Task.acceptedSha)) { throw '验收提交未包含指定 master 基线。' }
+    if (-not $SkipEvidence -and $Task.Contains('contractRecoveryHistory')) {
+        foreach ($entry in $Task.contractRecoveryHistory) {
+            $null = Read-RecoveryReceipt $entry.authorization
+            if ($entry.Contains('equivalenceEvidence')) {
+                $receipt = Read-RecoveryReceipt $entry.equivalenceEvidence
+                if ($receipt.data.sha -cne $Task.acceptedSha) { throw '替代验收证据 SHA 与当前验收提交不一致。' }
+            }
+        }
+    }
     if (-not $Task.Contains('review') -or $Task.review -isnot [System.Collections.IDictionary]) { throw '缺少复核证据。' }
     if ((Require-Text $Task.review 'sha') -cne $Task.acceptedSha) { throw '复核 SHA 与验收提交不一致。' }
     $reviewer = Require-Text $Task.review 'reviewer'; $mode = Require-Text $Task.review 'mode'
@@ -355,6 +364,50 @@ function Validate-Gates { param($Task, [switch]$SkipEvidence)
         $changed = @((Git-Text @('diff', '--name-only', '--no-renames', '-z', $Task.baseMaster, $Task.acceptedSha)).Split([char]0) | Where-Object { $_ })
         if ($changed.Count -eq 0 -or @($changed | Where-Object { $_ -cnotin $allowed }).Count -gt 0) { throw 'coordination 仅能集成本批记录与交付基线，不能借此增加第三个实现任务。' }
     }
+}
+function Read-RecoveryReceipt { param($Receipt)
+    if ($Receipt -isnot [System.Collections.IDictionary]) { throw '恢复凭据必须包含 path 与 sha256。' }
+    $path = Full-Path (Require-Text $Receipt 'path'); Assert-NoLinks $path
+    $hash = Require-Text $Receipt 'sha256'
+    if ($hash -cnotmatch '^[0-9a-f]{64}$' -or -not [IO.File]::Exists($path) -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash) { throw '恢复凭据缺失或 SHA256 不符。' }
+    $data = [IO.File]::ReadAllText($path, $script:Utf8) | ConvertFrom-Json -AsHashtable
+    if ($data -isnot [System.Collections.IDictionary]) { throw '恢复凭据必须为 JSON 对象。' }
+    return @{ path = $path; sha256 = $hash; data = $data }
+}
+function Repair-LegacyContract { param($Task, $Delivery, [bool]$Reopen)
+    if ($Task.Contains('protocolVersion') -or $null -ne $Task.pending -or $Delivery.status -cne 'not-merged') { throw '显式旧协议恢复只允许无 pending 且实际未合入的旧任务。' }
+    $reason = Require-Text $script:Request 'reason'
+    $approval = Read-RecoveryReceipt $script:Request.authorization
+    $change = if ($Reopen) { 'reopenAbandoned' } else { 'replaceRequiredCheck' }
+    if ((Require-Text $approval.data 'taskId') -cne $Task.taskId -or (Require-Text $approval.data 'change') -cne $change -or -not $approval.data.Contains('approved') -or $approval.data.approved -isnot [bool] -or -not $approval.data.approved) { throw '缺少本任务、此项变化的明确用户批准原件。' }
+    $null = Get-RegisteredTree $Task.worktree $Task.branch; Assert-Clean $Task.worktree
+    $history = @{ recoveredAt = [DateTime]::UtcNow.ToString('o'); operation = $change; reason = $reason; authorization = @{ path = $approval.path; sha256 = $approval.sha256 }; previous = @{} }
+    foreach ($key in @('stage', 'requiredChecks', 'baseMaster', 'acceptedSha', 'checks', 'review', 'reason', 'releaseReason')) { if ($Task.Contains($key)) { $history.previous[$key] = $Task[$key] } }
+    if ($Reopen) {
+        if ($Task.kind -cne 'coordination' -or $Task.stage -cne 'released' -or -not $Task.Contains('releaseReason') -or [string]::IsNullOrWhiteSpace($Task.releaseReason) -or $Task.Contains('acceptedSha') -and $null -ne $Task.acceptedSha -or $Task.Contains('mergeCommit') -and $null -ne $Task.mergeCommit) { throw '只能重新打开明确放弃且从未验收/集成的旧 coordination。' }
+        foreach ($existing in $script:State.tasks.Values) {
+            if ($existing.taskId -cne $Task.taskId -and $existing.stage -cne 'released' -and ($existing.tool -ceq $Task.tool -or (Same-Path $existing.worktree $Task.worktree))) { throw '协调占用冲突，不能重新打开。' }
+        }
+        $Task.Remove('releaseReason')
+    } else {
+        if ($Task.kind -cne 'workflow' -or $Task.stage -cnotin @('developing', 'validating', 'blocked')) { throw '验收介质替代只允许未 ready 的旧 workflow。' }
+        $replacement = $script:Request.replaceRequiredCheck
+        if ($replacement -isnot [System.Collections.IDictionary]) { throw 'replaceRequiredCheck 必须为对象。' }
+        $old = Require-Id $replacement 'from'; $new = Require-Id $replacement 'to'; $platform = Require-Text $replacement 'platform'
+        $matches = @($Task.requiredChecks | Where-Object id -CEQ $old)
+        if ($matches.Count -ne 1 -or $old -ceq $new -or @($Task.requiredChecks | Where-Object id -CEQ $new).Count -ne 0 -or $matches[0].platform -cne $platform) { throw '门禁必须一对一替代，平台保持且新 ID 不重复。' }
+        foreach ($key in @('from', 'to', 'platform')) { if ((Require-Text $approval.data $key) -cne $replacement[$key]) { throw '替代内容与用户批准原件不符。' } }
+        $evidence = Read-RecoveryReceipt $script:Request.equivalenceEvidence
+        $head = Resolve-Commit "refs/heads/$($Task.branch)"
+        if (-not $evidence.data.Contains('ok') -or $evidence.data.ok -isnot [bool] -or -not $evidence.data.ok -or (Require-Text $evidence.data 'sha') -cne $head -or (Require-Text $evidence.data 'platform') -cne $platform) { throw '替代验收须已通过，并绑定当前完整 SHA 和原平台范围。' }
+        $history.equivalenceEvidence = @{ path = $evidence.path; sha256 = $evidence.sha256 }
+        $Task.requiredChecks = @($Task.requiredChecks | ForEach-Object { if ($_.id -ceq $old) { @{ id = $new; platform = $platform } } else { $_ } })
+        Validate-RequiredChecks $Task.requiredChecks
+    }
+    if (-not $Task.Contains('contractRecoveryHistory')) { $Task.contractRecoveryHistory = @() }
+    $Task.contractRecoveryHistory += $history
+    foreach ($key in @('baseMaster', 'acceptedSha', 'checks', 'review')) { $Task.Remove($key) }
+    $Task.stage = 'validating'; $Task.reason = $reason; $Task.updatedAt = [DateTime]::UtcNow.ToString('o')
 }
 function Assert-TaskTree { param($Task)
     $tree = Get-RegisteredTree $Task.worktree $Task.branch
@@ -537,6 +590,7 @@ try {
             switch ($Action) {
                 'EvidenceSummary' { $result = @{ summary = (Get-EvidenceSummary $task) } }
                 'Update' {
+                    if ($script:Request.Contains('requiredChecks')) { throw 'Update 不允许修改冻结门禁；执行介质变化须使用带批准和等价证据的显式 Recover。' }
                     if ($task.stage -cin @('integrating', 'integrated', 'released')) { throw '集成已开始或任务已释放，不能替换验收基线。' }
                     $stage = Require-Text $script:Request 'stage'
                     if ($stage -cnotin @('developing', 'validating', 'ready', 'blocked')) { throw 'Update 阶段无效。' }
@@ -558,30 +612,35 @@ try {
                 }
                 'Integrate' { $result = Invoke-Integration $task }
                 'Recover' {
-                    foreach ($key in @('resume', 'resetUnmerged', 'previousOwnerStopped')) {
+                    foreach ($key in @('resume', 'resetUnmerged', 'previousOwnerStopped', 'reopenAbandoned')) {
                         if ($script:Request.Contains($key) -and $script:Request[$key] -isnot [bool]) { throw "$key 必须为 JSON 布尔值。" }
                     }
                     $resume = $script:Request.Contains('resume') -and $script:Request.resume
                     $reset = $script:Request.Contains('resetUnmerged') -and $script:Request.resetUnmerged
+                    $reopen = $script:Request.Contains('reopenAbandoned') -and $script:Request.reopenAbandoned
+                    $replace = $script:Request.Contains('replaceRequiredCheck')
+                    if (($reopen -or $replace) -and ($resume -or $reset) -or $reopen -and $replace) { throw '契约恢复、重新打开与 resume/resetUnmerged 互斥。' }
                     if ($resume -and $reset) { throw 'resetUnmerged=true 与 resume=true 互斥。' }
                     $reason = if ($reset) { Require-Text $script:Request 'reason' } else { $null }
                     $newOwner = if ($script:Request.Contains('newOwner')) {
                         if (-not $script:Request.Contains('previousOwnerStopped') -or -not $script:Request.previousOwnerStopped) { throw '接管前必须显式确认原执行者已结束。' }
-                        if ($task.stage -ceq 'released') { throw '已释放任务不能接管。' }
+                        if ($task.stage -ceq 'released' -and -not $reopen) { throw '已释放任务不能接管。' }
                         Require-Text $script:Request 'newOwner'
                     } else { $null }
                     $delivery = Get-DeliveryState $task
                     $candidate = ($task | ConvertTo-Json -Depth 30 | ConvertFrom-Json -AsHashtable)
                     if ($reset) { Reset-Unmerged $candidate $delivery $reason }
+                    if ($reopen -or $replace) { Repair-LegacyContract $candidate $delivery $reopen }
                     if ($null -ne $newOwner) {
                         $candidate.owner = $newOwner; $candidate.token = [guid]::NewGuid().ToString('N')
                         $candidate.updatedAt = [DateTime]::UtcNow.ToString('o')
                     }
-                    if ($reset -or $null -ne $newOwner) {
+                    if ($reset -or $reopen -or $replace -or $null -ne $newOwner) {
                         $script:State.tasks[$task.taskId] = $candidate; Save-State
                         $task = $candidate
                     }
                     if ($resume) { $result = Invoke-Integration $task }
+                    elseif ($reopen -or $replace) { $result = @{ task = $task; delivery = $delivery; note = '已按用户批准恢复旧任务，历史完整保留；当前仅 validating，须显式提交验收和复核。Git 未修改。' } }
                     elseif ($reset) { $result = @{ task = $task; delivery = $delivery; note = '仅退回 validating，旧证据已归档；须同步最新 master 并重新验收新 SHA。Git 未修改。' } }
                     else { $result = @{ task = $task; delivery = $delivery; note = '仅检查真实 Git；未执行集成。接管字段会显式更新 owner/token。' } }
                 }

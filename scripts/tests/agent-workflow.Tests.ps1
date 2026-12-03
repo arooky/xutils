@@ -72,6 +72,11 @@ function Invoke-Workflow { param([string]$Operation, $Request = $null, [int]$Exp
 function Identity { param($Task)
     return @{ taskId = $Task.taskId; owner = $Task.owner; token = $Task.token }
 }
+function Bound-Receipt { param([string]$Name, $Data)
+    $path = Join-Path $script:RunRoot ($Name + '.json')
+    Write-Text $path ($Data | ConvertTo-Json -Depth 30)
+    return @{ path = $path; sha256 = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+}
 function Claim-Request { param([string]$Name, [string]$Owner = 'worker', [string]$Batch = 'batch1')
     return @{ batchId = $Batch; taskId = "$Batch-$Name-$Owner"; tool = $Name; owner = $Owner; kind = 'product'; targetVersion = '0.1.0'; branch = "feat/$Name-v0.1"; worktree = (Join-Path $script:RunRoot "$Name 工作树"); coordinatorWorktree = $script:Coord; taskRecord = (Join-Path $script:Coord "docs/workflow/batches/$Batch.md"); requiredChecks = @(@{ id = 'fixture'; platform = 'fixture-host' }) }
 }
@@ -483,6 +488,79 @@ try { while ($true) { Start-Sleep -Milliseconds 100 } } finally { $handle.Dispos
         }
     }
     Pass 'C++ 合法/漂移/无 fallback/不可解析宏/CMake 缺注入或有效值矩阵'
+
+    $mediumRequest = Claim-Request 'medium' 'medium-owner'
+    $mediumRequest.kind = 'workflow'; $mediumRequest.branch = 'codex/medium'; $mediumRequest.Remove('targetVersion')
+    $null = Git @('worktree', 'add', '-b', $mediumRequest.branch, $mediumRequest.worktree)
+    $medium = (Invoke-Workflow 'Claim' $mediumRequest).task
+    $mediumBase = Git @('rev-parse', 'master')
+    Write-Text (Join-Path $medium.worktree 'medium.txt') '完成等价本地验收'
+    $null = Git @('add', 'medium.txt') $medium.worktree
+    $null = Git @('commit', '-m', 'test: 执行介质替代夹具') $medium.worktree
+    $oldReady = Ready-Request $medium $mediumBase
+    $oldReady.stage = 'validating'; $oldReady.checks[0].status = 'failed'; $oldReady.checks[0].exitCode = 1
+    $medium = (Invoke-Workflow 'Update' $oldReady).task
+    $amend = Identity $medium
+    $amend.reason = '用户明确要求同能力同平台本地验收替代远端'
+    $amend.replaceRequiredCheck = @{ from = 'fixture'; to = 'local-fixture'; platform = 'fixture-host' }
+    $amend.authorization = Bound-Receipt 'medium-approval' @{ taskId = $medium.taskId; change = 'replaceRequiredCheck'; approved = $true; from = 'fixture'; to = 'local-fixture'; platform = 'fixture-host' }
+    $amend.equivalenceEvidence = Bound-Receipt 'medium-evidence' @{ ok = $true; sha = $oldReady.acceptedSha; platform = 'fixture-host' }
+    $beforeAmend = [IO.File]::ReadAllText($statePath)
+    $invalidAmendments = @(
+        @{ authorization = @{ path = $amend.authorization.path; sha256 = ('0' * 64) } },
+        @{ replaceRequiredCheck = @{ from = 'fixture'; to = 'local-fixture'; platform = 'one-platform' } },
+        @{ replaceRequiredCheck = @{ from = 'fixture'; to = 'fixture'; platform = 'fixture-host' } },
+        @{ equivalenceEvidence = (Bound-Receipt 'medium-wrong-sha' @{ ok = $true; sha = $mediumBase; platform = 'fixture-host' }) },
+        @{ equivalenceEvidence = (Bound-Receipt 'medium-not-passed' @{ ok = $false; sha = $oldReady.acceptedSha; platform = 'fixture-host' }) },
+        @{ resume = $true }, @{ reopenAbandoned = $true }, @{ reopenAbandoned = 'false' }
+    )
+    foreach ($mutation in $invalidAmendments) {
+        $bad = $amend | ConvertTo-Json -Depth 30 | ConvertFrom-Json -AsHashtable
+        foreach ($key in $mutation.Keys) { $bad[$key] = $mutation[$key] }
+        $null = Invoke-Workflow 'Recover' $bad 1
+        Assert (([IO.File]::ReadAllText($statePath)) -ceq $beforeAmend) '非法介质替代拒绝且状态字节不变'
+    }
+    $badUpdate = Identity $medium; $badUpdate.stage = 'validating'; $badUpdate.requiredChecks = @(@{ id = 'local-fixture'; platform = 'fixture-host' })
+    $null = Invoke-Workflow 'Update' $badUpdate 1
+    $medium = (Invoke-Workflow 'Recover' $amend).task
+    Assert ($medium.stage -ceq 'validating' -and $medium.requiredChecks[0].id -ceq 'local-fixture' -and -not $medium.Contains('acceptedSha')) '替代后只到validating且验收清空'
+    Assert ($medium.contractRecoveryHistory[0].previous.checks[0].status -ceq 'failed' -and $medium.contractRecoveryHistory[0].previous.requiredChecks[0].id -ceq 'fixture') '原门禁与真实失败完整保留'
+    $newMediumReady = Ready-Request $medium $mediumBase; $newMediumReady.checks[0].id = 'local-fixture'
+    $medium = (Invoke-Workflow 'Update' $newMediumReady).task
+    $readyState = [IO.File]::ReadAllText($statePath)
+    $null = Invoke-Workflow 'Recover' $amend 1
+    Assert (([IO.File]::ReadAllText($statePath)) -ceq $readyState) 'ready任务不能再替代门禁'
+    $originalEvidence = [IO.File]::ReadAllBytes($amend.equivalenceEvidence.path)
+    Write-Text $amend.equivalenceEvidence.path '{"ok":true}'
+    $null = Invoke-Workflow 'Integrate' (Identity $medium) 1
+    Assert ((Git @('rev-parse', 'master')) -ceq $mediumBase -and ([IO.File]::ReadAllText($statePath)) -ceq $readyState) 'ready后证据篡改阻断集成且不改Git/runtime'
+    [IO.File]::WriteAllBytes($amend.equivalenceEvidence.path, $originalEvidence)
+    Pass '旧workflow显式同平台介质替代；批准/hash/SHA/失败/类型/互斥拒绝；历史保留；ready与集成不绕过'
+
+    $reopenCoordTree = Join-Path $script:RunRoot '恢复协调树'
+    $null = Git @('worktree', 'add', '-b', 'codex/xutils-workflow-reopen', $reopenCoordTree)
+    Write-Text (Join-Path $reopenCoordTree 'docs/workflow/batches/reopen.md') '# 用户重新授权完成原批次'
+    $null = Git @('add', 'docs/workflow/batches/reopen.md') $reopenCoordTree
+    $null = Git @('commit', '-m', 'test: 恢复原协调任务') $reopenCoordTree
+    $reopenCoordRequest = @{ batchId = 'reopen'; taskId = 'reopen-coordination'; tool = 'coordination'; owner = 'original-coordinator'; kind = 'coordination'; branch = 'codex/xutils-workflow-reopen'; worktree = $reopenCoordTree; coordinatorWorktree = $reopenCoordTree; taskRecord = (Join-Path $reopenCoordTree 'docs/workflow/batches/reopen.md'); requiredChecks = @(@{ id = 'fixture'; platform = 'fixture-host' }) }
+    $reopenCoord = (Invoke-Workflow 'Claim' $reopenCoordRequest).task
+    $stop = Identity $reopenCoord; $stop.abandon = $true; $stop.reason = '用户此前明确停止'
+    $reopenCoord = (Invoke-Workflow 'Release' $stop).task
+    $reopenRequest = Identity $reopenCoord; $reopenRequest.reopenAbandoned = $true; $reopenRequest.reason = '用户重新要求完成原批次'
+    $reopenRequest.newOwner = 'replacement-coordinator'; $reopenRequest.previousOwnerStopped = $true
+    $reopenRequest.authorization = Bound-Receipt 'reopen-approval' @{ taskId = $reopenCoord.taskId; change = 'reopenAbandoned'; approved = $true }
+    $beforeReopen = [IO.File]::ReadAllText($statePath)
+    Write-Text (Join-Path $reopenCoordTree '未提交.txt') '必须保留'
+    $null = Invoke-Workflow 'Recover' $reopenRequest 1
+    Assert (([IO.File]::ReadAllText($statePath)) -ceq $beforeReopen) '脏原树不能重开'
+    [IO.File]::Delete((Join-Path $reopenCoordTree '未提交.txt'))
+    $reopenCoord = (Invoke-Workflow 'Recover' $reopenRequest).task
+    Assert ($reopenCoord.stage -ceq 'validating' -and $reopenCoord.owner -ceq 'replacement-coordinator' -and $reopenCoord.token -cne $stop.token -and $reopenCoord.contractRecoveryHistory[0].previous.releaseReason -ceq '用户此前明确停止') '恢复同task并轮换token，保留原放弃事实'
+    $reopenBeforeAgain = [IO.File]::ReadAllText($statePath)
+    $againReopen = Identity $reopenCoord; $againReopen.reopenAbandoned = $true; $againReopen.reason = $reopenRequest.reason; $againReopen.authorization = $reopenRequest.authorization
+    $null = Invoke-Workflow 'Recover' $againReopen 1
+    Assert (([IO.File]::ReadAllText($statePath)) -ceq $reopenBeforeAgain) '不能重复重开或覆盖现任务'
+    Pass '原批唯一放弃协调task显式恢复；脏树拒绝；token轮换；旧事实保留；重复拒绝'
 
     $summary = @{ passed = $script:Passed.ToArray(); count = $script:Passed.Count; fixtureRoot = $script:RunRoot; master = (Git @('rev-parse', 'master')); productRepositoriesTouched = $false }
     Write-Text (Join-Path $script:RunRoot 'summary.json') ($summary | ConvertTo-Json -Depth 10)

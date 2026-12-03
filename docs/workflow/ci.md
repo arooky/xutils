@@ -84,3 +84,11 @@ Windows 在 wait 完成、总计时停止后，利用仍存活的 CPython `Popen
 每次正常 packages 作业还对同轮真实包运行 `tamper-check`：先用独立 aggregate 子进程校验干净输入，在私有副本对一个 ZIP 等长翻转一位，再以真实子进程要求明确 hash 不符退出且无可发布索引；若坏包被接受、错误原因不符或生成索引则整个作业失败。原输入快照必须不变，随后再次 aggregate 干净输入并要求前后索引 hash 相同，再进入正常汇总与独立消费。`package-tamper-evidence` 单独保存源码 SHA、原包/坏包 hash、修改位置、命令退出码和双流指纹，避免为实物负例重复构建三栈。该同轮实物阻断与真实故意 build 失败的 required 阻断分别取证；保留手动 package 故意失败模式，不把未运行的临时分支写为通过。
 
 ## 门禁及交接
+
+### F10 本次本地完整收口
+
+用户于 2026-12-03 明确跳过后续云端构建，并要求完成 F10、使用本地构建。原 task 保持旧协议与身份，通过带批准和完整等价证据的 Recover 将 `remote-ci/windows-linux-x64` 一对一替代为 `local-ci-full/windows-linux-x64`；Watchfile 既有门禁保留，历史云端失败不改记通过。使用固定 SDK/Go/vcpkg，在 Windows 和 Linux 原生执行同一 `ci.py build` 完整三栈链，默认 strict 性能、AOT/审计和体积标准保持。每平台当前 30 包及历史 3 夹具，合计 66 包须聚合校验、同轮真实篡改拒绝并干净复验，再在两平台离源码消费同字节分发包，保留升级/回退、依赖失败与污染 PATH 控制。当前本地执行的 provenance 标记 `execution=local-native/runUrl=null`，不虚造 Actions 链接；正式发布路由和阻断规则保持，不创建 Release、不 push。
+
+Windows Encx 重链优先读取实际 `VCPKG_DOWNLOADS`（未设置则 vcpkg/downloads）的 `libiconv-1.18.tar.gz`，仍核固定 SHA512 且实际端口须声明相同 digest。已存在的坏缓存硬失败；缺缓存才从固定 GNU HTTPS 原站取回并严格核 hash。复用构建时已获取的原源码，避免打包阶段重复下载导致独立网络失败；不改变许可、对应源码/补丁/对象和真实重链验证要求。
+
+冻结门禁以本批任务卡为准：local-workflow-contract、remote-build-windows、remote-build-linux、remote-packages-provenance、remote-consumer-windows、remote-consumer-linux、release-failure-control、scope-and-docs。本文件是设计，不预写远端成功。独立父验收、真实 Actions run 与下载 hash、主干复验及清理事实由本批记录补充。
