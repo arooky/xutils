@@ -136,14 +136,14 @@ packages/ 为30工具两平台共60独立包；historical-upgrade-fixtures/ 为�
 示例（先将尖括号替换为索引和任务目录中的真实值；Windows用python，Linux通常python3）：
 
 ```
-python release-package.py verify packages/whichx-0.7.0-win-x64.zip --tool whichx --version 0.7.0 --sha256 <索引包hash>
-python release-package.py init --root <全新私有目录绝对路径>
-python release-package.py install packages/whichx-0.7.0-win-x64.zip --root <私有目录绝对路径> --tool whichx --version 0.7.0 --sha256 <索引包hash>
+python release-package.py setup --bundle . --tool whichx --root <私有目录绝对路径>
 python release-package.py status --root <私有目录绝对路径> --tool whichx
 python release-package.py rollback --root <私有目录绝对路径> --tool whichx
 ```
 
-status返回已校验的实际executable路径，用户自行按绝对路径运行 --version / --help。首次安装没有previous，rollback会拒绝；升级须同工具更高版本，保留独立发布目录后原子切换状态；回退只切换已验证的previous。安装器不运行载荷、不改持久PATH、不修改系统组件。系统库存在性/ELF ABI预检只给出必要条件，不能认证所有旧系统。精确支持基线和动态依赖见各包 dependencies.json：本批只对Windows11 x64 build26300及Ubuntu26.04/WSL2 Linux6.18.58.1/glibc2.43实测环境承诺验收；VC依赖工具按14.51.36247.0基线预装，其他旧环境未认证。Encx Windows附LGPL源码/补丁和原对象重链材料。
+setup自动识别Windows/Linux x64，只选可信索引artifacts中historical=false且规范packages路径的唯一current，不排序猜最新、不安装历史/前版夹具。校验完整目录、包和必要依赖后，首次创建全新私有根；已有根必须是此前初始化的私有根。对同一根再次setup即可幂等安装或更新。低层verify/init/install命令仍兼容，可按明确版本/hash操作独立包。
+
+setup/status返回已校验的实际executable路径，用户自行按绝对路径运行 --version / --help。首次安装没有previous，rollback会拒绝；升级须同工具更高版本，保留独立发布目录后原子切换状态；回退只切换已验证的previous。安装器不运行载荷、不改持久PATH、不修改系统组件。系统库存在性/ELF ABI预检只给出必要条件，不能认证所有旧系统。精确支持基线和动态依赖见各包 dependencies.json：本批只对Windows11 x64 build26300及Ubuntu26.04/WSL2 Linux6.18.58.1/glibc2.43实测环境承诺验收；VC依赖工具按14.51.36247.0基线预装，其他旧环境未认证。Encx Windows附LGPL源码/补丁和原对象重链材料。
 
 完整脱仓验收入口：`python consume-distribution.py --bundle <本目录绝对路径> --work <全新验收目录绝对路径> --output <报告绝对路径>`。它复制本目录到私有目录，验证当前包、既有历史夹具及有差量时全部前版包，执行本平台30工具的version/help/固定安全JSON；旧三栈代表与本批差量工具的真实跨版升级/回退及失败保护分别列出，不把30工具幂等/拒绝事务测试冒称全部30工具各自跨版。测试会保留私有安装与双流报告供核对。请只在任务私有位置使用；Windows与Linux分别运行。
 

@@ -2,6 +2,8 @@
 
 当前交付入口为20261202版本补齐候选：`RUNS/20261202-f11-current-delta/bundle-final/`及`materials-final/`；固定30工具两平台60个current，另有6个三栈历史夹具、14个本批真实前版及20个继承前版，共100包。只封装六Go与Watchfile的14份新原件，46未变current与6历史夹具直接复用原ZIP；继承前版同样保持原字节。完整范围、实际验收与收尾状态见当前批卡，前两轮bundle仅作历史基线。
 
+安装入口简化另交付新版可信管理脚本 `release-package.py setup`，可直接消费该冻结100包目录；没有改写旧 bundle 的脚本、索引或 SHA256SUMS。旧目录自带脚本仍是原低层接口，使用 setup 时须另取得本轮脚本，或使用以后新生成且已包含该入口的可信 bundle。面向用户的最短步骤见[安装说明](../user/install.md)。
+
 本轮交付 Windows x64、Linux x64 各 30 个独立 ZIP，以及统一索引、Python 标准库校验/私有安装器和中文入口。不包含 macOS，不扩展 CI/CD，不更新本机安装、持久 PATH 或产品版本，不推送远端。
 
 项目经用户明确授权采用 MIT，版权署名 `2026 xutils contributors`，标准法律文本保留英文。项目许可不替代第三方许可。第三方来源矩阵记录实际版本、原文 hash、正式来源及判据；系统与依赖矩阵逐 60 份实物记录链接形态、系统库、ABI 和有证支持范围。
@@ -38,7 +40,9 @@ Windows Encx 静态 GNU libiconv 1.18#3 按 LGPL 2.1，Linux Encx 原 CMake 明�
 
 `release-package.py verify` 校验时不执行载荷，拒绝重复 JSON 键、缺件、大小/hash 不符、大小写冲突/重复路径、路径穿越/绝对路径/Windows ADS/保留设备名、链接/目录/特殊文件/加密成员、错误主程序平台魔数和身份。包内有效载荷采用显式允许列表；Watchfile 必需 DLL、Encx 完整重链材料不得缺失。ZIP 原始/解压大小和成员数量受限。
 
-安装必须显式指定绝对私有根，先 `init` 创建全新目录；不自动认领已有目录。路径链含符号链接或 Windows junction/reparse 时拒绝。验证保留同一 bytes 快照提取，避免验证后重新打开 ZIP 的替换窗口。每个发布目录保存原 ZIP 快照，并绑定目录内容地址，后续不信任可被编辑的解包清单。
+安装必须显式指定绝对私有根。低层 `install` 要求先 `init`；简化 `setup --bundle ... --tool ... --root ...` 在完整 bundle/包/必要依赖校验通过后，为不存在的根调用同一 init；已有目录必须通过原私有根验证，不自动认领平铺 bin 或任意目录。路径链含符号链接或 Windows junction/reparse 时拒绝。验证保留同一 bytes 快照提取，避免验证后重新打开 ZIP 的替换窗口。每个发布目录保存原 ZIP 快照，并绑定目录内容地址，后续不信任可被编辑的解包清单。
+
+setup 只支持探测到的 Windows/Linux x64，没有手动伪装平台开关。选择只读取可信 format=1 索引 `artifacts`：`historical` 必须是显式布尔值，current 必须为 false 且路径精确为 `packages/<tool>-<version>-<platform>.zip`，同工具/本机平台恰好一项。历史目录、`delta-upgrades.json` 的 previous/retainedPrevious 和额外 ZIP 都不是候选；不比较字符串或猜最高版本。整个目录仍由原 verify_bundle 校验，随后调用原 install/preflight 事务；stdout 输出已校验 current/previous/version/executable/platform 的 JSON，错误沿既有退出1、参数用法错误退出2。
 
 所有工具共用同一安装事务，没有按产品分支的升级实现。发布目录不可变，升级不覆盖旧 EXE；最后原子替换单工具状态文件。升级严格增加版本，同包重复安装幂等；回退验证 previous 完整后切换，允许当前载荷损坏时恢复。previous 损坏时拒绝且状态不变。用户文件位于私有根自有目录中，不放 releases/state。失败保留旧 current；切换前故障可能保留未激活的完整新发布目录，重试可复用。
 
@@ -53,12 +57,16 @@ Windows Encx 静态 GNU libiconv 1.18#3 按 LGPL 2.1，Linux Encx 原 CMake 明�
 完整性与消费均可只用分发目录运行，Python 3.11 以上、无需 pip：
 
 ```text
+python <本轮可信管理脚本> setup --bundle <分发目录> --tool <工具> --root <私有根绝对路径>
 python release-package.py verify <包路径> --tool <工具> --version <版本> --sha256 <可信索引包hash>
 python release-package.py init --root <全新私有根绝对路径>
 python release-package.py install <包路径> --root <私有根绝对路径> --tool <工具> --version <版本> --sha256 <可信索引包hash>
 python release-package.py status --root <私有根绝对路径> --tool <工具>
 python release-package.py rollback --root <私有根绝对路径> --tool <工具>
 python consume-distribution.py --bundle <分发目录绝对路径> --work <全新验收目录绝对路径> --output <报告绝对路径>
+python <本轮consume-distribution.py> --bundle <冻结分发目录> --manager <本轮可信release-package.py> --work <全新离仓验收目录> --output <报告绝对路径>
 ```
 
 Linux 通常用 `python3`。消费脚本复制完整分发目录到仓库外任务私有目录，所有程序按安装后的绝对路径执行，PATH 设为带陷阱的私有目录；version/help/固定 JSON 探针不执行业务网络或用户数据操作。Gitwhy 使用缺 path 的 `--json` 用法错误路径；“不存在文件”会先识别 Git 仓库，不能作为无外部命令探针，此根因已同时修正旧审计脚本。
+
+可选 `--manager` 将本轮可信管理脚本复制到离仓目录的独立 `manager/`，保留 bundle 原字节和两份脚本各自的 hash；全部30工具用 setup 安装和重复安装，status 取路径，真实历史/差量升级用 setup、rollback 验证。低层故障注入和包身份负例继续执行，所有管理子进程双流及非零退出均进入报告。此选项不重建产品，不把旧包的原构建 SHA 改标为本任务脚本 SHA。

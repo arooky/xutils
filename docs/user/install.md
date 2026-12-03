@@ -18,39 +18,57 @@ Windows 的 ownx、pidofx、watchfile 需要 MSVC v14 x64 动态运行库，已�
 
 保留整个包及其解包目录：包括必需 DLL、`LICENSE`、`licenses/`、`dependencies.json`、`third-party.json`、`provenance.json` 等材料。尤其 Windows watchfile 的 OpenSSL DLL 和 Windows encx 的 `relink/` 重链材料必须保留。不要只取一个 EXE 就把它当成完整分发。校验和只证明内容完整性；索引、校验器及校验信息须来自可信渠道。
 
-## 用包工具安装到全新私有目录
+## 一条命令安装到私有目录
 
-需要 Python 3.11 或更新版本，无需 pip。以下为 PowerShell 7 的 Windows x64 例子，以 whichx 贯穿校验、安装和运行；已对当前离线包实跑。先在完整分发目录打开终端。示例创建新的临时私有根，适合试用；正式使用时把 `$root` 改为你拥有的全新绝对路径，其父目录必须存在。不要填现有平铺 `bin`、已有安装目录或经过符号链接/junction 的路径。
+需要 Python 3.11 或更新版本，无需 pip。本轮可信管理脚本新增 `setup`：给出完整 bundle、工具名和私有根，就会识别 Windows/Linux x64，选中索引中唯一 current，验证完整目录、包和必要系统依赖，然后安装或更新。历史夹具、`previous-packages/` 及目录中其他 ZIP 都不参与选择；有歧义或没有 current 时直接拒绝。
+
+**20261202 的100包冻结目录保持原字节，其自带旧脚本没有 setup。** 使用该目录时，另向可信提供方取得本轮 `release-package.py`，放在独立管理目录；下例 `$manager` 指向这份新版脚本，`$bundle` 指向原完整目录。新生成的 bundle 已自带新版脚本时，`$manager` 也可指向其中的 `release-package.py`。可先运行 `python $manager setup --help` 确认入口；不要为了添加命令直接改冻结 bundle 或跳过其校验。
+
+以下为 PowerShell 7 的 Windows x64 例子。先把前两行换成自己取得的可信目录/脚本；示例创建新的临时私有根，适合试用。正式使用时把 `$root` 改为你拥有的绝对路径，其父目录必须存在；根须尚不存在，或已由本安装器初始化。不要填现有平铺 `bin`、其他安装目录或经过符号链接/junction 的路径。
 
 ```powershell
-$bundle = (Get-Location).Path
-$entry = (Get-Content ./index.json -Raw | ConvertFrom-Json).artifacts |
-    Where-Object { $_.tool -eq 'whichx' -and $_.platform -eq 'win-x64' -and -not $_.historical }
-if (@($entry).Count -ne 1) { throw '可信索引中应恰好有一个匹配包' }
-$package = Join-Path $bundle $entry.package
+$bundle = 'D:\Downloads\xutils-bundle'
+$manager = 'D:\Downloads\xutils-manager\release-package.py'
 $root = Join-Path $env:TEMP ('xutils-demo-' + [guid]::NewGuid().ToString('N'))
-python ./release-package.py verify $package --tool whichx --version $entry.version --sha256 $entry.sha256
-python ./release-package.py init --root $root
-python ./release-package.py install $package --root $root --tool whichx --version $entry.version --sha256 $entry.sha256
-python ./release-package.py status --root $root --tool whichx
-$status = python ./release-package.py status --root $root --tool whichx | ConvertFrom-Json
+python $manager setup --bundle $bundle --tool whichx --root $root
+if ($LASTEXITCODE -ne 0) { throw '安装失败，查看 stderr 后排查' }
+$status = python $manager status --root $root --tool whichx | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0) { throw '状态校验失败' }
 & $status.executable --version
 & $status.executable -h
 ```
 
-逐条执行，任一步报错先停止并排查；PowerShell 用 `$LASTEXITCODE` 查看上一条原生程序退出码。确认索引恰好选出一项后再继续。`verify` 不执行程序；`init` 创建新私有根；`install` 校验并安装全部载荷；`status` 重新校验 current，返回实际 `executable` 路径。使用这个绝对路径运行，可以避免 PATH 命中旧版。
+逐条执行，任一步报错先停止并排查；PowerShell 用 `$LASTEXITCODE` 查看上一条原生程序退出码。`setup` 不执行程序，成功 stdout 是 JSON，包含 `tool`、`platform`、`version`、`current`、`previous` 和实际 `executable`。`status` 重新校验已安装 current 后返回路径；使用这个绝对路径运行，可以避免 PATH 命中旧版。
 
-安装器不改持久 PATH，不生成全局启动器，也不会替换已有命令。Linux 通常用 `python3` 并选 `linux-x64` 条目；本页上述 PowerShell 示例只在 Windows 实跑，不作为 Linux 命令实跑证据。
+安装器不改持久 PATH，不生成全局启动器，也不会替换已有命令。Linux 通常用 `python3`，同样只需 `setup --bundle <可信目录> --tool whichx --root <绝对私有根>`，无需手选 `linux-x64` 或复制版本/hash。管理脚本和冻结 bundle 分离的路径已分别在 Windows/Linux 离仓消费验证；它们仍需通过可信渠道取得，校验和不提供发布者认证。
+
+Linux Bash 可使用以下完整短例，先改前两行可信路径及需要的私有根。括号在子 shell 内遇错停止，不改变当前终端选项；全部路径引用允许中文和空格。
+
+```bash
+(
+  set -euo pipefail
+  bundle='/absolute/path/xutils-bundle'
+  manager='/absolute/path/xutils-manager/release-package.py'
+  root="$HOME/xutils-private"
+  python3 "$manager" setup --bundle "$bundle" --tool whichx --root "$root"
+  executable="$(python3 "$manager" status --root "$root" --tool whichx |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["executable"])')"
+  "$executable" --version
+  "$executable" --help
+)
+```
+
+`verify`、`init` 和 `install` 低层命令仍然兼容，用于显式指定独立包、版本和可信 hash，详情见[分发说明](../workflow/distribution.md#构建与复验入口)。Python 仅是管理脚本依赖；安装后的工具按自己的包内系统依赖运行。
 
 ## 更新和回退
 
-取得可信的新分发目录后，重新从新 `index.json` 选择同工具、同平台的条目，先 `verify`，再向**原来的 `$root`** 执行 `install`；不要重复 `init`。实际版本必须严格增加；同一包重复安装幂等，错误版本会拒绝。更新会保存独立发布目录并切换 current，不覆盖旧 EXE；失败时保留旧 current。更新后再用 `status` 取得路径并运行版本检查。
+取得可信的新分发目录后，将 `$bundle` 指向它，向**原来的 `$root`** 再执行同一条 `setup`；无需重复 `init`，也无需手工挑包。实际版本必须严格增加；同一包重复安装幂等，同版不同包或降版会拒绝。更新保存独立发布目录后切换 current，不覆盖旧 EXE；失败保留旧 current。更新后再用 `status` 取得路径并运行版本检查。
 
 要回到最近一次激活的版本，在保留原 `$root` 的终端运行：
 
 ```powershell
-python ./release-package.py rollback --root $root --tool whichx
-python ./release-package.py status --root $root --tool whichx
+python $manager rollback --root $root --tool whichx
+python $manager status --root $root --tool whichx
 ```
 
 首次安装没有 previous，回退会拒绝，这是正常保护。只有已升级且 previous 完整有效时才会成功切换；之后重新取 status 中的路径运行。安装器只记录最近两个激活状态，不提供任意历史版本一键回退，也不会自动删除历史发布目录。

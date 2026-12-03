@@ -32,6 +32,7 @@ python scripts/regression.py verify --evidence .ci-local/regression-01
 | script-catalog | 调整 scripts 清单或调用链 | Git 文件清单、冻结基线与关键调用点 |
 | workflow、workflow-closeout | 修改工作流脚本、v2 收尾或恢复逻辑 | 临时 Git 仓库中的真实协议操作。需要 Git、pwsh、可写临时目录及链接/联接能力 |
 | release-package | 修改离线包、安装或回滚事务 | 自建归档和安装目录中的安全回归 |
+| release-setup | 修改离线 setup 或唯一 current 选择 | 合成可信索引、历史/前版误选、真实管理子进程及失败保全；不代替30工具实物消费 |
 | dotnet-preparation | 修改 SDK、审计或缓存准备策略 | 模拟 SDK、临时缓存与子进程。Windows 普通用户需要可创建测试目录链接的环境 |
 | go-parser | 修改 Go 测试事件或漏洞分级 | 合成事件与失败传播的解析检查 |
 | go-native | 修改 Go 源码、依赖或测试 | 选定原生平台上的完整质量门禁，需要显式输入及官方依赖/漏洞服务 |

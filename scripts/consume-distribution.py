@@ -31,14 +31,20 @@ def main():
     parser.add_argument('--bundle',type=Path,required=True)
     parser.add_argument('--work',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
+    parser.add_argument('--manager',type=Path,help='另行取得的可信新版release-package.py；复制到离仓目录后用setup/status/rollback验收，不改冻结bundle')
     a=parser.parse_args();a.work.mkdir(exist_ok=False)
     bundle=a.work/'distribution';shutil.copytree(a.bundle,bundle)
+    manager=None
+    if a.manager:
+        manager=a.work/'manager'/'release-package.py';manager.parent.mkdir()
+        shutil.copyfile(a.manager,manager)
     spec=importlib.util.spec_from_file_location('package',bundle/'release-package.py')
     p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
     index=p.verify_bundle(bundle)
     if p.sha((bundle/'release-package.py').read_bytes())!=index['verifierSha256']:raise ValueError('随包校验器hash不符')
     report=dict(system=platform.platform(),machine=platform.machine(),platform=p.SYSTEM,sourceBundle=str(a.bundle),
                 privateWork=str(a.work),indexSha256=p.sha((bundle/'index.json').read_bytes()),verified=[],installed=[],upgrades=[],probes=[],ok=False)
+    if manager:report['manager']=dict(sha256=p.sha(manager.read_bytes()),path=str(manager),bundleUnmodified=True)
     # 即使中途失败，也保留此前实跑双流和状态。
     def save():a.output.write_bytes(p.encoded(report))
     environment=os.environ.copy()
@@ -50,18 +56,26 @@ def main():
         text='@echo unexpected > "'+str(marker)+'"\r\n@exit /b 91\r\n' if os.name=='nt' else '#!/bin/sh\necho unexpected > "'+str(marker)+'"\nexit 91\n'
         path=poison/name;path.write_text(text);path.chmod(0o755)
     environment['PATH']=str(poison)
+    environment.update(PYTHONUTF8='1',PYTHONDONTWRITEBYTECODE='1')
     cwd=a.work/'cwd';cwd.mkdir()
     handles=[]
     if os.name=='nt':
         import ctypes
         ctypes.windll.kernel32.SetErrorMode(0x0001|0x8000)
-    def probe(exe,args,env=None):
+    def probe(exe,args,env=None,timeout=20):
         command=[str(exe),*args]
-        r=subprocess.run(command,input=b'',capture_output=True,cwd=cwd,env=env or environment,timeout=20)
+        r=subprocess.run(command,input=b'',capture_output=True,cwd=cwd,env=env or environment,timeout=timeout)
         row=dict(command=command,exitCode=r.returncode,stdout=r.stdout.decode('utf-8-sig',errors='replace'),stderr=r.stderr.decode('utf-8-sig',errors='replace'))
         report['probes'].append(row);save();return row
+    def managed(action,root,tool):
+        args=['-B',str(manager),action,'--root',str(root),'--tool',tool]
+        if action=='setup':args+=['--bundle',str(bundle)]
+        result=probe(sys.executable,args,timeout=120)
+        if result['exitCode']!=0 or result['stderr']:raise ValueError('管理入口失败：'+action+'/'+tool)
+        return json.loads(result['stdout'])
     def identity(root,entry):
-        state=p.current(root,entry['tool']);exe=Path(state['executable'])
+        state=managed('status',root,entry['tool']) if manager else p.current(root,entry['tool'])
+        exe=Path(state['executable'])
         if p.sha(exe.read_bytes())!=entry['artifactSha256']:raise ValueError('安装实物hash不符')
         version=probe(exe,['--version']);help=probe(exe,['--help']);machine=probe(exe,SAFE.get(entry['tool'],['--json','--f11-invalid-option']))
         model=json.loads(machine['stdout'])
@@ -98,15 +112,21 @@ def main():
             for old in delta.get('retainedPrevious',[]):
                 # verify_bundle 已逐件核对这些包的完整身份与来源；报告仍明确覆盖全部继承包。
                 report['verified'].append(dict(package=old['package'],sha256=old['sha256'],kind='继承前版包',ok=True))
-        root=a.work/'install';p.initialize(root)
-        (root/'用户文件.txt').write_text('原用户内容',encoding='utf-8')
+        root=a.work/'install'
+        if not manager:p.initialize(root)
         for entry in native:
             path=bundle/entry['package']
-            p.install(path,root,tool=entry['tool'],version=entry['version'],package_hash=entry['sha256'])
+            if manager:
+                selected=managed('setup',root,entry['tool'])
+                if selected['version']!=entry['version'] or selected['current']!=entry['sha256'] or selected['platform']!=p.SYSTEM:
+                    raise ValueError('setup未选中唯一current')
+            else:p.install(path,root,tool=entry['tool'],version=entry['version'],package_hash=entry['sha256'])
+            if not (root/'用户文件.txt').exists():(root/'用户文件.txt').write_text('原用户内容',encoding='utf-8')
             report['installed'].append(identity(root,entry));save()
             before=snapshot(root)
             # 全30工具验证幂等安装和不合理跨版请求拒绝，不冒称这是30个真实旧版升级。
-            p.install(path,root,tool=entry['tool'],version=entry['version'],package_hash=entry['sha256'])
+            if manager:managed('setup',root,entry['tool'])
+            else:p.install(path,root,tool=entry['tool'],version=entry['version'],package_hash=entry['sha256'])
             try:p.install(path,root,tool=entry['tool'],version='99.0.0',package_hash=entry['sha256'])
             except ValueError:pass
             else:raise ValueError('错版本未拒绝')
@@ -135,8 +155,12 @@ def main():
             else:raise ValueError('故障未发生')
             if before!=snapshot(private):raise ValueError('失败改变旧安装')
             identity(private,old)
-            p.install(bundle/new['package'],private,tool=tool,version=new['version'],package_hash=new['sha256']);identity(private,new)
-            p.rollback(private,tool);identity(private,old)
+            if manager:managed('setup',private,tool)
+            else:p.install(bundle/new['package'],private,tool=tool,version=new['version'],package_hash=new['sha256'])
+            identity(private,new)
+            if manager:managed('rollback',private,tool)
+            else:p.rollback(private,tool)
+            identity(private,old)
             if user.read_text(encoding='utf-8')!='升级保留':raise ValueError('用户文件丢失')
             report['upgrades'].append(dict(tool=tool,group=plan['kind'],oldVersion=old['version'],newVersion=new['version'],
                     oldHash=old['artifactSha256'],newHash=new['artifactSha256'],failedInstallUnchanged=True,rollback=True,userFilePreserved=True,

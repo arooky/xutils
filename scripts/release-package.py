@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import stat
@@ -148,9 +149,10 @@ def verify_bytes(raw, *, expected_tool=None, expected_version=None, expected_pla
         elif binary[:6] != b'\x7fELF\x02\x01' or binary[18:20] != b'\x3e\0':
             raise ValueError('不是 x64 ELF')
         provenance = loads(payload['provenance.json'])
-        if any(provenance.get(k) != meta[k] for k in ('tool','version','platform','sourceCommit','tag','tagCommit','artifactSha256')):
+        if not isinstance(provenance, dict) or any(provenance.get(k) != meta[k] for k in ('tool','version','platform','sourceCommit','tag','tagCommit','artifactSha256')):
             raise ValueError('公开来源与包身份不符')
-        loads(payload['dependencies.json'])
+        if not isinstance(loads(payload['dependencies.json']), dict):
+            raise ValueError('依赖材料格式无效')
         third_party = loads(payload['third-party.json'])
         if not isinstance(third_party, list) or any(not isinstance(x, dict) for x in third_party):
             raise ValueError('第三方材料格式无效')
@@ -502,9 +504,85 @@ def current(root, tool):
     return dict(value, version=meta['version'], executable=str(path/meta['executable']))
 
 
+def current_platform():
+    """只为简化入口识别已交付的本机平台；不把其他系统/架构猜成 Linux x64。"""
+    system, machine = platform.system(), platform.machine().lower()
+    if system not in ('Windows', 'Linux') or machine not in ('amd64', 'x86_64'):
+        raise ValueError(f'不支持的本机平台：{system}/{machine}；仅提供 Windows/Linux x64')
+    return 'win-x64' if system == 'Windows' else 'linux-x64'
+
+
+def bundle_current(bundle, tool, target):
+    """只选可信索引 artifacts 的唯一 current；前版伴随包和历史夹具永不候选。"""
+    if not re.fullmatch('[a-z][a-z0-9]{1,30}', tool):
+        raise ValueError('无效工具名')
+    bundle = no_links(bundle)
+    for name in ('index.json', 'SHA256SUMS'):
+        no_links(bundle/name)
+    index = loads((bundle/'index.json').read_bytes())
+    if (not isinstance(index, dict) or type(index.get('format')) is not int or index['format'] != 1 or
+            type(index.get('currentPackages')) is not int or index['currentPackages'] < 1 or
+            type(index.get('historicalFixtures')) is not int or index['historicalFixtures'] < 0 or
+            not isinstance(index.get('artifacts'), list) or
+            not isinstance(index.get('companions'), dict)):
+        raise ValueError('不支持或损坏的分发索引')
+    for row in index['artifacts']:
+        if not isinstance(row, dict) or type(row.get('historical')) is not bool:
+            raise ValueError('索引条目须有显式布尔历史身份')
+        if not row['historical']:
+            if (not re.fullmatch('[a-z][a-z0-9]{1,30}', str(row.get('tool', ''))) or
+                    not re.fullmatch(SEMVER, str(row.get('version', ''))) or
+                    row.get('platform') not in PLATFORMS or
+                    row.get('package') != f"packages/{row['tool']}-{row['version']}-{row['platform']}.zip"):
+                raise ValueError('current 必须位于与工具、版本和平台精确匹配的 packages 路径')
+    for name in index['companions']:
+        no_links(bundle/safe_name(name))
+    # 沿现有校验器验证整个索引、伴随材料和全部包，不用目录扫描或版本排序猜 current。
+    try:
+        index = verify_bundle(bundle, current=index['currentPackages'], historical=index['historicalFixtures'])
+    except (AttributeError, IndexError) as error:
+        raise ValueError('分发索引或包内材料结构无效') from error
+    matches = [row for row in index['artifacts'] if row['historical'] is False and
+               row['tool'] == tool and row['platform'] == target]
+    if len(matches) != 1:
+        raise ValueError(f'可信索引须恰好有一个 {tool}/{target} current，实际为 {len(matches)}')
+    return bundle, matches[0]
+
+
+def setup(bundle, root, tool):
+    target = current_platform()
+    if not Path(root).is_absolute():
+        raise ValueError('私有根须绝对路径')
+    root = no_links(root)
+    if root.exists():
+        root_check(root)
+    bundle, row = bundle_current(bundle, tool, target)
+    # 新根也在包和必要系统依赖通过后才创建；正式安装仍复用原完整事务和可信 hash。
+    meta, payload, _ = read_package(bundle/row['package'], expected_tool=tool,
+                                  expected_version=row['version'], expected_platform=target,
+                                  expected_hash=row['sha256'])
+    if loads(payload['provenance.json']).get('historicalUpgradeFixture') is True:
+        raise ValueError('历史升级夹具不能作为 current 安装')
+    preflight(meta, payload)
+    if not root.exists():
+        initialize(root)
+    install(bundle/row['package'], root, tool=tool, version=row['version'], package_hash=row['sha256'])
+    return dict(current(root, tool), platform=target)
+
+
 def main():
-    p = argparse.ArgumentParser(description=__doc__)
+    examples = ('示例（可信 bundle 内运行，私有根可换为自己的绝对路径）：\n'
+                f'  python release-package.py setup --bundle . --tool whichx --root "{Path.home()/"xutils-private"}"\n'
+                f'  python release-package.py status --root "{Path.home()/"xutils-private"}" --tool whichx\n'
+                '升级：对原私有根再次 setup；回退：rollback --root <私有根> --tool <工具>。')
+    p = argparse.ArgumentParser(description=__doc__, epilog=examples,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest='command', required=True)
+    setup_p = sub.add_parser('setup', help='从可信 bundle 选择本机唯一 current，初始化私有根并安装/更新',
+                             description='校验完整 bundle 后复用安全安装事务；不执行程序、不改 PATH。')
+    setup_p.add_argument('--bundle', type=Path, required=True, help='完整可信分发目录（含 index.json/SHA256SUMS）')
+    setup_p.add_argument('--tool', required=True, help='工具名，如 whichx')
+    setup_p.add_argument('--root', type=Path, required=True, help='绝对私有根；新建或此前已初始化，父目录须存在')
     init = sub.add_parser('init', help='创建显式的全新私有根；父目录必须已存在')
     init.add_argument('--root', type=Path, required=True)
     verify = sub.add_parser('verify', help='只校验，不执行')
@@ -522,7 +600,9 @@ def main():
         q.add_argument('--tool', required=True)
     a = p.parse_args()
     try:
-        if a.command == 'init':
+        if a.command == 'setup':
+            result = setup(a.bundle, a.root, a.tool)
+        elif a.command == 'init':
             initialize(a.root)
             result = {'initialized':True}
         elif a.command == 'verify':

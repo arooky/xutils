@@ -122,6 +122,25 @@
       "result": null
     },
     {
+      "id": "release-setup",
+      "group": "合成回归",
+      "purpose": "唯一current自动选择、首次安装及失败保全退化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "本地任务临时目录；合成包不执行载荷",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/release-setup.Tests.py"
+      ],
+      "timeout_seconds": 120,
+      "trigger": "修改离线setup入口、索引选择或安装前校验",
+      "result": null
+    },
+    {
       "id": "dotnet-preparation",
       "group": "合成回归",
       "purpose": "固定 SDK、审计、缓存修复与失败传播退化",
@@ -462,6 +481,7 @@
         "workflow",
         "workflow-closeout",
         "release-package",
+        "release-setup",
         "dotnet-preparation",
         "go-parser",
         "runner-contract",
@@ -512,6 +532,7 @@
         "script-catalog",
         "ci-contract",
         "release-package",
+        "release-setup",
         "runner-contract",
         "cpp-contract",
         "go-parser"

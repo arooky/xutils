@@ -61,7 +61,7 @@ python scripts/tests/script-catalog.Tests.py
 | `build-distribution.py` | 本地分发 | distribution-delta.Tests.py实际子进程调用；人工顺序见分发说明 | Python/release-package库；创建新分发包/索引，读取许可实物 | ../docs/workflow/distribution.md |
 | `ci.py` | CI配置调用 | ../.github/workflows/ci.yml调用route/gate/cache-plan/build/tamper-check/aggregate；plan只读预览 | Python/三栈工具链；构建/打包/本地验收/不可变双流证据 | ../docs/workflow/ci.md；F10停止约束保持 |
 | `collect-upgrade-fixtures.py` | 历史材料准备 | 分发说明列出人工生成顺序；未发现CI直接调用 | Python/WSL/binary-dependencies库；读取六份已留存旧实物，写新材料 | ../docs/workflow/distribution.md |
-| `consume-distribution.py` | CI配置调用/人工 | ci.yml调用脱仓副本；build-distribution.py/ci.py复制为bundle伴随入口 | Python/release-package库；私有安装、运行本平台产品并写消费证据 | ../docs/workflow/distribution.md |
+| `consume-distribution.py` | CI配置调用/人工 | ci.yml调用脱仓副本；build-distribution.py/ci.py复制为bundle伴随入口；可用--manager携独立新版入口验收旧bundle | Python/release-package库；私有安装、运行本平台产品并写消费证据 | ../docs/workflow/distribution.md |
 | `delivery-evidence.py` | 库兼CLI/来源回归 | f11-manifest.py与delivery-evidence.Tests.py导入；人工命令见来源说明 | Python/Git/Go及installed-status库；读显式原件、写核验报告 | ../docs/workflow/delivery-provenance.md |
 | `encx-relink.py` | 分发伴随CLI | ci.py与finalize-distribution-inputs.py复制为relink.py | Python/VS link.exe；使用明确对象库生成新exe，不替换安装 | ../docs/workflow/distribution.md |
 | `export-evidence.py` | 持续本地回归/CLI | test_export_evidence.py黑盒调用；f15-seven-archive.py专项调用 | Python标准库；逐文件白名单导出ZIP/独立验包 | ../docs/workflow/evidence-archive.md |
@@ -73,7 +73,7 @@ python scripts/tests/script-catalog.Tests.py
 | `prepare-distribution.py` | 历史材料准备 | 分发说明列出人工顺序；未发现CI直接调用 | Python/Go工具/原NuGet与Go缓存/Linux运行时包；按固定来源通过官方HTTPS下载System.CommandLine、YamlDotNet及实际Go版本LICENSE，读取缓存许可并写新材料 | ../docs/workflow/distribution.md |
 | `rebuild-delivery.py` | 历史补建 | 未发现自动调用；人工main的--repo/--tool/--output等参数 | Python/Git/Go；仅emptyx/exitx指定历史版本，创建源码快照并真实编译 | ../docs/workflow/batches/20261128-f11.md；不是日常全量构建 |
 | `release-gate.py` | CI配置调用/库 | ci.yml发布阶段调用bundle副本；ci.Tests.py导入 | Python/gh/release-package库；只读远端标签并写本地报告；不创建Release | ../docs/workflow/ci.md；本次未查询云端 |
-| `release-package.py` | 库兼CLI/CI回归 | ci.py、build/prepare/consume/release-gate等导入；release-package.Tests.py回归 | Python标准库；verify只读，init/install/rollback仅显式私有根写事务 | ../docs/user/install.md及../docs/workflow/distribution.md |
+| `release-package.py` | 库兼CLI/CI回归 | ci.py、build/prepare/consume/release-gate等导入；release-package与release-setup回归 | Python标准库；setup从可信bundle唯一current安装/更新，低层verify/init/install/status/rollback兼容 | ../docs/user/install.md及../docs/workflow/distribution.md |
 | `smoke.ps1` | CI配置间接调用/人工 | ci.py调用-Tool all -Json -BinariesRoot并消费固定报告；smoke-selected-logx.py调用 | PowerShell7/明确产品/夹具；可构建/生成、创建临时进程与localhost、写固定报告 | 本页smoke维护约定与../docs/conventions.md |
 | `version-index.py` | 库兼CLI/CI间接调用/持续本地回归 | installed-status.py导入；ci-contract显式source；repository默认full；version-index.Tests.py回归 | Python/Git/PowerShell7；调用Inspect同源解析，source不认证tag/交付，full契约保持 | ../docs/workflow/version-index.md |
 
@@ -125,6 +125,7 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/proctree-tasks.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；自建进程，帮助示例/两项任务/错误后恢复 |
 | `tests/response-input.Tests.py` | 专项验收 | XUtils.Cli README与T05批次给出参数入口；指定六工具旧/新Native AOT差分及Probe边界 | Python/本平台AOT；全新私有夹具、链接、FIFO与受控持有进程 |
 | `tests/release-package.Tests.py` | CI配置间接调用/持续回归 | ci-contract集合与ci.py build调用，ci.Tests.py导入 | Python标准库；合成攻击包/私有事务，非产品跨版验收 |
+| `tests/release-setup.Tests.py` | CI配置间接调用/持续回归 | ci-contract与repository集合的release-setup；真实子进程执行管理入口 | Python标准库；合成current/历史/前版及失败保全，不执行合成载荷 |
 | `tests/retryx-completion.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Linux/Python/PTY/Zsh；真实Tab，不执行命令 |
 | `tests/retryx-history-peak.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；自建子进程，Windows内核峰值/Linux wait4峰值 |
 | `tests/script-catalog.Tests.py` | 持续本地回归 | 本页维护入口；核对Git受跟踪脚本及本页清单 | Python/Git；只读文件集合与调用链源文本 |
