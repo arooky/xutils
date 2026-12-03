@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -352,13 +353,13 @@ std::uint32_t current_pid() {
 
 bool pid_in_snapshot(std::uint32_t pid) {
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-    if (snap == INVALID_HANDLE_VALUE) {
-        return false;
-    }
+    REQUIRE_MESSAGE(snap != INVALID_HANDLE_VALUE, "创建进程快照失败：", GetLastError());
     PROCESSENTRY32W pe{};
     pe.dwSize = sizeof(pe);
     if (!Process32FirstW(snap, &pe)) {
+        const DWORD error = GetLastError();
         CloseHandle(snap);
+        FAIL("读取首条进程快照失败：", error);
         return false;
     }
     do {
@@ -367,8 +368,32 @@ bool pid_in_snapshot(std::uint32_t pid) {
             return true;
         }
     } while (Process32NextW(snap, &pe));
+    const DWORD error = GetLastError();
     CloseHandle(snap);
+    REQUIRE_MESSAGE(error == ERROR_NO_MORE_FILES, "遍历进程快照失败：", error);
     return false;
+}
+
+// 只同步测试夹具的快照前置条件；不重试 ownx，也不把查询错误当作消失。
+template <typename Observe, typename Clock, typename Pause>
+bool wait_for_snapshot_absence(DWORD timeout_ms, Observe observe, Clock clock, Pause pause) {
+    const auto start = clock();
+    for (;;) {
+        const bool present = observe();
+        const auto elapsed = clock() - start;
+        if (!present) {
+            return elapsed <= timeout_ms;
+        }
+        if (elapsed >= timeout_ms) {
+            return false;
+        }
+        pause(static_cast<DWORD>(std::min<ULONGLONG>(10, timeout_ms - elapsed)));
+    }
+}
+
+bool wait_for_pid_absence(std::uint32_t pid, DWORD timeout_ms) {
+    return wait_for_snapshot_absence(timeout_ms, [pid] { return pid_in_snapshot(pid); },
+                                     [] { return GetTickCount64(); }, [](DWORD ms) { Sleep(ms); });
 }
 
 #else
@@ -2483,7 +2508,40 @@ TEST_CASE("Windows socket 列出 loopback LISTEN、ESTABLISHED 与 UDP") {
     CHECK(strip_cr(json_verbose.err).find("socket_count=") == std::string::npos);
 }
 
-TEST_CASE("Windows 挂起进程无端点，退出后为 not_found") {
+TEST_CASE("Windows 快照同步保留延迟移除、超时和错误边界" * doctest::test_suite("snapshot_lifecycle")) {
+    ULONGLONG now = 0;
+    int observations = 0;
+    std::vector<DWORD> pauses;
+    const auto clock = [&] { return now; };
+    const auto pause = [&](DWORD ms) { pauses.push_back(ms); now += ms; };
+
+    CHECK(wait_for_snapshot_absence(25, [&] { return ++observations < 3; }, clock, pause));
+    CHECK(observations == 3);
+    CHECK(now == 20);
+
+    now = 0;
+    observations = 0;
+    pauses.clear();
+    CHECK_FALSE(wait_for_snapshot_absence(25, [&] { ++observations; return true; }, clock, pause));
+    CHECK(observations == 4);
+    CHECK(now == 25);
+    const std::vector<DWORD> expected{10, 10, 5};
+    CHECK(pauses == expected);
+
+    pauses.clear();
+    CHECK(wait_for_snapshot_absence(0, [] { return false; }, clock, pause));
+    CHECK_FALSE(wait_for_snapshot_absence(0, [] { return true; }, clock, pause));
+    CHECK(pauses.empty());
+    now = 0;
+    CHECK_FALSE(wait_for_snapshot_absence(25, [&] { now = 26; return false; }, clock, pause));
+    now = 0;
+    CHECK(wait_for_snapshot_absence(25, [&] { now = 25; return false; }, clock, pause));
+    CHECK_THROWS_AS(wait_for_snapshot_absence(25, []() -> bool {
+        throw std::runtime_error("快照查询失败");
+    }, clock, pause), std::runtime_error);
+}
+
+TEST_CASE("Windows 挂起进程无端点，退出后为 not_found" * doctest::test_suite("snapshot_lifecycle")) {
     wchar_t sys[MAX_PATH]{};
     REQUIRE(GetSystemDirectoryW(sys, MAX_PATH) > 0);
     std::wstring image = std::wstring(sys) + L"\\cmd.exe";
@@ -2515,14 +2573,16 @@ TEST_CASE("Windows 挂起进程无端点，退出后为 not_found") {
     CHECK(alive_json["error"]["code"] == "no_socket");
     CHECK(alive_json["result"]["socket_count"] == 0);
     CHECK(alive_json["result"]["sockets"].empty());
+    REQUIRE_FALSE(wait_for_pid_absence(pi.dwProcessId, 0));
 
     REQUIRE(TerminateProcess(pi.hProcess, 1) != 0);
     REQUIRE(WaitForSingleObject(pi.hProcess, 2000) == WAIT_OBJECT_0);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    pi.hProcess = nullptr;
+    REQUIRE(CloseHandle(pi.hThread) != 0);
     pi.hThread = nullptr;
-    REQUIRE_FALSE(pid_in_snapshot(static_cast<std::uint32_t>(std::stoul(pid))));
+    REQUIRE(CloseHandle(pi.hProcess) != 0);
+    pi.hProcess = nullptr;
+    INFO("退出进程 PID=", pid, "，快照移除预算=2000ms");
+    REQUIRE(wait_for_pid_absence(static_cast<std::uint32_t>(std::stoul(pid)), 2000));
     const auto gone = run_ownx_bounded({"--json", "socket", pid});
     REQUIRE(gone.exit_code == 4);
     const auto gone_json = nlohmann::json::parse(strip_cr(gone.out));
