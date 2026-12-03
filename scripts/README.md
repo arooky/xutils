@@ -76,6 +76,7 @@ python scripts/tests/script-catalog.Tests.py
 | `release-gate.py` | CI配置调用/库 | ci.yml发布阶段调用bundle副本；ci.Tests.py导入 | Python/gh/release-package库；只读远端标签并写本地报告；不创建Release | ../docs/workflow/ci.md；本次未查询云端 |
 | `release-package.py` | 库兼CLI/CI回归 | ci.py、build/prepare/consume/release-gate等导入；release-package与release-setup回归 | Python标准库；setup从可信bundle唯一current安装/更新，低层verify/init/install/status/rollback兼容 | ../docs/user/install.md及../docs/workflow/distribution.md |
 | `smoke.ps1` | CI配置间接调用/人工 | ci.py调用-Tool all -Json -BinariesRoot并消费固定报告；smoke-selected-logx.py调用 | PowerShell7/明确产品/夹具；可构建/生成、创建临时进程与localhost、写固定报告 | 本页smoke维护约定与../docs/conventions.md |
+| `source-backup.py` | 持续本地回归/人工 | source-backup-contract真实Git黑盒；显式create/verify | Python标准库/Git；只备份master与全部本地tag，独立临时库验bundle，不复制运行态或配置 | ../docs/workflow/source-recovery.md |
 | `version-index.py` | 库兼CLI/CI间接调用/持续本地回归 | installed-status.py导入；ci-contract显式source；repository默认full；version-index.Tests.py回归 | Python/Git/PowerShell7；调用Inspect同源解析，source不认证tag/交付，full契约保持 | ../docs/workflow/version-index.md |
 
 ## tests 脚本与夹具
@@ -130,6 +131,7 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/retryx-completion.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Linux/Python/PTY/Zsh；真实Tab，不执行命令 |
 | `tests/retryx-history-peak.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；自建子进程，Windows内核峰值/Linux wait4峰值 |
 | `tests/script-catalog.Tests.py` | 持续本地回归 | 本页维护入口；核对Git受跟踪脚本及本页清单 | Python/Git；只读文件集合与调用链源文本 |
+| `tests/source-backup.Tests.py` | 持续本地回归 | repository集合source-backup-contract；真实bundle与离源读回 | Python/Git；自建临时仓库，附注/多层/轻量tag、私有ref排除与篡改负例 |
 | `tests/smoke-contract.Tests.py` | 持续本地回归 | 本页维护入口；比较冻结基线并启动旧/新PowerShell进程 | Python/PowerShell7/.NET10 SDK；仅全新--run私有仓库/伪产物与日志，非产品验收 |
 | `tests/smoke-selected-logx.py` | 专项回归 | 20261130-logx-help批次记录；实际调用smoke.ps1公开参数 | Python/PowerShell/指定真实Logx；复制到独占目录，27PASS及缺产物拒绝 |
 | `tests/standard-streams-byte-contract.py` | 合成组件验收 | 标准流说明/20261124-dotnet-terminal批次列出命令 | Python/合成AOT Probe；原始字节、恢复、异步、断管，不冒充产品验收 |

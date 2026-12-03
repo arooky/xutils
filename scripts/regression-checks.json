@@ -516,6 +516,46 @@
       ],
       "purpose": "真实临时Git版本/附注标签/备用声明漂移与source/full范围负例",
       "group": "合成回归"
+    },
+    {
+      "id": "evidence-archive-contract",
+      "group": "合成回归",
+      "purpose": "新旧有限证据格式、任务身份与隐私/篡改拒绝",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "可创建临时目录、硬链接和目录链接的正常本地权限",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/test_export_evidence.py"
+      ],
+      "timeout_seconds": 120,
+      "trigger": "证据归档格式、白名单或独立验包逻辑变更",
+      "result": null
+    },
+    {
+      "id": "source-backup-contract",
+      "group": "合成回归",
+      "purpose": "标准Git bundle明确引用、标签对象/peeled与离源完整性",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Git及可创建临时仓库、硬链接和目录链接的正常本地权限",
+      "tools": [
+        "git"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/source-backup.Tests.py"
+      ],
+      "timeout_seconds": 180,
+      "trigger": "源码备份或恢复核验逻辑变更",
+      "result": null
     }
   ],
   "profiles": [
@@ -536,7 +576,9 @@
         "runner-contract",
         "cpp-contract",
         "ci-contract",
-        "version-contract"
+        "version-contract",
+        "evidence-archive-contract",
+        "source-backup-contract"
       ],
       "limitations": [
         "只认证上述仓库和脚本契约；不代替产品构建、原生漏洞扫描或发布验收。",

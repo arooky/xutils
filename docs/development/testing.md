@@ -36,6 +36,7 @@ python scripts/regression.py verify --evidence .ci-local/regression-01
 | release-package | 修改离线包、安装或回滚事务 | 自建归档和安装目录中的安全回归 |
 | release-setup | 修改离线 setup 或唯一 current 选择 | 合成可信索引、历史/前版误选、真实管理子进程及失败保全；不代替30工具实物消费 |
 | dotnet-preparation | 修改 SDK、审计或缓存准备策略 | 模拟 SDK、临时缓存与子进程。Windows 普通用户需要可创建测试目录链接的环境 |
+| evidence-archive-contract、source-backup-contract | 修改有限证据格式或源码备份/恢复 | 旧F格式与维护taskId、路径/身份/hash拒绝、真实Git bundle及附注/多层/轻量标签离源恢复；Windows需正常硬链接/junction权限。纳入repository，不扩大ci-contract范围 |
 | dotnet-checkout | 修改 Git 属性、.NET 行尾输入或日常契约集合 | 真实 core.autocrlf=false/true 检出，逐字节保护源码 LF、CRLF/二进制和坏编码夹具；仅需 Git，不调用 SDK |
 | dotnet-build | 修改 .NET 公共构建输入、版本生成或固定工具链策略 | 显式固定 SDK 的真实生成、增量和无效配置；验证实际 SDK/runtime，保持审计 true/all/low。缺 host/缓存记 missing 并非零，SDK/配置/断言失败记 failed 并传播；不自动准备 SDK |
 | go-parser | 修改 Go 测试事件或漏洞分级 | 合成事件与失败传播的解析检查 |

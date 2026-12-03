@@ -17,6 +17,7 @@ MAX_FILES = 1022
 INDEX = "证据索引.json"
 README = "阅读说明.txt"
 FORMAT = "xutils-evidence-1"
+TASK_FORMAT = "xutils-evidence-2"
 NOTICE = ("先阅读证据索引.json，再按 files 中的 name 打开包内文件。\n"
           "source 是选定根目录内的相对来源；sourceCommit 和 platform 由选取者声明。\n"
           "原文件逐字节保留；哈希只证明包内一致性，不证明来源身份或测试已通过。\n"
@@ -112,11 +113,25 @@ def text_field(value, limit=4000):
 
 
 def validate_plan(plan, indexed=False):
-    expected_keys = {"scope", "boundaries", "files"} | ({"format"} if indexed else set())
+    if not isinstance(plan, dict):
+        fail()
+    task_format = plan.get("format") == TASK_FORMAT
+    expected_keys = {"scope", "boundaries", "files"} | ({"format"} if indexed or task_format else set())
+    if task_format:
+        expected_keys.add("taskIds")
     if not isinstance(plan, dict) or set(plan) != expected_keys:
         fail()
-    if indexed and plan["format"] != FORMAT:
+    if indexed and plan["format"] not in (FORMAT, TASK_FORMAT):
         fail()
+    if task_format:
+        task_ids = plan["taskIds"]
+        if not isinstance(task_ids, list) or not 1 <= len(task_ids) <= 100:
+            fail()
+        if any(not isinstance(item, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", item) for item in task_ids):
+            fail()
+        if len(set(task_ids)) != len(task_ids):
+            fail()
+        used_tasks = set()
     text_field(plan["scope"])
     if not isinstance(plan["boundaries"], list) or not 1 <= len(plan["boundaries"]) <= 100:
         fail()
@@ -126,7 +141,7 @@ def validate_plan(plan, indexed=False):
         fail()
     names = {INDEX.casefold(), README.casefold()}
     for entry in plan["files"]:
-        keys = {"source", "name", "sourceCommit", "platform", "finding", "description"} | ({"bytes", "sha256"} if indexed else set())
+        keys = {"source", "name", "sourceCommit", "platform", "description", "taskId" if task_format else "finding"} | ({"bytes", "sha256"} if indexed else set())
         if not isinstance(entry, dict) or set(entry) != keys:
             fail()
         safe_name(entry["source"])
@@ -138,12 +153,18 @@ def validate_plan(plan, indexed=False):
             fail()
         if entry["platform"] not in ("win-x64", "linux-x64", "osx-arm64", "platform-independent"):
             fail()
-        if not isinstance(entry["finding"], str) or not re.fullmatch(r"F(?:0[1-9]|1[0-5])", entry["finding"]):
+        if task_format:
+            if not isinstance(entry["taskId"], str) or entry["taskId"] not in task_ids:
+                fail()
+            used_tasks.add(entry["taskId"])
+        elif not isinstance(entry["finding"], str) or not re.fullmatch(r"F(?:0[1-9]|1[0-5])", entry["finding"]):
             fail()
         text_field(entry["description"])
         if indexed and (type(entry["bytes"]) is not int or not 0 <= entry["bytes"] <= MAX_FILE or
                         not isinstance(entry["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"])):
             fail()
+    if task_format and used_tasks != set(task_ids):
+        fail()
     inspect_text(json.dumps(plan, ensure_ascii=False).encode("utf-8"))
 
 
@@ -230,7 +251,9 @@ def export(root, selection, secret_state, output):
         inspect_text(data, known)
         payload[entry["name"]] = data
         records.append({**entry, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()})
-    index = {"format": FORMAT, "scope": plan["scope"], "boundaries": plan["boundaries"], "files": records}
+    index = {"format": plan.get("format", FORMAT), "scope": plan["scope"], "boundaries": plan["boundaries"], "files": records}
+    if index["format"] == TASK_FORMAT:
+        index["taskIds"] = plan["taskIds"]
     payload[INDEX] = json.dumps(index, ensure_ascii=False, indent=2).encode("utf-8")
     payload[README] = NOTICE.encode("utf-8")
     output = Path(os.path.abspath(output))

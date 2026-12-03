@@ -254,6 +254,58 @@ class EvidenceTests(unittest.TestCase):
         with zipfile.ZipFile(self.output) as archive:
             self.assertEqual(data, archive.read("F14/检查.log"))
 
+    def maintenance_plan(self):
+        self.plan.update(format="xutils-evidence-2", taskIds=["20261203-example"])
+        self.plan["files"][0].pop("finding")
+        self.plan["files"][0]["taskId"] = "20261203-example"
+
+    def test_maintenance_portable_and_original_bytes(self):
+        self.maintenance_plan()
+        self.test_portable_and_original_bytes()
+
+    def test_maintenance_identity_rejections(self):
+        self.maintenance_plan()
+        for field, value in (("taskIds", []), ("taskIds", ["20261203-example"] * 2),
+                             ("taskIds", ["bad/id"]), ("taskIds", ["x" * 101]),
+                             ("taskIds", [True]), ("taskIds", ["20261203-example", "unused"]),
+                             ("format", "xutils-evidence-99")):
+            with self.subTest(field=field, value=value):
+                original = self.plan[field]
+                self.plan[field] = value
+                self.create(expected=1)
+                self.plan[field] = original
+        self.plan["files"][0]["taskId"] = "undeclared"
+        self.create(expected=1)
+        self.plan["files"][0]["taskId"] = "20261203-example"
+        self.plan["files"][0]["finding"] = "F15"
+        self.create(expected=1)
+
+    def test_maintenance_verifier_rejects_identity_tampering(self):
+        self.maintenance_plan()
+        for mode in ("unknown", "duplicate", "invalid", "missing"):
+            with self.subTest(mode=mode):
+                self.create()
+                def change(items):
+                    index = json.loads(next(data for i, data in items if i.filename == "证据索引.json"))
+                    if mode == "unknown":
+                        index["files"][0]["taskId"] = "undeclared"
+                    elif mode == "duplicate":
+                        index["taskIds"] *= 2
+                    elif mode == "invalid":
+                        index["taskIds"] = ["../escape"]
+                    else:
+                        del index["files"][0]["taskId"]
+                    return [(i, json.dumps(index, ensure_ascii=False).encode() if i.filename == "证据索引.json" else data)
+                            for i, data in items]
+                self.rewrite(change)
+                self.run_cli("verify", self.output, expected=1)
+                self.output.unlink()
+
+    def test_maintenance_retains_path_hash_and_missing_checks(self):
+        self.maintenance_plan()
+        self.test_tamper_missing_extra_and_traversal()
+        self.test_secret_and_private_content()
+
 
 if __name__ == "__main__":
     unittest.main()
