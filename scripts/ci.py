@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import re
+import signal
 import shutil
 import subprocess
 import sys
@@ -26,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 WIN = os.name == 'nt'
 RID = 'win-x64' if WIN else 'linux-x64'
 EXT = '.exe' if WIN else ''
+COMMAND_TIMEOUT = 5400
 HISTORY = {'whichx': ('0.6.5', 'cf0ae26bac8c6d80d90988e90a15412ed4f16890'),
            'retryx': ('0.3.1', 'f4280d01836bb74c1c65cd49a1e7c1892502acce'),
            'proctree': ('0.5.2', '39e17a16833af9df4c3d2b50bd0a100a112f5cc9')}
@@ -53,8 +55,18 @@ def write(path, value):
     Path(path).write_bytes(p.encoded(value))
 
 
+def write_new(path, data):
+    """原件只创建一次；失败轮次不能覆盖已有证据。"""
+    with Path(path).open('xb') as stream:
+        stream.write(data)
+
+
+def command_identity(command, cwd):
+    return p.sha(p.encoded(dict(command=command, cwd=str(cwd))))
+
+
 def windows_process_times(child):
-    """退出后仍在Popen上下文内查询原句柄；仅Windows调用，不重新按PID打开进程。"""
+    """退出后由仍存活Popen对象持有原句柄；仅Windows调用，不按PID重开。"""
     import ctypes
     from ctypes import wintypes
 
@@ -63,7 +75,7 @@ def windows_process_times(child):
     query.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
     query.restype = wintypes.BOOL
     values = [wintypes.FILETIME() for _ in range(4)]
-    # CPython私有句柄仅用于这项Windows诊断，调用必须早于Popen上下文结束。
+    # CPython私有句柄仅用于这项Windows诊断；调用时原Popen对象仍存活。
     if not query(int(child._handle), *(ctypes.byref(value) for value in values)):
         raise ctypes.WinError(ctypes.get_last_error())
     created, exited, kernel, user = [value.dwLowDateTime | value.dwHighDateTime << 32 for value in values]
@@ -128,6 +140,67 @@ def installed_package(status, name, triplet):
     return matches[0]
 
 
+def stop_command_tree(child):
+    """只终止本命令的进程树；所有清理等待有界，原始双流直接写文件而非管道。"""
+    result = dict(pid=child.pid, errors=[])
+    try:
+        if WIN:
+            stopped = subprocess.run(['taskkill', '/PID', str(child.pid), '/T', '/F'],
+                                     capture_output=True, timeout=15)
+            result.update(method='taskkill /T /F', exitCode=stopped.returncode,
+                          stdout=stopped.stdout.decode('utf-8', errors='replace'),
+                          stderr=stopped.stderr.decode('utf-8', errors='replace'))
+            if stopped.returncode:
+                result['errors'].append('taskkill未成功终止整棵进程树')
+        else:
+            os.killpg(child.pid, signal.SIGKILL)
+            result['method'] = 'killpg SIGKILL'
+    except ProcessLookupError:
+        result['alreadyExited'] = True
+    except Exception as error:
+        result['errors'].append(str(error))
+    try:
+        if child.poll() is None:
+            child.kill()
+        child.wait(timeout=10)
+    except Exception as error:
+        result['errors'].append(str(error))
+    result['returnCode'] = child.poll()
+    return result
+
+
+def capture_snapshot(path):
+    """按根进程退出后的文件长度封存；后代继续追加不改变已封存双流。"""
+    with path.open('rb') as stream:
+        return stream.read(os.fstat(stream.fileno()).st_size)
+
+
+LIBICONV_SHA512 = 'a55eb3b7b785a78ab8918db8af541c9e11deb5ff4f89d54483287711ed797d87848ce0eafffa7ce26d9a7adb4b5a9891cb484f94bd4f51d3ce97a6a47b4c719a'
+
+
+def libiconv_source(vcpkg):
+    """重链与 vcpkg 实际构建复用同一份已校验源码，避免再次依赖外网。"""
+    porttext = (vcpkg/'ports/libiconv/portfile.cmake').read_text(encoding='utf-8')
+    if LIBICONV_SHA512 not in porttext:
+        raise ValueError('libiconv实际端口未声明固定源码hash')
+    cached = Path(os.environ.get('VCPKG_DOWNLOADS', vcpkg/'downloads'))/'libiconv-1.18.tar.gz'
+    if cached.exists():
+        data = cached.read_bytes()
+    else:
+        with urllib.request.urlopen('https://ftp.gnu.org/gnu/libiconv/libiconv-1.18.tar.gz', timeout=120) as response:
+            data = response.read()
+    if hashlib.sha512(data).hexdigest() != LIBICONV_SHA512:
+        raise ValueError('libiconv源码与实际端口不符')
+    return data
+
+
+def execution_origin():
+    """本地原生执行不虚构 Actions 运行链接。"""
+    server, repository, run = (os.environ.get(key) for key in ('GITHUB_SERVER_URL', 'GITHUB_REPOSITORY', 'GITHUB_RUN_ID'))
+    return dict(execution='github-actions' if run else 'local-native',
+                runUrl=server+'/'+repository+'/actions/runs/'+run if server and repository and run else None)
+
+
 class Build:
     def __init__(self, out, *, performance_mode='strict'):
         self.performance_mode = performance_mode
@@ -138,7 +211,10 @@ class Build:
         self.logs = self.out/'evidence'
         self.logs.mkdir()
         self.commands = []
-        self.sha = self.run(['git', 'rev-parse', 'HEAD']).strip()
+        # 先取得命令证据自身的源码身份，再用受记录的同一查询核对，启动查询也不留null来源。
+        self.sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
+        if self.run(['git', 'rev-parse', 'HEAD']).strip() != self.sha:
+            raise ValueError('初始化时源码HEAD发生变化')
         if os.environ.get('GITHUB_SHA') and self.sha != os.environ['GITHUB_SHA']:
             raise ValueError('checkout SHA 与事件 SHA 不符')
         self.bundle = self.out/'bundle'
@@ -155,31 +231,56 @@ class Build:
         write(self.net_driver/'global.json', dict(sdk=dict(version='10.0.115', rollForward='disable', allowPrerelease=False)))
 
     def run(self, command, cwd=ROOT, *, env=None, expected=0, process_only=False):
+        self.last_command_record = None
         command = [str(x) for x in command]
-        number = len(self.commands)
+        number = max(len(self.commands), getattr(self, 'next_command_number', 0))
+        self.next_command_number = number+1
+        if any(self.logs.glob(f'{number:03d}.*')):
+            raise FileExistsError('命令号已有证据，拒绝覆盖：'+str(number))
         print(f'[{number}] {command}', flush=True)
-        if process_only:
-            # 先打开原始日志句柄；计时只包住创建和wait，避免Windows communicate读管道线程开销。
-            timing = dict(format=1, scope='同一次首次进程；无预热/重复采样', errors=[])
-            def diagnostic_error(source, error):
-                timing['errors'].append(dict(source=source, errorType=type(error).__name__, message=str(error)))
-            with (self.logs/f'{number:03d}.stdout').open('wb') as stdout_file, (self.logs/f'{number:03d}.stderr').open('wb') as stderr_file:
+        prefix = f'{number:03d}'
+        identity = command_identity(command, cwd)
+        timeout_error, execution_error, cleanup, child = None, None, None, None
+        started = created = stopped = None
+        code, raw_out, raw_err, evidence_errors = None, b'', b'', []
+        timing = dict(format=1, scope='同一次首次进程；无预热/重复采样', errors=[])
+        def error_item(source, error):
+            return dict(source=source, errorType=type(error).__name__, message=str(error))
+        def diagnostic_error(source, error):
+            timing['errors'].append(error_item(source, error))
+        try:
+            write_new(self.logs/f'{prefix}.running.json', p.encoded(
+                dict(command=command, commandSha256=identity, sourceCommit=getattr(self, 'sha', None),
+                     cwd=str(cwd), status='running', timeoutSeconds=COMMAND_TIMEOUT,
+                     stdoutCapture=f'{prefix}.stdout.capture', stderrCapture=f'{prefix}.stderr.capture')))
+            # 两种计时路径均预先打开捕获文件；不等待继承流的后代产生EOF。
+            with (self.logs/f'{prefix}.stdout.capture').open('xb') as out_file, (self.logs/f'{prefix}.stderr.capture').open('xb') as err_file:
                 parent_cpu = None
-                try:
-                    parent_cpu = time.process_time_ns()
-                except Exception as error:
-                    diagnostic_error('parent-cpu-before', error)
-                started = time.monotonic()
-                with subprocess.Popen(command, cwd=cwd, env=env, stdout=stdout_file, stderr=stderr_file) as child:
-                    created = time.monotonic()
+                if process_only:
                     try:
-                        code = child.wait(timeout=5400)
-                        stopped = time.monotonic()
-                        elapsed = stopped-started
-                    except BaseException:
-                        child.kill(); child.wait()
-                        raise
-                    # 所有CPU/API读取均在总墙钟停止后；只有中间的单调时钟读数位于计时窗。
+                        parent_cpu = time.process_time_ns()
+                    except Exception as error:
+                        diagnostic_error('parent-cpu-before', error)
+                started = time.monotonic()
+                child = subprocess.Popen(command, cwd=cwd, env=env, stdout=out_file, stderr=err_file,
+                                         **({} if WIN else {'start_new_session': True}))
+                if process_only:
+                    created = time.monotonic()
+                try:
+                    code = child.wait(timeout=COMMAND_TIMEOUT)
+                    stopped = time.monotonic()
+                except subprocess.TimeoutExpired as error:
+                    timeout_error = error
+                    stopped = time.monotonic()
+                    cleanup = stop_command_tree(child)
+                    code = 124
+                except BaseException as error:
+                    stopped = time.monotonic()
+                    execution_error = error
+                    cleanup = stop_command_tree(child)
+                    code = child.poll()
+                # 所有CPU/API诊断在原总计时停止之后。清理不伪装成首次进程耗时。
+                if process_only:
                     try:
                         parent_cpu_after = time.process_time_ns()
                         if parent_cpu is not None:
@@ -188,38 +289,143 @@ class Build:
                         diagnostic_error('parent-cpu-after', error)
                     timing.update(pid=child.pid,
                                   monotonicSeconds=dict(beforePopen=started, afterPopen=created, afterWait=stopped),
-                                  popenSeconds=created-started, waitSeconds=stopped-created, totalSeconds=elapsed,
+                                  popenSeconds=created-started, waitSeconds=stopped-created, totalSeconds=stopped-started,
                                   parentCpuScope='计时窗前后读取，略宽于总墙钟窗；不替代总时间')
-                    if WIN:
+                    if WIN and child.poll() is not None:
                         try:
                             timing['windowsProcessTimes'] = windows_process_times(child)
                         except Exception as error:
                             diagnostic_error('GetProcessTimes', error)
-            r = subprocess.CompletedProcess(command, code, (self.logs/f'{number:03d}.stdout').read_bytes(),
-                                            (self.logs/f'{number:03d}.stderr').read_bytes())
-        else:
-            started = time.monotonic()
-            r = subprocess.run(command, cwd=cwd, env=env, capture_output=True, timeout=5400)
-            elapsed = time.monotonic()-started
+        except BaseException as error:
+            execution_error = execution_error or error
+            if child is not None and child.poll() is None:
+                cleanup = stop_command_tree(child)
+        elapsed = stopped-started if stopped is not None else 0
+        for channel in ('stdout', 'stderr'):
+            capture = self.logs/f'{prefix}.{channel}.capture'
+            try:
+                data = capture_snapshot(capture) if capture.exists() else b''
+                if channel == 'stdout':
+                    raw_out = data
+                else:
+                    raw_err = data
+                write_new(self.logs/f'{prefix}.{channel}', data)
+            except Exception as error:
+                evidence_errors.append(error_item(channel+'-snapshot', error))
         self.last_seconds = elapsed
-        stdout, stderr = r.stdout.decode('utf-8-sig', errors='replace'), r.stderr.decode('utf-8-sig', errors='replace')
+        stdout, stderr = raw_out.decode('utf-8-sig', errors='replace'), raw_err.decode('utf-8-sig', errors='replace')
         self.last_stderr = stderr
-        (self.logs/f'{number:03d}.stdout').write_bytes(r.stdout)
-        (self.logs/f'{number:03d}.stderr').write_bytes(r.stderr)
-        record = dict(command=command, cwd=str(cwd), exitCode=r.returncode,
-                      stdoutSha256=p.sha(r.stdout), stderrSha256=p.sha(r.stderr), seconds=elapsed)
+        record = dict(number=number, command=command, commandSha256=identity, sourceCommit=getattr(self, 'sha', None),
+                      cwd=str(cwd), exitCode=code, actualReturnCode=child.poll() if child is not None else None,
+                      stdoutSha256=p.sha(raw_out), stderrSha256=p.sha(raw_err), seconds=elapsed,
+                      stdoutCapture=f'{prefix}.stdout.capture', stderrCapture=f'{prefix}.stderr.capture',
+                      capturePresent={channel:(self.logs/f'{prefix}.{channel}.capture').is_file()
+                                      for channel in ('stdout', 'stderr')},
+                      streamScope='根命令退出后按当时长度封存的快照；不声称后台后代已退出',
+                      status='passed' if code == expected and not evidence_errors and execution_error is None else 'failed')
+        if execution_error is not None:
+            record['executionError'] = error_item('execution', execution_error)
+        if evidence_errors:
+            record['evidenceErrors'] = evidence_errors.copy()
+        if cleanup is not None:
+            record['cleanup'] = cleanup
+        if timeout_error is not None:
+            record.update(status='failed', timedOut=True, timeoutSeconds=COMMAND_TIMEOUT,
+                          exitCodeKind='runner-timeout')
         if process_only:
             record['timingMethod'] = '原始日志句柄预先打开；Popen创建前起、wait返回立即止；读双流/解码在计时外'
             record['startupTiming'] = timing
             self.last_timing = timing
-            write(self.logs/f'{number:03d}.startup.json', record)
         self.commands.append(record)
-        write(self.logs/'commands.json', self.commands)
-        print(stdout[-12000:], end='', flush=True)
-        print(stderr[-12000:], file=sys.stderr, end='', flush=True)
-        if r.returncode != expected:
-            raise RuntimeError(f'命令 {number} 退出 {r.returncode}，期望 {expected}')
+        self.last_command_record = record
+        # 单命令不可变记录先落盘；汇总使用原子替换，失败不截断前一轮清单。
+        destinations = [(self.logs/f'{prefix}.command.json', record)]
+        if process_only:
+            destinations.append((self.logs/f'{prefix}.startup.json', record))
+        for destination, document in destinations:
+            try:
+                write_new(destination, p.encoded(document))
+            except Exception as error:
+                evidence_errors.append(error_item(destination.name, error))
+        try:
+            temporary = self.logs/f'{prefix}.commands.tmp'
+            write_new(temporary, p.encoded(self.commands))
+            os.replace(temporary, self.logs/'commands.json')
+            if not evidence_errors:
+                (self.logs/f'{prefix}.running.json').unlink(missing_ok=True)
+        except Exception as error:
+            evidence_errors.append(error_item('commands-index', error))
+        # 原件与单命令记录先落盘；外层日志接收端失败不能覆盖实际退出或超时。
+        for channel, content, stream in (('stdout', stdout, sys.stdout), ('stderr', stderr, sys.stderr)):
+            try:
+                print(content[-12000:], file=stream, end='', flush=True)
+            except Exception as error:
+                evidence_errors.append(error_item(channel+'-console', error))
+        if evidence_errors:
+            # 磁盘完全不可写时无法承诺新原件；保留已有capture/单命令记录并硬失败。
+            try:
+                write_new(self.logs/f'{prefix}.evidence-errors.json', p.encoded(dict(
+                    number=number, sourceCommit=getattr(self, 'sha', None), status='failed',
+                    commandSha256=identity, actualReturnCode=record['actualReturnCode'], errors=evidence_errors)))
+            except OSError:
+                pass
+        if timeout_error is not None:
+            timeout_error.output, timeout_error.stderr = raw_out, raw_err
+            raise timeout_error
+        if execution_error is not None:
+            raise execution_error
+        if code != expected:
+            raise RuntimeError(f'命令 {number} 退出 {code}，期望 {expected}')
+        if evidence_errors or cleanup is not None and cleanup['errors']:
+            raise RuntimeError('命令证据或清理失败：'+str(evidence_errors or cleanup['errors']))
         return stdout
+
+    def ctest(self, build):
+        # 全量测试；verbose保全当前CTest测试名，finally保留未完成的LastTest.log.tmp。
+        if any((self.logs/name).exists() for name in ('ctest-output.log', 'ctest-temporary', 'ctest-diagnostics.json')):
+            raise FileExistsError('CTest已有证据；复验必须选择全新Build输出目录')
+        primary_error, archive_errors = None, []
+        command = ['ctest', '--test-dir', str(build), '-C', 'Release', '--verbose',
+                   '--output-on-failure', '--no-tests=error', '--output-log', str(self.logs/'ctest-output.log')]
+        try:
+            self.run(command, env=dict(os.environ, XUTILS_CI_TEST_TRACE='1'))
+        except BaseException as error:
+            primary_error = error
+        temporary = build/'Testing'/'Temporary'
+        try:
+            if temporary.is_dir():
+                shutil.copytree(temporary, self.logs/'ctest-temporary')
+        except Exception as error:
+            archive_errors.append(dict(source='ctest-temporary', errorType=type(error).__name__, message=str(error)))
+        record = getattr(self, 'last_command_record', None) or {}
+        # 前置失败不会append；不得将上一命令或len(commands)冒充本次执行身份。
+        if record and record.get('commandSha256') != command_identity(command, ROOT):
+            archive_errors.append(dict(source='command-identity', errorType='ValueError', message='CTest执行记录身份不匹配'))
+            record = {}
+        events = []
+        for channel in ('stdout', 'stderr'):
+            try:
+                path = self.logs/f'{record["number"]:03d}.{channel}' if record else None
+                if path is not None and path.is_file():
+                    for match in re.finditer(r'\[xutils-case-(start|reenter|end)\](?: ([^\r\n]*))?', path.read_text(encoding='utf-8', errors='replace')):
+                        events.append(dict(channel=channel, event=match[1], case=match[2]))
+            except Exception as error:
+                archive_errors.append(dict(source=channel+'-trace', errorType=type(error).__name__, message=str(error)))
+        try:
+            write_new(self.logs/'ctest-diagnostics.json', p.encoded(
+                dict(sourceCommit=getattr(self, 'sha', None), commandSha256=command_identity(command, ROOT),
+                     commandNumber=record.get('number'),
+                     actualReturnCode=record.get('actualReturnCode'), timedOut=record.get('timedOut', False),
+                     nativeOutputLogPresent=(self.logs/'ctest-output.log').is_file(), caseEvents=events,
+                     temporaryFiles=sorted(str(path.relative_to(temporary)) for path in temporary.rglob('*') if path.is_file()),
+                     archiveErrors=archive_errors,
+                     note='原始实时输出在对应命令stdout/stderr；CTest被强制终止时自身输出日志可能尚未落盘；case是旁路观察记录')))
+        except Exception as error:
+            archive_errors.append(dict(source='ctest-diagnostics', errorType=type(error).__name__, message=str(error)))
+        if primary_error is not None:
+            raise primary_error
+        if archive_errors:
+            raise RuntimeError('CTest证据归档失败：'+str(archive_errors))
 
     def report_startup(self, tool, number):
         if tool not in DOTNET:
@@ -356,7 +562,7 @@ class Build:
         dependencies = d.pe(binary) if WIN else d.elf(binary)
         dependencies.pop('commands', None)
         dependencies.update(validatedSystem=platform.platform(),
-                            declaredSupportBaseline='仅本次 GitHub runner 实跑环境通过；所列PE导入/ELF ABI是必要条件，不是旧系统认证',
+                            declaredSupportBaseline='仅本次原生执行环境通过；所列PE导入/ELF ABI是必要条件，不是旧系统认证',
                             systemLibraryLicenses='系统API、UCRT/VC运行库、libc/libstdc++由目标系统提供，本包不替换系统组件')
         if tool in DOTNET:
             licenses, details = self.net_licenses(tool, historic)
@@ -393,13 +599,13 @@ class Build:
         def public_path(value):
             return str(value).replace(str(self.out), '<work>').replace(str(ROOT), '<checkout>')
         proof.update(historicalUpgradeFixture=historic, candidate=not official, tagResolved=ref.returncode == 0,
-                     buildSha=source, ciSourceSha=self.sha, runUrl=os.environ.get('GITHUB_SERVER_URL', 'https://github.com')+'/'+os.environ.get('GITHUB_REPOSITORY', '')+'/actions/runs/'+os.environ.get('GITHUB_RUN_ID', ''),
+                     buildSha=source, ciSourceSha=self.sha, **execution_origin(),
                      runnerImage=os.environ.get('ImageOS'), runnerImageVersion=os.environ.get('ImageVersion'), toolchains=self.toolchains,
                      commands=[{**r, 'cwd': public_path(r['cwd']), 'command': [public_path(x) for x in r['command']]} for r in self.commands],
                      embeddedBuildPaths='可执行文件及重链对象可能含runner工程/诊断路径，未改写二进制')
         guide = f'''# {tool} {version} / {RID}
 
-本包由当前 CI 源码构建，实际 build SHA `{source}`，身份 `{kind}`；candidate及历史重建夹具不是正式 Release。完整来源见 provenance.json，系统导入/ABI必要条件见 dependencies.json。仅认证实际 runner 环境，不宣称兼容所有旧系统。NativeAOT不需要托管运行时。动态VC运行库须由使用者从Microsoft官方渠道预装；不复制系统DLL。
+本包由当前构建脚本源码原生构建，实际 build SHA `{source}`，身份 `{kind}`；candidate及历史重建夹具不是正式 Release。完整来源及本地/Actions执行位置见 provenance.json，系统导入/ABI必要条件见 dependencies.json。仅认证实际执行环境，不宣称兼容所有旧系统。NativeAOT不需要托管运行时。动态VC运行库须由使用者从Microsoft官方渠道预装；不复制系统DLL。
 
 先使用可信索引和 release-package.py verify 校验，再解压运行 `./{tool+EXT} --version` / `--help`。私有安装支持 init/install/status/rollback，不修改持久PATH或用户本机安装。LICENSE 为项目 MIT，第三方许可及准确来源见 third-party.json / licenses。Encx Windows重链说明见 relink/README.zh-CN.md。二进制及必要对象可能含runner工程诊断路径。
 '''
@@ -433,14 +639,7 @@ class Build:
         files['relink.py'] = (ROOT/'scripts/encx-relink.py').read_bytes()
         vcpkg = Path(os.environ['VCPKG_ROOT'])
         port = vcpkg/'ports/libiconv'
-        porttext = (port/'portfile.cmake').read_text(encoding='utf-8')
-        url = 'https://ftp.gnu.org/gnu/libiconv/libiconv-1.18.tar.gz'
-        with urllib.request.urlopen(url, timeout=120) as response:
-            data = response.read()
-        digest = 'a55eb3b7b785a78ab8918db8af541c9e11deb5ff4f89d54483287711ed797d87848ce0eafffa7ce26d9a7adb4b5a9891cb484f94bd4f51d3ce97a6a47b4c719a'
-        if hashlib.sha512(data).hexdigest() != digest or digest not in porttext:
-            raise ValueError('libiconv源码与实际端口不符')
-        files['libiconv-source.tar.gz'] = data
+        files['libiconv-source.tar.gz'] = libiconv_source(vcpkg)
         files['project-source.tar.gz'] = subprocess.check_output(['git', '-c', 'core.autocrlf=false', 'archive', '--format=tar.gz', self.sha, 'xutils-cpp'], cwd=ROOT)
         buffer = io.BytesIO()
         with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_DEFLATED) as archive:
@@ -510,7 +709,7 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
         build = self.out/'cpp'
         self.configure(ROOT, build, triplet)
         self.run(['cmake', '--build', build, '--parallel', '2'])
-        self.run(['ctest', '--test-dir', build, '-C', 'Release', '--output-on-failure', '--no-tests=error'])
+        self.ctest(build)
         for tool in sorted(CPP):
             selected, current_triplet = build, triplet
             if WIN and tool == 'watchfile':
@@ -718,6 +917,92 @@ def source_version(tool):
     return re.search(r'\bVersion\s*=\s*"(\d+\.\d+\.\d+)"', source)[1]
 
 
+def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None,
+                  certification='contract', failure_control='none'):
+    """只计算调用计划，不查询项目或账户，不把轻量契约标为完整认证。"""
+    if event not in ('push', 'pull_request', 'workflow_dispatch'):
+        raise ValueError('不支持的触发事件')
+    if certification not in ('contract', 'candidate') or failure_control not in ('none', 'build', 'package'):
+        raise ValueError('未知认证或负控制模式')
+    if not re.fullmatch(r'[^/\s]+/[^/\s]+', repository) or not ref.startswith('refs/'):
+        raise ValueError('事件仓库或ref无效')
+    canonical_repository, canonical_ref = repository, ref
+    if event == 'pull_request':
+        if not head_repository or not head_ref or not re.fullmatch(r'[^/\s]+/[^/\s]+', head_repository):
+            raise ValueError('PR缺少真实head仓库或分支')
+        canonical_repository, canonical_ref = head_repository, 'refs/heads/'+head_ref
+    tag = ref.startswith('refs/tags/')
+    negative_branch = ref in ('refs/heads/codex/f10-ci-negative-build', 'refs/heads/codex/f10-ci-negative-package')
+    full = tag or ref == 'refs/heads/master' or event == 'workflow_dispatch' and (
+        certification == 'candidate' or failure_control != 'none') or negative_branch
+    scope = 'release' if tag else 'candidate' if full else 'contract'
+    return dict(format=1, event=event, ref=ref, scope=scope, full=full,
+                formalRelease=tag and event == 'push',
+                concurrencyGroup=f'xutils-ci-{canonical_repository}-{canonical_ref}-{scope}',
+                cancelInProgress=not tag, expectedJobs=dict(contract='success', **{
+                    key:'success' if full else 'skipped' for key in ('build', 'packages', 'consumer')}),
+                coverage='双平台既有F10构建/66包/真实坏包阻断/独立消费' if full else '脚本契约；未运行产品完整认证',
+                gaps=['云端未接入Go race/govulncheck', '云端未接入Linux ASan+UBSan'])
+
+
+def pipeline_gate(scope, results):
+    if scope not in ('contract', 'candidate', 'release'):
+        raise ValueError('未知门禁范围')
+    expected = dict(contract='success', **{key:'skipped' if scope == 'contract' else 'success'
+                                         for key in ('build', 'packages', 'consumer')})
+    if set(results) != set(expected) or any(
+            not isinstance(results[key], dict) or results[key].get('result') != value
+            for key, value in expected.items()):
+        raise ValueError('所选路由必需作业状态不符：'+str(dict(scope=scope, expected=expected, actual=results)))
+    return dict(ok=True, scope=scope, fullCertification=scope != 'contract', expectedJobs=expected)
+
+
+def cache_keys(identity):
+    """精确键，无restore前缀；缓存永不包含工具产物、安装树或build目录。"""
+    required = {'platform', 'architecture', 'compiler', 'sdk', 'runtime', 'triplets', 'baseline',
+                'manifests', 'nugetInputs', 'configuration'}
+    if set(identity) != required or identity['platform'] not in ('win-x64', 'linux-x64') or identity['architecture'] != 'x64':
+        raise ValueError('缓存身份字段或平台无效')
+    if not identity['compiler'] or not identity['triplets'] or not re.fullmatch(r'[0-9a-f]{40}', identity['baseline']):
+        raise ValueError('缓存缺少编译器、triplet或固定基线')
+    # 两种缓存都带完整环境隔离，NuGet仍在每次restore时执行项目审计。
+    digest = p.sha(p.encoded(identity))
+    return dict(nugetKey='xutils-nuget-v1-'+digest, vcpkgKey='xutils-vcpkg-v1-'+digest)
+
+
+def cache_plan(root=ROOT):
+    if platform.machine().lower() not in ('amd64', 'x86_64'):
+        raise ValueError('当前缓存与发布认证只支持原生x64')
+    policy = read(root/'scripts/dotnet-sdk.json')
+    manifest = read(root/'xutils-cpp/vcpkg.json')
+    compiler_info = dict(windowsSdk=os.environ.get('WindowsSDKVersion'), toolset=os.environ.get('VCToolsVersion'))
+    for language, default in (('CC', 'cl' if WIN else 'cc'), ('CXX', 'cl' if WIN else 'c++')):
+        compiler = os.environ.get(language) or default
+        if not shutil.which(compiler):
+            raise ValueError('缓存身份采集缺少实际编译器：'+language)
+        probe = subprocess.run([compiler, *([] if WIN else ['--version'])], capture_output=True, timeout=30)
+        if probe.returncode not in ((0, 2) if WIN else (0,)) or not (probe.stdout or probe.stderr):
+            raise ValueError('无法核实缓存编译器身份：'+language)
+        compiler_info[language] = dict(executableSha256=p.sha(Path(shutil.which(compiler)).read_bytes()),
+                                       stdoutSha256=p.sha(probe.stdout), stderrSha256=p.sha(probe.stderr))
+    current = {'current':p.sha((root/'xutils-cpp/vcpkg.json').read_bytes())}
+    current['proctree-history'] = p.sha(subprocess.check_output(
+        ['git', 'show', HISTORY['proctree'][1]+':xutils-cpp/vcpkg.json'], cwd=root))
+    inputs = [root/'global.json', root/'scripts/dotnet-sdk.json', root/'xutils-dotnet/nuget.config',
+              *sorted((root/'xutils-dotnet').rglob('*.csproj')), *sorted((root/'xutils-dotnet').rglob('packages.lock.json')),
+              *sorted((root/'xutils-dotnet').glob('Directory.Build.*'))]
+    # 不采集obj/安装缓存；所有输入来自Git管理的项目/锁定策略。
+    nuget = {path.relative_to(root).as_posix():p.sha(path.read_bytes()) for path in inputs if 'obj' not in path.parts}
+    nuget['whichx-history'] = p.sha(subprocess.check_output(
+        ['git', 'show', HISTORY['whichx'][1]+':xutils-dotnet/src/Whichx/Whichx.csproj'], cwd=root))
+    identity = dict(platform=RID, architecture='x64', compiler=compiler_info, sdk=policy['sdk'], runtime=policy['runtime'],
+                    triplets=['x64-windows', 'x64-windows-static'] if WIN else ['x64-linux'],
+                    baseline=manifest['builtin-baseline'], manifests=current, nugetInputs=nuget, configuration='Release')
+    return dict(format=1, identity=identity, **cache_keys(identity),
+                paths=dict(nuget='.ci-cache/nuget', vcpkg='.ci-cache/vcpkg-binary'),
+                restorePrefixes=[], productsCached=False)
+
+
 def route(ref, sha):
     if not ref.startswith('refs/tags/'):
         return dict(release=False)
@@ -744,6 +1029,11 @@ def main(argv=None):
     agg = sub.add_parser('aggregate'); agg.add_argument('--inputs', type=Path, required=True); agg.add_argument('--output', type=Path, required=True)
     negative = sub.add_parser('tamper-check'); negative.add_argument('--inputs', type=Path, required=True); negative.add_argument('--output', type=Path, required=True)
     sub.add_parser('route')
+    sub.add_parser('plan', help='只读输出事件调用计划')
+    cache = sub.add_parser('cache-plan', help='采集实际编译器和固定依赖输入，输出精确缓存键')
+    cache.add_argument('--output', type=Path, required=True)
+    gate = sub.add_parser('gate', help='按所选路由严格核对必需作业状态')
+    gate.add_argument('--scope', choices=('contract', 'candidate', 'release'), required=True)
     args = parser.parse_args(argv)
     if args.command == 'build':
         Build(args.output, performance_mode=args.performance_mode).execute()
@@ -751,12 +1041,37 @@ def main(argv=None):
         aggregate(args.inputs, args.output)
     elif args.command == 'tamper-check':
         tamper_check(args.inputs, args.output)
+    elif args.command == 'gate':
+        value = pipeline_gate(args.scope, json.loads(os.environ['RESULTS']))
+        print(json.dumps(value, ensure_ascii=False))
+        if os.environ.get('GITHUB_STEP_SUMMARY'):
+            with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as stream:
+                stream.write('\nF10门禁范围：'+args.scope+'；完整既有F10认证：'+str(value['fullCertification'])+'。\n')
+    elif args.command in ('route', 'plan'):
+        event = os.environ.get('GITHUB_EVENT_NAME', 'push')
+        document = read(os.environ['GITHUB_EVENT_PATH']) if os.environ.get('GITHUB_EVENT_PATH') else {}
+        head = document.get('pull_request', {}).get('head', {})
+        value = pipeline_plan(event, os.environ['GITHUB_REF'], os.environ.get('GITHUB_REPOSITORY', 'local/xutils'),
+                              head_repository=head.get('repo', {}).get('full_name'), head_ref=head.get('ref'),
+                              certification=os.environ.get('CERTIFICATION', 'contract'),
+                              failure_control=os.environ.get('FAILURE_CONTROL', 'none'))
+        if args.command == 'route':
+            value.update(route(os.environ['GITHUB_REF'], os.environ['GITHUB_SHA']))
+        print(json.dumps(value, ensure_ascii=False))
+        if os.environ.get('GITHUB_OUTPUT'):
+            with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+                for key in ('release', 'tool', 'version', 'tag', 'scope', 'full'):
+                    if key in value:
+                        item = value[key]
+                        stream.write(f'{key}={str(item).lower() if isinstance(item, bool) else item}\n')
     else:
-        value = route(os.environ['GITHUB_REF'], os.environ['GITHUB_SHA'])
-        print(json.dumps(value))
-        with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
-            for key, item in value.items():
-                stream.write(f'{key}={str(item).lower() if isinstance(item, bool) else item}\n')
+        value = cache_plan()
+        write_new(args.output, p.encoded(value))
+        print(json.dumps(value, ensure_ascii=False))
+        if os.environ.get('GITHUB_OUTPUT'):
+            with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
+                for key in ('nugetKey', 'vcpkgKey'):
+                    stream.write(key+'='+value[key]+'\n')
 
 
 if __name__ == '__main__':

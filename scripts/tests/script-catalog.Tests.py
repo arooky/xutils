@@ -33,7 +33,7 @@ def main():
         "scripts/delivery-evidence.py": ["installed-status.py"],
         "scripts/f11-manifest.py": ["delivery-evidence.py"],
         "scripts/ci.py": ["scripts/smoke.ps1", "smoke-report.json", "release-package.Tests.py"],
-        ".github/workflows/ci.yml": ["scripts/tests/ci.Tests.py", "scripts/tests/release-package.Tests.py", "scripts/ci.py"],
+        ".github/workflows/ci.yml": ["scripts/regression.py", "ci-contract", "scripts/ci.py"],
         "scripts/tests/encx-acceptance.py": ["encx-completion.ps1"],
         "scripts/tests/gitrecent-aot.py": ["gitrecent-boundary-helper.cs"],
         "scripts/tests/gitwhy-aot.py": ["gitwhy-boundary-helper.cs"],

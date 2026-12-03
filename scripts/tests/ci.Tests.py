@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import time
 import sys
 import tempfile
 import unittest
@@ -25,14 +26,71 @@ gate = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(gate)
 
 
+@contextlib.contextmanager
+def changed_environment(**values):
+    # 只恢复本例触及的键；不清空 Windows 原生环境中的空 Git 配置项。
+    saved = {key: os.environ.get(key) for key in values}
+    try:
+        for key, value in values.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        yield
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+
 class Contract(unittest.TestCase):
+    def test_relink_source_reuses_verified_vcpkg_download(self):
+        data = b'fixed source fixture'
+        digest = ci.hashlib.sha512(data).hexdigest()
+        with tempfile.TemporaryDirectory() as temp, patch.object(ci, 'LIBICONV_SHA512', digest):
+            root = Path(temp)
+            port = root/'ports/libiconv'; port.mkdir(parents=True)
+            (port/'portfile.cmake').write_text('SHA512 '+digest, encoding='utf-8')
+            downloads = root/'private-downloads'; downloads.mkdir()
+            source = downloads/'libiconv-1.18.tar.gz'
+            with changed_environment(VCPKG_DOWNLOADS=str(downloads)), patch.object(ci.urllib.request, 'urlopen') as network:
+                source.write_bytes(data)
+                self.assertEqual(ci.libiconv_source(root), data)
+                network.assert_not_called()
+                source.write_bytes(data+b'corrupt')
+                with self.assertRaisesRegex(ValueError, '源码与实际端口不符'):
+                    ci.libiconv_source(root)
+                network.assert_not_called()
+                source.unlink()
+                network.return_value = io.BytesIO(data)
+                self.assertEqual(ci.libiconv_source(root), data)
+                network.assert_called_once_with('https://ftp.gnu.org/gnu/libiconv/libiconv-1.18.tar.gz', timeout=120)
+                network.reset_mock(); network.return_value = io.BytesIO(b'wrong download')
+                with self.assertRaisesRegex(ValueError, '源码与实际端口不符'):
+                    ci.libiconv_source(root)
+                (port/'portfile.cmake').write_text('SHA512 wrong', encoding='utf-8')
+                network.reset_mock()
+                with self.assertRaisesRegex(ValueError, '实际端口未声明'):
+                    ci.libiconv_source(root)
+                network.assert_not_called()
+
+    def test_local_and_actions_execution_origin(self):
+        with changed_environment(GITHUB_SERVER_URL=None, GITHUB_REPOSITORY=None, GITHUB_RUN_ID=None):
+            self.assertEqual(ci.execution_origin(), dict(execution='local-native', runUrl=None))
+        with changed_environment(GITHUB_SERVER_URL='https://github.com', GITHUB_REPOSITORY='owner/repo', GITHUB_RUN_ID='123'):
+            self.assertEqual(ci.execution_origin(), dict(execution='github-actions', runUrl='https://github.com/owner/repo/actions/runs/123'))
+
     def test_workflow_routing_and_release_barrier(self):
         text = (ROOT/'.github/workflows/ci.yml').read_text()
         self.assertIn('permissions:\n  contents: read', text)
         self.assertEqual(text.count('contents: write'), 1)
         self.assertIn('needs: [contract, required]', text)
         self.assertIn("github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')", text)
-        self.assertIn("all(v['result']=='success'", text)
+        self.assertIn('python scripts/ci.py gate --scope', text)
+        self.assertIn("if: needs.contract.outputs.full == 'true'", text)
+        self.assertNotIn('github.ref }}-${{ github.event_name', text)
         self.assertIn('codex/f10-ci-negative-build', text)
         self.assertIn('codex/f10-ci-negative-package', text)
         self.assertNotIn('--clobber', text)
@@ -44,6 +102,27 @@ class Contract(unittest.TestCase):
         consumer = text.split('  consumer:', 1)[1].split('  required:', 1)[0]
         for forbidden in ('actions/checkout@', 'setup-go@', 'setup-dotnet@', 'actions/cache@'):
             self.assertNotIn(forbidden, consumer)
+
+    def test_contract_evidence_upload_matches_generated_directory(self):
+        text = (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
+        contract = text.split('  contract:', 1)[1].split('  build:', 1)[0]
+        producer = next(line for line in contract.splitlines()
+                        if 'run: python scripts/regression.py run --profile ci-contract ' in line)
+        directory = producer.split('--evidence ', 1)[1].split()[0].rstrip('/')
+        uploads = [step for step in contract.split('      - ')
+                   if 'uses: actions/upload-artifact@' in step and 'name: ci-contract-evidence' in step]
+        self.assertEqual(len(uploads), 1)
+        upload = uploads[0]
+        path = next(line.strip().split(': ', 1)[1] for line in upload.splitlines()
+                    if line.strip().startswith('path: ')).rstrip('/')
+        self.assertEqual(path, directory)
+        self.assertIn('python scripts/regression.py verify --evidence '+directory, contract)
+        self.assertIn('if: always()', upload)
+        self.assertIn('if-no-files-found: error', upload)
+        # 本地测试不执行 artifact 上传，须另守住隐藏目录与上传默认排除之间的边界。
+        if any(part.startswith('.') for part in Path(path).parts):
+            self.assertIn('          include-hidden-files: true', upload.splitlines(),
+                          '隐藏证据目录必须显式包含')
 
     def test_known_history_is_distinct_and_three_stacks(self):
         self.assertEqual(set(ci.HISTORY), {'whichx', 'retryx', 'proctree'})
@@ -192,6 +271,420 @@ class Contract(unittest.TestCase):
                 ci.p.metadata(invalid)
         finally:
             obj.doCleanups()
+
+
+class CommandDiagnostics(unittest.TestCase):
+    def build(self, directory):
+        build = ci.Build.__new__(ci.Build)
+        build.logs, build.commands = Path(directory), []
+        return build
+
+    def ready_then_wait(self, marker, command):
+        original = subprocess.Popen.wait
+        def wait(child, timeout=None):
+            if child.args == command and timeout == 1:
+                deadline = time.monotonic()+15
+                while not marker.exists() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(marker.exists(), '私有进程未在准备上限内发出ready')
+            return original(child, timeout=timeout)
+        return patch.object(subprocess.Popen, 'wait', wait)
+
+    def process_alive(self, pid):
+        if ci.WIN:
+            import ctypes
+            from ctypes import wintypes
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            kernel.OpenProcess.restype = wintypes.HANDLE
+            kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = kernel.OpenProcess(0x00100000, False, pid)
+            if handle:
+                try:
+                    status = kernel.WaitForSingleObject(handle, 0)
+                    self.assertIn(status, (0, 258))
+                    return status == 258
+                finally:
+                    kernel.CloseHandle(handle)
+            else:
+                self.assertEqual(ctypes.get_last_error(), 87)  # PID已消失。
+                return False
+        else:
+            status = Path(f'/proc/{pid}/stat')
+            try:
+                return status.read_text().rsplit(')', 1)[1].split()[0] != 'Z'
+            except (FileNotFoundError, ProcessLookupError):
+                return False
+
+    def assert_stopped(self, pid):
+        self.assertFalse(self.process_alive(pid), f'私有后代PID {pid}仍在运行')
+
+    def test_exited_parent_inherited_pipes_and_late_writes_cannot_change_snapshot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            for mode in ('old-capture', 'new-files', 'new-startup-files'):
+                with self.subTest(mode=mode):
+                    folder = root/mode; folder.mkdir()
+                    ready, stop, late, ack = [folder/name for name in ('ready.pid', 'stop', 'late', 'ack')]
+                    descendant, parent = folder/'descendant.py', folder/'parent.py'
+                    descendant.write_text('import os,time,pathlib\nos.write(1,b"raw\\xff\\n");os.write(2,b"error\\xfe\\n")\n'
+                        'pathlib.Path('+repr(str(ready))+').write_text(str(os.getpid()))\n'
+                        'while not pathlib.Path('+repr(str(stop))+').exists():\n'
+                        ' if pathlib.Path('+repr(str(late))+').exists() and not pathlib.Path('+repr(str(ack))+').exists():\n'
+                        '  os.write(1,b"late-out\\n");os.write(2,b"late-err\\n");pathlib.Path('+repr(str(ack))+').write_text("done")\n'
+                        ' time.sleep(.01)\n')
+                    parent.write_text('import subprocess,sys,time,pathlib\nsubprocess.Popen([sys.executable,'+repr(str(descendant))+'])\n'
+                        'deadline=time.monotonic()+15\nwhile not pathlib.Path('+repr(str(ready))+').exists() and time.monotonic()<deadline:time.sleep(.01)\n'
+                        'assert pathlib.Path('+repr(str(ready))+').exists()\n')
+                    command = [sys.executable, str(parent)]
+                    try:
+                        if mode == 'old-capture':
+                            communicate_original = subprocess.Popen.communicate
+                            root_codes = []
+                            def communicate(child, input=None, timeout=None):
+                                if timeout is not None:
+                                    deadline = time.monotonic()+15
+                                    while (not ready.exists() or child.poll() is None) and time.monotonic()<deadline:
+                                        time.sleep(.01)
+                                    self.assertTrue(ready.exists())
+                                    self.assertEqual(child.poll(), 0)
+                                    root_codes.append(child.returncode)
+                                    self.assertTrue(self.process_alive(int(ready.read_text())))
+                                    return communicate_original(child, input=input, timeout=timeout)
+                                # Windows旧run已触发真实超时，才协作结束私有后代并有界排空。
+                                stop.write_text('stop')
+                                return communicate_original(child, input=input, timeout=10)
+                            with patch.object(subprocess.Popen, 'communicate', communicate), self.assertRaises(subprocess.TimeoutExpired):
+                                subprocess.run(command, cwd=ROOT, capture_output=True, timeout=.2)
+                            self.assertEqual(root_codes, [0])
+                        else:
+                            build = self.build(folder)
+                            build.run(command, process_only=mode == 'new-startup-files')
+                            self.assertEqual(build.commands[0]['exitCode'], 0)
+                            self.assertTrue(self.process_alive(int(ready.read_text())))
+                            out, err = b'raw\xff\n', b'error\xfe\n'
+                            self.assertEqual((folder/'000.stdout').read_bytes(), out)
+                            self.assertEqual((folder/'000.stderr').read_bytes(), err)
+                            late.write_text('append')
+                            deadline = time.monotonic()+15
+                            while not ack.exists() and time.monotonic()<deadline:
+                                time.sleep(.01)
+                            self.assertTrue(ack.exists(), '后代必须真实完成延后写入')
+                            self.assertEqual((folder/'000.stdout.capture').read_bytes(), out+b'late-out\n')
+                            self.assertEqual((folder/'000.stderr.capture').read_bytes(), err+b'late-err\n')
+                            self.assertEqual((folder/'000.stdout').read_bytes(), out)
+                            self.assertEqual((folder/'000.stderr').read_bytes(), err)
+                            record = ci.read(folder/'commands.json')[0]
+                            self.assertEqual(record['stdoutSha256'], ci.p.sha(out))
+                            self.assertEqual(record['stderrSha256'], ci.p.sha(err))
+                    finally:
+                        stop.write_text('stop')
+                        if ready.exists():
+                            pid = int(ready.read_text()); deadline = time.monotonic()+10
+                            while self.process_alive(pid) and time.monotonic()<deadline:
+                                time.sleep(.01)
+                            self.assert_stopped(pid)
+
+    def test_regular_command_raw_bytes_and_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            build = self.build(temp)
+            out, err = b'\xffraw\r\n', b'\xfeerror\r\n'
+            command = [sys.executable, '-c', f'import os; os.write(1,{out!r}); os.write(2,{err!r}); raise SystemExit(7)']
+            with self.assertRaisesRegex(RuntimeError, '退出 7'):
+                build.run(command)
+            self.assertEqual((build.logs/'000.stdout').read_bytes(), out)
+            self.assertEqual((build.logs/'000.stderr').read_bytes(), err)
+            self.assertEqual(ci.read(build.logs/'commands.json')[0]['exitCode'], 7)
+            self.assertFalse((build.logs/'000.running.json').exists())
+            self.assertEqual(build.run([sys.executable, '-c', "print('ok')"]).strip(), 'ok')
+
+    def test_timeout_preserves_bytes_and_stops_descendant_despite_expected124(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            build = self.build(root)
+            marker = root/'descendant.pid'
+            descendant = root/'descendant.py'
+            descendant.write_text('import os,time,pathlib\nos.write(1,b"raw\\xff\\r\\n"); os.write(2,b"error\\xfe\\r\\n")\n'
+                                  'pathlib.Path('+repr(str(marker))+').write_text(str(os.getpid()))\ntime.sleep(60)\n')
+            parent = root/'parent.py'
+            parent.write_text('import subprocess,sys,time,pathlib\nsubprocess.Popen([sys.executable,'+repr(str(descendant))+'])\n'
+                              'time.sleep(60)\n')
+            started = time.monotonic()
+            command = [sys.executable, str(parent)]
+            with patch.object(ci, 'COMMAND_TIMEOUT', 1), self.ready_then_wait(marker, command), self.assertRaises(subprocess.TimeoutExpired) as caught:
+                build.run(command, expected=124)
+            self.assertLess(time.monotonic()-started, 43)
+            self.assertTrue(marker.exists(), '真实子孙已启动，不能以尚未创建进程冒充清理通过')
+            self.assert_stopped(int(marker.read_text()))
+            self.assertEqual(caught.exception.stdout, b'raw\xff\r\n')
+            self.assertEqual(caught.exception.stderr, b'error\xfe\r\n')
+            record = ci.read(root/'commands.json')[0]
+            self.assertEqual((record['status'], record['timedOut'], record['exitCodeKind']), ('failed', True, 'runner-timeout'))
+            self.assertIsNotNone(record['actualReturnCode'])
+            self.assertEqual(record['stdoutSha256'], ci.p.sha(caught.exception.stdout))
+            self.assertEqual(record['stderrSha256'], ci.p.sha(caught.exception.stderr))
+            self.assertEqual(record['cleanup']['errors'], [])
+            if ci.WIN:
+                self.assertEqual(record['cleanup']['exitCode'], 0)
+            self.assertFalse((root/'000.running.json').exists())
+
+    def test_ctest_timeout_keeps_current_test_and_temporary_log(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            build_dir, evidence = root/'build', root/'evidence'
+            build_dir.mkdir(); evidence.mkdir()
+            script = root/'hang.py'
+            marker = root/'ctest.ready'
+            script.write_text('import os,time,pathlib\nos.write(1,b"before-hang\\n")\n'
+                              'pathlib.Path('+repr(str(marker))+').write_text("ready")\ntime.sleep(60)\n')
+            # CTest直接消费最小测试清单；不使用mock代替真实CTest超时与日志。
+            (build_dir/'CTestTestfile.cmake').write_text('add_test(diagnostic_hang "'+sys.executable.replace('\\', '/')+'" "'+str(script).replace('\\', '/')+'")\n')
+            build = self.build(evidence)
+            command = ['ctest', '--test-dir', str(build_dir), '-C', 'Release', '--verbose',
+                       '--output-on-failure', '--no-tests=error', '--output-log', str(evidence/'ctest-output.log')]
+            with patch.object(ci, 'COMMAND_TIMEOUT', 1), self.ready_then_wait(marker, command), self.assertRaises(subprocess.TimeoutExpired):
+                build.ctest(build_dir)
+            self.assertIn('diagnostic_hang', (evidence/'000.stdout').read_text())
+            self.assertIn('before-hang', (evidence/'000.stdout').read_text())
+            self.assertIn('note', ci.read(evidence/'ctest-diagnostics.json'))
+            logs = list((evidence/'ctest-temporary').glob('LastTest.log*'))
+            self.assertTrue(logs)
+            self.assertTrue(ci.read(evidence/'commands.json')[0]['timedOut'])
+
+    def test_unicode_space_paths_and_command_identity(self):
+        with tempfile.TemporaryDirectory(prefix='F10 中文 空格 ') as temp:
+            root = Path(temp)
+            script = root/'中文 命令.py'
+            script.write_text('import sys\nprint(sys.argv[1])\n', encoding='utf-8')
+            build = self.build(root)
+            build.sha = 'a'*40
+            command = [sys.executable, str(script), '参数 带空格']
+            self.assertEqual(build.run(command, cwd=root).strip(), '参数 带空格')
+            record = ci.read(root/'000.command.json')
+            self.assertEqual(record['commandSha256'], ci.command_identity(command, root))
+            self.assertNotEqual(record['commandSha256'], ci.command_identity(command+['different'], root))
+            self.assertEqual(record['sourceCommit'], 'a'*40)
+            self.assertEqual(record['actualReturnCode'], 0)
+            self.assertEqual(ci.read(root/'commands.json'), [record])
+
+    def ctest_fixture(self, root, code=0):
+        build_dir = root/'build'; build_dir.mkdir()
+        script = root/'case.py'
+        script.write_text('print("[xutils-case-start] case.py:1 actual-case", flush=True)\n'
+                          'raise SystemExit('+str(code)+')\n')
+        (build_dir/'CTestTestfile.cmake').write_text('add_test(real_case "'+sys.executable.replace('\\', '/')+
+            '" "'+str(script).replace('\\', '/')+'")\n')
+        return build_dir
+
+    def test_ctest_after_rejected_number_uses_explicit_record_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); evidence = root/'evidence'; evidence.mkdir()
+            build_dir = self.ctest_fixture(root)
+            build = self.build(evidence)
+            (evidence/'000.stdout').write_text('[xutils-case-start] stale-case')
+            with self.assertRaises(FileExistsError):
+                build.run([sys.executable, '-c', 'pass'])
+            build.ctest(build_dir)
+            report = ci.read(evidence/'ctest-diagnostics.json')
+            self.assertEqual(report['commandNumber'], 1)
+            self.assertIn('actual-case', report['caseEvents'][0]['case'])
+            self.assertEqual(report['commandSha256'], ci.read(evidence/'001.command.json')['commandSha256'])
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); evidence = root/'evidence'; evidence.mkdir()
+            build = self.build(evidence)
+            build.run([sys.executable, '-c', 'print("prior")'])
+            (evidence/'001.stdout').write_text('[xutils-case-start] old-collision')
+            with self.assertRaises(FileExistsError):
+                build.ctest(self.ctest_fixture(root))
+            report = ci.read(evidence/'ctest-diagnostics.json')
+            self.assertIsNone(report['commandNumber'])
+            self.assertIsNone(report['actualReturnCode'])
+            self.assertEqual(report['caseEvents'], [])
+            self.assertNotEqual(report['commandSha256'], build.commands[-1]['commandSha256'])
+
+    def test_ctest_trace_read_error_keeps_original_real_ctest_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp); evidence = root/'evidence'; evidence.mkdir()
+            build = self.build(evidence)
+            build_dir = self.ctest_fixture(root, 7)
+            original = Path.read_text
+            def read_trace(path, *args, **kwargs):
+                if path == evidence/'000.stdout':
+                    raise PermissionError('注入trace读取故障；原CTest仍实跑失败')
+                return original(path, *args, **kwargs)
+            with patch.object(Path, 'read_text', read_trace), self.assertRaisesRegex(RuntimeError, '退出 8'):
+                build.ctest(build_dir)
+            report = ci.read(evidence/'ctest-diagnostics.json')
+            self.assertEqual(report['actualReturnCode'], 8)
+            self.assertEqual(report['archiveErrors'][0]['source'], 'stdout-trace')
+            self.assertIn(b'actual-case', (evidence/'000.stdout').read_bytes())
+
+    def test_real_snapshot_write_failure_keeps_raw_bytes_and_original_nonzero(self):
+        for code in (0, 7):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                # 子进程确已运行后制造目标路径冲突，不用mock替代日志I/O失败。
+                script = ('import os,pathlib; os.write(1,b"raw-out\\n"); os.write(2,b"raw-err\\n"); '
+                          'pathlib.Path('+repr(str(root/'000.stdout'))+').mkdir(); raise SystemExit('+str(code)+')')
+                build = self.build(root)
+                with self.assertRaisesRegex(RuntimeError, '证据或清理失败' if code == 0 else '退出 7'):
+                    build.run([sys.executable, '-c', script])
+                record = ci.read(root/'000.command.json')
+                self.assertEqual(record['actualReturnCode'], code)
+                self.assertEqual(record['status'], 'failed')
+                self.assertEqual(record['evidenceErrors'][0]['source'], 'stdout-snapshot')
+                self.assertEqual((root/'000.stdout.capture').read_bytes(), b'raw-out\n')
+                self.assertEqual((root/'000.stderr').read_bytes(), b'raw-err\n')
+                self.assertEqual(record['stdoutSha256'], ci.p.sha(b'raw-out\n'))
+                self.assertTrue((root/'000.evidence-errors.json').is_file())
+                self.assertEqual(build.run([sys.executable, '-c', 'print("next")']).strip(), 'next')
+                self.assertEqual((root/'000.stdout.capture').read_bytes(), b'raw-out\n')
+
+    def test_real_index_failure_keeps_immutable_command_record(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root/'commands.json').mkdir()
+            build = self.build(root)
+            with self.assertRaisesRegex(RuntimeError, '证据或清理失败'):
+                build.run([sys.executable, '-c', 'print("complete")'], process_only=True)
+            record = ci.read(root/'000.command.json')
+            self.assertEqual(record['actualReturnCode'], 0)
+            self.assertEqual((root/'000.stdout').read_bytes(), b'complete\r\n' if ci.WIN else b'complete\n')
+            self.assertTrue((root/'000.running.json').is_file())
+            self.assertEqual(ci.read(root/'000.evidence-errors.json')['errors'][0]['source'], 'commands-index')
+
+    def test_console_log_failure_keeps_original_process_error_and_raw_files(self):
+        class FailedLogReceiver(io.StringIO):
+            def write(self, text):
+                if 'child-output' in text and not text.startswith('[0]'):
+                    raise OSError('外层日志接收端写入故障')
+                return super().write(text)
+        for code in (0, 7):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                build = self.build(root)
+                with contextlib.redirect_stdout(FailedLogReceiver()), self.assertRaisesRegex(
+                        RuntimeError, '证据或清理失败' if code == 0 else '退出 7'):
+                    build.run([sys.executable, '-c', 'print("child-output"); raise SystemExit('+str(code)+')'])
+                record = ci.read(root/'000.command.json')
+                self.assertEqual(record['actualReturnCode'], code)
+                self.assertIn(b'child-output', (root/'000.stdout').read_bytes())
+                self.assertEqual(ci.read(root/'000.evidence-errors.json')['errors'][0]['source'], 'stdout-console')
+
+    def test_startup_timeout_is_failure_even_if_expected124(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            marker = root/'ready'
+            command = [sys.executable, '-c', 'import pathlib,time; print("started",flush=True); '
+                       'pathlib.Path('+repr(str(marker))+').write_text("ready"); time.sleep(60)']
+            build = self.build(root)
+            with patch.object(ci, 'COMMAND_TIMEOUT', 1), self.ready_then_wait(marker, command), self.assertRaises(subprocess.TimeoutExpired):
+                build.run(command, process_only=True, expected=124)
+            record = ci.read(root/'000.startup.json')
+            self.assertTrue(record['timedOut'])
+            self.assertEqual(record['exitCode'], 124)
+            self.assertIsNotNone(record['actualReturnCode'])
+            self.assertEqual(record['cleanup']['errors'], [])
+            self.assertIn(b'started', (root/'000.stdout').read_bytes())
+
+    def test_existing_evidence_and_spawn_errors_never_overwrite(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            build = self.build(root)
+            (root/'000.stdout').write_bytes(b'original-failure')
+            with self.assertRaises(FileExistsError):
+                build.run([sys.executable, '-c', 'print("replacement")'])
+            self.assertEqual((root/'000.stdout').read_bytes(), b'original-failure')
+            with self.assertRaises(FileNotFoundError):
+                build.run([str(root/'不存在的 程序')])
+            record = ci.read(root/'001.command.json')
+            self.assertIsNone(record['actualReturnCode'])
+            self.assertEqual(record['executionError']['errorType'], 'FileNotFoundError')
+
+
+class PipelinePlanning(unittest.TestCase):
+    def plan(self, event='push', ref='refs/heads/feature', **kwargs):
+        return ci.pipeline_plan(event, ref, 'owner/xutils', **kwargs)
+
+    def test_cross_event_dedup_and_fork_isolation(self):
+        push = self.plan()
+        pr = self.plan('pull_request', 'refs/pull/12/merge', head_repository='owner/xutils', head_ref='feature')
+        manual = self.plan('workflow_dispatch')
+        self.assertEqual(push['concurrencyGroup'], pr['concurrencyGroup'])
+        self.assertEqual(push['concurrencyGroup'], manual['concurrencyGroup'])
+        fork = self.plan('pull_request', 'refs/pull/13/merge', head_repository='fork/xutils', head_ref='feature')
+        self.assertNotEqual(push['concurrencyGroup'], fork['concurrencyGroup'])
+        self.assertEqual(fork['scope'], 'contract')
+        with self.assertRaisesRegex(ValueError, 'head'):
+            self.plan('pull_request', 'refs/pull/13/merge')
+
+    def test_full_routes_cannot_fall_back_or_be_cancelled_by_light_route(self):
+        full = self.plan('workflow_dispatch', certification='candidate')
+        self.assertTrue(full['full'])
+        self.assertNotEqual(self.plan()['concurrencyGroup'], full['concurrencyGroup'])
+        master = self.plan(ref='refs/heads/master')
+        self.assertEqual(master['concurrencyGroup'], self.plan('workflow_dispatch', 'refs/heads/master')['concurrencyGroup'])
+        for control in ('build', 'package'):
+            self.assertTrue(self.plan('workflow_dispatch', failure_control=control)['full'])
+            self.assertTrue(self.plan(ref='refs/heads/codex/f10-ci-negative-'+control)['full'])
+        tag = self.plan(ref='refs/tags/watchfile-v0.8.2')
+        self.assertEqual(tag['scope'], 'release')
+        self.assertTrue(tag['full'])
+        self.assertFalse(tag['cancelInProgress'])
+        self.assertNotEqual(tag['concurrencyGroup'], full['concurrencyGroup'])
+
+    def test_required_gate_rejects_all_wrong_and_missing_states(self):
+        for scope in ('contract', 'candidate', 'release'):
+            good = {key:dict(result=value) for key, value in self.plan(
+                'workflow_dispatch', certification='candidate' if scope != 'contract' else 'contract')['expectedJobs'].items()}
+            self.assertEqual(ci.pipeline_gate(scope, good)['fullCertification'], scope != 'contract')
+            for key in good:
+                for state in ('success', 'failed', 'cancelled', 'skipped', 'pending', None):
+                    if state == good[key]['result']:
+                        continue
+                    bad = copy.deepcopy(good); bad[key]['result'] = state
+                    with self.subTest(scope=scope, key=key, state=state), self.assertRaises(ValueError):
+                        ci.pipeline_gate(scope, bad)
+                bad = copy.deepcopy(good); del bad[key]
+                with self.assertRaises(ValueError):
+                    ci.pipeline_gate(scope, bad)
+
+    def test_real_cli_routing_and_gate_propagate_failure(self):
+        environment = dict(os.environ, GITHUB_EVENT_NAME='workflow_dispatch', GITHUB_REF='refs/heads/feature',
+                           GITHUB_REPOSITORY='owner/xutils', CERTIFICATION='candidate', FAILURE_CONTROL='none')
+        planned = subprocess.run([sys.executable, str(ROOT/'scripts/ci.py'), 'plan'], env=environment,
+                                 capture_output=True, timeout=30)
+        self.assertEqual(planned.returncode, 0, planned.stderr)
+        value = json.loads(planned.stdout)
+        self.assertTrue(value['full'])
+        results = {key:dict(result=result) for key, result in value['expectedJobs'].items()}
+        for state, expected in (('success', 0), ('skipped', 1), ('failed', 1), ('cancelled', 1)):
+            results['consumer']['result'] = state
+            checked = subprocess.run([sys.executable, str(ROOT/'scripts/ci.py'), 'gate', '--scope', 'candidate'],
+                                     env=dict(environment, RESULTS=json.dumps(results)), capture_output=True, timeout=30)
+            self.assertEqual(checked.returncode == 0, expected == 0, checked.stderr)
+
+    def test_cache_exact_hit_miss_and_environment_invalidation(self):
+        identity = dict(platform='win-x64', architecture='x64', compiler={'version':'msvc-19'}, sdk='10.0.115',
+                        runtime='10.0.15', triplets=['x64-windows-static', 'x64-windows'], baseline='a'*40,
+                        manifests={'current':'a'}, nugetInputs={'project':'b'}, configuration='Release')
+        original = ci.cache_keys(identity)
+        cache = {original['nugetKey']:b'dependency', original['vcpkgKey']:b'abi-archive'}
+        self.assertEqual(ci.cache_keys(copy.deepcopy(identity)), original)
+        for field, value in dict(platform='linux-x64', compiler={'version':'msvc-20'}, sdk='10.0.116', runtime='10.0.16',
+                                 triplets=['x64-windows'], baseline='b'*40, manifests={'current':'new'},
+                                 nugetInputs={'project':'new'}, configuration='Debug').items():
+            changed = copy.deepcopy(identity); changed[field] = value
+            with self.subTest(field=field):
+                keys = ci.cache_keys(changed)
+                self.assertTrue(all(key not in cache for key in keys.values()))
+        self.assertTrue(all(key not in {} for key in original.values()))
+        workflow = (ROOT/'.github/workflows/ci.yml').read_text(encoding='utf-8')
+        self.assertNotIn('restore-keys:', workflow)
+        self.assertNotIn('cache-hit', workflow)  # 命中与否从不跳过restore/build/认证。
+        self.assertIn('clear;files,', workflow)
+        self.assertEqual(workflow.count('uses: actions/cache@v4'), 2)
 
 
 class StartupDiagnostics(unittest.TestCase):

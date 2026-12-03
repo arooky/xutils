@@ -56,7 +56,9 @@ def baseline_issues(text, rows):
     return issues
 
 
-def audit(repo, ref, pwsh):
+def audit(repo, ref, pwsh, scope='full'):
+    if scope not in ('full', 'source'):
+        raise ValueError('未知版本索引范围')
     script = Path(__file__).with_name('agent-workflow.ps1')
     command = [pwsh, '-NoProfile', '-File', str(script), '-Action', 'Inspect', '-RepoRoot', str(repo), '-Ref', ref]
     result = subprocess.run(command, capture_output=True, timeout=120)
@@ -64,18 +66,30 @@ def audit(repo, ref, pwsh):
         raise RuntimeError(result.stderr.decode('utf-8', errors='replace'))
     inventory = json.loads(result.stdout.decode('utf-8-sig'))
     rows = inventory['tools']
+    if scope == 'source':
+        # 使用Inspect的同一解析事实和源码阶段诊断，不复制版本解析、不按中文错误文本过滤。
+        if any(not isinstance(row.get('sourceIssues'), list) for row in rows):
+            raise ValueError('Inspect缺少显式源码阶段诊断，拒绝冒称source检查通过')
+        rows = [dict(row, issues=row['sourceIssues'],
+                     observedFullIndexIssues=row['issues']) for row in rows]
     issues = [f"{r['tool']}：{issue}" for r in rows for issue in r['issues']]
     if len(rows) != len(TOOLS) or {r['tool'] for r in rows} != TOOLS:
         issues.append('仓库必须恰好包含约定的30个工具')
-    baseline = subprocess.run(['git', '-C', str(repo), 'show', inventory['commit'] + ':docs/workflow/baseline.md'], capture_output=True, timeout=30)
-    if baseline.returncode:
-        issues.append('无法读取交付基线')
-    else:
-        issues += baseline_issues(baseline.stdout.decode('utf-8-sig'), rows)
+    if scope == 'full':
+        baseline = subprocess.run(['git', '-C', str(repo), 'show', inventory['commit'] + ':docs/workflow/baseline.md'], capture_output=True, timeout=30)
+        if baseline.returncode:
+            issues.append('无法读取交付基线')
+        else:
+            issues += baseline_issues(baseline.stdout.decode('utf-8-sig'), rows)
     return {'schemaVersion': 1, 'capturedAt': datetime.now(timezone.utc).isoformat(), 'commit': inventory['commit'],
             'masterCommit': inventory['masterCommit'], 'command': command, 'tools': rows,
+            'scope': scope, 'certificationScope': 'source-consistency-only' if scope == 'source' else 'repository-version-index',
+            'checks': {'sourceConsistency': True, 'localTagsAndMaster': scope == 'full', 'deliveryBaseline': scope == 'full'},
+            'fullIndexCertified': scope == 'full' and not issues, 'productDeliveryCertified': False,
             'issues': issues, 'ok': not issues,
-            'limitations': ['源码与当前交付索引核对不等于产品重验收', '标签存在不等于远端Release或安装来源已确认']}
+            'limitations': (['仅校验当前30工具源码/设计/README/备用声明；未认证标签、master交付关系或交付表',
+                             '工具中的observedFullIndexIssues仅为Inspect观察值，不构成本范围认证'] if scope == 'source' else []) +
+                            ['源码与当前交付索引核对不等于产品重验收', '标签存在不等于远端Release或安装来源已确认']}
 
 
 def main():
@@ -84,9 +98,12 @@ def main():
     p.add_argument('--ref', default='HEAD')
     p.add_argument('--pwsh', default='pwsh')
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--scope', choices=('full', 'source'), default='full', help='默认完整索引；source仅认证源码版本一致性')
     p.add_argument('--render-baseline', type=Path, help='另存八列当前表草稿，不改写历史；输出必须不存在')
     a = p.parse_args()
-    report = audit(a.repo.resolve(), a.ref, a.pwsh)
+    if a.scope == 'source' and a.render_baseline:
+        p.error('source范围不能生成未认证的完整交付表')
+    report = audit(a.repo.resolve(), a.ref, a.pwsh, a.scope)
     a.output.parent.mkdir(parents=True, exist_ok=True)
     with a.output.open('x', encoding='utf-8') as f:
         json.dump(report, f, ensure_ascii=False, indent=2)
@@ -96,7 +113,8 @@ def main():
         a.render_baseline.parent.mkdir(parents=True, exist_ok=True)
         with a.render_baseline.open('x', encoding='utf-8') as f:
             f.write(render_baseline(report['tools']))
-    print(json.dumps({'ok': report['ok'], 'commit': report['commit'], 'tools': len(report['tools']), 'issues': report['issues']}, ensure_ascii=False))
+    print(json.dumps({'ok': report['ok'], 'scope': report['scope'], 'fullIndexCertified': report['fullIndexCertified'],
+                      'commit': report['commit'], 'tools': len(report['tools']), 'issues': report['issues']}, ensure_ascii=False))
     return 0 if report['ok'] else 1
 
 

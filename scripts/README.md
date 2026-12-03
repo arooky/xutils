@@ -2,7 +2,7 @@
 
 本清单以 T04 开工基线 `65874dfc5893b0f090286cf4ec021c953c9528dc` 的 75 个受跟踪文件（根目录 22、tests 53）为起点，逐项保留，并包含本次新增文件。分类依据是版本库内调用源码与已记录人工命令；“未发现自动调用”仅表示本次未确认调用者，不表示废弃。未删除任何既有脚本。
 
-CI 一栏仅说明配置关系：`.github/workflows/ci.yml` 直接运行 `ci.Tests.py`、`release-package.Tests.py`、`ci.py` 和分发目录中的消费/发布门禁副本；`ci.py` 间接运行 smoke。配置存在不表示远端实际通过，F10 继续停止。其余脚本没有因放在 tests 目录就自动接入 CI。
+CI 一栏仅说明配置关系：`.github/workflows/ci.yml` 通过 `regression.py --profile ci-contract` 运行日常脚本契约，调用 `ci.py` 路由/严格范围门禁；完整候选另调用构建/聚合和脱仓消费/发布副本。`ci.py` 间接运行 smoke。配置存在不表示远端实际通过，F10 继续停止。其余脚本没有因放在 tests 目录就自动接入 CI。
 
 ## smoke 维护约定
 
@@ -46,7 +46,7 @@ python scripts/tests/script-catalog.Tests.py
 | `cpp-quality.py` | Windows/Linux 本地 C++ 质量入口 | 私有构建、完整 CTest、普通 Release 资源预算和 Linux 插桩；可追加严格 smoke，生成来源与原件清单；见 [开发说明](../docs/development/cpp-quality.md) |
 | `tests/cpp-quality.Tests.py` | C++ 质量入口参数、缺项和失败传播回归 | 显式传入本次 Linux 检测夹具可验证父进程吞错后的门禁失败 |
 | `regression.py` | 按 ID 或集合预览、执行、复查本地回归 | 保存策略快照，重算本平台应验集合并核验缺项、子报告及原件 |
-| `regression-checks.json` | 本地检查及 repository/go/cpp 集合登记 | 记录平台、前提、用途、触发建议、argv、超时、结果契约及覆盖边界 |
+| `regression-checks.json` | 本地检查及 repository/go/cpp/ci-contract 集合登记 | 记录平台、前提、用途、触发建议、argv、超时、结果契约及覆盖边界 |
 | `tests/regression.Tests.py` | 统一入口契约 | 普通用户使用临时 Git 仓库和真实子进程验证失败传播、清理与原件 |
 | `go-quality.py` | Go 双平台原生本地 test/vet/race 与漏洞门禁 | 人工调用；固定工具路径、官方依赖/漏洞服务、私有缓存/证据，生成夹具；不调用 CI |
 | `go-quality.json` | Go/扫描器版本、数据库、官方包 hash 与 race 适用范围 | go-quality.py 读取的策略数据；版本变化需复验 |
@@ -59,7 +59,7 @@ python scripts/tests/script-catalog.Tests.py
 | `agent-workflow-closeout.ps1` | 库 | v2收尾/摘要/清理检查；agent-workflow.ps1顶部dot-source | PowerShell7/Git；随主入口可写运行态/Git | agent-workflow.ps1及请求接口 |
 | `binary-dependencies.py` | 库兼CLI | collect-upgrade-fixtures.py导入/WSL调用，prepare-delta-distribution.py跨平台调用 | Python/readelf等；只读解析PE/ELF，不执行实物 | 同名脚本main与导入者 |
 | `build-distribution.py` | 本地分发 | distribution-delta.Tests.py实际子进程调用；人工顺序见分发说明 | Python/release-package库；创建新分发包/索引，读取许可实物 | ../docs/workflow/distribution.md |
-| `ci.py` | CI配置调用 | ../.github/workflows/ci.yml调用route/build/tamper-check/aggregate | Python/三栈工具链；构建/打包/本地验收/输出证据 | ../docs/workflow/ci.md；F10停止约束保持 |
+| `ci.py` | CI配置调用 | ../.github/workflows/ci.yml调用route/gate/cache-plan/build/tamper-check/aggregate；plan只读预览 | Python/三栈工具链；构建/打包/本地验收/不可变双流证据 | ../docs/workflow/ci.md；F10停止约束保持 |
 | `collect-upgrade-fixtures.py` | 历史材料准备 | 分发说明列出人工生成顺序；未发现CI直接调用 | Python/WSL/binary-dependencies库；读取六份已留存旧实物，写新材料 | ../docs/workflow/distribution.md |
 | `consume-distribution.py` | CI配置调用/人工 | ci.yml调用脱仓副本；build-distribution.py/ci.py复制为bundle伴随入口 | Python/release-package库；私有安装、运行本平台产品并写消费证据 | ../docs/workflow/distribution.md |
 | `delivery-evidence.py` | 库兼CLI/来源回归 | f11-manifest.py与delivery-evidence.Tests.py导入；人工命令见来源说明 | Python/Git/Go及installed-status库；读显式原件、写核验报告 | ../docs/workflow/delivery-provenance.md |
@@ -75,7 +75,7 @@ python scripts/tests/script-catalog.Tests.py
 | `release-gate.py` | CI配置调用/库 | ci.yml发布阶段调用bundle副本；ci.Tests.py导入 | Python/gh/release-package库；只读远端标签并写本地报告；不创建Release | ../docs/workflow/ci.md；本次未查询云端 |
 | `release-package.py` | 库兼CLI/CI回归 | ci.py、build/prepare/consume/release-gate等导入；release-package.Tests.py回归 | Python标准库；verify只读，init/install/rollback仅显式私有根写事务 | ../docs/user/install.md及../docs/workflow/distribution.md |
 | `smoke.ps1` | CI配置间接调用/人工 | ci.py调用-Tool all -Json -BinariesRoot并消费固定报告；smoke-selected-logx.py调用 | PowerShell7/明确产品/夹具；可构建/生成、创建临时进程与localhost、写固定报告 | 本页smoke维护约定与../docs/conventions.md |
-| `version-index.py` | 库兼CLI/持续本地回归 | installed-status.py导入；version-index.Tests.py回归；基线文档给出人工命令 | Python/Git；调用agent-workflow.ps1 Inspect只读索引，写明确报告 | ../docs/workflow/version-index.md |
+| `version-index.py` | 库兼CLI/CI间接调用/持续本地回归 | installed-status.py导入；ci-contract显式source；repository默认full；version-index.Tests.py回归 | Python/Git/PowerShell7；调用Inspect同源解析，source不认证tag/交付，full契约保持 | ../docs/workflow/version-index.md |
 
 ## tests 脚本与夹具
 
@@ -85,7 +85,7 @@ python scripts/tests/script-catalog.Tests.py
 |---|---|---|---|
 | `tests/agent-workflow-closeout.Tests.ps1` | 持续本地回归 | v2兼容/收尾/摘要/清理；检查脚本行为 | PowerShell7/Git；仅自建临时Git仓库/运行态 |
 | `tests/agent-workflow.Tests.ps1` | 持续本地回归 | 旧协议完整真实脚本14组；检查脚本行为 | PowerShell7/Git；仅自建临时Git仓库/运行态 |
-| `tests/ci.Tests.py` | CI配置调用 | ci.yml直接调用；导入ci/release-gate/package测试 | Python标准库；合成Git/包/索引，无真实云端 |
+| `tests/ci.Tests.py` | CI配置间接调用/持续回归 | ci-contract集合调用；导入ci/release-gate/package测试 | Python标准库/CTest；真实私有后代/日志异常、合成路由/缓存/包，无真实云端 |
 | `tests/console-render-probe.py` | 专项/诊断兼验收 | phase1-verify仅解析；Newerx console_failure_acceptance.py调用；Pathx/Whichx批次手工验收 | Python/Windows隐藏控制台/pwsh/指定只读产物；诊断reproduced与--acceptance判定不同 |
 | `tests/cpp-header-deps.Tests.ps1` | 专项回归 | 未发现自动调用；人工参数-RunDirectory/-Configuration | PowerShell7/CMake/Ninja/MSVC或GCC；私有源码副本构建、改头文件验证依赖 |
 | `tests/delivery-evidence.Tests.py` | 持续本地回归 | 来源说明给出python命令；导入delivery-evidence.py | Python/Git；合成提交和来源原件，不运行产品业务 |
@@ -124,7 +124,7 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/proctree-output-boundaries.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；输出断管/最大超时，仅查询自建进程 |
 | `tests/proctree-tasks.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；自建进程，帮助示例/两项任务/错误后恢复 |
 | `tests/response-input.Tests.py` | 专项验收 | XUtils.Cli README与T05批次给出参数入口；指定六工具旧/新Native AOT差分及Probe边界 | Python/本平台AOT；全新私有夹具、链接、FIFO与受控持有进程 |
-| `tests/release-package.Tests.py` | CI配置调用/持续回归 | ci.yml直接调用，ci.py build调用，ci.Tests.py导入 | Python标准库；合成攻击包/私有事务，非产品跨版验收 |
+| `tests/release-package.Tests.py` | CI配置间接调用/持续回归 | ci-contract集合与ci.py build调用，ci.Tests.py导入 | Python标准库；合成攻击包/私有事务，非产品跨版验收 |
 | `tests/retryx-completion.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Linux/Python/PTY/Zsh；真实Tab，不执行命令 |
 | `tests/retryx-history-peak.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；自建子进程，Windows内核峰值/Linux wait4峰值 |
 | `tests/script-catalog.Tests.py` | 持续本地回归 | 本页维护入口；核对Git受跟踪脚本及本页清单 | Python/Git；只读文件集合与调用链源文本 |
@@ -135,7 +135,7 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/timex-aot.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；私有命令/资源/终端与采样边界 |
 | `tests/timex-command-name.py` | 专项验收 | timex设计记录argv首项同名边界；顶部argparse人工入口 | Python/指定Timex实物与--child既有原生夹具；复制并重命名到私有目录、设置子进程PATH并记录argv；不现场构建子程序 |
 | `tests/timex-utf8.Tests.ps1` | 自动.NET测试调用 | Timex.Tests/WindowsUtf8OutputTests.cs调用 | Windows/PowerShell7/指定实物；私有CP936控制台 |
-| `tests/version-index.Tests.py` | 持续本地回归 | 版本索引说明列出python命令；导入索引/安装审计 | Python/Git/PowerShell7；真实临时Git负例/安装分类，不执行PATH伪目标 |
+| `tests/version-index.Tests.py` | CI间接调用/持续本地回归 | ci-contract与repository的version-contract调用；导入索引/安装审计 | Python/Git/PowerShell7；真实临时Git负例/source-full边界/安装分类，不执行PATH伪目标 |
 | `tests/waitx-completion.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Linux/Python/PTY/Zsh；真实Tab，不执行命令 |
 | `tests/windows-console-input-probe.py` | 专项验收 | 20261124-dotnet-terminal批次列出人工入口 | Windows/Python/私有CONIN$与WriteConsoleInputW；Unicode/EOF/Ctrl+C，不改宿主控制台 |
 

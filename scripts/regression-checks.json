@@ -371,6 +371,84 @@
         "equals": true,
         "manifest": true
       }
+    },
+    {
+      "result": null,
+      "argv": [
+        "{python}",
+        "scripts/tests/ci.Tests.py"
+      ],
+      "purpose": "CI 执行器、缓存身份、事件路由和发布阻断契约",
+      "prerequisite": "Git历史、Python3.12+、CMake/CTest、可运行私有后代进程",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "trigger": "CI脚本/工作流/日志执行器/成本控制变更",
+      "id": "ci-contract",
+      "tools": [
+        "git",
+        "ctest"
+      ],
+      "timeout_seconds": 180,
+      "group": "合成回归",
+      "inputs": {}
+    },
+    {
+      "trigger": "日常CI及任何版本声明/文档版本改动",
+      "result": {
+        "key": "ok",
+        "path": "index.json",
+        "equals": true
+      },
+      "timeout_seconds": 180,
+      "prerequisite": "完整Git源码及本地master引用；不要求产品tag已推送",
+      "argv": [
+        "{python}",
+        "scripts/version-index.py",
+        "--repo",
+        ".",
+        "--ref",
+        "HEAD",
+        "--scope",
+        "source",
+        "--output",
+        "{evidence}/index.json"
+      ],
+      "inputs": {},
+      "id": "version-source",
+      "tools": [
+        "git",
+        "pwsh"
+      ],
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "purpose": "当前30工具源码/设计/README/备用声明一致性，不认证候选tag或交付",
+      "group": "仓库事实"
+    },
+    {
+      "trigger": "索引/检查范围/日常版本门禁改动",
+      "result": null,
+      "timeout_seconds": 180,
+      "prerequisite": "Git、PowerShell7和可创建私有临时仓库的目录",
+      "argv": [
+        "{python}",
+        "scripts/tests/version-index.Tests.py"
+      ],
+      "inputs": {},
+      "id": "version-contract",
+      "tools": [
+        "git",
+        "pwsh"
+      ],
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "purpose": "真实临时Git版本/附注标签/备用声明漂移与source/full范围负例",
+      "group": "合成回归"
     }
   ],
   "profiles": [
@@ -387,7 +465,9 @@
         "dotnet-preparation",
         "go-parser",
         "runner-contract",
-        "cpp-contract"
+        "cpp-contract",
+        "ci-contract",
+        "version-contract"
       ],
       "limitations": [
         "只认证上述仓库和脚本契约；不代替产品构建、原生漏洞扫描或发布验收。",
@@ -422,6 +502,25 @@
         "普通 Release 含七工具版本/帮助/smoke 和 Hashx 原预算；产品专属终端、编码和安装消费仍按变更影响另验。",
         "测试体内部条件跳过以 CTest 原始日志为准，不因集合通过推断全部条件已覆盖。"
       ]
+    },
+    {
+      "trigger": "分支push、PR或默认手动运行",
+      "id": "ci-contract",
+      "checks": [
+        "version-source",
+        "version-contract",
+        "script-catalog",
+        "ci-contract",
+        "release-package",
+        "runner-contract",
+        "cpp-contract",
+        "go-parser"
+      ],
+      "limitations": [
+        "仅脚本与解析器契约；未运行三栈完整产品构建、AOT、双平台消费",
+        "Go race/govulncheck及LinuxASan+UBSan尚未接入云端；本机产品改动仍按go/cpp集合验收"
+      ],
+      "purpose": "日常CI脚本契约，明确不证明产品完整认证"
     }
   ]
 }

@@ -212,6 +212,8 @@ function Get-Inspection {
         }
         if ($null -eq $readmeVersion) { $issues.Add('无法提取 README 当前版本') }
         elseif ($null -ne $effectiveVersion -and $readmeVersion -cne $effectiveVersion) { $issues.Add('构建版本与 README 当前版本不一致') }
+        # 同一解析模型的源码阶段诊断；供日常CI显式source范围使用，不混入交付/tag检查。
+        $sourceIssues = $issues.ToArray()
         $tag = if ($null -ne $effectiveVersion) { "$tool-v$effectiveVersion" } else { $null }
         $tagType = $null; $tagCommit = $null; $merged = $null; $tagSourceVersion = $null
         if ($null -ne $tag) {
@@ -236,7 +238,7 @@ function Get-Inspection {
                 elseif ($tagSourceVersion -cne $effectiveVersion) { $issues.Add('目标标签中的构建版本不一致') }
             } else { $issues.Add('本地目标标签不存在或无法读取') }
         }
-        $tools.Add(@{ tool = $tool; stack = $stack; designPath = $design; designVersion = $designVersion; readmeVersion = $readmeVersion; effectiveVersion = $effectiveVersion; effectiveSource = $effectiveSource; versionSources = $sources.ToArray(); tag = $tag; tagType = $tagType; tagCommit = $tagCommit; tagSourceVersion = $tagSourceVersion; mergedIntoMaster = $merged; verification = '未复验'; remoteRelease = '未验证'; issues = $issues.ToArray() })
+        $tools.Add(@{ tool = $tool; stack = $stack; designPath = $design; designVersion = $designVersion; readmeVersion = $readmeVersion; effectiveVersion = $effectiveVersion; effectiveSource = $effectiveSource; versionSources = $sources.ToArray(); tag = $tag; tagType = $tagType; tagCommit = $tagCommit; tagSourceVersion = $tagSourceVersion; mergedIntoMaster = $merged; verification = '未复验'; remoteRelease = '未验证'; sourceIssues = $sourceIssues; issues = $issues.ToArray() })
     }
     $chains = @{}
     foreach ($command in @('git', 'pwsh', 'dotnet', 'go', 'cmake', 'ctest', 'ninja', 'wsl')) {

@@ -21,12 +21,14 @@ python scripts/regression.py verify --evidence .ci-local/regression-01
 | repository | 仓库索引、回归登记/入口、工作流与基础脚本 | 版本、镜像、清单、旧/v2 协议、安装事务、.NET 准备、Go 解析、runner 与 C++ 驱动自检。只证明脚本契约；纯文档可按内容选 ID 并人工核对链接/条款 |
 | go | Go 源码、依赖、测试或质量门禁 | Go 解析与本平台原生 test/vet/race/漏洞扫描；两平台各跑。受影响产品的优化实物、smoke、终端、补全和分发另按产品契约验收 |
 | cpp | C++ 源码、依赖、测试、构建或质量驱动 | 驱动自检、普通 Debug/Release 完整 CTest；Release 的原 Hashx 预算与七工具严格 smoke；Linux 另含 ASan+UBSan 和吞错父进程负控制。Windows sanitizer 不计作已覆盖 |
+| ci-contract | 日常 CI 执行器、工作流路由、缓存隔离和脚本契约 | 当前30工具源码版本一致性、版本真实负例、F10 回归、安装安全事务、脚本清单、runner/C++ 驱动及 Go 解析器自检；不执行全模块/全 C++ 产品。完整候选与正式发布另按 F10 路由，云端尚未接入 Go race/govulncheck 或 Linux sanitizer |
 
 共享组件按实际调用者扩展验收：Go `cliio` 改动除全模块门禁，还检查实际引用产品的失败/取消/退出映射；C++ 构建/依赖影响七工具，按本集合全量构建，产品专项仍按各自设计；.NET 标准流/响应文件改动须完整 solution、适用 AOT 与所有实际调用方专项，本次没有将这些外部实物门禁登记为一个完整集合。发布仍按规范 §11.2 核对来源、许可、安装/升级/回退；任何集合通过都不自动完成发布。
 
 | 检查 ID | 何时选择 | 实际证据 |
 |---|---|---|
 | version-index | 修改版本来源、标签解析或基线表 | 当前 SHA 的 30 工具索引与八列表 |
+| version-source、version-contract | 日常 CI 或源码/设计/README/备用声明版本改动 | source显式校验当前30工具且不认证tag/交付；后者保留真实临时Git负例并验证source/full边界，默认完整version-index门禁不变 |
 | script-catalog | 调整 scripts 清单或调用链 | Git 文件清单、冻结基线与关键调用点 |
 | workflow、workflow-closeout | 修改工作流脚本、v2 收尾或恢复逻辑 | 临时 Git 仓库中的真实协议操作。需要 Git、pwsh、可写临时目录及链接/联接能力 |
 | release-package | 修改离线包、安装或回滚事务 | 自建归档和安装目录中的安全回归 |

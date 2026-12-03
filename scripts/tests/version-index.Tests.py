@@ -139,6 +139,45 @@ class InspectTests(unittest.TestCase):
         self.assertTrue(any('版本来源不一致' in s for s in rows['timex']['issues']))
         self.assertIn('无法确定构建版本', rows['hashx']['issues'])
 
+    def complete_baseline(self):
+        self.write('docs/workflow/baseline.md', vi.render_baseline(list(self.inspect().values())))
+        self.commit()
+
+    def scoped_audit(self, scope='full'):
+        with patch.object(vi, 'TOOLS', frozenset(('hashx', 'timex'))):
+            return vi.audit(self.repo, 'HEAD', os.environ.get('F09_PWSH', 'pwsh'), scope)
+
+    def test_source_scope_without_tags_passes_but_default_full_still_fails(self):
+        self.complete_baseline()
+        self.assertTrue(self.scoped_audit()['ok'])
+        self.git('tag', '-d', 'hashx-v0.13.0', 'timex-v0.6.0')
+        source = self.scoped_audit('source')
+        self.assertTrue(source['ok'], source['issues'])
+        self.assertEqual(source['certificationScope'], 'source-consistency-only')
+        self.assertFalse(source['fullIndexCertified'])
+        self.assertFalse(source['productDeliveryCertified'])
+        self.assertFalse(source['checks']['localTagsAndMaster'])
+        self.assertFalse(source['checks']['deliveryBaseline'])
+        self.assertTrue(any('标签不存在' in issue for row in source['tools'] for issue in row['observedFullIndexIssues']))
+        full = self.scoped_audit()
+        self.assertFalse(full['ok'])
+        self.assertTrue(any('标签不存在' in issue for issue in full['issues']))
+
+    def test_wrong_fallback_fails_both_scopes(self):
+        self.complete_baseline()
+        self.write('xutils-cpp/apps/hashx/src/version.hpp', '#ifndef HASHX_VERSION\n#define HASHX_VERSION "0.12.0"\n#endif\n')
+        self.commit()
+        for scope in ('full', 'source'):
+            with self.subTest(scope=scope):
+                report = self.scoped_audit(scope)
+                self.assertFalse(report['ok'])
+                self.assertTrue(any('fallback=0.12.0' in issue and '版本来源不一致' in issue for issue in report['issues']))
+
+    def test_source_scope_still_rejects_readme_drift(self):
+        self.write('README.md', '## 工具状态（夹具）\n\n| hashx | 描述 | C++ | — | v0.12.0 旧版 |\n| timex | 描述 | C# | Go | v0.6.0 当前 |\n')
+        self.commit()
+        self.assertFalse(self.scoped_audit('source')['ok'])
+
 
 class IndexAndInstallTests(unittest.TestCase):
     def test_generated_current_table_keeps_eight_columns_and_history_separate(self):

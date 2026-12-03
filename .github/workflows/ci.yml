@@ -7,6 +7,11 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      certification:
+        description: 'contract 日常脚本契约；candidate 显式双平台完整候选认证'
+        type: choice
+        options: [contract, candidate]
+        default: contract
       failure_control:
         description: '安全负控制：none 正常，build 故意失败，package 篡改候选包'
         type: choice
@@ -17,7 +22,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: xutils-ci-${{ github.ref }}-${{ github.event_name }}
+  # 同仓库head分支的push/PR共组；轻量事件不能取消显式完整认证；tag始终独立且不取消。
+  group: xutils-ci-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref && format('refs/heads/{0}', github.head_ref) || github.ref }}-${{ startsWith(github.ref, 'refs/tags/') && 'release' || (github.ref == 'refs/heads/master' || inputs.certification == 'candidate' || (inputs.failure_control && inputs.failure_control != 'none') || github.ref == 'refs/heads/codex/f10-ci-negative-build' || github.ref == 'refs/heads/codex/f10-ci-negative-package') && 'candidate' || 'contract' }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 env:
@@ -26,8 +32,11 @@ env:
   PYTHONUTF8: '1'
   PYTHONIOENCODING: utf-8
   NUGET_PACKAGES: ${{ github.workspace }}/.ci-cache/nuget
+  # 仅依赖ABI归档；不缓存产品、构建树、vcpkg_installed或分发包。
+  VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/.ci-cache/vcpkg-binary,readwrite
   GOTOOLCHAIN: local
   VCPKG_DISABLE_METRICS: '1'
+  CERTIFICATION: ${{ inputs.certification || 'contract' }}
   # 首次任务分支可用受控push入口验证，不要求先把workflow合入默认分支。
   FAILURE_CONTROL: ${{ inputs.failure_control || (github.ref == 'refs/heads/codex/f10-ci-negative-build' && 'build') || (github.ref == 'refs/heads/codex/f10-ci-negative-package' && 'package') || 'none' }}
 
@@ -40,6 +49,8 @@ jobs:
       tool: ${{ steps.route.outputs.tool }}
       version: ${{ steps.route.outputs.version }}
       tag: ${{ steps.route.outputs.tag }}
+      scope: ${{ steps.route.outputs.scope }}
+      full: ${{ steps.route.outputs.full }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -48,13 +59,32 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python scripts/tests/ci.Tests.py
-      - run: python scripts/tests/release-package.Tests.py
+      - name: 为同源只读版本解析准备本地 master 引用
+        shell: pwsh
+        run: |
+          git show-ref --verify --quiet refs/heads/master
+          if ($LASTEXITCODE -ne 0) {
+            git branch master refs/remotes/origin/master
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - run: python scripts/regression.py run --profile ci-contract --evidence .ci-contract
+      - run: python scripts/regression.py verify --evidence .ci-contract
       - id: route
         run: python scripts/ci.py route
+      - name: 保全所选范围与契约原件
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-contract-evidence
+          path: .ci-contract/
+          # 契约原件位于隐藏目录，上传时须显式包含。
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
 
   build:
     needs: contract
+    if: needs.contract.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -108,6 +138,22 @@ jobs:
           if ($IsWindows) { & "$root/bootstrap-vcpkg.bat" -disableMetrics } else { & "$root/bootstrap-vcpkg.sh" -disableMetrics }
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "VCPKG_ROOT=$root" >> $env:GITHUB_ENV
+      - name: 采集实际工具链与锁定输入的精确缓存身份
+        id: cache
+        run: |
+          New-Item -ItemType Directory -Force .ci-cache/nuget, .ci-cache/vcpkg-binary | Out-Null
+          python scripts/ci.py cache-plan --output "${{ runner.temp }}/cache-plan.json"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: 恢复精确环境的 NuGet 包（每次仍恢复和审计）
+        uses: actions/cache@v4
+        with:
+          path: .ci-cache/nuget
+          key: ${{ steps.cache.outputs.nugetKey }}
+      - name: 恢复精确环境的 vcpkg ABI 归档
+        uses: actions/cache@v4
+        with:
+          path: .ci-cache/vcpkg-binary
+          key: ${{ steps.cache.outputs.vcpkgKey }}
       - name: 故意失败负控制
         if: env.FAILURE_CONTROL == 'build'
         run: throw 'F10安全负控制：必需构建失败，后续聚合/消费/发布必须阻断'
@@ -128,12 +174,14 @@ jobs:
           path: |
             ${{ runner.temp }}/xutils-build/evidence/
             ${{ runner.temp }}/xutils-build/build.json
+            ${{ runner.temp }}/cache-plan.json
             xutils-dotnet/tests/**/TestResults/*.trx
           if-no-files-found: warn
           retention-days: 14
 
   packages:
     needs: [contract, build]
+    if: needs.contract.outputs.full == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -174,7 +222,8 @@ jobs:
           retention-days: 14
 
   consumer:
-    needs: packages
+    needs: [contract, packages]
+    if: needs.contract.outputs.full == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -211,10 +260,17 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
-      - name: 所有必需作业全部成功
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: 严格核对所选路由的全部预期状态
         env:
           RESULTS: ${{ toJSON(needs) }}
-        run: python -c "import json,os; r=json.loads(os.environ['RESULTS']); assert all(v['result']=='success' for v in r.values()), r"
+          SCOPE: ${{ needs.contract.outputs.scope }}
+        run: python scripts/ci.py gate --scope "$SCOPE"
 
   release:
     needs: [contract, required]
