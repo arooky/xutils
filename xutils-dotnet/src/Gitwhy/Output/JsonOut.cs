@@ -66,7 +66,7 @@ internal sealed class WhyResultJsonConverter : JsonConverter<WhyResult>
 internal static class JsonOut
 {
     internal const string ToolName = "gitwhy";
-    internal const string ToolVersion = "0.6.0";
+    internal const string ToolVersion = global::XUtils.Build.ToolVersion.Value;
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(GitwhyJsonContext.Default.Options)

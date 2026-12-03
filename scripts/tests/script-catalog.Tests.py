@@ -37,6 +37,7 @@ def main():
         "scripts/tests/encx-acceptance.py": ["encx-completion.ps1"],
         "scripts/tests/gitrecent-aot.py": ["gitrecent-boundary-helper.cs"],
         "scripts/tests/gitwhy-aot.py": ["gitwhy-boundary-helper.cs"],
+        "scripts/regression-checks.json": ["scripts/tests/dotnet-build.Tests.py", "dotnet-checkout", "dotnet-build", "--sdk-only"],
         "xutils-dotnet/tests/Newerx.Tests/console_failure_acceptance.py": ["console-render-probe.py"],
     }
     for tool in ("Diffline", "Gitrecent", "Gitwhy", "Newerx", "Timex"):

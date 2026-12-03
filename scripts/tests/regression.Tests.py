@@ -105,6 +105,95 @@ class RunnerContract(unittest.TestCase):
         path.write_text(json.dumps(report), encoding="utf-8")
         (self.out / "report.sha256").write_text(hashlib.sha256(path.read_bytes()).hexdigest(), encoding="ascii")
 
+    def dotnet_fixture(self):
+        source = RUNNER.parents[1]
+        registered = json.loads((source / "scripts/regression-checks.json").read_bytes())
+        checks = {item["id"]: item for item in registered["checks"]}
+        profiles = {item["id"]: item for item in registered["profiles"]}
+        for name in ("repository", "ci-contract"):
+            self.assertIn("dotnet-checkout", profiles[name]["checks"])
+            self.assertNotIn("dotnet-build", profiles[name]["checks"])
+        self.assertEqual(profiles["dotnet"]["checks"], ["dotnet-checkout", "dotnet-build"])
+        self.assertEqual(checks["dotnet-checkout"]["inputs"], {})
+        self.assertEqual(checks["dotnet-checkout"]["tools"], ["git"])
+        self.assertNotIn("--dotnet", checks["dotnet-checkout"]["argv"])
+        self.assertEqual(checks["dotnet-build"]["inputs"], {"dotnet": "executable", "dotnet-cache": "directory"})
+        self.assertIn("--sdk-only", checks["dotnet-build"]["argv"])
+        # 复制真实登记项和守护到合成仓库；日常集合只保留本次相关项，避免重跑其他栈。
+        local_profiles = [dict(profiles[name], checks=["dotnet-checkout"]) for name in ("repository", "ci-contract")]
+        local_profiles.append(profiles["dotnet"])
+        self.config.write_text(json.dumps(dict(schema=2, checks=[checks[name] for name in profiles["dotnet"]["checks"]],
+                                              profiles=local_profiles)), encoding="utf-8")
+        for relative in (".gitattributes", "global.json", "scripts/dotnet-sdk.json", "scripts/tests/dotnet-build.Tests.py",
+                         "xutils-dotnet/Directory.Build.props", "xutils-dotnet/Directory.Build.targets", "xutils-dotnet/nuget.config"):
+            target = self.root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source / relative, target)
+
+    def test_dotnet_catalog_and_light_profile_need_no_sdk(self):
+        self.dotnet_fixture()
+        plan = json.loads(self.invoke(0, "plan", "--profile", "dotnet").stdout)
+        self.assertEqual(plan["coverage"]["required"], ["dotnet-checkout", "dotnet-build"])
+        self.assertIn("{dotnet}", plan["checks"][1]["argv"])
+        self.assertIn("{dotnet-cache}", plan["checks"][1]["argv"])
+        self.assertFalse(self.out.exists())
+        self.invoke(0, "run", "--profile", "repository", "ci-contract", "--evidence", self.out)
+        report = json.loads((self.out / "report.json").read_bytes())
+        self.assertEqual(report["selected"], ["dotnet-checkout"])
+        self.assertEqual(report["coverage"]["status"], "complete")
+        self.assertEqual({row["id"]: row["status"] for row in report["checks"]},
+                         {"dotnet-checkout": "passed", "dotnet-build": "not-run"})
+        self.invoke(0, "verify", "--evidence", self.out)
+        self.out = self.root.parent / "诊断子集"
+        report = self.run_checks(1, "dotnet-checkout", extra=("--profile", "dotnet"))
+        self.assertEqual(report["coverage"]["omitted"], ["dotnet-build"])
+        self.assertEqual(report["coverage"]["status"], "incomplete")
+        self.invoke(1, "verify", "--evidence", self.out)
+
+    def test_dotnet_sdk_missing_inputs_and_bad_host_fail(self):
+        self.dotnet_fixture()
+        cache = self.root.parent / "SDK 缓存"
+        cache.mkdir()
+        for index, inputs in enumerate(((), ("--input", "dotnet=" + sys.executable),
+                                       ("--input", "dotnet-cache=" + str(cache)),
+                                       ("--input", "dotnet=" + str(cache), "--input", "dotnet-cache=" + str(cache)))):
+            self.out = self.root.parent / f"缺前提{index}"
+            report = self.run_checks(1, "dotnet-build", extra=inputs)
+            row = next(row for row in report["checks"] if row["id"] == "dotnet-build")
+            self.assertEqual((row["status"], row["exit_code"], row["files"]), ("missing", None, {}))
+            self.invoke(1, "verify", "--evidence", self.out)
+        self.out = self.root.parent / "错误 SDK host"
+        report = self.run_checks(1, "dotnet-build", extra=("--input", "dotnet=" + sys.executable,
+                                                          "--input", "dotnet-cache=" + str(cache)))
+        row = next(row for row in report["checks"] if row["id"] == "dotnet-build")
+        self.assertEqual((row["status"], row["exit_code"]), ("failed", 1))
+        self.assertIn("必须使用仓库固定 SDK", (self.out / "dotnet-build/stderr.bin").read_text(encoding="utf-8"))
+        self.assertEqual(list(cache.iterdir()), [], "失败后也要清理本次独占缓存")
+        self.invoke(1, "verify", "--evidence", self.out)
+
+    def test_dotnet_tool_precondition_and_explicit_sdk_mode(self):
+        self.dotnet_fixture()
+        data = json.loads(self.config.read_bytes())
+        data["checks"][0]["tools"].append("xutils-deliberately-absent-program")
+        self.config.write_text(json.dumps(data), encoding="utf-8")
+        report = self.run_checks(1, "dotnet-checkout")
+        row = next(row for row in report["checks"] if row["id"] == "dotnet-checkout")
+        self.assertEqual((row["status"], row["exit_code"]), ("missing", None))
+        data["checks"][0]["tools"].remove("xutils-deliberately-absent-program")
+        self.config.write_text(json.dumps(data), encoding="utf-8")
+        (self.root / ".gitattributes").write_text("* text=auto\n", encoding="utf-8")
+        self.out = self.root.parent / "检出契约损坏"
+        report = self.run_checks(1, "dotnet-checkout")
+        row = next(row for row in report["checks"] if row["id"] == "dotnet-checkout")
+        self.assertEqual((row["status"], row["exit_code"]), ("failed", 1))
+        self.invoke(1, "verify", "--evidence", self.out)
+        script = self.root / "scripts/tests/dotnet-build.Tests.py"
+        for arguments in (("--sdk-only",), ("--cache", str(self.root))):
+            child = subprocess.run([sys.executable, str(script), *arguments], capture_output=True, timeout=10,
+                                   env=dict(os.environ, PYTHONUTF8="1"))
+            self.assertEqual(child.returncode, 2, (child.stdout, child.stderr))
+            self.assertIn("SDK 守护不能退化", child.stderr.decode("utf-8"))
+
     def test_list_plan_read_only(self):
         self.assertGreater(len(json.loads(self.invoke(0, "list").stdout)), 1)
         plan = self.invoke(0, "plan", "--check", "timeout", "argument", "--evidence", self.out)

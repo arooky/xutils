@@ -1,4 +1,31 @@
 <Project>
+  <!-- 只由产品csproj显式启用；shared、测试和复制props的外部工程不生成。 -->
+  <PropertyGroup>
+    <_XutilsSemVerPattern>^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(\.(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$</_XutilsSemVerPattern>
+  </PropertyGroup>
+  <Target Name="ValidateXutilsToolVersion" BeforeTargets="CollectPackageReferences;PrepareForBuild" Condition="'$(XutilsGenerateToolVersion)' == 'true'">
+    <!-- SDK缺省Version=1.0.0不能掩盖产品漏写版本；项目本地只允许一个无条件字面量。 -->
+    <XmlPeek XmlInputPath="$(MSBuildProjectFullPath)" Query="/Project/PropertyGroup[not(@Condition)]/Version[not(@Condition)]/text()">
+      <Output TaskParameter="Result" ItemName="_XutilsProjectVersion" />
+    </XmlPeek>
+    <Error Code="XUTILS1101" Condition="'@(_XutilsProjectVersion->Count())' != '1'" Text="产品csproj必须且只能声明一个无条件Version字面量；SDK默认值不能作为产品版本。" />
+    <PropertyGroup>
+      <_XutilsProjectVersionValue>@(_XutilsProjectVersion)</_XutilsProjectVersionValue>
+    </PropertyGroup>
+    <Error Code="XUTILS1102" Condition="!$([System.Text.RegularExpressions.Regex]::IsMatch('$(_XutilsProjectVersionValue)', '$(_XutilsSemVerPattern)'))" Text="产品Version必须是有效SemVer字面量，不能使用属性表达式或省略段。" />
+    <Error Code="XUTILS1103" Condition="'$(Version)' != '$(_XutilsProjectVersionValue)'" Text="产品Version必须来自本项目csproj；不能用构建参数或导入文件覆盖版本。" />
+  </Target>
+  <Target Name="GenerateXutilsToolVersion" BeforeTargets="CoreCompile" DependsOnTargets="ValidateXutilsToolVersion" Condition="'$(XutilsGenerateToolVersion)' == 'true'">
+    <PropertyGroup>
+      <_XutilsToolVersionFile>$(IntermediateOutputPath)Xutils.ToolVersion.g.cs</_XutilsToolVersionFile>
+    </PropertyGroup>
+    <!-- 每次编译检查值，内容不变不改时间戳；Version变化必定更新并触发增量重编译。 -->
+    <WriteLinesToFile File="$(_XutilsToolVersionFile)" Lines="namespace XUtils.Build { internal static class ToolVersion { internal const string Value = &quot;$(Version)&quot;%3B } }" Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
+    <ItemGroup>
+      <Compile Include="$(_XutilsToolVersionFile)" />
+      <FileWrites Include="$(_XutilsToolVersionFile)" />
+    </ItemGroup>
+  </Target>
   <!-- 不把SDK/审计降级参数留到发布才发现；restore与build均检查。 -->
   <Target Name="ValidateXutilsToolchainPolicy" BeforeTargets="CollectPackageReferences;PrepareForBuild">
     <Error Code="XUTILS1001" Condition="'$(RuntimeFrameworkVersion)' != '$(XutilsRuntimeVersion)'" Text="runtime必须遵循Directory.Build.props；请先更新并验收工具链策略，不能临时降版。" />

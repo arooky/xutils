@@ -50,7 +50,7 @@ public sealed partial class PathxJsonContext : JsonSerializerContext;
 public static class JsonOut
 {
     public const string ToolName = "pathx";
-    public const string ToolVersion = "0.8.3";
+    public const string ToolVersion = global::XUtils.Build.ToolVersion.Value;
 
     /// <summary>基于源生成上下文的序列化选项；仅追加宽松转义器（中文等非 ASCII 字符不转义）。</summary>
     private static readonly JsonSerializerOptions Options = new(PathxJsonContext.Default.Options)

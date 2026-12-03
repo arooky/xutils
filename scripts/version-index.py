@@ -86,6 +86,10 @@ def audit(repo, ref, pwsh, scope='full'):
             'scope': scope, 'certificationScope': 'source-consistency-only' if scope == 'source' else 'repository-version-index',
             'checks': {'sourceConsistency': True, 'localTagsAndMaster': scope == 'full', 'deliveryBaseline': scope == 'full'},
             'fullIndexCertified': scope == 'full' and not issues, 'productDeliveryCertified': False,
+            'buildConstantSources': [{'tool': row['tool'], 'source': source['path'], 'derivedFrom': source.get('derivedFrom'),
+                                      'generator': source.get('generator'), 'verified': source.get('verified')}
+                                     for row in rows for source in row.get('versionSources', [])
+                                     if source.get('derivation') == 'build-constant'],
             'issues': issues, 'ok': not issues,
             'limitations': (['仅校验当前30工具源码/设计/README/备用声明；未认证标签、master交付关系或交付表',
                              '工具中的observedFullIndexIssues仅为Inspect观察值，不构成本范围认证'] if scope == 'source' else []) +

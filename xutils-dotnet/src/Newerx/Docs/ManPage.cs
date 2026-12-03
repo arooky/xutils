@@ -1,8 +1,8 @@
 namespace Newerx;
 internal static class ManPage
 {
- internal const string Text="""
-.TH NEWERX 1 "2026-11-24" "newerx 0.5.0" "用户手册"
+ internal const string Text=$"""
+.TH NEWERX 1 "2026-11-24" "newerx {JsonOut.ToolVersion}" "用户手册"
 .mso zh.tmac
 .SH 名称
 newerx \- 比较两个路径谁更新

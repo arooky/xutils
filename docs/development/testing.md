@@ -6,6 +6,7 @@
 python scripts/regression.py list
 python scripts/regression.py list --profiles
 python scripts/regression.py plan --profile cpp
+python scripts/regression.py plan --profile dotnet
 python scripts/regression.py run --profile repository --evidence .ci-local/repository-01
 python scripts/regression.py verify --evidence .ci-local/regression-01
 ```
@@ -18,10 +19,11 @@ python scripts/regression.py verify --evidence .ci-local/regression-01
 
 | 集合 | 明确适用的改动 | 必需范围与额外责任 |
 |---|---|---|
-| repository | 仓库索引、回归登记/入口、工作流与基础脚本 | 版本、镜像、清单、旧/v2 协议、安装事务、.NET 准备、Go 解析、runner 与 C++ 驱动自检。只证明脚本契约；纯文档可按内容选 ID 并人工核对链接/条款 |
+| repository | 仓库索引、回归登记/入口、工作流与基础脚本 | 版本、镜像、清单、旧/v2 协议、安装事务、.NET 准备及 Git 检出、Go 解析、runner 与 C++ 驱动自检；不执行真实 SDK 构建。只证明脚本契约；纯文档可按内容选 ID 并人工核对链接/条款 |
+| dotnet | .NET 产品源码检出属性、公共构建输入、版本生成或工具链策略 | 真实 Git 检出与合成工程的 SDK 生成/增量/配置拒绝；显式提供固定 SDK host 和已存在的任务缓存目录，两平台各跑。不等于完整 solution、产品 AOT、smoke 或发布认证 |
 | go | Go 源码、依赖、测试或质量门禁 | Go 解析与本平台原生 test/vet/race/漏洞扫描；两平台各跑。受影响产品的优化实物、smoke、终端、补全和分发另按产品契约验收 |
 | cpp | C++ 源码、依赖、测试、构建或质量驱动 | 驱动自检、普通 Debug/Release 完整 CTest；Release 的原 Hashx 预算与七工具严格 smoke；Linux 另含 ASan+UBSan 和吞错父进程负控制。Windows sanitizer 不计作已覆盖 |
-| ci-contract | 日常 CI 执行器、工作流路由、缓存隔离和脚本契约 | 当前30工具源码版本一致性、版本真实负例、F10 回归、安装安全事务、脚本清单、runner/C++ 驱动及 Go 解析器自检；不执行全模块/全 C++ 产品。完整候选与正式发布另按 F10 路由，云端尚未接入 Go race/govulncheck 或 Linux sanitizer |
+| ci-contract | 日常 CI 执行器、工作流路由、缓存隔离和脚本契约 | 当前30工具源码版本一致性、版本真实负例、.NET Git 检出、F10 回归、安装安全事务、脚本清单、runner/C++ 驱动及 Go 解析器自检；不需要 .NET SDK，不执行全模块/全 C++ 产品。完整候选与正式发布另按 F10 路由，云端尚未接入 Go race/govulncheck 或 Linux sanitizer，F10 云端活动继续停止 |
 
 共享组件按实际调用者扩展验收：Go `cliio` 改动除全模块门禁，还检查实际引用产品的失败/取消/退出映射；C++ 构建/依赖影响七工具，按本集合全量构建，产品专项仍按各自设计；.NET 标准流/响应文件改动须完整 solution、适用 AOT 与所有实际调用方专项，本次没有将这些外部实物门禁登记为一个完整集合。发布仍按规范 §11.2 核对来源、许可、安装/升级/回退；任何集合通过都不自动完成发布。
 
@@ -34,6 +36,8 @@ python scripts/regression.py verify --evidence .ci-local/regression-01
 | release-package | 修改离线包、安装或回滚事务 | 自建归档和安装目录中的安全回归 |
 | release-setup | 修改离线 setup 或唯一 current 选择 | 合成可信索引、历史/前版误选、真实管理子进程及失败保全；不代替30工具实物消费 |
 | dotnet-preparation | 修改 SDK、审计或缓存准备策略 | 模拟 SDK、临时缓存与子进程。Windows 普通用户需要可创建测试目录链接的环境 |
+| dotnet-checkout | 修改 Git 属性、.NET 行尾输入或日常契约集合 | 真实 core.autocrlf=false/true 检出，逐字节保护源码 LF、CRLF/二进制和坏编码夹具；仅需 Git，不调用 SDK |
+| dotnet-build | 修改 .NET 公共构建输入、版本生成或固定工具链策略 | 显式固定 SDK 的真实生成、增量和无效配置；验证实际 SDK/runtime，保持审计 true/all/low。缺 host/缓存记 missing 并非零，SDK/配置/断言失败记 failed 并传播；不自动准备 SDK |
 | go-parser | 修改 Go 测试事件或漏洞分级 | 合成事件与失败传播的解析检查 |
 | go-native | 修改 Go 源码、依赖或测试 | 选定原生平台上的完整质量门禁，需要显式输入及官方依赖/漏洞服务 |
 | runner-contract、cpp-contract | 修改统一入口/策略或 C++ 驱动 | 使用真实子进程及 CTest 合成仓库的契约检查，C++ 自检需要 CMake/CTest |
@@ -60,9 +64,10 @@ schema 3 另保存原字节 `catalog.json` 及 hash、显式选择、profile、�
 
 ## 实物与原生验收
 
-以下命令中的尖括号是必须替换的本次路径。显式传入实物、工具链和新证据位置，按对应产品设计核对来源、配置、版本、SHA256、跳过项和双平台结果。上面的八项持续集合只证明仓库状态和脚本契约。
+以下命令中的尖括号是必须替换的本次路径。显式传入实物、工具链和新证据位置，按对应产品设计核对来源、配置、版本、SHA256、跳过项和双平台结果。仓库和脚本检查不代替对应产品的完整验收。
 
 - **.NET 全栈和发布**。先运行 `python scripts/dotnet-toolchain.py --work <任务缓存> prepare`，再运行 `python scripts/dotnet-toolchain.py --work <任务缓存> run -- test xutils-dotnet/XUtils.slnx -c Release`。单工具另用同一入口执行 `run -- publish <项目.csproj> -c Release -r <本机RID> -p:PublishAot=true -o <产物目录>`。需要目标平台编译器、固定 SDK/runtime、官方依赖恢复与审计。[.NET 准备与恢复](dotnet-toolchain.md)
+- **.NET 构建输入专项**。复用可用的固定 SDK，缺 SDK 时显式执行上述 prepare；预先创建本任务独占缓存父目录，再运行 `python scripts/regression.py run --profile dotnet --input dotnet=<固定SDK-host> --input dotnet-cache=<任务缓存目录> --evidence <新证据目录>`，随后 `verify --evidence <同目录>`。每次只在缓存父目录下创建并清理独占缓存；原始构建日志归档在证据目录。单独 `--check dotnet-checkout` 仅验证检出；该 ID 的通过不能代替 dotnet 集合。原脚本 `--dotnet <host>` 追加模式继续可用，`--sdk-only` 缺 host 必须拒绝。
 - **Go 全模块**。选用与策略匹配的原生 Go、govulncheck、C 编译器，准备任务专属缓存目录，然后运行 `python scripts/regression.py run --check go-native --input go=<Go路径> --input govulncheck=<扫描器路径> --input cc=<编译器路径> --input cache=<任务缓存目录> --evidence <新目录>`。内层脚本执行全模块 test/vet、适用 race 与三组漏洞扫描；另行执行真实负控制时，向 `python scripts/tests/go-quality.Tests.py` 同时传入 `--go`、`--govulncheck`、`--cc`、`--cache`、`--output` 五个路径。[Go 原生门禁与覆盖边界](go-quality.md)
 - **C++ 全栈**。按 [C++ 准备说明](cpp-quality.md)进入本机编译器环境，设置本子进程 `VCPKG_ROOT` 和私有缓存。预先建立独占构建根与依赖目录，执行 `python scripts/regression.py run --profile cpp --input cpp-build=<构建根> --input cpp-deps=<依赖目录> --input bash=<本平台Bash可执行文件> --evidence <新证据目录>`。各配置自动使用不同子目录；不跨平台或编译器复用构建树。Windows Bash 可来自 Git for Windows，Linux 使用原生 Bash。每项保存质量子报告、完整 CTest 和原件 hash，Release 追加七工具 smoke，Linux 追加完整检测构建。[仓库 preset](../../xutils-cpp/CMakePresets.json)
 - **发布产物 smoke**。对本平台完整产物目录及本次夹具运行 `pwsh scripts/smoke.ps1 -Tool all -BinariesRoot <产物根> -FixturesRoot <夹具目录> -Generate -Json`。归档固定写出的 smoke 报告并逐项检查 FAIL/SKIP。仅修改 smoke 结构时，兼容性差分另跑 `python scripts/tests/smoke-contract.Tests.py --run <新目录>`，需要 Git 历史、PowerShell 7 与 .NET 10 SDK。[smoke 参数与产物布局](../../scripts/README.md)

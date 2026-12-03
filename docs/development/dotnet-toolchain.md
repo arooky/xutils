@@ -2,6 +2,10 @@
 
 本入口解决开发机默认 SDK 不一致、旧 AOT 编译器被漏洞审计阻断，以及私有缓存损坏后的重复排障。固定使用 **SDK 10.0.115、runtime/AOT 10.0.15**，不随下载当天的 latest 改变。默认 SDK 10.0.402 曾带入被审计阻断的 10.0.13 编译器；SDK 的版本号与 runtime 的版本号不能互相推算。
 
+产品 `xutils-dotnet/src/**/*.cs` 由仓库属性固定 LF 检出，避免 C# 原始字符串随 `core.autocrlf` 改变。该保证适用于遵循仓库属性的正常 Git 检出；手工改写构建输入不在此保证内。原始字符串中的嵌入换行为 LF，`Console.WriteLine` 等显式宿主行终止仍遵循原实现；man/completion 的既有 LF-only 契约保持。测试、原始字节夹具及历史候选不做归一化或改标。
+
+12 个产品 csproj 通过 `XutilsGenerateToolVersion=true` 启用构建期常量，项目本地唯一的无条件 `Version` 字面量为唯一产品版本源。公共 targets 在编译前写入 `obj/.../Xutils.ToolVersion.g.cs`，`JsonOut.ToolVersion` 引用其中的 const，版本输出、JSON 与 man 继续使用原有载体；没有运行时反射或文档解析。版本未变不触碰生成文件，修改项目 Version 会触发增量重编译。缺失、重复、非法 SemVer、属性表达式及参数覆盖版本均失败；SDK 默认 `1.0.0` 不替代产品声明。shared、测试、helper 和仅复制 props 的外部工程不启用该策略。
+
 ## 三个配置各管什么
 
 | 配置 | 职责 |
@@ -57,6 +61,19 @@ python scripts/dotnet-toolchain.py --work .ci-local/my-task-dotnet run -- restor
 ```
 
 修复不是自动重试到成功。`quarantine/` 保留被替换对象，`logs/` 记录原因与去向；中断的解包目录也保留。只有重新恢复和真实验收通过才能收尾。
+
+## 构建输入的持续回归
+
+`dotnet-checkout` 已进入 repository/ci-contract，使用真实 Git 检出验证产品源码 LF 与字节夹具，不需要 SDK、不下载、不构建产品。修改行尾属性、公共构建输入、版本生成或固定工具链策略时，在 Windows/Linux 分别运行独立 dotnet 集合；先复用可用固定 SDK，缺 SDK 时显式 prepare。该集合仅用合成工程验证生成、增量与非法配置，不替代完整 solution 和受影响产品 AOT/smoke。
+
+```powershell
+python scripts/regression.py run --check dotnet-checkout --evidence .ci-local/my-task-checkout
+New-Item -ItemType Directory -Path .ci-local/my-task-build-cache
+python scripts/regression.py run --profile dotnet --input dotnet=.ci-local/my-task-dotnet/sdk/dotnet.exe --input dotnet-cache=.ci-local/my-task-build-cache --evidence .ci-local/my-task-build-guards
+python scripts/regression.py verify --evidence .ci-local/my-task-build-guards
+```
+
+Linux 改用 `python3`、`mkdir -p` 和固定 SDK 的 `sdk/dotnet` 路径。`dotnet`/`dotnet-cache` 都是显式必需输入；缺前提记 missing 并退出非零，SDK 错误或断言失败记 failed，原构建双流/退出码仍保留。守护创建独占临时 NuGet/CLI HOME/缓存并清理，设置只影响子进程；实际 SDK/runtime 必须匹配本仓库固定值，审计保持 true/all/low。`scripts/tests/dotnet-build.Tests.py --dotnet <host>` 仍兼容原追加模式；`--sdk-only` 没有 `--dotnet` 会直接拒绝，不能只跑检出便称 SDK 通过。
 
 ## 升级与清理
 

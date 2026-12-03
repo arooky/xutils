@@ -29,13 +29,14 @@ python scripts/tests/script-catalog.Tests.py
 
 ## .NET 工具链入口
 
-人工入口和故障恢复见[开发说明](../docs/development/dotnet-toolchain.md)，尚未接入停止中的 F10。以下文件也是本清单的一部分：
+人工入口和故障恢复见[开发说明](../docs/development/dotnet-toolchain.md)。轻量 `dotnet-checkout` 已登记到 repository/ci-contract；真实 SDK 版本生成守护属于独立 dotnet 集合，要求显式固定 host 和已存在的任务缓存输入，不自动下载 SDK、不替代产品矩阵。这里只改变本地登记，F10 云端继续停止。以下文件也是本清单的一部分：
 
 | 路径 | 用途 | 依赖与副作用 |
 |---|---|---|
 | `dotnet-toolchain.py` | 固定 SDK 准备、完整性检查、隔离执行与精确缓存恢复 | Python 3.12+；官方 HTTPS、任务私有目录与仓库外 TEMP，不改全局安装 |
 | `dotnet-sdk.json` | 两平台 SDK 官方 URL/SHA512 与版本 | 数据清单；和 global.json/runtime 保持一致 |
 | `tests/dotnet-toolchain.Tests.py` | 目录身份、锁、归档安全、复用/恢复与退出传播合成回归 | Python 标准库；自建临时目录，不代替真实 AOT 验收 |
+| `tests/dotnet-build.Tests.py` | .NET 行尾及版本生成回归，保护字节夹具、增量更新与配置拒绝 | 默认仅 Python/Git；`--sdk-only --dotnet <host> --cache <任务目录>` 运行真实 SDK 守护并隔离缓存，缺 host 拒绝；原 `--dotnet` 追加模式兼容，不代替产品矩阵 |
 
 ## 根目录脚本
 
@@ -46,7 +47,7 @@ python scripts/tests/script-catalog.Tests.py
 | `cpp-quality.py` | Windows/Linux 本地 C++ 质量入口 | 私有构建、完整 CTest、普通 Release 资源预算和 Linux 插桩；可追加严格 smoke，生成来源与原件清单；见 [开发说明](../docs/development/cpp-quality.md) |
 | `tests/cpp-quality.Tests.py` | C++ 质量入口参数、缺项和失败传播回归 | 显式传入本次 Linux 检测夹具可验证父进程吞错后的门禁失败 |
 | `regression.py` | 按 ID 或集合预览、执行、复查本地回归 | 保存策略快照，重算本平台应验集合并核验缺项、子报告及原件 |
-| `regression-checks.json` | 本地检查及 repository/go/cpp/ci-contract 集合登记 | 记录平台、前提、用途、触发建议、argv、超时、结果契约及覆盖边界 |
+| `regression-checks.json` | 本地检查及 repository/dotnet/go/cpp/ci-contract 集合登记 | 记录平台、前提、用途、触发建议、argv、超时、结果契约及覆盖边界 |
 | `tests/regression.Tests.py` | 统一入口契约 | 普通用户使用临时 Git 仓库和真实子进程验证失败传播、清理与原件 |
 | `go-quality.py` | Go 双平台原生本地 test/vet/race 与漏洞门禁 | 人工调用；固定工具路径、官方依赖/漏洞服务、私有缓存/证据，生成夹具；不调用 CI |
 | `go-quality.json` | Go/扫描器版本、数据库、官方包 hash 与 race 适用范围 | go-quality.py 读取的策略数据；版本变化需复验 |

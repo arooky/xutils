@@ -168,8 +168,51 @@ function Get-Inspection {
             $sources.Add(@{ path = $effectiveSource; role = 'project'; version = $effectiveVersion })
             $jsonPath = ($effectiveSource -replace '/[^/]+\.csproj$', '/Output/JsonOut.cs')
             if ($files -ccontains $jsonPath) {
-                $jsonMatch = [regex]::Match((Read-Blob $commit $jsonPath), '\bToolVersion\s*=\s*"([^"]+)"')
-                $sources.Add(@{ path = $jsonPath; role = 'json'; version = $(if ($jsonMatch.Success) { $jsonMatch.Groups[1].Value } else { $null }) })
+                $jsonText = Read-Blob $commit $jsonPath
+                $jsonMatch = [regex]::Match($jsonText, '\bToolVersion\s*=\s*"([^"]+)"')
+                $generatedMatch = [regex]::IsMatch($jsonText, '\bToolVersion\s*=\s*global::XUtils\.Build\.ToolVersion\.Value\s*;')
+                $generateEnabled = $sourceText -match '<XutilsGenerateToolVersion>\s*true\s*</XutilsGenerateToolVersion>'
+                if ($generatedMatch -or $generateEnabled) {
+                    # 只认证已知的项目Version -> 生成源 -> const引用关系；不执行任意MSBuild。
+                    $generatorPath = 'xutils-dotnet/Directory.Build.targets'
+                    $relation = $false
+                    if ($generateEnabled -and $generatedMatch -and $files -ccontains $generatorPath) {
+                        try {
+                            [xml]$projectXml = $sourceText
+                            $versionNodes = @($projectXml.SelectNodes('/Project/PropertyGroup[not(@Condition)]/Version[not(@Condition)]'))
+                            [xml]$generatorXml = Read-Blob $commit $generatorPath
+                            $generate = $generatorXml.SelectSingleNode('/Project/Target[@Name="GenerateXutilsToolVersion"]')
+                            $validate = $generatorXml.SelectSingleNode('/Project/Target[@Name="ValidateXutilsToolVersion"]')
+                            $writer = $generate.SelectSingleNode('WriteLinesToFile')
+                            $compiler = $generate.SelectSingleNode('ItemGroup/Compile')
+                            $file = $generate.SelectSingleNode('PropertyGroup/_XutilsToolVersionFile')
+                            $peek = $validate.SelectSingleNode('XmlPeek')
+                            $pattern = $generatorXml.SelectSingleNode('/Project/PropertyGroup/_XutilsSemVerPattern').InnerText
+                            $condition = "'`$(XutilsGenerateToolVersion)' == 'true'"
+                            $relation = $versionNodes.Count -eq 1 -and $versionNodes[0].InnerText -ceq $effectiveVersion -and
+                                [regex]::IsMatch($effectiveVersion, $pattern) -and
+                                $generate.GetAttribute('Condition') -ceq $condition -and $validate.GetAttribute('Condition') -ceq $condition -and
+                                'CoreCompile' -in ($generate.GetAttribute('BeforeTargets') -split ';') -and
+                                'ValidateXutilsToolVersion' -in ($generate.GetAttribute('DependsOnTargets') -split ';') -and
+                                $file.InnerText -ceq '$(IntermediateOutputPath)Xutils.ToolVersion.g.cs' -and
+                                $writer.GetAttribute('File') -ceq '$(_XutilsToolVersionFile)' -and
+                                $writer.GetAttribute('Lines') -ceq 'namespace XUtils.Build { internal static class ToolVersion { internal const string Value = "$(Version)"%3B } }' -and
+                                $compiler.GetAttribute('Include') -ceq '$(_XutilsToolVersionFile)' -and
+                                $peek.GetAttribute('XmlInputPath') -ceq '$(MSBuildProjectFullPath)' -and
+                                $peek.GetAttribute('Query') -ceq '/Project/PropertyGroup[not(@Condition)]/Version[not(@Condition)]/text()' -and
+                                @($validate.SelectNodes('Error') | Where-Object { $_.GetAttribute('Code') -in @('XUTILS1101','XUTILS1102','XUTILS1103') }).Count -eq 3
+                        } catch { $relation = $false }
+                    }
+                    if (-not $relation) { $issues.Add('未核实 .NET 构建期版本常量的实际生成关系') }
+                    $sources.Add(@{ path = $jsonPath; role = 'json'; version = $(if ($relation) { $effectiveVersion } else { $null }); derivation = 'build-constant'; derivedFrom = $effectiveSource; generator = $generatorPath; verified = $relation })
+                    if ($jsonMatch.Success) {
+                        $sources.Add(@{ path = $jsonPath; role = 'json-literal'; version = $jsonMatch.Groups[1].Value })
+                        $issues.Add('已启用生成版本但 JSON 仍包含独立版本字面量')
+                    }
+                } else {
+                    # 历史提交继续读取旧常量，保留真实漂移与不可解析负例。
+                    $sources.Add(@{ path = $jsonPath; role = 'json'; version = $(if ($jsonMatch.Success) { $jsonMatch.Groups[1].Value } else { $null }) })
+                }
             }
         } elseif ($files -ccontains $goPath) {
             $stack = 'go'; $effectiveSource = $goPath

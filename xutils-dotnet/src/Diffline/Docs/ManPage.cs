@@ -1,8 +1,8 @@
 namespace Diffline;
 internal static class ManPage
 {
- internal const string Text="""
-.TH DIFFLINE 1 "2026-11-24" "diffline 0.6.0" "xutils"
+ internal const string Text=$"""
+.TH DIFFLINE 1 "2026-11-24" "diffline {JsonOut.ToolVersion}" "xutils"
 .mso zh.tmac
 .SH NAME
 diffline \- 比较两个文本的行级变化
@@ -54,7 +54,7 @@ diffline \- 比较两个文本的行级变化
 查看用法和真实示例。
 .TP
 .B \-V, \-\-version
-输出diffline 0.6.0。
+输出diffline {JsonOut.ToolVersion}。
 .SH INPUT
 UTF8严格解码，剥离唯一前导BOM。非法字节返回3，不替换成U+FFFD。
 LF、CRLF、CR分行；末尾换行不凭空增加一行。

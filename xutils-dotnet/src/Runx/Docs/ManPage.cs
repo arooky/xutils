@@ -2,8 +2,8 @@ namespace Runx;
 
 internal static class ManPage
 {
-    internal static string Text => """
-        .TH RUNX 1 "2026-11-30" "runx 0.7.1" "用户命令"
+    internal static string Text => $"""
+        .TH RUNX 1 "2026-11-30" "runx {JsonOut.ToolVersion}" "用户命令"
         .mso zh.tmac
         .ad l
         .SH 名称

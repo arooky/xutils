@@ -62,8 +62,8 @@ class InspectTests(unittest.TestCase):
         self.git('add', '.')
         self.git('commit', '-m', 'test: F09夹具')
 
-    def inspect(self):
-        r = subprocess.run([os.environ.get('F09_PWSH', 'pwsh'), '-NoProfile', '-File', str(ROOT / 'scripts/agent-workflow.ps1'), '-RepoRoot', str(self.repo), '-Ref', 'HEAD'], capture_output=True, timeout=60)
+    def inspect(self, ref='HEAD'):
+        r = subprocess.run([os.environ.get('F09_PWSH', 'pwsh'), '-NoProfile', '-File', str(ROOT / 'scripts/agent-workflow.ps1'), '-RepoRoot', str(self.repo), '-Ref', ref], capture_output=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stderr.decode('utf-8', errors='replace'))
         return {r['tool']: r for r in json.loads(r.stdout.decode('utf-8-sig'))['tools']}
 
@@ -138,6 +138,66 @@ class InspectTests(unittest.TestCase):
         rows = self.inspect()
         self.assertTrue(any('版本来源不一致' in s for s in rows['timex']['issues']))
         self.assertIn('无法确定构建版本', rows['hashx']['issues'])
+
+    def generated_dotnet(self):
+        self.write('xutils-dotnet/src/Timex/Timex.csproj', '<Project><PropertyGroup><Version>0.6.0</Version><XutilsGenerateToolVersion>true</XutilsGenerateToolVersion></PropertyGroup></Project>')
+        self.write('xutils-dotnet/src/Timex/Output/JsonOut.cs', 'const string ToolVersion = global::XUtils.Build.ToolVersion.Value;')
+        self.write('xutils-dotnet/Directory.Build.targets', (ROOT / 'xutils-dotnet/Directory.Build.targets').read_text(encoding='utf-8'))
+
+    def test_generated_version_and_historical_literal_are_both_understood(self):
+        historical = self.git('rev-parse', 'HEAD')
+        self.generated_dotnet()
+        self.commit()
+        row = self.inspect()['timex']
+        self.assertFalse(row['issues'], row['issues'])
+        source = next(source for source in row['versionSources'] if source['role'] == 'json')
+        self.assertEqual(source['version'], '0.6.0')
+        self.assertEqual(source['derivation'], 'build-constant')
+        self.assertTrue(source['verified'])
+        old = self.inspect(historical)['timex']
+        self.assertFalse(old['issues'], old['issues'])
+        self.assertTrue(all('derivation' not in source for source in old['versionSources']))
+        self.complete_baseline()
+        for scope in ('source', 'full'):
+            report = self.scoped_audit(scope)
+            self.assertTrue(report['ok'], report['issues'])
+            self.assertEqual(len(report['buildConstantSources']), 1)
+            self.assertTrue(report['buildConstantSources'][0]['verified'])
+
+    def test_generated_version_requires_opt_in_and_generator(self):
+        self.generated_dotnet()
+        (self.repo / 'xutils-dotnet/Directory.Build.targets').unlink()
+        self.commit()
+        self.assertTrue(any('实际生成关系' in issue for issue in self.inspect()['timex']['sourceIssues']))
+        self.generated_dotnet()
+        path = self.repo / 'xutils-dotnet/src/Timex/Timex.csproj'
+        path.write_text(path.read_text().replace('<XutilsGenerateToolVersion>true</XutilsGenerateToolVersion>', ''), encoding='utf-8')
+        self.commit()
+        self.assertTrue(any('实际生成关系' in issue for issue in self.inspect()['timex']['sourceIssues']))
+
+    def test_generated_version_rejects_wrong_template_and_missing_compile_link(self):
+        self.generated_dotnet()
+        path = self.repo / 'xutils-dotnet/Directory.Build.targets'
+        original = path.read_text(encoding='utf-8')
+        for replacement in (original.replace('&quot;$(Version)&quot;', '&quot;0.5.0&quot;'),
+                            original.replace('<Compile Include="$(_XutilsToolVersionFile)" />', '')):
+            path.write_text(replacement, encoding='utf-8')
+            self.commit()
+            self.assertTrue(any('实际生成关系' in issue for issue in self.inspect()['timex']['sourceIssues']))
+
+    def test_generated_version_rejects_duplicate_project_version_and_old_literal(self):
+        self.generated_dotnet()
+        path = self.repo / 'xutils-dotnet/src/Timex/Timex.csproj'
+        original = path.read_text(encoding='utf-8')
+        path.write_text(original.replace('</Version>', '</Version><Version>0.5.0</Version>', 1), encoding='utf-8')
+        self.commit()
+        self.assertTrue(any('实际生成关系' in issue for issue in self.inspect()['timex']['sourceIssues']))
+        path.write_text(original, encoding='utf-8')
+        self.write('xutils-dotnet/src/Timex/Output/JsonOut.cs', 'const string ToolVersion = "0.5.0";')
+        self.commit()
+        issues = self.inspect()['timex']['sourceIssues']
+        self.assertTrue(any('独立版本字面量' in issue for issue in issues))
+        self.assertTrue(any('版本来源不一致' in issue for issue in issues))
 
     def complete_baseline(self):
         self.write('docs/workflow/baseline.md', vi.render_baseline(list(self.inspect().values())))

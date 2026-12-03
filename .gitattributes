@@ -7,3 +7,6 @@
 /xutils-dotnet/Directory.Build.props text eol=lf
 /xutils-dotnet/Directory.Build.targets text eol=lf
 /xutils-dotnet/nuget.config text eol=lf
+# C# 原始字符串保留源码行尾；产品构建输入固定 LF，与 core.autocrlf 无关。
+# 仅约束产品源码正常检出，不触碰 tests/、字节夹具或原始数据。
+/xutils-dotnet/src/**/*.cs text eol=lf

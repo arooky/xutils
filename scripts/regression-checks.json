@@ -160,6 +160,54 @@
       "result": null
     },
     {
+      "id": "dotnet-checkout",
+      "group": "合成回归",
+      "purpose": ".NET 产品源码 LF 检出与字节夹具保护退化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Git 与可写临时目录；不需要 SDK，不联网、不构建产品",
+      "tools": [
+        "git"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/dotnet-build.Tests.py"
+      ],
+      "timeout_seconds": 90,
+      "trigger": "修改 Git 属性、.NET 构建输入或日常契约集合",
+      "result": null
+    },
+    {
+      "id": "dotnet-build",
+      "group": "原生门禁",
+      "purpose": "固定 SDK 真实版本生成、增量构建与无效配置拒绝退化",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "显式本平台固定 SDK host、任务私有缓存父目录与官方 NuGet/审计源；不自动下载 SDK",
+      "tools": [],
+      "inputs": {
+        "dotnet": "executable",
+        "dotnet-cache": "directory"
+      },
+      "argv": [
+        "{python}",
+        "scripts/tests/dotnet-build.Tests.py",
+        "--sdk-only",
+        "--dotnet",
+        "{dotnet}",
+        "--cache",
+        "{dotnet-cache}"
+      ],
+      "timeout_seconds": 900,
+      "trigger": "修改 .NET 公共构建输入、版本生成、SDK/runtime 策略或该守护",
+      "result": null
+    },
+    {
       "id": "go-parser",
       "group": "合成回归",
       "purpose": "Go 测试事件、漏洞分级与退出码误判",
@@ -483,6 +531,7 @@
         "release-package",
         "release-setup",
         "dotnet-preparation",
+        "dotnet-checkout",
         "go-parser",
         "runner-contract",
         "cpp-contract",
@@ -492,6 +541,19 @@
       "limitations": [
         "只认证上述仓库和脚本契约；不代替产品构建、原生漏洞扫描或发布验收。",
         "纯文档变动可按具体内容选择单项，仍需人工核对链接、规范条款及规则镜像。"
+      ]
+    },
+    {
+      "id": "dotnet",
+      "purpose": ".NET 构建输入守护的本平台真实检出与 SDK 回归",
+      "trigger": "修改 .NET 行尾属性、版本生成或工具链策略，两个平台分别运行",
+      "checks": [
+        "dotnet-checkout",
+        "dotnet-build"
+      ],
+      "limitations": [
+        "只验证合成工程中的构建输入与版本生成；需要显式固定 SDK 和任务私有缓存，不负责下载。",
+        "不代替完整 solution、受影响产品 Native AOT、smoke、终端或分发验收；Windows/Linux 必须各自实跑。"
       ]
     },
     {
@@ -530,6 +592,7 @@
         "version-source",
         "version-contract",
         "script-catalog",
+        "dotnet-checkout",
         "ci-contract",
         "release-package",
         "release-setup",

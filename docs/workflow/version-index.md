@@ -20,6 +20,8 @@ python scripts/installed-status.py --inventory <唯一目录>/repository.json --
 
 默认 `--scope full` 保持上述完整索引语义。日常 CI 显式使用 `--scope source`：仍实读当前提交的全部 30 工具，检查有效构建版本、CMake 版本宏注入、JSON/备用声明、设计与 README 一致性，任何源码问题返回 1；候选尚无产品 tag 不使该范围失败。两种范围共用 Inspect 的同一解析模型；Inspect 在标签检查前保存结构化 `sourceIssues`，source 不按错误文本筛选，也不复制另一套版本解析。
 
+.NET 当前 12 工具以各项目 `Version` 为单源，Inspect 静态核实 csproj 显式启用、已知 targets 生成和 `JsonOut.ToolVersion` 的 const 引用关系；报告中的 `derivation=build-constant`、`derivedFrom`、`generator` 与 `verified` 说明派生来源，`version-index.py` 在 `buildConstantSources` 汇总。缺生成器/编译关联、错误模板、重复项目版本或遗留独立字面量仍报问题。历史提交继续按旧 JSON 常量格式解析，原漂移负例不放宽；静态核对不等于执行任意 MSBuild 或证明原生产品验收。
+
 source 报告显式写 `scope=source`、`certificationScope=source-consistency-only`、`fullIndexCertified=false`、`productDeliveryCertified=false`，`checks.localTagsAndMaster` / `deliveryBaseline` 为 false；checks 表示参与本次结论的范围，`observedFullIndexIssues` 只是 Inspect 观察，不构成该范围认证。源码范围不允许 `--render-baseline`。CI 的私有 checkout 仅在缺少本地 master 引用时，从已 fetch 的真实 `origin/master` 建立本地引用供同源 Inspect 使用；[checkout v4 官方说明](https://github.com/actions/checkout/tree/v4)明确 `fetch-depth: 0` 恢复所有分支与标签历史。不创建产品 tag、不推送、不伪造远端引用。完整索引、安装来源与正式发布仍按各自完整契约核验。
 
 回归使用独立临时Git仓库验证版本漂移、缺字段、解析失败、设计冲突、README重复、缺失/轻量/未合入/错版本标签，保留有效负例。新增范围用例要求无 tag 时 source 通过而默认 full 失败、错误备用版本使两种范围都失败，README 漂移仍被 source 拒绝。安装分类测试使用模拟响应或纯文件，不执行测试伪目标。既有workflow完整回归仍须双平台通过。
