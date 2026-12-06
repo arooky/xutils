@@ -31,7 +31,7 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
         Assert.Contains("FORWARD-TOKEN", File.ReadAllText(work.Journal));
 
         JsonElement root = TimexProcess.Envelope(result.StdOut);
-        Assert.Equal("0.6.0", root.GetProperty("version").GetString());
+        Assert.Equal("0.6.1", root.GetProperty("version").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         JsonElement body = root.GetProperty("result");
         Assert.Equal(1, body.GetProperty("runs").GetInt32());
@@ -135,6 +135,57 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
             Assert.True(resources.GetProperty("max_rss_bytes").GetInt64() > 0);
             Assert.Equal(JsonValueKind.Number, resources.GetProperty("minor_page_faults").ValueKind);
         }
+    }
+
+    [Theory]
+    [InlineData("--t11-invalid", false)]
+    [InlineData("--t11-invalid", true)]
+    [InlineData("--t11-invalid=value", false)]
+    [InlineData("--t11-invalid=value", true)]
+    [InlineData("-Z", false)]
+    [InlineData("-Z", true)]
+    public void UnknownOptionBeforeSeparator_IsUsageErrorWithoutStartingHelper(string option, bool json)
+    {
+        using WorkDir work = WorkDir.Create();
+        string[] presentation = json ? ["--json"] : ["--no-color"];
+        CliResult result = TimexProcess.Run([.. presentation, option, "--", _helper.ExePath, "--journal", work.Journal]);
+        Assert.Equal(ExitCodes.Usage, result.Exit);
+        Assert.False(File.Exists(work.Journal));
+        if (json)
+        {
+            Assert.Empty(result.StdErr);
+            Assert.Equal("usage_error", TimexProcess.Envelope(result.StdOut).GetProperty("error").GetProperty("code").GetString());
+        }
+        else
+        {
+            Assert.Empty(result.StdOut);
+            Assert.NotEmpty(result.StdErr);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void UnknownChildOption_IsForwardedWithExplicitAndImplicitCommand(bool separator)
+    {
+        using WorkDir work = WorkDir.Create();
+        string[] delimiter = separator ? ["--"] : [];
+        CliResult result = TimexProcess.Run(["--json", .. delimiter, _helper.ExePath, "--journal", work.Journal, "--t11-invalid"]);
+        Assert.Equal(0, result.Exit);
+        Assert.Equal(1, work.ParentStarts);
+        Assert.Contains("--t11-invalid", File.ReadAllText(work.Journal));
+        Assert.True(TimexProcess.Envelope(result.StdOut).GetProperty("ok").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData("--help")]
+    [InlineData("--version")]
+    public void HelpAndVersion_StillShortCircuitUnknownOptionBeforeSeparator(string action)
+    {
+        using WorkDir work = WorkDir.Create();
+        CliResult result = TimexProcess.Run("--t11-invalid", action, "--", _helper.ExePath, "--journal", work.Journal);
+        Assert.Equal(0, result.Exit);
+        Assert.False(File.Exists(work.Journal));
     }
 
     [Fact]

@@ -1,8 +1,14 @@
 # timex — 命令计时器
 
-> 版本：v0.6.0 · 技术栈：C#/.NET · 修订：2026-11-25；验收与交付状态见工作流记录。
+> 版本：v0.6.1 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.5.0 新增成对选项 `--min-time D --max-runs N`：按未舍入的累计测量时长或测量轮次上限停止。不改单轮 `--timeout`、资源定义、统计公式与子进程输出继承。v0.4.1 的超大 `--timeout` 收口保持有效。
+
+## v0.6.1 兼容补丁
+
+修复共享标准文本流在普通文件重定向或 stdout/stderr 合流时缓存文件位置，可能覆盖已有输出的问题；改用真实系统顺序写入，保留 UTF-8、控制台 Unicode、断管失败及既有 CLI/JSON/退出码。
+
+同时恢复已有用法错误契约：使用物理 `--` 时，其前未知选项返回 `usage_error`/2且不启动子进程；其后参数逐字交给子命令。未写物理 `--` 时，已有隐式命令和已知 runner 选项的双重归属保持；help/version仍先短路。原T11旧产物未知flag启动负例保留，新版以真实journal负例与前后分隔正例验收。验收与独立产品标签见本批记录。
 
 ## 1. 一句话定位
 
@@ -113,7 +119,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | `--timeout` 到期，子进程被终止（对齐 GNU timeout） |
 
-截至 v0.6.0 实际可能出现的退出码：0、1、2、3、124；4、5 与 10-63 保留。超大 `--timeout` / `--min-time` 仍是 3，不是未捕获异常。`--exclude-failures` 不改变退出码。自动采样达到轮次上限但未达到目标仍是 0。
+截至 v0.6.1 实际可能出现的退出码：0、1、2、3、124；4、5 与 10-63 保留。超大 `--timeout` / `--min-time` 仍是 3，不是未捕获异常。`--exclude-failures` 不改变退出码。自动采样达到轮次上限但未达到目标仍是 0。
 
 **退出码透传语义（红线）**：timex 的职责是"给命令计时"，计时这件事只要完成就返回 0。被计时命令自身的非 0 退出码**不透传为 timex 的退出码**，只体现在结果数据的 `timings[].exit_code` 中（`-v` 时额外在 stderr 标注该轮次）。只有 timex 自身的错误（命令无法启动=1、用法错误=2、输入无效=3、超时=124）才改变退出码。
 
@@ -126,7 +132,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 ```json
 {
   "tool": "timex",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "timex",
   "ok": true,
   "result": {
@@ -238,7 +244,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 ```json
 {
   "tool": "timex",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "timex",
   "ok": false,
   "result": null,

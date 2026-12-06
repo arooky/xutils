@@ -88,14 +88,14 @@ def body(r):
     text = r.stdout.decode('utf-8')
     start = text.index('{"tool":"timex"')
     o = json.loads(text[start:])
-    assert o['tool'] == 'timex' and o['version'] == '0.6.0' and o['command'] == 'timex'
+    assert o['tool'] == 'timex' and o['version'] == '0.6.1' and o['command'] == 'timex'
     assert o['ok'] and o['error'] is None
     assert '\x1b[' not in text
     return o['result']
 
 def failed(r, code):
     o = json.loads(r.stdout.decode('utf-8'))
-    assert o['tool']=='timex' and o['version']=='0.6.0' and o['command']=='timex'
+    assert o['tool']=='timex' and o['version']=='0.6.1' and o['command']=='timex'
     assert o['ok'] is False and o['result'] is None and o['error']['code'] == code
 
 def verify_stats(b, excluded=False):
@@ -160,7 +160,7 @@ for name in ['1s','man','completion','--man']:
     shutil.copy2(h,alias_root/(name+('.exe' if os.name=='nt' else '')))
 env['PATH']=str(alias_root)+os.pathsep+env['PATH']
 
-r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.6.0' and not r.stderr
+r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.6.1' and not r.stderr
 helptext=product('help',['--help']).stdout.decode('utf-8')
 for example in ['timex -- git --version','timex --runs 5 --warmup 1 -- git --version',
  'timex --timeout 5s -- git --version','timex --min-time 500ms --max-runs 20 -- git --version',
@@ -195,7 +195,8 @@ product('retained-exclude-failures',['--runs','5','--exclude-failures'],[h,'--ex
 product('retained-auto-sampling',['--min-time','2s','--max-runs','20'],['dotnet','build','--no-restore'],cwd=mini)
 
 journal=run/'invalid-starts.txt'
-invalid=[(['--min-time','1s'],2,'usage_error'),(['--max-runs','2'],2,'usage_error'),
+invalid=[(['--t11-invalid'],2,'usage_error'),(['--t11-invalid=value'],2,'usage_error'),(['-Z'],2,'usage_error'),
+ (['--min-time','1s'],2,'usage_error'),(['--max-runs','2'],2,'usage_error'),
  (['--min-time','1s','--max-runs','2','--runs','1'],2,'usage_error'),
  (['--min-time','1s','--min-time','2s','--max-runs','2'],2,'usage_error'),
  (['--min-time','1s','--max-runs','2','--max-runs','3'],2,'usage_error'),

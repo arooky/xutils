@@ -35,8 +35,8 @@ internal static class RootCommand
     {
         var root = new System.CommandLine.RootCommand("给外部命令计时，支持预热、重复测量和自动采样。")
         {
-            // 未用 -- 分隔时，命令自带的 flag 对 timex 而言是未匹配 token，不得报错
-            TreatUnmatchedTokensAsErrors = false,
+            // 物理分隔符前只接受runner选项；隐式命令的未知参数仍按既有契约转发。
+            TreatUnmatchedTokensAsErrors = Array.IndexOf(rawArgs, "--") >= 0,
         };
         GlobalOptions attached = GlobalOptions.AttachTo(root);
         globals = attached;
@@ -83,7 +83,7 @@ internal static class RootCommand
         var commandArgument = new Argument<string[]>("command")
         {
             Description = "要计时的外部命令及其参数；请放在 -- 后",
-            Arity = ArgumentArity.ZeroOrMore,
+            Arity = Array.IndexOf(rawArgs, "--") >= 0 ? ArgumentArity.Zero : ArgumentArity.ZeroOrMore,
         };
         root.Options.Add(runsOption);
         root.Options.Add(warmupOption);
