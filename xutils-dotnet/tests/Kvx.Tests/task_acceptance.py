@@ -23,7 +23,7 @@ for command in ['', 'inspect','get','diff','completion','man']:
   # 用法中的kvx man与示例相同，重复执行安全。
   text=line.strip().split('#')[0].strip().split('>')[0].split('|')[0].strip();tokens=shlex.split(text)[1:]
   call(f'例子-{command}-{index}',tokens,1 if 'diff' in tokens else 0,data=b'A=2\n' if 'diff' in tokens and tokens[-1]=='-' else b'A=1\n')
-call('version',['-V'],check=lambda c:c.stdout.decode().strip()=='kvx 0.8.0')
+call('version',['-V'],check=lambda c:c.stdout.decode().strip()=='kvx 0.8.1')
 call('根名不是隐式可执行名',['kvx','inspect','app.env'],2)
 call('同名文件',['--json','get','kvx','NAME'],check=value('同名首文件'))
 call('同名exe',['get','--json','kvx.exe','NAME'],check=value('同名exe'))

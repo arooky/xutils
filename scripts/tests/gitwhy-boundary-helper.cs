@@ -3,6 +3,7 @@ using System;
 using System.IO;
 using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 internal static class Program
 {
     private static int Main(string[] args)
@@ -13,15 +14,15 @@ internal static class Program
         bool Has(string value)=>Array.IndexOf(args,value)>=0;
         if(mode=="move-head")
         {
-            var start=new System.Diagnostics.ProcessStartInfo(Environment.GetEnvironmentVariable("GITWHY_REAL_GIT")!){UseShellExecute=false};
+            var start=new System.Diagnostics.ProcessStartInfo(Environment.GetEnvironmentVariable("GITWHY_REAL_GIT")!){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
             foreach(string arg in args) start.ArgumentList.Add(arg);
-            using var child=System.Diagnostics.Process.Start(start)!;child.WaitForExit();
+            using var child=System.Diagnostics.Process.Start(start)!;ForwardAndWait(child);
             if(child.ExitCode!=0)return child.ExitCode;
             if(Has("--end-of-options"))
             {
-                var move=new System.Diagnostics.ProcessStartInfo(Environment.GetEnvironmentVariable("GITWHY_REAL_GIT")!){UseShellExecute=false};
+                var move=new System.Diagnostics.ProcessStartInfo(Environment.GetEnvironmentVariable("GITWHY_REAL_GIT")!){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
                 foreach(string arg in new[]{"-C",args[Array.IndexOf(args,"-C")+1],"update-ref","refs/heads/master",Environment.GetEnvironmentVariable("GITWHY_MOVE_OID")!})move.ArgumentList.Add(arg);
-                using var moving=System.Diagnostics.Process.Start(move)!;moving.WaitForExit();return moving.ExitCode;
+                using var moving=System.Diagnostics.Process.Start(move)!;ForwardAndWait(moving);return moving.ExitCode;
             }
             return 0;
         }
@@ -51,5 +52,16 @@ internal static class Program
             error.Flush();
         }
         return 0;
+    }
+
+    // 无窗口进程显式并发转发原始双流，保留真实Git字节，不经文本解码或串行读取。
+    private static void ForwardAndWait(System.Diagnostics.Process process)
+    {
+        using Stream output=Console.OpenStandardOutput();
+        using Stream error=Console.OpenStandardError();
+        Task stdout=process.StandardOutput.BaseStream.CopyToAsync(output);
+        Task stderr=process.StandardError.BaseStream.CopyToAsync(error);
+        process.WaitForExit();
+        Task.WaitAll(stdout,stderr);
     }
 }

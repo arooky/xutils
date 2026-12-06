@@ -137,6 +137,7 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/smoke-contract.Tests.py` | 持续本地回归 | 本页维护入口；比较冻结基线并启动旧/新PowerShell进程 | Python/PowerShell7/.NET10 SDK；仅全新--run私有仓库/伪产物与日志，非产品验收 |
 | `tests/smoke-selected-logx.py` | 专项回归 | 20261130-logx-help批次记录；实际调用smoke.ps1公开参数 | Python/PowerShell/指定真实Logx；复制到独占目录，27PASS及缺产物拒绝 |
 | `tests/standard-streams-byte-contract.py` | 合成组件验收 | 标准流说明/20261124-dotnet-terminal批次列出命令 | Python/合成AOT Probe；原始字节、恢复、异步、断管，不冒充产品验收 |
+| `tests/standard-streams-order-contract.py` | 专项验收 | XUtils.Cli 顺序写出/Timex 继承原字节；人工 `--probe`/`--timex`/`--out` | Python/指定本平台 AOT Probe 或 Timex；私有 FILE/offset/merged/PIPE，不构建、不访问云端 |
 | `tests/test_export_evidence.py` | 持续本地回归 | 证据归档说明列出unittest discover命令；实际黑盒调用导出器 | Python标准库；自建文件/秘密负例/ZIP，不收集真实秘密 |
 | `tests/timex-aot.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Python/指定实物；私有命令/资源/终端与采样边界 |
 | `tests/timex-command-name.py` | 专项验收 | timex设计记录argv首项同名边界；顶部argparse人工入口 | Python/指定Timex实物与--child既有原生夹具；复制并重命名到私有目录、设置子进程PATH并记录argv；不现场构建子程序 |

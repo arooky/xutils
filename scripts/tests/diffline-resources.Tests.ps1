@@ -49,9 +49,14 @@ foreach($count in @(2000,4000,8000)) {
         foreach($variant in @('baseline','fixed')) {
             if($variant -eq 'baseline' -and (-not $BaselineExecutable -or $count -gt 2000)){continue}
             $exe=($variant -eq 'fixed' ? $Executable : $BaselineExecutable)
-            $start=[Diagnostics.ProcessStartInfo]::new([IO.Path]::GetFullPath($exe))
+            $peakFile=Join-Path $run "$variant-$kind-$count.peak-kib"
+            $start=[Diagnostics.ProcessStartInfo]::new(($IsWindows ? [IO.Path]::GetFullPath($exe) : '/usr/bin/time'))
             $start.UseShellExecute=$false; $start.CreateNoWindow=$true
             $start.RedirectStandardOutput=$true; $start.RedirectStandardError=$true
+            if(-not $IsWindows) {
+                # GNU time 对直接子进程保留 wait4 的最大RSS；短命进程退出后 /proc 不再可轮询。
+                foreach($arg in @('-q','-f','%M','-o',$peakFile,'--',[IO.Path]::GetFullPath($exe))){[void]$start.ArgumentList.Add($arg)}
+            }
             foreach($arg in @('--json',$left,$right)){[void]$start.ArgumentList.Add($arg)}
             $watch=[Diagnostics.Stopwatch]::StartNew()
             $process=[Diagnostics.Process]::Start($start)
@@ -59,11 +64,17 @@ foreach($count in @(2000,4000,8000)) {
             $outTask=$process.StandardOutput.ReadToEndAsync(); $errTask=$process.StandardError.ReadToEndAsync()
             $peak=0L
             while(-not $process.WaitForExit(5)) {
-                $process.Refresh(); $peak=[Math]::Max($peak,$process.PeakWorkingSet64)
-                if($watch.Elapsed.TotalSeconds -gt 60){$process.Kill($true);throw "资源样本超时：$variant/$count/$kind"}
+                if($IsWindows){$process.Refresh(); $peak=[Math]::Max($peak,$process.PeakWorkingSet64)}
+                if($watch.Elapsed.TotalSeconds -gt 60){$process.Kill($true); if(-not $process.WaitForExit(5000)){throw '资源样本进程树终止超时'}; throw "资源样本超时：$variant/$count/$kind"}
             }
-            $watch.Stop(); $process.Refresh(); $peak=[Math]::Max($peak,$process.PeakWorkingSet64)
-            if($IsWindows){$peak=[Math]::Max($peak,[ResourcePeak]::Read($handle))}
+            if(-not [Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($outTask,$errTask),[Math]::Max(0,60000-[int]$watch.Elapsed.TotalMilliseconds))){if(-not $process.HasExited){$process.Kill($true); [void]$process.WaitForExit(5000)}; throw '资源样本双流收集超时'}
+            $watch.Stop()
+            if($IsWindows){$process.Refresh(); $peak=[Math]::Max($peak,$process.PeakWorkingSet64); $peak=[Math]::Max($peak,[ResourcePeak]::Read($handle))}
+            else {
+                $peakKiB=0L
+                if(-not [IO.File]::Exists($peakFile) -or -not [long]::TryParse([IO.File]::ReadAllText($peakFile).Trim(),[Globalization.NumberStyles]::None,[Globalization.CultureInfo]::InvariantCulture,[ref]$peakKiB) -or $peakKiB -le 0 -or $peakKiB -gt ([long]::MaxValue / 1024)){throw '未取得有效的GNU time子进程最大RSS（KiB）'}
+                $peak=$peakKiB * 1024L
+            }
             if($peak -le 0){throw '未取得有效峰值内存，不能把0当作实测'}
             $out=$outTask.GetAwaiter().GetResult(); $err=$errTask.GetAwaiter().GetResult()
             $prefix=Join-Path $run "$variant-$kind-$count"
@@ -74,7 +85,7 @@ foreach($count in @(2000,4000,8000)) {
             if($variant -eq 'baseline'){$expectedResult=$result}
             if($expectedResult -and $expectedResult -cne $result){throw '前后摘要不一致'}
             if($variant -eq 'fixed' -and $peak -gt 64MB){throw "修复版峰值超过64MiB样本预算：$peak"}
-            $rows.Add([ordered]@{variant=$variant;countPerSide=$count;kind=$kind;executable=$exe;sha256=(Get-FileHash $exe -Algorithm SHA256).Hash;inputBytes=((Get-Item $left).Length+(Get-Item $right).Length);exit=$process.ExitCode;peakWorkingSetBytes=$peak;elapsedMs=$watch.Elapsed.TotalMilliseconds;passed=$true})
+            $rows.Add([ordered]@{variant=$variant;countPerSide=$count;kind=$kind;executable=$exe;sha256=(Get-FileHash $exe -Algorithm SHA256).Hash;inputBytes=((Get-Item $left).Length+(Get-Item $right).Length);exit=$process.ExitCode;peakWorkingSetBytes=$peak;peakMethod=($IsWindows ? 'GetProcessMemoryInfo.PeakWorkingSetSize' : 'GNU time %M：直接子进程最大RSS，KiB×1024');peakEvidence=($IsWindows ? $null : $peakFile);elapsedMs=$watch.Elapsed.TotalMilliseconds;passed=$true})
             $process.Dispose()
         }
     }

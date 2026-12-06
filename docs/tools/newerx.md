@@ -1,6 +1,6 @@
 # newerx — 比较两个路径谁更新
 
-> 版本：0.5.0 · 技术栈：C#/.NET 10 · 状态与验收证据见工作流记录
+> 版本：v0.5.1 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
 
 ## 本版任务与边界
 
@@ -19,6 +19,10 @@
 参考：[.NET按句柄mtime](https://learn.microsoft.com/dotnet/api/system.io.file.getlastwritetimeutc)、[Linux O_PATH/openat](https://man7.org/linux/man-pages/man2/open.2.html)、[Windows相对RootDirectory](https://learn.microsoft.com/windows/win32/api/ntdef/ns-ntdef-_object_attributes)、[NtOpenFile](https://learn.microsoft.com/windows-hardware/drivers/ddi/ntifs/nf-ntifs-ntopenfile)、[按句柄枚举](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-getfileinformationbyhandleex)、[FILE_FULL_DIR_INFO](https://learn.microsoft.com/windows/win32/api/winbase/ns-winbase-file_full_dir_info)。
 
 ## 验收证据与平台限制
+
+## v0.5.1 兼容补丁
+
+修复共享标准文本流在普通文件重定向或 stdout/stderr 合流时缓存文件位置，可能覆盖已有输出的问题；改用真实系统顺序写入，保留 UTF-8、控制台 Unicode、断管失败及既有 CLI/JSON/退出码。验收与独立产品标签见本批记录。
 
 ## 1. 一句话定位
 
@@ -309,7 +313,7 @@ newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -328,7 +332,7 @@ newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -350,7 +354,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -372,7 +376,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -472,7 +476,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `newerx.exe` |
 | `linux-x64` / `osx-arm64` | `newerx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.0`。不覆盖 `newerx-v0.3.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.1`。不覆盖 `newerx-v0.3.1`。
 
 ## 9. 实现与测试要点
 

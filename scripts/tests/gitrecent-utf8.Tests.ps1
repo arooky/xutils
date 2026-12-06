@@ -35,18 +35,23 @@ using System;
 using System.Runtime.InteropServices;
 public static class PrivateConsole {
     [DllImport("kernel32.dll")] public static extern bool FreeConsole();
-    [DllImport("kernel32.dll")] public static extern bool AllocConsole();
+    [StructLayout(LayoutKind.Sequential)] public struct ConsoleOptions {
+        public uint Mode;
+        [MarshalAs(UnmanagedType.Bool)] public bool UseShowWindow;
+        public ushort ShowWindow;
+    }
+    [DllImport("kernel32.dll")] public static extern int AllocConsoleWithOptions(ref ConsoleOptions options, out int result);
     [DllImport("kernel32.dll")] public static extern bool SetConsoleCP(uint page);
     [DllImport("kernel32.dll")] public static extern bool SetConsoleOutputCP(uint page);
     [DllImport("kernel32.dll")] public static extern uint GetConsoleCP();
     [DllImport("kernel32.dll")] public static extern uint GetConsoleOutputCP();
-    [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr window, int command);
 }
 "@
 [void][PrivateConsole]::FreeConsole()
-if (-not [PrivateConsole]::AllocConsole()) { throw '私有控制台创建失败' }
-[void][PrivateConsole]::ShowWindow([PrivateConsole]::GetConsoleWindow(), 0)
+$options = [PrivateConsole+ConsoleOptions]::new()
+$options.Mode = 2; $options.UseShowWindow = $true; $options.ShowWindow = 0
+$allocated = 0
+if ([PrivateConsole]::AllocConsoleWithOptions([ref]$options, [ref]$allocated) -ne 0 -or $allocated -ne 1) { throw '隐藏私有控制台创建失败' }
 try {
     if (-not [PrivateConsole]::SetConsoleCP(936) -or -not [PrivateConsole]::SetConsoleOutputCP(936)) { throw '私有代码页设置失败' }
     $cases = @(

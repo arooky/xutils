@@ -29,9 +29,11 @@ try
     {
         int first = Console.OpenStandardInput().ReadByte();
         Write("stdin", first);
-        var child = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+        // 显式stdin EOF同时令Windows以STARTF_USESTDHANDLES传入继承的双输出；NoWindow下不能依赖默认句柄初始化。
+        var child = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true };
         child.Environment["GITWHY_PROBE_MODE"] = "child";
         using Process ownedChild = Process.Start(child)!;
+        ownedChild.StandardInput.Close();
         Thread.Sleep(45_000);
         return 0;
     }
@@ -46,9 +48,10 @@ try
             int repoIndex = Array.IndexOf(args, "-C");
             if (mode == "pipe-hold")
             {
-                var child = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+                var child = new ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true };
                 child.Environment["GITWHY_PROBE_MODE"] = "holding-child";
                 using Process ownedChild = Process.Start(child)!;
+                ownedChild.StandardInput.Close();
             }
             Output(args[repoIndex + 1] + "\n");
         }

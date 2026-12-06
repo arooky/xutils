@@ -1,8 +1,12 @@
 # linex — 文本行统计器
 
-> 状态：v0.6.0 能力定稿；完整本地交付事实见接管收口记录与本机 closure 凭据 · 技术栈：C#/.NET · 版本目标：0.6.0
+> 版本：v0.6.1 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 已发布显式非普通文件拒绝（`linex-v0.3.3`，本版不覆盖）。v0.4 已发布静态 `completion` / `man`（`linex-v0.4.0`，本版不覆盖）。v0.5 一次交付 `--text-metrics`（bytes、scalars、words），不拆成三个版本。不做语言识别、注释分类、cloc 报表、`--exclude` 或 `.gitignore`，不宣称 POSIX/GNU wc，不做磁盘分配或编码探测。
+
+## v0.6.1 兼容补丁
+
+修复共享标准文本流在普通文件重定向或 stdout/stderr 合流时缓存文件位置，可能覆盖已有输出的问题；改用真实系统顺序写入，保留 UTF-8、控制台 Unicode、断管失败及既有 CLI/JSON/退出码。验收与独立产品标签见本批记录。
 
 ## 1. 一句话定位
 
@@ -35,7 +39,7 @@ linex man
 | v0.4（已发布） | `completion bash\|zsh\|pwsh` 与 `man` | 已发布 `linex-v0.4.0`（本版不覆盖）。静态补全脚本与 roff。不改行统计、不安装 profile |
 | v0.5（已发布） | `--text-metrics`：一次启用 bytes、scalars、words | 与 `--histogram`、`--longer-than` 互斥。未启用时不出现 `metrics`。不拆成三个版本 |
 | v0.5.1（已发布） | 无新 flag；修复零长度最长路径、可重复扩展名选项、PowerShell 弯单引号引用及 Windows 非 UTF-8 代码页的标准输出/诊断 | 维持行统计、量度、JSON 字段和退出码；不覆盖 `linex-v0.5.0` |
-| **v0.6.0（本版）** | 平坦补全/手册入口；真实终端Unicode、严格stdin、资源切换边界和任务帮助 | 保留原统计模型、既有裸命令和退出码；证据见本版附录 |
+| **v0.6.0（已发布）** | 平坦补全/手册入口；真实终端Unicode、严格stdin、资源切换边界和任务帮助 | 保留原统计模型、既有裸命令和退出码；证据见已发布附录 |
 | 后续（仅记录不实现） | 语言识别、注释/空白分类、cloc 兼容报表、POSIX/GNU wc 兼容 | 明确非目标，见 §6 |
 
 v0.3 兼容：不传 `--histogram` 时，扫描规则、人类轨摘要、`--longer-than` 行为、退出码与 `--json` 字段（除 `version`）与 v0.2 一致。v0.3.3 不新增 flag、不改 result 字段名、JSON number 类型、排序与退出码；符号链接、stdin `-`、`--extensions` 与双轨输出形状不变。显式 FIFO、socket、字符设备与块设备在打开前退出码 **3**。目录内同类项不计入 `items`，也不写入 `errors`。汇总计数仍按 64 位整数表示。单文件 `items[]` 计数仍为 32 位整数。v0.4 不改变上述统计规则与 result 字段。v0.5 不改变行统计、末尾换行、BOM 剥离、目录 NUL 跳过、排序、去重与部分失败语义。不传 `--text-metrics` 时，人类轨与 `--json` 字段集合与 v0.4 相同，`metrics` 键不出现；唯一允许的版本字节变化是 `-V` 与 envelope `version` 为 `0.5.0`。不调用 `completion` / `man` 时，stdout 仍只是统计结果。
@@ -60,7 +64,7 @@ fd0独立裁定：本轮原生AOT动态观察再次记录启动时fd0被系统�
 | `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--text-metrics` 时在其后追加 `bytes scalars words`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细；`--text-metrics` 时该行带逐文件量度。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.6.0`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.6.1`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -328,14 +332,14 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 
 ### 4.1 Envelope
 
-成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；字段与 v0.2 相同，仅 `version` 为 `0.6.0`）：
+成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；字段与 v0.2 相同，仅 `version` 为 `0.6.1`）：
 
 `completion` / `man` 没有机器轨。`--json` 与二者同现时退出码为 **2**，stdout 为空，诊断写 stderr。不为工件增加 DTO 或 `JsonSerializable`。
 
 ```json
 {
   "tool": "linex",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -365,7 +369,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -405,7 +409,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -443,7 +447,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "linex",
   "ok": true,
   "result": {
@@ -485,7 +489,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "linex",
   "ok": false,
   "result": {
@@ -599,7 +603,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` / `osx-arm64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.0`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.1`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
 
 ## 9. 实现与测试要点
 
@@ -612,7 +616,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - v0.5 必测：空文件、仅 BOM、纯换行、混合 CR/LF/CRLF、末行无换行、ASCII、补充平面、组合字、ZWJ、NBSP、零宽空格、连续中文与含空白中文、非法 UTF-8、stdin 原始字节、多文件汇总、目录 NUL/重解析点跳过、部分失败。断言 `bytes` / `scalars` / `words` 的准确值，且旧行统计不变。未启用时 JSON 无 `metrics`。与 `--histogram` / `--longer-than` 同现时在读取前退出 2。工件命令拒绝 `--text-metrics`
 - Linux 进程级：显式 FIFO 与存在的 `/dev/null` 退出 3（`not_a_file`）；含 FIFO 的目录退出 0，FIFO 不在 `items`，`errors` 为空。用例带超时，超时则终止进程树。FIFO 只建在临时目录并删除
 - 工件：`Docs/CompletionScripts` 与 `Docs/ManPage` 为静态模板。命令面守护测试枚举真实 flag、shell 枚举，并断言 man 含 USAGE、选项、退出码与至少两条可运行示例。补全在临时 shell 里实际加载，检查路径候选的引用和 `--longer-than` / `--extensions` 值位置不补路径；不修改 profile。roff 只用本机已有的 groff / nroff / mandoc，缺失则跳过并报告，不把未验证的检查接进 CI
-- 本包交叉点仅为`scripts/smoke.ps1`的Linex版本断言0.6.0；不改共享smoke结构、主README或baseline，由父在独立验收后更新产品索引。
+- 本包交叉点仅为`scripts/smoke.ps1`的Linex版本断言0.6.1；不改共享smoke结构、主README或baseline，由父在独立验收后更新产品索引。
 
 ## 10. v0.5 范围冻结
 

@@ -21,7 +21,7 @@ def run(name,args,expected=0,check=lambda v,e:True,data=None,cwd=root,channels='
  except (ValueError,KeyError,TypeError,UnicodeError) as error:row['failure']=repr(error)
  save();return r
 
-def stat(files,lines,longest=None):return lambda v,e:v['version']=='0.6.0' and v['result']['files']==files and v['result']['lines']==lines and (longest is None or v['result']['longest']==longest)
+def stat(files,lines,longest=None):return lambda v,e:v['version']=='0.6.1' and v['result']['files']==files and v['result']['lines']==lines and (longest is None or v['result']['longest']==longest)
 for name,text in [('linex','首文件\n\n标识最长\n'),('linex.exe','另一文件\n第二行\n')]:
  (root/name).write_text(text,encoding='utf-8')
 run('首linex路径混合stdin',['linex','-','--json'],data=b'stdin\nsecond\n',check=stat(2,5))

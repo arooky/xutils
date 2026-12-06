@@ -41,7 +41,7 @@ public class YamlCliTests
         Assert.Equal("", json.StdErr);
         JsonElement env = Envelope(json);
         Assert.Equal("kvx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.8.0", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.1", env.GetProperty("version").GetString());
         Assert.Equal("inspect", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);

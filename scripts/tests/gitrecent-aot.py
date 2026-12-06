@@ -158,7 +158,9 @@ out,err=call('quiet',['-q','--heatmap','--group','directory']);assert not err an
 out,err=call('no-color',['--limit','1'],extra={'NO_COLOR':'1'});assert not err and '\x1b' not in out
 
 # 九条帮助示例均原参数在同一真实临时仓库运行。
-help_out,err=call('help',['--help']);assert not err and '示例' in help_out and '124' in help_out
+help_out,err=call('help',['--help']);assert not err and '示例' in help_out and 'gitrecent --man' in help_out
+# v0.7既定短帮助将完整退出码表放到手册；在真实对应入口保留原124断言。
+man_out,err=call('manual',['--man']);assert not err and '.SH EXIT STATUS' in man_out and '124' in man_out
 examples=[[],['--days','7','--json'],['--since','2 weeks ago','--json'],['--first-parent'],['--','README.md'],['--group','directory','--limit','5'],['--extensions','cs,md'],['--heatmap','--json'],['--range','base..topic','--json']]
 for i,args in enumerate(examples):
     out,err=call('help-example-'+str(i+1),args);assert not err

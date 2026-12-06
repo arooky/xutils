@@ -14,18 +14,23 @@ using System;
 using System.Runtime.InteropServices;
 public static class CancelConsole {
  [DllImport("kernel32.dll")] public static extern bool FreeConsole();
- [DllImport("kernel32.dll")] public static extern bool AllocConsole();
+ [StructLayout(LayoutKind.Sequential)] public struct ConsoleOptions {
+  public uint Mode;
+  [MarshalAs(UnmanagedType.Bool)] public bool UseShowWindow;
+  public ushort ShowWindow;
+ }
+ [DllImport("kernel32.dll")] public static extern int AllocConsoleWithOptions(ref ConsoleOptions options,out int result);
  [DllImport("kernel32.dll")] public static extern bool GenerateConsoleCtrlEvent(uint evt,uint group);
- [DllImport("kernel32.dll")] public static extern IntPtr GetConsoleWindow();
- [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr wnd,int cmd);
  public delegate bool Handler(uint evt);
  [DllImport("kernel32.dll")] public static extern bool SetConsoleCtrlHandler(Handler routine,bool add);
  public static Handler Ignore = evt => true;
 }
 "@
 [void][CancelConsole]::FreeConsole()
-if(-not [CancelConsole]::AllocConsole()){throw '私有控制台创建失败'}
-[void][CancelConsole]::ShowWindow([CancelConsole]::GetConsoleWindow(),0)
+$options=[CancelConsole+ConsoleOptions]::new()
+$options.Mode=2; $options.UseShowWindow=$true; $options.ShowWindow=0
+$allocated=0
+if([CancelConsole]::AllocConsoleWithOptions([ref]$options,[ref]$allocated) -ne 0 -or $allocated -ne 1){throw '隐藏私有控制台创建失败'}
 if(-not [CancelConsole]::SetConsoleCtrlHandler($null,$false)){throw '清除继承的Ctrl+C忽略标志失败'}
 if(-not [CancelConsole]::SetConsoleCtrlHandler([CancelConsole]::Ignore,$true)){throw '私有控制台处理器注册失败'}
 try {

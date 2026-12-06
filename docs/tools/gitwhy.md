@@ -1,6 +1,6 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 状态：v0.6.0 实施与验收中 · 技术栈：C#/.NET · 版本目标：0.6.0
+> 版本：v0.6.1 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## v0.6 批准范围
@@ -14,6 +14,10 @@
 Git进程退出及stdout/stderr排空共用原30秒期限；两路严格UTF8，非法字节作为git_failed/1，不默默替换。保持仅lines模式64MiB合计预算，超限output_limit/3。进程关闭stdin并禁止交互，使用命令级配置排除签名/分页/外部diff影响；只清本次登记的Git树，系统CtrlC退出类别保持，不承诺脱离daemon生命周期。空仓与坏引用须区分，坏引用不伪装无历史。
 
 不新增Git写操作、仓库摘要、历史编辑、全文件blame或新平台承诺。必需Windows/Linux本机AOT、完整.NET Release、严格指定产物smoke、帮助与两任务、真CP936/65001路由/保护、子进程边界及三shell/man；macOS/ARM未实跑不标通过。
+
+## v0.6.1 兼容补丁
+
+修复共享标准文本流在普通文件重定向或 stdout/stderr 合流时缓存文件位置，可能覆盖已有输出的问题；改用真实系统顺序写入，保留 UTF-8、控制台 Unicode、断管失败及既有 CLI/JSON/退出码。验收与独立产品标签见本批记录。
 
 ## 1. 一句话定位
 
@@ -79,7 +83,7 @@ gitwhy [options] <path>
 | v0.4.2（已发布） | `git log` / `git blame` 显式覆盖 `i18n.logOutputEncoding=utf-8`。仓库把 log 输出改成非 UTF-8 时，作者与主题不再被按 UTF-8 解码成 U+FFFD | 不新增 flag；标签 `gitwhy-v0.4.2`（本版不覆盖） |
 | v0.5.0（已发布） | `--revision REV`：把现有最后变更、`--history`、`--line` 固定到该提交。`--lines START:END`：查询目标快照中闭区间每一行的归属。`--lines` 默认固定 `HEAD`，可与 `--revision` 同用 | 与 `--line` / `--history` / `--follow` 互斥；不读未提交内容；envelope 与 `-V` 为 `0.5.0` |
 | **v0.5.1（历史版本）** | Windows CP936 等控制台环境下，stdout/stderr 均显式写无 BOM UTF-8；Unicode 作者、主题、路径、帮助与错误保持完整 | 不改 stdin、控制台代码页、CLI/JSON 字段、退出码及查询语义；旧标签不动，版本为 0.5.1 |
-| **v0.6.0（本版）** | 按句柄路由真实控制台与 UTF-8 重定向；独立 completion/man、参数与响应文件边界、Git 总超时和严格 UTF-8 | 不改变既有查询、JSON 字段及退出码；范围与验收见本文“v0.6 批准范围” |
+| **v0.6.0（已发布）** | 按句柄路由真实控制台与 UTF-8 重定向；独立 completion/man、参数与响应文件边界、Git 总超时和严格 UTF-8 | 不改变既有查询、JSON 字段及退出码；范围与验收见本文“v0.6 批准范围” |
 | 更后 | gitk / TUI、写操作、裸仓、作者汇总、整文件 blame | 明确非目标，见 §6 |
 
 v0.4 兼容：不传 `--history` 时，spawn 仍为 `git log -1` 或 `git blame`（可加 `--follow` / `--line`）；人类轨布局与 v0.3 相同。`--json` 的 `version` 在 v0.4 升为 `0.4.0`，并**追加**默认字段 `history=null`、`commits=null`。`follow` / `line` 字段含义不变。顶层 `sha` / `author_*` / `subject` 等仍表示**最近一次**变更。
@@ -88,7 +92,7 @@ v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出�
 
 v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。
 
-v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.6.0`）。
+v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.6.1`）。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -100,7 +104,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.6.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.6.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -438,7 +442,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -470,7 +474,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -504,7 +508,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.6.0",
+  "version": "0.6.1",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -576,7 +580,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 - ❌ 不做裸仓、`--all` 全引用
 - ❌ 不做 stdin 路径列表 / JSONL 批处理
 - ❌ 不做仓库近期摘要、作者汇总、heatmap、整仓 `--since`（那是 gitrecent）
-- man / completion 在 v0.6 作为独立文档工件交付，历史版本的非目标限制不适用于本版；不做写入 profile 或自动安装。
+- man / completion 在 v0.6 作为独立文档工件交付，历史版本的非目标限制不适用于既有版本；不做写入 profile 或自动安装。
 - ❌ 不做整文件 blame、blame `-C`/`-M`、回显源码行
 - ❌ 不做 Git GUI、交互式 blame、把多行区间收成一个“代表提交”
 
@@ -594,7 +598,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 
 无第三方 Git 库。测试依赖（xunit 等）不入发布物。不抽取 gitrecent 的 `GitProcess`（尚未出现「相同且会因同一原因一起变化」的第三个调用方，conventions §5）。
 
-### 7.2 交叉点文件（实现阶段最小范围）
+### 7.2 交叉点文件（历史v0.6实现阶段原计划，当前补丁范围见顶部）
 
 | 文件 | v0.4 | 说明 |
 |------|------|------|
@@ -616,7 +620,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` / `osx-arm64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.1`。
 
 ## 9. 实现与测试要点
 

@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
-using Microsoft.Win32.SafeHandles;
 
 namespace XUtils.Cli;
 
@@ -45,11 +44,61 @@ public static partial class StandardStreams
                 return new UnicodeConsoleWriter(buffer => WriteToConsole(handle, buffer));
         }
         // Console.OpenStandardOutput的内部ConsoleStream会忽略部分断管错误。
-        // FileStream使用同一系统句柄但不拥有它，保留真实I/O失败，关闭包装不关闭宿主标准句柄。
+        // 标准句柄可能与子进程或另一标准流共享文件位置；必须使用系统顺序写入，不能缓存位置。
         nint rawHandle = OperatingSystem.IsWindows() ? GetStdHandle(standardHandle) : standardHandle == -11 ? 1 : 2;
-        var stream = new FileStream(new SafeFileHandle(rawHandle, ownsHandle: false), FileAccess.Write, bufferSize: 4096, isAsync: false);
+        var stream = new SequentialOutputStream(buffer => WriteToHandle(rawHandle, buffer));
         return new StreamWriter(stream, new UTF8Encoding(false)) { AutoFlush = true };
     }
+
+    internal delegate int WriteBytes(ReadOnlySpan<byte> buffer);
+
+    /// <summary>不查询或缓存位置、不拥有标准句柄；每次写入跟随系统当前文件位置。</summary>
+    internal sealed class SequentialOutputStream(WriteBytes writeBytes) : Stream
+    {
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
+        public override void Write(ReadOnlySpan<byte> buffer)
+        {
+            while (!buffer.IsEmpty)
+            {
+                int written = writeBytes(buffer);
+                if (written <= 0 || written > buffer.Length) throw new IOException("标准流写入未取得有效进展。");
+                buffer = buffer[written..];
+            }
+        }
+    }
+
+    private static unsafe int WriteToHandle(nint handle, ReadOnlySpan<byte> buffer)
+    {
+        fixed (byte* pointer = buffer)
+        {
+            if (OperatingSystem.IsWindows())
+            {
+                if (WriteFile(handle, pointer, (uint)buffer.Length, out uint written, 0) == 0)
+                    throw new IOException("无法写入标准流。", new Win32Exception(Marshal.GetLastPInvokeError()));
+                return checked((int)written);
+            }
+            nint count;
+            do { count = UnixWrite((int)handle, pointer, (nuint)buffer.Length); }
+            while (count < 0 && Marshal.GetLastPInvokeError() == 4); // EINTR：保持剩余字节，重试同一次写入。
+            if (count < 0) throw new IOException("无法写入标准流。", new Win32Exception(Marshal.GetLastPInvokeError()));
+            return checked((int)count);
+        }
+    }
+
+    [LibraryImport("kernel32.dll", SetLastError = true)]
+    private static unsafe partial int WriteFile(nint handle, byte* buffer, uint count, out uint written, nint overlapped);
+
+    [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
+    private static unsafe partial nint UnixWrite(int descriptor, byte* buffer, nuint count);
 
     internal sealed class StreamScope : IDisposable
     {

@@ -17,6 +17,15 @@ if(args.Contains("--async"))
     {await Task.Yield();Console.WriteLine("中文结果😀");return 0;},configureInput:true);
 return StandardStreams.Run(()=>
 {
+    if(args.Contains("--order") || args.Contains("--order-error") || args.Contains("--order-merged"))
+    {
+        bool error = args.Contains("--order-error");
+        var writer = error ? Console.Error : Console.Out;
+        writer.Write("A");
+        using(var raw = error ? Console.OpenStandardError() : Console.OpenStandardOutput()) raw.Write("B"u8);
+        (args.Contains("--order-merged") ? Console.Error : writer).Write("C");
+        return 0;
+    }
     if(args.Contains("--raw"))
     {
         using var stream=Console.OpenStandardOutput();stream.Write(new byte[]{0,255,13,10,0,128});return 0;

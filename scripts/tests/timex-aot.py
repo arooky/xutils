@@ -22,8 +22,9 @@ exe = str(Path(a.executable).resolve())
 run = Path(a.run_directory).resolve()
 run.mkdir(exist_ok=False, parents=True)
 repo = Path.cwd()
-sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip()
-worktree_dirty = bool(subprocess.check_output(['git','status','--porcelain'],text=True).strip())
+quiet_creation = subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
+sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True, creationflags=quiet_creation).strip()
+worktree_dirty = bool(subprocess.check_output(['git','status','--porcelain'],text=True, creationflags=quiet_creation).strip())
 assert not worktree_dirty or a.allow_dirty, '正式验收要求干净的已提交源码'
 cases = []
 completed = False
@@ -334,12 +335,14 @@ for cancel in [False,True]:
         k=ctypes.windll.kernel32
         # 无窗口的伪控制台也可能已附着；只分离本执行器，再创建自己的隐藏控制台。
         k.FreeConsole()
-        assert k.AllocConsole(), ctypes.GetLastError()
-        k.GetConsoleWindow.restype=ctypes.c_void_p
-        ctypes.windll.user32.ShowWindow(ctypes.c_void_p(k.GetConsoleWindow()),0)
+        class ConsoleOptions(ctypes.Structure):
+            _fields_=[('mode',ctypes.c_uint),('use_show_window',ctypes.c_int),('show_window',ctypes.c_ushort)]
+        options=ConsoleOptions(2,True,0);allocated=ctypes.c_int()
+        k.AllocConsoleWithOptions.argtypes=[ctypes.POINTER(ConsoleOptions),ctypes.POINTER(ctypes.c_int)]
+        assert k.AllocConsoleWithOptions(ctypes.byref(options),ctypes.byref(allocated))==0 and allocated.value==1
     row=dict(name=name,sha=sha,argv=argv,cwd=str(repo),preparation=False,passed=False)
     process=subprocess.Popen(argv,stdout=subprocess.PIPE,stderr=subprocess.PIPE,env=env,
-        creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name=='nt' else 0)
+        creationflags=(subprocess.CREATE_NEW_PROCESS_GROUP if cancel else subprocess.CREATE_NO_WINDOW) if os.name=='nt' else 0)
     childpid=None
     try:
         wait_file(ready,process);wait_file(pidfile,process);wait_file(Path(str(pidfile)+'.ready'),process)
@@ -364,7 +367,7 @@ for cancel in [False,True]:
         if process.poll() is None:process.kill();process.wait()
         for pid in [int(ready.read_text()) if ready.exists() else None,childpid]:
             if pid and alive(pid):
-                if os.name=='nt':subprocess.run(['taskkill','/PID',str(pid),'/T','/F'],capture_output=True)
+                if os.name=='nt':subprocess.run(['taskkill','/PID',str(pid),'/T','/F'],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW)
                 else:os.kill(pid,signal.SIGKILL)
         cases.append(row);save()
 completed=True

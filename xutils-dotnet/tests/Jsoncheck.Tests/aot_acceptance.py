@@ -140,7 +140,7 @@ def error_case(name, args, code, error, stdin=b'', record=False):
 
 help_text = case('帮助', ['--help'], stdout_encoding='utf-8',
                  validate=lambda out, err: not err and '示例:' in out)
-case('版本', ['--version'], validate=lambda out, err: not err and out.strip() == 'jsoncheck 0.8.0')
+case('版本', ['--version'], validate=lambda out, err: not err and out.strip() == 'jsoncheck 0.8.1')
 examples = [
     ['config.json'], ['--json', '-'], ['--pretty', 'config.json'],
     ['--duplicate-keys', 'dup.json'], ['a.json', 'b.json'], ['good.json', 'bad.json'],

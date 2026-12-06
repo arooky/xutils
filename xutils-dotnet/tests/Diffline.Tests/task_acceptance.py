@@ -18,7 +18,7 @@ def record(name,args,result,expected,check,channels='stdout',json_output=None):
   text=result.stdout.decode('utf-8','strict');error=result.stderr.decode('utf-8','strict')
   machine=('--json' in args or any(value.startswith('--json=') and value!='--json=false' for value in args)) if json_output is None else json_output
   value=json.loads(text) if machine and channels!='stderr' else text
-  if machine and channels!='stderr':assert value['tool']=='diffline' and value['version']=='0.6.0' and value['command']=='diffline' and set(value)=={'tool','version','command','ok','result','error'}
+  if machine and channels!='stderr':assert value['tool']=='diffline' and value['version']=='0.6.1' and value['command']=='diffline' and set(value)=={'tool','version','command','ok','result','error'}
   row['passed']=result.returncode==expected and not (result.stderr if channels=='stdout' else result.stdout if channels=='stderr' else b'') and not result.stdout.startswith(b'\xef\xbb\xbf') and not result.stderr.startswith(b'\xef\xbb\xbf') and bool(check(value,error))
  except (ValueError,TypeError,KeyError,AssertionError) as error:row['failure']=repr(error)
  save();return result
@@ -34,7 +34,7 @@ run('根例4左stdin',['-','after.txt'],data=after.read_bytes(),check=lambda v,e
 run('根例5右stdin',['before.txt','-'],data=before.read_bytes(),check=lambda v,e:'identical  true' in v)
 run('根例6差异明细',['-v','before.txt','after.txt'],1,check=lambda v,e:v.startswith('change left=1 right=1\n'))
 run('根例7Bash补全',['--completion','bash'],check=lambda v,e:'complete -F _diffline_complete diffline' in v and '\r' not in v)
-run('根例8完整手册',['--man'],check=lambda v,e:v.startswith('.TH DIFFLINE 1') and 'diffline 0.6.0' in v and '.SH EXIT STATUS' in v and 'io_error' in v and '\r' not in v)
+run('根例8完整手册',['--man'],check=lambda v,e:v.startswith('.TH DIFFLINE 1') and 'diffline 0.6.1' in v and '.SH EXIT STATUS' in v and 'io_error' in v and '\r' not in v)
 run('文档元选项兼容',['--no-color','-q','-v','--man'],check=lambda v,e:v.startswith('.TH DIFFLINE'))
 for name,data in [('中文非BMP','中文😀\n'.encode()),('前导BOM',b'\xef\xbb\xbf'+ '中文😀\n'.encode()),('NUL和CtrlZ',b'A\0\x1a\n'),('合法U+FFFD','�\n'.encode()),('大于16KiB',('中'*6000+'😀\n').encode()),('空输入',b'')]:
  file=put('byte-'+name+'.txt',data)

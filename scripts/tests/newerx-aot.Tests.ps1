@@ -80,7 +80,7 @@ function Json-Result($r) {
     Require (-not $r.Out.Contains([char]27)) 'JSON含ANSI'
     $j=$r.Out|ConvertFrom-Json -AsHashtable -DateKind String
     Keys-Is $j @('tool','version','command','ok','result','error')
-    Require ($j.tool -eq 'newerx' -and $j.version -eq '0.5.0' -and $j.command -eq 'newerx') 'envelope身份错误'
+    Require ($j.tool -eq 'newerx' -and $j.version -eq '0.5.1' -and $j.command -eq 'newerx') 'envelope身份错误'
     return $j
 }
 function Report-Is($r,[string]$Side,[string]$First,[string]$Second,[string]$Evidence='') {
@@ -112,7 +112,7 @@ $t0=[datetime]::new(2026,1,1,0,0,0,[DateTimeKind]::Utc);$t1=$t0.AddSeconds(2);$t
 $a=Put ('中文-'+[char]::ConvertFromUtf32(0x1f680)+'.txt') ([byte[]]@(255,0,13,10))
 $b=Put 'b.txt' @();Stamp $a $t1;Stamp $b $t0
 $missing=Join-Path $fixture '未找到'
-$null=Invoke-Case version @('-V') -KeepStdinOpen -Check {param($r) Require ($r.Out.Trim() -eq 'newerx 0.5.0' -and $r.Err -eq '') '版本错误'}
+$null=Invoke-Case version @('-V') -KeepStdinOpen -Check {param($r) Require ($r.Out.Trim() -eq 'newerx 0.5.1' -and $r.Err -eq '') '版本错误'}
 $null=Invoke-Case help @('--help') -KeepStdinOpen -Check {param($r) Require ($r.Out.Contains('示例') -and $r.Out.Contains('--recursive') -and $r.Err -eq '') '帮助错误'}
 Invoke-ReportCase first @('--json',$a,$b) first $a $b
 Invoke-ReportCase second @('--json',$b,$a) second $b $a
