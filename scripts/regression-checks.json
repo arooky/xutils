@@ -2,6 +2,61 @@
   "schema": 2,
   "checks": [
     {
+      "id": "urlx-fuzz-contract",
+      "group": "合成回归",
+      "purpose": "Urlx有界fuzz目标/预算、真实进程树清理和证据拒绝契约",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python与可创建私有临时目录的正常权限；默认不调用Go",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/urlx-fuzz.Tests.py"
+      ],
+      "timeout_seconds": 90,
+      "trigger": "Urlx fuzz驱动或底层进程树执行器变化",
+      "result": null
+    },
+    {
+      "id": "urlx-fuzz-native",
+      "group": "显式变异专项",
+      "purpose": "Urlx三个既有目标各60秒真实覆盖引导变异，不替代全模块质量或完整证明",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "干净已提交仓库、固定原生Go、任务私有缓存与官方依赖服务",
+      "tools": [
+        "git"
+      ],
+      "inputs": {
+        "go": "executable",
+        "cache": "directory"
+      },
+      "argv": [
+        "{python}",
+        "scripts/urlx-fuzz.py",
+        "run",
+        "--go",
+        "{go}",
+        "--cache",
+        "{cache}",
+        "--output",
+        "{evidence}/fuzz"
+      ],
+      "timeout_seconds": 1300,
+      "trigger": "明确批准或显式选择Urlx有界fuzz专项；不隐式进入日常CI",
+      "result": {
+        "path": "fuzz/report.json",
+        "key": "ok",
+        "equals": true,
+        "manifest": true
+      }
+    },
+    {
       "id": "version-index",
       "group": "仓库事实",
       "purpose": "版本、标签或八列基线漂移",
@@ -560,6 +615,19 @@
   ],
   "profiles": [
     {
+      "id": "urlx-fuzz",
+      "purpose": "显式批准的Urlx有界fuzz专项",
+      "trigger": "明确选择三个既有Urlx目标的有限覆盖引导变异，两个平台分别运行",
+      "checks": [
+        "urlx-fuzz-contract",
+        "urlx-fuzz-native"
+      ],
+      "limitations": [
+        "每目标60秒、2个worker；有限运行不是完整正确性或安全证明，新增覆盖不等于已修复缺陷。",
+        "只认证报告所在原生平台，另需全module test/vet/race/漏洞检查，与 ci-contract 分开执行。"
+      ]
+    },
+    {
       "id": "repository",
       "purpose": "仓库事实与回归基础脚本",
       "trigger": "修改仓库索引、回归登记/入口、工作流或基础脚本",
@@ -578,7 +646,8 @@
         "ci-contract",
         "version-contract",
         "evidence-archive-contract",
-        "source-backup-contract"
+        "source-backup-contract",
+        "urlx-fuzz-contract"
       ],
       "limitations": [
         "只认证上述仓库和脚本契约；不代替产品构建、原生漏洞扫描或发布验收。",

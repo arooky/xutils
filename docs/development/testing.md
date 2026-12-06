@@ -1,5 +1,7 @@
 # 本地持续回归
 
+Urlx 有界 fuzz 的轻量 `urlx-fuzz-contract` 登记到 repository；真实变异只属于显式 `urlx-fuzz` 集合或 `urlx-fuzz-native` ID，不进入 ci-contract。运行前提交并保持工作树干净，使用固定原生 Go 与独占缓存；Windows/Linux 分别运行，命令、预算、失败输入保全与重放见 [专项说明](urlx-fuzz.md)。有限变异与普通 seed、全模块 Go 质量门禁分别报告；F10 云端继续停止。
+
 从仓库根运行下列命令。入口使用 Python 3.12+，执行阶段还需要 Git。Windows 使用 `python`，Linux 可换为 `python3`。请选用本机原生 PowerShell 7，WSL 中用 Linux Git 能正常读取的 clone。完整版本检查需要本地 `master`、产品标签及历史提交；无需访问项目 Actions。
 
 ```text

@@ -13,6 +13,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -209,7 +210,7 @@ def windows_job():
             api.CloseHandle(handle)
 
 
-def execute(argv, seconds, stdout, stderr, env):
+def execute(argv, seconds, stdout, stderr, env, cwd=None, guard=None):
     # stdout/stderr 直接写文件，后代持有管道也不会阻塞父进程读回。
     windows = os.name == "nt"
     handshake = ("import subprocess,sys\n"
@@ -218,11 +219,25 @@ def execute(argv, seconds, stdout, stderr, env):
     command = [sys.executable, "-I", "-c", handshake, *argv] if windows else argv
     with (windows_job() if windows else contextlib.nullcontext()) as attach:
         child = subprocess.Popen(command, stdin=subprocess.PIPE if windows else subprocess.DEVNULL,
-                                 stdout=stdout, stderr=stderr, cwd=ROOT, env=env, start_new_session=not windows)
+                                 stdout=stdout, stderr=stderr, cwd=cwd or ROOT, env=env, start_new_session=not windows)
         try:
             if windows:
                 attach(child)
-            code = child.wait(timeout=seconds)
+            deadline = time.monotonic() + seconds
+            while True:
+                if guard:
+                    guard()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(command, seconds)
+                try:
+                    code = child.wait(timeout=min(0.25, remaining))
+                    break
+                except subprocess.TimeoutExpired:
+                    if time.monotonic() >= deadline:
+                        raise
+            if guard:
+                guard()
             return ("passed" if code == 0 else "failed"), code
         except subprocess.TimeoutExpired:
             return "timeout", None
