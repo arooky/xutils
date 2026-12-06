@@ -52,6 +52,8 @@ python scripts/tests/script-catalog.Tests.py
 | `go-quality.py` | Go 双平台原生本地 test/vet/race 与漏洞门禁 | 人工调用；固定工具路径、官方依赖/漏洞服务、私有缓存/证据，生成夹具；不调用 CI |
 | `go-quality.json` | Go/扫描器版本、数据库、官方包 hash 与 race 适用范围 | go-quality.py 读取的策略数据；版本变化需复验 |
 | `tests/go-quality.Tests.py` | 解析/失败传播与真实 race、合成漏洞负控制 | 人工本地回归；显式五个路径参数才运行真实负控制，不替代产品门禁 |
+| `execution-boundaries.py` | 六工具外部原生执行边界与原件复查 | 显式来源清单/六工具Release或AOT，私有进程/控制台及有界证据；[说明](../docs/development/execution-boundaries.md) |
+| `tests/execution-boundaries.Tests.py` | 专项来源/失败传播/真实超时与双流上限收容回归 | Python标准库/Git，自建进程两层正负控制；不构建产品、不触发云端 |
 | `urlx-fuzz.py` | Urlx 三个既有目标的有界本地变异、原件复查与确定性重放 | 显式固定 Go、任务缓存与新证据目录；完整预算及失败保全见 [说明](../docs/development/urlx-fuzz.md)，不触发云端 |
 | `tests/urlx-fuzz.Tests.py` | 有界 fuzz 目标、预算、证据和进程树契约 | 默认轻量检查；显式 Go/cache/output 才运行独立合成模块真实负控制，与产品发现分开 |
 

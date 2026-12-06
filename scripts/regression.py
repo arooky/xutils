@@ -210,16 +210,18 @@ def windows_job():
             api.CloseHandle(handle)
 
 
-def execute(argv, seconds, stdout, stderr, env, cwd=None, guard=None):
+def execute(argv, seconds, stdout, stderr, env, cwd=None, guard=None, windows_no_window=False):
     # stdout/stderr 直接写文件，后代持有管道也不会阻塞父进程读回。
     windows = os.name == "nt"
+    # 仅显式消费方选择无窗口启动；原有调用默认语义保持。
+    no_window_flags = subprocess.CREATE_NO_WINDOW if windows and windows_no_window else 0
     handshake = ("import subprocess,sys\n"
                  "if sys.stdin.buffer.read(1) != b'1': sys.exit(1)\n"
-                 "sys.exit(subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL))")
+                 f"sys.exit(subprocess.call(sys.argv[1:], stdin=subprocess.DEVNULL, creationflags={no_window_flags}))")
     command = [sys.executable, "-I", "-c", handshake, *argv] if windows else argv
     with (windows_job() if windows else contextlib.nullcontext()) as attach:
         child = subprocess.Popen(command, stdin=subprocess.PIPE if windows else subprocess.DEVNULL,
-                                 stdout=stdout, stderr=stderr, cwd=cwd or ROOT, env=env, start_new_session=not windows)
+                                 stdout=stdout, stderr=stderr, cwd=cwd or ROOT, env=env, start_new_session=not windows, creationflags=no_window_flags)
         try:
             if windows:
                 attach(child)

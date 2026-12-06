@@ -2,6 +2,58 @@
   "schema": 2,
   "checks": [
     {
+      "id": "execution-boundaries-contract",
+      "group": "合成回归",
+      "purpose": "六工具外部执行专项的来源/证据拒绝、硬截止与所属进程收容正负控制",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python3.12+、Git和私有临时目录；不调用产品构建或云端",
+      "tools": [],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "scripts/tests/execution-boundaries.Tests.py"
+      ],
+      "timeout_seconds": 90,
+      "trigger": "执行边界专项驱动或其登记变化",
+      "result": null
+    },
+    {
+      "id": "execution-boundaries-native",
+      "group": "显式执行边界专项",
+      "purpose": "六工具本平台Release/AOT实物的argv、stdin/双流、退出结果、取消/信号及有意清理差异",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "干净已提交源码、六工具同源原生Release/AOT及可核构建来源清单；不替代各栈质量门禁",
+      "tools": [
+        "git"
+      ],
+      "inputs": {
+        "execution-manifest": "file"
+      },
+      "argv": [
+        "{python}",
+        "scripts/execution-boundaries.py",
+        "run",
+        "--manifest",
+        "{execution-manifest}",
+        "--output",
+        "{evidence}/boundaries"
+      ],
+      "timeout_seconds": 900,
+      "trigger": "明确选择六工具执行边界专项，由维护者单独运行",
+      "result": {
+        "path": "boundaries/report.json",
+        "key": "ok",
+        "equals": true,
+        "manifest": true
+      }
+    },
+    {
       "id": "urlx-fuzz-contract",
       "group": "合成回归",
       "purpose": "Urlx有界fuzz目标/预算、真实进程树清理和证据拒绝契约",
@@ -716,6 +768,20 @@
         "Go race/govulncheck及LinuxASan+UBSan尚未接入云端；本机产品改动仍按go/cpp集合验收"
       ],
       "purpose": "日常CI脚本契约，明确不证明产品完整认证"
+    },
+    {
+      "id": "execution-boundaries",
+      "purpose": "显式六工具执行边界原生实物专项及驱动契约",
+      "trigger": "本专项变更或用户明确执行T11；需显式本平台来源清单",
+      "checks": [
+        "execution-boundaries-contract",
+        "execution-boundaries-native"
+      ],
+      "limitations": [
+        "仅消费显式六工具本平台Release/AOT及严格等价产品输入，不认证缺少原件的历史构建。",
+        "保留六工具有意差异；Exitx未定义Unix子信号结果、Watchfile不承诺取消杀then、脱离组/Job的子进程不新增保证。",
+        "不替代源码变化触发的所属栈全量质量、发布/分发认证。"
+      ]
     }
   ]
 }
