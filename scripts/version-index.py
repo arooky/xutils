@@ -60,7 +60,7 @@ def audit(repo, ref, pwsh, scope='full'):
     if scope not in ('full', 'source'):
         raise ValueError('未知版本索引范围')
     script = Path(__file__).with_name('agent-workflow.ps1')
-    command = [pwsh, '-NoProfile', '-File', str(script), '-Action', 'Inspect', '-RepoRoot', str(repo), '-Ref', ref]
+    command = [pwsh, '-NoProfile', '-File', str(script), '-Action', 'Inspect', '-InspectScope', 'versions', '-RepoRoot', str(repo), '-Ref', ref]
     result = subprocess.run(command, capture_output=True, timeout=120)
     if result.returncode:
         raise RuntimeError(result.stderr.decode('utf-8', errors='replace'))

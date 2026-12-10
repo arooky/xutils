@@ -12,6 +12,9 @@ param(
     [string]$RepoRoot = '.',
     [string]$Ref = 'master',
     [string]$RequestPath,
+    [AllowEmptyString()][string]$InspectScope = 'full',
+    [AllowEmptyString()][string]$TaskId,
+    [switch]$ActiveOnly,
     [ValidateRange(0, 300)][int]$LockTimeoutSeconds = 30
 )
 
@@ -136,9 +139,7 @@ function Is-Ancestor { param([string]$Ancestor, [string]$Descendant)
 function Read-Blob { param([string]$Commit, [string]$Path)
     return (Invoke-Git -Arguments @('show', "$Commit`:$Path")).stdout
 }
-function Get-Inspection {
-    $commit = Resolve-Commit $Ref
-    $master = Resolve-Commit 'refs/heads/master'
+function Get-VersionTools { param([string]$commit, [string]$master)
     $files = @((Git-Text @('ls-tree', '-r', '--name-only', $commit)).Split("`n") | ForEach-Object { $_.TrimEnd("`r") })
     $readme = if ($files -ccontains 'README.md') { Read-Blob $commit 'README.md' } else { '' }
     $readmeSection = [regex]::Match($readme, '(?ms)^## (?:工具状态|命令)[^\r\n]*\r?\n(.*?)(?=^## |\z)')
@@ -283,6 +284,65 @@ function Get-Inspection {
         }
         $tools.Add(@{ tool = $tool; stack = $stack; designPath = $design; designVersion = $designVersion; readmeVersion = $readmeVersion; effectiveVersion = $effectiveVersion; effectiveSource = $effectiveSource; versionSources = $sources.ToArray(); tag = $tag; tagType = $tagType; tagCommit = $tagCommit; tagSourceVersion = $tagSourceVersion; mergedIntoMaster = $merged; verification = '未复验'; remoteRelease = '未验证'; sourceIssues = $sourceIssues; issues = $issues.ToArray() })
     }
+    return $tools.ToArray()
+}
+
+function Get-TaskProjection { param($Task)
+    $view = @{}
+    foreach ($key in @('taskId', 'batchId', 'tool', 'owner', 'stage', 'branch', 'worktree', 'coordinatorWorktree', 'taskRecord', 'acceptedSha', 'baseMaster', 'mergeCommit')) {
+        if ($Task.Contains($key)) { $view[$key] = $Task[$key] }
+    }
+    $view.pending = $Task.Contains('pending') -and $null -ne $Task.pending
+    try { $view.deliveryProof = Get-DeliveryState $Task } catch { $view.deliveryProof = @{ status = 'unverified'; reason = $_.Exception.Message } }
+    $view.evidenceAvailability = @(Get-EvidenceAvailability $Task)
+    $view.localCleanup = Get-LocalCleanup $Task
+    if ($Task.Contains('closeout')) {
+        $scopeTask = Get-ScopeTask $Task
+        $view.closeout = @{}
+        foreach ($key in @('stage', 'acceptedSha', 'baseMaster', 'mergeCommit')) {
+            if ($Task.closeout.Contains($key)) { $view.closeout[$key] = $Task.closeout[$key] }
+        }
+        $view.closeout.pending = $Task.closeout.Contains('pending') -and $null -ne $Task.closeout.pending
+        try { $view.closeout.deliveryProof = Get-DeliveryState $scopeTask } catch { $view.closeout.deliveryProof = @{ status = 'unverified'; reason = $_.Exception.Message } }
+        $view.closeout.evidenceAvailability = @(Get-EvidenceAvailability $scopeTask)
+    }
+    return $view
+}
+
+function Get-TaskInspection { param([string]$commit, [string]$master)
+    $exists = Test-Path -LiteralPath $script:StatePath
+    $runtimeError = $null; $total = $null; $count = $null; $tasks = @(); $missing = @()
+    if ($exists) {
+        try {
+            $runtimeState = Read-State
+            # 只投影选中任务，但清理归属必须保留全runtime中的路径复用事实。
+            $script:InspectionTasks = @($runtimeState.tasks.Values)
+            $total = $script:InspectionTasks.Count
+            $selected = @($script:InspectionTasks | Where-Object {
+                ([string]::IsNullOrEmpty($TaskId) -or $_.taskId -ceq $TaskId) -and
+                (-not $ActiveOnly -or $_.stage -cne 'released')
+            })
+            $count = $selected.Count
+            if (-not [string]::IsNullOrEmpty($TaskId) -and $count -eq 0) { $missing = @($TaskId) }
+            $ids = [string[]]@($selected | ForEach-Object { $_.taskId })
+            [Array]::Sort($ids, [StringComparer]::Ordinal)
+            $tasks = @(foreach ($id in $ids) { Get-TaskProjection ($selected | Where-Object { $_.taskId -ceq $id } | Select-Object -First 1) })
+        } catch {
+            $runtimeError = "运行态无法读取，保留原文件：$($_.Exception.Message)"
+            $total = $null; $count = $null; $tasks = @(); $missing = @()
+        }
+    }
+    return @{ schemaVersion = 1; inspectScope = 'tasks'; ref = $Ref; commit = $commit; masterCommit = $master; repoRoot = $script:Root; commonDir = $script:Common; runtimeExists = $exists; runtimeError = $runtimeError; localStatus = $(if ($null -ne $runtimeError) { 'runtime-invalid' } elseif (-not $exists) { 'runtime-absent-ownership-unknown' } else { 'runtime-present-cleanup-separate' }); selection = @{ taskId = $(if ([string]::IsNullOrEmpty($TaskId)) { $null } else { $TaskId }); activeOnly = [bool]$ActiveOnly; totalRuntimeTasks = $total; selectedTaskCount = $count; notFoundTaskIds = $missing }; runtimeTasks = $tasks }
+}
+
+function Get-Inspection {
+    $commit = Resolve-Commit $Ref
+    $master = Resolve-Commit 'refs/heads/master'
+    if ($InspectScope -ceq 'tasks') { return Get-TaskInspection $commit $master }
+    $tools = @(Get-VersionTools $commit $master)
+    if ($InspectScope -ceq 'versions') {
+        return @{ inspectScope = 'versions'; ref = $Ref; commit = $commit; masterCommit = $master; repoRoot = $script:Root; tools = $tools }
+    }
     $chains = @{}
     foreach ($command in @('git', 'pwsh', 'dotnet', 'go', 'cmake', 'ctest', 'ninja', 'wsl')) {
         $found = Get-Command $command -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -312,7 +372,7 @@ function Get-Inspection {
             })
         } catch { $runtimeError = "运行态无法读取，保留原文件：$($_.Exception.Message)" }
     }
-    return @{ ref = $Ref; commit = $commit; masterCommit = $master; repoRoot = $script:Root; commonDir = $script:Common; worktrees = @(Get-Worktrees); dirty = Git-Text @('status', '--porcelain=v1', '--untracked-files=all'); remotes = @((Git-Text @('remote')).Split("`n") | Where-Object { $_ }); toolchains = $chains; tools = $tools.ToArray(); runtimeExists = Test-Path -LiteralPath $script:StatePath; runtimeTasks = $runtimeTasks; runtimeError = $runtimeError; portableProofs = @(Get-PortableProofs $commit); localStatus = $(if ($null -ne $runtimeError) { 'runtime-invalid' } elseif (-not (Test-Path -LiteralPath $script:StatePath)) { 'runtime-absent-ownership-unknown' } else { 'runtime-present-cleanup-separate' }) }
+    return @{ ref = $Ref; commit = $commit; masterCommit = $master; repoRoot = $script:Root; commonDir = $script:Common; worktrees = @(Get-Worktrees); dirty = Git-Text @('status', '--porcelain=v1', '--untracked-files=all'); remotes = @((Git-Text @('remote')).Split("`n") | Where-Object { $_ }); toolchains = $chains; tools = $tools; runtimeExists = Test-Path -LiteralPath $script:StatePath; runtimeTasks = $runtimeTasks; runtimeError = $runtimeError; portableProofs = @(Get-PortableProofs $commit); localStatus = $(if ($null -ne $runtimeError) { 'runtime-invalid' } elseif (-not (Test-Path -LiteralPath $script:StatePath)) { 'runtime-absent-ownership-unknown' } else { 'runtime-present-cleanup-separate' }) }
 }
 
 function Acquire-Lock {
@@ -557,12 +617,20 @@ function Invoke-Integration { param($Task)
 }
 
 try {
+    $newInspectParameters = @('InspectScope', 'TaskId', 'ActiveOnly') | Where-Object { $PSBoundParameters.ContainsKey($_) }
+    if ($Action -ine 'Inspect' -and @($newInspectParameters).Count -gt 0) { throw 'InspectScope、TaskId、ActiveOnly 仅用于 Inspect。' }
+    if ($InspectScope -cnotin @('full', 'versions', 'tasks')) { throw 'InspectScope 必须为 full、versions 或 tasks。' }
+    if (($PSBoundParameters.ContainsKey('TaskId') -or $PSBoundParameters.ContainsKey('ActiveOnly')) -and $InspectScope -cne 'tasks') { throw 'TaskId、ActiveOnly 仅用于 tasks 范围。' }
+    if ($PSBoundParameters.ContainsKey('TaskId')) {
+        if ($TaskId -cnotmatch '^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$') { throw 'TaskId 必须为单个非空精确任务 ID。' }
+        if ($PSBoundParameters.ContainsKey('ActiveOnly')) { throw 'TaskId 与 ActiveOnly 互斥。' }
+    }
     $script:Root = [IO.Path]::GetFullPath($RepoRoot)
     $script:Root = Git-Text @('rev-parse', '--show-toplevel')
     $script:Common = Git-Text @('rev-parse', '--path-format=absolute', '--git-common-dir')
     $script:Runtime = Join-Path $script:Common 'xutils-workflow'
     $script:StatePath = Join-Path $script:Runtime 'state.json'
-    if ($Action -ceq 'Inspect') {
+    if ($Action -ieq 'Inspect') {
         # 一次只读调用固定采集快照，避免每个历史任务重复启动Git遍历主干。
         $script:ReadOnlyGitCache = @{}
         Get-Inspection | ConvertTo-Json -Depth 30

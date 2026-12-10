@@ -197,3 +197,5 @@ python scripts/tests/script-catalog.Tests.py
 - T02 的旧 `ArtifactPath/Strict/ReportFile/hash` 方案只保全为设计参考，未迁入现行接口。两份 remediation 历史专项脚本未证明完全被覆盖，继续保全于原归档；去向见 T02历史差异。本次既未恢复旧原型，也未把“现行没有自动调用”解释成可删。
 
 维护本清单时同步新增/移动/删除路径和调用证据，再运行 `script-catalog.Tests.py`。该检查只守护清单完整性与少量关键调用链，不推断弃用、不替代实际门禁或自动把专项接入 CI。
+
+T12扩展既有`tests/version-index.Tests.py`：默认full/versions共享模型、tasks精确/active筛选与白名单、runtime未知/损坏、调用禁止断言及真实UTF8 bytes捕获。沿repository集合version-contract运行，不新增runner；Windows CP936仅测试子进程，静态/脚本证据不认证所有IDE。

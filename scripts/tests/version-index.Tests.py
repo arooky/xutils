@@ -67,6 +67,198 @@ class InspectTests(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr.decode('utf-8', errors='replace'))
         return {r['tool']: r for r in json.loads(r.stdout.decode('utf-8-sig'))['tools']}
 
+    def query(self, *args, expected=0, script=None, env=None):
+        command = [os.environ.get('F09_PWSH', 'pwsh'), '-NoProfile', '-File',
+                   str(script or ROOT / 'scripts/agent-workflow.ps1'), '-RepoRoot', str(self.repo), '-Ref', 'HEAD', *args]
+        result = subprocess.run(command, capture_output=True, timeout=60, env=env,
+                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+        self.assertEqual(result.returncode, expected, result.stderr.decode('utf-8'))
+        if expected:
+            return result
+        try:
+            text = result.stdout.decode('utf-8-sig', errors='strict')
+            return json.loads(text)
+        except (UnicodeDecodeError, json.JSONDecodeError) as error:
+            # 失败原bytes与解码阶段必须可复查，不用替换字符将坏JSON伪装成功。
+            folder = Path(os.environ.get('T12_FAILURE_BYTES', tempfile.gettempdir()))
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / ('t12-' + type(error).__name__ + '.stdout.bin')).write_bytes(result.stdout)
+            raise
+
+    def runtime(self, tasks, schema=2):
+        path = self.repo / '.git/xutils-workflow/state.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({'schemaVersion': schema, 'tasks': tasks}, ensure_ascii=False), encoding='utf-8')
+        return path
+
+    def task(self, task_id='a', stage='developing'):
+        return dict(taskId=task_id, batchId='fixture', tool='fixture', owner='中文 空格 \"反斜杠\\ 非BMP😀',
+                    stage=stage, kind='workflow', branch='codex/' + task_id,
+                    worktree=str(self.repo / '自有 空格😀'), coordinatorWorktree=str(self.repo / '自有 空格😀'),
+                    taskRecord=str(self.repo / '记录.md'), pending=None,
+                    token='不可输出SECRET', checks=[dict(id='gate', command='不可输出SECRET', evidencePath=str(self.repo / 'missing.log'))],
+                    review={'summary': '不可输出SECRET'}, recoveryHistory=['不可输出SECRET'],
+                    authorization='不可输出SECRET', env={'secret': '不可输出SECRET'})
+
+    def test_query_default_full_and_versions_same_parser(self):
+        full = self.query()
+        self.assertEqual(full, self.query('-InspectScope', 'full'))
+        # 同夹具真实旧脚本full结果规范化相等，不只检查字段名。
+        legacy = self.repo / 'legacy'
+        legacy.mkdir()
+        for name in ('agent-workflow.ps1','agent-workflow-closeout.ps1'):
+            old = subprocess.check_output(['git','-C',str(ROOT),'show','1c0748cd:scripts/'+name])
+            (legacy/name).write_bytes(old)
+        self.assertEqual(self.query(script=legacy/'agent-workflow.ps1'), self.query())
+
+        self.assertNotIn('inspectScope', full)
+        self.assertEqual(set(full), {'ref','commit','masterCommit','repoRoot','commonDir','worktrees','dirty','remotes','toolchains','tools','runtimeExists','runtimeTasks','runtimeError','portableProofs','localStatus'})
+        versions = self.query('-InspectScope', 'versions')
+        self.assertEqual(versions['tools'], full['tools'])
+        self.assertEqual(set(versions), {'inspectScope','ref','commit','masterCommit','repoRoot','tools'})
+        self.assertIsInstance(versions['tools'], list)
+        self.assertEqual(versions['tools'][0]['verification'], '未复验')
+        self.assertEqual(versions['tools'][0]['remoteRelease'], '未验证')
+        # 零/一/多元素必须都是JSON数组，防止PowerShell管道解包改变模型。
+        for count in (1, 0):
+            self.git('rm', 'docs/tools/timex.md' if count else 'docs/tools/hashx.md')
+            self.commit()
+            result = self.query('-InspectScope', 'versions')
+            self.assertIsInstance(result['tools'], list)
+            self.assertEqual(len(result['tools']), count)
+            self.assertEqual(result['tools'], self.query()['tools'])
+
+    def test_tasks_missing_corrupt_empty_runtime_are_distinct(self):
+        absent = self.query('-InspectScope', 'tasks', '-TaskId', 'unknown')
+        self.assertFalse(absent['runtimeExists'])
+        self.assertIsNone(absent['selection']['totalRuntimeTasks'])
+        self.assertIsNone(absent['selection']['selectedTaskCount'])
+        self.assertEqual(absent['selection']['notFoundTaskIds'], [])
+        self.assertFalse((self.repo / '.git/xutils-workflow').exists())
+        path = self.runtime({})
+        empty = self.query('-InspectScope', 'tasks', '-TaskId', 'unknown')
+        self.assertEqual(empty['selection']['notFoundTaskIds'], ['unknown'])
+        self.assertEqual(empty['selection']['totalRuntimeTasks'], 0)
+        self.assertEqual(empty['selection']['selectedTaskCount'], 0)
+        path.write_bytes(b'{broken')
+        bad = self.query('-InspectScope', 'tasks')
+        self.assertEqual(bad['localStatus'], 'runtime-invalid')
+        self.assertIsNotNone(bad['runtimeError'])
+        self.assertIsNone(bad['selection']['totalRuntimeTasks'])
+        self.assertIsNone(bad['selection']['selectedTaskCount'])
+        self.assertEqual(path.read_bytes(), b'{broken')
+
+    def test_tasks_filters_whitelist_and_layers_v1_v2(self):
+        Path(self.task()['worktree']).mkdir()  # 真实残留目录，不能把不存在路径误断言成未清理。
+        for schema in (1, 2):
+            with self.subTest(schema=schema):
+                active = self.task('a')
+                active['closeout'] = dict(stage='claimed', pending={'command': '不可输出SECRET'},
+                                         checks=active['checks'], review=active['review'], recoveryHistory=['不可输出SECRET'], cleanupResources=[])
+                if schema == 2:
+                    active['protocolVersion'] = 2
+                released = self.task('b', 'released')
+                self.runtime({'b': released, 'a': active}, schema)
+                all_tasks = self.query('-InspectScope', 'tasks')
+                self.assertEqual([t['taskId'] for t in all_tasks['runtimeTasks']], ['a','b'])
+                selected = self.query('-InspectScope', 'tasks', '-TaskId', 'a')
+                self.assertEqual(selected['selection']['totalRuntimeTasks'], 2)
+                self.assertEqual(selected['selection']['selectedTaskCount'], 1)
+                task = selected['runtimeTasks'][0]
+                self.assertEqual(task['owner'], active['owner'])
+                self.assertIs(task['pending'], False)
+                self.assertIs(task['closeout']['pending'], True)
+                self.assertEqual(set(task['closeout']), {'stage','pending','deliveryProof','evidenceAvailability'})
+                self.assertNotIn('不可输出SECRET', json.dumps(selected, ensure_ascii=False))
+                self.assertEqual(task['deliveryProof']['status'], 'not-merged')
+                self.assertFalse(task['evidenceAvailability'][0]['originalAvailable'])
+                self.assertFalse(task['localCleanup']['verified'])  # b仍复用同路径，不凭筛选结果称可删。
+                self.assertEqual([t['taskId'] for t in self.query('-InspectScope','tasks','-ActiveOnly')['runtimeTasks']], ['a'])
+                self.assertEqual(len(self.query('-InspectScope','tasks','-ActiveOnly:$false')['runtimeTasks']), 2)
+                self.assertEqual(self.query('-InspectScope','tasks','-TaskId','A')['selection']['notFoundTaskIds'], ['A'])
+                self.assertNotIn('overall', selected)
+                self.assertNotIn('tools', selected)
+                self.assertNotIn('portableProofs', selected)
+
+    def test_selected_released_path_reuse_uses_unselected_active_identity(self):
+        reused = self.repo / '复用 空格😀'
+        self.git('worktree', 'add', '-b', 'codex/b', str(reused))
+        try:
+            old, current = self.task('a', 'released'), self.task('b')
+            for task in (old,current):
+                task.update(worktree=str(reused),coordinatorWorktree=str(reused))
+            self.runtime({'a':old,'b':current})
+            result = self.query('-InspectScope','tasks','-TaskId','a')
+            self.assertIsNone(result['runtimeError'])
+            cleanup = result['runtimeTasks'][0]['localCleanup']
+            self.assertTrue(cleanup['verified'])
+            self.assertTrue(cleanup['worktrees'][0]['reusedByOtherTask'])
+            self.assertTrue(cleanup['worktrees'][0]['attributedToOtherTask'])
+            self.assertEqual(cleanup['worktrees'][0]['classification'], 'reused-by-other-task')
+        finally:
+            self.git('worktree','remove',str(reused))
+
+    def test_query_invalid_combinations_exit_one(self):
+        for args in [('-InspectScope','bogus'), ('-InspectScope',''), ('-TaskId','a'),
+                     ('-InspectScope','versions','-ActiveOnly'), ('-InspectScope','tasks','-TaskId',''),
+                     ('-InspectScope','tasks','-TaskId',' a'), ('-InspectScope','tasks','-TaskId','a,b'),
+                     ('-InspectScope','tasks','-TaskId','a','-ActiveOnly:$false'),
+                     ('-Action','Claim','-InspectScope','full'), ('-Action','Update','-ActiveOnly:$false')]:
+            with self.subTest(args=args):
+                failed = self.query(*args, expected=1)
+                self.assertEqual(failed.stdout, b'')
+                self.assertTrue(failed.stderr)
+        self.assertEqual(self.query('-Action','inspect','-InspectScope','tasks')['inspectScope'], 'tasks')
+
+    def test_query_calls_do_not_collect_unrelated_or_unselected(self):
+        # 从真实文件AST载入实际函数，桩只作为禁止调用/选中调用记录，不另写查询实现。
+        driver = self.repo / 'scope-probe.ps1'
+        driver.write_text(r'''param([string]$RepoRoot,[string]$Ref,[string]$InspectScope,[string]$TaskId)
+$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest
+$script:Utf8=[Text.UTF8Encoding]::new($false); [Console]::OutputEncoding=$script:Utf8
+$source=__SOURCE__
+. (Join-Path (Split-Path $source) 'agent-workflow-closeout.ps1')
+$tokens=$null;$errors=$null;$ast=[Management.Automation.Language.Parser]::ParseFile($source,[ref]$tokens,[ref]$errors)
+foreach($f in $ast.FindAll({param($n) $n -is [Management.Automation.Language.FunctionDefinitionAst]},$false)){ . ([scriptblock]::Create($f.Extent.Text)) }
+$script:Root=$RepoRoot;$script:Common=Join-Path $RepoRoot '.git';$script:Runtime=Join-Path $script:Common 'xutils-workflow';$script:StatePath=Join-Path $script:Runtime 'state.json';$script:ReadOnlyGitCache=@{};$script:MergeIndexMaster=$null;$script:MergeIndex=@{};$ActiveOnly=$false
+function Get-PortableProofs { throw '不得扫描portable' }
+function Get-Command { throw '不得扫描工具链' }
+if($InspectScope -eq 'versions') {
+ function Read-State { throw '不得读runtime' }
+ function Get-LocalCleanup { throw '不得读清理' }
+ function Get-Worktrees { throw '不得读工作树' }
+} else {
+ function Get-VersionTools { throw '不得读工具版本' }
+ function Get-DeliveryState { param($Task) if($Task.taskId -cne 'a'){throw '未选任务证明被执行'}; @{status='selected-a'} }
+ function Get-EvidenceAvailability { param($Task) if($Task.taskId -cne 'a'){throw '未选任务原件被执行'}; @() }
+ function Get-LocalCleanup { param($Task) if($Task.taskId -cne 'a'){throw '未选任务清理被执行'}; @{total=$script:InspectionTasks.Count} }
+}
+Get-Inspection | ConvertTo-Json -Depth 30
+'''.replace('__SOURCE__', "'" + str(ROOT / 'scripts/agent-workflow.ps1').replace("'", "''") + "'"), encoding='utf-8')
+        self.runtime({'a':self.task('a'), 'b':self.task('b')})
+        self.assertEqual(len(self.query('-InspectScope','versions',script=driver)['tools']), 2)
+        selected = self.query('-InspectScope','tasks','-TaskId','a',script=driver)
+        self.assertIsNone(selected['runtimeError'])
+        self.assertEqual(selected['runtimeTasks'][0]['deliveryProof']['status'], 'selected-a')
+        self.assertEqual(selected['runtimeTasks'][0]['localCleanup']['total'], 2)
+
+    @unittest.skipUnless(os.name == 'nt', 'CP936宿主仅Windows，Linux另跑原生UTF8捕获')
+    def test_cp936_host_captures_real_utf8_subprocess_bytes(self):
+        # CP936仅限新Python宿主，整个链无console/codepage修改。
+        self.runtime({'a':self.task('a')})
+        driver = self.repo / 'cp936-host.py'
+        driver.write_text("import subprocess,json,sys\n"
+                          "r=subprocess.run(sys.argv[1:],capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=60)\n"
+                          "open('cp936-stdout.bin','wb').write(r.stdout)\n"
+                          "assert r.returncode==0,r.stderr\n"
+                          "x=json.loads(r.stdout.decode('utf-8',errors='strict'))\n"
+                          "assert x['runtimeTasks'][0]['owner']==" + repr(self.task()['owner']) + "\n"
+                          "print('UTF8 JSON passed')\n", encoding='utf-8')
+        env=dict(os.environ, PYTHONIOENCODING='cp936:strict', PYTHONUTF8='0')
+        result=subprocess.run([sys.executable,str(driver),os.environ.get('F09_PWSH','pwsh'),'-NoProfile','-File',str(ROOT/'scripts/agent-workflow.ps1'),'-RepoRoot',str(self.repo),'-InspectScope','tasks'],cwd=self.repo,env=env,capture_output=True,creationflags=subprocess.CREATE_NO_WINDOW,timeout=70)
+        self.assertEqual(result.returncode,0,result.stderr.decode('cp936',errors='strict'))
+        self.assertEqual(result.stdout.strip(),b'UTF8 JSON passed')
+
     def test_source_object_ancestor_and_version_are_separate(self):
         commit = self.git('rev-parse', 'HEAD')
         inventory = {'tools': [{'tool': 'hashx', 'tagCommit': commit, 'stack': 'cpp', 'effectiveSource': 'xutils-cpp/apps/hashx/CMakeLists.txt'}]}
@@ -214,6 +406,7 @@ class InspectTests(unittest.TestCase):
         source = self.scoped_audit('source')
         self.assertTrue(source['ok'], source['issues'])
         self.assertEqual(source['certificationScope'], 'source-consistency-only')
+        self.assertEqual(source['command'][source['command'].index('-InspectScope')+1], 'versions')
         self.assertFalse(source['fullIndexCertified'])
         self.assertFalse(source['productDeliveryCertified'])
         self.assertFalse(source['checks']['localTagsAndMaster'])
