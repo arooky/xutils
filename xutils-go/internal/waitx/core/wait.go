@@ -25,6 +25,7 @@ type Options struct {
 	Target       string
 	Timeout      time.Duration
 	Interval     time.Duration
+	StableFor    time.Duration
 	Once         bool
 	Invert       bool
 	Contains     string
@@ -71,12 +72,13 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 	}
 	start := now()
 	report := &WaitReport{
-		Kind:       string(opts.Kind),
-		Target:     displayTarget,
-		Once:       opts.Once,
-		Invert:     opts.Invert,
-		IntervalMs: DurationMs(opts.Interval),
-		TimeoutMs:  TimeoutMsPtr(opts.Timeout),
+		Kind:        string(opts.Kind),
+		Target:      displayTarget,
+		Once:        opts.Once,
+		Invert:      opts.Invert,
+		IntervalMs:  DurationMs(opts.Interval),
+		StableForMs: TimeoutMsPtr(opts.StableFor),
+		TimeoutMs:   TimeoutMsPtr(opts.Timeout),
 	}
 
 	base := ctx
@@ -140,6 +142,7 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 	}
 
 	var last ProbeResult
+	var stable stability
 	attempts := 0
 	for {
 		if sig := takeSig(); sig != nil {
@@ -161,6 +164,9 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 		pt := probeTimeout(opts, remaining)
 		pctx, cancelProbe := context.WithTimeout(sigCtx, pt)
 		last = applyInvert(opts, probe(pctx))
+		if opts.StableFor > 0 {
+			last = stable.sample(last, now(), opts.StableFor)
+		}
 		cancelProbe()
 		attempts++
 		if opts.Observer != nil {
@@ -175,6 +181,9 @@ func Wait(ctx context.Context, opts Options) (result Outcome) {
 
 		if sig := takeSig(); sig != nil {
 			return finish(ExitCodeForSignal(sig), nil, last, attempts)
+		}
+		if opts.Kind == KindFile && !opts.Once && opts.Timeout > 0 && now().Sub(start) >= opts.Timeout {
+			return finish(ExitTimeout, &Error{Code: CodeTimeout, Message: fmt.Sprintf("timeout after %s waiting for %s %s", opts.Timeout, opts.Kind, displayTarget)}, last, attempts)
 		}
 		if last.OK {
 			return finish(ExitOK, nil, last, attempts)
@@ -253,7 +262,7 @@ func applyInvert(opts Options, r ProbeResult) ProbeResult {
 	if !opts.Invert {
 		return r
 	}
-	if r.PermError {
+	if r.PermError || r.incomplete {
 		return r
 	}
 	if opts.Kind == KindFile && opts.Contains == "" && r.Empty {

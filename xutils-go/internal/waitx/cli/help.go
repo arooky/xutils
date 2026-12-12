@@ -5,7 +5,7 @@ import "github.com/xutils/xutils-go/internal/waitx/core"
 func targetHelpExamples(kind core.Kind) []string {
 	switch kind {
 	case core.KindFile:
-		return []string{"waitx --once file .", "waitx --json --once --contains ready file ./ready.txt"}
+		return []string{"waitx --once file .", "waitx --json --once --contains ready file ./ready.txt", "waitx file ready.txt --stable-for 500ms --interval 100ms --timeout 5s"}
 	case core.KindTCP:
 		return []string{"waitx --once tcp 127.0.0.1:1", "waitx --once --invert tcp 127.0.0.1:1"}
 	case core.KindHTTP:

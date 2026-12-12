@@ -64,7 +64,7 @@ _waitx() {
     --completion) words='bash zsh pwsh' ;;
     --method) words='GET HEAD' ;;
     --timeout|-t) words='30s 1m 0' ;;
-    --interval|-i) words='500ms 1s 2s' ;;
+    --interval|-i|--stable-for) words='500ms 1s 2s' ;;
     --contains|--header|--user|--expect-status) return 0 ;;
     *)
       if [[ "$cur" == -* ]]; then words='%s'
@@ -92,7 +92,7 @@ _waitx() {
     --completion) candidates=(bash zsh pwsh) ;;
     --method) candidates=(GET HEAD) ;;
     --timeout|-t) candidates=(30s 1m 0) ;;
-    --interval|-i) candidates=(500ms 1s 2s) ;;
+    --interval|-i|--stable-for) candidates=(500ms 1s 2s) ;;
     --contains|--header|--user|--expect-status) return 0 ;;
     *)
       if [[ "$cur" == -* ]]; then candidates=(%s)
@@ -125,7 +125,7 @@ Register-ArgumentCompleter -Native -CommandName waitx,waitx.exe -ScriptBlock {
     '--completion' { $candidates=@('bash','zsh','pwsh'); break }
     '--method' { $candidates=@('GET','HEAD'); break }
     { $_ -in '--timeout','-t' } { $candidates=@('30s','1m','0'); break }
-    { $_ -in '--interval','-i' } { $candidates=@('500ms','1s','2s'); break }
+    { $_ -in '--interval','-i','--stable-for' } { $candidates=@('500ms','1s','2s'); break }
     { $_ -in '--contains','--header','--user','--expect-status' } { return }
     default {
       if ($wordToComplete.StartsWith('-')) { $candidates=@(%s) }

@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "waitx"
-	Version     = "0.10.3"
+	Version     = "0.11.0"
 	CommandName = "waitx"
 )
 
@@ -79,6 +79,7 @@ type WaitReport struct {
 	ElapsedMs   float64     `json:"elapsed_ms"`
 	TimeoutMs   *float64    `json:"timeout_ms"`
 	IntervalMs  float64     `json:"interval_ms"`
+	StableForMs *float64    `json:"stable_for_ms,omitempty"`
 	LastMessage string      `json:"last_message"`
 	Exec        *ExecReport `json:"exec,omitempty"`
 }

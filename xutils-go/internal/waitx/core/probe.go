@@ -15,19 +15,27 @@ import (
 
 // ProbeResult 是一次探测的结果。
 type ProbeResult struct {
-	OK        bool
-	Message   string
-	PermError bool
-	Verbose   string
-	Detail    string
-	Empty     bool // 普通文件且 Size==0；供 --invert 空约定使用
+	OK         bool
+	Message    string
+	PermError  bool
+	Verbose    string
+	Detail     string
+	file       os.FileInfo
+	incomplete bool // 读取中断或观察对象发生变化，不能据此判断反向条件成立。
+	Empty      bool // 普通文件且 Size==0；供 --invert 空约定使用
 }
 
 // ProbeFunc 可注入的探测；nil 时按 Kind 使用真实探测。
 type ProbeFunc func(ctx context.Context) ProbeResult
 
 func probeFile(ctx context.Context, path, contains string) ProbeResult {
-	_ = ctx
+	return inspectFile(ctx, path, contains, false, openForProbe)
+}
+
+func inspectFile(ctx context.Context, path, contains string, stable bool, open func(string) (*os.File, error)) ProbeResult {
+	if err := ctx.Err(); err != nil {
+		return fileError(err)
+	}
 	fi, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -36,10 +44,10 @@ func probeFile(ctx context.Context, path, contains string) ProbeResult {
 		if os.IsPermission(err) {
 			return ProbeResult{OK: false, Message: "permission denied", PermError: true}
 		}
-		return ProbeResult{OK: false, Message: err.Error()}
+		return fileError(err)
 	}
 	empty := fi.Mode().IsRegular() && fi.Size() == 0
-	if contains == "" {
+	if contains == "" && !stable {
 		return ProbeResult{
 			OK:      true,
 			Message: "exists",
@@ -50,20 +58,41 @@ func probeFile(ctx context.Context, path, contains string) ProbeResult {
 	if !fi.Mode().IsRegular() {
 		return ProbeResult{OK: false, Message: "not a regular file", Detail: fi.Mode().String()}
 	}
-	f, err := os.Open(path)
+	f, err := open(path)
 	if err != nil {
 		if os.IsPermission(err) {
 			return ProbeResult{OK: false, Message: "permission denied", PermError: true}
 		}
-		return ProbeResult{OK: false, Message: err.Error()}
+		return fileError(err)
 	}
 	defer f.Close()
-	window, err := readFileWindow(f, fi.Size())
+	// 长度和读取窗口必须来自同一打开句柄。初次 Stat 仅用于排除已知特殊文件。
+	info, err := f.Stat()
 	if err != nil {
-		if os.IsPermission(err) {
-			return ProbeResult{OK: false, Message: "permission denied", PermError: true}
+		return fileError(err)
+	}
+	if !info.Mode().IsRegular() {
+		return ProbeResult{Message: "not a regular file", incomplete: true}
+	}
+	var window []byte
+	if contains != "" {
+		window, err = readFileWindow(f, info.Size())
+		if err != nil {
+			return fileError(err)
 		}
-		return ProbeResult{OK: false, Message: err.Error()}
+	}
+	current, err := os.Stat(path)
+	if err != nil {
+		return fileError(err)
+	}
+	if !sameSample(info, current) {
+		return ProbeResult{Message: "file changed", incomplete: true}
+	}
+	if err := ctx.Err(); err != nil {
+		return fileError(err)
+	}
+	if contains == "" {
+		return ProbeResult{OK: true, Message: "exists", file: info}
 	}
 	if !bytes.Contains(window, []byte(contains)) {
 		return ProbeResult{
@@ -75,6 +104,7 @@ func probeFile(ctx context.Context, path, contains string) ProbeResult {
 	return ProbeResult{
 		OK:      true,
 		Message: "contains",
+		file:    info,
 		Detail:  fmt.Sprintf("window %d bytes", len(window)),
 	}
 }
@@ -305,7 +335,7 @@ func realProbe(opts Options) ProbeFunc {
 	switch opts.Kind {
 	case KindFile:
 		return func(ctx context.Context) ProbeResult {
-			return probeFile(ctx, opts.Target, opts.Contains)
+			return inspectFile(ctx, opts.Target, opts.Contains, opts.StableFor > 0, openForProbe)
 		}
 	case KindTCP:
 		return func(ctx context.Context) ProbeResult {

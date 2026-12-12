@@ -24,6 +24,8 @@ import (
 type Options struct {
 	Timeout      string
 	Interval     string
+	StableFor    string
+	stableSet    bool
 	Once         bool
 	Invert       bool
 	Contains     string
@@ -101,6 +103,16 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) (exitCode in
 		}, core.ExitUsage)
 	}
 
+	var stable time.Duration
+	if opts.stableSet {
+		if kind != core.KindFile || opts.Once || opts.Invert {
+			return emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--stable-for 只用于 file，不能与 --once 或 --invert 合用"}, core.ExitUsage)
+		}
+		stable, errObj = core.ParseDuration("--stable-for", opts.StableFor)
+		if errObj != nil || stable <= 0 {
+			return emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeInvalidInput, Message: "--stable-for 需要正时长，例如 500ms"}, core.ExitInvalidInput)
+		}
+	}
 	if opts.containsSet && opts.Contains == "" {
 		return emitFatal(stdout, stderr, opts, &core.Error{
 			Code:    core.CodeUsageError,
@@ -236,6 +248,7 @@ func Run(args []string, stdout, stderr io.Writer, stderrIsTTY bool) (exitCode in
 		Target:       target,
 		Timeout:      timeout,
 		Interval:     interval,
+		StableFor:    stable,
 		Once:         opts.Once,
 		Invert:       opts.Invert,
 		Contains:     opts.Contains,
@@ -273,6 +286,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 	fs.StringVarP(&opts.Interval, "interval", "i", "1s", "未就绪时的检查间隔（必须大于0）")
 	fs.BoolVar(&opts.Once, "once", false, "只探测一次，不等待")
 	fs.BoolVar(&opts.Invert, "invert", false, "等待相反条件；各类型含义见类型帮助")
+	fs.StringVar(&opts.StableFor, "stable-for", "", "file 同一普通文件大小和修改时间持续不变的时长，不与 --once、--invert 合用")
 	fs.StringVar(&opts.Contains, "contains", "", "file/http 内容须含该字面量子串")
 	fs.StringVar(&opts.ExpectStatus, "expect-status", "", "http 精确状态码（逗号分隔）；空=任意 2xx")
 	fs.BoolVarP(&opts.Insecure, "insecure", "k", false, "https 跳过 TLS 证书校验")
@@ -321,6 +335,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 		return opts, "", "", nil, core.ExitOK, true
 	}
 
+	opts.stableSet = fs.Changed("stable-for")
 	opts.containsSet = fs.Changed("contains")
 	opts.methodSet = fs.Changed("method")
 	opts.userSet = fs.Changed("user")
@@ -383,7 +398,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, kind, target 
 
 func printHelp(w io.Writer, fs *pflag.FlagSet) {
 	fmt.Fprint(w, helpHeader)
-	printFlagGroup(w, fs, "等待与执行", []string{"timeout", "interval", "once", "invert"})
+	printFlagGroup(w, fs, "等待与执行", []string{"timeout", "interval", "once", "invert", "stable-for"})
 	printFlagGroup(w, fs, "输出", []string{"json", "quiet", "verbose", "no-color"})
 	fmt.Fprintln(w, "内容与HTTP筛选：使用 waitx file --help 或 waitx http --help 查看。")
 	printFlagGroup(w, fs, "帮助与补全", []string{"help", "version", "completion"})
@@ -412,7 +427,7 @@ func printTargetHelp(w io.Writer, fs *pflag.FlagSet, kind core.Kind) {
 	fmt.Fprintf(w, "waitx %s — %s\n\n用法：waitx [选项] %s <目标> [-- 命令 [参数...]]\n\n", kind, texts[kind], kind)
 	printFlagGroup(w, fs, "等待与输出", []string{"timeout", "interval", "once", "invert", "json", "quiet", "verbose", "no-color"})
 	if kind == core.KindFile {
-		printFlagGroup(w, fs, "内容筛选", []string{"contains"})
+		printFlagGroup(w, fs, "内容筛选", []string{"contains", "stable-for"})
 	}
 	if kind == core.KindHTTP {
 		printFlagGroup(w, fs, "HTTP筛选", []string{"contains", "expect-status", "method", "header", "user", "insecure"})
