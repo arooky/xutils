@@ -290,6 +290,29 @@ internal static class GitProcess
         return "";
     }
 
+    /// <summary>比较允许缺行。只接受 Git 明确报告文件行数小于起点，其他失败仍按原错误处理。</summary>
+    internal static string? ComparisonBlame(string repoPath, string oid, int start, int end, string pathspec)
+    {
+        string range = FormattableString.Invariant($"{start},{end}");
+        GitRun result = RunRaw(repoPath, ["--literal-pathspecs", "blame", "--no-textconv", "--line-porcelain",
+            "-L", range, oid, "--", pathspec], limitOutput: true);
+        if (result.Exit == 0) return result.Stdout;
+        string message = result.Stderr.TrimEnd('\r', '\n');
+        const string marker = " has only ";
+        int at = message.LastIndexOf(marker, StringComparison.Ordinal);
+        if (result.Exit == 128 && result.Stdout.Length == 0 && at > 0 && message.StartsWith("fatal: file ", StringComparison.Ordinal))
+        {
+            string suffix = message[(at + marker.Length)..];
+            int space = suffix.IndexOf(' ');
+            if (space > 0 && suffix[space..] is " line" or " lines"
+                && int.TryParse(suffix.AsSpan(0, space), System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out int length) && length < start)
+                return null;
+        }
+        ThrowGitError(repoPath, result with { Stdout = "" });
+        return null;
+    }
+
     /// <summary>只用定位结果的完整提交号查一次，不把用户修订或路径转发给 diff-tree。</summary>
     internal static string[] ChangedFiles(string repo, string oid)
     {

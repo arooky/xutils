@@ -19,6 +19,7 @@ internal sealed record GlobalOptions(
     Option<string?> History,
     Option<string?> Lines,
     Option<string?> Revision,
+    Option<string?> Compare,
     Option<string?> Completion,
     Option<bool> Man)
 {
@@ -78,6 +79,12 @@ internal sealed record GlobalOptions(
             Arity = ArgumentArity.ExactlyOne,
         };
 
+        var compareOption = new Option<string?>("--compare")
+        {
+            Description = "配合 --lines，按行号比较此基准与 --revision 指定的版本（默认 HEAD）",
+            HelpName = "REV",
+            Arity = ArgumentArity.ExactlyOne,
+        };
         var completionOption = new Option<string?>("--completion") { Description = "生成shell补全脚本（bash、zsh、pwsh）", Arity = ArgumentArity.ExactlyOne };
         completionOption.AcceptOnlyFromAmong("bash", "zsh", "pwsh");
         var manOption = new Option<bool>("--man") { Description = "生成完整手册" };
@@ -94,6 +101,7 @@ internal sealed record GlobalOptions(
         root.Options.Add(historyOption);
         root.Options.Add(linesOption);
         root.Options.Add(revisionOption);
+        root.Options.Add(compareOption);
 
         return new GlobalOptions(
             jsonOption,
@@ -107,6 +115,7 @@ internal sealed record GlobalOptions(
             historyOption,
             linesOption,
             revisionOption,
+            compareOption,
             completionOption,
             manOption);
     }

@@ -56,6 +56,13 @@ internal static class CommandRuntime
             int? history = ReadHistory(parseResult, globals);
             GitBlameParser.LineSpan? lines = ReadLines(parseResult, globals);
             string? revisionArg = ReadRevision(parseResult, globals);
+            string? compare = parseResult.GetValue(globals.Compare)?.Trim();
+            if (compare is not null)
+            {
+                if (lines is null || ctx.Stat)
+                    throw GitwhyException.Usage("--compare 需要 --lines，并且不能与 --stat 一起使用。");
+                if (compare.Length == 0) throw GitwhyException.InvalidRevision(compare);
+            }
             bool showFiles = parseResult.GetValue(globals.ShowFiles);
             if (showFiles && (history is not null || lines is not null))
                 throw GitwhyException.Usage("--show-files 只适用于单次提交，不能与 --history 或 --lines 同用。");
@@ -90,8 +97,18 @@ internal static class CommandRuntime
             if (lines is GitBlameParser.LineSpan span)
             {
                 string oid = GitProcess.ResolveCommit(identity.TopLevel, revisionArg ?? "HEAD");
-                EnsureBlameable(identity.TopLevel, oid, pathspec, raw);
-                WriteResult(ctx, QueryLines(raw, identity.TopLevel, oid, pathspec, span));
+                if (compare is not null)
+                {
+                    string from = compare == (revisionArg ?? "HEAD") ? oid : GitProcess.ResolveCommit(identity.TopLevel, compare);
+                    var before = ReadSide(identity.TopLevel, from, pathspec, raw, span);
+                    var after = from == oid ? before : ReadSide(identity.TopLevel, oid, pathspec, raw, span);
+                    WriteResult(ctx, LineComparison.Create(raw, identity.TopLevel, from, oid, span, before, after));
+                }
+                else
+                {
+                    EnsureBlameable(identity.TopLevel, oid, pathspec, raw);
+                    WriteResult(ctx, QueryLines(raw, identity.TopLevel, oid, pathspec, span));
+                }
                 return ExitCodes.Ok;
             }
 
@@ -280,10 +297,12 @@ internal static class CommandRuntime
     }
 
     /// <summary>目标快照里的路径必须是普通文件。缺路径与「不是文件」分开报。</summary>
-    private static void EnsureBlameable(string repo, string oid, string pathspec, string displayPath)
+    private static bool EnsureBlameable(string repo, string oid, string pathspec, string displayPath, bool allowMissing = false)
     {
         string listing = GitProcess.ListTree(repo, oid, pathspec);
         IReadOnlyList<TreeEntry> entries = GitTreeParser.Parse(listing);
+        if (allowMissing && listing.Length != 0 && (!listing.EndsWith('\0') || entries.Count != listing.Count(c => c == '\0')))
+            throw GitwhyException.GitFailed("快照路径记录不完整");
         TreeEntry? exact = null;
         foreach (TreeEntry entry in entries)
         {
@@ -298,6 +317,7 @@ internal static class CommandRuntime
         {
             if (entries.Count == 0)
             {
+                if (allowMissing) return false;
                 throw GitwhyException.NotInSnapshot(displayPath);
             }
 
@@ -308,7 +328,42 @@ internal static class CommandRuntime
         {
             throw GitwhyException.NotBlameable(displayPath);
         }
+        return true;
     }
+
+    // null 是快照无此路径，空数组是文件存在但没有请求的行。
+    private static LineAttribution[]? ReadSide(string repo, string oid, string pathspec, string displayPath,
+        GitBlameParser.LineSpan span)
+    {
+        if (!EnsureBlameable(repo, oid, pathspec, displayPath, allowMissing: true)) return null;
+        string? data = GitProcess.ComparisonBlame(repo, oid, span.Start, span.End, pathspec);
+        if (data is null) return [];
+        var records = GitBlameParser.ParseLines(data);
+        int count = span.End - span.Start + 1;
+        if (records.Count == 0 || records.Count > count)
+            throw GitwhyException.GitFailed("比较区间的归属记录数量无效");
+        if (records.Count < count)
+        {
+            // Git 会把区间末尾截到文件尾。确认下一行确实越界，不能把截断的管道当作缺行。
+            int next = span.Start + records.Count;
+            if (GitProcess.ComparisonBlame(repo, oid, next, next, pathspec) is not null)
+                throw GitwhyException.GitFailed("比较区间的归属记录不完整");
+        }
+        var lines = new LineAttribution[records.Count];
+        for (int i = 0; i < records.Count; ++i)
+        {
+            var row = records[i];
+            if (row.Line != span.Start + i || row.OriginalLine < 1 || row.OriginalPath.Length == 0
+                || GitBlameParser.IsUncommitted(row.Sha))
+                throw GitwhyException.GitFailed("比较区间的行归属无效");
+            lines[i] = ToAttribution(row);
+        }
+        return lines;
+    }
+
+    private static LineAttribution ToAttribution(BlameLineRecord record)
+        => new(record.Line, record.OriginalLine, record.Sha, GitLogParser.ToShortSha(record.Sha),
+            record.AuthorName, record.AuthorEmail, record.AuthorDate, record.Subject, record.OriginalPath);
 
     /// <summary>
     /// 解析区间 blame。行数必须与请求闭区间一致，否则视为输入无效，不返回残缺列表。
@@ -342,16 +397,7 @@ internal static class CommandRuntime
                 throw GitwhyException.NoHistory(displayPath);
             }
 
-            lines[i] = new LineAttribution(
-                record.Line,
-                record.OriginalLine,
-                record.Sha,
-                GitLogParser.ToShortSha(record.Sha),
-                record.AuthorName,
-                record.AuthorEmail,
-                record.AuthorDate,
-                record.Subject,
-                record.OriginalPath);
+            lines[i] = ToAttribution(record);
         }
 
         return new LineRangeReport(displayPath, repo, oid, span.Start, span.End, lines);
@@ -367,6 +413,9 @@ internal static class CommandRuntime
 
         switch (result)
         {
+            case LineComparison comparison:
+                Console.Write(comparison.ToText(ctx.Quiet, ctx.Verbose > 0));
+                break;
             case LineRangeReport range:
                 Console.Write(ctx.Quiet
                     ? range.ToQuietText()
@@ -470,7 +519,7 @@ internal static class CommandRuntime
                 continue;
             }
 
-            if (arg is "--line" or "--lines" or "--revision" or "--completion")
+            if (arg is "--line" or "--lines" or "--revision" or "--compare" or "--completion")
             {
                 result.Add(arg);
                 if (i + 1 < args.Length && args[i + 1] != "--") result.Add(args[++i]);

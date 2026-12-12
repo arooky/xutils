@@ -34,7 +34,7 @@ VERSION_UPDATES = {
     "encx": ("0.12.0", "0.13.0", 3),
     "envx": ("0.6.0", "0.7.0", 2),
     "gitrecent": ("0.7.0", "0.9.0", 5),
-    "gitwhy": ("0.6.0", "0.7.0", 6),
+    "gitwhy": ("0.6.0", "0.8.0", 6),
     "hashx": (r"0\.13\.0", r"0\.14\.0", 2),
     "headx": (r"0\.14\.2", r"0\.15\.0", 1),
     "jsoncheck": ("0.8.0", "0.11.0", 5),
@@ -332,6 +332,15 @@ def verify_structure(original, run):
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage'
+            }
+
+        Invoke-Case -Name '--compare 相同、单侧与缺失行' -Exe $Gitwhy -Expect 0 `
+            -CliArgs @('--compare', 'HEAD~1', '--lines', '1:3', '--json', $note) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -and $o.result.alignment -ceq 'line_number' -and $o.result.from_revision -ceq $first -and
+                    ($o.result.changes.status -join ',') -ceq 'unchanged,after_only,missing' -and
+                    $null -eq $o.result.changes[1].before -and $r.StdErr.Length -eq 0
             }
 
 """

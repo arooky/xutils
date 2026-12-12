@@ -1,10 +1,19 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 版本：v0.7.0 · 技术栈：C#/.NET · 修订：2026-12-13。
+> 版本：v0.8.0 · 技术栈：C#/.NET · 修订：2026-12-13。
 
 [日常用法与示例](../user/tools/gitwhy.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.8.0 比较两个快照中同一行号的归属
+
+`gitwhy --compare HEAD~1 --lines 1:2 README.md` 按行号查看上一提交和当前 HEAD 的归属变化。基准由 `--compare REV` 指定，目标由 `--revision REV` 指定，省略目标取 HEAD。两端解析为完整提交号，在各自的树中核对同一字面路径，无须检出文件。原有单次查询、区间严格越界错误、未提交内容规则与字段保持。
+
+- `--compare` 必须配合 `--lines START:END`，仍限一基正整数、闭区间最多 10000 行。与 `--line`、`--history`、`--follow`、`--show-files`、`--stat` 或独立工件混用按 usage/2 拒绝。可用 `--` 传字面路径。修订非法为 invalid_revision/3，区间非法为 invalid_lines/3。
+- 对照本机 Git 的 `blame --line-porcelain -L START,END`。超出文件尾时 Git 可只返回部分行，起点越界时会报告实际行数。比较允许一侧缺文件或缺行，记录空值。两侧均无此路径为 no_history/4，任一侧是目录、链接或子模块为 invalid_path/3。对可能截短的结果核实首个缺失行已越界。出现跳行、无效归属或协议损坏按 git_failed/1 失败。每次区间查询沿用 30 秒和两流合计 64 MiB 预算，超时 timeout/124，超限 output_limit/3。无部分报告。
+- 成功时 `result` 包含 `path`、`repo`、完整提交号 `from_revision` 与 `to_revision`、`start_line`、`end_line`、是否存在普通文件 `before_exists` 与 `after_exists`、固定 `alignment="line_number"`、`changes` 数组。每个请求行号恰有一项，含 `line`、`status`、`before`、`after`。两侧各为原区间的 `lines[]` 归属记录，缺失为 null。完整归属提交号、原始路径和原始行号都相同时为 `unchanged`，否则为 `changed`。只有基准或只有目标有此行分别为 `before_only` 或 `after_only`，两侧均无此行为 `missing`。成功比较均退出 0。结果不含源码正文。
+- 文本展示快照、路径、两侧归属和中文状态。`-v` 展开完整提交号、邮箱和时间，`-q` 每行以制表符分隔行号、状态码、两侧短提交号，缺失写 `-`。从 `original_path`、`original_line` 和 `sha` 可继续追溯历史位置。仅比较固定行号，不做内容对齐，插入会导致后续行错位。两个端点不自动跟随改名，但各自 blame 仍可能报告旧路径。浅克隆只能解释本地可见历史。验收覆盖改动、插入、删除、缺文件、空文件、反向、工作区隔离、错误与旧区间兼容。
 
 ## v0.7.0 查同次提交修改的路径
 
@@ -108,7 +117,7 @@ v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出�
 
 v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。
 
-v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.7.0`）。
+v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.8.0`）。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -120,7 +129,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.7.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.8.0`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -128,6 +137,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 
 | Flag | 默认 | 说明 |
 |------|------|------|
+| `--compare REV` | 关 | 与 `--lines` 同用，比较基准和目标快照的行归属 |
 | `--show-files` | 关 | 按已定位的单个提交列出同次修改路径，见本文 v0.7.0 |
 | `--stat` | 关 | 人类轨追加 `insertions` / `deletions`。JSON **始终**带这两个字段（与是否传 `--stat` 无关）。`--line` 模式下无 numstat，两字段为 `null`，人类轨打 `-` |
 | `--follow` | 关 | 传给 `git log --follow`：跨重命名追踪该路径。缺省关闭（与 v0.1 / 默认 `git log -1` 一致）。git 限制：仅对**单个文件**有效；目录 pathspec 时 git 忽略 `--follow`，本工具不额外拦截或改退出码。与 `--line` **互斥**（退出码 **2**）。可与 `--history` 同用（`git log --follow -n`） |
@@ -459,7 +469,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -491,7 +501,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -525,7 +535,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -637,7 +647,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` / `osx-arm64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.0`。
 
 ## 9. 实现与测试要点
 

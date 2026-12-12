@@ -10,7 +10,7 @@ internal static class DocumentationMode
         string? shell = parsed.GetValue(options.Completion);
         bool manualSpecified = parsed.GetResult(options.Man) is OptionResult { IdentifierTokenCount: > 0 };
         if (shell is null && !manualSpecified) return null;
-        Option[] business = [options.Json, options.Stat, options.ShowFiles, options.Follow, options.Line, options.History, options.Lines, options.Revision];
+        Option[] business = [options.Json, options.Stat, options.ShowFiles, options.Follow, options.Line, options.History, options.Lines, options.Revision, options.Compare];
         if (manualSpecified && !parsed.GetValue(options.Man) || shell is not null && manualSpecified
             || parsed.GetValue(path) is not null || literal.Length > 0
             || business.Any(option => parsed.GetResult(option) is { Implicit: false })

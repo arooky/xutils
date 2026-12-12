@@ -34,6 +34,8 @@ internal sealed record EnvelopeDto(
 [JsonSerializable(typeof(WhyCommit))]
 [JsonSerializable(typeof(WhyCommit[]))]
 [JsonSerializable(typeof(LineRangeReport))]
+[JsonSerializable(typeof(LineComparison))]
+[JsonSerializable(typeof(LineChange[]))]
 [JsonSerializable(typeof(LineAttribution))]
 [JsonSerializable(typeof(LineAttribution[]))]
 [JsonSerializable(typeof(ErrorDto))]
@@ -53,6 +55,9 @@ internal sealed class WhyResultJsonConverter : JsonConverter<WhyResult>
         {
             case WhyReport report:
                 JsonSerializer.Serialize(writer, report, GitwhyJsonContext.Default.WhyReport);
+                break;
+            case LineComparison comparison:
+                JsonSerializer.Serialize(writer, comparison, GitwhyJsonContext.Default.LineComparison);
                 break;
             case LineRangeReport range:
                 JsonSerializer.Serialize(writer, range, GitwhyJsonContext.Default.LineRangeReport);

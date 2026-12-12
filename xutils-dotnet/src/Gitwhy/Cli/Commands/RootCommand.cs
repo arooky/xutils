@@ -25,6 +25,8 @@ internal static class RootCommand
           gitwhy --history 2 README.md
           gitwhy --lines 1:2 README.md
           gitwhy --revision HEAD --line 1 README.md
+          比较示例需要上一个提交，按行号对照，不跟随行移动。
+          gitwhy --compare HEAD~1 --lines 1:2 README.md
           下列重定向会创建或覆盖文件。
           gitwhy --completion bash > gitwhy-completion.bash
           gitwhy --man > gitwhy.1
