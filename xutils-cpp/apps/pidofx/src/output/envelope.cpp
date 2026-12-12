@@ -57,6 +57,10 @@ bool color_on(const RenderOptions& opts) {
     return stdout_tty();
 }
 
+const char* parent_status(const core::ProcessRecord& p) {
+    return p.ppid_available ? "available" : "unavailable";
+}
+
 nlohmann::json result_json(const QueryResult& report) {
     nlohmann::json processes = nlohmann::json::array();
     for (const auto& p : report.processes) {
@@ -66,6 +70,9 @@ nlohmann::json result_json(const QueryResult& report) {
         }
         if (report.include_parent) {
             row["ppid"] = p.ppid;
+            if (report.include_diagnostics) {
+                row["ppid_status"] = parent_status(p);
+            }
         }
         if (report.include_paths) {
             if (p.exe_path.empty()) {
@@ -136,6 +143,9 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         out << p.pid;
         if (with_parent) {
             out << '\t' << p.ppid;
+            if (report.include_diagnostics) {
+                out << '\t' << parent_status(p);
+            }
         }
         if (with_paths) {
             out << '\t' << p.exe_path;

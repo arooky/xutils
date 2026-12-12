@@ -6,7 +6,7 @@ if ($needPidofx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'pidofx 0\.6\.5' }
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.7\.0' }
 
     Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
         -CliArgs @('pidofx') `
@@ -46,7 +46,30 @@ if ($needPidofx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.result.match_count -ge 1 -and
-                $null -ne $o.result.processes[0].ppid
+                $null -ne $o.result.processes[0].ppid -and
+                $o.result.processes[0].PSObject.Properties.Name -notcontains 'ppid_status'
+        }
+
+    Invoke-Case -Name '--parent --diagnostics 标明读取状态' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--parent', '--diagnostics', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.version -ceq '0.7.0' -and $o.result.match_count -ge 1 -and
+                @($o.result.processes | Where-Object { $_.ppid_status -ceq 'available' }).Count -ge 1 -and
+                @($o.result.processes | Where-Object {
+                    ($_.ppid -isnot [long] -and $_.ppid -isnot [int]) -or
+                    $_.ppid_status -cnotin 'available', 'unavailable' -or
+                    ($_.ppid_status -ceq 'unavailable' -and $_.ppid -ne 0)
+                }).Count -eq 0
+        }
+
+    Invoke-Case -Name '--diagnostics 缺少 --parent 退出 2' -Exe $Pidofx -Expect 2 `
+        -CliArgs @('--json', '--diagnostics', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
         }
 
     Invoke-Case -Name '--json --paths envelope' -Exe $Pidofx -Expect 0 `

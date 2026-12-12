@@ -214,7 +214,7 @@ std::string strip_cr(std::string s) {
 
 }  // namespace
 
-TEST_CASE("--help 含十二条示例与退出码表") {
+TEST_CASE("--help 含十三条示例与退出码表") {
     const auto r = run_pidofx({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -230,6 +230,9 @@ TEST_CASE("--help 含十二条示例与退出码表") {
     CHECK(out.find(std::string(pidofx::cli::kExampleJsonStarted)) != std::string::npos);
     CHECK(out.find(std::string(pidofx::cli::kExampleMemory)) != std::string::npos);
     CHECK(out.find(std::string(pidofx::cli::kExampleJsonMemory)) != std::string::npos);
+    CHECK(out.find(std::string(pidofx::cli::kExampleDiagnostics)) != std::string::npos);
+    CHECK(out.find("ppid_status") != std::string::npos);
+    CHECK(out.find("当前可见") != std::string::npos);
     CHECK(out.find("15 字节") != std::string::npos);
     CHECK(out.find("TASK_COMM_LEN") != std::string::npos);
     CHECK(out.find("退出码：") != std::string::npos);
@@ -259,6 +262,7 @@ TEST_CASE("示例 2：pidofx --json pidofx envelope") {
     CHECK(j["result"]["processes"][0]["name"].is_string());
     CHECK_FALSE(j["result"]["processes"][0].contains("command_line"));
     CHECK_FALSE(j["result"]["processes"][0].contains("ppid"));
+    CHECK_FALSE(j["result"]["processes"][0].contains("ppid_status"));
     CHECK_FALSE(j["result"]["processes"][0].contains("exe_path"));
     CHECK_FALSE(j["result"]["processes"][0].contains("started_at"));
     CHECK_FALSE(j["result"]["processes"][0].contains("rss_bytes"));
@@ -344,6 +348,7 @@ TEST_CASE("示例 4：pidofx --json --command-line pidofx 含 command_line") {
     CHECK(j["result"]["processes"][0]["name"].is_string());
     CHECK(j["result"]["processes"][0]["command_line"].is_string());
     CHECK_FALSE(j["result"]["processes"][0].contains("ppid"));
+    CHECK_FALSE(j["result"]["processes"][0].contains("ppid_status"));
     CHECK_FALSE(j["result"]["processes"][0].contains("exe_path"));
     CHECK_FALSE(j["result"]["processes"][0].contains("started_at"));
     CHECK_FALSE(j["result"]["processes"][0].contains("rss_bytes"));
@@ -490,11 +495,44 @@ TEST_CASE("示例 6：pidofx --json --parent pidofx 含 ppid") {
         CHECK(p["pid"].is_number_unsigned());
         CHECK(p["name"].is_string());
         CHECK(p["ppid"].is_number_unsigned());
+        CHECK_FALSE(p.contains("ppid_status"));
         CHECK_FALSE(p.contains("command_line"));
         CHECK_FALSE(p.contains("exe_path"));
         CHECK_FALSE(p.contains("started_at"));
         CHECK_FALSE(p.contains("rss_bytes"));
     }
+}
+
+TEST_CASE("示例 13：pidofx --json --parent --diagnostics pidofx") {
+    const auto r = run_pidofx({"--json", "--parent", "--diagnostics", "pidofx"});
+    REQUIRE(r.exit_code == 0);
+    REQUIRE(r.err.empty());
+    const auto j = nlohmann::json::parse(r.out);
+    REQUIRE(j["ok"] == true);
+    bool available = false;
+    for (const auto& row : j["result"]["processes"]) {
+        REQUIRE(row["ppid"].is_number_unsigned());
+        REQUIRE(row["ppid_status"].is_string());
+        if (row["ppid_status"] == "available") {
+            available = true;
+        } else {
+            CHECK(row["ppid_status"] == "unavailable");
+            CHECK(row["ppid"] == 0);
+        }
+    }
+    CHECK(available);
+}
+
+TEST_CASE("单独启用父进程诊断为用法错误") {
+    const auto human = run_pidofx({"--diagnostics", "pidofx"});
+    CHECK(human.exit_code == 2);
+    CHECK(human.out.empty());
+    CHECK(human.err.find("--parent") != std::string::npos);
+    const auto machine = run_pidofx({"--json", "--diagnostics", "pidofx"});
+    CHECK(machine.exit_code == 2);
+    const auto j = nlohmann::json::parse(machine.out);
+    CHECK(j["result"].is_null());
+    CHECK(j["error"]["code"] == "usage_error");
 }
 
 TEST_CASE("-q --parent 人类轨仍一行一个 PID") {

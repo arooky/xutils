@@ -25,6 +25,8 @@ inline constexpr std::string_view kExampleParent = "pidofx --parent pidofx";
 
 inline constexpr std::string_view kExampleJsonParent = "pidofx --json --parent pidofx";
 
+inline constexpr std::string_view kExampleDiagnostics = "pidofx --json --parent --diagnostics pidofx";
+
 inline constexpr std::string_view kExamplePaths = "pidofx --paths pidofx";
 
 inline constexpr std::string_view kExampleJsonPaths = "pidofx --json --paths pidofx";
@@ -49,17 +51,21 @@ inline constexpr std::string_view kHelpFooter = R"(
   pidofx --json --started pidofx
   pidofx --memory pidofx
   pidofx --json --memory pidofx
+  pidofx --json --parent --diagnostics pidofx
 
+只查询当前可见的进程。权限、命名空间或进程退出都可能影响结果。
+--parent --diagnostics 在父进程号后附读取状态，JSON 字段为 ppid_status。
+available 表示成功读取（可以为 0），unavailable 表示读不到，父进程号以 0 占位。
 Linux 按进程名匹配时最多使用 15 字节（TASK_COMM_LEN 含结尾空字符）。
 -v 附进程名，与 --command-line 合用时还会显示命令行。
 路径、启动时间或内存留空表示无法读取，JSON 中为 null。
 
 退出码：
   0 成功（至少一命中）
-  1 一般性失败 / 结果为否（零匹配）
+  1 零匹配（no_match）、枚举中断（io_error）或写出失败
   2 用法错误
   3 输入无效（空名字、非目标平台）
-  5 权限不足（无法取得进程快照）
+  5 无法取得进程快照或枚举时权限不足
   124 超时（预留）
 )";
 

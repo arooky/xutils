@@ -8,15 +8,21 @@
 
 namespace pidofx::cli {
 
-output::QueryResult exec_query(const GlobalOptions& opts) {
+output::QueryResult exec_query(const GlobalOptions& opts, const core::SnapshotReader* reader) {
     output::QueryResult report;
     report.queries = opts.names;
     report.include_command_line = opts.command_line;
     report.include_parent = opts.parent;
+    report.include_diagnostics = opts.diagnostics;
     report.include_paths = opts.paths;
     report.include_started = opts.started;
     report.include_memory = opts.memory;
 
+    if (opts.diagnostics && !opts.parent) {
+        report.exit_code = core::kExitUsage;
+        report.error = output::ErrorInfo{"usage_error", "--diagnostics 需要同时指定 --parent"};
+        return report;
+    }
     if (opts.names.empty()) {
         report.exit_code = core::kExitUsage;
         report.error = output::ErrorInfo{"usage_error", "缺少进程名"};
@@ -30,7 +36,7 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
         }
     }
 
-    const auto snap = core::take_snapshot(opts.command_line, opts.parent, opts.paths, opts.started, opts.memory);
+    const auto snap = core::take_snapshot(opts.command_line, opts.parent, opts.paths, opts.started, opts.memory, reader);
     report.platform = snap.platform;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;

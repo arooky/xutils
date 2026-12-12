@@ -20,6 +20,7 @@ struct QueryResult {
     std::vector<core::ProcessRecord> processes;
     bool include_command_line = false;
     bool include_parent = false;
+    bool include_diagnostics = false;
     bool include_paths = false;
     bool include_started = false;
     bool include_memory = false;

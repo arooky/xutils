@@ -1,9 +1,11 @@
-#include "snapshot.hpp"
+#include "snapshot_reader.hpp"
 
 #include "exit_codes.hpp"
 #include "memory.hpp"
 #include "started.hpp"
 
+#include <cerrno>
+#include <charconv>
 #include <cstdint>
 #include <cstdlib>
 #include <fstream>
@@ -66,30 +68,6 @@ std::string read_cmdline(std::uint32_t pid) {
     return raw;
 }
 
-// /proc/<pid>/stat：pid (comm) state ppid ...；comm 可含空格与括号，取最后一个 ')'。
-bool parse_ppid_from_stat(const std::string& line, std::uint32_t& ppid) {
-    const auto rparen = line.rfind(')');
-    if (rparen == std::string::npos || rparen + 2 >= line.size()) {
-        return false;
-    }
-    std::istringstream iss(line.substr(rparen + 4));
-    unsigned long long pp = 0;
-    if (!(iss >> pp)) {
-        return false;
-    }
-    ppid = static_cast<std::uint32_t>(pp);
-    return true;
-}
-
-std::uint32_t read_ppid(std::uint32_t pid) {
-    const std::string line = read_all("/proc/" + std::to_string(pid) + "/stat", false);
-    std::uint32_t ppid = 0;
-    if (!parse_ppid_from_stat(line, ppid)) {
-        return 0;
-    }
-    return ppid;
-}
-
 std::string read_exe(std::uint32_t pid) {
     const std::string path = "/proc/" + std::to_string(pid) + "/exe";
     std::vector<char> buf(4096);
@@ -117,8 +95,7 @@ std::optional<std::int64_t> read_btime() {
     return std::nullopt;
 }
 
-std::string read_started_at(std::uint32_t pid, std::int64_t btime, long clk_tck) {
-    const std::string line = read_all("/proc/" + std::to_string(pid) + "/stat", false);
+std::string started_at_from_stat(const std::string& line, std::int64_t btime, long clk_tck) {
     std::uint64_t ticks = 0;
     if (!parse_starttime_from_stat(line, ticks)) {
         return {};
@@ -143,7 +120,27 @@ std::optional<std::uint64_t> read_rss_bytes(std::uint32_t pid) {
 
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started, bool with_memory) {
+#if defined(__linux__)
+// /proc/<pid>/stat：pid (comm) state ppid ...。comm 可含空格、换行和括号。
+std::optional<std::uint32_t> parse_ppid_from_stat(std::string_view line) {
+    const auto right = line.rfind(')');
+    if (right == std::string_view::npos || line.size() - right < 5 || line[right + 1] != ' ' ||
+        line[right + 3] != ' ') {
+        return std::nullopt;
+    }
+    const auto token = line.substr(right + 4);
+    std::uint32_t value = 0;
+    const auto end = token.data() + token.size();
+    const auto [ptr, ec] = std::from_chars(token.data(), end, value);
+    if (ec != std::errc{} || (ptr != end && *ptr != ' ')) {
+        return std::nullopt;
+    }
+    return value;
+}
+#endif
+
+Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started, bool with_memory,
+                       const SnapshotReader* reader) {
     Snapshot s;
 #if defined(__linux__)
     s.platform = "linux";
@@ -160,7 +157,18 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
         btime = read_btime();
         clk_tck = sysconf(_SC_CLK_TCK);
     }
-    while (dirent* ent = readdir(dir)) {
+    for (;;) {
+        // 单项信息读取可能改变 errno，必须在每次 readdir 前单独清零。
+        errno = 0;
+        dirent* ent = reader ? reader->next(dir) : readdir(dir);
+        if (ent == nullptr) {
+            const int error = errno;
+            closedir(dir);
+            if (error != 0) {
+                return interrupted_snapshot(s.platform, error == EACCES || error == EPERM);
+            }
+            break;
+        }
         if (!is_digits(ent->d_name)) {
             continue;
         }
@@ -174,21 +182,25 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
         if (with_command_line) {
             r.command_line = read_cmdline(pid);
         }
-        if (with_parent) {
-            r.ppid = read_ppid(pid);
+        if (with_parent || (with_started && btime)) {
+            const std::string stat = read_all("/proc/" + std::to_string(pid) + "/stat", false);
+            if (with_parent) {
+                const auto parent = parse_ppid_from_stat(stat);
+                r.ppid_available = parent.has_value();
+                r.ppid = parent.value_or(0);
+            }
+            if (with_started && btime) {
+                r.started_at = started_at_from_stat(stat, *btime, clk_tck);
+            }
         }
         if (with_paths) {
             r.exe_path = read_exe(pid);
-        }
-        if (with_started && btime) {
-            r.started_at = read_started_at(pid, *btime, clk_tck);
         }
         if (with_memory) {
             r.rss_bytes = read_rss_bytes(pid);
         }
         s.processes.push_back(std::move(r));
     }
-    closedir(dir);
     s.ok = true;
     return s;
 #else
@@ -197,9 +209,10 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
     (void)with_paths;
     (void)with_started;
     (void)with_memory;
+    (void)reader;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
-    s.error_message = "pidofx v0.6 仅支持 Windows 与 Linux";
+    s.error_message = "pidofx v0.7 仅支持 Windows 与 Linux";
     s.exit_code = kExitInvalid;
     return s;
 #endif

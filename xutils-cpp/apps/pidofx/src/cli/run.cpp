@@ -83,6 +83,7 @@ static int run_impl(int argc, char** argv) {
     app.add_flag("-v,--verbose", opts.verbose, "详细模式：附进程名（可叠加 -vv）");
     app.add_flag("--command-line", opts.command_line, "按命令行子串匹配；-v 时展示 cmdline");
     app.add_flag("--parent", opts.parent, "每个命中附带 ppid，不组树");
+    app.add_flag("--diagnostics", opts.diagnostics, "配合 --parent，显示父进程号读取状态");
     app.add_flag("--paths", opts.paths, "每个命中附带可执行路径");
     app.add_flag("--started", opts.started, "每个命中附带启动时刻（UTC RFC3339）");
     app.add_flag("--memory", opts.memory, "每个命中附带 RSS 字节");

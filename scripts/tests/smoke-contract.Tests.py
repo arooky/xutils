@@ -43,7 +43,7 @@ VERSION_UPDATES = {
     "newerx": ("0.5.0", "0.5.2", 3),
     "ownx": (r"0\.10\.2", r"0\.10\.4", 1),
     "pathx": ("0.8.3", "0.8.5", 1),
-    "pidofx": (r"0\.6\.3", r"0\.6\.5", 1),
+    "pidofx": (r"0\.6\.3", r"0\.7\.0", 1),
     "portcheck": ("0.4.1", "0.4.2", 3),
     "recentx": ("0.5.2", "0.6.0", 2),
     "retryx": ("0.4.0", "0.4.2", 2),
@@ -302,6 +302,37 @@ def verify_structure(original, run):
 
 """
             expected_chunk = expected_chunk.replace(anchor, key_cases + anchor, 1)
+        if name == "pidofx":
+            # 旧 --parent 仍须省略状态字段，只有显式诊断才展示状态。
+            parent = "$null -ne $o.result.processes[0].ppid"
+            anchor = "\n    Invoke-Case -Name '--json --paths envelope'"
+            assert expected_chunk.count(parent) == expected_chunk.count(anchor) == 1
+            expected_chunk = expected_chunk.replace(
+                parent, parent + " -and\n                $o.result.processes[0].PSObject.Properties.Name -notcontains 'ppid_status'")
+            extra = r"""
+    Invoke-Case -Name '--parent --diagnostics 标明读取状态' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--parent', '--diagnostics', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.version -ceq '0.7.0' -and $o.result.match_count -ge 1 -and
+                @($o.result.processes | Where-Object { $_.ppid_status -ceq 'available' }).Count -ge 1 -and
+                @($o.result.processes | Where-Object {
+                    ($_.ppid -isnot [long] -and $_.ppid -isnot [int]) -or
+                    $_.ppid_status -cnotin 'available', 'unavailable' -or
+                    ($_.ppid_status -ceq 'unavailable' -and $_.ppid -ne 0)
+                }).Count -eq 0
+        }
+
+    Invoke-Case -Name '--diagnostics 缺少 --parent 退出 2' -Exe $Pidofx -Expect 2 `
+        -CliArgs @('--json', '--diagnostics', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "headx":
             # 同一用例同时断言正则版本和 JSON 字符串，只更新各一处。
             assert expected_chunk.count("0.14.2") == 1

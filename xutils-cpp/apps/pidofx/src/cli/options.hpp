@@ -12,6 +12,7 @@ struct GlobalOptions {
     int verbose = 0;
     bool command_line = false;
     bool parent = false;
+    bool diagnostics = false;
     bool paths = false;
     bool started = false;
     bool memory = false;

@@ -1,5 +1,3 @@
-#include "snapshot.hpp"
-
 #include "exit_codes.hpp"
 #include "started.hpp"
 
@@ -12,6 +10,7 @@
 #ifndef _WIN32_DCOM
 #define _WIN32_DCOM
 #endif
+#include "snapshot_reader.hpp"
 #include <windows.h>
 #include <objbase.h>
 #include <oleauto.h>
@@ -234,7 +233,8 @@ std::optional<std::uint64_t> query_rss_bytes(std::uint32_t pid) {
 
 }  // namespace
 
-Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started, bool with_memory) {
+Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths, bool with_started, bool with_memory,
+                       const SnapshotReader* reader) {
     Snapshot s;
     s.platform = "windows";
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -260,6 +260,7 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
         r.pid = pe.th32ProcessID;
         if (with_parent) {
             r.ppid = pe.th32ParentProcessID;
+            r.ppid_available = true;
         }
         r.name = wide_to_utf8(pe.szExeFile);
         if (with_paths) {
@@ -272,9 +273,13 @@ Snapshot take_snapshot(bool with_command_line, bool with_parent, bool with_paths
             r.rss_bytes = query_rss_bytes(r.pid);
         }
         s.processes.push_back(std::move(r));
-    } while (Process32NextW(snap, &pe));
+    } while (reader ? reader->next(snap, &pe) : Process32NextW(snap, &pe));
 
+    const DWORD error = GetLastError();
     CloseHandle(snap);
+    if (error != ERROR_NO_MORE_FILES) {
+        return interrupted_snapshot(s.platform, error == ERROR_ACCESS_DENIED || error == ERROR_PRIVILEGE_NOT_HELD);
+    }
 
     if (with_command_line) {
         const auto cmds = query_wmi_command_lines();

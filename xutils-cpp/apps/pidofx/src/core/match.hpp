@@ -11,6 +11,7 @@ namespace pidofx::core {
 struct ProcessRecord {
     std::uint32_t pid = 0;
     std::uint32_t ppid = 0;
+    bool ppid_available = false;
     std::string name;
     std::string command_line;
     std::string exe_path;
