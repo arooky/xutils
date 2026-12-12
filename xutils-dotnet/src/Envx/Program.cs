@@ -48,6 +48,17 @@ public static class Program
         {
             return ((SynchronousCommandLineAction)parseResult.Action).Invoke(parseResult);
         }
+        // 零参数选项的附带值会被解析器拆成位置名，不能把 --check=false 误当作检查 false。
+        foreach (string token in args)
+        {
+            if (token == "--") break;
+            if (token.StartsWith("--check=", StringComparison.Ordinal) || token.StartsWith("--check:", StringComparison.Ordinal)
+                || token.StartsWith("--non-empty=", StringComparison.Ordinal) || token.StartsWith("--non-empty:", StringComparison.Ordinal))
+            {
+                Console.Error.WriteLine("envx: --check 和 --non-empty 不接受附带值。请在选项之后用空格分隔变量名。");
+                return ExitCodes.Usage;
+            }
+        }
         if (parseResult.Errors.Count > 0)
         {
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));

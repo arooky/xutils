@@ -21,7 +21,7 @@ internal sealed class EnvxHelpAction : SynchronousCommandLineAction
     {
         Command root = parseResult.CommandResult.Command;
         Console.WriteLine($"envx — {root.Description}");
-        Console.WriteLine("\n用法:\n  envx [选项] [变量名]\n");
+        Console.WriteLine("\n用法:\n  envx [选项] [变量名]\n  envx [选项] --check [--non-empty] 变量名…\n");
         Console.WriteLine(HelpText.Extra);
         Console.WriteLine("\n选项:");
         foreach (Option option in root.Options.Where(o => !o.Hidden))

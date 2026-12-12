@@ -152,3 +152,36 @@ internal sealed record EnvListReport(string Target, string? File, IReadOnlyList<
         return sb.ToString();
     }
 }
+
+/// <summary>检查结果只持有状态，避免将敏感值或长度带入任一输出轨。</summary>
+internal sealed record EnvCheck(string Name, string State, bool Passed)
+{
+    internal static string StateOf(string? raw) => raw switch
+    {
+        null => "missing",
+        "" => "empty",
+        _ => "non_empty",
+    };
+
+    internal static EnvCheck For(string name, string state, bool nonEmpty)
+        => new(name, state, state == "non_empty" || (!nonEmpty && state == "empty"));
+}
+
+internal sealed record EnvCheckReport(string Target, string? File, bool NonEmpty, EnvCheck[] Checks)
+{
+    internal bool Passed => Checks.All(item => item.Passed);
+
+    internal string ToHumanText(bool quiet, bool verbose)
+    {
+        var text = new StringBuilder();
+        foreach (var item in Checks)
+        {
+            if (quiet && item.Passed) continue;
+            if (!quiet) text.Append(item.State).Append('\t');
+            text.Append(item.Name.Replace("\\", "\\\\").Replace("\t", "\\t")
+                .Replace("\r", "\\r").Replace("\n", "\\n")).Append('\n');
+        }
+        if (verbose && !quiet) text.Append("source\t").Append(Target).Append('\n');
+        return text.ToString();
+    }
+}

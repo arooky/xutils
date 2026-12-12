@@ -15,8 +15,8 @@ internal static class CompletionScripts
         # envx bash补全；source此文件后使用，不修改profile。
         _envx_complete() {
             COMPREPLY=()
-            local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' source='' artifact=0 filemode=0 literal=0 hasname=0 queried=0
-            local flags='--json --quiet -q --verbose -v --no-color --split --target --file --completion --man --help -h --version -V'
+            local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' source='' artifact=0 filemode=0 literal=0 hasname=0 queried=0 check=0 split=0
+            local flags='--json --quiet -q --verbose -v --no-color --split --check --non-empty --target --file --completion --man --help -h --version -V'
             for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
                 if [[ -n "$pending" ]]; then
                     # Bash默认COMP_WORDBREAKS会把--target=value拆成三个词。
@@ -33,7 +33,10 @@ internal static class CompletionScripts
                     --file) source=file; queried=1; filemode=1; pending=--file ;;
                     --file=*) source=file; queried=1; filemode=1 ;;
                     --target=*) source=target; queried=1; [[ "$word" == --target=process ]] || filemode=1 ;;
-                    --json|--split) queried=1 ;;
+                    --json) queried=1 ;;
+                    --split) queried=1; split=1 ;;
+                    --check) queried=1; check=1 ;;
+                    --non-empty) queried=1 ;;
                     -*) ;;
                     *) hasname=1; queried=1 ;;
                 esac
@@ -59,11 +62,14 @@ internal static class CompletionScripts
                 for flag in $flags; do
                     [[ "$source" == file && "$flag" == --target || "$source" == target && "$flag" == --file ]] && continue
                     (( queried )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
+                    (( check )) && [[ "$flag" == --split ]] && continue
+                    (( ! check )) && [[ "$flag" == --non-empty ]] && continue
+                    (( split )) && [[ "$flag" == --check ]] && continue
                     available+=("$flag")
                 done
                 COMPREPLY=( $(compgen -W "${available[*]}" -- "$cur") ); return
             fi
-            if (( filemode || hasname )); then return; fi
+            if (( filemode || (hasname && ! check) )); then return; fi
             mapfile -t COMPREPLY < <(compgen -e -- "$cur")
         }
         complete -o filenames -F _envx_complete envx
@@ -72,9 +78,9 @@ internal static class CompletionScripts
     private const string Zsh = """
         # envx zsh补全；在compinit后source此文件。
         _envx() {
-            local cur="${words[CURRENT]}" word pending='' source='' artifact=0 filemode=0 literal=0 hasname=0 queried=0
+            local cur="${words[CURRENT]}" word pending='' source='' artifact=0 filemode=0 literal=0 hasname=0 queried=0 check=0 split=0
             local -a flags
-            flags=(--json --quiet -q --verbose -v --no-color --split --target --file --completion --man --help -h --version -V)
+            flags=(--json --quiet -q --verbose -v --no-color --split --check --non-empty --target --file --completion --man --help -h --version -V)
             for word in "${words[@]:1:$((CURRENT-2))}"; do
                 if [[ -n "$pending" ]]; then
                     if [[ "$pending" == --target && "$word" != process ]]; then filemode=1; fi
@@ -89,7 +95,10 @@ internal static class CompletionScripts
                     --file) source=file; queried=1; filemode=1; pending=--file ;;
                     --file=*) source=file; queried=1; filemode=1 ;;
                     --target=*) source=target; queried=1; [[ "$word" == --target=process ]] || filemode=1 ;;
-                    --json|--split) queried=1 ;;
+                    --json) queried=1 ;;
+                    --split) queried=1; split=1 ;;
+                    --check) queried=1; check=1 ;;
+                    --non-empty) queried=1 ;;
                     -*) ;;
                     *) hasname=1; queried=1 ;;
                 esac
@@ -109,11 +118,14 @@ internal static class CompletionScripts
                 for flag in $flags; do
                     [[ "$source" == file && "$flag" == --target || "$source" == target && "$flag" == --file ]] && continue
                     (( queried )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
+                    (( check )) && [[ "$flag" == --split ]] && continue
+                    (( ! check )) && [[ "$flag" == --non-empty ]] && continue
+                    (( split )) && [[ "$flag" == --check ]] && continue
                     available+=("$flag")
                 done
                 compadd -- $available; return
             fi
-            if (( filemode || hasname )); then return; fi
+            if (( filemode || (hasname && ! check) )); then return; fi
             # parameters关联表只给类型；不让用户的extra-verbose样式展开变量值。
             compadd -- "${(@k)parameters[(R)*export*]}"
         }
@@ -129,7 +141,7 @@ internal static class CompletionScripts
             $tokens = @($elements | ForEach-Object {
                 if ($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $_.Value } else { $_.Extent.Text }
             })
-            $pending=''; $source=''; $artifact=$false; $filemode=$false; $literal=$false; $hasname=$false; $queried=$false
+            $pending=''; $source=''; $artifact=$false; $filemode=$false; $literal=$false; $hasname=$false; $queried=$false; $check=$false; $split=$false
             foreach ($token in $tokens) {
                 if ($pending) {
                     if ($pending -eq '--target' -and $token -ne 'process') { $filemode=$true }
@@ -146,11 +158,13 @@ internal static class CompletionScripts
                     '--file=*' { $source='file'; $queried=$true; $filemode=$true }
                     '--target=*' { $source='target'; $queried=$true; if ($token -ne '--target=process') { $filemode=$true } }
                     '--json' { $queried=$true }
-                    '--split' { $queried=$true }
+                    '--split' { $queried=$true; $split=$true }
+                    '--check' { $queried=$true; $check=$true }
+                    '--non-empty' { $queried=$true }
                     default { if (!$token.StartsWith('-')) { $hasname=$true; $queried=$true } }
                 }
             }
-            $flags = @('--json','--quiet','-q','--verbose','-v','--no-color','--split','--target','--file','--completion','--man','--help','-h','--version','-V')
+            $flags = @('--json','--quiet','-q','--verbose','-v','--no-color','--split','--check','--non-empty','--target','--file','--completion','--man','--help','-h','--version','-V')
             $values = if ($pending -eq '--target') { @('process','user','machine') } elseif ($pending -eq '--completion') { @('bash','zsh','pwsh') } else { $null }
             if ($pending -eq '--file') {
                 [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete)
@@ -164,10 +178,11 @@ internal static class CompletionScripts
                 elseif (!$literal -and $wordToComplete.StartsWith('-')) {
                     $values=@($flags | Where-Object {
                         !($source -eq 'file' -and $_ -eq '--target') -and !($source -eq 'target' -and $_ -eq '--file') -and
-                        !($queried -and $_ -in @('--completion','--man'))
+                        !($check -and $_ -eq '--split') -and !(!$check -and $_ -eq '--non-empty') -and
+                        !($split -and $_ -eq '--check') -and !($queried -and $_ -in @('--completion','--man'))
                     })
                 }
-                elseif (!$filemode -and !$hasname) {
+                elseif (!$filemode -and (!$hasname -or $check)) {
                     # 只使用键集合，不打印变量值；配置文件模式不误建议进程变量。
                     foreach ($name in [Environment]::GetEnvironmentVariables().Keys) {
                         if ($name.StartsWith($wordToComplete,[StringComparison]::OrdinalIgnoreCase)) {

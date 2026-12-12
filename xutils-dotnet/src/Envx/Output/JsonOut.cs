@@ -61,6 +61,9 @@ internal sealed record ListEnvelopeDto(
     EnvListResultDto? Result,
     ErrorDto? Error);
 
+internal sealed record CheckEnvelopeDto(
+    string Tool, string Version, string Command, bool Ok, EnvCheckReport Result, ErrorDto? Error);
+
 /// <summary>
 /// System.Text.Json 源生成上下文（conventions §9.1：AOT 下禁用反射式序列化）。
 /// snake_case 命名策略在编译期固化。
@@ -75,6 +78,7 @@ internal sealed record ListEnvelopeDto(
 [JsonSerializable(typeof(EnvListResultDto))]
 [JsonSerializable(typeof(ListEnvelopeDto))]
 [JsonSerializable(typeof(ErrorDto))]
+[JsonSerializable(typeof(CheckEnvelopeDto))]
 internal sealed partial class EnvxJsonContext : JsonSerializerContext;
 
 /// <summary>JSON 轨输出（conventions §3.2；平坦设计仅需 envelope 形态）。</summary>
@@ -132,6 +136,14 @@ internal static class JsonOut
             [.. result.Variables.Select(v => new EnvVariableDto(v.Name, v.Value))];
         var dto = new EnvListResultDto(Listed: true, result.Target, result.File, result.Count, variables);
         return SerializeList(new ListEnvelopeDto(ToolName, ToolVersion, ToolName, Ok: true, dto, Error: null));
+    }
+
+    internal static string CheckEnvelope(EnvCheckReport report)
+    {
+        bool ok = report.Passed;
+        var dto = new CheckEnvelopeDto(ToolName, ToolVersion, ToolName, ok, report,
+            ok ? null : new ErrorDto("check_failed", "一个或多个变量未通过检查"));
+        return JsonSerializer.Serialize(dto, (JsonTypeInfo<CheckEnvelopeDto>)Options.GetTypeInfo(typeof(CheckEnvelopeDto)));
     }
 
     /// <summary>用法 / 输入失败：ok=false、result=null。</summary>

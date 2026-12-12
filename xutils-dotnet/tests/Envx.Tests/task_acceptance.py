@@ -63,7 +63,7 @@ def main():
 
     def query(out, _):
         value = json.loads(out)
-        assert value['version'] == '0.6.2'
+        assert value['version'] == '0.7.0'
         assert value['result']['value'] == '中文值😀'
         assert value['result']['exists'] is True
 
@@ -80,7 +80,7 @@ def main():
             assert not err
         return check
 
-    run('version', ['--version'], contains=('envx 0.6.2',))
+    run('version', ['--version'], contains=('envx 0.7.0',))
     help_bytes = run('help', ['--help'], contains=('查询变量', '查看用法和示例', '查看版本', 'envx --split PATH'))
     help_text = help_bytes.decode('utf-8')
     for forbidden in ['envelope', '机器轨', '标准流读写失败', '通用退出码', '静态模板', '内嵌roff']:
@@ -103,6 +103,22 @@ def main():
     config = root / '.env'
     config.write_bytes(('\ufeff# 合成配置\nFOO=首次\nFOO=中文值😀\nEMPTY=\nQUOTED="保留 引号"\n'
                         'completion=普通变量\nman=普通手册名\n--man=减号名称\nPATH=' + path + '\n').encode())
+    run('example-check', ['--check', 'PATH', 'ENVX_DEMO'], code=1,
+        expect=b'non_empty\tPATH\nmissing\tENVX_DEMO\n')
+    run('example-check-non-empty', ['--check', '--non-empty', '--file', '.env', 'FOO', 'EMPTY'],
+        code=1, expect=b'non_empty\tFOO\nempty\tEMPTY\n')
+    run('check-quiet', ['--check', '-q', 'ENVX_EMPTY', 'ENVX_SYNTHETIC'], expect=b'')
+    def check_states(out, err):
+        obj = json.loads(out)
+        assert not err and '中文值' not in out and 'value' not in out
+        assert not obj['ok'] and obj['error']['code'] == 'check_failed'
+        assert obj['result'] == dict(target='file', file='-', non_empty=True, checks=[
+            dict(name='FOO', state='non_empty', passed=True),
+            dict(name='EMPTY', state='empty', passed=False),
+            dict(name='foo', state='missing', passed=False),
+            dict(name='FOO', state='non_empty', passed=True)])
+    run('check-stdin-json', ['--json', '--check', '--non-empty', '--file', '-', 'FOO', 'EMPTY', 'foo', 'FOO'],
+        code=1, data=config.read_bytes(), check=check_states)
     run('example-file-query', ['--file', '.env', 'FOO'], contains=('中文值😀',))
     run('file-last-wins-json', ['--json', '--file', '.env', 'FOO'], check=query)
     run('file-empty', ['-q', '--file', '.env', 'EMPTY'], expect=b'\n')
@@ -146,7 +162,7 @@ def main():
     for shell in ['bash', 'zsh', 'pwsh']:
         script = run('completion-' + shell, ['--completion', shell], contains=('# envx', '--file', '--target', '--completion', '--man'))
         (root / ('envx-completion.' + shell)).write_bytes(script)
-    manual = run('manual', ['--man'], contains=('.TH ENVX 1', '0.6.2', '.SH EXIT STATUS', '.SH EXAMPLES'))
+    manual = run('manual', ['--man'], contains=('.TH ENVX 1', '0.7.0', '.SH EXIT STATUS', '.SH EXAMPLES'))
     (root / 'envx.1').write_bytes(manual)
     run('redirect-file-source', ['-q', '--file', '.env', 'FOO'], expect='中文值😀\n'.encode())
     # 独立文件重定向：不经捕获流解码，不让文本模式掩盖BOM、换行或非BMP损失。

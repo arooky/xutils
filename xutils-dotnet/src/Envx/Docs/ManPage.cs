@@ -3,13 +3,16 @@ namespace Envx;
 /// <summary>完整离线手册，与工具版本同源，文本由标准UTF8输出路径写出。</summary>
 internal static class ManPage
 {
-    internal static string Text => ($".TH ENVX 1 \"2026-11-24\" \"envx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body).ReplaceLineEndings("\n");
+    internal static string Text => ($".TH ENVX 1 \"2026-12-13\" \"envx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body).ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         envx \- 查询变量、读取配置和检查PATH
         .SH SYNOPSIS
         .B envx
         [options] [name]
+        .br
+        .B envx \-\-check
+        [\-\-non\-empty] [options] name [name ...]
         .br
         .B envx \-\-completion
         bash|zsh|pwsh
@@ -30,6 +33,18 @@ internal static class ManPage
         .B \-\-target process|user|machine
         默认process；与 \-\-file 互斥。系统不支持的目标会明确拒绝。
         .TP
+        .B \-\-check
+        按顺序检查一个或多个名称是否存在，保留重复项。不能和 \-\-split 同用。
+        .br
+        每行状态和名称以制表符隔开。missing 缺失，empty 空值，non_empty 非空。
+        .br
+        不显示原值或长度。加 \-q 仅列未通过的名称，\-v 仅追加来源，\-q 优先。
+        .br
+        Windows 环境忽略大小写，Linux 环境和两端的配置文本区分大小写。
+        .TP
+        .B \-\-non\-empty
+        仅与 \-\-check 同用，要求每个名字都存在且值非空，空格也算内容。
+        .TP
         .B \-\-split
         把指定变量按当前平台PATH分隔符拆开，标注缺失和重复目录。
         .br
@@ -45,6 +60,10 @@ internal static class ManPage
         输出JSON；结果与默认文本来自同一模型。
         .br
         单名包含name、exists、value、target、file、split和entries。
+        .br
+        检查结果含 target、file、non_empty 和 checks。每项含 name、state、passed。
+        .br
+        有未通过项时返回 check_failed 和全部检查结果。
         .br
         整表结果包含target、file及variables；每项包含name和value。
         .TP
@@ -70,10 +89,10 @@ internal static class ManPage
         .SH EXIT STATUS
         .TP
         .B 0
-        已设置（包括空值），或整表列出/文档输出完成。
+        全部检查通过、已设置（包括空值），或整表列出/文档输出完成。
         .TP
         .B 1
-        未设置，或标准流读写失败。输入失败不返回部分配置。
+        有检查未通过、未设置，或标准流读写失败。输入失败不返回部分配置。
         .TP
         .B 2
         用法错误或选项组合不适用。
@@ -89,6 +108,8 @@ internal static class ManPage
         .SH EXAMPLES
         .nf
         envx PATH
+        envx --check PATH ENVX_DEMO
+        envx --check --non-empty --file .env FOO EMPTY
         envx --file .env FOO
         envx --file - FOO
         envx --split PATH

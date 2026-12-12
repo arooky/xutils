@@ -20,7 +20,7 @@ internal static partial class CommandRuntime
     internal static int Execute(
         ParseResult parseResult,
         GlobalOptions globals,
-        Argument<string?> nameArgument)
+        Argument<string[]> nameArgument)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
         bool literalName = parseResult.Tokens.Any(token => token.Type == TokenType.DoubleDash);
@@ -31,10 +31,27 @@ internal static partial class CommandRuntime
                 throw EnvxException.Usage("--file cannot be combined with --target");
             }
 
-            string? name = parseResult.GetValue(nameArgument);
+            string[] names = parseResult.GetValue(nameArgument) ?? [];
+            bool check = parseResult.GetResult(globals.Check) is { Implicit: false };
+            bool nonEmpty = parseResult.GetResult(globals.NonEmpty) is { Implicit: false };
+            if (nonEmpty && !check)
+                throw EnvxException.Usage("--non-empty 需要与 --check 同用");
+            if (check)
+            {
+                if (parseResult.GetResult(globals.Split) is { Implicit: false } || names.Length == 0)
+                    throw EnvxException.Usage("--check 至少需要一个名字，且不能与 --split 同用");
+                // -- 之后的每个令牌都是名称，不能将它之前的未知选项也解释成字面名。
+                int literalCount = literalName
+                    ? parseResult.Tokens.Reverse().TakeWhile(token => token.Type != TokenType.DoubleDash).Count()
+                    : 0;
+                for (int i = 0; i < names.Length; i++)
+                    ValidateQuery(ctx, names[i], i >= names.Length - literalCount);
+            }
+
+            string? name = names.FirstOrDefault();
             // 只有参数与 "-" Ordinal 相等才读 stdin。./- 仍走普通文件，错误优先级不提前。
             bool stdin = string.Equals(ctx.FilePath, "-", StringComparison.Ordinal);
-            if (stdin)
+            if (stdin && !check)
             {
                 ValidateQuery(ctx, name, literalName);
             }
@@ -64,6 +81,31 @@ internal static partial class CommandRuntime
                 EnvTarget.EnsureSupported(parsedTarget);
                 bclTarget = EnvTarget.ToBcl(parsedTarget);
                 targetToken = parsedTarget;
+            }
+
+            if (check)
+            {
+                var comparer = fileMap is null && OperatingSystem.IsWindows()
+                    ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+                var states = new Dictionary<string, string>(comparer);
+                var checks = new EnvCheck[names.Length];
+                for (int i = 0; i < names.Length; i++)
+                {
+                    string requested = names[i];
+                    if (!states.TryGetValue(requested, out string? state))
+                    {
+                        string? raw = fileMap is null
+                            ? ReadVariable(requested, bclTarget, targetToken)
+                            : fileMap.GetValueOrDefault(requested);
+                        state = EnvCheck.StateOf(raw);
+                        states.Add(requested, state);
+                    }
+                    checks[i] = EnvCheck.For(requested, state, nonEmpty);
+                }
+                var checkedNames = new EnvCheckReport(targetToken, filePath, nonEmpty, checks);
+                if (ctx.Json) Console.WriteLine(JsonOut.CheckEnvelope(checkedNames));
+                else Console.Write(checkedNames.ToHumanText(ctx.Quiet, ctx.Verbose > 0));
+                return checkedNames.Passed ? ExitCodes.Ok : ExitCodes.ResultNo;
             }
 
             if (!stdin)

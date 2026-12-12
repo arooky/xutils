@@ -1,11 +1,21 @@
 # envx — 环境变量只读查询
 
-> 版本：v0.6.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.7.0 · 技术栈：C#/.NET · 修订：2026-12-13。
 
 [日常用法与示例](../user/tools/envx.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 既有范围：保留只读查询与严格配置方言，修复真实Windows终端输入输出并提供任务帮助、静态补全和手册。已发布的v0.6.0范围及验收在文末；此前分期记录用于说明兼容来源。`./-`仍是普通文件，不做环境注入或写入。
+
+## v0.7.0 多变量检查
+
+`envx --check [--non-empty] [--target 目标 | --file 来源] 名称…` 沿用平坦命令。默认逐项检查存在性，空字符串也通过。加 `--non-empty` 要求每项都存在且长度大于零，不去空格、不解释引号。全部通过返回 0，任一不满足返回 1，仍报告每一项。与逐个运行 `printenv` 相比，检查只报告状态，便于在构建日志中排查配置。
+
+- 至少一个名字，禁止和 `--split`、手册、补全混用，`--non-empty` 需要 `--check`。组合错误为 2。全部名字先按单名规则验证，错误为 3，不读取 stdin，不输出部分检查。减号开头名称放在 `--` 后。非检查模式下仍拒绝多个名字。
+- 按输入顺序保留原拼写和重复项。同一来源按其键比较规则复用首次查询状态。Windows 环境按 OrdinalIgnoreCase，Linux 环境按 Ordinal，文件和 stdin 两端均按 Ordinal，配置重复定义仍取最后一条。每次调用只解析一次配置，环境按请求名读取，不承诺原子快照。
+- 默认每行 `状态<TAB>名称`，状态为 `missing`、`empty`、`non_empty`。名称中的反斜杠、制表符及换行转义为 `\\`、`\t`、`\r`、`\n`。人类轨 `-q` 只列未通过的名字，全通过无输出。`-v` 只追加来源，`-q` 优先。任何检查模式均不输出变量值或长度。
+- JSON 使用原 envelope。检查专属 `result` 含 `target`、`file`、`non_empty`（是否要求非空）和 `checks` 数组，每项仅含 `name`、`state`、`passed`。全部通过时 `ok=true,error=null`，未通过时 `ok=false,error.code=check_failed`，两者都保留完整检查结果。参数、来源、解析或读取失败仍按原错误表处理，JSON 语义错误的 `result=null`。单查、列表、拆分结果字段不变。
+- 帮助示例 `envx --check PATH ENVX_DEMO`、`envx --check --non-empty --file .env FOO EMPTY`。以临时进程变量、真实文件、管道核对三态及两种判定，覆盖空白、大小写、重复、非法后项、来源错误、文档互斥、无原值及旧契约。
 
 ## v0.6.2 日常帮助
 
@@ -17,7 +27,7 @@
 
 ## 1. 一句话定位
 
-查询环境变量、从 KEY=VALUE 配置文本取值，或拆分 PATH 并标注缺失及重复目录。默认读取当前进程环境；省略变量名会列出全部变量及其值。`--file -` 从标准输入读取配置，`./-` 仍表示名为 `-` 的文件。所有查询均只读。
+检查多个变量是否存在或非空、查询环境变量、从 KEY=VALUE 配置文本取值，或拆分 PATH 并标注缺失及重复目录。默认读取当前进程环境；省略变量名会列出全部变量及其值。`--file -` 从标准输入读取配置，`./-` 仍表示名为 `-` 的文件。所有查询均只读。
 
 本文面向维护者，记录命令契约和验收要求。日常使用见 `envx -h`，完整参考见 `envx --man`。
 
@@ -59,14 +69,15 @@
 
 ```
 envx [options] [name]
+envx [options] --check [--non-empty] name [name ...]
 ```
 
 平坦设计下 JSON `command` 字段恒等于工具名 `envx`。
 
 | 位置参数 | 约束 |
 |----------|------|
-| `[name]` | 可选；给出时恰好一个环境变量名 |
-| 省略 | 列出指定目标全部变量 |
+| `[name]` | 普通查询可选一个，检查时必须提供一个或多个环境变量名 |
+| 省略 | 普通查询列出指定目标全部变量，检查时返回 2 |
 | 空字符串 / 仅空白 / 单独 `-` | 输入无效（退出码 **3**），不发起查询 / 不列出 |
 | 名称含 `=` 或 NUL | 输入无效（退出码 **3**） |
 
@@ -83,6 +94,7 @@ envx [options] [name]
 | v0.5.0（已发布） | 不新增 flag。`--file` 参数精确为 `-` 时从原始标准输入读整份 KEY=VALUE 至 EOF；`./-` 仍是普通文件 | envelope `version` 与 `-V` 为 `0.5.0`。读取 stdin 失败为 `io_error`（退出码 1，`result` 为 null）。不覆盖 `envx-v0.4.2` |
 | v0.5.1（已发布） | 兼容修复 trim 规则：Unicode 空白行与其缩进的整行注释应跳过；值保持原样。双平台专属验收补齐 | 不新增 flag、字段或错误码，不覆盖旧标签 |
 | **v0.6.0（已发布）** | 真实Windows终端Unicode输入输出、任务帮助、`--completion`及`--man`；修复`--`后的减号名称查询 | 严格UTF8重定向、既有JSON字段及业务0/1保留；详细范围见文末 |
+| v0.7.0 | `--check`、`--non-empty` | 多变量状态检查，见文首 |
 | 更后 | set / unset / 持久化写入 / dotenv 注入 | 明确非目标，见 §6 |
 
 v0.4 兼容：不传 `--file` 时，查询/列出规则、人类轨摘要、`--target`、退出码与 v0.3 相同。JSON `result` 增加可空 `file`（缺省 `null`）；当时 envelope `version` 升为 `0.4.0`。`--file` 时 `target` 为 `"file"`，`file` 为调用方给出的路径原文。
@@ -103,7 +115,7 @@ v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 | `-q, --quiet` | 只输出结果本身：查单名、未拆分时 stdout 一行即值；`--split` 时每行一个条目原文；未设置时 stdout 为空。无参数列出时每行只印 `NAME`。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：查单名时人类轨追加 `source <target>` 与 `length`（原始值字符数；未设置时 length 为 0）。`--file` 时 `source` 为 `file`。列出时不额外打摘要行（保持 printenv 形态） |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.6.2` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `envx 0.7.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -113,6 +125,8 @@ v0.4+ 扩展**不得**把 envx 做成 `setx` 或 dotenv 注入器。
 |------|------|
 | `--split` | 若变量存在，按平台 PATH 分隔符拆开条目并标注 missing / duplicate。未设置时仍按「不存在」处理，不拆。**无 `<name>` 时为用法错误（退出码 2）** |
 | `--target <store>` | 读取目标：`process`（缺省）、`user`、`machine`。取值大小写敏感，仅接受这三个小写词。与 `--file` 同现 → 退出码 **2** |
+| `--check` | 逐项检查一个或多个名字，保留顺序和重复项，不返回变量值 |
+| `--non-empty` | 与 `--check` 同用，要求每项的值均非空。两开关均不接受附带值 |
 | `--file <path>` | 从该路径的 KEY=VALUE 文本只读解析，不读进程环境。参数精确为 `-` 时改为读原始 stdin 至 EOF。缺省不加 |
 | `--completion <shell>` | 单独生成bash、zsh或pwsh补全；不查询配置/环境，不占用位置名 |
 | `--man` | 单独输出完整手册 |
@@ -402,8 +416,8 @@ envx --file - FOO
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
-| 0 | 成功 / 结果为是 | 变量已设置（值可为空）；无参数时列出完成 |
-| 1 | 一般性失败 / 结果为否 | 变量未设置（`not_set`，result 仍在）；`--file -` 读取 stdin 失败（`io_error`，result 为 null） |
+| 0 | 成功 / 结果为是 | 全部检查通过；变量已设置（值可为空）；无参数时列出完成 |
+| 1 | 一般性失败 / 结果为否 | 检查未全部通过（`check_failed`，保留全部状态）；变量未设置（`not_set`，result 仍在）；`--file -` 读取 stdin 失败（`io_error`，result 为 null） |
 | 2 | 用法错误 | 未知 flag、多余名称参数、`--split` 无名称、`--target` 缺值、`--file` 缺路径、`--file` 与 `--target` 同现 |
 | 3 | 输入无效 | 空名称、单独 `-`、名称含 `=` 或 NUL、未知 `--target`、当前 OS 不支持该 `--target`、`--file` 路径为空或含非法字符、文件或 stdin 含非法行（缺 `=` / 空键 / `export` 前缀）、文件或 stdin 含非法或截断 UTF-8 |
 | 4 | 资源不存在 | `--file` 指定的文件不存在（含目录及其他非普通文件） |
@@ -586,9 +600,11 @@ envx --file - FOO
 
 ### 4.4 错误码（error.code）
 
-`not_set` · `invalid_name` · `invalid_target` · `unsupported_target` · `invalid_path` · `invalid_line` · `invalid_encoding` · `not_found` · `permission_denied` · `io_error` · `usage`
+检查模式未全部通过时用 `check_failed`，退出码 1，结果字段见文首 v0.7.0。
 
-`not_set` 只在查询完成且变量未设置时与 `result` 一同出现。`io_error` 只在 `--file -` 读取原始流失败时出现，退出码 1，`result` 为 null，与 `not_set` 不同。其余错误尚未形成报告，`result` 为 `null`。
+`not_set` · `check_failed` · `invalid_name` · `invalid_target` · `unsupported_target` · `invalid_path` · `invalid_line` · `invalid_encoding` · `not_found` · `permission_denied` · `io_error` · `usage`
+
+`not_set` 只在查询完成且变量未设置时与 `result` 一同出现。`io_error` 只在 `--file -` 读取原始流失败时出现，退出码 1，`result` 为 null，与 `not_set` 不同。除 `check_failed` 外，其余错误尚未形成报告，`result` 为 `null`。
 
 ## 5. 平台与编码规则
 
@@ -706,7 +722,7 @@ CLI使用成熟System.CommandLine；解析错误给当前任务和--help入口�
 
 补全逐项消费选项值，`--file=--man`里的`--man`仍是路径值，`--target user`不会退回进程变量名；互斥的file/target、查询模式的文档选项和第二个变量名不建议。`--`之后只按名称处理。Bash用Readline文件引用、zsh用_files、PowerShell用CompletionCompleters.CompleteFilename处理文件候选，三者都不执行候选或加载文件正文。
 
-根帮助七条例子固定为`envx PATH`、`envx --split PATH`、`envx --file .env FOO`、`envx --file - FOO`、`envx -q`、生成bash补全及生成man文件。单元测试和指定产物任务验收使用合成环境/配置逐条覆盖，完整手册仍保留其他有效调用方式。已知业务错误保留原机器码与诊断，附中文恢复提示；解析器错误指向根帮助。
+v0.6.0 根帮助七条例子为`envx PATH`、`envx --split PATH`、`envx --file .env FOO`、`envx --file - FOO`、`envx -q`、生成bash补全及生成man文件。单元测试和指定产物任务验收使用合成环境/配置逐条覆盖，完整手册仍保留其他有效调用方式。已知业务错误保留原机器码与诊断，附中文恢复提示；解析器错误指向根帮助。
 
 ### 验收和边界
 

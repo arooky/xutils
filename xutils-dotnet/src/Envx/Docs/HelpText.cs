@@ -4,5 +4,5 @@ namespace Envx;
 internal static class HelpText
 {
     internal const string Examples = RootCommand.Examples;
-    internal static string Extra => $"{Examples}\n\n查询结果：0 已设置（含空值），1 未设置。\n减号开头的变量名放在 -- 后。\n--file - 读到输入结束；Windows终端可按 Ctrl+Z 后回车结束。";
+    internal static string Extra => $"{Examples}\n\n查询结果：0 已设置（含空值），1 未设置。\n检查时全部满足返回 0，否则返回 1。missing 为缺失，empty 为空，non_empty 为非空。\n减号开头的变量名放在 -- 后。\n--file - 读到输入结束；Windows终端可按 Ctrl+Z 后回车结束。";
 }

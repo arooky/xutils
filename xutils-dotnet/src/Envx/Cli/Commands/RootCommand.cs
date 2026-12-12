@@ -17,6 +17,9 @@ internal static class RootCommand
           先查询当前进程的 PATH，再按目录拆分。公开结果前请检查敏感路径。
           envx PATH
           envx --split PATH
+          只检查状态，不显示变量值。第二条要求 .env 里的 FOO 和 EMPTY 都非空。
+          envx --check PATH ENVX_DEMO
+          envx --check --non-empty --file .env FOO EMPTY
           先在 .env 中写入 FOO=demo，或将同样的文本通过管道传给 --file -。
           envx --file .env FOO
           envx --file - FOO
@@ -40,12 +43,17 @@ internal static class RootCommand
         GlobalOptions attached = GlobalOptions.AttachTo(root);
         globals = attached;
 
-        var nameArgument = new Argument<string?>("name")
+        var nameArgument = new Argument<string[]>("name")
         {
-            Description = "要查询的变量名；省略则列出全部变量值",
-            Arity = ArgumentArity.ZeroOrOne,
+            Description = "查询一个变量，或用 --check 检查一个或多个名字",
+            Arity = ArgumentArity.ZeroOrMore,
         };
         root.Arguments.Add(nameArgument);
+        root.Validators.Add(result =>
+        {
+            if (result.GetResult(attached.Check) is null && result.GetResult(nameArgument) is { Tokens.Count: > 1 })
+                result.AddError("查询只接受一个变量名。要检查多个名字，请使用 --check。");
+        });
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {

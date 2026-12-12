@@ -13,6 +13,8 @@ internal sealed record GlobalOptions(
     Option<int> Verbose,
     Option<bool> NoColor,
     Option<bool> Split,
+    Option<bool> Check,
+    Option<bool> NonEmpty,
     Option<string> Target,
     Option<string?> File,
     Option<string?> Completion,
@@ -45,6 +47,16 @@ internal sealed record GlobalOptions(
         {
             Description = "拆分 PATH 类变量并标注缺失和重复目录",
         };
+        var checkOption = new Option<bool>("--check")
+        {
+            Description = "逐个检查变量是否存在；不显示值，-q 只列未通过的名字",
+            Arity = ArgumentArity.Zero,
+        };
+        var nonEmptyOption = new Option<bool>("--non-empty")
+        {
+            Description = "与 --check 同用，要求所有变量都非空",
+            Arity = ArgumentArity.Zero,
+        };
         var targetOption = new Option<string>("--target")
         {
             Description = "读取目标（默认 process，不与 --file 同用）",
@@ -72,9 +84,11 @@ internal sealed record GlobalOptions(
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
         root.Options.Add(splitOption);
+        root.Options.Add(checkOption);
+        root.Options.Add(nonEmptyOption);
         root.Options.Add(targetOption);
         root.Options.Add(fileOption);
 
-        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, targetOption, fileOption, completionOption, manOption);
+        return new GlobalOptions(jsonOption, quietOption, verboseOption, noColorOption, splitOption, checkOption, nonEmptyOption, targetOption, fileOption, completionOption, manOption);
     }
 }
