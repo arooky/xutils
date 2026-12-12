@@ -1,4 +1,4 @@
-"""在临时目录用指定的本地程序验证文件清单管道。每一端分别核对退出码。"""
+"""在临时目录验证内核管道与 Bash、PowerShell 原生字节管道，检查内容与失败传播。"""
 
 import argparse
 from contextlib import ExitStack
@@ -6,7 +6,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -237,7 +239,7 @@ class PathPipes(unittest.TestCase):
             rejected, _ = self.chain([sink], (3,), payload=raw)
             self.assertIsNone(json.loads(rejected)["result"])
 
-    def git_repository(self):
+    def git_repository(self, net=False):
         outer = self.cwd
         repo = outer / "中文 仓库"
         repo.mkdir()
@@ -261,13 +263,29 @@ class PathPipes(unittest.TestCase):
         for name, body in files.items():
             (repo / name).write_bytes(body)
         (repo / "deleted").write_bytes(b"gone")
+        if net:
+            (repo / "reverted").write_bytes(b"original")
         git("add", "--", ".")
         git("commit", "-qm", "初始化")
         git("rm", "--", "deleted")
         files["README"] = b"after"
         (repo / "README").write_bytes(files["README"])
+        if net:
+            (repo / "reverted").write_bytes(b"temporary")
+            git("add", "--", "reverted")
         git("add", "--", "README")
         git("commit", "-qm", "修改和删除")
+        if net:
+            (repo / "reverted").write_bytes(b"original")
+            files[" 中文 空白"] = b"leading"
+            if os.name != "nt":
+                files[" 前\r\n后 "] = b"line breaks"
+            for name in list(files):
+                if name != "README":
+                    files[name] += b" updated"
+                    (repo / name).write_bytes(files[name])
+            git("add", "--", ".")
+            git("commit", "-qm", "还原并修改其它文件")
         (repo / "untracked").write_bytes(b"other")
         return repo, files
 
@@ -336,11 +354,156 @@ class PathPipes(unittest.TestCase):
         finally:
             locked.chmod(0o700)
 
+    def test_shell_paths(self):
+        for shell in ("bash", "pwsh"):
+            with self.subTest(shell=shell):
+                self.shell_paths(shell, ("linex", "encx", "headx", "sizex"))
+
+    def shell_paths(self, shell, consumers):
+        """真实原生管道，不经过 shell 的字符串变量、逐行解析或对象格式化。"""
+        outer = self.cwd
+        with tempfile.TemporaryDirectory(prefix="shell-", dir=outer) as scratch:
+            self.cwd = Path(scratch)
+            try:
+                repo, files = self.git_repository(net=True)
+                self.cwd = repo
+                self.check_script(shell, consumers, files)
+            finally:
+                self.cwd = outer
+
+    def check_script(self, shell, consumers, files):
+        parent = self.cwd.parent
+        pwsh = shell == "pwsh"
+        lines = (["#requires -Version 7.4", "$ErrorActionPreference = 'Stop'",
+                  "$PSNativeCommandUseErrorActionPreference = $false", "$PSVersionTable.PSVersion.ToString()"]
+                 if pwsh else ["set -uo pipefail", 'echo "$BASH_VERSION"'])
+        # 仅把固定的测试命令和可执行文件路径送进脚本。路径清单内容不参与命令拼接。
+        def command(argv):
+            words = [Path(argv[0]).as_posix(), *argv[1:]]
+            if pwsh:
+                return "& " + " ".join("'" + word.replace("'", "''") + "'" for word in words)
+            return shlex.join(words)
+
+        net = command([program("gitrecent"), "--files-only", "--net", "--range", "HEAD~2..HEAD",
+                       "--existing", "-0"])
+        recent = command([program("recentx"), "--zero", "src"])
+        emit = parent / "emit.py"
+        emit.write_text("import sys, pathlib\n"
+                        "sys.stdout.buffer.write(pathlib.Path(sys.argv[1]).read_bytes())\n"
+                        "sys.stdout.buffer.flush()\n"
+                        "sys.exit(int(sys.argv[2]))\n", encoding="utf-8")
+        producer = command([sys.executable, "-I", "-S", "../emit.py"])
+        literal = {"-": files["-"], " 中文 空白": files[" 中文 空白"]}
+        if os.name != "nt":
+            literal[" 前\r\n后 "] = files[" 前\r\n后 "]
+        raw = b"".join(name.encode()+b"\0" for name in literal)
+        for label, body in (("literal", raw), ("empty", b""), ("cut", raw[:-1]), ("blank", raw+b"\0")):
+            (parent / label).write_bytes(body)
+
+        def capture(source, dest, expected):
+            lines.append(f"{source} > ../{dest}")
+            if pwsh:
+                lines.append(f"if ($LASTEXITCODE -ne {expected}) {{ throw '{dest} 退出码异常' }}")
+            else:
+                lines.append(f"[[ $? == {expected} ]] || exit 51")
+
+        # 原生直连在 PowerShell 中只有末端 LASTEXITCODE，另验同一上游的原始字节与状态。
+        capture(net, "net.bin", 0)
+        capture(recent, "recent.bin", 0)
+        # 模拟完整前缀已经写出后才失败。两种 shell 均先保存到私有文件，失败则禁止启动消费者。
+        for label, source, code in (("failed", producer+" ../literal 23", 23),
+                                    ("usage", command([program("gitrecent"), "--files-only", "--net", "-0"]), 2)):
+            lines.append(f"{source} > ../{label}.bin")
+            consumer = command([program("linex"), "--files0-from", f"../{label}.bin", "--json"])
+            if pwsh:
+                lines.extend(["$upstream = $LASTEXITCODE",
+                              f"if ($upstream -eq 0) {{ {consumer} > ../unexpected }}",
+                              f"if ($upstream -ne {code}) {{ throw '上游错误被隐藏' }}"])
+            else:
+                lines.extend(["upstream=$?",
+                              f"if (( upstream == 0 )); then {consumer} > ../unexpected; fi",
+                              f"(( upstream == {code} )) || exit 52"])
+
+        inputs = [("net", net), ("recent", recent)] + [
+            (label, f"{producer} ../{label} 0") for label in ("literal", "empty", "cut", "blank")]
+        checks = []
+        for tool in consumers:
+            args = self.size_files[1:] if tool == "sizex" else ["--files0-from", "-", "--json"]
+            target = command([program(tool), *args])
+            for label, source in inputs:
+                code = 3 if label == "blank" or (label == "cut" and tool != "sizex") else 0
+                out = f"{label}-{tool}.json"
+                lines.append(f"{source} | {target} > ../{out}")
+                if pwsh:
+                    lines.append(f"if ($LASTEXITCODE -ne {code}) {{ throw '{out} 退出码异常' }}")
+                else:
+                    lines.extend(['status=("${PIPESTATUS[@]}")',
+                                  f'[[ "${{status[*]}}" == "0 {code}" ]] || {{ echo "{out}: ${{status[*]}}" >&2; exit 53; }}'])
+                checks.append((label, tool, code, parent / out))
+
+        script = parent / ("test.ps1" if pwsh else "test.bash")
+        script.write_bytes(("\n".join(lines)+"\n").encode())
+        argv = ([PWSH, "-NoProfile", "-NonInteractive", "-File", script] if pwsh else
+                [BASH, "--noprofile", "--norc", "../test.bash"])
+        env = {k: v for k, v in self.env.items() if k.upper() not in ("BASH_ENV", "ENV", "SHELLOPTS", "BASHOPTS")}
+        env.update(POWERSHELL_TELEMETRY_OPTOUT="1", MSYS2_ARG_CONV_EXCL="*")
+
+        def snapshot():
+            return {p.relative_to(self.cwd): p.read_bytes() for p in self.cwd.rglob("*")
+                    if p.is_file() and ".git" not in p.relative_to(self.cwd).parts}
+
+        before = snapshot()
+        result = subprocess.run(argv, cwd=self.cwd, env=env, capture_output=True, stdin=subprocess.DEVNULL, timeout=55)
+        self.assertEqual(result.returncode, 0, (argv, result.stdout, result.stderr))
+        print(shell, result.stdout.decode().strip(), len(checks), "条管道", flush=True)
+        self.assertEqual(before, snapshot())
+        self.assertFalse((parent / "unexpected").exists())
+        self.assertEqual((parent / "failed.bin").read_bytes(), raw)
+        self.assertEqual((parent / "usage.bin").read_bytes(), b"")
+        git_files = {"./-" if p == "-" else p: b for p, b in files.items()}
+        recent_files = {str(Path(p)): b for p, b in files.items() if p.startswith("src/")}
+        expected = dict(net=git_files, recent=recent_files, literal=literal, empty={}, cut=literal)
+        for name in ("net", "recent"):
+            self.assertCountEqual((parent / (name+".bin")).read_bytes().split(b"\0"),
+                                  [p.encode() for p in expected[name]]+[b""])
+        for label, tool, code, output in checks:
+            with self.subTest(shell=shell, source=label, sink=tool):
+                doc = json.loads(output.read_bytes())
+                self.assertEqual(doc["tool"], tool)
+                self.assertEqual(doc["ok"], code == 0)
+                if code:
+                    self.assertIsNone(doc["result"])
+                    self.assertEqual(doc["error"]["code"], "invalid_input" if tool == "sizex" else "invalid_path")
+                    continue
+                data = doc["result"]
+                want = expected[label]
+                if tool == "linex":
+                    self.assertEqual(data["files"], len(want))
+                    self.assertEqual(data["lines"], len(want))
+                    self.assertCountEqual([r["path"] for r in data["items"]], list(want))
+                else:
+                    rows = data["paths" if tool == "sizex" else "files"]
+                    field = "bytes" if tool == "sizex" else "size"
+                    self.assertCountEqual([(r["path"], r[field]) for r in rows],
+                                          [(p, len(b)) for p, b in want.items()])
+
+
+def bash_default():
+    if os.name == "nt":
+        # Windows 自带的 bash.exe 可能是 WSL 启动器。Git Bash 才能直接运行当前目录的 Windows 程序。
+        core = subprocess.check_output(["git", "--exec-path"], timeout=10).decode().strip()
+        return str(Path(core).parents[2]/"bin"/"bash.exe")
+    return "bash"
+
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bin", type=Path, required=True, help="含六个可信可执行文件的目录")
-    BIN = parser.parse_args().bin.resolve(strict=True)
-    for tool in ("recentx", "emptyx", "sizex", "pathx", "hashx", "gitrecent"):
+    parser.add_argument("--bin", type=Path, required=True, help="含九个可信可执行文件的目录")
+    parser.add_argument("--bash", help="Bash 程序，Windows 默认使用 Git Bash")
+    parser.add_argument("--pwsh", default="pwsh", help="PowerShell 7.4 及以上程序")
+    args = parser.parse_args()
+    BIN = args.bin.resolve(strict=True)
+    BASH, PWSH = args.bash or bash_default(), args.pwsh
+    for tool in ("recentx", "emptyx", "sizex", "pathx", "hashx", "gitrecent", "linex", "encx", "headx"):
         print(tool, hashlib.sha256(program(tool).read_bytes()).hexdigest(), flush=True)
     unittest.main(argv=[__file__], verbosity=2)

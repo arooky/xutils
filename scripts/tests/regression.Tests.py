@@ -137,7 +137,7 @@ class RunnerContract(unittest.TestCase):
         profiles = {row["id"]: row["checks"] for row in cfg["profiles"]}
         self.assertEqual(profiles["local-cli"], ["cli-versions", "cli-versions-self"])
         self.assertIn("--self-test", checks["cli-versions-self"]["argv"])
-        for name in ("path-pipes", "output-schemas", "task-chains", "structured-fuzz"):
+        for name in ("path-pipes", "output-schemas", "task-chains", "structured-fuzz", "daily-examples"):
             self.assertIn(name, profiles["local-interfaces"])
             self.assertEqual(checks[name]["inputs"], {"products": "directory"})
             self.assertNotIn(name, profiles["ci-contract"])

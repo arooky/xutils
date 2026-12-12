@@ -8,7 +8,7 @@
 
 本页的“已交付”指本地源码集成与附注标签事实，**不是下载清单或远端 Release 公告**。源码版本、本地标签、已有分发包、实际安装和远端发布是不同层次；旧包不会因源码或标签更新而自动变成新版，版本号相同也不证明文件相同。可用包及来源见[分发说明](docs/workflow/distribution.md)，安装、校验、更新与回退见[用户安装指南](docs/user/install.md)。个人安装情况与版本记录分别核对，见本地交付记录。
 
-以下证据主要来自 Windows x64 / Linux x64 的既有交付记录。macOS、其他架构及所有终端模拟器不因本页存在而得到支持或验收承诺。2026-12-13 的新增条目覆盖 13 款工具的本地改进与验收。其他历史条目的验证范围保持原记录。
+以下证据主要来自 Windows x64 / Linux x64 的既有交付记录。macOS、其他架构及所有终端模拟器不因本页存在而得到支持或验收承诺。2026-12-13 的新增条目覆盖 13 款工具的本地改进与验收。随后两轮分别见可靠性与任务组合和十八款工具的二十二次版本更新。其他历史条目的验证范围保持原记录。
 
 ## 按工具查找
 
@@ -63,6 +63,10 @@
 
 ## emptyx
 
+**0.5.1** · 本地标签 `emptyx-v0.5.1`
+
+修复中间目录为链接且后续路径包含 `..` 时的目标识别，保留多根扫描顺序。 [使用说明](docs/user/tools/emptyx.md) · 验收记录
+
 **0.5.0** · 本地标签 `emptyx-v0.5.0`
 
 - 新增 `-0` / `--zero`，每条路径以 NUL 结尾，文件名中的换行原样保留，单独的 `-` 写成 `./-`。不能与 `--json` 同用。深层扫描失败仍可能输出部分结果并返回 1。
@@ -80,6 +84,10 @@
 - 证据：[版本设计](docs/tools/emptyx.md)、交付记录。
 
 ## recentx
+
+**0.7.1** · 本地标签 `recentx-v0.7.1`
+
+修复链接后父目录的解析，补充时间边界与清单组合说明。 [使用说明](docs/user/tools/recentx.md) · 验收记录
 
 **0.7.0** · 本地标签 `recentx-v0.7.0`
 
@@ -102,6 +110,10 @@
 - 证据：[版本设计](docs/tools/recentx.md)、交付记录。
 
 ## sizex
+
+**0.9.2** · 本地标签 `sizex-v0.9.2`
+
+修正目录链接后的路径身份和机器版本，减少并行清单回放重复查找的开销。随机顺序的收益取决于输入。 [使用说明](docs/user/tools/sizex.md) · 验收记录
 
 **0.9.1** · 本地标签 `sizex-v0.9.1`
 
@@ -131,6 +143,10 @@
 
 ## hashx
 
+**0.14.0** · 本地标签 `hashx-v0.14.0`
+
+可离线比较两份清单，生成时可用 `--directories` 保留空目录。显式启用相同内容的改名候选也不能证明历史改名。 [使用说明](docs/user/tools/hashx.md) · 验收记录
+
 **0.13.2** · 本地标签 `hashx-v0.13.2`
 
 从单个文件的摘要开始，无需下载仓库样本。帮助使用中文栏目。 [使用说明](docs/user/tools/hashx.md) · 验收记录
@@ -147,6 +163,10 @@
 
 ## headx
 
+**0.15.0** · 本地标签 `headx-v0.15.0`
+
+用 `--files0-from` 接收 NUL 分隔清单，批量识别文件头，空清单不触发默认扫描。 [使用说明](docs/user/tools/headx.md) · 验收记录
+
 **0.14.4** · 本地标签 `headx-v0.14.4`
 
 先准备一个 ZIP 文件，分别查看格式和条目。识别文件头不能证明内容完整。 [使用说明](docs/user/tools/headx.md) · 验收记录
@@ -162,6 +182,10 @@
 - 证据：[版本设计](docs/tools/headx.md)、交付记录。
 
 ## encx
+
+**0.13.0** · 本地标签 `encx-v0.13.0`
+
+用 `--files0-from` 逐项只读检测编码与换行，禁止通过清单批量改写。 [使用说明](docs/user/tools/encx.md) · 验收记录
 
 **0.12.2** · 本地标签 `encx-v0.12.2`
 
@@ -221,6 +245,14 @@
 
 ## jsoncheck
 
+**0.12.0** · 本地标签 `jsoncheck-v0.12.0`
+
+`--input-format jsonl --quality` 聚合各指针的异常，`--sample-limit` 限制问题样本。保留物理行号，不摘录输入值。 [使用说明](docs/user/tools/jsoncheck.md) · 验收记录
+
+**0.11.0** · 本地标签 `jsoncheck-v0.11.0`
+
+`--baseline` 批量核对 JSON 结构。改进大文件计数、Unicode 错误处理与结构比较内存使用。 [使用说明](docs/user/tools/jsoncheck.md) · 验收记录
+
 **0.10.0** · 本地标签 `jsoncheck-v0.10.0`
 
 新增 `jsoncheck diff before.json after.json --structure`，可用 `--pointer` 限定子树。数组按下标报告增删和类型变化，忽略标量取值，不打印原值。减少大文件校验与多断言的重复工作。 [使用说明](docs/user/tools/jsoncheck.md) · 验收记录
@@ -248,6 +280,10 @@
 - 证据：[版本设计](docs/tools/jsoncheck.md)、交付记录。
 
 ## linex
+
+**0.7.0** · 本地标签 `linex-v0.7.0`
+
+用 `--files0-from` 读取 NUL 路径清单，保留特殊文件名，降低大清单的内存开销。文本标准输入仍按原接口处理。 [使用说明](docs/user/tools/linex.md) · 验收记录
 
 **0.6.2** · 本地标签 `linex-v0.6.2`
 
@@ -319,6 +355,10 @@
 
 ## kvx
 
+**0.11.0** · 本地标签 `kvx-v0.11.0`
+
+`check --rules` 接收可复用的配置规则，集中声明必需项、类型、非空与额外键策略。 [使用说明](docs/user/tools/kvx.md) · 验收记录
+
 **0.10.0** · 本地标签 `kvx-v0.10.0`
 
 新增 `kvx check --template example.env target.env`。检查缺失、重复和可选的空值、多余键及类型约束。报告指出键名与问题，不显示配置值。 [使用说明](docs/user/tools/kvx.md) · 验收记录
@@ -347,6 +387,14 @@
 
 ## logx
 
+**0.15.0** · 本地标签 `logx-v0.15.0`
+
+连用两次 `--compare-window` 对照不重叠区间的命中数与每秒速率，可按字段查看新增和消失的组。基线为零时百分比为 null。 [使用说明](docs/user/tools/logx.md) · 验收记录
+
+**0.14.0** · 本地标签 `logx-v0.14.0`
+
+支持时间分桶与字段组合，减少仅取前几名时的排序。修正目录路径身份，补充标准输入与时间边界说明。 [使用说明](docs/user/tools/logx.md) · 验收记录
+
 **0.13.0** · 本地标签 `logx-v0.13.0`
 
 对静态 JSONL 使用 `--stats --group-by service` 统计字段分布，加 `--top` 限制展示。区分缺失、空值及不同类型，超过分组资源上限时报错。 [使用说明](docs/user/tools/logx.md) · 验收记录
@@ -368,6 +416,10 @@
 - 证据：[版本设计](docs/tools/logx.md)、交付记录。
 
 ## driftx
+
+**0.11.0** · 本地标签 `driftx-v0.11.0`
+
+用 `verify` 检查项目声明的环境要求。区分要求不满足与检查失败，保留变量状态检查，修正超时回收。 [使用说明](docs/user/tools/driftx.md) · 验收记录
 
 **0.10.0** · 本地标签 `driftx-v0.10.0`
 
@@ -402,6 +454,10 @@
 - 证据：[版本设计](docs/tools/driftx.md)、交付记录。
 
 ## proctree
+
+**0.7.0** · 本地标签 `proctree-v0.7.0`
+
+用 `--json --minimal` 获取精简关系树，`--diagnostics` 说明字段可见性。修复特殊父子环的重复展开及深树验收递归，Linux 区分空命令行和无法读取。 [使用说明](docs/user/tools/proctree.md) · 验收记录
 
 **0.6.3** · 本地标签 `proctree-v0.6.3`
 
@@ -446,6 +502,10 @@
 - 证据：[版本设计](docs/tools/pidofx.md)、交付记录。
 
 ## ownx
+
+**0.12.0** · 本地标签 `ownx-v0.12.0`
+
+`--explain` 说明占用结论、可见依据和无法归属的记录。文本说明写入标准错误。 [使用说明](docs/user/tools/ownx.md) · 验收记录
 
 **0.11.0** · 本地标签 `ownx-v0.11.0`
 
@@ -526,6 +586,10 @@
 
 ## timex
 
+**0.7.0** · 本地标签 `timex-v0.7.0`
+
+默认继续继承子进程输出。脚本可用 `--discard-child-output` 丢弃子输出，或用 `--child-output-dir` 分流保存，避免混入计时 JSON。 [使用说明](docs/user/tools/timex.md) · 验收记录
+
 **0.6.2** · 本地标签 `timex-v0.6.2`
 
 提前说明被测命令及依赖。重复和预热都会真实启动程序。 [使用说明](docs/user/tools/timex.md) · 验收记录
@@ -564,6 +628,10 @@
 
 ## waitx
 
+**0.11.0** · 本地标签 `waitx-v0.11.0`
+
+支持 `--stable-for` 连续稳定观察，处理读取期间的替换。读取失败不会因反向等待而成为成功。 [使用说明](docs/user/tools/waitx.md) · 验收记录
+
 **0.10.3** · 本地标签 `waitx-v0.10.3`
 
 首例只检查一次当前目录，不需要等待外部条件改变。 [使用说明](docs/user/tools/waitx.md) · 验收记录
@@ -593,6 +661,14 @@
 - 证据：[版本设计](docs/tools/exitx.md)、交付记录。
 
 ## runx
+
+**0.10.0** · 本地标签 `runx-v0.10.0`
+
+`compare` 可显式读取 Driftx 差异报告和两份 Whichx 查询，给出脱敏环境与解析差异。诊断不改变双流比较结果。 [使用说明](docs/user/tools/runx.md) · 验收记录
+
+**0.9.0** · 本地标签 `runx-v0.9.0`
+
+显式 `--context` 记录工作目录、平台与映像来源。强化持久化内容核验，可离线对照输出，无需重新执行命令。 [使用说明](docs/user/tools/runx.md) · 验收记录
 
 **0.8.0** · 本地标签 `runx-v0.8.0`
 
@@ -627,6 +703,14 @@
 
 ## gitrecent
 
+**0.10.0** · 本地标签 `gitrecent-v0.10.0`
+
+`--net --range` 可直接查看文件变化状态，用 `--renames` 显式识别改名，用 `--status` 筛选。NUL 清单中改名只给新路径。 [使用说明](docs/user/tools/gitrecent.md) · 验收记录
+
+**0.9.0** · 本地标签 `gitrecent-v0.9.0`
+
+`--net` 配合 `--range` 导出两端净变化路径，区分历史触及与实际变化，减少仅生成清单时的分配。 [使用说明](docs/user/tools/gitrecent.md) · 验收记录
+
 **0.8.0** · 本地标签 `gitrecent-v0.8.0`
 
 新增 `--files-only`，默认保留历史中已删除的路径。加 `--existing` 仅列工作树中的普通文件。配合 `-0` 传递空格和换行，子目录调用时可直接交给同一目录中的下游工具。保留仓库根名的合法空白，并降低大提交的峰值内存。 [使用说明](docs/user/tools/gitrecent.md) · 验收记录
@@ -648,6 +732,10 @@
 - 证据：[版本设计](docs/tools/gitrecent.md)、交付记录。
 
 ## gitwhy
+
+**0.8.0** · 本地标签 `gitwhy-v0.8.0`
+
+用 `--compare` 与 `--lines` 按相同行号比较两个版本的归属。行号对应不推断内容移动。 [使用说明](docs/user/tools/gitwhy.md) · 验收记录
 
 **0.7.0** · 本地标签 `gitwhy-v0.7.0`
 

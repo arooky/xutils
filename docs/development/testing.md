@@ -81,4 +81,4 @@ schema 3 另保存原字节 `catalog.json` 及 hash、显式选择、profile、�
 
 ## 本地接口回归
 
-上例的实物目录按平台准备。接口集合使用 [十三份机器输出](output-schemas.md)涉及的程序，另需 Gitrecent、Gitwhy、Pathx、Hashx 和 Proctree，保留各程序的运行库。每次使用新证据目录。临时回环监听用于核对自己的 PID，不对外连接。固定种子变异同时检查可预期结果和错误边界。资源对照单独选择，目录中的 Gitrecent、Jsoncheck、Diffline 各放对应平台的新旧版。查看报告时按平台区分权限跳过与通过。手工指定的本地集合不加入云端任务。
+上例的实物目录按平台准备。接口集合使用[全部 30 款机器输出](output-schemas.md)涉及的程序与运行库。另备 Git、Bash、PowerShell 7.4+、支持 Draft 2020-12 的 jsonschema 4.x，并为帮助首例保留本机端口 8080。详见[文件管道](path-pipes.md)、[六组任务](../user/task-chains.md)和[首例验收](task-coverage.md)。每次使用新证据目录。临时回环监听用于核对自己的 PID，不对外连接。固定种子变异同时检查可预期结果和错误边界。资源对照单独选择，目录中的 Gitrecent、Jsoncheck、Diffline 各放对应平台的新旧版。查看报告时按平台区分权限跳过与通过。手工指定的本地集合不加入云端任务。

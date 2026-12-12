@@ -133,19 +133,21 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/daily-help.py` | 日常体验验收 | 指定可信程序目录、首例清单、新输出文件 | 分别运行两种根帮助与非法选项，核对中文、标准流和示例位置，估算 60、80、120 列下的折行。不会执行帮助中的命令 |
 | `tests/daily-help.json` | 人工核对的三十条根帮助首例 | 作为 daily-help.py 的 --plan 输入 | 只匹配帮助原文，示例的效果另由各产品的真实测试验证 |
 | `tests/daily-help.Tests.py` | 检查器对照 | Python 标准库 unittest | 核对准备步骤、标题、路径、管道、退出码及格式的正负样例 |
-| `tests/resource-baselines.py` | 资源对照 | `--bin <本版> --baseline <上版> --out <新目录>` | 本地 Git、JSON 和文本差异夹具，保留时间、内存及结果 |
+| `tests/daily-examples.Tests.py` | 首例错误与退出码 | `python -B scripts/tests/daily-examples.Tests.py` | 受控夹具，依赖与对应脚本相同 |
 | `tests/go-skip-audit.Tests.py` | 丢失证据和分类规则 | `python -B scripts/tests/go-skip-audit.Tests.py` | 受控夹具，依赖与对应脚本相同 |
 | `tests/schema-compat.Tests.py` | 兼容性、待复核与反例 | `python -B scripts/tests/schema-compat.Tests.py` | 受控夹具，依赖与对应脚本相同 |
 | `tests/version-diff.Tests.py` | 版本来源与差异 | `python -B scripts/tests/version-diff.Tests.py` | 受控夹具，依赖与对应脚本相同 |
+| `tests/daily-examples.py` | 帮助首例 | `--bin <目录> --output <新文件>` | 30 款实物、隔离夹具、回环监听 |
 | `tests/schema-compat.py` | 跨版机器输出 | `旧版.json 新版.json --json` | [旧版读者约束](../docs/development/schema-compat.md) |
 | `tests/go-skip-audit.py` | 跳过复核 | `windows/report.json linux/report.json --json` | [证据分层](../docs/development/skip-audit.md) |
 | `tests/linex-path-scale.py` | 清单规模 | `--bin <目录> --output <新目录>` | [百万条清单](../docs/development/linex-path-scale.md) |
 | `tests/go-scale.py` | 分桶与目录 | `--bin <目录> --out <新文件>` | [交替对照](../docs/development/go-scale.md) |
 | `version-diff.py` | 版本核对 | `--help` | [源码、分发、安装](../docs/development/version-diff.md) |
 | `tests/offline-lifecycle.py` | 离仓升级 | `--help` | 私有候选包安装、升级、失败保留与卸载 |
-| `tests/structured-fuzz.py` | 可复现输入变异 | `--bin <目录>` | 以种子生成 Git 路径、JSON 指针、配置及快照，核对独立预期 |
-| `tests/task-chains.py` | 跨工具实际任务 | `--bin <目录>` | 临时目录和回环监听，核对执行记录、配置状态和进程观察 |
-| `tests/path-pipes.py` | 文件清单管道验收 | `python -B scripts/tests/path-pipes.py --bin <目录>` | 在隔离目录连接 Gitrecent、Recentx、Emptyx 与 Hashx、Pathx、Sizex，逐端核对退出码、特殊文件名、空清单、排序与结果 |
+| `tests/resource-baselines.py` | 资源对照 | `--bin <本版> --baseline <上版> --out <新目录>` | 本地 Git、JSON 和文本差异夹具，保留时间、内存及结果 |
+| `tests/structured-fuzz.py` | 可复现输入变异 | `--bin <目录>` | 固定种子核对 Git 路径、JSON 指针、配置、快照、NUL 清单、规则、分桶及基准。用 --group added 单验新增四组 |
+| `tests/task-chains.py` | 跨工具实际任务 | `--bin <目录>` | 六组任务与上游故障，允许 --group D01 和 --output 新文件，见[组合示例](../docs/user/task-chains.md) |
+| `tests/path-pipes.py` | 文件清单管道验收 | `python -B scripts/tests/path-pipes.py --bin <目录>` | 9 款工具、Git、Bash 与 PowerShell 7.4+，含 Linex、Encx、Headx 的 NUL 清单，见[真实管道](../docs/development/path-pipes.md) |
 | `tests/output-schemas.py` | 机器输出验收 | `python -B scripts/tests/output-schemas.py --bin <目录>` | Python、jsonschema 4.x 和指定实物，见[契约说明](../docs/development/output-schemas.md) |
 | `tests/cli-versions.py` | 本地版本验收 | [开发入口](../docs/development/cli-versions.md) | 核对 Go、C++ 源码声明及选定的实际程序 |
 | `tests/urlx-completion.py` | 专项验收 | Urlx 补全消费测试调用 | Linux、Zsh 和 PTY，加载脚本并实际按 Tab |

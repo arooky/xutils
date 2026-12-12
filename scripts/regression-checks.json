@@ -714,14 +714,15 @@
     {
       "id": "path-pipes",
       "group": "本机接口回归",
-      "purpose": "逐端验证文件清单、NUL 边界及失败传播",
+      "purpose": "逐端验证文件清单、两种 Shell 的 NUL 字节边界及失败传播",
       "platforms": [
         "windows",
         "linux"
       ],
-      "prerequisite": "Python 3、Git，目录包含 emptyx、recentx、gitrecent、pathx、hashx、sizex",
+      "prerequisite": "Python 3、Git、Bash（Windows 可用 Git Bash）、PowerShell 7.4+，指定 emptyx、recentx、gitrecent、pathx、hashx、sizex、linex、encx、headx",
       "tools": [
-        "git"
+        "git",
+        "pwsh"
       ],
       "inputs": {
         "products": "directory"
@@ -740,12 +741,12 @@
     {
       "id": "output-schemas",
       "group": "本机接口回归",
-      "purpose": "十三种机器输出与损坏样例",
+      "purpose": "30 款工具的机器输出与损坏样例",
       "platforms": [
         "windows",
         "linux"
       ],
-      "prerequisite": "Python 3、jsonschema 4.x、Git，指定十三款本机程序，允许临时回环监听",
+      "prerequisite": "Python 3、jsonschema 4.x、Git、30 款本平台程序及依赖，允许临时回环监听和本地文件事件",
       "tools": [
         "git"
       ],
@@ -766,13 +767,15 @@
     {
       "id": "task-chains",
       "group": "本机接口回归",
-      "purpose": "执行记录、配置和本机进程三组任务",
+      "purpose": "提交检查、构建产物、环境、清理、本机归属和配置六组任务及故障路径",
       "platforms": [
         "windows",
         "linux"
       ],
-      "prerequisite": "Python 3，八款本机程序及本地回环监听",
-      "tools": [],
+      "prerequisite": "Python 3、Git、指定本平台工具目录、本地临时监听与可写临时工作区",
+      "tools": [
+        "git"
+      ],
       "inputs": {
         "products": "directory"
       },
@@ -781,7 +784,37 @@
         "-B",
         "scripts/tests/task-chains.py",
         "--bin",
-        "{products}"
+        "{products}",
+        "--output",
+        "{evidence}/chains.json"
+      ],
+      "timeout_seconds": 180,
+      "trigger": "涉及本项的产品或脚本变化",
+      "result": null
+    },
+    {
+      "id": "daily-examples",
+      "group": "本机接口回归",
+      "purpose": "隔离执行 30 款工具的根帮助首例",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "完整本机程序、Git、Python 3、可写临时目录、端口 8080 可用",
+      "tools": [
+        "git"
+      ],
+      "inputs": {
+        "products": "directory"
+      },
+      "argv": [
+        "{python}",
+        "-B",
+        "scripts/tests/daily-examples.py",
+        "--bin",
+        "{products}",
+        "--output",
+        "{evidence}/daily.json"
       ],
       "timeout_seconds": 180,
       "trigger": "涉及本项的产品或脚本变化",
@@ -790,12 +823,12 @@
     {
       "id": "structured-fuzz",
       "group": "本机接口回归",
-      "purpose": "固定种子变异 Git 路径、JSON 指针、配置和快照",
+      "purpose": "固定种子变异路径、指针、配置、快照、清单、规则、分桶与结构基准",
       "platforms": [
         "windows",
         "linux"
       ],
-      "prerequisite": "Python 3、Git，指定五款本机程序",
+      "prerequisite": "Python 3、Git，指定 gitrecent、gitwhy、jsoncheck、kvx、driftx、linex、sizex、logx",
       "tools": [
         "git"
       ],
@@ -816,7 +849,7 @@
     {
       "id": "resource-baselines",
       "group": "本机接口回归",
-      "purpose": "大提交、大对象与困难文本的前后实物对照",
+      "purpose": "大提交、大对象与困难文本实物对照，Diffline 交替实测与离散程度",
       "platforms": [
         "windows",
         "linux"
@@ -984,7 +1017,8 @@
         "path-pipes",
         "output-schemas",
         "task-chains",
-        "structured-fuzz"
+        "structured-fuzz",
+        "daily-examples"
       ],
       "limitations": [
         "须分别提供 Windows 和 Linux 的实物，权限和平台差异见各脚本输出。资源对照单独按 ID 选择。"

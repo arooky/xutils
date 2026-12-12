@@ -1,85 +1,298 @@
-"""用私有夹具验证执行记录、配置状态和本机进程查询。"""
+"""在私有夹具中逐组验证工具组合，按退出码截断失败路径，只保存不含原始输出的摘要。"""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
-import unittest
 
 
-class Chains(unittest.TestCase):
-    def setUp(self):
-        folder = tempfile.TemporaryDirectory(prefix="xutils-chains-")
-        self.addCleanup(folder.cleanup)
-        self.cwd = Path(folder.name)
-        self.env = dict(os.environ, NO_COLOR="1", XR_CONFIG="one")
+class Failure(Exception):
+    """只传入脚本内固定的检查说明。"""
 
-    def invoke(self, name, *args, code=0, data=b""):
-        program = BIN / (name + (".exe" if os.name == "nt" else ""))
+
+class Blocked(Exception):
+    """当前环境不满足前置条件。"""
+
+
+def require(condition, message):
+    if not condition:
+        raise Failure(message)
+
+
+class Chain:
+    def __init__(self, folder, cwd, steps):
+        self.bin = folder
+        self.cwd = cwd
+        self.steps = steps
+        self.phase = '准备'
+        self.env = {k: os.environ[k] for k in ('SystemRoot', 'COMSPEC', 'WINDIR', 'PATHEXT') if k in os.environ}
+        self.env.update(NO_COLOR='1', HOME=str(cwd), USERPROFILE=str(cwd), TEMP=str(cwd), TMP=str(cwd),
+                        TMPDIR=str(cwd), LANG='C.UTF-8', PATH=str(Path(sys.executable).parent),
+                        GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_TERMINAL_PROMPT='0')
+
+    def write(self, name, data):
+        (self.cwd / name).write_bytes(data.encode('utf-8') if isinstance(data, str) else data)
+
+    def invoke(self, name, *args, code=0, data=b''):
+        if name == 'git':
+            program = self.git
+        else:
+            program = self.bin / (name + ('.exe' if os.name == 'nt' else ''))
+            require(program.is_file() and not program.is_symlink() and program.resolve().parent == self.bin,
+                    '程序缺失或指向指定目录之外')
         result = subprocess.run([program, *args], cwd=self.cwd, env=self.env,
-                                capture_output=True, input=data, timeout=15)
-        self.assertEqual(result.returncode, code, (name, args, result.stderr[:200]))
+                                capture_output=True, input=data, timeout=20)
+        self.steps.append(dict(phase=self.phase, tool=name, exitCode=result.returncode, expected=code))
+        if name in ('ownx', 'pidofx', 'proctree') and result.returncode == 5:
+            raise Blocked('系统拒绝观察本次练习进程')
+        require(result.returncode == code, '退出码不符合预期')
         if code == 0:
-            self.assertEqual(result.stderr, b"")
+            require(not result.stderr, '成功时出现意外诊断')
         return result.stdout
 
-    def machine(self, name, *args, **kw):
-        row = json.loads(self.invoke(name, "--json", *args, **kw))
-        self.assertEqual(row["tool"], name)
-        self.assertEqual(row["ok"], kw.get("code", 0) == 0)
-        return row["result"]
+    def machine(self, name, *args, code=0, data=b'', hidden=()):
+        raw = self.invoke(name, *args, '--json', code=code, data=data)
+        require(not any(value in raw for value in hidden), '结果含有应隐藏的字段值')
+        row = json.loads(raw.decode('utf-8'))
+        require(row['tool'] == name and row['ok'] is (code == 0), '工具身份或成功状态错误')
+        return row['result']
 
-    def test_record_to_log(self):
+    def upstream_failure(self, tool, *args, code, machine=False, hidden=()):
+        # 负例严格匹配预期退出码，阻止意外成功或其他类别的失败被接受。
+        self.phase = '上游负例'
+        start = len(self.steps)
+        output = (self.machine(tool, *args, code=code, hidden=hidden) if machine
+                  else self.invoke(tool, *args, code=code))
+        require(len(self.steps) == start + 1 and self.steps[-1]['exitCode'] != 0, '上游故障未被截断')
+        self.phase = '正常链路'
+        return output
+
+    def source_files(self):
+        self.git = shutil.which('git')
+        if not self.git:
+            raise Blocked('未找到本机 Git')
+        self.env['PATH'] = str(Path(self.git).absolute().parent)
+        self.invoke('git', 'init', '-q', '-b', 'daily')
+        for index in (1, 2):
+            self.write('app source.txt', f'第 {index} 版\n下一行\n')
+            if index == 2:
+                self.write('中文.txt', '测试\n')
+            self.invoke('git', 'add', '--', '.')
+            self.invoke('git', '-c', 'user.name=Demo', '-c', 'user.email=demo@example.invalid',
+                        'commit', '-qm', f'demo-{index}')
+        flags = ('--files-only', '--net', '--existing', '-0', '--range')
+        self.upstream_failure('gitrecent', *flags, 'missing..HEAD', code=3)
+        raw = self.invoke('gitrecent', *flags, 'HEAD~1..HEAD')
+        selected = self.machine('gitrecent', '--net', '--range', 'HEAD~1..HEAD', '--status', 'A')
+        added = self.invoke('gitrecent', *flags, 'HEAD~1..HEAD', '--status', 'A')
+        require([c['path'] for c in selected['changes']] == ['中文.txt']
+                and added == '中文.txt\0'.encode(), '结构化变化与实际清单不一致')
+        expected = ['app source.txt', '中文.txt']
+        require(raw == ''.join(p + '\0' for p in expected).encode(), '净变化清单不完整')
+        encoded = self.machine('encx', '--files0-from', '-', data=raw)['files']
+        require([f['path'] for f in encoded] == expected and
+                all(f['ok'] and f['valid_utf8'] and not f['binary'] for f in encoded), '清单包含非 UTF-8 文本')
+        lines = self.machine('linex', '--files0-from', '-', data=raw)
+        require(lines['files'] == 2 and lines['lines'] == 3 and not lines['errors'], '文件数或行数错误')
+
+    def build(self):
+        artifact = b'{"version":2,"ok":true}\n'
+        self.write('expected.json', '{"version":1,"ok":false}')
+        self.write('artifact.json', artifact)
+        flags = ('--stable-for', '100ms', '--interval', '25ms', '--timeout')
+        missing = self.upstream_failure('waitx', 'file', 'missing.json', *flags, '150ms', code=124, machine=True)
+        require(not missing['satisfied'], '缺失的产物被判为就绪')
+        stable = self.machine('waitx', 'file', 'artifact.json', *flags, '3s')
+        require(stable['satisfied'] and stable['stable_for_ms'] == 100 and stable['attempts'] >= 2,
+                '产物没有通过连续稳定观察')
+        report = self.machine('hashx', 'hash', 'artifact.json')
+        require(report['algorithm'] == 'sha256' and len(report['files']) == 1
+                and report['files'][0]['hash'] == hashlib.sha256(artifact).hexdigest(), '产物摘要不一致')
+        checked = self.machine('jsoncheck', '--baseline', 'expected.json', 'artifact.json')
+        require(checked['equal'] and not checked['changes'], '产物结构不一致')
+
+    def record(self):
+        self.upstream_failure('runx', 'show', 'missing', machine=True, code=4)
         program = 'print(\'{"msg":"ok","service":"api"}\');print(\'{"msg":"ok","service":"api"}\');print(\'{"msg":"ok","service":"worker"}\')'
-        self.invoke("runx", "--out", "record", "--", sys.executable, "-I", "-c", program)
-        raw = self.invoke("runx", "output", "record", "--stream", "stdout", "--raw")
-        report = self.machine("logx", "--input-format", "jsonl", "--stats", "--group-by", "service",
-                              "--top", "1", "-", data=raw)
-        by_field = report["stats"]["by_field"]
-        self.assertEqual(by_field["groups"], [{"type": "string", "value": "api", "count": 2}])
-        self.assertEqual(by_field["omitted"], 1)
-        self.assertEqual(report["matched"], 3)
-        self.machine("logx", "--input-format", "jsonl", "-", data=raw + b"!\n", code=3)
+        self.invoke('runx', '--context', '--out', 'record', '--', sys.executable, '-I', '-c', program)
+        context = self.machine('runx', 'show', 'record')['context']
+        platform = {'win32': 'windows', 'linux': 'linux', 'darwin': 'macos'}.get(sys.platform, 'other')
+        require(context['platform'] == platform
+                and context['path_source'] in ('explicit_path', 'process_image')
+                and Path(context['working_directory']).samefile(self.cwd), '执行上下文缺失或来源不符')
+        program_name = Path(sys.executable).name
+        spec = dict(schema='driftx.requirements.v1', tools=[dict(name=program_name)],
+                    path=[dict(entry=self.env['PATH'], state='present')])
+        self.write('requirements.json', json.dumps(spec))
+        verified = self.machine('driftx', 'verify', 'requirements.json')
+        require(verified['satisfied'] and verified['failed'] == 0, '程序或 PATH 要求未满足')
+        selected = self.machine('whichx', program_name)['selected']
+        require(Path(selected).samefile(sys.executable) and Path(context['executable_path']).samefile(selected),
+                '当前解析命令与受控执行记录不符')
+        raw = self.invoke('runx', 'output', 'record', '--stream', 'stdout', '--raw')
+        report = self.machine('logx', '--input-format', 'jsonl', '--stats', '--group-by', 'service',
+                              '--top', '1', '-', data=raw)
+        field = report['stats']['by_field']
+        require(field['groups'] == [dict(type='string', value='api', count=2)]
+                and field['omitted'] == 1 and report['matched'] == 3, '日志分组或匹配计数错误')
+        self.machine('jsoncheck', '--input-format', 'jsonl', '--quality', '--assert', 'string:/service',
+                     '-', data=raw)
+        periods = ('--compare-window', '2026-01-01/2026-01-02', '--compare-window', '2026-01-02/2026-01-03')
+        compared = self.machine('logx', '--input-format', 'jsonl', '--stats', *periods, '-', data=raw)
+        require(compared['stats']['comparison']['untimed'] == 3, '不能为无时间记录推定日期')
+        self.write('vars.txt', 'XM_CHANGE\n')
+        snapshots = ('before.json', 'after.json')
+        for i, state in enumerate(snapshots):
+            self.env['XM_CHANGE'] = '' if i == 0 else 'private-example'
+            self.invoke('driftx', 'snapshot', '--scope', 'env', '--env-state-only', '--vars-file', 'vars.txt', state)
+        delta = self.invoke('driftx', 'diff', '--scope', 'env', '--env-state-only', *snapshots, '--json', code=1)
+        self.write('delta.json', delta)
+        resolution = self.invoke('whichx', '--json', program_name)
+        self.write('choice.json', resolution)
+        self.invoke('runx', '--context', '--out', 'by-name', '--', program_name, '-I', '-c', 'print("ok")')
+        detail = self.machine('runx', 'compare', 'by-name', 'by-name', '--drift-report', 'delta.json',
+                              '--which-before', 'choice.json', '--which-after', 'choice.json',
+                              hidden=(b'private-example', b'XM_CHANGE'))['diagnostics']
+        require(not detail['drift']['identical'] and not detail['resolution']['selected_changed'],
+                '环境差异和相同解析结果未分开报告')
+        self.phase = '下游负例'
+        self.machine('logx', '--input-format', 'jsonl', '-', data=raw + b'!\n', code=3)
 
-    def test_config_and_snapshot(self):
-        (self.cwd / "template.env").write_bytes(b"XR_CONFIG=\n")
-        (self.cwd / "target.env").write_bytes(b"XR_CONFIG=one\n")
-        (self.cwd / "vars.txt").write_bytes(b"XR_CONFIG\n")
-        report = self.invoke("kvx", "check", "--template", "template.env", "target.env", "--non-empty", "--json")
-        self.assertTrue(json.loads(report)["result"]["valid"])
-        self.assertNotIn(b'"one"', report)
-        self.machine("envx", "--check", "--non-empty", "XR_CONFIG")
-        self.invoke("driftx", "snapshot", "--scope", "env", "--env-state-only", "--vars-file", "vars.txt", "state.json")
-        self.assertNotIn(b'"one"', (self.cwd / "state.json").read_bytes())
-        self.env["XR_CONFIG"] = "two"
-        args = ("check", "--use-snapshot-scope", "--json", "state.json")
-        self.assertTrue(json.loads(self.invoke("driftx", *args))["ok"])
-        del self.env["XR_CONFIG"]
-        self.machine("envx", "--check", "--non-empty", "XR_CONFIG", code=1)
-        delta = self.invoke("driftx", *args, code=1)
-        self.assertIn(b"XR_CONFIG", delta)
-        self.assertNotIn(b'"one"', delta)
+    def inventory(self):
+        payload = b'candidate\n'
+        for index, name in enumerate(('old.bin', 'first copy.bin', 'second.bin')):
+            self.write(name, payload if index else b'old')
+            timestamp = 1700000000 + index * 60
+            os.utime(self.cwd / name, (timestamp, timestamp))
+        flags = ('--type', 'file', '--top', '2', '-0')
+        self.upstream_failure('recentx', *flags, 'missing', code=4)
+        raw = self.invoke('recentx', *flags, '.')
+        expected = ['second.bin', 'first copy.bin']
+        require(raw == b'second.bin\0first copy.bin\0', '修改时间排序或 NUL 清单错误')
+        sizes = self.machine('sizex', '--read0', '-', data=raw)['paths']
+        require([row['path'] for row in sizes] == expected and
+                all(row['bytes'] == len(payload) and not row['errors'] for row in sizes), '清单大小统计错误')
+        files = self.machine('hashx', 'hash', '--files0-from', '-', data=raw)['files']
+        require([row['path'] for row in files] == expected and
+                all(row['ok'] and row['hash'] == hashlib.sha256(payload).hexdigest() for row in files),
+                '清单中候选内容不一致')
 
-    def test_listener_parent_tree(self):
-        with socket.socket() as listener:
-            listener.bind(("127.0.0.1", 0))
+    def listener(self):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            try:
+                if os.name == 'nt':
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+                listener.bind(('127.0.0.1', 0))
+            except OSError as error:
+                raise Blocked('无法绑定私有回环端口') from error
+            port = str(listener.getsockname()[1])
+            target = '127.0.0.1:' + port
+            closed = self.upstream_failure('portcheck', target, machine=True, code=1)
+            require(not closed['reachable'], '尚未监听的端口不应连通')
             listener.listen()
-            owners = self.machine("ownx", "--diagnostics", "port", str(listener.getsockname()[1]))
-            owner = next(row for row in owners["listeners"] if row["pid"] == os.getpid())
-            ps = self.machine("pidofx", "--parent", "--diagnostics", owner["name"])
-            process = next(row for row in ps["processes"] if row["pid"] == owner["pid"])
-            self.assertEqual(process["ppid_status"], "available")
-            self.assertEqual(process["ppid"], os.getppid())
-            tree = self.invoke("proctree", "--pid", str(process["pid"]), "--ancestors")
-            self.assertIn(str(process["pid"]).encode(), tree)
-            self.assertIn(str(process["ppid"]).encode(), tree)
+            probe = self.machine('portcheck', target)
+            require(probe['reachable'] and str(probe['port']) == port, '练习端口没有连通')
+            owners = self.machine('ownx', '--diagnostics', 'port', port)
+            owner = next(row for row in owners['listeners'] if row['pid'] == os.getpid())
+            ps = self.machine('pidofx', '--parent', '--diagnostics', owner['name'])
+            process = next(row for row in ps['processes'] if row['pid'] == owner['pid'])
+            require(process['ppid_status'] == 'available' and process['ppid'] == os.getppid(), '未确认练习父进程')
+            args = ('--pid', str(process['pid']), '--ancestors')
+            tree = self.invoke('proctree', *args)
+            require(str(process['pid']).encode() in tree and str(process['ppid']).encode() in tree,
+                    '祖先文本树未包含目标及父进程')
+            forest = self.machine('proctree', *args, '--minimal')
+            stack = list(forest['roots'])
+            while stack:
+                node = stack.pop()
+                require(set(node) == {'pid', 'ppid', 'name', 'children'}, '精简进程树含额外字段')
+                if node['pid'] == process['ppid'] and any(c['pid'] == process['pid'] for c in node['children']):
+                    return
+                stack.extend(node['children'])
+            raise Failure('未在精简进程树中找到对应父子关系')
+
+    def config(self):
+        self.env['XR_CONFIG'] = 'one'
+        self.write('template.env', 'XR_CONFIG=\n')
+        self.write('target.env', 'XR_CONFIG=one\n')
+        self.write('vars.txt', 'XR_CONFIG\n')
+        self.write('bad.json', '{"required":["XR_CONFIG"],"types":{"XR_CONFIG":"integer"}}')
+        failure = self.upstream_failure('kvx', 'check', '--rules', 'bad.json', 'target.env', code=1,
+                                        machine=True, hidden=(b'"one"',))
+        require(failure['type_mismatches'] == [dict(key='XR_CONFIG', expected_type='integer')], '错误类型未被拒绝')
+        self.write('rules.json', '{"required":["XR_CONFIG"],"types":{"XR_CONFIG":"string"},"non_empty":true}')
+        for flags in [('--template', 'template.env', '--non-empty'), ('--rules', 'rules.json')]:
+            report = self.machine('kvx', 'check', *flags, 'target.env', hidden=(b'"one"',))
+            require(report['valid'], '配置文件未通过检查')
+        self.machine('envx', '--check', '--non-empty', 'XR_CONFIG', hidden=(b'"one"',))
+        self.invoke('driftx', 'snapshot', '--scope', 'env', '--env-state-only', '--vars-file', 'vars.txt', 'state.json')
+        require(b'"one"' not in (self.cwd / 'state.json').read_bytes(), '快照泄露变量原值')
+        self.env['XR_CONFIG'] = 'two'
+        args = ('check', '--use-snapshot-scope', '--json', 'state.json')
+        require(json.loads(self.invoke('driftx', *args))['ok'], '非空值替换不应改变状态')
+        self.phase = '下游负例'
+        del self.env['XR_CONFIG']
+        self.machine('envx', '--check', '--non-empty', 'XR_CONFIG', code=1)
+        delta = self.invoke('driftx', *args, code=1)
+        require(b'XR_CONFIG' in delta and b'"one"' not in delta and b'"two"' not in delta, '缺失状态报告错误')
 
 
-if __name__ == "__main__":
+GROUPS = {'D01': Chain.source_files, 'D02': Chain.build, 'D03': Chain.record,
+          'D04': Chain.inventory, 'D05': Chain.listener, 'D06': Chain.config}
+
+
+def run(folder, name):
+    steps = []
+    row = dict(status='failed', steps=steps)
+    try:
+        with tempfile.TemporaryDirectory(prefix='xutils-chains-') as tmp:
+            GROUPS[name](Chain(folder, Path(tmp), steps))
+        row['status'] = 'passed'
+    except Failure as error:
+        row['reason'] = str(error)
+    except Blocked as error:
+        row.update(status='blocked', reason=str(error))
+    except subprocess.TimeoutExpired:
+        row['reason'] = '单步命令超过 20 秒'
+    except OSError as error:
+        row['reason'] = f'启动或文件操作失败，系统错误 {error.errno}'
+    except (ValueError, KeyError, TypeError, IndexError, StopIteration):
+        row['reason'] = '未找到预期记录或结果格式错误'
+    return row
+
+
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--bin", type=Path, required=True)
-    BIN = parser.parse_args().bin.resolve(strict=True)
-    unittest.main(argv=[sys.argv[0]])
+    parser.add_argument('--bin', type=Path, required=True, help='可信程序目录')
+    parser.add_argument('--group', action='append', choices=GROUPS, help='选择组号，允许重复指定')
+    parser.add_argument('--output', type=Path, help='新建 UTF-8 JSON 摘要')
+    args = parser.parse_args()
+    folder = args.bin.resolve()
+    if not folder.is_dir():
+        parser.error('程序目录不存在')
+    try:
+        stream = args.output.open('x', encoding='utf-8') if args.output else None
+    except OSError:
+        parser.error('无法新建摘要文件，请检查目录和文件名')
+    try:
+        reports = {}
+        for name in dict.fromkeys(args.group or GROUPS):
+            row = reports[name] = run(folder, name)
+            print(name, {'passed': '通过', 'blocked': '阻塞', 'failed': '失败'}[row['status']], row.get('reason', ''))
+        counts = {s: sum(row['status'] == s for row in reports.values()) for s in ('passed', 'blocked', 'failed')}
+        if stream:
+            json.dump(dict(**counts, groups=reports), stream, indent=2, ensure_ascii=False)
+            stream.write('\n')
+        return int(counts['passed'] != len(reports))
+    finally:
+        if stream:
+            stream.close()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

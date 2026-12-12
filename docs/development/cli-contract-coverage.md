@@ -2,6 +2,7 @@
 
 工具的命令面见各行设计，版本和本地标签查当前交付表，共用契约见[规范](../conventions.md)。本页列出代表任务和对应的验收证据。F03 的实物表与首次输出调查冻结于 2026-11-29 的 `0658b3c4432cbcab77da0fd2edf8e82c5fee06c4`；后继批次沿各自的受验版本和平台解读。维护范围见[维护说明](maintenance.md)。
 
+
 ## 怎样读这份表
 
 “支持”说明当前设计和实现存在该能力，不表示本次运行了产品。下表的两项任务是代表集合的入口，不替代各版本全部必需用例。七维分别为默认值、stdin、多输入、过滤、输出、错误恢复、补全；“不适用”必须有产品边界理由，“未提供”不自动成为下一版本欠交。
@@ -86,7 +87,7 @@ Go 路径以 `xutils-go/` 为根，C++ 路径以 `xutils-cpp/` 为根。每行�
 | gitwhy | 一个路径查最后变更 | 不读取 | 一路径/行范围；非路径清单 | line/history/revision/lines/follow | 摘要/归属/JSON/quiet | Git 参数、取消/双流历史包；P10 屏幕实物差异单列 | 三 shell |
 | runx | 默认执行一条 `-- argv` | 子进程继承，不读命令列表 | 一条命令；历史记录按命令查询 | show/output 等记录动作 | 报告/JSON；raw 原字节导出 | 0.7.1 已验捕获侧文件保全与回压故障终止；P12 为 0.7.0 原件 | 三 shell |
 
-根帮助的受控监听、空目录、日志追加、目录大小与资源查询分别见上表 Portcheck、Emptyx、Logx、Sizex、Ownx 专项。Recentx/Pidofx 的帮助分层属于体验候选，目前无单独认领。Watchfile 的有界真实事件示例可在后续获授权的产品任务中补证。
+根帮助的受控监听、空目录、日志追加、目录大小与资源查询分别见上表 Portcheck、Emptyx、Logx、Sizex、Ownx 专项。Recentx/Pidofx 的进一步帮助分层属于非阻断体验候选，不自动新增man工件承诺。Watchfile 0.8.2 的两条有界真实事件/触发任务已完成双平台验收，见本地交付卡；不再列为待补证。
 
 ## 三栈组件的维护责任与复验影响
 
@@ -96,14 +97,16 @@ Go 路径以 `xutils-go/` 为根，C++ 路径以 `xutils-cpp/` 为根。每行�
 |---|---|---|
 | .NET `shared/XUtils.Cli` | C# 线维护标准流与响应文件底层打开器。产品负责显式输入、异常/退出码、解析/缓存与 raw 通道。Whichx 的标准流封装仍独立 | [组件说明](../../xutils-dotnet/shared/XUtils.Cli/README.md)、`tests/XUtils.Cli.Tests`；`scripts/tests/dotnet-terminal-contract.py`、`standard-streams-byte-contract.py` 与各产品 `console_acceptance.py`/`task_acceptance.py`。改共享流先完整 solution，再按所有实际引用者核真屏幕/字节/输入/输出失败；不据合成 Probe 放行产品。响应打开器的六个实际调用方及双平台 AOT 差分见T05 专项 |
 | Go `internal/cliio/ResultWriter` | Go 线维护首错/短写小组件；Driftx、Dnsx、Portcheck 和上述 Go 输出修复五工具使用，调用方仍负责诊断/退出码及生命周期。不能把子进程借用流机械包装为文本结果流 | `result_writer_test.go`、`internal/{driftx,dnsx}/cli` 的真实管道/取消/ux 回归；按[Go 质量门禁](go-quality.md)核对双平台 test/vet/race 与可达性扫描，另验受影响优化产物与 strict smoke。Portcheck 的单目标/批量退出码适配沿其 §2.6；Waitx/Retryx/Sizex 的局部实现沿各自专项，不为统一形式重写 |
-| C++ 工具局部 `cli`/`output` | C++ 线各工具负责人维护 CLI11 参数与 nlohmann JSON/系统流适配；`libs` 目前没有公共 CLI 库。维护责任已存在，不能把空 libs 当作必须造 SDK 的证据 | `tests/<tool>`、各工具 Release 外部进程/断管/任务脚本；完整 CTest 与实际 Release smoke。Hashx/Headx/Encx/Proctree 后继专项先参考；Pidofx/Ownx 的写错红例和修复见双平台输出专项，Watchfile 仍待复现 |
+| C++ 工具局部 `cli`/`output` | C++ 线各工具负责人维护 CLI11 参数与 nlohmann JSON/系统流适配；`libs` 目前没有公共 CLI 库。维护责任已存在，不能把空 libs 当作必须造 SDK 的证据 | `tests/<tool>`、各工具 Release 外部进程/断管/任务脚本；完整 CTest 与实际 Release smoke。Hashx/Headx/Encx/Proctree 后继专项先参考；Pidofx/Ownx 见双平台输出专项，Watchfile 0.8.2 的真实输出故障及帮助任务已由本地专项交付，历史偶发不混算 |
 | 跨栈外部契约与脚本 | 当前横切变更负责人维护共同行为用例及适用矩阵；产品负责人维护退出码、字段和特有边界。共享脚本的结构与参数变动要记录受影响工具 | [规范 §1/§3](../conventions.md)、[CI 说明](../workflow/ci.md)、`scripts/smoke.ps1`、`scripts/ci.py`/`scripts/tests/ci.Tests.py`。smoke 只覆盖已列断言，不替代真实屏幕、标准流故障或业务安全；同提交同环境证据复用需保留原 SHA/hash/等价依据 |
 
 三栈共享的是外部要求：stdout 只放结果、stderr 诊断、人读/JSON 同源、保留 flags 与退出码、颜色优先级、真实失败不能误报成功。实现细节按宿主与产品设计不同：Windows 控制台 Unicode API 与字节流分流；Unix 有保留系统 SIGPIPE 的工具，也有 Dnsx 等显式映射 io_error/1 的入口，不能全仓统一覆写；Go `io.Writer` 短写和 C++ `ostream` 失败状态要各自正确传递。子进程原始字节、持续事件 JSONL、一次性 stdin 不应压成一种通用输出框架。
 
-### F12 保持开放的准确范围
+### F12 本地整改裁决与范围
 
 Go 五工具输出修复覆盖成功路径首错、短写、帮助及适用诊断。已有业务非零码保留，Windows 写错与 Linux 原生 SIGPIPE 分别验收。Logx 的 follow 增加独立取消路径，原静态扫描的处理仍有效。C++ 两工具输出修复验证了 Pidofx、Ownx 成功写入或刷新失败返回 1、已有非零码优先及 Linux SIGPIPE。Portcheck 单目标与批量差异另见0.4.1 专项。上述范围均已有本地产品合入与附注标签。
+
+**Watchfile 0.8.2 输出与帮助专项已验收并本地交付。** 本批记录分别保全 Windows 真实断管、Linux `/dev/full` 与 SIGPIPE 红例。根帮助两个任务、人读/JSON/quiet 事件、持续监视、帮助/版本、诊断及故障 streambuf 沿产品实际路径验证；首错停止，不补第二个 JSON，既有非零码优先。受验 `1b2794dd`、产品合入及附注 `watchfile-v0.8.2` 目标 `9fcee214`，备用声明支撑合入 `52117861`，三任务已清理并released。因此F12最后已知输出缺口已补齐，结合外部矩阵、小组件和三栈维护责任，原F12本地范围关闭，不要求跨语言CoreSDK或无依据全仓重写。
 
 
 <details>
@@ -118,3 +121,5 @@ Portcheck 的原静态线索已在 0.4.1 单独返修：基线 `5daddce7` 上新
 文档责任表和已覆盖用例可以先收口；F12 的产品输出路径必须在对应任务提供证据后才能关闭。没有依据要求跨语言 CoreSDK、C++ 公共 SDK 或强制全工具复用同一代码。
 
 </details>
+
+本轮[复用评估](reuse-assessment.md)逐项说明哪些边界值得共享、哪些差异需要保留。

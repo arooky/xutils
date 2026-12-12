@@ -11,6 +11,8 @@
 
 已有工具继续做什么、何时停止，见[维护目标与停止条件](maintenance.md)：按完整能力包填写代表任务、默认输出与资源接受条件，区分修复、候选和交付阶段。
 
+维护评审先看三十款工具的分级及下一项证据和[共享实现评估](reuse-assessment.md)。核对机器行为可查[当前实物](output-schemas.md)、[旧版读者](schema-compat.md)和[测试跳过项](skip-audit.md)。
+
 逐工具代表任务、七维能力边界、终端证据与三栈组件维护责任，见 [CLI 外部契约覆盖索引](cli-contract-coverage.md)；支持能力、历史验收与待证事项分别记录。
 
 修改 .NET 工具前先按[工具链与依赖准备](dotnet-toolchain.md)选择固定 SDK/runtime、保持漏洞审计并准备任务内缓存；准备失败和定点恢复也从此入口查。
