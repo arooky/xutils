@@ -6,6 +6,19 @@
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
+## 现行契约
+
+直接给路径，或用 `headx -` 查看标准输入。默认按文件头识别类型，`-q` 只显示类型，`--hex N` 预览 1 至 4096 字节。读取成功但类型未知时，`unknown` 仍是成功结果。识别文件头无法证明文件完整。
+
+- [标准输入](#25-stdin)最多使用 64 KiB 前缀。可定位的文件允许按格式进一步读取。查看 ZIP 条目、PNG 块或可执行文件结构前，先核对 §2.7–2.20 的格式条件与读取上限。
+- [退出码](#3-退出码表)和 [JSON 字段](#4-json-输出)区分未知类型、选项不适用和读取失败。多路径调用还应逐项检查。
+- [非目标](#6-非目标)排除完整解码、解压与写回。§10 中 `--guess` 属于候选，完整十六进制转储仍在范围之外。
+
+**历史记录**按原版本保留。§2 的子节版本标注用于追溯功能来源，旧版验收目标仅适用于当时的交付。参见[长文维护入口](../development/contract-layers.md)。
+
+<details>
+<summary>近期版本记录与设计依据（保留对应版本的范围和验收条件）</summary>
+
 ## v0.14.4 日常用法
 
 用自备 ZIP 核对文件头和目录条目，明确只读识别无法验证文件完整性。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。双平台测试和实物核对见验收记录。
@@ -34,6 +47,8 @@
 
 本版补充已复现的输出错误：Windows 已安装产物的帮助、版本、补全、手册及业务输出在读端关闭后未返回输出失败。所有命令在返回前检查 C++ 标准流与工件使用的 C stdio 刷新状态；输出失败返回 1，诊断写 stderr。Unix 保留系统 SIGPIPE 行为。修复前证据与最终产物断管回归分别保留，不把用法错误原有退出码当作输出成功。
 
+</details>
+
 ## 1. 一句话定位
 
 headx 根据文件头部魔数与少量固定偏移字段，报告文件的结构类型（文本 / JSON / PE / ELF / Mach-O / WASM / PNG / JPEG / GIF / WebP / BMP / TIFF 等）；对 zip 可用 `--entries` 列出中央目录文件名，对 png 可用 `--chunks` 列出 IHDR 之后的 chunk 类型与长度，对 pe 可用 `--pe` 列出节表与导入 DLL 名，可用 `--pe-links` 列出 delay-load DLL 与导出摘要、名称，对 wasm 可用 `--sections` 列出 section 的 id、偏移与 payload 长度，并可用 `--custom-names` 读取自定义节名称，对 thin Mach-O 可用 `--load-commands` 列出 load command 的 cmd、偏移与 cmdsize，可用 `--macho-links` 列出依赖库、install name 与 rpath，并可用 `--hex N` 预览已经读入的原始前缀。**默认只读，不创建、不覆盖、不删除、不解压任何文件。**
@@ -57,6 +72,9 @@ headx [options] <path>...
 对标：Unix `file`(1)、`unzip -Z1`（仅文件名列表；**不对标**完整 unzip / `xxd` / `pngcheck` / dumpbin）。xutils 侧把 `file` 的「类型 + 少量结构字段」做成双轨输出。
 
 JSON envelope 的 `command` 字段恒为工具名 `headx`（对齐 sizex / timex / retryx / waitx 平坦式惯例）。
+
+<details>
+<summary>历史版本分期与兼容说明（§2.0）</summary>
 
 ### 2.0 版本分期
 
@@ -103,7 +121,11 @@ v0.13.0 兼容：不开 `--macho-links` 时，人类轨与 JSON 与 v0.12.1 同�
 
 v0.14.0 兼容：不开 `--pe-links` 时输出字节与 v0.13.0 相同，只升 envelope / 工件版本号。`pe` 不出现 `delay_imports` / `exports`，也不为它额外 seek。该 flag 可单用或与 `--pe` 同用；非 pe 忽略，`pe` 仍为 null。`--pe` 本身的非 PE → 3 语义不变。无新依赖。
 
+</details>
+
 ### 2.1 全局 flag（继承全局契约）
+
+第一个位置参数为 `completion` 或 `man` 时输出静态工件。检查同名文件时使用 `headx -- man` 或 `headx ./man`。
 
 | Flag | 说明 |
 |------|------|
@@ -120,7 +142,7 @@ v0.14.0 兼容：不开 `--pe-links` 时输出字节与 v0.13.0 相同，只升 
 | `--macho-links` | 对判定为 `macho` 的文件，列出 thin 动态链接元数据（§2.19）；fat 输出空数组。非 macho 忽略。可单独使用 |
 | `--pe-links` | 对判定为 `pe` 的文件，列出 delay-load DLL 与导出摘要和名称（§2.20）。非 pe 忽略。可单用或与 `--pe` 同用 |
 | `--hex N` | 预览偏移 0 起、已经读入的原始前缀，N 为十进制整数 1–4096（§2.18）。缺值、重复、非法或越界在 I/O 前退出码 **2**。不改变 `bytes_read` |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.14.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `headx 0.14.4` |
 | `completion bash\|zsh\|pwsh` | 向 stdout 输出静态补全脚本。恰好一个 shell 名。不接受 `--json` 与数据选项 |
 | `man` | 向 stdout 输出 roff 手册页。不接受额外参数、`--json` 与数据选项 |
 
@@ -134,7 +156,7 @@ v0.14.0 兼容：不开 `--pe-links` 时输出字节与 v0.13.0 相同，只升 
 - 零个路径 → 用法错误，退出码 **2**（**不**隐式读 stdin，避免 Windows 上误卡住；stdin 必须显式 `-`）。
 - `-`：从 stdin 读前缀窗口（至多 64 KiB）。`size` 与 `modified` 为 `null`；已读 0 字节时 `kind` 仍为 `empty`，不得把未知大小写成 0。stdin 不可 seek：若 `MZ` 的 `e_lfanew` 超出已读窗口，不报 `pe`，回落后续规则（通常 `unknown`）。Mach-O 只看已读前缀（thin 4 字节魔数即可；fat 需 8 字节且 `nfat_arch` 在 0–32）。WASM 只看已读前缀（必须凑齐 8 字节：`\0asm` + LE version）。WebP 只看已读前缀（必须凑齐 12 字节：`RIFF` + 尺寸 + `WEBP`；宽高仅当前缀内有完整可解析的 VP8 / VP8L / VP8X）。BMP 必须凑齐 26 字节并满足 DIB 长度白名单；TIFF/BigTIFF 必须凑齐四字节签名。`--entries` 仅当 EOCD 落在已读前缀内才列出（空归档或整包小于 64 KiB）；否则 `entries` 为空数组，kind 仍为 `zip`，退出码 0。`--chunks` 仅列出前缀内完整 chunk；超出前缀的后续 chunk 不列入，kind 仍为 `png`，退出码 0。`--pe` 仅解析前缀内完整节表与导入描述符；否则已读到的列入、缺则空数组，kind 仍为 `pe`，退出码 0。`--sections` 仅收录前缀内完整的 WASM section（id、LEB128 与 payload 都落在已读字节内）；未完成的下一项不列入，已收集项保留，kind 仍为 `wasm`，退出码 0。`--custom-names` 只在这些完整节的 payload 内读名称，不为名称继续读 stdin。`--load-commands` 仅收录前缀内完整的 thin load command（8 字节命令头与整个 cmdsize 范围都落在已读字节内），不为补齐而继续读 stdin；未完成的下一项不列入，kind 仍为 `macho`，退出码 0。stdin 内容不是 PE 且传了 `--pe` → 退出码 **3**。
 - 路径是目录（含目录符号链接 / junction）→ 该条目 `error.code="is_directory"`，退出码 **3**。
-- 直接路径必须是普通文件。FIFO、socket、字符设备、块设备以及其它 `is_regular_file` 为假的节点 → `error.code="invalid_input"`，退出码 **3**，不打开。判定只用 `status` / `is_regular_file`，不读节点内容。`file_size` 失败不得继续打开。
+- 直接路径必须是普通文件。FIFO、socket、字符设备、块设备以及其它 `is_regular_file` 为假的节点 → `error.code="invalid_input"`，退出码 **3**，预检发现异常时不打开。预检通过后仍核对实际打开的句柄，只读普通文件。`file_size` 失败不得继续打开。
 - 文件符号链接：目标是普通文件时跟随并识别目标内容。目标不存在 → 该条目 **4**。目标是目录 → `is_directory` / **3**。目标不是普通文件 → `invalid_input` / **3**，不打开。跟随目标同样用 `status` / `is_regular_file` 确认。
 - 显式 `-` 不走路径类型检查。stdin 可以是管道，仍只读前缀窗口。
 - 多路径：**不 fail-fast**，逐个处理，最终退出码取各条目中的**最大**值。
@@ -226,7 +248,7 @@ Preview:    # title
 
 ### 2.5 stdin
 
-| 场景 | v0.12 |
+| 场景 | 当前读取行为 |
 |------|------|
 | `headx -` | ✅ 嗅探 stdin 前缀（至多 64 KiB）；Mach-O / WASM / WebP / BMP / TIFF 使用与文件相同的前缀规则 |
 | `headx --entries -` | ✅ kind 仍按前缀判定；仅当前缀内含完整 EOCD 时列出文件名，否则 `entries=[]` |
@@ -720,7 +742,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。`comman
 ```json
 {
   "tool": "headx",
-  "version": "0.14.0",
+  "version": "0.14.4",
   "command": "headx",
   "ok": true,
   "result": {
@@ -900,7 +922,7 @@ kind=tiff 时，`tiff` 为：
 ```json
 {
   "tool": "headx",
-  "version": "0.14.0",
+  "version": "0.14.4",
   "command": "headx",
   "ok": false,
   "result": {
@@ -1205,38 +1227,6 @@ xutils-cpp/
 
 纳入 `scripts/smoke.ps1`：`ValidateSet` 含 `headx`；Ninja 产物 `xutils-cpp/build/apps/headx/headx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。保留临时 zip 的 `--entries`、临时 png 的 `--chunks`、`--pe`、合成 Mach-O / WASM / WebP / BMP / TIFF 用例，以及 WASM `--sections` 与 Mach-O `--load-commands` 实跑。v0.11 把 `-V` 期望改为 `0.11.0`，并追加 `--custom-names` 缺少 `--sections` → 2、非 wasm 忽略、合成自定义节的空名称 / 中文 / 非法 UTF-8，以及人类轨控制字符转义。v0.12 把 `-V` 期望改为 `0.12.0`，并追加 `--hex` 非法参数 → 2、BOM/NUL/高位字节、4096 边界、空文件、quiet、与 `--sections` 组合，以及远偏移 PE 的原始 `e_lfanew`。v0.12.1 把 `-V` 期望改为 `0.12.1`，并用关闭的 stdin 断言显式 `-` 的空输入 `size` / `modified` 为 null、空普通文件 `size` 为 0；省略路径仍是用法错误 2。二进制 stdin 回归放在 doctest，冒烟的非空 stdin 仍按行传递，不拿来断言原始字节。`--pe` 打产物自身仅在 Windows 断言列出节表；Linux/macOS 产物不是 PE，改为断言退出码 3 / `invalid_input`。不改 `samples/generate.ps1`。CI（`release-cpp.yml`）以 `headx-v*` 在 windows-latest 编译并跑 `--version`/`--help`。v0.13 把 `-V` 期望改为 `0.13.0`，并把 headx 临时文件改到本次唯一目录，不删除调用方未知的旧固定路径。追加 `--macho-links` 的合成 thin / fat / 非 Mach-O、与 `--load-commands` 组合，以及 `completion` / `man`。v0.14 把版本期望改为 `0.14.0`，追加合成 PE32 的 `--pe-links` JSON / 人类轨 / quiet、与 `--pe` 共存、默认字段省略及非 PE 忽略。三 shell 补全与 man 包含该选项，工件命令拒绝数据选项。本机 `C:\Windows\System32\kernel32.dll` 只读实跑仅探索，不作断言门禁；Windows 和 WSL 的硬门禁见 §2.20。本版不改 workflow。
 
-## 9. 发布
-
-### 9.1 单文件二进制
-
-- 发布形态：`headx.exe` / `headx`。
-- 目标：`win-x64` 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `headx 0.14.1`。独立**附注**标签 `headx-v0.14.1`。不覆盖已有 `headx-v*` 标签。
-- 语言标准：C++20。MSVC 19.4x（VS 2022）/ GCC 13+ / Clang 17+。
-
-| 目标 | 产物命名 |
-|------|----------|
-| `win-x64` | `headx.exe` |
-| `linux-x64` / `osx-arm64` | `headx` |
-
-### 9.2 体积
-
-无新原生库。不套用 .NET AOT 15MB 预算。发版记录实测体积即可。
-
-### 9.3 交叉点登记
-
-| 路径 | 本版改动 |
-|------|----------|
-| `xutils-cpp/CMakeLists.txt` | **不改**（已含 headx） |
-| `xutils-cpp/vcpkg.json` | **不追加依赖**；本机 toolchain 用 scoop vcpkg |
-| `xutils-cpp/apps/headx` · `xutils-cpp/tests/headx` | 本版实现与测试 |
-| `.github/workflows/release-cpp.yml` | **不改**（`headx-v*` 已覆盖） |
-| `scripts/smoke.ps1` | 只改 headx 段：版本期望 `0.14.1`，保留既有 68 条用例 |
-| `README.md` | 只改 headx 行：v0.14.1 与补全修复说明 |
-| `samples/generate.ps1` | 不改 |
-| `docs/conventions.md` | 不改 |
-| `xutils-dotnet/**`、`xutils-go/**`、hashx/encx 源码 | 不碰 |
-
 ## 10. 未来演进（先记录，不实现）
 
 | 演进项 | 说明 | 归属 |
@@ -1247,17 +1237,6 @@ xutils-cpp/
 | PE 导入符号 / bound import / forwarder 目标 / 地址与序号表 | PE 更深字段 | v0.14 只读 delay-load DLL 与导出摘要、名称；这些不实现 |
 | `--guess` | 多候选与置信度 | 按需 |
 | 把 completion / man 安装进 shell 或 man-db | 非目标。v0.13 只把静态文本写到 stdout |
-
-## v0.14.2 验收记录与剩余交付步骤
-
-实现提交5af058c完成文件句柄与输出错误修复；cfa8167仅统一Zsh提示文案并补实际用户任务验收。后续观察器修正固定私有Zsh键位和KEYTIMEOUT，保留原PTY失败记录，不修改补全业务逻辑。
-
-- 两项用户任务：Windows/Linux实际产物各25次调用，覆盖直接路径、Unicode/空格路径、quiet、有限hex、显式stdin、空文件与空stdin区别、缺失项继续、错误恢复、ZIP/PNG/WASM结构及全部根/completion/man帮助例；输入文件哈希保持不变。
-- 完整Release CTest：Windows/Linux各12/12；文案增量后的Headx专项各3/3。PowerShell/Bash在两平台实际消费生成脚本，Zsh在Linux私有PTY实际TAB覆盖六项候选和边界，不执行待补全命令。
-- Linux文件替换竞态：0.14.1实际归档产物三类调用均出现阻塞；修复版240次无阻塞。Windows/Linux真实OS断管各8/8；Unix保留SIGPIPE，Windows诊断写stderr并返回1。
-- 固定产物严格冒烟：首轮修复产物两平台各68/68、零跳过；最终Zsh文案产物须绑定其专属哈希与定向复验，不将旧执行记录改标为新哈希。
-
-证据归属：本仓库运行记录20261124-headx-ux；父验收记录和原红日志一并保留。测试不能证明所有格式不存在漏洞，也不承诺读取期间文件不被外部改变。macOS未实跑。尚需交付check绑定、版本索引/基线、ready/集成/标签/归档及本任务验证目录清理；不得据本节称已发布或F01—F15总体完成。
 
 ## 早期版本演进记录（历史）
 

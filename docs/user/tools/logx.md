@@ -24,6 +24,21 @@ logx --json --contains ready app.log
 
 查看匹配事件的机器输出。传给后续程序时保持标准错误单独输出。
 
+## 从 JSONL 日志筛选
+
+将下面两行保存为 UTF-8 文件 `app.jsonl`。
+
+```jsonl
+{"level":"info","msg":"ready"}
+{"level":"error","msg":"connection refused"}
+```
+
+```sh
+logx --input-format jsonl --level error -q app.jsonl
+```
+
+只输出 `connection refused`。输入格式由 `--input-format jsonl` 指定，扩展名不会自动切换解析方式。上面的 `--json` 只决定输出格式。
+
 ## 按字段锁定服务
 
 准备一份 UTF-8 文件 `api.jsonl`，每行一个 JSON 对象。

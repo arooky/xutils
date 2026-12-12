@@ -6,6 +6,19 @@
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
+## 现行契约
+
+直接给出文件路径即可计算 SHA-256 摘要，等价于显式使用 `hash`。若文件名与动作同名，用 `hashx -- hash` 或 `hashx ./hash` 指定文件。比较两个文件用 `compare`，生成与核对清单用 `manifest` 和 `verify`，聚合重复文件及比较目录树用 `duplicates` 和 `diff`。
+
+- [标准输入的四种用法](#28-stdin)区分内容、换行路径列表、NUL 路径列表和校验清单。数据命令返回[单个 JSON 结果](#4-json-输出)，比较或核对有差异时另看[退出码表](#3-退出码表)。
+- 不改输入文件。大清单、排序和分组可能使用私有临时数据库，具体限制见[流式输入与工作区](#v013-流式输入与私有工作区补充设计)。
+- [非目标](#6-非目标)界定写入边界。工具自行写清单文件、记录空目录仍是文末 §10 的候选。
+
+**历史记录**按原版本保留。§2 的子节版本标注用于追溯功能来源，旧版验收目标仅适用于当时的交付。参见[长文维护入口](../development/contract-layers.md)。
+
+<details>
+<summary>近期版本记录与设计依据（保留对应版本的范围和验收条件）</summary>
+
 ## v0.13.2 日常用法
 
 从单文件摘要和内容比较入手，区分摘要、文件名、比较结果及来源可信度。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。双平台测试和实物核对见验收记录。
@@ -32,6 +45,10 @@
 ### v0.13 文件打开竞态修复
 
 所有文件输入统一通过FileInput持有原生句柄：POSIX以O_NONBLOCK|O_CLOEXEC打开后fstat实际对象，只接受普通文件；Windows以CreateFileW打开后GetFileType/GetFileInformationByHandle检查，后续读取不再按路径重开。保持合法文件链接跟随、原字节摘要、权限/不存在分类，拒绝特殊文件且不挂起。只读句柄在失败/异常路径由RAII关闭。文件内容并发变化仍不承诺一致性快照；本修复针对类型切换后阻塞，不扩展写盘能力。修复产物必须用同一探针--require-safe覆盖三类任务且零挂起。
+
+</details>
+
+## 读写与工作区边界
 
 ### v0.13 流式输入与私有工作区补充设计
 
@@ -61,12 +78,16 @@ hashx 计算文件内容哈希、比较两个文件是否同内容、为目录�
 ## 2. 命令面
 
 ```
+hashx [options] <path>...
 hashx <subcommand> [options] [args]
 ```
 
 入口形态论证（conventions §1.1）：hashx 包含多个独立操作（计算哈希、两文件比较、生成清单、按清单核对、列举重复文件、比较两棵树），子命令是动词、参数是名词。若做成平坦式，必然出现 `--check` / `--manifest` 等互斥动作型选项，违反「避免大量互斥动作选项」的裁决。故采用**子命令式**。
 
 对标：GNU `md5sum`/`sha256sum`（平坦 + `-c`）、`b3sum`、RHash、hashdeep、PowerShell `Get-FileHash`。xutils 侧把 `-c` 升格为 `verify` 子命令，把目录递归升格为 `manifest`。
+
+<details>
+<summary>历史版本分期与兼容说明（§2.0）</summary>
 
 ### 2.0 版本分期
 
@@ -114,6 +135,8 @@ v0.12 兼容：六个数据子命令的 stdout、JSON schema、错误语义、�
 
 v0.12.1 兼容：只修复静态补全上下文与过期版本 fallback，不改变六个数据命令、退出码、JSON 形状或 progress 契约，仅 envelope `version` 升为 `0.12.1`。原 v0.12.0 CMake 产物版本正确；旧 `version.hpp` 的 `0.11.1` fallback 不再保留，缺少 `HASHX_VERSION` 必须报编译错误，由 `apps/hashx/CMakeLists.txt` 唯一提供版本。
 
+</details>
+
 ### 2.1 全局 flag（继承全局契约）
 
 | Flag | 说明 |
@@ -123,10 +146,10 @@ v0.12.1 兼容：只修复静态补全上下文与过期版本 fallback，不改
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件大小与耗时；可叠加 `-vv` 追加已读字节（既有非动画诊断）。stdout 不受影响；与进度同用时先清行再写诊断 |
 | `--progress` | 六个数据子命令接受；opt-in 单行进度，仅 stderr TTY 且非 `-q`。可与 `--json` 同用，只影响 stderr；非 TTY 静默忽略 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅用于 `verify` 人类轨的 OK/FAILED 标签，无色时改为纯文本 `OK`/`FAILED`，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `hashx 0.12.1` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `hashx 0.13.2` |
 | `-a, --algorithm <name>` | 哈希算法：`md5` · `sha1` · `sha256`（默认）· `sha512` · `blake3`。大小写不敏感，只接受这些规范名（拒绝 `sha-256` / `blake-3` / `b3`）。JSON 与人类轨一律输出小写规范名。非法取值 → 退出码 **2**。`verify` 读 **JSON** 清单时以清单内 `algorithm` 为准；若同时传入本 flag 且与清单字面不一致 → 退出码 **2**。GNU 64 hex 与 `blake3` 的消歧见 §2.5 |
 
-**不提供 `--dry-run`**：hashx 是只读工具，无任何修改系统状态的操作（清单不写盘），故 `--dry-run` 无意义、不实现。
+**不提供 `--dry-run`**：结果写到 stdout，工具不改源文件，也不自行保存清单。大任务可能使用私有临时工作区。
 
 **不提供 `-o/--output`**：写盘会打破只读边界，并强制引入 `--dry-run`（conventions §1.2 / §12）。v0.1 用 shell 重定向落盘。
 
@@ -150,7 +173,7 @@ hashx hash samples/fixtures/tree/src/main.cpp
 - 路径是目录 → `error.code="is_directory"`，该条目退出码 **3**（应改用 `manifest`）。
 - 路径是符号链接且目标为普通文件 → **跟随**并哈希目标内容（checksum 惯例）；目标不存在 → 该条目 **4**。
 - 目录符号链接 / junction 当作目录 → `is_directory` / **3**（与「hash 不递归」一致）。
-- 路径是 FIFO、socket、字符设备或块设备，或符号链接的目标是这些类型 → `error.code="invalid_input"`，该条目退出码 **3**，不打开。判定只使用 `status` / `is_regular_file`，避免读 FIFO 阻塞。
+- 路径是 FIFO、socket、字符设备或块设备，或符号链接的目标是这些类型 → `error.code="invalid_input"`，该条目退出码 **3**，预检发现异常时不打开。预检通过后仍核对实际打开的句柄，避免路径替换后误读特殊文件。
 - 多文件：**不 fail-fast**，逐个处理，最终退出码取各条目中的**最大**值（对齐 GNU `sha256sum` 批处理；与 sizex 顶层 fail-fast 不同，因为 `hash` 的多个路径就是一批独立对象）。
 - `-` 可与其它路径混用；stdin 以二进制读到 EOF，人类轨路径字段为 `-`。
 - `--exclude` 不属于 `hash`。传入 → 退出码 **2**（未知 flag），进入 I/O 前。
@@ -300,7 +323,7 @@ hashx verify tree.hashes.json
 
 ### 2.6 `duplicates <root>` — 按内容哈希聚合重复普通文件
 
-递归收集 `root` 下普通文件，按内容哈希聚成组；**只输出哈希命中不少于 2 条路径的组**。只读：不删除、不硬链接去重、不写盘。
+递归收集 `root` 下普通文件，按内容哈希聚成组；**只输出哈希命中不少于 2 条路径的组**。保留原文件，不删除，也不建立硬链接。
 
 ```bash
 hashx duplicates samples/fixtures/tree
@@ -327,7 +350,7 @@ hashx duplicates samples/fixtures/tree
 
 ### 2.7 `diff <root-a> <root-b>` — 按相对路径与内容哈希比较两棵目录树
 
-递归收集两侧普通文件，按相对路径对齐后比较内容哈希。检查/比较类命令：无差异退出 **0**，有差异退出 **1**。只读：不写盘、不删除、不把一侧同步到另一侧。
+递归收集两侧普通文件，按相对路径对齐后比较内容哈希。检查/比较类命令：无差异退出 **0**，有差异退出 **1**。两侧目录只读，不删除或同步文件。
 
 ```bash
 hashx diff samples/fixtures/tree samples/fixtures/tree
@@ -644,7 +667,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。成功�
 ```json
 {
   "tool": "hashx",
-  "version": "0.12.1",
+  "version": "0.13.2",
   "command": "hash",
   "ok": true,
   "result": {
@@ -668,7 +691,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。成功�
 ```json
 {
   "tool": "hashx",
-  "version": "0.12.1",
+  "version": "0.13.2",
   "command": "hash",
   "ok": false,
   "result": {
@@ -692,7 +715,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。成功�
 ```json
 {
   "tool": "hashx",
-  "version": "0.12.1",
+  "version": "0.13.2",
   "command": "compare",
   "ok": false,
   "result": {
@@ -998,40 +1021,6 @@ xutils-cpp/
 ### 8.5 smoke（第三层，不阻塞构建）
 
 已纳入 `scripts/smoke.ps1`（交叉点，§9.3）：`ValidateSet` 含 `hashx`；Ninja 产物 `xutils-cpp/build/apps/hashx/hashx.exe`；cmake/ninja/vcpkg 不可用时 SKIP。v0.7 追加 `hash --algorithm blake3` 一个小文件（夹具 `src/main.cpp`）。v0.8.0 把 `-V` 期望改为 `0.8.0`。v0.9.0 把 `-V` 期望改为 `0.9.0`，并追加 JSON / GNU stdin 核对；JSON 用例同时检查 `manifest` 生产者退出码。v0.10.0 把 `-V` 期望改为 `0.10.0`，并追加 `--files-from` 清单文件两轨、stdin 清单、清单不存在 → 4、记录 `-` → 3、与位置路径混用 → 2。v0.11.0 把 `-V` 期望改为 `0.11.0`，并追加 `--files0-from` 清单文件两轨、缺少末尾 NUL → 3、与 `--files-from` 或位置路径混用 → 2、清单不存在 → 4。v0.11.1 把 `-V` 期望改为 `0.11.1`，并追加 `hash --json --files0-from` 缺值时 `command=hash`、`--json` 在子命令前的同一缺值，以及未知命令 `command=hashx`。CI（`release-cpp.yml`）以 `hashx-v*` 在 windows-latest 编译并跑 `--version`/`--help`，本版不改 workflow。
-
-## 9. 发布
-
-### 9.1 单文件二进制
-
-- 发布形态：各平台静态（或极少运行时依赖的）单文件：`hashx.exe` / `hashx`。
-- 目标：`win-x64` 优先，其次 `linux-x64`，`osx-arm64` 按需（conventions §7）。
-- **C++ 不交叉编译作为发布手段**：须在对应平台编译。交叉编译成功 ≠ 该平台运行验证通过（AGENTS 铁律）。
-- .NET Native AOT 规则（§9）不适用；无 IL 警告、无源生成 JSON。
-- `-V/--version` 输出 `hashx 0.12.1`。目标独立附注标签 `hashx-v0.12.1`，仅在必需检查通过后创建；不覆盖 `hashx-v0.12.0` / `hashx-v0.11.1`。不覆盖已有标签 `hashx-v0.1.1` / `hashx-v0.2.0` / `hashx-v0.3.0` / `hashx-v0.4.0` / `hashx-v0.5.0` / `hashx-v0.6.0` / `hashx-v0.7.0` / `hashx-v0.7.1` / `hashx-v0.7.2` / `hashx-v0.7.3` / `hashx-v0.8.0` / `hashx-v0.9.0` / `hashx-v0.10.0` / `hashx-v0.11.0`。
-
-| 目标 | 产物命名 |
-|------|----------|
-| `win-x64` | `hashx.exe` |
-| `linux-x64` / `osx-arm64` | `hashx` |
-
-语言标准：C++20。建议编译器：MSVC 19.4x（VS 2022）、GCC 13+、Clang 17+。
-
-### 9.2 体积与 OpenSSL
-
-OpenSSL 静态链接会显著大于「纯 SHA-256 实现」。v0.1 不设硬性 MB 预算（C# 的 15MB 是 AOT 预算，不套用）；实现后在发版记录实测体积。若体积不可接受，v0.2 再评估精简算法集或换库——**不在未测前换依赖**。
-
-### 9.3 交叉点登记
-
-| 路径 | 现状（v0.1 实现） | 后续 |
-|------|-------------------|------|
-| `xutils-cpp/CMakeLists.txt` | 根项目 + `apps/hashx` + 测试开关 | headx/encx 再 `add_subdirectory` |
-| `xutils-cpp/vcpkg.json` | cli11 / openssl / nlohmann-json / doctest / **blake3**（v0.7 追加，不 bump baseline） | 新工具只追加本工具新依赖；|
-| `xutils-cpp/CMakePresets.json` | Ninja + `$env{VCPKG_ROOT}` toolchain | 发版可加静态 triplet preset |
-| `.github/workflows/release-cpp.yml` | **已建**：`hashx-v*` 触发、win-x64 编译 + `--version`/`--help` | 不改；`hashx-v*` 已覆盖 |
-| `scripts/smoke.ps1` | **已纳入** `hashx`；v0.7 追加 `hash --algorithm blake3` 小文件；v0.7.1–v0.8.0 只改 `-V` 期望；v0.9.0 把 `-V` 期望改为 `0.9.0`，并追加 JSON/GNU stdin 核对；v0.10.0 把 `-V` 期望改为 `0.10.0`，并追加 `--files-from` 冒烟；v0.11.0 把 `-V` 期望改为 `0.11.0`，并追加 `--files0-from` 冒烟；v0.11.1 追加用法错误 JSON `command`；v0.12.0 把 `-V` 期望改为 `0.12.0`，追加三种补全、man、未知 shell、工件 JSON 拒绝、重定向进度与帮助示例 | 其它 C++ 工具再追加用例；本版不改 workflow 与依赖 |
-| `samples/generate.ps1` | 未改；v0.1 夹具够用 | 不改 |
-| `docs/conventions.md` | 未改 | C++ CI 骨架若要写入规范再单独改 SSOT |
-| `xutils-dotnet/**`、`xutils-go/**` | 未碰 | 不碰 |
 
 ## 10. 未来演进（先记录，不实现）
 

@@ -1,0 +1,319 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Runx 执行、记录回读和输出切片",
+  "type": "object",
+  "required": [
+    "tool",
+    "command",
+    "version",
+    "ok",
+    "error",
+    "result"
+  ],
+  "properties": {
+    "tool": {
+      "const": "runx"
+    },
+    "command": {
+      "enum": [
+        "runx",
+        "show",
+        "output"
+      ]
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "error": {},
+    "result": {}
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "tail": {
+      "type": "object",
+      "required": [
+        "base64",
+        "bytes",
+        "truncated",
+        "text"
+      ],
+      "properties": {
+        "base64": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": [
+        "command",
+        "argv",
+        "exit_code",
+        "duration_ms",
+        "stdout_bytes",
+        "stderr_bytes",
+        "out_dir",
+        "timeout_ms",
+        "timed_out",
+        "cancelled",
+        "dry_run"
+      ],
+      "properties": {
+        "command": {
+          "type": "string"
+        },
+        "argv": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string"
+          }
+        },
+        "exit_code": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "duration_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "stdout_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stderr_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "out_dir": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "timed_out": {
+          "type": "boolean"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "tail_bytes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1048576
+        },
+        "stdout_tail": {
+          "$ref": "#/$defs/tail"
+        },
+        "stderr_tail": {
+          "$ref": "#/$defs/tail"
+        }
+      },
+      "dependentRequired": {
+        "stdout_tail": [
+          "stderr_tail",
+          "tail_bytes"
+        ],
+        "stderr_tail": [
+          "stdout_tail",
+          "tail_bytes"
+        ]
+      },
+      "if": {
+        "properties": {
+          "dry_run": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "exit_code": {
+            "const": null
+          },
+          "duration_ms": {
+            "const": null
+          },
+          "stdout_bytes": {
+            "const": 0
+          },
+          "stderr_bytes": {
+            "const": 0
+          },
+          "cancelled": {
+            "const": false
+          },
+          "timed_out": {
+            "const": false
+          },
+          "stdout_tail": false,
+          "stderr_tail": false
+        }
+      }
+    },
+    "output": {
+      "type": "object",
+      "required": [
+        "record_dir",
+        "stream",
+        "total_bytes",
+        "offset",
+        "bytes",
+        "truncated",
+        "base64",
+        "text"
+      ],
+      "properties": {
+        "record_dir": {
+          "type": "string"
+        },
+        "stream": {
+          "enum": [
+            "stdout",
+            "stderr"
+          ]
+        },
+        "total_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "base64": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "command": {
+          "enum": [
+            "runx",
+            "show"
+          ]
+        },
+        "result": {
+          "$ref": "#/$defs/run"
+        },
+        "ok": {
+          "const": true
+        },
+        "error": {
+          "const": null
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "output"
+        },
+        "result": {
+          "$ref": "#/$defs/output"
+        },
+        "ok": {
+          "const": true
+        },
+        "error": {
+          "const": null
+        }
+      }
+    },
+    {
+      "properties": {
+        "ok": {
+          "const": false
+        },
+        "result": {
+          "const": null
+        },
+        "error": {
+          "$ref": "#/$defs/error"
+        }
+      }
+    },
+    {
+      "properties": {
+        "ok": {
+          "const": false
+        },
+        "command": {
+          "enum": [
+            "runx",
+            "show"
+          ]
+        },
+        "result": {
+          "$ref": "#/$defs/run"
+        },
+        "error": {
+          "$ref": "#/$defs/error"
+        }
+      }
+    }
+  ]
+}

@@ -96,6 +96,55 @@ pathx normalize 资料/临时/../说明.txt | logx --contains 说明 -
 
 命令路径用 whichx；PowerShell 的别名与函数还应使用 `Get-Command` 检查。某个端口能否连接用 portcheck，端口或文件由谁占用用 ownx。URL 字符串处理用 urlx，实际网络探测另选 portcheck、dnsx 或 waitx。
 
+## 把文件清单交给另一个命令
+
+以下 Bash 示例在同一工作目录运行。先选一个只含练习文件的目录，进入后执行。启用 `pipefail` 能让上游读取失败反映在整条管道的退出状态中。
+
+```bash
+set -o pipefail
+recentx --top 5 -0 . | sizex --read0 --json -
+emptyx --kind file -0 . | pathx normalize --read0 -0 -
+```
+
+第一条管道按最近修改顺序统计最多五个文件的大小。第二条只取零字节文件，输出仍按 NUL 分隔，适合继续接收路径的程序。不要把原始 NUL 清单存入 Shell 字符串。文件名含空格、制表符或换行时，逐行读取会破坏记录边界。
+
+确定至少有一个匹配文件时，可将路径交给 [hashx](tools/hashx.md)。
+
+```bash
+recentx --within 24h -0 . | hashx hash --files0-from - --json
+```
+
+如果没有命中，Recentx 成功并写出零字节。Sizex 接受空清单并返回空结果，Hashx 则按清单规则返回 3。若要在扫描失败时完全阻止下一步，应先将清单写入扫描范围外的临时文件，核对扫描退出码和清单长度后再交给消费端。部分失败时，管道中可能已经写入部分结果。
+
+需要定位管道中哪一步失败时，在 Bash 中立即保存 `PIPESTATUS`。以下示例假设当前 Shell 没有开启遇错即退的 `set -e`。
+
+```bash
+recentx --top 3 --zero . | sizex --read0 --json -
+codes=("${PIPESTATUS[@]}")
+printf 'recentx=%s sizex=%s\n' "${codes[0]}" "${codes[1]}"
+```
+
+两项都为 0 才能确认管道两端成功。扫描根目录不存在时，Recentx 返回 4，Sizex 仍可能成功读到空清单。
+
+## 从监听端口追到启动来源
+
+下面的命令分别查询本机 TCP 端口和进程名。将 8080 和 python 换成实际端口和程序名，按已有线索任选一个入口。
+
+```sh
+ownx --diagnostics --json port 8080
+pidofx --json --parent --diagnostics --paths python
+```
+
+[Ownx](tools/ownx.md) 的 `diagnostics.observation` 为 `not_observed` 表示这次没看到匹配项。`unknown` 表示无法确认。`limited` 为真时，已列出的结果可能不全。[Pidofx](tools/pidofx.md) 可用路径区分同名程序。`ppid_status` 为 `unavailable` 时，父进程号 0 只是占位值。
+
+核对程序名和路径后，把 1234 换成目标进程自己的 PID，用 [Proctree](tools/proctree.md) 查看祖先和子树。
+
+```sh
+proctree --pid 1234 --ancestors --show path
+```
+
+这些查询只读，各自采集当前快照。进程可能已退出，PID 也可能已被重用。遇到 `io_error` 时应重新查询，不能据此判定目标不存在。
+
 ## 一个无需联网的例子
 
 以下 PowerShell 7 示例已在 Windows x64 实跑，只解析字符串：

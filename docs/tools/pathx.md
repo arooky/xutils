@@ -8,6 +8,23 @@
 
 本文面向维护者，记录命令行为、边界与验收要求。日常用法请先运行 `pathx -h` 或 `pathx <命令> -h`；完整参考可运行 `pathx man`。
 
+## 现行契约
+
+Pathx 的 18 个命令以路径字符串为主。整理或转换时先看 [命令面](#2-命令面)，比较和包含判定再查 [退出码](#3-退出码表)。`resolve` 与 `same --physical` 会访问文件系统。`is-under` 和 `commonpath` 做词法判断，不能据此授予目录访问权限。
+
+| 任务 | 现行条款 |
+|---|---|
+| 规范化、绝对化、相对化、拆分 | §2.2，另见 §2.4 的 `relative --base` 回退规则 |
+| 判定与转换、物理解析、文件名和扩展名 | §2.3–2.4、§2.7–2.10 |
+| 管道输入、NUL 分隔、JSON 或 JSONL | [18 命令适用矩阵](#批处理适用范围)和[输出字段](#4-json-输出) |
+
+**候选与边界**见[非目标](#6-非目标)。`--validate` 等未排期。旧版候选中已有实现的命令以正文对应条款为准。
+
+**历史记录**按原版本保留。§2 的子节版本标注用于追溯功能来源，旧版验收目标仅适用于当时的交付。参见[长文维护入口](../development/contract-layers.md)。
+
+<details>
+<summary>近期版本记录与设计依据（保留对应版本的范围和验收条件）</summary>
+
 ## v0.8.5 日常帮助
 
 把整理和拆分路径的示例放在命令列表之前，使用中文栏目。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
@@ -15,6 +32,8 @@
 ## v0.8.4 兼容补丁
 
 普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
+
+</details>
 
 ## 1. 一句话定位
 
@@ -25,6 +44,9 @@
 ```
 pathx <subcommand> [args] [flags]
 ```
+
+<details>
+<summary>历史版本分期与兼容说明（§2.0）</summary>
 
 ### 2.0 版本分期
 
@@ -43,6 +65,8 @@ pathx <subcommand> [args] [flags]
 | **v0.8.2（已发布）** | 无新子命令 | Windows 真控制台 Unicode 输出与严格屏幕门禁；管道/文件仍为无 BOM UTF-8，不改宿主代码页 |
 
 v0.2+ 候选清单五项已全部裁决完毕，去向见 §2.3 末尾《候选清单定稿去向》；v0.4 范围已定稿（§2.6），对标遗留项已全部终局裁决（§2.6《对标遗留项最终去向》）；v0.5 从遗留项中采纳 `join`（§2.7）；v0.6 从遗留项中采纳 `dirname`/`is-under`（§2.8）；v0.7 采纳 `commonpath`（§2.9）；v0.8 以 `change-extension` 兑现 `with-suffix`（§2.10）。无遗留待决候选。
+
+</details>
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -780,6 +804,10 @@ sudo sh -c 'pathx man > /usr/local/share/man/man1/pathx.1'   # 安装到本机 m
 
 边界用例：`man` 输出含全部 17 个子命令名与全部退出码（守护测试断言）；`.TH` 版本串与 `pathx --version` 一致（守护测试断言）；`man extra` → 退出码 2；`man --json` → 退出码 2；`man -0` → 退出码 2；`man --as unix` → 退出码 2；`man --read0` → 退出码 2；`man -q` → 正常输出（静默无效果）。
 
+#### 批处理适用范围
+
+以下矩阵覆盖当前全部命令。§2.3 和 §2.4 的矩阵保留当时的子集。输入用 `--read0` 指定 NUL 分隔，输出用 `-0` 指定 NUL 结尾，后者与 `--json` 互斥。`commonpath -` 汇总全部输入，只产生一个结果。
+
 #### stdin / `--as` / `-0` / `--read0` 全量适用矩阵（v0.4 定稿，v0.5/v0.6/v0.7/v0.8 扩展）
 
 本表为 v0.1–v0.8 全部 18 命令的适用矩阵，对 v0.1–v0.3 命令的 stdin/`--as`/`-0` 结论与 §2.4 既有矩阵完全一致；`--read0` 列为 v0.4 新增（✅ 仅当本次调用实际以 `-` 触发批处理时合法，普通位置参数调用下传入一律 → 2，见本节 `--read0` 裁决）；`join` 行为 v0.5 新增；`dirname`/`is-under` 行为 v0.6 新增；`commonpath` 行为 v0.7 新增（stdin `-` 为**聚合一次**而非逐行 JSONL）；`change-extension` 行为 v0.8 新增（逐记录 JSONL，同 `dirname`）：
@@ -1147,7 +1175,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.2",
+  "version": "0.8.5",
   "command": "normalize",
   "ok": true,
   "result": { "input": "./src/../src/main.cpp", "normalized": "src/main.cpp" },
@@ -1160,7 +1188,7 @@ printf 'src/a.tar.gz\nMakefile\n' | pathx change-extension - --to txt
 ```json
 {
   "tool": "pathx",
-  "version": "0.8.2",
+  "version": "0.8.5",
   "command": "relative",
   "ok": false,
   "result": null,
@@ -1397,32 +1425,6 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 
 - 仅在 `linux-x64` job 上新增一步：`./publish/linux-x64/pathx man > dist/pathx.1`，随既有 `gh release upload` 一并上传——man 页内容平台无关（守护测试保证与命令面同源），三平台各传一份是冗余；选 linux runner 因 man 页的主消费场景在 Linux，且可顺带 `man -l` 可解析性冒烟（`groff` 预装）
 - 产物命名：`pathx.1`（不带版本号——安装目标文件名固定为 `man1/pathx.1`，版本信息在 `.TH` 行内）
-
-## v0.8.3 定稿：真实输入与任务帮助
-
-本版保持18命令、JSON字段/错误码与0/1含义，版本升至0.8.3；不新增子命令或文件副作用。0.8.2已解决Windows真实屏幕输出，本版根据新CONIN$键盘事件基线修复CP936中文输入，不能把新发现混写成旧输出修复失败。
-
-入口在单次CLI生命周期最外层独占调用已父验收的XUtils.Cli.StandardStreams.Run(configureInput:true)：Windows真实stdin按ReadConsoleW读Unicode，重定向与Unix保持无BOM UTF8；stdout/stderr独立按句柄路由，真控制台Unicode、管道/文件UTF8。保留EOF、Ctrl+C、无色规则、原CP/模式与原Console对象；异常仍由既定运行层映射，不将I/O错误当EOF或成功。产品删除重复标准流实现与重复后端单元测试，后端边界由共享组件测试冻结，新增产品真实入口/任务回归不能省略。
-
-两项验收任务：一、normalize规范化单路径/含中文多行stdin，含NUL输入输出、空记录逐条失败继续；二、relative生成相对路径/跨根1/--base回退0，含字面选项路径、Windows与POSIX分隔符。既有多段join/commonpath行为保持，不为多输入盘点重定义单路径命令。completion/man仍原子命令，保留兼容拒绝不适用flag。
-
-F07：根帮助按整理路径、比较定位、转换表示和脚本接入导航；子帮助用当前任务说明和至少两条既有可执行例子。去掉envelope/机器轨与历史版本堆叠，默认退出码说明只保留当前命令的0/1含义及错误类别；完整规范表留设计/man。保留既有示例（追加更可靠示例可行），不为缩短帮助删除实际能力。通过成熟System.CommandLine帮助生成器输出用法/参数，只隐藏当前命令不适用的全局选项并恢复其Hidden状态；解析/校验行为不变。补全三shell同样不建议无效全局选项（脚本文档命令仅给帮助/合法shell），文件位置与枚举按原契约消费，不执行候选。
-
-负例：未知命令/选项、缺参数、--json与NUL互斥、非批处理--read0、字面以减号开头路径用--、空输入/空记录、跨根1与安全边界提示。真实屏幕/输入使用隐藏独立控制台，CP936/65001×native/pwsh与独立路由混合重定向；真CONIN关闭回显、注入中文与EOF/CtrlC，保留事件与原始bytes；UTF8重定向含非BMP/NUL/CtrlZ严格字节验收。非BMPglyph观察器限制继续明确，不改解码假装修好。
-
-除resolve/same --physical外均为词法操作，is-under/commonpath不是文件系统安全边界；既有资源/链接/取消用例必须继续通过。本子任务不ready/Integrate/Release、不改README/版本索引、不push。
-
-标准流异常边界：通过官方InvocationConfiguration关闭默认调用期异常处理器，避免真实断管先打印内部栈再在释放阶段二次诊断；入口统一将IOException映射为1与简洁中文stderr，重定向诊断直接写无BOM UTF8。其他非致命未知故障保持一般失败1，取消与严重运行时故障不转换为成功；本版不增加JSON错误码，因为输出流失败时无法保证结构化结果完整。真实stdout/stderr断管负例与长UTF8/NUL/CtrlZ必须通过。各帮助保留读写失败1含义。
-
-补全消费要求：已选择shell后只建议合法帮助选项，不重复建议第二个shell；这也避免PowerShell原生补全空列表自动回退普通文件的既有行为（官方问题记录 https://github.com/PowerShell/PowerShell/issues/18233 ）。Bash每次回调清空COMPREPLY，不让上次候选污染自由值/无匹配情况。zsh在真实compinit/Tab上下文验证，脚本/文档参数位置仅直接补合法帮助选项，不把子命令位置误作路径。
-
-### F07父审稿定稿（2026-11-24）
-
-父实读指出上一版帮助仍有导航/长描述重复与通用错误码堆叠。根首句固定为“整理路径、拆分文件名、比较或转换路径。默认不访问文件系统。”；只保留一份18条简短任务命令表，不再额外导航。每条动作尽量一行，字段/标准号/实现载体不放根表；词法/实际文件区别放对应子帮助及手册。所有-h移除通用0/2/3表及标准流失败提示；仅same/isabs/is-under/relative/commonpath简明说明0/1业务结果。完整退出表、标准流失败1保留在本设计与man。保留18子命令各至少两条真实例子、适用矩阵与明确限制；业务逻辑不改。
-
-本返修仅文案/帮助断言/必要专属验收适配。父已实跑的终端/断管证据仍有效范围明确保留；文案冻结后对新AOT实际帮助/58例子/受影响帮助显示重新验，不无差别重复全.NET与非帮助终端矩阵。后续.NET工具统一按此标准，Envx未提交骨架暂存未扩展。
-
-真实CONIN观察器补正：父1534汉字/非BMP的原fd3产物测试暴露观察器反压。旧worker先等队列消费，再communicate读取pipe；约4.6KiB输出越过匿名pipe容量后，子进程阻塞在写，尾事件无法消费，cancel可能截断UTF8使报告丢失。观察器现在注入前并发持续排空stdout/stderr，记录队列数/消费耗时/捕获完成及错误，非法UTF8严格失败但仍保存原字节/报告。相同fd3/相同请求修复后四项均通过（事件0、约5–26ms，无延长超时），短四项及4个非法UTF8负控制也通过预期；父另独立重跑相同1534字四项通过。原parent-long-console-input红证据与旧worker副本保留，此结论是观察器修复，不冒称产品长输入缺陷或glyph完整通过。
 
 ## 附录：早期设计与变更记录
 

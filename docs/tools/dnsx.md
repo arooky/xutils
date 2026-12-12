@@ -724,7 +724,7 @@ elapsed: 12ms
 - ❌ 不做区域传送（AXFR/IXFR）、DNSSEC 验证、`+trace`、EDNS 选项百科。
 - ❌ 不做 `--watch`、扫描网段、域名发现或字典爆破。v0.10 的 `-` 只查询清单中的显式名字。v0.11 的 `--jobs` 只是这份显式清单的有界并发（1–64），不是扫描，也不发现域名。`--repeat` 只比较同一查询的 n 次 RDATA，不是负载发生器，且不能与 stdin 批量同用。
 - ❌ 不做 TTL 百科、缓存转储、缓存命中/剩余寿命解释。本版只把 `--server` Answer 里所求类型 RR 的 TTL 秒写入 `records[].ttl`。比较 / `--repeat` 也不比较 TTL、不把 CNAME 链纳入 `match`。系统通道不编造 TTL。
-- ❌ 不做配置文件、man 页、shell 补全（本版仅 `--help`）。stdin 批量已在 v0.10 落地，仅限唯一位置参数 `-`。
+- 不提供配置文件、man 页或自动修改 Shell 配置的安装操作。已有的 `--completion bash|zsh|pwsh` 只生成补全脚本。stdin 批量仅限唯一位置参数 `-`。
 - ❌ 不做修改系统状态的操作，因此不提供 `--dry-run`。
 - ❌ 不把公网主机或真实互联网当测试门禁。
 - ❌ 不改 portcheck。
