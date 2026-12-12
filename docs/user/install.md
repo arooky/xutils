@@ -8,21 +8,21 @@
 
 仓库当前源码版本见[首页索引](../../README.md#工具状态30-个独立工具)，已交付版本与状态见交付基线；选择安装时以手中可信 `index.json` 的版本、平台和包 hash 为准。`historical-upgrade-fixtures/` 是历史升级测试夹具，不是推荐安装包。GitHub Actions 的候选 artifact 也不等于正式 Release；具体发布条件见[CI/CD 说明](../workflow/ci.md)。
 
-当前本地离线候选为20261210最新.NET补丁差量批次，同步11个.NET工具的最新补丁，Whichx及其他工具原current不变；推荐安装只从60个current条目选择。另有6历史夹具、22本批前版、34继承前版，共122包，后三类仅用于验包/升级回退，不按任意ZIP猜最新。新bundle已随附setup管理器；候选不提供新的公开下载地址，也不会自动更新本机命令。
+当前稳定化离线批次更新 10 个工具，提供 30 个工具的 Windows x64 和 Linux x64 版本。142 包中，60 个当前包供安装，6 个历史夹具、20 个本批前版和 56 个继承前版供校验与回退测试。管理器按索引选择当前包。取得离线包不会自动更新本机命令。
 
 ## 系统与包内材料
 
 当前离线包提供 Windows x64 与 Linux x64。已有实测环境是 Windows 11 x64 build 26300，以及 Ubuntu 26.04 x86_64 / WSL2 Linux 6.18.58.1 / glibc 2.43；这不是理论最低系统版本，也不表示其他系统都已通过。未提供 macOS 包或支持承诺。每个包的 `dependencies.json` 给出该实物的系统库与 ABI 前提，详见[支持基线](../workflow/distribution.md#支持基线与必要条件)。
 
-Windows 的 ownx、pidofx、watchfile 需要 MSVC v14 x64 动态运行库，已验收基线为 `14.51.36247.0`；需要时从 Microsoft 官方取得符合要求的运行库。包工具只做必要条件预检，不安装系统组件。NativeAOT 程序无需另装托管 .NET 运行时，但仍需包中声明的系统库；Linux 也应逐包核对依赖。
+Windows 下的七个 C++ 工具 `encx`、`hashx`、`headx`、`ownx`、`pidofx`、`proctree` 和 `watchfile` 需要 MSVC v14 x64 动态运行库，已验收基线为 `14.51.36247.0`。需要时从 Microsoft 官方取得符合要求的运行库。安装器只预检必要条件，不安装系统组件。NativeAOT 程序无需另装托管 .NET 运行时。两平台都应核对包内的系统依赖说明。
 
-保留整个包及其解包目录：包括必需 DLL、`LICENSE`、`licenses/`、`dependencies.json`、`third-party.json`、`provenance.json` 等材料。尤其 Windows watchfile 的 OpenSSL DLL 和 Windows encx 的 `relink/` 重链材料必须保留。不要只取一个 EXE 就把它当成完整分发。校验和只证明内容完整性；索引、校验器及校验信息须来自可信渠道。
+保留完整解包目录以及 `LICENSE`、`licenses/`、`dependencies.json`、`third-party.json` 和 `provenance.json`。Windows 上，`encx` 须保留同目录的 `iconv-2.dll` 及 `relink/` 材料，`hashx` 须保留 `blake3.dll`、`sqlite3.dll` 和 `libcrypto-3-x64.dll`，`watchfile` 须保留 `libcrypto-3-x64.dll`。各包独立解压，避免把同名库混用。通过可信渠道取得索引、校验器和校验信息。
 
 ## 一条命令安装到私有目录
 
 需要 Python 3.11 或更新版本，无需 pip。本轮可信管理脚本新增 `setup`：给出完整 bundle、工具名和私有根，就会识别 Windows/Linux x64，选中索引中唯一 current，验证完整目录、包和必要系统依赖，然后安装或更新。历史夹具、`previous-packages/` 及目录中其他 ZIP 都不参与选择；有歧义或没有 current 时直接拒绝。
 
-当前122包bundle已自带新版脚本，下例 `$manager` 指向 `$bundle` 内的 `release-package.py`；可先运行 `python $manager setup --help` 确认入口。20261202的100包冻结目录仍保持原字节，自带旧脚本没有setup；使用该历史目录时须另向可信提供方取得新版管理器，放在独立目录，不直接改冻结包或跳过校验。
+本批 142 包与上一批 122 包均随附管理器。下例的 `$manager` 指向 `$bundle` 内的 `release-package.py`，可先运行 `python $manager setup --help`。20261202 的 100 包冻结目录自带旧脚本，缺少 setup。使用该历史目录时须另取可信新版管理器，放在独立目录，保留原包和完整校验。
 
 以下为 PowerShell 7 的 Windows x64 例子。先把bundle行换成自己取得的可信目录；示例创建新的临时私有根，适合试用。正式使用时把 `$root` 改为你拥有的绝对路径，其父目录必须存在；根须尚不存在，或已由本安装器初始化。不要填现有平铺 `bin`、其他安装目录或经过符号链接/junction 的路径。
 

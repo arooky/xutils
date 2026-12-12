@@ -1,8 +1,8 @@
 # F11 离线分发包与隔离消费
 
-当前交付入口为20261210最新.NET补丁差量批次：`RUNS/20261210-dotnet-delta-distribution/bundle-01/`及`materials-01/`。固定30工具两平台60个current，另有6个三栈历史夹具、22个本批真实前版及34个继承前版，共122包。仅封装11个.NET工具的22份已验原生AOT新原件；38未变current与6历史夹具直接复用原ZIP，全部前版保持原字节。产品首次预算、条件SKIP与原构建SHA保留，分发消费不冒称重建产品。
+当前交付入口为稳定化差量批次。`RUNS/20261212-stable-dist/bundle-01/` 共 142 包，含 60 个当前包、6 个三栈历史夹具、20 个本批真实前版和 56 个继承前版。10 个产品的 20 份新实物各自封包。其余 40 个当前包和 6 个历史夹具沿用原 ZIP。原有 122 个 ZIP 全部保留原字节。
 
-新bundle随附可信 `release-package.py setup` 与消费脚本；双平台明确通过该bundle内管理器执行setup/status/rollback。20261202旧100包目录、脚本、索引和SHA256SUMS保持只读；它的setup须使用另行取得的新版管理器，历史说明见安装入口任务。面向用户的步骤见[安装说明](../user/install.md)。
+本轮双平台使用随包 `release-package.py` 执行 setup、status 和 rollback。20261210 的 122 包与 20261202 的 100 包目录保持只读。使用后者须另取新版管理器，见安装入口任务。用户步骤见[安装说明](../user/install.md)。
 
 本轮交付 Windows x64、Linux x64 各 30 个独立 ZIP，以及统一索引、Python 标准库校验/私有安装器和中文入口。不包含 macOS，不扩展 CI/CD，不更新本机安装、持久 PATH 或产品版本，不推送远端。
 
@@ -10,29 +10,29 @@
 
 ## 交付结构和身份
 
-分发目录含 `README.zh-CN.md`、`LICENSE`、`release-package.py`、`consume-distribution.py`、`index.json`、`SHA256SUMS`、`packages/`、`historical-upgrade-fixtures/`、`delta-upgrades.json`与`previous-packages/`。历史夹具仅有三栈六份真实旧版，不与60个推荐current混算；本批22个前版与34个继承前版同样单列。继承前版必须属于current的同工具/平台且版本严格更早，路径精确匹配其身份，不能把任意额外工具或未来版包装成历史材料。
+分发目录含 `README.zh-CN.md`、`LICENSE`、`release-package.py`、`consume-distribution.py`、`index.json`、`SHA256SUMS`、`packages/`、`historical-upgrade-fixtures/`、`delta-upgrades.json` 与 `previous-packages/`。只有 60 个当前包参与安装选择。每个前版必须与对应当前包的工具和平台一致，版本严格更早，路径精确匹配身份。
 
 每个包的 `manifest.json` 为 format=2，绑定工具、三段版本、目标平台、**实际构建提交**、产品标签及标签提交、原实物 hash、主程序名称和全有效载荷的大小/hash。全部原实物保留原字节；未把产品标签提交冒充构建提交。`provenance.json` 附前轮来源清单 hash、原始来源类型、必要原证据指纹和原等价规则；原始本机路径、token、详细日志不随包。校验和是完整性检查，不提供发布者签名认证，索引和校验器须来自可信渠道。
 
-每包另含项目 `LICENSE`、中文说明、`dependencies.json`、`third-party.json` 和所需许可原文。Windows Watchfile 附原发布归档中 hash 绑定的 OpenSSL DLL。Windows Encx 另附 LGPL 重链材料。
+每包另含项目 `LICENSE`、中文说明、`dependencies.json`、`third-party.json` 和许可原文。Windows 版 Watchfile 和 Hashx 各自携带本次导入的 `libcrypto-3-x64.dll`，实物指纹相同。Hashx 还随附 `blake3.dll` 和 `sqlite3.dll`。Encx 随附 `iconv-2.dll` 及 LGPL 重链材料。
 
 ## 支持基线与必要条件
 
 本批声明支持基线限定为实际验收环境：Windows 11 x64 build 26300；Ubuntu 26.04 x86_64、WSL2 Linux 6.18.58.1、glibc 2.43。不是宣称这些是程序理论最早可运行版本，也不声称所有更早或更晚系统通过。其他系统应在独立目录验证后再自行采用。
 
-逐实物的 PE 导入和 ELF NEEDED/版本符号取自真实文件。PE 的 OS/subsystem 标头不是所有动态 API 的最低 Windows 版本证明。Linux ELF 符号下限也不是旧发行版验收：本批 NativeAOT 为 GLIBC 2.34；C++ 为 GLIBC 2.38、CXXABI 1.3.15，GLIBCXX 多为 3.4.32、Headx 为 3.4.34。各包详情优先于此概述。
+矩阵按原实物记录 PE 导入、ELF NEEDED 与符号版本。PE 的系统版本字段不能证明全部动态 API 均可用。Linux ELF 的符号下限仅为必要条件。逐包依赖、导入符号和 ABI 以包内材料为准。
 
-Ownx、Pidofx、Watchfile 的 Windows 原件需要 MSVC v14 x64 动态运行库。本批已验收的前置版本为 `14.51.36247.0`，使用不低于该基线的官方运行库；本任务不安装系统组件、不从开发机复制系统 DLL。其余早期 C++ 原件主要静态 CRT，不能把此结论套到三个动态 CRT 工具。Windows UCRT/API-set 由系统提供。
+七个 C++ 工具的 Windows 当前版本均需 MSVC v14 x64 动态运行库。已验收的基线为 `14.51.36247.0`。由用户按官方渠道预装符合基线的运行库。Windows UCRT/API-set 由系统提供，包内不附系统 DLL。
 
-Go依每份实际实物`go version -m`记录工具链、模块与CGO。当前Emptyx0.4.4 Linux为CGO_ENABLED=1、依赖libc/GLIBC2.34；Logx0.11.3及本批六个新Go Linux原件均为CGO_ENABLED=0且静态，其余当前Go Linux实物亦为静态。旧Logx0.11.1 CGO1仅属前轮包历史；不概括为全部 Go 零动态依赖。NativeAOT 不依赖托管 .NET 运行时，仍依赖所列系统库。安装器会只读检查关键 Windows 运行库存在性及 Linux 系统库/版本符号必要条件；该预检不代替操作系统兼容认证。
+Go 逐件使用 `go version -m` 记录工具链、模块和 CGO。Driftx 0.8.0 采用 Go 1.27.5、pflag v1.0.10、x/sys v0.50.0，双平台 CGO_ENABLED=0。Emptyx 0.4.4 的 Linux 实物仍依赖 libc。NativeAOT 无需托管 .NET 运行时，系统库前提见各包。安装器只读预检关键 Windows 运行库及 Linux 系统库与必要符号。
 
 ## 许可闭包
 
 .NET 真实实物均内嵌 runtime `10.0.15+8e0f8ed2312954727f8919d7d1c2f78b483b4ee7`；分别携带 Windows/Linux 原 runtime pack 的 LICENSE 和 THIRD-PARTY-NOTICES。两平台文本规范化后相同，但原件行尾不同，未用 Windows 文件冒充 Linux 来源。System.CommandLine 2.0.10、Kvx 的 YamlDotNet 18.1.0 按实际 NuGet nuspec 对应源码提交取许可。
 
-Go 按各实物模块路径、版本和模块 hash 取已恢复模块缓存的 LICENSE，并按各原工具链取 Go 官方许可。C++ 按各实际构建提交的 vcpkg 清单与 builtin-baseline、官方 registry 的版本解析、原平台安装/configure 日志与实际链接 CMake 目标绑定。Ownx 特别核对原构建日志使用的共享缓存版本头。可复用同版本许可文本，但逐实物的依赖版本依据单独保留。
+Go 按实际工具链、模块版本及校验和绑定原始许可。C++ 按构建提交的 vcpkg 清单、锁定基线、安装前缀状态与版本头、实际链接记录核对。Hashx 的 Linux 版 BLAKE3 与 SQLite 许可原文跟原材料仅有换行差异，保留各平台实际字节和独立指纹。
 
-Windows Encx 静态 GNU libiconv 1.18#3 按 LGPL 2.1，Linux Encx 原 CMake 明确使用系统 libc 内置 iconv。Windows 包 `relink/` 提供 libiconv 完整原源码、实际三个补丁与配方、实际构建提交的完整应用 C++ 源码、原对象/所需库、可替换 `--iconv` 和 `--charset` 的重链接入口，以及修改/逆向调试权利说明。原对象重链与真实 Shift-JIS 日文→UTF-8 字节转换已验证，重链产物独立存放，不替换分发原件，不声称重链字节可复现。未把独立 GPL iconv 程序作为可执行文件分发。
+Windows Encx 动态使用 GNU libiconv 1.18#3，按 LGPL 2.1 分发。Linux 版使用系统 libc 内置 iconv。Windows 的 `relink/` 提供上游源码、实际三个补丁与端口配方、构建提交对应的 C++ 源码、原对象与实际导入库、重链入口及修改和调试说明。原链接使用 `charset.lib`，运行时未导入 charset DLL。原对象重链后验证了版本和 Shift-JIS 日文到 UTF-8 的实际字节转换。重链结果独立保留，分发使用原受验实物。旧版静态包保持原布局。
 
 原二进制与必要重链对象含编译器嵌入的工程/PDB/依赖源码诊断路径；这是已分类披露的原实物属性。本轮不改写其字节，不声称全包零构建路径。公开清单和说明不含开发机原始日志或凭据。
 

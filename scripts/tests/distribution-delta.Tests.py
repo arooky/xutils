@@ -329,5 +329,92 @@ class DotnetBinding(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '固定版本不匹配'): self.bind()
 
 
+class GoBindingTests(unittest.TestCase):
+    def test_native_go_info_must_match_exact_build_and_modules(self):
+        spec = importlib.util.spec_from_file_location('delta_prepare', SCRIPTS / 'prepare-delta-distribution.py')
+        prepare = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(prepare)
+        path = 'example.invalid/demo/cmd/driftx'
+        modules = [dict(module='example.invalid/sys', version='v0.50.0', sum='h1:fixture')]
+        proof = dict(path=path, toolchain='go1.27.5', modules=modules, cgo='0')
+        entry = dict(tool='driftx', sourceCommit='a'*40, goBuild=proof)
+        settings = {'vcs.revision': 'a'*40, 'vcs.modified': 'false', 'CGO_ENABLED': '0'}
+        args = ['\tpath\t' + path, entry, proof['toolchain'], modules, settings]
+        prepare.go_identity(*args)
+        for index, wrong in ((0, '\tpath\texample.invalid/cmd/other'), (2, 'go1.27.4'), (3, []),
+                             (4, {**settings, 'vcs.revision': 'b'*40}), (4, {**settings, 'vcs.modified': 'true'})):
+            attempted = args.copy()
+            attempted[index] = wrong
+            with self.subTest(index=index), self.assertRaisesRegex(ValueError, '构建身份'):
+                prepare.go_identity(*attempted)
+
+
+class CppRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('delta_prepare', SCRIPTS / 'prepare-delta-distribution.py')
+        self.prepare = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.prepare)
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.folder = Path(self.temp.name)
+        self.name = 'iconv-2.dll'
+        self.path = self.folder / self.name
+        # 最小 x64 PE32+ DLL 夹具，不含节和导入，仅供只读检查。
+        data = bytearray(fake_binary('win-x64') + bytes(256))
+        data[103] = 0x20
+        data[104:106] = bytes((0x0b, 0x02))
+        self.path.write_bytes(data)
+        self.entry = dict(bundledRuntime=[dict(file=self.name, path=str(self.path),
+                         sha256=p.sha(data), source='夹具', version='1.18#3')])
+        self.row = dict(tool='encx', version='1.0.0', thirdParty=[dict(component='libiconv', version='1.18#3')])
+        self.deps = dict(imports=[dict(library=self.name)])
+
+    def test_actual_pe_and_import_library_versions_are_bound(self):
+        self.assertEqual(self.prepare.CPP, set('headx ownx proctree pidofx watchfile encx hashx'.split()))
+        self.prepare.cpp_runtime(self.row, self.deps, self.entry)
+        self.assertEqual(self.deps['bundledRuntime'][0]['imports'], [])
+        self.assertEqual(self.row['extraFiles'], {self.name: str(self.path)})
+
+    def test_platform_license_keeps_exact_line_endings_and_strict_content(self):
+        folder = self.folder / 'licenses'
+        folder.mkdir()
+        old = b'first\r\nsecond\r\n'
+        current = b'first\nsecond\n'
+        (folder / 'lib.txt').write_bytes(old)
+        path = self.folder / 'copyright'
+        path.write_bytes(current)
+        original = dict(thirdParty=[dict(component='lib', version='1', file='licenses/lib.txt', sha256=p.sha(old))])
+        source = dict(component='lib', version='1', path=str(path), sha256=p.sha(current), platform='linux-x64')
+        entry = dict(platform='linux-x64', cppLicenseSources=[source])
+        item, = self.prepare.cpp_licenses(original, entry, {}, self.folder)
+        self.assertEqual((self.folder / item['file']).read_bytes(), current)
+        self.assertEqual(item['sha256'], p.sha(current))
+        self.assertEqual((folder / 'lib.txt').read_bytes(), old)
+        self.assertNotEqual(item['file'], original['thirdParty'][0]['file'])
+        with self.assertRaisesRegex(ValueError, '平台'):
+            self.prepare.cpp_licenses(original, {**entry, 'platform': 'win-x64'}, {}, self.folder)
+        path.write_bytes(b'first\nchanged\n')
+        with self.assertRaisesRegex(ValueError, 'hash'):
+            self.prepare.cpp_licenses(original, entry, {}, self.folder)
+        source['sha256'] = p.sha(path.read_bytes())
+        with self.assertRaisesRegex(ValueError, '内容冲突'):
+            self.prepare.cpp_licenses(original, entry, {}, self.folder)
+
+    def test_changed_dll_same_version_not_reused(self):
+        self.path.write_bytes(self.path.read_bytes() + b'changed')
+        with self.assertRaisesRegex(ValueError, 'hash'):
+            self.prepare.cpp_runtime(self.row, self.deps, self.entry)
+
+    def test_missing_pe_import_is_rejected(self):
+        self.deps['imports'].clear()
+        with self.assertRaisesRegex(ValueError, '导入'):
+            self.prepare.cpp_runtime(self.row, self.deps, self.entry)
+
+    def test_static_objects_cannot_supply_new_dynamic_recipe(self):
+        self.entry['relink'] = dict.fromkeys(p.RELINK)
+        with self.assertRaisesRegex(ValueError, '重链材料'):
+            self.prepare.encx_relink(self.row, self.entry, self.folder, self.folder)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

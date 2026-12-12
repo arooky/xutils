@@ -76,6 +76,70 @@ class PackageTests(unittest.TestCase):
             with self.subTest(field=field),self.assertRaises(ValueError):
                 p.read_package(self.one,**{field:value})
 
+    def dynamic(self, tool='encx', mutate=None):
+        exe = tool + '.exe'
+        main = binary('win-x64')
+        dll = bytearray(main)
+        struct.pack_into('<H', dll, 80 + 22, 0x2000)
+        files = p.CPP_DLL[tool]
+        meta = dict(format=2, tool=tool, version='1.0.0', platform='win-x64', executable=exe,
+                    sourceCommit='a'*40, tagCommit='b'*40, tag=tool+'-v1.0.0', artifactSha256=p.sha(main))
+        payload = {exe: main, 'LICENSE': b'MIT', 'README.zh-CN.md': b'doc', 'provenance.json': p.encoded(meta)}
+        if tool == 'encx':
+            payload.update({key: b'fixture' for key in p.DYNAMIC_RELINK})
+        deps = dict(imports=[], bundledRuntime=[])
+        licenses = []
+        for name, component in files.items():
+            payload[name] = bytes(dll)
+            deps['imports'].append(dict(library=name.upper()))
+            deps['bundledRuntime'].append(dict(file=name, version='1.2.3', sha256=p.sha(dll)))
+            license_name = 'licenses/' + component + '.txt'
+            payload[license_name] = b'fixture'
+            licenses.append(dict(component=component, version='1.2.3', file=license_name, sha256=p.sha(b'fixture')))
+        if mutate:
+            mutate(payload, deps)
+        payload['dependencies.json'] = p.encoded(deps)
+        payload['third-party.json'] = p.encoded(licenses)
+        p.build(meta, payload, self.base / (tool + '.zip'))
+
+    def test_dynamic_cpp_imports_match_exact_licenses_and_dll_bytes(self):
+        for tool in ('encx', 'hashx', 'watchfile'):
+            with self.subTest(tool=tool):
+                self.dynamic(tool)
+
+    def test_reject_missing_unrelated_duplicate_or_changed_dll(self):
+        for change in (
+                lambda files, deps: files.pop('iconv-2.dll'),
+                lambda files, deps: files.update({'blake3.dll': files['iconv-2.dll']}),
+                lambda files, deps: deps['imports'].clear(),
+                lambda files, deps: deps['bundledRuntime'].clear(),
+                lambda files, deps: deps['bundledRuntime'].append(deps['bundledRuntime'][0]),
+                lambda files, deps: deps['bundledRuntime'][0].update(sha256='0'*64),
+                lambda files, deps: deps['bundledRuntime'][0].update(version='1.2.4')):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.dynamic(mutate=change)
+
+    def test_reject_exe_renamed_to_dll_even_if_digest_rebound(self):
+        def swap(files, deps):
+            files['iconv-2.dll'] = files['encx.exe']
+            deps['bundledRuntime'][0]['sha256'] = p.sha(files['iconv-2.dll'])
+        with self.assertRaisesRegex(ValueError, 'x64 PE DLL'):
+            self.dynamic(mutate=swap)
+
+    def test_static_encx_retains_historical_charset_library(self):
+        def original(files, deps):
+            files.pop('iconv-2.dll')
+            files['relink/charset-debug.lib'] = files.pop('relink/charset.lib')
+            deps.clear()
+        self.dynamic(mutate=original)
+
+    def test_dynamic_encx_requires_matching_relink_layout(self):
+        for change in (lambda files, deps: files.pop('relink/iconv.lib'),
+                       lambda files, deps: files.pop('relink/charset.lib'),
+                       lambda files, deps: files.update({'relink/charset-debug.lib': b'old'})):
+            with self.assertRaises(ValueError):
+                self.dynamic(mutate=change)
+
     def test_reject_unsafe_names(self):
         for name in ('../escape','/escape','C:/escape','a\\escape','a/../escape','a//b',
                      'a./b','CON.txt','x\x00y','a:ads','a/./b'):

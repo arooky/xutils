@@ -69,6 +69,102 @@ def dotnet_binding(data, original, platform, project_raw, props_raw):
                 packageVersionBasis=dict(packages=packages, sourceProjectSha256=p.sha(project_raw), sourceBuildPropsSha256=p.sha(props_raw))), licenses
 
 
+CPP = {'encx', 'hashx', 'headx', 'ownx', 'pidofx', 'proctree', 'watchfile'}
+
+
+def cpp_licenses(original, entry, manifest, output):
+    """按产品和平台绑定 vcpkg 原文。允许明确提供的换行差异，实际字节分别保全。"""
+    licenses = copy.deepcopy(original['thirdParty'])
+    platform = entry['platform']
+    scoped = 'cppLicenseSources' in entry
+    supplied = entry.get('cppLicenseSources', manifest.get('licenseSources', []))
+    if scoped and (len(supplied) != len(licenses) or any(x.get('platform') != platform for x in supplied)):
+        raise ValueError('C++ 依赖许可数量或平台不符')
+    for item in licenses:
+        matches = [x for x in supplied if x['component'] == item['component'] and x['version'] == item['version']]
+        if len(matches) != 1:
+            raise ValueError('C++ 依赖必须绑定本次同版本唯一许可原文')
+        raw = Path(matches[0]['path']).read_bytes()
+        if p.sha(raw) != matches[0]['sha256']:
+            raise ValueError('C++ 许可原件 hash 变化')
+        if p.sha(raw) == item['sha256']:
+            item['basis'] = '本次同版本依赖许可与原文 SHA-256 一致，实际平台链接及版本依据见 versionBasis'
+            continue
+        old = (output / item['file']).read_bytes()
+        if (not scoped or p.sha(old) != item['sha256']
+                or raw.replace(b'\r\n', b'\n') != old.replace(b'\r\n', b'\n')):
+            raise ValueError('同版本 C++ 许可内容冲突')
+        name = p.safe_name('licenses/' + Path(item['file']).stem + '-' + platform + '.txt')
+        target = output / name
+        if target.exists() and target.read_bytes() != raw:
+            raise ValueError('同一平台 C++ 许可内容冲突')
+        target.write_bytes(raw)
+        item.update(file=name, sha256=p.sha(raw), platform=platform,
+                    basis='原平台 vcpkg 许可与同版原文仅 CRLF/LF 不同，按实际字节保留各自指纹')
+    return licenses
+
+
+def cpp_runtime(row, dependency, entry):
+    """从真实 x64 PE 导入确定随包库。相同版本的 DLL 也须绑定本工具原始字节。"""
+    tool = row['tool']
+    allowed = p.CPP_DLL.get(tool, {})
+    imports = {x['library'].lower() for x in dependency['imports']}
+    if tool in ('watchfile', 'encx') and not set(allowed) <= imports:
+        raise ValueError('本轮 Windows 构建缺少预期的第三方 DLL 导入')
+    payload = {}
+    records = []
+    for item in entry.get('bundledRuntime', []):
+        name = item['file']
+        if name not in allowed or name not in imports or name in payload:
+            raise ValueError('无关、重复或未导入的 DLL 材料')
+        dll = Path(item['path'])
+        data = dll.read_bytes()
+        if p.sha(data) != item['sha256']:
+            raise ValueError('随包 DLL 原件 hash 变化')
+        inspected = deps.pe(dll)
+        payload[name] = data
+        row.setdefault('extraFiles', {})[name] = str(dll)
+        records.append(dict(file=name, sha256=item['sha256'], version=item['version'],
+                            source=item['source'], imports=inspected['imports'],
+                            caveat='原生构建导入的第三方 DLL，系统 VC/UCRT 由目标机提供'))
+    if records:
+        dependency['bundledRuntime'] = records
+    p.runtime_bindings(tool, dependency, row['thirdParty'], payload, row['version'])
+
+
+def encx_relink(row, entry, output, repo):
+    """保全动态版实际对象和导入库。应用源码按 build SHA 重新归档。"""
+    relink = output / 'relink'
+    relink.mkdir()
+    required = p.DYNAMIC_RELINK - {'relink/project-source.tar.gz', 'relink/relink.py'}
+    provided = entry.get('relink', {})
+    if required != provided.keys():
+        raise ValueError('Encx 动态重链材料不全或含无关文件')
+    for key, item in provided.items():
+        data = Path(item['path']).read_bytes()
+        if p.sha(data) != item['sha256']:
+            raise ValueError('Encx 重链材料原件 hash 变化')
+        (output / key).write_bytes(data)
+    archive = subprocess.check_output(['git', '-C', str(repo), '-c', 'core.autocrlf=false', 'archive',
+                                       '--format=tar.gz', row['sourceCommit'], 'xutils-cpp'])
+    (relink / 'project-source.tar.gz').write_bytes(archive)
+    shutil.copyfile(Path(__file__).with_name('encx-relink.py'), relink / 'relink.py')
+    row['extraFiles'].update({key: str(output / key) for key in sorted(p.DYNAMIC_RELINK)})
+
+
+def go_identity(text, entry, toolchain, modules, settings):
+    """以保全的原平台构建信息校验工具链、源提交、模块和许可身份。"""
+    proof = entry.get('goBuild')
+    if proof is None:
+        return
+    path = re.search(r'^\s*path\s+(\S+)$', text, re.M)
+    if (not path or path[1] != proof['path'] or not path[1].endswith('/cmd/' + entry['tool'])
+            or toolchain != proof['toolchain'] or modules != proof['modules']
+            or settings.get('vcs.revision') != entry['sourceCommit']
+            or settings.get('vcs.modified') != 'false' or settings.get('CGO_ENABLED') != proof['cgo']):
+        raise ValueError('Go 实物与原始构建身份不符')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--repo', type=Path, required=True)
@@ -157,7 +253,7 @@ def main():
             props_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-dotnet/Directory.Build.props'])
             binding, row['thirdParty'] = dotnet_binding(data, original, platform, project_raw, props_raw)
             dependency.update(binding)
-        elif tool in ['pidofx', 'ownx', 'watchfile']:
+        elif tool in CPP:
             dependency['stack'] = 'cpp'
             source_manifest = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-cpp/vcpkg.json'])
             lock = p.loads(source_manifest)
@@ -166,15 +262,13 @@ def main():
             cmake_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-cpp/apps/' + tool + '/CMakeLists.txt'])
             cmake = cmake_raw.decode('utf-8-sig')
             assert 'CLI11::CLI11' in cmake and 'nlohmann_json::nlohmann_json' in cmake
-            if tool == 'watchfile':assert 'OpenSSL::Crypto' in cmake
-            row['thirdParty'] = copy.deepcopy(original['thirdParty'])
-            if tool == 'watchfile':
-                for item in row['thirdParty']:
-                    current_license = next((x for x in manifest.get('licenseSources', []) if
-                                            x['component'] == item['component'] and x['version'] == item['version']), None)
-                    if current_license is None or current_license['sha256'] != item['sha256']:
-                        raise ValueError('Watchfile必须绑定本次保全的同版本许可原文')
-                    item['basis'] = '本次锁定同版本依赖；复用版权原文且与本次dependency-source保全原文hash一致，实际平台链接及provider证据另列versionBasis'
+            if tool in ('watchfile', 'hashx'):assert 'OpenSSL::Crypto' in cmake
+            if tool == 'hashx':assert 'BLAKE3::blake3' in cmake and 'unofficial::sqlite3::sqlite3' in cmake
+            if tool == 'encx':assert 'Iconv::Iconv' in cmake
+            row['thirdParty'] = cpp_licenses(original, entry, manifest, a.output)
+            for item in row['thirdParty']:
+                if 'platform' in item and item not in sources:
+                    sources.append(copy.deepcopy(item))
             components = []
             for item in row['thirdParty']:
                 name = item['component']
@@ -186,34 +280,27 @@ def main():
             dependency['components'] = components
             dependency['versionBasis'] = {'actualBuildSha': source, 'artifactSha256': row['artifactSha256'], 'builtinBaseline': lock['builtin-baseline'], 'vcpkgManifestSha256': p.sha(source_manifest), 'registryBaselineSha256': p.sha(registry_raw), 'cmakeTargetSha256': p.sha(cmake_raw), 'actualBuildEvidence': entry['cppDependencyEvidence']}
             dependency['systemLibraryLicenses'] = '系统libc/libstdc++/WindowsAPI/UCRT/VC运行库未随包复制，遵守目标系统各自许可'
-            if tool == 'watchfile' and platform == 'win-x64':
-                bundled = entry.get('bundledRuntime', [])
-                imports = {x['library'].lower() for x in dependency['imports']}
-                if len(bundled) != 1 or {x['file'] for x in bundled} != {'libcrypto-3-x64.dll'} or 'libcrypto-3-x64.dll' not in imports:
-                    raise ValueError('Watchfile必须逐件绑定实际导入的OpenSSL Crypto DLL')
-                row['extraFiles'] = {}
-                dependency['bundledRuntime'] = []
-                for item in bundled:
-                    dll = Path(item['path'])
-                    if p.sha(dll.read_bytes()) != item['sha256']:
-                        raise ValueError('Watchfile附带DLL原件hash变化')
-                    inspected = deps.pe(dll)
-                    row['extraFiles'][item['file']] = str(dll)
-                    dependency['bundledRuntime'].append(dict(file=item['file'],sha256=item['sha256'],version=item['version'],
-                        source=item['source'],imports=inspected['imports'],
-                        caveat='本次实际构建依赖闭包的DLL；系统VC/UCRT依赖不随包复制'))
+            if platform == 'win-x64':
+                cpp_runtime(row, dependency, entry)
+                if tool == 'encx':
+                    encx_relink(row, entry, a.output, a.repo)
+            elif tool == 'encx':
+                dependency['iconv'] = '本次使用系统 glibc 内建 iconv，不随包复制'
         else:
             text = subprocess.check_output(['go', 'version', '-m', str(path)], encoding='utf-8')
             (private / (tool + '-' + platform + '-go-buildinfo.txt')).write_text(text, encoding='utf-8')
             version = re.search(r': (go[0-9.]+)', text)[1]
             settings = dict(re.findall(r'^\s*build\s+(\S+?)=(.*)$', text, re.M))
             modules = [dict(module=m, version=v, sum=s) for m, v, s in re.findall(r'^\s*dep\s+(\S+)\s+(\S+)\s+(\S+)', text, re.M)]
+            go_identity(text, entry, version, modules, settings)
             source_sums = git('show', source + ':xutils-go/go.sum')
             assert all(m['module'] + ' ' + m['version'] + ' ' + m['sum'] in source_sums.splitlines() for m in modules)
             assert settings.get('GOARCH') == 'amd64' and settings.get('GOOS') == ('windows' if platform == 'win-x64' else 'linux')
             if 'vcs.revision' in settings:assert settings['vcs.revision'] == source
             dependency.update(stack='go', toolchain=version, buildSettings=settings, modules=modules)
             old_go = next((x for x in sources if x['component'] == 'go' and x['version'] == version), None)
+            if old_go is None and 'goBuild' in entry:
+                raise ValueError('缺少原构建 Go 工具链的保全许可')
             if old_go is None:
                 url = 'https://raw.githubusercontent.com/golang/go/' + version + '/LICENSE'
                 with urllib.request.urlopen(url, timeout=60) as response:license_data = response.read()

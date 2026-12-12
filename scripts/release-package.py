@@ -20,6 +20,13 @@ FIXED = {'LICENSE', 'README.zh-CN.md', 'provenance.json', 'dependencies.json', '
 RELINK = {'relink/'+n for n in ('main.obj','run.obj','utf8.obj','execute.obj','encx_core.lib',
          'encx_output.lib','CLI11.lib','iconv.lib','charset-debug.lib','relink.py',
          'libiconv-source.tar.gz','project-source.tar.gz','port-recipe.zip','README.zh-CN.md')}
+# Windows 随包库只允许已验证的普通 Release 依赖。历史静态包仍使用其原有布局。
+CPP_DLL = {
+    'watchfile': {'libcrypto-3-x64.dll': 'openssl'},
+    'hashx': {'libcrypto-3-x64.dll': 'openssl', 'blake3.dll': 'blake3', 'sqlite3.dll': 'sqlite3'},
+    'encx': {'iconv-2.dll': 'libiconv'},
+}
+DYNAMIC_RELINK = (RELINK - {'relink/charset-debug.lib'}) | {'relink/charset.lib'}
 SYSTEM = 'win-x64' if os.name == 'nt' else 'linux-x64'
 SEMVER = r'(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)'
 
@@ -86,14 +93,15 @@ def metadata(meta):
         raise ValueError('包缺少必要文件')
     if meta['tool']=='watchfile' and meta['platform']=='win-x64' and 'libcrypto-3-x64.dll' not in files:
         raise ValueError('Watchfile包缺少必要OpenSSL DLL')
-    if meta['tool']=='encx' and meta['platform']=='win-x64' and not RELINK <= files.keys():
+    allowed_dll = CPP_DLL.get(meta['tool'], {}) if meta['platform'] == 'win-x64' else {}
+    relink = DYNAMIC_RELINK if 'iconv-2.dll' in files else RELINK
+    if meta['tool']=='encx' and meta['platform']=='win-x64' and not relink <= files.keys():
         raise ValueError('Encx包缺少完整重链材料')
     for name, item in files.items():
         safe_name(name)
         allowed = name in FIXED | {executable} or bool(re.fullmatch(r'licenses/[a-zA-Z0-9._-]+\.txt', name))
-        # 仅 Watchfile 的既有动态 OpenSSL 载荷；不允许任意 DLL 注入。
-        allowed |= meta['tool'] == 'watchfile' and meta['platform'] == 'win-x64' and name == 'libcrypto-3-x64.dll'
-        allowed |= meta['tool'] == 'encx' and meta['platform'] == 'win-x64' and name in RELINK
+        allowed |= name in allowed_dll
+        allowed |= meta['tool'] == 'encx' and meta['platform'] == 'win-x64' and name in relink
         if not allowed:
             raise ValueError('不在显式有效载荷允许列表：'+name)
         if (not isinstance(item, dict) or type(item.get('bytes')) is not int or
@@ -102,6 +110,40 @@ def metadata(meta):
     if meta.get('artifactSha256') != files[executable]['sha256']:
         raise ValueError('实物 hash 与文件清单不符')
     return meta
+
+
+def runtime_bindings(tool, dependencies, third_party, payload, version):
+    """校验普通差量包的第三方 DLL 与导入、许可版本、实物及校验和一一对应。"""
+    allowed = CPP_DLL.get(tool, {})
+    supplied = {name for name in payload if name.endswith('.dll')}
+    rows = dependencies.get('bundledRuntime', [])
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError('DLL 依赖记录格式无效')
+    imports = dependencies.get('imports', [])
+    if not isinstance(imports, list) or any(not isinstance(record, dict) or
+            not isinstance(record.get('library'), str) for record in imports):
+        raise ValueError('DLL 导入记录格式无效')
+    expected = {record['library'].lower() for record in imports} & set(allowed)
+    if (supplied != expected or len(rows) != len(expected) or
+            {row.get('file') for row in rows} != expected):
+        raise ValueError('DLL 载荷与实际导入或依赖声明不匹配')
+    for row in rows:
+        name = row['file']
+        data = payload[name]
+        if sha(data) != row.get('sha256'):
+            raise ValueError('DLL 原件 hash 变化')
+        offset = int.from_bytes(data[60:64], 'little')
+        if (data[:2] != b'MZ' or offset < 64 or data[offset:offset+6] != b'PE\0\0\x64\x86'
+                or not int.from_bytes(data[offset+22:offset+24], 'little') & 0x2000):
+            raise ValueError('不是 x64 PE DLL')
+        versions = [x.get('version') for x in third_party if x.get('component') == allowed[name]]
+        if len(versions) != 1 or not versions[0]:
+            raise ValueError('DLL 缺少唯一许可版本')
+        # 已交付的 Watchfile 0.8.1/0.8.2 记录上游版本；新记录包含 vcpkg 端口修订。
+        legacy = (tool == 'watchfile' and version in ('0.8.1', '0.8.2') and row.get('version') == 'OpenSSL3.6.1'
+                  and versions[0] == '3.6.1#2')
+        if not legacy and row.get('version') != versions[0]:
+            raise ValueError('DLL 版本与许可不匹配')
 
 
 def verify_bytes(raw, *, expected_tool=None, expected_version=None, expected_platform=None, expected_hash=None):
@@ -151,7 +193,8 @@ def verify_bytes(raw, *, expected_tool=None, expected_version=None, expected_pla
         provenance = loads(payload['provenance.json'])
         if not isinstance(provenance, dict) or any(provenance.get(k) != meta[k] for k in ('tool','version','platform','sourceCommit','tag','tagCommit','artifactSha256')):
             raise ValueError('公开来源与包身份不符')
-        if not isinstance(loads(payload['dependencies.json']), dict):
+        dependencies = loads(payload['dependencies.json'])
+        if not isinstance(dependencies, dict):
             raise ValueError('依赖材料格式无效')
         third_party = loads(payload['third-party.json'])
         if not isinstance(third_party, list) or any(not isinstance(x, dict) for x in third_party):
@@ -161,6 +204,10 @@ def verify_bytes(raw, *, expected_tool=None, expected_version=None, expected_pla
             raise ValueError('第三方许可文件与索引不符')
         if any(item.get('sha256') != sha(payload[item['file']]) for item in third_party):
             raise ValueError('第三方许可原文hash不符')
+        # CI 独立格式的 Watchfile 一直使用顶层文件清单，未生成 bundledRuntime。
+        legacy_ci = meta['tool'] == 'watchfile' and 'releaseKind' in meta and 'bundledRuntime' not in dependencies
+        if meta['platform'] == 'win-x64' and meta['tool'] in CPP_DLL and not legacy_ci:
+            runtime_bindings(meta['tool'], dependencies, third_party, payload, meta['version'])
         payload['manifest.json'] = archive.read('manifest.json')
         return meta, payload
 
@@ -415,12 +462,15 @@ def preflight(meta, payload):
         if not ctypes.windll.kernel32.GetSystemDirectoryW(buffer,len(buffer)):
             raise ValueError('无法核对Windows系统库目录')
         system=Path(buffer.value)
-        for item in dependencies.get('imports',[]):
+        imports = list(dependencies.get('imports', []))
+        for runtime in dependencies.get('bundledRuntime', []):
+            imports.extend(runtime.get('imports', []))
+        for item in imports:
             name=item['library']
             if name.lower().startswith(('msvcp140','vcruntime140')) and not (system/name).is_file():
                 raise ValueError('缺少Microsoft VC++ x64运行库：'+name)
-            if name.lower()=='libcrypto-3-x64.dll' and name not in payload:
-                raise ValueError('缺少包内OpenSSL DLL')
+            if name.lower() in CPP_DLL.get(meta['tool'], {}) and name.lower() not in payload:
+                raise ValueError('缺少包内 DLL：'+name)
     else:
         roots=[Path('/lib/x86_64-linux-gnu'),Path('/usr/lib/x86_64-linux-gnu'),Path('/lib64'),Path('/usr/lib64'),Path('/lib'),Path('/usr/lib')]
         found={}

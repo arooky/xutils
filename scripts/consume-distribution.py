@@ -168,13 +168,22 @@ def main():
         if marker.exists():raise ValueError('意外执行污染PATH中的命令')
         if (root/'用户文件.txt').read_text(encoding='utf-8')!='原用户内容':raise ValueError('用户文件改变')
         if os.name=='nt':
-            watch=next(x for x in native if x['tool']=='watchfile')
-            source=Path(p.current(root,'watchfile')['executable']).parent
-            missing=a.work/'missing-dependency';shutil.copytree(source,missing)
-            (missing/'libcrypto-3-x64.dll').unlink()
-            negative=probe(missing/'watchfile.exe',['--version'])
-            if negative['exitCode']==0:raise ValueError('移除必需DLL仍意外成功')
-            report['dependencyFailure']=dict(kind='私有副本移除原OpenSSL DLL；原安装不变',exitCode=negative['exitCode'])
+            failures = []
+            for tool in ('watchfile', 'encx', 'hashx'):
+                source = Path(p.current(root, tool)['executable']).parent
+                libraries = sorted(file.name for file in source.glob('*.dll'))
+                if tool == 'watchfile' and 'libcrypto-3-x64.dll' not in libraries:
+                    raise ValueError('Watchfile 缺少必要的 OpenSSL DLL')
+                for name in libraries:
+                    missing = a.work / ('missing-' + tool + '-' + name)
+                    shutil.copytree(source, missing)
+                    (missing / name).unlink()
+                    negative = probe(missing / (tool + '.exe'), ['--version'])
+                    if negative['exitCode'] == 0:
+                        raise ValueError('私有副本移除必需 DLL 后仍成功：' + name)
+                    failures.append(dict(tool=tool, file=name, exitCode=negative['exitCode']))
+            report['dependencyFailure'] = dict(kind='私有副本分别移除各原 DLL，原安装不变',
+                                               exitCode=failures[0]['exitCode'], probes=failures)
         else:
             poisonlib=a.work/'invalid-system-library';poisonlib.mkdir()
             (poisonlib/'libstdc++.so.6').write_bytes(b'not an ELF library')

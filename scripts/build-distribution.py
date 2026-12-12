@@ -76,7 +76,7 @@ def main():
 
 本包保留原发布可执行文件字节。实际源码提交 `{row['sourceCommit']}`，产品标签 `{row['tag']}`。包内 manifest.json 覆盖所有有效载荷 SHA-256；可信索引另列整个 ZIP 的 SHA-256。校验和检测损坏与篡改，不构成发布者签名认证，请通过可信渠道获得索引和校验脚本。
 
-{dependencies['declaredSupportBaseline']}。完整导入库、符号、系统库与第三方依赖见 dependencies.json。Go/C++原生程序、.NET NativeAOT均不需要安装.NET托管运行时；有动态依赖的包仍须满足系统库前提。Windows Watchfile 附原OpenSSL DLL；VC运行库由用户按官方来源预装，本包不会安装或替换系统组件。
+{dependencies['declaredSupportBaseline']}。完整导入库、符号、系统库与第三方依赖见 dependencies.json。Go/C++原生程序、.NET NativeAOT均不需要安装.NET托管运行时；有动态依赖的包仍须满足系统库前提。Windows 随包 DLL 见 dependencies.json 的 bundledRuntime，须保留在主程序同目录。VC运行库由用户按官方来源预装，本包不会安装或替换系统组件。
 
 在独立目录解压后可直接运行 `./{meta['executable']} --version` 和 `./{meta['executable']} --help`。建议先用同渠道 release-package.py 和可信索引校验。需要可回退安装时，用 Python3.11或更新版本执行 `python release-package.py init --root <全新空私有目录绝对路径>`，再执行 `python release-package.py install <包绝对路径> --root <私有根绝对路径> --tool {row['tool']} --version {row['version']} --sha256 <可信索引中的包hash>`。`status --root <私有根> --tool {row['tool']}` 返回实际可执行路径，用户自行调用该绝对路径；安装不执行载荷、不修改PATH、不替换本机bin。
 
