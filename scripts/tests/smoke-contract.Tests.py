@@ -27,7 +27,7 @@ WATCHFILE_NEW_WRITE = """            # 打开已有文件并一次写入更长�
 # 冻结入口之后已发布的版本断言。只允许指定版本和出现次数，其他字节仍逐字核对。
 VERSION_UPDATES = {
     "proctree": (r"0\.6\.0", r"0\.6\.3", 1),
-    "diffline": ("0.6.0", "0.6.3", 13),
+    "diffline": ("0.6.0", "0.6.4", 13),
     "dnsx": ("0.12.0", "0.12.2", 14),
     "driftx": ("0.7.0", "0.9.0", 7),
     "emptyx": ("0.4.4", "0.5.0", 2),
@@ -93,6 +93,26 @@ def verify_structure(original, run):
             old, new, count = VERSION_UPDATES[name]
             assert chunk.count(old) == count, name
             expected_chunk = chunk.replace(old, new)
+        if name == "diffline":
+            anchor = '        # 原始字节进 stdin。不用 PowerShell 文本管道，避免改编码或换行。\n'
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""        $difflineMovedLeft = Join-Path $difflineTmp 'moved-left.txt'
+        $difflineMovedRight = Join-Path $difflineTmp 'moved-right.txt'
+        [IO.File]::WriteAllText($difflineMovedLeft, "A`nB`nC`nD", $utf8NoBom)
+        [IO.File]::WriteAllText($difflineMovedRight, "C`nD`nA`nB", $utf8NoBom)
+        Invoke-Case -Name '交叉移动保留并列选择' -Exe $Diffline -Expect 1 `
+            -CliArgs @('--json', $difflineMovedLeft, $difflineMovedRight) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $h = $o.result.hunks
+                $o.error.code -ceq 'different' -and $h.Count -eq 2 -and
+                    $h[0].kind -ceq 'delete' -and $h[0].left_start -eq 1 -and $h[0].left_count -eq 2 -and
+                    $h[1].kind -ceq 'add' -and $h[1].right_start -eq 3 -and $h[1].right_count -eq 2 -and
+                    $r.StdErr.Length -eq 0
+            }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "driftx":
             # 保留原用例，逐字核对本版新增断言和场景。
             old_help = " -match '变量原值' }"

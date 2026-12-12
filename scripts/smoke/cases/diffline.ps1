@@ -10,7 +10,7 @@ if ($needDiffline) {
 
     Invoke-Case -Name '--version 输出' -Exe $Diffline -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'diffline 0.6.3' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'diffline 0.6.4' }
 
     Invoke-Case -Name '同一文件相同' -Exe $Diffline -Expect 0 `
         -CliArgs @($difflineLeft, $difflineLeft) `
@@ -22,7 +22,7 @@ if ($needDiffline) {
         -RequiresPath $difflineLeft `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.6.3' -and
+            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.6.4' -and
                 $o.command -eq 'diffline' -and $o.error.code -eq 'different' -and
                 $o.result.identical -eq $false -and $o.result.changed -eq 1 -and
                 $o.result.first_line -eq 1
@@ -55,40 +55,55 @@ if ($needDiffline) {
             -CliArgs @('--json', $difflinePad, $difflineBare) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.version -eq '0.6.3' -and $o.error.code -eq 'different'
+                $o.ok -eq $false -and $o.version -eq '0.6.4' -and $o.error.code -eq 'different'
             }
         Invoke-Case -Name '--ignore-space 去首尾空白后相同' -Exe $Diffline -Expect 0 `
             -CliArgs @('--ignore-space', '--json', $difflinePad, $difflineBare) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.6.3' -and $o.result.identical -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.6.4' -and $o.result.identical -eq $true -and
                     @($o.result.PSObject.Properties.Name) -notcontains 'ignore_space'
             }
         Invoke-Case -Name '缺省区分大小写' -Exe $Diffline -Expect 1 `
             -CliArgs @('--json', $difflineUpper, $difflineLower) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.version -eq '0.6.3' -and $o.error.code -eq 'different'
+                $o.ok -eq $false -and $o.version -eq '0.6.4' -and $o.error.code -eq 'different'
             }
         Invoke-Case -Name '--ignore-case 忽略大小写后相同' -Exe $Diffline -Expect 0 `
             -CliArgs @('--ignore-case', '--json', $difflineUpper, $difflineLower) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.6.3' -and $o.result.identical -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.6.4' -and $o.result.identical -eq $true -and
                     @($o.result.PSObject.Properties.Name) -notcontains 'ignore_case'
             }
         Invoke-Case -Name '缺省保留行内连续空白' -Exe $Diffline -Expect 1 `
             -CliArgs @('--json', $difflineWide, $difflineNarrow) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.version -eq '0.6.3' -and $o.error.code -eq 'different'
+                $o.ok -eq $false -and $o.version -eq '0.6.4' -and $o.error.code -eq 'different'
             }
         Invoke-Case -Name '--collapse-space 折叠行内空白后相同' -Exe $Diffline -Expect 0 `
             -CliArgs @('--collapse-space', '--json', $difflineWide, $difflineNarrow) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -eq '0.6.3' -and $o.result.identical -eq $true -and
+                $o.ok -eq $true -and $o.version -eq '0.6.4' -and $o.result.identical -eq $true -and
                     @($o.result.PSObject.Properties.Name) -notcontains 'collapse_space'
+            }
+
+        $difflineMovedLeft = Join-Path $difflineTmp 'moved-left.txt'
+        $difflineMovedRight = Join-Path $difflineTmp 'moved-right.txt'
+        [IO.File]::WriteAllText($difflineMovedLeft, "A`nB`nC`nD", $utf8NoBom)
+        [IO.File]::WriteAllText($difflineMovedRight, "C`nD`nA`nB", $utf8NoBom)
+        Invoke-Case -Name '交叉移动保留并列选择' -Exe $Diffline -Expect 1 `
+            -CliArgs @('--json', $difflineMovedLeft, $difflineMovedRight) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $h = $o.result.hunks
+                $o.error.code -ceq 'different' -and $h.Count -eq 2 -and
+                    $h[0].kind -ceq 'delete' -and $h[0].left_start -eq 1 -and $h[0].left_count -eq 2 -and
+                    $h[1].kind -ceq 'add' -and $h[1].right_start -eq 3 -and $h[1].right_count -eq 2 -and
+                    $r.StdErr.Length -eq 0
             }
 
         # 原始字节进 stdin。不用 PowerShell 文本管道，避免改编码或换行。
@@ -182,13 +197,13 @@ if ($needDiffline) {
         Invoke-DifflineBytes -Name '左侧 stdin 与文件相同' -CliArgs @('--json', '-', $difflinePeer) -StdinBytes $sameBytes -Expect 0 -Validate {
             param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.6.3' -and $o.result.left -eq '-' -and
+            $o.ok -eq $true -and $o.version -eq '0.6.4' -and $o.result.left -eq '-' -and
                 $o.result.right -eq $difflinePeer -and $o.result.identical -eq $true -and $null -eq $o.error
         }
         Invoke-DifflineBytes -Name '右侧 stdin 与文件不同' -CliArgs @('--json', $difflinePeer, '-') -StdinBytes $diffBytes -Expect 1 -Validate {
             param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.version -eq '0.6.3' -and $o.result.right -eq '-' -and
+            $o.ok -eq $false -and $o.version -eq '0.6.4' -and $o.result.right -eq '-' -and
                 $o.result.left -eq $difflinePeer -and $o.error.code -eq 'different'
         }
         Invoke-DifflineBytes -Name '两个 - 在 stdin 打开时用法错误' -CliArgs @('--no-color', '-', '-') -HoldStdin -Expect 2 -Validate {
@@ -203,7 +218,7 @@ if ($needDiffline) {
             -CliArgs @('--json', $difflineBad, $difflineMissing) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.6.3' -and
+                $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.6.4' -and
                     $o.command -eq 'diffline' -and $null -eq $o.result -and
                     $o.error.code -eq 'invalid_encoding' -and
                     $o.error.message -eq "invalid UTF-8 encoding: '$difflineBad'"
@@ -211,14 +226,14 @@ if ($needDiffline) {
         Invoke-DifflineBytes -Name '坏左文件在 stdin 仍打开时退出' -CliArgs @('--json', $difflineBad, '-') -HoldStdin -Expect 3 -Validate {
             param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.6.3' -and
+            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.6.4' -and
                 $o.command -eq 'diffline' -and $null -eq $o.result -and $o.error.code -eq 'invalid_encoding' -and
                 $o.error.message -eq "invalid UTF-8 encoding: '$difflineBad'"
         }
         Invoke-DifflineBytes -Name '坏右文件在 stdin 仍打开时退出' -CliArgs @('--json', '-', $difflineBad) -HoldStdin -Expect 3 -Validate {
             param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.6.3' -and
+            $o.ok -eq $false -and $o.tool -eq 'diffline' -and $o.version -eq '0.6.4' -and
                 $o.command -eq 'diffline' -and $null -eq $o.result -and $o.error.code -eq 'invalid_encoding' -and
                 $o.error.message -eq "invalid UTF-8 encoding: '$difflineBad'"
         }

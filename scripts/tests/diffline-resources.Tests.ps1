@@ -26,10 +26,10 @@ public static class ResourcePeak {
 }
 $rows=[Collections.Generic.List[object]]::new()
 foreach($count in @(2000,4000,8000)) {
-    foreach($kind in @('same','small','high','shared','repeated')) {
-        if($count -gt 2000 -and $kind -notin @('high','shared')){continue}
-        if($count -eq 8000 -and $kind -eq 'shared'){continue}
-        $left=Join-Path $run "left-$count.txt"
+    foreach($kind in @('same','small','high','shared','repeated','crossing','moved')) {
+        if($count -gt 2000 -and $kind -notin @('high','shared','repeated','crossing','moved')){continue}
+        if($count -eq 8000 -and $kind -ne 'high'){continue}
+        $left=Join-Path $run "left-$kind-$count.txt"
         $right=Join-Path $run "right-$kind-$count.txt"
         $a=0..($count-1)|ForEach-Object {"L$_"}
         $b=@($a)
@@ -43,11 +43,20 @@ foreach($count in @(2000,4000,8000)) {
                 $b[[int]($count/3)]='COMMON'; $b[[int](2*$count/3)]='COMMON'
             }
         }
+        if($kind -eq 'crossing') {
+            $b=0..($count-1)|ForEach-Object {"R$_"}
+            $first=[int]($count/4); $last=$count-$first
+            $b[$first]=$a[$last]; $b[$last]=$a[$first]
+        }
+        if($kind -eq 'moved') {
+            $half=[int]($count/2)
+            $b=$a[$half..($count-1)] + $a[0..($half-1)]
+        }
         [IO.File]::WriteAllText($left,($a -join "`n"),$utf8)
         [IO.File]::WriteAllText($right,($b -join "`n"),$utf8)
         $expectedResult=$null
         foreach($variant in @('baseline','fixed')) {
-            if($variant -eq 'baseline' -and (-not $BaselineExecutable -or $count -gt 2000)){continue}
+            if($variant -eq 'baseline' -and (-not $BaselineExecutable -or $count -gt 4000)){continue}
             $exe=($variant -eq 'fixed' ? $Executable : $BaselineExecutable)
             $peakFile=Join-Path $run "$variant-$kind-$count.peak-kib"
             $start=[Diagnostics.ProcessStartInfo]::new(($IsWindows ? [IO.Path]::GetFullPath($exe) : '/usr/bin/time'))
@@ -81,6 +90,8 @@ foreach($count in @(2000,4000,8000)) {
             [IO.File]::WriteAllText("$prefix.stdout",$out,$utf8);[IO.File]::WriteAllText("$prefix.stderr",$err,$utf8)
             $json=$out|ConvertFrom-Json
             if($process.ExitCode -ne ($kind -eq 'same' ? 0 : 1) -or $err -ne '' -or $json.result.identical -ne ($kind -eq 'same')) {throw '样本输出/退出码错误'}
+            if($kind -ne 'same' -and ($null -eq $json.result -or $json.error.code -cne 'different')){throw '差异必须有完整结果'}
+            if($kind -eq 'moved' -and ($json.result.added -ne 1 -or $json.result.deleted -ne 1 -or $json.result.changed -ne 0)){throw '大段移动块错误'}
             $result=$json.result|ConvertTo-Json -Depth 12 -Compress
             if($variant -eq 'baseline'){$expectedResult=$result}
             if($expectedResult -and $expectedResult -cne $result){throw '前后摘要不一致'}

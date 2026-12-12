@@ -55,7 +55,6 @@ internal static class LineDiffer
     {
         cancellationToken.ThrowIfCancellationRequested();
         // 单侧为空时编辑脚本只有一种：整段插入或整段删除。
-        // 若仍走 Myers，会为每一轮 d 复制整幅 V（长度 2*(n+m)+1），空对 N 行约是 O(N^2)。
         // 两侧都空仍是相同，不制造块。这里不改变两侧都非空时的 tie-break。
         if (left.Count == 0 && right.Count == 0)
         {
@@ -144,11 +143,10 @@ internal static class LineDiffer
         CheckBudget(width * sizeof(int) + total * sizeof(int), budget);
         int max = checked((int)total);
         int[] frontier = new int[checked((int)width)];
-        frontier[max + 1] = 0;
         int distance = 0;
         for (; distance <= max; distance++)
         {
-            if (Advance(frontier, distance, a, b, comparison, token)) break;
+            if (Advance(frontier, distance, a, b, comparison, token, -distance, distance)) break;
         }
 
         // 同一层缓冲区在两个子区间间复用；活跃数组数为1+ceil(log2(D+1))。
@@ -174,8 +172,25 @@ internal static class LineDiffer
             {
                 int mid = first + (last - first + 1) / 2;
                 int[] checkpoint = buffers[depth + 1];
-                Array.Copy(start, checkpoint, start.Length);
-                for (int d = first; d < mid; d++) Advance(checkpoint, d, a, b, comparison, token);
+                // 每倒退一步，前驱对角线只能偏移 ±1。末层位置已知，重放只需其前驱区间。
+                // 后半段回溯完成时 x、y 已更新，前半段递归会用新的末层位置重新限界。
+                int target = x - y;
+                if (first == 0)
+                {
+                    checkpoint[max + 1] = 0;
+                }
+                else
+                {
+                    int radius = last - first + 1;
+                    int low = Math.Max(1 - first, target - radius);
+                    int high = Math.Min(first - 1, target + radius);
+                    Array.Copy(start, max + low, checkpoint, max + low, high - low + 1);
+                }
+                for (int d = first; d < mid; d++)
+                {
+                    int radius = last - d;
+                    Advance(checkpoint, d, a, b, comparison, token, target - radius, target + radius);
+                }
                 Replay(mid, last, depth + 1);
                 Replay(first, mid - 1, depth);
                 return;
@@ -197,23 +212,27 @@ internal static class LineDiffer
     }
 
     private static bool Advance(int[] v, int d, IReadOnlyList<string> a, IReadOnlyList<string> b,
-        StringComparison comparison, CancellationToken token)
+        StringComparison comparison, CancellationToken token, int low, int high)
     {
         token.ThrowIfCancellationRequested();
-        int max = a.Count + b.Count;
-        for (int k = -d; k <= d; k += 2)
+        int n = a.Count, m = b.Count, max = n + m;
+        // 插入 (d-k)/2 次、删除 (d+k)/2 次，不能超出各自长度。
+        // 三组端点与 d 奇偶一致。原比较和删除优先规则不变。
+        low = Math.Max(low, Math.Max(-d, d - 2 * m));
+        high = Math.Min(high, Math.Min(d, 2 * n - d));
+        for (int k = low; k <= high; k += 2)
         {
-            if (((k + d) & 127) == 0) token.ThrowIfCancellationRequested();
+            if (((k - low) & 127) == 0) token.ThrowIfCancellationRequested();
             int x = k == -d || (k != d && v[k - 1 + max] < v[k + 1 + max])
                 ? v[k + 1 + max] : v[k - 1 + max] + 1;
             int y = x - k;
-            while (x < a.Count && y < b.Count && string.Equals(a[x], b[y], comparison))
+            while (x < n && y < m && string.Equals(a[x], b[y], comparison))
             {
                 if ((x & 1023) == 0) token.ThrowIfCancellationRequested();
                 x++; y++;
             }
             v[k + max] = x;
-            if (x >= a.Count && y >= b.Count) return true;
+            if (x >= n && y >= m) return true;
         }
         return false;
     }
