@@ -30,6 +30,7 @@ VERSION_UPDATES = {
     "diffline": ("0.6.0", "0.6.2", 13),
     "dnsx": ("0.12.0", "0.12.2", 14),
     "driftx": ("0.7.0", "0.8.0", 7),
+    "emptyx": ("0.4.4", "0.4.5", 2),
     "encx": ("0.12.0", "0.12.1", 3),
     "envx": ("0.6.0", "0.6.2", 2),
     "gitrecent": ("0.7.0", "0.7.2", 5),
@@ -54,6 +55,7 @@ VERSION_UPDATES = {
     "watchfile": (r"0\.8\.1", r"0\.8\.3", 1),
     "whichx": ("0.7.0", "0.7.3", 1),
     "logx": ("0.11.3", "0.11.4", 14),
+    "exitx": ("0.4.2", "0.4.3", 5),
 }
 REPORT_SCENARIOS = {
     "selected", "uppercase", "all", "default-all", "generate", "executor", "timeout",

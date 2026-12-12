@@ -1,6 +1,6 @@
 # exitx — 退出码解释器
 
-> 状态：v0.4.2 输出失败契约补丁 · 技术栈：Go · 版本目标：0.4.2
+> 状态：v0.4.3 日常使用补丁 · 技术栈：Go · 版本目标：0.4.3
 
 [日常用法与示例](../user/tools/exitx.md) · 当前交付版本
 
@@ -13,6 +13,10 @@
 > exitx 是 Go 项目（`xutils-go/`）的第七个工具，与 waitx / retryx / sizex / portcheck / dnsx / emptyx 同线。落地路径：`cmd/exitx` + `internal/exitx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `exitx-v*` 已覆盖。
 
 </details>
+
+## v0.4.3 日常使用
+
+根帮助首例为 `exitx 127`。查询数值 127 的可能含义。解释成功时 exitx 返回 0，具体原因要结合产生该值的程序。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## v0.4.2 输出失败契约修复
 
@@ -342,7 +346,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "exitx",
   "ok": true,
   "result": {
@@ -371,7 +375,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "run",
   "ok": true,
   "result": {
@@ -405,7 +409,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "exitx",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "command": "exitx",
   "ok": false,
   "result": null,

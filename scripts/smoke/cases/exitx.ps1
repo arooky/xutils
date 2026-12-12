@@ -8,7 +8,7 @@ if ($needExitx) {
     Invoke-Case -Name '--version 输出' -Exe $Exitx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'exitx 0.4.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'exitx 0.4.3' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Exitx -Expect 0 `
         -CliArgs @('--help') `
@@ -26,7 +26,7 @@ if ($needExitx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'exitx' -and $o.command -eq 'exitx' -and
-                $o.version -eq '0.4.2' -and $null -eq $o.error -and
+                $o.version -eq '0.4.3' -and $null -eq $o.error -and
                 $o.result.value.hex -eq '0xC0000005' -and
                 (@($o.result.matches) | Where-Object { $_.name -eq 'STATUS_ACCESS_VIOLATION' }).Count -ge 1
         }
@@ -36,7 +36,7 @@ if ($needExitx) {
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.4.2' -and $null -eq $o.error -and
+            $o.ok -eq $true -and $o.version -eq '0.4.3' -and $null -eq $o.error -and
                 (@($o.result.matches).Count -eq 1) -and
                 (@($o.result.matches)[0].domain -eq 'posix') -and
                 (@($o.result.matches)[0].name -eq 'general_error')
@@ -54,7 +54,7 @@ if ($needExitx) {
             -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.command -eq 'last' -and $o.version -eq '0.4.2' -and
+                $o.ok -eq $true -and $o.command -eq 'last' -and $o.version -eq '0.4.3' -and
                     $null -eq $o.error -and $o.result.input -eq '1' -and
                     (@($o.result.matches) | Where-Object { $_.name -eq 'general_error' }).Count -ge 1
             }
@@ -93,7 +93,7 @@ if ($needExitx) {
         -RequiresPath $Exitx -SkipReason $ExitxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.command -eq 'run' -and $o.version -eq '0.4.2' -and
+            $o.ok -eq $true -and $o.command -eq 'run' -and $o.version -eq '0.4.3' -and
                 $null -eq $o.error -and $o.result.code -eq 1 -and $o.result.input -eq '1' -and
                 (@($o.result.argv) -join ' ') -eq $exitxRunText -and
                 (@($o.result.matches) | Where-Object { $_.name -eq 'general_error' }).Count -ge 1

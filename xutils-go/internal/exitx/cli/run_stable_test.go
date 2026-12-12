@@ -142,10 +142,10 @@ func TestBuiltBinaryExactBytes(t *testing.T) {
 		args   []string
 		stdout string
 	}{
-		{"version", []string{"--version"}, "exitx 0.4.2\n"},
+		{"version", []string{"--version"}, "exitx 0.4.3\n"},
 		{"quiet_unknown", []string{"-q", "42"}, "unknown\n"},
-		{"json_unknown", []string{"--json", "42"}, "{\n  \"tool\": \"exitx\",\n  \"version\": \"0.4.2\",\n  \"command\": \"exitx\",\n  \"ok\": true,\n  \"result\": {\n    \"input\": \"42\",\n    \"value\": {\n      \"unsigned\": 42,\n      \"signed\": 42,\n      \"hex\": \"0x2A\"\n    },\n    \"matches\": []\n  },\n  \"error\": null\n}\n"},
-		{"json_min_int32", []string{"--json", "-2147483648"}, "{\n  \"tool\": \"exitx\",\n  \"version\": \"0.4.2\",\n  \"command\": \"exitx\",\n  \"ok\": true,\n  \"result\": {\n    \"input\": \"-2147483648\",\n    \"value\": {\n      \"unsigned\": 2147483648,\n      \"signed\": -2147483648,\n      \"hex\": \"0x80000000\"\n    },\n    \"matches\": []\n  },\n  \"error\": null\n}\n"},
+		{"json_unknown", []string{"--json", "42"}, "{\n  \"tool\": \"exitx\",\n  \"version\": \"0.4.3\",\n  \"command\": \"exitx\",\n  \"ok\": true,\n  \"result\": {\n    \"input\": \"42\",\n    \"value\": {\n      \"unsigned\": 42,\n      \"signed\": 42,\n      \"hex\": \"0x2A\"\n    },\n    \"matches\": []\n  },\n  \"error\": null\n}\n"},
+		{"json_min_int32", []string{"--json", "-2147483648"}, "{\n  \"tool\": \"exitx\",\n  \"version\": \"0.4.3\",\n  \"command\": \"exitx\",\n  \"ok\": true,\n  \"result\": {\n    \"input\": \"-2147483648\",\n    \"value\": {\n      \"unsigned\": 2147483648,\n      \"signed\": -2147483648,\n      \"hex\": \"0x80000000\"\n    },\n    \"matches\": []\n  },\n  \"error\": null\n}\n"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

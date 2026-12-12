@@ -1,5 +1,13 @@
 # emptyx · 定位空文件和空目录
 
+只读查找当前目录树里的零字节文件。结果为空时也能成功退出。
+
+```sh
+emptyx --kind file .
+```
+
+## 筛选指定目录
+
 在 `demo` 下创建空文件 `empty.txt`、空目录 `cache` 和 `build`。
 
 ```sh

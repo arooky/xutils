@@ -7,7 +7,7 @@ import "fmt"
 
 const (
 	ToolName    = "emptyx"
-	Version     = "0.4.4"
+	Version     = "0.4.5"
 	CommandName = "emptyx"
 )
 

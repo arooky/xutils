@@ -1,6 +1,6 @@
 # emptyx — 空文件与空目录检查器
 
-> 状态：v0.4.4 帮助与代表任务示例补丁 · 技术栈：Go · 版本目标：0.4.4
+> 状态：v0.4.5 日常使用补丁 · 技术栈：Go · 版本目标：0.4.5
 
 [日常用法与示例](../user/tools/emptyx.md) · 当前交付版本
 
@@ -13,6 +13,10 @@
 > emptyx 是 Go 项目（`xutils-go/`）的第六个工具，与 waitx / retryx / sizex / portcheck / dnsx 同线。落地路径：`cmd/emptyx` + `internal/emptyx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `emptyx-v*` 已覆盖。
 
 </details>
+
+## v0.4.5 日常使用
+
+根帮助首例为 `emptyx --kind file .`。只读查找当前目录树里的零字节文件。结果为空时也能成功退出。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## v0.4.3 输出失败契约修复
 
@@ -113,7 +117,7 @@ v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3
 | `--exclude <glob>` | 排除匹配 glob 的路径，可重复（§2.2.2） |
 | `-L, --follow` | 跟随目录符号链接与 Windows junction 进入目标（§2.2.3）；缺省不跟随 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `emptyx 0.4.4` |
+| `-V, --version` | 版本，输出 `emptyx 0.4.5` |
 
 **不提供 `--dry-run`**：emptyx 默认不修改系统状态，扫描是只读遍历；`--dry-run` 无意义、不实现。本版也不做 `--remove`，因此没有「先 dry-run 再删」的路径。
 
@@ -234,7 +238,7 @@ v0.4.4 起示例以用户自己的目录 `.` 运行，不再依赖仓库夹具�
 |---|----------|------------------------------|
 | 1 | `emptyx --kind file .` | 人类轨按路径升序输出 `file\tbuild/empty.txt`、`file\tsub/z.txt`、`file\tz.txt`；不含非空文件与非空目录 |
 | 2 | `emptyx --kind dir --exclude build .` | 输出 `dir\tempty`、`dir\tsub/deeper`；`build/` 下空目录与空文件都不出现（排除不进入） |
-| 3 | `emptyx --json --kind file .` | `ok=true`、`version="0.4.4"`，`result.items` 与示例 1 的命中集合一致，`empty_files=3`、`empty_dirs=0` |
+| 3 | `emptyx --json --kind file .` | `ok=true`、`version="0.4.5"`，`result.items` 与示例 1 的命中集合一致，`empty_files=3`、`empty_dirs=0` |
 | 4 | `emptyx --max-depth 0 .` | 只输出深度 0 的 `dir\tempty` 与 `file\tz.txt`；`sub/`、`build/` 内项不出现 |
 | 5 | `emptyx -q --kind dir .` | stdout 每行仅路径：`build/empty-cache`、`empty`、`sub/deeper`；不带 `dir<TAB>` 前缀 |
 
@@ -303,7 +307,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "command": "emptyx",
   "ok": true,
   "result": {
@@ -330,7 +334,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.4",
+  "version": "0.4.5",
   "command": "emptyx",
   "ok": false,
   "result": null,
@@ -465,7 +469,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 | `linux-x64` / `osx-arm64` | `emptyx` |
 
 - 版本 `0.4.4`，独立附注标签 `emptyx-v0.4.4`。不覆盖已有标签。
-- `-V/--version` 输出 `emptyx 0.4.4`。
+- `-V/--version` 输出 `emptyx 0.4.5`。
 - 项目位置：`xutils-go/cmd/emptyx/` + `xutils-go/internal/emptyx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

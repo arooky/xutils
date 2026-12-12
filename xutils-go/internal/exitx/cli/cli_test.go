@@ -39,7 +39,7 @@ func TestHelpAndVersion(t *testing.T) {
 		t.Error("help 应含退出码表")
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "exitx 0.4.2" {
+	if exit != 0 || strings.TrimSpace(out) != "exitx 0.4.3" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -103,7 +103,7 @@ func TestJSONSuccess(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "exitx" || env.Command != "exitx" || env.Version != "0.4.2" {
+	if env.Tool != "exitx" || env.Command != "exitx" || env.Version != "0.4.3" {
 		t.Fatalf("header=%+v", env)
 	}
 	if env.Result.Value.Unsigned != 0xC0000005 {
@@ -264,7 +264,7 @@ func TestLastReadsEnv(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Command != core.CommandLast || env.Version != "0.4.2" || env.Error != nil || env.Result == nil {
+	if !env.OK || env.Command != core.CommandLast || env.Version != "0.4.3" || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
 	if env.Result.Input != "1" || env.Result.Value.Unsigned != 1 {
