@@ -54,7 +54,7 @@ VERSION_UPDATES = {
     "waitx": ("0.10.1", "0.11.0", 1),
     "watchfile": (r"0\.8\.1", r"0\.8\.4", 1),
     "whichx": ("0.7.0", "0.7.3", 1),
-    "logx": ("0.11.3", "0.13.0", 14),
+    "logx": ("0.11.3", "0.14.0", 14),
     "exitx": ("0.4.2", "0.4.3", 5),
 }
 REPORT_SCENARIOS = {
@@ -431,6 +431,16 @@ def verify_structure(original, run):
             $f = $o.result.stats.by_field
             $o.ok -and $o.result.matched -eq 2 -and $f.distinct -eq 1 -and $null -eq $f.top -and
                 $f.groups[0].type -ceq 'missing' -and $null -eq $f.groups[0].value -and $f.groups[0].count -eq 2
+        }
+
+    Invoke-Case -Name 'JSONL 时间桶与桶内排名' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--bucket','5m','--group-by','level','--top','1','--json',(Join-Path $structured 'app.jsonl')) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $t = $o.result.stats.by_time
+            $o.ok -and $t.seconds -eq 300 -and $t.untimed -eq 0 -and @($t.buckets).Count -eq 1 -and
+                $r.StdOut.Contains('"2026-11-20T00:00:00Z"') -and $t.buckets[0].count -eq 1 -and
+                $t.buckets[0].by_field.groups[0].value -ceq 'WARN'
         }
 
     Invoke-Case -Name 'JSONL 分组上限非法' -Exe $Logx -Expect 3 `

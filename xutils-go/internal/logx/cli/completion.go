@@ -51,7 +51,7 @@ _logx() {
     --completion) choices=(bash zsh pwsh) ;;
     --input-format) choices=(text jsonl) ;;
     --level) choices=(trace debug info warn error fatal) ;;
-    --time-field|--message-field|--level-field|--exclude|--since|--until|--contains|--regex|--field|--group-by|--top|--after-context|-A|--before-context|-B|--context|-C|--idle-timeout|--timeout) return 0 ;;
+    --time-field|--message-field|--level-field|--exclude|--since|--until|--contains|--regex|--field|--bucket|--group-by|--top|--after-context|-A|--before-context|-B|--context|-C|--idle-timeout|--timeout) return 0 ;;
     *) [[ "$cur" == -* ]] || return 0; choices=(%s) ;;
   esac
   for candidate in "${choices[@]}"; do
@@ -71,7 +71,7 @@ _logx() {
     --completion) compadd -- bash zsh pwsh ;;
     --input-format) compadd -- text jsonl ;;
     --level) compadd -- trace debug info warn error fatal ;;
-    --time-field|--message-field|--level-field|--exclude|--since|--until|--contains|--regex|--field|--group-by|--top|--after-context|-A|--before-context|-B|--context|-C|--idle-timeout|--timeout) return 0 ;;
+    --time-field|--message-field|--level-field|--exclude|--since|--until|--contains|--regex|--field|--bucket|--group-by|--top|--after-context|-A|--before-context|-B|--context|-C|--idle-timeout|--timeout) return 0 ;;
     *) if [[ "$PREFIX" == -* ]]; then compadd -- %s; else _files; fi ;;
   esac
 }
@@ -89,7 +89,7 @@ Register-ArgumentCompleter -Native -CommandName logx,logx.exe -ScriptBlock {
     '--completion' { $choices = 'bash','zsh','pwsh'; break }
     '--input-format' { $choices = 'text','jsonl'; break }
     '--level' { $choices = 'trace','debug','info','warn','error','fatal'; break }
-    { $_ -cin '--time-field','--message-field','--level-field','--exclude','--since','--until','--contains','--regex','--field','--group-by','--top','--after-context','-A','--before-context','-B','--context','-C','--idle-timeout','--timeout' } { return }
+    { $_ -cin '--time-field','--message-field','--level-field','--exclude','--since','--until','--contains','--regex','--field','--bucket','--group-by','--top','--after-context','-A','--before-context','-B','--context','-C','--idle-timeout','--timeout' } { return }
     default {
       if (!$wordToComplete.StartsWith('-')) { return }
       $choices = '%s'.Split(' ')

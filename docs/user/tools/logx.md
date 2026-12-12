@@ -79,6 +79,38 @@ logx --input-format jsonl --stats --group-by service --top 1 --json api.jsonl
 
 `--top` 接受 1 到 65536。计算排名需要统计所有不同值，超过 65536 组或组值总量超过 4 MiB 时返回 3。可用 `--since` 或 `--field` 缩小范围。单独调小 `--top` 只减少展示组数。
 
+## 每五分钟有多少条日志
+
+准备 UTF-8 文件 `timed.jsonl`。
+
+```jsonl
+{"time":"2026-12-12T09:04:59+08:00","service":"api","msg":"重试"}
+{"time":"2026-12-12T09:05:00+08:00","service":"web","msg":"重试"}
+{"service":"web","msg":"未记录时间"}
+```
+
+```sh
+logx --input-format jsonl --stats --bucket 5m timed.jsonl
+logx --input-format jsonl --stats --bucket 5m --group-by service --top 1 --json timed.jsonl
+```
+
+第一条显示 UTC 时间 01:00 和 01:05 各一次命中，另有一次无时间命中。每个桶包含起点，恰好 09:05 的事件计入新桶。只列非空桶。第二条保留全局第一名 web，每桶另排第一名，分别为 api 和 web。可从 `result.stats.by_time.buckets` 读取，`untimed` 单列无时间命中数。
+
+间隔按 Unix 纪元对齐，接受 1 秒至 24 小时的整秒间隔。最多 65536 个非空桶，桶内合计最多 65536 组及 4 MiB 组值。相同值出现在多个桶时按桶累计。超过限制时返回 3，可增大间隔或缩小范围。
+
+## 从文件时间查到事件时间
+
+[recentx](recentx.md) 筛选文件的时间，logx 筛选文件内每条事件的时间。以 UTC+08:00 的 09:00 至 10:00 为例，两条命令都包含起点并排除 10:00。
+
+```sh
+recentx --since 2026-12-12T09:00:00+08:00 --until 2026-12-12T10:00:00+08:00 .
+logx --input-format jsonl --since 2026-12-12T09:00:00+08:00 --until 2026-12-12T09:59:59.999999999+08:00 timed.jsonl
+```
+
+recentx 的精确上界不含端点，logx 的精确上界含端点。只写日期时，两者都包含截止日全天，recentx 按本地日历，logx 按 UTC。logx 的时间筛选会排除无时间事件。文件修改时间不一定覆盖内部事件的时间，按文件时间预筛可能漏掉目标日志。
+
+扫描目录时名为 `-` 的普通文件仍按文件读取。只有单独传 `-` 才会读取标准输入。Unix 下目录参数中链接后的 `..` 会保留，重新打开输出路径时请保留这些分量。
+
 ## 在当前会话启用补全
 
 确认本机 logx 来源可信后，按所用的 Shell 选择一条。Zsh 需先加载 `compinit`。

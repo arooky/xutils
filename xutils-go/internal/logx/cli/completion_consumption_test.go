@@ -101,6 +101,8 @@ COMP_WORDS=(logx --complet); COMP_CWORD=1; _logx
 [[ "${COMPREPLY[*]}" == --completion ]] || exit 12
 COMP_WORDS=(logx --group-b); COMP_CWORD=1; _logx
 [[ "${COMPREPLY[*]}" == --group-by ]] || exit 17
+COMP_WORDS=(logx --buck); COMP_CWORD=1; _logx
+[[ "${COMPREPLY[*]}" == --bucket ]] || exit 19
 COMP_WORDS=(logx --top); COMP_CWORD=1; _logx
 [[ "${COMPREPLY[*]}" == --top ]] || exit 18
 COMP_WORDS=(logx --completion z); COMP_CWORD=2; _logx
@@ -123,6 +125,7 @@ function Test-Candidate([string]$query,[string]$candidate,[bool]$expected){
 }
 Test-Candidate 'logx --complet' '--completion' $true
 Test-Candidate 'logx --group-b' '--group-by' $true
+Test-Candidate 'logx --buck' '--bucket' $true
 Test-Candidate 'logx --top' '--top' $true
 Test-Candidate 'logx --completion z' 'zsh' $true
 Test-Candidate 'logx --input-format j' 'jsonl' $true

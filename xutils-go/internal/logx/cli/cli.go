@@ -23,28 +23,29 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	Input       core.Input
-	Fields      []string
-	Stats       bool
-	Top         *int
-	JSON        bool
-	Quiet       bool
-	Verbose     int
-	NoColor     bool
-	Help        bool
-	Version     bool
-	Level       string
-	Since       string
-	Until       string
-	Follow      bool
-	IdleTimeout string
-	Timeout     string
-	Exclude     []string
-	Contains    string
-	ContainsSet bool
-	Regex       string
-	RegexSet    bool
-	ContextOps  []core.ContextOp
+	Input         core.Input
+	Fields        []string
+	Stats         bool
+	Top           *int
+	BucketSeconds int64
+	JSON          bool
+	Quiet         bool
+	Verbose       int
+	NoColor       bool
+	Help          bool
+	Version       bool
+	Level         string
+	Since         string
+	Until         string
+	Follow        bool
+	IdleTimeout   string
+	Timeout       string
+	Exclude       []string
+	Contains      string
+	ContainsSet   bool
+	Regex         string
+	RegexSet      bool
+	ContextOps    []core.ContextOp
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -221,6 +222,7 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 		// 统计只关心直接命中，保留参数回显即可，无需缓存前文。
 		scanWindow = core.Context{}
 		stats = core.NewStats(opts.Input.GroupBy, opts.Top)
+		stats.SetBucket(opts.BucketSeconds)
 		emit = stats.Add
 	}
 	out := core.ScanFilesTo(paths, files, stdin, filter, opts.Exclude, scanWindow, opts.Input, emit)
@@ -309,6 +311,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	fs.StringArrayVar(&opts.Fields, "field", nil, "JSONL 顶层字段 KEY=VALUE，可重复，全部满足才命中")
 	fs.BoolVar(&opts.Stats, "stats", false, "只统计直接命中的级别与来源（静态查询）")
+	buckets := fs.StringArray("bucket", nil, "静态统计的时间间隔，1s 到 24h 的整秒值，例如 5m")
 	groups := fs.StringArray("group-by", nil, "JSONL 静态统计按顶层字面键分组")
 	tops := fs.StringArray("top", nil, "仅展示前 N 个字段组，1..65536，默认全部")
 	shell := fs.String("completion", "", "单独输出静态补全脚本（bash、zsh 或 pwsh）")
@@ -353,6 +356,11 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	if opts.Stats && opts.Follow {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--stats 不能与 -f / --follow 同用"}, core.ExitUsage), true
 	}
+	seconds, bucketErr := core.ParseBucket(*buckets, opts.Stats)
+	if bucketErr != nil {
+		return opts, nil, emitFatal(stdout, stderr, opts, bucketErr, core.ExitFor(bucketErr)), true
+	}
+	opts.BucketSeconds = seconds
 	field, top, groupErr := core.ParseGrouping(*groups, *tops, opts.Stats, opts.Input.Format)
 	if groupErr != nil {
 		return opts, nil, emitFatal(stdout, stderr, opts, groupErr, core.ExitFor(groupErr)), true

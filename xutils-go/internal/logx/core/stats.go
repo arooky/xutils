@@ -2,6 +2,7 @@ package core
 
 import (
 	"cmp"
+	"container/heap"
 	"encoding/json"
 	"slices"
 	"strconv"
@@ -17,16 +18,15 @@ type Stats struct {
 	ByLevel  map[string]int `json:"by_level"`
 	BySource map[string]int `json:"by_source"`
 	ByField  *FieldStats    `json:"by_field,omitempty"`
+	ByTime   *TimeStats     `json:"by_time,omitempty"`
 	counts   map[groupKey]int
 	keyBytes int
 }
 
 type FieldStats struct {
-	Field    string  `json:"field"`
-	Top      *int    `json:"top"`
-	Distinct int     `json:"distinct"`
-	Omitted  int     `json:"omitted"`
-	Groups   []Group `json:"groups"`
+	Field string `json:"field"`
+	Top   *int   `json:"top"`
+	GroupRanking
 }
 
 type Group struct {
@@ -112,52 +112,99 @@ func (s *Stats) Add(ev Event) *Error {
 		}
 		s.counts[key]++
 	}
+	if s.ByTime != nil {
+		if err := s.ByTime.add(ev, s.ByField != nil); err != nil {
+			return err
+		}
+	}
 	s.ByLevel[ev.Level]++
 	s.BySource[ev.Path]++
 	return nil
 }
 
-// Finish 在所有输入验证通过后确定排名，并统计未展示的命中数。
-func (s *Stats) Finish() {
-	f := s.ByField
-	if f == nil {
-		return
+// GroupRanking 是全局和单桶共用的精确排名。
+type GroupRanking struct {
+	Distinct int     `json:"distinct"`
+	Omitted  int     `json:"omitted"`
+	Groups   []Group `json:"groups"`
+}
+
+type rankedGroup struct {
+	groupKey
+	count int
+}
+
+func compareGroups(a, b rankedGroup) int {
+	if order := cmp.Compare(b.count, a.count); order != 0 {
+		return order
 	}
-	f.Distinct = len(s.counts)
-	type entry struct {
-		groupKey
-		count int
+	if order := cmp.Compare(a.kind, b.kind); order != 0 {
+		return order
 	}
-	keys := make([]entry, 0, len(s.counts))
-	for key, n := range s.counts {
-		keys = append(keys, entry{key, n})
+	return cmp.Compare(a.value, b.value)
+}
+
+// 限额较小时堆顶保留最差候选，全部扫描后只需排序入选的组。
+type groupHeap []rankedGroup
+
+func (h groupHeap) Len() int           { return len(h) }
+func (h groupHeap) Less(i, j int) bool { return compareGroups(h[i], h[j]) > 0 }
+func (h groupHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *groupHeap) Push(v any)        { *h = append(*h, v.(rankedGroup)) }
+func (h *groupHeap) Pop() any {
+	i := len(*h) - 1
+	v := (*h)[i]
+	(*h)[i] = rankedGroup{}
+	*h = (*h)[:i]
+	return v
+}
+
+func rankGroups(counts map[groupKey]int, top *int) GroupRanking {
+	limit := len(counts)
+	if top != nil {
+		limit = min(*top, limit)
 	}
-	s.counts = nil
-	slices.SortFunc(keys, func(a, b entry) int {
-		if order := cmp.Compare(b.count, a.count); order != 0 {
-			return order
+	capacity := len(counts)
+	if limit*4 < len(counts) {
+		capacity = limit
+	}
+	keys := make(groupHeap, 0, capacity)
+	omitted := 0
+	for key, n := range counts {
+		omitted += n
+		row := rankedGroup{key, n}
+		if len(keys) < capacity {
+			keys = append(keys, row)
+			if len(keys) == capacity && capacity < len(counts) {
+				heap.Init(&keys)
+			}
+		} else if compareGroups(row, keys[0]) < 0 {
+			keys[0] = row
+			heap.Fix(&keys, 0)
 		}
-		if order := cmp.Compare(a.kind, b.kind); order != 0 {
-			return order
-		}
-		return cmp.Compare(a.value, b.value)
-	})
-	limit := len(keys)
-	if f.Top != nil {
-		limit = min(limit, *f.Top)
 	}
-	f.Groups = make([]Group, 0, limit)
-	for i, key := range keys {
-		n := key.count
-		if i >= limit {
-			f.Omitted += n
-			continue
-		}
-		row := Group{Type: key.kind, Count: n}
+	slices.SortFunc(keys, compareGroups)
+	groups := make([]Group, limit)
+	for i, key := range keys[:limit] {
+		row := Group{Type: key.kind, Count: key.count}
 		switch key.kind {
 		case "string", "number", "boolean":
-			row.Value = &key.value
+			value := key.value
+			row.Value = &value
 		}
-		f.Groups = append(f.Groups, row)
+		omitted -= key.count
+		groups[i] = row
+	}
+	return GroupRanking{Distinct: len(counts), Omitted: omitted, Groups: groups}
+}
+
+// Finish 在所有输入验证通过后确定全局及桶内排名。
+func (s *Stats) Finish() {
+	if f := s.ByField; f != nil {
+		f.GroupRanking = rankGroups(s.counts, f.Top)
+		s.counts = nil
+	}
+	if s.ByTime != nil {
+		s.ByTime.finish(s.ByField)
 	}
 }

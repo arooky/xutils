@@ -50,6 +50,7 @@ def receive(marker):
 try:
     receive(b"READY> ")
     for query, expected in [
+        ("logx --buck", "logx --bucket"),
         ("logx --group-b", "logx --group-by"),
         ("logx --top", "logx --top"),
         ("logx --complet", "logx --completion"),

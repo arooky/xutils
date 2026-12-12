@@ -62,7 +62,7 @@ func walkDir(root, dir string, exclude []string, files *[]string) *Error {
 		return entries[i].Name() < entries[j].Name()
 	})
 	for _, e := range entries {
-		child := filepath.Join(dir, e.Name())
+		child := childPath(dir, e.Name())
 		info, err := os.Lstat(child)
 		if err != nil {
 			return classifyStat(child, err)
@@ -86,19 +86,20 @@ func walkDir(root, dir string, exclude []string, files *[]string) *Error {
 			continue
 		}
 		if info.Mode().IsRegular() {
-			*files = append(*files, displayPath(root, child))
+			// 只有位置参数中的单独 "-" 代表 stdin。
+			if child == "-" {
+				child = "." + string(filepath.Separator) + "-"
+			}
+			*files = append(*files, child)
 		}
 	}
 	return nil
 }
 
-func displayPath(root, path string) string {
-	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == "." {
-		return path
+// Unix 逐段解析链接后的 ..，不能在打开子项前用 Join 折叠。
+func childPath(dir, name string) string {
+	if filepath.Separator == '/' && (strings.Contains(dir, "/../") || strings.HasSuffix(dir, "/..")) {
+		return strings.TrimSuffix(dir, "/") + "/" + name
 	}
-	if strings.HasPrefix(rel, "..") {
-		return path
-	}
-	return filepath.Join(root, rel)
+	return filepath.Join(dir, name)
 }
