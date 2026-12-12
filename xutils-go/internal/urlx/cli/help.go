@@ -20,13 +20,14 @@ parse 单独一个 "-" 从 stdin 逐行读 URL。parse 入口可重复 --set 覆
   urlx decode <s>
   urlx join <base> <ref>
   urlx set <url> <key>=<value>...
+  urlx --completion bash|zsh|pwsh
 
 `
 
 const helpExamples = `示例：
   # JSON 机器轨
   urlx --json "https://example.com/search?q=xutils"
-  #   {"tool":"urlx","version":"0.9.5","command":"urlx","ok":true,...}
+  #   {"tool":"urlx","version":"0.10.0","command":"urlx","ok":true,...}
 
   # 百分号编码（空格 → %20）
   urlx encode "中文 文件.txt"
@@ -64,10 +65,13 @@ const helpExamples = `示例：
   urlx "https://example.com/search?q=old" --set q=xutils
   #   https://example.com/search?q=xutils                            退出码 0
 
+  # 只打印 Bash 补全脚本，不修改配置
+  urlx --completion bash
+
 退出码：
-  0 成功分解、编解码、join 或 set
-  1 读 stdin 失败
-  2 用法错误（未知 flag、缺参数、多余参数、- 与位置参数混用、动词混用 --set）
+  0 成功分解、编解码、join、set 或生成补全脚本
+  1 读 stdin 或写出失败
+  2 用法错误（补全类型无效或混用、未知 flag、缺参数、多余参数、- 与位置参数混用、动词混用 --set）
   3 输入无效（空字面量、含未编码空白、无法解析、非法百分号、或非法 IDNA）
 
 `

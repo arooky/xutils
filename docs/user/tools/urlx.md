@@ -24,6 +24,31 @@ urlx --json 'https://example.org/a%20b?q=1'
 
 用机器输出核对路径与查询数据的边界。
 
+## 在当前 Shell 中启用补全
+
+先确认使用的是可信的本地 `urlx`。用 `urlx --completion bash`、`urlx --completion zsh` 或 `urlx --completion pwsh` 查看相应脚本。生成脚本时单独使用该选项。以下命令只在当前会话加载补全。
+
+Bash
+
+```bash
+source <(urlx --completion bash)
+```
+
+Zsh 如果还未加载补全系统，先运行 `autoload -Uz compinit && compinit`。
+
+```zsh
+source <(urlx --completion zsh)
+```
+
+PowerShell
+
+```powershell
+$script = urlx --completion pwsh
+if ($LASTEXITCODE -eq 0) { . ([scriptblock]::Create($script -join "`n")) }
+```
+
+输入 `urlx jo` 后按 Tab 补成 `join`。输入 `urlx join --norm` 后按 Tab 补成 `--normalize`。脚本不会拿 URL 或查询参数当候选。Shell 本身仍可能保存输入历史。
+
 ## 使用提示
 
 URL 可能包含访问令牌。排错时用无敏感信息的示例，不要分享带真实凭据的链接。

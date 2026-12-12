@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName      = "urlx"
-	Version       = "0.9.5"
+	Version       = "0.10.0"
 	CommandName   = "urlx"
 	CommandEncode = "encode"
 	CommandDecode = "decode"

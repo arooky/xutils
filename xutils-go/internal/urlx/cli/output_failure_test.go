@@ -29,7 +29,7 @@ func (w *outputFailureWriter) Write(p []byte) (int, error) {
 
 func TestOutputFailure(t *testing.T) {
 
-	for _, args := range append([][]string{{"--help"}, {"--version"}}, [][]string{{"https://example.com/"}, {"-q", "https://example.com/"}, {"--json", "https://example.com/"}, {"encode", "a b"}, {"decode", "a%20b"}, {"join", "https://example.com/a/", "b"}, {"set", "https://example.com/", "a=1"}, {"-"}, {"--json", "-"}, {"-", "--set", "a=1"}, {"--json", "-", "--set", "a=1"}}...) {
+	for _, args := range append([][]string{{"--help"}, {"--version"}, {"--completion", "bash"}}, [][]string{{"https://example.com/"}, {"-q", "https://example.com/"}, {"--json", "https://example.com/"}, {"encode", "a b"}, {"decode", "a%20b"}, {"join", "https://example.com/a/", "b"}, {"set", "https://example.com/", "a=1"}, {"-"}, {"--json", "-"}, {"-", "--set", "a=1"}, {"--json", "-", "--set", "a=1"}}...) {
 		for _, mode := range []string{"立即失败", "部分失败", "短写无错误"} {
 			t.Run(strings.Join(args, " ")+"/"+mode, func(t *testing.T) {
 				w := &outputFailureWriter{partial: mode == "部分失败", short: mode == "短写无错误"}

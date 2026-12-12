@@ -319,9 +319,15 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 
+	var shell string
+	fs.StringVar(&shell, "completion", "", "单独输出补全脚本，可选 bash、zsh 或 pwsh")
 	fs.Usage = func() {}
 
-	if err := fs.Parse(args); err != nil {
+	err := fs.Parse(args)
+	if fs.Changed("completion") || (err != nil && completionRequested(args)) {
+		return opts, nil, writeCompletion(args, shell, stdout, stderr), true
+	}
+	if err != nil {
 		if errors.Is(err, pflag.ErrHelp) {
 			printHelp(stdout, fs)
 			return opts, nil, core.ExitOK, true

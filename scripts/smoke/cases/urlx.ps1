@@ -8,12 +8,25 @@ if ($needUrlx) {
     Invoke-Case -Name '--version 输出' -Exe $Urlx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.9.5' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'urlx 0.10.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Urlx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'urlx "https://user@example.com:8443/api\?a=1#result"' -and $r.StdOut -match 'urlx --json "https://example.com/search\?q=xutils"' -and $r.StdOut -match 'urlx encode "中文 文件.txt"' -and $r.StdOut -match 'urlx join "https://example.com/api/" "../users"' -and $r.StdOut -match 'urlx set "https://example.com/search\?q=old" "q=xutils"' -and $r.StdOut -match 'urlx --json "https://例子.com/"' -and $r.StdOut -match 'urlx --normalize -q "https://example.com:443/a"' -and $r.StdOut -match 'urlx "https://xn--fsqu00a.com/"' -and $r.StdOut -match '\| urlx -' -and $r.StdOut -match '\| urlx --json -' -and $r.StdOut -match 'urlx "https://example.com/search\?q=old" --set q=xutils' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'urlx "https://user@example.com:8443/api\?a=1#result"' -and $r.StdOut -match 'urlx --json "https://example.com/search\?q=xutils"' -and $r.StdOut -match 'urlx encode "中文 文件.txt"' -and $r.StdOut -match 'urlx join "https://example.com/api/" "../users"' -and $r.StdOut -match 'urlx set "https://example.com/search\?q=old" "q=xutils"' -and $r.StdOut -match 'urlx --json "https://例子.com/"' -and $r.StdOut -match 'urlx --normalize -q "https://example.com:443/a"' -and $r.StdOut -match 'urlx "https://xn--fsqu00a.com/"' -and $r.StdOut -match '\| urlx -' -and $r.StdOut -match '\| urlx --json -' -and $r.StdOut -match 'urlx "https://example.com/search\?q=old" --set q=xutils' -and $r.StdOut.Contains('urlx --completion bash') }
+
+    Invoke-Case -Name '--completion bash 仅输出静态脚本' -Exe $Urlx -Expect 0 `
+        -CliArgs @('--completion', 'bash') -UseArgumentList `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r)
+            $r.StdErr.Length -eq 0 -and $r.StdOut.StartsWith('# urlx Bash') -and
+                $r.StdOut.EndsWith("complete -F _urlx urlx`n", [StringComparison]::Ordinal)
+        }
+
+    Invoke-Case -Name '--completion 禁止混用且不回显参数' -Exe $Urlx -Expect 2 `
+        -CliArgs @('--completion', 'pwsh', 'https://u:SYNTHETIC@example.invalid/') `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--completion' -and $r.StdErr -notmatch 'SYNTHETIC' }
 
     Invoke-Case -Name '分解 HTTPS 分量' -Exe $Urlx -Expect 0 `
         -CliArgs @('https://user@example.com:8443/api?a=1#result') `
@@ -26,7 +39,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.9.5' -and $null -eq $o.error -and
+                $o.version -eq '0.10.0' -and $null -eq $o.error -and
                 $o.result.host -eq 'example.com' -and $o.result.path -eq '/search' -and
                 $o.result.host_unicode -eq 'example.com'
         }
@@ -42,7 +55,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'decode' -and
-                $o.version -eq '0.9.5' -and $null -eq $o.error -and
+                $o.version -eq '0.10.0' -and $null -eq $o.error -and
                 $o.result.output -eq '中文'
         }
 
@@ -67,7 +80,7 @@ if ($needUrlx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'urlx' -and $o.command -eq 'urlx' -and
-                $o.version -eq '0.9.5' -and $null -eq $o.error -and
+                $o.version -eq '0.10.0' -and $null -eq $o.error -and
                 $o.result.host -eq 'xn--fsqu00a.com' -and
                 $o.result.host_unicode -eq '例子.com' -and
                 $o.result.normalized -eq 'https://xn--fsqu00a.com/'

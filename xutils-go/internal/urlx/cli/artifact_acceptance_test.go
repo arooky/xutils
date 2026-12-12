@@ -142,13 +142,13 @@ func TestArtifactAcceptance(t *testing.T) {
 			t.Fatal(s, e)
 		}
 		s, _ = run(t, []string{"--help"}, nil, 0)
-		for _, v := range []string{"示例", "用法", "退出码", "--set", "--normalize"} {
+		for _, v := range []string{"示例", "用法", "退出码", "--set", "--normalize", "urlx --completion bash\n"} {
 			if !strings.Contains(s, v) {
 				t.Fatal(v)
 			}
 		}
 	})
-	// 十一条帮助例的真实参数与载荷；Windows用Reader等价提供printf的同一字节流。
+	// 十二条帮助例的真实参数与载荷；Windows用Reader等价提供printf的同一字节流。
 	examples := []struct {
 		args              []string
 		in, want, command string
@@ -164,6 +164,7 @@ func TestArtifactAcceptance(t *testing.T) {
 		{[]string{"-"}, "https://example.com/\nhttps://example.org/\n", "host: example.org", ""},
 		{[]string{"--json", "-"}, "https://example.com/\nhttps://example.org/\n", "", "JSONL"},
 		{[]string{"https://example.com/search?q=old", "--set", "q=xutils"}, "", "https://example.com/search?q=xutils\n", ""},
+		{[]string{"--completion", "bash"}, "", "complete -F _urlx urlx\n", ""},
 	}
 	for i, ex := range examples {
 		t.Run(fmt.Sprintf("帮助例%02d", i+1), func(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"github.com/xutils/xutils-go/internal/urlx/output"
 )
 
-// TestExampleContract 覆盖 --help 十一条示例（设计文档 §2.7 / conventions §6）。
+// TestExampleContract 覆盖 --help 的十一条业务示例，补全由 TestCompletionCLI 覆盖（设计文档 §2.7 / conventions §6）。
 func TestExampleContract(t *testing.T) {
 	t.Run("example1_https_components", func(t *testing.T) {
 		out, errb, exit := runCLI("https://user@example.com:8443/api?a=1#result")
@@ -40,7 +40,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.9.5" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.10.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -100,7 +100,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.9.5" || !env.OK {
+		if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.10.0" || !env.OK {
 			t.Errorf("envelope 头部：%+v", env)
 		}
 		r := parseResult(t, env)
@@ -165,7 +165,7 @@ func TestExampleContract(t *testing.T) {
 			t.Fatalf("应两行 envelope，得到 %d：%s", len(envs), out)
 		}
 		for i, env := range envs {
-			if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.9.5" || !env.OK {
+			if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.10.0" || !env.OK {
 				t.Errorf("envelope[%d] 头部：%+v", i, env)
 			}
 			if env.Error != nil || env.Result == nil {

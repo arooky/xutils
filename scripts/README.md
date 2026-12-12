@@ -133,6 +133,7 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/daily-help.py` | 日常体验验收 | 指定可信程序目录、首例清单、新输出文件 | 分别运行两种根帮助与非法选项，核对中文、标准流和示例位置，估算 60、80、120 列下的折行。不会执行帮助中的命令 |
 | `tests/daily-help.json` | 人工核对的三十条根帮助首例 | 作为 daily-help.py 的 --plan 输入 | 只匹配帮助原文，示例的效果另由各产品的真实测试验证 |
 | `tests/daily-help.Tests.py` | 检查器对照 | Python 标准库 unittest | 核对准备步骤、标题、路径、管道、退出码及格式的正负样例 |
+| `tests/urlx-completion.py` | 专项验收 | Urlx 补全消费测试调用 | Linux、Zsh 和 PTY，加载脚本并实际按 Tab |
 | `tests/dotnet-terminal-contract.py` | 专项验收 | f03-final-console.py调用；标准流批次给出人工入口 | Windows/Python/私有控制台/指定只读工具；--diagnose不等于验收通过 |
 | `tests/driftx-completion.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Linux/Python/PTY/Zsh；真实Tab，不执行待补全命令 |
 | `tests/encx-acceptance.py` | 专项验收 | encx设计给出--repo/--exe/--logs命令；调用encx-completion.ps1 | Python/指定实物；自建文件/进程/双流；Linux可传故障注入库 |

@@ -50,7 +50,7 @@ VERSION_UPDATES = {
     "runx": ("0.7.1", "0.7.5", 8),
     "sizex": ("0.8.1", "0.9.0", 3),
     "timex": ("0.6.0", "0.6.2", 2),
-    "urlx": ("0.9.3", "0.9.5", 4),
+    "urlx": ("0.9.3", "0.10.0", 4),
     "waitx": ("0.10.1", "0.10.3", 1),
     "watchfile": (r"0\.8\.1", r"0\.8\.4", 1),
     "whichx": ("0.7.0", "0.7.3", 1),
@@ -164,6 +164,28 @@ def verify_structure(original, run):
             first_example = "hashx samples/fixtures/tree/src/main.cpp"
             assert expected_chunk.count(first_example) == 1
             expected_chunk = expected_chunk.replace(first_example, r"hashx before\.txt")
+        if name == "urlx":
+            # 独立生成脚本并拒绝与 URL 混用，保留原有业务用例逐字检查。
+            example = "--set q=xutils' }"
+            anchor = "\n    Invoke-Case -Name '分解 HTTPS 分量'"
+            assert expected_chunk.count(example) == expected_chunk.count(anchor) == 1
+            expected_chunk = expected_chunk.replace(
+                example, "--set q=xutils' -and $r.StdOut.Contains('urlx --completion bash') }")
+            extra = r"""
+    Invoke-Case -Name '--completion bash 仅输出静态脚本' -Exe $Urlx -Expect 0 `
+        -CliArgs @('--completion', 'bash') -UseArgumentList `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r)
+            $r.StdErr.Length -eq 0 -and $r.StdOut.StartsWith('# urlx Bash') -and
+                $r.StdOut.EndsWith("complete -F _urlx urlx`n", [StringComparison]::Ordinal)
+        }
+
+    Invoke-Case -Name '--completion 禁止混用且不回显参数' -Exe $Urlx -Expect 2 `
+        -CliArgs @('--completion', 'pwsh', 'https://u:SYNTHETIC@example.invalid/') `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--completion' -and $r.StdErr -notmatch 'SYNTHETIC' }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "encx":
             # 版本和 man 同时使用正则，另三处 JSON 字符串在上表中精确校验。
             assert expected_chunk.count(r"0\.12\.0") == 2
