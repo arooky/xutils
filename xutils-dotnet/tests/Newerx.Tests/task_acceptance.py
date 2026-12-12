@@ -59,6 +59,8 @@ for label,args in [('补全例',['--completion','bash']),('手册例',['--man'])
 for args,code in [(['source.txt','build.txt'],0),(['--tolerance','1s','source.txt','build.txt'],0)]:run('手册示例-'+repr(args),args,code)
 for name in ['src','build']:(root/name).mkdir();stamp(root/name,old)
 run('手册递归示例',['--recursive','src','build'],1)
+run('帮助文件JSON示例',['--json','source.txt','build.txt'],0,lambda o,e:json.loads(o)['result']['newer']=='first' and not e)
+run('帮助目录示例',['src','build'],1,lambda o,e:'equal' in o and not e)
 run('手册JSON示例',['--json','src','build'],1)
 run('帮助语言',['-h'],0,lambda o,e:'比较两个路径' in o and '查看版本' in o and 'envelope' not in o and '退出码:' not in o and not e)
 # stdout管道和二进制重定向文件逐字比较，路径含非BMP，不能用屏幕API替代。

@@ -18,6 +18,8 @@ newerx --json output.txt input.txt
 
 ## 使用提示
 
+将 source.txt 和 build.txt 换成自己的源文件和构建结果。即使内容相同，修改时间也可能不同。
+
 复制时保留的时间戳可能掩盖内容变化。需要比较内容时请使用 [diffline](diffline.md) 或 [hashx](hashx.md)。
 
 [完整参数、结果与退出码](../../tools/newerx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

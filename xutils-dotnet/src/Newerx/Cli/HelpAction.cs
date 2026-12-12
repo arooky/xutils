@@ -22,6 +22,8 @@ internal sealed class NewerxHelpAction(System.CommandLine.RootCommand root) : Sy
  {
   Console.WriteLine(root.Description);Console.WriteLine("\n用法:");
   Console.WriteLine("  newerx [options] <first> <second>\n  newerx --completion <bash|zsh|pwsh>\n  newerx --man");
+  Console.WriteLine("\n"+HelpText.Examples);
+  Console.WriteLine("\n"+HelpText.Extra);
   Console.WriteLine("\n选项:");
   var rows=root.Options.Where(option=>!option.Hidden).Select(option=>
   {
@@ -31,6 +33,6 @@ internal sealed class NewerxHelpAction(System.CommandLine.RootCommand root) : Sy
   }).ToArray();
   int width=rows.Max(row=>row.Label.Length);
   foreach(var row in rows)Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
-  Console.WriteLine("\n"+HelpText.Extra);return ExitCodes.Ok;
+  return ExitCodes.Ok;
  }
 }

@@ -30,7 +30,7 @@ public partial class CliTests
         CliResult json = RunInCwd(tmp.Root, "--json", "--recursive", left, right);
         Assert.Equal(human.Exit, json.Exit);
         JsonElement result = Envelope(json.StdOut).GetProperty("result");
-        Assert.Equal("0.5.1", Envelope(json.StdOut).GetProperty("version").GetString());
+        Assert.Equal("0.5.2", Envelope(json.StdOut).GetProperty("version").GetString());
         string? firstEvidence = result.GetProperty("first_evidence_path").GetString();
         string? secondEvidence = result.GetProperty("second_evidence_path").GetString();
         Assert.True(Path.IsPathRooted(firstEvidence));
@@ -68,7 +68,7 @@ public partial class CliTests
         CliResult json = Run("--json", "--recursive", left, right);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.2", env.GetProperty("version").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         JsonElement result = env.GetProperty("result");
         Assert.Equal("first", result.GetProperty("newer").GetString());

@@ -14,11 +14,14 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：newerx [options] &lt;first&gt; &lt;second&gt;）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
-          newerx samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-          newerx --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
-          newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-          newerx samples/fixtures/tree/src samples/fixtures/tree/docs
-          newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
+          用自己的源文件和构建结果替换下列文件。第一个更新时返回 0，否则返回 1。
+          newerx source.txt build.txt
+          newerx --json source.txt build.txt
+          newerx --tolerance 1s source.txt build.txt
+          目录示例需要 src 和 build。加 --recursive 才会检查子项。
+          newerx src build
+          newerx --recursive src build
+          下列重定向会创建或覆盖文件。
           newerx --completion bash > newerx-completion.bash
           newerx --man > newerx.1
         """;

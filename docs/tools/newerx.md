@@ -1,8 +1,12 @@
 # newerx — 比较两个路径谁更新
 
-> 版本：v0.5.1 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.5.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
 
 [日常用法与示例](../user/tools/newerx.md) · 当前交付版本
+
+## v0.5.2 日常帮助
+
+用本地源文件和构建结果演示时间比较，移除帮助对仓库样本的依赖。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
 
 ## 本版任务与边界
 
@@ -165,11 +169,11 @@ v0.4 兼容：不传 `--recursive` 时，比较规则、人类轨字段、`-q` �
 必须恰好两个路径参数。比较的是 **UTC 最后写入时间**，不是内容、不是 atime/ctime。缺省时目录只读该目录节点自身的 mtime，不递归子项、不取子树最新。允许文件 vs 文件、目录 vs 目录、文件 vs 目录。`--recursive` 的额外约束见 §2.1.2。
 
 ```bash
-newerx samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-newerx --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
-newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-newerx samples/fixtures/tree/src samples/fixtures/tree/docs
-newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
+newerx source.txt build.txt
+newerx --json source.txt build.txt
+newerx --tolerance 1s source.txt build.txt
+newerx src build
+newerx --recursive src build
 ```
 
 输入来源：
@@ -315,7 +319,7 @@ newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -334,7 +338,7 @@ newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -356,7 +360,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "command": "newerx",
   "ok": false,
   "result": {
@@ -378,7 +382,7 @@ mtime 相同或落入容差（`ok=false`；`error.code="equal"`；退出码仍�
 ```json
 {
   "tool": "newerx",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "command": "newerx",
   "ok": true,
   "result": {
@@ -478,7 +482,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `newerx.exe` |
 | `linux-x64` / `osx-arm64` | `newerx` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.1`。不覆盖 `newerx-v0.3.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.5.2`。不覆盖 `newerx-v0.3.1`。
 
 ## 9. 实现与测试要点
 

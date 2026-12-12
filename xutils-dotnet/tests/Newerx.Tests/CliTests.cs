@@ -176,21 +176,25 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("newerx 0.5.1\n", r.StdOut);
+        Assert.Equal("newerx 0.5.2\n", r.StdOut);
     }
 
     [Theory]
-    [InlineData("newerx samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
-    [InlineData("newerx --json samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md")]
-    [InlineData("newerx --tolerance 1s samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp")]
-    [InlineData("newerx samples/fixtures/tree/src samples/fixtures/tree/docs")]
-    [InlineData("newerx --recursive samples/fixtures/tree/src samples/fixtures/tree/docs")]
+    [InlineData("newerx source.txt build.txt")]
+    [InlineData("newerx --json source.txt build.txt")]
+    [InlineData("newerx --tolerance 1s source.txt build.txt")]
+    [InlineData("newerx src build")]
+    [InlineData("newerx --recursive src build")]
     public void Help_ContainsExamples(string expectedExample)
     {
         CliResult r = Run("--help");
         Assert.Equal(ExitCodes.Ok, r.Exit);
         Assert.Contains("newerx", r.StdOut);
         Assert.Contains("示例:", r.StdOut);
+        string[] firstLines = r.StdOut.Split('\n').Take(15).Select(line => line.Trim()).ToArray();
+        Assert.Contains("示例:", firstLines);
+        Assert.Contains("newerx source.txt build.txt", firstLines);
+        Assert.DoesNotContain("samples/fixtures", r.StdOut);
         Assert.Contains(expectedExample, r.StdOut);
     }
 
@@ -231,7 +235,7 @@ public partial class CliTests
         Assert.True(r.Exit is ExitCodes.Ok or ExitCodes.ResultNo);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("newerx", env.GetProperty("tool").GetString());
-        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.2", env.GetProperty("version").GetString());
         Assert.Equal("newerx", env.GetProperty("command").GetString());
         JsonElement result = env.GetProperty("result");
         string? newer = result.GetProperty("newer").GetString();
@@ -526,7 +530,7 @@ public partial class CliTests
         Assert.False(env.GetProperty("ok").GetBoolean());
         Assert.Equal("equal", env.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal("equal", env.GetProperty("result").GetProperty("newer").GetString());
-        Assert.Equal("0.5.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.5.2", env.GetProperty("version").GetString());
     }
 
     [Fact]
