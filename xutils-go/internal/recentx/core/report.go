@@ -10,7 +10,7 @@ import (
 
 const (
 	ToolName    = "recentx"
-	Version     = "0.5.3"
+	Version     = "0.6.0"
 	CommandName = "recentx"
 	MaxTop      = 10000
 	TimeMtime   = "mtime"

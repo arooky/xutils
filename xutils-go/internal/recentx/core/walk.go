@@ -43,8 +43,12 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 	}
 	report := NewReport(req.Root, req.Within, req.Top, req.MaxDepth, req.Exclude)
 	report.TimeField = req.TimeField
-	var collected []FileEntry
-	if err := walkRoot(ctx, req, report, &collected); err != nil {
+	top := 0
+	if req.Top != nil {
+		top = *req.Top
+	}
+	rank := newRecentRank(now, req.WithinDur, top, req.TimeField)
+	if err := walkRoot(ctx, req, report, rank); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return interruptOutcome()
 		}
@@ -52,11 +56,7 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 		return topLevelStatError(req.Root, err)
 	}
 
-	top := 0
-	if req.Top != nil {
-		top = *req.Top
-	}
-	selected := SelectRecent(collected, now, req.WithinDur, top, req.TimeField)
+	selected := rank.finish()
 	applyStamps(selected, req.TimeField)
 	report.Files = selected
 	report.Count = len(selected)
@@ -111,7 +111,7 @@ func topLevelStatError(root string, err error) Outcome {
 	}
 }
 
-func walkRoot(ctx context.Context, req ScanRequest, report *RecentReport, collected *[]FileEntry) error {
+func walkRoot(ctx context.Context, req ScanRequest, report *RecentReport, rank *recentRank) error {
 	root := req.Root
 	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
@@ -178,7 +178,7 @@ func walkRoot(ctx context.Context, req ScanRequest, report *RecentReport, collec
 			}
 			report.VisitedFiles++
 			mt, at, ct := fileTimes(info)
-			*collected = append(*collected, FileEntry{
+			rank.add(FileEntry{
 				Path:  display,
 				Mtime: mt,
 				Atime: at,

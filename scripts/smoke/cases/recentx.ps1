@@ -8,12 +8,12 @@ if ($needRecentx) {
     Invoke-Case -Name '--version 输出' -Exe $Recentx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.5.3' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.6.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Recentx -Expect 0 `
         -CliArgs @('--help') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' -and $r.StdOut -match 'recentx --max-depth 1 samples/fixtures/tree' -and $r.StdOut -match 'recentx --exclude build samples/fixtures/tree' -and $r.StdOut -match 'recentx --group samples/fixtures/tree' -and $r.StdOut -match 'recentx --time atime samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by extension samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by directory samples/fixtures/tree' }
+        -Validate { param($r) $r.StdOut -match '示例' -and $r.StdOut -match 'recentx samples/fixtures/tree' -and $r.StdOut -match 'recentx --json --top 3 samples/fixtures/tree' -and $r.StdOut -match 'recentx --max-depth 1 samples/fixtures/tree' -and $r.StdOut -match 'recentx --exclude build samples/fixtures/tree' -and $r.StdOut -match 'recentx --group samples/fixtures/tree' -and $r.StdOut -match 'recentx --time atime samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by extension samples/fixtures/tree' -and $r.StdOut -match 'recentx --group-by directory samples/fixtures/tree' -and $r.StdOut.Contains('recentx --zero --top 3 samples/fixtures/tree') }
 
     Invoke-Case -Name 'tree 夹具列出文件' -Exe $Recentx -Expect 0 `
         -CliArgs @($Tree) `
@@ -26,12 +26,27 @@ if ($needRecentx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'recentx' -and $o.command -eq 'recentx' -and
-                $o.version -eq '0.5.3' -and $null -eq $o.error -and
-                $o.result.top -eq 3 -and @($o.result.files).Count -le 3 -and
+                $o.version -eq '0.6.0' -and $null -eq $o.error -and
+                $o.result.top -eq 3 -and @($o.result.files).Count -eq 3 -and
                 $o.result.count -eq @($o.result.files).Count -and
                 $o.result.group -eq $false -and $null -eq $o.result.groups -and
                 $o.result.time_field -eq 'mtime'
         }
+
+    Invoke-Case -Name '--zero 保留前三项完整路径及末尾 NUL' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--zero', '--top', '3', $Tree) -UseArgumentList `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $json = & $Recentx --json --top 3 $Tree | ConvertFrom-Json
+            $paths = @($json.result.files.path)
+            $LASTEXITCODE -eq 0 -and $json.ok -and $paths.Count -eq 3 -and
+                $r.StdErr -ceq '' -and $r.StdOut.Equals(($paths -join "`0") + "`0", [StringComparison]::Ordinal)
+        }
+
+    Invoke-Case -Name '-0 与分组冲突退出 2' -Exe $Recentx -Expect 2 `
+        -CliArgs @('-0', '--group', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--zero' }
 
     Invoke-Case -Name '--max-depth 1 不含深层文件' -Exe $Recentx -Expect 0 `
         -CliArgs @('--max-depth', '1', $Tree) `

@@ -4,12 +4,7 @@ import "sort"
 
 func sortEntries(files []FileEntry, field string) {
 	sort.SliceStable(files, func(i, j int) bool {
-		ti := files[i].TimeOf(field)
-		tj := files[j].TimeOf(field)
-		if !ti.Equal(tj) {
-			return ti.After(tj)
-		}
-		return files[i].Path < files[j].Path
+		return ranksBefore(files[i], files[j], field)
 	})
 }
 

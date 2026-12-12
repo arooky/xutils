@@ -22,6 +22,7 @@ import (
 // Options 是解析后的 CLI 选项。
 type Options struct {
 	JSON        bool
+	Zero        bool
 	Quiet       bool
 	Verbose     int
 	NoColor     bool
@@ -73,6 +74,13 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, scan func(co
 	opts, rest, code, handled := parse(args, stdout, stderr)
 	if handled {
 		return code
+	}
+
+	if opts.Zero && (opts.JSON || opts.Group || opts.HasGroupBy) {
+		return emitFatal(stdout, stderr, opts, &core.Error{
+			Code:    core.CodeUsageError,
+			Message: "--zero 不能与 --json、--group 或 --group-by 同用",
+		}, core.ExitUsage)
 	}
 
 	if len(rest) > 1 {
@@ -201,6 +209,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SortFlags = false
 
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
+	fs.BoolVarP(&opts.Zero, "zero", "0", false, "仅输出完整路径，每条以 NUL 结尾；可配合 -q，不能与 --json 或分组同用")
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个路径）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
@@ -276,11 +285,15 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {
-		if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
-			if _, werr := fmt.Fprintln(stdout, s); werr != nil {
-				reportOutputError(stdout, stderr, werr)
-				return outputFailureCode(outcome.ExitCode)
-			}
+		var werr error
+		if opts.Zero {
+			werr = output.WriteZero(stdout, outcome.Report)
+		} else if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
+			_, werr = fmt.Fprintln(stdout, s)
+		}
+		if werr != nil {
+			reportOutputError(stdout, stderr, werr)
+			return outputFailureCode(outcome.ExitCode)
 		}
 	}
 	if !ok && outcome.Err != nil && outcome.Report == nil {

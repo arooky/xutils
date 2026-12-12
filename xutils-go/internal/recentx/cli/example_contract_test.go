@@ -83,8 +83,8 @@ func TestExampleContract(t *testing.T) {
 		if env.Result.Top == nil || *env.Result.Top != 3 {
 			t.Fatalf("top：%v", env.Result.Top)
 		}
-		if env.Result.Count > 3 || len(env.Result.Files) > 3 {
-			t.Fatalf("files 应 ≤3：%+v", env.Result)
+		if env.Result.Count != 3 || len(env.Result.Files) != 3 {
+			t.Fatalf("files 应为 3 条：%+v", env.Result)
 		}
 		if env.Result.Count != len(env.Result.Files) {
 			t.Fatalf("count=%d files=%d", env.Result.Count, len(env.Result.Files))

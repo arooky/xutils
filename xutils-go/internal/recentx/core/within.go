@@ -103,23 +103,9 @@ func ParseTimeField(s string) (string, *Error) {
 
 // SelectRecent 按 now / within / top / 选用时间戳过滤并排序。纯函数，零 I/O。
 func SelectRecent(files []FileEntry, now time.Time, within time.Duration, top int, field string) []FileEntry {
-	if field == "" {
-		field = TimeMtime
-	}
-	out := make([]FileEntry, 0, len(files))
+	rank := newRecentRank(now, within, top, field)
 	for _, f := range files {
-		if within > 0 {
-			// age == within 保留；未来时间戳 age 为负，同样保留。
-			age := now.Sub(f.TimeOf(field))
-			if age > within {
-				continue
-			}
-		}
-		out = append(out, f)
+		rank.add(f)
 	}
-	sortEntries(out, field)
-	if top > 0 && len(out) > top {
-		out = out[:top]
-	}
-	return out
+	return rank.finish()
 }

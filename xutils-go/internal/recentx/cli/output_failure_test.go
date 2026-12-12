@@ -34,7 +34,7 @@ func TestOutputFailure(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "file"), []byte("x"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range append([][]string{{"--help"}, {"--version"}}, [][]string{{dir}, {"-q", dir}, {"--json", dir}, {"--group", dir}, {"--group-by", "extension", dir}}...) {
+	for _, args := range append([][]string{{"--help"}, {"--version"}}, [][]string{{dir}, {"-q", dir}, {"--zero", dir}, {"--json", dir}, {"--group", dir}, {"--group-by", "extension", dir}}...) {
 		for _, mode := range []string{"立即失败", "部分失败", "短写无错误"} {
 			t.Run(strings.Join(args, " ")+"/"+mode, func(t *testing.T) {
 				w := &outputFailureWriter{partial: mode == "部分失败", short: mode == "短写无错误"}

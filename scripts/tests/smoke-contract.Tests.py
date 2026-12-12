@@ -45,7 +45,7 @@ VERSION_UPDATES = {
     "pathx": ("0.8.3", "0.8.5", 1),
     "pidofx": (r"0\.6\.3", r"0\.6\.5", 1),
     "portcheck": ("0.4.1", "0.4.2", 3),
-    "recentx": ("0.5.2", "0.5.3", 2),
+    "recentx": ("0.5.2", "0.6.0", 2),
     "retryx": ("0.4.0", "0.4.2", 2),
     "runx": ("0.7.1", "0.7.5", 8),
     "sizex": ("0.8.1", "0.9.0", 3),
@@ -172,6 +172,32 @@ def verify_structure(original, run):
             # 同一用例同时断言正则版本和 JSON 字符串，只更新各一处。
             assert expected_chunk.count("0.14.2") == 1
             expected_chunk = expected_chunk.replace("0.14.2", "0.14.4")
+        if name == "recentx":
+            # 固定第十条示例，现有夹具明确有三条以上命中。新增两个用例逐字校验。
+            example = "-match 'recentx --group-by directory samples/fixtures/tree'"
+            count = "@($o.result.files).Count -le 3"
+            anchor = "\n    Invoke-Case -Name '--max-depth 1"
+            assert all(expected_chunk.count(s) == 1 for s in (example, count, anchor))
+            expected_chunk = expected_chunk.replace(
+                example, example + " -and $r.StdOut.Contains('recentx --zero --top 3 samples/fixtures/tree')")
+            expected_chunk = expected_chunk.replace(count, "@($o.result.files).Count -eq 3")
+            extra = r"""
+    Invoke-Case -Name '--zero 保留前三项完整路径及末尾 NUL' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--zero', '--top', '3', $Tree) -UseArgumentList `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $json = & $Recentx --json --top 3 $Tree | ConvertFrom-Json
+            $paths = @($json.result.files.path)
+            $LASTEXITCODE -eq 0 -and $json.ok -and $paths.Count -eq 3 -and
+                $r.StdErr -ceq '' -and $r.StdOut.Equals(($paths -join "`0") + "`0", [StringComparison]::Ordinal)
+        }
+
+    Invoke-Case -Name '-0 与分组冲突退出 2' -Exe $Recentx -Expect 2 `
+        -CliArgs @('-0', '--group', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--zero' }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "watchfile":
             # 唯一允许的夹具修正：精确替换这一条写入，其他字节仍逐字严格比较。
             assert chunk.count(WATCHFILE_OLD_WRITE) == 1

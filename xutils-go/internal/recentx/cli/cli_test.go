@@ -34,6 +34,8 @@ func TestHelpAndVersion(t *testing.T) {
 		"recentx --time atime samples/fixtures/tree",
 		"recentx --group-by extension samples/fixtures/tree",
 		"recentx --group-by directory samples/fixtures/tree",
+		"recentx --zero --top 3 samples/fixtures/tree",
+		"-0, --zero",
 		"扫描成功（含 0 条命中）",
 	} {
 		if !strings.Contains(out, s) {
@@ -41,7 +43,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "recentx 0.5.3" {
+	if exit != 0 || strings.TrimSpace(out) != "recentx 0.6.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -211,7 +213,7 @@ func TestJSONMaxDepthAndExclude(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.5.3" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
+	if env.Version != "0.6.0" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
 		t.Fatalf("max_depth：%+v", env)
 	}
 	if env.Result.Exclude != nil {

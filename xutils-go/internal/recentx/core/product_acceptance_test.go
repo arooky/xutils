@@ -100,8 +100,8 @@ func TestOptimizedProduct(t *testing.T) {
 			t.Fatal(out, errb)
 		}
 		help, _ := run(t, 0, nil, "--help")
-		if strings.Count(help, "  recentx ") != 10 || !strings.Contains(help, "\n  recentx --top 5 .\n") {
-			t.Fatal("用法及九条帮助示例不符")
+		if strings.Count(help, "  recentx ") != 11 || !strings.Contains(help, "\n  recentx --zero --top 3 samples/fixtures/tree\n") || !strings.Contains(help, "\n  recentx --top 5 .\n") {
+			t.Fatal("用法及十条帮助示例不符")
 		}
 	})
 	t.Run("当前目录首例", func(t *testing.T) {
@@ -111,7 +111,7 @@ func TestOptimizedProduct(t *testing.T) {
 			t.Fatalf("最近五个文件的顺序不符：%q %q", out, errb)
 		}
 	})
-	examples := [][]string{{"samples/fixtures/tree"}, {"--json", "--top", "3", "samples/fixtures/tree"}, {"--max-depth", "1", "samples/fixtures/tree"}, {"--exclude", "build", "samples/fixtures/tree"}, {"--group", "samples/fixtures/tree"}, {"--time", "atime", "samples/fixtures/tree"}, {"--group-by", "extension", "samples/fixtures/tree"}, {"--group-by", "directory", "samples/fixtures/tree"}}
+	examples := [][]string{{"samples/fixtures/tree"}, {"--json", "--top", "3", "samples/fixtures/tree"}, {"--max-depth", "1", "samples/fixtures/tree"}, {"--exclude", "build", "samples/fixtures/tree"}, {"--group", "samples/fixtures/tree"}, {"--time", "atime", "samples/fixtures/tree"}, {"--group-by", "extension", "samples/fixtures/tree"}, {"--group-by", "directory", "samples/fixtures/tree"}, {"--zero", "--top", "3", "samples/fixtures/tree"}}
 	for i, args := range examples {
 		t.Run(fmt.Sprintf("帮助例%d", i+1), func(t *testing.T) {
 			out, errb := run(t, 0, nil, args...)
@@ -131,6 +131,14 @@ func TestOptimizedProduct(t *testing.T) {
 			case 3:
 				if strings.Contains(out, "release-notes.md") || strings.Contains(out, "app.tar.gz") {
 					t.Fatal(out)
+				}
+			case 8:
+				want := ""
+				for _, rel := range rels[:3] {
+					want += filepath.Join("samples/fixtures/tree", rel) + "\x00"
+				}
+				if out != want {
+					t.Fatalf("NUL 清单 %q，期望 %q", out, want)
 				}
 			case 6:
 				if !strings.Contains(out, ".gz\n") || !strings.Contains(out, "app.tar.gz") {
@@ -195,8 +203,12 @@ func TestOptimizedProduct(t *testing.T) {
 				t.Fatal("双轨不同源", human, want.String())
 			}
 			limited, _ := decode(t, "--time", field, "--within", "1h", "--top", "2", root)
-			if limited.Result.Count != 2 {
+			if limited.Result.Count != 2 || !reflect.DeepEqual(limited.Result.Files, env.Result.Files[:2]) {
 				t.Fatal("时间窗/top不符")
+			}
+			zero, diag := run(t, 0, nil, "-q", "-0", "--time", field, "--within", "1h", "--top", "2", root)
+			if diag != "" || zero != env.Result.Files[0].Path+"\x00"+env.Result.Files[1].Path+"\x00" {
+				t.Fatalf("NUL 时间清单错误 %q %q", zero, diag)
 			}
 		}
 		def, _ := run(t, 0, nil, root)
@@ -387,6 +399,7 @@ func TestOptimizedProduct(t *testing.T) {
 			{[]string{"--time", "MTIME"}, 2, "usage_error"}, {[]string{"--time", "btime"}, 2, "usage_error"}, {[]string{"--time", ""}, 2, "usage_error"},
 			{[]string{"--group-by", "Directory"}, 3, "invalid_group_by"}, {[]string{"--group-by", "ext"}, 3, "invalid_group_by"}, {[]string{"--group-by", ""}, 3, "invalid_group_by"}, {[]string{"--group-by"}, 2, "usage_error"},
 			{[]string{"--group=false", "--group-by", "extension"}, 2, "usage_error"}, {[]string{"--group-by", "directory", "--group=false"}, 2, "usage_error"},
+			{[]string{"--zero", "--group"}, 2, "usage_error"}, {[]string{"-0", "--group-by", "extension"}, 2, "usage_error"},
 			{[]string{"--not-real"}, 2, "usage_error"}, {[]string{"a", "b"}, 2, "usage_error"}, {[]string{""}, 3, "invalid_input"}, {[]string{"  "}, 3, "invalid_input"},
 			{[]string{filepath.Join(cwd, "missing")}, 4, "not_found"}, {[]string{filepath.Join(root, "root.md")}, 3, "not_a_directory"},
 		} {
@@ -464,6 +477,10 @@ func TestOptimizedProduct(t *testing.T) {
 		human, _ := run(t, 1, nil, scan)
 		if !strings.Contains(human, "ok.txt") || strings.Contains(human, "denied.txt") {
 			t.Fatal(human)
+		}
+		zero, diag := run(t, 1, nil, "--zero", "--top", "1", scan)
+		if zero != filepath.Join(scan, "ok.txt")+"\x00" || !strings.Contains(diag, "部分路径无法读取") {
+			t.Fatalf("部分失败清单 %q %q", zero, diag)
 		}
 		e2, _ := decode(t, "--exclude", "denied", scan)
 		if e2.Result.Count != 1 {

@@ -40,13 +40,13 @@ func ValidateExclude(pattern string) *Error {
 	return nil
 }
 
-// fileDepth 是普通文件相对扫描根的深度：归一为 '/' 后，分隔符个数（根下直接文件为 0）。
+// fileDepth 是普通文件相对扫描根的深度：只计算本机路径分隔符个数（根下直接文件为 0）。
 func fileDepth(root, file string) int {
 	rel, err := filepath.Rel(root, file)
 	if err != nil || rel == "." {
 		return 0
 	}
-	rel = strings.Trim(normalizeGlobSep(rel), "/")
+	rel = strings.Trim(filepath.ToSlash(rel), "/")
 	if rel == "" {
 		return 0
 	}
@@ -59,7 +59,7 @@ func filesInDirDepth(root, dir string) int {
 	if err != nil || rel == "." {
 		return 0
 	}
-	rel = strings.Trim(normalizeGlobSep(rel), "/")
+	rel = strings.Trim(filepath.ToSlash(rel), "/")
 	if rel == "" {
 		return 0
 	}
