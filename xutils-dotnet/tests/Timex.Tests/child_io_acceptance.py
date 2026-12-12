@@ -42,6 +42,25 @@ for name, data in [('empty', b''), ('binary', b'\xef\xbb\xbf' + bytes(range(256)
                      passed=r.returncode == 0 and r.stdout.startswith(data) and r.stderr == data[::-1]
                      and stdin_copy.read_bytes() == data and json.loads(argv_copy.read_text(encoding='utf-8')) == args
                      and not suffix.startswith(b'\xef\xbb\xbf') and body['result']['timings'][0]['exit_code'] == 3))
+# 同一批二进制数据覆盖真实的双管道及 stdin 继承，严格从首字节解析唯一报告。
+payload = bytes(range(256)) * 8192
+source, errors = root / 'large.out', root / 'large.err'
+source.write_bytes(payload)
+errors.write_bytes(payload[::-1])
+for name, options in [('discard', ['--discard-child-output']), ('split', ['--child-output-dir', str(root)])]:
+    copy = root / (name + '.stdin')
+    journal = root / (name + '.journal')
+    args = [str(exe), '--json', *options, '--', str(child), '--journal', str(journal), '--raw-stdout', str(source),
+            '--raw-stderr', str(errors), '--stdin-copy', str(copy), '--exit-code', '3']
+    r = subprocess.run(args, input=payload, capture_output=True, env=env, creationflags=flags, timeout=30)
+    (root / (name + '.stdout')).write_bytes(r.stdout)
+    (root / (name + '.stderr')).write_bytes(r.stderr)
+    doc = json.loads(r.stdout.decode('utf-8', 'strict'))
+    files_ok = ((root/'stdout.bin').read_bytes() == payload and (root/'stderr.bin').read_bytes() == payload[::-1]
+                if name == 'split' else not (root/'stdout.bin').exists() and not (root/'stderr.bin').exists())
+    rows.append(dict(name=name, code=r.returncode, files_exact=files_ok, stdin_exact=copy.read_bytes() == payload,
+                     passed=files_ok and copy.read_bytes() == payload and r.returncode == 0 and not r.stderr
+                     and doc['ok'] and doc['result']['timings'][0]['exit_code'] == 3))
 for name, args, channel in [
     ('own-stdout-broken', ['--help'], 'stdout'),
     ('own-stderr-broken', ['--min-time', '1s', '--max-runs', '0', '--', str(child)], 'stderr')]:

@@ -8,7 +8,7 @@ namespace Timex;
 
 /// <summary>
 /// 命令计时的执行骨架：进程启动 + 挂钟计时 + 超时终止；统计计算为纯函数（便于单测）。
-/// 被计时命令的 stdout/stderr 直接继承 timex 的句柄（不重定向、不缓冲），保证被计时命令自身的
+/// 被计时命令默认继承 timex 的句柄。未显式要求隔离时，被计时命令的
 /// 输出行为与直接调用一致（conventions §3.1：timex 自身的结果数据仍走 stdout）。
 /// </summary>
 internal static class CommandTimer
@@ -92,9 +92,14 @@ internal static class CommandTimer
     /// </summary>
     internal static async Task<MeasuredRun> ExecuteOnceMeasuredAsync(
         string fileName, string[] args, TimeSpan? timeout, int runIndex, CancellationToken ct,
-        bool collectResources = false)
+        bool collectResources = false, ChildOutput? childOutput = null)
     {
-        var startInfo = new ProcessStartInfo(fileName) { UseShellExecute = false };
+        var startInfo = new ProcessStartInfo(fileName)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = childOutput is not null,
+            RedirectStandardError = childOutput is not null,
+        };
         foreach (string arg in args)
         {
             startInfo.ArgumentList.Add(arg);
@@ -151,6 +156,7 @@ internal static class CommandTimer
         Track(process);
         try
         {
+            Task? drain = childOutput?.Drain(process, activity);
             if (windowsPolling || linuxPolling)
             {
                 int pollInterval = 1;
@@ -181,10 +187,23 @@ internal static class CommandTimer
             {
                 await process.WaitForExitAsync(effective);
             }
+            if (drain is not null)
+            {
+                // 后台后代可能在直接子进程退出后仍持有写端，不能无限等待 EOF。
+                try { await drain.WaitAsync(TimeSpan.FromSeconds(3), effective); }
+                catch (TimeoutException)
+                {
+                    effective.ThrowIfCancellationRequested();
+                    activity.Cancel();
+                    throw TimexException.ChildOutputError();
+                }
+                effective.ThrowIfCancellationRequested();
+            }
         }
         catch (OperationCanceledException)
         {
             KillProcessTree(process);
+            if (childOutput?.Failed == true) throw TimexException.ChildOutputError();
             // 调用方或控制台取消交由上层返回 1；只有到点的 --timeout 才是 124
             if (timeout is not null && !ct.IsCancellationRequested && !_consoleCancel.IsCancellationRequested)
             {
@@ -242,11 +261,11 @@ internal static class CommandTimer
         EnvironmentDto? environment = null,
         bool excludeFailures = false,
         SamplingBudget? sampling = null,
-        RunInvoker? run = null)
+        RunInvoker? run = null, ChildOutput? childOutput = null)
     {
         Task<MeasuredRun> Invoke(int runIndex, bool collect, CancellationToken token)
             => run is null
-                ? ExecuteOnceMeasuredAsync(fileName, args, timeout, runIndex, token, collect)
+                ? ExecuteOnceMeasuredAsync(fileName, args, timeout, runIndex, token, collect, childOutput)
                 : run(runIndex, collect, token);
 
         for (int i = 0; i < warmup; i++)

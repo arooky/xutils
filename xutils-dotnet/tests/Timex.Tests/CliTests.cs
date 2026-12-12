@@ -81,7 +81,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Success, r.Exit);
-        Assert.Equal("timex 0.6.2\n", r.StdOut);
+        Assert.Equal("timex 0.7.0\n", r.StdOut);
     }
 
     // ---- --help：示例段与退出码表（conventions §1.3 / §2） ----
@@ -91,6 +91,8 @@ public partial class CliTests
     [InlineData("timex --runs 5 --warmup 1 -- git --version")]
     [InlineData("timex --timeout 5s -- git --version")]
     [InlineData("timex --min-time 500ms --max-runs 20 -- git --version")]
+    [InlineData("timex --json --discard-child-output -- git --version")]
+    [InlineData("timex --json --child-output-dir . -- git --version")]
     [InlineData("timex --completion bash > timex-completion.bash")]
     [InlineData("timex --man > timex.1")]
     public void Help_ContainsExamples(string expectedExample)
@@ -168,7 +170,7 @@ public partial class CliTests
 
         JsonElement root = Envelope(r.StdOut);
         Assert.Equal("timex", root.GetProperty("tool").GetString());
-        Assert.Equal("0.6.2", root.GetProperty("version").GetString());
+        Assert.Equal("0.7.0", root.GetProperty("version").GetString());
         Assert.Equal("timex", root.GetProperty("command").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, root.GetProperty("error").ValueKind);

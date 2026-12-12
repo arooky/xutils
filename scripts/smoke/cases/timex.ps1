@@ -13,7 +13,21 @@ if ($needTimex) {
 
     Invoke-Case -Name '--version 输出' -Exe $Timex -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.6.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'timex 0.7.0' }
+
+    Invoke-Case -Name '丢弃子进程输出后只显示 JSON' -Exe $Timex -Expect 0 `
+        -CliArgs (@('--json', '--discard-child-output') + $timexEcho) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.result.timings[0].exit_code -eq 0
+        }
+
+    Invoke-Case -Name '拒绝同时丢弃和保存子进程输出' -Exe $Timex -Expect 2 `
+        -CliArgs (@('--json', '--discard-child-output', '--child-output-dir', '.') + $timexEcho) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
 
     Invoke-Case -Name '单次 -- echo' -Exe $Timex -Expect 0 `
         -CliArgs $timexEcho `
@@ -25,7 +39,7 @@ if ($needTimex) {
             $start = $r.StdOut.IndexOf('{')
             if ($start -lt 0) { return $false }
             $o = $r.StdOut.Substring($start) | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.6.2' -and
+            $o.ok -eq $true -and $o.tool -eq 'timex' -and $o.version -eq '0.7.0' -and
                 $o.command -eq 'timex' -and $null -eq $o.error -and
                 $o.result.runs -eq 1 -and @($o.result.timings).Count -eq 1 -and
                 ($o.result.PSObject.Properties.Name -notcontains 'sampling')

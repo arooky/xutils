@@ -12,6 +12,8 @@ internal sealed record ToolOptions(
     Option<bool> ExcludeFailures,
     Option<string> MinTime,
     Option<string> MaxRuns,
+    Option<bool> DiscardChildOutput,
+    Option<string> ChildOutputDir,
     Argument<string[]> Command);
 
 /// <summary>
@@ -75,9 +77,13 @@ internal static class CommandRuntime
                 : null;
             // 环境快照采集（Cli 层副作用）：每次调用尽力捕获一次（异常降级为 null），注入 Core 供 JSON 轨 result.environment 输出
             EnvironmentDto? env = EnvironmentProbe.TryCapture();
-            TimexResult result = await CommandTimer.ExecuteAsync(
-                tokens[0], tokens[1..], runs, warmup, timeout, ct, collectResources, onRunCompleted, env, excludeFailures,
-                sampling?.Budget);
+            TimexResult result;
+            using (ChildOutput? output = OpenChildOutput(parseResult, tools, explicitCommand.Length > 0))
+            {
+                result = await CommandTimer.ExecuteAsync(
+                    tokens[0], tokens[1..], runs, warmup, timeout, ct, collectResources, onRunCompleted, env, excludeFailures,
+                    sampling?.Budget, childOutput: output);
+            }
 
             Console.WriteLine(ctx.Json
                 ? JsonOut.Envelope(result)
@@ -97,6 +103,23 @@ internal static class CommandRuntime
         }
     }
 
+    private static ChildOutput? OpenChildOutput(ParseResult parsed, ToolOptions tools, bool separated)
+    {
+        OptionResult? discard = parsed.GetResult(tools.DiscardChildOutput);
+        OptionResult? directory = parsed.GetResult(tools.ChildOutputDir);
+        // 布尔选项缺席时 SCL 仍会生成隐式结果，不能把它当作请求丢弃输出。
+        bool discardSpecified = discard is { Implicit: false };
+        bool directorySpecified = directory is { Implicit: false };
+        if (!discardSpecified && !directorySpecified) return null;
+        if (!separated || (discardSpecified && directorySpecified)
+            || discard is { IdentifierTokenCount: > 1 } || directory is { IdentifierTokenCount: > 1 })
+            throw TimexException.UsageError("请只选一次 --discard-child-output 或 --child-output-dir，并使用 -- 分隔命令。");
+        if (discardSpecified) return ChildOutput.Discard();
+        string? path = parsed.GetValue(tools.ChildOutputDir);
+        if (string.IsNullOrEmpty(path)) throw TimexException.UsageError("请指定已有的子进程输出目录。");
+        return ChildOutput.Create(path);
+    }
+
     /// <summary>统一错误出口：JSON 轨输出 ok=false 的 envelope，人类轨写 stderr（conventions §3.2）。</summary>
     internal static int Fail(RunContext ctx, string code, string message, int exitCode)
     {
@@ -112,6 +135,7 @@ internal static class CommandRuntime
                 "command_not_found" or "command_failed" => "请确认命令是可直接执行的程序；shell 内建需通过其 shell 运行。",
                 "invalid_duration" => "请使用正时长，例如 500ms、5s 或 1m30s。",
                 "invalid_max_runs" => "--max-runs 请使用 1..100000 的整数，并同时提供 --min-time。",
+                "child_output_error" => "请确认目录可写、文件名未占用，且后台进程没有继续使用输出管道。",
                 "cancelled" => "已取消计时，未生成完整计时结果。",
                 "timeout" => "已达到单轮时限；可调整 --timeout 后重新测量。",
                 _ => "用 timex --help 检查用法；runner 选项放前，并用 -- 隔离被测命令及参数。",

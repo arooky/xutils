@@ -9,5 +9,5 @@ internal static class HelpText
     /// <summary>示例段（转发 RootCommand.Examples，就近维护于命令装配处，conventions §14.2）。</summary>
     internal const string Examples = RootCommand.Examples;
 
-    internal static string Extra => $"{Examples}\n\n计时选项放前，用 -- 隔离被测参数；省略 -- 时，同名选项可能同时影响计时与子命令。\n计时完成返回 0；被测命令的非 0 退出仍会记录。\n被测命令的输出与计时结果一起显示；需纯 JSON 时请使用静默命令。\n外部命令直接执行；shell 内建请通过其 shell 运行。";
+    internal static string Extra => $"{Examples}\n\n计时选项放前，用 -- 隔离被测参数；省略 -- 时，同名选项可能同时影响计时与子命令。\n计时完成返回 0；被测命令的非 0 退出仍会记录。\n默认继承三流。配合 --json 可选择丢弃或分开保存子进程输出。两项互斥，含预热，保留标准输入。\n外部命令直接执行；shell 内建请通过其 shell 运行。";
 }

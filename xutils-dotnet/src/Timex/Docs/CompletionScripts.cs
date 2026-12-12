@@ -13,8 +13,8 @@ internal static class CompletionScripts
         # timex bash补全；source此文件，仅注册当前会话。
         _timex_complete() {
             COMPREPLY=()
-            local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' after=0 children=0 artifact=0 runs=0 sampling=0
-            local flags='--runs --warmup --timeout --resources --exclude-failures --min-time --max-runs --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --'
+            local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' after=0 children=0 artifact=0 runs=0 sampling=0 isolated=0
+            local flags='--runs --warmup --timeout --resources --exclude-failures --discard-child-output --child-output-dir --min-time --max-runs --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --'
             for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
                 if (( after )); then ((children+=1)); continue; fi
                 if [[ -n "$pending" ]]; then [[ "$word" == = ]] && continue; pending=''; continue; fi
@@ -26,6 +26,8 @@ internal static class CompletionScripts
                     --runs=*) runs=1 ;;
                     --min-time|--max-runs) sampling=1; pending="$word" ;;
                     --min-time=*|--max-runs=*) sampling=1 ;;
+                    --child-output-dir) isolated=1; pending="$word" ;;
+                    --child-output-dir=*|--discard-child-output) isolated=1 ;;
                     --warmup|--timeout) pending="$word" ;;
                     --warmup=*|--timeout=*|-*) ;;
                     *) ((children+=1)) ;;
@@ -33,6 +35,7 @@ internal static class CompletionScripts
             done
             if (( ! after )); then
                 case "$pending" in
+                    --child-output-dir) mapfile -t COMPREPLY < <(compgen -d -- "$cur"); return ;;
                     --completion) COMPREPLY=( $(compgen -W 'bash zsh pwsh' -- "$cur") ); return ;;
                     --runs|--warmup|--timeout|--min-time|--max-runs) return ;;
                 esac
@@ -49,7 +52,8 @@ internal static class CompletionScripts
                     for flag in $flags; do
                         (( runs )) && [[ "$flag" == --min-time || "$flag" == --max-runs ]] && continue
                         (( sampling )) && [[ "$flag" == --runs ]] && continue
-                        (( children || runs || sampling )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
+                        (( isolated || children )) && [[ "$flag" == --child-output-dir || "$flag" == --discard-child-output ]] && continue
+                        (( children || runs || sampling || isolated )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
                         available+=("$flag")
                     done
                     COMPREPLY=( $(compgen -W "${available[*]}" -- "$cur") ); return
@@ -74,9 +78,9 @@ internal static class CompletionScripts
     private const string Zsh = """
         # timex zsh补全；compinit后source此文件。
         _timex() {
-            local cur="${words[CURRENT]}" word pending='' after=0 children=0 artifact=0 runs=0 sampling=0
+            local cur="${words[CURRENT]}" word pending='' after=0 children=0 artifact=0 runs=0 sampling=0 isolated=0
             local -a flags available
-            flags=(--runs --warmup --timeout --resources --exclude-failures --min-time --max-runs --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --)
+            flags=(--runs --warmup --timeout --resources --exclude-failures --discard-child-output --child-output-dir --min-time --max-runs --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --)
             for word in "${words[@]:1:$((CURRENT-2))}"; do
                 if (( after )); then ((children+=1)); continue; fi
                 if [[ -n "$pending" ]]; then pending=''; continue; fi
@@ -88,6 +92,8 @@ internal static class CompletionScripts
                     --runs=*) runs=1 ;;
                     --min-time|--max-runs) sampling=1; pending="$word" ;;
                     --min-time=*|--max-runs=*) sampling=1 ;;
+                    --child-output-dir) isolated=1; pending="$word" ;;
+                    --child-output-dir=*|--discard-child-output) isolated=1 ;;
                     --warmup|--timeout) pending="$word" ;;
                     --warmup=*|--timeout=*|-*) ;;
                     *) ((children+=1)) ;;
@@ -95,6 +101,7 @@ internal static class CompletionScripts
             done
             if (( ! after )); then
                 case "$pending" in
+                    --child-output-dir) _files -/; return ;;
                     --completion) compadd -- bash zsh pwsh; return ;;
                     --runs|--warmup|--timeout|--min-time|--max-runs) return ;;
                 esac
@@ -108,7 +115,8 @@ internal static class CompletionScripts
                     for flag in $flags; do
                         (( runs )) && [[ "$flag" == --min-time || "$flag" == --max-runs ]] && continue
                         (( sampling )) && [[ "$flag" == --runs ]] && continue
-                        (( children || runs || sampling )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
+                        (( isolated || children )) && [[ "$flag" == --child-output-dir || "$flag" == --discard-child-output ]] && continue
+                        (( children || runs || sampling || isolated )) && [[ "$flag" == --completion || "$flag" == --man ]] && continue
                         available+=("$flag")
                     done
                     compadd -- $available; return
@@ -126,7 +134,7 @@ internal static class CompletionScripts
             $elements=@($commandAst.CommandElements | Select-Object -Skip 1)
             if($wordToComplete -and $elements.Count -gt 0 -and $elements[-1].Extent.EndOffset -eq $cursorPosition){$elements=@($elements|Select-Object -SkipLast 1)}
             $tokens=@($elements|ForEach-Object{if($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]){$_.Value}else{$_.Extent.Text}})
-            $pending='';$after=$false;$children=0;$artifact=$false;$runs=$false;$sampling=$false
+            $pending='';$after=$false;$children=0;$artifact=$false;$runs=$false;$sampling=$false;$isolated=$false
             foreach($token in $tokens){
                 if($after){$children++;continue}
                 if($pending){$pending='';continue}
@@ -142,15 +150,19 @@ internal static class CompletionScripts
                     '--max-runs' {$sampling=$true;$pending='--max-runs'}
                     '--min-time=*' {$sampling=$true}
                     '--max-runs=*' {$sampling=$true}
+                    '--child-output-dir' {$pending=$token;$isolated=$true}
+                    '--child-output-dir=*' {$isolated=$true}
+                    '--discard-child-output' {$isolated=$true}
                     '--warmup' {$pending='--warmup'}
                     '--timeout' {$pending='--timeout'}
                     default {if(!$token.StartsWith('-')){$children++}}
                 }
             }
-            $flags=@('--runs','--warmup','--timeout','--resources','--exclude-failures','--min-time','--max-runs','--json','--quiet','-q','--verbose','-v','--no-color','--completion','--man','--help','-h','--version','-V','--')
+            $flags=@('--runs','--warmup','--timeout','--resources','--exclude-failures','--discard-child-output','--child-output-dir','--min-time','--max-runs','--json','--quiet','-q','--verbose','-v','--no-color','--completion','--man','--help','-h','--version','-V','--')
             $values=$null;$prefix=''
             if(!$after){
                 if($pending -eq '--completion'){$values=@('bash','zsh','pwsh')}
+                elseif($pending -eq '--child-output-dir'){[System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete) | Where-Object ResultType -eq ProviderContainer;return}
                 elseif($pending){return}
                 if($wordToComplete -like '--completion=*'){$values=@('bash','zsh','pwsh');$prefix='--completion='}
                 elseif($wordToComplete -match '^--(runs|warmup|timeout|min-time|max-runs)='){return}
@@ -159,7 +171,8 @@ internal static class CompletionScripts
                     elseif($wordToComplete.StartsWith('-')){
                         $values=@($flags|Where-Object{
                             !($runs -and $_ -in @('--min-time','--max-runs')) -and !($sampling -and $_ -eq '--runs') -and
-                            !(($children -or $runs -or $sampling) -and $_ -in @('--completion','--man'))
+                            !(($isolated -or $children) -and $_ -in @('--discard-child-output','--child-output-dir')) -and
+                            !(($children -or $runs -or $sampling -or $isolated) -and $_ -in @('--completion','--man'))
                         })
                     }
                 }

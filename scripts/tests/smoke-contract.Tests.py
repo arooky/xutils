@@ -49,7 +49,7 @@ VERSION_UPDATES = {
     "retryx": ("0.4.0", "0.4.2", 2),
     "runx": ("0.7.1", "0.8.0", 8),
     "sizex": ("0.8.1", "0.9.2", 3),
-    "timex": ("0.6.0", "0.6.2", 2),
+    "timex": ("0.6.0", "0.7.0", 2),
     "urlx": ("0.9.3", "0.10.0", 4),
     "waitx": ("0.10.1", "0.11.0", 1),
     "watchfile": (r"0\.8\.1", r"0\.8\.4", 1),
@@ -763,6 +763,25 @@ def verify_structure(original, run):
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -eq 'not_found'
+        }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "timex":
+            anchor = "    Invoke-Case -Name '单次 -- echo' -Exe $Timex -Expect 0"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    Invoke-Case -Name '丢弃子进程输出后只显示 JSON' -Exe $Timex -Expect 0 `
+        -CliArgs (@('--json', '--discard-child-output') + $timexEcho) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.result.timings[0].exit_code -eq 0
+        }
+
+    Invoke-Case -Name '拒绝同时丢弃和保存子进程输出' -Exe $Timex -Expect 2 `
+        -CliArgs (@('--json', '--discard-child-output', '--child-output-dir', '.') + $timexEcho) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
         }
 
 """

@@ -1,4 +1,4 @@
-"""实际消费当前帮助及六条示例；只在私有目录运行Git和生成文档。"""
+"""实际消费当前帮助及八条示例；只在私有目录运行Git和生成文档。"""
 import argparse
 import hashlib
 import json
@@ -33,6 +33,8 @@ help_text = call('help', ['-h'])
 expected = ['timex -- git --version', 'timex --runs 5 --warmup 1 -- git --version',
             'timex --timeout 5s -- git --version',
             'timex --min-time 500ms --max-runs 20 -- git --version',
+            'timex --json --discard-child-output -- git --version',
+            'timex --json --child-output-dir . -- git --version',
             'timex --completion bash > timex-completion.bash', 'timex --man > timex.1']
 declared = [line.strip() for line in help_text.splitlines() if line.startswith('  timex ')][3:]
 assert declared == expected, declared
@@ -49,18 +51,26 @@ for name, args, count in [
     seen = sum(line.startswith('git version ') for line in text.splitlines())
     assert (seen == count if count is not None else 1 <= seen <= 20) and 'Command:' in text, (name, text)
     rows.append(dict(name=name, passed=True, child_runs=seen))
+for name, options in [('discard', ['--discard-child-output']), ('split', ['--child-output-dir', '.'])]:
+    body = json.loads(call(name, ['--json', *options, '--', 'git', '--version']))
+    assert body['ok'] and body['result']['timings'][0]['exit_code'] == 0
+    if name == 'split':
+        assert (root/'stdout.bin').read_bytes().startswith(b'git version ') and not (root/'stderr.bin').read_bytes()
+    else:
+        assert not (root/'stdout.bin').exists() and not (root/'stderr.bin').exists()
+    rows.append(dict(name=name, passed=True))
 completion = call('completion', ['--completion', 'bash'])
 assert completion.startswith('# timex') and 'complete -o filenames' in completion
 (root / 'timex-completion.bash').write_text(completion, encoding='utf-8')
 rows.append(dict(name='补全生成示例', passed=True))
 manual = call('manual', ['--man'])
-assert manual.startswith('.TH TIMEX 1') and '0.6.2' in manual
+assert manual.startswith('.TH TIMEX 1') and '0.7.0' in manual
 (root / 'timex.1').write_text(manual, encoding='utf-8')
 rows.append(dict(name='手册生成示例', passed=True))
 r = subprocess.run(['git', 'init', '-q'], cwd=root, env=env, capture_output=True, creationflags=flags, timeout=15)
 assert r.returncode == 0 and not r.stderr
 body = json.loads(call('manual-json', ['--json', '--runs', '3', '--', 'git', 'diff', '--quiet']))
-assert body['ok'] and body['version'] == '0.6.2' and body['result']['runs'] == 3
+assert body['ok'] and body['version'] == '0.7.0' and body['result']['runs'] == 3
 rows.append(dict(name='手册静默JSON示例', passed=True))
 result = dict(executable=str(exe), sha256=hashlib.sha256(exe.read_bytes()).hexdigest(), records=rows,
               passed=len(rows), failed=0)

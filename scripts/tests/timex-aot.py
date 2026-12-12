@@ -88,14 +88,14 @@ def body(r):
     text = r.stdout.decode('utf-8')
     start = text.index('{"tool":"timex"')
     o = json.loads(text[start:])
-    assert o['tool'] == 'timex' and o['version'] == '0.6.2' and o['command'] == 'timex'
+    assert o['tool'] == 'timex' and o['version'] == '0.7.0' and o['command'] == 'timex'
     assert o['ok'] and o['error'] is None
     assert '\x1b[' not in text
     return o['result']
 
 def failed(r, code):
     o = json.loads(r.stdout.decode('utf-8'))
-    assert o['tool']=='timex' and o['version']=='0.6.2' and o['command']=='timex'
+    assert o['tool']=='timex' and o['version']=='0.7.0' and o['command']=='timex'
     assert o['ok'] is False and o['result'] is None and o['error']['code'] == code
 
 def verify_stats(b, excluded=False):
@@ -160,17 +160,27 @@ for name in ['1s','man','completion','--man']:
     shutil.copy2(h,alias_root/(name+('.exe' if os.name=='nt' else '')))
 env['PATH']=str(alias_root)+os.pathsep+env['PATH']
 
-r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.6.2' and not r.stderr
+r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.7.0' and not r.stderr
 helptext=product('help',['--help']).stdout.decode('utf-8')
 for example in ['timex -- git --version','timex --runs 5 --warmup 1 -- git --version',
  'timex --timeout 5s -- git --version','timex --min-time 500ms --max-runs 20 -- git --version',
+ 'timex --json --discard-child-output -- git --version','timex --json --child-output-dir . -- git --version',
  'timex --completion bash > timex-completion.bash','timex --man > timex.1']:
     assert example in helptext
 for index, options in enumerate([[], ['--runs','5','--warmup','1'], ['--timeout','5s'], ['--min-time','500ms','--max-runs','20']],1):
     product('help-current-example-'+str(index),options,['git','--version'])
-completion=product('help-current-example-5',['--completion','bash']);assert completion.stdout.startswith(b'# timex') and not completion.stderr
+split=run/'split';split.mkdir()
+for index, options in enumerate([['--discard-child-output'], ['--child-output-dir','.']],5):
+    r=product('help-current-example-'+str(index),['--json',*options],['git','--version'],cwd=split)
+    assert not r.stderr and json.loads(r.stdout)['ok'] and body(r)['timings'][0]['exit_code']==0
+    if index==5: assert not list(split.iterdir())
+saved=(split/'stdout.bin').read_bytes()
+assert saved.startswith(b'git version ') and (split/'stderr.bin').read_bytes()==b''
+failed(product('split-conflict',['--json','--child-output-dir','.'],['git','--version'],expected=1,cwd=split),'child_output_error')
+assert (split/'stdout.bin').read_bytes()==saved
+completion=product('help-current-example-7',['--completion','bash']);assert completion.stdout.startswith(b'# timex') and not completion.stderr
 (run/'timex-completion.bash').write_bytes(completion.stdout)
-manual=product('help-current-example-6',['--man']);assert manual.stdout.startswith(b'.TH TIMEX 1') and not manual.stderr
+manual=product('help-current-example-8',['--man']);assert manual.stdout.startswith(b'.TH TIMEX 1') and not manual.stderr
 (run/'timex.1').write_bytes(manual.stdout)
 gitrepo=run/'gitrepo';gitrepo.mkdir();template=run/'git-template';template.mkdir()
 call('prepare-private-git',['git','init','--template='+str(template),str(gitrepo)],preparation=True)

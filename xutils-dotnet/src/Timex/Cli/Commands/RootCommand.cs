@@ -21,6 +21,9 @@ internal static class RootCommand
           timex --runs 5 --warmup 1 -- git --version
           timex --timeout 5s -- git --version
           timex --min-time 500ms --max-runs 20 -- git --version
+          timex --json --discard-child-output -- git --version
+          下一例请在空目录执行，计时报告以外的输出分别保存到两个文件。
+          timex --json --child-output-dir . -- git --version
           下列重定向会创建或覆盖文件。
           timex --completion bash > timex-completion.bash
           timex --man > timex.1
@@ -61,6 +64,16 @@ internal static class RootCommand
             Description = "单轮时限（如 500ms、5s）；超时终止进程树并返回 124",
             HelpName = "duration",
         };
+        var discardOption = new Option<bool>("--discard-child-output")
+        {
+            Description = "丢弃被测命令的两路输出，需用 -- 分隔",
+            Arity = ArgumentArity.Zero,
+        };
+        var outputDirOption = new Option<string>("--child-output-dir")
+        {
+            Description = "在已有目录新建 stdout.bin 与 stderr.bin，不覆盖，需用 -- 分隔",
+            Arity = ArgumentArity.ExactlyOne, HelpName = "dir",
+        };
         var resourcesOption = new Option<bool>("--resources")
         {
             Description = "同时采集 CPU 和峰值内存用量",
@@ -90,6 +103,8 @@ internal static class RootCommand
         root.Options.Add(runsOption);
         root.Options.Add(warmupOption);
         root.Options.Add(timeoutOption);
+        root.Options.Add(discardOption);
+        root.Options.Add(outputDirOption);
         root.Options.Add(resourcesOption);
         root.Options.Add(excludeFailuresOption);
         root.Options.Add(minTimeOption);
@@ -97,7 +112,7 @@ internal static class RootCommand
         root.Arguments.Add(commandArgument);
         var tools = new ToolOptions(
             runsOption, warmupOption, timeoutOption, resourcesOption, excludeFailuresOption,
-            minTimeOption, maxRunsOption, commandArgument);
+            minTimeOption, maxRunsOption, discardOption, outputDirOption, commandArgument);
 
         // -V/--version：输出 "timex <semver>"（conventions §1.2）
         for (int i = root.Options.Count - 1; i >= 0; i--)

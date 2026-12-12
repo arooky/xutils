@@ -1,11 +1,23 @@
 # timex — 命令计时器
 
-> 版本：v0.6.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.7.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批任务
 
 [日常用法与示例](../user/tools/timex.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > v0.5.0 新增成对选项 `--min-time D --max-runs N`：按未舍入的累计测量时长或测量轮次上限停止。不改单轮 `--timeout`、资源定义、统计公式与子进程输出继承。v0.4.1 的超大 `--timeout` 收口保持有效。
+
+## v0.7 子进程输出策略
+
+```text
+timex [options] [--discard-child-output | --child-output-dir DIR] -- COMMAND [ARGS...]
+```
+
+- 与常用计时工具的输出控制一致，将被测程序的输出去向与计时报告分开选择。默认仍直接继承标准输入、输出和错误，`--json` 本身不重定向任何子进程流。两项新选项均要求命令行中实际写出 `--`，不可重复、互斥、不能和生成手册或补全同用，错误返回 `usage_error` / 2。分隔符之后仍按原样转交参数。
+- `--discard-child-output` 并行读取并丢弃子进程标准输出和标准错误。`--child-output-dir DIR` 在用户提供的已有可信目录内独占新建 `stdout.bin` 和 `stderr.bin`。二者都保留标准输入。选项改变子进程看到的输出设备，可能影响缓冲、颜色和耗时。比较时请保持策略与磁盘条件一致。
+- 文件模式在首次启动前开好两个文件。预热和正式轮共用同一对文件，每个流按实际轮次连续保存原字节，不插入分隔符、不重编码，不保证两个流之间的全局顺序。输出可能包含机密，目录应仅允许可信用户访问。已有路径绝不覆盖，不主动删除或替换文件。目录不可用、创建冲突、写入或收尾失败返回 `child_output_error` / 1，无成功结果。打开失败不启动子进程。中途失败、取消或超时可能留下空文件或部分字节，请换目录重试。
+- 子进程退出后等待两个管道结束，计时包含管道读取写出。单轮超时和取消覆盖收尾，仍为 `timeout` / 124 和 `cancelled` / 1。若后台后代继续持有管道，直接子进程退出后最多再等 3 秒，届时按输出失败中止，不接管已经独立运行的后代。不设置超时时，仍允许被测命令本身持续运行。
+- 成功报告结构不变。`--json` 配合任一隔离选项可独立解析 stdout。非零子进程退出仍记入各轮，计时成功仍返回 0。报告仍含命令参数，请勿把秘密写在参数中。验收覆盖三流继承、多轮原字节、大双流、失败轮、取消、超时、文件冲突及帮助首例。
 
 ## v0.6.2 日常帮助
 
@@ -42,7 +54,8 @@ timex --man
 | v0.4.1（已发布） | 无新 flag。单段或累计后无法落入 `TimeSpan` 的 `--timeout` 视为非法时长（`invalid_duration` / 退出码 3）；`0s` / `0ms` 仍非法 | 不扩命令面、不升 minor、不改资源采集与统计语义；已发布 `timex-v0.4.1`（本版不覆盖） |
 | v0.5.0（已发布） | 成对选项 `--min-time D --max-runs N`：累计未舍入测量时长达到 D，或完成 N 轮测量后停止 | 与显式 `--runs` 互斥；预热不计入预算；未开启时 JSON 不写 `sampling`。envelope 与 `-V` 为 `0.5.0`；不覆盖 `timex-v0.4.1` |
 | v0.5.1（已发布） | 标准流 UTF8、长合法超时及解析期 JSON 错误修复 | 当时捕获流验收不能证明真实屏幕，0.6另补 CP936 真屏幕红绿对照 |
-| v0.6.0（本包） | 任务帮助、补全/手册、真实终端输出、命令绑定定位与按实际轮次分配 | 保留隐式双重归属与已有响应文件行为；子进程三流仍直接继承 |
+| v0.6.0（已发布） | 任务帮助、补全/手册、真实终端输出、命令绑定定位与按实际轮次分配 | 保留隐式双重归属与已有响应文件行为；子进程三流仍直接继承 |
+| v0.7.0 | 可选丢弃或分开保存子进程输出 | 仅在显式选用时改变输出，详见文首 |
 
 v0.4.1 兼容：命令面、退出码、资源字段与统计语义与 v0.4.0 相同，仅 envelope `version` 为 `0.4.1`；超大 `--timeout` 不再漏出未捕获异常。超时仍必须大于 0。
 
@@ -56,7 +69,7 @@ v0.5.0 兼容：不传 `--min-time` / `--max-runs` 时，命令面、退出码�
 |------|------|
 | `--json` | 机器轨输出（见 §4） |
 | `-q, --quiet` | 只输出平均值 |
-| `-v, --verbose` | 详细模式（可叠加，说明一律写 stderr）：`-v` 输出计时配置（固定轮数或自动采样目标与上限/预热/超时/资源采集/排除失败轮开关）与逐轮非 0 退出标注，并在人类轨结果块末尾追加 `Environment:` 段（os/arch、cpus、memory、cwd；环境快照属结果数据，随人类轨走 stdout），`-vv` 每轮结束追加资源诊断行（仅 `--resources`，字段集按平台分派：Windows 报峰值内存、Linux 报该轮 `VmHWM` 下界、macOS 仅在该轮创新高时报 `ru_maxrss`），`-q` 时全部抑制；被计时命令自身的 stdout/stderr 从不被捕获或重定向，而是由子进程直接继承 timex 的句柄。**v0.4**：非 0 退出的摘要提示在人类轨默认写出（不必 `-v`）；`--json` 轨只把计数放进 `statistics.nonzero_runs`，不额外写 stderr |
+| `-v, --verbose` | 详细模式（可叠加，说明一律写 stderr）：`-v` 输出计时配置（固定轮数或自动采样目标与上限/预热/超时/资源采集/排除失败轮开关）与逐轮非 0 退出标注，并在人类轨结果块末尾追加 `Environment:` 段（os/arch、cpus、memory、cwd；环境快照属结果数据，随人类轨走 stdout），`-vv` 每轮结束追加资源诊断行（仅 `--resources`，字段集按平台分派：Windows 报峰值内存、Linux 报该轮 `VmHWM` 下界、macOS 仅在该轮创新高时报 `ru_maxrss`），`-q` 时全部抑制；被计时命令默认继承 timex 的标准句柄，显式输出策略见 §2.2。**v0.4**：非 0 退出的摘要提示在人类轨默认写出（不必 `-v`）；`--json` 轨只把计数放进 `statistics.nonzero_runs`，不额外写 stderr |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
 | `-h, --help` / `-V, --version` | 帮助 / 版本 |
 | `--completion <bash\|zsh\|pwsh>` | 单独生成当前会话可加载的补全脚本，不启动命令、不写 profile |
@@ -71,6 +84,8 @@ v0.5.0 兼容：不传 `--min-time` / `--max-runs` 时，命令面、退出码�
 | `--runs <N>` | 1 | 执行轮数（正整数） |
 | `--warmup <N>` | 0 | 预热轮数（不计入统计） |
 | `--timeout <duration>` | 无 | 单轮超时（格式：`500ms`, `5s`, `1.5s`, `1m`, `1m30s`）。必须大于 0。单段或累计后不是有限值，或超出 `TimeSpan`，为 `invalid_duration` / 退出码 3 |
+| `--discard-child-output` | false | 丢弃两路子输出，需显式 `--`，不能同时保存 |
+| `--child-output-dir DIR` | 无 | 在已有目录独占新建两份输出文件，需显式 `--`，不能同时丢弃 |
 | `--resources` | false | 采集被计时命令的资源用量（Windows/Linux/macOS **全平台支持，字段集因平台而异**：Windows 报峰值工作集/分页内存 + CPU 三分量，Linux/macOS 报最大常驻集 + CPU 三分量 + 缺页/上下文切换四计数；其余平台字段为 null，`-v` 时 stderr 提示不支持）。Windows 峰值内存为尽力而为的下界估计；Unix `max_rss_bytes` **不是**可做差的累计 CPU，见 §4.2 |
 | `--exclude-failures` | false | **v0.4**：非 0 退出轮次仍写入 `timings[]` 且 timex 仍返回 0，但不进入 `statistics` 的 min/max/avg/median/stddev/total/p95/p99；`statistics.nonzero_runs` 仍计全部非 0 轮。默认关闭（失败轮进入统计，与 v0.3 兼容）。**v0.5**：只影响上述时间统计，不追加补成功轮次，也不改变资源聚合与采样预算 |
 | `--min-time <duration>` | 无 | **v0.5**：自动采样的累计测量目标。时长语法与 `--timeout` 相同，必须为正且可落入 `TimeSpan`。必须与 `--max-runs` 同时出现 |
@@ -107,7 +122,7 @@ timex --runs 5 --exclude-failures -- flaky-cmd # 5 轮计时，非 0 轮不进�
 timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 轮即停
 ```
 
-子进程输出与报告共享通道；上面的 dotnet build/test 会自行输出，带 --json 也不意味着整个 stdout 是单份 JSON。需要完整 JSON 时使用静默命令（如自建 Git 仓库中的 git diff --quiet），或显式选择 shell 安排子命令重定向。当前 -h 的六条 Git/补全/手册示例另逐条黑盒执行。
+默认子进程输出与报告共享通道；上面的 dotnet build/test 会自行输出，带 --json 也不意味着整个 stdout 是单份 JSON。需要完整 JSON 时可显式丢弃或分开保存两路子输出。当前 -h 的八条示例逐条实测。
 
 ### 2.4 stdin 批处理
 
@@ -118,7 +133,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | 所有轮次执行完成（被测命令可能非 0，timex 仍报告成功） |
-| 1 | 一般性失败 | 被计时命令无法启动（找不到可执行文件或权限不足）、取消、标准流读写失败或入口兜底失败 |
+| 1 | 一般性失败 | 被计时命令无法启动（找不到可执行文件或权限不足）、取消、子输出隔离失败、标准流读写失败或入口兜底失败 |
 | 2 | 用法错误 | 缺少命令参数、非法 flag、`--runs 0`；`--min-time` / `--max-runs` 缺项、重复，或与显式 `--runs` 冲突 |
 | 3 | 输入无效 | `--timeout` 或 `--min-time` 格式非法、非正（含 `0s` / `0ms`），或单段/累计超出 `TimeSpan`；`--max-runs` 不是 `1..100000` 的整数 |
 | 4 | 资源不存在 | 全局保留；本工具不直接产生，命令启动失败沿用 1 |
@@ -126,9 +141,9 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 | 10-63 | 暂无占用 | 预留 |
 | 124 | 超时 | `--timeout` 到期，子进程被终止（对齐 GNU timeout） |
 
-截至 v0.6.2 实际可能出现的退出码：0、1、2、3、124；4、5 与 10-63 保留。超大 `--timeout` / `--min-time` 仍是 3，不是未捕获异常。`--exclude-failures` 不改变退出码。自动采样达到轮次上限但未达到目标仍是 0。
+截至 v0.7.0 实际可能出现的退出码：0、1、2、3、124；4、5 与 10-63 保留。超大 `--timeout` / `--min-time` 仍是 3，不是未捕获异常。`--exclude-failures` 不改变退出码。自动采样达到轮次上限但未达到目标仍是 0。
 
-**退出码透传语义（红线）**：timex 的职责是"给命令计时"，计时这件事只要完成就返回 0。被计时命令自身的非 0 退出码**不透传为 timex 的退出码**，只体现在结果数据的 `timings[].exit_code` 中（`-v` 时额外在 stderr 标注该轮次）。只有 timex 自身的错误（命令无法启动=1、用法错误=2、输入无效=3、超时=124）才改变退出码。
+**退出码透传语义（红线）**：timex 的职责是"给命令计时"，计时这件事只要完成就返回 0。被计时命令自身的非 0 退出码**不透传为 timex 的退出码**，只体现在结果数据的 `timings[].exit_code` 中（`-v` 时额外在 stderr 标注该轮次）。只有 timex 自身的错误（命令无法启动或隔离子输出失败=1、用法错误=2、输入无效=3、超时=124）才改变退出码。
 
 ## 4. JSON 输出
 
@@ -139,7 +154,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 ```json
 {
   "tool": "timex",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "command": "timex",
   "ok": true,
   "result": {
@@ -251,7 +266,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 ```json
 {
   "tool": "timex",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "command": "timex",
   "ok": false,
   "result": null,
@@ -315,7 +330,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 
 ### 4.3 错误码（error.code）
 
-`command_not_found` · `command_failed` · `invalid_duration` · `invalid_max_runs` · `usage_error` · `timeout` · `cancelled`（Ctrl+C 中断计时，退出码 1）
+`command_not_found` · `command_failed` · `child_output_error` · `invalid_duration` · `invalid_max_runs` · `usage_error` · `timeout` · `cancelled`（Ctrl+C 中断计时，退出码 1）
 
 `invalid_max_runs`（v0.5）：`--max-runs` 的 token 不是 `1..100000` 的整数。退出码 **3**。缺项、重复和与显式 `--runs` 的冲突仍是 `usage_error` / **2**，不占用这个码。
 
@@ -343,7 +358,7 @@ timex --min-time 2s --max-runs 20 -- dotnet build # 累计测量到 2s 或 20 �
 - ❌ 不把 Unix 峰值宣传为进程树同时占用或精确每轮 RSS；不做 `wait4` 替换 .NET wait 路径（v0.3 非目标仍有效）
 - ❌ 不做 hyperfine 式默认中止、离群检测、markdown/csv 导出（已有 `--json`）
 - ❌ v0.5 不做 `compare`、prepare/cleanup、失败重试、命令重放、离群剔除或环境隔离。自动采样只按累计测量时长和轮次上限停止，不改上述非目标
-- ❌ 不把 `--min-time` 做成墙钟硬截止，也不为它新增捕获子进程 stdout/stderr 的模式；子进程输出继续继承 timex 句柄
+- ❌ 不把 `--min-time` 做成墙钟硬截止，采样本身不改变子进程输出策略
 
 ## 7. 依赖评估
 

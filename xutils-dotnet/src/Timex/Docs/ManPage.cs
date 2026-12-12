@@ -3,7 +3,7 @@ namespace Timex;
 /// <summary>完整手册；选项/业务边界与任务帮助分开，版本同源。</summary>
 internal static class ManPage
 {
-    internal static string Text => ($".TH TIMEX 1 \"2026-11-24\" \"timex {JsonOut.ToolVersion}\" \"xutils\"\n" + Body).ReplaceLineEndings("\n");
+    internal static string Text => ($".TH TIMEX 1 \"2026-12-13\" \"timex {JsonOut.ToolVersion}\" \"xutils\"\n" + Body).ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         timex \- 给外部命令计时、预热和重复测量
@@ -24,6 +24,13 @@ internal static class ManPage
         .br
         shell内建需明确经其shell运行，例如PowerShell用pwsh、POSIX用sh。
         .SH OPTIONS
+        .TP
+        .B \-\-discard\-child\-output
+        丢弃被测程序的标准输出与错误，保留标准输入。与保存模式互斥，均需用 \-\- 分隔命令。
+        .TP
+        .B \-\-child\-output\-dir DIR
+        在已有可信目录独占新建 stdout.bin 和 stderr.bin，按流保存预热及测量轮的原始字节，不加分隔符。
+        不覆盖已有文件，超时或失败后可能留下部分内容。请妥善保管文件。
         .TP
         .B \-\-runs N
         固定测量轮数，正整数，默认1。
@@ -93,11 +100,11 @@ internal static class ManPage
         .br
         隐式命令的首项即使同名为timex也保留，不当作解析器根标识丢弃。
         .SH STANDARD STREAMS
-        被测进程直接继承标准输入、输出和错误；timex不捕获或重编码其内容。
+        默认继承标准输入、输出和错误。选择丢弃或保存输出时，计时包括排空两路管道。
         .br
-        子进程输出与计时报告共用通道。需要纯JSON时，被测命令应保持静默。
+        默认与报告共用通道。需要纯 JSON 时，可丢弃或分开保存子进程输出。
         .br
-        如需重定向，应在自己明确选择的shell命令内部安排；timex不解释重定向符。
+        直接子进程结束后最多等 3 秒收尾。单轮时限仍适用。timex 不解释重定向符。
         .br
         timex自身文本在Windows真终端使用Unicode，重定向/Unix为无BOM UTF8。
         .br
@@ -116,7 +123,7 @@ internal static class ManPage
         计时完成；被测命令可能非0，退出码记录在逐轮结果。
         .TP
         .B 1
-        命令无法启动、取消、标准流读写失败或入口兜底失败。
+        命令无法启动、取消、子进程输出隔离失败、标准流读写失败或入口兜底失败。
         .TP
         .B 2
         缺少命令、用法错误或选项组合无效。
@@ -141,6 +148,8 @@ internal static class ManPage
         timex --runs 5 --warmup 1 -- git --version
         timex --timeout 5s -- git --version
         timex --min-time 500ms --max-runs 20 -- git --version
+        timex --json --discard-child-output -- git --version
+        timex --json --child-output-dir . -- git --version
         timex --completion bash > timex-completion.bash
         timex --man > timex.1
         .fi

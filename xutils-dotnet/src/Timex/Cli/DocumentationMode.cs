@@ -12,7 +12,7 @@ internal static class DocumentationMode
         bool manualSpecified = parsed.GetResult(options.Man) is OptionResult { IdentifierTokenCount: > 0 };
         if (shell is null && !manualSpecified) return null;
         Option[] timing = [options.Json, tools.Runs, tools.Warmup, tools.Timeout, tools.Resources,
-            tools.ExcludeFailures, tools.MinTime, tools.MaxRuns];
+            tools.ExcludeFailures, tools.MinTime, tools.MaxRuns, tools.DiscardChildOutput, tools.ChildOutputDir];
         bool duplicate = new Option[] { options.Completion, options.Man }
             .Any(option => parsed.GetResult(option) is OptionResult { IdentifierTokenCount: > 1 });
         if (manualSpecified && !manual || shell is not null && manualSpecified || duplicate

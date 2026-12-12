@@ -37,6 +37,11 @@ if os.name == 'nt':
 rows = []
 history = []
 cases = [
+    ('建议丢弃子进程输出', ['--disc'], ['--discard-child-output']),
+    ('建议分开保存子进程输出', ['--child'], ['--child-output-dir']),
+    ('不建议同时保存', ['--discard-child-output', '--child'], []),
+    ('不建议同时丢弃', ['--child-output-dir', '.', '--disc'], []),
+    ('分隔后不建议隔离选项', ['--', 'child', '--disc'], []),
     ('runner选项', ['--ru'], ['--runs']),
     ('采样不建议固定轮次', ['--min-time', '1s', '--ru'], []),
     ('固定轮次不建议采样', ['--runs', '2', '--min'], []),

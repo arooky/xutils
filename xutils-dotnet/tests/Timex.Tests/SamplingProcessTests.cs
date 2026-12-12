@@ -31,7 +31,7 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
         Assert.Contains("FORWARD-TOKEN", File.ReadAllText(work.Journal));
 
         JsonElement root = TimexProcess.Envelope(result.StdOut);
-        Assert.Equal("0.6.2", root.GetProperty("version").GetString());
+        Assert.Equal("0.7.0", root.GetProperty("version").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         JsonElement body = root.GetProperty("result");
         Assert.Equal(1, body.GetProperty("runs").GetInt32());
@@ -206,29 +206,37 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
         Assert.False(File.Exists(invalid.Journal));
     }
 
-    [Fact]
-    public void Timeout_LeavesNoHelperChild()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Timeout_LeavesNoHelperChild(bool discard)
     {
         using WorkDir work = WorkDir.Create();
-        CliResult result = TimexProcess.Run(
-            "--json", "--timeout", "2s", "--min-time", "30s", "--max-runs", "4", "--",
+        string[] options = discard ? ["--discard-child-output"] : [];
+        CliResult result = TimexProcess.Run([
+            "--json", .. options, "--timeout", "2s", "--min-time", "30s", "--max-runs", "4", "--",
             _helper.ExePath,
             "--journal", work.Journal,
             "--sleep-ms", "30000",
             "--spawn-child-ms", "30000",
             "--child-pid", work.ChildPid,
-            "--child-journal", work.ChildJournal);
+            "--child-journal", work.ChildJournal]);
         Assert.Equal(124, result.Exit);
+        using var doc = JsonDocument.Parse(result.StdOut);
+        Assert.Equal("timeout", doc.RootElement.GetProperty("error").GetProperty("code").GetString());
         Assert.Equal(1, work.ParentStarts);
         Assert.True(File.Exists(work.ChildPid));
         int pid = int.Parse(File.ReadAllText(work.ChildPid).Trim(), CultureInfo.InvariantCulture);
         Assert.True(ProcessTree.WaitUntilDead(pid, TimeSpan.FromSeconds(5)));
     }
 
-    [Fact]
-    public async Task CancelToken_LeavesNoHelperChild_AndDoesNotStartNextRun()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CancelToken_LeavesNoHelperChild_AndDoesNotStartNextRun(bool capture)
     {
         using WorkDir work = WorkDir.Create();
+        using ChildOutput? output = capture ? ChildOutput.Create(work.Root) : null;
         using var cts = new CancellationTokenSource();
         Task watch = Task.Run(() =>
         {
@@ -247,20 +255,23 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
                 "--child-journal", work.ChildJournal,
             ],
             runs: 1, warmup: 0, timeout: null, cts.Token,
-            sampling: new SamplingBudget(60_000, 5)));
+            sampling: new SamplingBudget(60_000, 5), childOutput: output));
         await watch;
         Assert.Equal(1, work.ParentStarts);
         int pid = int.Parse(File.ReadAllText(work.ChildPid).Trim(), CultureInfo.InvariantCulture);
         Assert.True(ProcessTree.WaitUntilDead(pid, TimeSpan.FromSeconds(5)));
     }
 
-    [Fact]
-    public void CancelSignal_OnRealTimex_LeavesNoHelperChild()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CancelSignal_OnRealTimex_LeavesNoHelperChild(bool capture)
     {
         using WorkDir work = WorkDir.Create();
+        string[] options = capture ? ["--child-output-dir", work.Root] : [];
         string[] args =
         [
-            "--min-time", "30s", "--max-runs", "4", "--",
+            .. options, "--min-time", "30s", "--max-runs", "4", "--",
             _helper.ExePath,
             "--journal", work.Journal,
             "--sleep-ms", "20000",

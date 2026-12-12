@@ -40,6 +40,8 @@ public partial class CliTests
     [InlineData("--completion", "bash", "--runs", "2")]
     [InlineData("--man", "--warmup", "1")]
     [InlineData("--man", "--resources")]
+    [InlineData("--man", "--child-output-dir", ".")]
+    [InlineData("--completion", "bash", "--discard-child-output")]
     [InlineData("--man", "--", "未执行的命令")]
     [InlineData("--man", "ordinary-command")]
     [InlineData("--man", "--man")]

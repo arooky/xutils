@@ -29,6 +29,9 @@ internal sealed class TimexException(string code, string message, int exitCode) 
     internal static TimexException UsageError(string message)
         => new("usage_error", message, ExitCodes.Usage);
 
+    internal static TimexException ChildOutputError()
+        => new("child_output_error", "无法创建、写入或收完子进程输出", ExitCodes.Failure);
+
     /// <summary>单轮执行超时 → 退出码 124（对齐 GNU timeout，conventions §2）。</summary>
     internal static TimexException Timeout(string cmd, TimeSpan duration)
         => new("timeout", $"command '{cmd}' timed out after {FormatDuration(duration)}", ExitCodes.Timeout);
