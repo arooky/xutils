@@ -60,7 +60,8 @@ internal static class JsonChecker
         string? jsonPointer = null,
         string? expectedType = null,
         bool sortKeys = false,
-        bool allowLeadingBom = true)
+        bool allowLeadingBom = true,
+        PointerAssertion[]? assertions = null)
     {
         // jsonl 记录不允许前导 BOM。非法 UTF-8 先于 BOM 拒绝，避免把坏字节交给剥 BOM 路径。
         if (!allowLeadingBom)
@@ -158,7 +159,7 @@ internal static class JsonChecker
                 }
             }
 
-            return CheckResult.Ok(
+            CheckResult result = CheckResult.Ok(
                 source,
                 kind,
                 propertyCount,
@@ -169,6 +170,26 @@ internal static class JsonChecker
                 duplicates,
                 getValue,
                 expectedType);
+            if (assertions is not { Length: > 0 })
+            {
+                return result;
+            }
+
+            var items = new AssertionResult[assertions.Length];
+            int failures = 0;
+            for (int i = 0; i < assertions.Length; i++)
+            {
+                items[i] = assertions[i].Evaluate(root);
+                if (!items[i].Passed) failures++;
+            }
+
+            return result with
+            {
+                Assertions = items,
+                Valid = failures == 0,
+                ErrorCode = failures == 0 ? null : "assertion_failed",
+                Message = failures == 0 ? null : $"{items.Length} 条节点断言中有 {failures} 条未通过",
+            };
         }
         catch (JsonException ex)
         {
@@ -447,7 +468,7 @@ internal static class JsonChecker
     private static int ToOneBased(long? zeroBased)
         => (int)Math.Max(0, zeroBased ?? 0) + 1;
 
-    private static string RootKind(JsonValueKind kind) => kind switch
+    internal static string RootKind(JsonValueKind kind) => kind switch
     {
         JsonValueKind.Object => "object",
         JsonValueKind.Array => "array",

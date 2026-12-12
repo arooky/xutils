@@ -32,6 +32,7 @@ internal static partial class CommandRuntime
             int? documentation = DocumentationMode.TryExecute(parseResult, globals, fileArgument, literalFiles);
             if (documentation is not null) return documentation.Value;
             ctx = ctx with { InputFormat = RunContext.ReadInputFormat(parseResult, globals.InputFormat) };
+            ctx = ctx with { Assertions = ctx.ReadAssertions(parseResult, globals.Assertions) };
             string[] parsedFiles = parseResult.GetValue(fileArgument) ?? [];
             foreach (string file in parsedFiles)
                 if (file != "-" && file.StartsWith('-'))
@@ -139,7 +140,8 @@ internal static partial class CommandRuntime
         {
             byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
             CheckResult result = JsonChecker.Check(
-                utf8, source, ctx.Pretty, ctx.DuplicateKeys, ctx.Get, ctx.ExpectType, ctx.SortKeys);
+                utf8, source, ctx.Pretty, ctx.DuplicateKeys, ctx.Get, ctx.ExpectType, ctx.SortKeys,
+                assertions: ctx.Assertions);
             WriteResult(ctx, result, utf8, multi);
             return result.Valid ? ExitCodes.Ok : ExitCodes.ResultNo;
         }

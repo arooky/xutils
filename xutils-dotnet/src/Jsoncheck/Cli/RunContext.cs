@@ -9,7 +9,7 @@ namespace Jsoncheck;
 /// </summary>
 internal sealed record RunContext(
     bool Json, bool Quiet, int Verbose, bool Color, bool ErrorColor, bool Pretty, bool DuplicateKeys, string? Get,
-    string? ExpectType, bool SortKeys, string InputFormat)
+    string? ExpectType, bool SortKeys, string InputFormat, PointerAssertion[]? Assertions = null)
 {
     /// <summary>从 ParseResult 提取运行上下文（颜色顺序：--no-color > NO_COLOR > 非 TTY，conventions §3.3）。</summary>
     internal static RunContext From(ParseResult parseResult, GlobalOptions globals)
@@ -27,6 +27,27 @@ internal sealed record RunContext(
             ExpectType: ReadExpectType(parseResult, globals.ExpectType),
             SortKeys: parseResult.GetValue(globals.SortKeys),
             InputFormat: "json");
+    }
+
+    internal PointerAssertion[]? ReadAssertions(ParseResult parseResult, Option<string[]> option)
+    {
+        if (parseResult.GetResult(option) is not OptionResult { IdentifierTokenCount: > 0 } result)
+        {
+            return null;
+        }
+
+        if (Get is not null || Pretty || SortKeys)
+        {
+            throw JsoncheckException.Usage("--assert 不能与 --get、--pretty 或 --sort-keys 同用");
+        }
+
+        // 多值选项可能把紧邻的下一个选项作为参数。合法的类型名和指针均不以减号开头。
+        if (result.Tokens.Count != result.IdentifierTokenCount || result.Tokens.Any(token => token.Value.StartsWith('-')))
+        {
+            throw JsoncheckException.Usage("每个 --assert 需要一个参数");
+        }
+
+        return result.Tokens.Select(token => PointerAssertion.Parse(token.Value)).ToArray();
     }
 
     /// <summary>

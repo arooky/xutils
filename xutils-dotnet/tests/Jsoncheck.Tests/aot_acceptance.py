@@ -140,7 +140,7 @@ def error_case(name, args, code, error, stdin=b'', record=False):
 
 help_text = case('帮助', ['--help'], stdout_encoding='utf-8',
                  validate=lambda out, err: not err and '示例:' in out)
-case('版本', ['--version'], validate=lambda out, err: not err and out.strip() == 'jsoncheck 0.8.2')
+case('版本', ['--version'], validate=lambda out, err: not err and out.strip() == 'jsoncheck 0.9.0')
 examples = [
     ['config.json'], ['--json', '-'], ['--pretty', 'config.json'],
     ['--duplicate-keys', 'dup.json'], ['a.json', 'b.json'], ['good.json', 'bad.json'],
@@ -246,6 +246,11 @@ for mode in ('json', 'jsonl'):
     error_case(f'{mode} 根类型优先求值', [*args, '--expect-type', 'array', '--get', '/missing', '-'], 1, 'type_mismatch', b'{}', True)
     error_case(f'{mode} 目录读取前拒绝', [*args, str(fixtures)], 3, 'not_a_file')
     error_case(f'{mode} 缺文件', [*args, 'missing.json'], 4, 'not_found')
+case('多条件区分缺失、类型不符与空值', ['--json', '--assert', '/missing', '--assert', 'string:/x',
+     '--assert', 'null:/x', '-'], 1, stdin=b'{"x":null}', validate=lambda out, err:
+     not err and json.loads(out)['error']['code'] == 'assertion_failed' and
+     [(a['actual_type'], a['error_code']) for a in json.loads(out)['result']['assertions']] ==
+     [(None, 'not_found'), ('null', 'type_mismatch'), ('null', None)])
 case('空 Pointer 保留重复成员', ['--get', '', '-'], stdin=b'{"a":1,"a":2}', validate=lambda out, err: out == '{"a":1,"a":2}\n' and not err)
 case('未引用重复键不影响节点', ['--get', '/ok', '-'], stdin=b'{"a":1,"a":2,"ok":3}', validate=lambda out, err: out == '3\n' and not err)
 case('Pointer 转义', ['--get', '/a~1b/~0', '-'], stdin=b'{"a/b":{"~":4}}', validate=lambda out, err: out == '4\n' and not err)

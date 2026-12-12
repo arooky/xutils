@@ -54,6 +54,7 @@ def call(name, args, code=0, data=b'', validate=lambda out, err: not err):
 help_text = call('根帮助', ['-h'])
 expected = ['jsoncheck config.json', 'jsoncheck a.json b.json', 'jsoncheck --json -',
     'jsoncheck --pretty --sort-keys config.json', 'jsoncheck --get /name config.json',
+    'jsoncheck --assert /name --assert string:/name config.json',
     'jsoncheck --input-format jsonl --get /ok events.jsonl',
     'jsoncheck --completion bash > jsoncheck-completion.bash', 'jsoncheck --man > jsoncheck.1']
 assert [line.strip() for line in help_text.splitlines() if line.startswith('  jsoncheck ')][3:] == expected
@@ -63,10 +64,12 @@ call('示例-多文件', ['a.json', 'b.json'], validate=lambda out, err: len(out
 call('示例-标准输入JSON报告', ['--json', '-'], data=original, validate=lambda out, err: json.loads(out)['ok'] and not err)
 call('示例-美化排序', ['--pretty', '--sort-keys', 'config.json'], validate=lambda out, err: json.loads(out) == json.loads(original) and out.index('"a"') < out.index('"name"') < out.index('"ok"') and not err)
 call('示例-Pointer取值', ['--get', '/name', 'config.json'], validate=lambda out, err: json.loads(out) == '中文😀' and not err)
+call('示例-多条件断言', ['--assert', '/name', '--assert', 'string:/name', 'config.json'],
+     validate=lambda out, err: out.startswith('valid\n') and out.count('status=passed') == 2 and not err)
 call('示例-JSONL逐条取值', ['--input-format', 'jsonl', '--get', '/ok', 'events.jsonl'], validate=lambda out, err: out == 'true\nfalse\n' and not err)
 completion = call('示例-补全', ['--completion', 'bash'], validate=lambda out, err: out.startswith('# jsoncheck') and not err)
 (root / 'jsoncheck-completion.bash').write_text(completion, encoding='utf-8')
-manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.8.2' in out and not err)
+manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.9.0' in out and not err)
 (root / 'jsoncheck.1').write_text(manual, encoding='utf-8')
 call('普通文件名不被工件抢占', ['completion', 'man'])
 call('显式分隔后文件逐字保留', ['--', '--pretty', '@literal'])

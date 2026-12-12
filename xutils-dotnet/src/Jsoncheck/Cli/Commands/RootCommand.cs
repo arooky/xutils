@@ -21,6 +21,7 @@ internal static class RootCommand
           jsoncheck --json -
           jsoncheck --pretty --sort-keys config.json
           jsoncheck --get /name config.json
+          jsoncheck --assert /name --assert string:/name config.json
           events.jsonl 每行一份 JSON，例如 {"ok":true}。
           jsoncheck --input-format jsonl --get /ok events.jsonl
           下列重定向会创建或覆盖文件。

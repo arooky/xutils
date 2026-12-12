@@ -142,7 +142,8 @@ internal static partial class CommandRuntime
                 jsonPointer: ctx.Get,
                 expectedType: ctx.ExpectType,
                 sortKeys: false,
-                allowLeadingBom: false);
+                allowLeadingBom: false,
+                assertions: ctx.Assertions);
             return result with { RecordLine = frame.RecordLine };
         }
         catch (JsoncheckException ex) when (ex.Code == "invalid_encoding")

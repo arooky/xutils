@@ -3,7 +3,7 @@ namespace Jsoncheck;
 /// <summary>完整手册与任务帮助分开，版本同源。</summary>
 internal static class ManPage
 {
-    internal static string Text => ($".TH JSONCHECK 1 \"2026-11-24\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    internal static string Text => ($".TH JSONCHECK 1 \"2026-12-13\" \"jsoncheck {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         jsoncheck \- 检查JSON配置和逐行记录
@@ -34,6 +34,13 @@ internal static class ManPage
         路径不存在或引用的成员不唯一时校验未通过，不选取最后值。
         .br
         JSON仅用于单文档；JSONL可逐记录/跨文件取值。输出仍是JSON值。
+        .TP
+        .B \-\-assert [type:]pointer
+        检查节点存在或类型，每次一条，可重复，按顺序列出所有结果。
+        .br
+        空指针表示根，null也算存在。类型同下方根类型选项，例如string:/name。
+        .br
+        缺失、成员不唯一或类型不符时返回1。不能与取值、美化、排序同用。
         .TP
         .B \-\-expect\-type type
         要求原文档根类型：object、array、string、number、boolean或null。
@@ -82,7 +89,7 @@ internal static class ManPage
         .br
         目录、FIFO、设备及指向它们的链接不是普通输入文件；普通文件链接可用。
         .br
-        不提供Schema、JSONC、查询语言或写回。
+        不按输入Schema校验文档，不提供JSONC、查询语言或写回。
         .br
         PowerShell无候选时可能继续显示宿主文件补全；脚本不执行候选。
         .SH EXAMPLES
@@ -92,6 +99,7 @@ internal static class ManPage
         jsoncheck --json -
         jsoncheck --pretty --sort-keys config.json
         jsoncheck --get /name config.json
+        jsoncheck --assert /name --assert string:/name config.json
         jsoncheck --input-format jsonl --get /ok events.jsonl
         jsoncheck --completion bash > jsoncheck-completion.bash
         jsoncheck --man > jsoncheck.1

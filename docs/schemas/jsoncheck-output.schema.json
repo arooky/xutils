@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:jsoncheck:output:0.9",
+  "title": "Jsoncheck 0.9 输出契约",
+  "description": "单文档报告或多文件、JSONL 输出中的一行。允许扩展字段。退出码、参数顺序及预期与实际类型的逐项比较由命令级测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": { "const": "jsoncheck" },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
+    "command": { "const": "jsoncheck" },
+    "ok": { "type": "boolean" },
+    "result": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/result" }] },
+    "error": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/error" }] }
+  },
+  "oneOf": [
+    {
+      "description": "校验通过，所有已执行的断言均通过。",
+      "properties": {
+        "ok": { "const": true },
+        "error": { "type": "null" },
+        "result": {
+          "$ref": "#/$defs/parsed",
+          "properties": {
+            "valid": { "const": true },
+            "message": { "type": "null" },
+            "assertions": { "items": { "properties": { "passed": { "const": true } } } }
+          }
+        }
+      }
+    },
+    {
+      "description": "读取、选项或输入错误，未形成文档或记录结果。",
+      "properties": {
+        "ok": { "const": false },
+        "result": { "type": "null" },
+        "error": {
+          "type": "object",
+          "properties": { "code": { "enum": ["usage", "invalid_path", "invalid_pointer", "not_found", "not_a_file", "invalid_encoding", "permission_denied"] } }
+        }
+      }
+    },
+    {
+      "description": "已形成文档或记录结果，校验未通过。",
+      "properties": {
+        "ok": { "const": false },
+        "error": { "type": "object" },
+        "result": {
+          "type": "object",
+          "properties": {
+            "valid": { "const": false },
+            "message": { "type": "string", "minLength": 1 },
+            "get": false
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "error": { "properties": { "code": { "const": "invalid_json" } } },
+            "result": { "$ref": "#/$defs/unparsed", "properties": { "line": { "type": "integer" }, "column": { "type": "integer" } } }
+          }
+        },
+        {
+          "properties": {
+            "error": { "properties": { "code": { "const": "invalid_encoding" } } },
+            "result": {
+              "$ref": "#/$defs/unparsed",
+              "required": ["record_line"],
+              "properties": { "line": { "type": "null" }, "column": { "type": "null" }, "expected_type": false }
+            }
+          }
+        },
+        {
+          "properties": {
+            "error": { "properties": { "code": { "const": "duplicate_keys" } } },
+            "result": {
+              "required": ["duplicates"],
+              "properties": {
+                "root_kind": { "$ref": "#/$defs/kind" },
+                "duplicates": { "minItems": 1 },
+                "assertions": false,
+                "line": { "type": "integer" },
+                "column": { "type": "integer" }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "error": { "properties": { "code": { "const": "type_mismatch" } } },
+            "result": { "$ref": "#/$defs/parsed", "required": ["expected_type"], "properties": { "assertions": false } }
+          }
+        },
+        {
+          "properties": {
+            "error": { "properties": { "code": { "enum": ["not_found", "ambiguous_pointer"] } } },
+            "result": { "$ref": "#/$defs/parsed", "properties": { "assertions": false, "pretty": false } }
+          }
+        },
+        {
+          "properties": {
+            "error": { "properties": { "code": { "const": "assertion_failed" } } },
+            "result": {
+              "$ref": "#/$defs/parsed",
+              "required": ["assertions"],
+              "properties": { "assertions": { "contains": { "properties": { "passed": { "const": false } } } } }
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "$defs": {
+    "kind": { "enum": ["object", "array", "string", "number", "boolean", "null"] },
+    "nullableKind": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/kind" }] },
+    "pointer": { "type": "string", "pattern": "^(?:/(?:[^~/]|~[01])*)*$" },
+    "position": { "type": "integer", "minimum": 1 },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": { "code": { "type": "string" }, "message": { "type": "string", "minLength": 1 } }
+    },
+    "duplicate": {
+      "type": "object",
+      "required": ["pointer", "key", "line", "column", "occurrence"],
+      "properties": {
+        "pointer": { "$ref": "#/$defs/pointer", "minLength": 1 },
+        "key": { "type": "string" },
+        "line": { "$ref": "#/$defs/position" },
+        "column": { "$ref": "#/$defs/position" },
+        "occurrence": { "type": "integer", "minimum": 2 }
+      }
+    },
+    "assertion": {
+      "type": "object",
+      "required": ["pointer", "expected_type", "actual_type", "passed", "error_code"],
+      "properties": {
+        "pointer": { "$ref": "#/$defs/pointer" },
+        "expected_type": { "$ref": "#/$defs/nullableKind" },
+        "actual_type": { "$ref": "#/$defs/nullableKind" },
+        "passed": { "type": "boolean" },
+        "error_code": { "enum": [null, "not_found", "ambiguous_pointer", "type_mismatch"] }
+      },
+      "oneOf": [
+        { "properties": { "passed": { "const": true }, "actual_type": { "$ref": "#/$defs/kind" }, "error_code": { "type": "null" } } },
+        { "properties": { "passed": { "const": false }, "actual_type": { "type": "null" }, "error_code": { "enum": ["not_found", "ambiguous_pointer"] } } },
+        {
+          "properties": {
+            "passed": { "const": false },
+            "expected_type": { "$ref": "#/$defs/kind" },
+            "actual_type": { "$ref": "#/$defs/kind" },
+            "error_code": { "const": "type_mismatch" }
+          }
+        }
+      ]
+    },
+    "unparsed": {
+      "properties": {
+        "root_kind": { "type": "null" },
+        "depth": { "type": "null" },
+        "pretty": false,
+        "duplicates": false,
+        "assertions": false
+      }
+    },
+    "parsed": {
+      "description": "解析成功且无重复键错误，此时不标行列。",
+      "type": "object",
+      "properties": {
+        "root_kind": { "$ref": "#/$defs/kind" },
+        "line": { "type": "null" },
+        "column": { "type": "null" },
+        "duplicates": { "maxItems": 0 }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["source", "valid", "root_kind", "property_count", "element_count", "depth", "bytes", "line", "column", "message"],
+      "properties": {
+        "source": { "type": "string", "minLength": 1 },
+        "valid": { "type": "boolean" },
+        "root_kind": { "$ref": "#/$defs/nullableKind" },
+        "property_count": { "type": ["integer", "null"], "minimum": 0 },
+        "element_count": { "type": ["integer", "null"], "minimum": 0 },
+        "depth": { "type": ["integer", "null"], "minimum": 1 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "line": { "type": ["integer", "null"], "minimum": 1 },
+        "column": { "type": ["integer", "null"], "minimum": 1 },
+        "message": { "type": ["string", "null"] },
+        "pretty": { "type": "string", "minLength": 1 },
+        "duplicates": { "type": "array", "items": { "$ref": "#/$defs/duplicate" } },
+        "get": true,
+        "expected_type": { "$ref": "#/$defs/kind" },
+        "record_line": { "$ref": "#/$defs/position", "maximum": 9223372036854775807 },
+        "assertions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/assertion" } }
+      },
+      "dependentSchemas": {
+        "record_line": { "properties": { "pretty": false } },
+        "get": { "properties": { "pretty": false } },
+        "assertions": { "properties": { "get": false, "pretty": false } }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "root_kind": { "const": "object" } } },
+          "then": { "properties": { "property_count": { "type": "integer" } } },
+          "else": { "properties": { "property_count": { "type": "null" } } }
+        },
+        {
+          "if": { "properties": { "root_kind": { "const": "array" } } },
+          "then": { "properties": { "element_count": { "type": "integer" } } },
+          "else": { "properties": { "element_count": { "type": "null" } } }
+        },
+        {
+          "if": { "properties": { "root_kind": { "type": "string" } } },
+          "then": { "properties": { "depth": { "type": "integer" } } }
+        }
+      ]
+    }
+  }
+}

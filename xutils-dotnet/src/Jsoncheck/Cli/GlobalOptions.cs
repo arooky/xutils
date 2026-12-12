@@ -15,6 +15,7 @@ internal sealed record GlobalOptions(
     Option<bool> Pretty,
     Option<bool> DuplicateKeys,
     Option<string?> Get,
+    Option<string[]> Assertions,
     Option<string> ExpectType,
     Option<bool> SortKeys,
     Option<string> InputFormat,
@@ -58,6 +59,13 @@ internal sealed record GlobalOptions(
             HelpName = "pointer",
             Arity = ArgumentArity.ExactlyOne,
         };
+        var assertionsOption = new Option<string[]>("--assert")
+        {
+            Description = "检查节点存在或类型，每次一条，可重复",
+            HelpName = "[type:]pointer",
+            Arity = ArgumentArity.OneOrMore,
+            AllowMultipleArgumentsPerToken = false,
+        };
         var expectTypeOption = new Option<string>("--expect-type")
         {
             Description = "要求原文档根类型：object/array/string/number/boolean/null",
@@ -87,6 +95,7 @@ internal sealed record GlobalOptions(
         root.Options.Add(sortKeysOption);
         root.Options.Add(duplicateKeysOption);
         root.Options.Add(getOption);
+        root.Options.Add(assertionsOption);
         root.Options.Add(expectTypeOption);
         root.Options.Add(inputFormatOption);
         var completionOption = new Option<string?>("--completion")
@@ -101,6 +110,6 @@ internal sealed record GlobalOptions(
 
         return new GlobalOptions(
             jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption,
-            expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption);
+            assertionsOption, expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption);
     }
 }

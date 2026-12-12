@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -11,6 +12,14 @@ internal sealed record DuplicateHit(
     int Line,
     int Column,
     int Occurrence);
+
+/// <summary>仅记录指针、类型和检查结果，不复制节点内容。类型名 "null" 和未命中的 null 不同。</summary>
+internal sealed record AssertionResult(
+    string Pointer,
+    string? ExpectedType,
+    string? ActualType,
+    bool Passed,
+    string? ErrorCode);
 
 /// <summary>
 /// 单次校验结果（设计文档 §4.2）。人类轨与机器轨共用此模型（conventions §3.1）。
@@ -39,7 +48,9 @@ internal sealed record CheckResult(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     long? RecordLine = null,
     [property: JsonIgnore]
-    string? ErrorCode = null)
+    string? ErrorCode = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    AssertionResult[]? Assertions = null)
 {
     internal static CheckResult Ok(
         string source,
@@ -257,6 +268,7 @@ internal sealed record CheckResult(
             sb.Append("  ");
             sb.Append(OneLine(Message));
         }
+        AppendAssertions(sb, inline: true);
         sb.Append('\n');
         return sb.ToString();
     }
@@ -291,6 +303,7 @@ internal sealed record CheckResult(
             sb.Append(OneLine(Message));
         }
 
+        AppendAssertions(sb, inline: true);
         sb.Append('\n');
         return sb.ToString();
     }
@@ -347,7 +360,22 @@ internal sealed record CheckResult(
                 }
             }
         }
+        AppendAssertions(sb, inline: false);
         return sb.ToString();
+    }
+
+    private void AppendAssertions(StringBuilder sb, bool inline)
+    {
+        if (Assertions is null) return;
+        for (int i = 0; i < Assertions.Length; i++)
+        {
+            AssertionResult item = Assertions[i];
+            JsonEncodedText pointer = JsonEncodedText.Encode(item.Pointer, JavaScriptEncoder.UnsafeRelaxedJsonEscaping);
+            if (inline) sb.Append("  ");
+            sb.Append($"assert[{i + 1}] pointer=\"{pointer}\" expected={item.ExpectedType ?? "exists"}");
+            sb.Append($" actual={item.ActualType ?? "-"} status={item.ErrorCode ?? "passed"}");
+            if (!inline) sb.Append('\n');
+        }
     }
 
     /// <summary>

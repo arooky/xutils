@@ -29,6 +29,8 @@ internal sealed record EnvelopeDto(
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(CheckResult))]
+[JsonSerializable(typeof(AssertionResult))]
+[JsonSerializable(typeof(AssertionResult[]))]
 [JsonSerializable(typeof(DuplicateHit))]
 [JsonSerializable(typeof(DuplicateHit[]))]
 [JsonSerializable(typeof(ErrorDto))]

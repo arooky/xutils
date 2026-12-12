@@ -41,6 +41,11 @@ cases = [
     ('等号JSONL枚举', ['--input-format=jsonl'], ['--input-format=jsonl']),
     ('JSONL不建议美化', ['--input-format', 'jsonl', '--pr'], []),
     ('JSONL仍可取值', ['--input-format=jsonl', '--g'], ['--get']),
+    ('断言可重复', ['--assert', '/name', '--as'], ['--assert']),
+    ('取值不建议断言', ['--get', '/name', '--as'], []),
+    ('美化不建议断言', ['--pretty', '--as'], []),
+    ('断言不建议取值', ['--assert=/name', '--g'], []),
+    ('断言不建议美化', ['--assert', '/name', '--pr'], []),
     ('美化不建议取值', ['--pretty', '--g'], []),
     ('未美化不建议排序', ['--so'], []),
     ('美化可排序', ['--pretty', '--so'], ['--sort-keys']),
@@ -112,7 +117,7 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
             actual = [x[1:-1].replace("''", "'") if x.startswith("'") and x.endswith("'") else x for x in result['values']]
             if name.startswith('普通文件'):
                 actual = [value[2:] if value.startswith(('./', '.\\')) else value for value in actual]
-            if name in ('JSONL不建议美化', '取值不建议美化', '多文件不建议美化'):
+            if name in ('JSONL不建议美化', '取值不建议美化', '多文件不建议美化', '断言不建议美化'):
                 # 公开原生补全零候选会回退宿主文件。有效负例仍要求没有--pretty选项，
                 # 且此处只有可明确识别为文件的路径候选，不能把它冒充为选项建议。
                 rows.append(dict(shell=shell, name=name + '（宿主文件回退）', actual=actual,

@@ -37,7 +37,7 @@ VERSION_UPDATES = {
     "gitwhy": ("0.6.0", "0.6.2", 6),
     "hashx": (r"0\.13\.0", r"0\.13\.2", 2),
     "headx": (r"0\.14\.2", r"0\.14\.4", 1),
-    "jsoncheck": ("0.8.0", "0.8.2", 5),
+    "jsoncheck": ("0.8.0", "0.9.0", 5),
     "kvx": ("0.8.0", "0.8.2", 5),
     "linex": ("0.6.0", "0.6.2", 4),
     "newerx": ("0.5.0", "0.5.2", 3),
@@ -159,6 +159,34 @@ def verify_structure(original, run):
             assert expected_chunk.count(before) == 1
             expected_chunk = expected_chunk.replace(before, before.replace("-not $IsWindows -and ", ""))
             expected_chunk = expected_chunk.replace("# Linux 私有运行时的框架依赖 apphost", "# 私有运行时的框架依赖 apphost")
+        if name == "jsoncheck":
+            anchor = "\n    Invoke-Case -Name '非法 JSON（结果为否）'"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""
+    Invoke-Case -Name '--assert 节点存在且为 null' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('--json', '--assert', '/ok', '--assert', 'null:/ok', '-') `
+        -StdIn @('{"ok":null}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $items = $o.result.assertions
+            $o.ok -eq $true -and $items.Count -eq 2 -and $items[0].passed -eq $true -and
+                $null -eq $items[0].expected_type -and $items[0].actual_type -ceq 'null' -and
+                $items[1].expected_type -ceq 'null' -and $items[1].passed -eq $true
+        }
+
+    Invoke-Case -Name '--assert 缺失、类型不符后仍检查根' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('--json', '--assert', '/missing', '--assert', 'number:/ok', '--assert', 'object:', '-') `
+        -StdIn @('{"ok":null}') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $items = $o.result.assertions
+            $o.ok -eq $false -and $o.error.code -ceq 'assertion_failed' -and $items.Count -eq 3 -and
+                $items[0].error_code -ceq 'not_found' -and $null -eq $items[0].actual_type -and
+                $items[1].error_code -ceq 'type_mismatch' -and $items[1].actual_type -ceq 'null' -and
+                $items[2].pointer -ceq '' -and $items[2].passed -eq $true
+        }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "driftx":
             # 保留原用例，逐字核对本版新增断言和场景。
             old_help = " -match '变量原值' }"
