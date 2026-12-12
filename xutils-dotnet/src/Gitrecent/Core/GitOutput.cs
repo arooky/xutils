@@ -2,8 +2,13 @@ using System.Text;
 
 namespace Gitrecent;
 
+internal interface IGitStream
+{
+    void Append(ReadOnlySpan<char> chunk);
+}
+
 /// <summary>每个流有独立的严格解码状态；错误延至排空两流后报告，避免子进程被满管道阻塞。</summary>
-internal sealed class GitOutput(GitLogParser.Incremental? parser = null)
+internal sealed class GitOutput(IGitStream? parser = null)
 {
     internal const int DiagnosticLimit = 65536;
     private static readonly UTF8Encoding Strict = new(false, true);

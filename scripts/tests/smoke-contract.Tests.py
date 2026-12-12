@@ -33,7 +33,7 @@ VERSION_UPDATES = {
     "emptyx": ("0.4.4", "0.5.1", 2),
     "encx": ("0.12.0", "0.13.0", 3),
     "envx": ("0.6.0", "0.7.0", 2),
-    "gitrecent": ("0.7.0", "0.8.0", 5),
+    "gitrecent": ("0.7.0", "0.9.0", 5),
     "gitwhy": ("0.6.0", "0.7.0", 6),
     "hashx": (r"0\.13\.0", r"0\.14\.0", 2),
     "headx": (r"0\.14\.2", r"0\.15\.0", 1),
@@ -293,6 +293,13 @@ def verify_structure(original, run):
             assert expected_chunk.count(anchor) == 1
             extra = r"""        Invoke-Case -Name '--files-only --existing -0 按扩展名导出' -Exe $Gitrecent -Expect 0 -UseArgumentList `
             -CliArgs @('--files-only', '--existing', '-0', '--extensions', 'cs', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.StdOut.EndsWith("src/App.cs`0", [StringComparison]::Ordinal) -and
+                    $r.StdOut.Split([char]0).Length -eq 2 -and $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--net 只列两端不同的源文件' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--files-only', '--net', '--range', 'base..master', '--extensions', 'cs', '--existing', '-0', $gitrecentRepo) `
             -Validate { param($r)
                 $r.StdOut.EndsWith("src/App.cs`0", [StringComparison]::Ordinal) -and
                     $r.StdOut.Split([char]0).Length -eq 2 -and $r.StdErr.Length -eq 0

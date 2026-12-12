@@ -1,10 +1,19 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 版本：v0.8.0 · 技术栈：C#/.NET · 修订：2026-12-13。
+> 版本：v0.9.0 · 技术栈：C#/.NET · 修订：2026-12-13。
 
 [日常用法与示例](../user/tools/gitrecent.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.9.0 两个版本的最终文件变化
+
+`gitrecent --files-only --net --range base..topic` 比较两个提交的树。历史清单回答哪些路径被提交触及，净变化只列两个端点仍有差异的路径。先改后还原的文件会从净变化中消失。允许反向、分叉和相同端点，直接比较，不寻找共同祖先，不纳入未提交修改。
+
+- `--net` 须配合 `--files-only` 和 `--range A..B`。沿用清单互斥规则，另与 `--limit`、`--author`、`--days`、`--since`、`--first-parent` 互斥，组合错误在运行 Git 前按 usage/2 拒绝。三点范围、端点缺失或不可解析按 invalid_range/3 处理。清单不接受 JSON，旧摘要 JSON 保持。
+- 两端分别解析为完整提交号，再执行一次 `git diff-tree --no-commit-id --no-renames --no-ext-diff --no-textconv --no-color -r --name-only -z A B -- [pathspec...]`。对照 Git 的两树比较，保留增删、模式变化、改名两端和 Git 链接路径，按仓库相对路径 Ordinal 去重升序。Git 处理路径筛选，扩展名过滤、`-0`、当前目录前缀、换行拒绝和 `--existing` 沿用现有清单。空清单退出 0。
+- 比较使用严格 UTF-8 和 NUL 记录，丢失终止符、空记录和非法相对路径按 git_failed/1 失败。每次 Git 30 秒，范围两流合计最多 64 MiB。净变化不遍历历史，不适用候选提交上限。超限返回 range_too_large/3，超时返回 timeout/124，不输出部分清单。
+- 历史清单仍用同一次日志查询。解析时按提交去重，按已选提交及扩展名计数，复用摘要路径排序，跳过全部提交和作者的存储。保留显式上限的多取一条和完整范围的候选保护。用同一合成日志对比旧摘要和清单路径结果、测量托管分配字节。分配量不代表端到端时延或常驻内存。
 
 ## v0.8.0 触及文件清单与大提交
 
@@ -52,7 +61,7 @@ gitrecent --man
 
 | v0.6.1（历史版本） | 无新 flag。使用无BOM UTF8 writer；当时的捕获管道验证不能证明真实控制台。CP936屏幕问题由0.7修复 | 只修入口输出装配，结束恢复原 writer、保留底层句柄；不改变 stdin、控制台代码页、查询、JSON字段与退出码；旧0.6.0标签保持 |
 
-v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.8.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
+v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.9.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -60,7 +69,8 @@ v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` 
 
 | Flag | 说明 |
 |------|------|
-| `--files-only` | 仅列历史触及路径，相对当前目录，默认 LF 结尾 |
+| `--net` | 配合 `--files-only --range A..B` 列端点净变化 |
+| `--files-only` | 默认仅列历史触及路径，相对当前目录，默认 LF 结尾 |
 | `--existing` | 仅列当前工作树中仍是普通文件的历史路径 |
 | `-0, --zero` | 为清单中每条路径追加 NUL，替代 LF |
 | `--json` | 机器轨输出（见 §4） |
@@ -291,7 +301,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5、124。`--range` �
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -336,7 +346,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.8.0",
+  "version": "0.9.0",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -472,7 +482,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.9.0`。
 
 ## 9. 实现与测试要点
 

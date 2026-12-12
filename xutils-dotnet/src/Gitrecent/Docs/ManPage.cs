@@ -69,7 +69,12 @@ internal static class ManPage
         按文件排行只列历史触及路径，每条以LF结束。先按触及次数降序，再按原路径序号升序去重。
         相对调用时的当前目录，跨盘用绝对路径。保留已删除路径，改名按Git实际列名。
         .br
-        不计算净差异。不能与JSON、quiet、verbose、group、heatmap合用。
+        默认不计算净差异。不能与JSON、quiet、verbose、group、heatmap合用。
+        .TP
+        .B \-\-net
+        需与 \-\-files\-only 和 \-\-range A..B 合用。直接比较两端提交的树，按原路径升序去重。
+        保留删除和改名的两端，排除已还原的变化。可按路径、扩展名和当前普通文件过滤。
+        不接受提交数量、作者、时间和第一父提交筛选。每次比较两流合计最多64MiB。
         .TP
         .B \-0, \-\-zero
         需与文件清单同用。每条以NUL结束，保留路径中的换行；行模式含换行返回3。
@@ -138,6 +143,7 @@ internal static class ManPage
         gitrecent \-\-files\-only \-0
         gitrecent \-\-files\-only \-\-existing \-0
         gitrecent \-\-range base..topic \-\-json
+        gitrecent \-\-files\-only \-\-net \-\-range base..topic
         gitrecent \-\-completion bash > gitrecent-completion.bash
         gitrecent \-\-man > gitrecent.1
         .fi

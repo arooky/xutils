@@ -4,22 +4,22 @@ namespace Gitrecent;
 
 internal static partial class FileList
 {
-    internal static void Write(RecentSummary summary, bool zero, bool existing)
+    internal static void Write(string repo, FileItem[] files, bool zero, bool existing)
     {
-        string prefix = Path.GetRelativePath(Environment.CurrentDirectory, summary.Repo);
+        string prefix = Path.GetRelativePath(Environment.CurrentDirectory, repo);
         if (OperatingSystem.IsWindows()) prefix = prefix.Replace('\\', '/');
         prefix = prefix == "." ? "" : prefix.TrimEnd('/') + "/";
         List<string>? selected = existing ? [] : null;
-        foreach (FileItem file in summary.Files)
+        foreach (FileItem file in files)
         {
-            if (existing && !IsRegular(summary.Repo, file.Path)) continue;
+            if (existing && !IsRegular(repo, file.Path)) continue;
             if (!zero && (prefix.AsSpan().ContainsAny('\r', '\n') || file.Path.AsSpan().ContainsAny('\r', '\n')))
                 throw new GitrecentException("invalid_path", "路径包含换行，请改用 --files-only -0。", ExitCodes.InvalidInput);
             selected?.Add(file.Path);
         }
 
         GitProcess.ThrowIfInterrupted();
-        IEnumerable<string> paths = selected ?? summary.Files.Select(file => file.Path);
+        IEnumerable<string> paths = selected ?? files.Select(file => file.Path);
         foreach (string path in paths)
         {
             Console.Write(prefix.Length == 0 && path == "-" ? "./" : prefix);

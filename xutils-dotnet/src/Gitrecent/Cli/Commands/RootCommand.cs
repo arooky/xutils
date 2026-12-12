@@ -19,6 +19,7 @@ internal sealed record QueryOptions(
     Option<bool> Heatmap,
     Option<string[]> Range,
     Option<bool> FilesOnly,
+    Option<bool> Net,
     Option<bool> Zero,
     Option<bool> Existing,
     Argument<string?> Repo,
@@ -50,6 +51,7 @@ internal static class RootCommand
           gitrecent --files-only --existing -0
           请将 base 和 topic 换成仓库内已有的两个引用。
           gitrecent --range base..topic --json
+          gitrecent --files-only --net --range base..topic
           下列重定向会创建或覆盖文件。
           gitrecent --completion bash > gitrecent-completion.bash
           gitrecent --man > gitrecent.1
@@ -135,7 +137,11 @@ internal static class RootCommand
         });
         var filesOnly = new Option<bool>("--files-only")
         {
-            Description = "仅列历史触及路径（相对当前目录，含已删路径），每行一条",
+            Description = "默认列历史触及路径（相对当前目录，含已删路径），每行一条",
+        };
+        var net = new Option<bool>("--net")
+        {
+            Description = "仅列两个版本间仍有差异的路径，需 --files-only 和 --range A..B",
         };
         var zero = new Option<bool>("--zero", "-0")
         {
@@ -146,6 +152,7 @@ internal static class RootCommand
             Description = "仅列当前仍为普通文件的路径，跳过链接；需 --files-only",
         };
         root.Options.Add(filesOnly);
+        root.Options.Add(net);
         root.Options.Add(zero);
         root.Options.Add(existing);
         root.Options.Add(limitOption);
@@ -172,7 +179,7 @@ internal static class RootCommand
         root.Arguments.Add(pathsArgument);
 
         query = new QueryOptions(
-            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, heatmapOption, rangeOption, filesOnly, zero, existing, repoArgument, pathsArgument);
+            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, heatmapOption, rangeOption, filesOnly, net, zero, existing, repoArgument, pathsArgument);
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {

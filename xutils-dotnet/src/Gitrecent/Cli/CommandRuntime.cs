@@ -21,6 +21,9 @@ internal static class CommandRuntime
         {
             if (DocumentationMode.TryExecute(parseResult, globals, query, dashPaths) is int code) return code;
             bool filesOnly = parseResult.GetValue(query.FilesOnly);
+            bool net = parseResult.GetValue(query.Net);
+            if (net && (!filesOnly || parseResult.GetResult(query.Range) is null))
+                throw GitrecentException.Usage("--net 需要与 --files-only 和 --range A..B 一起使用。");
             bool zero = parseResult.GetValue(query.Zero);
             bool existing = parseResult.GetValue(query.Existing);
             if (!filesOnly && (zero || existing))
@@ -29,6 +32,9 @@ internal static class CommandRuntime
                 || parseResult.GetValue(query.Heatmap)))
                 throw GitrecentException.Usage("--files-only 不能与 --json、--quiet、--verbose、--group 或 --heatmap 同用。");
             LogQuery logQuery = ReadQuery(parseResult, query, dashPaths);
+            if (net && (logQuery.Endpoints is null || logQuery.Limit is not null || logQuery.Author is not null
+                || logQuery.Days is not null || logQuery.Since is not null || logQuery.FirstParent))
+                throw GitrecentException.Usage("--net 直接比较两个版本，不接受提交数量、作者、时间或第一父提交筛选。");
             GitLogParser.ValidateQuery(logQuery);
 
             string repo = ResolveRepo(parseResult.GetValue(query.Repo));
@@ -39,6 +45,15 @@ internal static class CommandRuntime
                 string fromSha = GitProcess.ResolveCommit(identity.TopLevel, endpoints.From);
                 string toSha = GitProcess.ResolveCommit(identity.TopLevel, endpoints.To);
                 resolved = new ResolvedRange(endpoints.Expression, fromSha, toSha);
+            }
+
+            if (filesOnly)
+            {
+                FileItem[] files = net ? GitProcess.NetFiles(identity.TopLevel, logQuery, resolved!)
+                    : identity.Head is null && resolved is null ? []
+                    : GitProcess.HistoryFiles(identity.TopLevel, logQuery, resolved);
+                FileList.Write(identity.TopLevel, files, zero, existing);
+                return ExitCodes.Ok;
             }
 
             ParsedCommit[] parsed = identity.Head is null && resolved is null
@@ -55,8 +70,7 @@ internal static class CommandRuntime
 
             RecentSummary summary = GitLogParser.ToSummary(
                 identity.TopLevel, identity.Branch, identity.Head, logQuery, parsed, rangeInfo);
-            if (filesOnly) FileList.Write(summary, zero, existing);
-            else WriteResult(ctx, summary);
+            WriteResult(ctx, summary);
             return ExitCodes.Ok;
         }
         catch (GitrecentException e)

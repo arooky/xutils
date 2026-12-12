@@ -113,7 +113,23 @@ internal static class GitProcess
         throw GitrecentException.InvalidRangeEndpoint();
     }
 
+    internal static FileItem[] NetFiles(string repoPath, LogQuery query, ResolvedRange range)
+    {
+        string[] args = ["diff-tree", "--no-commit-id", "--no-renames", "--no-ext-diff", "--no-textconv",
+            "--no-color", "-r", "--name-only", "-z", range.FromSha, range.ToSha, "--", .. query.Paths];
+        var parser = new NetPaths(query.Extensions);
+        GitRun run = RunRaw(repoPath, args, boundOutput: true, parser);
+        if (run.Exit != 0) ThrowGitError(repoPath, run);
+        return parser.Complete();
+    }
+
     internal static ParsedCommit[] Log(string repoPath, LogQuery query, ResolvedRange? range)
+        => ReadLog(repoPath, query, range, filesOnly: false).Complete();
+
+    internal static FileItem[] HistoryFiles(string repoPath, LogQuery query, ResolvedRange? range)
+        => ReadLog(repoPath, query, range, filesOnly: true).CompleteFiles();
+
+    private static GitLogParser.Incremental ReadLog(string repoPath, LogQuery query, ResolvedRange? range, bool filesOnly)
     {
         int fetch = range is null
             ? query.Limit ?? GitLogParser.DefaultLimit
@@ -162,10 +178,10 @@ internal static class GitProcess
                 args.Add(path);
             }
         }
-        var parser = new GitLogParser.Incremental(fetch);
+        var parser = new GitLogParser.Incremental(fetch, listQuery: filesOnly ? query : null);
         GitRun run = RunRaw(repoPath, args, boundOutput: range is not null, parser);
         if (run.Exit != 0) ThrowGitError(repoPath, run);
-        return parser.Complete();
+        return parser;
     }
 
     private static bool IsFullOid(string value)
@@ -263,7 +279,7 @@ internal static class GitProcess
         => detail.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
             || detail.Contains("Access is denied", StringComparison.OrdinalIgnoreCase);
 
-    private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs, bool boundOutput = false, GitLogParser.Incremental? parser = null)
+    private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs, bool boundOutput = false, IGitStream? parser = null)
     {
         ThrowIfInterrupted();
         using Process process = StartGit(repoPath, gitArgs);
@@ -356,7 +372,7 @@ internal static class GitProcess
     }
 
     /// <summary>进程退出和双管道读取共享原30秒预算；范围仍只限制原stdout+stderr合计上限。</summary>
-    private static GitRun ReadOutput(Process process, int? cap, GitLogParser.Incremental? parser)
+    private static GitRun ReadOutput(Process process, int? cap, IGitStream? parser)
     {
         using var deadline = new CancellationTokenSource(TimeoutMs);
         long total = 0;

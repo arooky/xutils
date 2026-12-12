@@ -23,6 +23,7 @@ internal static class HelpText
 
     /// <summary>"示例 + 退出码表"附加段。</summary>
     internal static string Extra => """
+        --files-only 默认列历史触及路径。另加 --net --range A..B 比较两端，列出改名两端，排除已还原的改动。
         省略repo时查询当前仓库；单独一个位置参数是repo。
         当前仓库筛选文件用 gitrecent -- README.md；减号开头的仓库用 ./-repo。
         路径相对仓库根目录；-- 后全是路径筛选。没有匹配提交也返回0。

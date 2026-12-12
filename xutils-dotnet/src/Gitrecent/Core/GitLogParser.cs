@@ -140,11 +140,14 @@ internal static class GitLogParser
     }
 
     /// <summary>每次只拼接跨块的不完整行；完整文件行直接转为结果路径。</summary>
-    internal sealed class Incremental(int maxCommits = int.MaxValue, int maxLine = 64 * 1024 * 1024)
+    internal sealed class Incremental(int maxCommits = int.MaxValue, int maxLine = 64 * 1024 * 1024, LogQuery? listQuery = null) : IGitStream
     {
         private readonly List<ParsedCommit> commits = [];
         private readonly List<string> files = [];
         private readonly HashSet<string> seen = new(StringComparer.Ordinal);
+        // 清单只需每个路径的累计次数和当前提交内去重，头部不拆出作者或主题。
+        private readonly Dictionary<string, int>? counts = listQuery is null ? null : new(StringComparer.Ordinal);
+        private int completed;
         private string[]? header;
         private StringBuilder? pending;
 
@@ -178,6 +181,14 @@ internal static class GitLogParser
             return [.. commits];
         }
 
+        public FileItem[] CompleteFiles()
+        {
+            Complete();
+            if (listQuery?.Limit is null && completed > MaxRangeCommits)
+                throw GitrecentException.RangeTooLarge();
+            return OrderFiles(counts!);
+        }
+
         private void ReadLine(ReadOnlySpan<char> line)
         {
             if (!line.IsEmpty && line[^1] == '\r') line = line[..^1];
@@ -185,23 +196,28 @@ internal static class GitLogParser
             if (line.Contains(UnitSep))
             {
                 Flush();
-                if (commits.Count >= maxCommits)
+                if (completed >= maxCommits)
                     throw GitrecentException.GitFailed("Git 返回的提交数超过请求数量");
-                header = line.ToString().Split(UnitSep, 5);
-                if (header.Length != 5)
+                if (line.Count(UnitSep) < 4)
                     throw GitrecentException.GitFailed("Git 日志字段不完整");
+                header = counts is null ? line.ToString().Split(UnitSep, 5) : [];
             }
             else if (header is not null)
             {
                 string path = UnquoteGitPath(line.ToString());
-                if (seen.Add(path)) files.Add(path);
+                if (!seen.Add(path)) return;
+                if (counts is null) files.Add(path);
+                else if (completed < (listQuery!.Limit ?? MaxRangeCommits) && MatchesExtension(path, listQuery.Extensions))
+                    counts[path] = counts.GetValueOrDefault(path) + 1;
             }
         }
 
         private void Flush()
         {
             if (header is null) return;
-            commits.Add(new ParsedCommit(header[0], header[1], header[2], header[3], header[4], [.. files]));
+            completed++;
+            if (counts is null)
+                commits.Add(new ParsedCommit(header[0], header[1], header[2], header[3], header[4], [.. files]));
             header = null;
             files.Clear();
             seen.Clear();
@@ -318,10 +334,7 @@ internal static class GitLogParser
             .ThenBy(a => a.Name, StringComparer.Ordinal)
             .ThenBy(a => a.Email, StringComparer.Ordinal)];
 
-        FileItem[] files = [.. fileCounts
-            .Select(kv => new FileItem(kv.Key, kv.Value))
-            .OrderByDescending(f => f.Commits)
-            .ThenBy(f => f.Path, StringComparer.Ordinal)];
+        FileItem[] files = OrderFiles(fileCounts);
 
         GroupItem[]? groups = query.Group is null ? null : BuildDirectoryGroups(selected);
         HeatmapDay[]? heatmap = query.Heatmap ? BuildHeatmap(selected) : null;
@@ -567,24 +580,27 @@ internal static class GitLogParser
         return true;
     }
 
+    internal static FileItem[] OrderFiles(Dictionary<string, int> counts)
+        => [.. counts.Select(kv => new FileItem(kv.Key, kv.Value))
+            .OrderByDescending(f => f.Commits)
+            .ThenBy(f => f.Path, StringComparer.Ordinal)];
+
+    internal static bool MatchesExtension(string path, string[]? extensions)
+    {
+        if (extensions is null) return true;
+        string? ext = FileExtension(path);
+        if (ext is null) return false;
+        foreach (string wanted in extensions)
+            if (ext.Equals(wanted, StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
     private static string[] FilterFiles(string[] files, string[] extensions)
     {
         var matched = new List<string>(files.Length);
         foreach (string path in files)
         {
-            string? ext = FileExtension(path);
-            if (ext is null)
-            {
-                continue;
-            }
-            foreach (string wanted in extensions)
-            {
-                if (ext.Equals(wanted, StringComparison.OrdinalIgnoreCase))
-                {
-                    matched.Add(path);
-                    break;
-                }
-            }
+            if (MatchesExtension(path, extensions)) matched.Add(path);
         }
         return matched.Count == files.Length ? files : [.. matched];
     }
