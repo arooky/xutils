@@ -100,8 +100,10 @@ func TestOptimizedProduct(t *testing.T) {
 			t.Fatal(out, errb)
 		}
 		help, _ := run(t, 0, nil, "--help")
-		if strings.Count(help, "  recentx ") != 11 || !strings.Contains(help, "\n  recentx --zero --top 3 samples/fixtures/tree\n") || !strings.Contains(help, "\n  recentx --top 5 .\n") {
-			t.Fatal("用法及十条帮助示例不符")
+		if strings.Count(help, "  recentx ") != 13 ||
+			!strings.Contains(help, "\n  recentx --since 2026-12-01 --until 2026-12-12 .\n") ||
+			!strings.Contains(help, "\n  recentx --since 09:00 --until 12:00 --type file .\n") || !strings.Contains(help, "\n  recentx --zero --top 3 samples/fixtures/tree\n") || !strings.Contains(help, "\n  recentx --top 5 .\n") {
+			t.Fatal("用法及十二条帮助示例不符")
 		}
 	})
 	t.Run("当前目录首例", func(t *testing.T) {

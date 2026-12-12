@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"time"
 
 	"github.com/spf13/pflag"
 	"github.com/xutils/xutils-go/internal/cliio"
@@ -21,26 +22,28 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	JSON        bool
-	Zero        bool
-	Quiet       bool
-	Verbose     int
-	NoColor     bool
-	Help        bool
-	Version     bool
-	Within      string
-	HasWithin   bool
-	Top         topLiteral
-	HasTop      bool
-	MaxDepth    int
-	HasMaxDepth bool
-	Exclude     []string
-	Group       bool
-	HasGroup    bool
-	GroupBy     string
-	HasGroupBy  bool
-	Time        string
-	HasTime     bool
+	JSON               bool
+	Zero               bool
+	Quiet              bool
+	Verbose            int
+	NoColor            bool
+	Help               bool
+	Version            bool
+	Since, Until, Kind string
+	HasSince, HasUntil bool
+	Within             string
+	HasWithin          bool
+	Top                topLiteral
+	HasTop             bool
+	MaxDepth           int
+	HasMaxDepth        bool
+	Exclude            []string
+	Group              bool
+	HasGroup           bool
+	GroupBy            string
+	HasGroupBy         bool
+	Time               string
+	HasTime            bool
 }
 
 // topLiteral 延后数值校验，确保坏字面量走 invalid_top，同时保留 help 的 int 类型。
@@ -99,6 +102,17 @@ func run(args []string, stdout, stderr io.Writer, stderrIsTTY bool, scan func(co
 	}
 
 	req := core.ScanRequest{Root: root}
+	if opts.Kind != "file" {
+		return emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeInvalidInput, Message: "--type 只接受 file（普通文件）"}, core.ExitInvalidInput)
+	}
+	if opts.HasSince || opts.HasUntil {
+		req.Now = time.Now()
+		bounds, err := core.ParseBounds(opts.Since, opts.Until, opts.HasSince, opts.HasUntil, req.Now)
+		if err != nil {
+			return emitFatal(stdout, stderr, opts, err, core.ExitInvalidInput)
+		}
+		req.Bounds = bounds
+	}
 	if opts.HasWithin {
 		dur, werr := core.ParseWithin(opts.Within)
 		if werr != nil {
@@ -213,6 +227,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个路径）")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
+	fs.StringVar(&opts.Since, "since", "", "含起点（本地日期、今天的时分或时分秒、带时区的 RFC3339）")
+	fs.StringVar(&opts.Until, "until", "", "日期含全天，时刻不含终点；与 --within 取交集")
+	fs.StringVar(&opts.Kind, "type", "file", "仅扫描普通文件（file）")
 	fs.StringVar(&opts.Within, "within", "", "只保留 now 与选用时间戳之差不超过此时长的文件（整数+s/m/h/d）")
 	fs.Var(&opts.Top, "top", "排序后最多保留 N 条（1–10000）")
 	fs.IntVar(&opts.MaxDepth, "max-depth", 0, "最大相对深度（0=仅顶层文件；省略则不限制）")
@@ -249,6 +266,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		return opts, nil, core.ExitOK, true
 	}
 
+	opts.HasSince = fs.Changed("since")
+	opts.HasUntil = fs.Changed("until")
 	opts.HasWithin = fs.Changed("within")
 	opts.HasTop = fs.Changed("top")
 	opts.HasMaxDepth = fs.Changed("max-depth")

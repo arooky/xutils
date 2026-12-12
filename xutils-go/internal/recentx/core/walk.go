@@ -43,11 +43,13 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 	}
 	report := NewReport(req.Root, req.Within, req.Top, req.MaxDepth, req.Exclude)
 	report.TimeField = req.TimeField
+	report.Since, report.Until = req.Bounds.Since, req.Bounds.Until
 	top := 0
 	if req.Top != nil {
 		top = *req.Top
 	}
 	rank := newRecentRank(now, req.WithinDur, top, req.TimeField)
+	rank.bounds = req.Bounds
 	if err := walkRoot(ctx, req, report, rank); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return interruptOutcome()

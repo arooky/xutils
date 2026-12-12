@@ -45,7 +45,7 @@ VERSION_UPDATES = {
     "pathx": ("0.8.3", "0.8.6", 1),
     "pidofx": (r"0\.6\.3", r"0\.7\.0", 1),
     "portcheck": ("0.4.1", "0.4.2", 3),
-    "recentx": ("0.5.2", "0.6.0", 2),
+    "recentx": ("0.5.2", "0.7.0", 2),
     "retryx": ("0.4.0", "0.4.2", 2),
     "runx": ("0.7.1", "0.8.0", 8),
     "sizex": ("0.8.1", "0.9.0", 3),
@@ -496,6 +496,19 @@ def verify_structure(original, run):
         -CliArgs @('-0', '--group', $Tree) `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
         -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--zero' }
+
+    Invoke-Case -Name '按日期范围筛选且保留排他边界' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--json', '--since', '2026-12-01', '--until', '2026-12-12', '--type', 'file', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -and $r.StdOut -match '"since":\s*"2026-12-01T00:00:00' -and $r.StdOut -match '"until":\s*"2026-12-13T00:00:00'
+        }
+
+    Invoke-Case -Name '拒绝反向时间段' -Exe $Recentx -Expect 3 `
+        -CliArgs @('--since', '12:00', '--until', '09:00', '--json', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) ($r.StdOut | ConvertFrom-Json).error.code -ceq 'invalid_time_range' }
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "runx":

@@ -16,6 +16,7 @@ func ranksBefore(a, b FileEntry, field string) bool {
 
 // recentRank 在遍历期间只接收时间窗内的项。限制条数时，堆顶是当前最差项。
 type recentRank struct {
+	bounds Bounds
 	now    time.Time
 	within time.Duration
 	top    int
@@ -28,7 +29,8 @@ func newRecentRank(now time.Time, within time.Duration, top int, field string) *
 }
 
 func (r *recentRank) add(f FileEntry) {
-	if r.within > 0 && r.now.Sub(f.TimeOf(r.field)) > r.within {
+	stamp := f.TimeOf(r.field)
+	if !r.bounds.contains(stamp) || (r.within > 0 && r.now.Sub(stamp) > r.within) {
 		return
 	}
 	if r.top <= 0 || len(r.files) < r.top {

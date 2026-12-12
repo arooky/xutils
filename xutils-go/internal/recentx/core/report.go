@@ -10,7 +10,7 @@ import (
 
 const (
 	ToolName    = "recentx"
-	Version     = "0.6.0"
+	Version     = "0.7.0"
 	CommandName = "recentx"
 	MaxTop      = 10000
 	TimeMtime   = "mtime"
@@ -86,6 +86,8 @@ type ScanError struct {
 
 // RecentReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
 type RecentReport struct {
+	Since     *time.Time  `json:"since,omitempty"`
+	Until     *time.Time  `json:"until,omitempty"`
 	Root      string      `json:"root"`
 	Within    *string     `json:"within"`
 	Top       *int        `json:"top"`
@@ -124,6 +126,7 @@ type Outcome struct {
 type ScanRequest struct {
 	Root            string
 	Within          *string
+	Bounds          Bounds
 	WithinDur       time.Duration
 	Top             *int
 	MaxDepth        *int

@@ -8,7 +8,7 @@ if ($needRecentx) {
     Invoke-Case -Name '--version 输出' -Exe $Recentx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.6.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.7.0' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Recentx -Expect 0 `
         -CliArgs @('--help') `
@@ -26,7 +26,7 @@ if ($needRecentx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'recentx' -and $o.command -eq 'recentx' -and
-                $o.version -eq '0.6.0' -and $null -eq $o.error -and
+                $o.version -eq '0.7.0' -and $null -eq $o.error -and
                 $o.result.top -eq 3 -and @($o.result.files).Count -eq 3 -and
                 $o.result.count -eq @($o.result.files).Count -and
                 $o.result.group -eq $false -and $null -eq $o.result.groups -and
@@ -47,6 +47,19 @@ if ($needRecentx) {
         -CliArgs @('-0', '--group', $Tree) `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
         -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--zero' }
+
+    Invoke-Case -Name '按日期范围筛选且保留排他边界' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--json', '--since', '2026-12-01', '--until', '2026-12-12', '--type', 'file', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -and $r.StdOut -match '"since":\s*"2026-12-01T00:00:00' -and $r.StdOut -match '"until":\s*"2026-12-13T00:00:00'
+        }
+
+    Invoke-Case -Name '拒绝反向时间段' -Exe $Recentx -Expect 3 `
+        -CliArgs @('--since', '12:00', '--until', '09:00', '--json', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) ($r.StdOut | ConvertFrom-Json).error.code -ceq 'invalid_time_range' }
 
     Invoke-Case -Name '--max-depth 1 不含深层文件' -Exe $Recentx -Expect 0 `
         -CliArgs @('--max-depth', '1', $Tree) `
