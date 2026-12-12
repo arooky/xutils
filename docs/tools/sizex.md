@@ -1,8 +1,14 @@
 # sizex — 目录/文件体积统计器
 
-> 状态：v0.9.1 路径清单分块 · 技术栈：Go · 版本目标：0.9.1
+> 状态：v0.9.2 路径清单分块 · 技术栈：Go · 版本目标：0.9.2
 
 [日常用法与示例](../user/tools/sizex.md) · 当前交付版本
+
+## v0.9.2 保留目录参数指向的对象
+
+Unix 按文件系统顺序解析目录中的链接和其后的 `..`。例如 `link` 指向 `real/target` 时，扫描 `link/../data` 应检查 `real/data`。递归和展示路径均保留该参数，便于重新打开。Windows 维持既有平台规则。终点链接策略、排除模式、退出码与 JSON 结构不变。
+
+串行与并行遍历共用子路径拼接规则。用同名子目录、体积不同的文件，验证位置参数、行清单、NUL 清单、排除、硬链接去重、子目录和最大文件榜。
 
 ## v0.9.1 完整预检和分块处理
 
@@ -102,7 +108,7 @@ sizex [选项] [路径...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出遍历统计摘要（访问路径数/文件数/目录数/字节数/**耗时**）；**`--dedupe-hardlinks` 开启时摘要追加去重次数**；支持叠加 `-vv`，追加每个跳过项、符号链接处理决策与硬链接去重决策；**stdout 结果轨不受 verbose 影响**；与 `-q` 同现时本摘要被 -q 抑制（见上行） |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4，示例即契约） |
-| `-V, --version` | 版本，输出 `sizex 0.9.1`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `sizex 0.9.2`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：sizex 是只读工具，无任何修改系统状态的操作（对齐 timex.md §2.1 末行裁决），故 `--dry-run` 无意义、不实现。
 
@@ -227,7 +233,7 @@ sizex --max-depth 1 --sort samples/fixtures/tree
 ```bash
 sizex --json samples/fixtures/tree
 # → stdout（单个 JSON 对象，非 ASCII 不转义）:
-# {"tool":"sizex","version":"0.9.1","command":"sizex","ok":true,
+# {"tool":"sizex","version":"0.9.2","command":"sizex","ok":true,
 #  "result":{"paths":[{"path":"samples/fixtures/tree","bytes":496,"allocated_bytes":4096,"human":"496 B",
 #            "type":"dir","files":9,"dirs":7,"hardlinks_deduped":0,"children":[],"errors":[]}]},"error":null}
 # → stderr: (空)
@@ -381,7 +387,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "sizex",
   "ok": true,
   "result": {
@@ -413,7 +419,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "sizex",
   "ok": false,
   "result": null,
@@ -426,7 +432,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "command": "sizex",
   "ok": false,
   "result": {
@@ -889,14 +895,14 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/sizex     ./cmd/sizex
 
 ### 9.2 版本与标签
 
-- 当前版本 `0.9.1`，计划附注标签 `sizex-v0.9.1`。保留全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `sizex 0.9.1`。
+- 当前版本 `0.9.2`，计划附注标签 `sizex-v0.9.2`。保留全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `sizex 0.9.2`。
 
 ### 9.3 CI 与联动修改面
 
 - **发布配置与证据边界**：发布/CI 配置不在本轮修改范围。原 v0.8 参考的 `release-go.yml` 当前已不存在，不作为有效入口；本轮本地验收入口为 [`scripts/smoke.ps1`](../../scripts/smoke.ps1)。只实跑 Windows/Linux 本地门禁，不 push、不查询/触发/重跑/等待云端 CI；本地附注标签不等于远端 Release，配置声明也不等于本轮已实测平台。
 - **联动修改面（仓库级共享文件，注意合并顺序）**：
-  - `README.md` 仅更新 sizex 版本行到 v0.9.1。
+  - `README.md` 仅更新 sizex 版本行到 v0.9.2。
   - 本版不改 CI/workflow，不沿用历史失效入口或声明云端标签路由已验。
   - 本版不修改共享依赖与其他工具，专属 smoke 及对应结构测试保持严格版本断言。
 
@@ -959,3 +965,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/sizex     ./cmd/sizex
 |--------|------|----------|
 | `--apparent` 显式开关 | 不需要：缺省即 apparent | 不做 |
 | 与 pathx/whichx 管道协作 | sizex 输出可被 pathx 规范化、与其他工具组合成管道（stdout 只放结果数据已为此铺路） | 按需 |
+
+### 批量回放的实现约束
+
+保持结果顺序、稳定排序、警告顺序和原有内存上限。回放时按索引区分正文与警告，短间隙可跳过读缓冲内的字节，跳转后再次相邻的记录可恢复连续预读。随机短记录仍按范围读取。比较使用同一批落盘记录，覆盖连续、带警告、分段与分散回放，分别核对正文和警告。不把回放耗时当作端到端遍历耗时。

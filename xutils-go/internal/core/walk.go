@@ -207,6 +207,14 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 	return rep, nil
 }
 
+// Unix 逐段解析链接后的 ..，不能在打开子项前用 Join 折叠。
+func entryPath(dir, name string) string {
+	if filepath.Separator == '/' && (strings.Contains(dir, "/../") || strings.HasSuffix(dir, "/..")) {
+		return strings.TrimSuffix(dir, "/") + "/" + name
+	}
+	return filepath.Join(dir, name)
+}
+
 // accumulate 递归累加 dirPath 下 entries 的字节/文件/目录数到 rep，并按 MaxDepth 展开 children。
 // curDepth 是 dirPath 相对顶层的深度（顶层为 0）。深层出错只收集进 rep.Errors 并继续（文档 §3）。
 func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth int, opts WalkOptions, visited map[dirKey]struct{}, st *walkState) []visitStep {
@@ -220,7 +228,7 @@ func accumulate(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth
 // accumulateSerial 是 v0.5 串行 DFS（--jobs 1 / 缺省），保持 ReadDir 序与既有测试字节级兼容。
 func accumulateSerial(rep *SizeReport, dirPath string, entries []fs.DirEntry, curDepth int, opts WalkOptions, visited map[dirKey]struct{}, st *walkState) {
 	for _, e := range entries {
-		childPath := filepath.Join(dirPath, e.Name())
+		childPath := entryPath(dirPath, e.Name())
 
 		// --exclude：计算相对顶层路径，对 pattern 做 glob 匹配（文档 §5.7）。
 		// 同时匹配相对路径和裸文件名，任一命中则跳过（不下钻不计数）。

@@ -121,12 +121,12 @@ func TestRun_ExitNotFound_JSON(t *testing.T) {
 
 func TestRun_Version(t *testing.T) {
 	stdout, _, exit := runCLI(t, "--version")
-	if exit != core.ExitOK || stdout != "sizex 0.9.1\n" {
-		t.Errorf("--version stdout = %q exit = %d, 期望 'sizex 0.9.1' / 0", stdout, exit)
+	if exit != core.ExitOK || stdout != "sizex 0.9.2\n" {
+		t.Errorf("--version stdout = %q exit = %d, 期望 'sizex 0.9.2' / 0", stdout, exit)
 	}
 	// -V 短标志等价
 	stdout2, _, exit2 := runCLI(t, "-V")
-	if exit2 != core.ExitOK || stdout2 != "sizex 0.9.1\n" {
+	if exit2 != core.ExitOK || stdout2 != "sizex 0.9.2\n" {
 		t.Errorf("-V stdout = %q exit = %d", stdout2, exit2)
 	}
 }
@@ -193,7 +193,7 @@ func TestRun_Example4_JSON(t *testing.T) {
 	}
 	// 单数 result、paths 数组、tool/version/command、error=null、bytes/human 同源
 	for _, want := range []string{
-		`"tool": "sizex"`, `"version": "0.9.1"`, `"command": "sizex"`,
+		`"tool": "sizex"`, `"version": "0.9.2"`, `"command": "sizex"`,
 		`"ok": true`, `"result":`, `"paths":`, `"bytes": 4600`, `"allocated_bytes":`, `"hardlinks_deduped":`, `"human": "4.5 KiB"`, `"error": null`,
 	} {
 		if !strings.Contains(stdout, want) {

@@ -42,7 +42,7 @@ func accumulateParallel(rep *SizeReport, dirPath string, entries []fs.DirEntry, 
 	var wg sync.WaitGroup
 
 	for i, e := range entries {
-		childPath := filepath.Join(dirPath, e.Name())
+		childPath := entryPath(dirPath, e.Name())
 
 		if len(opts.ExcludePatterns) > 0 {
 			relPath, rerr := filepath.Rel(st.topPath, childPath)

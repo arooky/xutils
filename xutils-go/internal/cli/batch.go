@@ -189,6 +189,7 @@ func (b *batch) replay(ctx context.Context, w io.Writer, warnings bool) error {
 	section := io.NewSectionReader(source, 0, b.body.size)
 	reader := bufio.NewReaderSize(section, bufferSize)
 	position := int64(0)
+	lastEnd := int64(-1)
 	var record [indexBytes]byte
 	buffer := make([]byte, bufferSize)
 	for i := int64(0); i < b.index.size; i += indexBytes {
@@ -220,6 +221,23 @@ func (b *batch) replay(ctx context.Context, w io.Writer, warnings bool) error {
 			}
 		}
 		// 排序后短报告常常分散，随机访问只取所需字节，避免每项都预读 64 KiB。
+		// 未排序时可以直接跨过缓冲中的警告，避免中途切换成逐条随机读取。
+		gap := start - position
+		if !b.sort && gap > 0 && gap <= int64(reader.Buffered()) {
+			if _, err := reader.Discard(int(gap)); err != nil {
+				return err
+			}
+			position = start
+		}
+		// 单次跳转只读取需要的范围。再次遇到连续段才恢复预读。
+		if start != position && start == lastEnd {
+			if _, err := section.Seek(start, io.SeekStart); err != nil {
+				return err
+			}
+			reader.Reset(section)
+			position = start
+		}
+		lastEnd = end
 		sequential := start == position
 		for start < end {
 			n := min(end-start, int64(len(buffer)))

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:sizex:output:0.9.1",
-  "title": "Sizex 0.9.1 路径体积统计",
+  "$id": "urn:xutils:sizex:output:0.9.2",
+  "title": "Sizex 0.9.2 路径体积统计",
   "description": "位置参数和清单共用一份汇总。空清单返回空数组。部分失败保留报告，顶层致命错误不保留结果。",
   "$ref": "#/$defs/envelope",
   "$defs": {
@@ -72,7 +72,7 @@
       "required": ["tool", "version", "command", "ok", "result", "error"],
       "properties": {
         "tool": { "const": "sizex" },
-        "version": { "const": "0.9.1" },
+        "version": { "const": "0.9.2" },
         "command": { "const": "sizex" },
         "ok": { "type": "boolean" },
         "result": true,
