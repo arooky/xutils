@@ -18,8 +18,15 @@ target_compile_definitions(proctree_tests PRIVATE
   PROCTREE_REPO_ROOT="${PROCTREE_REPO_ROOT}"
 )
 add_dependencies(proctree_tests proctree)
+if(WIN32)
+  add_executable(proctree_pipe_probe pipe_probe.cpp)
+  target_compile_definitions(proctree_tests PRIVATE PROCTREE_PIPE_PROBE="$<TARGET_FILE:proctree_pipe_probe>")
+  add_dependencies(proctree_tests proctree_pipe_probe)
+endif()
 add_test(NAME proctree_tests COMMAND proctree_tests)
-set_tests_properties(proctree_tests PROPERTIES WORKING_DIRECTORY "$<TARGET_FILE_DIR:proctree>")
+set_tests_properties(proctree_tests PROPERTIES
+  WORKING_DIRECTORY "$<TARGET_FILE_DIR:proctree>"
+  TIMEOUT 180)
 
 add_executable(proctree_deep_probe deep_probe.cpp)
 target_link_libraries(proctree_deep_probe PRIVATE proctree_core proctree_output)

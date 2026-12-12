@@ -7,7 +7,8 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
-#include <filesystem>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -63,82 +64,127 @@ std::string quote_win(std::string_view arg) {
     return q;
 }
 
-std::string read_pipe(HANDLE pipe) {
-    std::string acc;
-    std::array<char, 4096> buf{};
-    for (;;) {
-        DWORD n = 0;
-        if (!ReadFile(pipe, buf.data(), static_cast<DWORD>(buf.size()), &n, nullptr) || n == 0) {
-            break;
-        }
-        acc.append(buf.data(), buf.data() + n);
-    }
-    return acc;
+struct CloseWinHandle {
+    void operator()(HANDLE h) const { CloseHandle(h); }
+};
+using WinHandle = std::unique_ptr<void, CloseWinHandle>;
+
+[[noreturn]] void win_error(const char* api, DWORD code = GetLastError()) {
+    throw std::runtime_error(std::string(api) + " 失败，Win32=" + std::to_string(code));
 }
 
-CmdResult run_proctree(const std::vector<std::string>& args) {
-    CmdResult r;
-    const std::filesystem::path exe{PROCTREE_EXECUTABLE};
-    std::string cmdline = quote_win(exe.string());
+struct Pipe {
+    WinHandle reader;
+    WinHandle writer;
+
+    explicit Pipe(bool input = false) {
+        SECURITY_ATTRIBUTES sa{sizeof(SECURITY_ATTRIBUTES), nullptr, TRUE};
+        HANDLE r = nullptr;
+        HANDLE w = nullptr;
+        if (!CreatePipe(&r, &w, &sa, 0)) win_error("CreatePipe");
+        reader.reset(r);
+        writer.reset(w);
+        if (!SetHandleInformation(input ? w : r, HANDLE_FLAG_INHERIT, 0)) {
+            win_error("SetHandleInformation");
+        }
+    }
+
+    // 每轮每条流最多读一块，避免任一流持续写入时饿死另一流和超时检查。
+    bool read_chunk(std::string& output) const {
+        DWORD available = 0;
+        if (!PeekNamedPipe(reader.get(), nullptr, 0, nullptr, &available, nullptr)) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_BROKEN_PIPE) return false;
+            win_error("PeekNamedPipe", error);
+        }
+        if (!available) return false;
+        char buf[16384];
+        DWORD n = 0;
+        if (!ReadFile(reader.get(), buf, std::min<DWORD>(available, sizeof(buf)), &n, nullptr)) {
+            win_error("ReadFile");
+        }
+        output.append(buf, n);
+        return n != 0;
+    }
+};
+
+struct ChildTimeout : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
+
+CmdResult run_child(std::string_view exe, const std::vector<std::string>& args,
+                    std::chrono::milliseconds timeout = std::chrono::seconds{30}) {
+    std::string cmdline = quote_win(exe);
     for (const auto& a : args) {
         cmdline.push_back(' ');
         cmdline += quote_win(a);
     }
-    const std::wstring wcmd = utf8_to_wide(cmdline);
-
-    SECURITY_ATTRIBUTES sa{};
-    sa.nLength = sizeof(sa);
-    sa.bInheritHandle = TRUE;
-
-    HANDLE out_r = nullptr;
-    HANDLE out_w = nullptr;
-    HANDLE err_r = nullptr;
-    HANDLE err_w = nullptr;
-    HANDLE in_r = nullptr;
-    HANDLE in_w = nullptr;
-    if (!CreatePipe(&out_r, &out_w, &sa, 0) || !CreatePipe(&err_r, &err_w, &sa, 0) ||
-        !CreatePipe(&in_r, &in_w, &sa, 0)) {
-        r.err = "CreatePipe failed";
-        return r;
-    }
-    SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
-    SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
-
+    INFO("命令行 " << cmdline);
+    std::wstring cmd = utf8_to_wide(cmdline);
+    const std::wstring workdir = utf8_to_wide(PROCTREE_REPO_ROOT);
+    Pipe out, err, in(true);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
     si.dwFlags = STARTF_USESTDHANDLES;
-    si.hStdOutput = out_w;
-    si.hStdError = err_w;
-    si.hStdInput = in_r;
+    si.hStdOutput = out.writer.get();
+    si.hStdError = err.writer.get();
+    si.hStdInput = in.reader.get();
 
     PROCESS_INFORMATION pi{};
-    std::wstring mutable_cmd = wcmd;
-    const std::wstring workdir = utf8_to_wide(PROCTREE_REPO_ROOT);
-    const BOOL ok = CreateProcessW(nullptr, mutable_cmd.data(), nullptr, nullptr, TRUE, 0, nullptr,
-                                   workdir.empty() ? nullptr : workdir.c_str(), &si, &pi);
-    CloseHandle(out_w);
-    CloseHandle(err_w);
-    CloseHandle(in_r);
-    if (!ok) {
-        CloseHandle(out_r);
-        CloseHandle(err_r);
-        CloseHandle(in_w);
-        r.err = "CreateProcessW failed";
-        return r;
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, TRUE, 0, nullptr,
+                        workdir.c_str(), &si, &pi)) {
+        win_error("CreateProcessW");
     }
-    CloseHandle(in_w);
-    r.out = read_pipe(out_r);
-    r.err = read_pipe(err_r);
-    CloseHandle(out_r);
-    CloseHandle(err_r);
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
+    WinHandle process(pi.hProcess);
+    WinHandle thread(pi.hThread);
+    out.writer.reset();
+    err.writer.reset();
+    in.reader.reset();
+    in.writer.reset();
+
+    CmdResult r;
+    const auto deadline = std::chrono::steady_clock::now() + timeout;
+    bool exited = false;
+    try {
+        for (;;) {
+            if (std::chrono::steady_clock::now() >= deadline) {
+                throw ChildTimeout(cmdline + " 超时 " + std::to_string(timeout.count()) +
+                                   "ms，pid=" + std::to_string(pi.dwProcessId) +
+                                   "，stdout 字节数=" + std::to_string(r.out.size()) +
+                                   "，stderr 字节数=" + std::to_string(r.err.size()));
+            }
+            const bool got_out = out.read_chunk(r.out);
+            const bool got_err = err.read_chunk(r.err);
+            // 收到进程退出信号后再读完剩余数据，不依赖所有写句柄关闭。
+            if (exited) {
+                if (!got_out && !got_err) break;
+                continue;
+            }
+            const DWORD wait = WaitForSingleObject(process.get(), got_out || got_err ? 0 : 5);
+            if (wait == WAIT_FAILED) win_error("WaitForSingleObject");
+            exited = wait == WAIT_OBJECT_0;
+        }
+    } catch (...) {
+        if (!exited) {
+            const BOOL stopped = TerminateProcess(process.get(), 1);
+            const DWORD error = stopped ? ERROR_SUCCESS : GetLastError();
+            const DWORD wait = WaitForSingleObject(process.get(), 2000);
+            if (wait == WAIT_FAILED) win_error("WaitForSingleObject(回收)");
+            if (wait != WAIT_OBJECT_0) {
+                throw std::runtime_error("子进程回收超时，pid=" + std::to_string(pi.dwProcessId) +
+                                         "，TerminateProcess 错误码=" + std::to_string(error));
+            }
+        }
+        throw;
+    }
+    DWORD code = 0;
+    if (!GetExitCodeProcess(process.get(), &code)) win_error("GetExitCodeProcess");
     r.exit_code = static_cast<int>(code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
     return r;
+}
+
+CmdResult run_proctree(const std::vector<std::string>& args) {
+    return run_child(PROCTREE_EXECUTABLE, args);
 }
 
 struct ScopedChild {
@@ -291,6 +337,22 @@ nlohmann::json* find_json_pid(nlohmann::json& node, std::uint32_t pid) {
 }
 
 }  // namespace
+
+#ifdef _WIN32
+TEST_CASE("Windows 子进程先写满 stderr 再输出 stdout，两路都完整") {
+    const auto r = run_child(PROCTREE_PIPE_PROBE, {"flood"});
+    REQUIRE(r.exit_code == 0);
+    CHECK(r.out == "done");
+    REQUIRE(r.err.size() == 1024 * 1024);
+    CHECK(r.err.find_first_not_of('E') == std::string::npos);
+}
+
+TEST_CASE("Windows 挂起子进程被有界回收，不能误判为产品退出 124") {
+    const auto start = std::chrono::steady_clock::now();
+    CHECK_THROWS_AS(run_child(PROCTREE_PIPE_PROBE, {"hang"}, std::chrono::seconds{2}), ChildTimeout);
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds{10});
+}
+#endif
 
 TEST_CASE("--help 按任务介绍八条示例并指向完整手册") {
     const auto r = run_proctree({"--help"});
