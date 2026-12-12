@@ -58,6 +58,12 @@ func TestCompletionBashConsumer(t *testing.T) {
 	defer cancel()
 	script := `source "$1"
 driftx() { printf 'unexpected' > "$DRIFTX_COMPLETION_CANARY"; }
+COMP_WORDS=(driftx ver); COMP_CWORD=1; _driftx
+[[ "${COMPREPLY[*]}" == verify ]] || exit 15
+COMP_WORDS=(driftx verify --p); COMP_CWORD=2; _driftx
+[[ "${COMPREPLY[*]}" == --probe-version ]] || exit 16
+COMP_WORDS=(driftx verify --scope); COMP_CWORD=2; _driftx
+[[ ${#COMPREPLY[@]} == 0 ]] || exit 17
 COMP_WORDS=(driftx --co); COMP_CWORD=1; _driftx
 [[ " ${COMPREPLY[*]} " == *' --completion '* ]] || exit 11
 COMP_WORDS=(driftx --completion z); COMP_CWORD=2; _driftx
@@ -153,6 +159,10 @@ func TestCompletionPowerShellConsumer(t *testing.T) {
 	script := `param([string]$Completion)
 $ErrorActionPreference='Stop'
 . $Completion
+$query='driftx ver'
+if((TabExpansion2 $query $query.Length).CompletionMatches.CompletionText -notcontains 'verify'){throw '未补出 verify'}
+$query='driftx verify --p'
+if((TabExpansion2 $query $query.Length).CompletionMatches.CompletionText -notcontains '--probe-version'){throw '未补出版本选项'}
 $query='driftx --co'
 $completionResult=TabExpansion2 $query $query.Length
 $completedValues=@($completionResult.CompletionMatches | ForEach-Object { $_.CompletionText })

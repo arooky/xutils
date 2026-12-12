@@ -52,6 +52,36 @@ driftx check --use-snapshot-scope states.json
 
 这个选项不与 --scope、--tools-file、--vars-file、--probe-version 或 --native-path 同用。v1 没有范围，复用时返回 3。可继续用普通 check 和原采集参数，或重新生成状态快照。遇到重复 JSON 成员、大小写不符的快照字段、状态记录混入原值等情况也应重新生成。[机器输出契约](../../schemas/driftx-output.schema.json)
 
+## 不生成快照，直接核对项目要求
+
+在项目中保存 UTF-8 文件 `requirements.json`。下面要求能找到 git、变量 CI 非空，并且 PATH 不含过期的构建目录。可按实际平台替换目录，Windows 路径在 JSON 中可写成 `C:/build/old`。
+
+```json
+{
+  "schema": "driftx.requirements.v1",
+  "tools": [{"name": "git"}],
+  "env": [{"name": "CI", "state": "nonempty"}],
+  "path": [{"entry": "/opt/build/old", "state": "absent"}]
+}
+```
+
+```sh
+driftx verify requirements.json
+driftx verify --json requirements.json
+```
+
+默认仅查找工具，不执行命令，也不修改环境。变量可要求 `unset`、`empty` 或 `nonempty`，PATH 可要求 `present` 或 `absent`。PATH 检查只看条目，不验证目录是否存在。三类都可省略，合计至少一项，最多 4096 项。规则文件最多 1 MiB，不接受重复字段、重复条件、额外字段或空值 null。
+
+返回 0 表示全部满足，1 表示有未满足或无法确认的要求，3 表示文件或规则无效。`-q` 只列失败项。报告不列出变量值、PATH 内容、工具位置或版本原文。按类别和序号找回规则，`path[1]` 对应第一个 PATH 条件。
+
+如需锁定 git 版本，把工具项改为 `{"name":"git","version":"git version 2.50.0"}`，按实际要求替换完整首行。此时默认报告未探测版本并返回 1。确认 PATH 和对应程序可信后，再显式运行以下命令。
+
+```sh
+driftx verify --probe-version requirements.json
+```
+
+只会对有版本条件的内置工具执行固定版本查询，每个最多 1 秒。版本按首个非空输出行精确比较，不支持范围。规则文件无权提供程序路径或自定义参数。探测子进程仍可读取本机环境。工具名单和错误状态见[命令参考](../../tools/driftx.md)。
+
 ## 使用提示
 
 沿用采集时的范围和清单。旧快照中的空数组无法说明当初是否采集了这一类。开启版本探测会运行找到的程序。默认保留旧的拆分规则。Windows 引号内含分号或 Unix 路径带有效空格时，请在新建快照与核对时都加 `--native-path`，可同时加 `--diagnostics` 查看原因。旧快照中已丢失的字符不能还原。也可以用 [envx](envx.md) 核对。

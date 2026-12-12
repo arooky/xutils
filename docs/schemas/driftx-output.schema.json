@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:driftx:output:0.10",
+  "$id": "urn:xutils:driftx:output:0.11",
   "title": "Driftx 单份机器报告",
-  "description": "快照输出、差异或检查报告。磁盘快照使用 document 定义。成员重名必须在绑定字段前按原始 JSON 令牌另行检查。",
+  "description": "快照输出、差异、检查报告或项目要求验证。磁盘快照使用 document 定义。成员重名必须在绑定字段前按原始 JSON 令牌另行检查。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": { "const": "driftx" },
     "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
-    "command": { "enum": ["driftx", "snapshot", "diff", "check"] },
+    "command": { "enum": ["driftx", "snapshot", "diff", "check", "verify"] },
     "ok": { "type": "boolean" },
     "result": { "type": ["object", "null"] },
     "error": {
@@ -17,6 +17,12 @@
     }
   },
   "oneOf": [
+    {
+      "properties": {
+        "command": { "const": "verify" }, "ok": { "const": false }, "result": { "type": "null" },
+        "error": { "type": "object", "properties": { "code": { "const": "invalid_requirements" } } }
+      }
+    },
     {
       "properties": {
         "ok": { "const": false }, "result": { "type": "null" },
@@ -30,6 +36,17 @@
         "command": { "const": "snapshot" }, "ok": { "const": true }, "error": { "type": "null" },
         "result": { "$ref": "#/$defs/snapshot" }
       }
+    },
+    {
+      "properties": { "command": { "const": "verify" }, "result": { "$ref": "#/$defs/verify" } },
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": { "properties": {
+        "error": { "type": "null" }, "result": { "properties": { "satisfied": { "const": true } } }
+      } },
+      "else": { "properties": {
+        "error": { "type": "object", "properties": { "code": { "const": "requirements_not_met" } } },
+        "result": { "properties": { "satisfied": { "const": false } } }
+      } }
     },
     {
       "oneOf": [
@@ -52,6 +69,46 @@
     }
   ],
   "$defs": {
+    "verify": {
+      "type": "object", "required": ["satisfied", "failed", "checks"], "additionalProperties": false,
+      "properties": {
+        "satisfied": { "type": "boolean" },
+        "failed": { "type": "integer", "minimum": 0, "maximum": 4096 },
+        "checks": {
+          "type": "array", "minItems": 1, "maxItems": 4096,
+          "items": {
+            "type": "object", "required": ["kind", "index", "status"], "additionalProperties": false,
+            "properties": {
+              "kind": { "enum": ["tool", "env", "path"] },
+              "index": { "type": "integer", "minimum": 1, "maximum": 4096 },
+              "name": { "type": "string", "minLength": 1 },
+              "status": { "type": "string" }
+            },
+            "oneOf": [
+              { "required": ["name"], "properties": {
+                "kind": { "const": "tool" }, "name": { "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.+-]*$" },
+                "status": { "enum": ["ok", "tool_not_found", "tool_lookup_failed", "version_not_probed", "version_timeout", "version_unavailable", "version_mismatch"] }
+              } },
+              { "required": ["name"], "properties": {
+                "kind": { "const": "env" }, "name": { "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$", "not": { "pattern": "^[Pp][Aa][Tt][Hh]$" } },
+                "status": { "enum": ["ok", "env_empty", "env_nonempty", "env_unset"] }
+              } },
+              { "properties": {
+                "kind": { "const": "path" }, "name": false,
+                "status": { "enum": ["ok", "path_present", "path_missing"] }
+              } }
+            ]
+          }
+        }
+      },
+      "if": { "properties": { "satisfied": { "const": true } } },
+      "then": { "properties": {
+        "failed": { "const": 0 }, "checks": { "items": { "properties": { "status": { "const": "ok" } } } }
+      } },
+      "else": { "properties": {
+        "failed": { "minimum": 1 }, "checks": { "contains": { "properties": { "status": { "not": { "const": "ok" } } } } }
+      } }
+    },
     "count": { "type": "integer", "minimum": 0 },
     "text": { "type": ["string", "null"] },
     "strings": { "type": "array", "items": { "type": "string" } },

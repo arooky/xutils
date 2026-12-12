@@ -157,6 +157,25 @@ def contract(tool, executable, schemas, cwd):
         reject(checked)
         run("--json", "--file", "missing", "A", code=4)
     elif tool == "driftx":
+        rules = cwd / "requirements.json"
+        requirement = {"schema": "driftx.requirements.v1", "env": [{"name": "XR_SELECTED", "state": "unset"}]}
+        # 用当前进程已有的合成变量是否存在确定预期，只观察状态。
+        value = os.getenv("XR_SELECTED")
+        state = "unset" if value is None else ("empty" if value == "" else "nonempty")
+        requirement["env"][0]["state"] = state
+        rules.write_text(json.dumps(requirement), encoding="utf-8")
+        verified = run("verify", "--json", rules.name)
+        check(verified["result"]["satisfied"] and verified["result"]["failed"] == 0, "环境要求")
+        verified["result"]["checks"][0]["value"] = "secret"
+        reject(verified)
+        requirement["env"][0]["state"] = "nonempty" if state == "unset" else "unset"
+        rules.write_text(json.dumps(requirement), encoding="utf-8")
+        unmet = run("verify", "--json", rules.name, code=1)
+        check(unmet["result"]["checks"][0]["status"] == "env_" + state, "变量状态不符")
+        unmet["result"]["checks"][0]["status"] = "version_timeout"
+        reject(unmet)
+        rules.write_bytes(b'{"schema":"driftx.requirements.v1","env":null}')
+        run("verify", "--json", rules.name, code=3)
         (cwd / "vars.txt").write_bytes(b"XR_SELECTED\n")
         run("snapshot", "--scope", "env", "--env-state-only", "--vars-file", "vars.txt", "--json", "states.json")
         checked = run("check", "--use-snapshot-scope", "--json", "states.json")

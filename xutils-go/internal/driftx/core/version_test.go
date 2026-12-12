@@ -215,22 +215,53 @@ func TestProbeFloodAndHangReaped(t *testing.T) {
 		t.Fatalf("大量输出耗时过长：%s", time.Since(start))
 	}
 
-	pidFile := filepath.Join(t.TempDir(), "pid")
+	// 200ms 是生产调用的真实超时。从父侧取得本次进程的 PID，
+	// 避免把夹具能否在这段时间内完成启动和写盘混入超时检查。
+	var startedPID int
+	original := attachVersionTree
+	defer func() { attachVersionTree = original }()
+	attachVersionTree = func(cmd *exec.Cmd) error {
+		startedPID = cmd.Process.Pid
+		return original(cmd)
+	}
 	start = time.Now()
-	hang := ProbeToolVersion(bin, []string{"-hang", pidFile}, 200*time.Millisecond)
-	if !hang.TimedOut {
-		t.Fatalf("应超时：%+v", hang)
+	hang := ProbeToolVersion(bin, []string{"-hang"}, 200*time.Millisecond)
+	elapsed := time.Since(start)
+	if !hang.TimedOut || elapsed < 200*time.Millisecond || elapsed > 2*time.Second {
+		t.Fatalf("200ms 探测没有按时超时：%s %+v", elapsed, hang)
 	}
-	if time.Since(start) > 2*time.Second {
-		t.Fatalf("超时未有界：%s", time.Since(start))
+	assertVersionProbeReaped(t, startedPID)
+
+	// 独立核对夹具的就绪回执，仍要求读取真实 PID、核实存活、取消并确认回收。
+	pidFile := filepath.Join(t.TempDir(), "pid")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan VersionProbeResult, 1)
+	go func() { done <- ProbeToolVersionContext(ctx, bin, []string{"-hang", pidFile}, 5*time.Second) }()
+	deadline := time.Now().Add(3 * time.Second)
+	var pidRaw []byte
+	var err error
+	for {
+		pidRaw, err = os.ReadFile(pidFile)
+		if err == nil && len(pidRaw) > 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	pidRaw, err := os.ReadFile(pidFile)
-	if err != nil {
-		t.Fatal(err)
+	pid, parseErr := strconv.Atoi(strings.TrimSpace(string(pidRaw)))
+	alive := err == nil && parseErr == nil && pid > 0 && processStillRunning(pid)
+	cancel()
+	result := <-done
+	if !alive || pid != startedPID || !result.TimedOut {
+		t.Fatalf("夹具就绪或取消失败：PID=%q，实际=%d，读取=%v，解析=%v，存活=%v，结果=%+v", pidRaw, startedPID, err, parseErr, alive, result)
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(pidRaw)))
-	if err != nil {
-		t.Fatal(err)
+	assertVersionProbeReaped(t, pid)
+}
+
+func assertVersionProbeReaped(t *testing.T, pid int) {
+	t.Helper()
+	if pid <= 0 {
+		t.Fatalf("未获得探测 PID：%d", pid)
 	}
 	deadline := time.Now().Add(2 * time.Second)
 	for processStillRunning(pid) && time.Now().Before(deadline) {

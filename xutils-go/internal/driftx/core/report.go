@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName = "driftx"
-	Version  = "0.10.0"
+	Version  = "0.11.0"
 )
 
 // CurrentSide 是 check 比较里右侧的逻辑标识，不是磁盘路径。
@@ -154,11 +154,15 @@ type Outcome struct {
 	Snapshot *SnapshotReport
 	Diff     *DiffReport
 	Check    *CheckReport
+	Verify   *VerifyReport
 	Err      *Error
 }
 
 // Result 返回写入 envelope.result 的对象。
 func (o Outcome) Result() any {
+	if o.Verify != nil {
+		return o.Verify
+	}
 	if o.Check != nil {
 		return o.Check
 	}

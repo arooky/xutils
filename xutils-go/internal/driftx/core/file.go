@@ -431,13 +431,13 @@ func ExitCodeFor(e *Error) int {
 	switch e.Code {
 	case CodeUsageError:
 		return ExitUsage
-	case CodeInvalidPath, CodeNotAFile, CodeInvalidSnapshot:
+	case CodeInvalidPath, CodeNotAFile, CodeInvalidSnapshot, CodeInvalidRequirements:
 		return ExitInvalidInput
 	case CodeNotFound:
 		return ExitNotFound
 	case CodePermissionDenied:
 		return ExitPermission
-	case CodeNotIdentical:
+	case CodeNotIdentical, CodeRequirementsNotMet:
 		return ExitDiffer
 	default:
 		return ExitInvalidInput

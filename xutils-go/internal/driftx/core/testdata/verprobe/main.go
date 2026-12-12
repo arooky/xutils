@@ -49,7 +49,9 @@ func main() {
 		time.Sleep(5 * time.Second)
 	case "-hang":
 		if len(os.Args) >= 3 {
-			_ = os.WriteFile(os.Args[2], []byte(strconv.Itoa(os.Getpid())), 0o644)
+			if err := os.WriteFile(os.Args[2], []byte(strconv.Itoa(os.Getpid())), 0o644); err != nil {
+				panic(err)
+			}
 		}
 		time.Sleep(time.Hour)
 	case "-fail":

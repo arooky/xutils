@@ -2,6 +2,24 @@ package cli
 
 func helpForCommand(command string) (string, string) {
 	switch command {
+	case "verify":
+		return `driftx verify — 只读核对项目环境要求
+
+用法：driftx verify [选项] <requirements.json>
+
+默认不执行工具。按名称查找工具，变量只检查 unset、empty、nonempty，
+PATH 条目检查 present 或 absent。规则文件为 UTF-8 JSON，最多 1 MiB、4096 项。
+`, `示例：
+  # 将以下对象保存为 requirements.json
+  # {"schema":"driftx.requirements.v1","tools":[{"name":"git"}],"env":[{"name":"CI","state":"nonempty"}]}
+  driftx verify requirements.json
+  driftx verify --json requirements.json
+
+内置工具可增加 version，须与版本输出首个非空行完全相同。
+信任 PATH 中的工具后才加 --probe-version，每项最多 1 秒。未探测的版本按未满足处理。
+-q 只列未满足项。报告不显示变量原值、PATH 条目、工具位置或版本原文。
+退出码：0 全部满足，1 未满足或无法确认，2 用法错误，3 文件或规则无效，4 文件不存在，5 权限不足。
+`
 	case "snapshot":
 		return `driftx snapshot — 保存当前环境快照
 
@@ -78,11 +96,12 @@ JSON和详细输出可能包含变量原值，请妥善处理。
   driftx snapshot [选项] <file>      保存当前环境
   driftx diff [选项] <left> <right> 比较两份快照
   driftx check [选项] <baseline>    对照当前环境
+  driftx verify [选项] <requirements.json>  只读核对项目环境要求
 
 默认采集 PATH、常用工具位置和选定环境变量；--scope 可缩小范围。
 快照、JSON和详细输出可能包含变量原值，请只采集必要变量并妥善保存。
 --env-state-only 隐藏变量原值。主机名、所选 PATH 与工具信息仍可见。
-用 driftx snapshot --help、driftx diff --help 或 driftx check --help 查看任务选项。
+用 driftx snapshot --help、driftx diff --help、driftx check --help 或 driftx verify --help 查看任务选项。
 
 `, `示例：保存默认范围（请另选私有空目录，避免覆盖上面的快照）
   driftx snapshot env.json

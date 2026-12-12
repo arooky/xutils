@@ -102,6 +102,8 @@ func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, probe co
 
 	var outcome core.Outcome
 	switch cmd {
+	case "verify":
+		outcome = core.Verify(rest[0], probe, opts.ProbeVersion)
 	case "snapshot":
 		outcome = runSnapshot(opts, rest, probe)
 	case "diff":
@@ -112,7 +114,7 @@ func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, probe co
 		outcome = core.Outcome{
 			Command:  core.ToolName,
 			ExitCode: core.ExitUsage,
-			Err:      &core.Error{Code: core.CodeUsageError, Message: "需要子命令 snapshot、diff 或 check"},
+			Err:      &core.Error{Code: core.CodeUsageError, Message: "需要子命令 snapshot、diff、check 或 verify"},
 		}
 	}
 
@@ -143,6 +145,8 @@ func RunWith(args []string, stdout, stderr io.Writer, stderrIsTTY bool, probe co
 
 	if !quiet && opts.Verbose >= 1 {
 		switch {
+		case outcome.Verify != nil:
+			output.WriteProgress(stderr, fmt.Sprintf("已检查 %d 项项目环境要求", len(outcome.Verify.Checks)), output.KindInfo, color)
 		case outcome.Snapshot != nil:
 			output.WriteProgress(stderr, output.FormatSnapshotVerbose(outcome.Snapshot), output.KindInfo, color)
 		case outcome.Check != nil:
@@ -439,14 +443,26 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 
 	rest = fs.Args()
 	if cmd == "" {
-		msg := "需要子命令 snapshot、diff 或 check"
+		msg := "需要子命令 snapshot、diff、check 或 verify"
 		if len(rest) > 0 {
-			msg = fmt.Sprintf("未知子命令 %q（需要 snapshot、diff 或 check）", rest[0])
+			msg = fmt.Sprintf("未知子命令 %q（需要 snapshot、diff、check 或 verify）", rest[0])
 		}
 		return opts, core.ToolName, nil, emitFatal(stdout, stderr, opts, core.ToolName, &core.Error{
 			Code:    core.CodeUsageError,
 			Message: msg,
 		}, core.ExitUsage), true
+	}
+	if cmd == "verify" {
+		invalid := false
+		fs.Visit(func(f *pflag.Flag) {
+			if !verifyFlag(f.Name) {
+				invalid = true
+			}
+		})
+		if len(rest) != 1 || invalid {
+			e := &core.Error{Code: core.CodeUsageError, Message: "verify 需要一份要求文件，仅支持通用选项与 --probe-version"}
+			return opts, cmd, nil, emitFatal(stdout, stderr, opts, cmd, e, core.ExitUsage), true
+		}
 	}
 	if fs.Changed("use-snapshot-scope") && cmd != "check" {
 		e := &core.Error{Code: core.CodeUsageError, Message: "--use-snapshot-scope 仅适用于 check"}
@@ -478,7 +494,7 @@ func extractCommand(args []string) (cmd string, rest []string) {
 		}
 		if !seenPositional && !strings.HasPrefix(a, "-") {
 			seenPositional = true
-			if a == "snapshot" || a == "diff" || a == "check" {
+			if a == "snapshot" || a == "diff" || a == "check" || a == "verify" {
 				cmd = a
 				continue
 			}
@@ -492,6 +508,14 @@ func extractCommand(args []string) (cmd string, rest []string) {
 	return cmd, rest
 }
 
+func verifyFlag(name string) bool {
+	switch name {
+	case "help", "version", "json", "quiet", "verbose", "no-color", "probe-version":
+		return true
+	}
+	return false
+}
+
 func printHelp(w io.Writer, fs *pflag.FlagSet, command string) {
 	header, examples := helpForCommand(command)
 	fmt.Fprint(w, header)
@@ -499,6 +523,9 @@ func printHelp(w io.Writer, fs *pflag.FlagSet, command string) {
 	filtered := pflag.NewFlagSet("help", pflag.ContinueOnError)
 	filtered.SortFlags = false
 	fs.VisitAll(func(f *pflag.Flag) {
+		if command == "verify" && !verifyFlag(f.Name) {
+			return
+		}
 		if command == "diff" && (f.Name == "dry-run" || f.Name == "probe-version" || f.Name == "tools-file" || f.Name == "vars-file") {
 			return
 		}
@@ -529,6 +556,10 @@ func emit(stdout, stderr io.Writer, opts Options, outcome core.Outcome) int {
 	ok := outcome.ExitCode == core.ExitOK
 	if opts.JSON {
 		_ = output.WriteJSON(stdout, outcome.Command, outcome.Result(), ok, outcome.Err)
+		return outcome.ExitCode
+	}
+	if outcome.Verify != nil {
+		_, _ = io.WriteString(stdout, output.FormatVerify(outcome.Verify, opts.Quiet))
 		return outcome.ExitCode
 	}
 	if outcome.Snapshot != nil {
