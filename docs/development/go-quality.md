@@ -25,7 +25,7 @@ race 只覆盖实际执行的插桩代码。测试里 `go build` 启动的普通
 
 ## 工具准备
 
-版本和官方下载/hash 统一维护在 [go-quality.json](../../scripts/go-quality.json)：Go **1.27.4**、govulncheck **v1.10.0**；Windows 已验收便携 w64devkit **2.11.0**，Linux 已验收系统 GCC **15.2.0**。Linux 编译器版本记录在报告，实际 race 能力由编译和运行验证；不要求替换系统 GCC。Windows 另检查 `libsynchronization.a` 可定位。
+版本和官方下载/hash 统一维护在 [go-quality.json](../../scripts/go-quality.json)：Go **1.27.5**、govulncheck **v1.10.0**；Windows 已验收便携 w64devkit **2.11.0**，Linux 已验收系统 GCC **15.2.0**。Linux 编译器版本记录在报告，实际 race 能力由编译和运行验证；不要求替换系统 GCC。Windows 另检查 `libsynchronization.a` 可定位。
 
 先查现有工具，版本与能力满足即可复用。否则仅在任务私有目录下载：按策略中的 Go 平台 URL 取包，先核 SHA256 再解压；Windows 编译器也先核 hash，再用已有 7-Zip 解开 `.7z.exe`，无需运行自解压程序。Linux 可用 `sha256sum` 与 `tar -xzf`，Windows 可用 `Get-FileHash` 与 `Expand-Archive`。包、下载 URL、hash 和解压位置记入任务证据，禁止清空共享缓存或改系统 PATH。
 
@@ -74,11 +74,15 @@ python scripts/tests/go-quality.Tests.py --go "$taskRoot/go/bin/go.exe" --govuln
 
 ## 首次基线与限制
 
+### 2026-12-12 双平台门禁更新
+
+Driftx 0.8 批次的首次双平台普通测试、vet 和 race 均通过，随后产品 CGO=0 扫描报告 [GO-2026-7038](https://pkg.go.dev/vuln/GO-2026-7038)、[GO-2026-7049](https://pkg.go.dev/vuln/GO-2026-7049)、[GO-2026-7051](https://pkg.go.dev/vuln/GO-2026-7051)、[GO-2026-7052](https://pkg.go.dev/vuln/GO-2026-7052) 符号可达。按报告修复版固定 Go 1.27.5，并将 x/net 升至 v0.64.0。按该模块声明的下限同步 x/sys v0.50.0 与 x/text v0.44.0。保留不可达与可达发现分层、原审计源、负例及普通堆预算。旧实物仍以原构建为准，云端配置停用期间的历史版本不代表本地验收工具链。
+
 ### 后续依赖维护
 
 2026-12-02 的依赖维护选择 `golang.org/x/net v0.62.0`、`golang.org/x/text v0.43.0`，并按 Go 最小版本选择更新 `golang.org/x/sys v0.49.0`。net v0.62.0 覆盖下列七项历史公告，同时要求 text v0.43.0 / sys v0.49.0；不使用 replace 或压低依赖下限绕过其模块声明。正式解析以当前 `go.mod` / `go.sum` 为准。
 
-当前官方最新版本另有 net v0.63.0 / text v0.44.0，本次限定为满足已知安全修复与依赖下限的升级。产品影响根据两平台实际包依赖和优化产物核实，升级后扫描、补丁标签和本地收尾见依赖维护批卡。下面的首次基线保留原日期和结果，不是升级后的扫描结论。
+当次记录的其他可用版本有 net v0.63.0 / text v0.44.0，本次限定为满足已知安全修复与依赖下限的升级。产品影响根据两平台实际包依赖和优化产物核实，升级后扫描、补丁标签和本地收尾见依赖维护批卡。下面的首次基线保留原日期和结果，不是升级后的扫描结论。
 
 ### 2026-12-01 首次基线
 
