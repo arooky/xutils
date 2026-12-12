@@ -2,10 +2,15 @@ package cli
 
 // 帮助文本：一句话定位 + USAGE + 示例即契约 + 退出码表（conventions §1.3 / 设计文档 §2.4、§3）。
 
-const helpHeader = `portcheck — 一次性 TCP/UDP 可连接性检查
+const helpHeader = `portcheck — 检查一次 TCP 或 UDP 端口是否可达
 
-对用户明确指定的主机与端口做一次探测：缺省 TCP（三次握手成功即关闭）；
-加 --udp 则发一次空 UDP 数据报。不是端口扫描器；立刻探一次并给出退出码。
+示例：连接本机服务
+  # 先确认自己的 TCP 服务正在监听，把 8080 换成实际端口。
+  portcheck 127.0.0.1:8080
+  open 表示本次连接成功，返回 0。没有监听时通常为 closed，返回 1。
+  端口可达不能证明业务请求成功。
+
+默认建立一次 TCP 连接后立即关闭。加 --udp 会发出一个空数据报。
 等到端口可连请用 waitx tcp。
 
 位置参数恰好为 - 时，从 stdin 逐行读取目标（每行一个 host:port 或 [ipv6]:port），
@@ -19,7 +24,7 @@ const helpHeader = `portcheck — 一次性 TCP/UDP 可连接性检查
 `
 
 const helpExamples = `示例：
-  # 一次检查关闭端口（端口 1 通常未监听）
+  # 以下负例假定本机端口 1 没有监听，请先核实端口状态
   portcheck 127.0.0.1:1
   #   127.0.0.1:1  closed  <elapsed>  <reason>                    退出码 1
 
@@ -29,7 +34,7 @@ const helpExamples = `示例：
 
   # JSON 机器轨
   portcheck --json 127.0.0.1:1
-  #   {"tool":"portcheck","version":"0.4.1","command":"portcheck","ok":false,...}
+  #   {"tool":"portcheck","version":"0.4.2","command":"portcheck","ok":false,...}
 
   # 缩短拨号超时
   portcheck --timeout 500ms 127.0.0.1:1
@@ -51,11 +56,6 @@ const helpExamples = `示例：
   printf '127.0.0.1:1\n[::1]:1\n' | portcheck -q -
   #   closed
   #   closed                                                      退出码 1
-
-  # 检查自己正在监听的服务（把 8080 换成你的服务端口）
-  portcheck 127.0.0.1:8080
-  #   127.0.0.1:8080  open  <elapsed>                            退出码 0
-  #   没有监听时为 closed / 1
 
   # 混合批量（8080 在监听、1 未监听；两行都写出）
   printf '127.0.0.1:8080\n127.0.0.1:1\n' | portcheck -

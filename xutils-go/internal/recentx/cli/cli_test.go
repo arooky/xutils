@@ -41,7 +41,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "recentx 0.5.2" {
+	if exit != 0 || strings.TrimSpace(out) != "recentx 0.5.3" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -211,7 +211,7 @@ func TestJSONMaxDepthAndExclude(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.5.2" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
+	if env.Version != "0.5.3" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
 		t.Fatalf("max_depth：%+v", env)
 	}
 	if env.Result.Exclude != nil {
@@ -522,5 +522,23 @@ func TestWindowsSlashCLI(t *testing.T) {
 	}
 	if !env.OK || env.Result == nil || env.Result.Count < 1 {
 		t.Fatalf("%+v", env)
+	}
+}
+
+func TestRecentCurrentDirectoryExample(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for i, name := range []string{"旧.txt", "b", "c", "d", "e", "新.txt"} {
+		if err := os.WriteFile(name, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		stamp := time.Unix(1700000000+int64(i)*60, 0)
+		if err := os.Chtimes(name, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, diagnostic, code := runCLI("--top", "5", ".")
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if code != 0 || diagnostic != "" || len(lines) != 5 || !strings.HasSuffix(lines[0], "新.txt") || strings.Contains(out, "旧.txt") {
+		t.Fatalf("%d %q %q", code, out, diagnostic)
 	}
 }

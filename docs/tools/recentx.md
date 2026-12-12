@@ -1,6 +1,6 @@
 # recentx — 按所选时间戳列出目录树里最近变化的文件
 
-> 状态：v0.5.2 输出失败契约补丁 · 技术栈：Go · 版本目标：0.5.2
+> 状态：v0.5.3 日常使用补丁 · 技术栈：Go · 版本目标：0.5.3
 
 [日常用法与示例](../user/tools/recentx.md) · 当前交付版本
 
@@ -13,6 +13,10 @@
 > recentx 是 Go 项目（`xutils-go/`）的第八个工具。落地路径：`cmd/recentx` + `internal/recentx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `recentx-v*` 已覆盖。
 
 </details>
+
+## v0.5.3 日常使用
+
+根帮助首例为 `recentx --top 5 .`。只读扫描当前目录树，按修改时间从新到旧列出最多五个文件。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## v0.5.2 输出失败契约修复
 
@@ -349,7 +353,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -381,7 +385,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -473,7 +477,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "command": "recentx",
   "ok": false,
   "result": null,
@@ -601,7 +605,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/recentx     ./cmd/recen
 - 分层对齐 emptyx / exitx：`cli` 装配 pflag / 颜色 / 调度；`core` 做遍历、选择与分组并产出 `RecentReport`；`output` 只渲染该 report。
 - `ParseWithin` / `ParseTop` / `ParseMaxDepth` / `ParseTimeField` / `ValidateExclude` / `SelectRecent` / `MatchExclude` / `GroupFiles` 纯函数并单测；`Lstat` / `WalkDir` / `Chtimes` / `SetFileTime` 在 walk 与命令级测试中实跑，禁止把文件系统时间当纯计算。
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
-- `--help` 八条示例均有对应测试。
+- `--help` 九条示例均有对应测试。
 - 必测：Windows `/` 与 `\`；空目录退出 0；`--top 1` 只留最新；`--within` 丢掉过旧文件；时间戳间隔 ≥2s；顶层不是目录 → 3；不存在 → 4；`--max-depth 0` 仅顶层文件；`--max-depth` 负值 → 3；`--exclude` 裸名与 glob；空/非法 glob → 3；Windows 上 `/` 与 `\` 的 exclude 模式等价；exclude 大小写敏感；无分组时 `groups==null` 且行格式不变；单独 `--group` 的人类块（目录行 + 基名）与 JSON `groups[]` 同源，且 JSON 无 `group_by` / `extension`；`--group-by directory` 人类轨与 `--group` 相同，JSON 多 `group_by`；`--group-by extension` 覆盖大写后缀、点文件、多重后缀、空扩展、跨目录同名、全局 top、首现组序、空结果与双轨同源；显式 `--group=false` 与 `--group-by` 冲突 → 2；未知 `--group-by` → 3 / `invalid_group_by`；缺值 → 2；`--top` 与分组同用时全局截断后再分组；`--exclude` / `--max-depth` 先过滤再分组；缺省与 `--time mtime` 一致；未知 `--time` → 2；`--time atime` JSON 含 `mtime`+`atime`、无 `ctime`；能造出 atime 时排序与 `--within` 跟 atime 走（造不出则 skip）。
 - 交叉点（最小）：见 §7.2。
 

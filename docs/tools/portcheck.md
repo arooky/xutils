@@ -1,6 +1,6 @@
 # portcheck — 一次性 TCP/UDP 可连接性检查
 
-> 状态：v0.4.1 定稿 · 技术栈：Go · 版本目标：0.4.1 · 日期：2026-11-30
+> 状态：v0.4.2 日常使用补丁 · 技术栈：Go · 版本目标：0.4.2
 
 [日常用法与示例](../user/tools/portcheck.md) · 当前交付版本
 
@@ -14,6 +14,10 @@
 > portcheck 是 Go 项目（`xutils-go/`）的第四个工具，与 waitx / retryx / sizex 同线。落地路径：`cmd/portcheck` + `internal/portcheck/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`docs/conventions.md` §5 示例目录已写 `cmd/portcheck`，与本裁决一致。`release-go.yml` 的 `portcheck-v*` 已覆盖。
 
 </details>
+
+## v0.4.2 日常使用
+
+根帮助首例为 `portcheck 127.0.0.1:8080`。先确认自己的 TCP 服务已在本机监听，把 8080 换成实际端口。连接成功仅说明该端口此刻可达。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## 1. 一句话定位
 
@@ -100,7 +104,7 @@ v0.4.1 兼容说明：输出流健康时，命令面、校验顺序、探测结�
 | `--ipv6` | 仅 IPv6 拨号（§2.2.1） |
 | `--udp` | 一次性 UDP 探测（§2.2.2）。无短 flag（不实现 `-u`）。不提供 `--tcp`：TCP 是缺省 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `portcheck 0.4.1` |
+| `-V, --version` | 版本，输出 `portcheck 0.4.2` |
 
 **不提供 `--dry-run`**：portcheck 默认不修改系统状态，探测是只读 connect / 一次 UDP 数据报；`--dry-run` 无意义、不实现。
 
@@ -366,7 +370,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "portcheck",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "portcheck",
   "ok": false,
   "result": {
@@ -390,7 +394,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "portcheck",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "portcheck",
   "ok": true,
   "result": {
@@ -413,8 +417,8 @@ UDP 通（自建应答桩）：`last_message` 为 `"replied"`，其余字段形�
 批处理 `--json`（JSONL，每个目标一行紧凑 envelope，字段同上）：
 
 ```
-{"tool":"portcheck","version":"0.4.1","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":50123,"target":"127.0.0.1:50123","reachable":true,"elapsed_ms":1.1,"timeout_ms":3000,"last_message":"connected"},"error":null}
-{"tool":"portcheck","version":"0.4.1","command":"portcheck","ok":false,"result":{"host":"127.0.0.1","port":1,"target":"127.0.0.1:1","reachable":false,"elapsed_ms":1.3,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"127.0.0.1:1 closed (connection refused)"}}
+{"tool":"portcheck","version":"0.4.2","command":"portcheck","ok":true,"result":{"host":"127.0.0.1","port":50123,"target":"127.0.0.1:50123","reachable":true,"elapsed_ms":1.1,"timeout_ms":3000,"last_message":"connected"},"error":null}
+{"tool":"portcheck","version":"0.4.2","command":"portcheck","ok":false,"result":{"host":"127.0.0.1","port":1,"target":"127.0.0.1:1","reachable":false,"elapsed_ms":1.3,"timeout_ms":3000,"last_message":"connection refused"},"error":{"code":"unreachable","message":"127.0.0.1:1 closed (connection refused)"}}
 ```
 
 ### 4.2 result schema
@@ -536,7 +540,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/portcheck     ./cmd/por
 | `linux-x64` / `osx-arm64` | `portcheck` |
 
 - 版本 `0.4.1`，独立附注标签 `portcheck-v0.4.1`。不覆盖已有 `portcheck-v0.*` 标签。
-- `-V/--version` 输出 `portcheck 0.4.1`。
+- `-V/--version` 输出 `portcheck 0.4.2`。
 - 项目位置：`xutils-go/cmd/portcheck/` + `xutils-go/internal/portcheck/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

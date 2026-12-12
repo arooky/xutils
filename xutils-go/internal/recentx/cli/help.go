@@ -4,8 +4,10 @@ package cli
 
 const helpHeader = `recentx — 按所选时间戳列出目录树里最近变化的文件
 
-列出用户指定目录下按最后写入（缺省）、访问或 inode/创建时间最近变化的普通文件。
-只读，不跟随链接。不是 find 全家桶，不做 git（gitrecent），不比较两个文件谁新（newerx）。
+示例：查看当前目录及子目录中最近修改的 5 个文件
+  recentx --top 5 .
+  按修改时间从新到旧显示时间和路径。只读扫描普通文件，不跟随链接。
+  需要查访问时间或 inode 变更时间或创建时间时，用 --time 选择。
 
 用法：
   recentx [选项] [路径]
@@ -13,13 +15,13 @@ const helpHeader = `recentx — 按所选时间戳列出目录树里最近变化
 `
 
 const helpExamples = `示例：
-  # 列出夹具树中按 mtime 最近的文件
+  # 以下示例请将 samples/fixtures/tree 换成自己的目录。先按修改时间列出最近的文件
   recentx samples/fixtures/tree
   #   每行 mtime<TAB>path，新→旧                                        退出码 0
 
   # JSON 机器轨，最多 3 条
   recentx --json --top 3 samples/fixtures/tree
-  #   {"tool":"recentx","version":"0.5.2","command":"recentx","ok":true,...}
+  #   {"tool":"recentx","version":"0.5.3","command":"recentx","ok":true,...}
 
   # 只下到相对根深度 1
   recentx --max-depth 1 samples/fixtures/tree

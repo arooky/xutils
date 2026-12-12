@@ -100,8 +100,15 @@ func TestOptimizedProduct(t *testing.T) {
 			t.Fatal(out, errb)
 		}
 		help, _ := run(t, 0, nil, "--help")
-		if strings.Count(help, "  recentx ") != 9 {
-			t.Fatal("用法及八帮助例数不符")
+		if strings.Count(help, "  recentx ") != 10 || !strings.Contains(help, "\n  recentx --top 5 .\n") {
+			t.Fatal("用法及九条帮助示例不符")
+		}
+	})
+	t.Run("当前目录首例", func(t *testing.T) {
+		out, errb := run(t, 0, nil, "--top", "5", ".")
+		lines := strings.Split(strings.TrimSpace(out), "\n")
+		if errb != "" || len(lines) != 5 || !strings.HasSuffix(lines[0], "main.cpp") || !strings.HasSuffix(lines[4], "app.tar.gz") {
+			t.Fatalf("最近五个文件的顺序不符：%q %q", out, errb)
 		}
 	})
 	examples := [][]string{{"samples/fixtures/tree"}, {"--json", "--top", "3", "samples/fixtures/tree"}, {"--max-depth", "1", "samples/fixtures/tree"}, {"--exclude", "build", "samples/fixtures/tree"}, {"--group", "samples/fixtures/tree"}, {"--time", "atime", "samples/fixtures/tree"}, {"--group-by", "extension", "samples/fixtures/tree"}, {"--group-by", "directory", "samples/fixtures/tree"}}

@@ -33,7 +33,7 @@ func TestReleaseSingleOutputBrokenPipe(t *testing.T) {
 		before string
 	}{
 		{[]string{"--help"}, 1, ""}, {[]string{"-V"}, 1, ""},
-		{[]string{"--json", "--unknown"}, 2, "portcheck: unknown flag: --unknown\n运行 'portcheck --help' 查看用法。\n"},
+		{[]string{"--json", "--unknown"}, 2, "portcheck: 未知选项 --unknown\n运行 'portcheck --help' 查看用法。\n"},
 		{[]string{"--json", "bad"}, 3, "portcheck: 错误：目标非法（需要 host:port 或 [ipv6]:port）：bad\n"},
 		{[]string{"--json", "--timeout", "soon", "127.0.0.1:80"}, 3, "portcheck: 错误：--timeout 非法 duration：soon\n"},
 	} {

@@ -223,7 +223,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		}
 		wantJSON := opts.JSON || containsArg(args, "--json")
 		msg := err.Error()
-		fmt.Fprintf(stderr, "recentx: %s\n", msg)
+		fmt.Fprintf(stderr, "recentx: %s\n", cliio.FlagError(err))
 		fmt.Fprintf(stderr, "运行 'recentx --help' 查看用法。\n")
 		if wantJSON {
 			_ = output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})

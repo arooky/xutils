@@ -8,7 +8,7 @@ if ($needRecentx) {
     Invoke-Case -Name '--version 输出' -Exe $Recentx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.5.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'recentx 0.5.3' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Recentx -Expect 0 `
         -CliArgs @('--help') `
@@ -26,7 +26,7 @@ if ($needRecentx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'recentx' -and $o.command -eq 'recentx' -and
-                $o.version -eq '0.5.2' -and $null -eq $o.error -and
+                $o.version -eq '0.5.3' -and $null -eq $o.error -and
                 $o.result.top -eq 3 -and @($o.result.files).Count -le 3 -and
                 $o.result.count -eq @($o.result.files).Count -and
                 $o.result.group -eq $false -and $null -eq $o.result.groups -and
