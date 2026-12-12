@@ -42,3 +42,6 @@ xutils-cpp/build/
 xutils-cpp/out/
 xutils-cpp/CMakeUserPresets.json
 vcpkg_installed/
+
+# 本机生成的便携发行件，随 GitHub Release 分发
+/dist/

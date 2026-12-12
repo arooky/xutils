@@ -1,5 +1,22 @@
 # 获得、安装与更新
 
+## 便携包
+
+在 [GitHub Releases](https://github.com/arooky/xutils/releases) 中选择 `xutils-v` 套件。每个平台只需一个 ZIP 和同一版本的 `SHA256SUMS`。核对 SHA-256 后完整解压到新目录。无需运行安装程序或配置 Python、Go、.NET SDK，使用绝对路径也无需修改 PATH。不要把新文件直接覆盖到其他项目的命令目录。程序名和各自版本见 `versions.json`。
+
+| 系统 | 下载件 | 运行条件 |
+|---|---|---|
+| Windows x64 | `xutils-portable-win-x64.zip` | 保留 bin 内的 DLL。部分程序需要 [Microsoft VC v14 x64 运行库](https://learn.microsoft.com/zh-cn/cpp/windows/latest-supported-vc-redist)。 |
+| Linux x64 | `xutils-portable-linux-x64.zip` | 使用保留可执行权限的解压工具。需要相容的 glibc、libstdc++ 等系统库。 |
+
+例如解压至 Windows 的 `C:\xutils` 后，PowerShell 中执行 `& "C:\xutils\bin\whichx.exe" --help`。Linux 解压至 `/opt/xutils` 后执行 `/opt/xutils/bin/whichx --help`。请按实际目录替换。Git 查询工具还需要能调用 Git。各工具的确切运行库、许可证及需随附的重链材料见 `materials/<工具名>/`。包内的二进制文件和对象可能带编译诊断路径。更新时先在新目录验证版本，再切换使用路径。
+
+本次 `xutils-v2026.12.12` 的 Linux x64 便携包按 Ubuntu 26.04 环境验收。运行全部工具需要 glibc 提供 GLIBC_2.38、libstdc++ 提供 GLIBCXX_3.4.34 和 CXXABI_1.3.15 等符号。其中 Headx 用到 GLIBCXX_3.4.34。Ubuntu 24.04 的云端运行环境未能通过该程序的版本探测。旧系统请使用与本机运行库相容的源码构建，不要手工替换系统库。
+
+## 源码与完整离线分发目录
+
+下面的私有安装管理命令仅适用于包含 `index.json`、`packages` 与管理器的完整离线目录。普通用户使用便携 ZIP 即可。
+
 ## 先确认拿到的是什么
 
 - **Git 源码**用于阅读、构建与开发。克隆仓库不会把命令装入 PATH；构建入口见[开发导航](../development/README.md)。

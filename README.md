@@ -4,6 +4,8 @@
 
 ## 开始使用
 
+在 [GitHub Releases](https://github.com/arooky/xutils/releases) 选择 `xutils-v` 开头的套件版本。Windows x64 下载 `xutils-portable-win-x64.zip`，Linux x64 下载 `xutils-portable-linux-x64.zip`。用同一版本的 `SHA256SUMS` 核对文件，完整解压后从 `bin` 运行。每份套件包含 30 个独立命令。运行库和使用示例见[便携包说明](docs/user/install.md#便携包)。
+
 1. [按任务找工具](docs/user/tasks.md)：从“哪个命令会被执行”“文件有什么变化”等问题选择工具。
 2. [获得、安装与更新](docs/user/install.md)：区分源码与可运行包，校验后安装，了解回退和 PATH 排错。
 3. [首次运行与结果说明](docs/user/README.md)：查看帮助、尝试只读命令，理解输出与退出码。

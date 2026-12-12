@@ -386,7 +386,7 @@ class Build:
             raise FileExistsError('CTest已有证据；复验必须选择全新Build输出目录')
         primary_error, archive_errors = None, []
         command = ['ctest', '--test-dir', str(build), '-C', 'Release', '--verbose',
-                   '--output-on-failure', '--no-tests=error', '--output-log', str(self.logs/'ctest-output.log')]
+                   '--timeout', '300', '--output-on-failure', '--no-tests=error', '--output-log', str(self.logs/'ctest-output.log')]
         try:
             self.run(command, env=dict(os.environ, XUTILS_CI_TEST_TRACE='1'))
         except BaseException as error:
@@ -468,8 +468,13 @@ class Build:
                     basis='本次实际恢复依赖/工具链的许可；版本及来源随构建记录')
 
     def downloaded_license(self, component, version, url, digest):
-        with urllib.request.urlopen(url, timeout=120) as response:
-            data = response.read()
+        # 仅在同一次构建内复用已按固定 SHA-256 验过的相同许可。
+        key = (url, digest)
+        cache = self.__dict__.setdefault('_license_cache', {})
+        if key not in cache:
+            with urllib.request.urlopen(url, timeout=120) as response:
+                cache[key] = response.read()
+        data = cache[key]
         if p.sha(data) != digest:
             raise ValueError('官方许可 hash 不符')
         return self.license(component, version, data, url)
@@ -590,6 +595,9 @@ class Build:
         ref = subprocess.run(['git', 'rev-parse', tag+'^{commit}'], cwd=ROOT, capture_output=True, text=True)
         tagcommit = ref.stdout.strip() if ref.returncode == 0 else None
         official = not historic and os.environ.get('GITHUB_EVENT_NAME') == 'push' and os.environ.get('GITHUB_REF') == 'refs/tags/'+tag
+        ref_name = os.environ.get('GITHUB_REF', '')
+        suite = (not historic and os.environ.get('GITHUB_EVENT_NAME') == 'push'
+                 and re.fullmatch('refs/tags/xutils-v'+p.SEMVER, ref_name))
         if official and tagcommit != self.sha:
             raise ValueError('正式标签目标与构建SHA不同')
         kind = 'release' if official else 'candidate'
@@ -603,6 +611,9 @@ class Build:
                      runnerImage=os.environ.get('ImageOS'), runnerImageVersion=os.environ.get('ImageVersion'), toolchains=self.toolchains,
                      commands=[{**r, 'cwd': public_path(r['cwd']), 'command': [public_path(x) for x in r['command']]} for r in self.commands],
                      embeddedBuildPaths='可执行文件及重链对象可能含runner工程/诊断路径，未改写二进制')
+        if suite:
+            # 每个单品仍保留自己的版本与标签。额外绑定触发本次整套发行的附注标签。
+            proof['suiteTag'] = ref_name.removeprefix('refs/tags/')
         guide = f'''# {tool} {version} / {RID}
 
 本包由当前构建脚本源码原生构建，实际 build SHA `{source}`，身份 `{kind}`；candidate及历史重建夹具不是正式 Release。完整来源及本地/Actions执行位置见 provenance.json，系统导入/ABI必要条件见 dependencies.json。仅认证实际执行环境，不宣称兼容所有旧系统。NativeAOT不需要托管运行时。动态VC运行库须由使用者从Microsoft官方渠道预装；不复制系统DLL。
@@ -729,8 +740,7 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
         self.run(['pwsh', '-NoProfile', '-File', 'scripts/smoke.ps1', '-Tool', 'all', '-Json', '-BinariesRoot', self.native])
         shutil.copyfile(ROOT/'scripts/smoke-report.json', self.logs/'smoke-report.json')
         smoke = read(self.logs/'smoke-report.json')
-        if smoke['summary']['failed'] or not smoke['summary']['passed']:
-            raise ValueError('本次Release/AOT业务smoke失败或无有效探针')
+        check_smoke(smoke)
         for tool, (version, source) in HISTORY.items():
             checkout = self.out/('history-'+tool)
             self.run(['git', 'clone', '--no-hardlinks', '--no-checkout', ROOT, checkout])
@@ -757,11 +767,12 @@ GNU libiconv 1.18 LGPL2.1：允许修改库及重新链接应用，允许为调�
 
 
 def finish_bundle(bundle, rows, current, historical):
-    for name in ('release-package.py', 'consume-distribution.py', 'release-gate.py'):
+    scripts = ('release-package.py', 'consume-distribution.py', 'release-gate.py', 'check-portable.py')
+    for name in scripts:
         shutil.copyfile(ROOT/'scripts'/name, bundle/name)
     shutil.copyfile(ROOT/'LICENSE', bundle/'LICENSE')
     (bundle/'README.zh-CN.md').write_text('# F10 CI 候选分发\n\n当前源码原生构建包与历史源码重建升级夹具分目录。索引绑定实际build SHA与包hash；校验和不代替可信来源。包内附实际依赖、许可和系统前提。消费入口：python consume-distribution.py --bundle <本目录绝对路径> --work <全新私有目录绝对路径> --output <报告绝对路径>。不修改持久PATH或本机安装。\n', encoding='utf-8')
-    companions = {n:p.sha((bundle/n).read_bytes()) for n in ('release-package.py', 'consume-distribution.py', 'release-gate.py', 'LICENSE', 'README.zh-CN.md')}
+    companions = {n:p.sha((bundle/n).read_bytes()) for n in (*scripts, 'LICENSE', 'README.zh-CN.md')}
     index = dict(format=1, artifacts=rows, verifierSha256=companions['release-package.py'], companions=companions,
                  currentPackages=current, historicalFixtures=historical)
     write(bundle/'index.json', index)
@@ -917,8 +928,45 @@ def source_version(tool):
     return re.search(r'\bVersion\s*=\s*"(\d+\.\d+\.\d+)"', source)[1]
 
 
+def check_smoke(report):
+    passed = {case['command'].split()[0] for case in report['cases'] if case['status'] == 'PASS'}
+    missing = (set(DOTNET) | GO | CPP) - passed
+    if report['summary']['failed'] or not report['summary']['passed'] or missing:
+        raise ValueError('业务冒烟失败或缺少通过用例：'+str(sorted(missing)))
+
+
+def resume_assets(event, ref, sha, tag, certification, failure_control):
+    if (event != 'workflow_dispatch' or ref != 'refs/heads/master' or certification != 'contract'
+            or failure_control != 'none' or not re.fullmatch('xutils-v'+p.SEMVER, tag)):
+        raise ValueError('只可从主干手动接续已有便携发行，不能叠加其他构建或负控制')
+    tagref = 'refs/tags/'+tag
+    original = subprocess.check_output(['git','rev-parse',tagref+'^{commit}'],cwd=ROOT,text=True).strip()
+    target = route(tagref, original)
+    assets = staged_assets(tag)
+    if not assets:
+        raise ValueError('不能接续普通源码发行')
+    subprocess.run(['git','merge-base','--is-ancestor',original,sha],cwd=ROOT,check=True)
+    # 允许修复发行器和工作流，不用新主干的产品内容替代原发行版本。
+    subprocess.run(['git','diff','--quiet',original,sha,'--','xutils-cpp','xutils-dotnet',
+                    'xutils-go','LICENSE','global.json'],cwd=ROOT,check=True)
+    return target, assets
+
+
+def staged_assets(tag):
+    # 仅随已验证的附注标签读取，禁止由环境、分支名或工作流输入指定下载目标。
+    message = subprocess.check_output(['git', 'for-each-ref', '--format=%(contents)', 'refs/tags/'+tag],
+                                      cwd=ROOT, encoding='utf-8')
+    rows = [line for line in message.splitlines() if line.startswith('Xutils-Portable:')]
+    if not rows:
+        return None
+    match = re.fullmatch(r'Xutils-Portable: ([1-9][0-9]{0,18}) ([0-9a-f]{64})', rows[0])
+    if len(rows) != 1 or not match or not tag.startswith('xutils-v'):
+        raise ValueError('便携发行标签缺少唯一的草稿编号和校验和摘要')
+    return dict(draft=match[1], checksum=match[2])
+
+
 def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None,
-                  certification='contract', failure_control='none'):
+                  certification='contract', failure_control='none', staged=False):
     """只计算调用计划，不查询项目或账户，不把轻量契约标为完整认证。"""
     if event not in ('push', 'pull_request', 'workflow_dispatch'):
         raise ValueError('不支持的触发事件')
@@ -933,28 +981,37 @@ def pipeline_plan(event, ref, repository, *, head_repository=None, head_ref=None
         canonical_repository, canonical_ref = head_repository, 'refs/heads/'+head_ref
     tag = ref.startswith('refs/tags/')
     negative_branch = ref in ('refs/heads/codex/f10-ci-negative-build', 'refs/heads/codex/f10-ci-negative-package')
-    full = tag or ref == 'refs/heads/master' or event == 'workflow_dispatch' and (
+    full = tag or event == 'workflow_dispatch' and (
         certification == 'candidate' or failure_control != 'none') or negative_branch
     scope = 'release' if tag else 'candidate' if full else 'contract'
+    if staged:
+        if not ((event == 'push' and re.fullmatch('refs/tags/xutils-v'+p.SEMVER, ref))
+                or (event == 'workflow_dispatch' and ref == 'refs/heads/master'
+                    and certification == 'contract' and failure_control == 'none')):
+            raise ValueError('既验包仅允许套件附注标签推送或主干接续')
+        full, scope = False, 'portable'
     return dict(format=1, event=event, ref=ref, scope=scope, full=full,
-                formalRelease=tag and event == 'push',
-                concurrencyGroup=f'xutils-ci-{canonical_repository}-{canonical_ref}-{scope}',
-                cancelInProgress=not tag, expectedJobs=dict(contract='success', **{
+                formalRelease=staged or (tag and event == 'push'),
+                concurrencyGroup=f'xutils-ci-{canonical_repository}-{canonical_ref}-{"release" if tag else scope}',
+                cancelInProgress=not tag and not staged, expectedJobs=dict(contract='success', **{
                     key:'success' if full else 'skipped' for key in ('build', 'packages', 'consumer')}),
-                coverage='双平台既有F10构建/66包/真实坏包阻断/独立消费' if full else '脚本契约；未运行产品完整认证',
+                coverage='本地既验套件，发布作业复核草稿和运行 Linux 程序' if staged else '双平台既有F10构建/66包/真实坏包阻断/独立消费' if full else '脚本契约；未运行产品完整认证',
                 gaps=['云端未接入Go race/govulncheck', '云端未接入Linux ASan+UBSan'])
 
 
+GATE_SCOPES = ('contract', 'candidate', 'release', 'portable')
+
+
 def pipeline_gate(scope, results):
-    if scope not in ('contract', 'candidate', 'release'):
+    if scope not in GATE_SCOPES:
         raise ValueError('未知门禁范围')
-    expected = dict(contract='success', **{key:'skipped' if scope == 'contract' else 'success'
+    expected = dict(contract='success', **{key:'skipped' if scope in ('contract', 'portable') else 'success'
                                          for key in ('build', 'packages', 'consumer')})
     if set(results) != set(expected) or any(
             not isinstance(results[key], dict) or results[key].get('result') != value
             for key, value in expected.items()):
         raise ValueError('所选路由必需作业状态不符：'+str(dict(scope=scope, expected=expected, actual=results)))
-    return dict(ok=True, scope=scope, fullCertification=scope != 'contract', expectedJobs=expected)
+    return dict(ok=True, scope=scope, fullCertification=scope in ('candidate', 'release'), expectedJobs=expected)
 
 
 def cache_keys(identity):
@@ -1008,13 +1065,16 @@ def route(ref, sha):
         return dict(release=False)
     tag = ref.removeprefix('refs/tags/')
     match = re.fullmatch(r'([a-z][a-z0-9]+)-v('+p.SEMVER+')', tag)
-    if not match or match[1] not in set(DOTNET)|GO|CPP:
+    if not match or match[1] not in set(DOTNET)|GO|CPP|{'xutils'}:
         raise ValueError('不合法产品标签')
     kind = subprocess.check_output(['git', 'cat-file', '-t', 'refs/tags/'+tag], cwd=ROOT, text=True).strip()
     actual = subprocess.check_output(['git', 'rev-parse', tag+'^{commit}'], cwd=ROOT, text=True).strip()
     if kind != 'tag' or actual != sha:
         raise ValueError('标签须为附注且目标等于事件SHA')
     tool, version = match.groups()
+    if tool == 'xutils':
+        # 套件独立编号，不要求三十个程序共用一个版本。
+        return dict(release=True, tool=tool, version=version, tag=tag, sha=sha)
     declared = source_version(tool)
     if declared != version:
         raise ValueError('源码版本与标签不符')
@@ -1033,7 +1093,7 @@ def main(argv=None):
     cache = sub.add_parser('cache-plan', help='采集实际编译器和固定依赖输入，输出精确缓存键')
     cache.add_argument('--output', type=Path, required=True)
     gate = sub.add_parser('gate', help='按所选路由严格核对必需作业状态')
-    gate.add_argument('--scope', choices=('contract', 'candidate', 'release'), required=True)
+    gate.add_argument('--scope', choices=GATE_SCOPES, required=True)
     args = parser.parse_args(argv)
     if args.command == 'build':
         Build(args.output, performance_mode=args.performance_mode).execute()
@@ -1051,16 +1111,23 @@ def main(argv=None):
         event = os.environ.get('GITHUB_EVENT_NAME', 'push')
         document = read(os.environ['GITHUB_EVENT_PATH']) if os.environ.get('GITHUB_EVENT_PATH') else {}
         head = document.get('pull_request', {}).get('head', {})
+        target = route(os.environ['GITHUB_REF'], os.environ['GITHUB_SHA']) if args.command == 'route' else {}
+        assets = staged_assets(target['tag']) if target.get('release') and event == 'push' else None
+        resume = os.environ.get('XUTILS_RESUME_TAG', '')
+        if resume:
+            target, assets = resume_assets(event, os.environ['GITHUB_REF'], os.environ['GITHUB_SHA'], resume,
+                                           os.environ.get('CERTIFICATION','contract'), os.environ.get('FAILURE_CONTROL','none'))
         value = pipeline_plan(event, os.environ['GITHUB_REF'], os.environ.get('GITHUB_REPOSITORY', 'local/xutils'),
                               head_repository=head.get('repo', {}).get('full_name'), head_ref=head.get('ref'),
                               certification=os.environ.get('CERTIFICATION', 'contract'),
-                              failure_control=os.environ.get('FAILURE_CONTROL', 'none'))
-        if args.command == 'route':
-            value.update(route(os.environ['GITHUB_REF'], os.environ['GITHUB_SHA']))
+                              failure_control=os.environ.get('FAILURE_CONTROL', 'none'), staged=bool(assets))
+        value.update(target)
+        if assets:
+            value.update(assets)
         print(json.dumps(value, ensure_ascii=False))
         if os.environ.get('GITHUB_OUTPUT'):
             with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as stream:
-                for key in ('release', 'tool', 'version', 'tag', 'scope', 'full'):
+                for key in ('release', 'tool', 'version', 'tag', 'scope', 'full', 'draft', 'checksum', 'sha'):
                     if key in value:
                         item = value[key]
                         stream.write(f'{key}={str(item).lower() if isinstance(item, bool) else item}\n')

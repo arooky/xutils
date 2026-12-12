@@ -44,9 +44,30 @@ def remote_tag(repo, tag, expected_sha, request):
     raise ValueError('远端标签嵌套超限')
 
 
+def verified_suite(bundle, index, tag, sha):
+    # 不把普通候选当成正式发行。仅接受由本次套件标签构建的全套原件。
+    rows = [x for x in index['artifacts'] if not x['historical']]
+    tools = {x['tool'] for x in rows}
+    if (len(tools) != 30 or len(rows) != 60 or
+            {(x['tool'], x['platform']) for x in rows} != {(t, rid) for t in tools for rid in p.PLATFORMS}):
+        raise ValueError('套件必须恰好覆盖 30 个工具和两个平台')
+    versions = {}
+    for row in rows:
+        meta, files, _ = p.read_package(bundle/row['package'], expected_hash=row['sha256'])
+        proof = p.loads(files['provenance.json'])
+        if (row['sourceCommit'] != sha or proof.get('suiteTag') != tag or
+                proof.get('ciSourceSha') != sha or proof.get('historicalUpgradeFixture') is not False or
+                meta.get('releaseKind') != 'candidate' or
+                versions.setdefault(row['tool'], row['version']) != row['version']):
+            raise ValueError('套件来源、版本或标签与本次正式构建不符')
+    return dict(indexSha256=p.sha((bundle/'index.json').read_bytes()), versions=versions, suiteTag=tag)
+
+
 def verified_release(bundle, tag, sha):
     index = p.verify_bundle(bundle)
     tool, version = tag.rsplit('-v', 1)
+    if tool == 'xutils':
+        return verified_suite(bundle, index, tag, sha)
     rows = [row for row in index['artifacts'] if not row['historical'] and row['tool'] == tool]
     if len(rows) != 2 or {row['platform'] for row in rows} != {'win-x64', 'linux-x64'}:
         raise ValueError('正式发布必须恰好两个已验收平台包')

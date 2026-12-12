@@ -74,7 +74,15 @@ python scripts/tests/script-catalog.Tests.py
 | `agent-workflow-closeout.ps1` | 库 | v2收尾/摘要/清理检查；agent-workflow.ps1顶部dot-source | PowerShell7/Git；随主入口可写运行态/Git | agent-workflow.ps1及请求接口 |
 | `binary-dependencies.py` | 库兼CLI | collect-upgrade-fixtures.py导入/WSL调用，prepare-delta-distribution.py跨平台调用 | Python/readelf等；只读解析PE/ELF，不执行实物 | 同名脚本main与导入者 |
 | `build-distribution.py` | 本地分发 | distribution-delta.Tests.py实际子进程调用；人工顺序见分发说明 | Python/release-package库；创建新分发包/索引，读取许可实物 | ../docs/workflow/distribution.md |
-| `ci.py` | CI配置调用 | ../.github/workflows/ci.yml调用route/gate/cache-plan/build/tamper-check/aggregate；plan只读预览 | Python/三栈工具链；构建/打包/本地验收/不可变双流证据 | ../docs/workflow/ci.md；F10停止约束保持 |
+| `verify-download.py` | 发行验证 | 从套件标签对照校验和与源码版本 | 仅在临时目录执行对应平台的程序 | ../docs/workflow/ci.md |
+| `tests/verify-download.Tests.py` | 自动化测试 | 下载件正反例 | 临时合成材料 | ../docs/workflow/ci.md |
+| `publish-portable.py` | 维护者发布入口 | 本地预检，显式 --publish 创建草稿并推送单个附注标签 | Git、GitHub CLI，要求干净主干及其日常 CI 成功 | ../docs/workflow/ci.md |
+| `staged-release.py` | 正式套件发行 | 读草稿与校验远端附注，发布既验附件 | GitHub CLI，publish 需要写入权限 | ../docs/workflow/ci.md |
+| `tests/staged-release.Tests.py` | 自动化测试 | 发布阻断条件 | 离线模拟 GitHub | ../docs/workflow/ci.md |
+| `check-portable.py` | 发行校验 | 双平台消费与套件发布前核验 | 逐件比对 ZIP 与可信原包，--smoke 只运行本机程序 | ../docs/workflow/ci.md |
+| `portable-release.py` | 发行打包 | CI 与本地从可信完整分发包生成两份 ZIP 和校验和 | Python 3.11+，不写入现用安装 | ../docs/workflow/ci.md |
+| `tests/portable-release.Tests.py` | 自动化测试 | 便携包正负例 | 临时合成双平台材料 | ../docs/workflow/ci.md |
+| `ci.py` | CI配置调用 | ../.github/workflows/ci.yml调用route/gate/cache-plan/build/tamper-check/aggregate；plan只读预览 | Python/三栈工具链；构建/打包/本地验收/不可变双流证据 | ../docs/workflow/ci.md |
 | `collect-upgrade-fixtures.py` | 历史材料准备 | 分发说明列出人工生成顺序；未发现CI直接调用 | Python/WSL/binary-dependencies库；读取六份已留存旧实物，写新材料 | ../docs/workflow/distribution.md |
 | `consume-distribution.py` | CI配置调用/人工 | ci.yml调用脱仓副本；build-distribution.py/ci.py复制为bundle伴随入口；可用 `--manager` 验收冻结包，同版默认首尾全验、代表性 setup 和逐包 install，追加 `--full-setup` 可逐次运行 setup | Python/release-package库；私有安装、运行本平台产品并写消费证据 | ../docs/workflow/distribution.md |
 | `delivery-evidence.py` | 库兼CLI/来源回归 | f11-manifest.py与delivery-evidence.Tests.py导入；人工命令见来源说明 | Python/Git/Go及installed-status库；读显式原件、写核验报告 | ../docs/workflow/delivery-provenance.md |
