@@ -15,11 +15,29 @@ internal sealed class VersionAction : SynchronousCommandLineAction
     }
 }
 
-/// <summary>--help 动作：默认帮助后追加任务示例与必要的判断结果含义（conventions §1.3：示例即契约）。</summary>
+/// <summary>--help 动作：根帮助先展示任务，子命令保留参数过滤与判断结果说明（conventions §1.3：示例即契约）。</summary>
 internal sealed class PathxHelpAction(HelpAction inner, RootCommand root) : SynchronousCommandLineAction
 {
     public override int Invoke(ParseResult parseResult)
     {
+        if (parseResult.CommandResult.Command == root)
+        {
+            Console.WriteLine($"pathx — {root.Description}");
+            Console.WriteLine("\n用法:\n  pathx <命令> [参数] [选项]\n");
+            Console.WriteLine(HelpText.RootExamples);
+            Console.WriteLine("\n命令（用 pathx <命令> -h 查看参数）:");
+            foreach (Command sub in root.Subcommands.Where(c => !c.Hidden))
+                Console.WriteLine($"  {sub.Name,-18} {sub.Description}");
+            Console.WriteLine("\n全局选项:");
+            foreach (Option option in root.Options.Where(o => !o.Hidden))
+            {
+                string names = string.Join(", ", option.Aliases.Append(option.Name));
+                if (option.HelpName is { } value) names += $" <{value}>";
+                Console.WriteLine($"  {names,-25} {option.Description}");
+            }
+            return ExitCodes.Ok;
+        }
+
         string command = parseResult.CommandResult.Command.Name;
         Option[] hidden = root.Options.Where(option => !option.Hidden && !HelpText.OptionApplies(command, option.Name)).ToArray();
         try

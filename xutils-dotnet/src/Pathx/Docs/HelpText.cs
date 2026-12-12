@@ -27,6 +27,7 @@ public static class HelpText
     /// <summary>root 命令的示例段。</summary>
     public const string RootExamples = """
         示例:
+          以下两条命令只处理路径文字，无需准备文件。
           pathx normalize "./src/../src/main.cpp"              # → src/main.cpp
           pathx split "D:\Project\src\main.cpp" --json         # 输出 JSON 路径组件
         """;

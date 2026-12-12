@@ -11,6 +11,17 @@ public class DailyTaskTests
         Assert.Equal(0, r.Exit);
         Assert.Equal("", r.StdErr);
         Assert.Contains("整理路径", r.StdOut);
+        Assert.Contains("用法:", r.StdOut);
+        Assert.Contains("无需准备文件", r.StdOut);
+        Assert.Contains("pathx normalize", string.Join('\n', r.StdOut.Split('\n').Take(15)));
+        Assert.True(r.StdOut.IndexOf("pathx split", StringComparison.Ordinal) < r.StdOut.IndexOf("全局选项:", StringComparison.Ordinal));
+        Assert.DoesNotContain("Usage:", r.StdOut);
+        Assert.DoesNotContain("Description:", r.StdOut);
+        foreach (Option option in Program.BuildRootCommand().Options.Where(o => !o.Hidden))
+        {
+            Assert.Contains(option.Name, r.StdOut);
+            foreach (string alias in option.Aliases) Assert.Contains(alias, r.StdOut);
+        }
         Assert.Contains("整理路径、拆分文件名、比较或转换路径。默认不访问文件系统。", r.StdOut);
         Assert.DoesNotContain("整理路径：", r.StdOut);
         Assert.DoesNotContain("kind / root", r.StdOut);

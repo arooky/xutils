@@ -127,7 +127,7 @@ public static class Program
         }
         root.Options.Add(new VersionOption("--version", "-V") { Action = new VersionAction(), Description = "查看版本" });
 
-        // --help：默认帮助后追加示例与必要的业务结果说明（conventions §1.3 / §2）
+        // --help：根帮助先列示例，子命令按需说明判断结果（conventions §1.3 / §2）
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
         helpOption.Description = "查看用法和示例";
         helpOption.Action = new PathxHelpAction((HelpAction)helpOption.Action!, root);
