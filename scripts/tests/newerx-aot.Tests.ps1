@@ -5,6 +5,10 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+$project = [xml][IO.File]::ReadAllText((Join-Path $repo 'xutils-dotnet/src/Newerx/Newerx.csproj'))
+$versions = @($project.SelectNodes('/Project/PropertyGroup/Version'))
+if ($versions.Count -ne 1 -or $versions[0].InnerText -notmatch '^\d+\.\d+\.\d+$') { throw '项目版本缺失或不唯一' }
+$expectedVersion = $versions[0].InnerText
 $exe = [IO.Path]::GetFullPath($Executable)
 $run = [IO.Path]::GetFullPath($RunDirectory)
 if (-not [IO.File]::Exists($exe) -or (Test-Path -LiteralPath $run)) { throw '必须指定实际产物及不存在的证据目录' }
@@ -80,7 +84,7 @@ function Json-Result($r) {
     Require (-not $r.Out.Contains([char]27)) 'JSON含ANSI'
     $j=$r.Out|ConvertFrom-Json -AsHashtable -DateKind String
     Keys-Is $j @('tool','version','command','ok','result','error')
-    Require ($j.tool -eq 'newerx' -and $j.version -eq '0.5.1' -and $j.command -eq 'newerx') 'envelope身份错误'
+    Require ($j.tool -eq 'newerx' -and $j.version -eq $expectedVersion -and $j.command -eq 'newerx') 'envelope身份错误'
     return $j
 }
 function Report-Is($r,[string]$Side,[string]$First,[string]$Second,[string]$Evidence='') {
@@ -112,8 +116,8 @@ $t0=[datetime]::new(2026,1,1,0,0,0,[DateTimeKind]::Utc);$t1=$t0.AddSeconds(2);$t
 $a=Put ('中文-'+[char]::ConvertFromUtf32(0x1f680)+'.txt') ([byte[]]@(255,0,13,10))
 $b=Put 'b.txt' @();Stamp $a $t1;Stamp $b $t0
 $missing=Join-Path $fixture '未找到'
-$null=Invoke-Case version @('-V') -KeepStdinOpen -Check {param($r) Require ($r.Out.Trim() -eq 'newerx 0.5.1' -and $r.Err -eq '') '版本错误'}
-$null=Invoke-Case help @('--help') -KeepStdinOpen -Check {param($r) Require ($r.Out.Contains('示例') -and $r.Out.Contains('--recursive') -and $r.Err -eq '') '帮助错误'}
+$null=Invoke-Case version @('-V') -KeepStdinOpen -Check {param($r) Require ($r.Out.Trim() -eq "newerx $expectedVersion" -and $r.Err -eq '') '版本错误'}
+$helpResult=Invoke-Case help @('--help') -KeepStdinOpen -Check {param($r) Require ($r.Out.Contains('示例') -and $r.Out.Contains('--recursive') -and $r.Err -eq '') '帮助错误'}
 Invoke-ReportCase first @('--json',$a,$b) first $a $b
 Invoke-ReportCase second @('--json',$b,$a) second $b $a
 Invoke-ReportCase equal @('--json',$a,$a) equal $a $a
@@ -228,23 +232,42 @@ if(-not $IsWindows){
 if($IsWindows){
     Invoke-ReportCase win-separators @('--json',$a.Replace('\','/'),$b.Replace('\','/')) first ($a.Replace('\','/')) ($b.Replace('\','/'))
 }
-$fixtureRoot=Join-Path $repo 'samples/fixtures/tree';$main=Join-Path $fixtureRoot 'src/main.cpp';$readme=Join-Path $fixtureRoot 'docs/README.md'
-if(-not [IO.File]::Exists($main)){
-    $null=Invoke-Case prepare-help-fixtures @('-NoProfile','-File','samples/generate.ps1') -Program (Get-Command pwsh).Source -Preparation -Seconds 90
-}
-$helpCases=@(@($main,$main),@('--json',$main,$readme),@('--tolerance','1s',$main,$main),@((Join-Path $fixtureRoot 'src'),(Join-Path $fixtureRoot 'docs')),@('--recursive',(Join-Path $fixtureRoot 'src'),(Join-Path $fixtureRoot 'docs')))
-foreach($n in 0..4){
-    $argsHelp=$helpCases[$n]
-    $first=($argsHelp | Where-Object {$_ -like '*src*'} | Select-Object -First 1)
-    $second=$argsHelp[-1]
-    $effective=$n-eq 4
-    $firstTime=if($effective){(@(Get-Item $first)+@(Get-ChildItem $first -Recurse -Force)|Measure-Object LastWriteTimeUtc -Maximum).Maximum}else{[IO.File]::GetLastWriteTimeUtc($first)}
-    $secondTime=if($effective){(@(Get-Item $second)+@(Get-ChildItem $second -Recurse -Force)|Measure-Object LastWriteTimeUtc -Maximum).Maximum}else{[IO.File]::GetLastWriteTimeUtc($second)}
-    $expected=($firstTime-gt $secondTime) ? 0 : 1
-    $null=Invoke-Case ("help-example-"+($n+1)) $argsHelp -Exit $expected -Check {param($x)
+$rootHelp = @($helpResult.Out.Split("`n") | ForEach-Object { $_.Trim() })
+$demo = New-CaseDirectory '示例'
+$sourceFile = Put '示例/source.txt' @()
+$buildFile = Put '示例/build.txt' @()
+$sourceDir = New-CaseDirectory '示例/src'
+$buildDir = New-CaseDirectory '示例/build'
+$child = Put '示例/src/main.cpp' @()
+Stamp $sourceFile $t2
+Stamp $buildFile $t1
+Stamp $sourceDir $t0
+Stamp $buildDir $t1
+Stamp $child $t2
+# 单独放置示例输入。目录本身较旧，内部文件较新，必须区分两种口径。
+$helpCases = @(
+    @('source.txt','build.txt'),
+    @('--json','source.txt','build.txt'),
+    @('--tolerance','1s','source.txt','build.txt'),
+    @('src','build'),
+    @('--recursive','src','build')
+)
+foreach ($n in 0..4) {
+    $argsHelp = $helpCases[$n]
+    $line = 'newerx ' + ($argsHelp -join ' ')
+    Require ($rootHelp -ccontains $line) "帮助缺少当前示例 $line"
+    $null = Invoke-Case ("help-example-" + ($n+1)) $argsHelp -Cwd $demo -Exit ($n -eq 3 ? 1 : 0) -Check {
+        param($x)
         Require ($x.Err -eq '' -and $x.Out -ne '') '帮助例双流错误'
-        if($n-eq 1){$j=Json-Result $x;Require ($null-ne $j.result) '帮助JSON没有报告'}
-        if($n-eq 4){Require ($x.Out.Contains('evidence_path')) '帮助递归缺证据'}
+        if ($n -eq 1) {
+            Report-Is $x first 'source.txt' 'build.txt'
+        } else {
+            $winner = $n -eq 3 ? 'second' : 'first'
+            Require ($x.Out -match "(?m)^newer\s+$winner\s*$") "帮助示例赢家应为 $winner"
+        }
+        if ($n -eq 4) {
+            Require ($x.Out.Contains('evidence_path') -and $x.Out.Contains('main.cpp')) '帮助递归缺少子项证据'
+        }
     }
 }
 @{sha=[string]$sha;binary=$exe;binarySha256=$hash;platform=( $IsWindows ? 'win-x64' : 'linux-x64');passed=@($records|Where-Object passed).Count;total=$records.Count;cases=$records.ToArray()}|ConvertTo-Json -Depth 16|Set-Content (Join-Path $run 'summary.json') -Encoding utf8

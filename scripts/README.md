@@ -4,6 +4,16 @@
 
 CI 一栏仅说明配置关系：`.github/workflows/ci.yml` 通过 `regression.py --profile ci-contract` 运行日常脚本契约，调用 `ci.py` 路由/严格范围门禁；完整候选另调用构建/聚合和脱仓消费/发布副本。`ci.py` 间接运行 smoke。配置存在不表示远端实际通过，F10 继续停止。其余脚本没有因放在 tests 目录就自动接入 CI。
 
+## 检查根帮助中的第一条示例
+
+准备好本平台可信的三十个程序和它们需要的动态库，放在同一目录，从仓库根运行以下命令。将 `bin` 换成实际目录，输出文件必须尚不存在。
+
+```sh
+python -B scripts/tests/daily-help.py --bin bin --plan scripts/tests/daily-help.json --output help-report.json
+```
+
+检查器在临时目录调用每个程序的 `-h`、`--help` 和不存在的长选项。报告保留实物指纹、标准输出、错误输出、退出状态，以及清单中指定的命令第一次完整出现的位置。清单按人读帮助时的首例维护，不从帮助里拼接或执行命令。默认目标为前 15 行。显示宽度按常见中文和英文字符宽度估算，不代表所有终端的实际排版。只验证部分工具时可用另存的 JSON 子集。正负对照运行 `python -B scripts/tests/daily-help.Tests.py`。
+
 ## smoke 维护约定
 
 Go 本地质量入口是 `go-quality.py`，固定策略 `go-quality.json`，详见 [适用范围、准备与恢复](../docs/development/go-quality.md)。只在相关 Go 改动时按双平台实跑，不自动接入停止中的 CI。`go-quality.Tests.py` 检查解析与真实负控制，不能代替产品全模块门禁。
@@ -102,6 +112,9 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/diffline-utf8.Tests.ps1` | 自动.NET测试调用 | Diffline.Tests/WindowsUtf8OutputTests.cs调用 | Windows/PowerShell7/指定产物；私有CP936控制台，不改宿主 |
 | `tests/distribution-delta.Tests.py` | 持续本地回归 | 未发现CI调用；unittest入口实际调用build-distribution.py | Python；合成包/材料/Git，验证原ZIP复用/升级拒绝 |
 | `tests/dnsx-completion.py` | 专项验收 | 未发现自动调用；顶部argparse供人工传补全工件 | Linux/Python/PTY/Zsh；真实Tab，不执行业务命令 |
+| `tests/daily-help.py` | 日常体验验收 | 指定可信程序目录、首例清单、新输出文件 | 分别运行两种根帮助与非法选项，核对中文、标准流和示例位置，估算 60、80、120 列下的折行。不会执行帮助中的命令 |
+| `tests/daily-help.json` | 人工核对的三十条根帮助首例 | 作为 daily-help.py 的 --plan 输入 | 只匹配帮助原文，示例的效果另由各产品的真实测试验证 |
+| `tests/daily-help.Tests.py` | 检查器对照 | Python 标准库 unittest | 核对准备步骤、标题、路径、管道、退出码及格式的正负样例 |
 | `tests/dotnet-terminal-contract.py` | 专项验收 | f03-final-console.py调用；标准流批次给出人工入口 | Windows/Python/私有控制台/指定只读工具；--diagnose不等于验收通过 |
 | `tests/driftx-completion.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Linux/Python/PTY/Zsh；真实Tab，不执行待补全命令 |
 | `tests/encx-acceptance.py` | 专项验收 | encx设计给出--repo/--exe/--logs命令；调用encx-completion.ps1 | Python/指定实物；自建文件/进程/双流；Linux可传故障注入库 |
