@@ -12,6 +12,41 @@
 
 遇到乱码或版本不符，先查[安装与排错](install.md)。各工具的短手册会说明输入如何准备、输出怎么看，末尾链接完整契约。版本见[首页索引](../../README.md#工具状态30-个独立工具)。
 
+## 从一条线索继续排查
+
+### 查看这次运行里哪个服务最常出现
+
+先在新的私有目录用 `runx --out record -- 你的命令` 保存记录。示例要求该命令在标准输出中每行写一个 JSON 对象，且含有字符串 msg 和用于分组的 service 字段。记录可能包含敏感内容。
+
+```sh
+runx output record --stream stdout --raw | logx --input-format jsonl --stats --group-by service --top 5 --json -
+```
+
+先检查管道两端的退出状态。按出现次数查看 `groups`，`omitted` 是未展示的命中条数。若记录输出不完整，不能用后端的成功推断前端完整。
+
+### 区分模板缺项、环境未设置和运行环境变化
+
+假设模板和实际文件中都应有 XR_CONFIG，进程也应设置该变量。在私有新目录准备只含一行 `XR_CONFIG` 的 vars.txt。下列命令不会把配置文件载入进程。
+
+```sh
+kvx check --template template.env target.env --non-empty
+envx --check --non-empty XR_CONFIG
+driftx snapshot --scope env --env-state-only --vars-file vars.txt state.json
+driftx check --use-snapshot-scope state.json
+```
+
+前两条分别检查文件与进程。最后一条可在稍后执行。状态快照还会核对默认变量，忽略非空值之间的变化。文件名和变量名仍可见。
+
+### 从端口找到程序和父进程
+
+```sh
+ownx --diagnostics --json port 8080
+pidofx --parent --diagnostics --json python
+proctree --pid 1234 --ancestors
+```
+
+将端口换成你的本机端口。第二条使用第一条查到的名称，同名时对照 PID，再把第三条的数字换成相同 PID。如果读取状态为 unavailable，保留未知结论。进程可能在两次观察间结束，三条命令也不会停止进程。
+
 ## 检查中文管道
 
 在 PowerShell 7 或 Bash 中运行下面这条命令。它只处理字符串，不会打开或创建文件。

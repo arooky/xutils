@@ -6,6 +6,12 @@
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
+## 现行契约
+
+按资源找持有者从[命令面](#2-命令面)选端口、文件或模块。已知 PID 时，`files` 查打开的文件，`socket` 查套接字，`maps` 查[进程映射](#111-结果命令与错误)。句柄关闭后，映射仍可能存在。
+
+用 [`--diagnostics`](#v0110-只读可见性诊断)区分可见范围内未命中和访问受限，结合[退出码](#3-退出码表)与[平台限制](#5-平台与编码规则)判断。§2.0 追溯早期查询，§11 补全映射契约。
+
 <details>
 <summary>早期方案和版本沿革</summary>
 
@@ -78,6 +84,9 @@ ownx service <name> [options]
 
 ### 2.0 版本分期
 
+<details>
+<summary>展开历次版本的能力与兼容差异</summary>
+
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | v0.1（已发布） | 平坦式 `ownx <port>`；只查 TCP LISTEN；Windows `GetExtendedTcpTable` + Linux `/proc/net/tcp`+inode；双轨 | 最小可用集 |
@@ -96,6 +105,8 @@ ownx service <name> [options]
 | **v0.10.3** | Linux 文件查询 | 保留已确认的持有者，标注读取受限及尚不能确认的占用 |
 | v0.10.2 | 帮助与有效查询示例 | 按资源/进程分组，详细契约就近到已有子命令，根帮助提供自建监听与当前进程成功示例；命令与结果契约不变 |
 | 后续候选（未批准） | explain / release、macOS 真实现 | 见 §10；其中 maps 已由 §11 升格交付 |
+
+</details>
 
 v0.6 兼容：不加 `udp` 时，`ownx <port>` / `ownx port` / `ownx file` / `ownx dll` / `ownx pid` / `ownx service` 的人类轨、JSON `command`（端口仍为 `ownx`，file 为 `file`，dll 为 `dll`，pid 为 `pid`，service 为 `service`）、result schema 与退出码语义与 v0.5 一致（除当时 envelope `version` 升为 `0.6.0`）。保留 v0.1 / v0.2 / v0.3 / v0.4 / v0.5 测试。
 

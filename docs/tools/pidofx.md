@@ -8,6 +8,12 @@ v0.6.4 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、�
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
+## 现行契约
+
+先按[进程名](#22-位置参数进程名)匹配，再按需增加父进程、路径、启动时间或内存字段。用 `--parent --diagnostics` 区分父进程号与读取失败，详见[枚举与可见性](#v070-枚举与可见性)。
+
+零匹配和部分枚举错误都可能返回 1。脚本请看[错误类别](#4-json-输出)和[退出码](#3-退出码表)。§2.0 记录各字段引入时的兼容条件。
+
 <details>
 <summary>早期方案和版本沿革</summary>
 
@@ -53,6 +59,9 @@ JSON envelope 的 `command` 字段恒为工具名 `pidofx`（对齐 sizex / time
 
 ### 2.0 版本分期
 
+<details>
+<summary>展开历次版本的能力与兼容差异</summary>
+
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | v0.1（已发布） | 平坦式；一个或多个进程名；Windows Toolhelp + Linux `/proc/comm`；双轨；`-v` 附名称 | 最小可用集；已实现、合入 master 并以 `pidofx-v0.1.0` 打标签发布 |
@@ -67,6 +76,8 @@ JSON envelope 的 `command` 字段恒为工具名 `pidofx`（对齐 sizex / time
 | **v0.6.4** | 中文参数指引和控制台恢复 | 命令、结果和退出码保持 |
 | v0.6.3 | 无新 flag | 成功查询、帮助和版本在标准输出或诊断流写入/刷新失败时退出 1；既有非零业务退出码不变 |
 | 后续候选（仅记录不实现） | `--port`（归 ownx）、macOS `libproc`、杀进程、组树（归 proctree） | 见 §10 |
+
+</details>
 
 v0.6 兼容说明：不传 `--memory` 时，名字匹配、人类默认一行 PID、`-v` 的 `pid<TAB>name`、JSON 进程对象仅 `pid`/`name`（无 `--command-line` 时不出现 `command_line` 键，无 `--parent` 时不出现 `ppid` 键，无 `--paths` 时不出现 `exe_path` 键，无 `--started` 时不出现 `started_at` 键，且**不出现 `rss_bytes` 键**）与 v0.5 相同。后续扩展**不得**把 `--port` 做成 pidofx 的领域，也不得把组树复制进本工具。
 

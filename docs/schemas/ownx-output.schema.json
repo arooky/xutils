@@ -1,0 +1,985 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:ownx:output:0.11",
+  "title": "ownx 0.11 的 JSON 输出",
+  "description": "成功、部分结果和错误使用同一外层结构。数量、顺序、状态与退出码由实物测试核对。",
+  "type": "object",
+  "required": [
+    "tool",
+    "version",
+    "command",
+    "ok",
+    "result",
+    "error"
+  ],
+  "properties": {
+    "tool": {
+      "const": "ownx"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+$"
+    },
+    "command": {
+      "enum": [
+        "ownx",
+        "udp",
+        "file",
+        "dll",
+        "pid",
+        "socket",
+        "files",
+        "maps",
+        "service"
+      ]
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "result": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/result"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "error": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/error"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "diagnostics": {
+      "type": "object",
+      "required": [
+        "observation",
+        "scope",
+        "limited",
+        "reason"
+      ],
+      "properties": {
+        "observation": {
+          "enum": [
+            "observed",
+            "not_observed",
+            "unknown"
+          ]
+        },
+        "scope": {
+          "enum": [
+            "tcp_listeners",
+            "udp_bindings",
+            "file_holders",
+            "module_holders",
+            "process_listeners",
+            "process_sockets",
+            "open_files",
+            "file_mappings",
+            "service_main"
+          ]
+        },
+        "limited": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "observation": {
+                "const": "not_observed"
+              }
+            },
+            "required": [
+              "observation"
+            ]
+          },
+          "then": {
+            "properties": {
+              "limited": {
+                "const": false
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "ok": {
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "$ref": "#/$defs/result"
+          },
+          "error": {
+            "const": null
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ok": {
+            "const": false
+          }
+        },
+        "required": [
+          "ok"
+        ]
+      },
+      "then": {
+        "properties": {
+          "error": {
+            "$ref": "#/$defs/error"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "ownx"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ownx"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "properties": {
+              "scope": {
+                "const": "tcp_listeners"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "udp"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/udp"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "properties": {
+              "scope": {
+                "const": "udp_bindings"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "file"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/file"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "properties": {
+              "scope": {
+                "const": "file_holders"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "dll"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/dll"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "properties": {
+              "scope": {
+                "const": "module_holders"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "pid"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/pid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "properties": {
+              "scope": {
+                "const": "process_listeners"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "socket"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/socket"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "properties": {
+              "scope": {
+                "const": "process_sockets"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "files"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/files"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "properties": {
+              "scope": {
+                "const": "open_files"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "maps"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/maps"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "properties": {
+              "scope": {
+                "const": "file_mappings"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "command": {
+            "const": "service"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "then": {
+        "properties": {
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/service"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "diagnostics": {
+            "properties": {
+              "scope": {
+                "const": "service_main"
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    },
+    "result": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/ownx"
+        },
+        {
+          "$ref": "#/$defs/udp"
+        },
+        {
+          "$ref": "#/$defs/file"
+        },
+        {
+          "$ref": "#/$defs/dll"
+        },
+        {
+          "$ref": "#/$defs/pid"
+        },
+        {
+          "$ref": "#/$defs/socket"
+        },
+        {
+          "$ref": "#/$defs/files"
+        },
+        {
+          "$ref": "#/$defs/maps"
+        },
+        {
+          "$ref": "#/$defs/service"
+        }
+      ]
+    },
+    "endpoint": {
+      "type": "object",
+      "required": [
+        "address",
+        "port",
+        "scope_id"
+      ],
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "scope_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        }
+      }
+    },
+    "ownx": {
+      "type": "object",
+      "required": [
+        "platform",
+        "port",
+        "listener_count",
+        "listeners"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "linux",
+            "windows"
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "listener_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "listeners": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "pid",
+              "name",
+              "address",
+              "family"
+            ],
+            "properties": {
+              "pid": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string"
+              },
+              "family": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "udp": {
+      "type": "object",
+      "required": [
+        "platform",
+        "port",
+        "holder_count",
+        "holders"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "linux",
+            "windows"
+          ]
+        },
+        "port": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 65535
+        },
+        "holder_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "holders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "pid",
+              "name",
+              "proto",
+              "address",
+              "family"
+            ],
+            "properties": {
+              "pid": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string"
+              },
+              "proto": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string"
+              },
+              "family": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "file": {
+      "type": "object",
+      "required": [
+        "platform",
+        "path",
+        "holder_count",
+        "holders"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "linux",
+            "windows"
+          ]
+        },
+        "path": {
+          "type": "string"
+        },
+        "holder_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "holders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "pid",
+              "name"
+            ],
+            "properties": {
+              "pid": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "dll": {
+      "type": "object",
+      "required": [
+        "platform",
+        "module",
+        "holder_count",
+        "holders"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "linux",
+            "windows"
+          ]
+        },
+        "module": {
+          "type": "string"
+        },
+        "holder_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "holders": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "pid",
+              "name"
+            ],
+            "properties": {
+              "pid": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "pid": {
+      "type": "object",
+      "required": [
+        "platform",
+        "pid",
+        "name",
+        "listener_count",
+        "listeners"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "linux",
+            "windows"
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "listener_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "listeners": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "port",
+              "proto",
+              "address",
+              "family"
+            ],
+            "properties": {
+              "port": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "proto": {
+                "type": "string"
+              },
+              "address": {
+                "type": "string"
+              },
+              "family": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "socket": {
+      "type": "object",
+      "required": [
+        "platform",
+        "pid",
+        "name",
+        "sockets"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "linux",
+            "windows"
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "sockets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "proto",
+              "family",
+              "local",
+              "remote",
+              "state"
+            ],
+            "properties": {
+              "proto": {
+                "type": "string"
+              },
+              "family": {
+                "type": "string"
+              },
+              "local": {
+                "$ref": "#/$defs/endpoint"
+              },
+              "remote": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/endpoint"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "state": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "files": {
+      "type": "object",
+      "required": [
+        "platform",
+        "pid",
+        "name",
+        "files"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "linux",
+            "windows"
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "kind"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "deleted": {
+                "type": "boolean"
+              },
+              "fd": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "handle": {
+                "type": [
+                  "string",
+                  "integer"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "maps": {
+      "type": "object",
+      "required": [
+        "platform",
+        "pid",
+        "name",
+        "maps"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "linux",
+            "windows"
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "maps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "path",
+              "start_address",
+              "end_address",
+              "mapped_bytes"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "start_address": {
+                "type": "string"
+              },
+              "end_address": {
+                "type": "string"
+              },
+              "mapped_bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "deleted": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      }
+    },
+    "service": {
+      "type": "object",
+      "required": [
+        "platform",
+        "pid",
+        "name",
+        "service"
+      ],
+      "properties": {
+        "platform": {
+          "enum": [
+            "linux",
+            "windows"
+          ]
+        },
+        "pid": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "name": {
+          "type": "string"
+        },
+        "service": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

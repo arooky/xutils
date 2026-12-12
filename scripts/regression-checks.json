@@ -663,6 +663,187 @@
       "timeout_seconds": 180,
       "trigger": "源码备份或恢复核验逻辑变更",
       "result": null
+    },
+    {
+      "id": "cli-versions",
+      "group": "本机接口回归",
+      "purpose": "Go 与 C++ 源码及文档版本核对",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "本机 Python 3、Git 和独立临时目录",
+      "tools": [
+        "git",
+        "pwsh"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "-B",
+        "scripts/tests/cli-versions.py"
+      ],
+      "timeout_seconds": 180,
+      "trigger": "涉及本项的产品或脚本变化",
+      "result": null
+    },
+    {
+      "id": "cli-versions-self",
+      "group": "本机接口回归",
+      "purpose": "版本检测自身的正负对照",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "本机 Python 3、Git 和独立临时目录",
+      "tools": [
+        "git",
+        "pwsh"
+      ],
+      "inputs": {},
+      "argv": [
+        "{python}",
+        "-B",
+        "scripts/tests/cli-versions.py",
+        "--self-test"
+      ],
+      "timeout_seconds": 180,
+      "trigger": "涉及本项的产品或脚本变化",
+      "result": null
+    },
+    {
+      "id": "path-pipes",
+      "group": "本机接口回归",
+      "purpose": "逐端验证文件清单、NUL 边界及失败传播",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3、Git，目录包含 emptyx、recentx、gitrecent、pathx、hashx、sizex",
+      "tools": [
+        "git"
+      ],
+      "inputs": {
+        "products": "directory"
+      },
+      "argv": [
+        "{python}",
+        "-B",
+        "scripts/tests/path-pipes.py",
+        "--bin",
+        "{products}"
+      ],
+      "timeout_seconds": 180,
+      "trigger": "涉及本项的产品或脚本变化",
+      "result": null
+    },
+    {
+      "id": "output-schemas",
+      "group": "本机接口回归",
+      "purpose": "十三种机器输出与损坏样例",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3、jsonschema 4.x、Git，指定十三款本机程序，允许临时回环监听",
+      "tools": [
+        "git"
+      ],
+      "inputs": {
+        "products": "directory"
+      },
+      "argv": [
+        "{python}",
+        "-B",
+        "scripts/tests/output-schemas.py",
+        "--bin",
+        "{products}"
+      ],
+      "timeout_seconds": 180,
+      "trigger": "涉及本项的产品或脚本变化",
+      "result": null
+    },
+    {
+      "id": "task-chains",
+      "group": "本机接口回归",
+      "purpose": "执行记录、配置和本机进程三组任务",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3，八款本机程序及本地回环监听",
+      "tools": [],
+      "inputs": {
+        "products": "directory"
+      },
+      "argv": [
+        "{python}",
+        "-B",
+        "scripts/tests/task-chains.py",
+        "--bin",
+        "{products}"
+      ],
+      "timeout_seconds": 180,
+      "trigger": "涉及本项的产品或脚本变化",
+      "result": null
+    },
+    {
+      "id": "structured-fuzz",
+      "group": "本机接口回归",
+      "purpose": "固定种子变异 Git 路径、JSON 指针、配置和快照",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3、Git，指定五款本机程序",
+      "tools": [
+        "git"
+      ],
+      "inputs": {
+        "products": "directory"
+      },
+      "argv": [
+        "{python}",
+        "-B",
+        "scripts/tests/structured-fuzz.py",
+        "--bin",
+        "{products}"
+      ],
+      "timeout_seconds": 180,
+      "trigger": "涉及本项的产品或脚本变化",
+      "result": null
+    },
+    {
+      "id": "resource-baselines",
+      "group": "本机接口回归",
+      "purpose": "大提交、大对象与困难文本的前后实物对照",
+      "platforms": [
+        "windows",
+        "linux"
+      ],
+      "prerequisite": "Python 3、Git、PowerShell 7，两个目录分别放新旧 gitrecent、jsoncheck、diffline",
+      "tools": [
+        "git",
+        "pwsh"
+      ],
+      "inputs": {
+        "products": "directory",
+        "baseline": "directory"
+      },
+      "argv": [
+        "{python}",
+        "-B",
+        "scripts/tests/resource-baselines.py",
+        "--bin",
+        "{products}",
+        "--baseline",
+        "{baseline}",
+        "--out",
+        "{evidence}/measure"
+      ],
+      "timeout_seconds": 600,
+      "trigger": "涉及本项的产品或脚本变化",
+      "result": null
     }
   ],
   "profiles": [
@@ -781,6 +962,32 @@
         "仅消费显式六工具本平台Release/AOT及严格等价产品输入，不认证缺少原件的历史构建。",
         "保留六工具有意差异；Exitx未定义Unix子信号结果、Watchfile不承诺取消杀then、脱离组/Job的子进程不新增保证。",
         "不替代源码变化触发的所属栈全量质量、发布/分发认证。"
+      ]
+    },
+    {
+      "id": "local-cli",
+      "purpose": "本机版本和文档快速核对",
+      "trigger": "源码或文档版本变化",
+      "checks": [
+        "cli-versions",
+        "cli-versions-self"
+      ],
+      "limitations": [
+        "仅核对源码约定，实物需额外指定。"
+      ]
+    },
+    {
+      "id": "local-interfaces",
+      "purpose": "本平台接口及多工具任务",
+      "trigger": "相关工具接口或组合脚本变化",
+      "checks": [
+        "path-pipes",
+        "output-schemas",
+        "task-chains",
+        "structured-fuzz"
+      ],
+      "limitations": [
+        "须分别提供 Windows 和 Linux 的实物，权限和平台差异见各脚本输出。资源对照单独按 ID 选择。"
       ]
     }
   ]

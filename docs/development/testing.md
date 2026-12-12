@@ -7,6 +7,9 @@ Urlx 有界 fuzz 的轻量 `urlx-fuzz-contract` 登记到 repository；真实变
 ```text
 python scripts/regression.py list
 python scripts/regression.py list --profiles
+python scripts/regression.py run --profile local-cli --evidence .ci-local/versions-01
+python scripts/regression.py run --profile local-interfaces --input products=/path/to/bin --evidence .ci-local/interfaces-01
+python scripts/regression.py run --check resource-baselines --input products=/path/to/bin --input baseline=/path/to/previous --evidence .ci-local/resources-01
 python scripts/regression.py plan --profile cpp
 python scripts/regression.py plan --profile dotnet
 python scripts/regression.py run --profile repository --evidence .ci-local/repository-01
@@ -75,3 +78,7 @@ schema 3 另保存原字节 `catalog.json` 及 hash、显式选择、profile、�
 - **C++ 全栈**。按 [C++ 准备说明](cpp-quality.md)进入本机编译器环境，设置本子进程 `VCPKG_ROOT` 和私有缓存。预先建立独占构建根与依赖目录，执行 `python scripts/regression.py run --profile cpp --input cpp-build=<构建根> --input cpp-deps=<依赖目录> --input bash=<本平台Bash可执行文件> --evidence <新证据目录>`。各配置自动使用不同子目录；不跨平台或编译器复用构建树。Windows Bash 可来自 Git for Windows，Linux 使用原生 Bash。每项保存质量子报告、完整 CTest 和原件 hash，Release 追加七工具 smoke，Linux 追加完整检测构建。[仓库 preset](../../xutils-cpp/CMakePresets.json)
 - **发布产物 smoke**。对本平台完整产物目录及本次夹具运行 `pwsh scripts/smoke.ps1 -Tool all -BinariesRoot <产物根> -FixturesRoot <夹具目录> -Generate -Json`。归档固定写出的 smoke 报告并逐项检查 FAIL/SKIP。仅修改 smoke 结构时，兼容性差分另跑 `python scripts/tests/smoke-contract.Tests.py --run <新目录>`，需要 Git 历史、PowerShell 7 与 .NET 10 SDK。[smoke 参数与产物布局](../../scripts/README.md)
 - **产品专项与真实终端**。例如 `python scripts/tests/encx-acceptance.py --repo <仓库> --exe <本平台Encx> --logs <新日志目录>`；Linux 故障注入另传 `--fault-library <本次夹具库>`。Windows 经典控制台使用 `python scripts/tests/dotnet-terminal-contract.py --config <用例JSON> --pwsh <pwsh.exe> --out <新目录>`，配置需含 artifacts、实物 path/tool 与各 case 的 args/channel/contains/exit_code。使用普通用户本地控制台会话；诊断选项另作故障取证。各产品的 AOT、PTY、补全与资源验收按产品设计及清单选入口。[专项脚本清单](../../scripts/README.md)
+
+## 本地接口回归
+
+上例的实物目录按平台准备。接口集合使用 [十三份机器输出](output-schemas.md)涉及的程序，另需 Gitrecent、Gitwhy、Pathx、Hashx 和 Proctree，保留各程序的运行库。每次使用新证据目录。临时回环监听用于核对自己的 PID，不对外连接。固定种子变异同时检查可预期结果和错误边界。资源对照单独选择，目录中的 Gitrecent、Jsoncheck、Diffline 各放对应平台的新旧版。查看报告时按平台区分权限跳过与通过。手工指定的本地集合不加入云端任务。

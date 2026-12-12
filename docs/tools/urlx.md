@@ -4,6 +4,12 @@
 
 [日常用法与示例](../user/tools/urlx.md) · 当前交付版本
 
+## 现行契约
+
+[解析网址](#22-解析规则)、[编解码](#23-encode--decode-规则)、[合并相对地址](#24-join-规则)和[修改分量](#25-set-规则)都在本地完成。静态补全用[独立选项](#211-静态补全)。
+
+批量输入见[标准输入](#26-stdin-批处理)。解析成功的[JSON](#4-json-输出)可能包含输入原文和密码，请避免记录真实凭据。§2.0 说明保留动作名和错误诊断的兼容变化。
+
 ## v0.10.0 静态补全
 
 为 Bash、Zsh 和 PowerShell 提供只读、离线、可直接加载的补全脚本。参照 Dnsx 的独立管理选项，以 `--completion` 避免把字面量 `completion` 变成保留动词。各动作、原有全局选项、URL、编码、IDNA、stdin、JSON 和错误契约保持不变。脚本只提供固定候选，不解析 URL，不查询历史或网络，不执行命令行内容。
@@ -98,6 +104,9 @@ JSON `command` 字段：
 
 ### 2.0 版本分期
 
+<details>
+<summary>展开历次版本的能力与兼容差异</summary>
+
 | 阶段 | 能力 | 说明 |
 |------|------|------|
 | v0.10 | 独立 `--completion bash\|zsh\|pwsh` | 输出静态脚本，保留原有动作和业务解析 |
@@ -112,6 +121,8 @@ JSON `command` 字段：
 | v0.9（已发布） | 可重复 `--set <key>=<value>` 用在默认 parse 入口：`urlx <url> --set a=1 --set b=2` 等价于 `urlx set <url> a=1 b=2`（同一套 query 覆盖，人类轨一行 `href`，`--json` 为 SetReport 且 `command=set`）；stdin `-` 与 `--set` 同现时对每行 URL 做 set，JSONL 每行完整 envelope；encode / decode / join / 动词 `set` 传 `--set` → **2** | 已发布 `urlx-v0.9.0`（本版不覆盖） |
 | **v0.9.1（已发布）** | 无新 flag。未改动 query 按原文保留；IPv6（含 zone）剥默认端口时保留方括号；诊断与 `-v` 遮蔽 userinfo 非空密码，同一段诊断里的后一个 URL 不再漏掉密码。成功结果的 `input` / `password` 仍是原文 | 不扩命令面；附注标签 `urlx-v0.9.1` |
 | **v0.9.2（历史补丁）** | IDNA 注册名写回保留端口后缀（含显式空端口）；以标准库 net/netip 识别 IPv6 zone，ToASCII / ToUnicode 都跳过 IP 字面量 | 不扩命令面；附注标签 urlx-v0.9.2，旧标签不移动 |
+
+</details>
 
 v0.2 兼容说明：v0.1 把单独的字面量 `encode` / `decode` 当相对 URI 解析（退出 0）。v0.2 将其保留为动词，缺少 `<s>` 时退出 **2**。若要分解这两个字面量，写成非精确匹配的 token（如 `urlx ./encode`）。
 
