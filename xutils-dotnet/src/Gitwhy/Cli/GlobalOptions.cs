@@ -13,6 +13,7 @@ internal sealed record GlobalOptions(
     Option<int> Verbose,
     Option<bool> NoColor,
     Option<bool> Stat,
+    Option<bool> ShowFiles,
     Option<bool> Follow,
     Option<string?> Line,
     Option<string?> History,
@@ -47,6 +48,10 @@ internal sealed record GlobalOptions(
         var statOption = new Option<bool>("--stat")
         {
             Description = "显示新增和删除的行数",
+        };
+        var showFilesOption = new Option<bool>("--show-files")
+        {
+            Description = "列出同次提交修改的路径；不与 --history 或 --lines 同用",
         };
         var followOption = new Option<bool>("--follow")
         {
@@ -83,6 +88,7 @@ internal sealed record GlobalOptions(
         root.Options.Add(verboseOption);
         root.Options.Add(noColorOption);
         root.Options.Add(statOption);
+        root.Options.Add(showFilesOption);
         root.Options.Add(followOption);
         root.Options.Add(lineOption);
         root.Options.Add(historyOption);
@@ -95,6 +101,7 @@ internal sealed record GlobalOptions(
             verboseOption,
             noColorOption,
             statOption,
+            showFilesOption,
             followOption,
             lineOption,
             historyOption,

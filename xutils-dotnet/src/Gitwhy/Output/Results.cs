@@ -39,7 +39,8 @@ internal sealed record WhyReport(
     int? Line,
     int? History,
     WhyCommit[]? Commits,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Revision = null) : WhyResult
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Revision = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Files = null) : WhyResult
 {
     /// <summary>-q 人类轨：缺省一行短 sha；--history 时一行一个短 sha。</summary>
     internal string ToQuietText()
@@ -97,7 +98,7 @@ internal sealed record WhyReport(
     internal string ToHumanBlock(bool color, bool verbose, bool showStat)
     {
         var sb = new StringBuilder();
-        sb.Append($"{Label("path", color)} {Path}\n");
+        sb.Append($"{Label("path", color)} {(Files is null ? Path : DisplayPath(Path))}\n");
         if (Line is int line)
         {
             sb.Append($"{Label("line", color)} {line}\n");
@@ -128,8 +129,20 @@ internal sealed record WhyReport(
             sb.Append($"{Label("deletions", color)} {FormatCount(Deletions)}\n");
         }
 
+        if (Files is not null)
+        {
+            sb.Append($"{Label("files", color)} {Files.Length}\n");
+            foreach (string file in Files)
+                sb.Append("  ").Append(DisplayPath(file)).Append('\n');
+        }
+
         return sb.ToString();
     }
+
+    private static string DisplayPath(string value)
+        => value.Any(c => char.IsControl(c) || c is '"' or '\\' or '\u2028' or '\u2029')
+            || char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1])
+            ? JsonOut.Quote(value) : value;
 
     private static string FormatCount(int? n) => n is int v ? v.ToString() : "-";
 

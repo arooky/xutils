@@ -30,6 +30,7 @@ internal sealed record EnvelopeDto(
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(WhyResult))]
 [JsonSerializable(typeof(WhyReport))]
+[JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(WhyCommit))]
 [JsonSerializable(typeof(WhyCommit[]))]
 [JsonSerializable(typeof(LineRangeReport))]
@@ -82,6 +83,9 @@ internal static class JsonOut
     internal static string FailEnvelope(GitwhyException error)
         => Serialize(new EnvelopeDto(
             ToolName, ToolVersion, ToolName, Ok: false, Result: null, new ErrorDto(error.Code, error.Message)));
+
+    internal static string Quote(string path)
+        => JsonSerializer.Serialize(path, (JsonTypeInfo<string>)Options.GetTypeInfo(typeof(string)));
 
     private static string Serialize(EnvelopeDto envelope)
         => JsonSerializer.Serialize(envelope, (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto)));

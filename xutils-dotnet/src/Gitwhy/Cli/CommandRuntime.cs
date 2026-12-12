@@ -56,6 +56,11 @@ internal static class CommandRuntime
             int? history = ReadHistory(parseResult, globals);
             GitBlameParser.LineSpan? lines = ReadLines(parseResult, globals);
             string? revisionArg = ReadRevision(parseResult, globals);
+            bool showFiles = parseResult.GetValue(globals.ShowFiles);
+            if (showFiles && (history is not null || lines is not null))
+                throw GitwhyException.Usage("--show-files 只适用于单次提交，不能与 --history 或 --lines 同用。");
+            if (showFiles && ctx.Quiet && !ctx.Json)
+                throw GitwhyException.Usage("--quiet 只输出短提交号，请去掉 --quiet 或使用 --show-files --json。");
             if (lines is not null && (line is not null || history is not null || follow))
             {
                 throw GitwhyException.Usage("--lines cannot be combined with --line, --history, or --follow");
@@ -149,6 +154,8 @@ internal static class CommandRuntime
                 report = GitLogParser.ToReport(raw, identity.TopLevel, parsed, follow, revision: revision);
             }
 
+            if (showFiles)
+                report = report with { Files = GitProcess.ChangedFiles(identity.TopLevel, report.Sha) };
             WriteResult(ctx, report);
             return ExitCodes.Ok;
         }

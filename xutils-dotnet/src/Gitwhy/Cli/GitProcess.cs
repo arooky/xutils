@@ -35,7 +35,7 @@ internal static class GitProcess
 
 
 
-    /// <summary><c>--lines</c> 的 stdout 与 stderr 合计上限（64MiB）。</summary>
+    /// <summary><c>--lines</c> 区间归属和 <c>--show-files</c> 关联查询的 stdout 与 stderr 合计上限（64MiB）。</summary>
     internal const long MaxCombinedOutputBytes = 64L * 1024 * 1024;
 
     /// <summary>实际生效的合计上限。测试可暂时调低，生产默认等于 <see cref="MaxCombinedOutputBytes"/>。</summary>
@@ -44,9 +44,14 @@ internal static class GitProcess
     /// <summary>仅测试使用：在 spawn 前调整子进程环境，避免继承用户的 Git 配置。生产路径保持 null。</summary>
     internal static Action<ProcessStartInfo>? TestEnvironmentHook;
 
+    // Unix 文件名末尾的 CR 与 LF 也是数据；只去除一份 Git 终止符。
+    internal static string TopLevelPath(string output, bool windows)
+        => windows && output.EndsWith("\r\n", StringComparison.Ordinal) ? output[..^2]
+            : output.EndsWith('\n') ? output[..^1] : output;
+
     internal static GitIdentity Identify(string startPath)
     {
-        string topLevel = RunRequired(startPath, ["rev-parse", "--show-toplevel"]).Trim();
+        string topLevel = TopLevelPath(RunRequired(startPath, ["rev-parse", "--show-toplevel"]), OperatingSystem.IsWindows());
         if (string.IsNullOrEmpty(topLevel))
         {
             throw GitwhyException.NotARepo(startPath);
@@ -283,6 +288,19 @@ internal static class GitProcess
 
         ThrowGitError(repoPath, result);
         return "";
+    }
+
+    /// <summary>只用定位结果的完整提交号查一次，不把用户修订或路径转发给 diff-tree。</summary>
+    internal static string[] ChangedFiles(string repo, string oid)
+    {
+        if (!GitBlameParser.IsOid(oid) || GitBlameParser.IsUncommitted(oid))
+            throw GitwhyException.GitFailed("归属提交号无效");
+        GitRun result = RunRaw(repo,
+            ["diff-tree", "--root", "--diff-merges=first-parent", "--no-commit-id", "-r",
+             "--no-renames", "--no-color", "--no-ext-diff", "--no-textconv", "--name-only", "-z", oid, "--"],
+            limitOutput: true);
+        if (result.Exit != 0) ThrowGitError(repo, result);
+        return GitFileParser.Parse(result.Stdout);
     }
 
     private static string RunRequired(string repoPath, IReadOnlyList<string> gitArgs)

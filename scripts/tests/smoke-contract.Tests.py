@@ -34,7 +34,7 @@ VERSION_UPDATES = {
     "encx": ("0.12.0", "0.12.2", 3),
     "envx": ("0.6.0", "0.7.0", 2),
     "gitrecent": ("0.7.0", "0.8.0", 5),
-    "gitwhy": ("0.6.0", "0.6.2", 6),
+    "gitwhy": ("0.6.0", "0.7.0", 6),
     "hashx": (r"0\.13\.0", r"0\.13\.2", 2),
     "headx": (r"0\.14\.2", r"0\.14\.4", 1),
     "jsoncheck": ("0.8.0", "0.9.0", 5),
@@ -226,6 +226,27 @@ def verify_structure(original, run):
         Invoke-Case -Name '--zero 缺少清单选项' -Exe $Gitrecent -Expect 2 `
             -CliArgs @('--zero', $gitrecentRepo) `
             -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('--files-only') }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "gitwhy":
+            anchor = "        Invoke-Case -Name '--history 2 临时路径' -Exe $Gitwhy -Expect 0 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""        Invoke-Case -Name '--show-files 按首行归属取文件' -Exe $Gitwhy -Expect 0 `
+            -CliArgs @('--line', '1', $note, '--show-files', '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.sha -ceq $first -and
+                    @($o.result.files).Count -eq 1 -and $o.result.files[0] -ceq 'note.txt' -and
+                    $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--show-files 拒绝多提交历史' -Exe $Gitwhy -Expect 2 `
+            -CliArgs @('--show-files', '--history', '2', '--json', $note) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage'
+            }
 
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)

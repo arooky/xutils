@@ -20,6 +20,8 @@ internal static class RootCommand
           gitwhy --follow README.md
           以下行号须在文件内，范围示例需要至少两行。
           gitwhy --line 1 README.md
+          gitwhy --line 1 README.md --show-files
+          gitwhy README.md --show-files
           gitwhy --history 2 README.md
           gitwhy --lines 1:2 README.md
           gitwhy --revision HEAD --line 1 README.md

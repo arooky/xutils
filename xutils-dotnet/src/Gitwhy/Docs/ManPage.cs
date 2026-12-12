@@ -2,7 +2,7 @@ namespace Gitwhy;
 
 internal static class ManPage
 {
-    internal static string Text => ($".mso zh.tmac\n.TH GITWHY 1 \"2026-11-26\" \"gitwhy {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXAMPLES\n.nf\n" + RootCommand.Examples + "\n.fi\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    internal static string Text => ($".mso zh.tmac\n.TH GITWHY 1 \"2026-12-13\" \"gitwhy {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXAMPLES\n.nf\n" + RootCommand.Examples + "\n.fi\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
     private const string Body = """
         .ad l
         .SH NAME
@@ -30,6 +30,17 @@ internal static class ManPage
         响应文件保留官方逐行分词、引号、整行#注释、BOM和嵌套相对cwd；循环、缺失或非普通文件返回2。
         .SH OPTIONS
         .ad l
+        .TP
+        .B \-\-show\-files
+        .ad l
+        按定位到的提交列出所有变化路径，可与单行或修订查询同用。归属提交可能早于快照。
+        与history、lines和非JSON的quiet互斥。
+        .br
+        根提交与空树比较，合并与第一父提交比较，改名列出新旧路径。包含已删除路径。
+        路径相对仓库根，按原文去重排序。含控制字符的路径按JSON字符串显示。
+        .br
+        JSON仅在启用时增加result.files字符串数组；没有变化时为空数组。
+        最多10000条路径，关联查询两流合计最多64MiB。超限返回output_limit/3。
         .TP
         .B \-\-stat
         .ad l

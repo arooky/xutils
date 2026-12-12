@@ -1,10 +1,19 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 版本：v0.6.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.7.0 · 技术栈：C#/.NET · 修订：2026-12-13。
 
 [日常用法与示例](../user/tools/gitwhy.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.7.0 查同次提交修改的路径
+
+- `gitwhy README.md --show-files` 查询文件最后一次修改的提交，`gitwhy --line 1 README.md --show-files` 查询首行归属的提交。目录仍按原单路径查询取最近一次变更。可搭配 `--revision` 查看历史快照的归属，允许原合法组合的 `--follow`、`--stat` 和详细显示。关联对象始终是 `result.sha`，可能早于 `result.revision`。沿用原有工作区单行语义，未提交行仍为 no_history/4。没有归属时不执行关联查询。
+- `--history`（含只取一次）和 `--lines`（含单行区间）属于多记录模式，与 `--show-files` 互斥。非 JSON 的 quiet 只允许短提交号，与该选项互斥。以上冲突及与离线工件混用均在查询前按 usage/2 拒绝。JSON 与 quiet 共用仍以 JSON 为准。
+- 在同一工作树对确认的完整提交 OID 额外执行一次只读 `git diff-tree --root --diff-merges=first-parent --no-commit-id -r --no-renames --name-only -z <OID> --`，禁用颜色、外部 diff 和文本转换。不传查询路径，不检出快照，不按磁盘现状过滤。根提交对空树，合并提交对第一父提交；只报告该比较中发生变化的仓库相对路径，包括增删、改名两端和 Git 链接等路径。既有行数统计仍按原查询路径。空变更列表为 `[]`，指定空提交作快照时仍追溯实际修改该路径的提交。
+- 成功 JSON 仅启用此项时追加 `result.files`（字符串数组，例如 `["README.md","src/app.cs"]`）。路径保留 Git 的 `/`、大小写、前后空白和控制字符，按 Ordinal 去重、排序。人类轨追加 `files` 计数和缩进的逐条路径；需要转义的路径用 JSON 字符串显示。不输出文件内容，不按扩展名或目录聚合。没有该选项时不新增字段或查询。
+- 关联查询沿用 Git 子进程收容与严格 UTF-8。合计 stdout 和 stderr 最多 64 MiB，路径记录最多 10000 条，每次 Git 30 秒。超限 output_limit/3，超时 timeout/124，损坏字节、无效 OID 或 NUL 记录 git_failed/1，不输出部分成功报告。
+- 工作树根只剥离 `rev-parse --show-toplevel` 的一个 LF，Windows 兼容 CRLF，Unix 保留路径自身的 CR、LF、空格。核对 Gitrecent 后仅两个工具需要该处理，不满足规范 §5 三工具提取条件，保留局部函数和等价测试。两产品的进程限制与错误分类继续独立。
 
 ## v0.6.2 日常帮助
 
@@ -99,7 +108,7 @@ v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出�
 
 v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。
 
-v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.6.2`）。
+v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.7.0`）。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -111,7 +120,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.6.2`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.7.0`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -119,6 +128,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 
 | Flag | 默认 | 说明 |
 |------|------|------|
+| `--show-files` | 关 | 按已定位的单个提交列出同次修改路径，见本文 v0.7.0 |
 | `--stat` | 关 | 人类轨追加 `insertions` / `deletions`。JSON **始终**带这两个字段（与是否传 `--stat` 无关）。`--line` 模式下无 numstat，两字段为 `null`，人类轨打 `-` |
 | `--follow` | 关 | 传给 `git log --follow`：跨重命名追踪该路径。缺省关闭（与 v0.1 / 默认 `git log -1` 一致）。git 限制：仅对**单个文件**有效；目录 pathspec 时 git 忽略 `--follow`，本工具不额外拦截或改退出码。与 `--line` **互斥**（退出码 **2**）。可与 `--history` 同用（`git log --follow -n`） |
 | `--line <N>` | 关 | 对该文件第 **N** 行做只读 blame（1-based 正整数）。缺省关闭。`--porcelain` 仅作解析格式，等同 log 的 pretty format。与 `--history` 同用时改为该行的 blame 历史（见 §2.1.2） |
@@ -432,7 +442,7 @@ gitwhy --revision HEAD --line 1 README.md
 | 0 | 成功 | 已定位该路径（或该行）最后一次变更提交；`--history` 时已列出至少一条；`--lines` 时已给出请求的每一行 |
 | 1 | 一般性失败 / 结果为否 | git 子进程失败（非「不是仓库」、非「无历史 / 尚无提交」、非「行号越界」、非「修订非法」） |
 | 2 | 用法错误 | 未知 flag、缺少或多余路径参数、`--line` / `--lines` / `--revision` 缺参数、`--line` 与 `--follow` 同现、`--lines` 与 `--line` / `--history` / `--follow` 同现 |
-| 3 | 输入无效 | 空路径、`--line` 打目录、目标不是可 blame 的文件、非法或越界的 N、非法 `--history` n、非法或越界的行区间、非法修订、blame 输出超过 64MiB |
+| 3 | 输入无效 | 空路径、`--line` 打目录、目标不是可 blame 的文件、非法或越界的 N、非法 `--history` n、非法或越界的行区间、非法修订、区间 blame 或关联查询超过 64MiB、关联路径超过 10000 条 |
 | 4 | 资源不存在 | 不是 git 工作树、路径/该行无历史、目标快照缺路径、git 不在 PATH |
 | 5 | 权限不足 | 无权读该目录或执行 git |
 | 10-63 | 暂无占用 | 预留 |
@@ -449,7 +459,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -481,7 +491,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -515,7 +525,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -627,7 +637,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` / `osx-arm64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.2`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.0`。
 
 ## 9. 实现与测试要点
 

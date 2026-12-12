@@ -11,7 +11,7 @@ internal static class CompletionScripts
         _gitwhy_complete() {
             COMPREPLY=()
             local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' after=0 artifact=0 path=0 business=0
-            local flags='--stat --follow --line --history --lines --revision --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --'
+            local flags='--stat --show-files --follow --line --history --lines --revision --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --'
             for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
                 if (( after )); then path=1; continue; fi
                 if [[ -n "$pending" ]]; then
@@ -24,7 +24,7 @@ internal static class CompletionScripts
                     --completion) artifact=1; pending="$word" ;;
                     --completion=*|--man|--man=*) artifact=1 ;;
                     --line|--lines|--revision|--history) business=1; pending="$word" ;;
-                    --line=*|--lines=*|--revision=*|--history=*|--stat|--stat=*|--follow|--follow=*|--json|--json=*) business=1 ;;
+                    --line=*|--lines=*|--revision=*|--history=*|--stat|--stat=*|--show-files|--show-files=*|--follow|--follow=*|--json|--json=*) business=1 ;;
                     -*) ;;
                     *) path=1 ;;
                 esac
@@ -59,7 +59,7 @@ internal static class CompletionScripts
         _gitwhy() {
             local cur="${words[CURRENT]}" word pending='' after=0 artifact=0 haspath=0 business=0
             local -a flags available
-            flags=(--stat --follow --line --history --lines --revision --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --)
+            flags=(--stat --show-files --follow --line --history --lines --revision --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --)
             for word in "${words[@]:1:$((CURRENT-2))}"; do
                 if (( after )); then haspath=1; continue; fi
                 if [[ -n "$pending" ]]; then
@@ -71,7 +71,7 @@ internal static class CompletionScripts
                     --completion) artifact=1; pending="$word" ;;
                     --completion=*|--man|--man=*) artifact=1 ;;
                     --line|--lines|--revision|--history) business=1; pending="$word" ;;
-                    --line=*|--lines=*|--revision=*|--history=*|--stat|--stat=*|--follow|--follow=*|--json|--json=*) business=1 ;;
+                    --line=*|--lines=*|--revision=*|--history=*|--stat|--stat=*|--show-files|--show-files=*|--follow|--follow=*|--json|--json=*) business=1 ;;
                     -*) ;;
                     *) haspath=1 ;;
                 esac
@@ -122,6 +122,7 @@ internal static class CompletionScripts
                     '--revision=*' {$business=$true}
                     '--history=*' {$business=$true}
                     '--stat*' {$business=$true}
+                    '--show-files*' {$business=$true}
                     '--follow*' {$business=$true}
                     '--json*' {$business=$true}
                     default {if(!$token.StartsWith('-')){$haspath=$true}}
@@ -135,7 +136,7 @@ internal static class CompletionScripts
                 if($null -eq $values){
                     if($artifact){$values=@('--help','-h')}
                     elseif($wordToComplete.StartsWith('-')){
-                        $values=@('--stat','--follow','--line','--history','--lines','--revision','--json','--quiet','-q','--verbose','-v','--no-color','--completion','--man','--help','-h','--version','-V','--')
+                        $values=@('--stat','--show-files','--follow','--line','--history','--lines','--revision','--json','--quiet','-q','--verbose','-v','--no-color','--completion','--man','--help','-h','--version','-V','--')
                         if($business -or $haspath){$values=@($values|Where-Object{$_ -notin @('--completion','--man')})}
                     }
                 }
