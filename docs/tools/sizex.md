@@ -1,8 +1,12 @@
 # sizex — 目录/文件体积统计器
 
-> 状态：v0.8.2 依赖维护补丁 · 技术栈：Go · 版本目标：0.8.2
+> 状态：v0.8.3 日常使用补丁 · 技术栈：Go · 版本目标：0.8.3
 
 [日常用法与示例](../user/tools/sizex.md) · 当前交付版本
+
+## v0.8.3 日常使用
+
+根帮助首例为 `sizex .`。只读统计当前目录的逻辑大小。原有任务顺序和示例保持不变。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## v0.8.2 依赖维护范围
 
@@ -77,7 +81,7 @@ sizex [选项] [路径...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出遍历统计摘要（访问路径数/文件数/目录数/字节数/**耗时**）；**`--dedupe-hardlinks` 开启时摘要追加去重次数**；支持叠加 `-vv`，追加每个跳过项、符号链接处理决策与硬链接去重决策；**stdout 结果轨不受 verbose 影响**；与 `-q` 同现时本摘要被 -q 抑制（见上行） |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4，示例即契约） |
-| `-V, --version` | 版本，输出 `sizex 0.8.2`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `sizex 0.8.3`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：sizex 是只读工具，无任何修改系统状态的操作（对齐 timex.md §2.1 末行裁决），故 `--dry-run` 无意义、不实现。
 
@@ -201,7 +205,7 @@ sizex --max-depth 1 --sort samples/fixtures/tree
 ```bash
 sizex --json samples/fixtures/tree
 # → stdout（单个 JSON 对象，非 ASCII 不转义）:
-# {"tool":"sizex","version":"0.8.2","command":"sizex","ok":true,
+# {"tool":"sizex","version":"0.8.3","command":"sizex","ok":true,
 #  "result":{"paths":[{"path":"samples/fixtures/tree","bytes":496,"allocated_bytes":4096,"human":"496 B",
 #            "type":"dir","files":9,"dirs":7,"hardlinks_deduped":0,"children":[],"errors":[]}]},"error":null}
 # → stderr: (空)
@@ -355,7 +359,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "command": "sizex",
   "ok": true,
   "result": {
@@ -387,7 +391,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "command": "sizex",
   "ok": false,
   "result": null,
@@ -400,7 +404,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "command": "sizex",
   "ok": false,
   "result": {
@@ -858,7 +862,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/sizex     ./cmd/sizex
 ### 9.2 版本与标签
 
 - 当前版本 `0.8.2`，独立附注标签 `sizex-v0.8.2`；保留 `sizex-v0.8.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `sizex 0.8.2`。
+- `-V/--version` 输出 `sizex 0.8.3`。
 
 ### 9.3 CI 与联动修改面
 

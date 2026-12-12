@@ -2,13 +2,16 @@ package cli
 
 // 帮助文本：一句话定位 + USAGE + 示例即契约 + 退出码表（conventions §1.3 / 设计文档 §2.7、§3）。
 
-const helpHeader = `urlx — URL/URI 分解器
+const helpHeader = `urlx — 拆分网址、编解码和修改查询参数
+
+示例：查看主机、端口、路径和查询参数
+  urlx "https://user@example.com:8443/api?a=1#result"
+  只在本机解析，不发起网络请求。缺省分量可能为空，请避免输入真实密码。
 
 分解用户给出的一条 URL/URI（scheme/host/port/path/query/fragment），
 对字面量做百分号编解码，把相对引用接到 base，或覆盖 query。
 Unicode 域名转为 A-label（punycode），JSON 另给 host_unicode。可选 --normalize 剥默认端口。
 parse 单独一个 "-" 从 stdin 逐行读 URL。parse 入口可重复 --set 覆盖 query（与动词 set 同源）。
-不是 curl；不发请求。
 
 用法：
   urlx [选项] <url>
@@ -21,13 +24,9 @@ parse 单独一个 "-" 从 stdin 逐行读 URL。parse 入口可重复 --set 覆
 `
 
 const helpExamples = `示例：
-  # 分解含 user / 端口 / query / fragment 的 HTTPS URL
-  urlx "https://user@example.com:8443/api?a=1#result"
-  #   scheme/user/host/port/path/query/fragment 分量块              退出码 0
-
   # JSON 机器轨
   urlx --json "https://example.com/search?q=xutils"
-  #   {"tool":"urlx","version":"0.9.4","command":"urlx","ok":true,...}
+  #   {"tool":"urlx","version":"0.9.5","command":"urlx","ok":true,...}
 
   # 百分号编码（空格 → %20）
   urlx encode "中文 文件.txt"

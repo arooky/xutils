@@ -58,6 +58,12 @@ JSON和详细输出可能包含变量原值，请妥善处理。
 	default:
 		return `driftx — 保存环境快照并检查变化
 
+示例：保存并核对 PATH
+  # 在私有空目录运行。已有 env.json 会被替换，快照可能包含个人路径。
+  driftx snapshot --scope path env.json
+  driftx check --scope path env.json
+  没有变化返回 0，发现差异返回 1。请使用相同的采集范围。
+
 用法：
   driftx snapshot [选项] <file>      保存当前环境
   driftx diff [选项] <left> <right> 比较两份快照
@@ -67,7 +73,7 @@ JSON和详细输出可能包含变量原值，请妥善处理。
 快照、JSON和详细输出可能包含变量原值，请只采集必要变量并妥善保存。
 用 driftx snapshot --help、driftx diff --help 或 driftx check --help 查看任务选项。
 
-`, `示例：
+`, `示例：保存默认范围（请另选私有空目录，避免覆盖上面的快照）
   driftx snapshot env.json
   driftx check env.json
 

@@ -328,7 +328,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		}
 		wantJSON := opts.JSON || containsArg(args, "--json")
 		msg := core.RedactPassword(err.Error())
-		fmt.Fprintf(stderr, "urlx: %s\n", msg)
+		fmt.Fprintf(stderr, "urlx: %s\n", core.RedactPassword(cliio.FlagError(err)))
 		fmt.Fprintf(stderr, "运行 'urlx --help' 查看用法。\n")
 		if wantJSON {
 			_ = output.WriteJSON(stdout, core.CommandName, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})

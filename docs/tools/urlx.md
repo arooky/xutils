@@ -1,8 +1,12 @@
 # urlx — URL/URI 分解器
 
-> 状态：v0.9.4 依赖维护补丁 · 技术栈：Go · 版本目标：0.9.4
+> 状态：v0.9.5 日常使用补丁 · 技术栈：Go · 版本目标：0.9.5
 
 [日常用法与示例](../user/tools/urlx.md) · 当前交付版本
+
+## v0.9.5 日常使用
+
+根帮助首例为 `urlx "https://user@example.com:8443/api?a=1#result"`。在本机拆分网址，不发起网络请求。未给出的分量可显示为空。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## v0.9.4 依赖维护范围
 
@@ -134,7 +138,7 @@ v0.9.1 兼容说明（不新增 flag，envelope `version` 升为 `0.9.1`）：�
 | `-v, --verbose` | 向 **stderr** 输出摘要：parse 为 input/scheme/host；encode/decode 为动作与 input/output 长度；join 为 base/ref；set 为 input 与覆盖键；`-vv` 在 parse 上追加 query 项数 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.7） |
-| `-V, --version` | 版本，输出 `urlx 0.9.4` |
+| `-V, --version` | 版本，输出 `urlx 0.9.5` |
 | `--normalize` | parse / join / set：对输出 `normalized` / `resolved` / `href` 做额外规范化（§2.2）；缺省关。encode / decode 忽略 |
 | `--set <key>=<value>` | 可重复。仅默认 parse 入口（含 stdin `-`）：按 §2.5 覆盖 query，输出与动词 `set` 相同（一行 `href` / SetReport）。encode / decode / join / 动词 `set` 出现本旗标 → **2**。pflag `StringArray`，不按逗号拆 |
 
@@ -412,14 +416,14 @@ v0.9 实际可能出现的退出码：**0、1、2、3**。退出码 4 / 5 / 124 
 
 ### 4.1 Envelope
 
-envelope 结构固定（conventions §3.2），字段一律 snake_case。parse 的 `command` 为 `"urlx"`；encode/decode/join/set 分别为 `"encode"` / `"decode"` / `"join"` / `"set"`。parse 入口带 `--set` 时 `command` 为 `"set"`（与动词 set 同一 SetReport）。`version` 为 `"0.9.4"`。单次调用（非 stdin `-`）仍输出**一个** indented envelope。stdin 批处理见 §4.8。
+envelope 结构固定（conventions §3.2），字段一律 snake_case。parse 的 `command` 为 `"urlx"`；encode/decode/join/set 分别为 `"encode"` / `"decode"` / `"join"` / `"set"`。parse 入口带 `--set` 时 `command` 为 `"set"`（与动词 set 同一 SetReport）。`version` 为 `"0.9.5"`。单次调用（非 stdin `-`）仍输出**一个** indented envelope。stdin 批处理见 §4.8。
 
 成功 parse（`urlx --json "https://user@example.com:8443/api?a=1#result"`）：
 
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "command": "urlx",
   "ok": true,
   "result": {
@@ -447,7 +451,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "command": "urlx",
   "ok": false,
   "result": null,
@@ -463,7 +467,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "command": "encode",
   "ok": true,
   "result": {
@@ -479,7 +483,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "command": "join",
   "ok": true,
   "result": {
@@ -497,7 +501,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。parse �
 ```json
 {
   "tool": "urlx",
-  "version": "0.9.4",
+  "version": "0.9.5",
   "command": "set",
   "ok": true,
   "result": {
@@ -636,13 +640,13 @@ https://example.com/search?q=xutils
 成功行（示意，实际一行）：
 
 ```json
-{"tool":"urlx","version":"0.9.4","command":"urlx","ok":true,"result":{"input":"https://example.com/","scheme":"https","user":"","password":"","host":"example.com","host_unicode":"example.com","port":"","host_port":"example.com","path":"/","opaque":"","raw_query":"","query":[],"fragment":"","normalized":"https://example.com/"},"error":null}
+{"tool":"urlx","version":"0.9.5","command":"urlx","ok":true,"result":{"input":"https://example.com/","scheme":"https","user":"","password":"","host":"example.com","host_unicode":"example.com","port":"","host_port":"example.com","path":"/","opaque":"","raw_query":"","query":[],"fragment":"","normalized":"https://example.com/"},"error":null}
 ```
 
 失败行（示意，实际一行）：
 
 ```json
-{"tool":"urlx","version":"0.9.4","command":"urlx","ok":false,"result":null,"error":{"code":"invalid_input","message":"http://[: 无法解析为 URL/URI"}}
+{"tool":"urlx","version":"0.9.5","command":"urlx","ok":false,"result":null,"error":{"code":"invalid_input","message":"http://[: 无法解析为 URL/URI"}}
 ```
 
 读 stdin 失败时**不是** JSONL 流：输出单个 indented envelope，`ok=false`，`error.code=io_error`。
@@ -688,7 +692,7 @@ https://example.com/search?q=xutils
 | 文件 | v0.9 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` / `go.sum` | 本批共享依赖维护更新 | 最小安全修复与模块下限见文首；不新增 IDNA 实现 |
-| `scripts/smoke.ps1` | 改 | `--version` 期望为 `urlx 0.9.4`；既有 JSON `version` 为 `0.9.4`。|
+| `scripts/smoke.ps1` | 改 | `--version` 期望为 `urlx 0.9.5`；既有 JSON `version` 为 `0.9.4`。|
 | CI / 发布配置 | 不改 | 本轮仅本地验收；历史 `release-go.yml` 已不存在 |
 | `README.md` | 改 | 工具状态表 urlx 行升到 v0.9.4 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -713,7 +717,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/urlx     ./cmd/urlx
 | `linux-x64` / `osx-arm64` | `urlx` |
 
 - 当前版本 `0.9.4`，独立附注标签 `urlx-v0.9.4`；保留 `urlx-v0.9.3` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `urlx 0.9.4`。
+- `-V/--version` 输出 `urlx 0.9.5`。
 - 项目位置：`xutils-go/cmd/urlx/` + `xutils-go/internal/urlx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试（含 parse `--set` 与动词 set 的 href 相同）；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

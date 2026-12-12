@@ -1,6 +1,6 @@
 # driftx · 核对 PATH 是否发生变化
 
-在空演示目录中记录当前 PATH。快照里可能有个人目录名，保存到私有位置。
+在私有空目录中记录当前 PATH，已有同名快照将被替换。快照里可能有个人目录名，保存到私有位置。
 
 ```sh
 driftx snapshot --scope path paths.json

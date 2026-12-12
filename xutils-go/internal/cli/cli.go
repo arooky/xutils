@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/spf13/pflag"
+	"github.com/xutils/xutils-go/internal/cliio"
 
 	"github.com/xutils/xutils-go/internal/core"
 	"github.com/xutils/xutils-go/internal/output"
@@ -345,11 +346,11 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 			return opts, nil, core.ExitOK, true
 		}
 		if strings.Contains(err.Error(), "--top-files") || strings.Contains(err.Error(), "--top-by") {
-			code := emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: err.Error()})
+			code := emitDiagnostic(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: err.Error()}, cliio.FlagError(err))
 			return opts, nil, code, true
 		}
 		// 未知 flag / 缺参数值 / flag 组合错误 → 用法错误（退出码 2，文档 §3）。
-		fmt.Fprintf(stderr, "sizex: %v\n", err)
+		fmt.Fprintf(stderr, "sizex: %s\n", cliio.FlagError(err))
 		fmt.Fprintf(stderr, "运行 'sizex --help' 查看用法。\n")
 		return opts, nil, core.ExitUsage, true
 	}
@@ -418,7 +419,11 @@ func printHelp(w io.Writer, fs *pflag.FlagSet) {
 // emitFatal 处理致命错误（退出码 1/2/3/4/5）：消息写 stderr；JSON 轨输出 result=null 的 envelope，
 // 人类轨 stdout 不输出任何结果数据（stdout 只放结果，conventions §3.1）。
 func emitFatal(stdout, stderr io.Writer, opts Options, e *core.Error) int {
-	fmt.Fprintf(stderr, "sizex: 错误：%s\n", e.Message)
+	return emitDiagnostic(stdout, stderr, opts, e, e.Message)
+}
+
+func emitDiagnostic(stdout, stderr io.Writer, opts Options, e *core.Error, message string) int {
+	fmt.Fprintf(stderr, "sizex: 错误：%s\n", message)
 	if opts.JSON {
 		// #16：对齐成功路径，写失败时向 stderr 提示（退出码仍保留 e.ExitCode()，不被覆写）。
 		if werr := output.WriteJSON(stdout, nil, false, &output.ErrorObject{Code: e.Code, Message: e.Message}); werr != nil {

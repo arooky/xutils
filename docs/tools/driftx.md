@@ -1,6 +1,10 @@
 # driftx — 本机环境快照与差异
 
-> 状态：v0.8.0 采集诊断与原生 PATH · 技术栈：Go · 版本目标：0.8.0
+> 状态：v0.8.1 日常使用补丁 · 技术栈：Go · 版本目标：0.8.1
+
+## v0.8.1 日常使用
+
+根帮助首例为 `driftx snapshot --scope path env.json`。在新建的私有空目录里保存 PATH 快照。已有同名文件将被替换，路径可能包含个人信息。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## 0.8.0 比较可信度与 PATH
 
@@ -118,7 +122,7 @@ snapshot保存、diff比较、check对照当前环境。范围为path/tools/env�
 | `--vars-file <path>` | **snapshot 与 check**：显式额外变量名清单（§2.1.4）。缺省 **不加**；`env` 关闭仍读校验。与 `diff` 同现时忽略，不读文件。check 在完整基线、tools-file 校验后读取 |
 | `-h, --help` | 显示根或当前动作的帮助及真实示例（§2.4） |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全，详见§2.4 |
-| `-V, --version` | 版本，输出 `driftx 0.8.0` |
+| `-V, --version` | 版本，输出 `driftx 0.8.1` |
 
 `--dry-run` 必须提供：snapshot 会写文件（conventions §1.2）。不成对 `--no-dry-run`。不成对 `--no-version`。
 
@@ -397,7 +401,7 @@ identical  true
 
 根帮助给出保存快照、对照当前环境两项任务，并指向snapshot/diff/check动作帮助。动作已经带目标、全局flag位于动作前后时，--help仍路由到该动作。`--`之后的文本不抢作管理选项。diff帮助隐藏被兼容接受但忽略的采集flag，check隐藏dry-run；原参数解析语义不变。
 
-根帮助两例：`driftx snapshot env.json`、`driftx check env.json`。snapshot动作四例：`driftx snapshot --scope path env.json`、`driftx snapshot --scope tools --probe-version env.json`、`driftx snapshot --scope tools --tools-file extra.txt env.json`、`driftx snapshot --scope env --vars-file vars.txt env.json`。diff动作两例：`driftx diff before.json after.json`、`driftx diff --scope path before.json after.json`。check动作四例：`driftx check env.json`、`driftx check --scope path env.json`、`driftx check --scope tools --probe-version --tools-file extra.txt env.json`、`driftx check --scope env --vars-file vars.txt env.json`。
+根帮助先给出 PATH 示例 `driftx snapshot --scope path env.json` 和 `driftx check --scope path env.json`，另保留默认范围两例：`driftx snapshot env.json`、`driftx check env.json`。snapshot动作四例：`driftx snapshot --scope path env.json`、`driftx snapshot --scope tools --probe-version env.json`、`driftx snapshot --scope tools --tools-file extra.txt env.json`、`driftx snapshot --scope env --vars-file vars.txt env.json`。diff动作两例：`driftx diff before.json after.json`、`driftx diff --scope path before.json after.json`。check动作四例：`driftx check env.json`、`driftx check --scope path env.json`、`driftx check --scope tools --probe-version --tools-file extra.txt env.json`、`driftx check --scope env --vars-file vars.txt env.json`。
 
 extra.txt每行一个工具名，vars.txt每行一个变量名；帮助先说明此准备。比较前用snapshot创建before/after，check使用与基线采集时相同的scope、清单与探测设置。历史11条示例仍逐条实跑，不删除原功能负例。帮助路由、清单示例和优化产物任务矩阵分别有回归。
 
@@ -449,7 +453,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。子命�
 ```json
 {
   "tool": "driftx",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "snapshot",
   "ok": true,
   "result": {
@@ -485,7 +489,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "diff",
   "ok": false,
   "result": {
@@ -522,7 +526,7 @@ check 有差异（`diff.right` 是逻辑 `current`，不是路径）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "command": "check",
   "ok": false,
   "result": {
@@ -663,7 +667,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o d
 | `linux-x64` / `osx-arm64` | `driftx` |
 
 - 当前版本 `0.8.0`，独立附注标签 `driftx-v0.8.0`；保留 `driftx-v0.7.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `driftx 0.8.0`。
+- `-V/--version` 输出 `driftx 0.8.1`。
 - 项目位置：`xutils-go/cmd/driftx/` + `xutils-go/internal/driftx/{cli,core,output}`。
 - 每条 `--help` 示例有对应测试，含新增 10、11；人类轨 / `--json` / quiet / verbose 双轨及投影覆盖。门禁必须全量执行，不以只测 driftx 或交叉编译代替。
 

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"errors"
 	"os"
 	"os/exec"
@@ -66,6 +67,14 @@ func buildVerprobe(t *testing.T) string {
 	cmd.Dir = filepath.Join("testdata", "verprobe")
 	if b, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build verprobe: %v\n%s", err, b)
+	}
+	// 先验证新编译的夹具能启动，首次载入与实际的版本探测时限分开。
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ready := exec.CommandContext(ctx, out, "--version")
+	ready.Env = cleanSubprocessEnv()
+	if raw, err := ready.CombinedOutput(); err != nil || strings.TrimSpace(string(raw)) != "fixture 1.2.3" {
+		t.Fatalf("版本探测夹具未就绪：%v %q", err, raw)
 	}
 	return out
 }

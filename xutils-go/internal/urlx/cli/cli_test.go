@@ -131,7 +131,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "urlx 0.9.4" {
+	if exit != 0 || strings.TrimSpace(out) != "urlx 0.9.5" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -217,7 +217,7 @@ func TestJSONSuccess(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.9.4" {
+	if env.Tool != "urlx" || env.Command != "urlx" || env.Version != "0.9.5" {
 		t.Fatalf("header=%+v", env)
 	}
 	r := parseResult(t, env)
@@ -250,7 +250,7 @@ func TestEncodeJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.9.4" {
+	if !env.OK || env.Command != core.CommandEncode || env.Version != "0.9.5" {
 		t.Fatalf("header=%+v", env)
 	}
 	c := codecResult(t, env)
@@ -304,7 +304,7 @@ func TestJoinJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.9.4" {
+	if !env.OK || env.Command != core.CommandJoin || env.Version != "0.9.5" {
 		t.Fatalf("header=%+v", env)
 	}
 	j := joinResult(t, env)
@@ -472,7 +472,7 @@ func TestSetJSONAndHuman(t *testing.T) {
 		t.Fatalf("json exit=%d %s", exit, jout)
 	}
 	env := decodeEnvelope(t, jout)
-	if !env.OK || env.Command != core.CommandSet || env.Version != "0.9.4" {
+	if !env.OK || env.Command != core.CommandSet || env.Version != "0.9.5" {
 		t.Fatalf("header=%+v", env)
 	}
 	s := setResult(t, env)

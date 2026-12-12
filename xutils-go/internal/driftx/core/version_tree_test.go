@@ -1,9 +1,7 @@
 package core
 
 import (
-	"context"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -14,15 +12,6 @@ import (
 // 快速父进程退出与父子都存活两种情况都必须受探测总时限约束。
 func TestProbeDescendantDeadline(t *testing.T) {
 	bin := buildVerprobe(t)
-	// 先验证新编译的夹具能启动，首次载入与下方600ms的父子进程超时场景分开。
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	ready := exec.CommandContext(ctx, bin, "--version")
-	ready.Env = cleanSubprocessEnv()
-	if raw, err := ready.CombinedOutput(); err != nil || strings.TrimSpace(string(raw)) != "fixture 1.2.3" {
-		t.Fatalf("版本探测夹具未就绪：%v %q", err, raw)
-	}
-
 	for _, quick := range []bool{false, true} {
 		t.Run(strconv.FormatBool(quick), func(t *testing.T) {
 			pidfile := filepath.Join(t.TempDir(), "descendant.pid")

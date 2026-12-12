@@ -7,7 +7,7 @@ if ($needSizex) {
     Invoke-Case -Name '--version 输出' -Exe $Sizex -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Sizex -SkipReason $SizexSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.8.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.8.3' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Sizex -Expect 0 `
         -CliArgs @('--help') `
@@ -108,7 +108,7 @@ if ($needSizex) {
         -RequiresPath $SizexHlRequires -SkipReason $SizexHlSkip `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.8.2' -and
+            $o.ok -eq $true -and $o.version -eq '0.8.3' -and
                 $o.result.paths[0].bytes -eq 14 -and $o.result.paths[0].files -eq 2 -and
                 $o.result.paths[0].hardlinks_deduped -eq 1
         }
@@ -146,7 +146,7 @@ if ($needSizex) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $p = $o.result.paths[0]
-            $o.ok -and $o.version -eq '0.8.2' -and $p.bytes -eq 8256 -and $p.files -eq 3 -and
+            $o.ok -and $o.version -eq '0.8.3' -and $p.bytes -eq 8256 -and $p.files -eq 3 -and
                 $p.children.Count -eq 0 -and $p.top_files.limit -eq 2 -and $p.top_files.rank_by -eq 'bytes' -and
                 $p.top_files.entries.Count -eq 2 -and $p.top_files.entries[0].path -eq $SizexTopLarge -and
                 $p.top_files.entries[0].bytes -eq 8192 -and $p.top_files.entries[1].path -eq $SizexTopSmall -and
