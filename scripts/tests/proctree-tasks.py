@@ -37,8 +37,12 @@ def main():
                      ["--name", "proctree", "--format", "dot"],
                      ["--watch", "--once"], ["--json", "--watch", "--once"]]:
             run(argv)
+        quiet = run(["--name", "proctree", "-q"])
+        lines = quiet.stdout.splitlines()
+        assert lines and all(line.isdigit() for line in lines) and not quiet.stderr
         base = ["--pid", pid, "--depth", "0"]
         data = json.loads(run(base + ["--json", "--show", "path,memory,user"]).stdout)
+        assert data["result"]["dot"].startswith("digraph")
         assert data["result"]["roots"][0]["pid"] == fixture.pid
         assert all(key in data["result"]["roots"][0] for key in ("memory", "user", "exe", "exe_path"))
         assert run(base + ["--quiet"]).stdout.strip() == pid.encode()
@@ -84,7 +88,7 @@ def main():
             json.dump(dict(sha=args.sha, platform=sys.platform, artifact=str(exe),
                            sha256=hashlib.sha256(exe.read_bytes()).hexdigest(), records=records),
                       report, ensure_ascii=False, indent=2)
-    print(f"两项任务/八条帮助例/错误恢复：{len(records)} 项通过")
+    print(f"两项任务/九条帮助例/错误恢复：{len(records)} 项通过")
 
 
 if __name__ == "__main__":

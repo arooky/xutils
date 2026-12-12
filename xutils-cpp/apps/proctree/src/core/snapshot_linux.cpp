@@ -1,8 +1,9 @@
 #include "snapshot.hpp"
+#include "snapshot_probe.hpp"
 
-#include "exit_codes.hpp"
 #include "memory.hpp"
 
+#include <cerrno>
 #include <cstdlib>
 #include <fstream>
 #include <optional>
@@ -11,7 +12,6 @@
 #include <vector>
 
 #ifndef _WIN32
-#include <dirent.h>
 #include <pwd.h>
 #include <unistd.h>
 #endif
@@ -138,7 +138,7 @@ std::optional<std::string> username_of(int uid) {
 
 }  // namespace
 
-Snapshot take_snapshot() {
+Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
     Snapshot s;
 #if defined(__linux__)
     s.platform = "linux";
@@ -149,7 +149,19 @@ Snapshot take_snapshot() {
         s.exit_code = kExitPermission;
         return s;
     }
-    while (dirent* ent = readdir(dir)) {
+    for (;;) {
+        // 读取单个 PID 附加信息也可能留下 errno，每次取下一项前都重新置零。
+        errno = 0;
+        dirent* ent = probe && probe->next ? probe->next(dir) : readdir(dir);
+        if (!ent) {
+            const int error = errno;
+            closedir(dir);
+            if (error != 0) {
+                return enumeration_error(s.platform, error == EACCES || error == EPERM);
+            }
+            s.ok = true;
+            return s;
+        }
         if (!is_digits(ent->d_name)) {
             continue;
         }
@@ -172,19 +184,32 @@ Snapshot take_snapshot() {
             continue;
         }
         r.state = std::string(1, state);
-        r.uid = read_uid(pid);
-        r.cmdline = read_cmdline(pid);
-        r.exe = read_exe(pid);
-        r.memory = read_rss_bytes(pid);
-        if (r.uid) {
-            r.user = username_of(*r.uid);
+        if (fields.user) {
+            if (probe) ++probe->uid;
+            r.uid = read_uid(pid);
+            if (r.uid) {
+                if (probe) ++probe->account;
+                r.user = username_of(*r.uid);
+            }
         }
+        if (fields.machine_details) {
+            if (probe) ++probe->cmdline;
+            r.cmdline = read_cmdline(pid);
+        }
+        if (fields.path) {
+            if (probe) ++probe->path;
+            r.exe = read_exe(pid);
+        }
+        if (fields.memory) {
+            if (probe) ++probe->memory;
+            r.memory = read_rss_bytes(pid);
+        }
+        if (probe) ++probe->accepted;
         s.processes.push_back(std::move(r));
     }
-    closedir(dir);
-    s.ok = true;
-    return s;
 #else
+    (void)fields;
+    (void)probe;
     s.platform = "unknown";
     s.error_code = "unsupported_platform";
     s.error_message = "proctree 仅支持 Windows 与 Linux";

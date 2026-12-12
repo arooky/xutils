@@ -3,14 +3,14 @@
 #include "core/dot.hpp"
 #include "core/exit_codes.hpp"
 #include "core/show.hpp"
-#include "core/snapshot.hpp"
+#include "core/snapshot_probe.hpp"
 #include "core/tree.hpp"
 
 #include <string>
 
 namespace proctree::cli {
 
-output::QueryResult exec_query(const GlobalOptions& opts) {
+output::QueryResult exec_query(const GlobalOptions& opts, core::SnapshotProbe* probe) {
     output::QueryResult report;
     core::Query q;
     if (opts.pid && opts.name) {
@@ -52,7 +52,21 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     q.depth = opts.depth;
     q.ancestors = opts.ancestors;
 
-    const auto snap = core::take_snapshot();
+    const bool verbose_path = !opts.quiet && opts.verbose > 0;
+    core::SnapshotFields fields;
+    if (opts.json) {
+        fields = {.path = true, .memory = true, .user = true, .machine_details = true};
+    } else if (!opts.quiet) {
+        fields.path = verbose_path;
+        for (const auto col : opts.show) {
+            switch (col) {
+                case core::ShowColumn::Path: fields.path = true; break;
+                case core::ShowColumn::Memory: fields.memory = true; break;
+                case core::ShowColumn::User: fields.user = true; break;
+            }
+        }
+    }
+    const auto snap = core::take_snapshot(fields, probe);
     report.platform = snap.platform;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
@@ -79,8 +93,10 @@ output::QueryResult exec_query(const GlobalOptions& opts) {
     report.roots = std::move(forest.roots);
     report.process_count = forest.process_count;
     report.truncated = forest.truncated;
-    const bool verbose_path = opts.quiet ? false : opts.verbose > 0;
-    report.dot = core::format_dot(report.roots, opts.show, windows, verbose_path);
+    if (opts.json || (!opts.quiet && opts.format == core::OutputFormat::Dot)) {
+        if (probe) ++probe->dot;
+        report.dot = core::format_dot(report.roots, opts.show, windows, verbose_path);
+    }
     report.exit_code = core::kExitOk;
     return report;
 }

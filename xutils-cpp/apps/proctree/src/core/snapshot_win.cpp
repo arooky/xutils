@@ -1,18 +1,10 @@
 #include "snapshot.hpp"
+#include "snapshot_probe.hpp"
 
-#include "exit_codes.hpp"
-
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
 #include <psapi.h>
-#include <tlhelp32.h>
 
 #include <iterator>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -34,9 +26,63 @@ std::string wide_to_utf8(std::wstring_view w) {
     return out;
 }
 
+std::optional<std::string> read_account(HANDLE proc) {
+    HANDLE token = nullptr;
+    if (!OpenProcessToken(proc, TOKEN_QUERY, &token)) return std::nullopt;
+    DWORD needed = 0;
+    GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
+    std::vector<unsigned char> buf(needed);
+    const bool ok = needed > 0 && GetTokenInformation(token, TokenUser, buf.data(), needed, &needed) != 0;
+    CloseHandle(token);
+    if (!ok) return std::nullopt;
+
+    auto* tu = reinterpret_cast<TOKEN_USER*>(buf.data());
+    wchar_t account[256];
+    wchar_t domain[256];
+    DWORD account_n = static_cast<DWORD>(std::size(account));
+    DWORD domain_n = static_cast<DWORD>(std::size(domain));
+    SID_NAME_USE use{};
+    if (!LookupAccountSidW(nullptr, tu->User.Sid, account, &account_n, domain, &domain_n, &use)) {
+        return std::nullopt;
+    }
+    auto acct = wide_to_utf8(account);
+    auto dom = wide_to_utf8(domain);
+    return dom.empty() ? std::move(acct) : dom + "\\" + acct;
+}
+
+void read_details(HANDLE proc, SnapshotFields fields, ProcessRecord& r, SnapshotProbe* probe) {
+    if (fields.path) {
+        wchar_t path[32768];
+        DWORD n = static_cast<DWORD>(std::size(path));
+        if (probe) ++probe->path;
+        if (QueryFullProcessImageNameW(proc, 0, path, &n)) {
+            r.exe_path = wide_to_utf8(std::wstring_view(path, n));
+        }
+    }
+    if (fields.machine_details) {
+        BOOL wow = FALSE;
+        if (probe) ++probe->wow64;
+        if (IsWow64Process(proc, &wow)) {
+            r.wow64 = wow != FALSE;
+        }
+    }
+    if (fields.memory) {
+        PROCESS_MEMORY_COUNTERS pmc{};
+        pmc.cb = sizeof(pmc);
+        if (probe) ++probe->memory;
+        if (GetProcessMemoryInfo(proc, &pmc, sizeof(pmc))) {
+            r.memory = static_cast<std::uint64_t>(pmc.WorkingSetSize);
+        }
+    }
+    if (fields.user) {
+        if (probe) ++probe->account;
+        r.user = read_account(proc);
+    }
+}
+
 }  // namespace
 
-Snapshot take_snapshot() {
+Snapshot take_snapshot(SnapshotFields fields, SnapshotProbe* probe) {
     Snapshot s;
     s.platform = "windows";
     const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
@@ -64,56 +110,31 @@ Snapshot take_snapshot() {
         r.name = wide_to_utf8(pe.szExeFile);
         r.thread_count = static_cast<int>(pe.cntThreads);
 
-        DWORD sid = 0;
-        if (ProcessIdToSessionId(r.pid, &sid)) {
-            r.session_id = static_cast<int>(sid);
+        if (fields.machine_details) {
+            DWORD sid = 0;
+            if (probe) ++probe->session;
+            if (ProcessIdToSessionId(r.pid, &sid)) {
+                r.session_id = static_cast<int>(sid);
+            }
         }
-
-        const HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, r.pid);
-        if (proc != nullptr) {
-            wchar_t path[32768];
-            DWORD n = static_cast<DWORD>(std::size(path));
-            if (QueryFullProcessImageNameW(proc, 0, path, &n) != 0) {
-                r.exe_path = wide_to_utf8(std::wstring_view(path, n));
+        if (fields.path || fields.memory || fields.user || fields.machine_details) {
+            if (probe) ++probe->open_process;
+            const HANDLE proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, r.pid);
+            if (proc != nullptr) {
+                read_details(proc, fields, r, probe);
+                CloseHandle(proc);
             }
-            BOOL wow = FALSE;
-            if (IsWow64Process(proc, &wow) != 0) {
-                r.wow64 = wow != FALSE;
-            }
-            PROCESS_MEMORY_COUNTERS pmc{};
-            pmc.cb = sizeof(pmc);
-            if (GetProcessMemoryInfo(proc, &pmc, sizeof(pmc)) != 0) {
-                r.memory = static_cast<std::uint64_t>(pmc.WorkingSetSize);
-            }
-            HANDLE token = nullptr;
-            if (OpenProcessToken(proc, TOKEN_QUERY, &token) != 0) {
-                DWORD needed = 0;
-                GetTokenInformation(token, TokenUser, nullptr, 0, &needed);
-                if (needed > 0) {
-                    std::vector<unsigned char> buf(needed);
-                    if (GetTokenInformation(token, TokenUser, buf.data(), needed, &needed) != 0) {
-                        auto* tu = reinterpret_cast<TOKEN_USER*>(buf.data());
-                        wchar_t account[256];
-                        wchar_t domain[256];
-                        DWORD account_n = static_cast<DWORD>(std::size(account));
-                        DWORD domain_n = static_cast<DWORD>(std::size(domain));
-                        SID_NAME_USE use{};
-                        if (LookupAccountSidW(nullptr, tu->User.Sid, account, &account_n, domain, &domain_n, &use) !=
-                            0) {
-                            std::string acct = wide_to_utf8(account);
-                            std::string dom = wide_to_utf8(domain);
-                            r.user = dom.empty() ? std::move(acct) : dom + "\\" + acct;
-                        }
-                    }
-                }
-                CloseHandle(token);
-            }
-            CloseHandle(proc);
         }
+        if (probe) ++probe->accepted;
         s.processes.push_back(std::move(r));
-    } while (Process32NextW(snap, &pe));
+    } while (probe && probe->next ? probe->next(snap, &pe) : Process32NextW(snap, &pe));
 
+    // CloseHandle 可能改变最后错误码，必须先取得取项操作的结果。
+    const DWORD error = GetLastError();
     CloseHandle(snap);
+    if (error != ERROR_NO_MORE_FILES) {
+        return enumeration_error(s.platform, error == ERROR_ACCESS_DENIED || error == ERROR_PRIVILEGE_NOT_HELD);
+    }
     s.ok = true;
     return s;
 }

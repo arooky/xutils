@@ -1,0 +1,177 @@
+#include "cli/execute.hpp"
+#include "cli/watch.hpp"
+#include "core/snapshot.hpp"
+#include "core/snapshot_probe.hpp"
+#include "output/envelope.hpp"
+
+#include <doctest/doctest.h>
+#include <nlohmann/json.hpp>
+
+#include <cerrno>
+#include <sstream>
+#include <string>
+#ifdef __linux__
+#include <unistd.h>
+#endif
+
+#if defined(_WIN32) || defined(__linux__)
+namespace {
+using namespace proctree;
+
+// 先从真实系统得到一项，再让取下一项操作报告结束或中断。
+void stop_after_one(core::SnapshotProbe& probe, int exit_code) {
+#ifdef _WIN32
+    probe.next = [exit_code](HANDLE, PROCESSENTRY32W*) -> BOOL {
+        SetLastError(exit_code == 0 ? ERROR_NO_MORE_FILES :
+                     exit_code == 5 ? ERROR_ACCESS_DENIED : ERROR_READ_FAULT);
+        return FALSE;
+    };
+#else
+    probe.next = [exit_code, first = true, self = std::to_string(getpid())](DIR* dir) mutable -> dirent* {
+        if (first) {
+            first = false;
+            while (auto* ent = readdir(dir)) {
+                if (self == ent->d_name) {
+                    errno = EIO;  // 模拟本项留下无关错误，下次取项必须清零。
+                    return ent;
+                }
+            }
+        }
+        if (exit_code != 0) errno = exit_code == 5 ? EACCES : EIO;
+        return nullptr;
+    };
+#endif
+}
+
+TEST_CASE("[snapshot] 枚举中断丢弃首项，不能误报完成或查询未命中") {
+    for (const int code : {0, 1, 5}) {
+        CAPTURE(code);
+        core::SnapshotProbe probe;
+        stop_after_one(probe, code);
+        const auto snap = core::take_snapshot({}, &probe);
+        REQUIRE(probe.accepted == 1);
+        CHECK(snap.ok == (code == 0));
+        CHECK(snap.exit_code == code);
+        if (code == 0) {
+            CHECK(snap.processes.size() == 1);
+            continue;
+        }
+        CHECK(snap.processes.empty());
+        const std::string expected = code == 5 ? "permission_denied" : "io_error";
+        CHECK(snap.error_code == expected);
+
+        cli::GlobalOptions opts;
+        opts.json = true;
+        opts.name = "proctree-missing-query";
+        stop_after_one(probe, code);
+        const auto report = cli::exec_query(opts, &probe);
+        CHECK(report.exit_code == code);
+        CHECK(report.roots.empty());
+        CHECK(report.dot.empty());
+        CHECK(probe.dot == 0);
+        std::ostringstream out, err;
+        output::RenderOptions render;
+        render.json = true;
+        output::write_query(out, err, report, render);
+        const auto body = nlohmann::json::parse(out.str());
+        CHECK(body["ok"] == false);
+        CHECK(body["result"].is_null());
+        CHECK(body["error"]["code"] == expected);
+    }
+}
+
+TEST_CASE("[snapshot] 持续监控丢弃失败拍并用全新快照恢复") {
+    cli::GlobalOptions opts;
+    opts.json = true;
+    opts.watch = true;
+    opts.depth = 0;
+    core::SnapshotProbe probe;
+    stop_after_one(probe, 1);
+    int ticks = 0;
+    cli::WatchDeps deps;
+    deps.query = [&]() {
+        if (++ticks == 2) stop_after_one(probe, 0);
+        return cli::exec_query(opts, &probe);
+    };
+    deps.stopped = [&] { return ticks >= 2; };
+    deps.sleep = [](auto) {};
+    output::RenderOptions render;
+    render.json = true;
+    std::ostringstream out, err;
+    REQUIRE(cli::run_watch(opts, render, out, err, deps) == 0);
+    CHECK(err.str().empty());
+    CHECK(probe.dot == 1);
+    std::istringstream lines(out.str());
+    std::string line;
+    REQUIRE(static_cast<bool>(std::getline(lines, line)));
+    const auto failed = nlohmann::json::parse(line);
+    CHECK(failed["error"]["code"] == "io_error");
+    CHECK(failed["result"].is_null());
+    REQUIRE(static_cast<bool>(std::getline(lines, line)));
+    const auto success = nlohmann::json::parse(line);
+    CHECK(success["ok"] == true);
+    CHECK(success["result"]["process_count"] == 1);
+    CHECK_FALSE(static_cast<bool>(std::getline(lines, line)));
+}
+
+TEST_CASE("[snapshot] 真实采集按输出所需字段执行，JSON 保持完整") {
+    for (const std::string mode : {"tree", "quiet", "verbose", "memory", "user", "dot", "dot-only", "json", "json-quiet"}) {
+        CAPTURE(mode);
+        cli::GlobalOptions opts;
+#ifdef _WIN32
+        opts.pid = GetCurrentProcessId();
+#else
+        opts.pid = static_cast<std::uint32_t>(getpid());
+#endif
+        opts.depth = 0;
+        opts.json = mode == "json" || mode == "json-quiet";
+        opts.quiet = mode == "quiet" || mode == "json-quiet";
+        opts.verbose = mode == "verbose" || opts.quiet ? 1 : 0;
+        if (mode == "dot" || mode == "dot-only" || opts.quiet) opts.format = core::OutputFormat::Dot;
+        if (mode == "memory") opts.show = {core::ShowColumn::Memory};
+        if (mode == "user") opts.show = {core::ShowColumn::User};
+        if (mode == "dot") opts.show = {core::ShowColumn::Path};
+        if (opts.quiet) opts.show = {core::ShowColumn::Path, core::ShowColumn::Memory, core::ShowColumn::User};
+
+        core::SnapshotProbe probe;
+        const auto report = cli::exec_query(opts, &probe);
+        REQUIRE(report.exit_code == 0);
+        REQUIRE(report.roots.size() == 1);
+        CHECK(report.roots.front().proc.pid == *opts.pid);
+        CHECK(probe.accepted > 0);
+        const bool path = mode == "verbose" || mode == "dot" || opts.json;
+        const bool memory = mode == "memory" || opts.json;
+        const bool user = mode == "user" || opts.json;
+        const bool dot = mode == "dot" || mode == "dot-only" || opts.json;
+        CHECK((probe.path > 0) == path);
+        CHECK((probe.memory > 0) == memory);
+        CHECK((probe.account > 0) == user);
+        CHECK(probe.dot == (dot ? 1 : 0));
+        CHECK(report.dot.empty() == !dot);
+#ifdef _WIN32
+        CHECK((probe.open_process > 0) == (path || memory || user));
+        CHECK((probe.session > 0) == opts.json);
+        CHECK((probe.wow64 > 0) == opts.json);
+#else
+        CHECK((probe.uid > 0) == user);
+        CHECK((probe.cmdline > 0) == opts.json);
+#endif
+        if (opts.json) {
+            std::ostringstream out, err;
+            output::RenderOptions render;
+            render.json = true;
+            render.quiet = opts.quiet;
+            output::write_query(out, err, report, render);
+            const auto result = nlohmann::json::parse(out.str()).at("result");
+            CHECK(result.at("dot").get<std::string>().starts_with("digraph"));
+            const auto& root = result.at("roots").at(0);
+            for (const auto* key : {"uid", "cmdline", "exe", "exe_path", "memory", "user",
+                                    "state", "thread_count", "session_id", "wow64"}) {
+                CHECK(root.contains(key));
+            }
+        }
+    }
+}
+
+}  // namespace
+#endif

@@ -354,7 +354,7 @@ TEST_CASE("Windows 挂起子进程被有界回收，不能误判为产品退出 
 }
 #endif
 
-TEST_CASE("--help 按任务介绍八条示例并指向完整手册") {
+TEST_CASE("--help 按任务介绍九条示例并指向完整手册") {
     const auto r = run_proctree({"--help"});
     REQUIRE(r.exit_code == 0);
     const std::string out = strip_cr(r.out);
@@ -362,6 +362,7 @@ TEST_CASE("--help 按任务介绍八条示例并指向完整手册") {
     CHECK(out.find(std::string(proctree::cli::kExampleJson)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleName)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleAncestors)) != std::string::npos);
+    CHECK(out.find(std::string(proctree::cli::kExampleQuiet)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleShow)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleDot)) != std::string::npos);
     CHECK(out.find(std::string(proctree::cli::kExampleWatchOnce)) != std::string::npos);
@@ -434,7 +435,7 @@ TEST_CASE("示例 2：proctree --json envelope") {
     CHECK(strip_cr(r.out) == canonical);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.6.3");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -517,7 +518,7 @@ TEST_CASE("示例 8：proctree --json --watch --once JSONL 一行") {
     CHECK(j.is_object());
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.6.2");
+    CHECK(j["version"] == "0.6.3");
     CHECK(j["result"]["query"]["watch"] == true);
     CHECK(j["result"]["query"]["once"] == true);
     CHECK(j["result"]["query"]["interval"] == "1s");
@@ -572,7 +573,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto ij = nlohmann::json::parse(interval_out);
         CHECK(ij["ok"] == false);
         CHECK(ij["tool"] == "proctree");
-        CHECK(ij["version"] == "0.6.2");
+        CHECK(ij["version"] == "0.6.3");
         CHECK(ij["error"]["code"] == "invalid_input");
         CHECK(ij["result"].is_null());
 
@@ -589,7 +590,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto tj = nlohmann::json::parse(timeout_out);
         CHECK(tj["ok"] == false);
         CHECK(tj["tool"] == "proctree");
-        CHECK(tj["version"] == "0.6.2");
+        CHECK(tj["version"] == "0.6.3");
         CHECK(tj["error"]["code"] == "invalid_input");
         CHECK(tj["result"].is_null());
     }
@@ -629,7 +630,7 @@ TEST_CASE("未知 --format 退出 2") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.6.2") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.6.3") != std::string::npos);
 }
 
 TEST_CASE("未知选项给出中文指引，JSON 保留原始解析错误") {
@@ -933,4 +934,16 @@ TEST_CASE("首屏给出可操作示例，参数栏目使用中文") {
     CHECK(bad.out.empty());
     CHECK(bad.err.find("--xutils-unknown-option") != std::string::npos);
     CHECK(bad.err.find("无法识别") != std::string::npos);
+}
+
+TEST_CASE("示例 9：proctree --name proctree -q 只输出 PID") {
+    const auto result = run_proctree({"--name", "proctree", "-q"});
+    REQUIRE(result.exit_code == 0);
+    CHECK(result.err.empty());
+    const auto text = strip_cr(result.out);
+    REQUIRE_FALSE(text.empty());
+    CHECK(text.back() == '\n');
+    CHECK(text.front() != '\n');
+    CHECK(text.find("\n\n") == std::string::npos);
+    CHECK(text.find_first_not_of("0123456789\n") == std::string::npos);
 }

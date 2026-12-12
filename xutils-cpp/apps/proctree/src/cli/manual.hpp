@@ -5,7 +5,7 @@
 
 namespace proctree::cli {
 inline std::string manual() {
-    return std::string(".TH PROCTREE 1 \"2026-11-24\" \"proctree ") + kToolVersion + R"MAN(" "用户命令"
+    return std::string(".TH PROCTREE 1 \"2026-12-13\" \"proctree ") + kToolVersion + R"MAN(" "用户命令"
 .SH NAME
 proctree \- 查看进程之间的父子关系
 .SH SYNOPSIS
@@ -21,6 +21,11 @@ bash|zsh|pwsh
 查询只读取快照，不终止进程、不调整优先级。
 进程可能在采集期间退出或改变；
 结果不保证是同一时刻的原子快照。
+文本树按需读取附加列，默认视图和 \-q 不主动查询路径、内存或账户。
+JSON 和 JSONL 始终包含所有节点字段和 result.dot。
+.PP
+可用 pidofx 核实同名进程，或用 ownx 确认本机端口的监听者，
+再用 \-\-pid 查询树。每次查询的时间不同，应核对名称和路径以防 PID 已被重用。
 .SH QUERY
 .TP
 .BI \-\-pid " PID"
@@ -95,6 +100,7 @@ quiet 优先；不改变 JSON 数据模型。
 .nf
 proctree
 proctree --name proctree --ancestors
+proctree --name proctree -q
 proctree --name proctree --show path
 proctree --name proctree --format dot
 proctree --watch --interval 1s
@@ -108,7 +114,7 @@ proctree --man > proctree.1
 查询成功；持续监控收到 Ctrl+C 后正常停止。
 .TP
 .B 1
-名称没有匹配，或本程序无法写入输出。
+名称没有匹配、枚举中途发生 I/O 错误，或本程序无法写入输出。
 .TP
 .B 2
 选项、参数或组合用法错误。
@@ -120,7 +126,7 @@ proctree --man > proctree.1
 指定 PID 不在快照中。
 .TP
 .B 5
-无法取得进程快照。
+无法取得进程快照，或枚举中途权限不足。
 .TP
 .B 124
 一次监控在首个快照完成前超时。
@@ -132,6 +138,7 @@ Unix 输出管道关闭时保留 SIGPIPE 行为；不能将它解释成没有匹
 换行等名称字节不作为分隔符丢弃。
 父进程缺失的节点成为根；
 检测到环时截断环并给出诊断。
+枚举中断时丢弃该拍的全部进程。持续监控在下一拍重新查询。
 权限不足的附加字段不等于整个查询失败。
 )MAN";
 }

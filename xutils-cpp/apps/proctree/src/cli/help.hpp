@@ -20,6 +20,8 @@ inline constexpr std::string_view kExampleName = "proctree --name proctree";
 
 inline constexpr std::string_view kExampleAncestors = "proctree --name proctree --ancestors";
 
+inline constexpr std::string_view kExampleQuiet = "proctree --name proctree -q";
+
 inline constexpr std::string_view kExampleShow = "proctree --name proctree --show path";
 
 inline constexpr std::string_view kExampleDot = "proctree --name proctree --format dot";
@@ -31,6 +33,7 @@ inline constexpr std::string_view kExampleWatchJson = "proctree --json --watch -
 inline constexpr std::string_view kHelpFooter = R"(
 更多查询：
   proctree                                      查看全部进程树
+  proctree --name proctree -q                     只列出展示树中的 PID
   proctree --name proctree --show path            附带可执行文件路径
 
 保存结果或观察变化：
@@ -41,6 +44,7 @@ inline constexpr std::string_view kHelpFooter = R"(
 
 持续观察用 --watch，按 Ctrl+C 停止；搭配 --json 时每次快照输出一行 JSON。
 按名称查询未匹配时返回 1，指定 PID 不存在时返回 4。
+枚举中断会丢弃整拍。读取错误返回 1，权限不足返回 5。JSON 保留完整字段和 DOT。
 Linux 按 comm 精确匹配，名称最长 15 字节（TASK_COMM_LEN=16 含终止符）。
 完整选项说明、平台限制和退出码：proctree --man
 )";
