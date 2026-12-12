@@ -1,8 +1,12 @@
 # dnsx — 一次 DNS 解析解释器
 
-> 状态：v0.12.1 依赖维护补丁 · 技术栈：Go · 版本目标：0.12.1
+> 状态：v0.12.2 日常使用补丁 · 技术栈：Go · 版本目标：0.12.2
 
 [日常用法与示例](../user/tools/dnsx.md) · 当前交付版本
+
+## v0.12.2 日常使用
+
+根帮助首例为 `dnsx localhost`。通过系统解析器查询本机地址。系统可能访问 DNS，解析结果取决于本机配置。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## v0.12.1 依赖维护范围
 
@@ -95,7 +99,7 @@ IP 字面量（如 `127.0.0.1`、`::1`）在缺省 A/AAAA（及 `--type A` / `--
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全，与任何执行参数冲突退出2 |
-| `-V, --version` | 版本，输出 `dnsx 0.12.1` |
+| `-V, --version` | 版本，输出 `dnsx 0.12.2` |
 
 **不提供 `--dry-run`**：dnsx 默认不修改系统状态，查找是只读 DNS 查询；`--dry-run` 无意义、不实现。
 
@@ -226,7 +230,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -248,7 +252,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -270,7 +274,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -292,7 +296,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -315,7 +319,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -336,7 +340,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -358,7 +362,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -380,7 +384,7 @@ MX 成功示意（注入夹具；不把公网当门禁）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -412,7 +416,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -434,7 +438,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -460,7 +464,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -489,7 +493,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": true,
   "result": {
@@ -516,7 +520,7 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 ```json
 {
   "tool": "dnsx",
-  "version": "0.12.1",
+  "version": "0.12.2",
   "command": "dnsx",
   "ok": false,
   "result": {
@@ -546,8 +550,8 @@ NXDOMAIN（`dnsx --json no-such-host.invalid`）：
 stdin 批量查询开始之后，`--json` 改为 JSONL：每个名字一行紧凑 envelope（`SetEscapeHTML(false)`，无缩进），例如两个名字：
 
 ```json
-{"tool":"dnsx","version":"0.12.1","command":"dnsx","ok":true,"result":{"name":"one.test","types":["A"],"records":[{"type":"A","value":"192.0.2.1"}],"elapsed_ms":1.2,"timeout_ms":5000},"error":null}
-{"tool":"dnsx","version":"0.12.1","command":"dnsx","ok":false,"result":{"name":"nx.test","types":["A"],"records":[],"elapsed_ms":1.2,"timeout_ms":5000},"error":{"code":"not_found","message":"nx.test: NXDOMAIN"}}
+{"tool":"dnsx","version":"0.12.2","command":"dnsx","ok":true,"result":{"name":"one.test","types":["A"],"records":[{"type":"A","value":"192.0.2.1"}],"elapsed_ms":1.2,"timeout_ms":5000},"error":null}
+{"tool":"dnsx","version":"0.12.2","command":"dnsx","ok":false,"result":{"name":"nx.test","types":["A"],"records":[],"elapsed_ms":1.2,"timeout_ms":5000},"error":{"code":"not_found","message":"nx.test: NXDOMAIN"}}
 ```
 
 没有外包数组，没有末尾汇总对象。某一名字失败仍输出该名字的完整 envelope，然后继续下一个名字，直到中断或输出失败。
@@ -760,7 +764,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/dnsx     ./cmd/dnsx
 | `linux-x64` / `osx-arm64` | `dnsx` |
 
 - 当前版本 `0.12.1`，独立附注标签 `dnsx-v0.12.1`；保留 `dnsx-v0.12.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `dnsx 0.12.1`。
+- `-V/--version` 输出 `dnsx 0.12.2`。
 - 项目位置：`xutils-go/cmd/dnsx/` + `xutils-go/internal/dnsx/{cli,core,output}`；测试桩 `internal/dnsx/dnstest`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

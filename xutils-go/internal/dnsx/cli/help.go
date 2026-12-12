@@ -1,6 +1,12 @@
 package cli
 
-const helpHeader = `dnsx — 查询DNS记录并检查解析结果
+const helpHeader = `dnsx — 查询 DNS 记录并检查解析结果
+
+示例：查询本机地址
+  # 使用系统解析器，可能访问 DNS。结果取决于本机配置。
+  dnsx localhost
+  dnsx --json localhost
+  返回地址说明名字能解析，服务能否连接还需另查。
 
 用法：
   dnsx [选项] <name>
@@ -13,17 +19,13 @@ const helpHeader = `dnsx — 查询DNS记录并检查解析结果
 
 `
 
-const helpExamples = `示例：
-  # 查询本机地址
-  dnsx localhost
-  # 输出JSON供脚本处理
-  dnsx --json localhost
+const helpExamples = `更多示例：
   # 只查询IPv4地址
   dnsx --type A localhost
 
   # 已在127.0.0.1:53准备DNS服务时，查询并显示记录TTL秒数
   dnsx --server 127.0.0.1 --ttl localhost
-  # 重复查询并检查记录是否一致
+  # 使用同一个本地 DNS 服务，重复查询并检查记录是否一致
   dnsx --server 127.0.0.1 --repeat 2 localhost
 
   # stdin清单每行一个名字；最多4个名字同时查询，结果仍按输入顺序

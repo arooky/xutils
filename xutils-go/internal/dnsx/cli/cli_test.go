@@ -53,7 +53,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.12.1" {
+	if exit != 0 || strings.TrimSpace(out) != "dnsx 0.12.2" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -209,7 +209,7 @@ func TestPrecheckWriterMatrix(t *testing.T) {
 						want = 1
 					}
 				}
-				if exit != want || w.writes != writes || !strings.Contains(errb.String(), c.frag) {
+				if exit != want || w.writes != writes || !strings.Contains(errb.String(), diagnosticFragment(c.frag)) {
 					t.Fatalf("exit=%d want=%d writes=%d want=%d stderr=%q", exit, want, w.writes, writes, errb.String())
 				}
 				if strings.Contains(errb.String(), "io_error") != (jsonMode && w.fail) {
@@ -269,7 +269,7 @@ func TestJSONSuccessInjected(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || len(env.Result.Records) != 2 {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.12.1" {
+	if env.Tool != "dnsx" || env.Command != "dnsx" || env.Version != "0.12.2" {
 		t.Fatalf("header=%+v", env)
 	}
 }
@@ -382,7 +382,7 @@ func TestCompareJSONMatchAndMismatch(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
-	if env.Version != "0.12.1" || env.Result.Server != addr {
+	if env.Version != "0.12.2" || env.Result.Server != addr {
 		t.Fatalf("header/server=%+v", env)
 	}
 
@@ -516,7 +516,7 @@ func TestRepeatJSONMatchAndMismatch(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Version != "0.12.1" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
+	if !env.OK || env.Version != "0.12.2" || env.Result == nil || env.Result.Match == nil || !*env.Result.Match {
 		t.Fatalf("%+v", env)
 	}
 	if len(env.Result.Attempts) != 2 {
@@ -642,7 +642,7 @@ func TestJSONSOAStub(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.12.1" || env.Result == nil || len(env.Result.Records) != 1 {
+	if env.Version != "0.12.2" || env.Result == nil || len(env.Result.Records) != 1 {
 		t.Fatalf("%+v", env)
 	}
 	rec := env.Result.Records[0]
@@ -655,4 +655,17 @@ func TestJSONSOAStub(t *testing.T) {
 	if strings.Contains(out, `"ttl"`) {
 		t.Fatalf("未开 --ttl 不得出现 ttl：%s", out)
 	}
+}
+
+// JSON 保留解析器消息，标准错误按用户看到的中文原因单独断言。
+func diagnosticFragment(fragment string) string {
+	switch fragment {
+	case "unknown flag":
+		return "未知选项 --nope"
+	case "needs an argument":
+		return "需要一个值"
+	case "invalid argument":
+		return "选项 --ttl 的值 \"bad\" 无效"
+	}
+	return fragment
 }

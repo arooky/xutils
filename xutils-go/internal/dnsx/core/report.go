@@ -8,7 +8,7 @@ import "time"
 
 const (
 	ToolName    = "dnsx"
-	Version     = "0.12.1"
+	Version     = "0.12.2"
 	CommandName = "dnsx"
 )
 

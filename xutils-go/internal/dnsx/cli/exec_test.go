@@ -134,7 +134,7 @@ func TestExec_PrecheckPipes(t *testing.T) {
 					if !ok || ee.ExitCode() != want {
 						t.Fatalf("exit=%v want=%d stdout=%q stderr=%q", err, want, out.String(), errb.String())
 					}
-					if !strings.Contains(errb.String(), c.frag) || strings.Contains(errb.String(), "io_error") != (jsonMode && broken) {
+					if !strings.Contains(errb.String(), diagnosticFragment(c.frag)) || strings.Contains(errb.String(), "io_error") != (jsonMode && broken) {
 						t.Fatalf("stderr=%q", errb.String())
 					}
 					if jsonMode && !broken {
@@ -162,7 +162,7 @@ func TestExec_Version(t *testing.T) {
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("--version 应以退出码 0 结束：%v", err)
 	}
-	if got := strings.TrimSpace(out.String()); got != "dnsx 0.12.1" {
+	if got := strings.TrimSpace(out.String()); got != "dnsx 0.12.2" {
 		t.Errorf("--version = %q", got)
 	}
 }
