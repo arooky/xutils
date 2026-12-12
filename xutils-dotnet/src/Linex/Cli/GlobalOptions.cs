@@ -17,6 +17,7 @@ internal sealed record GlobalOptions(
     Option<int?> LongerThan,
     Option<bool> Histogram,
     Option<bool> TextMetrics,
+    Option<string?> Files0From,
     Option<string?> Completion,
     Option<bool> Man)
 {
@@ -89,6 +90,12 @@ internal sealed record GlobalOptions(
             Description = "同时统计UTF8字节、Unicode标量和空白分词数",
         };
 
+        var list = new Option<string?>("--files0-from")
+        {
+            Description = "从文件或 - 读取每项以 NUL 结尾的 UTF8 路径清单，不能混用位置路径",
+            Arity = ArgumentArity.ExactlyOne, HelpName = "file|-",
+        };
+        root.Options.Add(list);
         root.Options.Add(jsonOption);
         root.Options.Add(quietOption);
         root.Options.Add(verboseOption);
@@ -104,6 +111,6 @@ internal sealed record GlobalOptions(
         root.Options.Add(completion);
         root.Options.Add(man);
         return new GlobalOptions(
-            jsonOption, quietOption, verboseOption, noColorOption, extensionsOption, longerThanOption, histogramOption, textMetricsOption, completion, man);
+            jsonOption, quietOption, verboseOption, noColorOption, extensionsOption, longerThanOption, histogramOption, textMetricsOption, list, completion, man);
     }
 }

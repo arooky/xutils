@@ -1,6 +1,6 @@
 # linex — 文本行统计器
 
-> 版本：v0.6.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.7.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批任务
 
 [日常用法与示例](../user/tools/linex.md) · 当前交付版本
 
@@ -12,6 +12,15 @@
 > 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 已发布显式非普通文件拒绝（`linex-v0.3.3`，本版不覆盖）。v0.4 已发布静态 `completion` / `man`（`linex-v0.4.0`，本版不覆盖）。v0.5 一次交付 `--text-metrics`（bytes、scalars、words），不拆成三个版本。不做语言识别、注释分类、cloc 报表、`--exclude` 或 `.gitignore`，不宣称 POSIX/GNU wc，不做磁盘分配或编码探测。
 
 </details>
+
+## v0.7.0 读取 NUL 路径清单
+
+把查找结果作为一组明确路径交给原统计器。`linex --files0-from <file|-> [--extensions csv] [--histogram | --longer-than N | --text-metrics] [--json] [-q] [-v] [--no-color]`。例如 `linex --files0-from paths.bin --json`。传入一次，不能混用位置路径（包括 `--` 后路径和文本输入 `-`）或工件命令。用法错误为 2。
+
+- 普通文件用同一文件句柄复核类型，拒绝末段链接、目录和设备。`--files0-from -` 从标准输入读取清单，单独位置参数 `-` 仍读取一份文本。清单每项为严格 UTF-8 字节并以单个 NUL 结束，不剥 BOM、不修剪空白或拆 CR/LF。路径相对本次工作目录。`-`、以减号或 `@` 开头的名称和 `man` 等均按字面文件名处理，清单不再解析命令选项或响应文件。
+- 清单先整份读取并验证。零字节清单直接返回空报告，`result.files=0`、`result.lines=0`、`result.longest_path=null`，不回落到扫描当前目录。空项或末项缺 NUL 返回 `invalid_path` / 3，坏 UTF-8 返回 `invalid_encoding` / 3。清单或显式目标非普通输入（目标目录按原规则展开）返回 3，缺失 4，权限不足 5。目录内部分失败仍返回 1，成功 0。沿用原有双轨字段、目录扩展名过滤、按规范化绝对路径去重与稳定排序。
+- 清单从同一次读取的原始字节预检。先完整校验 UTF-8，再检查末尾 NUL，最后检查首项或中间的空记录，错误优先级与整份解码一致。通过后才依次解码单条路径，不再保留整份 UTF-16 文本、逐项字符串集合和额外的字面标记数组。保留每次文件属性、类型和链接检查，随后按原有规范化路径去重。内存仍随原始清单字节数、不同文件及报告规模增长。
+- 对照本机 WSL `wc (uutils coreutils) 0.10.0` 的 `wc --files0-from=-`，空清单返回 0，空项和单独连字符项返回 1，`/dev/null` 有无末尾 NUL 均返回 0。Linex 要求完整终止符以发现截断，清单中的连字符保留为字面名称，避免再次读取 stdin。无新增依赖，不解析 shell、不写回、不处理任意非 UTF-8 文件名字节。内存受清单大小和原统计器限制。Windows/Linux x64 回归覆盖文件、管道、非法字节、空清单、字面名称、目录重叠和双轨。
 
 ## v0.6.2 日常帮助
 
@@ -77,7 +86,7 @@ fd0独立裁定：本轮原生AOT动态观察再次记录启动时fd0被系统�
 | `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--text-metrics` 时在其后追加 `bytes scalars words`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细；`--text-metrics` 时该行带逐文件量度。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.6.2`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.7.0`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -345,14 +354,14 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 
 ### 4.1 Envelope
 
-成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；字段与 v0.2 相同，仅 `version` 为 `0.6.2`）：
+成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；字段与 v0.2 相同，仅 `version` 为 `0.7.0`）：
 
 `completion` / `man` 没有机器轨。`--json` 与二者同现时退出码为 **2**，stdout 为空，诊断写 stderr。不为工件增加 DTO 或 `JsonSerializable`。
 
 ```json
 {
   "tool": "linex",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -382,7 +391,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -422,7 +431,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -460,7 +469,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "command": "linex",
   "ok": true,
   "result": {
@@ -502,7 +511,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "command": "linex",
   "ok": false,
   "result": {
@@ -616,7 +625,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` / `osx-arm64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.2`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.0`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
 
 ## 9. 实现与测试要点
 
@@ -629,7 +638,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - v0.5 必测：空文件、仅 BOM、纯换行、混合 CR/LF/CRLF、末行无换行、ASCII、补充平面、组合字、ZWJ、NBSP、零宽空格、连续中文与含空白中文、非法 UTF-8、stdin 原始字节、多文件汇总、目录 NUL/重解析点跳过、部分失败。断言 `bytes` / `scalars` / `words` 的准确值，且旧行统计不变。未启用时 JSON 无 `metrics`。与 `--histogram` / `--longer-than` 同现时在读取前退出 2。工件命令拒绝 `--text-metrics`
 - Linux 进程级：显式 FIFO 与存在的 `/dev/null` 退出 3（`not_a_file`）；含 FIFO 的目录退出 0，FIFO 不在 `items`，`errors` 为空。用例带超时，超时则终止进程树。FIFO 只建在临时目录并删除
 - 工件：`Docs/CompletionScripts` 与 `Docs/ManPage` 为静态模板。命令面守护测试枚举真实 flag、shell 枚举，并断言 man 含 USAGE、选项、退出码与至少两条可运行示例。补全在临时 shell 里实际加载，检查路径候选的引用和 `--longer-than` / `--extensions` 值位置不补路径；不修改 profile。roff 只用本机已有的 groff / nroff / mandoc，缺失则跳过并报告，不把未验证的检查接进 CI
-- 本包交叉点仅为`scripts/smoke.ps1`的Linex版本断言0.6.2；不改共享smoke结构、主README或baseline，由父在独立验收后更新产品索引。
+- 本包交叉点仅为`scripts/smoke.ps1`的Linex版本断言0.7.0；不改共享smoke结构、主README或baseline，由父在独立验收后更新产品索引。
 
 ## 10. v0.5 范围冻结
 

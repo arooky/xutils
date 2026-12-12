@@ -49,6 +49,11 @@ internal static class ManPage
         推荐的补全或完整手册生成入口，单独使用；不读stdin/统计路径，不与JSON或统计选项同用。
         旧completion/man裸命令继续兼容，同名路径仍须./或物理 \-\- 消歧。
         .TP
+        .B \-\-files0\-from file|-
+        从普通文件或标准输入读取严格 UTF8 路径清单。每个路径以 NUL 结束，不剥 BOM 或空白。
+        清单中的单独减号是文件名。路径相对工作目录，仍按绝对路径去重。空清单统计零个文件。
+        空项、缺少终止符或坏编码返回 3。不能重复指定或与位置路径、工件命令同用。
+        .TP
         .B \-\-json
         统计结果的机器可读 envelope。与 completion / man 同现时退出码 2，不输出 JSON。
         .TP

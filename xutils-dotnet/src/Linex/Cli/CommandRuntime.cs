@@ -21,6 +21,10 @@ internal static partial class CommandRuntime
         {
             if (DocumentationMode.TryExecute(parseResult, globals, pathArgument, literalPaths) is int doc) return doc;
             string[] paths = parseResult.GetValue(pathArgument) ?? [];
+            bool listed = DocumentationMode.Specified(parseResult, globals.Files0From);
+            if (listed && (paths.Length != 0 || literalPaths.Length != 0
+                || parseResult.GetResult(globals.Files0From) is not OptionResult { IdentifierTokenCount: 1 }))
+                throw LinexException.Usage("--files0-from 只能指定一次，不能与位置路径或文本输入 - 混用。");
             HashSet<string>? extensions = ParseExtensions(parseResult.GetValue(globals.Extensions));
             int? longerThan = parseResult.GetValue(globals.LongerThan);
             bool histogram = parseResult.GetValue(globals.Histogram);
@@ -40,7 +44,8 @@ internal static partial class CommandRuntime
                 throw LinexException.InvalidLongerThan(n);
             }
 
-            LineReport report = Collect(paths, extensions, longerThan, histogram, textMetrics, literalPaths);
+            IEnumerable<string>? list = listed ? ReadList(parseResult.GetValue(globals.Files0From)) : null;
+            LineReport report = Collect(paths, extensions, longerThan, histogram, textMetrics, literalPaths, list);
             WriteResult(ctx, report);
             return report.Ok ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
@@ -91,16 +96,28 @@ internal static partial class CommandRuntime
         int? longerThan,
         bool histogram,
         bool textMetrics,
-        string[] literalPaths)
+        string[] literalPaths, IEnumerable<string>? list)
     {
-        (string Path, bool Literal)[] inputs = paths.Length + literalPaths.Length == 0 ? [(".", false)]
-            : paths.Select(path => (path, false)).Concat(literalPaths.Select(path => (path, true))).ToArray();
         var items = new List<FileStat>();
         var errors = new List<SkipError>();
         var seen = new HashSet<string>(PathComparer);
         List<LongLineHit>? hits = longerThan is null ? null : [];
 
-        foreach ((string raw, bool literal) in inputs)
+        if (list is not null)
+        {
+            // 空清单也走此分支，不回落到扫描当前目录。连字符等名称在清单中均为字面路径。
+            foreach (string path in list)
+                AddPath(path, extensions, items, errors, seen, topLevel: true, longerThan, hits, textMetrics);
+        }
+        else
+        {
+            if (paths.Length == 0 && literalPaths.Length == 0) Visit(".", literal: false);
+            foreach (string path in paths) Visit(path, literal: false);
+            foreach (string path in literalPaths) Visit(path, literal: true);
+        }
+        return BuildReport(items, errors, longerThan, hits, histogram, textMetrics);
+
+        void Visit(string raw, bool literal)
         {
             if (!literal && raw is not null && raw != "-" && raw.StartsWith('-'))
             {
@@ -114,19 +131,12 @@ internal static partial class CommandRuntime
 
             if (raw == "-")
             {
-                if (!seen.Add("-"))
-                {
-                    continue;
-                }
-
-                items.Add(CountStdin(longerThan, hits, textMetrics));
-                continue;
+                if (seen.Add("-")) items.Add(CountStdin(longerThan, hits, textMetrics));
+                return;
             }
 
             AddPath(raw, extensions, items, errors, seen, topLevel: true, longerThan, hits, textMetrics);
         }
-
-        return BuildReport(items, errors, longerThan, hits, histogram, textMetrics);
     }
 
     private static void AddPath(

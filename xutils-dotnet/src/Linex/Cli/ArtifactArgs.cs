@@ -52,10 +52,11 @@ internal static class ArtifactArgs
     }
 
     private static bool IsValueOption(string token)
-        => token is "--longer-than" or "--extensions" or "-e" or "--completion";
+        => token is "--longer-than" or "--extensions" or "-e" or "--files0-from" or "--completion";
 
     private static bool IsGluedValue(string token)
         => token.StartsWith("--longer-than=", StringComparison.Ordinal)
+           || token.StartsWith("--files0-from=", StringComparison.Ordinal)
            || token.StartsWith("--extensions=", StringComparison.Ordinal)
            || token.StartsWith("-e=", StringComparison.Ordinal)
            || token.StartsWith("--completion=", StringComparison.Ordinal);

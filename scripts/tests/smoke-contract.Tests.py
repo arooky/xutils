@@ -39,7 +39,7 @@ VERSION_UPDATES = {
     "headx": (r"0\.14\.2", r"0\.15\.0", 1),
     "jsoncheck": ("0.8.0", "0.11.0", 5),
     "kvx": ("0.8.0", "0.10.0", 5),
-    "linex": ("0.6.0", "0.6.2", 4),
+    "linex": ("0.6.0", "0.7.0", 4),
     "newerx": ("0.5.0", "0.5.2", 3),
     "ownx": (r"0\.10\.2", r"0\.12\.0", 1),
     "pathx": ("0.8.3", "0.8.6", 1),
@@ -500,6 +500,24 @@ def verify_structure(original, run):
 
 """
             expected_chunk = expected_chunk.replace(anchor, key_cases + anchor, 1)
+        if name == "linex":
+            anchor = "    Invoke-Case -Name '单文件行统计' -Exe $Linex"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    $linexList = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllBytes($linexList, [Text.Encoding]::UTF8.GetBytes("$linexMain`0$linexMain`0"))
+        Invoke-Case -Name 'NUL 路径清单去重' -Exe $Linex -Expect 0 `
+            -CliArgs @('--files0-from', $linexList, '--json') `
+            -RequiresPath $linexMain `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -and $o.result.files -eq 1 -and $o.result.lines -eq 1
+            }
+    }
+    finally { Remove-Item -LiteralPath $linexList -Force }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "logx":
             anchor = "    Invoke-Case -Name '--version 输出' -Exe $Logx -Expect 0"
             assert expected_chunk.count(anchor) == 1

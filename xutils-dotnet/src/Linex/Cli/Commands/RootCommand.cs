@@ -23,6 +23,8 @@ internal static class RootCommand
           linex --histogram notes.txt
           通过管道提供文本，统计 UTF-8 字节、Unicode 标量和按空白划分的词数。
           linex --text-metrics -
+          paths.bin 使用 UTF8，每个路径末尾写入一个 NUL 字节。
+          linex --files0-from paths.bin --json
           下列重定向会创建或覆盖文件。
           linex --completion bash > linex-completion.bash
           linex --man > linex.1

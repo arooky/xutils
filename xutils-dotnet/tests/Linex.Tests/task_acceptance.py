@@ -21,7 +21,7 @@ def run(name,args,expected=0,check=lambda v,e:True,data=None,cwd=root,channels='
  except (ValueError,KeyError,TypeError,UnicodeError) as error:row['failure']=repr(error)
  save();return r
 
-def stat(files,lines,longest=None):return lambda v,e:v['version']=='0.6.2' and v['result']['files']==files and v['result']['lines']==lines and (longest is None or v['result']['longest']==longest)
+def stat(files,lines,longest=None):return lambda v,e:v['version']=='0.7.0' and v['result']['files']==files and v['result']['lines']==lines and (longest is None or v['result']['longest']==longest)
 for name,text in [('linex','首文件\n\n标识最长\n'),('linex.exe','另一文件\n第二行\n')]:
  (root/name).write_text(text,encoding='utf-8')
 run('首linex路径混合stdin',['linex','-','--json'],data=b'stdin\nsecond\n',check=stat(2,5))
@@ -45,6 +45,11 @@ if os.name=='posix':
  (root/'link.rsp').symlink_to(root/'outer.rsp')
  run('合法响应文件链接保持兼容',['@link.rsp','--json'],check=stat(2,3))
 run('根帮助任务语言',['-h'],check=lambda v,e:v.startswith('统计文本行数、查找超长行，并汇总文件或目录。') and 'envelope' not in v and '退出码:' not in v and '互斥' in v and '查看版本' in v)
+(root/'paths.bin').write_bytes(b'a.txt\0b.txt\0./a.txt\0')
+run('路径清单文件',['--files0-from','paths.bin','--json'],check=stat(2,3,3))
+run('路径清单管道',['--files0-from','-','--json'],data=b'a.txt\0b.txt\0',check=stat(2,3,3))
+run('清单截断',['--files0-from','-','--json'],3,data=b'a.txt',check=lambda v,e:v['error']['code']=='invalid_path')
+run('清单坏编码',['--files0-from','-','--json'],3,data=b'\xff\0',check=lambda v,e:v['error']['code']=='invalid_encoding')
 run('根例1文件统计',['notes.txt'],check=lambda v,e:'lines      3' in v and 'longest    81' in v)
 run('根例2多文件JSON',['--json','a.txt','b.txt'],check=stat(2,3,3))
 run('根例3目录扩展名',['--extensions','cs,md','src/'],check=lambda v,e:'files      2' in v and 'lines      2' in v)

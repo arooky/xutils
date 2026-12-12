@@ -46,6 +46,12 @@ internal static class ArtifactGate
             return ExitCodes.Usage;
         }
 
+        if (Specified(parseResult, globals.Files0From))
+        {
+            Console.Error.WriteLine($"{commandName} 不接受 --files0-from。");
+            return ExitCodes.Usage;
+        }
+
         if (Specified(parseResult, globals.TextMetrics))
         {
             Console.Error.WriteLine(

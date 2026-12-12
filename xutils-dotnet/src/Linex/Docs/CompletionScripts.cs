@@ -44,13 +44,13 @@ internal static class CompletionScripts
 
             local -a scan_flags=(
                 --json --quiet -q --verbose -v --no-color --help -h --version -V
-                --extensions -e --longer-than --histogram --text-metrics --completion --man
+                --extensions -e --files0-from --longer-than --histogram --text-metrics --completion --man
             )
             local -a artifact_flags=(
                 --quiet -q --verbose -v --no-color --help -h --version -V
             )
             local -a shells=(bash zsh pwsh)
-            local cmd="" after_dd=0 skip=0 shell_seen=0 i=0 word="" business=0 projection=""
+            local cmd="" after_dd=0 skip=0 shell_seen=0 i=0 word="" business=0 listed=0 projection=""
 
             for ((i = 1; i < ${COMP_CWORD-0}; i++)); do
                 if [ "$skip" -eq 1 ]; then
@@ -68,6 +68,8 @@ internal static class CompletionScripts
                     --completion) cmd="completion" ;;
                     --completion=*) cmd="completion"; shell_seen=1 ;;
                     --man|--man=*) cmd="man" ;;
+                    --files0-from) listed=1; business=1; skip=1 ;;
+                    --files0-from=*) listed=1; business=1 ;;
                     --longer-than) business=1; projection="longer"; skip=1 ;;
                     --extensions|-e)
                         business=1; skip=1
@@ -146,6 +148,7 @@ internal static class CompletionScripts
             if [[ "$cur" == -* && "$after_dd" -eq 0 ]]; then
                 for item in "${scan_flags[@]}"; do
                     [[ "$cmd" == scan || "$business" -eq 1 ]] && [[ "$item" == --completion || "$item" == --man ]] && continue
+                    [[ "$listed" -eq 1 || "$cmd" == scan ]] && [[ "$item" == --files0-from ]] && continue
                     [[ "$projection" == metrics ]] && [[ "$item" == --histogram || "$item" == --longer-than ]] && continue
                     [[ "$projection" == histogram ]] && [[ "$item" == --text-metrics || "$item" == --longer-than ]] && continue
                     [[ "$projection" == longer ]] && [[ "$item" == --text-metrics || "$item" == --histogram ]] && continue
@@ -199,12 +202,12 @@ internal static class CompletionScripts
             local -a scan_flags artifact_flags shells
             scan_flags=(
                 --json --quiet -q --verbose -v --no-color --help -h --version -V
-                --extensions -e --longer-than --histogram --text-metrics --completion --man
+                --extensions -e --files0-from --longer-than --histogram --text-metrics --completion --man
             )
             artifact_flags=(--quiet -q --verbose -v --no-color --help -h --version -V)
             shells=(bash zsh pwsh)
 
-            local cmd="" after_dd=0 skip=0 shell_seen=0 i=2 word="" business=0 projection=""
+            local cmd="" after_dd=0 skip=0 shell_seen=0 i=2 word="" business=0 listed=0 projection=""
             while (( i < CURRENT )); do
                 if (( skip )); then
                     skip=0
@@ -223,6 +226,8 @@ internal static class CompletionScripts
                     (--completion) cmd="completion" ;;
                     (--completion=*) cmd="completion"; shell_seen=1 ;;
                     (--man|--man=*) cmd="man" ;;
+                    (--files0-from) listed=1; business=1; skip=1 ;;
+                    (--files0-from=*) listed=1; business=1 ;;
                     (--longer-than) business=1; projection="longer"; skip=1 ;;
                     (--extensions|-e) business=1; skip=1 ;;
                     (--longer-than=*) business=1; projection="longer" ;;
@@ -295,6 +300,7 @@ internal static class CompletionScripts
             if [[ "$cur" == -* && "$after_dd" -eq 0 ]]; then
                 for item in "${scan_flags[@]}"; do
                     [[ "$cmd" == scan || "$business" -eq 1 ]] && [[ "$item" == --completion || "$item" == --man ]] && continue
+                    [[ "$listed" -eq 1 || "$cmd" == scan ]] && [[ "$item" == --files0-from ]] && continue
                     [[ "$projection" == metrics ]] && [[ "$item" == --histogram || "$item" == --longer-than ]] && continue
                     [[ "$projection" == histogram ]] && [[ "$item" == --text-metrics || "$item" == --longer-than ]] && continue
                     [[ "$projection" == longer ]] && [[ "$item" == --text-metrics || "$item" == --histogram ]] && continue
@@ -363,7 +369,7 @@ internal static class CompletionScripts
             # 回调里不能再定义 function 或嵌套脚本块，否则 PowerShell 丢掉结果并退回路径补全。
             $scanFlags = @(
                 '--json','--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V',
-                '--extensions','-e','--longer-than','--histogram','--text-metrics','--completion','--man'
+                '--extensions','-e','--files0-from','--longer-than','--histogram','--text-metrics','--completion','--man'
             )
             $artifactFlags = @('--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V')
             $shells = @('bash','zsh','pwsh')
@@ -392,7 +398,7 @@ internal static class CompletionScripts
             $afterDd = $false
             $skip = $false
             $shellSeen = $false
-            $business=$false;$projection=''
+            $business=$false;$listed=$false;$projection=''
             foreach ($token in $texts) {
                 $raw = [string]$token
                 if ($raw.Length -ge 2 -and (($raw.StartsWith("'") -and $raw.EndsWith("'")) -or ($raw.StartsWith('"') -and $raw.EndsWith('"')))) {
@@ -401,6 +407,7 @@ internal static class CompletionScripts
                 if ($skip) { $skip = $false; continue }
                 if ($afterDd) {$cmd='scan';continue}
                 if ($raw -eq '--') { $afterDd = $true; $cmd = 'scan'; continue }
+                if($raw -eq '--files0-from' -or $raw -like '--files0-from=*'){$listed=$true;$business=$true;$skip=$raw -eq '--files0-from';continue}
                 if($raw -eq '--completion'){$cmd='completion';continue}
                 if($raw -like '--completion=*'){$cmd='completion';$shellSeen=$true;continue}
                 if($raw -eq '--man' -or $raw -like '--man=*'){$cmd='man';continue}
@@ -455,6 +462,7 @@ internal static class CompletionScripts
             if ($current.StartsWith('-') -and !$afterDd) {
                 foreach ($flag in $scanFlags) {
                     if(($cmd -eq 'scan' -or $business) -and $flag -in '--completion','--man'){continue}
+                    if(($listed -or $cmd -eq 'scan') -and $flag -eq '--files0-from'){continue}
                     if($projection -eq 'metrics' -and $flag -in '--histogram','--longer-than'){continue}
                     if($projection -eq 'histogram' -and $flag -in '--text-metrics','--longer-than'){continue}
                     if($projection -eq 'longer' -and $flag -in '--text-metrics','--histogram'){continue}

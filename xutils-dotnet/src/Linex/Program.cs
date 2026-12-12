@@ -19,7 +19,8 @@ public static class Program
                 && invocation.Parsed.CommandResult.Command == invocation.Root
                 && !DocumentationMode.HasOptions(invocation.Parsed, invocation.Globals)
                 && ((invocation.Parsed.GetValue((Argument<string[]>)invocation.Root.Arguments[0]) ?? []).Contains("-")
-                    || invocation.LiteralPaths.Contains("-"));
+                    || invocation.LiteralPaths.Contains("-")
+                    || invocation.Parsed.GetValue(invocation.Globals.Files0From) == "-");
             return XUtils.Cli.StandardStreams.Run(() => Invoke(invocation), configureInput: input);
         }
         catch (IOException) { ReportFailure("linex: 标准流读写失败，请检查管道或重定向。"); return ExitCodes.ResultNo; }
