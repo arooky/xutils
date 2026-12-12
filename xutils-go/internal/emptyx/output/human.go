@@ -67,6 +67,20 @@ func FormatResult(report *core.EmptyReport, quiet bool) string {
 	return b.String()
 }
 
+// WriteZero 按报告顺序写出路径原字节，避免下游把恰为 "-" 的路径解释为标准输入。
+func WriteZero(w io.Writer, report *core.EmptyReport) error {
+	for _, it := range report.Items {
+		path := it.Path
+		if path == "-" {
+			path = "./-"
+		}
+		if _, err := io.WriteString(w, path+"\x00"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // FormatError 带 emptyx: 前缀的错误行。
 func FormatError(msg string) string {
 	return "emptyx: " + msg

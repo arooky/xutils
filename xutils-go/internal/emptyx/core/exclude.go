@@ -50,17 +50,13 @@ func ParseMaxDepth(n int) *Error {
 	return nil
 }
 
-// nodeDepth 是节点相对扫描根的深度：归一为 '/' 后的分隔符个数（根下直接子项为 0）。
+// nodeDepth 只数本机路径分隔符。Unix 文件名中的反斜杠仅在 glob 匹配时归一。
 func nodeDepth(root, p string) int {
 	rel, err := filepath.Rel(root, p)
 	if err != nil || rel == "." {
 		return 0
 	}
-	rel = strings.Trim(slashSep(rel), "/")
-	if rel == "" {
-		return 0
-	}
-	return strings.Count(rel, "/")
+	return strings.Count(rel, string(filepath.Separator))
 }
 
 // childDepth 是该目录内直接子项的深度。扫描根本身为 0；子目录 sub 内条目为 1。
@@ -69,9 +65,5 @@ func childDepth(root, dir string) int {
 	if err != nil || rel == "." {
 		return 0
 	}
-	rel = strings.Trim(slashSep(rel), "/")
-	if rel == "" {
-		return 0
-	}
-	return strings.Count(rel, "/") + 1
+	return strings.Count(rel, string(filepath.Separator)) + 1
 }

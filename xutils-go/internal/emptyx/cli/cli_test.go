@@ -31,6 +31,9 @@ func TestHelpAndVersion(t *testing.T) {
 		"emptyx --json --kind file .",
 		"emptyx --max-depth 0 .",
 		"emptyx -q --kind dir .",
+		"emptyx -0 --kind file .",
+		"-0, --zero",
+		"NUL",
 		"没有找到空项仍算成功",
 		"扫描成功（含 0 条空项）",
 		"docs/tools/emptyx.md",
@@ -43,7 +46,7 @@ func TestHelpAndVersion(t *testing.T) {
 		t.Fatalf("帮助不应引入删除或 stdin：%s", out)
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.4.5" {
+	if exit != 0 || strings.TrimSpace(out) != "emptyx 0.5.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -111,7 +114,7 @@ func TestJSONAndHumanFromTemp(t *testing.T) {
 	if !env.OK || env.Error != nil || env.Result == nil {
 		t.Fatalf("%+v", env)
 	}
-	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.4.5" {
+	if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.5.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	if env.Result.EmptyFiles != 1 || env.Result.EmptyDirs != 1 || len(env.Result.Items) != 2 {
@@ -254,7 +257,7 @@ func TestJSONMaxDepthAndExclude(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.4.5" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
+	if env.Version != "0.5.0" || env.Result == nil || env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 {
 		t.Fatalf("max_depth 回显：%+v", env)
 	}
 	if env.Result.Exclude != nil {
@@ -340,7 +343,7 @@ func TestJSONFollowFlag(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Result == nil || !env.Result.Follow || env.Version != "0.4.5" {
+	if env.Result == nil || !env.Result.Follow || env.Version != "0.5.0" {
 		t.Fatalf("-L follow 回显：%+v", env)
 	}
 
@@ -454,7 +457,7 @@ func TestFilterComboHumanAndJSONSameItems(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.4.5" || env.Result == nil || !env.OK {
+	if env.Version != "0.5.0" || env.Result == nil || !env.OK {
 		t.Fatalf("envelope=%+v", env)
 	}
 	if env.Result.MaxDepth == nil || *env.Result.MaxDepth != 0 || len(env.Result.Exclude) != 2 || env.Result.Follow {

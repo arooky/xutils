@@ -50,7 +50,7 @@ func nativeLines(lines ...string) string {
 	return strings.Join(native, "\n") + "\n"
 }
 
-// TestHelpExamples 覆盖 --help 五条示例（设计文档 §2.4 / conventions §6），在自建树中实际命中空项。
+// TestHelpExamples 覆盖 --help 六条示例（设计文档 §2.4 / conventions §6），在自建树中实际命中空项。
 func TestHelpExamples(t *testing.T) {
 	root := demoTree(t)
 	t.Chdir(root)
@@ -89,7 +89,7 @@ func TestHelpExamples(t *testing.T) {
 		if err := json.Unmarshal([]byte(out), &env); err != nil {
 			t.Fatal(err)
 		}
-		if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.4.5" || !env.OK {
+		if env.Tool != "emptyx" || env.Command != "emptyx" || env.Version != "0.5.0" || !env.OK {
 			t.Fatalf("envelope 头部：%+v", env)
 		}
 		if env.Error != nil || env.Result == nil {
@@ -122,6 +122,14 @@ func TestHelpExamples(t *testing.T) {
 		want := nativeLines("dir\tempty", "file\tz.txt")
 		if out != want {
 			t.Fatalf("人类轨 = %q，期望 %q", out, want)
+		}
+	})
+
+	t.Run("zero_kind_file", func(t *testing.T) {
+		out, errb, exit := runCLI("-0", "--kind", "file", ".")
+		want := filepath.FromSlash("build/empty.txt\x00sub/z.txt\x00z.txt\x00")
+		if exit != core.ExitOK || errb != "" || out != want {
+			t.Fatalf("退出=%d 清单=%q 期望=%q 错误=%q", exit, out, want, errb)
 		}
 	})
 

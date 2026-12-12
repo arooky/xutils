@@ -25,6 +25,28 @@ func ParseRoots(args []string) ([]string, *Error) {
 	return roots, nil
 }
 
+// 链接根带尾分隔符时，直接 Lstat 可能穿透链接。保留文件系统根、卷根及中间路径分量。
+func linkProbePath(path string) string {
+	if len(path) == 0 || !os.IsPathSeparator(path[len(path)-1]) {
+		return path
+	}
+	limit := len(filepath.VolumeName(path)) + 1
+	for len(path) > limit && os.IsPathSeparator(path[len(path)-1]) {
+		path = path[:len(path)-1]
+	}
+	return path
+}
+
+func lstatNode(path string) (os.FileInfo, error) {
+	probe := linkProbePath(path)
+	info, err := os.Lstat(probe)
+	if err == nil && probe != path && !isSkippedLink(info, probe) && !info.IsDir() {
+		// 普通文件带尾分隔符仍按原始参数交由操作系统判定。
+		return os.Lstat(path)
+	}
+	return info, err
+}
+
 // Scan 对顶层路径做只读遍历，列出零字节文件与空目录。kinds 在写入 items 时过滤。文件系统是 I/O。
 func Scan(ctx context.Context, req ScanRequest) Outcome {
 	if err := ctx.Err(); err != nil {
@@ -32,11 +54,9 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 	}
 
 	for _, root := range req.Roots {
-		info, err := os.Lstat(root)
-		if err != nil {
+		if _, err := lstatNode(root); err != nil {
 			return topLevelAccessError(root, err)
 		}
-		_ = info
 	}
 
 	report := NewReport(req.Roots, req.MaxDepth, req.Exclude, req.Follow)
@@ -118,8 +138,11 @@ func visit(ctx context.Context, root, path string, report *EmptyReport, seen map
 		return ctx.Err()
 	}
 
-	info, err := os.Lstat(path)
+	info, err := lstatNode(path)
 	if err != nil {
+		if path == root {
+			return err
+		}
 		appendDeepError(report, displayPath(root, path), err)
 		return nil
 	}
@@ -165,8 +188,11 @@ func visitLink(ctx context.Context, root, path, display string, info os.FileInfo
 		return nil
 	}
 
-	targetInfo, err := os.Stat(path)
+	targetInfo, err := os.Stat(linkProbePath(path))
 	if err != nil {
+		if path == root && os.IsPermission(err) {
+			return err
+		}
 		appendDeepError(report, display, err)
 		return nil
 	}

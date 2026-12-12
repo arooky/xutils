@@ -30,7 +30,7 @@ VERSION_UPDATES = {
     "diffline": ("0.6.0", "0.6.2", 13),
     "dnsx": ("0.12.0", "0.12.2", 14),
     "driftx": ("0.7.0", "0.8.1", 7),
-    "emptyx": ("0.4.4", "0.4.5", 2),
+    "emptyx": ("0.4.4", "0.5.0", 2),
     "encx": ("0.12.0", "0.12.2", 3),
     "envx": ("0.6.0", "0.6.2", 2),
     "gitrecent": ("0.7.0", "0.7.2", 5),
@@ -93,6 +93,66 @@ def verify_structure(original, run):
             old, new, count = VERSION_UPDATES[name]
             assert chunk.count(old) == count, name
             expected_chunk = chunk.replace(old, new)
+        if name == "emptyx":
+            # 保留原用例，逐字核对本版新增断言和场景。
+            anchor = "                $s.Contains('没有找到空项仍算成功') -and\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""                $s.Contains('emptyx -0 --kind file .') -and
+                $s.Contains('-0, --zero') -and $s.Contains('NUL') -and
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+            anchor = "    $emptyxTmp = Join-Path ([System.IO.Path]::GetTempPath()) (\"emptyx-smoke-\" + [guid]::NewGuid().ToString('N'))\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    Invoke-Case -Name '--zero 零命中写零字节' -Exe $Emptyx -Expect 0 -UseArgumentList `
+        -CliArgs @('--zero', $Tree) `
+        -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Length -eq 0 }
+
+    Invoke-Case -Name '--zero 与 --json 互斥' -Exe $Emptyx -Expect 2 `
+        -CliArgs @('--zero', '--json', $Tree) `
+        -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage_error' -and
+                $r.StdErr.Contains('--json') -and $r.StdErr.Contains('--zero')
+        }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+            anchor = "        Invoke-Case -Name '临时树：空文件、空目录与非空项' -Exe $Emptyx -Expect 0 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""        Invoke-Case -Name '-0 完整路径，逐项 NUL 终止' -Exe $Emptyx -Expect 0 -UseArgumentList `
+            -CliArgs @('-0', '--kind', 'file', $emptyxTmp) `
+            -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+            -Validate { param($r)
+                $paths = @(
+                    (Join-Path $emptyxTmp 'build/empty.txt')
+                    (Join-Path $emptyxTmp 'sub/inner.txt')
+                    (Join-Path $emptyxTmp 'z.txt')
+                )
+                $want = ($paths -join "`0") + "`0"
+                $r.StdOut.Equals($want, [StringComparison]::Ordinal) -and $r.StdErr.Length -eq 0
+            }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+            anchor = "        Invoke-Case -Name '-L --json 进入目录链接' -Exe $Emptyx -Expect 0 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""        $linkRoot = $emptyxFollowLink + [IO.Path]::DirectorySeparatorChar
+        Invoke-Case -Name '尾分隔符不能绕过默认跳过链接' -Exe $Emptyx -Expect 0 -UseArgumentList `
+            -CliArgs @('-0', $linkRoot) `
+            -RequiresPath $followReq -SkipReason $followSkip `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Length -eq 0 }
+
+        Invoke-Case -Name '-L --zero -q 进入带尾分隔符的链接根' -Exe $Emptyx -Expect 0 -UseArgumentList `
+            -CliArgs @('-L', '--zero', '-q', $linkRoot) `
+            -RequiresPath $followReq -SkipReason $followSkip `
+            -Validate { param($r)
+                $want = (Join-Path $emptyxFollowLink 'z.txt') + "`0"
+                $r.StdOut.Equals($want, [StringComparison]::Ordinal) -and $r.StdErr.Length -eq 0
+            }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "envx":
             # 仅在框架依赖 apphost 下传入明确的私有运行时根，Windows 与 Linux 同一规则。
             before = "if (-not $IsWindows -and (Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($exeFull,"

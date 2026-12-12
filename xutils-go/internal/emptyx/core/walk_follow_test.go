@@ -11,6 +11,34 @@ func scanFollow(roots ...string) Outcome {
 	return Scan(context.Background(), ScanRequest{Roots: roots, Kinds: AllKinds(), Follow: true})
 }
 
+func TestTrailingSeparatorRootLink(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real")
+	link := filepath.Join(base, "link")
+	if err := os.Mkdir(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(real, "zero"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !makeDirLink(t, link, real) {
+		t.Fatal("无法建立根目录链接夹具")
+	}
+	for _, suffix := range []string{string(filepath.Separator), "///"} {
+		root := link + suffix
+		out := scanAll(root)
+		if out.ExitCode != ExitOK || out.Report == nil || len(out.Report.Items) != 0 || out.Report.VisitedDirs != 0 ||
+			out.Report.SkippedLinks != 1 || len(out.Report.SkippedPaths) != 1 || out.Report.SkippedPaths[0] != root {
+			t.Errorf("默认不应进入 %q，退出码=%d 报告=%+v", root, out.ExitCode, out.Report)
+		}
+		out = scanFollow(root)
+		want := Item{Path: filepath.Join(link, "zero"), Kind: KindFile}
+		if out.ExitCode != ExitOK || out.Report == nil || len(out.Report.Items) != 1 || out.Report.Items[0] != want || out.Report.Roots[0] != root {
+			t.Errorf("-L 应按词法路径进入 %q，退出码=%d 报告=%+v", root, out.ExitCode, out.Report)
+		}
+	}
+}
+
 func TestScanFollowEntersDirLink(t *testing.T) {
 	base := t.TempDir()
 	real := filepath.Join(base, "real")

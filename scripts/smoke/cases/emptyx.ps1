@@ -8,7 +8,7 @@ if ($needEmptyx) {
     Invoke-Case -Name '--version 输出' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.4.5' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'emptyx 0.5.0' }
 
     Invoke-Case -Name '--help 含示例与退出码层次' -Exe $Emptyx -Expect 0 `
         -CliArgs @('--help') `
@@ -20,6 +20,8 @@ if ($needEmptyx) {
                 $s.Contains('emptyx --json --kind file .') -and
                 $s.Contains('emptyx --max-depth 0 .') -and
                 $s.Contains('emptyx -q --kind dir .') -and
+                $s.Contains('emptyx -0 --kind file .') -and
+                $s.Contains('-0, --zero') -and $s.Contains('NUL') -and
                 $s.Contains('没有找到空项仍算成功') -and
                 $s.Contains('扫描成功（含 0 条空项）') -and
                 $s.Contains('docs/tools/emptyx.md') -and
@@ -37,9 +39,23 @@ if ($needEmptyx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $true -and $o.tool -eq 'emptyx' -and $o.command -eq 'emptyx' -and
-                $o.version -eq '0.4.5' -and $null -eq $o.error -and
+                $o.version -eq '0.5.0' -and $null -eq $o.error -and
                 $o.result.empty_files -eq 0 -and $o.result.empty_dirs -eq 0 -and
                 @($o.result.items).Count -eq 0
+        }
+
+    Invoke-Case -Name '--zero 零命中写零字节' -Exe $Emptyx -Expect 0 -UseArgumentList `
+        -CliArgs @('--zero', $Tree) `
+        -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Length -eq 0 }
+
+    Invoke-Case -Name '--zero 与 --json 互斥' -Exe $Emptyx -Expect 2 `
+        -CliArgs @('--zero', '--json', $Tree) `
+        -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage_error' -and
+                $r.StdErr.Contains('--json') -and $r.StdErr.Contains('--zero')
         }
 
     $emptyxTmp = Join-Path ([System.IO.Path]::GetTempPath()) ("emptyx-smoke-" + [guid]::NewGuid().ToString('N'))
@@ -53,6 +69,18 @@ if ($needEmptyx) {
         [System.IO.File]::WriteAllBytes((Join-Path (Join-Path $emptyxTmp 'build') 'empty.txt'), @())
         [System.IO.File]::WriteAllBytes((Join-Path $emptyxTmp 'n.txt'), [byte[]](0x78))
         [System.IO.File]::WriteAllBytes((Join-Path (Join-Path $emptyxTmp 'full') 'f.txt'), [byte[]](0x78))
+        Invoke-Case -Name '-0 完整路径，逐项 NUL 终止' -Exe $Emptyx -Expect 0 -UseArgumentList `
+            -CliArgs @('-0', '--kind', 'file', $emptyxTmp) `
+            -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
+            -Validate { param($r)
+                $paths = @(
+                    (Join-Path $emptyxTmp 'build/empty.txt')
+                    (Join-Path $emptyxTmp 'sub/inner.txt')
+                    (Join-Path $emptyxTmp 'z.txt')
+                )
+                $want = ($paths -join "`0") + "`0"
+                $r.StdOut.Equals($want, [StringComparison]::Ordinal) -and $r.StdErr.Length -eq 0
+            }
         Invoke-Case -Name '临时树：空文件、空目录与非空项' -Exe $Emptyx -Expect 0 `
             -CliArgs @('--json', $emptyxTmp) `
             -RequiresPath $Emptyx -SkipReason $EmptyxSkipReason `
@@ -141,6 +169,20 @@ if ($needEmptyx) {
             $followReq = Join-Path $emptyxFollowTmp '__no_junction__'
             $followSkip = '无法创建目录链接，emptyx -L 用例跳过'
         }
+
+        $linkRoot = $emptyxFollowLink + [IO.Path]::DirectorySeparatorChar
+        Invoke-Case -Name '尾分隔符不能绕过默认跳过链接' -Exe $Emptyx -Expect 0 -UseArgumentList `
+            -CliArgs @('-0', $linkRoot) `
+            -RequiresPath $followReq -SkipReason $followSkip `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Length -eq 0 }
+
+        Invoke-Case -Name '-L --zero -q 进入带尾分隔符的链接根' -Exe $Emptyx -Expect 0 -UseArgumentList `
+            -CliArgs @('-L', '--zero', '-q', $linkRoot) `
+            -RequiresPath $followReq -SkipReason $followSkip `
+            -Validate { param($r)
+                $want = (Join-Path $emptyxFollowLink 'z.txt') + "`0"
+                $r.StdOut.Equals($want, [StringComparison]::Ordinal) -and $r.StdErr.Length -eq 0
+            }
 
         Invoke-Case -Name '-L --json 进入目录链接' -Exe $Emptyx -Expect 0 `
             -CliArgs @('--json', '-L', $emptyxFollowTree) `

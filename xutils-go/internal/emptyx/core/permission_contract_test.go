@@ -17,7 +17,7 @@ import (
 // TestDirectoryListPermissionContract 使用真实权限，防止 Lstat 成功掩盖 ReadDir 失败。
 // 外部测试包同时检查核心结果与 CLI 双轨，不让 core 生产代码反向依赖 cli。
 func TestDirectoryListPermissionContract(t *testing.T) {
-	for _, name := range []string{"root", "multiple_denied_last", "multiple_denied_first", "follow_root", "deep", "unfollowed_root"} {
+	for _, name := range []string{"root", "multiple_denied_last", "multiple_denied_first", "follow_root", "deep", "unfollowed_root", "follow_trailing", "unfollowed_trailing"} {
 		t.Run(name, func(t *testing.T) {
 			base := t.TempDir()
 			root := filepath.Join(base, "root")
@@ -38,12 +38,15 @@ func TestDirectoryListPermissionContract(t *testing.T) {
 				roots = []string{good, denied}
 			case "multiple_denied_first":
 				roots = []string{denied, good}
-			case "follow_root", "unfollowed_root":
+			case "follow_root", "unfollowed_root", "follow_trailing", "unfollowed_trailing":
 				link := filepath.Join(base, "via-link")
 				makePermissionDirLink(t, link, denied)
+				if strings.HasSuffix(name, "_trailing") {
+					link += string(filepath.Separator)
+				}
 				roots = []string{link}
 				errorRoot = link
-				follow = name == "follow_root"
+				follow = name == "follow_root" || name == "follow_trailing"
 				if !follow {
 					wantExit, wantCode = core.ExitOK, ""
 				}
@@ -118,7 +121,7 @@ func checkPermissionReport(t *testing.T, name string, report *core.EmptyReport, 
 		if report == nil || len(report.Items) != 1 || report.Items[0].Path != good || report.EmptyFiles != 1 || len(report.Errors) != 1 || report.Errors[0].Path != denied || report.Errors[0].Code != core.CodePermissionDenied {
 			t.Fatalf("深层失败必须保留成功项与权限错误：%+v", report)
 		}
-	case "unfollowed_root":
+	case "unfollowed_root", "unfollowed_trailing":
 		if report == nil || report.Follow || len(report.Items) != 0 || len(report.Errors) != 0 {
 			t.Fatalf("缺省应跳过根链接：%+v", report)
 		}

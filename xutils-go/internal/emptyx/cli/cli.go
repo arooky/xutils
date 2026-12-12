@@ -21,6 +21,7 @@ import (
 // Options 是解析后的 CLI 选项。
 type Options struct {
 	JSON        bool
+	Zero        bool
 	Quiet       bool
 	Verbose     int
 	NoColor     bool
@@ -109,7 +110,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.SortFlags = false
 
 	fs.BoolVar(&opts.JSON, "json", false, "机器轨输出（JSON envelope）")
-	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出结果本身（每行一个路径）")
+	fs.BoolVarP(&opts.Zero, "zero", "0", false, "只输出路径，每条以 NUL 结束（可与 -q 同用，与 --json 互斥）")
+	fs.BoolVarP(&opts.Quiet, "quiet", "q", false, "只输出路径，默认每行一条，抑制遍历摘要")
 	fs.CountVarP(&opts.Verbose, "verbose", "v", "详细模式，写 stderr；可叠加 -vv")
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.StringArrayVar(&opts.KindRaw, "kind", nil, "只列出指定种类：file / dir（可重复或逗号分隔；缺省两者都列出）")
@@ -143,6 +145,11 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	if opts.Version {
 		fmt.Fprintf(stdout, "%s %s\n", core.ToolName, core.Version)
 		return opts, nil, core.ExitOK, true
+	}
+
+	if opts.Zero && opts.JSON {
+		e := &core.Error{Code: core.CodeUsageError, Message: "--zero 与 --json 不能同时使用"}
+		return opts, nil, emitFatal(stdout, stderr, opts, e, core.ExitUsage), true
 	}
 
 	kinds, ke := core.ParseKindTokens(opts.KindRaw)
@@ -192,11 +199,15 @@ func emitOutcome(stdout, stderr io.Writer, opts Options, outcome core.Outcome) i
 		return outcome.ExitCode
 	}
 	if outcome.Report != nil {
-		if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
-			if _, werr := fmt.Fprintln(stdout, s); werr != nil {
-				reportOutputError(stdout, stderr, werr)
-				return outputFailureCode(outcome.ExitCode)
-			}
+		var werr error
+		if opts.Zero {
+			werr = output.WriteZero(stdout, outcome.Report)
+		} else if s := output.FormatResult(outcome.Report, opts.Quiet); s != "" {
+			_, werr = fmt.Fprintln(stdout, s)
+		}
+		if werr != nil {
+			reportOutputError(stdout, stderr, werr)
+			return outputFailureCode(outcome.ExitCode)
 		}
 	}
 	if !ok && outcome.Err != nil && outcome.Report == nil {

@@ -1,6 +1,6 @@
 # emptyx — 空文件与空目录检查器
 
-> 状态：v0.4.5 日常使用补丁 · 技术栈：Go · 版本目标：0.4.5
+> 状态：v0.5.0 路径清单与扫描修正 · 技术栈：Go · 版本目标：0.5.0
 
 [日常用法与示例](../user/tools/emptyx.md) · 当前交付版本
 
@@ -13,6 +13,13 @@
 > emptyx 是 Go 项目（`xutils-go/`）的第六个工具，与 waitx / retryx / sizex / portcheck / dnsx 同线。落地路径：`cmd/emptyx` + `internal/emptyx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `emptyx-v*` 已覆盖。
 
 </details>
+
+## v0.5.0 路径清单与扫描修正
+
+将命中项交给按 NUL 分隔路径的下游工具，文件名中的空格、制表符与换行都原样保留。用现有 pflag 和 Go 标准库实现，复用排序、去重后的 `EmptyReport.Items`，不增加依赖、不读取 stdin、不删除文件。默认显示、JSON 字段与退出码表不变。另修复目录链接根带尾分隔符时意外进入目标、Linux 文件名含反斜杠时深度虚高两处问题。
+
+- 对标 Ubuntu GNU findutils 4.10.0 本机实验。在只含空文件 `file` 的目录执行 `find . -empty -print0 | od -An -tx1` 得到 `2e 2f 66 69 6c 65 00`，缺失根报错并退出 1。沿用每项末尾的 NUL，保留 emptyx 自己的路径展示、排序和缺失根退出码 4。
+- Windows/Linux x64 验收覆盖尾分隔符链接、跟随、祖先环、权限、深度与排除、示例、零命中、参数冲突、部分失败和输出故障，逐字节核对路径清单。全量门禁与实物检查按任务卡执行。
 
 ## v0.4.5 日常使用
 
@@ -91,8 +98,10 @@ emptyx [选项] [路径...]
 | v0.4.1（已交付补丁） | 无新 flag。用真实目录树锁住空文件、空目录、过滤计数、跟随判环和字面路径的现有契约 | 不扩命令面；envelope 与 `-V` 为 `0.4.1`；不覆盖 `emptyx-v0.4.0` |
 | **v0.4.2（已交付补丁）** | 修复扫描根能 `Lstat` 但不能 `ReadDir` 时错误归为深层部分失败的问题 | 普通根、多根中的拒绝根及 `-L` 根目录链接均返回 `5 / permission_denied`、`result=null`；深层错误仍保留部分结果；无新 flag |
 | v0.4.3（已交付补丁） | 修复结果写入 stdout 失败被误报为成功 | 首错后不再写同一流，成功路径转退出码 1；已有业务非零码保留；不新增 flag |
-| **v0.4.4（本版补丁）** | 重写根帮助与代表任务示例，示例改为实际找到空项的行为测试 | 不改扫描语义、flag、JSON 字段或退出码；版本串同步 `0.4.4` |
-| v0.5+（扩展，仅记录不实现） | `--remove`（必须 `--dry-run` 可测） | 见 §6 |
+| **v0.4.4（已交付补丁）** | 重写根帮助与代表任务示例，示例改为实际找到空项的行为测试 | 不改扫描语义、flag、JSON 字段或退出码；版本串同步 `0.4.4` |
+| v0.4.5 | 日常帮助、错误提示与首例 | 保留原有参数 |
+| v0.5.0 | `-0/--zero` 路径清单、链接根与深度修正 | 默认文本与 JSON 结构不变 |
+| 后续候选（仅记录不实现） | `--remove`（必须 `--dry-run` 可测） | 见 §6 |
 
 v0.4 兼容说明：不传 `-L/--follow` 时，扫描范围、`--kind` 过滤、人类轨 `kind<TAB>path`、`-q` 仅路径、`--max-depth` / `--exclude` 与 v0.3 相同。JSON `result` 增加 `follow`（bool，缺省 `false`）。不新增 `kinds` 字段。后续扩展**不得**把 `--remove` 做成无 `--dry-run` 的删除。
 
@@ -109,7 +118,8 @@ v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3
 | Flag | 说明 |
 |------|------|
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `EmptyReport` |
-| `-q, --quiet` | 只输出结果本身：stdout 每行一个路径；抑制 stderr 详细信息；**-q 与 -v 同现时 -q 优先** |
+| `-0, --zero` | 路径清单，每项以 NUL 结束，可与 `-q` 共用，与 `--json` 互斥（§4.4） |
+| `-q, --quiet` | 只输出路径，默认每行一个，`-0` 时按 NUL 分隔；抑制 stderr 详细信息；**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 向 **stderr** 输出遍历摘要（访问文件/目录数、跳过的链接、空项计数）；`-vv` 追加每个跳过的链接路径；**stdout 结果轨不受 verbose 影响** |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `--kind <token>` | 只列出指定种类（§2.1.1） |
@@ -117,7 +127,7 @@ v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3
 | `--exclude <glob>` | 排除匹配 glob 的路径，可重复（§2.2.2） |
 | `-L, --follow` | 跟随目录符号链接与 Windows junction 进入目标（§2.2.3）；缺省不跟随 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `emptyx 0.4.5` |
+| `-V, --version` | 版本，输出 `emptyx 0.5.0` |
 
 **不提供 `--dry-run`**：emptyx 默认不修改系统状态，扫描是只读遍历；`--dry-run` 无意义、不实现。本版也不做 `--remove`，因此没有「先 dry-run 再删」的路径。
 
@@ -166,7 +176,7 @@ v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3
 
 #### 2.2.1 `--max-depth`（v0.3）
 
-深度按**相对扫描根的路径分隔段**计算：把相对路径分隔符归一为 `/` 后，节点深度 = `/` 的个数。扫描根下的直接文件与直接子目录深度为 **0**；`sub/z.txt` 与 `sub/empty` 为 1；`sub/deep/z.txt` 为 2。扫描根本身（相对路径 `.`）视为深度 0，若它是空目录或零字节文件仍可列入结果。跟随后的词法路径同样按段计深（`via-link/z.txt` 为 1）。
+深度按**相对扫描根的路径分隔段**计算：只数本机路径分隔符。Linux 下 `a\b` 是一个文件名，反斜杠不增加深度。`--exclude` 的 glob 归一规则仍按 §2.2.2。扫描根下的直接文件与直接子目录深度为 **0**；`sub/z.txt` 与 `sub/empty` 为 1；`sub/deep/z.txt` 为 2。扫描根本身（相对路径 `.`）视为深度 0，若它是空目录或零字节文件仍可列入结果。跟随后的词法路径同样按段计深（`via-link/z.txt` 为 1）。
 
 - **省略**（flag 未出现）：不限制，整棵树递归，与 v0.2 相同。
 - **`0`**：只列出扫描根下的直接空文件与空目录（含根自身若为空），不进入子目录继续列出更深空项。判定某个深度 0 的子目录是否为空仍对该目录 `ReadDir`，但随后不再下钻。
@@ -198,20 +208,20 @@ v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3
 - **不跟随**：文件符号链接（即使用了 `-L` 也不把链接报成空文件）；`os.Stat` 后不是目录的重解析点（DEDUP / WOF / CLOUD 等非目录目标仍跳过）。不复制 sizex 的 ReparseTag 精判。
 - **祖先链判环**（对齐 sizex / hashx，文档语义，**不复制源码**）：遍历时维护当前 DFS 祖先链的目标标识集合。Unix 用 `dev+inode`（`syscall.Stat`），Windows 用卷序列号+文件索引（`GetFileInformationByHandle`）。进入目录（含跟随后的目标）时 push，离开时 pop。仅当跟随目标已是「根到当前节点路径上的祖先」时判为环——跳过该链接、`errors[].code="symlink_loop"`、退出码 **1**（部分失败），遍历终止于该链接、不死循环。
 - **兄弟 DAG 不是环**：两个链接指向同一目标照常进入；展示路径不同可各列一次。判环只与当前祖先栈比较，不与全局已访问集合比较。
-- 顶层路径本身是目录链接：缺省跳过该根；`-L` 时进入目标。
+- 顶层路径本身是目录链接：缺省跳过该根，`-L` 时进入目标。根末尾即使带一个或多个本机分隔符也遵守此规则。预检与遍历仅为识别链接去掉尾分隔符，保留卷根、文件系统根和原始输入回显。普通文件带尾分隔符仍按系统原有行为处理。检查范围是根的最后一个路径分量，不防御中间分量的链接或并发替换。
 - 跟随后的空目录以链接的展示路径列入结果（目标目录 `ReadDir` 条数为 0）。
 - JSON：`follow` 恒为 bool；未指定 `-L` 时为 `false`。
 - 不提供 `--no-follow`。`-L` 是开关，缺省关闭。
 
 ### 2.3 stdin 批处理
 
-v0.4 **不支持** `-` 从 stdin 逐行读入路径。参数 `-` 按字面路径处理（通常不存在 → 退出码 4）。见 §6。
+本版 **不支持** `-` 从 stdin 逐行读入路径。参数 `-` 按字面路径处理（通常不存在 → 退出码 4）。见 §6。
 
 ### 2.4 示例即契约（`--help` 内嵌，每条都有对应测试）
 
 v0.4.4 起示例以用户自己的目录 `.` 运行，不再依赖仓库夹具，也不要求先理解 `samples/`。契约是命令行、输出结构与退出码；测试在 `t.TempDir()` 自建的树中运行同一命令并断言实际命中项。
 
-根帮助内嵌示例（与 `cli/help.go` 逐字对应）：
+根帮助示例命令（按用途说明）：
 
 ```text
 示例：
@@ -232,15 +242,19 @@ v0.4.4 起示例以用户自己的目录 `.` 运行，不再依赖仓库夹具�
 
   # 只输出路径（每行一个）
   emptyx -q --kind dir .
+
+  # 用 NUL 分隔完整路径
+  emptyx -0 --kind file .
 ```
 
 | # | 示例命令 | 行为断言（测试树见 §2.4.1） |
 |---|----------|------------------------------|
 | 1 | `emptyx --kind file .` | 人类轨按路径升序输出 `file\tbuild/empty.txt`、`file\tsub/z.txt`、`file\tz.txt`；不含非空文件与非空目录 |
 | 2 | `emptyx --kind dir --exclude build .` | 输出 `dir\tempty`、`dir\tsub/deeper`；`build/` 下空目录与空文件都不出现（排除不进入） |
-| 3 | `emptyx --json --kind file .` | `ok=true`、`version="0.4.5"`，`result.items` 与示例 1 的命中集合一致，`empty_files=3`、`empty_dirs=0` |
+| 3 | `emptyx --json --kind file .` | `ok=true`、`version="0.5.0"`，`result.items` 与示例 1 的命中集合一致，`empty_files=3`、`empty_dirs=0` |
 | 4 | `emptyx --max-depth 0 .` | 只输出深度 0 的 `dir\tempty` 与 `file\tz.txt`；`sub/`、`build/` 内项不出现 |
 | 5 | `emptyx -q --kind dir .` | stdout 每行仅路径：`build/empty-cache`、`empty`、`sub/deeper`；不带 `dir<TAB>` 前缀 |
+| 6 | `emptyx -0 --kind file .` | 与示例 1 的三条路径相同，每条路径后仅一个 NUL |
 
 发现空项与未发现空项**均为退出码 0**；`--exclude`/`--max-depth` 过滤本身不产生新退出码。零字节文件 / 空目录 /「目录含空文件不算空目录」/ 逗号与重复 `--kind` / 非法 token / 深度截断 / glob 排除 / `-L` 进入 junction / 兄弟 DAG / 祖先环等分类用例继续用 `t.TempDir()` 覆盖，不写入 `--help`。Windows 造不出 junction 则 Skip 并注明。
 
@@ -249,8 +263,7 @@ v0.4.4 起示例以用户自己的目录 `.` 运行，不再依赖仓库夹具�
 只想尝试示例时可先准备一个同时含零字节文件、非空文件、空目录、非空目录和 `build/` 的目录。PowerShell 7（Windows）：
 
 ```powershell
-$demo = Join-Path $env:TEMP 'emptyx-demo'
-Remove-Item -Recurse -Force $demo -ErrorAction SilentlyContinue
+$demo = Join-Path $env:TEMP ('emptyx-demo-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $demo, "$demo\empty", "$demo\sub\deeper", "$demo\build\empty-cache" | Out-Null
 New-Item -ItemType File -Path "$demo\z.txt", "$demo\sub\z.txt", "$demo\build\empty.txt" | Out-Null
 Set-Content -Path "$demo\n.txt", "$demo\sub\n.txt" -Value 'x'
@@ -284,17 +297,17 @@ emptyx --kind file .
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
 | 0 | 成功 | 全部顶层路径扫描完成且无深层跳过项（无论是否发现空项） |
-| 1 | 一般性失败 / 部分失败 | 深层子项无权限、遍历出错、或 `-L` 祖先环（`symlink_loop`）：仍输出已发现项，JSON 把跳过项收进 `result.errors` |
-| 2 | 用法错误 | 未知 flag、非法 `--kind`、flag 缺值 |
+| 1 | 一般性失败 / 部分失败 | 原成功转输出失败时首错即停。深层无权限、遍历出错或 `-L` 祖先环（`symlink_loop`）时仍输出已发现项，JSON 把跳过项收进 `result.errors` |
+| 2 | 用法错误 | 未知 flag、非法 `--kind`、flag 缺值、`--zero` 与 `--json` 同用 |
 | 3 | 输入无效 | 路径参数为空字符串或仅空白；`--max-depth` 负值；`--exclude` 空模式或 glob 语法非法 |
 | 4 | 资源不存在 | **顶层**指定路径不存在 |
 | 5 | 权限不足 | **顶层**路径本身无权限访问 |
 | 10–63 | 工具自定义 | 暂无占用 |
-| 124 | 超时 | 预留（v0.4 无超时控制，不会出现） |
+| 124 | 超时 | 预留（本版无超时控制，不会出现） |
 
 信号处理：收到 SIGINT/SIGTERM 时停止遍历，退出 130 / 143（shell 惯例）。
 
-v0.4 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。退出码 124 预留不出现。命中 `--exclude` 或 `--max-depth` 截断本身不产生新退出码（过滤，不是错误）。祖先环计入 `errors[]`，退出码 1。
+本版实际可能出现的退出码：**0、1、2、3、4、5、130、143**。退出码 124 预留不出现。命中 `--exclude` 或 `--max-depth` 截断本身不产生新退出码（过滤，不是错误）。祖先环计入 `errors[]`，退出码 1。
 
 ## 4. JSON 输出
 
@@ -307,7 +320,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "command": "emptyx",
   "ok": true,
   "result": {
@@ -334,7 +347,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.4.5",
+  "version": "0.5.0",
   "command": "emptyx",
   "ok": false,
   "result": null,
@@ -382,7 +395,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `partial_failure` | 1 | 深层至少一项跳过；envelope 顶层 `error` |
 | `io_error` | 1 | 深层其它 I/O 错误（计入 `result.errors`） |
 | `symlink_loop` | 1 | `-L` 跟随目录链接时目标已是当前路径祖先（计入 `result.errors`；顶层 envelope `partial_failure`） |
-| `usage_error` | 2 | 未知 flag / 非法 `--kind` / flag 缺值 |
+| `usage_error` | 2 | 未知 flag / 非法 `--kind` / flag 缺值 / `--zero` 与 `--json` 同用 |
 | `invalid_input` | 3 | 空路径字符串 / 仅空白 |
 | `invalid_max_depth` | 3 | `--max-depth` 为负值 |
 | `invalid_exclude` | 3 | `--exclude` 空模式或 glob 语法非法 |
@@ -393,6 +406,9 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 |------|--------|--------|
 | 人类轨 | 每行 `kind<TAB>path`（`file` / `dir`）；无空项则空；`-q` 时每行仅 path | `-v`/`-vv` 遍历摘要；用法/输入错误 |
 | `--json` | 单个 envelope | 无进度（`--json` 隐含 quiet）；错误细节在 envelope 内 |
+| `-0/--zero` | 每条完整展示路径原始字节后写一个 `0x00`，包括最后一条。无类型、标题、样式、转义、附加换行或 BOM，零命中写零字节 | 摘要与错误沿用文本轨 |
+
+仅在 NUL 清单中将恰为 `-` 的路径写成 `./-`，避免下游 hashx 因记录恰为 `-` 而拒绝清单。相对路径仍为相对路径。Unix 文件名的非 UTF-8 字节原样写出。`-q` 不改变清单字节，`-v` 仅影响 stderr。与 `--json` 同用时不扫描，按 JSON 用法错误返回 `usage_error`、`result=null`、退出码 2。深层部分失败仍输出成功项，顶层致命错误不输出路径。写失败按 v0.4.3 首错规则处理。
 
 颜色仅用于人类轨 stderr；不依赖颜色传达唯一信息。人类轨 stdout 不用颜色（管道友好）。
 
@@ -409,7 +425,7 @@ file	z.txt
 
 - 所有文本按 UTF-8 处理（conventions §4）。
 - 路径参数在 Windows 上同时接受 `/` 与 `\`。
-- 本工具不读文件内容，故无 CRLF/LF 文本语义；命令级输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）。
+- 本工具不读文件内容，故无 CRLF/LF 文本语义；按行输出使用 `\n`（Windows 控制台可能显示 CRLF，断言时允许 Trim）。
 - 跨平台显式用例：Windows `/` 与 `\`、UTF-8 文件名（中文路径）、零字节 vs 非零字节、空目录 vs 「只含空文件的目录」、`--kind file` / `--kind dir`、`--max-depth`、`--exclude` 分隔符归一、Windows junction / Unix 目录符号链接的 `-L`（造不出链接则 Skip 并注明）。
 - 遍历是 I/O：单测用 `t.TempDir()` 实建树。交叉编译成功 ≠ 该平台运行验证通过。
 
@@ -439,12 +455,12 @@ file	z.txt
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.4 | 说明 |
+| 文件 | v0.5.0 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
-| `scripts/smoke.ps1` | 改 | emptyx 段版本与帮助示例断言随本版同步；代表任务用临时目录含空文件/空目录/`build` 排除 |
+| `scripts/smoke/cases/emptyx.ps1` | 改 | emptyx 段版本与帮助示例断言随本版同步；代表任务用临时目录含空文件/空目录/`build` 排除 |
 | `.github/workflows/release-go.yml` | 不改 | `emptyx-v*` 已覆盖 |
-| `README.md` | 改 | 工具状态表 emptyx 行升到 v0.4.4 |
+| `README.md` | 改 | 工具状态表 emptyx 行升到 v0.5.0 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | v0.4.4 起根示例改用用户自建演示目录（§2.4.1），不再扫描 `tree` 夹具；跟随用例用临时 junction |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/emptyx` |
@@ -455,7 +471,7 @@ v0.4.1 只把 emptyx 的版本串从 `0.4.0` 改为 `0.4.1`（`core.Version`、�
 
 ## 8. 发布配置（Go 线）
 
-C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。复用 `release-go.yml`（`emptyx-v*` 已接入，本版不改 workflow）。
+C# Native AOT 模板不适用。发布形态：`CGO_ENABLED=0` 交叉编译静态单文件（conventions §7）。目标 `win-x64` / `linux-x64` / `osx-arm64`。保留现有 `release-go.yml`。本次仅做 Windows/Linux 本地验收，不操作发行流程。
 
 ```bash
 CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -o dist/emptyx.exe ./cmd/emptyx
@@ -468,8 +484,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 | `win-x64` | `emptyx.exe` |
 | `linux-x64` / `osx-arm64` | `emptyx` |
 
-- 版本 `0.4.4`，独立附注标签 `emptyx-v0.4.4`。不覆盖已有标签。
-- `-V/--version` 输出 `emptyx 0.4.5`。
+- 版本 `0.5.0`，目标本地附注标签 `emptyx-v0.5.0`。不覆盖已有标签。
+- `-V/--version` 输出 `emptyx 0.5.0`。
 - 项目位置：`xutils-go/cmd/emptyx/` + `xutils-go/internal/emptyx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
@@ -479,7 +495,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 - `--kind` / `--exclude` / `--max-depth` 校验为纯函数并单测；遍历仍是 I/O：用 `t.TempDir()` 覆盖零字节文件、非空文件、空目录、含空文件的目录、`--kind file` / `--kind dir`、深度截断、glob 排除、缺路径=4、Windows `/` 与 `\`、`-L` 进入目录链接、兄弟 DAG、祖先环。
 - `-L` 遍历用递归 `ReadDir`（`filepath.WalkDir` 不进入符号链接目录），祖先栈随进入 push、离开 pop。
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
-- 根帮助五条示例均有对应行为测试：在 `t.TempDir()` 自建树中按帮助原样运行，断言人类轨行集合、JSON items/计数与 `-q` 路径；不再依赖仓库夹具或 Skip。逗号分隔、重复 `--kind`、非法 token、负 `--max-depth`、空/非法 `--exclude` 用单测覆盖。造不出目录链接则 Skip 并注明。
+- 根帮助六条示例均有对应行为测试：在 `t.TempDir()` 自建树中按帮助原样运行，断言人类轨行集合、JSON items/计数与 `-q` 路径；不再依赖仓库夹具或 Skip。逗号分隔、重复 `--kind`、非法 token、负 `--max-depth`、空/非法 `--exclude` 用单测覆盖。造不出目录链接则 Skip 并注明。
 - 不把遍历写成无 I/O 的假纯函数。不复制 sizex / recentx / hashx 源码。
 
 v0.4 只交付 §2.0「v0.4」行：`-L/--follow`。`--remove` 不得以「顺便」名义进入。v0.4.1 不新增 flag，只把已进 master 的只读扫描边界回归收进本标签。
