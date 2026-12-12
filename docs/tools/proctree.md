@@ -1,6 +1,9 @@
 # proctree — 只读进程树查询
 
 > 状态：v0.6.0 当前契约 · 技术栈：C++20（CMake + vcpkg）· 日期：2026-11-28
+
+[日常用法与示例](../user/tools/proctree.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约。平台为 Windows x64 / Linux x64；不覆盖历史产品标签。
 
 ## 0. v0.6.0 冻结范围

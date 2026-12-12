@@ -1,12 +1,21 @@
 # linex — 文本行统计器
 
 > 版本：v0.6.1 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
+
+[日常用法与示例](../user/tools/linex.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+<details>
+<summary>早期方案和版本沿革</summary>
+
 > 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 已发布显式非普通文件拒绝（`linex-v0.3.3`，本版不覆盖）。v0.4 已发布静态 `completion` / `man`（`linex-v0.4.0`，本版不覆盖）。v0.5 一次交付 `--text-metrics`（bytes、scalars、words），不拆成三个版本。不做语言识别、注释分类、cloc 报表、`--exclude` 或 `.gitignore`，不宣称 POSIX/GNU wc，不做磁盘分配或编码探测。
+
+</details>
 
 ## v0.6.1 兼容补丁
 
-修复共享标准文本流在普通文件重定向或 stdout/stderr 合流时缓存文件位置，可能覆盖已有输出的问题；改用真实系统顺序写入，保留 UTF-8、控制台 Unicode、断管失败及既有 CLI/JSON/退出码。验收与独立产品标签见本批记录。
+普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
 
 ## 1. 一句话定位
 

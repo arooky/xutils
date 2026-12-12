@@ -1,13 +1,16 @@
 # pathx — 路径解释与转换工具
 
 > 版本：v0.8.4 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
+
+[日常用法与示例](../user/tools/pathx.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 本文面向维护者，记录命令行为、边界与验收要求。日常用法请先运行 `pathx -h` 或 `pathx <命令> -h`；完整参考可运行 `pathx man`。
 
 ## v0.8.4 兼容补丁
 
-修复共享标准文本流在普通文件重定向或 stdout/stderr 合流时缓存文件位置，可能覆盖已有输出的问题；改用真实系统顺序写入，保留 UTF-8、控制台 Unicode、断管失败及既有 CLI/JSON/退出码。验收与独立产品标签见本批记录。
+普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
 
 ## 1. 一句话定位
 
@@ -1391,96 +1394,6 @@ dotnet publish src/Pathx -c Release -r osx-arm64
 - 仅在 `linux-x64` job 上新增一步：`./publish/linux-x64/pathx man > dist/pathx.1`，随既有 `gh release upload` 一并上传——man 页内容平台无关（守护测试保证与命令面同源），三平台各传一份是冗余；选 linux runner 因 man 页的主消费场景在 Linux，且可顺带 `man -l` 可解析性冒烟（`groff` 预装）
 - 产物命名：`pathx.1`（不带版本号——安装目标文件名固定为 `man1/pathx.1`，版本信息在 `.TH` 行内）
 
-## 10. 原型重审结论（已完成）
-
-原型重审已完成，v0.1 已按本文档实现并落地于 `xutils-dotnet/src/Pathx/`：
-
-### 已完成项
-
-- v0.1 四子命令全量：`normalize` / `absolute` / `relative` / `split`（含 stdin 批处理与双轨输出，§2.2/§2.4）
-- `PathLexical.cs` 词法核心：纯函数、零反射，支持盘符 / UNC / `\\?\` 前缀 / Unix / 相对路径与全局 `--as`（§2.1/§5）
-- `JsonOut.cs` 已改为 `JsonSerializerContext` 源生成序列化（conventions §9.1，AOT 兼容）
-- `-V/--version` 输出 `pathx 0.1.0`；`--help` 含真实示例与退出码表（conventions §1.2/§1.3/§2）
-- 命令级 xUnit 测试：人类轨与 `--json` 轨双覆盖，`--help` 每条示例均有对应测试（手写 golden 字符串断言，见 §7）
-- `Pathx.csproj` 已含 AOT 发布配置（本文档 §9；`PublishAot`/`StripSymbols` 限 publish 阶段生效）
-
-### v0.2 交付状态（已实现）
-
-- v0.2 已按本文档实现，落地于 `xutils-dotnet/src/Pathx/`：`isabs` / `same` / `resolve` / `convert` / `uri` / `quote` 六个扩展子命令（§2.3 定稿规格，含 stdin 批处理与双轨输出）
-- 候选清单五项已全部裁决并并入各命令规格（§2.3《候选清单定稿去向》），无遗留未决项
-
-### v0.3 交付状态（已发布）
-
-- 本文档 §2.1（`-0/--zero`）/ §2.4（`basename`、`relative --base`、`completion`、全量适用矩阵）/ §9.1（多平台 AOT 交付策略）为 v0.3 定稿规格，所有裁决点均已留裁决理由记录；实现与测试已交付，合入 master 并以 `pathx-v0.3.0` 打标签发布
-- v0.1/v0.2 已定稿契约无任何变更；`relative` 的 result schema 为向后兼容扩展（新字段未传 `--base` 时语义上为 `null` 且在 JSON 输出中省略，缺失与 `null` 等价，§2.4）
-- 实现阶段注意事项（均已落实）：命令面守护测试与三份补全模板同步交付（§2.4 completion 维护约定）；`.github/workflows/release-dotnet.yml` 为仓库级共享文件，本地不验证多平台产物（§9.1）；`--help` 新增示例逐条配测试（示例即契约）
-
-### v0.4 交付状态（已发布）
-
-- 本文档 §2.6（`--read0`、`man`、适用矩阵、对标遗留项最终去向）/ §7.1（边界测试强化必测清单）/ §9.2（man 页发布产物）为 v0.4 定稿规格；实现与测试已交付，合入 master 并以 `pathx-v0.4.0` 打标签发布
-- **机器轨兼容性红线**：v0.1–v0.3 已定契约字节级不变——不传 `--read0`、不调 `man` 时，全部既有命令的人类轨输出、JSON envelope/JSONL 字节序列、退出码、error.code 枚举与既有测试 golden 断言全部不变
-
-### v0.5 交付状态（已发布）
-
-- 本文档 §2.7（`join`）/ §2.3（CanonicalRootKey UNC 边界裁决）/ §2.6（14 命令全量适用矩阵扩展、对标遗留项去向更新）/ §7.1（UNC server-only 根同一性必测项）为 v0.5 定稿规格，所有裁决点均已留裁决理由记录；实现与测试已交付，合入 master 并以 `pathx-v0.5.0` 打标签发布
-- **机器轨兼容性红线**：v0.1–v0.4 已定契约不变——不调 `join` 时，全部既有命令的人类轨输出、JSON envelope/JSONL 字节序列、退出码、error.code 枚举与既有测试 golden 断言全部不变
-- 实现阶段注意事项（均已落实）：`completion` 三份模板同步加入 `join`；`man` roff 模板同步加入 `join`；新增 `JoinResult` 登记 `PathxJsonContext`；`--help` 新增示例逐条配测试（示例即契约）
-
-### v0.6 交付状态（已发布）
-
-- 本文档 §2.8（`dirname`、`is-under`）/ §2.6（16 命令全量适用矩阵扩展、对标遗留项去向更新）为 v0.6 定稿规格，所有裁决点均已留裁决理由记录；实现与测试已交付，合入 master 并以 `pathx-v0.6.0` 打标签发布
-- **机器轨兼容性红线**：v0.1–v0.5 已定契约不变——不调 `dirname`/`is-under` 时，全部既有命令的人类轨输出、JSON envelope/JSONL 字节序列、退出码、error.code 枚举与既有测试 golden 断言全部不变；v0.6 不新增也不修改任何既有 result schema 字段、不新增 error.code、不新增退出码（§3/§4）；既有测试在 v0.6 实现后必须全部原样通过（允许的唯一例外：命令面守护测试因新增 `dirname`/`is-under` 子命令而更新断言集，§2.8 命令面联动）
-- 实现阶段注意事项：`completion` 三份模板同步加入 `dirname`/`is-under`；`man` roff 模板同步加入 `dirname`/`is-under`；新增 `DirnameResult`/`IsUnderResult` 登记 `PathxJsonContext`；`Read0Applicable` 白名单加入 `dirname`/`is-under`；`--help` 新增示例逐条配测试（示例即契约）
-
-### v0.7 交付状态（已发布）
-
-- 本文档 §2.9（`commonpath`）/ §2.8 与 §6（`is-under` 非安全边界声明）/ §2.6（17 命令全量适用矩阵）为 v0.7 定稿规格；实现与测试已交付，合入 master 并以 `pathx-v0.7.0` 打标签发布
-- **机器轨兼容性红线**：v0.1–v0.6 已定契约不变——不调 `commonpath` 时，全部既有命令的人类轨输出、JSON envelope/JSONL 字节序列、退出码、既有 error.code 枚举不变；允许的唯一 golden 例外是 envelope `version` 从 `0.6.0` 升至 `0.7.0`。v0.7 新增 `no_common_path`（仅 `commonpath`）
-- 本版不做 `with-name`、不做 glob、不 push
-- 实现阶段注意事项：`completion`/`man`/`HelpText` 六项联动；`Read0Applicable` 对 `commonpath` 的 `-` 聚合特殊处理；新增 `CommonPathResult` 登记 `PathxJsonContext`
-
-### v0.7.1 交付状态（已发布）
-
-- 无新子命令、无新 flag。POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）；`pathx-v0.7.0` 不覆盖
-- envelope `version` 升至 `0.7.1`（允许的 golden 例外）。JSON schema、退出码与命令面不变
-
-### v0.8 交付状态（已发布）
-
-- 本文档 §2.10（`change-extension`）/ §2.6（18 命令全量适用矩阵、`with-suffix` 去向）为 v0.8 定稿规格
-- **机器轨兼容性红线**：v0.1–v0.7.1 已定命令的 result schema 不变。允许的 golden 例外是 envelope `version` 从 `0.7.1` 升至 `0.8.0`。v0.8 新增 `invalid_extension`（仅 `change-extension`）
-- 纯词法，零文件系统 I/O，不做真实重命名。不新增依赖，不改全局规范 / 技能 / CI
-- 实现阶段注意事项：`completion` 的 `change-extension --to` 不得复用 `convert --to` 枚举；`man` / `HelpText` / `Read0Applicable` / `ChangeExtensionResult` 六项联动；`--help` 示例逐条配测试
-
-> 仓库实现已对齐本文档 v0.1–v0.8.2；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。
-
-### v0.8.1 补丁范围与验收（2026-11-22）
-
-- Windows 标准流固定 UTF-8 无 BOM，恢复既定 Unicode/stdin/stdout/stderr 契约，不修改宿主代码页；同一解析执行函数供进程内回归复用。
-- PowerShell 引用按实际解析器处理 U+2018/U+2019/U+201C/U+201D 智能引号与 Unicode 空白，raw 制表符须转义；保留字符内容和既有换行/回车 raw 拒绝。
-- **cmd 的适用边界**：含 `%`、`!`、内嵌双引号或 NUL 的字符串以既有 `unquotable` / 3 拒绝，不再生成不可跨上下文可靠消费的形式。其余仅面向 cmd 直接调用遵循 Windows 常规 argv 解析的原生程序；引用字符串末端反斜杠加倍以保留原值。空值仍 `""`；CR/LF 仍拒绝，`--raw` 仍为用法错误2。不适用于 CALL、嵌套/二次展开、批处理参数传递及 cmd 内建命令。§2.3 的规则表与边界用例已同步更新；旧版实际输出保留在本批证据中。
-- 四项必需门禁：Windows/普通用户 Linux 全 solution Release、对应平台 Native AOT（零 IL2xxx/IL3xxx，NuGet 审计开启）、指定产物全部帮助例/完整能力与负例/真实 shell argv、原 smoke 独立路径哈希及即时报告保全。macOS 与未实际消费 shell 单列，不改原平台承诺。
-- 不新增命令/flag/JSON字段/错误码/依赖，版本0.8.1，旧附注标签保留。所有默认词法命令不新增文件系统访问，change-extension 不重命名，is-under/commonpath 仍不是安全边界。
-
-- Linux 旧版已复现 `resolve` / `same --physical` 对以反斜杠结尾的真实目录错误拼接（not_found/4）；物理拼接改用本机分隔符，POSIX 反斜杠仍是普通字符。该项不改词法命令解释规则。
-
-- 已复现并修复 `--` 后字面 `--as` / `--as=unix` 被误认成全局选项；适用性仅检查解析器认定的选项 token，保留真正显式不适用选项的退出码2。
-
-- Linux 旧版真实 Bash argv 已复现 raw emoji 被拆开UTF-16代理对并变成两个替换字符；按Unicode标量逐个转义，恢复既定Unicode透明传递。PowerShell 解析规则依据 [官方引用规则](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_quoting_rules?view=powershell-7.5)，cmd 边界依据 [官方命令说明](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/cmd)及本批实际消费。
-
-- 本批专属验收器位于 `tests/Pathx.Tests/aot_acceptance.py`，58 条实际帮助示例逐条映射，完整18命令输入/输出矩阵与关键负例，真实shell消费另保留本批工件消费者日志。普通 smoke 明确按本平台目录链接、大小写和原生分隔符断言；保留旧3FAIL/2SKIP，不把夹具/断言纠错误作产品缺陷。
-
-- 第二轮复核已用旧版归档产物复现：默认行协议 `resolve -` 收到含 NUL 的记录会抛出未捕获 ArgumentException/退出1。物理解析入口按已有无效路径契约返回 `invalid_path` / 3；批处理继续后续记录，未新增错误码或改变默认词法命令的透明字符语义。
-
-### v0.8.2 真控制台修复范围与验收（2026-11-23）
-
-- 修复 F02/F03：Windows stdout 与 stderr 各自以 GetConsoleMode 判断真实控制台。控制台使用 WriteConsoleW 输出 Unicode，管道/文件及非 Windows 输出继续使用无 BOM UTF-8；不修改输入/输出代码页、用户 profile 或持久终端设置。stdin 仍按既定 UTF-8 字节流契约读取。
-- 采用 [Microsoft WriteConsole 官方接口](https://learn.microsoft.com/en-us/windows/console/writeconsole)；该接口只用于真实控制台，重定向路径继续写流。分块写入处理部分成功与失败，不吞写入错误；Native AOT 使用 LibraryImport 源生成。
-- 旧 v0.8.1 CP936 验收仅捕获管道字节，不能证明屏幕显示正确，历史结论由本节纠正。真正屏幕门禁读取 ReadConsoleOutputW 字符单元，有 Unicode 正控制和 CP936 错误字节负控制；错误显示、控制失效、退出码错误、宿主设置变化均失败。
-- 同一个 Windows AOT 产物覆盖 CP936/65001、原生/pwsh、帮助/中文结果/中文 stderr、管道/文件/混合重定向、非 ASCII 可执行路径。Linux 保持原全量测试、Release AOT 与黑盒门禁；macOS 本轮未承诺实跑。
-- 无新增命令/flag/JSON schema/退出码/依赖，无默认行为取舍；补丁版本 0.8.2。其他 .NET 工具只读扩查，具体修复与独立交付另由总任务负责人记录。
-
-- 补充观察器边界：本机 ReadConsoleOutputW 对直接 WriteConsoleW 的非 BMP 正控制也返回 U+FFFD，不能据此宣称 glyph/字体排版正确。中文仍严格比对原文；含 emoji 的长文本在同一隐藏控制台与独立 Unicode API 参考屏幕逐内容比对。代理对跨 16 KiB 和逐字符写入由可捕获 UTF-16 后端断言，管道/文件精确保留非 BMP Unicode。原失败和正控制证据保留。
-
 ## v0.8.3 定稿：真实输入与任务帮助
 
 本版保持18命令、JSON字段/错误码与0/1含义，版本升至0.8.3；不新增子命令或文件副作用。0.8.2已解决Windows真实屏幕输出，本版根据新CONIN$键盘事件基线修复CP936中文输入，不能把新发现混写成旧输出修复失败。
@@ -1511,6 +1424,9 @@ F07：根帮助按整理路径、比较定位、转换表示和脚本接入导�
 
 以下为历史记录，不代表当前版本仍有这些待实现项。当前能力与限制以正文对应命令及版本验收记录为准。
 
+<details>
+<summary>早期方案和版本沿革</summary>
+
 > 第一版仅 normalize / absolute / relative / split，其余为后续扩展
 > 变更记录：2026-07-30 依同类工具对标调研（realpath / cygpath / wslpath / PowerShell / Python pathlib / Node.js path / Go filepath）新增 split `extensions[]`（§2.2）、全局选项 `--as`（§2.1）、v0.2+ 候选清单（§2.3）
 > 变更记录：2026-07-30 **v0.2 定稿**——§2.3 六子命令（same / resolve / convert / uri / quote / isabs）由概述升格为定稿规格；候选清单五项全部裁决（均纳入，仅 `quote --raw` 的 cmd 组合部分否决）；§2.4 / §3 / §4 相应扩展；v0.1 已定稿契约无任何变更
@@ -1524,3 +1440,5 @@ F07：根帮助按整理路径、比较定位、转换表示和脚本接入导�
 > 变更记录：2026-09-23 **v0.7 稳定化澄清**——不新增命令或 flag。澄清 POSIX 实现定义根 `//` 是 Unix 根、按 Ordinal 比较，不得因双前导分隔符当成 UNC（§2.3）；`commonpath` 的 stdin 空记录使整次聚合失败，不按逐记录 JSONL 继续（§2.9）
 > 变更记录：2026-09-26 **v0.7.1 稳定化补丁**——不新增命令或 flag。POSIX 实现定义根 `//` 按 Unix 规则 Ordinal 比较大小写（§2.3）。envelope `version` 升至 `0.7.1`。JSON schema、退出码与命令面不变
 > 变更记录：2026-10-23 **v0.8 定稿**——新增 `change-extension`（§2.10，纯词法替换或删除最后一个扩展名，不做真实重命名）；18 命令全量适用矩阵（§2.6）；对标遗留项 `with-suffix` 以本命令兑现；v0.1–v0.7.1 已定契约不变（机器轨兼容性红线，§10；envelope `version` 升至 0.8.0 为允许的 golden 例外；新增 `invalid_extension` 仅本命令）
+
+</details>

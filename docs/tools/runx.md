@@ -1,6 +1,9 @@
 # runx — 跑一条命令并报告退出码、耗时与输出体积
 
 > 版本：v0.7.3 · 技术栈：C#/.NET · 修订：2026-12-12 · 本次修复与验收记录
+
+[日常用法与示例](../user/tools/runx.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## v0.7.3 记录大小修复
@@ -48,11 +51,16 @@ raw 仅可输出到管道或重定向，省略 limit 时从 offset 流式导出�
 
 先用 `runx --out runx-out -- dotnet --version` 创建记录，再使用 `runx output runx-out --stream stdout --offset 0 --limit 4 --json` 或 `runx output runx-out --stream stderr -q`。
 
+<details>
+<summary>早期方案和版本沿革</summary>
+
 > 分期依据：v0.2 已发布（`--tee`）。v0.3 已发布（`--env`）。v0.3.1 已发布（超大 `--timeout` 收成 `invalid_duration`）。v0.4.0 已发布（显式 `--tail-bytes` 把已捕获末尾原字节放进同一次 `RunReport`）。**v0.5.0 只做「这一次执行」的落盘记录与离线查看**：使用 `--out <dir>` 且子进程已经启动、进入报告阶段时，在 stdout/stderr 刷盘之后再写 `<dir>/run.json`；`runx show <dir>` 从该目录还原同一份 `RunReport`，可选 `--tail-bytes` 从已存文件有界读取尾段。show 不启动进程，不是 replay，也不是重跑。不传 `--out` 时，除版本号外执行路径与 v0.4.0 相同。不改 timex / retryx / envx。
+
+</details>
 
 ## v0.7.2 兼容补丁
 
-修复共享标准文本流在普通文件重定向或 stdout/stderr 合流时缓存文件位置，可能覆盖已有输出的问题；改用真实系统顺序写入，保留 UTF-8、控制台 Unicode、断管失败及既有 CLI/JSON/退出码。验收与独立产品标签见本批记录。
+普通文件重定向及双流合写保留实际写入顺序。详见共享标准流修复与验收。
 
 ## 1. 一句话定位
 
@@ -680,23 +688,3 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
   - Windows 上 `show` 的目录同时接受 `/` 与 `\`。捕获含 CRLF 与 LF 时按原始字节计数，show 报告同一字节数
   - `runx -- show` 仍按执行路径找名为 show 的程序，不进入子命令
 - 交叉点（最小）：`scripts/smoke.ps1` 的 runx 段把版本断言升到 `0.5.0`，保留原有用例，并追加 `show` 往返以及退出码 4 与 3 的错误路径；`README.md` 只改 runx 行。`XUtils.slnx` 与 `.github/workflows/release-dotnet.yml` 的 `runx-v*` 已覆盖，不改。不改 timex / retryx / envx，不改公共框架。
-
-## 10. v0.5.0 历史交付状态
-
-- `--out` 在报告阶段额外写 `run.json`（`record_version` 1）。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.5.0`。`-V/--version` 输出 `runx 0.5.0`。
-- 新增只读子命令 `show`。执行路径 `runx [options] -- COMMAND` 的语义、退出码和输出形状不变，只升版本号。
-- 不重跑、不 replay、不做历史索引、不 pack、不脱敏。不把完整 stdout 回放到 runx stdout。
-- 独立附注标签 `runx-v0.5.0`。不覆盖 `runx-v0.4.0`。
-
-## 11. v0.4.0 交付记录（已发布，本版不覆盖）
-
-- 新增 `--tail-bytes`。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.4.0`。`-V/--version` 输出 `runx 0.4.0`。
-- 显式开启才增加 `tail_bytes`、`stdout_tail`、`stderr_tail`。尾段在 drain/flush 之后从现有捕获句柄有界读取。
-- 不改变 0/1/2/3/4/5/124 的含义。新增 `invalid_tail_bytes`。不新增依赖，不重写树杀，不宣称临时文件安全擦除。
-- 独立附注标签 `runx-v0.4.0`。不覆盖 `runx-v0.3.1`。
-
-## 12. v0.3.1 交付记录（已发布，本版不覆盖）
-
-- 无新 flag、无新退出码、无新 error.code、不改依赖、不升 minor。标签 `runx-v0.3.1`。
-- `--timeout` 单段超大，或各段合法但累计超出 `TimeSpan`，均为 `invalid_duration`，退出码 **3**。
-- 正时长规则不变：`0s` / `0ms` / 负值仍是 `invalid_duration`。

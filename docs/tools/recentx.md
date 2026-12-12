@@ -1,9 +1,18 @@
 # recentx — 按所选时间戳列出目录树里最近变化的文件
 
 > 状态：v0.5.2 输出失败契约补丁 · 技术栈：Go · 版本目标：0.5.2
+
+[日常用法与示例](../user/tools/recentx.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+<details>
+<summary>早期方案和版本沿革</summary>
+
 > 分期依据：v0.1 已发布按 mtime 列出最近文件（`--within` / `--top`）。v0.2 已发布 **`--max-depth <N>`** 与 **`--exclude <glob>`**。v0.3 已发布 **`--group`**。v0.4 只做 **`--time mtime|atime|ctime`**：排序与 `--within` 都改用所选时间戳。v0.4.1 是稳定化补丁。v0.5 新增 **`--group-by directory|extension`**，并完整保留布尔 `--group`。缺省仍不分组。不做 git、find 谓词。
 > recentx 是 Go 项目（`xutils-go/`）的第八个工具。落地路径：`cmd/recentx` + `internal/recentx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `recentx-v*` 已覆盖。
+
+</details>
 
 ## v0.5.2 输出失败契约修复
 

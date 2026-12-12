@@ -1,10 +1,19 @@
 # pidofx — 按进程名列出匹配 PID
 
 > 状态：v0.6.3 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.6.3 · 日期：2026-11-29
+
+[日常用法与示例](../user/tools/pidofx.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+<details>
+<summary>早期方案和版本沿革</summary>
+
 > v0.5 已发布 **`--started`**。v0.6 把 **内存表** 从 §10 升格为本版定稿：可选 `--memory`，每个匹配进程附带内存字节。缺省不加该 flag 时人类轨与 JSON 进程对象形状与 v0.5 相同（仅 envelope `version` 升为 `0.6.0`）。JSON 字段名写死为 **`rss_bytes`**。Windows 用 `GetProcessMemoryInfo` 的 `WorkingSetSize`（`PROCESS_QUERY_LIMITED_INFORMATION`）；Toolhelp `PROCESSENTRY32` 无工作集字段，无第二来源。Linux 读 `/proc/<pid>/statm` 第二字段（驻留页）× `sysconf(_SC_PAGESIZE)` 换成字节；本版不读 `/proc/<pid>/status` 的 `VmRSS`。页大小与 `/proc` 都是 I/O：换算函数可注入测试。读不到则为 JSON `null`，**不**因此改成退出码 5。禁止假装同一 syscall。只读，不杀进程。不做 `--port`（那是 ownx 的领域）、macOS `libproc`、组树（归 proctree）。不改 proctree / waitx。v0.6.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。驻留页 × 页大小超过 `uint64_t` 时换算返回空（JSON `null`），禁止无符号回绕。
 > 与 proctree 分界：proctree 出树（已有 `--name` 出子树）；pidofx 出扁平 PID 列表，不复制成第二棵树。`--paths` 只附带路径字符串，`--started` 只附带启动时刻，`--memory` 只附带 RSS 字节，不组树。
 > CMake 根与 `release-cpp.yml` 的 `pidofx-v*` 已接入（§9.2）。本版不新增 vcpkg 依赖。Windows 另链系统自带 `psapi`（`GetProcessMemoryInfo`）。
+
+</details>
 
 ## 1. 一句话定位
 

@@ -1,10 +1,19 @@
 # portcheck — 一次性 TCP/UDP 可连接性检查
 
 > 状态：v0.4.1 定稿 · 技术栈：Go · 版本目标：0.4.1 · 日期：2026-11-30
+
+[日常用法与示例](../user/tools/portcheck.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+<details>
+<summary>早期方案和版本沿革</summary>
+
 > 分期依据：v0.3.1 已发布（TCP / `--udp` / `--ipv4` / `--ipv6`）。v0.4 只做 **stdin 批处理**：唯一位置参数 `-` 时逐行读取用户显式写出的 `host:port`，串行探测。不传 `-` 时输出字节与 v0.3.1 相同（只升版本号）。禁止做端口范围、CIDR、默认端口表、banner、`--watch`、占用查询（ownx）、并发。不是扫描器。不改 dnsx / waitx。
 > v0.4.1 是兼容补丁：只收束 stdout / stderr 写失败的处理（§2.6），并补两条有成功结果的帮助示例；不新增 flag、result 字段或命令面。
 > portcheck 是 Go 项目（`xutils-go/`）的第四个工具，与 waitx / retryx / sizex 同线。落地路径：`cmd/portcheck` + `internal/portcheck/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`docs/conventions.md` §5 示例目录已写 `cmd/portcheck`，与本裁决一致。`release-go.yml` 的 `portcheck-v*` 已覆盖。
+
+</details>
 
 ## 1. 一句话定位
 

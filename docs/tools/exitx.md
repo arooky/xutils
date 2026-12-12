@@ -1,9 +1,18 @@
 # exitx — 退出码解释器
 
 > 状态：v0.4.2 输出失败契约补丁 · 技术栈：Go · 版本目标：0.4.2
+
+[日常用法与示例](../user/tools/exitx.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+<details>
+<summary>早期方案和版本沿革</summary>
+
 > 分期依据：v0.3 已发布（`last` 读 `LASTEXITCODE`）。v0.4 只做动词 **`exitx run -- <argv>`**：不经 shell spawn 该命令，取其退出码，再用现有解释表输出（与对显式数字调用同一数据模型；JSON `command=run`，含 `argv` 与 `code`）。exitx 自身退出码仍按解释规则：解释成功恒 **0**，子进程码只出现在 `result`（不透传；对齐 runx「真实码在 result」）。缺 `--` 或 argv 空 → **2**。找不到可执行文件 → **4**。可与 `--domain` 组合。不做 sqlite 域、HRESULT 百科、errno 全家桶。不要做成 runx（不计耗时、不计字节、不 `--out`/`--tee`）或 retryx。子进程是 I/O。不改 runx。v0.4.1 不新增 flag、不升 minor：把已进 master 的状态码边界、`last` 与 `run` 回归收成补丁。Unix 信号终止仍未定义，不合成 128+signal。
 > exitx 是 Go 项目（`xutils-go/`）的第七个工具，与 waitx / retryx / sizex / portcheck / dnsx / emptyx 同线。落地路径：`cmd/exitx` + `internal/exitx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `exitx-v*` 已覆盖。
+
+</details>
 
 ## v0.4.2 输出失败契约修复
 

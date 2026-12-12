@@ -1,6 +1,9 @@
 # headx — 面向结构的文件头查看器
 
 > 状态：v0.14.2 实现与双平台验收完成，待集成交付 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.14.2 · 日期：2026-11-24
+
+[日常用法与示例](../user/tools/headx.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > CMake 根与 `.github/workflows/release-cpp.yml` 的 `headx-v*` 已覆盖。不新增 vcpkg 依赖。平坦式 `headx [options] <path>...` 已按本文契约实现。
 
@@ -1249,4 +1252,9 @@ xutils-cpp/
 
 ## 早期版本演进记录（历史）
 
+<details>
+<summary>早期方案和版本沿革</summary>
+
 > 不要复制 `head`，只显示文件的前部结构信息。v0.1 落地最小可用集——**只读魔数 + 少量固定偏移字段**。v0.2 把 ZIP `--entries` 升格为定稿。v0.3 把 PNG `--chunks` 升格为定稿。v0.4 把 `--pe` 深字段升格为定稿。v0.5 把 Mach-O 魔数识别升格为定稿。v0.6 把 WASM 魔数识别升格为定稿。v0.7 把 WebP 魔数识别升格为定稿。v0.7.1 修复 PE 远偏移与 RVA 回绕，v0.7.2 在打开前拒绝非普通文件。v0.8 新增 BMP 与 TIFF/BigTIFF 只读头识别：BMP 仅接受 `BM`、受支持 DIB 长度和至少 26 字节前缀，输出宽、高、位深；TIFF 仅识别大小端与 classic/BigTIFF 魔数。不遍历 TIFF IFD，不解码像素。v0.9 新增 `--sections`：仅对 `kind=wasm` 且 `version=1` 做有边界的 section 索引（`id` / `offset` / `size`）。不解析 custom name、export、function 或 code，不做完整模块校验。v0.10 新增 `--load-commands`：仅对 thin Mach-O（32/64 位、两种字节序）做有边界的 load command 索引（`cmd` / `offset` / `size`）。fat 输出空数组，不进入 slice；不解析 segment、符号、rpath 或 dylib 名，不做完整格式校验。v0.11 新增 `--custom-names`：必须与 `--sections` 同用，只对 WASM v1 的自定义节（`id=0`）读取 payload 开头的 u32 LEB 名称长度与严格 UTF-8 名称。不解析 name 节内部、export、function、code 或其他 payload。v0.12 新增 `--hex N`：只把已经读入的原始前缀预览成小写 hex，不做完整 hexdump、偏移选择、反向转换或 WASM export。v0.12.1 修复空 stdin：已读 0 字节仍为 `kind=empty`、退出码 0，但 `size` 与 `modified` 保持 null；已知大小为 0 的普通文件仍报告 `size=0`。不新增 flag，不实现 WASM export。v0.13 新增 `--macho-links`：对 thin Mach-O 在同一次 load command 遍历里读取 LC_LOAD_DYLIB、LC_ID_DYLIB、LC_LOAD_WEAK_DYLIB、LC_REEXPORT_DYLIB、LC_LAZY_LOAD_DYLIB、LC_LOAD_UPWARD_DYLIB 与 LC_RPATH 的名称与版本字段。不进入 fat slice，不展开 `@rpath`，不解析依赖图，不执行输入文件。并提供 `completion bash|zsh|pwsh` 与 `man` 静态工件。
+
+</details>

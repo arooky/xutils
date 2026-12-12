@@ -1,9 +1,18 @@
 # emptyx — 空文件与空目录检查器
 
 > 状态：v0.4.4 帮助与代表任务示例补丁 · 技术栈：Go · 版本目标：0.4.4
+
+[日常用法与示例](../user/tools/emptyx.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+<details>
+<summary>早期方案和版本沿革</summary>
+
 > 分期依据：v0.3 已发布 `--max-depth` / `--exclude`。v0.4 只做 **`-L/--follow`**：跟随目录符号链接与 Windows junction 进入目标，祖先链判环。缺省不跟随，列出行为与 v0.3 兼容。不做 `--remove`（即便带 `--dry-run` 也不做）。
 > emptyx 是 Go 项目（`xutils-go/`）的第六个工具，与 waitx / retryx / sizex / portcheck / dnsx 同线。落地路径：`cmd/emptyx` + `internal/emptyx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `emptyx-v*` 已覆盖。
+
+</details>
 
 ## v0.4.3 输出失败契约修复
 

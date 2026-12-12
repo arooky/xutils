@@ -1,7 +1,14 @@
 # ownx — 只读查询本机资源的持有者与进程资源
 
 > 状态：v0.10.2 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第七个工具）· 版本目标：0.10.2 · 日期：2026-11-30
+
+[日常用法与示例](../user/tools/ownx.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+<details>
+<summary>早期方案和版本沿革</summary>
+
 > v0.1 已发布平坦式 `ownx <port>` 查 TCP LISTEN。v0.2 已发布 `ownx port` 别名与 `ownx file`。v0.3 已发布 `ownx dll`。v0.4 已发布 `ownx pid`。v0.5 已发布 `ownx service`。v0.6 把 `ownx udp <port>` 从 §10 升格为本版定稿：列出占用该 UDP 端口的进程（`pid` + `name` + `proto=udp`）。JSON `command=udp`。只查本机谁在听该 UDP 端口，不是扫描器。无人占用 → 退出码 **1**（`error.code` 写死 `no_holder`，**禁止**复用 `no_listener`）。非法 port → **3**。Windows：`GetExtendedUdpTable`（`UDP_TABLE_OWNER_PID`）。Linux：`/proc/net/udp` + `udp6` inode 反查。**禁止** UDP connect 探测（那是 portcheck `--udp`）。保持 `ownx <port>` / `ownx port` 仍只查 TCP LISTEN，与 v0.5 兼容。只读，不杀进程、不关句柄、不停服务。不做 explain / release / ESTABLISHED TCP / 杀进程 / Linux systemd / macOS 真实现。不改 pidofx / proctree / portcheck。
 > v0.6.1 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。只修复 Windows `ownx dll` 在单 PID 模块枚举超时后、后台线程稍后结束时进程 HANDLE 无人关闭的问题。调用 `process_loaded_module_bounded` 后句柄所有权交给 worker；worker 在枚举返回后、发布完成状态前恰好 `CloseHandle` 一次。调用方无论 Hit / Miss / Timeout 都不再关闭。永久阻塞的枚举继续持有有效 HANDLE，不提前关闭。每 PID 约 200ms 超时、跳过语义、退出码与输出不变（envelope `version` 升为 `0.6.1`）。
 > v0.6.2 是补丁：不新增 flag、不升 minor、不改依赖或 workflow。只修复 Linux TCP 端口查询把同一 socket inode 收成一个 PID 的问题。`inode_to_pid` 改为该 inode 对应去重后的多个 PID；`ownx <port>` / `ownx port` 对共享监听 socket 的每个持有进程各生成一条记录，再沿用既有 pid / family / address 排序去重。Windows 端口枚举、UDP、file、dll、pid、service 路径不变，v0.6.1 的句柄所有权修复保持不变。envelope `version` 升为 `0.6.2`。
@@ -10,6 +17,8 @@
 > v0.9.0 新增只读 `ownx files <pid>`：列出该进程当前打开的文件和目录。`ownx file <path>` 回答「谁占用这个路径」；`ownx files <pid>` 回答「这个进程开了哪些文件」。两者不共用 `error.code`：无人占用路径仍是 `no_holder`，进程存在但没有可列出的文件是 `no_file`。PID 校验与 `ownx pid` / `ownx socket` 相同：`0`、非数字、溢出 → **3** `invalid_input`（发生在枚举之前）；进程不存在 → **4** `not_found`。不新增过滤 flag。Linux 遍历 `/proc/<pid>/fd`，只保留绝对路径；`socket:` / `pipe:` / `anon_inode:` 不列出（套接字用 `ownx socket`）。Windows 用 `NtQueryInformationProcess(ProcessHandleInformation)` 枚举句柄，只对 `FILE_TYPE_DISK` 取最终路径，避免对管道调用 `GetFinalPathNameByHandleW` 卡死。权限不足整次返回 **5**，不返回部分结果。没有句柄的内存映射文件不列出；DLL 映像用 `ownx dll`。macOS 仍为 **3** `unsupported_platform`。既有 `ownx <port>` / `port` / `udp` / `file` / `dll` / `pid` / `socket` / `service` 的行为、JSON 形状和退出码不变，只把 envelope `version` 升为 `0.9.0`。
 > 与 portcheck 分界：portcheck 是连不连得上；ownx 是谁占用该端口 / 某进程在听哪些 TCP 端口 / 某进程打开了哪些文件 / 某服务对应哪个进程。
 > 与 pidofx 分界：pidofx 按进程名查 PID；ownx 按监听端口、打开的文件、已加载模块反查进程，按 PID 反查其 TCP LISTEN 端口、打开的文件，或按服务名反查宿主进程。
+
+</details>
 
 ## 1. 一句话定位
 

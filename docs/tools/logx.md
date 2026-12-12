@@ -1,6 +1,9 @@
 # logx — 文本与 JSONL 日志事件抽取器
 
 > 状态：v0.11.3 帮助分层补丁 · 技术栈：Go · 版本目标：0.11.3
+
+[日常用法与示例](../user/tools/logx.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
 ## v0.11.3 帮助分层与代表任务

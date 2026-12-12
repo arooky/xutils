@@ -1,12 +1,15 @@
 # whichx — 命令解析与 PATH 诊断工具
 
 > 状态：v0.7.1 Unix 执行权限修正 · 技术栈：C#/.NET · 版本目标：0.7.1 · 修订：2026-12-12
+
+[日常用法与示例](../user/tools/whichx.md) · 当前交付版本
+
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
-> 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
+> 追踪、指定环境和只读文件版本探测已实现。
 
 ## 1. 一句话定位
 
-按 PATH 顺序查找命令，诊断同名遮蔽、缺失目录和重复目录。只读查询，不改 PATH，不执行目标命令。
+按 PATH 顺序查找命令，诊断同名遮蔽、缺失目录和重复目录。只读查询，不改 PATH，不执行目标命令。Shell 别名、函数及内建命令由相应 Shell 解析。
 
 ## 2. 命令面
 
@@ -669,10 +672,6 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 - ❌ 不做环境漂移持续对比（那是 driftx 的领域；v0.2 `--env` 仅做只读快照替换查询，对比由两次调用 + diff 组合完成）
 - ❌ v0.1 不判定 shim / 符号链接 / 脚本转发类型（那是 v0.2 `--trace` 的职责）
 - ❌ 不做路径风格转换与词法处理（那是 pathx 的领域）
-- ~~v0.4 不引入 `resolve --hash`~~ → **v0.5 已兑现**（§2.7.2：SHA-256 截断前 8 字节）
-- ~~v0.4 不引入 `resolve --stat`~~ → **v0.5 已兑现**（§2.7.1：size_bytes + modified_utc）
-- ~~v0.4 不引入 `-0/--zero`~~ → **v0.5 已兑现**（§2.7.4：全局 NUL 结尾输出）
-- ~~v0.4 不引入 `resolve --relative`~~ → **v0.5 已兑现**（§2.7.3：相对 cwd 路径）
 - ❌ 不做 `resolve` 未命中建议（did-you-mean）——须扩张 IExecutableProbe 接口引入目录枚举 I/O，改变 §2.2"只探测存在性"核心特征；v0.6 仍不做
 - ❌ v0.6 不把 `--why` 写成调用者 shell 的完整解析（alias / function / builtin / hash 不可知）；不执行 mise/asdf shim 猜真实工具路径；不默认改搜索范围（cwd / App Paths / 空 PATH 项）
 
@@ -719,76 +718,6 @@ dotnet publish src/Whichx -c Release -r osx-arm64
 - 命令级测试：xUnit，人类轨与 `--json` 轨双覆盖（手写 golden 字符串断言，对齐 pathx 实践）；`--help` 中每条示例均有对应测试（示例即契约）；`--help` 含退出码表（conventions §2）；Console 相关测试串行执行（conventions §6）
 - 必测跨平台用例：自定义 PATHEXT 声明序、Windows 大小写不敏感命中、`;` 与 `:` 拆分、Unix 执行权限位（有/无 x 位）、引号包裹的 PATH 目录项、重复/缺失目录判定、相对与空 PATH 项、Unicode 目录名、PATH 未设置
 - 发布：Native AOT 单文件（§8）；与未来项目的关系——whichx 几乎就是 driftx resolve 的独立前身
-
-## 10. 交付状态
-
-> 仓库实现已对齐本文档 v0.1–v0.6；后续任何命令面 / 退出码 / JSON schema 变更须同步更新本设计文档。本任务不实现 App Paths、did-you-mean 或新 enrichment。
-
-### v0.4 交付状态（已发布）
-
-> 本节规格已定稿（§2.6 全部裁决点均留裁决理由）。实现与测试已交付，合入 master 并以 `whichx-v0.4.0` 打标签发布。
-
-#### 机器轨兼容性红线
-
-v0.4 不改变任何既有 JSON schema、字段、退出码或 error.code 枚举。新增的 `completion` 与 `man` 子命令输出工件文本（非 JSON），传入 `--json` 直接拒绝（退出码 2）。既有 v0.1–v0.3 全部人类轨输出、JSON 字节序列、退出码与 golden 断言不变（唯一例外：版本号字段随 ToolVersion 升位从 `"0.3.0"` 变为 `"0.4.0"`）。
-
-#### 交付清单
-
-| 项 | 状态 |
-|---|---|
-| `Docs/CompletionScripts.cs`（bash/zsh/pwsh 模板） | ✅ 已交付 |
-| `Docs/ManPage.cs`（roff 手册页） | ✅ 已交付 |
-| `Cli/Commands/CompletionCommand.cs` | ✅ 已交付 |
-| `Cli/Commands/ManCommand.cs` | ✅ 已交付 |
-| `Program.BuildRootCommand()` 提取 | ✅ 已交付 |
-| `Core/ExitCodes.cs` 独立 | ✅ 已交付 |
-| `CompletionGuardTests.cs` | ✅ 已交付 |
-| `ManGuardTests.cs` | ✅ 已交付 |
-| `CliRunner.cs` + CliTests 按版本拆分 | ✅ 已交付 |
-| `CliV4Tests.cs`（golden 用例） | ✅ 已交付 |
-
-### v0.5 交付状态（已发布）
-
-- 本文档 §2.7（`--stat` / `--hash` / `--relative` / 全局 `-0/--zero`）为 v0.5 定稿规格；实现与测试已交付，合入 master 并以 `whichx-v0.5.0` 打标签发布。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.5.0`。
-- **机器轨兼容性红线**：未传 `--stat` / `--hash` / `--relative` 时 JSON 与 v0.4 字节级一致（条件字段不出现）；`-0` 与 `--json` 互斥，不影响机器轨；唯一允许的字节变化是 envelope `version` `"0.4.0"` → `"0.5.0"`。零新增退出码、零新增 error.code、零新增 NuGet 依赖。
-- 本版不做 App Paths、did-you-mean 或目录枚举。
-
-### v0.6 交付状态（已发布）
-
-- 本文档 §2.8（`resolve --why`：选中原因、结构化遮蔽分类、查找范围声明）为 v0.6 定稿规格；实现与测试已交付，合入 master 并以 `whichx-v0.6.0` 打标签发布。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.0`。
-- **机器轨兼容性红线**：未传 `--why` 时 JSON 不出现 `shadow` / `selection` / `lookup`。绝对 PATH 项与 v0.5 字节级一致（仅 envelope `version` `"0.5.0"` → `"0.6.0"`）；单独 `--all` 在绝对 PATH 项上与 v0.3/v0.5 逐字节一致。相对 PATH 项命中改为捕获 cwd 下的词法绝对路径，`.\probe.EXE` 这类旧输出不再兼容。零 I/O、零新增退出码、零新增 error.code、零新增 NuGet 依赖。
-- **明确不做**：不查询注册表 App Paths；不做未命中 did-you-mean；不把 `--why` 写成调用者 shell 的完整解析；不新增 enrichment 轴。
-
-### v0.6.1 交付状态（已发布）
-
-- 无新 flag、无新退出码、无新 error.code。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.1`。`-V/--version` 输出 `whichx 0.6.1`。
-- 相对 PATH 目录项的命中改为已捕获 cwd 下的词法绝对路径；Unix 上 `\` 按文件名保留；环境变量的进入值与恢复值在同一把锁内读取。绝对 PATH 项与 v0.6.0 的字段形状一致（envelope `version` `"0.6.0"` → `"0.6.1"`）。
-- 独立附注标签 `whichx-v0.6.1`。不覆盖 `whichx-v0.6.0`。
-
-### v0.6.2 交付状态（已发布）
-
-- 无新 flag、无新退出码、无新 error.code。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.2`。`-V/--version` 输出 `whichx 0.6.2`。
-- `--env` 仍按 BOM 读取既有兼容编码（UTF-8、UTF-16 LE/BE、UTF-32 LE/BE），但解码器在畸形或截断字节上失败，返回 `invalid_env_file`、退出码 3，不再静默替换为 U+FFFD。Windows PowerShell 5.1 `ConvertTo-Json` 重定向产生的带 BOM UTF-16 LE 快照保持可读。合法快照的 JSON 字段形状与 v0.6.1 一致（envelope `version` `"0.6.1"` → `"0.6.2"`）。
-- 独立附注标签 `whichx-v0.6.2`。不覆盖 `whichx-v0.6.0` / `whichx-v0.6.1`。
-
-### v0.6.3 交付状态（已发布）
-
-- 无新 flag、无新退出码、无新 error.code。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.3`。`-V/--version` 输出 `whichx 0.6.3`，man 页版本同源。
-- `--env` 在打开前跟随链接确认最终目标为普通文件。FIFO、设备、socket 及指向它们的链接返回 `invalid_env_file`、退出码 3；不存在与目录保持 `env_file_not_found`、退出码 4；不可读文件、BOM 兼容、严格解码、resolve/path 输出与 enrichment 行为不变。
-- 独立附注标签 `whichx-v0.6.3`。不覆盖既有 whichx 标签。
-
-### v0.6.4 交付状态（已发布）
-
-- 无新 flag、无新退出码、无新 error.code。csproj `<Version>` 与 `JsonOut.ToolVersion` 均为 `0.6.4`。`-V/--version` 输出 `whichx 0.6.4`，man 页版本同源。
-- `--env` 的空路径与平台非法路径在 `EnvSnapshot` 边界归一为 `env_file_not_found`、退出码 4，不再泄漏 `ArgumentException`。FIFO、设备、socket、指向它们的链接、不可读文件、BOM 兼容与严格解码保持 v0.6.3 / v0.6.2 契约。合法快照的 JSON 字段形状不变（envelope `version` `"0.6.3"` → `"0.6.4"`）。
-- 独立附注标签 `whichx-v0.6.4`。不覆盖既有 whichx 标签。
-
-### v0.6.5 交付范围与验收
-
-- 仅修复已复现的既定契约违约：Windows 非 UTF-8 控制台下重定向 stdout/stderr 与 UTF-8 stdin 不再误编码；Unix 具有 x 位的 FIFO/socket/设备及指向它们的链接不能成为可执行候选，不进入 trace/hash 读取。普通文件及普通文件链接保持原有次序和权限位规则。文件类型探测复用原有系统 API，不新增解析后端。
-- 入口统一标准流 UTF-8 无 BOM，不改控制台代码页。进程内测试走相同解析执行函数，真实标准流由进程黑盒覆盖；JSON源生成、LF工件、NUL记录和原有换行语义保持。`--probe-version` 仍只读 PE 元数据，绝不运行候选。
-- Windows/Linux 全 solution Release、对应平台 Native AOT、指定产物全部帮助示例及32种 enrichment 组合、CP936 Unicode、快照 BOM/坏编码、类型/权限/链接、JSONL/NUL及原 smoke 为本批必需门禁；原始日志绑定 SHA、实际路径/哈希。专属验收器见 tests/Whichx.Tests/aot_acceptance.py；不持久安装补全，不执行真实业务工具。macOS及未实跑 shell 单列，不改变承诺。
-- 无新 CLI/JSON 字段/退出码/error.code/NuGet 依赖。兼容补丁目标 0.6.5；附注标签在通过门禁后的合并提交上创建，旧标签不动。
 
 ## v0.7.1 验收范围（2026-12-12）
 
