@@ -98,7 +98,20 @@ class Contract(unittest.TestCase):
         release = text.split('  release:', 1)[1]
         self.assertLess(release.index('python bundle/release-gate.py'), release.index('gh release create'))
         self.assertIn('if ($LASTEXITCODE) { exit $LASTEXITCODE }', release)
-        self.assertEqual(sorted(p.name for p in (ROOT/'.github/workflows').glob('*.yml')), ['ci.yml'])
+        workflows = ROOT/'.github/workflows'
+        self.assertEqual(sorted(p.name for p in workflows.iterdir() if p.suffix in ('.yml', '.yaml')),
+                         ['ci.yml', 'packages.yml'])
+        # 独立包只接受平台标签，不能扩大到普通推送、PR 或旧的产品标签。
+        packages = (workflows/'packages.yml').read_text(encoding='utf-8')
+        self.assertEqual(packages.split('on:\n', 1)[1].split('\n\n', 1)[0],
+                         "  push:\n    tags: ['win-x64-*', 'linux-x64-*']")
+        self.assertIn("github.repository == 'arooky/xutils' && !github.event.deleted", packages)
+        self.assertEqual(packages.count('contents: write'), 1)
+        self.assertIn('permissions:\n  contents: write\n  actions: read\n', packages)
+        self.assertIn('persist-credentials: false', packages)
+        self.assertIn('scripts/publish-packages.py --tag "$GITHUB_REF_NAME" --publish', packages)
+        self.assertNotIn('gh release create', packages)
+        self.assertNotIn('--clobber', packages)
         consumer = text.split('  consumer:', 1)[1].split('  required:', 1)[0]
         for forbidden in ('actions/checkout@', 'setup-go@', 'setup-dotnet@', 'actions/cache@'):
             self.assertNotIn(forbidden, consumer)

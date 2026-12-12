@@ -2,7 +2,7 @@
 
 本清单以 T04 开工基线 `65874dfc5893b0f090286cf4ec021c953c9528dc` 的 75 个受跟踪文件（根目录 22、tests 53）为起点，逐项保留，并包含本次新增文件。分类依据是版本库内调用源码与已记录人工命令；“未发现自动调用”仅表示本次未确认调用者，不表示废弃。未删除任何既有脚本。
 
-CI 一栏仅说明配置关系：`.github/workflows/ci.yml` 通过 `regression.py --profile ci-contract` 运行日常脚本契约，调用 `ci.py` 路由/严格范围门禁；完整候选另调用构建/聚合和脱仓消费/发布副本。`ci.py` 间接运行 smoke。配置存在不表示远端实际通过，F10 继续停止。其余脚本没有因放在 tests 目录就自动接入 CI。
+CI 一栏仅说明配置关系：`.github/workflows/ci.yml` 通过 `regression.py --profile ci-contract` 运行日常脚本契约，调用 `ci.py` 路由/严格范围门禁；完整候选另调用构建/聚合和脱仓消费/发布副本。`ci.py` 间接运行 smoke。独立平台标签由 `.github/workflows/packages.yml` 校验并发布单品包。配置与远端实际结果分开记录。其余脚本没有因放在 tests 目录就自动接入 CI。
 
 ## 检查根帮助中的第一条示例
 
@@ -76,6 +76,16 @@ python scripts/tests/script-catalog.Tests.py
 | `build-distribution.py` | 本地分发 | distribution-delta.Tests.py实际子进程调用；人工顺序见分发说明 | Python/release-package库；创建新分发包/索引，读取许可实物 | ../docs/workflow/distribution.md |
 | `verify-download.py` | 发行验证 | 从套件标签对照校验和与源码版本 | 仅在临时目录执行对应平台的程序 | ../docs/workflow/ci.md |
 | `tests/verify-download.Tests.py` | 自动化测试 | 下载件正反例 | 临时合成材料 | ../docs/workflow/ci.md |
+| `install.ps1` | 单品安装 | 安装、更新或卸载独立 Windows 工具 | PowerShell 7，联网时使用 gh | ../docs/user/install.md |
+| `install.sh` | 单品安装 | 安装、更新或卸载独立 Linux 工具 | Bash、unzip 等，联网时使用 gh | ../docs/user/install.md |
+| `win-x64.tsv` | 安装清单 | Windows 单品版本、哈希、标签 | 安装脚本与发布检查读取 | ../docs/user/install.md |
+| `linux-x64.tsv` | 安装清单 | Linux 单品版本、哈希、标签 | 安装脚本与发布检查读取 | ../docs/user/install.md |
+| `package-index.py` | 维护者入口 | 各平台独立核对、按需更新单品清单 | 日常 CI 核对清单，写入须显式 --write | ../docs/workflow/ci.md |
+| `publish-packages.py` | 维护者发布入口 | 本地预检或显式上传，平台标签工作流验证并发布 | Git、GitHub CLI 与干净主干 | ../docs/workflow/ci.md |
+| `tests/install.Tests.ps1` | 安装测试 | 临时目录安装与卸载、更新保护、模拟 PATH | Windows 实包专项 | ../docs/user/install.md |
+| `tests/install.Tests.sh` | 安装测试 | 临时 HOME 安装、卸载与保护 | Linux 实包专项 | ../docs/user/install.md |
+| `tests/package-index.Tests.py` | 自动化测试 | 清单与包异常负例 | 日常 CI | ../docs/workflow/ci.md |
+| `tests/publish-packages.Tests.py` | 自动化测试 | 标签、草稿和资产篡改负例 | 日常 CI，模拟 GitHub | ../docs/workflow/ci.md |
 | `publish-portable.py` | 维护者发布入口 | 本地预检，显式 --publish 创建草稿并推送单个附注标签 | Git、GitHub CLI，要求干净主干及其日常 CI 成功 | ../docs/workflow/ci.md |
 | `staged-release.py` | 正式套件发行 | 读草稿与校验远端附注，发布既验附件 | GitHub CLI，publish 需要写入权限 | ../docs/workflow/ci.md |
 | `tests/staged-release.Tests.py` | 自动化测试 | 发布阻断条件 | 离线模拟 GitHub | ../docs/workflow/ci.md |

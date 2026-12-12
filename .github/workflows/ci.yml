@@ -83,6 +83,13 @@ jobs:
         run: |
           python -B scripts/tests/verify-download.Tests.py
           python -B scripts/tests/staged-release.Tests.py
+      - name: 分平台安装清单与独立发布保护
+        run: |
+          python -B scripts/package-index.py --platform win-x64
+          python -B scripts/package-index.py --platform linux-x64
+          python -B scripts/tests/package-index.Tests.py
+          python -B scripts/tests/publish-packages.Tests.py
+          bash -n scripts/install.sh
       - id: route
         env:
           XUTILS_RESUME_TAG: ${{ inputs.resume_tag }}

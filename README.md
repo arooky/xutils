@@ -4,6 +4,8 @@
 
 ## 开始使用
 
+优先[单独安装一个命令](docs/user/install.md#单独安装一个命令)。[Windows x64](https://github.com/arooky/xutils/releases/tag/win-x64-20261212) 和 [Linux x64](https://github.com/arooky/xutils/releases/tag/linux-x64-20261212) 分开发行，每个工具有自己的 ZIP、版本和依赖。也可以使用 [PowerShell 脚本](scripts/install.ps1) 或 [Bash 脚本](scripts/install.sh) 安装、更新和卸载指定工具。脚本同目录的平台清单决定实际下载的版本。
+
 在 [GitHub Releases](https://github.com/arooky/xutils/releases) 选择 `xutils-v` 开头的套件版本。Windows x64 下载 `xutils-portable-win-x64.zip`，Linux x64 下载 `xutils-portable-linux-x64.zip`。用同一版本的 `SHA256SUMS` 核对文件，完整解压后从 `bin` 运行。每份套件包含 30 个独立命令。运行库和使用示例见[便携包说明](docs/user/install.md#便携包)。
 
 1. [按任务找工具](docs/user/tasks.md)：从“哪个命令会被执行”“文件有什么变化”等问题选择工具。

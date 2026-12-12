@@ -1,5 +1,49 @@
 # 获得、安装与更新
 
+## 单独安装一个命令
+
+只用一个工具时，在 [Releases](https://github.com/arooky/xutils/releases) 选择对应平台、包含该工具的发行记录。每个 ZIP 只含一个工具及它自己的依赖和材料。想直接运行时，按同页 `SHA256SUMS` 核对 ZIP，完整解压到独立目录。不要把两个工具的 DLL 混到一起。Linux 解压时保留执行权限。
+
+想用命令安装、更新和卸载时，用可信仓库 `scripts` 里的脚本和同目录的平台清单，或者从同一平台发行页下载这两个文件。不需要下载全部工具、克隆源码或安装 Python。在线下载需要已登录且有私库读取权限的 [GitHub CLI](https://cli.github.com/manual/gh_release_download)。脚本按清单中的标签和包名只取指定 ZIP，核对 SHA-256 后才解压并实跑版本。清单和脚本都要来自可信来源，校验和不证明发布者身份。
+
+### Windows x64
+
+需要 PowerShell 7。把 `install.ps1` 和 `win-x64.tsv` 放在同一个目录，例如 `C:\Downloads\xutils`。在 PowerShell 中运行以下命令。
+
+```powershell
+pwsh -NoProfile -File 'C:\Downloads\xutils\install.ps1' whichx
+& "$env:LOCALAPPDATA\xutils\whichx\whichx.exe" --version
+```
+
+每个工具独占 `%LOCALAPPDATA%\xutils\<工具名>`，可用 `-Root` 指定其他本地绝对目录。默认保留现有命令查找顺序。希望直接输入工具名时，安装或更新时加 `-AddToPath`；仅新增该工具的用户 PATH 项，遇同名命令会拒绝添加。重新登录后用 `Get-Command whichx -All` 确认实际命中。卸载只撤销脚本添加的路径。不会接管手工安装或旧平铺目录。离线安装在安装命令后加 `-PackageDir 'D:\Downloads\packages'`，目录里只需清单对应的一份原名 ZIP。
+
+### Linux x64
+
+需要 Bash、GNU coreutils、awk、flock 和 Info-ZIP unzip。把 `install.sh` 和 `linux-x64.tsv` 放在同一目录，例如用户下载目录。以普通用户执行，无需 sudo。
+
+```bash
+bash "$HOME/Downloads/install.sh" whichx
+"$HOME/.local/bin/whichx" --version
+```
+
+默认安装在 `$HOME/.local/share/xutils/<工具名>`，在 `$HOME/.local/bin` 创建一个同名链接。可用 `--root` 和 `--bin-dir` 指定不同的绝对目录。已有同名命令或文件会阻止接管；脚本不修改 shell 启动文件。若命令目录不在 PATH 中，请用完整路径运行。离线安装加 `--package-dir "$HOME/Downloads"`。系统运行库需要与所选工具匹配，见下方平台说明。
+
+### 更新或卸载
+
+更新前先取得较新的同平台脚本和清单（源码用户可同步仓库）。`update` 按手里的清单安装指定版本，不扫描其他工具或自动追踪远端。离线更新使用同样的包目录选项。卸载无需联网。使用自定义安装路径时，后续操作继续提供相同路径。下面两行按需选一行。
+
+```powershell
+pwsh -NoProfile -File 'C:\Downloads\xutils\install.ps1' whichx -Action update
+pwsh -NoProfile -File 'C:\Downloads\xutils\install.ps1' whichx -Action uninstall
+```
+
+```bash
+bash "$HOME/Downloads/install.sh" whichx --action update
+bash "$HOME/Downloads/install.sh" whichx --action uninstall
+```
+
+安装目录中若有新增或修改的文件，更新和卸载会停止。请先核对、移走个人文件并恢复原安装内容。原有离线管理器的目录继续用原管理器维护。
+
 ## 便携包
 
 在 [GitHub Releases](https://github.com/arooky/xutils/releases) 中选择 `xutils-v` 套件。每个平台只需一个 ZIP 和同一版本的 `SHA256SUMS`。核对 SHA-256 后完整解压到新目录。无需运行安装程序或配置 Python、Go、.NET SDK，使用绝对路径也无需修改 PATH。不要把新文件直接覆盖到其他项目的命令目录。程序名和各自版本见 `versions.json`。
