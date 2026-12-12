@@ -29,7 +29,7 @@ VERSION_UPDATES = {
     "proctree": (r"0\.6\.0", r"0\.6\.3", 1),
     "diffline": ("0.6.0", "0.6.4", 13),
     "dnsx": ("0.12.0", "0.12.2", 14),
-    "driftx": ("0.7.0", "0.9.0", 7),
+    "driftx": ("0.7.0", "0.10.0", 7),
     "emptyx": ("0.4.4", "0.5.0", 2),
     "encx": ("0.12.0", "0.12.2", 3),
     "envx": ("0.6.0", "0.7.0", 2),
@@ -127,12 +127,27 @@ def verify_structure(original, run):
                 $o = $r.StdOut | ConvertFrom-Json
                 $raw = [IO.File]::ReadAllText($stateSnap)
                 $disk = $raw | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -ceq '0.9.0' -and $o.result.env_total -eq 19 -and
+                $o.ok -eq $true -and $o.version -ceq '0.10.0' -and $o.result.env_total -eq 19 -and
                     $o.result.snapshot.schema -ceq 'driftx.snapshot.v2' -and $disk.schema -ceq 'driftx.snapshot.v2' -and
                     @($disk.env).Count -eq 0 -and @($disk.env_states).Count -eq 19 -and
                     $disk.env_states[16].name -ceq 'DRIFTX_SMOKE_SYNTH' -and $disk.env_states[16].state -ceq 'nonempty' -and
                     $disk.env_states[17].state -ceq 'empty' -and $disk.env_states[18].state -ceq 'unset' -and
                     ($raw + $r.StdOut + $r.StdErr) -notmatch '"value"|driftx-smoke"'
+            }
+        Invoke-Case @captureCase -Name '复用状态快照名单，不加载原清单或探测版本' -Expect 0 `
+            -CliArgs @('check', '--use-snapshot-scope', '--json', $stateSnap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.use_snapshot_scope -eq $true -and
+                    ($o.result.scope -join ',') -ceq 'env' -and $o.result.probe_version -eq $false -and
+                    $o.result.diff.env_comparison -ceq 'state_only' -and $o.result.diff.identical -eq $true -and
+                    @($o.result.diff.env).Count -eq 0 -and $r.StdErr.Length -eq 0
+            }
+        Invoke-Case @captureCase -Name '复用范围拒绝旧快照' -Expect 3 `
+            -CliArgs @('check', '--use-snapshot-scope', '--json', $varsSnap) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $null -eq $o.result -and $o.error.code -ceq 'invalid_snapshot'
             }
         Invoke-Case @captureCase -Name '旧新混比自动降为状态比较' -Expect 0 `
             -CliArgs @('diff', '--scope', 'env', '--json', $varsSnap, $stateSnap) `

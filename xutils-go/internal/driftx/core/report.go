@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName = "driftx"
-	Version  = "0.9.0"
+	Version  = "0.10.0"
 )
 
 // CurrentSide 是 check 比较里右侧的逻辑标识，不是磁盘路径。
@@ -70,6 +70,7 @@ type EnvState struct {
 
 // Document 是磁盘上的快照文档（设计文档 §4.5），不含 CLI envelope。
 type Document struct {
+	NativePath   *bool       `json:"native_path,omitempty"`
 	Schema       string      `json:"schema"`
 	CapturedAt   string      `json:"captured_at"`
 	OS           string      `json:"os"`
@@ -135,13 +136,15 @@ type DiffReport struct {
 // CheckReport 是 check 子命令的 envelope.result。
 // Diff.Right 为 CurrentSide，不把内存采集伪装成文件路径。
 type CheckReport struct {
-	Diagnostics  *Diagnostics `json:"diagnostics,omitempty"`
-	Baseline     string       `json:"baseline"`
-	Scope        []string     `json:"scope"`
-	ProbeVersion bool         `json:"probe_version"`
-	CapturedAt   string       `json:"captured_at"`
-	Diff         *DiffReport  `json:"diff"`
-	Warnings     []string     `json:"-"`
+	UseSnapshotScope bool         `json:"use_snapshot_scope,omitempty"`
+	ToolsComparison  string       `json:"tools_comparison,omitempty"`
+	Diagnostics      *Diagnostics `json:"diagnostics,omitempty"`
+	Baseline         string       `json:"baseline"`
+	Scope            []string     `json:"scope"`
+	ProbeVersion     bool         `json:"probe_version"`
+	CapturedAt       string       `json:"captured_at"`
+	Diff             *DiffReport  `json:"diff"`
+	Warnings         []string     `json:"-"`
 }
 
 // Outcome 是一次命令的退出码、报告与顶层错误。

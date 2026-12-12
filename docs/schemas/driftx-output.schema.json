@@ -1,0 +1,209 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:driftx:output:0.10",
+  "title": "Driftx 单份机器报告",
+  "description": "快照输出、差异或检查报告。磁盘快照使用 document 定义。成员重名必须在绑定字段前按原始 JSON 令牌另行检查。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": { "const": "driftx" },
+    "version": { "type": "string", "pattern": "^\\d+\\.\\d+\\.\\d+(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
+    "command": { "enum": ["driftx", "snapshot", "diff", "check"] },
+    "ok": { "type": "boolean" },
+    "result": { "type": ["object", "null"] },
+    "error": {
+      "type": ["object", "null"], "required": ["code", "message"],
+      "properties": { "code": { "type": "string" }, "message": { "type": "string", "minLength": 1 } }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "ok": { "const": false }, "result": { "type": "null" },
+        "error": { "type": "object", "properties": {
+          "code": { "enum": ["usage_error", "invalid_path", "not_a_file", "invalid_snapshot", "not_found", "permission_denied"] }
+        } }
+      }
+    },
+    {
+      "properties": {
+        "command": { "const": "snapshot" }, "ok": { "const": true }, "error": { "type": "null" },
+        "result": { "$ref": "#/$defs/snapshot" }
+      }
+    },
+    {
+      "oneOf": [
+        { "properties": { "command": { "const": "diff" }, "result": { "$ref": "#/$defs/diff" } } },
+        { "properties": { "command": { "const": "check" }, "result": { "$ref": "#/$defs/check" } } }
+      ],
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": { "properties": {
+        "error": { "type": "null" },
+        "result": { "properties": {
+          "identical": { "const": true }, "diff": { "properties": { "identical": { "const": true } } }
+        } }
+      } },
+      "else": { "properties": {
+        "error": { "type": "object", "properties": { "code": { "const": "not_identical" } } },
+        "result": { "properties": {
+          "identical": { "const": false }, "diff": { "properties": { "identical": { "const": false } } }
+        } }
+      } }
+    }
+  ],
+  "$defs": {
+    "count": { "type": "integer", "minimum": 0 },
+    "text": { "type": ["string", "null"] },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "scope": { "enum": [["path"], ["tools"], ["env"], ["path", "tools"], ["path", "env"], ["tools", "env"], ["path", "tools", "env"]] },
+    "diagnostics": {
+      "type": "object", "required": ["native_path", "notes"],
+      "properties": {
+        "native_path": { "type": "boolean" },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["side", "scope", "code", "message"],
+            "properties": {
+              "side": { "type": "string" }, "scope": { "type": "string" }, "name": { "type": "string" },
+              "code": { "type": "string" }, "message": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "document": {
+      "type": "object",
+      "required": ["schema", "path", "tools", "env"],
+      "properties": {
+        "schema": { "enum": ["driftx.snapshot.v1", "driftx.snapshot.v2"] },
+        "captured_at": { "type": "string" }, "os": { "type": "string" }, "arch": { "type": "string" },
+        "hostname": { "type": "string" }, "path_separator": { "type": "string" },
+        "path": { "$ref": "#/$defs/strings" },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["name", "found", "path"], "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "minLength": 1 }, "found": { "type": "boolean" },
+              "path": { "$ref": "#/$defs/text" }, "version": { "$ref": "#/$defs/text" }
+            },
+            "if": { "properties": { "found": { "const": true } } },
+            "then": { "properties": { "path": { "type": "string", "minLength": 1 } } },
+            "else": { "properties": { "path": { "type": "null" }, "version": { "type": "null" } } }
+          }
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["name", "set", "value"],
+            "properties": { "name": { "type": "string" }, "set": { "type": "boolean" }, "value": { "$ref": "#/$defs/text" } },
+            "if": { "properties": { "set": { "const": true } } },
+            "then": { "properties": { "value": { "type": "string" } } },
+            "else": { "properties": { "value": { "type": "null" } } }
+          }
+        },
+        "capture_scope": { "$ref": "#/$defs/scope" },
+        "native_path": { "type": "boolean" },
+        "env_states": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["name", "state"], "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "pattern": "^[a-zA-Z_][a-zA-Z_0-9]*$", "not": { "pattern": "^[Pp][Aa][Tt][Hh]$" } },
+              "state": { "enum": ["unset", "empty", "nonempty"] }
+            }
+          }
+        }
+      },
+      "unevaluatedProperties": false,
+      "if": { "properties": { "schema": { "const": "driftx.snapshot.v2" } } },
+      "then": {
+        "required": ["capture_scope", "env_states"],
+        "properties": { "env": { "maxItems": 0 }, "capture_scope": { "contains": { "const": "env" } } },
+        "allOf": [
+          {
+            "if": { "properties": { "capture_scope": { "contains": { "const": "path" } } } },
+            "else": { "properties": { "path": { "maxItems": 0 }, "native_path": false } }
+          },
+          {
+            "if": { "properties": { "capture_scope": { "contains": { "const": "tools" } } } },
+            "else": { "properties": { "tools": { "maxItems": 0 } } }
+          }
+        ]
+      },
+      "else": { "properties": { "capture_scope": false, "env_states": false, "native_path": false } }
+    },
+    "snapshot": {
+      "type": "object",
+      "required": ["file", "written", "dry_run", "scope", "path_count", "tools_found", "tools_total", "env_set", "env_total", "snapshot"],
+      "properties": {
+        "file": { "type": "string" }, "written": { "type": "boolean" }, "dry_run": { "type": "boolean" },
+        "scope": { "$ref": "#/$defs/scope" }, "diagnostics": { "$ref": "#/$defs/diagnostics" },
+        "path_count": { "$ref": "#/$defs/count" }, "tools_found": { "$ref": "#/$defs/count" },
+        "tools_total": { "$ref": "#/$defs/count" }, "env_set": { "$ref": "#/$defs/count" },
+        "env_total": { "$ref": "#/$defs/count" }, "snapshot": { "$ref": "#/$defs/document" }
+      },
+      "if": { "properties": { "dry_run": { "const": true } } },
+      "then": { "properties": { "written": { "const": false } } },
+      "else": { "properties": { "written": { "const": true } } }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["name", "change", "left", "right"], "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" }, "change": { "enum": ["changed", "only_left", "only_right"] },
+          "left": { "$ref": "#/$defs/text" }, "right": { "$ref": "#/$defs/text" }
+        }
+      }
+    },
+    "stateOrNull": { "enum": [null, "unset", "empty", "nonempty"] },
+    "diff": {
+      "type": "object",
+      "required": ["left", "right", "identical", "scope", "os_changed", "arch_changed", "path", "tools", "env"],
+      "properties": {
+        "left": { "type": "string" }, "right": { "type": "string" }, "identical": { "type": "boolean" },
+        "scope": { "$ref": "#/$defs/scope" }, "os_changed": { "type": "boolean" }, "arch_changed": { "type": "boolean" },
+        "path": {
+          "type": "object", "required": ["equal", "reordered", "removed", "added"],
+          "properties": {
+            "equal": { "type": "boolean" }, "reordered": { "type": "boolean" },
+            "removed": { "$ref": "#/$defs/strings" }, "added": { "$ref": "#/$defs/strings" }
+          }
+        },
+        "tools": { "$ref": "#/$defs/changes" }, "env": { "$ref": "#/$defs/changes" },
+        "env_comparison": { "const": "state_only" }, "scope_gaps": { "$ref": "#/$defs/scope" },
+        "scope_mismatch": { "$ref": "#/$defs/scope" }, "diagnostics": { "$ref": "#/$defs/diagnostics" }
+      },
+      "if": { "required": ["env_comparison"] },
+      "then": {
+        "properties": {
+          "env": { "items": { "properties": { "left": { "$ref": "#/$defs/stateOrNull" }, "right": { "$ref": "#/$defs/stateOrNull" } } } }
+        }
+      }
+    },
+    "check": {
+      "type": "object",
+      "required": ["baseline", "scope", "probe_version", "captured_at", "diff"],
+      "properties": {
+        "baseline": { "type": "string" }, "scope": { "$ref": "#/$defs/scope" },
+        "probe_version": { "type": "boolean" }, "captured_at": { "type": "string" },
+        "use_snapshot_scope": { "const": true }, "tools_comparison": { "const": "location_only" },
+        "diagnostics": { "$ref": "#/$defs/diagnostics" },
+        "diff": { "$ref": "#/$defs/diff", "properties": { "right": { "const": "current" } } }
+      },
+      "if": { "required": ["use_snapshot_scope"] },
+      "then": {
+        "properties": {
+          "scope": { "contains": { "const": "env" } }, "probe_version": { "const": false },
+          "diff": { "required": ["env_comparison"] }
+        },
+        "if": { "properties": { "scope": { "contains": { "const": "tools" } } } },
+        "then": { "required": ["tools_comparison"] },
+        "else": { "properties": { "tools_comparison": false } }
+      },
+      "else": { "properties": { "tools_comparison": false } }
+    }
+  }
+}

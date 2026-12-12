@@ -166,6 +166,7 @@ func TestBinaryAcceptanceExamplesAndOutput(t *testing.T) {
 		{"snapshot", "--scope", "env", "--env-state-only", "states.json"},
 		{"diff", "--scope", "env", "--env-state-only", "before.json", "after.json"},
 		{"check", "--scope", "env", "states.json"},
+		{"check", "--use-snapshot-scope", "states.json"},
 	}
 	for i, args := range examples {
 		t.Run(fmt.Sprintf("帮助示例%d", i+1), func(t *testing.T) {
@@ -177,7 +178,9 @@ func TestBinaryAcceptanceExamplesAndOutput(t *testing.T) {
 			// 为每个 check 准备匹配采集范围，避免前一示例覆盖文件造成错误前置。
 			if args[0] == "check" {
 				snap := append([]string{"snapshot"}, args[1:]...)
-				if args[len(args)-1] == "states.json" {
+				if args[1] == "--use-snapshot-scope" {
+					snap = []string{"snapshot", "--scope", "env", "--env-state-only", "--vars-file", "vars.txt", "states.json"}
+				} else if args[len(args)-1] == "states.json" {
 					snap = append(snap, "--env-state-only")
 				}
 				h.run(0, snap...)

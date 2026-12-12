@@ -563,7 +563,7 @@ func decodeEnvelope(t *testing.T, raw string) output.Envelope {
 func decodeCheck(t *testing.T, raw string, ok bool) core.CheckReport {
 	t.Helper()
 	env := decodeEnvelope(t, raw)
-	if env.OK != ok || env.Command != "check" || env.Version != "0.9.0" || env.Result == nil {
+	if env.OK != ok || env.Command != "check" || env.Version != "0.10.0" || env.Result == nil {
 		t.Fatalf("envelope=%+v", env)
 	}
 	buf, err := json.Marshal(env.Result)

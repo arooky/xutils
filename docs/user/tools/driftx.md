@@ -37,6 +37,21 @@ driftx diff --scope env --env-state-only before.json after.json
 
 **可见范围**依然包含主机名和采集时间。若省略 `--scope env`，还会记录 PATH 和工具位置。显式开启版本探测时，工具可能读取环境并在版本首行输出敏感内容。请按需缩小采集范围。
 
+## 沿用快照里的变量和工具名单
+
+先把要追加的变量名逐行写入 vars.txt，只写名称。以下命令在私有目录执行，第一条会替换同名快照。
+
+```sh
+driftx snapshot --scope env --env-state-only --vars-file vars.txt states.json
+driftx check --use-snapshot-scope states.json
+```
+
+第二条只查询这份快照记录的变量，不需要原清单。无论详细模式还是 JSON 报告，都只比较未设置、空、非空三种状态。密码从一个非空值换成另一个非空值不会产生差异。
+
+如果 v2 基线还包括工具，命令只查找记录的工具名、比较位置，不启动工具或核验版本。输出可能包含工具路径、PATH 和主机名等个人信息。遇到旧 v2 的 PATH 拆分方式未知，可加 --diagnostics 查看说明。
+
+这个选项不与 --scope、--tools-file、--vars-file、--probe-version 或 --native-path 同用。v1 没有范围，复用时返回 3。可继续用普通 check 和原采集参数，或重新生成状态快照。遇到重复 JSON 成员、大小写不符的快照字段、状态记录混入原值等情况也应重新生成。[机器输出契约](../../schemas/driftx-output.schema.json)
+
 ## 使用提示
 
 沿用采集时的范围和清单。旧快照中的空数组无法说明当初是否采集了这一类。开启版本探测会运行找到的程序。默认保留旧的拆分规则。Windows 引号内含分号或 Unix 路径带有效空格时，请在新建快照与核对时都加 `--native-path`，可同时加 `--diagnostics` 查看原因。旧快照中已丢失的字符不能还原。也可以用 [envx](envx.md) 核对。

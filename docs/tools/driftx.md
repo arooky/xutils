@@ -1,6 +1,17 @@
 # driftx — 本机环境快照与差异
 
-> 状态：v0.9.0 可选环境变量状态快照 · 技术栈：Go · 版本目标：0.9.0
+> 状态：v0.10.0 按状态快照范围检查 · 技术栈：Go · 版本目标：0.10.0
+
+## 0.10.0 复用状态快照的范围与名单
+
+用 `driftx check --use-snapshot-scope states.json` 对照自描述的 v2 状态基线。适合从另一台机器收到状态快照、没有原清单文件时逐项比对。与按当前参数采集的普通 check 共用读取、状态投影、PATH 处理和差异报告。默认写出 v1 的行为不变。无新依赖、无外部版本探测、无全量环境枚举、无自动修改快照或系统。
+
+- 新开关仅适用于 check。与显式 `--scope`、`--tools-file`、`--vars-file`、`--native-path`、`--probe-version` 冲突，读文件前返回 2。状态投影强制生效，可重复声明 `--env-state-only`。基线仍须通过整份文档校验。v1 无法证明采集范围，此模式以 `invalid_snapshot` 返回 3，普通 check 和 diff 保留兼容。
+- 按规范顺序的 `capture_scope` 选择类别，逐一按 `env_states[].name` 和 `tools[].name` 的文件顺序查询，不追加冻结名，不重读清单。仅比较未设置、空串、非空三态，不比较或输出隐藏值。工具仅通过当前 LookPath 查找名称，拒绝路径式或含控制字符的工具名，不执行任何基线指定的路径、命令或版本查询。只比较是否找到及位置，基线即使有版本也不作为变化依据。需比较版本时，用普通 check 并明确指定可信名单及探测选项。
+- v2 新快照选中 path 时记录布尔字段 `native_path`，复用时沿用其值。旧 v2 缺此字段时使用默认拆分，无法确认旧基线是否用过原生模式，诊断提示该限制。主机名和时间不比，系统与架构仍比较。
+- [JSON 输出契约](../schemas/driftx-output.schema.json) 中 check 结果新增可选 `use_snapshot_scope:true`。此时 `scope` 为基线范围，`probe_version:false`，`diff.env_comparison="state_only"`，选中工具时 `tools_comparison="location_only"`。人类轨明示只比状态和工具位置，精简模式仍只列变化。同为 0，异为 1 且保留报告，参数错误 2，快照非法 3，缺失 4，权限不足 5。普通调用不增加上述报告字段。
+- 在结构体绑定前以 Go 标准库 JSON 分词器逐对象核对解码后的成员名。重复成员（含转义后相同）、已知字段大小写别名、v2 未声明字段、非工具位置与版本的 null 字段或混入原值、工具重名等均为 `invalid_snapshot`，不回显输入片段。v1 仍接受缺少旧可选元数据、工具版本和无关扩展字段。v1 和 v2 的成员语义按各自版本验证，记录名称仍按既有精确区分大小写规则。
+- 验收用合成探针核对实际读取名称、顺序和次数，覆盖预检查零采集、无外部执行、三态、旧 v2 与新路径模式、v1 回归、双轨与二进制示例。
 
 ## 0.9.0 只记录变量状态
 
@@ -134,7 +145,7 @@ snapshot保存、diff比较、check对照当前环境。范围为path/tools/env�
 | `--vars-file <path>` | **snapshot 与 check**：显式额外变量名清单（§2.1.4）。缺省 **不加**；`env` 关闭仍读校验。与 `diff` 同现时忽略，不读文件。check 在完整基线、tools-file 校验后读取 |
 | `-h, --help` | 显示根或当前动作的帮助及真实示例（§2.4） |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全，详见§2.4 |
-| `-V, --version` | 版本，输出 `driftx 0.9.0` |
+| `-V, --version` | 版本，输出 `driftx 0.10.0` |
 
 `--dry-run` 必须提供：snapshot 会写文件（conventions §1.2）。不成对 `--no-dry-run`。不成对 `--no-version`。
 
@@ -465,7 +476,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。子命�
 ```json
 {
   "tool": "driftx",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "command": "snapshot",
   "ok": true,
   "result": {
@@ -501,7 +512,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "command": "diff",
   "ok": false,
   "result": {
@@ -538,7 +549,7 @@ check 有差异（`diff.right` 是逻辑 `current`，不是路径）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "command": "check",
   "ok": false,
   "result": {
@@ -701,8 +712,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o d
 | `win-x64` | `driftx.exe` |
 | `linux-x64` / `osx-arm64` | `driftx` |
 
-- 当前版本 `0.9.0`，目标本地附注标签 `driftx-v0.9.0`；保留 `driftx-v0.7.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `driftx 0.9.0`。
+- 当前版本 `0.10.0`，目标本地附注标签 `driftx-v0.10.0`；保留 `driftx-v0.7.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `driftx 0.10.0`。
 - 项目位置：`xutils-go/cmd/driftx/` + `xutils-go/internal/driftx/{cli,core,output}`。
 - 每条 `--help` 示例有对应测试，含三条状态快照示例；人类轨 / `--json` / quiet / verbose 双轨及投影覆盖。门禁必须全量执行，不以只测 driftx 或交叉编译代替。
 

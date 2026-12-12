@@ -63,13 +63,17 @@ _driftx() {
   --tools-file|--vars-file) while IFS= read -r candidate; do COMPREPLY+=("$candidate"); done < <(compgen -f -- "$cur"); return 0 ;;
   *) if [[ "$cur" == -* ]]; then words='%s'; elif [[ -z "$action" ]]; then words='snapshot diff check'; else while IFS= read -r candidate; do COMPREPLY+=("$candidate"); done < <(compgen -f -- "$cur"); return 0; fi ;;
  esac
- for candidate in $words; do [[ "$candidate" == "$cur"* ]] && COMPREPLY+=("$candidate"); done
+ for candidate in $words; do
+   [[ "$candidate" == --use-snapshot-scope && ( "$action" == diff || "$action" == snapshot ) ]] && continue
+   [[ "$candidate" == "$cur"* ]] && COMPREPLY+=("$candidate")
+ done
  return 0
 }
 complete -F _driftx driftx
 `, flags), nil
 	case "zsh":
 		specs := []string{}
+		checkOptions := ""
 		fs.VisitAll(func(f *pflag.Flag) {
 			if f.Hidden {
 				return
@@ -83,12 +87,16 @@ complete -F _driftx driftx
 			case "tools-file", "vars-file":
 				suffix = "[读取清单]:file:_files"
 			}
+			if f.Name == "use-snapshot-scope" {
+				checkOptions = "'--" + f.Name + suffix + "'"
+				return
+			}
 			specs = append(specs, "'--"+f.Name+suffix+"'")
 			if f.Shorthand != "" {
 				specs = append(specs, "'-"+f.Shorthand+suffix+"'")
 			}
 		})
-		return "#compdef driftx\n_driftx() {\n local i\n for ((i=2;i<CURRENT;i++)); do [[ ${words[i]} == -- ]] && return 0; done\n _arguments -s " + strings.Join(specs, " ") + " '1:任务:(snapshot diff check)' '*:快照文件:_files'\n}\ncompdef _driftx driftx\n", nil
+		return "#compdef driftx\n_driftx() {\n local i\n for ((i=2;i<CURRENT;i++)); do [[ ${words[i]} == -- ]] && return 0; done\n local -a extra\n if (( ! ${words[(Ie)snapshot]} && ! ${words[(Ie)diff]} )); then extra=(" + checkOptions + "); fi\n _arguments -s $extra " + strings.Join(specs, " ") + " '1:任务:(snapshot diff check)' '*:快照文件:_files'\n}\ncompdef _driftx driftx\n", nil
 	case "pwsh":
 		quoted := []string{}
 		for _, w := range words {
@@ -113,6 +121,7 @@ Register-ArgumentCompleter -Native -CommandName driftx -ScriptBlock {
             elseif (-not ($words | Where-Object { $_ -in 'snapshot','diff','check' })) { $candidates=@('snapshot','diff','check') } }
  }
  foreach ($candidate in $candidates) {
+  if ($candidate -eq '--use-snapshot-scope' -and ($words -contains 'snapshot' -or $words -contains 'diff')) { continue }
   if ($candidate.StartsWith($wordToComplete,[StringComparison]::OrdinalIgnoreCase)) {
    [System.Management.Automation.CompletionResult]::new($candidate,$candidate,'ParameterValue',$candidate)
   }

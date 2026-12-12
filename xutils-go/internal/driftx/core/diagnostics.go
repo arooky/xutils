@@ -76,7 +76,10 @@ func (d *Diagnostics) Compare(left, right *Document, scope Scope, live bool) {
 
 func (d *Diagnostics) document(side string, doc *Document, scope Scope) {
 	if doc.Schema == StateSchema {
-		d.add(side, "snapshot", "", "conditions_unknown", "v2 已记录采集范围，路径模式与探测条件仍需核对")
+		d.add(side, "snapshot", "", "conditions_unknown", "v2 已记录采集范围，历史版本探测条件仍需核对")
+		if scope.Path && doc.hasRecords(ScopePath) && doc.NativePath == nil {
+			d.add(side, ScopePath, "", "path_mode_unknown", "旧状态快照未记录 PATH 模式，复用时按默认规则拆分")
+		}
 	} else {
 		d.add(side, "snapshot", "", "conditions_unknown", "v1 未记录范围、清单、路径模式和探测开关，请核对采集条件")
 	}

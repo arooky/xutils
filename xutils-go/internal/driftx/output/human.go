@@ -114,6 +114,12 @@ func FormatCheck(r *core.CheckReport, quiet bool) string {
 	b.WriteString(r.Baseline)
 	b.WriteString("\ncurrent    ")
 	b.WriteString(core.CurrentSide)
+	if r.UseSnapshotScope {
+		b.WriteString("\n采集范围   复用状态快照名单  " + strings.Join(r.Scope, ","))
+		if r.ToolsComparison == "location_only" {
+			b.WriteString("\n工具       仅比较位置，未核验版本")
+		}
+	}
 	appendLimits(&b, r.Diff)
 	b.WriteString("\nidentical  ")
 	if r.Diff.Identical {

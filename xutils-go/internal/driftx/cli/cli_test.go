@@ -41,7 +41,7 @@ func TestHelpAndVersion(t *testing.T) {
 		}
 	}
 	out, errb, exit := runCLI("-V")
-	if exit != 0 || strings.TrimSpace(out) != "driftx 0.9.0" {
+	if exit != 0 || strings.TrimSpace(out) != "driftx 0.10.0" {
 		t.Fatalf("version out=%q err=%q exit=%d", out, errb, exit)
 	}
 }
@@ -94,7 +94,7 @@ func TestJSONSnapshotAndDryRun(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatal(err)
 	}
-	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.9.0" {
+	if !env.OK || env.Tool != "driftx" || env.Command != "snapshot" || env.Version != "0.10.0" {
 		t.Fatalf("header=%+v", env)
 	}
 	raw, _ := json.Marshal(env.Result)
@@ -534,7 +534,7 @@ func TestToolsFileCLI(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.9.0" {
+	if env.Version != "0.10.0" {
 		t.Fatalf("version=%s", env.Version)
 	}
 	raw, _ := json.Marshal(env.Result)

@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory(prefix='driftx-zsh-consumer-') as temporary:
             initial+=collect(.1)
             if 'DRIFTX_READY> ' in initial: break
         assert 'DRIFTX_READY> ' in initial, initial
-        for query,required in [('driftx --complet','--completion'),('driftx --completion z','zsh')]:
+        for query,required in [('driftx --complet','--completion'),('driftx --completion z','zsh'),('driftx check --use-s','--use-snapshot-scope')]:
             os.write(master,query.encode()+b'\t')
             rendered=collect(.3)
             assert required in rendered, (query,rendered)

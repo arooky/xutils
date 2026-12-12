@@ -22,23 +22,24 @@ import (
 
 // Options 是解析后的 CLI 选项。
 type Options struct {
-	NativePath   bool
-	EnvStateOnly bool
-	Diagnostics  *core.Diagnostics
-	JSON         bool
-	Quiet        bool
-	Verbose      int
-	NoColor      bool
-	DryRun       bool
-	Help         bool
-	Version      bool
-	ScopeRaw     []string
-	Scope        core.Scope
-	ProbeVersion bool
-	ToolsFile    string
-	VarsFile     string
-	VarsFileSet  bool
-	Completion   string
+	UseSnapshotScope bool
+	NativePath       bool
+	EnvStateOnly     bool
+	Diagnostics      *core.Diagnostics
+	JSON             bool
+	Quiet            bool
+	Verbose          int
+	NoColor          bool
+	DryRun           bool
+	Help             bool
+	Version          bool
+	ScopeRaw         []string
+	Scope            core.Scope
+	ProbeVersion     bool
+	ToolsFile        string
+	VarsFile         string
+	VarsFileSet      bool
+	Completion       string
 }
 
 // StderrIsTTY 判定标准错误是否为终端（进度写 stderr，颜色跟随 stderr）。
@@ -291,6 +292,20 @@ func runCheck(opts Options, rest []string, probe core.Probe) core.Outcome {
 		out.Err = e
 		return out
 	}
+	var recorded *core.Document
+	if opts.UseSnapshotScope {
+		scope, e := doc.SnapshotScope()
+		if e != nil {
+			out.ExitCode, out.Err = core.ExitCodeFor(e), e
+			return out
+		}
+		recorded = doc
+		opts.Scope = scope
+		opts.NativePath = doc.NativePath != nil && *doc.NativePath
+		if opts.Diagnostics != nil {
+			opts.Diagnostics.NativePath = opts.NativePath
+		}
+	}
 	stateOnly := opts.Scope.Env && (opts.EnvStateOnly || doc.Schema == core.StateSchema)
 	if stateOnly {
 		if e := doc.ValidateStateSource(); e != nil {
@@ -319,6 +334,7 @@ func runCheck(opts Options, rest []string, probe core.Probe) core.Outcome {
 		extraVars = names
 	}
 	current, warns := core.CaptureEx(probe, core.CaptureConfig{
+		Recorded:     recorded,
 		EnvStateOnly: stateOnly,
 		Diagnostics:  opts.Diagnostics,
 		NativePath:   opts.NativePath,
@@ -330,7 +346,11 @@ func runCheck(opts Options, rest []string, probe core.Probe) core.Outcome {
 	if current == nil || (probe.Context != nil && probe.Context.Err() != nil) {
 		return out
 	}
-	diff := core.CompareDocuments(baseline, core.CurrentSide, doc, current, opts.Scope, opts.NativePath, stateOnly)
+	base := doc
+	if recorded != nil && opts.Scope.Tools {
+		base = doc.LocationOnly()
+	}
+	diff := core.CompareDocuments(baseline, core.CurrentSide, base, current, opts.Scope, opts.NativePath, stateOnly)
 	opts.Diagnostics.Compare(doc, current, opts.Scope, true)
 	rep := &core.CheckReport{
 		Diagnostics:  opts.Diagnostics,
@@ -340,6 +360,10 @@ func runCheck(opts Options, rest []string, probe core.Probe) core.Outcome {
 		CapturedAt:   current.CapturedAt,
 		Diff:         diff,
 		Warnings:     warns,
+	}
+	rep.UseSnapshotScope = opts.UseSnapshotScope
+	if opts.UseSnapshotScope && opts.Scope.Tools {
+		rep.ToolsComparison = "location_only"
 	}
 	out.Check = rep
 	if diff.Identical {
@@ -364,6 +388,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 	fs.BoolVar(&opts.DryRun, "dry-run", false, "只采集与预览，不写快照")
 	fs.StringArrayVar(&opts.ScopeRaw, "scope", nil, "采集/比较范围：path / tools / env（可重复或逗号分隔；缺省全开）")
 	diagnostics := fs.Bool("diagnostics", false, "说明未采集、未知与失败原因，JSON 增加 diagnostics")
+	fs.BoolVar(&opts.UseSnapshotScope, "use-snapshot-scope", false, "check 复用 v2 采集范围和名单，不执行版本探测")
 	fs.BoolVar(&opts.EnvStateOnly, "env-state-only", false, "环境变量只记录或比较未设置、空、非空三种状态（范围须包含 env）")
 	fs.BoolVar(&opts.NativePath, "native-path", false, "按系统规则拆分 PATH 并保留有效空白，比较时请使用相同模式")
 	fs.BoolVar(&opts.ProbeVersion, "probe-version", false, "查询已找到工具的版本（每项最多1秒）")
@@ -423,6 +448,15 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, cmd string, r
 			Message: msg,
 		}, core.ExitUsage), true
 	}
+	if fs.Changed("use-snapshot-scope") && cmd != "check" {
+		e := &core.Error{Code: core.CodeUsageError, Message: "--use-snapshot-scope 仅适用于 check"}
+		return opts, cmd, nil, emitFatal(stdout, stderr, opts, cmd, e, core.ExitUsage), true
+	}
+	if opts.UseSnapshotScope && (fs.Changed("scope") || fs.Changed("tools-file") || fs.Changed("vars-file") ||
+		fs.Changed("native-path") || fs.Changed("probe-version") || fs.Changed("env-state-only") && !opts.EnvStateOnly) {
+		e := &core.Error{Code: core.CodeUsageError, Message: "复用快照范围时不能另选范围、清单、PATH 模式、变量原值或版本探测"}
+		return opts, cmd, nil, emitFatal(stdout, stderr, opts, cmd, e, core.ExitUsage), true
+	}
 	if opts.EnvStateOnly && !opts.Scope.Env {
 		e := &core.Error{Code: core.CodeUsageError, Message: "--env-state-only 需要 --scope 包含 env"}
 		return opts, cmd, nil, emitFatal(stdout, stderr, opts, cmd, e, core.ExitUsage), true
@@ -466,6 +500,9 @@ func printHelp(w io.Writer, fs *pflag.FlagSet, command string) {
 	filtered.SortFlags = false
 	fs.VisitAll(func(f *pflag.Flag) {
 		if command == "diff" && (f.Name == "dry-run" || f.Name == "probe-version" || f.Name == "tools-file" || f.Name == "vars-file") {
+			return
+		}
+		if command != "" && command != "check" && f.Name == "use-snapshot-scope" {
 			return
 		}
 		if command == "check" && f.Name == "dry-run" {

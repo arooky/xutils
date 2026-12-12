@@ -45,7 +45,8 @@ v1 空数组无法确认采集范围，只有一侧记录不代表另一侧不�
 
 用法：driftx check [选项] <baseline>
 退出码：无差异0，有差异1。基线保持只读，当前环境只采集一次。
-部分基线必须使用采集时匹配的 --scope、清单与 --probe-version；快照不会从空数组猜测采集范围。
+v2 状态基线可用 --use-snapshot-scope 复用范围与名单，仅比较工具位置，不执行版本探测。
+普通检查部分基线必须使用采集时匹配的 --scope、清单与 --probe-version；快照不会从空数组猜测采集范围。
 先用 snapshot 保存 env.json；基线格式错误时重新采集，工具探测超时显示未知版本。
 --diagnostics 可解释未采集与版本未知。PATH 模式须与基线一致。
 JSON和详细输出可能包含变量原值，请妥善处理。
@@ -59,8 +60,10 @@ JSON和详细输出可能包含变量原值，请妥善处理。
   driftx check --scope env --vars-file vars.txt env.json
   # 先保存仅含变量状态的 states.json
   driftx check --scope env states.json
+  driftx check --use-snapshot-scope states.json
 
-用 --tools-file 或 --vars-file 指定与采集时相同的清单，避免将采集设置变化误认为环境变化。
+复用范围不能与 --scope、--tools-file、--vars-file、--native-path 或 --probe-version 同用。
+普通检查用 --tools-file 或 --vars-file 指定与采集时相同的清单，避免将采集设置变化误认为环境变化。
 `
 	default:
 		return `driftx — 保存环境快照并检查变化

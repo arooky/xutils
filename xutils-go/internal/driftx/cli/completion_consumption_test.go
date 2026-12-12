@@ -62,6 +62,8 @@ COMP_WORDS=(driftx --co); COMP_CWORD=1; _driftx
 [[ " ${COMPREPLY[*]} " == *' --completion '* ]] || exit 11
 COMP_WORDS=(driftx --completion z); COMP_CWORD=2; _driftx
 [[ "${COMPREPLY[*]}" == zsh ]] || exit 12
+COMP_WORDS=(driftx check --use-s); COMP_CWORD=2; _driftx
+[[ "${COMPREPLY[*]}" == --use-snapshot-scope ]] || exit 14
 COMP_WORDS=(driftx -- helper --co); COMP_CWORD=3; _driftx
 [[ ${#COMPREPLY[@]} == 0 ]] || exit 13
 `
@@ -155,6 +157,9 @@ $query='driftx --co'
 $completionResult=TabExpansion2 $query $query.Length
 $completedValues=@($completionResult.CompletionMatches | ForEach-Object { $_.CompletionText })
 if($completedValues -notcontains '--completion'){throw "未补出选项：$completedValues；程序=$((Get-Command driftx).Source)；错误=$($Error[0])"}
+$query='driftx check --use-s'
+$completionResult=TabExpansion2 $query $query.Length
+if($completionResult.CompletionMatches.CompletionText -notcontains '--use-snapshot-scope'){throw '未补出范围复用选项'}
 $query='driftx --completion z'
 $completionResult=TabExpansion2 $query $query.Length
 $completedValues=@($completionResult.CompletionMatches | ForEach-Object { $_.CompletionText })

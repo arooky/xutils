@@ -10,6 +10,7 @@ import (
 
 // CaptureConfig 控制采集范围与是否 spawn 版本旗标。
 type CaptureConfig struct {
+	Recorded     *Document // 非空时只查此 v2 基线的名单，不执行版本探测。
 	NativePath   bool
 	EnvStateOnly bool
 	Diagnostics  *Diagnostics
@@ -35,6 +36,10 @@ func CaptureWithScope(p Probe, scope Scope) *Document {
 func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 	if p.LookupEnv == nil || p.LookPath == nil || p.Now == nil || p.Hostname == nil {
 		panic("driftx: Probe 字段不能为 nil")
+	}
+	if cfg.Recorded != nil {
+		cfg.ProbeVersion = false
+		cfg.EnvStateOnly = true
 	}
 	if cfg.ProbeVersion && p.VersionOf == nil {
 		panic("driftx: 探测版本时 VersionOf 不能为 nil")
@@ -89,7 +94,12 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 		if timeout <= 0 {
 			timeout = DefaultVersionTimeout
 		}
-		names := MergeToolNames(ToolCatalog, cfg.ExtraTools)
+		var names []string
+		if cfg.Recorded != nil {
+			names = toolNames(cfg.Recorded.Tools)
+		} else {
+			names = MergeToolNames(ToolCatalog, cfg.ExtraTools)
+		}
 		doc.Tools = make([]ToolEntry, 0, len(names))
 		for _, name := range names {
 			if p.Context != nil && p.Context.Err() != nil {
@@ -128,9 +138,18 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 		if p.Context != nil && p.Context.Err() != nil {
 			return nil, nil
 		}
-		names := MergeToolNames(EnvCatalog, cfg.ExtraVars)
+		var names []string
+		if cfg.Recorded != nil {
+			names = cfg.Recorded.recordedNames()
+		} else {
+			names = MergeToolNames(EnvCatalog, cfg.ExtraVars)
+		}
 		if cfg.EnvStateOnly {
 			doc.Schema = StateSchema
+			if scope.Path {
+				native := cfg.NativePath
+				doc.NativePath = &native
+			}
 			doc.CaptureScope = scope.Names()
 			doc.EnvStates = make([]EnvState, 0, len(names))
 		} else {

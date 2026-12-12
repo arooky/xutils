@@ -1,9 +1,11 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
+	"unicode"
 )
 
 const (
@@ -28,6 +30,23 @@ func validateStateDocument(doc *Document, fields map[string]json.RawMessage) *Er
 	if fields["capture_scope"] == nil || err != nil || !scope.Env || !slices.Equal(doc.CaptureScope, scope.Names()) ||
 		(!scope.Path && len(doc.Path) > 0) || (!scope.Tools && len(doc.Tools) > 0) {
 		return invalidSnapshot("状态快照采集范围无效")
+	}
+	if fields["native_path"] != nil && (!scope.Path || doc.NativePath == nil) {
+		return invalidSnapshot("状态快照的 PATH 模式无效")
+	}
+	var tools []map[string]json.RawMessage
+	if json.Unmarshal(fields["tools"], &tools) != nil {
+		return invalidSnapshot("工具清单无效")
+	}
+	seenTools := make(map[string]bool, len(tools))
+	for i, t := range doc.Tools {
+		found := tools[i]["found"]
+		if t.Name == "" || strings.TrimSpace(t.Name) != t.Name || seenTools[t.Name] ||
+			!(bytes.Equal(found, []byte("true")) || bytes.Equal(found, []byte("false"))) ||
+			t.Found != (t.Path != nil) || t.Found && *t.Path == "" || !t.Found && t.Version != nil {
+			return invalidSnapshot("状态快照含无效或重复的工具记录")
+		}
+		seenTools[t.Name] = true
 	}
 	var entries []map[string]json.RawMessage
 	if len(doc.Env) != 0 || len(doc.EnvStates) == 0 || json.Unmarshal(fields["env_states"], &entries) != nil || len(entries) != len(doc.EnvStates) {
@@ -107,4 +126,27 @@ func (r *DiffReport) compareCoverage(left, right *Document) {
 			r.ScopeMismatch = append(r.ScopeMismatch, name)
 		}
 	}
+}
+
+// SnapshotScope 只复用已通过校验的 v2 元数据，不将未受信任的工具路径交给系统查找。
+func (d *Document) SnapshotScope() (Scope, *Error) {
+	if d.Schema != StateSchema {
+		return Scope{}, invalidSnapshot("v1 未记录采集范围，请显式指定 --scope 或重新生成状态快照")
+	}
+	for _, t := range d.Tools {
+		if t.Name == "." || t.Name == ".." || strings.ContainsAny(t.Name, "/\\:") || strings.IndexFunc(t.Name, unicode.IsControl) >= 0 {
+			return Scope{}, invalidSnapshot("复用清单时工具必须为名称，不能包含路径或控制字符")
+		}
+	}
+	return ParseScopeTokens(d.CaptureScope)
+}
+
+// 复用模式不探测版本，也不把“未探测”与已记录版本的差别误报成版本变化。
+func (d *Document) LocationOnly() *Document {
+	copyDoc := *d
+	copyDoc.Tools = slices.Clone(d.Tools)
+	for i := range copyDoc.Tools {
+		copyDoc.Tools[i].Version = nil
+	}
+	return &copyDoc
 }
