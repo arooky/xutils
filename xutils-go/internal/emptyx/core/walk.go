@@ -60,7 +60,7 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 	}
 
 	report := NewReport(req.Roots, req.MaxDepth, req.Exclude, req.Follow)
-	seen := map[string]struct{}{}
+	seen := map[string]string{}
 
 	for _, root := range req.Roots {
 		if err := ctx.Err(); err != nil {
@@ -127,13 +127,13 @@ func topLevelAccessError(root string, err error) Outcome {
 	}
 }
 
-func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[string]struct{}, req ScanRequest) error {
+func walkRoot(ctx context.Context, root string, report *EmptyReport, seen map[string]string, req ScanRequest) error {
 	ancestors := map[dirKey]struct{}{}
 	return visit(ctx, root, root, report, seen, req, ancestors)
 }
 
 // visit 递归访问一个节点。不用 filepath.WalkDir：它不进入符号链接目录，无法做祖先链 push/pop。
-func visit(ctx context.Context, root, path string, report *EmptyReport, seen map[string]struct{}, req ScanRequest, ancestors map[dirKey]struct{}) error {
+func visit(ctx context.Context, root, path string, report *EmptyReport, seen map[string]string, req ScanRequest, ancestors map[dirKey]struct{}) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -143,11 +143,11 @@ func visit(ctx context.Context, root, path string, report *EmptyReport, seen map
 		if path == root {
 			return err
 		}
-		appendDeepError(report, displayPath(root, path), err)
+		appendDeepError(report, path, err)
 		return nil
 	}
 
-	display := displayPath(root, path)
+	display := path
 
 	// 排除先于深度截断与跟随（设计文档 §2.2）；根自身不参与 glob。
 	if path != root && len(req.Exclude) > 0 {
@@ -180,7 +180,7 @@ func visit(ctx context.Context, root, path string, report *EmptyReport, seen map
 	return nil
 }
 
-func visitLink(ctx context.Context, root, path, display string, info os.FileInfo, report *EmptyReport, seen map[string]struct{}, req ScanRequest, ancestors map[dirKey]struct{}) error {
+func visitLink(ctx context.Context, root, path, display string, info os.FileInfo, report *EmptyReport, seen map[string]string, req ScanRequest, ancestors map[dirKey]struct{}) error {
 	_ = info
 	if !req.Follow {
 		report.SkippedLinks++
@@ -217,7 +217,7 @@ func visitLink(ctx context.Context, root, path, display string, info os.FileInfo
 	return enterDir(ctx, root, path, display, report, seen, req, ancestors)
 }
 
-func enterDir(ctx context.Context, root, path, display string, report *EmptyReport, seen map[string]struct{}, req ScanRequest, ancestors map[dirKey]struct{}) error {
+func enterDir(ctx context.Context, root, path, display string, report *EmptyReport, seen map[string]string, req ScanRequest, ancestors map[dirKey]struct{}) error {
 	var pushed dirKey
 	pushedOK := false
 	if req.Follow {
@@ -260,7 +260,7 @@ func enterDir(ctx context.Context, root, path, display string, report *EmptyRepo
 		return entries[i].Name() < entries[j].Name()
 	})
 	for _, e := range entries {
-		child := filepath.Join(path, e.Name())
+		child := childPath(path, e.Name())
 		if err := visit(ctx, root, child, report, seen, req, ancestors); err != nil {
 			return err
 		}
@@ -289,27 +289,44 @@ func appendDeepError(report *EmptyReport, path string, err error) {
 	})
 }
 
-func addItem(report *EmptyReport, seen map[string]struct{}, display, kind string, kinds KindSet) {
+func addItem(report *EmptyReport, seen map[string]string, display, kind string, kinds KindSet) {
 	if !kinds.Allows(kind) {
 		return
 	}
 	key := absKey(display)
-	if _, ok := seen[key]; ok {
-		return
+	if prev, ok := seen[key]; ok {
+		if prev == display || (!hasParent(prev) && !hasParent(display)) {
+			return
+		}
+		// 两个已访问的路径可能只在词法清理后相同。仅碰撞时核实，保留兄弟链接的独立路径。
+		left, haveLeft := dirID(prev)
+		right, haveRight := dirID(display)
+		if haveLeft && haveRight && left == right {
+			return
+		}
+		if haveRight {
+			key += "\x00id:" + string(right)
+		} else {
+			key += "\x00path:" + display
+		}
+		if _, ok := seen[key]; ok {
+			return
+		}
 	}
-	seen[key] = struct{}{}
+	seen[key] = display
 	report.Items = append(report.Items, Item{Path: display, Kind: kind})
 }
 
-func displayPath(root, path string) string {
-	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == "." {
-		return root
+// Unix 逐段解析链接后的 ..，不能在打开子项前用 Join 折叠。
+func childPath(dir, name string) string {
+	if hasParent(dir) {
+		return strings.TrimSuffix(dir, "/") + "/" + name
 	}
-	if strings.HasPrefix(rel, "..") {
-		return path
-	}
-	return filepath.Join(root, rel)
+	return filepath.Join(dir, name)
+}
+
+func hasParent(p string) bool {
+	return filepath.Separator == '/' && (strings.Contains(p, "/../") || strings.HasSuffix(p, "/.."))
 }
 
 func absKey(p string) string {

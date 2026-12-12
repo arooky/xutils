@@ -1,6 +1,6 @@
 # emptyx — 空文件与空目录检查器
 
-> 状态：v0.5.0 路径清单与扫描修正 · 技术栈：Go · 版本目标：0.5.0
+> 状态：v0.5.1 路径清单与扫描修正 · 技术栈：Go · 版本目标：0.5.1
 
 [日常用法与示例](../user/tools/emptyx.md) · 当前交付版本
 
@@ -13,6 +13,12 @@
 > emptyx 是 Go 项目（`xutils-go/`）的第六个工具，与 waitx / retryx / sizex / portcheck / dnsx 同线。落地路径：`cmd/emptyx` + `internal/emptyx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `emptyx-v*` 已覆盖。
 
 </details>
+
+## v0.5.1 保留目录参数指向的对象
+
+Unix 按文件系统顺序解析目录中的链接和其后的 `..`。例如 `link` 指向 `real/target` 时，扫描 `link/../data` 应检查 `real/data`。递归和展示路径均保留该参数，便于重新打开。Windows 维持既有平台规则。终点链接策略、排除模式、退出码与 JSON 结构不变。
+
+多根扫描时，词法绝对路径相同但对应不同对象的项不得互相覆盖。重复输入仍只展示一次。通过两个有同名空文件的根校验子目录、排除、深度、JSON、quiet 和 NUL 清单。
 
 ## v0.5.0 路径清单与扫描修正
 
@@ -127,7 +133,7 @@ v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3
 | `--exclude <glob>` | 排除匹配 glob 的路径，可重复（§2.2.2） |
 | `-L, --follow` | 跟随目录符号链接与 Windows junction 进入目标（§2.2.3）；缺省不跟随 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `emptyx 0.5.0` |
+| `-V, --version` | 版本，输出 `emptyx 0.5.1` |
 
 **不提供 `--dry-run`**：emptyx 默认不修改系统状态，扫描是只读遍历；`--dry-run` 无意义、不实现。本版也不做 `--remove`，因此没有「先 dry-run 再删」的路径。
 
@@ -168,7 +174,7 @@ v0.4.4 兼容：命令面、扫描规则、JSON schema 与退出码表与 v0.4.3
 其它：
 
 - 设备文件、socket 等非普通文件、非目录：跳过，不报为空项。
-- 多路径：分别扫描后合并；按展示路径 **Ordinal** 稳定排序；同一规范化绝对路径只保留首次（Windows 比较时忽略大小写）。去重键用 `filepath.Abs`，**不** `EvalSymlinks`（否则兄弟 DAG 会被去重吞掉）。
+- 多路径：分别扫描后合并；按展示路径 **Ordinal** 稳定排序；同一规范化绝对路径只保留首次（Windows 比较时忽略大小写）。去重键用 `filepath.Abs`，Unix 含中间父目录分量的不同写法发生键冲突时另核对实际对象，**不** `EvalSymlinks`（否则兄弟 DAG 会被去重吞掉）。
 - 先对全部顶层路径做 `Lstat`：任一不存在 → 退出码 **4**（不遍历）；任一顶层无权限 → 退出码 **5**（不遍历）。
 - 顶层目录的 `Lstat` 成功不保证可枚举；实际进入扫描根的 `ReadDir` 若因权限失败，同样返回 **5**、`permission_denied`、`result=null`，人类轨 stdout 为空。即使先前扫描根已发现空项，也不输出该部分报告。`-L` 跟随的顶层目录链接适用相同规则，错误展示保留输入的链接路径；不传 `-L` 时仍只跳过链接。
 - 深层遍历出错（子项无权限等）：跳过该子树，记入 `result.errors`，继续，退出码 **1**。
@@ -251,7 +257,7 @@ v0.4.4 起示例以用户自己的目录 `.` 运行，不再依赖仓库夹具�
 |---|----------|------------------------------|
 | 1 | `emptyx --kind file .` | 人类轨按路径升序输出 `file\tbuild/empty.txt`、`file\tsub/z.txt`、`file\tz.txt`；不含非空文件与非空目录 |
 | 2 | `emptyx --kind dir --exclude build .` | 输出 `dir\tempty`、`dir\tsub/deeper`；`build/` 下空目录与空文件都不出现（排除不进入） |
-| 3 | `emptyx --json --kind file .` | `ok=true`、`version="0.5.0"`，`result.items` 与示例 1 的命中集合一致，`empty_files=3`、`empty_dirs=0` |
+| 3 | `emptyx --json --kind file .` | `ok=true`、`version="0.5.1"`，`result.items` 与示例 1 的命中集合一致，`empty_files=3`、`empty_dirs=0` |
 | 4 | `emptyx --max-depth 0 .` | 只输出深度 0 的 `dir\tempty` 与 `file\tz.txt`；`sub/`、`build/` 内项不出现 |
 | 5 | `emptyx -q --kind dir .` | stdout 每行仅路径：`build/empty-cache`、`empty`、`sub/deeper`；不带 `dir<TAB>` 前缀 |
 | 6 | `emptyx -0 --kind file .` | 与示例 1 的三条路径相同，每条路径后仅一个 NUL |
@@ -320,7 +326,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "emptyx",
   "ok": true,
   "result": {
@@ -347,7 +353,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "emptyx",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "command": "emptyx",
   "ok": false,
   "result": null,
@@ -455,12 +461,12 @@ file	z.txt
 
 ### 7.2 交叉点文件（实现阶段最小范围）
 
-| 文件 | v0.5.0 | 说明 |
+| 文件 | v0.5.1 | 说明 |
 |------|------|------|
 | `xutils-go/go.mod` | 不改 | 无新 module；复用已有 pflag |
 | `scripts/smoke/cases/emptyx.ps1` | 改 | emptyx 段版本与帮助示例断言随本版同步；代表任务用临时目录含空文件/空目录/`build` 排除 |
 | `.github/workflows/release-go.yml` | 不改 | `emptyx-v*` 已覆盖 |
-| `README.md` | 改 | 工具状态表 emptyx 行升到 v0.5.0 |
+| `README.md` | 改 | 工具状态表 emptyx 行升到 v0.5.1 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
 | `samples/generate.ps1` | 不改 | v0.4.4 起根示例改用用户自建演示目录（§2.4.1），不再扫描 `tree` 夹具；跟随用例用临时 junction |
 | `xutils-go/internal/*` 共享提取 | 不提取 | 独立 `internal/emptyx` |
@@ -484,8 +490,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/emptyx     ./cmd/emptyx
 | `win-x64` | `emptyx.exe` |
 | `linux-x64` / `osx-arm64` | `emptyx` |
 
-- 版本 `0.5.0`，目标本地附注标签 `emptyx-v0.5.0`。不覆盖已有标签。
-- `-V/--version` 输出 `emptyx 0.5.0`。
+- 版本 `0.5.1`，目标本地附注标签 `emptyx-v0.5.1`。不覆盖已有标签。
+- `-V/--version` 输出 `emptyx 0.5.1`。
 - 项目位置：`xutils-go/cmd/emptyx/` + `xutils-go/internal/emptyx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
