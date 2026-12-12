@@ -315,19 +315,34 @@ ListResult list_targets(std::string_view path_utf8, std::span<const std::string>
     return out;
 }
 
-ReadResult read_all_bytes(std::string_view open_utf8) {
+ReadResult read_all_bytes(std::string_view open_utf8, bool path_list) {
     const auto path = utf8_to_path(open_utf8);
     const std::string shown(open_utf8);
+    auto not_regular = [&]() {
+        return fail_read("invalid_path", "路径清单必须是普通文件，不能是链接：" + shown, kExitInvalid);
+    };
 #ifdef _WIN32
     WinHandle file;
     file.handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-                              nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+                              nullptr, OPEN_EXISTING,
+                              path_list ? FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS : FILE_ATTRIBUTE_NORMAL, nullptr);
     if (file.handle == INVALID_HANDLE_VALUE) {
         const DWORD err = GetLastError();
+        if (path_list && (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND)) {
+            return fail_read("not_found", "找不到路径清单：" + shown, kExitNotFound);
+        }
         if (err == ERROR_ACCESS_DENIED) {
             return fail_read("permission_denied", "权限不足：" + shown, kExitPermission);
         }
         return fail_read("io_error", "无法读取：" + shown, kExitNo);
+    }
+    if (path_list) {
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (GetFileType(file.handle) != FILE_TYPE_DISK) return not_regular();
+        if (!GetFileInformationByHandle(file.handle, &info)) {
+            return fail_read("io_error", "无法检查路径清单：" + shown, kExitNo);
+        }
+        if (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) return not_regular();
     }
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(file.handle, &size) || size.QuadPart < 0 ||
@@ -353,15 +368,20 @@ ReadResult read_all_bytes(std::string_view open_utf8) {
     // 显式 FIFO 的 open 会阻塞到对端打开。先 stat 并跟随链接：成功且既非普通文件也非目录
     //（FIFO、套接字、设备，以及指向它们的符号链接）时直接失败，不打开。stat 失败则保持下面的 open 路径。
     struct stat pre {};
-    if (::stat(path.c_str(), &pre) == 0 && !S_ISREG(pre.st_mode) && !S_ISDIR(pre.st_mode)) {
+    if (path_list && ::lstat(path.c_str(), &pre) == 0 && !S_ISREG(pre.st_mode)) return not_regular();
+    if (!path_list && ::stat(path.c_str(), &pre) == 0 && !S_ISREG(pre.st_mode) && !S_ISDIR(pre.st_mode)) {
         return fail_read("io_error", "无法读取：" + shown, kExitNo);
     }
     PosixFd file;
     // 非阻塞打开消除 stat 与 open 之间被替换为 FIFO 的等待窗口；
     // 下方 fstat 校验并读取同一个句柄，普通文件读取不受 O_NONBLOCK 影响。
-    file.fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    file.fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | (path_list ? O_NOFOLLOW : 0));
     if (file.fd < 0) {
         const int err = errno;
+        if (path_list && (err == ENOENT || err == ENOTDIR)) {
+            return fail_read("not_found", "找不到路径清单：" + shown, kExitNotFound);
+        }
+        if (path_list && err == ELOOP) return not_regular();
         if (err == EACCES || err == EPERM) {
             return fail_read("permission_denied", "权限不足：" + shown, kExitPermission);
         }
@@ -372,6 +392,7 @@ ReadResult read_all_bytes(std::string_view open_utf8) {
         return fail_read("io_error", "无法读取：" + shown, kExitNo);
     }
     if (!S_ISREG(st.st_mode)) {
+        if (path_list) return not_regular();
         // 目录能打开，但 read 会失败：这是读取中途的 I/O，不是打开拒绝。
         // FIFO / socket 可能阻塞，与原先 seek 失败一样直接记无法读取，不读。
         if (!S_ISDIR(st.st_mode)) {

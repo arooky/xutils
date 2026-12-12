@@ -31,7 +31,7 @@ VERSION_UPDATES = {
     "dnsx": ("0.12.0", "0.12.2", 14),
     "driftx": ("0.7.0", "0.11.0", 7),
     "emptyx": ("0.4.4", "0.5.1", 2),
-    "encx": ("0.12.0", "0.12.2", 3),
+    "encx": ("0.12.0", "0.13.0", 3),
     "envx": ("0.6.0", "0.7.0", 2),
     "gitrecent": ("0.7.0", "0.8.0", 5),
     "gitwhy": ("0.6.0", "0.7.0", 6),
@@ -251,9 +251,37 @@ def verify_structure(original, run):
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "encx":
+            anchor = "    Invoke-Case -Name '-V 输出版本'"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    $listFile = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($encxMain + [char]0))
+        Invoke-Case -Name '只读 NUL 路径清单' -Exe $Encx -Expect 0 `
+            -CliArgs @('--files0-from', $listFile, '--json') `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate {
+                param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.files.Count -eq 1 -and $o.result.files[0].path -ceq $encxMain
+            }
+        [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($encxMain))
+        Invoke-Case -Name '拒绝截断 NUL 清单' -Exe $Encx -Expect 3 `
+            -CliArgs @('--files0-from', $listFile, '--json') `
+            -RequiresPath $Encx -SkipReason $EncxSkipReason `
+            -Validate {
+                param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.error.code -eq 'invalid_path' -and $null -eq $o.result
+            }
+    } finally {
+        [System.IO.File]::Delete($listFile)
+    }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
             # 版本和 man 同时使用正则，另三处 JSON 字符串在上表中精确校验。
             assert expected_chunk.count(r"0\.12\.0") == 2
-            expected_chunk = expected_chunk.replace(r"0\.12\.0", r"0\.12\.2")
+            expected_chunk = expected_chunk.replace(r"0\.12\.0", r"0\.13\.0")
         if name == "envx":
             # 仅在框架依赖 apphost 下传入明确的私有运行时根，Windows 与 Linux 同一规则。
             before = "if (-not $IsWindows -and (Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($exeFull,"

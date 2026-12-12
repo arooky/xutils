@@ -6,6 +6,7 @@
 #include "core/glob.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <iostream>
 #include <string>
 #include <string_view>
@@ -216,6 +217,38 @@ bool reject_stdin_backup(output::Report& report, DashMode mode, bool backup) {
     return true;
 }
 
+// 清单完整验证后才把路径交给只读命令。绝不把记录重新送入 CLI11。
+bool read_paths(output::Report& report, const std::string& source, const std::vector<std::string>& arguments,
+                std::vector<std::string>& paths) {
+    auto fail = [&](int code, std::string kind, std::string message) {
+        report.exit_code = code;
+        report.error = output::ErrorInfo{std::move(kind), std::move(message)};
+        return false;
+    };
+    if (!arguments.empty() || source.empty()) {
+        return fail(core::kExitUsage, "usage_error", "--files0-from 需要清单来源，不能与位置路径混用");
+    }
+    auto read = source == "-" ? core::read_stdin_bytes() : core::read_all_bytes(source, true);
+    if (!read.ok) return fail(read.exit_code, read.error_code, read.error_message);
+    if (source == "-" && (std::cin.bad() || std::ferror(stdin))) {
+        return fail(core::kExitNo, "io_error", "无法从标准输入读取路径清单");
+    }
+    if (read.bytes.empty()) return true;
+    if (!core::is_valid_utf8(read.bytes)) {
+        return fail(core::kExitInvalid, "invalid_encoding", "路径清单不是有效的 UTF-8");
+    }
+    std::string_view bytes(reinterpret_cast<const char*>(read.bytes.data()), read.bytes.size());
+    while (!bytes.empty()) {
+        const auto end = bytes.find('\0');
+        if (end == 0 || end == std::string_view::npos) {
+            return fail(core::kExitInvalid, "invalid_path", "路径清单含空项或缺少末尾 NUL");
+        }
+        paths.emplace_back(bytes.substr(0, end));
+        bytes.remove_prefix(end + 1);
+    }
+    return true;
+}
+
 struct Converted {
     output::FileReport file;
     std::vector<std::byte> encoded;
@@ -291,13 +324,13 @@ Converted newline_buffer(std::string display, const std::vector<std::byte>& byte
 
 }  // namespace
 
-output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths,
+output::Report exec_inspect(const GlobalOptions& opts, const std::vector<std::string>& arguments,
                             const std::optional<std::string>& expect_encoding,
                             const std::optional<std::string>& expect_newline, bool control_characters,
                             const std::vector<std::string>& exclude) {
     output::Report report;
     report.command = "inspect";
-    if (paths.empty()) {
+    if (!opts.files0_from && arguments.empty()) {
         report.exit_code = core::kExitUsage;
         report.error = output::ErrorInfo{"usage_error", "缺少路径参数（stdin 请显式使用 -）"};
         return report;
@@ -312,16 +345,12 @@ output::Report exec_inspect(const GlobalOptions& /*opts*/, const std::vector<std
         report.error = output::ErrorInfo{"usage_error", "非法换行名：" + *expect_newline};
         return report;
     }
-    const auto dash = classify_dash(paths);
-    if (reject_dash_mix(report, dash)) {
-        return report;
-    }
-    if (!apply_exclude(report, exclude)) {
-        return report;
-    }
-
+    if (reject_dash_mix(report, classify_dash(arguments)) || !apply_exclude(report, exclude)) return report;
+    std::vector<std::string> listed_paths;
+    if (opts.files0_from && !read_paths(report, *opts.files0_from, arguments, listed_paths)) return report;
+    const auto& paths = opts.files0_from ? listed_paths : arguments;
     for (const auto& p : paths) {
-        if (p == "-") {
+        if (!opts.files0_from && p == "-") {
             auto read = core::read_stdin_bytes();
             auto f = inspect_bytes("-", read.bytes, expect_encoding, expect_newline, control_characters);
             bump(report, f.exit_code);
@@ -558,7 +587,7 @@ output::Report exec_newline(const GlobalOptions& opts, const std::vector<std::st
     return report;
 }
 
-output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::string>& paths,
+output::Report exec_find(const GlobalOptions& opts, const std::vector<std::string>& arguments,
                          std::string not_encoding, const std::vector<std::string>& exclude) {
     output::Report report;
     report.command = "find";
@@ -572,21 +601,17 @@ output::Report exec_find(const GlobalOptions& /*opts*/, const std::vector<std::s
     const std::string want = core::encoding_name(*parsed);
     report.not_encoding = want;
 
-    if (paths.empty()) {
+    if (!opts.files0_from && arguments.empty()) {
         report.exit_code = core::kExitUsage;
         report.error = output::ErrorInfo{"usage_error", "缺少路径参数"};
         return report;
     }
-    const auto dash = classify_dash(paths);
-    if (reject_dash_mix(report, dash)) {
-        return report;
-    }
-    if (!apply_exclude(report, exclude)) {
-        return report;
-    }
-
+    if (reject_dash_mix(report, classify_dash(arguments)) || !apply_exclude(report, exclude)) return report;
+    std::vector<std::string> listed_paths;
+    if (opts.files0_from && !read_paths(report, *opts.files0_from, arguments, listed_paths)) return report;
+    const auto& paths = opts.files0_from ? listed_paths : arguments;
     for (const auto& p : paths) {
-        if (p == "-") {
+        if (!opts.files0_from && p == "-") {
             auto read = core::read_stdin_bytes();
             auto f = inspect_bytes("-", read.bytes, std::nullopt, std::nullopt, false);
             const bool hit = !f.encoding || *f.encoding != want;

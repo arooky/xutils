@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@ struct GlobalOptions {
     bool quiet = false;
     bool no_color = false;
     int verbose = 0;
+    std::optional<std::string> files0_from;
 };
 
 #ifdef _WIN32

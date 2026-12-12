@@ -10,6 +10,7 @@ inline constexpr std::string_view kHelpDescription = R"(检查文本编码和换
   encx README.txt
   encx --expect-encoding utf-8 README.txt
 
+只读清单：--files0-from 文件或 -，每个 UTF-8 路径以 NUL 结束，不能混用位置路径。
 短文本可能兼容多种编码。检查结果与预期不符时退出 1。
 convert 和 newline 默认会改写文件，请先用 --dry-run 预览。)";
 
@@ -23,17 +24,19 @@ inline std::string_view help_examples(std::string_view command) {
   encx inspect README.txt
   encx inspect --expect-encoding utf-8 README.txt
   encx inspect -
+  encx inspect --files0-from paths.bin --json
 
-文件和目录只读检查；目录默认递归，单独 - 从标准输入读取。
+paths.bin 是以 NUL 分隔并终止的 UTF-8 路径清单。文件和目录只读检查；目录默认递归，单独 - 从标准输入读取。
 --expect-encoding / --expect-newline 不符合预期时退出 1。
 常用输出选项：--json 输出 JSON；-q 仅结果；-v 显示详细诊断。
 )";
     if (command == "find") return R"(
 示例（src 为待检查的目录）：
   encx find src
+  encx find --files0-from paths.bin --json
   encx find --not utf-8 --exclude "*.bin" src
 
-默认列出非 UTF-8 文件；发现匹配文件退出 1，没有匹配退出 0。
+paths.bin 是以 NUL 分隔并终止的 UTF-8 路径清单。默认列出非 UTF-8 文件；发现匹配文件退出 1，没有匹配退出 0。
 目录默认递归，不跟随目录链接。--json 输出完整检查结果。
 )";
     if (command == "convert") return R"(

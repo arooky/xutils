@@ -38,6 +38,7 @@ for command in [None, "inspect", "find", "convert", "newline", "completion", "ma
         folder = root / (name + "-" + str(i))
         folder.mkdir()
         (folder / "README.txt").write_bytes(original)
+        (folder / "paths.bin").write_bytes(b"README.txt\0")
         (folder / "src").mkdir()
         (folder / "src/a.txt").write_bytes(original)
         words = shlex.split(example)[1:]

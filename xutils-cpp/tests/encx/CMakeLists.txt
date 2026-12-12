@@ -25,7 +25,12 @@ add_test(NAME encx_atomic_failure_tests COMMAND encx_atomic_failure_tests)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(encx_read_race_tests test_read_race.cpp)
   target_link_libraries(encx_read_race_tests PRIVATE encx_core)
-  target_link_options(encx_read_race_tests PRIVATE "-Wl,--wrap=open")
+  target_link_options(encx_read_race_tests PRIVATE "-Wl,--wrap=open" "-Wl,--wrap=__open_2")
   add_test(NAME encx_read_race_tests COMMAND encx_read_race_tests)
   set_tests_properties(encx_read_race_tests PROPERTIES TIMEOUT 10)
 endif()
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME encx_files0 COMMAND "${Python3_EXECUTABLE}" -X utf8
+  "${CMAKE_CURRENT_SOURCE_DIR}/files0.py" "$<TARGET_FILE:encx>")
+set_tests_properties(encx_files0 PROPERTIES TIMEOUT 90)

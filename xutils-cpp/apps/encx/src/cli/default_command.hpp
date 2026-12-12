@@ -12,13 +12,13 @@ inline bool default_inspect_requested(const std::vector<std::string>& args) {
     for (std::size_t i = 1; i < args.size(); ++i) {
         const std::string_view word = args[i];
         if (word == "--") return true;
-        if (word == "--expect-encoding" || word == "--expect-newline" || word == "--exclude") {
+        if (word == "--expect-encoding" || word == "--expect-newline" || word == "--exclude" || word == "--files0-from") {
             inspection_option = true;
             if (i + 1 < args.size()) ++i;
             continue;
         }
         if (word.starts_with("--expect-encoding=") || word.starts_with("--expect-newline=") ||
-            word.starts_with("--exclude=") || word == "--control-characters") {
+            word.starts_with("--files0-from=") || word.starts_with("--exclude=") || word == "--control-characters") {
             inspection_option = true;
             continue;
         }

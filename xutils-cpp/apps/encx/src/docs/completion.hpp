@@ -105,7 +105,7 @@ _encx_complete() {
         token="${words[k]}"
         case "$token" in
             --) literal=1; subcmd="${subcmd:-inspect}"; break ;;
-            --from|--to|--not|--exclude|--expect-encoding|--expect-newline)
+            --from|--to|--not|--files0-from|--exclude|--expect-encoding|--expect-newline)
                 skip=1
                 ;;
             -) subcmd="${subcmd:-inspect}" ;;
@@ -133,8 +133,8 @@ _encx_complete() {
     local -a subcmds=(inspect find convert newline completion man)
     local -a global_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V)
     local -a artifact_opts=(--quiet -q --verbose -v --no-color --help -h --version -V)
-    local -a inspect_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --expect-encoding --expect-newline --control-characters --exclude)
-    local -a find_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --not --exclude)
+    local -a inspect_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --expect-encoding --expect-newline --control-characters --files0-from --exclude)
+    local -a find_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --not --files0-from --exclude)
     local -a convert_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --from --to --dry-run --backup --exclude)
     local -a newline_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --from --to --dry-run --backup --exclude)
 
@@ -194,6 +194,11 @@ _encx_complete() {
     fi
     if [[ "$previous" == "--expect-newline" && ( "$subcmd" == "inspect" || -z "$subcmd" ) ]]; then
         _encx_offer "$current" "${expect_nl[@]}"
+        return 0
+    fi
+    if [[ "$previous" == "--files0-from" ]]; then
+        COMPREPLY=()
+        _encx_files
         return 0
     fi
     if [[ "$previous" == "--exclude" ]]; then
@@ -272,8 +277,8 @@ _encx() {
     subcmds=(inspect find convert newline completion man)
     global_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V)
     artifact_opts=(--quiet -q --verbose -v --no-color --help -h --version -V)
-    inspect_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --expect-encoding --expect-newline --control-characters --exclude)
-    find_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --not --exclude)
+    inspect_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --expect-encoding --expect-newline --control-characters --files0-from --exclude)
+    find_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --not --files0-from --exclude)
     convert_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --from --to --dry-run --backup --exclude)
     newline_opts=(--json --quiet -q --verbose -v --no-color --help -h --version -V --from --to --dry-run --backup --exclude)
 
@@ -292,7 +297,7 @@ _encx() {
         case "$w" in
             --) literal=1; subcmd="${subcmd:-inspect}"; break ;;
             -) subcmd="${subcmd:-inspect}" ;;
-            --from|--to|--not|--exclude|--expect-encoding|--expect-newline) skip=1 ;;
+            --from|--to|--not|--files0-from|--exclude|--expect-encoding|--expect-newline) skip=1 ;;
             -*) ;;
             *)
                 if [[ -z "$subcmd" ]]; then
@@ -328,6 +333,9 @@ _encx() {
         chosen=("${encodings[@]}")
     elif [[ "$prev" == "--expect-newline" && ( "$subcmd" == "inspect" || -z "$subcmd" ) ]]; then
         chosen=("${expect_nl[@]}")
+    elif [[ "$prev" == "--files0-from" ]]; then
+        _files
+        return
     elif [[ "$prev" == "--exclude" ]]; then
         return 0
     elif [[ "$subcmd" == "completion" ]]; then
@@ -398,11 +406,11 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
     $subcommands = @('inspect','find','convert','newline','completion','man')
     $globalOpts = @('--json','--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V')
     $artifactOpts = @('--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V')
-    $inspectOpts = $globalOpts + @('--expect-encoding','--expect-newline','--control-characters','--exclude')
-    $findOpts = $globalOpts + @('--not','--exclude')
+    $inspectOpts = $globalOpts + @('--expect-encoding','--expect-newline','--control-characters','--files0-from','--exclude')
+    $findOpts = $globalOpts + @('--not','--files0-from','--exclude')
     $convertOpts = $globalOpts + @('--from','--to','--dry-run','--backup','--exclude')
     $newlineOpts = $globalOpts + @('--from','--to','--dry-run','--backup','--exclude')
-    $valueOpts = @('--from','--to','--not','--exclude','--expect-encoding','--expect-newline')
+    $valueOpts = @('--from','--to','--not','--files0-from','--exclude','--expect-encoding','--expect-newline')
 
     function Unquote-Encx([string]$text) {
         if ([string]::IsNullOrEmpty($text)) { return '' }
@@ -481,6 +489,7 @@ Register-ArgumentCompleter -Native -CommandName encx -ScriptBlock {
     elseif ($prev -eq '--not' -and $sub -eq 'find') { $cands = $encodings }
     elseif ($prev -eq '--expect-encoding' -and ($sub -eq 'inspect' -or -not $sub)) { $cands = $encodings }
     elseif ($prev -eq '--expect-newline' -and ($sub -eq 'inspect' -or -not $sub)) { $cands = $expectNl }
+    elseif ($prev -eq '--files0-from') { $fileMode = $true; $cands = @() }
     elseif ($prev -eq '--exclude') { $cands = @() }
     elseif ($sub -eq 'completion') {
         if ($current.StartsWith('-')) { $cands = $artifactOpts } else { $cands = $shells }

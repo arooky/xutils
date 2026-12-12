@@ -1,14 +1,22 @@
 # encx — 文本编码与换行检查/转换
 
-> 状态：v0.12.2 · 技术栈：C++（CMake + vcpkg）· 当前版本目标：0.12.2 · 日期：2026-12-12
+> 状态：v0.13.0 · 技术栈：C++（CMake + vcpkg）· 当前版本目标：0.13.0 · 日期：2026-12-13
 
 [日常用法与示例](../user/tools/encx.md) · 当前交付版本
 
-> 当前默认入口、帮助和验收要求见下方 v0.12.0 节；旧版本段落保留演进记录，不代表本版已经验收通过。
+> 当前清单入口见 v0.13.0 节，默认入口及帮助沿用下方日常用法；旧版本段落保留演进记录，不代表本版已经验收通过。
 
 ## 现行契约
 
 直接给文件名只检查编码和换行。筛选文件用 `find`。改写前先查[编码名](#22-编码名)，再对 `convert` 或 `newline` 使用 `--dry-run` 预览。实际改写针对文件路径，单独的 `-` 采用[标准输入过滤](#27-stdin)。
+
+### v0.13.0 只读 NUL 路径清单
+
+`encx [inspect|find] --files0-from <文件|-> [选项]` 与 Linex 的同名选项使用相同输入格式。可用 `encx --files0-from paths.bin --json` 读取查找结果。只传一次，不能同时指定位置路径（包括 `--` 后面的路径和单独的 `-`）或工件命令，误用返回 2。只有默认检查、`inspect` 和 `find` 接受清单。`convert`、`newline` 即使指定 `--dry-run` 也拒绝清单，不提供批量改写。
+
+- 清单来源是普通文件或 `-` 指定的标准输入。读取文件时在已打开的句柄上复核类型并拒绝末段链接、目录和设备。逐项按严格 UTF-8 解释，每项都须以 NUL 字节终止，不去 BOM、空白或换行。以当前工作目录为基准，依次处理，保留重复。清单内容不再解析选项、工件命令或响应文件，`-` 也指字面文件。原有位置参数 `-` 的标准输入行为不变。
+- 在处理任何目标前完整验证清单，内存占用与清单大小相关。空文件表示零个目标，成功时 `result.files=[]`，无默认扫描。空项、缺末尾 NUL、来源类型错误返回 `invalid_path` / 3，非法 UTF-8 返回 `invalid_encoding` / 3。清单不存在、权限不足、读取失败依次为 `not_found` / 4、`permission_denied` / 5、`io_error` / 1。清单失败时 JSON 的 `result=null`，人读模式只向 stderr 写诊断。
+- 合法清单沿用原有双轨报告与逐项错误处理，单项失败不阻断后项，混合成败沿用 `partial_failure` 和原退出码优先级。`inspect` 保留期望检查，目录仍递归并支持 `--exclude`。`find` 只报告匹配项和错误，匹配计数及退出码不变。路径含控制字符时推荐使用 `--json`。
 
 结合[退出码](#3-退出码表)和[机器报告](#4-json-输出)判断检查结果。写出报告失败后应先核实原文件，避免重复转换。附录保存早期命令和交付沿革。
 
@@ -70,7 +78,7 @@ JSON 的 `command` 记录实际操作（`inspect` / `find` / `convert` / `newlin
 | `-q, --quiet` | 只输出结果本身：`inspect` 每文件一行 `path encoding newline`；`find` 每命中一行路径；`convert`/`newline` 对**文件**只打印发生（或 dry-run 将发生）变更的路径。stdin 过滤器人类轨非 dry-run 时 stdout **只**放转换体，`-q` 不另印路径。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每文件 size / 检测备注；可叠加 `-vv`。stdout 结果轨不受 verbose 影响。stdin 过滤器人类轨非 dry-run 时，`converted` / `rewrote newlines` 状态行仅 `-v` 写 stderr |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀人类轨 Encoding/Newline 标签，无色时键名与取值仍在 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.12.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `encx 0.13.0` |
 | `--dry-run` | **仅 `convert` / `newline`**：报告将改哪些文件（或 stdin 将发生的变更），不写盘、**不吐转换体**、**不写 `.bak`**。`inspect` / `find` 只读，不提供本 flag |
 | `--backup` | **v0.7，仅 `convert` / `newline`**。对真实路径且即将写回（`changed=true`、非 `--dry-run`）时，写回前把已读原字节复制为同目录 `<文件名>.bak`（如 `main.cpp.bak`；已存在则覆盖）。`changed=false` 不写 `.bak`。stdin `-` 不写 `.bak`；对 `-` 传本 flag → **2**。`inspect` / `find` 不提供本 flag（传入 → **2**）。缺省不加，与 v0.6 兼容。无短 flag |
 | `--exclude <glob>` | **v0.4**。可重复。inspect / find / convert / newline 递归时排除匹配 glob 的子路径（§2.8）。缺省不排除。空模式或非法 glob → **3**。缺值 → **2**。无短 flag。单独 `-` 的 stdin 不走 glob |

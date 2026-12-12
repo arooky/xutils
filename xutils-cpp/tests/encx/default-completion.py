@@ -21,6 +21,11 @@ fixture.mkdir()
 for name in ['README.txt', 'convert', '--example', '中文 空格.txt']:
     (fixture / name).write_text('sample', encoding='utf-8')
 cases = [
+    ('encx --files0-f', ['--files0-from'], []),
+    ('encx find --files0-f', ['--files0-from'], []),
+    ('encx --files0-from R', ['README.txt'], ['inspect']),
+    ('encx convert --files0-f', [], ['--files0-from']),
+    ('encx newline --files0-f', [], ['--files0-from']),
     ('encx ', ['inspect', 'README.txt'], []),
     ('encx --expect-encoding u', ['utf-8'], []),
     ('encx README.txt --expect-n', ['--expect-newline'], []),

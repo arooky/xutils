@@ -144,6 +144,11 @@ static int run_impl(int argc, char** argv) {
     app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
     std::vector<std::string> exclude;
 
+    std::string files0;
+    auto add_list = [&](CLI::App* cmd) {
+        return cmd->add_option("--files0-from", files0, "只读 UTF-8 路径清单，每项以 NUL 结束，- 从标准输入读取")
+            ->type_name("文件|-")->multi_option_policy(CLI::MultiOptionPolicy::Throw);
+    };
     std::vector<std::string> inspect_paths;
     std::string expect_encoding;
     std::string expect_newline;
@@ -151,6 +156,7 @@ static int run_impl(int argc, char** argv) {
     auto* inspect = app.add_subcommand("inspect", "报告编码、BOM 与换行");
     inspect->usage("用法：encx [选项] 文件或目录...\n  encx inspect [选项] 文件或目录...");
     inspect->add_option("paths", inspect_paths, "文件或目录路径");
+    auto* inspect_list = add_list(inspect);
     auto* expect_enc_opt = inspect->add_option("--expect-encoding", expect_encoding, "期望编码（检查）");
     auto* expect_nl_opt = inspect->add_option("--expect-newline", expect_newline, "期望换行（检查）");
     inspect->add_flag("--control-characters", inspect_controls, "报告 C0/C1/DEL 控制字符（不含 TAB/LF/CR）");
@@ -167,6 +173,7 @@ static int run_impl(int argc, char** argv) {
         if (expect_nl_opt->count() > 0) {
             nl = expect_newline;
         }
+        if (inspect_list->count()) opts.files0_from = files0;
         auto report = exec_inspect(opts, inspect_paths, enc, nl, inspect_controls, exclude);
         output::write_report(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;
@@ -176,6 +183,7 @@ static int run_impl(int argc, char** argv) {
     std::string find_not = "utf-8";
     auto* find = app.add_subcommand("find", "列出编码不等于 --not 的文件（缺省 utf-8）");
     find->usage("用法：encx find [选项] 文件或目录...");
+    auto* find_list = add_list(find);
     find->add_option("paths", find_paths, "文件或目录路径");
     find->add_option("--not", find_not, "反选编码（白名单 canonical 或别名，缺省 utf-8）");
     find->add_option("--exclude", exclude, "排除匹配 glob 的相对路径（可重复）")
@@ -183,6 +191,7 @@ static int run_impl(int argc, char** argv) {
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     find->callback([&]() {
         command = "find";
+        if (find_list->count()) opts.files0_from = files0;
         auto report = exec_find(opts, find_paths, find_not, exclude);
         output::write_report(std::cout, std::cerr, report, render_opts(opts));
         exit_code = report.exit_code;

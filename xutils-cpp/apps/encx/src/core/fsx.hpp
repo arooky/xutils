@@ -71,7 +71,7 @@ struct ReadResult {
     int exit_code = kExitOk;
 };
 
-ReadResult read_all_bytes(std::string_view open_utf8);
+ReadResult read_all_bytes(std::string_view open_utf8, bool path_list = false);
 ReadResult read_stdin_bytes();
 
 bool atomic_write(std::string_view dest_utf8, std::span<const std::byte> bytes, std::string& err);

@@ -58,7 +58,7 @@ with tempfile.TemporaryDirectory(prefix='encx-zsh-consumer-') as temporary:
             initial+=collect(.1)
             if 'ENCX_READY> ' in initial: break
         assert 'ENCX_READY> ' in initial, initial
-        cases=[('encx norm','encx normal.txt'),('encx --expect-newline non','encx --expect-newline none'),('encx completion zs','encx completion zsh'),('encx -- --pa','encx -- --path.txt'),('encx inspect -- --pa','encx inspect -- --path.txt'),('encx normal.txt --expect-n','encx normal.txt --expect-newline'),('encx --exclude convert norm','encx --exclude convert normal.txt'),('encx sp',r'encx space\ name.txt')]
+        cases=[('encx --files0-f','encx --files0-from'),('encx --files0-from norm','encx --files0-from normal.txt'),('encx norm','encx normal.txt'),('encx --expect-newline non','encx --expect-newline none'),('encx completion zs','encx completion zsh'),('encx -- --pa','encx -- --path.txt'),('encx inspect -- --pa','encx inspect -- --path.txt'),('encx normal.txt --expect-n','encx normal.txt --expect-newline'),('encx --exclude convert norm','encx --exclude convert normal.txt'),('encx sp',r'encx space\ name.txt')]
         for query,expected in cases:
             os.write(master,query.encode()+b'\t')
             collect(.4)
