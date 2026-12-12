@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Runx 执行、记录回读和输出切片",
+  "title": "Runx 执行、记录回读、输出切片和离线比较",
   "type": "object",
   "required": [
     "tool",
@@ -18,7 +18,8 @@
       "enum": [
         "runx",
         "show",
-        "output"
+        "output",
+        "compare"
       ]
     },
     "version": {
@@ -245,6 +246,141 @@
           "type": "string"
         }
       }
+    },
+    "outcome": {
+      "type": "object",
+      "required": [
+        "record_version",
+        "exit_code",
+        "timed_out",
+        "cancelled",
+        "duration_ms"
+      ],
+      "properties": {
+        "record_version": {
+          "enum": [
+            1,
+            2
+          ]
+        },
+        "exit_code": {
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timed_out": {
+          "type": "boolean"
+        },
+        "cancelled": {
+          "type": "boolean"
+        },
+        "duration_ms": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "text_diff": {
+      "type": "object",
+      "required": [
+        "status",
+        "first_changed_line",
+        "truncated"
+      ],
+      "properties": {
+        "status": {
+          "enum": [
+            "equal",
+            "different",
+            "prefix_equal",
+            "binary"
+          ]
+        },
+        "first_changed_line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "stream_diff": {
+      "type": "object",
+      "required": [
+        "before_bytes",
+        "after_bytes",
+        "content_changed"
+      ],
+      "properties": {
+        "before_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "after_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "content_changed": {
+          "type": "boolean"
+        },
+        "text_diff": {
+          "$ref": "#/$defs/text_diff"
+        }
+      },
+      "additionalProperties": false
+    },
+    "comparison": {
+      "type": "object",
+      "required": [
+        "equal",
+        "command_changed",
+        "argv_changed",
+        "before",
+        "after",
+        "duration_delta_ms",
+        "stdout",
+        "stderr"
+      ],
+      "properties": {
+        "equal": {
+          "type": "boolean"
+        },
+        "command_changed": {
+          "type": "boolean"
+        },
+        "argv_changed": {
+          "type": "boolean"
+        },
+        "before": {
+          "$ref": "#/$defs/outcome"
+        },
+        "after": {
+          "$ref": "#/$defs/outcome"
+        },
+        "duration_delta_ms": {
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "stdout": {
+          "$ref": "#/$defs/stream_diff"
+        },
+        "stderr": {
+          "$ref": "#/$defs/stream_diff"
+        }
+      },
+      "additionalProperties": false
     }
   },
   "oneOf": [
@@ -292,7 +428,14 @@
           "const": null
         },
         "error": {
-          "$ref": "#/$defs/error"
+          "$ref": "#/$defs/error",
+          "not": {
+            "properties": {
+              "code": {
+                "const": "different"
+              }
+            }
+          }
         }
       }
     },
@@ -312,6 +455,53 @@
         },
         "error": {
           "$ref": "#/$defs/error"
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "compare"
+        },
+        "ok": {
+          "const": true
+        },
+        "result": {
+          "$ref": "#/$defs/comparison",
+          "properties": {
+            "equal": {
+              "const": true
+            }
+          }
+        },
+        "error": {
+          "const": null
+        }
+      }
+    },
+    {
+      "properties": {
+        "command": {
+          "const": "compare"
+        },
+        "ok": {
+          "const": false
+        },
+        "result": {
+          "$ref": "#/$defs/comparison",
+          "properties": {
+            "equal": {
+              "const": false
+            }
+          }
+        },
+        "error": {
+          "$ref": "#/$defs/error",
+          "properties": {
+            "code": {
+              "const": "different"
+            }
+          }
         }
       }
     }

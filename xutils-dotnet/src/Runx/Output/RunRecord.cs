@@ -12,6 +12,8 @@ internal sealed record RunRecordDto(
     string Version,
     string Command,
     int RecordVersion,
+    [property: JsonPropertyName("stdout_sha256")] string StdoutSha256,
+    [property: JsonPropertyName("stderr_sha256")] string StderrSha256,
     bool Ok,
     RunReport? Result,
     ErrorDto? Error);
@@ -23,6 +25,8 @@ internal sealed class RunRecordFileDto
     public JsonElement Version { get; set; }
     public JsonElement Command { get; set; }
     public JsonElement RecordVersion { get; set; }
+    [JsonPropertyName("stdout_sha256")] public JsonElement StdoutSha256 { get; set; }
+    [JsonPropertyName("stderr_sha256")] public JsonElement StderrSha256 { get; set; }
     public JsonElement Ok { get; set; }
     public RunRecordResultDto? Result { get; set; }
     public JsonElement Error { get; set; }
@@ -53,7 +57,7 @@ internal sealed class RunRecordResultDto
 /// <summary>run.json 的格式版本与源生成解析（不读文件系统）。</summary>
 internal static class RunRecord
 {
-    internal const int FormatVersion = 1;
+    internal const int FormatVersion = 2;
     internal const string FileName = "run.json";
     internal const long MaxBytes = 1_048_576;
 
@@ -67,6 +71,15 @@ internal static class RunRecord
     /// 异常文本不向外传播，避免把 argv 或其它秘密写进 stderr。
     /// </summary>
     internal static RunReport Parse(string json)
+    {
+        try { return ParseCore(json); }
+        catch (Exception e) when (e is JsonException or InvalidOperationException or FormatException)
+        {
+            throw RunxException.InvalidRecord(InvalidMessage);
+        }
+    }
+
+    private static RunReport ParseCore(string json)
     {
         RunRecordFileDto? dto;
         try
@@ -93,10 +106,16 @@ internal static class RunRecord
             throw RunxException.InvalidRecord(InvalidMessage);
         }
 
-        if (!IsRecordVersion(dto.RecordVersion))
+        if (dto.RecordVersion.ValueKind != JsonValueKind.Number || dto.RecordVersion.GetRawText() is not ("1" or "2"))
         {
             throw RunxException.InvalidRecord(VersionMessage);
         }
+
+        CaptureDigests? digests = null;
+        if (dto.RecordVersion.GetInt32() == FormatVersion)
+            digests = new CaptureDigests(Digest(dto.StdoutSha256), Digest(dto.StderrSha256));
+        else if (dto.StdoutSha256.ValueKind != JsonValueKind.Undefined || dto.StderrSha256.ValueKind != JsonValueKind.Undefined)
+            throw RunxException.InvalidRecord(InvalidMessage);
 
         if (dto.Ok.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
         {
@@ -147,19 +166,20 @@ internal static class RunRecord
             timeoutMs,
             timedOut,
             cancelled,
-            DryRun: false);
+            DryRun: false) { Digests = digests };
     }
 
     private static bool IsString(JsonElement element, string expected)
         => element.ValueKind == JsonValueKind.String
            && string.Equals(element.GetString(), expected, StringComparison.Ordinal);
 
-    /// <summary>只接受 JSON 整数 1。1.0、01、字符串都不算本版记录。</summary>
-    private static bool IsRecordVersion(JsonElement element)
-        => element.ValueKind == JsonValueKind.Number
-           && element.GetRawText() == "1"
-           && element.TryGetInt32(out int version)
-           && version == FormatVersion;
+    private static string Digest(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.String || element.GetString() is not { Length: 64 } value
+            || value.Any(c => c is not (>= '0' and <= '9' or >= 'a' and <= 'f')))
+            throw RunxException.InvalidRecord("记录缺少有效的捕获摘要");
+        return value;
+    }
 
     private static bool IsPresent(JsonElement element)
         => element.ValueKind is not (JsonValueKind.Undefined or JsonValueKind.Null);

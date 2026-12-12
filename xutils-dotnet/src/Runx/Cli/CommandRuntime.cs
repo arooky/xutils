@@ -55,6 +55,7 @@ internal static class CommandRuntime
             using OutputDirectory? outputDirectory = outDir is null ? null : PrepareOutDirectory(outDir);
             if (outDir is not null)
             {
+                outputDirectory!.BeginPublication();
                 persistOut = true;
                 stdoutFile = Path.Combine(outputDirectory!.FullName, "stdout");
                 stderrFile = Path.Combine(outputDirectory.FullName, "stderr");
@@ -88,6 +89,7 @@ internal static class CommandRuntime
                 {
                     // 捕获文件已在 CommandRunner 内刷盘并关闭。记录写失败改为 5 或 3，不再沿用本次运行的退出码。
                     RunRecordStore.Write(outputDirectory!, report, Classify(report));
+                    outputDirectory!.CompletePublication();
                 }
 
                 return WriteCompleted(ctx, report);

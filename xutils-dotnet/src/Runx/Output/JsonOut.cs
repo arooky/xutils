@@ -27,6 +27,7 @@ internal sealed record EnvelopeDto(
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
+[JsonSerializable(typeof(ComparisonEnvelope))]
 [JsonSerializable(typeof(OutputEnvelope))]
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(RunRecordDto))]
@@ -71,6 +72,8 @@ internal static class JsonOut
             ToolVersion,
             ToolName,
             RunRecord.FormatVersion,
+            result.Digests!.Stdout,
+            result.Digests.Stderr,
             Ok: error is null,
             result,
             error is null ? null : new ErrorDto(error.Code, error.Message)));
@@ -79,6 +82,11 @@ internal static class JsonOut
     internal static string FailEnvelope(RunxException error, string? command = null)
         => Serialize(new EnvelopeDto(
             ToolName, ToolVersion, command ?? ToolName, Ok: false, Result: null, new ErrorDto(error.Code, error.Message)));
+
+    internal static string Compare(Comparison result)
+        => JsonSerializer.Serialize(new ComparisonEnvelope(ToolName, ToolVersion, "compare", result.Equal,
+            result, result.Equal ? null : new ErrorDto("different", "执行记录有差异")),
+            (JsonTypeInfo<ComparisonEnvelope>)Options.GetTypeInfo(typeof(ComparisonEnvelope)));
 
     internal static string Output(OutputSlice result)
         => JsonSerializer.Serialize(new OutputEnvelope(ToolName, ToolVersion, "output", true, result, null),

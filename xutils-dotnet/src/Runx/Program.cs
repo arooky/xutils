@@ -73,6 +73,8 @@ public static class Program
         }
         if (parseResult.Errors.Count > 0)
         {
+            if (parseResult.CommandResult.Command.Name == "compare")
+                return CompareCommand.Usage(parseResult.GetValue(globals.Json));
             if (parseResult.CommandResult.Command.Name == "output")
             {
                 var usage = RunxException.Usage("output 参数有误，请查看 runx output --help");

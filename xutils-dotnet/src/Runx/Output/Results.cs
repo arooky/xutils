@@ -19,6 +19,10 @@ internal sealed record RunReport(
     bool Cancelled,
     bool DryRun)
 {
+    // 仅保存和核验记录时使用，不进入终端报告。
+    internal CaptureDigests? Digests { get; init; }
+    internal int RecordVersion => Digests is null ? 1 : RunRecord.FormatVersion;
+
     /// <summary>
     /// 子进程将继承的环境块；未传 --env 时为 null，JSON 省略该字段（v0.2 形状兼容）。
     /// </summary>

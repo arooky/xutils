@@ -21,6 +21,7 @@ internal sealed class RunxHelpAction : SynchronousCommandLineAction
         string command = parseResult.CommandResult.Command.Name;
         Console.WriteLine(command switch
         {
+            "compare" => HelpText.Compare,
             "show" => HelpText.Show,
             "output" => HelpText.Output,
             _ => HelpText.Root,

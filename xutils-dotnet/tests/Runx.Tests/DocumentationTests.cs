@@ -25,6 +25,7 @@ public class DocumentationTests
     public void Completion_IsStandalone(string shell, string marker)
     {
         var result = Run("--completion", shell);
+        Assert.Contains("compare", result.Out); Assert.Contains("--text-diff", result.Out);
         Assert.Equal(0, result.Exit); Assert.Contains(marker, result.Out); Assert.Empty(result.Err);
     }
 
@@ -34,6 +35,7 @@ public class DocumentationTests
         var result = Run("--man");
         Assert.Equal(0, result.Exit);
         Assert.Empty(result.Err);
+        Assert.Contains("compare BEFORE AFTER", result.Out); Assert.Contains("--text-diff", result.Out);
         Assert.Contains("stdout_bytes、 stderr_bytes、 out_dir", result.Out);
         Assert.Contains("record_dir、 stream、 total_bytes", result.Out);
         Assert.Contains("invalid_tail_bytes、 invalid_stream、 invalid_range", result.Out);
@@ -54,6 +56,7 @@ public class DocumentationTests
     }
 
     [Theory]
+    [InlineData("compare")]
     [InlineData("show")]
     [InlineData("output")]
     public void SubcommandHelp_IsTaskSpecific(string command)

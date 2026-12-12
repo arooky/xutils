@@ -47,7 +47,7 @@ VERSION_UPDATES = {
     "portcheck": ("0.4.1", "0.4.2", 3),
     "recentx": ("0.5.2", "0.6.0", 2),
     "retryx": ("0.4.0", "0.4.2", 2),
-    "runx": ("0.7.1", "0.7.5", 8),
+    "runx": ("0.7.1", "0.8.0", 8),
     "sizex": ("0.8.1", "0.9.0", 3),
     "timex": ("0.6.0", "0.6.2", 2),
     "urlx": ("0.9.3", "0.10.0", 4),
@@ -93,6 +93,47 @@ def verify_structure(original, run):
             old, new, count = VERSION_UPDATES[name]
             assert chunk.count(old) == count, name
             expected_chunk = chunk.replace(old, new)
+        if name == "runx":
+            anchor = "        Invoke-Case -Name 'show 目录不存在' -Exe $Runx -Expect 4 `"
+            mkdir = "        New-Item -ItemType Directory -Path $runxBad | Out-Null\n"
+            assert expected_chunk.count(anchor) == expected_chunk.count(mkdir) == 1
+            old = "$file.record_version -eq 1"
+            assert expected_chunk.count(old) == 1
+            expected_chunk = expected_chunk.replace(old, "$file.record_version -eq 2 -and $file.stdout_sha256 -cmatch '^[a-f0-9]{64}$' -and $file.stderr_sha256 -cmatch '^[a-f0-9]{64}$'").replace(mkdir, "")
+            extra = r"""        Invoke-Case -Name 'compare 同一记录' -Exe $Runx -Expect 0 `
+            -CliArgs @('compare', $runxRecord, $runxRecord, '--text-diff', '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -and $o.command -eq 'compare' -and $o.result.equal -and
+                    $o.result.stdout.text_diff.status -eq 'equal' -and $o.result.before.record_version -eq 2
+            }
+
+        Invoke-Case -Name '保存第二份记录' -Exe $Runx -Expect 0 `
+            -CliArgs @('--out', $runxBad, '--', 'dotnet', '--list-sdks')
+
+        Invoke-Case -Name 'compare 有差异' -Exe $Runx -Expect 1 `
+            -CliArgs @('compare', $runxRecord, $runxBad, '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                -not $o.ok -and $o.error.code -eq 'different' -and $o.result.argv_changed -and
+                    $o.result.stdout.content_changed -and $o.result.equal -eq $false
+            }
+
+        $captured = Join-Path $runxRecord 'stdout'
+        $bytes = [System.IO.File]::ReadAllBytes($captured)
+        if ($bytes.Length -gt 0) {
+            $bytes[0] = $bytes[0] -bxor 1
+            [System.IO.File]::WriteAllBytes($captured, $bytes)
+        }
+        Invoke-Case -Name 'show 同长度篡改' -Exe $Runx -Expect 3 `
+            -CliArgs @('show', $runxRecord, '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                -not $o.ok -and $o.error.code -eq 'invalid_record' -and $null -eq $o.result
+            }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "emptyx":
             # 保留原用例，逐字核对本版新增断言和场景。
             anchor = "                $s.Contains('没有找到空项仍算成功') -and\n"

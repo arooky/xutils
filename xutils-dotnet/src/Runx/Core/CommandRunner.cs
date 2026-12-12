@@ -197,6 +197,8 @@ internal static class CommandRunner
                 cancelled,
                 DryRun: false)
             {
+                Digests = outputDirectory is null ? null : new CaptureDigests(
+                    CaptureDigests.Compute(stdout), CaptureDigests.Compute(stderr)),
                 Env = env,
                 TailBytes = tailBytes,
                 StdoutTail = stdoutTail,

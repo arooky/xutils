@@ -69,20 +69,50 @@ internal static class RunRecordStore
     /// <summary>读取记录目录并还原报告。可选尾段从已存文件有界 seek，不把整文件读入内存。</summary>
     internal static RunReport Load(string dir, int? tailBytes)
     {
-        if (tailBytes is not int limit)
+        // v1 无摘要且不读尾段时保留只查长度的权限契约。
+        if (tailBytes is null)
         {
             string full = ResolvePath(dir);
-            RunReport report = ReadRecord(Path.Combine(full, RunRecord.FileName));
-            CheckSize(CaptureLength(full, "stdout"), report.StdoutBytes);
-            CheckSize(CaptureLength(full, "stderr"), report.StderrBytes);
-            return report;
+            string path = Path.Combine(full, RunRecord.FileName);
+            EnsurePublished(full);
+            RunReport legacy = ReadRecord(path);
+            if (legacy.Digests is null)
+            {
+                try
+                {
+                    CheckSize(new FileInfo(Path.Combine(full, "stdout")).Length, legacy.StdoutBytes);
+                    CheckSize(new FileInfo(Path.Combine(full, "stderr")).Length, legacy.StderrBytes);
+                }
+                catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
+                {
+                    throw RunxException.InvalidRecord("缺少捕获文件");
+                }
+                EnsurePublished(full);
+                CheckLegacy(path, strict: false);
+                return legacy;
+            }
         }
-        return WithCaptures(dir, strict: false, (_, report, stdout, stderr) => report with
+        return WithCaptures(dir, strict: false, (_, report, stdout, stderr) =>
+            tailBytes is int limit ? report with
             {
                 TailBytes = limit,
                 StdoutTail = TailSegment.From(TailCapture.Read(stdout, limit), report.StdoutBytes, limit),
                 StderrTail = TailSegment.From(TailCapture.Read(stderr, limit), report.StderrBytes, limit),
-            });
+            } : report);
+    }
+
+    private static void CheckLegacy(string path, bool strict)
+    {
+        // 读到旧记录后新写者可能已完成整轮发布，新写者只写 v2。
+        if (ReadRecord(path, strict).RecordVersion != 1)
+            throw RunxException.InvalidRecord("记录已被替换");
+    }
+
+    private static void EnsurePublished(string full)
+    {
+        try { File.GetAttributes(Path.Combine(full, OutputDirectory.Incomplete)); }
+        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException) { return; }
+        throw RunxException.InvalidRecord("记录尚未发布，可能仍在写入或上次写入中断");
     }
 
     internal static T WithCaptures<T>(string dir, bool strict, Func<string, RunReport, Stream, Stream, T> read)
@@ -90,7 +120,9 @@ internal static class RunRecordStore
         string full = ResolvePath(dir);
         try
         {
-            RunReport report = ReadRecord(Path.Combine(full, RunRecord.FileName), strict);
+            EnsurePublished(full);
+            string path = Path.Combine(full, RunRecord.FileName);
+            RunReport report = ReadRecord(path, strict);
             using var stdout = OpenCapture(full, "stdout", strict);
             using var stderr = OpenCapture(full, "stderr", strict);
             void Validate()
@@ -99,6 +131,13 @@ internal static class RunRecordStore
                 CheckSize(stderr.Length, report.StderrBytes);
             }
             Validate();
+            EnsurePublished(full);
+            if (report.Digests is { } expected)
+            {
+                if (CaptureDigests.Compute(stdout) != expected.Stdout || CaptureDigests.Compute(stderr) != expected.Stderr)
+                    throw RunxException.InvalidRecord("捕获文件内容与记录不符");
+            }
+            else CheckLegacy(path, strict);
             T result = read(full, report, stdout, stderr);
             Validate();
             return result;
@@ -132,15 +171,6 @@ internal static class RunRecordStore
         if (actual != expected) throw RunxException.InvalidRecord("捕获文件长度与记录不符");
     }
 
-    private static long CaptureLength(string full, string name)
-    {
-        try { return new FileInfo(Path.Combine(full, name)).Length; }
-        catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
-        {
-            throw RunxException.InvalidRecord("缺少捕获文件");
-        }
-    }
-
     private static RunReport ReadRecord(string path, bool strict = false)
     {
         try
@@ -172,23 +202,6 @@ internal static class RunRecordStore
         catch (IOException e) when (e is FileNotFoundException or DirectoryNotFoundException)
         {
             throw RunxException.InvalidRecord("缺少捕获文件");
-        }
-    }
-
-    private static void TryDelete(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (IOException)
-        {
-        }
-        catch (UnauthorizedAccessException)
-        {
         }
     }
 }

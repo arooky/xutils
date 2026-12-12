@@ -23,8 +23,8 @@ internal static class CompletionScripts
               --completion=*|--man|--man=*) artifact=1 ;;
               --out|--timeout|--tail-bytes|--stream|--offset|--limit) pending="$word" ;;
               --*=*|-*) ;;
-              show|output) if [[ "$mode" == root ]]; then mode="$word"; else dir=1; fi ;;
-              *) dir=1 ;;
+              show|output|compare) if [[ "$mode" == root ]]; then mode="$word"; else dir=$((dir+1)); fi ;;
+              *) dir=$((dir+1)) ;;
             esac
           done
           if (( after )); then
@@ -42,12 +42,13 @@ internal static class CompletionScripts
               (( artifact )) && return
               local flags='--json --quiet -q --verbose -v --no-color --help -h'
               case "$mode" in
-                root) flags="$flags --version -V --out --timeout --tee --env --tail-bytes --dry-run --completion --man -- show output" ;;
+                root) flags="$flags --version -V --out --timeout --tee --env --tail-bytes --dry-run --completion --man -- show output compare" ;;
                 show) flags="$flags --tail-bytes" ;;
+                compare) flags="$flags --text-diff" ;;
                 output) flags="$flags --stream --offset --limit --raw" ;;
               esac
               if [[ "$cur" == -* || "$mode" == root ]]; then mapfile -t COMPREPLY < <(compgen -W "$flags" -- "$cur"); fi
-              if [[ "$cur" != -* && "$mode" != root && "$dir" == 0 ]]; then
+              if [[ "$cur" != -* && "$mode" != root && ( "$dir" == 0 || ( "$mode" == compare && "$dir" == 1 ) ) ]]; then
                 mapfile -t COMPREPLY < <(compgen -d -- "$cur"); compopt -o filenames 2>/dev/null
               fi ;;
           esac
@@ -70,8 +71,8 @@ internal static class CompletionScripts
               --completion=*|--man|--man=*) artifact=1 ;;
               --out|--timeout|--tail-bytes|--stream|--offset|--limit) pending="$word" ;;
               --*=*|-*) ;;
-              show|output) if [[ "$mode" == root ]]; then mode="$word"; else dir=1; fi ;;
-              *) dir=1 ;;
+              show|output|compare) if [[ "$mode" == root ]]; then mode="$word"; else dir=$((dir+1)); fi ;;
+              *) dir=$((dir+1)) ;;
             esac
           done
           if (( after )); then (( ! child )) && _command_names; return; fi
@@ -85,12 +86,13 @@ internal static class CompletionScripts
           (( artifact )) && return
           local -a flags=(--json --quiet -q --verbose -v --no-color --help -h)
           case "$mode" in
-            root) flags+=(--version -V --out --timeout --tee --env --tail-bytes --dry-run --completion --man -- show output) ;;
+            root) flags+=(--version -V --out --timeout --tee --env --tail-bytes --dry-run --completion --man -- show output compare) ;;
             show) flags+=(--tail-bytes) ;;
+            compare) flags+=(--text-diff) ;;
             output) flags+=(--stream --offset --limit --raw) ;;
           esac
           if [[ "$PREFIX" == -* || "$mode" == root ]]; then compadd -- $flags; fi
-          if [[ "$PREFIX" != -* && "$mode" != root && "$dir" == 0 ]]; then _files -/; fi
+          if [[ "$PREFIX" != -* && "$mode" != root && ( "$dir" == 0 || ( "$mode" == compare && "$dir" == 1 ) ) ]]; then _files -/; fi
         }
         compdef _runx_complete runx
         """;
@@ -99,7 +101,7 @@ internal static class CompletionScripts
         # runx原生补全，只注册当前PowerShell会话。
         Register-ArgumentCompleter -Native -CommandName runx -ScriptBlock {
           param($wordToComplete, $commandAst, $cursorPosition)
-          $pending=''; $mode='root'; $after=$false; $child=$false; $dir=$false; $artifact=$false
+          $pending=''; $mode='root'; $after=$false; $child=$false; $dir=0; $artifact=$false
           $elements=@($commandAst.CommandElements | Select-Object -Skip 1 | Where-Object { $_.Extent.EndOffset -lt $cursorPosition })
           if($elements.Count -and $wordToComplete -and $elements[-1].Extent.EndOffset -eq $cursorPosition-1 -and $elements[-1].Extent.Text -eq $wordToComplete){$elements=@($elements | Select-Object -SkipLast 1)}
           foreach($e in $elements){
@@ -111,7 +113,7 @@ internal static class CompletionScripts
             if($word -match '^--completion=|^--man(?:=|$)'){$artifact=$true;continue}
             if($word -in @('--out','--timeout','--tail-bytes','--stream','--offset','--limit')){$pending=$word;continue}
             if($word.StartsWith('-')){continue}
-            if($mode -eq 'root' -and $word -in @('show','output')){$mode=$word}else{$dir=$true}
+            if($mode -eq 'root' -and $word -in @('show','output','compare')){$mode=$word}else{$dir++}
           }
           if($after){return}
           $prefix='';$value=$wordToComplete
@@ -125,9 +127,9 @@ internal static class CompletionScripts
             default {
               if($artifact){return}
               $options=@('--json','--quiet','-q','--verbose','-v','--no-color','--help','-h')
-              if($mode -eq 'root'){$options+=@('--version','-V','--out','--timeout','--tee','--env','--tail-bytes','--dry-run','--completion','--man','--','show','output')}
-              elseif($mode -eq 'show'){$options+='--tail-bytes'}else{$options+=@('--stream','--offset','--limit','--raw')}
-              if(!$value.StartsWith('-') -and $mode -ne 'root'){$options=@();$paths=!$dir}
+              if($mode -eq 'root'){$options+=@('--version','-V','--out','--timeout','--tee','--env','--tail-bytes','--dry-run','--completion','--man','--','show','output','compare')}
+              elseif($mode -eq 'compare'){$options+='--text-diff'}elseif($mode -eq 'show'){$options+='--tail-bytes'}else{$options+=@('--stream','--offset','--limit','--raw')}
+              if(!$value.StartsWith('-') -and $mode -ne 'root'){$options=@();$paths=($dir -eq 0 -or ($mode -eq 'compare' -and $dir -eq 1))}
             }
           }
           if($paths){

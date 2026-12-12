@@ -21,6 +21,8 @@ public class RunRecordTests
             false,
             false)
         {
+            Digests = new(CaptureDigests.Compute(new MemoryStream(new byte[14])),
+                CaptureDigests.Compute(new MemoryStream())),
             Env = env,
             TailBytes = tail is null ? null : 8,
             StdoutTail = tail,
@@ -34,7 +36,7 @@ public class RunRecordTests
             "exit       0\nduration   45.125 ms\nstdout     14\nstderr     0\n",
             report.ToHumanBlock(color: false, verbose: false));
         Assert.Equal(
-            """{"tool":"runx","version":"0.7.5","command":"show","ok":true,"result":{"command":"dotnet --version","argv":["dotnet","--version"],"exit_code":0,"duration_ms":45.125,"stdout_bytes":14,"stderr_bytes":0,"out_dir":"runx-out","timeout_ms":null,"timed_out":false,"cancelled":false,"dry_run":false},"error":null}""",
+            """{"tool":"runx","version":"0.8.0","command":"show","ok":true,"result":{"command":"dotnet --version","argv":["dotnet","--version"],"exit_code":0,"duration_ms":45.125,"stdout_bytes":14,"stderr_bytes":0,"out_dir":"runx-out","timeout_ms":null,"timed_out":false,"cancelled":false,"dry_run":false},"error":null}""",
             JsonOut.Envelope(report, command: JsonOut.ShowCommandName));
     }
 
@@ -50,7 +52,7 @@ public class RunRecordTests
             RunRecordStore.Write(dir, report, error: null);
             string path = Path.Combine(dir, "run.json");
             string text = File.ReadAllText(path);
-            Assert.Contains("\"record_version\":1", text, StringComparison.Ordinal);
+            Assert.Contains("\"record_version\":2", text, StringComparison.Ordinal);
             Assert.DoesNotContain("runx-env-fixture-value-not-a-secret", text, StringComparison.Ordinal);
             Assert.DoesNotContain("secret-tail", text, StringComparison.Ordinal);
             Assert.DoesNotContain("\"env\"", text, StringComparison.Ordinal);

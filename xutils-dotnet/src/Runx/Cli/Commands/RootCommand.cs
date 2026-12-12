@@ -95,6 +95,7 @@ internal static class RootCommand
         root.Options.Add(completion); root.Options.Add(man);
         root.Subcommands.Add(ShowCommand.Build(attached, attachedTools, hadSeparator));
 
+        root.Subcommands.Add(CompareCommand.Build(attached, attachedTools, hadSeparator));
         root.Subcommands.Add(OutputCommand.Build(attached, attachedTools, hadSeparator));
 
         for (int i = root.Options.Count - 1; i >= 0; i--)

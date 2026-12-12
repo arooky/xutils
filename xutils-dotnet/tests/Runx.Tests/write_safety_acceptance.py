@@ -185,7 +185,7 @@ if not a.expect_vulnerable:
                              passed=r.returncode == 1 and isinstance(obj, dict)
                              and obj.get('error', {}).get('code') == 'output_io'
                              and 'result' in obj and obj['result'] is None
-                             and not (out / 'run.json').exists() and not list(out.glob('.runx-*.tmp'))))
+                             and (out / '.runx-incomplete').is_file() and not (out / 'run.json').exists() and not list(out.glob('.runx-*.tmp'))))
         out = root / 'record-publish-fault'
         out.mkdir()
         (out / 'run.json').write_bytes(protected)
@@ -203,7 +203,7 @@ if not a.expect_vulnerable:
                          passed=r.returncode == 3 and isinstance(obj, dict)
                          and obj.get('error', {}).get('code') == 'invalid_out'
                          and 'result' in obj and obj['result'] is None
-                         and (out / 'run.json').read_bytes() == protected
+                         and (out / '.runx-incomplete').is_file() and (out / 'run.json').read_bytes() == protected
                          and not list(out.glob('.runx-*.tmp'))))
 
 report = dict(executable=str(exe), sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),

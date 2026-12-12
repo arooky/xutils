@@ -7,8 +7,8 @@ def run(name,args,code=0,check=lambda r:True,data=None,timeout=12):
  t=time.monotonic();r=subprocess.run([str(exe),*map(str,args)],cwd=root,env=env,input=data,capture_output=True,timeout=timeout)
  ok=r.returncode==code and check(r);rows.append(dict(name=name,argv=list(map(str,args)),exit=r.returncode,expected=code,elapsed=time.monotonic()-t,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=bool(ok)));return r
 j=lambda r:json.loads(r.stdout)
-run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.5' and not r.stderr)
-for cmd in [[],['show'],['output']]:run('帮助-'+str(cmd),[*cmd,'-h'],check=lambda r:'示例' in r.stdout.decode() and not r.stderr)
+run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.8.0' and not r.stderr)
+for cmd in [[],['show'],['output'],['compare']]:run('帮助-'+str(cmd),[*cmd,'-h'],check=lambda r:'示例' in r.stdout.decode() and not r.stderr)
 for shell,marker in [('bash',b'complete -F'),('zsh',b'compdef'),('pwsh',b'Register-ArgumentCompleter')]:run('补全-'+shell,['--completion',shell],check=lambda r:marker in r.stdout)
 run('手册',['--man'],check=lambda r:b'.TH RUNX' in r.stdout)
 for args in [['--man','--json'],['--man','show','absent'],['output','absent','--man'],['--completion','bash','--','bad'],['--man=false'],['runx','--dry-run','--','bad'],['--raw'],['--tee=show','absent'],['show'],['output']]:run('无效组合-'+str(args),args,2)
@@ -26,6 +26,32 @@ for label,options in [('普通',[]),('json',['--json']),('tee',['--tee']),('env'
  run('帮助执行例-'+label,[*options,'--','dotnet','--version'],check=lambda r:bool(r.stdout))
 run('帮助记录例',['--out','runx-out','--','dotnet','--version'])
 for args in [['show','runx-out','--json'],['show','runx-out','--tail-bytes','256'],['output','runx-out','--stream','stdout','--offset','0','--limit','4','--json'],['output','runx-out','--stream','stderr','-q'],['output','runx-out','--raw']]:run('帮助历史例-'+str(args),args)
+for name in ('before','after'):
+ run('比较帮助记录-'+name, ['--out',name,'--','dotnet','--version'])
+run('比较帮助例',['compare','before','after'],check=lambda r:r.stdout.decode().startswith('一致'))
+run('比较帮助JSON例',['compare','before','after','--text-diff','--json'],check=lambda r:j(r)['result']['equal'])
+run('同长度内容旧记录',['--out','history','--',sys.executable,'-c','import os;os.write(1,b"old");os.write(2,b"err")'])
+run('比较不同',['compare','before','history','--json'],1,lambda r:j(r)['error']['code']=='different' and j(r)['result']['argv_changed'] and b'os.write' not in r.stdout)
+# 外层进程可被强制终止。子程序只在夹具中等待短时限和释放信号，避免留下长驻进程。
+hold="import pathlib,time;pathlib.Path('started').touch();next((i for i in range(400) if pathlib.Path('release').exists() or time.sleep(.02)),None);pathlib.Path('finished').touch()"
+q=subprocess.Popen([str(exe),'--out','before','--',sys.executable,'-c',hold],cwd=root,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+try:
+ for _ in range(200):
+  if (root/'started').exists():break
+  time.sleep(.02)
+ assert (root/'started').exists()
+ run('同目录独占',['--out','before','--json','--',sys.executable,'-c',"open('unexpected','w')"],3,lambda r:j(r)['error']['code']=='invalid_out' and not (root/'unexpected').exists())
+ run('拒绝读取写入中记录',['show','before','--json'],3,lambda r:j(r)['error']['code']=='invalid_record')
+finally:
+ q.kill();q.wait(timeout=5);(root/'release').touch()
+for _ in range(100):
+ if (root/'finished').exists():break
+ time.sleep(.02)
+assert (root/'finished').exists()
+run('拒绝导出中断记录',['output','before','--raw'],3,lambda r:not r.stdout)
+run('拒绝比较中断记录',['compare','before','after','--json'],3,lambda r:j(r)['result'] is None)
+run('中断后重新写入',['--out','before','--','dotnet','--version'])
+run('中断后复核',['compare','before','after','-q'])
 payload=bytes(range(256))*280+b'\x00\xff\r\n'+ '中文😀'.encode();(root/'source').write_bytes(payload)
 code="import os,sys;os.write(1,open('source','rb').read());os.write(2,b'err\\x00\\xff');sys.exit(7)"
 run('非零记录',['--json','--out','record','--tail-bytes','13','--',sys.executable,'-c',code],1,lambda r:j(r)['result']['exit_code']==7 and not r.stderr)
@@ -49,12 +75,14 @@ if sys.platform.startswith('linux'):
     run('超限记录不发布', ['--json', '--out', 'large', '--', *child], 3,
         lambda r: not r.stderr and not j(r)['ok'] and j(r)['result'] is None
         and j(r)['error']['code'] == 'invalid_out' and '命令已执行' in j(r)['error']['message'])
-    assert sorted(p.name for p in (root/'large').iterdir()) == ['stderr', 'stdout']
+    assert sorted(p.name for p in (root/'large').iterdir()) == ['.runx-incomplete', 'stderr', 'stdout']
     assert (root/'large/stdout').read_bytes() == b'new' and (root/'large/stderr').read_bytes() == b'err'
     run('超限旧记录保全', ['--out', 'record', '--', *child], 3,
         lambda r: not r.stdout and '1 MiB' in r.stderr.decode() and len(r.stderr) < 500)
     assert (root/'record/run.json').read_bytes() == record
     assert (root/'record/stdout').read_bytes() == b'new'
+    run('同长度重写记录超限', ['--json', '--out', 'history', '--', *child], 3, lambda r:j(r)['error']['code']=='invalid_out')
+    run('旧记录与等长新捕获不得混用',['output','history','--raw'],3,lambda r:not r.stdout)
 run('子进程超时',['--timeout','100ms','--json','--',sys.executable,'-c','import time;time.sleep(5)'],124,lambda r:j(r)['result']['timed_out'])
 child="import subprocess,sys;subprocess.Popen([sys.executable,'-c','import time;time.sleep(2)'])"
 t=time.monotonic();run('父退出后持管道超时',['--timeout','100ms','--json','--',sys.executable,'-c',child],124,lambda r:j(r)['result']['timed_out'] and time.monotonic()-t<1.8)
@@ -70,5 +98,5 @@ if os.name!='nt':
   if (root/'child.pid').exists():break
   time.sleep(.02)
  q.send_signal(signal.SIGINT);out,err=q.communicate(timeout=8);obj=json.loads(out);rows.append(dict(name='真实SIGINT取消',exit=q.returncode,passed=q.returncode==1 and obj['result']['cancelled'],stdout_base64=base64.b64encode(out).decode(),stderr_base64=base64.b64encode(err).decode()))
-run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.5')
+run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.8.0')
 report=dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),records=rows,passed=sum(x['passed'] for x in rows),failed=sum(not x['passed'] for x in rows));a.report.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(dict(passed=report['passed'],failed=report['failed'])));sys.exit(int(bool(report['failed'])))

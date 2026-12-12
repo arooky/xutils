@@ -8,7 +8,7 @@ namespace Runx.Tests;
 /// show 与 --out 记录的命令级覆盖。与 <see cref="CliTests"/> 共用控制台锁。
 /// 只 spawn 夹具命令；记录目录都是本测试创建的临时目录。
 /// </summary>
-public class ShowTests
+public partial class ShowTests
 {
     private sealed record CliResult(int Exit, string StdOut, string StdErr);
 
@@ -100,7 +100,7 @@ public class ShowTests
             JsonElement o = Envelope(shown.StdOut);
             Assert.True(o.GetProperty("ok").GetBoolean());
             Assert.Equal("show", o.GetProperty("command").GetString());
-            Assert.Equal("0.7.5", o.GetProperty("version").GetString());
+            Assert.Equal("0.8.0", o.GetProperty("version").GetString());
             Assert.Equal(JsonValueKind.Null, o.GetProperty("error").ValueKind);
             Assert.False(o.TryGetProperty("record_version", out _));
             Assert.Equal(0, o.GetProperty("result").GetProperty("exit_code").GetInt32());
@@ -138,11 +138,11 @@ public class ShowTests
             AssertSameResult(executed.GetProperty("result"), viewed.GetProperty("result"));
 
             string record = File.ReadAllText(Path.Combine(dir, "run.json"));
-            Assert.Contains("\"record_version\":1", record, StringComparison.Ordinal);
+            Assert.Contains("\"record_version\":2", record, StringComparison.Ordinal);
             Assert.DoesNotContain(".tmp", string.Join('\n', Directory.GetFiles(dir)), StringComparison.Ordinal);
             JsonElement file = Envelope(record);
             Assert.Equal("runx", file.GetProperty("command").GetString());
-            Assert.Equal(1, file.GetProperty("record_version").GetInt32());
+            Assert.Equal(2, file.GetProperty("record_version").GetInt32());
             AssertSameResult(executed.GetProperty("result"), file.GetProperty("result"));
         }
         finally
@@ -364,7 +364,7 @@ public class ShowTests
             File.WriteAllText(recordPath, original.Replace("\"tool\":\"runx\"", "\"tool\":\"nope\"", StringComparison.Ordinal));
             AssertInvalid(Run("show", "--json", dir));
 
-            File.WriteAllText(recordPath, original.Replace("\"record_version\":1", "\"record_version\":2", StringComparison.Ordinal));
+            File.WriteAllText(recordPath, original.Replace("\"record_version\":2", "\"record_version\":3", StringComparison.Ordinal));
             AssertInvalid(Run("show", "--json", dir));
         }
         finally

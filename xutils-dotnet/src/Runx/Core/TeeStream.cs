@@ -26,6 +26,8 @@ internal sealed class TeeStream : Stream
         _liveLock = liveLock;
     }
 
+    internal Stream Capture => _capture;
+
     public override bool CanRead => false;
     public override bool CanSeek => false;
     public override bool CanWrite => true;

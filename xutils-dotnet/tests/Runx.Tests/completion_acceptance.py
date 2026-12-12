@@ -48,6 +48,10 @@ cases = [
     ('流枚举', ['output','record','--stream','stde'], ['stderr']),
     ('等号流枚举', ['output','record','--stream=stdo'], ['--stream=stdout']),
     ('根子命令', ['sho'], ['show']),
+    ('比较子命令', ['compa'], ['compare']),
+    ('比较选项', ['compare','before','after','--te'], ['--text-diff']),
+    ('比较第二个目录', ['compare','before','__runx_repo_'], ['__runx_repo_中文 空格']),
+    ('比较两个目录已齐', ['compare','before','after','__runx_repo_'], []),
     ('show选项', ['show','record','--tail'], ['--tail-bytes']),
     ('output选项', ['output','record','--ra'], ['--raw']),
     ('show无output选项', ['show','record','--ra'], []),
@@ -99,8 +103,22 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
         data = root / 'queries.json'
         data.write_text(json.dumps(queries, ensure_ascii=False), encoding='utf-8')
         driver = root / 'pwsh-driver.ps1'
-        driver.write_text("$ErrorActionPreference='Stop'\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n. " + quote(str(script)) + '\n$Error.Clear();$rows=@();foreach($q in (Get-Content -LiteralPath '
-            + quote(str(data)) + ' -Raw|ConvertFrom-Json)){$c=TabExpansion2 $q.text $q.text.Length;$rows+=@{name=$q.name;values=@($c.CompletionMatches|ForEach-Object CompletionText)}};'
+        # 同时检查注册回调和真实 TabExpansion2，区分注册器候选与 Shell 自动文件补全。
+        probe = r"""
+function Register-ArgumentCompleter {
+    param([switch]$Native,[string[]]$CommandName,[scriptblock]$ScriptBlock)
+    $script:runxCompleter = $ScriptBlock
+    Microsoft.PowerShell.Core\Register-ArgumentCompleter @PSBoundParameters
+}
+function Get-DirectCount([string]$text) {
+    $tree = [System.Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null)
+    $command = $tree.EndBlock.Statements[0].PipelineElements[0]
+    $prefix = $command.CommandElements[-1].Extent.Text
+    return @(& $script:runxCompleter $prefix $command $text.Length).Count
+}
+"""
+        driver.write_text("$ErrorActionPreference='Stop'\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n" + probe + ". " + quote(str(script)) + '\n$Error.Clear();$rows=@();foreach($q in (Get-Content -LiteralPath '
+            + quote(str(data)) + ' -Raw|ConvertFrom-Json)){$c=TabExpansion2 $q.text $q.text.Length;$rows+=@{name=$q.name;direct=(Get-DirectCount $q.text);values=@($c.CompletionMatches|ForEach-Object CompletionText)}};'
             + "if($Error.Count){throw ($Error|Out-String)};ConvertTo-Json -InputObject $rows -Depth 5", encoding='utf-8')
         out = invoke([path, '-NoProfile', '-NonInteractive', '-File', str(driver)])
         (root / 'pwsh-output.json').write_text(out, encoding='utf-8')
@@ -109,10 +127,12 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
         for (name, tokens, expected), result in zip(cases, values):
             # 引号是PowerShell原生参数引用；安全解析字面量，不执行候选。
             actual = [x[1:-1].replace("''", "'") if x.startswith("'") and x.endswith("'") else x for x in result['values']]
-            if name == '目录原子路径':
+            if name in ('目录原子路径', '比较第二个目录'):
+                assert result['direct'] == 1, result
                 actual = [value[2:] if value.startswith(('./', '.\\')) else value for value in actual]
                 actual = [value.rstrip('/\\') for value in actual]
-            if name == '已有目录不再建议':
+            if name in ('已有目录不再建议', '比较两个目录已齐'):
+                assert result['direct'] == 0, result
                 # 注册器已返回零项；PowerShell会回退自己的文件系统候选。
                 rows.append(dict(shell=shell,name=name,actual=actual,shell_fallback=True,
                     passed=not actual or len(actual)==1 and actual[0].lstrip('./\\').rstrip('/\\')=='__runx_repo_中文 空格'))
@@ -166,10 +186,10 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
                 os.write(fd, b'\x18')
                 observed = read()
                 target = query if not expected else ' '.join(query.split(' ')[:-1] + expected)
-                if name == '目录原子路径': target = None
+                if name in ('目录原子路径', '比较第二个目录'): target = None
                 buffers = re.findall(r'BUFFER:([^\r\n]*)', observed)
                 rows.append(dict(shell=shell, name=name, query=query, expected=target, observed=observed,
-                                 passed=(any(value.rstrip() == target.rstrip() for value in buffers) if target is not None else any('__runx_repo_中文 空格' in value for value in re.findall(r'WORDS:([^\r\n]*)', observed)))))
+                                 passed=(any(value.rstrip() == target.rstrip() for value in buffers) if target is not None else any(value.rstrip('/') == '|'.join(['runx', *tokens[:-1], *expected]) for value in re.findall(r'WORDS:([^\r\n]*)', observed)))))
                 os.write(fd, b'\x03')
                 read(.1)
             query = 'runx output __runx_repo_'

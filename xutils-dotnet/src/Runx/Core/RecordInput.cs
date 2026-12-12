@@ -10,7 +10,7 @@ internal static partial class RecordInput
 
     internal static FileStream Open(string path, bool strict)
     {
-        if (!strict)
+        if (!strict && OperatingSystem.IsWindows())
         {
             return File.OpenRead(path);
         }
@@ -50,7 +50,8 @@ internal static partial class RecordInput
 
         // O_NOFOLLOW、O_NONBLOCK、O_CLOEXEC 避免跟随末段链接或在具名管道上等待。
         // Darwin 分别为 0x100、4、0x1000000；Linux 分别为 0x20000、0x800、0x80000。
-        int flags = OperatingSystem.IsMacOS() ? 0x100 | 4 | 0x1000000 : 0x20000 | 0x800 | 0x80000;
+        int flags = OperatingSystem.IsMacOS() ? 4 | 0x1000000 : 0x800 | 0x80000;
+        if (strict) flags |= OperatingSystem.IsMacOS() ? 0x100 : 0x20000;
         int fd;
         do
         {
@@ -89,7 +90,7 @@ internal static partial class RecordInput
         }
     }
 
-    private static unsafe bool IsRegular(SafeFileHandle handle)
+    internal static unsafe bool IsRegular(SafeFileHandle handle)
     {
         byte* buffer = stackalloc byte[512];
         new Span<byte>(buffer, 512).Clear();

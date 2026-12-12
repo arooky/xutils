@@ -56,7 +56,7 @@ def check_tty(record):
             os.close(slave)
 
 
-def check_permission(record):
+def check_permission(record, *, legacy):
     path = record / "stdout"
     if os.name == "nt":
         import ctypes
@@ -68,7 +68,11 @@ def check_permission(record):
     else:
         path.chmod(0)
     try:
-        assert run("show", record, "--json").returncode == 0
+        if legacy:
+            assert run("show", record, "--json").returncode == 0
+        else:
+            assert json.loads(run("show", record, "--json", code=5).stdout)["error"]["code"] == "permission_denied"
+        assert json.loads(run("compare", record, record, "--json", code=5).stdout)["error"]["code"] == "permission_denied"
         assert envelope("output", record, code=5) == "permission_denied"
     finally:
         if os.name == "nt":
@@ -79,7 +83,7 @@ def check_permission(record):
 
 def suite(root):
     start = time.perf_counter()
-    assert run("--version").stdout.strip() == b"runx 0.7.5"
+    assert run("--version").stdout.strip() == b"runx 0.8.0"
     elapsed = (time.perf_counter() - start) * 1000
     print(f"首次 --version（含进程启动） {elapsed:.1f} ms，二进制 {BIN.stat().st_size} 字节", flush=True)
     for args in [("--help",), ("output", "--help")]:
@@ -133,11 +137,17 @@ def suite(root):
     assert envelope("output", missing, code=4) == "record_not_found"
     assert json.loads(run("--json", "--", "output", code=4).stdout)["command"] == "runx"
     check_tty(record)
-    check_permission(record)
+    check_permission(record, legacy=False)
     print("参数优先级、真实终端拒绝、权限夹具通过", flush=True)
 
     metadata = record / "run.json"
     original = json.loads(metadata.read_text("utf-8"))
+    assert original["record_version"] == 2
+    for name in ("stdout", "stderr"):
+        assert original.pop(name + "_sha256") == hashlib.sha256((record / name).read_bytes()).hexdigest()
+    original.update(record_version=1, version="0.7.5")
+    metadata.write_text(json.dumps(original), encoding="utf-8")
+    check_permission(record, legacy=True)
     result = original["result"]
     (record / "stderr").write_bytes(b"")
     result.update(argv=["missing-" + SECRET], command=SECRET, out_dir=str(missing), stderr_bytes=0)
@@ -149,7 +159,7 @@ def suite(root):
         result[status] = False
     metadata.write_text("{", encoding="utf8")
     assert envelope("output", record, code=3) == "invalid_record"
-    original["record_version"] = 2
+    original["record_version"] = 3
     metadata.write_text(json.dumps(original),encoding="utf8")
     assert envelope("output", record, code=3) == "invalid_record"
     original["record_version"] = 1

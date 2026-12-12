@@ -137,6 +137,7 @@ internal sealed partial class OutputDirectory : IDisposable
 
     public void Dispose()
     {
+        marker?.Dispose();
         for (int i = directories.Count - 1; i >= 0; i--) directories[i].Dispose();
         directories.Clear();
     }

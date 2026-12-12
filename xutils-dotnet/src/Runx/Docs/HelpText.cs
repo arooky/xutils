@@ -9,6 +9,7 @@ internal static class HelpText
           runx [选项] -- COMMAND [ARGS...]
           runx show <dir> [选项]
           runx output <dir> [选项]
+          runx compare BEFORE AFTER [--text-diff] [--json]
           runx --completion <bash|zsh|pwsh>
           runx --man
 
@@ -49,8 +50,28 @@ internal static class HelpText
         执行成功返回0，子进程失败或取消返回1，超时返回124；不透传子进程退出码。
         -- 后的命令不经 shell 解释。用 --out 保存原始字节。
         run.json 超过 1 MiB 时返回 3。命令已执行，本次记录未保存。
-        记录中的argv可能含秘密。show/output只读历史，不重新执行命令。
+        记录中的argv可能含秘密。show/output/compare只读历史，不重新执行命令。
+        .runx-incomplete 表示写入未完成。新版记录核验两路内容，旧记录仅验长度。
+        compare 比较命令、参数、退出状态和两路输出，忽略耗时波动。
         """;
+
+    internal const string Compare = """
+        比较两次执行的命令、参数、退出状态和两路原始输出。只读记录，不重跑或展示正文。
+
+        用法:
+          runx compare BEFORE AFTER [选项]
+
+        选项:
+          --text-diff        每路检查前 65536 字节，给出首个差异行号，略过含 NUL 或无效 UTF-8 的前缀
+          --json             输出结构化比较结果
+          -q, --quiet        仅显示一致或有差异
+          -v, --verbose      增加记录版本
+          --no-color         禁用颜色
+          -h, --help         查看用法和示例
+
+        一致返回 0，差异返回 1。耗时变化仅作参考。v1 仅验长度，v2 校验两路完整内容。
+        用法错误 2，记录无效或未发布 3，记录不存在 4，权限不足 5，比较读写失败 10。
+        """ + "\n\n" + CompareCommand.Examples;
 
     internal const string Show = """
         查看已有执行记录，可附带捕获输出的最后几个字节。
