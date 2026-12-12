@@ -21,7 +21,7 @@ internal static class CompletionScripts
               --) after=1 ;;
               --completion) pending=--completion; artifact=1 ;;
               --completion=*|--man|--man=*) artifact=1 ;;
-              --out|--timeout|--tail-bytes|--stream|--offset|--limit) pending="$word" ;;
+              --out|--timeout|--tail-bytes|--stream|--offset|--limit|--drift-report|--which-before|--which-after) pending="$word" ;;
               --*=*|-*) ;;
               show|output|compare) if [[ "$mode" == root ]]; then mode="$word"; else dir=$((dir+1)); fi ;;
               *) dir=$((dir+1)) ;;
@@ -36,6 +36,7 @@ internal static class CompletionScripts
           case "$pending" in
             --completion) mapfile -t COMPREPLY < <(compgen -W 'bash zsh pwsh' -- "$value") ;;
             --stream) mapfile -t COMPREPLY < <(compgen -W 'stdout stderr' -- "$value") ;;
+            --drift-report|--which-before|--which-after) mapfile -t COMPREPLY < <(compgen -f -- "$value"); compopt -o filenames 2>/dev/null ;;
             --out) mapfile -t COMPREPLY < <(compgen -d -- "$value"); compopt -o filenames 2>/dev/null ;;
             --timeout|--tail-bytes|--offset|--limit) return ;;
             *)
@@ -44,7 +45,7 @@ internal static class CompletionScripts
               case "$mode" in
                 root) flags="$flags --version -V --out --timeout --tee --env --context --tail-bytes --dry-run --completion --man -- show output compare" ;;
                 show) flags="$flags --tail-bytes" ;;
-                compare) flags="$flags --text-diff" ;;
+                compare) flags="$flags --text-diff --drift-report --which-before --which-after" ;;
                 output) flags="$flags --stream --offset --limit --raw" ;;
               esac
               if [[ "$cur" == -* || "$mode" == root ]]; then mapfile -t COMPREPLY < <(compgen -W "$flags" -- "$cur"); fi
@@ -69,7 +70,7 @@ internal static class CompletionScripts
               --) after=1 ;;
               --completion) pending=--completion; artifact=1 ;;
               --completion=*|--man|--man=*) artifact=1 ;;
-              --out|--timeout|--tail-bytes|--stream|--offset|--limit) pending="$word" ;;
+              --out|--timeout|--tail-bytes|--stream|--offset|--limit|--drift-report|--which-before|--which-after) pending="$word" ;;
               --*=*|-*) ;;
               show|output|compare) if [[ "$mode" == root ]]; then mode="$word"; else dir=$((dir+1)); fi ;;
               *) dir=$((dir+1)) ;;
@@ -80,6 +81,7 @@ internal static class CompletionScripts
           case "$pending" in
             --completion) compadd -- bash zsh pwsh; return ;;
             --stream) compadd -- stdout stderr; return ;;
+            --drift-report|--which-before|--which-after) _files; return ;;
             --out) _files -/; return ;;
             --timeout|--tail-bytes|--offset|--limit) return ;;
           esac
@@ -88,7 +90,7 @@ internal static class CompletionScripts
           case "$mode" in
             root) flags+=(--version -V --out --timeout --tee --env --context --tail-bytes --dry-run --completion --man -- show output compare) ;;
             show) flags+=(--tail-bytes) ;;
-            compare) flags+=(--text-diff) ;;
+            compare) flags+=(--text-diff --drift-report --which-before --which-after) ;;
             output) flags+=(--stream --offset --limit --raw) ;;
           esac
           if [[ "$PREFIX" == -* || "$mode" == root ]]; then compadd -- $flags; fi
@@ -111,7 +113,7 @@ internal static class CompletionScripts
             if($word -eq '--'){$after=$true;continue}
             if($word -eq '--completion'){$pending=$word;$artifact=$true;continue}
             if($word -match '^--completion=|^--man(?:=|$)'){$artifact=$true;continue}
-            if($word -in @('--out','--timeout','--tail-bytes','--stream','--offset','--limit')){$pending=$word;continue}
+            if($word -in @('--out','--timeout','--tail-bytes','--stream','--offset','--limit','--drift-report','--which-before','--which-after')){$pending=$word;continue}
             if($word.StartsWith('-')){continue}
             if($mode -eq 'root' -and $word -in @('show','output','compare')){$mode=$word}else{$dir++}
           }
@@ -122,13 +124,19 @@ internal static class CompletionScripts
           switch($pending){
             '--completion' {$options=@('bash','zsh','pwsh')}
             '--stream' {$options=@('stdout','stderr')}
+            {$_ -in @('--drift-report','--which-before','--which-after')} {
+              foreach($file in [System.Management.Automation.CompletionCompleters]::CompleteFilename($value)){
+                [System.Management.Automation.CompletionResult]::new($prefix+$file.CompletionText,$file.ListItemText,$file.ResultType,$file.ToolTip)
+              }
+              return
+            }
             '--out' {$paths=$true}
             {$_ -in @('--timeout','--tail-bytes','--offset','--limit')} {return}
             default {
               if($artifact){return}
               $options=@('--json','--quiet','-q','--verbose','-v','--no-color','--help','-h')
               if($mode -eq 'root'){$options+=@('--version','-V','--out','--timeout','--tee','--env','--context','--tail-bytes','--dry-run','--completion','--man','--','show','output','compare')}
-              elseif($mode -eq 'compare'){$options+='--text-diff'}elseif($mode -eq 'show'){$options+='--tail-bytes'}else{$options+=@('--stream','--offset','--limit','--raw')}
+              elseif($mode -eq 'compare'){$options+=@('--text-diff','--drift-report','--which-before','--which-after')}elseif($mode -eq 'show'){$options+='--tail-bytes'}else{$options+=@('--stream','--offset','--limit','--raw')}
               if(!$value.StartsWith('-') -and $mode -ne 'root'){$options=@();$paths=($dir -eq 0 -or ($mode -eq 'compare' -and $dir -eq 1))}
             }
           }

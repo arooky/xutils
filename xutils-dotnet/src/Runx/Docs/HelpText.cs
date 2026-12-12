@@ -56,6 +56,7 @@ internal static class HelpText
         记录中的argv可能含秘密。show/output/compare只读历史，不重新执行命令。
         .runx-incomplete 表示写入未完成。新版记录核验两路内容，旧记录仅验长度。
         compare 比较命令、参数、退出状态和两路输出，忽略耗时波动。
+        可给 compare 提供 Driftx 和 Whichx 报告做脱敏诊断，参见 runx compare --help。
         """;
 
     internal const string Compare = """
@@ -66,6 +67,9 @@ internal static class HelpText
 
         选项:
           --text-diff        每路检查前 65536 字节，给出首个差异行号，略过含 NUL 或无效 UTF-8 的前缀
+          --drift-report FILE  读取 driftx diff --json 的单份结果，仅显示范围与差异摘要
+          --which-before FILE  前次 whichx --json 查找结果，查询名须与前次 argv[0] 相同
+          --which-after FILE   后次查找结果，须成对提供，查询名须与后次 argv[0] 相同
           --json             输出结构化比较结果
           -q, --quiet        仅显示一致或有差异
           -v, --verbose      增加记录版本
@@ -73,6 +77,8 @@ internal static class HelpText
           -h, --help         查看用法和示例
 
         一致返回 0，差异返回 1。耗时变化仅作参考。v1 仅验长度，v2 校验两路完整内容。
+        仅离线读取显式提供的报告，每份最多 1 MiB。报告诊断不影响结论，不显示路径或变量名值。
+        查找路径按原文比较，大小写也有区别。拼写不同不能证明是不同文件。
         有上下文时只报告变化和路径来源，未知不视作相同，上下文不影响结论。
         用法错误 2，记录无效或未发布 3，记录不存在 4，权限不足 5，比较读写失败 10。
         """ + "\n\n" + CompareCommand.Examples;

@@ -35,6 +35,12 @@ internal static class ManPage
         .SH 比较
         compare 只读两个已有目录，拒绝链接子项。不重跑，不显示正文。命令、argv、退出码、超时取消状态、双流内容参与判定。耗时变化不影响结论。
         任侧有上下文则只显示变化和路径来源，路径来源不同不推断路径变化，未知用 null。上下文不影响结论。
+        --drift-report FILE 接收 driftx diff 的单份 JSON，按范围报告系统、架构、PATH、工具和环境变量变化。
+        .PP
+        --which-before FILE 与 --which-after FILE 成对接收 whichx 的单份 JSON，按 argv 首项核对命令名，比较选中路径和记录路径。
+        .PP
+        报告每份最多 1 MiB，必须为 UTF-8 普通文件，不能是链接。只按显式文件离线诊断，不调用上游，不显示路径、命令和变量名值。result.diagnostics 内的 drift 和 resolution 不参与执行记录是否相同的判断。无效报告 invalid_report 返回 3，缺报告 report_not_found 返回 4。
+        .PP
         --text-diff 只查每侧前 65536 字节，按 LF 给出首个差异行号，含 NUL 或无效 UTF-8 时跳过摘要。-q 只给结论，-v 增加记录版本。
         .SH 机器输出
         envelope包含tool、 version、 command、 ok、 result、 error；JSON使用源生成。执行与show共用RunReport，包含command、 argv、 exit_code、 duration_ms、 stdout_bytes、 stderr_bytes、 out_dir、 timeout_ms、 timed_out、 cancelled、 dry_run；env及tail字段仅显式启用。output包含record_dir、 stream、 total_bytes、 offset、 bytes、 truncated、 base64、 text。比较结果包括 equal、 command_changed、 argv_changed、 before、 after、 duration_delta_ms、 stdout、 stderr，双流各含 before_bytes、 after_bytes、 content_changed 和可选 text_diff。

@@ -7,7 +7,7 @@ def run(name,args,code=0,check=lambda r:True,data=None,timeout=12):
  t=time.monotonic();r=subprocess.run([str(exe),*map(str,args)],cwd=root,env=env,input=data,capture_output=True,timeout=timeout)
  ok=r.returncode==code and check(r);rows.append(dict(name=name,argv=list(map(str,args)),exit=r.returncode,expected=code,elapsed=time.monotonic()-t,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=bool(ok)));return r
 j=lambda r:json.loads(r.stdout)
-run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.9.0' and not r.stderr)
+run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.10.0' and not r.stderr)
 for cmd in [[],['show'],['output'],['compare']]:run('帮助-'+str(cmd),[*cmd,'-h'],check=lambda r:'示例' in r.stdout.decode() and not r.stderr)
 for shell,marker in [('bash',b'complete -F'),('zsh',b'compdef'),('pwsh',b'Register-ArgumentCompleter')]:run('补全-'+shell,['--completion',shell],check=lambda r:marker in r.stdout)
 run('手册',['--man'],check=lambda r:b'.TH RUNX' in r.stdout)
@@ -30,6 +30,27 @@ for name in ('before','after'):
  run('比较帮助记录-'+name, ['--out',name,'--','dotnet','--version'])
 run('比较帮助例',['compare','before','after'],check=lambda r:r.stdout.decode().startswith('一致'))
 run('比较帮助JSON例',['compare','before','after','--text-diff','--json'],check=lambda r:j(r)['result']['equal'])
+# 离线诊断只消费现有报告，报告中的路径和消息均为合成的隐私标记。
+delta = dict(tool='driftx',version='0.11.0',command='diff',ok=False,
+    error=dict(code='not_identical',message='secret'),
+    result=dict(left='secret',right='secret',identical=False,scope=['path'],os_changed=False,arch_changed=False,
+                path=dict(equal=False,reordered=True,added=[],removed=[]),tools=[],env=[]))
+(root/'delta.json').write_text(json.dumps(delta),encoding='utf-8')
+for side in ('left','right'):
+ path=f'/secret/{side}/dotnet'
+ report=dict(tool='whichx',version='0.7.0',command='resolve',ok=True,error=None,
+    result=dict(command='dotnet',selected=path,candidates=[dict(path=path,directory='/secret/'+side,path_index=1)]))
+ (root/(side+'.json')).write_text(json.dumps(report),encoding='utf-8')
+run('比较环境帮助例',['compare','before','after','--drift-report','delta.json'],
+    check=lambda r:'仅顺序变化' in r.stdout.decode() and b'secret' not in r.stdout+r.stderr)
+run('比较查找帮助例',['compare','before','after','--which-before','left.json','--which-after','right.json','--json'],
+    check=lambda r:j(r)['result']['diagnostics']['resolution']['selected_changed'] and b'secret' not in r.stdout+r.stderr)
+run('拒绝无效报告',['compare','before','after','--drift-report','left.json','--json'],3,
+    lambda r:j(r)['error']['code']=='invalid_report' and b'secret' not in r.stdout+r.stderr)
+if os.name != 'nt':
+ os.mkfifo(root/'report.fifo')
+ run('报告管道有界拒绝',['compare','before','after','--drift-report','report.fifo','--json'],3,
+     lambda r:j(r)['error']['code']=='invalid_report',timeout=4)
 run('同长度内容旧记录',['--out','history','--',sys.executable,'-c','import os;os.write(1,b"old");os.write(2,b"err")'])
 run('比较不同',['compare','before','history','--json'],1,lambda r:j(r)['error']['code']=='different' and j(r)['result']['argv_changed'] and b'os.write' not in r.stdout)
 # 外层进程可被强制终止。子程序只在夹具中等待短时限和释放信号，避免留下长驻进程。
@@ -98,5 +119,5 @@ if os.name!='nt':
   if (root/'child.pid').exists():break
   time.sleep(.02)
  q.send_signal(signal.SIGINT);out,err=q.communicate(timeout=8);obj=json.loads(out);rows.append(dict(name='真实SIGINT取消',exit=q.returncode,passed=q.returncode==1 and obj['result']['cancelled'],stdout_base64=base64.b64encode(out).decode(),stderr_base64=base64.b64encode(err).decode()))
-run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.9.0')
+run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.10.0')
 report=dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),records=rows,passed=sum(x['passed'] for x in rows),failed=sum(not x['passed'] for x in rows));a.report.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(dict(passed=report['passed'],failed=report['failed'])));sys.exit(int(bool(report['failed'])))

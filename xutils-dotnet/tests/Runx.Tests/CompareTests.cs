@@ -32,7 +32,7 @@ public partial class ShowTests
         CliResult json = RunIn(pair.Root, "--json", "compare", "before", "after");
         Assert.Equal(0, json.Exit);
         Assert.Empty(json.StdErr);
-        Assert.Equal("""{"tool":"runx","version":"0.9.0","command":"compare","ok":true,"result":{"command_changed":false,"argv_changed":false,"before":{"record_version":1,"exit_code":7,"timed_out":false,"cancelled":false,"duration_ms":1.125},"after":{"record_version":1,"exit_code":7,"timed_out":false,"cancelled":false,"duration_ms":0.5},"duration_delta_ms":-0.625,"stdout":{"before_bytes":4,"after_bytes":4,"content_changed":false},"stderr":{"before_bytes":0,"after_bytes":0,"content_changed":false},"equal":true},"error":null}""" + "\n", json.StdOut);
+        Assert.Equal("""{"tool":"runx","version":"0.10.0","command":"compare","ok":true,"result":{"command_changed":false,"argv_changed":false,"before":{"record_version":1,"exit_code":7,"timed_out":false,"cancelled":false,"duration_ms":1.125},"after":{"record_version":1,"exit_code":7,"timed_out":false,"cancelled":false,"duration_ms":0.5},"duration_delta_ms":-0.625,"stdout":{"before_bytes":4,"after_bytes":4,"content_changed":false},"stderr":{"before_bytes":0,"after_bytes":0,"content_changed":false},"equal":true},"error":null}""" + "\n", json.StdOut);
         Assert.Equal("一致\n", RunIn(pair.Root, "compare", "before", "after", "-q").StdOut);
     }
 

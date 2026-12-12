@@ -47,7 +47,7 @@ VERSION_UPDATES = {
     "portcheck": ("0.4.1", "0.4.2", 3),
     "recentx": ("0.5.2", "0.7.1", 2),
     "retryx": ("0.4.0", "0.4.2", 2),
-    "runx": ("0.7.1", "0.9.0", 8),
+    "runx": ("0.7.1", "0.10.0", 8),
     "sizex": ("0.8.1", "0.9.2", 3),
     "timex": ("0.6.0", "0.7.0", 2),
     "urlx": ("0.9.3", "0.10.0", 4),
@@ -825,6 +825,27 @@ def verify_structure(original, run):
                 $o = $r.StdOut | ConvertFrom-Json
                 $o.ok -and $o.command -eq 'compare' -and $o.result.equal -and $o.result.context.platform_changed -eq $false -and
                     $o.result.stdout.text_diff.status -eq 'equal' -and $o.result.before.record_version -eq 2
+            }
+
+        $runxDelta = Join-Path $runxRecord 'delta.json'
+        $runxLookup = Join-Path $runxRecord 'lookup.json'
+        [System.IO.File]::WriteAllText($runxDelta, '{"tool":"driftx","version":"0.11.0","command":"diff","ok":false,"error":{"code":"not_identical","message":"secret"},"result":{"left":"secret","right":"secret","identical":false,"scope":["path"],"os_changed":false,"arch_changed":false,"path":{"equal":false,"reordered":false,"added":["secret"],"removed":[]},"tools":[],"env":[]}}')
+        [System.IO.File]::WriteAllText($runxLookup, '{"tool":"whichx","version":"0.7.0","command":"resolve","ok":true,"error":null,"result":{"command":"dotnet","selected":"/secret/dotnet","candidates":[{"path":"/secret/dotnet","directory":"/secret","path_index":2}]}}')
+        Invoke-Case -Name 'compare 离线报告只显示诊断摘要' -Exe $Runx -Expect 0 `
+            -CliArgs @('compare', $runxRecord, $runxRecord, '--drift-report', $runxDelta, '--which-before', $runxLookup, '--which-after', $runxLookup, '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $d = $o.result.diagnostics
+                $o.ok -and $o.result.equal -and $d.drift.path_added -eq 1 -and $null -eq $d.drift.env_changes -and
+                    $d.resolution.before.path_index -eq 2 -and $d.resolution.selected_changed -eq $false -and
+                    -not $r.StdOut.Contains('secret') -and -not $r.StdErr.Contains('secret')
+            }
+
+        Invoke-Case -Name 'compare 拒绝将查找结果当成差异报告' -Exe $Runx -Expect 3 `
+            -CliArgs @('compare', $runxRecord, $runxRecord, '--drift-report', $runxLookup, '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                -not $o.ok -and $null -eq $o.result -and $o.error.code -eq 'invalid_report' -and -not $r.StdOut.Contains('secret')
             }
 
         Invoke-Case -Name '保存第二份记录' -Exe $Runx -Expect 0 `

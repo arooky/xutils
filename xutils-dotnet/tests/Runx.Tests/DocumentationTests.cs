@@ -27,6 +27,9 @@ public class DocumentationTests
         var result = Run("--completion", shell);
         Assert.Contains("--context", result.Out);
         Assert.Contains("compare", result.Out); Assert.Contains("--text-diff", result.Out);
+        Assert.Contains("--drift-report", result.Out);
+        Assert.Contains("--which-before", result.Out);
+        Assert.Contains("--which-after", result.Out);
         Assert.Equal(0, result.Exit); Assert.Contains(marker, result.Out); Assert.Empty(result.Err);
     }
 
@@ -37,6 +40,9 @@ public class DocumentationTests
         Assert.Equal(0, result.Exit);
         Assert.Empty(result.Err);
         Assert.Contains("compare BEFORE AFTER", result.Out); Assert.Contains("--text-diff", result.Out);
+        Assert.Contains("--drift-report", result.Out);
+        Assert.Contains("--which-before", result.Out);
+        Assert.Contains("--which-after", result.Out);
         Assert.Contains("stdout_bytes、 stderr_bytes、 out_dir", result.Out);
         Assert.Contains("record_dir、 stream、 total_bytes", result.Out);
         Assert.Contains("invalid_tail_bytes、 invalid_stream、 invalid_range", result.Out);

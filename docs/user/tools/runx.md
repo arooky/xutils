@@ -44,6 +44,29 @@ runx compare run-demo run-here --json
 
 比较只显示变化和路径依据，隐藏具体路径。上例第一份记录未采集上下文，因此变化项为 null。两份都采集时，目录、平台或同一依据的路径可逐项比较。仅上下文变化仍返回 0。时长为负、字段重复或状态冲突的历史记录会报 `invalid_record` 并返回 3。
 
+## 用离线报告解释差异
+
+如果两次执行都叫 `git`，可以核对当时的 PATH 和命令查找结果。需要提前在两次执行各自的环境中保存报告。以下是前次的示例，后次改用 `after-path.json` 和 `right.json`，并使用新的文件名，避免覆盖已有资料。
+
+```sh
+driftx snapshot --scope path before-path.json
+whichx --json -a git > left.json
+```
+
+在已有两份快照和查找报告后，用下面的命令比较。重定向需保留 UTF-8，可用 Bash 或 PowerShell 7。Driftx 发现差异会返回 1，仍可使用生成的报告。
+
+```sh
+driftx diff --scope path --json before-path.json after-path.json > delta.json
+runx compare run-demo run-next --drift-report delta.json
+runx compare run-demo run-next --which-before left.json --which-after right.json --drift-report delta.json --json
+```
+
+在 `result.diagnostics.drift` 看 PATH 是仅调整顺序，还是有条目增减。上游若另有工具或环境变量比较，Runx 也会显示变化条数，未比较的范围为 null。若 `env_state_only` 为 true，原值是否一致无法确定。`scope_gaps` 提醒你哪些类别缺少采集依据。
+
+在 `result.diagnostics.resolution` 看是否选中了不同的路径。两边的 `path_index` 从 1 开始，`matches_recorded_path` 表示查找路径和执行记录中的路径是否逐字相同。未找到、未用 `--context` 或当时未能取得路径时，此项为 null。即使在 Windows 上，`dotnet.EXE` 和 `dotnet.exe` 也会判为拼写不同。脚本解释器、符号链接或采集时间不同也可能导致路径不一致，报告不能证明当时执行的文件身份。
+
+Runx 不会自行采集或重跑命令，环境和查找结果不影响执行记录比较的退出码。每份报告最多 1 MiB，须为单份 UTF-8 JSON 对象。查找报告须成对提供，查询名必须与对应记录的第一个参数完全一致。单独使用 Driftx 报告无需提供查找报告。报告无效返回 3，找不到返回 4。诊断只显示变化和数量，原始报告仍可能含路径和环境变量原值，请妥善保管。
+
 ## 目录未完成写入时
 
 请在可信本地目录中保存记录。占用中的目录会拒绝另一次写入。若发现 `.runx-incomplete`，可能仍在写入，也可能上次执行中断。不要手动删除标记或据旧报告判断新结果。先检查进程、两路文件和实际副作用。需要保留现场时改用新目录，确认可以覆盖后再运行可恢复原目录。

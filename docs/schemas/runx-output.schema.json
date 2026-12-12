@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Runx 执行、记录回读、输出切片和离线比较",
+  "title": "Runx 执行、记录回读、输出切片、离线比较和环境诊断",
   "type": "object",
   "required": [
     "tool",
@@ -401,6 +401,88 @@
       },
       "additionalProperties": false
     },
+    "diagnostic_scope": {
+      "enum": [["path"], ["tools"], ["env"], ["path", "tools"], ["path", "env"], ["tools", "env"], ["path", "tools", "env"]]
+    },
+    "diagnostic_count": { "type": ["integer", "null"], "minimum": 0 },
+    "drift_summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "identical", "os_changed", "arch_changed", "path_changed", "path_reordered",
+                   "path_added", "path_removed", "tool_changes", "env_changes", "env_state_only", "scope_gaps", "scope_mismatch"],
+      "properties": {
+        "scope": { "$ref": "#/$defs/diagnostic_scope" },
+        "identical": { "type": "boolean" },
+        "os_changed": { "type": "boolean" },
+        "arch_changed": { "type": "boolean" },
+        "path_changed": { "type": ["boolean", "null"] },
+        "path_reordered": { "type": ["boolean", "null"] },
+        "path_added": { "$ref": "#/$defs/diagnostic_count" },
+        "path_removed": { "$ref": "#/$defs/diagnostic_count" },
+        "tool_changes": { "$ref": "#/$defs/diagnostic_count" },
+        "env_changes": { "$ref": "#/$defs/diagnostic_count" },
+        "env_state_only": { "type": ["boolean", "null"] },
+        "scope_gaps": { "anyOf": [{ "const": [] }, { "$ref": "#/$defs/diagnostic_scope" }] },
+        "scope_mismatch": { "anyOf": [{ "const": [] }, { "$ref": "#/$defs/diagnostic_scope" }] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "scope": { "contains": { "const": "path" } } } },
+          "then": { "properties": {
+            "path_changed": { "type": "boolean" }, "path_reordered": { "type": "boolean" },
+            "path_added": { "type": "integer" }, "path_removed": { "type": "integer" }
+          } },
+          "else": { "properties": {
+            "path_changed": { "type": "null" }, "path_reordered": { "type": "null" },
+            "path_added": { "type": "null" }, "path_removed": { "type": "null" }
+          } }
+        },
+        {
+          "if": { "properties": { "scope": { "contains": { "const": "tools" } } } },
+          "then": { "properties": { "tool_changes": { "type": "integer" } } },
+          "else": { "properties": { "tool_changes": { "type": "null" } } }
+        },
+        {
+          "if": { "properties": { "scope": { "contains": { "const": "env" } } } },
+          "then": { "properties": { "env_changes": { "type": "integer" }, "env_state_only": { "type": "boolean" } } },
+          "else": { "properties": { "env_changes": { "type": "null" }, "env_state_only": { "type": "null" } } }
+        }
+      ]
+    },
+    "resolution_side": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["found", "candidate_count", "path_index", "matches_recorded_path"],
+      "properties": {
+        "found": { "type": "boolean" },
+        "candidate_count": { "type": "integer", "minimum": 0 },
+        "path_index": { "type": ["integer", "null"], "minimum": 1 },
+        "matches_recorded_path": { "type": ["boolean", "null"] }
+      },
+      "if": { "properties": { "found": { "const": true } } },
+      "then": { "properties": { "candidate_count": { "minimum": 1 }, "path_index": { "type": "integer" } } },
+      "else": { "properties": {
+        "candidate_count": { "const": 0 }, "path_index": { "type": "null" }, "matches_recorded_path": { "type": "null" }
+      } }
+    },
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "drift": { "$ref": "#/$defs/drift_summary" },
+        "resolution": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["before", "after", "selected_changed"],
+          "properties": {
+            "before": { "$ref": "#/$defs/resolution_side" },
+            "after": { "$ref": "#/$defs/resolution_side" },
+            "selected_changed": { "type": ["boolean", "null"] }
+          }
+        }
+      }
+    },
     "comparison": {
       "type": "object",
       "required": [
@@ -441,6 +523,7 @@
         "stderr": {
           "$ref": "#/$defs/stream_diff"
         },
+        "diagnostics": { "$ref": "#/$defs/diagnostics" },
         "context": {
           "type": "object",
           "required": [

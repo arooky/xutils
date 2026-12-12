@@ -50,6 +50,10 @@ cases = [
     ('根子命令', ['sho'], ['show']),
     ('比较子命令', ['compa'], ['compare']),
     ('比较选项', ['compare','before','after','--te'], ['--text-diff']),
+    ('比较环境报告', ['compare','before','after','--drift-r'], ['--drift-report']),
+    ('比较前次查找', ['compare','--which-b'], ['--which-before']),
+    ('比较后次查找', ['compare','--which-a'], ['--which-after']),
+    ('诊断文件路径', ['compare','before','after','--drift-report','__runx_file_'], [filename]),
     ('比较第二个目录', ['compare','before','__runx_repo_'], ['__runx_repo_中文 空格']),
     ('比较两个目录已齐', ['compare','before','after','__runx_repo_'], []),
     ('show选项', ['show','record','--tail'], ['--tail-bytes']),
@@ -127,7 +131,7 @@ function Get-DirectCount([string]$text) {
         for (name, tokens, expected), result in zip(cases, values):
             # 引号是PowerShell原生参数引用；安全解析字面量，不执行候选。
             actual = [x[1:-1].replace("''", "'") if x.startswith("'") and x.endswith("'") else x for x in result['values']]
-            if name in ('目录原子路径', '比较第二个目录'):
+            if name in ('目录原子路径', '比较第二个目录', '诊断文件路径'):
                 assert result['direct'] == 1, result
                 actual = [value[2:] if value.startswith(('./', '.\\')) else value for value in actual]
                 actual = [value.rstrip('/\\') for value in actual]
@@ -186,7 +190,7 @@ function Get-DirectCount([string]$text) {
                 os.write(fd, b'\x18')
                 observed = read()
                 target = query if not expected else ' '.join(query.split(' ')[:-1] + expected)
-                if name in ('目录原子路径', '比较第二个目录'): target = None
+                if name in ('目录原子路径', '比较第二个目录', '诊断文件路径'): target = None
                 buffers = re.findall(r'BUFFER:([^\r\n]*)', observed)
                 rows.append(dict(shell=shell, name=name, query=query, expected=target, observed=observed,
                                  passed=(any(value.rstrip() == target.rstrip() for value in buffers) if target is not None else any(value.rstrip('/') == '|'.join(['runx', *tokens[:-1], *expected]) for value in re.findall(r'WORDS:([^\r\n]*)', observed)))))

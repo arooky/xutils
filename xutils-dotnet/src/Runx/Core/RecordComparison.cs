@@ -6,7 +6,7 @@ internal static class RecordComparison
 {
     private const int Window = 65536;
 
-    internal static Comparison Compare(string before, string after, bool textDiff)
+    internal static Comparison Compare(string before, string after, bool textDiff, ComparisonInputs? reports = null)
         => RunRecordStore.WithCaptures(before, strict: true, (_, left, leftOut, leftErr) =>
             RunRecordStore.WithCaptures(after, strict: true, (_, right, rightOut, rightErr) =>
                 new Comparison(left.Command != right.Command, !left.Argv.SequenceEqual(right.Argv, StringComparer.Ordinal),
@@ -16,6 +16,7 @@ internal static class RecordComparison
                     CompareStream(leftErr, rightErr, textDiff, left.Digests?.Stderr, right.Digests?.Stderr))
                 {
                     Context = ContextDifference.Between(left.Context, right.Context),
+                    Diagnostics = reports?.Summarize(left, right),
                 }));
 
     internal static StreamDifference CompareStream(Stream left, Stream right, bool textDiff,

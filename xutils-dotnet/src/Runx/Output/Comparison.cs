@@ -46,6 +46,9 @@ internal sealed record Comparison(bool CommandChanged, bool ArgvChanged, Outcome
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ContextDifference? Context { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ComparisonDiagnostics? Diagnostics { get; init; }
+
     public bool Equal => !CommandChanged && !ArgvChanged && Before.ExitCode == After.ExitCode
         && Before.TimedOut == After.TimedOut && Before.Cancelled == After.Cancelled
         && !Stdout.ContentChanged && !Stderr.ContentChanged;
@@ -61,6 +64,7 @@ internal sealed record Comparison(bool CommandChanged, bool ArgvChanged, Outcome
         AddStream("stdout", Stdout);
         AddStream("stderr", Stderr);
         if (Context is not null) text.Append(Context.Describe());
+        Diagnostics?.AppendTo(text);
         if (verbose)
             text.Append($"记录格式  v{Before.RecordVersion} → v{After.RecordVersion}（v1 仅核对长度，v2 校验内容）\n");
         return text.ToString();
