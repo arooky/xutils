@@ -1,6 +1,6 @@
 # Whichx JSON 契约试点
 
-本试点将 Whichx 0.7 已有输出约定保存为 [JSON Schema 2020-12](../schemas/whichx-output.schema.json)，用于校验默认查询、显式 `resolve`、`path` 和 JSONL 单行。当前产品仍是 0.7.0；没有新增输出字段、运行时依赖或版本标签。
+本试点将 Whichx 0.7 已有输出约定保存为 [JSON Schema 2020-12](../schemas/whichx-output.schema.json)，用于校验默认查询、显式 `resolve`、`path` 和 JSONL 单行。试点基于 0.7.0，无新增输出字段、运行时依赖或版本标签。0.7.1 沿用同一结构。
 
 ## 结构与业务边界
 

@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Whichx;
@@ -11,7 +12,7 @@ internal interface IExecutableProbe
     /// <summary>目录是否存在（不存在 / 无权限 / 非法路径一律 false，静默跳过，设计文档 §2.2）。</summary>
     bool DirectoryExists(string directory);
 
-    /// <summary>完整路径是否为可执行候选（Windows：常规文件存在；Unix：常规文件且具执行权限位）。</summary>
+    /// <summary>完整路径是否为可执行候选（Windows：常规文件存在；Unix：调用用户可执行的常规文件）。</summary>
     bool IsExecutableFile(string fullPath);
 }
 
@@ -336,8 +337,13 @@ internal static class CommandResolver
 /// <summary>
 /// 真实文件系统探测：探测失败（如无权限）按不存在处理（设计文档 §2.2，v0.1 不报退出码 5）。
 /// </summary>
-internal sealed class SystemExecutableProbe : IExecutableProbe
+internal sealed partial class SystemExecutableProbe : IExecutableProbe
 {
+    private const int XOk = 1;
+
+    [LibraryImport("libc", EntryPoint = "access", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial int Access(string path, int mode);
+
     public bool DirectoryExists(string directory)
     {
         // Directory.Exists 对非法路径/无权限一律返回 false，天然满足“静默跳过”
@@ -357,10 +363,8 @@ internal sealed class SystemExecutableProbe : IExecutableProbe
         try
         {
             // Unix：先跟随链接确认普通文件，避免把有 x 位的 FIFO 等交给 trace/hash 阻塞读取。
-            if (!RegularFileProbe.IsRegularFile(fullPath)) return false;
-            // 候选必须具执行权限位（设计文档 §5）
-            UnixFileMode mode = File.GetUnixFileMode(fullPath);
-            return (mode & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0;
+            // 由系统按调用者身份判断权限，避免其他用户的执行位造成误命中。
+            return RegularFileProbe.IsRegularFile(fullPath) && Access(fullPath, XOk) == 0;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
         {

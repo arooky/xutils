@@ -52,7 +52,8 @@ public static class HelpText
           completion      生成 bash、zsh 或 pwsh 补全脚本
           man             输出完整手册
 
-        名称与上述操作同名时，使用 -- 消歧。只查询本进程 PATH，不执行候选。
+        名称与上述操作同名时，在名称前加 --。用 - 从标准输入逐行读取名称。
+        只查 PATH，不运行命令。Unix 上跳过当前用户无权执行的文件。
         """;
 
     public const string CompletionHelp = """

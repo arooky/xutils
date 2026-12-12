@@ -22,7 +22,7 @@ if len(sys.argv)>1 and sys.argv[1]=='--cp936-child':
     sys.exit(0)
 
 p=argparse.ArgumentParser()
-p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.0')
+p.add_argument('--marker-dir');p.add_argument('executable');p.add_argument('--fixtures',required=True);p.add_argument('--report',required=True);p.add_argument('--version',default='0.7.1')
 a=p.parse_args();exe=Path(a.executable).resolve();root=Path(a.fixtures).resolve();root.mkdir(parents=True,exist_ok=False)
 report=Path(a.report).resolve();win=os.name=='nt';sep=';' if win else ':';ext='.EXE' if win else '';cases=[]
 # 环境只包含测试所需的合成数据，框架依赖诊断产物沿用私有运行时引导。
@@ -158,6 +158,19 @@ if win:
     for args,body,check in [(['resolve','工具😀','--json'],b'',lambda o,e:result(o)['selected']==str(uc) and not e),(['resolve','工具😀','-q'],b'',lambda o,e:o==str(uc)+'\n' and not e),(['resolve','-','--json'],'工具😀\n'.encode(),lambda o,e:json.loads(o)['selected']==str(uc) and not e),(['resolve','a/😀'],b'',lambda o,e:not o and '😀' in e)]:
         case('CP936管道字节（非屏幕）-'+repr(args),args,3 if 'a/😀' in args else 0,body=body,check=check,cp936=True)
 else:
+    assert os.getuid()!=0, 'Unix 权限专项必须使用普通用户'
+    denied=candidate(b1,'blocked')
+    denied.chmod(0o611)
+    assert not os.access(denied,os.X_OK)
+    (b1/'alias').symlink_to(denied.name)
+    for name in ['blocked','alias']:
+        case('无权执行-'+name,[name,'--json'],1,check=lambda o,e:errcode('not_found',True)(o,e) and result(o)['selected'] is None and result(o)['candidates']==[])
+    fallback=candidate(b2,'blocked')
+    case('跳过无权执行的同名文件',['-a','blocked'],check=lambda o,e:o==str(fallback)+'\n' and not e)
+    case('跳过无权执行的链接',['resolve','alias','--trace','--hash','--json'],1,check=errcode('not_found',True))
+    case('保留候选原序号',['resolve','blocked','--why','--json'],check=lambda o,e:not e and result(o)['selected']==str(fallback) and result(o)['selection']['path_index']==2 and result(o)['candidates']==[dict(path=str(fallback),directory=str(b2),path_index=2)])
+    denied.chmod(0o100)
+    case('恢复执行权限后重新命中',['blocked','alias'],check=lambda o,e:not e and o==str(denied)+'\n'+str(b1/'alias')+'\n')
     noexec=write(b1/'noexec','data');noexec.chmod(0o644)
     case('无执行位',['resolve','noexec','--json'],1,check=errcode('not_found',True))
     case('大小写敏感',['resolve','PROBE','--json'],1,check=errcode('not_found',True))

@@ -1,12 +1,12 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.7.0 日常查询包 · 技术栈：C#/.NET（dotnet 线第二个工具）· 版本目标：0.7.0 · 修订：2026-11-24
+> 状态：v0.7.1 Unix 执行权限修正 · 技术栈：C#/.NET · 版本目标：0.7.1 · 修订：2026-12-12
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 第一版仅命令解析与 PATH 目录诊断，`--trace` / `--env` / 版本探测为后续扩展
 
 ## 1. 一句话定位
 
-回答"输入一个命令名，系统究竟会执行哪个文件"，并诊断 PATH 本身的健康度（缺失目录、重复目录）；**只读查询**——绝不修改 PATH，绝不执行目标命令。
+按 PATH 顺序查找命令，诊断同名遮蔽、缺失目录和重复目录。只读查询，不改 PATH，不执行目标命令。
 
 ## 2. 命令面
 
@@ -558,7 +558,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -578,7 +578,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -593,7 +593,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "command": "resolve",
   "ok": false,
   "result": null,
@@ -652,7 +652,8 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 **Unix（linux-x64 / osx-arm64）**
 - PATH 分隔符为 `:`；无 PATHEXT 概念（忽略该环境变量），仅精确名匹配
 - 文件名**大小写敏感**；macOS 默认文件系统虽大小写不敏感，whichx 仍按字面名探测、交由文件系统裁决，不做大小写枚举
-- 候选必须是常规文件且对当前用户具**执行权限位**（x 位）；无 x 位的同名文件不列入候选
+- 跟随符号链接确认目标是常规文件，并通过系统的 [access(path, X_OK)](https://man7.org/linux/man-pages/man2/access.2.html) 检查调用用户的执行权限（真实 UID/GID）。探测失败就跳过，保留后续候选的原 PATH 序号。即使其他用户或组有执行位，调用用户无权执行时也不命中。
+- 只判断查询时的权限。文件内容、解释器是否有效、查询后文件变化和 shell 别名都可能影响实际执行。
 
 **编码**
 - 命令名、PATH 文本与 stdout/stderr 按 UTF-8 处理（conventions §4）；命令名与 PATH 中的 Unicode（中文、空格）原样处理
@@ -683,8 +684,9 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 |----|------|------|------|----------|-----------|
 | System.CommandLine | CLI 解析 | 2.0.10（与 Pathx 同版本） | ConsoleAppFramework（暂无必要） | 官方库、自动帮助；Microsoft Learn 确认 trim-friendly / AOT-capable | ✅ |
 | System.Text.Json | JSON 轨 | 内置（源生成模式） | — | 内置零外部依赖；AOT 下强制 `JsonSerializerContext` 源生成 | ✅ |
+| Unix libc | 文件类型、执行权限 | 系统自带，POSIX access | 手工检查权限位 | 系统按调用者身份检查，跟随链接，无需自行推算组权限 | LibraryImport 源生成 |
 
-产品无其他外部依赖：PATH 搜索核心仅用 BCL 文件探测 API；测试沿用 xUnit + 手写 golden 字符串断言，并以仅测试依赖 JsonSchema.Net 9.7.0 执行输出结构契约（不进入产品或 AOT 发布物）。v0.4 零新增依赖：completion 与 man 均为编译期常量字符串（conventions §14.3），不引入任何外部包。
+产品未引入额外 NuGet 包。测试沿用 xUnit + 手写 golden 字符串断言，并以仅测试依赖 JsonSchema.Net 9.7.0 执行输出结构契约（不进入产品或 AOT 发布物）。v0.4 零新增依赖：completion 与 man 均为编译期常量字符串（conventions §14.3），不引入任何外部包。
 
 v0.5 零新增 NuGet 依赖：`--hash` 使用 BCL 内置 `System.Security.Cryptography.SHA256`（已在框架引用中，无需额外包）；`--stat` 使用 `System.IO.FileInfo`；`--relative` 使用 `System.IO.Path.GetRelativePath`；`-0/--zero` 纯输出层逻辑。
 
@@ -787,6 +789,10 @@ v0.4 不改变任何既有 JSON schema、字段、退出码或 error.code 枚举
 - 入口统一标准流 UTF-8 无 BOM，不改控制台代码页。进程内测试走相同解析执行函数，真实标准流由进程黑盒覆盖；JSON源生成、LF工件、NUL记录和原有换行语义保持。`--probe-version` 仍只读 PE 元数据，绝不运行候选。
 - Windows/Linux 全 solution Release、对应平台 Native AOT、指定产物全部帮助示例及32种 enrichment 组合、CP936 Unicode、快照 BOM/坏编码、类型/权限/链接、JSONL/NUL及原 smoke 为本批必需门禁；原始日志绑定 SHA、实际路径/哈希。专属验收器见 tests/Whichx.Tests/aot_acceptance.py；不持久安装补全，不执行真实业务工具。macOS及未实跑 shell 单列，不改变承诺。
 - 无新 CLI/JSON 字段/退出码/error.code/NuGet 依赖。兼容补丁目标 0.6.5；附注标签在通过门禁后的合并提交上创建，旧标签不动。
+
+## v0.7.1 验收范围（2026-12-12）
+
+Linux 普通用户验证所有者无执行权限但组或其他人有执行位的文件及其链接，首项不可用时按原序选择下一项，全不可用时返回 1 与既有 not_found，恢复权限后重新命中。保留非普通文件负例、Windows PATHEXT、所有命令、JSON 结构和退出码。Windows/Linux x64 实跑完整 .NET Release 测试、Native AOT、帮助示例、双轨查询及 smoke。旧版交付事实按下节保留。
 
 ## v0.7.0 完整范围与停止条件（2026-11-24）
 

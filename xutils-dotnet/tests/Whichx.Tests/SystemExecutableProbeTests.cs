@@ -9,6 +9,38 @@ public sealed class SystemExecutableProbeTests
     [DllImport("libc", SetLastError = true)]
     private static extern int mkfifo(string pathname, uint mode);
 
+    [DllImport("libc")]
+    private static extern uint getuid();
+
+    [UnixOnlyFact]
+    public void Unix_OwnerWithoutExecute_DoesNotShadowLaterFile()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        using var temp = new TempPath();
+        string first = temp.Dir("first"), second = temp.Dir("second");
+        string target = TempPath.Exe(first, "demo");
+        string fallback = TempPath.Exe(second, "demo");
+        string path = CliRunner.JoinPath(first, second);
+        File.CreateSymbolicLink(Path.Combine(first, "alias"), target);
+        File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite
+            | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
+
+        // Linux 的 root 只要目标有任一执行位即可通过 X_OK。普通用户另由 AOT 专项强制实跑。
+        bool privileged = getuid() == 0;
+        var probe = new SystemExecutableProbe();
+        Assert.Equal(privileged, probe.IsExecutableFile(target));
+        Assert.Equal(privileged, probe.IsExecutableFile(Path.Combine(first, "alias")));
+        CliResult found = CliRunner.Run(null, path, null, "demo");
+        Assert.Equal(0, found.Exit);
+        Assert.Empty(found.StdErr);
+        Assert.Equal((privileged ? target : fallback) + "\n", found.StdOut);
+
+        File.SetUnixFileMode(target, UnixFileMode.UserExecute);
+        Assert.True(probe.IsExecutableFile(target));
+        Assert.True(probe.IsExecutableFile(Path.Combine(first, "alias")));
+        Assert.Equal(target + "\n" + fallback + "\n", CliRunner.Run(null, path, null, "-a", "demo").StdOut);
+    }
+
     [UnixOnlyFact]
     public void Unix_SpecialFilesAndTheirLinks_AreNeverExecutableCandidates()
     {

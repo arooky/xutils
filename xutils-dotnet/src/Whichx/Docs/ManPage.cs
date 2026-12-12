@@ -20,7 +20,7 @@ public static class ManPage
     /// CR 会产生 ^M 伪影；输出不随源文件行尾漂移。
     /// </summary>
     public static readonly string Text =
-        ($".TH WHICHX 1 \"2026-11-24\" \"whichx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+        ($".TH WHICHX 1 \"2026-12-12\" \"whichx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
             .ReplaceLineEndings("\n");
 
     /// <summary>.TH 之后的正文（静态常量；roff 中 `\-` 为字面连字符转义）。</summary>
@@ -47,13 +47,11 @@ public static class ManPage
         .B whichx man
         .SH DESCRIPTION
         .B whichx
-        回答"输入一个命令名，系统究竟会执行哪个文件"，并诊断 PATH 本身的健康度
-        （缺失目录、重复目录）。
+        按 PATH 顺序查找命令，检查缺失或重复的目录。不修改 PATH，不执行候选命令。
         .PP
-        .B 只读查询
-        ——绝不修改 PATH，绝不执行目标命令。对命令名执行与操作系统一致的 PATH 搜索
-        （含 PATHEXT 扩展、环境变量占位符展开、相对目录项解释），只探测文件存在性
-        与可执行性。
+        Windows 按 PATHEXT 顺序尝试扩展名。Unix 只列出当前用户有权执行的普通文件，
+        符号链接按目标文件判断。跳过不可用的候选后继续查找。
+        查询不包含 shell 别名、函数和内建命令，也不保证文件内容有效。
         .PP
         \fBcompletion\fR 与 \fBman\fR 输出脚本/文档工件而非查询数据，
         不适用双轨输出原则（无机器轨）、不参与 stdin 批处理。
@@ -70,7 +68,7 @@ public static class ManPage
         .SH COMMANDS
         .TP
         \fBresolve\fR \fIcommand\fR [\fB\-\-env\fR \fIfile\fR] [\fB\-\-trace\fR] [\fB\-\-probe\-version\fR] [\fB\-\-all\fR|\fB\-a\fR] [\fB\-\-stat\fR] [\fB\-\-hash\fR] [\fB\-\-relative\fR] [\fB\-\-why\fR]
-        命令解析：执行与操作系统一致的 PATH 搜索，输出 Selected / Candidates / PATH precedence
+        按 PATH 顺序搜索，输出 Selected / Candidates / PATH precedence
         （只探测、不执行）。\fIcommand\fR 为 \fB\-\fR 时从 stdin 逐行批处理。
         .TP
         \fBpath\fR [\fB\-\-missing\fR] [\fB\-\-duplicates\fR] [\fB\-\-env\fR \fIfile\fR]
