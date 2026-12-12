@@ -1,8 +1,30 @@
 # driftx — 本机环境快照与差异
 
-> 状态：v0.7.1 依赖维护补丁 · 技术栈：Go · 版本目标：0.7.1
+> 状态：v0.8.0 采集诊断与原生 PATH · 技术栈：Go · 版本目标：0.8.0
+
+## 0.8.0 比较可信度与 PATH
+
+保留 `driftx.snapshot.v1` 读写、默认 JSON、默认拆分及原退出码。0/1 和 `identical` 只回答选中字段的记录是否相同，不能保证机器环境完整相同。旧快照没有范围、清单或探测条件。只有一侧记录的名字不能证明另一侧不存在，`found=false` 只表示没有拿到可用路径，`version=null` 不等于版本相同或工具消失。建议使用同样的范围、清单和路径模式采集，再加 `--diagnostics` 查看差异原因。
+
+三个子命令均接受以下两个独立布尔开关。
+
+- `--native-path` 在采集时使用当前操作系统的 Go `filepath.SplitList`。Windows 将引号内的分号保留在同一段并移除引号，Unix 保留有效空白。保留内部空段、顺序和重复，整串为空得到空数组。比较两份 PATH 条目时不修剪首尾空白，仍按各自平台处理大小写、斜线和尾部分隔符。仅改变 PATH 数组，不改变工具查找、工具路径比较和环境变量。diff 不重新拆解已保存的条目。旧快照已经丢失的字符无法恢复，换模式请重新采集。
+- `--diagnostics` 添加采集或比较说明。人类轨写 stderr，`-q` 抑制说明。机器轨仅在有结果时增加 `result.diagnostics`，包含 `native_path` 布尔值和有序 `notes` 数组。项为 `{side,scope,name?,code,message}`，脚本使用 code，message 为中文提示。诊断不写入快照，不附加变量原值、工具路径、错误原文或探测输出。已有详细输出和快照仍可能含敏感数据。原始输入文件不可读、格式错误仍按既有退出码失败，不输出部分成功。没有 `--probe-version` 绝不执行版本命令，不因基线内容扩大查询。
+
+| 诊断来源 | 代码及含义 |
+|---|---|
+| current（现场） | `not_collected` 本次范围或名单未采集，`path_unset` PATH 未设置，`path_empty` PATH 为空，`legacy_path_loss` 原始 PATH 用默认拆分和原生规则所得不同 |
+| current/tools | `lookup_miss` 未取得匹配，`lookup_restricted` 当前目录或权限限制，`lookup_failed` 其他查找错误。查找受限时也给普通人读警告，不断言未安装。系统 LookPath 可能把中间访问失败归并为普通未命中 |
+| current/tools | `version_skipped` 未开启，`version_timeout` 超时，`version_nonzero` 非零，`version_start_failed` 启动失败，`version_empty` 无首行 |
+| baseline（check）、left/right（diff） | `conditions_unknown` 无法确认 v1 采集条件，`empty_unknown` 所选集合为空，`entry_unknown` 名字未记录，`lookup_unknown` 无可用查找结果，`version_unknown` 版本未知。只对选中范围诊断，v1 永不猜测未采集或失败原因 |
+
+对照依据为本轮固定 Go 1.27.4 的 src/path/filepath/path_windows.go、path_unix.go 及同机 Envx/Driftx 路径实验。对包含分号的 Windows 引号段和 Unix 尾空白，默认规则会丢失原意，保留旧规则可复查已有基线。原生模式只处理条目边界，不替代命令解析；系统查找可能忽略不可访问候选，不能凭未命中断定未安装。
+
+例如用 `driftx snapshot --scope path --native-path env.json` 保存，再用 `driftx check --scope path --native-path --diagnostics --json env.json` 检查。原生模式和诊断只适用于明确指定它们的调用，读旧快照时不自动启用。验收包含两个平台的实际拆分、空段与顺序、旧结果和磁盘兼容、名单差异、受限查找及版本失败、关键输入失败与双流路由。
 
 [日常用法与示例](../user/tools/driftx.md) · 当前交付版本
+
+本版另按[双平台 Go 门禁](../development/go-quality.md)使用 Go 1.27.5。Driftx 实物链接 x/sys v0.50.0，x/net 与 x/text 为共享模块依赖。以下 0.7.1 说明仅记录旧版本。
 
 ## v0.7.1 依赖维护范围
 
@@ -89,12 +111,14 @@ snapshot保存、diff比较、check对照当前环境。范围为path/tools/env�
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `--dry-run` | **仅 snapshot**：采集但不写文件。与 `diff` / `check` 同现时忽略（二者都不修改系统状态；check 本身也不落盘） |
 | `--scope <token>` | **snapshot、diff 与 check**：采集/比较范围，取值 `path` / `tools` / `env`（§2.1.1） |
+| `--native-path` | 采集和比较 PATH 时使用上文原生规则 |
+| `--diagnostics` | 说明采集范围及比较限制，机器轨增加 result.diagnostics |
 | `--probe-version` | **snapshot 与 check**：对 `found=true` 的工具（冻结清单 + `--tools-file` 额外名）只读 spawn 版本旗标（§2.1.2）。缺省 **关**。与 `diff` 同现时忽略（diff 只比较已写入的 `version`） |
 | `--tools-file <path>` | **snapshot 与 check**：额外工具名清单（§2.1.3）。缺省 **不加**。与 `diff` 同现时忽略。check 只在基线验证通过之后读取 |
 | `--vars-file <path>` | **snapshot 与 check**：显式额外变量名清单（§2.1.4）。缺省 **不加**；`env` 关闭仍读校验。与 `diff` 同现时忽略，不读文件。check 在完整基线、tools-file 校验后读取 |
 | `-h, --help` | 显示根或当前动作的帮助及真实示例（§2.4） |
 | `--completion <shell>` | 独立生成bash/zsh/pwsh补全，详见§2.4 |
-| `-V, --version` | 版本，输出 `driftx 0.7.1` |
+| `-V, --version` | 版本，输出 `driftx 0.8.0` |
 
 `--dry-run` 必须提供：snapshot 会写文件（conventions §1.2）。不成对 `--no-dry-run`。不成对 `--no-version`。
 
@@ -389,7 +413,7 @@ extra.txt每行一个工具名，vars.txt每行一个变量名；帮助先说明
 
 `PATHEXT` · `HOME` · `USERPROFILE` · `GOPATH` · `GOROOT` · `JAVA_HOME` · `PYTHONHOME` · `PYTHONPATH` · `NODE_PATH` · `DOTNET_ROOT` · `TEMP` · `TMP` · `SHELL` · `COMSPEC` · `USER` · `USERNAME`
 
-PATH：`LookupEnv("PATH")` 后按 `os.PathListSeparator` 硬拆（Windows `;`，Unix `:`）。本版 **不做** envx 的引号内分号规则；与 `filepath.SplitList` 对齐，空段跳过。
+PATH：`LookupEnv("PATH")` 后按 `os.PathListSeparator` 硬拆（Windows `;`，Unix `:`）。默认去掉首尾空白并跳过空段，不识别引号内分号。可显式使用上文原生模式。
 
 版本旗标见 §2.1.2。未找到的工具 `found=false` 且 `path=null` 且 `version=null`。未设置的变量 `set=false` 且 `value=null`；已设置但值为空串算 set。
 
@@ -425,7 +449,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。子命�
 ```json
 {
   "tool": "driftx",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "command": "snapshot",
   "ok": true,
   "result": {
@@ -461,7 +485,7 @@ diff 有差异（`ok=false` 且 `result` 仍在）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "command": "diff",
   "ok": false,
   "result": {
@@ -498,7 +522,7 @@ check 有差异（`diff.right` 是逻辑 `current`，不是路径）：
 ```json
 {
   "tool": "driftx",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "command": "check",
   "ok": false,
   "result": {
@@ -638,8 +662,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o d
 | `win-x64` | `driftx.exe` |
 | `linux-x64` / `osx-arm64` | `driftx` |
 
-- 当前版本 `0.7.1`，独立附注标签 `driftx-v0.7.1`；保留 `driftx-v0.7.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `driftx 0.7.1`。
+- 当前版本 `0.8.0`，独立附注标签 `driftx-v0.8.0`；保留 `driftx-v0.7.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `driftx 0.8.0`。
 - 项目位置：`xutils-go/cmd/driftx/` + `xutils-go/internal/driftx/{cli,core,output}`。
 - 每条 `--help` 示例有对应测试，含新增 10、11；人类轨 / `--json` / quiet / verbose 双轨及投影覆盖。门禁必须全量执行，不以只测 driftx 或交叉编译代替。
 
@@ -647,7 +671,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o d
 
 | 平台 | 必须运行的门禁 | 验证口径 |
 |------|----------------|----------|
-| Windows / PowerShell | 在授权 worktree 的 `xutils-go` 运行全量 `go test ./...`、`go vet ./...`，设置 `CGO_ENABLED=0` 后优化 `go build -trimpath -ldflags="-s -w"`；运行 `scripts/smoke.ps1`，含 driftx 合成环境与临时 vars.txt 的 snapshot/check、diff 忽略及版本 `0.7.1` 用例 | 记录命令、退出码与日志；不得用 Git Bash 局部测试替代 PowerShell 全量门禁 |
+| Windows / PowerShell | 在授权 worktree 的 `xutils-go` 运行全量 `go test ./...`、`go vet ./...`，设置 `CGO_ENABLED=0` 后优化 `go build -trimpath -ldflags="-s -w"`；运行 `scripts/smoke.ps1`，含 driftx 合成环境与临时 vars.txt 的 snapshot/check、diff 忽略及版本 `0.8.0` 用例 | 记录命令、退出码与日志；不得用 Git Bash 局部测试替代 PowerShell 全量门禁 |
 | Linux / 普通用户 | 在临时 clone（含当前待验收提交）运行全量 `go test ./...`、`go vet ./...`、`CGO_ENABLED=0` 优化 build 与实际 CLI 用例；临时目录实跑 FIFO/socket/符号链接打开前拒绝、读取权限 / 0600 保持、失败保留旧字节 / 清理临时文件与原子替换 | 必须普通用户，root 无法证明拒绝读取的权限用例；不触碰真实系统目录或真实秘密 |
 | macOS / arm64 | 目标交叉编译可记录，运行验证尚未完成 | **macOS 未验**；交叉编译成功不代表运行通过 |
 

@@ -27,6 +27,7 @@ func helpForCommand(command string) (string, string) {
 
 用法：driftx diff [选项] <left> <right>
 退出码：无差异0，有差异1；两者都有完整结果。默认人读显示变化名称，-v显示原值。
+v1 空数组无法确认采集范围，只有一侧记录不代表另一侧不存在。
 先用 snapshot 分别生成 before.json 和 after.json；文件不存在时检查路径，格式错误时重新采集。
 
 `, `示例：
@@ -42,6 +43,7 @@ func helpForCommand(command string) (string, string) {
 退出码：无差异0，有差异1。基线保持只读，当前环境只采集一次。
 部分基线必须使用采集时匹配的 --scope、清单与 --probe-version；快照不会从空数组猜测采集范围。
 先用 snapshot 保存 env.json；基线格式错误时重新采集，工具探测超时显示未知版本。
+--diagnostics 可解释未采集与版本未知。PATH 模式须与基线一致。
 JSON和详细输出可能包含变量原值，请妥善处理。
 
 `, `示例：

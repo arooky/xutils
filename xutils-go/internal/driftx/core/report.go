@@ -5,7 +5,7 @@ package core
 
 const (
 	ToolName = "driftx"
-	Version  = "0.7.1"
+	Version  = "0.8.0"
 )
 
 // CurrentSide 是 check 比较里右侧的逻辑标识，不是磁盘路径。
@@ -76,17 +76,18 @@ type Document struct {
 
 // SnapshotReport 是 snapshot 子命令的 envelope.result。
 type SnapshotReport struct {
-	File       string    `json:"file"`
-	Written    bool      `json:"written"`
-	DryRun     bool      `json:"dry_run"`
-	Scope      []string  `json:"scope"`
-	PathCount  int       `json:"path_count"`
-	ToolsFound int       `json:"tools_found"`
-	ToolsTotal int       `json:"tools_total"`
-	EnvSet     int       `json:"env_set"`
-	EnvTotal   int       `json:"env_total"`
-	Snapshot   *Document `json:"snapshot"`
-	Warnings   []string  `json:"-"`
+	Diagnostics *Diagnostics `json:"diagnostics,omitempty"`
+	File        string       `json:"file"`
+	Written     bool         `json:"written"`
+	DryRun      bool         `json:"dry_run"`
+	Scope       []string     `json:"scope"`
+	PathCount   int          `json:"path_count"`
+	ToolsFound  int          `json:"tools_found"`
+	ToolsTotal  int          `json:"tools_total"`
+	EnvSet      int          `json:"env_set"`
+	EnvTotal    int          `json:"env_total"`
+	Snapshot    *Document    `json:"snapshot"`
+	Warnings    []string     `json:"-"`
 }
 
 // PathDiff 是 PATH 条目的结构化差异。
@@ -107,6 +108,7 @@ type FieldChange struct {
 
 // DiffReport 是 diff 子命令的 envelope.result。
 type DiffReport struct {
+	Diagnostics *Diagnostics  `json:"diagnostics,omitempty"`
 	Left        string        `json:"left"`
 	Right       string        `json:"right"`
 	Identical   bool          `json:"identical"`
@@ -121,12 +123,13 @@ type DiffReport struct {
 // CheckReport 是 check 子命令的 envelope.result。
 // Diff.Right 为 CurrentSide，不把内存采集伪装成文件路径。
 type CheckReport struct {
-	Baseline     string      `json:"baseline"`
-	Scope        []string    `json:"scope"`
-	ProbeVersion bool        `json:"probe_version"`
-	CapturedAt   string      `json:"captured_at"`
-	Diff         *DiffReport `json:"diff"`
-	Warnings     []string    `json:"-"`
+	Diagnostics  *Diagnostics `json:"diagnostics,omitempty"`
+	Baseline     string       `json:"baseline"`
+	Scope        []string     `json:"scope"`
+	ProbeVersion bool         `json:"probe_version"`
+	CapturedAt   string       `json:"captured_at"`
+	Diff         *DiffReport  `json:"diff"`
+	Warnings     []string     `json:"-"`
 }
 
 // Outcome 是一次命令的退出码、报告与顶层错误。

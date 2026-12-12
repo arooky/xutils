@@ -9,6 +9,11 @@ func DiffDocuments(leftPath, rightPath string, left, right *Document) *DiffRepor
 
 // DiffDocumentsWithScope 只比较 --scope 选中类；os/arch 始终计入。
 func DiffDocumentsWithScope(leftPath, rightPath string, left, right *Document, scope Scope) *DiffReport {
+	return CompareDocuments(leftPath, rightPath, left, right, scope, false)
+}
+
+// CompareDocuments 的原生模式保留 PATH 条目的有效空白。
+func CompareDocuments(leftPath, rightPath string, left, right *Document, scope Scope, native bool) *DiffReport {
 	if left.Path == nil {
 		left.Path = []string{}
 	}
@@ -26,7 +31,7 @@ func DiffDocumentsWithScope(leftPath, rightPath string, left, right *Document, s
 		Env:         []FieldChange{},
 	}
 	if scope.Path {
-		rep.Path = diffPath(left.Path, right.Path, osIsWindows(left.OS), osIsWindows(right.OS))
+		rep.Path = diffPath(left.Path, right.Path, osIsWindows(left.OS), osIsWindows(right.OS), native)
 	}
 	if scope.Tools {
 		rep.Tools = diffTools(left.Tools, right.Tools, osIsWindows(left.OS), osIsWindows(right.OS))
@@ -44,14 +49,14 @@ func DiffDocumentsWithScope(leftPath, rightPath string, left, right *Document, s
 	return rep
 }
 
-func diffPath(left, right []string, winL, winR bool) PathDiff {
+func diffPath(left, right []string, winL, winR, native bool) PathDiff {
 	ln := make([]string, len(left))
 	rn := make([]string, len(right))
 	for i, p := range left {
-		ln[i] = NormalizePathEntry(p, winL)
+		ln[i] = normalizePathEntry(p, winL, native)
 	}
 	for i, p := range right {
-		rn[i] = NormalizePathEntry(p, winR)
+		rn[i] = normalizePathEntry(p, winR, native)
 	}
 	d := PathDiff{
 		Equal:   slices.Equal(ln, rn),

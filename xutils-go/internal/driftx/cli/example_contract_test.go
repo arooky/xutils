@@ -158,7 +158,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(jout), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != "snapshot" || env.Version != "0.7.1" {
+		if !env.OK || env.Command != "snapshot" || env.Version != "0.8.0" {
 			t.Fatalf("%+v", env)
 		}
 	})
@@ -193,7 +193,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(jout), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != "snapshot" || env.Version != "0.7.1" {
+		if !env.OK || env.Command != "snapshot" || env.Version != "0.8.0" {
 			t.Fatalf("%+v", env)
 		}
 	})
@@ -232,7 +232,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal([]byte(jout), &env); err != nil {
 			t.Fatal(err)
 		}
-		if !env.OK || env.Command != "check" || env.Version != "0.7.1" || env.Error != nil {
+		if !env.OK || env.Command != "check" || env.Version != "0.8.0" || env.Error != nil {
 			t.Fatalf("%+v", env)
 		}
 	})

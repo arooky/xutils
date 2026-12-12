@@ -55,6 +55,11 @@ func newAcceptance(t *testing.T) *acceptanceHarness {
 	if err := os.Mkdir(binDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	return &acceptanceHarness{t: t, bin: acceptanceBinary(t), dir: dir, env: acceptanceEnv(binDir)}
+}
+
+// 独立准备子进程环境，避免在取消测试的哨兵存活窗口内再次构建实物。
+func acceptanceEnv(binDir string) []string {
 	child := []string{"PATH=" + binDir, "HOME=synthetic-home", "USER=synthetic-user", "DRIFTX_SYNTH_SET=合成值", "DRIFTX_SYNTH_EMPTY=", "NO_COLOR=1"}
 	if runtime.GOOS == "windows" {
 		child = append(child, "PATHEXT=.EXE")
@@ -64,7 +69,7 @@ func newAcceptance(t *testing.T) *acceptanceHarness {
 			}
 		}
 	}
-	return &acceptanceHarness{t: t, bin: acceptanceBinary(t), dir: dir, env: child}
+	return child
 }
 
 func (h *acceptanceHarness) write(name string, raw []byte) string {

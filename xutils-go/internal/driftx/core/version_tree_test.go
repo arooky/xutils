@@ -1,7 +1,9 @@
 package core
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -12,6 +14,15 @@ import (
 // 快速父进程退出与父子都存活两种情况都必须受探测总时限约束。
 func TestProbeDescendantDeadline(t *testing.T) {
 	bin := buildVerprobe(t)
+	// 先验证新编译的夹具能启动，首次载入与下方600ms的父子进程超时场景分开。
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	ready := exec.CommandContext(ctx, bin, "--version")
+	ready.Env = cleanSubprocessEnv()
+	if raw, err := ready.CombinedOutput(); err != nil || strings.TrimSpace(string(raw)) != "fixture 1.2.3" {
+		t.Fatalf("版本探测夹具未就绪：%v %q", err, raw)
+	}
+
 	for _, quick := range []bool{false, true} {
 		t.Run(strconv.FormatBool(quick), func(t *testing.T) {
 			pidfile := filepath.Join(t.TempDir(), "descendant.pid")
@@ -24,9 +35,12 @@ func TestProbeDescendantDeadline(t *testing.T) {
 			elapsed := time.Since(started)
 			raw, err := os.ReadFile(pidfile)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("读取后代PID失败：%v，探测耗时 %s，结果 %+v", err, elapsed, result)
 			}
-			pid, _ := strconv.Atoi(strings.TrimSpace(string(raw)))
+			pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil || pid <= 0 {
+				t.Fatalf("无效后代PID：%q", raw)
+			}
 			defer func() {
 				if p, e := os.FindProcess(pid); e == nil {
 					_ = p.Kill()

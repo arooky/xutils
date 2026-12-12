@@ -25,7 +25,13 @@ func SplitPathList(raw string, sep rune) []string {
 // NormalizePathEntry 供 PATH / 工具路径比较。windows=true 时忽略大小写并把 / 与 \ 视为相同。
 // 去掉尾部分隔符，但保留 "C:" 与 "C:\" 的区别（设计文档 §5）。
 func NormalizePathEntry(p string, windows bool) string {
-	p = strings.TrimSpace(p)
+	return normalizePathEntry(p, windows, false)
+}
+
+func normalizePathEntry(p string, windows, native bool) string {
+	if !native {
+		p = strings.TrimSpace(p)
+	}
 	if windows {
 		p = strings.ReplaceAll(p, "/", "\\")
 		p = trimWinTrailing(p)

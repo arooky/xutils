@@ -112,7 +112,7 @@ func TestVarsCommandsHumanJSONQuietVerboseSameModel(t *testing.T) {
 				}
 				if mode.json {
 					env := decodeEnvelope(t, out)
-					if env.Command != command || env.Version != "0.7.1" || env.OK != (wantExit == 0) || env.Result == nil {
+					if env.Command != command || env.Version != "0.8.0" || env.OK != (wantExit == 0) || env.Result == nil {
 						t.Fatalf("envelope=%+v", env)
 					}
 					if wantExit == 1 && (env.Error == nil || env.Error.Code != core.CodeNotIdentical) {

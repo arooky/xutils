@@ -2,12 +2,16 @@ package core
 
 import (
 	"fmt"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
 
 // CaptureConfig 控制采集范围与是否 spawn 版本旗标。
 type CaptureConfig struct {
+	NativePath   bool
+	Diagnostics  *Diagnostics
 	Scope        Scope
 	ProbeVersion bool
 	ExtraTools   []string // --tools-file 解析后的额外名；读盘是 I/O，本切片已是结果
@@ -56,9 +60,28 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 	}
 	var warnings []string
 	scope := cfg.Scope
+	if cfg.Diagnostics != nil {
+		for _, s := range AllScope().Names() {
+			if !slices.Contains(scope.Names(), s) {
+				cfg.Diagnostics.add(CurrentSide, s, "", "not_collected", "本次范围未采集此项")
+			}
+		}
+	}
 	if scope.Path {
-		raw, _ := p.LookupEnv("PATH")
-		doc.Path = SplitPathList(raw, sep)
+		raw, set := p.LookupEnv("PATH")
+		if !set {
+			cfg.Diagnostics.add(CurrentSide, ScopePath, "", "path_unset", "PATH 未设置")
+		} else if raw == "" {
+			cfg.Diagnostics.add(CurrentSide, ScopePath, "", "path_empty", "PATH 为空字符串")
+		}
+		if cfg.NativePath {
+			doc.Path = filepath.SplitList(raw)
+		} else {
+			doc.Path = SplitPathList(raw, sep)
+			if cfg.Diagnostics != nil && !slices.Equal(doc.Path, filepath.SplitList(raw)) {
+				cfg.Diagnostics.add(CurrentSide, ScopePath, "", "legacy_path_loss", "默认拆分与原生规则不同，可用 --native-path 重新采集")
+			}
+		}
 	}
 	if scope.Tools {
 		timeout := p.VersionTimeout
@@ -73,6 +96,9 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 			}
 			resolved, err := p.LookPath(name)
 			if err != nil || strings.TrimSpace(resolved) == "" {
+				if msg := cfg.Diagnostics.lookup(name, err); msg != "" && cfg.Diagnostics == nil {
+					warnings = append(warnings, fmt.Sprintf("%q %s", name, msg))
+				}
 				doc.Tools = append(doc.Tools, ToolEntry{Name: name, Found: false, Path: nil, Version: nil})
 				continue
 			}
@@ -85,11 +111,14 @@ func CaptureEx(p Probe, cfg CaptureConfig) (*Document, []string) {
 				}
 				if w := versionWarning(name, VersionArgs(name), timeout, res); w != "" {
 					warnings = append(warnings, w)
+					cfg.Diagnostics.versionFailure(name, res)
 				}
 				if res.Line != "" && !res.TimedOut && !res.NonZero && res.StartErr == "" {
 					v := res.Line
 					entry.Version = &v
 				}
+			} else {
+				cfg.Diagnostics.add(CurrentSide, ScopeTools, name, "version_skipped", "未开启版本探测")
 			}
 			doc.Tools = append(doc.Tools, entry)
 		}

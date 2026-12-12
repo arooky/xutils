@@ -59,8 +59,7 @@ func TestDriftxCancellationHelper(t *testing.T) {
 	pidfile := filepath.Join(dir, "descendant.pid")
 	cmd := exec.Command(bin, action, "--scope", "tools", "--probe-version", "--json", target)
 	configureDriftxSignalProcess(cmd)
-	h := newAcceptance(t)
-	cmd.Env = append(h.env, "PATH="+dir, "DRIFTX_PROBE_TREE_PIDFILE="+pidfile, "DRIFTX_PROBE_TREE_MODE="+mode)
+	cmd.Env = append(acceptanceEnv(dir), "DRIFTX_PROBE_TREE_PIDFILE="+pidfile, "DRIFTX_PROBE_TREE_MODE="+mode)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
