@@ -1,10 +1,14 @@
 # logx — 文本与 JSONL 日志事件抽取器
 
-> 状态：v0.11.3 帮助分层补丁 · 技术栈：Go · 版本目标：0.11.3
+> 状态：v0.11.4 日常使用补丁 · 技术栈：Go · 版本目标：0.11.4
 
 [日常用法与示例](../user/tools/logx.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.11.4 日常使用
+
+根帮助首例为 `echo "connection refused" | logx --contains refused -`。通过管道筛选含 refused 的消息。缺少时间或级别时相应列显示 -，没有命中也成功。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## v0.11.3 帮助分层与代表任务
 
@@ -142,7 +146,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `-v, --verbose` | 向 **stderr** 输出 `paths` / `scanned` / `matched` 摘要；`-vv` 追加过滤条件。未传 `--contains` / `--regex` 时该行仍只有 level/since/until；传入后依次追加 `contains=` / `regex=`。已指定上下文方向时再追加 `before_context=` / `after_context=`（含显式 0）；未指定不追加。`-f` 时摘要在跟随**结束**后写一次（计入追加行）；`--json` 仍隐含 quiet |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5；本版 14 条） |
-| `-V, --version` | 版本，输出 `logx 0.11.3` |
+| `-V, --version` | 版本，输出 `logx 0.11.4` |
 
 **不提供 `--dry-run`**：logx 只读，不修改系统状态；`--dry-run` 无意义、不实现。
 
@@ -476,7 +480,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.11.3",
+  "version": "0.11.4",
   "command": "logx",
   "ok": true,
   "result": {
@@ -516,7 +520,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.11.3",
+  "version": "0.11.4",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -532,7 +536,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.11.3",
+  "version": "0.11.4",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -546,7 +550,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f` JSONL 成功行（compact，一行一个对象；`events` 仅含本条新匹配事件；`scanned` / `matched` 为发出该行时的累计值）：
 
 ```json
-{"tool":"logx","version":"0.11.3","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
+{"tool":"logx","version":"0.11.4","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
 ```
 
 传入 `--contains` 时同一 envelope 在 `until` 与 `exclude` 之间多一个字符串字段（未传则整字段省略，不写 `null`）。无 `-f` 时仍是 pretty-print，例如 `result` 中：
@@ -585,8 +589,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f -C 1` 的 JSONL（每行 compact；示意 app.log 初始阶段的前两行，`matched` 为发出该行时已输出的直接命中数，前文行先于命中，故第 1 行为 0）：
 
 ```json
-{"tool":"logx","version":"0.11.3","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":0,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":2,"timestamp":"2026-07-27T17:25:00+08:00","level":"debug","message":"connecting to db","raw":"2026-07-27T17:25:00+08:00 DEBUG connecting to db","role":"context"}]},"error":null}
-{"tool":"logx","version":"0.11.3","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":1,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":3,"timestamp":"2026-07-27T17:30:15.291+08:00","level":"error","message":"connection refused","raw":"2026-07-27T17:30:15.291+08:00 [ERROR] connection refused","role":"match"}]},"error":null}
+{"tool":"logx","version":"0.11.4","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":0,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":2,"timestamp":"2026-07-27T17:25:00+08:00","level":"debug","message":"connecting to db","raw":"2026-07-27T17:25:00+08:00 DEBUG connecting to db","role":"context"}]},"error":null}
+{"tool":"logx","version":"0.11.4","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":1,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":3,"timestamp":"2026-07-27T17:30:15.291+08:00","level":"error","message":"connection refused","raw":"2026-07-27T17:30:15.291+08:00 [ERROR] connection refused","role":"match"}]},"error":null}
 ```
 
 ### 4.2 result schema
@@ -720,8 +724,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 | `win-x64` | `logx.exe` |
 | `linux-x64` / `osx-arm64` | `logx` |
 
-- 版本 `0.11.3`，拟用独立附注标签 `logx-v0.11.3`（不覆盖 `logx-v0.9.0` 及更早标签）。
-- `-V/--version` 输出 `logx 0.11.3`。
+- 版本 `0.11.4`，拟用独立附注标签 `logx-v0.11.4`（不覆盖 `logx-v0.9.0` 及更早标签）。
+- `-V/--version` 输出 `logx 0.11.4`。
 - 项目位置：`xutils-go/cmd/logx/` + `xutils-go/internal/logx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

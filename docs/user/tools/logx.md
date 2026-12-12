@@ -1,5 +1,13 @@
 # logx · 从日志中找出失败请求
 
+通过管道筛选含 refused 的消息。缺少时间或级别时相应列显示 -，没有命中也成功。
+
+```sh
+echo "connection refused" | logx --contains refused -
+```
+
+## 筛选日志文件
+
 在 `app.log` 放两行文本，一行含 ready，另一行含 connection refused。
 
 ```sh

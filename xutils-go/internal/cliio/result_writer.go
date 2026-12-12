@@ -1,4 +1,4 @@
-// Package cliio 只处理CLI自有结果流的首次写失败，不管理业务输出或子进程。
+// Package cliio 处理 CLI 自有结果流的首次写失败和参数诊断，不管理业务输出或子进程。
 package cliio
 
 import "io"

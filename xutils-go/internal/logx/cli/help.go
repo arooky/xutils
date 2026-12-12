@@ -7,6 +7,10 @@ const helpHeader = `logx — 筛选、合并和跟随文本或 JSONL 日志事�
   logx [选项] <path>...
   logx [选项] -
 
+示例：从管道筛选消息
+  echo "connection refused" | logx --contains refused -
+  末尾的 - 表示读入管道。时间和级别缺失时各显示一个 -，没有命中也返回 0。
+
 默认读完退出，按文本解析并输出人类可读时间线；无过滤、无上下文。
 path 可为普通文件或目录；目录递归普通文件，不进入子目录链接。
 单独的 - 从 stdin 读取，不能与路径混用。所有输入须为 UTF-8。
@@ -14,6 +18,7 @@ path 可为普通文件或目录；目录递归普通文件，不进入子目录
 `
 
 const helpExamples = `示例：筛选已有日志
+  # 以下命令需准备对应的 UTF-8 日志，可把 samples/fixtures 下的路径换成自己的文件或目录。
   # 查看时间线；多文件时按时间戳合并，并标明来源
   logx samples/fixtures/logx/app.log
   logx --json samples/fixtures/logx/app.log samples/fixtures/logx/worker.log

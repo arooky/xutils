@@ -292,7 +292,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		}
 		wantJSON := opts.JSON || containsArg(args, "--json")
 		msg := err.Error()
-		fmt.Fprintf(stderr, "logx: %s\n", msg)
+		fmt.Fprintf(stderr, "logx: %s\n", cliio.FlagError(err))
 		fmt.Fprintf(stderr, "运行 'logx --help' 查看用法。\n")
 		if wantJSON {
 			_ = writeEnvelope(stdout, opts, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})

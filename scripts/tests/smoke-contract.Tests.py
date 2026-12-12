@@ -51,6 +51,7 @@ VERSION_UPDATES = {
     "waitx": ("0.10.1", "0.10.2", 1),
     "watchfile": (r"0\.8\.1", r"0\.8\.3", 1),
     "whichx": ("0.7.0", "0.7.3", 1),
+    "logx": ("0.11.3", "0.11.4", 14),
 }
 REPORT_SCENARIOS = {
     "selected", "uppercase", "all", "default-all", "generate", "executor", "timeout",

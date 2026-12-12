@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -96,5 +97,14 @@ func TestFollowHelpExamplesAppend(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPipeHelpExample(t *testing.T) {
+	for _, newline := range []string{"\n", "\r\n"} {
+		out, diagnostic, code := runCLIStdin(bytes.NewReader([]byte("connection refused"+newline)), "--contains", "refused", "-")
+		if code != 0 || diagnostic != "" || out != "-\t-\tconnection refused\n" {
+			t.Fatalf("%d %q %q", code, out, diagnostic)
+		}
 	}
 }
