@@ -33,7 +33,7 @@ VERSION_UPDATES = {
     "emptyx": ("0.4.4", "0.5.1", 2),
     "encx": ("0.12.0", "0.13.0", 3),
     "envx": ("0.6.0", "0.7.0", 2),
-    "gitrecent": ("0.7.0", "0.9.0", 5),
+    "gitrecent": ("0.7.0", "0.10.0", 5),
     "gitwhy": ("0.6.0", "0.8.0", 6),
     "hashx": (r"0\.13\.0", r"0\.14\.0", 2),
     "headx": (r"0\.14\.2", r"0\.15\.0", 1),
@@ -303,6 +303,30 @@ def verify_structure(original, run):
             -Validate { param($r)
                 $r.StdOut.EndsWith("src/App.cs`0", [StringComparison]::Ordinal) -and
                     $r.StdOut.Split([char]0).Length -eq 2 -and $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--net 按新增筛选变更明细' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--net', '--range', 'base..master', '--renames', '--status', 'A', '--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.renames -eq $true -and $o.result.status -ceq 'A' -and
+                    $o.result.change_count -eq 2 -and $o.result.changes[0].status -ceq 'A' -and
+                    $o.result.changes[0].path -ceq 'docs/guide.md' -and $o.result.changes[1].path -ceq 'src/App.cs' -and
+                    $null -eq $o.result.changes[1].old_path -and $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--net 状态清单只写路径' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--net', '--range', 'master..base', '--status', 'D', '--files-only', '-0', '--extensions', 'cs', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.StdOut.EndsWith("src/App.cs`0", [StringComparison]::Ordinal) -and
+                    $r.StdOut.Split([char]0).Length -eq 2 -and $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--net 拒绝未知状态' -Exe $Gitrecent -Expect 3 `
+            -CliArgs @('--net', '--range', 'base..master', '--status', 'X', '--json', $gitrecentRepo) `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $false -and $o.error.code -ceq 'invalid_status' -and $r.StdErr.Length -eq 0
             }
 
         Invoke-Case -Name '--files-only 空范围写零字节' -Exe $Gitrecent -Expect 0 `

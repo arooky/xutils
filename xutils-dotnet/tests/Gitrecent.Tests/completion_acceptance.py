@@ -44,6 +44,11 @@ sys.excepthook = incomplete
 
 cases = [
     ('历史文件清单', ['--files-o'], ['--files-only']),
+    ('净变化打开改名', ['--net', '--ren'], ['--renames']),
+    ('净变化按状态筛选', ['--net', '--sta'], ['--status']),
+    ('状态候选值', ['--net', '--status', 'M'], ['M']),
+    ('等号状态候选值', ['--net', '--status=D'], ['--status=D']),
+    ('状态后排除文档', ['--net', '--status', 'M', '--ma'], []),
     ('现有普通文件', ['--files-only', '--exi'], ['--existing']),
     ('NUL清单', ['--files-only', '--ze'], ['--zero']),
     ('清单排除文档', ['--files-only', '--ma'], []),
@@ -110,6 +115,7 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
         quote = lambda s: "'" + s.replace("'", "''") + "'"
         queries = [dict(name=name, text='gitrecent ' + ' '.join(tokens)) for name, tokens, expected in cases]
         # 同一前缀在空目录内必须严格零候选，在上层则另外验证同名文件回退。
+        queries.append(dict(name='状态后空目录排除手册', text='gitrecent --net --status M --ma', empty=True))
         queries.append(dict(name='空目录内排除手册', text='gitrecent --files-only --ma', empty=True))
         queries.append(dict(name='文件路径保持原子', text='gitrecent -- __gitrecent_file_'))
         data = root / 'queries.json'
@@ -128,7 +134,7 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
             if name.startswith('普通仓库'):
                 actual = [value[2:] if value.startswith(('./', '.\\')) else value for value in actual]
                 actual = [value.rstrip('/\\') for value in actual]
-            if name == '清单排除文档':
+            if name in ('清单排除文档', '状态后排除文档'):
                 # 原生补全器的 ParameterValue 不能混同于 TabExpansion2 回退的 ProviderItem。
                 rows.append(dict(shell=shell, name=name + '（宿主文件回退）', actual=actual, types=result['types'],
                     shell_fallback=bool(actual), passed=not actual or (len(actual) == 1
@@ -141,6 +147,7 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
                 rows.append(dict(shell=shell, name=name + '（宿主文件回退）', actual=actual,
                     shell_fallback=True, passed=not actual or len(actual) == 1 and actual[0].endswith(filename)))
             else: record(shell, name, actual, expected)
+        record(shell, '状态后空目录排除手册', values[-3]['values'], [])
         record(shell, '空目录内排除手册', values[-2]['values'], [])
         file_values = values[-1]['values']
         rows.append(dict(shell=shell, name='文件路径保持原子', actual=file_values,

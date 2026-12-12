@@ -14,7 +14,7 @@ internal static class CompletionScripts
         _gitrecent_complete() {
             COMPREPLY=()
             local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' after=0 artifact=0 business=0 repo='' hasrepo=0 days=0 since=0
-            local flags='--limit --days --since --author --first-parent --group --extensions --heatmap --range --files-only --net --zero -0 --existing --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --'
+            local flags='--limit --days --since --author --first-parent --group --extensions --heatmap --range --files-only --net --renames --status --zero -0 --existing --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --'
             for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
                 (( after )) && continue
                 if [[ -n "$pending" ]]; then [[ "$word" == = ]] || pending=''; continue; fi
@@ -24,8 +24,8 @@ internal static class CompletionScripts
                     --completion=*|--man|--man=*) artifact=1 ;;
                     --days|--days=*) business=1; days=1; [[ "$word" == --days ]] && pending="$word" ;;
                     --since|--since=*) business=1; since=1; [[ "$word" == --since ]] && pending="$word" ;;
-                    --limit|--author|--group|--extensions|--range) business=1; pending="$word" ;;
-                    --limit=*|--author=*|--group=*|--extensions=*|--range=*|--first-parent|--first-parent=*|--heatmap|--heatmap=*|--files-only|--files-only=*|--net|--net=*|--zero|--zero=*|-0|--existing|--existing=*|--json|--json=*) business=1 ;;
+                    --limit|--author|--group|--extensions|--range|--status) business=1; pending="$word" ;;
+                    --limit=*|--author=*|--group=*|--extensions=*|--range=*|--first-parent|--first-parent=*|--heatmap|--heatmap=*|--files-only|--files-only=*|--net|--net=*|--renames|--renames=*|--status=*|--zero|--zero=*|-0|--existing|--existing=*|--json|--json=*) business=1 ;;
                     -*) ;;
                     *) if (( ! hasrepo )); then repo="$word"; hasrepo=1; fi ;;
                 esac
@@ -35,12 +35,14 @@ internal static class CompletionScripts
                 case "$pending" in
                     --completion) values='bash zsh pwsh' ;;
                     --group) values='directory' ;;
+                    --status) values='A M D R T AM' ;;
                     '') ;;
                     *) return ;;
                 esac
                 case "$cur" in
                     --completion=*) values='bash zsh pwsh'; prefix='--completion=' ;;
                     --group=*) values='directory'; prefix='--group=' ;;
+                    --status=*) values='A M D R T AM'; prefix='--status=' ;;
                     --limit=*|--days=*|--since=*|--author=*|--extensions=*|--range=*) return ;;
                 esac
                 if [[ -n "$values" ]]; then
@@ -81,7 +83,7 @@ internal static class CompletionScripts
         _gitrecent() {
             local cur="${words[CURRENT]}" word pending='' after=0 artifact=0 business=0 repo='' hasrepo=0 days=0 since=0
             local -a flags available
-            flags=(--limit --days --since --author --first-parent --group --extensions --heatmap --range --files-only --net --zero -0 --existing --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --)
+            flags=(--limit --days --since --author --first-parent --group --extensions --heatmap --range --files-only --net --renames --status --zero -0 --existing --json --quiet -q --verbose -v --no-color --completion --man --help -h --version -V --)
             for word in "${words[@]:1:$((CURRENT-2))}"; do
                 (( after )) && continue
                 if [[ -n "$pending" ]]; then pending=''; continue; fi
@@ -91,8 +93,8 @@ internal static class CompletionScripts
                     --completion=*|--man|--man=*) artifact=1 ;;
                     --days|--days=*) business=1; days=1; [[ "$word" == --days ]] && pending="$word" ;;
                     --since|--since=*) business=1; since=1; [[ "$word" == --since ]] && pending="$word" ;;
-                    --limit|--author|--group|--extensions|--range) business=1; pending="$word" ;;
-                    --limit=*|--author=*|--group=*|--extensions=*|--range=*|--first-parent|--first-parent=*|--heatmap|--heatmap=*|--files-only|--files-only=*|--net|--net=*|--zero|--zero=*|-0|--existing|--existing=*|--json|--json=*) business=1 ;;
+                    --limit|--author|--group|--extensions|--range|--status) business=1; pending="$word" ;;
+                    --limit=*|--author=*|--group=*|--extensions=*|--range=*|--first-parent|--first-parent=*|--heatmap|--heatmap=*|--files-only|--files-only=*|--net|--net=*|--renames|--renames=*|--status=*|--zero|--zero=*|-0|--existing|--existing=*|--json|--json=*) business=1 ;;
                     -*) ;;
                     *) if (( ! hasrepo )); then repo="$word"; hasrepo=1; fi ;;
                 esac
@@ -101,12 +103,14 @@ internal static class CompletionScripts
                 case "$pending" in
                     --completion) compadd -- bash zsh pwsh; return ;;
                     --group) compadd -- directory; return ;;
+                    --status) compadd -- A M D R T AM; return ;;
                     '') ;;
                     *) return ;;
                 esac
                 case "$cur" in
                     --completion=*) compset -P '*='; compadd -- bash zsh pwsh; return ;;
                     --group=*) compset -P '*='; compadd -- directory; return ;;
+                    --status=*) compset -P '*='; compadd -- A M D R T AM; return ;;
                     --limit=*|--days=*|--since=*|--author=*|--extensions=*|--range=*) return ;;
                 esac
                 if (( artifact )); then compadd -- --help -h; return; fi
@@ -155,8 +159,8 @@ internal static class CompletionScripts
                     '--days=*' {$business=$true;$days=$true}
                     '--since' {$business=$true;$since=$true;$pending=$token}
                     '--since=*' {$business=$true;$since=$true}
-                    {$_ -in '--limit','--author','--group','--extensions','--range'} {$business=$true;$pending=$token}
-                    {$_ -match '^--(limit|author|group|extensions|range|first-parent|heatmap|json|files-only|net|existing|zero)(=|$)|^-0$'} {$business=$true}
+                    {$_ -in '--limit','--author','--group','--extensions','--range','--status'} {$business=$true;$pending=$token}
+                    {$_ -match '^--(limit|author|group|extensions|range|first-parent|heatmap|json|files-only|net|renames|status|existing|zero)(=|$)|^-0$'} {$business=$true}
                     default {if(!$token.StartsWith('-') -and !$hasrepo){$repo=$token;$hasrepo=$true}}
                 }
             }
@@ -165,16 +169,18 @@ internal static class CompletionScripts
                 switch($pending){
                     '--completion' {$values=@('bash','zsh','pwsh')}
                     '--group' {$values=@('directory')}
+                    '--status' {$values=@('A','M','D','R','T','AM')}
                     '' {}
                     default {return}
                 }
                 if($wordToComplete -like '--completion=*'){$values=@('bash','zsh','pwsh');$prefix='--completion='}
                 elseif($wordToComplete -like '--group=*'){$values=@('directory');$prefix='--group='}
+                elseif($wordToComplete -like '--status=*'){$values=@('A','M','D','R','T','AM');$prefix='--status='}
                 elseif($wordToComplete -match '^--(limit|days|since|author|extensions|range)='){return}
                 if($null -eq $values){
                     if($artifact){$values=@('--help','-h')}
                     elseif($wordToComplete.StartsWith('-')){
-                        $flags=@('--limit','--days','--since','--author','--first-parent','--group','--extensions','--heatmap','--range','--files-only','--net','--zero','-0','--existing','--json','--quiet','-q','--verbose','-v','--no-color','--completion','--man','--help','-h','--version','-V','--')
+                        $flags=@('--limit','--days','--since','--author','--first-parent','--group','--extensions','--heatmap','--range','--files-only','--net','--renames','--status','--zero','-0','--existing','--json','--quiet','-q','--verbose','-v','--no-color','--completion','--man','--help','-h','--version','-V','--')
                         $values=@($flags|Where-Object{!(($business -or $hasrepo) -and $_ -in '--completion','--man') -and !($days -and $_ -eq '--since') -and !($since -and $_ -eq '--days')})
                     }
                 }

@@ -39,6 +39,20 @@ gitrecent --files-only --net --range base..topic --extensions cs,md --existing -
 
 净变化直接比较两棵树，按原路径升序列出。已还原的改动不出现，改名列旧名与新名，删除保留旧名。第二条只保留当前工作树中的普通文件，用 NUL 分隔，适合交给支持该格式的下游。若要按作者、日期、第一父提交或提交数量筛选，请使用历史清单，去掉 `--net`。
 
+## 区分新增、修改、删除、改名和类型变化
+
+先看所有变化，再筛出新增、修改和改名。若要将改名后的文件交给另一个程序，第三条只写新路径，每条以 NUL 结束。
+
+```sh
+gitrecent --net --range base..topic
+gitrecent --net --range base..topic --renames --status AMR --json
+gitrecent --net --range base..topic --renames --status R --files-only -0
+```
+
+`--status` 可以组合 A（新增）、M（内容或可执行位修改）、D（删除）、R（改名）、T（类型变化，如文件变为符号链接）。使用大写字母，不加逗号，不要重复。R 须搭配 `--renames`。省略状态筛选会列出所有变化。空结果退出 0。
+
+默认将改名拆成删除和新增。`--renames` 让 Git 按 50% 相似度门槛判断改名，明细显示旧名、新名和分数。JSON 的 `result.changes` 每项都有 `status` 和 `path`，只有 R 才有非空的 `old_path` 和 `similarity`。路径相对仓库根，删除用原名，改名用新名。`--extensions` 按这个路径筛选。Git 先处理 `--` 后的路径限定，若只命中改名的一端，可能只看到新增或删除。想看跨目录改名时，请先去掉路径限定。大量候选也可能使 Git 跳过部分相似度计算。
+
 ## 使用提示
 
 当前目录不在仓库内时，可把仓库路径作为第一个参数。仅按文件筛选时，记得在路径前加 --。

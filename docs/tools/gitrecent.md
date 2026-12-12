@@ -1,16 +1,26 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 版本：v0.9.0 · 技术栈：C#/.NET · 修订：2026-12-13。
+> 版本：v0.10.0 · 技术栈：C#/.NET · 修订：2026-12-13。
 
 [日常用法与示例](../user/tools/gitrecent.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 
+## v0.10.0 两棵树的变更明细
+
+`gitrecent --net --range base..topic --renames --status AMR --json` 比较解析后的两个提交。省略 `--files-only` 时输出变更明细，保留文件清单和原历史摘要两种调用。历史触及次数不参与状态判断，工作树、索引和中间提交不参与比较。空结果成功退出 0。
+
+- 明细和带新选项的清单使用一次 `git diff-tree -r --no-commit-id --name-status -z --no-ext-diff --no-textconv --no-color`，后接改名策略、两个提交号和 `-- [pathspec...]`。默认 `--no-renames`，改名列为删除 D 和新增 A。显式 `--renames` 用 `--find-renames=50%`，以 Git 的 R 和相似度为准。受路径限定、候选数、Git 版本与配置影响，不能据此认定业务身份。M 含内容或可执行位变化，T 指类型变化（如普通文件变为符号链接），不枚举未变化项。原无筛选净变化清单沿用 v0.9 的 `--name-only` 及字节预算。
+- `--status` 接受 AMDRT 中不重复的大写字母拼接，任意排列，取并集。例如 `--status MD`。空串、重复字母、未知值为 invalid_status/3。两项新选项均须 `--net`，含 R 须显式 `--renames`。净变化须有 `--range A..B`，不接受提交限定、分组或热力图。用法冲突退出 2。保留范围与资源错误、单个子进程 30 秒及双流合计 64 MiB 上限。损坏、未知状态和不完整的 NUL 记录即使被筛掉也按 git_failed/1 拒绝，不写半份结果。
+- Git 先应用 pathspec，仅覆盖改名一侧时可能得到 A 或 D。随后按状态和 `--extensions` 同时筛选。按唯一结果路径 `path`（R 为新路径、D 为原路径）匹配扩展名并以 Ordinal 升序排列。明细路径相对仓库根。人类轨每条一行，状态和 JSON 引号路径间用 TAB，R 显示相似度及旧、新路径。默认首行给出数量，`-v` 另给端点，`-q` 只列记录，`--json` 优先。机器轨沿用外壳，成功时 `result` 包含 `repo`、`range`（expression、from_sha、to_sha）、布尔 `renames`、原文 `status`（省略为 null）、`paths`、规范化 `extensions`（省略为 null）、`change_count` 和 `changes`。每条含 `status`、`path`、`old_path`、`similarity`。仅 R 的末两项为原路径和 0–100 的整数，其余均为 null。无提交次数或截断标志。
+- `gitrecent --net --range base..topic --renames --status R --files-only -0` 仅输出改名后的清单路径。沿用当前目录前缀、行模式换行拒绝、NUL 无损输出和 `--existing` 当前普通文件检查。显式开启改名时不自动加入旧名。清单仍与 JSON、quiet、verbose 互斥。`--zero` 与 `--existing` 仅用于清单。
+- 验证真实仓库的增改删、改名两端、类型变化、改后还原、正反向、路径筛选、特殊字节、空集，另用分块输入验证损坏记录和错误优先级。不查复制、不估算提交次数、不改索引或工作树。
+
 ## v0.9.0 两个版本的最终文件变化
 
 `gitrecent --files-only --net --range base..topic` 比较两个提交的树。历史清单回答哪些路径被提交触及，净变化只列两个端点仍有差异的路径。先改后还原的文件会从净变化中消失。允许反向、分叉和相同端点，直接比较，不寻找共同祖先，不纳入未提交修改。
 
-- `--net` 须配合 `--files-only` 和 `--range A..B`。沿用清单互斥规则，另与 `--limit`、`--author`、`--days`、`--since`、`--first-parent` 互斥，组合错误在运行 Git 前按 usage/2 拒绝。三点范围、端点缺失或不可解析按 invalid_range/3 处理。清单不接受 JSON，旧摘要 JSON 保持。
+- v0.9 的 `--net` 须配合 `--files-only` 和 `--range A..B`。沿用清单互斥规则，另与 `--limit`、`--author`、`--days`、`--since`、`--first-parent` 互斥，组合错误在运行 Git 前按 usage/2 拒绝。三点范围、端点缺失或不可解析按 invalid_range/3 处理。清单不接受 JSON，旧摘要 JSON 保持。
 - 两端分别解析为完整提交号，再执行一次 `git diff-tree --no-commit-id --no-renames --no-ext-diff --no-textconv --no-color -r --name-only -z A B -- [pathspec...]`。对照 Git 的两树比较，保留增删、模式变化、改名两端和 Git 链接路径，按仓库相对路径 Ordinal 去重升序。Git 处理路径筛选，扩展名过滤、`-0`、当前目录前缀、换行拒绝和 `--existing` 沿用现有清单。空清单退出 0。
 - 比较使用严格 UTF-8 和 NUL 记录，丢失终止符、空记录和非法相对路径按 git_failed/1 失败。每次 Git 30 秒，范围两流合计最多 64 MiB。净变化不遍历历史，不适用候选提交上限。超限返回 range_too_large/3，超时返回 timeout/124，不输出部分清单。
 - 历史清单仍用同一次日志查询。解析时按提交去重，按已选提交及扩展名计数，复用摘要路径排序，跳过全部提交和作者的存储。保留显式上限的多取一条和完整范围的候选保护。用同一合成日志对比旧摘要和清单路径结果、测量托管分配字节。分配量不代表端到端时延或常驻内存。
@@ -61,7 +71,7 @@ gitrecent --man
 
 | v0.6.1（历史版本） | 无新 flag。使用无BOM UTF8 writer；当时的捕获管道验证不能证明真实控制台。CP936屏幕问题由0.7修复 | 只修入口输出装配，结束恢复原 writer、保留底层句柄；不改变 stdin、控制台代码页、查询、JSON字段与退出码；旧0.6.0标签保持 |
 
-v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.9.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
+v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.10.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -69,7 +79,9 @@ v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` 
 
 | Flag | 说明 |
 |------|------|
-| `--net` | 配合 `--files-only --range A..B` 列端点净变化 |
+| `--net` | 配合 `--range A..B` 比较端点，可选 `--files-only` |
+| `--renames` | 净变化按 Git 相似度识别改名 |
+| `--status AMDRT` | 净变化按状态集合筛选 |
 | `--files-only` | 默认仅列历史触及路径，相对当前目录，默认 LF 结尾 |
 | `--existing` | 仅列当前工作树中仍是普通文件的历史路径 |
 | `-0, --zero` | 为清单中每条路径追加 NUL，替代 LF |
@@ -112,7 +124,7 @@ gitrecent --range base..topic --json     # 两个修订之间的提交摘要
 | `--group MODE` | 省略（不分组） | 只接受 **`directory`**（Ordinal 精确匹配）。把选定提交触及的文件按仓库相对路径的**第一段目录**聚合，见下「目录分组」。省略时人类轨不加 directories 段，JSON `group`/`groups` 为 `null`（v0.2 布局兼容）。其它值（含空白、`heatmap`、`extensions`）→ `error.code="invalid_group"`，退出码 **3** |
 | `--extensions CSV` | 省略（不过滤扩展名） | 逗号分隔的扩展名。各项 trim，允许一个前导点，规范化为小写 `.ext`，按首次出现去重。指定后只保留文件名扩展名匹配的路径，并删掉因此没有任何文件的提交。见下「扩展名过滤」 |
 | `--heatmap` | 关 | 布尔开关。对过滤后的同一提交集合按作者日期 `%aI` 的原偏移日历日计数。见下「按日计数」 |
-| `--range A..B` | 省略（最近 `--limit` 条，默认 10） | 只接受**一个**两点范围，两端都非空。语义是 `reachable(B)` 减去 `reachable(A)`，不是日期窗口，也不是两棵树的净 diff，**不**要求 A 是 B 的祖先。见下「两点范围」 |
+| `--range A..B` | 省略（最近 `--limit` 条，默认 10） | 只接受**一个**两点范围，两端都非空。历史查询取 `reachable(B)` 减去 `reachable(A)`，显式 `--net` 时直接比较两端提交的树，**不**要求 A 是 B 的祖先。见下「两点范围」 |
 
 `--days` 与 `--since` **互斥**：同时给出 → `error.code="usage"`，退出码 **2**（尚未 spawn git）。`--days` 是「最近 N 天」的糖；需要 git 原始时间串时用 `--since`。两点范围可以和 `--days` / `--since` / `--author` / `--first-parent` / pathspec 一起交给同一次 `git log`，组合语义就是 Git 自己的语义。
 
@@ -301,7 +313,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5、124。`--range` �
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -346,7 +358,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -370,6 +382,25 @@ I/O / 用法失败（未形成摘要）：
 平坦设计下 `command` 恒为 `"gitrecent"`。`committed_at` 取自 git `%aI`（作者日期，与默认 `git log` 一致）。
 
 ### 4.2 result schema
+
+下表描述历史摘要。显式 `--net` 时人类轨与 JSON 共用 `NetSummary`，详见本文开头的 v0.10.0 变更明细。以下为一次仅有改名时的 `result` 示例，提交号为合成值。
+
+```json
+{
+  "repo": "/work/example",
+  "range": {
+    "expression": "base..topic",
+    "from_sha": "1111111111111111111111111111111111111111",
+    "to_sha": "2222222222222222222222222222222222222222"
+  },
+  "renames": true,
+  "status": "R",
+  "paths": [],
+  "extensions": null,
+  "change_count": 1,
+  "changes": [{"status": "R", "path": "new.cs", "old_path": "old.cs", "similarity": 100}]
+}
+```
 
 | 字段 | 可空性 | 说明 |
 |------|--------|------|
@@ -431,11 +462,11 @@ I/O / 用法失败（未形成摘要）：
 
 未指定时没有 `range` 键。上面的成功示例未传 `--range`，因此结果里不出现该键，`limit` 仍是数字。
 
-人类轨与 `--json` 轨共用 `RecentSummary`（conventions §3.1）。`extensions`、`heatmap` 与 `range` 仅在有值时序列化；`heatmap` 的值可以是空数组。`limit` 在完整范围模式下写 `null`。
+历史摘要的人类轨与 `--json` 轨共用 `RecentSummary`（conventions §3.1）。`extensions`、`heatmap` 与 `range` 仅在有值时序列化；`heatmap` 的值可以是空数组。`limit` 在完整范围模式下写 `null`。
 
 ### 4.3 错误码（error.code）
 
-`usage` · `invalid_limit` · `invalid_days` · `invalid_since` · `invalid_group` · `invalid_extensions` · `invalid_range` · `range_too_large` · `not_a_directory` · `invalid_path` · `not_found` · `not_a_repo` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
+`usage` · `invalid_limit` · `invalid_days` · `invalid_since` · `invalid_group` · `invalid_extensions` · `invalid_status` · `invalid_range` · `range_too_large` · `not_a_directory` · `invalid_path` · `not_found` · `not_a_repo` · `git_not_found` · `git_failed` · `permission_denied` · `timeout`
 
 ## 5. 平台与编码规则
 
@@ -456,7 +487,7 @@ I/O / 用法失败（未形成摘要）：
 - ❌ `--group` 只接受 `directory`，不接受 `heatmap`，也不按扩展名再分组（扩展名是文件过滤，不是分组键）
 - ❌ 不做裸仓、`--all` 全引用、blame、`gitwhy`
 - ❌ 不做 stdin 路径列表 / JSONL 批处理
-- ❌ 不做三点范围、省略端点、多组范围，也不把范围当成日期窗口或两棵树的净 diff
+- ❌ 不做三点范围、省略端点、多组范围，历史模式不把范围当成日期窗口或两棵树的净 diff
 - ❌ 不自写 revision 语法解释器；端点只交给官方 `rev-parse --verify`
 - ❌ 超限不返回截断结果来冒充完整摘要；不为凑满 `--limit` 在扩展名过滤后再查一次 git
 - 不做 man / completion 子命令；0.7以平坦 `--man` / `--completion` 生成工件，`--help` 提供11例，完整退出码表在手册。
@@ -482,7 +513,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.9.0`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.10.0`。
 
 ## 9. 实现与测试要点
 

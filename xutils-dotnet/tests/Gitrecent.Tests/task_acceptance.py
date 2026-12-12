@@ -40,8 +40,8 @@ def run(name,args,expected=0,check=None,data=None,cwd=repo,channel='stdout'):
  except (ValueError,UnicodeError,KeyError,TypeError) as e:row['reason']=str(e)
  save();return r
 
-def count(n):return lambda v,e:v['ok'] and v['version']=='0.9.0' and v['result']['commit_count']==n
-help=run('帮助任务语言及14例',['-h'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' not in v and 'envelope' not in v and '查看版本' in v)
+def count(n):return lambda v,e:v['ok'] and v['version']=='0.10.0' and v['result']['commit_count']==n
+help=run('帮助任务语言及17例',['-h'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' not in v and 'envelope' not in v and '查看版本' in v)
 run('例1当前仓库',[],check=lambda v,e:'commits    3' in v and '新增中文功能😀' in v)
 run('例2近7天JSON',['--days','7','--json'],check=count(3))
 run('例3原始时间串',['--since','2 weeks ago','--json'],check=count(3))
@@ -57,6 +57,10 @@ files=['README.md','docs/说明.md','src/中文 文件.cs']
 run('例12触及文件清单',['--files-only'],check=lambda v,e:v=='\n'.join(files)+'\n')
 run('例13逐条NUL终止',['--files-only','-0'],check=lambda v,e:v=='\0'.join(files)+'\0')
 run('例14仅现有普通文件',['--files-only','--existing','-0'],check=lambda v,e:v=='\0'.join(files)+'\0')
+run('例15净变化清单',['--files-only','--net','--range','base..topic'],check=lambda v,e:v=='\n'.join(files[1:])+'\n')
+run('例16净变化状态明细',['--net','--range','base..topic','--renames','--status','AMR','--json'],
+    check=lambda v,e:v['ok'] and v['result']['change_count']==2 and v['result']['changes']==[dict(status='A',path=f,old_path=None,similarity=None) for f in files[1:]])
+run('例17改名清单为空',['--net','--range','base..topic','--renames','--status','R','--files-only','-0'],check=lambda v,e:v=='')
 run('清单相对调用目录',['--files-only','--existing','--zero',str(repo)],cwd=root,check=lambda v,e:v==''.join(repo.name+'/'+f+'\0' for f in files))
 run('空范围零字节',['--files-only','-0','--range','topic..topic'],check=lambda v,e:v=='')
 for shell in ['zsh','pwsh']:run('补全生成-'+shell,['--completion',shell])

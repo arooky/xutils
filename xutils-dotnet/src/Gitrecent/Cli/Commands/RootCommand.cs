@@ -20,6 +20,8 @@ internal sealed record QueryOptions(
     Option<string[]> Range,
     Option<bool> FilesOnly,
     Option<bool> Net,
+    Option<bool> Renames,
+    Option<string?> Status,
     Option<bool> Zero,
     Option<bool> Existing,
     Argument<string?> Repo,
@@ -52,6 +54,8 @@ internal static class RootCommand
           请将 base 和 topic 换成仓库内已有的两个引用。
           gitrecent --range base..topic --json
           gitrecent --files-only --net --range base..topic
+          gitrecent --net --range base..topic --renames --status AMR --json
+          gitrecent --net --range base..topic --renames --status R --files-only -0
           下列重定向会创建或覆盖文件。
           gitrecent --completion bash > gitrecent-completion.bash
           gitrecent --man > gitrecent.1
@@ -141,7 +145,16 @@ internal static class RootCommand
         };
         var net = new Option<bool>("--net")
         {
-            Description = "仅列两个版本间仍有差异的路径，需 --files-only 和 --range A..B",
+            Description = "比较 --range A..B 两端，显示变更或用 --files-only 列路径",
+        };
+        var renames = new Option<bool>("--renames")
+        {
+            Description = "用 Git 识别改名，清单只列新名；需 --net",
+        };
+        var status = new Option<string?>("--status")
+        {
+            HelpName = "AMDRT",
+            Description = "筛选新增 A、修改 M、删除 D、改名 R、类型变化 T，如 AM；需 --net，R 需 --renames",
         };
         var zero = new Option<bool>("--zero", "-0")
         {
@@ -153,6 +166,8 @@ internal static class RootCommand
         };
         root.Options.Add(filesOnly);
         root.Options.Add(net);
+        root.Options.Add(renames);
+        root.Options.Add(status);
         root.Options.Add(zero);
         root.Options.Add(existing);
         root.Options.Add(limitOption);
@@ -179,7 +194,7 @@ internal static class RootCommand
         root.Arguments.Add(pathsArgument);
 
         query = new QueryOptions(
-            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, heatmapOption, rangeOption, filesOnly, net, zero, existing, repoArgument, pathsArgument);
+            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, heatmapOption, rangeOption, filesOnly, net, renames, status, zero, existing, repoArgument, pathsArgument);
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {

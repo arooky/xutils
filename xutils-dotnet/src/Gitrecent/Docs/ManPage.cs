@@ -58,11 +58,11 @@ internal static class ManPage
         按已选提交的作者日期原偏移日历日计数；每条提交计一次，不补空日期。
         .TP
         .B \-\-range A..B
-        查看B可达而A不可达的提交，不要求A为B的祖先，不是两棵树的净文件差异。
+        默认查看B可达而A不可达的提交，不要求A为B的祖先。净变化模式直接比较两棵树。
         .br
         只接受两端非空的两点范围，不接受三点范围。端点由Git解析为提交后再查询。
         .br
-        未写limit时取完整范围，最多100000个候选提交；显式limit多取一条判定truncated。
+        历史查询未写limit时取完整范围，最多100000个候选提交；显式limit多取一条判定truncated。
         先按limit截取，再按扩展名筛选；truncated表示候选截断，不表示筛选后是否凑满。
         .TP
         .B \-\-files\-only
@@ -72,9 +72,17 @@ internal static class ManPage
         默认不计算净差异。不能与JSON、quiet、verbose、group、heatmap合用。
         .TP
         .B \-\-net
-        需与 \-\-files\-only 和 \-\-range A..B 合用。直接比较两端提交的树，按原路径升序去重。
-        保留删除和改名的两端，排除已还原的变化。可按路径、扩展名和当前普通文件过滤。
-        不接受提交数量、作者、时间和第一父提交筛选。每次比较两流合计最多64MiB。
+        需与 \-\-range A..B 合用。直接比较两端提交的树，按路径升序列出变更，排除已还原的变化。
+        默认按删除和新增处理改名。可用JSON读取changes，或用文件清单取路径。只在清单支持当前普通文件过滤。
+        不接受提交数量、作者、时间、第一父提交、分组和热力图。每次比较两流合计最多64MiB。
+        .TP
+        .B \-\-renames
+        净变化按Git的50%相似度门槛识别改名。路径筛选先由Git处理，可能只匹配改名的一侧。
+        改名明细保留原名、新名和相似度，扩展名筛选和清单只看新名。
+        .TP
+        .BI \-\-status " AMDRT"
+        按净变化状态筛选。组合不重复的大写字母，对应新增、修改、删除、改名和类型变化。
+        R需显式开启改名识别。非法值退出3，选项组合冲突退出2。
         .TP
         .B \-0, \-\-zero
         需与文件清单同用。每条以NUL结束，保留路径中的换行；行模式含换行返回3。
@@ -86,19 +94,22 @@ internal static class ManPage
         .B \-\-json
         输出JSON报告；摘要来自默认输出的同一数据。version与程序版本一致。
         .br
-        成功含tool、 version、 command、 ok、 result、 error。result包含repo、 branch、 head、
+        成功含tool、 version、 command、 ok、 result、 error。历史摘要的result包含repo、 branch、 head、
         limit、 days、 since、 author、 first_parent、 paths、 提交/作者/文件计数及对应列表。
         .br
         group/groups未启用为null；extensions、heatmap、range未启用时省略。
         范围不限条数时limit为null；range包含expression、from_sha、to_sha和truncated。
         .br
+        净变化的result包含repo、range、renames、status、paths、extensions、change_count、changes。
+        range只含表达式和两个提交号。每条记录含status、path、old_path、similarity，后两项仅改名时非空。
+        .br
         失败时ok为false、result为null、error含code和message；无匹配提交仍成功。
         .TP
         .B \-q, \-\-quiet
-        只列文件触及次数和路径，以制表符分隔；不显示目录聚合段。
+        历史查询只列文件触及次数和路径，以制表符分隔。净变化只列状态和路径。
         .TP
         .B \-v, \-\-verbose
-        显示完整提交编号、时间、作者邮箱和每条提交触及的文件。
+        历史查询显示完整提交编号、时间、作者邮箱和每条提交触及的文件。净变化另列两个端点编号。
         .TP
         .B \-\-no\-color
         禁用颜色；同时尊重NO_COLOR与非终端输出。
@@ -144,6 +155,8 @@ internal static class ManPage
         gitrecent \-\-files\-only \-\-existing \-0
         gitrecent \-\-range base..topic \-\-json
         gitrecent \-\-files\-only \-\-net \-\-range base..topic
+        gitrecent \-\-net \-\-range base..topic \-\-renames \-\-status AMR \-\-json
+        gitrecent \-\-net \-\-range base..topic \-\-renames \-\-status R \-\-files\-only \-0
         gitrecent \-\-completion bash > gitrecent-completion.bash
         gitrecent \-\-man > gitrecent.1
         .fi

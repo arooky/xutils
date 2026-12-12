@@ -1,0 +1,60 @@
+using System.Globalization;
+
+namespace Gitrecent;
+
+/// <summary>--name-status -z 的每条记录是状态及一个路径，改名则依次为原路径、新路径。</summary>
+internal sealed class NetChanges(bool renames, string? filter, string[]? extensions) : NulFields
+{
+    private readonly List<NetChange> items = [];
+    private string? status;
+    private string? oldPath;
+    private int? similarity;
+
+    internal static void ValidateFilter(string? value, bool renames)
+    {
+        if (value is null) return;
+        if (value.Length is < 1 or > 5 || value.Any(c => !"AMDRT".Contains(c))
+            || value.Distinct().Count() != value.Length)
+            throw new GitrecentException("invalid_status", "--status 只接受不重复的大写字母 AMDRT，如 AM。", ExitCodes.InvalidInput);
+        if (!renames && value.Contains('R'))
+            throw GitrecentException.Usage("--status 含 R 时需要 --renames。");
+    }
+
+    protected override void Accept(string field)
+    {
+        if (status is null)
+        {
+            if (field is "A" or "M" or "D" or "T")
+            {
+                status = field;
+                return;
+            }
+            if (!renames || field.Length != 4 || field[0] != 'R' || field.AsSpan(1).ContainsAnyExceptInRange('0', '9')
+                || !int.TryParse(field.AsSpan(1), NumberStyles.None, CultureInfo.InvariantCulture, out int score) || score > 100)
+                throw GitrecentException.GitFailed("Git 净变化状态或相似度无效");
+            status = "R";
+            similarity = score;
+            return;
+        }
+
+        CheckPath(field);
+        if (status == "R" && oldPath is null)
+        {
+            oldPath = field;
+            return;
+        }
+        if (oldPath == field) throw GitrecentException.GitFailed("Git 改名记录的路径相同");
+        if ((filter is null || filter.Contains(status[0])) && GitLogParser.MatchesExtension(field, extensions))
+            items.Add(new NetChange(status, field, oldPath, similarity));
+        status = oldPath = null;
+        similarity = null;
+    }
+
+    internal NetChange[] Complete()
+    {
+        CheckTerminator();
+        if (status is not null) throw GitrecentException.GitFailed("Git 净变化记录缺少路径");
+        items.Sort((left, right) => string.CompareOrdinal(left.Path, right.Path));
+        return items.ToArray();
+    }
+}

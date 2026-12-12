@@ -115,12 +115,25 @@ internal static class GitProcess
 
     internal static FileItem[] NetFiles(string repoPath, LogQuery query, ResolvedRange range)
     {
-        string[] args = ["diff-tree", "--no-commit-id", "--no-renames", "--no-ext-diff", "--no-textconv",
-            "--no-color", "-r", "--name-only", "-z", range.FromSha, range.ToSha, "--", .. query.Paths];
         var parser = new NetPaths(query.Extensions);
+        ReadDiff(repoPath, query, range, false, "--name-only", parser);
+        return parser.Complete();
+    }
+
+    internal static NetChange[] Changes(string repoPath, LogQuery query, ResolvedRange range, bool renames, string? status)
+    {
+        var parser = new NetChanges(renames, status, query.Extensions);
+        ReadDiff(repoPath, query, range, renames, "--name-status", parser);
+        return parser.Complete();
+    }
+
+    private static void ReadDiff(string repoPath, LogQuery query, ResolvedRange range, bool renames,
+        string format, IGitStream parser)
+    {
+        string[] args = ["diff-tree", "--no-commit-id", renames ? "--find-renames=50%" : "--no-renames",
+            "--no-ext-diff", "--no-textconv", "--no-color", "-r", format, "-z", range.FromSha, range.ToSha, "--", .. query.Paths];
         GitRun run = RunRaw(repoPath, args, boundOutput: true, parser);
         if (run.Exit != 0) ThrowGitError(repoPath, run);
-        return parser.Complete();
     }
 
     internal static ParsedCommit[] Log(string repoPath, LogQuery query, ResolvedRange? range)

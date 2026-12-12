@@ -22,8 +22,13 @@ internal static class CommandRuntime
             if (DocumentationMode.TryExecute(parseResult, globals, query, dashPaths) is int code) return code;
             bool filesOnly = parseResult.GetValue(query.FilesOnly);
             bool net = parseResult.GetValue(query.Net);
-            if (net && (!filesOnly || parseResult.GetResult(query.Range) is null))
-                throw GitrecentException.Usage("--net 需要与 --files-only 和 --range A..B 一起使用。");
+            bool renames = parseResult.GetValue(query.Renames);
+            string? status = parseResult.GetValue(query.Status);
+            if (!net && (renames || status is not null))
+                throw GitrecentException.Usage("--renames 和 --status 需要与 --net 一起使用。");
+            if (net && parseResult.GetResult(query.Range) is null)
+                throw GitrecentException.Usage("--net 需要与 --range A..B 一起使用。");
+            NetChanges.ValidateFilter(status, renames);
             bool zero = parseResult.GetValue(query.Zero);
             bool existing = parseResult.GetValue(query.Existing);
             if (!filesOnly && (zero || existing))
@@ -33,8 +38,9 @@ internal static class CommandRuntime
                 throw GitrecentException.Usage("--files-only 不能与 --json、--quiet、--verbose、--group 或 --heatmap 同用。");
             LogQuery logQuery = ReadQuery(parseResult, query, dashPaths);
             if (net && (logQuery.Endpoints is null || logQuery.Limit is not null || logQuery.Author is not null
-                || logQuery.Days is not null || logQuery.Since is not null || logQuery.FirstParent))
-                throw GitrecentException.Usage("--net 直接比较两个版本，不接受提交数量、作者、时间或第一父提交筛选。");
+                || logQuery.Days is not null || logQuery.Since is not null || logQuery.FirstParent
+                || logQuery.Group is not null || logQuery.Heatmap))
+                throw GitrecentException.Usage("--net 直接比较两个版本，不接受提交数量、作者、时间、第一父提交、分组或热力图。");
             GitLogParser.ValidateQuery(logQuery);
 
             string repo = ResolveRepo(parseResult.GetValue(query.Repo));
@@ -45,6 +51,22 @@ internal static class CommandRuntime
                 string fromSha = GitProcess.ResolveCommit(identity.TopLevel, endpoints.From);
                 string toSha = GitProcess.ResolveCommit(identity.TopLevel, endpoints.To);
                 resolved = new ResolvedRange(endpoints.Expression, fromSha, toSha);
+            }
+
+            if (net && (!filesOnly || renames || status is not null))
+            {
+                NetChange[] changes = GitProcess.Changes(identity.TopLevel, logQuery, resolved!, renames, status);
+                if (filesOnly)
+                {
+                    FileList.Write(identity.TopLevel, changes.Select(c => new FileItem(c.Path, 1)).ToArray(), zero, existing);
+                    return ExitCodes.Ok;
+                }
+                var result = new NetSummary(identity.TopLevel, resolved!, renames, status, logQuery.Paths,
+                    logQuery.Extensions, changes);
+                GitProcess.ThrowIfInterrupted();
+                if (ctx.Json) Console.WriteLine(JsonOut.Envelope(result));
+                else Console.Write(result.ToHuman(ctx.Quiet, ctx.Verbose > 0));
+                return ExitCodes.Ok;
             }
 
             if (filesOnly)

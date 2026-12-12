@@ -20,6 +20,8 @@ internal sealed record EnvelopeDto(
     RecentSummary? Result,
     ErrorDto? Error);
 
+internal sealed record NetEnvelopeDto(string Tool, string Version, string Command, bool Ok, NetSummary Result, ErrorDto? Error);
+
 /// <summary>
 /// System.Text.Json 源生成上下文（conventions §9.1：AOT 下禁用反射式序列化）。
 /// snake_case 命名策略在编译期固化。
@@ -28,6 +30,8 @@ internal sealed record EnvelopeDto(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(EnvelopeDto))]
+[JsonSerializable(typeof(NetEnvelopeDto))]
+[JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(RecentSummary))]
 [JsonSerializable(typeof(CommitItem))]
 [JsonSerializable(typeof(AuthorItem))]
@@ -53,6 +57,14 @@ internal static class JsonOut
     /// <summary>摘要完成：ok=true，result 为 RecentSummary。</summary>
     internal static string Envelope(RecentSummary result)
         => Serialize(new EnvelopeDto(ToolName, ToolVersion, ToolName, Ok: true, result, Error: null));
+
+    private static readonly GitrecentJsonContext NetContext = new(new JsonSerializerOptions(Options));
+
+    internal static string Envelope(NetSummary result)
+        => JsonSerializer.Serialize(new NetEnvelopeDto(ToolName, ToolVersion, ToolName, true, result, null),
+            NetContext.NetEnvelopeDto);
+
+    internal static string Quote(string path) => JsonSerializer.Serialize(path, NetContext.String);
 
     /// <summary>I/O / 用法失败：ok=false、result=null。</summary>
     internal static string FailEnvelope(GitrecentException error)

@@ -15,7 +15,7 @@ internal static class HelpText
           0    成功（含无匹配提交）
           1    git 子进程失败、文件类型或标准流读写失败
           2    用法错误
-          3    输入无效（limit/days 越界、since 空白、group/extensions/range 非法、范围过大，路径不是目录或行清单含换行）
+          3    输入无效（limit/days 越界、since 空白、group/extensions/range/status 非法、范围过大，路径不是目录或行清单含换行）
           4    资源不存在（路径/仓库/git）
           5    权限不足
           124  超时
@@ -23,7 +23,7 @@ internal static class HelpText
 
     /// <summary>"示例 + 退出码表"附加段。</summary>
     internal static string Extra => """
-        --files-only 默认列历史触及路径。另加 --net --range A..B 比较两端，列出改名两端，排除已还原的改动。
+        --files-only 默认列历史触及路径。--net 比较两端，默认改名按删除和新增处理，排除已还原的改动。
         省略repo时查询当前仓库；单独一个位置参数是repo。
         当前仓库筛选文件用 gitrecent -- README.md；减号开头的仓库用 ./-repo。
         路径相对仓库根目录；-- 后全是路径筛选。没有匹配提交也返回0。
