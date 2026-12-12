@@ -1,0 +1,116 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:encx:output:0.13.0",
+  "title": "encx 0.13.0 编码检测",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "encx"},
+    "version": {"const": "0.13.0"},
+    "command": {"enum": ["inspect", "convert", "newline", "find"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {"type": "object"},
+    "file": {
+      "type": "object",
+      "required": ["path", "size", "encoding", "newline", "bom", "binary", "valid_utf8", "ok", "error"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "size": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "encoding": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "newline": {"type": "string"},
+        "bom": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "binary": {"type": "boolean"},
+        "valid_utf8": {"type": "boolean"},
+        "ok": {"type": "boolean"},
+        "error": {"anyOf": [{"$ref": "#/$defs/error"}, {"type": "null"}]},
+        "has_control_characters": {"type": "boolean"},
+        "control_character_count": {"type": "integer", "minimum": 0}
+      }
+    },
+    "inspect": {
+      "type": "object",
+      "required": ["files"],
+      "properties": {"files": {"type": "array", "items": {"$ref": "#/$defs/file"}}}
+    },
+    "convert": {
+      "type": "object",
+      "required": ["dry_run", "files"],
+      "properties": {
+        "dry_run": {"type": "boolean"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "ok", "changed", "error", "encoding_from", "encoding_to"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "ok": {"type": "boolean"},
+              "changed": {"type": "boolean"},
+              "error": {"anyOf": [{"$ref": "#/$defs/error"}, {"type": "null"}]},
+              "encoding_from": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "encoding_to": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+            }
+          }
+        }
+      }
+    },
+    "newline": {
+      "type": "object",
+      "required": ["dry_run", "files"],
+      "properties": {
+        "dry_run": {"type": "boolean"},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "ok", "changed", "error", "encoding", "newline_from", "newline_to"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "ok": {"type": "boolean"},
+              "changed": {"type": "boolean"},
+              "error": {"anyOf": [{"$ref": "#/$defs/error"}, {"type": "null"}]},
+              "encoding": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "newline_from": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "newline_to": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+            }
+          }
+        }
+      }
+    },
+    "find": {
+      "type": "object",
+      "required": ["files", "match_count", "not"],
+      "properties": {
+        "files": {"type": "array", "items": {"$ref": "#/$defs/file"}},
+        "match_count": {"type": "integer", "minimum": 0},
+        "not": {"type": "string", "minLength": 1}
+      }
+    }
+  },
+  "allOf": [{"if": {"properties": {"command": {"const": "inspect"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/inspect"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "convert"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/convert"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "newline"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/newline"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "find"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/find"}, {"type": "null"}]}}}}]
+}

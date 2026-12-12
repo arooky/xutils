@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:gitrecent:output:0.10.0",
+  "title": "gitrecent 0.10.0 提交、文件汇总与两端净变化",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "gitrecent"},
+    "version": {"const": "0.10.0"},
+    "command": {"enum": ["gitrecent"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {
+      "oneOf": [{"$ref": "#/$defs/history"}, {"$ref": "#/$defs/net"}]
+    },
+    "oid": {"type": "string", "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"},
+    "path": {"type": "string", "minLength": 1},
+    "change": {
+      "type": "object",
+      "required": ["status", "path", "old_path", "similarity"],
+      "properties": {
+        "status": {"enum": ["A", "M", "D", "R", "T"]},
+        "path": {"$ref": "#/$defs/path"}
+      },
+      "if": {"properties": {"status": {"const": "R"}}},
+      "then": {
+        "properties": {
+          "old_path": {"$ref": "#/$defs/path"},
+          "similarity": {"type": "integer", "minimum": 0, "maximum": 100}
+        }
+      },
+      "else": {"properties": {"old_path": {"type": "null"}, "similarity": {"type": "null"}}}
+    },
+    "net": {
+      "type": "object",
+      "required": ["repo", "range", "renames", "status", "paths", "extensions", "change_count", "changes"],
+      "properties": {
+        "repo": {"$ref": "#/$defs/path"},
+        "range": {
+          "type": "object",
+          "required": ["expression", "from_sha", "to_sha"],
+          "properties": {
+            "expression": {"type": "string", "minLength": 1},
+            "from_sha": {"$ref": "#/$defs/oid"},
+            "to_sha": {"$ref": "#/$defs/oid"}
+          }
+        },
+        "renames": {"type": "boolean"},
+        "status": {"type": ["string", "null"], "pattern": "^(?!.*(.).*\\1)[AMDRT]{1,5}$"},
+        "paths": {"type": "array", "items": {"$ref": "#/$defs/path"}},
+        "extensions": {"type": ["array", "null"], "items": {"type": "string"}},
+        "change_count": {"type": "integer", "minimum": 0},
+        "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}}
+      },
+      "if": {"properties": {"renames": {"const": false}}},
+      "then": {
+        "properties": {
+          "status": {"type": ["string", "null"], "pattern": "^[AMDT]+$"},
+          "changes": {"items": {"properties": {"status": {"enum": ["A", "M", "D", "T"]}}}}
+        }
+      }
+    },
+    "history": {
+      "type": "object",
+      "required": ["repo", "branch", "head", "limit", "days", "since", "author", "first_parent", "paths", "commit_count", "author_count", "file_count", "commits", "authors", "files", "group", "groups"],
+      "properties": {
+        "repo": {"type": "string", "minLength": 1},
+        "branch": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "head": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "limit": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "days": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "since": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "author": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "first_parent": {"type": "boolean"},
+        "paths": {"type": "array", "items": {"type": "string"}},
+        "commit_count": {"type": "integer", "minimum": 0},
+        "author_count": {"type": "integer", "minimum": 0},
+        "file_count": {"type": "integer", "minimum": 0},
+        "commits": {"type": "array", "items": {"$ref": "#/$defs/commit"}},
+        "authors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "email", "commits"],
+            "properties": {"name": {"type": "string"}, "email": {"type": "string"}, "commits": {"type": "integer", "minimum": 1}}
+          }
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "commits"],
+            "properties": {"path": {"type": "string"}, "commits": {"type": "integer", "minimum": 1}}
+          }
+        },
+        "group": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "groups": {"anyOf": [{"type": "array", "items": {"type": "object"}}, {"type": "null"}]}
+      }
+    },
+    "commit": {
+      "type": "object",
+      "required": ["sha", "short_sha", "author_name", "author_email", "committed_at", "subject", "files"],
+      "properties": {
+        "sha": {"type": "string"},
+        "short_sha": {"type": "string"},
+        "author_name": {"type": "string"},
+        "author_email": {"type": "string"},
+        "committed_at": {"type": "string"},
+        "subject": {"type": "string"},
+        "files": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

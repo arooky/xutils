@@ -1,0 +1,77 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:dnsx:output:0.12.2",
+  "title": "dnsx 0.12.2 地址与记录",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "dnsx"},
+    "version": {"const": "0.12.2"},
+    "command": {"enum": ["dnsx"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {
+      "type": "object",
+      "required": ["name", "types", "records", "elapsed_ms", "timeout_ms"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "types": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "records": {"type": "array", "items": {"$ref": "#/$defs/record"}},
+        "elapsed_ms": {"type": "number", "minimum": 0},
+        "timeout_ms": {"type": "number", "minimum": 0},
+        "server": {"type": "string", "minLength": 1},
+        "system": {"type": "array", "items": {"$ref": "#/$defs/record"}},
+        "attempts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["records"],
+            "properties": {"records": {"type": "array", "items": {"$ref": "#/$defs/record"}}}
+          }
+        },
+        "match": {"type": "boolean"},
+        "cname": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": ["type", "value"],
+      "properties": {
+        "type": {"type": "string", "minLength": 1},
+        "value": {"type": "string"},
+        "ttl": {"type": "integer", "minimum": 0},
+        "mname": {"type": "string"},
+        "rname": {"type": "string"},
+        "serial": {"type": "integer", "minimum": 0},
+        "refresh": {"type": "integer", "minimum": 0},
+        "retry": {"type": "integer", "minimum": 0},
+        "expire": {"type": "integer", "minimum": 0},
+        "minimum": {"type": "integer", "minimum": 0}
+      }
+    }
+  }
+}

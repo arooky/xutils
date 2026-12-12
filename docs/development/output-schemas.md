@@ -8,10 +8,10 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 
 | 生产者 | 读取方式 | 判断要点 |
 |---|---|---|
-| [Runx](../schemas/runx-output.schema.json) | 执行、show、output、compare 各一个对象 | 预演没有执行时间和退出码。运行失败时可能仍有完整结果。环境和尾段在未请求时省略。磁盘记录另受记录格式约束 |
+| [Runx](../schemas/runx-output.schema.json) | 执行、show、output、compare 各一个对象 | 预演没有执行时间和退出码。运行失败时可能仍有完整结果。环境和尾段在未请求时省略。磁盘记录另受记录格式约束。工作目录等上下文须显式请求 |
 | [Logx](../schemas/logx-output.schema.json) | 静态输出校验整个对象，跟随模式每行用 `#/$defs/line` | 按字段统计时区分未展示条数、缺失与空值。统计对象不能当作跟随事件。日志输入是否为 JSONL 另由输入选项指定 |
 | [Diffline](../schemas/diffline-output.schema.json) | 每次一个对象 | 相同、不同和输入错误分开判断。不同仍有结果，每个差异块的种类与左右行数必须对应 |
-| [Jsoncheck](../schemas/jsoncheck-output.schema.json) | 按命令面选择相应结果 | 实际类型中的字符串 `"null"` 表示找到空值，缺失节点没有实际类型。结构比较按下标输出路径 |
+| [Jsoncheck](../schemas/jsoncheck-output.schema.json) | 按命令面选择相应结果 | 实际类型中的字符串 `"null"` 表示找到空值，缺失节点没有实际类型。结构比较按下标输出路径。基准模式每份输入或每条记录输出一个 JSON 对象 |
 | [Whichx](../schemas/whichx-output.schema.json) | 查命令或列路径 | 首选文件应为首个候选，路径编号从 1 开始 |
 | [Envx](../schemas/envx-output.schema.json) | 单查、列出、拆分、检查 | 检查只返回名称、状态与通过标志 |
 | [Kvx](../schemas/kvx-output.schema.json) | 查看、查询、比较、模板检查 | 未通过模板检查时仍返回问题清单 |
@@ -20,6 +20,27 @@ python -B scripts/tests/output-schemas.py --bin <本机实物目录>
 | [Emptyx](../schemas/emptyx-output.schema.json) | 一次扫描 | 文件和目录分别计数 |
 | [Sizex](../schemas/sizex-output.schema.json) | 大小统计 | 路径字节数非负，损坏清单须拒绝 |
 | [Pidofx](../schemas/pidofx-output.schema.json) | 查询进程 | 仅显式诊断增加父进程读取状态，ppid 仍为整数 |
-| [Ownx](../schemas/ownx-output.schema.json) | 查询本机资源 | 端口查询的命令名沿用 ownx。诊断范围须与查询一致 |
+| [Ownx](../schemas/ownx-output.schema.json) | 查询本机资源 | 端口查询的命令名沿用 ownx。诊断范围须与查询一致，显式说明中的 PID 只来自已确认的归属 |
+| [Dnsx](../schemas/dnsx-output.schema.json) | 解析记录 | 本地字面地址可离线检查，记录与显式解析器诊断分开 |
+| [Encx](../schemas/encx-output.schema.json) | 编码检查和转换 | 按动作验证。清单只供只读命令使用 |
+| [Exitx](../schemas/exitx-output.schema.json) | 退出值解释 | 有符号、无符号、十六进制与匹配列表 |
+| [Gitrecent](../schemas/gitrecent-output.schema.json) | 提交与文件汇总 | 路径列表为纯文本或NUL时不套用JSON信封 |
+| [Gitwhy](../schemas/gitwhy-output.schema.json) | 历史、单行、区间和归属比较 | 按行号对齐，区分仅一侧、两侧都有和均缺失 |
+| [Hashx](../schemas/hashx-output.schema.json) | 摘要、校验、比较、清单、重复项与差异 | 默认清单v1。含目录的v2保留空目录。离线改名候选不代表确定的移动 |
+| [Headx](../schemas/headx-output.schema.json) | 文件头 | 按文件记录识别结果和失败，空清单不退回默认输入 |
+| [Linex](../schemas/linex-output.schema.json) | 行统计 | 统计非负，清单格式错误要整体拒绝 |
+| [Newerx](../schemas/newerx-output.schema.json) | 时间关系 | 较旧与相等均可返回1，按newer区分 |
+| [Pathx](../schemas/pathx-output.schema.json) | 路径子命令 | 单条对象按command区分，批量处理另核对顺序 |
+| [Portcheck](../schemas/portcheck-output.schema.json) | 单目标探测 | 本机回环端口夹具验证范围与可达状态 |
+| [Proctree](../schemas/proctree-output.schema.json) | 默认和精简进程树 | 诊断区分未请求、不可读、空值与正常值 |
+| [Retryx](../schemas/retryx-output.schema.json) | 尝试历史与末次退出码 | 透传子进程退出码，结合错误和历史判断 |
+| [Timex](../schemas/timex-output.schema.json) | 计时报告 | 默认继承子进程输出，使用静默命令或显式分离输出 |
+| [Urlx](../schemas/urlx-output.schema.json) | 地址解析 | 查询项数组保留同名参数和顺序 |
+| [Waitx](../schemas/waitx-output.schema.json) | 条件观察 | 稳定时间适用于非单次、非反转的文件观察 |
+| [Watchfile](../schemas/watchfile-output.schema.json) | 每个事件一行 | 用本地临时文件触发一次事件，逐行验证 |
 
 测试逐项验证工具名、实物版本、业务退出码与输出结构，另外构造错误类型、遗漏字段、错用场景和矛盾状态。仅解析 stdout，stderr 保留诊断。每个 Schema 使用自身的定义，验证前拒绝外部引用。字段之间的计数关系、排序、文件变化、流转发和保密要求继续由行为测试验证。已有 [Whichx 试点](whichx-json-contract.md) 保持原入口。
+
+## 升级前后
+
+[兼容性检查](schema-compat.md)将旧读者约束与新生产者结果分开核对。用实物比较之前，先确认两边的工具版本、命令面及输入一致。遇到无法静态判定的引用或组合时保留复核项。每种契约只覆盖明确声明的输出模式。分享前仍需检查路径、键名、参数和环境信息。

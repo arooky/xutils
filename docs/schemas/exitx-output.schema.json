@@ -1,0 +1,66 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:exitx:output:0.4.3",
+  "title": "exitx 0.4.3 退出码解释",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "exitx"},
+    "version": {"const": "0.4.3"},
+    "command": {"enum": ["exitx"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {
+      "type": "object",
+      "required": ["input", "value", "matches"],
+      "properties": {
+        "input": {"type": "string"},
+        "value": {
+          "type": "object",
+          "required": ["unsigned", "signed", "hex"],
+          "properties": {
+            "unsigned": {"type": "integer", "minimum": 0},
+            "signed": {"type": "integer"},
+            "hex": {"type": "string", "minLength": 1}
+          }
+        },
+        "matches": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["domain", "name", "meaning"],
+            "properties": {
+              "domain": {"type": "string", "minLength": 1},
+              "name": {"type": "string", "minLength": 1},
+              "meaning": {"type": "string"}
+            }
+          }
+        }
+      }
+    }
+  }
+}

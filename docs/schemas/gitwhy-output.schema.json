@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:gitwhy:output:0.8.0",
+  "title": "gitwhy 0.8.0 变更归属与行比较",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "gitwhy"},
+    "version": {"const": "0.8.0"},
+    "command": {"enum": ["gitwhy"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {"anyOf": [{"$ref": "#/$defs/single"}, {"$ref": "#/$defs/range"}, {"$ref": "#/$defs/comparison"}]},
+    "single": {
+      "type": "object",
+      "required": ["sha", "short_sha", "author_name", "author_email", "committed_at", "subject", "insertions", "deletions", "path", "repo", "follow", "line", "history", "commits"],
+      "properties": {
+        "sha": {"type": "string"},
+        "short_sha": {"type": "string"},
+        "author_name": {"type": "string"},
+        "author_email": {"type": "string"},
+        "committed_at": {"type": "string"},
+        "subject": {"type": "string"},
+        "insertions": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "deletions": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "path": {"type": "string"},
+        "repo": {"type": "string"},
+        "follow": {"type": "boolean"},
+        "line": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]},
+        "history": {"anyOf": [{"type": "integer", "minimum": 1}, {"type": "null"}]},
+        "commits": {
+          "anyOf": [{"type": "array", "items": {"type": "object", "required": ["sha", "short_sha", "author_name", "author_email", "committed_at", "subject", "insertions", "deletions"], "properties": {"sha": {"type": "string"}, "short_sha": {"type": "string"}, "author_name": {"type": "string"}, "author_email": {"type": "string"}, "committed_at": {"type": "string"}, "subject": {"type": "string"}, "insertions": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}, "deletions": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]}}}}, {"type": "null"}]
+        },
+        "files": {"type": "array", "items": {"type": "string"}},
+        "revision": {"type": "string", "minLength": 1}
+      }
+    },
+    "range": {
+      "type": "object",
+      "required": ["path", "repo", "start_line", "end_line", "revision", "lines"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "repo": {"type": "string", "minLength": 1},
+        "start_line": {"type": "integer", "minimum": 1},
+        "end_line": {"type": "integer", "minimum": 1},
+        "revision": {"type": "string", "minLength": 1},
+        "lines": {"type": "array", "items": {"$ref": "#/$defs/line"}}
+      }
+    },
+    "line": {
+      "type": "object",
+      "required": ["sha", "short_sha", "author_name", "author_email", "committed_at", "subject", "line", "original_line", "original_path"],
+      "properties": {
+        "sha": {"type": "string"},
+        "short_sha": {"type": "string"},
+        "author_name": {"type": "string"},
+        "author_email": {"type": "string"},
+        "committed_at": {"type": "string"},
+        "subject": {"type": "string"},
+        "line": {"type": "integer", "minimum": 1},
+        "original_line": {"type": "integer", "minimum": 1},
+        "original_path": {"type": "string", "minLength": 1}
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "required": ["path", "repo", "start_line", "end_line", "from_revision", "to_revision", "before_exists", "after_exists", "alignment", "changes"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "repo": {"type": "string", "minLength": 1},
+        "start_line": {"type": "integer", "minimum": 1},
+        "end_line": {"type": "integer", "minimum": 1},
+        "from_revision": {"type": "string", "minLength": 1},
+        "to_revision": {"type": "string", "minLength": 1},
+        "before_exists": {"type": "boolean"},
+        "after_exists": {"type": "boolean"},
+        "alignment": {"const": "line_number"},
+        "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}}
+      }
+    },
+    "change": {
+      "anyOf": [{"type": "object", "required": ["line", "status", "before", "after"], "properties": {"line": {"type": "integer", "minimum": 1}, "status": {"enum": ["unchanged", "changed"]}, "before": {"$ref": "#/$defs/line"}, "after": {"$ref": "#/$defs/line"}}}, {"type": "object", "required": ["line", "status", "before", "after"], "properties": {"line": {"type": "integer", "minimum": 1}, "status": {"enum": ["before_only"]}, "before": {"$ref": "#/$defs/line"}, "after": {"type": "null"}}}, {"type": "object", "required": ["line", "status", "before", "after"], "properties": {"line": {"type": "integer", "minimum": 1}, "status": {"enum": ["after_only"]}, "before": {"type": "null"}, "after": {"$ref": "#/$defs/line"}}}, {"type": "object", "required": ["line", "status", "before", "after"], "properties": {"line": {"type": "integer", "minimum": 1}, "status": {"enum": ["missing"]}, "before": {"type": "null"}, "after": {"type": "null"}}}]
+    }
+  }
+}

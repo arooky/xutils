@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:headx:output:0.15.0",
+  "title": "headx 0.15.0 文件头与格式识别",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "headx"},
+    "version": {"const": "0.15.0"},
+    "command": {"enum": ["headx"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {
+      "type": "object",
+      "required": ["files"],
+      "properties": {"files": {"type": "array", "items": {"$ref": "#/$defs/file"}}}
+    },
+    "file": {
+      "type": "object",
+      "required": ["path", "ok", "size", "error", "kind", "bytes_read", "magic", "modified", "text", "bmp", "elf", "gif", "jpeg", "json", "macho", "pdf", "pe", "png", "tiff", "wasm", "webp", "zip"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "ok": {"type": "boolean"},
+        "size": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "error": {"anyOf": [{"$ref": "#/$defs/error"}, {"type": "null"}]},
+        "kind": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "bytes_read": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "magic": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "modified": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "text": {
+          "anyOf": [{"type": "object", "required": ["encoding", "preview"], "properties": {"encoding": {"type": "string"}, "preview": {"anyOf": [{"type": "string"}, {"type": "null"}]}}}, {"type": "null"}]
+        },
+        "bmp": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "elf": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "gif": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "jpeg": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "json": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "macho": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "pdf": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "pe": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "png": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "tiff": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "wasm": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "webp": {"anyOf": [{"type": "object"}, {"type": "null"}]},
+        "zip": {"anyOf": [{"type": "object"}, {"type": "null"}]}
+      }
+    }
+  }
+}

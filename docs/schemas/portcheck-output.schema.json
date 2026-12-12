@@ -1,0 +1,51 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:portcheck:output:0.4.2",
+  "title": "portcheck 0.4.2 单目标连通性",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "portcheck"},
+    "version": {"const": "0.4.2"},
+    "command": {"enum": ["portcheck"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {
+      "type": "object",
+      "required": ["host", "port", "target", "reachable", "elapsed_ms", "timeout_ms", "last_message"],
+      "properties": {
+        "host": {"type": "string", "minLength": 1},
+        "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+        "target": {"type": "string", "minLength": 1},
+        "reachable": {"type": "boolean"},
+        "elapsed_ms": {"type": "number", "minimum": 0},
+        "timeout_ms": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "last_message": {"type": "string"}
+      }
+    }
+  }
+}

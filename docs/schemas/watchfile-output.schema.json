@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:watchfile:output:0.8.4",
+  "title": "watchfile 0.8.4 单条观察事件",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "watchfile"},
+    "version": {"const": "0.8.4"},
+    "command": {"enum": ["watchfile"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {
+      "type": "object",
+      "required": ["time", "kind", "path", "old_path", "count", "backend", "then_exit_code"],
+      "properties": {
+        "time": {"type": "string", "minLength": 1},
+        "kind": {"type": "string", "minLength": 1},
+        "path": {"type": "string"},
+        "old_path": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "count": {"type": "integer", "minimum": 0},
+        "backend": {"type": "string", "minLength": 1},
+        "then_exit_code": {"anyOf": [{"type": "integer"}, {"type": "null"}]},
+        "hash": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "diff": {"type": "string"},
+        "truncated": {"type": "boolean"}
+      }
+    }
+  }
+}

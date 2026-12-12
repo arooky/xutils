@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:pathx:output:0.8.6",
+  "title": "pathx 0.8.6 路径运算",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "pathx"},
+    "version": {"const": "0.8.6"},
+    "command": {
+      "enum": ["normalize", "absolute", "relative", "split", "isabs", "same", "resolve", "convert", "uri", "quote", "basename", "join", "dirname", "is-under", "commonpath", "change-extension"]
+    },
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {"type": "object"},
+    "normalize": {
+      "type": "object",
+      "required": ["input", "normalized"],
+      "properties": {"input": {"type": "string"}, "normalized": {"type": "string"}}
+    },
+    "absolute": {
+      "type": "object",
+      "required": ["input", "base", "absolute"],
+      "properties": {
+        "input": {"type": "string"},
+        "base": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "absolute": {"type": "string"}
+      }
+    },
+    "relative": {
+      "type": "object",
+      "required": ["to", "relative", "from"],
+      "properties": {
+        "to": {"type": "string"},
+        "relative": {"type": "string"},
+        "base": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "fell_back_to_absolute": {"anyOf": [{"type": "boolean"}, {"type": "null"}]},
+        "from": {"type": "string"}
+      }
+    },
+    "split": {
+      "type": "object",
+      "required": ["input", "kind", "root", "dir", "components", "file_name", "stem", "extension", "extensions"],
+      "properties": {
+        "input": {"type": "string"},
+        "kind": {"type": "string", "minLength": 1},
+        "root": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "dir": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "components": {"type": "array", "items": {"type": "string"}},
+        "file_name": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "stem": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "extension": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "extensions": {"anyOf": [{"type": "array", "items": {"type": "string"}}, {"type": "null"}]}
+      }
+    },
+    "isabs": {
+      "type": "object",
+      "required": ["input", "absolute", "kind"],
+      "properties": {"input": {"type": "string"}, "absolute": {"type": "boolean"}, "kind": {"type": "string", "minLength": 1}}
+    },
+    "same": {
+      "type": "object",
+      "required": ["a", "b", "mode", "ignore_case", "same", "resolved_a", "resolved_b"],
+      "properties": {
+        "a": {"type": "string"},
+        "b": {"type": "string"},
+        "mode": {"enum": ["lexical", "physical"]},
+        "ignore_case": {"anyOf": [{"type": "boolean"}, {"type": "null"}]},
+        "same": {"type": "boolean"},
+        "resolved_a": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "resolved_b": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "resolve": {
+      "type": "object",
+      "required": ["input", "resolved", "mode", "is_symlink"],
+      "properties": {
+        "input": {"type": "string"},
+        "resolved": {"type": "string"},
+        "mode": {"enum": ["physical", "logical"]},
+        "is_symlink": {"type": "boolean"}
+      }
+    },
+    "convert": {
+      "type": "object",
+      "required": ["input", "to", "converted"],
+      "properties": {"input": {"type": "string"}, "to": {"type": "string", "minLength": 1}, "converted": {"type": "string"}}
+    },
+    "uri": {
+      "type": "object",
+      "required": ["input", "direction", "uri", "path"],
+      "properties": {
+        "input": {"type": "string"},
+        "direction": {"enum": ["encode", "decode"]},
+        "uri": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "path": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "quote": {
+      "type": "object",
+      "required": ["input", "shell", "raw", "quoted"],
+      "properties": {
+        "input": {"type": "string"},
+        "shell": {"type": "string", "minLength": 1},
+        "raw": {"type": "boolean"},
+        "quoted": {"type": "string"}
+      }
+    },
+    "basename": {
+      "type": "object",
+      "required": ["input", "basename"],
+      "properties": {
+        "input": {"type": "string"},
+        "basename": {"type": "string"},
+        "suffix": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "stripped": {"anyOf": [{"type": "boolean"}, {"type": "null"}]}
+      }
+    },
+    "join": {
+      "type": "object",
+      "required": ["segments", "result"],
+      "properties": {"segments": {"type": "array", "items": {"type": "string"}}, "result": {"type": "string"}}
+    },
+    "dirname": {
+      "type": "object",
+      "required": ["input", "dirname"],
+      "properties": {"input": {"type": "string"}, "dirname": {"type": "string"}}
+    },
+    "is-under": {
+      "type": "object",
+      "required": ["input", "base", "or_self", "is_under", "resolved_input", "resolved_base"],
+      "properties": {
+        "input": {"type": "string"},
+        "base": {"type": "string"},
+        "or_self": {"type": "boolean"},
+        "is_under": {"type": "boolean"},
+        "resolved_input": {"type": "string"},
+        "resolved_base": {"type": "string"}
+      }
+    },
+    "commonpath": {
+      "type": "object",
+      "required": ["paths", "common"],
+      "properties": {"paths": {"type": "array", "items": {"type": "string"}}, "common": {"type": "string"}}
+    },
+    "change-extension": {
+      "type": "object",
+      "required": ["input", "path"],
+      "properties": {"input": {"type": "string"}, "path": {"type": "string"}}
+    }
+  },
+  "allOf": [{"if": {"properties": {"command": {"const": "normalize"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/normalize"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "absolute"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/absolute"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "relative"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/relative"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "split"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/split"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "isabs"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/isabs"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "same"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/same"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "resolve"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/resolve"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "convert"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/convert"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "uri"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/uri"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "quote"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/quote"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "basename"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/basename"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "join"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/join"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "dirname"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/dirname"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "is-under"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/is-under"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "commonpath"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/commonpath"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "change-extension"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/change-extension"}, {"type": "null"}]}}}}]
+}

@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:waitx:output:0.11.0",
+  "title": "waitx 0.11.0 条件与稳定时间",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "waitx"},
+    "version": {"const": "0.11.0"},
+    "command": {"enum": ["waitx"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {
+      "type": "object",
+      "required": ["kind", "target", "satisfied", "once", "invert", "attempts", "elapsed_ms", "timeout_ms", "interval_ms", "last_message"],
+      "properties": {
+        "kind": {"enum": ["file", "tcp", "http", "udp", "unix", "pid", "name"]},
+        "target": {"type": "string"},
+        "satisfied": {"type": "boolean"},
+        "once": {"type": "boolean"},
+        "invert": {"type": "boolean"},
+        "attempts": {"type": "integer", "minimum": 0},
+        "elapsed_ms": {"type": "number", "minimum": 0},
+        "timeout_ms": {"anyOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "interval_ms": {"type": "number", "minimum": 0},
+        "last_message": {"type": "string"},
+        "stable_for_ms": {"type": "number", "exclusiveMinimum": 0},
+        "exec": {
+          "type": "object",
+          "required": ["argv", "exit_code"],
+          "properties": {"argv": {"type": "array", "items": {"type": "string"}}, "exit_code": {"type": "integer"}}
+        }
+      },
+      "dependentSchemas": {
+        "stable_for_ms": {"properties": {"kind": {"const": "file"}, "once": {"const": false}, "invert": {"const": false}}}
+      }
+    }
+  }
+}

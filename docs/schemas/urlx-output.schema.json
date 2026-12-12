@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:urlx:output:0.10.0",
+  "title": "urlx 0.10.0 地址解析",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "urlx"},
+    "version": {"const": "0.10.0"},
+    "command": {"enum": ["urlx"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {
+      "type": "object",
+      "required": ["input", "scheme", "user", "password", "host", "host_unicode", "port", "host_port", "path", "opaque", "raw_query", "fragment", "normalized", "query"],
+      "properties": {
+        "input": {"type": "string"},
+        "scheme": {"type": "string"},
+        "user": {"type": "string"},
+        "password": {"type": "string"},
+        "host": {"type": "string"},
+        "host_unicode": {"type": "string"},
+        "port": {"type": "string"},
+        "host_port": {"type": "string"},
+        "path": {"type": "string"},
+        "opaque": {"type": "string"},
+        "raw_query": {"type": "string"},
+        "fragment": {"type": "string"},
+        "normalized": {"type": "string"},
+        "query": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["key", "value"],
+            "properties": {"key": {"type": "string"}, "value": {"type": "string"}}
+          }
+        }
+      }
+    }
+  }
+}

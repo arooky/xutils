@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:linex:output:0.7.0",
+  "title": "linex 0.7.0 逐文件行统计",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "linex"},
+    "version": {"const": "0.7.0"},
+    "command": {"enum": ["linex"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {
+      "type": "object",
+      "required": ["files", "lines", "empty", "nonempty", "longest", "longest_path", "items", "errors"],
+      "properties": {
+        "files": {"type": "integer", "minimum": 0},
+        "lines": {"type": "integer", "minimum": 0},
+        "empty": {"type": "integer", "minimum": 0},
+        "nonempty": {"type": "integer", "minimum": 0},
+        "longest": {"type": "integer", "minimum": 0},
+        "longest_path": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "lines", "empty", "nonempty", "longest"],
+            "properties": {
+              "path": {"type": "string"},
+              "lines": {"type": "integer", "minimum": 0},
+              "empty": {"type": "integer", "minimum": 0},
+              "nonempty": {"type": "integer", "minimum": 0},
+              "longest": {"type": "integer", "minimum": 0}
+            }
+          }
+        },
+        "errors": {"type": "array", "items": {"type": "object"}}
+      }
+    }
+  }
+}

@@ -17,6 +17,44 @@ def check(condition, detail):
         raise AssertionError(detail)
 
 
+def fresh_repository(cwd):
+    """使用两次私有提交。禁用用户配置、签名与钩子，固定作者。"""
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                        "-c", "core.hooksPath=hooks-disabled", *args],
+                       cwd=cwd, env=env, capture_output=True, timeout=15, check=True)
+    git("init", "-q")
+    for content in (b"a\nb\n", b"a\nc\nd\n"):
+        (cwd / "data").write_bytes(content)
+        git("add", "data")
+        git("commit", "-qm", "fixture")
+    return env
+
+
+def observe(executable, cwd):
+    """同一临时文件触发本机的一个真实事件，禁止无限等待。"""
+    target = cwd / "event.txt"
+    target.touch()
+    with subprocess.Popen([executable, "--once", "--json", "--debounce", "0ms",
+                           "--timeout", "6s", target.name], cwd=cwd, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            for i in range(40):
+                try:
+                    proc.wait(timeout=0.1)
+                    break
+                except subprocess.TimeoutExpired:
+                    target.write_text(str(i), encoding="utf-8")
+            stdout, stderr = proc.communicate(timeout=4)
+            return subprocess.CompletedProcess(proc.args, proc.returncode, stdout, stderr)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate()
+
+
 def contract(tool, executable, schemas, cwd):
     schema = json.loads((schemas / f"{tool}-output.schema.json").read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
@@ -42,10 +80,15 @@ def contract(tool, executable, schemas, cwd):
         check(not model.is_valid(value), f"{tool} 未拦截损坏样例 {negative + 1}")
         negative += 1
 
+    env = fresh_repository(cwd) if tool in ("gitwhy", "gitrecent") else None
+
     def run(*args, text="", code=0, lines=0):
         nonlocal positive
-        proc = subprocess.run([executable, *args], cwd=cwd, timeout=20,
-                              input=text.encode(), capture_output=True)
+        if tool == "watchfile":
+            proc = observe(executable, cwd)
+        else:
+            proc = subprocess.run([executable, *args], cwd=cwd, env=env, timeout=20,
+                                  input=text.encode(), capture_output=True)
         check(proc.returncode == code, (args, proc.returncode, proc.stderr[:300]))
         if code >= 2 and proc.stderr:
             check(proc.stderr.startswith((tool + ":").encode()), (args, proc.stderr[:300]))
@@ -54,18 +97,27 @@ def contract(tool, executable, schemas, cwd):
         if lines:
             rows = [json.loads(row) for row in proc.stdout.splitlines()]
             check(len(rows) == lines, len(rows))
-            model = Draft202012Validator({**schema, "$ref": "#/$defs/line"})
+            model = Draft202012Validator({**schema, "$ref": "#/$defs/line"}) if tool == "logx" else validator
         else:
             rows = [json.loads(proc.stdout)]
             model = validator
         for row in rows:
-            model.validate(row)
+            try:
+                model.validate(row)
+            except Exception as exc:
+                raise AssertionError(f"{tool} {args} 输出结构不符合契约") from exc
             check(f"{row['tool']} {row['version']}" == version, version)
             positive += 1
             reject({**row, "ok": 0}, model)
             reject({k: v for k, v in row.items() if k != "result"}, model)
             reject({**row, "tool": "other"}, model)
         return rows[-1]
+
+    def malformed(row, field, value):
+        check(field in row["result"], (tool, field))
+        copy = deepcopy(row)
+        copy["result"][field] = value
+        reject(copy)
 
     if tool == "runx":
         cmd = [sys.executable, "-I", "-c", "print('ok')"]
@@ -74,7 +126,19 @@ def contract(tool, executable, schemas, cwd):
         saved = run("--json", "--out", "record", "--tail-bytes", "2", "--", *cmd)
         reject({**saved, "result": {**saved["result"], "stdout_tail": None}})
         run("show", "record", "--json")
+        context = run("--json", "--context", "--out", "details", "--", *cmd)
+        malformed(context, "context", 0)
         run("compare", "record", "record", "--json")
+        delta = {"tool": "driftx", "version": "0.11.0", "command": "diff", "ok": True, "error": None,
+                 "result": {"left": "hidden", "right": "hidden", "identical": True, "scope": ["path"],
+                            "os_changed": False, "arch_changed": False, "tools": [], "env": [],
+                            "path": {"equal": True, "reordered": False, "added": [], "removed": []}}}
+        (cwd / "delta.json").write_text(json.dumps(delta), encoding="utf-8")
+        diag = run("compare", "record", "record", "--drift-report", "delta.json", "--json")
+        evidence = diag["result"]["diagnostics"]["drift"]
+        check(evidence["identical"] and "hidden" not in json.dumps(diag), "离线诊断仅保留摘要")
+        evidence["path_added"] = -1
+        reject(diag)
         run("--json", "--out", "new", "--", sys.executable, "-I", "-c", "print('no')")
         changed = run("compare", "record", "new", "--text-diff", "--json", code=1)
         check(changed["error"]["code"] == "different" and changed["result"]["stdout"]["content_changed"], "输出差异")
@@ -90,6 +154,19 @@ def contract(tool, executable, schemas, cwd):
         data = '{"level":"ERROR","msg":"bad","service":"api"}\n{"msg":"ok"}\n'
         common = ("--json", "--input-format", "jsonl")
         run(*common, "--field", "service=api", "-", text=data)
+        timed = '{"level":"INFO","service":"api","time":"2026-01-02T12:00:00Z","msg":"ok"}\n'
+        run(*common, "--stats", "--bucket", "5m", "--group-by", "service", "--top", "1", "-", text=timed)
+        windows = ("--compare-window", "2026-01-01/2026-01-02",
+                   "--compare-window", "2026-01-02/2026-01-03")
+        comparison = run(*common, "--stats", *windows, "--group-by", "service", "-", text=timed + data)
+        summary = comparison["result"]["stats"]["comparison"]
+        check(summary["totals"]["count_change_pct"] is None and summary["by_field"]["added"] == 1
+              and summary["untimed"] == 2, "比较空基线和无时间命中")
+        summary["current"]["seconds"] = 0
+        reject(comparison)
+        summary["current"]["seconds"] = 86400
+        summary["by_field"]["groups"][0]["status"] = "invalid"
+        reject(comparison)
         stats = run(*common, "--stats", "-", text=data)
         reject(stats, Draft202012Validator({**schema, "$ref": "#/$defs/line"}))
         check(stats["result"]["matched"] == 2, "统计")
@@ -113,6 +190,15 @@ def contract(tool, executable, schemas, cwd):
         run("--json", "left", "absent", code=4)
     elif tool == "jsoncheck":
         data = '{"ok":null}'
+        quality = ("--json", "--input-format", "jsonl", "--quality", "--assert", "boolean:/ok")
+        run(*quality, "-", text='{"ok":true}\n')
+        bad = run(*quality, "--sample-limit", "1", "-", text='{"ok":"hidden"}\n{}\n', code=1)
+        check(bad["command"] == "quality" and bad["error"]["code"] == "quality_failed"
+              and "hidden" not in json.dumps(bad) and bad["result"]["omitted"] == 1, "聚合与脱敏")
+        samples = bad["result"]["samples"]
+        check(len(samples) == 1 and samples[0]["record_line"] == 1, "样本限额及物理行号")
+        samples[0]["record_line"] = 0
+        reject(bad)
         run("--json", "-", text=data)
         run("--json", "--get", "/ok", "-", text=data)
         result = run("--json", "--assert", "/ok", "--assert", "null:/ok", "-", text=data)
@@ -126,6 +212,8 @@ def contract(tool, executable, schemas, cwd):
         run("--json", "absent", code=4)
         (cwd / "a").write_bytes(b'{"api":[1,null]}')
         (cwd / "b").write_bytes(b'{"api":[2,"secret",false]}')
+        baseline = run("--baseline", "a", "a", "b", "--json", code=1, lines=2)
+        check(baseline["command"] == "baseline" and "secret" not in json.dumps(baseline), "基准结构")
         opts = ("--structure", "--json", "--pointer", "/api")
         run("diff", "a", "a", *opts)
         row = run("diff", "a", "b", *opts, code=1)
@@ -138,6 +226,10 @@ def contract(tool, executable, schemas, cwd):
         (cwd / "target.env").write_bytes(b"PORT=secret\nOTHER=1\n")
         cmd = ("check", "--template", "example.env", "--type", "PORT:integer", "--reject-extra", "--json")
         run(*cmd, "example.env")
+        (cwd / "rules.json").write_bytes(b'{"required":["PORT"],"types":{"PORT":"integer"}}')
+        rules = ("check", "--rules", "rules.json", "--json")
+        run(*rules, "example.env")
+        run(*rules, "target.env", code=1)
         bad = run(*cmd, "target.env", code=1)
         result = bad["result"]
         check("secret" not in json.dumps(bad) and result["missing"] and result["extra"]
@@ -229,6 +321,8 @@ def contract(tool, executable, schemas, cwd):
             port = str(listener.getsockname()[1])
             plain = run("--json", "port", port)
             check("diagnostics" not in plain, "默认无诊断")
+            evidence = run("--json", "--explain", "port", port)
+            check(os.getpid() in evidence["diagnostics"]["evidence"]["confirmed_pids"], "归属证据")
             row = run("--json", "--diagnostics", "port", port)
             check(row["diagnostics"]["observation"] == "observed"
                   and any(x["pid"] == os.getpid() for x in row["result"]["listeners"]), "仅观察本机临时监听")
@@ -241,6 +335,139 @@ def contract(tool, executable, schemas, cwd):
         row["result"]["candidates"][0]["path_index"] = 0
         reject(row)
         run("--json", "xr-does-not-exist-8137", code=1)
+    elif tool == "pathx":
+        malformed(run("normalize", "--json", "./src/../file"), "normalized", 2)
+        for command, args in [("split", ["foo.txt"]), ("relative", [str(cwd), str(cwd / "foo")]),
+                              ("join", ["d", "file"]), ("same", ["file", "file"]),
+                              ("basename", ["a/b"]), ("dirname", ["a/b"]), ("absolute", ["file"])]:
+            run(command, "--json", *args)
+    elif tool == "gitrecent":
+        row = run("--json")
+        check(row["result"]["commit_count"] == 2, "样本提交数")
+        malformed(row, "commit_count", -1)
+        run("--json", "--group", "directory")
+        pair = ("--json", "--net", "--range", "HEAD~1..HEAD")
+        net = run(*pair, "--status", "M")
+        check(net["result"]["change_count"] == 1, "两端净变化")
+        malformed(net, "status", "MM")
+        net["result"]["changes"][0]["old_path"] = "unexpected"
+        reject(net)
+        (cwd / "data").rename(cwd / "moved")
+        for args in (["add", "-A"], ["commit", "-qm", "rename"]):
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "-c", "core.hooksPath=hooks-disabled", *args], env=env, cwd=cwd,
+                           check=True, capture_output=True, timeout=15)
+        net = run(*pair, "--renames", "--status", "R")
+        change = net["result"]["changes"][0]
+        check((change["old_path"], change["path"], change["similarity"]) == ("data", "moved", 100),
+              "显式按内容识别重命名")
+        malformed(net, "renames", False)
+        change["similarity"] = 101
+        reject(net)
+        run(*pair, "--status", "X", code=3)
+    elif tool == "gitwhy":
+        run("--json", "data")
+        row = run("--json", "--lines", "1:2", "data")
+        malformed(row, "start_line", 0)
+        row = run("--json", "--compare", "HEAD~1", "--lines", "1:4", "data")
+        changes = row["result"]["changes"]
+        check([c["status"] for c in changes] == ["unchanged", "changed", "after_only", "missing"], "行归属")
+        changes[0]["before"] = None
+        reject(row)
+    elif tool == "hashx":
+        folder = cwd / "tree"
+        folder.mkdir()
+        (folder / "data").write_bytes(b"abc")
+        first = run("--json", "tree/data")
+        malformed(first, "files", "data")
+        run("compare", "--json", "tree/data", "tree/data")
+        manifest = run("manifest", "--json", "tree")
+        (cwd / "list.json").write_text(json.dumps(manifest), encoding="utf-8")
+        run("verify", "--json", "list.json")
+        run("duplicates", "--json", "tree")
+        run("diff", "--json", "tree", "tree")
+        run("diff", "--json", "--manifests", "list.json", "list.json")
+        (folder / "old").mkdir()
+        before = run("manifest", "--json", "--directories", "tree")
+        check(before["result"]["directories"] == ["old"], "保留空目录")
+        (cwd / "before.json").write_text(json.dumps(before), encoding="utf-8")
+        run("verify", "--json", "before.json", "--strict")
+        (folder / "old").rename(folder / "new")
+        (folder / "data").rename(folder / "other")
+        after = run("manifest", "--directories", "--json", "tree")
+        (cwd / "after.json").write_text(json.dumps(after), encoding="utf-8")
+        (cwd / "tree").rename(cwd / "moved")
+        diff = run("diff", "--manifests", "before.json", "after.json", "--renames", "--json", code=1)
+        result = diff["result"]
+        check(result["added_directories"] == ["new"] and result["removed_directories"] == ["old"]
+              and result["rename_candidates"][0]["removed"] == ["data"], "独立于原目录的离线比较")
+        malformed(diff, "changed_count", -1)
+        run("diff", "--manifests", "list.json", "after.json", "--json", code=3)
+        run("--json", "missing", code=4)
+    elif tool in ("headx", "encx", "linex"):
+        (cwd / "data").write_bytes("中文\n".encode())
+        row = run("--json", "data")
+        malformed(row, "files", -1)
+        if tool == "encx":
+            run("find", "--json", "--not", "utf-8", "data")
+            run("convert", "--json", "--from", "utf-8", "--to", "utf-8-bom", "--dry-run", "data")
+            run("newline", "--json", "--to", "crlf", "--dry-run", "data")
+        if tool in ("linex", "headx", "encx"):
+            run("--json", "--files0-from", "-", text="data\0")
+            run("--json", "--files0-from", "-", text="data", code=3)
+        run("--json", "missing", code=4)
+    elif tool == "newerx":
+        for name, timestamp in (("older", 1600000000), ("newer", 1600000100)):
+            (cwd / name).touch()
+            os.utime(cwd / name, (timestamp, timestamp))
+        malformed(run("--json", "newer", "older"), "newer", False)
+        run("--json", "older", "newer", code=1)
+        run("--json", "older", "older", code=1)
+    elif tool == "timex":
+        row = run("--json", "--", sys.executable, "-I", "-c", "pass")
+        malformed(row, "runs", 0)
+        cmd = (sys.executable, "-I", "-c", "import sys;sys.stdout.buffer.write(b'x');sys.stderr.buffer.write(b'y')")
+        run("--json", "--discard-child-output", "--", *cmd)
+        run("--json", "--child-output-dir", ".", "--", *cmd)
+        run("--json", "--child-output-dir", ".", "--", *cmd, code=1)
+        check((cwd / "stdout.bin").read_bytes() == b"x" and (cwd / "stderr.bin").read_bytes() == b"y",
+              "子进程分流和已有文件保护")
+    elif tool == "retryx":
+        row = run("--json", "--", sys.executable, "-I", "-c", "pass")
+        malformed(row, "attempts_used", -1)
+        failed = run("--json", "--max-attempts", "1", "--", sys.executable, "-I", "-c", "raise SystemExit(2)", code=2)
+        check(failed["result"]["final_exit_code"] == 2, "子进程退出码透传")
+    elif tool == "exitx":
+        malformed(run("--json", "127"), "matches", {})
+    elif tool == "waitx":
+        (cwd / "data").touch()
+        run("--json", "--once", "file", "data")
+        row = run("--json", "file", "data", "--interval", "20ms", "--stable-for", "50ms", "--timeout", "3s")
+        malformed(row, "stable_for_ms", 0)
+        run("--json", "--once", "file", "absent", code=1)
+    elif tool == "dnsx":
+        malformed(run("--json", "127.0.0.1"), "records", False)
+    elif tool == "urlx":
+        row = run("--json", "https://user@example.com:8443/a?a=1&a=2#result")
+        check(len(row["result"]["query"]) == 2, "重复参数")
+        malformed(row, "query", "a")
+    elif tool == "portcheck":
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            address = "127.0.0.1:" + str(listener.getsockname()[1])
+            malformed(run("--json", address), "port", 65536)
+    elif tool == "proctree":
+        args = ("--pid", str(os.getpid()), "--json")
+        malformed(run(*args), "process_count", -1)
+        row = run(*args, "--minimal", "--diagnostics")
+        check(row["result"]["query"]["minimal"], "精简视图")
+    elif tool == "watchfile":
+        row = run()
+        malformed(row, "count", -1)
+    else:
+        raise AssertionError(f"{tool} 尚无机器输出用例")
+    check(positive > 0 and negative > 0, tool)
     print(f"{version} 通过 {positive} 份实际输出，拒绝 {negative} 份损坏或错用的输出")
 
 
@@ -249,7 +476,9 @@ def main():
     p.add_argument("--schemas", type=Path, default=Path(__file__).resolve().parents[2] / "docs/schemas")
     p.add_argument("--bin", type=Path, required=True)
     tools = ["logx", "runx", "diffline", "jsoncheck", "envx", "kvx", "driftx",
-             "recentx", "emptyx", "sizex", "pidofx", "ownx", "whichx"]
+             "recentx", "emptyx", "sizex", "pidofx", "ownx", "whichx",
+             "dnsx", "encx", "exitx", "gitrecent", "gitwhy", "hashx", "headx", "linex",
+             "newerx", "pathx", "portcheck", "proctree", "retryx", "timex", "urlx", "waitx", "watchfile"]
     p.add_argument("--tool", choices=tools, action="append")
     args = p.parse_args()
     for tool in args.tool or tools:

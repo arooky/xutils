@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:newerx:output:0.5.2",
+  "title": "newerx 0.5.2 两文件时间比较",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "newerx"},
+    "version": {"const": "0.5.2"},
+    "command": {"enum": ["newerx"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {
+      "type": "object",
+      "required": ["first", "second", "first_mtime", "second_mtime", "newer"],
+      "properties": {
+        "first": {"type": "string"},
+        "second": {"type": "string"},
+        "first_mtime": {"type": "string", "minLength": 1},
+        "second_mtime": {"type": "string", "minLength": 1},
+        "newer": {"enum": ["first", "second", "equal"]},
+        "recursive": {"type": "boolean"}
+      }
+    }
+  }
+}

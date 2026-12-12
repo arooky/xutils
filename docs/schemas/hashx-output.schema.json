@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:hashx:output:0.14.0",
+  "title": "hashx 0.14.0 文件摘要及校验",
+  "description": "单个输出对象。多行输出按行验证，跨行顺序、数量与路径语义由行为测试核对。",
+  "type": "object",
+  "required": ["tool", "version", "command", "ok", "result", "error"],
+  "properties": {
+    "tool": {"const": "hashx"},
+    "version": {"const": "0.14.0"},
+    "command": {"enum": ["hash", "compare", "manifest", "verify", "duplicates", "diff"]},
+    "ok": {"type": "boolean"},
+    "result": {},
+    "error": {}
+  },
+  "if": {"properties": {"ok": {"const": true}}},
+  "then": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {"ok": {"const": true}, "result": {"$ref": "#/$defs/result"}, "error": {"type": "null"}}
+  },
+  "else": {
+    "type": "object",
+    "required": ["ok", "result", "error"],
+    "properties": {
+      "ok": {"const": false},
+      "result": {"anyOf": [{"$ref": "#/$defs/result"}, {"type": "null"}]},
+      "error": {"$ref": "#/$defs/error"}
+    }
+  },
+  "$defs": {
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {"code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+    },
+    "result": {"type": "object"},
+    "file": {
+      "type": "object",
+      "required": ["path", "size", "hash", "ok", "error"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "size": {"anyOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "hash": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+        "ok": {"type": "boolean"},
+        "error": {"anyOf": [{"$ref": "#/$defs/error"}, {"type": "null"}]}
+      }
+    },
+    "side": {
+      "type": "object",
+      "required": ["path", "size", "hash"],
+      "properties": {
+        "path": {"type": "string", "minLength": 1},
+        "size": {"type": "integer", "minimum": 0},
+        "hash": {"anyOf": [{"type": "string"}, {"type": "null"}]}
+      }
+    },
+    "skips": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "code", "message"],
+        "properties": {"path": {"type": "string"}, "code": {"type": "string", "minLength": 1}, "message": {"type": "string"}}
+      }
+    },
+    "hash": {
+      "type": "object",
+      "required": ["algorithm", "files"],
+      "properties": {
+        "algorithm": {"type": "string", "minLength": 1},
+        "files": {"type": "array", "items": {"$ref": "#/$defs/file"}}
+      }
+    },
+    "compare": {
+      "type": "object",
+      "required": ["algorithm", "left", "right", "equal"],
+      "properties": {
+        "algorithm": {"type": "string", "minLength": 1},
+        "left": {"$ref": "#/$defs/side"},
+        "right": {"$ref": "#/$defs/side"},
+        "equal": {"type": "boolean"}
+      }
+    },
+    "manifest": {
+      "anyOf": [{"type": "object", "required": ["schema", "algorithm", "root", "file_count", "files", "errors"], "properties": {"schema": {"const": "hashx/manifest/v1"}, "algorithm": {"type": "string", "minLength": 1}, "root": {"type": "string"}, "file_count": {"type": "integer", "minimum": 0}, "files": {"type": "array", "items": {"type": "object", "required": ["path", "size", "hash"], "properties": {"path": {"type": "string", "minLength": 1}, "size": {"type": "integer", "minimum": 0}, "hash": {"type": "string", "minLength": 1}}}}, "errors": {"$ref": "#/$defs/skips"}}}, {"type": "object", "required": ["schema", "algorithm", "root", "file_count", "files", "errors", "directory_count", "directories"], "properties": {"schema": {"const": "hashx/manifest/v2"}, "algorithm": {"type": "string", "minLength": 1}, "root": {"type": "string"}, "file_count": {"type": "integer", "minimum": 0}, "files": {"type": "array", "items": {"type": "object", "required": ["path", "size", "hash"], "properties": {"path": {"type": "string", "minLength": 1}, "size": {"type": "integer", "minimum": 0}, "hash": {"type": "string", "minLength": 1}}}}, "errors": {"$ref": "#/$defs/skips"}, "directory_count": {"type": "integer", "minimum": 0}, "directories": {"type": "array", "items": {"type": "string", "minLength": 1}}}}]
+    },
+    "verify": {
+      "type": "object",
+      "required": ["algorithm", "root", "manifest", "checked", "matched", "mismatched", "missing", "errored", "extra", "files"],
+      "properties": {
+        "algorithm": {"type": "string", "minLength": 1},
+        "root": {"type": "string"},
+        "manifest": {"type": "string"},
+        "checked": {"type": "integer", "minimum": 0},
+        "matched": {"type": "integer", "minimum": 0},
+        "mismatched": {"type": "integer", "minimum": 0},
+        "missing": {"type": "integer", "minimum": 0},
+        "errored": {"type": "integer", "minimum": 0},
+        "extra": {"type": "integer", "minimum": 0},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "status", "expected", "actual", "error"],
+            "properties": {
+              "path": {"type": "string"},
+              "status": {"type": "string", "minLength": 1},
+              "expected": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "actual": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+              "error": {"anyOf": [{"$ref": "#/$defs/error"}, {"type": "null"}]}
+            }
+          }
+        },
+        "directories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "status", "error"],
+            "properties": {
+              "path": {"type": "string", "minLength": 1},
+              "status": {"enum": ["match", "missing", "error", "extra"]},
+              "error": {"anyOf": [{"$ref": "#/$defs/error"}, {"type": "null"}]}
+            }
+          }
+        }
+      }
+    },
+    "duplicates": {
+      "type": "object",
+      "required": ["algorithm", "root", "quick", "group_count", "groups", "errors"],
+      "properties": {
+        "algorithm": {"type": "string", "minLength": 1},
+        "root": {"type": "string"},
+        "quick": {"type": "boolean"},
+        "group_count": {"type": "integer", "minimum": 0},
+        "groups": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["hash", "paths"],
+            "properties": {
+              "hash": {"type": "string", "minLength": 1},
+              "paths": {"type": "array", "items": {"type": "string", "minLength": 1}}
+            }
+          }
+        },
+        "errors": {"$ref": "#/$defs/skips"}
+      }
+    },
+    "diff": {
+      "anyOf": [{"type": "object", "required": ["algorithm", "left", "right", "added", "removed", "changed", "errors"], "properties": {"algorithm": {"type": "string", "minLength": 1}, "left": {"type": "string", "minLength": 1}, "right": {"type": "string", "minLength": 1}, "added": {"type": "array", "items": {"type": "string", "minLength": 1}}, "removed": {"type": "array", "items": {"type": "string", "minLength": 1}}, "changed": {"type": "array", "items": {"type": "object", "required": ["path", "left_hash", "right_hash"], "properties": {"path": {"type": "string", "minLength": 1}, "left_hash": {"type": "string", "minLength": 1}, "right_hash": {"type": "string", "minLength": 1}}}}, "errors": {"$ref": "#/$defs/skips"}}, "not": {"required": ["mode"]}}, {"type": "object", "required": ["algorithm", "left", "right", "added", "removed", "changed", "errors", "schema", "mode", "added_count", "removed_count", "changed_count", "unchanged_count"], "properties": {"algorithm": {"type": "string", "minLength": 1}, "left": {"type": "string", "minLength": 1}, "right": {"type": "string", "minLength": 1}, "added": {"type": "array", "items": {"type": "string", "minLength": 1}}, "removed": {"type": "array", "items": {"type": "string", "minLength": 1}}, "changed": {"type": "array", "items": {"type": "object", "required": ["path", "left_hash", "right_hash"], "properties": {"path": {"type": "string", "minLength": 1}, "left_hash": {"type": "string", "minLength": 1}, "right_hash": {"type": "string", "minLength": 1}}}}, "errors": {"$ref": "#/$defs/skips"}, "schema": {"const": "hashx/manifest/v1"}, "mode": {"const": "manifests"}, "added_count": {"type": "integer", "minimum": 0}, "removed_count": {"type": "integer", "minimum": 0}, "changed_count": {"type": "integer", "minimum": 0}, "unchanged_count": {"type": "integer", "minimum": 0}, "rename_candidates": {"type": "array", "items": {"type": "object", "required": ["hash", "size", "removed", "added"], "properties": {"hash": {"type": "string", "minLength": 1}, "size": {"type": "integer", "minimum": 0}, "removed": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1}, "added": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1}}}}}}, {"type": "object", "required": ["algorithm", "left", "right", "added", "removed", "changed", "errors", "schema", "added_directories", "removed_directories", "unchanged_directory_count", "mode", "added_count", "removed_count", "changed_count", "unchanged_count"], "properties": {"algorithm": {"type": "string", "minLength": 1}, "left": {"type": "string", "minLength": 1}, "right": {"type": "string", "minLength": 1}, "added": {"type": "array", "items": {"type": "string", "minLength": 1}}, "removed": {"type": "array", "items": {"type": "string", "minLength": 1}}, "changed": {"type": "array", "items": {"type": "object", "required": ["path", "left_hash", "right_hash"], "properties": {"path": {"type": "string", "minLength": 1}, "left_hash": {"type": "string", "minLength": 1}, "right_hash": {"type": "string", "minLength": 1}}}}, "errors": {"$ref": "#/$defs/skips"}, "schema": {"const": "hashx/manifest/v2"}, "added_directories": {"type": "array", "items": {"type": "string", "minLength": 1}}, "removed_directories": {"type": "array", "items": {"type": "string", "minLength": 1}}, "unchanged_directory_count": {"type": "integer", "minimum": 0}, "mode": {"const": "manifests"}, "added_count": {"type": "integer", "minimum": 0}, "removed_count": {"type": "integer", "minimum": 0}, "changed_count": {"type": "integer", "minimum": 0}, "unchanged_count": {"type": "integer", "minimum": 0}, "rename_candidates": {"type": "array", "items": {"type": "object", "required": ["hash", "size", "removed", "added"], "properties": {"hash": {"type": "string", "minLength": 1}, "size": {"type": "integer", "minimum": 0}, "removed": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1}, "added": {"type": "array", "items": {"type": "string", "minLength": 1}, "minItems": 1}}}}}}]
+    }
+  },
+  "allOf": [{"if": {"properties": {"command": {"const": "hash"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/hash"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "compare"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/compare"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "manifest"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/manifest"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "verify"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/verify"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "duplicates"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/duplicates"}, {"type": "null"}]}}}}, {"if": {"properties": {"command": {"const": "diff"}}}, "then": {"properties": {"result": {"anyOf": [{"$ref": "#/$defs/diff"}, {"type": "null"}]}}}}]
+}
