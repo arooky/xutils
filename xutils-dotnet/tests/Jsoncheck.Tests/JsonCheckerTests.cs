@@ -315,7 +315,7 @@ public class JsonCheckerTests
     [Fact]
     public void BomOnly_IsEmptyDocument()
     {
-        CheckResult r = JsonChecker.Check([0xEF, 0xBB, 0xBF], "bom.json");
+        CheckResult r = JsonChecker.Check((byte[])[0xEF, 0xBB, 0xBF], "bom.json");
         Assert.False(r.Valid);
         Assert.Equal(0, r.Bytes);
         Assert.Equal(1, r.Line);

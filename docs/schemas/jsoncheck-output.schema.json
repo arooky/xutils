@@ -1,117 +1,188 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:jsoncheck:output:0.9",
-  "title": "Jsoncheck 0.9 输出契约",
-  "description": "单文档报告或多文件、JSONL 输出中的一行。允许扩展字段。退出码、参数顺序及预期与实际类型的逐项比较由命令级测试核对。",
+  "$id": "urn:xutils:jsoncheck:output:0.10",
+  "title": "Jsoncheck 0.10 输出契约",
+  "description": "结构比较、单文档报告或多文件、JSONL 输出中的一行。允许扩展字段。退出码、参数顺序及预期与实际类型的逐项比较由命令级测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": { "const": "jsoncheck" },
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
-    "command": { "const": "jsoncheck" },
+    "command": { "enum": ["jsoncheck", "diff"] },
     "ok": { "type": "boolean" },
-    "result": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/result" }] },
     "error": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/error" }] }
   },
-  "oneOf": [
-    {
-      "description": "校验通过，所有已执行的断言均通过。",
-      "properties": {
-        "ok": { "const": true },
-        "error": { "type": "null" },
-        "result": {
-          "$ref": "#/$defs/parsed",
-          "properties": {
-            "valid": { "const": true },
-            "message": { "type": "null" },
-            "assertions": { "items": { "properties": { "passed": { "const": true } } } }
-          }
-        }
-      }
+  "if": { "properties": { "command": { "const": "diff" } } },
+  "then": { "$ref": "#/$defs/comparison" },
+  "else": {
+    "properties": {
+      "result": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/result" }] }
     },
-    {
-      "description": "读取、选项或输入错误，未形成文档或记录结果。",
-      "properties": {
-        "ok": { "const": false },
-        "result": { "type": "null" },
-        "error": {
-          "type": "object",
-          "properties": { "code": { "enum": ["usage", "invalid_path", "invalid_pointer", "not_found", "not_a_file", "invalid_encoding", "permission_denied"] } }
-        }
-      }
-    },
-    {
-      "description": "已形成文档或记录结果，校验未通过。",
-      "properties": {
-        "ok": { "const": false },
-        "error": { "type": "object" },
-        "result": {
-          "type": "object",
-          "properties": {
-            "valid": { "const": false },
-            "message": { "type": "string", "minLength": 1 },
-            "get": false
-          }
-        }
-      },
+    "$ref": "#/$defs/check"
+  },
+  "$defs": {
+    "comparison": {
       "oneOf": [
         {
           "properties": {
-            "error": { "properties": { "code": { "const": "invalid_json" } } },
-            "result": { "$ref": "#/$defs/unparsed", "properties": { "line": { "type": "integer" }, "column": { "type": "integer" } } }
-          }
-        },
-        {
-          "properties": {
-            "error": { "properties": { "code": { "const": "invalid_encoding" } } },
+            "ok": { "const": true },
+            "error": { "type": "null" },
             "result": {
-              "$ref": "#/$defs/unparsed",
-              "required": ["record_line"],
-              "properties": { "line": { "type": "null" }, "column": { "type": "null" }, "expected_type": false }
+              "$ref": "#/$defs/diff",
+              "properties": { "equal": { "const": true }, "changes": { "maxItems": 0 } }
             }
           }
         },
         {
           "properties": {
-            "error": { "properties": { "code": { "const": "duplicate_keys" } } },
+            "ok": { "const": false },
+            "error": { "type": "object", "properties": { "code": { "const": "structure_mismatch" } } },
             "result": {
-              "required": ["duplicates"],
+              "$ref": "#/$defs/diff",
+              "properties": { "equal": { "const": false }, "changes": { "minItems": 1 } }
+            }
+          }
+        },
+        {
+          "properties": {
+            "ok": { "const": false },
+            "result": { "type": "null" },
+            "error": {
+              "type": "object",
               "properties": {
-                "root_kind": { "$ref": "#/$defs/kind" },
-                "duplicates": { "minItems": 1 },
-                "assertions": false,
-                "line": { "type": "integer" },
-                "column": { "type": "integer" }
+                "code": { "enum": ["usage", "invalid_path", "invalid_pointer", "not_found", "not_a_file",
+                  "invalid_encoding", "permission_denied", "invalid_json", "duplicate_keys", "ambiguous_pointer", "pointer_not_found"] }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "diff": {
+      "type": "object",
+      "required": ["pointer", "equal", "changes"],
+      "properties": {
+        "pointer": { "$ref": "#/$defs/pointer" },
+        "equal": { "type": "boolean" },
+        "changes": { "type": "array", "items": { "$ref": "#/$defs/change" } }
+      }
+    },
+    "change": {
+      "type": "object",
+      "required": ["pointer", "kind", "before_type", "after_type"],
+      "additionalProperties": false,
+      "properties": {
+        "pointer": { "$ref": "#/$defs/pointer" },
+        "kind": { "enum": ["added", "missing", "type_changed"] },
+        "before_type": { "$ref": "#/$defs/nullableKind" },
+        "after_type": { "$ref": "#/$defs/nullableKind" }
+      },
+      "oneOf": [
+        { "properties": { "kind": { "const": "added" }, "before_type": { "type": "null" }, "after_type": { "$ref": "#/$defs/kind" } } },
+        { "properties": { "kind": { "const": "missing" }, "before_type": { "$ref": "#/$defs/kind" }, "after_type": { "type": "null" } } },
+        { "properties": { "kind": { "const": "type_changed" }, "before_type": { "$ref": "#/$defs/kind" }, "after_type": { "$ref": "#/$defs/kind" } } }
+      ]
+    },
+    "check": {
+      "oneOf": [
+        {
+          "description": "校验通过，所有已执行的断言均通过。",
+          "properties": {
+            "ok": { "const": true },
+            "error": { "type": "null" },
+            "result": {
+              "$ref": "#/$defs/parsed",
+              "properties": {
+                "valid": { "const": true },
+                "message": { "type": "null" },
+                "assertions": { "items": { "properties": { "passed": { "const": true } } } }
               }
             }
           }
         },
         {
+          "description": "读取、选项或输入错误，未形成文档或记录结果。",
           "properties": {
-            "error": { "properties": { "code": { "const": "type_mismatch" } } },
-            "result": { "$ref": "#/$defs/parsed", "required": ["expected_type"], "properties": { "assertions": false } }
-          }
-        },
-        {
-          "properties": {
-            "error": { "properties": { "code": { "enum": ["not_found", "ambiguous_pointer"] } } },
-            "result": { "$ref": "#/$defs/parsed", "properties": { "assertions": false, "pretty": false } }
-          }
-        },
-        {
-          "properties": {
-            "error": { "properties": { "code": { "const": "assertion_failed" } } },
-            "result": {
-              "$ref": "#/$defs/parsed",
-              "required": ["assertions"],
-              "properties": { "assertions": { "contains": { "properties": { "passed": { "const": false } } } } }
+            "ok": { "const": false },
+            "result": { "type": "null" },
+            "error": {
+              "type": "object",
+              "properties": { "code": { "enum": ["usage", "invalid_path", "invalid_pointer", "not_found", "not_a_file", "invalid_encoding", "permission_denied"] } }
             }
           }
+        },
+        {
+          "description": "已形成文档或记录结果，校验未通过。",
+          "properties": {
+            "ok": { "const": false },
+            "error": { "type": "object" },
+            "result": {
+              "type": "object",
+              "properties": {
+                "valid": { "const": false },
+                "message": { "type": "string", "minLength": 1 },
+                "get": false
+              }
+            }
+          },
+          "oneOf": [
+            {
+              "properties": {
+                "error": { "properties": { "code": { "const": "invalid_json" } } },
+                "result": { "$ref": "#/$defs/unparsed", "properties": { "line": { "type": "integer" }, "column": { "type": "integer" } } }
+              }
+            },
+            {
+              "properties": {
+                "error": { "properties": { "code": { "const": "invalid_encoding" } } },
+                "result": {
+                  "$ref": "#/$defs/unparsed",
+                  "required": ["record_line"],
+                  "properties": { "line": { "type": "null" }, "column": { "type": "null" }, "expected_type": false }
+                }
+              }
+            },
+            {
+              "properties": {
+                "error": { "properties": { "code": { "const": "duplicate_keys" } } },
+                "result": {
+                  "required": ["duplicates"],
+                  "properties": {
+                    "root_kind": { "$ref": "#/$defs/kind" },
+                    "duplicates": { "minItems": 1 },
+                    "assertions": false,
+                    "line": { "type": "integer" },
+                    "column": { "type": "integer" }
+                  }
+                }
+              }
+            },
+            {
+              "properties": {
+                "error": { "properties": { "code": { "const": "type_mismatch" } } },
+                "result": { "$ref": "#/$defs/parsed", "required": ["expected_type"], "properties": { "assertions": false } }
+              }
+            },
+            {
+              "properties": {
+                "error": { "properties": { "code": { "enum": ["not_found", "ambiguous_pointer"] } } },
+                "result": { "$ref": "#/$defs/parsed", "properties": { "assertions": false, "pretty": false } }
+              }
+            },
+            {
+              "properties": {
+                "error": { "properties": { "code": { "const": "assertion_failed" } } },
+                "result": {
+                  "$ref": "#/$defs/parsed",
+                  "required": ["assertions"],
+                  "properties": { "assertions": { "contains": { "properties": { "passed": { "const": false } } } } }
+                }
+              }
+            }
+          ]
         }
       ]
-    }
-  ],
-  "$defs": {
+    },
     "kind": { "enum": ["object", "array", "string", "number", "boolean", "null"] },
     "nullableKind": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/kind" }] },
     "pointer": { "type": "string", "pattern": "^(?:/(?:[^~/]|~[01])*)*$" },

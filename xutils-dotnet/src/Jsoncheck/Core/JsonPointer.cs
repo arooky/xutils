@@ -125,7 +125,7 @@ internal static class JsonPointer
         bool found = false;
         foreach (JsonProperty property in obj.EnumerateObject())
         {
-            if (!string.Equals(property.Name, name, StringComparison.Ordinal))
+            if (!property.NameEquals(name))
             {
                 continue;
             }
@@ -173,7 +173,7 @@ internal static class JsonPointer
     }
 
     /// <summary>RFC 6901 数组下标：<c>0</c> 或无前导零的正整数。不合规则视为路径不存在，不是语法错误。</summary>
-    private static bool TryArrayIndex(string token, out int index)
+    internal static bool TryArrayIndex(string token, out int index)
     {
         index = 0;
         if (token.Length == 0)

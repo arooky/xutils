@@ -37,7 +37,7 @@ VERSION_UPDATES = {
     "gitwhy": ("0.6.0", "0.7.0", 6),
     "hashx": (r"0\.13\.0", r"0\.13\.2", 2),
     "headx": (r"0\.14\.2", r"0\.14\.4", 1),
-    "jsoncheck": ("0.8.0", "0.9.0", 5),
+    "jsoncheck": ("0.8.0", "0.10.0", 5),
     "kvx": ("0.8.0", "0.9.0", 5),
     "linex": ("0.6.0", "0.6.2", 4),
     "newerx": ("0.5.0", "0.5.2", 3),
@@ -284,6 +284,22 @@ def verify_structure(original, run):
                 $items[0].error_code -ceq 'not_found' -and $null -eq $items[0].actual_type -and
                 $items[1].error_code -ceq 'type_mismatch' -and $items[1].actual_type -ceq 'null' -and
                 $items[2].pointer -ceq '' -and $items[2].passed -eq $true
+        }
+
+    Invoke-Case -Name 'diff --structure 子树相同' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('diff', $jsonObject, $jsonCompact, '--structure', '--pointer', '/ok', '-q') `
+        -RequiresPath $jsonObject `
+        -Validate { param($r) $r.StdOut.TrimEnd() -ceq 'equal' }
+
+    Invoke-Case -Name 'diff --structure 缺失数组' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('diff', $jsonObject, $jsonCompact, '--structure', '--json') `
+        -RequiresPath $jsonObject `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.command -ceq 'diff' -and $o.ok -eq $false -and $o.error.code -ceq 'structure_mismatch' -and
+                $o.result.equal -eq $false -and $o.result.changes.Count -eq 1 -and
+                $o.result.changes[0].pointer -ceq '/tags' -and $o.result.changes[0].kind -ceq 'missing' -and
+                $o.result.changes[0].before_type -ceq 'array' -and $null -eq $o.result.changes[0].after_type
         }
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)

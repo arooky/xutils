@@ -10,16 +10,16 @@ namespace Jsoncheck;
 /// </summary>
 internal static class JsonChecker
 {
-    private static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    internal static readonly UTF8Encoding Utf8Strict = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
 
-    private static readonly JsonDocumentOptions ParseOptions = new()
+    internal static readonly JsonDocumentOptions ParseOptions = new()
     {
         AllowTrailingCommas = false,
         CommentHandling = JsonCommentHandling.Disallow,
         MaxDepth = 64,
     };
 
-    private static readonly JsonReaderOptions ReaderOptions = new()
+    internal static readonly JsonReaderOptions ReaderOptions = new()
     {
         AllowTrailingCommas = false,
         CommentHandling = JsonCommentHandling.Disallow,
@@ -53,7 +53,7 @@ internal static class JsonChecker
     /// 被引用的对象成员不唯一时返回 <c>ambiguous_pointer</c>，不选取任一候选值。
     /// </summary>
     internal static CheckResult Check(
-        ReadOnlySpan<byte> utf8,
+        ReadOnlyMemory<byte> input,
         string source,
         bool pretty = false,
         bool duplicateKeys = false,
@@ -61,31 +61,23 @@ internal static class JsonChecker
         string? expectedType = null,
         bool sortKeys = false,
         bool allowLeadingBom = true,
-        PointerAssertion[]? assertions = null)
+        AssertionPlan? assertions = null)
     {
+        ReadOnlySpan<byte> utf8 = input.Span;
         // jsonl 记录不允许前导 BOM。非法 UTF-8 先于 BOM 拒绝，避免把坏字节交给剥 BOM 路径。
-        if (!allowLeadingBom)
+        EnsureUtf8(utf8, source);
+        if (!allowLeadingBom && HasBom(utf8))
         {
-            EnsureUtf8(utf8, source);
-            if (HasBom(utf8))
-            {
-                return CheckResult.Invalid(
-                    source,
-                    utf8.Length,
-                    line: 1,
-                    column: 1,
-                    message: "UTF-8 BOM is not allowed in a JSONL record",
-                    expectedType);
-            }
+            return CheckResult.Invalid(source, utf8.Length, 1, 1,
+                "UTF-8 BOM is not allowed in a JSONL record", expectedType);
         }
 
         ReadOnlySpan<byte> payload = StripBom(utf8);
         int bytes = payload.Length;
-        EnsureUtf8(payload, source);
 
         try
         {
-            using JsonDocument doc = JsonDocument.Parse(payload.ToArray(), ParseOptions);
+            using JsonDocument doc = JsonDocument.Parse(input[^bytes..], ParseOptions);
             JsonElement root = doc.RootElement;
             string kind = RootKind(root.ValueKind);
             int? propertyCount = root.ValueKind == JsonValueKind.Object ? CountProperties(root) : null;
@@ -170,18 +162,13 @@ internal static class JsonChecker
                 duplicates,
                 getValue,
                 expectedType);
-            if (assertions is not { Length: > 0 })
+            if (assertions is null)
             {
                 return result;
             }
 
-            var items = new AssertionResult[assertions.Length];
-            int failures = 0;
-            for (int i = 0; i < assertions.Length; i++)
-            {
-                items[i] = assertions[i].Evaluate(root);
-                if (!items[i].Passed) failures++;
-            }
+            AssertionResult[] items = assertions.Evaluate(root);
+            int failures = items.Count(item => !item.Passed);
 
             return result with
             {
@@ -259,7 +246,7 @@ internal static class JsonChecker
             }
         }
 
-        return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
+        return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length) + "\n";
     }
 
     private static void WriteSorted(JsonElement element, Utf8JsonWriter writer)
@@ -307,7 +294,7 @@ internal static class JsonChecker
             node.WriteTo(writer);
         }
 
-        return Encoding.UTF8.GetString(stream.ToArray()) + "\n";
+        return Encoding.UTF8.GetString(stream.GetBuffer(), 0, (int)stream.Length) + "\n";
     }
 
     /// <summary>
@@ -413,7 +400,7 @@ internal static class JsonChecker
         return sb.ToString();
     }
 
-    private static string EscapePointerSegment(string segment)
+    internal static string EscapePointerSegment(string segment)
         => segment.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
 
     private static (int Line, int Column) OffsetToLineColumn(ReadOnlySpan<byte> payload, int offset)
@@ -447,7 +434,7 @@ internal static class JsonChecker
         internal string? PendingProperty { get; set; }
     }
 
-    private static void EnsureUtf8(ReadOnlySpan<byte> utf8, string source)
+    internal static void EnsureUtf8(ReadOnlySpan<byte> utf8, string source)
     {
         try
         {
@@ -459,13 +446,13 @@ internal static class JsonChecker
         }
     }
 
-    private static bool HasBom(ReadOnlySpan<byte> utf8)
+    internal static bool HasBom(ReadOnlySpan<byte> utf8)
         => utf8.Length >= 3 && utf8[0] == 0xEF && utf8[1] == 0xBB && utf8[2] == 0xBF;
 
     private static ReadOnlySpan<byte> StripBom(ReadOnlySpan<byte> utf8)
         => HasBom(utf8) ? utf8[3..] : utf8;
 
-    private static int ToOneBased(long? zeroBased)
+    internal static int ToOneBased(long? zeroBased)
         => (int)Math.Max(0, zeroBased ?? 0) + 1;
 
     internal static string RootKind(JsonValueKind kind) => kind switch

@@ -5,7 +5,7 @@ namespace Jsoncheck;
 
 /// <summary>
 /// 全局选项集合（conventions §1.2 保留 flag；只读校验，无 --dry-run）。
-/// jsoncheck 为平坦设计（无子命令），故选项不需 Recursive。
+/// 保留平坦校验入口，比较动作由显式选项消歧。
 /// </summary>
 internal sealed record GlobalOptions(
     Option<bool> Json,
@@ -20,7 +20,9 @@ internal sealed record GlobalOptions(
     Option<bool> SortKeys,
     Option<string> InputFormat,
     Option<string?> Completion,
-    Option<bool> Man)
+    Option<bool> Man,
+    Option<bool> Structure,
+    Option<string?> Pointer)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -108,8 +110,16 @@ internal sealed record GlobalOptions(
         root.Options.Add(completionOption);
         root.Options.Add(manOption);
 
+        var structure = new Option<bool>("--structure") { Description = "配合 diff 比较两个文件的结构，隐藏值" };
+        var pointer = new Option<string?>("--pointer")
+        {
+            Description = "配合 diff 选择两侧同一路径的子树",
+            Arity = ArgumentArity.ExactlyOne, HelpName = "pointer",
+        };
+        root.Options.Add(structure);
+        root.Options.Add(pointer);
         return new GlobalOptions(
             jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption,
-            assertionsOption, expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption);
+            assertionsOption, expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption, structure, pointer);
     }
 }

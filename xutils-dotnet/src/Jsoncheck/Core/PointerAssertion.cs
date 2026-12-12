@@ -29,9 +29,8 @@ internal sealed record PointerAssertion(string Pointer, string? ExpectedType, st
         return new PointerAssertion(pointer, expectedType, tokens);
     }
 
-    internal AssertionResult Evaluate(JsonElement root)
+    internal AssertionResult Result(PointerEvaluation status, JsonElement node)
     {
-        PointerEvaluation status = JsonPointer.Evaluate(root, Tokens, out JsonElement node, out _);
         string? actual = status == PointerEvaluation.Found ? JsonChecker.RootKind(node.ValueKind) : null;
         string? error = status switch
         {

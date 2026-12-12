@@ -29,6 +29,36 @@ jsoncheck --json --assert object: --assert number:/items/0 config.json
 
 可检查多个文件，也可加 `--input-format jsonl` 逐行检查。取值、美化和排序请另行调用。未知类型或选项冲突返回 2，指针写法错误返回 3。[输出 Schema](../../schemas/jsoncheck-output.schema.json) 可用于逐行核对机器报告。
 
+## 比较升级前后的配置结构
+
+把下面两行分别存为 `before.json` 和 `after.json`。
+
+```json
+{"api":{"id":1,"tags":["稳定"]}}
+```
+
+```json
+{"api":{"id":"1","tags":[],"ready":true}}
+```
+
+```sh
+jsoncheck diff before.json after.json --structure
+jsoncheck diff before.json after.json --structure --pointer /api --json
+```
+
+第一条会显示三处变化。第二条只比较两边的 `/api`，在 `result.changes` 中返回相同的绝对路径和类型。
+
+```text
+结构不同，共 3 处变化
+类型变化 "/api/id"  number -> string
+新增 "/api/ready"  - -> boolean
+缺失 "/api/tags/0"  string -> -
+```
+
+对象忽略键顺序，数组按下标比较。新增、缺失和类型变化只报告对应子树的第一处变化。数字从 1 变成 2、布尔值从 true 变成 false 都不会产生差异。输出隐藏值，仍会展示路径中的键名。只关心结论时加 `-q`，输出 `equal` 或 `different`。
+
+结构相同返回 0，有变化返回 1。子树仅一边存在也算变化。两边都找不到、路径有歧义、子树内含重复键或文档无效时返回 3。文件找不到返回 4，权限不足返回 5。比较要求两个文件，不接受标准输入或 JSONL。只写 `jsoncheck diff` 仍校验名为 `diff` 的文件。
+
 ## 使用提示
 
 调用时省略文件会等待标准输入。只验证一份文档时，直接写出文件路径。

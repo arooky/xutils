@@ -13,7 +13,7 @@ if ($needJsoncheck) {
 
     Invoke-Case -Name '--version 输出' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.9.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'jsoncheck 0.10.0' }
 
     Invoke-Case -Name '合法对象文件' -Exe $Jsoncheck -Expect 0 `
         -CliArgs @($jsonObject) `
@@ -25,7 +25,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.9.0' -and
+            $o.ok -eq $true -and $o.tool -eq 'jsoncheck' -and $o.version -eq '0.10.0' -and
                 $o.command -eq 'jsoncheck' -and $null -eq $o.error -and
                 $o.result.valid -eq $true -and $o.result.root_kind -eq 'object'
         }
@@ -59,6 +59,22 @@ if ($needJsoncheck) {
                 $items[0].error_code -ceq 'not_found' -and $null -eq $items[0].actual_type -and
                 $items[1].error_code -ceq 'type_mismatch' -and $items[1].actual_type -ceq 'null' -and
                 $items[2].pointer -ceq '' -and $items[2].passed -eq $true
+        }
+
+    Invoke-Case -Name 'diff --structure 子树相同' -Exe $Jsoncheck -Expect 0 `
+        -CliArgs @('diff', $jsonObject, $jsonCompact, '--structure', '--pointer', '/ok', '-q') `
+        -RequiresPath $jsonObject `
+        -Validate { param($r) $r.StdOut.TrimEnd() -ceq 'equal' }
+
+    Invoke-Case -Name 'diff --structure 缺失数组' -Exe $Jsoncheck -Expect 1 `
+        -CliArgs @('diff', $jsonObject, $jsonCompact, '--structure', '--json') `
+        -RequiresPath $jsonObject `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.command -ceq 'diff' -and $o.ok -eq $false -and $o.error.code -ceq 'structure_mismatch' -and
+                $o.result.equal -eq $false -and $o.result.changes.Count -eq 1 -and
+                $o.result.changes[0].pointer -ceq '/tags' -and $o.result.changes[0].kind -ceq 'missing' -and
+                $o.result.changes[0].before_type -ceq 'array' -and $null -eq $o.result.changes[0].after_type
         }
 
     Invoke-Case -Name '非法 JSON（结果为否）' -Exe $Jsoncheck -Expect 1 `
@@ -120,7 +136,7 @@ if ($needJsoncheck) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $names = @($o.result.PSObject.Properties.Name)
-            $o.ok -eq $false -and $o.version -eq '0.9.0' -and $o.error.code -eq 'ambiguous_pointer' -and
+            $o.ok -eq $false -and $o.version -eq '0.10.0' -and $o.error.code -eq 'ambiguous_pointer' -and
                 $o.result.valid -eq $false -and $null -eq $o.result.line -and $null -eq $o.result.column -and
                 $names -notcontains 'get' -and $o.result.message -match 'not unique' -and
                 $o.result.message -notmatch '"a":'
@@ -142,7 +158,7 @@ if ($needJsoncheck) {
         -RequiresPath $jsonObject `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.9.0' -and $o.result.valid -eq $true -and
+            $o.ok -eq $true -and $o.version -eq '0.10.0' -and $o.result.valid -eq $true -and
                 $o.result.root_kind -eq 'object' -and $o.result.expected_type -eq 'object' -and
                 $null -eq $o.error
         }
@@ -166,7 +182,7 @@ if ($needJsoncheck) {
         -StdIn @('{"b":1,"a":[{"y":1,"x":2},2,1],"b":3}') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.9.0' -and $o.result.pretty -ceq $sortedPretty
+            $o.ok -eq $true -and $o.version -eq '0.10.0' -and $o.result.pretty -ceq $sortedPretty
         }
 
     Invoke-Case -Name '--sort-keys 缺 --pretty（用法错误）' -Exe $Jsoncheck -Expect 2 `

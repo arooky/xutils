@@ -56,8 +56,10 @@ expected = ['jsoncheck config.json', 'jsoncheck a.json b.json', 'jsoncheck --jso
     'jsoncheck --pretty --sort-keys config.json', 'jsoncheck --get /name config.json',
     'jsoncheck --assert /name --assert string:/name config.json',
     'jsoncheck --input-format jsonl --get /ok events.jsonl',
+    'jsoncheck diff before.json after.json --structure',
+    'jsoncheck diff before.json after.json --structure --pointer /api --json',
     'jsoncheck --completion bash > jsoncheck-completion.bash', 'jsoncheck --man > jsoncheck.1']
-assert [line.strip() for line in help_text.splitlines() if line.startswith('  jsoncheck ')][3:] == expected
+assert [line.strip() for line in help_text.splitlines() if line.startswith('  jsoncheck ')][4:] == expected
 assert '查看版本' in help_text and '查看用法和示例' in help_text and 'envelope' not in help_text and '退出码:' not in help_text
 call('示例-校验文件', ['config.json'], validate=lambda out, err: out.startswith('valid\n') and not err)
 call('示例-多文件', ['a.json', 'b.json'], validate=lambda out, err: len(out.splitlines()) == 2 and not err)
@@ -67,9 +69,22 @@ call('示例-Pointer取值', ['--get', '/name', 'config.json'], validate=lambda 
 call('示例-多条件断言', ['--assert', '/name', '--assert', 'string:/name', 'config.json'],
      validate=lambda out, err: out.startswith('valid\n') and out.count('status=passed') == 2 and not err)
 call('示例-JSONL逐条取值', ['--input-format', 'jsonl', '--get', '/ok', 'events.jsonl'], validate=lambda out, err: out == 'true\nfalse\n' and not err)
+(root / 'before.json').write_text('{"api":{"id":7788,"old":1}}', encoding='utf-8')
+(root / 'after.json').write_text('{"api":{"id":"secret","new":null}}', encoding='utf-8')
+diff = ['diff', 'before.json', 'after.json', '--structure']
+call('示例-结构变化', diff, 1, validate=lambda out, err: not err and '类型变化 "/api/id"' in out
+     and 'secret' not in out and '7788' not in out)
+call('示例-子树结构变化', [*diff, '--pointer', '/api', '--json'], 1,
+     validate=lambda out, err: not err and 'secret' not in out and '7788' not in out
+     and json.loads(out)['error']['code'] == 'structure_mismatch'
+     and [item['kind'] for item in json.loads(out)['result']['changes']] == ['type_changed', 'added', 'missing'])
+call('同一结构', ['diff', 'before.json', 'before.json', '--structure', '-q'],
+     validate=lambda out, err: out == 'equal\n' and not err)
+call('无法比较', ['diff', 'bad.json', 'before.json', '--structure', '--json'], 3,
+     validate=lambda out, err: json.loads(out)['error']['code'] == 'invalid_json' and not err)
 completion = call('示例-补全', ['--completion', 'bash'], validate=lambda out, err: out.startswith('# jsoncheck') and not err)
 (root / 'jsoncheck-completion.bash').write_text(completion, encoding='utf-8')
-manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.9.0' in out and not err)
+manual = call('示例-手册', ['--man'], validate=lambda out, err: out.startswith('.TH JSONCHECK 1') and '0.10.0' in out and not err)
 (root / 'jsoncheck.1').write_text(manual, encoding='utf-8')
 call('普通文件名不被工件抢占', ['completion', 'man'])
 call('显式分隔后文件逐字保留', ['--', '--pretty', '@literal'])

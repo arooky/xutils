@@ -10,7 +10,7 @@ internal sealed record ErrorDto(string Code, string Message);
 
 /// <summary>
 /// JSON envelope（conventions §3.2）：tool / version / command / ok / result / error。
-/// jsoncheck 为平坦设计，command 恒为工具名本身。
+/// 原校验入口的 command 保持工具名本身。
 /// </summary>
 internal sealed record EnvelopeDto(
     string Tool,
@@ -27,6 +27,7 @@ internal sealed record EnvelopeDto(
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
+[JsonSerializable(typeof(DiffEnvelope))]
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(CheckResult))]
 [JsonSerializable(typeof(AssertionResult))]
@@ -67,6 +68,14 @@ internal static class JsonOut
     internal static string FailEnvelope(JsoncheckException error)
         => Serialize(new EnvelopeDto(
             ToolName, ToolVersion, ToolName, Ok: false, Result: null, new ErrorDto(error.Code, error.Message)));
+
+    internal static string Diff(DiffResult? result, JsoncheckException? failure = null)
+    {
+        var error = failure is not null ? new ErrorDto(failure.Code, failure.Message)
+            : result is { Equal: false } ? new ErrorDto("structure_mismatch", "两份 JSON 的结构不同。") : null;
+        return JsonSerializer.Serialize(new DiffEnvelope(ToolName, ToolVersion, "diff", error is null, result, error),
+            (JsonTypeInfo<DiffEnvelope>)Options.GetTypeInfo(typeof(DiffEnvelope)));
+    }
 
     private static string Serialize(EnvelopeDto envelope)
         => JsonSerializer.Serialize(envelope, (JsonTypeInfo<EnvelopeDto>)Options.GetTypeInfo(typeof(EnvelopeDto)));

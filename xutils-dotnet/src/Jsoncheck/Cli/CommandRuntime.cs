@@ -31,13 +31,23 @@ internal static partial class CommandRuntime
         {
             int? documentation = DocumentationMode.TryExecute(parseResult, globals, fileArgument, literalFiles);
             if (documentation is not null) return documentation.Value;
-            ctx = ctx with { InputFormat = RunContext.ReadInputFormat(parseResult, globals.InputFormat) };
-            ctx = ctx with { Assertions = ctx.ReadAssertions(parseResult, globals.Assertions) };
             string[] parsedFiles = parseResult.GetValue(fileArgument) ?? [];
             foreach (string file in parsedFiles)
                 if (file != "-" && file.StartsWith('-'))
                     throw JsoncheckException.Usage($"unknown option '{file}'");
             string[] files = [.. parsedFiles, .. literalFiles];
+            if (DiffCommand.Requested(parseResult, globals))
+            {
+                var (pointer, tokens) = DiffCommand.ReadOptions(parseResult, globals, parsedFiles, files);
+                using var before = StructureDiff.Parse(WithInput(files[1], ReadDocument), "原文件");
+                using var after = StructureDiff.Parse(WithInput(files[2], ReadDocument), "新文件");
+                DiffResult result = StructureDiff.Compare(before.RootElement, after.RootElement, pointer, tokens);
+                if (ctx.Json) WriteStdoutLine(JsonOut.Diff(result));
+                else WriteStdout(result.Format(ctx.Quiet));
+                return result.Equal ? ExitCodes.Ok : ExitCodes.ResultNo;
+            }
+            ctx = ctx with { InputFormat = RunContext.ReadInputFormat(parseResult, globals.InputFormat) };
+            ctx = ctx with { Assertions = ctx.ReadAssertions(parseResult, globals.Assertions) };
             if (files.Length == 0)
             {
                 files = ["-"];
@@ -113,7 +123,7 @@ internal static partial class CommandRuntime
         }
         catch (JsoncheckException e)
         {
-            return Fail(ctx, e);
+            return Fail(ctx, e, DiffCommand.Requested(parseResult, globals));
         }
     }
 
@@ -138,11 +148,21 @@ internal static partial class CommandRuntime
         string source = file;
         try
         {
-            byte[] utf8 = source == "-" ? ReadStdin() : ReadFile(source);
-            CheckResult result = JsonChecker.Check(
-                utf8, source, ctx.Pretty, ctx.DuplicateKeys, ctx.Get, ctx.ExpectType, ctx.SortKeys,
-                assertions: ctx.Assertions);
-            WriteResult(ctx, result, utf8, multi);
+            ReadOnlyMemory<byte> utf8 = default;
+            CheckResult result;
+            if (!ctx.Pretty && !ctx.DuplicateKeys && ctx.Get is null && ctx.Assertions is null
+                && (ctx.Verbose == 0 || ctx.Quiet))
+            {
+                result = WithInput(source, stream => ValidateStream(stream, source, ctx.ExpectType));
+            }
+            else
+            {
+                utf8 = WithInput(source, ReadDocument);
+                result = JsonChecker.Check(
+                    utf8, source, ctx.Pretty, ctx.DuplicateKeys, ctx.Get, ctx.ExpectType, ctx.SortKeys,
+                    assertions: ctx.Assertions);
+            }
+            WriteResult(ctx, result, utf8.Span, multi);
             return result.Valid ? ExitCodes.Ok : ExitCodes.ResultNo;
         }
         catch (JsoncheckException e)
@@ -157,7 +177,7 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static void WriteResult(RunContext ctx, CheckResult result, byte[] utf8, bool multi)
+    private static void WriteResult(RunContext ctx, CheckResult result, ReadOnlySpan<byte> utf8, bool multi)
     {
         if (ctx.Json)
         {
@@ -207,17 +227,18 @@ internal static partial class CommandRuntime
         WriteStdout(CheckResult.ToIoErrorLine(source, error.Code, ctx.Color));
     }
 
-    private static int Fail(RunContext ctx, JsoncheckException e)
+    private static int Fail(RunContext ctx, JsoncheckException e, bool diff)
     {
         try
         {
             if (ctx.Json)
             {
-                WriteStdoutLine(JsonOut.FailEnvelope(e));
+                WriteStdoutLine(diff ? JsonOut.Diff(null, e) : JsonOut.FailEnvelope(e));
             }
             else
             {
                 Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
+                if (diff) return e.ExitCode;
                 Console.Error.WriteLine(e.Code switch
                 {
                     "not_found" => "请检查文件路径，或用 - 从标准输入读取。",
@@ -275,27 +296,54 @@ internal static partial class CommandRuntime
         Console.Error.WriteLine($"  {new string(' ', caret - 1)}^");
     }
 
-    private static byte[] ReadStdin()
+    private static T WithInput<T>(string source, Func<Stream, T> read)
     {
+        if (source != "-")
+            return WithFileAccess(source, () =>
+            {
+                using FileStream file = OpenRegularFile(source);
+                return read(file);
+            });
+
         Stream input = OpenJsonlStdin(out bool owns);
-        try
-        {
-            using var bytes = new MemoryStream();
-            input.CopyTo(bytes);
-            return bytes.ToArray();
-        }
+        try { return read(input); }
         catch (EncoderFallbackException) { throw JsoncheckException.InvalidEncoding("-"); }
         finally { if (owns) input.Dispose(); }
     }
 
-    private static byte[] ReadFile(string path)
-        => WithFileAccess(path, () =>
+    private static ReadOnlyMemory<byte> ReadDocument(Stream input)
+    {
+        // 只把同一文件句柄的长度当作初始容量，仍按实际 EOF 处理增长、缩短和零长度虚拟文件。
+        long length = input is FileStream ? input.Length : 0;
+        int initial = length is > 0 and <= int.MaxValue ? (int)length : 0;
+        using var bytes = new MemoryStream(initial);
+        input.CopyTo(bytes);
+        return bytes.GetBuffer().AsMemory(0, (int)bytes.Length);
+    }
+
+    internal static CheckResult ValidateStream(Stream input, string source, string? expectedType, int block = 65536)
+    {
+        var validation = new JsonValidation(source, expectedType);
+        byte[] buffer = new byte[block];
+        int retained = 0;
+        bool first = true;
+        while (true)
         {
-            using FileStream input = OpenRegularFile(path);
-            using var bytes = new MemoryStream();
-            input.CopyTo(bytes);
-            return bytes.ToArray();
-        });
+            // 尽量填满再解析，避免慢管道中的长字符串反复从头扫描。
+            int count = retained + input.ReadAtLeast(buffer.AsSpan(retained), buffer.Length - retained,
+                throwOnEndOfStream: false);
+            bool final = count < buffer.Length;
+            int start = first && JsonChecker.HasBom(buffer.AsSpan(0, count)) ? 3 : 0;
+            first = false;
+            int consumed = start + validation.Consume(buffer.AsSpan(start, count - start), retained, final);
+            if (final) return validation.Finish();
+            retained = count - consumed;
+            if (retained == buffer.Length)
+                Array.Resize(ref buffer, checked(buffer.Length * 2));
+            else if (retained > 0)
+                buffer.AsSpan(consumed, retained).CopyTo(buffer);
+        }
+    }
 
     private static FileStream OpenJsonlFile(string path)
         => WithFileAccess(path, () => OpenRegularFile(path));

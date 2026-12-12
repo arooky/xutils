@@ -11,6 +11,9 @@ internal static class ManPage
         .B jsoncheck
         [options] [file...]
         .br
+        .B jsoncheck diff
+        before.json after.json \-\-structure [\-\-pointer pointer]
+        .br
         .B jsoncheck \-\-completion
         bash|zsh|pwsh
         .br
@@ -22,6 +25,18 @@ internal static class ManPage
         .br
         只读取输入并输出结果，不写回文件。合法性检查采用RFC8259和System.Text.Json。
         .SH OPTIONS
+        .TP
+        .B diff \-\-structure
+        比较两个普通 JSON 文件，显示缺失、新增和类型变化。对象忽略顺序，数组按下标比较。
+        .br
+        忽略同型值变化。路径含键名，输出隐藏值和出错行。安静模式只输出 equal 或 different。
+        .br
+        不与校验选项或标准输入混用。不加结构选项时 diff 仍是普通文件名。
+        .TP
+        .B \-\-pointer pointer
+        选择两侧同一 JSON Pointer 子树，默认比较根。路径仅一侧存在时报告该处变化。
+        .br
+        路径有歧义、两侧都没有该节点、所选子树有重复对象键均返回 3。
         .TP
         .B \-\-input\-format json|jsonl
         默认json校验整份文档。jsonl按LF分记录，逐条输出并继续处理坏记录。
@@ -81,7 +96,7 @@ internal static class ManPage
         .br
         JSON接受前导UTF8 BOM；JSONL每条记录拒绝BOM。禁注释和尾逗号。
         .br
-        解析深度上限64；JSON整份读入，JSONL内存随当前记录增长。
+        解析深度上限64；仅校验时可分块，结构比较等操作整份读入，JSONL内存随当前记录增长。
         .br
         Windows真实控制台输入按Unicode读取，JSONL在EOF前逐条处理。
         .br
@@ -101,6 +116,8 @@ internal static class ManPage
         jsoncheck --get /name config.json
         jsoncheck --assert /name --assert string:/name config.json
         jsoncheck --input-format jsonl --get /ok events.jsonl
+        jsoncheck diff before.json after.json --structure
+        jsoncheck diff before.json after.json --structure --pointer /api --json
         jsoncheck --completion bash > jsoncheck-completion.bash
         jsoncheck --man > jsoncheck.1
         .fi

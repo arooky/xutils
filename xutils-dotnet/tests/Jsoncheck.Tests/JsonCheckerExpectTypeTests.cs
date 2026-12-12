@@ -166,7 +166,7 @@ public class JsonCheckerExpectTypeTests
     public void InvalidUtf8_ThrowsBeforeTypeAssertion()
     {
         JsoncheckException ex = Assert.Throws<JsoncheckException>(
-            () => JsonChecker.Check([0xFF], "bad.json", expectedType: "object"));
+            () => JsonChecker.Check((byte[])[0xFF], "bad.json", expectedType: "object"));
         Assert.Equal("invalid_encoding", ex.Code);
         Assert.Equal(ExitCodes.InvalidInput, ex.ExitCode);
     }

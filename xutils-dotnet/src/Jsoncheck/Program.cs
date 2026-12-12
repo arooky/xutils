@@ -56,8 +56,10 @@ public static class Program
         {
             if (parseResult.GetValue(globals.Json))
             {
-                Console.WriteLine(JsonOut.FailEnvelope(JsoncheckException.Usage(
-                    string.Join(Environment.NewLine, parseResult.Errors.Select(error => error.Message)))));
+                var usage = JsoncheckException.Usage(
+                    string.Join(Environment.NewLine, parseResult.Errors.Select(error => error.Message)));
+                Console.WriteLine(DiffCommand.Requested(parseResult, globals)
+                    ? JsonOut.Diff(null, usage) : JsonOut.FailEnvelope(usage));
                 return ExitCodes.Usage;
             }
             bool color = ConsoleMode.StderrColorEnabled(noColorFlag: parseResult.GetValue(globals.NoColor));

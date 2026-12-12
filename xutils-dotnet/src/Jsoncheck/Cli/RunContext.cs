@@ -9,7 +9,7 @@ namespace Jsoncheck;
 /// </summary>
 internal sealed record RunContext(
     bool Json, bool Quiet, int Verbose, bool Color, bool ErrorColor, bool Pretty, bool DuplicateKeys, string? Get,
-    string? ExpectType, bool SortKeys, string InputFormat, PointerAssertion[]? Assertions = null)
+    string? ExpectType, bool SortKeys, string InputFormat, AssertionPlan? Assertions = null)
 {
     /// <summary>从 ParseResult 提取运行上下文（颜色顺序：--no-color > NO_COLOR > 非 TTY，conventions §3.3）。</summary>
     internal static RunContext From(ParseResult parseResult, GlobalOptions globals)
@@ -29,7 +29,7 @@ internal sealed record RunContext(
             InputFormat: "json");
     }
 
-    internal PointerAssertion[]? ReadAssertions(ParseResult parseResult, Option<string[]> option)
+    internal AssertionPlan? ReadAssertions(ParseResult parseResult, Option<string[]> option)
     {
         if (parseResult.GetResult(option) is not OptionResult { IdentifierTokenCount: > 0 } result)
         {
@@ -47,7 +47,7 @@ internal sealed record RunContext(
             throw JsoncheckException.Usage("每个 --assert 需要一个参数");
         }
 
-        return result.Tokens.Select(token => PointerAssertion.Parse(token.Value)).ToArray();
+        return new AssertionPlan(result.Tokens.Select(token => PointerAssertion.Parse(token.Value)).ToArray());
     }
 
     /// <summary>

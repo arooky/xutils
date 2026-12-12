@@ -13,7 +13,7 @@ internal static class CompletionScripts
         # jsoncheck bash补全；source此文件，仅注册当前会话。
         _jsoncheck_complete() {
             COMPREPLY=()
-            local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' after=0 artifact=0 business=0 pretty=0 get=0 asserting=0 jsonl=0 files=0
+            local cur="${COMP_WORDS[COMP_CWORD]}" word pending='' after=0 artifact=0 business=0 pretty=0 get=0 asserting=0 jsonl=0 files=0 diffmode=0 structure=0 pointer=0 checking=0
             local flags='--json --quiet -q --verbose -v --no-color --pretty --sort-keys --duplicate-keys --get --assert --expect-type --input-format --completion --man --help -h --version -V --'
             for word in "${COMP_WORDS[@]:1:COMP_CWORD-1}"; do
                 if (( after )); then ((files+=1)); continue; fi
@@ -23,6 +23,13 @@ internal static class CompletionScripts
                     pending=''; continue
                 fi
                 case "$word" in
+                    --get*|--assert*|--pretty*|--duplicate-keys*|--sort-keys*|--input-format*|--expect-type*) checking=1 ;;
+                esac
+                case "$word" in
+                    diff) (( files == 0 )) && diffmode=1; ((files+=1)) ;;
+                    --structure|--structure=*) structure=1; business=1 ;;
+                    --pointer) pointer=1; business=1; pending=--pointer ;;
+                    --pointer=*) pointer=1; business=1 ;;
                     --) after=1 ;;
                     --completion) artifact=1; pending=--completion ;;
                     --completion=*|--man|--man=*) artifact=1 ;;
@@ -45,13 +52,13 @@ internal static class CompletionScripts
                     --completion) values='bash zsh pwsh' ;;
                     --expect-type) values='object array string number boolean null' ;;
                     --input-format) values='json jsonl' ;;
-                    --get|--assert) return ;;
+                    --get|--assert|--pointer) return ;;
                 esac
                 case "$cur" in
                     --completion=*) values='bash zsh pwsh';prefix='--completion=' ;;
                     --expect-type=*) values='object array string number boolean null';prefix='--expect-type=' ;;
                     --input-format=*) values='json jsonl';prefix='--input-format=' ;;
-                    --get=*|--assert=*) return ;;
+                    --get=*|--assert=*|--pointer=*) return ;;
                 esac
                 if [[ -n "$values" ]]; then
                     value="${cur#"$prefix"}"
@@ -61,7 +68,16 @@ internal static class CompletionScripts
                 if (( artifact )); then COMPREPLY=( $(compgen -W '--help -h' -- "$cur") ); return; fi
                 if [[ "$cur" == -* ]]; then
                     local -a available=()
+                    if (( diffmode && ! checking && files <= 3 )); then
+                        (( ! structure )) && available+=(--structure)
+                        (( ! pointer )) && available+=(--pointer)
+                    fi
                     for flag in $flags; do
+                        if (( structure || pointer )); then
+                            case "$flag" in
+                                --get|--assert|--pretty|--duplicate-keys|--sort-keys|--input-format|--expect-type) continue ;;
+                            esac
+                        fi
                         (( get || asserting || jsonl || files > 1 )) && [[ "$flag" == --pretty ]] && continue
                         (( ! pretty || jsonl )) && [[ "$flag" == --sort-keys ]] && continue
                         (( pretty || asserting )) && [[ "$flag" == --get ]] && continue
@@ -80,7 +96,7 @@ internal static class CompletionScripts
     private const string Zsh = """
         # jsoncheck zsh补全；compinit后source此文件。
         _jsoncheck() {
-            local cur="${words[CURRENT]}" word pending='' after=0 artifact=0 business=0 pretty=0 get=0 asserting=0 jsonl=0 files=0
+            local cur="${words[CURRENT]}" word pending='' after=0 artifact=0 business=0 pretty=0 get=0 asserting=0 jsonl=0 files=0 diffmode=0 structure=0 pointer=0 checking=0
             local -a flags available
             flags=(--json --quiet -q --verbose -v --no-color --pretty --sort-keys --duplicate-keys --get --assert --expect-type --input-format --completion --man --help -h --version -V --)
             for word in "${words[@]:1:$((CURRENT-2))}"; do
@@ -90,6 +106,13 @@ internal static class CompletionScripts
                     pending=''; continue
                 fi
                 case "$word" in
+                    --get*|--assert*|--pretty*|--duplicate-keys*|--sort-keys*|--input-format*|--expect-type*) checking=1 ;;
+                esac
+                case "$word" in
+                    diff) (( files == 0 )) && diffmode=1; ((files+=1)) ;;
+                    --structure|--structure=*) structure=1; business=1 ;;
+                    --pointer) pointer=1; business=1; pending=--pointer ;;
+                    --pointer=*) pointer=1; business=1 ;;
                     --) after=1 ;;
                     --completion) artifact=1; pending=--completion ;;
                     --completion=*|--man|--man=*) artifact=1 ;;
@@ -111,18 +134,27 @@ internal static class CompletionScripts
                     --completion) compadd -- bash zsh pwsh; return ;;
                     --expect-type) compadd -- object array string number boolean null; return ;;
                     --input-format) compadd -- json jsonl; return ;;
-                    --get|--assert) return ;;
+                    --get|--assert|--pointer) return ;;
                 esac
                 case "$cur" in
                     --completion=*) compset -P '*='; compadd -- bash zsh pwsh; return ;;
                     --expect-type=*) compset -P '*='; compadd -- object array string number boolean null; return ;;
                     --input-format=*) compset -P '*='; compadd -- json jsonl; return ;;
-                    --get=*|--assert=*) return ;;
+                    --get=*|--assert=*|--pointer=*) return ;;
                 esac
                 if (( artifact )); then compadd -- --help -h; return; fi
                 if [[ "$cur" == -* ]]; then
                     local flag
+                    if (( diffmode && ! checking && files <= 3 )); then
+                        (( ! structure )) && available+=(--structure)
+                        (( ! pointer )) && available+=(--pointer)
+                    fi
                     for flag in $flags; do
+                        if (( structure || pointer )); then
+                            case "$flag" in
+                                --get|--assert|--pretty|--duplicate-keys|--sort-keys|--input-format|--expect-type) continue ;;
+                            esac
+                        fi
                         (( get || asserting || jsonl || files > 1 )) && [[ "$flag" == --pretty ]] && continue
                         (( ! pretty || jsonl )) && [[ "$flag" == --sort-keys ]] && continue
                         (( pretty || asserting )) && [[ "$flag" == --get ]] && continue
@@ -146,10 +178,16 @@ internal static class CompletionScripts
             if($wordToComplete -and $elements.Count -gt 0 -and $elements[-1].Extent.EndOffset -eq $cursorPosition){$elements=@($elements|Select-Object -SkipLast 1)}
             $tokens=@($elements|ForEach-Object{if($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]){$_.Value}else{$_.Extent.Text}})
             $pending='';$after=$false;$artifact=$false;$business=$false;$pretty=$false;$get=$false;$asserting=$false;$jsonl=$false;$files=0
+            $diffmode=$false;$structure=$false;$pointer=$false;$checking=$false
             foreach($token in $tokens){
                 if($after){$files++;continue}
                 if($pending){if($pending -eq '--input-format' -and $token -eq 'jsonl'){$jsonl=$true};$pending='';continue}
+                if($token -match '^--(assert|get|pretty|duplicate-keys|sort-keys|input-format|expect-type)(=|$)'){$checking=$true}
                 switch -Wildcard ($token){
+                    'diff' {if(!$files){$diffmode=$true};$files++}
+                    '--structure*' {$business=$true;$structure=$true}
+                    '--pointer' {$business=$true;$pointer=$true;$pending='--pointer'}
+                    '--pointer=*' {$business=$true;$pointer=$true}
                     '--' {$after=$true}
                     '--completion' {$artifact=$true;$pending='--completion'}
                     '--completion=*' {$artifact=$true}
@@ -179,17 +217,23 @@ internal static class CompletionScripts
                     '--completion' {$values=@('bash','zsh','pwsh')}
                     '--expect-type' {$values=@('object','array','string','number','boolean','null')}
                     '--input-format' {$values=@('json','jsonl')}
+                    '--pointer' {return}
                     '--get' {return}
                     '--assert' {return}
                 }
                 if($wordToComplete -like '--completion=*'){$values=@('bash','zsh','pwsh');$prefix='--completion='}
                 elseif($wordToComplete -like '--expect-type=*'){$values=@('object','array','string','number','boolean','null');$prefix='--expect-type='}
                 elseif($wordToComplete -like '--input-format=*'){$values=@('json','jsonl');$prefix='--input-format='}
-                elseif($wordToComplete -like '--get=*' -or $wordToComplete -like '--assert=*'){return}
+                elseif($wordToComplete -like '--pointer=*' -or $wordToComplete -like '--get=*' -or $wordToComplete -like '--assert=*'){return}
                 if($null -eq $values){
                     if($artifact){$values=@('--help','-h')}
                     elseif($wordToComplete.StartsWith('-')){
+                        if($diffmode -and !$checking -and $files -le 3){
+                            if(!$structure){$flags+='--structure'}
+                            if(!$pointer){$flags+='--pointer'}
+                        }
                         $values=@($flags|Where-Object{
+                            !(($structure -or $pointer) -and $_ -in @('--get','--assert','--pretty','--duplicate-keys','--sort-keys','--input-format','--expect-type')) -and
                             !(($get -or $asserting -or $jsonl -or $files -gt 1) -and $_ -eq '--pretty') -and
                             !((!$pretty -or $jsonl) -and $_ -eq '--sort-keys') -and !(($pretty -or $asserting) -and $_ -eq '--get') -and
                             !(($pretty -or $get) -and $_ -eq '--assert') -and

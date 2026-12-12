@@ -5,7 +5,7 @@ using System.CommandLine.Parsing;
 namespace Jsoncheck;
 
 /// <summary>
-/// jsoncheck 根命令装配（平坦设计，无子命令，conventions §1.1）：全局选项 + [file...] 参数 +
+/// jsoncheck 根命令装配（保留平坦校验和显式比较，conventions §1.1）：全局选项 + [file...] 参数 +
 /// -V/--version + --help + 执行动作一次性装配完整。入口 Program 只负责 help/version 短路与解析错误输出。
 /// 注意：本类名与 System.CommandLine.RootCommand 同名，故对后者的引用一律全限定。
 /// </summary>
@@ -24,6 +24,7 @@ internal static class RootCommand
           jsoncheck --assert /name --assert string:/name config.json
           events.jsonl 每行一份 JSON，例如 {"ok":true}。
           jsoncheck --input-format jsonl --get /ok events.jsonl
+        """ + "\n" + DiffCommand.Examples + "\n" + """
           下列重定向会创建或覆盖文件。
           jsoncheck --completion bash > jsoncheck-completion.bash
           jsoncheck --man > jsoncheck.1
