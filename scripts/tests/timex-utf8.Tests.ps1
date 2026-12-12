@@ -113,7 +113,7 @@ foreach ($name in @('json','verbose','invalid','invalid-json','help')) {
         if ($name -in @('json','invalid-json')) {
             if ($texts[1] -ne '') { throw 'JSON stderr非空' }
             $j = $texts[0] | ConvertFrom-Json -AsHashtable
-            if ($j.tool -ne 'timex' -or $j.command -ne 'timex' -or $j.version -ne '0.6.1') { throw 'JSON身份错误' }
+            if ($j.tool -ne 'timex' -or $j.command -ne 'timex' -or $j.version -ne '0.6.2') { throw 'JSON身份错误' }
             if ($name -eq 'invalid-json') {
                 if ($j.ok -or $null -ne $j.result -or $j.error.code -ne 'invalid_max_runs' -or -not $j.error.message.Contains($row.needle)) { throw '错误JSON内容损坏' }
             }

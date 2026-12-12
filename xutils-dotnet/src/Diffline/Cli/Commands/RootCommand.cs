@@ -14,12 +14,16 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：diffline [options] &lt;left&gt; &lt;right&gt;）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
+          准备两份 UTF-8 文本 before.txt 和 after.txt，另存一份调整过空白的 normalized.txt。
+          先用同一文件验证读取，再比较两份文件。相同返回 0，有差异返回 1。
           diffline before.txt before.txt
           diffline --json before.txt after.txt
           diffline --ignore-space --collapse-space --ignore-case before.txt normalized.txt
+          用 - 时通过管道提供一侧的文本。
           diffline - after.txt
           diffline before.txt -
           diffline -v before.txt after.txt
+          下列重定向会创建或覆盖文件。
           diffline --completion bash > diffline-completion.bash
           diffline --man > diffline.1
         """;

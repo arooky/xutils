@@ -22,6 +22,8 @@ internal sealed class DifflineHelpAction(System.CommandLine.RootCommand root) : 
  {
   Console.WriteLine(root.Description);Console.WriteLine("\n用法:");
   Console.WriteLine("  diffline [options] <left> <right>\n  diffline --completion <bash|zsh|pwsh>\n  diffline --man");
+  Console.WriteLine("\n"+HelpText.Examples);
+  Console.WriteLine("\n"+HelpText.Extra);
   Console.WriteLine("\n选项:");
   var rows=root.Options.Where(option=>!option.Hidden).Select(option=>
   {
@@ -31,6 +33,6 @@ internal sealed class DifflineHelpAction(System.CommandLine.RootCommand root) : 
   }).ToArray();
   int width=rows.Max(row=>row.Label.Length);
   foreach(var row in rows)Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
-  Console.WriteLine("\n"+HelpText.Extra);return ExitCodes.Ok;
+  return ExitCodes.Ok;
  }
 }

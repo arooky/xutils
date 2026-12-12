@@ -30,6 +30,13 @@ internal sealed class LinexHelpAction(System.CommandLine.RootCommand root) : Syn
             Console.WriteLine("  linex --man");
         }
         else Console.WriteLine(command.Name == "completion" ? "  linex completion <bash|zsh|pwsh>" : "  linex man");
+        if (command == root)
+        {
+            Console.WriteLine();
+            Console.WriteLine(HelpText.Examples);
+            Console.WriteLine();
+            Console.WriteLine(HelpText.Extra);
+        }
         Console.WriteLine("\n选项:");
         IEnumerable<Option> options = command == root ? root.Options
             : command.Options.Concat(root.Options.Where(option => option is VersionOption));
@@ -43,10 +50,9 @@ internal sealed class LinexHelpAction(System.CommandLine.RootCommand root) : Syn
         }).ToArray();
         int width = rows.Max(row => row.Label.Length);
         foreach (var row in rows) Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
-        Console.WriteLine();
-        if (command == root) Console.WriteLine(HelpText.Extra);
-        else
+        if (command != root)
         {
+            Console.WriteLine();
             Console.WriteLine("补全和手册请单独生成，不接受 --json 或统计选项。");
             Console.WriteLine("-q/-v/--no-color保留兼容，生成内容不变。");
             Console.WriteLine("\n示例:");

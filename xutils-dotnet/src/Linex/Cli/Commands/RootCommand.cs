@@ -15,12 +15,15 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：linex [options] [path...]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
+          将 notes.txt 换成自己的 UTF-8 文本文件，其他文件和目录同理。
           linex notes.txt
           linex --json a.txt b.txt
           linex --extensions cs,md src/
           linex --longer-than 80 notes.txt
           linex --histogram notes.txt
+          通过管道提供文本，统计 UTF-8 字节、Unicode 标量和按空白划分的词数。
           linex --text-metrics -
+          下列重定向会创建或覆盖文件。
           linex --completion bash > linex-completion.bash
           linex --man > linex.1
         """;

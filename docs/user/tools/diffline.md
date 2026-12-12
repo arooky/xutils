@@ -18,6 +18,8 @@ diffline --json before.txt after.txt
 
 ## 使用提示
 
+先比较同一文件可验证输入能正常读取。再替换右侧文件，查看首处差异。
+
 如果只关心原始字节是否一致，可改用 [hashx](hashx.md)。行比较与字节比较适合不同问题。
 
 [完整参数、结果与退出码](../../tools/diffline.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

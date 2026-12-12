@@ -16,10 +16,12 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：timex [options] -- COMMAND [ARGS...]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
+          先安装 Git。下列计时会真正启动命令，预热和多次测量只适用于可重复执行的操作。
           timex -- git --version
           timex --runs 5 --warmup 1 -- git --version
           timex --timeout 5s -- git --version
           timex --min-time 500ms --max-runs 20 -- git --version
+          下列重定向会创建或覆盖文件。
           timex --completion bash > timex-completion.bash
           timex --man > timex.1
         """;

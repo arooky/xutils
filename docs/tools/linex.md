@@ -1,6 +1,6 @@
 # linex — 文本行统计器
 
-> 版本：v0.6.1 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.6.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
 
 [日常用法与示例](../user/tools/linex.md) · 当前交付版本
 
@@ -12,6 +12,10 @@
 > 分期依据：v0.3 已发布 `--histogram`（`linex-v0.3.0`，本版不覆盖）。v0.3.1 已发布行统计边界收紧（`linex-v0.3.1`，本版不覆盖）。v0.3.2 已发布多文件汇总 64 位累加（`linex-v0.3.2`，本版不覆盖）。v0.3.3 已发布显式非普通文件拒绝（`linex-v0.3.3`，本版不覆盖）。v0.4 已发布静态 `completion` / `man`（`linex-v0.4.0`，本版不覆盖）。v0.5 一次交付 `--text-metrics`（bytes、scalars、words），不拆成三个版本。不做语言识别、注释分类、cloc 报表、`--exclude` 或 `.gitignore`，不宣称 POSIX/GNU wc，不做磁盘分配或编码探测。
 
 </details>
+
+## v0.6.2 日常帮助
+
+先展示文本统计任务，说明输入文件和目录范围。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
 
 ## v0.6.1 兼容补丁
 
@@ -73,7 +77,7 @@ fd0独立裁定：本轮原生AOT动态观察再次记录启动时fd0被系统�
 | `-q, --quiet` | 只输出结果本身：默认人类轨一行四个整数 `lines empty nonempty longest`；`--text-metrics` 时在其后追加 `bytes scalars words`；`--longer-than` 时每行只印 `path:line`；`--histogram` 时一行四个桶计数。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：无 `--longer-than` / `--histogram` 时，人类轨在摘要前输出每个计入文件的一行明细；`--text-metrics` 时该行带逐文件量度。有 `--longer-than` 或 `--histogram` 时不改变列表/直方图列 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.6.1`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `linex 0.6.2`。出现在工件命令上时同样优先短路，不输出脚本或手册 |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -341,14 +345,14 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 
 ### 4.1 Envelope
 
-成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；字段与 v0.2 相同，仅 `version` 为 `0.6.1`）：
+成功（无 `--longer-than`、无 `--histogram`、无 `--text-metrics`；字段与 v0.2 相同，仅 `version` 为 `0.6.2`）：
 
 `completion` / `man` 没有机器轨。`--json` 与二者同现时退出码为 **2**，stdout 为空，诊断写 stderr。不为工件增加 DTO 或 `JsonSerializable`。
 
 ```json
 {
   "tool": "linex",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -378,7 +382,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -418,7 +422,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -456,7 +460,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "linex",
   "ok": true,
   "result": {
@@ -498,7 +502,7 @@ v0.3、v0.4 与 v0.5 实际可能出现的退出码：0、1、2、3、4、5。`-
 ```json
 {
   "tool": "linex",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "linex",
   "ok": false,
   "result": {
@@ -612,7 +616,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `linex.exe` |
 | `linux-x64` / `osx-arm64` | `linex` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.1`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.2`。文件类型探测使用 `LibraryImport`，因此 `AllowUnsafeBlocks` 打开；不新增包依赖。`TextMetrics` 登记 `LinexJsonContext`。工件文本仍是编译期常量。
 
 ## 9. 实现与测试要点
 
@@ -625,7 +629,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - v0.5 必测：空文件、仅 BOM、纯换行、混合 CR/LF/CRLF、末行无换行、ASCII、补充平面、组合字、ZWJ、NBSP、零宽空格、连续中文与含空白中文、非法 UTF-8、stdin 原始字节、多文件汇总、目录 NUL/重解析点跳过、部分失败。断言 `bytes` / `scalars` / `words` 的准确值，且旧行统计不变。未启用时 JSON 无 `metrics`。与 `--histogram` / `--longer-than` 同现时在读取前退出 2。工件命令拒绝 `--text-metrics`
 - Linux 进程级：显式 FIFO 与存在的 `/dev/null` 退出 3（`not_a_file`）；含 FIFO 的目录退出 0，FIFO 不在 `items`，`errors` 为空。用例带超时，超时则终止进程树。FIFO 只建在临时目录并删除
 - 工件：`Docs/CompletionScripts` 与 `Docs/ManPage` 为静态模板。命令面守护测试枚举真实 flag、shell 枚举，并断言 man 含 USAGE、选项、退出码与至少两条可运行示例。补全在临时 shell 里实际加载，检查路径候选的引用和 `--longer-than` / `--extensions` 值位置不补路径；不修改 profile。roff 只用本机已有的 groff / nroff / mandoc，缺失则跳过并报告，不把未验证的检查接进 CI
-- 本包交叉点仅为`scripts/smoke.ps1`的Linex版本断言0.6.1；不改共享smoke结构、主README或baseline，由父在独立验收后更新产品索引。
+- 本包交叉点仅为`scripts/smoke.ps1`的Linex版本断言0.6.2；不改共享smoke结构、主README或baseline，由父在独立验收后更新产品索引。
 
 ## 10. v0.5 范围冻结
 

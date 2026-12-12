@@ -31,7 +31,7 @@ public class SamplingProcessTests : IClassFixture<SamplingHelperFixture>
         Assert.Contains("FORWARD-TOKEN", File.ReadAllText(work.Journal));
 
         JsonElement root = TimexProcess.Envelope(result.StdOut);
-        Assert.Equal("0.6.1", root.GetProperty("version").GetString());
+        Assert.Equal("0.6.2", root.GetProperty("version").GetString());
         Assert.True(root.GetProperty("ok").GetBoolean());
         JsonElement body = root.GetProperty("result");
         Assert.Equal(1, body.GetProperty("runs").GetInt32());

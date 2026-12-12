@@ -180,7 +180,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("linex 0.6.1\n", r.StdOut);
+        Assert.Equal("linex 0.6.2\n", r.StdOut);
     }
 
     [Theory]
@@ -202,6 +202,9 @@ public partial class CliTests
     {
         CliResult result = Run("--help");
         Assert.StartsWith("统计文本行数、查找超长行，并汇总文件或目录。",result.StdOut);
+        string[] firstLines = result.StdOut.Split('\n').Take(15).Select(line => line.Trim()).ToArray();
+        Assert.Contains("示例:", firstLines);
+        Assert.Contains("linex notes.txt", firstLines);
         Assert.Contains("互斥",result.StdOut);Assert.Contains("查看版本",result.StdOut);
         Assert.DoesNotContain("envelope",result.StdOut);Assert.DoesNotContain("退出码:",result.StdOut);
         Assert.Contains(".SH EXIT STATUS",Run("--man").StdOut);
@@ -236,7 +239,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("linex", env.GetProperty("tool").GetString());
-        Assert.Equal("0.6.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.2", env.GetProperty("version").GetString());
         Assert.Equal("linex", env.GetProperty("command").GetString());
         Assert.True(env.GetProperty("ok").GetBoolean());
         Assert.Equal(JsonValueKind.Null, env.GetProperty("error").ValueKind);
@@ -460,7 +463,7 @@ public partial class CliTests
         CliResult withFlag = Run("--json", "--longer-than", "3", path);
         Assert.Equal(ExitCodes.Ok, withFlag.Exit);
         JsonElement env = Envelope(withFlag.StdOut);
-        Assert.Equal("0.6.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.2", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(3, result.GetProperty("longer_than").GetInt32());
         Assert.Equal(1, result.GetProperty("hits").GetArrayLength());
@@ -590,7 +593,7 @@ public partial class CliTests
         CliResult json = Run("--json", "--histogram", path);
         Assert.Equal(ExitCodes.Ok, json.Exit);
         JsonElement env = Envelope(json.StdOut);
-        Assert.Equal("0.6.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.6.2", env.GetProperty("version").GetString());
         JsonElement result = env.GetProperty("result");
         Assert.Equal(7, result.GetProperty("lines").GetInt32());
         JsonElement hist = result.GetProperty("histogram");

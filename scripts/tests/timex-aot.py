@@ -88,14 +88,14 @@ def body(r):
     text = r.stdout.decode('utf-8')
     start = text.index('{"tool":"timex"')
     o = json.loads(text[start:])
-    assert o['tool'] == 'timex' and o['version'] == '0.6.1' and o['command'] == 'timex'
+    assert o['tool'] == 'timex' and o['version'] == '0.6.2' and o['command'] == 'timex'
     assert o['ok'] and o['error'] is None
     assert '\x1b[' not in text
     return o['result']
 
 def failed(r, code):
     o = json.loads(r.stdout.decode('utf-8'))
-    assert o['tool']=='timex' and o['version']=='0.6.1' and o['command']=='timex'
+    assert o['tool']=='timex' and o['version']=='0.6.2' and o['command']=='timex'
     assert o['ok'] is False and o['result'] is None and o['error']['code'] == code
 
 def verify_stats(b, excluded=False):
@@ -160,7 +160,7 @@ for name in ['1s','man','completion','--man']:
     shutil.copy2(h,alias_root/(name+('.exe' if os.name=='nt' else '')))
 env['PATH']=str(alias_root)+os.pathsep+env['PATH']
 
-r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.6.1' and not r.stderr
+r=product('version',['-V']);assert r.stdout.strip()==b'timex 0.6.2' and not r.stderr
 helptext=product('help',['--help']).stdout.decode('utf-8')
 for example in ['timex -- git --version','timex --runs 5 --warmup 1 -- git --version',
  'timex --timeout 5s -- git --version','timex --min-time 500ms --max-runs 20 -- git --version',

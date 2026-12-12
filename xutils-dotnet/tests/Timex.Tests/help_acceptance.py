@@ -54,13 +54,13 @@ assert completion.startswith('# timex') and 'complete -o filenames' in completio
 (root / 'timex-completion.bash').write_text(completion, encoding='utf-8')
 rows.append(dict(name='补全生成示例', passed=True))
 manual = call('manual', ['--man'])
-assert manual.startswith('.TH TIMEX 1') and '0.6.1' in manual
+assert manual.startswith('.TH TIMEX 1') and '0.6.2' in manual
 (root / 'timex.1').write_text(manual, encoding='utf-8')
 rows.append(dict(name='手册生成示例', passed=True))
 r = subprocess.run(['git', 'init', '-q'], cwd=root, env=env, capture_output=True, creationflags=flags, timeout=15)
 assert r.returncode == 0 and not r.stderr
 body = json.loads(call('manual-json', ['--json', '--runs', '3', '--', 'git', 'diff', '--quiet']))
-assert body['ok'] and body['version'] == '0.6.1' and body['result']['runs'] == 3
+assert body['ok'] and body['version'] == '0.6.2' and body['result']['runs'] == 3
 rows.append(dict(name='手册静默JSON示例', passed=True))
 result = dict(executable=str(exe), sha256=hashlib.sha256(exe.read_bytes()).hexdigest(), records=rows,
               passed=len(rows), failed=0)

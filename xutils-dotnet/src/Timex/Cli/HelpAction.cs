@@ -25,6 +25,8 @@ internal sealed class TimexHelpAction : SynchronousCommandLineAction
         Console.WriteLine("  timex [options] -- COMMAND [ARGS...]");
         Console.WriteLine("  timex --completion <bash|zsh|pwsh>");
         Console.WriteLine("  timex --man");
+        Console.WriteLine();
+        Console.WriteLine(HelpText.Extra);
         Console.WriteLine("\n选项:");
         // 2.0.10的HelpBuilder是internal；只用公开选项元数据，不反射私有布局API。
         var rows = command.Options.Where(option => !option.Hidden).Select(option =>
@@ -38,8 +40,6 @@ internal sealed class TimexHelpAction : SynchronousCommandLineAction
         }).ToArray();
         int width = rows.Max(row => row.Label.Length);
         foreach (var row in rows) Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
-        Console.WriteLine();
-        Console.WriteLine(HelpText.Extra);
         return ExitCodes.Success;
     }
 }

@@ -80,7 +80,7 @@ function Json-Result($r) {
     Require (-not $r.Out.Contains([char]27)) 'JSON含ANSI'
     $j = $r.Out | ConvertFrom-Json -AsHashtable
     Keys-Is $j @('tool','version','command','ok','result','error')
-    Require ($j.tool -eq 'diffline' -and $j.version -eq '0.6.1' -and $j.command -eq 'diffline') 'envelope身份错误'
+    Require ($j.tool -eq 'diffline' -and $j.version -eq '0.6.2' -and $j.command -eq 'diffline') 'envelope身份错误'
     if ($null -ne $j.result) {
         Keys-Is $j.result @('left','right','identical','added','deleted','changed','first_line','hunks')
         foreach ($h in $j.result.hunks) { Keys-Is $h @('kind','left_start','left_count','right_start','right_count') }
@@ -112,7 +112,7 @@ $missing = Join-Path $fixture 'missing.txt'
 $mixedBytes = $utf8.GetBytes("你$([char]::ConvertFromUtf32(0x1F680))`r`n`rB`n末尾")
 $mixed = Put ('中文-'+[char]::ConvertFromUtf32(0x1F680)+'.txt') $mixedBytes
 $lf = Put 'lf.txt' ($utf8.GetBytes("你$([char]::ConvertFromUtf32(0x1F680))`n`nB`n末尾`n"))
-$null = Invoke-Case version @('-V') -KeepStdinOpen -Check { param($r) Require ($r.Out -eq "diffline 0.6.1`n" -and $r.Err -eq '') '版本错误' }
+$null = Invoke-Case version @('-V') -KeepStdinOpen -Check { param($r) Require ($r.Out -eq "diffline 0.6.2`n" -and $r.Err -eq '') '版本错误' }
 $help = Invoke-Case help @('--help') -KeepStdinOpen -Check { param($r) Require ($r.Out.Contains('示例') -and $r.Out.Contains('--collapse-space') -and $r.Err -eq '') '帮助不完整' }
 $null = Invoke-Case unicode-newlines @('--json',$mixed,$lf) -Check { param($r) Report-Is $r $mixed $lf }
 $null = Invoke-Case empty-both @('--json',$empty,$empty) -Check { param($r) Report-Is $r $empty $empty }
