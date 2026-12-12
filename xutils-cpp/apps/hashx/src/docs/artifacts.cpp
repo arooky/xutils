@@ -102,10 +102,10 @@ constexpr std::string_view kBash = R"BASH(_hashx() {
     case "$cmd" in
       ''|hash) choices+=' --files-from --files0-from' ;;
       compare) choices+=' --fast' ;;
-      manifest) choices+=' -L --follow --exclude' ;;
+      manifest) choices+=' -L --follow --directories --exclude' ;;
       verify) choices+=' --root --strict --exclude' ;;
       duplicates) choices+=' --quick --exclude' ;;
-      diff) choices+=' --exclude' ;;
+      diff) choices+=' --exclude --manifests --renames' ;;
     esac
   elif [[ "$cmd" == completion ]]; then
     ((shell_seen)) && return 0
@@ -221,10 +221,10 @@ _hashx() {
     case "$cmd" in
       ''|hash) flags+=(--files-from --files0-from) ;;
       compare) flags+=(--fast) ;;
-      manifest) flags+=(-L --follow --exclude) ;;
+      manifest) flags+=(-L --follow --directories --exclude) ;;
       verify) flags+=(--root --strict --exclude) ;;
       duplicates) flags+=(--quick --exclude) ;;
-      diff) flags+=(--exclude) ;;
+      diff) flags+=(--exclude --manifests --renames) ;;
     esac
     compadd -a flags
   elif [[ "$cmd" == completion ]]; then
@@ -297,10 +297,10 @@ constexpr std::string_view kPwsh = R"PWSH(Register-ArgumentCompleter -Native -Co
     switch -CaseSensitive ($cmd) {
       hash { $choices += @('--files-from','--files0-from') }
       compare { $choices += '--fast' }
-      manifest { $choices += @('-L','--follow','--exclude') }
+      manifest { $choices += @('-L','--follow','--directories','--exclude') }
       verify { $choices += @('--root','--strict','--exclude') }
       duplicates { $choices += @('--quick','--exclude') }
-      diff { $choices += '--exclude' }
+      diff { $choices += @('--exclude','--manifests','--renames') }
     }
   } elseif ($cmd -ceq 'completion') {
     if (-not $shellSeen) { $choices = @('bash','zsh','pwsh') }
@@ -363,18 +363,23 @@ hashx 操作 [选项] 对象...
 .B compare [--fast] 文件甲 文件乙
 比较文件内容；0表示相同，1表示不同。--fast 在大小不同时直接判为不同。
 .TP
-.B manifest [-L|--follow] [--exclude 模式] 目录
+.B manifest [-L|--follow] [--directories] [--exclude 模式] 目录
 生成按路径排序的清单。默认不进入目录链接，--follow进入并检测循环。
+--directories 记录空目录和中间目录，配合 --json 保存为 v2 清单。
 .TP
 .B verify [--root 目录] [--strict] [--exclude 模式] 清单
 接受JSON目录清单或GNU校验和行；精确的 - 从标准输入读取。
-0表示全部通过，1表示不一致或部分失败。--strict 还报告未收录文件；--exclude仅筛选额外文件扫描。
+0表示全部通过，1表示不一致或部分失败。--strict 还报告未收录文件，v2 同时核对目录；--exclude 仅筛选额外扫描。
 .TP
 .B duplicates [--quick] [--exclude 模式] 目录
 列出内容相同的普通文件，不删除文件。--quick先按大小分组。
 .TP
 .B diff [--exclude 模式] 目录甲 目录乙
 按相对路径和内容比较，报告新增、删除和变化；0表示相同，1表示不同。
+.TP
+.B diff --manifests [--renames] 旧清单 新清单
+只读取两个同格式、同算法的 JSON 清单，按相对路径比较，v2 另报告目录变化。
+--renames 将相同摘要及大小的删除和新增文件分组，仅表示候选。不能与 --progress 或 --exclude 同用。
 .TP
 .B completion bash|zsh|pwsh
 输出对应shell的补全脚本，不修改配置。文件候选按字面值引用，不执行文件名中的内容。

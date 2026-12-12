@@ -226,10 +226,12 @@ int run_arguments_impl(std::vector<std::string> argv_u8, std::ostream& out, std:
 
     std::string manifest_root;
     bool manifest_follow = false;
+    bool directories = false;
     std::vector<std::string> manifest_exclude;
     auto* manifest = app.add_subcommand("manifest", "为目录（或单文件）生成清单");
     manifest->usage("用法：hashx manifest [选项] <路径>");
     manifest->add_option("root", manifest_root, "根路径")->required();
+    manifest->add_flag("--directories", directories, "记录所有子目录，含空目录；配合 --json 生成 v2 清单");
     manifest->add_flag("-L,--follow", manifest_follow, "跟随目录符号链接与 Windows junction");
     manifest->add_option("--exclude", manifest_exclude, "排除匹配 glob 的相对路径（可重复）")
         ->allow_extra_args(false)
@@ -238,7 +240,7 @@ int run_arguments_impl(std::vector<std::string> argv_u8, std::ostream& out, std:
     manifest->callback([&]() {
         resource_command = "manifest";
         start_progress();
-        auto report = exec_manifest(opts, manifest_root, manifest_follow, manifest_exclude);
+        auto report = exec_manifest(opts, manifest_root, manifest_follow, manifest_exclude, directories);
         progress.clear();
         output::write_manifest(out, err, report, render_opts(opts));
         exit_code = report.exit_code;
@@ -252,8 +254,8 @@ int run_arguments_impl(std::vector<std::string> argv_u8, std::ostream& out, std:
     verify->usage("用法：hashx verify [选项] <清单文件或->");
     verify->add_option("manifest-file", verify_file, "清单文件；精确的 - 表示从标准输入读取")->required();
     auto* root_opt = verify->add_option("--root", verify_root, "覆盖清单内 root");
-    verify->add_flag("--strict", verify_strict, "根下清单未收录的普通文件也失败");
-    verify->add_option("--exclude", verify_exclude, "与 --strict 同用，过滤多余文件扫描（可重复）")
+    verify->add_flag("--strict", verify_strict, "未收录的普通文件也失败，v2 同时检查未收录目录");
+    verify->add_option("--exclude", verify_exclude, "与 --strict 同用，过滤多余项扫描（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
     verify->add_flag("--progress", opts.progress, "在终端显示读取进度；quiet 时隐藏");
@@ -290,18 +292,23 @@ int run_arguments_impl(std::vector<std::string> argv_u8, std::ostream& out, std:
     std::string diff_left;
     std::string diff_right;
     std::vector<std::string> diff_exclude;
-    auto* diff = app.add_subcommand("diff", "按相对路径与内容哈希比较两棵目录树");
-    diff->usage("用法：hashx diff [选项] <左目录> <右目录>");
+    bool manifests = false, renames = false;
+    auto* diff = app.add_subcommand("diff", "比较两棵目录树，或离线比较两份 JSON 清单");
+    diff->usage("用法：hashx diff [选项] <左目录> <右目录> 或 hashx diff --manifests [--renames] <旧清单> <新清单>");
     diff->add_option("root-a", diff_left, "左侧根路径")->required();
     diff->add_option("root-b", diff_right, "右侧根路径")->required();
     diff->add_option("--exclude", diff_exclude, "两侧按同一组 glob 排除（可重复）")
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
-    diff->add_flag("--progress", opts.progress, "在终端显示读取进度；quiet 时隐藏");
+    auto* offline = diff->add_flag("--manifests", manifests, "离线比较同版本、同算法的两份 JSON 清单");
+    diff->add_flag("--renames", renames, "按摘要和大小列出改名候选，需 --manifests")->needs(offline);
+    diff->add_flag("--progress", opts.progress, "在终端显示读取进度；quiet 时隐藏")->excludes(offline);
+    diff->get_option("--exclude")->excludes(offline);
     diff->callback([&]() {
         resource_command = "diff";
         start_progress();
-        auto report = exec_diff(opts, diff_left, diff_right, diff_exclude);
+        auto report = manifests ? exec_manifest_diff(opts, diff_left, diff_right, renames)
+                                : exec_diff(opts, diff_left, diff_right, diff_exclude);
         progress.clear();
         output::write_diff(out, err, report, render_opts(opts));
         exit_code = report.exit_code;

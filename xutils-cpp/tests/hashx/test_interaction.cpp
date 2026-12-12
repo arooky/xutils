@@ -8,6 +8,7 @@
 #include "output/progress.hpp"
 
 #include <CLI/CLI.hpp>
+#include <nlohmann/json.hpp>
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -342,5 +343,59 @@ TEST_CASE("stdin 及 verify - 全程只绘制累计字节") {
         CHECK(result.err.find("%") == std::string::npos);
         CHECK(result.err.find("[") == std::string::npos);
         CHECK(result.err.find('\n') == std::string::npos);
+    }
+}
+
+TEST_CASE("v2 目录结构与两份离线清单比较不依赖仍在原处的根") {
+    Tree tree;
+    const auto root = tree.root / "tree";
+    const auto left = tree.root / "old.json", right = tree.root / "new.json";
+    std::filesystem::create_directories(root / "nested" / "empty");
+    const auto snapshot = [&](const std::filesystem::path& file) {
+        const auto result = invoke({"manifest", "--directories", utf8(root), "--json"});
+        REQUIRE(result.code == 0);
+        std::ofstream(file, std::ios::binary) << result.out;
+    };
+    snapshot(left);
+    std::filesystem::rename(root / "a.txt", root / "new.txt");
+    std::filesystem::rename(root / "nested" / "empty", root / "moved");
+    snapshot(right);
+    const auto verify = invoke({"verify", "--strict", utf8(left), "--json"});
+    REQUIRE(verify.code == 1);
+    const auto check = nlohmann::json::parse(verify.out);
+    CHECK(check["result"]["missing"] == 2);
+    CHECK(check["result"]["extra"] == 2);
+    std::filesystem::rename(root, tree.root / "absent");
+    const auto diff = invoke({"diff", "--manifests", "--renames", utf8(left), utf8(right), "--json"});
+    REQUIRE(diff.code == 1);
+    CHECK(diff.err.empty());
+    const auto doc = nlohmann::json::parse(diff.out);
+    CHECK(doc["error"]["code"] == "not_equal");
+    const auto& result = doc["result"];
+    CHECK(result["unchanged_count"] == 2);
+    CHECK(result["added_directories"].at(0) == "moved");
+    CHECK(result["removed_directories"].at(0) == "nested/empty");
+    const auto& candidate = result["rename_candidates"].at(0);
+    CHECK(candidate["removed"].at(0) == "a.txt");
+    CHECK(candidate["added"].at(0) == "new.txt");
+    CHECK(candidate["size"] == 4);
+    CHECK(invoke({"diff", "--manifests", "-q", utf8(left), utf8(left)}).out.empty());
+    CHECK(invoke({"verify", utf8(left), "--json"}).code == 4);
+    CHECK(invoke({"verify", "--root", utf8(tree.root / "absent"), utf8(right), "--json"}).code == 0);
+}
+
+TEST_CASE("离线参数冲突先于清单读取") {
+    for (auto args : std::vector<std::vector<std::string>>{
+             {"diff", "--renames", "absent", "also-absent"},
+             {"diff", "--manifests", "--progress", "absent", "also-absent"},
+             {"diff", "--manifests", "--exclude", "*", "absent", "also-absent"},
+             {"diff", "--manifests", "absent", "-"}}) {
+        args.emplace_back("--json");
+        const auto result = invoke(std::move(args));
+        CHECK(result.code == 2);
+        CHECK(result.err.empty());
+        const auto doc = nlohmann::json::parse(result.out);
+        CHECK(doc["error"]["code"] == "usage_error");
+        CHECK(doc["result"].is_null());
     }
 }

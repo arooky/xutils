@@ -23,7 +23,7 @@ exe, repo = a.executable.resolve(), a.repo.resolve()
 a.out.mkdir(parents=True, exist_ok=False)
 records, groups = [], []
 sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
-version = '0.13.2'
+version = '0.14.0'
 
 def run(args, expected=0, body=b'', cwd=repo):
     result = subprocess.run([str(exe), *map(str, args)], input=body, cwd=cwd,
@@ -52,6 +52,8 @@ def examples():
             (root / folder).mkdir()
             for name in ('one', 'two'):
                 (root / folder / name).write_bytes(b'abc')
+            snapshot = 'before.json' if folder == 'demo' else 'after.json'
+            (root / snapshot).write_bytes(run(['manifest', folder, '--json'], cwd=root).stdout)
         run_examples(root)
 
 def run_examples(root):
@@ -68,6 +70,84 @@ def run_examples(root):
                 if args[0] == 'hashx': args = args[1:]
                 expected = 1 if args[0] == 'compare' and args[-1] == 'changed.txt' else 0
                 body = run(args, expected, body, cwd=root).stdout
+
+def offline_tasks():
+    with tempfile.TemporaryDirectory(prefix='hashx-offline-') as temp:
+        root = Path(temp)
+        tree = root/'资料 A'
+        (tree/'nested'/'empty').mkdir(parents=True)
+        for name in ('a', 'b', 'unchanged', 'change'):
+            (tree/name).write_bytes(b'old')
+        def snapshot(*flags):
+            return jr(['manifest', *flags, tree], cwd=root)
+        def save(name, value):
+            (root/name).write_text(json.dumps(value, ensure_ascii=False), encoding='utf-8')
+        def compare(left, right, expected=0, *flags):
+            return jr(['diff', '--manifests', *flags, left, right], expected, cwd=root)
+        v1 = snapshot()
+        assert 'directories' not in v1['result']
+        save('legacy.json', v1)
+        first = snapshot('--directories')
+        assert first['result']['directories'] == ['nested', 'nested/empty']
+        assert first['result']['directory_count'] == 2
+        assert snapshot('--directories', '--exclude', 'nested')['result']['directories'] == []
+        assert b'dir  nested/empty/' in run(['manifest', '--directories', tree], cwd=root).stdout
+        save('first.json', first)
+        ok = jr(['verify', 'first.json', '--strict'], cwd=root)['result']
+        assert ok['matched'] == ok['checked'] == 6 and len(ok['directories']) == 2
+        (tree/'nested'/'empty').rmdir()
+        (tree/'other').mkdir()
+        dirs = jr(['verify', 'first.json', '--strict'], 1, cwd=root)['result']
+        assert dirs['missing'] == dirs['extra'] == 1
+        assert [(d['path'], d['status']) for d in dirs['directories']] == [
+            ('nested','match'), ('nested/empty','missing'), ('other','extra')]
+        assert run(['verify', '-q', 'first.json'], 1, cwd=root).stdout.strip() == b'nested/empty/'
+        filtered = jr(['verify', 'first.json', '--strict', '--exclude', 'other'], 1, cwd=root)['result']
+        assert filtered['extra'] == 0 and filtered['missing'] == 1
+        (tree/'nested'/'empty').write_bytes(b'now a file')
+        assert jr(['verify', 'first.json'], 1, cwd=root)['result']['directories'][1]['error']['code'] == 'not_directory'
+        (tree/'a').rename(tree/'y')
+        (tree/'b').rename(tree/'z')
+        (tree/'change').write_bytes(b'new')
+        second = snapshot('--directories')
+        save('second.json', second)
+        assert jr(['manifest', '--directories', tree/'change'], 3, cwd=root)['result'] is None
+        tree.rename(root/'已移走')
+        assert compare('legacy.json', 'legacy.json')['result']['unchanged_count'] == 4
+        assert compare('first.json', 'first.json')['result']['unchanged_directory_count'] == 2
+        assert run(['diff', '--manifests', '-q', 'first.json', 'first.json'], cwd=root).stdout == b''
+        diff = compare('first.json', 'second.json', 1, '--renames', '-q')
+        assert diff['error']['code'] == 'not_equal'
+        d = diff['result']
+        assert [d[k+'_count'] for k in ('added','removed','changed','unchanged')] == [3,2,1,1]
+        assert d['added_directories'] == ['other'] and d['removed_directories'] == ['nested/empty']
+        assert d['added'] == ['nested/empty','y','z'] and d['changed'][0]['path'] == 'change'
+        assert d['rename_candidates'] == [dict(hash=hashlib.sha256(b'old').hexdigest(), size=3,
+                                               removed=['a','b'], added=['y','z'])]
+        assert 'rename_candidates' not in compare('first.json', 'second.json', 1)['result']
+        human = run(['diff', '--manifests', '--renames', 'first.json', 'second.json'], 1, cwd=root)
+        assert '改名候选' in human.stdout.decode() and '未变 1' in human.stdout.decode() and not human.stderr
+        assert compare('legacy.json', 'first.json', 3)['error']['code'] == 'invalid_manifest'
+        assert compare('absent', 'first.json', 4)['result'] is None
+        assert compare('-', 'first.json', 2)['result'] is None
+        for flags in (['--exclude','*'], ['--progress'], ['-a','md5']):
+            assert compare('first.json', 'second.json', 2, *flags)['result'] is None
+        assert jr(['diff', '--renames', 'a', 'b'], 2, cwd=root)['result'] is None
+        for changes in [dict(algorithm='blake3'), dict(algorithm='bad'), dict(errors=[{}]),
+                        dict(directory_count=99), dict(directories=['nested','nested']),
+                        dict(directories=['a','nested']), dict(directories=['lost/dir','nested']),
+                        dict(directories=['../x','nested']), dict(file_count=1),
+                        dict(files=first['result']['files']*2, file_count=8),
+                        dict(files=[dict(path='a', size=1, hash='invalid')], file_count=1)]:
+            save('bad.json', dict(first, result=dict(first['result'], **changes)))
+            assert compare('first.json', 'bad.json', 3)['error']['code'] == 'invalid_manifest'
+        # 超过分页阈值，逆序输入、大小写不同的摘要、旧根不存在，多对多只产生一个候选组。
+        for prefix in ('L','R'):
+            rows = [dict(path=prefix+str(i), size=0, hash=('A' if prefix=='L' else 'a')*64) for i in range(1100,0,-1)]
+            save(prefix, dict(v1, result=dict(v1['result'], file_count=len(rows), files=rows)))
+        group = compare('L','R',1,'--renames')['result']['rename_candidates']
+        assert len(group) == 1 and len(group[0]['added']) == len(group[0]['removed']) == 1100
+        assert group[0]['removed'] == sorted(group[0]['removed'])
 
 def common_tasks():
     with tempfile.TemporaryDirectory(prefix='hashx-tasks-') as temp:
@@ -221,7 +301,7 @@ def resources():
         diff = json.loads(stdout.read_bytes())['result']
         assert all(diff[key] == [] for key in ('added', 'removed', 'changed', 'errors'))
 
-for name, action in [('全部根子帮助例', examples), ('两项用户任务', common_tasks), ('安全负例', security),
+for name, action in [('全部根子帮助例', examples), ('两项用户任务', common_tasks), ('离线清单与目录结构', offline_tasks), ('安全负例', security),
                      *(([('资源与输入范围', resources)]) if a.resource else [])]:
     try: action(); groups.append(dict(name=name, status='passed'))
     except Exception as error: groups.append(dict(name=name, status='failed', error=repr(error)))

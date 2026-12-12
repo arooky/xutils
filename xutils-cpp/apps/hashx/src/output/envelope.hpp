@@ -27,6 +27,6 @@ struct ParsedManifest {
 };
 
 ParsedManifest parse_manifest_envelope(std::string_view json_text);
-ParsedManifest parse_manifest_stream(std::istream& input);
+ParsedManifest parse_manifest_stream(std::istream& input, bool offline = false);
 
 }  // namespace hashx::output

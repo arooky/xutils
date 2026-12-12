@@ -280,8 +280,9 @@ output::CompareReport exec_compare(const GlobalOptions& opts, const std::string&
 }
 
 output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::string& root, bool follow,
-                                     std::span<const std::string> exclude) {
+                                     std::span<const std::string> exclude, bool directories) {
     output::ManifestReport report;
+    if (directories) report.schema = output::structure_schema;
     report.algorithm = canon_algo(opts.algorithm);
     report.root = root;
     if (const auto bad = first_bad_exclude(exclude)) {
@@ -289,7 +290,8 @@ output::ManifestReport exec_manifest(const GlobalOptions& opts, const std::strin
         report.error = output::ErrorInfo{"invalid_exclude", *bad};
         return report;
     }
-    const auto walked = core::walk_manifest(root, require_algo(opts.algorithm), follow, exclude, opts.progress_callback);
+    const auto walked = core::walk_manifest(root, require_algo(opts.algorithm), follow, exclude, opts.progress_callback,
+                                            directories ? &report.directories : nullptr);
     report.exit_code = walked.exit_code;
     report.root = walked.root;
     for (const auto& f : walked.files) {
@@ -403,6 +405,44 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
 
     namespace fs = std::filesystem;
     const auto root_path = core::utf8_to_path(report.root);
+    core::ListedFiles listed;
+    core::DiskRows<std::string> directories;
+    report.structure = parsed.report.schema == output::structure_schema;
+    if (report.structure) {
+        const auto root = core::inspect_path(report.root);
+        if (root.kind != core::PathKind::Directory) {
+            report.exit_code = root.kind == core::PathKind::RegularFile ? core::kExitInvalid : root.exit_code;
+            const auto code = report.exit_code == core::kExitNotFound ? "not_found" :
+                              report.exit_code == core::kExitPermission ? "permission_denied" : "invalid_input";
+            report.error = output::ErrorInfo{code, "无法核对清单目录根：" + report.root};
+            report.suppress_result = true;
+            return report;
+        }
+        if (strict) listed = core::list_regular_relpaths(report.root, false, exclude, &directories);
+        for (const auto& path : parsed.report.directories) {
+            // 对无法完整扫描的目录只报告下方的具体错误，避免同一路径同时出现成功与失败。
+            if (listed.errors.contains(path)) continue;
+            const auto full = (root_path / core::utf8_to_path(path)).u8string();
+            const auto info = core::inspect_path(std::string_view(reinterpret_cast<const char*>(full.data()), full.size()));
+            output::VerifyFileJson row;
+            row.path = path;
+            ++report.checked;
+            if (info.kind == core::PathKind::Directory) {
+                row.status = "match";
+                ++report.matched;
+            } else if (info.kind == core::PathKind::Missing) {
+                row.status = "missing";
+                ++report.missing;
+            } else {
+                row.status = "error";
+                const auto code = info.kind == core::PathKind::Permission ? "permission_denied" :
+                                  info.kind == core::PathKind::IoError ? "io_error" : "not_directory";
+                row.error = output::ErrorInfo{code, "无法确认清单目录：" + path};
+                ++report.errored;
+            }
+            report.directories.push_back(row);
+        }
+    }
 
     std::optional<std::uint64_t> total = manifest_file == "-" ? std::nullopt
                                                            : std::optional<std::uint64_t>(0);
@@ -449,7 +489,33 @@ output::VerifyReport exec_verify(const GlobalOptions& opts, const std::string& m
     }
 
     if (strict) {
-        const auto listed = core::list_regular_relpaths(report.root, false, exclude);
+        if (!report.structure) listed = core::list_regular_relpaths(report.root, false, exclude);
+        if (report.structure) {
+            if (listed.exit_code != 0 && !listed.top_code.empty()) {
+                report.exit_code = listed.exit_code;
+                report.error = output::ErrorInfo{listed.top_code, listed.top_message};
+                report.suppress_result = true;
+                return report;
+            }
+            for (const auto& rel : directories) {
+                if (parsed.report.directories.contains(rel) || listed.errors.contains(rel)) continue;
+                output::VerifyFileJson row;
+                row.path = rel;
+                row.status = "extra";
+                row.error = output::ErrorInfo{"extra", "清单未收录的多余目录"};
+                ++report.extra;
+                report.directories.push_back(row);
+            }
+            for (const auto& issue : listed.errors) {
+                output::VerifyFileJson row;
+                row.path = issue.path;
+                row.status = "error";
+                row.error = output::ErrorInfo{issue.code, issue.message};
+                ++report.errored;
+                ++report.checked;
+                report.directories.push_back(row);
+            }
+        }
         for (const auto& rel : listed.paths) {
             if (parsed.report.files.contains(rel)) {
                 continue;
@@ -497,6 +563,118 @@ output::DuplicatesReport exec_duplicates(const GlobalOptions& opts, const std::s
         } else {
             report.error = output::ErrorInfo{"partial_failure", "存在被跳过的子项"};
         }
+    }
+    return report;
+}
+
+namespace {
+
+// 两个有序序列逐项归并。内存只保留当前记录，文件与目录使用相同的路径比较。
+template<class Rows, class Path, class OnlyLeft, class OnlyRight, class Both>
+void merge_entries(const Rows& before, const Rows& after, Path path, OnlyLeft removed, OnlyRight added, Both common) {
+    auto a = before.begin(), b = after.begin();
+    const auto end_a = before.end(), end_b = after.end();
+    while (a != end_a || b != end_b) {
+        if (b == end_b || (a != end_a && path(*a) < path(*b))) {
+            removed(*a);
+            ++a;
+        } else if (a == end_a || path(*b) < path(*a)) {
+            added(*b);
+            ++b;
+        } else {
+            common(*a, *b);
+            ++a;
+            ++b;
+        }
+    }
+}
+
+std::string normalized_digest(std::string key) {
+    for (auto& c : key) {
+        if (c >= 'A' && c <= 'F') c = static_cast<char>(c + ('a' - 'A'));
+    }
+    return key;
+}
+
+std::string digest_key(const output::ManifestFileJson& row) {
+    return normalized_digest(row.hash) + ":" + std::to_string(row.size);
+}
+
+}  // namespace
+
+output::DiffReport exec_manifest_diff(const GlobalOptions& opts, const std::string& left, const std::string& right,
+                                      bool renames) {
+    output::DiffReport report;
+    report.left = left;
+    report.right = right;
+    const auto fail = [&](int status, const std::string& code, const std::string& message) {
+        report.exit_code = status;
+        report.error = output::ErrorInfo{code, message};
+        report.suppress_result = true;
+    };
+    if (left == "-" || right == "-") {
+        fail(core::kExitUsage, "usage_error", "--manifests 需要两个 JSON 清单文件，不接受标准输入");
+        return report;
+    }
+    const auto read = [&](const std::string& path, output::ManifestReport& target) {
+        const auto info = core::inspect_path(path);
+        if (info.kind != core::PathKind::RegularFile) {
+            const auto code = info.kind == core::PathKind::Missing ? "not_found" :
+                              info.kind == core::PathKind::Permission ? "permission_denied" :
+                              info.kind == core::PathKind::IoError ? "io_error" : "invalid_manifest";
+            fail(info.exit_code, code, "清单不是可读普通文件：" + path);
+            return false;
+        }
+        core::FileInput stream(info.native);
+        if (!stream.ok()) {
+            fail(stream.exit_code, stream.error_code, "无法打开清单：" + path);
+            return false;
+        }
+        auto parsed = output::parse_manifest_stream(stream.stream(), true);
+        if (!parsed.ok) {
+            fail(parsed.error_code == "io_error" ? core::kExitNo : core::kExitInvalid, parsed.error_code,
+                 path + "：" + parsed.error_message);
+            return false;
+        }
+        target = std::move(parsed.report);
+        return true;
+    };
+    output::ManifestReport a, b;
+    if (!read(left, a) || !read(right, b)) return report;
+    if (a.schema != b.schema || a.algorithm != b.algorithm) {
+        fail(core::kExitInvalid, "invalid_manifest", "两份清单的格式版本与算法必须一致");
+        return report;
+    }
+    if (opts.algorithm_explicit && !ascii_ieq(opts.algorithm, a.algorithm)) {
+        fail(core::kExitUsage, "usage_error", "--algorithm 与清单内算法不一致");
+        return report;
+    }
+    report.algorithm = a.algorithm;
+    auto& delta = report.offline.emplace();
+    delta.schema = a.schema;
+    delta.renames = renames;
+    merge_entries(a.files, b.files, [](const auto& item) -> std::string_view { return item.path; },
+        [&](const auto& old_file) {
+            report.removed.push_back(old_file.path);
+            if (renames) delta.old_paths.append(digest_key(old_file), old_file.path);
+        },
+        [&](const auto& new_file) {
+            report.added.push_back(new_file.path);
+            if (renames) delta.new_paths.append(digest_key(new_file), new_file.path);
+        },
+        [&](const auto& old_file, const auto& new_file) {
+            if (old_file.size != new_file.size || !ascii_ieq(old_file.hash, new_file.hash)) {
+                report.changed.push_back({old_file.path, normalized_digest(old_file.hash), normalized_digest(new_file.hash)});
+            } else ++delta.unchanged;
+        });
+    merge_entries(a.directories, b.directories, [](const auto& path) -> std::string_view { return path; },
+        [&](const auto& path) { delta.removed_directories.push_back(path); },
+        [&](const auto& path) { delta.added_directories.push_back(path); },
+        [&](const auto&, const auto&) { ++delta.unchanged_directories; });
+    if (!report.added.empty() || !report.removed.empty() || !report.changed.empty() ||
+        !delta.added_directories.empty() || !delta.removed_directories.empty()) {
+        report.exit_code = core::kExitNo;
+        report.error = output::ErrorInfo{"not_equal", "两份清单不同"};
     }
     return report;
 }

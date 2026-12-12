@@ -114,6 +114,9 @@ for spec in 'verify --root' 'hash --files-from' 'hash --files0-from'; do
   check "$option=space name.txt" "$command" "$option=sp"
   check normal.txt "$command" "$option" '' n
  done
+check --directories manifest --d
+check --manifests diff --m
+check --renames diff --manifests --r
 empty manifest --exclude ''
 empty manifest --exclude=sp
 empty verify --strict --exclude = sh

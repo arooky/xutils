@@ -35,7 +35,7 @@ VERSION_UPDATES = {
     "envx": ("0.6.0", "0.7.0", 2),
     "gitrecent": ("0.7.0", "0.8.0", 5),
     "gitwhy": ("0.6.0", "0.7.0", 6),
-    "hashx": (r"0\.13\.0", r"0\.13\.2", 2),
+    "hashx": (r"0\.13\.0", r"0\.14\.0", 2),
     "headx": (r"0\.14\.2", r"0\.14\.4", 1),
     "jsoncheck": ("0.8.0", "0.10.0", 5),
     "kvx": ("0.8.0", "0.10.0", 5),
@@ -324,6 +324,29 @@ def verify_structure(original, run):
             first_example = "hashx samples/fixtures/tree/src/main.cpp"
             assert expected_chunk.count(first_example) == 1
             expected_chunk = expected_chunk.replace(first_example, r"hashx before\.txt")
+            anchor = "        Invoke-Case -Name 'verify 缺省忽略多余文件' -Exe $Hashx -Expect 0 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""        Invoke-Case -Name 'manifest --directories 记录目录结构' -Exe $Hashx -Expect 0 `
+            -CliArgs @('manifest', '--directories', '--json', $hashxStrictTmp) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.schema -ceq 'hashx/manifest/v2' -and
+                    $o.result.directory_count -eq 1 -and $o.result.directories[0] -ceq 'tree'
+            }
+
+        Invoke-Case -Name 'diff --manifests 只比较历史清单' -Exe $Hashx -Expect 0 `
+            -CliArgs @('diff', '--manifests', '--renames', '--json', $manFile, $manFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.mode -ceq 'manifests' -and
+                    $o.result.unchanged_count -eq 1 -and $o.result.added_count -eq 0 -and
+                    @($o.result.rename_candidates).Count -eq 0 -and $r.StdErr.Length -eq 0
+            }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "headx":
             # 同一用例同时断言正则版本和 JSON 字符串，只更新各一处。
             assert expected_chunk.count("0.14.2") == 1

@@ -123,6 +123,9 @@ try {
             Assert-NoCompletion $line
         }
         Assert-Completion 'hashx manifest --f' '--follow'
+        Assert-Completion 'hashx manifest --d' '--directories'
+        Assert-Completion 'hashx diff --m' '--manifests'
+        Assert-Completion 'hashx diff --manifests --r' '--renames'
         Assert-Completion 'hashx compare --f' '--fast'
         Assert-Completion 'hashx duplicates --q' '--quick'
         Assert-Completion 'hashx diff --e' '--exclude'

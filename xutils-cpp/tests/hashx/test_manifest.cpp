@@ -5,6 +5,7 @@
 #include <doctest/doctest.h>
 
 #include <string>
+#include <sstream>
 
 namespace {
 
@@ -127,4 +128,22 @@ TEST_CASE("parse_gnu_checksum 仍接受绝对路径") {
     const auto posix = hashx::core::parse_gnu_checksum(std::string(hex) + "  /tmp/abs.txt\n");
     CHECK(posix.ok);
     CHECK(posix.file.files[0].path == "/tmp/abs.txt");
+}
+
+TEST_CASE("v2 拒绝不完整结构，离线清单必须完整且摘要有效") {
+    const auto offline = [](std::string text) {
+        std::istringstream input{std::move(text)};
+        return hashx::output::parse_manifest_stream(input, true);
+    };
+    for (const auto files : {R"([{"path":"x","size":0,"hash":"zz"}])", R"([{"path":"x","size":0}])",
+                             R"([{"path":"x","size":0,"size":1,"hash":"00"}])"}) {
+        CHECK_FALSE(offline(manifest_with_files(files)).ok);
+    }
+    const std::string v2 = R"({"tool":"hashx","command":"manifest","result":{"schema":"hashx/manifest/v2","root":".","algorithm":"md5","files":[],"directory_count":1,"directories":)";
+    CHECK(offline(v2 + R"(["empty"]}})").ok);
+    CHECK_FALSE(offline(v2 + R"(["missing/child"]}})").ok);
+    CHECK_FALSE(offline(v2 + R"(["."]}})").ok);
+    CHECK_FALSE(offline(v2 + R"([false]}})").ok);
+    CHECK_FALSE(offline(v2 + R"(["empty"],"errors":[{}]}})").ok);
+    CHECK_FALSE(offline(v2 + R"(["a"],"directories":["empty"]}})").ok);
 }

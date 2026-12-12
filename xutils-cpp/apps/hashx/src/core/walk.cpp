@@ -58,7 +58,8 @@ void add_file(ManifestWalk& out, std::string_view display_rel, std::string_view 
 
 }  // namespace
 
-ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::span<const std::string> exclude) {
+ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::span<const std::string> exclude,
+                                  DiskRows<std::string>* directories) {
     ListedFiles out;
     if (root_utf8.empty()) {
         out.exit_code = kExitInvalid;
@@ -111,6 +112,7 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
                 next_anc.insert(*id);
             }
         }
+        if (directories) directories->push_back(rel);
         const auto text = child.u8string();
         dirs.push_back(PendingDir{std::string(reinterpret_cast<const char*>(text.data()), text.size()), std::move(next_anc)});
     };
@@ -165,6 +167,11 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
                 out.exit_code = std::max(out.exit_code, kExitNo);
                 continue;
             }
+            if (directories && st_ec) {
+                out.errors.push_back(ManifestSkip{rel, "io_error", "无法读取目录项：" + rel});
+                out.exit_code = kExitNo;
+                continue;
+            }
             if (std::filesystem::is_directory(entry_st)) {
                 enqueue_dir(p, job.ancestors, rel);
                 continue;
@@ -174,9 +181,15 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
             }
             out.paths.push_back(rel);
         }
+        if (directories && it_ec) {
+            const auto rel = dir == root_path ? "." : generic_relative_utf8(dir, root_path);
+            out.errors.push_back(ManifestSkip{rel, "io_error", "目录枚举中断：" + rel});
+            out.exit_code = kExitNo;
+        }
     }
 
     sort_rel_paths(out.paths);
+    if (directories) sort_rel_paths(*directories);
     if (!out.errors.empty() && out.exit_code == kExitOk) {
         out.exit_code = kExitNo;
     }
@@ -184,7 +197,7 @@ ListedFiles list_regular_relpaths(std::string_view root_utf8, bool follow, std::
 }
 
 ManifestPlan prepare_manifest(std::string_view root_utf8, bool follow,
-                              std::span<const std::string> exclude, bool measure) {
+                              std::span<const std::string> exclude, bool measure, DiskRows<std::string>* directories) {
     ManifestPlan plan;
     auto& out = plan.report;
     out.root = std::string(root_utf8);
@@ -214,6 +227,12 @@ ManifestPlan prepare_manifest(std::string_view root_utf8, bool follow,
             out.top_message = probed.message;
             return plan;
         }
+        if (directories) {
+            out.exit_code = kExitInvalid;
+            out.top_code = "invalid_input";
+            out.top_message = "--directories 要求目录根";
+            return plan;
+        }
         auto parent = root_path.parent_path();
         if (parent.empty()) {
             out.root = ".";
@@ -225,7 +244,7 @@ ManifestPlan prepare_manifest(std::string_view root_utf8, bool follow,
         plan.inputs.push_back({std::string(reinterpret_cast<const char*>(name.data()), name.size()),
                                std::string(root_utf8)});
     } else {
-        const auto listed = list_regular_relpaths(root_utf8, follow, exclude);
+        const auto listed = list_regular_relpaths(root_utf8, follow, exclude, directories);
         out.exit_code = listed.exit_code;
         out.top_code = listed.top_code;
         out.top_message = listed.top_message;
@@ -257,8 +276,9 @@ ManifestWalk hash_manifest(ManifestPlan plan, Algorithm algorithm, ProgressTrack
 }
 
 ManifestWalk walk_manifest(std::string_view root_utf8, Algorithm algorithm, bool follow,
-                           std::span<const std::string> exclude, const ProgressCallback& callback) {
-    auto plan = prepare_manifest(root_utf8, follow, exclude, static_cast<bool>(callback));
+                           std::span<const std::string> exclude, const ProgressCallback& callback,
+                           DiskRows<std::string>* directories) {
+    auto plan = prepare_manifest(root_utf8, follow, exclude, static_cast<bool>(callback), directories);
     ProgressTracker progress(callback, plan.inputs.size(), plan.total_bytes);
     return hash_manifest(std::move(plan), algorithm, progress);
 }

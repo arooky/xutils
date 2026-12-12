@@ -9,7 +9,7 @@ if ($needHashx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Hashx -Expect 0 `
         -CliArgs @('-V') -UseArgumentList `
         -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match '^hashx 0\.13\.2\r?\n$' }
+        -Validate { param($r) $r.StdOut -match '^hashx 0\.14\.0\r?\n$' }
 
     foreach ($shell in @('bash', 'zsh', 'pwsh')) {
         Invoke-Case -Name "completion $shell 静态工件" -Exe $Hashx -Expect 0 `
@@ -19,7 +19,7 @@ if ($needHashx) {
     }
     Invoke-Case -Name 'man 静态 roff' -Exe $Hashx -Expect 0 `
         -CliArgs @('man') -RequiresPath $Hashx -SkipReason $HashxSkipReason `
-        -Validate { param($r) $r.StdOut -match '\.TH HASHX' -and $r.StdOut -match '0\.13\.2' -and $r.StdOut -match '\.SH 退出状态' -and [string]::IsNullOrEmpty($r.StdErr) }
+        -Validate { param($r) $r.StdOut -match '\.TH HASHX' -and $r.StdOut -match '0\.14\.0' -and $r.StdOut -match '\.SH 退出状态' -and [string]::IsNullOrEmpty($r.StdErr) }
     Invoke-Case -Name 'completion 未知 shell' -Exe $Hashx -Expect 2 `
         -CliArgs @('completion', 'fish') -RequiresPath $Hashx -SkipReason $HashxSkipReason
     Invoke-Case -Name 'man 不支持 JSON' -Exe $Hashx -Expect 2 `
@@ -357,6 +357,25 @@ if ($needHashx) {
         }
         $extra = Join-Path $hashxStrictTree 'extra.bin'
         [System.IO.File]::WriteAllText($extra, "extra`n", $utf8)
+
+        Invoke-Case -Name 'manifest --directories 记录目录结构' -Exe $Hashx -Expect 0 `
+            -CliArgs @('manifest', '--directories', '--json', $hashxStrictTmp) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.schema -ceq 'hashx/manifest/v2' -and
+                    $o.result.directory_count -eq 1 -and $o.result.directories[0] -ceq 'tree'
+            }
+
+        Invoke-Case -Name 'diff --manifests 只比较历史清单' -Exe $Hashx -Expect 0 `
+            -CliArgs @('diff', '--manifests', '--renames', '--json', $manFile, $manFile) `
+            -RequiresPath $Hashx -SkipReason $HashxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.mode -ceq 'manifests' -and
+                    $o.result.unchanged_count -eq 1 -and $o.result.added_count -eq 0 -and
+                    @($o.result.rename_candidates).Count -eq 0 -and $r.StdErr.Length -eq 0
+            }
 
         Invoke-Case -Name 'verify 缺省忽略多余文件' -Exe $Hashx -Expect 0 `
             -CliArgs @('verify', '--root', $hashxStrictTree, $manFile) `

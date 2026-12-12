@@ -125,7 +125,9 @@ inline std::string_view help_examples(std::string_view command) {
 示例：
   hashx manifest demo --json
   hashx manifest --exclude "docs" demo
+  hashx manifest --directories demo --json
 
+--directories 把空目录和中间目录一起写入 v2 清单，保存结构时请用 --json。
 缺省不进入目录链接；--follow 允许进入并防止循环。结果输出到标准输出，可用重定向保存。
 )";
     if (command == "verify") return R"(
@@ -133,8 +135,9 @@ inline std::string_view help_examples(std::string_view command) {
 示例：
   hashx manifest demo --json | hashx verify -
   hashx manifest demo --json | hashx verify --strict -
+  hashx manifest --directories demo --json | hashx verify --strict -
 
-退出 0 表示核对通过，1 表示不一致或存在读取失败。--strict 还检查未收录文件；--root 指定核对目录。
+退出 0 表示核对通过，1 表示不一致或存在读取失败。--strict 还检查未收录文件，v2 同时检查目录；--root 指定核对目录。
 )";
     if (command == "duplicates") return R"(
 在 demo 目录中放入两个内容相同的文件。
@@ -145,12 +148,14 @@ inline std::string_view help_examples(std::string_view command) {
 只列出内容相同的文件，不删除文件。--quick 先按大小分组，再比较可能重复的文件。
 )";
     if (command == "diff") return R"(
-准备 demo 和它的副本 backup，示例比较两个目录。
+准备 demo 和它的副本 backup，将两次 manifest --json 输出分别保存为 before.json 和 after.json。
 示例：
   hashx diff demo backup
   hashx diff --exclude "docs" demo backup
+  hashx diff --manifests --renames before.json after.json
 
 按相对路径与内容报告新增、删除和变化；退出 0 表示相同，1 表示不同。
+--manifests 只读两份同格式同算法清单。--renames 列出同摘要、同大小的候选，无法确认实际改名。
 )";
     return kHelpFooter;
 }

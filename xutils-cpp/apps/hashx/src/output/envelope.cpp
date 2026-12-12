@@ -200,9 +200,14 @@ void write_manifest(std::ostream& out, std::ostream& err, const ManifestReport& 
         if (report.exit_code == 2 || report.exit_code == 3 || report.exit_code == 4 || report.exit_code == 5) {
             dump(out, envelope("manifest", false, nullptr, report.error)); return;
         }
-        const nlohmann::json metadata{{"schema", report.schema}, {"algorithm", report.algorithm}, {"root", report.root},
+        nlohmann::json metadata{{"schema", report.schema}, {"algorithm", report.algorithm}, {"root", report.root},
                                       {"file_count", report.files.size()}};
+        if (report.schema == structure_schema) metadata["directory_count"] = report.directories.size();
         dump_result(out, "manifest", report.exit_code == 0, report.error, metadata, [&] {
+            if (report.schema == structure_schema) {
+                json_array(out, "directories", report.directories, [](const auto& path) { return nlohmann::json(path); });
+                out << ',';
+            }
             json_array(out, "files", report.files, [](const ManifestFileJson& row) {
                 return nlohmann::json{{"path", row.path}, {"size", row.size}, {"hash", row.hash}}; });
             out << ','; json_array(out, "errors", report.errors, skip_json);
@@ -214,6 +219,7 @@ void write_manifest(std::ostream& out, std::ostream& err, const ManifestReport& 
         }
         return;
     }
+    for (const auto& path : report.directories) out << "dir  " << path << "/\n";
     for (const auto& f : report.files) {
         out << f.hash << "  " << f.path << '\n';
     }
@@ -233,13 +239,22 @@ void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& repo
         const nlohmann::json metadata{{"algorithm", report.algorithm}, {"manifest", report.manifest}, {"root", report.root},
             {"checked", report.checked}, {"matched", report.matched}, {"mismatched", report.mismatched},
             {"missing", report.missing}, {"errored", report.errored}, {"extra", report.extra}};
-        dump_files(out, "verify", report.exit_code == 0, report.error, metadata, report.files,
-                   [](const VerifyFileJson& row) {
-                       return nlohmann::json{{"path", row.path}, {"status", row.status},
-                           {"expected", row.expected ? nlohmann::json(*row.expected) : nlohmann::json(nullptr)},
-                           {"actual", row.actual ? nlohmann::json(*row.actual) : nlohmann::json(nullptr)},
-                           {"error", row.error ? error_json(*row.error) : nlohmann::json(nullptr)}};
-                   });
+        dump_result(out, "verify", report.exit_code == 0, report.error, metadata, [&] {
+            const auto encode = [](const VerifyFileJson& row) {
+                return nlohmann::json{{"path", row.path}, {"status", row.status},
+                                      {"error", row.error ? error_json(*row.error) : nlohmann::json(nullptr)}};
+            };
+            if (report.structure) {
+                json_array(out, "directories", report.directories, encode);
+                out << ',';
+            }
+            json_array(out, "files", report.files, [&](const VerifyFileJson& row) {
+                auto item = encode(row);
+                item["expected"] = row.expected ? nlohmann::json(*row.expected) : nlohmann::json(nullptr);
+                item["actual"] = row.actual ? nlohmann::json(*row.actual) : nlohmann::json(nullptr);
+                return item;
+            });
+        });
         return;
     }
     if (null_result) {
@@ -249,20 +264,20 @@ void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& repo
         return;
     }
     const bool color = color_on(opts);
-    for (const auto& f : report.files) {
+    const auto write_item = [&](const VerifyFileJson& f, const std::string& path) {
         const bool match = f.status == "match";
         if (opts.quiet && match) {
-            continue;
+            return;
         }
         if (opts.quiet && !match) {
-            out << f.path << '\n';
-            continue;
+            out << path << '\n';
+            return;
         }
         const char* label = match ? "OK" : "FAILED";
         if (color) {
-            out << f.path << ": " << (match ? "\x1b[32mOK\x1b[0m" : "\x1b[31mFAILED\x1b[0m") << '\n';
+            out << path << ": " << (match ? "\x1b[32mOK\x1b[0m" : "\x1b[31mFAILED\x1b[0m") << '\n';
         } else {
-            out << f.path << ": " << label << '\n';
+            out << path << ": " << label << '\n';
         }
         if (!match && opts.verbose > 0 && !opts.quiet) {
             if (f.expected) {
@@ -275,7 +290,9 @@ void write_verify(std::ostream& out, std::ostream& err, const VerifyReport& repo
                 err << "  " << f.error->message << '\n';
             }
         }
-    }
+    };
+    for (const auto& d : report.directories) write_item(d, d.path + "/");
+    for (const auto& f : report.files) write_item(f, f.path);
 }
 
 void write_duplicates(std::ostream& out, std::ostream& err, const DuplicatesReport& report, const RenderOptions& opts) {
@@ -318,14 +335,59 @@ void write_duplicates(std::ostream& out, std::ostream& err, const DuplicatesRepo
     }
 }
 
+namespace {
+
+// 分别扫描两侧有序分组，键相同时才报告一次。多对多候选既不配对，也不展开成笛卡尔积。
+template<class Emit>
+void rename_candidates(const OfflineDiff& diff, Emit emit) {
+    auto a = diff.old_paths.begin(), b = diff.new_paths.begin();
+    while (a != diff.old_paths.end() && b != diff.new_paths.end()) {
+        if (a->hash < b->hash) ++a;
+        else if (b->hash < a->hash) ++b;
+        else {
+            const auto pos = a->hash.find(':');
+            emit(a->hash.substr(0, pos), a->hash.substr(pos + 1), a->paths, b->paths);
+            ++a;
+            ++b;
+        }
+    }
+}
+}  // namespace
+
 void write_diff(std::ostream& out, std::ostream& err, const DiffReport& report, const RenderOptions& opts) {
     if (opts.json) {
-        if (report.exit_code == 2 || report.exit_code == 3 || report.exit_code == 4 || report.exit_code == 5) {
+        if (report.suppress_result || report.exit_code == 2 || report.exit_code == 3 || report.exit_code == 4 || report.exit_code == 5) {
             dump(out, envelope("diff", false, nullptr, report.error)); return;
         }
-        const nlohmann::json metadata{{"algorithm", report.algorithm}, {"left", report.left}, {"right", report.right}};
+        nlohmann::json metadata{{"algorithm", report.algorithm}, {"left", report.left}, {"right", report.right}};
+        if (report.offline) {
+            const auto& diff = *report.offline;
+            metadata["mode"] = "manifests";
+            metadata["schema"] = diff.schema;
+            metadata["added_count"] = report.added.size();
+            metadata["removed_count"] = report.removed.size();
+            metadata["changed_count"] = report.changed.size();
+            metadata["unchanged_count"] = diff.unchanged;
+            if (diff.schema == structure_schema) metadata["unchanged_directory_count"] = diff.unchanged_directories;
+        }
         dump_result(out, "diff", report.exit_code == 0, report.error, metadata, [&] {
             const auto path = [](const std::string& value) { return nlohmann::json(value); };
+            if (report.offline && report.offline->schema == structure_schema) {
+                json_array(out, "added_directories", report.offline->added_directories, path); out << ',';
+                json_array(out, "removed_directories", report.offline->removed_directories, path); out << ',';
+            }
+            if (report.offline && report.offline->renames) {
+                out << "\"rename_candidates\":[";
+                bool first = true;
+                rename_candidates(*report.offline, [&](const auto& hash, const auto& size, const auto& old, const auto& now) {
+                    if (!first) out << ',';
+                    first = false;
+                    out << "{\"hash\":" << json_text(hash) << ",\"size\":" << size << ',';
+                    json_array(out, "removed", old, path); out << ',';
+                    json_array(out, "added", now, path); out << '}';
+                });
+                out << "],";
+            }
             json_array(out, "added", report.added, path); out << ',';
             json_array(out, "removed", report.removed, path); out << ',';
             json_array(out, "changed", report.changed, [](const ChangedFileJson& row) {
@@ -333,7 +395,8 @@ void write_diff(std::ostream& out, std::ostream& err, const DiffReport& report, 
             out << ','; json_array(out, "errors", report.errors, skip_json);
         });
         return;
-    }    if (report.exit_code == 4 || report.exit_code == 5 || report.exit_code == 3 || report.exit_code == 2) {
+    }
+    if (report.suppress_result || report.exit_code == 4 || report.exit_code == 5 || report.exit_code == 3 || report.exit_code == 2) {
         if (report.error) {
             err << "hashx: " << report.error->message << '\n';
         }
@@ -361,6 +424,26 @@ void write_diff(std::ostream& out, std::ostream& err, const DiffReport& report, 
         changed_paths.push_back(c.path);
     }
     emit_group("changed", changed_paths);
+    if (report.offline) {
+        const auto& diff = *report.offline;
+        emit_group("added_directories", diff.added_directories);
+        emit_group("removed_directories", diff.removed_directories);
+        if (diff.renames) {
+            rename_candidates(diff, [&](const auto& hash, const auto& size, const auto& old, const auto& now) {
+                out << "改名候选 " << hash << " (" << size << " 字节)\n";
+                for (const auto& path : old) out << "  - " << path << '\n';
+                for (const auto& path : now) out << "  + " << path << '\n';
+            });
+        }
+        if (!opts.quiet) {
+            out << "文件：新增 " << report.added.size() << "，删除 " << report.removed.size()
+                << "，修改 " << report.changed.size() << "，未变 " << diff.unchanged << '\n';
+            if (diff.schema == structure_schema) {
+                out << "目录：新增 " << diff.added_directories.size() << "，删除 " << diff.removed_directories.size()
+                    << "，未变 " << diff.unchanged_directories << '\n';
+            }
+        }
+    }
     for (const auto& e : report.errors) {
         err << "hashx: " << e.message << '\n';
     }
@@ -368,114 +451,6 @@ void write_diff(std::ostream& out, std::ostream& err, const DiffReport& report, 
         err << "added=" << report.added.size() << " removed=" << report.removed.size()
             << " changed=" << report.changed.size() << " algorithm=" << report.algorithm << " left=" << report.left
             << " right=" << report.right << '\n';
-    }
-}
-
-namespace {
-
-ParsedManifest fail_manifest(std::string message) {
-    ParsedManifest parsed;
-    parsed.error_code = "invalid_manifest";
-    parsed.error_message = std::move(message);
-    return parsed;
-}
-
-ParsedManifest parse_manifest_object(const nlohmann::json& j) {
-    if (!j.is_object()) {
-        return fail_manifest("清单不是 hashx 生成的 JSON 目录清单");
-    }
-    if (!j.contains("tool") || !j.contains("command")) {
-        return fail_manifest("清单不是 hashx 生成的 JSON 目录清单");
-    }
-    if (!j["tool"].is_string() || !j["command"].is_string()) {
-        return fail_manifest("清单字段类型无效");
-    }
-    if (j["tool"].get<std::string>() != "hashx" || j["command"].get<std::string>() != "manifest") {
-        return fail_manifest("清单不是 hashx 生成的 JSON 目录清单");
-    }
-    if (!j.contains("result")) {
-        return fail_manifest("清单缺少 result");
-    }
-    if (!j["result"].is_object()) {
-        return fail_manifest("清单字段类型无效");
-    }
-    const auto& r = j["result"];
-    if (!r.contains("schema")) {
-        return fail_manifest("清单 schema 不是 hashx/manifest/v1");
-    }
-    if (!r["schema"].is_string()) {
-        return fail_manifest("清单字段类型无效");
-    }
-    if (r["schema"].get<std::string>() != "hashx/manifest/v1") {
-        return fail_manifest("清单 schema 不是 hashx/manifest/v1");
-    }
-
-    ParsedManifest parsed;
-    parsed.report.schema = "hashx/manifest/v1";
-    if (r.contains("algorithm")) {
-        if (!r["algorithm"].is_string()) {
-            return fail_manifest("清单字段类型无效");
-        }
-        parsed.report.algorithm = r["algorithm"].get<std::string>();
-    } else {
-        parsed.report.algorithm = "sha256";
-    }
-    if (r.contains("root")) {
-        if (!r["root"].is_string()) {
-            return fail_manifest("清单字段类型无效");
-        }
-        parsed.report.root = r["root"].get<std::string>();
-    }
-    if (r.contains("files")) {
-        if (!r["files"].is_array()) {
-            return fail_manifest("清单字段类型无效");
-        }
-        for (const auto& f : r["files"]) {
-            if (!f.is_object()) {
-                return fail_manifest("清单 files 项不是对象");
-            }
-            if (!f.contains("path") || !f["path"].is_string()) {
-                return fail_manifest("清单字段类型无效");
-            }
-            const auto path = f["path"].get<std::string>();
-            if (!core::is_json_manifest_relative_path(path)) {
-                return fail_manifest("清单 path 不是非空相对路径");
-            }
-            ManifestFileJson row;
-            row.path = path;
-            if (f.contains("size")) {
-                if (!f["size"].is_number_unsigned()) {
-                    return fail_manifest("清单字段类型无效");
-                }
-                row.size = f["size"].get<std::uint64_t>();
-            }
-            if (f.contains("hash")) {
-                if (!f["hash"].is_string()) {
-                    return fail_manifest("清单字段类型无效");
-                }
-                row.hash = f["hash"].get<std::string>();
-            }
-            parsed.report.files.push_back(std::move(row));
-        }
-    }
-    parsed.ok = true;
-    return parsed;
-}
-
-}  // namespace
-
-ParsedManifest parse_manifest_envelope(std::string_view json_text) {
-    nlohmann::json j;
-    try {
-        j = nlohmann::json::parse(json_text.begin(), json_text.end());
-    } catch (const nlohmann::json::exception& e) {
-        return fail_manifest(std::string("清单不是合法 JSON：") + e.what());
-    }
-    try {
-        return parse_manifest_object(j);
-    } catch (const nlohmann::json::exception&) {
-        // 类型不匹配时 nlohmann 会抛 type_error / out_of_range；一律收成 invalid_manifest。
-        return fail_manifest("清单字段类型无效");
     }
 }
 
