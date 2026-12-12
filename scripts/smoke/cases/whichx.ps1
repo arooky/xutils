@@ -16,7 +16,7 @@ if ($needWhichx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Whichx -Environment $whichxEnvironment -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'whichx 0.7.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'whichx 0.7.2' }
 
     Invoke-Case -Name 'resolve pwsh 命中' -Exe $Whichx -Environment $whichxEnvironment -Expect 0 `
         -CliArgs @('resolve', 'pwsh') `

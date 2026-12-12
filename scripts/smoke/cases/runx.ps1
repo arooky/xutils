@@ -8,7 +8,7 @@ if ($needRunx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Runx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.7.3' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'runx 0.7.4' }
 
     Invoke-Case -Name 'dotnet --version 报告' -Exe $Runx -Expect 0 `
         -CliArgs @('--', 'dotnet', '--version') `
@@ -22,7 +22,7 @@ if ($needRunx) {
             $hasTail = $null -ne $o.result.PSObject.Properties['tail_bytes']
             $hasStdoutTail = $null -ne $o.result.PSObject.Properties['stdout_tail']
             $hasStderrTail = $null -ne $o.result.PSObject.Properties['stderr_tail']
-            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.7.3' -and
+            $o.ok -eq $true -and $o.tool -eq 'runx' -and $o.version -eq '0.7.4' -and
                 $o.command -eq 'runx' -and $null -eq $o.error -and
                 $o.result.exit_code -eq 0 -and $o.result.stdout_bytes -gt 0 -and
                 -not $hasEnv -and -not $hasTail -and -not $hasStdoutTail -and -not $hasStderrTail
@@ -33,7 +33,7 @@ if ($needRunx) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $tail = $o.result.stdout_tail
-            $o.ok -eq $true -and $o.version -eq '0.7.3' -and
+            $o.ok -eq $true -and $o.version -eq '0.7.4' -and
                 $o.result.tail_bytes -eq 256 -and $null -ne $tail -and
                 $tail.bytes -gt 0 -and -not [string]::IsNullOrEmpty($tail.base64) -and
                 -not [string]::IsNullOrEmpty($tail.text) -and
@@ -58,14 +58,14 @@ if ($needRunx) {
             foreach ($n in $names) {
                 if ([string]::Equals($n, 'PATH', [System.StringComparison]::OrdinalIgnoreCase)) { $hasPath = $true; break }
             }
-            $o.ok -eq $true -and $o.version -eq '0.7.3' -and $names.Count -gt 0 -and $hasPath
+            $o.ok -eq $true -and $o.version -eq '0.7.4' -and $names.Count -gt 0 -and $hasPath
         }
 
     Invoke-Case -Name '单段超大 --timeout' -Exe $Runx -Expect 3 `
         -CliArgs @('--json', '--timeout', ('9' * 300 + 's'), '--', 'dotnet', '--version') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.tool -eq 'runx' -and $o.version -eq '0.7.3' -and
+            $o.ok -eq $false -and $o.tool -eq 'runx' -and $o.version -eq '0.7.4' -and
                 $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
         }
 
@@ -73,7 +73,7 @@ if ($needRunx) {
         -CliArgs @('--json', '--timeout', '600000000000s600000000000s', '--', 'dotnet', '--version') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $o.tool -eq 'runx' -and $o.version -eq '0.7.3' -and
+            $o.ok -eq $false -and $o.tool -eq 'runx' -and $o.version -eq '0.7.4' -and
                 $o.error.code -eq 'invalid_duration' -and $null -eq $o.result
         }
 
@@ -95,7 +95,7 @@ if ($needRunx) {
                 $file = Get-Content -LiteralPath $recordPath -Raw | ConvertFrom-Json
                 $hasRecordVersion = $null -ne $o.PSObject.Properties['record_version']
                 $fileHasEnv = $null -ne $file.result.PSObject.Properties['env']
-                -not $hasRecordVersion -and $o.command -eq 'runx' -and $o.version -eq '0.7.3' -and
+                -not $hasRecordVersion -and $o.command -eq 'runx' -and $o.version -eq '0.7.4' -and
                     $file.tool -eq 'runx' -and $file.record_version -eq 1 -and $file.command -eq 'runx' -and
                     -not $fileHasEnv -and $file.result.exit_code -eq 0 -and
                     $file.result.stdout_bytes -eq $o.result.stdout_bytes
@@ -105,7 +105,7 @@ if ($needRunx) {
             -CliArgs @('show', '--json', $runxRecord) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.command -eq 'show' -and $o.version -eq '0.7.3' -and
+                $o.ok -eq $true -and $o.command -eq 'show' -and $o.version -eq '0.7.4' -and
                     $null -eq $o.error -and $o.result.exit_code -eq 0 -and $o.result.stdout_bytes -gt 0 -and
                     $null -eq $o.PSObject.Properties['record_version']
             }

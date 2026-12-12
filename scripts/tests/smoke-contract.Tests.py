@@ -38,13 +38,13 @@ VERSION_UPDATES = {
     "newerx": ("0.5.0", "0.5.1", 3),
     "pathx": ("0.8.3", "0.8.4", 1),
     "retryx": ("0.4.0", "0.4.1", 2),
-    "runx": ("0.7.1", "0.7.3", 8),
+    "runx": ("0.7.1", "0.7.4", 8),
     "sizex": ("0.8.1", "0.8.2", 3),
     "timex": ("0.6.0", "0.6.1", 2),
     "urlx": ("0.9.3", "0.9.4", 4),
     "waitx": ("0.10.1", "0.10.2", 1),
     "watchfile": (r"0\.8\.1", r"0\.8\.2", 1),
-    "whichx": ("0.7.0", "0.7.1", 1),
+    "whichx": ("0.7.0", "0.7.2", 1),
 }
 REPORT_SCENARIOS = {
     "selected", "uppercase", "all", "default-all", "generate", "executor", "timeout",

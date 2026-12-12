@@ -47,6 +47,13 @@ public static class Program
             {
                 Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(color)} {error.Message}");
             }
+            if (parseResult.GetResult(globals.Json) is not { Implicit: false })
+            {
+                string help = directQuery || parseResult.CommandResult.Command == root
+                    ? "whichx --help"
+                    : $"whichx {parseResult.CommandResult.Command.Name} --help";
+                Console.Error.WriteLine($"请运行 {help} 查看可用选项和示例。");
+            }
             return ExitCodes.Usage;
         }
         int? optionError = CliValidation.ValidateOptions(args, parseResult, globals);

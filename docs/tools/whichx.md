@@ -1,11 +1,15 @@
 # whichx — 命令解析与 PATH 诊断工具
 
-> 状态：v0.7.1 Unix 执行权限修正 · 技术栈：C#/.NET · 版本目标：0.7.1 · 修订：2026-12-12
+> 状态：v0.7.2 参数错误提示 · 技术栈：C#/.NET · 版本目标：0.7.2 · 修订：2026-12-12
 
 [日常用法与示例](../user/tools/whichx.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
 > 追踪、指定环境和只读文件版本探测已实现。
+
+## v0.7.2 参数错误提示
+
+通用参数解析失败时保留原诊断，退出码仍为 2，stdout 为空。人类轨在 stderr 末尾追加一次中文用法提示。直接查询指向 whichx --help，显式子命令指向对应帮助，例如 whichx path --help。显式 --json 保持原有错误输出。本次验收
 
 ## 1. 一句话定位
 
@@ -561,7 +565,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "resolve",
   "ok": true,
   "result": {
@@ -581,7 +585,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "resolve",
   "ok": false,
   "result": { "command": "foo", "selected": null, "candidates": [] },
@@ -596,7 +600,7 @@ v0.6 实际退出码集合仍为 0 / 1 / 2 / 3 / 4（`--why` 为 resolve 专属�
 ```json
 {
   "tool": "whichx",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "resolve",
   "ok": false,
   "result": null,
