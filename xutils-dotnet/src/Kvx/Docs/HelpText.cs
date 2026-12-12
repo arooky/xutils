@@ -49,6 +49,6 @@ internal static class HelpText
             "man" => ManExamples,
             _ => RootExamples,
         };
-        return examples + (commandName == "get" ? "\n\n键存在返回0，不存在返回1。" : commandName == "diff" ? "\n\n映射相同返回0，有差异返回1。" : "");
+        return examples + (commandName == "get" ? "\n\n键存在返回0，不存在返回1。" : commandName == "diff" ? "\n\n映射相同返回0，有差异返回1。--keys-only 仅按键和出现次数判断，忽略值变化，-v 和 JSON 也不显示值。" : "");
     }
 }

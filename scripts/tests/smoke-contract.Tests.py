@@ -38,7 +38,7 @@ VERSION_UPDATES = {
     "hashx": (r"0\.13\.0", r"0\.13\.2", 2),
     "headx": (r"0\.14\.2", r"0\.14\.4", 1),
     "jsoncheck": ("0.8.0", "0.9.0", 5),
-    "kvx": ("0.8.0", "0.8.2", 5),
+    "kvx": ("0.8.0", "0.9.0", 5),
     "linex": ("0.6.0", "0.6.2", 4),
     "newerx": ("0.5.0", "0.5.2", 3),
     "ownx": (r"0\.10\.2", r"0\.10\.4", 1),
@@ -264,6 +264,44 @@ def verify_structure(original, run):
             # 版本和 man 同时使用正则，另三处 JSON 字符串在上表中精确校验。
             assert expected_chunk.count(r"0\.12\.0") == 2
             expected_chunk = expected_chunk.replace(r"0\.12\.0", r"0\.12\.2")
+        if name == "kvx":
+            # 只允许在原比较用例前加入键结构检查，原有用例仍逐字核验。
+            anchor = "    Invoke-Case -Name 'diff 有差异' -Exe $Kvx -Expect 1"
+            assert expected_chunk.count(anchor) == 1
+            key_cases = """    Invoke-Case -Name '只比键忽略不同值' -Exe $Kvx -Expect 0 `
+        -CliArgs @('diff', '--keys-only', '--json', $devEnv, '-') `
+        -StdIn @('DEBUG=kvx-private-a','DB_HOST=kvx-private-b','LOG_LEVEL=x','MOCK_SERVER=y') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.result.keys_only -eq $true -and
+                $o.result.identical -eq $true -and $o.result.duplicates.Count -eq 0 -and
+                $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1'
+        }
+
+    Invoke-Case -Name '只比键报告缺失和重复，不泄露原值' -Exe $Kvx -Expect 1 `
+        -CliArgs @('-v', '--json', 'diff', '--keys-only', '-', $devEnv) `
+        -StdIn @('DB_HOST=kvx-private-a','DB_HOST=kvx-private-b','NEW=kvx-private-c') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $d = $o.result
+            $r.StdErr.Length -eq 0 -and $o.ok -eq $false -and $o.error.code -ceq 'not_identical' -and
+                $d.keys_only -eq $true -and $d.identical -eq $false -and
+                ($d.only_left -join ',') -ceq 'NEW' -and ($d.only_right -join ',') -ceq 'DEBUG,LOG_LEVEL,MOCK_SERVER' -and
+                $d.duplicates.Count -eq 1 -and $d.duplicates[0].key -ceq 'DB_HOST' -and
+                $d.duplicates[0].left_count -eq 2 -and $d.duplicates[0].right_count -eq 1 -and
+                $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1|"different"|"value"'
+        }
+
+    Invoke-Case -Name '只比键拒绝显示完整值' -Exe $Kvx -Expect 2 `
+        -CliArgs @('diff', '--keys-only', '--reveal', '--json', $devEnv, $prodEnv) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $null -eq $o.result -and $o.error.code -ceq 'usage' -and
+                $r.StdOut -notmatch 'localhost|prod-secret|db[.]prod'
+        }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, key_cases + anchor, 1)
         if name == "headx":
             # 同一用例同时断言正则版本和 JSON 字符串，只更新各一处。
             assert expected_chunk.count("0.14.2") == 1

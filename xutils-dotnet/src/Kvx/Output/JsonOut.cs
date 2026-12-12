@@ -31,6 +31,7 @@ internal sealed record EnvelopeDto(
 [JsonSerializable(typeof(InspectResult))]
 [JsonSerializable(typeof(GetResult))]
 [JsonSerializable(typeof(DiffResult))]
+[JsonSerializable(typeof(KeyDiffResult))]
 [JsonSerializable(typeof(KvAssignment))]
 [JsonSerializable(typeof(DiffChange))]
 [JsonSerializable(typeof(ErrorDto))]

@@ -1,6 +1,6 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 版本：v0.8.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.9.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批范围与验收
 
 [日常用法与示例](../user/tools/kvx.md) · 当前交付版本
 
@@ -12,6 +12,21 @@
 > 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。v0.3.1 不新增 flag，只收已有稳定化修复，不覆盖 `kvx-v0.3.0`。v0.3.2 不新增 flag、不改依赖：打开路径前确认是普通文件，FIFO / socket / 设备及指向它们的符号链接不再进入读内容。不覆盖 `kvx-v0.3.1`。v0.4 不新增数据 flag、不改依赖：补齐 `completion` / `man` 与 conventions §14.1 `Docs/` 三件套。不覆盖 `kvx-v0.3.2`。v0.5 不新增方言、不写配置、不合并：`diff` 最多一侧用精确 `-` 从 stdin 读取整份文档。不覆盖 `kvx-v0.4.0`。v0.6 只加显式 `--format auto`：按文件名后缀白名单（`.toml` / `.env` / `.ini`）选既有两种方言，不嗅探内容、不回退、不读 stdin；缺省仍是 env/INI。不覆盖 `kvx-v0.5.0`。
 
 </details>
+
+## v0.9 仅比较键
+
+`kvx diff --keys-only dev.env prod.env` 用于对照两份配置是否缺键或存在重复次数差异。沿用现有 `diff` 的左右方向和 `inspect` 的限定名、首次出现顺序及 `occurrences` 计数。默认 `diff` 继续比较后写覆盖的值，原 JSON 仍可包含完整原值，分享前注意区分。
+
+- `--keys-only` 是 diff 专属无参开关，写在子命令之后。与 `--reveal` 同用在读取前返回 2 和 `usage`。人类轨和机器轨均不比较、不输出配置值、摘要或哈希。`-v` 不展示值。程序仍读取、解码和校验整份输入，沿用 env/INI、TOML、有限 YAML、auto 与单侧 stdin 的解析规则、大小写敏感的限定键及左侧错误优先级。
+- 同名键即使一侧为空值，另一侧为非空值，只要出现次数相同就视为一致。左、右任一侧缺键，或两边同键次数不等，均返回 1、`not_identical` 和完整的键比较结果。键集合及次数一致时返回 0，包括两侧同样重复的情形，常规报告仍列出重复。判断只描述键结构，不能证明配置值相同。
+- 结果仅包含 `keys_only: true`、`identical`、`only_left`、`only_right`、`duplicates`。前两个键名数组分别按对应文档首次出现顺序列出另一侧缺失的键。重复列表包含任一侧出现至少两次的键，按左侧首次出现顺序再补右侧独有键。每项只有 `key`、`left_count`、`right_count`，缺失侧计为 0。空列表为 `[]`。示例中右侧缺少 A，B 在左侧重复。
+
+```json
+{"keys_only":true,"identical":false,"only_left":["A"],"only_right":[],"duplicates":[{"key":"B","left_count":2,"right_count":1}]}
+```
+
+- 人类轨明确标注仅比键并列出缺失项和重复次数。`-q` 沿用 `-键`、`+键`，再以 `~键` 列两侧均存在但次数不等的键，每个差异只列一次，相同时无输出。机器轨不受 `-q` 影响。键名本身可见，不要在键名里存放秘密。
+- 读取和解析错误保留错误码、退出码，JSON `result` 为 null。使用固定消息，不回显原文、路径或第三方异常。命令行参数和响应文件在读取配置前解析，不能作为传递机密值的渠道。该模式不修改文件，不合并配置，不提供值相等性推断。回归使用合成值覆盖正常、失败、`-v`、`-q`、JSON、重复和单侧输入。
 
 ## v0.8.2 日常帮助
 
@@ -88,7 +103,7 @@ kvx **只读检查**简单配置文件（`.env` / `.properties` / 带 `[section]
 ```
 kvx inspect [--format toml|auto|yaml] [options] <file>
 kvx get [--format toml|auto|yaml] [--section <name>] [options] <file> <key>
-kvx diff [--format toml|auto|yaml] [options] <left> <right>
+kvx diff [--keys-only] [--format toml|auto|yaml] [options] <left> <right>
 kvx completion <bash|zsh|pwsh>
 kvx man
 ```
@@ -107,7 +122,9 @@ kvx man
 | v0.4（已发布） | `completion` · `man` · Docs 三件套 · 命令面守护测试。不新增数据 flag、不改依赖 | 已发布 `kvx-v0.4.0`（本版不覆盖）。inspect/get/diff 结果字节除版本号外与 v0.3.2 相同 |
 | v0.5（已发布） | `diff` 最多一侧为精确 `-` 时从 stdin 读取整份文档。两侧都是 `-` 在读取前为用法错误。不新增方言、不写配置、不合并 | 已发布 `kvx-v0.5.0`（本版不覆盖）。先校验两侧参数 token，再严格左→右 Load / 解码 / 解析。不预读右侧 |
 | v0.6（已交付） | 显式 `--format auto`：按文件名后缀白名单推断既有方言（`.toml` → TOML 子集；`.env` / `.ini` → env/INI）。其他后缀 `unsupported_format` / **3**；遇到 stdin `-` 在读取前 **2**；diff 两侧推断不同在读取前 **2** | 只看文件名，不嗅探内容、不回退。缺省与显式 `toml` 行为不变。见 §2.4.2 |
-| **v0.7（本版）** | `--format yaml`：嵌套映射投影为限定键；auto 新增 `.yaml` / `.yml`；所有叶子为字符串；重复标量后写覆盖；形状与资源边界严格拒绝 | YamlDotNet 18.1.0 低层事件解析，保留旧方言、只读、安全文件和双轨 schema。见本版批准契约 |
+| v0.7 | `--format yaml`：嵌套映射投影为限定键；auto 新增 `.yaml` / `.yml`；所有叶子为字符串；重复标量后写覆盖；形状与资源边界严格拒绝 | YamlDotNet 18.1.0 低层事件解析，保留旧方言、只读、安全文件和双轨 schema。见本版批准契约 |
+| v0.8 | 改善终端交互、帮助以及配置读取 | 见文首 v0.8 各节 |
+| **v0.9** | `diff --keys-only` 比较限定键及出现次数 | 两轨均无原值，不影响普通比较 |
 | 后续候选 | 不自动授权扩大方言或写回 | 内容嗅探、完整 TOML/YAML 仍为非目标 |
 | 更后 | `set` / 写回 / 原地编辑 | **明确非目标**，见 §6 |
 
@@ -133,7 +150,7 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v / `--reveal` 同现时 -q 优先** |
 | `-v, --verbose` | inspect/diff 人类轨打印截断或脱敏后的值 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.8.2` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.9.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -141,7 +158,8 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 
 | Flag | 说明 |
 |------|------|
-| `--reveal` | 人类轨打印完整值（含敏感键）；默认 false。不成对 `--no-reveal`。不影响 `--json`（机器轨始终给原文） |
+| `--reveal` | 人类轨打印完整值（含敏感键）；默认 false。不成对 `--no-reveal`。不影响 `--json`（普通机器轨可含原值），与 `diff --keys-only` 互斥 |
+| `--keys-only` | 仅 diff，按键和出现次数比较，详见文首 v0.9 契约 |
 | `--section <name>` | **仅 get**：节名，与 `<key>` 组成限定名 `section.key`。不成对 `--no-section`。inspect / diff 不提供。env/INI、`--format toml`、`--format yaml` 与 `--format auto` 均可用；YAML 为点分父路径；auto 时按推断出的真实方言校验节名 |
 | `--format toml\|auto\|yaml` | 输入方言。仅允许 `toml`、`auto` 与 `yaml`（ordinal 小写；`TOML` / `Auto` / `YAML` / `detect` 等 → **2**）。缺省（不加本 flag）走 v0.2 env/INI，不看文件名。`toml` 无视后缀。`auto` 只按文件名后缀白名单推断（§2.4.2）。未知取值 / 缺值 → 退出码 **2**。不成对 `--no-format` |
 
@@ -254,6 +272,8 @@ value    localhost
 `-q`：存在则 stdout 一行即值（可为空行）；不存在则 stdout 为空。
 
 #### `diff <left> <right>` — 只读比较两份 kv 文档
+
+以下为默认比较。`diff --keys-only` 的结果和判定见文首 v0.9 契约。
 
 比较两份文档**后写覆盖后的限定名键值映射**（不是逐行文本 diff，也不是三方合并）。那是 diffline 的领域。
 
@@ -392,7 +412,7 @@ database:
 
 ### 2.5 敏感值（人类轨默认）
 
-同一数据模型始终保存完整 `value`；**`--json` 输出原文**。人类轨是投影，不是第二套数据。
+常规结果模型中的 `value` 在 **`--json` 中输出原文**。`diff --keys-only` 另用 `KeyDiffResult`，人类轨和机器轨均从该无值模型输出。
 
 **限定名**（OrdinalIgnoreCase）含下列子串之一视为敏感：`password`、`secret`、`token`、`apikey`、`api_key`、`private`、`credential`、`passwd`、`auth`。
 
@@ -516,7 +536,7 @@ v0.6 不新增 result 字段。缺省与 `--format toml` 下 envelope 除 `versi
 
 - inspect：文件按当前方言解析成功 → **0**
 - get：键存在 → **0**；键不存在 → **1**
-- diff：映射相同 → **0**；有差异 → **1**
+- diff：映射相同 → **0**；有差异 → **1**。`--keys-only` 只按键名和出现次数判定。
 
 | 退出码 | 含义 | 触发场景 |
 |--------|------|----------|
@@ -540,7 +560,7 @@ inspect 成功（无节文件；加法字段 `section` 为空串）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -563,7 +583,7 @@ inspect 带节（INI 或 `--format toml`；`key` 为限定名）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -585,7 +605,7 @@ get 键不存在（`ok=false` 且 `result` 仍给出报告）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "command": "get",
   "ok": false,
   "result": {
@@ -608,7 +628,7 @@ diff 有差异（`ok=false` 且 `result` 仍给出报告；无节时 `key` 与 v
 ```json
 {
   "tool": "kvx",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "command": "diff",
   "ok": false,
   "result": {
@@ -636,9 +656,10 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 |--------|-------------|
 | inspect | `source`；`count`；`duplicate_count`；`keys`（限定名，首次出现序）；`entries[]`：`key`（限定名）、`section`（无节时 `""`）、`value`（原文 / TOML 标量规范化字符串）、`line`（获胜赋值的 1-based 行号）、`occurrences` |
 | get | `source`；`key`（查找用的限定名）；`section`（命中条目的节，未命中且未给 `--section` 时为 `""`；给了 `--section` 则为该节名）；`exists`；`value`（不存在时 `null`）；`line`（不存在时 `null`） |
-| diff | `left`；`right`；`identical`；`only_left`；`only_right`；`different[]`：`key`（限定名）、`left`、`right`（两侧原文） |
+| diff（默认） | `left`；`right`；`identical`；`only_left`；`only_right`；`different[]`：`key`（限定名）、`left`、`right`（两侧原文） |
+| diff --keys-only | `keys_only`（恒为 true）、`identical`、`only_left`、`only_right`、`duplicates[]`（`key`、`left_count`、`right_count`），不含值或路径 |
 
-人类轨与 `--json` 轨共用上述结果类型（conventions §3.1）。敏感脱敏只发生在人类轨投影。`--format` 不进入 result（它是输入方言，不是输出字段）；`--format auto` 推断出的方言同样不进入 result，`source` / `left` / `right` 仍原样回显参数。
+人类轨与 `--json` 轨共用上述结果类型（conventions §3.1）。默认比较的敏感值掩码只发生在人类轨投影。`--format` 不进入 result（它是输入方言，不是输出字段）；`--format auto` 推断出的方言同样不进入 result，`source` / `left` / `right` 仍原样回显参数。
 
 ### 4.3 错误码（error.code）
 
@@ -691,13 +712,14 @@ YAML 唯一配置解析依赖为 YamlDotNet，限定 Core 事件 API；不调用
 
 ### 7.2 交叉点文件（本版最小范围）
 
-| 文件 | v0.7 | 说明 |
+| 文件 | v0.9 | 说明 |
 |------|------|------|
 | `xutils-dotnet/src/Kvx` 与 `tests/Kvx.Tests` | 改 | 本工具实现与测试 |
 | `docs/tools/kvx.md` | 改 | 本设计文档 |
-| `scripts/smoke.ps1` | 改 | 只改 kvx 段：版本串升到 `0.7.0`，并加 YAML 映射、auto 后缀、stdin 与结构拒绝冒烟；不改其他工具 |
+| `docs/user/tools/kvx.md` | 改 | 补充键结构比较示例 |
+| `scripts/smoke/cases/kvx.ps1` 与 `scripts/tests/smoke-contract.Tests.py` | 改 | 增加键比较、无值输出及参数冲突用例，更新版本，逐字核对冻结内容 |
 | `samples/generate.ps1` | 不改 | 夹具已够用；缺夹具时才重新生成 |
-| `README.md` | 改 | 只改 kvx 行，升到 v0.7.0 |
+| `README.md` | 改 | 只改 kvx 行，升到 v0.9.0 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `kvx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -713,7 +735,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `kvx.exe` |
 | `linux-x64` / `osx-arm64` | `kvx` |
 
-体积与冷启动预算见 conventions §9.3。当前 `JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.2`。不覆盖任何既有标签。YamlDotNet 18.1.0 为既有 v0.7 引入依赖；本兼容补丁不新增依赖。
+体积与冷启动预算见 conventions §9.3。当前 `JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.9.0`。不覆盖任何既有标签。YamlDotNet 18.1.0 为既有 v0.7 引入依赖；本版不新增依赖。
 
 ## 9. 实现与测试要点
 
@@ -728,11 +750,11 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 - 必测 auto（v0.6）：`InputFormat.Resolve` 纯函数表驱动（三种后缀、大小写、文件名 `.env`、`.env.local` / 无后缀 / 其他后缀、目录名带点、`./-`、Windows `\`）；auto 结果与显式方言字节相同（双轨）；缺省遇 `.toml` 文件仍按 env/INI；显式 `toml` 遇 `.env` 仍按 TOML；BOM / CRLF / 中文值；非法 UTF-8；`--section` 按真实方言校验；同方言 diff；混合方言读取前拒绝；左侧不支持后缀优先于右侧；左侧解析错误优先；默认 / `-q` / `-v` / `--reveal` / `--json` 脱敏不变；`AUTO` / `Auto` / `detect` 为 2；completion / man 拒绝 `--format auto`。外部进程保持 stdin 打开时 inspect / get / `diff - x` / `diff x -` / `diff - -` 在时限内退出 2；显式 `toml` 的 stdin diff 不变；三条 auto 帮助示例各有外部进程测试。守护测试断言真实 `--format` 补全候选为 {toml, auto} 且三份模板与 man 页都含这两个值，工件命令分支不提供
 - 读路径：`File.GetAttributes` 只用于保留目录 / 缺失 / 权限 / 非法路径分类（它不打开 FIFO）。随后确认普通文件，确认之后才 `ReadAllBytes`。Windows 用 `CreateFileW`（仅 `FILE_READ_ATTRIBUTES`、共享全开、`FILE_FLAG_BACKUP_SEMANTICS`）加 `GetFileType` / `GetFileInformationByHandle`；长路径失败时用 `\\?\` 再试一次。不用 `FindFirstFile`，以免父目录拒绝列目录（RD）而文件本身可读时被记成权限不足。命名管道与 `NUL`/`CON` 不是磁盘文件，目录看句柄属性，均 `not_a_file`。Linux 只做一次跟随链接的 `statx`（失败再 `stat`），不再先 `lstat`；FIFO 与指向 FIFO 的链接都得到非普通类型。macOS 仍用 `lstat`/`stat`。指向普通文件的符号链接继续跟随。探测用 `LibraryImport`（AOT 源生成，无新依赖）；csproj 因此打开 `AllowUnsafeBlocks`
 - POSIX：临时 FIFO、指向该 FIFO 的符号链接、指向普通文件的符号链接交给**外部** kvx 进程。FIFO 与 FIFO 链接的人类轨和 `--json` 均为退出码 3 / `not_a_file`；普通文件链接仍读到内容。测试有时限，超时则杀掉进程树；`finally` 只删除本用例创建的临时目录。非 POSIX 不执行该用例，缺平台时不得把跳过当成已实跑
-- diff stdin：左右两侧各有外部进程用例，stdin 写入原始字节（含 BOM 与非法 UTF-8），不能只替换 `Console.In`。两侧都是 `-` 时保持 stdin 打开并在时限内退出 2，`--json` 的 `result` 为 `null`。另覆盖空流与空值、`only_left` / `only_right` 方向、`different`、缺省 env/INI 与 `--format toml`、`./-`、左侧解析错误优先于右侧缺失、默认 / `-q` / `-v` / `--reveal` / `--json`，以及全部 `--help` 示例。比较仍只用 `DiffResult`；人类轨默认与 `-q` 不打印值
+- diff stdin：左右两侧各有外部进程用例，stdin 写入原始字节（含 BOM 与非法 UTF-8），不能只替换 `Console.In`。两侧都是 `-` 时保持 stdin 打开并在时限内退出 2，`--json` 的 `result` 为 `null`。另覆盖空流与空值、`only_left` / `only_right` 方向、`different`、缺省 env/INI 与 `--format toml`、`./-`、左侧解析错误优先于右侧缺失、默认 / `-q` / `-v` / `--reveal` / `--json`，以及全部 `--help` 示例。默认比较仍只用 `DiffResult`；人类轨默认与 `-q` 不打印值
 - 必测 YAML：`YamlParserTests` 覆盖映射/flow/块标量/解码文本/键段/重复顺序与次数/一基行号/null/所有不支持形状，以及 64/65 深度、100000/100001 赋值（含重复）。`YamlCliTests` 覆盖双轨同源 schema、get、diff、auto、section、脱敏与完整原值，三动作资源失败无部分结果。`YamlProcessTests` 覆盖真实 UTF-8/BOM/CRLF/stdin、左右读取优先级与保持 stdin 打开、帮助示例、普通链接、FIFO/socket/目标链接与普通用户权限拒绝；缺平台明确跳过。
 - v0.7 三条新增帮助示例各有外部进程相对路径夹具测试：`inspect --format yaml app.yaml`、`get --format yaml --section database.connection app.yaml host`、`diff --format yaml left.yaml right.yml`。守护测试保留原有未知后缀/格式拒绝，改用仍不支持的 XML；真实补全候选为 {toml, auto, yaml}。
 - 交叉点（最小）：见 §7.2
 
 ## 10. 范围冻结
 
-历史版本能力见 §2.0。本版 v0.7 只新增批准的有限 YAML 只读投影与 `.yaml` / `.yml` 显式 auto 后缀，使用 YamlDotNet 18.1.0 低层事件 API，更新本工具测试、help、completion/man、版本、README kvx 行与 smoke kvx 段。保留旧 env/INI/TOML、stdin、文件安全和同源输出模型；不改全局规范、共享构建配置、NuGet 源、CI、其他工具或技能。完整 YAML、序列、anchor/alias、merge key、显式 tag、多文档、内容嗅探、混合方言 diff、set/写回、jq 式查询、配置合并和 shell profile 安装均不进入本版。
+历史版本能力见 §2.0。v0.9 增加 `diff --keys-only`，并沿用仓库的终端颜色判定。更新范围见 §7.2。保留旧 env/INI/TOML、stdin、文件安全和同源输出模型；不改全局规范、共享构建配置、NuGet 源、CI、其他工具或技能。完整 YAML、序列、anchor/alias、merge key、显式 tag、多文档、内容嗅探、混合方言 diff、set/写回、jq 式查询、配置合并和 shell profile 安装均不进入本版。

@@ -40,6 +40,8 @@ cases = [
     ('命令后format', ['get', '--format', 'au'], ['auto']),
     ('section不当命令', ['get', '--section', 'inspect', '--fo'], ['--format']),
     ('get提供section', ['get', '--se'], ['--section']),
+    ('diff提供仅比键', ['diff', '--ke'], ['--keys-only']),
+    ('inspect不提供仅比键', ['inspect', '--ke'], []),
     ('inspect没有section', ['inspect', '--se'], []),
     ('工件拒format', ['man', '--fo'], []),
     ('工件拒JSON', ['completion', 'bash', '--j'], []),

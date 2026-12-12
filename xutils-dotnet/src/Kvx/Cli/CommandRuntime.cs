@@ -109,9 +109,16 @@ internal static partial class CommandRuntime
         ParseResult parseResult,
         GlobalOptions globals,
         Argument<string> leftArgument,
-        Argument<string> rightArgument)
+        Argument<string> rightArgument,
+        Option<bool> keysOnlyOption)
     {
         RunContext ctx = RunContext.From(parseResult, globals);
+        bool keysOnly = parseResult.GetValue(keysOnlyOption);
+        if (keysOnly && ctx.Reveal)
+        {
+            return Fail(ctx, "diff", KvxException.Usage("--keys-only 不能与 --reveal 同用"));
+        }
+
         try
         {
             // 两侧 token 先校验。两个精确 "-" 在打开文件或读取 stdin 之前拒绝，
@@ -141,6 +148,23 @@ internal static partial class CommandRuntime
             // 以免把现有错误优先级改成 diffline 的「先读文件侧」。
             KvDocument leftDoc = Load(left, leftDialect);
             KvDocument rightDoc = Load(right, rightDialect);
+            if (keysOnly)
+            {
+                KeyDiffResult keys = KeyDiffResult.Compare(leftDoc, rightDoc);
+                if (ctx.Json)
+                {
+                    KvxException? difference = keys.Identical ? null
+                        : new KvxException("not_identical", "键名或出现次数不同", ExitCodes.ResultNo);
+                    Console.WriteLine(JsonOut.Envelope("diff", keys, difference));
+                }
+                else
+                {
+                    Console.Write(keys.ToText(ctx.Quiet, ctx.Color));
+                }
+
+                return keys.Identical ? ExitCodes.Ok : ExitCodes.ResultNo;
+            }
+
             DiffResult result = DiffResult.Compare(left, leftDoc, right, rightDoc);
             KvxException? error = result.Identical ? null : KvxException.NotIdentical();
             WriteDiff(ctx, result, error);
@@ -148,9 +172,27 @@ internal static partial class CommandRuntime
         }
         catch (KvxException e)
         {
-            return Fail(ctx, "diff", e);
+            // 不传播配置原文、路径或底层解析器消息。
+            return Fail(ctx, "diff", keysOnly ? SafeKeyDiffError(e) : e);
         }
         catch (IOException) { return Fail(ctx, "diff", KvxException.IoError()); }
+    }
+
+    private static KvxException SafeKeyDiffError(KvxException error)
+    {
+        string message = error.Code switch
+        {
+            "usage" => "请检查输入方言和标准输入参数，最多一侧可用 -，auto 要求两侧文件方言一致",
+            "invalid_encoding" => "配置不是有效的 UTF-8",
+            "invalid_line" => "配置内容不符合所选格式",
+            "unsupported_format" => "无法根据文件名判断格式",
+            "not_a_file" => "配置路径未指向普通文件",
+            "invalid_path" => "配置路径无效",
+            "not_found" => "找不到配置文件",
+            "permission_denied" => "读取配置的权限不足",
+            _ => "无法读取或解析配置",
+        };
+        return new KvxException(error.Code, message, error.ExitCode);
     }
 
     /// <summary>

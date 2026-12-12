@@ -14,7 +14,7 @@ if ($needKvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Kvx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.8.2' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.9.0' }
 
     Invoke-Case -Name 'inspect 列键且不打印值' -Exe $Kvx -Expect 0 `
         -CliArgs @('--no-color', 'inspect', $appEnv) `
@@ -31,7 +31,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'inspect', $appEnv) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'kvx' -and $o.version -eq '0.8.2' -and
+            $o.tool -eq 'kvx' -and $o.version -eq '0.9.0' -and
                 $o.command -eq 'inspect' -and $o.ok -eq $true -and
                 $null -eq $o.error -and $o.result.count -ge 1
         }
@@ -51,6 +51,38 @@ if ($needKvx) {
 
     Invoke-Case -Name '缺文件（资源不存在）' -Exe $Kvx -Expect 4 `
         -CliArgs @('inspect', 'no-such-kvx-file.env')
+
+    Invoke-Case -Name '只比键忽略不同值' -Exe $Kvx -Expect 0 `
+        -CliArgs @('diff', '--keys-only', '--json', $devEnv, '-') `
+        -StdIn @('DEBUG=kvx-private-a','DB_HOST=kvx-private-b','LOG_LEVEL=x','MOCK_SERVER=y') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.result.keys_only -eq $true -and
+                $o.result.identical -eq $true -and $o.result.duplicates.Count -eq 0 -and
+                $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1'
+        }
+
+    Invoke-Case -Name '只比键报告缺失和重复，不泄露原值' -Exe $Kvx -Expect 1 `
+        -CliArgs @('-v', '--json', 'diff', '--keys-only', '-', $devEnv) `
+        -StdIn @('DB_HOST=kvx-private-a','DB_HOST=kvx-private-b','NEW=kvx-private-c') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $d = $o.result
+            $r.StdErr.Length -eq 0 -and $o.ok -eq $false -and $o.error.code -ceq 'not_identical' -and
+                $d.keys_only -eq $true -and $d.identical -eq $false -and
+                ($d.only_left -join ',') -ceq 'NEW' -and ($d.only_right -join ',') -ceq 'DEBUG,LOG_LEVEL,MOCK_SERVER' -and
+                $d.duplicates.Count -eq 1 -and $d.duplicates[0].key -ceq 'DB_HOST' -and
+                $d.duplicates[0].left_count -eq 2 -and $d.duplicates[0].right_count -eq 1 -and
+                $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1|"different"|"value"'
+        }
+
+    Invoke-Case -Name '只比键拒绝显示完整值' -Exe $Kvx -Expect 2 `
+        -CliArgs @('diff', '--keys-only', '--reveal', '--json', $devEnv, $prodEnv) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $r.StdErr.Length -eq 0 -and $null -eq $o.result -and $o.error.code -ceq 'usage' -and
+                $r.StdOut -notmatch 'localhost|prod-secret|db[.]prod'
+        }
 
     Invoke-Case -Name 'diff 有差异' -Exe $Kvx -Expect 1 `
         -CliArgs @('--no-color', 'diff', $devEnv, $prodEnv)
@@ -90,7 +122,7 @@ if ($needKvx) {
     Invoke-Case -Name 'man 含版本且无 CR' -Exe $Kvx -Expect 0 `
         -CliArgs @('man') `
         -Validate { param($r)
-            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.8.2' -and
+            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.9.0' -and
                 $r.StdOut -notmatch "`r"
         }
 
@@ -106,7 +138,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'get', '--format', 'auto', '--section', 'database', $appIni, 'host') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.version -eq '0.8.2' -and $o.ok -eq $true -and
+            $o.version -eq '0.9.0' -and $o.ok -eq $true -and
                 $o.result.key -eq 'database.host' -and $o.result.value -eq 'localhost'
         }
 
@@ -155,7 +187,7 @@ if ($needKvx) {
             -CliArgs @('--json', 'get', '--format', 'auto', '--section', 'database.connection', $yamlFile, 'host') `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.version -eq '0.8.2' -and $o.result.key -eq 'database.connection.host' -and
+                $o.version -eq '0.9.0' -and $o.result.key -eq 'database.connection.host' -and
                     $o.result.section -eq 'database.connection' -and $o.result.value -eq 'localhost'
             }
 

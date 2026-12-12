@@ -35,6 +35,7 @@ internal static class CompletionScripts
                 fi
                 if [[ "$cur" == -* ]]; then
                     [[ "$sub" == get ]] && flags="$flags --section"
+                    [[ "$sub" == diff ]] && flags="$flags --keys-only"
                     [[ "$sub" == man || "$sub" == completion ]] && flags='--quiet -q --verbose -v --no-color --help -h --version -V'
                     COMPREPLY=( $(compgen -W "$flags" -- "$cur") ); return
                 fi
@@ -78,6 +79,7 @@ internal static class CompletionScripts
                 if [[ "$sub" == completion && "$cur" != -* ]]; then ((count==0)) && compadd -- bash zsh pwsh; return; fi
                 if [[ "$cur" == -* ]]; then
                     [[ "$sub" == get ]] && flags+=(--section)
+                    [[ "$sub" == diff ]] && flags+=(--keys-only)
                     [[ "$sub" == man || "$sub" == completion ]] && flags=(--quiet -q --verbose -v --no-color --help -h --version -V)
                     compadd -- $flags; return
                 fi
@@ -119,6 +121,7 @@ internal static class CompletionScripts
                 elseif($sub -eq 'completion' -and -not $wordToComplete.StartsWith('-')){if($count -eq 0){$candidates=@('bash','zsh','pwsh')}}
                 elseif($wordToComplete.StartsWith('-')){
                     if($sub -eq 'get'){$flags+='--section'}
+                    if($sub -eq 'diff'){$flags+='--keys-only'}
                     if($sub -in @('completion','man')){$flags=@('--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V')}
                     $candidates=$flags
                 }else{$files=$true}

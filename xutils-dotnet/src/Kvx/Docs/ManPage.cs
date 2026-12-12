@@ -12,7 +12,7 @@ internal static class ManPage
     /// （拼接而非硬编码，与 --version 一致）。
     /// </summary>
     public static readonly string Text =
-        ($".TH KVX 1 \"2026-11-26\" \"kvx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
+        ($".TH KVX 1 \"2026-12-13\" \"kvx {JsonOut.ToolVersion}\" \"xutils\"\n" + Body)
             .ReplaceLineEndings("\n");
 
     private const string Body = """
@@ -31,7 +31,7 @@ internal static class ManPage
         [\fB\-\-format\fR \fItoml|auto|yaml\fR] [\fB\-\-section\fR \fIname\fR] \fIfile\fR \fIkey\fR
         .br
         .B kvx diff
-        [\fB\-\-format\fR \fItoml|auto|yaml\fR] \fIleft\fR \fIright\fR
+        [\fB\-\-keys\-only\fR] [\fB\-\-format\fR \fItoml|auto|yaml\fR] \fIleft\fR \fIright\fR
         .br
         .B kvx completion
         .I bash|zsh|pwsh
@@ -77,7 +77,12 @@ internal static class ManPage
         只输出结果本身（inspect/diff 仅键；get 仅值）。与 \fB\-v\fR / \fB\-\-reveal\fR 同现时 \fB\-q\fR 优先。
         .TP
         \fB\-v\fR, \fB\-\-verbose\fR
-        inspect/diff 人类轨打印截断或脱敏后的值。
+        inspect/diff 人类轨打印截断或脱敏后的值。仅比较键时不打印值。
+        .TP
+        .B \-\-keys\-only
+        仅 diff。只比较限定键和出现次数，缺键或次数不等返回 1，忽略值差异。
+        两侧重复次数相同仍列出重复，精简模式只列差异。JSON 和详细模式均不含原值。
+        与 \fB\-\-reveal\fR 同用在读取前返回 2。
         .TP
         .B \-\-no\-color
         禁用颜色（同时尊重 NO_COLOR 环境变量与非 TTY 检测）。
@@ -149,6 +154,7 @@ internal static class ManPage
         kvx get \-\-format yaml \-\-section database.connection app.yaml host
         kvx diff \-\-format yaml left.yaml right.yml
         kvx diff dev.env prod.env
+        kvx diff \-\-keys\-only dev.env prod.env
         kvx diff \- right.env
         kvx diff left.env \-
         kvx completion bash

@@ -22,8 +22,16 @@ for command in ['', 'inspect','get','diff','completion','man']:
   if line.strip().startswith(('kvx <','kvx inspect [','kvx get [','kvx diff [','kvx completion <')):continue
   # 用法中的kvx man与示例相同，重复执行安全。
   text=line.strip().split('#')[0].strip().split('>')[0].split('|')[0].strip();tokens=shlex.split(text)[1:]
-  call(f'例子-{command}-{index}',tokens,1 if 'diff' in tokens else 0,data=b'A=2\n' if 'diff' in tokens and tokens[-1]=='-' else b'A=1\n')
-call('version',['-V'],check=lambda c:c.stdout.decode().strip()=='kvx 0.8.2')
+  call(f'例子-{command}-{index}',tokens,1 if 'diff' in tokens and '--keys-only' not in tokens else 0,data=b'A=2\n' if 'diff' in tokens and tokens[-1]=='-' else b'A=1\n')
+call('version',['-V'],check=lambda c:c.stdout.decode().strip()=='kvx 0.9.0')
+def key_result(c):
+ result=json.loads(c.stdout)
+ return not c.stderr and result['ok'] is False and result['error']['code']=='not_identical' and result['result']==dict(keys_only=True,identical=False,only_left=['B'],only_right=[],duplicates=[dict(key='A',left_count=2,right_count=1)])
+synthetic=b'A=kvx-fixture-alpha\nA=kvx-fixture-beta\nB=kvx-fixture-gamma\n'
+call('只比较键机器轨',['diff','--keys-only','-v','--json','-','prod.env'],1,lambda c:key_result(c) and b'kvx-fixture' not in c.stdout,synthetic)
+call('只比较键人类轨',['diff','--keys-only','-v','-','prod.env'],1,lambda c:not c.stderr and b'kvx-fixture' not in c.stdout and '重复键' in c.stdout.decode(),synthetic)
+call('只比较键错误',['diff','--keys-only','-v','--format','yaml','--json','bad.yaml','missing.yml'],3,lambda c:error('invalid_line')(c) and '合成秘密' not in c.stdout.decode())
+call('只比较键显式冲突',['--reveal','--json','diff','--keys-only','missing.env','-'],2,error('usage'))
 call('根名不是隐式可执行名',['kvx','inspect','app.env'],2)
 call('同名文件',['--json','get','kvx','NAME'],check=value('同名首文件'))
 call('同名exe',['get','--json','kvx.exe','NAME'],check=value('同名exe'))
