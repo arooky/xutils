@@ -1,8 +1,17 @@
 # sizex — 目录/文件体积统计器
 
-> 状态：v0.9.0 本地改进 · 技术栈：Go · 版本目标：0.9.0
+> 状态：v0.9.1 路径清单分块 · 技术栈：Go · 版本目标：0.9.1
 
 [日常用法与示例](../user/tools/sizex.md) · 当前交付版本
+
+## v0.9.1 完整预检和分块处理
+
+保留命令、排序、统计含义与单份 [JSON Schema](../schemas/sizex-output.schema.json)。面向 `find demo -type f -print0 | sizex --read0 --json -` 这样的大清单，沿用 GNU du 的 NUL 清单形式，继续逐个报告重复路径并保留整批失败语义。只改变清单的存储与处理，目录递归仍由原遍历器负责。
+
+1. 参数先校验，再按原协议读完清单。记录总量超过 1 MiB（含每条 4 字节长度）后在本次私有临时目录暂存，原始路径字节按长度回放，单条上限不变。扫描错误优先于空记录，空记录优先于文件系统检查。所有顶层路径按输入顺序预检完毕才进入统计，任何顶层致命错误整批失败，不写成功前缀。预检无法阻止外部并发修改。
+2. 统计始终按输入顺序，单个顶层报告完成即按选定轨道编码。跨路径保持硬链接首次归属、累计进度、摘要、警告与深层部分失败语义。结果与警告先存储，单独记录逻辑体积与字节范围。无排序时顺序回放，`--sort` 按每 4096 项稳定排序索引，再按相同规则分轮归并，等大项保持输入序。小清单及小结果使用内存，超过预算使用临时磁盘。成功或部分失败仍只返回一份汇总，保留路径顺序、原字段和缩进，不使用 JSONL。
+3. 清单与索引按块处理，结果暂存数据超过 4 MiB 转存到磁盘，额外开销包括有界读写缓冲、单条路径、单次顶层遍历及其报告、编码、可选全局硬链接表。暂存磁盘与清单和结果长度成正比，排序索引在归并时至多两份。私有暂存目录从自身遍历中排除，在成功、错误和可处理的中断后清理。中断在清单读入、各顶层路径之间、归并或回放时处理，单次正在进行的遍历或系统调用可能延迟响应。强制结束或断电可能残留文件。临时区不可用、存储故障或取消返回 1（`io_error`），发出结果前的致命错误保持 `result=null`。输出期间发生读写失败，已写字节不能撤回，调用方须丢弃不完整结果。无新增依赖。
+4. 验收覆盖两种协议、临界字节、清单末尾错误、跨块顺序与稳定排序、摘要与硬链接、深层失败、临时区故障和清理、短写与取消、Unix 非 UTF-8 文件名、百万路径基准。基准用 `go test ./internal/cli -run '^$' -bench '^BenchmarkMillionPaths$' -benchtime=1x -benchmem` 在单次调用中重复统计同一真实文件 `ff` 100 万次，清单、结果和排序索引都超过内存暂存阈值。
 
 ## v0.9.0 管道、目录链接与静态补全
 
@@ -79,7 +88,8 @@ sizex [选项] [路径...]
 | **v0.7（已发布）** | `--read0`：单独 `-` 时 stdin 以 NUL 为记录终止符（切分对齐 pathx §2.6） | 只新增这一个 flag；无 `-` 时传入 → 退出码 2；附注标签 `sizex-v0.7.0` |
 | **v0.8（已交付）** | 大文件定位与占用排序：`--top-files N` / `--top-by bytes\|allocated` | 已合入 master，附注标签 `sizex-v0.8.0`；同一次遍历、有界候选、确定性硬链接归属（§5.12） |
 | **v0.8.1（已交付）** | 根帮助任务分层、用途分组选项、六条日常示例及强行为验收 | 只改帮助呈现与版本元信息，已有命令面、数据模型、输出格式和退出码不变 |
-| **v0.9.0** | 管道预检、准确的清单记录边界、输出失败、目录链接与静态补全 | 见文首设计 |
+| **v0.9.1** | 路径清单、报告分块及编码说明 | 见文首设计 |
+| v0.9.0 | 管道预检、准确的清单记录边界、输出失败、目录链接与静态补全 | 见文首设计 |
 
 ### 2.1 全局 flag（继承全局契约）
 
@@ -92,7 +102,7 @@ sizex [选项] [路径...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出遍历统计摘要（访问路径数/文件数/目录数/字节数/**耗时**）；**`--dedupe-hardlinks` 开启时摘要追加去重次数**；支持叠加 `-vv`，追加每个跳过项、符号链接处理决策与硬链接去重决策；**stdout 结果轨不受 verbose 影响**；与 `-q` 同现时本摘要被 -q 抑制（见上行） |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4，示例即契约） |
-| `-V, --version` | 版本，输出 `sizex 0.9.0`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `sizex 0.9.1`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：sizex 是只读工具，无任何修改系统状态的操作（对齐 timex.md §2.1 末行裁决），故 `--dry-run` 无意义、不实现。
 
@@ -146,7 +156,7 @@ sizex [选项] [路径...]
 
 **读入契约**（stdin 是 I/O，不得当纯函数）：
 
-- 编码：**UTF-8**（conventions §4）。
+- 可移植文本接口使用 UTF-8。清单按字节切分，不额外验证 UTF-8。Unix 将路径原字节交文件系统，人类轨路径保留原字节，Windows 由 Go 的系统路径转换规则决定。JSON 始终是有效 UTF-8，Go encoding/json 将无效 UTF-8 字节替换为 U+FFFD，不保证文件名可逆，两个不同字节串也可能显示相同。
 - **行协议**（未传 `--read0`，v0.5，不变）：行尾接受 LF / CRLF（去掉可选的 `\r`）。一行一个路径；**空行跳过**（去掉行尾 `\r` 后长度为 0，或 `TrimSpace` 后为空）。首行若带 UTF-8 BOM（`U+FEFF`）则剥掉，不把 BOM 算进路径。
 - **NUL 协议**（`--read0`，v0.7，切分对齐 pathx §2.6）：记录终止符是 NUL（`\0`），不是「分隔符再补一条空记录」。
   - `a\0b\0` → 记录 `a`、`b`（尾随 NUL 不产生空记录，对齐 `find -print0`）。
@@ -217,7 +227,7 @@ sizex --max-depth 1 --sort samples/fixtures/tree
 ```bash
 sizex --json samples/fixtures/tree
 # → stdout（单个 JSON 对象，非 ASCII 不转义）:
-# {"tool":"sizex","version":"0.9.0","command":"sizex","ok":true,
+# {"tool":"sizex","version":"0.9.1","command":"sizex","ok":true,
 #  "result":{"paths":[{"path":"samples/fixtures/tree","bytes":496,"allocated_bytes":4096,"human":"496 B",
 #            "type":"dir","files":9,"dirs":7,"hardlinks_deduped":0,"children":[],"errors":[]}]},"error":null}
 # → stderr: (空)
@@ -371,7 +381,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "sizex",
   "ok": true,
   "result": {
@@ -403,7 +413,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "sizex",
   "ok": false,
   "result": null,
@@ -416,7 +426,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。sizex �
 ```json
 {
   "tool": "sizex",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "command": "sizex",
   "ok": false,
   "result": {
@@ -530,7 +540,7 @@ sizex 的核心复杂度即平台差异（文件系统语义），规则在此�
 
 ### 5.1 路径与分隔符
 
-- 所有文本输入按 UTF-8 处理（conventions §4）；stdin 批处理的路径行同样是 UTF-8（§2.3）。
+- 文本接口按 UTF-8（conventions §4），路径清单保留原字节，详见 §2.3。
 - 路径参数在 Windows 上同时接受 `/` 与 `\`（conventions §4），内部统一交给 `path/filepath` 处理，输出回显使用输入原样字符串；`--max-depth>0` 展开出的子目录路径由 `filepath.Join` 生成，Windows 下显示为 `\` 分隔符（顶层行与子行分隔符可能不同，属预期行为）。
 - Windows 长路径 `>260` 字符：Go 的 `os`/`io/fs` 在多数场景自动处理长路径，必要时依赖 `\\?\` 前缀；测试须有 `>260` 显式用例（§8.3）。
 
@@ -572,7 +582,7 @@ sizex 的核心复杂度即平台差异（文件系统语义），规则在此�
 
 ### 5.5 编码与 JSON 转义
 
-- 输出统一 UTF-8。
+- JSON 输出统一 UTF-8，Unix 人类轨路径保留原字节。
 - JSON 用 `encoding/json`，`Encoder.SetEscapeHTML(false)`，非 ASCII（中文/emoji 文件名）原样输出不转义为 `\uXXXX`（对齐 §4.2 序列化约定）。
 
 ### 5.6 大数与溢出
@@ -879,14 +889,14 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/sizex     ./cmd/sizex
 
 ### 9.2 版本与标签
 
-- 当前版本 `0.9.0`，计划附注标签 `sizex-v0.9.0`。保留全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `sizex 0.9.0`。
+- 当前版本 `0.9.1`，计划附注标签 `sizex-v0.9.1`。保留全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
+- `-V/--version` 输出 `sizex 0.9.1`。
 
 ### 9.3 CI 与联动修改面
 
 - **发布配置与证据边界**：发布/CI 配置不在本轮修改范围。原 v0.8 参考的 `release-go.yml` 当前已不存在，不作为有效入口；本轮本地验收入口为 [`scripts/smoke.ps1`](../../scripts/smoke.ps1)。只实跑 Windows/Linux 本地门禁，不 push、不查询/触发/重跑/等待云端 CI；本地附注标签不等于远端 Release，配置声明也不等于本轮已实测平台。
 - **联动修改面（仓库级共享文件，注意合并顺序）**：
-  - `README.md` 仅更新 sizex 版本行到 v0.9.0。
+  - `README.md` 仅更新 sizex 版本行到 v0.9.1。
   - 本版不改 CI/workflow，不沿用历史失效入口或声明云端标签路由已验。
   - 本版不修改共享依赖与其他工具，专属 smoke 及对应结构测试保持严格版本断言。
 

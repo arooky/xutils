@@ -1,7 +1,9 @@
 package output
 
 import (
+	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 
 	"github.com/xutils/xutils-go/internal/core"
@@ -31,4 +33,46 @@ func WriteJSON(w io.Writer, reports []*core.SizeReport, ok bool, errObj *ErrorOb
 	enc.SetEscapeHTML(false)
 	enc.SetIndent("", "  ")
 	return enc.Encode(env)
+}
+
+// EncodePath 按完整结果中 paths 元素的缩进渲染一条报告。
+func EncodePath(buf *bytes.Buffer, report *core.SizeReport) error {
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("      ", "  ")
+	if err := enc.Encode(report); err != nil {
+		return err
+	}
+	buf.Truncate(buf.Len() - 1)
+	return nil
+}
+
+// WriteJSONBatch 复用原始信封编码，流式填充唯一的 paths 数组。
+func WriteJSONBatch(w io.Writer, nonEmpty bool, errObj *ErrorObject, replay func() error) error {
+	var frame bytes.Buffer
+	if err := WriteJSON(&frame, []*core.SizeReport{}, errObj == nil, errObj); err != nil {
+		return err
+	}
+	if !nonEmpty {
+		_, err := frame.WriteTo(w)
+		return err
+	}
+	before, after, found := bytes.Cut(frame.Bytes(), []byte(`"paths": []`))
+	if !found {
+		return fmt.Errorf("报告缺少 paths 数组")
+	}
+	if _, err := w.Write(before); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, `"paths": [`); err != nil {
+		return err
+	}
+	if err := replay(); err != nil {
+		return err
+	}
+	if _, err := io.WriteString(w, "\n    ]"); err != nil {
+		return err
+	}
+	_, err := w.Write(after)
+	return err
 }

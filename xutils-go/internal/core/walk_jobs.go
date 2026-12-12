@@ -90,6 +90,9 @@ func accumulateParallel(rep *SizeReport, dirPath string, entries []fs.DirEntry, 
 
 		switch {
 		case targetInfo.IsDir():
+			if opts.PrivateDir != nil && opts.PrivateDir(targetInfo) {
+				continue
+			}
 			i, childPath := i, childPath
 			run := func() {
 				outcomes[i] = descendDirParallel(childPath, curDepth, opts, visited, st)

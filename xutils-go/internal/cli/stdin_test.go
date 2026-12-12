@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,7 +53,7 @@ func TestRun_StdinDash_JSONSingleEnvelope(t *testing.T) {
 	if err := json.Unmarshal([]byte(stdout), &env); err != nil {
 		t.Fatalf("JSON 解析失败：%v\n%s", err, stdout)
 	}
-	if !env.OK || env.Version != "0.9.0" || env.Result == nil || len(env.Result.Paths) != 2 {
+	if !env.OK || env.Version != "0.9.1" || env.Result == nil || len(env.Result.Paths) != 2 {
 		t.Fatalf("单个 envelope 的 paths 应对应两行输入：%+v", env)
 	}
 	if env.Result.Paths[0].Path != "tree" || env.Result.Paths[1].Path != "small" {
@@ -164,4 +165,14 @@ func TestRun_StdinDash_ThenJobs(t *testing.T) {
 	if j1 != j4 {
 		t.Errorf("stdin 收齐后再 --jobs 4 应与 --jobs 1 JSON 相等")
 	}
+}
+
+// 小型切分测试使用的便利收集器。命令入口始终调用 scanStdinPaths。
+func readStdinPaths(r io.Reader, read0 bool) ([]string, error) {
+	var paths []string
+	err := scanStdinPaths(r, read0, func(path string) error { paths = append(paths, path); return nil })
+	if err != nil {
+		return nil, err
+	}
+	return paths, nil
 }

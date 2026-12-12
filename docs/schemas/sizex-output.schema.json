@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:sizex:output:0.9.1",
+  "title": "Sizex 0.9.1 路径体积统计",
+  "description": "位置参数和清单共用一份汇总。空清单返回空数组。部分失败保留报告，顶层致命错误不保留结果。",
+  "$ref": "#/$defs/envelope",
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "count": { "type": "integer", "minimum": 0 },
+    "entry": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "bytes", "allocated_bytes"],
+      "properties": {
+        "path": { "$ref": "#/$defs/text" },
+        "bytes": { "$ref": "#/$defs/count" },
+        "allocated_bytes": { "$ref": "#/$defs/count" }
+      }
+    },
+    "topFiles": {
+      "type": "object", "additionalProperties": false,
+      "required": ["limit", "rank_by", "entries"],
+      "properties": {
+        "limit": { "type": "integer", "minimum": 1, "maximum": 10000 },
+        "rank_by": { "enum": ["bytes", "allocated"] },
+        "entries": { "type": "array", "maxItems": 10000, "items": { "$ref": "#/$defs/entry" } }
+      }
+    },
+    "walkError": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "code", "message"],
+      "properties": {
+        "path": { "$ref": "#/$defs/text" },
+        "code": { "enum": ["not_found", "permission_denied", "io_error", "symlink_loop", "max_visited_exceeded"] },
+        "message": { "$ref": "#/$defs/text" }
+      }
+    },
+    "report": {
+      "type": "object", "additionalProperties": false,
+      "required": ["path", "bytes", "allocated_bytes", "human", "type", "files", "dirs", "hardlinks_deduped", "children", "errors"],
+      "properties": {
+        "path": { "$ref": "#/$defs/text" },
+        "bytes": { "$ref": "#/$defs/count" },
+        "allocated_bytes": { "$ref": "#/$defs/count" },
+        "human": { "$ref": "#/$defs/text" },
+        "type": { "enum": ["file", "dir", "symlink"] },
+        "files": { "$ref": "#/$defs/count" },
+        "dirs": { "$ref": "#/$defs/count" },
+        "hardlinks_deduped": { "$ref": "#/$defs/count" },
+        "children": { "type": "array", "items": { "$ref": "#/$defs/child" } },
+        "errors": { "type": "array", "items": { "$ref": "#/$defs/walkError" } },
+        "top_files": { "$ref": "#/$defs/topFiles" }
+      }
+    },
+    "child": {
+      "$ref": "#/$defs/report",
+      "not": { "required": ["top_files"] },
+      "properties": { "type": { "const": "dir" }, "errors": { "maxItems": 0 } }
+    },
+    "result": {
+      "type": "object", "additionalProperties": false, "required": ["paths"],
+      "properties": { "paths": { "type": "array", "items": { "$ref": "#/$defs/report" } } }
+    },
+    "error": {
+      "type": "object", "additionalProperties": false, "required": ["code", "message"],
+      "properties": {
+        "code": { "enum": ["usage_error", "invalid_input", "not_found", "permission_denied", "io_error", "symlink_loop", "partial_failure"] },
+        "message": { "$ref": "#/$defs/text" }
+      }
+    },
+    "envelope": {
+      "type": "object", "additionalProperties": false,
+      "required": ["tool", "version", "command", "ok", "result", "error"],
+      "properties": {
+        "tool": { "const": "sizex" },
+        "version": { "const": "0.9.1" },
+        "command": { "const": "sizex" },
+        "ok": { "type": "boolean" },
+        "result": true,
+        "error": true
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "ok": { "const": true },
+            "result": {
+              "$ref": "#/$defs/result",
+              "properties": { "paths": { "items": { "properties": { "errors": { "maxItems": 0 } } } } }
+            },
+            "error": { "type": "null" }
+          }
+        },
+        {
+          "properties": {
+            "ok": { "const": false },
+            "result": {
+              "$ref": "#/$defs/result",
+              "properties": { "paths": { "contains": { "properties": { "errors": { "minItems": 1 } } } } }
+            },
+            "error": { "$ref": "#/$defs/error", "properties": { "code": { "const": "partial_failure" } } }
+          }
+        },
+        {
+          "properties": {
+            "ok": { "const": false },
+            "result": { "type": "null" },
+            "error": { "$ref": "#/$defs/error", "properties": { "code": { "not": { "const": "partial_failure" } } } }
+          }
+        }
+      ]
+    }
+  }
+}

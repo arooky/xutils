@@ -48,7 +48,7 @@ VERSION_UPDATES = {
     "recentx": ("0.5.2", "0.7.0", 2),
     "retryx": ("0.4.0", "0.4.2", 2),
     "runx": ("0.7.1", "0.8.0", 8),
-    "sizex": ("0.8.1", "0.9.0", 3),
+    "sizex": ("0.8.1", "0.9.1", 3),
     "timex": ("0.6.0", "0.6.2", 2),
     "urlx": ("0.9.3", "0.10.0", 4),
     "waitx": ("0.10.1", "0.10.3", 1),
@@ -595,6 +595,31 @@ def verify_structure(original, run):
                 $o = $r.StdOut | ConvertFrom-Json
                 -not $o.ok -and $o.error.code -eq 'invalid_record' -and $null -eq $o.result
             }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "sizex":
+            anchor = "    Invoke-Case -Name '--jobs 2 对本仓小树' -Exe $Sizex -Expect 0"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    Invoke-Case -Name '清单排序保留重复项并汇总为一份 JSON' -Exe $Sizex -Expect 0 `
+        -CliArgs @('--json', '--sort', '-') -StdIn @($SizexPlainFile, $Tree, $SizexPlainFile) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $paths = $o.result.paths
+            $o.ok -eq $true -and $paths.Count -eq 3 -and
+                $paths[0].path -eq $Tree -and $paths[0].bytes -gt $paths[1].bytes -and
+                $paths[1].path -eq $SizexPlainFile -and $paths[2].path -eq $SizexPlainFile -and
+                $paths[1].bytes -eq $paths[2].bytes
+        }
+
+    Invoke-Case -Name '清单末项不存在时整批失败' -Exe $Sizex -Expect 4 `
+        -CliArgs @('--json', '-') -StdIn @($Tree, (Join-Path $Fixtures 'no-such-dir')) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -eq 'not_found'
+        }
 
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)

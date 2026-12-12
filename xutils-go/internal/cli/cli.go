@@ -9,6 +9,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -82,6 +83,15 @@ func run(args []string, stdout, stderr io.Writer, stdoutIsTTY, stderrIsTTY bool)
 
 // runWith 是内部实现，额外接受 stdin 与 stderrIsTTY。
 func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsTTY, stderrIsTTY bool) int {
+	return runContext(context.Background(), args, stdout, stderr, stdin, stdoutIsTTY, stderrIsTTY)
+}
+
+// RunContext 让进程入口传入中断信号，仅清单模式需要回收暂存资源。
+func RunContext(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsTTY bool) int {
+	return runContext(ctx, args, stdout, stderr, stdin, stdoutIsTTY, StderrIsTTY())
+}
+
+func runContext(ctx context.Context, args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsTTY, stderrIsTTY bool) (exit int) {
 	// 统一识别 stdout 首错与短写，诊断流仍由调用方管理。
 	result := &cliio.ResultWriter{Writer: stdout}
 	stdout = result
@@ -147,15 +157,25 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsT
 		}
 	}
 
+	var scratchDir scratch
+	var list *manifest
+	pathCount := len(paths)
 	if stdinDash(paths) {
-		got, err := readStdinPaths(stdin, opts.Read0)
-		if err != nil {
-			return emitFatal(stdout, stderr, opts, &core.Error{
-				Code:    core.CodeIOError,
-				Message: fmt.Sprintf("读取 stdin 失败：%v", err),
-			})
+		defer func() {
+			if err := scratchDir.close(); err != nil {
+				fmt.Fprintf(stderr, "sizex: 清理临时文件失败：%v\n", err)
+				if exit == core.ExitOK {
+					exit = core.ExitFail
+				}
+			}
+		}()
+		var failure *core.Error
+		list, failure = readManifest(ctx, &scratchDir, stdin, opts.Read0)
+		if failure != nil {
+			return emitFatal(stdout, stderr, opts, failure)
 		}
-		paths = got
+		pathCount = list.count
+		paths = nil
 	}
 
 	// 输入校验：空字符串路径 → 输入无效（退出码 3，文档 §3）。
@@ -179,6 +199,9 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsT
 		TopFiles:        opts.TopFiles,
 		TopBy:           opts.TopBy,
 		DedupeHardlinks: opts.DedupeHL,
+	}
+	if list != nil {
+		walkOpts.PrivateDir = scratchDir.private
 	}
 	if opts.DedupeHL {
 		walkOpts.SeenInodes = map[string]struct{}{}
@@ -221,93 +244,104 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsT
 	// D5：-v 摘要补「耗时」字段，仅度量遍历阶段（阶段 1 校验 + 阶段 2 统计）的墙钟时间。
 	walkStart := time.Now()
 
-	// 阶段 1：fail-fast 校验所有顶层路径（存在性 + 可访问性，文档 §3）。
-	// 任一失败立即以对应退出码终止，result=null。
-	for _, p := range paths {
-		if e := core.CheckTopPath(p, follow); e != nil {
-			return emitFatal(stdout, stderr, opts, e)
+	each := func(visit func(string) *core.Error) *core.Error {
+		if list != nil {
+			return list.each(ctx, visit)
 		}
+		for _, p := range paths {
+			if err := visit(p); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	// 全部顶层路径预检完成前不启动遍历。
+	if failure := each(func(path string) *core.Error { return core.CheckTopPath(path, follow) }); failure != nil {
+		return emitFatal(stdout, stderr, opts, failure)
 	}
 
-	// 阶段 2：逐个统计（全部顶层路径已校验通过）。
+	human := output.HumanOptions{Bytes: opts.Bytes, Quiet: opts.Quiet, Color: colorFrom(opts.NoColor, stdoutIsTTY), Allocated: opts.Allocated}
+	var staged *batch
+	if list != nil {
+		staged = newBatch(&scratchDir, opts, human)
+	}
 	reports := make([]*core.SizeReport, 0, len(paths))
-	for _, p := range paths {
-		rep, e := core.StatPath(p, walkOpts)
+	var totalDeduped int64
+	failure := each(func(path string) *core.Error {
+		rep, e := core.StatPath(path, walkOpts)
 		if e != nil {
-			// 防御性处理：阶段 1 已拦截顶层致命错误，此处理论上不触发。
-			return emitFatal(stdout, stderr, opts, e)
+			return e
 		}
-		reports = append(reports, rep)
-		// W5：把本路径的最终累计值并入基线，供下一个路径的进度显示叠加。
 		baseFiles += rep.Files
 		baseDirs += rep.Dirs
 		baseBytes += rep.Bytes
-	}
-
-	// 遍历结束：仅在进度确实渲染过时才清除进度行（W4，避免快遍历仍写无谓的清除行）。
+		totalDeduped += rep.HardlinksDeduped
+		if staged != nil {
+			if err := staged.add(rep); err != nil {
+				return batchError(err)
+			}
+		} else {
+			reports = append(reports, rep)
+		}
+		return nil
+	})
 	if progressRendered {
 		fmt.Fprintf(stderr, "\r%-60s\r", "")
 	}
-
-	// --sort：多个顶层路径之间按 bytes 降序（children 已在 core 内排序，文档 §2.2）。
-	if opts.Sort {
-		core.SortReports(reports)
+	if failure != nil {
+		return emitFatal(stdout, stderr, opts, failure)
 	}
 
-	// 深层跳过项 → 警告写 stderr，最终以退出码 1（部分失败）结束（文档 §3）。
 	partial := false
-	for _, r := range reports {
-		for _, we := range r.Errors {
-			partial = true
-			fmt.Fprintf(stderr, "sizex: 警告：跳过 %s（%s）\n", we.Path, we.Message)
+	if staged != nil {
+		if err := staged.prepare(ctx); err != nil {
+			return emitFatal(stdout, stderr, opts, batchError(err))
+		}
+		partial = staged.partial
+		if partial {
+			if err := staged.replay(ctx, stderr, true); err != nil {
+				return emitFatal(stdout, stderr, opts, batchError(err))
+			}
+		}
+	} else {
+		if opts.Sort {
+			core.SortReports(reports)
+		}
+		for _, r := range reports {
+			for _, we := range r.Errors {
+				partial = true
+				fmt.Fprintf(stderr, "sizex: 警告：跳过 %s（%s）\n", we.Path, we.Message)
+			}
 		}
 	}
 
 	if opts.Verbose >= 1 && !opts.Quiet {
-		var totalFiles, totalDirs, totalBytes, totalDeduped int64
-		for _, r := range reports {
-			totalFiles += r.Files
-			totalDirs += r.Dirs
-			totalBytes += r.Bytes
-			totalDeduped += r.HardlinksDeduped
-		}
 		if opts.DedupeHL {
 			fmt.Fprintf(stderr, "sizex: 统计完成：%d 个路径，%d 文件，%d 目录，%d 字节，硬链接去重 %d 次，耗时 %s\n",
-				len(reports), totalFiles, totalDirs, totalBytes, totalDeduped, formatElapsed(time.Since(walkStart)))
+				pathCount, baseFiles, baseDirs, baseBytes, totalDeduped, formatElapsed(time.Since(walkStart)))
 		} else {
 			fmt.Fprintf(stderr, "sizex: 统计完成：%d 个路径，%d 文件，%d 目录，%d 字节，耗时 %s\n",
-				len(reports), totalFiles, totalDirs, totalBytes, formatElapsed(time.Since(walkStart)))
+				pathCount, baseFiles, baseDirs, baseBytes, formatElapsed(time.Since(walkStart)))
 		}
 	}
 
-	// 渲染：stdout 只放结果数据（conventions §3.1）。
-	colorEnabled := colorFrom(opts.NoColor, stdoutIsTTY)
-	if opts.JSON {
-		ok := !partial
-		var errObj *output.ErrorObject
-		if partial {
-			errObj = &output.ErrorObject{
-				Code:    core.CodePartialFailure,
-				Message: "存在被跳过的子项，结果为部分统计",
-			}
-		}
-		if err := output.WriteJSON(stdout, reports, ok, errObj); err != nil {
-			fmt.Fprintf(stderr, "sizex: 输出错误：%v\n", err)
-			return core.ExitFail
-		}
-	} else {
-		err := output.WriteHuman(stdout, reports, output.HumanOptions{
-			Bytes:     opts.Bytes,
-			Quiet:     opts.Quiet,
-			Color:     colorEnabled,
-			Allocated: opts.Allocated,
-		})
-		if err != nil {
-			fmt.Fprintf(stderr, "sizex: 输出错误：%v\n", err)
-			return core.ExitFail
-		}
+	var errObj *output.ErrorObject
+	if partial {
+		errObj = &output.ErrorObject{Code: core.CodePartialFailure, Message: "存在被跳过的子项，结果为部分统计"}
 	}
-
+	var err error
+	switch {
+	case staged != nil:
+		err = staged.write(ctx, stdout, errObj)
+	case opts.JSON:
+		err = output.WriteJSON(stdout, reports, !partial, errObj)
+	default:
+		err = output.WriteHuman(stdout, reports, human)
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "sizex: 输出错误：%v\n", err)
+		return core.ExitFail
+	}
 	if partial {
 		return core.ExitFail
 	}

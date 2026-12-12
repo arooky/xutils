@@ -42,3 +42,20 @@ func TestRun_Read0_NewlineInName(t *testing.T) {
 		t.Errorf("含回车的路径：path=%q bytes=%d", env.Result.Paths[1].Path, env.Result.Paths[1].Bytes)
 	}
 }
+
+func TestRead0InvalidUTF8HumanAndJSON(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "a\xffb")
+	if err := os.WriteFile(path, []byte("ok"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	human, _, code := runStdinRaw(t, path+"\x00", "--bytes", "--read0", "-")
+	if code != 0 || human != "2\t"+path+"\n" {
+		t.Fatal("人类轨未保留原字节")
+	}
+	data, _, code := runStdinRaw(t, path+"\x00", "--json", "--read0", "-")
+	var env output.Envelope
+	if code != 0 || json.Unmarshal([]byte(data), &env) != nil || env.Result.Paths[0].Path != filepath.Join(root, "a\ufffdb") {
+		t.Fatal("JSON 未执行替换编码")
+	}
+}

@@ -153,15 +153,15 @@ func TestExampleContract(t *testing.T) {
 	// 上跑等效命令（排除已存在的 build/docs 子目录），断言退出码 0 + 被排除项不出现在输出中。
 	// （等效命令行亦在 exclude_test.go 覆盖；本处侧重示例契约的结构断言。）
 	t.Run("exclude_multi", func(t *testing.T) {
-		out, exit := runArgs("--exclude", "build", "--exclude", "docs", "-d", "1", tree)
-		if exit != 0 {
-			t.Fatalf("退出码 = %d, 期望 0", exit)
-		}
-		if strings.Contains(out, "build") || strings.Contains(out, "docs") {
-			t.Errorf("--exclude build/docs 后输出不应含被排除项：%q", out)
-		}
-		if !strings.HasSuffix(strings.TrimRight(out, "\n"), tree) && !strings.Contains(out, "\t") {
-			t.Errorf("人类轨应保留顶层行（TAB 分隔）：%q", out)
+		// 祖先目录也可含 build/docs，检查完整路径与精确汇总，避免误判。
+		root := filepath.Join(t.TempDir(), "build-temp", "tree")
+		writeFileAbs(t, filepath.Join(root, "build", "a"), 7)
+		writeFileAbs(t, filepath.Join(root, "docs", "b"), 8)
+		keep := filepath.Join(root, "keep")
+		writeFileAbs(t, filepath.Join(keep, "c"), 9)
+		out, exit := runArgs("--exclude", "build", "--exclude", "docs", "-d", "1", "--bytes", root)
+		if exit != 0 || out != "9\t"+root+"\n9\t"+keep+"\n" {
+			t.Fatalf("排除两个子目录后应只计 keep，退出码 %d，结果 %q", exit, out)
 		}
 	})
 
@@ -251,7 +251,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
 			t.Fatalf("JSON 解析失败：%v", err)
 		}
-		if env.Version != "0.9.0" || env.Result == nil || len(env.Result.Paths) != 1 {
+		if env.Version != "0.9.1" || env.Result == nil || len(env.Result.Paths) != 1 {
 			t.Errorf("单个 envelope paths 应对应一行输入：version=%q paths=%+v", env.Version, env.Result)
 		}
 	})
@@ -301,7 +301,7 @@ func TestExampleContract(t *testing.T) {
 		if err := json.Unmarshal(jout.Bytes(), &env); err != nil {
 			t.Fatalf("JSON 解析失败：%v", err)
 		}
-		if env.Version != "0.9.0" || env.Result == nil || len(env.Result.Paths) != 1 || env.Result.Paths[0].Path != tree {
+		if env.Version != "0.9.1" || env.Result == nil || len(env.Result.Paths) != 1 || env.Result.Paths[0].Path != tree {
 			t.Errorf("单个 envelope 应对应一条 NUL 记录：version=%q paths=%+v", env.Version, env.Result)
 		}
 	})

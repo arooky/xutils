@@ -7,7 +7,7 @@ if ($needSizex) {
     Invoke-Case -Name '--version 输出' -Exe $Sizex -Expect 0 `
         -CliArgs @('--version') `
         -RequiresPath $Sizex -SkipReason $SizexSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.9.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'sizex 0.9.1' }
 
     Invoke-Case -Name '--help 含示例' -Exe $Sizex -Expect 0 `
         -CliArgs @('--help') `
@@ -108,7 +108,7 @@ if ($needSizex) {
         -RequiresPath $SizexHlRequires -SkipReason $SizexHlSkip `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.9.0' -and
+            $o.ok -eq $true -and $o.version -eq '0.9.1' -and
                 $o.result.paths[0].bytes -eq 14 -and $o.result.paths[0].files -eq 2 -and
                 $o.result.paths[0].hardlinks_deduped -eq 1
         }
@@ -119,6 +119,26 @@ if ($needSizex) {
         -Validate { param($r)
             $line = ($r.StdOut -split "`n" | Where-Object { $_ }) | Select-Object -First 1
             $line -match "`t" -and $line.TrimEnd().EndsWith("`t$Tree")
+        }
+
+    Invoke-Case -Name '清单排序保留重复项并汇总为一份 JSON' -Exe $Sizex -Expect 0 `
+        -CliArgs @('--json', '--sort', '-') -StdIn @($SizexPlainFile, $Tree, $SizexPlainFile) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $paths = $o.result.paths
+            $o.ok -eq $true -and $paths.Count -eq 3 -and
+                $paths[0].path -eq $Tree -and $paths[0].bytes -gt $paths[1].bytes -and
+                $paths[1].path -eq $SizexPlainFile -and $paths[2].path -eq $SizexPlainFile -and
+                $paths[1].bytes -eq $paths[2].bytes
+        }
+
+    Invoke-Case -Name '清单末项不存在时整批失败' -Exe $Sizex -Expect 4 `
+        -CliArgs @('--json', '-') -StdIn @($Tree, (Join-Path $Fixtures 'no-such-dir')) `
+        -RequiresPath $Sizex -SkipReason $SizexSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -eq 'not_found'
         }
 
     Invoke-Case -Name '--jobs 2 对本仓小树' -Exe $Sizex -Expect 0 `
@@ -146,7 +166,7 @@ if ($needSizex) {
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
             $p = $o.result.paths[0]
-            $o.ok -and $o.version -eq '0.9.0' -and $p.bytes -eq 8256 -and $p.files -eq 3 -and
+            $o.ok -and $o.version -eq '0.9.1' -and $p.bytes -eq 8256 -and $p.files -eq 3 -and
                 $p.children.Count -eq 0 -and $p.top_files.limit -eq 2 -and $p.top_files.rank_by -eq 'bytes' -and
                 $p.top_files.entries.Count -eq 2 -and $p.top_files.entries[0].path -eq $SizexTopLarge -and
                 $p.top_files.entries[0].bytes -eq 8192 -and $p.top_files.entries[1].path -eq $SizexTopSmall -and

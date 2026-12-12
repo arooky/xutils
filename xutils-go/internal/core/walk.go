@@ -18,9 +18,11 @@ type dirKey string
 
 // WalkOptions 是遍历的纯输入参数（不含任何 pflag / output 类型，保证 core 独立可测）。
 type WalkOptions struct {
-	MaxDepth int  // 0 = 仅输出顶层总数；>0 = 展开到第 N 层子目录并打小计（文档 §2.2）
-	Sort     bool // 按 bytes 降序排列（文档 §2.2）
-	Follow   bool // 跟随符号链接（默认 false，文档 §5.3）
+	// PrivateDir 是本次调用为清单暂存创建的目录，不计入用户路径。
+	PrivateDir func(os.FileInfo) bool
+	MaxDepth   int  // 0 = 仅输出顶层总数；>0 = 展开到第 N 层子目录并打小计（文档 §2.2）
+	Sort       bool // 按 bytes 降序排列（文档 §2.2）
+	Follow     bool // 跟随符号链接（默认 false，文档 §5.3）
 	// ExcludePatterns 是 --exclude 指定的 glob 模式列表（文档 §5.7）。
 	// 对每个条目，用 path.Match（分隔符先归一为 '/'）同时匹配「相对顶层路径」和「裸文件名」，任一命中则跳过。
 	// 大小写一律 case-sensitive（跨平台一致）。
@@ -269,6 +271,9 @@ func accumulateSerial(rep *SizeReport, dirPath string, entries []fs.DirEntry, cu
 
 		switch {
 		case targetInfo.IsDir():
+			if opts.PrivateDir != nil && opts.PrivateDir(targetInfo) {
+				continue
+			}
 			// -x/--one-file-system：进入子目录前检查设备边界（文档 §5.8）。
 			// 只对目录检查（文件的设备与父目录相同），不匹配则跳过。
 			if opts.OneFileSystem && st.rootDevice != "" {

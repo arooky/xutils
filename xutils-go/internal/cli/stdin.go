@@ -32,18 +32,16 @@ func stdinMixed(paths []string) bool {
 	return false
 }
 
-// readStdinPaths 从 r 读路径。read0 为 false 时按 UTF-8 逐行（空行跳过，首行剥 BOM）；
-// 为 true 时按 NUL 切分（记录内容原样，对齐 pathx §2.6）。
-// 单条超过 1 MiB 或读取失败返回 error（调用方映射 io_error）。stdin 是 I/O。
-func readStdinPaths(r io.Reader, read0 bool) ([]string, error) {
+// scanStdinPaths 复用两种切分协议，将路径逐条交给清单，不在解析器中收集整批结果。
+func scanStdinPaths(r io.Reader, read0 bool, add func(string) error) error {
 	if read0 {
-		return readStdinNUL(r)
+		return readStdinNUL(r, add)
 	}
-	return readStdinLines(r)
+	return readStdinLines(r, add)
 }
 
 // readStdinLines 是 v0.5 行协议：空行跳过，首行剥 BOM，去掉可选的行尾 CR。
-func readStdinLines(r io.Reader) ([]string, error) {
+func readStdinLines(r io.Reader, add func(string) error) error {
 	if r == nil {
 		r = bytes.NewReader(nil)
 	}
@@ -53,7 +51,6 @@ func readStdinLines(r io.Reader) ([]string, error) {
 	// ScanLines 去掉 LF 或 CRLF，另为首行 BOM 留空间。实际限额独立按路径字节检查。
 	sc.Buffer(buf, maxStdinRecord+len(utf8BOM)+2)
 
-	var paths []string
 	first := true
 	for sc.Scan() {
 		line := sc.Text()
@@ -62,46 +59,51 @@ func readStdinLines(r io.Reader) ([]string, error) {
 			line = strings.TrimPrefix(line, utf8BOM)
 		}
 		if len(line) > maxStdinRecord {
-			return nil, fmt.Errorf("stdin 记录超过 %d 字节", maxStdinRecord)
+			return fmt.Errorf("stdin 记录超过 %d 字节", maxStdinRecord)
 		}
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		paths = append(paths, line)
+		if err := add(line); err != nil {
+			return err
+		}
 	}
 	if err := sc.Err(); err != nil {
-		return nil, err
+		return err
 	}
-	return paths, nil
+	return nil
 }
 
 // readStdinNUL 按 NUL 终止符切分。尾随 NUL 不产生空记录；末尾没有 NUL 的残片仍是一条记录；
 // 连续 NUL 产出空记录（不跳过）。记录内的换行、回车和空格原样保留。
-func readStdinNUL(r io.Reader) ([]string, error) {
+func readStdinNUL(r io.Reader, add func(string) error) error {
 	if r == nil {
 		r = bytes.NewReader(nil)
 	}
 	br := bufio.NewReader(r)
-	var paths []string
 	rec := make([]byte, 0, 64)
 	for {
 		b, err := br.ReadByte()
 		if err == io.EOF {
 			if len(rec) > 0 {
-				paths = append(paths, string(rec))
+				if err := add(string(rec)); err != nil {
+					return err
+				}
 			}
-			return paths, nil
+			return nil
 		}
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if b == 0 {
-			paths = append(paths, string(rec))
+			if err := add(string(rec)); err != nil {
+				return err
+			}
 			rec = rec[:0]
 			continue
 		}
 		if len(rec) >= maxStdinRecord {
-			return nil, fmt.Errorf("stdin 记录超过 %d 字节", maxStdinRecord)
+			return fmt.Errorf("stdin 记录超过 %d 字节", maxStdinRecord)
 		}
 		rec = append(rec, b)
 	}
