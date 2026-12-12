@@ -2,6 +2,7 @@
 
 #include "parse.hpp"
 #include "maps.hpp"
+#include "visibility.hpp"
 
 #include <cstdint>
 #include <string>
@@ -17,6 +18,7 @@ struct Snapshot {
     std::string error_code;
     std::string error_message;
     int exit_code = 0;
+    Gap gap = Gap::None;
 };
 
 struct FileSnapshot {
@@ -28,6 +30,7 @@ struct FileSnapshot {
     std::string error_code;
     std::string error_message;
     int exit_code = 0;
+    Gap gap = Gap::None;
 };
 
 struct DllSnapshot {
@@ -38,6 +41,7 @@ struct DllSnapshot {
     std::string error_code;
     std::string error_message;
     int exit_code = 0;
+    Gap gap = Gap::None;
 };
 
 struct PidSnapshot {
@@ -49,6 +53,7 @@ struct PidSnapshot {
     std::string error_code;
     std::string error_message;
     int exit_code = 0;
+    Gap gap = Gap::None;
 };
 
 struct ServiceSnapshot {
@@ -60,6 +65,7 @@ struct ServiceSnapshot {
     std::string error_code;
     std::string error_message;
     int exit_code = 0;
+    Gap gap = Gap::None;
 };
 
 struct UdpSnapshot {
@@ -69,6 +75,7 @@ struct UdpSnapshot {
     std::string error_code;
     std::string error_message;
     int exit_code = 0;
+    Gap gap = Gap::None;
 };
 
 struct SocketSnapshot {
@@ -80,6 +87,7 @@ struct SocketSnapshot {
     std::string error_code;
     std::string error_message;
     int exit_code = 0;
+    Gap gap = Gap::None;
 };
 
 struct FilesSnapshot {
@@ -91,6 +99,7 @@ struct FilesSnapshot {
     std::string error_code;
     std::string error_message;
     int exit_code = 0;
+    Gap gap = Gap::None;
 };
 
 struct MapsSnapshot {
@@ -102,6 +111,7 @@ struct MapsSnapshot {
     std::string error_code;
     std::string error_message;
     int exit_code = 0;
+    Gap gap = Gap::None;
 };
 
 MapsSnapshot take_maps_snapshot(std::uint32_t pid);

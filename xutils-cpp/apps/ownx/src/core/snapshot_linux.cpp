@@ -37,6 +37,18 @@ namespace {
 
 #if defined(__linux__)
 
+void note_read_gap(Gap& gap, int error) {
+    if (error == ENOENT || error == ESRCH) return;  // 已退出进程或已关闭的描述符。
+    note_gap(gap, error == EACCES || error == EPERM ? Gap::Permission : Gap::PartialRead);
+}
+
+dirent* read_entry(DIR* dir, Gap& gap) {
+    errno = 0;
+    auto* entry = readdir(dir);
+    if (entry == nullptr && errno != 0) note_read_gap(gap, errno);
+    return entry;
+}
+
 bool is_digits(const char* s) {
     if (s == nullptr || s[0] == '\0') {
         return false;
@@ -64,12 +76,15 @@ std::string read_comm(std::uint32_t pid, const std::string& proc_root = "/proc")
 }
 
 void collect_from_file(const char* path, bool ipv6, std::uint16_t port, std::vector<ProcTcpRow>& rows,
-                       bool& unreadable) {
+                       bool& unreadable, Gap& gap) {
+    errno = 0;
     std::ifstream in(path);
     if (!in) {
         // tcp6 在仅 IPv4 内核上可能不存在，不当作整表失败。
         if (!ipv6) {
             unreadable = true;
+        } else {
+            note_read_gap(gap, errno);
         }
         return;
     }
@@ -84,15 +99,19 @@ void collect_from_file(const char* path, bool ipv6, std::uint16_t port, std::vec
         }
         rows.push_back(std::move(*parsed));
     }
+    if (in.bad()) note_gap(gap, Gap::PartialRead);
 }
 
 void collect_udp_from_file(const char* path, bool ipv6, std::uint16_t port, std::vector<ProcTcpRow>& rows,
-                           bool& unreadable) {
+                           bool& unreadable, Gap& gap) {
+    errno = 0;
     std::ifstream in(path);
     if (!in) {
         // udp6 在仅 IPv4 内核上可能不存在，不当作整表失败。
         if (!ipv6) {
             unreadable = true;
+        } else {
+            note_read_gap(gap, errno);
         }
         return;
     }
@@ -108,13 +127,17 @@ void collect_udp_from_file(const char* path, bool ipv6, std::uint16_t port, std:
         }
         rows.push_back(std::move(*parsed));
     }
+    if (in.bad()) note_gap(gap, Gap::PartialRead);
 }
 
-void collect_all_listen(const char* path, bool ipv6, std::vector<ProcTcpRow>& rows, bool& unreadable) {
+void collect_all_listen(const char* path, bool ipv6, std::vector<ProcTcpRow>& rows, bool& unreadable, Gap& gap) {
+    errno = 0;
     std::ifstream in(path);
     if (!in) {
         if (!ipv6) {
             unreadable = true;
+        } else {
+            note_read_gap(gap, errno);
         }
         return;
     }
@@ -126,11 +149,12 @@ void collect_all_listen(const char* path, bool ipv6, std::vector<ProcTcpRow>& ro
         }
         rows.push_back(std::move(*parsed));
     }
+    if (in.bad()) note_gap(gap, Gap::PartialRead);
 }
 
 enum class PidFdStatus { Ok, Permission, Gone, Other };
 
-PidFdStatus collect_pid_inodes(std::uint32_t pid, std::unordered_map<unsigned long long, std::uint32_t>& map) {
+PidFdStatus collect_pid_inodes(std::uint32_t pid, std::unordered_map<unsigned long long, std::uint32_t>& map, Gap& gap) {
     const std::string fd_dir = "/proc/" + std::to_string(pid) + "/fd";
     DIR* fds = opendir(fd_dir.c_str());
     if (fds == nullptr) {
@@ -142,7 +166,7 @@ PidFdStatus collect_pid_inodes(std::uint32_t pid, std::unordered_map<unsigned lo
         }
         return PidFdStatus::Other;
     }
-    while (dirent* fdent = readdir(fds)) {
+    while (dirent* fdent = read_entry(fds, gap)) {
         if (fdent->d_name[0] == '.') {
             continue;
         }
@@ -150,6 +174,7 @@ PidFdStatus collect_pid_inodes(std::uint32_t pid, std::unordered_map<unsigned lo
         char target[256]{};
         const ssize_t n = readlink(linkpath.c_str(), target, sizeof(target) - 1);
         if (n <= 0) {
+            note_read_gap(gap, errno);
             continue;
         }
         target[n] = '\0';
@@ -173,13 +198,14 @@ void remember_inode_pid(InodePidMap& map, unsigned long long inode, std::uint32_
     }
 }
 
-InodePidMap inode_to_pid() {
+InodePidMap inode_to_pid(Gap& gap) {
     InodePidMap map;
     DIR* proc = opendir("/proc");
     if (proc == nullptr) {
+        note_read_gap(gap, errno);
         return map;
     }
-    while (dirent* ent = readdir(proc)) {
+    while (dirent* ent = read_entry(proc, gap)) {
         if (!is_digits(ent->d_name)) {
             continue;
         }
@@ -187,9 +213,10 @@ InodePidMap inode_to_pid() {
         const std::string fd_dir = "/proc/" + std::string(ent->d_name) + "/fd";
         DIR* fds = opendir(fd_dir.c_str());
         if (fds == nullptr) {
+            note_read_gap(gap, errno);
             continue;
         }
-        while (dirent* fdent = readdir(fds)) {
+        while (dirent* fdent = read_entry(fds, gap)) {
             if (fdent->d_name[0] == '.') {
                 continue;
             }
@@ -197,6 +224,7 @@ InodePidMap inode_to_pid() {
             char target[256]{};
             const ssize_t n = readlink(linkpath.c_str(), target, sizeof(target) - 1);
             if (n <= 0) {
+                note_read_gap(gap, errno);
                 continue;
             }
             target[n] = '\0';
@@ -663,8 +691,8 @@ Snapshot take_snapshot(std::uint16_t port) {
     s.platform = "linux";
     bool unreadable = false;
     std::vector<ProcTcpRow> rows;
-    collect_from_file("/proc/net/tcp", false, port, rows, unreadable);
-    collect_from_file("/proc/net/tcp6", true, port, rows, unreadable);
+    collect_from_file("/proc/net/tcp", false, port, rows, unreadable, s.gap);
+    collect_from_file("/proc/net/tcp6", true, port, rows, unreadable, s.gap);
     if (unreadable) {
         s.error_code = "permission_denied";
         s.error_message = "无法读取 /proc/net/tcp";
@@ -672,7 +700,10 @@ Snapshot take_snapshot(std::uint16_t port) {
         return s;
     }
 
-    const auto inodes = inode_to_pid();
+    Gap ownership_gap = Gap::None;
+    const auto inodes = inode_to_pid(ownership_gap);
+    // 端口表中没有该端口时，其他进程的 fd 读取限制不妨碍判断本次未命中。
+    if (!rows.empty()) note_gap(s.gap, ownership_gap);
     for (const auto& row : rows) {
         const auto it = inodes.find(row.inode);
         if (it == inodes.end() || it->second.empty()) {
@@ -759,6 +790,7 @@ FileSnapshot take_file_snapshot_at(std::string_view path, const std::string& pro
         // 进程退出或 fd 已关闭属于快照变化，不等同于权限或读取失败。
         if (err == ENOENT || err == ESRCH) return false;
         s.visibility_limited = true;
+        note_read_gap(s.gap, err);
         denied = denied || err == EACCES || err == EPERM;
         return true;
     };
@@ -888,14 +920,18 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
         char buf[4096]{};
         const std::string exe_path = "/proc/" + std::to_string(pid) + "/exe";
         const ssize_t n = readlink(exe_path.c_str(), buf, sizeof(buf) - 1);
+        if (n < 0) note_read_gap(s.gap, errno);
+        if (n == static_cast<ssize_t>(sizeof(buf) - 1)) note_gap(s.gap, Gap::PartialRead);
         if (n > 0) {
             const auto tgt = strip_deleted(std::string_view(buf, static_cast<std::size_t>(n)));
             if (module_basename(tgt) == basename) {
                 return true;
             }
         }
+        errno = 0;
         std::ifstream in("/proc/" + std::to_string(pid) + "/maps");
         if (!in) {
+            note_read_gap(s.gap, errno);
             return false;
         }
         std::string line;
@@ -908,10 +944,11 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
                 return true;
             }
         }
+        if (in.bad()) note_gap(s.gap, Gap::PartialRead);
         return false;
     };
 
-    while (dirent* ent = readdir(proc)) {
+    while (dirent* ent = read_entry(proc, s.gap)) {
         if (!is_digits(ent->d_name)) {
             continue;
         }
@@ -963,8 +1000,8 @@ PidSnapshot take_pid_snapshot(std::uint32_t pid) {
 
     bool unreadable = false;
     std::vector<ProcTcpRow> rows;
-    collect_all_listen("/proc/net/tcp", false, rows, unreadable);
-    collect_all_listen("/proc/net/tcp6", true, rows, unreadable);
+    collect_all_listen("/proc/net/tcp", false, rows, unreadable, s.gap);
+    collect_all_listen("/proc/net/tcp6", true, rows, unreadable, s.gap);
     if (unreadable) {
         s.error_code = "permission_denied";
         s.error_message = "无法读取 /proc/net/tcp";
@@ -973,7 +1010,7 @@ PidSnapshot take_pid_snapshot(std::uint32_t pid) {
     }
 
     std::unordered_map<unsigned long long, std::uint32_t> inodes;
-    const auto fd_status = collect_pid_inodes(pid, inodes);
+    const auto fd_status = collect_pid_inodes(pid, inodes, s.gap);
     if (fd_status == PidFdStatus::Permission || fd_status == PidFdStatus::Other) {
         s.error_code = "permission_denied";
         s.error_message = "无法读取该进程的套接字信息";
@@ -1113,8 +1150,8 @@ UdpSnapshot take_udp_snapshot(std::uint16_t port) {
     s.platform = "linux";
     bool unreadable = false;
     std::vector<ProcTcpRow> rows;
-    collect_udp_from_file("/proc/net/udp", false, port, rows, unreadable);
-    collect_udp_from_file("/proc/net/udp6", true, port, rows, unreadable);
+    collect_udp_from_file("/proc/net/udp", false, port, rows, unreadable, s.gap);
+    collect_udp_from_file("/proc/net/udp6", true, port, rows, unreadable, s.gap);
     if (unreadable) {
         s.error_code = "permission_denied";
         s.error_message = "无法读取 /proc/net/udp";
@@ -1122,7 +1159,10 @@ UdpSnapshot take_udp_snapshot(std::uint16_t port) {
         return s;
     }
 
-    const auto inodes = inode_to_pid();
+    Gap ownership_gap = Gap::None;
+    const auto inodes = inode_to_pid(ownership_gap);
+    // 端口表中没有该端口时，其他进程的 fd 读取限制不妨碍判断本次未命中。
+    if (!rows.empty()) note_gap(s.gap, ownership_gap);
     for (const auto& row : rows) {
         UdpHolderRecord rec;
         rec.proto = "udp";

@@ -41,7 +41,7 @@ VERSION_UPDATES = {
     "kvx": ("0.8.0", "0.9.0", 5),
     "linex": ("0.6.0", "0.6.2", 4),
     "newerx": ("0.5.0", "0.5.2", 3),
-    "ownx": (r"0\.10\.2", r"0\.10\.4", 1),
+    "ownx": (r"0\.10\.2", r"0\.11\.0", 1),
     "pathx": ("0.8.3", "0.8.5", 1),
     "pidofx": (r"0\.6\.3", r"0\.7\.0", 1),
     "portcheck": ("0.4.1", "0.4.2", 3),
@@ -361,6 +361,67 @@ def verify_structure(original, run):
         -CliArgs @('-0', '--group', $Tree) `
         -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
         -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--zero' }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "ownx":
+            # 保留原用例，逐字核对本版新增断言和场景。
+            old_help = " -match 'ownx 0\\.11\\.0' }"
+            assert expected_chunk.count(old_help) == 1
+            expected_chunk = expected_chunk.replace(old_help, ".TrimEnd() -ceq 'ownx 0.11.0' -and $r.StdErr.Length -eq 0 }")
+            anchor = "\n    Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""
+    foreach ($ownxShell in 'bash','zsh','pwsh') {
+        Invoke-Case -Name "生成 $ownxShell 静态补全" -Exe $Ownx -Expect 0 `
+            -CliArgs @('--completion', $ownxShell) `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+            -Validate { param($r)
+                $markers = @{bash='complete -F _ownx ownx'; zsh='compdef _ownx ownx'; pwsh='Register-ArgumentCompleter -Native -CommandName ownx'}
+                $r.StdErr.Length -eq 0 -and $r.StdOut.Contains($markers[$ownxShell]) -and
+                    $r.StdOut.Contains('--diagnostics') -and $r.StdOut.Contains('--completion')
+            }
+    }
+
+    Invoke-Case -Name '生成脚本拒绝混合 JSON' -Exe $Ownx -Expect 2 `
+        -CliArgs @('--json','--completion','bash') `
+        -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('--completion') }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+            anchor = "\n        Invoke-Case -Name '无人听退出 1' -Exe $Ownx -Expect 1 `\n            -CliArgs @(\"$idlePort\") `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""
+        Invoke-Case -Name '诊断仅报告可见范围内的未见结果' -Exe $Ownx -Expect 1 `
+            -CliArgs @('--json', 'port', "$idlePort", '--diagnostics') `
+            -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $d = $o.diagnostics
+                $r.StdErr.Length -eq 0 -and $o.ok -eq $false -and $null -eq $o.result -and
+                    $o.error.code -ceq 'no_listener' -and $d.scope -ceq 'tcp_listeners' -and
+                    $d.limited -is [bool] -and (
+                        (!$d.limited -and $d.observation -ceq 'not_observed' -and $d.reason -ceq 'visible_scope') -or
+                        ($d.limited -and $d.observation -ceq 'unknown' -and $d.reason -cin 'permission_denied','partial_read')
+                    )
+            }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+            anchor = "            Invoke-Case -Name '本机监听退出 0' -Exe $Ownx -Expect 0 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""            Invoke-Case -Name '帮助示例诊断确认自建监听者' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--diagnostics', '--json', 'port', "$ownxPort") `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $d = $o.diagnostics
+                    $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.version -ceq '0.11.0' -and
+                        $o.result.port -eq $ownxPort -and $o.result.listeners.pid -contains $PID -and
+                        $d.observation -ceq 'observed' -and $d.scope -ceq 'tcp_listeners' -and
+                        $d.limited -is [bool] -and (
+                            (!$d.limited -and $d.reason -ceq 'visible_scope') -or
+                            ($d.limited -and $d.reason -cin 'permission_denied','partial_read','owner_unknown')
+                        )
+                }
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "watchfile":

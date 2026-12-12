@@ -30,6 +30,7 @@ output::QueryResult exec_port(const GlobalOptions& opts) {
 
     const auto snap = core::take_snapshot(parsed.port);
     report.platform = snap.platform;
+    report.gap = snap.gap;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
         report.error = output::ErrorInfo{snap.error_code, snap.error_message};
@@ -49,7 +50,8 @@ output::QueryResult exec_port(const GlobalOptions& opts) {
     for (const auto& l : report.listeners) {
         if (l.pid != 0) {
             any_pid = true;
-            break;
+        } else {
+            report.gap = core::Gap::Owner;
         }
     }
     if (!any_pid) {
@@ -78,6 +80,7 @@ output::QueryResult exec_file(const GlobalOptions& opts) {
 
     const auto snap = core::take_file_snapshot(opts.path_text);
     report.platform = snap.platform;
+    report.gap = snap.gap;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
         report.error = output::ErrorInfo{snap.error_code, snap.error_message};
@@ -99,7 +102,8 @@ output::QueryResult exec_file(const GlobalOptions& opts) {
     for (const auto& h : report.holders) {
         if (h.pid != 0) {
             any_pid = true;
-            break;
+        } else {
+            report.gap = core::Gap::Owner;
         }
     }
     if (!any_pid) {
@@ -135,6 +139,7 @@ output::QueryResult exec_pid(const GlobalOptions& opts) {
 
     const auto snap = core::take_pid_snapshot(parsed.pid);
     report.platform = snap.platform;
+    report.gap = snap.gap;
     report.process_name = snap.name;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
@@ -170,6 +175,7 @@ output::QueryResult exec_service(const GlobalOptions& opts) {
 
     const auto snap = core::take_service_snapshot(parsed.name);
     report.platform = snap.platform;
+    report.gap = snap.gap;
     report.service = snap.service.empty() ? parsed.name : snap.service;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
@@ -200,6 +206,7 @@ output::QueryResult exec_dll(const GlobalOptions& opts) {
 
     const auto snap = core::take_dll_snapshot(parsed.original, parsed.basename);
     report.platform = snap.platform;
+    report.gap = snap.gap;
     report.module = snap.module.empty() ? parsed.original : snap.module;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
@@ -219,7 +226,8 @@ output::QueryResult exec_dll(const GlobalOptions& opts) {
     for (const auto& h : report.holders) {
         if (h.pid != 0) {
             any_pid = true;
-            break;
+        } else {
+            report.gap = core::Gap::Owner;
         }
     }
     if (!any_pid) {
@@ -255,6 +263,7 @@ output::QueryResult exec_udp(const GlobalOptions& opts) {
 
     const auto snap = core::take_udp_snapshot(parsed.port);
     report.platform = snap.platform;
+    report.gap = snap.gap;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
         report.error = output::ErrorInfo{snap.error_code, snap.error_message};
@@ -274,7 +283,8 @@ output::QueryResult exec_udp(const GlobalOptions& opts) {
     for (const auto& h : report.udp_holders) {
         if (h.pid != 0) {
             any_pid = true;
-            break;
+        } else {
+            report.gap = core::Gap::Owner;
         }
     }
     if (!any_pid) {
@@ -310,6 +320,7 @@ output::QueryResult exec_socket(const GlobalOptions& opts) {
 
     const auto snap = core::take_socket_snapshot(parsed.pid);
     report.platform = snap.platform;
+    report.gap = snap.gap;
     report.process_name = snap.name;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
@@ -350,6 +361,7 @@ output::QueryResult exec_files(const GlobalOptions& opts) {
 
     const auto snap = core::take_files_snapshot(parsed.pid);
     report.platform = snap.platform;
+    report.gap = snap.gap;
     report.process_name = snap.name;
     if (!snap.ok) {
         report.exit_code = snap.exit_code;
@@ -392,6 +404,7 @@ output::QueryResult exec_maps(const GlobalOptions& opts, core::MapsSnapshot (*qu
     report.pid = parsed.pid;
     auto snapshot = query(parsed.pid);
     report.platform = snapshot.platform;
+    report.gap = snapshot.gap;
     report.process_name = snapshot.name;
     if (!snapshot.ok) {
         report.exit_code = snapshot.exit_code;

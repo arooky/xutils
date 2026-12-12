@@ -3,6 +3,7 @@
 #include "envelope.hpp"
 
 #include "version.hpp"
+#include "core/exit_codes.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -17,6 +18,62 @@
 
 namespace ownx::output {
 namespace {
+
+struct Observation {
+    const char* status;
+    const char* scope;
+    bool limited;
+    std::string reason;
+    const char* summary;
+};
+
+const char* query_scope(QueryKind kind) {
+    switch (kind) {
+        case QueryKind::Port: return "tcp_listeners";
+        case QueryKind::Udp: return "udp_bindings";
+        case QueryKind::File: return "file_holders";
+        case QueryKind::Dll: return "module_holders";
+        case QueryKind::Pid: return "process_listeners";
+        case QueryKind::Socket: return "process_sockets";
+        case QueryKind::Files: return "open_files";
+        case QueryKind::Maps: return "file_mappings";
+        case QueryKind::Service: return "service_main";
+    }
+    return "unknown";
+}
+
+bool no_match(std::string_view code) {
+    return code == "no_listener" || code == "no_holder" || code == "no_socket" ||
+           code == "no_file" || code == "no_mapping" || code == "not_running";
+}
+
+Observation describe(const QueryResult& r) {
+    const std::string code = r.error ? r.error->code : "";
+    const auto* scope = query_scope(r.kind);
+    if (r.exit_code != 0 && !no_match(code) && r.gap != core::Gap::Owner) {
+        const bool limited = code == "permission_denied" || code == "io_error" || code == "unsupported_platform";
+        return {"unknown", scope, limited, code, "查询未完成，无法确认"};
+    }
+    auto gap = r.gap;
+    if (r.visibility_limited) core::note_gap(gap, core::Gap::PartialRead);
+    const char* reason = "visible_scope";
+    switch (gap) {
+        case core::Gap::None: break;
+        case core::Gap::PartialRead: reason = "partial_read"; break;
+        case core::Gap::Permission: reason = "permission_denied"; break;
+        case core::Gap::Timeout: reason = "module_timeout"; break;
+        case core::Gap::Owner: reason = "owner_unknown"; break;
+    }
+    const bool limited = gap != core::Gap::None;
+    if (r.exit_code == 0) {
+        return {"observed", scope, limited, reason, limited ? "已见匹配项，观察受限，结果可能不全" : "已见匹配项，仅代表本次可见范围"};
+    }
+    if (limited) {
+        return {"unknown", scope, true, reason, gap == core::Gap::Owner ?
+                "已见资源记录，无法确认持有进程" : "观察受限，无法确认是否存在匹配项"};
+    }
+    return {"not_observed", scope, false, reason, "本次可见范围内未见匹配项"};
+}
 
 nlohmann::json error_json(const ErrorInfo& e) {
     return nlohmann::json{{"code", e.code}, {"message", e.message}};
@@ -277,23 +334,44 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         if (opts.verbose > 1) err << " snapshot=non-atomic";
         err << '\n';
     }
+    std::optional<Observation> diagnostic;
+    auto error = report.error;
+    if (opts.diagnostics && report.exit_code != core::kExitUsage) {
+        diagnostic = describe(report);
+        if (diagnostic->limited && error && no_match(error->code)) {
+            error->message = "可见范围内未见匹配项，部分信息读取受限，无法排除其他结果";
+        }
+    }
     if (opts.json) {
         const bool include_result = report.exit_code == 0 || keep_empty_model;
         auto body = envelope(cmd, report.exit_code == 0,
-                             include_result ? result_json(report) : nlohmann::json(nullptr), report.error);
+                             include_result ? result_json(report) : nlohmann::json(nullptr), error);
         if (report.visibility_limited) body["visibility"] = "limited";
+        if (diagnostic) {
+            const auto& d = *diagnostic;
+            body["diagnostics"] = {{"observation", d.status}, {"scope", d.scope},
+                                   {"limited", d.limited}, {"reason", d.reason}};
+        }
         dump(out, body);
         return;
     }
 
+    if (diagnostic && !opts.quiet) {
+        const auto& d = *diagnostic;
+        err << "ownx: " << d.summary;
+        if (d.reason == "permission_denied") err << "，权限不足";
+        if (d.reason == "module_timeout") err << "，模块枚举超时";
+        err << " (" << d.scope << ", " << d.reason << ")\n";
+        if (d.limited && error && no_match(error->code)) return;
+    }
     if (report.exit_code != 0) {
-        if (report.error) {
-            err << "ownx: " << report.error->message << '\n';
+        if (error) {
+            err << "ownx: " << error->message << '\n';
         }
         return;
     }
 
-    if (report.visibility_limited && !opts.quiet) {
+    if (report.visibility_limited && !opts.quiet && !opts.diagnostics) {
         err << "ownx: 部分进程读取受限，仅列出已确认的持有者\n";
     }
     if (report.kind != QueryKind::Maps && !opts.quiet && opts.verbose > 1) {

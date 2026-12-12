@@ -145,6 +145,33 @@ TEST_CASE("maps 自建 proc I/O、权限、空列表与退出状态") {
 #endif
 
 
+TEST_CASE("maps 可见性诊断保留空模型并标识读取不全") {
+    using namespace ownx;
+    cli::GlobalOptions opts;
+    opts.pid_text = "123";
+    const auto result = cli::exec_maps(opts, [](std::uint32_t pid) {
+        core::MapsSnapshot s;
+        s.pid = pid;
+        s.ok = true;
+        s.gap = core::Gap::PartialRead;
+        return s;
+    });
+    REQUIRE(result.exit_code == 1);
+    output::RenderOptions render;
+    render.json = true;
+    render.quiet = true;
+    render.diagnostics = true;
+    std::ostringstream out, err;
+    output::write_query(out, err, result, render);
+    CHECK(err.str().empty());
+    const auto body = nlohmann::json::parse(out.str());
+    CHECK(body["error"]["code"] == "no_mapping");
+    CHECK(body["result"]["maps"] == nlohmann::json::array());
+    CHECK(body["diagnostics"]["scope"] == "file_mappings");
+    CHECK(body["diagnostics"]["observation"] == "unknown");
+    CHECK(body["diagnostics"]["reason"] == "partial_read");
+}
+
 TEST_CASE("maps 查询调度的空结果、错误与 PID 访问前校验") {
     using namespace ownx;
     cli::GlobalOptions opts; opts.pid_text = "123";

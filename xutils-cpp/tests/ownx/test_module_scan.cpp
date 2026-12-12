@@ -28,6 +28,11 @@ TEST_CASE("模块扫描立即完成只清理一次") {
         [] { return false; }, [&] { ++cleans; }, std::chrono::hours{1}, frozen);
     CHECK(miss == ModuleScan::Miss);
     CHECK(cleans == 2);
+
+    const auto partial = run_bounded_module_scan(
+        [] { return ModuleScan::Partial; }, [&] { ++cleans; }, std::chrono::hours{1}, frozen);
+    CHECK(partial == ModuleScan::Partial);
+    CHECK(cleans == 3);
 }
 
 TEST_CASE("模块扫描先超时随后完成仍只清理一次") {

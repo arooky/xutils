@@ -1,5 +1,6 @@
 #include "cli/help.hpp"
 #include "core/snapshot.hpp"
+#include "output/envelope.hpp"
 
 #include <doctest/doctest.h>
 #include <nlohmann/json.hpp>
@@ -646,6 +647,131 @@ std::string find_stopped_service() {
 
 }  // namespace
 
+TEST_CASE("静态补全示例只能独立使用，终止符之后保留字面参数") {
+    for (const auto* shell : {"bash", "zsh", "pwsh"}) {
+        const auto r = run_ownx({"--completion", shell});
+        REQUIRE(r.exit_code == 0);
+        CHECK(r.err.empty());
+        for (const auto* word : {"--diagnostics", "--completion", "maps", "service", "socket"}) {
+            CHECK(r.out.find(word) != std::string::npos);
+        }
+        const auto equal = run_ownx({std::string("--completion=") + shell});
+        REQUIRE(equal.exit_code == 0);
+        CHECK(equal.out == r.out);
+    }
+    for (const auto& args : {std::vector<std::string>{"--completion"}, {"--completion=fish"},
+                             {"--completion", "bash", "--json"}, {"--json", "--completion=zsh"},
+                             {"--completion=pwsh", "--help"}, {"--completion=zsh", "--completion=bash"},
+                             {"file", "--completion=bash"}, {"--diagnostics", "--completion=zsh"}}) {
+        const auto r = run_ownx(args);
+        CHECK(r.exit_code == 2);
+        CHECK(r.out.empty());
+        CHECK(r.err.find("--completion") != std::string::npos);
+    }
+    for (const auto* file : {"--completion=bash", "--diagnostics"}) {
+        const auto r = run_ownx({"--json", "file", "--", file});
+        REQUIRE(r.exit_code == 4);
+        const auto j = nlohmann::json::parse(r.out);
+        CHECK(j["error"]["code"] == "not_found");
+        CHECK_FALSE(j.contains("diagnostics"));
+    }
+}
+
+TEST_CASE("可见性诊断覆盖根帮助的临时监听示例和未见、非法输入") {
+    auto listener = bind_loopback();
+    REQUIRE(listener.ok);
+    const auto port = std::to_string(listener.port);
+    // 不把测试监听套接字传给每次查询的子进程，确保两次快照持有者相同。
+#ifdef _WIN32
+    REQUIRE(SetHandleInformation(reinterpret_cast<HANDLE>(listener.sock), HANDLE_FLAG_INHERIT, 0) != 0);
+#else
+    REQUIRE(fcntl(listener.sock, F_SETFD, FD_CLOEXEC) == 0);
+#endif
+    const auto observed = run_ownx({"--diagnostics", "--json", "port", port});
+    const auto original = run_ownx({"--json", "port", port});
+    const auto plain = run_ownx({"port", port});
+    const auto human = run_ownx({"port", port, "--diagnostics"});
+    const auto quiet = run_ownx({"-q", "--diagnostics", "port", port});
+    close_loopback(listener);
+    REQUIRE(observed.exit_code == 0);
+    CHECK(observed.err.empty());
+    auto body = nlohmann::json::parse(observed.out);
+    CHECK(body["diagnostics"]["observation"] == "observed");
+    CHECK(body["diagnostics"]["scope"] == "tcp_listeners");
+    CHECK(body["diagnostics"]["limited"].is_boolean());
+    body.erase("diagnostics");
+    CHECK(body == nlohmann::json::parse(original.out));
+    REQUIRE(human.exit_code == 0);
+    CHECK(human.out == plain.out);
+    CHECK(human.err.find("已见匹配项") != std::string::npos);
+    REQUIRE(quiet.exit_code == 0);
+    CHECK(quiet.err.empty());
+    CHECK(quiet.out.find(std::to_string(current_pid())) != std::string::npos);
+
+    const auto idle = run_ownx({"--json", "--diagnostics", port});
+    REQUIRE(idle.exit_code == 1);
+    body = nlohmann::json::parse(idle.out);
+    CHECK(body["result"].is_null());
+    CHECK(body["error"]["code"] == "no_listener");
+    const auto& d = body["diagnostics"];
+    CHECK(d["observation"] == (d["limited"].get<bool>() ? "unknown" : "not_observed"));
+
+    const auto invalid = run_ownx({"--json", "--diagnostics", "0"});
+    REQUIRE(invalid.exit_code == 3);
+    body = nlohmann::json::parse(invalid.out);
+    CHECK(body["diagnostics"]["observation"] == "unknown");
+    CHECK(body["diagnostics"]["limited"] == false);
+    CHECK(body["diagnostics"]["reason"] == "invalid_input");
+}
+
+TEST_CASE("可见性诊断按观测证据解释权限、超时和未归属记录") {
+    using ownx::core::Gap;
+    using namespace ownx::output;
+    QueryResult r;
+    r.kind = QueryKind::Dll;
+    r.command = "dll";
+    r.exit_code = 1;
+    r.error = ErrorInfo{"no_holder", "没有进程加载该模块"};
+    auto render = [&](bool diagnostics) {
+        std::ostringstream out, err;
+        RenderOptions o;
+        o.json = true;
+        o.diagnostics = diagnostics;
+        write_query(out, err, r, o);
+        CHECK(err.str().empty());
+        return nlohmann::json::parse(out.str());
+    };
+    CHECK(render(true)["diagnostics"]["observation"] == "not_observed");
+    r.gap = Gap::Timeout;
+    const auto original = render(false);
+    CHECK_FALSE(original.contains("diagnostics"));
+    CHECK(original["error"]["message"] == "没有进程加载该模块");
+    const auto timeout = render(true);
+    CHECK(timeout["diagnostics"]["observation"] == "unknown");
+    CHECK(timeout["diagnostics"]["scope"] == "module_holders");
+    CHECK(timeout["diagnostics"]["reason"] == "module_timeout");
+    CHECK(timeout["diagnostics"]["limited"] == true);
+    CHECK(timeout["error"]["code"] == "no_holder");
+    CHECK(timeout["error"]["message"].get<std::string>().find("无法排除") != std::string::npos);
+    r.gap = Gap::Permission;
+    r.exit_code = 5;
+    r.error = ErrorInfo{"permission_denied", "无法访问"};
+    CHECK(render(true)["diagnostics"]["reason"] == "permission_denied");
+    CHECK(render(true)["diagnostics"]["observation"] == "unknown");
+    r.gap = Gap::Owner;
+    CHECK(render(true)["diagnostics"]["reason"] == "owner_unknown");
+    r.exit_code = 0;
+    r.error.reset();
+    r.holders.push_back({123, "已确认"});
+    r.holder_count = 1;
+    r.gap = Gap::PartialRead;
+    const auto partial = render(true);
+    CHECK(partial["result"]["holders"][0]["pid"] == 123);
+    CHECK(partial["diagnostics"]["observation"] == "observed");
+    CHECK(partial["diagnostics"]["limited"] == true);
+    CHECK(partial["diagnostics"]["reason"] == "partial_read");
+}
+
 TEST_CASE("根帮助按资源和进程分层，详细契约只在对应子命令") {
     const auto r = run_ownx({"--help"});
     REQUIRE(r.exit_code == 0);
@@ -655,6 +781,10 @@ TEST_CASE("根帮助按资源和进程分层，详细契约只在对应子命令
     CHECK(out.find("按进程查资源") != std::string::npos);
     CHECK(out.find("  $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)\n") != std::string::npos);
     CHECK(out.find("    ownx $listener.LocalEndpoint.Port\n") != std::string::npos);
+    CHECK(out.find("ownx --diagnostics --json port $listener.LocalEndpoint.Port") != std::string::npos);
+    for (const auto* shell : {"bash", "zsh", "pwsh"}) {
+        CHECK(out.find(std::string("ownx --completion ") + shell) != std::string::npos);
+    }
     CHECK(out.find("ownx --json pid $PID") != std::string::npos);
     CHECK(out.find("ownx maps $$") != std::string::npos);
     CHECK(out.find("ownx --json maps $$") != std::string::npos);
@@ -1557,6 +1687,7 @@ TEST_CASE("file 只对可见范围下结论，拒绝权限不能抹掉可信持�
     s = query();
     CHECK(s.ok);
     CHECK(s.visibility_limited);
+    CHECK(s.gap == ownx::core::Gap::Permission);
     CHECK(s.holders.empty());
 
     { std::ofstream out(root / "123/comm"); out << "已确认\n"; }
@@ -1580,12 +1711,14 @@ TEST_CASE("file 只对可见范围下结论，拒绝权限不能抹掉可信持�
     s = query();
     CHECK(s.ok);
     CHECK(s.visibility_limited);
+    CHECK(s.gap == ownx::core::Gap::PartialRead);
     CHECK(s.holders.size() == 1);
     fs::remove(denied / "1");
     fs::create_symlink("1", denied / "1");  // stat 遇到链接循环，保留另一 PID。
     s = query();
     CHECK(s.ok);
     CHECK(s.visibility_limited);
+    CHECK(s.gap == ownx::core::Gap::PartialRead);
     CHECK(s.holders.size() == 1);
     fs::remove_all(root);
 }
@@ -3031,7 +3164,7 @@ TEST_CASE("maps 参数错误在访问进程前发现且 command 保持 maps") {
     // 非法输入先验证；帮助中的动态 PID 示例在下方用自建进程展开。
     CHECK(maps_run({"maps", "0"}).exit_code == 3);
     CHECK(maps_run({"--json", "maps", "0"}).exit_code == 3);
-    for (const auto args : {std::vector<std::string>{"maps", "--help"}}) {
+    for (const auto& args : {std::vector<std::string>{"maps", "--help"}}) {
         const auto help = maps_run(args);
         REQUIRE(help.exit_code == 0);
         CHECK(help.out.find("ownx maps $PID") != std::string::npos);

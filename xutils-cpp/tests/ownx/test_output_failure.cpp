@@ -112,10 +112,10 @@ TEST_CASE("成功查询及帮助版本的输出失败不得返回0") {
     Listener listener;
     const std::string self = listener.port;
     for (const std::string mode : {"zero", "short", "throw", "flush"}) {
-        for (const std::vector<std::string> args : {
+        for (const std::vector<std::string>& args : {
                  std::vector<std::string>{"ownx", self},
                  {"ownx", "--json", self}, {"ownx", "-q", self},
-                 {"ownx", "-vv", self}, {"ownx", "--help"}, {"ownx", "--version"}}) {
+                 {"ownx", "-vv", self}, {"ownx", "--help"}, {"ownx", "--version"}, {"ownx", "--completion", "bash"}}) {
             CAPTURE(mode);
             FailingBuffer bad(mode);
             std::ostringstream diagnostic;
@@ -167,7 +167,7 @@ TEST_CASE("详细诊断流失败不得误报成功且原业务错误码保留") 
 TEST_CASE("健康流仍保留成功查询和帮助版本的0") {
     Listener listener;
     for (const auto& args : {std::vector<std::string>{"ownx", "--json", listener.port},
-                             {"ownx", "--help"}, {"ownx", "--version"}}) {
+                             {"ownx", "--help"}, {"ownx", "--version"}, {"ownx", "--completion", "bash"}}) {
         std::ostringstream output, diagnostic;
         int result = -1;
         {

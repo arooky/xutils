@@ -573,10 +573,10 @@ bool names_equal_ci(std::string_view a, std::string_view b) {
                                 static_cast<int>(wb.size()), TRUE) == CSTR_EQUAL;
 }
 
-bool process_loaded_module(HANDLE proc, std::string_view want_base) {
+ModuleScan process_loaded_module(HANDLE proc, std::string_view want_base) {
     DWORD needed = 0;
     if (!EnumProcessModulesEx(proc, nullptr, 0, &needed, LIST_MODULES_ALL) && needed == 0) {
-        return false;
+        return ModuleScan::Partial;
     }
     if (needed == 0) {
         needed = static_cast<DWORD>(256 * sizeof(HMODULE));
@@ -585,32 +585,34 @@ bool process_loaded_module(HANDLE proc, std::string_view want_base) {
     if (!EnumProcessModulesEx(proc, mods.data(), static_cast<DWORD>(mods.size() * sizeof(HMODULE)),
                               &needed, LIST_MODULES_ALL)) {
         if (needed == 0) {
-            return false;
+            return ModuleScan::Partial;
         }
         mods.assign(needed / sizeof(HMODULE) + 8, nullptr);
         if (!EnumProcessModulesEx(proc, mods.data(), static_cast<DWORD>(mods.size() * sizeof(HMODULE)),
                                   &needed, LIST_MODULES_ALL)) {
-            return false;
+            return ModuleScan::Partial;
         }
     }
     const auto count = needed / sizeof(HMODULE);
     wchar_t name[32768];
+    bool partial = count > mods.size();
     for (DWORD i = 0; i < count && i < mods.size(); ++i) {
         const DWORD n = GetModuleBaseNameW(proc, mods[i], name, 32768);
         if (n == 0) {
+            partial = true;
             continue;
         }
         if (names_equal_ci(wide_to_utf8(std::wstring_view(name, n)), want_base)) {
-            return true;
+            return ModuleScan::Hit;
         }
     }
-    return false;
+    return partial ? ModuleScan::Partial : ModuleScan::Miss;
 }
 
 // EnumProcessModulesEx 在个别挂起/调试中的进程上会无限阻塞。
 // 单 PID 超时则跳过该进程，避免整次 dll 查询卡死（快照本就非原子）。
 // 返回后 proc 归 worker：枚举返回后、发布完成状态前恰好 CloseHandle 一次。
-// 调用方无论 Hit / Miss / Timeout 都不得再关。永久阻塞则不关闭，句柄保持有效。
+// 调用方无论 Hit / Miss / Partial / Timeout 都不得再关。永久阻塞则不关闭，句柄保持有效。
 ModuleScan process_loaded_module_bounded(HANDLE proc, std::string want_base) {
     return run_bounded_module_scan(
         [proc, want_base = std::move(want_base)] {
@@ -653,6 +655,10 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
             proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid);
         }
         if (proc == nullptr) {
+            const auto error = GetLastError();
+            if (error != ERROR_INVALID_PARAMETER) {
+                note_gap(s.gap, error == ERROR_ACCESS_DENIED ? Gap::Permission : Gap::PartialRead);
+            }
             continue;
         }
         DWORD exit_code = 0;
@@ -660,8 +666,10 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
             CloseHandle(proc);
             continue;
         }
-        // 所有权已交给 worker。Hit / Miss / Timeout 都不再 CloseHandle。
+        // 所有权已交给 worker。Hit / Miss / Partial / Timeout 都不再 CloseHandle。
         const auto scan = process_loaded_module_bounded(proc, std::string(basename));
+        if (scan == ModuleScan::Timeout) note_gap(s.gap, Gap::Timeout);
+        if (scan == ModuleScan::Partial) note_gap(s.gap, Gap::PartialRead);
         if (scan == ModuleScan::Hit) {
             HolderRecord h;
             h.pid = pid;
@@ -669,6 +677,7 @@ DllSnapshot take_dll_snapshot(std::string_view module_name, std::string_view bas
             s.holders.push_back(std::move(h));
         }
     } while (Process32NextW(snap, &pe));
+    if (GetLastError() != ERROR_NO_MORE_FILES) note_gap(s.gap, Gap::PartialRead);
     CloseHandle(snap);
 
     sort_and_unique_holders(s.holders);
@@ -1133,6 +1142,10 @@ FilesSnapshot take_files_snapshot(std::uint32_t pid) {
         if (!DuplicateHandle(proc.h, entries[i].HandleValue, GetCurrentProcess(), &duplicated, 0, FALSE,
                              DUPLICATE_SAME_ACCESS) ||
             duplicated == nullptr) {
+            const auto error = GetLastError();
+            if (error != ERROR_INVALID_HANDLE) {
+                note_gap(s.gap, error == ERROR_ACCESS_DENIED ? Gap::Permission : Gap::PartialRead);
+            }
             continue;
         }
         WinHandle local(duplicated);
@@ -1147,6 +1160,7 @@ FilesSnapshot take_files_snapshot(std::uint32_t pid) {
                                           static_cast<ULONG>(type_buf.size()), &type_returned);
         }
         if (type_status != 0 || !type_name_is_file(type_buf)) {
+            if (type_status != 0) note_gap(s.gap, Gap::PartialRead);
             continue;
         }
 
@@ -1171,12 +1185,14 @@ FilesSnapshot take_files_snapshot(std::uint32_t pid) {
 
         const DWORD chars = GetFinalPathNameByHandleW(local.h, nullptr, 0, VOLUME_NAME_DOS);
         if (chars == 0) {
+            note_gap(s.gap, Gap::PartialRead);
             continue;
         }
         std::wstring raw(static_cast<std::size_t>(chars), L'\0');
         const DWORD written =
             GetFinalPathNameByHandleW(local.h, raw.data(), chars, VOLUME_NAME_DOS);
         if (written == 0 || written >= chars) {
+            note_gap(s.gap, Gap::PartialRead);
             continue;
         }
         raw.resize(written);
@@ -1190,6 +1206,7 @@ FilesSnapshot take_files_snapshot(std::uint32_t pid) {
         OpenFileRecord rec;
         rec.path = wide_to_utf8(normalized);
         if (rec.path.empty()) {
+            note_gap(s.gap, Gap::PartialRead);
             continue;
         }
         rec.kind = std::move(kind);

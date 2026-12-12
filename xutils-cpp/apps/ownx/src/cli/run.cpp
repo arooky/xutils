@@ -2,6 +2,7 @@
 #include "../../../../libs/cli11_zh.hpp"
 #include "../../../../libs/scoped_console_utf8.hpp"
 
+#include "completion.hpp"
 #include "execute.hpp"
 #include "help.hpp"
 #include "options.hpp"
@@ -35,6 +36,7 @@ namespace {
 output::RenderOptions render_opts(const GlobalOptions& opts) {
     output::RenderOptions r;
     r.json = opts.json;
+    r.diagnostics = opts.diagnostics;
     r.quiet = opts.quiet;
     r.no_color = opts.no_color;
     r.verbose = opts.quiet ? 0 : opts.verbose;
@@ -73,6 +75,25 @@ static int run_impl(int argc, char** argv) {
             parse_args.push_back(arg);
             continue;
         }
+        if (i > 0 && !end_opts && (arg == "--completion" || arg.rfind("--completion=", 0) == 0)) {
+            std::string_view shell;
+            if (i == 1 && argv_u8.size() == 3 && arg == "--completion") {
+                shell = argv_u8[2];
+            } else if (i == 1 && argv_u8.size() == 2 && arg != "--completion") {
+                shell = std::string_view(arg).substr(std::string_view("--completion=").size());
+            }
+            const auto script = completion_script(shell);
+            if (script.empty()) {
+                std::cerr << "ownx: --completion 须独立使用，请指定 bash、zsh 或 pwsh\n";
+                return core::kExitUsage;
+            }
+            std::cout << script;
+            return core::kExitOk;
+        }
+        if (i > 0 && !end_opts && arg == "--diagnostics") {
+            opts.diagnostics = true;
+            continue;
+        }
         if (i > 0 && !end_opts && arg == "--json") {
             opts.json = true;
             continue;
@@ -103,6 +124,8 @@ static int run_impl(int argc, char** argv) {
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "帮助");
     app.set_version_flag("-V,--version", std::string("ownx ") + ownx::kToolVersion, "显示版本");
+    app.add_flag("--diagnostics", opts.diagnostics, "说明已见、可见范围内未见或无法确认的原因");
+    app.add_option("--completion", "独立生成静态补全脚本（bash、zsh、pwsh）");
     app.add_flag("--json", opts.json, "输出 JSON，便于脚本读取");
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");

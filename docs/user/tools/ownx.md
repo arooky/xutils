@@ -16,6 +16,47 @@ ownx --json port 8080
 
 结合退出码和错误字段区分查到监听者、未找到监听和读取受限。
 
+## 怎样判断未见结果是否可靠
+
+```sh
+ownx --diagnostics --json port 8080
+```
+
+观察顶层的 `diagnostics`。例如查询 TCP 监听的 `scope` 为 `tcp_listeners`。
+
+| observation | 含义 |
+|---|---|
+| `observed` | 已见匹配项。`limited: true` 表示结果可能不全，已确认的持有者仍有效。 |
+| `not_observed` | 本次可见范围内没有匹配项。 |
+| `unknown` | 无法确认。请结合 `reason`、`error.code` 和退出码判断。 |
+
+`reason` 中的 `permission_denied` 表示访问被拒，`partial_read` 表示读取不全，`module_timeout` 表示单个进程的模块枚举超时，`owner_unknown` 表示看到资源却无法确认全部持有者。未检测到限制时为 `visible_scope`，仍可能有系统隐藏的进程。非法输入等查询错误保留原错误码。Linux 的命名空间、Windows 文件占用接口的覆盖范围和快照时点都会影响结果。
+
+`--diagnostics` 仅解释当前查询已有的信息，不提升权限、不连接端口。命中仍返回 0，端口未命中仍返回 1，关键数据无权读取时仍返回 5。省略 `--json` 时说明写到标准错误，`-q` 隐藏额外说明。原有错误和显式请求的 JSON 诊断仍保留。
+
+## 在当前会话加载静态补全
+
+按正在使用的 Shell 选一段。先确认输出文件名空闲，检查脚本后再加载。Zsh 需要先初始化 `compinit`。
+
+```bash
+ownx --completion bash > ownx.bash
+source ./ownx.bash
+```
+
+```zsh
+autoload -Uz compinit
+compinit -D
+ownx --completion zsh > ownx.zsh
+source ./ownx.zsh
+```
+
+```powershell
+ownx --completion pwsh > ownx.ps1
+. ./ownx.ps1
+```
+
+生成脚本时只能单独使用 `--completion`。加载后输入 `ownx soc` 并按 Tab，可补成 `ownx socket`。脚本只提供子命令、选项和 Shell 名，不读取进程或服务，不安装到配置文件。`--` 后停止提供 ownx 候选。
+
 ## 使用提示
 
 要查 UDP 端口，请用 `ownx udp 8080`，把 8080 换成要查的端口。

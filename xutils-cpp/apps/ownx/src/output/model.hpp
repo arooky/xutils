@@ -2,6 +2,7 @@
 
 #include "core/parse.hpp"
 #include "core/maps.hpp"
+#include "core/visibility.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -40,6 +41,7 @@ struct QueryResult {
     std::vector<core::MappingRecord> maps;
     std::optional<ErrorInfo> error;
     int exit_code = 0;
+    core::Gap gap = core::Gap::None;
 };
 
 struct RenderOptions {
@@ -47,6 +49,7 @@ struct RenderOptions {
     bool quiet = false;
     bool no_color = false;
     int verbose = 0;
+    bool diagnostics = false;
 };
 
 }  // namespace ownx::output
