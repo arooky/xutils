@@ -1,6 +1,7 @@
 #define _CRT_SECURE_NO_WARNINGS
 
 #include "envelope.hpp"
+#include "evidence.hpp"
 
 #include "version.hpp"
 #include "core/exit_codes.hpp"
@@ -336,8 +337,13 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
     }
     std::optional<Observation> diagnostic;
     auto error = report.error;
-    if (opts.diagnostics && report.exit_code != core::kExitUsage) {
+    std::optional<Evidence> evidence;
+    if ((opts.diagnostics || opts.explain) && report.exit_code != core::kExitUsage) {
         diagnostic = describe(report);
+        if (opts.explain) {
+            const bool usable = !error || no_match(error->code) || report.unattributed_records > 0;
+            evidence = explain_query(report, diagnostic->reason, usable);
+        }
         if (diagnostic->limited && error && no_match(error->code)) {
             error->message = "可见范围内未见匹配项，部分信息读取受限，无法排除其他结果";
         }
@@ -351,6 +357,18 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
             const auto& d = *diagnostic;
             body["diagnostics"] = {{"observation", d.status}, {"scope", d.scope},
                                    {"limited", d.limited}, {"reason", d.reason}};
+            if (evidence) {
+                auto& item = body["diagnostics"]["evidence"];
+                item = {{"source", nullptr}, {"matches", nullptr}, {"confirmed_pids", nullptr},
+                        {"unresolved", nullptr}, {"explanation", evidence->explanation},
+                        {"limitation", evidence->basis.limitation}};
+                if (evidence->counts) {
+                    item["source"] = evidence->basis.source;
+                    item["matches"] = evidence->counts->matches;
+                    item["confirmed_pids"] = evidence->counts->confirmed_pids;
+                    item["unresolved"] = evidence->counts->unresolved;
+                }
+            }
         }
         dump(out, body);
         return;
@@ -362,6 +380,17 @@ void write_query(std::ostream& out, std::ostream& err, const QueryResult& report
         if (d.reason == "permission_denied") err << "，权限不足";
         if (d.reason == "module_timeout") err << "，模块枚举超时";
         err << " (" << d.scope << ", " << d.reason << ")\n";
+        if (evidence) {
+            err << "ownx: " << evidence->explanation << "。";
+            if (evidence->counts) {
+                const auto& counts = *evidence->counts;
+                err << "匹配 " << counts.matches << " 条，已确认 PID";
+                if (counts.confirmed_pids.empty()) err << " 无";
+                for (const auto pid : counts.confirmed_pids) err << ' ' << pid;
+                err << "，未归属 " << counts.unresolved << " 条。";
+            }
+            err << evidence->basis.limitation << '\n';
+        }
         if (d.limited && error && no_match(error->code)) return;
     }
     if (report.exit_code != 0) {

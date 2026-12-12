@@ -34,6 +34,17 @@ ownx --diagnostics --json port 8080
 
 `--diagnostics` 仅解释当前查询已有的信息，不提升权限、不连接端口。命中仍返回 0，端口未命中仍返回 1，关键数据无权读取时仍返回 5。省略 `--json` 时说明写到标准错误，`-q` 隐藏额外说明。原有错误和显式请求的 JSON 诊断仍保留。
 
+## 查看占用依据
+
+```sh
+ownx --explain port 8080
+ownx --json --explain port 8080
+```
+
+`--explain` 包含可见性诊断。文本说明写到标准错误，脚本可读 `diagnostics.evidence`。例如，同一进程在两个地址上监听时，`matches` 可能是 2，`confirmed_pids` 只有一个进程号。若 `unresolved` 为 1，说明另有一条可见记录无法归属，不能把占位 PID 0 当成持有者。所有记录都无法归属时，退出码仍为 5，`result` 为 null，证据中仍可见记录数。关键数据不可读时数量为 null。
+
+`source` 标明系统接口，`explanation` 和 `limitation` 分别解释判断依据和局限。例如，Linux 端口查询会把套接字 inode 与进程的文件描述符匹配，可能受命名空间限制。Windows 文件查询仅覆盖 Restart Manager 列出的进程，不能据此断言文件被独占。对其他查询也可使用此选项，不会连接端口或释放资源。
+
 ## 在当前会话加载静态补全
 
 按正在使用的 Shell 选一段。先确认输出文件名空闲，检查脚本后再加载。Zsh 需要先初始化 `compinit`。

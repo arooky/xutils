@@ -38,13 +38,13 @@ def check_zsh(args, root, env):
             if not select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
                 raise RuntimeError(data)
             data.extend(os.read(master, 65536))
-        for line in ['ownx soc', 'ownx --diag', 'ownx --completion z', 'ownx -- --diag']:
+        for line in ['ownx soc', 'ownx --diag', 'ownx --exp', 'ownx --completion z', 'ownx -- --diag']:
             os.write(master, line.encode() + b'\t\x18')
         os.write(master, b'\x04')
         if process.wait(timeout=5) != 0:
             raise RuntimeError('Zsh 补全会话异常退出')
         actual = [s.rstrip() for s in (root / 'result').read_text().splitlines()]
-        if actual != ['ownx socket', 'ownx --diagnostics', 'ownx --completion zsh', 'ownx -- --diag']:
+        if actual != ['ownx socket', 'ownx --diagnostics', 'ownx --explain', 'ownx --completion zsh', 'ownx -- --diag']:
             raise RuntimeError(actual)
     finally:
         if process.poll() is None:
@@ -87,6 +87,7 @@ check() {
 }
 check socket soc
 check --diagnostics --diag
+check --explain --exp
 check zsh --completion z
 check "" -- --diag
 '''], check=True, timeout=8, env=env, cwd=root)
@@ -102,6 +103,7 @@ function Test-OwnxCompletion($line, $expected) {
 }
 Test-OwnxCompletion 'ownx soc' socket
 Test-OwnxCompletion 'ownx --diag' --diagnostics
+Test-OwnxCompletion 'ownx --exp' --explain
 Test-OwnxCompletion 'ownx --completion z' zsh
 $line = 'ownx -- --diag'
 if ((TabExpansion2 $line $line.Length).CompletionMatches.CompletionText -ccontains '--diagnostics') {

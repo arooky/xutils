@@ -1,6 +1,6 @@
 # ownx — 只读查询本机资源的持有者与进程资源
 
-> 状态：v0.11.0 查询可见性与静态补全 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.11.0 · 日期：2026-12-13
+> 状态：v0.12.0 资源归属证据与说明 · 技术栈：C++（CMake + vcpkg）· 版本目标：0.12.0 · 日期：2026-12-13
 
 [日常用法与示例](../user/tools/ownx.md) · 当前交付版本
 
@@ -25,6 +25,25 @@
 > 与 pidofx 分界：pidofx 按进程名查 PID；ownx 按监听端口、打开的文件、已加载模块反查进程，按 PID 反查其 TCP LISTEN 端口、打开的文件，或按服务名反查宿主进程。
 
 </details>
+
+## v0.12.0 解释资源归属证据
+
+用 `ownx --explain port 8080` 了解端口归属的判断依据。对照已有 Windows IP Helper 表和 Linux procfs 采集实现，同一进程可监听多个地址，共享套接字也可能对应多个进程。显示可见记录数、已确认进程号和无法归属的记录数，避免把监听记录数当成独立持有者数。使用现有快照，不新增系统调用去查资源，不探测端口，不操作进程或服务。
+
+- 九类查询都接受 `--explain`，可放在查询前后，包含 `--diagnostics` 的信息，也可与其同用。人类轨保留原 stdout，向 stderr 增加依据、数量和限制，`-q` 抑制说明。机器轨将依据写入 `diagnostics.evidence`，`-q` 不删机器字段。没有请求说明时，默认与原诊断字段形状保持。帮助、补全、参数解析错误不附加证据，`--` 后的同名路径仍是路径。退出码、旧错误码、空模型和 `visibility` 沿用原约定。
+- [输出 Schema](../schemas/ownx-output.schema.json) 中的 `matches` 为本次可见匹配记录数，按各命令原排序、去重或展开后的行计数。`confirmed_pids` 是按数值升序去重的非零 PID 数组。只有确有匹配记录才列入目标 PID。`unresolved` 为已见但无法确认持有者的行数，排除不可见的行。即便所有持有者未知而退出 5，仍保留这组计数，旧 `result` 仍为 null。部分可见时只统计已见记录，未命中时为 0、[]、0。读取失败、输入无效、目标不存在等无法取得有效记录的情形三者均为 null。
+- `source` 指明形成证据的系统接口，缺少有效观察时为 null。`explanation` 以中文说明如何关联资源和进程，结合观察状态与主要原因解释无法确认的情况。`limitation` 指明仍无法推断的内容。脚本判断请使用 `observation`、`limited`、`reason` 及计数，中文文案不作为稳定枚举。
+
+| 查询 | Linux 依据 | Windows 依据 | 不能据此推断 |
+|---|---|---|---|
+| port、udp、pid、socket | `proc_net_fd`，套接字 inode 与可见文件描述符 | `ip_helper`，本机端点表中的 PID | 所有命名空间、网络连通性或独占 |
+| file | `proc_fd`，设备号与 inode | `restart_manager`，系统列出的关联进程 | 存在排他锁或删除必定失败 |
+| dll | `proc_exe_maps`，映像和映射名 | `process_modules`，模块名 | 模块代码正在执行或路径相同 |
+| files | `proc_fd`，目标 PID 的绝对路径 | `disk_handles`，磁盘句柄的最终路径 | 已关闭句柄的映射也会列入 |
+| maps | `proc_maps`，文件映射范围 | `virtual_query`，文件映射范围 | 常驻内存量或文件仍打开 |
+| service | `systemd` 的 MainPID | `scm` 的服务进程号 | 包含全部子进程或该进程独占服务 |
+
+验收包括自建回环监听的命中和关闭后未见、重复 PID、部分和全部无法归属、查询失败、原诊断兼容、输出分流、帮助和静态补全。沿用原生双平台和 Linux 检测器门禁。
 
 ## v0.11.0 只读可见性诊断
 
@@ -124,13 +143,14 @@ v0.9.0 兼容：既有 `ownx <port>` / `port` / `udp` / `file` / `dll` / `pid` /
 
 | Flag | 说明 |
 |------|------|
+| `--explain` | 包含可见性诊断，另说明观测依据、已确认进程号和局限 |
 | `--diagnostics` | 按文首规则报告本次查询的可见范围与受限原因 |
 | `--completion <shell>` | 独立生成 Bash、Zsh、PowerShell 的静态补全脚本 |
 | `--json` | 机器轨输出（见 §4），与人类轨来自同一 `QueryResult` |
 | `-q, --quiet` | 只输出结果本身：TCP 端口 / UDP / file / dll / service 人类轨一行一个 PID；`pid` 查询一行一个端口号；`socket` 查询为 `proto<TAB>local`；`files` 与 `maps` 查询每区域/记录一行一个路径，`maps` 允许重复。JSON 轨不受 `-q` 影响。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：TCP 端口与 UDP 查询人类轨每行 `pid<TAB>name<TAB>address`。`pid` 查询每行 `port<TAB>tcp<TAB>address`。`socket` 查询在默认行尾加 `family`（见 §2.11）。`files` 查询在默认行尾加 `fd` 或 `handle`（见 §2.12）。文件 / dll / service 查询无 bind 地址，`-v` 行仍为 `pid<TAB>name`。可叠加 `-vv`：stderr 追加 `listener_count=<n> platform=<...>`、`holder_count=<n> platform=<...>`（file / dll / udp）、`pid=<n> platform=<...>`（service）、`socket` 的 `pid=<n> platform=<...> socket_count=<n>`，或 `files` 的 `pid=<n> platform=<...> file_count=<n>`。stdout 结果轨不受 `-vv` 影响 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3）。颜色仅点缀默认/`-v` 行的 `name`，`pid` / `socket` 查询的 `proto`，或 `files` 查询的 `kind`，无色时仍打印该字段，信息不丢失 |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `ownx 0.11.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `ownx 0.12.0` |
 
 `maps` 的 `-v/-vv` 仅向 stderr 追加诊断，quiet 优先；人类轨可为地址区间点缀颜色，且新路径文本安全转义。其余命令沿用上表口径。
 
@@ -548,7 +568,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "ownx",
   "ok": true,
   "result": {
@@ -568,7 +588,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "ownx",
   "ok": false,
   "result": null,
@@ -581,7 +601,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "file",
   "ok": true,
   "result": {
@@ -615,7 +635,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "dll",
   "ok": true,
   "result": {
@@ -635,7 +655,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "dll",
   "ok": false,
   "result": null,
@@ -648,7 +668,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "pid",
   "ok": true,
   "result": {
@@ -669,7 +689,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "pid",
   "ok": false,
   "result": null,
@@ -682,7 +702,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "pid",
   "ok": false,
   "result": null,
@@ -695,7 +715,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "service",
   "ok": true,
   "result": {
@@ -713,7 +733,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "service",
   "ok": false,
   "result": null,
@@ -726,7 +746,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "service",
   "ok": false,
   "result": null,
@@ -739,7 +759,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "service",
   "ok": true,
   "result": {
@@ -757,7 +777,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "service",
   "ok": false,
   "result": null,
@@ -770,7 +790,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "udp",
   "ok": true,
   "result": {
@@ -790,7 +810,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "udp",
   "ok": false,
   "result": null,
@@ -931,7 +951,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "socket",
   "ok": true,
   "result": {
@@ -958,7 +978,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。端口�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "socket",
   "ok": false,
   "result": {
@@ -994,7 +1014,7 @@ JSON **不**包含 `file_count`。`-vv` 的 `file_count` 等于 `files` 长度�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "files",
   "ok": true,
   "result": {
@@ -1016,7 +1036,7 @@ JSON **不**包含 `file_count`。`-vv` 的 `file_count` 等于 `files` 长度�
 ```json
 {
   "tool": "ownx",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "command": "files",
   "ok": false,
   "result": {
@@ -1311,7 +1331,7 @@ xutils-cpp/
 
 - §2.10 十六条 `--help` 示例各一条测试（`--help` 文本含这十六条命令字符串，含 `ownx socket 0`、`ownx --json socket 0`、`ownx files 0` 与 `ownx --json files 0`）。
 - 端口 1 若无人听：退出码 1；若有人听则改用已确认空闲端口断言 `no_listener`。
-- `--json 1`（或空闲端口）：envelope `ok=false`，`error.code=no_listener`，`command=ownx`，`version=0.11.0`。
+- `--json 1`（或空闲端口）：envelope `ok=false`，`error.code=no_listener`，`command=ownx`，`version=0.12.0`。
 - `ownx port 1` / `ownx --json port <空闲端口>`：与平坦式相同的退出码与 schema（`command=ownx`，含 `port`/`listeners`）。
 - `ownx file __ownx_no_such_file__`：退出码 4；`--json` 时 `error.code=not_found`，`command=file`。
 - 临时文件无人占用：退出码 1，`error.code=no_holder`（不得为 `no_listener`）。
@@ -1337,7 +1357,7 @@ xutils-cpp/
 - `ownx udp` 缺参 / 多余参数：退出码 2。
 - `ownx udp 0` / `ownx udp 65536`：退出码 3，`error.code=invalid_input`。
 - 本机 `SOCK_DGRAM` bind `127.0.0.1` 临时端口（**禁止** connect）后 `ownx udp <p>` → 0，`command=udp`，holders 含测试进程 pid 且 `proto=udp`；不得含 TCP `listeners`。
-- `-V` → `ownx 0.11.0`。
+- `-V` → `ownx 0.12.0`。
 - 未知 flag → 2；无端口 → 2；多余参数 → 2；`ownx port` / `ownx udp` / `ownx file` / `ownx dll` / `ownx pid` / `ownx service` 缺参 → 2。
 - `0` / `65536` / `80-90` / `ownx port 0` → 3。
 - 本机 bind `127.0.0.1` 临时端口后 `ownx <p>` 与 `ownx port <p>` → 0，且 listeners 含测试进程 pid。
@@ -1354,14 +1374,14 @@ xutils-cpp/
 
 ### 8.3 smoke
 
-`scripts/smoke/cases/ownx.ps1` 保留既有用例，版本断言更新到 `0.11.0`。Linux 检测到 `/run/systemd/system` 时，不存在的服务期望退出 4，并用 `systemctl list-units --type=service --state=running --no-legend --plain` 抽一个运行中单元，核对 pid 与 `/proc/<pid>/comm`；未检测到 systemd 时期望退出 3、`unsupported_platform`。两个平台都期望 `files 0` 退出 3、`--json files 0` 的 `command=files` 且 `error.code=invalid_input`；本进程持有临时文件时 `files <pid>` 退出 0 且该项 `kind=file`。不得无故 SKIP、不得 `--filter` 绕过。共享监听与共享 UDP 的父子 PID 回归是 Linux CTest。
+`scripts/smoke/cases/ownx.ps1` 保留既有用例，版本断言更新到 `0.12.0`。Linux 检测到 `/run/systemd/system` 时，不存在的服务期望退出 4，并用 `systemctl list-units --type=service --state=running --no-legend --plain` 抽一个运行中单元，核对 pid 与 `/proc/<pid>/comm`；未检测到 systemd 时期望退出 3、`unsupported_platform`。两个平台都期望 `files 0` 退出 3、`--json files 0` 的 `command=files` 且 `error.code=invalid_input`；本进程持有临时文件时 `files <pid>` 退出 0 且该项 `kind=file`。不得无故 SKIP、不得 `--filter` 绕过。共享监听与共享 UDP 的父子 PID 回归是 Linux CTest。
 
 ## 9. 发布
 
 ### 9.1 单文件二进制
 
 - 产物：`ownx.exe` / `ownx`。win-x64 优先。C++ 不交叉编译作为发布手段。
-- `-V/--version` 输出 `ownx 0.11.0`。目标本地附注标签 `ownx-v0.11.0`。不覆盖已有标签。
+- `-V/--version` 输出 `ownx 0.12.0`。目标本地附注标签 `ownx-v0.12.0`。不覆盖已有标签。
 - 语言标准：C++20。
 
 | 目标 | 产物命名 |

@@ -22,7 +22,7 @@ if ($needOwnx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Ownx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
-        -Validate { param($r) $r.StdOut.TrimEnd() -ceq 'ownx 0.11.0' -and $r.StdErr.Length -eq 0 }
+        -Validate { param($r) $r.StdOut.TrimEnd() -ceq 'ownx 0.12.0' -and $r.StdErr.Length -eq 0 }
 
     if ($Ownx -and (Test-Path -LiteralPath $Ownx)) {
         $idleListener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
@@ -86,13 +86,24 @@ if ($needOwnx) {
                 -Validate { param($r)
                     $o = $r.StdOut | ConvertFrom-Json
                     $d = $o.diagnostics
-                    $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.version -ceq '0.11.0' -and
+                    $r.StdErr.Length -eq 0 -and $o.ok -eq $true -and $o.version -ceq '0.12.0' -and
                         $o.result.port -eq $ownxPort -and $o.result.listeners.pid -contains $PID -and
                         $d.observation -ceq 'observed' -and $d.scope -ceq 'tcp_listeners' -and
                         $d.limited -is [bool] -and (
                             (!$d.limited -and $d.reason -ceq 'visible_scope') -or
                             ($d.limited -and $d.reason -cin 'permission_denied','partial_read','owner_unknown')
                         )
+                }
+            Invoke-Case -Name '说明自建监听的归属与证据来源' -Exe $Ownx -Expect 0 `
+                -CliArgs @('--explain', '--json', 'port', "$ownxPort") `
+                -RequiresPath $Ownx -SkipReason $OwnxSkipReason `
+                -Validate { param($r)
+                    $o = $r.StdOut | ConvertFrom-Json
+                    $e = $o.diagnostics.evidence
+                    $r.StdErr.Length -eq 0 -and $o.ok -and $e.matches -eq $o.result.listener_count -and
+                        $e.confirmed_pids -contains $PID -and $e.unresolved -eq 0 -and
+                        $e.source -ceq $(if ($IsWindows) { 'ip_helper' } else { 'proc_net_fd' }) -and
+                        $e.explanation.Length -gt 0 -and $e.limitation.Length -gt 0
                 }
             Invoke-Case -Name '本机监听退出 0' -Exe $Ownx -Expect 0 `
                 -CliArgs @('--json', "$ownxPort") `

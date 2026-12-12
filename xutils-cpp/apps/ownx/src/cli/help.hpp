@@ -8,12 +8,9 @@ inline constexpr std::string_view kHelpDescription = R"(查出本机哪个进程
 示例（假设服务监听 8080，请换成要查的端口）
   ownx 8080
   ownx --json 8080
-默认依次显示 PID 和进程名。退出 1 表示未找到监听者。
-监听不保证客户端可以连通。查文件时，权限不足可能只看到部分持有者。)";
+默认显示 PID 和进程名。未见监听返回 1，监听不保证连通。权限不足可能只看到部分持有者。)";
 
-inline constexpr std::string_view kHelpFooter = R"(
-ownx <port> 等同于 ownx port <port>，只查 TCP LISTEN。详情见 ownx <子命令> --help。
-
+inline constexpr std::string_view kHelpFooter = R"(ownx <port> 等同于 ownx port <port>，只查 TCP LISTEN。详情见 ownx <子命令> --help。
 PowerShell 示例（创建本机临时 TCP 监听，查询后自动停止）
   $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
   $listener.Start()
@@ -21,18 +18,18 @@ PowerShell 示例（创建本机临时 TCP 监听，查询后自动停止）
     ownx $listener.LocalEndpoint.Port
     ownx --json pid $PID
     ownx --diagnostics --json port $listener.LocalEndpoint.Port
+    ownx --explain --json port $listener.LocalEndpoint.Port
   } finally { $listener.Stop() }
 
-示例（POSIX shell / Linux：查询当前 shell 的文件映射）：
+Linux / POSIX shell 示例（当前进程用 $$，PowerShell 用 $PID）
   ownx maps $$
   ownx --json maps $$
-  PowerShell 的当前进程是 $PID，POSIX shell 是 $$；不可互换。
 
+--explain 包含 --diagnostics，说明写入标准错误或 JSON 的 diagnostics.evidence。
 生成补全脚本（仅打印，不安装）
   ownx --completion bash
   ownx --completion zsh
   ownx --completion pwsh
-
 退出码：0 成功；1 结果为否或一般失败；2 用法错误；3 输入无效/平台不支持；
         4 资源不存在；5 权限不足；124 超时（预留）。
 )";

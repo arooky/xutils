@@ -4,6 +4,7 @@
 #include "core/maps.hpp"
 #include "core/visibility.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -42,6 +43,8 @@ struct QueryResult {
     std::optional<ErrorInfo> error;
     int exit_code = 0;
     core::Gap gap = core::Gap::None;
+    // 全部持有者未知时，旧错误结果必须为空。只保留清空前的记录数。
+    std::size_t unattributed_records = 0;
 };
 
 struct RenderOptions {
@@ -50,6 +53,7 @@ struct RenderOptions {
     bool no_color = false;
     int verbose = 0;
     bool diagnostics = false;
+    bool explain = false;
 };
 
 }  // namespace ownx::output

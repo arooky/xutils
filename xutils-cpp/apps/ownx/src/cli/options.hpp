@@ -10,6 +10,7 @@ enum class QueryMode { Port, File, Dll, Pid, Service, Udp, Socket, Files, Maps }
 struct GlobalOptions {
     bool json = false;
     bool diagnostics = false;
+    bool explain = false;
     bool quiet = false;
     bool no_color = false;
     int verbose = 0;

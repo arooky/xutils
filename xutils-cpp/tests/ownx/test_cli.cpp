@@ -652,7 +652,7 @@ TEST_CASE("静态补全示例只能独立使用，终止符之后保留字面参
         const auto r = run_ownx({"--completion", shell});
         REQUIRE(r.exit_code == 0);
         CHECK(r.err.empty());
-        for (const auto* word : {"--diagnostics", "--completion", "maps", "service", "socket"}) {
+        for (const auto* word : {"--explain", "--diagnostics", "--completion", "maps", "service", "socket"}) {
             CHECK(r.out.find(word) != std::string::npos);
         }
         const auto equal = run_ownx({std::string("--completion=") + shell});
@@ -668,7 +668,7 @@ TEST_CASE("静态补全示例只能独立使用，终止符之后保留字面参
         CHECK(r.out.empty());
         CHECK(r.err.find("--completion") != std::string::npos);
     }
-    for (const auto* file : {"--completion=bash", "--diagnostics"}) {
+    for (const auto* file : {"--completion=bash", "--diagnostics", "--explain"}) {
         const auto r = run_ownx({"--json", "file", "--", file});
         REQUIRE(r.exit_code == 4);
         const auto j = nlohmann::json::parse(r.out);
@@ -687,6 +687,9 @@ TEST_CASE("可见性诊断覆盖根帮助的临时监听示例和未见、非法
 #else
     REQUIRE(fcntl(listener.sock, F_SETFD, FD_CLOEXEC) == 0);
 #endif
+    const auto explained = run_ownx({"--explain", "--json", "port", port});
+    const auto detailed = run_ownx({"port", port, "--explain"});
+    const auto silent = run_ownx({"-q", "--explain", "port", port});
     const auto observed = run_ownx({"--diagnostics", "--json", "port", port});
     const auto original = run_ownx({"--json", "port", port});
     const auto plain = run_ownx({"port", port});
@@ -699,6 +702,24 @@ TEST_CASE("可见性诊断覆盖根帮助的临时监听示例和未见、非法
     CHECK(body["diagnostics"]["observation"] == "observed");
     CHECK(body["diagnostics"]["scope"] == "tcp_listeners");
     CHECK(body["diagnostics"]["limited"].is_boolean());
+    CHECK_FALSE(body.at("diagnostics").contains("evidence"));
+    REQUIRE(explained.exit_code == 0);
+    CHECK(explained.err.empty());
+    auto enhanced = nlohmann::json::parse(explained.out);
+    const auto proof = enhanced.at("diagnostics").at("evidence");
+    CHECK(proof["matches"] == body["result"]["listener_count"]);
+    CHECK(proof["confirmed_pids"] == nlohmann::json::array({current_pid()}));
+    CHECK(proof["unresolved"] == 0);
+    CHECK(proof["source"] == (body["result"]["platform"] == "windows" ? "ip_helper" : "proc_net_fd"));
+    enhanced["diagnostics"].erase("evidence");
+    CHECK(enhanced == body);
+    REQUIRE(detailed.exit_code == 0);
+    CHECK(detailed.out == plain.out);
+    CHECK(detailed.err.find(proof.at("explanation").get<std::string>()) != std::string::npos);
+    CHECK(detailed.err.find(proof.at("limitation").get<std::string>()) != std::string::npos);
+    CHECK(silent.exit_code == 0);
+    CHECK(silent.out == quiet.out);
+    CHECK(silent.err.empty());
     body.erase("diagnostics");
     CHECK(body == nlohmann::json::parse(original.out));
     REQUIRE(human.exit_code == 0);
@@ -716,12 +737,25 @@ TEST_CASE("可见性诊断覆盖根帮助的临时监听示例和未见、非法
     const auto& d = body["diagnostics"];
     CHECK(d["observation"] == (d["limited"].get<bool>() ? "unknown" : "not_observed"));
 
+    const auto empty = run_ownx({"--json", "--explain", "--diagnostics", port});
+    REQUIRE(empty.exit_code == 1);
+    const auto none = nlohmann::json::parse(empty.out).at("diagnostics").at("evidence");
+    CHECK(none.at("matches") == 0);
+    CHECK(none.at("confirmed_pids") == nlohmann::json::array());
+    CHECK(none.at("unresolved") == 0);
     const auto invalid = run_ownx({"--json", "--diagnostics", "0"});
     REQUIRE(invalid.exit_code == 3);
     body = nlohmann::json::parse(invalid.out);
     CHECK(body["diagnostics"]["observation"] == "unknown");
     CHECK(body["diagnostics"]["limited"] == false);
     CHECK(body["diagnostics"]["reason"] == "invalid_input");
+    const auto failed = run_ownx({"--json", "-q", "--explain", "0"});
+    REQUIRE(failed.exit_code == 3);
+    const auto unknown = nlohmann::json::parse(failed.out).at("diagnostics").at("evidence");
+    for (const auto* key : {"matches", "confirmed_pids", "unresolved", "source"}) {
+        CHECK(unknown.at(key).is_null());
+    }
+    CHECK(unknown.at("explanation").get<std::string>().find("输入无效") != std::string::npos);
 }
 
 TEST_CASE("可见性诊断按观测证据解释权限、超时和未归属记录") {
@@ -772,6 +806,73 @@ TEST_CASE("可见性诊断按观测证据解释权限、超时和未归属记录
     CHECK(partial["diagnostics"]["reason"] == "partial_read");
 }
 
+TEST_CASE("解释可见记录的重复 PID、部分及全部未知归属，空模型不泄漏记录") {
+    using namespace ownx::output;
+    QueryResult r;
+    r.platform = "linux";
+    r.gap = ownx::core::Gap::Owner;
+    r.listeners = {{7, "甲", "::", "ipv6"}, {7, "甲", "0.0.0.0", "ipv4"},
+                   {3, "乙", "::", "ipv6"}, {0, "", "::1", "ipv6"}};
+    r.listener_count = 4;
+    auto render = [&]() {
+        std::ostringstream out, err;
+        RenderOptions options;
+        options.json = options.explain = true;
+        write_query(out, err, r, options);
+        CHECK(err.str().empty());
+        return nlohmann::json::parse(out.str());
+    };
+    const auto partial = render();
+    const auto& proof = partial.at("diagnostics").at("evidence");
+    CHECK(proof.at("matches") == 4);
+    CHECK(proof.at("unresolved") == 1);
+    const auto pids = nlohmann::json::array({3, 7});
+    CHECK(proof.at("confirmed_pids") == pids);
+    CHECK(partial["diagnostics"]["observation"] == "observed");
+    CHECK(partial["diagnostics"]["limited"] == true);
+    r.listeners.clear();
+    r.listener_count = 0;
+    r.unattributed_records = 2;
+    r.exit_code = 5;
+    r.error = ErrorInfo{"permission_denied", "无法解析监听该端口的进程"};
+    const auto unknown = render();
+    CHECK(unknown.at("result").is_null());
+    CHECK(unknown["diagnostics"]["observation"] == "unknown");
+    CHECK(unknown["diagnostics"]["reason"] == "owner_unknown");
+    CHECK(unknown["diagnostics"]["evidence"]["matches"] == 2);
+    CHECK(unknown["diagnostics"]["evidence"]["unresolved"] == 2);
+    CHECK(unknown["diagnostics"]["evidence"]["confirmed_pids"] == nlohmann::json::array());
+}
+
+TEST_CASE("解释资源依据沿用各类记录的统计口径") {
+    using namespace ownx::output;
+    QueryResult r;
+    r.platform = "windows";
+    r.pid = 45;
+    r.pid_listeners.resize(2);
+    r.sockets.resize(2);
+    r.files.resize(2);
+    r.maps.resize(2);
+    r.holders = {{45, "甲"}};
+    r.udp_holders = {{45, "甲", "udp", "::1", "ipv6"}};
+    for (const auto kind : {QueryKind::Udp, QueryKind::File, QueryKind::Dll, QueryKind::Service,
+                            QueryKind::Pid, QueryKind::Socket, QueryKind::Files, QueryKind::Maps}) {
+        r.kind = kind;
+        std::ostringstream out, err;
+        RenderOptions options;
+        options.json = options.explain = true;
+        write_query(out, err, r, options);
+        const auto proof = nlohmann::json::parse(out.str()).at("diagnostics").at("evidence");
+        const bool multiple = kind == QueryKind::Pid || kind == QueryKind::Socket ||
+                              kind == QueryKind::Files || kind == QueryKind::Maps;
+        CHECK(proof.at("matches") == (multiple ? 2 : 1));
+        CHECK(proof.at("confirmed_pids") == nlohmann::json::array({45}));
+        CHECK(proof.at("unresolved") == 0);
+        CHECK(proof.at("source").is_string());
+        CHECK_FALSE(proof.at("limitation").get<std::string>().empty());
+    }
+}
+
 TEST_CASE("根帮助按资源和进程分层，详细契约只在对应子命令") {
     const auto r = run_ownx({"--help"});
     REQUIRE(r.exit_code == 0);
@@ -781,6 +882,7 @@ TEST_CASE("根帮助按资源和进程分层，详细契约只在对应子命令
     CHECK(out.find("按进程查资源") != std::string::npos);
     CHECK(out.find("  $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)\n") != std::string::npos);
     CHECK(out.find("    ownx $listener.LocalEndpoint.Port\n") != std::string::npos);
+    CHECK(out.find("ownx --explain --json port $listener.LocalEndpoint.Port") != std::string::npos);
     CHECK(out.find("ownx --diagnostics --json port $listener.LocalEndpoint.Port") != std::string::npos);
     for (const auto* shell : {"bash", "zsh", "pwsh"}) {
         CHECK(out.find(std::string("ownx --completion ") + shell) != std::string::npos);

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:ownx:output:0.11",
-  "title": "ownx 0.11 的 JSON 输出",
+  "$id": "urn:xutils:ownx:output:0.12",
+  "title": "ownx 0.12 的 JSON 输出",
   "description": "成功、部分结果和错误使用同一外层结构。数量、顺序、状态与退出码由实物测试核对。",
   "type": "object",
   "required": [
@@ -90,6 +90,9 @@
         },
         "reason": {
           "type": "string"
+        },
+        "evidence": {
+          "$ref": "#/$defs/evidence"
         }
       },
       "allOf": [
@@ -978,6 +981,104 @@
         },
         "service": {
           "type": "string"
+        }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "description": "仅显式 --explain 时提供。未知数量用 null，零值仅指可见集合。",
+      "additionalProperties": false,
+      "required": [
+        "matches",
+        "source",
+        "confirmed_pids",
+        "unresolved",
+        "explanation",
+        "limitation"
+      ],
+      "properties": {
+        "source": {
+          "enum": [
+            "ip_helper",
+            "proc_net_fd",
+            "restart_manager",
+            "proc_fd",
+            "process_modules",
+            "proc_exe_maps",
+            "disk_handles",
+            "virtual_query",
+            "proc_maps",
+            "scm",
+            "systemd",
+            null
+          ]
+        },
+        "matches": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "confirmed_pids": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4294967295
+          }
+        },
+        "unresolved": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 0
+        },
+        "explanation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "limitation": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "if": {
+        "properties": {
+          "source": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "matches": {
+            "const": null
+          },
+          "confirmed_pids": {
+            "const": null
+          },
+          "unresolved": {
+            "const": null
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "matches": {
+            "type": "integer"
+          },
+          "confirmed_pids": {
+            "type": "array"
+          },
+          "unresolved": {
+            "type": "integer"
+          }
         }
       }
     }

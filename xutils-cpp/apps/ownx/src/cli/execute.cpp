@@ -57,6 +57,7 @@ output::QueryResult exec_port(const GlobalOptions& opts) {
     if (!any_pid) {
         report.exit_code = core::kExitPermission;
         report.error = output::ErrorInfo{"permission_denied", "无法解析监听该端口的进程"};
+        report.unattributed_records = report.listeners.size();
         report.listeners.clear();
         report.listener_count = 0;
         return report;
@@ -109,6 +110,7 @@ output::QueryResult exec_file(const GlobalOptions& opts) {
     if (!any_pid) {
         report.exit_code = core::kExitPermission;
         report.error = output::ErrorInfo{"permission_denied", "无法解析占用该文件的进程"};
+        report.unattributed_records = report.holders.size();
         report.holders.clear();
         report.holder_count = 0;
         return report;
@@ -233,6 +235,7 @@ output::QueryResult exec_dll(const GlobalOptions& opts) {
     if (!any_pid) {
         report.exit_code = core::kExitPermission;
         report.error = output::ErrorInfo{"permission_denied", "无法解析加载该模块的进程"};
+        report.unattributed_records = report.holders.size();
         report.holders.clear();
         report.holder_count = 0;
         return report;
@@ -290,6 +293,7 @@ output::QueryResult exec_udp(const GlobalOptions& opts) {
     if (!any_pid) {
         report.exit_code = core::kExitPermission;
         report.error = output::ErrorInfo{"permission_denied", "无法解析占用该 UDP 端口的进程"};
+        report.unattributed_records = report.udp_holders.size();
         report.udp_holders.clear();
         report.holder_count = 0;
         return report;
