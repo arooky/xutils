@@ -134,6 +134,8 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/daily-help.json` | 人工核对的三十条根帮助首例 | 作为 daily-help.py 的 --plan 输入 | 只匹配帮助原文，示例的效果另由各产品的真实测试验证 |
 | `tests/daily-help.Tests.py` | 检查器对照 | Python 标准库 unittest | 核对准备步骤、标题、路径、管道、退出码及格式的正负样例 |
 | `tests/resource-baselines.py` | 资源对照 | `--bin <本版> --baseline <上版> --out <新目录>` | 本地 Git、JSON 和文本差异夹具，保留时间、内存及结果 |
+| `tests/go-skip-audit.Tests.py` | 丢失证据和分类规则 | `python -B scripts/tests/go-skip-audit.Tests.py` | 受控夹具，依赖与对应脚本相同 |
+| `tests/go-skip-audit.py` | 跳过复核 | `windows/report.json linux/report.json --json` | [证据分层](../docs/development/skip-audit.md) |
 | `tests/linex-path-scale.py` | 清单规模 | `--bin <目录> --output <新目录>` | [百万条清单](../docs/development/linex-path-scale.md) |
 | `tests/go-scale.py` | 分桶与目录 | `--bin <目录> --out <新文件>` | [交替对照](../docs/development/go-scale.md) |
 | `tests/structured-fuzz.py` | 可复现输入变异 | `--bin <目录>` | 以种子生成 Git 路径、JSON 指针、配置及快照，核对独立预期 |
