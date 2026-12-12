@@ -18,6 +18,9 @@ internal sealed record QueryOptions(
     Option<string?> Extensions,
     Option<bool> Heatmap,
     Option<string[]> Range,
+    Option<bool> FilesOnly,
+    Option<bool> Zero,
+    Option<bool> Existing,
     Argument<string?> Repo,
     Argument<string[]> Paths);
 
@@ -41,6 +44,10 @@ internal static class RootCommand
           gitrecent --group directory --limit 5
           gitrecent --extensions cs,md
           gitrecent --heatmap --json
+          gitrecent --files-only
+          以下清单用 NUL 分隔，适合交给支持该格式的管道。
+          gitrecent --files-only -0
+          gitrecent --files-only --existing -0
           请将 base 和 topic 换成仓库内已有的两个引用。
           gitrecent --range base..topic --json
           下列重定向会创建或覆盖文件。
@@ -126,6 +133,21 @@ internal static class RootCommand
                 result.AddError("Required argument missing for option: '--range'.");
             }
         });
+        var filesOnly = new Option<bool>("--files-only")
+        {
+            Description = "仅列历史触及路径（相对当前目录，含已删路径），每行一条",
+        };
+        var zero = new Option<bool>("--zero", "-0")
+        {
+            Description = "用 NUL 分隔清单，保留文件名中的换行；需 --files-only",
+        };
+        var existing = new Option<bool>("--existing")
+        {
+            Description = "仅列当前仍为普通文件的路径，跳过链接；需 --files-only",
+        };
+        root.Options.Add(filesOnly);
+        root.Options.Add(zero);
+        root.Options.Add(existing);
         root.Options.Add(limitOption);
         root.Options.Add(daysOption);
         root.Options.Add(sinceOption);
@@ -150,7 +172,7 @@ internal static class RootCommand
         root.Arguments.Add(pathsArgument);
 
         query = new QueryOptions(
-            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, heatmapOption, rangeOption, repoArgument, pathsArgument);
+            limitOption, daysOption, sinceOption, authorOption, firstParentOption, groupOption, extensionsOption, heatmapOption, rangeOption, filesOnly, zero, existing, repoArgument, pathsArgument);
 
         for (int i = root.Options.Count - 1; i >= 0; i--)
         {

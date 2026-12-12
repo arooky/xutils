@@ -361,10 +361,13 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.7.2\n", r.StdOut);
+        Assert.Equal("gitrecent 0.8.0\n", r.StdOut);
     }
 
     [Theory]
+    [InlineData("gitrecent --files-only")]
+    [InlineData("gitrecent --files-only -0")]
+    [InlineData("gitrecent --files-only --existing -0")]
     [InlineData("gitrecent --days 7 --json")]
     [InlineData("gitrecent --since \"2 weeks ago\" --json")]
     [InlineData("gitrecent --first-parent")]
@@ -433,7 +436,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.7.2", env.GetProperty("version").GetString());
+        Assert.Equal("0.8.0", env.GetProperty("version").GetString());
         Assert.False(env.GetProperty("result").TryGetProperty("range", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("extensions", out _));

@@ -43,6 +43,10 @@ def incomplete(kind, error, trace):
 sys.excepthook = incomplete
 
 cases = [
+    ('历史文件清单', ['--files-o'], ['--files-only']),
+    ('现有普通文件', ['--files-only', '--exi'], ['--existing']),
+    ('NUL清单', ['--files-only', '--ze'], ['--zero']),
+    ('清单排除文档', ['--files-only', '--ma'], []),
     ('shell枚举', ['--completion', 'zs'], ['zsh']),
     ('等号shell枚举', ['--completion=zs'], ['--completion=zsh']),
     ('目录分组枚举', ['--group', 'di'], ['directory']),
@@ -105,12 +109,14 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
     elif shell == 'pwsh':
         quote = lambda s: "'" + s.replace("'", "''") + "'"
         queries = [dict(name=name, text='gitrecent ' + ' '.join(tokens)) for name, tokens, expected in cases]
+        # 同一前缀在空目录内必须严格零候选，在上层则另外验证同名文件回退。
+        queries.append(dict(name='空目录内排除手册', text='gitrecent --files-only --ma', empty=True))
         queries.append(dict(name='文件路径保持原子', text='gitrecent -- __gitrecent_file_'))
         data = root / 'queries.json'
         data.write_text(json.dumps(queries, ensure_ascii=False), encoding='utf-8')
         driver = root / 'pwsh-driver.ps1'
         driver.write_text("$ErrorActionPreference='Stop'\n[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n. " + quote(str(script)) + '\n$Error.Clear();$rows=@();foreach($q in (Get-Content -LiteralPath '
-            + quote(str(data)) + ' -Raw|ConvertFrom-Json)){$c=TabExpansion2 $q.text $q.text.Length;$rows+=@{name=$q.name;values=@($c.CompletionMatches|ForEach-Object CompletionText)}};'
+            + quote(str(data)) + ' -Raw|ConvertFrom-Json)){if($q.empty){Push-Location -LiteralPath subdir};try{$c=TabExpansion2 $q.text $q.text.Length;$rows+=@{name=$q.name;values=@($c.CompletionMatches|ForEach-Object CompletionText);types=@($c.CompletionMatches|ForEach-Object {$_.ResultType.ToString()})}}finally{if($q.empty){Pop-Location}}};'
             + "if($Error.Count){throw ($Error|Out-String)};ConvertTo-Json -InputObject $rows -Depth 5", encoding='utf-8')
         out = invoke([path, '-NoProfile', '-NonInteractive', '-File', str(driver)])
         (root / 'pwsh-output.json').write_text(out, encoding='utf-8')
@@ -122,7 +128,12 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
             if name.startswith('普通仓库'):
                 actual = [value[2:] if value.startswith(('./', '.\\')) else value for value in actual]
                 actual = [value.rstrip('/\\') for value in actual]
-            if name == 'JSON排除文档':
+            if name == '清单排除文档':
+                # 原生补全器的 ParameterValue 不能混同于 TabExpansion2 回退的 ProviderItem。
+                rows.append(dict(shell=shell, name=name + '（宿主文件回退）', actual=actual, types=result['types'],
+                    shell_fallback=bool(actual), passed=not actual or (len(actual) == 1
+                        and actual[0] in ['./--man', '.\\--man'] and result['types'] == ['ProviderItem'])))
+            elif name == 'JSON排除文档':
                 rows.append(dict(shell=shell, name=name + '（宿主文件回退）', actual=actual,
                     shell_fallback=True, passed=not actual or len(actual) == 1 and actual[0] in ['./--man', '.\\--man']))
             elif name == '单位置仅目录非文件':
@@ -130,6 +141,7 @@ for shell, path in [('bash', a.bash), ('pwsh', a.pwsh), ('zsh', a.zsh)]:
                 rows.append(dict(shell=shell, name=name + '（宿主文件回退）', actual=actual,
                     shell_fallback=True, passed=not actual or len(actual) == 1 and actual[0].endswith(filename)))
             else: record(shell, name, actual, expected)
+        record(shell, '空目录内排除手册', values[-2]['values'], [])
         file_values = values[-1]['values']
         rows.append(dict(shell=shell, name='文件路径保持原子', actual=file_values,
                          passed=len(file_values) == 1 and file_values[0].startswith("'") and file_values[0].endswith("'") and filename in file_values[0]))

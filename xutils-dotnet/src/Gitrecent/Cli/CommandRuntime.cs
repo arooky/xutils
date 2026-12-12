@@ -20,6 +20,14 @@ internal static class CommandRuntime
         try
         {
             if (DocumentationMode.TryExecute(parseResult, globals, query, dashPaths) is int code) return code;
+            bool filesOnly = parseResult.GetValue(query.FilesOnly);
+            bool zero = parseResult.GetValue(query.Zero);
+            bool existing = parseResult.GetValue(query.Existing);
+            if (!filesOnly && (zero || existing))
+                throw GitrecentException.Usage("--zero 和 --existing 需要与 --files-only 一起使用。");
+            if (filesOnly && (ctx.Json || ctx.Quiet || ctx.Verbose > 0 || parseResult.GetValue(query.Group) is not null
+                || parseResult.GetValue(query.Heatmap)))
+                throw GitrecentException.Usage("--files-only 不能与 --json、--quiet、--verbose、--group 或 --heatmap 同用。");
             LogQuery logQuery = ReadQuery(parseResult, query, dashPaths);
             GitLogParser.ValidateQuery(logQuery);
 
@@ -33,10 +41,9 @@ internal static class CommandRuntime
                 resolved = new ResolvedRange(endpoints.Expression, fromSha, toSha);
             }
 
-            string logText = identity.Head is null && resolved is null
-                ? ""
+            ParsedCommit[] parsed = identity.Head is null && resolved is null
+                ? []
                 : GitProcess.Log(identity.TopLevel, logQuery, resolved);
-            ParsedCommit[] parsed = GitLogParser.Parse(logText);
             RangeInfo? rangeInfo = null;
             if (resolved is not null)
             {
@@ -48,7 +55,8 @@ internal static class CommandRuntime
 
             RecentSummary summary = GitLogParser.ToSummary(
                 identity.TopLevel, identity.Branch, identity.Head, logQuery, parsed, rangeInfo);
-            WriteResult(ctx, summary);
+            if (filesOnly) FileList.Write(summary, zero, existing);
+            else WriteResult(ctx, summary);
             return ExitCodes.Ok;
         }
         catch (GitrecentException e)
@@ -180,7 +188,7 @@ internal static class CommandRuntime
     }
 
     /// <summary>Win32保留设备不能作仓库目录；盘符/UNC根由Path API处理，不自造路径解析器。</summary>
-    private static bool ContainsWindowsDevice(string full)
+    internal static bool ContainsWindowsDevice(string full)
     {
         string root = Path.GetPathRoot(full) ?? "";
         // Path.GetFullPath("NUL")可返回根本身为\\.\NUL的设备路径；其设备名不能被根剥离吞掉。

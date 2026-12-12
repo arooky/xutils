@@ -33,7 +33,7 @@ VERSION_UPDATES = {
     "emptyx": ("0.4.4", "0.5.0", 2),
     "encx": ("0.12.0", "0.12.2", 3),
     "envx": ("0.6.0", "0.7.0", 2),
-    "gitrecent": ("0.7.0", "0.7.2", 5),
+    "gitrecent": ("0.7.0", "0.8.0", 5),
     "gitwhy": ("0.6.0", "0.6.2", 6),
     "hashx": (r"0\.13\.0", r"0\.13\.2", 2),
     "headx": (r"0\.14\.2", r"0\.14\.4", 1),
@@ -93,45 +93,50 @@ def verify_structure(original, run):
             old, new, count = VERSION_UPDATES[name]
             assert chunk.count(old) == count, name
             expected_chunk = chunk.replace(old, new)
-        if name == "runx":
-            anchor = "        Invoke-Case -Name 'show 目录不存在' -Exe $Runx -Expect 4 `"
-            mkdir = "        New-Item -ItemType Directory -Path $runxBad | Out-Null\n"
-            assert expected_chunk.count(anchor) == expected_chunk.count(mkdir) == 1
-            old = "$file.record_version -eq 1"
-            assert expected_chunk.count(old) == 1
-            expected_chunk = expected_chunk.replace(old, "$file.record_version -eq 2 -and $file.stdout_sha256 -cmatch '^[a-f0-9]{64}$' -and $file.stderr_sha256 -cmatch '^[a-f0-9]{64}$'").replace(mkdir, "")
-            extra = r"""        Invoke-Case -Name 'compare 同一记录' -Exe $Runx -Expect 0 `
-            -CliArgs @('compare', $runxRecord, $runxRecord, '--text-diff', '--json') `
+        if name == "driftx":
+            # 保留原用例，逐字核对本版新增断言和场景。
+            old_help = " -match '变量原值' }"
+            assert expected_chunk.count(old_help) == 1
+            expected_chunk = expected_chunk.replace(old_help, " -match '变量原值' -and $r.StdOut.Contains('--env-state-only') }")
+            anchor = "        Invoke-Case @captureCase -Name 'diff 忽略不存在的 vars-file' -Expect 0 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""        $stateSnap = Join-Path $driftxTmp 'states.json'
+        Invoke-Case @captureCase -Name '状态快照只保留合成变量名称和三态' -Expect 0 `
+            -CliArgs @('snapshot', '--scope', 'env', '--env-state-only', '--vars-file', $varsFile, '--json', $stateSnap) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -and $o.command -eq 'compare' -and $o.result.equal -and
-                    $o.result.stdout.text_diff.status -eq 'equal' -and $o.result.before.record_version -eq 2
+                $raw = [IO.File]::ReadAllText($stateSnap)
+                $disk = $raw | ConvertFrom-Json
+                $o.ok -eq $true -and $o.version -ceq '0.9.0' -and $o.result.env_total -eq 19 -and
+                    $o.result.snapshot.schema -ceq 'driftx.snapshot.v2' -and $disk.schema -ceq 'driftx.snapshot.v2' -and
+                    @($disk.env).Count -eq 0 -and @($disk.env_states).Count -eq 19 -and
+                    $disk.env_states[16].name -ceq 'DRIFTX_SMOKE_SYNTH' -and $disk.env_states[16].state -ceq 'nonempty' -and
+                    $disk.env_states[17].state -ceq 'empty' -and $disk.env_states[18].state -ceq 'unset' -and
+                    ($raw + $r.StdOut + $r.StdErr) -notmatch '"value"|driftx-smoke"'
             }
-
-        Invoke-Case -Name '保存第二份记录' -Exe $Runx -Expect 0 `
-            -CliArgs @('--out', $runxBad, '--', 'dotnet', '--list-sdks')
-
-        Invoke-Case -Name 'compare 有差异' -Exe $Runx -Expect 1 `
-            -CliArgs @('compare', $runxRecord, $runxBad, '--json') `
+        Invoke-Case @captureCase -Name '旧新混比自动降为状态比较' -Expect 0 `
+            -CliArgs @('diff', '--scope', 'env', '--json', $varsSnap, $stateSnap) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                -not $o.ok -and $o.error.code -eq 'different' -and $o.result.argv_changed -and
-                    $o.result.stdout.content_changed -and $o.result.equal -eq $false
+                $o.ok -eq $true -and $o.result.identical -eq $true -and $o.result.env_comparison -ceq 'state_only' -and
+                    @($o.result.env).Count -eq 0 -and $r.StdErr.Length -eq 0
             }
-
-        $captured = Join-Path $runxRecord 'stdout'
-        $bytes = [System.IO.File]::ReadAllBytes($captured)
-        if ($bytes.Length -gt 0) {
-            $bytes[0] = $bytes[0] -bxor 1
-            [System.IO.File]::WriteAllBytes($captured, $bytes)
-        }
-        Invoke-Case -Name 'show 同长度篡改' -Exe $Runx -Expect 3 `
-            -CliArgs @('show', $runxRecord, '--json') `
+        Invoke-Case @captureCase -Name '状态模式须选择 env' -Expect 2 `
+            -CliArgs @('snapshot', '--scope', 'tools', '--env-state-only', '--json', $stateSnap) `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                -not $o.ok -and $o.error.code -eq 'invalid_record' -and $null -eq $o.result
+                $null -eq $o.result -and $o.error.code -ceq 'usage_error'
             }
-
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+            anchor = "        Invoke-Case @differCase -Name 'check JSON 有差异' -Expect 1 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""        Invoke-Case @differCase -Name '状态基线不比较非空值变化' -Expect 0 `
+            -CliArgs @('check', '--scope', 'env', '--vars-file', $varsFile, '-v', $stateSnap) `
+            -Validate { param($r)
+                $r.StdOut.Contains('未比较原值') -and $r.StdOut.Contains('identical  true') -and
+                    ($r.StdOut + $r.StdErr) -notmatch 'home-other'
+            }
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "emptyx":
@@ -194,12 +199,45 @@ def verify_structure(original, run):
 
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "encx":
+            # 版本和 man 同时使用正则，另三处 JSON 字符串在上表中精确校验。
+            assert expected_chunk.count(r"0\.12\.0") == 2
+            expected_chunk = expected_chunk.replace(r"0\.12\.0", r"0\.12\.2")
         if name == "envx":
             # 仅在框架依赖 apphost 下传入明确的私有运行时根，Windows 与 Linux 同一规则。
             before = "if (-not $IsWindows -and (Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($exeFull,"
             assert expected_chunk.count(before) == 1
             expected_chunk = expected_chunk.replace(before, before.replace("-not $IsWindows -and ", ""))
             expected_chunk = expected_chunk.replace("# Linux 私有运行时的框架依赖 apphost", "# 私有运行时的框架依赖 apphost")
+        if name == "gitrecent":
+            anchor = "        Invoke-Case -Name '--range quiet 仍只列文件' -Exe $Gitrecent -Expect 0 `\n"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""        Invoke-Case -Name '--files-only --existing -0 按扩展名导出' -Exe $Gitrecent -Expect 0 -UseArgumentList `
+            -CliArgs @('--files-only', '--existing', '-0', '--extensions', 'cs', $gitrecentRepo) `
+            -Validate { param($r)
+                $r.StdOut.EndsWith("src/App.cs`0", [StringComparison]::Ordinal) -and
+                    $r.StdOut.Split([char]0).Length -eq 2 -and $r.StdErr.Length -eq 0
+            }
+
+        Invoke-Case -Name '--files-only 空范围写零字节' -Exe $Gitrecent -Expect 0 `
+            -CliArgs @('--files-only', '--zero', '--range', 'base..base', $gitrecentRepo) `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Length -eq 0 }
+
+        Invoke-Case -Name '--zero 缺少清单选项' -Exe $Gitrecent -Expect 2 `
+            -CliArgs @('--zero', $gitrecentRepo) `
+            -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr.Contains('--files-only') }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "hashx":
+            # 首例改用用户在工作目录准备的文件，仍精确匹配整条摘要命令。
+            first_example = "hashx samples/fixtures/tree/src/main.cpp"
+            assert expected_chunk.count(first_example) == 1
+            expected_chunk = expected_chunk.replace(first_example, r"hashx before\.txt")
+        if name == "headx":
+            # 同一用例同时断言正则版本和 JSON 字符串，只更新各一处。
+            assert expected_chunk.count("0.14.2") == 1
+            expected_chunk = expected_chunk.replace("0.14.2", "0.14.4")
         if name == "jsoncheck":
             anchor = "\n    Invoke-Case -Name '非法 JSON（结果为否）'"
             assert expected_chunk.count(anchor) == 1
@@ -228,83 +266,6 @@ def verify_structure(original, run):
         }
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
-        if name == "driftx":
-            # 保留原用例，逐字核对本版新增断言和场景。
-            old_help = " -match '变量原值' }"
-            assert expected_chunk.count(old_help) == 1
-            expected_chunk = expected_chunk.replace(old_help, " -match '变量原值' -and $r.StdOut.Contains('--env-state-only') }")
-            anchor = "        Invoke-Case @captureCase -Name 'diff 忽略不存在的 vars-file' -Expect 0 `\n"
-            assert expected_chunk.count(anchor) == 1
-            extra = r"""        $stateSnap = Join-Path $driftxTmp 'states.json'
-        Invoke-Case @captureCase -Name '状态快照只保留合成变量名称和三态' -Expect 0 `
-            -CliArgs @('snapshot', '--scope', 'env', '--env-state-only', '--vars-file', $varsFile, '--json', $stateSnap) `
-            -Validate { param($r)
-                $o = $r.StdOut | ConvertFrom-Json
-                $raw = [IO.File]::ReadAllText($stateSnap)
-                $disk = $raw | ConvertFrom-Json
-                $o.ok -eq $true -and $o.version -ceq '0.9.0' -and $o.result.env_total -eq 19 -and
-                    $o.result.snapshot.schema -ceq 'driftx.snapshot.v2' -and $disk.schema -ceq 'driftx.snapshot.v2' -and
-                    @($disk.env).Count -eq 0 -and @($disk.env_states).Count -eq 19 -and
-                    $disk.env_states[16].name -ceq 'DRIFTX_SMOKE_SYNTH' -and $disk.env_states[16].state -ceq 'nonempty' -and
-                    $disk.env_states[17].state -ceq 'empty' -and $disk.env_states[18].state -ceq 'unset' -and
-                    ($raw + $r.StdOut + $r.StdErr) -notmatch '"value"|driftx-smoke"'
-            }
-        Invoke-Case @captureCase -Name '旧新混比自动降为状态比较' -Expect 0 `
-            -CliArgs @('diff', '--scope', 'env', '--json', $varsSnap, $stateSnap) `
-            -Validate { param($r)
-                $o = $r.StdOut | ConvertFrom-Json
-                $o.ok -eq $true -and $o.result.identical -eq $true -and $o.result.env_comparison -ceq 'state_only' -and
-                    @($o.result.env).Count -eq 0 -and $r.StdErr.Length -eq 0
-            }
-        Invoke-Case @captureCase -Name '状态模式须选择 env' -Expect 2 `
-            -CliArgs @('snapshot', '--scope', 'tools', '--env-state-only', '--json', $stateSnap) `
-            -Validate { param($r)
-                $o = $r.StdOut | ConvertFrom-Json
-                $null -eq $o.result -and $o.error.code -ceq 'usage_error'
-            }
-"""
-            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
-            anchor = "        Invoke-Case @differCase -Name 'check JSON 有差异' -Expect 1 `\n"
-            assert expected_chunk.count(anchor) == 1
-            extra = r"""        Invoke-Case @differCase -Name '状态基线不比较非空值变化' -Expect 0 `
-            -CliArgs @('check', '--scope', 'env', '--vars-file', $varsFile, '-v', $stateSnap) `
-            -Validate { param($r)
-                $r.StdOut.Contains('未比较原值') -and $r.StdOut.Contains('identical  true') -and
-                    ($r.StdOut + $r.StdErr) -notmatch 'home-other'
-            }
-"""
-            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
-        if name == "hashx":
-            # 首例改用用户在工作目录准备的文件，仍精确匹配整条摘要命令。
-            first_example = "hashx samples/fixtures/tree/src/main.cpp"
-            assert expected_chunk.count(first_example) == 1
-            expected_chunk = expected_chunk.replace(first_example, r"hashx before\.txt")
-        if name == "urlx":
-            # 独立生成脚本并拒绝与 URL 混用，保留原有业务用例逐字检查。
-            example = "--set q=xutils' }"
-            anchor = "\n    Invoke-Case -Name '分解 HTTPS 分量'"
-            assert expected_chunk.count(example) == expected_chunk.count(anchor) == 1
-            expected_chunk = expected_chunk.replace(
-                example, "--set q=xutils' -and $r.StdOut.Contains('urlx --completion bash') }")
-            extra = r"""
-    Invoke-Case -Name '--completion bash 仅输出静态脚本' -Exe $Urlx -Expect 0 `
-        -CliArgs @('--completion', 'bash') -UseArgumentList `
-        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r)
-            $r.StdErr.Length -eq 0 -and $r.StdOut.StartsWith('# urlx Bash') -and
-                $r.StdOut.EndsWith("complete -F _urlx urlx`n", [StringComparison]::Ordinal)
-        }
-
-    Invoke-Case -Name '--completion 禁止混用且不回显参数' -Exe $Urlx -Expect 2 `
-        -CliArgs @('--completion', 'pwsh', 'https://u:SYNTHETIC@example.invalid/') `
-        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
-        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--completion' -and $r.StdErr -notmatch 'SYNTHETIC' }
-"""
-            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
-        if name == "encx":
-            # 版本和 man 同时使用正则，另三处 JSON 字符串在上表中精确校验。
-            assert expected_chunk.count(r"0\.12\.0") == 2
-            expected_chunk = expected_chunk.replace(r"0\.12\.0", r"0\.12\.2")
         if name == "kvx":
             # 只允许在原比较用例前加入键结构检查，原有用例仍逐字核验。
             anchor = "    Invoke-Case -Name 'diff 有差异' -Exe $Kvx -Expect 1"
@@ -343,67 +304,6 @@ def verify_structure(original, run):
 
 """
             expected_chunk = expected_chunk.replace(anchor, key_cases + anchor, 1)
-        if name == "pidofx":
-            # 旧 --parent 仍须省略状态字段，只有显式诊断才展示状态。
-            parent = "$null -ne $o.result.processes[0].ppid"
-            anchor = "\n    Invoke-Case -Name '--json --paths envelope'"
-            assert expected_chunk.count(parent) == expected_chunk.count(anchor) == 1
-            expected_chunk = expected_chunk.replace(
-                parent, parent + " -and\n                $o.result.processes[0].PSObject.Properties.Name -notcontains 'ppid_status'")
-            extra = r"""
-    Invoke-Case -Name '--parent --diagnostics 标明读取状态' -Exe $Pidofx -Expect 0 `
-        -CliArgs @('--json', '--parent', '--diagnostics', 'pidofx') `
-        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r)
-            $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -ceq '0.7.0' -and $o.result.match_count -ge 1 -and
-                @($o.result.processes | Where-Object { $_.ppid_status -ceq 'available' }).Count -ge 1 -and
-                @($o.result.processes | Where-Object {
-                    ($_.ppid -isnot [long] -and $_.ppid -isnot [int]) -or
-                    $_.ppid_status -cnotin 'available', 'unavailable' -or
-                    ($_.ppid_status -ceq 'unavailable' -and $_.ppid -ne 0)
-                }).Count -eq 0
-        }
-
-    Invoke-Case -Name '--diagnostics 缺少 --parent 退出 2' -Exe $Pidofx -Expect 2 `
-        -CliArgs @('--json', '--diagnostics', 'pidofx') `
-        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r)
-            $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
-        }
-"""
-            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
-        if name == "headx":
-            # 同一用例同时断言正则版本和 JSON 字符串，只更新各一处。
-            assert expected_chunk.count("0.14.2") == 1
-            expected_chunk = expected_chunk.replace("0.14.2", "0.14.4")
-        if name == "recentx":
-            # 固定第十条示例，现有夹具明确有三条以上命中。新增两个用例逐字校验。
-            example = "-match 'recentx --group-by directory samples/fixtures/tree'"
-            count = "@($o.result.files).Count -le 3"
-            anchor = "\n    Invoke-Case -Name '--max-depth 1"
-            assert all(expected_chunk.count(s) == 1 for s in (example, count, anchor))
-            expected_chunk = expected_chunk.replace(
-                example, example + " -and $r.StdOut.Contains('recentx --zero --top 3 samples/fixtures/tree')")
-            expected_chunk = expected_chunk.replace(count, "@($o.result.files).Count -eq 3")
-            extra = r"""
-    Invoke-Case -Name '--zero 保留前三项完整路径及末尾 NUL' -Exe $Recentx -Expect 0 `
-        -CliArgs @('--zero', '--top', '3', $Tree) -UseArgumentList `
-        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r)
-            $json = & $Recentx --json --top 3 $Tree | ConvertFrom-Json
-            $paths = @($json.result.files.path)
-            $LASTEXITCODE -eq 0 -and $json.ok -and $paths.Count -eq 3 -and
-                $r.StdErr -ceq '' -and $r.StdOut.Equals(($paths -join "`0") + "`0", [StringComparison]::Ordinal)
-        }
-
-    Invoke-Case -Name '-0 与分组冲突退出 2' -Exe $Recentx -Expect 2 `
-        -CliArgs @('-0', '--group', $Tree) `
-        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
-        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--zero' }
-"""
-            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "ownx":
             # 保留原用例，逐字核对本版新增断言和场景。
             old_help = " -match 'ownx 0\\.11\\.0' }"
@@ -463,6 +363,126 @@ def verify_structure(original, run):
                             ($d.limited -and $d.reason -cin 'permission_denied','partial_read','owner_unknown')
                         )
                 }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "pidofx":
+            # 旧 --parent 仍须省略状态字段，只有显式诊断才展示状态。
+            parent = "$null -ne $o.result.processes[0].ppid"
+            anchor = "\n    Invoke-Case -Name '--json --paths envelope'"
+            assert expected_chunk.count(parent) == expected_chunk.count(anchor) == 1
+            expected_chunk = expected_chunk.replace(
+                parent, parent + " -and\n                $o.result.processes[0].PSObject.Properties.Name -notcontains 'ppid_status'")
+            extra = r"""
+    Invoke-Case -Name '--parent --diagnostics 标明读取状态' -Exe $Pidofx -Expect 0 `
+        -CliArgs @('--json', '--parent', '--diagnostics', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $true -and $o.version -ceq '0.7.0' -and $o.result.match_count -ge 1 -and
+                @($o.result.processes | Where-Object { $_.ppid_status -ceq 'available' }).Count -ge 1 -and
+                @($o.result.processes | Where-Object {
+                    ($_.ppid -isnot [long] -and $_.ppid -isnot [int]) -or
+                    $_.ppid_status -cnotin 'available', 'unavailable' -or
+                    ($_.ppid_status -ceq 'unavailable' -and $_.ppid -ne 0)
+                }).Count -eq 0
+        }
+
+    Invoke-Case -Name '--diagnostics 缺少 --parent 退出 2' -Exe $Pidofx -Expect 2 `
+        -CliArgs @('--json', '--diagnostics', 'pidofx') `
+        -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
+        }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "recentx":
+            # 固定第十条示例，现有夹具明确有三条以上命中。新增两个用例逐字校验。
+            example = "-match 'recentx --group-by directory samples/fixtures/tree'"
+            count = "@($o.result.files).Count -le 3"
+            anchor = "\n    Invoke-Case -Name '--max-depth 1"
+            assert all(expected_chunk.count(s) == 1 for s in (example, count, anchor))
+            expected_chunk = expected_chunk.replace(
+                example, example + " -and $r.StdOut.Contains('recentx --zero --top 3 samples/fixtures/tree')")
+            expected_chunk = expected_chunk.replace(count, "@($o.result.files).Count -eq 3")
+            extra = r"""
+    Invoke-Case -Name '--zero 保留前三项完整路径及末尾 NUL' -Exe $Recentx -Expect 0 `
+        -CliArgs @('--zero', '--top', '3', $Tree) -UseArgumentList `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r)
+            $json = & $Recentx --json --top 3 $Tree | ConvertFrom-Json
+            $paths = @($json.result.files.path)
+            $LASTEXITCODE -eq 0 -and $json.ok -and $paths.Count -eq 3 -and
+                $r.StdErr -ceq '' -and $r.StdOut.Equals(($paths -join "`0") + "`0", [StringComparison]::Ordinal)
+        }
+
+    Invoke-Case -Name '-0 与分组冲突退出 2' -Exe $Recentx -Expect 2 `
+        -CliArgs @('-0', '--group', $Tree) `
+        -RequiresPath $Recentx -SkipReason $RecentxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--zero' }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "runx":
+            anchor = "        Invoke-Case -Name 'show 目录不存在' -Exe $Runx -Expect 4 `"
+            mkdir = "        New-Item -ItemType Directory -Path $runxBad | Out-Null\n"
+            assert expected_chunk.count(anchor) == expected_chunk.count(mkdir) == 1
+            old = "$file.record_version -eq 1"
+            assert expected_chunk.count(old) == 1
+            expected_chunk = expected_chunk.replace(old, "$file.record_version -eq 2 -and $file.stdout_sha256 -cmatch '^[a-f0-9]{64}$' -and $file.stderr_sha256 -cmatch '^[a-f0-9]{64}$'").replace(mkdir, "")
+            extra = r"""        Invoke-Case -Name 'compare 同一记录' -Exe $Runx -Expect 0 `
+            -CliArgs @('compare', $runxRecord, $runxRecord, '--text-diff', '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -and $o.command -eq 'compare' -and $o.result.equal -and
+                    $o.result.stdout.text_diff.status -eq 'equal' -and $o.result.before.record_version -eq 2
+            }
+
+        Invoke-Case -Name '保存第二份记录' -Exe $Runx -Expect 0 `
+            -CliArgs @('--out', $runxBad, '--', 'dotnet', '--list-sdks')
+
+        Invoke-Case -Name 'compare 有差异' -Exe $Runx -Expect 1 `
+            -CliArgs @('compare', $runxRecord, $runxBad, '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                -not $o.ok -and $o.error.code -eq 'different' -and $o.result.argv_changed -and
+                    $o.result.stdout.content_changed -and $o.result.equal -eq $false
+            }
+
+        $captured = Join-Path $runxRecord 'stdout'
+        $bytes = [System.IO.File]::ReadAllBytes($captured)
+        if ($bytes.Length -gt 0) {
+            $bytes[0] = $bytes[0] -bxor 1
+            [System.IO.File]::WriteAllBytes($captured, $bytes)
+        }
+        Invoke-Case -Name 'show 同长度篡改' -Exe $Runx -Expect 3 `
+            -CliArgs @('show', $runxRecord, '--json') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                -not $o.ok -and $o.error.code -eq 'invalid_record' -and $null -eq $o.result
+            }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "urlx":
+            # 独立生成脚本并拒绝与 URL 混用，保留原有业务用例逐字检查。
+            example = "--set q=xutils' }"
+            anchor = "\n    Invoke-Case -Name '分解 HTTPS 分量'"
+            assert expected_chunk.count(example) == expected_chunk.count(anchor) == 1
+            expected_chunk = expected_chunk.replace(
+                example, "--set q=xutils' -and $r.StdOut.Contains('urlx --completion bash') }")
+            extra = r"""
+    Invoke-Case -Name '--completion bash 仅输出静态脚本' -Exe $Urlx -Expect 0 `
+        -CliArgs @('--completion', 'bash') -UseArgumentList `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r)
+            $r.StdErr.Length -eq 0 -and $r.StdOut.StartsWith('# urlx Bash') -and
+                $r.StdOut.EndsWith("complete -F _urlx urlx`n", [StringComparison]::Ordinal)
+        }
+
+    Invoke-Case -Name '--completion 禁止混用且不回显参数' -Exe $Urlx -Expect 2 `
+        -CliArgs @('--completion', 'pwsh', 'https://u:SYNTHETIC@example.invalid/') `
+        -RequiresPath $Urlx -SkipReason $UrlxSkipReason `
+        -Validate { param($r) $r.StdOut.Length -eq 0 -and $r.StdErr -match '--completion' -and $r.StdErr -notmatch 'SYNTHETIC' }
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "watchfile":

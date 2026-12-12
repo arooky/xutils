@@ -2,7 +2,7 @@ namespace Gitrecent;
 
 internal static class ManPage
 {
-    internal static string Text => ($".mso zh.tmac\n.TH GITRECENT 1 \"2026-11-24\" \"gitrecent {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
+    internal static string Text => ($".mso zh.tmac\n.TH GITRECENT 1 \"2026-12-13\" \"gitrecent {JsonOut.ToolVersion}\" \"xutils\"\n" + Body + "\n.SH EXIT STATUS\n.nf\n" + HelpText.ExitCodeTable + "\n.fi\n").ReplaceLineEndings("\n");
     private const string Body = """
         .SH NAME
         gitrecent \- 查看近期提交、作者和文件变更
@@ -65,6 +65,19 @@ internal static class ManPage
         未写limit时取完整范围，最多100000个候选提交；显式limit多取一条判定truncated。
         先按limit截取，再按扩展名筛选；truncated表示候选截断，不表示筛选后是否凑满。
         .TP
+        .B \-\-files\-only
+        按文件排行只列历史触及路径，每条以LF结束。先按触及次数降序，再按原路径序号升序去重。
+        相对调用时的当前目录，跨盘用绝对路径。保留已删除路径，改名按Git实际列名。
+        .br
+        不计算净差异。不能与JSON、quiet、verbose、group、heatmap合用。
+        .TP
+        .B \-0, \-\-zero
+        需与文件清单同用。每条以NUL结束，保留路径中的换行；行模式含换行返回3。
+        .TP
+        .B \-\-existing
+        需与文件清单同用。只列当前普通文件，跳过缺失、目录、特殊文件和仓内链接。
+        仅查元数据，权限不足返回5。包括同名重建的未跟踪文件，不能保证后续仍可读。
+        .TP
         .B \-\-json
         输出JSON报告；摘要来自默认输出的同一数据。version与程序版本一致。
         .br
@@ -96,6 +109,9 @@ internal static class ManPage
         每个Git子进程的30秒预算覆盖进程退出及stdout、stderr全部读完，二者并发排空。
         范围查询两流合计最多64MiB；超过提交数或字节预算返回range_too_large/3，不输出半截摘要。
         .br
+        日志增量解析。单行最多67108864个UTF16码元，其他命令元数据最多65536个码元。
+        超长返回1。诊断超出65536个码元只留前缀，其余继续验证。
+        .br
         Git没有交互输入，stdin立即关闭；禁凭据提示和可选索引锁。
         摘要明确禁用签名展示、外部diff和textconv，不执行配置的签名程序。
         不全面禁止用户Git配置；继承Git环境仍按Git本身解释。
@@ -118,6 +134,9 @@ internal static class ManPage
         gitrecent \-\-group directory \-\-limit 5
         gitrecent \-\-extensions cs,md
         gitrecent \-\-heatmap \-\-json
+        gitrecent \-\-files\-only
+        gitrecent \-\-files\-only \-0
+        gitrecent \-\-files\-only \-\-existing \-0
         gitrecent \-\-range base..topic \-\-json
         gitrecent \-\-completion bash > gitrecent-completion.bash
         gitrecent \-\-man > gitrecent.1

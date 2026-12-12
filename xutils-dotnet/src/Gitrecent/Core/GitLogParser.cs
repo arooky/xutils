@@ -132,65 +132,80 @@ internal static class GitLogParser
         return (parsed, false);
     }
 
-    /// <summary>
-    /// 解析 <c>git log --pretty=format:PrettyFormat --name-only</c> 的 stdout。
-    /// CRLF / CR 规范为 LF；空输入得到空数组。
-    /// 文件行若被 Git 用 C 字符串引用，按字节反引用后再 UTF-8 解码。
-    /// </summary>
-    internal static ParsedCommit[] Parse(string logText)
+    internal static ParsedCommit[] Parse(string text)
     {
-        if (string.IsNullOrEmpty(logText))
-        {
-            return [];
-        }
+        var parser = new Incremental();
+        parser.Append(text);
+        return parser.Complete();
+    }
 
-        string text = logText.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
-        var commits = new List<ParsedCommit>();
-        string? sha = null;
-        string name = "";
-        string email = "";
-        string date = "";
-        string subject = "";
-        var files = new List<string>();
+    /// <summary>每次只拼接跨块的不完整行；完整文件行直接转为结果路径。</summary>
+    internal sealed class Incremental(int maxCommits = int.MaxValue, int maxLine = 64 * 1024 * 1024)
+    {
+        private readonly List<ParsedCommit> commits = [];
+        private readonly List<string> files = [];
+        private readonly HashSet<string> seen = new(StringComparer.Ordinal);
+        private string[]? header;
+        private StringBuilder? pending;
 
-        void Flush()
+        public void Append(ReadOnlySpan<char> chunk)
         {
-            if (sha is null)
+            while (!chunk.IsEmpty)
             {
-                return;
+                int end = chunk.IndexOf('\n');
+                ReadOnlySpan<char> part = end < 0 ? chunk : chunk[..end];
+                if (part.Length > maxLine - (pending?.Length ?? 0))
+                    throw GitrecentException.GitFailed("Git 日志单行超过长度限制");
+                if (end < 0)
+                {
+                    (pending ??= new StringBuilder()).Append(part);
+                    return;
+                }
+                if (pending is null) ReadLine(part);
+                else
+                {
+                    ReadLine(pending.Append(part).ToString());
+                    pending = null;
+                }
+                chunk = chunk[(end + 1)..];
             }
-            commits.Add(new ParsedCommit(sha, name, email, date, subject, DistinctOrdinal(files)));
-            sha = null;
-            files.Clear();
         }
 
-        foreach (string line in text.Split('\n'))
+        public ParsedCommit[] Complete()
         {
-            if (line.Contains(UnitSep, StringComparison.Ordinal))
+            if (pending is not null) ReadLine(pending.ToString());
+            Flush();
+            return [.. commits];
+        }
+
+        private void ReadLine(ReadOnlySpan<char> line)
+        {
+            if (!line.IsEmpty && line[^1] == '\r') line = line[..^1];
+            if (line.IsEmpty) return;
+            if (line.Contains(UnitSep))
             {
                 Flush();
-                string[] parts = line.Split(UnitSep);
-                if (parts.Length < 5)
-                {
-                    continue;
-                }
-                sha = parts[0];
-                name = parts[1];
-                email = parts[2];
-                date = parts[3];
-                subject = string.Join(UnitSep.ToString(), parts, 4, parts.Length - 4);
-                continue;
+                if (commits.Count >= maxCommits)
+                    throw GitrecentException.GitFailed("Git 返回的提交数超过请求数量");
+                header = line.ToString().Split(UnitSep, 5);
+                if (header.Length != 5)
+                    throw GitrecentException.GitFailed("Git 日志字段不完整");
             }
-
-            if (line.Length == 0 || sha is null)
+            else if (header is not null)
             {
-                continue;
+                string path = UnquoteGitPath(line.ToString());
+                if (seen.Add(path)) files.Add(path);
             }
-            files.Add(UnquoteGitPath(line));
         }
 
-        Flush();
-        return [.. commits];
+        private void Flush()
+        {
+            if (header is null) return;
+            commits.Add(new ParsedCommit(header[0], header[1], header[2], header[3], header[4], [.. files]));
+            header = null;
+            files.Clear();
+            seen.Clear();
+        }
     }
 
     /// <summary>
@@ -503,10 +518,9 @@ internal static class GitLogParser
     {
         try
         {
-            int count = Utf8Strict.GetByteCount(chars);
-            byte[] encoded = new byte[count];
-            Utf8Strict.GetBytes(chars, encoded);
-            bytes.AddRange(encoded);
+            Span<byte> encoded = stackalloc byte[4];
+            int count = Utf8Strict.GetBytes(chars, encoded);
+            bytes.AddRange(encoded[..count]);
         }
         catch (ArgumentException)
         {
@@ -518,7 +532,7 @@ internal static class GitLogParser
     {
         try
         {
-            return Utf8Strict.GetString(bytes.ToArray());
+            return Utf8Strict.GetString(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(bytes));
         }
         catch (DecoderFallbackException)
         {
@@ -573,23 +587,5 @@ internal static class GitLogParser
             }
         }
         return matched.Count == files.Length ? files : [.. matched];
-    }
-
-    private static string[] DistinctOrdinal(List<string> files)
-    {
-        if (files.Count == 0)
-        {
-            return [];
-        }
-        var seen = new HashSet<string>(StringComparer.Ordinal);
-        var unique = new List<string>(files.Count);
-        foreach (string path in files)
-        {
-            if (seen.Add(path))
-            {
-                unique.Add(path);
-            }
-        }
-        return [.. unique];
     }
 }

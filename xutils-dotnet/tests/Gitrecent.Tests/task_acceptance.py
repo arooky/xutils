@@ -40,8 +40,8 @@ def run(name,args,expected=0,check=None,data=None,cwd=repo,channel='stdout'):
  except (ValueError,UnicodeError,KeyError,TypeError) as e:row['reason']=str(e)
  save();return r
 
-def count(n):return lambda v,e:v['ok'] and v['version']=='0.7.2' and v['result']['commit_count']==n
-help=run('帮助任务语言及11例',['-h'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' not in v and 'envelope' not in v and '查看版本' in v)
+def count(n):return lambda v,e:v['ok'] and v['version']=='0.8.0' and v['result']['commit_count']==n
+help=run('帮助任务语言及14例',['-h'],check=lambda v,e:v.startswith('查看近期提交、作者和文件变更，并按条件筛选。') and '退出码:' not in v and 'envelope' not in v and '查看版本' in v)
 run('例1当前仓库',[],check=lambda v,e:'commits    3' in v and '新增中文功能😀' in v)
 run('例2近7天JSON',['--days','7','--json'],check=count(3))
 run('例3原始时间串',['--since','2 weeks ago','--json'],check=count(3))
@@ -53,6 +53,12 @@ run('例8每日计数',['--heatmap','--json'],check=lambda v,e:sum(x['commits'] 
 run('例9两点范围',['--range','base..topic','--json'],check=lambda v,e:v['result']['commit_count']==2 and v['result']['limit'] is None and not v['result']['range']['truncated'])
 run('例10补全文件',['--completion','bash'],check=lambda v,e:'complete -o filenames -F _gitrecent_complete gitrecent' in v)
 run('例11完整手册',['--man'],check=lambda v,e:'.TH GITRECENT 1' in v and '64MiB' in v and '退出码:' in v)
+files=['README.md','docs/说明.md','src/中文 文件.cs']
+run('例12触及文件清单',['--files-only'],check=lambda v,e:v=='\n'.join(files)+'\n')
+run('例13逐条NUL终止',['--files-only','-0'],check=lambda v,e:v=='\0'.join(files)+'\0')
+run('例14仅现有普通文件',['--files-only','--existing','-0'],check=lambda v,e:v=='\0'.join(files)+'\0')
+run('清单相对调用目录',['--files-only','--existing','--zero',str(repo)],cwd=root,check=lambda v,e:v==''.join(repo.name+'/'+f+'\0' for f in files))
+run('空范围零字节',['--files-only','-0','--range','topic..topic'],check=lambda v,e:v=='')
 for shell in ['zsh','pwsh']:run('补全生成-'+shell,['--completion',shell])
 run('筛选扩展名再聚合',['--json','--extensions','cs','--group','directory','--heatmap'],check=lambda v,e:v['result']['commit_count']==1 and v['result']['files'][0]['path']=='src/中文 文件.cs' and v['result']['groups'][0]['name']=='src')
 run('范围截取后扩展过滤',['--json','--range','base..topic','--limit','1','--extensions','cs'],check=lambda v,e:v['result']['commit_count']==0 and v['result']['range']['truncated'])
@@ -93,5 +99,20 @@ for channel in ['stdout','stderr']:
  out,err=child.communicate(timeout=15)
  visible=(err if channel=='stdout' else out) or b''
  rows.append(dict(name=channel+'断管',exit=child.returncode,visible_base64=base64.b64encode(visible).decode(),passed=child.returncode==1 and b'System.' not in visible and b'Unhandled' not in visible));save()
+if os.name != 'nt':
+ for name in ['尾空白 ', '换\n行', '回\r车', '双"引号', '反\\斜杠', '制\t表', '😀', '-', '管道', '链接', '目录/文件']:
+  p=repo/name;p.parent.mkdir(exist_ok=True);p.write_text('数据',encoding='utf-8')
+ git('add','--','.')
+ git('commit','-m','特殊路径')
+ (repo/'链接').unlink();(repo/'链接').symlink_to('README.md')
+ (repo/'目录').rename(repo/'原目录');(repo/'目录').symlink_to('原目录',target_is_directory=True)
+ (repo/'管道').unlink();os.mkfifo(repo/'管道')
+ wanted=['尾空白 ', '换\n行', '回\r车', '双"引号', '反\\斜杠', '制\t表', '😀', './-']
+ run('特殊路径和非普通文件过滤',['--files-only','--existing','--limit','1','-0'],check=lambda v,e:sorted(v.split('\0'))==sorted(wanted+['']))
+ run('拒绝多行路径且无部分输出',['--files-only','--limit','1'],3,channel='stderr',check=lambda v,e:'-0' in e)
+ if os.geteuid()!=0:
+  (repo/'src').chmod(0)
+  try:run('元数据不可访问无部分清单',['--files-only','--existing','-0'],5,channel='stderr',check=lambda v,e:'permission denied' in e)
+  finally:(repo/'src').chmod(0o700)
 completed=True;save();print(f'{sum(x["passed"] for x in rows)}通过，{sum(not x["passed"] for x in rows)}失败')
 raise SystemExit(int(any(not x['passed'] for x in rows)))

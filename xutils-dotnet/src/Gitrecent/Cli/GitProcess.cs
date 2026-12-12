@@ -39,9 +39,14 @@ internal static class GitProcess
         if (process is not null) KillOurProcess(process);
     }
 
+    // Unix 文件名末尾的 CR 与 LF 也是数据；只去除一份 Git 终止符。
+    internal static string TopLevelPath(string output, bool windows)
+        => windows && output.EndsWith("\r\n", StringComparison.Ordinal) ? output[..^2]
+            : output.EndsWith('\n') ? output[..^1] : output;
+
     internal static GitIdentity Identify(string repoPath)
     {
-        string topLevel = RunRequired(repoPath, ["rev-parse", "--show-toplevel"]).Trim();
+        string topLevel = TopLevelPath(RunRequired(repoPath, ["rev-parse", "--show-toplevel"]), OperatingSystem.IsWindows());
         if (string.IsNullOrEmpty(topLevel))
         {
             throw GitrecentException.NotARepo(repoPath);
@@ -108,7 +113,7 @@ internal static class GitProcess
         throw GitrecentException.InvalidRangeEndpoint();
     }
 
-    internal static string Log(string repoPath, LogQuery query, ResolvedRange? range)
+    internal static ParsedCommit[] Log(string repoPath, LogQuery query, ResolvedRange? range)
     {
         int fetch = range is null
             ? query.Limit ?? GitLogParser.DefaultLimit
@@ -157,7 +162,10 @@ internal static class GitProcess
                 args.Add(path);
             }
         }
-        return range is null ? RunRequired(repoPath, args) : RunBoundedRequired(repoPath, args);
+        var parser = new GitLogParser.Incremental(fetch);
+        GitRun run = RunRaw(repoPath, args, boundOutput: range is not null, parser);
+        if (run.Exit != 0) ThrowGitError(repoPath, run);
+        return parser.Complete();
     }
 
     private static bool IsFullOid(string value)
@@ -180,9 +188,6 @@ internal static class GitProcess
 
     private static string RunRequired(string repoPath, IReadOnlyList<string> gitArgs)
         => Finish(repoPath, RunRaw(repoPath, gitArgs, boundOutput: false));
-
-    private static string RunBoundedRequired(string repoPath, IReadOnlyList<string> gitArgs)
-        => Finish(repoPath, RunRaw(repoPath, gitArgs, boundOutput: true));
 
     private static string Finish(string repoPath, GitRun result)
     {
@@ -258,14 +263,14 @@ internal static class GitProcess
         => detail.Contains("Permission denied", StringComparison.OrdinalIgnoreCase)
             || detail.Contains("Access is denied", StringComparison.OrdinalIgnoreCase);
 
-    private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs, bool boundOutput = false)
+    private static GitRun RunRaw(string repoPath, IReadOnlyList<string> gitArgs, bool boundOutput = false, GitLogParser.Incremental? parser = null)
     {
         ThrowIfInterrupted();
         using Process process = StartGit(repoPath, gitArgs);
         try
         {
             ThrowIfInterrupted();
-            return ReadOutput(process, boundOutput ? MaxRangeOutputBytes : null);
+            return ReadOutput(process, boundOutput ? MaxRangeOutputBytes : null, parser);
         }
         finally
         {
@@ -351,21 +356,20 @@ internal static class GitProcess
     }
 
     /// <summary>进程退出和双管道读取共享原30秒预算；范围仍只限制原stdout+stderr合计上限。</summary>
-    private static GitRun ReadOutput(Process process, int? cap)
+    private static GitRun ReadOutput(Process process, int? cap, GitLogParser.Incremental? parser)
     {
-        using var stdout = new MemoryStream();
-        using var stderr = new MemoryStream();
         using var deadline = new CancellationTokenSource(TimeoutMs);
         long total = 0;
         int overflow = 0;
         Task? all = null;
-        async Task Pump(Stream source, MemoryStream target)
+        var stdout = new GitOutput(parser);
+        var stderr = new GitOutput();
+        async Task Pump(Stream source, GitOutput target)
         {
             byte[] buffer = new byte[8192];
             while (true)
             {
                 int count = await source.ReadAsync(buffer.AsMemory(), deadline.Token).ConfigureAwait(false);
-                if (count == 0) return;
                 deadline.Token.ThrowIfCancellationRequested();
                 if (cap is int maximum && Interlocked.Add(ref total, count) > maximum)
                 {
@@ -374,7 +378,8 @@ internal static class GitProcess
                     KillOurProcess(process);
                     return;
                 }
-                target.Write(buffer, 0, count);
+                target.Append(buffer.AsSpan(0, count), flush: count == 0);
+                if (count == 0) return;
             }
         }
 
@@ -385,10 +390,15 @@ internal static class GitProcess
             all.GetAwaiter().GetResult();
             ThrowIfInterrupted();
             if (Volatile.Read(ref overflow) != 0) throw GitrecentException.RangeTooLarge();
-            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
-            return new GitRun(process.ExitCode,
-                utf8.GetString(stdout.GetBuffer().AsSpan(0, checked((int)stdout.Length))),
-                utf8.GetString(stderr.GetBuffer().AsSpan(0, checked((int)stderr.Length))));
+            if (stdout.InvalidEncoding || stderr.InvalidEncoding)
+                throw GitrecentException.GitFailed("git output is not valid UTF-8");
+            if (process.ExitCode == 0)
+            {
+                if (stdout.ParseError is { } error) throw error;
+                if (parser is null && stdout.Truncated)
+                    throw GitrecentException.GitFailed("Git 元数据输出超过长度限制");
+            }
+            return new GitRun(process.ExitCode, parser is not null && process.ExitCode == 0 ? "" : stdout.Text, stderr.Text);
         }
         catch (Exception error) when (error is OperationCanceledException or IOException or ObjectDisposedException)
         {
@@ -396,10 +406,6 @@ internal static class GitProcess
             if (Volatile.Read(ref overflow) != 0) throw GitrecentException.RangeTooLarge();
             if (deadline.IsCancellationRequested) throw GitrecentException.Timeout();
             throw GitrecentException.GitFailed("git output could not be read");
-        }
-        catch (DecoderFallbackException)
-        {
-            throw GitrecentException.GitFailed("git output is not valid UTF-8");
         }
         finally
         {

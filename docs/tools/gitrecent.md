@@ -1,10 +1,20 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 版本：v0.7.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.8.0 · 技术栈：C#/.NET · 修订：2026-12-13。
 
 [日常用法与示例](../user/tools/gitrecent.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.8.0 触及文件清单与大提交
+
+- `gitrecent --files-only` 按现有 JSON `files[]` 顺序列路径，每条末尾一个 LF。与 `git log --name-only` 对齐，来自同一次查询和过滤，按 Git 原路径区分大小写去重，提交触及次数降序、同次数按路径 Ordinal 升序。空仓、空范围和过滤为空都成功且不写字节。默认只查历史，不做两棵树的净差异，也不按磁盘现状过滤。含已删文件，改名按 Git 实际列名，历史旧名可能已不存在。下游读取的是当前工作树，缺失、链接和目录按下游自身规则处理。
+- 保留 Git 的 `/` 分隔。清单在原路径前加从进程当前目录到工作树根的相对前缀（同目录省略，跨盘用绝对根，单独的文件名 `-` 输出为 `./-` 以兼容下游），从子目录或别处传 repo 也能交给同一目录的下游。pathspec 和 JSON 路径继续相对仓库根。默认清单不展开路径、不检查文件存在性。行模式遇 CR 或 LF 在写出前退出 3，提示用 `--files-only -0`。与 `git ls-files -z` 同样，`-0` / `--zero` 为每条路径追加一个 NUL，原样保留空白、中文、换行、引号等，重定向为无 BOM UTF-8。
+- `--existing` 在历史路径去重后仅保留当前工作树中的普通文件。只查元数据，既不检查是否仍受跟踪，也不保证随后仍然可读。允许同名重建的未跟踪普通文件，不发现历史以外的未跟踪文件。跳过缺失、目录、FIFO、设备、工作树根以下任一分量为链接或 Windows 重解析点的路径。检查与消费之间无锁，无法防并发替换。元数据访问被拒时退出 5，其他读取失败退出 1，写出前完成所有检查，避免残缺清单。
+- `--zero`、`--existing` 须与 `--files-only` 同用。清单不与 `--json`、quiet、verbose、group、heatmap 混用；不兼容组合在启动 Git 前用 usage/2 拒绝。未启用清单时沿用原默认输出、JSON 字段、范围截断与过滤语义。原有查询示例外增加 `gitrecent --files-only` 和 `gitrecent --files-only -0` 的逐字测试。
+- `rev-parse --show-toplevel` 只剥离一个协议 LF（Windows 兼容一对 CRLF），Unix 路径末尾的 CR、LF、空白必须保留。核过 Gitwhy，现仅这两个产品需要该处理，未满足规范 §5 三工具提取条件。测试共用相同边界，各产品保持独立进程治理。
+- 并发按块严格解码两流，分行解析日志，不缓存整份字节和整份解码文本，不为大提交创建整份拆行数组。保留结果仍占用与命中记录和路径数量有关的内存，无恒定内存承诺。普通模式不加日志总量上限；Git 单行最多 67108864 个 UTF-16 码元，非日志命令成功输出最多保留 65536 个码元，协议异常按 git_failed/1 处理。诊断只保留前 65536 个码元并标识截断，丢弃部分仍严格验证。范围继续按原始字节计 stdout 与 stderr 合计 64 MiB、100000 个完整范围候选、每次 Git 30 秒。不交付部分结果。
+- 验收含真实仓库特殊根与路径、过滤/改名/删除、单次 log、UTF-8 跨块与损坏尾部、完整范围与超限对照。另用相同批量夹具测普通和范围的输出一致性及资源消耗。字节管道举例见[手册](../user/tools/gitrecent.md)。
 
 ## v0.7.2 日常帮助
 
@@ -42,7 +52,7 @@ gitrecent --man
 
 | v0.6.1（历史版本） | 无新 flag。使用无BOM UTF8 writer；当时的捕获管道验证不能证明真实控制台。CP936屏幕问题由0.7修复 | 只修入口输出装配，结束恢复原 writer、保留底层句柄；不改变 stdin、控制台代码页、查询、JSON字段与退出码；旧0.6.0标签保持 |
 
-v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.7.2`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
+v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.8.0`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -50,6 +60,9 @@ v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` 
 
 | Flag | 说明 |
 |------|------|
+| `--files-only` | 仅列历史触及路径，相对当前目录，默认 LF 结尾 |
+| `--existing` | 仅列当前工作树中仍是普通文件的历史路径 |
+| `-0, --zero` | 为清单中每条路径追加 NUL，替代 LF |
 | `--json` | 机器轨输出（见 §4） |
 | `-q, --quiet` | 只输出结果本身：仅文件排行 `count<TAB>path`，无表头 |
 | `-v, --verbose` | 详细模式：提交行用完整 sha、完整 ISO 时间、`Name <email>`，并在每条提交下列出文件 |
@@ -261,7 +274,7 @@ v0.3 **不做** stdin / JSONL 批处理。`repo` 省略表示当前目录，不�
 | 0 | 成功 | 已生成摘要（含过滤后 0 条提交、空仓库） |
 | 1 | 一般性失败 / 结果为否 | git 子进程失败（非「不是仓库」、非「尚无提交」），含 git 因 `--since` 非零退出 |
 | 2 | 用法错误 | 未知 flag、flag 缺值、`--days` 与 `--since` 同用 |
-| 3 | 输入无效 | `--limit` / `--days` 越界、`--since` 空白、`--group` 非法、`--extensions` 非法、`--range` 语法或端点无法解析、范围过大、`repo` 不是目录 |
+| 3 | 输入无效 | `--limit` / `--days` 越界、`--since` 空白、`--group` 非法、`--extensions` 非法、`--range` 语法或端点无法解析、范围过大、行清单含 CR/LF、`repo` 不是目录 |
 | 4 | 资源不存在 | `repo` 路径不存在、不是 git 工作树、git 不在 PATH |
 | 5 | 权限不足 | 无权读该目录或执行 git |
 | 10-63 | 暂无占用 | 预留 |
@@ -278,7 +291,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5、124。`--range` �
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -323,7 +336,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.7.2",
+  "version": "0.8.0",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -459,7 +472,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.2`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.8.0`。
 
 ## 9. 实现与测试要点
 

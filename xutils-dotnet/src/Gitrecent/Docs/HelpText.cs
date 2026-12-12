@@ -13,9 +13,9 @@ internal static class HelpText
     internal const string ExitCodeTable = """
         退出码:
           0    成功（含无匹配提交）
-          1    git 子进程失败
+          1    git 子进程失败、文件类型或标准流读写失败
           2    用法错误
-          3    输入无效（limit/days 越界、since 空白、group/extensions/range 非法、范围过大，或路径不是目录）
+          3    输入无效（limit/days 越界、since 空白、group/extensions/range 非法、范围过大，路径不是目录或行清单含换行）
           4    资源不存在（路径/仓库/git）
           5    权限不足
           124  超时
