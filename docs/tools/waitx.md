@@ -1,8 +1,12 @@
 # waitx — 等到条件成立
 
-> 状态：v0.10.2 依赖维护补丁 · 技术栈：Go · 版本目标：0.10.2
+> 状态：v0.10.3 日常使用补丁 · 技术栈：Go · 版本目标：0.10.3
 
 [日常用法与示例](../user/tools/waitx.md) · 当前交付版本
+
+## v0.10.3 日常使用
+
+根帮助首例为 `waitx --once file .`。只检查一次当前目录是否存在。条件不满足时返回 1，不持续等待。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## v0.10.2 依赖维护范围
 
@@ -96,7 +100,7 @@ v0.9.2 兼容：缺冒号的 `--user` 错误只提示格式，不回显可能含
 | `-v, --verbose` | 向 **stderr** 输出每次探测摘要；`-vv` 追加拨号地址、HTTP 状态行、文件大小 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.4） |
-| `-V, --version` | 版本，输出 `waitx 0.10.2` |
+| `-V, --version` | 版本，输出 `waitx 0.10.3` |
 
 **不提供 `--dry-run`**：探测是只读的；`--` 子进程的副作用由命令自身负责（对齐 retryx）。`--dry-run` 对调度器无意义、不实现。HTTP GET/HEAD 若被服务端做成写操作，属服务端契约问题，不在 waitx 边界内。
 
@@ -471,7 +475,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -495,7 +499,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -523,7 +527,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -550,7 +554,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -577,7 +581,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -610,7 +614,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -634,7 +638,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "command": "waitx",
   "ok": true,
   "result": {
@@ -658,7 +662,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -687,7 +691,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -714,7 +718,7 @@ Windows 不支持 AF_UNIX 时：`result` 为 `null`，`error.code` 为 `unsuppor
 ```json
 {
   "tool": "waitx",
-  "version": "0.10.2",
+  "version": "0.10.3",
   "command": "waitx",
   "ok": false,
   "result": {
@@ -867,7 +871,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waitx     ./cmd/waitx
 | `linux-x64` / `osx-arm64` | `waitx` |
 
 - 当前版本 `0.10.2`，独立附注标签 `waitx-v0.10.2`；保留 `waitx-v0.10.1` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `waitx 0.10.2`。
+- `-V/--version` 输出 `waitx 0.10.3`。
 - 项目位置：`xutils-go/cmd/waitx/` + `xutils-go/internal/waitx/{cli,core,output}`（对齐 retryx 的工具内分层，避开 sizex 已占用的 `internal/{cli,core,output}`）。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。跨平台显式用例：路径分隔符、CRLF/LF 的 `--contains`、TCP 本机环回、`--` 后执行 `hostname`、file `--invert` 空约定、`--once pid` 对不存在 PID 与自身 PID、http `--method HEAD` / `--header` / `--user` 用 `httptest`（桩要求 Basic：有 `--user` 退出 0，无则 `--once` 退出 1）、`--once unix` 对不存在路径（无 AF_UNIX 则 skip）、`--once name` 对不存在名（退出 1）与对本进程名、`--once udp` 对关闭端口（退出 1）与本机应答桩（`last_message=replied`）、`udp host port` 双参数。v0.9.1 追加：`net.Pipe` 上 context 取消必须在最初 deadline 之前返回（`last_message=timeout`）；`httptest` localhost 上成功与未满足路径都必须看到连接关闭。禁止公网。未在某平台实跑不得声称该平台运行通过。
 
@@ -885,7 +889,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/waitx     ./cmd/waitx
 
 URL中`http://name:password@host/`的认证密码原先出现在ready行和JSON目标中，本版只在显示层替换为`xxxxx`，请求仍使用原URL完成Basic认证。坏URL、缺冒号的请求头错误不回显输入值，避免合成秘密出现在错误/详细诊断。HTTP查询参数与一般内容不是自动识别的秘密，使用者仍应避免把凭据放入URL查询；`--user`仍不进入报告。回归覆盖普通、`-v`、`-vv`和JSON，以及失败/超时路径。
 
-当前根帮助3条业务示例、3条补全输出示例，七类帮助各2条，均由真实二进制运行；UDP负例显式限制200ms，避免平台对关闭端口的不同处理导致演示长时间等待。历史十八例不再堆在根帮助，原有功能回归全部保留。无参数/多目标仍报可修正的用法错误，单目标是既有定位；stdin供后续程序原样使用，不隐式读作目标列表。
+当前根帮助4条业务示例、3条补全输出示例，七类帮助各2条，均由真实二进制运行；UDP负例显式限制200ms，避免平台对关闭端口的不同处理导致演示长时间等待。历史十八例不再堆在根帮助，原有功能回归全部保留。无参数/多目标仍报可修正的用法错误，单目标是既有定位；stdin供后续程序原样使用，不隐式读作目标列表。
 
 实现依据为[Go os/exec契约](https://pkg.go.dev/os/exec)、[Windows Job Objects](https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects)、[AssignProcessToJobObject](https://learn.microsoft.com/en-us/windows/win32/api/jobapi2/nf-jobapi2-assignprocesstojobobject)与[Zsh官方补全系统](https://zsh.sourceforge.io/Doc/Release/Completion-System.html)。不通过shell解释外部argv，Windows仅用官方Toolhelp/ResumeThread API恢复自己创建的挂起进程；测试注入隔离失败后验证从未恢复且无挂起残留。Unix保证进程组内后代，Windows保证私有Job内后代；主动脱离隔离边界的程序不在保证范围。
 

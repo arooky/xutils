@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/spf13/pflag"
+	"github.com/xutils/xutils-go/internal/cliio"
 
 	"github.com/xutils/xutils-go/internal/retryx/core"
 	"github.com/xutils/xutils-go/internal/retryx/output"
@@ -271,7 +272,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, argv []string
 		}
 		wantJSON := opts.JSON || containsArg(args, "--json")
 		msg := err.Error()
-		fmt.Fprintf(stderr, "retryx: %s\n", msg)
+		fmt.Fprintf(stderr, "retryx: %s\n", cliio.FlagError(err))
 		fmt.Fprintf(stderr, "运行 'retryx --help' 查看用法。\n")
 		if wantJSON {
 			_ = output.WriteJSON(stdout, nil, false, &core.Error{Code: core.CodeUsageError, Message: msg})

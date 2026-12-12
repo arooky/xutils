@@ -1,8 +1,12 @@
 # retryx — 命令重试执行器
 
-> 状态：v0.4.1 依赖维护补丁 · 技术栈：Go · 版本目标：0.4.1
+> 状态：v0.4.2 日常使用补丁 · 技术栈：Go · 版本目标：0.4.2
 
 [日常用法与示例](../user/tools/retryx.md) · 当前交付版本
+
+## v0.4.2 日常使用
+
+根帮助首例为 `retryx -- hostname`。确认 hostname 可用后查看主机名。失败会重新执行命令，只重试能安全重复的操作。未知选项、缺值和无效选项值在标准错误中用中文说明。保留原有机器错误消息、默认结果、退出码和参数语义。
 
 ## v0.4.1 依赖维护范围
 
@@ -72,7 +76,7 @@ retryx [选项] -- 命令 [命令参数...]
 | `-v, --verbose` | 详细模式，向 **stderr** 输出每次尝试的计时、退避计算细节（基础延迟 × 因子 = 实际延迟，jitter 扰动值）；支持叠加 `-vv`，追加子进程 PID、环境变量注入详情 |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用（conventions §3.3） |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§3.4，示例即契约） |
-| `-V, --version` | 版本，输出 `retryx 0.4.1`（格式 `<tool> <semver>`，conventions §1.2） |
+| `-V, --version` | 版本，输出 `retryx 0.4.2`（格式 `<tool> <semver>`，conventions §1.2） |
 
 **不提供 `--dry-run`**：retryx 本身不修改系统状态（只调度命令执行），命令的副作用由命令自身负责；`--dry-run` 对调度器无意义、不实现。
 
@@ -185,7 +189,7 @@ retryx --retry-on-exit 1,126 --timeout-total 60s -- ./flaky-script.sh
 ```bash
 retryx --json --max-attempts 2 --delay 500ms -- false
 # → stdout（单个 JSON envelope）:
-# {"tool":"retryx","version":"0.4.1","command":"retryx","ok":false,
+# {"tool":"retryx","version":"0.4.2","command":"retryx","ok":false,
 #  "result":{"attempts_used":2,"attempts_max":2,"final_exit_code":1,
 #            "total_duration_ms":550.2,"backoff":"constant",
 #            "history":[{"attempt":1,"exit_code":1,"duration_ms":5.1,"delay_before_ms":0,"timed_out":false},
@@ -215,7 +219,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "retryx",
   "ok": true,
   "result": {
@@ -250,7 +254,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -274,7 +278,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "retryx",
   "ok": false,
   "result": {
@@ -297,7 +301,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。retryx 
 ```json
 {
   "tool": "retryx",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "command": "retryx",
   "ok": false,
   "result": null,
@@ -607,7 +611,7 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/retryx     ./cmd/retryx
 ### 14.2 版本与标签
 
 - 当前版本 `0.4.1`，独立附注标签 `retryx-v0.4.1`；保留 `retryx-v0.4.0` 及全部历史标签。本地附注标签与远端发布分层记录，不覆盖旧标签。
-- `-V/--version` 输出 `retryx 0.4.1`。
+- `-V/--version` 输出 `retryx 0.4.2`。
 - 本版不改 CI / workflow，本地标签不代表远端 Release。
 
 ## 15. 退出码表

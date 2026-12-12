@@ -29,6 +29,10 @@ const helpHeader = `waitx — 等待文件、服务或进程满足条件，可�
   waitx [选项] <类型> <目标> [-- 命令 [参数...]]
   waitx [选项] udp <主机> <端口>
 
+示例：
+  # 只检查一次当前目录。就绪返回 0，条件未满足返回 1。
+  waitx --once file .
+
 目标类型：
   file <路径>         等待文件或目录出现
   tcp <主机:端口>     等待TCP连接成功
@@ -44,17 +48,18 @@ const helpHeader = `waitx — 等待文件、服务或进程满足条件，可�
 
 `
 
-const helpExamples = `示例：
+const helpExamples = `更多示例：
   # 等到ready.txt出现；文件已存在时立即完成
   waitx --timeout 30s file ./ready.txt
 
-  # 当前目录就绪后执行命令
+  # 当前目录就绪后会执行 hostname，请先确认命令可用
   waitx --once file . -- hostname
 
   # 返回便于脚本读取的检查结果
   waitx --json --once file .
 
 补全：
+  # 重定向会创建或覆盖脚本，请在空目录中运行。
   waitx --completion bash > waitx.bash
   waitx --completion zsh > _waitx
   waitx --completion pwsh > waitx.ps1

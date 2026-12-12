@@ -8,6 +8,10 @@ const helpHeader = `retryx — 失败时按间隔重试命令，可限制总时�
 用法：
   retryx [选项] -- 命令 [命令参数...]
 
+示例：查看主机名
+  # 确认本机有 hostname。成功只执行一次，失败会重试，勿用于不能重复的操作。
+  retryx -- hostname
+
 默认最多尝试3次，失败后间隔1秒；成功立即结束。
 --后面的命令和参数原样传递，不经过shell；命令自身输出直接显示。
 stdin是一次性流，后续尝试只读剩余内容。--json时命令输出改走stderr。
@@ -27,10 +31,7 @@ func failureExampleCommand() string {
 	return "sh -c 'exit 1'"
 }
 func helpExamples() string {
-	return `示例：
-  # 执行命令，失败才重试；hostname成功时只运行一次
-  retryx -- hostname
-
+	return `更多示例：
   # 为脚本返回重试结果
   retryx --json --max-attempts 2 --delay 500ms -- hostname
 
@@ -41,6 +42,7 @@ func helpExamples() string {
   retryx --jitter --seed 1 --max-attempts 3 --delay 200ms -- ` + failureExampleCommand() + `
 
 补全：
+  # 重定向会创建或覆盖脚本，请在空目录中运行。
   retryx --completion bash > retryx.bash
   retryx --completion zsh > _retryx
   retryx --completion pwsh > retryx.ps1
