@@ -26,6 +26,10 @@ internal sealed class GitrecentHelpAction : SynchronousCommandLineAction
         Console.WriteLine("  gitrecent [options] [repo] [--] [pathspec...]");
         Console.WriteLine("  gitrecent --completion <bash|zsh|pwsh>");
         Console.WriteLine("  gitrecent --man");
+        Console.WriteLine();
+        Console.WriteLine(HelpText.Examples);
+        Console.WriteLine();
+        Console.WriteLine(HelpText.Extra);
         Console.WriteLine("\n选项:");
         var rows = command.Options.Where(option => !option.Hidden).Select(option =>
         {
@@ -38,8 +42,6 @@ internal sealed class GitrecentHelpAction : SynchronousCommandLineAction
         }).ToArray();
         int width = rows.Max(row => row.Label.Length);
         foreach (var row in rows) Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
-        Console.WriteLine();
-        Console.WriteLine(HelpText.Extra);
         return ExitCodes.Ok;
     }
 }

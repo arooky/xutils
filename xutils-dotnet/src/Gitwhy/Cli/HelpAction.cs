@@ -26,6 +26,8 @@ internal sealed class GitwhyHelpAction : SynchronousCommandLineAction
         Console.WriteLine("  gitwhy [options] <path>");
         Console.WriteLine("  gitwhy --completion <bash|zsh|pwsh>");
         Console.WriteLine("  gitwhy --man");
+        Console.WriteLine();
+        Console.WriteLine(HelpText.Extra);
         Console.WriteLine("\n选项:");
         var rows = command.Options.Where(option => !option.Hidden).Select(option =>
         {
@@ -38,8 +40,6 @@ internal sealed class GitwhyHelpAction : SynchronousCommandLineAction
         }).ToArray();
         int width = rows.Max(row => row.Label.Length);
         foreach (var row in rows) Console.WriteLine($"  {row.Label.PadRight(width)}  {row.Description}");
-        Console.WriteLine();
-        Console.WriteLine(HelpText.Extra);
         return ExitCodes.Ok;
     }
 }

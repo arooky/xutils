@@ -18,6 +18,8 @@ envx --split PATH
 
 ## 使用提示
 
+只看变量名可用 envx -q，避免把全部变量值写进日志。
+
 刚改过环境配置时，请确认调用程序是否继承了新环境。找具体命令可用 [whichx](whichx.md)。
 
 [完整参数、结果与退出码](../../tools/envx.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

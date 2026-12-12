@@ -31,9 +31,9 @@ VERSION_UPDATES = {
     "dnsx": ("0.12.0", "0.12.1", 14),
     "driftx": ("0.7.0", "0.8.0", 7),
     "encx": ("0.12.0", "0.12.1", 3),
-    "envx": ("0.6.0", "0.6.1", 2),
-    "gitrecent": ("0.7.0", "0.7.1", 5),
-    "gitwhy": ("0.6.0", "0.6.1", 6),
+    "envx": ("0.6.0", "0.6.2", 2),
+    "gitrecent": ("0.7.0", "0.7.2", 5),
+    "gitwhy": ("0.6.0", "0.6.2", 6),
     "hashx": (r"0\.13\.0", r"0\.13\.1", 2),
     "headx": (r"0\.14\.2", r"0\.14\.3", 1),
     "jsoncheck": ("0.8.0", "0.8.1", 5),
@@ -88,6 +88,12 @@ def verify_structure(original, run):
             old, new, count = VERSION_UPDATES[name]
             assert chunk.count(old) == count, name
             expected_chunk = chunk.replace(old, new)
+        if name == "envx":
+            # 仅在框架依赖 apphost 下传入明确的私有运行时根，Windows 与 Linux 同一规则。
+            before = "if (-not $IsWindows -and (Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($exeFull,"
+            assert expected_chunk.count(before) == 1
+            expected_chunk = expected_chunk.replace(before, before.replace("-not $IsWindows -and ", ""))
+            expected_chunk = expected_chunk.replace("# Linux 私有运行时的框架依赖 apphost", "# 私有运行时的框架依赖 apphost")
         if name == "encx":
             # 版本和 man 同时使用正则，另三处 JSON 字符串在上表中精确校验。
             assert expected_chunk.count(r"0\.12\.0") == 2

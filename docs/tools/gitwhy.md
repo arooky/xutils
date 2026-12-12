@@ -1,10 +1,14 @@
 # gitwhy — 解释一个路径最近一次是谁改的
 
-> 版本：v0.6.1 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.6.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
 
 [日常用法与示例](../user/tools/gitwhy.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.6.2 日常帮助
+
+先展示追溯文件和指定行的命令，说明仓库与提交要求。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
 
 ## v0.6 批准范围
 
@@ -95,7 +99,7 @@ v0.4.1 不追加字段、不新增 flag。以 `-` 开头的 pathspec 只有出�
 
 v0.4.2 不追加字段、不新增 flag。每次 spawn 仍是 `-C <toplevel> -c core.quotepath=false`，紧接着、且仍在子命令之前追加 `-c i18n.logOutputEncoding=utf-8`。`log` / `blame` 自身的参数顺序不变。该覆盖只作用于本次进程，不写仓库配置，也不写全局 Git 配置。
 
-v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.6.1`）。
+v0.5.0 在不传 `--revision` / `--lines` 时不追加 JSON 字段。显式 `--revision` 的旧查询在同一 `WhyReport` 上追加 `revision`（完整快照 OID）；未传时该字段省略，旧 schema / golden 不变。`--lines` 使用另一结果模型 `LineRangeReport`，不伪造顶层唯一作者或提交。envelope `version` 与 `-V/--version` 在首发时为 `0.5.0`（当前版本为 `0.6.2`）。
 
 v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap、整仓 `--since`）或 gitk。
 
@@ -107,7 +111,7 @@ v0.4 扩展**不得**把 gitwhy 做成 gitrecent（不要作者汇总、heatmap�
 | `-q, --quiet` | 只输出结果本身：缺省一行短 sha；`--history` 时一行一个短 sha。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：完整 sha、完整 `%aI`、`Name <email>`，并打印 +/- |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.6.1`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `gitwhy 0.6.2`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -445,7 +449,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -477,7 +481,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "gitwhy",
   "ok": true,
   "result": {
@@ -511,7 +515,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、124**（不新�
 ```json
 {
   "tool": "gitwhy",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "command": "gitwhy",
   "ok": false,
   "result": null,
@@ -623,7 +627,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitwhy.exe` |
 | `linux-x64` / `osx-arm64` | `gitwhy` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.6.2`。
 
 ## 9. 实现与测试要点
 

@@ -18,6 +18,8 @@ gitwhy --revision HEAD --line 1 README.md
 
 ## 使用提示
 
+把 README.md 换成仓库中已提交的文件。指定行号前，先确认目标版本包含该行。
+
 文件最后一次改动可能没有涉及首行。了解前后几次演变可用 [gitrecent](gitrecent.md)。
 
 [完整参数、结果与退出码](../../tools/gitwhy.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

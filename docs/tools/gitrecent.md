@@ -1,10 +1,14 @@
 # gitrecent — 仓库近期提交 / 作者 / 文件变更只读摘要
 
-> 版本：v0.7.1 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.7.2 · 技术栈：C#/.NET · 修订：2026-12-12；兼容补丁范围及验收与交付事实见本批记录。
 
 [日常用法与示例](../user/tools/gitrecent.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.7.2 日常帮助
+
+在选项前展示最近提交查询，注明 Git 仓库和引用要求。前 15 行提供首条实际调用，完整参数继续可查。原有命令、数据输出和退出码不变。双平台验收
 
 ## v0.7.1 兼容补丁
 
@@ -38,7 +42,7 @@ gitrecent --man
 
 | v0.6.1（历史版本） | 无新 flag。使用无BOM UTF8 writer；当时的捕获管道验证不能证明真实控制台。CP936屏幕问题由0.7修复 | 只修入口输出装配，结束恢复原 writer、保留底层句柄；不改变 stdin、控制台代码页、查询、JSON字段与退出码；旧0.6.0标签保持 |
 
-v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.7.1`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
+v0.6 兼容：不传 `--range` 时，默认仍是 10 条，`--limit` / `--days` / `--since` / `--author` / `--first-parent` / `--group` / `--extensions` / `--heatmap` / `[repo]` / pathspec 的语义、退出码与人类轨布局与 v0.5 一致。当前 `--json` 的 `version` 为 `0.7.2`；既有字段含义不变，且**不**出现 `range`。不传 `--heatmap` 时仍不出现 `heatmap`。`--extensions`、`--group directory` 与 `--heatmap` 都只消费**已经选出的**那一次 `git log` 结果，禁止第二套 `git log`。范围模式也是这一次 log，不在过滤之后为了凑满 `--limit` 再查。
 
 后续扩展**不得**把 gitrecent 做成 gitk 或交互式历史编辑器；任何写操作若将来出现，必须带 `--dry-run`。本版**不做写操作**。
 
@@ -274,7 +278,7 @@ v0.6 实际可能出现的退出码：0、1、2、3、4、5、124。`--range` �
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "gitrecent",
   "ok": true,
   "result": {
@@ -319,7 +323,7 @@ I/O / 用法失败（未形成摘要）：
 ```json
 {
   "tool": "gitrecent",
-  "version": "0.7.1",
+  "version": "0.7.2",
   "command": "gitrecent",
   "ok": false,
   "result": null,
@@ -455,7 +459,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `gitrecent.exe` |
 | `linux-x64` / `osx-arm64` | `gitrecent` |
 
-体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.1`。
+体积与冷启动预算见 conventions §9.3。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.2`。
 
 ## 9. 实现与测试要点
 

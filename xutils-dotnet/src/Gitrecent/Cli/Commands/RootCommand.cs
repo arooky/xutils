@@ -32,6 +32,7 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：gitrecent [options] [repo] [--] [pathspec...]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
+          请先安装 Git，进入有提交的 Git 仓库。
           gitrecent
           gitrecent --days 7 --json
           gitrecent --since "2 weeks ago" --json
@@ -40,7 +41,9 @@ internal static class RootCommand
           gitrecent --group directory --limit 5
           gitrecent --extensions cs,md
           gitrecent --heatmap --json
+          请将 base 和 topic 换成仓库内已有的两个引用。
           gitrecent --range base..topic --json
+          下列重定向会创建或覆盖文件。
           gitrecent --completion bash > gitrecent-completion.bash
           gitrecent --man > gitrecent.1
         """;

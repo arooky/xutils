@@ -47,7 +47,7 @@ internal sealed record GlobalOptions(
         };
         var targetOption = new Option<string>("--target")
         {
-            Description = "读取目标（不与 --file 同用）",
+            Description = "读取目标（默认 process，不与 --file 同用）",
             HelpName = "process|user|machine",
             DefaultValueFactory = static _ => EnvTarget.Process,
         };

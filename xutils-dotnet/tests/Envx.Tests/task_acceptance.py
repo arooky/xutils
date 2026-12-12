@@ -63,7 +63,7 @@ def main():
 
     def query(out, _):
         value = json.loads(out)
-        assert value['version'] == '0.6.1'
+        assert value['version'] == '0.6.2'
         assert value['result']['value'] == '中文值😀'
         assert value['result']['exists'] is True
 
@@ -80,7 +80,7 @@ def main():
             assert not err
         return check
 
-    run('version', ['--version'], contains=('envx 0.6.1',))
+    run('version', ['--version'], contains=('envx 0.6.2',))
     help_bytes = run('help', ['--help'], contains=('查询变量', '查看用法和示例', '查看版本', 'envx --split PATH'))
     help_text = help_bytes.decode('utf-8')
     for forbidden in ['envelope', '机器轨', '标准流读写失败', '通用退出码', '静态模板', '内嵌roff']:
@@ -146,7 +146,7 @@ def main():
     for shell in ['bash', 'zsh', 'pwsh']:
         script = run('completion-' + shell, ['--completion', shell], contains=('# envx', '--file', '--target', '--completion', '--man'))
         (root / ('envx-completion.' + shell)).write_bytes(script)
-    manual = run('manual', ['--man'], contains=('.TH ENVX 1', '0.6.1', '.SH EXIT STATUS', '.SH EXAMPLES'))
+    manual = run('manual', ['--man'], contains=('.TH ENVX 1', '0.6.2', '.SH EXIT STATUS', '.SH EXAMPLES'))
     (root / 'envx.1').write_bytes(manual)
     run('redirect-file-source', ['-q', '--file', '.env', 'FOO'], expect='中文值😀\n'.encode())
     # 独立文件重定向：不经捕获流解码，不让文本模式掩盖BOM、换行或非BMP损失。

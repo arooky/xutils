@@ -14,11 +14,14 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：envx [options] [name]）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
+          先查询当前进程的 PATH，再按目录拆分。公开结果前请检查敏感路径。
           envx PATH
           envx --split PATH
+          先在 .env 中写入 FOO=demo，或将同样的文本通过管道传给 --file -。
           envx --file .env FOO
           envx --file - FOO
           envx -q
+          下列重定向会创建或覆盖文件。
           envx --completion bash > envx-completion.bash
           envx --man > envx.1
         """;
@@ -55,7 +58,7 @@ internal static class RootCommand
 
         HelpOption helpOption = root.Options.OfType<HelpOption>().First();
         helpOption.Description = "查看用法和示例";
-        helpOption.Action = new EnvxHelpAction((HelpAction)helpOption.Action!);
+        helpOption.Action = new EnvxHelpAction();
 
         root.SetAction(parseResult => DocumentationMode.TryExecute(parseResult, attached, nameArgument)
             ?? CommandRuntime.Execute(parseResult, attached, nameArgument));

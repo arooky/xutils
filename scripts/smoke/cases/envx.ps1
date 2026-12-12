@@ -29,9 +29,9 @@ function Invoke-EnvxIsolated {
     $start.Environment.Clear()
     $start.Environment['PATH'] = $stub
     $start.Environment['ENVX_SMOKE_PRESENT'] = 'synthetic-present'
-    # Linux 私有运行时的框架依赖 apphost 需要启动根；只传入明确的引导路径，不继承宿主环境块。
+    # 私有运行时的框架依赖 apphost 需要启动根；只传入明确的引导路径，不继承宿主环境块。
     $runtimeRoot = $null
-    if (-not $IsWindows -and (Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($exeFull, '.dll'))) -and $env:DOTNET_ROOT) {
+    if ((Test-Path -LiteralPath ([System.IO.Path]::ChangeExtension($exeFull, '.dll'))) -and $env:DOTNET_ROOT) {
         $runtimeRoot = $env:DOTNET_ROOT
         $start.Environment['DOTNET_ROOT'] = $runtimeRoot
     }
@@ -111,7 +111,7 @@ if ($needEnvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Envx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.6.1' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'envx 0.6.2' }
 
     Invoke-EnvxIsolated -Name '无参数列出' -Exe $Envx -Expect 0 -CliArgs @() -Validate {
         param($r)
@@ -130,7 +130,7 @@ if ($needEnvx) {
     Invoke-EnvxIsolated -Name '--json PATH 形状' -Exe $Envx -Expect 0 -CliArgs @('--json', 'PATH') -Validate {
         param($r)
         $o = $r.StdOut | ConvertFrom-Json
-        $o.tool -eq 'envx' -and $o.version -eq '0.6.1' -and
+        $o.tool -eq 'envx' -and $o.version -eq '0.6.2' -and
             $o.command -eq 'envx' -and $o.ok -eq $true -and
             $o.result.exists -eq $true -and $o.result.value -eq $r.StubPath -and
             $o.result.target -eq 'process' -and $null -eq $o.result.file -and

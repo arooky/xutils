@@ -361,7 +361,7 @@ public partial class CliTests
     {
         CliResult r = Run(flag);
         Assert.Equal(ExitCodes.Ok, r.Exit);
-        Assert.Equal("gitrecent 0.7.1\n", r.StdOut);
+        Assert.Equal("gitrecent 0.7.2\n", r.StdOut);
     }
 
     [Theory]
@@ -391,6 +391,10 @@ public partial class CliTests
         Assert.StartsWith("查看近期提交、作者和文件变更，并按条件筛选。", r.StdOut);
         Assert.Contains("--days 互斥", r.StdOut);
         Assert.Contains("单独一个位置参数是repo", r.StdOut);
+        string[] firstLines = r.StdOut.Split('\n').Take(15).Select(line => line.Trim()).ToArray();
+        Assert.Contains("示例:", firstLines);
+        Assert.Contains("gitrecent", firstLines);
+        Assert.Contains("Git 仓库", r.StdOut);
         Assert.Contains("查看版本", r.StdOut);
         Assert.DoesNotContain("envelope", r.StdOut);
         Assert.DoesNotContain("退出码:", r.StdOut);
@@ -429,7 +433,7 @@ public partial class CliTests
         Assert.Equal(ExitCodes.Ok, r.Exit);
         JsonElement env = Envelope(r.StdOut);
         Assert.Equal("gitrecent", env.GetProperty("tool").GetString());
-        Assert.Equal("0.7.1", env.GetProperty("version").GetString());
+        Assert.Equal("0.7.2", env.GetProperty("version").GetString());
         Assert.False(env.GetProperty("result").TryGetProperty("range", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("heatmap", out _));
         Assert.False(env.GetProperty("result").TryGetProperty("extensions", out _));

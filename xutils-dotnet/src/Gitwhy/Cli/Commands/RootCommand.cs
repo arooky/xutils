@@ -14,13 +14,16 @@ internal static class RootCommand
     /// <summary>示例段（平坦设计：gitwhy [options] &lt;path&gt;）。示例即契约，就近维护于命令装配处。</summary>
     public const string Examples = """
         示例:
+          需要 Git。进入仓库后，将 README.md 换成已提交的文件。
           gitwhy README.md
           gitwhy --json README.md
           gitwhy --follow README.md
+          以下行号须在文件内，范围示例需要至少两行。
           gitwhy --line 1 README.md
           gitwhy --history 2 README.md
           gitwhy --lines 1:2 README.md
           gitwhy --revision HEAD --line 1 README.md
+          下列重定向会创建或覆盖文件。
           gitwhy --completion bash > gitwhy-completion.bash
           gitwhy --man > gitwhy.1
         """;
