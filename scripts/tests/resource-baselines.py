@@ -1,5 +1,5 @@
 """本地实物资源对照。两目录各含 <工具> 或 <工具>/<工具>，Windows 使用 .exe。
-输出写入全新目录。保留原脚本门禁，单次耗时含进程启动，不承诺稳定加速。
+输出写入全新目录。保留原脚本门禁，计时含进程启动。Diffline 另以同一个计时器交替采集多轮，不承诺稳定加速。
 """
 
 import argparse
@@ -11,6 +11,9 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+import statistics
+import math
+import signal
 import time
 import traceback
 
@@ -76,8 +79,34 @@ def measure(folder, prefix, executable, args, expected_exit):
     error = folder / (prefix + '.stderr')
     with output.open('xb') as out, error.open('xb') as err:
         start = time.perf_counter()
-        with subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=out, stderr=err) as process:
-            code = process.wait()
+        with subprocess.Popen(command, cwd=folder, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                              start_new_session=not WINDOWS) as process:
+            if WINDOWS:
+                try:
+                    code = process.wait(timeout=60)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+                    raise
+            else:
+                # POSIX 的带超时等待可能轮询，短命令会产生阶梯状的误差。
+                def deadline(_signum, _frame):
+                    raise subprocess.TimeoutExpired(command, 60)
+
+                previous = signal.signal(signal.SIGALRM, deadline)
+                signal.alarm(60)
+                try:
+                    code = process.wait()
+                except subprocess.TimeoutExpired:
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                    raise
+                finally:
+                    signal.alarm(0)
+                    signal.signal(signal.SIGALRM, previous)
             elapsed = (time.perf_counter() - start) * 1000
             peak = windows_peak(process) if WINDOWS else int(evidence.read_text()) * 1024
     check(code == expected_exit and not error.stat().st_size, f'{prefix} 退出码 {code} 或诊断异常，见 {error}')
@@ -150,7 +179,42 @@ def jsoncheck(folder, binaries):
     return rows
 
 
-def diffline(folder, binaries):
+def distribution(samples):
+    """所有样本均计入，P95 采用最近秩，少于 20 次不作推断。"""
+    values = sorted(item['ms'] for item in samples)
+    center = statistics.median(values)
+    return dict(ms=center, median_ms=center,
+                mad_ms=statistics.median(abs(x - center) for x in values),
+                p95_ms=values[math.ceil(0.95 * len(values)) - 1] if len(values) >= 20 else None,
+                min_ms=values[0], max_ms=values[-1],
+                peak_bytes=max(item['peak_bytes'] for item in samples),
+                exit=samples[0]['exit'], method=PEAK, samples=samples)
+
+
+def timed_diff(samples, name, binaries, repeats):
+    """在原专项门禁之外，以完全相同的采集方法对照两个版本。"""
+    left, right = [samples / f'{side}-{name}.txt' for side in ('left', 'right')]
+    expected = read_json(samples / f'fixed-{name}.stdout')
+    status = 0 if expected['ok'] else 1
+    args = ['--json', left, right]
+    reference = {k: expected[k] for k in ('tool', 'command', 'ok', 'result', 'error')}
+    normalized = json.dumps(reference, sort_keys=True, ensure_ascii=False).encode()
+    logs = {key: [] for key in binaries}
+    for index in range(repeats):
+        for label in (list(binaries) if index % 2 == 0 else list(reversed(binaries))):
+            prefix = f'paired-{name}-{index}-{label}'
+            doc, row = measure(samples, prefix, binaries[label], args, status)
+            check(all(doc[k] == value for k, value in reference.items()), f'{prefix} 结果不一致')
+            if label == 'candidate':
+                check(row['peak_bytes'] <= 64 * 1024**2, f'{prefix} 峰值超过 64 MiB')
+            row['stdout_sha256'] = digest(samples / f'{prefix}.stdout')
+            logs[label].append(row)
+    return pair(name, {k: distribution(v) for k, v in logs.items()}, repeats=repeats,
+                left_sha256=digest(left), right_sha256=digest(right),
+                normalized_sha256=hashlib.sha256(normalized).hexdigest())
+
+
+def diffline(folder, binaries, repeats=7):
     samples = folder / 'samples'
     helper(folder, 'pwsh', '-NoProfile', '-NonInteractive', '-File',
            ROOT / 'scripts/tests/diffline-resources.Tests.ps1', '-Executable', binaries['candidate']['path'],
@@ -173,7 +237,10 @@ def diffline(folder, binaries):
     old, rows[name]['baseline'] = measure(samples, 'baseline-' + name, binaries['baseline'], args, 1)
     new = read_json(samples / f'fixed-{name}.stdout')
     check(old['error']['code'] == 'different' and old['result'] == new['result'], '8000 行前后结果不符')
-    return [pair(case, runs) for case, runs in rows.items()]
+    # 首轮门禁用于证明结果与资源上限。对外比较只使用交替复测数据。
+    for case, runs in rows.items():
+        pair(case, runs)
+    return [timed_diff(samples, case, binaries, repeats) for case in rows]
 
 
 def main():
@@ -183,7 +250,10 @@ def main():
     parser.add_argument('--baseline', type=Path, required=True, help='基线实物目录')
     parser.add_argument('--out', type=Path, required=True, help='全新结果与样本目录')
     parser.add_argument('--tool', choices=tools, action='append', help='仅测指定工具，可重复，默认全部')
+    parser.add_argument('--repeats', type=int, default=7, help='Diffline 每个样本交替实测次数，默认 7')
     args = parser.parse_args()
+    if args.repeats < 2:
+        parser.error('至少复测两次，以便交换两个版本的运行顺序')
     if platform.system() not in ('Windows', 'Linux'):
         parser.error('仅支持 Windows 和 Linux')
     args.out.mkdir(parents=True, exist_ok=False)
@@ -198,7 +268,8 @@ def main():
             binaries = entry['binaries'] = dict(baseline=identify(args.baseline, name),
                                                 candidate=identify(args.bin, name))
             check(binaries['baseline']['sha256'] != binaries['candidate']['sha256'], f'{name} 实物相同')
-            entry['pairs'] = tools[name](folder, binaries)
+            entry['pairs'] = (diffline(folder, binaries, args.repeats) if name == 'diffline'
+                              else tools[name](folder, binaries))
             for exe in binaries.values():
                 check(digest(Path(exe['path'])) == exe['sha256'], f'{name} 运行中实物变更')
             print(f'{name} 通过 {len(entry["pairs"])} 组实物对照', flush=True)
