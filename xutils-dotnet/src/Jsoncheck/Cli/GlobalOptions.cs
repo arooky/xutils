@@ -22,7 +22,8 @@ internal sealed record GlobalOptions(
     Option<string?> Completion,
     Option<bool> Man,
     Option<bool> Structure,
-    Option<string?> Pointer)
+    Option<string?> Pointer,
+    Option<string?> Baseline)
 {
     /// <summary>构建全局选项并挂载到根命令。</summary>
     internal static GlobalOptions AttachTo(System.CommandLine.RootCommand root)
@@ -113,13 +114,19 @@ internal sealed record GlobalOptions(
         var structure = new Option<bool>("--structure") { Description = "配合 diff 比较两个文件的结构，隐藏值" };
         var pointer = new Option<string?>("--pointer")
         {
-            Description = "配合 diff 选择两侧同一路径的子树",
+            Description = "配合 diff 或 --baseline 选择同一路径的子树",
             Arity = ArgumentArity.ExactlyOne, HelpName = "pointer",
         };
+        var baseline = new Option<string?>("--baseline")
+        {
+            Description = "以一个普通 JSON 文件为基准，逐项比较文件或 JSONL 记录的结构",
+            Arity = ArgumentArity.ExactlyOne, HelpName = "file",
+        };
+        root.Options.Add(baseline);
         root.Options.Add(structure);
         root.Options.Add(pointer);
         return new GlobalOptions(
             jsonOption, quietOption, verboseOption, noColorOption, prettyOption, duplicateKeysOption, getOption,
-            assertionsOption, expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption, structure, pointer);
+            assertionsOption, expectTypeOption, sortKeysOption, inputFormatOption, completionOption, manOption, structure, pointer, baseline);
     }
 }

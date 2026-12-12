@@ -59,6 +59,19 @@ jsoncheck diff before.json after.json --structure --pointer /api --json
 
 结构相同返回 0，有变化返回 1。子树仅一边存在也算变化。两边都找不到、路径有歧义、子树内含重复键或文档无效时返回 3。文件找不到返回 4，权限不足返回 5。比较要求两个文件，不接受标准输入或 JSONL。只写 `jsoncheck diff` 仍校验名为 `diff` 的文件。
 
+## 用一份基准检查一批文档
+
+沿用上面的两个文件。把它们的内容各占一行存为 `rows.jsonl`，再运行以下示例。
+
+```sh
+jsoncheck --baseline before.json before.json after.json --json
+jsoncheck --baseline before.json --input-format jsonl --pointer /api rows.jsonl
+```
+
+两次都会报告第一项相同、第二项不同。基准必须是一份普通 JSON，所选节点必须存在。默认按完整文档读取待查文件。逐行检查需写 `--input-format jsonl`，每行必须是独立的 JSON，不能有 BOM 或空行。可省略待查文件，从标准输入读取。
+
+`--json` 每项输出一行，`source` 是待查文件，`record_line` 是 JSONL 行号，`result.changes` 列出路径和类型。检查有问题的输入时请留意 `error.code`，无效输入的 `result` 为 null。坏行不会阻止后续比较，进程返回各项最大的退出码。文件名和键名仍可能敏感。
+
 ## 使用提示
 
 调用时省略文件会等待标准输入。只验证一份文档时，直接写出文件路径。

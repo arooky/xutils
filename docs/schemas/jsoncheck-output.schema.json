@@ -1,18 +1,28 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:jsoncheck:output:0.10",
-  "title": "Jsoncheck 0.10 输出契约",
+  "$id": "urn:xutils:jsoncheck:output:0.11",
+  "title": "Jsoncheck 0.11 输出契约",
   "description": "结构比较、单文档报告或多文件、JSONL 输出中的一行。允许扩展字段。退出码、参数顺序及预期与实际类型的逐项比较由命令级测试核对。",
   "type": "object",
   "required": ["tool", "version", "command", "ok", "result", "error"],
   "properties": {
     "tool": { "const": "jsoncheck" },
     "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$" },
-    "command": { "enum": ["jsoncheck", "diff"] },
+    "command": { "enum": ["jsoncheck", "diff", "baseline"] },
     "ok": { "type": "boolean" },
     "error": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/error" }] }
   },
-  "if": { "properties": { "command": { "const": "diff" } } },
+  "allOf": [{
+    "if": { "properties": { "command": { "const": "baseline" } } },
+    "then": {
+      "required": ["source", "record_line"],
+      "properties": {
+        "source": { "type": ["string", "null"] },
+        "record_line": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    }
+  }],
+  "if": { "properties": { "command": { "enum": ["diff", "baseline"] } } },
   "then": { "$ref": "#/$defs/comparison" },
   "else": {
     "properties": {

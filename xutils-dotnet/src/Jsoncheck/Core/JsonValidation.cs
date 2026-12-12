@@ -10,9 +10,10 @@ internal sealed class JsonValidation(string source, string? expectedType)
     private JsonReaderState _state = new(JsonChecker.ReaderOptions);
     private HashSet<string>? _names;
     private string? _kind;
-    private int? _elements;
+    private long? _elements;
     private int _depth;
-    private int _bytes;
+    private long _bytes;
+    private long _line, _column;
     private JsonException? _error;
 
     internal int Consume(ReadOnlySpan<byte> buffer, int retained, bool final)
@@ -39,6 +40,7 @@ internal sealed class JsonValidation(string source, string? expectedType)
             while (reader.Read())
             {
                 if (reader.TokenType is JsonTokenType.EndObject or JsonTokenType.EndArray) continue;
+                UnicodeScalars.CheckToken(ref reader, buffer, _line, _column);
                 if (reader.TokenType == JsonTokenType.PropertyName)
                 {
                     if (reader.CurrentDepth == 1) _names!.Add(reader.GetString()!);
@@ -60,7 +62,9 @@ internal sealed class JsonValidation(string source, string? expectedType)
                 if (_kind == "array") _elements = 0;
             }
             _state = reader.CurrentState;
-            return (int)reader.BytesConsumed;
+            int consumed = (int)reader.BytesConsumed;
+            UnicodeScalars.Advance(buffer[..consumed], ref _line, ref _column);
+            return consumed;
         }
         catch (JsonException error)
         {

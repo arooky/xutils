@@ -171,9 +171,9 @@ internal static partial class CommandRuntime
             WriteStdout(result.ToJsonlLine(ctx.Color));
         }
 
-        if (!result.Valid && ctx.Verbose >= 1 && !ctx.Quiet && result.Line is int line && result.Column is int column)
+        if (!result.Valid && ctx.Verbose >= 1 && !ctx.Quiet && result.Line is long line && result.Column is long column)
         {
-            WriteExcerpt(ctx, record, line, column, result.Duplicates is { Length: > 0 });
+            WriteExcerpt(ctx, record, line, checked((int)column), result.Duplicates is { Length: > 0 });
         }
     }
 

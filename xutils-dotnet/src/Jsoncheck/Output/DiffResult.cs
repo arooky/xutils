@@ -23,5 +23,8 @@ internal sealed record DiffResult(string Pointer, bool Equal, StructureChange[] 
     }
 }
 
+internal sealed record BaselineEnvelope(string Tool, string Version, string Command, bool Ok,
+    string? Source, long? RecordLine, DiffResult? Result, ErrorDto? Error);
+
 internal sealed record DiffEnvelope(string Tool, string Version, string Command, bool Ok,
     DiffResult? Result, ErrorDto? Error);

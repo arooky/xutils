@@ -36,6 +36,8 @@ internal static partial class CommandRuntime
                 if (file != "-" && file.StartsWith('-'))
                     throw JsoncheckException.Usage($"unknown option '{file}'");
             string[] files = [.. parsedFiles, .. literalFiles];
+            if (BaselineCommand.Requested(parseResult, globals))
+                return CompareBatch(ctx, BaselineCommand.Read(parseResult, globals, files));
             if (DiffCommand.Requested(parseResult, globals))
             {
                 var (pointer, tokens) = DiffCommand.ReadOptions(parseResult, globals, parsedFiles, files);
@@ -123,7 +125,7 @@ internal static partial class CommandRuntime
         }
         catch (JsoncheckException e)
         {
-            return Fail(ctx, e, DiffCommand.Requested(parseResult, globals));
+            return Fail(ctx, e, DiffCommand.Requested(parseResult, globals), BaselineCommand.Requested(parseResult, globals));
         }
     }
 
@@ -204,9 +206,9 @@ internal static partial class CommandRuntime
             WriteStdout(result.ToHumanBlock(ctx.Color));
         }
 
-        if (!result.Valid && ctx.Verbose >= 1 && !ctx.Quiet && result.Line is int line && result.Column is int column)
+        if (!result.Valid && ctx.Verbose >= 1 && !ctx.Quiet && result.Line is long line && result.Column is long column)
         {
-            WriteExcerpt(ctx, utf8, line, column, result.Duplicates is { Length: > 0 });
+            WriteExcerpt(ctx, utf8, line, checked((int)column), result.Duplicates is { Length: > 0 });
         }
     }
 
@@ -227,18 +229,19 @@ internal static partial class CommandRuntime
         WriteStdout(CheckResult.ToIoErrorLine(source, error.Code, ctx.Color));
     }
 
-    private static int Fail(RunContext ctx, JsoncheckException e, bool diff)
+    private static int Fail(RunContext ctx, JsoncheckException e, bool diff, bool baseline)
     {
         try
         {
             if (ctx.Json)
             {
-                WriteStdoutLine(diff ? JsonOut.Diff(null, e) : JsonOut.FailEnvelope(e));
+                WriteStdoutLine(baseline ? JsonOut.Baseline(null, null, null, e)
+                    : diff ? JsonOut.Diff(null, e) : JsonOut.FailEnvelope(e));
             }
             else
             {
                 Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {e.Message}");
-                if (diff) return e.ExitCode;
+                if (diff || baseline) return e.ExitCode;
                 Console.Error.WriteLine(e.Code switch
                 {
                     "not_found" => "请检查文件路径，或用 - 从标准输入读取。",
@@ -281,7 +284,7 @@ internal static partial class CommandRuntime
         }
     }
 
-    private static void WriteExcerpt(RunContext ctx, ReadOnlySpan<byte> utf8, int line, int column, bool duplicateKey)
+    private static void WriteExcerpt(RunContext ctx, ReadOnlySpan<byte> utf8, long line, int column, bool duplicateKey)
     {
         string hint = duplicateKey ? "duplicate object key" : "invalid JSON";
         Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.ErrorColor)} {hint}");

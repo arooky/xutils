@@ -33,6 +33,12 @@ internal static class ManPage
         .br
         不与校验选项或标准输入混用。不加结构选项时 diff 仍是普通文件名。
         .TP
+        .B \-\-baseline file
+        用一个普通 JSON 文件作基准，逐项比较输入文件或标准输入。可选子树，基准侧必须存在。
+        显式使用 \-\-input-format jsonl 才逐行比较，禁 BOM 和空行，坏行后继续。
+        路径显示键名，隐藏值。安静模式每项输出 equal、different 或 error。
+        机器输出每项一行，command 为 baseline，另含 source 和 record_line，沿用 diff 的 result 和 error。
+        .TP
         .B \-\-pointer pointer
         选择两侧同一 JSON Pointer 子树，默认比较根。路径仅一侧存在时报告该处变化。
         .br
@@ -116,6 +122,8 @@ internal static class ManPage
         jsoncheck --get /name config.json
         jsoncheck --assert /name --assert string:/name config.json
         jsoncheck --input-format jsonl --get /ok events.jsonl
+        jsoncheck --baseline before.json first.json second.json --json
+        jsoncheck --baseline before.json --input-format jsonl --pointer /api rows.jsonl
         jsoncheck diff before.json after.json --structure
         jsoncheck diff before.json after.json --structure --pointer /api --json
         jsoncheck --completion bash > jsoncheck-completion.bash

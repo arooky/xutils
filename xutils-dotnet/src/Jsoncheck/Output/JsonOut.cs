@@ -27,6 +27,7 @@ internal sealed record EnvelopeDto(
 [JsonSourceGenerationOptions(
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
+[JsonSerializable(typeof(BaselineEnvelope))]
 [JsonSerializable(typeof(DiffEnvelope))]
 [JsonSerializable(typeof(EnvelopeDto))]
 [JsonSerializable(typeof(CheckResult))]
@@ -69,10 +70,20 @@ internal static class JsonOut
         => Serialize(new EnvelopeDto(
             ToolName, ToolVersion, ToolName, Ok: false, Result: null, new ErrorDto(error.Code, error.Message)));
 
+    private static ErrorDto? ComparisonError(DiffResult? result, JsoncheckException? failure)
+        => failure is not null ? new ErrorDto(failure.Code, failure.Message)
+            : result is { Equal: false } ? new ErrorDto("structure_mismatch", "两份 JSON 的结构不同。") : null;
+
+    internal static string Baseline(string? source, long? line, DiffResult? result, JsoncheckException? failure)
+    {
+        var error = ComparisonError(result, failure);
+        return JsonSerializer.Serialize(new BaselineEnvelope(ToolName, ToolVersion, "baseline", error is null,
+            source, line, result, error), (JsonTypeInfo<BaselineEnvelope>)Options.GetTypeInfo(typeof(BaselineEnvelope)));
+    }
+
     internal static string Diff(DiffResult? result, JsoncheckException? failure = null)
     {
-        var error = failure is not null ? new ErrorDto(failure.Code, failure.Message)
-            : result is { Equal: false } ? new ErrorDto("structure_mismatch", "两份 JSON 的结构不同。") : null;
+        var error = ComparisonError(result, failure);
         return JsonSerializer.Serialize(new DiffEnvelope(ToolName, ToolVersion, "diff", error is null, result, error),
             (JsonTypeInfo<DiffEnvelope>)Options.GetTypeInfo(typeof(DiffEnvelope)));
     }

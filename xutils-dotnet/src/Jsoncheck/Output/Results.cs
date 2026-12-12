@@ -29,11 +29,11 @@ internal sealed record CheckResult(
     bool Valid,
     string? RootKind,
     int? PropertyCount,
-    int? ElementCount,
+    long? ElementCount,
     int? Depth,
-    int Bytes,
-    int? Line,
-    int? Column,
+    long Bytes,
+    long? Line,
+    long? Column,
     string? Message,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     string? Pretty = null,
@@ -56,9 +56,9 @@ internal sealed record CheckResult(
         string source,
         string rootKind,
         int? propertyCount,
-        int? elementCount,
+        long? elementCount,
         int depth,
-        int bytes,
+        long bytes,
         string? pretty = null,
         DuplicateHit[]? duplicates = null,
         JsonElement? get = null,
@@ -80,7 +80,7 @@ internal sealed record CheckResult(
             expectedType);
 
     internal static CheckResult Invalid(
-        string source, int bytes, int line, int column, string message, string? expectedType = null)
+        string source, long bytes, long line, long column, string message, string? expectedType = null)
         => new(
             source,
             Valid: false,
@@ -98,9 +98,9 @@ internal sealed record CheckResult(
         string source,
         string rootKind,
         int? propertyCount,
-        int? elementCount,
+        long? elementCount,
         int depth,
-        int bytes,
+        long bytes,
         DuplicateHit[] duplicates,
         string? pretty,
         string? expectedType = null)
@@ -130,9 +130,9 @@ internal sealed record CheckResult(
         string source,
         string rootKind,
         int? propertyCount,
-        int? elementCount,
+        long? elementCount,
         int depth,
-        int bytes,
+        long bytes,
         string expectedType,
         string? pretty,
         DuplicateHit[]? duplicates)
@@ -157,9 +157,9 @@ internal sealed record CheckResult(
         string source,
         string rootKind,
         int? propertyCount,
-        int? elementCount,
+        long? elementCount,
         int depth,
-        int bytes,
+        long bytes,
         string pointer,
         string? expectedType = null)
         => new(
@@ -183,9 +183,9 @@ internal sealed record CheckResult(
         string source,
         string rootKind,
         int? propertyCount,
-        int? elementCount,
+        long? elementCount,
         int depth,
-        int bytes,
+        long bytes,
         string pointer,
         string member,
         string? expectedType = null)
@@ -206,7 +206,7 @@ internal sealed record CheckResult(
     /// <summary>
     /// jsonl 记录不是严格 UTF-8。保留 source、行号和原始内容长度，不编造结构或行列。
     /// </summary>
-    internal static CheckResult InvalidEncoding(string source, int bytes, long recordLine)
+    internal static CheckResult InvalidEncoding(string source, long bytes, long recordLine)
         => new(
             source,
             Valid: false,
@@ -240,7 +240,7 @@ internal sealed record CheckResult(
                 sb.Append("  properties=");
                 sb.Append(properties);
             }
-            if (ElementCount is int elements)
+            if (ElementCount is long elements)
             {
                 sb.Append("  elements=");
                 sb.Append(elements);
@@ -253,13 +253,13 @@ internal sealed record CheckResult(
         else
         {
             // 语法失败与重复键失败有行列。根类型不符没有位置，不能印出空的 line= / column=。
-            if (Line is int line)
+            if (Line is long line)
             {
                 sb.Append("  line=");
                 sb.Append(line);
             }
 
-            if (Column is int column)
+            if (Column is long column)
             {
                 sb.Append("  column=");
                 sb.Append(column);
@@ -287,13 +287,13 @@ internal sealed record CheckResult(
         sb.Append(RecordLine);
         if (!Valid)
         {
-            if (Line is int line)
+            if (Line is long line)
             {
                 sb.Append("  line=");
                 sb.Append(line);
             }
 
-            if (Column is int column)
+            if (Column is long column)
             {
                 sb.Append("  column=");
                 sb.Append(column);
@@ -329,7 +329,7 @@ internal sealed record CheckResult(
             {
                 sb.Append($"{Label("properties", color)} {properties}\n");
             }
-            if (ElementCount is int elements)
+            if (ElementCount is long elements)
             {
                 sb.Append($"{Label("elements", color)} {elements}\n");
             }
@@ -338,11 +338,11 @@ internal sealed record CheckResult(
         }
         else
         {
-            if (Line is int line)
+            if (Line is long line)
             {
                 sb.Append($"{Label("line", color)} {line}\n");
             }
-            if (Column is int column)
+            if (Column is long column)
             {
                 sb.Append($"{Label("column", color)} {column}\n");
             }

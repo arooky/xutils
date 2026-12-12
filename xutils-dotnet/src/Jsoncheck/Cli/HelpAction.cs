@@ -25,6 +25,7 @@ internal sealed class JsoncheckHelpAction : SynchronousCommandLineAction
         Console.WriteLine("\n用法:");
         Console.WriteLine("  jsoncheck [options] [file...]");
         Console.WriteLine("  jsoncheck diff <before> <after> --structure [--pointer <pointer>]");
+        Console.WriteLine("  jsoncheck --baseline <file> [--input-format json|jsonl] [--pointer <pointer>] [file...]");
         Console.WriteLine("  jsoncheck --completion <bash|zsh|pwsh>");
         Console.WriteLine("  jsoncheck --man");
         Console.WriteLine();

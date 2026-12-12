@@ -58,7 +58,8 @@ public static class Program
             {
                 var usage = JsoncheckException.Usage(
                     string.Join(Environment.NewLine, parseResult.Errors.Select(error => error.Message)));
-                Console.WriteLine(DiffCommand.Requested(parseResult, globals)
+                Console.WriteLine(BaselineCommand.Requested(parseResult, globals) ? JsonOut.Baseline(null, null, null, usage)
+                    : DiffCommand.Requested(parseResult, globals)
                     ? JsonOut.Diff(null, usage) : JsonOut.FailEnvelope(usage));
                 return ExitCodes.Usage;
             }

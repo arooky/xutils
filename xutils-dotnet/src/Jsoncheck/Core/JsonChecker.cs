@@ -77,6 +77,7 @@ internal static class JsonChecker
 
         try
         {
+            UnicodeScalars.Validate(payload);
             using JsonDocument doc = JsonDocument.Parse(input[^bytes..], ParseOptions);
             JsonElement root = doc.RootElement;
             string kind = RootKind(root.ValueKind);
@@ -180,8 +181,8 @@ internal static class JsonChecker
         }
         catch (JsonException ex)
         {
-            int line = ToOneBased(ex.LineNumber);
-            int column = ToOneBased(ex.BytePositionInLine);
+            long line = ToOneBased(ex.LineNumber);
+            long column = ToOneBased(ex.BytePositionInLine);
             string message = ex.Message;
             return CheckResult.Invalid(source, bytes, line, column, message, expectedType);
         }
@@ -190,7 +191,7 @@ internal static class JsonChecker
     /// <summary>
     /// 取出出错行。非法 UTF-8 返回 false，不把原始字节送进会抛错的严格解码后再冒泡。
     /// </summary>
-    internal static bool TryGetErrorLine(ReadOnlySpan<byte> utf8, int line1Based, out string line)
+    internal static bool TryGetErrorLine(ReadOnlySpan<byte> utf8, long line1Based, out string line)
     {
         try
         {
@@ -205,7 +206,7 @@ internal static class JsonChecker
     }
 
     /// <summary>从原始 UTF-8（可含 BOM）取出出错行文本，供 -v 摘录。行号 1-based。</summary>
-    internal static string ErrorLine(ReadOnlySpan<byte> utf8, int line1Based)
+    internal static string ErrorLine(ReadOnlySpan<byte> utf8, long line1Based)
     {
         ReadOnlySpan<byte> payload = StripBom(utf8);
         int current = 1;
@@ -452,8 +453,8 @@ internal static class JsonChecker
     private static ReadOnlySpan<byte> StripBom(ReadOnlySpan<byte> utf8)
         => HasBom(utf8) ? utf8[3..] : utf8;
 
-    internal static int ToOneBased(long? zeroBased)
-        => (int)Math.Max(0, zeroBased ?? 0) + 1;
+    internal static long ToOneBased(long? zeroBased)
+        => Math.Max(0, zeroBased ?? 0) + 1;
 
     internal static string RootKind(JsonValueKind kind) => kind switch
     {
