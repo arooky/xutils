@@ -278,5 +278,56 @@ class LicenseSources(unittest.TestCase):
         self.prepare([self.license], expected=1)
 
 
+class DotnetBinding(unittest.TestCase):
+    """防止新.NET进入Go分支或跨runtime/平台/包版本套用旧许可。"""
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('delta_prepare', SCRIPTS / 'prepare-delta-distribution.py')
+        self.prepare = importlib.util.module_from_spec(spec); spec.loader.exec_module(self.prepare)
+        self.data = b'NativeAOT 10.0.15+' + b'a' * 40
+        self.props = b'<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework><XutilsRuntimeVersion>10.0.15</XutilsRuntimeVersion><RuntimeFrameworkVersion>$(XutilsRuntimeVersion)</RuntimeFrameworkVersion><InvariantGlobalization>true</InvariantGlobalization></PropertyGroup></Project>'
+        self.project = b'<Project><ItemGroup><PackageReference Include="System.CommandLine" Version="2.0.10"/></ItemGroup></Project>'
+        self.original = dict(dependencies=dict(stack='dotnet-nativeaot', runtime='10.0.15', runtimeCommit='a'*40), thirdParty=[
+            dict(component='dotnet-runtime', version='10.0.15', source='https://www.nuget.org/packages/Microsoft.NETCore.App.Runtime.win-x64/10.0.15'),
+            dict(component='dotnet-runtime-third-party', version='10.0.15', source='https://www.nuget.org/packages/Microsoft.NETCore.App.Runtime.win-x64/10.0.15'),
+            dict(component='System.CommandLine', version='2.0.10')])
+
+    def bind(self, platform='win-x64'):
+        return self.prepare.dotnet_binding(self.data, self.original, platform, self.project, self.props)
+
+    def test_same_runtime_project_and_platform_license_are_bound(self):
+        dependency, licenses = self.bind()
+        self.assertEqual(dependency['runtimeCommit'], 'a'*40)
+        self.assertEqual(dependency['packageVersionBasis']['packages'], {'System.CommandLine':'2.0.10'})
+        self.assertEqual(licenses, self.original['thirdParty'])
+        self.assertIn('kvx', self.prepare.DOTNET)
+        self.assertIn('jsoncheck', self.prepare.DOTNET)
+
+    def test_changed_runtime_commit_requires_new_license_binding(self):
+        self.data = self.data.replace(b'a'*40, b'b'*40)
+        with self.assertRaisesRegex(ValueError, 'runtime与原许可绑定不一致'): self.bind()
+
+    def test_missing_or_ambiguous_runtime_marker_rejected(self):
+        for value in [b'no runtime', self.data + b' 10.0.16+' + b'b'*40]:
+            self.data = value
+            with self.assertRaisesRegex(ValueError, '标记缺失或有歧义'): self.bind()
+
+    def test_cross_platform_runtime_license_rejected(self):
+        with self.assertRaisesRegex(ValueError, '许可平台不匹配'): self.bind('linux-x64')
+
+    def test_mislabeled_platform_source_rejected(self):
+        self.original['thirdParty'][0]['source'] = 'https://www.nuget.org/packages/Microsoft.NETCore.App.Runtime.linux-x64/10.0.15'
+        with self.assertRaisesRegex(ValueError, '来源版本或平台不匹配'): self.bind()
+
+    def test_changed_package_or_missing_yaml_license_rejected(self):
+        self.project = self.project.replace(b'2.0.10', b'2.0.11')
+        with self.assertRaisesRegex(ValueError, '依赖与许可版本不一致'): self.bind()
+        self.project = self.project.replace(b'2.0.11', b'2.0.10').replace(b'</ItemGroup>', b'<PackageReference Include="YamlDotNet" Version="18.1.0"/></ItemGroup>')
+        with self.assertRaisesRegex(ValueError, '依赖与许可版本不一致'): self.bind()
+
+    def test_build_props_runtime_mismatch_rejected(self):
+        self.props = self.props.replace(b'>10.0.15<', b'>10.0.16<')
+        with self.assertRaisesRegex(ValueError, '固定版本不匹配'): self.bind()
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)

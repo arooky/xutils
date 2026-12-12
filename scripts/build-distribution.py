@@ -145,7 +145,7 @@ setup自动识别Windows/Linux x64，只选可信索引artifacts中historical=fa
 
 setup/status返回已校验的实际executable路径，用户自行按绝对路径运行 --version / --help。首次安装没有previous，rollback会拒绝；升级须同工具更高版本，保留独立发布目录后原子切换状态；回退只切换已验证的previous。安装器不运行载荷、不改持久PATH、不修改系统组件。系统库存在性/ELF ABI预检只给出必要条件，不能认证所有旧系统。精确支持基线和动态依赖见各包 dependencies.json：本批只对Windows11 x64 build26300及Ubuntu26.04/WSL2 Linux6.18.58.1/glibc2.43实测环境承诺验收；VC依赖工具按14.51.36247.0基线预装，其他旧环境未认证。Encx Windows附LGPL源码/补丁和原对象重链材料。
 
-完整脱仓验收入口：`python consume-distribution.py --bundle <本目录绝对路径> --work <全新验收目录绝对路径> --output <报告绝对路径>`。它复制本目录到私有目录，验证当前包、既有历史夹具及有差量时全部前版包，执行本平台30工具的version/help/固定安全JSON；旧三栈代表与本批差量工具的真实跨版升级/回退及失败保护分别列出，不把30工具幂等/拒绝事务测试冒称全部30工具各自跨版。测试会保留私有安装与双流报告供核对。请只在任务私有位置使用；Windows与Linux分别运行。
+完整脱仓验收入口：`python consume-distribution.py --bundle <本目录绝对路径> --manager <本目录绝对路径>/release-package.py --work <全新验收目录绝对路径> --output <报告绝对路径>`。它复制本目录到私有目录，验证当前包、既有历史夹具及有差量时全部前版包，执行本平台30工具的version/help/固定安全JSON；旧三栈代表与本批差量工具的真实跨版升级/回退及失败保护分别列出，不把30工具幂等/拒绝事务测试冒称全部30工具各自跨版。测试会保留私有安装与双流报告供核对。请只在任务私有位置使用；Windows与Linux分别运行。
 
 原实物与必要对象保留编译器嵌入工程诊断/PDB路径；公开文本没有本机详细日志或凭据，不声称二进制已去调试路径。许可证见项目LICENSE，各包第三方材料独立。
 ''',encoding='utf-8')

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 import urllib.request
+import xml.etree.ElementTree as ET
 
 sys.dont_write_bytecode = True
 
@@ -22,6 +23,50 @@ def module(name):
 
 p = module('release-package')
 deps = module('binary-dependencies')
+
+
+
+DOTNET = {'diffline', 'envx', 'gitrecent', 'gitwhy', 'jsoncheck', 'kvx', 'linex', 'newerx', 'pathx', 'runx', 'timex', 'whichx'}
+
+
+def dotnet_binding(data, original, platform, project_raw, props_raw):
+    """新实物与实际构建项目绑定；仅复用同平台、同runtime/commit和同包版本许可。"""
+    markers = set(re.findall(rb'(10\.\d+\.\d+)\+([0-9a-f]{40})', data))
+    if len(markers) != 1:
+        raise ValueError('新NativeAOT runtime标记缺失或有歧义')
+    version, commit = (x.decode() for x in next(iter(markers)))
+    old = original['dependencies']
+    if old.get('stack') != 'dotnet-nativeaot' or old.get('runtime') != version or old.get('runtimeCommit') != commit:
+        raise ValueError('新NativeAOT runtime与原许可绑定不一致，须提供新平台runtime许可原件')
+    project, props = ET.fromstring(project_raw), ET.fromstring(props_raw)
+    framework = project.findtext('.//TargetFramework') or props.findtext('.//TargetFramework')
+    runtime_setting = props.findtext('.//RuntimeFrameworkVersion')
+    if runtime_setting == '$(XutilsRuntimeVersion)':
+        runtime_setting = props.findtext('.//XutilsRuntimeVersion')
+    if framework != 'net10.0' or runtime_setting != version:
+        raise ValueError('实际构建项目框架或runtime固定版本不匹配')
+    if props.findtext('.//InvariantGlobalization') != 'true':
+        raise ValueError('实际构建未证明InvariantGlobalization')
+    packages = {}
+    for item in project.findall('.//PackageReference'):
+        name, value = item.get('Include'), item.get('Version')
+        if not name or not value or name in packages:
+            raise ValueError('项目包依赖缺少明确唯一版本')
+        packages[name] = value
+    expected_runtime = {'dotnet-runtime', 'dotnet-runtime-third-party'} if platform == 'win-x64' else {'dotnet-runtime-linux', 'dotnet-runtime-third-party-linux'}
+    licenses = copy.deepcopy(original['thirdParty'])
+    runtime_rows = [x for x in licenses if x['component'].startswith('dotnet-runtime')]
+    if {x['component'] for x in runtime_rows} != expected_runtime or len(runtime_rows) != 2:
+        raise ValueError('原runtime许可平台不匹配')
+    for item in runtime_rows:
+        if item['version'] != version or ('Microsoft.NETCore.App.Runtime.' + platform + '/' + version) not in item['source']:
+            raise ValueError('原runtime许可来源版本或平台不匹配')
+    package_rows = [x for x in licenses if not x['component'].startswith('dotnet-runtime')]
+    if len(package_rows) != len(packages) or {x['component']: x['version'] for x in package_rows} != packages:
+        raise ValueError('实际构建项目依赖与许可版本不一致')
+    return dict(stack='dotnet-nativeaot', runtime=version, runtimeCommit=commit,
+                managedRuntimeRequired=False, invariantGlobalization=True,
+                packageVersionBasis=dict(packages=packages, sourceProjectSha256=p.sha(project_raw), sourceBuildPropsSha256=p.sha(props_raw))), licenses
 
 
 def main():
@@ -102,19 +147,16 @@ def main():
             dependency['symbolRequirements'] = {x: highest(x) for x in ['GLIBC', 'GLIBCXX', 'CXXABI']}
             dependency['systemRequirements'] = ['x64 Linux加载器和所列NEEDED/符号版本；ABI仅必要下限，不是旧发行版验收']
             dependency['validatedSystem'] = 'Ubuntu26.04/WSL2 x86_64，glibc2.43；原完整宿主与本轮消费另存私有证据'
-        if tool == 'runx':
-            runtime = re.search(rb'(10\.\d+\.\d+)\+([0-9a-f]{40})', data)
-            assert runtime, '新NativeAOT runtime标记缺失'
-            version, commit = runtime[1].decode(), runtime[2].decode()
-            dependency.update(stack='dotnet-nativeaot', runtime=version, runtimeCommit=commit, managedRuntimeRequired=False, invariantGlobalization=True)
-            # 对应相同实际runtime的原平台许可；不以另一平台文本冒充。
-            old_runtime = original['dependencies']
-            assert old_runtime['runtime'] == version and old_runtime['runtimeCommit'] == commit
-            row['thirdParty'] = copy.deepcopy(original['thirdParty'])
-            package_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-dotnet/src/Runx/Runx.csproj'])
-            package_text = package_raw.decode('utf-8-sig')
-            assert 'Version="2.0.10"' in package_text
-            dependency['packageVersionBasis'] = {'System.CommandLine': '2.0.10', 'sourceProjectSha256': p.sha(package_raw)}
+        if tool in DOTNET:
+            # 读取实际build提交的项目列表，源码目录名称不从当前工作树猜测。
+            entries = git('ls-tree', '-r', '--name-only', source, '--', 'xutils-dotnet/src').splitlines()
+            candidates = [x for x in entries if x.lower().endswith('/' + tool + '.csproj')]
+            if len(candidates) != 1:
+                raise ValueError('实际构建工具项目不唯一')
+            project_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':' + candidates[0]])
+            props_raw = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-dotnet/Directory.Build.props'])
+            binding, row['thirdParty'] = dotnet_binding(data, original, platform, project_raw, props_raw)
+            dependency.update(binding)
         elif tool in ['pidofx', 'ownx', 'watchfile']:
             dependency['stack'] = 'cpp'
             source_manifest = subprocess.check_output(['git', '-C', str(a.repo), 'show', source + ':xutils-cpp/vcpkg.json'])

@@ -8,7 +8,7 @@
 
 仓库当前源码版本见[首页索引](../../README.md#工具状态30-个独立工具)，已交付版本与状态见交付基线；选择安装时以手中可信 `index.json` 的版本、平台和包 hash 为准。`historical-upgrade-fixtures/` 是历史升级测试夹具，不是推荐安装包。GitHub Actions 的候选 artifact 也不等于正式 Release；具体发布条件见[CI/CD 说明](../workflow/ci.md)。
 
-当前本地离线候选为20261202版本补齐批次，包含六个Go工具及Watchfile的新版；推荐安装仍只从60个current条目选择。另有6个历史夹具、14个本批前版和20个继承前版用于验包/升级回退证据，均不作为推荐current，不按目录中的任意ZIP猜最新版本。该候选不提供新的公开下载地址，也不会自动更新本机命令。
+当前本地离线候选为20261210最新.NET补丁差量批次，同步11个.NET工具的最新补丁，Whichx及其他工具原current不变；推荐安装只从60个current条目选择。另有6历史夹具、22本批前版、34继承前版，共122包，后三类仅用于验包/升级回退，不按任意ZIP猜最新。新bundle已随附setup管理器；候选不提供新的公开下载地址，也不会自动更新本机命令。
 
 ## 系统与包内材料
 
@@ -22,13 +22,13 @@ Windows 的 ownx、pidofx、watchfile 需要 MSVC v14 x64 动态运行库，已�
 
 需要 Python 3.11 或更新版本，无需 pip。本轮可信管理脚本新增 `setup`：给出完整 bundle、工具名和私有根，就会识别 Windows/Linux x64，选中索引中唯一 current，验证完整目录、包和必要系统依赖，然后安装或更新。历史夹具、`previous-packages/` 及目录中其他 ZIP 都不参与选择；有歧义或没有 current 时直接拒绝。
 
-**20261202 的100包冻结目录保持原字节，其自带旧脚本没有 setup。** 使用该目录时，另向可信提供方取得本轮 `release-package.py`，放在独立管理目录；下例 `$manager` 指向这份新版脚本，`$bundle` 指向原完整目录。新生成的 bundle 已自带新版脚本时，`$manager` 也可指向其中的 `release-package.py`。可先运行 `python $manager setup --help` 确认入口；不要为了添加命令直接改冻结 bundle 或跳过其校验。
+当前122包bundle已自带新版脚本，下例 `$manager` 指向 `$bundle` 内的 `release-package.py`；可先运行 `python $manager setup --help` 确认入口。20261202的100包冻结目录仍保持原字节，自带旧脚本没有setup；使用该历史目录时须另向可信提供方取得新版管理器，放在独立目录，不直接改冻结包或跳过校验。
 
-以下为 PowerShell 7 的 Windows x64 例子。先把前两行换成自己取得的可信目录/脚本；示例创建新的临时私有根，适合试用。正式使用时把 `$root` 改为你拥有的绝对路径，其父目录必须存在；根须尚不存在，或已由本安装器初始化。不要填现有平铺 `bin`、其他安装目录或经过符号链接/junction 的路径。
+以下为 PowerShell 7 的 Windows x64 例子。先把bundle行换成自己取得的可信目录；示例创建新的临时私有根，适合试用。正式使用时把 `$root` 改为你拥有的绝对路径，其父目录必须存在；根须尚不存在，或已由本安装器初始化。不要填现有平铺 `bin`、其他安装目录或经过符号链接/junction 的路径。
 
 ```powershell
 $bundle = 'D:\Downloads\xutils-bundle'
-$manager = 'D:\Downloads\xutils-manager\release-package.py'
+$manager = Join-Path $bundle 'release-package.py'
 $root = Join-Path $env:TEMP ('xutils-demo-' + [guid]::NewGuid().ToString('N'))
 python $manager setup --bundle $bundle --tool whichx --root $root
 if ($LASTEXITCODE -ne 0) { throw '安装失败，查看 stderr 后排查' }
@@ -40,15 +40,15 @@ if ($LASTEXITCODE -ne 0) { throw '状态校验失败' }
 
 逐条执行，任一步报错先停止并排查；PowerShell 用 `$LASTEXITCODE` 查看上一条原生程序退出码。`setup` 不执行程序，成功 stdout 是 JSON，包含 `tool`、`platform`、`version`、`current`、`previous` 和实际 `executable`。`status` 重新校验已安装 current 后返回路径；使用这个绝对路径运行，可以避免 PATH 命中旧版。
 
-安装器不改持久 PATH，不生成全局启动器，也不会替换已有命令。Linux 通常用 `python3`，同样只需 `setup --bundle <可信目录> --tool whichx --root <绝对私有根>`，无需手选 `linux-x64` 或复制版本/hash。管理脚本和冻结 bundle 分离的路径已分别在 Windows/Linux 离仓消费验证；它们仍需通过可信渠道取得，校验和不提供发布者认证。
+安装器不改持久 PATH，不生成全局启动器，也不会替换已有命令。Linux 通常用 `python3`，同样只需 `setup --bundle <可信目录> --tool whichx --root <绝对私有根>`，无需手选 `linux-x64` 或复制版本/hash。本轮随包管理器及旧包与管理器分离的路径按各批次 Windows/Linux 离仓消费证据区分；它们仍需通过可信渠道取得，校验和不提供发布者认证。
 
-Linux Bash 可使用以下完整短例，先改前两行可信路径及需要的私有根。括号在子 shell 内遇错停止，不改变当前终端选项；全部路径引用允许中文和空格。
+Linux Bash 可使用以下完整短例，先改bundle可信路径及需要的私有根。括号在子 shell 内遇错停止，不改变当前终端选项；全部路径引用允许中文和空格。
 
 ```bash
 (
   set -euo pipefail
   bundle='/absolute/path/xutils-bundle'
-  manager='/absolute/path/xutils-manager/release-package.py'
+  manager="$bundle/release-package.py"
   root="$HOME/xutils-private"
   python3 "$manager" setup --bundle "$bundle" --tool whichx --root "$root"
   executable="$(python3 "$manager" status --root "$root" --tool whichx |

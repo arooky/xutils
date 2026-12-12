@@ -1,8 +1,8 @@
 # F11 离线分发包与隔离消费
 
-当前交付入口为20261202版本补齐候选：`RUNS/20261202-f11-current-delta/bundle-final/`及`materials-final/`；固定30工具两平台60个current，另有6个三栈历史夹具、14个本批真实前版及20个继承前版，共100包。只封装六Go与Watchfile的14份新原件，46未变current与6历史夹具直接复用原ZIP；继承前版同样保持原字节。完整范围、实际验收与收尾状态见当前批卡，前两轮bundle仅作历史基线。
+当前交付入口为20261210最新.NET补丁差量批次：`RUNS/20261210-dotnet-delta-distribution/bundle-01/`及`materials-01/`。固定30工具两平台60个current，另有6个三栈历史夹具、22个本批真实前版及34个继承前版，共122包。仅封装11个.NET工具的22份已验原生AOT新原件；38未变current与6历史夹具直接复用原ZIP，全部前版保持原字节。产品首次预算、条件SKIP与原构建SHA保留，分发消费不冒称重建产品。
 
-安装入口简化另交付新版可信管理脚本 `release-package.py setup`，可直接消费该冻结100包目录；没有改写旧 bundle 的脚本、索引或 SHA256SUMS。旧目录自带脚本仍是原低层接口，使用 setup 时须另取得本轮脚本，或使用以后新生成且已包含该入口的可信 bundle。面向用户的最短步骤见[安装说明](../user/install.md)。
+新bundle随附可信 `release-package.py setup` 与消费脚本；双平台明确通过该bundle内管理器执行setup/status/rollback。20261202旧100包目录、脚本、索引和SHA256SUMS保持只读；它的setup须使用另行取得的新版管理器，历史说明见安装入口任务。面向用户的步骤见[安装说明](../user/install.md)。
 
 本轮交付 Windows x64、Linux x64 各 30 个独立 ZIP，以及统一索引、Python 标准库校验/私有安装器和中文入口。不包含 macOS，不扩展 CI/CD，不更新本机安装、持久 PATH 或产品版本，不推送远端。
 
@@ -10,7 +10,7 @@
 
 ## 交付结构和身份
 
-分发目录含 `README.zh-CN.md`、`LICENSE`、`release-package.py`、`consume-distribution.py`、`index.json`、`SHA256SUMS`、`packages/`、`historical-upgrade-fixtures/`、`delta-upgrades.json`与`previous-packages/`。历史夹具仅有三栈六份真实旧版，不与60个推荐current混算；本批14个前版与20个继承前版同样单列。继承前版必须属于current的同工具/平台且版本严格更早，路径精确匹配其身份，不能把任意额外工具或未来版包装成历史材料。
+分发目录含 `README.zh-CN.md`、`LICENSE`、`release-package.py`、`consume-distribution.py`、`index.json`、`SHA256SUMS`、`packages/`、`historical-upgrade-fixtures/`、`delta-upgrades.json`与`previous-packages/`。历史夹具仅有三栈六份真实旧版，不与60个推荐current混算；本批22个前版与34个继承前版同样单列。继承前版必须属于current的同工具/平台且版本严格更早，路径精确匹配其身份，不能把任意额外工具或未来版包装成历史材料。
 
 每个包的 `manifest.json` 为 format=2，绑定工具、三段版本、目标平台、**实际构建提交**、产品标签及标签提交、原实物 hash、主程序名称和全有效载荷的大小/hash。全部原实物保留原字节；未把产品标签提交冒充构建提交。`provenance.json` 附前轮来源清单 hash、原始来源类型、必要原证据指纹和原等价规则；原始本机路径、token、详细日志不随包。校验和是完整性检查，不提供发布者签名认证，索引和校验器须来自可信渠道。
 
@@ -63,7 +63,7 @@ python release-package.py init --root <全新私有根绝对路径>
 python release-package.py install <包路径> --root <私有根绝对路径> --tool <工具> --version <版本> --sha256 <可信索引包hash>
 python release-package.py status --root <私有根绝对路径> --tool <工具>
 python release-package.py rollback --root <私有根绝对路径> --tool <工具>
-python consume-distribution.py --bundle <分发目录绝对路径> --work <全新验收目录绝对路径> --output <报告绝对路径>
+python consume-distribution.py --bundle <分发目录绝对路径> --manager <分发目录绝对路径>/release-package.py --work <全新验收目录绝对路径> --output <报告绝对路径>
 python <本轮consume-distribution.py> --bundle <冻结分发目录> --manager <本轮可信release-package.py> --work <全新离仓验收目录> --output <报告绝对路径>
 ```
 
