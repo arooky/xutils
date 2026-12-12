@@ -12,6 +12,31 @@
 
 遇到乱码或版本不符，先查[安装与排错](install.md)。各工具的短手册会说明输入如何准备、输出怎么看，末尾链接完整契约。版本见[首页索引](../../README.md#工具状态30-个独立工具)。
 
+## 检查中文管道
+
+在 PowerShell 7 或 Bash 中运行下面这条命令。它只处理字符串，不会打开或创建文件。
+
+```sh
+pathx normalize 资料/临时/../说明.txt | logx --contains 说明 -
+```
+
+应能看到“资料”和“说明.txt”，中间的“临时”目录已经消去。开头两个短横线表示这段路径没有日志时间和级别。若上表中单独运行 `pathx` 时中文正常，经过管道后却看不到结果，先检查 Shell 的管道编码。末尾的 `-` 让 `logx` 从标准输入读取。
+
+## 怎么读第一条结果
+
+以下片段中的空格只用于分列。终端可能把同一行折成多行。需要在脚本里继续判断时，优先读取工具提供的 JSON 和进程退出码。
+
+| 看到的内容 | 如何判断 |
+|---|---|
+| [diffline](tools/diffline.md) 的 `identical false`、`changed 1`、`first 2` | 两份文本不同，有一行修改，首处差异在第 2 行。此时返回 1 表示比较结果。 |
+| [newerx](tools/newerx.md) 的 `newer first` | 第一个路径比第二个更新。相同或落在容差范围内会返回 1。 |
+| [runx](tools/runx.md) 的 `exit 0`、`stdout 29`、`stderr 0` | 子命令成功，标准输出有 29 字节，标准错误为空。两个流的数字表示字节数。 |
+| [logx](tools/logx.md) 的 `-  -  connection refused` | 匹配到这条日志，两个短横线分别表示没有解析出时间和级别。 |
+| [headx](tools/headx.md) 的 `Kind: zip` 与 `Magic: 50 4b …` | 按文件头识别为 ZIP，后面列出起始字节。要知道包是否完整还需单独校验。 |
+| [encx](tools/encx.md) 的 `Encoding: UTF-8`、`Newline: LF`、`BOM: -` | 文本识别为 UTF-8，使用 LF 换行，没有字节顺序标记。短文本的编码判断要结合来源。 |
+
+遇到空输出，先看退出码。在 PowerShell 用 `$LASTEXITCODE`，在 Bash 用 `$?`，都要紧接着上一个命令查看。例如 [emptyx](tools/emptyx.md) 找不到空文件时也会成功。进程或文件占用查询还需留意标准错误里的权限限制。
+
 ## 从故障开始
 
 - **装了新版却仍显示旧版本**。先用 [whichx](tools/whichx.md) 确认命中位置，再用 [envx](tools/envx.md) 查搜索目录顺序。若之前保存过基线，可用 [driftx](tools/driftx.md) 核对变化。

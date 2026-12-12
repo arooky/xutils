@@ -8,7 +8,7 @@
 
 仓库当前源码版本见[首页索引](../../README.md#工具状态30-个独立工具)，已交付版本与状态见交付基线；选择安装时以手中可信 `index.json` 的版本、平台和包 hash 为准。`historical-upgrade-fixtures/` 是历史升级测试夹具，不是推荐安装包。GitHub Actions 的候选 artifact 也不等于正式 Release；具体发布条件见[CI/CD 说明](../workflow/ci.md)。
 
-当前稳定化离线批次更新 10 个工具，提供 30 个工具的 Windows x64 和 Linux x64 版本。142 包中，60 个当前包供安装，6 个历史夹具、20 个本批前版和 56 个继承前版供校验与回退测试。管理器按索引选择当前包。取得离线包不会自动更新本机命令。
+本次日常使用更新包含三十个工具，各提供 Windows x64 和 Linux x64 版本。安装时由管理器从索引选择本平台的当前版本。202 个压缩包里有 60 个当前包，其余用于验证和历史版本兼容。请勿按文件名猜测版本。
 
 ## 系统与包内材料
 
@@ -20,9 +20,9 @@ Windows 下的七个 C++ 工具 `encx`、`hashx`、`headx`、`ownx`、`pidofx`�
 
 ## 一条命令安装到私有目录
 
-需要 Python 3.11 或更新版本，无需 pip。本轮可信管理脚本新增 `setup`：给出完整 bundle、工具名和私有根，就会识别 Windows/Linux x64，选中索引中唯一 current，验证完整目录、包和必要系统依赖，然后安装或更新。历史夹具、`previous-packages/` 及目录中其他 ZIP 都不参与选择；有歧义或没有 current 时直接拒绝。
+需要 Python 3.11 或更新版本，无需 pip。随包的管理脚本提供 `setup`。给出完整 bundle、工具名和私有根，就会识别 Windows/Linux x64，选中索引中唯一 current，验证完整目录、包和必要系统依赖，然后安装或更新。历史夹具、`previous-packages/` 及目录中其他 ZIP 都不参与选择；有歧义或没有 current 时直接拒绝。
 
-本批 142 包与上一批 122 包均随附管理器。下例的 `$manager` 指向 `$bundle` 内的 `release-package.py`，可先运行 `python $manager setup --help`。20261202 的 100 包冻结目录自带旧脚本，缺少 setup。使用该历史目录时须另取可信新版管理器，放在独立目录，保留原包和完整校验。
+本批 202 包与上一批 142 包均随附管理器。下例的 `$manager` 指向 `$bundle` 内的 `release-package.py`，可先运行 `python $manager setup --help`。20261202 的 100 包冻结目录自带旧脚本，缺少 setup。使用该历史目录时须另取可信新版管理器，放在独立目录，保留原包和完整校验。
 
 以下为 PowerShell 7 的 Windows x64 例子。先把bundle行换成自己取得的可信目录；示例创建新的临时私有根，适合试用。正式使用时把 `$root` 改为你拥有的绝对路径，其父目录必须存在；根须尚不存在，或已由本安装器初始化。不要填现有平铺 `bin`、其他安装目录或经过符号链接/junction 的路径。
 
@@ -154,11 +154,31 @@ pathx normalize '资料/../示例.txt'
 
 | 在哪里看到乱码 | 先检查什么 |
 |---|---|
-| 直接运行，或运行后其他命令也开始乱码 | 打开新终端，分别在运行前后试上面的命令。部分旧版 C++ 工具在退出时会留下改变的控制台代码页。本批七个工具已修复正常退出路径，强制结束程序仍可能跳过恢复。 |
+| 直接运行，或运行后其他命令也开始乱码 | 打开新终端，分别在运行前后试上面的命令。部分旧版 C++ 工具在退出时会留下改变的控制台代码页。当前七个 C++ 工具在正常退出时会恢复代码页，强制结束程序仍可能跳过恢复。 |
 | 屏幕正常，管道下游或重定向文件异常 | 分别核对发送程序、Shell 和读取程序的编码。xutils 生成的文本使用 UTF-8，旧版 PowerShell 或接收程序可能再次转码。转发的子进程输出还取决于子进程。 |
 | 只有某个文件异常 | 按 [encx 手册](tools/encx.md)先只读查看文件编码、BOM 和换行，结合文件来源判断，再决定是否转换。 |
 
 可用 `--no-color` 排除颜色干扰。无需为排查修改系统默认代码页。反馈时请附程序路径、版本、Shell、可复现的脱敏输入、退出码，并分开提供标准输出与错误输出。
+
+#### Windows PowerShell 5.1 筛不到中文时
+
+先用 `$PSVersionTable.PSVersion` 看版本。若直接运行工具能看到中文，赋给变量或接到下一条命令却出现乱码，先检查 `[Console]::OutputEncoding.CodePage` 和 `$OutputEncoding.CodePage`。在本机 5.1 测试中，前者为 936、后者为 20127 时，中文路径经过管道后没有命中，`logx` 仍正常返回 0。
+
+下面的例子临时使用 UTF-8，结束时恢复两项原值。结果应包含“资料/说明.txt”。开头两个短横线表示没有日志时间和级别。
+
+```powershell
+$previousPipe = $OutputEncoding
+$previousScreen = [Console]::OutputEncoding
+try {
+    $OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+    pathx normalize '资料/临时/../说明.txt' | logx --contains 说明 -
+} finally {
+    $OutputEncoding = $previousPipe
+    [Console]::OutputEncoding = $previousScreen
+}
+```
+
+如果还要接其他工具，把上面 `try` 中的示例命令换成实际管道。注意 5.1 的 `>` 在这次实测中写出带 BOM 的 UTF-16LE 文件，即使管道中文已经恢复正常也一样。需要 UTF-8 文件时要单独指定写入编码。在 PowerShell 7 上可先用[中文管道示例](tasks.md#检查中文管道)排查。
 
 ### 安装或回退失败
 
