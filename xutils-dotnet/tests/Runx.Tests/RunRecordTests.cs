@@ -34,7 +34,7 @@ public class RunRecordTests
             "exit       0\nduration   45.125 ms\nstdout     14\nstderr     0\n",
             report.ToHumanBlock(color: false, verbose: false));
         Assert.Equal(
-            """{"tool":"runx","version":"0.7.2","command":"show","ok":true,"result":{"command":"dotnet --version","argv":["dotnet","--version"],"exit_code":0,"duration_ms":45.125,"stdout_bytes":14,"stderr_bytes":0,"out_dir":"runx-out","timeout_ms":null,"timed_out":false,"cancelled":false,"dry_run":false},"error":null}""",
+            """{"tool":"runx","version":"0.7.3","command":"show","ok":true,"result":{"command":"dotnet --version","argv":["dotnet","--version"],"exit_code":0,"duration_ms":45.125,"stdout_bytes":14,"stderr_bytes":0,"out_dir":"runx-out","timeout_ms":null,"timed_out":false,"cancelled":false,"dry_run":false},"error":null}""",
             JsonOut.Envelope(report, command: JsonOut.ShowCommandName));
     }
 
@@ -65,6 +65,51 @@ public class RunRecordTests
             Assert.Equal(report.StdoutBytes, loaded.StdoutBytes);
             Assert.Null(loaded.Env);
             Assert.Null(loaded.StdoutTail);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Write_CountsFinalUtf8BytesIncludingLf_AndPreservesOldRecordOnOverflow()
+    {
+        string dir = Directory.CreateTempSubdirectory("runx-limit-").FullName;
+        try
+        {
+            string path = Path.Combine(dir, "run.json");
+            File.WriteAllBytes(Path.Combine(dir, "stdout"), new byte[14]);
+            File.WriteAllBytes(Path.Combine(dir, "stderr"), []);
+
+            const int limit = 1_048_576;
+            const string token = "中文😀\u0001";
+            RunReport report = Sample() with { Command = token, Argv = [token] };
+            int padding = limit - Encoding.UTF8.GetByteCount(JsonOut.Record(report, null) + "\n");
+            string command = token + new string('x', padding / 2);
+            report = report with { Command = command, Argv = [command], OutDir = report.OutDir + new string('y', padding % 2) };
+
+            // 仅终端报告包含的字段不计入记录大小。
+            RunRecordStore.Write(dir, report with { Env = new() { ["FIXTURE"] = "value" } }, null);
+            byte[] stored = File.ReadAllBytes(path);
+            Assert.Equal(limit, stored.Length);
+            Assert.Equal((byte)'\n', stored[^1]);
+            RunReport loaded = RunRecordStore.Load(dir, null);
+            Assert.Equal(command, loaded.Command);
+            Assert.Equal(report.Argv, loaded.Argv);
+
+            RunReport oversized = report with { OutDir = report.OutDir + "z" };
+            RunxException error = Assert.Throws<RunxException>(() => RunRecordStore.Write(dir, oversized, null));
+            Assert.Equal("invalid_out", error.Code);
+            Assert.Equal(3, error.ExitCode);
+            Assert.Contains("命令已执行", error.Message);
+            Assert.DoesNotContain(token, error.Message);
+            Assert.Equal(stored, File.ReadAllBytes(path));
+            Assert.Equal(3, Directory.GetFiles(dir).Length);
+
+            // 同样的超限字节由外部写入时，读端保持 invalid_record。
+            File.AppendAllText(path, "\n");
+            Assert.Equal("invalid_record", Assert.Throws<RunxException>(() => RunRecordStore.Load(dir, null)).Code);
         }
         finally
         {

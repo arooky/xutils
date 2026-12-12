@@ -3,7 +3,7 @@ namespace Runx;
 internal static class HelpText
 {
     internal const string Root = """
-        运行命令并记录结果，查看或导出已捕获的输出。
+        运行一条命令并报告结果。用 --out 保存记录，之后可查看或导出输出。
 
         用法:
           runx [选项] -- COMMAND [ARGS...]
@@ -13,7 +13,7 @@ internal static class HelpText
           runx --man
 
         执行选项:
-          --out <dir>        保存stdout、stderr和执行记录；已有文件会覆盖
+          --out <dir>        保存 stdout、stderr 和 run.json，覆盖同名文件
           --timeout <时长>   到期停止命令，如500ms、5s、1m30s
           --tee              实时把两路输出作为UTF8文本显示到stderr
           --env              显式把继承环境加入JSON报告，可能含秘密
@@ -41,7 +41,8 @@ internal static class HelpText
           runx --man > runx.1
 
         执行成功返回0，子进程失败或取消返回1，超时返回124；不透传子进程退出码。
-        --后的命令不经shell解释。stdout只放报告；原始字节用--out保存。
+        -- 后的命令不经 shell 解释。用 --out 保存原始字节。
+        run.json 超过 1 MiB 时返回 3。命令已执行，本次记录未保存。
         记录中的argv可能含秘密。show/output只读历史，不重新执行命令。
         """;
 

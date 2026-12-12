@@ -7,7 +7,7 @@ def run(name,args,code=0,check=lambda r:True,data=None,timeout=12):
  t=time.monotonic();r=subprocess.run([str(exe),*map(str,args)],cwd=root,env=env,input=data,capture_output=True,timeout=timeout)
  ok=r.returncode==code and check(r);rows.append(dict(name=name,argv=list(map(str,args)),exit=r.returncode,expected=code,elapsed=time.monotonic()-t,stdout_base64=base64.b64encode(r.stdout).decode(),stderr_base64=base64.b64encode(r.stderr).decode(),passed=bool(ok)));return r
 j=lambda r:json.loads(r.stdout)
-run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.2' and not r.stderr)
+run('版本',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.3' and not r.stderr)
 for cmd in [[],['show'],['output']]:run('帮助-'+str(cmd),[*cmd,'-h'],check=lambda r:'示例' in r.stdout.decode() and not r.stderr)
 for shell,marker in [('bash',b'complete -F'),('zsh',b'compdef'),('pwsh',b'Register-ArgumentCompleter')]:run('补全-'+shell,['--completion',shell],check=lambda r:marker in r.stdout)
 run('手册',['--man'],check=lambda r:b'.TH RUNX' in r.stdout)
@@ -35,6 +35,19 @@ run('短小tee文本保持替换解码',['--tee','--json','--',sys.executable,'-
 run('stdin原样继承',['--out','stdin-record','--',sys.executable,'-c','import sys;sys.stdout.buffer.write(sys.stdin.buffer.read())'],data=payload,check=lambda r:(root/'stdin-record/stdout').read_bytes()==payload)
 run('显式环境只在当前报告',['--env','--json','--out','env-record','--',sys.executable,'-c','pass'],check=lambda r:j(r)['result']['env']['RUNX_SYNTHETIC_SECRET']==env['RUNX_SYNTHETIC_SECRET'])
 assert b'synthetic-secret' not in (root/'env-record/run.json').read_bytes()
+# Linux 可以传递 90,000 字节的单个参数。控制字符在 command 和 argv 中各转义一次。
+if sys.platform.startswith('linux'):
+    arg = '\x01' * 90000
+    child = [sys.executable, '-c', 'import os;os.write(1,b"new");os.write(2,b"err")', arg]
+    run('超限记录不发布', ['--json', '--out', 'large', '--', *child], 3,
+        lambda r: not r.stderr and not j(r)['ok'] and j(r)['result'] is None
+        and j(r)['error']['code'] == 'invalid_out' and '命令已执行' in j(r)['error']['message'])
+    assert sorted(p.name for p in (root/'large').iterdir()) == ['stderr', 'stdout']
+    assert (root/'large/stdout').read_bytes() == b'new' and (root/'large/stderr').read_bytes() == b'err'
+    run('超限旧记录保全', ['--out', 'record', '--', *child], 3,
+        lambda r: not r.stdout and '1 MiB' in r.stderr.decode() and len(r.stderr) < 500)
+    assert (root/'record/run.json').read_bytes() == record
+    assert (root/'record/stdout').read_bytes() == b'new'
 run('子进程超时',['--timeout','100ms','--json','--',sys.executable,'-c','import time;time.sleep(5)'],124,lambda r:j(r)['result']['timed_out'])
 child="import subprocess,sys;subprocess.Popen([sys.executable,'-c','import time;time.sleep(2)'])"
 t=time.monotonic();run('父退出后持管道超时',['--timeout','100ms','--json','--',sys.executable,'-c',child],124,lambda r:j(r)['result']['timed_out'] and time.monotonic()-t<1.8)
@@ -50,5 +63,5 @@ if os.name!='nt':
   if (root/'child.pid').exists():break
   time.sleep(.02)
  q.send_signal(signal.SIGINT);out,err=q.communicate(timeout=8);obj=json.loads(out);rows.append(dict(name='真实SIGINT取消',exit=q.returncode,passed=q.returncode==1 and obj['result']['cancelled'],stdout_base64=base64.b64encode(out).decode(),stderr_base64=base64.b64encode(err).decode()))
-run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.2')
+run('错误后恢复',['-V'],check=lambda r:r.stdout.strip()==b'runx 0.7.3')
 report=dict(executable=str(exe),sha256=hashlib.sha256(exe.read_bytes()).hexdigest(),records=rows,passed=sum(x['passed'] for x in rows),failed=sum(not x['passed'] for x in rows));a.report.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8');print(json.dumps(dict(passed=report['passed'],failed=report['failed'])));sys.exit(int(bool(report['failed'])))

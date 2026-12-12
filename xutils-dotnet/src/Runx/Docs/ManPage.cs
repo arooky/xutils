@@ -3,7 +3,7 @@ namespace Runx;
 internal static class ManPage
 {
     internal static string Text => $"""
-        .TH RUNX 1 "2026-11-30" "runx {JsonOut.ToolVersion}" "用户命令"
+        .TH RUNX 1 "2026-12-12" "runx {JsonOut.ToolVersion}" "用户命令"
         .mso zh.tmac
         .ad l
         .SH 名称
@@ -19,6 +19,7 @@ internal static class ManPage
         .SH 执行
         不经shell，以argv启动一条命令。stdin继承；stdout/stderr捕获原始字节，stdout只放报告。
         --out保存stdout、stderr及v1 run.json，覆盖同名文件。记录不保存环境值与尾段；argv和捕获内容仍可能含秘密。
+        run.json 按 UTF-8 字节计数，含末尾换行，最多 1 MiB。超限返回 3（invalid_out）。命令已执行，两路捕获已写入，旧记录如有则保持不变。重试前请检查执行结果。
         --timeout接受正时长，如500ms、5s、1m30s，覆盖等待与捕获排空。到期或取消终止仍可登记的进程树；不承诺控制任意脱离的daemon。未指定timeout不添加截止。
         --tee实时将两路输出UTF8替换解码到stderr，捕获字节不变。--env显式把继承环境加入当前JSON报告。--tail-bytes接受1..1048576，报告各流原始末尾字节、base64与替换解码文本。base64不是脱敏。
         --dry-run不启动、不写文件，但--env仍按要求读取环境。--json输出同一模型；-q仅退出码，-v增加命令与路径；--no-color禁用颜色，NO_COLOR及非TTY也禁色；-h帮助，-V版本。

@@ -1,7 +1,14 @@
 # runx — 跑一条命令并报告退出码、耗时与输出体积
 
-> 版本：v0.7.2 · 技术栈：C#/.NET · 修订：2026-12-06；兼容补丁范围及验收与交付事实见本批记录。
+> 版本：v0.7.3 · 技术栈：C#/.NET · 修订：2026-12-12 · 本次修复与验收记录
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.7.3 记录大小修复
+
+`--out` 会在子进程执行、两路捕获刷盘后发布 `run.json`。若最终记录超过 1 MiB，返回 **3** 和 `invalid_out`，JSON 报告中的 `result` 为 null。命令已经执行，重试前请检查副作用。新捕获仍在，旧记录若存在则原样保留，不能用它判断本次结果。建议每次执行使用单独目录。
+
+Windows 与 Linux x64 均验证恰好到限、超出一字节、多字节及 JSON 转义、原记录保全和双轨输出。Linux 另用单个可实际传递的长参数验证。记录格式仍为 v1，不新增选项或依赖。
+
 ## v0.7.1 已发布补丁范围（原批准）：输出写入安全
 
 修复已有 `--out` 目录的 stdout/stderr 末段符号链接或硬链接可导致旁侧文件被截断的缺陷。普通捕获文件仍被覆盖，v1 记录、CLI、JSON 字段与退出码不变，当时的 envelope/版本为 0.7.1。
@@ -120,6 +127,8 @@ runx show <dir> [--tail-bytes N] [--json] [-q] [-v] [--no-color]
 | v0.6.0（历史版本） | 只读 `output` 范围预览与原字节导出 | 读取失败记录本身仍为成功，不执行记录中的命令 |
 | v0.7.0（历史版本） | 标准文本终端、任务帮助、补全/man、参数与记录资源边界、超时排空及转发失败释放 | 既有 JSON schema、v1 记录与退出码不变，范围见文首 |
 | **v0.7.1（已发布）** | 输出目录固定句柄、捕获原子替换与旁侧链接目标保全 | 无新选项、schema 或退出码；见文首 |
+| v0.7.2（历史版本） | 修复重定向和合流时标准文本写入覆盖 | 保留原有 UTF-8 及断管语义 |
+| **v0.7.3** | 按最终 UTF-8 字节判定记录能否发布 | 见 §2.5。超过 1 MiB 返回 3，保留旧记录 |
 | 后续（仅记录不实现） | 进程树/资源、replay / pack zip / 网络溯源、日志归档、按记录重跑、历史索引 | 见 §6 |
 
 v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` 行为与 v0.2 相同（v0.3.0 的 envelope `version` 为 `0.3.0`）。`--json` 无 `--env` 时 **省略** `result.env`。v0.3.1 兼容：命令面、退出码与 `result` 字段与 v0.3.0 相同，仅 envelope `version` 为 `0.3.1`。v0.4.0 兼容：不传 `--tail-bytes` 时，人类轨摘要、`--tee` / `--out` / `--timeout` / `--dry-run` / `--env` 行为与 v0.3.1 相同，仅 envelope `version` 与 `-V` 为 `0.4.0`；`--json` **省略** `result.tail_bytes`、`result.stdout_tail`、`result.stderr_tail`。v0.5.0 兼容：不传 `--out` 时，执行路径与 v0.4.0 相同，仅版本号为 `0.5.0`。传 `--out` 时，stdout/stderr 文件规则不变，并额外写 `run.json`；终端上的人类轨 / `--json` **不**因此多出 `record_version`，也 **不**因落盘而删掉本次 `--env` / `--tail-bytes` 字段。本阶段不把 runx 做成 timex、envx、driftx、重跑器或飞行记录器。`--env` **不是**环境查询工具，也不是快照文件。`--tail-bytes` **不是**捕获上限，也不是脱敏。`show` **不是** replay。
@@ -132,7 +141,7 @@ v0.3 兼容：不传 `--env` 时，人类轨摘要、`--tee` / `--out` / `--time
 | `-q, --quiet` | 只输出结果本身：一行子进程退出码（十进制）。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 详细模式：人类轨追加 `command` / `argv` 原文，以及 `--out` 路径（若有）；若同时 `--env`，再追加环境块**键数量**（不打印键名或值）。说明性提示写 stderr |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.7.2`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`--version` 输出 `runx 0.7.3`） |
 | `--dry-run` | 不 spawn、不写 `--out`（因此也不写 `run.json`）；报告将要执行的命令后退出 **0**（无 `--tee` 可转发的流）。与 `--env` 组合时仍快照将继承的环境块 |
 
 runx 会启动任意用户命令（子进程可改系统状态），且 `--out` 写文件系统，故提供 `--dry-run`。
@@ -294,21 +303,21 @@ runx show runx-out --json
 2. 子进程已经启动（`command_not_found` / 启动期 `permission_denied` 不写）；
 3. runx 进入报告阶段，包括子进程退出码 0、非 0、`--timeout` 导致的 124、以及取消。
 
-写入发生在 `<dir>/stdout` 与 `<dir>/stderr` 刷盘并关闭之后。`--dry-run` 不创建目录、不写任何文件。不传 `--out` 时不写记录，执行行为与 v0.4.0 相同（当前版本号为 `0.7.2`）。
+写入发生在 `<dir>/stdout` 与 `<dir>/stderr` 刷盘并关闭之后。`--dry-run` 不创建目录、不写任何文件。不传 `--out` 时不写记录，执行行为与 v0.4.0 相同（当前版本号为 `0.7.3`）。
 
 文件内容是与本次 `--json` **同一模型**的 envelope，并增加记录格式版本：
 
 | 字段 | 类型 | 说明 |
 |------|------|------|
 | `tool` | string | 恒为 `runx` |
-| `version` | string | 写入时的工具版本（本版 `0.7.2`） |
+| `version` | string | 写入时的工具版本（本版 `0.7.3`） |
 | `command` | string | 恒为 `runx`（这是执行记录，不是 show 的输出） |
 | `record_version` | int | 记录格式版本，本版恒为 **1** |
 | `ok` | bool | 与当时 `--json` 相同：成功为 true；非 0、超时、取消为 false |
 | `result` | object | 当时的 `RunReport`，但 **省略** `env`、`tail_bytes`、`stdout_tail`、`stderr_tail` |
 | `error` | object \| null | 与当时 `--json` 相同；成功为 null |
 
-`argv` 按 `--` 后的原始 token 记录，不做脱敏。`--help` 必须提示 argv 可能含秘密。环境变量键值与尾段可能含秘密，**不**写入记录；终端上的 `--json` 仍按 v0.4 规则输出它们。`run.json` 不超过 1 MiB；argv 受操作系统命令行长度限制，正常记录远小于该上限。
+`argv` 按 `--` 后的原始 token 记录，不做脱敏。`--help` 必须提示 argv 可能含秘密。环境变量键值与尾段可能含秘密，**不**写入记录；终端上的 `--json` 仍按 v0.4 规则输出它们。写入和读取共用 1 MiB（1,048,576 字节，含上限）。写入按去掉环境与尾段、完成 JSON 转义的 UTF-8 字节加末尾 LF 计数。参数同时出现在 `command` 与 `argv` 中，系统允许的命令行仍可能超限。超限不创建记录临时文件，不截断或替换记录。读取既有超限文件仍返回 3 和 `invalid_record`。
 
 写法：在同一目录创建临时文件，写完并刷盘后原子 rename 为 `run.json`（覆盖同名旧文件）。成功或失败后临时文件都不残留。写入因权限失败 → 退出码 **5**（`permission_denied`）。其余写入失败沿用 `invalid_out` / 退出码 **3**。记录写失败时，进程退出码改为 5 或 3，不再沿用 0 / 1 / 124。
 
@@ -370,7 +379,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "runx",
   "ok": true,
   "result": {
@@ -395,7 +404,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "runx",
   "ok": true,
   "result": {
@@ -424,7 +433,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "runx",
   "ok": false,
   "result": {
@@ -452,7 +461,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "runx",
   "ok": false,
   "result": null,
@@ -468,7 +477,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "runx",
   "ok": true,
   "result": {
@@ -508,7 +517,7 @@ v0.3 / v0.3.1 / v0.4.0 / v0.5.0 执行路径实际可能出现的退出码：0�
 ```json
 {
   "tool": "runx",
-  "version": "0.7.2",
+  "version": "0.7.3",
   "command": "runx",
   "record_version": 1,
   "ok": true,
@@ -628,14 +637,14 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `runx.exe` |
 | `linux-x64` / `osx-arm64` | `runx` |
 
-体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.2`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
+体积预算 <15MB，冷启动预算 <100ms。`JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.7.3`。不覆盖 `runx-v0.4.0`。JSON 继续源生成；记录 DTO 与尾段类型纳入 `RunxJsonContext`。反序列化 `run.json` 也只走该上下文。
 
 ## 9. 实现与测试要点
 
 - 项目位置：`xutils-dotnet/src/Runx/` + `tests/Runx.Tests/`
 - 分层（conventions §14）：`Program.cs` 纯入口 + `Cli/` + `Cli/Commands/` + `Core/` + `Output/` + `Docs/`；`namespace Runx;`；目录不映射命名空间
 - `DurationParser`、`RunReport` 格式化为纯函数；`CommandRunner` 与 `EnvironmentSnapshot` 是 I/O（文件系统 + 进程 + 时钟 + 环境块），测试必须真 spawn / 真读环境
-- 命令级覆盖人类轨与 `--json`；`--help` 八条示例各有对应测试
+- 命令级覆盖人类轨与 `--json`，根帮助和子命令示例均有对应测试
 - 必测（保留 v0.1 / v0.2 / v0.3 / v0.4）：
   - Windows vs Unix 启动夹具（`cmd /c` vs `/bin/sh -c`）
   - `--out` 同时接受 `/` 与 `\`（Windows）

@@ -18,6 +18,9 @@ internal sealed class RunxException(string code, string message, int exitCode) :
     public static RunxException InvalidOut(string path)
         => new("invalid_out", $"invalid --out path '{path}'", ExitCodes.InvalidInput);
 
+    public static RunxException RecordTooLarge()
+        => new("invalid_out", "命令已执行，run.json 超过 1 MiB，未保存本次记录。两路捕获已写入，重试前请检查执行结果。", ExitCodes.InvalidInput);
+
     public static RunxException InvalidRecord(string message)
         => new("invalid_record", message, ExitCodes.InvalidInput);
 

@@ -23,15 +23,19 @@ internal static class RunRecordStore
             StdoutTail = null,
             StderrTail = null,
         };
-        string json = JsonOut.Record(stored, error);
+        // 只限制实际落盘的字节，包含 JSON 转义、重复出现的命令参数和末尾 LF。
+        byte[] bytes = Encoding.UTF8.GetBytes(JsonOut.Record(stored, error) + "\n");
+        if (bytes.Length > RunRecord.MaxBytes)
+        {
+            throw RunxException.RecordTooLarge();
+        }
+
         string finalPath = Path.Combine(directory.FullName, RunRecord.FileName);
         string tempName = directory.TemporaryName();
         try
         {
-            var utf8 = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
             using (var stream = directory.CreateTemporary(tempName))
             {
-                byte[] bytes = utf8.GetBytes(json + "\n");
                 stream.Write(bytes);
                 stream.Flush(flushToDisk: true);
             }
