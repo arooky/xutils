@@ -38,3 +38,23 @@ python3 scripts/tests/cpp-quality.Tests.py --probe ../b-san/tests/quality/xutils
 ## 普通 Release 冒烟
 
 对七个工具分别取普通 Release 的 `apps/<工具>` 目录作为 `-BinariesRoot`。Windows 应含同次 vcpkg applocal DLL，Linux 另核实动态链接解析。逐个运行其中的主程序 `--version`、`--help` 以及 `pwsh scripts/smoke.ps1 -Tool <工具> -Json -BinariesRoot <目录>`。入口每次写同一个 `scripts/smoke-report.json`，应在下一工具运行前复制报告。逐项确认工具路径、版本、SHA256、有实跑用例且 failed/skipped 都为 0。交付只使用普通 Release；流程改动沿用产品原版本与标签。
+
+## Windows 控制台状态
+
+用[外部终端检查器](../../scripts/tests/dotnet-terminal-contract.py)直接执行本次普通 Release。该脚本的文件名沿用最早覆盖的技术栈。它使用独立隐藏窗口，可以检查其他原生程序。示例在仓库根用 PowerShell 7 运行，`$build` 指向普通 Release 目录，`$logs` 指向任务专属的新目录。
+
+```powershell
+$exe = (Resolve-Path -LiteralPath (Join-Path $build 'apps/encx/encx.exe')).Path
+$cases = @(
+    @{ args = @('-h'); contains = '检查文本编码和换行'; channel = 'stdout'; exit_code = 0 }
+    @{ args = @('--xutils-unknown-option'); contains = '参数有误'; channel = 'stderr'; exit_code = 2 }
+)
+New-Item -ItemType Directory -Path $logs -ErrorAction Stop | Out-Null
+$cfg = Join-Path $logs 'config.json'
+@{ artifacts = @(@{ tool = 'encx'; path = $exe; cases = $cases }) } |
+    ConvertTo-Json -Depth 8 | Set-Content -LiteralPath $cfg -Encoding utf8
+python -B scripts/tests/dotnet-terminal-contract.py --config $cfg --pwsh (Get-Command pwsh).Source --out (Join-Path $logs 'screen')
+if ($LASTEXITCODE -ne 0) { throw '终端验证未通过' }
+```
+
+替换产品名、文件路径及两条真实预期即可验证其他程序。检查原生与 PowerShell 两种调用、936 与 65001 两套初始代码页、控制台与重定向、管道字节和输出通道。两条命令共 34 项。看似可读但退出时代码页改变同样算失败。保留 `summary.json`、控制用例和原始输出。强制结束或外部程序同时更改控制台不在该测试覆盖中。

@@ -1,6 +1,16 @@
 # 按任务找工具
 
-先按要解决的问题选择工具，再用该工具的 `-h` 查看日常示例。点击工具名查看用途、可运行示例、结果解释和排错建议。每份手册末尾都有完整契约入口；版本统一查[首页索引](../../README.md#工具状态30-个独立工具)或交付基线，不在这里重复维护。
+## 刚安装，先试这三条
+
+在终端里逐条执行。只要对应的程序已在 PATH 中，就不需要下载示例文件、启动服务或进入源码目录。
+
+| 想确认什么 | 可以直接执行 | 看哪里 |
+|---|---|---|
+| 会找到哪份程序 | `whichx whichx` | [whichx](tools/whichx.md) 给出在搜索路径中找到的程序位置。Shell 别名和函数另查。 |
+| 中文路径能否正确显示 | `pathx normalize 资料/临时/../说明.txt` | [pathx](tools/pathx.md) 去掉中间的临时目录，保留“资料”和“说明.txt”。分隔符依平台而定，不会创建文件。 |
+| 能否看懂地址中的参数 | `urlx 'https://example.org/docs?q=hello&lang=zh'` | [urlx](tools/urlx.md) 分开显示地址各部分。此操作不会发起连接。请用 PowerShell 或 POSIX Shell 保留单引号。 |
+
+遇到乱码或版本不符，先查[安装与排错](install.md)。各工具的短手册会说明输入如何准备、输出怎么看，末尾链接完整契约。版本见[首页索引](../../README.md#工具状态30-个独立工具)。
 
 ## 从故障开始
 
@@ -8,6 +18,7 @@
 - **本机服务无法启动**。先用 [ownx](tools/ownx.md) 查监听进程，用 [proctree](tools/proctree.md) 追溯启动来源。服务启动后用 [portcheck](tools/portcheck.md) 检查端口能否连接。
 - **构建失败但终端输出已滚走**。下次先用 [runx](tools/runx.md) 保存执行记录。对保存的文本输出用 [logx](tools/logx.md) 缩小范围，再查 [gitrecent](tools/gitrecent.md) 了解近期变动。时间接近只能提供排查线索。
 - **两份看起来一样的文本哈希不同**。用 [encx](tools/encx.md) 核对编码和换行，用 [diffline](tools/diffline.md) 查发生变化的行，最后用 [hashx](tools/hashx.md) 比较原始内容。
+- **帮助里的 `samples/fixtures` 路径不存在**。这是源码仓库里的样本。直接按手册换成本机的[日志](tools/logx.md)、[普通文件](tools/hashx.md)、[压缩包](tools/headx.md)、[一对有时间差的文件](tools/newerx.md)或[目录](tools/recentx.md)。
 
 ## 路径与文件
 
