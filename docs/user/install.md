@@ -60,6 +60,51 @@ Linux Bash 可使用以下完整短例，先改bundle可信路径及需要的私
 
 `verify`、`init` 和 `install` 低层命令仍然兼容，用于显式指定独立包、版本和可信 hash，详情见[分发说明](../workflow/distribution.md#构建与复验入口)。Python 仅是管理脚本依赖；安装后的工具按自己的包内系统依赖运行。
 
+## 一次管理多个 xutils 工具
+
+从可信仓库取得同目录的 `scripts/xutils-local.py` 和 `scripts/release-package.py`，在仓库根运行。仅需 Python 3.11 或更新版本。此入口只管理 xutils 的 30 个工具，与上面的 `setup` 共用私有根。它不会修改 PATH、运行被查找的程序或后台检查更新。
+
+先分清两处安装。**受管程序**是私有根里实际激活的版本。**PATH** 是 Python `shutil.which` 找到的第一个可执行文件，可能是另一份平铺安装。即使两个文件字节完全相同，另一份仍标为“另一路径”。只根据受管当前包、前版或本次候选包中的程序 hash 识别外部版本，无法识别时保留命中路径。匹配程序 hash 不代表外部 DLL 或安装目录完整。PowerShell 别名、函数和配置可能改变解析，请同时用 `Get-Command pathx -All` 核实。
+
+以下是 PowerShell 示例。把 `$bundle` 改为已核对来源和校验信息的完整目录。已有受管安装时把 `$root` 换成原绝对路径。首次可用尚不存在的路径，父目录须先存在。不要指向已有平铺 bin 或链接。
+
+```powershell
+$local = 'scripts/xutils-local.py'
+$root = Join-Path $HOME 'xutils-private'
+$bundle = 'D:\Downloads\xutils-bundle'
+python $local status --root $root --tool pathx
+python $local check --root $root --bundle $bundle --all
+python $local update --root $root --bundle $bundle --all --dry-run
+```
+
+`status` 和 `check` 默认查看全部工具。前者不需要离线包，后者会校验完整分发、各选中工具唯一的本机 current 及其必要依赖，列出首次安装、升级、已是当前包、同版异包或受管版本更高。两者都不写入。成功退出 0 表示检查完成，有可用升级时也一样。参数错误返回 2，校验或操作失败返回 1，原因写到 stderr。
+
+确认范围后选择以下一种更新方式。每一步都应先检查 `$LASTEXITCODE`，非 0 时停止。
+
+```powershell
+python $local update --root $root --bundle $bundle --tool pathx
+# 如需安装或更新全部 30 个工具，可改用下一行
+python $local update --root $root --bundle $bundle --all
+```
+
+`update` 与 `rollback` 必须明确指定 `--tool 名称` 或 `--all`。加 `--dry-run` 只预检，不创建根、不切换版本，也不能保证实际写权限和可用空间。更新拒绝同版异包或降版。回退按每个工具的 previous 切换，`--all` 跳过无前版项，全部没有前版会报错。连续两次回退会在最近两个版本间切换，批量回退可能涉及更早批次更新的工具，请先预演。
+
+```powershell
+python $local rollback --root $root --tool pathx --dry-run
+# 仅在确认前版后执行
+python $local rollback --root $root --tool pathx
+```
+
+批量写入前先完成整批预检，每个工具使用独立安装事务。请避免并发写同一私有根。中途遇到写入失败会停止并报告已切换的工具，之前的成功项仍然有效。用 `status` 复核后可重新执行更新，也可只回退指定工具。此处的回退不能恢复独立平铺 bin。
+
+所有命令都支持 `--json`。例如在 Linux 用以下命令读取受管版本及 PATH 命中。
+
+```bash
+python3 scripts/xutils-local.py status --root "$HOME/xutils-private" --tool pathx --json
+```
+
+每条 `tools[]` 的 `managed`、`previous`、`candidate` 分别是受管当前、前版和本次候选版本，缺失时为 null。`executable` 是可直接调用的受管程序绝对路径。`lookup.path` 是查找到的外部命令路径，`lookup.source` 取 `managed`、`external` 或 `missing`，`lookup.version` 未知时为 null。`action` 记录计划，`changed` 仅在实际切换后为 true。
+
 ## 更新和回退
 
 取得可信的新分发目录后，将 `$bundle` 指向它，向**原来的 `$root`** 再执行同一条 `setup`；无需重复 `init`，也无需手工挑包。实际版本必须严格增加；同一包重复安装幂等，同版不同包或降版会拒绝。更新保存独立发布目录后切换 current，不覆盖旧 EXE；失败保留旧 current。更新后再用 `status` 取得路径并运行版本检查。

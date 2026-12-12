@@ -82,6 +82,7 @@ python scripts/tests/script-catalog.Tests.py
 | `smoke.ps1` | CI配置间接调用/人工 | ci.py调用-Tool all -Json -BinariesRoot并消费固定报告；smoke-selected-logx.py调用 | PowerShell7/明确产品/夹具；可构建/生成、创建临时进程与localhost、写固定报告 | 本页smoke维护约定与../docs/conventions.md |
 | `source-backup.py` | 持续本地回归/人工 | source-backup-contract真实Git黑盒；显式create/verify | Python标准库/Git；只备份master与全部本地tag，独立临时库验bundle，不复制运行态或配置 | ../docs/workflow/source-recovery.md |
 | `version-index.py` | 库兼CLI/CI间接调用/持续本地回归 | installed-status.py导入；ci-contract显式source；repository默认full；version-index.Tests.py回归 | Python/Git/PowerShell7；调用Inspect同源解析，source不认证tag/交付，full契约保持 | ../docs/workflow/version-index.md |
+| `xutils-local.py` | 人工本机管理 | 导入 release-package.py，支持查看、离线检查、更新、回退 | Python 3.11+，仅显式操作受管私有根，不执行 PATH 目标 | ../docs/user/install.md |
 
 ## tests 脚本与夹具
 
@@ -147,6 +148,7 @@ python scripts/tests/script-catalog.Tests.py
 | `tests/version-index.Tests.py` | CI间接调用/持续本地回归 | ci-contract与repository的version-contract调用；导入索引/安装审计 | Python/Git/PowerShell7；真实临时Git负例/source-full边界/安装分类，不执行PATH伪目标 |
 | `tests/waitx-completion.py` | 专项验收 | 未发现自动调用；顶部argparse人工入口 | Linux/Python/PTY/Zsh；真实Tab，不执行命令 |
 | `tests/windows-console-input-probe.py` | 专项验收 | 20261124-dotnet-terminal批次列出人工入口 | Windows/Python/私有CONIN$与WriteConsoleInputW；Unicode/EOF/Ctrl+C，不改宿主控制台 |
+| `tests/xutils-local.Tests.py` | 持续本地回归 | Python 运行，另加 --bundle 指向完整可信分发可测本机 30 工具 | Python 3.11+，合成正负例与临时私有根消费，不执行载荷 |
 
 ## smoke 内部片段
 
