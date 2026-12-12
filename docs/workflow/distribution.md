@@ -69,4 +69,6 @@ python <本轮consume-distribution.py> --bundle <冻结分发目录> --manager <
 
 Linux 通常用 `python3`。消费脚本复制完整分发目录到仓库外任务私有目录，所有程序按安装后的绝对路径执行，PATH 设为带陷阱的私有目录；version/help/固定 JSON 探针不执行业务网络或用户数据操作。Gitwhy 使用缺 path 的 `--json` 用法错误路径；“不存在文件”会先识别 Git 仓库，不能作为无外部命令探针，此根因已同时修正旧审计脚本。
 
-可选 `--manager` 将本轮可信管理脚本复制到离仓目录的独立 `manager/`，保留 bundle 原字节和两份脚本各自的 hash；全部30工具用 setup 安装和重复安装，status 取路径，真实历史/差量升级用 setup、rollback 验证。低层故障注入和包身份负例继续执行，所有管理子进程双流及非零退出均进入报告。此选项不重建产品，不把旧包的原构建 SHA 改标为本任务脚本 SHA。
+可选 `--manager` 将可信管理脚本复制到离仓目录的独立 `manager/`。仓库新版消费脚本对同版管理器与支持的索引先全验分发目录，再通过 `setup` 验证首次安装、首次重复安装、三栈历史代表及首次差量升级。其余安装调用真实 `install`，指定首验确认的当前包、版本和 SHA-256。每次调用检查索引、校验和清单及管理脚本，最后再次全验分发目录。30 个工具仍逐一安装和重复安装，按 `status` 取得实物路径，真实旧包逐一升级并在私有目录回退，保留故障注入、身份负例和子进程双流。
+
+若要逐次核验 `setup` 的选包过程，给上面的 `--manager` 命令追加 `--full-setup`。管理脚本哈希不同或旧格式缺少相关接口时也逐次运行 `setup`。报告的 `manager.mode`、`setupCalls`、`installCalls` 和 `finalBundleVerified` 记录实际路径、次数及末次全验结果。省略 `--manager` 时仍直接使用随包安装库。已封存的分发目录保留原有脚本和构建身份，复核旧包时可从仓库根运行 `python -B scripts/consume-distribution.py` 并传入上述参数。

@@ -63,6 +63,125 @@ class DeltaPackaging(unittest.TestCase):
         result = subprocess.run(args, capture_output=True)
         self.assertEqual(result.returncode, expected, result.stderr.decode('utf-8', 'replace'))
 
+    def consumer_checks(self, *, full=False, different=False):
+        manager = self.root / 'manager.py'
+        shutil.copyfile(self.base / 'release-package.py', manager)
+        if different:
+            with manager.open('ab') as stream:
+                stream.write(b'\n# test\n')
+        pins = consumer.pin_inputs(p, self.base, manager)
+        index = p.verify_bundle(self.base)
+        calls = []
+
+        def probe(exe, args, timeout):
+            calls.append(args[2])
+            result = subprocess.run([exe, *args], cwd=self.root, input=b'', capture_output=True, timeout=timeout)
+            return dict(exitCode=result.returncode, stdout=result.stdout, stderr=result.stderr)
+
+        checks = consumer.ManagerChecks(p, self.base, manager, index, pins, probe, full)
+        return checks, calls
+
+    def test_consumer_real_setup_install_and_rollback(self):
+        checks, calls = self.consumer_checks()
+        for row in checks.index['artifacts']:
+            consumer.verify_artifact(p, self.base, row, check_current=True)
+        root = self.root / 'private'
+        for tool in ('tool0', 'tool1'):
+            checks.apply(root, tool, 'initial')
+            before = checks.run('status', root, tool)
+            checks.apply(root, tool, 'idempotent')
+            self.assertEqual(before, checks.run('status', root, tool))
+        self.assertEqual(calls, ['setup', 'status', 'setup', 'status', 'install', 'status', 'install', 'status'])
+        for group in ('historical', 'delta'):
+            for tool in ('tool0', 'tool1'):
+                old = next(x for x in checks.index['artifacts'] if x['tool'] == tool and
+                           x['historical'] and x['platform'] == p.SYSTEM)
+                private = self.root / (group + '-' + tool)
+                p.initialize(private)
+                p.install(self.base / old['package'], private, tool=tool, version=old['version'], package_hash=old['sha256'])
+                checks.apply(private, tool, group)
+                self.assertEqual(p.current(private, tool)['current'], checks.native[tool]['sha256'])
+                checks.run('rollback', private, tool)
+                self.assertEqual(p.current(private, tool)['current'], old['sha256'])
+        self.assertEqual(calls[8:], ['setup', 'rollback', 'setup', 'rollback', 'setup', 'rollback', 'install', 'rollback'])
+        checks.finish()
+        self.assertEqual(checks.report['mode'], 'representative')
+        self.assertEqual((checks.report['setupCalls'], checks.report['installCalls']), (5, 3))
+        self.assertTrue(checks.report['finalBundleVerified'])
+
+    def test_consumer_full_setup_and_legacy(self):
+        for full, mode in [(True, 'full-requested'), (False, 'full-different-manager')]:
+            checks, calls = self.consumer_checks(full=full, different=not full)
+            for tool in ('tool0', 'tool1'):
+                checks.apply(self.root / mode, tool, 'initial')
+            checks.finish()
+            self.assertEqual(calls, ['setup', 'setup'])
+            self.assertEqual(checks.report['mode'], mode)
+        for old in [dict(checks.index, format=0), dict(checks.index, format=True)]:
+            self.assertEqual(consumer.setup_mode(p, old, old['verifierSha256'], False), 'full-legacy')
+        self.assertEqual(consumer.setup_mode(object(), checks.index, checks.index['verifierSha256'], False), 'full-legacy')
+
+    def test_consumer_tampering_and_historical_rejected(self):
+        checks, calls = self.consumer_checks()
+        private = self.root / 'private'
+        checks.apply(private, 'tool0', 'initial')
+        old = next(x for x in checks.index['artifacts'] if x['historical'])
+        with self.assertRaisesRegex(ValueError, '历史升级夹具'):
+            consumer.verify_artifact(p, self.base, dict(old, historical=False), check_current=True)
+        for path in checks.pins:
+            raw = path.read_bytes()
+            path.write_bytes(raw + b' ')
+            with self.assertRaisesRegex(ValueError, '文件改变'):
+                checks.apply(private, 'tool1', 'initial')
+            path.write_bytes(raw)
+        self.assertEqual(calls, ['setup'])
+        selected = self.base / checks.native['tool1']['package']
+        raw = selected.read_bytes()
+        selected.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+        with self.assertRaisesRegex(ValueError, 'install/tool1'):
+            checks.apply(private, 'tool1', 'initial')
+        self.assertEqual(calls, ['setup', 'install'])
+        self.assertIsNone(p.state_read(private, 'tool1'))
+        selected.write_bytes(raw)
+        checks.apply(private, 'tool1', 'initial')
+        (self.base / checks.native['tool2']['package']).write_bytes(b'damaged')
+        with self.assertRaisesRegex(ValueError, 'hash'):
+            checks.finish()
+        self.assertFalse(checks.report['finalBundleVerified'])
+        self.assertFalse(checks.report['bundleUnmodified'])
+
+    def test_consumer_without_manager_uses_bundled_install(self):
+        from unittest.mock import patch
+        work = self.root / 'unmanaged'
+        report = self.root / 'report.json'
+        args = ['consume-distribution.py', '--bundle', str(self.base), '--work', str(work), '--output', str(report)]
+        real_run = subprocess.run
+
+        def stop_at_product(command, *args, **kwargs):
+            if Path(command[0]).stem.startswith('tool'):
+                self.assertEqual(command[1:], ['--version'])
+                self.assertEqual(Path(command[0]), Path(p.current(work / 'install', 'tool0')['executable']))
+                raise ValueError('已验证随包安装，停止在合成程序探针之前')
+            return real_run(command, *args, **kwargs)
+
+        with patch.object(sys, 'argv', args), patch.object(subprocess, 'run', stop_at_product):
+            with self.assertRaisesRegex(ValueError, '已验证随包安装'):
+                consumer.main()
+        partial = p.loads(report.read_bytes())
+        self.assertNotIn('manager', partial)
+        self.assertEqual(len(partial['verified']), 66)
+        self.assertFalse(partial['ok'])
+
+    def test_consumer_full_setup_requires_manager(self):
+        work = self.root / 'unused'
+        result = subprocess.run([sys.executable, '-B', str(SCRIPTS / 'consume-distribution.py'),
+                                 '--bundle', str(self.base), '--output', str(self.root / 'output.json'),
+                                 '--work', str(work), '--full-setup'], capture_output=True, timeout=20)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn(b'--full-setup', result.stderr)
+        self.assertIn(b'--manager', result.stderr)
+        self.assertFalse(work.exists())
+
     def test_unchanged_zip_bytes_reused(self):
         output = self.root / 'unchanged'
         self.run_build(output, base=self.base)

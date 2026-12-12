@@ -1,6 +1,5 @@
 """从已复制离仓的完整分发目录验证当前/历史/差量旧包、30工具及真实跨版事务。"""
 import argparse
-import hashlib
 import importlib.util
 import json
 import os
@@ -26,13 +25,97 @@ def upgrade_plan(work, representative, delta_pairs):
             yield dict(kind=kind,old=old,new=new,private=work/('upgrade-'+kind+'-'+new['tool']))
 
 
+def pin_inputs(p, bundle, manager):
+    paths = [bundle / name for name in ('index.json', 'SHA256SUMS', 'release-package.py')]
+    if manager:
+        paths.append(manager)
+    return {path: p.sha(path.read_bytes()) for path in paths}
+
+
+def setup_mode(p, index, manager_hash, full_setup):
+    if full_setup:
+        return 'full-requested'
+    if manager_hash != index['verifierSha256']:
+        return 'full-different-manager'
+    if (type(index.get('format')) is not int or index['format'] != 1 or
+            not hasattr(p, 'bundle_current') or not hasattr(p, 'previous_packages')):
+        return 'full-legacy'
+    return 'representative'
+
+
+class ManagerChecks:
+    """仅在本轮私有副本内复用首验的唯一 current；所有事务都经过真实管理 CLI。"""
+    def __init__(self, p, bundle, manager, index, pins, probe, full_setup):
+        self.p, self.bundle, self.manager = p, bundle, manager
+        self.index, self.pins, self.probe = index, pins, probe
+        self.native = {x['tool']: x for x in index['artifacts'] if x['platform'] == p.SYSTEM and not x['historical']}
+        self.covered = set()
+        mode = setup_mode(p, index, pins[manager], full_setup)
+        self.report = dict(sha256=pins[manager], path=str(manager), mode=mode, setupCalls=0, installCalls=0,
+                           bundleUnmodified=False, finalBundleVerified=False)
+
+    def check_inputs(self):
+        for path, digest in self.pins.items():
+            if self.report['mode'] == 'representative':
+                self.p.no_links(path)
+            if self.p.sha(path.read_bytes()) != digest:
+                raise ValueError('离仓验收期间文件改变：' + path.name)
+
+    def run(self, action, root, tool, *extra):
+        self.check_inputs()
+        args = ['-B', str(self.manager), action, '--root', str(root), '--tool', tool, *extra]
+        result = self.probe(sys.executable, args, timeout=120)
+        if result['exitCode'] != 0 or result['stderr']:
+            raise ValueError('管理入口失败：' + action + '/' + tool)
+        return json.loads(result['stdout'])
+
+    def apply(self, root, tool, group):
+        row = self.native[tool]
+        # 首次新装由 setup 创建根；升级根均已装入旧版。保留各组首例和三栈历史代表的全验。
+        if self.report['mode'] != 'representative' or group == 'historical' or group not in self.covered:
+            state = self.run('setup', root, tool, '--bundle', str(self.bundle))
+            if state['version'] != row['version'] or state['platform'] != self.p.SYSTEM:
+                raise ValueError('setup 未选中本机 current')
+            self.covered.add(group)
+            self.report['setupCalls'] += 1
+        else:
+            # install 自行复读所选 ZIP，核实平台、身份和可信 hash，再用同一字节快照进行事务。
+            state = self.run('install', root, tool, str(self.bundle / row['package']),
+                             '--version', row['version'], '--sha256', row['sha256'])
+            self.report['installCalls'] += 1
+        if state['tool'] != tool or state['current'] != row['sha256']:
+            raise ValueError('管理入口未安装首验确认的唯一 current')
+
+    def finish(self):
+        self.check_inputs()
+        if self.report['mode'] == 'representative':
+            for name in self.index['companions']:
+                self.p.no_links(self.bundle / name)
+        if self.p.verify_bundle(self.bundle) != self.index:
+            raise ValueError('离仓验收期间分发索引改变')
+        self.check_inputs()
+        self.report.update(bundleUnmodified=True, finalBundleVerified=True)
+
+
+def verify_artifact(p, bundle, entry, *, check_current):
+    _, payload, _ = p.read_package(bundle / entry['package'], expected_tool=entry['tool'],
+                                   expected_version=entry['version'], expected_platform=entry['platform'],
+                                   expected_hash=entry['sha256'])
+    # 批内 install 只接收首验绑定的包。对这些包也执行 setup 的历史夹具排除检查。
+    if check_current and not entry['historical'] and p.loads(payload['provenance.json']).get('historicalUpgradeFixture') is True:
+        raise ValueError('历史升级夹具不能作为 current 安装')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--bundle',type=Path,required=True)
     parser.add_argument('--work',type=Path,required=True)
     parser.add_argument('--output',type=Path,required=True)
-    parser.add_argument('--manager',type=Path,help='另行取得的可信新版release-package.py；复制到离仓目录后用setup/status/rollback验收，不改冻结bundle')
-    a=parser.parse_args();a.work.mkdir(exist_ok=False)
+    parser.add_argument('--manager',type=Path,help='复制可信管理器离仓验收，同版用代表性 setup 和逐件 install，异版逐次 setup')
+    parser.add_argument('--full-setup',action='store_true',help='与 --manager 一起使用，每次安装、幂等和升级都通过 setup 全验分发目录')
+    a=parser.parse_args()
+    if a.full_setup and not a.manager:parser.error('--full-setup 需要 --manager')
+    a.work.mkdir(exist_ok=False)
     bundle=a.work/'distribution';shutil.copytree(a.bundle,bundle)
     manager=None
     if a.manager:
@@ -40,11 +123,11 @@ def main():
         shutil.copyfile(a.manager,manager)
     spec=importlib.util.spec_from_file_location('package',bundle/'release-package.py')
     p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
+    pins=pin_inputs(p,bundle,manager)
     index=p.verify_bundle(bundle)
     if p.sha((bundle/'release-package.py').read_bytes())!=index['verifierSha256']:raise ValueError('随包校验器hash不符')
     report=dict(system=platform.platform(),machine=platform.machine(),platform=p.SYSTEM,sourceBundle=str(a.bundle),
-                privateWork=str(a.work),indexSha256=p.sha((bundle/'index.json').read_bytes()),verified=[],installed=[],upgrades=[],probes=[],ok=False)
-    if manager:report['manager']=dict(sha256=p.sha(manager.read_bytes()),path=str(manager),bundleUnmodified=True)
+                privateWork=str(a.work),indexSha256=pins[bundle/'index.json'],verified=[],installed=[],upgrades=[],probes=[],ok=False)
     # 即使中途失败，也保留此前实跑双流和状态。
     def save():a.output.write_bytes(p.encoded(report))
     environment=os.environ.copy()
@@ -67,14 +150,11 @@ def main():
         r=subprocess.run(command,input=b'',capture_output=True,cwd=cwd,env=env or environment,timeout=timeout)
         row=dict(command=command,exitCode=r.returncode,stdout=r.stdout.decode('utf-8-sig',errors='replace'),stderr=r.stderr.decode('utf-8-sig',errors='replace'))
         report['probes'].append(row);save();return row
-    def managed(action,root,tool):
-        args=['-B',str(manager),action,'--root',str(root),'--tool',tool]
-        if action=='setup':args+=['--bundle',str(bundle)]
-        result=probe(sys.executable,args,timeout=120)
-        if result['exitCode']!=0 or result['stderr']:raise ValueError('管理入口失败：'+action+'/'+tool)
-        return json.loads(result['stdout'])
+    if manager:
+        checks=ManagerChecks(p,bundle,manager,index,pins,probe,a.full_setup)
+        report['manager']=checks.report
     def identity(root,entry):
-        state=managed('status',root,entry['tool']) if manager else p.current(root,entry['tool'])
+        state=checks.run('status',root,entry['tool']) if manager else p.current(root,entry['tool'])
         exe=Path(state['executable'])
         if p.sha(exe.read_bytes())!=entry['artifactSha256']:raise ValueError('安装实物hash不符')
         version=probe(exe,['--version']);help=probe(exe,['--help']);machine=probe(exe,SAFE.get(entry['tool'],['--json','--f11-invalid-option']))
@@ -86,8 +166,7 @@ def main():
     def snapshot(root):return {x.relative_to(root).as_posix():p.sha(x.read_bytes()) for x in root.rglob('*') if x.is_file()}
     try:
         for entry in index['artifacts']:
-            path=bundle/entry['package']
-            p.read_package(path,expected_tool=entry['tool'],expected_version=entry['version'],expected_platform=entry['platform'],expected_hash=entry['sha256'])
+            verify_artifact(p,bundle,entry,check_current=bool(manager and checks.report['mode']=='representative'))
             report['verified'].append(dict(package=entry['package'],sha256=entry['sha256'],ok=True));save()
         native=[x for x in index['artifacts'] if x['platform']==p.SYSTEM and not x['historical']]
         if len(native)!=30:raise ValueError('本平台必须30工具')
@@ -116,16 +195,13 @@ def main():
         if not manager:p.initialize(root)
         for entry in native:
             path=bundle/entry['package']
-            if manager:
-                selected=managed('setup',root,entry['tool'])
-                if selected['version']!=entry['version'] or selected['current']!=entry['sha256'] or selected['platform']!=p.SYSTEM:
-                    raise ValueError('setup未选中唯一current')
+            if manager:checks.apply(root,entry['tool'],'initial')
             else:p.install(path,root,tool=entry['tool'],version=entry['version'],package_hash=entry['sha256'])
             if not (root/'用户文件.txt').exists():(root/'用户文件.txt').write_text('原用户内容',encoding='utf-8')
             report['installed'].append(identity(root,entry));save()
             before=snapshot(root)
             # 全30工具验证幂等安装和不合理跨版请求拒绝，不冒称这是30个真实旧版升级。
-            if manager:managed('setup',root,entry['tool'])
+            if manager:checks.apply(root,entry['tool'],'idempotent')
             else:p.install(path,root,tool=entry['tool'],version=entry['version'],package_hash=entry['sha256'])
             try:p.install(path,root,tool=entry['tool'],version='99.0.0',package_hash=entry['sha256'])
             except ValueError:pass
@@ -155,10 +231,10 @@ def main():
             else:raise ValueError('故障未发生')
             if before!=snapshot(private):raise ValueError('失败改变旧安装')
             identity(private,old)
-            if manager:managed('setup',private,tool)
+            if manager:checks.apply(private,tool,plan['kind'])
             else:p.install(bundle/new['package'],private,tool=tool,version=new['version'],package_hash=new['sha256'])
             identity(private,new)
-            if manager:managed('rollback',private,tool)
+            if manager:checks.run('rollback',private,tool)
             else:p.rollback(private,tool)
             identity(private,old)
             if user.read_text(encoding='utf-8')!='升级保留':raise ValueError('用户文件丢失')
@@ -191,6 +267,7 @@ def main():
             negative=probe(Path(p.current(root,'ownx')['executable']),['--version'],env)
             if negative['exitCode']==0:raise ValueError('无效系统依赖未失败')
             report['dependencyFailure']=dict(kind='显式私有LD_LIBRARY_PATH注入无效libstdc++，不移除系统文件；原安装不变',exitCode=negative['exitCode'])
+        if manager:checks.finish()
         report.update(ok=True,currentPackages=60,historicalPackages=6,nativeTools=30,
                       deltaUpgradeTools=[new['tool'] for old,new in delta_pairs],
                       transactionalApplicability='30工具同一无产品分支安装器；三栈历史代表与差量每工具真实旧包升级回退分别列出，不宣称全部30工具各自跨版',pathPoisonNotExecuted=True)

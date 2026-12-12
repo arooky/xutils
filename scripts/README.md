@@ -76,7 +76,7 @@ python scripts/tests/script-catalog.Tests.py
 | `build-distribution.py` | 本地分发 | distribution-delta.Tests.py实际子进程调用；人工顺序见分发说明 | Python/release-package库；创建新分发包/索引，读取许可实物 | ../docs/workflow/distribution.md |
 | `ci.py` | CI配置调用 | ../.github/workflows/ci.yml调用route/gate/cache-plan/build/tamper-check/aggregate；plan只读预览 | Python/三栈工具链；构建/打包/本地验收/不可变双流证据 | ../docs/workflow/ci.md；F10停止约束保持 |
 | `collect-upgrade-fixtures.py` | 历史材料准备 | 分发说明列出人工生成顺序；未发现CI直接调用 | Python/WSL/binary-dependencies库；读取六份已留存旧实物，写新材料 | ../docs/workflow/distribution.md |
-| `consume-distribution.py` | CI配置调用/人工 | ci.yml调用脱仓副本；build-distribution.py/ci.py复制为bundle伴随入口；可用--manager携独立新版入口验收旧bundle | Python/release-package库；私有安装、运行本平台产品并写消费证据 | ../docs/workflow/distribution.md |
+| `consume-distribution.py` | CI配置调用/人工 | ci.yml调用脱仓副本；build-distribution.py/ci.py复制为bundle伴随入口；可用 `--manager` 验收冻结包，同版默认首尾全验、代表性 setup 和逐包 install，追加 `--full-setup` 可逐次运行 setup | Python/release-package库；私有安装、运行本平台产品并写消费证据 | ../docs/workflow/distribution.md |
 | `delivery-evidence.py` | 库兼CLI/来源回归 | f11-manifest.py与delivery-evidence.Tests.py导入；人工命令见来源说明 | Python/Git/Go及installed-status库；读显式原件、写核验报告 | ../docs/workflow/delivery-provenance.md |
 | `encx-relink.py` | 分发伴随CLI | ci.py与finalize-distribution-inputs.py复制为relink.py | Python/VS link.exe；使用明确对象库生成新exe，不替换安装 | ../docs/workflow/distribution.md |
 | `export-evidence.py` | 持续本地回归/CLI | test_export_evidence.py黑盒调用；f15-seven-archive.py专项调用 | Python标准库；逐文件白名单导出ZIP/独立验包 | ../docs/workflow/evidence-archive.md |
