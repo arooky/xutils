@@ -33,6 +33,14 @@ history = []
 for name in ['completion', 'man', '--pretty.json']:
     (root / name).write_text('仅文件候选，不执行', encoding='utf-8')
 cases = [
+    ('模板检查命令', ['che'], ['check']),
+    ('提供模板选项', ['check', '--tem'], ['--template']),
+    ('普通文件模板', ['check', '--template', 'compl'], ['completion']),
+    ('普通文件目标', ['check', '--template', 'one.env', 'compl'], ['completion']),
+    ('空值选项', ['check', '--non'], ['--non-empty']),
+    ('多余键选项', ['check', '--rej'], ['--reject-extra']),
+    ('类型选项', ['check', '--ty'], ['--type']),
+    ('检查不提供显示值', ['check', '--rev'], []),
     ('子命令', ['ins'], ['inspect']),
     ('shell枚举', ['completion', 'zs'], ['zsh']),
     ('format枚举', ['--format', 'to'], ['toml']),

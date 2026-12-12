@@ -94,6 +94,7 @@ public static class Program
         root.Subcommands.Add(InspectCommand.Build(globals));
         root.Subcommands.Add(GetCommand.Build(globals));
         root.Subcommands.Add(DiffCommand.Build(globals));
+        root.Subcommands.Add(CheckCommand.Build(globals));
         root.Subcommands.Add(CompletionCommand.Build(globals));
         root.Subcommands.Add(ManCommand.Build(globals));
 
@@ -113,7 +114,7 @@ public static class Program
 
         root.SetAction(_ =>
         {
-            Console.Error.WriteLine("kvx: 缺少子命令（inspect / get / diff / completion / man），用 --help 查看用法");
+            Console.Error.WriteLine("kvx: 缺少子命令（inspect / get / diff / check / completion / man），用 --help 查看用法");
             return ExitCodes.Usage;
         });
 

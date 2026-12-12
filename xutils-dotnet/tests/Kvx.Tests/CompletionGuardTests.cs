@@ -20,10 +20,10 @@ public class CompletionGuardTests
     private static readonly Regex GuardedAlias = new("^-{1,2}[A-Za-z0-9][A-Za-z0-9-]*$", RegexOptions.Compiled);
 
     [Fact]
-    public void CommandSurface_HasFiveSubcommands()
+    public void CommandSurface_HasSixSubcommands()
     {
         RootCommand root = Program.BuildRootCommand();
-        Assert.Equal(5, root.Subcommands.Count);
+        Assert.Equal(6, root.Subcommands.Count);
     }
 
     [Fact]

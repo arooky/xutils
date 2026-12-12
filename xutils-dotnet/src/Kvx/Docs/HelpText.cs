@@ -17,12 +17,15 @@ internal static class HelpText
           kvx inspect --format toml app.toml
           kvx inspect --format auto app.toml
           kvx inspect --format yaml app.yaml
+          模板 .env.example 中写入 PORT=，在 .env 中写入 PORT=8080。
+          kvx check --template .env.example .env
           kvx completion bash
           kvx man
         """;
 
     internal const string InspectExamples = InspectCommand.Examples;
     internal const string GetExamples = GetCommand.Examples;
+    internal const string CheckExamples = CheckCommand.Examples;
     internal const string DiffExamples = DiffCommand.Examples;
     internal const string CompletionExamples = CompletionCommand.Examples;
     internal const string ManExamples = ManCommand.Examples;
@@ -30,8 +33,8 @@ internal static class HelpText
     /// <summary>退出码表（conventions §2；kvx 无自定义码段）。</summary>
     internal const string ExitCodeTable = """
         退出码:
-          0    成功（inspect 解析成功；get 键存在；diff 映射相同）
-          1    结果为否（get 键不存在；diff 映射不同）
+          0    成功（inspect 解析成功；get 键存在；diff 映射相同；check 通过）
+          1    结果为否（get 键不存在；diff 映射不同；check 未通过）
           2    用法错误（含 --format auto 遇到 stdin '-' 或 diff 两侧推断方言不同）
           3    输入无效（非法行 / 非法 UTF-8 / 非普通文件 / --format auto 不支持的后缀）
           4    资源不存在
@@ -45,10 +48,13 @@ internal static class HelpText
             "inspect" => InspectExamples,
             "get" => GetExamples,
             "diff" => DiffExamples,
+            "check" => CheckExamples,
             "completion" => CompletionExamples,
             "man" => ManExamples,
             _ => RootExamples,
         };
+        if (commandName == "check")
+            return examples + "\n\n缺失或任一侧重复返回 1，全部通过返回 0。默认允许额外键和空值。类型只检查目标的文本，不推断模板值。\n两侧共用同一格式，auto 不接受标准输入。-v 和 --json 也不输出值，不能与 --reveal 同用。";
         return examples + (commandName == "get" ? "\n\n键存在返回0，不存在返回1。" : commandName == "diff" ? "\n\n映射相同返回0，有差异返回1。--keys-only 仅按键和出现次数判断，忽略值变化，-v 和 JSON 也不显示值。" : "");
     }
 }

@@ -26,6 +26,7 @@ internal sealed class KvxHelpAction : SynchronousCommandLineAction
         {
             "inspect" => "  kvx inspect [选项] <file>",
             "get" => "  kvx get [选项] <file> <key>",
+            "check" => "  kvx check [选项] --template <template> <file>",
             "diff" => "  kvx diff [选项] <left> <right>",
             "completion" => "  kvx completion <bash|zsh|pwsh>",
             "man" => "  kvx man",

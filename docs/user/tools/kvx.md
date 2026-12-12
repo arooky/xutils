@@ -31,6 +31,23 @@ JSON 的 `only_left` 表示右边缺少的键，`only_right` 表示左边缺少�
 
 `--keys-only` 写在 `diff` 后面，允许 `-v`，不能与 `--reveal` 同用。仍会检查整份配置是否合法。键名可见，值不会写入报告或解析错误。普通 `diff --json` 会包含变化的原值，分享前请核对命令。
 
+## 部署前按模板检查
+
+在 .env.example 里写入两行，分别为 PORT= 和 TOKEN=。在 .env 里写入 PORT=8080 和 TOKEN=。模板只列出必需键，示例值不参与判定。
+
+```sh
+kvx check --template .env.example .env
+kvx check --template .env.example .env --non-empty --reject-extra --type PORT:integer --json
+```
+
+第一条通过，因为两个键都存在且没有重复。第二条会返回 1，并在 result.empty 中列出 TOKEN。填入非空值后再检查。模板或目标出现重复都算失败，即便两边重复次数相同。默认允许额外键，加 --reject-extra 才会报告。--non-empty 检查模板要求的键，纯空白也算空。
+
+用 --type 键:类型 逐项约束目标最后一次赋值。integer 为有符号 64 位十进制整数，number 为有限数值（支持小数点与指数），boolean 只接受 true 或 false，string 接受任意文本。类型名和键名区分大小写。可给不同键分别指定规则。各格式都按解析后的文本判断，带引号的 "8080" 也能通过 integer 检查。
+
+默认支持 env/INI，另可选 --format toml 或 --format yaml。限定名如 database.port。最多一侧可用 - 从标准输入读取。--format auto 要求两个文件均有已知后缀且方言相同，.env.example 请使用默认格式。检查通过返回 0，未通过返回 1，用法错误返回 2，输入无效返回 3，文件缺失返回 4，权限不足返回 5。
+
+check 在详细模式和 JSON 报告中也会隐藏值，键名仍可见。-q 仅输出 valid 或 invalid。[机器输出契约](../../schemas/kvx-output.schema.json) 也涵盖 inspect、get 与 diff，这三个命令的普通 JSON 报告可能含有原始值。
+
 ## 使用提示
 
 先用 inspect 确认键名再用 get 取值。分享结果前检查配置中是否含有秘密。

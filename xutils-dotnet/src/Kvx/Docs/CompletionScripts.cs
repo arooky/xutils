@@ -14,33 +14,39 @@ internal static class CompletionScripts
                 if [[ -n "$pending" ]]; then [[ "$word" == = ]] && continue; pending=''; continue; fi
                 case "$word" in
                     --) after=1 ;;
-                    --format|--section) pending="$word" ;;
-                    --format=*|--section=*) ;;
+                    --format|--section|--template|--type) pending="$word" ;;
+                    --format=*|--section=*|--template=*|--type=*) ;;
                     -*) ;;
                     *) if [[ -z "$sub" ]]; then sub="$word"; else ((count+=1)); fi ;;
                 esac
             done
             local values='' prefix='' value="$cur" flags='--json --quiet -q --verbose -v --no-color --reveal --format --help -h --version -V'
             if ((!after)); then
-                case "$cur" in --format=*) pending=--format;prefix=--format=;value="${cur#*=}";; --section=*) return;; esac
+                case "$cur" in --format=*) pending=--format;prefix=--format=;value="${cur#*=}";; --section=*|--type=*) return;; esac
                 if [[ -n "$pending" ]]; then
+                    if [[ "$pending" == --template && "$sub" == check ]]; then
+                        mapfile -t COMPREPLY < <(compgen -f -- "$cur")
+                        compopt -o filenames 2>/dev/null || true
+                        return
+                    fi
                     if [[ "$pending" == --format && "$sub" != completion && "$sub" != man ]]; then values='toml auto yaml'; fi
                     local item
                     while IFS= read -r item; do COMPREPLY+=("$prefix$item"); done < <(compgen -W "$values" -- "$value")
                     return
                 fi
-                if [[ -z "$sub" ]]; then COMPREPLY=( $(compgen -W "inspect get diff completion man $flags" -- "$cur") ); return; fi
+                if [[ -z "$sub" ]]; then COMPREPLY=( $(compgen -W "inspect get diff check completion man $flags" -- "$cur") ); return; fi
                 if [[ "$sub" == completion && "$cur" != -* ]]; then
                     ((count==0)) && COMPREPLY=( $(compgen -W 'bash zsh pwsh' -- "$cur") ); return
                 fi
                 if [[ "$cur" == -* ]]; then
                     [[ "$sub" == get ]] && flags="$flags --section"
                     [[ "$sub" == diff ]] && flags="$flags --keys-only"
+                    [[ "$sub" == check ]] && flags='--json --quiet -q --verbose -v --no-color --format --help -h --version -V --template --non-empty --reject-extra --type'
                     [[ "$sub" == man || "$sub" == completion ]] && flags='--quiet -q --verbose -v --no-color --help -h --version -V'
                     COMPREPLY=( $(compgen -W "$flags" -- "$cur") ); return
                 fi
             fi
-            if [[ "$sub" == diff && $count -lt 2 || "$sub" == inspect && $count -lt 1 || "$sub" == get && $count -lt 1 ]]; then
+            if [[ "$sub" == diff && $count -lt 2 || "$sub" == check && $count -lt 1 || "$sub" == inspect && $count -lt 1 || "$sub" == get && $count -lt 1 ]]; then
                 mapfile -t COMPREPLY < <(compgen -f -- "$cur")
                 compopt -o filenames 2>/dev/null || true
             fi
@@ -61,8 +67,8 @@ internal static class CompletionScripts
                 if [[ -n "$pending" ]]; then pending=''; continue; fi
                 case "$word" in
                     --) after=1 ;;
-                    --format|--section) pending="$word" ;;
-                    --format=*|--section=*) ;;
+                    --format|--section|--template|--type) pending="$word" ;;
+                    --format=*|--section=*|--template=*|--type=*) ;;
                     -*) ;;
                     *) if [[ -z "$sub" ]]; then sub="$word"; else ((count+=1)); fi ;;
                 esac
@@ -70,21 +76,23 @@ internal static class CompletionScripts
             local -a flags
             flags=(--json --quiet -q --verbose -v --no-color --reveal --format --help -h --version -V)
             if ((!after)); then
-                case "$cur" in --format=*) pending=--format;compset -P '*=';; --section=*) return;; esac
+                case "$cur" in --format=*) pending=--format;compset -P '*=';; --section=*|--type=*) return;; esac
                 if [[ -n "$pending" ]]; then
+                    [[ "$pending" == --template && "$sub" == check ]] && _files
                     [[ "$pending" == --format && "$sub" != completion && "$sub" != man ]] && compadd -- toml auto yaml
                     return
                 fi
-                if [[ -z "$sub" ]]; then compadd -- inspect get diff completion man $flags; return; fi
+                if [[ -z "$sub" ]]; then compadd -- inspect get diff check completion man $flags; return; fi
                 if [[ "$sub" == completion && "$cur" != -* ]]; then ((count==0)) && compadd -- bash zsh pwsh; return; fi
                 if [[ "$cur" == -* ]]; then
                     [[ "$sub" == get ]] && flags+=(--section)
                     [[ "$sub" == diff ]] && flags+=(--keys-only)
+                    [[ "$sub" == check ]] && flags=(--json --quiet -q --verbose -v --no-color --format --help -h --version -V --template --non-empty --reject-extra --type)
                     [[ "$sub" == man || "$sub" == completion ]] && flags=(--quiet -q --verbose -v --no-color --help -h --version -V)
                     compadd -- $flags; return
                 fi
             fi
-            if [[ "$sub" == diff && $count -lt 2 || "$sub" == inspect && $count -lt 1 || "$sub" == get && $count -lt 1 ]]; then _files; fi
+            if [[ "$sub" == diff && $count -lt 2 || "$sub" == check && $count -lt 1 || "$sub" == inspect && $count -lt 1 || "$sub" == get && $count -lt 1 ]]; then _files; fi
         }
         compdef _kvx kvx
 
@@ -105,6 +113,8 @@ internal static class CompletionScripts
                     '--' {$after=$true}
                     '--format' {$pending=$word}
                     '--section' {$pending=$word}
+                    '--template' {$pending=$word}
+                    '--type' {$pending=$word}
                     '--format=*' {}
                     '--section=*' {}
                     '-*' {}
@@ -115,19 +125,21 @@ internal static class CompletionScripts
             $candidates=@();$prefix='';$value=$wordToComplete;$files=$false
             if(-not $after){
                 if($wordToComplete -like '--format=*'){$pending='--format';$prefix='--format=';$value=$wordToComplete.Substring(9)}
-                elseif($wordToComplete -like '--section=*'){return}
+                elseif($wordToComplete -like '--section=*' -or $wordToComplete -like '--type=*'){return}
+                if($pending -eq '--template' -and $sub -eq 'check'){[System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete);return}
                 if($pending){if($pending -eq '--format' -and $sub -notin @('completion','man')){$candidates=@('toml','auto','yaml')}}
-                elseif(-not $sub){$candidates=@('inspect','get','diff','completion','man')+$flags}
+                elseif(-not $sub){$candidates=@('inspect','get','diff','check','completion','man')+$flags}
                 elseif($sub -eq 'completion' -and -not $wordToComplete.StartsWith('-')){if($count -eq 0){$candidates=@('bash','zsh','pwsh')}}
                 elseif($wordToComplete.StartsWith('-')){
                     if($sub -eq 'get'){$flags+='--section'}
+                    if($sub -eq 'check'){$flags=@('--json','--quiet','-q','--verbose','-v','--no-color','--format','--help','-h','--version','-V','--template','--non-empty','--reject-extra','--type')}
                     if($sub -eq 'diff'){$flags+='--keys-only'}
                     if($sub -in @('completion','man')){$flags=@('--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V')}
                     $candidates=$flags
                 }else{$files=$true}
             }else{$files=$true}
             foreach($item in $candidates){if($item.StartsWith($value,[StringComparison]::OrdinalIgnoreCase)){[System.Management.Automation.CompletionResult]::new($prefix+$item,$item,'ParameterValue',$item)}}
-            if($files -and (($sub -eq 'diff' -and $count -lt 2) -or ($sub -in @('inspect','get') -and $count -lt 1))){[System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete)}
+            if($files -and (($sub -eq 'diff' -and $count -lt 2) -or ($sub -in @('inspect','get','check') -and $count -lt 1))){[System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete)}
         }
 
         """;

@@ -10,7 +10,7 @@ internal sealed record ErrorDto(string Code, string Message);
 
 /// <summary>
 /// JSON envelope（conventions §3.2）：result 先经源生成序列化为 JsonElement 再嵌入，
-/// 以支持 inspect/get/diff 三种 result（对齐 pathx）。
+/// 以支持 inspect/get/diff/check 各种 result（对齐 pathx）。
 /// </summary>
 internal sealed record EnvelopeDto(
     string Tool,
@@ -32,6 +32,7 @@ internal sealed record EnvelopeDto(
 [JsonSerializable(typeof(GetResult))]
 [JsonSerializable(typeof(DiffResult))]
 [JsonSerializable(typeof(KeyDiffResult))]
+[JsonSerializable(typeof(CheckResult))]
 [JsonSerializable(typeof(KvAssignment))]
 [JsonSerializable(typeof(DiffChange))]
 [JsonSerializable(typeof(ErrorDto))]

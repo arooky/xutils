@@ -33,6 +33,9 @@ internal static class ManPage
         .B kvx diff
         [\fB\-\-keys\-only\fR] [\fB\-\-format\fR \fItoml|auto|yaml\fR] \fIleft\fR \fIright\fR
         .br
+        .B kvx check
+        \-\-template \fItemplate\fR \fIfile\fR [\-\-non\-empty] [\-\-reject\-extra] [\-\-type \fIkey:type\fR]
+        .br
         .B kvx completion
         .I bash|zsh|pwsh
         .br
@@ -59,6 +62,12 @@ internal static class ManPage
         参数精确为 \fB\-\fR 时，这一侧从 stdin 读取整份文档；最多一侧可以是 \fB\-\fR。
         两侧都是 \fB\-\fR 时在读取前拒绝（退出码 2）。\fB./\-\fR 仍是普通文件。
         .TP
+        \fBcheck\fR \fIfile\fR
+        以模板限定名逐键检查目标。缺失、任一侧重复均返回 1。默认允许额外键和空值。
+        最多一侧可以是 \fB\-\fR，两侧共用一种格式，auto 要求文件名后缀可识别且方言一致。
+        先读模板再读目标，不写回。详细模式和 JSON 也只显示键、次数与问题，不显示值。
+        精简模式仅输出 valid 或 invalid。不能与 \fB\-\-reveal\fR 同用。
+        .TP
         \fBcompletion\fR \fIbash|zsh|pwsh\fR
         补全脚本生成：输出静态补全模板到 stdout（不接受 \fB\-\-json\fR / \fB\-\-format\fR / \fB\-\-reveal\fR）。
         .TP
@@ -68,7 +77,7 @@ internal static class ManPage
         \fB\-\-json\fR、\fB\-q\fR/\fB\-\-quiet\fR、\fB\-v\fR/\fB\-\-verbose\fR、\fB\-\-no\-color\fR
         对所有子命令可见。工件命令传入 \fB\-\-json\fR 以退出码 2 报用法错误；
         \fB\-q\fR / \fB\-v\fR / \fB\-\-no\-color\fR 在工件命令上静默无效果。
-        \fB\-\-format\fR 与 \fB\-\-reveal\fR 只注册在根命令以及 inspect / get / diff 上。
+        \fB\-\-format\fR 支持所有数据命令，\fB\-\-reveal\fR 只支持 inspect / get / diff。
         .TP
         .B \-\-json
         机器可读输出（envelope）。与人类轨来自同一结果模型。
@@ -111,6 +120,21 @@ internal static class ManPage
         .TP
         \fB\-V\fR, \fB\-\-version\fR
         显示版本号（kvx 与语义化版本）。
+        .SS check 专属选项
+        .TP
+        .B \-\-template file
+        指定一次必需键模板。模板中的示例值不影响判断。
+        .TP
+        .B \-\-non\-empty
+        模板声明的键在目标中的最后一次赋值不得为空串或纯空白。
+        .TP
+        .B \-\-reject\-extra
+        禁止目标出现模板外的键。
+        .TP
+        .B \-\-type key:type
+        对模板中的限定键设定目标文本类型，可重复指定不同键。按最后一次赋值判断，不推断模板类型。
+        integer 为有符号十进制 Int64，number 为有限 Double（小数点或指数可选），
+        boolean 仅小写 true 或 false，string 允许任意文本。数值不接受空白、分组符或 NUL。
         .SS get 专属选项
         .TP
         \fB\-\-section\fR \fIname\fR
@@ -119,10 +143,10 @@ internal static class ManPage
         .SH EXIT STATUS
         .TP
         .B 0
-        成功（inspect 解析成功；get 键存在；diff 映射相同；completion/man 正常输出）。
+        成功（inspect 解析成功；get 键存在；diff 映射相同；check 通过；completion/man 正常输出）。
         .TP
         .B 1
-        结果为否（get 键不存在；diff 映射不同）。completion/man 不使用。
+        结果为否（get 键不存在；diff 映射不同；check 未通过）。completion/man 不使用。
         .TP
         .B 2
         用法错误（未知子命令、缺少或多余参数、未知 flag、未知 \-\-format；
@@ -157,6 +181,8 @@ internal static class ManPage
         kvx diff \-\-keys\-only dev.env prod.env
         kvx diff \- right.env
         kvx diff left.env \-
+        kvx check \-\-template .env.example .env
+        kvx check \-\-template .env.example .env \-\-non\-empty \-\-reject\-extra \-\-type PORT:integer \-\-json
         kvx completion bash
         kvx man
         .fi

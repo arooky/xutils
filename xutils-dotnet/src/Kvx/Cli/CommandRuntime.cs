@@ -125,29 +125,12 @@ internal static partial class CommandRuntime
             // 避免 stdin 一直不关闭时阻塞等待 EOF。
             string left = ValidateDiffToken(parseResult.GetValue(leftArgument));
             string right = ValidateDiffToken(parseResult.GetValue(rightArgument));
-            if (left == "-" && right == "-")
-            {
-                throw KvxException.Usage("at most one input may be '-'");
-            }
-
-            // auto 只看文件名：任一侧 stdin 在读取前拒绝；再左→右推断，两侧方言不同也在读取前拒绝。
-            string? format = parseResult.GetValue(globals.Format);
-            if (InputFormat.IsAuto(format) && (left == "-" || right == "-"))
-            {
-                throw InputFormat.StdinRejected();
-            }
-
-            KvDialect leftDialect = InputFormat.Resolve(format, left);
-            KvDialect rightDialect = InputFormat.Resolve(format, right);
-            if (leftDialect != rightDialect)
-            {
-                throw KvxException.Usage("--format auto resolved different dialects for left and right");
-            }
+            KvDialect dialect = ResolvePair(left, right, parseResult.GetValue(globals.Format));
 
             // 严格左→右 Load / 解码 / 解析。左侧失败立即返回，不预读右侧，
             // 以免把现有错误优先级改成 diffline 的「先读文件侧」。
-            KvDocument leftDoc = Load(left, leftDialect);
-            KvDocument rightDoc = Load(right, rightDialect);
+            KvDocument leftDoc = Load(left, dialect);
+            KvDocument rightDoc = Load(right, dialect);
             if (keysOnly)
             {
                 KeyDiffResult keys = KeyDiffResult.Compare(leftDoc, rightDoc);
@@ -176,6 +159,55 @@ internal static partial class CommandRuntime
             return Fail(ctx, "diff", keysOnly ? SafeKeyDiffError(e) : e);
         }
         catch (IOException) { return Fail(ctx, "diff", KvxException.IoError()); }
+    }
+
+    private static KvDialect ResolvePair(string left, string right, string? format)
+    {
+        if (left == "-" && right == "-")
+        {
+            throw KvxException.Usage("at most one input may be '-'");
+        }
+        // auto 只看文件名：任一侧 stdin 在读取前拒绝；再左→右推断，两侧方言不同也在读取前拒绝。
+        if (InputFormat.IsAuto(format) && (left == "-" || right == "-"))
+        {
+            throw InputFormat.StdinRejected();
+        }
+        KvDialect leftDialect = InputFormat.Resolve(format, left);
+        KvDialect rightDialect = InputFormat.Resolve(format, right);
+        if (leftDialect != rightDialect)
+        {
+            throw KvxException.Usage("--format auto resolved different dialects for left and right");
+        }
+        return leftDialect;
+    }
+
+    internal static int Check(RunContext ctx, string? template, string? file, string? format, CheckRules rules)
+    {
+        string side = "输入";
+        try
+        {
+            string left = ValidateDiffToken(template);
+            string right = ValidateDiffToken(file);
+            KvDialect dialect = ResolvePair(left, right, format);
+            side = "模板";
+            KvDocument required = Load(left, dialect);
+            rules.ValidateTemplate(required);
+            side = "目标";
+            CheckResult result = rules.Evaluate(required, Load(right, dialect));
+            if (ctx.Json)
+            {
+                KvxException? error = result.Valid ? null : new("check_failed", "配置检查未通过", ExitCodes.ResultNo);
+                Console.WriteLine(JsonOut.Envelope("check", result, error));
+            }
+            else Console.Write(result.Format(ctx.Quiet));
+            return result.Valid ? ExitCodes.Ok : ExitCodes.ResultNo;
+        }
+        catch (KvxException error)
+        {
+            if (error.Code == "usage" && side == "模板") throw;
+            string position = error.Line is int line ? $"第 {line} 行" : "";
+            throw new KvxException(error.Code, $"{side}{position}：{SafeKeyDiffError(error).Message}", error.ExitCode);
+        }
     }
 
     private static KvxException SafeKeyDiffError(KvxException error)
@@ -289,7 +321,7 @@ internal static partial class CommandRuntime
             : result.ToHumanBlock(ctx.Color, verbose: ctx.Verbose, reveal: ctx.Reveal));
     }
 
-    private static int Fail(RunContext ctx, string command, KvxException e)
+    internal static int Fail(RunContext ctx, string command, KvxException e)
     {
         if (ctx.Json)
         {

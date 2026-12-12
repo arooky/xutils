@@ -8,6 +8,7 @@ internal sealed class KvxException(string code, string message, int exitCode) : 
 
     /// <summary>对应的进程退出码（conventions §2）。</summary>
     public int ExitCode { get; } = exitCode;
+    internal int? Line { get; private init; }
 
     public static KvxException Usage(string message)
         => new("usage", message, ExitCodes.Usage);
@@ -22,7 +23,7 @@ internal sealed class KvxException(string code, string message, int exitCode) : 
         => new("invalid_section", message, ExitCodes.InvalidInput);
 
     public static KvxException InvalidLine(int line, string reason)
-        => new("invalid_line", $"invalid line {line}: {reason}", ExitCodes.InvalidInput);
+        => new("invalid_line", $"invalid line {line}: {reason}", ExitCodes.InvalidInput) { Line = line };
 
     public static KvxException InvalidEncoding(string source)
         => new("invalid_encoding", $"invalid UTF-8 encoding: '{source}'", ExitCodes.InvalidInput);

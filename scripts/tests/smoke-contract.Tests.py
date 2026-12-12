@@ -38,7 +38,7 @@ VERSION_UPDATES = {
     "hashx": (r"0\.13\.0", r"0\.13\.2", 2),
     "headx": (r"0\.14\.2", r"0\.14\.4", 1),
     "jsoncheck": ("0.8.0", "0.10.0", 5),
-    "kvx": ("0.8.0", "0.9.0", 5),
+    "kvx": ("0.8.0", "0.10.0", 5),
     "linex": ("0.6.0", "0.6.2", 4),
     "newerx": ("0.5.0", "0.5.2", 3),
     "ownx": (r"0\.10\.2", r"0\.11\.0", 1),
@@ -329,6 +329,25 @@ def verify_structure(original, run):
                 $d.duplicates.Count -eq 1 -and $d.duplicates[0].key -ceq 'DB_HOST' -and
                 $d.duplicates[0].left_count -eq 2 -and $d.duplicates[0].right_count -eq 1 -and
                 $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1|"different"|"value"'
+        }
+
+    Invoke-Case -Name '模板检查通过且不显示值' -Exe $Kvx -Expect 0 `
+        -CliArgs @('check', '--template', $devEnv, $devEnv, '--non-empty', '-q') `
+        -Validate { param($r) $r.StdErr.Length -eq 0 -and $r.StdOut.TrimEnd() -ceq 'valid' }
+
+    Invoke-Case -Name '模板检查缺失重复空值多余及类型' -Exe $Kvx -Expect 1 `
+        -CliArgs @('check', '--template', $devEnv, '-', '--json', '-v', '--type', 'DEBUG:boolean', '--non-empty', '--reject-extra') `
+        -StdIn @('DEBUG=kvx-private-a','DB_HOST=kvx-private-b','DB_HOST=','OTHER=kvx-private-c') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $d = $o.result
+            $r.StdErr.Length -eq 0 -and $o.command -ceq 'check' -and $o.ok -eq $false -and
+                $o.error.code -ceq 'check_failed' -and $d.valid -eq $false -and
+                ($d.missing -join ',') -ceq 'LOG_LEVEL,MOCK_SERVER' -and
+                ($d.empty -join ',') -ceq 'DB_HOST' -and ($d.extra -join ',') -ceq 'OTHER' -and
+                $d.duplicates[0].key -ceq 'DB_HOST' -and $d.duplicates[0].actual_count -eq 2 -and
+                $d.type_mismatches[0].key -ceq 'DEBUG' -and $d.type_mismatches[0].expected_type -ceq 'boolean' -and
+                $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1|"value"'
         }
 
     Invoke-Case -Name '只比键拒绝显示完整值' -Exe $Kvx -Expect 2 `

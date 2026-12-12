@@ -14,7 +14,7 @@ if ($needKvx) {
 
     Invoke-Case -Name '--version 输出' -Exe $Kvx -Expect 0 `
         -CliArgs @('--version') `
-        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.9.0' }
+        -Validate { param($r) $r.StdOut.TrimEnd() -eq 'kvx 0.10.0' }
 
     Invoke-Case -Name 'inspect 列键且不打印值' -Exe $Kvx -Expect 0 `
         -CliArgs @('--no-color', 'inspect', $appEnv) `
@@ -31,7 +31,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'inspect', $appEnv) `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.tool -eq 'kvx' -and $o.version -eq '0.9.0' -and
+            $o.tool -eq 'kvx' -and $o.version -eq '0.10.0' -and
                 $o.command -eq 'inspect' -and $o.ok -eq $true -and
                 $null -eq $o.error -and $o.result.count -ge 1
         }
@@ -74,6 +74,25 @@ if ($needKvx) {
                 $d.duplicates.Count -eq 1 -and $d.duplicates[0].key -ceq 'DB_HOST' -and
                 $d.duplicates[0].left_count -eq 2 -and $d.duplicates[0].right_count -eq 1 -and
                 $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1|"different"|"value"'
+        }
+
+    Invoke-Case -Name '模板检查通过且不显示值' -Exe $Kvx -Expect 0 `
+        -CliArgs @('check', '--template', $devEnv, $devEnv, '--non-empty', '-q') `
+        -Validate { param($r) $r.StdErr.Length -eq 0 -and $r.StdOut.TrimEnd() -ceq 'valid' }
+
+    Invoke-Case -Name '模板检查缺失重复空值多余及类型' -Exe $Kvx -Expect 1 `
+        -CliArgs @('check', '--template', $devEnv, '-', '--json', '-v', '--type', 'DEBUG:boolean', '--non-empty', '--reject-extra') `
+        -StdIn @('DEBUG=kvx-private-a','DB_HOST=kvx-private-b','DB_HOST=','OTHER=kvx-private-c') `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $d = $o.result
+            $r.StdErr.Length -eq 0 -and $o.command -ceq 'check' -and $o.ok -eq $false -and
+                $o.error.code -ceq 'check_failed' -and $d.valid -eq $false -and
+                ($d.missing -join ',') -ceq 'LOG_LEVEL,MOCK_SERVER' -and
+                ($d.empty -join ',') -ceq 'DB_HOST' -and ($d.extra -join ',') -ceq 'OTHER' -and
+                $d.duplicates[0].key -ceq 'DB_HOST' -and $d.duplicates[0].actual_count -eq 2 -and
+                $d.type_mismatches[0].key -ceq 'DEBUG' -and $d.type_mismatches[0].expected_type -ceq 'boolean' -and
+                $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1|"value"'
         }
 
     Invoke-Case -Name '只比键拒绝显示完整值' -Exe $Kvx -Expect 2 `
@@ -122,7 +141,7 @@ if ($needKvx) {
     Invoke-Case -Name 'man 含版本且无 CR' -Exe $Kvx -Expect 0 `
         -CliArgs @('man') `
         -Validate { param($r)
-            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.9.0' -and
+            $r.StdOut.StartsWith('.TH') -and $r.StdOut -match 'kvx 0.10.0' -and
                 $r.StdOut -notmatch "`r"
         }
 
@@ -138,7 +157,7 @@ if ($needKvx) {
         -CliArgs @('--json', 'get', '--format', 'auto', '--section', 'database', $appIni, 'host') `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.version -eq '0.9.0' -and $o.ok -eq $true -and
+            $o.version -eq '0.10.0' -and $o.ok -eq $true -and
                 $o.result.key -eq 'database.host' -and $o.result.value -eq 'localhost'
         }
 
@@ -187,7 +206,7 @@ if ($needKvx) {
             -CliArgs @('--json', 'get', '--format', 'auto', '--section', 'database.connection', $yamlFile, 'host') `
             -Validate { param($r)
                 $o = $r.StdOut | ConvertFrom-Json
-                $o.version -eq '0.9.0' -and $o.result.key -eq 'database.connection.host' -and
+                $o.version -eq '0.10.0' -and $o.result.key -eq 'database.connection.host' -and
                     $o.result.section -eq 'database.connection' -and $o.result.value -eq 'localhost'
             }
 

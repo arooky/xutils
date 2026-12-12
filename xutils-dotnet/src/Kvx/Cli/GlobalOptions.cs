@@ -25,12 +25,12 @@ internal sealed record GlobalOptions(
         };
         var quietOption = new Option<bool>("--quiet", "-q")
         {
-            Description = "精简输出：inspect/diff仅键，get仅值",
+            Description = "精简输出：inspect/diff仅键，get仅值，check仅结论",
             Recursive = true,
         };
         var verboseOption = new Option<bool>("--verbose", "-v")
         {
-            Description = "显示值摘要，敏感键保持掩码",
+            Description = "inspect/diff 可显示脱敏摘要，check 不显示值",
             Recursive = true,
         };
         var noColorOption = new Option<bool>("--no-color")
