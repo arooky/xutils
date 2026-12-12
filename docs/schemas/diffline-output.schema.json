@@ -1,0 +1,288 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Diffline 比较结果或诊断",
+  "type": "object",
+  "required": [
+    "tool",
+    "version",
+    "command",
+    "ok",
+    "result",
+    "error"
+  ],
+  "properties": {
+    "tool": {
+      "const": "diffline"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "command": {
+      "const": "diffline"
+    },
+    "ok": {
+      "type": "boolean"
+    },
+    "result": {},
+    "error": {}
+  },
+  "$defs": {
+    "hunk": {
+      "type": "object",
+      "required": [
+        "kind",
+        "left_start",
+        "left_count",
+        "right_start",
+        "right_count"
+      ],
+      "properties": {
+        "kind": {
+          "enum": [
+            "add",
+            "change",
+            "delete"
+          ]
+        },
+        "left_start": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "left_count": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "right_start": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "right_count": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "kind": {
+              "const": "add"
+            },
+            "left_count": {
+              "const": 0
+            },
+            "right_count": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "delete"
+            },
+            "left_count": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "right_count": {
+              "const": 0
+            }
+          }
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "change"
+            },
+            "left_count": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "right_count": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        }
+      ]
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "left",
+        "right",
+        "identical",
+        "added",
+        "deleted",
+        "changed",
+        "first_line",
+        "hunks"
+      ],
+      "properties": {
+        "left": {
+          "type": "string"
+        },
+        "right": {
+          "type": "string"
+        },
+        "identical": {
+          "type": "boolean"
+        },
+        "added": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "deleted": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "changed": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "first_line": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "minimum": 1
+        },
+        "hunks": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/hunk"
+          }
+        }
+      }
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message"
+      ],
+      "properties": {
+        "code": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "result": {
+          "$ref": "#/$defs/result",
+          "properties": {
+            "identical": {
+              "const": true
+            },
+            "added": {
+              "const": 0
+            },
+            "deleted": {
+              "const": 0
+            },
+            "changed": {
+              "const": 0
+            },
+            "first_line": {
+              "const": null
+            },
+            "hunks": {
+              "maxItems": 0
+            }
+          }
+        },
+        "error": {
+          "const": null
+        }
+      }
+    },
+    {
+      "properties": {
+        "ok": {
+          "const": false
+        },
+        "result": {
+          "$ref": "#/$defs/result",
+          "properties": {
+            "identical": {
+              "const": false
+            },
+            "first_line": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "hunks": {
+              "minItems": 1
+            }
+          },
+          "anyOf": [
+            {
+              "properties": {
+                "added": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            {
+              "properties": {
+                "deleted": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            {
+              "properties": {
+                "changed": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            }
+          ]
+        },
+        "error": {
+          "$ref": "#/$defs/error",
+          "properties": {
+            "code": {
+              "const": "different"
+            }
+          }
+        }
+      }
+    },
+    {
+      "properties": {
+        "ok": {
+          "const": false
+        },
+        "result": {
+          "const": null
+        },
+        "error": {
+          "$ref": "#/$defs/error",
+          "properties": {
+            "code": {
+              "not": {
+                "const": "different"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

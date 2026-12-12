@@ -72,11 +72,9 @@ internal static class LineDiffer
             return new LineDiff(false, 0, 1, 0, 1, [new DiffHunk(HunkKind.Delete, 1, left.Count, 1, 0)]);
         }
 
-        // 无公共规范化行时，任何最短脚本都只能是一个完整改块，无需搜索编辑图。
-        // 索引选较短一侧；预算不足以安全建索引时继续精确Myers，不按尺寸拒绝输入。
-        if (Disjoint(left, right, comparison, cancellationToken, workspaceBudget))
-            return new LineDiff(false, 0, 0, 1, 1,
-                [new DiffHunk(HunkKind.Change, 1, left.Count, 1, right.Count)]);
+        // 稀疏且无歧义的公共行可以直接确定全部间隙。
+        LineDiff? sparse = TrySparse(left, right, comparison, cancellationToken, workspaceBudget);
+        if (sparse is not null) return sparse;
 
         List<Op> script = Myers(left, right, comparison, cancellationToken, workspaceBudget);
         return Coalesce(script);
@@ -84,27 +82,57 @@ internal static class LineDiffer
 
     internal const long DefaultWorkspaceBudget = 64L * 1024 * 1024;
 
-    private static bool Disjoint(IReadOnlyList<string> left, IReadOnlyList<string> right,
+    private static LineDiff? TrySparse(IReadOnlyList<string> left, IReadOnlyList<string> right,
         StringComparison comparison, CancellationToken token, long budget)
     {
-        if (comparison is not (StringComparison.Ordinal or StringComparison.OrdinalIgnoreCase)) return false;
-        IReadOnlyList<string> smaller = left.Count <= right.Count ? left : right;
-        IReadOnlyList<string> larger = left.Count <= right.Count ? right : left;
-        // HashSet的桶、entry、容量取整及对象头的保守上界；字符串只引用，不复制。
-        if (64L * smaller.Count + 256 > budget) return false;
-        var index = new HashSet<string>(smaller.Count,
+        if (comparison is not (StringComparison.Ordinal or StringComparison.OrdinalIgnoreCase)) return null;
+        bool swapped = left.Count > right.Count;
+        IReadOnlyList<string> smaller = swapped ? right : left;
+        IReadOnlyList<string> larger = swapped ? left : right;
+
+        // 只存引用和行号。为字典容量取整、桶和最多 64 对公共行留出预算。
+        const int limit = 64;
+        if (64L * smaller.Count + 256 + limit * 2 * sizeof(int) > budget) return null;
+        var index = new Dictionary<string, int>(smaller.Count,
             comparison == StringComparison.Ordinal ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         for (int i = 0; i < smaller.Count; i++)
         {
             if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
-            index.Add(smaller[i]);
+            if (!index.TryAdd(smaller[i], i)) index[smaller[i]] = -1;
         }
+
+        // 只有所有可匹配行都能同时选中且各自位置唯一时，最长公共子序列才已确定。
+        // 否则交还 Myers，绝不把启发式锚点当作精确结果。
+        Span<(int Left, int Right)> matches = stackalloc (int, int)[limit];
+        int count = 0, previous = -1;
         for (int i = 0; i < larger.Count; i++)
         {
             if ((i & 1023) == 0) token.ThrowIfCancellationRequested();
-            if (index.Contains(larger[i])) return false;
+            if (!index.TryGetValue(larger[i], out int pos)) continue;
+            if (pos <= previous || count == limit) return null;
+            matches[count++] = swapped ? (i, pos) : (pos, i);
+            previous = pos;
         }
-        return true;
+        if (count == 0)
+            return new LineDiff(false, 0, 0, 1, 1, [new DiffHunk(HunkKind.Change, 1, left.Count, 1, right.Count)]);
+
+        var hunks = new List<DiffHunk>();
+        int x = 0, y = 0;
+        for (int i = 0; i <= count; i++)
+        {
+            (int nextX, int nextY) = i == count ? (left.Count, right.Count) : matches[i];
+            int del = nextX - x, add = nextY - y;
+            if (del != 0 || add != 0) hunks.Add(Gap(x + 1, del, y + 1, add));
+            x = nextX + 1;
+            y = nextY + 1;
+        }
+        return Summarize(hunks);
+    }
+
+    private static DiffHunk Gap(int leftStart, int leftCount, int rightStart, int rightCount)
+    {
+        HunkKind kind = leftCount == 0 ? HunkKind.Add : rightCount == 0 ? HunkKind.Delete : HunkKind.Change;
+        return new DiffHunk(kind, leftStart, leftCount, rightStart, rightCount);
     }
 
     private static List<Op> Myers(IReadOnlyList<string> a, IReadOnlyList<string> b,
@@ -232,12 +260,13 @@ internal static class LineDiffer
                 i++;
             }
 
-            HunkKind kind = leftCount > 0 && rightCount > 0
-                ? HunkKind.Change
-                : leftCount > 0 ? HunkKind.Delete : HunkKind.Add;
-            hunks.Add(new DiffHunk(kind, leftStart, leftCount, rightStart, rightCount));
+            hunks.Add(Gap(leftStart, leftCount, rightStart, rightCount));
         }
+        return Summarize(hunks);
+    }
 
+    private static LineDiff Summarize(List<DiffHunk> hunks)
+    {
         int added = 0, deleted = 0, changed = 0;
         foreach (DiffHunk hunk in hunks)
         {

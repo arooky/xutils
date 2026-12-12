@@ -115,6 +115,51 @@ public class ResourceTests(ITestOutputHelper output)
         Assert.Throws<OperationCanceledException>(() => LineDiffer.Compare([], [], cancellationToken: cancellation.Token));
     }
 
+    [Fact]
+    public void SparseGaps_KeepEveryBoundaryInEitherOrientation()
+    {
+        string[] a = ["L", "a", "b", "L", "L", "c", "L", "d"];
+        string[] b = ["A", "X", "b", "X", "C", "d", "Y", "Y", "Z"];
+        foreach (var comparison in new[] { StringComparison.Ordinal, StringComparison.OrdinalIgnoreCase })
+        {
+            AssertLegacy(a, b, comparison);
+            AssertLegacy(b, a, comparison);
+            AssertLegacy(a, ["b", "a", "c", "d"], comparison);
+            AssertLegacy(a, ["a", "a", "d"], comparison);
+            AssertLegacy(a, ["L", "d"], comparison);
+        }
+        foreach (int n in new[] { 63, 64, 65 })
+        {
+            string[] common = Enumerable.Range(0, n).Select(i => i.ToString()).ToArray();
+            AssertLegacy(["left", .. common], [.. common, "right"]);
+        }
+    }
+
+    [Fact]
+    public void SparseAndLocalEdits_ScaleAndKeepExactHunks()
+    {
+        const int n = 50000;
+        string[] a = Enumerable.Range(0, n).Select(i => $"L{i}").ToArray();
+        string[] b = Enumerable.Range(0, n).Select(i => $"R{i}").ToArray();
+        b[n / 2] = a[n / 2];
+        var timer = Stopwatch.StartNew();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        LineDiff sparse = LineDiffer.Compare(a, b);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        output.WriteLine($"稀疏共同 50000行/侧，分配={allocated}字节，耗时={timer.ElapsedMilliseconds}ms");
+        Assert.Equal(new[] { new DiffHunk(HunkKind.Change, 1, 25000, 1, 25000),
+            new DiffHunk(HunkKind.Change, 25002, 24999, 25002, 24999) }, sparse.Hunks);
+        Assert.True(allocated < 8 * 1024 * 1024);
+        b = a.ToArray();
+        b[n / 2] = "局部改动";
+        timer.Restart();
+        before = GC.GetAllocatedBytesForCurrentThread();
+        LineDiff local = LineDiffer.Compare(a, b);
+        allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        output.WriteLine($"局部修改 50000行/侧，分配={allocated}字节，耗时={timer.ElapsedMilliseconds}ms");
+        Assert.Equal(new DiffHunk(HunkKind.Change, 25001, 1, 25001, 1), Assert.Single(local.Hunks));
+    }
+
     private static void AssertLegacy(string[] left, string[] right, StringComparison comparison = StringComparison.Ordinal)
     {
         LegacyLineDiff expected = LegacyLineDiffer.Compare(left, right, comparison);

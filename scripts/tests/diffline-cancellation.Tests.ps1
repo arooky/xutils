@@ -37,7 +37,8 @@ try {
  $utf8=[Text.UTF8Encoding]::new($false,$true)
  $left=Join-Path $Root 'left.txt';$right=Join-Path $Root 'right.txt'
  [IO.File]::WriteAllText($left,((0..19999|ForEach-Object {"L$_"}) -join "`n"),$utf8)
- [IO.File]::WriteAllText($right,(((0..19998|ForEach-Object {"R$_"}) + 'L19999') -join "`n"),$utf8)
+ # 让公共行在右侧重复，确保触发需要取消的精确搜索。单个唯一公共行会在发信号前走完稀疏路径。
+ [IO.File]::WriteAllText($right,(((0..19997|ForEach-Object {"R$_"}) + 'L19999' + 'L19999') -join "`n"),$utf8)
  foreach($mode in @('compute','stdin')) {
   $start=[Diagnostics.ProcessStartInfo]::new($Exe)
   $start.UseShellExecute=$false;$start.CreateNoWindow=$false

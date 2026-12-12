@@ -299,8 +299,7 @@ public class LineDifferTests
     }
 
     /// <summary>
-    /// 两侧各 120 行且没有公共行：仍走 Myers。夹具只锁这一规模的时间和分配。
-    /// 编辑距离接近 n+m 时整幅 V 快照仍是平方内存，本测试不把更大输入标成已解决。
+    /// 两侧各 120 行且没有公共行，锁定无交集分支在这一规模的时间和分配。
     /// </summary>
     [Fact]
     public void LongDisjointDiff_BoundedFixture_StaysWithinBudget()
