@@ -54,7 +54,7 @@ VERSION_UPDATES = {
     "waitx": ("0.10.1", "0.11.0", 1),
     "watchfile": (r"0\.8\.1", r"0\.8\.4", 1),
     "whichx": ("0.7.0", "0.7.3", 1),
-    "logx": ("0.11.3", "0.14.0", 14),
+    "logx": ("0.11.3", "0.15.0", 14),
     "exitx": ("0.4.2", "0.4.3", 5),
 }
 REPORT_SCENARIOS = {
@@ -570,6 +570,25 @@ def verify_structure(original, run):
             $f = $o.result.stats.by_field
             $o.ok -and $o.result.matched -eq 2 -and $f.distinct -eq 1 -and $null -eq $f.top -and
                 $f.groups[0].type -ceq 'missing' -and $null -eq $f.groups[0].value -and $f.groups[0].count -eq 2
+        }
+
+    Invoke-Case -Name 'JSONL 比较两窗并识别新增组' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--compare-window','2026-11-19/2026-11-20','--compare-window','2026-11-20/2026-11-21','--group-by','level','--json',(Join-Path $structured 'app.jsonl')) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $c = $o.result.stats.comparison
+            $o.ok -and $o.result.matched -eq 1 -and $c.baseline.seconds -eq 86400 -and $c.current.seconds -eq 86400 -and
+                $c.totals.baseline_count -eq 0 -and $c.totals.current_count -eq 1 -and $c.totals.count_delta -eq 1 -and
+                $null -eq $c.totals.rate_change_pct -and $null -eq $c.totals.count_change_pct -and
+                $c.by_field.added -eq 1 -and $c.by_field.removed -eq 0 -and
+                $c.by_field.groups[0].value -ceq 'WARN' -and $c.by_field.groups[0].status -ceq 'added'
+        }
+
+    Invoke-Case -Name '比较窗口重叠' -Exe $Logx -Expect 3 `
+        -CliArgs @('--stats','--compare-window','2026-11-19/2026-11-21','--compare-window','2026-11-20/2026-11-22','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'invalid_input'
         }
 
     Invoke-Case -Name 'JSONL 时间桶与桶内排名' -Exe $Logx -Expect 0 `

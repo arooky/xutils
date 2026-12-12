@@ -98,6 +98,20 @@ logx --input-format jsonl --stats --bucket 5m --group-by service --top 1 --json 
 
 间隔按 Unix 纪元对齐，接受 1 秒至 24 小时的整秒间隔。最多 65536 个非空桶，桶内合计最多 65536 组及 4 MiB 组值。相同值出现在多个桶时按桶累计。超过限制时返回 3，可增大间隔或缩小范围。
 
+## 比较两个时段的速率和服务变化
+
+继续用上面的 `timed.jsonl`。比较 09:00 起的五分钟和 09:05 起的十分钟，按服务查看哪些类别新增或消失。
+
+```sh
+logx --input-format jsonl --stats --group-by service --compare-window 2026-12-12T09:00:00+08:00/2026-12-12T09:05:00+08:00 --compare-window 2026-12-12T09:05:00+08:00/2026-12-12T09:15:00+08:00 timed.jsonl
+```
+
+两段各命中一次，次数没有变化。后一段时长翻倍，每秒命中数下降 50%。09:05 的记录只进入后一段，api 消失，web 新增。web 在基线中没有命中，次数和速率仍显示差值，百分比显示“无基线”。最后一条没有时间，单独计数。此时 `-q` 给出含无时间记录的总命中数 3。
+
+加 `--json` 后，在 `result.stats.comparison.totals` 查看 `count_delta` 和 `rate_change_pct`。逐组结果在 `comparison.by_field.groups`，`status` 表示新增（added）、消失（removed）或两边均有（retained），`change` 给出对应差异，基线次数为零时两个百分比都是 null。`untimed` 统计无时间命中，`outside` 统计两窗以外和间隔内的命中。两者均计入全局统计。选作分组的值会显示在输出中，请避开敏感字段。
+
+也可以直接用日期比较相邻两天，例如 `logx --stats --compare-window 2026-12-11/2026-12-12 --compare-window 2026-12-12/2026-12-13 app.log`。日期取 UTC 零点，时分秒需精确到整秒且带时区。两段都包含起点、排除终点，先后有序、允许间隔，反向或重叠返回 3。计数按直接命中，速率按整个指定时段计算，采集中断也算在时长里。请指定两次 `--compare-window` 并加 `--stats`，不要同时传 `--since`、`--until`、`--top`、`--bucket` 或 `-f`，组合错误返回 2。沿用全局的 65536 组与 4 MiB 组值上限，超过限制返回 3。
+
 ## 从文件时间查到事件时间
 
 [recentx](recentx.md) 筛选文件的时间，logx 筛选文件内每条事件的时间。以 UTC+08:00 的 09:00 至 10:00 为例，两条命令都包含起点并排除 10:00。

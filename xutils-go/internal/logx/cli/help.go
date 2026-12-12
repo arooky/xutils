@@ -44,6 +44,7 @@ const helpExamples = `示例：筛选已有日志
   logx --input-format jsonl --field level=WARN --stats samples/fixtures/logx-jsonl/app.jsonl
   logx --input-format jsonl --stats --group-by level --top 5 samples/fixtures/logx-jsonl/app.jsonl
   logx --stats --bucket 5m samples/fixtures/logx/app.log
+  logx --stats --compare-window 2026-07-26/2026-07-27 --compare-window 2026-07-27/2026-07-28 samples/fixtures/logx/app.log
   logx --completion bash
 
 示例：跟随追加日志
@@ -59,10 +60,14 @@ const helpExamples = `示例：筛选已有日志
 const helpDetails = `输入与输出：
   --input-format 默认 text，jsonl 每个非空行须为一个对象；与 --json 输出独立。
   JSONL 默认字段为 time / level / msg；映射只接受顶层字面键。
-  时间窗包含上下界，日期按 UTC 解释，--until 日期包含整天。相对时间从启动时刻计算，跟随期间不滚动。
+  --since 与 --until 的时间窗包含上下界，日期按 UTC 解释，--until 日期包含整天。相对时间从启动时刻计算，跟随期间不滚动。
   --contains / --regex 只匹配提取后的消息；多个筛选条件同时满足才命中。
   --field 区分大小写，比较字符串、数字原文或布尔值，缺键和 null 不命中。
   --stats 仅用于静态查询，按级别和来源统计直接命中。加 -q 只给命中总数。
+  --compare-window START/END 需与 --stats 同用，先基线后当前，两窗不能重叠。
+  每窗含起点、不含终点。边界为 UTC 日期零点或带时区的 RFC3339 整秒时间。
+  按整窗秒数计算速率，基线为零时百分比为空。无时间及窗外命中单列。
+  --group-by 可列出新增和消失组。比较时不能使用 --since、--until、--bucket 或 --top。
   --bucket 每隔指定秒数汇总，按 UTC 从 Unix 纪元对齐，含起点、不含终点。
   只列非空桶，无时间命中单列。可逐桶分组排名，最多 65536 个桶。
   桶内合计最多 65536 组、4 MiB 组值。超限时增大间隔或缩小时间范围。
@@ -94,5 +99,5 @@ var helpOptionGroups = []struct {
 	{"输入选项", []string{"input-format", "time-field", "level-field", "message-field", "exclude"}},
 	{"筛选与上下文选项", []string{"level", "since", "until", "contains", "regex", "field", "after-context", "before-context", "context"}},
 	{"跟随选项", []string{"follow", "idle-timeout", "timeout"}},
-	{"输出与通用选项", []string{"stats", "bucket", "group-by", "top", "json", "quiet", "verbose", "no-color", "help", "version", "completion"}},
+	{"输出与通用选项", []string{"stats", "bucket", "compare-window", "group-by", "top", "json", "quiet", "verbose", "no-color", "help", "version", "completion"}},
 }

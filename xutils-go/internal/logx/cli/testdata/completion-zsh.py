@@ -51,6 +51,7 @@ try:
     receive(b"READY> ")
     for query, expected in [
         ("logx --buck", "logx --bucket"),
+        ("logx --compare-w", "logx --compare-window"),
         ("logx --group-b", "logx --group-by"),
         ("logx --top", "logx --top"),
         ("logx --complet", "logx --completion"),

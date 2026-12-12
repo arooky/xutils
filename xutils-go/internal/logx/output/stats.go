@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/xutils/xutils-go/internal/logx/core"
 )
@@ -57,20 +58,80 @@ func WriteStats(w io.Writer, r *core.LogReport, quiet bool) error {
 			}
 		}
 	}
+	if c := r.Stats.Comparison; c != nil {
+		return writeComparison(w, c)
+	}
 	return nil
 }
 
 func writeGroups(w io.Writer, groups []core.Group) error {
 	for _, row := range groups {
-		value := "-"
-		if row.Value != nil {
-			value = *row.Value
-			if row.Type == "string" {
-				value = strconv.Quote(value)
-			}
-		}
+		value := groupValue(row.Type, row.Value)
 		if _, err := fmt.Fprintf(w, "分组\t%s\t%s\t%d\n", row.Type, value, row.Count); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func groupValue(kind string, value *string) string {
+	if value == nil {
+		return "-"
+	}
+	if kind == "string" {
+		return strconv.Quote(*value)
+	}
+	return *value
+}
+
+func percent(p *float64) string {
+	if p == nil {
+		return "无基线"
+	}
+	return strconv.FormatFloat(*p, 'g', 6, 64) + "%"
+}
+
+func writeChange(w io.Writer, d core.WindowChange) error {
+	_, err := fmt.Fprintf(w, "次数\t%d → %d\t差值 %+d\t变化 %s\n每秒\t%.6g → %.6g\t差值 %+.6g\t变化 %s\n",
+		d.BaselineCount, d.CurrentCount, d.CountDelta, percent(d.CountChangePct),
+		d.BaselinePerSecond, d.CurrentPerSecond, d.PerSecondDelta, percent(d.RateChangePct))
+	return err
+}
+
+func writeComparison(w io.Writer, c *core.Comparison) error {
+	for i, window := range []core.Window{c.Baseline, c.Current} {
+		label := "基线"
+		if i == 1 {
+			label = "当前"
+		}
+		if _, err := fmt.Fprintf(w, "%s\t[%s, %s)\t%d 秒\n", label, window.Start.Format(time.RFC3339), window.End.Format(time.RFC3339), window.Seconds); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintf(w, "总体差异\t无时间 %d 次命中\t窗外 %d 次命中\n", c.Untimed, c.Outside); err != nil {
+		return err
+	}
+	if err := writeChange(w, c.Totals); err != nil {
+		return err
+	}
+	if f := c.ByField; f != nil {
+		if _, err := fmt.Fprintf(w, "字段差异\t%q\t新增 %d 组\t消失 %d 组\n", f.Field, f.Added, f.Removed); err != nil {
+			return err
+		}
+		for _, group := range f.Groups {
+			status := "两窗均有"
+			switch group.Status {
+			case "added":
+				status = "新增"
+			case "removed":
+				status = "消失"
+			}
+			if _, err := fmt.Fprintf(w, "%s\t%s\t%s\n", status, group.Type, groupValue(group.Type, group.Value)); err != nil {
+				return err
+			}
+			if err := writeChange(w, group.Change); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

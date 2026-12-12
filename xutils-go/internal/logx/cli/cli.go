@@ -28,6 +28,7 @@ type Options struct {
 	Stats         bool
 	Top           *int
 	BucketSeconds int64
+	Comparison    *core.Comparison
 	JSON          bool
 	Quiet         bool
 	Verbose       int
@@ -223,6 +224,7 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 		scanWindow = core.Context{}
 		stats = core.NewStats(opts.Input.GroupBy, opts.Top)
 		stats.SetBucket(opts.BucketSeconds)
+		stats.Comparison = opts.Comparison
 		emit = stats.Add
 	}
 	out := core.ScanFilesTo(paths, files, stdin, filter, opts.Exclude, scanWindow, opts.Input, emit)
@@ -311,6 +313,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	fs.StringArrayVar(&opts.Fields, "field", nil, "JSONL 顶层字段 KEY=VALUE，可重复，全部满足才命中")
 	fs.BoolVar(&opts.Stats, "stats", false, "只统计直接命中的级别与来源（静态查询）")
+	windows := fs.StringArray("compare-window", nil, "比较两个时间段的次数和每秒速率，按先后两次传入 START/END")
 	buckets := fs.StringArray("bucket", nil, "静态统计的时间间隔，1s 到 24h 的整秒值，例如 5m")
 	groups := fs.StringArray("group-by", nil, "JSONL 静态统计按顶层字面键分组")
 	tops := fs.StringArray("top", nil, "仅展示前 N 个字段组，1..65536，默认全部")
@@ -355,6 +358,16 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	}
 	if opts.Stats && opts.Follow {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--stats 不能与 -f / --follow 同用"}, core.ExitUsage), true
+	}
+	if len(*windows) > 0 {
+		if !opts.Stats || fs.Changed("since") || fs.Changed("until") || fs.Changed("bucket") || fs.Changed("top") {
+			return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--compare-window 需要 --stats，不能与 --since、--until、--bucket 或 --top 同用"}, core.ExitUsage), true
+		}
+		comparison, errObj := core.ParseComparison(*windows)
+		if errObj != nil {
+			return opts, nil, emitFatal(stdout, stderr, opts, errObj, core.ExitFor(errObj)), true
+		}
+		opts.Comparison = comparison
 	}
 	seconds, bucketErr := core.ParseBucket(*buckets, opts.Stats)
 	if bucketErr != nil {

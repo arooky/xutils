@@ -15,12 +15,13 @@ const (
 
 // Stats 只累计直接命中。计数表保留类型，输出用排序后的切片。
 type Stats struct {
-	ByLevel  map[string]int `json:"by_level"`
-	BySource map[string]int `json:"by_source"`
-	ByField  *FieldStats    `json:"by_field,omitempty"`
-	ByTime   *TimeStats     `json:"by_time,omitempty"`
-	counts   map[groupKey]int
-	keyBytes int
+	ByLevel    map[string]int `json:"by_level"`
+	BySource   map[string]int `json:"by_source"`
+	ByField    *FieldStats    `json:"by_field,omitempty"`
+	ByTime     *TimeStats     `json:"by_time,omitempty"`
+	Comparison *Comparison    `json:"comparison,omitempty"`
+	counts     map[groupKey]int
+	keyBytes   int
 }
 
 type FieldStats struct {
@@ -117,6 +118,9 @@ func (s *Stats) Add(ev Event) *Error {
 			return err
 		}
 	}
+	if s.Comparison != nil {
+		s.Comparison.add(ev, s.ByField != nil)
+	}
 	s.ByLevel[ev.Level]++
 	s.BySource[ev.Path]++
 	return nil
@@ -206,5 +210,8 @@ func (s *Stats) Finish() {
 	}
 	if s.ByTime != nil {
 		s.ByTime.finish(s.ByField)
+	}
+	if s.Comparison != nil {
+		s.Comparison.finish(s.ByField)
 	}
 }
