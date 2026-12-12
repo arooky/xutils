@@ -140,6 +140,11 @@ func FormatFilter(report *core.LogReport) string {
 	if report != nil && report.Regex != nil {
 		line += " regex=" + *report.Regex
 	}
+	if report != nil {
+		for _, field := range report.Fields {
+			line += " field=" + strconv.Quote(field)
+		}
+	}
 	if report != nil && report.BeforeContext != nil {
 		line += fmt.Sprintf(" before_context=%d", *report.BeforeContext)
 	}

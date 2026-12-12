@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"fmt"
 	"regexp"
 	"strings"
@@ -58,7 +59,7 @@ var levelRank = map[string]int{
 // 调用方保留输入字节的所有权；Extractor 只复制进 pending，不关闭任何 Reader。
 type Extractor struct {
 	input   Input
-	pending string
+	pending []byte
 	lineNo  int
 	prev    *Event
 	bomDone bool
@@ -91,75 +92,34 @@ func (in Input) extractLoaded(text string) ([]Event, *Error) {
 // 块尾的 CR 先挂起，避免 CRLF 被拆到两次 Read 时变成两行。
 // 行首 BOM 在字节拼齐后剥离一次；半个合法字符留到后续块，不在这里判非法。
 func (x *Extractor) Push(chunk string) ([]Event, *Error) {
-	if strings.IndexByte(chunk, 0) >= 0 || strings.IndexByte(x.pending, 0) >= 0 {
+	if strings.IndexByte(chunk, 0) >= 0 {
 		return nil, &Error{Code: CodeBinaryFile, Message: "二进制文件（含 NUL）"}
 	}
-	x.pending += chunk
-	x.stripLeadingBOM()
-	return x.takeComplete()
-}
-
-func (x *Extractor) stripLeadingBOM() {
-	if x.bomDone {
-		return
+	// 只扫描新到的字节和上一块末尾的 CR。长行跨块时不重复复制、重扫前缀。
+	start := len(x.pending)
+	if start > 0 && x.pending[start-1] == '\r' {
+		start--
 	}
-	if strings.HasPrefix(x.pending, utf8BOM) {
-		x.pending = strings.TrimPrefix(x.pending, utf8BOM)
-		x.bomDone = true
-		return
-	}
-	if !strings.HasPrefix(utf8BOM, x.pending) {
-		x.bomDone = true
-	}
-}
-
-// Flush 把未完成的最后一行当成完整行（无结尾换行仍计入）。
-func (x *Extractor) Flush() ([]Event, *Error) {
-	if strings.IndexByte(x.pending, 0) >= 0 {
-		return nil, &Error{Code: CodeBinaryFile, Message: "二进制文件（含 NUL）"}
-	}
-	x.stripLeadingBOM()
-	line := strings.TrimSuffix(x.pending, "\r")
-	x.pending = ""
-	if line == "" {
-		return nil, nil
-	}
-	ev, ok, err := x.emitLine(line)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, nil
-	}
-	return []Event{ev}, nil
-}
-
-func (x *Extractor) takeComplete() ([]Event, *Error) {
-	s := x.pending
-	holdCR := false
-	if strings.HasSuffix(s, "\r") {
-		s = s[:len(s)-1]
-		holdCR = true
-	}
-	s = strings.ReplaceAll(s, "\r\n", "\n")
-	s = strings.ReplaceAll(s, "\r", "\n")
-	idx := strings.LastIndexByte(s, '\n')
-	if idx < 0 {
-		x.pending = s
-		if holdCR {
-			x.pending += "\r"
+	x.pending = append(x.pending, chunk...)
+	var out []Event
+	for start < len(x.pending) {
+		i := bytes.IndexAny(x.pending[start:], "\r\n")
+		if i < 0 {
+			break
 		}
-		return nil, nil
-	}
-	head := s[:idx]
-	x.pending = s[idx+1:]
-	if holdCR {
-		x.pending += "\r"
-	}
-	parts := strings.Split(head, "\n")
-	out := make([]Event, 0, len(parts))
-	for _, line := range parts {
-		ev, ok, err := x.emitLine(line)
+		i += start
+		n := i + 1
+		if x.pending[i] == '\r' {
+			if n == len(x.pending) {
+				break
+			}
+			if x.pending[n] == '\n' {
+				n++
+			}
+		}
+		ev, ok, err := x.emitLine(x.firstLine(string(x.pending[:i])))
+		x.pending = x.pending[n:]
+		start = 0
 		if err != nil {
 			return out, err
 		}
@@ -167,7 +127,33 @@ func (x *Extractor) takeComplete() ([]Event, *Error) {
 			out = append(out, ev)
 		}
 	}
+	if len(x.pending) == 0 {
+		x.pending = nil
+	}
 	return out, nil
+}
+
+// 等首个物理行拼齐后才移除 BOM，避免将分块的 UTF-8 前缀误当成正文。
+func (x *Extractor) firstLine(s string) string {
+	if x.bomDone {
+		return s
+	}
+	x.bomDone = true
+	return strings.TrimPrefix(s, utf8BOM)
+}
+
+// Flush 把未完成的最后一行当成完整行（无结尾换行仍计入）。
+func (x *Extractor) Flush() ([]Event, *Error) {
+	line := strings.TrimSuffix(x.firstLine(string(x.pending)), "\r")
+	x.pending = nil
+	if line == "" {
+		return nil, nil
+	}
+	ev, ok, err := x.emitLine(line)
+	if err != nil || !ok {
+		return nil, err
+	}
+	return []Event{ev}, nil
 }
 
 func (x *Extractor) emitLine(line string) (Event, bool, *Error) {

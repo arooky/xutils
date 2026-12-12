@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:logx:output:0.12",
+  "title": "Logx 0.12 静态输出与跟随事件",
+  "description": "每次校验一个完整对象。跟随模式逐行使用 #/$defs/line 校验。计数关系和跨行顺序由行为测试约束。",
+  "$ref": "#/$defs/envelope",
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "count": { "type": "integer", "minimum": 0 },
+    "time": { "type": ["string", "null"], "minLength": 1 },
+    "severity": { "enum": ["trace", "debug", "info", "warn", "error", "fatal"] },
+    "level": { "anyOf": [{ "$ref": "#/$defs/severity" }, { "const": "unknown" }] },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": {
+          "enum": ["usage_error", "invalid_record", "invalid_input", "invalid_encoding", "binary_file",
+                   "not_a_file", "not_found", "permission_denied", "io_error", "timeout"]
+        },
+        "message": { "$ref": "#/$defs/text" }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": ["path", "line", "timestamp", "level", "message", "raw"],
+      "properties": {
+        "path": { "$ref": "#/$defs/text" },
+        "line": { "type": "integer", "minimum": 1 },
+        "timestamp": { "$ref": "#/$defs/time" },
+        "level": { "$ref": "#/$defs/level" },
+        "message": { "type": "string" },
+        "raw": { "type": "string" },
+        "role": { "enum": ["match", "context"] }
+      }
+    },
+    "stats": {
+      "type": "object",
+      "required": ["by_level", "by_source"],
+      "properties": {
+        "by_level": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/level" },
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        },
+        "by_source": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/text" },
+          "additionalProperties": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["path", "paths", "scanned", "matched", "level", "since", "until", "exclude", "events"],
+      "properties": {
+        "path": { "$ref": "#/$defs/text" },
+        "paths": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
+        "scanned": { "$ref": "#/$defs/count" },
+        "matched": { "$ref": "#/$defs/count" },
+        "level": { "anyOf": [{ "$ref": "#/$defs/severity" }, { "type": "null" }] },
+        "since": { "$ref": "#/$defs/time" },
+        "until": { "$ref": "#/$defs/time" },
+        "contains": { "$ref": "#/$defs/text" },
+        "regex": { "$ref": "#/$defs/text" },
+        "fields": { "type": "array", "minItems": 1, "items": { "type": "string", "pattern": "^[^=]+=" } },
+        "before_context": { "$ref": "#/$defs/count" },
+        "after_context": { "$ref": "#/$defs/count" },
+        "exclude": { "type": ["array", "null"], "minItems": 1, "items": { "$ref": "#/$defs/text" } },
+        "stats": { "$ref": "#/$defs/stats" },
+        "events": { "type": "array", "items": { "$ref": "#/$defs/event" } }
+      },
+      "dependentSchemas": {
+        "stats": { "properties": { "events": { "maxItems": 0 } } }
+      },
+      "if": { "anyOf": [{ "required": ["before_context"] }, { "required": ["after_context"] }] },
+      "then": { "properties": { "events": { "items": { "required": ["role"] } } } },
+      "else": { "properties": { "events": { "items": { "not": { "required": ["role"] } } } } }
+    },
+    "envelope": {
+      "type": "object",
+      "required": ["tool", "command", "version", "ok", "result", "error"],
+      "properties": {
+        "tool": { "const": "logx" },
+        "command": { "const": "logx" },
+        "version": { "const": "0.12.0" },
+        "ok": { "type": "boolean" }
+      },
+      "if": { "properties": { "ok": { "const": true } } },
+      "then": { "properties": { "result": { "$ref": "#/$defs/result" }, "error": { "type": "null" } } },
+      "else": { "properties": { "result": { "type": "null" }, "error": { "$ref": "#/$defs/error" } } }
+    },
+    "line": {
+      "$ref": "#/$defs/envelope",
+      "properties": {
+        "result": {
+          "not": { "type": "object", "required": ["stats"] },
+          "properties": { "events": { "minItems": 1, "maxItems": 1 } }
+        }
+      }
+    }
+  }
+}

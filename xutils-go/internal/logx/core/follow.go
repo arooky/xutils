@@ -1,6 +1,8 @@
 package core
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -12,13 +14,15 @@ const defaultFollowPoll = 50 * time.Millisecond
 
 // FollowCtl 控制 -f 的停止条件与时钟。墙钟和休眠都是 I/O，由调用方注入。
 type FollowCtl struct {
-	Input   Input
-	Idle    time.Duration
-	Timeout time.Duration
-	Poll    time.Duration
-	Sleep   func(d time.Duration)
-	Now     func() time.Time
-	Stop    <-chan struct{}
+	// StreamOnly 仅在调用方已逐事件消费时启用，默认仍收集完整报告。
+	StreamOnly bool
+	Input      Input
+	Idle       time.Duration
+	Timeout    time.Duration
+	Poll       time.Duration
+	Sleep      func(d time.Duration)
+	Now        func() time.Time
+	Stop       <-chan struct{}
 	// Abort 是调用方遇到不可恢复的输出错误时使用的额外停止源。
 	Abort <-chan struct{}
 	// OnEvent 每条新匹配事件回调一次。scanned / matched 为发出时的累计值。
@@ -50,8 +54,9 @@ func (c FollowCtl) stopped() bool {
 }
 
 type followAcc struct {
-	displays []string
-	scanned  int
+	streamOnly bool
+	displays   []string
+	scanned    int
 	// matched 是已输出事件：未启用上下文时只有直接命中，启用时含 context。
 	matched []Event
 	direct  int
@@ -85,7 +90,9 @@ func (a *followAcc) emit(ev Event) {
 	if ev.Role != RoleContext {
 		a.direct++
 	}
-	a.matched = append(a.matched, ev)
+	if !a.streamOnly {
+		a.matched = append(a.matched, ev)
+	}
 	if a.onEvent != nil {
 		a.onEvent(ev, a.scanned, a.direct)
 	}
@@ -177,61 +184,17 @@ func (t *fileTail) resetStream() {
 
 func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclude []string, ctx Context) Outcome {
 	acc := &followAcc{
-		displays: append([]string(nil), userPaths...),
-		filter:   filter,
-		ctx:      ctx,
-		exclude:  exclude,
-		onEvent:  nil,
-		matched:  []Event{},
+		streamOnly: ctl.StreamOnly,
+		displays:   append([]string(nil), userPaths...),
+		filter:     filter,
+		ctx:        ctx,
+		exclude:    exclude,
+		onEvent:    ctl.OnEvent,
+		matched:    []Event{},
 	}
-	tails := make([]*fileTail, 0, len(files))
-	initial := make([][]Event, len(files))
-
-	for i, path := range files {
-		t, events, errObj := openTail(path, i, ctl.Input)
-		if errObj != nil {
-			return Outcome{ExitCode: exitFor(errObj), Err: errObj}
-		}
-		t.win = acc.newWindow()
-		tails = append(tails, t)
-		for j := range events {
-			events[j].Path = t.display
-			events[j].FileIndex = i
-		}
-		initial[i] = events
-	}
-
-	// 初始阶段沿用静态算法：每个文件先选窗口再多文件合并；随后静默重放建立跟随起点。
-	var snap []Event
-	scanned := 0
-	for i, events := range initial {
-		scanned += len(events)
-		chosen, direct := SelectContext(events, filter, ctx)
-		snap = append(snap, chosen...)
-		acc.direct += direct
-		if w := tails[i].win; w != nil {
-			for _, ev := range events {
-				w.Push(ev, filter.Match(ev))
-			}
-		}
-	}
-	if snap == nil {
-		snap = []Event{}
-	}
-	if len(files) > 1 {
-		sortMatched(snap)
-	}
-	acc.scanned = scanned
-	acc.matched = snap
-	acc.onEvent = ctl.OnEvent
-	if ctl.OnEvent != nil {
-		hits := 0
-		for _, ev := range snap {
-			if ev.Role != RoleContext {
-				hits++
-			}
-			ctl.OnEvent(ev, acc.scanned, hits)
-		}
+	tails, errObj := initialTails(files, ctl, acc)
+	if errObj != nil {
+		return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 	}
 
 	start := ctl.now()
@@ -254,18 +217,15 @@ func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclud
 
 		grew := false
 		for _, t := range tails {
-			events, errObj, n := t.readNew()
+			n, errObj := t.readNew(acc, ctl.Abort)
 			if errObj != nil {
-				if ctl.Input.Format == "jsonl" {
-					acc.addRaw(events, t.display, t.index, t.win)
-				}
 				return Outcome{ExitCode: exitFor(errObj), Err: errObj}
 			}
 			if n > 0 {
 				grew = true
-				if errObj := acc.addRaw(events, t.display, t.index, t.win); errObj != nil {
-					return Outcome{ExitCode: exitFor(errObj), Err: errObj}
-				}
+			}
+			if stopClosed(ctl.Abort) {
+				return followOutcome(acc, ExitOK, nil)
 			}
 		}
 		if grew {
@@ -280,76 +240,128 @@ func followFiles(userPaths, files []string, filter Filter, ctl FollowCtl, exclud
 	}
 }
 
-func openTail(path string, index int, input Input) (*fileTail, []Event, *Error) {
+// 初始阶段校验所有文件再输出。窗口只推进一次，同一状态直接延续至追加阶段。
+func initialTails(files []string, ctl FollowCtl, acc *followAcc) (tails []*fileTail, failure *Error) {
+	store := NewEventStore(len(files) > 1)
+	defer func() {
+		if err := store.Close(); err != nil && failure == nil {
+			failure = storeError(err)
+		}
+	}()
+	var writeErr *Error
+	stage := followAcc{filter: acc.filter, ctx: acc.ctx, streamOnly: true}
+	stage.onEvent = func(ev Event, _, _ int) {
+		if writeErr == nil {
+			writeErr = store.Add(ev)
+		}
+	}
+	for i, path := range files {
+		t, err := openTail(path, i, ctl.Input, stage.newWindow(), func(t *fileTail, events []Event) *Error {
+			stage.addRaw(events, t.display, t.index, t.win)
+			return writeErr
+		})
+		if err != nil {
+			return nil, err
+		}
+		tails = append(tails, t)
+	}
+	acc.scanned = stage.scanned
+	if err := store.Replay(func(ev Event) error {
+		if stopClosed(ctl.Abort) {
+			return errOutputStopped
+		}
+		acc.emit(ev)
+		return nil
+	}); err != nil && err != errOutputStopped {
+		return nil, storeError(err)
+	}
+	return tails, nil
+}
+
+var errOutputStopped = errors.New("输出已停止")
+
+const followChunk = 64 << 10
+
+// readRange 固定本次观察到的范围，下一次轮询从其结尾继续。
+// 即使前段记录非法，也要保留整批含 NUL 时二进制错误优先的既有语义。
+func (t *fileTail) readRange(f io.Reader, length int64, consume func([]Event) *Error) *Error {
+	buf := make([]byte, min(int64(followChunk), length))
+	var first *Error
+	for length > 0 {
+		n, err := io.ReadFull(f, buf[:min(length, int64(len(buf)))])
+		if err != nil {
+			return &Error{Code: CodeIOError, Message: fmt.Sprintf("读取失败：'%s'：%v", t.path, err)}
+		}
+		length -= int64(n)
+		t.offset += int64(n)
+		if bytes.IndexByte(buf[:n], 0) >= 0 {
+			return &Error{Code: CodeBinaryFile, Message: fmt.Sprintf("二进制文件（含 NUL）：'%s'", t.path)}
+		}
+		if first != nil {
+			continue
+		}
+		events, problem := t.ext.Push(string(buf[:n]))
+		if err := consume(events); err != nil {
+			return err
+		}
+		if problem != nil {
+			first = problem
+			if first.Code == CodeInvalidEncoding {
+				first.Message = fmt.Sprintf("非法 UTF-8：'%s'", t.path)
+			}
+		}
+	}
+	return first
+}
+
+func openTail(path string, index int, input Input, win *StreamWindow, consume func(*fileTail, []Event) *Error) (*fileTail, *Error) {
 	if strings.TrimSpace(path) == "" {
-		return nil, nil, &Error{Code: CodeInvalidInput, Message: "路径为空"}
+		return nil, &Error{Code: CodeInvalidInput, Message: "路径为空"}
 	}
 	info, err := os.Stat(path)
 	if err != nil {
-		return nil, nil, classifyStat(path, err)
+		return nil, classifyStat(path, err)
 	}
 	if info.IsDir() || !info.Mode().IsRegular() {
-		return nil, nil, &Error{Code: CodeNotAFile, Message: fmt.Sprintf("不是普通文件：'%s'", path)}
+		return nil, &Error{Code: CodeNotAFile, Message: fmt.Sprintf("不是普通文件：'%s'", path)}
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, nil, classifyStat(path, err)
+		return nil, classifyStat(path, err)
 	}
 	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil {
-		return nil, nil, classifyStat(path, err)
+		return nil, classifyStat(path, err)
 	}
 	if opened.IsDir() || !opened.Mode().IsRegular() {
-		return nil, nil, &Error{Code: CodeNotAFile, Message: fmt.Sprintf("不是普通文件：'%s'", path)}
+		return nil, &Error{Code: CodeNotAFile, Message: fmt.Sprintf("不是普通文件：'%s'", path)}
 	}
-	raw, err := io.ReadAll(f)
-	if err != nil {
-		return nil, nil, classifyStat(path, err)
+	t := &fileTail{ext: Extractor{input: input}, path: path, display: path,
+		index: index, ident: opened, win: win}
+	if err := t.readRange(f, opened.Size(), func(batch []Event) *Error { return consume(t, batch) }); err != nil {
+		return nil, err
 	}
-	if strings.IndexByte(string(raw), 0) >= 0 {
-		return nil, nil, &Error{Code: CodeBinaryFile, Message: fmt.Sprintf("二进制文件（含 NUL）：'%s'", path)}
-	}
-	// 不在整文件上 utf8.Valid：末尾可能是尚未写完的多字节字符，交给 Extractor 缓冲。
-	// 完整行里的非法/截断序列仍在切行时拒绝，不替换成 U+FFFD。
-	// ident 取已打开句柄，保证身份与读到的字节是同一文件。
-	t := &fileTail{
-		ext:     Extractor{input: input},
-		path:    path,
-		display: path,
-		index:   index,
-		offset:  int64(len(raw)),
-		ident:   opened,
-	}
-	events, errObj := t.ext.Push(string(raw))
-	if errObj != nil {
-		if errObj.Code == CodeBinaryFile {
-			errObj.Message = fmt.Sprintf("二进制文件（含 NUL）：'%s'", path)
-		} else if errObj.Code == CodeInvalidEncoding {
-			errObj.Message = fmt.Sprintf("非法 UTF-8：'%s'", path)
-		}
-		return nil, nil, errObj
-	}
-	return t, events, nil
+	return t, nil
 }
 
-func (t *fileTail) readNew() (events []Event, errObj *Error, n int64) {
+func (t *fileTail) readNew(acc *followAcc, abort <-chan struct{}) (n int64, errObj *Error) {
 	info, err := os.Stat(t.path)
 	if err != nil {
-		return nil, classifyStat(t.path, err), 0
+		return 0, classifyStat(t.path, err)
 	}
 	// 同一文件且尺寸未变：不打开。追加（变大）与原文件截断（变小）走下面的读取。
 	if t.ident != nil && os.SameFile(t.ident, info) && info.Size() == t.offset {
-		return nil, nil, 0
+		return 0, nil
 	}
 	f, err := os.Open(t.path)
 	if err != nil {
-		return nil, classifyStat(t.path, err), 0
+		return 0, classifyStat(t.path, err)
 	}
 	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil {
-		return nil, classifyStat(t.path, err), 0
+		return 0, classifyStat(t.path, err)
 	}
 	if t.ident == nil || !os.SameFile(t.ident, opened) {
 		// 路径已指向另一个文件：丢掉旧文件未完成片段与上下文状态，从字节 0 重读。
@@ -361,30 +373,41 @@ func (t *fileTail) readNew() (events []Event, errObj *Error, n int64) {
 	}
 	size := opened.Size()
 	if size == t.offset {
-		return nil, nil, 0
+		return 0, nil
 	}
 	if _, err := f.Seek(t.offset, io.SeekStart); err != nil {
-		return nil, &Error{Code: CodeIOError, Message: fmt.Sprintf("读取失败：'%s'：%v", t.path, err)}, 0
+		return 0, &Error{Code: CodeIOError, Message: fmt.Sprintf("读取失败：'%s'：%v", t.path, err)}
 	}
-	buf := make([]byte, size-t.offset)
-	if _, err := io.ReadFull(f, buf); err != nil {
-		return nil, &Error{Code: CodeIOError, Message: fmt.Sprintf("读取失败：'%s'：%v", t.path, err)}, 0
-	}
-	n = int64(len(buf))
-	t.offset = size
-	if strings.IndexByte(string(buf), 0) >= 0 {
-		return nil, &Error{Code: CodeBinaryFile, Message: fmt.Sprintf("二进制文件（含 NUL）：'%s'", t.path)}, 0
-	}
-	events, errObj = t.ext.Push(string(buf))
-	if errObj != nil {
-		if errObj.Code == CodeBinaryFile {
-			errObj.Message = fmt.Sprintf("二进制文件（含 NUL）：'%s'", t.path)
-		} else if errObj.Code == CodeInvalidEncoding {
-			errObj.Message = fmt.Sprintf("非法 UTF-8：'%s'", t.path)
+	n = size - t.offset
+	// 一次追加也是一个校验批次。大批量临时溢写，不能先发布随后因 NUL 被拒绝的前缀。
+	store := NewEventStore(false)
+	defer func() {
+		if err := store.Close(); err != nil && errObj == nil {
+			errObj = storeError(err)
 		}
-		return events, errObj, n
+	}()
+	errObj = t.readRange(f, n, func(events []Event) *Error {
+		for _, ev := range events {
+			if err := store.Add(ev); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if errObj != nil && !(t.ext.input.Format == "jsonl" &&
+		(errObj.Code == CodeInvalidRecord || errObj.Code == CodeInvalidEncoding)) {
+		return 0, errObj
 	}
-	return events, nil, n
+	if err := store.Replay(func(ev Event) error {
+		if stopClosed(abort) {
+			return errOutputStopped
+		}
+		acc.addRaw([]Event{ev}, t.display, t.index, t.win)
+		return nil
+	}); err != nil && err != errOutputStopped {
+		return 0, storeError(err)
+	}
+	return n, errObj
 }
 
 func flushTails(tails []*fileTail, acc *followAcc) *Error {
@@ -410,12 +433,13 @@ func followStdin(stdin io.Reader, filter Filter, ctl FollowCtl, exclude []string
 		stdin = os.Stdin
 	}
 	acc := &followAcc{
-		displays: []string{"-"},
-		matched:  []Event{},
-		filter:   filter,
-		ctx:      ctx,
-		exclude:  exclude,
-		onEvent:  ctl.OnEvent,
+		streamOnly: ctl.StreamOnly,
+		displays:   []string{"-"},
+		matched:    []Event{},
+		filter:     filter,
+		ctx:        ctx,
+		exclude:    exclude,
+		onEvent:    ctl.OnEvent,
 	}
 	win := acc.newWindow()
 	// stdin 由调用方拥有：这里只读，不 Close。Stop/超时后读协程在下一次 Read 返回时退出，避免堵在发送上。

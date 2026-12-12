@@ -1,10 +1,32 @@
 # logx — 文本与 JSONL 日志事件抽取器
 
-> 状态：v0.11.4 日常使用补丁 · 技术栈：Go · 版本目标：0.11.4
+> 状态：v0.12.0 结构化筛选与统计 · 技术栈：Go · 版本目标：0.12.0
 
 [日常用法与示例](../user/tools/logx.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约
+
+## v0.12.0 结构化筛选、静态统计与补全
+
+面向从一批日志里查出特定服务的事件、判断错误集中在哪份文件的任务。沿用单一事件模型。与 `jq select` 和 `grep -c` 的使用场景相近，只支持顶层等值条件和固定分组，避免要求调用者写查询表达式。缺省仍输出原有时间线和 JSON 结构。跟随时分块读取、初始快照、资源上界及回归见[跟随模式设计](logx-follow.md)。
+
+### 按 JSONL 字段筛选
+
+`logx --input-format jsonl --field service=api --field status=503 -`。仅限显式 JSONL 输入。可重复，所有条件与原筛选条件取交集。静态、跟随和上下文使用同一直接命中判定。先按原规则验证完整记录，即使字段不匹配也不能略过坏记录。
+
+按第一个 `=` 分割，左侧为非空顶层字面键，点无特殊含义，右侧可为空或包含 `=`。两侧保留空白，区分大小写。按原对象解析器解码，重复键取最后一个值。字符串比较解码后文本，数字比较原始 JSON 写法（`1` 和 `1.0` 不同），布尔值比较 `true` 或 `false`。同一文本可同时匹配数字和字符串或布尔值和字符串。缺键、null、对象、数组均不命中。未启用时不保留额外字段。指定时 `result.fields` 回显原始条件，调用方应注意命令参数和结果中可能包含敏感数据。
+
+### 按级别和来源统计
+
+`logx --stats --level error app.log` 只输出摘要。复用原扫描和过滤过程，按规范化级别（包括 `unknown`）和事件来源路径各计一次直接命中。来源按事件路径原文合并，重复输入重复计数，stdin 记为 `-`。上下文窗口可用，邻居不进入计数。无命中仍成功，两组均为空对象。人类轨显示扫描和命中总数以及两组明细，级别按严重度递增、unknown 在后，来源按路径字典序并以双引号转义。quiet 只输出命中总数。JSON 保留 `scanned`、`matched`、`events=[]` 和筛选元数据，新增 `stats.by_level`、`stats.by_source`，只包含正计数。两组各自之和都等于 `matched`。只维护分组计数，无需为统计排序或暂存事件。指定上下文时仍校验并回显窗口大小，统计过程跳过邻居缓冲。普通查询无 `stats` 字段。
+
+`--stats` 与 `--follow` 混用、文本输入使用 `--field` 或选项缺值返回 2。条件缺等号或键为空返回 3。先校验参数，再访问输入。静态失败仍无部分结果。使用 Go 标准库 JSON 解码与现有 pflag，不增加依赖。
+
+### 补全与机器契约
+
+单独执行 `logx --completion bash`、`logx --completion zsh` 或 `logx --completion pwsh` 输出静态脚本，也接受等号赋值。未知 Shell、重复或混用返回 2。脚本从公开参数生成，补全长短选项、输入格式、级别与 Shell 枚举，在 `--` 后停止提示选项，不执行 logx 或修改配置。输出失败沿用原写出规则。
+
+[JSON Schema](../schemas/logx-output.schema.json) 使用 Draft 2020-12，根入口验证静态对象或 JSONL 中的一行。专用 `#/$defs/line` 额外要求成功行恰有一条事件并禁止统计，失败行沿用错误对象。流中每行独立校验。字段计数总和、事件序和关联条件另由行为测试核实。必测结构化字段类型/缺键/重复/多条件、上下文、静态和跟随、坏记录、无命中、多来源、命令示例、写入失败、三 Shell 真实消费与 Schema 正负例。双平台完整门禁见任务记录。
 
 ## v0.11.4 日常使用
 
@@ -130,7 +152,8 @@ logx [选项] <file>...
 | v0.8.1（已发布） | 无新 flag。续行 `message` 改为去掉行终止符后的原行，保留缩进、尾部空格、tab 与 Unicode 空白，不再从右侧修剪。普通非续行 message 两端修剪、空行规则、同一文件继承、`raw` 与排序不变。`--regex` / `--contains` 仍只匹配这条保留后的 `message` | 已发布 `logx-v0.8.1`（不覆盖 `logx-v0.8.0`）。不改命令面、正则语义、`go.mod` |
 | v0.9.0（已发布） | `-A/--after-context <n>`、`-B/--before-context <n>`、`-C/--context <n>`。静态扫描在每个文件 `Extract` 之后、`sortMatched` 之前，用 `Filter.Apply` 确定直接命中，再按事件下标取 `[i-B, i+A]` 的并集。`matched` 只计直接命中；`events` 是并集。未指定时不输出 `role` / `before_context` / `after_context` | 已发布 `logx-v0.9.0`（本版不覆盖）。当时不与 `-f` 同用 |
 | **v0.10.0** | `-A` / `-B` / `-C` 可与 `-f` 同用（流式上下文，§2.2.5）。初始阶段沿用 v0.9 静态窗口；跟随阶段按文件独立维护前缓冲与 after 剩余计数，已输出事件不重复，初始窗口延续到跟随阶段，轮转/截断时清空。启用上下文时 `-f` 人类轨也有角色列，JSONL 每条输出事件一行并带 `role` 与上下文回显 | 附注标签 `logx-v0.11.0`。不改静态上下文语义、Extractor、`Filter.Apply` 谓词、轮转/截断规则、JSONL 完整 envelope 形状（§4.5 仍待裁决）、`go.mod` |
-| **v0.11.0（本版）** | JSONL 显式输入与字段映射 | 见文首结构化日志输入契约 |
+| **v0.11.0（已交付）** | JSONL 显式输入与字段映射 | 见文首结构化日志输入契约 |
+| **v0.12.0** | 字段筛选、静态统计、三 Shell 补全和跟随资源改进 | 见文首 |
 | 长期候选（仅记录） | 专用 parser、ELK、索引 | 见 §6 |
 
 v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤规则、人类轨布局与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`；JSON 新增 `exclude`，未指定为 `null`）。无 `-f` 的 `--json` **不得**悄悄变成 JSONL。目录递归是新增能力，不改变「给出一个普通文件」的字段形状（`path` / `paths` / `events[].path` 仍是该文件）。v0.6.1 兼容：命令面与 JSON 字段形状与 v0.6.0 相同，仅 envelope `version` 升为 `0.6.1`。v0.6.2 兼容：命令面与 JSON 字段形状与 v0.6.1 相同，仅 envelope `version` 升为 `0.6.2`；修正的是路径轮转漏读新文件前缀，不新增字段。v0.7 兼容：不传 `--contains` 时，其余命令面、过滤规则、人类轨布局与 JSON 字段集合与 v0.6.2 相同，仅 envelope `version` 升为 `0.7.0`。传入 `--contains` 时 `result` 多一个字符串字段 `contains`（调用方字面量，不 Trim）；未传时该字段不出现，也不是 `null`。v0.8 兼容：不传 `--regex` 时，其余命令面、过滤规则、人类轨布局与 JSON 字段集合与 v0.7.0 相同，仅 envelope `version` 升为 `0.8.0`。传入 `--regex` 时 `result` 多一个字符串字段 `regex`（调用方原始模式，不 Trim、不规范化）；未传时该字段不出现，也不是 `null`。v0.8.1 兼容：不新增 flag、不改 JSON 字段集合，仅 envelope `version` 升为 `0.8.1`。续行 `message` 改为去掉行终止符后的原行（保留尾部空白）；普通非续行 message 的两端修剪与 v0.8.0 相同。v0.9 兼容：不传 `-A` / `-B` / `-C` 时，事件集合、人类轨布局与 JSON 字段集合与 v0.8.1 相同，仅 envelope `version` 升为 `0.9.0`。传入任一上下文 flag（含显式 0）时，`result` 回显已指定方向的 `before_context` / `after_context`，`events[].role` 为 `match` 或 `context`；`matched` 只计直接命中，因此可以小于 `events.length`。v0.10 兼容：不传 `-A` / `-B` / `-C` 时，静态扫描与 `-f`（人类轨、`-q`、`-v`、JSONL）的行为与 JSON 字段集合与 v0.9.0 相同，仅 envelope `version` 升为 `0.10.0`。静态扫描的上下文语义不变。原先「上下文与 `-f` 同现 → 2」的组合现在合法：上下文取值仍先校验（非法为 **3**），合法时进入流式上下文。后续扩展**不得**把 logx 做成 ELK 或 linex。
@@ -146,7 +169,7 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 | `-v, --verbose` | 向 **stderr** 输出 `paths` / `scanned` / `matched` 摘要；`-vv` 追加过滤条件。未传 `--contains` / `--regex` 时该行仍只有 level/since/until；传入后依次追加 `contains=` / `regex=`。已指定上下文方向时再追加 `before_context=` / `after_context=`（含显式 0）；未指定不追加。`-f` 时摘要在跟随**结束**后写一次（计入追加行）；`--json` 仍隐含 quiet |
 | `--no-color` | 禁用颜色；检测顺序 `--no-color` flag > `NO_COLOR` 环境变量 > 非 TTY 自动禁用 |
 | `-h, --help` | 帮助，含 ≥2 条真实可运行示例（§2.5；本版 14 条） |
-| `-V, --version` | 版本，输出 `logx 0.11.4` |
+| `-V, --version` | 版本，输出 `logx 0.12.0` |
 
 **不提供 `--dry-run`**：logx 只读，不修改系统状态；`--dry-run` 无意义、不实现。
 
@@ -154,6 +177,9 @@ v0.6 兼容：只传普通文件、不传 `--exclude` 时，命令行、过滤�
 
 | Flag | 说明 |
 |------|------|
+| `--field KEY=VALUE` | 仅 JSONL 顶层标量文本，重复取交集 |
+| `--stats` | 静态统计直接命中，按级别和来源分组 |
+| `--completion SHELL` | 独立输出 bash、zsh 或 pwsh 脚本 |
 | `--level <name>` | 最低级别（含）。合法值（大小写不敏感）：`trace`、`debug`、`info`、`warn`（`warning`）、`error`（`err`）、`fatal`（`critical`、`panic`）。未给出则不过滤级别。 |
 | `--since <time>` | 时间窗下界（含）。绝对时刻或相对 duration。见 §2.3。未给出则无下界。 |
 | `--until <time>` | 时间窗上界（含）。绝对时刻或相对 duration。见 §2.3。未给出则无上界。 |
@@ -480,7 +506,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.11.4",
+  "version": "0.12.0",
   "command": "logx",
   "ok": true,
   "result": {
@@ -520,7 +546,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.11.4",
+  "version": "0.12.0",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -536,7 +562,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 ```json
 {
   "tool": "logx",
-  "version": "0.11.4",
+  "version": "0.12.0",
   "command": "logx",
   "ok": false,
   "result": null,
@@ -550,7 +576,7 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f` JSONL 成功行（compact，一行一个对象；`events` 仅含本条新匹配事件；`scanned` / `matched` 为发出该行时的累计值）：
 
 ```json
-{"tool":"logx","version":"0.11.4","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
+{"tool":"logx","version":"0.12.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":1,"matched":1,"level":null,"since":null,"until":null,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":1,"timestamp":"2026-07-27T17:10:00+08:00","level":"info","message":"started","raw":"2026-07-27T17:10:00+08:00 INFO started"}]},"error":null}
 ```
 
 传入 `--contains` 时同一 envelope 在 `until` 与 `exclude` 之间多一个字符串字段（未传则整字段省略，不写 `null`）。无 `-f` 时仍是 pretty-print，例如 `result` 中：
@@ -589,8 +615,8 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 `--json -f -C 1` 的 JSONL（每行 compact；示意 app.log 初始阶段的前两行，`matched` 为发出该行时已输出的直接命中数，前文行先于命中，故第 1 行为 0）：
 
 ```json
-{"tool":"logx","version":"0.11.4","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":0,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":2,"timestamp":"2026-07-27T17:25:00+08:00","level":"debug","message":"connecting to db","raw":"2026-07-27T17:25:00+08:00 DEBUG connecting to db","role":"context"}]},"error":null}
-{"tool":"logx","version":"0.11.4","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":1,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":3,"timestamp":"2026-07-27T17:30:15.291+08:00","level":"error","message":"connection refused","raw":"2026-07-27T17:30:15.291+08:00 [ERROR] connection refused","role":"match"}]},"error":null}
+{"tool":"logx","version":"0.12.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":0,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":2,"timestamp":"2026-07-27T17:25:00+08:00","level":"debug","message":"connecting to db","raw":"2026-07-27T17:25:00+08:00 DEBUG connecting to db","role":"context"}]},"error":null}
+{"tool":"logx","version":"0.12.0","command":"logx","ok":true,"result":{"path":"samples/fixtures/logx/app.log","paths":["samples/fixtures/logx/app.log"],"scanned":6,"matched":1,"level":null,"since":null,"until":null,"contains":"connection refused","before_context":1,"after_context":1,"exclude":null,"events":[{"path":"samples/fixtures/logx/app.log","line":3,"timestamp":"2026-07-27T17:30:15.291+08:00","level":"error","message":"connection refused","raw":"2026-07-27T17:30:15.291+08:00 [ERROR] connection refused","role":"match"}]},"error":null}
 ```
 
 ### 4.2 result schema
@@ -602,16 +628,18 @@ envelope 结构固定（conventions §3.2），字段一律 snake_case。平坦�
 | `path` | string | 非空 | 第一个用户给出的路径，或 stdin 的 `"-"`（v0.1 兼容）。目录递归时仍是该目录 argv，不是展开后的第一个文件 |
 | `paths` | string[] | 非空数组 | 用户给出的全部路径（argv 顺序；stdin 为 `["-"]`） |
 | `scanned` | int | 否 | 抽取出的事件数（过滤前，不含空行；全输入合计，含 `-f` 追加）。JSONL 行为发出该行时的累计值 |
-| `matched` | int | 否 | 直接命中数（`Filter.Apply` 留下的事件）。未启用上下文且无 `-f` 时等于 `events.length`。启用上下文时只计直接命中，`events.length` 可以更大。`--json -f` JSONL：发出该行时已输出的直接命中累计数（`events` 仅含本条，故不必等于 `events.length`）；启用上下文时前文/后文行不计入 |
+| `matched` | int | 否 | 直接命中数（`Filter.Apply` 留下的事件）。未启用统计、上下文且无 `-f` 时等于 `events.length`。启用上下文时只计直接命中，`events.length` 可以更大。`--json -f` JSONL：发出该行时已输出的直接命中累计数（`events` 仅含本条，故不必等于 `events.length`）；启用上下文时前文/后文行不计入 |
 | `level` | string | 未指定时 `null` | 规范化后的最低级别 |
 | `since` | string | 未指定时 `null` | 规范化后的 RFC3339Nano 下界（相对窗已折算成绝对时刻） |
 | `until` | string | 未指定时 `null` | 规范化后的 RFC3339Nano 上界（相对窗已折算成绝对时刻） |
 | `contains` | string | 未传 flag 时省略 | 仅当指定 `--contains` 时出现，值为调用方字面量（不 Trim）。未传时字段不存在，不是 `null` |
 | `regex` | string | 未传 flag 时省略 | 仅当指定 `--regex` 时出现，值为调用方原始模式（不 Trim、不规范化）。未传时字段不存在，不是 `null` |
+| `fields` | string[] | 未传时省略 | 显式字段条件，按传入顺序 |
+| `stats` | object | 未传时省略 | 直接命中的 by_level 和 by_source 计数映射 |
 | `before_context` | int | 未指定 `-B` 或 `-C` 时省略 | 已指定的前窗口。显式 0 输出 `0`，与省略区分。只指定 `-A` 时不出现 |
 | `after_context` | int | 未指定 `-A` 或 `-C` 时省略 | 已指定的后窗口。显式 0 输出 `0`。只指定 `-B` 时不出现 |
 | `exclude` | string[] \| null | 可空 | 未指定 `--exclude` 时为 `null`；指定时为调用方给出的 pattern 数组 |
-| `events` | object[] | 非空数组（可空元素） | 无 `-f`：直接命中；若启用上下文则为直接命中与邻居的并集（单文件：文件顺序；多文件：先按文件选窗口，再按时间戳合并）。`--json -f` JSONL：仅含本条输出的事件（length=1；未启用上下文时即新匹配事件，启用时为命中或上下文）；无输出则不写行 |
+| `events` | object[] | 数组（可以为空） | `--stats` 时为 `[]`。其余无 `-f`：直接命中；若启用上下文则为直接命中与邻居的并集（单文件：文件顺序；多文件：先按文件选窗口，再按时间戳合并）。`--json -f` JSONL：仅含本条输出的事件（length=1；未启用上下文时即新匹配事件，启用时为命中或上下文）；无输出则不写行 |
 | `events[].path` | string | 非空 | 该事件来源的普通文件路径或 `"-"`（目录递归时为展开后的文件，不是目录 argv） |
 | `events[].line` | int | 否 | 1-based 物理行号（相对该文件） |
 | `events[].timestamp` | string | 无时间戳时 `null` | RFC3339Nano |
@@ -724,8 +752,8 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/logx     ./cmd/logx
 | `win-x64` | `logx.exe` |
 | `linux-x64` / `osx-arm64` | `logx` |
 
-- 版本 `0.11.4`，拟用独立附注标签 `logx-v0.11.4`（不覆盖 `logx-v0.9.0` 及更早标签）。
-- `-V/--version` 输出 `logx 0.11.4`。
+- 版本 `0.12.0`，拟用独立附注标签 `logx-v0.12.0`（不覆盖 `logx-v0.9.0` 及更早标签）。
+- `-V/--version` 输出 `logx 0.12.0`。
 - 项目位置：`xutils-go/cmd/logx/` + `xutils-go/internal/logx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 

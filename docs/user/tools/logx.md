@@ -24,6 +24,49 @@ logx --json --contains ready app.log
 
 查看匹配事件的机器输出。传给后续程序时保持标准错误单独输出。
 
+## 按字段锁定服务
+
+准备一份 UTF-8 文件 `api.jsonl`，每行一个 JSON 对象。
+
+```jsonl
+{"service":"api","status":503,"level":"ERROR","msg":"暂不可用"}
+{"service":"web","status":200,"level":"INFO","msg":"已就绪"}
+```
+
+```sh
+logx --input-format jsonl --field service=api --field status=503 api.jsonl
+```
+
+两项同时满足，只显示第一条。键区分大小写，点是键名的一部分。值按字符串内容、数字原文或布尔文本比较，所以数字 `503` 与字符串 `"503"` 都能命中，`503.0` 不命中。缺键、null、数组和对象都不命中。条件可与 `-f` 和 `-C` 一起用。条件会出现在命令行和 JSON 结果中，避免直接填入秘密。
+
+## 比较级别和来源
+
+```sh
+logx --input-format jsonl --stats --json api.jsonl
+```
+
+`matched` 为 2，`stats.by_level` 中的 `info` 与 `error` 各为 1，`stats.by_source` 中 `api.jsonl` 为 2。统计模式不输出事件明细，`events` 为空数组。只想要命中总数可把 `--json` 换成 `-q`。静态统计仅计直接命中，前后文不计数，不支持同时跟随文件。
+
+`--json` 默认输出一个完整对象。配合 `-f` 时每行一个对象，可按行使用 [JSON Schema](../../schemas/logx-output.schema.json) 校验。跟随模式分块读取，保留未完成行和必要的上下文。只监视启动时找到的文件。
+
+## 在当前会话启用补全
+
+确认本机 logx 来源可信后，按所用的 Shell 选择一条。Zsh 需先加载 `compinit`。
+
+```bash
+source <(logx --completion bash)
+```
+
+```zsh
+source <(logx --completion zsh)
+```
+
+```powershell
+logx --completion pwsh | Out-String | Invoke-Expression
+```
+
+输入 `logx --level er` 再按 Tab 可补成 `error`。脚本不会在补全时执行 logx。
+
 ## 使用提示
 
 没有匹配时先检查原文和大小写。输入是结构化日志时，先确认每行是不是一个完整 JSON 对象。

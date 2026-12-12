@@ -1,0 +1,34 @@
+package output
+
+import (
+	"fmt"
+	"io"
+	"maps"
+	"slices"
+
+	"github.com/xutils/xutils-go/internal/logx/core"
+)
+
+// WriteStats 固定级别顺序和来源排序，不让 map 遍历次序影响人类轨。
+func WriteStats(w io.Writer, r *core.LogReport, quiet bool) error {
+	if quiet {
+		_, err := fmt.Fprintln(w, r.Matched)
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "扫描\t%d\n命中\t%d\n", r.Scanned, r.Matched); err != nil {
+		return err
+	}
+	for _, level := range []string{core.LevelTrace, core.LevelDebug, core.LevelInfo, core.LevelWarn, core.LevelError, core.LevelFatal, core.LevelUnknown} {
+		if n := r.Stats.ByLevel[level]; n > 0 {
+			if _, err := fmt.Fprintf(w, "级别\t%s\t%d\n", level, n); err != nil {
+				return err
+			}
+		}
+	}
+	for _, source := range slices.Sorted(maps.Keys(r.Stats.BySource)) {
+		if _, err := fmt.Fprintf(w, "来源\t%q\t%d\n", source, r.Stats.BySource[source]); err != nil {
+			return err
+		}
+	}
+	return nil
+}

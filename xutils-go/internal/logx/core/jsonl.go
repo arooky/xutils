@@ -10,6 +10,7 @@ import (
 
 // Input 描述本次扫描的输入格式和顶层字面键，零值表示文本。
 type Input struct {
+	fields       *fieldQuery
 	Format       string
 	TimeField    string
 	LevelField   string
@@ -73,5 +74,15 @@ func (in Input) record(line string, lineNo int) (Event, bool, *Error) {
 		ev.HasTime = true
 		ev.Instant = instant
 	}
+	if in.fields != nil {
+		ev.checkedFields = in.fields
+		ev.fieldMismatch = !matchFields(obj, in.fields.tests)
+	}
 	return ev, true, nil
+}
+
+// ForFilter 在对象仍存在时评估字段条件，避免重新解析或把整份对象保留到窗口和暂存器。
+func (in Input) ForFilter(f Filter) Input {
+	in.fields = f.fields
+	return in
 }

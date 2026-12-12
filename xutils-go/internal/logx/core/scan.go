@@ -132,6 +132,7 @@ func scanPath(path string, stdin io.Reader, input Input, emit func(Event) *Error
 
 // ScanFilesTo 使用同一解析/过滤/窗口模型，将选中事件逐个交付；调用方负责最终排序。
 func ScanFilesTo(userPaths, files []string, stdin io.Reader, filter Filter, exclude []string, ctx Context, input Input, emit func(Event) *Error) Outcome {
+	input = input.ForFilter(filter)
 	rep := emptyReport(userPaths, filter, exclude, ctx)
 	for i, path := range files {
 		var window *StreamWindow

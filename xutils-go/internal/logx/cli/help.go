@@ -40,6 +40,10 @@ const helpExamples = `示例：筛选已有日志
   logx --input-format jsonl --level warn --json samples/fixtures/logx-jsonl/app.jsonl
   logx --input-format jsonl --message-field body -q samples/fixtures/logx-jsonl/custom.jsonl
 
+  # 按原始级别字段精确筛选并统计，或生成补全脚本
+  logx --input-format jsonl --field level=WARN --stats samples/fixtures/logx-jsonl/app.jsonl
+  logx --completion bash
+
 示例：跟随追加日志
   # 先输出已有事件，再输出新追加事件；空闲 500ms 后成功结束
   logx -f --idle-timeout 500ms samples/fixtures/logx/app.log
@@ -55,9 +59,11 @@ const helpDetails = `输入与输出：
   JSONL 默认字段为 time / level / msg；映射只接受顶层字面键。
   时间窗包含上下界；相对时间从启动时刻计算，跟随期间不滚动。
   --contains / --regex 只匹配提取后的消息；多个筛选条件同时满足才命中。
+  --field 区分大小写，比较字符串、数字原文或布尔值，缺键和 null 不命中。
+  --stats 仅用于静态查询，按级别和来源统计直接命中。加 -q 只给命中总数。
   -A/-B/-C 按事件补上下文，不按物理行；0 命中仍成功。
   --json：静态输出一个 JSON 对象；-f 时每条输出事件一行 JSON 对象（JSONL），
-  成功结束不加汇总行，失败追加错误对象。-q 每行只输出消息，--json 优先。
+  成功结束不加汇总行，失败追加错误对象。时间线加 -q 每行只输出消息，--json 优先。
   结果写 stdout，诊断写 stderr；人类轨默认每行时间戳、级别、消息，以 TAB 分隔。
 
 跟随与资源边界：
@@ -66,7 +72,7 @@ const helpDetails = `输入与输出：
   跟随目录只监视首次扫描到的文件，不发现新文件；轮转或截断重置上下文。
   静态扫描需最大记录、前上下文窗口和选中事件工作集；结果较多时写入私有临时磁盘。
   多文件还需文件列表与归并索引/缓冲。临时磁盘不可用返回 1；不限制文件或记录长度。
-  -f 的初始快照和累计结果可能随事件量增长，不保证固定内存。
+  -f 分块读取并逐条输出，不保留累计结果。内存仍受文件数、最长行和上下文影响。
 
 退出码：
   0 成功（含无命中）  1 I/O 失败  2 用法错误  3 输入无效
@@ -78,7 +84,7 @@ var helpOptionGroups = []struct {
 	names []string
 }{
 	{"输入选项", []string{"input-format", "time-field", "level-field", "message-field", "exclude"}},
-	{"筛选与上下文选项", []string{"level", "since", "until", "contains", "regex", "after-context", "before-context", "context"}},
+	{"筛选与上下文选项", []string{"level", "since", "until", "contains", "regex", "field", "after-context", "before-context", "context"}},
 	{"跟随选项", []string{"follow", "idle-timeout", "timeout"}},
-	{"输出与通用选项", []string{"json", "quiet", "verbose", "no-color", "help", "version"}},
+	{"输出与通用选项", []string{"stats", "json", "quiet", "verbose", "no-color", "help", "version", "completion"}},
 }

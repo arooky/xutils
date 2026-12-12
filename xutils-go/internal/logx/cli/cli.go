@@ -24,6 +24,8 @@ import (
 // Options 是解析后的 CLI 选项。
 type Options struct {
 	Input       core.Input
+	Fields      []string
+	Stats       bool
 	JSON        bool
 	Quiet       bool
 	Verbose     int
@@ -124,6 +126,10 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 	if errObj != nil {
 		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
 	}
+	filter, errObj = core.WithFields(filter, opts.Fields)
+	if errObj != nil {
+		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
+	}
 	window, errObj := core.ResolveContext(opts.ContextOps)
 	if errObj != nil {
 		return emitFatal(stdout, stderr, opts, errObj, core.ExitInvalidInput)
@@ -143,13 +149,14 @@ func RunWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stderrIsT
 		// 输出端关闭后停止跟随；独立停止源保留调用方原有取消语义。
 		outputStop := make(chan struct{})
 		ctl.Abort = outputStop
+		ctl.StreamOnly = true
 		failed := func(err error) {
 			if err != nil && outputErr == nil {
 				outputErr = err
 				close(outputStop)
 			}
 		}
-		ctl.Input = opts.Input
+		ctl.Input = opts.Input.ForFilter(filter)
 		multi := len(files) > 1
 		if opts.JSON {
 			ctl.OnEvent = func(ev core.Event, scanned, matched int) {
@@ -206,9 +213,22 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 			code = core.ExitIOError
 		}
 	}()
-	out := core.ScanFilesTo(paths, files, stdin, filter, opts.Exclude, window, opts.Input, store.Add)
+	emit := store.Add
+	var stats *core.Stats
+	scanWindow := window
+	if opts.Stats {
+		// 统计只关心直接命中，保留参数回显即可，无需缓存前文。
+		scanWindow = core.Context{}
+		stats = core.NewStats()
+		emit = stats.Add
+	}
+	out := core.ScanFilesTo(paths, files, stdin, filter, opts.Exclude, scanWindow, opts.Input, emit)
 	if out.Err != nil {
 		return emitFatal(stdout, stderr, opts, out.Err, out.ExitCode)
+	}
+	if opts.Stats {
+		window.Stamp(out.Report)
+		out.Report.Stats = stats
 	}
 	if err := store.Prepare(); err != nil {
 		return emitFatal(stdout, stderr, opts, err, core.ExitFor(err))
@@ -220,7 +240,9 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 		fmt.Fprintln(stderr, output.FormatFilter(out.Report))
 	}
 	var err error
-	if opts.JSON {
+	if opts.Stats && !opts.JSON {
+		err = output.WriteStats(stdout, out.Report, opts.Quiet)
+	} else if opts.JSON {
 		err = output.WriteJSONEvents(stdout, out.Report, store.Replay)
 	} else {
 		multi := len(paths) > 1 || store.MultiplePaths()
@@ -283,6 +305,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
 
+	fs.StringArrayVar(&opts.Fields, "field", nil, "JSONL 顶层字段 KEY=VALUE，可重复，全部满足才命中")
+	fs.BoolVar(&opts.Stats, "stats", false, "只统计直接命中的级别与来源（静态查询）")
+	shell := fs.String("completion", "", "单独输出静态补全脚本（bash、zsh 或 pwsh）")
 	fs.Usage = func() {}
 
 	if err := fs.Parse(args); err != nil {
@@ -300,6 +325,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 		return opts, nil, core.ExitUsage, true
 	}
 
+	if fs.Changed("completion") {
+		return opts, nil, writeCompletion(args, fs, *shell, stdout, stderr), true
+	}
 	opts.ContainsSet = fs.Changed("contains")
 	opts.RegexSet = fs.Changed("regex")
 
@@ -314,6 +342,12 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	if errObj := opts.Input.Validate(fs.Changed("time-field") || fs.Changed("level-field") || fs.Changed("message-field")); errObj != nil {
 		return opts, nil, emitFatal(stdout, stderr, opts, errObj, core.ExitFor(errObj)), true
+	}
+	if len(opts.Fields) > 0 && opts.Input.Format != "jsonl" {
+		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--field 需要 --input-format jsonl"}, core.ExitUsage), true
+	}
+	if opts.Stats && opts.Follow {
+		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--stats 不能与 -f / --follow 同用"}, core.ExitUsage), true
 	}
 	rest = fs.Args()
 	if len(rest) == 0 {

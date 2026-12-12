@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "logx"
-	Version     = "0.11.4"
+	Version     = "0.12.0"
 	CommandName = "logx"
 )
 
@@ -46,18 +46,20 @@ const (
 
 // Event 是一条日志事件（设计文档 §4.2）。
 type Event struct {
-	Structured bool      `json:"-"`
-	Path       string    `json:"path"`
-	Line       int       `json:"line"`
-	Timestamp  *string   `json:"timestamp"`
-	Level      string    `json:"level"`
-	Message    string    `json:"message"`
-	Raw        string    `json:"raw"`
-	Role       string    `json:"role,omitempty"`
-	Instant    time.Time `json:"-"`
-	HasTime    bool      `json:"-"`
-	Rank       int       `json:"-"`
-	FileIndex  int       `json:"-"`
+	checkedFields *fieldQuery // 仅在本次解析和筛选间有效，留存或换条件时可从 Raw 重新比较。
+	fieldMismatch bool
+	Structured    bool      `json:"-"`
+	Path          string    `json:"path"`
+	Line          int       `json:"line"`
+	Timestamp     *string   `json:"timestamp"`
+	Level         string    `json:"level"`
+	Message       string    `json:"message"`
+	Raw           string    `json:"raw"`
+	Role          string    `json:"role,omitempty"`
+	Instant       time.Time `json:"-"`
+	HasTime       bool      `json:"-"`
+	Rank          int       `json:"-"`
+	FileIndex     int       `json:"-"`
 }
 
 // LogReport 是 envelope.result（设计文档 §4.2），人类轨与 JSON 轨同源。
@@ -73,6 +75,8 @@ type LogReport struct {
 	Regex         *string  `json:"regex,omitempty"`
 	BeforeContext *int     `json:"before_context,omitempty"`
 	AfterContext  *int     `json:"after_context,omitempty"`
+	Fields        []string `json:"fields,omitempty"`
+	Stats         *Stats   `json:"stats,omitempty"`
 	Exclude       []string `json:"exclude"`
 	Events        []Event  `json:"events"`
 }

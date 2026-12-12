@@ -9,6 +9,7 @@ import (
 
 // Filter 是级别、时间窗、message 字面量子串与正则条件。零值表示不过滤。
 type Filter struct {
+	fields      *fieldQuery
 	LevelName   string
 	MinRank     int
 	HasLevel    bool
@@ -150,6 +151,9 @@ func Apply(events []Event, f Filter) []Event {
 
 // Match 报告单条事件是否直接命中。Apply 与流式上下文共用同一谓词。
 func (f Filter) Match(ev Event) bool {
+	if f.fields != nil && !f.matchEventFields(ev) {
+		return false
+	}
 	if f.HasLevel && ev.Rank < f.MinRank {
 		return false
 	}
@@ -225,6 +229,10 @@ func (f Filter) Stamp(r *LogReport) {
 	r.Until = f.UntilJSON()
 	r.Contains = f.ContainsJSON()
 	r.Regex = f.RegexJSON()
+	r.Fields = nil
+	if f.fields != nil {
+		r.Fields = f.fields.raw
+	}
 }
 
 // ParsePositiveDuration 解析 --idle-timeout / --timeout。必须 > 0。
