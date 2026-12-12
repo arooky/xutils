@@ -34,7 +34,7 @@ func TestWriteJSON_SuccessEnvelope(t *testing.T) {
 	if err := json.Unmarshal(buf.Bytes(), &env); err != nil {
 		t.Fatalf("输出不是合法 JSON：%v", err)
 	}
-	if env.Tool != "sizex" || env.Version != "0.8.3" || env.Command != "sizex" {
+	if env.Tool != "sizex" || env.Version != "0.9.0" || env.Command != "sizex" {
 		t.Errorf("envelope 头部错误：tool=%q version=%q command=%q", env.Tool, env.Version, env.Command)
 	}
 	if !env.OK || env.Error != nil {

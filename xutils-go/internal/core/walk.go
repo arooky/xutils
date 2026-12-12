@@ -82,12 +82,12 @@ func CheckTopPath(path string, follow bool) *Error {
 	if path == "" {
 		return &Error{Code: CodeInvalidInput, Message: "路径参数为空字符串"}
 	}
-	info, err := statTop(path, follow)
+	info, linkPath, err := statTop(path, follow)
 	if err != nil {
 		return classifyTopError(path, err)
 	}
 	// 不跟随的符号链接：链接自身存在即视为可访问，不进入目标。
-	if isLink(info, path) && !follow {
+	if linkPath != "" {
 		return nil
 	}
 	// 目录：尝试打开以确认可读（顶层目录不可读属"顶层路径无权限"→ 退出码 5，文档 §3）。
@@ -111,15 +111,15 @@ func StatPath(path string, opts WalkOptions) (*SizeReport, *Error) {
 	if opts.DedupeHardlinks && opts.SeenMu == nil {
 		opts.SeenMu = &sync.Mutex{}
 	}
-	info, err := statTop(path, opts.Follow)
+	info, linkPath, err := statTop(path, opts.Follow)
 	if err != nil {
 		return nil, classifyTopError(path, err)
 	}
 
 	// 符号链接且不跟随：只报告链接自身（type=symlink，bytes 取链接自身大小，文档 §5.3）。
-	if isLink(info, path) && !opts.Follow {
+	if linkPath != "" {
 		opts.trace("不跟随符号链接：%s", path)
-		rep := newReport(path, TypeSymlink, info.Size(), allocatedSize(path, info), 0, 0)
+		rep := newReport(path, TypeSymlink, info.Size(), linkAllocatedSize(linkPath, info), 0, 0)
 		rep.TopFiles = ranking.report()
 		finalize(rep)
 		return rep, nil
@@ -247,7 +247,7 @@ func accumulateSerial(rep *SizeReport, dirPath string, entries []fs.DirEntry, cu
 			// 默认不跟随：只计链接自身字节/占用，不进入目标、不计入 files/dirs（文档 §5.3）。
 			n := info.Size()
 			rep.Bytes += n
-			rep.AllocatedBytes += allocatedSize(childPath, info)
+			rep.AllocatedBytes += linkAllocatedSize(childPath, info)
 			st.bytes += n
 			opts.trace("跳过符号链接（不跟随）：%s", childPath)
 			opts.progress(st)
@@ -442,12 +442,33 @@ func SortReports(reports []*SizeReport) {
 	})
 }
 
-// statTop 按是否跟随选择 os.Stat（跟随）或 os.Lstat（不跟随，默认）。
-func statTop(path string, follow bool) (fs.FileInfo, error) {
+// statTop 同时返回不跟随时用于查询链接本身的路径。报告始终使用原始拼写。
+func statTop(path string, follow bool) (fs.FileInfo, string, error) {
 	if follow {
-		return os.Stat(path)
+		info, err := os.Stat(path)
+		return info, "", err
 	}
-	return os.Lstat(path)
+
+	// 尾分隔符可能让 Lstat 进入目标，或令 Windows 无法查询联接标记。
+	// 只剥末尾分隔符，不能用 Clean 折叠中间的 “链接/..”，也不能把卷根变成卷相对路径。
+	end := len(path)
+	volume := len(filepath.VolumeName(path))
+	for end > volume && os.IsPathSeparator(path[end-1]) {
+		end--
+	}
+	if end > volume {
+		candidate := filepath.FromSlash(path[:end])
+		info, err := os.Lstat(candidate)
+		if err == nil && isLink(info, candidate) {
+			return info, candidate, nil
+		}
+		if end == len(path) {
+			return info, "", err
+		}
+	}
+	// 非链接保持系统原有语义，例如普通文件加尾斜杠不能悄悄变成文件输入。
+	info, err := os.Lstat(path)
+	return info, "", err
 }
 
 // isLink 判定 info（路径 path）是否为符号链接语义的项：Unix 符号链接、

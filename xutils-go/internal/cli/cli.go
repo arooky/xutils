@@ -82,8 +82,16 @@ func run(args []string, stdout, stderr io.Writer, stdoutIsTTY, stderrIsTTY bool)
 
 // runWith 是内部实现，额外接受 stdin 与 stderrIsTTY。
 func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsTTY, stderrIsTTY bool) int {
+	// 统一识别 stdout 首错与短写，诊断流仍由调用方管理。
+	result := &cliio.ResultWriter{Writer: stdout}
+	stdout = result
 	opts, paths, code, handled := parse(args, stdout, stderr)
 	if handled {
+		// 帮助、版本和补全直接向结果流写入。错误信封由 emitDiagnostic 自行报告。
+		if code == core.ExitOK && result.Err() != nil {
+			fmt.Fprintf(stderr, "sizex: 输出错误：%v\n", result.Err())
+			return core.ExitFail
+		}
 		return code
 	}
 
@@ -104,27 +112,6 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsT
 			Message: "--read0 只在位置参数恰为单独 - 时可用",
 		})
 	}
-	if stdinDash(paths) {
-		got, err := readStdinPaths(stdin, opts.Read0)
-		if err != nil {
-			return emitFatal(stdout, stderr, opts, &core.Error{
-				Code:    core.CodeIOError,
-				Message: fmt.Sprintf("读取 stdin 失败：%v", err),
-			})
-		}
-		paths = got
-	}
-
-	// 输入校验：空字符串路径 → 输入无效（退出码 3，文档 §3）。
-	for _, p := range paths {
-		if p == "" {
-			return emitFatal(stdout, stderr, opts, &core.Error{
-				Code:    core.CodeInvalidInput,
-				Message: "路径参数为空字符串",
-			})
-		}
-	}
-
 	// --max-depth 负值 → 用法错误（退出码 2，文档 §2.2/§3）。
 	if opts.MaxDepth < 0 {
 		return emitFatal(stdout, stderr, opts, &core.Error{
@@ -156,6 +143,27 @@ func runWith(args []string, stdout, stderr io.Writer, stdin io.Reader, stdoutIsT
 			return emitFatal(stdout, stderr, opts, &core.Error{
 				Code:    core.CodeInvalidInput,
 				Message: verr.Error(),
+			})
+		}
+	}
+
+	if stdinDash(paths) {
+		got, err := readStdinPaths(stdin, opts.Read0)
+		if err != nil {
+			return emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeIOError,
+				Message: fmt.Sprintf("读取 stdin 失败：%v", err),
+			})
+		}
+		paths = got
+	}
+
+	// 输入校验：空字符串路径 → 输入无效（退出码 3，文档 §3）。
+	for _, p := range paths {
+		if p == "" {
+			return emitFatal(stdout, stderr, opts, &core.Error{
+				Code:    core.CodeInvalidInput,
+				Message: "路径参数为空字符串",
 			})
 		}
 	}
@@ -336,6 +344,7 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 	fs.BoolVar(&opts.NoColor, "no-color", false, "禁用颜色（同时尊重 NO_COLOR 与非 TTY）")
 	fs.BoolVarP(&opts.Help, "help", "h", false, "显示帮助")
 	fs.BoolVarP(&opts.Version, "version", "V", false, "显示版本")
+	shell := fs.String("completion", "", "单独输出静态补全脚本（bash、zsh 或 pwsh）")
 
 	fs.Usage = func() { printHelp(stderr, fs) }
 
@@ -355,6 +364,9 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, paths []strin
 		return opts, nil, core.ExitUsage, true
 	}
 
+	if fs.Changed("completion") {
+		return opts, nil, writeCompletion(args, fs, *shell, stdout, stderr), true
+	}
 	if opts.Help {
 		printHelp(stdout, fs)
 		return opts, nil, core.ExitOK, true
@@ -404,7 +416,7 @@ func printHelp(w io.Writer, fs *pflag.FlagSet) {
 		{"找最大文件", []string{"top-files", "top-by"}},
 		{"需要时调整统计方式", []string{"allocated", "disk-usage", "dedupe-hardlinks", "exclude", "one-file-system", "follow", "no-follow", "max-visited", "jobs"}},
 		{"输入与输出", []string{"read0", "json", "quiet", "verbose", "no-color", "no-progress"}},
-		{"帮助与版本", []string{"help", "version"}},
+		{"帮助与版本", []string{"help", "version", "completion"}},
 	} {
 		group := pflag.NewFlagSet(section.title, pflag.ContinueOnError)
 		group.SortFlags = false

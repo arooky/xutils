@@ -16,3 +16,8 @@ func allocatedSize(path string, info fs.FileInfo) int64 {
 	}
 	return info.Size()
 }
+
+// Unix 的 Lstat 已经提供链接自身的块数。
+func linkAllocatedSize(path string, info fs.FileInfo) int64 {
+	return allocatedSize(path, info)
+}

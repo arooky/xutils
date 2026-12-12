@@ -23,6 +23,9 @@ const helpExamples = `常用任务示例：
     sizex --exclude build .                            # 不计入 build 目录
     sizex --top-files 5 --top-by allocated --json .      # 按占用排名，交给脚本
 
+  生成补全脚本（只输出脚本，不修改配置）：
+    sizex --completion bash
+
 `
 
 const helpFooter = `统计口径与详细参考：
@@ -32,6 +35,8 @@ const helpFooter = `统计口径与详细参考：
   硬链接默认各自计数；--dedupe-hardlinks 只去重体积，不减少文件数。
   单独 "-" 从 stdin 逐行读 UTF-8 路径，空行跳过；不能与位置路径混用。
   --read0 仅与单独 "-" 同用，读取 NUL 记录；记录内换行和空格原样保留。
+  每条路径最多 1 MiB，不含记录终止符或首行 BOM。参数无效时不等待清单。
+  默认不跟随目录链接，包括带尾分隔符的顶层链接。
   完整大小语义、JSON 字段、硬链接与文件系统限制见 docs/tools/sizex.md。
 
 退出码：

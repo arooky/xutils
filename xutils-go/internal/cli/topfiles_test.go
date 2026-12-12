@@ -249,7 +249,7 @@ func TestTopFiles_ExecRealBinary(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &env); err != nil {
 		t.Fatal(err)
 	}
-	if env.Version != "0.8.3" || !env.OK || env.Result.Paths[0].TopFiles == nil || len(env.Result.Paths[0].TopFiles.Entries) != 2 {
+	if env.Version != "0.9.0" || !env.OK || env.Result.Paths[0].TopFiles == nil || len(env.Result.Paths[0].TopFiles.Entries) != 2 {
 		t.Fatalf("真实产物新增能力失败：%s", out.String())
 	}
 	// stdin 保持开启时，无效参数应立即退出；父进程不发送 EOF。

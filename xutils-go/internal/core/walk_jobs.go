@@ -65,7 +65,7 @@ func accumulateParallel(rep *SizeReport, dirPath string, entries []fs.DirEntry, 
 		link := isLink(info, childPath)
 		if link && !opts.Follow {
 			nBytes := info.Size()
-			alloc := allocatedSize(childPath, info)
+			alloc := linkAllocatedSize(childPath, info)
 			outcomes[i] = &entryOutcome{bytes: nBytes, allocated: alloc, record: opts.DedupeHardlinks}
 			if opts.DedupeHardlinks {
 				st.addProgress(0, 0, 0)

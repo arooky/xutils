@@ -50,7 +50,8 @@ func readStdinLines(r io.Reader) ([]string, error) {
 	sc := bufio.NewScanner(r)
 	// 长路径（含 Windows >260）仍是一行；默认 64KiB 对极端路径不够。
 	buf := make([]byte, 0, 64*1024)
-	sc.Buffer(buf, maxStdinRecord)
+	// ScanLines 去掉 LF 或 CRLF，另为首行 BOM 留空间。实际限额独立按路径字节检查。
+	sc.Buffer(buf, maxStdinRecord+len(utf8BOM)+2)
 
 	var paths []string
 	first := true
@@ -60,7 +61,9 @@ func readStdinLines(r io.Reader) ([]string, error) {
 			first = false
 			line = strings.TrimPrefix(line, utf8BOM)
 		}
-		line = strings.TrimSuffix(line, "\r")
+		if len(line) > maxStdinRecord {
+			return nil, fmt.Errorf("stdin 记录超过 %d 字节", maxStdinRecord)
+		}
 		if strings.TrimSpace(line) == "" {
 			continue
 		}

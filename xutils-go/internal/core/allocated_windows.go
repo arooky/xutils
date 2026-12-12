@@ -62,9 +62,32 @@ func fileAllocationSize(path string) (int64, bool) {
 	}
 	defer func() { _ = f.Close() }()
 
+	return allocationByHandle(windows.Handle(f.Fd()))
+}
+
+// 查询未跟随的链接时，也不能通过占用查询打开它的目标。
+func linkAllocatedSize(path string, info fs.FileInfo) int64 {
+	p, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return info.Size()
+	}
+	h, err := windows.CreateFile(p, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE|windows.FILE_SHARE_DELETE, nil,
+		windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if err != nil {
+		return info.Size()
+	}
+	defer windows.CloseHandle(h)
+	if n, ok := allocationByHandle(h); ok {
+		return n
+	}
+	return info.Size()
+}
+
+func allocationByHandle(h windows.Handle) (int64, bool) {
 	var info fileStandardInfo
-	err = windows.GetFileInformationByHandleEx(
-		windows.Handle(f.Fd()),
+	err := windows.GetFileInformationByHandleEx(
+		h,
 		windows.FileStandardInfo,
 		(*byte)(unsafe.Pointer(&info)),
 		uint32(unsafe.Sizeof(info)),
