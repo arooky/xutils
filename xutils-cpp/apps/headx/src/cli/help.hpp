@@ -20,7 +20,9 @@ inline constexpr std::string_view kHelpFooter = R"(
 更多示例（分别准备 PNG 图片和 WASM 模块）
   headx --chunks image.png
   headx --sections --custom-names module.wasm
+  headx --files0-from paths.bin --json
 
+paths.bin 是 UTF-8 清单，每条路径都以 NUL 终止，不能同时给位置路径。
 常用选项：-q 只输出类型；--hex N 预览头部字节；--json 输出 JSON。
 可同时传入多个文件；用 - 读取标准输入；某个文件失败后继续查看其余文件。
 更多边界：headx man；补全：headx completion --help。

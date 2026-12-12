@@ -8,6 +8,17 @@ headx demo.zip
 
 `Kind` 取自文件内容，`Size` 是文件大小。只需要类型可用 `headx -q demo.zip`。遇到 `unknown` 时，用 `headx --hex 16 demo.zip` 查看开头的字节。 文件扩展名只能提供线索。
 
+## 从 NUL 清单批量识别
+
+在 Bash 中可直接传递含空格或换行的文件名。
+
+```bash
+find . -type f -print0 | headx --files0-from - --json
+headx --files0-from paths.bin --json
+```
+
+第二条读取已有的 `paths.bin`。每个路径按 UTF-8 编码，以一个零字节结束，最后一个也要有。路径相对运行命令时的工作目录，字面 `-` 指名为连字符的文件。只给清单或位置路径其中一种。空文件表示没有目标，空项或截断清单返回 3，整单验证完毕才处理目标。单项失败后仍会继续，请检查每个文件的结果。目录不会递归展开。
+
 ## 查看压缩包内的条目
 
 ```sh

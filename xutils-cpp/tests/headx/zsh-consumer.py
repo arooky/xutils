@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory(prefix='headx-zsh-consumer-') as temporary:
             initial+=collect(.1)
             if 'HEADX_READY> ' in initial: break
         assert 'HEADX_READY> ' in initial, initial
-        cases=[('headx --custom-n','headx --custom-names'),('headx completion zs','headx completion zsh'),('headx --hex 409','headx --hex 4096'),('headx -- --pa','headx -- --path.txt'),('headx normal.txt comp','headx normal.txt completion-file.txt'),('headx sp',r'headx space\ name.txt')]
+        cases=[('headx --files0-f','headx --files0-from'),('headx --files0-from norm','headx --files0-from normal.txt'),('headx --custom-n','headx --custom-names'),('headx completion zs','headx completion zsh'),('headx --hex 409','headx --hex 4096'),('headx -- --pa','headx -- --path.txt'),('headx normal.txt comp','headx normal.txt completion-file.txt'),('headx sp',r'headx space\ name.txt')]
         for query,expected in cases:
             os.write(master,query.encode()+b'\t')
             collect(.4)

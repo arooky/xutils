@@ -28,3 +28,8 @@ if(HEADX_BASH)
   add_test(NAME headx_bash_completion_tests COMMAND "${HEADX_BASH}"
     "${CMAKE_CURRENT_SOURCE_DIR}/test_completion.sh" "$<TARGET_FILE:headx>")
 endif()
+
+find_package(Python3 COMPONENTS Interpreter REQUIRED)
+add_test(NAME headx_files0 COMMAND "${Python3_EXECUTABLE}" -X utf8
+  "${CMAKE_CURRENT_SOURCE_DIR}/files0.py" "$<TARGET_FILE:headx>")
+set_tests_properties(headx_files0 PROPERTIES TIMEOUT 90)

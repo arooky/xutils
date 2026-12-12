@@ -87,11 +87,11 @@ struct FileInput::Buffer final : std::streambuf {
     }
 };
 
-FileInput::FileInput(const std::filesystem::path& path) : buffer_(std::make_unique<Buffer>()) {
+FileInput::FileInput(const std::filesystem::path& path, bool path_list) : buffer_(std::make_unique<Buffer>()) {
     std::optional<std::chrono::sys_seconds> modified_time;
 #ifdef _WIN32
     buffer_->file = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | (path_list ? FILE_FLAG_OPEN_REPARSE_POINT : 0), nullptr);
     if (buffer_->file == INVALID_HANDLE_VALUE) {
         const auto error = GetLastError();
         exit_code = error == ERROR_ACCESS_DENIED ? kExitPermission :
@@ -100,6 +100,7 @@ FileInput::FileInput(const std::filesystem::path& path) : buffer_(std::make_uniq
         BY_HANDLE_FILE_INFORMATION info{};
         if (GetFileType(buffer_->file) != FILE_TYPE_DISK) exit_code = kExitInvalid;
         else if (!GetFileInformationByHandle(buffer_->file, &info)) exit_code = kExitNo;
+        else if (path_list && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) exit_code = kExitInvalid;
         else if (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { exit_code = kExitInvalid; error_code = "is_directory"; }
         else {
             size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) | info.nFileSizeLow;
@@ -109,10 +110,19 @@ FileInput::FileInput(const std::filesystem::path& path) : buffer_(std::make_uniq
         }
     }
 #else
-    buffer_->file = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (path_list) {
+        struct stat before{};
+        if (::lstat(path.c_str(), &before) == 0 && !S_ISREG(before.st_mode)) {
+            exit_code = kExitInvalid;
+            error_code = "invalid_path";
+            return;
+        }
+    }
+    buffer_->file = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | (path_list ? O_NOFOLLOW : 0));
     if (buffer_->file < 0) {
         exit_code = errno == EACCES || errno == EPERM ? kExitPermission :
-            (errno == ENOENT || errno == ENOTDIR) ? kExitNotFound : kExitNo;
+            (errno == ENOENT || errno == ENOTDIR) ? kExitNotFound :
+            (path_list && errno == ELOOP) ? kExitInvalid : kExitNo;
     } else {
         struct stat info{};
         if (::fstat(buffer_->file, &info) != 0) exit_code = kExitNo;

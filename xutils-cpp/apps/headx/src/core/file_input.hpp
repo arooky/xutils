@@ -10,7 +10,7 @@ namespace headx::core {
 // 同一个普通文件句柄提供类型、元数据、前缀与随机访问；不按路径重开。
 class FileInput {
 public:
-    explicit FileInput(const std::filesystem::path& path);
+    explicit FileInput(const std::filesystem::path& path, bool path_list = false);
     ~FileInput();
     FileInput(const FileInput&) = delete;
     FileInput& operator=(const FileInput&) = delete;

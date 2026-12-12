@@ -10,7 +10,7 @@ _headx_complete() {
     local cur
     COMPREPLY=()
     cur="${COMP_WORDS[COMP_CWORD]}"
-    local flags="--json -q --quiet -v --verbose --no-color --entries --chunks --pe --sections --custom-names --load-commands --macho-links --pe-links --hex -h --help -V --version"
+    local flags="--json -q --quiet -v --verbose --no-color --entries --chunks --pe --sections --custom-names --load-commands --macho-links --pe-links --files0-from --hex -h --help -V --version"
     local i word cmd="" ended=0 value_pending=0 data=0 shell_seen=0
     for ((i = 1; i < COMP_CWORD; i++)); do
         word="${COMP_WORDS[i]}"
@@ -24,8 +24,9 @@ _headx_complete() {
             continue
         fi
         case "$word" in
+            --files0-from) value_pending=2; data=1 ;;
             --hex) value_pending=1; data=1 ;;
-            --hex=*) data=1 ;;
+            --hex=*|--files0-from=*) data=1 ;;
             --json|--entries|--chunks|--pe|--sections|--custom-names|--load-commands|--macho-links|--pe-links) data=1 ;;
             -*) ;;
             *) if [[ -z "$cmd" ]]; then cmd="$word"; else shell_seen=1; fi ;;
@@ -35,7 +36,13 @@ _headx_complete() {
     if ((!ended)) && [[ "$cur" == --hex=* ]]; then
         attached=--hex=; value="${cur#--hex=}"; value_pending=1
     fi
-    if ((value_pending)); then
+    if ((!ended)) && [[ "$cur" == --files0-from=* ]]; then
+        attached=--files0-from=; cur="${cur#--files0-from=}"; value_pending=2
+    fi
+    if ((value_pending == 2)); then
+        ended=1
+        [[ "$cur" == = ]] && cur=""
+    elif ((value_pending)); then
         [[ "$value" == = ]] && value=""
         while IFS= read -r word; do COMPREPLY+=("$attached$word"); done < <(compgen -W "16 32 64 256 4096" -- "$value")
         return 0
@@ -82,7 +89,7 @@ _headx_complete() {
     shopt -s dotglob nullglob
     for candidate in "$search"*; do
         [[ -d "$candidate" ]] && candidate+='/'
-        COMPREPLY+=("$candidate")
+        COMPREPLY+=("$attached$candidate")
     done
     ((had_dotglob)) || shopt -u dotglob
     ((had_nullglob)) || shopt -u nullglob
@@ -109,6 +116,7 @@ _headx() {
         '--load-commands[列出单架构 Mach-O 加载命令]'
         '--macho-links[列出依赖库和搜索路径]'
         '--pe-links[列出 PE 延迟加载 DLL 和导出信息]'
+        '--files0-from[读取 NUL 路径清单]:清单:_files'
         '--hex[预览文件开头字节]:N:(16 32 64 256 4096)'
         '(-h --help)'{-h,--help}'[帮助]'
         '(-V --version)'{-V,--version}'[版本]'
@@ -123,8 +131,9 @@ _headx() {
         if [[ "$word" == -- ]]; then ended=1; value_pending=0; continue; fi
         if ((value_pending)); then value_pending=0; continue; fi
         case "$word" in
+            --files0-from) value_pending=2; data=1 ;;
             --hex) value_pending=1; data=1 ;;
-            --hex=*) data=1 ;;
+            --hex=*|--files0-from=*) data=1 ;;
             --json|--entries|--chunks|--pe|--sections|--custom-names|--load-commands|--macho-links|--pe-links) data=1 ;;
             -*) ;;
             *) if [[ -z "$cmd" ]]; then cmd="$word"; else shell_seen=1; fi ;;
@@ -134,6 +143,11 @@ _headx() {
         compset -P '--hex='
         value_pending=1
     fi
+    if ((!ended)) && [[ "${words[CURRENT]}" == --files0-from=* ]]; then
+        compset -P '--files0-from='
+        value_pending=2
+    fi
+    if ((value_pending == 2)); then _files; return; fi
     if ((value_pending)); then _values 'N' 16 32 64 256 4096; return; fi
     if [[ "$cmd" == completion ]]; then
         ((shell_seen)) || _values 'shell' bash zsh pwsh
@@ -158,7 +172,7 @@ Register-ArgumentCompleter -Native -CommandName headx -ScriptBlock {
     $flags = @(
         '--json','-q','--quiet','-v','--verbose','--no-color',
         '--entries','--chunks','--pe','--sections','--custom-names',
-        '--load-commands','--macho-links','--pe-links','--hex','-h','--help','-V','--version'
+        '--load-commands','--macho-links','--pe-links','--files0-from','--hex','-h','--help','-V','--version'
     )
     # 排除当前词及光标之后的参数，避免在行中补全时误读后续路径。
     $start = $cursorPosition - $wordToComplete.Length
@@ -166,6 +180,7 @@ Register-ArgumentCompleter -Native -CommandName headx -ScriptBlock {
         if ($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $_.Value } else { $_.Extent.Text }
     })
     $sub = $null
+    $listPending = $false
     $ended = $false; $valuePending = $false; $data = $false; $shellSeen = $false
     foreach ($t in $texts) {
         if ($ended) {
@@ -174,6 +189,9 @@ Register-ArgumentCompleter -Native -CommandName headx -ScriptBlock {
         }
         if ($t -eq '--') { $ended = $true; $valuePending = $false; continue }
         if ($valuePending) { $valuePending = $false; continue }
+        if ($listPending) { $listPending = $false; continue }
+        if ($t -eq '--files0-from') { $listPending = $true; $data = $true; continue }
+        if ($t.StartsWith('--files0-from=')) { $data = $true; continue }
         if ($t -eq '--hex') { $valuePending = $true; $data = $true; continue }
         if ($t.StartsWith('--hex=') -or $t -in @('--json','--entries','--chunks','--pe','--sections','--custom-names','--load-commands','--macho-links','--pe-links')) {
             $data = $true; continue
@@ -185,7 +203,14 @@ Register-ArgumentCompleter -Native -CommandName headx -ScriptBlock {
     if (-not $ended -and $wordToComplete.StartsWith('--hex=')) {
         $attached = '--hex='; $value = $wordToComplete.Substring(6); $valuePending = $true
     }
-    if ($valuePending) {
+    if ($listPending) {
+        $paths = $true
+    } elseif (-not $ended -and $wordToComplete.StartsWith('--files0-from=')) {
+        $prefix = '--files0-from='
+        foreach ($item in [System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete.Substring($prefix.Length))) {
+            [System.Management.Automation.CompletionResult]::new($prefix + $item.CompletionText, $item.ListItemText, $item.ResultType, $item.ToolTip)
+        }
+    } elseif ($valuePending) {
         $cands = @('16','32','64','256','4096')
     } elseif ($sub -eq 'completion') {
         if (-not $shellSeen) { $cands = @('bash','zsh','pwsh') }

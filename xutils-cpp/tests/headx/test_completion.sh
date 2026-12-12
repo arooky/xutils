@@ -101,4 +101,7 @@ COMP_CWORD=1
 _headx_complete
 [[ " ${COMPREPLY[*]} " == *' --pe-links '* ]] || { printf '行中选项补全失败\n' >&2; exit 1; }
 printf 'PASS 行中光标\n'
+check '--files0-from' '--files0-f'
+check 'normal.txt' '--files0-from' 'norm'
+check '--files0-from=normal.txt' '--files0-from=norm'
 popd > /dev/null

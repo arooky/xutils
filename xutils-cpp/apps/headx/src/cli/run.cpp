@@ -69,7 +69,8 @@ bool is_quiet_verbose_color(const std::string& arg) {
 
 bool is_data_flag(const std::string& arg) {
     return arg == "--json" || arg == "--entries" || arg == "--chunks" || arg == "--pe" || arg == "--sections" ||
-           arg == "--custom-names" || arg == "--load-commands" || arg == "--macho-links" || arg == "--pe-links" || arg == "--hex";
+           arg == "--custom-names" || arg == "--load-commands" || arg == "--macho-links" || arg == "--pe-links" ||
+           arg == "--files0-from" || arg.starts_with("--files0-from=") || arg == "--hex";
 }
 
 void write_artifact_stdout(std::string_view bytes) {
@@ -106,7 +107,9 @@ std::optional<int> try_artifact(const std::vector<std::string>& argv) {
             if (arg == "--json") {
                 saw_json = true;
             }
-            if (arg == "--hex" && i + 1 < argv.size() && (argv[i + 1].empty() || argv[i + 1][0] != '-')) {
+            if (arg == "--files0-from" && i + 1 < argv.size()) {
+                ++i;
+            } else if (arg == "--hex" && i + 1 < argv.size() && (argv[i + 1].empty() || argv[i + 1][0] != '-')) {
                 ++i;
             }
             continue;
@@ -255,6 +258,9 @@ static int run_impl(int argc, char** argv) {
                         ->multi_option_policy(CLI::MultiOptionPolicy::Throw)
                         ->check(hex_count);
 
+    std::string files0;
+    auto* list = app.add_option("--files0-from", files0, "读取 UTF-8 路径清单，每项以 NUL 结束，- 从标准输入读取")
+                     ->type_name("文件|-")->multi_option_policy(CLI::MultiOptionPolicy::Throw);
     std::vector<std::string> paths;
     app.add_option("paths", paths, "文件路径")->expected(-1);
 
@@ -291,6 +297,7 @@ static int run_impl(int argc, char** argv) {
         opts.hex_bytes = value;
     }
 
+    if (list->count()) opts.files0_from = files0;
     auto report = exec_inspect(opts, paths);
     if (report.exit_code == core::kExitUsage && opts.json && report.files.empty()) {
         output::write_error_envelope(std::cout, "usage_error",

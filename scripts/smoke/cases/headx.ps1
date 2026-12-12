@@ -8,10 +8,34 @@ if ($needHeadx) {
     $headxReadme = Join-Path $Tree 'docs\README.md'
     $headxMain = Join-Path $Tree 'src\main.cpp'
 
+    $listFile = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($headxMain + [char]0))
+        Invoke-Case -Name '只读 NUL 路径清单' -Exe $Headx -Expect 0 `
+            -CliArgs @('--files0-from', $listFile, '--json') `
+            -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+            -Validate {
+                param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.files.Count -eq 1 -and $o.result.files[0].path -ceq $headxMain
+            }
+        [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($headxMain))
+        Invoke-Case -Name '拒绝截断 NUL 清单' -Exe $Headx -Expect 3 `
+            -CliArgs @('--files0-from', $listFile, '--json') `
+            -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+            -Validate {
+                param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.error.code -eq 'invalid_path' -and $null -eq $o.result
+            }
+    } finally {
+        [System.IO.File]::Delete($listFile)
+    }
+
     Invoke-Case -Name '-V 输出版本' -Exe $Headx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'headx 0\.14\.4' }
+        -Validate { param($r) $r.StdOut -match 'headx 0\.15\.0' }
 
     Invoke-Case -Name '文本夹具 README.md' -Exe $Headx -Expect 0 `
         -CliArgs @($headxReadme) `
@@ -447,7 +471,7 @@ if ($needHeadx) {
         -RequiresPath $Headx -SkipReason $HeadxSkipReason `
         -Validate { param($r)
             $o = $r.StdOut | ConvertFrom-Json
-            $o.ok -eq $true -and $o.version -eq '0.14.4' -and
+            $o.ok -eq $true -and $o.version -eq '0.15.0' -and
                 $o.result.files[0].kind -eq 'empty' -and $o.result.files[0].size -eq 0 -and
                 $null -ne $o.result.files[0].modified
         }

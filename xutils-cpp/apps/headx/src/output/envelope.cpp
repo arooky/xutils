@@ -531,7 +531,7 @@ void write_error_envelope(std::ostream& out, std::string_view code, std::string_
 void write_inspect(std::ostream& out, std::ostream& err, const InspectReport& report, const RenderOptions& opts) {
     if (opts.json) {
         nlohmann::json result = nullptr;
-        if (report.exit_code != 2) {
+        if (!report.error || !report.files.empty()) {
             nlohmann::json files = nlohmann::json::array();
             for (const auto& f : report.files) {
                 files.push_back(file_json(f));
@@ -542,10 +542,8 @@ void write_inspect(std::ostream& out, std::ostream& err, const InspectReport& re
         return;
     }
 
-    if (report.exit_code == 2 && report.files.empty()) {
-        if (report.error) {
-            err << "headx: " << report.error->message << '\n';
-        }
+    if (report.error && report.files.empty()) {
+        err << "headx: " << report.error->message << '\n';
         return;
     }
 

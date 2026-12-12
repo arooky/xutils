@@ -36,7 +36,7 @@ VERSION_UPDATES = {
     "gitrecent": ("0.7.0", "0.8.0", 5),
     "gitwhy": ("0.6.0", "0.7.0", 6),
     "hashx": (r"0\.13\.0", r"0\.14\.0", 2),
-    "headx": (r"0\.14\.2", r"0\.14\.4", 1),
+    "headx": (r"0\.14\.2", r"0\.15\.0", 1),
     "jsoncheck": ("0.8.0", "0.10.0", 5),
     "kvx": ("0.8.0", "0.10.0", 5),
     "linex": ("0.6.0", "0.6.2", 4),
@@ -93,24 +93,6 @@ def verify_structure(original, run):
             old, new, count = VERSION_UPDATES[name]
             assert chunk.count(old) == count, name
             expected_chunk = chunk.replace(old, new)
-        if name == "proctree":
-            anchor = "    Invoke-Case -Name '无参数退出 0'"
-            assert expected_chunk.count(anchor) == 1
-            extra = r"""    Invoke-Case -Name '精简 JSONL 只附内存与字段状态' -Exe $Proctree -Expect 0 `
-        -CliArgs @('--name', 'proctree', '--json', '--minimal', '--show', 'memory', '--diagnostics', '--watch', '--once') `
-        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
-        -Validate { param($r)
-            $line = $r.StdOut.Trim()
-            $o = $line | ConvertFrom-Json
-            $n = $o.result.roots[0]
-            $line -notmatch '\n' -and $r.StdErr.Length -eq 0 -and $o.ok -and $o.result.query.minimal -and
-                'dot' -notin $o.result.PSObject.Properties.Name -and 'cmdline' -notin $n.PSObject.Properties.Name -and
-                'memory' -in $n.PSObject.Properties.Name -and $n.field_status.user -ceq 'not_requested' -and
-                $n.field_status.cmdline -ceq $(if ($IsWindows) { 'not_applicable' } else { 'not_requested' })
-        }
-
-"""
-            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "diffline":
             anchor = '        # 原始字节进 stdin。不用 PowerShell 文本管道，避免改编码或换行。\n'
             assert expected_chunk.count(anchor) == 1
@@ -348,9 +330,37 @@ def verify_structure(original, run):
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "headx":
+            anchor = "    Invoke-Case -Name '-V 输出版本'"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    $listFile = [System.IO.Path]::GetTempFileName()
+    try {
+        [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($headxMain + [char]0))
+        Invoke-Case -Name '只读 NUL 路径清单' -Exe $Headx -Expect 0 `
+            -CliArgs @('--files0-from', $listFile, '--json') `
+            -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+            -Validate {
+                param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.ok -eq $true -and $o.result.files.Count -eq 1 -and $o.result.files[0].path -ceq $headxMain
+            }
+        [System.IO.File]::WriteAllBytes($listFile, [Text.Encoding]::UTF8.GetBytes($headxMain))
+        Invoke-Case -Name '拒绝截断 NUL 清单' -Exe $Headx -Expect 3 `
+            -CliArgs @('--files0-from', $listFile, '--json') `
+            -RequiresPath $Headx -SkipReason $HeadxSkipReason `
+            -Validate {
+                param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $o.error.code -eq 'invalid_path' -and $null -eq $o.result
+            }
+    } finally {
+        [System.IO.File]::Delete($listFile)
+    }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
             # 同一用例同时断言正则版本和 JSON 字符串，只更新各一处。
             assert expected_chunk.count("0.14.2") == 1
-            expected_chunk = expected_chunk.replace("0.14.2", "0.14.4")
+            expected_chunk = expected_chunk.replace("0.14.2", "0.15.0")
         if name == "jsoncheck":
             anchor = "\n    Invoke-Case -Name '非法 JSON（结果为否）'"
             assert expected_chunk.count(anchor) == 1
@@ -594,6 +604,24 @@ def verify_structure(original, run):
             $o = $r.StdOut | ConvertFrom-Json
             $o.ok -eq $false -and $null -eq $o.result -and $o.error.code -ceq 'usage_error'
         }
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
+        if name == "proctree":
+            anchor = "    Invoke-Case -Name '无参数退出 0'"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    Invoke-Case -Name '精简 JSONL 只附内存与字段状态' -Exe $Proctree -Expect 0 `
+        -CliArgs @('--name', 'proctree', '--json', '--minimal', '--show', 'memory', '--diagnostics', '--watch', '--once') `
+        -RequiresPath $Proctree -SkipReason $ProctreeSkipReason `
+        -Validate { param($r)
+            $line = $r.StdOut.Trim()
+            $o = $line | ConvertFrom-Json
+            $n = $o.result.roots[0]
+            $line -notmatch '\n' -and $r.StdErr.Length -eq 0 -and $o.ok -and $o.result.query.minimal -and
+                'dot' -notin $o.result.PSObject.Properties.Name -and 'cmdline' -notin $n.PSObject.Properties.Name -and
+                'memory' -in $n.PSObject.Properties.Name -and $n.field_status.user -ceq 'not_requested' -and
+                $n.field_status.cmdline -ceq $(if ($IsWindows) { 'not_applicable' } else { 'not_requested' })
+        }
+
 """
             expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "recentx":
