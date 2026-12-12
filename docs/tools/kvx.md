@@ -1,6 +1,6 @@
 # kvx — 简单 key=value 配置只读检查器
 
-> 版本：v0.10.0 · 技术栈：C#/.NET · 修订：2026-12-13 · v0.9 批次验收
+> 版本：v0.11.0 · 技术栈：C#/.NET · 修订：2026-12-13 · 本批任务
 
 [日常用法与示例](../user/tools/kvx.md) · 当前交付版本
 
@@ -12,6 +12,21 @@
 > 分期依据：v0.2 已发布（INI `[section]` → `section.key`）。v0.3 只做 **`--format toml`**：inspect/get/diff 把 TOML 表映射为 `section.key`，标量值为字符串（数字/布尔按字面规范化进契约）。缺省不加 `--format`，仍走 v0.2 的 env/INI 方言。未知 `--format` → 退出码 2。只要 TOML 子集，不要 YAML。不做自动 `--format` 探测、set/写回。不得做成 jq。不改 envx / jsoncheck。v0.3.1 不新增 flag，只收已有稳定化修复，不覆盖 `kvx-v0.3.0`。v0.3.2 不新增 flag、不改依赖：打开路径前确认是普通文件，FIFO / socket / 设备及指向它们的符号链接不再进入读内容。不覆盖 `kvx-v0.3.1`。v0.4 不新增数据 flag、不改依赖：补齐 `completion` / `man` 与 conventions §14.1 `Docs/` 三件套。不覆盖 `kvx-v0.3.2`。v0.5 不新增方言、不写配置、不合并：`diff` 最多一侧用精确 `-` 从 stdin 读取整份文档。不覆盖 `kvx-v0.4.0`。v0.6 只加显式 `--format auto`：按文件名后缀白名单（`.toml` / `.env` / `.ini`）选既有两种方言，不嗅探内容、不回退、不读 stdin；缺省仍是 env/INI。不覆盖 `kvx-v0.5.0`。
 
 </details>
+
+## v0.11 复用检查规则
+
+`kvx check --rules <rules.json> <file> [--format toml|yaml|auto] [--json] [-q] [-v] [--no-color]`
+
+把多次部署共用的必需键和校验条件放在一个文件里。沿用 JSON Schema 的 `required` 数组写法，完整格式见[规则文件 Schema](../schemas/kvx-rules.schema.json)。只接受以下四个字段，不解释脚本、路径引用、变量或表达式。
+
+```json
+{"required":["PORT","DB.HOST"],"types":{"PORT":"integer"},"non_empty":true,"reject_extra":true}
+```
+
+- 每次检查在 `--rules` 和 `--template` 之间选一个。规则文件必须是普通文件，不能用 `-`。拒绝同时指定 `--type`、`--non-empty`、`--reject-extra` 或 `--reveal`，用法错误返回 2。格式只作用于目标。目标可用 `-`，但 auto 仍要求已知后缀的文件。
+- 先校验用法和目标方言，再按严格 UTF-8 JSON（允许文件开头有一个 BOM）读取规则，最后才读目标。顶层必须是对象。`required` 必填，按顺序给出不重复的限定键名（`[A-Za-z_][A-Za-z0-9_.-]*`），可为空数组。按 Ordinal 比较，键名使用各方言投影后的名字。`types` 默认为空对象，键必须属于 `required`，值限小写 integer、number、boolean、string。`non_empty` 和 `reject_extra` 为可选布尔值，默认 false。
+- 拒绝重复属性（含转义后同名）、未知字段、null、注释和尾逗号。规则结构或内容非法返回 3（`invalid_rules`），编码错误返回 3（`invalid_encoding`），路径或读取问题沿用既有退出码。失败仅报告输入侧和类别，不回显规则内容、路径或底层异常。
+- 规则与下述模板共用检查、结果及退出码。`required` 每项相当于模板的一次声明。按数组顺序列缺失、空值及类型错误，按目标顺序报告额外键。键名和预期类型可见，禁止在键名中放入秘密。
 
 ## v0.10 按模板检查配置
 
@@ -122,6 +137,7 @@ kvx **只读检查**简单配置文件（`.env` / `.properties` / 带 `[section]
 kvx inspect [--format toml|auto|yaml] [options] <file>
 kvx get [--format toml|auto|yaml] [--section <name>] [options] <file> <key>
 kvx diff [--keys-only] [--format toml|auto|yaml] [options] <left> <right>
+kvx check --rules <rules.json> [options] <file>
 kvx check --template <template> [--non-empty] [--reject-extra] [--type <key:type>]... [options] <file>
 kvx completion <bash|zsh|pwsh>
 kvx man
@@ -144,6 +160,7 @@ kvx man
 | v0.7 | `--format yaml`：嵌套映射投影为限定键；auto 新增 `.yaml` / `.yml`；所有叶子为字符串；重复标量后写覆盖；形状与资源边界严格拒绝 | YamlDotNet 18.1.0 低层事件解析，保留旧方言、只读、安全文件和双轨 schema。见本版批准契约 |
 | v0.8 | 改善终端交互、帮助以及配置读取 | 见文首 v0.8 各节 |
 | **v0.9** | `diff --keys-only` 比较限定键及出现次数 | 两轨均无原值，不影响普通比较 |
+| **v0.11** | 复用严格 JSON 规则文件 | 详见文首 |
 | **v0.10** | 按模板校验键、重复次数、非空及类型 | 详见文首 |
 | 后续候选 | 不自动授权扩大方言或写回 | 内容嗅探、完整 TOML/YAML 仍为非目标 |
 | 更后 | `set` / 写回 / 原地编辑 | **明确非目标**，见 §6 |
@@ -170,7 +187,7 @@ v0.3+ 扩展**不得**把 kvx 做成 jq 或配置全家桶编辑器。
 | `-q, --quiet` | 只输出结果本身（见各子命令）。**-q 与 -v / `--reveal` 同现时 -q 优先** |
 | `-v, --verbose` | inspect/diff 人类轨打印截断或脱敏后的值 |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.10.0` |
+| `-h, --help` / `-V, --version` | 帮助 / 版本。版本输出 `kvx 0.11.0` |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -580,7 +597,7 @@ inspect 成功（无节文件；加法字段 `section` 为空串）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -603,7 +620,7 @@ inspect 带节（INI 或 `--format toml`；`key` 为限定名）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "command": "inspect",
   "ok": true,
   "result": {
@@ -625,7 +642,7 @@ get 键不存在（`ok=false` 且 `result` 仍给出报告）：
 ```json
 {
   "tool": "kvx",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "command": "get",
   "ok": false,
   "result": {
@@ -648,7 +665,7 @@ diff 有差异（`ok=false` 且 `result` 仍给出报告；无节时 `key` 与 v
 ```json
 {
   "tool": "kvx",
-  "version": "0.10.0",
+  "version": "0.11.0",
   "command": "diff",
   "ok": false,
   "result": {
@@ -684,7 +701,7 @@ I/O / 用法 / 非法行等尚未形成业务结果时：`ok=false`，`result` �
 
 ### 4.3 错误码（error.code）
 
-`invalid_line` · `invalid_encoding` · `invalid_path` · `invalid_key` · `invalid_section` · `not_a_file` · `not_found` · `permission_denied` · `missing_key` · `not_identical` · `usage` · `unsupported_format`（v0.6）
+`invalid_rules` · `check_failed` · `invalid_line` · `invalid_encoding` · `invalid_path` · `invalid_key` · `invalid_section` · `not_a_file` · `not_found` · `permission_denied` · `missing_key` · `not_identical` · `usage` · `unsupported_format`（v0.6）
 
 `missing_key` / `not_identical` / `check_failed` 与 `result` 同时出现。未知 `--format`（含 `AUTO` 等非小写）走解析期 `usage`（退出码 2），不保证 envelope。`unsupported_format`（退出码 3）只由 `--format auto` 产生，`result` 为 `null`。
 
@@ -740,7 +757,7 @@ YAML 唯一配置解析依赖为 YamlDotNet，限定 Core 事件 API；不调用
 | `docs/user/tools/kvx.md` | 改 | 补充键结构比较示例 |
 | `scripts/smoke/cases/kvx.ps1` 与 `scripts/tests/smoke-contract.Tests.py` | 改 | 增加键比较、无值输出及参数冲突用例，更新版本，逐字核对冻结内容 |
 | `samples/generate.ps1` | 不改 | 夹具已够用；缺夹具时才重新生成 |
-| `README.md` | 改 | 只改 kvx 行，升到 v0.10.0 |
+| `README.md` | 改 | 只改 kvx 行，升到 v0.11.0 |
 | `xutils-dotnet/XUtils.slnx` | 不改 | v0.1 已挂入 |
 | `.github/workflows/release-dotnet.yml` | 不改 | `kvx-v*` 已覆盖 |
 | `docs/conventions.md` | 不改 | 不扩写全局规范 |
@@ -756,7 +773,7 @@ csproj 采用 [conventions.md §9.2](../conventions.md) 标准模板（`PublishA
 | `win-x64` | `kvx.exe` |
 | `linux-x64` / `osx-arm64` | `kvx` |
 
-体积与冷启动预算见 conventions §9.3。当前 `JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.10.0`。不覆盖任何既有标签。YamlDotNet 18.1.0 为既有 v0.7 引入依赖；本版不新增依赖。
+体积与冷启动预算见 conventions §9.3。当前 `JsonOut.ToolVersion` 与 csproj `<Version>` 必须同为 `0.11.0`。不覆盖任何既有标签。YamlDotNet 18.1.0 为既有 v0.7 引入依赖；本版不新增依赖。
 
 ## 9. 实现与测试要点
 

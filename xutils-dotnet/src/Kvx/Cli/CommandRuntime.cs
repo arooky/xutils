@@ -181,17 +181,31 @@ internal static partial class CommandRuntime
         return leftDialect;
     }
 
-    internal static int Check(RunContext ctx, string? template, string? file, string? format, CheckRules rules)
+    internal static int Check(RunContext ctx, string? specification, string? file, string? format, CheckRules? rules)
     {
         string side = "输入";
         try
         {
-            string left = ValidateDiffToken(template);
+            string left = ValidateDiffToken(specification);
             string right = ValidateDiffToken(file);
-            KvDialect dialect = ResolvePair(left, right, format);
-            side = "模板";
-            KvDocument required = Load(left, dialect);
-            rules.ValidateTemplate(required);
+            KvDialect dialect;
+            KvDocument required;
+            if (rules is null)
+            {
+                dialect = InputFormat.Resolve(format, right);
+                side = "规则文件";
+                ReadOnlySpan<byte> payload = StripBom(ReadFile(left));
+                try { _ = Utf8Strict.GetCharCount(payload); }
+                catch (DecoderFallbackException) { throw KvxException.InvalidEncoding(left); }
+                (required, rules) = RuleFile.Parse(payload);
+            }
+            else
+            {
+                dialect = ResolvePair(left, right, format);
+                side = "模板";
+                required = Load(left, dialect);
+                rules.ValidateTemplate(required);
+            }
             side = "目标";
             CheckResult result = rules.Evaluate(required, Load(right, dialect));
             if (ctx.Json)
@@ -216,6 +230,7 @@ internal static partial class CommandRuntime
         {
             "usage" => "请检查输入方言和标准输入参数，最多一侧可用 -，auto 要求两侧文件方言一致",
             "invalid_encoding" => "配置不是有效的 UTF-8",
+            "invalid_rules" => "请检查 JSON 格式、必需键和类型声明",
             "invalid_line" => "配置内容不符合所选格式",
             "unsupported_format" => "无法根据文件名判断格式",
             "not_a_file" => "配置路径未指向普通文件",

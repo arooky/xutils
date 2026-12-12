@@ -14,8 +14,8 @@ internal static class CompletionScripts
                 if [[ -n "$pending" ]]; then [[ "$word" == = ]] && continue; pending=''; continue; fi
                 case "$word" in
                     --) after=1 ;;
-                    --format|--section|--template|--type) pending="$word" ;;
-                    --format=*|--section=*|--template=*|--type=*) ;;
+                    --format|--section|--template|--rules|--type) pending="$word" ;;
+                    --format=*|--section=*|--template=*|--rules=*|--type=*) ;;
                     -*) ;;
                     *) if [[ -z "$sub" ]]; then sub="$word"; else ((count+=1)); fi ;;
                 esac
@@ -24,7 +24,7 @@ internal static class CompletionScripts
             if ((!after)); then
                 case "$cur" in --format=*) pending=--format;prefix=--format=;value="${cur#*=}";; --section=*|--type=*) return;; esac
                 if [[ -n "$pending" ]]; then
-                    if [[ "$pending" == --template && "$sub" == check ]]; then
+                    if [[ ( "$pending" == --template || "$pending" == --rules ) && "$sub" == check ]]; then
                         mapfile -t COMPREPLY < <(compgen -f -- "$cur")
                         compopt -o filenames 2>/dev/null || true
                         return
@@ -41,7 +41,7 @@ internal static class CompletionScripts
                 if [[ "$cur" == -* ]]; then
                     [[ "$sub" == get ]] && flags="$flags --section"
                     [[ "$sub" == diff ]] && flags="$flags --keys-only"
-                    [[ "$sub" == check ]] && flags='--json --quiet -q --verbose -v --no-color --format --help -h --version -V --template --non-empty --reject-extra --type'
+                    [[ "$sub" == check ]] && flags='--json --quiet -q --verbose -v --no-color --format --help -h --version -V --template --rules --non-empty --reject-extra --type'
                     [[ "$sub" == man || "$sub" == completion ]] && flags='--quiet -q --verbose -v --no-color --help -h --version -V'
                     COMPREPLY=( $(compgen -W "$flags" -- "$cur") ); return
                 fi
@@ -67,8 +67,8 @@ internal static class CompletionScripts
                 if [[ -n "$pending" ]]; then pending=''; continue; fi
                 case "$word" in
                     --) after=1 ;;
-                    --format|--section|--template|--type) pending="$word" ;;
-                    --format=*|--section=*|--template=*|--type=*) ;;
+                    --format|--section|--template|--rules|--type) pending="$word" ;;
+                    --format=*|--section=*|--template=*|--rules=*|--type=*) ;;
                     -*) ;;
                     *) if [[ -z "$sub" ]]; then sub="$word"; else ((count+=1)); fi ;;
                 esac
@@ -78,7 +78,7 @@ internal static class CompletionScripts
             if ((!after)); then
                 case "$cur" in --format=*) pending=--format;compset -P '*=';; --section=*|--type=*) return;; esac
                 if [[ -n "$pending" ]]; then
-                    [[ "$pending" == --template && "$sub" == check ]] && _files
+                    [[ ( "$pending" == --template || "$pending" == --rules ) && "$sub" == check ]] && _files
                     [[ "$pending" == --format && "$sub" != completion && "$sub" != man ]] && compadd -- toml auto yaml
                     return
                 fi
@@ -87,7 +87,7 @@ internal static class CompletionScripts
                 if [[ "$cur" == -* ]]; then
                     [[ "$sub" == get ]] && flags+=(--section)
                     [[ "$sub" == diff ]] && flags+=(--keys-only)
-                    [[ "$sub" == check ]] && flags=(--json --quiet -q --verbose -v --no-color --format --help -h --version -V --template --non-empty --reject-extra --type)
+                    [[ "$sub" == check ]] && flags=(--json --quiet -q --verbose -v --no-color --format --help -h --version -V --template --rules --non-empty --reject-extra --type)
                     [[ "$sub" == man || "$sub" == completion ]] && flags=(--quiet -q --verbose -v --no-color --help -h --version -V)
                     compadd -- $flags; return
                 fi
@@ -114,6 +114,7 @@ internal static class CompletionScripts
                     '--format' {$pending=$word}
                     '--section' {$pending=$word}
                     '--template' {$pending=$word}
+                    '--rules' {$pending=$word}
                     '--type' {$pending=$word}
                     '--format=*' {}
                     '--section=*' {}
@@ -126,13 +127,13 @@ internal static class CompletionScripts
             if(-not $after){
                 if($wordToComplete -like '--format=*'){$pending='--format';$prefix='--format=';$value=$wordToComplete.Substring(9)}
                 elseif($wordToComplete -like '--section=*' -or $wordToComplete -like '--type=*'){return}
-                if($pending -eq '--template' -and $sub -eq 'check'){[System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete);return}
+                if($pending -in @('--template','--rules') -and $sub -eq 'check'){[System.Management.Automation.CompletionCompleters]::CompleteFilename($wordToComplete);return}
                 if($pending){if($pending -eq '--format' -and $sub -notin @('completion','man')){$candidates=@('toml','auto','yaml')}}
                 elseif(-not $sub){$candidates=@('inspect','get','diff','check','completion','man')+$flags}
                 elseif($sub -eq 'completion' -and -not $wordToComplete.StartsWith('-')){if($count -eq 0){$candidates=@('bash','zsh','pwsh')}}
                 elseif($wordToComplete.StartsWith('-')){
                     if($sub -eq 'get'){$flags+='--section'}
-                    if($sub -eq 'check'){$flags=@('--json','--quiet','-q','--verbose','-v','--no-color','--format','--help','-h','--version','-V','--template','--non-empty','--reject-extra','--type')}
+                    if($sub -eq 'check'){$flags=@('--json','--quiet','-q','--verbose','-v','--no-color','--format','--help','-h','--version','-V','--template','--rules','--non-empty','--reject-extra','--type')}
                     if($sub -eq 'diff'){$flags+='--keys-only'}
                     if($sub -in @('completion','man')){$flags=@('--quiet','-q','--verbose','-v','--no-color','--help','-h','--version','-V')}
                     $candidates=$flags

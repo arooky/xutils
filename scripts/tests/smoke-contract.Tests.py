@@ -38,7 +38,7 @@ VERSION_UPDATES = {
     "hashx": (r"0\.13\.0", r"0\.14\.0", 2),
     "headx": (r"0\.14\.2", r"0\.15\.0", 1),
     "jsoncheck": ("0.8.0", "0.11.0", 5),
-    "kvx": ("0.8.0", "0.10.0", 5),
+    "kvx": ("0.8.0", "0.11.0", 5),
     "linex": ("0.6.0", "0.7.0", 4),
     "newerx": ("0.5.0", "0.5.2", 3),
     "ownx": (r"0\.10\.2", r"0\.12\.0", 1),
@@ -470,6 +470,22 @@ def verify_structure(original, run):
                 $d.duplicates[0].left_count -eq 2 -and $d.duplicates[0].right_count -eq 1 -and
                 $r.StdOut -notmatch 'kvx-private|localhost|127[.]0[.]0[.]1|"different"|"value"'
         }
+
+    $kvxRules = [IO.Path]::GetTempFileName()
+    try {
+        [IO.File]::WriteAllText($kvxRules, '{"required":["PORT"],"types":{"PORT":"integer"}}', [Text.UTF8Encoding]::new($false))
+        Invoke-Case -Name '规则文件检查类型不显示原值' -Exe $Kvx -Expect 1 `
+            -CliArgs @('check', '--rules', $kvxRules, '-', '--json') `
+            -StdIn @('PORT=kvx-private-number') `
+            -Validate { param($r)
+                $o = $r.StdOut | ConvertFrom-Json
+                $r.StdErr.Length -eq 0 -and $o.command -ceq 'check' -and $o.error.code -ceq 'check_failed' -and
+                    $o.result.type_mismatches[0].key -ceq 'PORT' -and $o.result.type_mismatches[0].expected_type -ceq 'integer' -and
+                    $r.StdOut -notmatch 'kvx-private'
+            }
+    } finally {
+        Remove-Item -LiteralPath $kvxRules -Force
+    }
 
     Invoke-Case -Name '模板检查通过且不显示值' -Exe $Kvx -Expect 0 `
         -CliArgs @('check', '--template', $devEnv, $devEnv, '--non-empty', '-q') `

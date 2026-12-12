@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:xutils:kvx:rules:0.11",
+  "title": "Kvx 配置检查规则",
+  "description": "读取时另行拒绝重复属性，并核验 types 的每个键都属于 required。",
+  "type": "object",
+  "required": ["required"],
+  "additionalProperties": false,
+  "properties": {
+    "required": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/key" } },
+    "types": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/key" },
+      "additionalProperties": { "enum": ["integer", "number", "boolean", "string"] },
+      "default": {}
+    },
+    "non_empty": { "type": "boolean", "default": false },
+    "reject_extra": { "type": "boolean", "default": false }
+  },
+  "$defs": {
+    "key": { "type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_.-]*(?![\\s\\S])" }
+  }
+}

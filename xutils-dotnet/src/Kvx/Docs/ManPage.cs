@@ -36,6 +36,9 @@ internal static class ManPage
         .B kvx check
         \-\-template \fItemplate\fR \fIfile\fR [\-\-non\-empty] [\-\-reject\-extra] [\-\-type \fIkey:type\fR]
         .br
+        .B kvx check
+        \-\-rules \fIrules.json\fR \fIfile\fR
+        .br
         .B kvx completion
         .I bash|zsh|pwsh
         .br
@@ -122,6 +125,10 @@ internal static class ManPage
         显示版本号（kvx 与语义化版本）。
         .SS check 专属选项
         .TP
+        .B \-\-rules file
+        指定 UTF-8 JSON 规则文件。必须列出 required 数组，可选 types 对象和 non_empty、reject_extra 布尔值。
+        不能同时指定模板、非空、额外键或类型选项。仅目标可用标准输入，格式选项只作用于目标。
+        .TP
         .B \-\-template file
         指定一次必需键模板。模板中的示例值不影响判断。
         .TP
@@ -181,6 +188,7 @@ internal static class ManPage
         kvx diff \-\-keys\-only dev.env prod.env
         kvx diff \- right.env
         kvx diff left.env \-
+        kvx check \-\-rules rules.json .env \-\-json
         kvx check \-\-template .env.example .env
         kvx check \-\-template .env.example .env \-\-non\-empty \-\-reject\-extra \-\-type PORT:integer \-\-json
         kvx completion bash

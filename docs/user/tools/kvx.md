@@ -48,6 +48,24 @@ kvx check --template .env.example .env --non-empty --reject-extra --type PORT:in
 
 check 在详细模式和 JSON 报告中也会隐藏值，键名仍可见。-q 仅输出 valid 或 invalid。[机器输出契约](../../schemas/kvx-output.schema.json) 也涵盖 inspect、get 与 diff，这三个命令的普通 JSON 报告可能含有原始值。
 
+## 多次检查共用一份规则
+
+把下面内容保存到 UTF-8 文件 `rules.json`。这份规则只允许 `PORT` 和 `DEBUG` 两个键，要求两者都有值，并分别检查整数和布尔文本。
+
+```json
+{"required":["PORT","DEBUG"],"types":{"PORT":"integer","DEBUG":"boolean"},"non_empty":true,"reject_extra":true}
+```
+
+在 `app.env` 中分两行写入 `PORT=8080` 和 `DEBUG=false`，运行以下命令。
+
+```text
+kvx check --rules rules.json app.env --json
+```
+
+检查通过返回 0。把 `DEBUG` 改成 `yes` 后返回 1，`result.type_mismatches` 会指出 `DEBUG` 应为 boolean，报告中没有配置原值。键名可见，请避免把秘密放进键名。
+
+`required` 是必填的键名数组，可以为空。`types` 只能限制已列出的键，类型和模板检查相同。两个布尔开关默认关闭。拒绝未知字段、重复字段、重复键和注释，规则无效返回 3。规则文件不能用 `-`，也不能同时使用模板、命令行类型或检查开关。`--format` 仅指定目标的格式，除 auto 外可用 `-` 作为目标。
+
 ## 使用提示
 
 先用 inspect 确认键名再用 get 取值。分享结果前检查配置中是否含有秘密。

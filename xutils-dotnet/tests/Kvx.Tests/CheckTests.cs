@@ -81,6 +81,8 @@ public sealed class CheckTests
         string path = temp.Write("input." + extension, "\uFEFF" + body);
         var result = KvxCli.Run("--format", "auto", "check", "--template", path, path, "--type", "db.port:integer", "--json");
         Assert.True(Report(result, 0).GetProperty("valid").GetBoolean());
+        string rules = temp.Write("rules.json", "\uFEFF" + """{"required":["db.port"],"types":{"db.port":"integer"}}""");
+        Assert.Equal(result.StdOut, KvxCli.Run("check", "--rules", rules, path, "--format", "auto", "--json").StdOut);
         if (extension != "ini")
             Assert.Equal(0, KvxCli.RunWithStdin(body, "check", "--template", "-", path, "--format", extension, "--non-empty").Exit);
     }
@@ -117,8 +119,93 @@ public sealed class CheckTests
     [InlineData("check", "--template", "a", "b", "--non-empty=false")]
     [InlineData("check", "--template", "a", "b", "--reveal")]
     [InlineData("--reveal", "check", "--template", "a", "b")]
+    [InlineData("check", "--rules", "-", "target")]
+    [InlineData("check", "--rules", "missing", "-", "--format", "auto")]
+    [InlineData("check", "--rules", "a", "--rules", "b", "missing")]
+    [InlineData("check", "--rules", "a", "--template", "b", "missing")]
+    [InlineData("check", "--rules", "a", "--type", "A:integer", "missing")]
+    [InlineData("check", "--rules", "a", "--non-empty", "missing")]
+    [InlineData("check", "--rules", "a", "--reject-extra", "missing")]
+    [InlineData("check", "--rules", "a", "--reveal", "missing")]
+    [InlineData("check", "--rules", "a", "b", Marker)]
     public void RejectUsageBeforeOpening(params string[] args)
         => Assert.Equal(JsonValueKind.Null, Report(KvxCli.Run(["--json", .. args]), 2, "usage").ValueKind);
+
+    [Fact]
+    public void RuleFileExampleAndTemplateProduceIdenticalReports()
+    {
+        using var temp = new FormatAutoCliTests.TempDir();
+        string file = temp.Write(".env", "PORT=8080\r\n");
+        string spec = temp.Write("rules.json", """{"required":["PORT"],"types":{"PORT":"integer"}}""");
+        Assert.Contains("kvx check --rules rules.json .env --json", KvxCli.Run("check", "--help").StdOut);
+        Assert.True(Report(KvxCli.Run("check", "--rules", spec, file, "--json"), 0).GetProperty("valid").GetBoolean());
+
+        string rules = temp.Write("strict", """
+            {"required":["Z","A","PORT","B"],"types":{"PORT":"integer"},"non_empty":true,"reject_extra":true}
+            """);
+        string template = temp.Write("template", "Z=\nA=\nPORT=\nB=\n");
+        string actual = $"A=\nPORT=1\nPORT={Marker}\nz={Marker}\n";
+        var byRules = KvxCli.RunWithStdin(actual, "check", "--rules", rules, "-", "--json");
+        var byTemplate = KvxCli.RunWithStdin(actual, "check", "--template", template, "-", "--type", "PORT:integer",
+            "--non-empty", "--reject-extra", "--json");
+        Report(byRules, 1, "check_failed");
+        Assert.Equal(byTemplate.StdOut, byRules.StdOut);
+        var human = KvxCli.RunWithStdin(actual, "check", "--rules", rules, "-", "-v");
+        Assert.Equal(1, human.Exit);
+        Assert.DoesNotContain(Marker, human.StdOut + human.StdErr);
+        Assert.Contains("类型不符", human.StdOut);
+        string basic = temp.Write("basic", """{"required":["PORT"]}""");
+        Assert.Equal(0, KvxCli.RunWithStdin("PORT=\nOTHER=1\n", "check", "--rules", basic, "-").Exit);
+        string empty = temp.Write("empty", """{"required":[]}""");
+        Assert.Equal(0, KvxCli.Run("check", "--rules", empty, file, "-q").Exit);
+    }
+
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    [InlineData("""{"required":["A"],"required":[]}""")]
+    [InlineData("""{"required":["A"],"\u0072equired":[]}""")]
+    [InlineData("""{"required":["A"],"types":{"A":"string","\u0041":"integer"}}""")]
+    [InlineData("""{"required":["A","A"]}""")]
+    [InlineData("""{"required":["A"],"types":{"a":"integer"}}""")]
+    [InlineData("""{"required":["A"],"types":{"A":"Integer"}}""")]
+    [InlineData("""{"required":["A"],"types":{"A":null}}""")]
+    [InlineData("""{"required":null}""")]
+    [InlineData("""{"required":[null]}""")]
+    [InlineData("""{"required":["A\n"]}""")]
+    [InlineData("""{"required":["\ud800"]}""")]
+    [InlineData("""{"required":["$PORT"]}""")]
+    [InlineData("""{"required":[],"unknown":"kvx-nondisclosure"}""")]
+    [InlineData("""{"required":[],"types":null}""")]
+    [InlineData("""{"required":[],"non_empty":"true"}""")]
+    [InlineData("""{"required":[],"reject_extra":null}""")]
+    [InlineData("""{"required":[],}""")]
+    [InlineData("""{"required":[]/*comment*/}""")]
+    public void RuleFileRejectsMalformedDataBeforeTarget(string body)
+    {
+        using var temp = new FormatAutoCliTests.TempDir();
+        string spec = temp.Write(Marker + ".json", body);
+        string missing = Path.Combine(temp.Root, Marker + ".env");
+        Report(KvxCli.Run("check", "--rules", spec, missing, "--json"), 3, "invalid_rules");
+        var human = KvxCli.Run("check", "--rules", spec, missing, "-v");
+        Assert.Equal(3, human.Exit);
+        Assert.Empty(human.StdOut);
+        Assert.Contains("规则文件", human.StdErr);
+        Assert.DoesNotContain(Marker, human.StdErr);
+    }
+
+    [Fact]
+    public void RuleFileGuardsPathAndEncoding()
+    {
+        using var temp = new FormatAutoCliTests.TempDir();
+        string spec = Path.Combine(temp.Root, Marker + ".json");
+        string[] args = ["check", "--rules", spec, "-", "--json"];
+        Report(KvxCli.Run(args), 4, "not_found");
+        File.WriteAllBytes(spec, [0xff]);
+        Report(KvxCli.Run(args), 3, "invalid_encoding");
+        Report(KvxCli.Run("check", "--rules", temp.Root, "-", "--json"), 3, "not_a_file");
+    }
 
     [Fact]
     public void TemplateFirst_ErrorsAreScopedWithoutRawInput()

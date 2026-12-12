@@ -25,6 +25,7 @@ internal sealed record EnvelopeDto(
 /// snake_case 命名策略在编译期固化。
 /// </summary>
 [JsonSourceGenerationOptions(
+    AllowDuplicateProperties = false,
     PropertyNamingPolicy = JsonKnownNamingPolicy.SnakeCaseLower,
     DefaultIgnoreCondition = JsonIgnoreCondition.Never)]
 [JsonSerializable(typeof(EnvelopeDto))]
@@ -33,6 +34,7 @@ internal sealed record EnvelopeDto(
 [JsonSerializable(typeof(DiffResult))]
 [JsonSerializable(typeof(KeyDiffResult))]
 [JsonSerializable(typeof(CheckResult))]
+[JsonSerializable(typeof(RuleFile))]
 [JsonSerializable(typeof(KvAssignment))]
 [JsonSerializable(typeof(DiffChange))]
 [JsonSerializable(typeof(ErrorDto))]

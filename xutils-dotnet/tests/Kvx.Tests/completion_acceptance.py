@@ -34,6 +34,8 @@ for name in ['completion', 'man', '--pretty.json']:
     (root / name).write_text('仅文件候选，不执行', encoding='utf-8')
 cases = [
     ('模板检查命令', ['che'], ['check']),
+    ('提供规则选项', ['check', '--ru'], ['--rules']),
+    ('普通文件规则', ['check', '--rules', 'compl'], ['completion']),
     ('提供模板选项', ['check', '--tem'], ['--template']),
     ('普通文件模板', ['check', '--template', 'compl'], ['completion']),
     ('普通文件目标', ['check', '--template', 'one.env', 'compl'], ['completion']),

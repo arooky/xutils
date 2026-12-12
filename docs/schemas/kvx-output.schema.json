@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:kvx:output:0.10",
+  "$id": "urn:xutils:kvx:output:0.11",
   "title": "Kvx 数据命令的单份 JSON 报告",
   "description": "check 和 diff --keys-only 不暴露原值。inspect、get 和普通 diff 可含配置值，不应作为脱敏报告分享。",
   "type": "object",
@@ -18,6 +18,13 @@
     }
   },
   "oneOf": [
+    {
+      "description": "规则文件的结构或内容无效。",
+      "properties": {
+        "command": { "const": "check" }, "ok": { "const": false }, "result": { "type": "null" },
+        "error": { "type": "object", "properties": { "code": { "const": "invalid_rules" } } }
+      }
+    },
     {
       "description": "参数或输入错误，没有形成结果。",
       "properties": {
@@ -142,6 +149,13 @@
         "identical": { "type": "boolean" }, "only_left": { "$ref": "#/$defs/keys" }, "only_right": { "$ref": "#/$defs/keys" }
       },
       "oneOf": [
+    {
+      "description": "规则文件的结构或内容无效。",
+      "properties": {
+        "command": { "const": "check" }, "ok": { "const": false }, "result": { "type": "null" },
+        "error": { "type": "object", "properties": { "code": { "const": "invalid_rules" } } }
+      }
+    },
         {
           "required": ["left", "right", "different"],
           "properties": {

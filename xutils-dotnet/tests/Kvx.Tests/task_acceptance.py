@@ -16,6 +16,10 @@ def error(expected):return lambda c:json.loads(c.stdout)['error']['code']==expec
 # 每份实际帮助的所有示例在同一合成目录执行，管道/重定向由测试捕获代替。
 (root/'.env.example').write_text('PORT=\n',encoding='utf-8')
 (root/'.env').write_text('PORT=8080\n',encoding='utf-8')
+(root/'rules.json').write_text('{"required":["PORT"],"types":{"PORT":"integer"}}',encoding='utf-8')
+(root/'bad-rules.json').write_text('{"required":[],"required":["kvx-fixture"]}',encoding='utf-8')
+call('规则类型检查',['check','--rules','rules.json','-','--json'],1,lambda c:json.loads(c.stdout)['result']['type_mismatches']==[{'key':'PORT','expected_type':'integer'}] and b'kvx-fixture' not in c.stdout and not c.stderr,b'PORT=kvx-fixture\n')
+call('规则错误脱敏',['check','--rules','bad-rules.json','missing.env','--json'],3,lambda c:error('invalid_rules')(c) and b'kvx-fixture' not in c.stdout)
 for command in ['', 'inspect','get','diff','check','completion','man']:
  args=([command] if command else [])+['-h'];c=subprocess.run([str(exe),*args],cwd=root,capture_output=True,env=env,timeout=8)
  rows.append(dict(name='帮助-'+(command or 'root'),passed=c.returncode==0 and not c.stderr and '示例:' in c.stdout.decode('utf-8'),stdout_base64=base64.b64encode(c.stdout).decode()))
@@ -25,7 +29,7 @@ for command in ['', 'inspect','get','diff','check','completion','man']:
   # 用法中的kvx man与示例相同，重复执行安全。
   text=line.strip().split('#')[0].strip().split('>')[0].split('|')[0].strip();tokens=shlex.split(text)[1:]
   call(f'例子-{command}-{index}',tokens,1 if 'diff' in tokens and '--keys-only' not in tokens else 0,data=b'A=2\n' if 'diff' in tokens and tokens[-1]=='-' else b'A=1\n')
-call('version',['-V'],check=lambda c:c.stdout.decode().strip()=='kvx 0.10.0')
+call('version',['-V'],check=lambda c:c.stdout.decode().strip()=='kvx 0.11.0')
 def key_result(c):
  result=json.loads(c.stdout)
  return not c.stderr and result['ok'] is False and result['error']['code']=='not_identical' and result['result']==dict(keys_only=True,identical=False,only_left=['B'],only_right=[],duplicates=[dict(key='A',left_count=2,right_count=1)])

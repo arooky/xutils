@@ -5,6 +5,8 @@ namespace Kvx;
 /// <summary>所有方言都按现有投影文本检查，不读取模板的示例值或推断原始类型。</summary>
 internal sealed record CheckRules(bool NonEmpty, bool RejectExtra, Dictionary<string, string> Types)
 {
+    internal static bool IsSupportedType(string? type) => type is "integer" or "number" or "boolean" or "string";
+
     internal void ValidateTemplate(KvDocument template)
     {
         if (Types.Count == 0) return;

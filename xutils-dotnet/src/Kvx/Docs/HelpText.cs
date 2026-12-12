@@ -54,7 +54,7 @@ internal static class HelpText
             _ => RootExamples,
         };
         if (commandName == "check")
-            return examples + "\n\n缺失或任一侧重复返回 1，全部通过返回 0。默认允许额外键和空值。类型只检查目标的文本，不推断模板值。\n两侧共用同一格式，auto 不接受标准输入。-v 和 --json 也不输出值，不能与 --reveal 同用。";
+            return examples + "\n\n缺失或任一侧重复返回 1，全部通过返回 0。默认允许额外键和空值。类型只检查目标的文本，不推断模板值。\n模板和目标共用格式，使用规则文件时 --format 仅作用于目标。auto 不接受标准输入。\n规则必须列出 required 数组，可选 types 对象及 non_empty、reject_extra 布尔值。-v 和 --json 也不输出值，不能与 --reveal 同用。";
         return examples + (commandName == "get" ? "\n\n键存在返回0，不存在返回1。" : commandName == "diff" ? "\n\n映射相同返回0，有差异返回1。--keys-only 仅按键和出现次数判断，忽略值变化，-v 和 JSON 也不显示值。" : "");
     }
 }

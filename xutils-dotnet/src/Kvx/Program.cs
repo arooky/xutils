@@ -52,6 +52,10 @@ public static class Program
 
         if (parseResult.Errors.Count > 0 || policy.Errors.Count > 0)
         {
+            // 官方解析器的错误可能包含路径或未知参数原文，检查报告只给用法提示。
+            if (parseResult.CommandResult.Command.Name == "check")
+                return CommandRuntime.Fail(RunContext.From(parseResult, globals), "check",
+                    KvxException.Usage("请检查目标文件、--template 或 --rules 及其选项，详见 kvx check --help。"));
             if (parseResult.GetValue(globals.Json))
             {
                 Console.WriteLine(JsonOut.Envelope(parseResult.CommandResult.Command.Name, result: null,
