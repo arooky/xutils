@@ -23,7 +23,7 @@ exe, repo = a.executable.resolve(), a.repo.resolve()
 a.out.mkdir(parents=True, exist_ok=False)
 records, groups = [], []
 sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=repo, text=True).strip()
-version = '0.13.1'
+version = '0.13.2'
 
 def run(args, expected=0, body=b'', cwd=repo):
     result = subprocess.run([str(exe), *map(str, args)], input=body, cwd=cwd,
@@ -44,19 +44,30 @@ def jr(args, expected=0, body=b'', cwd=repo):
 
 def examples():
     assert run(['--version']).stdout.decode().strip() == 'hashx ' + version
+    with tempfile.TemporaryDirectory(prefix='hashx-examples-') as tmp:
+        root = Path(tmp)
+        for name in ('before.txt', 'copy.txt', 'changed.txt'):
+            (root / name).write_bytes(b'changed' if name == 'changed.txt' else b'abc')
+        for folder in ('demo', 'backup'):
+            (root / folder).mkdir()
+            for name in ('one', 'two'):
+                (root / folder / name).write_bytes(b'abc')
+        run_examples(root)
+
+def run_examples(root):
     for command in ('', 'hash', 'compare', 'manifest', 'verify', 'duplicates', 'diff', 'completion', 'man'):
         help_text = run(([command] if command else []) + ['--help']).stdout.decode()
         assert all(word not in help_text for word in ('envelope', '机器轨', '补丁历史', '124 超时'))
         lines = [line.strip()[6:] for line in help_text.split('示例：', 1)[1].splitlines()
-                 if line.strip().startswith('hashx ')]
+                 if line.strip().startswith('hashx ') and '<' not in line and '[' not in line]
         assert len(lines) >= 2, (command, lines)
         for line in lines:
             body = b'abc'
             for part in line.split(' | '):
                 args = shlex.split(part)
                 if args[0] == 'hashx': args = args[1:]
-                expected = 1 if args[0] == 'compare' and args[-1] != args[-2] else 0
-                body = run(args, expected, body).stdout
+                expected = 1 if args[0] == 'compare' and args[-1] == 'changed.txt' else 0
+                body = run(args, expected, body, cwd=root).stdout
 
 def common_tasks():
     with tempfile.TemporaryDirectory(prefix='hashx-tasks-') as temp:

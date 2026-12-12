@@ -15,6 +15,9 @@ try {
         $info.UseShellExecute = $false
         $info.RedirectStandardOutput = $true
         $info.RedirectStandardError = $true
+        # 补全脚本按 UTF-8 输出。继承 CP936 可能把注释后的换行误读成双字节字符。
+        $info.StandardOutputEncoding = [Text.UTF8Encoding]::new($false, $true)
+        $info.StandardErrorEncoding = [Text.UTF8Encoding]::new($false, $true)
         $info.ArgumentList.Add('completion')
         $info.ArgumentList.Add('pwsh')
         $process = [Diagnostics.Process]::Start($info)

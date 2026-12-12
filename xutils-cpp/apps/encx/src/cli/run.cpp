@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/cli11_zh.hpp"
 #include "../../../../libs/scoped_console_utf8.hpp"
 
 #include "execute.hpp"
@@ -130,6 +131,7 @@ static int run_impl(int argc, char** argv) {
 
     CLI::App app{std::string(kHelpDescription)};
     app.name("encx");
+    xutils::use_chinese_help(app);
     app.usage("用法：encx [选项] 文件或目录...\n  encx <命令> [选项] [参数...]");
     app.require_subcommand(1);
     app.fallthrough();
@@ -266,6 +268,7 @@ static int run_impl(int argc, char** argv) {
         exit_code = core::kExitOk;
     });
 
+    xutils::localize_subcommand_help(app);
     try {
         std::vector<char*> argv_ptr;
         argv_ptr.reserve(argv_u8.size());
@@ -295,14 +298,14 @@ static int run_impl(int argc, char** argv) {
             selected_artifact || (!selected_data && is_artifact_name(first_command_token(argv_u8)));
         if (artifact) {
             std::cerr << "encx: 生成参数有误。请用 encx --help 查看操作与选项。\n"
-                      << e.what() << '\n';
+                      << xutils::argument_error(app, e) << '\n';
             return core::kExitUsage;
         }
         if (opts.json) {
             output::write_error_envelope(std::cout, command.empty() ? "encx" : command, "usage_error", e.what());
         } else {
             std::cerr << "encx: 参数有误。只读检查请用 encx <文件>，其他用法见 encx --help。\n"
-                      << e.what() << '\n';
+                      << xutils::argument_error(app, e) << '\n';
         }
         return core::kExitUsage;
     }

@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/cli11_zh.hpp"
 #include "../../../../libs/scoped_console_utf8.hpp"
 
 #include "execute.hpp"
@@ -82,8 +83,7 @@ bool default_hash_requested(const std::vector<std::string>& args) {
     return false;
 }
 
-std::string usage_message(const CLI::ParseError& error) {
-    std::string message = error.what();
+std::string usage_message(std::string message) {
     for (const auto& [from, to] : std::vector<std::pair<std::string, std::string>>{
              {"The following arguments were not expected: ", "无法识别这些参数："},
              {"The following argument was not expected: ", "无法识别参数："},
@@ -152,6 +152,7 @@ int run_arguments_impl(std::vector<std::string> argv_u8, std::ostream& out, std:
 
     CLI::App app{std::string(kHelpDescription)};
     app.name("hashx");
+    xutils::use_chinese_help(app);
     app.usage("用法：hashx [选项] <文件>...\n  hashx <操作> [选项] <对象>...");
     // 示例与退出码表不走 CLI11 footer：其按列宽折行会拆开 §2.7 整行示例。
     app.require_subcommand(1);
@@ -330,6 +331,7 @@ int run_arguments_impl(std::vector<std::string> argv_u8, std::ostream& out, std:
     if (inspect) {
         inspect(app);
     }
+    xutils::localize_subcommand_help(app);
     try {
         std::vector<char*> argv_ptr;
         argv_ptr.reserve(argv_u8.size());
@@ -359,9 +361,9 @@ int run_arguments_impl(std::vector<std::string> argv_u8, std::ostream& out, std:
     } catch (const CLI::ParseError& e) {
         progress.clear();
         if (opts.json && !completion->parsed() && !man->parsed()) {
-            output::write_error_envelope(out, recognized_command(app), "usage_error", usage_message(e));
+            output::write_error_envelope(out, recognized_command(app), "usage_error", usage_message(e.what()));
         } else {
-            err << "hashx: " << usage_message(e) << '\n';
+            err << "hashx: " << usage_message(xutils::argument_error(app, e)) << '\n';
         }
         return core::kExitUsage;
     }

@@ -3,8 +3,8 @@ import argparse,hashlib,json,subprocess,tempfile
 from pathlib import Path
 p=argparse.ArgumentParser();p.add_argument('--executable',type=Path,required=True);p.add_argument('--repo',type=Path,required=True);p.add_argument('--out',type=Path,required=True);a=p.parse_args()
 exe=a.executable.resolve();repo=a.repo.resolve();records=[]
-def call(label,args,code=0,data=b''):
- r=subprocess.run([str(exe),*map(str,args)],cwd=repo,input=data,capture_output=True,timeout=10)
+def call(label,args,code=0,data=b'',cwd=repo):
+ r=subprocess.run([str(exe),*map(str,args)],cwd=cwd,input=data,capture_output=True,timeout=10)
  row=dict(task=label,argv=list(map(str,args)),exit=r.returncode,stdout=r.stdout.decode('utf-8'),stderr=r.stderr.decode('utf-8'),passed=r.returncode==code);records.append(row)
  assert row['passed'],row
  return row
@@ -28,6 +28,10 @@ try:
   call('任务二：错误格式明确失败',['--pe',text],3)
   call('任务二：遗漏依赖选项明确失败',['--custom-names',fixtures/'sections.wasm'],2)
   assert before=={p.name:hashlib.sha256(p.read_bytes()).hexdigest() for p in root.iterdir()},'查看操作改变了输入'
+  for source,dest in [('two-entries.zip','demo.zip'),('minimal.png','image.png'),('sections.wasm','module.wasm')]:
+   (root/dest).write_bytes((fixtures/source).read_bytes())
+  for args,expected in [(['demo.zip'],'zip'),(['--entries','demo.zip'],'hello.txt'),(['--json','demo.zip'],'zip'),(['--chunks','image.png'],'IDAT'),(['--sections','--custom-names','module.wasm'],'a')]:
+   r=call('离仓帮助示例',args,cwd=root);assert expected in r['stdout'] and not r['stderr']
  for args in [[],['completion'],['man']]:
   r=call('帮助用途与实例',[*args,'--help']);assert '示例' in r['stdout'] and r['stdout'].count('headx ')>=2
  for args in [

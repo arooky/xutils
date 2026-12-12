@@ -26,24 +26,24 @@ WATCHFILE_NEW_WRITE = """            # 打开已有文件并一次写入更长�
 """
 # 冻结入口之后已发布的版本断言。只允许指定版本和出现次数，其他字节仍逐字核对。
 VERSION_UPDATES = {
-    "proctree": (r"0\.6\.0", r"0\.6\.1", 1),
+    "proctree": (r"0\.6\.0", r"0\.6\.2", 1),
     "diffline": ("0.6.0", "0.6.2", 13),
     "dnsx": ("0.12.0", "0.12.2", 14),
     "driftx": ("0.7.0", "0.8.1", 7),
     "emptyx": ("0.4.4", "0.4.5", 2),
-    "encx": ("0.12.0", "0.12.1", 3),
+    "encx": ("0.12.0", "0.12.2", 3),
     "envx": ("0.6.0", "0.6.2", 2),
     "gitrecent": ("0.7.0", "0.7.2", 5),
     "gitwhy": ("0.6.0", "0.6.2", 6),
-    "hashx": (r"0\.13\.0", r"0\.13\.1", 2),
-    "headx": (r"0\.14\.2", r"0\.14\.3", 1),
+    "hashx": (r"0\.13\.0", r"0\.13\.2", 2),
+    "headx": (r"0\.14\.2", r"0\.14\.4", 1),
     "jsoncheck": ("0.8.0", "0.8.2", 5),
     "kvx": ("0.8.0", "0.8.2", 5),
     "linex": ("0.6.0", "0.6.2", 4),
     "newerx": ("0.5.0", "0.5.2", 3),
-    "ownx": (r"0\.10\.2", r"0\.10\.3", 1),
+    "ownx": (r"0\.10\.2", r"0\.10\.4", 1),
     "pathx": ("0.8.3", "0.8.5", 1),
-    "pidofx": (r"0\.6\.3", r"0\.6\.4", 1),
+    "pidofx": (r"0\.6\.3", r"0\.6\.5", 1),
     "portcheck": ("0.4.1", "0.4.2", 3),
     "recentx": ("0.5.2", "0.5.3", 2),
     "retryx": ("0.4.0", "0.4.2", 2),
@@ -52,7 +52,7 @@ VERSION_UPDATES = {
     "timex": ("0.6.0", "0.6.2", 2),
     "urlx": ("0.9.3", "0.9.5", 4),
     "waitx": ("0.10.1", "0.10.3", 1),
-    "watchfile": (r"0\.8\.1", r"0\.8\.3", 1),
+    "watchfile": (r"0\.8\.1", r"0\.8\.4", 1),
     "whichx": ("0.7.0", "0.7.3", 1),
     "logx": ("0.11.3", "0.11.4", 14),
     "exitx": ("0.4.2", "0.4.3", 5),
@@ -99,14 +99,19 @@ def verify_structure(original, run):
             assert expected_chunk.count(before) == 1
             expected_chunk = expected_chunk.replace(before, before.replace("-not $IsWindows -and ", ""))
             expected_chunk = expected_chunk.replace("# Linux 私有运行时的框架依赖 apphost", "# 私有运行时的框架依赖 apphost")
+        if name == "hashx":
+            # 首例改用用户在工作目录准备的文件，仍精确匹配整条摘要命令。
+            first_example = "hashx samples/fixtures/tree/src/main.cpp"
+            assert expected_chunk.count(first_example) == 1
+            expected_chunk = expected_chunk.replace(first_example, r"hashx before\.txt")
         if name == "encx":
             # 版本和 man 同时使用正则，另三处 JSON 字符串在上表中精确校验。
             assert expected_chunk.count(r"0\.12\.0") == 2
-            expected_chunk = expected_chunk.replace(r"0\.12\.0", r"0\.12\.1")
+            expected_chunk = expected_chunk.replace(r"0\.12\.0", r"0\.12\.2")
         if name == "headx":
             # 同一用例同时断言正则版本和 JSON 字符串，只更新各一处。
             assert expected_chunk.count("0.14.2") == 1
-            expected_chunk = expected_chunk.replace("0.14.2", "0.14.3")
+            expected_chunk = expected_chunk.replace("0.14.2", "0.14.4")
         if name == "watchfile":
             # 唯一允许的夹具修正：精确替换这一条写入，其他字节仍逐字严格比较。
             assert chunk.count(WATCHFILE_OLD_WRITE) == 1

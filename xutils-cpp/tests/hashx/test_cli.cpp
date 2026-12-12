@@ -580,10 +580,10 @@ TEST_CASE("hashx -V 输出当前版本") {
 TEST_CASE("根帮助展示日常任务，详细契约留在手册") {
     const auto r = run_hashx({"--help"});
     REQUIRE(r.exit_code == 0);
-    CHECK(r.out.find("hashx samples/fixtures/tree/src/main.cpp") != std::string::npos);
-    CHECK(r.out.find("hashx -q samples/fixtures/tree/src/main.cpp") != std::string::npos);
-    CHECK(r.out.find("hashx manifest samples/fixtures/tree --json | hashx verify -") != std::string::npos);
-    CHECK(r.out.find("hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md") != std::string::npos);
+    CHECK(r.out.find("hashx before.txt") != std::string::npos);
+    CHECK(r.out.find("hashx -q before.txt") != std::string::npos);
+    CHECK(r.out.find("hashx manifest demo --json | hashx verify -") != std::string::npos);
+    CHECK(r.out.find("hashx compare before.txt copy.txt") != std::string::npos);
     CHECK(r.out.find("0 相同或通过，1 不同或未通过") != std::string::npos);
     CHECK(r.out.find("机器轨") == std::string::npos);
     CHECK(r.out.find("result 为 null") == std::string::npos);
@@ -3532,4 +3532,28 @@ TEST_CASE("v0.13 子命令帮助展示实际参数数量与可用通用选项") 
             CHECK(result.out.find("--json") != std::string::npos);
         }
     }
+}
+
+TEST_CASE("首屏给出可操作示例，参数栏目使用中文") {
+    const auto result = run_hashx({"--help"});
+    REQUIRE(result.exit_code == 0);
+    const auto first = result.out.find("hashx before.txt");
+    REQUIRE(first != std::string::npos);
+    CHECK(result.out.substr(0, first).find("示例") != std::string::npos);
+    CHECK(result.out.find("选项") != std::string::npos);
+    CHECK(result.out.find("OPTIONS:") == std::string::npos);
+    CHECK(result.out.find("POSITIONALS:") == std::string::npos);
+    CHECK(result.out.find("SUBCOMMANDS:") == std::string::npos);
+    CHECK(result.out.find("samples/fixtures/") == std::string::npos);
+    const auto subcommand = run_hashx({"hash", "--help"});
+    REQUIRE(subcommand.exit_code == 0);
+    CHECK(subcommand.out.find("位置参数:") != std::string::npos);
+    CHECK(subcommand.out.find("选项:") != std::string::npos);
+    CHECK(subcommand.out.find("OPTIONS:") == std::string::npos);
+    CHECK(subcommand.out.find("POSITIONALS:") == std::string::npos);
+    const auto bad = run_hashx({"--xutils-unknown-option"});
+    CHECK(bad.exit_code == 2);
+    CHECK(bad.out.empty());
+    CHECK(bad.err.find("--xutils-unknown-option") != std::string::npos);
+    CHECK(bad.err.find("无法识别") != std::string::npos);
 }

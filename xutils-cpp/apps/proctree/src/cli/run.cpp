@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/cli11_zh.hpp"
 #include "../../../../libs/scoped_console_utf8.hpp"
 
 #include "execute.hpp"
@@ -175,9 +176,11 @@ static int run_impl(int argc, char** argv) {
 
     CLI::App app{std::string(kHelpDescription)};
     app.name("proctree");
+    xutils::use_chinese_help(app);
+    app.usage("用法：proctree [选项]");
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "用法与常见任务");
-    app.set_version_flag("-V,--version", std::string("proctree ") + proctree::kToolVersion);
+    app.set_version_flag("-V,--version", std::string("proctree ") + proctree::kToolVersion, "显示版本");
     app.add_flag("--json", opts.json, "输出 JSON；监控时每个快照一行");
     app.add_flag("-q,--quiet", opts.quiet, "文本输出仅列 PID，每行一个");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
@@ -234,7 +237,7 @@ static int run_impl(int argc, char** argv) {
         if (opts.json) {
             output::write_error_envelope(std::cout, "usage_error", e.what());
         } else {
-            std::cerr << "proctree: 参数错误（" << e.what() << "）。请用 proctree --help 查看用法。\n";
+            std::cerr << "proctree: 参数错误（" << xutils::argument_error(app, e) << "）。请用 proctree --help 查看用法。\n";
         }
         return core::kExitUsage;
     }

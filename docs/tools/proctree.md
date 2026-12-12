@@ -1,12 +1,16 @@
 # proctree — 只读进程树查询
 
-> 状态：v0.6.1 当前契约 · 技术栈：C++20（CMake + vcpkg）· 日期：2026-12-12
+> 状态：v0.6.2 当前契约 · 技术栈：C++20（CMake + vcpkg）· 日期：2026-12-12
 
-本次兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、原始错因和 `proctree --help`。JSON 保留 usage_error 和原消息，退出码仍为 2。Windows 正常退出在双流刷新后恢复本次切换的控制台代码页，强制终止无法保证恢复。验收覆盖中文、重定向、未知选项、帮助、双平台 CTest 和 Linux 检测器。
+v0.6.1 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、原始错因和 `proctree --help`。JSON 保留 usage_error 和原消息，退出码仍为 2。Windows 正常退出在双流刷新后恢复本次切换的控制台代码页，强制终止无法保证恢复。验收覆盖中文、重定向、未知选项、帮助、双平台 CTest 和 Linux 检测器。
 
 [日常用法与示例](../user/tools/proctree.md) · 当前交付版本
 
 > 遵循 [docs/conventions.md](../conventions.md) 全局契约。平台为 Windows x64 / Linux x64；不覆盖历史产品标签。
+
+## v0.6.2 日常用法
+
+从当前程序演示子树和父进程链，说明同名进程、快照与进程号的关系。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。双平台测试和实物核对见验收记录。
 
 ## 0. v0.6.0 冻结范围
 
@@ -62,7 +66,7 @@ JSON envelope 的 `command` 字段恒为工具名 `proctree`（对齐 sizex / ti
 | v0.5（已发布） | `--watch`：按 `--interval` 轮询同一套枚举；`--once` / `--timeout`；TTY 清屏；非 TTY 每拍完整输出；`--json` 为 JSONL | 已实现、合入 master 并以 `proctree-v0.5.0` 打标签发布（本版不覆盖） |
 | v0.5.1（已发布） | 无新 flag | `rss_pages_to_bytes`：驻留页 × 页大小超过 `uint64_t` 返回空；`parse_duration` 超出 `chrono::milliseconds` 的 `ms` / `s` / `m` 为 `invalid_input` / 退出码 3；envelope `version` 升为 `0.5.1` |
 | v0.5.2（已交付） | 无新 flag | Linux comm只去除内核追加的一个LF，保留名称自身CR/LF；精确匹配与两轨名字不丢字节 |
-| **v0.6.1（本版）** | 中文参数指引和控制台恢复 | 命令、结果和退出码保持 |
+| **v0.6.1** | 中文参数指引和控制台恢复 | 命令、结果和退出码保持 |
 | v0.6.0 | 任务帮助、静态补全、roff 手册与输出/时间/深树可靠性修复 | 查询和 JSON 模型兼容 |
 | 后续候选（仅记录） | macOS `sysctl`/`libproc` | 见 §10 |
 

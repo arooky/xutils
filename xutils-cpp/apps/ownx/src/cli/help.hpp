@@ -4,14 +4,20 @@
 
 namespace ownx::cli {
 
-inline constexpr std::string_view kHelpDescription =
-    "ownx — 只读查询本机资源的持有者与进程资源。";
+inline constexpr std::string_view kHelpDescription = R"(查出本机哪个进程在监听 TCP 端口。只读，不会停止服务。
+
+示例（假设服务监听 8080，请换成要查的端口）
+  ownx 8080
+  ownx --json 8080
+
+默认依次显示 PID 和进程名。退出 1 表示未找到监听者。
+监听不保证客户端可以连通。查文件时，权限不足可能只看到部分持有者。)";
 
 inline constexpr std::string_view kHelpFooter = R"(
 直接查询：ownx <port>（TCP LISTEN，与 ownx port <port> 相同）
 详细说明：ownx <子命令> --help；只读，不杀进程、不释放其它进程的句柄、不停服务。
 
-示例（PowerShell：自建临时 TCP 监听，两条查询均有结果）：
+PowerShell 示例（创建本机临时 TCP 监听，查询后自动停止）
   $listener = [System.Net.Sockets.TcpListener]::new([System.Net.IPAddress]::Loopback, 0)
   $listener.Start()
   try {

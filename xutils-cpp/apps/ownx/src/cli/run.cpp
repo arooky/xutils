@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/cli11_zh.hpp"
 #include "../../../../libs/scoped_console_utf8.hpp"
 
 #include "execute.hpp"
@@ -95,16 +96,14 @@ static int run_impl(int argc, char** argv) {
 
     CLI::App app{std::string(kHelpDescription)};
     app.name("ownx");
-    // 示例包含 shell 代码；保留换行、缩进和引号，避免 CLI11 段落重排改变可执行文本。
-    auto formatter = std::make_shared<CLI::Formatter>();
-    formatter->enable_footer_formatting(false);
-    app.formatter(formatter);
+    xutils::use_chinese_help(app);
+    app.usage("用法：ownx [选项] 端口 或 ownx 子命令 [参数]");
     app.footer(std::string(kHelpFooter));
     app.require_subcommand(0, 1);
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "帮助");
-    app.set_version_flag("-V,--version", std::string("ownx ") + ownx::kToolVersion);
-    app.add_flag("--json", opts.json, "机器轨 JSON 输出");
+    app.set_version_flag("-V,--version", std::string("ownx ") + ownx::kToolVersion, "显示版本");
+    app.add_flag("--json", opts.json, "输出 JSON，便于脚本读取");
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv；字段见子命令帮助）");
@@ -191,6 +190,7 @@ static int run_impl(int argc, char** argv) {
         opts.command = "service";
     });
 
+    xutils::localize_subcommand_help(app);
     try {
         std::vector<char*> argv_ptr;
         argv_ptr.reserve(parse_args.size());
@@ -212,7 +212,7 @@ static int run_impl(int argc, char** argv) {
         if (opts.json) {
             output::write_error_envelope(std::cout, cmd, "usage_error", e.what());
         } else {
-            std::cerr << "ownx: 参数错误（" << e.what() << "）。请用 ownx --help 查看用法。\n";
+            std::cerr << "ownx: 参数错误（" << xutils::argument_error(app, e) << "）。请用 ownx --help 查看用法。\n";
         }
         return core::kExitUsage;
     }

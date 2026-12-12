@@ -5,8 +5,15 @@
 namespace hashx::cli {
 
 // --help 一句话定位、USAGE、§2.9 示例、退出码表。测试只做子串断言。
-inline constexpr std::string_view kHelpDescription =
-    "计算文件摘要，比较内容，或生成目录清单并核对变化。直接传入文件即可计算 SHA-256。";
+inline constexpr std::string_view kHelpDescription = R"(计算文件的 SHA-256 摘要，或比较两个文件的内容。
+
+准备一个 before.txt 文件和它的副本 copy.txt。
+示例：
+  hashx before.txt
+  hashx -q before.txt
+  hashx compare before.txt copy.txt
+
+默认显示摘要和文件名。-q 只显示摘要。比较相同退出 0，不同退出 1。)";
 
 inline constexpr std::string_view kExampleHash =
     "hashx hash samples/fixtures/tree/src/main.cpp";
@@ -71,11 +78,8 @@ inline constexpr std::string_view kHelpUsageCommand =
     "用法错误且 --json：command 为已识别的子命令；尚未识别子命令时为 hashx。result 为 null，不读取文件。";
 
 inline constexpr std::string_view kHelpFooter = R"(
-示例：
-  hashx samples/fixtures/tree/src/main.cpp
-  hashx -q samples/fixtures/tree/src/main.cpp
-  hashx manifest samples/fixtures/tree --json | hashx verify -
-  hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
+核对目录（准备一个含文件的 demo 目录）
+  hashx manifest demo --json | hashx verify -
 
 常用选项：--algorithm 选择算法；-q 只输出摘要；--json 输出 JSON。
 用 - 读取标准输入内容；--files-from/--files0-from 从清单批量读取路径。
@@ -99,8 +103,9 @@ inline std::string_view help_examples(std::string_view command) {
 输出完整手册，可重定向保存为 hashx.1 后用 man 阅读。
 )";
     if (command == "hash") return R"(
+准备 before.txt。第二条从标准输入读取，使用管道传入内容。
 示例：
-  hashx hash samples/fixtures/tree/src/main.cpp
+  hashx hash before.txt
   hashx hash -
 
 缺省 SHA-256；多个文件各输出一行，读取失败的文件报告错误，其余文件继续处理。
@@ -108,37 +113,42 @@ inline std::string_view help_examples(std::string_view command) {
 完整边界与退出码见 hashx man。
 )";
     if (command == "compare") return R"(
+准备 before.txt 和改过内容的副本 changed.txt。
 示例：
-  hashx compare samples/fixtures/tree/src/main.cpp samples/fixtures/tree/src/main.cpp
-  hashx compare --fast samples/fixtures/tree/src/main.cpp samples/fixtures/tree/docs/README.md
+  hashx compare before.txt before.txt
+  hashx compare --fast before.txt changed.txt
 
 退出 0 表示内容相同，1 表示不同；--fast 在大小不同的情况下直接返回不同。
 )";
     if (command == "manifest") return R"(
+准备一个含文件的 demo 目录。
 示例：
-  hashx manifest samples/fixtures/tree --json
-  hashx manifest --exclude "docs" samples/fixtures/tree
+  hashx manifest demo --json
+  hashx manifest --exclude "docs" demo
 
 缺省不进入目录链接；--follow 允许进入并防止循环。结果输出到标准输出，可用重定向保存。
 )";
     if (command == "verify") return R"(
+准备一个含文件的 demo 目录，下面会生成清单并立即核对。
 示例：
-  hashx manifest samples/fixtures/tree --json | hashx verify -
-  hashx manifest samples/fixtures/tree --json | hashx verify --strict -
+  hashx manifest demo --json | hashx verify -
+  hashx manifest demo --json | hashx verify --strict -
 
 退出 0 表示核对通过，1 表示不一致或存在读取失败。--strict 还检查未收录文件；--root 指定核对目录。
 )";
     if (command == "duplicates") return R"(
+在 demo 目录中放入两个内容相同的文件。
 示例：
-  hashx duplicates samples/fixtures/tree
-  hashx duplicates --quick --exclude "docs" samples/fixtures/tree
+  hashx duplicates demo
+  hashx duplicates --quick --exclude "docs" demo
 
 只列出内容相同的文件，不删除文件。--quick 先按大小分组，再比较可能重复的文件。
 )";
     if (command == "diff") return R"(
+准备 demo 和它的副本 backup，示例比较两个目录。
 示例：
-  hashx diff samples/fixtures/tree samples/fixtures/tree
-  hashx diff --exclude "docs" samples/fixtures/tree samples/fixtures/tree
+  hashx diff demo backup
+  hashx diff --exclude "docs" demo backup
 
 按相对路径与内容报告新增、删除和变化；退出 0 表示相同，1 表示不同。
 )";

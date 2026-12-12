@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/cli11_zh.hpp"
 
 #include "execute.hpp"
 #include "help.hpp"
@@ -94,10 +95,12 @@ int run_impl(int argc, char** argv) {
 
     CLI::App app{std::string(kHelpDescription)};
     app.name("watchfile");
+    xutils::use_chinese_help(app);
+    app.usage("用法：watchfile [选项] 文件或目录 [--then -- 命令及参数...]");
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "帮助");
-    app.set_version_flag("-V,--version", std::string("watchfile ") + watchfile::kToolVersion);
-    app.add_flag("--json", opts.json, "机器轨 JSON 输出");
+    app.set_version_flag("-V,--version", std::string("watchfile ") + watchfile::kToolVersion, "显示版本");
+    app.add_flag("--json", opts.json, "输出 JSON，便于脚本读取");
     app.add_flag("-q,--quiet", opts.quiet, "只输出结果本身");
     app.add_flag("--no-color", opts.no_color, "禁用颜色");
     app.add_flag("-v,--verbose", opts.verbose, "详细模式（可叠加 -vv）");
@@ -109,7 +112,7 @@ int run_impl(int argc, char** argv) {
         ->type_size(1)
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
-    app.add_option("--ext", opts.ext, "只保留 basename 最后后缀命中的事件（可重复）")
+    app.add_option("--ext", opts.ext, "按文件名最后一个扩展名筛选，可重复")
         ->type_size(1)
         ->allow_extra_args(false)
         ->multi_option_policy(CLI::MultiOptionPolicy::TakeAll);
@@ -145,7 +148,7 @@ int run_impl(int argc, char** argv) {
         return core::kExitOk;
     } catch (const CLI::ParseError& e) {
         const bool json = json_early || opts.json;
-        fail_usage(json, e.what());
+        fail_usage(json, json ? e.what() : xutils::argument_error(app, e));
         if (!json) {
             std::cerr << "请核对监视路径和选项，运行 watchfile --help 查看用法。\n";
         }

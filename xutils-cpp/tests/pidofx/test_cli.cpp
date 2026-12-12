@@ -289,7 +289,9 @@ TEST_CASE("未知选项给出中文指引，JSON 保留原始解析错误") {
     const auto cause = body["error"]["message"].get<std::string>();
     CHECK_FALSE(cause.empty());
     CHECK(cause.find("pidofx --help") == std::string::npos);
-    CHECK(human.err.find(cause) != std::string::npos);
+    CHECK(cause == "names is required");
+    CHECK(human.err.find("无法识别参数：--xutils-unknown-option") != std::string::npos);
+    CHECK(human.err.find(cause) == std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -853,3 +855,21 @@ TEST_CASE("Windows真实无读端stdout使成功路径退出1") {
 
 }
 #endif
+
+TEST_CASE("首屏给出可操作示例，参数栏目使用中文") {
+    const auto result = run_pidofx({"--help"});
+    REQUIRE(result.exit_code == 0);
+    const auto first = result.out.find("pidofx pidofx");
+    REQUIRE(first != std::string::npos);
+    CHECK(result.out.substr(0, first).find("示例") != std::string::npos);
+    CHECK(result.out.find("选项") != std::string::npos);
+    CHECK(result.out.find("OPTIONS:") == std::string::npos);
+    CHECK(result.out.find("POSITIONALS:") == std::string::npos);
+    CHECK(result.out.find("SUBCOMMANDS:") == std::string::npos);
+    CHECK(result.out.find("samples/fixtures/") == std::string::npos);
+    const auto bad = run_pidofx({"--xutils-unknown-option"});
+    CHECK(bad.exit_code == 2);
+    CHECK(bad.out.empty());
+    CHECK(bad.err.find("--xutils-unknown-option") != std::string::npos);
+    CHECK(bad.err.find("无法识别") != std::string::npos);
+}

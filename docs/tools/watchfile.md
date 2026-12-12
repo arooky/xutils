@@ -1,6 +1,6 @@
 # watchfile — 监视本地文件/目录变化
 
-> 状态：v0.8.3 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.8.3 · 日期：2026-12-12
+> 状态：v0.8.4 定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第五个工具）· 版本目标：0.8.4 · 日期：2026-12-12
 
 [日常用法与示例](../user/tools/watchfile.md) · 当前交付版本
 
@@ -13,6 +13,10 @@
 > CMake 根与 `scripts/smoke.ps1` / `.github/workflows/release-cpp.yml` 已接入 watchfile（§9.2）。不新增 vcpkg 依赖。平坦式 `watchfile [options] <path>` 已按本文契约实现。v0.8.0 新增显式 opt-in **`--poll <interval>`**（下限 **50ms**）：用 `std::filesystem` 快照对比作为监视后端，产出与原生后端相同的事件模型，并复用同一条过滤、防抖、`--hash`、`--diff`、`--then` 流水线。不传 `--poll` 时原生后端与事件流不变（envelope `version` 升为 `0.8.0`）。不自动降级。轮询不识别重命名（`deleted` + `created`），路径分隔符固定为 `/`。不做完整 `.gitignore`、macOS FSEvents。
 
 </details>
+
+## v0.8.4 日常用法
+
+把单次监听放在可执行命令之前，先说明另开终端触发事件、等待上限和命令副作用。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。双平台测试和实物核对见验收记录。
 
 ## 1. 一句话定位
 
@@ -78,7 +82,7 @@ JSON envelope 的 `command` 字段恒为工具名 `watchfile`（对齐 sizex / t
 | v0.8.0（已发布） | 显式 opt-in `--poll <interval>`：`std::filesystem` 快照对比后端，下限 50ms。`backend=poll`。重命名表现为 `deleted` + `created`。事件路径分隔符固定 `/` | 不传 `--poll` 时原生后端与 JSON 字段集合与 v0.7.1 相同（除 envelope `version`）；不自动降级；不做完整 `.gitignore` / macOS FSEvents；标签 `watchfile-v0.8.0`；不覆盖 `watchfile-v0.7.1` |
 | v0.8.1（已发布） | Windows diff/hash 读取允许 READ/WRITE/DELETE 共享，避免 rename 通知到达时仍存续的 DELETE 句柄导致误拒读 | 不新增 flag；真实拒读仍省略 diff、hash 为 null；Linux 读取和 native/poll 语义不变；标签 `watchfile-v0.8.1`，不覆盖 `watchfile-v0.8.0` |
 | **v0.8.2** | 标准流首错停止、成功写错退出 1；根帮助两个真实有界任务；可靠性诊断与已知夹具修正 | 不新增 flag/JSON 字段；原业务非零和 Linux SIGPIPE 保留；原截断偶发仍未知；标签 `watchfile-v0.8.2` |
-| **v0.8.3（本版）** | 参数解析错误增加中文恢复提示，Windows 正常返回时尝试恢复控制台代码页 | 保留原错误、JSON 字段和退出码，标签 `watchfile-v0.8.3` |
+| **v0.8.3** | 参数解析错误增加中文恢复提示，Windows 正常返回时尝试恢复控制台代码页 | 保留原错误、JSON 字段和退出码，标签 `watchfile-v0.8.3` |
 | v0.9+（扩展，仅记录不实现） | 完整 `.gitignore`、macOS FSEvents | 见 §10 |
 
 v0.6 兼容说明：不传 `--diff` 时，监视范围、防抖、`--exclude`、`--initial`、`--then`、`--hash`、人类轨与 JSON `result` 字段与 v0.5 相同（envelope `version` 升为 `0.6.0`；`result` **不出现** `diff` / `truncated`）。后续扩展**不得**把 watchfile 做成 nodemon。

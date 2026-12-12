@@ -46,7 +46,7 @@ output::InspectReport exec_inspect(const GlobalOptions& opts, const std::vector<
     }
     if (paths.empty()) {
         report.exit_code = core::kExitUsage;
-        report.error = output::ErrorInfo{"usage_error", "缺少路径参数（stdin 请显式使用 -）"};
+        report.error = output::ErrorInfo{"usage_error", "缺少路径参数。请指定文件，如 headx demo.zip，或用 - 读取标准输入"};
         return report;
     }
 

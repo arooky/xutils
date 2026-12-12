@@ -1,4 +1,5 @@
 #include "run.hpp"
+#include "../../../../libs/cli11_zh.hpp"
 #include "../../../../libs/scoped_console_utf8.hpp"
 
 #include "execute.hpp"
@@ -225,6 +226,8 @@ static int run_impl(int argc, char** argv) {
 
     CLI::App app{std::string(kHelpDescription)};
     app.name("headx");
+    xutils::use_chinese_help(app);
+    app.usage("用法：headx [选项] 文件...");
     app.allow_windows_style_options(false);
     app.set_help_flag("-h,--help", "帮助");
     app.set_version_flag("-V,--version", std::string("headx ") + headx::kToolVersion, "显示版本");
@@ -275,7 +278,7 @@ static int run_impl(int argc, char** argv) {
         if (opts.json) {
             output::write_error_envelope(std::cout, "usage_error", std::string(e.what()) + "；用 headx --help 查看参数和示例。");
         } else {
-            std::cerr << "headx: " << e.what() << "；用 headx --help 查看参数和示例。\n";
+            std::cerr << "headx: " << xutils::argument_error(app, e) << "；用 headx --help 查看参数和示例。\n";
         }
         return core::kExitUsage;
     }

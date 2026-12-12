@@ -6,7 +6,7 @@ if ($needPidofx) {
     Invoke-Case -Name '-V 输出版本' -Exe $Pidofx -Expect 0 `
         -CliArgs @('-V') `
         -RequiresPath $Pidofx -SkipReason $PidofxSkipReason `
-        -Validate { param($r) $r.StdOut -match 'pidofx 0\.6\.4' }
+        -Validate { param($r) $r.StdOut -match 'pidofx 0\.6\.5' }
 
     Invoke-Case -Name '按名自发现退出 0' -Exe $Pidofx -Expect 0 `
         -CliArgs @('pidofx') `

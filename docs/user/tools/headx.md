@@ -6,7 +6,7 @@
 headx demo.zip
 ```
 
-先看文件头识别出的类型，扩展名只能提供线索。
+`Kind` 取自文件内容，`Size` 是文件大小。只需要类型可用 `headx -q demo.zip`。遇到 `unknown` 时，用 `headx --hex 16 demo.zip` 查看开头的字节。 文件扩展名只能提供线索。
 
 ## 查看压缩包内的条目
 

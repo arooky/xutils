@@ -18,6 +18,8 @@ watchfile demo --ext txt --once --timeout 8s
 
 ## 使用提示
 
+等待期间没有输出很正常。`--once` 收到第一批事件就退出。加上 `--then` 才会执行外部命令，请先用 `--dry-run` 演练。
+
 不同编辑器可能先写临时文件再重命名。一次保存可能产生多条事件。示例不执行后续命令。
 
 [完整参数、结果与退出码](../../tools/watchfile.md) · [按任务找工具](../tasks.md) · [安装及排错](../install.md)

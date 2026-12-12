@@ -759,7 +759,9 @@ TEST_CASE("未知选项给中文用法指引，JSON 保留解析器原始原因"
     const auto cause = body["error"]["message"].get<std::string>();
     CHECK(cause.find("--xutils-unknown-option") != std::string::npos);
     CHECK(cause.find("ownx --help") == std::string::npos);
-    CHECK(human.err.find(cause) != std::string::npos);
+    CHECK(cause == "The following argument was not expected: --xutils-unknown-option");
+    CHECK(human.err.find("无法识别参数：--xutils-unknown-option") != std::string::npos);
+    CHECK(human.err.find(cause) == std::string::npos);
 }
 
 TEST_CASE("无端口退出 2") {
@@ -3164,3 +3166,27 @@ TEST_CASE("Windows真实无读端stdout使成功路径退出1") {
     close_loopback(listener);
 }
 #endif
+
+TEST_CASE("首屏给出可操作示例，参数栏目使用中文") {
+    const auto result = run_ownx({"--help"});
+    REQUIRE(result.exit_code == 0);
+    const auto first = result.out.find("ownx 8080");
+    REQUIRE(first != std::string::npos);
+    CHECK(result.out.substr(0, first).find("示例") != std::string::npos);
+    CHECK(result.out.find("选项") != std::string::npos);
+    CHECK(result.out.find("OPTIONS:") == std::string::npos);
+    CHECK(result.out.find("POSITIONALS:") == std::string::npos);
+    CHECK(result.out.find("SUBCOMMANDS:") == std::string::npos);
+    CHECK(result.out.find("samples/fixtures/") == std::string::npos);
+    const auto subcommand = run_ownx({"port", "--help"});
+    REQUIRE(subcommand.exit_code == 0);
+    CHECK(subcommand.out.find("位置参数:") != std::string::npos);
+    CHECK(subcommand.out.find("选项:") != std::string::npos);
+    CHECK(subcommand.out.find("OPTIONS:") == std::string::npos);
+    CHECK(subcommand.out.find("POSITIONALS:") == std::string::npos);
+    const auto bad = run_ownx({"--xutils-unknown-option"});
+    CHECK(bad.exit_code == 2);
+    CHECK(bad.out.empty());
+    CHECK(bad.err.find("--xutils-unknown-option") != std::string::npos);
+    CHECK(bad.err.find("无法识别") != std::string::npos);
+}

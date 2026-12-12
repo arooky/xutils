@@ -4,8 +4,14 @@
 
 namespace watchfile::cli {
 
-inline constexpr std::string_view kHelpDescription =
-    "watchfile — 监视本地文件或目录变化；可选防抖后执行命令。默认非递归；目录可加 --recursive；可用 --exclude 丢掉匹配 glob 的事件；可用可重复 --ext 只保留 basename 最后后缀命中的事件。--initial 在进循环前跑一次 --then。--hash 对普通文件附带 SHA-256 并丢掉内容未变的事件。--diff 对普通文本附带有限 unified diff。--poll 显式改用轮询，不自动降级。不做跨机器、不做 nodemon 生态。";
+inline constexpr std::string_view kHelpDescription = R"(监视文件或目录变化。默认只显示事件，不执行命令，不进入子目录。
+
+示例（在空临时目录中打开两个终端，先运行 mkdir watchfile-demo）
+  watchfile watchfile-demo --once --timeout 8s
+
+启动后在另一个终端或编辑器里新建 watchfile-demo/probe.txt。
+收到变化时显示时间、事件和路径，退出 0。8 秒内无变化则退出 124。
+去掉 --once 和 --timeout 8s 可持续观察，按 Ctrl+C 停止。)";
 
 inline constexpr std::string_view kExampleIdle = "watchfile . --once --timeout 200ms";
 
@@ -33,31 +39,24 @@ inline constexpr std::string_view kExampleThenPosix =
     "watchfile watchfile-demo --ext txt --once --timeout 8s --then -- sh -c 'printf changed > watchfile-demo-marker.txt'";
 
 inline constexpr std::string_view kHelpFooter = R"(
-日常任务（在新建空临时工作目录中打开两个终端，二者 cwd 相同）：
-  1. 收到真实文件变化，8 秒内成功结束：
-     准备：mkdir watchfile-demo
-     终端 A：watchfile watchfile-demo --once --timeout 8s
-     终端 B 在期限内触发：
-       PowerShell：Set-Content watchfile-demo/probe.txt changed
-       POSIX sh：printf changed > watchfile-demo/probe.txt
-     预期：终端 A 输出 probe.txt 事件，退出 0；未触发则 124。
-  2. 过滤噪声后执行受控标记（使用同一准备目录）：
+再试一次（沿用上面的临时目录）
+下列命令会启动子进程并写入 watchfile-demo-marker.txt。
+只在准备好的临时目录运行。加 --dry-run 可以先看事件，不执行命令。
      终端 A（PowerShell）：watchfile watchfile-demo --ext txt --once --timeout 8s --then -- cmd.exe /d /c "echo changed>watchfile-demo-marker.txt"
      终端 A（POSIX sh）：watchfile watchfile-demo --ext txt --once --timeout 8s --then -- sh -c 'printf changed > watchfile-demo-marker.txt'
      终端 B 先写 watchfile-demo/noise.log（不触发命令），再写 watchfile-demo/keep.txt：
        PowerShell：Set-Content watchfile-demo/noise.log noise; Set-Content watchfile-demo/keep.txt changed
        POSIX sh：printf noise > watchfile-demo/noise.log; printf changed > watchfile-demo/keep.txt
      预期：仅命中 txt 后输出事件并退出 0，cwd 生成 watchfile-demo-marker.txt。
-  两个进程结束后清理本例文件：
-    PowerShell：Remove-Item watchfile-demo -Recurse; Remove-Item watchfile-demo-marker.txt -ErrorAction SilentlyContinue
-    POSIX sh：rm -r watchfile-demo; rm -f watchfile-demo-marker.txt
+结束后可删除本例创建的临时目录和标记文件。
 
-有界超时与错误示例（保留为负例）：
+排查等待和用法错误（在空目录试验）
   watchfile . --once --timeout 200ms
   watchfile . --json --once --timeout 200ms
   watchfile no-such-watchfile-path
   watchfile . --recursive --once --timeout 200ms
   watchfile . --exclude "*.tmp" --once --timeout 200ms
+  --initial 必须搭配 --then，单独使用会退出 2：
   watchfile . --initial --once --timeout 200ms
   watchfile . --hash --once --timeout 200ms
   watchfile . --diff --once --timeout 200ms

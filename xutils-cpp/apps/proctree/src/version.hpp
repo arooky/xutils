@@ -1,7 +1,7 @@
 #pragma once
 
 #ifndef PROCTREE_VERSION
-#define PROCTREE_VERSION "0.6.1"
+#define PROCTREE_VERSION "0.6.2"
 #endif
 
 namespace proctree {

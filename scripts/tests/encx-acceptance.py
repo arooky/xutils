@@ -81,7 +81,7 @@ def group(name, action):
 
 
 version = run("版本", ["--version"]).stdout.decode().strip().split()[-1]
-check(version == "0.12.1")
+check(version == "0.12.2")
 gnu = os.name == "nt"
 
 

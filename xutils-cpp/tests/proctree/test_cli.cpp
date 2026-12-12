@@ -372,7 +372,7 @@ TEST_CASE("示例 2：proctree --json envelope") {
     CHECK(strip_cr(r.out) == canonical);
     const auto j = nlohmann::json::parse(strip_cr(r.out));
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["command"] == "proctree");
     CHECK(j["ok"] == true);
     CHECK(j["error"].is_null());
@@ -455,7 +455,7 @@ TEST_CASE("示例 8：proctree --json --watch --once JSONL 一行") {
     CHECK(j.is_object());
     CHECK(j["ok"] == true);
     CHECK(j["tool"] == "proctree");
-    CHECK(j["version"] == "0.6.1");
+    CHECK(j["version"] == "0.6.2");
     CHECK(j["result"]["query"]["watch"] == true);
     CHECK(j["result"]["query"]["once"] == true);
     CHECK(j["result"]["query"]["interval"] == "1s");
@@ -510,7 +510,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto ij = nlohmann::json::parse(interval_out);
         CHECK(ij["ok"] == false);
         CHECK(ij["tool"] == "proctree");
-        CHECK(ij["version"] == "0.6.1");
+        CHECK(ij["version"] == "0.6.2");
         CHECK(ij["error"]["code"] == "invalid_input");
         CHECK(ij["result"].is_null());
 
@@ -527,7 +527,7 @@ TEST_CASE("超界 duration 退出 3 且 JSON envelope 为 invalid_input") {
         const auto tj = nlohmann::json::parse(timeout_out);
         CHECK(tj["ok"] == false);
         CHECK(tj["tool"] == "proctree");
-        CHECK(tj["version"] == "0.6.1");
+        CHECK(tj["version"] == "0.6.2");
         CHECK(tj["error"]["code"] == "invalid_input");
         CHECK(tj["result"].is_null());
     }
@@ -567,7 +567,7 @@ TEST_CASE("未知 --format 退出 2") {
 TEST_CASE("-V 输出版本") {
     const auto r = run_proctree({"-V"});
     REQUIRE(r.exit_code == 0);
-    CHECK(strip_cr(r.out).find("proctree 0.6.1") != std::string::npos);
+    CHECK(strip_cr(r.out).find("proctree 0.6.2") != std::string::npos);
 }
 
 TEST_CASE("未知选项给出中文指引，JSON 保留原始解析错误") {
@@ -584,7 +584,9 @@ TEST_CASE("未知选项给出中文指引，JSON 保留原始解析错误") {
     const auto cause = body["error"]["message"].get<std::string>();
     CHECK_FALSE(cause.empty());
     CHECK(cause.find("proctree --help") == std::string::npos);
-    CHECK(human.err.find(cause) != std::string::npos);
+    CHECK(cause == "The following argument was not expected: --xutils-unknown-option");
+    CHECK(human.err.find("无法识别参数：--xutils-unknown-option") != std::string::npos);
+    CHECK(human.err.find(cause) == std::string::npos);
 }
 
 TEST_CASE("未知 flag 退出 2") {
@@ -852,3 +854,21 @@ TEST_CASE("Linux真实comm精确保留名称自身CR和LF") {
     }
 }
 #endif
+
+TEST_CASE("首屏给出可操作示例，参数栏目使用中文") {
+    const auto result = run_proctree({"--help"});
+    REQUIRE(result.exit_code == 0);
+    const auto first = result.out.find("proctree --name proctree");
+    REQUIRE(first != std::string::npos);
+    CHECK(result.out.substr(0, first).find("示例") != std::string::npos);
+    CHECK(result.out.find("选项") != std::string::npos);
+    CHECK(result.out.find("OPTIONS:") == std::string::npos);
+    CHECK(result.out.find("POSITIONALS:") == std::string::npos);
+    CHECK(result.out.find("SUBCOMMANDS:") == std::string::npos);
+    CHECK(result.out.find("samples/fixtures/") == std::string::npos);
+    const auto bad = run_proctree({"--xutils-unknown-option"});
+    CHECK(bad.exit_code == 2);
+    CHECK(bad.out.empty());
+    CHECK(bad.err.find("--xutils-unknown-option") != std::string::npos);
+    CHECK(bad.err.find("无法识别") != std::string::npos);
+}

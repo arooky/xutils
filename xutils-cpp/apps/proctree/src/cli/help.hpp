@@ -4,8 +4,13 @@
 
 namespace proctree::cli {
 
-inline constexpr std::string_view kHelpDescription =
-    "proctree — 查看进程之间的父子关系。";
+inline constexpr std::string_view kHelpDescription = R"(按父子关系查看进程树。缩进表示层级，同名进程要看 PID 区分。
+
+示例（查看进程关系，先用本次运行的 proctree 试查）
+  proctree --name proctree
+  proctree --name proctree --ancestors
+
+第一条查看子树，第二条向上查父进程。进程可能在采集后退出。)";
 
 inline constexpr std::string_view kExampleAll = "proctree";
 
@@ -24,10 +29,8 @@ inline constexpr std::string_view kExampleWatchOnce = "proctree --watch --once";
 inline constexpr std::string_view kExampleWatchJson = "proctree --json --watch --once";
 
 inline constexpr std::string_view kHelpFooter = R"(
-查看进程关系：
+更多查询：
   proctree                                      查看全部进程树
-  proctree --name proctree                       按名称查看子树
-  proctree --name proctree --ancestors            查看父进程链
   proctree --name proctree --show path            附带可执行文件路径
 
 保存结果或观察变化：

@@ -1,8 +1,8 @@
 # pidofx — 按进程名列出匹配 PID
 
-> 状态：v0.6.4 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.6.4 · 日期：2026-12-12
+> 状态：v0.6.5 补丁定稿 · 技术栈：C++（CMake + vcpkg，C++ 线第六个工具）· 版本目标：0.6.5 · 日期：2026-12-12
 
-本次兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、原始错因和 `pidofx --help`。JSON 保留 usage_error 和原消息，退出码仍为 2。Windows 正常退出在双流刷新后恢复本次切换的控制台代码页，强制终止无法保证恢复。验收覆盖中文、重定向、未知选项、帮助、双平台 CTest 和 Linux 检测器。
+v0.6.4 兼容修复让 CLI11 参数解析错误在 stderr 给出中文说明、原始错因和 `pidofx --help`。JSON 保留 usage_error 和原消息，退出码仍为 2。Windows 正常退出在双流刷新后恢复本次切换的控制台代码页，强制终止无法保证恢复。验收覆盖中文、重定向、未知选项、帮助、双平台 CTest 和 Linux 检测器。
 
 [日常用法与示例](../user/tools/pidofx.md) · 当前交付版本
 
@@ -16,6 +16,10 @@
 > CMake 根与 `release-cpp.yml` 的 `pidofx-v*` 已接入（§9.2）。本版不新增 vcpkg 依赖。Windows 另链系统自带 `psapi`（`GetProcessMemoryInfo`）。
 
 </details>
+
+## v0.6.5 日常用法
+
+按名称查 PID 时说明名称可重复、空结果和快照时效，避免把同名进程当成同一实例。根帮助先列准备步骤和示例，再列完整选项。人类轨对未知选项指出具体参数，JSON 保留原有解析消息。沿用原有选项、数据布局、JSON 字段及退出码。双平台测试和实物核对见验收记录。
 
 ## 1. 一句话定位
 
@@ -53,7 +57,7 @@ JSON envelope 的 `command` 字段恒为工具名 `pidofx`（对齐 sizex / time
 | v0.6（已发布） | `--memory`：每个匹配进程附带 RSS 字节；JSON 字段名写死 `rss_bytes`；Windows `GetProcessMemoryInfo` `WorkingSetSize`；Linux `/proc/<pid>/statm` 驻留页 × 页大小 | 已实现、合入 master 并以 `pidofx-v0.6.0` 打标签发布（本版不覆盖）；无该 flag 时人类轨与 JSON 进程对象形状与 v0.5 相同（当时 envelope `version` 升为 `0.6.0`） |
 | v0.6.1（已发布） | 无新 flag | `rss_pages_to_bytes`：`resident_pages × page_size` 超过 `uint64_t` 时返回空，禁止无符号回绕；envelope `version` 升为 `0.6.1` |
 | v0.6.2（已发布） | 无新 flag | Linux读取comm时只移除内核追加的一个LF，保留名称自身末尾CR/LF；维持精确15字节匹配，envelope版本升为`0.6.2` |
-| **v0.6.4（本版）** | 中文参数指引和控制台恢复 | 命令、结果和退出码保持 |
+| **v0.6.4** | 中文参数指引和控制台恢复 | 命令、结果和退出码保持 |
 | v0.6.3 | 无新 flag | 成功查询、帮助和版本在标准输出或诊断流写入/刷新失败时退出 1；既有非零业务退出码不变 |
 | v0.7+（扩展，仅记录不实现） | `--port`（归 ownx）、macOS `libproc`、杀进程、组树（归 proctree） | 见 §10 |
 

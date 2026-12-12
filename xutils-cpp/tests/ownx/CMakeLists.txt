@@ -13,7 +13,7 @@ file(REAL_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../.." OWNX_REPO_ROOT)
 target_compile_definitions(ownx_tests PRIVATE
   OWNX_MAPS_FIXTURE="$<TARGET_FILE:ownx_maps_fixture>"
   OWNX_EXECUTABLE="$<TARGET_FILE:ownx>"
-  OWNX_VERSION="0.10.3"
+  OWNX_VERSION="0.10.4"
   OWNX_REPO_ROOT="${OWNX_REPO_ROOT}"
 )
 add_executable(ownx_maps_fixture maps_fixture.cpp)
