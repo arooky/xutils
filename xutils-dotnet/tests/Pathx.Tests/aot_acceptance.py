@@ -28,7 +28,7 @@ parser = argparse.ArgumentParser()
 parser.add_argument('executable')
 parser.add_argument('--fixtures', required=True)
 parser.add_argument('--report', required=True)
-parser.add_argument('--version', default='0.8.5')
+parser.add_argument('--version', default='0.8.6')
 parser.add_argument('--help-review', action='store_true', help='仅帮助/58条帮助例子/完整手册，用于文案返修；默认仍跑完整门禁')
 args = parser.parse_args()
 exe = Path(args.executable).resolve()
@@ -308,6 +308,11 @@ for extension in ['.txt','tar.gz','a/b','a\\b']:
 for body, options, output, code in [(b'a/./b\r\nc/../d\n',[],'a/b\nd\n',0),(b'a\0\0b\0',['--read0','-0'],'a\0b\0',3),(b'a\r\0b\nc\0',['--read0','-0'],'a\r\0b\nc\0',0),(b'a\0b',['--read0','--json'],None,0)]:
     case('stdin分帧-'+repr((body,options)),['normalize','-',*options],code,body,
          check=(lambda o,e,output=output,code=code:o==output and bool(e)==(code==3)) if output is not None else lambda o,e:[json.loads(x)['input'] for x in o.splitlines()]==['a','b'] and not e)
+case('非法记录两侧不丢失',['normalize','-','--read0','-0'],3,b'left\0\xff\0./-\0right',
+     check=lambda o,e:o=='left\0./-\0right\0' and 'UTF-8' in e and '2' in e)
+case('非法行不替换',['normalize','-'],3,b'left\r\n\xc0\xaf\r\nright',
+     check=lambda o,e:o=='left\nright\n' and 'UTF-8' in e)
+case('非法编码拒绝聚合',['commonpath','-','--json'],3,b'a/b\n\xff\na/c\n',check=failure('invalid_path'))
 case('quote空记录',['quote','-','--read0','--shell','bash'],body=b'\0',check=human("''"))
 for argv in [[],['unknown'],['join','a'],['relative','a'],['same','a'],['is-under','/a'],['change-extension','a'],['convert','a'],['resolve','-','-P','-L'],['same','a','b','--physical','--ci'],['same','a','b','--physical','--as','auto'],['quote','-','--shell','cmd','--raw'],['basename','-','--strip',''],['basename','-','--strip','.x','--strip','.y'],['completion','powershell'],['quote','x','--shell','pwsh'],['man','extra']]:
     case('用法提前拒绝-'+repr(argv),argv,2,held=True,check=usage)

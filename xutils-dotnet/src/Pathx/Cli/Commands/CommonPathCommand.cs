@@ -39,7 +39,12 @@ internal static class CommonPathCommand
 
             if (args.Length == 1 && args[0] == "-")
             {
-                string[] records = CommandRuntime.ReadAllStdinRecords(ctx.Read0);
+                string[]? records = CommandRuntime.ReadAllStdinRecords(ctx);
+                if (records is null)
+                {
+                    return CommandRuntime.RunSingle<CommonPathResult>("commonpath", ctx,
+                        () => throw PathxException.InvalidPath("输入记录不是合法 UTF-8"));
+                }
                 if (records.Length < MinPaths)
                 {
                     return CommandRuntime.UsageError(

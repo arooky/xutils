@@ -19,7 +19,11 @@ public static class Program
 {
     public static int Main(string[] args)
     {
-        try { return XUtils.Cli.StandardStreams.Run(() => Run(args), configureInput: true); }
+        try
+        {
+            bool redirected = Console.IsInputRedirected;
+            return XUtils.Cli.StandardStreams.Run(() => Run(args, redirected), configureInput: !redirected);
+        }
         catch (IOException)
         {
             // 已输出部分内容不能回滚；流失败是一般失败，不能冒称成功或输出半份JSON。
@@ -49,9 +53,11 @@ public static class Program
     }
 
     /// <summary>共用解析执行入口；进程内测试保留受控 Console，不重新打开真实标准流。</summary>
-    internal static int Run(string[] args)
+    internal static int Run(string[] args) => Run(args, false);
+
+    private static int Run(string[] args, bool redirected)
     {
-        RootCommand root = BuildRootCommand(out GlobalOptions globals);
+        RootCommand root = BuildRootCommand(out GlobalOptions globals, redirected);
 
         ParseResult parseResult = root.Parse(args);
         // --help / -V 即使伴随解析错误（如缺少必需参数）也应生效，
@@ -84,10 +90,10 @@ public static class Program
     /// <summary>装配完整命令树（供 Main 与命令面守护测试 CompletionGuardTests 共用）。</summary>
     internal static RootCommand BuildRootCommand() => BuildRootCommand(out _);
 
-    private static RootCommand BuildRootCommand(out GlobalOptions globals)
+    private static RootCommand BuildRootCommand(out GlobalOptions globals, bool redirected = false)
     {
         var root = new RootCommand("整理路径、拆分文件名、比较或转换路径。默认不访问文件系统。");
-        globals = GlobalOptions.AttachTo(root);
+        globals = GlobalOptions.AttachTo(root) with { Redirected = redirected };
 
         // 新增子命令的维护约定（联动修改面，缺一项即出现行为、文档与守护测试不一致）：
         // 1) 此处注册 XxxCommand.Build(globals)；

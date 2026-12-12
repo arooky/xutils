@@ -82,8 +82,16 @@ internal static class CommandRuntime
         where T : IHumanOutput
     {
         int worst = ExitCodes.Ok;
-        foreach (string record in ReadStdinRecords(ctx.Read0))
+        long index = 0;
+        foreach (string? record in ReadStdinRecords(ctx))
         {
+            index++;
+            if (record is null)
+            {
+                Console.Error.WriteLine($"{ConsoleMode.ErrorPrefix(ctx.Color)} 第 {index} 条记录不是合法 UTF-8");
+                worst = Math.Max(worst, ExitCodes.InvalidInput);
+                continue;
+            }
             try
             {
                 T result = compute(record);
@@ -93,7 +101,9 @@ internal static class CommandRuntime
                 }
                 else
                 {
-                    WriteHuman(ctx, result.HumanValue); // 批处理逐条 NUL 结尾（-0 时，§2.1）
+                    // 仅保护规范化后的清单路径。不能改写 basename、quote 等命令的普通值。
+                    string value = result.HumanValue;
+                    WriteHuman(ctx, ctx.Zero && ctx.Read0 && result is NormalizeResult && value == "-" ? "./-" : value);
                 }
                 worst = Math.Max(worst, result.ExitCode); // 判定类命令的“结果为否”行同样计入（§2.4）
             }
@@ -109,8 +119,27 @@ internal static class CommandRuntime
     /// <summary>
     /// 读取 stdin 全部记录（供 commonpath 聚合计算，§2.9：一次调用产出一条结果，不是逐行 JSONL）。
     /// </summary>
-    internal static string[] ReadAllStdinRecords(bool read0)
-        => [.. ReadStdinRecords(read0)];
+    internal static string[]? ReadAllStdinRecords(RunContext ctx)
+    {
+        var paths = new List<string>();
+        foreach (string? record in ReadStdinRecords(ctx))
+        {
+            if (record is null) return null;
+            paths.Add(record);
+        }
+        return [.. paths];
+    }
+
+    private static IEnumerable<string?> ReadStdinRecords(RunContext ctx)
+    {
+        if (ctx.Redirected)
+        {
+            using Stream input = Console.OpenStandardInput();
+            foreach (string? record in PathRecords.Read(input, ctx.Read0)) yield return record;
+            yield break;
+        }
+        foreach (string record in ReadStdinRecords(ctx.Read0)) yield return record;
+    }
 
     /// <summary>
     /// stdin 记录读取器：记录终止符参数化（行协议 | NUL 协议，与 v0.3 输出侧 -0 同构，§2.6）。

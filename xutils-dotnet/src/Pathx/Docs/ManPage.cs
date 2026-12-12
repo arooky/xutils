@@ -109,6 +109,8 @@ public static class ManPage
         .TP
         \fBnormalize\fR \fIpath\fR
         词法规范化：折叠 . 与 ..、合并重复分隔符（不触碰文件系统）。
+        重定向输入必须为 UTF-8。读取并写出 NUL 清单时，单独的短横线路径写为 ./\-
+        以免后续程序将其当成标准输入。
         .TP
         \fBabsolute\fR \fIpath\fR [\fB\-\-base\fR \fIdir\fR]
         词法绝对化：以 \fB\-\-base\fR（默认当前工作目录）为基准拼接并规范化，不解析符号链接。

@@ -8,6 +8,17 @@ pathx normalize 资料/临时/../说明.txt
 
 示例结果为 `资料/说明.txt`。中间的 `临时/..` 已抵消。
 
+## 把规范化的文件名交给其他命令
+
+在 Linux 的练习目录里执行下列命令。目录至少含一个普通文件，名称均为 UTF-8。
+
+~~~bash
+set -o pipefail
+find . -type f -print0 | pathx normalize --as unix --read0 -0 - | hashx hash --files0-from - --json
+~~~
+
+NUL 清单允许文件名包含换行。单独的短横线会写成 ./-。非法 UTF-8 记录会报错并跳过，后面的合法记录仍可输出。需要整批成功才能继续时，请先把清单写到扫描目录以外的临时文件，再检查退出码和清单长度。
+
 ## 查看各部分
 
 ```sh
