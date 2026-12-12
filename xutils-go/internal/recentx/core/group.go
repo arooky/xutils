@@ -81,5 +81,9 @@ func seedGroup(path, by string) (string, FileGroup) {
 		return "ext\x00" + ext, FileGroup{Extension: &ext}
 	}
 	dir := filepath.Dir(path)
+	if hasParent(path) {
+		dir, _ = filepath.Split(path)
+		dir = strings.TrimSuffix(dir, "/")
+	}
 	return "dir\x00" + dir, FileGroup{Dir: dir}
 }

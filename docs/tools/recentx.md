@@ -1,6 +1,6 @@
 # recentx — 按所选时间戳列出目录树里最近变化的文件
 
-> 状态：v0.7.0 时间区间与文件清单 · 技术栈：Go · 版本目标：0.7.0
+> 状态：v0.7.1 时间区间与文件清单 · 技术栈：Go · 版本目标：0.7.1
 
 ## 按故障时间定位文件
 
@@ -22,6 +22,12 @@
 > recentx 是 Go 项目（`xutils-go/`）的第八个工具。落地路径：`cmd/recentx` + `internal/recentx/{cli,core,output}`（避开 sizex 已占用的 `internal/{cli,core,output}`）。`release-go.yml` 的 `recentx-v*` 已覆盖。
 
 </details>
+
+## v0.7.1 保留目录参数指向的对象
+
+Unix 按文件系统顺序解析目录中的链接和其后的 `..`。例如 `link` 指向 `real/target` 时，扫描 `link/../data` 应检查 `real/data`。递归和展示路径均保留该参数，便于重新打开。Windows 维持既有平台规则。终点链接策略、排除模式、退出码与 JSON 结构不变。
+
+目录分组用原路径直接父目录。用同名子目录、不同文件与时间戳验证非空清单、精确上界、排除和分组。与 [logx](logx.md) 联用时注意它使用 UTC 日期并包含精确上界，文件修改时间与事件时间也可能不同。
 
 ## v0.6.0 路径清单与全局前 K 项
 
@@ -110,7 +116,7 @@ v0.5 兼容：单独 `--group`、或不传任何分组选项时，分组键、�
 | `-q, --quiet` | 只输出结果本身。未分组时每行一个完整路径。目录分组时每块仍含目录行，其下每行一个基名。扩展名分组时每块仍含组标题，其下每行一个完整路径。**-q 与 -v 同现时 -q 优先** |
 | `-v, --verbose` | 向 **stderr** 输出扫描摘要（访问文件数、命中数、跳过的链接）；`-vv` 追加每个跳过的链接路径；**stdout 结果轨不受 verbose 影响** |
 | `--no-color` | 禁用颜色（同时尊重 `NO_COLOR` 与非 TTY） |
-| `-h, --help` / `-V, --version` | 帮助 / 版本（`recentx 0.6.0`） |
+| `-h, --help` / `-V, --version` | 帮助 / 版本（`recentx 0.7.1`） |
 
 本工具无修改系统状态的操作，故不提供 `--dry-run`。
 
@@ -141,7 +147,7 @@ v0.5 兼容：单独 `--group`、或不传任何分组选项时，分组键、�
 - `--within` 保留 `now - 选用时间戳 ≤ DUR` 的文件，**含等于 DUR 的边界**。时间戳晚于该 `now` 的文件（未来）保留。
 - 排序：选用时间戳 **降序**；相同时按展示路径 **Ordinal**（字节序，`string <`）升序。`--top` 在这次全局排序之后截断，然后再分组。
 - 遍历中先应用 `--exclude`，再应用 `--max-depth`（排除判断先于深度截断；被排除项不占用深度层级）。选出候选后再按选用时间戳过滤 `--within`，最后截 `--top`。若分组（单独 `--group`，或显式 `--group-by`），再对**已经选出的** `files[]` 分组。组顺序是最终文件序列里分组键的首次出现顺序，组内保持该顺序。不得先按组取 top。
-- 遍历时先统计访问数，再逐项按冻结的时钟和选用时间过滤。指定 K 时用标准库 `container/heap` 维护最差项在堆顶的候选集。新项优于堆顶才替换，最后只对保留项排序、格式化时间、分组。排名空间 O(K)，每项至多 O(log K)；`filepath.WalkDir` 的目录项、错误与跳过的链接记录另计，整次扫描不承诺恒定内存。
+- 遍历时先统计访问数，再逐项按冻结的时钟和选用时间过滤。指定 K 时用标准库 `container/heap` 维护最差项在堆顶的候选集。新项优于堆顶才替换，最后只对保留项排序、格式化时间、分组。排名空间 O(K)，每项至多 O(log K)；`os.ReadDir` 的目录项、错误与跳过的链接记录另计，整次扫描不承诺恒定内存。
 - 读文件系统时间是 I/O，不得把文件系统当成纯函数。
 
 #### 2.2.1 `--max-depth`（v0.2）
@@ -178,7 +184,7 @@ v0.5 兼容：单独 `--group`、或不传任何分组选项时，分组键、�
 - **`--group` 与 `--group-by` 同用**：`--group`（true）不冲突，键以 `--group-by` 为准。显式 `--group=false` 与任意 `--group-by` 冲突 → 退出码 **2**，`error.code="usage_error"`，不扫描。
 - **取值**：只接受小写 `directory` / `extension`。`Directory`、`ext`、空字符串 → `invalid_group_by`，退出码 **3**。flag 缺值（`--group-by` 后面没有参数）是 pflag 用法错误，退出码 **2**。
 - 顶层 `files[]` **始终**保留选出的全集；`count` 仍等于 `files.length`。`groups[].files` 是 `files[]` 的划分，不增不删，组内顺序与全集里的相对顺序一致。
-- **目录键**：展示路径的立即父目录 `filepath.Dir(path)`。扫描根下的直接文件归到该根那一组。没有命中文件的目录不出现。
+- **目录键**：展示路径的立即父目录，保留 Unix 中间链接后的父目录分量。扫描根下的直接文件归到该根那一组。没有命中文件的目录不出现。
 - **扩展名键**：只看 basename。取**最后一个既不是首字符、也不是末字符的 `.`**，其后的后缀规范化为小写，并保留这个点。没有这样的点则为无扩展名。
   - `a.tar.gz` / `app.tar.gz` → `.gz`（不是 `.tar.gz`）
   - `File.TXT` → `.txt`
@@ -386,7 +392,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.6.0",
+  "version": "0.7.1",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -418,7 +424,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.6.0",
+  "version": "0.7.1",
   "command": "recentx",
   "ok": true,
   "result": {
@@ -510,7 +516,7 @@ v0.5 实际可能出现的退出码：**0、1、2、3、4、5、130、143**。�
 ```json
 {
   "tool": "recentx",
-  "version": "0.6.0",
+  "version": "0.7.1",
   "command": "recentx",
   "ok": false,
   "result": null,
@@ -628,15 +634,15 @@ CGO_ENABLED=0 GOOS=darwin  GOARCH=arm64 go build -o dist/recentx     ./cmd/recen
 | `win-x64` | `recentx.exe` |
 | `linux-x64` / `osx-arm64` | `recentx` |
 
-- 版本目标 `0.6.0`，保留既有版本。
-- `-V/--version` 输出 `recentx 0.6.0`。
+- 版本目标 `0.7.1`，保留既有版本。
+- `-V/--version` 输出 `recentx 0.7.1`。
 - 项目位置：`xutils-go/cmd/recentx/` + `xutils-go/internal/recentx/{cli,core,output}`。
 - 验证：`go test ./...` 与 `go vet ./...`；每条 `--help` 示例有对应测试；人类轨与 `--json` 双覆盖。Windows 本机实跑；未在某平台实跑不得声称该平台运行通过。
 
 ## 9. 实现与测试要点
 
 - 分层对齐 emptyx / exitx：`cli` 装配 pflag / 颜色 / 调度；`core` 做遍历、选择与分组并产出 `RecentReport`；`output` 只渲染该 report。
-- `ParseWithin` / `ParseTop` / `ParseMaxDepth` / `ParseTimeField` / `ValidateExclude` / `SelectRecent` / `MatchExclude` / `GroupFiles` 纯函数并单测；`Lstat` / `WalkDir` / `Chtimes` / `SetFileTime` 在 walk 与命令级测试中实跑，禁止把文件系统时间当纯计算。
+- `ParseWithin` / `ParseTop` / `ParseMaxDepth` / `ParseTimeField` / `ValidateExclude` / `SelectRecent` / `MatchExclude` / `GroupFiles` 纯函数并单测；`Lstat` / `ReadDir` / `Chtimes` / `SetFileTime` 在 walk 与命令级测试中实跑，禁止把文件系统时间当纯计算。
 - 命令级：进程内 `cli.Run`；人类轨与 `--json` 双覆盖。
 - `--help` 首例及其余九条示例均有对应测试。v0.6 增加 Unix 反斜杠路径、特殊文件名逐字节对照、空结果与错误、三时间字段随机差分、候选容量、大目录实扫和同输入选择基准。
 - 必测：Windows `/` 与 `\`；空目录退出 0；`--top 1` 只留最新；`--within` 丢掉过旧文件；时间戳间隔 ≥2s；顶层不是目录 → 3；不存在 → 4；`--max-depth 0` 仅顶层文件；`--max-depth` 负值 → 3；`--exclude` 裸名与 glob；空/非法 glob → 3；Windows 上 `/` 与 `\` 的 exclude 模式等价；exclude 大小写敏感；无分组时 `groups==null` 且行格式不变；单独 `--group` 的人类块（目录行 + 基名）与 JSON `groups[]` 同源，且 JSON 无 `group_by` / `extension`；`--group-by directory` 人类轨与 `--group` 相同，JSON 多 `group_by`；`--group-by extension` 覆盖大写后缀、点文件、多重后缀、空扩展、跨目录同名、全局 top、首现组序、空结果与双轨同源；显式 `--group=false` 与 `--group-by` 冲突 → 2；未知 `--group-by` → 3 / `invalid_group_by`；缺值 → 2；`--top` 与分组同用时全局截断后再分组；`--exclude` / `--max-depth` 先过滤再分组；缺省与 `--time mtime` 一致；未知 `--time` → 2；`--time atime` JSON 含 `mtime`+`atime`、无 `ctime`；能造出 atime 时排序与 `--within` 跟 atime 走（造不出则 skip）。

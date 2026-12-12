@@ -50,7 +50,7 @@ func Scan(ctx context.Context, req ScanRequest) Outcome {
 	}
 	rank := newRecentRank(now, req.WithinDur, top, req.TimeField)
 	rank.bounds = req.Bounds
-	if err := walkRoot(ctx, req, report, rank); err != nil {
+	if err := visit(ctx, req, report, rank, req.Root, fs.FileInfoToDirEntry(info)); err != nil {
 		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 			return interruptOutcome()
 		}
@@ -113,82 +113,73 @@ func topLevelStatError(root string, err error) Outcome {
 	}
 }
 
-func walkRoot(ctx context.Context, req ScanRequest, report *RecentReport, rank *recentRank) error {
+// WalkDir 内部会清理根路径。这里直接递归已排序的 ReadDir 结果，保留 Unix 链接后的 .. 和非 UTF-8 文件名。
+func visit(ctx context.Context, req ScanRequest, report *RecentReport, rank *recentRank, path string, d fs.DirEntry) error {
 	root := req.Root
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if ctx.Err() != nil {
-			return ctx.Err()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	info, infoErr := d.Info()
+	if infoErr != nil {
+		if path == root {
+			return infoErr
 		}
-		display := displayPath(root, path)
+		appendDeepError(report, path, infoErr)
+		return nil
+	}
+
+	if isSkippedLink(info, path) {
+		report.SkippedLinks++
+		report.SkippedPaths = append(report.SkippedPaths, path)
+		return nil
+	}
+
+	// 排除先于深度截断（设计文档 §2.2）；根自身不参与 glob。
+	if path != root && len(req.Exclude) > 0 {
+		rel, rerr := filepath.Rel(root, path)
+		if rerr != nil {
+			rel = path
+		}
+		if MatchExclude(rel, d.Name(), req.Exclude) {
+			return nil
+		}
+	}
+
+	if d.IsDir() {
+		report.VisitedDirs++
+		if req.MaxDepth != nil && filesInDirDepth(root, path) > *req.MaxDepth {
+			return nil
+		}
+		entries, err := os.ReadDir(path)
 		if err != nil {
 			if path == root {
 				return err
 			}
-			appendDeepError(report, display, err)
-			if d != nil && d.IsDir() {
-				return fs.SkipDir
-			}
+			appendDeepError(report, path, err)
 			return nil
 		}
-
-		info, infoErr := d.Info()
-		if infoErr != nil {
-			if path == root {
-				return infoErr
+		for _, entry := range entries {
+			if err := visit(ctx, req, report, rank, childPath(path, entry.Name()), entry); err != nil {
+				return err
 			}
-			appendDeepError(report, display, infoErr)
-			if d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-
-		if isSkippedLink(info, path) {
-			report.SkippedLinks++
-			report.SkippedPaths = append(report.SkippedPaths, display)
-			if d.IsDir() || info.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-
-		// 排除先于深度截断（设计文档 §2.2）；根自身不参与 glob。
-		if path != root && len(req.Exclude) > 0 {
-			rel, rerr := filepath.Rel(root, path)
-			if rerr != nil {
-				rel = path
-			}
-			if MatchExclude(rel, d.Name(), req.Exclude) {
-				if d.IsDir() {
-					return fs.SkipDir
-				}
-				return nil
-			}
-		}
-
-		if d.IsDir() {
-			report.VisitedDirs++
-			if req.MaxDepth != nil && filesInDirDepth(root, path) > *req.MaxDepth {
-				return fs.SkipDir
-			}
-			return nil
-		}
-
-		if info.Mode().IsRegular() {
-			if req.MaxDepth != nil && fileDepth(root, path) > *req.MaxDepth {
-				return nil
-			}
-			report.VisitedFiles++
-			mt, at, ct := fileTimes(info)
-			rank.add(FileEntry{
-				Path:  display,
-				Mtime: mt,
-				Atime: at,
-				Ctime: ct,
-			})
 		}
 		return nil
-	})
+	}
+
+	if info.Mode().IsRegular() {
+		if req.MaxDepth != nil && fileDepth(root, path) > *req.MaxDepth {
+			return nil
+		}
+		report.VisitedFiles++
+		mt, at, ct := fileTimes(info)
+		rank.add(FileEntry{
+			Path:  path,
+			Mtime: mt,
+			Atime: at,
+			Ctime: ct,
+		})
+	}
+	return nil
 }
 
 func appendDeepError(report *RecentReport, path string, err error) {
@@ -205,13 +196,14 @@ func appendDeepError(report *RecentReport, path string, err error) {
 	})
 }
 
-func displayPath(root, path string) string {
-	rel, err := filepath.Rel(root, path)
-	if err != nil || rel == "." {
-		return root
+// Unix 逐段解析链接后的 ..，不能在打开子项前用 Join 折叠。
+func childPath(dir, name string) string {
+	if hasParent(dir) {
+		return strings.TrimSuffix(dir, "/") + "/" + name
 	}
-	if strings.HasPrefix(rel, "..") {
-		return path
-	}
-	return filepath.Join(root, rel)
+	return filepath.Join(dir, name)
+}
+
+func hasParent(p string) bool {
+	return filepath.Separator == '/' && (strings.Contains(p, "/../") || strings.HasSuffix(p, "/.."))
 }
