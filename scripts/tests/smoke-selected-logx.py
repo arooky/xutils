@@ -38,12 +38,12 @@ def main():
         if name == "only-logx":
             assert result.returncode == 0, result.stderr.decode("utf-8", "replace")
             report = json.loads((repo / "scripts/smoke-report.json").read_text(encoding="utf-8-sig"))
-            assert report["summary"] == {"total": 27, "passed": 27, "failed": 0, "skipped": 0}, report["summary"]
+            assert report["summary"] == {"total": 30, "passed": 30, "failed": 0, "skipped": 0}, report["summary"]
             shutil.copyfile(repo / "scripts/smoke-report.json", run / "smoke-report.json")
         else:
             error = result.stderr.decode("utf-8", "replace")
             assert result.returncode != 0 and "本次显式产物缺失" in error and copy.name in error, error
-    print("仅 Logx 产物：27/27；缺少 Logx：严格失败；原件与拷贝哈希一致。")
+    print("仅 Logx 产物：30/30；缺少 Logx：严格失败；原件与拷贝哈希一致。")
 
 
 if __name__ == "__main__":

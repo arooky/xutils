@@ -64,6 +64,21 @@ logx --input-format jsonl --stats --json api.jsonl
 
 `--json` 默认输出一个完整对象。配合 `-f` 时每行一个对象，可按行使用 [JSON Schema](../../schemas/logx-output.schema.json) 校验。跟随模式分块读取，保留未完成行和必要的上下文。只监视启动时找到的文件。
 
+## 哪个服务的日志最多
+
+沿用前面的 api.jsonl，先看全部服务，再只看第一名。
+
+```sh
+logx --input-format jsonl --stats --group-by service api.jsonl
+logx --input-format jsonl --stats --group-by service --top 1 --json api.jsonl
+```
+
+两个服务各命中一次，按名称排列，第一名为 api。第二条的 `result.stats.by_field` 中 `distinct` 为 2，`groups` 只列 api，`omitted` 为 1，表示另有一次命中未展示。多个文件合并排名，同一路径重复传入会重复统计。上下文不计，没命中仍成功。
+
+同次数先按类型名再按值排序，按 UTF-8 字节升序比较。字符串与数字、布尔值分开。数字用原文区分，`503` 和 `503.0` 属于两组。空字符串、null、缺键分别计数，数组、对象各自汇成一组。字段值会直接显示，请避开敏感字段。
+
+`--top` 接受 1 到 65536。计算排名需要统计所有不同值，超过 65536 组或组值总量超过 4 MiB 时返回 3。可用 `--since` 或 `--field` 缩小范围。单独调小 `--top` 只减少展示组数。
+
 ## 在当前会话启用补全
 
 确认本机 logx 来源可信后，按所用的 Shell 选择一条。Zsh 需先加载 `compinit`。

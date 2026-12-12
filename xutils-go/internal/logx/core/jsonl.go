@@ -10,6 +10,7 @@ import (
 
 // Input 描述本次扫描的输入格式和顶层字面键，零值表示文本。
 type Input struct {
+	GroupBy      string
 	fields       *fieldQuery
 	Format       string
 	TimeField    string
@@ -77,6 +78,13 @@ func (in Input) record(line string, lineNo int) (Event, bool, *Error) {
 	if in.fields != nil {
 		ev.checkedFields = in.fields
 		ev.fieldMismatch = !matchFields(obj, in.fields.tests)
+	}
+	if in.GroupBy != "" {
+		key, err := classifyGroup(obj[in.GroupBy])
+		if err != nil {
+			return bad("分组字段无效")
+		}
+		ev.group = &key
 	}
 	return ev, true, nil
 }

@@ -7,7 +7,7 @@ import "time"
 
 const (
 	ToolName    = "logx"
-	Version     = "0.12.0"
+	Version     = "0.13.0"
 	CommandName = "logx"
 )
 
@@ -46,6 +46,7 @@ const (
 
 // Event 是一条日志事件（设计文档 §4.2）。
 type Event struct {
+	group         *groupKey   // 仅静态分组时临时使用，事件不会进入窗口或暂存器。
 	checkedFields *fieldQuery // 仅在本次解析和筛选间有效，留存或换条件时可从 Raw 重新比较。
 	fieldMismatch bool
 	Structured    bool      `json:"-"`

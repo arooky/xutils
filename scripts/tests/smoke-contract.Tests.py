@@ -54,7 +54,7 @@ VERSION_UPDATES = {
     "waitx": ("0.10.1", "0.10.3", 1),
     "watchfile": (r"0\.8\.1", r"0\.8\.4", 1),
     "whichx": ("0.7.0", "0.7.3", 1),
-    "logx": ("0.11.3", "0.12.0", 14),
+    "logx": ("0.11.3", "0.13.0", 14),
     "exitx": ("0.4.2", "0.4.3", 5),
 }
 REPORT_SCENARIOS = {
@@ -380,6 +380,37 @@ def verify_structure(original, run):
 
 """
             expected_chunk = expected_chunk.replace(anchor, key_cases + anchor, 1)
+        if name == "logx":
+            anchor = "    Invoke-Case -Name '--version 输出' -Exe $Logx -Expect 0"
+            assert expected_chunk.count(anchor) == 1
+            extra = r"""    Invoke-Case -Name 'JSONL 原始级别分组' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','level','--top','5','--json',(Join-Path $structured 'app.jsonl')) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $f = $o.result.stats.by_field
+            $o.ok -and $o.result.matched -eq 1 -and $o.result.stats.by_level.warn -eq 1 -and
+                $f.field -ceq 'level' -and $f.top -eq 5 -and $f.distinct -eq 1 -and $f.omitted -eq 0 -and
+                $f.groups[0].type -ceq 'string' -and $f.groups[0].value -ceq 'WARN' -and $f.groups[0].count -eq 1
+        }
+
+    Invoke-Case -Name 'JSONL 缺失字段与重复来源' -Exe $Logx -Expect 0 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--json',(Join-Path $structured 'app.jsonl'),(Join-Path $structured 'app.jsonl')) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            $f = $o.result.stats.by_field
+            $o.ok -and $o.result.matched -eq 2 -and $f.distinct -eq 1 -and $null -eq $f.top -and
+                $f.groups[0].type -ceq 'missing' -and $null -eq $f.groups[0].value -and $f.groups[0].count -eq 2
+        }
+
+    Invoke-Case -Name 'JSONL 分组上限非法' -Exe $Logx -Expect 3 `
+        -CliArgs @('--input-format','jsonl','--stats','--group-by','service','--top','0','--json',$logxApp) `
+        -Validate { param($r)
+            $o = $r.StdOut | ConvertFrom-Json
+            -not $o.ok -and $null -eq $o.result -and $o.error.code -ceq 'invalid_input'
+        }
+
+"""
+            expected_chunk = expected_chunk.replace(anchor, extra + anchor)
         if name == "ownx":
             # 保留原用例，逐字核对本版新增断言和场景。
             old_help = " -match 'ownx 0\\.11\\.0' }"

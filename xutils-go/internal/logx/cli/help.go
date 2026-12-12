@@ -42,6 +42,7 @@ const helpExamples = `示例：筛选已有日志
 
   # 按原始级别字段精确筛选并统计，或生成补全脚本
   logx --input-format jsonl --field level=WARN --stats samples/fixtures/logx-jsonl/app.jsonl
+  logx --input-format jsonl --stats --group-by level --top 5 samples/fixtures/logx-jsonl/app.jsonl
   logx --completion bash
 
 示例：跟随追加日志
@@ -61,6 +62,9 @@ const helpDetails = `输入与输出：
   --contains / --regex 只匹配提取后的消息；多个筛选条件同时满足才命中。
   --field 区分大小写，比较字符串、数字原文或布尔值，缺键和 null 不命中。
   --stats 仅用于静态查询，按级别和来源统计直接命中。加 -q 只给命中总数。
+  --group-by 按 JSONL 顶层字段的原始类型和值分组，--top 只展示命中次数最多的前 N 组。
+  同次数按类型名和值升序。空字符串、null、缺键分开计数，数组和对象各汇成一组。
+  最多 65536 组，组值总量最多 4 MiB，超限返回 3。分组值可能含敏感信息。
   -A/-B/-C 按事件补上下文，不按物理行；0 命中仍成功。
   --json：静态输出一个 JSON 对象；-f 时每条输出事件一行 JSON 对象（JSONL），
   成功结束不加汇总行，失败追加错误对象。时间线加 -q 每行只输出消息，--json 优先。
@@ -86,5 +90,5 @@ var helpOptionGroups = []struct {
 	{"输入选项", []string{"input-format", "time-field", "level-field", "message-field", "exclude"}},
 	{"筛选与上下文选项", []string{"level", "since", "until", "contains", "regex", "field", "after-context", "before-context", "context"}},
 	{"跟随选项", []string{"follow", "idle-timeout", "timeout"}},
-	{"输出与通用选项", []string{"stats", "json", "quiet", "verbose", "no-color", "help", "version", "completion"}},
+	{"输出与通用选项", []string{"stats", "group-by", "top", "json", "quiet", "verbose", "no-color", "help", "version", "completion"}},
 }

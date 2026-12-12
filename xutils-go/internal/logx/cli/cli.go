@@ -26,6 +26,7 @@ type Options struct {
 	Input       core.Input
 	Fields      []string
 	Stats       bool
+	Top         *int
 	JSON        bool
 	Quiet       bool
 	Verbose     int
@@ -219,7 +220,7 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 	if opts.Stats {
 		// 统计只关心直接命中，保留参数回显即可，无需缓存前文。
 		scanWindow = core.Context{}
-		stats = core.NewStats()
+		stats = core.NewStats(opts.Input.GroupBy, opts.Top)
 		emit = stats.Add
 	}
 	out := core.ScanFilesTo(paths, files, stdin, filter, opts.Exclude, scanWindow, opts.Input, emit)
@@ -228,6 +229,7 @@ func runStatic(paths, files []string, stdin io.Reader, stdout, stderr io.Writer,
 	}
 	if opts.Stats {
 		window.Stamp(out.Report)
+		stats.Finish()
 		out.Report.Stats = stats
 	}
 	if err := store.Prepare(); err != nil {
@@ -307,6 +309,8 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 
 	fs.StringArrayVar(&opts.Fields, "field", nil, "JSONL 顶层字段 KEY=VALUE，可重复，全部满足才命中")
 	fs.BoolVar(&opts.Stats, "stats", false, "只统计直接命中的级别与来源（静态查询）")
+	groups := fs.StringArray("group-by", nil, "JSONL 静态统计按顶层字面键分组")
+	tops := fs.StringArray("top", nil, "仅展示前 N 个字段组，1..65536，默认全部")
 	shell := fs.String("completion", "", "单独输出静态补全脚本（bash、zsh 或 pwsh）")
 	fs.Usage = func() {}
 
@@ -349,6 +353,11 @@ func parse(args []string, stdout, stderr io.Writer) (opts Options, rest []string
 	if opts.Stats && opts.Follow {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{Code: core.CodeUsageError, Message: "--stats 不能与 -f / --follow 同用"}, core.ExitUsage), true
 	}
+	field, top, groupErr := core.ParseGrouping(*groups, *tops, opts.Stats, opts.Input.Format)
+	if groupErr != nil {
+		return opts, nil, emitFatal(stdout, stderr, opts, groupErr, core.ExitFor(groupErr)), true
+	}
+	opts.Input.GroupBy, opts.Top = field, top
 	rest = fs.Args()
 	if len(rest) == 0 {
 		return opts, nil, emitFatal(stdout, stderr, opts, &core.Error{

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:xutils:logx:output:0.12",
-  "title": "Logx 0.12 静态输出与跟随事件",
+  "$id": "urn:xutils:logx:output:0.13",
+  "title": "Logx 0.13 静态输出与跟随事件",
   "description": "每次校验一个完整对象。跟随模式逐行使用 #/$defs/line 校验。计数关系和跨行顺序由行为测试约束。",
   "$ref": "#/$defs/envelope",
   "$defs": {
@@ -34,10 +34,37 @@
         "role": { "enum": ["match", "context"] }
       }
     },
+    "group": {
+      "type": "object",
+      "required": ["type", "value", "count"],
+      "properties": {
+        "type": { "enum": ["string", "number", "boolean", "missing", "null", "array", "object"] },
+        "value": { "type": ["string", "null"] },
+        "count": { "type": "integer", "minimum": 1 }
+      },
+      "oneOf": [
+        { "properties": { "type": { "const": "string" }, "value": { "type": "string" } } },
+        { "properties": { "type": { "const": "number" }, "value": { "type": "string", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?([eE][+-]?[0-9]+)?$" } } },
+        { "properties": { "type": { "const": "boolean" }, "value": { "enum": ["true", "false"] } } },
+        { "properties": { "type": { "enum": ["missing", "null", "array", "object"] }, "value": { "type": "null" } } }
+      ]
+    },
+    "field_stats": {
+      "type": "object",
+      "required": ["field", "top", "distinct", "omitted", "groups"],
+      "properties": {
+        "field": { "$ref": "#/$defs/text" },
+        "top": { "type": ["integer", "null"], "minimum": 1, "maximum": 65536 },
+        "distinct": { "type": "integer", "minimum": 0, "maximum": 65536 },
+        "omitted": { "$ref": "#/$defs/count" },
+        "groups": { "type": "array", "maxItems": 65536, "items": { "$ref": "#/$defs/group" } }
+      }
+    },
     "stats": {
       "type": "object",
       "required": ["by_level", "by_source"],
       "properties": {
+        "by_field": { "$ref": "#/$defs/field_stats" },
         "by_level": {
           "type": "object",
           "propertyNames": { "$ref": "#/$defs/level" },
@@ -83,7 +110,7 @@
       "properties": {
         "tool": { "const": "logx" },
         "command": { "const": "logx" },
-        "version": { "const": "0.12.0" },
+        "version": { "const": "0.13.0" },
         "ok": { "type": "boolean" }
       },
       "if": { "properties": { "ok": { "const": true } } },
